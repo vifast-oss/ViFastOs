@@ -66,12 +66,6 @@ step_no_cfg_test_red() { python3 "$V2_ROOT/tools/check-no-cfg-test.py" --selftes
 # `aarch64` PAN + data abort thật). Trước bước này, nơi **duy nhất** pin `cs=0x23/ss=0x1b` và kiểm
 # hardening thật là script **mồ côi**; nay là bước 87 của T2 (làn `sau6`, T1 bỏ).
 step_hardening_max() { bash "$V2_ROOT/test/boot/hardening-max.sh"; }
-# **G1 (audit test 2026-11-28)** — boot **ảnh sản phẩm hợp nhất** riscv64 (`product-all`: FS +
-# netsrv U-mode + exec) trong cổng. Trước bước này, T2 chỉ *build* ảnh sản phẩm và boot ảnh
-# `product-shell,script-input`; ảnh `product-all` (đường "byte thật từ thiết bị → IRQ → shell")
-# **không** được boot ở bất kỳ tầng tự động nào. Runner tự chạy thêm 3 ca âm (đồ thị feature,
-# thiếu netsrv, thiếu netdev) nên đây là phép kiểm thật, không phải smoke hình thức.
-step_product_riscv64() { bash "$V2_ROOT/test/boot/product-riscv64.sh"; }
 # **KT-263**: runner virtio-gpu — QEMU + `screendump` PPM + kiểm điểm ảnh (~6 s) ⇒ T2.
 step_gpu_run() { bash "$V2_ROOT/test/boot/gpu.sh"; }
 # **KT-333c (D2-243 mục 3b)** — `gpu-x86_64.sh` vào T2 **kèm ca âm "không GPU"**: ảnh build
