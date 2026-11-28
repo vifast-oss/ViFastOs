@@ -62,6 +62,10 @@ step_no_cfg_test() { python3 "$V2_ROOT/tools/check-no-cfg-test.py"; }
 # cổng gọi; hai bước dưới đây là bản rẻ của KT-255/KT-256, chạy ở **cả T1 và T2**.
 step_input_red() { bash "$V2_ROOT/test/boot/input.sh" --red-selftest; }
 step_no_cfg_test_red() { python3 "$V2_ROOT/tools/check-no-cfg-test.py" --selftest; }
+# **G2 (audit test 2026-11-28)** — hai leg QEMU `-cpu max` (`x86_64` SMEP/SMAP + 2 ca âm thật,
+# `aarch64` PAN + data abort thật). Trước bước này, nơi **duy nhất** pin `cs=0x23/ss=0x1b` và kiểm
+# hardening thật là script **mồ côi**; nay là bước 87 của T2 (làn `sau6`, T1 bỏ).
+step_hardening_max() { bash "$V2_ROOT/test/boot/hardening-max.sh"; }
 # **KT-263**: runner virtio-gpu — QEMU + `screendump` PPM + kiểm điểm ảnh (~6 s) ⇒ T2.
 step_gpu_run() { bash "$V2_ROOT/test/boot/gpu.sh"; }
 # **KT-333c (D2-243 mục 3b)** — `gpu-x86_64.sh` vào T2 **kèm ca âm "không GPU"**: ảnh build
