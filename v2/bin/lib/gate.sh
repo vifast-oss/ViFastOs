@@ -171,6 +171,8 @@ do_gate_fast() {
     lane_step sau6 79 "QEMU virtio-gpu x86_64 + ca âm không GPU (KT-337/KT-333c)" step_gpu_x86_64
     # **G2 (audit test)** — hardening `-cpu max` thật (x86_64 SMEP/SMAP + aarch64 PAN), ~60 s.
     lane_step sau6 87 "QEMU hardening -cpu max (KT-418c/G2)" step_hardening_max
+    # **G1 (audit test)** — ảnh sản phẩm hợp nhất riscv64 (`product-all`) boot thật + 3 ca âm.
+    lane_step sau6 88 "QEMU product-all riscv64 (G1)" step_product_riscv64
     lane_step C 64 "selftest validator gpu (KT-263)" step_gpu_red
     lane_step B 66 "selftest soak aarch64 (KT-265)" step_a64_soak_selfcheck
     lane_step D 67 "selftest budget aarch64 (KT-265)" step_a64_budget
