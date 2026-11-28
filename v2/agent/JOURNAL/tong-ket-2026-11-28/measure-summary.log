@@ -1,0 +1,10 @@
+# session=2026-11-28/29 (UTC) head=ce62a9f1
+# branches_merged=6: hotfix-kt417c-v2, harness-f7-f8-f12, test-gap-g7-g8-g9, kt424-0, ktest-lock-fix, g2-hardening
+# t2_final=83/83 head=09e69e4a wall_ms=771850
+# t2_prev=81/81 head=f5f39f6d wall_ms=679383
+# t1_g2=84/69/15/0 head=9541e866 wall_ms=704000
+# mutants_all=36/36 killed head=f5f39f6d wall_ms=5073000
+# miri=PASS head=5d916bde wall_ms=7524000
+# soak_x86_64=600/600 errors=0 head=cc405ead
+# l1_full=400k PASS head=2d9135f3 wall_ms=1395000
+# hardening_max=PASS product_3arch=PASS soak_aarch64_smoke=2/2 head=cc405ead
