@@ -39,12 +39,16 @@ KIẾN TRÚC     : (1) 1 Cây Capability/MDB: `KT-417`+`KT-417b`+`KT-417d` p1/2 
                 — Agent 0.
 TASK          : **389** — DONE 381 / PARTIAL 1 (`KT-417d`, 3/5 → 1/2) / READY 0 / BLOCKED 7 (sau khi Agent 0
                 dán khối §1). Lead **không** sửa QUEUE (AGENTS §3).
-ĐANG CHẠY    : **Miri** (`./v2/bin/v2 nightly --only-miri`, sau khi `mutants --all` xong 19:42 UTC) — kết quả
-                điền sau. **Vừa đóng**: `mutants --all --timeout 900` @`f5f39f6d` = **36 chạy / 36 KILLED /
-                0 survived / 0 wrong-reason / 0 stale** (84 m 33 s; `JOURNAL/mutants-2026-11-28/
-                mutants-all-final-36-killed.log`) — lượt `--all` **sạch đầu tiên**. Kế tiếp: (a) chạy nặng
-                **không cần lại** (build-inputs trùng `cc405ead`; chỉ harness+docs đổi); (b) Agent 0 trả lời
-                5 câu; (c) nợ MINOR-6/8/10 + 4 NIT (doc/test, gộp một lượt sau).
+ĐANG CHẠY    : **G2 — nối `hardening-max.sh` vào cổng** (nhánh `task/g2-hardening-gate` @`9541e866`,
+                worktree slot 2): bước 86 `check` = `--selftest` 25 ca (0 QEMU) + bước 87 T2 = 2 leg QEMU
+                `-cpu max`; xoá miễn trừ `check-selftest-wiring.py`; `CHECK_STEPS_EXPECTED` 50→51,
+                `GATE_FAST_EXTRA_EXPECTED` 31→32, `T2_ONLY_STEPS_EXPECTED` 14→15. Đang chạy T0 `v2 check`,
+                rồi T1 → merge → T2 (#5, lý do: thay đổi chính là cổng; cần chứng nhận).
+                **Vừa đóng**: (1) `mutants --all --timeout 900` @`f5f39f6d` = **36/36 KILLED / 0 survived /
+                0 wrong-reason** (84 m 33 s; `JOURNAL/mutants-2026-11-28/`); (2) **Miri PASS 7524 s** @`5d916bde`
+                (`nightly --only-miri`, 19:50:07–21:55:31 UTC; `target-task/nightly/nightly-20261128-195007-5d916bde/`).
+                Kế tiếp sau G2: báo cáo cuối tuần (`reports/TONG-KET-2026-11-28.md`) + dừng mở việc mới
+                trước `00:50 UTC` Thứ 2 (D2-256); Agent 0 trả lời 5 câu; nợ MINOR-6/8/10 + 4 NIT + G1/G5/G10.
 MÁY (sim)     : `size_of::<Machine<…>>()` = **172.424** B [V1:ĐO @`b97c33c1`] / trần **184.832** / pin
                 **196.608**. Chưa đo lại trên `f5f39f6d` (thay đổi chỉ harness/docs + kernel x86_64 ring-3
                 test; kỳ vọng không đổi).
