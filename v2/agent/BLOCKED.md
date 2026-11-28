@@ -1,71 +1,46 @@
 # BLOCKED — ViFastOs v2
 
-Người ghi: **Agent 2** dòng OS. Mỗi mục: task, lý do, chặn bởi ai/cái gì, cần gì để mở.
+Người ghi: **Agent 2** dòng OS (Agent 0 đồng bộ bảng phán quyết khi ban hành `D2-*`). Mỗi mục: task, lý do, chặn bởi ai/cái gì, cần gì để mở.
 Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi nhánh**, không thử lần ba.
 
-> **Cập nhật 2026-11-26 (`D2-262`/`D2-263`)**: **không còn bất kỳ task nào bị chặn kỹ thuật hay chờ duyệt**;
-> toàn bộ gói `Q1..Q7` (`D2-262`) và nợ harness `soak-{aarch64,x86_64}.sh` lộ ở Peak 2 (`D2-263`) đã được
-> Agent 0 **CHỐT DỨT ĐIỂM**, mở khoá **đủ 4/4 slot Đợt `W7b`**: **`KT-417b`**, **`KT-418c`**, **`KT-408d`**
-> và **`KT-408e`** (`READY`, 0 % chồng tệp). Đóng gói `Cap` `56→32 B` (−12 KiB) để bảng VM nằm hạng nhất trong
-> `KernelStore` (không global `static`, không nới pin), giữ trần 25.000 dòng sản phẩm `vifast-core`, tách sạch
-> `KT-417b`/`417d`, `KT-420`/`420b`, `KT-423`/`423b`, khoá parity SSOT cho soak (`tap-parity.sh`) + probe
-> fail-fast `soak-aarch64.sh`, và chỉ thị Lead đóng điểm mù 153 ca host của `step_l0_kernel` đầu khung `10:00 UTC`.
+> **Cập nhật 2026-11-28 (`D2-264`)**: **không còn bất kỳ task nào bị chặn kỹ thuật hay chờ duyệt**;
+> toàn bộ 5 câu trong gói `reports/GOI-DUYET-AGENT0-2026-11-28/` cùng 4 điều chỉnh tối ưu của Agent 0
+> đã được **CHỐT DỨT ĐIỂM**, đồng bộ **+7 task `DONE`** (`W7b`/`W8a`/`W8b`, gồm `KT-417c` đóng đủ 3/3 MAJOR
+> bằng bằng chứng chạy thật tại `5f48f92a`+`cc405ead`), mở khoá ngay **3/4 slot song song Đợt `W8c`**
+> (**`KT-417e`**, **`KT-408f`**, **`KT-420b`**, 0 % chồng tệp, 1 chủ `spec/abi.toml`).
 > Toàn bộ chương trình Đại tu Kiến trúc nằm tại [`KE-HOACH-KIEN-TRUC.md`](../../KE-HOACH-KIEN-TRUC.md)
-> (**47 task** trong dải `KT-400..KT-424`: **32 DONE**, **4 READY**, **11 BLOCKED** thuần theo DAG).
+> (**53 task** trong dải `KT-400..KT-424`: **39 DONE**, **3 READY**, **11 BLOCKED** thuần theo DAG).
 > Toàn bộ mục lịch sử vòng 1 → vòng 25 nằm nguyên văn tại
 > [`archive/BLOCKED-chu-ky-1.md`](archive/BLOCKED-chu-ky-1.md) — **đọc-only**.
 
-## 0. Cập nhật 2026-11-28/29 — chờ duyệt (Agent 0) + nợ cổng đã biết
-
-**Chờ Agent 0 (không phải lỗi kỹ thuật)**: gói [`reports/GOI-DUYET-AGENT0-2026-11-28/`](reports/GOI-DUYET-AGENT0-2026-11-28/README.md)
-gom năm quyết định: tách `KT-417d` p2/2 thành bốn task con; **tái neo hai pin byte** (nếu không,
-`KT-417f` bất khả thi); bảng `VmObjMeta`; `BootCapLayout` và `EP_*`; DoD W9 + đồng bộ `QUEUE`.
-`KT-419`/`KT-419b` tiếp tục chờ `KT-417d` DONE.
-
-**Nợ cổng đã biết (không chặn task nào, ghi để lượt sau đóng)**:
-
-- **G1 phần (b)**: đã thử nối bước boot ảnh `product-all` vào T2 nhưng runner sản phẩm **từ chối**
-  khi cổng đang giữ khoá máy đo (cổng là chủ khoá nhưng runner không đọc uỷ quyền như soak) ⇒ đã
-  **revert** để giữ cây xanh. Cách đóng: cổng export uỷ quyền khoá, runner đọc biến + ca âm biến
-  rỗng, rồi mới nối; cân nhắc đưa ba runner sản phẩm vào `nightly` thay vì T2. Xem
-  [`JOURNAL/g1-product-gate.md`](JOURNAL/g1-product-gate.md).
-- **G5**: bảng pin F3 còn viết tay; **G10**: ba bất biến `syscall_fast` còn thiếu test.
-- **`KT-417c`**: các mục MINOR-6/8/10 và bốn NIT — chỉ tài liệu/test, gộp một lượt sửa sau.
-- **Số đo máy ảo** chưa lấy lại trên HEAD cuối (thay đổi chỉ harness/tài liệu/test ring-3 x86_64).
-
 ## 1. Mục BLOCKED kỹ thuật đang mở
 
-**Không có chặn thiết kế hoặc chặn chờ duyệt** (toàn bộ 11 task `BLOCKED` trong `QUEUE.md` chỉ chờ phụ thuộc DAG: `KT-417d`, `KT-417c`, `KT-419`, `KT-419b`, `KT-420`, `KT-420b`, `KT-421`, `KT-422`, `KT-423`, `KT-423b`, `KT-424`).
+**Không có chặn thiết kế hoặc chặn chờ duyệt** (toàn bộ 11 task `BLOCKED` trong `QUEUE.md` chỉ chờ phụ thuộc DAG: `KT-417f`, `KT-417g`, `KT-417h`, `KT-419`, `KT-419b`, `KT-420c`, `KT-421`, `KT-422`, `KT-423`, `KT-423b`, `KT-424`).
 
-## 1b. Yêu cầu `Q1..Q7` + Nợ soak Peak 2 (2026-11-26) — ĐÃ CHỐT 100 % Ở `D2-262`/`D2-263`
+## 1b. Gói duyệt 2026-11-28 (5 câu chặn + 4 tối ưu Agent 0) — ĐÃ CHỐT 100 % Ở `D2-264`
 
-| # | Yêu cầu | Phán quyết Agent 0 (`D2-262`/`D2-263`) | Task sở hữu |
+| # | Yêu cầu / Phát hiện | Phán quyết Agent 0 (`D2-264`) | Task sở hữu |
 |---|---|---|---|
-| **Q1** | Tách `KT-417b` (6,5–7,5 h > trần 3 h) | **ĐÃ CHỐT**: từ chối mã sai mẫu `KT-417b-1`/`KT-417b-2`; tách đúng regex `^KT-[0-9]+[a-z]?$` thành **`KT-417b`** (≤ 2,5 h, W7b) → **`KT-417d`** (≤ 3 h, W8a) | **`KT-417b`** (`READY`) → **`KT-417d`** |
-| **Q2** | Vị trí bảng VM (dư 120 B / trần `184.832 B`) | **ĐÃ CHỐT (Phương án C, `D2-84`/`KT-312`)**: **từ chối** cả (a) global `static` `.corespace` (phá `Copy`/multi-cluster `S3`/`UntypedStore`) lẫn (b) giảm `MAX_MAPPINGS`. Đóng gói `Cap` `56→32 B` (**−12.288 B**) ở `KT-417b`, rồi đặt bảng VM làm **kiểu liên kết hạng nhất của `KernelStore`** ở `KT-417d` (`~176 KiB ≪ 184.832 B`) | **`KT-417b`** → **`KT-417d`** |
-| **Q3** | Trần 25.000 LOC `vifast-core` (QD §3.15) | **ĐÃ CHỐT (KHÔNG nâng trần)**: giữ nguyên mục tiêu **25.000 dòng sản phẩm `[ƯL]`** loại trừ `*_tests.rs`/`test_lock.rs`/`#[cfg(test)]` (đúng `ViFastOs-v2-thiet-ke.md:700`; hiện `17.128` dòng sản phẩm, dư > 5.400 dòng); R1 ≤ 1.500/tệp giữ cứng | Nguyên tắc chung (`D2-262`) |
-| **Q4** | Gia cố `[boot_caps]` & `spec/abi.toml` (F2/F3/F5/F6) | **ĐÃ CHỐT**: F2a/F2b/F3/F5 đã đóng ở `0f26bebc` (`161ed30`, selftest `19/19`, `boot_caps_layout.rs` 66 B); đóng nốt **F6** (`errors = [...]` cho 13 chữ ký mới + kiểm máy `check_abi.py`) trong cửa sổ `spec/abi.toml` của `KT-417d` | **`KT-417d`** |
-| **Q5** | TAP trên ảnh thật cho Notification chết (F1) | **ĐÃ CHỐT**: duyệt thêm 1 TAP QEMU thật chứng minh `CNode.Revoke` trên `Untyped` chủ gỡ `bound_notification` của TCB & tái bind an toàn sau tái dùng `ObjId` | **`KT-419`** |
-| **Q6** | Đột biến cho 4 method mới + assert 4 delta `ktest_inv` | **ĐÃ CHỐT**: assert đủ 4 delta `mutated`/`rotated`/`bound`/`unbound` trong `ktest_inv.rs::ok18` + thêm 2 đột biến `core-host` vào `mutants.toml` ⇒ `KILLED` | **`KT-417b`** (`READY`) |
-| **Q7** | `persist.sh --crash` không tất định (`records=13`) | **ĐÃ CHỐT**: duyệt mở rộng `PL75` (`MODE_CRASH_MID_WRITE = 3` + `crash_after_writes`) trong `ktest_persist.rs` + `persist_host.py` + `persist.sh` (halt không flush giữa pha 7, bỏ poll `sleep 0.05`, luôn kiểm `partial=1` + replay + dọn tệp dở) | **`KT-408d`** (`READY`) |
-| **Peak 2** | `soak-aarch64` (`46→50`, 971 s) & `soak-x86_64` (`47→50`) lệch TAP (đề xuất `KT-425-soak-tap-sync`) | **ĐÃ CHỐT (`D2-263`)**: từ chối mã sai mẫu `KT-425-soak-tap-sync` & từ chối chỉ vá tay số; mở **`KT-408e`** (`READY` W7b Slot 4, 0 % chồng tệp): đồng bộ + siết bất biến 47..50 (`# smp core:`, `# pan:`, `ok 48/49`, `# smep/smap:`), dựng **`lib/tap-parity.sh`** (khóa `soak==run==kbin` trong `--selftest` chạy mọi T2), và thêm **probe fail-fast** cho `soak-aarch64.sh` (`exit 3` sau ~2 s thay vì đốt 971 s) | **`KT-408e`** (`READY`) |
+| **1** | Tách `KT-417d` p2/2 (11 h `[ƯL]`) & vá DAG | **ĐÃ CHỐT**: chốt `KT-417d` = `DONE` (p1/2: 3/5 mục + đóng cửa sổ `spec/`); tách p2/2 thành **`KT-417e` (`READY`) → `KT-417f` → `KT-417g` → `KT-417h`** (0 chạm `spec/`); chuyển phụ thuộc `KT-419`/`KT-420c` sang `KT-417h`; vá M2 ở `e`, đóng M3 ở `f`, đóng F4 ở `h` | **`KT-417e..h`** |
+| **2** | Tái neo 2 pin byte `Machine` (bảng VM tối thiểu +2.284 B > 172.544) | **ĐÃ CHỐT (KHÔNG nới trần `184.832`/`196.608`)**: giữ chứng minh `Cap == 32 B` & `caps[512] == 16.384 B`; đổi `footprint.rs:335` sang `total ≤ 184_832` **kèm `VmTables ≤ 12_288`**; tái neo `kt408_tests.rs:105` + 10 vị trí harness về cỡ mới đo | **`KT-417f`** |
+| **3** | `VmObjMeta`: bảng riêng hay gộp `Meta`? | **ĐÃ CHỐT (A3)**: bảng riêng hẹp **20 B × `MAX_OBJECTS`** (`256`/`1.024`, **cấm 96**, `const` assert == 20) trong `VmTables<MAP,FLUSH,UNT,NT>`, giữ nguyên `Meta == 48 B` (0 sửa 3 pin `Meta`), tổng `≈ 179.828 B [ƯL]` (headroom `≈ 5.004 B`) | **`KT-417e` → `KT-417f`** |
+| **4** | `BootCapLayout` v2 (3 hay 4 trường) + 17 `EP_*` ((a) hay (b)) + tách `KT-420b` quá tải 3 h | **ĐÃ CHỐT**: **3 trường** (`boot_abi = 2`, 6 B, 1 profile, không thêm trường 4; `IOSpace` tạo lúc chạy) + **PA (a)** giữ `proc_abi.rs` `// LEGACY` & biến `check-boot-abi.py` thành **Ratchet Sunset `EP_NAMES ≤ 17`**; tách **`KT-420b`** (`READY` ngay W8c Slot 3, 2,5 h, gồm `G5` + `# build:` a64/x64) và **`KT-420c`** (`Tcb.Exec` 3 arch + `PageSource` thật + `MmioRegion`/`DmaBuf` an toàn) | **`KT-420b` (`READY`) → `KT-420c`** |
+| **5** | DoD W9 đo được (`driver_files` 23 mục, `unsafe` driver, `EntropyPool` seed) | **ĐÃ CHỐT (PA B)**: `driver_files` **23→15→10→2→0** + khoá mới **`kernel_service_files = 2`** (`{loop_svc.rs, mem_svc.rs}`, mục mới = 0, **`stale=0` sau merge**); chồng tệp có chủ đo bằng `git diff --name-only` (3 tệp dùng chung do Lead sở hữu); mọi driver U-mode giữ **`#![forbid(unsafe_code)]`** qua `MmioRegion`/`DmaBuf` (`v2/user/runtime/`); `EntropyPool` kernel giữ seed HAL (timer jitter/RDRAND/DTB `rng-seed`) | **`KT-420c` → `KT-421..424`** |
+| **6** | Sửa cặp nguyên tử `KT-419` / `KT-419b` (phát hiện Agent 0 theo §4.12) | **ĐÃ CHỐT**: `Frame.MapIo(frame, iospace, iova, rights)` cần cap `IOSpace` (`ViFastOs-v2-thiet-ke.md:377`) ⇒ chuyển **`Frame.{MapIo,UnmapIo}` sang `KT-419b`** cùng `IOSpace.{Attach,Flush}`; `KT-419` tập trung `IrqControl`/`IrqHandler` → `Notification` + MMIO CPU-side (`Frame.Map` `device`) + ca âm #1 + `Q5` | **`KT-419` → `KT-419b`** |
+| **7** | `KT-417c` 3 MAJOR & nợ Audit `G1`/`G5`/`G10` + 7 mục `MINOR/NIT` | **ĐÃ CHỐT**: `KT-417c` = **`DONE` ĐẦY ĐỦ** (3/3 MAJOR đã đóng thật tại `5f48f92a`+`cc405ead`, bỏ gánh nặng #0 khỏi `KT-424`); đóng **`G1` + `G10` + 7 mục doc/test `KT-417c`** bằng **`KT-408f`** (`READY` ngay W8c Slot 2, 2 h); đóng **`G5`** trong **`KT-420b`** | **`KT-408f` (`READY`), `KT-420b` (`READY`)** |
 
-## 2. Nợ kiến trúc còn lại (đều đã gán task có chủ trong `D2-259`/`D2-261`/`D2-262`/`D2-263`)
+## 2. Nợ kiến trúc còn lại (đều đã gán task có chủ trong `D2-259`..`D2-264`)
 
-| Nợ | Trạng thái hiện tại | Task sở hữu (`D2-262`/`D2-263`) |
+| Nợ | Trạng thái hiện tại | Task sở hữu (`D2-264`) |
 |---|---|---|
-| 2 Object/Cap Layer tách đôi (`vifast-core` vs `plat-common::obj` 2.424 LOC / 33 caller) | `KT-417` DONE; tách sạch 2 bước (`Cap` 56→32 B + dời `vm/` rồi nhập `KernelStore` + xoá `[limits.plat]`/`core_foreign.rs`) | **`KT-417b` (`READY`) → `KT-417d`** |
-| Điểm mù `step_l0_kernel` bỏ sót `vifast-core` (137) + `vifast-ktest` (16) = 153 test host | Phát hiện kiểm toán Agent 0 (`v2/bin/lib/steps_gate.sh:8-12`); Lead làm đầu khung `10:00 UTC` + T1 | **Lead đầu `10:00 UTC` (`D2-253`/`D2-262`)** |
-| Lỗi `-cpu max` `VSpace` isolation (`rflags=0x10202 [TF=1]`) + `hardening-max.sh` + `a64 fpu.rs` host | Mở ngay sau `KT-413c` DONE (0 chồng tệp); **không** nới ratchet `B1.1` | **`KT-418c` (`READY`)** |
-| Flake `persist.sh --crash` do poll `sleep 0.05` (`records=13` dưới tải T2) | Duyệt nâng cấp tất định `MODE_CRASH_MID_WRITE` ở `D2-262` | **`KT-408d` (`READY`)** |
-| Lệch SSOT `soak-{aarch64,x86_64}.sh` (`46`/`47` vs `50`) + thiếu probe fail-fast `soak-aarch64` (971 s) | Lộ ở Peak 2 (`becc1756`); đóng vĩnh viễn bằng `lib/tap-parity.sh` + probe fail-fast (`D2-263`) | **`KT-408e` (`READY`)** |
-| `x86_64` GDT `planned` + `syscall`/`sysret` (giữ `int 0x80` & `7C-r13`) + nợ phủ preempt CPL3 (`KT-413c` §6.1) | Chạy W8b song song `KT-419` (chỉ chạm `spec/kernel.toml`) | **`KT-417c`** |
-| Driver & dịch vụ còn trong kernel (`B1`: 3 dep `vifast-net`, 23 tệp driver đóng băng) | Ratchet `B1.1` giữ cứng (`≤ 23`, cấm tăng); `KT-423` đưa về 0; `KT-423b` chứng minh mở rộng NVMe 0 dòng kernel | **`KT-419` → `KT-419b` → `KT-421..KT-423b`** |
-| 17 hằng `EP_*` hardcode + 8 `SLOT_*`/`LOOP_*` + 6 `.vidl` + `Tcb.Exec(elf_frame)` + `# build:` a64/x64 | Tách sạch 2 bước ≤ 3 h: `KT-420` (`.vidl`/`namesrv`/`PageSource`, 0 chạm `v2/kernel/` & `abi.toml`) → `KT-420b` (`boot_abi=2` + `Tcb.Exec` + `# build:`) | **`KT-420` → `KT-420b`** |
+| Bảng VM thứ hai (`vm::Machine<M>`, `static mut MACHINE`, `core_foreign.rs`) + M2/M3/F4 | `KT-417`+`417b`+`417d` p1/2 DONE; tách sạch 4 bước tuần tự 0 chạm `spec/` | **`KT-417e` (`READY`) → `417f` → `417g` → `417h`** |
+| Nợ Audit Test `G1` (4 runner sản phẩm/pmemsave: delegation khoá + `--red-selftest`), `G5` (`check_abi.py` pin tay), `G10` (`syscall_fast`) + 7 mục doc/test `KT-417c` | Mở ngay ở Đợt `W8c` song song `KT-417e`, 0 % chồng tệp | **`KT-408f` (`READY`)** & **`KT-420b` (`READY`)** |
+| `BootCapLayout` v2 (`boot_abi=2`, 3 trường) + 17 `EP_*` Ratchet Sunset + `Tcb.Exec` + `MmioRegion`/`DmaBuf` + `# build:` a64/x64 | `KT-420` DONE; tách sạch 2 bước ≤ 3 h (kéo `KT-420b` lên chạy song song ngay ở W8c!) | **`KT-420b` (`READY`) → `KT-420c` → `KT-421..424`** |
+| `IrqControl`/`IrqHandler` → `Notification` (`Q5`), cặp `IOSpace` + `Frame.{MapIo,UnmapIo}` (`virtio-iommu-pci`), đẩy sạch 21 tệp driver ra User Space | Ratchet `B1.1` giữ cứng (`23` → `15` → `10` → `2` → `0` + `kernel_service_files=2`, `forbid(unsafe_code)`) | **`KT-419` → `KT-419b` → `KT-421..423b`** |
 | Tranh chấp BKL 4 hart (`KT-415`: 0 % → 39,6 % → 93,5 %) + `HartSched::next` (`store.rs:373-380`, `ObjId > 256` General) | **Ngưỡng S3 đã kích hoạt**; tham số hoá `PerHartState`/`HartSched` + khoá Per-Hart + `HartTier2` + `ipc_fastpath` `F1` | **Hậu `KT-424` (#1 `S3`/`F1`)** |
 | Nhánh chết `cfg!(feature="product-net")` ở `riscv64/build.rs:206` (`KT-404c`) | Giữ nguyên có chủ đích — biến mất hoàn toàn khi `KT-421` gỡ `net_svc`/`proc_net` | **`KT-421`** |
 
-*(Các nợ cũ ở Chặng 0, Chặng 1 & W5–W7a đã **ĐÓNG 100 %**: dọn kho v1 `KT-400`, `BootInfo` v1 + DTB/ACPI 3 arch `KT-402/402b`, ratchet `B1.1` + `v2 mutants` git-tree thật `KT-403/408c`, workspace `v2/user/` + `vifast-kbuild` + 3 lockfile + `check-boot-abi` + `N-7` `KT-404/404c/404d`, W^X 4 KiB + `.corespace` NX 3 arch `KT-401/401b`, `CoreObserver`/`PerHartState`/Lõi Kép `KernelStore`/`UntypedStore`/gỡ `vifast-model` + `Machine::now` `KT-405/408/408b/408c/410`, UART RX IRQ + `LD_PRELOAD` `KT-406`, tooling `KT-407`, HAL + `clippy` kernel `KT-409/409b`, `vifast-ktest` + gom 14 bin `KT-411/411b`, SMP 4 hart 3 arch + `N-3` + `Tier2Mailbox` + gỡ 2.162 LOC `sched.rs` x64 `KT-412/413/413b/413c/415`, UEFI `x64`/`a64` `KT-414/414b`, `spec/` ABI sạch + `[boot_caps]` + 4 invocation + F1/F2/F3/F5 `KT-417`, FPU/SIMD + `SMEP`/`SMAP`/`PAN`/`SUM` + `EntropyPool` `KT-418/418b`.)*
+*(Các nợ cũ ở Chặng 0, Chặng 1, W5–W8b & gói audit lớn đã **ĐÓNG 100 %**: dọn kho v1 `KT-400`, `BootInfo` v1 + DTB/ACPI 3 arch `KT-402/402b`, ratchet `B1.1` + `v2 mutants` **36/36 KILLED** `KT-403/408c` + khoá build ktest `f5f39f6d`, `v2/user/` + `vifast-kbuild` + 3 lockfile + `check-boot-abi` + `N-7` `KT-404/404c/404d`, W^X 4 KiB + `.corespace` NX 3 arch `KT-401/401b`, Lõi Kép `KernelStore`/`UntypedStore`/gỡ `vifast-model` + `Machine::now` + `persist --crash` tất định + `lib/tap-parity.sh` `KT-405/408..408e/410`, UART RX IRQ + `LD_PRELOAD` `KT-406`, tooling `KT-407`, HAL + `clippy` kernel + `step_l0_kernel` đủ lõi `KT-409/409b`, `vifast-ktest` + gom 14 bin `KT-411/411b`, SMP 4 hart 3 arch + `N-3` + `Tier2Mailbox` + gỡ 2.162 LOC `sched.rs` x64 `KT-412..413c/415`, UEFI `x64`/`a64` `KT-414/414b`, `spec/` ABI sạch + `Cap` 32 B + `PageTable.{Map,Unmap}` + xoá `[limits.plat]`/shim + Q4 F6 + `x86_64` `syscall`/`sysret` đóng 3/3 MAJOR `KT-417/417b/417d/417c`, FPU/SIMD + `SMEP`/`SMAP`/`PAN`/`SUM` + `hardening-max` vào T2 (G2) `KT-418/418b/418c`, 6 `.vidl` + `namesrv` + `PageSource` `KT-420`, hạ tầng F7/F8/F12 & test-gap G7/G8/G9.)*
 
 ## 3. Giới hạn có văn bản (không phải chặn)
 
@@ -78,7 +53,7 @@ gom năm quyết định: tách `KT-417d` p2/2 thành bốn task con; **tái neo
 ## 4. Chuyển tiếp theo lịch (không phải chặn)
 
 - Kế hoạch phát hành `KT-348` (`v2.0`) đã được **huỷ bỏ (`superseded`, `D2-259`)** theo chỉ đạo của người điều phối.
-- Chương trình Đại tu Kiến trúc ([`KE-HOACH-KIEN-TRUC.md`](../../KE-HOACH-KIEN-TRUC.md), cập nhật `D2-262`/`D2-263`): đã **`DONE` 32/47 task** (Chặng 0 xong 100 %, Chặng 1 xong 100 %, Chặng 2 đã xong 11/17 task, Đợt `W7b` mở sẵn **đủ 4/4 slot `READY`**: `KT-417b`, `KT-418c`, `KT-408d`, `KT-408e`). Không còn cửa sổ nào bị treo chờ duyệt.
+- Chương trình Đại tu Kiến trúc ([`KE-HOACH-KIEN-TRUC.md`](../../KE-HOACH-KIEN-TRUC.md), cập nhật `D2-264`): đã **`DONE` 39/53 task** (Chặng 0 & Chặng 1 xong 100 %, Chặng 2 xong 17/22, Chặng 3 xong `KT-420`, Đợt `W8c` mở sẵn **3/4 slot `READY`**: `KT-417e`, `KT-408f`, `KT-420b`). Không còn cửa sổ nào bị treo chờ duyệt.
 
 ## 5. Lịch sử
 
