@@ -92,6 +92,9 @@ do_check() {
     # 17 `EP_*` + 8 `SLOT_*`/`LOOP_*` + 2 mảng; 1 bước gộp cả `--selftest` (18 ca, chốt bởi
     # `SELFTEST_CASES_EXPECTED`) lẫn kiểm cây thật. Làn E: chỉ đọc, không ghi `target/`, không QEMU.
     lane_step E 85 "khớp boot ABI kernel ↔ userland (KT-404d)" step_boot_abi
+    # **G2 (audit test)** — tự kiểm `hardening-max.sh` (25 ca, 0 QEMU, làn F: chỉ đọc). Hai leg
+    # QEMU `-cpu max` ở bước 87 của T2; miễn trừ trong `check-selftest-wiring.py` đã xoá.
+    lane_step F 86 "selftest hardening -cpu max (KT-418c/G2)" step_hardening_selftest
     # **KT-333a** — chốt số bước `check` (fail-closed): bỏ/thêm một dòng `lane_step` mà không cập
     # nhật `CHECK_STEPS_EXPECTED` ⇒ ĐỎ ngay, không chạy bước nào (AGENTS §6.1, D2-235(5)).
     if [ "$(lane_count)" -ne "$CHECK_STEPS_EXPECTED" ]; then
@@ -103,7 +106,7 @@ do_check() {
     # thuộc `gate --fast`). Không nới `max` lên 72: như trên, việc đó sẽ kéo bước 51 vào lượt
     # đếm của `check`. Đếm riêng bằng `lane_failed`.
     fails="$(lane_fails 40)"
-    fails=$((fails + $(lane_failed 72) + $(lane_failed 73) + $(lane_failed 74) + $(lane_failed 75) + $(lane_failed 78) + $(lane_failed 80) + $(lane_failed 81) + $(lane_failed 82) + $(lane_failed 83) + $(lane_failed 84) + $(lane_failed 85)))
+    fails=$((fails + $(lane_failed 72) + $(lane_failed 73) + $(lane_failed 74) + $(lane_failed 75) + $(lane_failed 78) + $(lane_failed 80) + $(lane_failed 81) + $(lane_failed 82) + $(lane_failed 83) + $(lane_failed 84) + $(lane_failed 85) + $(lane_failed 86)))
     if [ "$fails" -ne 0 ]; then
         echo "v2 check: $fails bước FAIL" >&2
         return 1

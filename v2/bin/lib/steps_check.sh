@@ -148,6 +148,12 @@ step_selftest_lockfile_sync() { step_py "$V2_ROOT/tools/check-lockfile-sync.py" 
 # tự kiểm 11 ca thuần shell, **không** QEMU. Bắt buộc có bước trong cổng (KT-134: script tự kiểm
 # phải có cổng gọi thật).
 step_selftest_run_common() { bash "$V2_ROOT/test/boot/lib/run-common.sh" --selftest; }
+
+# **G2 (audit test 2026-11-28)** — `hardening-max.sh` (KT-418c) có `--selftest` **0 QEMU** (25 ca
+# thuần bash: ca dương + ca âm cho mọi phép kiểm `-cpu max`) nhưng chưa cổng nào gọi, nên
+# `check-selftest-wiring.py` phải miễn trừ tạm thời. Bước này **gọi thật** phần tự kiểm (rẻ, chạy
+# ở cả T1/T2); hai leg QEMU `-cpu max` đi ở bước 87 của T2. Xoá miễn trừ trong checker là bắt buộc.
+step_hardening_selftest() { bash "$V2_ROOT/test/boot/hardening-max.sh" --selftest; }
 # `v2 nightly --selftest` (KT-333b): kế hoạch + đọc/sinh STATUS.md; KHÔNG chạy sim (nên gọi được
 # trong `v2 check`, giữ luật KT-134 "script tự kiểm phải có cổng gọi").
 step_selftest_nightly() { bash "$V2_ROOT/bin/v2" nightly --selftest; }
