@@ -47,7 +47,7 @@ TASK          : **389** — DONE 381 / PARTIAL 1 (`KT-417d`, 3/5 → 1/2) / READ
                 **Vừa đóng**: (1) `mutants --all --timeout 900` @`f5f39f6d` = **36/36 KILLED / 0 survived /
                 0 wrong-reason** (84 m 33 s; `JOURNAL/mutants-2026-11-28/`); (2) **Miri PASS 7524 s** @`5d916bde`
                 (`nightly --only-miri`, 19:50:07–21:55:31 UTC; `target-task/nightly/nightly-20261128-195007-5d916bde/`).
-                Kế tiếp sau G2: báo cáo cuối tuần (`reports/TONG-KET-2026-11-28.md`) + dừng mở việc mới
+                Kế tiếp sau G2: dừng mở việc mới
                 trước `00:50 UTC` Thứ 2 (D2-256); Agent 0 trả lời 5 câu; nợ MINOR-6/8/10 + 4 NIT + G1/G5/G10.
 MÁY (sim)     : `size_of::<Machine<…>>()` = **172.424** B [V1:ĐO @`b97c33c1`] / trần **184.832** / pin
                 **196.608**. Chưa đo lại trên `f5f39f6d` (thay đổi chỉ harness/docs + kernel x86_64 ring-3
