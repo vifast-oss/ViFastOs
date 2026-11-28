@@ -15,6 +15,24 @@ Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi n
 > Toàn bộ mục lịch sử vòng 1 → vòng 25 nằm nguyên văn tại
 > [`archive/BLOCKED-chu-ky-1.md`](archive/BLOCKED-chu-ky-1.md) — **đọc-only**.
 
+## 0. Cập nhật 2026-11-28/29 — chờ duyệt (Agent 0) + nợ cổng đã biết
+
+**Chờ Agent 0 (không phải lỗi kỹ thuật)**: gói [`reports/GOI-DUYET-AGENT0-2026-11-28/`](reports/GOI-DUYET-AGENT0-2026-11-28/README.md)
+gom năm quyết định: tách `KT-417d` p2/2 thành bốn task con; **tái neo hai pin byte** (nếu không,
+`KT-417f` bất khả thi); bảng `VmObjMeta`; `BootCapLayout` và `EP_*`; DoD W9 + đồng bộ `QUEUE`.
+`KT-419`/`KT-419b` tiếp tục chờ `KT-417d` DONE.
+
+**Nợ cổng đã biết (không chặn task nào, ghi để lượt sau đóng)**:
+
+- **G1 phần (b)**: đã thử nối bước boot ảnh `product-all` vào T2 nhưng runner sản phẩm **từ chối**
+  khi cổng đang giữ khoá máy đo (cổng là chủ khoá nhưng runner không đọc uỷ quyền như soak) ⇒ đã
+  **revert** để giữ cây xanh. Cách đóng: cổng export uỷ quyền khoá, runner đọc biến + ca âm biến
+  rỗng, rồi mới nối; cân nhắc đưa ba runner sản phẩm vào `nightly` thay vì T2. Xem
+  [`JOURNAL/g1-product-gate.md`](JOURNAL/g1-product-gate.md).
+- **G5**: bảng pin F3 còn viết tay; **G10**: ba bất biến `syscall_fast` còn thiếu test.
+- **`KT-417c`**: các mục MINOR-6/8/10 và bốn NIT — chỉ tài liệu/test, gộp một lượt sửa sau.
+- **Số đo máy ảo** chưa lấy lại trên HEAD cuối (thay đổi chỉ harness/tài liệu/test ring-3 x86_64).
+
 ## 1. Mục BLOCKED kỹ thuật đang mở
 
 **Không có chặn thiết kế hoặc chặn chờ duyệt** (toàn bộ 11 task `BLOCKED` trong `QUEUE.md` chỉ chờ phụ thuộc DAG: `KT-417d`, `KT-417c`, `KT-419`, `KT-419b`, `KT-420`, `KT-420b`, `KT-421`, `KT-422`, `KT-423`, `KT-423b`, `KT-424`).
