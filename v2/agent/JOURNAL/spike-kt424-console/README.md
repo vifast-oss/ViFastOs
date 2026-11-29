@@ -77,6 +77,12 @@ khung U-mode cũng nguyên tử với dòng kernel, prompt **không** bị trễ
 U-mode nguyên tử. Còn lại duy nhất đã biết: dòng **> 256 B** bị chia khối (cùng lớp, xác suất thấp),
 không có call site kernel nào in > 256 B ở đường soak kiểm.
 
+### T2 trên nhánh — **PASS 84/84 (failed=0)**
+`gate --fast` @`9693e12c` trong worktree (target dir trong cây): **`registered=84 ran=84 failed=0`**,
+895,2 s, `inputs=7f8a8da27f98a371 dirty=0`. Toàn bộ bước T2-only (ktest, wake dep-info, product G1,
+hardening, soak-shallow, ca âm git-guard…) xanh — khác lượt T2 trên `spike/kt424-console` trước đó
+(1 đỏ **môi trường** worktree lồng). ⇒ Chỉ còn **T2 trên main** sau khi merge (bắt buộc theo §6.1).
+
 ## Việc còn thiếu để nghiệm thu task thật (sau khi quyết)
 
 - T1/T2 trên **main** (bắt buộc — chạm đường in đa hart).

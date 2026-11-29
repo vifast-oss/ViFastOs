@@ -44,8 +44,9 @@ Nhánh **`spike/kt424-console`** @ `586b9597`: buffer dòng theo hart + khoá IR
 trang; text ảnh −2.476 B). Base chạy lại xanh 39/39.
 
 **Bản đầy đủ** trên nhánh **`spike/kt424-console3` @ `9693e12c`** (gồm cả đường U-mode
-`DebugPutStr`): **T1 PASS** + **soak-aarch64 1000/1000 lỗi=0** (`BUILD_ID=839af49c38a2002c`).
-Cần Agent 0 duyệt thay đổi kỳ vọng test (TAP 6) → merge → **T2 trên main**. Chi tiết
+`DebugPutStr`): **T1 PASS**, **T2 nhánh PASS 84/84 (failed=0)**, **soak-aarch64 1000/1000 lỗi=0**
+(`BUILD_ID=839af49c38a2002c`). Chỉ còn: Agent 0 duyệt thay đổi kỳ vọng test (TAP 6) → merge →
+**T2 trên main**. Chi tiết
 [`JOURNAL/spike-kt424-console/`](JOURNAL/spike-kt424-console/README.md).
 
 **Bản trước** (chưa có U-mode) nhánh **`spike/kt424-console2` @ `2720ce0f`**: TAP 6 đo
