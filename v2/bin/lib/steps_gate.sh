@@ -11,9 +11,15 @@ step_l0_kernel() {
     # **Không** chép số test viết tay (bản cũ ghi số đã stale): bằng chứng là dòng `# L0: … N test`
     # do cổng in (sàn `L0_TESTS_MIN` trong `consts.sh`) và log T2 gần nhất trong `v2/agent/JOURNAL/`.
     # 0 bước cổng mới: cùng lệnh `cargo test`.
+    # **KT-00 (2026-11-29, W8c)** — `vifast-core` có ca khẳng định **delta** trên bộ đếm toàn cục
+    # (`invoke::stats()`) mà `STATS_LOCK` chỉ phủ ca tự giữ khoá; chạy đa luồng làm ca khác lệch
+    # (`capalloc_tests::cnode_ca_am_ma_loi` đỏ 5≠3 trên T1 KT-408f dù 0 đổi mã core). Đây **cùng
+    # lớp** đã vá ở `l0_test_parallel` (`V2_TEST_ONE=vifast_core`, `4f6acb02`) nhưng bước này lọt.
+    # Một test-thread cho cả lượt kernel workspace: các ca nhỏ, chi phí không đáng kể; **không** nới
+    # khẳng định nào.
     "$CARGO" test --manifest-path "$V2_ROOT/kernel/Cargo.toml" \
         -p vifast-plat-common -p vifast-plat-aarch64 -p vifast-plat-x86_64 \
-        -p vifast-plat-riscv64-logic -p vifast-core -p vifast-ktest
+        -p vifast-plat-riscv64-logic -p vifast-core -p vifast-ktest -- --test-threads=1
 }
 step_l1() {
     local t0 t1 out
