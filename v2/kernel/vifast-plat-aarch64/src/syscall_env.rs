@@ -139,12 +139,25 @@ impl SyscallEnv for Aarch64Env {
             return Err(u64::from(KError::NotMapped.id()));
         }
         // **KT-339** — transcript: hash FNV-1a của **đúng** các byte đã in (không đọc thêm gì).
+        // **KT-424** — gom theo khối 128 B rồi ghi **một lần** `pl011::write_bytes` (nguyên tử với
+        // dòng kernel hart khác); vẫn đọc/hash từng byte như cũ, không đổi nội dung transcript.
+        const CHUNK: usize = 128;
         let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        let mut buf = [0u8; CHUNK];
+        let mut filled = 0usize;
         for index in 0..len {
             let byte = asm::read_u8(ptr + index);
             hash ^= u64::from(byte);
             hash = hash.wrapping_mul(0x100_0000_01b3);
-            let _ = pl011::write_byte(byte);
+            buf[filled] = byte;
+            filled += 1;
+            if filled == CHUNK {
+                let _ = pl011::write_bytes(&buf[..CHUNK]);
+                filled = 0;
+            }
+        }
+        if filled != 0 {
+            let _ = pl011::write_bytes(&buf[..filled]);
         }
         #[cfg(feature = "ktest")]
         crate::k5cap::observe_hash(hash, len);

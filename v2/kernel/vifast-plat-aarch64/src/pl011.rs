@@ -389,6 +389,19 @@ pub fn write_str(s: &str) -> usize {
     dropped
 }
 
+/// Ghi **một khối byte** ra UART dưới [`UART_FLUSH`] (không qua buffer dòng) — dùng cho đường
+/// `DebugPutStr` của U-mode: mỗi lần gọi syscall là một khối nguyên tử với dòng kernel của hart
+/// khác, và **không** trễ prompt (không chờ `\n`).
+///
+/// IRQ-disable trong vùng găng cùng lý do [`write_str`]: handler trên **cùng hart** cũng có thể in.
+/// Trả số byte rơi khi UART kẹt (trần `TX_WAIT_LIMIT` của [`write_byte`]).
+pub fn write_bytes(bytes: &[u8]) -> usize {
+    let irq = IrqState::save_and_disable();
+    let dropped = flush_bytes(bytes);
+    irq.restore();
+    dropped
+}
+
 /// Ghi nốt phần dòng **chưa** kết thúc `\n` của hart đang chạy ra UART (prompt/spinner không
 /// newline). Trả số byte rơi (0 = đủ, hoặc không có gì chờ).
 ///
