@@ -24,6 +24,17 @@ Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi n
 - **`KT-417c`**: 7 mục MINOR/NIT đã đóng ở `KT-408f`.
 - Chờ Agent 0: lật 3 task W8c sang `DONE` và mở **`W8d` (`KT-417f`)**; không còn chặn kỹ thuật nào khác.
 
+## 0c. Hai điểm lộ khi chạy nặng W8c (2026-11-29) — cần Agent 0 mở task
+
+1. **Log aarch64 bị chen byte giữa các hart** (phát hiện ở soak-aarch64 `999/1000`): `pl011::write_str`
+   không giữ khoá, nhiều hart in đồng thời (IPI handler, hart phụ) ⇒ thỉnh thoảng dòng bằng chứng bị
+   chẻ đôi. Guest chạy đúng; đỏ là do **checker đòi một dòng**. Cần task sửa **tính nguyên tử ghi
+   console** (khoá IRQ-safe hoặc buffer theo dòng) + ca âm in đa hart; **không** nới checker soak.
+   Bằng chứng: [`JOURNAL/soak-aarch64-interleave-2026-11-29/`](JOURNAL/soak-aarch64-interleave-2026-11-29/).
+2. **`soak-x86_64 -cpu max` không chạy được**: probe `rc=124` ngay sau TAP 13 khi `V2_X64_CPU=max` —
+   đúng nợ `CR4.SMAP` + `IrqMcsLock` đã ghi trong `hardening-max.sh` (đề xuất `KT-418d`). Đây là lý do
+   profile `soak-x86_64-max` của nightly chưa từng đạt 1000; **không** phải hồi quy W8c.
+
 ## 1. Mục BLOCKED kỹ thuật đang mở
 
 **Không có chặn thiết kế hoặc chặn chờ duyệt** (toàn bộ 11 task `BLOCKED` trong `QUEUE.md` chỉ chờ phụ thuộc DAG: `KT-417f`, `KT-417g`, `KT-417h`, `KT-419`, `KT-419b`, `KT-420c`, `KT-421`, `KT-422`, `KT-423`, `KT-423b`, `KT-424`).

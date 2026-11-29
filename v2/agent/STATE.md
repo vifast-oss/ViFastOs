@@ -32,14 +32,22 @@ KIẾN TRÚC     : (1) 1 Cây Capability/MDB: `KT-417`+`KT-417b`+`KT-417d` p1/2 
                 3 arch DONE. **Audit**: **G1/G2/G5/G7/G8/G9/G10 + F7/F8/F12 đã đóng**; không còn nợ audit cổng.
 TASK          : **395 task** — **DONE (381)** / **3 READY** (W8c vừa giao, chờ Agent 0 lật) / **11 BLOCKED** DAG.
                 `BLOCKED` thuần DAG: `KT-417f/g/h`, `KT-419`, `KT-419b`, `KT-420c`, `KT-421..424`.
-ĐANG CHẠY    : **`nightly --all`** (L1-full 400k + Miri + `mutants --all` + soak 3 arch + `-cpu max` + **3 ảnh
-                sản phẩm của G1**) trên `d04f3c9f` — bằng chứng nặng mới vì `build-inputs` đã đổi
-                (`b15fc2f6` → `e5bcd045`). Kết quả điền sau. **Dừng mở task/sub-agent mới trước `00:50 UTC`
-                Thứ 2** (`D2-256`); chuỗi kế: `W8d` (`KT-417f`) → `W8e/g/f` → `W9`.
+ĐANG CHẠY    : (không). **Chạy nặng W8c xong** (`JOURNAL/heavy-20261129/`): L1-full 400k PASS, Miri PASS,
+                mutants **36/36 KILLED**, soak-riscv64 **1000/1000**, soak-x86_64 **600/600 lỗi=0**, 3 ảnh sản phẩm
+                aarch64/x86_64/pmemsave PASS, product-riscv64 + hardening trong T2 PASS.
+                **Hai điểm có tên**: soak-aarch64 **999/1000** (1 boot đỏ do log UART chen byte — defect log,
+                `JOURNAL/soak-aarch64-interleave-2026-11-29/`); `soak-x86_64 -cpu max` **TỪ CHỐI ĐO** do nợ
+                `-cpu max`/SMAP đã biết (đề xuất `KT-418d`). Không có hồi quy W8c.
+                **Dừng mở task/sub-agent mới trước `00:50 UTC` Thứ 2** (`D2-256`); chờ Agent 0 lật `W8c` DONE,
+                mở `W8d` (`KT-417f`) + xử hai điểm trên; chuỗi kế: `W8e/g/f` → `W9`.
 MÁY (sim)     : `size_of::<Machine<…>>()` = **172.424** B (KT-417e giữ nguyên; `Cap=32`, `Meta=48`,
                 `VmObjMeta=20`, `VmTables<64,16,4,256>=7.400`) / trần **184.832** / pin **196.608**.
-CHẠY NẶNG     : Bằng chứng cũ (`09e69e4a`, `build-inputs=b15fc2f6`: soak 600/600, L1-full 400k, mutants 36/36,
-                Miri 7524 s, hardening, product 3 arch) **hết áp dụng** cho HEAD hiện tại vì `build-inputs` đổi
-                sau W8c (spec/ABI, kernel, tools) — đang chạy lại `nightly --all` trên `d04f3c9f`.
+CHẠY NẶNG     : **29/11 trên cây W8c** (`build-inputs=e5bcd045`, T2 @`d04f3c9f`; nightly/nặng trên
+                `53ad370f`/`cb776706` — chỉ khác commit tài liệu): L1-full **400k PASS** (1441 s), **Miri PASS**
+                (7519 s), **mutants 36/36 KILLED** (5143 s), soak-riscv64 **1000/1000** (247 s), soak-aarch64
+                **999/1000** (1 log interleave — defect có tên), soak-x86_64 **600/600 lỗi=0**, 3 ảnh sản phẩm
+                PASS; `soak-x86_64 -cpu max` **TỪ CHỐI ĐO** (nợ `-cpu max`/SMAP đã biết). Chi tiết
+                `JOURNAL/heavy-20261129/README.md`. Bằng chứng cũ (`09e69e4a`, `build-inputs=b15fc2f6`)
+                **hết áp dụng** — đã thay bằng lượt này.
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===
 ```
