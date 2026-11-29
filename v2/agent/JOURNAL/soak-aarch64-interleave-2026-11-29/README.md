@@ -52,6 +52,21 @@ có** (`targets=0xe expected=3 acks=3 ok=1`), chỉ là không còn trên **mộ
 ⇒ Lớp lỗi **có trước** W8c; W8c chỉ làm nó **lộ** vì lần đầu chạy soak aarch64 đủ 1.000 boot với
 checker dòng tuyệt đối.
 
+## Gợi ý thiết kế cho task sửa (để Agent 0 chốt phạm vi)
+
+1. **Khoá UART IRQ-safe**: `static LOCK` + `IrqState::save_and_disable()` (đã có trong
+   `plat-aarch64/src/irq_lock.rs`) trong một hàm `with_uart_lock(|| …)`; **không** dùng spin khoá
+   thường vì handler IPI in khi đang giữ IRQ.
+2. **Dòng nguyên tử**: `core::fmt::Write` của `Console` hiện chuyển **từng mảnh** (`write_str` nhiều
+   lần cho một `writeln!`) ⇒ khoá từng mảnh vẫn có thể chen **giữa** hai mảnh của hai hart. Cần
+   format **trọn dòng** vào buffer trên stack (vd. `ArrayVec`/`String` của `vifast-traceformat`
+   hoặc `heapless`) rồi **một** lần `write_str` dưới khoá. Ca âm: 2 hart in song song 1.000 dòng,
+   mọi dòng phải khớp mẫu (test host được nếu tách phần format).
+3. **Panic/đường chết**: dùng `try_lock` + bỏ khoá khi panic để không treo `PANIC`/`halt`; ghi rõ
+   hành vi khi UART kẹt (`TX_WAIT_LIMIT` đã có).
+4. **Không** nới checker soak, **không** retry lấy xanh; bằng chứng = soak-aarch64 `1000/1000` sau
+   khi vá + T2 (chạm kernel/layout không, nhưng chạm in ấn — vẫn cần T2 theo thói quen an toàn).
+
 ## Phân loại trung thực
 
 - **Không** phải T-INFRA (không phải máy/QEMU treo): guest chạy đúng, bằng chứng đúng nội dung.
