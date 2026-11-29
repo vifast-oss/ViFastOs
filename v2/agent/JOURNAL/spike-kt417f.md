@@ -22,13 +22,13 @@ Bảng phân bố 4 dòng VM: `vm_mappings[64]`=1.024, `vm_flushes[16]`=256, `vm
 - **T0**: 149 test `vifast-core` + 10 `vifast-ktest` xanh (1 test-thread); check/clippy 3 target; fmt
   sạch; `v2 t0` PASS; `v2 check` EXIT=0.
 - **T1** `gate --dev` trên nhánh: **PASS** `85/69/16/0` (684 s).
-- **T2** `gate --fast` trên nhánh (chạy trong worktree, target dir trong cây):
-  **84/84 bước, 1 đỏ = `ca âm git-guard song song (R5)`** — lỗi **môi trường lồng worktree**
-  (`git worktree add` từ trong worktree: `failed to read .git/worktrees/kt85neg…/commondir`), không
-  liên quan mã; bước này xanh khi T2 chạy ở cây chính (bằng chứng W8c). Bước **product-all riscv64
-  (G1) PASS** 38,2 s (pin `parts=30 sum=179824` đúng), wake dep-info PASS (target dir trong cây),
-  hardening PASS. Lượt T2 đầu (target dir ngoài cây) đỏ 2 bước do `E_DEPINFO_OUTSIDE` +
-  `vifast-fsutil` — **lỗi thiết lập đo, không phải mã**; đã chạy lại đúng cách (1 lượt, để phân loại).
+- **T2** `gate --fast` trên nhánh (chạy trong worktree, target dir trong cây), **lượt 2**:
+  **`registered=84 ran=84 failed=0` — PASS** (895→ 748 s mỗi lượt; log `t2-kt417f-r2.log`). Lượt
+  đầu có 1 đỏ **môi trường** (`ca âm git-guard song song` — tạo worktree lồng trong worktree,
+  `failed to read …/commondir`), không liên quan mã; lượt chạy lại sạch hoàn toàn. Bước
+  **product-all riscv64 (G1) PASS** (pin `parts=30 sum=179824` đúng), wake dep-info PASS,
+  hardening PASS. Lượt T2 rất đầu (target dir **ngoài** cây) đỏ 2 bước do `E_DEPINFO_OUTSIDE` +
+  `vifast-fsutil` — lỗi thiết lập đo, không phải mã.
 - ⇒ Khi `W8d` mở: merge `c6fd9f0b` → **T2 trên main** (bắt buộc, bằng chứng của main).
 
 ## Cần Agent 0 xác nhận (3 điểm)

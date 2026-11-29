@@ -72,8 +72,8 @@ trên main + `soak-aarch64 1000/1000` (checker không nới) mới tính nghiệ
 
 Nhánh **`spike/kt417f`** @ `c6fd9f0b` (đã commit, **chưa hợp nhất**): `type Vm`/`VM_EMPTY` cho 2 store,
 `Machine<S,O>` mang `vm`, `FOOTPRINT_PARTS` 30, tái neo pin 172.424→**179.824** + 10 vị trí runner;
-T0/T1 xanh, T2 nhánh **84/84 với 1 đỏ môi trường** (`git-guard song song` khi lồng worktree — xanh ở
-cây chính). Chi tiết + số đo: [`JOURNAL/spike-kt417f.md`](JOURNAL/spike-kt417f.md).
+T0/T1 xanh, **T2 nhánh PASS `84/84 failed=0`** (lượt chạy lại sạch; lượt đầu chỉ đỏ môi trường
+worktree lồng). Chi tiết + số đo: [`JOURNAL/spike-kt417f.md`](JOURNAL/spike-kt417f.md).
 
 Cần Agent 0: (1) lật `W8c` DONE + mở `W8d`; (2) xác nhận **pin byte thứ 3** `tls_tests.rs`; (3) xác
 nhận 2 trần General mới chốt (`GENERAL_VM_BUDGET=32 KiB`, `GENERAL_MODEL_BUDGET=640 KiB`) và 8 B bộ
