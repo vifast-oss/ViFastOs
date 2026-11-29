@@ -141,7 +141,7 @@ const W_RDX: usize = 12;
 const W_RAX: usize = 14;
 /// Ô `rip` (CPU đẩy — lệnh kế tiếp `int 0x80`).
 const W_RIP: usize = 17;
-/// Ô `cs` (CPU đẩy — `0x1B` nếu vào từ ring 3).
+/// Ô `cs` (CPU đẩy — `USER_CS` = `0x23` nếu vào từ ring 3; `0x1B` là user **data** sau KT-417c).
 const W_CS: usize = 18;
 /// Ô `rflags` (CPU đẩy).
 const W_RFLAGS: usize = 19;
@@ -196,7 +196,7 @@ static EXIT_CODE: AtomicU64 = AtomicU64::new(NO_U64);
 static YIELDS: AtomicU64 = AtomicU64::new(0);
 /// Số `int 0x80` đã vào dispatcher (bằng chứng CPL3 thật).
 static SYSCALLS: AtomicU64 = AtomicU64::new(0);
-/// `true` ⇔ đã thấy ít nhất một `cs = 0x1B` (thật sự từ CPL3).
+/// `true` ⇔ đã thấy ít nhất một `cs = USER_CS` (`0x23` — thật sự từ CPL3).
 static SAW_USER_CS: AtomicBool = AtomicBool::new(false);
 
 /// `true` ⇔ rig shell/procsrv đã dựng (handler `int 0x80` định tuyến sang [`dispatch`]).
@@ -795,7 +795,7 @@ fn prepare_and_run(console: &mut Console, fresh: bool) -> ! {
                 console,
                 "PANIC: shellpath: UART RX IRQ không sẵn sàng (KT-406)"
             );
-            asm::halt(6)
+            asm::halt(asm::halt_code::UART_RX_NOT_READY)
         }
     }
 

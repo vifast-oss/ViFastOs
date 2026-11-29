@@ -21,7 +21,7 @@
 //!        │    → TAP 1..7 (gdt/idt loaded + int3/ud2/#PF/#GP/unknown)
 //!        │    → LAPIC (SVR/TPR) → IOAPIC (mask hết) → timer (LVT + initial count)
 //!        │    → `sti` → TAP 8..11 (lapic id, ioapic, timer ticks, timer eoi) → `cli`
-//!        │    → TSS.RSP0 = stack syscall riêng → `iretq` xuống ring 3 (CS=0x1B, SS=0x23, IF=1)
+//!        │    → TSS.RSP0 = stack syscall riêng → `iretq` xuống ring 3 (CS=0x23, SS=0x1B, IF=1)
 //!        │    ↓
 //!        │  ring 3: ghi stack user → `int 0x80` DebugPutStr → handler in chuỗi user
 //!        │    → TAP 12/13 + `# umode: ring3 ran nr=12 ret=14` → `iretq` về ring 3
