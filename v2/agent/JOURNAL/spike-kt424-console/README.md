@@ -45,6 +45,23 @@ nghiệm thu phải quyết một trong hai (Agent 0):
 2. **Ép `high_entry` nằm gọn một trang** (linker script/`link_section` + align 4096) — chạm
    layout/linker ⇒ T2 + bằng chứng ảnh mới; không đẹp bằng (1).
 
+## KẾT QUẢ SAU KHI SỬA CHECK (nhánh `spike/kt424-console2` @ `2720ce0f`)
+
+Nhánh thứ hai = `586b9597` (console) + commit `2720ce0f` **sửa check độc lập trang**:
+`asm::translate_el1_read(va)` (`AT S1E1R` + `isb` + `mrs par_el1`, PAR.F ⇒ `None`, đo **phần cứng**
+trang chứa PC), `highentry.rs` TAP 6 = `entry_ok && pc_ok && pc_high` (trang entry vẫn software-walk,
+thêm đo thật trang PC; PC phải nửa cao). Đo được `high_entry` = **6.116 B** (> 4 KiB) nên **option 2
+(align trang) không cứu được** — check cũ buộc phải sửa.
+
+| Bằng chứng | Kết quả |
+|---|---|
+| **T1** `gate --dev` @`2720ce0f` | **PASS `85/69/16/0`** (680,6 s) — `QEMU aarch64` xanh, TAP 50/50 |
+| **soak-aarch64 1000 × 3** @`2720ce0f` | **PASS 1000/1000, lỗi=0** (878 s), `BUILD_ID=b1b59727d5681474` sha256 `4dfa2e78…`, đủ 1000 tệp log khác rỗng, kbd 1001/1001, tcp 1001/1001 |
+
+⇒ Defect gốc (chen byte) **hết** với checker dòng tuyệt đối **không nới** (chạy đúng 1000 boot như
+lượt đỏ 999/1000 trước đó). Còn thiếu: T2 trên **main** sau khi Agent 0 duyệt (chạm đường in +
+kỳ vọng test), và quyết `DebugPutStr` U-mode / dòng > 256 B.
+
 ## Việc còn thiếu để nghiệm thu task thật (sau khi quyết)
 
 - T1/T2 trên **main** (bắt buộc — chạm đường in đa hart).
