@@ -19,6 +19,16 @@
 | product-riscv64 (`product-all`) | **PASS** trong T2 bước 88 (34,9 s) | `JOURNAL/t2-20261128/t2-gate-fast-w8c-d04f3c9f.log` |
 | hardening `-cpu max` (2 leg) | **PASS** trong T2 bước 87 | cùng log T2 |
 
+## Phụ lục — thử tái hiện hiện tượng `--all` chỉ chạy 3 bước (09:18 UTC 29/11)
+
+Lượt `--all` lúc 04:25 UTC chỉ chạy 3 bước (l1/miri/mutation) dù `--dry-run` hiện 10. Lượt thử 09:18
+UTC (cùng lệnh, cùng HEAD `9fded9d1`) **không tái hiện**: `plan.tsv` đúng **10 dòng**
+(l1, miri, mutation, 4 soak, 3 product). Đã dừng ngay sau khi đọc plan (không chạy bước nào, xoá
+bằng chứng dở). ⇒ Hiện tượng **chưa tái hiện được**, không đủ dữ liệu kết luận; bằng chứng nặng
+vẫn dùng các lượt tách (L1/Miri/mutants ở lượt 04:25; soak/product ở lượt riêng) — cùng fingerprint
+`build-inputs=e5bcd045`. Nếu tái diễn, thêm kiểm cứng trong `nightly_run` (đếm dòng plan so với
+số bước kỳ vọng) — **chưa làm** vì cần một task/T2 riêng.
+
 ## Kết luận trung thực
 
 - Phủ **đủ** các phép đo nặng theo §6.3 cho W8c **trừ hai điểm có tên**:
