@@ -43,7 +43,12 @@ Nhánh **`spike/kt424-console`** @ `586b9597`: buffer dòng theo hart + khoá IR
 `(pc>>12)==(expect_va>>12)` nên **vỡ khi layout dịch** (`high_entry` từ offset 0xa80 → 0xfe4, hàm vắt
 trang; text ảnh −2.476 B). Base chạy lại xanh 39/39.
 
-**Đã làm thay đổi (1) và chứng minh** trên nhánh **`spike/kt424-console2` @ `2720ce0f`**: TAP 6 đo
+**Bản đầy đủ** trên nhánh **`spike/kt424-console3` @ `9693e12c`** (gồm cả đường U-mode
+`DebugPutStr`): **T1 PASS** + **soak-aarch64 1000/1000 lỗi=0** (`BUILD_ID=839af49c38a2002c`).
+Cần Agent 0 duyệt thay đổi kỳ vọng test (TAP 6) → merge → **T2 trên main**. Chi tiết
+[`JOURNAL/spike-kt424-console/`](JOURNAL/spike-kt424-console/README.md).
+
+**Bản trước** (chưa có U-mode) nhánh **`spike/kt424-console2` @ `2720ce0f`**: TAP 6 đo
 bằng phần cứng `AT S1E1R` trang chứa PC (`high_entry` = 6.116 B nên align trang **không** cứu được);
 **T1 PASS 85/69/16/0** + **soak-aarch64 1000/1000 lỗi=0** (878 s, checker không nới) — hết defect
 chen byte. Cần Agent 0 duyệt **thay đổi kỳ vọng test** rồi merge → **T2 trên main**. Chi tiết

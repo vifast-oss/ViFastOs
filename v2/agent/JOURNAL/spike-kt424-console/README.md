@@ -62,6 +62,21 @@ thêm đo thật trang PC; PC phải nửa cao). Đo được `high_entry` = **6
 lượt đỏ 999/1000 trước đó). Còn thiếu: T2 trên **main** sau khi Agent 0 duyệt (chạm đường in +
 kỳ vọng test), và quyết `DebugPutStr` U-mode / dòng > 256 B.
 
+## BẢN ĐẦY ĐỦ (nhánh `spike/kt424-console3` @ `9693e12c`) — đã đóng cả đường U-mode
+
+Thêm commit `9693e12c`: `pl011::write_bytes(&[u8])` (IRQ-disable + `UART_FLUSH`, **không** qua buffer
+dòng) và `syscall_env::put_str` gom **khối 128 B** rồi ghi một lần (vẫn đọc/hash FNV từng byte) ⇒
+khung U-mode cũng nguyên tử với dòng kernel, prompt **không** bị trễ chờ `\n`.
+
+| Bằng chứng | Kết quả |
+|---|---|
+| **T1** `gate --dev` @`9693e12c` | **PASS `85/69/16/0`** (757,5 s) |
+| **soak-aarch64 1000 × 3** @`9693e12c` | **PASS `1000/1000 lỗi=0`** (903 s), `BUILD_ID=839af49c38a2002c` sha256 `afe6aa1c…` |
+
+⇒ Bản đầy đủ gồm 3 phần: (a) buffer dòng/hart, (b) check TAP 6 đo phần cứng `AT S1E1R`, (c) khối
+U-mode nguyên tử. Còn lại duy nhất đã biết: dòng **> 256 B** bị chia khối (cùng lớp, xác suất thấp),
+không có call site kernel nào in > 256 B ở đường soak kiểm.
+
 ## Việc còn thiếu để nghiệm thu task thật (sau khi quyết)
 
 - T1/T2 trên **main** (bắt buộc — chạm đường in đa hart).
