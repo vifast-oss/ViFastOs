@@ -71,7 +71,7 @@ fn boot_caps_profile_ba_truong_trong_dai_hop_le_va_phan_biet() {
     assert_eq!(caps.len(), 3, "BootCapLayout có đúng 3 cap boot");
     for (name, value) in ["self_tcb", "self_cspace", "ns_ep"].iter().zip(caps) {
         assert!(
-            value >= 1 && value < BOOT_CAPS_NONE_CSPACE,
+            (1..BOOT_CAPS_NONE_CSPACE).contains(&value),
             "{name} = {value} ngoài 1..=0xFFFE (0 = CS_SELF, 0xFFFF = sentinel vắng)"
         );
     }
