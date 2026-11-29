@@ -7,7 +7,8 @@
 #
 # Ba cổng ngân sách chép **cùng** logic: cộng `.data/.sdata/.bss/.sbss` từ `llvm-size -A`, đọc
 # `e_machine` của ELF, phân nhánh **nhãn** (`*-product` < 65.536 B; `*-product-shell` ≤ 262.144 B;
-# còn lại 262.144 B), cổng `.corespace ≥ 184.792 B` (D2-252) và in một dòng `# image=…`. Ba bản
+# còn lại 262.144 B), cổng `.corespace ≥ budget_common_MACHINE` (D2-252: `size_of::<Machine>()`,
+# KT-417f = 179.824 B) và in một dòng `# image=…`. Ba bản
 # chép lệch nhau một chút (tên trường, cỡ `.corespace` chỉ có ở aarch64/x86_64) nên **cùng một
 # ảnh** cho ba dòng khác nhau — người đọc phải nhớ mỗi arch in gì.
 #
@@ -21,7 +22,7 @@
 #   budget_common_TOTAL          262.144 B  trần hiến định `.data+.bss` (mọi ảnh)
 #   budget_common_PRODUCT         65.536 B  ảnh sản phẩm tối giản `*-product`: **nhỏ hơn** (strict)
 #   budget_common_PRODUCT_SHELL  262.144 B  ảnh `*-product-shell`: **≤**
-#   budget_common_MACHINE        172.424 B  `.corespace` NOLOAD phải ≥ `size_of::<Machine>()`
+#   budget_common_MACHINE        179.824 B  `.corespace` NOLOAD phải ≥ `size_of::<Machine>()`
 #
 # Không có hàm nào nới ngưỡng; ba hằng số trên là nguồn duy nhất, runner không khai lại.
 #
@@ -51,7 +52,7 @@ _BUDGET_COMMON_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 budget_common_TOTAL=$((256 * 1024))          # 262.144 B [TK] — QD §3.5, D2-72 Q5
 budget_common_PRODUCT=$((64 * 1024))         # 65.536 B — D2-243/D2-244 (ảnh sản phẩm tối giản)
 budget_common_PRODUCT_SHELL=$((256 * 1024))  # 262.144 B — D2-250 (ảnh product-shell)
-budget_common_MACHINE=172424                 # D2-84/D2-252 + KT-417b: size_of::<vifast_core::Machine>()
+budget_common_MACHINE=179824                 # D2-84/D2-252 + KT-417f: size_of::<vifast_core::Machine>() (172424 + VmTables 7400)
 # `e_machine` của 3 arch (ELF header, offset 0x12, LE 2 byte) — dùng cho ca kiểm/runner.
 budget_common_EM_X86_64=62
 budget_common_EM_AARCH64=183
@@ -218,7 +219,7 @@ budget_common_check_line() {
     [ "$image" = "$want" ] || return 1
     [ "$budget" = "$(budget_common_label_budget "$want")" ] || return 1
     budget_common_budget_ok "$mb" "$want" || return 1
-    # D2-252: nhãn product-shell phải có `.corespace ≥ 184.792` NOLOAD.
+    # D2-252: nhãn product-shell phải có `.corespace ≥ budget_common_MACHINE` NOLOAD.
     if budget_common_label_needs_marker_scan "$want"; then
         budget_common_corespace_gate "${corespace:-0}" || return 1
     fi
@@ -299,10 +300,11 @@ budget_common_selftest() {
     else
         _bc_bad "dòng thiếu 'budget=' mà parse vẫn nhận"
     fi
-    # (7) `.corespace` gate: 172.424 ⇒ nhận; 172.423/0 ⇒ từ chối (KT-417b: `Cap` 56→32 B).
-    if budget_common_corespace_gate 172424 && ! budget_common_corespace_gate 172423 &&
+    # (7) `.corespace` gate: 179.824 ⇒ nhận; 179.823/0 ⇒ từ chối (KT-417f: bảng VM vào Machine;
+    # pin cũ 172424 + `VmTables<64,16,4,256>` 7400 B).
+    if budget_common_corespace_gate 179824 && ! budget_common_corespace_gate 179823 &&
         ! budget_common_corespace_gate 0; then
-        _bc_ok ".corespace gate: ≥172.424 nhận; 172.423/0 từ chối"
+        _bc_ok ".corespace gate: ≥179.824 nhận; 179.823/0 từ chối"
     else
         _bc_bad ".corespace gate sai"
     fi

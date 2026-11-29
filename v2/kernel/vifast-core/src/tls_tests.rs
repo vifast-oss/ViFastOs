@@ -345,6 +345,11 @@ fn set_tls_khi_ready_van_ghi_duoc() {
 /// Tổng sau **cả hai**: `194520 + 512 − 10240 = 184792` B — pin `196608` **vẫn không đổi**
 /// (headroom **11.816**). Phép tính là **đại số có dấu** (tăng có ghi, **giảm có ghi**),
 /// không phải nới ngưỡng.
+///
+/// **KT-417b** — `Cap` 56 → 32 B ⇒ `−24 × MAX_CAPS(512) = −12.288` ⇒ **172.424** B.
+/// **KT-417f** — bảng VM vào `Machine` (`type Vm`, `D2-264` mục 3) ⇒ `+size_of::<VmTables<64,
+/// 16, 4, 256>>() = +7.400` ⇒ **179.824** B. Pin `196608` **vẫn không đổi** (headroom **6.784**):
+/// vẫn là **đại số có dấu** trên cùng một mốc `PIN_CU` — thêm khoản thì phải khai khoản.
 #[test]
 fn pin_machine_tang_dung_8_byte_moi_tcb() {
     const PIN_CU: usize = 188_872;
@@ -377,6 +382,10 @@ fn pin_machine_tang_dung_8_byte_moi_tcb() {
     /// →bit `flags`) ⇒ **giảm** `24 × MAX_CAPS(512) = 12.288 B`. Ngữ nghĩa **không đổi**,
     /// `Copy` giữ nguyên, 0 `unsafe`, 0 global `static`; **không** nới pin `196608`.
     const KT417B_GIAM_MOI_CAP: usize = 24;
+    /// **KT-417f** — bảng VM (`S::Vm`) vào `Machine`: `+size_of::<VmTables<64, 16, 4, 256>>()`.
+    /// Lấy **trực tiếp** từ kiểu (không gõ tay 7.400) để phép tính tự đỏ nếu cỡ bảng VM đổi mà
+    /// không ai cập nhật kế toán. Pin `196608` **không** nới.
+    const KT417F_THEM_VM: usize = core::mem::size_of::<crate::vm::VmTables<64, 16, 4, 256>>();
     let them = core::mem::size_of::<Machine>() as isize - PIN_CU as isize;
     let tcb = core::mem::size_of::<TcbData>();
     let msg = core::mem::size_of::<crate::ipc::Message>();
@@ -385,7 +394,8 @@ fn pin_machine_tang_dung_8_byte_moi_tcb() {
         + KT309_THEM_MOI_TCB * crate::MAX_TCBS
         + KT309_THEM_MOI_MSG * crate::MAX_QUEUED_MESSAGES
         + KT309_THEM_SCALAR
-        + KT311_THEM_MOI_TCB * crate::MAX_TCBS) as isize;
+        + KT311_THEM_MOI_TCB * crate::MAX_TCBS
+        + KT417F_THEM_VM) as isize;
     let giam = (KT312_GIAM_MOI_META * crate::MAX_OBJECTS
         + KT405_GIAM_RONG
         + KT417B_GIAM_MOI_CAP * crate::MAX_CAPS) as isize;
@@ -403,7 +413,7 @@ fn pin_machine_tang_dung_8_byte_moi_tcb() {
         KT309_THEM_MOI_TCB * crate::MAX_TCBS,
         KT309_THEM_MOI_MSG * crate::MAX_QUEUED_MESSAGES,
         KT309_THEM_SCALAR,
-        KT311_THEM_MOI_TCB * crate::MAX_TCBS,
+        KT311_THEM_MOI_TCB * crate::MAX_TCBS + KT417F_THEM_VM,
         giam,
         tinh,
         u8::from(them == tinh),
@@ -413,6 +423,7 @@ fn pin_machine_tang_dung_8_byte_moi_tcb() {
         them, tinh,
         "tăng pin phải đúng 8 B (TLS) + 24 B (IPC buffer) + 8 B (extra_caps_dst) × MAX_TCBS \
          + 128 B × MAX_QUEUED_MESSAGES + 16 B (hai bộ đếm) + 8 B (entry) × MAX_TCBS \
+         + size_of::<VmTables<64,16,4,256>>() (KT-417f: bảng VM vào Machine) \
          − 40 B × MAX_OBJECTS (KT-312) − 80 B (KT-405: PerHartState +48, HartSched.len −64, \
          EndpointCore −256, QueuedMsg.next +192) − 24 B × MAX_CAPS (KT-417b: Cap 56 → 32 B)"
     );
@@ -422,11 +433,12 @@ fn pin_machine_tang_dung_8_byte_moi_tcb() {
             + KT309_THEM_MOI_TCB * crate::MAX_TCBS
             + KT309_THEM_MOI_MSG * crate::MAX_QUEUED_MESSAGES
             + KT309_THEM_SCALAR
-            + KT311_THEM_MOI_TCB * crate::MAX_TCBS) as isize
+            + KT311_THEM_MOI_TCB * crate::MAX_TCBS
+            + KT417F_THEM_VM) as isize
             - (KT312_GIAM_MOI_META * crate::MAX_OBJECTS
                 + KT405_GIAM_RONG
                 + KT417B_GIAM_MOI_CAP * crate::MAX_CAPS) as isize,
-        "KT-282 + KT-309 + KT-311 (tăng) và KT-312 (giảm) là **toàn bộ** phần lệch so với mốc KT-74"
+        "KT-282 + KT-309 + KT-311 + KT-417f (tăng) và KT-312 + KT-405 + KT-417b (giảm) là **toàn bộ** phần lệch so với mốc KT-74"
     );
     // **KT-312** — `Meta` phải đúng 48 B: nếu ai thêm lại `Option<usize>` vào `Meta`, phép
     // tính trên lệch ngay (không có chỗ "trôi").

@@ -11,7 +11,7 @@
 //! **phân bố byte** để test pin và KT-61 đối chiếu trước khi link; bất biến
 //! `sum(bytes) + scalars + padding == size_of::<Machine>()` được test pin kiểm.
 
-use core::mem::size_of;
+use core::mem::{size_of, size_of_val};
 
 use crate::machine::{
     Machine, MAX_CAPS, MAX_ENDPOINTS, MAX_HARTS, MAX_NOTIFICATIONS, MAX_OBJECTS,
@@ -23,20 +23,38 @@ use crate::objstate::{
 };
 use crate::observer::{CoreObserver, TestObserver};
 use crate::store::StaticStore;
+// **`KT-417f`** — bốn dòng bảng VM (`vm_mappings`/`vm_flushes`/`vm_untypeds`/`vm_obj_meta`).
+// Dùng `size_of_val` trên một `VmTables::EMPTY` cục bộ nên **không** phải gọi tên các kiểu
+// `Mapping`/`Flush`/`Untyped` (chúng `pub(crate)` trong `vm/objects.rs`/`vm/arena.rs`).
+use crate::vm::VmTables;
+use crate::vm::{
+    MAX_FLUSHES as VM_MAX_FLUSHES, MAX_MAPPINGS as VM_MAX_MAPPINGS,
+    MAX_UNTYPEDS as VM_MAX_VM_UNTYPEDS,
+};
 
-/// Số thành phần của báo cáo [`Footprint`] (26 bảng/mảng; scalar + padding tính riêng).
+/// Số thành phần của báo cáo [`Footprint`] (**30** bảng/mảng; scalar + padding tính riêng).
 ///
 /// **KT-405**: 29 → 26 — bốn bảng rời `sched[8]`/`mail[8]`/`published[8]`/`tlb_pending[8]` gộp
 /// thành **một** `perhart[8]` ([`crate::PerHartState`]); ba bảng oracle vẫn là ba phần
 /// (`obs.*`, `[0; 3]` với `NoopObserver`).
-pub const FOOTPRINT_PARTS: usize = 26;
+///
+/// **KT-417f**: 26 → **30** — bốn dòng bảng VM (`D2-264` mục 3): `vm_mappings[64]`,
+/// `vm_flushes[16]`, `vm_untypeds[4]`, `vm_obj_meta[256]`. Phần thứ tư gánh **luôn** 4 bộ đếm
+/// của `VmTables` (`n_untypeds`/`n_flushes`/`next_id`/`next_asid`, 8 B) để **phân hoạch** khối
+/// `vm` được trọn vẹn — nhờ vậy `padding ≤ 8 B` vẫn là phép kiểm **thật** (không có trường nào
+/// bị bỏ sót), còn `scalars` giữ nguyên `311` (pin `kt60_core_parity` phía sim).
+pub const FOOTPRINT_PARTS: usize = 30;
 
 /// Phân bố byte **tĩnh** của [`Machine`] (D2-84). `bytes[i]` là `size_of::<[T; N]>()` của
 /// từng bảng; `scalars` là tổng các trường đếm/cờ; `padding` là byte đệm/đuôi `repr(Rust)`:
 /// `sum(bytes) + scalars + padding == total == size_of::<Machine>()`.
+///
+/// **`KT-417f`** — dòng `vm_obj_meta[256]` là bảng A3 20 B × 256 **cộng** 4 bộ đếm của
+/// `VmTables` (8 B), nhờ vậy bốn dòng bảng VM **phân hoạch trọn** khối `vm` và `padding` vẫn
+/// đúng nghĩa là "phần chưa kể" (0 sửa `scalars` = 311).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Footprint {
-    /// Tên 29 thành phần (cùng thứ tự `bytes`).
+    /// Tên 30 thành phần (cùng thứ tự `bytes`).
     pub names: [&'static str; FOOTPRINT_PARTS],
     /// Byte của từng thành phần.
     pub bytes: [usize; FOOTPRINT_PARTS],
@@ -63,6 +81,20 @@ impl<S: crate::store::KernelStore, O: CoreObserver> Machine<S, O> {
     pub fn footprint_of() -> Footprint {
         // **KT-405** — ba phần oracle/test do observer sở hữu (`[0; 3]` với `NoopObserver`).
         let obs_parts = O::footprint_parts();
+        // **KT-417f** — bốn phần bảng VM. `footprint_of` báo phân bố của mô hình **Mission**
+        // (23 dòng cũ cũng đã dùng biên `MAX_*`), nên dùng **biên bảng VM Mission**
+        // (`VmTables<64, 16, 4, 256>`). Bốn phần **phân hoạch trọn** khối `vm`: phần thứ tư gánh
+        // bảng A3 20 B × 256 **và** 4 bộ đếm `n_untypeds`/`n_flushes`/`next_id`/`next_asid` (8 B).
+        let vm =
+            VmTables::<VM_MAX_MAPPINGS, VM_MAX_FLUSHES, VM_MAX_VM_UNTYPEDS, MAX_OBJECTS>::EMPTY;
+        let vm_mappings = size_of_val(&vm.mappings);
+        let vm_flushes = size_of_val(&vm.flushes);
+        let vm_untypeds = size_of_val(&vm.untypeds);
+        let vm_metas = size_of_val(&vm.metas);
+        let vm_total =
+            size_of::<VmTables<VM_MAX_MAPPINGS, VM_MAX_FLUSHES, VM_MAX_VM_UNTYPEDS, MAX_OBJECTS>>();
+        let vm_obj_meta = vm_total - (vm_mappings + vm_flushes + vm_untypeds);
+        debug_assert!(vm_obj_meta >= vm_metas, "vm_obj_meta phải chứa bảng A3");
         let bytes = [
             size_of::<[crate::arena::Region; MAX_UNTYPEDS]>(),
             size_of::<[crate::machine::Meta; MAX_OBJECTS]>(),
@@ -90,6 +122,10 @@ impl<S: crate::store::KernelStore, O: CoreObserver> Machine<S, O> {
             size_of::<[u16; MAX_WAIT_NODES]>(),
             size_of::<[u16; WAITADDR_BUCKETS]>(),
             size_of::<[u16; WAITADDR_BUCKETS]>(),
+            vm_mappings,
+            vm_flushes,
+            vm_untypeds,
+            vm_obj_meta,
         ];
         // 20 × usize + 18 × u64 (9 bộ đếm cũ + 3 bộ đếm chuyển cap KT-63 + `tlb_seq`/
         // `tlb_local_flushes`/`tlb_remote_posts`/`tlb_serviced` của KT-64 + 2 bộ đếm extra cap
@@ -97,6 +133,9 @@ impl<S: crate::store::KernelStore, O: CoreObserver> Machine<S, O> {
         // oracle (`pair_hits`/`forbidden_hits`/`finalise_log`) đã sang observer ⇒ `bytes` 29 → 26
         // dòng, nhưng **không** trường vô hướng nào rời `Machine` (`finalise_overflow` ở lại) ⇒
         // `scalars` **311 không đổi** (pin `kt60_core_parity` phía sim).
+        // **KT-417f**: bảng VM là **một** trường `vm: S::Vm`; 4 bộ đếm của nó nằm **trong** khối
+        // đó nên được gán cho dòng `vm_obj_meta[256]` (không phải `scalars`) ⇒ `scalars` **vẫn
+        // 311**, và `sum(bytes) + scalars + padding == total` giữ nguyên nghĩa.
         let scalars = 20 * size_of::<usize>()
             + 18 * size_of::<u64>()
             + size_of::<u16>()
@@ -132,6 +171,10 @@ impl<S: crate::store::KernelStore, O: CoreObserver> Machine<S, O> {
                 "wait_free[64]",
                 "wait_buckets[64]",
                 "wait_buckets_tail[64]",
+                "vm_mappings[64]",
+                "vm_flushes[16]",
+                "vm_untypeds[4]",
+                "vm_obj_meta[256]",
             ],
             bytes,
             scalars,
@@ -287,6 +330,29 @@ mod tests {
         println!("{:28} {:>8}", "padding", f.padding);
         println!("{:28} {:>8}", "TOTAL", f.total);
         assert_eq!(sum + f.scalars + f.padding, f.total);
+        // **KT-417f** — bốn dòng cuối là **phân hoạch trọn** khối `vm` (`padding ≤ 8 B` chỉ có
+        // nghĩa nếu khối này không bị bỏ sót trường nào):
+        assert_eq!(
+            f.names[FOOTPRINT_PARTS - 4..],
+            [
+                "vm_mappings[64]",
+                "vm_flushes[16]",
+                "vm_untypeds[4]",
+                "vm_obj_meta[256]"
+            ],
+            "4 dòng bảng VM phải đúng tên/thứ tự (KT-417f)"
+        );
+        let vm_rows = f.bytes[FOOTPRINT_PARTS - 4..].iter().sum::<usize>();
+        assert_eq!(
+            vm_rows,
+            size_of::<VmTables<VM_MAX_MAPPINGS, VM_MAX_FLUSHES, VM_MAX_VM_UNTYPEDS, MAX_OBJECTS>>(),
+            "4 dòng bảng VM phải phủ trọn size_of::<VmTables<64,16,4,256>>()"
+        );
+        assert_eq!(
+            f.bytes[FOOTPRINT_PARTS - 1] - size_of::<[crate::vm::VmObjMeta; MAX_OBJECTS]>(),
+            8,
+            "dòng vm_obj_meta[256] phải gánh đúng 8 B bộ đếm của VmTables (4 trường)"
+        );
         // F5 reviewer-kt60 (D2-85c): padding ≤ 8 B — nếu lớn hơn, bảng đã bỏ sót trường và
         // tổng sẽ "đúng" một cách vô nghĩa.
         assert!(
@@ -299,6 +365,12 @@ mod tests {
 
     /// **KT-417b** — `Cap` phải **32 B** (`D2-262` `Q2(c)`, khuôn `KT-312`/`D2-84`: vượt pin ⇒
     /// **tối ưu cấu trúc, KHÔNG nâng pin**).
+    ///
+    /// **KT-417f** — **tái neo pin** (KHÔNG nới trần): `KT-417b` giữ pin tạm
+    /// `total ≤ 184.832 − 12.288 = 172.544` để chứng minh đã thu hồi 12 KiB **trước khi** nạp
+    /// bảng VM (`D2-262` `Q2(c)`). Nay bảng VM đã vào `Machine` nên pin đúng là trần KT-312
+    /// **`total ≤ 184.832`** **kèm** `size_of::<VmTables<64,16,4,256>>() ≤ 12_288`: bảng VM vừa
+    /// trọn trong **chính** 12.288 B mà `Cap` 56→32 B trả lại.
     ///
     /// Trước `KT-417b` mỗi `Cap` chiếm **56 B** vì ba trường `Option` không có niche:
     /// `Option<CapId>` (8 B), `Option<SlotRef>` (**24 B** = `cnode` 8 + `slot` 8 + cờ 8),
@@ -319,10 +391,10 @@ mod tests {
         let cap = size_of::<crate::machine::Cap>();
         let table = size_of::<[crate::machine::Cap; MAX_CAPS]>();
         let total = size_of::<Machine>();
-        println!(
-            "# kt417b cap: Cap={cap} caps[{MAX_CAPS}]={table} Machine={total} \
-             (truoc: 56 / 28672 / 184712)"
-        );
+        // **KT-417f** — bảng VM Mission nay nằm **trong** `Machine`; đo riêng để chứng minh nó
+        // vừa trọn 12.288 B thu hồi từ `Cap` (`D2-264` mục 3).
+        let vm =
+            size_of::<VmTables<VM_MAX_MAPPINGS, VM_MAX_FLUSHES, VM_MAX_VM_UNTYPEDS, MAX_OBJECTS>>();
         assert_eq!(cap, 32, "KT-417b: size_of::<Cap>() phải 32 B (đo {cap})");
         assert_eq!(
             table,
@@ -330,11 +402,20 @@ mod tests {
             "caps[{MAX_CAPS}] phải 32 x {MAX_CAPS} = {} B (đo {table})",
             32 * MAX_CAPS
         );
-        // Trần KT-312 **không** nới; đồng thời phải **giảm** thật (không phải "đổi chỗ").
         assert!(
-            total <= 184_832 - 12_288,
-            "KT-417b: Machine {total} > {} (thu hồi < 12.288 B)",
-            184_832 - 12_288
+            vm <= crate::store::STATIC_VM_BUDGET,
+            "KT-417f/M3: VmTables<64,16,4,256> = {vm} B > {} B (không vừa 12.288 B thu hồi từ Cap)",
+            crate::store::STATIC_VM_BUDGET
+        );
+        // Trần KT-312 **không** nới (`184.832`), và pin tạm `184.832 − 12.288` của `KT-417b` đã
+        // được **tái neo** đúng nghĩa: bảng VM vừa trọn trong phần đã thu hồi.
+        assert!(
+            total <= 184_832,
+            "KT-417b + KT-417f: Machine {total} > 184832 (trần KT-312, KHÔNG nới)"
+        );
+        println!(
+            "# kt417b cap: Cap={cap} caps[{MAX_CAPS}]={table} vm={vm} Machine={total} \
+             (truoc: 56 / 28672 / 184712; 172424 truoc bang VM)"
         );
     }
 
