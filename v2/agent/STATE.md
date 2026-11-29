@@ -32,7 +32,9 @@ KIẾN TRÚC     : (1) 1 Cây Capability/MDB: `KT-417`+`KT-417b`+`KT-417d` p1/2 
                 3 arch DONE. **Audit**: **G1/G2/G5/G7/G8/G9/G10 + F7/F8/F12 đã đóng**; không còn nợ audit cổng.
 TASK          : **395 task** — **DONE (381)** / **3 READY** (W8c vừa giao, chờ Agent 0 lật) / **11 BLOCKED** DAG.
                 `BLOCKED` thuần DAG: `KT-417f/g/h`, `KT-419`, `KT-419b`, `KT-420c`, `KT-421..424`.
-ĐANG CHẠY    : (không). **Chạy nặng W8c xong** (`JOURNAL/heavy-20261129/`): L1-full 400k PASS, Miri PASS,
+ĐANG CHẠY    : (không). **Spike `KT-417f` (W8d) sẵn sàng**: nhánh `spike/kt417f` @ `c6fd9f0b`,
+                T0/T1 xanh, T2 nhánh 84/84 (1 đỏ môi trường worktree lồng), pin mới **179.824** — chờ
+                Agent 0 mở `W8d` + xác nhận 3 điểm (`JOURNAL/spike-kt417f.md`, BLOCKED §0d); chưa hợp nhất main. **Chạy nặng W8c xong** (`JOURNAL/heavy-20261129/`): L1-full 400k PASS, Miri PASS,
                 mutants **36/36 KILLED**, soak-riscv64 **1000/1000**, soak-x86_64 **600/600 lỗi=0**, 3 ảnh sản phẩm
                 aarch64/x86_64/pmemsave PASS, product-riscv64 + hardening trong T2 PASS.
                 **Hai điểm có tên**: soak-aarch64 **999/1000** (1 boot đỏ do log UART chen byte — defect log,
