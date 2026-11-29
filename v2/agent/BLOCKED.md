@@ -35,6 +35,17 @@ Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi n
    đúng nợ `CR4.SMAP` + `IrqMcsLock` đã ghi trong `hardening-max.sh` (đề xuất `KT-418d`). Đây là lý do
    profile `soak-x86_64-max` của nightly chưa từng đạt 1000; **không** phải hồi quy W8c.
 
+## 0d. Spike `KT-417f` (W8d) đã sẵn sàng — chờ duyệt (2026-11-29)
+
+Nhánh **`spike/kt417f`** @ `c6fd9f0b` (đã commit, **chưa hợp nhất**): `type Vm`/`VM_EMPTY` cho 2 store,
+`Machine<S,O>` mang `vm`, `FOOTPRINT_PARTS` 30, tái neo pin 172.424→**179.824** + 10 vị trí runner;
+T0/T1 xanh, T2 nhánh **84/84 với 1 đỏ môi trường** (`git-guard song song` khi lồng worktree — xanh ở
+cây chính). Chi tiết + số đo: [`JOURNAL/spike-kt417f.md`](JOURNAL/spike-kt417f.md).
+
+Cần Agent 0: (1) lật `W8c` DONE + mở `W8d`; (2) xác nhận **pin byte thứ 3** `tls_tests.rs`; (3) xác
+nhận 2 trần General mới chốt (`GENERAL_VM_BUDGET=32 KiB`, `GENERAL_MODEL_BUDGET=640 KiB`) và 8 B bộ
+đếm nằm trong dòng `vm_obj_meta`. Khi mở: merge → **T2 trên `main`** (bắt buộc).
+
 ## 1. Mục BLOCKED kỹ thuật đang mở
 
 **Không có chặn thiết kế hoặc chặn chờ duyệt** (toàn bộ 11 task `BLOCKED` trong `QUEUE.md` chỉ chờ phụ thuộc DAG: `KT-417f`, `KT-417g`, `KT-417h`, `KT-419`, `KT-419b`, `KT-420c`, `KT-421`, `KT-422`, `KT-423`, `KT-423b`, `KT-424`).
