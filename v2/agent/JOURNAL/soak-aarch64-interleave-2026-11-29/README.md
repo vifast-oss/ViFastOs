@@ -39,6 +39,19 @@ có** (`targets=0xe expected=3 acks=3 ok=1`), chỉ là không còn trên **mộ
   KT-420b chỉ thêm dòng `# build:`; KT-408f chỉ chạm plat-x86_64. Lớp lỗi này **có trước** W8c
   (in đa hart trong test), chỉ nay mới lộ vì soak aarch64 đủ 1.000 boot + checker dòng tuyệt đối.
 
+## Xác nhận "có trước W8c" bằng git (không suy đoán)
+
+`git log` của đường ghi console/hart:
+
+- `v2/kernel/vifast-plat-aarch64/src/pl011.rs` — lần cuối `KT-406` (`6c1accd5`), **trước** W8c.
+- `v2/kernel/vifast-kbin-aarch64/src/{smpcore.rs,trap.rs}` — lần cuối `KT-412` (`85e87451`) / `KT-338c`
+  (`4d86ba7a`), **trước** W8c.
+- Trong `124b84cd..HEAD`, tệp aarch64 duy nhất bị W8c chạm là `vifast-kbin-aarch64/src/main.rs`
+  (`KT-420b` thêm dòng `# build:` **trước** khi SMP bật, hart 0) — không đổi đường ghi đa hart.
+
+⇒ Lớp lỗi **có trước** W8c; W8c chỉ làm nó **lộ** vì lần đầu chạy soak aarch64 đủ 1.000 boot với
+checker dòng tuyệt đối.
+
 ## Phân loại trung thực
 
 - **Không** phải T-INFRA (không phải máy/QEMU treo): guest chạy đúng, bằng chứng đúng nội dung.
