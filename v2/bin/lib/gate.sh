@@ -105,6 +105,10 @@ do_gate_fast() {
         # **không** vào `commit`/`dirty=`/`build-inputs` ⇒ T2 xanh trên cây khác commit.
         v2_preflight_t2 || return 1
         measure_lock_enter "gate --fast (T2)" || return 1
+        # **KT-408f / D2-264** — cổng là **chủ khoá** máy đo; uỷ quyền cho tiến trình con chạy
+        # sản phẩm/đo (product-*.sh, pmemsave-ring.sh) qua đúng cơ chế `V2_MEASURE_LOCK_DELEGATED_BY`
+        # của `measure-lock.sh` (chỉ con của chính cổng này qua được; env rỗng/sai PID vẫn TỪ CHỐI).
+        export V2_MEASURE_LOCK_DELEGATED_BY="$$"
         # **F12/F13/F11** — **khoá đo** của lượt T2, in **một** dòng ngay đầu cổng (trước bước nào):
         # `commit=<full> build-inputs=<hex|unknown> dirty=<0|1> untracked=<n> toolchain=<…>
         # seeds=1000`, kèm `# measure-key-override:` nếu có biến đổi điều kiện đo. Dữ liệu
@@ -171,6 +175,9 @@ do_gate_fast() {
     lane_step sau6 79 "QEMU virtio-gpu x86_64 + ca âm không GPU (KT-337/KT-333c)" step_gpu_x86_64
     # **G2 (audit test)** — hardening `-cpu max` thật (x86_64 SMEP/SMAP + aarch64 PAN), ~60 s.
     lane_step sau6 87 "QEMU hardening -cpu max (KT-418c/G2)" step_hardening_max
+    # **G1 (KT-408f/D2-264)** — boot ảnh sản phẩm hợp nhất riscv64 (`product-all` + 3 ca âm) trong
+    # T2; 3 runner còn lại (aarch64/x86_64/pmemsave) vào `nightly --soak` (bước phase `product`).
+    lane_step sau6 88 "QEMU product-all riscv64 (KT-408f/G1)" step_product_riscv64
     lane_step C 64 "selftest validator gpu (KT-263)" step_gpu_red
     lane_step B 66 "selftest soak aarch64 (KT-265)" step_a64_soak_selfcheck
     lane_step D 67 "selftest budget aarch64 (KT-265)" step_a64_budget
