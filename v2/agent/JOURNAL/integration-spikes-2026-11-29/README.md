@@ -21,9 +21,21 @@ Nhánh `spike/integration` = 3 merge commit (`8c100aa8`, `8f5b34c2`, `2f30e7b4`)
 | **T2** `gate --fast` (target trong cây) | **PASS `84/84 failed=0`** (780 s) — gồm ktest riscv64, product G1 (pin `parts=30 sum=179824`), hardening, wake dep-info, git-guard |
 | **soak-aarch64 1000 × 3** | **PASS `1000/1000 lỗi=0`** (903 s), `BUILD_ID=22790a207b255e84` sha256 `2e022d66…` |
 
-⇒ Ba thay đổi **tương thích và cùng xanh** trên một cây; nếu Agent 0 duyệt cả ba, chỉ cần merge
-`spike/integration` vào `main` rồi chạy **T2 trên main** (bắt buộc theo §6.1) là xong. Nếu duyệt
-từng phần, merge từng nhánh như cũ (đã có bằng chứng riêng từng nhánh).
+### Batch nặng cuối tuần (sau T1/T2) — tất cả xanh
+
+| Phép đo @`2f30e7b4` | Kết quả |
+|---|---|
+| **L1-full 400k** (`l1-tier.sh --tier full`) | **PASS** 1401 s, 24/24 task phủ đủ seed (`heavy-int-l1-full.log`) |
+| **soak-x86_64 600 × 3** | **PASS `600/600 lỗi=0`** (`heavy-int-soak-x64.log`) |
+| **`mutants --all`** | **PASS — 36/36 KILLED**, survived=0, wrong-reason=0, stale=0 (4803 s, `heavy-int-mutants.log`) |
+| **soak-aarch64 1000 × 3** | **PASS `1000/1000 lỗi=0`** (903 s, `BUILD_ID=22790a20…`) |
+
+Bỏ **Miri** có lý do: ba thay đổi không đụng mô hình bộ nhớ/UB (asm `AT S1E1R` không chạy dưới Miri;
+không thêm `unsafe`), nên Miri không phủ thêm gì cho tập này.
+
+⇒ Ba thay đổi **tương thích và cùng xanh** trên một cây (T1 + T2 + L1-full + 2 soak + mutants); nếu
+Agent 0 duyệt cả ba, chỉ cần merge `spike/integration` vào `main` rồi chạy **T2 trên main** (bắt buộc
+theo §6.1) là xong. Nếu duyệt từng phần, merge từng nhánh như cũ (đã có bằng chứng riêng từng nhánh).
 
 ## Nợ còn lại (không đổi)
 

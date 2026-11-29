@@ -39,7 +39,7 @@ Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi n
 
 Ba spike (`KT-417f`, `KT-417g`, `KT-424`) hợp nhất **không xung đột** trên nhánh `spike/integration`;
 đã chạy trên cây hợp nhất: `v2 check` rc=0, **T1 PASS `85/69/16/0`**, **T2 PASS `84/84 failed=0`**,
-**soak-aarch64 1000/1000 lỗi=0**. Nếu Agent 0 duyệt cả ba: merge nhánh này vào `main` → chạy **T2
+**L1-full 400k PASS**, **soak-aarch64 1000/1000**, **soak-x86_64 600/600**, **mutants 36/36 KILLED**. Nếu Agent 0 duyệt cả ba: merge nhánh này vào `main` → chạy **T2
 trên main** là xong (bằng chứng riêng từng nhánh vẫn còn nếu duyệt từng phần). Chi tiết
 [`JOURNAL/integration-spikes-2026-11-29/`](JOURNAL/integration-spikes-2026-11-29/README.md).
 
