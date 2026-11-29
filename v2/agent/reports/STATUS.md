@@ -7,10 +7,12 @@
 - nguồn số đo: khối `scope=` bên dưới, trích nguyên văn từ log tóm tắt của chính lần chạy
   (`v2/agent/JOURNAL/nightly/<run-id>/summary.log`); commit log cùng tệp này.
 
-```text scope=nightly/nightly-20261128-195007-5d916bde/summary.log
-# nightly run=nightly-20261128-195007-5d916bde head=5d916bde dirty=0
-# flags=--only-miri
-# started=2026-11-28T19:50:07Z ended=2026-11-28T21:55:31Z
-# step=miri rc=0 wall_ms=7524000 label=Miri (tập chọn KT-17/KT-23..KT-43, D2-47(a)) log=step-1-miri.log
+```text scope=nightly/nightly-20261129-042530-53ad370f/summary.log
+# nightly run=nightly-20261129-042530-53ad370f head=53ad370f dirty=0
+# flags=--all (L1-full + Miri + đột biến + soak; N=1000/1000/600/600; runs=3; profile=mặc định (4 bước KT-348, trước KT-347b))
+# started=2026-11-29T04:25:30Z ended=2026-11-29T08:20:33Z
+# step=l1 rc=0 wall_ms=1441000 label=L1-full (hợp đồng K6: 100.000 seed × smp 1,2,4,8 = 400.000) log=step-1-l1.log
+# step=miri rc=0 wall_ms=7519000 label=Miri (tập chọn KT-17/KT-23..KT-43, D2-47(a)) log=step-2-miri.log
+# step=mutation rc=0 wall_ms=5143000 label=Đột biến (`v2 mutants --all`: 24 mục = selfbreak + 23 đột biến / 43 khai báo đã thay thế, §9.9) log=step-3-mutation.log
 # result=PASS
 ```
