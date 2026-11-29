@@ -8,9 +8,10 @@ Khối dưới là **nguồn trạng thái hiện tại duy nhất**: lead và s
 Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đổi định dạng hai dòng mốc.
 
 ```
-=== KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-11-29 13:30 JST / 04:30 UTC (Lead: W8c xong, T2 PASS 84/84 @`d04f3c9f`) ===
-HEAD          : `d04f3c9f` (cây đo của T2). **T2 PASS 84/84** (`# gate-steps registered=84 ran=84 skipped=0
-                failed=0`, `# gate-wall 813556 ms`; 04:10:39–04:24:15 UTC).
+=== KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-11-30 07:35 JST / 22:35 UTC (Lead: W8c + 3 spike + nhánh hợp nhất sẵn sàng; chờ Agent 0) ===
+HEAD          : `b2eb13bd` (`origin/main` — tài liệu/STATE; **cây mã** vẫn là `d04f3c9f` của T2).
+                **T2 PASS 84/84** (`# gate-steps registered=84 ran=84 skipped=0 failed=0`,
+                `# gate-wall 813556 ms`; 04:10:39–04:24:15 UTC) trên `d04f3c9f`.
                 `# measure-key: commit=d04f3c9f build-inputs=e5bcd045 dirty=0 untracked=0 toolchain=1.100.0 seeds=1000`.
                 W8c đã hợp nhất: `KT-417e` (`645727fb`), `KT-408f` (`565ea30b`), `KT-420b` (`66de54f4`+`47a4cc23`),
                 Lead wiring (`b088c918`+`763d7f48`); 3 merge commit `45688ef2`/`b5b48043`/`b24b0673`/`364687e7`.
