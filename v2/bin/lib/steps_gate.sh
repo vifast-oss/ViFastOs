@@ -11,9 +11,15 @@ step_l0_kernel() {
     # **Không** chép số test viết tay (bản cũ ghi số đã stale): bằng chứng là dòng `# L0: … N test`
     # do cổng in (sàn `L0_TESTS_MIN` trong `consts.sh`) và log T2 gần nhất trong `v2/agent/JOURNAL/`.
     # 0 bước cổng mới: cùng lệnh `cargo test`.
+    # **KT-00 (2026-11-29, W8c)** — `vifast-core` có ca khẳng định **delta** trên bộ đếm toàn cục
+    # (`invoke::stats()`) mà `STATS_LOCK` chỉ phủ ca tự giữ khoá; chạy đa luồng làm ca khác lệch
+    # (`capalloc_tests::cnode_ca_am_ma_loi` đỏ 5≠3 trên T1 KT-408f dù 0 đổi mã core). Đây **cùng
+    # lớp** đã vá ở `l0_test_parallel` (`V2_TEST_ONE=vifast_core`, `4f6acb02`) nhưng bước này lọt.
+    # Một test-thread cho cả lượt kernel workspace: các ca nhỏ, chi phí không đáng kể; **không** nới
+    # khẳng định nào.
     "$CARGO" test --manifest-path "$V2_ROOT/kernel/Cargo.toml" \
         -p vifast-plat-common -p vifast-plat-aarch64 -p vifast-plat-x86_64 \
-        -p vifast-plat-riscv64-logic -p vifast-core -p vifast-ktest
+        -p vifast-plat-riscv64-logic -p vifast-core -p vifast-ktest -- --test-threads=1
 }
 step_l1() {
     local t0 t1 out
@@ -66,6 +72,9 @@ step_no_cfg_test_red() { python3 "$V2_ROOT/tools/check-no-cfg-test.py" --selftes
 # `aarch64` PAN + data abort thật). Trước bước này, nơi **duy nhất** pin `cs=0x23/ss=0x1b` và kiểm
 # hardening thật là script **mồ côi**; nay là bước 87 của T2 (làn `sau6`, T1 bỏ).
 step_hardening_max() { bash "$V2_ROOT/test/boot/hardening-max.sh"; }
+# **G1 (KT-408f/D2-264)** — ảnh sản phẩm hợp nhất riscv64 (`product-all`: FS + netsrv U-mode + exec)
+# boot thật + 3 ca âm. Runner đọc uỷ quyền khoá máy đo do `do_gate_fast` export.
+step_product_riscv64() { bash "$V2_ROOT/test/boot/product-riscv64.sh"; }
 # **KT-263**: runner virtio-gpu — QEMU + `screendump` PPM + kiểm điểm ảnh (~6 s) ⇒ T2.
 step_gpu_run() { bash "$V2_ROOT/test/boot/gpu.sh"; }
 # **KT-333c (D2-243 mục 3b)** — `gpu-x86_64.sh` vào T2 **kèm ca âm "không GPU"**: ảnh build

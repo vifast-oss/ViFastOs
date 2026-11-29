@@ -208,6 +208,18 @@ nightly_step_exec() { # <kiểu> <logdir> <seeds> <smp> <soak N|rỗng> <soak ru
             echo "# nightly: soak x86_64 cpu=max (KT-323; N=$nsoak runs=$nruns)"
             V2_X64_CPU=max nightly_soak_step "$V2_ROOT/test/boot/soak-x86_64.sh" soak-x86_64-max "$2/soak-x86_64-max" "$nsoak" "$nruns"
             ;;
+        product-aarch64)
+            echo "# nightly: ảnh sản phẩm hợp nhất aarch64 (boot thật + ca âm)"
+            KT_LOGDIR="$2/product-aarch64" bash "$V2_ROOT/test/boot/product-aarch64.sh"
+            ;;
+        product-x86_64)
+            echo "# nightly: ảnh sản phẩm hợp nhất x86_64 (boot thật + ca âm)"
+            KT_LOGDIR="$2/product-x86_64" bash "$V2_ROOT/test/boot/product-x86_64.sh"
+            ;;
+        pmemsave-ring)
+            echo "# nightly: pmemsave-ring (ring đã pmemsave, ca âm)"
+            KT_LOGDIR="$2/pmemsave-ring" bash "$V2_ROOT/test/boot/pmemsave-ring.sh"
+            ;;
         *) echo "v2 nightly: kiểu bước lạ '$1'" >&2; return 2 ;;
     esac
 }

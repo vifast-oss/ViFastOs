@@ -88,9 +88,11 @@ nightly_plan_rows() {
             # trong manifest nên vẫn được chạy; không còn nhánh chạy riêng `selfbreak.sh`).
             printf 'mutation\tĐột biến (`v2 mutants --all`: 24 mục = selfbreak + 23 đột biến / 43 khai báo đã thay thế, §9.9)\tmutants\t5400\tpython3.12 v2/tools/mutants.py --root . --all\n'
             nightly_plan_soak_rows
+            nightly_plan_product_rows
             ;;
         soak)
             nightly_plan_soak_rows
+            nightly_plan_product_rows
             ;;
         only-miri)
             printf 'miri\tMiri (tập chọn KT-17/KT-23..KT-43, D2-47(a))\tmiri\t3600\tcargo +nightly miri test --manifest-path v2/Cargo.toml <tập chọn>\n'
@@ -106,6 +108,14 @@ nightly_plan_rows() {
             fi
             ;;
     esac
+}
+
+# **G1 (KT-408f/D2-264)** — ba runner sản phẩm còn lại chạy trong `nightly --soak`/`--all` (KHÔNG
+# phải T2): aarch64/x86_64 boot ảnh sản phẩm hợp nhất; pmemsave-ring kiểm ring đã pmemsave.
+nightly_plan_product_rows() {
+    printf 'product\tẢnh sản phẩm aarch64 (boot thật + ca âm)\tproduct-aarch64\t90\tbash v2/test/boot/product-aarch64.sh\n'
+    printf 'product\tẢnh sản phẩm x86_64 (boot thật + ca âm)\tproduct-x86_64\t90\tbash v2/test/boot/product-x86_64.sh\n'
+    printf 'product\tpmemsave-ring (ring đã pmemsave, ca âm)\tpmemsave-ring\t60\tbash v2/test/boot/pmemsave-ring.sh\n'
 }
 
 nightly_plan_scope() {
@@ -316,8 +326,16 @@ nightly_selftest() {
         fi
         _kt_ok "$name"
     }
-    _kt_plan "kế hoạch --all: 7 bước, đủ L1-full + Miri + đột biến + soak 3 arch + x64-max" 0 "có" \
+    _kt_plan "kế hoạch --all: 10 bước, đủ L1-full + Miri + đột biến + soak 3 arch + x64-max + 3 ảnh sản phẩm" 0 "có" \
         "soak.sh 1000 3" --all --dry-run
+    _kt_plan "G1: --soak có 3 bước ảnh sản phẩm (aarch64, x86_64, pmemsave-ring)" 0 "có" \
+        "product-aarch64.sh" --soak --dry-run
+    out="$("$V2_ROOT/bin/v2" nightly --soak --dry-run 2>&1)"
+    if printf '%s' "$out" | grep -Fq "product-x86_64.sh" && printf '%s' "$out" | grep -Fq "pmemsave-ring.sh"; then
+        _kt_ok "G1: --soak có đủ product-x86_64 + pmemsave-ring trong kế hoạch"
+    else
+        _kt_bad "G1: --soak thiếu bước ảnh sản phẩm"
+    fi
     _kt_plan "kế hoạch --l1 1000: driver smp 1" 0 "có" "VIFAST_SEEDS=1000" --l1 1000 --dry-run
     _kt_plan "kế hoạch --l1 100000: l1-tier --tier full (hợp đồng K6)" 0 "có" \
         "l1-tier.sh --tier full" --l1 100000 --dry-run
