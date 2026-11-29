@@ -31,8 +31,11 @@
 //!
 //! - **0 sửa** ~250 điểm truy cập `self.objects[i]`/`self.caps.get_mut(..)`/`self.harts.iter_mut()`
 //!   — [`Table`] `Deref` về `[T]` nên **mọi** thao tác slice cũ chạy nguyên;
-//! - `size_of::<Machine>()` **không đổi** (pin harness `172424` sau `KT-417b`, `D2-84`/`D2-252`/`D2-262`) vì
-//!   `Table<T, N>` là `#[repr(transparent)]` trên `[T; N]`;
+//! - `Table<T, N>` là `#[repr(transparent)]` trên `[T; N]` nên việc đổi **kiểu** bảng không đổi
+//!   cỡ: `KT-408`/`KT-410` giữ nguyên `size_of::<Machine>()` (`D2-84`/`D2-252`/`D2-262`).
+//!   `KT-417f` **thêm** đúng một trường `vm: S::Vm` (bảng VM, `D2-264` mục 3) ⇒ pin được **tái
+//!   neo** theo số đo thật: `172424` → **`179824`** (`+ VmTables<64,16,4,256> = 7400`), trần
+//!   `184.832`/`196.608` **không** nới;
 //! - `Machine` vẫn `Copy` (mọi kiểu liên kết `Copy`);
 //! - `StaticStore` là **ZST** ⇒ 0 B, không có trạng thái thứ hai để lệch.
 //!
@@ -62,6 +65,13 @@ use crate::perhart::PerHartState;
 use crate::slotmem::{SlotMem, HARNESS_SLOT_WORDS};
 use crate::spec::SLOT_BYTES;
 use crate::tcbdata::{ScData, TcbData};
+// **`KT-417f`** — bảng VM (`VmTables` + A3 `VmObjMeta`) là kiểu liên kết hạng nhất của
+// `KernelStore`; biên Mission lấy **đúng** hằng của động cơ (`vm/mod.rs`) — một nguồn, không
+// khai lại 64/16/4.
+use crate::vm::{
+    VmObjMeta, VmTables, MAX_FLUSHES as VM_MAX_FLUSHES, MAX_MAPPINGS as VM_MAX_MAPPINGS,
+    MAX_UNTYPEDS as VM_MAX_UNTYPEDS,
+};
 
 /// **Bảng tĩnh** `[T; N]` có ngữ nghĩa **slice** — kiểu bảng của [`StaticStore`].
 ///
@@ -150,11 +160,12 @@ impl HarnessArena for Region {
 
 /// **Trait đóng** — nhà cung cấp **toàn bộ** bảng của [`crate::Machine`] (KT-408).
 ///
-/// 23 bảng, đúng bảng `Machine` khai báo trước KT-408:
+/// **24 bảng** (23 bảng `Machine` khai báo trước KT-408 + **bảng VM** `KT-417f`):
 ///
 /// | Nhóm | Kiểu liên kết |
 /// |---|---|
 /// | Untyped / object / cap | [`Self::Regions`], [`Self::Objects`], [`Self::Caps`] |
+/// | **Bảng VM** (`KT-417f`) | [`Self::Vm`] — `VmTables<MAP, FLUSH, UNT, NT>` + 4 bộ đếm |
 /// | Cửa sổ byte slot | [`Self::Slots`] |
 /// | Arena harness | [`Self::Harness`] |
 /// | 5 thân ABI | [`Self::Tcbs`], [`Self::Scs`], [`Self::Endpoints`], [`Self::Replies`], [`Self::Notifications`] |
@@ -172,6 +183,11 @@ pub trait KernelStore: sealed::Sealed + Copy + Debug + Sized + 'static {
     type Objects: Copy + Debug + Deref<Target = [Meta]> + DerefMut;
     /// `caps[512]` — bảng capability.
     type Caps: Copy + Debug + Deref<Target = [Cap]> + DerefMut;
+    /// **`KT-417f`** — bảng VM của động cơ (`VmTables<MAP, FLUSH, UNT, NT>` + 4 bộ đếm), kiểu
+    /// liên kết hạng nhất thay cho global `static` (`D2-262`/`D2-264`): `StaticStore` =
+    /// `VmTables<64, 16, 4, 256>` (Mission), `UntypedStore` = `VmTables<256, 32, 16, 1_024>`
+    /// (General). Cỡ bị chặn bằng `const` assert **M3** ở cuối tệp.
+    type Vm: Copy + Debug + Sized + 'static;
     /// Cửa sổ byte slot CNode (`SlotMem`, 16.384 B) — xem [`SlotWindow`].
     type Slots: SlotWindow;
     /// Arena logic của CNode **harness** (kernel cấp, không có byte Untyped) — xem
@@ -220,6 +236,10 @@ pub trait KernelStore: sealed::Sealed + Copy + Debug + Sized + 'static {
     const OBJECTS_EMPTY: Self::Objects;
     /// Xem [`Self::REGIONS_EMPTY`].
     const CAPS_EMPTY: Self::Caps;
+    /// **`KT-417f`** — bảng VM rỗng (`VmTables::EMPTY`: 4 bộ đếm, trong đó `next_id`/`next_asid`
+    /// **khác 0** nên `.bss` zero không đủ — xem [`crate::Machine::init_zeroed`]). Xem
+    /// [`Self::REGIONS_EMPTY`].
+    const VM_EMPTY: Self::Vm;
     /// Xem [`Self::REGIONS_EMPTY`].
     const SLOTS_EMPTY: Self::Slots;
     /// Xem [`Self::REGIONS_EMPTY`].
@@ -281,6 +301,7 @@ impl KernelStore for StaticStore {
     type Regions = Table<Region, MAX_UNTYPEDS>;
     type Objects = Table<Meta, MAX_OBJECTS>;
     type Caps = Table<Cap, MAX_CAPS>;
+    type Vm = VmTables<VM_MAX_MAPPINGS, VM_MAX_FLUSHES, VM_MAX_UNTYPEDS, MAX_OBJECTS>;
     type Slots = SlotMem;
     type Harness = Region;
     type Tcbs = Table<TcbData, MAX_TCBS>;
@@ -305,6 +326,7 @@ impl KernelStore for StaticStore {
     const REGIONS_EMPTY: Self::Regions = Table::new([Region::EMPTY; MAX_UNTYPEDS]);
     const OBJECTS_EMPTY: Self::Objects = Table::new([Meta::EMPTY; MAX_OBJECTS]);
     const CAPS_EMPTY: Self::Caps = Table::new([Cap::EMPTY; MAX_CAPS]);
+    const VM_EMPTY: Self::Vm = VmTables::EMPTY;
     const SLOTS_EMPTY: Self::Slots = SlotMem::EMPTY;
     const HARNESS_EMPTY: Self::Harness = Region::new(0, HARNESS_SLOT_WORDS * SLOT_BYTES);
     const TCBS_EMPTY: Self::Tcbs = Table::new([TcbData::EMPTY; MAX_TCBS]);
@@ -381,6 +403,12 @@ const _: () = assert!(
 pub const GENERAL_MAX_OBJECTS: usize = 1024;
 /// Số cap tối đa của mô hình General (Mission: `MAX_CAPS = 512`).
 pub const GENERAL_MAX_CAPS: usize = 1024;
+/// Số mapping VSpace→Frame đồng thời của bảng VM mô hình General (Mission:
+/// [`crate::vm::MAX_MAPPINGS`] = 64) — `KT-417f`.
+pub const GENERAL_MAX_MAPPINGS: usize = 256;
+/// Số yêu cầu flush đang chờ của bảng VM mô hình General (Mission:
+/// [`crate::vm::MAX_FLUSHES`] = 16) — `KT-417f`.
+pub const GENERAL_MAX_FLUSHES: usize = 32;
 /// Số Untyped tối đa của mô hình General (giữ `16` như Mission: `REGION_SLOT_WORDS` chia theo
 /// `MAX_UNTYPEDS`).
 pub const GENERAL_MAX_UNTYPEDS: usize = MAX_UNTYPEDS;
@@ -432,6 +460,12 @@ impl KernelStore for UntypedStore {
     type Regions = Table<Region, GENERAL_MAX_UNTYPEDS>;
     type Objects = Table<Meta, GENERAL_MAX_OBJECTS>;
     type Caps = Table<Cap, GENERAL_MAX_CAPS>;
+    type Vm = VmTables<
+        GENERAL_MAX_MAPPINGS,
+        GENERAL_MAX_FLUSHES,
+        GENERAL_MAX_UNTYPEDS,
+        GENERAL_MAX_OBJECTS,
+    >;
     type Slots = SlotMem;
     type Harness = Region;
     type Tcbs = Table<TcbData, GENERAL_MAX_TCBS>;
@@ -456,6 +490,7 @@ impl KernelStore for UntypedStore {
     const REGIONS_EMPTY: Self::Regions = Table::new([Region::EMPTY; GENERAL_MAX_UNTYPEDS]);
     const OBJECTS_EMPTY: Self::Objects = Table::new([Meta::EMPTY; GENERAL_MAX_OBJECTS]);
     const CAPS_EMPTY: Self::Caps = Table::new([Cap::EMPTY; GENERAL_MAX_CAPS]);
+    const VM_EMPTY: Self::Vm = VmTables::EMPTY;
     const SLOTS_EMPTY: Self::Slots = SlotMem::EMPTY;
     const HARNESS_EMPTY: Self::Harness = Region::new(0, HARNESS_SLOT_WORDS * SLOT_BYTES);
     const TCBS_EMPTY: Self::Tcbs = Table::new([TcbData::EMPTY; GENERAL_MAX_TCBS]);
@@ -690,12 +725,28 @@ mod kt410_tests {
             general > mission,
             "bảng General phải rộng hơn Mission: general = {general}, mission = {mission}"
         );
+        // **`KT-417f`** — in **cả** cỡ bảng VM của hai mô hình (bằng chứng cho pin M3; không
+        // phải hằng chép tay: đo trực tiếp từ kiểu liên kết `S::Vm`).
         std::println!(
             "# kt410 pin: Meta=48 MachineMission={mission} MachineGeneral={general} \
-         tcbs={} caps={} objects={}",
+         vm_mission={} vm_general={} tcbs={} caps={} objects={}",
+            size_of::<<StaticStore as crate::store::KernelStore>::Vm>(),
+            size_of::<<UntypedStore as crate::store::KernelStore>::Vm>(),
             crate::store::GENERAL_MAX_TCBS,
             crate::store::GENERAL_MAX_CAPS,
             crate::store::GENERAL_MAX_OBJECTS,
+        );
+        // **M3** — trần bảng VM (const assert ở cuối `store.rs` là chốt cứng; đây là ca đo
+        // **thành số** cho journal: Mission ≤ 12.288 B, General ≤ 32 KiB).
+        assert!(
+            size_of::<<StaticStore as crate::store::KernelStore>::Vm>()
+                <= crate::store::STATIC_VM_BUDGET,
+            "M3: StaticStore::Vm vượt 12.288 B"
+        );
+        assert!(
+            size_of::<<UntypedStore as crate::store::KernelStore>::Vm>()
+                <= crate::store::GENERAL_VM_BUDGET,
+            "M3: UntypedStore::Vm vượt 32 KiB"
         );
     }
 }
@@ -729,6 +780,8 @@ pub trait HeapBacking: Copy + Debug + Sized + 'static {
     type Objects: Copy + Debug + Deref<Target = [Meta]> + DerefMut;
     /// `caps`.
     type Caps: Copy + Debug + Deref<Target = [Cap]> + DerefMut;
+    /// **`KT-417f`** — bảng VM (`VmTables<…>` + 4 bộ đếm); xem [`KernelStore::Vm`].
+    type Vm: Copy + Debug + Sized + 'static;
     /// Cửa sổ byte slot CNode.
     type Slots: SlotWindow;
     /// Arena logic của CNode harness.
@@ -776,6 +829,8 @@ pub trait HeapBacking: Copy + Debug + Sized + 'static {
     const OBJECTS_EMPTY: Self::Objects;
     /// Xem [`Self::REGIONS_EMPTY`].
     const CAPS_EMPTY: Self::Caps;
+    /// **`KT-417f`** — bảng VM rỗng; xem [`KernelStore::VM_EMPTY`].
+    const VM_EMPTY: Self::Vm;
     /// Xem [`Self::REGIONS_EMPTY`].
     const SLOTS_EMPTY: Self::Slots;
     /// Xem [`Self::REGIONS_EMPTY`].
@@ -849,6 +904,7 @@ impl<B: HeapBacking> KernelStore for SimHeapStore<B> {
     type Regions = B::Regions;
     type Objects = B::Objects;
     type Caps = B::Caps;
+    type Vm = B::Vm;
     type Slots = B::Slots;
     type Harness = B::Harness;
     type Tcbs = B::Tcbs;
@@ -873,6 +929,7 @@ impl<B: HeapBacking> KernelStore for SimHeapStore<B> {
     const REGIONS_EMPTY: Self::Regions = B::REGIONS_EMPTY;
     const OBJECTS_EMPTY: Self::Objects = B::OBJECTS_EMPTY;
     const CAPS_EMPTY: Self::Caps = B::CAPS_EMPTY;
+    const VM_EMPTY: Self::Vm = B::VM_EMPTY;
     const SLOTS_EMPTY: Self::Slots = B::SLOTS_EMPTY;
     const HARNESS_EMPTY: Self::Harness = B::HARNESS_EMPTY;
     const TCBS_EMPTY: Self::Tcbs = B::TCBS_EMPTY;
@@ -916,6 +973,12 @@ impl HeapBacking for TestHeapBacking {
     type Regions = Table<Region, GENERAL_MAX_UNTYPEDS>;
     type Objects = Table<Meta, GENERAL_MAX_OBJECTS>;
     type Caps = Table<Cap, GENERAL_MAX_CAPS>;
+    type Vm = VmTables<
+        GENERAL_MAX_MAPPINGS,
+        GENERAL_MAX_FLUSHES,
+        GENERAL_MAX_UNTYPEDS,
+        GENERAL_MAX_OBJECTS,
+    >;
     type Slots = SlotMem;
     type Harness = Region;
     type Tcbs = Table<TcbData, GENERAL_MAX_TCBS>;
@@ -940,6 +1003,7 @@ impl HeapBacking for TestHeapBacking {
     const REGIONS_EMPTY: Self::Regions = Table::new([Region::EMPTY; GENERAL_MAX_UNTYPEDS]);
     const OBJECTS_EMPTY: Self::Objects = Table::new([Meta::EMPTY; GENERAL_MAX_OBJECTS]);
     const CAPS_EMPTY: Self::Caps = Table::new([Cap::EMPTY; GENERAL_MAX_CAPS]);
+    const VM_EMPTY: Self::Vm = VmTables::EMPTY;
     const SLOTS_EMPTY: Self::Slots = SlotMem::EMPTY;
     const HARNESS_EMPTY: Self::Harness = Region::new(0, HARNESS_SLOT_WORDS * SLOT_BYTES);
     const TCBS_EMPTY: Self::Tcbs = Table::new([TcbData::EMPTY; GENERAL_MAX_TCBS]);
@@ -1097,5 +1161,99 @@ mod kt410_heap_tests {
         let m = HeapMachine::with_observer(1);
         assert_eq!(m.n_harts(), 1);
         assert_eq!(m.total_used(), 0);
+    }
+}
+
+// =============================================================================================
+// **KT-417f** — M3 (review W8a): bằng chứng **máy** cho bảng VM nằm trong `KernelStore`
+// =============================================================================================
+//
+// Review W8a (`JOURNAL/kt417e-*`, `D2-264` mục 3) đòi `KT-417f` **đóng M3** bằng `const` assert
+// — chạy **cả** khi build ảnh bare-metal, không chỉ `cargo test`, nên bảng VM không thể "trôi"
+// cỡ mà không đỏ cổng biên dịch. Ba điều kiện:
+//
+// 1. `VmObjMeta == 20 B` (A3 — bảng metadata VM riêng hẹp, `KT-417e`), `[VmObjMeta; 256]` =
+//    5.120 B ⇒ cấm quay lại A1 (96 phần tử) hay nhân bản 6 trường của `Meta` (48 B);
+// 2. `StaticStore::Vm` ≤ **12.288 B** — đúng phần thu hồi từ `KT-417b` (`Cap` 56→32 B:
+//    24 B × 512 cap), nên bảng VM **vừa trọn** trong 12 KiB đã trả lại (`D2-262` Q2(c));
+// 3. `UntypedStore::Vm` ≤ **32 KiB** — mô hình General **không** nằm trong ảnh (`.data+.bss`
+//    ≤ `KERNEL_STATIC_BUDGET` 262.144 B), nó được cắt từ RAM usable (`untyped_store.rs`) nên
+//    trần tương ứng là phong bì của **chính mô hình** đó. Trước `KT-417f` **không** có hằng trần
+//    nào cho General (đã rà `store.rs`/`untyped_store.rs`), vì vậy trần được **chốt tường minh**
+//    ở đây từ phép đo thật (xem số in trong test `kt410_pin_hai_mo_hinh`).
+/// Trần byte bảng VM của mô hình **Mission** (`M3`, `KT-417f`): 12.288 B = 24 B × 512 cap — đúng
+/// phần `KT-417b` thu hồi từ `Cap` 56→32 B.
+pub const STATIC_VM_BUDGET: usize = 12_288;
+/// Trần byte bảng VM của mô hình **General** (`M3`, `KT-417f`): **32 KiB**. Chốt từ đại số A3
+/// (`NT` 1.024 × 20 B + `MAP` 256 × 24 B + `FLUSH` 32 × 16 B + `UNT` 16 × `Untyped` + 4 bộ đếm
+/// 8 B ≈ 27,5 KiB) — headroom ≈ 4,5 KiB, không phải số đo mềm.
+pub const GENERAL_VM_BUDGET: usize = 32 * 1024;
+/// Trần **tổng** mô hình General (`M3`, `KT-417f`): **640 KiB**. `Machine<UntypedStore>` là mô
+/// hình **RAM** (`untyped_store.rs` cắt arena từ RAM usable; ảnh không mang nó) nên
+/// `KERNEL_STATIC_BUDGET` (262.144 B, `.data+.bss` của ảnh) **không** áp dụng trực tiếp; trần
+/// tương ứng là phong bì "≈ 0,6 MiB" đã ghi ở [`crate::store`]/`untyped_store.rs`, làm tròn lên
+/// 640 KiB.
+pub const GENERAL_MODEL_BUDGET: usize = 640 * 1024;
+
+// (1) **A3** — bảng metadata VM riêng hẹp **20 B**; 256 object ⇒ 5.120 B.
+const _: () = assert!(
+    core::mem::size_of::<VmObjMeta>() == 20,
+    "M3: VmObjMeta phải 20 B (A3, D2-264 mục 3) — cấm nhân bản 6 trường của Meta 48 B"
+);
+const _: () = assert!(
+    core::mem::size_of::<VmObjMeta>() * 256 == 5_120,
+    "M3: [VmObjMeta; 256] phải 5.120 B (A3, NT = MAX_OBJECTS = 256)"
+);
+// (2) **Mission** — bảng VM vừa trọn 12.288 B thu hồi từ `Cap` 32 B. Hai vế phải cùng đúng:
+// kích thước **thật** của kiểu liên kết và biên `MAX_*` đã dùng để dựng nó.
+const _: () = assert!(
+    core::mem::size_of::<<StaticStore as KernelStore>::Vm>() <= STATIC_VM_BUDGET,
+    "M3: StaticStore::Vm > 12.288 B — bảng VM không vừa phần thu hồi từ Cap (KT-417b)"
+);
+// (3) **General** — bảng VM + tổng mô hình trong phong bì đã chốt.
+const _: () = assert!(
+    core::mem::size_of::<<UntypedStore as KernelStore>::Vm>() <= GENERAL_VM_BUDGET,
+    "M3: UntypedStore::Vm > 32 KiB — bảng VM General vượt trần đã chốt"
+);
+const _: () = assert!(
+    core::mem::size_of::<crate::machine::Machine<UntypedStore, crate::observer::NoopObserver>>()
+        <= GENERAL_MODEL_BUDGET,
+    "M3: Machine<UntypedStore> > 640 KiB — mô hình General vượt phong bì (untyped_store)"
+);
+// (4) **Biên hằng** — `NT` là số **object** của từng mô hình (cấm 96 của `[limits.plat]` đã xoá),
+// và bảng VM Mission lấy đúng hằng của động cơ (một nguồn). Nếu ai đổi `MAX_*`/`GENERAL_MAX_*`,
+// bảng VM đổi cỡ ngay tại biên dịch.
+const _: () = assert!(
+    VM_MAX_MAPPINGS == 64 && VM_MAX_FLUSHES == 16 && VM_MAX_UNTYPEDS == 4,
+    "M3: biên bảng VM Mission phải là 64/16/4 (KT-417f)"
+);
+const _: () = assert!(
+    GENERAL_MAX_MAPPINGS == 256
+        && GENERAL_MAX_FLUSHES == 32
+        && GENERAL_MAX_UNTYPEDS == 16
+        && GENERAL_MAX_OBJECTS == 1_024,
+    "M3: biên bảng VM General phải là 256/32/16/1.024 (KT-417f)"
+);
+
+/// **`KT-417f`** — `Debug` cho bảng VM: [`KernelStore::Vm`] bắt buộc `Copy + Debug` vì
+/// [`crate::Machine`] `derive(Debug, Clone, Copy)` (một `Machine` giữ **một** `S::Vm`).
+///
+/// Impl đặt ở **đây** (không thêm `derive` vào `vm/objects.rs`) để giữ đúng ranh giới tệp
+/// `KT-417f` (**0 chạm `vm/**`**, `QUEUE.md` dòng `KT-417f`). Chỉ in **hình dạng** bảng
+/// (`CAP`/`FLUSH`/`UNT`/`NT`) — không lộ nội dung object, không phải API ABI.
+impl<const MAP: usize, const FLUSH: usize, const UNT: usize, const NT: usize> Debug
+    for VmTables<MAP, FLUSH, UNT, NT>
+{
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("VmTables")
+            .field("map", &MAP)
+            .field("flush", &FLUSH)
+            .field("unt", &UNT)
+            .field("nt", &NT)
+            .field("n_untypeds", &self.n_untypeds)
+            .field("n_flushes", &self.n_flushes)
+            .field("next_id", &self.next_id)
+            .field("next_asid", &self.next_asid)
+            .finish_non_exhaustive()
     }
 }

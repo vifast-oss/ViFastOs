@@ -203,8 +203,8 @@ EOF
         fails=$((fails + 1))
     fi
 
-    # Fixture 11 (**KT-339a**) — `Machine` **phải** ở `.corespace` NOLOAD: 184.792 ⇒ nhận,
-    # 0 (model rơi vào `.bss`) ⇒ **từ chối** — đúng đột biến (i).
+    # Fixture 11 (**KT-339a**) — `Machine` **phải** ở `.corespace` NOLOAD: `$MACHINE_BYTES`
+    # (KT-417f = 179.824) ⇒ nhận, 0 (model rơi vào `.bss`) ⇒ **từ chối** — đúng đột biến (i).
     if budget_common_corespace_gate "$MACHINE_BYTES" "$MACHINE_BYTES"; then
         echo "ok 11 - .corespace=$MACHINE_BYTES chứa vừa Machine $MACHINE_BYTES ⇒ nhận"
     else
