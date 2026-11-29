@@ -340,27 +340,19 @@ def gen_debug_info(out: list[str], doc: dict) -> None:
 
 
 # ---------------------------------------------------------------------------------------------
-# **D2-261 nhóm 8 (8A)** — `[boot_caps]` → `BootCapLayout` (`#[repr(C)]`) + 2 profile.
-# Thứ tự trường là **hợp đồng ABI bố cục** (sửa ⇒ `boot_abi` mới); không suy ra từ tên khoá.
+# **D2-264 mục 4 / KT-420b** — `[boot_caps]` v2 → `BootCapLayout` (`#[repr(C)]`, 3 × `u16` = 6 B)
+# + **một** profile `BOOT_CAPS`. Thứ tự trường là **hợp đồng ABI bố cục** (sửa ⇒ bump
+# `boot_abi`, đúng luật tripwire 2 → 3 của `boot_caps_layout.rs`). 17 `EP_*` **rời** bố cục boot
+# (PA (a) Ratchet Sunset) nên gen **không** còn bảng `cspace`/`proc` — mọi khoá lạ vẫn bị `die`.
 # ---------------------------------------------------------------------------------------------
 
-BOOT_CAPS_CSPACE_ORDER = [
-    "fault", "proc", "uart", "reply", "ps", "sched_control", "fs", "events",
-    "net", "net_reply", "net_kern", "net_kern_reply", "exec", "mem", "loop_ep",
-    "net_client", "net_client_reply",
-]
-BOOT_CAPS_TAIL_ORDER = ["self_cspace", "tcb", "sc", "loop_arena", "loop_tcb", "loop_sc"]
-BOOT_CAPS_PROC_ORDER = ["procsrv", "shell"]
+BOOT_CAPS_SELF_ORDER = ["self_tcb", "self_cspace", "ns_ep"]
 
-# **KT-417 hardening F2a** — tập khoá **hợp lệ** của từng bảng `[boot_caps*]`. Khoá ngoài tập
-# này là lỗi (`die`), không được bỏ im lặng: trước đây gõ sai tên trường vẫn xanh vì khoá rơi
-# khỏi `generated.rs` mà không ai báo. Thêm trường ⇒ sửa **cả** spec, gen, máy kiểm (và bump
-# `boot_abi` nếu đổi bố cục).
-BOOT_CAPS_TOP_KEYS = {
-    "boot_abi", "none_cspace", "none_proc", "source", "note", "cspace", "proc",
-}
-BOOT_CAPS_CSPACE_KEYS = set(BOOT_CAPS_CSPACE_ORDER + BOOT_CAPS_TAIL_ORDER)
-BOOT_CAPS_PROC_KEYS = set(BOOT_CAPS_PROC_ORDER) | {"test", "product"}
+# **KT-420b (kế thừa F2a của KT-417)** — tập khoá **hợp lệ** của `[boot_caps*]`. Khoá ngoài tập
+# này là lỗi (`die`), không được bỏ im lặng: gõ sai tên trường vẫn phải ĐỎ. Thêm trường ⇒ sửa
+# **cả** spec, gen, máy kiểm **và bump `boot_abi`** (2 → 3) — không có trường "để dành".
+BOOT_CAPS_TOP_KEYS = {"boot_abi", "none_cspace", "source", "note", "self"}
+BOOT_CAPS_SELF_KEYS = set(BOOT_CAPS_SELF_ORDER)
 BOOT_CAPS_LEAF_KEYS = {"value", "source", "note"}
 
 
@@ -369,7 +361,7 @@ def _boot_table(value, where: str, allowed: set[str]) -> dict:
     if value is None:
         return {}
     if not isinstance(value, dict):
-        die(f"{where} phải là bảng TOML (D2-261 nhóm 8)")
+        die(f"{where} phải là bảng TOML (D2-264 mục 4)")
     unknown = sorted(key for key in value if key not in allowed)
     if unknown:
         die(f"{where}: khoá lạ {', '.join(map(repr, unknown))} — không thuộc hợp đồng boot_caps; "
@@ -381,98 +373,64 @@ def _boot_val(table, key: str, where: str):
     """Đọc một leaf `{ value, source }` của `[boot_caps.*]`; sai hình dạng ⇒ `die`."""
     leaf = table.get(key) if isinstance(table, dict) else None
     if not isinstance(leaf, dict) or "value" not in leaf or "source" not in leaf:
-        die(f"[boot_caps].{where} phải là {{ value, source }} (D2-261 nhóm 8)")
+        die(f"[boot_caps].{where} phải là {{ value, source }} (D2-264 mục 4)")
     unknown = sorted(set(leaf) - BOOT_CAPS_LEAF_KEYS)
     if unknown:
         die(f"[boot_caps].{where}: khoá lạ trong leaf {', '.join(map(repr, unknown))} — "
             f"hợp lệ: {', '.join(sorted(BOOT_CAPS_LEAF_KEYS))}")
     value = leaf["value"]
-    if isinstance(value, list):
-        if not value or not all(isinstance(v, int) and not isinstance(v, bool) for v in value):
-            die(f"[boot_caps].{where} phải là mảng số nguyên không rỗng")
-        return list(value)
     if not isinstance(value, int) or isinstance(value, bool):
-        die(f"[boot_caps].{where} phải là số nguyên")
+        die(f"[boot_caps].{where} phải là số nguyên u16 (bố cục 3 × u16)")
     return value
 
 
 def gen_boot_caps(out: list[str], doc: dict) -> None:
-    """Sinh `BootCapLayout` + `BOOT_CAPS_TEST`/`BOOT_CAPS_PRODUCT` từ `[boot_caps]`."""
+    """Sinh `BootCapLayout` (3 trường) + **một** profile `BOOT_CAPS` từ `[boot_caps]`."""
     bc = doc.get("boot_caps")
     if not isinstance(bc, dict) or not bc:
-        die("spec thiếu [boot_caps] (D2-261 nhóm 8)")
+        die("spec thiếu [boot_caps] (D2-264 mục 4)")
     _boot_table(bc, "[boot_caps]", BOOT_CAPS_TOP_KEYS)
-    if bc.get("boot_abi") != 1:
-        die(f"[boot_caps].boot_abi phải = 1, đang {bc.get('boot_abi')!r}")
+    # Tripwire **2 → 3**: thêm trường thứ 4 = bump `boot_abi`, không nhét trước.
+    if bc.get("boot_abi") != 2:
+        die(f"[boot_caps].boot_abi phải = 2 (KT-420b: 3 trường, 6 B), đang {bc.get('boot_abi')!r}; "
+            f"thêm/bớt trường ⇒ bump boot_abi 2 → 3")
     none_cspace = bc.get("none_cspace")
-    none_proc = bc.get("none_proc")
     if not isinstance(none_cspace, int) or not 0 < none_cspace <= 0xFFFF:
         die("[boot_caps].none_cspace phải là số dương ≤ 0xFFFF")
-    if not isinstance(none_proc, int) or not 0 < none_proc <= 0xFF:
-        die("[boot_caps].none_proc phải là số dương ≤ 0xFF")
-    cspace = _boot_table(bc.get("cspace"), "[boot_caps.cspace]", BOOT_CAPS_CSPACE_KEYS)
-    values = {
-        key: _boot_val(cspace, key, f"cspace.{key}")
-        for key in BOOT_CAPS_CSPACE_ORDER + BOOT_CAPS_TAIL_ORDER
-    }
-    tcb_slots = values["tcb"]
-    sc_slots = values["sc"]
-    if len(tcb_slots) != 5 or len(sc_slots) != 5:
-        die("[boot_caps.cspace].tcb/.sc phải là mảng 5 phần tử (D2-261 nhóm 8)")
-    proc = _boot_table(bc.get("proc"), "[boot_caps.proc]", BOOT_CAPS_PROC_KEYS)
-    proc_vals = {key: _boot_val(proc, key, f"proc.{key}") for key in BOOT_CAPS_PROC_ORDER}
-    test_tbl = _boot_table(proc.get("test"), "[boot_caps.proc.test]", {"child"})
-    product_tbl = _boot_table(proc.get("product"), "[boot_caps.proc.product]", {"netsrv"})
-    test_child = _boot_val(test_tbl, "child", "proc.test.child")
-    product_netsrv = _boot_val(product_tbl, "netsrv", "proc.product.netsrv")
-    for key in BOOT_CAPS_CSPACE_ORDER + ["self_cspace", "loop_arena", "loop_tcb", "loop_sc"]:
+    if "none_proc" in bc:
+        die("[boot_caps].none_proc đã bị xoá ở KT-420b (boot_abi = 2 không còn không gian ô chương trình)")
+    for stale in ("cspace", "proc"):
+        if stale in bc:
+            die(f"[boot_caps].{stale} đã bị xoá ở KT-420b — 17 `EP_*`/ô chương trình không còn "
+                f"thuộc bố cục boot; bảng hợp lệ: self/{{self_tcb,self_cspace,ns_ep}}")
+    self_tbl = _boot_table(bc.get("self"), "[boot_caps.self]", BOOT_CAPS_SELF_KEYS)
+    values = {key: _boot_val(self_tbl, key, f"self.{key}") for key in BOOT_CAPS_SELF_ORDER}
+    for key in BOOT_CAPS_SELF_ORDER:
         if not 0 < values[key] <= 0xFFFE:
-            die(f"[boot_caps].cspace.{key} phải trong 1..0xFFFE (0xFFFF là sentinel vắng)")
-
-    def arr(items: list[int]) -> str:
-        return "[" + ", ".join(str(v) for v in items) + "]"
+            die(f"[boot_caps].self.{key} phải trong 1..0xFFFE (0xFFFF là sentinel vắng)")
 
     out.append("#[rustfmt::skip]")
     out.append(f"pub const BOOT_ABI: u32 = {int(bc['boot_abi'])};")
     out.append("#[rustfmt::skip]")
     out.append(f"pub const BOOT_CAPS_NONE_CSPACE: u16 = 0x{none_cspace:04X};")
-    out.append("#[rustfmt::skip]")
-    out.append(f"pub const BOOT_CAPS_NONE_PROC: u8 = 0x{none_proc:02X};")
-    out.append("/// **D2-261 nhóm 8** — bố cục cap lúc boot (`#[repr(C)]`; thứ tự trường là ABI).")
+    out.append("/// **D2-264 mục 4 / KT-420b** — bố cục cap lúc boot v2 (`#[repr(C)]`; thứ tự")
+    out.append("/// trường là ABI, 3 × u16 = 6 B). Cần trường thứ 4 ⇒ bump `boot_abi` 2 → 3.")
     out.append("#[rustfmt::skip]")
     out.append("#[repr(C)]")
     out.append("#[derive(Clone, Copy, Debug, PartialEq, Eq)]")
     out.append("pub struct BootCapLayout {")
-    for key in BOOT_CAPS_CSPACE_ORDER + BOOT_CAPS_TAIL_ORDER:
-        if key in ("tcb", "sc"):
-            out.append(f"    /// Slot cap (u16), sentinel `BOOT_CAPS_NONE_CSPACE`.")
-            out.append(f"    pub {key}: [u16; 5],")
-        else:
-            out.append(f"    pub {key}: u16,")
-    for key in BOOT_CAPS_PROC_ORDER:
-        out.append(f"    pub {key}: u8,")
-    out.append("    /// Ảnh test `child` trong ô chương trình (sentinel `BOOT_CAPS_NONE_PROC`).")
-    out.append("    pub child: u8,")
-    out.append("    /// Ảnh sản phẩm `netsrv` trong **cùng** ô 2 (khác ảnh — D2-261 nhóm 8).")
-    out.append("    pub netsrv: u8,")
+    out.append("    /// Slot cap TCB của chính tác vụ (sentinel `BOOT_CAPS_NONE_CSPACE`).")
+    out.append("    pub self_tcb: u16,")
+    out.append("    /// Slot cap `CNode` của chính cspace (sentinel `BOOT_CAPS_NONE_CSPACE`).")
+    out.append("    pub self_cspace: u16,")
+    out.append("    /// Slot cap `Endpoint` của namesrv — tra cứu endpoint dịch vụ theo tên.")
+    out.append("    pub ns_ep: u16,")
     out.append("}")
-
-    def emit_profile(name: str, child: int, netsrv: int) -> None:
-        out.append("#[rustfmt::skip]")
-        out.append(f"pub const {name}: BootCapLayout = BootCapLayout {{")
-        for key in BOOT_CAPS_CSPACE_ORDER + BOOT_CAPS_TAIL_ORDER:
-            if key in ("tcb", "sc"):
-                out.append(f"    {key}: {arr(values[key])},")
-            else:
-                out.append(f"    {key}: {values[key]},")
-        for key in BOOT_CAPS_PROC_ORDER:
-            out.append(f"    {key}: {proc_vals[key]},")
-        out.append(f"    child: {child},")
-        out.append(f"    netsrv: {netsrv},")
-        out.append("};")
-
-    emit_profile("BOOT_CAPS_TEST", test_child, none_proc)
-    emit_profile("BOOT_CAPS_PRODUCT", none_proc, product_netsrv)
+    out.append("#[rustfmt::skip]")
+    out.append("pub const BOOT_CAPS: BootCapLayout = BootCapLayout {")
+    for key in BOOT_CAPS_SELF_ORDER:
+        out.append(f"    {key}: {values[key]},")
+    out.append("};")
 
 
 def gen_md(doc: dict) -> str:
@@ -546,31 +504,17 @@ def gen_md(doc: dict) -> str:
     if isinstance(bc, dict) and bc:
         # F2a: docs cũng phải fail-closed trên khoá lạ (trước đây khoá lạ lọt vào bảng docs).
         _boot_table(bc, "[boot_caps]", BOOT_CAPS_TOP_KEYS)
-        cspace = _boot_table(bc.get("cspace"), "[boot_caps.cspace]", BOOT_CAPS_CSPACE_KEYS)
-        proc = _boot_table(bc.get("proc"), "[boot_caps.proc]", BOOT_CAPS_PROC_KEYS)
-        _boot_table(proc.get("test"), "[boot_caps.proc.test]", {"child"})
-        _boot_table(proc.get("product"), "[boot_caps.proc.product]", {"netsrv"})
-        out += ["", "## Boot caps (`[boot_caps]`, D2-261 nhóm 8)", "",
+        self_tbl = _boot_table(bc.get("self"), "[boot_caps.self]", BOOT_CAPS_SELF_KEYS)
+        out += ["", "## Boot caps (`[boot_caps]`, D2-264 mục 4 — `boot_abi = 2`)", "",
                 f"`boot_abi = {bc.get('boot_abi')}` · sentinel `none_cspace = 0x"
-                f"{int(bc.get('none_cspace', 0)):04X}`, `none_proc = 0x"
-                f"{int(bc.get('none_proc', 0)):02X}`", "",
-                "| Trường (cspace) | Slot |", "|---|---:|"]
-        for key in BOOT_CAPS_CSPACE_ORDER + BOOT_CAPS_TAIL_ORDER:
-            leaf = cspace.get(key) or {}
-            if "value" in leaf:
-                value = leaf["value"]
-                shown = ", ".join(str(v) for v in value) if isinstance(value, list) else str(value)
-                out.append(f"| `{key}` | {shown} |")
-        out += ["", "| Trường (proc) | Ô |", "|---|---:|"]
-        for key in BOOT_CAPS_PROC_ORDER:
-            leaf = proc.get(key) or {}
+                f"{int(bc.get('none_cspace', 0)):04X}`", "",
+                "| Trường (`[boot_caps.self]`) | Slot |", "|---|---:|"]
+        for key in BOOT_CAPS_SELF_ORDER:
+            leaf = self_tbl.get(key) or {}
             out.append(f"| `{key}` | {leaf.get('value', '—')} |")
-        for label, table in (("test", proc.get("test") or {}), ("product", proc.get("product") or {})):
-            for key, leaf in table.items():
-                if isinstance(leaf, dict) and "value" in leaf:
-                    out.append(f"| `{label}.{key}` | {leaf['value']} |")
-        out += ["", "`BOOT_CAPS_TEST` đặt `child` vào ô 2 và `netsrv = NONE_PROC`; "
-                "`BOOT_CAPS_PRODUCT` ngược lại — hai ảnh dùng **cùng** ô 2 (D2-261 nhóm 8)."]
+        out += ["", "**Một** profile `BOOT_CAPS` (3 × `u16` = 6 B, align 2): bố cục **độc lập ảnh** "
+                "nên không còn `[boot_caps.proc*]`/2 profile. 17 `EP_*` đã rời bố cục boot (PA (a) "
+                "Ratchet Sunset, `KT-420b`) — cần cap thứ 4 lúc boot ⇒ bump `boot_abi` 2 → 3."]
     out.append("")
     return "\n".join(out)
 

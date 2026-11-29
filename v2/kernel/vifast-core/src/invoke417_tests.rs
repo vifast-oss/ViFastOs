@@ -12,7 +12,7 @@
 //! có `RIGHT_WRITE` ⇒ thiếu là `InsufficientRights` 3; (d) `Mutate` chỉ thu hẹp quyền trong
 //! `RIGHTS_ALL`, badge theo quy ước `Mint`; (e) `Rotate` hoán vị **hai** slot, giữ bất biến MDB
 //! (`check_caps`); (f) `Bind` 1:1 (`Busy`/`IllegalOperation`), `Unbind` idempotent;
-//! (g) `Tcb.Exec` (16) **chưa cài** ⇒ `NotSupported` 18; (h) `[boot_caps]` sinh đủ 2 profile.
+//! (g) `Tcb.Exec` (16) **chưa cài** ⇒ `NotSupported` 18; (h) `[boot_caps]` v2: **một** profile 3 trường.
 #![cfg(test)]
 
 extern crate std;
@@ -135,23 +135,20 @@ fn so_method_va_boot_caps_sinh_tu_spec() {
     assert!(vifast_abi::TCB_METHODS
         .iter()
         .any(|(name, id)| *name == "Exec" && u32::from(*id) == invoke::TCB_EXEC));
-    // `[boot_caps]`: 2 profile khác nhau ở **cùng** ô 2 (D2-261 nhóm 8).
-    assert_eq!(vifast_abi::BOOT_ABI, 1);
-    assert_eq!(vifast_abi::BOOT_CAPS_TEST.child, 2);
-    assert_eq!(
-        vifast_abi::BOOT_CAPS_TEST.netsrv,
-        vifast_abi::BOOT_CAPS_NONE_PROC
-    );
-    assert_eq!(vifast_abi::BOOT_CAPS_PRODUCT.netsrv, 2);
-    assert_eq!(
-        vifast_abi::BOOT_CAPS_PRODUCT.child,
-        vifast_abi::BOOT_CAPS_NONE_PROC
-    );
-    assert_eq!(vifast_abi::BOOT_CAPS_TEST.tcb, [10, 11, 12, 13, 14]);
-    assert_eq!(vifast_abi::BOOT_CAPS_TEST.sc, [30, 31, 32, 33, 34]);
-    assert_eq!(vifast_abi::BOOT_CAPS_TEST.fault, 1);
-    assert_eq!(vifast_abi::BOOT_CAPS_TEST.self_cspace, 20);
+    // `[boot_caps]` **v2** (`KT-420b`, `boot_abi = 2`): **một** profile, đúng 3 trường `u16`
+    // (`self_tcb`/`self_cspace`/`ns_ep`). 17 `EP_*` đã **rời** bố cục boot (PA (a) Ratchet
+    // Sunset) ⇒ struct **không** còn `fault`/`tcb`/`sc`/`child`/`netsrv`; cần trường thứ 4 ⇒
+    // bump `boot_abi` 2 → 3 (tripwire ở `vifast-abi/tests/boot_caps_layout.rs`).
+    assert_eq!(vifast_abi::BOOT_ABI, 2);
+    assert_eq!(vifast_abi::BOOT_CAPS.self_tcb, 10);
+    assert_eq!(vifast_abi::BOOT_CAPS.self_cspace, 20);
+    assert_eq!(vifast_abi::BOOT_CAPS.ns_ep, 28);
     assert_eq!(vifast_abi::BOOT_CAPS_NONE_CSPACE, 0xFFFF);
+    assert_eq!(
+        core::mem::size_of::<vifast_abi::BootCapLayout>(),
+        6,
+        "3 × u16 = 6 B, align 2"
+    );
 }
 
 /// (d) `Mutate`: đổi **tại chỗ** quyền + badge; `None` giữ nguyên; badge `0` xoá; MDB không đổi.

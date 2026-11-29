@@ -493,55 +493,32 @@ fields = ["nr: u64"]
 fields = ["ip: u64", "kind: u64"]
 
 # ---------------------------------------------------------------------------
-# **D2-261 nhóm 8 (8A)** — Hợp đồng **bố cục cap lúc boot** (`BootCapLayout`), sinh bởi
-# `vifast-gen` thành `#[repr(C)]` + 2 profile `BOOT_CAPS_TEST`/`BOOT_CAPS_PRODUCT`.
-# `boot_abi` là khoá **riêng** của hợp đồng boot — **độc lập** `abi_version` (giữ 1, D2-261
-# §B.0). Hai **không gian chỉ số** tách bảng: `[boot_caps.cspace]` (slot cap trong CSpace) và
-# `[boot_caps.proc]` (ô chương trình trong `user::MAX_PROCS`) — KHÔNG gộp (tránh `SLOT_PROCSRV
-# = 0` bị đọc thành `CS_SELF`). Sentinel "vắng": `0xFFFF` (cspace) / `0xFF` (proc) — KHÔNG dùng
-# `0` vì `0` là ô hợp lệ của không gian chương trình.
+# **D2-264 mục 4 / KT-420b** — Hợp đồng **bố cục cap lúc boot** (`BootCapLayout`) **v2**:
+# `boot_abi = 2`, đúng **3 trường** `u16` trong `[boot_caps.self]` (`#[repr(C)]`, 6 B, align 2),
+# **một profile duy nhất** `BOOT_CAPS`. `boot_abi` là khoá **riêng** của hợp đồng boot —
+# **độc lập** `abi_version` (giữ 1, D2-261 §B.0).
+#
+# Vì sao 3: mỗi tiến trình chỉ nhận cap **của chính nó** (TCB + CNode self) và **một** endpoint tra
+# cứu tên dịch vụ (`ns_ep`) ⇒ bố cục **độc lập ảnh** ⇒ xoá `[boot_caps.cspace]`/`[boot_caps.proc*]`
+# cùng lý do duy nhất khiến phải có 2 profile; `none_proc` thành chết nên xoá luôn. 17 `EP_*` **rời**
+# bố cục boot theo **PA (a) Ratchet Sunset** — vẫn ở `proc_abi.rs` làm bảng nội bộ kernel, canh bởi
+# `v2/tools/check-boot-abi.py` (`len(EP_NAMES) ≤ 17`).
+#
+# **Tripwire**: cần thêm một cap thứ 4 lúc boot (vd. cap trang cho `PageSource`) ⇒ đó là
+# `boot_abi` **2 → 3**, không nhét trường "để dành". `IOSpace` tạo lúc chạy qua `Untyped.Retype`
+# nên **không** phải cap boot (chốt cho `KT-419b`, D2-264 mục 4).
+# Sentinel "vắng" của slot cap vẫn là `0xFFFF` (`none_cspace`); KHÔNG dùng `0` vì `0` = `CS_SELF`.
 
 [boot_caps]
-boot_abi = 1
+boot_abi = 2
 none_cspace = 0xFFFF
-none_proc = 0xFF
 source = "review/agent0/GOI-ABI-KIEN-TRUC.md#text:Phần B.2"
-note = "17 `EP_*` + `self_cspace` + `tcb[5]` + `sc[5]` + 3 `loop_*` (cspace) và 4 `SLOT_*` (proc); `UART` là slot deprecated — profile mới đặt `none_cspace` (`KT-420`)."
+note = "`BootCapLayout` v2: `self_tcb` + `self_cspace` + `ns_ep` (3 × u16 = 6 B, align 2); 17 `EP_*` đã rời bố cục boot ở KT-420b (Ratchet Sunset ở check-boot-abi.py, giữ hằng ở proc_abi.rs dưới nhãn LEGACY)."
 
-[boot_caps.cspace]
-fault = { value = 1, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#EP_FAULT" }
-proc = { value = 2, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#EP_PROC" }
-uart = { value = 3, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#EP_UART" }
-reply = { value = 4, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#EP_REPLY" }
-ps = { value = 5, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#EP_PS" }
-sched_control = { value = 6, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#EP_CTL" }
-fs = { value = 7, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#EP_FS" }
-events = { value = 8, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#EP_EVENTS" }
-net = { value = 9, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#EP_NET" }
-net_reply = { value = 15, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#EP_NET_REPLY" }
-net_kern = { value = 16, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#EP_NET_KERN" }
-net_kern_reply = { value = 17, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#EP_NET_KERN_REPLY" }
-exec = { value = 18, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#EP_EXEC" }
-mem = { value = 21, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#EP_MEM" }
-loop_ep = { value = 22, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#EP_LOOP" }
-net_client = { value = 26, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#EP_NET_CLIENT" }
-net_client_reply = { value = 27, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#EP_NET_CLIENT_REPLY" }
+[boot_caps.self]
+self_tcb = { value = 10, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#TCB_SLOT_SELF" }
 self_cspace = { value = 20, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#SLOT_CSPACE" }
-tcb = { value = [10, 11, 12, 13, 14], source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#TCB_SLOTS" }
-sc = { value = [30, 31, 32, 33, 34], source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#SC_SLOTS" }
-loop_arena = { value = 23, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#LOOP_ARENA" }
-loop_tcb = { value = 24, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#LOOP_TCB_SLOT" }
-loop_sc = { value = 25, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#LOOP_SC_SLOT" }
-
-[boot_caps.proc]
-procsrv = { value = 0, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#SLOT_PROCSRV" }
-shell = { value = 1, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#SLOT_SHELL" }
-
-[boot_caps.proc.test]
-child = { value = 2, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#SLOT_CHILD" }
-
-[boot_caps.proc.product]
-netsrv = { value = 2, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#SLOT_NETSRV" }
+ns_ep = { value = 28, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#NS_EP" }
 
 # ---------------------------------------------------------------------------
 # Traceformat (D2-38/D2-40): bản ghi 32 B dùng chung sim/QEMU.

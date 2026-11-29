@@ -472,105 +472,25 @@ pub const RISCV64_DEBUG_INFO_RETURN_MR_REGS: [&str; 3] = ["a3", "a4", "a5"];
 pub const X86_64_DEBUG_INFO_RETURN_VALUE_REG: &str = "rdx";
 pub const X86_64_DEBUG_INFO_RETURN_MR_REGS: [&str; 3] = ["r10", "r8", "r9"];
 #[rustfmt::skip]
-pub const BOOT_ABI: u32 = 1;
+pub const BOOT_ABI: u32 = 2;
 #[rustfmt::skip]
 pub const BOOT_CAPS_NONE_CSPACE: u16 = 0xFFFF;
-#[rustfmt::skip]
-pub const BOOT_CAPS_NONE_PROC: u8 = 0xFF;
-/// **D2-261 nhóm 8** — bố cục cap lúc boot (`#[repr(C)]`; thứ tự trường là ABI).
+/// **D2-264 mục 4 / KT-420b** — bố cục cap lúc boot v2 (`#[repr(C)]`; thứ tự
+/// trường là ABI, 3 × u16 = 6 B). Cần trường thứ 4 ⇒ bump `boot_abi` 2 → 3.
 #[rustfmt::skip]
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BootCapLayout {
-    pub fault: u16,
-    pub proc: u16,
-    pub uart: u16,
-    pub reply: u16,
-    pub ps: u16,
-    pub sched_control: u16,
-    pub fs: u16,
-    pub events: u16,
-    pub net: u16,
-    pub net_reply: u16,
-    pub net_kern: u16,
-    pub net_kern_reply: u16,
-    pub exec: u16,
-    pub mem: u16,
-    pub loop_ep: u16,
-    pub net_client: u16,
-    pub net_client_reply: u16,
+    /// Slot cap TCB của chính tác vụ (sentinel `BOOT_CAPS_NONE_CSPACE`).
+    pub self_tcb: u16,
+    /// Slot cap `CNode` của chính cspace (sentinel `BOOT_CAPS_NONE_CSPACE`).
     pub self_cspace: u16,
-    /// Slot cap (u16), sentinel `BOOT_CAPS_NONE_CSPACE`.
-    pub tcb: [u16; 5],
-    /// Slot cap (u16), sentinel `BOOT_CAPS_NONE_CSPACE`.
-    pub sc: [u16; 5],
-    pub loop_arena: u16,
-    pub loop_tcb: u16,
-    pub loop_sc: u16,
-    pub procsrv: u8,
-    pub shell: u8,
-    /// Ảnh test `child` trong ô chương trình (sentinel `BOOT_CAPS_NONE_PROC`).
-    pub child: u8,
-    /// Ảnh sản phẩm `netsrv` trong **cùng** ô 2 (khác ảnh — D2-261 nhóm 8).
-    pub netsrv: u8,
+    /// Slot cap `Endpoint` của namesrv — tra cứu endpoint dịch vụ theo tên.
+    pub ns_ep: u16,
 }
 #[rustfmt::skip]
-pub const BOOT_CAPS_TEST: BootCapLayout = BootCapLayout {
-    fault: 1,
-    proc: 2,
-    uart: 3,
-    reply: 4,
-    ps: 5,
-    sched_control: 6,
-    fs: 7,
-    events: 8,
-    net: 9,
-    net_reply: 15,
-    net_kern: 16,
-    net_kern_reply: 17,
-    exec: 18,
-    mem: 21,
-    loop_ep: 22,
-    net_client: 26,
-    net_client_reply: 27,
+pub const BOOT_CAPS: BootCapLayout = BootCapLayout {
+    self_tcb: 10,
     self_cspace: 20,
-    tcb: [10, 11, 12, 13, 14],
-    sc: [30, 31, 32, 33, 34],
-    loop_arena: 23,
-    loop_tcb: 24,
-    loop_sc: 25,
-    procsrv: 0,
-    shell: 1,
-    child: 2,
-    netsrv: 255,
-};
-#[rustfmt::skip]
-pub const BOOT_CAPS_PRODUCT: BootCapLayout = BootCapLayout {
-    fault: 1,
-    proc: 2,
-    uart: 3,
-    reply: 4,
-    ps: 5,
-    sched_control: 6,
-    fs: 7,
-    events: 8,
-    net: 9,
-    net_reply: 15,
-    net_kern: 16,
-    net_kern_reply: 17,
-    exec: 18,
-    mem: 21,
-    loop_ep: 22,
-    net_client: 26,
-    net_client_reply: 27,
-    self_cspace: 20,
-    tcb: [10, 11, 12, 13, 14],
-    sc: [30, 31, 32, 33, 34],
-    loop_arena: 23,
-    loop_tcb: 24,
-    loop_sc: 25,
-    procsrv: 0,
-    shell: 1,
-    child: 255,
-    netsrv: 2,
+    ns_ep: 28,
 };

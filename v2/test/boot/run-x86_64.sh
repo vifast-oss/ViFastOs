@@ -899,7 +899,7 @@ check_core_smp() {
 #      vector — không phải chỉ "ảnh in được một dòng nào đó".
 #   3. **`cs=0x8`** — exception đến từ kernel code, không phải từ một selector rác.
 check_log() {
-    local log="$1" marker="$2" tests="$3" bad=0 mn okn notn i excn
+    local log="$1" marker="$2" tests="$3" bad=0 mn okn notn i excn bln
 
     [ -f "$log" ] || {
         echo "# không có log $log"
@@ -914,6 +914,14 @@ check_log() {
         echo "# thiếu plan '1..$tests'"
         bad=1
     }
+    # **KT-420b** — `# build:` của ảnh ktest (nợ `KT-404c` #2): đúng **một** dòng, đúng định dạng
+    # **chặt** của `build-rev.sh::vbrev_parse` (`algo=… inputs=<16 hex|unknown> dirty=<0|1>`) —
+    # ảnh ktest phải chứng minh được nó build từ đâu, y như ảnh sản phẩm.
+    bln="$(grep -cE '^# build: algo=[A-Za-z0-9_.-]+ inputs=([0-9a-f]{16}|unknown) dirty=[01]$' "$log" || true)"
+    if [ "${bln:-0}" -ne 1 ]; then
+        echo "# dòng '# build: …' xuất hiện ${bln:-0} lần, cần đúng 1 (KT-420b / KT-404c)"
+        bad=1
+    fi
     okn="$(grep -c '^ok [0-9][0-9]* - ' "$log" || true)"
     notn="$(grep -c '^not ok ' "$log" || true)"
     if [ "${okn:-0}" -ne "$tests" ]; then

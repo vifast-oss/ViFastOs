@@ -136,41 +136,14 @@ Arch còn `reserved = true` (chưa mở) không có mặt trong bảng này; `�
 | `a` | 16 | 8 | `u64` |
 | `b` | 24 | 8 | `u64` |
 
-## Boot caps (`[boot_caps]`, D2-261 nhóm 8)
+## Boot caps (`[boot_caps]`, D2-264 mục 4 — `boot_abi = 2`)
 
-`boot_abi = 1` · sentinel `none_cspace = 0xFFFF`, `none_proc = 0xFF`
+`boot_abi = 2` · sentinel `none_cspace = 0xFFFF`
 
-| Trường (cspace) | Slot |
+| Trường (`[boot_caps.self]`) | Slot |
 |---|---:|
-| `fault` | 1 |
-| `proc` | 2 |
-| `uart` | 3 |
-| `reply` | 4 |
-| `ps` | 5 |
-| `sched_control` | 6 |
-| `fs` | 7 |
-| `events` | 8 |
-| `net` | 9 |
-| `net_reply` | 15 |
-| `net_kern` | 16 |
-| `net_kern_reply` | 17 |
-| `exec` | 18 |
-| `mem` | 21 |
-| `loop_ep` | 22 |
-| `net_client` | 26 |
-| `net_client_reply` | 27 |
+| `self_tcb` | 10 |
 | `self_cspace` | 20 |
-| `tcb` | 10, 11, 12, 13, 14 |
-| `sc` | 30, 31, 32, 33, 34 |
-| `loop_arena` | 23 |
-| `loop_tcb` | 24 |
-| `loop_sc` | 25 |
+| `ns_ep` | 28 |
 
-| Trường (proc) | Ô |
-|---|---:|
-| `procsrv` | 0 |
-| `shell` | 1 |
-| `test.child` | 2 |
-| `product.netsrv` | 2 |
-
-`BOOT_CAPS_TEST` đặt `child` vào ô 2 và `netsrv = NONE_PROC`; `BOOT_CAPS_PRODUCT` ngược lại — hai ảnh dùng **cùng** ô 2 (D2-261 nhóm 8).
+**Một** profile `BOOT_CAPS` (3 × `u16` = 6 B, align 2): bố cục **độc lập ảnh** nên không còn `[boot_caps.proc*]`/2 profile. 17 `EP_*` đã rời bố cục boot (PA (a) Ratchet Sunset, `KT-420b`) — cần cap thứ 4 lúc boot ⇒ bump `boot_abi` 2 → 3.
