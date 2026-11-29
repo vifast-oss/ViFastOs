@@ -30,7 +30,7 @@ enum LeafInstall {
     },
 }
 
-impl<M: PhysMem> Machine<M> {
+impl<A: ArchVmOps> Machine<A> {
     // ------------------------------------------------------------------------------------ VSpace
 
     /// Map `frame` vào `vspace` tại `va`, cấp bảng trung gian còn thiếu từ Untyped của VSpace.
@@ -92,7 +92,7 @@ impl<M: PhysMem> Machine<M> {
         // Cấp slot trước mọi thay đổi (atomic).
         let mut reserved = [OBJ_NONE; PTE_LEVELS - 1];
         let mut n_res = 0usize;
-        for (i, obj) in self.objects.iter().enumerate() {
+        for (i, obj) in self.objs() {
             if !obj.live && n_res < missing {
                 reserved[n_res] = i as u16;
                 n_res += 1;
@@ -109,7 +109,7 @@ impl<M: PhysMem> Machine<M> {
         let mut block_off = [0u32; PTE_LEVELS - 1];
         let mut n_block = 0usize;
         while n_block < missing {
-            let off = match self.untypeds[table_untyped as usize]
+            let off = match self.t.untypeds[table_untyped as usize]
                 .alloc(PAGE_TABLE_BYTES, PAGE_TABLE_BYTES)
             {
                 Some(off) => off,
@@ -118,9 +118,9 @@ impl<M: PhysMem> Machine<M> {
                     return Err(ObjError::NotEnoughMemory);
                 }
             };
-            let pa = self.untypeds[table_untyped as usize].arena_base + off as u64;
-            if !zero_block(&mut self.mem, pa, PAGE_TABLE_BYTES as usize) {
-                let _ = self.untypeds[table_untyped as usize].free(off, PAGE_TABLE_BYTES);
+            let pa = self.t.untypeds[table_untyped as usize].arena_base + off as u64;
+            if !self.zero_block(pa, PAGE_TABLE_BYTES as usize) {
+                let _ = self.t.untypeds[table_untyped as usize].free(off, PAGE_TABLE_BYTES);
                 self.release_blocks(table_untyped, &block_off, n_block);
                 return Err(ObjError::Corrupt);
             }
@@ -161,17 +161,20 @@ impl<M: PhysMem> Machine<M> {
                 n_written += 1;
                 let off = block_off[used_blocks - 1];
                 let id = self.take_id();
-                self.objects[obj_idx as usize] = Object {
-                    live: true,
-                    kind: ObjKind::PageTable,
-                    id,
-                    untyped: table_untyped,
-                    cap: CAP_NONE,
-                    off,
-                    len: PAGE_TABLE_BYTES,
-                    owner: vs_idx,
-                    ..Object::EMPTY
-                };
+                self.put_obj(
+                    obj_idx as usize,
+                    Object {
+                        live: true,
+                        kind: ObjKind::PageTable,
+                        id,
+                        untyped: table_untyped,
+                        cap: CAP_NONE,
+                        off,
+                        len: PAGE_TABLE_BYTES,
+                        owner: vs_idx,
+                        ..Object::EMPTY
+                    },
+                );
                 table = new_pa;
             } else if raw & (PTE_READ | PTE_WRITE | PTE_EXEC) != 0 {
                 fail = true;
@@ -186,13 +189,13 @@ impl<M: PhysMem> Machine<M> {
                 Some(raw) if raw & PTE_VALID != 0 => fail = true,
                 Some(_) => {
                     let frame_pa =
-                        self.untypeds[fr.untyped as usize].pa_base() + u64::from(fr.pa_off);
+                        self.t.untypeds[fr.untyped as usize].pa_base() + u64::from(fr.pa_off);
                     let pte = ((frame_pa >> 12) << PTE_PPN_SHIFT) | flags.bits();
                     if !self.pte_store(table, leaf_index, pte) {
                         fail = true;
                     } else {
                         // Commit: mapping + đếm Frame + flush.
-                        self.mappings[map_slot as usize] =
+                        self.t.mappings[map_slot as usize] =
                             Mapping::new(vs_idx, fr_idx, va, level, flags);
                         let mut f = fr;
                         f.maps += 1;
@@ -205,7 +208,7 @@ impl<M: PhysMem> Machine<M> {
                         if flags.device {
                             f.mapped_device += 1;
                         }
-                        self.objects[fr_idx as usize] = f;
+                        self.put_obj(fr_idx as usize, f);
                         if !self.push_flush(Flush {
                             kind: FLUSH_PAGE,
                             asid: vs.asid,
@@ -226,10 +229,10 @@ impl<M: PhysMem> Machine<M> {
             }
             for &off in block_off[..n_block].iter() {
                 // Block đã dùng (object meta) cũng phải trả: meta vừa tạo khớp `reserved[k]`.
-                let _ = self.untypeds[table_untyped as usize].free(off, PAGE_TABLE_BYTES);
+                let _ = self.t.untypeds[table_untyped as usize].free(off, PAGE_TABLE_BYTES);
             }
             for &idx in reserved[..n_res].iter() {
-                self.objects[idx as usize] = Object::EMPTY;
+                self.put_obj(idx as usize, Object::EMPTY);
             }
             return Err(ObjError::Corrupt);
         }
@@ -241,7 +244,7 @@ impl<M: PhysMem> Machine<M> {
         let (vs_idx, vs) = self.vspace_cap_full(vspace)?;
         let slot = self.find_mapping(vs_idx, va).ok_or(ObjError::NotMapped)?;
         self.ensure_flush_slots(1)?;
-        let map = self.mappings[slot];
+        let map = self.t.mappings[slot];
         let level = map.level;
         let (root_pa, _) = self.missing_tables(&vs, va, level)?;
         let indices = walk_shape(va).indices();
@@ -275,9 +278,9 @@ impl<M: PhysMem> Machine<M> {
             if flags.device {
                 f.mapped_device = f.mapped_device.saturating_sub(1);
             }
-            self.objects[map.frame as usize] = f;
+            self.put_obj(map.frame as usize, f);
         }
-        self.mappings[slot].live = false;
+        self.t.mappings[slot].live = false;
         if !self.push_flush(Flush {
             kind: FLUSH_PAGE,
             asid: vs.asid,
@@ -394,7 +397,7 @@ impl<M: PhysMem> Machine<M> {
             return Err(ObjError::MissingPageTable);
         }
         let slot = self.find_mapping(vs_idx, va).ok_or(ObjError::NotMapped)?;
-        if self.mappings[slot].level != 0 {
+        if self.t.mappings[slot].level != 0 {
             return Err(ObjError::NotMapped);
         }
         self.unmap(vspace, va)
@@ -432,6 +435,16 @@ impl<M: PhysMem> Machine<M> {
         let i_root = indices[0] as usize;
         let i_l1 = indices[1] as usize;
         let leaf_pte = ((pt_pa >> 12) << PTE_PPN_SHIFT) | PTE_VALID;
+        // **M2 (review W8a)** — chống **aliasing** bảng lá: một `PageTable` chỉ được nối vào
+        // **một** chỗ của cây PTE. `owner == vs_idx` nghĩa là bảng **đã** được cài từ trước; nếu
+        // đích lần này không phải chính chỗ ấy (`missing != 0`, hoặc chuỗi đủ nhưng kết thúc ở
+        // bảng khác) thì nối thêm sẽ để **hai** entry trỏ chung một bảng 4 KiB: `map` ghi vào
+        // cùng ô PTE của hai VA (mã `Corrupt`), `unmap` một VA xoá PTE của VA kia. Trả lỗi **có
+        // tên** [`ObjError::Busy`] (mã ABI 14) **trước** mọi thay đổi — không trả `Corrupt` (mã
+        // nội bộ, không có trong `[error]`).
+        if pt_obj.owner == vs_idx && (missing != 0 || self.leaf_table_pa(root_pa, va) != pt_pa) {
+            return Err(ObjError::Busy);
+        }
         if missing == 0 {
             // Chuỗi đủ: bảng mức lá **phải chính là** `pt`, ngược lại không được ghi đè.
             if self.leaf_table_pa(root_pa, va) != pt_pa {
@@ -451,41 +464,45 @@ impl<M: PhysMem> Machine<M> {
             if !self.pte_store(l1, i_l1, leaf_pte) {
                 return Err(ObjError::Corrupt);
             }
-            self.objects[pt_idx as usize].owner = vs_idx;
+            self.set_owner(pt_idx as usize, vs_idx);
             return Ok(LeafInstall::Linked);
         }
         // Cấp bảng mức 1 từ Untyped của VSpace (khuôn `map`: reserve slot trước, atomic).
         let u = self.vspace_untyped(vs)?;
         let obj_slot = self.free_object_slot()?;
-        let Some(off) = self.untypeds[u as usize].alloc(PAGE_TABLE_BYTES, PAGE_TABLE_BYTES) else {
+        let Some(off) = self.t.untypeds[u as usize].alloc(PAGE_TABLE_BYTES, PAGE_TABLE_BYTES)
+        else {
             return Err(ObjError::NotEnoughMemory);
         };
-        let pa = self.untypeds[u as usize].arena_base + u64::from(off);
-        if !zero_block(&mut self.mem, pa, PAGE_TABLE_BYTES as usize) {
-            let _ = self.untypeds[u as usize].free(off, PAGE_TABLE_BYTES);
+        let pa = self.t.untypeds[u as usize].arena_base + u64::from(off);
+        if !self.zero_block(pa, PAGE_TABLE_BYTES as usize) {
+            let _ = self.t.untypeds[u as usize].free(off, PAGE_TABLE_BYTES);
             return Err(ObjError::Corrupt);
         }
         let id = self.take_id();
-        self.objects[obj_slot as usize] = Object {
-            live: true,
-            kind: ObjKind::PageTable,
-            id,
-            untyped: u,
-            cap: CAP_NONE,
-            off,
-            len: PAGE_TABLE_BYTES,
-            owner: vs_idx,
-            ..Object::EMPTY
-        };
+        self.put_obj(
+            obj_slot as usize,
+            Object {
+                live: true,
+                kind: ObjKind::PageTable,
+                id,
+                untyped: u,
+                cap: CAP_NONE,
+                off,
+                len: PAGE_TABLE_BYTES,
+                owner: vs_idx,
+                ..Object::EMPTY
+            },
+        );
         let l1_pte = ((pa >> 12) << PTE_PPN_SHIFT) | PTE_VALID;
         if !self.pte_store(root_pa, i_root, l1_pte) || !self.pte_store(pa, i_l1, leaf_pte) {
             let _ = self.pte_store(root_pa, i_root, 0);
             let _ = self.pte_store(pa, i_l1, 0);
-            self.objects[obj_slot as usize] = Object::EMPTY;
-            let _ = self.untypeds[u as usize].free(off, PAGE_TABLE_BYTES);
+            self.put_obj(obj_slot as usize, Object::EMPTY);
+            let _ = self.t.untypeds[u as usize].free(off, PAGE_TABLE_BYTES);
             return Err(ObjError::Corrupt);
         }
-        self.objects[pt_idx as usize].owner = vs_idx;
+        self.set_owner(pt_idx as usize, vs_idx);
         Ok(LeafInstall::Created {
             obj_slot,
             off,
@@ -527,8 +544,8 @@ impl<M: PhysMem> Machine<M> {
             } => {
                 // Ta vừa cấp bảng mức 1 ⇒ gỡ entry gốc, trả block + object meta.
                 let _ = self.pte_store(root_pa, i_root, 0);
-                self.objects[obj_slot as usize] = Object::EMPTY;
-                let _ = self.untypeds[untyped as usize].free(off, PAGE_TABLE_BYTES);
+                self.put_obj(obj_slot as usize, Object::EMPTY);
+                let _ = self.t.untypeds[untyped as usize].free(off, PAGE_TABLE_BYTES);
             }
             LeafInstall::Already => return Ok(()),
         }
@@ -536,7 +553,7 @@ impl<M: PhysMem> Machine<M> {
         if let Ok(mut pt) = self.object(pt_idx) {
             if pt.owner == vs_idx {
                 pt.owner = VS_NONE;
-                self.objects[pt_idx as usize] = pt;
+                self.put_obj(pt_idx as usize, pt);
             }
         }
         Ok(())
@@ -557,7 +574,7 @@ impl<M: PhysMem> Machine<M> {
         }
         let slot = self.find_mapping(vs_idx, va).ok_or(ObjError::NotMapped)?;
         self.ensure_flush_slots(1)?;
-        let map = self.mappings[slot];
+        let map = self.t.mappings[slot];
         let fr = self.object(map.frame)?;
         let old = map.flags();
         let rest_w = fr.mapped_w.saturating_sub(u16::from(old.write));
@@ -602,8 +619,8 @@ impl<M: PhysMem> Machine<M> {
         f.mapped_w = f.mapped_w - u16::from(old.write) + u16::from(flags.write);
         f.mapped_x = f.mapped_x - u16::from(old.exec) + u16::from(flags.exec);
         f.mapped_device = f.mapped_device - u16::from(old.device) + u16::from(flags.device);
-        self.objects[map.frame as usize] = f;
-        self.mappings[slot] = Mapping::new(vs_idx, map.frame, va, level, flags);
+        self.put_obj(map.frame as usize, f);
+        self.t.mappings[slot] = Mapping::new(vs_idx, map.frame, va, level, flags);
         if !self.push_flush(Flush {
             kind: FLUSH_PAGE,
             asid: vs.asid,
@@ -625,11 +642,11 @@ impl<M: PhysMem> Machine<M> {
     // ------------------------------------------------------------------------- nội bộ (helper)
 
     fn va_conflict(&self, vs_idx: u8, va: u64, size: u64) -> bool {
-        for map in self.mappings.iter() {
+        for map in self.t.mappings.iter() {
             if !map.live || map.vspace != vs_idx {
                 continue;
             }
-            let other = 1u64 << self.objects[map.frame as usize].size_bits;
+            let other = 1u64 << self.obj_at(map.frame as usize).size_bits;
             if va < map.va + other && map.va < va + size {
                 return true;
             }
@@ -640,7 +657,7 @@ impl<M: PhysMem> Machine<M> {
     /// Đi tới chỗ thiếu bảng: trả `(root_pa, số bảng phải cấp)` — chỉ đọc.
     fn missing_tables(&self, vs: &Object, va: u64, level: u8) -> Result<(u64, usize), ObjError> {
         let root = self.object(vs.root)?;
-        let root_pa = self.untypeds[root.untyped as usize].arena_base + root.off as u64;
+        let root_pa = self.t.untypeds[root.untyped as usize].arena_base + root.off as u64;
         let indices = walk_shape(va).indices();
         let mut table = root_pa;
         for lvl in (level as usize + 1..PTE_LEVELS).rev() {
@@ -659,7 +676,7 @@ impl<M: PhysMem> Machine<M> {
 
     /// PA của một object arena (bảng trang) — `arena_base + off`.
     fn obj_pa_of(&self, obj: &Object) -> u64 {
-        self.untypeds[obj.untyped as usize].arena_base + u64::from(obj.off)
+        self.t.untypeds[obj.untyped as usize].arena_base + u64::from(obj.off)
     }
 
     fn vspace_untyped(&self, vs: &Object) -> Result<u8, ObjError> {
@@ -669,12 +686,12 @@ impl<M: PhysMem> Machine<M> {
 
     fn release_blocks(&mut self, u_idx: u8, offs: &[u32; PTE_LEVELS - 1], n: usize) {
         for k in (0..n).rev() {
-            let _ = self.untypeds[u_idx as usize].free(offs[k], PAGE_TABLE_BYTES);
+            let _ = self.t.untypeds[u_idx as usize].free(offs[k], PAGE_TABLE_BYTES);
         }
     }
 
     fn find_mapping(&self, vs_idx: u8, va: u64) -> Option<usize> {
-        for (i, map) in self.mappings.iter().enumerate() {
+        for (i, map) in self.t.mappings.iter().enumerate() {
             if map.live && map.vspace == vs_idx && map.va == va {
                 return Some(i);
             }
@@ -683,7 +700,7 @@ impl<M: PhysMem> Machine<M> {
     }
     pub(super) fn walk_obj(&self, vs: &Object, va: u64) -> Result<WalkInfo, ObjError> {
         let root = self.object(vs.root)?;
-        let root_pa = self.untypeds[root.untyped as usize].arena_base + root.off as u64;
+        let root_pa = self.t.untypeds[root.untyped as usize].arena_base + root.off as u64;
         self.walk_root(root_pa, va)
     }
 

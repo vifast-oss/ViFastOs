@@ -63,6 +63,9 @@ use vifast_plat_riscv64_logic::trap::{
     TF_SIZE, TF_SSTATUS_OFFSET, TF_STVAL_OFFSET, TRAP_STATS,
 };
 
+/// **KT-417e** — cửa phần cứng [`vifast_core::vm::ArchVmOps`] cho `PhysmapMem`: PTE qua physmap,
+/// `sfence.vma` thật, `physmap_alias`. Tệp riêng ⇒ **không** sửa `obj.rs`.
+pub mod arch_vm;
 pub mod bootinfo;
 pub mod core_bridge;
 /// **KT-418** — ngữ cảnh FPU/SIMD **eager theo TCB** (`fs0..fs31` + `fcsr`, `sstatus.FS`): vùng

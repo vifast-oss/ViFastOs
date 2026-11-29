@@ -3,7 +3,7 @@
 
 use super::*;
 
-impl<M: PhysMem> Machine<M> {
+impl<A: ArchVmOps> Machine<A> {
     // ----------------------------------------------------------------------------------- Soát
 
     /// `check_vm` tương đương **no_std**: bất biến byte + Frame + W^X + walk khớp + cap mồ côi.
@@ -21,9 +21,9 @@ impl<M: PhysMem> Machine<M> {
         //    Span Frame sống để allocator đối chiếu — liệt kê từ **bảng object** ở dưới.
         let mut spans = [(0u32, 0u32); MAX_OBJECTS];
         let mut n_spans;
-        for u_idx in 0..self.n_untypeds as usize {
+        for u_idx in 0..self.t.n_untypeds as usize {
             n_spans = 0usize;
-            let u = &self.untypeds[u_idx];
+            let u = &self.t.untypeds[u_idx];
             if !u.live {
                 return Err(ObjError::Corrupt);
             }
@@ -50,7 +50,7 @@ impl<M: PhysMem> Machine<M> {
                 hole_sum += h.len as u64;
             }
             let mut live_sum = 0u64;
-            for (i, obj) in self.objects.iter().enumerate() {
+            for (i, obj) in self.objs() {
                 if !obj.live || obj.untyped as usize != u_idx || obj.kind == ObjKind::Untyped {
                     continue;
                 }
@@ -61,11 +61,11 @@ impl<M: PhysMem> Machine<M> {
                         return Err(ObjError::Corrupt);
                     }
                     // Không chồng Frame sống khác (toàn cục).
-                    for (j, other) in self.objects.iter().enumerate() {
+                    for (j, other) in self.objs() {
                         if j <= i || !other.live || other.kind != ObjKind::Frame {
                             continue;
                         }
-                        let opa = self.untypeds[other.untyped as usize].pa_base()
+                        let opa = self.t.untypeds[other.untyped as usize].pa_base()
                             + u64::from(other.pa_off);
                         let osize = 1u64 << other.size_bits;
                         if pa < opa + osize && opa < pa + size {
@@ -95,7 +95,7 @@ impl<M: PhysMem> Machine<M> {
                 }
             }
             // Không chồng giữa các block sống.
-            for (i, a) in self.objects.iter().enumerate() {
+            for (i, a) in self.objs() {
                 if !a.live
                     || a.untyped as usize != u_idx
                     || a.kind == ObjKind::Frame
@@ -103,7 +103,7 @@ impl<M: PhysMem> Machine<M> {
                 {
                     continue;
                 }
-                for (j, b) in self.objects.iter().enumerate() {
+                for (j, b) in self.objs() {
                     if j <= i
                         || !b.live
                         || b.untyped as usize != u_idx
@@ -132,7 +132,7 @@ impl<M: PhysMem> Machine<M> {
             stats.bytes_free += (u.capacity as u64 - live_sum) as usize;
         }
         // 1b) VSpace root + bảng nội bộ phải trỏ đúng chủ (không bảng mồ côi).
-        for (i, obj) in self.objects.iter().enumerate() {
+        for (i, obj) in self.objs() {
             if !obj.live {
                 continue;
             }
@@ -143,7 +143,7 @@ impl<M: PhysMem> Machine<M> {
                 }
             }
             if obj.kind == ObjKind::PageTable && obj.owner != VS_NONE {
-                let Some(vs) = self.objects.get(obj.owner as usize) else {
+                let Some(vs) = self.obj_opt(obj.owner as usize) else {
                     return Err(ObjError::Corrupt);
                 };
                 if !vs.live || vs.kind != ObjKind::VSpace {
@@ -152,7 +152,7 @@ impl<M: PhysMem> Machine<M> {
             }
         }
         // 2) Mapping: walk khớp + đếm lại Frame.
-        for map in self.mappings.iter() {
+        for map in self.t.mappings.iter() {
             if !map.live {
                 continue;
             }
@@ -176,7 +176,7 @@ impl<M: PhysMem> Machine<M> {
                 return Err(ObjError::Corrupt);
             }
             let size = 1u64 << fr.size_bits;
-            let expected = self.untypeds[fr.untyped as usize].pa_base()
+            let expected = self.t.untypeds[fr.untyped as usize].pa_base()
                 + u64::from(fr.pa_off)
                 + (map.va & (size - 1));
             if walk.phys != expected || !flags.matches_pte(walk.raw) {
@@ -195,7 +195,7 @@ impl<M: PhysMem> Machine<M> {
             }
         }
         // 3) Đếm lại Frame + W^X toàn cục (kể cả **Device** — KT-56, nợ L3 KT-52).
-        for (i, fr) in self.objects.iter().enumerate() {
+        for (i, fr) in self.objs() {
             if !fr.live || fr.kind != ObjKind::Frame {
                 continue;
             }
@@ -211,7 +211,7 @@ impl<M: PhysMem> Machine<M> {
             }
         }
         // 4) Không frame/object mồ côi + cap hợp lệ.
-        for (i, obj) in self.objects.iter().enumerate() {
+        for (i, obj) in self.objs() {
             if !obj.live {
                 continue;
             }
@@ -250,7 +250,7 @@ impl<M: PhysMem> Machine<M> {
 
     /// `true` ⇔ object `idx` có cap sống hoặc là bảng nội bộ của VSpace sống.
     fn reachable(&self, idx: u16) -> bool {
-        let Some(obj) = self.objects.get(idx as usize).copied() else {
+        let Some(obj) = self.obj_opt(idx as usize) else {
             return false;
         };
         if !obj.live {
@@ -265,7 +265,7 @@ impl<M: PhysMem> Machine<M> {
             return true;
         }
         if obj.kind == ObjKind::PageTable && obj.owner != VS_NONE {
-            if let Some(vs) = self.objects.get(obj.owner as usize).copied() {
+            if let Some(vs) = self.obj_opt(obj.owner as usize) {
                 return vs.live && self.reachable(obj.owner as u16);
             }
         }
@@ -277,10 +277,10 @@ impl<M: PhysMem> Machine<M> {
     /// Thống kê nhanh (không kiểm bất biến).
     pub fn counts(&self) -> ObjCounts {
         let mut out = ObjCounts {
-            untypeds: self.n_untypeds as usize,
+            untypeds: self.t.n_untypeds as usize,
             ..ObjCounts::default()
         };
-        for obj in &self.objects {
+        for (_, obj) in self.objs() {
             if !obj.live {
                 continue;
             }
@@ -297,7 +297,7 @@ impl<M: PhysMem> Machine<M> {
                 out.caps += 1;
             }
         }
-        for map in &self.mappings {
+        for map in &self.t.mappings {
             if map.live {
                 out.mappings += 1;
             }
@@ -318,7 +318,7 @@ impl<M: PhysMem> Machine<M> {
     /// PA nhãn của Frame.
     pub fn frame_pa(&self, cap: CapId) -> Result<u64, ObjError> {
         let (_, fr) = self.frame_cap_full(cap)?;
-        Ok(self.untypeds[fr.untyped as usize].pa_base() + u64::from(fr.pa_off))
+        Ok(self.t.untypeds[fr.untyped as usize].pa_base() + u64::from(fr.pa_off))
     }
 
     /// `size_bits` của Frame (12/21/30).
@@ -333,7 +333,7 @@ impl<M: PhysMem> Machine<M> {
         if root.kind != ObjKind::PageTable || root.len != PAGE_TABLE_BYTES {
             return Err(ObjError::Corrupt);
         }
-        Ok(self.untypeds[root.untyped as usize].arena_base + root.off as u64)
+        Ok(self.t.untypeds[root.untyped as usize].arena_base + root.off as u64)
     }
 
     /// ASID nhãn của VSpace (arch dùng khi thật sự ghi `satp`).
@@ -353,28 +353,33 @@ impl<M: PhysMem> Machine<M> {
         Ok(fr.mapped_device)
     }
 
-    /// Đọc 8 B vật lý qua [`PhysMem`] — chẩn đoán/TAP (vd. chứng minh Frame 4 KiB/2 MiB là
-    /// RAM thật bằng cách ghi/đọc tại `pa`). Không cấp quyền mới: cùng cửa `PhysMem` của PTE.
+    /// Đọc 8 B vật lý qua **cửa arch** ([`ArchVmOps::pte_load`]) — chẩn đoán/TAP (vd. chứng minh
+    /// Frame 4 KiB/2 MiB là RAM thật bằng cách ghi/đọc tại `pa`). Kiểm `physmap` trước như
+    /// [`Machine::zero_block`]: PA ngoài cửa sổ arch trả `None`, không đọc rác.
     pub fn read_phys_u64(&self, pa: u64) -> Option<u64> {
-        self.mem.read_u64(pa)
+        let _alias = self.arch.physmap(pa)?;
+        self.arch.pte_load(pa, 0)
     }
 
-    /// Ghi 8 B vật lý qua [`PhysMem`] — xem [`Machine::read_phys_u64`].
+    /// Ghi 8 B vật lý qua **cửa arch** — xem [`Machine::read_phys_u64`].
     pub fn write_phys_u64(&mut self, pa: u64, value: u64) -> bool {
-        self.mem.write_u64(pa, value)
+        if self.arch.physmap(pa).is_none() {
+            return false;
+        }
+        self.arch.pte_store(pa, 0, value)
     }
 
     /// Thống kê byte của Untyped sau cap.
     pub fn untyped_stats(&self, cap: CapId) -> Result<UntypedStats, ObjError> {
         let (u_idx, _) = self.untyped_cap(cap)?;
-        let u = &self.untypeds[u_idx as usize];
+        let u = &self.t.untypeds[u_idx as usize];
         let mut used = 0usize;
         let mut frames = 0usize;
         let mut objects = 0usize;
         // `pa_used` = **Σ cỡ Frame đang sống** suy từ bảng object — đường **độc lập** với
         // watermark của allocator (nhờ vậy TAP so được hai nguồn, không tautology).
         let mut pa_live = 0u64;
-        for obj in &self.objects {
+        for (_, obj) in self.objs() {
             if !obj.live || obj.untyped != u_idx || obj.kind == ObjKind::Untyped {
                 continue;
             }
@@ -403,7 +408,7 @@ impl<M: PhysMem> Machine<M> {
     /// hai — nhờ vậy `check_objmem`, TAP và memsrv không thể lệch số.
     pub fn frame_budget(&self, cap: CapId) -> Result<FrameBudget, ObjError> {
         let (u_idx, _) = self.untyped_cap(cap)?;
-        let arena = &self.untypeds[u_idx as usize].pa;
+        let arena = &self.t.untypeds[u_idx as usize].pa;
         Ok(FrameBudget {
             base: arena.base(),
             capacity: u64::from(arena.capacity()),
@@ -422,24 +427,12 @@ impl<M: PhysMem> Machine<M> {
     /// Lấy các yêu cầu flush đang chờ (theo thứ tự) và xoá hàng đợi.
     pub fn drain_flushes(&mut self, mut f: impl FnMut(FlushRequest)) -> usize {
         let mut n = 0usize;
-        for &fl in self.flushes.iter().take(self.n_flushes as usize) {
-            let req = match fl.kind {
-                FLUSH_PAGE => FlushRequest::Page {
-                    asid: fl.asid,
-                    va: fl.va,
-                },
-                FLUSH_ASID => FlushRequest::Asid { asid: fl.asid },
-                _ => FlushRequest::All,
-            };
-            f(req);
+        for &fl in self.t.flushes.iter().take(self.t.n_flushes as usize) {
+            // Một nguồn giải mã (`Flush::request`) — không hai bảng mã cho cùng yêu cầu.
+            f(fl.request());
             n += 1;
         }
-        self.n_flushes = 0;
-        self.flushes = [Flush {
-            kind: 0,
-            asid: 0,
-            va: 0,
-        }; MAX_FLUSHES];
+        self.t.clear_flushes();
         n
     }
 }
