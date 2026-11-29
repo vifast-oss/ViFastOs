@@ -60,3 +60,52 @@ fn boot_caps_profile_doc_khoi_tao_cung_boc_cuc() {
     assert_eq!(caps.self_cspace, 20); // proc_abi.rs SLOT_CSPACE
     assert_eq!(caps.ns_ep, 28); // proc_abi.rs NS_EP
 }
+
+#[test]
+fn boot_caps_profile_ba_truong_trong_dai_hop_le_va_phan_biet() {
+    // Cap boot là **slot hợp lệ** của cspace: `1..=0xFFFE` — `0` = `CS_SELF` (không cấp bằng cap
+    // boot), `0xFFFF` = sentinel "vắng" (`BOOT_CAPS_NONE_CSPACE`). Ba trường phải **phân biệt**:
+    // hai cap cùng một ô là bố cục hỏng (U-mode sẽ đọc/ghi nhầm cap) — đúng lớp lỗi mà
+    // `check-boot-abi.py` canh ở phía kernel (`NS_EP` không trùng slot `EP_*`).
+    let caps = [BOOT_CAPS.self_tcb, BOOT_CAPS.self_cspace, BOOT_CAPS.ns_ep];
+    assert_eq!(caps.len(), 3, "BootCapLayout có đúng 3 cap boot");
+    for (name, value) in ["self_tcb", "self_cspace", "ns_ep"].iter().zip(caps) {
+        assert!(
+            value >= 1 && value < BOOT_CAPS_NONE_CSPACE,
+            "{name} = {value} ngoài 1..=0xFFFE (0 = CS_SELF, 0xFFFF = sentinel vắng)"
+        );
+    }
+    assert_ne!(caps[0], caps[1], "self_tcb và self_cspace trùng slot");
+    assert_ne!(caps[0], caps[2], "self_tcb và ns_ep trùng slot");
+    assert_ne!(caps[1], caps[2], "self_cspace và ns_ep trùng slot");
+}
+
+#[test]
+fn boot_cap_layout_lien_tung_khong_co_dem() {
+    // Bố cục là **3 × u16 liền nhau**: offset cách đều 2 B, căn theo `align_of`, và trường cuối
+    // kết thúc **đúng** cuối struct ⇒ **không** byte đệm nào giữa/cuối (nếu ai đổi kiểu, chèn
+    // trường lạ hoặc thêm trường thứ 4 thì độ dài/offset lệch ⇒ đỏ, kèm tripwire 2 → 3).
+    let offs = [
+        offset_of!(BootCapLayout, self_tcb),
+        offset_of!(BootCapLayout, self_cspace),
+        offset_of!(BootCapLayout, ns_ep),
+    ];
+    for (index, off) in offs.iter().enumerate() {
+        assert_eq!(
+            *off,
+            index * 2,
+            "trường thứ {index} phải ở offset {}",
+            index * 2
+        );
+        assert_eq!(
+            *off % align_of::<BootCapLayout>(),
+            0,
+            "offset {off} lệch căn"
+        );
+    }
+    assert_eq!(
+        offs[2] + 2,
+        size_of::<BootCapLayout>(),
+        "trường cuối phải kết thúc đúng cuối struct (0 byte đệm)"
+    );
+}

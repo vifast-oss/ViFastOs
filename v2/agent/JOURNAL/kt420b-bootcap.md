@@ -166,3 +166,33 @@ $ cargo fmt --manifest-path v2/Cargo.toml --all -- --check     -> sạch
 - T1 (`v2 gate --dev`) + T2 (`v2 gate --fast`) — T2 **bắt buộc** (chạm boot/layout/ABI theo §6.1).
 - T2 xác nhận thật: ảnh ktest `a64`/`x64` in đúng **một** dòng `# build: …` và `check_log` xanh.
 - Commit hộ: `[KT-420b] BootCapLayout v2 (boot_abi=2, 3 trường 6 B) + Ratchet Sunset EP_* + G5 + # build:`.
+
+## 8. Vá T1 lần 1 — sàn `L0_TESTS_MIN` (Lead báo đỏ `1096 < 1097`)
+
+**Nguyên nhân**: bản v2 gộp 2 profile (`BOOT_CAPS_TEST`/`BOOT_CAPS_PRODUCT`) thành **một** profile và
+viết lại `boot_caps_layout.rs` từ **5 → 4** ca test ⇒ tổng test L0 **giảm 1** (`1096` so với sàn
+`1097`). **Không** hạ sàn (luật audit test, `v2/bin/lib/consts.sh:25` giữ nguyên `L0_TESTS_MIN=1097`).
+
+**Vá**: thêm **2 ca test thật** (không `#[ignore]`, không rỗng) vào
+`v2/lib/vifast-abi/tests/boot_caps_layout.rs` (mỗi ca kiểm một bất biến **khác** nhau):
+
+1. `boot_caps_profile_ba_truong_trong_dai_hop_le_va_phan_biet` (:65) — 3 cap boot ∈ `1..=0xFFFE`
+   (`0` = `CS_SELF`, `0xFFFF` = sentinel vắng) và **phân biệt từng đôi** (hai cap cùng ô = bố cục hỏng).
+2. `boot_cap_layout_lien_tung_khong_co_dem` (:84) — 3 trường là `u16` **liền nhau**: offset `0/2/4`,
+   căn theo `align_of`, trường cuối kết thúc **đúng** `size_of` ⇒ **0 byte đệm** (đổi kiểu/chèn
+   trường/thêm trường thứ 4 ⇒ đỏ, song hành tripwire `boot_abi 2 → 3`).
+
+**Đo lại (cùng harness, không chạy QEMU)**:
+
+```text
+$ cargo test -p vifast-abi                 -> boot_caps_layout: 6 passed (trước: 4)
+$ cargo test -p vifast-core --lib          -> 149 passed, 0 failed
+$ cargo test -p vifast-ktest               -> 6 + 10 passed, 0 failed
+$ cargo test --workspace --no-run --message-format=json  (v2/Cargo.toml)
+  + mỗi binary `--list`  -> 110 binary, 1098 test (trước: 1096)  ⇒ ≥ 1097  ✔
+$ check-boot-abi --selftest 23/23 · --root 0 lệch
+$ check_abi --selftest 29/29 · --file spec/abi.toml PASS
+$ gen --check PASS · cargo fmt --check sạch (kernel + v2)
+```
+
+Đếm bằng `--list` khớp ngữ nghĩa sàn (harness cộng `N passed`; T1 trước đó 0 đỏ nên `listed == passed`).
