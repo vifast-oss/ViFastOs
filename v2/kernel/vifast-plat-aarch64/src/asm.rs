@@ -638,6 +638,27 @@ mod imp {
         pc
     }
 
+    /// **KT-424** — dịch VA (EL1, đọc) bằng **phần cứng**: `AT S1E1R` + `PAR_EL1`.
+    ///
+    /// Trả `Some(PA)` là **đáy trang** (bit 51:12) khi dịch thành công, `None` khi fault
+    /// (`PAR_EL1.F = 1`). Dùng cho check `high: PC at high VA` — đo **thật** trang chứa PC thay vì
+    /// so trang với symbol `high_entry` (hàm dài hơn 4 KiB có thể vắt trang một cách hợp lệ).
+    pub fn translate_el1_read(va: u64) -> Option<u64> {
+        let par: u64;
+        // SAFETY: `at s1e1r` chỉ đọc bảng trang của chính EL1 (không ghi bộ nhớ, không fault);
+        // `isb` bảo đảm `PAR_EL1` đã cập nhật; `mrs par_el1` chỉ đọc thanh ghi.
+        unsafe {
+            asm!("at s1e1r, {}", in(reg) va, options(nostack, preserves_flags));
+            asm!("isb", options(nostack));
+            asm!("mrs {}, par_el1", out(reg) par, options(nostack, preserves_flags));
+        }
+        if (par & 1) != 0 {
+            None
+        } else {
+            Some(par & 0x0000_FFFF_FFFF_F000)
+        }
+    }
+
     // ------------------------------------------------------------------ sysreg: ghi
 
     /// Ghi `TCR_EL1` (gọi [`isb`] sau khi ghi).
@@ -1217,6 +1238,10 @@ mod imp {
     /// Stub host của đọc PC — **panic**: không có asm trên host.
     pub fn current_pc() -> u64 {
         host_stub("current pc")
+    }
+    /// Stub host của `at s1e1r` + `mrs par_el1` — **panic**: trên host không có bảng trang EL1.
+    pub fn translate_el1_read(_va: u64) -> Option<u64> {
+        host_stub("at s1e1r + mrs par_el1")
     }
     /// Stub host của `msr tcr_el1`.
     pub fn write_tcr_el1(_value: u64) {
