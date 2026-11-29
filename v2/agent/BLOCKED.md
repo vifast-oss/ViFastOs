@@ -35,6 +35,14 @@ Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi n
    đúng nợ `CR4.SMAP` + `IrqMcsLock` đã ghi trong `hardening-max.sh` (đề xuất `KT-418d`). Đây là lý do
    profile `soak-x86_64-max` của nightly chưa từng đạt 1000; **không** phải hồi quy W8c.
 
+## 0g. **Nhánh hợp nhất 3 spike sẵn sàng** — `spike/integration` @ `2f30e7b4` (2026-11-29)
+
+Ba spike (`KT-417f`, `KT-417g`, `KT-424`) hợp nhất **không xung đột** trên nhánh `spike/integration`;
+đã chạy trên cây hợp nhất: `v2 check` rc=0, **T1 PASS `85/69/16/0`**, **T2 PASS `84/84 failed=0`**,
+**soak-aarch64 1000/1000 lỗi=0**. Nếu Agent 0 duyệt cả ba: merge nhánh này vào `main` → chạy **T2
+trên main** là xong (bằng chứng riêng từng nhánh vẫn còn nếu duyệt từng phần). Chi tiết
+[`JOURNAL/integration-spikes-2026-11-29/`](JOURNAL/integration-spikes-2026-11-29/README.md).
+
 ## 0f. Spike `KT-417g` (W8e) — **cần Agent 0 quyết phạm vi** (2026-11-29)
 
 Nhánh **`spike/kt417g` @ `5e8b4f1c`**: hook `SyscallEnv<S>` + `invoke/release_object` nhận
