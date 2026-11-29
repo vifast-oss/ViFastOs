@@ -13,6 +13,17 @@ Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi n
 > Toàn bộ mục lịch sử vòng 1 → vòng 25 nằm nguyên văn tại
 > [`archive/BLOCKED-chu-ky-1.md`](archive/BLOCKED-chu-ky-1.md) — **đọc-only**.
 
+## 0b. Cập nhật 2026-11-29 — W8c đã giao, nợ audit đã đóng
+
+- **W8c xong** (Lead thực thi theo `D2-264`, T2 PASS `84/84` @`d04f3c9f`): `KT-417e` (động cơ VM bảng rời),
+  `KT-408f` (đóng `G1`/`G10` + 7 mục `KT-417c`), `KT-420b` (`BootCapLayout` v2 + Ratchet Sunset `EP_*` + `G5`
+  + `# build:` a64/x64). Chi tiết: [`JOURNAL/w8c-2026-11-29.md`](JOURNAL/w8c-2026-11-29.md).
+- **G1**: runner sản phẩm đã đọc uỷ quyền khoá máy đo; `product-riscv64.sh` là **bước 88 của T2** (đã xanh);
+  `product-aarch64/x86_64` + `pmemsave-ring` vào `nightly --soak/--all` (phase `product`).
+- **G5/G10**: đã đóng (G5 trong `KT-420b`: kỳ vọng suy từ mã, không pin tay; G10 đủ 5/5 bất biến + ca âm).
+- **`KT-417c`**: 7 mục MINOR/NIT đã đóng ở `KT-408f`.
+- Chờ Agent 0: lật 3 task W8c sang `DONE` và mở **`W8d` (`KT-417f`)**; không còn chặn kỹ thuật nào khác.
+
 ## 1. Mục BLOCKED kỹ thuật đang mở
 
 **Không có chặn thiết kế hoặc chặn chờ duyệt** (toàn bộ 11 task `BLOCKED` trong `QUEUE.md` chỉ chờ phụ thuộc DAG: `KT-417f`, `KT-417g`, `KT-417h`, `KT-419`, `KT-419b`, `KT-420c`, `KT-421`, `KT-422`, `KT-423`, `KT-423b`, `KT-424`).
