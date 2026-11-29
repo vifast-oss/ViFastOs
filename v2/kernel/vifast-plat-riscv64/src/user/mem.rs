@@ -12,6 +12,11 @@ use super::*;
 /// `sstatus.SUM`, in **raw** từng byte ra UART.
 pub(crate) struct UserMemAccess;
 
+/// **`KT-417g`** — bảng VM của store mặc định: ảnh này dựng `Machine` với
+/// [`vifast_core::StaticStore`] (xem `core_bridge::MACHINE`), nên `S::Vm` là kiểu dưới đây.
+/// Hook `invoke`/`release_object` nhận **`&mut` bảng ấy** (không lấy lại `with_machine`).
+type CoreVm = <vifast_core::StaticStore as vifast_core::KernelStore>::Vm;
+
 /// `[va, va+len)` nằm trong một dải **đã map** của tác vụ đang chạy (một nguồn: `active_ranges`)
 /// — cho `ipc_buffer::read_header` (KT-67b) và `put_str`.
 pub(crate) fn user_range_mapped(va: u64, len: u64) -> bool {
@@ -91,17 +96,19 @@ impl SyscallEnv for UserMemAccess {
             return Err(ERR_NOT_MAPPED);
         }
         let vspace = CapId(vs as u16);
-        let (root, asid) = {
-            let m = aobj::machine();
-            (m.vspace_root_pa(vspace), m.vspace_asid(vspace))
-        };
+        // **KT-417g** — một `&mut` object layer cho cả `vspace_root_pa`/`vspace_asid` **và**
+        // `walk` ngay dưới (trước bản vá: hai lời gọi `aobj-machine()` trong cùng một hàm ⇒ hai
+        // `&mut` trên một `static`). `restore_kernel_root()` chỉ ghi `satp`/`sfence`, không chạm
+        // object layer, nên mượn `m` qua lời gọi đó là an toàn.
+        let m = aobj::machine();
+        let (root, asid) = (m.vspace_root_pa(vspace), m.vspace_asid(vspace));
         let (Ok(root), Ok(asid)) = (root, asid) else {
             return Err(ERR_NOT_MAPPED);
         };
         if !aobj::restore_kernel_root() {
             return Err(ERR_NOT_MAPPED);
         }
-        let walk = aobj::machine().walk(vspace, va);
+        let walk = m.walk(vspace, va);
         let back = aobj::switch_root(root, asid);
         if !back {
             // F7 reviewer-kt62: từ đây `satp` = root kernel mà đường về U-mode vẫn `sret` ⇒ sai
@@ -150,6 +157,7 @@ impl SyscallEnv for UserMemAccess {
     fn invoke(
         &mut self,
         op: vifast_core::invoke::InvokeOp,
+        _vm: &mut CoreVm,
     ) -> Result<vifast_core::invoke::InvokeOutcome, u64> {
         // Trong syscall U-mode, `satp` vẫn trỏ **root user** (không có physmap — xem
         // `resolve_addr`): object layer chỉ chạm được sau khi khôi phục root kernel, rồi phải
@@ -159,7 +167,7 @@ impl SyscallEnv for UserMemAccess {
     }
 
     /// Rollback object vừa retype khi core không dựng nổi object đại diện (bảng cap đầy).
-    fn release_object(&mut self, key: u64) {
+    fn release_object(&mut self, key: u64, _vm: &mut CoreVm) {
         let _ = with_kernel_root(|| crate::mem_bridge::release_key(key));
     }
 

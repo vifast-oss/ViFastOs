@@ -15,6 +15,7 @@ use crate::error::{KError, ObjId, ObjType, SlotRef};
 use crate::invoke::{self, InvokeOp, InvokeOutcome};
 use crate::machine::Machine;
 use crate::spec::RIGHT_READ;
+use crate::store::{KernelStore, StaticStore};
 use crate::syscall::SyscallEnv;
 use crate::test_lock::STATS_LOCK;
 use crate::vm::ObjError;
@@ -27,6 +28,9 @@ struct RecEnv {
     fail: Option<u64>,
     value: u64,
 }
+
+/// **`KT-417g`** — bảng VM của `Machine` mặc định (`StaticStore`); hook chỉ ghi lại lời gọi.
+type CoreVm = <StaticStore as KernelStore>::Vm;
 
 impl SyscallEnv for RecEnv {
     fn put_str(&mut self, _ptr: u64, len: u64) -> Result<u64, u64> {
@@ -44,7 +48,7 @@ impl SyscallEnv for RecEnv {
     fn num_harts(&mut self) -> u64 {
         1
     }
-    fn invoke(&mut self, op: InvokeOp) -> Result<InvokeOutcome, u64> {
+    fn invoke(&mut self, op: InvokeOp, _vm: &mut CoreVm) -> Result<InvokeOutcome, u64> {
         self.calls += 1;
         self.last = Some(op);
         match self.fail {

@@ -131,14 +131,20 @@ pub fn grant(client: CoreCap, source: CapId, size_bits: u8) -> Result<FrameGrant
         Ok(())
     })?;
     // 2) Object layer cấp Frame **thật** (tầng duy nhất sở hữu Frame — D2-83).
-    let obj_cap = aobj::machine()
+    //
+    // **KT-417g** — **một** `&mut` cho cả bước cấp **và** rollback bên dưới. Trước bản vá, hàm này
+    // gọi `aobj-machine()` hai lần liên tiếp (`retype` rồi `let m = …`), tức hai `&mut` trên
+    // cùng một `static` — đúng cặp "gọi lồng" mà `release_with` (`init_pages.rs`) đã vá một lần
+    // cho loader. `obj` **không** giữ khoá nào của arch/core nên mượn nó qua bước 3 là an toàn
+    // (D2-83 một chiều: core không chạm object layer).
+    let obj = aobj::machine();
+    let obj_cap = obj
         .retype(source, ObjKind::Frame, size_bits)
         .map_err(MemError::Obj)?;
     let (pa, bits, key) = {
-        let m = aobj::machine();
-        let pa = m.frame_pa(obj_cap).map_err(MemError::Obj)?;
-        let bits = m.frame_size_bits(obj_cap).map_err(MemError::Obj)?;
-        let id = m.cap_key(obj_cap).map_err(MemError::Obj)?;
+        let pa = obj.frame_pa(obj_cap).map_err(MemError::Obj)?;
+        let bits = obj.frame_size_bits(obj_cap).map_err(MemError::Obj)?;
+        let id = obj.cap_key(obj_cap).map_err(MemError::Obj)?;
         (pa, bits, make_key(obj_cap, id))
     };
     // 3) Core: object đại diện + cap gốc; lỗi ⇒ rollback object layer (nguyên tử).
@@ -157,7 +163,8 @@ pub fn grant(client: CoreCap, source: CapId, size_bits: u8) -> Result<FrameGrant
             size_bits: bits,
         }),
         Err(error) => {
-            match aobj::machine().revoke(obj_cap) {
+            // Rollback dùng **đúng** `&mut` của bước 2 — không mở `&mut` thứ hai.
+            match obj.revoke(obj_cap) {
                 Ok(()) => Err(MemError::Core(error)),
                 // Rollback hỏng là lỗi **nặng hơn** lỗi gốc (Frame mồ côi) — báo đúng nó,
                 // không nuốt (reviewer-kt67 #6).
@@ -194,9 +201,10 @@ pub fn resolve(core_obj: ObjId) -> Option<(CapId, u64, u8)> {
 /// Caller phải `delete` mọi cap (core) trỏ tới object đại diện trước — giữ bất biến
 /// `check_caps` "cap sống không trỏ object chết".
 pub fn release(grant: FrameGrant) -> Result<(), MemError> {
-    let (maps, writes, execs) = aobj::machine()
-        .frame_counts(grant.obj_cap)
-        .map_err(MemError::Obj)?;
+    // **KT-417g** — một `&mut` object layer cho cả kiểm lẫn `revoke` (trước bản vá: hai lời gọi
+    // `aobj-machine()` trong cùng một hàm = hai `&mut` trên một `static`).
+    let obj = aobj::machine();
+    let (maps, writes, execs) = obj.frame_counts(grant.obj_cap).map_err(MemError::Obj)?;
     if maps != 0 || writes != 0 || execs != 0 {
         return Err(MemError::Obj(ObjError::HasChildren));
     }
@@ -206,9 +214,7 @@ pub fn release(grant: FrameGrant) -> Result<(), MemError> {
         return Err(MemError::Core(KError::IllegalOperation));
     }
     // 1) Trả Frame về allocator (object layer là nguồn sự thật byte).
-    aobj::machine()
-        .revoke(grant.obj_cap)
-        .map_err(MemError::Obj)?;
+    obj.revoke(grant.obj_cap).map_err(MemError::Obj)?;
     // 2) Đánh dấu object đại diện chết (đã chắc không còn cap sống).
     core_bridge::with_machine(|m| m.kill_foreign_object(grant.core_obj)).map_err(MemError::Core)?;
     Ok(())
@@ -310,6 +316,12 @@ fn decode_map_flags(bits: u64) -> Result<MapFlags, ObjError> {
 ///
 /// Lỗi giữ **nguồn gốc** ([`MemError::Obj`]/[`MemError::Core`]) để TAP đọc đúng mã ABI.
 pub fn invoke(op: InvokeOp) -> Result<InvokeOutcome, MemError> {
+    // **KT-417g** — **một** `&mut` object layer cho toàn hàm (trước bản vá: 13 lời gọi
+    // `aobj-machine()`, trong đó hai cặp nằm liền nhau trong cùng một nhánh). Hàm này chạy
+    // **bên trong** vùng găng của `core_bridge::with_machine` (đường `UserMemAccess::invoke` ←
+    // `abi::dispatch` ← `syscall_on_private_stack`) nên nó **không được** gọi lại `with_machine`;
+    // bảng VM của store đi vào qua `SyscallEnv::invoke(.., &mut S::Vm)` (KT-417g phần 1).
+    let obj = aobj::machine();
     // **KT-417d (D2-262 nhóm 4)** — `PageTable.{Map,Unmap}`: cap được gọi là **bảng trang do
     // caller sở hữu** (`key`), `MR0` là cap `VSpace` (`aux_key`), `MR2` là cap `Frame`
     // (`aux2_key`). Object layer cài bảng vào VSpace rồi map/gỡ Frame — không đường tắt nào
@@ -320,38 +332,31 @@ pub fn invoke(op: InvokeOp) -> Result<InvokeOutcome, MemError> {
         }
         let (pt, want_pt) = decode_key(op.key);
         let (vs, want_vs) = decode_key(op.aux_key);
+        // Cùng **một** `&mut` object layer (`obj`) cho mọi bước kiểm — chỉ mượn lại (`&*obj`),
+        // không `let m = obj` (đó là **move**, sẽ hết quyền dùng `obj` ở bước sau).
+        if obj.cap_kind(pt).ok() != Some(ObjKind::PageTable)
+            || obj.cap_key(pt).ok() != Some(want_pt)
         {
-            let m = aobj::machine();
-            if m.cap_kind(pt).ok() != Some(ObjKind::PageTable)
-                || m.cap_key(pt).ok() != Some(want_pt)
-            {
-                return Err(MemError::Core(KError::InvalidCapability));
-            }
-            if m.cap_kind(vs).ok() != Some(ObjKind::VSpace) || m.cap_key(vs).ok() != Some(want_vs) {
-                return Err(MemError::Core(KError::InvalidCapability));
-            }
+            return Err(MemError::Core(KError::InvalidCapability));
+        }
+        if obj.cap_kind(vs).ok() != Some(ObjKind::VSpace) || obj.cap_key(vs).ok() != Some(want_vs) {
+            return Err(MemError::Core(KError::InvalidCapability));
         }
         let va = op.args[1];
         if op.method == METHOD_MAP {
             let (frame, want_frame) = decode_key(op.aux2_key);
+            if obj.cap_kind(frame).ok() != Some(ObjKind::Frame)
+                || obj.cap_key(frame).ok() != Some(want_frame)
             {
-                let m = aobj::machine();
-                if m.cap_kind(frame).ok() != Some(ObjKind::Frame)
-                    || m.cap_key(frame).ok() != Some(want_frame)
-                {
-                    return Err(MemError::Core(KError::InvalidCapability));
-                }
+                return Err(MemError::Core(KError::InvalidCapability));
             }
             let flags = decode_map_flags(op.args[3]).map_err(MemError::Obj)?;
-            aobj::machine()
-                .map_page_table(pt, vs, va, frame, flags)
+            obj.map_page_table(pt, vs, va, frame, flags)
                 .map_err(MemError::Obj)?;
         } else {
-            aobj::machine()
-                .unmap_page_table(pt, vs, va)
-                .map_err(MemError::Obj)?;
+            obj.unmap_page_table(pt, vs, va).map_err(MemError::Obj)?;
         }
-        let _ = aobj::machine().drain_flushes(aobj::run_flush);
+        let _ = obj.drain_flushes(aobj::run_flush);
         return Ok(InvokeOutcome::Value(0));
     }
     let kind = {
@@ -364,10 +369,8 @@ pub fn invoke(op: InvokeOp) -> Result<InvokeOutcome, MemError> {
             let kind = obj_kind_of_id(op.args[1]).ok_or(MemError::Core(KError::NotSupported))?;
             let size_bits =
                 u8::try_from(op.args[2]).map_err(|_| MemError::Obj(ObjError::InvalidArgument))?;
-            let new = aobj::machine()
-                .retype(cap, kind, size_bits)
-                .map_err(MemError::Obj)?;
-            let id = aobj::machine().cap_key(new).map_err(MemError::Obj)?;
+            let new = obj.retype(cap, kind, size_bits).map_err(MemError::Obj)?;
+            let id = obj.cap_key(new).map_err(MemError::Obj)?;
             return Ok(InvokeOutcome::Object {
                 ty: core_type(kind),
                 key: make_key(new, id),
@@ -383,43 +386,38 @@ pub fn invoke(op: InvokeOp) -> Result<InvokeOutcome, MemError> {
     // Frame.Map (0) / Frame.Unmap (1) — cả hai cần cap phụ VSpace.
     let (vs, want_vs) = decode_key(op.aux_key);
     let (frame, want_frame) = decode_key(op.key);
+    if obj.cap_kind(vs).ok() != Some(ObjKind::VSpace) || obj.cap_key(vs).ok() != Some(want_vs) {
+        return Err(MemError::Core(KError::InvalidCapability));
+    }
+    if obj.cap_kind(frame).ok() != Some(ObjKind::Frame)
+        || obj.cap_key(frame).ok() != Some(want_frame)
     {
-        let m = aobj::machine();
-        if m.cap_kind(vs).ok() != Some(ObjKind::VSpace) || m.cap_key(vs).ok() != Some(want_vs) {
-            return Err(MemError::Core(KError::InvalidCapability));
-        }
-        if m.cap_kind(frame).ok() != Some(ObjKind::Frame)
-            || m.cap_key(frame).ok() != Some(want_frame)
-        {
-            return Err(MemError::Core(KError::InvalidCapability));
-        }
+        return Err(MemError::Core(KError::InvalidCapability));
     }
     let va = op.args[1];
     match kind {
         METHOD_MAP => {
             let flags = decode_map_flags(op.args[2]).map_err(MemError::Obj)?;
-            aobj::machine()
-                .map(vs, va, frame, flags)
-                .map_err(MemError::Obj)?;
+            obj.map(vs, va, frame, flags).map_err(MemError::Obj)?;
         }
         METHOD_UNMAP => {
             // M1 (reviewer-kt67a): **ràng buộc Frame ↔ mapping** — `ObjectLayer::unmap` tìm
             // theo `va`, nên nếu chỉ gọi nó thì ai có **một** cap Frame bất kỳ + cap VSpace
             // cũng gỡ được mapping của Frame khác (lỗ quyền). Kiểm leaf tại `va` thuộc **đúng**
             // cap Frame này trước (so PA — PA Frame là duy nhất), sai ⇒ lỗi **không im lặng**.
-            let walk = aobj::machine().walk(vs, va).map_err(MemError::Obj)?;
+            let walk = obj.walk(vs, va).map_err(MemError::Obj)?;
             if !walk.valid || !walk.leaf {
                 return Err(MemError::Obj(ObjError::NotMapped));
             }
-            let frame_pa = aobj::machine().frame_pa(frame).map_err(MemError::Obj)?;
+            let frame_pa = obj.frame_pa(frame).map_err(MemError::Obj)?;
             if walk.phys != frame_pa {
                 return Err(MemError::Core(KError::InvalidCapability));
             }
-            aobj::machine().unmap(vs, va).map_err(MemError::Obj)?;
+            obj.unmap(vs, va).map_err(MemError::Obj)?;
         }
         _ => return Err(MemError::Core(KError::NotSupported)),
     }
-    let _ = aobj::machine().drain_flushes(aobj::run_flush);
+    let _ = obj.drain_flushes(aobj::run_flush);
     Ok(InvokeOutcome::Value(0))
 }
 

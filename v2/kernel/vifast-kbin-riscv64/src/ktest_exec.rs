@@ -120,10 +120,19 @@ impl SyscallEnv for NoEnv {
     fn num_harts(&mut self) -> u64 {
         1
     }
-    fn invoke(&mut self, _op: invoke::InvokeOp) -> Result<invoke::InvokeOutcome, u64> {
+    fn invoke(
+        &mut self,
+        _op: invoke::InvokeOp,
+        _vm: &mut <vifast_core::StaticStore as vifast_core::KernelStore>::Vm,
+    ) -> Result<invoke::InvokeOutcome, u64> {
         Err(18)
     }
-    fn release_object(&mut self, _key: u64) {}
+    fn release_object(
+        &mut self,
+        _key: u64,
+        _vm: &mut <vifast_core::StaticStore as vifast_core::KernelStore>::Vm,
+    ) {
+    }
     fn ipc_header(&mut self, _tcb: ObjId) -> Option<vifast_core::ipc::IpcHeader> {
         None
     }
