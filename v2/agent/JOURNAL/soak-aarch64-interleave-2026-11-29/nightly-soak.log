@@ -1,0 +1,52 @@
+# measure-lock: ĐÃ GIỮ khoá máy đo (pid=39371 host=mps nhãn="nightly --soak (profile=mặc định (4 bước KT-348, trước KT-347b); N=1000/1000/600/600; runs=3)")
+== v2 nightly: phạm vi --soak (profile=mặc định (4 bước KT-348, trước KT-347b); N=1000/1000/600/600; runs=3) ==
+   HEAD=cb776706 dirty=0; bằng chứng: /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261129-082529-cb776706
+   profile soak: mặc định (4 bước KT-348, trước KT-347b) — bước: soak-riscv64 soak-aarch64 soak-x86_64 soak-x86_64-max 
+--- nightly 1: Soak riscv64 ảnh sản phẩm (N=1000 × 3 luồng)
+--- nightly 1: PASS (247s; log /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261129-082529-cb776706/step-1-soak.log)
+--- nightly 2: Soak aarch64 ảnh sản phẩm (N=1000 × 3 luồng)
+--- nightly 2: FAIL (rc=1, 1015s; log /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261129-082529-cb776706/step-2-soak.log)
+--- nightly: 40 dòng cuối của log:
+boot 982/1000 ok
+boot 974/1000 ok
+boot 984/1000 ok
+boot 985/1000 FAIL: # dòng shootdown không có 'acks=3' (thiếu ack)
+# dòng shootdown không có 'ok=1' log=/Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261129-082529-cb776706/soak-aarch64/run-20261129-172956-81936/boot-985.log
+    # pan: va=0x70000000 pan_supported=0 (CPU khong co PAN — ARMv8.0) ok=1
+    ok 50 - pan: el1 khong doc trang el0
+    # shell: invariants=1
+    # viFastOs aarch64: boot ok
+    # viFastOs aarch64: halt
+boot 977/1000 ok
+boot 987/1000 ok
+boot 988/1000 ok
+boot 980/1000 ok
+boot 991/1000 ok
+boot 990/1000 ok
+boot 983/1000 ok
+boot 994/1000 ok
+boot 993/1000 ok
+boot 986/1000 ok
+boot 997/1000 ok
+boot 996/1000 ok
+boot 989/1000 ok
+boot 1000/1000 ok
+boot 999/1000 ok
+boot 992/1000 ok
+boot 995/1000 ok
+boot 998/1000 ok
+# log: có đủ 1000/1000 tệp boot-<i>.log, tất cả khác rỗng (mỗi boot một tệp)
+# kbd: sendkey ok=1001 fail=0 ready_ms_max=1688 send_ms_max=193 (log /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261129-082529-cb776706/soak-aarch64/run-20261129-172956-81936/kbd.log)
+# tcp server: connections=1001 sent13=1001 recv15=1001 (mỗi boot một kết nối; log /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261129-082529-cb776706/soak-aarch64/kt289-tcp-server.log)
+# dns server: queries=1001 replies=1001 local_hits=1001 attempts1=1001 (cần ≥ 1001 truy vấn/trả lời và đúng 1001 local_hits; log /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261129-082529-cb776706/soak-aarch64/kt300-dns-server.log)
+# infra after: qemu_total=0 qemu_ppid1=0 qemu_own=0 qemu_foreign=0 qemu_foreign_allow=0 qemu_foreign_allowed=0 loadavg_1m=5.16 loadavg_5m=6.09 loadavg_15m=5.41 ncpu=12 boot_done=1 verdict=OK
+# infra: invalid=0 isolation_bad=0 guard_log=/Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261129-082529-cb776706/soak-aarch64/qemu-guard.log
+# soak: xong wall=989s (1 boot/s); ok=999 fail=1 tổng=1000/1000
+# soak: danh sách boot đỏ (lý do):
+#   fail 985 #,dòng,shootdown,không,có,'acks=3',(thiếu,ack);#,dòng,shootdown,không,có,'ok=1'
+# soak: BUILD_ID=e029470a20e35e3f sha256=8cbd07a8a225b48018b220a9a105c9f6049af4416f48597b93ca974bf0838409 git=cb776706bd1833b8150a9303eb42ed013fa3487f
+# soak: 999/1000 lỗi=1 — 0/N chỉ là trần (QD §5.3); không retry (D2-07)
+# soak-aarch64.sh: FAIL (1/1000 boot đỏ)
+nightly-report: đã ghi `v2/agent/JOURNAL/nightly/nightly-20261129-082529-cb776706/summary.log` + `/Users/mps/dvchd/ViFastOs/v2/agent/reports/STATUS.md` (2 bước, kết quả FAIL)
+v2 nightly: FAIL (bước 2 đỏ — không retry, D2-07; bằng chứng /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261129-082529-cb776706)
+# measure-lock: đã nhả khoá (pid=39371)
