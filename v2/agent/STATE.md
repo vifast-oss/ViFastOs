@@ -32,18 +32,18 @@ KIẾN TRÚC     : (1) 1 Cây Capability/MDB: `KT-417`+`KT-417b`+`KT-417d` p1/2 
                 3 arch DONE. **Audit**: **G1/G2/G5/G7/G8/G9/G10 + F7/F8/F12 đã đóng**; không còn nợ audit cổng.
 TASK          : **395 task** — **DONE (381)** / **3 READY** (W8c vừa giao, chờ Agent 0 lật) / **11 BLOCKED** DAG.
                 `BLOCKED` thuần DAG: `KT-417f/g/h`, `KT-419`, `KT-419b`, `KT-420c`, `KT-421..424`.
-ĐANG CHẠY    : (không). **Spike `KT-417f` (W8d) sẵn sàng**: nhánh `spike/kt417f` @ `c6fd9f0b`,
-                T0/T1 xanh, T2 nhánh 84/84 (1 đỏ môi trường worktree lồng), pin mới **179.824** — chờ
-                Agent 0 mở `W8d` + xác nhận 3 điểm (`JOURNAL/spike-kt417f.md`, BLOCKED §0d); chưa hợp nhất main. **Chạy nặng W8c xong** (`JOURNAL/heavy-20261129/`): L1-full 400k PASS, Miri PASS,
-                mutants **36/36 KILLED**, soak-riscv64 **1000/1000**, soak-x86_64 **600/600 lỗi=0**, 3 ảnh sản phẩm
-                aarch64/x86_64/pmemsave PASS, product-riscv64 + hardening trong T2 PASS.
-                **Hai điểm có tên**: soak-aarch64 **999/1000** (1 boot đỏ do log UART chen byte — defect log,
-                `JOURNAL/soak-aarch64-interleave-2026-11-29/`); `soak-x86_64 -cpu max` **TỪ CHỐI ĐO** do nợ
-                `-cpu max`/SMAP đã biết (đề xuất `KT-418d`). Không có hồi quy W8c.
-                **Dừng mở task/sub-agent mới trước `00:50 UTC` Thứ 2** (`D2-256`); chờ Agent 0 lật `W8c` DONE,
-                mở `W8d` (`KT-417f`) + xử hai điểm trên; chuỗi kế: `W8e/g/f` → `W9`.
-MÁY (sim)     : `size_of::<Machine<…>>()` = **172.424** B (KT-417e giữ nguyên; `Cap=32`, `Meta=48`,
-                `VmObjMeta=20`, `VmTables<64,16,4,256>=7.400`) / trần **184.832** / pin **196.608**.
+ĐANG CHẠY    : (không). **Ba spike đã sẵn sàng + đã hợp nhất thử, chờ Agent 0 quyết** (không mở việc mới;
+                biên `D2-256` **00:50 UTC Thứ 2**):
+                · `spike/kt417f` @`c6fd9f0b` (`KT-417f`/W8d): pin 179.824; T1 PASS, T2 **84/84 failed=0**.
+                · `spike/kt417g` @`5e8b4f1c` (`KT-417g`/W8e): hook `invoke(&mut S::Vm)`, `aobj::machine()` 105→89,
+                  vá 2 cặp lồng; T1 + T2 PASS; cần Agent 0 chốt phạm vi (89 điểm thuộc `KT-417h`, BLOCKED §0f).
+                · `spike/kt424-console3` @`9693e12c` (`KT-424`): log UART aarch64 nguyên tử + check TAP 6 đo `AT S1E1R`
+                  + khối U-mode; T1/T2 PASS, soak-aarch64 **1000/1000** (hết defect 999/1000, BLOCKED §0e).
+                · **`spike/integration` @`2f30e7b4`** = hợp nhất 3 nhánh, không xung đột: check rc=0, **T1 PASS**,
+                  **T2 84/84 failed=0**, **L1-full 400k PASS**, **soak-aarch64 1000/1000**, **soak-x86_64 600/600**,
+                  **mutants 36/36 KILLED** (`JOURNAL/integration-spikes-2026-11-29/`, BLOCKED §0g).
+                ⇒ Nếu Agent 0 duyệt cả ba: merge `spike/integration` → **T2 trên main** là xong.
+                Nợ còn lại: `soak-x86_64 -cpu max` TỪ CHỐI ĐO (nợ SMAP `KT-418d`); dòng UART > 256 B chia khối.
 CHẠY NẶNG     : **29/11 trên cây W8c** (`build-inputs=e5bcd045`, T2 @`d04f3c9f`; nightly/nặng trên
                 `53ad370f`/`cb776706` — chỉ khác commit tài liệu): L1-full **400k PASS** (1441 s), **Miri PASS**
                 (7519 s), **mutants 36/36 KILLED** (5143 s), soak-riscv64 **1000/1000** (247 s), soak-aarch64
