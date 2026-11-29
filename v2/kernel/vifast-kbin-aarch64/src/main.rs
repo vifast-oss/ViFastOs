@@ -506,6 +506,11 @@ pub extern "C" fn kmain(dtb: u64) -> ! {
         // section từ tệp ELF (`test/conformance/image_digest.py`) và **từ chối** log không có/lệch
         // hash. In **trước** mọi ca kiểm: log của một boot hỏng vẫn phải trả lời được "ảnh nào".
         vifast_plat_aarch64::image::report_image_digest();
+        // **KT-420b** (`KT-404c` nợ #2) — danh tính bản dựng **ngay sau** `# conf image:` (đúng
+        // thứ tự ảnh sản phẩm ở `product.rs`): `# build: algo=… inputs=… dirty=…`. Ảnh ktest
+        // trước đây **không** in dòng này nên `build-rev.sh` (`vbrev_gate`) không thể chứng minh
+        // "bản dựng nào"; `run-aarch64.sh` canh định dạng **chặt** (`KT-420b`).
+        let _ = console.write_str(BUILD_LINE);
 
         // ---- Ca 1: PL011 nạp đủ chuỗi khởi tạo (DDI 0183: tắt → chia tần → khung → xoá ngắt → bật).
         let steps = pl011::init();

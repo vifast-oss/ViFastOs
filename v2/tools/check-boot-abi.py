@@ -14,8 +14,9 @@ tới sai đích hoặc `InsufficientRights` — im lặng cho tới lúc chạy
 
 Luật (fail-closed)
 ------------------
-1. Parse `proc_abi.rs`: đủ **17** `EP_*`, **8** `SLOT_*`/`LOOP_*`, **2** mảng (`TCB_SLOTS`,
-   `SC_SLOTS`); thiếu/trùng/không parse được dòng `pub const` nào ⇒ **ĐỎ**.
+1. Parse `proc_abi.rs`: đủ **17** `EP_*` (trần **ratchet** — xem luật 8), **8**
+   `SLOT_*`/`LOOP_*`, **3** hằng bố cục boot `KT-420b` (`TCB_SLOT_SELF`, `SLOT_CSPACE`, `NS_EP`),
+   **2** mảng (`TCB_SLOTS`, `SC_SLOTS`); thiếu/trùng/không parse được dòng `pub const` nào ⇒ **ĐỎ**.
 2. Parse **mọi** `.rs` dưới `v2/user/`: gom `const EP_*: u64 = N;`. Dòng bắt đầu bằng
    `const EP_` mà không parse được ⇒ **ĐỎ** (không bỏ qua dòng lạ).
 3. Mỗi bản sao **bắt buộc** (bảng `EXPECTED_COPIES`) phải có **đúng một** khai báo trong đúng
@@ -26,14 +27,21 @@ Luật (fail-closed)
    mọi slot `EP_*`/`SLOT_CSPACE`/`LOOP_*` phải **không trùng** và `< max_caps = 512`
    (`spec/kernel.toml`); `TCB_SLOTS`/`SC_SLOTS` **cùng độ dài** (§B.2), không trùng nhau và
    không đụng slot endpoint. Slot là **danh từ riêng** của cspace nên trùng số = hỏng bố cục.
-6. Không đọc/không sửa `spec/`; không suy ra `BootCapLayout` — việc gộp 17 hằng vào
-   `BootCapLayout` là `KT-420`, tệp này chỉ canh **hiện trạng khớp**.
+6. Không đọc/không sửa `spec/`; tệp này canh **hiện trạng khớp kernel ↔ userland**, **không**
+   suy ra `BootCapLayout`. Từ `KT-420b`, bố cục boot ABI (`boot_abi = 2`) chỉ còn **3 trường**
+   trong `spec/abi.toml [boot_caps.self]`; 17 `EP_*` là hợp đồng **nội bộ kernel** (legacy) —
+   máy kiểm vẫn canh chúng cho tới khi từng dịch vụ rời kernel.
 7. **KT-408c** — cspace **thứ hai** của ảnh sản phẩm riscv64: 5 hằng `SLOT_EP_*` chép tay trong
    `v2/user/programs/netsrv_prod.rs` phải **trùng số** với bảng copy cap
    `for (from, to) in [ (EP_*, <ô>), … ]` của `v2/kernel/vifast-kbin-riscv64/src/proc_net.rs`
    (hợp đồng tên ở `NETSRV_SLOTS`). Fail-closed: thiếu hằng, hằng lạ, thiếu mục copy, ô trùng, ô
    0 (= cap self), mất dòng mở bảng ⇒ **ĐỎ**. Đây là các ô của **CNode riêng** netsrv nên
    **không** tham gia bất biến trùng slot của 17 `EP_*` (rule 5).
+8. **`KT-420b` — Ratchet Sunset `EP_*` một chiều**: `len(EP_NAMES) ≤ EP_NAMES_MAX = 17` là
+   **trần cứng** (`check_ratchet` chạy cả trong `--selftest`); **cấm tăng**, chỉ **hạ** khi từng
+   dịch vụ rời kernel (`KT-421` 6 `EP_NET*` → 11, `KT-422` `EP_FS` → 10, `KT-423`/`KT-424` tiếp),
+   và mỗi lần hạ phải xoá cả hằng ở `proc_abi.rs` lẫn bản sao U-mode tương ứng. Đây là **dây
+   cương một chiều** của PA (a): 17 hằng đã rời `[boot_caps]` nhưng chưa được phép mọc lại.
 
 Chạy
 ----
@@ -63,7 +71,7 @@ USER_REL = "v2/user"
 # **G7** — số ca **thật** của `--selftest`, chốt fail-closed: đếm ca trong `run_selftest` lệch
 # hằng này ⇒ ĐỎ (trước đây số ca chỉ tự khai trong docstring/comment `steps_check.sh`). Thêm/bớt
 # ca là việc **có chủ ý** ⇒ sửa hằng cùng lúc; **không** nới hằng để cổng qua.
-SELFTEST_CASES_EXPECTED = 18
+SELFTEST_CASES_EXPECTED = 23
 
 # **KT-408c** — 5 ô của **CNode riêng** `netsrv` (ảnh sản phẩm riscv64) là một **cspace thứ hai**:
 # `v2/kernel/vifast-kbin-riscv64/src/proc_net.rs` copy cap gốc `EP_*` sang ô `to` của CNode netsrv,
@@ -88,8 +96,14 @@ NETSRV_SLOT_MIN = 1
 # `spec/kernel.toml` `[cspace].max_caps` = 512 ⇒ slot hợp lệ 0..511.
 MAX_CAPS = 512
 
-# 17 `EP_*` của `proc_abi.rs` (thứ tự đọc trong tệp). Tên **phải** còn đủ: đổi tên ở kernel mà
-# quên bản sao U-mode là đúng lớp lỗi cần bắt; đổi tên **có chủ ý** thì sửa cả bảng này.
+# **17 `EP_*` — Ratchet Sunset một chiều (`KT-420b`, luật 8)**: từ `boot_abi = 2`, các hằng này
+# **không còn** trong `[boot_caps]`/`BootCapLayout`; chúng là bảng **nội bộ kernel** (legacy) và
+# chỉ được **giảm** khi từng dịch vụ rời kernel. Trần cứng:
+EP_NAMES_MAX = 17
+
+# 17 `EP_*` của `proc_abi.rs` (thứ tự đọc trong tệp). Tên **phải** còn đủ trong `proc_abi.rs`:
+# đổi tên ở kernel mà quên bản sao U-mode là đúng lớp lỗi cần bắt; đổi tên **có chủ ý** thì sửa cả
+# bảng này (và hạ `len(EP_NAMES)` nếu hằng đó đã chết — không được thêm tên mới: xem luật 8).
 EP_NAMES: Tuple[str, ...] = (
     "EP_FAULT",
     "EP_PROC",
@@ -127,8 +141,13 @@ SLOT_LOOP_NAMES: Tuple[str, ...] = (
 # 2 mảng bố cục (§B.2.2 #19/#20).
 ARRAY_NAMES: Tuple[str, ...] = ("TCB_SLOTS", "SC_SLOTS")
 
-# Không gian cspace: 17 EP_* + `SLOT_CSPACE` (cap CNode của chính cspace) + 3 slot `LOOP_*`.
-CSPACE_SLOTS: Tuple[str, ...] = EP_NAMES + ("SLOT_CSPACE", "LOOP_ARENA", "LOOP_TCB_SLOT", "LOOP_SC_SLOT")
+# Không gian cspace: 17 EP_* (legacy) + `SLOT_CSPACE` (cap CNode của chính cspace) + 3 slot
+# `LOOP_*` + **`NS_EP`** (`KT-420b`: slot endpoint namesrv — cap boot **duy nhất** cho tra cứu
+# tên, thay dần 17 `EP_*`).
+BOOT_SELF_SLOTS: Tuple[str, ...] = ("NS_EP",)
+CSPACE_SLOTS: Tuple[str, ...] = EP_NAMES + BOOT_SELF_SLOTS + (
+    "SLOT_CSPACE", "LOOP_ARENA", "LOOP_TCB_SLOT", "LOOP_SC_SLOT",
+)
 
 # 13 tên có bản sao phía U-mode, kèm **đúng** tệp phải chứa nó (đếm được ở base `7f4d217b`:
 # 6 + 8 + 2 = 16 khai báo; +1 `EP_ECHO` ngoài phạm vi = 17 `const EP_*`). Bốn hằng **chỉ kernel**
@@ -187,6 +206,19 @@ RE_PROC_NET_HEAD = re.compile(r"for\s+\(\s*from\s*,\s*to\s*\)\s+in\s*\[")
 
 class AbiError(Exception):
     """Parse/lệch/thiếu — luôn là ĐỎ (fail-closed), không phải 'bỏ qua'."""
+
+
+def check_ratchet(names: Sequence[str], ceiling: int = EP_NAMES_MAX) -> None:
+    """**Luật 8** — Ratchet Sunset một chiều: `len(names) ≤ ceiling` (cấm tăng, chỉ hạ).
+
+    Tách hàm để `--selftest` chứng minh **có răng** mà không cần đọc cây thật.
+    """
+    if len(names) > ceiling:
+        raise AbiError(
+            "Ratchet Sunset: EP_NAMES có %d tên > trần %d (KT-420b) — 17 `EP_*` đã rời "
+            "`[boot_caps]`; CHỈ được hạ khi dịch vụ rời kernel (KT-421..424), cấm thêm tên mới"
+            % (len(names), ceiling)
+        )
 
 def _parse_int(token: str) -> int:
     return int(token.replace("_", ""), 0)
@@ -441,8 +473,12 @@ def run_check(root: Path, verbose: bool = False) -> int:
     if abi.dup:
         raise AbiError("hằng khai báo trùng trong %s: %s" % (kernel_path, ", ".join(abi.dup)))
 
-    # 1) đủ tên kernel (fail-closed: thiếu một hằng = bố cục đã đổi mà chưa cập nhật máy kiểm).
-    missing = [name for name in EP_NAMES + SLOT_LOOP_NAMES if name not in abi.scalars]
+    # 1) ratchet một chiều (KT-420b) + đủ tên kernel (fail-closed: thiếu một hằng = bố cục đã
+    #    đổi mà chưa cập nhật máy kiểm).
+    check_ratchet(EP_NAMES)
+    missing = [
+        name for name in EP_NAMES + BOOT_SELF_SLOTS + SLOT_LOOP_NAMES if name not in abi.scalars
+    ]
     if missing:
         raise AbiError("thiếu hằng bố cục trong %s: %s" % (kernel_path, ", ".join(missing)))
     missing = [name for name in ARRAY_NAMES if name not in abi.arrays]
@@ -463,6 +499,14 @@ def run_check(root: Path, verbose: bool = False) -> int:
             )
         slot_owner[value] = name
     tcb_slots, sc_slots = abi.arrays["TCB_SLOTS"], abi.arrays["SC_SLOTS"]
+    # **KT-420b** — `TCB_SLOT_SELF` là cap boot `self_tcb` của `BootCapLayout`: phải **đúng**
+    # phần tử đầu của `TCB_SLOTS` (một nguồn, hai cách đọc). Lệch ⇒ cspace boot cấp cap TCB ở ô
+    # khác với ô kernel dựng ⇒ U-mode tự tham chiếu sai.
+    if tcb_slots and abi.scalars["TCB_SLOT_SELF"] != tcb_slots[0]:
+        raise AbiError(
+            "`TCB_SLOT_SELF` = %d nhưng `TCB_SLOTS[0]` = %d (KT-420b: cùng một ô, hai cách đọc)"
+            % (abi.scalars["TCB_SLOT_SELF"], tcb_slots[0])
+        )
     if len(tcb_slots) != len(sc_slots):
         raise AbiError(
             "`TCB_SLOTS` %d phần tử ≠ `SC_SLOTS` %d phần tử (phải cùng độ dài, §B.2)"
@@ -539,8 +583,10 @@ def run_check(root: Path, verbose: bool = False) -> int:
                 "  %-24s = %-2d  kernel;  bản sao: %s"
                 % (name, abi.scalars[name], ", ".join(owners) if owners else "(chỉ kernel)")
             )
-        for name in SLOT_LOOP_NAMES:
+        for name in BOOT_SELF_SLOTS + SLOT_LOOP_NAMES:
             print("  %-24s = %-2d  (kernel-only)" % (name, abi.scalars[name]))
+        print("  %-24s = %-2d  (= TCB_SLOTS[0], cap boot self_tcb)"
+              % ("TCB_SLOT_SELF", abi.scalars["TCB_SLOT_SELF"]))
         for name in ARRAY_NAMES:
             print("  %-24s = %s" % (name, abi.arrays[name]))
         for name, slot, source in netsrv_pairs:
@@ -551,10 +597,11 @@ def run_check(root: Path, verbose: bool = False) -> int:
     n_user = len(copies)
     n_files = len({copy.rel for copy in copies})
     print(
-        "check-boot-abi: kernel 17 EP_* + 8 SLOT_*/LOOP_* + 2 mảng; userland %d const EP_* "
-        "trong %d tệp; %d bản sao khớp tên+giá trị; netsrv %d ô SLOT_EP_* khớp bảng copy cap; "
-        "0 lệch"
-        % (n_user, n_files, compared, netsrv_compared)
+        "check-boot-abi: kernel %d/%d EP_* (ratchet) + %d slot boot self + 8 SLOT_*/LOOP_* "
+        "+ 2 mảng; userland %d const EP_* trong %d tệp; %d bản sao khớp tên+giá trị; "
+        "netsrv %d ô SLOT_EP_* khớp bảng copy cap; 0 lệch"
+        % (len(EP_NAMES), EP_NAMES_MAX, len(BOOT_SELF_SLOTS), n_user, n_files, compared,
+           netsrv_compared)
     )
     return 0
 
@@ -591,6 +638,9 @@ _K_SLOT = {
     "LOOP_ARENA": 23,
     "LOOP_TCB_SLOT": 24,
     "LOOP_SC_SLOT": 25,
+    # **KT-420b** — 3 hằng bố cục boot v2 (`BootCapLayout`): `self_tcb`/`self_cspace`/`ns_ep`.
+    "TCB_SLOT_SELF": 10,  # = TCB_SLOTS[0]
+    "NS_EP": 28,
 }
 _K_ARRAY = {"TCB_SLOTS": [10, 11, 12, 13, 14], "SC_SLOTS": [30, 31, 32, 33, 34]}
 # **KT-408c** — cspace **thứ hai** (netsrv): giá trị ô CNode riêng của ảnh sản phẩm riscv64.
@@ -859,6 +909,45 @@ def run_selftest() -> int:
             (root / USER_REL / "programs/shell_cmds.rs").unlink()
 
         record("thiếu hẳn tệp bản sao ⇒ ĐỎ", _case(tmp, "missing-file", missing_file, 1))
+
+        # ---- **KT-420b**: Ratchet Sunset `EP_NAMES ≤ 17` + 3 hằng bố cục boot v2.
+        def ratchet_ceiling() -> Tuple[bool, str]:
+            try:
+                check_ratchet(tuple("EP_X%d" % i for i in range(EP_NAMES_MAX + 1)))
+            except AbiError as exc:
+                return True, "18 > %d ⇒ ĐỎ: %s" % (EP_NAMES_MAX, exc)
+            return False, "18 tên KHÔNG bị từ chối (ratchet mất răng)"
+
+        record("ratchet: EP_NAMES 18 > trần 17 ⇒ ĐỎ (cấm tăng)", ratchet_ceiling())
+
+        def ratchet_ok() -> Tuple[bool, str]:
+            try:
+                check_ratchet(tuple("EP_X%d" % i for i in range(EP_NAMES_MAX)))
+            except AbiError as exc:
+                return False, "17 tên bị từ chối oan: %s" % exc
+            return True, "17 = trần ⇒ chấp nhận (hạ tiếp vẫn hợp lệ)"
+
+        record("ratchet: EP_NAMES đúng 17 ⇒ XANH (hạ tiếp vẫn hợp lệ)", ratchet_ok())
+
+        def missing_ns_ep(root: Path) -> None:
+            _edit(root / KERNEL_REL, "pub const NS_EP: usize = 28;\n", "")
+
+        record("kernel thiếu `NS_EP` (cap boot namesrv) ⇒ ĐỎ",
+               _case(tmp, "missing-ns-ep", missing_ns_ep, 1))
+
+        def self_tcb_drift(root: Path) -> None:
+            _edit(root / KERNEL_REL, "pub const TCB_SLOT_SELF: usize = 10;",
+                  "pub const TCB_SLOT_SELF: usize = 11;")
+
+        record("`TCB_SLOT_SELF` ≠ `TCB_SLOTS[0]` ⇒ ĐỎ (cap boot self_tcb lệch)",
+               _case(tmp, "self-tcb-drift", self_tcb_drift, 1))
+
+        def ns_ep_collision(root: Path) -> None:
+            _edit(root / KERNEL_REL, "pub const NS_EP: usize = 28;",
+                  "pub const NS_EP: usize = 9;")
+
+        record("`NS_EP` trùng slot `EP_NET` = 9 ⇒ ĐỎ (bố cục cspace hỏng)",
+               _case(tmp, "ns-ep-collision", ns_ep_collision, 1))
 
     if cases != SELFTEST_CASES_EXPECTED:
         print(

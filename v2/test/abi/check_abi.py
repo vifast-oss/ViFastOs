@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[3]
 # **G7** — số ca **thật** của `--selftest`, chốt fail-closed: `len(cases)` lệch hằng này ⇒ ĐỎ
 # (trước đây số ca chỉ tự khai trong comment/commit, xoá 3 ca F3 vẫn in "23/23 … đúng"). Thêm/bớt
 # ca là việc **có chủ ý** ⇒ sửa hằng cùng lúc; **không** nới hằng để cổng qua.
-SELFTEST_CASES_EXPECTED = 26
+SELFTEST_CASES_EXPECTED = 29
 
 SYSCALLS = {
     0: "Call",
@@ -108,41 +108,21 @@ TCB_METHODS = [
 CNODE_METHODS = ["Copy", "Mint", "Move", "Mutate", "Delete", "Revoke", "Rotate"]
 
 # ---------------------------------------------------------------------------------------------
-# **D2-261 nhóm 8 (8A)** — `[boot_caps]`: bố cục cap lúc boot. Nguồn **thứ hai** để đối chiếu là
-# `proc_abi.rs` đang chạy (kernel) — spec không được lệch khỏi mã. Hai **không gian chỉ số** tách
-# bảng: `cspace` (slot cap) và `proc` (ô chương trình `MAX_PROCS`).
+# **D2-264 mục 4 / KT-420b** — `[boot_caps]` **v2**: `boot_abi = 2`, đúng **3 trường** `u16` trong
+# `[boot_caps.self]` (`self_tcb`/`self_cspace`/`ns_ep`), **một** profile `BOOT_CAPS`. Nguồn **thứ
+# hai** để đối chiếu là `proc_abi.rs` đang chạy (kernel) — spec không được lệch khỏi mã.
+#
+# 17 `EP_*` **rời** bố cục boot theo PA (a) Ratchet Sunset: `[boot_caps.cspace]`/`[boot_caps.proc*]`
+# và `none_proc` đã bị xoá; hằng vẫn ở `proc_abi.rs` (nhãn `// LEGACY (KT-420b)`) và được
+# `v2/tools/check-boot-abi.py` canh (`len(EP_NAMES) ≤ 17`). Bảng dưới đây là **hợp đồng giá trị**
+# của 3 trường boot còn lại (đổi số ⇒ sửa spec + bảng này + `boot_caps_layout.rs`).
 # ---------------------------------------------------------------------------------------------
-BOOT_CAPS_CSPACE = {
-    "fault": ("EP_FAULT", 1),
-    "proc": ("EP_PROC", 2),
-    "uart": ("EP_UART", 3),
-    "reply": ("EP_REPLY", 4),
-    "ps": ("EP_PS", 5),
-    "sched_control": ("EP_CTL", 6),
-    "fs": ("EP_FS", 7),
-    "events": ("EP_EVENTS", 8),
-    "net": ("EP_NET", 9),
-    "net_reply": ("EP_NET_REPLY", 15),
-    "net_kern": ("EP_NET_KERN", 16),
-    "net_kern_reply": ("EP_NET_KERN_REPLY", 17),
-    "exec": ("EP_EXEC", 18),
-    "mem": ("EP_MEM", 21),
-    "loop_ep": ("EP_LOOP", 22),
-    "net_client": ("EP_NET_CLIENT", 26),
-    "net_client_reply": ("EP_NET_CLIENT_REPLY", 27),
+BOOT_CAPS_SELF = {
+    "self_tcb": ("TCB_SLOT_SELF", 10),
     "self_cspace": ("SLOT_CSPACE", 20),
-    "loop_arena": ("LOOP_ARENA", 23),
-    "loop_tcb": ("LOOP_TCB_SLOT", 24),
-    "loop_sc": ("LOOP_SC_SLOT", 25),
+    "ns_ep": ("NS_EP", 28),
 }
-BOOT_CAPS_ARRAYS = {
-    "tcb": ("TCB_SLOTS", [10, 11, 12, 13, 14]),
-    "sc": ("SC_SLOTS", [30, 31, 32, 33, 34]),
-}
-BOOT_CAPS_PROC = {
-    "procsrv": ("SLOT_PROCSRV", 0),
-    "shell": ("SLOT_SHELL", 1),
-}
+BOOT_CAPS_SELF_ORDER = ["self_tcb", "self_cspace", "ns_ep"]
 PROC_ABI = ROOT / "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs"
 
 
@@ -158,24 +138,192 @@ def _proc_const(text: str, name: str):
     return int(digits.group(0)) if digits else None
 
 
+# ---------------------------------------------------------------------------------------------
+# **G5 (`KT-420b`) — F3 CÓ NGUỒN**: thay danh sách `errors` **chép tay** của 2 chữ ký VM bằng
+# phép suy tập kỳ vọng **từ đường mã thật** + bảng ánh xạ ABI của chính object layer.
+#
+# Nguồn (đọc bằng máy; không thấy ⇒ ĐỎ, fail-closed):
+#   1. `vifast-core/src/vm/mod.rs` — `ObjError::abi_code()` (variant → mã `[error]`, `None` = lỗi
+#      nội bộ) và `ObjError::to_abi_code_for_invoke()` (ánh xạ **toàn phần** qua cầu invoke:
+#      `NoSlots ⇒ NotEnoughMemory 9`, lỗi `None` khác ⇒ `NotSupported 18` — F1 review W8a).
+#   2. Thân các hàm **thật** của đường dispatch (`G5_CODE_SLICE`): cap/tham số (`invoke.rs`) →
+#      object layer (`vm/vspace.rs`) → flush slot (`vm/mod.rs`). Tập lỗi = mọi
+#      `ObjError::*`/`KError::*` trong các thân hàm ấy, chiếu qua bảng (1).
+# So **ba chiều**: spec `[method_signature."X.Y"].errors` ↔ tập suy từ mã ↔ bảng `[error]`.
+# Thêm một nhánh trả mã **chưa khai** trong spec ⇒ ĐỎ (trước G5: xanh); đổi mã trong `abi_code()`
+# mà không sửa spec ⇒ ĐỎ. Sửa/dời hàm trong lát cắt mà quên máy kiểm ⇒ ĐỎ (không bỏ im lặng).
+# ---------------------------------------------------------------------------------------------
+G5_CODE_FILES = (
+    "v2/kernel/vifast-core/src/vm/vspace.rs",
+    "v2/kernel/vifast-core/src/vm/mod.rs",
+    # KT-417e tách `vm/mod.rs` → `vm/objects.rs`; tệp vắng vẫn nhận (tìm hàm theo **tên**).
+    "v2/kernel/vifast-core/src/vm/objects.rs",
+    "v2/kernel/vifast-core/src/invoke.rs",
+)
+# Lát cắt **khai báo** theo method: các hàm trên đường mã mà lỗi của chúng đi ra U-mode.
+G5_CODE_SLICE = {
+    "PageTable.Map": (
+        "map_page_table", "install_leaf_table", "map", "pt_map", "aux_cap", "map_flags",
+    ),
+    "PageTable.Unmap": (
+        "unmap_page_table", "unmap", "ensure_flush_slots", "pt_unmap", "aux_cap",
+    ),
+}
+# Ghi chú lát cắt: `missing_tables` **không** khai ở đây — lỗi của nó không thoát nguyên trạng ra
+# U-mode: `unmap_page_table` ánh xạ `AlreadyMapped ⇒ NotMapped` tại chỗ gọi, `Corrupt` chiếu thành
+# `NotSupported` (bảng `to_abi_code_for_invoke`), và `AlreadyMapped` (đường Map) đã có tên từ
+# `install_leaf_table`/`map`. Khai nó vào lát cắt sẽ đếm một lỗi **không bao giờ thoát** và làm
+# tập kỳ vọng sai — đây là quyết định mô hình hoá **có ghi lý do**, không phải bỏ sót.
+# `--code-root` chỉ dùng cho `--selftest` (mô phỏng cây mã bị đột biến); cổng dùng gốc repo.
+CODE_ROOT = ROOT
+
+
+class G5Error(Exception):
+    """Không suy được tập lỗi từ mã (thiếu hàm/bảng) — luôn ĐỎ (fail-closed)."""
+
+
+def _rust_fn_body(text: str, name: str) -> str:
+    """Thân hàm Rust `fn <name>(…) { … }` — khớp ngoặc, bỏ qua chuỗi và comment dòng."""
+    for match in re.finditer(rf"\bfn\s+{re.escape(name)}\s*[<(]", text):
+        brace = text.find("{", match.end())
+        if brace < 0:
+            continue
+        depth = 0
+        pos = brace
+        while pos < len(text):
+            ch = text[pos]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return text[brace:pos + 1]
+            elif ch == '"':
+                pos += 1
+                while pos < len(text) and text[pos] != '"':
+                    pos += 2 if text[pos] == "\\" else 1
+            elif ch == "/" and pos + 1 < len(text) and text[pos + 1] == "/":
+                while pos < len(text) and text[pos] != "\n":
+                    pos += 1
+            pos += 1
+    raise G5Error(f"không thấy thân hàm `{name}` (đổi tên/dời tệp mà chưa cập nhật máy kiểm?)")
+
+
+def _g5_parse_abi_table(texts) -> tuple[dict, dict, str]:
+    """Đọc `abi_code()` + `to_abi_code_for_invoke()` của object layer từ các tệp core."""
+    codes: dict = {}
+    overrides: dict = {}
+    fallback = ""
+    for _rel, text in texts:
+        try:
+            abi_body = _rust_fn_body(text, "abi_code")
+        except G5Error:
+            abi_body = ""
+        if abi_body:
+            for variant, some, none in re.findall(
+                r"ObjError::([A-Z][A-Za-z0-9_]*)\s*=>\s*(?:Some\((\d+)\)|(None))", abi_body
+            ):
+                codes[variant] = int(some) if some else None
+        try:
+            full_body = _rust_fn_body(text, "to_abi_code_for_invoke")
+        except G5Error:
+            full_body = ""
+        if full_body:
+            for variant, kname in re.findall(
+                r"ObjError::([A-Z][A-Za-z0-9_]*)\s*=>\s*crate::KError::([A-Z][A-Za-z0-9_]*)\.id\(\)",
+                full_body,
+            ):
+                overrides[variant] = kname
+            fb = re.search(r"None\s*=>\s*crate::KError::([A-Z][A-Za-z0-9_]*)\.id\(\)", full_body)
+            if fb:
+                fallback = fb.group(1)
+    if not codes or not fallback:
+        raise G5Error("không parse được `ObjError::abi_code()`/`to_abi_code_for_invoke()` trong core")
+    return codes, overrides, fallback
+
+
+def g5_expected_errors(code_root: Path = ROOT) -> dict:
+    """Tập `errors` kỳ vọng của 2 method VM, **suy từ mã** (không chép tay)."""
+    texts = []
+    for rel in G5_CODE_FILES:
+        path = code_root / rel
+        if path.is_file():
+            texts.append((rel, path.read_text(encoding="utf-8")))
+    if not texts:
+        raise G5Error(f"không đọc được tệp nào trong {G5_CODE_FILES} (code_root={code_root})")
+
+    def find_fn(name: str) -> str:
+        for _rel, text in texts:
+            try:
+                return _rust_fn_body(text, name)
+            except G5Error:
+                continue
+        raise G5Error(
+            "không thấy thân hàm `%s` trong %s"
+            % (name, ", ".join(rel for rel, _ in texts))
+        )
+
+    bodies = {name: find_fn(name) for names in G5_CODE_SLICE.values() for name in names}
+    codes, overrides, fallback = _g5_parse_abi_table(texts)
+    by_code = {num: name for num, name in enumerate(ERRORS, 1)}
+    # Chiều 1: bảng ánh xạ của object layer phải trùng **mã** của spec `[error]`.
+    for variant, code in sorted(codes.items()):
+        if code is None:
+            continue
+        if by_code.get(code) != variant:
+            check(False,
+                  f"G5: vm/mod.rs abi_code({variant}) = {code} nhưng spec [error] {code} = "
+                  f"{by_code.get(code)!r}")
+    out: dict = {}
+    for method, names in G5_CODE_SLICE.items():
+        got = set()
+        for fn in names:
+            body = bodies[fn]
+            # Bỏ **mẫu match** (`Err(ObjError::X) => …` / `ObjError::X => …`): tên ấy là đầu vào
+            # được *ánh xạ* tại chỗ gọi, **không** thoát ra caller. Giữ mọi constructor
+            # (`Err(ObjError::X)`, `ok_or(ObjError::X)`, `=> ObjError::X` ở vế phải).
+            body = re.sub(r"(?:Err\(\s*)?ObjError::[A-Za-z0-9_]+\s*\)?\s*=>", "", body)
+            for kind, variant in re.findall(
+                r"\b(ObjError|KError)::([A-Z][A-Za-z0-9_]*)", body
+            ):
+                if kind == "KError":
+                    got.add(variant)
+                elif variant in overrides:
+                    got.add(overrides[variant])
+                elif codes.get(variant) is None:
+                    got.add(fallback)
+                else:
+                    got.add(by_code[codes[variant]])
+        if not got:
+            raise G5Error(f"lát cắt `{method}` không cho tên lỗi nào — máy kiểm không còn răng")
+        out[method] = got
+    return out
+
+
 def check_boot_caps(doc: dict, proc_abi: Path = PROC_ABI) -> None:
-    """Kiểm `[boot_caps]` ↔ `proc_abi.rs` + artifact sinh (`D2-261` nhóm 8).
+    """Kiểm `[boot_caps]` **v2** ↔ `proc_abi.rs` + artifact sinh (`D2-264` mục 4 / `KT-420b`).
 
     `proc_abi` tách tham số để `--selftest` mô phỏng được tệp vắng (F2b).
     """
     bc = doc.get("boot_caps") or {}
-    check(isinstance(bc, dict) and bool(bc), "thiếu [boot_caps] (D2-261 nhóm 8)")
+    check(isinstance(bc, dict) and bool(bc), "thiếu [boot_caps] (D2-264 mục 4)")
     if not isinstance(bc, dict):
         return
-    check(bc.get("boot_abi") == 1, f"[boot_caps].boot_abi phải = 1, đang {bc.get('boot_abi')!r}")
+    # Tripwire **2 → 3**: cần trường thứ 4 lúc boot ⇒ bump `boot_abi`, không nhét trước.
+    check(bc.get("boot_abi") == 2,
+          f"[boot_caps].boot_abi phải = 2 (KT-420b: 3 trường, 6 B), đang {bc.get('boot_abi')!r}; "
+          "thêm/bớt trường ⇒ bump boot_abi 2 → 3")
     check(bc.get("none_cspace") == 0xFFFF,
           f"[boot_caps].none_cspace phải = 0xFFFF, đang {bc.get('none_cspace')!r}")
-    check(bc.get("none_proc") == 0xFF,
-          f"[boot_caps].none_proc phải = 0xFF, đang {bc.get('none_proc')!r}")
-    space = bc.get("cspace") or {}
-    # **KT-417 hardening F2b**: `proc_abi.rs` là **nguồn thứ hai** của hợp đồng; tệp vắng hoặc
-    # không đọc được thì KHÔNG được bỏ qua phép đối chiếu (trước đây `if code:` nuốt lỗi ⇒ spec
-    # lệch kernel vẫn xanh khi tệp vắng).
+    # Bảng cũ **phải biến mất** — còn sót = spec nói hai đằng (17 `EP_*` vẫn trong bố cục boot).
+    for stale in ("none_proc", "cspace", "proc"):
+        check(stale not in bc, f"[boot_caps].{stale} phải đã bị xoá ở KT-420b (boot_abi = 2)")
+    self_tbl = bc.get("self") or {}
+    check(set(self_tbl) == set(BOOT_CAPS_SELF_ORDER),
+          f"[boot_caps.self] phải đúng {len(BOOT_CAPS_SELF_ORDER)} trường "
+          f"{BOOT_CAPS_SELF_ORDER}, đang {sorted(self_tbl)}")
+    # **KT-417 hardening F2b** (giữ nguyên sau KT-420b): `proc_abi.rs` là **nguồn thứ hai** của
+    # hợp đồng; tệp vắng hoặc không đọc được thì KHÔNG được bỏ qua phép đối chiếu.
     try:
         code = proc_abi.read_text(encoding="utf-8")
     except OSError as exc:
@@ -184,55 +332,33 @@ def check_boot_caps(doc: dict, proc_abi: Path = PROC_ABI) -> None:
     if not code.strip():
         check(False, f"{proc_abi} rỗng — không đối chiếu được [boot_caps] với kernel")
         return
-    for field, (const, want) in BOOT_CAPS_CSPACE.items():
-        leaf = space.get(field) or {}
+    for field in BOOT_CAPS_SELF_ORDER:
+        const, want = BOOT_CAPS_SELF[field]
+        leaf = self_tbl.get(field) or {}
         check(leaf.get("value") == want,
-              f"[boot_caps.cspace].{field} phải = {want}, đang {leaf.get('value')!r}")
+              f"[boot_caps.self].{field} phải = {want}, đang {leaf.get('value')!r}")
         check(str(leaf.get("source", "")).endswith("#" + const),
-              f"[boot_caps.cspace].{field}.source phải trỏ proc_abi.rs#{const}")
+              f"[boot_caps.self].{field}.source phải trỏ proc_abi.rs#{const}")
         check(_proc_const(code, const) == want,
               f"proc_abi.rs {const} phải = {want}, đang {_proc_const(code, const)}")
-    for field, (const, want) in BOOT_CAPS_ARRAYS.items():
-        leaf = space.get(field) or {}
-        check(leaf.get("value") == want,
-              f"[boot_caps.cspace].{field} phải = {want}, đang {leaf.get('value')!r}")
-        check(str(leaf.get("source", "")).endswith("#" + const),
-              f"[boot_caps.cspace].{field}.source phải trỏ proc_abi.rs#{const}")
-        check(_proc_const(code, const) == want,
-              f"proc_abi.rs {const} phải = {want}, đang {_proc_const(code, const)}")
-    proc = bc.get("proc") or {}
-    for field, (const, want) in BOOT_CAPS_PROC.items():
-        leaf = proc.get(field) or {}
-        check(leaf.get("value") == want,
-              f"[boot_caps.proc].{field} phải = {want}, đang {leaf.get('value')!r}")
-        check(str(leaf.get("source", "")).endswith("#" + const),
-              f"[boot_caps.proc].{field}.source phải trỏ proc_abi.rs#{const}")
-        check(_proc_const(code, const) == want,
-              f"proc_abi.rs {const} phải = {want}, đang {_proc_const(code, const)}")
-    test_child = ((proc.get("test") or {}).get("child") or {})
-    product_netsrv = ((proc.get("product") or {}).get("netsrv") or {})
-    check(test_child.get("value") == 2 and
-          str(test_child.get("source", "")).endswith("#SLOT_CHILD"),
-          f"[boot_caps.proc.test].child phải = 2 + source #SLOT_CHILD, đang {test_child!r}")
-    check(product_netsrv.get("value") == 2 and
-          str(product_netsrv.get("source", "")).endswith("#SLOT_NETSRV"),
-          f"[boot_caps.proc.product].netsrv phải = 2 + source #SLOT_NETSRV, đang {product_netsrv!r}")
-    check(test_child.get("value") == product_netsrv.get("value"),
-          "child/netsrv phải CÙNG ô 2 (khác ảnh — D2-261 nhóm 8)")
-    check(_proc_const(code, "SLOT_CHILD") == 2, "proc_abi.rs SLOT_CHILD phải = 2")
-    check(_proc_const(code, "SLOT_NETSRV") == 2, "proc_abi.rs SLOT_NETSRV phải = 2")
     generated = ROOT / "v2/lib/vifast-abi/src/generated.rs"
     if generated.exists():
         text = generated.read_text(encoding="utf-8")
         for needle in (
-            "pub const BOOT_ABI: u32 = 1;",
+            "pub const BOOT_ABI: u32 = 2;",
             "pub const BOOT_CAPS_NONE_CSPACE: u16 = 0xFFFF;",
-            "pub const BOOT_CAPS_NONE_PROC: u8 = 0xFF;",
             "pub struct BootCapLayout {",
-            "pub const BOOT_CAPS_TEST: BootCapLayout = BootCapLayout {",
-            "pub const BOOT_CAPS_PRODUCT: BootCapLayout = BootCapLayout {",
+            "pub const BOOT_CAPS: BootCapLayout = BootCapLayout {",
         ):
-            check(needle in text, f"generated.rs: thiếu {needle!r} (D2-261 nhóm 8)")
+            check(needle in text, f"generated.rs: thiếu {needle!r} (D2-264 mục 4 / KT-420b)")
+        # Bố cục **đúng 3 trường u16** theo thứ tự hợp đồng — không chỉ "có struct".
+        body = re.search(r"pub struct BootCapLayout \{(.*?)\n\}", text, re.S)
+        fields = re.findall(r"pub ([a-z_]+): u16,", body.group(1)) if body else []
+        check(fields == BOOT_CAPS_SELF_ORDER,
+              f"generated.rs: BootCapLayout phải đúng trường {BOOT_CAPS_SELF_ORDER}, đang {fields}")
+        # **Một** profile duy nhất: 2 profile cũ + sentinel proc phải **biến mất**.
+        for gone in ("BOOT_CAPS_TEST", "BOOT_CAPS_PRODUCT", "BOOT_CAPS_NONE_PROC"):
+            check(gone not in text, f"generated.rs: {gone} phải đã bị xoá (một profile duy nhất)")
 
 fails = []
 
@@ -258,10 +384,13 @@ def selftest() -> int:
     cases: list[tuple[str, bool, str]] = []
     me = str(Path(__file__).resolve())
 
-    def run(path: Path, proc_abi: Path | None = None) -> tuple[int, str]:
+    def run(path: Path, proc_abi: Path | None = None,
+            code_root: Path | None = None) -> tuple[int, str]:
         argv = [sys.executable, me, "--file", str(path)]
         if proc_abi is not None:
             argv += ["--proc-abi", str(proc_abi)]
+        if code_root is not None:
+            argv += ["--code-root", str(code_root)]
         proc = subprocess.run(argv, capture_output=True, text=True)
         return proc.returncode, proc.stdout + proc.stderr
 
@@ -321,16 +450,22 @@ def selftest() -> int:
         "clobbered phải",
     )
     mutate(
-        "âm: [boot_caps].boot_abi 1→2 ⇒ đỏ (D2-261 nhóm 8)",
-        "boot_abi = 1",
-        "boot_abi = 2",
+        "âm: [boot_caps].boot_abi 2→3 ⇒ đỏ (KT-420b tripwire 2 → 3)",
+        "boot_abi = 2\nnone_cspace = 0xFFFF",
+        "boot_abi = 3\nnone_cspace = 0xFFFF",
         "[boot_caps].boot_abi",
     )
     mutate(
-        "âm: [boot_caps.cspace].fault 1→9 ⇒ đỏ (D2-261 nhóm 8)",
-        "fault = { value = 1,",
-        "fault = { value = 9,",
-        ".cspace].fault",
+        "âm: [boot_caps.self].self_cspace 20→21 ⇒ đỏ (KT-420b)",
+        "self_cspace = { value = 20,",
+        "self_cspace = { value = 21,",
+        ".self].self_cspace",
+    )
+    mutate(
+        "âm: bỏ trường [boot_caps.self].ns_ep ⇒ đỏ (đúng 3 trường)",
+        'ns_ep = { value = 28, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#NS_EP" }\n',
+        "",
+        "[boot_caps.self] phải đúng",
     )
 
     # --- **KT-417 hardening**: case âm cho F2a/F2b/F5 -----------------------------
@@ -357,38 +492,35 @@ def selftest() -> int:
     cases.append(("dương: vifast-gen --check trên cây chép = PASS (đối chứng F2a)",
                   rc == 0, out[:300]))
 
-    def mutate_gen(name: str, old: str, new: str) -> None:
+    def mutate_gen(name: str, old: str, new: str, want: str = "khoá lạ") -> None:
         if old not in text:
             cases.append((name, False, f"không đột biến được (không thấy {old!r})"))
             return
         rc, out = run_gen(text.replace(old, new, 1))
-        cases.append((name, rc == 1 and "khoá lạ" in out,
-                      f"muốn rc=1 + 'khoá lạ', nhận rc={rc}: {out[:300]}"))
+        cases.append((name, rc == 1 and want in out,
+                      f"muốn rc=1 + {want!r}, nhận rc={rc}: {out[:300]}"))
 
     mutate_gen(
         "âm F2a: khoá lạ trong [boot_caps] ⇒ gen TỪ CHỐI (không bỏ im lặng)",
-        "boot_abi = 1\n",
-        "boot_abi = 1\nboot_abii = 2\n",
+        "boot_abi = 2\n",
+        "boot_abi = 2\nboot_abii = 2\n",
     )
     mutate_gen(
-        "âm F2a: khoá lạ trong [boot_caps.cspace] ⇒ gen TỪ CHỐI",
-        'fault = { value = 1, source = "v2/kernel',
-        'faul = { value = 1, source = "x" }\nfault = { value = 1, source = "v2/kernel',
+        "âm F2a: khoá lạ trong [boot_caps.self] ⇒ gen TỪ CHỐI",
+        "self_tcb = { value = 10,",
+        'self_tcbx = { value = 10, source = "x" }\nself_tcb = { value = 10,',
     )
     mutate_gen(
-        "âm F2a: khoá lạ trong [boot_caps.proc] ⇒ gen TỪ CHỐI",
-        "procsrv = { value = 0,",
-        'procsr = { value = 0, source = "x" }\nprocsrv = { value = 0,',
+        "âm F2a: thiếu trường [boot_caps.self].ns_ep ⇒ gen TỪ CHỐI (đúng 3 trường)",
+        'ns_ep = { value = 28, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#NS_EP" }\n',
+        "",
+        "phải là { value, source }",
     )
     mutate_gen(
-        "âm F2a: khoá lạ trong [boot_caps.proc.test] ⇒ gen TỪ CHỐI",
-        "child = { value = 2,",
-        'chil = { value = 2, source = "x" }\nchild = { value = 2,',
-    )
-    mutate_gen(
-        "âm F2a: khoá lạ trong [boot_caps.proc.product] ⇒ gen TỪ CHỐI",
-        'netsrv = { value = 2, source = "v2/kernel',
-        'netrsv = { value = 2, source = "x" }\nnetsrv = { value = 2, source = "v2/kernel',
+        "âm KT-420b: [boot_caps].boot_abi 2→3 ⇒ gen TỪ CHỐI (chưa bump)",
+        "boot_abi = 2\n",
+        "boot_abi = 3\n",
+        "boot_abi phải = 2",
     )
 
     # F2b — `proc_abi.rs` là **nguồn thứ hai**; vắng tệp thì phép đối chiếu KHÔNG được bỏ qua.
@@ -446,19 +578,66 @@ def selftest() -> int:
         "âm F3: PageTable.Unmap.errors thiếu MissingPageTable ⇒ đỏ",
         '"Alignment", "MissingPageTable", "NotMapped"',
         '"Alignment", "NotMapped"',
-        "F3: PageTable.Unmap.errors",
+        "G5: PageTable.Unmap.errors",
     )
     mutate(
         "âm F3: PageTable.Map.errors thiếu NotSupported ⇒ đỏ",
         '"AlreadyMapped", "Busy", "NotSupported"]',
         '"AlreadyMapped", "Busy"]',
-        "F3: PageTable.Map.errors",
+        "G5: PageTable.Map.errors",
     )
     mutate(
         "âm F3: PageTable.Unmap.errors thừa Busy ⇒ đỏ",
         '"MissingPageTable", "NotMapped", "NotEnoughMemory", "NotSupported"]',
         '"MissingPageTable", "NotMapped", "NotEnoughMemory", "NotSupported", "Busy"]',
-        "F3: PageTable.Unmap.errors",
+        "G5: PageTable.Unmap.errors",
+    )
+
+    # --- **G5 (`KT-420b`)** — ca âm phải đột biến **MÃ** (không phải spec): chép 3 tệp core vào
+    # cây tạm, đột biến đúng một chỗ, chạy `--code-root` ⇒ phải ĐỎ. Đây là bằng chứng "F3 giờ có
+    # nguồn": máy kiểm đọc đường mã thật, không đọc danh sách chép tay.
+    def code_case(name: str, rel: str, old: str, new: str, want: str) -> None:
+        case_root = tmp / f"code-{abs(hash(name))}"
+        for rel_path in G5_CODE_FILES:
+            src = ROOT / rel_path
+            if not src.is_file():
+                continue
+            dst = case_root / rel_path
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+        path = case_root / rel
+        if not path.is_file():
+            cases.append((name, False, f"thiếu {rel} trong cây chép"))
+            return
+        body = path.read_text(encoding="utf-8")
+        if old not in body:
+            cases.append((name, False, f"không đột biến được (không thấy {old!r})"))
+            return
+        path.write_text(body.replace(old, new), encoding="utf-8")
+        rc, out = run(base, code_root=case_root)
+        cases.append((name, rc == 1 and want in out,
+                      f"muốn rc=1 + {want!r}, nhận rc={rc}: {out[:300]}"))
+
+    code_case(
+        "âm G5: abi_code(Busy) 14→15 trong mã ⇒ abi-check ĐỎ (spec ↔ mã lệch)",
+        "v2/kernel/vifast-core/src/vm/mod.rs",
+        "ObjError::Busy => Some(14)",
+        "ObjError::Busy => Some(15)",
+        "G5: vm/mod.rs abi_code(Busy)",
+    )
+    code_case(
+        "âm G5: bỏ nhánh MissingPageTable khỏi unmap_page_table ⇒ ĐỎ (spec thừa mã)",
+        "v2/kernel/vifast-core/src/vm/vspace.rs",
+        "return Err(ObjError::MissingPageTable);",
+        "return Err(ObjError::NotMapped);",
+        "G5: PageTable.Unmap.errors",
+    )
+    code_case(
+        "âm G5: đổi tên map_page_table trong mã ⇒ ĐỎ (fail-closed, không bỏ qua)",
+        "v2/kernel/vifast-core/src/vm/vspace.rs",
+        "pub fn map_page_table(",
+        "pub fn map_page_table_v2(",
+        "G5: không suy được tập errors từ mã",
     )
 
     shutil.rmtree(tmp, ignore_errors=True)
@@ -489,6 +668,7 @@ def selftest() -> int:
 
 
 def main():
+    global CODE_ROOT
     path = "spec/abi.toml"
     proc_abi = PROC_ABI
     args = sys.argv[1:]
@@ -501,8 +681,12 @@ def main():
         elif flag == "--proc-abi" and args:
             # Chỉ dùng cho `--selftest` (mô phỏng `proc_abi.rs` vắng — F2b); cổng không truyền cờ này.
             proc_abi = Path(args.pop(0))
+        elif flag == "--code-root" and args:
+            # Chỉ dùng cho `--selftest` (G5: mô phỏng cây mã core bị đột biến); cổng dùng gốc repo.
+            CODE_ROOT = Path(args.pop(0)).resolve()
         else:
-            print(f"abi-check: đối số lạ {flag!r} (dùng --file | --proc-abi | --selftest)")
+            print(f"abi-check: đối số lạ {flag!r} "
+                  "(dùng --file | --proc-abi | --code-root | --selftest)")
             return 2
 
     try:
@@ -686,35 +870,24 @@ def main():
         check(not unknown,
               f"F6: {name}.errors có mã lạ {unknown!r} — không thuộc 19 mã [error]")
         check(len(set(got)) == len(got), f"F6: {name}.errors có mã trùng {got!r}")
-    # --- **F3 (review W8a)** — pin CHÍNH XÁC tập `errors` của 2 chữ ký VM ---------------------
-    # Bất biến F6 ở trên chỉ bắt *thiếu hẳn* / mã lạ / rỗng: một spec **thiếu mã có thật**
-    # (vd `MissingPageTable` 12 của `PageTable.Unmap` — chính đường mã trả 12) hoặc **thừa mã**
-    # vẫn xanh. Hai chữ ký dưới đây đã đối chiếu **từng nhánh** của đường mã thật
-    # (`invoke.rs::pt_map/pt_unmap` → `mem_bridge` → `vm/vspace.rs::{map_page_table,
-    # unmap_page_table, install_leaf_table, map, unmap}`) nên pin **đúng tập**: thiếu/thừa ⇒ đỏ.
-    #   - Map: + `NotSupported` 18 (F2 lá ≠ 4 KiB; F1 `Corrupt` nội bộ) — `NotEnoughMemory` 9 đã có
-    #     (F1 `NoSlots`).
-    #   - Unmap: + `MissingPageTable` 12 (đường mã thật trả ở 2 nhánh), + `NotEnoughMemory` 9 /
-    #     `NotSupported` 18 (F1 qua `unmap`: hết slot flush / PTE hỏng).
-    exact_errors = {
-        "PageTable.Map": {
-            "InvalidCapability", "WrongObjectType", "InsufficientRights", "WxViolation",
-            "InvalidArgument", "Alignment", "NotEnoughMemory", "AlreadyMapped", "Busy",
-            "NotSupported",
-        },
-        "PageTable.Unmap": {
-            "InvalidCapability", "WrongObjectType", "InsufficientRights", "Alignment",
-            "MissingPageTable", "NotMapped", "NotEnoughMemory", "NotSupported",
-        },
-    }
-    for name, want in exact_errors.items():
+    # --- **G5 (`KT-420b`) — F3 CÓ NGUỒN**: so tập `errors` của 2 chữ ký VM với tập **suy từ
+    # đường mã thật** (`g5_expected_errors`: bảng `ObjError::abi_code()`/`to_abi_code_for_invoke()`
+    # + thân các hàm trong `G5_CODE_SLICE`). **Không** còn danh sách chép tay: thêm một nhánh trả
+    # mã chưa khai trong spec ⇒ ĐỎ (trước G5: xanh); đổi mã trong `abi_code()` mà không sửa spec
+    # ⇒ ĐỎ; đổi tên/dời hàm trong lát cắt mà quên máy kiểm ⇒ ĐỎ (fail-closed).
+    try:
+        expected_errors = g5_expected_errors(CODE_ROOT)
+    except G5Error as exc:
+        check(False, f"G5: không suy được tập errors từ mã: {exc}")
+        expected_errors = {}
+    for name, want in expected_errors.items():
         entry = methods.get(name) or {}
         got = entry.get("errors") or []
         got_set = {e for e in got if isinstance(e, str)}
         missing = sorted(want - got_set)
         extra = sorted(got_set - want)
         check(not missing and not extra,
-              f"F3: {name}.errors phải ĐÚNG tập {sorted(want)}; "
+              f"G5: {name}.errors phải ĐÚNG tập suy từ mã {sorted(want)}; "
               f"thiếu {missing}, thừa {extra}")
     objs = doc.get("object", {})
     for name, entry in methods.items():

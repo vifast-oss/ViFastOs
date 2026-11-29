@@ -11,8 +11,16 @@
 //! hai nguồn dễ lệch. Tệp này là **một** nguồn cho phía kernel.
 //!
 //! Chương trình U-mode vẫn giữ bản sao hằng số (chúng không link crate kernel): ràng buộc "khớp
-//! bảng" được kiểm bằng `v2/agent/JOURNAL/kt77b-harness-scan.sh` §slot (so số trong ELF với
-//! `proc_abi`) — không phải bằng lời.
+//! bảng" được kiểm bằng **máy** ở `v2/tools/check-boot-abi.py` (`KT-404c`) — so số của bản sao
+//! U-mode với `proc_abi.rs` — không phải bằng lời. (Ghi chú cũ dẫn
+//! `JOURNAL/kt77b-harness-scan.sh` §slot; tệp đó **không** có mục `slot`, phát hiện của `KT-416b`
+//! `review/agent0/GOI-ABI-KIEN-TRUC.md` §B.1 #8.)
+//!
+//! **`KT-420b` — `boot_abi = 2`**: chỉ **3** hằng dưới đây còn thuộc **bố cục boot**
+//! (`BootCapLayout`: [`TCB_SLOT_SELF`], [`SLOT_CSPACE`], [`NS_EP`]). 17 `EP_*` **rời** bố cục boot
+//! theo PA (a) **Ratchet Sunset** — vẫn giữ ở tệp này làm **bảng nội bộ kernel ↔ userland**, canh
+//! bởi `check-boot-abi.py` với trần `len(EP_NAMES) ≤ 17` (chỉ hạ khi từng dịch vụ rời kernel:
+//! `KT-421` 6 `EP_NET*`, `KT-422` `EP_FS`, `KT-423`…, dọn sạch ở `KT-424`).
 //!
 //! Không logic, không `unsafe`, không cấp phát (R1/R5 không áp dụng; tệp chỉ khai báo hằng).
 
@@ -26,6 +34,15 @@ pub const SLOT_PROCSRV: usize = 0;
 pub const SLOT_SHELL: usize = 1;
 /// Ô của tiến trình con (chỉ ảnh test `ktest-proc` nạp; ảnh sản phẩm giữ ô trống).
 pub const SLOT_CHILD: usize = 2;
+
+// ---------------------------------------------------------------------------------------------
+// **LEGACY (KT-420b)** — 17 `EP_*` dưới đây **KHÔNG còn thuộc** bố cục boot ABI (`boot_abi = 2`,
+// `BootCapLayout` chỉ có `self_tcb`/`self_cspace`/`ns_ep`). Chúng giữ làm **bảng nội bộ kernel ↔
+// userland** và được `v2/tools/check-boot-abi.py` canh dưới **Ratchet Sunset**:
+// `len(EP_NAMES) ≤ 17` — **cấm tăng**, chỉ hạ khi từng dịch vụ rời kernel (`KT-421` 6 `EP_NET*`,
+// `KT-422` `EP_FS`, `KT-423`…); dọn sạch ở `KT-424`. Bản sao U-mode vẫn đối chiếu **từng giá trị**
+// (luật 3 của máy kiểm) cho tới khi dịch vụ đó chuyển sang tra cứu động qua `namesrv`.
+// ---------------------------------------------------------------------------------------------
 
 /// Slot cspace của endpoint fault (core ghi `FaultKind` — D2-25/QD §1 Q-A).
 pub const EP_FAULT: usize = 1;
@@ -49,6 +66,22 @@ pub const SLOT_CSPACE: usize = 20;
 pub const TCB_SLOTS: [usize; 5] = [10, 11, 12, 13, 14];
 /// Slot cap `SchedContext` tương ứng [`TCB_SLOTS`].
 pub const SC_SLOTS: [usize; 5] = [30, 31, 32, 33, 34];
+
+// ---------------------------------------------------------------------------------------------
+// **KT-420b** — ba hằng **còn thuộc bố cục boot** (`BootCapLayout` v2, `boot_abi = 2`, 6 B):
+// `self_tcb` / `self_cspace` / `ns_ep`. Mỗi tiến trình nhận cap **của chính nó** + một endpoint
+// tra cứu tên; bố cục **độc lập ảnh** nên không còn `[boot_caps.proc*]`/2 profile.
+// ---------------------------------------------------------------------------------------------
+
+/// **KT-420b** — slot cap TCB của **chính** tác vụ trong cspace do kernel dựng: phần tử đầu tiên
+/// của [`TCB_SLOTS`]. Đây là `BootCapLayout.self_tcb` (`spec/abi.toml [boot_caps.self]`).
+pub const TCB_SLOT_SELF: usize = 10;
+
+/// **KT-420b** — slot cap `Endpoint` của **namesrv** (dịch vụ định danh endpoint, `KT-420`):
+/// mỗi tiến trình tra cứu endpoint của dịch vụ khác theo **tên** thay vì 17 hằng `EP_*`
+/// hardcode. Đây là `BootCapLayout.ns_ep`. Ô 28 là ô trống sau bố cục cũ (0..27 đã dùng; ô 19 để
+/// dành), không đụng slot nào khác.
+pub const NS_EP: usize = 28;
 
 /// `PS_REQ` — shell yêu cầu bảng TCB; kernel trả `PS_REPLY` (đọc từ `Machine`, không bảng tĩnh).
 pub const PS_REQ: u64 = 0x602;

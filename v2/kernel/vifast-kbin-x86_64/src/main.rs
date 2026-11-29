@@ -915,6 +915,11 @@ pub extern "C" fn kmain(boot_eax: u32, boot_ebx: u32, stack_top: u64, ist1_top: 
             console,
             "# conf image: build={image_build:016x} text={image_text}"
         );
+        // **KT-420b** (`KT-404c` nợ #2) — danh tính bản dựng **ngay sau** `# conf image:` (đúng
+        // thứ tự ảnh sản phẩm ở `product.rs`): `# build: algo=… inputs=… dirty=…`. Ảnh ktest
+        // trước đây **không** in dòng này nên `build-rev.sh` (`vbrev_gate`) không thể chứng minh
+        // "bản dựng nào"; `run-x86_64.sh` canh định dạng **chặt** (`KT-420b`).
+        let _ = console.write_str(BUILD_LINE);
 
         let cr0 = asm::read_cr0();
         let cr3 = asm::read_cr3();
