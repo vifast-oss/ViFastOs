@@ -47,3 +47,21 @@ Bảng phân bố 4 dòng VM: `vm_mappings[64]`=1.024, `vm_flushes[16]`=256, `vm
 - Flake **tiền tồn tại** (quan sát 1 lần khi chạy song song): `kt408_ring_trace_32_b` /
   `kt408c_trace_t_ns_tang_that` đỏ `6≠3` do cùng ghi ring toàn cục; `--test-threads=1` (cách cổng
   chạy) xanh 100 %; không do KT-417f (0 chạm `trace.rs`).
+
+## Review Lead (trước khi chờ merge)
+
+- `KernelStore::Vm` **lan đúng** qua `HeapBacking::Vm` → `SimHeapStore<B>::Vm = B::Vm` →
+  `TestHeapBacking::Vm`: mọi store cũ (sim/heap) đều có `VM_EMPTY`, không store nào bị bỏ quên
+  (biên dịch chứng minh — thiếu impl là đỏ).
+- `Machine<S,O>` thêm đúng **một** trường `vm: S::Vm` (sau `n_objects`, trước `caps`), khởi tạo
+  trong `with_observer` và **đặt lại trong `init_zeroed`** — đúng vì `VmTables::EMPTY` có
+  `next_id`/`next_asid` khác 0 (zero `.bss` không đủ). `Copy`/`Debug` giữ được nhờ bound
+  `S::Vm: Copy + Debug`.
+- Pin thứ 3 ở `tls_tests.rs` là **đại số có dấu** đúng nghĩa: cộng `+7.400` vào **cả hai vế** của
+  cùng mốc `PIN_CU`; trần `196.608` và headroom được khai lại minh bạch (6.784), **không** nới.
+- 4 dòng VM trong `Footprint` phủ trọn `size_of::<VmTables>()` (có assert `− 5120 == 8`), `padding`
+  vẫn 1 B — bảng phân bố tự kiểm, không thể "trôi" mà test vẫn xanh.
+- Không thấy dấu hiệu nới ngưỡng: mọi chỗ đổi là pin **theo số đo mới**, các trần cũ giữ nguyên.
+
+Kết luận: sẵn sàng merge khi `W8d` mở; việc còn lại là **T2 trên main** (bắt buộc) + cập nhật pin
+nếu T2 đo khác (không kỳ vọng).
