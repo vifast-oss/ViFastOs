@@ -35,6 +35,18 @@ Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi n
    đúng nợ `CR4.SMAP` + `IrqMcsLock` đã ghi trong `hardening-max.sh` (đề xuất `KT-418d`). Đây là lý do
    profile `soak-x86_64-max` của nightly chưa từng đạt 1000; **không** phải hồi quy W8c.
 
+## 0f. Spike `KT-417g` (W8e) — **cần Agent 0 quyết phạm vi** (2026-11-29)
+
+Nhánh **`spike/kt417g` @ `5e8b4f1c`**: hook `SyscallEnv<S>` + `invoke/release_object` nhận
+`&mut S::Vm` (không `with_machine` lại), vá **2 cặp gọi lồng** `mem_bridge.rs` (21→6) / `user/mem.rs`
+(3→2); **T1 PASS 85/69/16/0** + **T2 PASS 84/84 failed=0** (gồm ktest riscv64), 3 ca test mới.
+**Chưa đạt `aobj::machine() == 0`**: còn **89 điểm** gọi động cơ đọc `caps`+`heads` — `VmTables`
+không có hai bảng đó, nên hạ tiếp phải chạm `vm/**`/`KT-417h` hoặc nới pin 12.288 B (trái luật).
+
+Agent 0 chọn: **(a)** `g` = hook + vá cặp lồng (89 điểm để `h` xử khi xoá `static MACHINE`); hoặc
+**(b)** đổi phạm vi `g` thành "hợp đồng hook + vá cặp lồng", chuyển 105 điểm sang `h`. Chi tiết
+[`JOURNAL/spike-kt417g/`](JOURNAL/spike-kt417g/README.md).
+
 ## 0e. Spike `KT-424` (khoá console aarch64) — **cần Agent 0 quyết 1 điểm** (2026-11-29)
 
 Nhánh **`spike/kt424-console`** @ `586b9597`: buffer dòng theo hart + khoá IRQ-safe trong

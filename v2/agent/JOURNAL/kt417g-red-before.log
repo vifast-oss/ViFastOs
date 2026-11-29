@@ -1,0 +1,8 @@
+error[E0050]: method `invoke` has 3 parameters but the declaration in trait `syscall::SyscallEnv::invoke` has 2
+   --> vifast-core/src/kt417g_tests.rs:89:15
+error[E0050]: method `release_object` has 3 parameters but the declaration in trait `syscall::SyscallEnv::release_object` has 2
+   --> vifast-core/src/kt417g_tests.rs:97:23
+error[E0061]: this method takes 1 argument but 2 arguments were supplied
+   --> vifast-core/src/kt417g_tests.rs:232:11
+   --> vifast-core/src/syscall.rs:221:8
+error: could not compile `vifast-core` (lib test) due to 3 previous errors
