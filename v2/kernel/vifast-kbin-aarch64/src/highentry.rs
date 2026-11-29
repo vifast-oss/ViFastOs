@@ -59,14 +59,25 @@ pub extern "C" fn high_entry() -> ! {
     // nửa cao của symbol chứ không phải PA.
     let text_start = TEXT_START_PA.load(Ordering::Relaxed);
     let pc_pa = text_start + (pc - KERNEL_HIGH_BASE);
-    let same_page = (pc >> 12) == (expect_va >> 12);
-    // `translate` trả PA **đáy trang** (descriptor chỉ giữ bit [47:12]) ⇒ so với đáy trang.
-    let high_ok = same_page && translated == (expect_pa & !0xFFF);
+    // **KT-424** — không so trang với symbol `high_entry`: hàm dài hơn 4 KiB có thể **vắt trang**
+    // một cách hợp lệ (đo được 6.116 B), khi đó PC ở trang kế là đúng mà check cũ vẫn đỏ. Thay
+    // bằng đo **phần cứng** (`AT S1E1R`) trang chứa chính PC rồi so PA liên kết của trang ấy; vẫn
+    // kiểm trang entry (software walk) + PC ở nửa cao. Không nới ngưỡng nào.
+    let pc_page_va = pc & !0xFFF;
+    let pc_page_pa = pc_pa & !0xFFF;
+    let hw_pc_pa = asm::translate_el1_read(pc_page_va);
+    let entry_ok = translated == (expect_pa & !0xFFF);
+    let pc_high = pc >= KERNEL_HIGH_BASE;
+    let pc_ok = hw_pc_pa == Some(pc_page_pa);
+    let high_ok = entry_ok && pc_ok && pc_high;
     let _ = writeln!(
         console,
-        "# high: va=0x{pc:x} pa=0x{pc_pa:x} match={} expect_va=0x{expect_va:x} expect_pa=0x{expect_pa:x} translated=0x{translated:x} same_page={}",
+        "# high: va=0x{pc:x} pa=0x{pc_pa:x} match={} expect_va=0x{expect_va:x} expect_pa=0x{expect_pa:x} translated=0x{translated:x} entry_ok={} hw_pc=0x{:x} pc_ok={} high={}",
         high_ok as u8,
-        same_page as u8,
+        entry_ok as u8,
+        hw_pc_pa.unwrap_or(u64::MAX),
+        pc_ok as u8,
+        pc_high as u8,
     );
 
     // ---- Đo 2: physmap đọc PA đã ghi trước đó (qua VA thấp, trước khi nhảy).
