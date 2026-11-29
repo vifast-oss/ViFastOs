@@ -35,6 +35,19 @@ Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi n
    đúng nợ `CR4.SMAP` + `IrqMcsLock` đã ghi trong `hardening-max.sh` (đề xuất `KT-418d`). Đây là lý do
    profile `soak-x86_64-max` của nightly chưa từng đạt 1000; **không** phải hồi quy W8c.
 
+## 0e. Spike `KT-424` (khoá console aarch64) — **cần Agent 0 quyết 1 điểm** (2026-11-29)
+
+Nhánh **`spike/kt424-console`** @ `586b9597`: buffer dòng theo hart + khoá IRQ-safe trong
+`pl011::write_str` (0 đổi call site, T0 xanh, 10 ca host, ngân sách +4.776 B). **T1 ĐỎ 1 bước**
+`QEMU aarch64` — nhưng không phải lỗi console: check TAP 6 `high: PC at high VA…` dùng
+`(pc>>12)==(expect_va>>12)` nên **vỡ khi layout dịch** (`high_entry` từ offset 0xa80 → 0xfe4, hàm vắt
+trang; text ảnh −2.476 B). Base chạy lại xanh 39/39.
+
+Cần Agent 0 chọn: **(1)** cho phép sửa check độc lập trang (giữ nguyên mục đích, không nới ngưỡng)
+— đề xuất; **(2)** ép `high_entry` align trang (chạm linker ⇒ T2). Chi tiết
+[`JOURNAL/spike-kt424-console/`](JOURNAL/spike-kt424-console/README.md). Khi có quyết định: T1+T2
+trên main + `soak-aarch64 1000/1000` (checker không nới) mới tính nghiệm thu.
+
 ## 0d. Spike `KT-417f` (W8d) đã sẵn sàng — chờ duyệt (2026-11-29)
 
 Nhánh **`spike/kt417f`** @ `c6fd9f0b` (đã commit, **chưa hợp nhất**): `type Vm`/`VM_EMPTY` cho 2 store,

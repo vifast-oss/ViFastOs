@@ -1,0 +1,53 @@
+# qemu 11.1.3  objdump /Users/mps/.rustup/toolchains/stable-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/bin/llvm-objdump
+# target aarch64-unknown-none  image /private/tmp/vifast-wt/1/v2/kernel/target/aarch64-unknown-none/release/vifast-kbin-aarch64
+# dựng DTB thật (-machine dumpdtb) rồi cắt totalsize cho -dtb
+# dtb: totalsize 1048576 -> 8642 (struct=7968 strings=610 rsvmap=16)
+# build ảnh SẢN PHẨM aarch64 (aarch64-unknown-none, release, KHÔNG feature)
+# product # image=aarch64-product path=/tmp/console-a64-rerun/vifast-kbin-aarch64-product file=109960 arch=aarch64(e_machine=183) data+bss=4776 budget=262144 label_budget=65536 stack=0 guard=0 smp_stacks=557056 bootpt=0 bootstacks=0 corespace=8320 user=0 trap_stack=0 syscall_stack=0 hart_stacks=0 noload=557056
+# build ảnh SẢN PHẨM-SHELL aarch64 (aarch64-unknown-none, release, --features product-shell)
+# build ảnh KTEST aarch64 (aarch64-unknown-none, release, --features ktest)
+# ktest # image=aarch64-ktest path=/tmp/console-a64-rerun/vifast-kbin-ktest-aarch64 file=513392 arch=aarch64(e_machine=183) data+bss=66956 budget=262144 label_budget=262144 stack=0 guard=0 smp_stacks=557056 bootpt=0 bootstacks=0 corespace=180744 user=0 trap_stack=0 syscall_stack=0 hart_stacks=0 noload=557056
+# BUILD_ID (D2-80) = build=aa374abdbde3f2fe text=225840
+ok 1 - D2-08: ảnh sản phẩm 0 harness marker (ktest=103 ⇒ bộ quét có răng)
+ok 2 - sản phẩm: marker 1 lần + halt + 0 TAP + '# conf image' khớp ELF (D2-80)
+ok 3 - product-shell: # image=aarch64-product-shell path=/tmp/console-a64-rerun/vifast-kbin-aarch64-product-shell file=298544 arch=aarch64(e_machine=183) data+bss=5584 budget=262144 label_budget=262144 stack=0 guard=0 smp_stacks=557056 bootpt=0 bootstacks=0 corespace=180744 user=0 trap_stack=0 syscall_stack=0 hart_stacks=0 noload=557056
+ok 4 - product-shell: help/echo/ps/exit qua PL011 + Machine trong ảnh + 0 TAP
+ok 5 - ca âm: ảnh tối giản bị từ chối (khong_co_shell)
+ok 6 - ca âm: log sản phẩm bị bộ kiểm TAP từ chối (không TAP nào)
+ok 7 - elf: .text tại 0x40080000, .text.vectors TEXT (không BSS), 16 stub đúng offset
+not ok 8 - boot 1: harness — không gửi được 'sendkey a': connect-2 (T-INFRA, log /tmp/console-a64-rerun/boot-1.log)
+ok 9 - ca âm: log ktest bị bộ kiểm sản phẩm từ chối (có TAP)
+ok 10 - bootinfo: '# bootinfo: v=1 arch=aarch64 source=dtb n_harts=4 boot_hart=0' (DTB thật qua -dtb)
+ok 11 - ca âm (a): marker sai ⇒ ĐỎ (# có 5 dòng 'ok', cần 50)
+ok 12 - ca âm (b): thiếu 'ok 3' ⇒ ĐỎ (# có 4 dòng 'ok', cần 50)
+ok 13 - ca âm (c): có 'not ok' ⇒ ĐỎ (# có 4 dòng 'ok', cần 50)
+ok 14 - ca âm (d): plan sai ⇒ ĐỎ (# thiếu plan '1..50')
+ok 15 - ca âm (e): log rỗng ⇒ ĐỎ (# thiếu dòng 'TAP version 13')
+ok 16 - ca âm (f): thiếu dòng hart 1 online ⇒ ĐỎ (# có 5 dòng 'ok', cần 50)
+ok 17 - ca âm (g): IPI in hai lần ⇒ ĐỎ (# có 5 dòng 'ok', cần 50)
+ok 18 - ca âm (h): thiếu dòng '# tlbi:' ⇒ ĐỎ (# có 5 dòng 'ok', cần 50)
+ok 19 - ca âm (i): thiếu ack shootdown ⇒ ĐỎ (# có 5 dòng 'ok', cần 50)
+ok 20 - ca âm (j): hash ảnh lệch ELF ⇒ ĐỎ (# có 5 dòng 'ok', cần 50)
+ok 21 - ca âm (k): thiếu dòng '# umode:' ⇒ ĐỎ (# có 5 dòng 'ok', cần 50)
+not ok 22 - ca âm (l): thiếu dòng '# blk: no device'
+not ok 23 - ca âm (m): thiếu dòng '# net: no device'
+ok 24 - ca âm (n): thiếu dòng '# wx:' ⇒ ĐỎ (# có 5 dòng 'ok', cần 50)
+ok 25 - ca âm (o): thiếu dòng '# dma:' ⇒ ĐỎ (# có 5 dòng 'ok', cần 50)
+run-aarch64.sh: server TCP vẫn chạy sau 20 s — đã kill
+not ok 26 - ca âm (p): server TCP không có đủ bằng chứng hai chiều (log /tmp/console-a64-rerun/kt289-tcp-server-nogpu.log)
+run-aarch64.sh: server TCP vẫn chạy sau 20 s — đã kill
+not ok 27 - ca âm (q): server TCP không có đủ bằng chứng hai chiều (log /tmp/console-a64-rerun/kt289-tcp-server-nokbd.log)
+ok 28 - ca âm (r): thiếu dòng '# net: tcp' ⇒ ĐỎ (# có 5 dòng 'ok', cần 50)
+ok 29 - ca âm (s): thiếu dòng '# net: dns' ⇒ ĐỎ (# có 5 dòng 'ok', cần 50)
+ok 30 - ca âm (t): cả hai lần thử timeout ⇒ ĐỎ (# có 5 dòng 'ok', cần 50)
+ok 31 - ca âm (u): attempts=3 ⇒ ĐỎ (# có 5 dòng 'ok', cần 50)
+ok 32 - ca âm (v): buses=16 ⇒ ĐỎ (# có 5 dòng 'ok', cần 50)
+ok 33 - ca âm (w): ecam_block_ok=0 ⇒ ĐỎ (# có 5 dòng 'ok', cần 50)
+ok 34 - ca âm (x): blocks_split=0 ⇒ ĐỎ (# có 5 dòng 'ok', cần 50)
+ok 35 - ca âm (y): thiếu dòng '# ipi: mailbox' ⇒ ĐỎ (# có 5 dòng 'ok', cần 50)
+ok 36 - ca âm (z): thiếu dòng '# core ipc:' ⇒ ĐỎ (# có 5 dòng 'ok', cần 50)
+ok 37 - ca âm (aa): thiếu dòng '# k5 echo:' ⇒ ĐỎ (# có 5 dòng 'ok', cần 50)
+ok 38 - ca âm (bb): DTB hỏng ⇒ '# bootinfo: fail-closed err=…' + halt (# bootinfo: fail-closed err=bad-offset)
+# ca âm: 24/28 ĐỎ đúng như phải
+# 36/38 kiểm sạch (boot=1, tests=50)
+# infra: guard_log=/tmp/console-a64-rerun/qemu-guard.log qemu_own=0
