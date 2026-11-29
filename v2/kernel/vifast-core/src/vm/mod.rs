@@ -62,15 +62,18 @@ use vifast_pte::{FrameSize, PAGE_SIZE_BITS};
 // **KT-409** — bit PTE Sv39 nay ở `vifast-pte` (định dạng — crate thuần, không `unsafe`).
 // **KT-417b** — module ở trong `vifast-core` nên **không** được phụ thuộc `vifast-plat-riscv64`
 // (giữ chiều phụ thuộc D2-83: plat → core, không ngược lại).
-use vifast_pte::{
-    PTE_ACCESSED, PTE_DIRTY, PTE_ENTRIES, PTE_EXEC, PTE_READ, PTE_USER, PTE_VALID, PTE_WRITE,
-};
+use vifast_pte::{PTE_ACCESSED, PTE_DIRTY, PTE_EXEC, PTE_READ, PTE_USER, PTE_VALID, PTE_WRITE};
 
 mod arena;
 mod check;
+/// **KT-417e** — định nghĩa **bảng rời** (`VmTables`/`VmObjMeta` A3/`VmObjHead`) + view `VmView`.
+mod objects;
 mod vspace;
 
 use arena::{Hole, Untyped};
+pub(crate) use objects::{Cap, Flush, Mapping, Object, VmObjHead};
+pub use objects::{VmObjMeta, VmTables, VmView};
+pub(crate) use objects::{FLUSH_ASID, FLUSH_PAGE};
 
 /// Cửa sổ PA của một Untyped: **1 GiB** `[TK]` (D2-66) — `Frame.pa = pa_base + offset`.
 ///
@@ -383,6 +386,27 @@ pub trait PhysMem {
     fn write_u64(&mut self, pa: u64, value: u64) -> bool;
 }
 
+/// **KT-417e (`D2-264`)** — **toàn bộ** phần "chạm phần cứng" mà động cơ VM cần, gói thành
+/// **một** cửa cho arch: PTE (đọc/ghi), xả TLB và physmap. Core **không** biết asm/physmap —
+/// nhờ vậy giữ `#![forbid(unsafe_code)]` (D2-17).
+///
+/// - Arch cài: `impl ArchVmOps for PhysmapMem` ở `plat-riscv64/src/arch_vm.rs` (`sfence.vma` +
+///   `physmap_alias`); host test cài `Ram` (đếm flush, `pte_store` bơm lỗi được).
+/// - [`PhysMem`] là **supertrait**: `impl PhysMem for PhysmapMem` của `obj.rs` (KT-52) **không**
+///   phải sửa — `arch_vm.rs` chỉ bổ sung phần thi hành (`flush`/`physmap`/PTE).
+///
+/// `Machine` chỉ giữ **một** trường `arch: A`; mọi truy cập PTE/PA đi qua đây (0 `unsafe` ở core).
+pub trait ArchVmOps: PhysMem {
+    /// Đọc PTE thứ `index` của bảng tại `table_pa`; `None` nếu ngoài biên hoặc không đọc được.
+    fn pte_load(&self, table_pa: u64, index: usize) -> Option<u64>;
+    /// Ghi PTE thứ `index`; `false` nếu ngoài biên hoặc không ghi được (caller trả `Corrupt`).
+    fn pte_store(&mut self, table_pa: u64, index: usize, value: u64) -> bool;
+    /// Thi hành **một** yêu cầu xả TLB (arch: `sfence.vma`; host: ghi log).
+    fn flush(&mut self, req: FlushRequest);
+    /// Alias truy cập được cho PA `pa` (`None` = ngoài cửa sổ physmap của arch; host: chính PA).
+    fn physmap(&self, pa: u64) -> Option<u64>;
+}
+
 /// Ảnh chụp thống kê của object layer (in TAP; không cấp phát).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ObjCounts {
@@ -493,144 +517,6 @@ impl CapId {
     /// Handle không có.
     pub const NONE: CapId = CapId(CAP_NONE);
 }
-#[derive(Clone, Copy)]
-struct Object {
-    live: bool,
-    kind: ObjKind,
-    id: u32,
-    untyped: u8,
-    cap: u16,
-    off: u32,
-    len: u32,
-    pa_off: u32,
-    size_bits: u8,
-    root: u16,
-    owner: u8,
-    maps: u16,
-    mapped_w: u16,
-    mapped_x: u16,
-    /// Số mapping **Device** đang sống trên Frame (D2-67 toàn cục — KT-56, nợ L3 KT-52).
-    mapped_device: u16,
-    asid: u16,
-}
-
-impl Object {
-    const EMPTY: Self = Self {
-        live: false,
-        kind: ObjKind::Untyped,
-        id: 0,
-        untyped: U_NONE,
-        cap: CAP_NONE,
-        off: 0,
-        len: 0,
-        pa_off: 0,
-        size_bits: 0,
-        root: OBJ_NONE,
-        owner: VS_NONE,
-        maps: 0,
-        mapped_w: 0,
-        mapped_x: 0,
-        mapped_device: 0,
-        asid: 0,
-    };
-}
-
-#[derive(Clone, Copy)]
-struct Cap {
-    live: bool,
-    obj: u16,
-    kind: ObjKind,
-    rights: u8,
-    parent: u16,
-    id: u32,
-}
-
-impl Cap {
-    const EMPTY: Self = Self {
-        live: false,
-        obj: OBJ_NONE,
-        kind: ObjKind::Untyped,
-        rights: 0,
-        parent: CAP_NONE,
-        id: 0,
-    };
-}
-
-#[derive(Clone, Copy)]
-struct Mapping {
-    live: bool,
-    vspace: u8,
-    frame: u16,
-    va: u64,
-    level: u8,
-    flags: u8,
-}
-
-impl Mapping {
-    const EMPTY: Self = Self {
-        live: false,
-        vspace: 0,
-        frame: OBJ_NONE,
-        va: 0,
-        level: 0,
-        flags: 0,
-    };
-
-    fn new(vspace: u8, frame: u16, va: u64, level: u8, flags: MapFlags) -> Self {
-        Self {
-            live: true,
-            vspace,
-            frame,
-            va,
-            level,
-            flags: encode_flags(flags),
-        }
-    }
-
-    fn flags(&self) -> MapFlags {
-        decode_flags(self.flags)
-    }
-}
-
-fn encode_flags(flags: MapFlags) -> u8 {
-    let mut bits = 0u8;
-    if flags.read {
-        bits |= 1;
-    }
-    if flags.write {
-        bits |= 2;
-    }
-    if flags.exec {
-        bits |= 4;
-    }
-    if flags.user {
-        bits |= 8;
-    }
-    if flags.device {
-        bits |= 16;
-    }
-    bits
-}
-
-fn decode_flags(bits: u8) -> MapFlags {
-    MapFlags {
-        read: bits & 1 != 0,
-        write: bits & 2 != 0,
-        exec: bits & 4 != 0,
-        user: bits & 8 != 0,
-        device: bits & 16 != 0,
-    }
-}
-
-#[derive(Clone, Copy, Default)]
-struct Flush {
-    kind: u8,
-    asid: u16,
-    va: u64,
-}
-
-const FLUSH_PAGE: u8 = 0;
-const FLUSH_ASID: u8 = 1;
 
 // ---------------------------------------------------------------------------------------------
 // Machine — object layer
@@ -638,57 +524,100 @@ const FLUSH_ASID: u8 = 1;
 
 /// Object layer K3: Untyped boot + Retype/Revoke + VSpace (PTE Sv39) + cap tối thiểu.
 ///
-/// Một `Machine` giữ toàn bộ bảng tĩnh (không cấp phát); `M: PhysMem` là cửa truy cập bộ nhớ
-/// vật lý (arch: `physmap`; host test: `Vec<u8>`).
-pub struct Machine<M: PhysMem> {
-    mem: M,
-    untypeds: [Untyped; MAX_UNTYPEDS],
-    n_untypeds: u8,
-    objects: [Object; MAX_OBJECTS],
+/// **KT-417e (`D2-264`)** — toàn bộ **bảng** của động cơ nay nằm trong [`VmTables`] (bảng rời,
+/// tham số hoá cỡ), `Machine` chỉ còn `arch` (cửa [`ArchVmOps`]), bảng cap tối thiểu và bảng
+/// **đầu** object ([`VmObjHead`] — tạm thay `Meta` của `KernelStore` cho tới `KT-417f/g/h`).
+/// `size_of::<VmTables<64, 16, 4, 256>>()` ≈ 7,4 KiB ≤ 12 KiB thu hồi từ `Cap` 32 B.
+///
+/// Một `Machine` giữ toàn bộ bảng tĩnh (không cấp phát); `A: ArchVmOps` là cửa phần cứng
+/// (arch: `physmap`/`sfence.vma`; host test: `Vec<u8>` + flush đếm được) — thay `M: PhysMem`
+/// của `KT-52` (trait `PhysMem` vẫn là supertrait, `impl` arch cũ không đổi).
+pub struct Machine<A: ArchVmOps> {
+    /// Cửa phần cứng: PTE, xả TLB, physmap.
+    arch: A,
+    /// Bảng cap tối thiểu của động cơ — `KT-417g/h` nhường chỗ cho cây cap của `KernelStore`.
     caps: [Cap; MAX_CAPS],
-    mappings: [Mapping; MAX_MAPPINGS],
-    flushes: [Flush; MAX_FLUSHES],
-    n_flushes: u8,
-    next_id: u32,
-    next_asid: u16,
+    /// Sáu trường "đầu" của object (**tạm** thay `Meta`; `KT-417h` xoá bảng thứ hai).
+    heads: [VmObjHead; MAX_OBJECTS],
+    /// Bảng rời: mappings/flushes/untypeds + A3 `VmObjMeta` + bốn bộ đếm.
+    t: VmTables<MAX_MAPPINGS, MAX_FLUSHES, MAX_UNTYPEDS, MAX_OBJECTS>,
 }
 
-impl<M: PhysMem> Machine<M> {
+impl<A: ArchVmOps> Machine<A> {
     /// Object layer rỗng (chưa có Untyped) — `const` để dựng được trong `static`.
-    pub const fn new(mem: M) -> Self {
+    pub const fn new(arch: A) -> Self {
         Self {
-            mem,
-            untypeds: [Untyped::EMPTY; MAX_UNTYPEDS],
-            n_untypeds: 0,
-            objects: [Object::EMPTY; MAX_OBJECTS],
+            arch,
             caps: [Cap::EMPTY; MAX_CAPS],
-            mappings: [Mapping::EMPTY; MAX_MAPPINGS],
-            flushes: [Flush {
-                kind: 0,
-                asid: 0,
-                va: 0,
-            }; MAX_FLUSHES],
-            n_flushes: 0,
-            next_id: 1,
-            next_asid: 1,
+            heads: [VmObjHead::EMPTY; MAX_OBJECTS],
+            t: VmTables::EMPTY,
         }
     }
 
-    /// Xoá toàn bộ trạng thái (giữ `mem`) — dùng cho `init`.
+    /// Xoá toàn bộ trạng thái (giữ `arch`) — dùng cho `init`.
     pub fn reset(&mut self) {
-        self.untypeds = [Untyped::EMPTY; MAX_UNTYPEDS];
-        self.n_untypeds = 0;
-        self.objects = [Object::EMPTY; MAX_OBJECTS];
         self.caps = [Cap::EMPTY; MAX_CAPS];
-        self.mappings = [Mapping::EMPTY; MAX_MAPPINGS];
-        self.flushes = [Flush {
-            kind: 0,
-            asid: 0,
-            va: 0,
-        }; MAX_FLUSHES];
-        self.n_flushes = 0;
-        self.next_id = 1;
-        self.next_asid = 1;
+        self.heads = [VmObjHead::EMPTY; MAX_OBJECTS];
+        self.t = VmTables::EMPTY;
+    }
+
+    // ------------------------------------------------------------------ bảng rời (KT-417e)
+
+    /// Ghép bản làm việc [`Object`] từ bảng đầu + A3 `VmObjMeta` (không kiểm `live`).
+    fn obj_at(&self, idx: usize) -> Object {
+        Object::join(self.heads[idx], self.t.metas[idx])
+    }
+
+    /// Lặp **mọi** slot object (kể cả chết) theo thứ tự slot — bản làm việc ghép từ hai bảng rời.
+    fn objs(&self) -> impl Iterator<Item = (usize, Object)> + '_ {
+        (0..self.heads.len()).map(move |i| (i, self.obj_at(i)))
+    }
+
+    /// Slot object nếu chỉ số hợp lệ (không kiểm `live`) — tương đương `objects.get(i)` cũ.
+    fn obj_opt(&self, idx: usize) -> Option<Object> {
+        let head = *self.heads.get(idx)?;
+        let meta = *self.t.metas.get(idx)?;
+        Some(Object::join(head, meta))
+    }
+
+    /// Ghi bản làm việc về **hai** bảng rời (bảng đầu + A3) — một nguồn sự thật duy nhất.
+    fn put_obj(&mut self, idx: usize, obj: Object) {
+        self.heads[idx] = obj.head();
+        self.t.metas[idx] = obj.meta();
+    }
+
+    /// Đánh dấu slot object sống/chết (chỉ bảng đầu — `VmObjMeta` giữ nguyên như cũ).
+    fn set_live(&mut self, idx: usize, live: bool) {
+        self.heads[idx].live = live;
+    }
+
+    /// Đổi `cap` của object (chỉ bảng A3).
+    fn set_obj_cap(&mut self, idx: usize, cap: u16) {
+        self.t.metas[idx].cap = cap;
+    }
+
+    /// Gắn lại `owner` (bảng lá) của một `PageTable` (chỉ bảng A3).
+    fn set_owner(&mut self, idx: usize, owner: u8) {
+        self.t.metas[idx].owner = owner;
+    }
+
+    /// View mượn **bảng rời** + cửa arch — đường `KT-417g` dùng để `KernelStore` gọi động cơ.
+    pub fn view(&mut self) -> VmView<'_, A, MAX_MAPPINGS, MAX_FLUSHES, MAX_UNTYPEDS, MAX_OBJECTS> {
+        VmView {
+            arch: &mut self.arch,
+            t: &mut self.t,
+        }
+    }
+
+    /// Thi hành mọi yêu cầu xả TLB đang chờ qua [`ArchVmOps::flush`] (arch: `sfence.vma`).
+    pub fn flush_pending(&mut self) -> usize {
+        self.view().flush_pending()
+    }
+
+    /// Cửa phần cứng **chỉ đọc** — chẩn đoán/TAP/test (vd. đọc log flush của host `Ram`); không
+    /// mở đường đổi trạng thái. Đường đổi trạng thái duy nhất là [`Machine::view`]/[`ArchVmOps`].
+    pub fn arch(&self) -> &A {
+        &self.arch
     }
 
     // ----------------------------------------------------------------------------------- Untyped
@@ -714,13 +643,13 @@ impl<M: PhysMem> Machine<M> {
         if pa_base.checked_add(UNTYPED_PA_WINDOW).is_none() {
             return Err(ObjError::InvalidArgument);
         }
-        if self.n_untypeds as usize >= MAX_UNTYPEDS {
+        if self.t.n_untypeds as usize >= self.t.untypeds.len() {
             return Err(ObjError::NoSlots);
         }
         let obj_idx = self.free_object_slot()?;
         let cap_idx = self.free_cap_slot()?;
-        let u_idx = self.n_untypeds;
-        self.untypeds[u_idx as usize] = Untyped {
+        let u_idx = self.t.n_untypeds;
+        self.t.untypeds[u_idx as usize] = Untyped {
             live: true,
             object: obj_idx,
             arena_base,
@@ -730,16 +659,19 @@ impl<M: PhysMem> Machine<M> {
             n_holes: 0,
             pa: FrameArena::new(pa_base, UNTYPED_PA_WINDOW as u32),
         };
-        self.n_untypeds += 1;
+        self.t.n_untypeds += 1;
         let id = self.take_id();
-        self.objects[obj_idx as usize] = Object {
-            live: true,
-            kind: ObjKind::Untyped,
-            id,
-            untyped: u_idx,
-            cap: cap_idx,
-            ..Object::EMPTY
-        };
+        self.put_obj(
+            obj_idx as usize,
+            Object {
+                live: true,
+                kind: ObjKind::Untyped,
+                id,
+                untyped: u_idx,
+                cap: cap_idx,
+                ..Object::EMPTY
+            },
+        );
         self.caps[cap_idx as usize] = Cap {
             live: true,
             obj: obj_idx,
@@ -784,25 +716,28 @@ impl<M: PhysMem> Machine<M> {
         }
         let obj_idx = self.free_object_slot()?;
         let cap_idx = self.free_cap_slot()?;
-        let off = self.untypeds[u_idx as usize]
+        let off = self.t.untypeds[u_idx as usize]
             .alloc(PAGE_TABLE_BYTES, PAGE_TABLE_BYTES)
             .ok_or(ObjError::NotEnoughMemory)?;
-        let pa = self.untypeds[u_idx as usize].arena_base + off as u64;
-        if !zero_block(&mut self.mem, pa, PAGE_TABLE_BYTES as usize) {
-            let _ = self.untypeds[u_idx as usize].free(off, PAGE_TABLE_BYTES);
+        let pa = self.t.untypeds[u_idx as usize].arena_base + off as u64;
+        if !self.zero_block(pa, PAGE_TABLE_BYTES as usize) {
+            let _ = self.t.untypeds[u_idx as usize].free(off, PAGE_TABLE_BYTES);
             return Err(ObjError::Corrupt);
         }
         let id = self.take_id();
-        self.objects[obj_idx as usize] = Object {
-            live: true,
-            kind: ObjKind::PageTable,
-            id,
-            untyped: u_idx,
-            cap: cap_idx,
-            off,
-            len: PAGE_TABLE_BYTES,
-            ..Object::EMPTY
-        };
+        self.put_obj(
+            obj_idx as usize,
+            Object {
+                live: true,
+                kind: ObjKind::PageTable,
+                id,
+                untyped: u_idx,
+                cap: cap_idx,
+                off,
+                len: PAGE_TABLE_BYTES,
+                ..Object::EMPTY
+            },
+        );
         self.caps[cap_idx as usize] = Cap {
             live: true,
             obj: obj_idx,
@@ -818,23 +753,26 @@ impl<M: PhysMem> Machine<M> {
         let size = FrameSize::from_size_bits(size_bits).map_err(|_| ObjError::InvalidArgument)?;
         let obj_idx = self.free_object_slot()?;
         let cap_idx = self.free_cap_slot()?;
-        let off = self.untypeds[u_idx as usize].pa_alloc(size.size_bytes())?;
-        let pa = self.untypeds[u_idx as usize].pa_base() + u64::from(off);
+        let off = self.t.untypeds[u_idx as usize].pa_alloc(size.size_bytes())?;
+        let pa = self.t.untypeds[u_idx as usize].pa_base() + u64::from(off);
         if self.frame_overlap(pa, size.size_bytes(), OBJ_NONE) {
-            let _ = self.untypeds[u_idx as usize].pa_free(off, size.size_bytes());
+            let _ = self.t.untypeds[u_idx as usize].pa_free(off, size.size_bytes());
             return Err(ObjError::AlreadyMapped);
         }
         let id = self.take_id();
-        self.objects[obj_idx as usize] = Object {
-            live: true,
-            kind: ObjKind::Frame,
-            id,
-            untyped: u_idx,
-            cap: cap_idx,
-            pa_off: off,
-            size_bits: size.size_bits(),
-            ..Object::EMPTY
-        };
+        self.put_obj(
+            obj_idx as usize,
+            Object {
+                live: true,
+                kind: ObjKind::Frame,
+                id,
+                untyped: u_idx,
+                cap: cap_idx,
+                pa_off: off,
+                size_bits: size.size_bits(),
+                ..Object::EMPTY
+            },
+        );
         self.caps[cap_idx as usize] = Cap {
             live: true,
             obj: obj_idx,
@@ -855,37 +793,43 @@ impl<M: PhysMem> Machine<M> {
         let vs_idx = self.free_object_slot_vs(root_idx)?;
         let cap_idx = self.free_cap_slot()?;
         let asid = self.free_asid()?;
-        let off = self.untypeds[u_idx as usize]
+        let off = self.t.untypeds[u_idx as usize]
             .alloc(PAGE_TABLE_BYTES, PAGE_TABLE_BYTES)
             .ok_or(ObjError::NotEnoughMemory)?;
-        let root_pa = self.untypeds[u_idx as usize].arena_base + off as u64;
-        if !zero_block(&mut self.mem, root_pa, PAGE_TABLE_BYTES as usize) {
-            let _ = self.untypeds[u_idx as usize].free(off, PAGE_TABLE_BYTES);
+        let root_pa = self.t.untypeds[u_idx as usize].arena_base + off as u64;
+        if !self.zero_block(root_pa, PAGE_TABLE_BYTES as usize) {
+            let _ = self.t.untypeds[u_idx as usize].free(off, PAGE_TABLE_BYTES);
             return Err(ObjError::Corrupt);
         }
         let root_id = self.take_id();
         let vs_id = self.take_id();
-        self.objects[root_idx as usize] = Object {
-            live: true,
-            kind: ObjKind::PageTable,
-            id: root_id,
-            untyped: u_idx,
-            cap: CAP_NONE,
-            off,
-            len: PAGE_TABLE_BYTES,
-            owner: vs_idx as u8,
-            ..Object::EMPTY
-        };
-        self.objects[vs_idx as usize] = Object {
-            live: true,
-            kind: ObjKind::VSpace,
-            id: vs_id,
-            untyped: u_idx,
-            cap: cap_idx,
-            root: root_idx,
-            asid,
-            ..Object::EMPTY
-        };
+        self.put_obj(
+            root_idx as usize,
+            Object {
+                live: true,
+                kind: ObjKind::PageTable,
+                id: root_id,
+                untyped: u_idx,
+                cap: CAP_NONE,
+                off,
+                len: PAGE_TABLE_BYTES,
+                owner: vs_idx as u8,
+                ..Object::EMPTY
+            },
+        );
+        self.put_obj(
+            vs_idx as usize,
+            Object {
+                live: true,
+                kind: ObjKind::VSpace,
+                id: vs_id,
+                untyped: u_idx,
+                cap: cap_idx,
+                root: root_idx,
+                asid,
+                ..Object::EMPTY
+            },
+        );
         self.caps[cap_idx as usize] = Cap {
             live: true,
             obj: vs_idx,
@@ -913,9 +857,10 @@ impl<M: PhysMem> Machine<M> {
             ObjKind::VSpace => 1,
             ObjKind::Untyped => {
                 let obj = self.object(cap_rec.obj)?;
-                self.objects
-                    .iter()
-                    .filter(|o| o.live && o.kind == ObjKind::VSpace && o.untyped == obj.untyped)
+                self.objs()
+                    .filter(|(_, o)| {
+                        o.live && o.kind == ObjKind::VSpace && o.untyped == obj.untyped
+                    })
                     .count()
             }
             _ => 0,
@@ -954,15 +899,15 @@ impl<M: PhysMem> Machine<M> {
     fn revoke_untyped(&mut self, u_idx: u8) -> Result<(), ObjError> {
         // **Atomic**: Frame của Untyped này còn mapping từ VSpace **khác** ⇒ từ chối trước khi
         // đổi bất cứ thứ gì (không để mapping trỏ object chết — reviewer L1).
-        for (i, obj) in self.objects.iter().enumerate() {
+        for (i, obj) in self.objs() {
             if !obj.live || obj.untyped != u_idx || obj.kind != ObjKind::Frame {
                 continue;
             }
-            for map in self.mappings.iter() {
+            for map in self.t.mappings.iter() {
                 if !map.live || map.frame as usize != i {
                     continue;
                 }
-                let Some(vs) = self.objects.get(map.vspace as usize) else {
+                let Some(vs) = self.obj_opt(map.vspace as usize) else {
                     return Err(ObjError::Corrupt);
                 };
                 // VSpace **cùng** Untyped sẽ bị teardown ngay sau đây; VSpace khác thì không —
@@ -974,44 +919,44 @@ impl<M: PhysMem> Machine<M> {
         }
         // VSpace trước (gỡ mapping + trả bảng con), rồi PageTable/Frame rời.
         let mut i = 0usize;
-        while i < MAX_OBJECTS {
-            let obj = self.objects[i];
+        while i < self.heads.len() {
+            let obj = self.obj_at(i);
             if obj.live && obj.kind == ObjKind::VSpace && obj.untyped == u_idx {
                 self.teardown_vspace(i as u8, obj.asid)?;
             }
             i += 1;
         }
         let mut i = 0usize;
-        while i < MAX_OBJECTS {
-            let obj = self.objects[i];
+        while i < self.heads.len() {
+            let obj = self.obj_at(i);
             if obj.live && obj.untyped == u_idx && obj.kind != ObjKind::Untyped {
                 match obj.kind {
                     ObjKind::PageTable => {
                         // Bảng nội bộ (owner != VS_NONE) đã bị teardown ở vòng trên; còn lại
                         // là bảng rời có cap ⇒ trả block.
-                        if self.untypeds[u_idx as usize].free(obj.off, obj.len) {
-                            self.objects[i].live = false;
+                        if self.t.untypeds[u_idx as usize].free(obj.off, obj.len) {
+                            self.set_live(i, false);
                         } else {
                             return Err(ObjError::Corrupt);
                         }
                     }
                     ObjKind::Frame => {
                         let size = 1u64 << obj.size_bits;
-                        if !self.untypeds[u_idx as usize].pa_free(obj.pa_off, size) {
+                        if !self.t.untypeds[u_idx as usize].pa_free(obj.pa_off, size) {
                             return Err(ObjError::Corrupt);
                         }
-                        self.objects[i].live = false;
+                        self.set_live(i, false);
                     }
                     _ => {}
                 }
                 if obj.cap != CAP_NONE {
                     self.kill_cap(obj.cap);
                 }
-                self.objects[i].live = false;
+                self.set_live(i, false);
             }
             i += 1;
         }
-        let u = &mut self.untypeds[u_idx as usize];
+        let u = &mut self.t.untypeds[u_idx as usize];
         u.bump = 0;
         u.n_holes = 0;
         u.holes = [Hole { off: 0, len: 0 }; MAX_HOLES];
@@ -1021,8 +966,8 @@ impl<M: PhysMem> Machine<M> {
 
     fn teardown_vspace(&mut self, vs_idx: u8, asid: u16) -> Result<(), ObjError> {
         let mut i = 0usize;
-        while i < MAX_MAPPINGS {
-            let map = self.mappings[i];
+        while i < self.t.mappings.len() {
+            let map = self.t.mappings[i];
             if map.live && map.vspace == vs_idx {
                 if let Ok(frame) = self.object(map.frame) {
                     if frame.live {
@@ -1038,19 +983,19 @@ impl<M: PhysMem> Machine<M> {
                         if flags.device {
                             f.mapped_device = f.mapped_device.saturating_sub(1);
                         }
-                        self.objects[map.frame as usize] = f;
+                        self.put_obj(map.frame as usize, f);
                     }
                 }
-                self.mappings[i].live = false;
+                self.t.mappings[i].live = false;
             }
             i += 1;
         }
         // Trả mọi bảng 4 KiB thuộc VSpace (root + trung gian).
         let mut i = 0usize;
-        while i < MAX_OBJECTS {
-            let obj = self.objects[i];
+        while i < self.heads.len() {
+            let obj = self.obj_at(i);
             if obj.live && obj.kind == ObjKind::PageTable && obj.owner == vs_idx {
-                if !self.untypeds[obj.untyped as usize].free(obj.off, obj.len) {
+                if !self.t.untypeds[obj.untyped as usize].free(obj.off, obj.len) {
                     return Err(ObjError::Corrupt);
                 }
                 // **KT-417d** — bảng mức lá do caller sở hữu (cap `PageTable` sống) đã được
@@ -1058,17 +1003,17 @@ impl<M: PhysMem> Machine<M> {
                 // (bất biến `check_objmem`). Bảng nội bộ có `cap == CAP_NONE` nên không đổi.
                 if obj.cap != CAP_NONE {
                     self.kill_cap(obj.cap);
-                    self.objects[i].cap = CAP_NONE;
+                    self.set_obj_cap(i, CAP_NONE);
                 }
-                self.objects[i].live = false;
+                self.set_live(i, false);
             }
             i += 1;
         }
-        let cap = self.objects[vs_idx as usize].cap;
+        let cap = self.obj_at(vs_idx as usize).cap;
         if cap != CAP_NONE {
             self.kill_cap(cap);
         }
-        self.objects[vs_idx as usize].live = false;
+        self.set_live(vs_idx as usize, false);
         if !self.push_flush(Flush {
             kind: FLUSH_ASID,
             asid,
@@ -1088,10 +1033,10 @@ impl<M: PhysMem> Machine<M> {
         if obj.owner != VS_NONE {
             return Err(ObjError::HasChildren);
         }
-        if obj.len != 0 && !self.untypeds[obj.untyped as usize].free(obj.off, obj.len) {
+        if obj.len != 0 && !self.t.untypeds[obj.untyped as usize].free(obj.off, obj.len) {
             return Err(ObjError::Corrupt);
         }
-        self.objects[idx as usize].live = false;
+        self.set_live(idx as usize, false);
         if obj.cap != CAP_NONE {
             self.kill_cap(obj.cap);
         }
@@ -1107,10 +1052,10 @@ impl<M: PhysMem> Machine<M> {
             return Err(ObjError::HasChildren);
         }
         let size = 1u64 << obj.size_bits;
-        if !self.untypeds[obj.untyped as usize].pa_free(obj.pa_off, size) {
+        if !self.t.untypeds[obj.untyped as usize].pa_free(obj.pa_off, size) {
             return Err(ObjError::Corrupt);
         }
-        self.objects[idx as usize].live = false;
+        self.set_live(idx as usize, false);
         if obj.cap != CAP_NONE {
             self.kill_cap(obj.cap);
         }
@@ -1118,23 +1063,22 @@ impl<M: PhysMem> Machine<M> {
     }
 
     fn take_id(&mut self) -> u32 {
-        let id = self.next_id;
-        self.next_id = self.next_id.wrapping_add(1).max(1);
+        let id = self.t.next_id;
+        self.t.next_id = self.t.next_id.wrapping_add(1).max(1);
         id
     }
 
     fn free_asid(&mut self) -> Result<u16, ObjError> {
         for _ in 0..255 {
-            let asid = self.next_asid;
-            self.next_asid = if self.next_asid >= 255 {
+            let asid = self.t.next_asid;
+            self.t.next_asid = if self.t.next_asid >= 255 {
                 1
             } else {
-                self.next_asid + 1
+                self.t.next_asid + 1
             };
             let used = self
-                .objects
-                .iter()
-                .any(|o| o.live && o.kind == ObjKind::VSpace && o.asid == asid);
+                .objs()
+                .any(|(_, o)| o.live && o.kind == ObjKind::VSpace && o.asid == asid);
             if !used {
                 return Ok(asid);
             }
@@ -1143,7 +1087,7 @@ impl<M: PhysMem> Machine<M> {
     }
 
     fn free_object_slot(&self) -> Result<u16, ObjError> {
-        for (i, obj) in self.objects.iter().enumerate() {
+        for (i, obj) in self.objs() {
             if !obj.live {
                 return Ok(i as u16);
             }
@@ -1153,7 +1097,7 @@ impl<M: PhysMem> Machine<M> {
 
     /// Slot object còn trống **khác** `exclude` — VSpace cần 2 slot liên tiếp logic.
     fn free_object_slot_vs(&self, exclude: u16) -> Result<u16, ObjError> {
-        for (i, obj) in self.objects.iter().enumerate() {
+        for (i, obj) in self.objs() {
             if !obj.live && i as u16 != exclude {
                 return Ok(i as u16);
             }
@@ -1171,7 +1115,7 @@ impl<M: PhysMem> Machine<M> {
     }
 
     fn free_mapping_slot(&self) -> Result<u16, ObjError> {
-        for (i, map) in self.mappings.iter().enumerate() {
+        for (i, map) in self.t.mappings.iter().enumerate() {
             if !map.live {
                 return Ok(i as u16);
             }
@@ -1180,7 +1124,7 @@ impl<M: PhysMem> Machine<M> {
     }
 
     fn object(&self, idx: u16) -> Result<Object, ObjError> {
-        let obj = *self.objects.get(idx as usize).ok_or(ObjError::RangeError)?;
+        let obj = self.obj_opt(idx as usize).ok_or(ObjError::RangeError)?;
         if !obj.live {
             return Err(ObjError::InvalidCapability);
         }
@@ -1192,7 +1136,7 @@ impl<M: PhysMem> Machine<M> {
         if !rec.live || rec.obj == OBJ_NONE {
             return Err(ObjError::InvalidCapability);
         }
-        if !self.objects.get(rec.obj as usize).is_some_and(|o| o.live) {
+        if !self.obj_opt(rec.obj as usize).is_some_and(|o| o.live) {
             return Err(ObjError::InvalidCapability);
         }
         Ok(rec)
@@ -1207,7 +1151,7 @@ impl<M: PhysMem> Machine<M> {
             return Err(ObjError::InsufficientRights);
         }
         let obj = self.object(rec.obj)?;
-        if obj.kind != ObjKind::Untyped || obj.untyped as usize >= self.n_untypeds as usize {
+        if obj.kind != ObjKind::Untyped || obj.untyped as usize >= self.t.n_untypeds as usize {
             return Err(ObjError::Corrupt);
         }
         Ok((obj.untyped, obj))
@@ -1242,9 +1186,9 @@ impl<M: PhysMem> Machine<M> {
 
     /// Đẩy yêu cầu flush; trả `false` nếu hàng đợi đầy — caller **phải** xử lý (không im lặng).
     fn push_flush(&mut self, fl: Flush) -> bool {
-        if (self.n_flushes as usize) < MAX_FLUSHES {
-            self.flushes[self.n_flushes as usize] = fl;
-            self.n_flushes += 1;
+        if (self.t.n_flushes as usize) < self.t.flushes.len() {
+            self.t.flushes[self.t.n_flushes as usize] = fl;
+            self.t.n_flushes += 1;
             true
         } else {
             false
@@ -1253,18 +1197,18 @@ impl<M: PhysMem> Machine<M> {
 
     /// Chỗ cho `need` yêu cầu flush nữa — kiểm **trước** mọi thay đổi (atomic).
     fn ensure_flush_slots(&self, need: usize) -> Result<(), ObjError> {
-        if self.n_flushes as usize + need > MAX_FLUSHES {
+        if self.t.n_flushes as usize + need > self.t.flushes.len() {
             return Err(ObjError::NoSlots);
         }
         Ok(())
     }
 
     fn frame_overlap(&self, pa: u64, size: u64, skip: u16) -> bool {
-        for (i, obj) in self.objects.iter().enumerate() {
+        for (i, obj) in self.objs() {
             if !obj.live || obj.kind != ObjKind::Frame || i as u16 == skip {
                 continue;
             }
-            let other_pa = self.untypeds[obj.untyped as usize].pa_base() + u64::from(obj.pa_off);
+            let other_pa = self.t.untypeds[obj.untyped as usize].pa_base() + u64::from(obj.pa_off);
             let other_size = 1u64 << obj.size_bits;
             if pa < other_pa + other_size && other_pa < pa + size {
                 return true;
@@ -1273,18 +1217,30 @@ impl<M: PhysMem> Machine<M> {
         false
     }
 
+    /// Đọc PTE qua **cửa arch** ([`ArchVmOps::pte_load`]) — core không tự chạm bộ nhớ.
     fn pte_load(&self, table_pa: u64, index: usize) -> Option<u64> {
-        if index >= PTE_ENTRIES {
-            return None;
-        }
-        self.mem.read_u64(table_pa + (index as u64) * 8)
+        self.arch.pte_load(table_pa, index)
     }
 
+    /// Ghi PTE qua **cửa arch** ([`ArchVmOps::pte_store`]) — `false` ⇒ caller trả `Corrupt`.
     fn pte_store(&mut self, table_pa: u64, index: usize, value: u64) -> bool {
-        if index >= PTE_ENTRIES {
+        self.arch.pte_store(table_pa, index, value)
+    }
+
+    /// Zero `bytes` byte tại `pa` **qua cửa arch** (8 B một lần) — `false` ⇒ [`ObjError::Corrupt`].
+    ///
+    /// Kiểm [`ArchVmOps::physmap`] trước: arch nói PA có alias truy cập được hay không (host:
+    /// luôn có; riscv64: chỉ trong cửa sổ physmap) — không đọc/ghi rác ngoài cửa sổ.
+    fn zero_block(&mut self, pa: u64, bytes: usize) -> bool {
+        if self.arch.physmap(pa).is_none() {
             return false;
         }
-        self.mem.write_u64(table_pa + (index as u64) * 8, value)
+        for i in 0..bytes / 8 {
+            if !self.arch.pte_store(pa + (i as u64) * 8, 0, 0) {
+                return false;
+            }
+        }
+        true
     }
 }
 
@@ -1294,15 +1250,6 @@ fn align_up_u32(value: u32, align: u32) -> Option<u32> {
         return None;
     }
     value.checked_add(align - 1).map(|v| v & !(align - 1))
-}
-
-fn zero_block<M: PhysMem>(mem: &mut M, pa: u64, bytes: usize) -> bool {
-    for i in 0..bytes / 8 {
-        if !mem.write_u64(pa + (i as u64) * 8, 0) {
-            return false;
-        }
-    }
-    true
 }
 
 /// Cấp lá của một cỡ Frame: `12 → 0`, `21 → 1`, `30 → 2`.

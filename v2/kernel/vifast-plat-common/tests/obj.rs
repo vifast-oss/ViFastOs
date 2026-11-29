@@ -12,7 +12,8 @@
 //! toàn cục 2 ca, bất biến byte, `check_objmem` (không frame mồ côi, walk khớp, 0 rò).
 
 use vifast_core::vm::{
-    CapId, FlushRequest, Machine, MapFlags, ObjError, ObjKind, PhysMem, UNTYPED_PA_WINDOW,
+    ArchVmOps, CapId, FlushRequest, Machine, MapFlags, ObjError, ObjKind, PhysMem,
+    UNTYPED_PA_WINDOW,
 };
 
 /// RAM phẳng `0..len` cho host: `pa` chính là chỉ số byte.
@@ -50,6 +51,28 @@ impl PhysMem for Ram {
         };
         slice.copy_from_slice(&value.to_le_bytes());
         true
+    }
+}
+
+/// **KT-417e** — host cài `ArchVmOps` (PTE qua RAM phẳng, không xả TLB thật, `physmap` = PA).
+impl ArchVmOps for Ram {
+    fn pte_load(&self, table_pa: u64, index: usize) -> Option<u64> {
+        self.read_u64(table_pa.checked_add((index as u64).checked_mul(8)?)?)
+    }
+
+    fn pte_store(&mut self, table_pa: u64, index: usize, value: u64) -> bool {
+        self.write_u64(table_pa + (index as u64) * 8, value)
+    }
+
+    fn flush(&mut self, _req: FlushRequest) {}
+
+    fn physmap(&self, pa: u64) -> Option<u64> {
+        let pa = usize::try_from(pa).ok()?;
+        if pa < self.bytes.len() {
+            Some(u64::try_from(pa).ok()?)
+        } else {
+            None
+        }
     }
 }
 
