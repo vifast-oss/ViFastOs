@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Self-test của 5 luật cấu trúc: mỗi luật phải BẮT được case âm CỦA CHÍNH NÓ
 # (không chấp nhận "exit 1 vô tội vạ": đầu ra phải chứa đúng mã R<k>).
-# Chạy: bash v2/test/rules/run.sh   (exit 0 = cả 6 case đúng như kỳ vọng)
+# Chạy: bash v2/test/rules/run.sh   (exit 0 = 6 case luật + validator fixture đều đúng)
 set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -34,6 +34,15 @@ check() {
         fail=$((fail + 1))
     fi
 }
+
+# **KT-408f (G1)** — validator 0-QEMU của 4 runner sản phẩm (fixture log tốt/hỏng). Chạy **trước**
+# TAP để dòng `ok …` của runner không lẫn vào kế hoạch `1..6`; tệp này in `# …` nên TAP-safe.
+if ! vf_out="$(bash "$HERE/validator-fixtures.sh" 2>&1)"; then
+    printf '%s\n' "$vf_out" >&2
+    echo "# validator fixtures: ĐỎ" >&2
+    exit 1
+fi
+printf '%s\n' "$vf_out"
 
 echo "TAP version 13"
 echo "1..6"

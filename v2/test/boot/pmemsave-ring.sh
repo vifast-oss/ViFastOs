@@ -29,13 +29,41 @@
 #
 # Dùng:
 #   bash v2/test/boot/pmemsave-ring.sh [OUT_DIR]     # mặc định OUT_DIR = v2/test/trace
-# Exit: 0 = PASS (đủ 5 mục trên); 1 = ĐỎ; 3 = thiếu hạ tầng (không có nm/qemu/OpenSBI/python).
+#   bash v2/test/boot/pmemsave-ring.sh --red-selftest  # 0 QEMU/0 build: validator trên fixture
+# Exit: 0 = PASS (đủ 5 mục trên); 1 = ĐỎ; 2 = dùng sai; 3 = TỪ CHỐI ĐO/thiếu hạ tầng.
 set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 V2_ROOT="$(cd "$HERE/../.." && pwd)"
 REPO="$(cd "$V2_ROOT/.." && pwd)"
-OUT="${1:-$V2_ROOT/test/trace}"
+OUT=""
+RED_SELFTEST=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --red-selftest) RED_SELFTEST=1; shift ;;
+        -h | --help)
+            cat <<'EOF'
+Dùng: bash v2/test/boot/pmemsave-ring.sh [OUT_DIR]
+      bash v2/test/boot/pmemsave-ring.sh --red-selftest   # 0 QEMU/0 build: validator trên fixture
+Exit: 0 = PASS; 1 = ĐỎ; 2 = dùng sai; 3 = TỪ CHỐI ĐO/thiếu hạ tầng.
+EOF
+            exit 0
+            ;;
+        *)
+            [ -z "$OUT" ] || {
+                echo "pmemsave-ring.sh: tham số lạ '$1'" >&2
+                exit 2
+            }
+            OUT="$1"
+            shift
+            ;;
+    esac
+done
+[ -n "$OUT" ] || OUT="$V2_ROOT/test/trace"
+# `--red-selftest` không ghi vào log bằng chứng thường trực (`v2/test/trace`).
+if [ "$RED_SELFTEST" = "1" ]; then
+    OUT="$(mktemp -d "${TMPDIR:-/tmp}/pmemsave-selftest.XXXXXX")" || exit 1
+fi
 TARGET="riscv64gc-unknown-none-elf"
 MANIFEST="$V2_ROOT/kernel/Cargo.toml"
 IMG_DIR="${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}/$TARGET/release"
@@ -50,6 +78,118 @@ export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/us
 die() { echo "pmemsave-ring.sh: $*" >&2; exit 1; }
 sha256_of() { shasum -a 256 "$1" | cut -d' ' -f1; }
 refuse() { echo "pmemsave-ring.sh: TỪ CHỐI ĐO — $*" >&2; exit 3; }
+
+# ---------------------------------------------------------------- **KT-408f (G1)** `--red-selftest`
+# Fixture **0 QEMU/0 build**: sinh `meta-{a,b}.json` + `ring-{a,b}.bin` rồi chạy validator
+# `lib/pmemsave-check.py`. Ca dương: fixture đủ điều kiện ⇒ PASS. Mỗi ca âm sửa **một** chỗ ⇒
+# validator phải ĐỎ **đúng lý do** (không chỉ `rc != 0`).
+pmemsave_fixture() { # <dir> <mode>
+    python3 - "$1" "$2" <<'PY'
+import json
+import struct
+import sys
+
+d, mode = sys.argv[1], sys.argv[2]
+RING = 8192
+
+
+def write(tag, head, n_override=None, kind=1, ring_len=RING, extra=0, tns_back=False):
+    n = min(head, 32) if n_override is None else n_override
+    heads = [head] + [0] * 7
+    counts = [n, extra] + [0] * 6
+    json.dump({"heads": {"values": heads}, "counts": {"values": counts}},
+              open("%s/meta-%s.json" % (d, tag), "w"))
+    buf = bytearray(ring_len)
+    for i in range(n):
+        t_ns = 1000 + i * 10
+        if tns_back and i == n - 1 and n > 1:
+            t_ns = 1000
+        struct.pack_into("<QHHIQQ", buf, i * 32, t_ns, 0, kind, 1, 0, 0)
+    open("%s/ring-%s.bin" % (d, tag), "wb").write(bytes(buf))
+
+
+ha, hb = 5, 7
+write("a", ha)
+if mode == "head-khong-tang":
+    write("b", ha)
+elif mode == "count-lech":
+    write("b", hb, n_override=hb - 1)
+elif mode == "ring-sai-co":
+    write("b", hb, ring_len=RING - 192)
+elif mode == "kind-ngoai":
+    write("b", hb, kind=9)
+elif mode == "tns-lui":
+    write("b", hb, tns_back=True)
+elif mode == "hart-khac":
+    write("b", hb, extra=1)
+else:
+    write("b", hb)
+PY
+}
+
+pmemsave_red_selftest() {
+    local tmp ca=0 fails=0 dir out
+    tmp="$(mktemp -d "${TMPDIR:-/tmp}/pmemsave-rs.XXXXXX")" || return 2
+    _ok() { ca=$((ca + 1)); echo "ok $ca - $1"; }
+    _bad() { ca=$((ca + 1)); fails=$((fails + 1)); echo "not ok $ca - $1"; }
+    command -v python3 >/dev/null 2>&1 || {
+        echo "pmemsave-ring.sh: không có python3 cho --red-selftest" >&2
+        rm -rf "$tmp"
+        return 2
+    }
+
+    # (0) ca dương — fixture đủ điều kiện phải PASS (bắt validator "đỏ với mọi log").
+    dir="$tmp/good"
+    mkdir -p "$dir"
+    pmemsave_fixture "$dir" good
+    if out="$(python3 "$HERE/lib/pmemsave-check.py" "$dir" 8192 32 2>&1)"; then
+        if [ -f "$dir/records-b.bin" ]; then
+            _ok "dương: fixture tốt ⇒ PASS + ghi records-b.bin ($(wc -c <"$dir/records-b.bin" | tr -d ' ') B)"
+        else
+            _bad "dương: fixture tốt PASS nhưng KHÔNG ghi records-b.bin"
+        fi
+    else
+        _bad "dương: fixture tốt bị ĐỎ oan — $(printf '%s' "$out" | tail -1)"
+    fi
+
+    # (1..6) ca âm: mỗi ca sửa MỘT chỗ; phải ĐỎ (rc != 0) và lý do chứa đúng chuỗi kỳ vọng.
+    mkbad() { # <tên> <mode> <chuỗi lý do>
+        local dir="$tmp/$1"
+        mkdir -p "$dir"
+        pmemsave_fixture "$dir" "$2"
+        if out="$(python3 "$HERE/lib/pmemsave-check.py" "$dir" 8192 32 2>&1)"; then
+            _bad "âm ($1): fixture hỏng mà validator vẫn PASS"
+        elif printf '%s' "$out" | grep -qF -- "$3"; then
+            _ok "âm ($1): ĐỎ đúng lý do — $(printf '%s' "$out" | tail -1)"
+        else
+            _bad "âm ($1): ĐỎ nhưng lý do SAI: $(printf '%s' "$out" | tail -1)"
+        fi
+    }
+    mkbad 'head-khong-tang' 'head-khong-tang' 'không tăng'
+    mkbad 'count-lech' 'count-lech' 'COUNTS[0]'
+    mkbad 'ring-sai-co' 'ring-sai-co' 'ring-'
+    mkbad 'kind-ngoai' 'kind-ngoai' 'kind=9'
+    mkbad 'tns-lui' 'tns-lui' 't_ns lùi'
+    mkbad 'hart-khac' 'hart-khac' 'hart khác'
+
+    # (8) thiếu tệp đầu vào ⇒ rc=2 (fail-closed, không đoán).
+    dir="$tmp/thieu-tiep"
+    mkdir -p "$dir"
+    pmemsave_fixture "$dir" good
+    rm -f "$dir/meta-b.json"
+    if out="$(python3 "$HERE/lib/pmemsave-check.py" "$dir" 8192 32 2>&1)"; then
+        _bad "âm (thieu-meta-b): thiếu meta-b.json mà vẫn PASS"
+    elif printf '%s' "$out" | grep -qF 'thiếu tệp'; then
+        _ok "âm (thieu-meta-b): ĐỎ đúng lý do — $(printf '%s' "$out" | tail -1)"
+    else
+        _bad "âm (thieu-meta-b): ĐỎ nhưng lý do SAI: $(printf '%s' "$out" | tail -1)"
+    fi
+
+    echo
+    echo "# pmemsave-ring.sh --red-selftest: $((ca - fails))/$ca ca đúng như phải"
+    rm -rf "$tmp" 2>/dev/null || true
+    [ "$fails" -eq 0 ]
+}
 
 mkdir -p "$OUT" || die "không tạo được $OUT"
 LOG="$OUT/pmemsave-riscv64.log"
@@ -69,6 +209,10 @@ echo "# ngày $(date -u '+%Y-%m-%dT%H:%M:%SZ') UTC · máy $(uname -sm) · host 
 echo "# worktree $(pwd) · commit $(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo '?')"
 echo "# logdir $OUT · scratch $SCRATCH"
 
+if [ "$RED_SELFTEST" = "1" ]; then
+    pmemsave_red_selftest
+    exit $?
+fi
 command -v cargo >/dev/null 2>&1 || refuse "không có cargo"
 command -v python3 >/dev/null 2>&1 || refuse "không có python3"
 QEMU="$(command -v qemu-system-riscv64 || true)"
@@ -88,6 +232,18 @@ fi
 echo "# qemu $("$QEMU" --version 2>/dev/null | sed -n '1s/.*version \([0-9][^ ]*\).*/\1/p') · opensbi $SBI"
 echo "# toolchain $(rustc -V)"
 echo "# target $TARGET · features suite-base · profile release (lto = true)"
+
+# **KT-408f (G1)** — runner này cũng mở QEMU nên phải theo **một chủ** khoá máy đo: chỉ đọc khoá;
+# cổng đang giữ khoá thì được **uỷ quyền** khi `V2_MEASURE_LOCK_DELEGATED_BY` **khớp** PID chủ
+# khoá thật, còn env rỗng/sai PID ⇒ vẫn TỪ CHỐI ĐO (exit 3).
+# shellcheck source=/dev/null
+. "$V2_ROOT/tools/measure-lock.sh"
+if measure_lock_is_held && ! measure_lock_delegation_ok; then
+    refuse "máy đo đang giữ khoá (T2/soak của Lead) — runner chỉ đọc khoá"
+fi
+if measure_lock_is_held; then
+    echo "# pmemsave-ring.sh: dùng khoá của chủ pid=${V2_MEASURE_LOCK_DELEGATED_BY} (uỷ quyền qua V2_MEASURE_LOCK_DELEGATED_BY)"
+fi
 
 # ---------------------------------------------------------------- 1. build ảnh
 echo "# build ảnh test base ($TARGET, release, --features suite-base)"
@@ -172,65 +328,9 @@ echo "# serial: $(wc -l <"$SERIAL" | tr -d ' ') dòng · $(grep -c '^ok ' "$SERI
 
 # ---------------------------------------------------------------- 4. kiểm tệp dump
 echo "# kiểm tệp pmemsave: count = min(head, $PER_HART), head tăng giữa hai ảnh chụp, bản ghi 32 B"
-python3 - "$SCRATCH" "$RING_BYTES" "$PER_HART" <<'PY' || die "kiểm cấu trúc ring trong tệp pmemsave FAIL"
-import json
-import struct
-import sys
-
-scratch, ring_bytes, per_hart = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
-meta = {}
-for tag in ("a", "b"):
-    with open("%s/meta-%s.json" % (scratch, tag), encoding="utf-8") as fh:
-        meta[tag] = json.load(fh)
-    ring = open("%s/ring-%s.bin" % (scratch, tag), "rb").read()
-    assert len(ring) == ring_bytes, "ring-%s.bin %d B != %d" % (tag, len(ring), ring_bytes)
-    heads, counts = meta[tag]["heads"]["values"], meta[tag]["counts"]["values"]
-    assert len(heads) == 8 and len(counts) == 8, "HEADS/COUNTS phải 8 hart"
-    n, head = counts[0], heads[0]
-    assert n == min(head, per_hart), "COUNTS[0]=%d != min(HEADS[0]=%d, %d)" % (n, head, per_hart)
-    assert all(c == 0 for c in counts[1:]), "smp=1 mà hart khác có bản ghi: %r" % (counts,)
-    meta[tag]["n"] = n
-    meta[tag]["head"] = head
-    last = "-" if n == 0 else "%d B" % ((n - 1) * 32)
-    print("# dump-%s: head=%d count=%d kept=%d B · bản ghi cuối @%s" % (tag, head, n, n * 32, last))
-
-assert meta["b"]["head"] > meta["a"]["head"], (
-    "HEADS[0] không tăng (a=%d, b=%d) — ring không sống giữa hai ảnh chụp"
-    % (meta["a"]["head"], meta["b"]["head"])
-)
-print("# liveness: head %d → %d (+%d bản ghi giữa hai mốc)"
-      % (meta["a"]["head"], meta["b"]["head"], meta["b"]["head"] - meta["a"]["head"]))
-
-# Bản ghi 32 B: t_ns:u64 hart:u16 kind:u16 tcb:u32 a:u64 b:u64 (little-endian)
-ring = open("%s/ring-b.bin" % scratch, "rb").read()
-n = meta["b"]["n"]
-assert n > 0, "COUNTS[0]=0 ở ảnh chụp cuối — hook trace không ghi bản ghi nào (D2-09)"
-prev = -1
-first = -1
-kinds = set()
-for i in range(n):
-    t_ns, hart, kind, tcb, a, b = struct.unpack_from("<QHHIQQ", ring, i * 32)
-    assert hart == 0, "bản ghi %d: hart=%d (smp=1)" % (i, hart)
-    assert 1 <= kind <= 7, "bản ghi %d: kind=%d ngoài 1..7" % (i, kind)
-    assert t_ns >= prev, "bản ghi %d: t_ns lùi (%d < %d)" % (i, t_ns, prev)
-    if i == 0:
-        first = t_ns
-    prev = t_ns
-    kinds.add(kind)
-# **KT-408c** — in **đúng** mốc đầu (trước đây hằng `0`, che mất đúng thứ cần chứng minh) và đòi
-# `t_ns` **tăng thật** giữa hai bản ghi: `KT-408b` §6.4 đo được `t_ns=[0..0]` (mọi bản ghi cùng
-# mốc) vì `Machine::now` không được cấp tick. Đỏ-trước: trước bản vá, dòng `assert` dưới ĐỎ.
-print("# records: n=%d hart=0 kinds=%s t_ns=[%d..%d]" % (n, sorted(kinds), first, prev))
-assert n < 2 or prev > first, (
-    "t_ns KHÔNG tăng (mọi bản ghi cùng mốc %d) — `Machine::now` không được cấp tick (KT-408c)"
-    % first
-)
-
-# Thân giải mã cho `vifast-trace.py` = đúng n*32 B của ảnh chụp b.
-with open("%s/records-b.bin" % scratch, "wb") as fh:
-    fh.write(ring[: n * 32])
-print("# ghi %s/records-b.bin (%d B)" % (scratch, n * 32))
-PY
+if ! python3 "$HERE/lib/pmemsave-check.py" "$SCRATCH" "$RING_BYTES" "$PER_HART"; then
+    die "kiểm cấu trúc ring trong tệp pmemsave FAIL (xem lý do ở trên)"
+fi
 
 echo "# giải mã bằng công cụ chính thức: python3 v2/tools/vifast-trace.py <records-b.bin>"
 if ! python3 "$V2_ROOT/tools/vifast-trace.py" "$SCRATCH/records-b.bin" >"$SCRATCH/decoded.txt" 2>&1; then

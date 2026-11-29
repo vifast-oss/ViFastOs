@@ -211,9 +211,9 @@ pub use smp::{
     TRAMPOLINE_BYTES, TRAMPOLINE_GDTR_OFFSET, TRAMPOLINE_GDT_OFFSET, TRAMPOLINE_MAGIC,
 };
 pub use syscall_fast::{
-    efer_ok, efer_with_sce, fmask_ok, fmask_value, gs_scratch, kernel_stack, set_kernel_stack,
-    star_value, sysret_cs, sysret_ss, user_rsp, GS_OFF_RSP0, GS_OFF_USER_RSP, GS_SCRATCH_WORDS,
-    RFLAGS_AC, SYSCALL_FAST_VEC,
+    efer_ok, efer_with_sce, fmask_ok, fmask_value, gs_scratch, is_canonical, kernel_stack,
+    msr_plan, set_kernel_stack, star_value, sysret_cs, sysret_ss, user_rsp, MsrPlan, GS_OFF_RSP0,
+    GS_OFF_USER_RSP, GS_SCRATCH_WORDS, RFLAGS_AC, SYSCALL_FAST_VEC,
 };
 pub use tss::{
     check_distinct as tss_check_distinct, TssError, TSS_BYTES, TSS_IO_MAP_BASE, TSS_IO_MAP_OFFSET,
@@ -226,5 +226,5 @@ pub use umode::{
     SYSCALL_FRAME_RAX, SYSCALL_FRAME_RBP, SYSCALL_FRAME_RBX, SYSCALL_FRAME_RCX, SYSCALL_FRAME_RDI,
     SYSCALL_FRAME_RDX, SYSCALL_FRAME_RFLAGS, SYSCALL_FRAME_RIP, SYSCALL_FRAME_RSI,
     SYSCALL_FRAME_RSP, SYSCALL_FRAME_SS, SYSCALL_FRAME_VECTOR, USER_CODE_VA, USER_CS, USER_RFLAGS,
-    USER_SS, USER_STACK_BYTES, USER_STACK_TOP, USER_STACK_VA,
+    USER_SS, USER_STACK_BYTES, USER_STACK_TOP, USER_STACK_VA, VSPACE_BASE, VSPACE_CODE_VA,
 };

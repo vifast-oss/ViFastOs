@@ -359,7 +359,7 @@ pub extern "C" fn exc_dispatch(
 
     // **KT-340b** — `#PF` **đã arm** của tác vụ ring 3 trong `VSpace` **riêng**: tác vụ ghi vào
     // `VSPACE_PEER_VA` — VA **không** map trong VSpace của nó (chỉ VSpace của tác vụ kia map) ⇒
-    // fault thật (`P=0, W=1, U=1` ⇒ `err=0x6`, `cs=0x1b`). Đây là **ca kiểm cô lập bộ nhớ**: nếu
+    // fault thật (`P=0, W=1, U=1` ⇒ `err=0x6`, `cs=USER_CS` = 0x23 sau KT-417c). Đây là **ca kiểm cô lập bộ nhớ**: nếu
     // bảng trang dùng chung (trước KT-340b), lệnh ghi **không** fault và ca này đỏ vì thiếu dòng.
     //
     // Nhánh này **không** in `# exc:` (giữ nguyên bất biến đếm `# exc:` của runner) và **không**

@@ -38,7 +38,8 @@
 #                                        [--smp N] [--print-logdir] [--help]
 #
 # Exit: 0 = mọi phép kiểm/đúng ca âm; 1 = có phép kiểm đỏ; 2 = lỗi cấu hình/môi trường;
-#       3 = TỪ CHỐI ĐO (KT-86/D2-125.3: log thiếu/lệch `# build:` — không có bằng chứng).
+#       3 = TỪ CHỐI ĐO (máy đo đang giữ khoá — G1; hoặc KT-86/D2-125.3: log/ảnh không chứng minh
+#           nguồn gốc).
 set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -53,6 +54,9 @@ FSUTIL_BIN="$V2_ROOT/target/release/vifast-fsutil"
 # KT-86 (D2-125.3): cổng danh tính bản dựng — một nguồn sự thật cho rev/dirty.
 # shellcheck source=/dev/null
 . "$HERE/build-rev.sh"
+# **KT-408f (G1)** — bộ kiểm log thuần dùng chung (đường chạy thật **và** `--red-selftest`).
+# shellcheck source=/dev/null
+. "$HERE/lib/log-check.sh"
 TARGET="riscv64gc-unknown-none-elf"
 IMG_DIR="${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}/$TARGET/release"
 # **KT-347** — ELF do `build.rs` xuất ra đường dẫn xác định để seed vào đĩa FS.
@@ -64,6 +68,7 @@ NEG=""
 # **KT-406** — `--scenario common`: kịch bản chung 3 arch (help/echo KT406/ps/exit) thay kịch bản
 # FS/net/exec đầy đủ. Mặc định `full` = hành vi cũ (không đổi bất kỳ phép kiểm nào).
 SCENARIO="full"
+RED_SELFTEST=""
 TIMEOUT_DS=400 # 40 s/boot (FS + DHCP/ARP + ping + exec; soak giữ 20 s cho ảnh tối thiểu)
 READY_DS=200   # 20 s tới dấu `shell>` đầu tiên
 LOGDIR="$(v2_env_logdir kt342-product KT342_LOGDIR)"
@@ -74,16 +79,22 @@ die() {
 }
 bad() {
     FAILS=$((FAILS + 1))
-    echo "not ok $((CHECKS + FAILS)) - $*"
+    echo "not ok $((CHECKS + 1)) - $*"
 }
-good() { echo "ok $((CHECKS + FAILS)) - $*"; }
+good() {
+    CHECKS=$((CHECKS + 1))
+    echo "ok $CHECKS - $*"
+}
 
 usage() {
     cat <<'EOF'
 Dùng: bash v2/test/boot/product-riscv64.sh [--image <ảnh>] [--features <ds>]
                                            [--negative feature-graph|no-netsrv|no-net]
                                            [--scenario full|common]
-                                           [--smp N] [--print-logdir] [--help]
+                                           [--smp N] [--red-selftest] [--print-logdir] [--help]
+
+  --red-selftest  0 QEMU/0 build: validator chạy trên fixture log TỐT (phải xanh) và log HỎNG
+                  (phải đỏ **đúng lý do**) — khuôn `hardening-max.sh`.
 EOF
 }
 
@@ -94,6 +105,7 @@ while [ $# -gt 0 ]; do
         --negative) NEG="${2:-}"; shift 2 ;;
         --smp) SMP="${2:-}"; shift 2 ;;
         --scenario) SCENARIO="${2:-}"; shift 2 ;;
+        --red-selftest) RED_SELFTEST=1; shift ;;
         --print-logdir) echo "$LOGDIR"; exit 0 ;;
         -h | --help) usage; exit 0 ;;
         *) die "tham số lạ: $1" ;;
@@ -114,6 +126,338 @@ fi
 . "$HERE/lib/harness-scan.sh" # KT-347b — quét marker D2-08 ở **một** nguồn, không chép vòng grep
 # **KT-406** — kịch bản **chung 3 arch** (một nguồn duy nhất, xem `lib/product-scenario.sh`).
 . "$HERE/lib/product-scenario.sh"
+# ---------------------------------------------------------------- **KT-408f (G1)** validator
+# **Thuần** (không QEMU/không build): đường chạy thật đặt `PV_ON_OK=good`/`PV_ON_BAD=bad` để giữ
+# nguyên từng dòng `ok N - …`; `--red-selftest` để trống ⇒ im lặng và tích `PV_REASON` cho ca âm.
+check_log() { # $1 = log, $2 = nhóm (product|no-netsrv)
+    local log="$1" group="${2:-product}"
+    pv_reset
+    pv_need "$log" "boot: image=product (kernel thật)" '^# k3 image=product '
+    pv_need "$log" "boot: shell U-mode lên (cmds=…/ping/run)" '^# shell: up cmds=help(/[a-z]+)+$'
+    pv_need "$log" "fs: volume virtio-blk thật" '^# product fs: medium=virtio-blk '
+    pv_need "$log" "fs: ls đọc thư mục gốc" '^# shell: ls n=[0-9]+ path=/$'
+    pv_need "$log" "fs: write + fsync" '^# shell: write /note\.txt bytes=5 sync=ok$'
+    pv_need "$log" "fs: cat đọc lại đúng byte" '^# shell: cat ok bytes=5 first=hello$'
+    # **KT-343** — 11 lệnh `deferred-K7` (D2-239): 5 FS + 3 meta; `run` ở đây, `runfs`/`exec`
+    # kiểm ở boot riêng. Mỗi dòng evidence là một mục trong bảng 25/28.
+    pv_need "$log" "fs: mkdir + xoá (thao tác lặp trả Exists 6)" '^# shell: mkdir path=/parity loi code=6$'
+    pv_need "$log" "fs: mv đổi tên tệp" '^# shell: mv /parity/a\.txt -> /parity/b\.txt ok$'
+    pv_need "$log" "fs: ln liên kết cứng" '^# shell: ln /parity/b\.txt -> /parity/c\.txt ok$'
+    pv_need "$log" "fs: stat qua liên kết cứng (size=2)" '^# shell: stat path=/parity/c\.txt kind=1 size=2 ino=[0-9]+$'
+    pv_need "$log" "fs: rm tệp + thư mục rỗng" '^# shell: rm path=/parity ok$'
+    pv_need "$log" "fs: rm mục không có ⇒ NotFound 5" '^# shell: rm path=/parity loi code=5$'
+    pv_need "$log" "fs: ln nguồn thiếu ⇒ NotFound 5" '^# shell: ln /khong -> /parity/x loi code=5$'
+    pv_need "$log" "fs: mv nguồn thiếu ⇒ NotFound 5" '^# shell: mv /khong -> /parity/y loi code=5$'
+    pv_need "$log" "fs: fsck sạch sau chuỗi thao tác" '^# shell: fsck ok$'
+    pv_need "$log" "meta: uname ViFastOs riscv64 bootinfo-v3" '^# shell: uname ViFastOs riscv64 bootinfo-v3$'
+    pv_need "$log" "meta: history in lệnh trước" '^# shell: history last=echo K343$'
+    pv_need "$log" "meta: !! chạy lại lệnh trước" '^# shell: !! echo K343$'
+    local n_echo
+    n_echo="$(LC_ALL=C grep -a -c '^# shell: echo K343$' "$log" 2>/dev/null || true)"
+    pv_item "meta: !! chạy lại thật (echo K343 ≥ 2 lần)" "$([ "${n_echo:-0}" -ge 2 ] && echo 0 || echo 1)"
+    # **KT-345b** — ba lệnh cuối bảng 28: `free` (MemSvc), `df` (OP_STATFS), `loop` (LoopSvc).
+    pv_need "$log" "mem: free in <free>/<total> KiB (số đo thật)" '^# shell: free [0-9]+/[0-9]+ KiB$'
+    pv_need "$log" "fs: df khớp vùng dữ liệu (6/8162 trên đĩa 4 MiB)" '^# shell: df [0-9]+/[0-9]+ block$'
+    if LC_ALL=C grep -aqE '^# product fs: .* used=([0-9]+) total=([0-9]+)' "$log"; then
+        local fs_used fs_total
+        fs_used="$(sed -n 's/^# product fs: .* used=\([0-9]*\) total=\([0-9]*\).*/\1/p' "$log" | head -1)"
+        fs_total="$(sed -n 's/^# product fs: .* used=\([0-9]*\) total=\([0-9]*\).*/\2/p' "$log" | head -1)"
+        pv_need "$log" "fs: df ${fs_used}/${fs_total} khớp dòng evidence của kernel (cùng nguồn số)" \
+            "^# shell: df ${fs_used}/${fs_total} block\$"
+    else
+        pv_fail "fs: thiếu dòng '# product fs: used= total='"
+    fi
+    pv_need "$log" "life: loop 6 LOOP OK (spawn/destroy TCB thật)" '^# shell: loop n=6 LOOP OK used=[0-9]+/[0-9]+$'
+    local loop_used loop_before loop_after
+    loop_used="$(LC_ALL=C grep -a -oE '^# shell: loop n=6 LOOP OK used=[0-9]+/[0-9]+$' "$log" 2>/dev/null | head -1 | sed 's/.*used=//')"
+    loop_before="${loop_used%%/*}"
+    loop_after="${loop_used##*/}"
+    pv_item "life: loop không rò rỉ (used trước = sau = ${loop_before:-none})" \
+        "$([ -n "$loop_used" ] && [ "$loop_before" = "$loop_after" ] && echo 0 || echo 1)"
+    pv_need "$log" "exec: shell in run trước khi thay ảnh" '^# shell: run path=/hello\.elf$'
+    # **KT-347** — ELF nạp **từ FS**: kernel in `src=fs bytes=<n>` (n > 0) thay `include_bytes!`.
+    pv_need "$log" "exec: ELF đọc từ FS (src=fs bytes>0)" '^# product exec: path=/hello\.elf src=fs bytes=[1-9][0-9]* '
+    if [ "$group" = "product" ]; then
+        pv_need "$log" "net: netsrv U-mode chạy" '^# netsrv: ping 10\.0\.2\.2 rtt_ms=[0-9]+ err=[0-9]+ handle=[0-9]+ client=[0-9]+$'
+        pv_need "$log" "net: shell nhận reply của netsrv" '^# shell: ping 10\.0\.2\.2 rtt_ms=[0-9]+ err=0$'
+        pv_need "$log" "net: kernel ping thật (served=1 sent=1 received=1)" '^# product net: served=1 denied=0 failed=0 err=0 rtt_ms=[0-9]+ sent=1 received=1 '
+        # **KT-342b** — reply đi **trực tiếp** `netsrv`→`shell` (U-mode→U-mode): hàng `EP_NET_REPLY`
+        # của `shell` nhận **đúng một** message do `netsrv` đẩy (`direct_pushed=1`) và kernel
+        # **không** gửi hộ (`fwd=0`). Bỏ dòng này ⇒ về lại đường vòng qua `EP_REPLY` (nợ KT-342).
+        pv_need "$log" "net: reply trực tiếp U-mode→U-mode (direct_pushed=1, fwd=0)" '^# product net: .* direct_pushed=1 fwd=0$'
+        pv_need "$log" "net: netsrv tự báo NBSend trả 0" '^# netsrv: reply nb err=0$'
+        # **KT-345b** — đa caller (D2-242 6A): caller thứ hai (`procsrv`, kênh riêng) cũng nhận
+        # reply trực tiếp của `netsrv`; kernel thấy `pushed` tăng trên **cả hai** hàng reply.
+        pv_need "$log" "net: caller 2 (procsrv) nhận reply trực tiếp" '^# proc: ping 10\.0\.2\.2 rtt_ms=[0-9]+ err=0 handle=[0-9]+$'
+        pv_need "$log" "net: direct_pushed cho cả hai caller (shell + procsrv)" '^# product net: .* direct_pushed_proc=1 direct_pushed=1 fwd=0$'
+        local n_c1 n_c2
+        n_c1="$(LC_ALL=C grep -a -c '^# netsrv: ping .* client=1$' "$log" 2>/dev/null || true)"
+        n_c2="$(LC_ALL=C grep -a -c '^# netsrv: ping .* client=2$' "$log" 2>/dev/null || true)"
+        pv_item "net: hai caller đồng thời được phục vụ (client=1: ${n_c1:-0}, client=2: ${n_c2:-0})" \
+            "$([ "${n_c1:-0}" -ge 1 ] && [ "${n_c2:-0}" -ge 1 ] && echo 0 || echo 1)"
+        pv_need "$log" "net: tổng kết replies=1" '^# product halt net: replies=1 '
+    fi
+    pv_need "$log" "exec: bảng ảnh + exec nguyên tử" '^# product exec: path=/hello\.elf .*check=1$'
+    pv_need "$log" "exec: ảnh đích chạy thật (RUN OK)" '^RUN OK$'
+    pv_need "$log" "exec: dấu evidence của ảnh đích" '^# hello: run ok$'
+    pv_need "$log" "halt: shell_exit=0 (thoát sạch)" '^# product halt: shell_exit=0 '
+    if [ "$group" = "product" ]; then
+        pv_need "$log" "halt: execs=1" '^# product halt exec: execs=1$'
+    fi
+    # Bất biến âm: không PANIC, không `not ok`, đúng một smoke `ok 1 - k3 boot`.
+    pv_absent "$log" "log: không PANIC" '^PANIC'
+    pv_absent "$log" "log: không 'not ok'" '^not ok'
+    pv_count_eq "$log" "log: đúng một 'ok 1 - k3 boot'" '^ok 1 - k3 boot$' 1
+    pv_result
+}
+
+# ---------------------------------------------------------------- điều khiển boot (đường chạy thật)
+# Validator **chỉ đọc log** (để `--red-selftest` chạy 0 QEMU); phần mở QEMU nằm ở đây.
+boot_alias() { # <verb>
+    ALIAS_LOG="$LOGDIR/kt343-alias-$1.log"
+    boot_and_feed "$ALIAS_LOG" 1 "$1" 0 || true
+}
+boot_rt() {
+    RT_LOG="$LOGDIR/kt347-u1a.log"
+    boot_and_feed "$RT_LOG" 1 "run" 0 "/u1a.elf" || true
+}
+boot_negative_groups() {
+    NEG_LOG="$LOGDIR/kt343-negative-groups.log"
+    boot_and_feed "$NEG_LOG" 1 run neg || true
+}
+
+# ---------------------------------------------------------------- **KT-343** runfs/exec
+# Mỗi lệnh `exec` **thay ảnh** shell nên không thể chạy chung một boot; hai boot ngắn kiểm hai bí
+# danh còn lại (`run` đã chạy ở boot chính). Bằng chứng: dòng `# shell: <verb> path=/hello.elf`
+# (shell in **trước** khi kernel thay ảnh) + `# product exec: … check=1` + `# hello: run ok`.
+check_exec_alias() { # $1 = verb (runfs|exec)
+    local verb="$1"
+    pv_reset
+    pv_need "$ALIAS_LOG" "alias($verb): shell nhận lệnh" "^# shell: $verb path=/hello\\.elf\$"
+    pv_need "$ALIAS_LOG" "alias($verb): kernel exec nguyên tử" '^# product exec: path=/hello\.elf .*check=1$'
+    pv_need "$ALIAS_LOG" "alias($verb): ảnh đích chạy thật (RUN OK)" '^RUN OK$'
+    pv_need "$ALIAS_LOG" "alias($verb): halt sạch" '^# product halt: shell_exit=0 '
+    pv_result
+}
+
+# ---------------------------------------------------------------- **KT-347 (U1a)** `run /u1a.elf`
+# Một boot riêng: `exec` **thay ảnh** shell nên không chạy chung được. Bằng chứng: kernel nạp
+# `u1a.elf` **từ FS** (`src=fs bytes=n`) rồi chương trình `vifast-rt` chạy U-mode, in số đo alloc
+# thật (`Vec`/`String` qua arena 8 KiB) và `Exit(0)` ⇒ halt sạch. Không TAP (D2-08).
+check_rt() {
+    local rlog="$RT_LOG"
+    pv_reset
+    pv_need "$rlog" "u1a: exec nạp u1a.elf từ FS (src=fs bytes>0)" '^# product exec: path=/u1a\.elf src=fs bytes=[1-9][0-9]* '
+    pv_need "$rlog" "u1a: vifast-rt U-mode chạy, in arena" '^# u1a: rt up heap_bytes=8192$'
+    pv_need "$rlog" "u1a: Vec cấp phát qua arena" '^# u1a: vec n=16 sum=376$'
+    pv_need "$rlog" "u1a: String + format qua alloc" '^# u1a: alloc-string:376$'
+    pv_need "$rlog" "u1a: heap used>0 (alloc thật, không hằng)" '^# u1a: heap used=[1-9][0-9]*/8192$'
+    pv_need "$rlog" "u1a: rt done" '^# u1a: rt done$'
+    pv_need "$rlog" "u1a: halt sạch sau rt (shell_exit=0)" '^# product halt: shell_exit=0 '
+    pv_absent "$rlog" "u1a: không alloc fail" '^# u1a: alloc fail'
+    pv_absent "$rlog" "u1a: không panic trong rt" '^# u1a: panic'
+    pv_result
+}
+
+# ---------------------------------------------------------------- **KT-343** ca âm từng nhóm
+check_negative_groups() {
+    local nlog="$NEG_LOG"
+    pv_reset
+    pv_need "$nlog" "âm meta: history chưa có lệnh ⇒ last rỗng" '^# shell: history last=$'
+    pv_need "$nlog" "âm meta: !! chưa có lệnh ⇒ none" '^# shell: !! none$'
+    pv_need "$nlog" "âm exec: run đường dẫn lạ ⇒ err có mã" '^# shell: run err=[0-9]+$'
+    pv_need "$nlog" "âm exec: runfs đường dẫn lạ ⇒ err có mã" '^# shell: runfs err=[0-9]+$'
+    pv_need "$nlog" "âm exec: exec đường dẫn lạ ⇒ err có mã" '^# shell: exec err=[0-9]+$'
+    pv_need "$nlog" "âm exec: shell còn sống, chạy ảnh tốt + halt" '^# product halt: shell_exit=0 '
+    pv_absent "$nlog" "âm nhóm: không PANIC" '^PANIC'
+    pv_result
+}
+
+# ---------------------------------------------------------------- fixture cho `--red-selftest`
+# Log **tốt** viết tay (không sinh từ validator) cho nhóm `product`: đủ mọi mẫu `check_log` đòi.
+riscv64_good_log() { # <tệp>
+    cat >"$1" <<'LOG'
+TAP version 13
+1..1
+ok 1 - k3 boot
+# k3 image=product kernel=1
+# shell: up cmds=help/echo/ps/exit/run
+# product fs: medium=virtio-blk used=6 total=8162
+# shell: ls n=5 path=/
+# shell: write /note.txt bytes=5 sync=ok
+# shell: cat ok bytes=5 first=hello
+# shell: mkdir path=/parity ok
+# shell: mkdir path=/parity loi code=6
+# shell: write /parity/a.txt bytes=2 sync=ok
+# shell: mv /parity/a.txt -> /parity/b.txt ok
+# shell: ln /parity/b.txt -> /parity/c.txt ok
+# shell: stat path=/parity/c.txt kind=1 size=2 ino=42
+# shell: rm path=/parity/c.txt ok
+# shell: rm path=/parity/b.txt ok
+# shell: rm path=/parity ok
+# shell: rm path=/parity loi code=5
+# shell: ln /khong -> /parity/x loi code=5
+# shell: mv /khong -> /parity/y loi code=5
+# shell: fsck ok
+# shell: uname ViFastOs riscv64 bootinfo-v3
+# shell: echo K343
+# shell: echo K343
+# shell: history last=echo K343
+# shell: !! echo K343
+# shell: free 6000/8192 KiB
+# shell: df 6/8162 block
+# shell: loop n=6 LOOP OK used=3/3
+# shell: run path=/hello.elf
+# product exec: path=/hello.elf src=fs bytes=516 check=1
+RUN OK
+# hello: run ok
+# netsrv: ping 10.0.2.2 rtt_ms=1 err=0 handle=3 client=1
+# netsrv: ping 10.0.2.2 rtt_ms=1 err=0 handle=4 client=2
+# product net: served=1 denied=0 failed=0 err=0 rtt_ms=1 sent=1 received=1 direct_pushed_proc=1 direct_pushed=1 fwd=0
+# netsrv: reply nb err=0
+# shell: ping 10.0.2.2 rtt_ms=1 err=0
+# proc: ping 10.0.2.2 rtt_ms=1 err=0 handle=5
+# product halt exec: execs=1
+LOG
+    # Dòng `# product halt …` trong log thật còn field sau dấu cách cuối ⇒ in bằng `printf` để
+    # **giữ** dấu cách đó (heredoc của một số công cụ soạn thảo cắt trailing space).
+    printf '# product halt net: replies=1 \n# product halt: shell_exit=0 \n' >>"$1"
+}
+
+red_selftest() {
+    local tmp ca=0 fails=0
+    tmp="$(mktemp -d "${TMPDIR:-/tmp}/product-rv-selftest.XXXXXX")" || return 2
+    _ok() { ca=$((ca + 1)); echo "ok $ca - $1"; }
+    _bad() { ca=$((ca + 1)); fails=$((fails + 1)); echo "not ok $ca - $1"; }
+    PV_ON_OK=""
+    PV_ON_BAD=""
+    riscv64_good_log "$tmp/good.log"
+    if check_log "$tmp/good.log" product; then
+        _ok "dương: log tốt nhóm product ⇒ XANH (validator không đỏ oan)"
+    else
+        _bad "dương: log tốt bị ĐỎ oan — $PV_REASON"
+    fi
+    mk() { # <tên> <biểu thức sed> <lý-do-kỳ-vọng>
+        local log="$tmp/$1.log"
+        sed "$2" "$tmp/good.log" >"$log" 2>/dev/null
+        if check_log "$log" product; then
+            _bad "âm ($1): log hỏng mà validator vẫn XANH"
+        elif printf '%s' "$PV_REASON" | grep -qF -- "$3"; then
+            _ok "âm ($1): ĐỎ đúng lý do — $PV_REASON"
+        else
+            _bad "âm ($1): ĐỎ nhưng lý do SAI: $PV_REASON"
+        fi
+    }
+    mk 'thieu-k3' '/^# k3 image=product /d' 'boot: image=product'
+    mk 'fs-medium-sai' 's/medium=virtio-blk /medium=none /' 'fs: volume virtio-blk'
+    mk 'mkdir-code' 's/^# shell: mkdir path=\/parity loi code=6$/# shell: mkdir path=\/parity loi code=5/' 'fs: mkdir'
+    mk 'stat-size' 's/size=2 ino=42/size=3 ino=42/' 'fs: stat qua liên kết cứng'
+    mk 'df-lech-kernel' 's/^# shell: df 6\/8162 block$/# shell: df 7\/8162 block/' 'fs: df 6/8162'
+    mk 'loop-ro-ri' 's/^# shell: loop n=6 LOOP OK used=3\/3$/# shell: loop n=6 LOOP OK used=3\/4/' 'life: loop không rò rỉ'
+    mk 'exec-src-kernel' 's/src=fs bytes=516/src=kernel bytes=516/' 'exec: ELF đọc từ FS'
+    mk 'thieu-client2' '/^# netsrv: ping .* client=2$/d' 'net: hai caller'
+    mk 'fwd-1' 's/direct_pushed_proc=1 direct_pushed=1 fwd=0/direct_pushed_proc=1 direct_pushed=1 fwd=1/' 'net: reply trực tiếp'
+    mk 'thieu-ok1' '/^ok 1 - k3 boot$/d' "log: đúng một 'ok 1 - k3 boot'"
+    mk 'co-not-ok' 's/^# product halt exec: execs=1$/not ok 9 - gia\n# product halt exec: execs=1/' "log: không 'not ok'"
+    mk 'co-panic' 's/^# product halt exec: execs=1$/PANIC: gia\n# product halt exec: execs=1/' 'log: không PANIC'
+    mk 'thieu-execs' '/^# product halt exec: execs=1$/d' 'halt: execs=1'
+
+    # Nhóm `no-netsrv`: cùng log nhưng **không** có đường mạng — validator nhóm đó vẫn phải xanh.
+    sed '/^# netsrv:/d; /^# product net:/d; /^# shell: ping /d; /^# proc: ping /d; /^# product halt net:/d' \
+        "$tmp/good.log" >"$tmp/no-netsrv.log"
+    if check_log "$tmp/no-netsrv.log" no-netsrv; then
+        _ok "dương: nhóm no-netsrv (không dòng mạng) ⇒ XANH"
+    else
+        _bad "dương: nhóm no-netsrv bị ĐỎ oan — $PV_REASON"
+    fi
+
+    # `check_exec_alias`: log tối thiểu + ca âm bỏ dòng evidence.
+    cat >"$tmp/alias.log" <<'LOG'
+# shell: runfs path=/hello.elf
+# product exec: path=/hello.elf src=fs bytes=516 check=1
+RUN OK
+LOG
+    printf '# product halt: shell_exit=0 \n' >>"$tmp/alias.log"
+    ALIAS_LOG="$tmp/alias.log"
+    if check_exec_alias runfs; then
+        _ok "dương: alias(runfs) log tốt ⇒ XANH"
+    else
+        _bad "dương: alias(runfs) bị ĐỎ oan — $PV_REASON"
+    fi
+    sed '/^# shell: runfs path=/d' "$tmp/alias.log" >"$tmp/alias-bad.log"
+    ALIAS_LOG="$tmp/alias-bad.log"
+    if check_exec_alias runfs; then
+        _bad "âm (alias-thieu-lenh): bỏ dòng shell mà vẫn XANH"
+    elif printf '%s' "$PV_REASON" | grep -qF 'alias(runfs): shell nhận lệnh'; then
+        _ok "âm (alias-thieu-lenh): ĐỎ đúng lý do — $PV_REASON"
+    else
+        _bad "âm (alias-thieu-lenh): ĐỎ nhưng lý do SAI: $PV_REASON"
+    fi
+
+    # `check_rt`.
+    cat >"$tmp/rt.log" <<'LOG'
+# u1a: rt up heap_bytes=8192
+# u1a: vec n=16 sum=376
+# u1a: alloc-string:376
+# u1a: heap used=1234/8192
+# u1a: rt done
+LOG
+    # `src=fs bytes=777 ` cần dấu cách cuối; `# product halt: shell_exit=0 ` cũng vậy.
+    printf '# product exec: path=/u1a.elf src=fs bytes=777 \n' >>"$tmp/rt.log"
+    printf '# product halt: shell_exit=0 \n' >>"$tmp/rt.log"
+    RT_LOG="$tmp/rt.log"
+    if check_rt; then
+        _ok "dương: rt log tốt ⇒ XANH"
+    else
+        _bad "dương: rt log tốt bị ĐỎ oan — $PV_REASON"
+    fi
+    sed 's/^# u1a: rt done$/# u1a: rt done\n# u1a: panic/' "$tmp/rt.log" >"$tmp/rt-bad.log"
+    RT_LOG="$tmp/rt-bad.log"
+    if check_rt; then
+        _bad "âm (rt-panic): có panic mà vẫn XANH"
+    elif printf '%s' "$PV_REASON" | grep -qF 'u1a: không panic'; then
+        _ok "âm (rt-panic): ĐỎ đúng lý do — $PV_REASON"
+    else
+        _bad "âm (rt-panic): ĐỎ nhưng lý do SAI: $PV_REASON"
+    fi
+
+    # `check_negative_groups`.
+    cat >"$tmp/neg.log" <<'LOG'
+# shell: history last=
+# shell: !! none
+# shell: run err=2
+# shell: runfs err=2
+# shell: exec err=2
+LOG
+    printf '# product halt: shell_exit=0 \n' >>"$tmp/neg.log"
+    NEG_LOG="$tmp/neg.log"
+    if check_negative_groups; then
+        _ok "dương: ca âm nhóm log tốt ⇒ XANH"
+    else
+        _bad "dương: ca âm nhóm log tốt bị ĐỎ oan — $PV_REASON"
+    fi
+    sed 's/^# shell: !! none$/# shell: !! echo K343/' "$tmp/neg.log" >"$tmp/neg-bad.log"
+    NEG_LOG="$tmp/neg-bad.log"
+    if check_negative_groups; then
+        _bad "âm (neg-none): !! chạy lại mà vẫn XANH"
+    elif printf '%s' "$PV_REASON" | grep -qF 'âm meta: !! chưa có lệnh'; then
+        _ok "âm (neg-none): ĐỎ đúng lý do — $PV_REASON"
+    else
+        _bad "âm (neg-none): ĐỎ nhưng lý do SAI: $PV_REASON"
+    fi
+    ALIAS_LOG=""
+    RT_LOG=""
+    NEG_LOG=""
+    echo
+    echo "# product-riscv64.sh --red-selftest: $((ca - fails))/$ca ca đúng như phải"
+    rm -rf "$tmp" 2>/dev/null || true
+    [ "$fails" -eq 0 ]
+}
+
+if [ "$RED_SELFTEST" = "1" ]; then
+    red_selftest
+    exit $?
+fi
 [ -f "$MANIFEST" ] || die "không thấy $MANIFEST"
 [ -f "$BUDGET" ] || die "không thấy $BUDGET"
 
@@ -159,9 +503,15 @@ fi
 # Lead đang T2/soak ⇒ TỪ CHỐI ĐO (exit 2). Ca `feature-graph` ở trên không mở QEMU nên không cần.
 # shellcheck source=/dev/null
 . "$V2_ROOT/tools/measure-lock.sh"
-if measure_lock_is_held; then
+# **KT-408f (G1)** — uỷ quyền khoá: cổng đang giữ khoá export
+# `V2_MEASURE_LOCK_DELEGATED_BY=<pid chủ>`; chỉ cho qua khi PID đó **khớp** PID chủ khoá thật đọc
+# từ `owner`. Env rỗng/sai PID ⇒ vẫn TỪ CHỐI ĐO (exit 3 — cùng mã với ba runner còn lại).
+if measure_lock_is_held && ! measure_lock_delegation_ok; then
     echo "# product-riscv64.sh: TỪ CHỐI ĐO — máy đo đang giữ khoá (T2/soak của Lead)" >&2
-    exit 2
+    exit 3
+fi
+if measure_lock_is_held; then
+    echo "# product-riscv64.sh: dùng khoá của chủ pid=${V2_MEASURE_LOCK_DELEGATED_BY} (uỷ quyền qua V2_MEASURE_LOCK_DELEGATED_BY)" >&2
 fi
 
 if [ -z "$IMAGE" ]; then
@@ -383,138 +733,6 @@ boot_and_feed() { # $1 = log, $2 = 1 nếu bật netdev, $3 = lệnh exec cuối
     return "$rc"
 }
 
-check_log() { # $1 = log, $2 = nhóm (product|no-netsrv)
-    local log="$1" group="${2:-product}"
-    report_check "boot: image=product (kernel thật)" "$log" '^# k3 image=product '
-    report_check "boot: shell U-mode lên (cmds=…/ping/run)" "$log" '^# shell: up cmds=help(/[a-z]+)+$'
-    report_check "fs: volume virtio-blk thật" "$log" '^# product fs: medium=virtio-blk '
-    report_check "fs: ls đọc thư mục gốc" "$log" '^# shell: ls n=[0-9]+ path=/$'
-    report_check "fs: write + fsync" "$log" '^# shell: write /note\.txt bytes=5 sync=ok$'
-    report_check "fs: cat đọc lại đúng byte" "$log" '^# shell: cat ok bytes=5 first=hello$'
-    # **KT-343** — 11 lệnh `deferred-K7` (D2-239): 5 FS + 3 meta; `run` ở đây, `runfs`/`exec`
-    # kiểm ở boot riêng. Mỗi dòng evidence là một mục trong bảng 25/28.
-    report_check "fs: mkdir + xoá (thao tác lặp trả Exists 6)" "$log" '^# shell: mkdir path=/parity loi code=6$'
-    report_check "fs: mv đổi tên tệp" "$log" '^# shell: mv /parity/a\.txt -> /parity/b\.txt ok$'
-    report_check "fs: ln liên kết cứng" "$log" '^# shell: ln /parity/b\.txt -> /parity/c\.txt ok$'
-    report_check "fs: stat qua liên kết cứng (size=2)" "$log" '^# shell: stat path=/parity/c\.txt kind=1 size=2 ino=[0-9]+$'
-    report_check "fs: rm tệp + thư mục rỗng" "$log" '^# shell: rm path=/parity ok$'
-    report_check "fs: rm mục không có ⇒ NotFound 5" "$log" '^# shell: rm path=/parity loi code=5$'
-    report_check "fs: ln nguồn thiếu ⇒ NotFound 5" "$log" '^# shell: ln /khong -> /parity/x loi code=5$'
-    report_check "fs: mv nguồn thiếu ⇒ NotFound 5" "$log" '^# shell: mv /khong -> /parity/y loi code=5$'
-    report_check "fs: fsck sạch sau chuỗi thao tác" "$log" '^# shell: fsck ok$'
-    report_check "meta: uname ViFastOs riscv64 bootinfo-v3" "$log" '^# shell: uname ViFastOs riscv64 bootinfo-v3$'
-    report_check "meta: history in lệnh trước" "$log" '^# shell: history last=echo K343$'
-    report_check "meta: !! chạy lại lệnh trước" "$log" '^# shell: !! echo K343$'
-    n_echo="$(LC_ALL=C grep -a -c '^# shell: echo K343$' "$log" 2>/dev/null || true)"
-    if [ "${n_echo:-0}" -ge 2 ]; then good "meta: !! chạy lại thật (echo K343 xuất hiện ${n_echo} lần)"; else bad "meta: !! không chạy lại (echo K343 = ${n_echo:-0}, mong >=2)"; fi
-    # **KT-345b** — ba lệnh cuối bảng 28: `free` (MemSvc), `df` (OP_STATFS), `loop` (LoopSvc).
-    report_check "mem: free in <free>/<total> KiB (số đo thật)" "$log" '^# shell: free [0-9]+/[0-9]+ KiB$'
-    report_check "fs: df khớp vùng dữ liệu (6/8162 trên đĩa 4 MiB)" "$log" '^# shell: df [0-9]+/[0-9]+ block$'
-    if has "$log" '^# product fs: .* used=([0-9]+) total=([0-9]+)'; then
-        fs_used="$(sed -n 's/^# product fs: .* used=\([0-9]*\) total=\([0-9]*\).*/\1/p' "$log" | head -1)"
-        fs_total="$(sed -n 's/^# product fs: .* used=\([0-9]*\) total=\([0-9]*\).*/\2/p' "$log" | head -1)"
-        if has "$log" "^# shell: df ${fs_used}/${fs_total} block$"; then
-            good "fs: df ${fs_used}/${fs_total} khớp dòng evidence của kernel (cùng nguồn số)"
-        else
-            bad "fs: df KHÔNG khớp kernel (kernel ${fs_used}/${fs_total})"
-        fi
-    else
-        bad "fs: thiếu dòng '# product fs: used= total='"
-    fi
-    report_check "life: loop 6 LOOP OK (spawn/destroy TCB thật)" "$log" '^# shell: loop n=6 LOOP OK used=[0-9]+/[0-9]+$'
-    loop_used="$(LC_ALL=C grep -a -oE '^# shell: loop n=6 LOOP OK used=[0-9]+/[0-9]+$' "$log" 2>/dev/null | head -1 | sed 's/.*used=//')"
-    loop_before="${loop_used%%/*}"
-    loop_after="${loop_used##*/}"
-    if [ -n "$loop_used" ] && [ "$loop_before" = "$loop_after" ]; then
-        good "life: loop không rò rỉ (used trước = sau = ${loop_before})"
-    else
-        bad "life: loop rò rỉ hoặc thiếu (used=${loop_used:-none})"
-    fi
-    report_check "exec: shell in run trước khi thay ảnh" "$log" '^# shell: run path=/hello\.elf$'
-    # **KT-347** — ELF nạp **từ FS**: kernel in `src=fs bytes=<n>` (n > 0) thay `include_bytes!`.
-    report_check "exec: ELF đọc từ FS (src=fs bytes>0)" "$log" '^# product exec: path=/hello\.elf src=fs bytes=[1-9][0-9]* '
-    if [ "$group" = "product" ]; then
-        report_check "net: netsrv U-mode chạy" "$log" '^# netsrv: ping 10\.0\.2\.2 rtt_ms=[0-9]+ err=[0-9]+ handle=[0-9]+ client=[0-9]+$'
-        report_check "net: shell nhận reply của netsrv" "$log" '^# shell: ping 10\.0\.2\.2 rtt_ms=[0-9]+ err=0$'
-        report_check "net: kernel ping thật (served=1 sent=1 received=1)" "$log" '^# product net: served=1 denied=0 failed=0 err=0 rtt_ms=[0-9]+ sent=1 received=1 '
-        # **KT-342b** — reply đi **trực tiếp** `netsrv`→`shell` (U-mode→U-mode): hàng `EP_NET_REPLY`
-        # của `shell` nhận **đúng một** message do `netsrv` đẩy (`direct_pushed=1`) và kernel
-        # **không** gửi hộ (`fwd=0`). Bỏ dòng này ⇒ về lại đường vòng qua `EP_REPLY` (nợ KT-342).
-        report_check "net: reply trực tiếp U-mode→U-mode (direct_pushed=1, fwd=0)" "$log" '^# product net: .* direct_pushed=1 fwd=0$'
-        report_check "net: netsrv tự báo NBSend trả 0" "$log" '^# netsrv: reply nb err=0$'
-        # **KT-345b** — đa caller (D2-242 6A): caller thứ hai (`procsrv`, kênh riêng) cũng nhận
-        # reply trực tiếp của `netsrv`; kernel thấy `pushed` tăng trên **cả hai** hàng reply.
-        report_check "net: caller 2 (procsrv) nhận reply trực tiếp" "$log" '^# proc: ping 10\.0\.2\.2 rtt_ms=[0-9]+ err=0 handle=[0-9]+$'
-        report_check "net: direct_pushed cho cả hai caller (shell + procsrv)" "$log" '^# product net: .* direct_pushed_proc=1 direct_pushed=1 fwd=0$'
-        n_c1="$(LC_ALL=C grep -a -c '^# netsrv: ping .* client=1$' "$log" 2>/dev/null || true)"
-        n_c2="$(LC_ALL=C grep -a -c '^# netsrv: ping .* client=2$' "$log" 2>/dev/null || true)"
-        if [ "${n_c1:-0}" -ge 1 ] && [ "${n_c2:-0}" -ge 1 ]; then
-            good "net: hai caller đồng thời được phục vụ (client=1: ${n_c1}, client=2: ${n_c2})"
-        else
-            bad "net: thiếu caller (client=1: ${n_c1:-0}, client=2: ${n_c2:-0})"
-        fi
-        report_check "net: tổng kết replies=1" "$log" '^# product halt net: replies=1 '
-    fi
-    report_check "exec: bảng ảnh + exec nguyên tử" "$log" '^# product exec: path=/hello\.elf .*check=1$'
-    report_check "exec: ảnh đích chạy thật (RUN OK)" "$log" '^RUN OK$'
-    report_check "exec: dấu evidence của ảnh đích" "$log" '^# hello: run ok$'
-    report_check "halt: shell_exit=0 (thoát sạch)" "$log" '^# product halt: shell_exit=0 '
-    if [ "$group" = "product" ]; then
-        report_check "halt: execs=1" "$log" '^# product halt exec: execs=1$'
-    fi
-    # Bất biến âm: không PANIC, không `not ok`, đúng một smoke `ok 1 - k3 boot`.
-    if has "$log" '^PANIC'; then bad "log: có PANIC"; else good "log: không PANIC"; fi
-    if has "$log" '^not ok'; then bad "log: có 'not ok'"; else good "log: không 'not ok'"; fi
-    local ok_count
-    ok_count="$(LC_ALL=C grep -a -c '^ok 1 - k3 boot$' "$log" 2>/dev/null || true)"
-    if [ "${ok_count:-0}" -eq 1 ]; then good "log: đúng một 'ok 1 - k3 boot'"; else bad "log: 'ok 1 - k3 boot' = ${ok_count:-0} (mong 1)"; fi
-}
-
-# ---------------------------------------------------------------- **KT-343** runfs/exec
-# Mỗi lệnh `exec` **thay ảnh** shell nên không thể chạy chung một boot; hai boot ngắn kiểm hai bí
-# danh còn lại (`run` đã chạy ở boot chính). Bằng chứng: dòng `# shell: <verb> path=/hello.elf`
-# (shell in **trước** khi kernel thay ảnh) + `# product exec: … check=1` + `# hello: run ok`.
-check_exec_alias() { # $1 = verb (runfs|exec)
-    local verb="$1" alog
-    alog="$LOGDIR/kt343-alias-$verb.log"
-    boot_and_feed "$alog" 1 "$verb" 0 || true
-    report_check "alias($verb): shell nhận lệnh" "$alog" "^# shell: $verb path=/hello\\.elf$"
-    report_check "alias($verb): kernel exec nguyên tử" "$alog" '^# product exec: path=/hello\.elf .*check=1$'
-    report_check "alias($verb): ảnh đích chạy thật (RUN OK)" "$alog" '^RUN OK$'
-    report_check "alias($verb): halt sạch" "$alog" '^# product halt: shell_exit=0 '
-}
-
-# ---------------------------------------------------------------- **KT-347 (U1a)** `run /u1a.elf`
-# Một boot riêng: `exec` **thay ảnh** shell nên không chạy chung được. Bằng chứng: kernel nạp
-# `u1a.elf` **từ FS** (`src=fs bytes=n`) rồi chương trình `vifast-rt` chạy U-mode, in số đo alloc
-# thật (`Vec`/`String` qua arena 8 KiB) và `Exit(0)` ⇒ halt sạch. Không TAP (D2-08).
-check_rt() {
-    local rlog="$LOGDIR/kt347-u1a.log"
-    boot_and_feed "$rlog" 1 "run" 0 "/u1a.elf" || true
-    report_check "u1a: exec nạp u1a.elf từ FS (src=fs bytes>0)" "$rlog" '^# product exec: path=/u1a\.elf src=fs bytes=[1-9][0-9]* '
-    report_check "u1a: vifast-rt U-mode chạy, in arena" "$rlog" '^# u1a: rt up heap_bytes=8192$'
-    report_check "u1a: Vec cấp phát qua arena" "$rlog" '^# u1a: vec n=16 sum=376$'
-    report_check "u1a: String + format qua alloc" "$rlog" '^# u1a: alloc-string:376$'
-    report_check "u1a: heap used>0 (alloc thật, không hằng)" "$rlog" '^# u1a: heap used=[1-9][0-9]*/8192$'
-    report_check "u1a: rt done" "$rlog" '^# u1a: rt done$'
-    report_check "u1a: halt sạch sau rt (shell_exit=0)" "$rlog" '^# product halt: shell_exit=0 '
-    if has "$rlog" '^# u1a: alloc fail'; then bad "u1a: có dòng alloc fail (phải cấp được)"; else good "u1a: không alloc fail"; fi
-    if has "$rlog" '^# u1a: panic'; then bad "u1a: có panic trong rt"; else good "u1a: không panic"; fi
-}
-
-# ---------------------------------------------------------------- **KT-343** ca âm từng nhóm
-check_negative_groups() {
-    local nlog="$LOGDIR/kt343-negative-groups.log"
-    boot_and_feed "$nlog" 1 run neg || true
-    report_check "âm meta: history chưa có lệnh ⇒ last rỗng" "$nlog" '^# shell: history last=$'
-    report_check "âm meta: !! chưa có lệnh ⇒ none" "$nlog" '^# shell: !! none$'
-    report_check "âm exec: run đường dẫn lạ ⇒ err có mã" "$nlog" '^# shell: run err=[0-9]+$'
-    report_check "âm exec: runfs đường dẫn lạ ⇒ err có mã" "$nlog" '^# shell: runfs err=[0-9]+$'
-    report_check "âm exec: exec đường dẫn lạ ⇒ err có mã" "$nlog" '^# shell: exec err=[0-9]+$'
-    report_check "âm exec: shell còn sống, chạy ảnh tốt + halt" "$nlog" '^# product halt: shell_exit=0 '
-    if has "$nlog" '^PANIC'; then bad "âm nhóm: có PANIC"; else good "âm nhóm: không PANIC"; fi
-}
-
 # ---------------------------------------------------------------- ca âm: no-net (fail-closed)
 if [ "$NEG" = "no-net" ]; then
     log="$LOGDIR/kt342-no-net.log"
@@ -570,18 +788,30 @@ if [ "$NEG" = "no-netsrv" ]; then
     if has "$log" '^# product net: served='; then bad "no-netsrv: vẫn phục vụ request (đột biến không có răng)"; else good "no-netsrv: kernel không phục vụ ping"; fi
     if has "$log" '^# shell: ping 10\.0\.2\.2 rtt_ms='; then bad "no-netsrv: shell vẫn nhận reply (đột biến không có răng)"; else good "no-netsrv: shell không nhận reply"; fi
     # Các nhánh còn lại (FS + exec) vẫn phải xanh ⇒ chứng minh đột biến chỉ cắt đúng đường netsrv.
+    PV_ON_OK=good
+    PV_ON_BAD=bad
     check_log "$log" no-netsrv
+    PV_ON_OK=""
+    PV_ON_BAD=""
     echo
     echo "# product-riscv64: negative=no-netsrv checks=$CHECKS fails=$FAILS log=$log"
     [ "$FAILS" -eq 0 ] || exit 1
     exit 0
 fi
 
+PV_ON_OK=good
+PV_ON_BAD=bad
 check_log "$log" product
+boot_alias runfs
 check_exec_alias runfs
+boot_alias exec
 check_exec_alias exec
+boot_rt
 check_rt
+boot_negative_groups
 check_negative_groups
+PV_ON_OK=""
+PV_ON_BAD=""
 echo
 echo "# product-riscv64: checks=$CHECKS fails=$FAILS image=$IMAGE log=$log"
 [ "$FAILS" -eq 0 ] || exit 1

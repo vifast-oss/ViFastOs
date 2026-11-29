@@ -9,7 +9,7 @@
 //!     │    ├─ lá 0 = __user_start | P|US        (mã ring 3: đọc + exec, W^X)
 //!     │    └─ lá 1 = __user_stack | P|RW|US|NX  (stack ring 3: đọc + ghi, không exec)
 //!     ├─ TSS.RSP0 ← __syscall_stack_top (stack kernel riêng cho đường vào từ CPL3)
-//!     ├─ iretq: SS=0x23, RSP=USER_STACK_TOP, RFLAGS=0x202 (IF=1), CS=0x1B, RIP=entry
+//!     ├─ iretq: SS=0x1B, RSP=USER_STACK_TOP, RFLAGS=0x202 (IF=1), CS=0x23, RIP=entry
 //!     ↓
 //!   ring 3: ghi/đọc stack user → `int 0x80` DebugPutStr(ptr, len)
 //!     ↑ stub `vifast_isr_syscall` (crate plat): đẩy frame, gọi `syscall_dispatch`
@@ -52,10 +52,11 @@ use vifast_plat_x86_64::syscall_env::{self, X86_64Env};
 use vifast_plat_x86_64::syscall_fast::SYSCALL_FAST_VEC;
 use vifast_plat_x86_64::tss;
 use vifast_plat_x86_64::umode::{
-    resume_rip_offset, user_from_entry, user_rip_ok, SyscallRet, SYSCALL_FAST_FRAME_BYTES,
-    SYSCALL_FRAME_R10, SYSCALL_FRAME_R12, SYSCALL_FRAME_R13, SYSCALL_FRAME_R8, SYSCALL_FRAME_R9,
-    SYSCALL_FRAME_VECTOR, USER_CS, USER_RFLAGS, USER_SS, USER_STACK_TOP, USER_STACK_VA,
-    VSPACE_CODE_VA, VSPACE_PEER_VA, VSPACE_PROBE_VA, VSPACE_STACK_TOP, VSPACE_STACK_VA,
+    resume_rip_offset, rip_in_loaded_user_code, user_from_entry, SyscallRet,
+    SYSCALL_FAST_FRAME_BYTES, SYSCALL_FRAME_R10, SYSCALL_FRAME_R12, SYSCALL_FRAME_R13,
+    SYSCALL_FRAME_R8, SYSCALL_FRAME_R9, SYSCALL_FRAME_VECTOR, USER_CS, USER_RFLAGS, USER_SS,
+    USER_STACK_TOP, USER_STACK_VA, VSPACE_CODE_VA, VSPACE_PEER_VA, VSPACE_PROBE_VA,
+    VSPACE_STACK_TOP, VSPACE_STACK_VA,
 };
 use vifast_plat_x86_64::vspace::VSpace;
 
@@ -560,7 +561,7 @@ pub extern "C" fn syscall_dispatch(
             "# gs: lech cap gs=0x{gs_base_in:x} hart={hart_in} via={} (audit X2: cặp swapgs lệch trước cửa vào; cần 0x0 cho int 0x80, gs_scratch cho syscall)",
             if via_syscall { "syscall" } else { "int80" }
         );
-        asm::halt(6)
+        asm::halt(asm::halt_code::GS_PAIR_AT_ENTRY)
     }
     // `ac` đo **ngay tại đây**, trước mọi `UserAccess` (`stac`): nó là bằng chứng `FMASK` có xoá
     // `RFLAGS.AC` — nếu không, ring 3 đặt `AC = 1` là vô hiệu hoá SMAP cho cả đường kernel.
@@ -572,7 +573,8 @@ pub extern "C" fn syscall_dispatch(
         let _ = crate::cpl3_report(&mut console);
     }
 
-    // TAP 12: lần `int 0x80` **đầu tiên** — đã thật sự vào từ CPL3 (`cs = 0x1B`). In **một** lần,
+    // TAP 12: lần `int 0x80` **đầu tiên** — đã thật sự vào từ CPL3 (`cs = USER_CS` = 0x23 sau
+    // KT-417c; trước đó GDT xếp ngược nên là 0x1B). In **một** lần,
     // không in lại khi `int 0x80` lặp.
     if count == 1 {
         check(&mut console, 12, "umode: ring3 entered", user);
@@ -778,22 +780,22 @@ pub extern "C" fn syscall_dispatch(
                         console,
                         "PANIC: umode: frame resume 0x{frame:x} ngoài [rsp0−{SYSCALL_FAST_FRAME_BYTES}, rsp0=0x{rsp0:x}) — audit X1"
                     );
-                    asm::halt(6)
+                    asm::halt(asm::halt_code::FRAME_OUTSIDE_RSP0)
                 }
                 if resume_off + core::mem::size_of::<u64>() > SYSCALL_FAST_FRAME_BYTES {
                     let _ = writeln!(
                         console,
                         "PANIC: umode: ô resume cửa `syscall` = +{resume_off} ngoài frame {SYSCALL_FAST_FRAME_BYTES} B — audit X1"
                     );
-                    asm::halt(6)
+                    asm::halt(asm::halt_code::FRAME_OUTSIDE_RSP0)
                 }
             }
-            if !user_rip_ok(entry) {
+            if !rip_in_loaded_user_code(entry) {
                 let _ = writeln!(
                     console,
                     "PANIC: umode: entry resume 0x{entry:x} ngoài cửa sổ mã user (audit X3)"
                 );
-                asm::halt(7)
+                asm::halt(asm::halt_code::RESUME_RIP_WINDOW)
             }
             asm::write_u64(frame + resume_off as u64, entry);
             SyscallRet::ok(0)

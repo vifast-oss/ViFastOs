@@ -499,10 +499,50 @@ pub fn read_u8(addr: u64) -> u8 {
 // Dừng máy
 // ---------------------------------------------------------------------------------------------
 
+/// Bảng mã `halt` của ảnh x86_64 — **một** nguồn cho mọi mã đã dùng (NIT-13 của review `KT-417c`).
+///
+/// # Vì sao có bảng này
+///
+/// Trước `KT-408f`, `halt(6)` được dùng cho **ba** nghĩa khác nhau (cặp GS lệch ở cửa vào, frame
+/// resume ngoài `[rsp0−136, rsp0)`, UART RX IRQ chưa sẵn sàng) ⇒ chỉ nhìn mã trong log **không**
+/// phân biệt được lỗi. Runner chỉ thấy "không có dòng halt sạch", còn người đọc log phải đoán.
+///
+/// Bảng này cấp **một mã một nghĩa**; chỗ dùng lấy hằng ở đây thay vì viết số, nên thêm mã mới
+/// không thể trùng mã cũ mà không sửa bảng. `0` vẫn là **đường sạch** (shutdown QEMU mã 0).
+///
+/// # Hợp đồng
+///
+/// * `code == 0` ⇒ ACPI shutdown (runner thấy QEMU thoát 0) — **chỉ** đường thành công.
+/// * `code != 0` ⇒ `cli; hlt` (QEMU treo ⇒ runner ĐỎ) + dòng `PANIC:`/`# gs: lech cap` có tên.
+pub mod halt_code {
+    /// Đường sạch: marker + halt ⇒ ACPI shutdown, QEMU thoát 0.
+    pub const CLEAN: u32 = 0;
+    /// `PANIC:` chung chưa phân loại thêm (vd. không có TCB core cho `int 0x80`).
+    pub const PANIC: u32 = 1;
+    /// Trạng thái không hợp lệ của đường điều khiển (vd. `Switched` ngoài pha core).
+    pub const BAD_STATE: u32 = 2;
+    /// Thao tác đối tượng/trạng thái core thất bại (vd. không chuyển được TCB sang `Running`).
+    pub const CORE_OP_FAILED: u32 = 3;
+    /// Không lấy được `entry` resume sau `Tcb.Suspend(Defer)`.
+    pub const RESUME_ENTRY: u32 = 4;
+    /// [`crate::asm::enter_user`]: cặp `GS.base`/`KERNEL_GS_BASE` lệch **trước** `iretq` (audit X2).
+    pub const GS_PAIR_BEFORE_IRETQ: u32 = 5;
+    /// Cửa vào handler: `GS.base` không đúng cho cửa vừa vào (`int 0x80` ⇒ 0, `syscall` ⇒ scratch).
+    pub const GS_PAIR_AT_ENTRY: u32 = 6;
+    /// `entry` resume nằm ngoài vùng mã user (audit X3).
+    pub const RESUME_RIP_WINDOW: u32 = 7;
+    /// Audit X1: frame resume của cửa `syscall` nằm ngoài `[rsp0 − 136, rsp0)`.
+    pub const FRAME_OUTSIDE_RSP0: u32 = 8;
+    /// `shellpath`: UART RX IRQ chưa sẵn sàng (KT-406) — **không** phải lỗi cặp GS.
+    pub const UART_RX_NOT_READY: u32 = 9;
+}
+
 /// Chờ bộ truyền UART rỗng hẳn (`LSR.TEMT`) — **có trần** [`TX_WAIT_LIMIT`] — rồi:
 ///
 /// - `code == 0`: ACPI shutdown `outw(0x604, 0x2000)` ⇒ QEMU thoát mã 0;
 /// - `code != 0`: **không** shutdown, `cli; hlt` ⇒ QEMU treo ⇒ runner ĐỎ.
+///
+/// Mã khác 0 **phải** lấy từ [`halt_code`] (một mã một nghĩa — NIT-13), không viết số trực tiếp.
 ///
 /// Không bao giờ trả về.
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]

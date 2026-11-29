@@ -9,7 +9,7 @@
 //! - **VA** của trang mã ring 3 và trang stack user ([`USER_CODE_VA`], [`USER_STACK_VA`]) — hai
 //!   VA **canonical nửa thấp** nằm ngoài identity map 1 GiB và ngoài MMIO map 3..4 GiB của ảnh;
 //! - **selector** user code/data ([`USER_CS`], [`USER_SS`]) — lấy từ [`crate::gdt`] (KT-261), không
-//!   chép tay `0x1B`/`0x23`;
+//!   chép tay `0x23`/`0x1B`;
 //! - **`RFLAGS`** cho `iretq` xuống ring 3 ([`USER_RFLAGS`]) — `IF = 1` (bit 9) + bit 1 luôn 1;
 //! - **bố cục frame** của stub `int 0x80` ([`SYSCALL_FRAME_*`]) — khớp **tuyệt đối** với thứ tự
 //!   `push` của stub trong [`crate::asm`] (test host chốt);
@@ -143,39 +143,72 @@ pub const fn is_kernel_cs(cs: u64) -> bool {
 // của ảnh thì lần vào này **đã** từ CPL3 (kernel không bao giờ chạy mã user); nếu nó nằm trong
 // ảnh kernel (identity map/MMIO) thì đây là `syscall` từ CPL0 — lỗi nội bộ phải **halt có tên**.
 
+/// Cửa sổ VA của chương trình **nạp từ ELF** (`shell` `0x7000_0000`, `procsrv` `0x7020_0000`) —
+/// nửa thấp 39-bit, dưới [`VSPACE_BASE`] và trên MMIO của ảnh.
+///
+/// Ở đây (mô-đun **không** theo feature) vì [`rip_in_loaded_user_code`] phải dùng được trên host
+/// test, còn `crate::userload` chỉ có khi bật feature `core`; `userload` **kế thừa** hai hằng này
+/// (const-assert) nên không có hai nguồn.
+pub const ELF_USER_WINDOW_BASE: u64 = 0x7000_0000;
+/// Đỉnh cửa sổ ELF — dưới mọi cửa sổ MMIO của ảnh.
+pub const ELF_USER_WINDOW_END: u64 = 0x7800_0000;
+
 /// Giá trị **sentinel** cho tham số `cs` của cửa `syscall`: cửa này **không có** `CS` để đo.
 ///
 /// `0` không phải selector hợp lệ (null descriptor) nên không thể nhầm với `USER_CS`/`KERNEL_CS`;
 /// stub asm đẩy hằng này (không đẩy `sysret_cs()` — đó chính là tautology của audit X3).
 pub const SYSCALL_FAST_NO_CS: u64 = 0;
 
-/// `true` ⇔ `rip` là VA **canonical nửa thấp** nằm trong một trong hai **cửa sổ mã user** của
-/// ảnh: cửa sổ tĩnh [`USER_CODE_VA`] (đường KT-270/scheduler) và cửa sổ `VSpace` động
-/// [`VSPACE_CODE_VA`] (pha umode/core/product).
+/// `true` ⇔ `rip` là VA **canonical nửa thấp** nằm trong một **vùng mã user đã nạp** của ảnh.
 ///
-/// Kernel **không** bao giờ chạy mã user, nên "RIP trả về nằm trong cửa sổ mã user" là bằng chứng
-/// **đo được** rằng lần vào này đã từ CPL3 — thay cho `is_user_cs(cs)` của cửa `int 0x80`.
-pub const fn user_rip_ok(rip: u64) -> bool {
+/// # Tên và ý niệm (MINOR-6 của review `KT-417c`)
+///
+/// Đây là **`rip_in_loaded_user_code`**: câu hỏi nó trả lời là *"RIP này nằm trong vùng mã user
+/// đã nạp không?"*, **không** phải *"lần vào này đã từ CPL3 không?"* (tên `user_rip_ok` cũ gợi ý
+/// vế thứ hai — mạnh hơn thứ hàm này chứng minh được). Ba vùng:
+///
+/// 1. cửa sổ tĩnh [`USER_CODE_VA`] — đường KT-270/scheduler;
+/// 2. cửa sổ `VSpace` động [`VSPACE_CODE_VA`] — pha umode/core/product;
+/// 3. cửa sổ chương trình nạp từ ELF [`ELF_USER_WINDOW_BASE`]`..`[`ELF_USER_WINDOW_END`]
+///    (`crate::userload::USER_WINDOW_*` kế thừa hai hằng này) — `shell` (`0x7000_0000`) và
+///    `procsrv` (`0x7020_0000`). Thiếu vùng 3 thì hai chương trình CPL3 **hợp lệ** này bị phân
+///    loại `user=0` khi chúng dùng `syscall` (MINOR-6 điểm 2).
+///
+/// # Phụ thuộc SMEP — nói rõ để không ai đọc quá lời
+///
+/// Phép kiểm **độc lập SMEP**: `SMEP` chỉ chặn *kernel thực thi* trang user; bật hay tắt nó,
+/// "RIP nằm trong vùng mã user" vẫn **cùng một nghĩa**. Nhưng chiều ngược lại **không** đúng trên
+/// cấu hình đo: `-cpu qemu64` có `SMEP = 0`, nên kernel gọi `syscall` **từ** một trang user vẫn
+/// cho `true` — khi đó nó là "RIP trong vùng mã user", **không** phải bằng chứng "đã ở ring 3".
+/// Vì vậy đại lượng này chỉ dùng làm **cửa sổ hợp lệ** (fail-closed khi RIP ra ngoài), không dùng
+/// làm chứng cứ bảo mật duy nhất.
+///
+/// # Biên trang
+///
+/// `RCX` của `syscall` là địa chỉ **sau** lệnh ⇒ chấp nhận `rip == code_end` (lệnh `syscall` kết
+/// thúc đúng byte cuối trang). Trước MINOR-6 dùng `<` nên biên này bị từ chối oan.
+pub const fn rip_in_loaded_user_code(rip: u64) -> bool {
     // Canonical nửa thấp: bit 63..48 phải bằng dấu của bit 47 (và ở đây đòi dấu = 0).
     if (rip >> 47) & 1 != 0 || rip >> 48 != 0 {
         return false;
     }
-    let in_static = rip >= USER_CODE_VA && rip < USER_CODE_VA + USER_CODE_BYTES;
-    let in_vspace = rip >= VSPACE_CODE_VA && rip < VSPACE_CODE_VA + USER_CODE_BYTES;
-    in_static || in_vspace
+    let in_static = rip >= USER_CODE_VA && rip <= USER_CODE_VA + USER_CODE_BYTES;
+    let in_vspace = rip >= VSPACE_CODE_VA && rip <= VSPACE_CODE_VA + USER_CODE_BYTES;
+    let in_elf_window = rip >= ELF_USER_WINDOW_BASE && rip < ELF_USER_WINDOW_END;
+    in_static || in_vspace || in_elf_window
 }
 
 /// `true` ⇔ lần vào handler này **đã** từ ring 3, đo bằng **đại lượng thật của từng cửa**:
 ///
 /// * cửa `int 0x80` (`via_syscall == false`): `cs` do **CPU** đẩy vào frame ⇒ `is_user_cs(cs)`;
 /// * cửa `syscall` (`via_syscall == true`): **không** có `cs` (phải là [`SYSCALL_FAST_NO_CS`]) ⇒
-///   suy từ `rip` ([`user_rip_ok`]).
+///   suy từ `rip` ([`rip_in_loaded_user_code`]).
 ///
 /// Cửa nhanh mà lại truyền một selector user (hằng `sysret_cs()`) ⇒ `false`: đó là tự khai, không
 /// phải bằng chứng (audit X3).
 pub const fn user_from_entry(via_syscall: bool, cs: u64, rip: u64) -> bool {
     if via_syscall {
-        cs == SYSCALL_FAST_NO_CS && user_rip_ok(rip)
+        cs == SYSCALL_FAST_NO_CS && rip_in_loaded_user_code(rip)
     } else {
         is_user_cs(cs)
     }

@@ -38,9 +38,17 @@ use vifast_elf::ElfError;
 /// của ảnh không phủ vùng này (nên kernel không vô tình đọc/ghi cùng PA), MMIO/ECAM cũng không
 /// giao. Ba ảnh chương trình được link cách nhau 2 MiB (`shell` 0x7000_0000, `procsrv`
 /// 0x7020_0000) để một segment mọc thêm không đè ảnh kế.
-pub const USER_WINDOW_BASE: u64 = 0x7000_0000;
+/// **KT-408f (MINOR-6)** — kế thừa hằng của [`crate::umode`] để `rip_in_loaded_user_code` (mô-đun
+/// không theo feature) và loader dùng **một** nguồn; const-assert dưới đây làm lệch thành lỗi
+/// biên dịch, không phải sai âm thầm.
+pub const USER_WINDOW_BASE: u64 = crate::umode::ELF_USER_WINDOW_BASE;
 /// Đỉnh cửa sổ — dưới mọi cửa sổ MMIO của ảnh.
-pub const USER_WINDOW_END: u64 = 0x7800_0000;
+pub const USER_WINDOW_END: u64 = crate::umode::ELF_USER_WINDOW_END;
+
+const _: () = assert!(
+    USER_WINDOW_BASE == 0x7000_0000 && USER_WINDOW_END == 0x7800_0000,
+    "cửa sổ ELF đổi ⇒ cập nhật cả rip_in_loaded_user_code (umode)"
+);
 
 /// VA ring KT-69 mà shell dùng chung mọi arch (`shell.rs::VA_CON_RING`).
 pub const RING_VA: u64 = 0x4300_0000;

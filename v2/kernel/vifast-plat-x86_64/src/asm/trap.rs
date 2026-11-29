@@ -596,8 +596,18 @@ pub fn probe_unknown_resume() -> u64 {
 /// 2. nếu khác [`crate::syscall_fast::USER_GS_BASE`] ⇒ đúng **một** `swapgs` (đường `int 0x80`
 ///    không lật GS ⇒ điều kiện này **không** swap, nếu không sẽ lật sai chiều);
 /// 3. đọc lại **cả hai** MSR và **halt có tên** nếu cặp không đúng
-///    ([`crate::syscall_fast::user_gs_pair_ok`]) — `halt(5)` (runner đỏ vì thiếu marker/halt
-///    sạch), không để ring 3 chạy với `GS.base`/`KERNEL_GS_BASE` của kernel hay của hart khác.
+///    ([`crate::syscall_fast::user_gs_pair_ok`]) — `halt_code::GS_PAIR_BEFORE_IRETQ`
+///    (runner đỏ vì thiếu marker/halt sạch), không để ring 3 chạy với
+///    `GS.base`/`KERNEL_GS_BASE` của kernel hay của hart khác.
+///
+/// # Chi phí đo được (NIT-14 của review `KT-417c`)
+///
+/// Hai `rdmsr` của bước 3 (`IA32_GS_BASE` đọc lại + `IA32_KERNEL_GS_BASE`) nằm trên **mọi** lần
+/// vào user: đường `Exit` của mọi syscall, lần vào shell/core. Ước lượng ~vài trăm chu kỳ/lần —
+/// **chưa** đo trong T1/T2 (`KT-417c`). Không sai, chỉ ghi lại chỗ này: nếu sau này có hồi quy số
+/// đo hot-path, phép đọc lại thứ nhất **có thể** bỏ (giá trị sau `swapgs` có điều kiện đã biết =
+/// `USER_GS_BASE`), còn phép đọc `KERNEL_GS_BASE` là **bằng chứng** của audit X2 vòng 2 (không
+/// suy đoán từ trạng thái đã ghi) nên phải giữ trừ khi có phép kiểm khác thay thế.
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
 pub fn enter_user(entry: u64, stack_top: u64, rflags: u64) -> ! {
     // (1)+(2) chuẩn hoá cặp GS **trước** khi dựng frame `iretq`.
@@ -613,7 +623,7 @@ pub fn enter_user(entry: u64, stack_top: u64, rflags: u64) -> ! {
     let hart = crate::ipi::current_hart().unwrap_or(0);
     if !crate::syscall_fast::user_gs_pair_ok(gs_base, kernel_gs_base, hart) {
         // Không có `Console` ở tầng asm ⇒ halt mã riêng: runner thấy **không** có dòng halt sạch.
-        crate::asm::halt(5)
+        crate::asm::halt(crate::asm::halt_code::GS_PAIR_BEFORE_IRETQ)
     }
     // SAFETY: GDT/IDT/TSS đã nạp; `entry`/`stack_top` trỏ trang user đã map `US = 1`; `rflags`
     // dựng bởi `crate::umode::USER_RFLAGS`. `iretq` hạ đặc quyền và **không** trả về.

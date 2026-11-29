@@ -256,6 +256,58 @@ pub const fn efer_ok(efer: u64) -> bool {
     efer & EFER_SCE != 0 && efer & EFER_NXE != 0 && efer & EFER_LME != 0
 }
 
+/// `true` ⇔ `va` là **địa chỉ canonical** (bit 63..48 toàn bằng bit 47).
+///
+/// `LSTAR`/RIP mà `sysretq` trả về **phải** canonical: không canonical ⇒ `#GP` (SDM Vol 2B
+/// "SYSRET") — chỉ lộ ra khi boot, nên bất biến này được pin ở test host (audit G10).
+pub const fn is_canonical(va: u64) -> bool {
+    let hi = va >> 47;
+    hi == 0 || hi == 0x1_FFFF
+}
+
+/// Bộ giá trị MSR mà [`init`] ghi cho **một** hart — **thuần**, host kiểm được (audit G10,
+/// bất biến 5: "MSR là per-hart").
+///
+/// # Vì sao phải tách khỏi [`init`]
+///
+/// `init` trên host là `unimplemented!()` (không có MSR của khách), nên bất biến "mỗi hart có
+/// `KERNEL_GS_BASE` = scratch **của chính nó**, `rsp0` của chính nó" trước đây **không** có phép
+/// kiểm nào: một bản sửa dùng `gs_scratch(0)`/`rsp0` của hart 0 cho mọi hart sẽ làm `syscall` trên
+/// hart phụ dùng stack của hart 0 (hỏng ngay khi `-smp 4`) mà 8 test host cũ vẫn xanh. Tách
+/// "quyết định giá trị" (hàm này) khỏi "ghi MSR" ([`init`]) cho phép test host đối chiếu **từng
+/// hart** với cùng nguồn giá trị mà đường bare-metal dùng.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MsrPlan {
+    /// `IA32_GS_BASE` — ring 3 chạy với [`USER_GS_BASE`].
+    pub gs_base: u64,
+    /// `IA32_KERNEL_GS_BASE` — scratch **per-hart** ([`gs_scratch`]).
+    pub kernel_gs_base: u64,
+    /// `IA32_STAR` — [`star_value`].
+    pub star: u64,
+    /// `IA32_LSTAR` — địa chỉ stub `syscall` (canonical, khác 0).
+    pub lstar: u64,
+    /// `IA32_FMASK` — [`fmask_value`].
+    pub fmask: u64,
+    /// `gs:[GS_OFF_RSP0]` — `RSP0` mà stub `syscall` nạp cho hart này.
+    pub rsp0: u64,
+}
+
+/// Giá trị MSR đúng cho `hart` — **nguồn duy nhất** của [`init`] (và của test host).
+///
+/// `lstar` là tham số (không phải hằng) để hàm thuần: trên bare-metal caller truyền địa chỉ stub
+/// `vifast_isr_syscall_fast`, trên host test truyền một địa chỉ canonical giả.
+pub fn msr_plan(hart: usize, rsp0: u64, lstar: u64) -> MsrPlan {
+    assert!(hart < MAX_HARTS, "hart {hart} ngoài MAX_HARTS");
+    MsrPlan {
+        gs_base: USER_GS_BASE,
+        kernel_gs_base: gs_scratch(hart),
+        star: star_value(),
+        lstar,
+        fmask: fmask_value(),
+        rsp0,
+    }
+}
+
 /// `true` ⇔ `mask` có đủ năm bit phải xoá khi vào kernel (bắt buộc có `AC`).
 pub const fn fmask_ok(mask: u64) -> bool {
     mask & RFLAGS_AC != 0
@@ -287,27 +339,30 @@ extern "C" {
 /// Gọi **một lần cho mỗi hart** (BSP ở `main.rs`/`umode::run`, AP ở `smp.rs`).
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
 pub fn init(hart: usize, rsp0: u64) {
-    assert!(hart < MAX_HARTS, "hart {hart} ngoài MAX_HARTS");
-    set_kernel_stack(hart, rsp0);
+    // **Một nguồn giá trị** (audit G10, bất biến 5): `msr_plan` là hàm **thuần** mà test host
+    // đối chiếu **từng hart**; `init` chỉ ghi kết quả của nó.
+    let plan = msr_plan(hart, rsp0, vifast_isr_syscall_fast as *const () as u64);
+    set_kernel_stack(hart, plan.rsp0);
     // GS: **kernel** dùng scratch, **user** dùng [`USER_GS_BASE`] (0 — không có TLS ở ring 3).
     // `swapgs` đảo hai ô MSR; "đang ở kernel" ⇔ `GS.base == gs_scratch(hart)`.
-    asm::write_msr(MSR_IA32_GS_BASE, USER_GS_BASE);
-    asm::write_msr(MSR_IA32_KERNEL_GS_BASE, gs_scratch(hart));
-    asm::write_msr(MSR_IA32_STAR, star_value());
-    asm::write_msr(MSR_IA32_LSTAR, vifast_isr_syscall_fast as *const () as u64);
-    asm::write_msr(MSR_IA32_FMASK, fmask_value());
+    asm::write_msr(MSR_IA32_GS_BASE, plan.gs_base);
+    asm::write_msr(MSR_IA32_KERNEL_GS_BASE, plan.kernel_gs_base);
+    asm::write_msr(MSR_IA32_STAR, plan.star);
+    asm::write_msr(MSR_IA32_LSTAR, plan.lstar);
+    asm::write_msr(MSR_IA32_FMASK, plan.fmask);
     // **Đọc-sửa-ghi** `EFER`: giữ `LME`/`NXE` đang bật (ghi đè mất `NXE` = mất W^X).
     let efer = asm::read_msr(MSR_IA32_EFER);
     asm::write_msr(MSR_IA32_EFER, efer_with_sce(efer));
 }
 
 /// Đọc lại 4 MSR + `EFER` **và** `IA32_GS_BASE` của hart **hiện tại** — bằng chứng "đã ghi thật"
-/// in vào log ảnh.
+/// in vào log ảnh (5 ô, thứ tự `(efer, star, fmask, kernel_gs_base, gs_base)`).
 ///
-/// Trả `(efer, star, fmask, kernel_gs_base, gs_base)`: `lstarcs` = `CS` mà `SYSRET` sẽ nạp, suy
-/// từ `STAR` **đọc lại** (không phải hằng) ⇒ dòng log chứng minh `STAR` trên CPU đúng thứ
-/// `sysret_cs()` cần. `gs_base` là ô mà stub asm **giả định** = 0 khi `swapgs` (audit X6): đọc lại
-/// là cách duy nhất chứng minh "stub sẽ ghi vào `GS_SCRATCH`" ngay lần `syscall` đầu.
+/// **NIT-12 (KT-417c)** — doc này trước đây còn tên ô thứ tư của tuple 4 cũ (`lstarcs`); nay tuple
+/// là **5** ô: `star` là giá trị `IA32_STAR` **đọc lại** (không phải hằng) ⇒ dòng log chứng minh
+/// CPU nhận đúng `STAR` mà [`sysret_cs`]/[`sysret_ss`] suy ra `CS`/`SS` cho `sysretq`;
+/// `gs_base` là ô mà stub asm **giả định** = 0 khi `swapgs` (audit X6) — đọc lại là cách duy nhất
+/// chứng minh "stub sẽ ghi vào `GS_SCRATCH`" ngay lần `syscall` đầu.
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
 pub fn readback() -> (u64, u64, u64, u64, u64) {
     let efer = asm::read_msr(MSR_IA32_EFER);

@@ -21,6 +21,12 @@
 #   measure_lock_is_held          **chỉ đọc**: 0 = đang có khoá SỐNG (hoặc owner không đọc được
 #                                 ⇒ fail-closed), 1 = trống/stale. KHÔNG giành, KHÔNG phá stale,
 #                                 KHÔNG tạo gì — dùng cho lớp 2 của khoá (T1/T0, D2-248).
+#   measure_lock_delegation_ok    **chỉ đọc** (KT-408f/G1): 0 = `V2_MEASURE_LOCK_DELEGATED_BY`
+#                                 **khớp** PID chủ khoá thật đọc từ `owner`; 1 = không có biến, PID
+#                                 sai/không phải số, không có khoá, hoặc không đọc được owner.
+#                                 Dùng cho runner **con** của một cổng đang giữ khoá: chỉ cho qua
+#                                 khi PID được uỷ quyền đúng là PID chủ khoá THẬT — env rỗng/sai
+#                                 PID ⇒ vẫn TỪ CHỐI (không biến khoá thành dấu cao su).
 #
 # Cờ thoát hiểm **duy nhất** (phải in cảnh báo to): `V2_MEASURE_LOCK=off` — chỉ dùng khi chạy
 # trên máy khác/không có khoá (bằng chứng **không** hợp lệ nếu có tiến trình khác cùng đo).
@@ -42,7 +48,8 @@
 #
 # # Selftest
 #
-#   bash v2/tools/measure-lock.sh --selftest     # 13 ca (8 gốc + 4 is_held + 1 release-khi-off), KHÔNG chạm khoá thật
+#   bash v2/tools/measure-lock.sh --selftest     # 17 ca (8 gốc + 4 is_held + 1 release-khi-off
+#                                                #        + 4 uỷ quyền), KHÔNG chạm khoá thật
 #   bash v2/tools/measure-lock.sh status
 #   bash v2/tools/measure-lock.sh acquire "<nhãn>"   # giữ tới khi tiến trình thoát (stale tự phá)
 #   bash v2/tools/measure-lock.sh release
@@ -287,6 +294,25 @@ measure_lock_holder_label() {
     return 0
 }
 
+# **KT-408f (G1)** — uỷ quyền **chỉ đọc** cho runner con của một cổng đang giữ khoá.
+#
+# Bối cảnh: `gate --fast`/`nightly` giữ khoá máy đo rồi gọi runner sản phẩm. Runner trước đây
+# **chỉ** đọc khoá nên TỪ CHỐI ĐO (đúng G1: bước 88 đỏ sau 95 ms). Cổng nay export
+# `V2_MEASURE_LOCK_DELEGATED_BY=<pid chủ khoá>`; runner chỉ được chạy khi biến này **khớp** PID chủ
+# khoá **thật** — đọc từ chính tệp `owner` mà lớp 1 đã ghi. Env rỗng/sai/rác ⇒ 1 (vẫn TỪ CHỐI):
+# không có đường "đặt biến là qua", nên không nới lớp bảo vệ "một phép đo một chủ".
+measure_lock_delegation_ok() {
+    local want="${V2_MEASURE_LOCK_DELEGATED_BY:-}"
+    # Rỗng ⇒ không có uỷ quyền (đây là ca âm bắt buộc của G1).
+    [ -n "$want" ] || return 1
+    case "$want" in *[!0-9]*) return 1 ;; esac
+    # Không có khoá sống ⇒ không có gì để uỷ quyền (runner đọc khoá, không giữ).
+    [ -d "$ML_LOCK_DIR" ] || return 1
+    ml_read_owner || return 1
+    [ "$want" = "$ML_OP" ] || return 1
+    return 0
+}
+
 # ---------------------------------------------------------------- selftest (không chạm khoá thật)
 measure_lock_selftest() {
     local tmp ca=0 fails=0 out rc spid
@@ -456,6 +482,47 @@ measure_lock_selftest() {
     wait "$spid" 2>/dev/null || true
     rm -rf "$ML_LOCK_DIR" 2>/dev/null || true
 
+    # **KT-408f (G1)** — bốn ca **bắt buộc** cho uỷ quyền khoá (runner sản phẩm chỉ đọc khoá):
+    #   (14) owner sống nhưng env RỖNG ⇒ 1 (vẫn TỪ CHỐI);
+    #   (15) env = PID **khác** chủ khoá ⇒ 1 (PID sai không được qua);
+    #   (16) env = **đúng** PID chủ khoá ⇒ 0 (cổng uỷ quyền hợp lệ);
+    #   (17) env không phải số ⇒ 1 (fail-closed, không đoán).
+    sleep 30 &
+    spid=$!
+    mkdir -p "$ML_LOCK_DIR" || _ml_bad "không tạo được khoá giả (uỷ quyền)"
+    printf '%s:%s:%s:%s\n' "$spid" "host-gia" "$(ml_now)" "chu-uy-quyen" >"$ML_LOCK_DIR/owner"
+    unset V2_MEASURE_LOCK_DELEGATED_BY 2>/dev/null || true
+    if ! measure_lock_delegation_ok; then
+        _ml_ok "uỷ quyền: env RỖNG ⇒ KHÔNG qua (vẫn TỪ CHỐI ĐO)"
+    else
+        _ml_bad "uỷ quyền: env rỗng lại được coi là hợp lệ"
+    fi
+    if ! V2_MEASURE_LOCK_DELEGATED_BY="$((spid + 1))" measure_lock_delegation_ok; then
+        _ml_ok "uỷ quyền: PID SAI ($((spid + 1)) ≠ chủ $spid) ⇒ KHÔNG qua"
+    else
+        _ml_bad "uỷ quyền: PID sai lại được coi là hợp lệ"
+    fi
+    if V2_MEASURE_LOCK_DELEGATED_BY="$spid" measure_lock_delegation_ok; then
+        _ml_ok "uỷ quyền: PID ĐÚNG chủ khoá ($spid) ⇒ qua (cổng uỷ quyền hợp lệ)"
+    else
+        _ml_bad "uỷ quyền: PID đúng chủ khoá lại bị từ chối"
+    fi
+    if ! V2_MEASURE_LOCK_DELEGATED_BY="${spid}x" measure_lock_delegation_ok; then
+        _ml_ok "uỷ quyền: env không phải số ⇒ KHÔNG qua (fail-closed)"
+    else
+        _ml_bad "uỷ quyền: env rác lại được coi là hợp lệ"
+    fi
+    # Sau khi nhả khoá thật (chủ biến mất) ⇒ uỷ quyền cũng không còn hiệu lực.
+    rm -rf "$ML_LOCK_DIR" 2>/dev/null || true
+    if ! V2_MEASURE_LOCK_DELEGATED_BY="$spid" measure_lock_delegation_ok; then
+        _ml_ok "uỷ quyền: không có khoá ⇒ PID cũ không qua (không tự tạo khoá)"
+    else
+        _ml_bad "uỷ quyền: không có khoá mà vẫn coi là hợp lệ"
+    fi
+    unset V2_MEASURE_LOCK_DELEGATED_BY 2>/dev/null || true
+    kill "$spid" 2>/dev/null || true
+    wait "$spid" 2>/dev/null || true
+
     rm -rf "$tmp" 2>/dev/null || true
 
     echo
@@ -472,7 +539,7 @@ ml_usage() {
   bash v2/tools/measure-lock.sh acquire "<nhãn>"   # giữ khoá tới khi tiến trình thoát
   bash v2/tools/measure-lock.sh release            # chỉ xoá nếu đúng PID của mình
   bash v2/tools/measure-lock.sh status             # ai đang giữ, từ bao lâu
-  bash v2/tools/measure-lock.sh --selftest         # 13 ca, không chạm khoá thật
+  bash v2/tools/measure-lock.sh --selftest         # 18 ca, không chạm khoá thật
   # env: V2_MEASURE_LOCK_DIR (mặc định $TMPDIR/vifast-measure.lock),
   #      V2_MEASURE_LOCK_MAX_AGE (mặc định 21600 s = 6 giờ),
   #      V2_MEASURE_LOCK=off (thoát hiểm — in cảnh báo to)

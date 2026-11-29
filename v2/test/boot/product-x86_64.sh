@@ -41,6 +41,9 @@ V2_ROOT="$(cd "$HERE/../.." && pwd)"
 . "$HERE/lib/product-scenario.sh"
 # shellcheck source=/dev/null
 . "$HERE/build-rev.sh"
+# **KT-408f (G1)** — bộ kiểm log thuần dùng chung (đường chạy thật **và** `--red-selftest`).
+# shellcheck source=/dev/null
+. "$HERE/lib/log-check.sh"
 MANIFEST="$V2_ROOT/kernel/Cargo.toml"
 BUDGET="$HERE/budget-x86_64.sh"
 TARGET="x86_64-unknown-none"
@@ -50,6 +53,7 @@ IMG_DIR="${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}/$TARGET/release"
 IMAGE=""
 FEATURES="product-shell"
 NEG=""
+RED_SELFTEST=""
 X64_CPU="${V2_X64_CPU:-qemu64}"
 TIMEOUT_DS=400
 READY_DS=200
@@ -75,7 +79,11 @@ bad() {
 usage() {
     cat <<'EOF'
 Dùng: bash v2/test/boot/product-x86_64.sh [--image <ảnh>] [--features <ds>]
-                                         [--negative minimal] [--print-logdir] [--help]
+                                         [--negative minimal] [--red-selftest]
+                                         [--print-logdir] [--help]
+
+  --red-selftest  0 QEMU/0 build: validator chạy trên fixture log TỐT (phải xanh) và log HỎNG
+                  (phải đỏ **đúng lý do**) — khuôn `hardening-max.sh`.
 EOF
 }
 
@@ -84,6 +92,7 @@ while [ $# -gt 0 ]; do
         --image) IMAGE="${2:-}"; shift 2 ;;
         --features) FEATURES="${2:-}"; shift 2 ;;
         --negative) NEG="${2:-}"; shift 2 ;;
+        --red-selftest) RED_SELFTEST=1; shift ;;
         --print-logdir) echo "$LOGDIR"; exit 0 ;;
         -h | --help) usage; exit 0 ;;
         *) die "tham số lạ: $1" ;;
@@ -95,15 +104,105 @@ case "$NEG" in '' | minimal) ;; *) die "--negative phải là 'minimal' (hoặc 
 [ -f "$BUDGET" ] || die "không thấy $BUDGET"
 
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+
+# ---------------------------------------------------------------- **KT-408f (G1)** validator
+# **Thuần** (không QEMU/không build): `$2` = digest ELF kỳ vọng cho `# conf image:` (D2-80); rỗng ⇒
+# bỏ phép kiểm đó (chế độ `--red-selftest` **luôn** truyền một digest giả để phép kiểm có răng).
+check_product_log() { # <log> [digest-kỳ-vọng]
+    local log="$1" digest="${2:-}"
+    pv_reset
+    pv_external "kịch bản chung 3 arch: help/echo/ps/exit đủ evidence" product_scenario_check "$log"
+    pv_external "uart: COM1 RX IRQ thật" product_uart_irq_check "$log"
+    pv_need "$log" "core: Machine trong ảnh (in_image=1 healthy=1)" '^# core: .* in_image=1 .*healthy=1$'
+    pv_count_eq "$log" "marker đúng 1 lần" '^# viFastOs x86_64: boot ok$' 1
+    pv_need "$log" "halt sạch (ACPI shutdown)" '^# viFastOs x86_64: halt$'
+    pv_absent "$log" "D2-08: 0 dấu vết harness trong log" '^(TAP version 13|not ok|ok [0-9]+ - |1\.[0-9]+)'
+    pv_need "$log" "build identity: '# build: algo=kt134-v5 …'" '^# build: algo=kt134-v5 '
+    if [ -n "$digest" ]; then
+        pv_need "$log" "D2-80: '# conf image:' khớp hash ELF của ảnh vừa boot" "^# conf image: ${digest}\$"
+    fi
+    pv_result
+}
+
+# Digest **giả** của chế độ fixture — cùng khuôn dòng kernel in (`image_digest.py`).
+X64_FIXTURE_DIGEST="sha256=1111111111111111111111111111111111111111111111111111111111111111 size=12345"
+
+x86_64_good_log() { # <tệp>
+    cat >"$1" <<LOG
+shell>
+# uart: com1 rx irq=4 ring=64 ok=1
+# shell: help cmds=9
+# shell: echo KT406
+# shell: ps n=2
+  pid=1 state=Running
+  pid=2 state=Ready
+# shell: exit code=0
+# uart: irq=4 rx=42 drops=0 ring=64 ok=1
+# core: Machine in_image=1 healthy=1
+# build: algo=kt134-v5 head=4fc8c3c8 inputs=b15fc2f6 dirty=0
+# conf image: $X64_FIXTURE_DIGEST
+# viFastOs x86_64: boot ok
+# viFastOs x86_64: halt
+LOG
+}
+
+red_selftest() {
+    local tmp ca=0 fails=0
+    tmp="$(mktemp -d "${TMPDIR:-/tmp}/product-x64-selftest.XXXXXX")" || return 2
+    _ok() { ca=$((ca + 1)); echo "ok $ca - $1"; }
+    _bad() { ca=$((ca + 1)); fails=$((fails + 1)); echo "not ok $ca - $1"; }
+    PV_ON_OK=""
+    PV_ON_BAD=""
+    x86_64_good_log "$tmp/good.log"
+    if check_product_log "$tmp/good.log" "$X64_FIXTURE_DIGEST"; then
+        _ok "dương: log tốt ⇒ XANH (validator không đỏ oan)"
+    else
+        _bad "dương: log tốt bị ĐỎ oan — $PV_REASON"
+    fi
+    mk() { # <tên> <biểu thức sed> <lý-do-kỳ-vọng>
+        local log="$tmp/$1.log"
+        sed "$2" "$tmp/good.log" >"$log" 2>/dev/null
+        if check_product_log "$log" "$X64_FIXTURE_DIGEST"; then
+            _bad "âm ($1): log hỏng mà validator vẫn XANH"
+        elif printf '%s' "$PV_REASON" | grep -qF -- "$3"; then
+            _ok "âm ($1): ĐỎ đúng lý do — $PV_REASON"
+        else
+            _bad "âm ($1): ĐỎ nhưng lý do SAI: $PV_REASON"
+        fi
+    }
+    mk 'marker-2-lan' 's/^# viFastOs x86_64: halt$/# viFastOs x86_64: boot ok\n# viFastOs x86_64: halt/' 'marker đúng 1 lần'
+    mk 'thieu-halt' '/^# viFastOs x86_64: halt/d' 'halt sạch'
+    mk 'core-healthy-0' 's/in_image=1 healthy=1/in_image=1 healthy=0/' 'core: Machine'
+    mk 'co-tap' 's/^# viFastOs x86_64: halt$/ok 3 - gia\n# viFastOs x86_64: halt/' 'D2-08'
+    mk 'build-sai' 's/^# build: algo=kt134-v5 /# build: algo=kt134-v4 /' 'build identity'
+    mk 'thieu-exit-shell' '/^# shell: exit code=0$/d' 'kịch bản chung'
+    mk 'uart-drops' 's/irq=4 rx=42 drops=0/irq=4 rx=42 drops=1/' 'uart: COM1'
+    mk 'digest-lech' 's/^# conf image: /# conf image: 2222/' 'D2-80'
+    mk 'thieu-digest' '/^# conf image: /d' 'D2-80'
+    echo
+    echo "# product-x86_64.sh --red-selftest: $((ca - fails))/$ca ca đúng như phải"
+    rm -rf "$tmp" 2>/dev/null || true
+    [ "$fails" -eq 0 ]
+}
+
+if [ "$RED_SELFTEST" = "1" ]; then
+    red_selftest
+    exit $?
+fi
 mkdir -p "$LOGDIR" || die "không tạo được logdir $LOGDIR"
 QEMU="$(command -v qemu-system-x86_64 || true)"
 [ -n "$QEMU" ] || die "không có qemu-system-x86_64"
 
 # shellcheck source=/dev/null
 . "$V2_ROOT/tools/measure-lock.sh"
-if measure_lock_is_held; then
+# **KT-408f (G1)** — uỷ quyền khoá: chỉ cho qua khi `V2_MEASURE_LOCK_DELEGATED_BY` **khớp** PID chủ
+# khoá thật; env rỗng/sai PID ⇒ vẫn TỪ CHỐI ĐO (exit 3).
+if measure_lock_is_held && ! measure_lock_delegation_ok; then
     echo "# product-x86_64.sh: TỪ CHỐI ĐO — máy đo đang giữ khoá (T2/soak của Lead)" >&2
     exit 3
+fi
+if measure_lock_is_held; then
+    echo "# product-x86_64.sh: dùng khoá của chủ pid=${V2_MEASURE_LOCK_DELEGATED_BY} (uỷ quyền qua V2_MEASURE_LOCK_DELEGATED_BY)" >&2
 fi
 
 build_image() { # $1 = danh sách feature (rỗng = ảnh tối giản), $2 = log
@@ -119,6 +218,7 @@ build_image() { # $1 = danh sách feature (rỗng = ảnh tối giản), $2 = lo
 
 has() { LC_ALL=C grep -a -q -E "$2" "$1" 2>/dev/null; }
 rev_line() { LC_ALL=C grep -am1 '^# build: ' "$1" 2>/dev/null || true; }
+
 
 # ---------------------------------------------------------------- 1) ảnh sản phẩm-shell
 echo "# build ảnh SẢN PHẨM-SHELL x86_64 ($TARGET, release, features=$FEATURES)"
@@ -213,51 +313,21 @@ else
     good "boot: ảnh sản phẩm-shell chạy hết kịch bản chung qua UART stdin"
 fi
 
-scenario_out="$(product_scenario_check "$PS_LOG")"
-if [ -z "$scenario_out" ]; then
-    good "kịch bản chung 3 arch: help/echo/ps/exit đủ evidence"
-else
-    bad "kịch bản chung: $(printf '%s' "$scenario_out" | tr '\n' ' ')"
-fi
-
-uart_out="$(product_uart_irq_check "$PS_LOG")"
-if [ -z "$uart_out" ]; then
-    good "uart: COM1 RX IRQ thật — $(LC_ALL=C grep -aE '^# uart: irq=[0-9]+ ' "$PS_LOG" | tail -1)"
-else
-    bad "uart: $(printf '%s' "$uart_out" | tr '\n' ' ')"
-fi
-
-if has "$PS_LOG" '^# core: .* in_image=1 .*healthy=1$'; then
-    good "core: Machine trong ảnh (in_image=1 healthy=1)"
-else
-    bad "core: thiếu '# core: … in_image=1 … healthy=1'"
-fi
-N_MARK="$(LC_ALL=C grep -acx '# viFastOs x86_64: boot ok' "$PS_LOG" 2>/dev/null || true)"
-[ "${N_MARK:-0}" -eq 1 ] && good "marker đúng 1 lần" || bad "marker ${N_MARK:-0} lần (cần đúng 1)"
-if LC_ALL=C grep -aqx '# viFastOs x86_64: halt' "$PS_LOG"; then
-    good "halt sạch (ACPI shutdown)"
-else
-    bad "thiếu dòng '# viFastOs x86_64: halt'"
-fi
-if LC_ALL=C grep -aEq '^(TAP version 13|not ok|ok [0-9]+ - |1\.\.[0-9]+)' "$PS_LOG"; then
-    bad "log sản phẩm chứa dấu vết harness (D2-08)"
-else
-    good "D2-08: 0 dấu vết harness trong log"
-fi
-if has "$PS_LOG" '^# build: algo=kt134-v5 '; then
-    good "build identity: $(rev_line "$PS_LOG")"
-else
-    bad "thiếu dòng '# build: algo=…' của ảnh"
-fi
+# **KT-408f (G1)** — validator **thuần** (cùng hàm mà `--red-selftest` kiểm bằng fixture).
 # D2-80: dòng `# conf image:` do **kernel** in phải khớp hash ELF của **đúng** ảnh vừa boot.
 PY="$(command -v python3.12 || command -v python3 || true)"
+DIGEST_LINE=""
 if [ -n "$PY" ]; then
     DIGEST_LINE="$("$PY" "$V2_ROOT/test/conformance/image_digest.py" "$PS_IMAGE" 2>/dev/null || true)"
-    if [ -n "$DIGEST_LINE" ] && LC_ALL=C grep -aqx "# conf image: $DIGEST_LINE" "$PS_LOG"; then
-        good "D2-80: '# conf image:' khớp hash ELF của ảnh vừa boot"
-    else
-        bad "D2-80: '# conf image:' không khớp ELF (cần '$DIGEST_LINE')"
-    fi
+fi
+PV_ON_OK=good
+PV_ON_BAD=bad
+check_product_log "$PS_LOG" "$DIGEST_LINE" || true
+PV_ON_OK=""
+PV_ON_BAD=""
+echo "# product-x86_64: build identity: $(rev_line "$PS_LOG")"
+if [ -z "$PY" ]; then
+    echo "# product-x86_64: không có python3 — BỎ phép kiểm D2-80 ('# conf image:')" >&2
 fi
 
 # ---------------------------------------------------------------- 3) ca âm: ảnh tối giản KHÔNG có shell
