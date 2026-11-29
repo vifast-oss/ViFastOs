@@ -96,7 +96,11 @@ static DRAINED: AtomicU64 = AtomicU64::new(0);
 static EMPTY: AtomicU64 = AtomicU64::new(0);
 
 /// Hart **đang chạy** theo `MPIDR_EL1` (cùng định nghĩa với `smp::hart_index`).
-fn current_hart() -> Option<usize> {
+///
+/// `pub(crate)` từ KT-424: `pl011::write_str` chọn **buffer dòng theo hart** bằng đúng helper này
+/// — **một** nguồn cho "hart hiện tại", không chép lại biểu thức `MPIDR_EL1 → hart_index`
+/// (D2-110A).
+pub(crate) fn current_hart() -> Option<usize> {
     crate::smp::hart_index(crate::asm::read_mpidr_el1())
 }
 

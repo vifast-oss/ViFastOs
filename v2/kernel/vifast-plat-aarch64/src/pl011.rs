@@ -15,6 +15,37 @@
 //! bỏ qua, không báo lỗi) ⇒ boot in thiếu dòng mà không ai biết. Vì vậy `write_byte` **chờ**
 //! `FR.TXFF` clear trước khi ghi `DR`, có **trần** vòng chờ để UART hỏng không treo boot.
 //!
+//! # Ghi dòng **nguyên tử** giữa các hart — KT-424
+//!
+//! Soak aarch64 1.000 boot (2026-11-29) có **một** boot đỏ: dòng evidence
+//! `# tlbi: shootdown … ok=1` bị chẻ bởi `# ipi: mailbox empty` của handler IPI ở hart khác, vì
+//! `write_str` cũ ghi **từng byte, không khoá**; `core::fmt::Write` của `Console` lại gọi nó
+//! **nhiều mảnh** cho một `writeln!` ⇒ khoá từng mảnh vẫn không đủ. Bản vá giữ **mỗi dòng** trong
+//! buffer của hart đang chạy ([`LineBuf`], một [`McsLock`] mỗi hart) và chỉ ghi ra UART khi dòng
+//! **kết thúc** `\n` (hoặc buffer đầy), dưới **một** khoá tuần tự hoá lần ghi byte ([`UART_FLUSH`]):
+//!
+//! ```text
+//!   write_str(mảnh) ─► TX[hart].lock() ─► chép byte vào buffer ─► '\n' / đầy 256 B
+//!                                                              └─► UART_FLUSH.lock() ─► write_byte × n
+//! ```
+//!
+//! - **Tắt IRQ** ([`IrqState::save_and_disable`]) suốt thao tác: handler IPI in trên **cùng**
+//!   hart; nếu luồng thường đang giữ `TX[hart]` mà bị ngắt, handler sẽ tự khoá lại chính khoá ấy
+//!   ⇒ deadlock (bẫy D2-238/D2-244 — cùng lý do [`crate::irq_lock`] tồn tại). Mọi vùng găng đều
+//!   **hữu hạn** ([`write_byte`] có trần [`TX_WAIT_LIMIT`]) nên đường `PANIC` cũng đi qua được.
+//! - **Thứ tự khoá cố định** `TX[hart]` → `UART_FLUSH`; không hart nào lấy `TX[hart khác]`, và
+//!   trong vùng găng **không** lấy khoá nào khác (`core_bridge`, cấp phát, …) ⇒ không có chu
+//!   trình ⇒ không deadlock.
+//! - **Dòng > 256 B** ([`LINE_BUF_BYTES`]) bị chia theo trần: byte 257 mở dòng kế trong buffer.
+//!   Log **không** thêm `\n` (vẫn đọc ra một dòng), nhưng giữa hai khối 256 B ấy một hart khác
+//!   **có thể** chen vào — trần đã chọn, ghi rõ thay vì hứa quá.
+//! - **Không đổi call site**: `Console`/`SmpPlat`/`image::report_image_digest` vẫn gọi
+//!   [`write_str`]; các mảnh `fmt` được ghép trong buffer nên `writeln!` ra UART **một** khối.
+//!   Chỗ in **không** `\n` thì phần cuối nằm trong buffer cho tới lần `\n` kế tiếp — dùng
+//!   [`flush_pending`] nếu cần thấy **ngay**.
+//! - **Host**: [`LineBuf`] là logic thuần (không asm/khoá/`unsafe`) nên test host được; [`write_str`]
+//!   **không** được gọi trên host (nó đọc `MPIDR_EL1` — stub host panic như mọi hàm `asm`).
+//!
 //! # Khởi tạo
 //!
 //! QEMU `virt` đã cấu hình PL011 đủ để in (đo được: probe của lead in được `A` mà không cần
@@ -23,7 +54,10 @@
 //! `UARTEN|TXE|RXE`. Thứ tự là **dữ liệu** ([`INIT_SEQUENCE`]) nên test host khẳng định được
 //! từng bước và đúng thứ tự — không phải chuỗi lệnh asm không đọc được.
 
+use vifast_sync::McsLock;
+
 use crate::asm;
+use crate::irq_lock::IrqState;
 use crate::resources::UART0;
 
 // ---------------------------------------------------------------- offset thanh ghi (DDI 0183 §3.2)
@@ -222,14 +256,153 @@ pub fn write_byte(byte: u8) -> bool {
     true
 }
 
-/// Ghi một chuỗi; trả số byte **không** ghi được (0 = in đủ).
-pub fn write_str(s: &str) -> usize {
-    let mut dropped = 0;
-    for byte in s.bytes() {
+// ---------------------------------------------------------------- buffer dòng theo hart (KT-424)
+
+/// Trần một dòng trong buffer của **một** hart: 256 byte.
+///
+/// Chọn theo dòng evidence thường gặp của ảnh aarch64 (đa số < 256 B); dòng dài hơn — vd. dòng
+/// `# gpu console: …` ~300 B, in một hart nên không cạnh tranh — bị chia theo trần, xem đầu tệp.
+pub const LINE_BUF_BYTES: usize = 256;
+
+/// Số hart có buffer dòng riêng — **một nguồn** với [`crate::smp::MAX_HARTS`] (8, D2-195 Q5).
+pub const MAX_HARTS: usize = crate::smp::MAX_HARTS;
+
+/// Buffer **một dòng** của một hart — logic thuần, host-testable (không asm, không khoá, không
+/// `unsafe`).
+///
+/// Caller chép byte vào bằng [`LineBuf::absorb`]; mỗi khi gặp `\n` **hoặc** buffer đầy
+/// [`LINE_BUF_BYTES`], **toàn bộ** byte của dòng được trao cho hàm `flush` **một lần**. Nhờ vậy
+/// một `writeln!` (nhiều mảnh `write_str`) ra UART như **một** khối, và hai hart không thể chen
+/// **giữa** hai mảnh của cùng một dòng.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineBuf {
+    /// Byte đang chờ flush; chỉ `buf[..len]` là dữ liệu.
+    buf: [u8; LINE_BUF_BYTES],
+    /// Số byte đang chờ (`0..=LINE_BUF_BYTES`).
+    len: usize,
+}
+
+impl LineBuf {
+    /// Buffer rỗng — dùng được trong `static`/`const`.
+    pub const EMPTY: Self = Self {
+        buf: [0u8; LINE_BUF_BYTES],
+        len: 0,
+    };
+
+    /// Số byte **đang chờ** flush (chưa có `\n`, hoặc dòng chưa đầy trần).
+    pub const fn len(&self) -> usize {
+        self.len
+    }
+
+    /// `true` ⇔ không có byte nào đang chờ flush.
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Chép `s` vào buffer; mỗi lần gặp `\n` hoặc đầy trần thì gọi `flush` **một lần** với
+    /// **toàn bộ** byte của dòng và xoá buffer.
+    ///
+    /// Hợp đồng với `flush`: phải ghi hết `bytes` ra thiết bị **trước khi trả về** (hàm đặt
+    /// `len = 0` ngay sau đó) và trả số byte **rơi**; hàm gộp số rơi của mọi lần flush. Đây là
+    /// toàn bộ phần "khi nào ghi" — phần "ghi ở đâu, khoá gì" nằm ở [`write_str`].
+    pub fn absorb<F>(&mut self, s: &str, mut flush: F) -> usize
+    where
+        F: FnMut(&[u8]) -> usize,
+    {
+        let mut dropped = 0usize;
+        for &byte in s.as_bytes() {
+            debug_assert!(self.len < LINE_BUF_BYTES);
+            self.buf[self.len] = byte;
+            self.len += 1;
+            if byte == b'\n' || self.len == LINE_BUF_BYTES {
+                dropped += flush(&self.buf[..self.len]);
+                self.len = 0;
+            }
+        }
+        dropped
+    }
+
+    /// Ghi nốt dòng **không** kết thúc bằng `\n`; trả số byte rơi. Buffer rỗng ⇒ **không** gọi
+    /// `flush`.
+    pub fn flush_pending<F>(&mut self, mut flush: F) -> usize
+    where
+        F: FnMut(&[u8]) -> usize,
+    {
+        if self.len == 0 {
+            return 0;
+        }
+        let dropped = flush(&self.buf[..self.len]);
+        self.len = 0;
+        dropped
+    }
+}
+
+/// Phần dòng chưa kết thúc của **từng** hart (một khoá mỗi hart).
+static TX: [McsLock<LineBuf>; MAX_HARTS] = [const { McsLock::new(LineBuf::EMPTY) }; MAX_HARTS];
+
+/// Khoá **lần ghi byte** ra `DR`: tuần tự hoá để hai hart không xen byte **trong** một dòng.
+static UART_FLUSH: McsLock<()> = McsLock::new(());
+
+/// Trần `.bss` cho hai bảng khoá trên — 8 KiB (đo được ~4,7 KiB: `McsLock` có pool 16 node).
+///
+/// Vượt trần là dấu hiệu ai đó phóng `MAX_HARTS`/`LINE_BUF_BYTES` mà quên ngân sách ảnh sản
+/// phẩm (D2-236: `< 64 KiB`; D2-250: `product-shell` ≤ 256 KiB) — đỏ lúc biên dịch, không đợi
+/// cổng ngân sách.
+const _: () = assert!(
+    core::mem::size_of::<[McsLock<LineBuf>; MAX_HARTS]>() + core::mem::size_of::<McsLock<()>>()
+        <= 8 * 1024
+);
+
+/// Sink của [`LineBuf::absorb`]: ghi **toàn bộ** `bytes` ra UART dưới [`UART_FLUSH`].
+///
+/// Giữ khoá tới byte cuối (một dòng/nửa dòng ra UART như một khối); trả số byte rơi khi UART kẹt
+/// (`write_byte` có trần [`TX_WAIT_LIMIT`] ⇒ **không** treo).
+fn flush_bytes(bytes: &[u8]) -> usize {
+    let _flush = UART_FLUSH.lock();
+    let mut dropped = 0usize;
+    for &byte in bytes {
         if !write_byte(byte) {
             dropped += 1;
         }
     }
+    dropped
+}
+
+/// Ghi một chuỗi **theo dòng**: byte được chép vào buffer của hart đang chạy; dòng chỉ ra UART khi
+/// gặp `\n` (hoặc khi buffer đầy [`LINE_BUF_BYTES`]), và lần ghi đó được **tuần tự hoá** giữa các
+/// hart bằng [`UART_FLUSH`] — xem đầu tệp mục *Ghi dòng nguyên tử giữa các hart*.
+///
+/// Trả số byte **đã biết là rơi** trong các lần flush **đồng bộ** của lần gọi này (0 = chưa rơi
+/// byte nào); phần **chưa** có `\n` còn nằm trong buffer nên chưa thể nói rơi/không — dùng
+/// [`flush_pending`] nếu cần đẩy ngay.
+///
+/// Hart ngoài [`crate::smp::MAX_HARTS`] (topology lạ) dùng chung buffer 0: vẫn **không** xen byte
+/// giữa dòng, chỉ dùng chung buffer.
+pub fn write_str(s: &str) -> usize {
+    let hart = crate::ipi::current_hart().unwrap_or(0);
+    let irq = IrqState::save_and_disable();
+    let dropped = {
+        let mut line = TX[hart].lock();
+        line.absorb(s, flush_bytes)
+    };
+    irq.restore();
+    dropped
+}
+
+/// Ghi nốt phần dòng **chưa** kết thúc `\n` của hart đang chạy ra UART (prompt/spinner không
+/// newline). Trả số byte rơi (0 = đủ, hoặc không có gì chờ).
+///
+/// KT-424 **không** nối hàm này vào call site nào (giữ "0 thay đổi call site"); nó tồn tại để chỗ
+/// in không `\n` có đường flush tường minh khi mở phạm vi. Lưu ý: đường `DebugPutStr` của U-mode
+/// (`syscall_env::put_str`) **không** đi qua buffer này — nó ghi byte trực tiếp như trước.
+pub fn flush_pending() -> usize {
+    let hart = crate::ipi::current_hart().unwrap_or(0);
+    let irq = IrqState::save_and_disable();
+    let dropped = {
+        let mut line = TX[hart].lock();
+        line.flush_pending(flush_bytes)
+    };
+    irq.restore();
     dropped
 }
 
