@@ -48,3 +48,11 @@ Hạ tầng additive: tách thân chung `retype_vm_from_cap` (`vm/single.rs` +16
 ## Bằng chứng kèm
 
 `t1-spike-kt417i-a-35f296d9.log`, `t1-spike-kt417i-a-meta.txt`.
+
+## Baseline đo lại bởi Lead trên `main` @`8f43980e` (01/12 18:20 UTC)
+
+- `# kt417b cap: Cap=32 caps[512]=16384 vm=7400 Machine=179824`; `# kt405 abi: … Meta=48 … Machine=179824`;
+  footprint `TOTAL 179824`, `scalars=311`, `padding=1` ⇒ pin **không đổi** sau `KT-417h`.
+- Test: `footprint` **6/6**, `tls_tests` **7/7**, `kt417h_tests` **4/4**, `kt417g` **3/3** PASS.
+- Đếm baseline cho `KT-417i` (khớp recon sub-agent): `aobj::machine()` **89**, `VmObjHead` **16**,
+  `add_foreign_object` **46**, `core_foreign` **1**, `static mut MACHINE` **6** (trong `v2/kernel`).
