@@ -68,11 +68,15 @@ mod arena;
 mod check;
 /// **KT-417e** — định nghĩa **bảng rời** (`VmTables`/`VmObjMeta` A3/`VmObjHead`) + view `VmView`.
 mod objects;
+/// **KT-417h** — động cơ VM chạy trực tiếp trên **một** cây Cap/MDB của `Machine<S, O>`.
+mod single;
+/// **KT-417h** — phần 2 của động cơ (`PageTable.{Map,Unmap}`, `walk`, `Revoke`, `check_objmem`).
+mod single_revoke;
 mod vspace;
 
 use arena::{Hole, Untyped};
 pub(crate) use objects::{Cap, Flush, Mapping, Object, VmObjHead};
-pub use objects::{VmObjMeta, VmTables, VmView};
+pub use objects::{VmMapping, VmObjMeta, VmTableOps, VmTables, VmView};
 pub(crate) use objects::{FLUSH_ASID, FLUSH_PAGE};
 
 /// Cửa sổ PA của một Untyped: **1 GiB** `[TK]` (D2-66) — `Frame.pa = pa_base + offset`.
@@ -103,9 +107,9 @@ pub const CAP_NONE: u16 = u16::MAX;
 /// Object nội bộ (không có cap) hay chưa gán.
 pub const OBJ_NONE: u16 = u16::MAX;
 /// Untyped index nội bộ chưa gán.
-const U_NONE: u8 = u8::MAX;
+pub(crate) const U_NONE: u8 = u8::MAX;
 /// VSpace owner của PageTable chưa gán (bảng rời có cap).
-const VS_NONE: u8 = u8::MAX;
+pub(crate) const VS_NONE: u8 = u8::MAX;
 
 /// Quyền tối thiểu của cap (chưa có IPC — KT-58..61).
 pub const RIGHT_READ: u8 = 1 << 0;

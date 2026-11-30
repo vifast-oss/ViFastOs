@@ -137,6 +137,12 @@ mod entropy_tests;
 #[cfg(test)]
 mod invoke417_tests;
 
+// **KT-417h** — test host cho **động cơ VM trên một cây Cap/MDB** của `Machine<S, O>`:
+// `add_vm_untyped`/`retype_vm`/`vm_*`/`revoke_with_vm` (thu hồi 4 loại + đóng `F4`), chỉ khi
+// `cargo test`.
+#[cfg(test)]
+mod kt417h_tests;
+
 /// **KT-417d** — hợp đồng dispatch `PageTable.{Map,Unmap}` (chuyển khoá + quyền + cờ).
 #[cfg(test)]
 mod ptmap_tests;

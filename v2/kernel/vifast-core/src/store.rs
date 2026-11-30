@@ -69,8 +69,8 @@ use crate::tcbdata::{ScData, TcbData};
 // `KernelStore`; biên Mission lấy **đúng** hằng của động cơ (`vm/mod.rs`) — một nguồn, không
 // khai lại 64/16/4.
 use crate::vm::{
-    VmObjMeta, VmTables, MAX_FLUSHES as VM_MAX_FLUSHES, MAX_MAPPINGS as VM_MAX_MAPPINGS,
-    MAX_UNTYPEDS as VM_MAX_UNTYPEDS,
+    VmObjMeta, VmTableOps, VmTables, MAX_FLUSHES as VM_MAX_FLUSHES,
+    MAX_MAPPINGS as VM_MAX_MAPPINGS, MAX_UNTYPEDS as VM_MAX_UNTYPEDS,
 };
 
 /// **Bảng tĩnh** `[T; N]` có ngữ nghĩa **slice** — kiểu bảng của [`StaticStore`].
@@ -187,7 +187,11 @@ pub trait KernelStore: sealed::Sealed + Copy + Debug + Sized + 'static {
     /// liên kết hạng nhất thay cho global `static` (`D2-262`/`D2-264`): `StaticStore` =
     /// `VmTables<64, 16, 4, 256>` (Mission), `UntypedStore` = `VmTables<256, 32, 16, 1_024>`
     /// (General). Cỡ bị chặn bằng `const` assert **M3** ở cuối tệp.
-    type Vm: Copy + Debug + Sized + 'static;
+    ///
+    /// **`KT-417h`** — kèm [`VmTableOps`]: động cơ VM ở `vm::single` chạm bảng qua cửa hẹp này
+    /// nên `Machine<StaticStore>` và `Machine<UntypedStore>` dùng **chung** một thân động cơ
+    /// (0 byte tăng ở `Meta`/`Cap`/`Machine`).
+    type Vm: Copy + Debug + Sized + 'static + VmTableOps;
     /// Cửa sổ byte slot CNode (`SlotMem`, 16.384 B) — xem [`SlotWindow`].
     type Slots: SlotWindow;
     /// Arena logic của CNode **harness** (kernel cấp, không có byte Untyped) — xem
@@ -781,7 +785,8 @@ pub trait HeapBacking: Copy + Debug + Sized + 'static {
     /// `caps`.
     type Caps: Copy + Debug + Deref<Target = [Cap]> + DerefMut;
     /// **`KT-417f`** — bảng VM (`VmTables<…>` + 4 bộ đếm); xem [`KernelStore::Vm`].
-    type Vm: Copy + Debug + Sized + 'static;
+    /// **`KT-417h`** — kèm [`VmTableOps`] (`SimHeapStore` chuyển tiếp ràng buộc sang `B::Vm`).
+    type Vm: Copy + Debug + Sized + 'static + VmTableOps;
     /// Cửa sổ byte slot CNode.
     type Slots: SlotWindow;
     /// Arena logic của CNode harness.
