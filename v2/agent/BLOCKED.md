@@ -23,6 +23,37 @@ Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi n
 > (nợ `KT-418c` đóng, không còn `# known-blocker:`). Chờ Agent 0 lật `QUEUE` ⇒ Đại tu **47/56 = 83,9 %**,
 > Chặng 2 còn đúng `KT-417i`. Chi tiết: [`JOURNAL/w8f-2026-11-30/`](JOURNAL/w8f-2026-11-30/README.md).
 
+> **`KT-417i` (W8g) — CẦN AGENT 0 QUYẾT TRƯỚC KHI THI CÔNG (`2026-11-30 11:45 UTC`)**. Sub-agent recon
+> trên `feat/kt417i` @`3721d4c0`, **0 dòng mã đã sửa** (cây sạch): task như đặc tả **vượt 3 h** (ước 8–15 h)
+> và có **3 mâu thuẫn đặc tả** + **2 điểm cần cấp phép**:
+>
+> 1. **B1 — hợp đồng `SyscallEnv<S>`** (`KT-417g`): hook chỉ nhận `&mut S::Vm`, không có `caps`/`Meta`/`arch`,
+>    nhưng engine mới (`retype_vm`/`vm_map`… trên `Machine<S,O>`) cần cả ba; hook chạy trong vùng găng
+>    `with_machine` nên **không** được gọi lại. ⇒ cần **mở rộng hợp đồng** (đề xuất `SyscallEnv::with_arch_vm`)
+>    hoặc truyền `&mut Machine` — **đổi hợp đồng kiến trúc, phải Agent 0 duyệt**.
+> 2. **B4 — neo object boot**: `add_boot_frame`/`add_boot_vspace` chưa có trong core; `VmTables` chỉ 4 khe
+>    Untyped; `ArchVmOps` **chỉ riscv64** cài; "VSpace giả" a64/x64 (`0x338b_5653`) không phải PA. ⇒ cần
+>    quyết chính sách (khe Untyped boot + stub `ArchVmOps` cho a64/x64).
+> 3. **B2/B3 — mô hình cap & `foreign_key`**: `vm::CapId(u16)` 0-based tái dùng vs core `CapId` 1-based
+>    không tái dùng; `foreign_key` đang là **danh tính VSpace** cho đường `satp` (`user_run.rs:334`). Bỏ key
+>    phải có danh tính core thay thế — đổi hành vi, cần quyết.
+> 4. **B6 — cấp phép sửa evidence**: harness ghim số cứng (`ktest.sh:608` `bytes=179824 parts=30`,
+>    `:609/:610` `objects/caps`, `:626` `key=0x… resolve=1`, `:681` slot ids). Một cây duy nhất **đổi** các
+>    số này ⇒ phải sửa kỳ vọng (trái §4.2 nếu không được duyệt tường minh, kèm before/after).
+> 5. **B7 — phạm vi grep DoD**: literal `v2/` = 0 là **bất khả thi** vì `v2/agent/**` (cấm sửa) chứa
+>    35 `aobj::machine()`, 42 `core_foreign`, 16 `add_foreign_object`, 11 `foreign_key`, 16 `static mut MACHINE`,
+>    11 `VmObjHead`. Đề nghị phạm vi **`v2/kernel/vifast-*/src/`**; `static mut MACHINE` chỉ tiêu `obj.rs:94`
+>    (5 chỗ `.corespace` của core là kiến trúc KT-61/KT-339a/KT-341, không xoá).
+>
+> **Đề xuất tách (QD §5.1)**: **`KT-417i-a`** (1,5–2 h) hoàn tất API core + `add_boot_frame/vspace` + test host,
+> không đụng call-site ⇒ `vifast-core` xanh, `Machine` vẫn 179.824; **`KT-417i-b`** (3–4 h) migrate đường sản
+> phẩm riscv64 + `panel SyscallEnv` + boot a64/x64; **`KT-417i-c`** (3–4 h) migrate 13 suite ktest + xoá
+> `vm::Machine<A>`/`VmObjHead`/`core_foreign.rs`/`static mut MACHINE` + 4 grep scoped = 0 + T1/T2.
+> Chi tiết + bảng call-site/engine cũ: báo cáo sub-agent (bản đầy đủ trong phiên) và journal W8f.
+>
+> **Trong lúc chờ, Lead chạy SPIKE `KT-417i-a`** (nhánh `spike/kt417i-a`): chỉ **thêm** API core còn thiếu +
+> test host, **0 đụng call-site**, để hạ quy mô task sau này — không hợp nhất khi chưa có quyết định.
+
 ## 1. Mục BLOCKED kỹ thuật đang mở
 
 **Không có chặn thiết kế hoặc chặn chờ duyệt** (toàn bộ 9 task `BLOCKED` trong `QUEUE.md` chỉ chờ phụ thuộc DAG: `KT-417i`, `KT-419`, `KT-419b`, `KT-420c`, `KT-421`, `KT-422`, `KT-423`, `KT-423b`, `KT-424`).
