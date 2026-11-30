@@ -33,8 +33,9 @@ KIẾN TRÚC     : (1) 1 Cây Capability/MDB: `KT-417`+`KT-417b`+`KT-417d` p1/2 
                 3 arch DONE. **Audit**: **G1/G2/G5/G7/G8/G9/G10 + F7/F8/F12 đã đóng**; không còn nợ audit cổng.
 TASK          : **395 task** — **DONE (381)** / **3 READY** (W8c vừa giao, chờ Agent 0 lật) / **11 BLOCKED** DAG.
                 `BLOCKED` thuần DAG: `KT-417f/g/h`, `KT-419`, `KT-419b`, `KT-420c`, `KT-421..424`.
-ĐANG CHẠY    : (không). **Ba spike đã sẵn sàng + đã hợp nhất thử, chờ Agent 0 quyết** (không mở việc mới;
-                biên `D2-256` **00:50 UTC Thứ 2**):
+ĐANG CHẠY    : (không). **BÀN GIAO CUỐI — 00:50 UTC Thứ 2 (D2-256): DỪNG mở việc mới.**
+                Trạng thái chốt: `origin/main` = `3a3b6b44`, cây sạch, 0 tiến trình, khoá đo trống.
+                **Ba spike đã sẵn sàng + đã hợp nhất thử, chờ Agent 0 quyết**:
                 · `spike/kt417f` @`c6fd9f0b` (`KT-417f`/W8d): pin 179.824; T1 PASS, T2 **84/84 failed=0**.
                 · `spike/kt417g` @`5e8b4f1c` (`KT-417g`/W8e): hook `invoke(&mut S::Vm)`, `aobj::machine()` 105→89,
                   vá 2 cặp lồng; T1 + T2 PASS; cần Agent 0 chốt phạm vi (89 điểm thuộc `KT-417h`, BLOCKED §0f).
