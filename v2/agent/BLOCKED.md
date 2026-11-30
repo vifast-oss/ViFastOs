@@ -51,6 +51,18 @@ Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi n
 > `vm::Machine<A>`/`VmObjHead`/`core_foreign.rs`/`static mut MACHINE` + 4 grep scoped = 0 + T1/T2.
 > Chi tiết + bảng call-site/engine cũ: báo cáo sub-agent (bản đầy đủ trong phiên) và journal W8f.
 >
+> **Lead đã chạy thêm SPIKE `KT-417i-b-proto`** (nhánh `spike/kt417i-b-proto` @ `2a136fd4`, **T1 PASS `85/69/16/0`**,
+> 769,0 s) — nguyên mẫu 2 nút chặn, **0 đụng 89 call-site**, pin 0 đổi (`Machine` 179.824 B):
+> - **B1**: `SyscallEnv::with_arch_vm(&mut Machine<S>, &mut dyn ArchVmOps)` **có thân default `NotSupported`**
+>   ⇒ **19 impl cũ không phải sửa**; 1 override riscv64 chạy `Untyped.Retype`+Frame **trên chính `&mut Machine`**,
+>   không `with_machine`/`aobj::machine()` (test chứng minh `lock_entries=1, reentries=0`). Khuyến nghị: dùng
+>   `arch_vm() -> Option<&mut dyn ArchVmOps>` (default `None`) để **0 call-site `dispatch` phải sửa**.
+> - **B4**: `add_boot_frame`/`add_boot_vspace` dùng `Meta{untyped=None, offset=PA}` + `VmObjMeta` thật,
+>   **không cần khe Untyped thứ 5** (vẫn 4), a64/x64 trả `NotSupported` tường minh; 3 ca host + revoke sạch.
+>   Điều kiện: i-b phải sửa **5 điểm `vm_map`** cho nhánh Frame boot.
+> - Chi tiết + 2 khuyến nghị: [`JOURNAL/spike-kt417i-b/`](JOURNAL/spike-kt417i-b/README.md) (README nằm trên nhánh
+>   spike; bản trên `main` có log T1).
+>
 > **Lead đã chạy SPIKE `KT-417i-a`** (nhánh `spike/kt417i-a` @ `35f296d9`): **ĐÃ XONG, T1 PASS `85/69/16/0`**
 > (764,4 s) — chỉ **thêm** API core còn thiếu (`retype_vm_cap`, `revoke_cap_with_vm`, `protect`,
 > `counts`/`obj_stats`/`check_objmem_stats`, 10 truy vấn, `read/write_phys_u64`, `drain_flushes`), `+593` dòng
