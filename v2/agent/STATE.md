@@ -8,12 +8,10 @@ Khối dưới là **nguồn trạng thái hiện tại duy nhất**: lead và s
 Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đổi định dạng hai dòng mốc.
 
 ```
-=== KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-11-30 20:25 JST / 11:25 UTC (Lead: ĐỢT W8f XONG — `KT-417h`+`KT-418d` merge @ec10c46d, **T2 PASS 84/84** gồm 50/50 SMEP+SMAP; mở `W8g`=`KT-417i`) ===
-HEAD          : **`ec10c46d`** (`origin/main`) — merge `--no-ff` `fix/kt418d` (`4d03bd87`) + `feat/kt417h` (`ec10c46d`)
-                vào `main` (base `ba2cce17`), 0 xung đột. **T2 PASS `84/84 failed=0` trên `main` @`ec10c46d`**:
-                `# gate-steps registered=84 ran=84 skipped=0 failed=0`, `# step-time-total 774876 ms`
-                (11:05:24–11:18:22 UTC), gồm bước hardening **`x86_64 -cpu max` 50/50 TAP + marker + halt**
-                dưới SMEP+SMAP thật (nợ `KT-418c`/`KT-418d` đã đóng, không còn `# known-blocker:`).
+=== KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-01 03:25 JST / 18:25 UTC (Lead: W8f xong + ĐỦ bộ heavy trên `main`; `KT-417i` BLOCKED chờ Agent 0 quyết; spike `i-a` T1 PASS) ===
+HEAD          : **`e4f484c3`** (`origin/main`; **cây mã đo là `ec10c46d`**, các commit sau chỉ là tài liệu/
+                bằng chứng nặng) — merge `--no-ff` `fix/kt418d` (`4d03bd87`) + `feat/kt417h` (`ec10c46d`); **T2 PASS 84/84**.
+
 PUSH          : `origin/main` = **`ec10c46d`** (đã push ngay sau T2 PASS); cây sạch, máy rảnh sau T2.
 KẾ HOẠCH      : **DUY NHẤT [`KE-HOACH-KIEN-TRUC.md`](../../KE-HOACH-KIEN-TRUC.md)** (`D2-259`..`D2-266`,
                 **56 task ≤ 3 h** trong dải `KT-400..KT-424`, 4 Chặng — **0 chờ duyệt**).
@@ -34,26 +32,22 @@ KIẾN TRÚC     : (1) 1 Cây Cap/MDB: `KT-417..417g` **DONE** → **`KT-417h` (
 TASK          : **398 task** — **DONE (387 task)** / **2 READY** [`KT-418d`, `KT-417h` — **đã xong kỹ thuật +
                 T1 + T2 `main``**, chờ Agent 0 lật `QUEUE`] / **9 BLOCKED** thuần DAG (Đại tu: **45/56 = 80,4 %**,
                 Chặng 2: 22/25; sau khi lật 2 task ⇒ **47/56 = 83,9 %**, Chặng 2 = **24/25**, chỉ còn `KT-417i`).
-ĐANG CHẠY    : **ĐỢT `W8f` XONG — mở `W8g` = `KT-417i`** (PRE-APPROVED `D2-265`/`D2-266`, 3 h, 0 chạm `spec/`):
-                chuyển 89 điểm `aobj::machine()` + `add_foreign_object` 3 arch sang `Machine::add_boot_frame`/
-                `add_boot_vspace`, xoá `vm::Machine<A>`/`VmObjHead`/`static mut MACHINE`, `git rm core_foreign.rs`;
-                đích máy `grep` = 0/0/0; khép 100 % Chặng 2. Sau đó **`W8h` (`KT-419`)** → **`W8i` (`KT-419b`)** →
-                **`W8j` (`KT-420c`)**; dừng mở mới trước `00:50 UTC` Thứ 3.
+ĐANG CHẠY    : **`KT-417i` (W8g) = `BLOCKED` chờ Agent 0 quyết** (BLOCKED mục `KT-417i`): vượt 3 h (ước 8–15 h),
+                cần chốt 3 mâu thuẫn kiến trúc (B1 `SyscallEnv`, B4 neo object boot a64/x64, B2/B3 cap + `foreign_key`)
+                và cấp phép 2 điểm (B6 evidence `ktest.sh`, B7 phạm vi grep). Đề xuất tách `KT-417i-a` (đã có
+                `spike/kt417i-a` @`35f296d9`, **T1 PASS** `85/69/16/0`, +593 dòng `vm/compat.rs`, 0 đụng call-site) /
+                `i-b` / `i-c`. `W8h..W8j` đều phụ thuộc `KT-417i` ⇒ không còn task mở được; máy rảnh.
+
 MÁY (sim)     : `size_of::<Machine<StaticStore, TestObserver>>()` = **179.824** B trên `main` `ec10c46d`
                 (`parts=30`, `Cap=32`, `caps[512]=16384`, `Meta=48`, `vm=7400` [`mappings=1024`, `flushes=256`,
                 `untypeds=992`, `obj_meta=5128`], `scalars=311`, `padding=1`, `MachineNoop=166560`, `TestObserver=13264`,
                 đo trực tiếp 2026-11-30 bằng `cargo test --manifest-path v2/kernel/Cargo.toml -p vifast-core -- --test-threads=1 footprint --nocapture`)
                 / trần KT-312 **184.832** (dư **5.008**) / pin D2-84 **196.608** (dư **16.784**) / General `VmTables`
                 **29.064** ≤ **32.768**, `UntypedStore` **621.696** ≤ **655.360**.
-CHẠY NẶNG     : **30/11 W8f (`main` @`ec10c46d`)**: T2 `gate --fast` **PASS 84/84** (774,9 s) gồm
-                `x86_64 -cpu max` **50/50 SMEP+SMAP** + marker + halt; `KT-418d` hardening 3/3 leg +
-                soak `-cpu max --smoke 10` `ok=10 fail=0`; `KT-417h` 156 core + 53 sim suite.
-                **Cao điểm 2**: `nightly --only-miri` trên `main` @`b96f720f` **PASS 7508 s**
-                (08:08:47–10:13:55 UTC, `dirty=0`, lock giữ/giải đúng; bằng chứng
-                `target-task/nightly/nightly-20261130-080847-b96f720f/` + `JOURNAL/nightly/…`). Cùng cây mã
-                `2f30e7b4`: L1-full 400k PASS (1401 s), mutants 36/36 KILLED (4803 s), soak-aarch64 1000/1000
-                (903 s), soak-x86_64 600/600 — **tái dùng hợp lệ §6.3**.
-                (1401 s), **soak-aarch64 1000/1000 lỗi=0** (903 s, `KT-408g`), **soak-x86_64 600/600 lỗi=0**,
-                **mutants 36/36 KILLED** (4803 s); **Miri** xếp chạy trong Cao điểm 2 (`06:00–10:00 UTC`).
-=== HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===
+CHẠY NẶNG     : **30/11–01/12, cây mã `ec10c46d` — ĐỦ bộ §6.3**: T2 `gate --fast` `main` **PASS 84/84**
+                (774,9 s, gồm `x86_64 -cpu max` 50/50 SMEP+SMAP); L1-medium 10k PASS (164 s); L1-full 400k PASS
+                (1399 s); `mutants --all` **36/36 KILLED** (110 phút); **Miri PASS 7493 s** @`5573b8bd` (`dirty=0`);
+                **soak-aarch64 1000/1000** (`BUILD_ID fc42c8cd`); **soak-x86_64 600/600** (`5936c265`);
+                **soak-x86_64 `-cpu max` 600/600** — lần đầu đo được dưới SMEP+SMAP (nợ "TỪ CHỐI ĐO" đóng).
+                Ảnh: `# build: algo=kt134-v5 inputs=31b2abc6f08fcbae dirty=0`; log trong `JOURNAL/w8f-2026-11-30/`.
 ```
