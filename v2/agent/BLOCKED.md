@@ -15,6 +15,12 @@ Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi n
 > Toàn bộ mục lịch sử vòng 1 → vòng 25 nằm nguyên văn tại
 > [`archive/BLOCKED-chu-ky-1.md`](archive/BLOCKED-chu-ky-1.md) — **đọc-only**.
 
+> **Đã thực thi (`2026-11-30 01:40 UTC`)**: `spike/integration` (`2f30e7b4`) **đã merge `--no-ff` vào `main`**
+> (`af435ad3 →` **`f55cbef4`**, 0 xung đột) và **T2 `gate --fast` trên `main` PASS `84/84 failed=0`** (811,4 s,
+> 01:18:05–01:31:39 UTC) ⇒ **`KT-417f` + `KT-417g` + `KT-408g` đạt `DONE`** (chờ Agent 0 lật `QUEUE`).
+> Chi tiết + kiểm đường `PANIC`/`halt`: [`JOURNAL/merge-d2-265-2026-11-30/`](JOURNAL/merge-d2-265-2026-11-30/README.md).
+> Các mục §0c–§0g dưới đây **đã đóng** (giữ làm lịch sử).
+
 ## 1. Mục BLOCKED kỹ thuật đang mở
 
 **Không có chặn thiết kế hoặc chặn chờ duyệt** (toàn bộ 11 task `BLOCKED` trong `QUEUE.md` chỉ chờ phụ thuộc DAG: `KT-417g` [đã nằm trong `spike/integration`], `KT-417h`, `KT-417i`, `KT-419`, `KT-419b`, `KT-420c`, `KT-421`, `KT-422`, `KT-423`, `KT-423b`, `KT-424`).
