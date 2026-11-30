@@ -51,8 +51,12 @@ Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi n
 > `vm::Machine<A>`/`VmObjHead`/`core_foreign.rs`/`static mut MACHINE` + 4 grep scoped = 0 + T1/T2.
 > Chi tiết + bảng call-site/engine cũ: báo cáo sub-agent (bản đầy đủ trong phiên) và journal W8f.
 >
-> **Trong lúc chờ, Lead chạy SPIKE `KT-417i-a`** (nhánh `spike/kt417i-a`): chỉ **thêm** API core còn thiếu +
-> test host, **0 đụng call-site**, để hạ quy mô task sau này — không hợp nhất khi chưa có quyết định.
+> **Lead đã chạy SPIKE `KT-417i-a`** (nhánh `spike/kt417i-a` @ `35f296d9`): **ĐÃ XONG, T1 PASS `85/69/16/0`**
+> (764,4 s) — chỉ **thêm** API core còn thiếu (`retype_vm_cap`, `revoke_cap_with_vm`, `protect`,
+> `counts`/`obj_stats`/`check_objmem_stats`, 10 truy vấn, `read/write_phys_u64`, `drain_flushes`), `+593` dòng
+> `vm/compat.rs` + 810 dòng test (8 ca); pin **không đổi** (`Machine` 179.824 B); **0** đụng call-site.
+> Chi tiết [`JOURNAL/spike-kt417i-a/`](JOURNAL/spike-kt417i-a/README.md). Không hợp nhất khi chưa có quyết định;
+> nếu Agent 0 duyệt tách `i-a` thì nhánh này là bản thi công sẵn cho phần API.
 
 ## 1. Mục BLOCKED kỹ thuật đang mở
 
