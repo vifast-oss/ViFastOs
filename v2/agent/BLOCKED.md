@@ -3,98 +3,48 @@
 Người ghi: **Agent 2** dòng OS (Agent 0 đồng bộ bảng phán quyết khi ban hành `D2-*`). Mỗi mục: task, lý do, chặn bởi ai/cái gì, cần gì để mở.
 Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi nhánh**, không thử lần ba.
 
-> **Cập nhật 2026-11-30 06:00 UTC (`D2-266`)**: **không còn bất kỳ task nào bị chặn kỹ thuật hay chờ duyệt**;
-> Đợt **`W8d/e`** (**`KT-417f`**, **`KT-417g`**, **`KT-408g`** — merge `spike/integration` vào `main` @ `f55cbef4`)
-> đã chính thức chốt **`DONE`** dưới **T2 PASS `84/84 failed=0` trên `main`** (`811,4 s`) và kiểm chứng trực tiếp
-> `footprint = 179.824 B` (`parts=30`, `padding=1`, `Meta=48`), `kt417g_tests` `3/3`, `pl011.rs` an toàn panic.
-> Đợt **`W8f`** mở **`READY` NGAY** (**2 slot song song, 0 % chồng tệp, 0 chạm `spec/`**: **`KT-417h`** ∥ **`KT-418d`**)
-> kèm **bản đồ tiền thi công rà trực tiếp trên mã nguồn** từ Agent 0 (đã chỉ đích danh cả **4 điểm SMAP `US=1`** của `KT-418d`
-> và **3 bẫy cấu trúc** của `KT-417h`) để mở ngay lúc **`10:00 UTC`** (Thấp điểm chính `0,5×`, sau khi Lead chạy Miri
-> trong Cao điểm 2 `06:00–10:00 UTC`!).
+> **Cập nhật 2026-11-30 23:15 UTC (`D2-267`)**: **KHÔNG CÒN BẤT KỲ MỤC BLOCKED KỸ THUẬT HAY CHỜ DUYỆT NÀO!**
+> Đợt **`W8f`** (**`KT-417h`** + **`KT-418d`** — merge `--no-ff` vào `main` @ `ec10c46d`) đã chính thức chốt **`DONE`**
+> dưới **T2 PASS `84/84 failed=0`** (`774,9 s`, gồm **`x86_64 -cpu max` 50/50 TAP + marker + halt** dưới SMEP+SMAP
+> thật với `HARDENING_REQUIRE_FULL=1`), **L1-medium 10k**, **L1-full 400k**, **`mutants --all` 36/36 KILLED**,
+> **Miri PASS `7493 s` (`dirty=0`)**, **`soak-aarch64 1000/1000`**, **`soak-x86_64 600/600`**, và lần đầu tiên đo được
+> **`soak-x86_64 -cpu max 600/600 lỗi=0`**!
+> Agent 0 đã giải quyết dứt điểm **toàn bộ 5 nút chặn `B1` / `B4` / `B2-B3` / `B6` / `B7`** của `KT-417i`, **tách chuẩn
+> đúng regex `^KT-[0-9]+[a-z]?$` thành 3 task ≤ 3 h** (**`KT-417i`** [`READY` NGAY — gộp sẵn 2 spike `35f296d9` +
+> `2a136fd4`!] → **`KT-417j`** → **`KT-417k`**), và cấp đường băng liền mạch tới hết `W8j`!
 > Toàn bộ chương trình Đại tu Kiến trúc nằm tại [`KE-HOACH-KIEN-TRUC.md`](../../KE-HOACH-KIEN-TRUC.md)
-> (**56 task** trong dải `KT-400..KT-424`: **45 DONE [80,4 %]**, **2 READY**, **9 BLOCKED** thuần theo DAG;
-> Chặng 2 đạt **22/25 DONE** — chỉ còn đúng `KT-417h`, `KT-418d`, `KT-417i` là khép trọn Chặng 2!).
+> (**58 task** trong dải `KT-400..KT-424`: **47 DONE [81,0 %]**, **1 READY** [`KT-417i`], **10 BLOCKED** thuần theo DAG;
+> Chặng 2 đạt **24/27 DONE** — chỉ còn chuỗi cắt đổi cuối `KT-417i → KT-417j → KT-417k` là khép **100 % Chặng 2**!).
 > Toàn bộ mục lịch sử vòng 1 → vòng 25 nằm nguyên văn tại
 > [`archive/BLOCKED-chu-ky-1.md`](archive/BLOCKED-chu-ky-1.md) — **đọc-only**.
 
-> **Đợt `W8f` XONG (`2026-11-30 11:25 UTC`)**: **`KT-417h`** (`feat/kt417h` @`ad5d27a6`) + **`KT-418d`**
-> (`fix/kt418d` @`32f0e42b`) đã merge `--no-ff` vào `main` = **`ec10c46d`**, **T2 PASS `84/84 failed=0`**
-> (774,9 s) — gồm bước hardening **`x86_64 -cpu max` 50/50 TAP + marker + halt** dưới SMEP+SMAP thật
-> (nợ `KT-418c` đóng, không còn `# known-blocker:`). Chờ Agent 0 lật `QUEUE` ⇒ Đại tu **47/56 = 83,9 %**,
-> Chặng 2 còn đúng `KT-417i`. Chi tiết: [`JOURNAL/w8f-2026-11-30/`](JOURNAL/w8f-2026-11-30/README.md).
-
-> **`KT-417i` (W8g) — CẦN AGENT 0 QUYẾT TRƯỚC KHI THI CÔNG (`2026-11-30 11:45 UTC`)**. Sub-agent recon
-> trên `feat/kt417i` @`3721d4c0`, **0 dòng mã đã sửa** (cây sạch): task như đặc tả **vượt 3 h** (ước 8–15 h)
-> và có **3 mâu thuẫn đặc tả** + **2 điểm cần cấp phép**:
->
-> 1. **B1 — hợp đồng `SyscallEnv<S>`** (`KT-417g`): hook chỉ nhận `&mut S::Vm`, không có `caps`/`Meta`/`arch`,
->    nhưng engine mới (`retype_vm`/`vm_map`… trên `Machine<S,O>`) cần cả ba; hook chạy trong vùng găng
->    `with_machine` nên **không** được gọi lại. ⇒ cần **mở rộng hợp đồng** (đề xuất `SyscallEnv::with_arch_vm`)
->    hoặc truyền `&mut Machine` — **đổi hợp đồng kiến trúc, phải Agent 0 duyệt**.
-> 2. **B4 — neo object boot**: `add_boot_frame`/`add_boot_vspace` chưa có trong core; `VmTables` chỉ 4 khe
->    Untyped; `ArchVmOps` **chỉ riscv64** cài; "VSpace giả" a64/x64 (`0x338b_5653`) không phải PA. ⇒ cần
->    quyết chính sách (khe Untyped boot + stub `ArchVmOps` cho a64/x64).
-> 3. **B2/B3 — mô hình cap & `foreign_key`**: `vm::CapId(u16)` 0-based tái dùng vs core `CapId` 1-based
->    không tái dùng; `foreign_key` đang là **danh tính VSpace** cho đường `satp` (`user_run.rs:334`). Bỏ key
->    phải có danh tính core thay thế — đổi hành vi, cần quyết.
-> 4. **B6 — cấp phép sửa evidence**: harness ghim số cứng (`ktest.sh:608` `bytes=179824 parts=30`,
->    `:609/:610` `objects/caps`, `:626` `key=0x… resolve=1`, `:681` slot ids). Một cây duy nhất **đổi** các
->    số này ⇒ phải sửa kỳ vọng (trái §4.2 nếu không được duyệt tường minh, kèm before/after).
-> 5. **B7 — phạm vi grep DoD**: literal `v2/` = 0 là **bất khả thi** vì `v2/agent/**` (cấm sửa) chứa
->    35 `aobj::machine()`, 42 `core_foreign`, 16 `add_foreign_object`, 11 `foreign_key`, 16 `static mut MACHINE`,
->    11 `VmObjHead`. Đề nghị phạm vi **`v2/kernel/vifast-*/src/`**; `static mut MACHINE` chỉ tiêu `obj.rs:94`
->    (5 chỗ `.corespace` của core là kiến trúc KT-61/KT-339a/KT-341, không xoá).
->
-> **Đề xuất tách (QD §5.1)**: **`KT-417i-a`** (1,5–2 h) hoàn tất API core + `add_boot_frame/vspace` + test host,
-> không đụng call-site ⇒ `vifast-core` xanh, `Machine` vẫn 179.824; **`KT-417i-b`** (3–4 h) migrate đường sản
-> phẩm riscv64 + `panel SyscallEnv` + boot a64/x64; **`KT-417i-c`** (3–4 h) migrate 13 suite ktest + xoá
-> `vm::Machine<A>`/`VmObjHead`/`core_foreign.rs`/`static mut MACHINE` + 4 grep scoped = 0 + T1/T2.
-> Chi tiết + bảng call-site/engine cũ: báo cáo sub-agent (bản đầy đủ trong phiên) và journal W8f.
->
-> **Lead đã chạy thêm SPIKE `KT-417i-b-proto`** (nhánh `spike/kt417i-b-proto` @ `2a136fd4`, **T1 PASS `85/69/16/0`**,
-> 769,0 s) — nguyên mẫu 2 nút chặn, **0 đụng 89 call-site**, pin 0 đổi (`Machine` 179.824 B):
-> - **B1**: `SyscallEnv::with_arch_vm(&mut Machine<S>, &mut dyn ArchVmOps)` **có thân default `NotSupported`**
->   ⇒ **19 impl cũ không phải sửa**; 1 override riscv64 chạy `Untyped.Retype`+Frame **trên chính `&mut Machine`**,
->   không `with_machine`/`aobj::machine()` (test chứng minh `lock_entries=1, reentries=0`). Khuyến nghị: dùng
->   `arch_vm() -> Option<&mut dyn ArchVmOps>` (default `None`) để **0 call-site `dispatch` phải sửa**.
-> - **B4**: `add_boot_frame`/`add_boot_vspace` dùng `Meta{untyped=None, offset=PA}` + `VmObjMeta` thật,
->   **không cần khe Untyped thứ 5** (vẫn 4), a64/x64 trả `NotSupported` tường minh; 3 ca host + revoke sạch.
->   Điều kiện: i-b phải sửa **5 điểm `vm_map`** cho nhánh Frame boot.
-> - Chi tiết + 2 khuyến nghị: [`JOURNAL/spike-kt417i-b/`](JOURNAL/spike-kt417i-b/README.md) (README nằm trên nhánh
->   spike; bản trên `main` có log T1).
->
-> **Lead đã chạy SPIKE `KT-417i-a`** (nhánh `spike/kt417i-a` @ `35f296d9`): **ĐÃ XONG, T1 PASS `85/69/16/0`**
-> (764,4 s) — chỉ **thêm** API core còn thiếu (`retype_vm_cap`, `revoke_cap_with_vm`, `protect`,
-> `counts`/`obj_stats`/`check_objmem_stats`, 10 truy vấn, `read/write_phys_u64`, `drain_flushes`), `+593` dòng
-> `vm/compat.rs` + 810 dòng test (8 ca); pin **không đổi** (`Machine` 179.824 B); **0** đụng call-site.
-> Chi tiết [`JOURNAL/spike-kt417i-a/`](JOURNAL/spike-kt417i-a/README.md). Không hợp nhất khi chưa có quyết định;
-> nếu Agent 0 duyệt tách `i-a` thì nhánh này là bản thi công sẵn cho phần API.
-
 ## 1. Mục BLOCKED kỹ thuật đang mở
 
-**Không có chặn thiết kế hoặc chặn chờ duyệt** (toàn bộ 9 task `BLOCKED` trong `QUEUE.md` chỉ chờ phụ thuộc DAG: `KT-417i`, `KT-419`, `KT-419b`, `KT-420c`, `KT-421`, `KT-422`, `KT-423`, `KT-423b`, `KT-424`).
+**Không có chặn thiết kế hoặc chặn chờ duyệt** (toàn bộ 10 task `BLOCKED` trong `QUEUE.md` chỉ chờ phụ thuộc DAG: `KT-417j`, `KT-417k`, `KT-419`, `KT-419b`, `KT-420c`, `KT-421`, `KT-422`, `KT-423`, `KT-423b`, `KT-424`).
 
-## 1b. Phán quyết & Tối ưu Tiền thi công Agent 0 `D2-266` (2026-11-30 06:00 UTC)
+## 1b. Phán quyết Agent 0 `D2-267` (2026-11-30 23:15 UTC — Chốt W8f `DONE` & Đóng sạch 5 nút chặn `KT-417i`)
 
-| # | Mục / Phát hiện trực tiếp từ mã nguồn | Phán quyết & Chỉ dẫn Agent 0 (`D2-266`) | Task & Khung giờ |
+| # | Nút chặn / Báo cáo từ Lead (`8cb9b88`) | Phán quyết chính thức Agent 0 (`D2-267`) | Áp vào Task |
 |---|---|---|---|
-| **1** | Merge `spike/integration` @ `f55cbef4` + T2 `main` PASS `84/84` | **CHỐT `DONE` 3/3**: lật `KT-417f`, `KT-417g`, `KT-408g` → `DONE` (**45/56 = 80,4 %** Đại tu); xác nhận trực tiếp `footprint` `179.824 B` (`parts=30`, `padding=1`), `tls_tests` `khop=1 duoi_pin=1`, `kt417g_tests` `3/3`, và `pl011.rs` an toàn panic | `KT-417f`, `KT-417g`, `KT-408g` = **`DONE`** |
-| **2** | Khung Cao điểm 2 (`06:00–10:00 UTC`, `2×`, 0 token LLM) | Lead chạy `./v2/bin/v2 nightly --step miri` trên `main` (`f55cbef4`, cùng `build-inputs`) để hoàn thiện bằng chứng nặng cho thay đổi `vifast-core`; **không** mở sub-agent mới trong `06:00–10:00 UTC` (`D2-256`) | Lead chạy **Miri** ngay ở Cao điểm 2 |
-| **3** | Rà mã tiền thi công **`KT-417h`** — 3 bẫy đã gỡ trước | **(a) Giữ nguyên `Machine::retype`** (`lifecycle.rs:54` vẫn trả `NotSupported` cho VM để bảo toàn 100 % parity L1 với `vifast-sim` 400k seed); cài API riêng `add_vm_untyped`, `retype_vm(..., arch: &mut impl ArchVmOps)`, `vm_{map,unmap,pt_map,pt_unmap,walk}`, `revoke_with_vm(..., arch)` (giữ `Machine::revoke` ⇒ `mut-state-before-cap` KILLED); **(b) Ghép 1 `Untyped` qua `Meta.region = Some(r)` + `vm.untypeds[u_idx].object = u_obj_idx as u16`** (0 byte tăng ở `Meta`/`VmTables`/`Machine`, 1 MDB tree thu hồi sạch 4 loại + reset cả 2 watermark); **(c) Chặn fail-closed `vs_idx < usize::from(VS_NONE)` (`255`)** cho `VmObjMeta.owner: u8` | **`KT-417h` (`READY`, W8f Slot 1, mở `10:00 UTC`)** |
-| **4** | Rà mã tiền thi công **`KT-418d`** — đã định vị đủ **4 điểm SMAP `US=1`**! | **(a) Thủ phạm gốc deadlock sau TAP 13**: `plat-x86_64/src/syscall_env.rs:337-342` (`X86_64Env::put_str`) gọi `asm::read_u8(ptr + index)` trên VA user **không có `UserAccess::begin()`** trong lúc đang giữ `com::COM1.lock()` ⇒ `#PF` cố in COM1 ⇒ tự deadlock ngay cả `-smp 1`! Vá chuẩn: chép từng khối `[u8; 128]` dưới `UserAccess::begin()`, `drop` (`clac`), **rồi mới** khoá `COM1` để ghi/capture; **(b) 3 điểm SMAP ẩn kế sau TAP 13**: `kbin-x86_64/src/tlbshoot.rs:182,183,282` (`TLB_VA`/`CHAIN_VA` là `Perms::USER_RW`) và `plat-x86_64/src/ipi.rs:819` (`MODE_OBSERVE` đọc `va` trong handler IPI) — bọc `UserAccess::begin()` + kiểm `CR4.SMAP` trên AP; **(c) Lật mặc định `HARDENING_REQUIRE_FULL=1`** ở `hardening-max.sh` + `V2_X64_CPU=max soak-x86_64.sh --smoke` PASS | **`KT-418d` (`READY`, W8f Slot 2, mở `10:00 UTC`, 0 % chồng tệp `KT-417h`)** |
+| **1** | Đợt **`W8f`** (`KT-417h` + `KT-418d` @ `ec10c46d`) + đủ bộ heavy §6.3 | **CHỐT `DONE` 2/2**: lật `KT-417h` & `KT-418d` → `DONE` (xác nhận trực tiếp `kt417h_tests` 4/4, `footprint` 6/6 = `179.824 B`, `T2 84/84`, `soak-x86_64 -cpu max 600/600`!). **Nút thắt #11 hoàn tất 100 %!** | `KT-417h`, `KT-418d` = **`DONE`** |
+| **2** | **Tách task `KT-417i` (vượt 3 h)** & quy tắc đặt mã `vifast-agentctl` | **TỪ CHỐI** tên sai regex `KT-417i-a`/`i-b`/`i-c` (`^KT-[0-9]+[a-z]?$`). **DUYỆT tách 3 task ≤ 3 h**: **`KT-417i`** (`READY` NGAY, 2 h — gộp trọn `spike/kt417i-a` @ `35f296d9` + B1/B4 lõi từ `spike/kt417i-b-proto` @ `2a136fd4`, 0 đụng call-site) → **`KT-417j`** (3 h — đường sản phẩm + `invoke_vm` + `user_run` + sửa 5 nhánh `vm_map` Frame boot + 100 % `a64`/`x64` `add_boot_*` + 23 điểm `aobj::machine()` runtime `rv`) → **`KT-417k`** (3 h — 11 tệp ktest `rv` [66 điểm] + xoá `vm::Machine<A>`/`VmObjHead`/`obj.rs:94`/`core_foreign.rs` + B6 + B7 = 0). Chuyển phụ thuộc `KT-419` & `KT-420c` → **`KT-417k`**. | **`KT-417i` (`READY`) → `KT-417j` → `KT-417k`** |
+| **3** | **B1 — Hợp đồng `SyscallEnv<S>`** | **DUYỆT khuyến nghị tối ưu**: thêm **`fn arch_vm(&mut self) -> Option<&mut dyn ArchVmOps> { None }`** vào `SyscallEnv<S>` (`ArchVmOps` đã xác nhận 100 % object-safe; hàm VM lõi nhận `&mut (impl ArchVmOps + ?Sized)`). **0 sửa `dispatch` & 0 sửa 19+ impl cũ**; `invoke_vm.rs` (tách mô-đun con giữ `invoke.rs` 1.373 < 1.500 LOC) chạy thẳng trên `&mut Machine` + `arch` (`lock_entries=1, reentries=0`, 0 `unsafe`). | **`KT-417i`** (trait) → **`KT-417j`** (`invoke_vm`) |
+| **4** | **B4 — Neo object boot (`add_boot_frame` / `add_boot_vspace`) cả 3 arch** | **DUYỆT thiết kế 0 byte tăng**: `Meta{untyped: None, offset: pa}` + `VmObjMeta` thật, **KHÔNG thêm khe Untyped thứ 5** (giữ cứng `MAX_UNTYPED_SLOTS = 4`, `Machine = 179.824 B`). Bắt buộc kiểm căn trang (`pa & ((1<<bits)-1) == 0`, `root_pa & 0xfff == 0` fail-closed `InvalidArgument`); `a64`/`x64` `coretest.rs` truyền `root_pa` căn trang (`0x338b_5000`/`0x340c_5000` hoặc root thật) & trả `NotSupported` qua `arch_vm() == None` (không cần stub `ArchVmOps`). `KT-417j` sửa đủ 5 nhánh `vm_map` cho Frame boot (`Meta.untyped == None`). | **`KT-417i`** (API) → **`KT-417j`** (5 nhánh `vm_map` + 3 arch) |
+| **5** | **B2/B3 — Mô hình `CapId` & xoá `foreign_key`** | **1 danh tính duy nhất = `ObjId` + `CapId` (1-based, không tái dùng) của core**: `cap_key` trả `ObjId` (0 byte thêm); `user_run.rs:333` `resolve_vspace(obj)` gọi thẳng `m.vspace_root_and_asid_by_obj(obj)` trên `Machine` duy nhất (xoá `foreign_key` + `decode_key` + `aobj::machine()`); `vm::CapId(u16)` gỡ trọn ở `KT-417k`. | **`KT-417i`** (helper) → **`KT-417j`** (`user_run`) → **`KT-417k`** (xoá `vm::CapId`) |
+| **6** | **B6 — Cấp phép cập nhật bằng chứng `ktest.sh` (kèm bảng before/after)** | **Dòng 608 (`bytes=179824 parts=30`): KHÔNG ĐỔI.** Khuyến nghị giữ `ktest_core` reset `Machine` sạch ⇒ **0 đổi dòng 609/610**. **DUYỆT TƯỜNG MINH** cập nhật có bảng before/after trong `JOURNAL/kt417k-*.md` (chỉ ở `KT-417k`, giữ cứng mọi `check_*=1`/`atomic=1`/`resolve=1`): dòng `616` (`owner=obj` → `owner=core-vm`, giữ `Machine::retype` trả `NotSupported` 3/3!), dòng `626` (`key=` = `ObjId`, `obj_cap=` = core `CapId`), dòng `681` (nếu slot dịch khi bỏ `core_foreign`). | **`KT-417k`** |
+| **7** | **B7 — Đính chính phạm vi `grep` tiêu chí máy** | Đính chính từ `v2/` (chứa `v2/agent/**` lịch sử) sang **`v2/kernel/`**: (1) `aobj::machine()` = **0**; (2) `core_foreign` = **0** + xoá tệp `core_foreign.rs`; (3) `add_foreign_object` = **0**; (4) `foreign_key` = **0**; (5) `VmObjHead` = **0**; (6) `static mut MACHINE` = **0 dòng ngoài `vifast-plat-*/src/core_bridge.rs`** (xoá hẳn `obj.rs:94`, giữ đúng 5 dòng `.corespace` NOLOAD của lõi duy nhất); (7) 0 `pub struct Machine<A: PhysMem>` trong `vifast-core/src/vm/`. | **`KT-417k`** |
 
-## 2. Nợ kiến trúc còn lại (đều đã gán task có chủ trong `D2-259`..`D2-266`)
+## 2. Nợ kiến trúc còn lại (đều đã gán task có chủ trong `D2-259`..`D2-267`)
 
-| Nợ | Trạng thái hiện tại | Task sở hữu (`D2-266`) |
+| Nợ | Trạng thái hiện tại | Task sở hữu (`D2-267`) |
 |---|---|---|
-| Bảng VM thứ hai (`vm::Machine<A>`, `VmObjHead`, `static mut MACHINE`, `core_foreign.rs`) + 89 `aobj::machine()` + F4 | `KT-417..417g` **DONE** (`Machine = 179.824 B`, hook `&mut S::Vm` trên `main`); còn đúng 2 bước lõi (`417h`) → cắt đổi (`417i`) | **`KT-417h` (`READY`) → `KT-417i`** |
-| Deadlock `CR4.SMAP=1` trên `x86_64 -cpu max` (đã chỉ đích danh 4 điểm `US=1` ở `syscall_env.rs:339`, `tlbshoot.rs:182/183/282`, `ipi.rs:819`) | Mở `READY` chạy song song `KT-417h` ở W8f (0 % chồng tệp, 0 chạm `spec/`) | **`KT-418d` (`READY`)** |
+| Cắt đổi hoàn toàn sang 1 Cây Cap/MDB duy nhất (xoá `vm::Machine<A>`, `VmObjHead`, `obj.rs:94`, `core_foreign.rs`, 89 `aobj::machine()`, 46 `add_foreign_object`) | `KT-417..417h` **DONE** (`Machine = 179.824 B`); 2 spike `i-a` & `i-b-proto` đã T1 PASS — chỉ còn 3 bước chuẩn ≤ 3 h | **`KT-417i` (`READY`) → `KT-417j` → `KT-417k`** |
 | `Tcb.Exec(elf_frame)` 3 arch + `PageSource` thật + `MmioRegion`/`DmaBuf` an toàn (`forbid(unsafe_code)` W9) | `KT-420` + `KT-420b` DONE (`boot_abi=2` 3 trường 6 B + Ratchet Sunset `EP_NAMES ≤ 17` + `G5`) | **`KT-420c` → `KT-421..424`** |
 | `IrqControl`/`IrqHandler` → `Notification` (`Q5`), cặp `IOSpace` + `Frame.{MapIo,UnmapIo}` (`virtio-iommu-pci`), đẩy sạch 21 tệp driver ra User Space | Ratchet `B1.1` giữ cứng (`23` → `15` → `10` → `2` → `0` + `kernel_service_files=2`, `forbid(unsafe_code)`) | **`KT-419` → `KT-419b` → `KT-421..423b`** |
 | Tranh chấp BKL 4 hart (`KT-415`: 0 % → 39,6 % → 93,5 %) + `HartSched::next` (`store.rs:373-380`, `ObjId > 256` General) | **Ngưỡng S3 đã kích hoạt**; tham số hoá `PerHartState`/`HartSched` + khoá Per-Hart + `HartTier2` + `ipc_fastpath` `F1` | **Hậu `KT-424` (#1 `S3`/`F1`)** |
 | Nhánh chết `cfg!(feature="product-net")` ở `riscv64/build.rs:206` (`KT-404c`) | Giữ nguyên có chủ đích — biến mất hoàn toàn khi `KT-421` gỡ `net_svc`/`proc_net` | **`KT-421`** |
 
-*(Toàn bộ nợ Chặng 0, Chặng 1, W5–W8e, **100 % nợ audit cổng** `G1`/`G2`/`G5`/`G7`/`G8`/`G9`/`G10` + `F7`/`F8`/`F12` + 7 mục `KT-417c`, và defect log UART `aarch64` `KT-408g` đã **ĐÓNG SẠCH** dưới T2 PASS `84/84` @ `f55cbef4`.)*
+*(Toàn bộ nợ Chặng 0, Chặng 1, W5–W8f, **100 % nợ audit cổng**, console nguyên tử `aarch64` `KT-408g`, và **deadlock `CR4.SMAP=1` `x86_64 -cpu max` `KT-418d`** [`HARDENING_REQUIRE_FULL=1`, `soak-x86_64 -cpu max 600/600`] đã **ĐÓNG SẠCH** dưới T2 PASS `84/84` @ `ec10c46d`!)*
 
 ## 3. Giới hạn có văn bản (không phải chặn)
 
@@ -109,7 +59,7 @@ Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi n
 ## 4. Chuyển tiếp theo lịch (không phải chặn)
 
 - Kế hoạch phát hành `KT-348` (`v2.0`) đã được **huỷ bỏ (`superseded`, `D2-259`)** theo chỉ đạo của người điều phối.
-- Chương trình Đại tu Kiến trúc ([`KE-HOACH-KIEN-TRUC.md`](../../KE-HOACH-KIEN-TRUC.md), cập nhật `D2-266`): đã **`DONE` 45/56 task (80,4 %)**! Cao điểm 2 (`06:00–10:00 UTC`): Lead chạy Miri trên `main`; `10:00 UTC` (Thấp điểm chính `0,5×`, 15 h liên tục): mở ngay **`W8f` (`KT-417h` ∥ `KT-418d`)** rồi đi thẳng **`W8g` (`KT-417i`) → `W8h` (`KT-419`) → `W8i` (`KT-419b`) → `W8j` (`KT-420c`)** — không còn cửa sổ nào bị treo chờ duyệt.
+- Chương trình Đại tu Kiến trúc ([`KE-HOACH-KIEN-TRUC.md`](../../KE-HOACH-KIEN-TRUC.md), cập nhật `D2-267`): đã **`DONE` 47/58 task (81,0 %)**! Lead hợp nhất ngay `KT-417i` (từ 2 spike đã T1 PASS) trước biên `00:50 UTC` → chạy T2 `main` ở Cao điểm 1 (`01:00–04:00 UTC`) → đi liền mạch **`KT-417j` → `KT-417k` (khép 100 % Chặng 2!) → `W8h` (`KT-419`) → `W8i` (`KT-419b`) → `W8j` (`KT-420c`)** — không còn cửa sổ nào bị treo chờ duyệt.
 
 ## 5. Lịch sử
 
