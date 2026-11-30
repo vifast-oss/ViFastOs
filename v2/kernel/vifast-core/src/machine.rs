@@ -81,6 +81,12 @@ pub struct Machine<S: KernelStore = StaticStore, O: CoreObserver = TestObserver>
     pub(crate) n_regions: usize,
     pub(crate) objects: S::Objects,
     pub(crate) n_objects: usize,
+    /// **`KT-417f`** — bảng VM của động cơ, **kiểu liên kết hạng nhất** (`S::Vm`), không global
+    /// `static` (`D2-262`/`D2-264`): `StaticStore` = `VmTables<64, 16, 4, 256>`,
+    /// `UntypedStore` = `VmTables<256, 32, 16, 1_024>`. Với `StaticStore` đây là bảng VM **duy
+    /// nhất** của lõi; `KT-417g/h` đưa đường `map/unmap/revoke` về đúng bảng này (lượt này chỉ
+    /// dựng + đo, engine `vm::Machine<A>` chưa gộp).
+    pub(crate) vm: S::Vm,
     pub(crate) caps: S::Caps,
     pub(crate) n_caps: usize,
     /// Cửa sổ backing của **byte slot trong arena** (KT-64) — không còn pool riêng.
@@ -225,6 +231,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             n_regions: 0,
             objects: S::OBJECTS_EMPTY,
             n_objects: 0,
+            vm: S::VM_EMPTY,
             caps: S::CAPS_EMPTY,
             n_caps: 0,
             slots: S::SLOTS_EMPTY,
@@ -405,6 +412,9 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         // **KT-64**: arena harness + cửa sổ slot có **cận khác 0** nên zero `.bss` không đủ —
         // đặt lại tại chỗ (cùng lý do `wait_buckets`/`sched`/`mail`).
         self.harness = S::HARNESS_EMPTY;
+        // **KT-417f** — bảng VM có 4 bộ đếm, trong đó `next_id`/`next_asid` **khác 0**
+        // (`VmTables::EMPTY`): zero `.bss` **không** đủ, phải đặt lại tại chỗ như `harness`.
+        self.vm = S::VM_EMPTY;
         self.wait_buckets = S::WAIT_BUCKETS_EMPTY;
         self.wait_buckets_tail = S::WAIT_BUCKETS_TAIL_EMPTY;
         // **KT-405** — `PerHartState` có trường **không zero** (`idle = true`; 8 ô

@@ -140,6 +140,10 @@ mod invoke417_tests;
 /// **KT-417d** — hợp đồng dispatch `PageTable.{Map,Unmap}` (chuyển khoá + quyền + cờ).
 #[cfg(test)]
 mod ptmap_tests;
+// **KT-417g** — hợp đồng hook `SyscallEnv::{invoke,release_object}` nhận `&mut S::Vm` của
+// `KernelStore` (không lấy lại `with_machine` ⇒ không deadlock), chỉ khi `cargo test`.
+#[cfg(test)]
+mod kt417g_tests;
 
 pub use arena::Region;
 pub use captable::{CapChildren, CapTable};

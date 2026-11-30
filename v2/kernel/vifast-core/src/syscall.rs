@@ -74,6 +74,7 @@ use crate::ipc::{
 use crate::machine::Machine;
 use crate::spec::RIGHT_GRANT;
 use crate::spec::SYSCALL_COUNT;
+use crate::store::{KernelStore, StaticStore};
 use crate::tcb::TcbState;
 
 // ---------------------------------------------------------------------------------------------
@@ -200,7 +201,25 @@ pub enum VspaceOutcome {
 }
 
 /// `no_std`, không `unsafe`: arch cài bằng asm/`SUM`/CSR của chính nó.
-pub trait SyscallEnv {
+///
+/// # `KT-417g` — bảng VM của **`KernelStore`** đi vào hook (chống deadlock)
+///
+/// `KT-417f` đã đưa bảng VM của động cơ vào `Machine<S, O>.vm: S::Vm` (kiểu liên kết hạng nhất
+/// của [`KernelStore`], không còn `static` thứ hai). Từ `KT-417g` hook [`Self::invoke`] và
+/// [`Self::release_object`] nhận **`&mut S::Vm`** — arch/object-layer thi hành invocation
+/// **trên đúng bảng ấy** thay vì tự lấy khoá lần nữa:
+///
+/// - **Lý do (deadlock):** `dispatch`/`invoke` chạy **trong** vùng găng của
+///   `core_bridge::with_machine` (khoá `IrqMcsLock` **không** tái nhập — tệp
+///   `vifast-plat-*/src/core_bridge.rs` ghi rõ "closure không được gọi `with_machine` lồng
+///   nhau"). Nếu hook phải **lấy lại** `with_machine` để chạm bảng VM thì hart tự deadlock
+///   ngay lượt U-mode đầu tiên.
+/// - **Cách:** `Machine` đã mượn `&mut self` suốt lượt dispatch, nên core truyền
+///   `&mut m.vm` (một reborrow rời rạc với `env`) — hook **không** cần khoá nào.
+/// - **Tương thích:** tham số kiểu `S` có **giá trị mặc định** [`StaticStore`] nên mọi
+///   `impl SyscallEnv for X` cũ (kể cả test harness) giữ nguyên văn; chỉ nơi nào **định nghĩa**
+///   `invoke`/`release_object` mới phải nhận thêm tham số.
+pub trait SyscallEnv<S: KernelStore = StaticStore> {
     /// Đọc `len` byte user tại `ptr` và in ra console; trả số byte đã in hoặc **mã lỗi ABI**
     /// (1..19).
     fn put_str(&mut self, ptr: u64, len: u64) -> Result<u64, u64>;
@@ -218,16 +237,22 @@ pub trait SyscallEnv {
     /// **Invocation** (KT-67a, D2-97) trên object không phải Endpoint — arch cài bằng object
     /// layer (D2-83: core không sở hữu `Frame`/`PageTable`/`VSpace`). Trả **mã lỗi ABI** khi
     /// hỏng. Mặc định `NotSupported` (18) — đúng D2-53 Q11 cho nền tảng chưa cài invocation.
+    /// **`KT-417g`** — `vm` là **bảng VM duy nhất** của `Machine<S, O>` (`S::Vm`, `KT-417f`);
+    /// hook thi hành invocation trên chính bảng đó, **không** lấy lại `with_machine`.
     fn invoke(
         &mut self,
         _op: crate::invoke::InvokeOp,
+        _vm: &mut S::Vm,
     ) -> Result<crate::invoke::InvokeOutcome, u64> {
         Err(KError::NotSupported.id() as u64)
     }
 
     /// Rollback object vừa cấp bên object layer khi core **không** dựng nổi object đại diện
     /// (bảng đầy) — giữ nguyên tử của `Untyped.Retype`. Mặc định không làm gì.
-    fn release_object(&mut self, _key: u64) {}
+    ///
+    /// **`KT-417g`** — nhận cùng `&mut S::Vm` của lượt `invoke`: nếu hook vừa cấp object **trên
+    /// bảng của store** thì rollback phải chạm **đúng** bảng ấy (không lấy lại khoá).
+    fn release_object(&mut self, _key: u64, _vm: &mut S::Vm) {}
 
     /// **KT-67b** — header **IPC buffer** của TCB gọi (D2-98): magic + `MessageInfo` bản ghi +
     /// receive window 4 CPTR + 4 CPTR nguồn cap. Arch đọc **bộ nhớ user** (D2-83: core không

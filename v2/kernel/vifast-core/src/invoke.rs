@@ -1100,7 +1100,7 @@ fn retype(
         aux2_key: 0,
         args,
     };
-    let outcome = env.invoke(op.op())?;
+    let outcome = env.invoke(op.op(), &mut m.vm)?;
     let InvokeOutcome::Object { ty: made, key } = outcome else {
         bump(&DENIED);
         return Err(KError::NotSupported.id() as u64);
@@ -1108,7 +1108,7 @@ fn retype(
     // L1 (reviewer-kt67a): object layer phải trả **đúng loại** caller yêu cầu; lệch ⇒ trả
     // object về object layer, không cài cap sai kiểu vào CSpace.
     if made != ty {
-        env.release_object(key);
+        env.release_object(key, &mut m.vm);
         return Err(KError::NotSupported.id() as u64);
     }
     // Object layer đã cấp ⇒ core dựng **object đại diện** + cap rồi cài vào CSpace. Lỗi core
@@ -1131,14 +1131,14 @@ fn retype(
                     // bộ; vẫn rollback đủ để **không** để lại cap/object mồ côi.
                     if m.drop_root_cap(cap).is_ok() {
                         let _ = m.kill_foreign_object(obj);
-                        env.release_object(key);
+                        env.release_object(key, &mut m.vm);
                     }
                     Err(e.id() as u64)
                 }
             }
         }
         Err(e) => {
-            env.release_object(key);
+            env.release_object(key, &mut m.vm);
             Err(e.id() as u64)
         }
     }
@@ -1205,7 +1205,7 @@ fn map(
         aux2_key: 0,
         args,
     };
-    let value = env.invoke(op.op())?;
+    let value = env.invoke(op.op(), &mut m.vm)?;
     let InvokeOutcome::Value(value) = value else {
         bump(&DENIED);
         return Err(KError::NotSupported.id() as u64);
@@ -1238,7 +1238,7 @@ fn unmap(
         aux2_key: 0,
         args,
     };
-    let value = env.invoke(op.op())?;
+    let value = env.invoke(op.op(), &mut m.vm)?;
     let InvokeOutcome::Value(value) = value else {
         bump(&DENIED);
         return Err(KError::NotSupported.id() as u64);
@@ -1276,7 +1276,7 @@ fn pt_map(
         aux2_key: frame_key,
         args,
     };
-    let value = env.invoke(op.op())?;
+    let value = env.invoke(op.op(), &mut m.vm)?;
     let InvokeOutcome::Value(value) = value else {
         bump(&DENIED);
         return Err(KError::NotSupported.id() as u64);
@@ -1313,7 +1313,7 @@ fn pt_unmap(
         aux2_key: 0,
         args,
     };
-    let value = env.invoke(op.op())?;
+    let value = env.invoke(op.op(), &mut m.vm)?;
     let InvokeOutcome::Value(value) = value else {
         bump(&DENIED);
         return Err(KError::NotSupported.id() as u64);

@@ -4,10 +4,10 @@
 //! Ba nhóm ca (đỏ-trước, D2-05):
 //!
 //! 1. [`kt408_store_phu_100_phan_tram_bang`] — trait `KernelStore` phủ **đủ 100 %** bảng của
-//!    `Machine` (23 bảng: `Region`, `Meta`, `Cap`, `SlotMem`, 5 thân ABI, `QueuedMsg`,
-//!    `WaitNode`/`AddrWord`/`wait_buckets`, `PerHart`), `StaticStore` dựng được bằng `const`, và
-//!    `Machine<StaticStore, O>` giữ **nguyên** cỡ trong đợt (pin harness 184712 → 172424 ở
-//!    `KT-417b`) + `Copy` + `Meta == 48 B`.
+//!    `Machine` (**24 bảng**: `Region`, `Meta`, `Cap`, **`VmTables` (`KT-417f`)**, `SlotMem`,
+//!    5 thân ABI, `QueuedMsg`, `WaitNode`/`AddrWord`/`wait_buckets`, `PerHart`), `StaticStore`
+//!    dựng được bằng `const`, và `Machine<StaticStore, O>` đúng **cỡ pin tái neo** ở `KT-417f`
+//!    (184712 → 172424 ở `KT-417b` → **179824** khi nạp bảng VM) + `Copy` + `Meta == 48 B`.
 //! 2. [`kt408_set_harts`] — `Machine::set_harts(n)` đổi số hart **tại chỗ** (không dựng lại model).
 //! 3. [`kt408_ring_trace_32_b`] — ring trace nhị phân **32 B/bản ghi** luôn bật, byte khớp
 //!    `spec/abi.toml [trace]` (offset `t_ns@0 hart@8 kind@10 tcb@12 a@16 b@24`), và dump thô giải
@@ -24,6 +24,7 @@ use crate::trace::{TraceKind, TraceRecord, RING_CAP, TRACE_RECORD_BYTES};
 
 /// **KT-408** — `KernelStore` phủ **đủ 100 %** bảng: mỗi bảng của `Machine` đọc được qua kiểu
 /// liên kết của `StaticStore` với **đúng** biên `MAX_*` của `machine.rs` (không nới, không cắt).
+/// **`KT-417f`** — thêm bảng thứ **24**: `S::Vm = VmTables<64, 16, 4, 256>` (Mission).
 #[test]
 fn kt408_store_phu_100_phan_tram_bang() {
     // `StaticStore` là ZST dựng được bằng `const` (đường `.bss` của kernel).
@@ -79,6 +80,18 @@ fn kt408_store_phu_100_phan_tram_bang() {
         core::mem::size_of::<crate::arena::Region>(),
         "harness"
     );
+    // **`KT-417f`** — bảng **VM** là kiểu liên kết hạng nhất (`S::Vm`), đúng `VmTables<64, 16, 4,
+    // 256>`; biên `NT = MAX_OBJECTS` (256), **không** 96 (A3, `[limits.plat]` đã xoá).
+    assert_eq!(
+        core::mem::size_of_val(&m.vm),
+        core::mem::size_of::<crate::vm::VmTables<64, 16, 4, 256>>(),
+        "vm: StaticStore::Vm phải là VmTables<64, 16, 4, 256> (KT-417f)"
+    );
+    assert!(
+        core::mem::size_of_val(&m.vm) <= crate::store::STATIC_VM_BUDGET,
+        "vm: {} B > 12.288 B (M3)",
+        core::mem::size_of_val(&m.vm)
+    );
     // `Table` trong suốt: cỡ bảng = cỡ mảng trần (pin `size_of::<Machine>()` không đổi).
     assert_eq!(
         core::mem::size_of_val(&m.objects),
@@ -87,8 +100,9 @@ fn kt408_store_phu_100_phan_tram_bang() {
     );
 }
 
-/// **KT-408** — `Machine<S=StaticStore, O>` khớp pin harness (`172424` từ `KT-417b`), `Copy`,
-/// `Meta == 48 B`, `≤ 184.832 B` (trần KT-312), và `MissionMachine` (observer rỗng) nhỏ hơn.
+/// **KT-408** — `Machine<S=StaticStore, O>` khớp pin harness (**`179824`** — tái neo ở
+/// `KT-417f` sau khi nạp bảng VM; trước đó `172424` từ `KT-417b`), `Copy`, `Meta == 48 B`,
+/// `≤ 184.832 B` (trần KT-312, **không** nới), và `MissionMachine` (observer rỗng) nhỏ hơn.
 #[test]
 fn kt408_machine_giu_co_copy_va_meta_48_b() {
     fn assert_copy<T: Copy>() {}
@@ -101,11 +115,25 @@ fn kt408_machine_giu_co_copy_va_meta_48_b() {
     );
     let test = core::mem::size_of::<Machine<StaticStore, TestObserver>>();
     let mission = core::mem::size_of::<Machine<StaticStore, NoopObserver>>();
+    // **`KT-417f`** — số đo **thật** sau khi nạp bảng VM (`VmTables<64, 16, 4, 256>` = 7.400 B):
+    // `172424 + 7400 = 179824`. Không nới trần KT-312 (`184832`), headroom còn **5.008 B**.
     assert_eq!(
-        test, 172_424,
-        "size_of::<Machine<StaticStore, TestObserver>>() phải khớp pin harness 172424 (đo {test})"
+        test, 179_824,
+        "size_of::<Machine<StaticStore, TestObserver>>() phải khớp pin tái neo 179824 ở KT-417f (đo {test})"
     );
-    assert!(test <= 184_832, "trần KT-312: Machine {test} > 184832");
+    assert_eq!(
+        test,
+        172_424 + core::mem::size_of::<crate::vm::VmTables<64, 16, 4, 256>>(),
+        "KT-417f: cỡ mới phải đúng bằng pin cũ + bảng VM (không có byte lạ)"
+    );
+    assert!(
+        test <= 184_832,
+        "trần KT-312 (KHÔNG nới): Machine {test} > 184832"
+    );
+    assert!(
+        mission <= 184_832,
+        "trần KT-312 áp cả bản Mission: {mission} > 184832"
+    );
     assert!(
         mission < test,
         "MissionMachine (NoopObserver) phải nhỏ hơn bản test: {mission} < {test}"
