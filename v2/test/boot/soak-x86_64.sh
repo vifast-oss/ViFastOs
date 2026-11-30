@@ -250,9 +250,33 @@ check_boot_log() {
     }
 
     # (4) **KT-261** — đúng 5 exception, đúng vector + mã lỗi + `cs=0x8`, `#PF` có `cr2` đúng.
+    #
+    # **KT-418d** — `-cpu max` (SMEP+SMAP bật **thật**): `sec_probe::run` **cố ý** gây thêm **2**
+    # `#PF` để chứng minh hai ca âm phần cứng (`err=0x1` = SMAP đọc trang user khi `AC=0`;
+    # `err=0x11` = SMEP nhảy vào trang user) ⇒ log sạch có **6 + 2 = 8** dòng `# exc: vec=`, không
+    # phải 6. Đây **không** phải nới ngưỡng: chỉ cộng khi dòng `# smep/smap:` của `sec_probe` đo
+    # **thật cả hai** (`smap_err=0x1`/`smap_ok=1`/`smep_err=0x11`/`smep_ok=1`/`hardened=1`), và
+    # **bắt buộc** có đúng một dòng `err=0x1` + đúng một dòng `err=0x11`; CPU không có SMEP/SMAP
+    # (`qemu64` — model mặc định của runner) ⇒ vẫn đúng **6**. Mọi dòng `# exc:` khác vẫn ĐỎ.
+    expect_exc="$EXPECT_EXC"
+    sec_neg=0
+    if grep -qE '^# smep/smap: va=0x[0-9a-f]+ .*smap_err=0x1 smap_cr2=0x[0-9a-f]+ smap_ok=1 smep_err=0x11 smep_cr2=0x[0-9a-f]+ smep_ok=1 hardened=1$' "$log"; then
+        sec_neg=2
+        expect_exc=$((EXPECT_EXC + sec_neg))
+        n="$(grep -cE '^# exc: vec=14 err=0x1 rip=0x[0-9a-f]+ cs=0x8 rflags=0x[0-9a-f]+$' "$log" || true)"
+        [ "${n:-0}" -eq 1 ] || {
+            echo "# ca âm SMAP của sec_probe: dòng '# exc: vec=14 err=0x1 …' xuất hiện ${n:-0} lần, cần đúng 1"
+            bad=1
+        }
+        n="$(grep -cE '^# exc: vec=14 err=0x11 rip=0x[0-9a-f]+ cs=0x8 rflags=0x[0-9a-f]+$' "$log" || true)"
+        [ "${n:-0}" -eq 1 ] || {
+            echo "# ca âm SMEP của sec_probe: dòng '# exc: vec=14 err=0x11 …' xuất hiện ${n:-0} lần, cần đúng 1"
+            bad=1
+        }
+    fi
     n="$(grep -c '^# exc: vec=' "$log" || true)"
-    [ "${n:-0}" -eq "$EXPECT_EXC" ] || {
-        echo "# có ${n:-0} dòng '# exc: vec=', cần $EXPECT_EXC"
+    [ "${n:-0}" -eq "$expect_exc" ] || {
+        echo "# có ${n:-0} dòng '# exc: vec=', cần $expect_exc (6 cố định + $sec_neg ca âm SMEP/SMAP của sec_probe trên -cpu max)"
         bad=1
     }
     grep -qE '^# exc: vec=3 err=0x0 rip=0x[0-9a-f]+ cs=0x8 rflags=0x[0-9a-f]+$' "$log" || {
@@ -939,6 +963,28 @@ EOF
         fails=$((fails + 1))
     fi
 
+    # **KT-418d** — biến thể `-cpu max`: đúng 8 dòng `# exc: vec=` (6 cố định + 2 ca âm SMEP/SMAP)
+    # và hai dòng `# smep/smap:` đo thật. Ca dương mới: log `-cpu max` đúng khuôn phải XANH;
+    # nếu không, soak `-cpu max` sẽ ĐỎ oan (đúng lỗi đã chặn `soak-x86_64-max`).
+    maxgood="$tmp/good-max.log"
+    awk '{print}
+         /^# smep\/smap: va=/ {
+             print "# exc: vec=14 err=0x1 rip=0x100410 cs=0x8 rflags=0x10002"
+             print "# exc: cr2=0x1000000000"
+             print "# exc: vec=14 err=0x11 rip=0x1000000000 cs=0x8 rflags=0x10002"
+             print "# exc: cr2=0x1000000000"
+         }' "$good" \
+        | sed -e 's/^# smep\/smap: cpuid_smep=0 cpuid_smap=0 smep=0 smap=0 cr4=0x0000000000000020 hardened=1$/# smep\/smap: cpuid_smep=1 cpuid_smap=1 smep=1 smap=1 cr4=0x0000000000300020 hardened=1/' \
+            -e 's/^# smep\/smap: va=0x1000000000 cpuid_smep=0 cpuid_smap=0 smep=0 smap=0 smap_deferred=0 cr4=0x0000000000000020 smap_err=0x0 smap_cr2=0x0 smap_ok=1 smep_err=0x0 smep_cr2=0x0 smep_ok=1 hardened=1$/# smep\/smap: va=0x1000000000 cpuid_smep=1 cpuid_smap=1 smep=1 smap=1 smap_deferred=0 cr4=0x0000000000300020 smap_err=0x1 smap_cr2=0x1000000000 smap_ok=1 smep_err=0x11 smep_cr2=0x1000000000 smep_ok=1 hardened=1/' \
+        >"$maxgood"
+    cases=$((cases + 1))
+    if check_boot_log "$maxgood" "$wb" "$wt" >"$tmp/pm.out" 2>&1; then
+        echo "ok $cases - ca dương (-cpu max: 8 dòng '# exc: vec=' + 2 ca âm SMEP/SMAP của sec_probe) ⇒ XANH"
+    else
+        echo "not ok $cases - ca dương (-cpu max: 8 dòng '# exc: vec=') mà bộ đọc ĐỎ ($(head -1 "$tmp/pm.out"))"
+        fails=$((fails + 1))
+    fi
+
     # Mỗi ca âm: biến đổi log tốt rồi đòi bộ đọc **ĐỎ**.
     neg() { # $1 = tên ca, $2 = tệp log đã biến đổi
         cases=$((cases + 1))
@@ -984,6 +1030,18 @@ EOF
 
     grep -v '^# exc: ' "$good" >"$tmp/k.log" || true
     neg "thiếu dòng '# exc:'" "$tmp/k.log"
+
+    # --- **KT-418d** — ba ca âm canh **đúng** nhánh `-cpu max` vừa mở (không được thành cửa sau).
+    sed '/^# exc: vec=14 err=0x11 /d' "$maxgood" >"$tmp/x1.log" || true
+    neg "-cpu max: thiếu '# exc: vec=14 err=0x11' (ca âm SMEP)" "$tmp/x1.log"
+
+    sed '/^# smep\/smap: va=/s/smap_err=0x1 smap_cr2=0x1000000000/smap_err=0x0 smap_cr2=0x0/' \
+        "$maxgood" >"$tmp/x2.log" || true
+    neg "-cpu max: smap_err=0x0 ⇒ 2 dòng '# exc:' thêm là dư (cần 6)" "$tmp/x2.log"
+
+    awk '{print} /^# exc: vec=14 err=0x11 /{print "# exc: vec=14 err=0x11 rip=0x1000000001 cs=0x8 rflags=0x10002"}' \
+        "$maxgood" >"$tmp/x3.log" || true
+    neg "-cpu max: dòng '# exc:' thứ 9 (dư) ⇒ ĐỎ" "$tmp/x3.log"
 
     sed 's/^# exc: vec=3 /# exc: vec=4 /' "$good" >"$tmp/l.log" || true
     neg "sai vector (#BP in thành vec=4)" "$tmp/l.log"

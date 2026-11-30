@@ -325,8 +325,24 @@ impl SyscallEnv for X86_64Env {
     ///
     /// Trả `Ok(len)` khi in đủ; `NotMapped` **11** khi con trỏ ngoài dải (fail-closed — không đọc
     /// bừa để biến lỗi user thành page fault kernel). Trần `MAX_DEBUG_PUT` (4096) do core kiểm
-    /// **trước** khi gọi hook. Khoá COM1 cho **cả** chuỗi (KT-316: một `DebugPutStr` không được
-    /// để hart khác xen ký tự vào giữa).
+    /// **trước** khi gọi hook.
+    ///
+    /// # **KT-418d** — vì sao chép theo khối **trước** khi khoá COM1
+    ///
+    /// Bản `KT-418b` đọc thẳng `ptr + index` (trang `US=1`) trong lúc **đang giữ**
+    /// `com::COM1.lock()`. Dưới `CR4.SMAP = 1` phép đọc đó `#PF` (`smap_err=0x1`) **ngay trong
+    /// vùng găng**; handler `#PF` lại in `# exc:` qua chính `COM1` ⇒ chờ khoá do chính hart ấy
+    /// giữ ⇒ **tự deadlock**, kể cả `-smp 1` (đo được: treo sau `# umode: int80 nr=12`, 13/50).
+    ///
+    /// Cách sửa: chép từng khối `[u8; 128]` vào buffer **stack** bên trong phạm vi tối giản
+    /// [`asm::smap::UserAccess::begin`] (`stac`), `drop` guard (`clac`) rồi **mới** khoá `COM1`
+    /// để xuất/capture. Nhờ vậy `RFLAGS.AC = 1` **không bao giờ** chồng lên khoá `COM1`: một
+    /// `#PF` bất ngờ trên con trỏ user không thể xảy ra khi đang giữ khoá, nên không còn đường
+    /// tự deadlock.
+    ///
+    /// Khoá **mỗi khối**: một `DebugPutStr` ≤ 128 B (mọi dòng shell hiện có) vẫn chỉ lấy khoá
+    /// **một** lần cho cả chuỗi (KT-316); chuỗi dài hơn có thể bị xen ở **ranh giới khối** 128 B
+    /// — đánh đổi bắt buộc để không `stac` khi đang giữ khoá.
     fn put_str(&mut self, ptr: u64, len: u64) -> Result<u64, u64> {
         if len == 0 {
             return Ok(0);
@@ -334,11 +350,27 @@ impl SyscallEnv for X86_64Env {
         if !user_range_ok(ptr, len) {
             return Err(u64::from(KError::NotMapped.id()));
         }
-        let _guard = com::COM1.lock();
-        for index in 0..len {
-            let byte = asm::read_u8(ptr + index);
-            asm::com1_write_byte(byte);
-            capture_byte(byte);
+        /// Khối chép: đủ nhỏ để nằm gọn trên stack đường syscall, đủ lớn để `stac`/`clac` không
+        /// thành chi phí chính (ghi COM1 từng byte ở 115200 baud tốn ~87 µs/byte).
+        const CHUNK_BYTES: usize = 128;
+        let mut block = [0u8; CHUNK_BYTES];
+        let mut done: u64 = 0;
+        while done < len {
+            let count = core::cmp::min(CHUNK_BYTES as u64, len - done) as usize;
+            // (1) Chỉ `stac` quanh phép **chép** — ra khỏi scope là `clac`.
+            {
+                let _user = asm::smap::UserAccess::begin();
+                for (offset, slot) in block[..count].iter_mut().enumerate() {
+                    *slot = asm::read_u8(ptr + done + offset as u64);
+                }
+            }
+            // (2) `AC = 0` rồi mới khoá COM1 để xuất + capture.
+            let _guard = com::COM1.lock();
+            for byte in &block[..count] {
+                asm::com1_write_byte(*byte);
+                capture_byte(*byte);
+            }
+            done += count as u64;
         }
         if CAPTURE_ON.load(Ordering::Acquire) {
             CAPTURE_PUTS.fetch_add(1, Ordering::Relaxed);

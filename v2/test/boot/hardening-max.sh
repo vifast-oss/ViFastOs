@@ -16,18 +16,26 @@
 #
 # | Leg | Kiểm |
 # |---|---|
-# | `x86_64 -cpu max` | `SMEP`+`SMAP` bật thật (`cpuid_*=1`, `cr4` bit 20/21), **ca âm thật** `smap_err=0x1`/`smap_cr2`, `smep_err=0x11`/`smep_cr2`, `hardened=1`, `ok 50`; `#PF` cô lập `VSpace` khớp hook (`# vspace: cross fault` + `ok 12`); phủ **preempt ring-3** (`# sched: cpl3 preempted≥1 resumed=1 cs=<đúng cs ring 3>`) |
-# | `x86_64 -cpu max,-smap` | đối chứng: cả ảnh chạy **hết** dưới `SMEP` (TAP 50/50 + marker + halt) ⇒ tách bạch "hardening đúng" khỏi nợ `SMAP` bên dưới |
+# | `x86_64 -cpu max` | `SMEP`+`SMAP` bật thật (`cpuid_*=1`, `cr4` bit 20/21), **ca âm thật** `smap_err=0x1`/`smap_cr2`, `smep_err=0x11`/`smep_cr2`, `hardened=1`, `ok 50`; `#PF` cô lập `VSpace` khớp hook (`# vspace: cross fault` + `ok 12`); phủ **preempt ring-3** (`# sched: cpl3 preempted≥1 resumed=1 cs=<đúng cs ring 3>`); **boot hoàn tất** TAP 50/50 + marker + halt |
+# | `x86_64 -cpu max,-smap` | đối chứng: cả ảnh chạy **hết** dưới `SMEP` (TAP 50/50 + marker + halt) ⇒ chứng minh leg `-cpu max` chỉ còn phụ thuộc `SMAP` (không có lỗi che dưới nhãn "hardening") |
 # | `aarch64 -cpu max` | `PAN` bật thật + **ca âm data abort thật** (`# pan: pan_supported=1 … fault_ok=1 no_fault=1 restored=1 ok=1`), `ok 50`, **không** dòng `# trap:` nào, TAP 50/50 + marker + halt |
 #
-# # Nợ có tên (KHÔNG che bằng ngưỡng)
+# # **KT-418d** — nợ `SMAP` đã ĐÓNG, miễn trừ đã XOÁ (mặc định bắt buộc)
 #
-# `-cpu max` x86_64 **chưa** chạy hết boot: sau TAP 13 nó **deadlock** trong
-# `IrqMcsLock::lock_irqsave` (khoá `Machine`) khi `CR4.SMAP = 1` — đo được cả `-smp 1` lẫn `-smp 4`,
-# còn `-cpu max,-smap` thì **50/50 + marker** (xem `v2/agent/JOURNAL/kt418c-hardening-max.md` §4).
-# Đó là lỗi **khác** (ngoài phạm vi KT-418c), đề xuất `KT-418d`. Mặc định kịch bản in
-# `# known-blocker:` và vẫn PASS **hợp đồng hardening**; đặt `HARDENING_REQUIRE_FULL=1` để biến
-# nợ đó thành **ĐỎ** (dùng khi nợ được đóng).
+# Bản `KT-418c` chỉ đo **hợp đồng hardening** (2 ca âm + `cr4`) rồi in `# known-blocker:` khi boot
+# `-cpu max` x86_64 dừng sau TAP 13; `HARDENING_REQUIRE_FULL=1` mới biến nợ đó thành ĐỎ. `KT-418d`
+# vá **4 điểm** kernel đọc trang `US=1` khi `CR4.SMAP = 1` (`plat-x86_64/src/syscall_env.rs`
+# `put_str` — gốc deadlock; `kbin-x86_64/src/tlbshoot.rs:182,183,282`; `plat-x86_64/src/ipi.rs:819`)
+# nên nay:
+#
+# - **mặc định** `HARDENING_REQUIRE_FULL=1`: leg `x86_64 -cpu max` **phải** chạy hết
+#   **50/50 TAP + marker + halt** dưới **đồng thời** `SMEP` & `SMAP`; thiếu một dòng là **ĐỎ**;
+# - **không còn dòng `# known-blocker:`** và **không** còn nhánh "vẫn PASS hợp đồng hardening";
+# - `HARDENING_REQUIRE_FULL=0` **không** nới được phép kiểm (fail-closed: in cảnh báo rồi vẫn ĐỎ)
+#   — giữ biến chỉ để nhận diện cấu hình cũ, không phải đường tắt.
+#
+# Bằng chứng đo của `KT-418d`: `V2_X64_CPU=max bash v2/test/boot/soak-x86_64.sh --smoke 10 3`
+# (10/10 boot sạch) + leg `-cpu max` 50/50 ở trên; Lead neo log vào `v2/agent/JOURNAL/` khi merge.
 #
 # # Lệnh
 #
@@ -52,6 +60,10 @@ mkdir -p "$LOGDIR" || {
 X64_CPU="${HARDENING_X64_CPU:-max}"
 A64_CPU="${HARDENING_A64_CPU:-max}"
 BOOT_SECS="${HARDENING_BOOT_SECS:-25}"
+# **KT-418d** — mặc định **BẮT BUỘC** boot hoàn tất dưới SMEP+SMAP (nợ `KT-418c` đã đóng).
+# Biến chỉ còn để nhận diện cấu hình cũ: đặt `0` **không** nới được phép kiểm (xem
+# `check_hardening_x64` — fail-closed, in cảnh báo rồi vẫn ĐỎ).
+REQUIRE_FULL="${HARDENING_REQUIRE_FULL:-1}"
 TARGET_X64="x86_64-unknown-none"
 TARGET_A64="aarch64-unknown-none"
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -85,8 +97,8 @@ _field() { # <log> <regex dòng> <tên trường>
     grep -E -- "$2" "$1" | tail -1 | tr ' ' '\n' | sed -n "s/^$3=//p" | head -1
 }
 
-check_hardening_x64() { # <log> [require_full] [smap_required]
-    local log="$1" require_full="${2:-0}" smap_required="${3:-1}" cs_umode cs_cpl3 tap marker halt cr4
+check_hardening_x64() { # <log> [require_full=1] [smap_required=1]
+    local log="$1" require_full="${2:-1}" smap_required="${3:-1}" cs_umode cs_cpl3 tap marker halt cr4
     # (1) SMEP + SMAP **bật thật** + hai ca âm **thật** (không phải "hardened nhờ tắt").
     #     `smap_required=0` = leg **đối chứng** `-cpu max,-smap` (bỏ phần SMAP; vẫn đòi SMEP thật).
     if [ "$smap_required" = "1" ] && ! grep -Eq '^# smep/smap: va=0x[0-9a-f]+ cpuid_smep=1 cpuid_smap=1 smep=1 smap=1 smap_deferred=0 .*hardened=1$' "$log"; then
@@ -161,16 +173,17 @@ check_hardening_x64() { # <log> [require_full] [smap_required]
         _deny "cs của tick CPL3 ($cs_cpl3) khác selector ring 3 công bố ($cs_umode)"
         return 1
     fi
-    # (5) Kết thúc boot — **nợ có tên** nếu chưa đạt (xem header).
+    # (5) Kết thúc boot — **BẮT BUỘC** từ `KT-418d`: nợ `SMAP` đã đóng nên không còn nhánh miễn
+    # trừ `# known-blocker:` và không có đường tắt bằng biến môi trường (fail-closed).
     tap="$(grep -c '^ok ' "$log")"
     marker="$(grep -c '^# viFastOs x86_64: boot ok$' "$log")"
     halt="$(grep -c '^# viFastOs x86_64: halt$' "$log")"
     if [ "$tap" -ne 50 ] || [ "$marker" -ne 1 ] || [ "$halt" -ne 1 ]; then
-        if [ "$require_full" = "1" ]; then
-            _deny "boot chưa hoàn tất (ok=$tap/50 marker=$marker halt=$halt) — nợ SMAP KT-418d, HARDENING_REQUIRE_FULL=1"
-            return 1
+        if [ "$require_full" != "1" ]; then
+            echo "# hardening-max: HARDENING_REQUIRE_FULL=$require_full bị BỎ QUA — từ KT-418d boot chưa hoàn tất luôn ĐỎ (nợ SMAP đã đóng)" >&2
         fi
-        echo "# known-blocker: x86_64 -cpu max dừng sau TAP $tap/50 (marker=$marker) — deadlock khoá 'Machine' khi CR4.SMAP=1; nợ KT-418d (đối chứng: -cpu max,-smap đạt 50/50)"
+        _deny "boot chưa hoàn tất (ok=$tap/50 marker=$marker halt=$halt) — KT-418d: phải đủ 50/50 TAP + marker + halt dưới SMEP+SMAP"
+        return 1
     fi
     return 0
 }
@@ -262,8 +275,17 @@ selftest() {
         echo '# viFastOs x86_64: boot ok'
         echo '# viFastOs x86_64: halt'
     } >"$good"
-    if check_hardening_x64 "$good" 1 2>"$tmp/err"; then _ok "x64: log tốt (đủ bằng chứng + boot hoàn tất) ⇒ XANH"; else _bad "x64: log tốt bị ĐỎ oan ($(cat "$tmp/err"))"; fi
-    if check_hardening_x64 "$good" 0 2>"$tmp/err"; then _ok "x64: log tốt (mặc định) ⇒ XANH"; else _bad "x64: log tốt (mặc định) bị ĐỎ oan ($(cat "$tmp/err"))"; fi
+    if check_hardening_x64 "$good" 2>"$tmp/err"; then _ok "x64: log tốt (mặc định HARDENING_REQUIRE_FULL=1: đủ bằng chứng + boot hoàn tất) ⇒ XANH"; else _bad "x64: log tốt bị ĐỎ oan ($(cat "$tmp/err"))"; fi
+    # **KT-418d** — miễn trừ `# known-blocker:` đã XOÁ: log dừng dở (thiếu marker/halt — đúng dạng
+    # log ĐỎ-TRƯỚC `13/50` của `KT-418c/d`) phải ĐỎ **kể cả** khi `require_full=0`. Đây là ca âm
+    # canh đúng đường tắt vừa bị xoá: biến môi trường không còn cứu được boot chưa hoàn tất.
+    log="$tmp/x64-thieu-marker-halt.log"
+    sed '/^# viFastOs x86_64: boot ok$/,$d' "$good" >"$log" 2>/dev/null
+    if check_hardening_x64 "$log" 0 >"$tmp/out" 2>"$tmp/err"; then
+        _bad "x64 ca âm (mien-tru-da-xoa): thiếu marker/halt mà vẫn XANH dù require_full=0"
+    else
+        _ok "x64 ca âm (mien-tru-da-xoa): boot dừng dở ⇒ ĐỎ kể cả require_full=0 (không còn đường tắt) — $(head -1 "$tmp/err")"
+    fi
 
     # chế độ **đối chứng** (`smap_required=0`): log có SMAP tắt vẫn phải XANH khi `require_full=1`.
     sed 's/smap=1 smap_deferred=0/smap=0 smap_deferred=0/; s/cr4=0x0000000000300020/cr4=0x0000000000100020/; s/smap_err=0x1/smap_err=0x0/' \
@@ -480,16 +502,18 @@ run_x64() {
         return 2
     }
     boot_x64 "$LOGDIR/x64-max.log" "$X64_CPU" || return 2
-    if check_hardening_x64 "$LOGDIR/x64-max.log" "${HARDENING_REQUIRE_FULL:-0}"; then
-        echo "ok 1 - x86_64 -cpu $X64_CPU: SMEP/SMAP bật thật + 2 ca âm thật + cross fault + preempt CPL3"
+    # **KT-418d** — `$REQUIRE_FULL` mặc định `1`; đặt `0` **không** nới (check fail-closed).
+    if check_hardening_x64 "$LOGDIR/x64-max.log" "$REQUIRE_FULL"; then
+        echo "ok 1 - x86_64 -cpu $X64_CPU: SMEP/SMAP bật thật + 2 ca âm thật + cross fault + preempt CPL3 + 50/50 TAP + marker + halt"
     else
         echo "not ok 1 - x86_64 -cpu $X64_CPU: $fail_reason"
         rc=1
     fi
-    # Đối chứng: cùng ảnh dưới `-cpu $X64_CPU,-smap` ⇒ boot **hết** (tách nợ SMAP khỏi hardening).
+    # Đối chứng: cùng ảnh dưới `-cpu $X64_CPU,-smap` ⇒ vẫn boot **hết** (chứng minh leg `-cpu max`
+    # không còn lỗi nào khác ngoài 4 điểm `SMAP` đã vá ở `KT-418d`).
     boot_x64 "$LOGDIR/x64-nosmap.log" "$X64_CPU,-smap" || return 2
     if check_hardening_x64 "$LOGDIR/x64-nosmap.log" 1 0; then
-        echo "ok 2 - x86_64 -cpu $X64_CPU,-smap: cả ảnh chạy hết 50/50 TAP + marker + halt (đối chứng nợ SMAP)"
+        echo "ok 2 - x86_64 -cpu $X64_CPU,-smap: cả ảnh chạy hết 50/50 TAP + marker + halt (đối chứng SMAP)"
     else
         echo "not ok 2 - x86_64 -cpu $X64_CPU,-smap: $fail_reason"
         rc=1
