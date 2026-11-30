@@ -17,6 +17,8 @@
 //! Mọi thứ ở đây `Copy`, `no_std`, **0 `unsafe`**, không cấp phát động (D2-17/D2-84). Tên/log
 //! của object vẫn do `vm/mod.rs` giữ; tệp này chỉ **dữ liệu**.
 
+use core::fmt::Debug;
+
 use super::{ArchVmOps, FlushRequest, MapFlags, ObjKind, Untyped};
 
 // ---------------------------------------------------------------------------------------------
@@ -445,6 +447,301 @@ impl<A: ArchVmOps, const MAP: usize, const FLUSH: usize, const UNT: usize, const
             n += 1;
         }
         self.t.clear_flushes();
+        n
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// **KT-417h (`D2-266` mục 3)** — cửa **hẹp** để động cơ VM chạy trên `Machine<S, O>`
+// ---------------------------------------------------------------------------------------------
+
+/// Hình **đọc/ghi** một [`Mapping`] qua [`VmTableOps`] — để tầng động cơ ở `Machine<S, O>`
+/// (nơi kiểu bảng chỉ biết qua `S::Vm`) đọc/ghi mapping mà **không** phải công khai bảng nội bộ.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VmMapping {
+    /// Mapping còn sống.
+    pub live: bool,
+    /// Chỉ số **slot** VSpace (0-based, `< 255`).
+    pub vspace: u8,
+    /// Chỉ số **slot** object Frame (0-based).
+    pub frame: u16,
+    /// VA được map.
+    pub va: u64,
+    /// Mức lá (0 = 4 KiB, 1 = 2 MiB, 2 = 1 GiB).
+    pub level: u8,
+    /// Cờ quyền của mapping.
+    pub flags: MapFlags,
+}
+
+/// **`KT-417h`** — hợp đồng **tối thiểu** để động cơ VM trong [`crate::vm::single`] chạm bảng rời
+/// [`VmTables`] **qua `S::Vm`** (kiểu liên kết của `KernelStore`) mà không cần biết `MAP`/`FLUSH`/
+/// `UNT`/`NT`: mọi truy cập đi qua đây, nên `Machine<StaticStore>` và `Machine<UntypedStore>`
+/// dùng **cùng một** thân động cơ.
+///
+/// Bố cục 20 B của [`VmObjMeta`] và 48 B của `Meta` **không** phụ thuộc trait này — nó chỉ mở
+/// cửa, không thêm trường.
+pub trait VmTableOps: Copy + Debug + Sized + 'static {
+    // ---------------------------------------------------------------- Untyped (arena + PA)
+
+    /// Số Untyped đang dùng.
+    fn vm_untyped_count(&self) -> usize;
+    /// Dựng Untyped thứ `u` (arena `[arena_base, +capacity)` + cửa sổ PA `pa_base`) trỏ object
+    /// slot `object`; `false` nếu hết khe hoặc tham số không hợp lệ.
+    fn vm_untyped_init(
+        &mut self,
+        u: usize,
+        arena_base: u64,
+        capacity: u32,
+        pa_base: u64,
+        object: u16,
+    ) -> bool;
+    /// Đáy arena của Untyped `u` (byte logic → PA bảng trang).
+    fn vm_untyped_arena_base(&self, u: usize) -> Option<u64>;
+    /// Object slot của Untyped `u` (`OBJ_NONE` nếu chưa dựng).
+    fn vm_untyped_object(&self, u: usize) -> u16;
+    /// Watermark arena.
+    fn vm_untyped_bump(&self, u: usize) -> u32;
+    /// Cỡ arena.
+    fn vm_untyped_capacity(&self, u: usize) -> u32;
+    /// Cấp `len` byte căn `align` trong arena; trả offset.
+    fn vm_untyped_alloc(&mut self, u: usize, len: u32, align: u32) -> Option<u32>;
+    /// Trả block về arena.
+    fn vm_untyped_free(&mut self, u: usize, off: u32, len: u32) -> bool;
+    /// Đáy cửa sổ PA (nhãn) của Untyped `u`.
+    fn vm_untyped_pa_base(&self, u: usize) -> Option<u64>;
+    /// Cấp PA nhãn `size` byte trong cửa sổ; trả offset.
+    fn vm_untyped_pa_alloc(&mut self, u: usize, size: u64) -> Option<u32>;
+    /// Trả PA nhãn.
+    fn vm_untyped_pa_free(&mut self, u: usize, off: u32, size: u64) -> bool;
+    /// Bất biến kế toán cửa sổ PA trên danh sách Frame sống `(off, size)` của caller.
+    fn vm_untyped_pa_check(&self, u: usize, live: &[(u32, u32)]) -> bool;
+    /// Revoke Untyped: watermark arena về 0, xoá hole, cửa sổ PA về rỗng.
+    fn vm_untyped_reset(&mut self, u: usize);
+
+    // ---------------------------------------------------------------- A3 + bộ đếm
+
+    /// Số slot của bảng A3 (`NT`) — chặn trên của chỉ số object trong bảng VM.
+    fn vm_slots(&self) -> usize;
+    /// Bản ghi A3 của slot `i` (`None` ngoài biên).
+    fn vm_meta(&self, i: usize) -> Option<VmObjMeta>;
+    /// Ghi bản ghi A3 của slot `i`.
+    fn vm_set_meta(&mut self, i: usize, m: VmObjMeta);
+    /// Key object kế tiếp (bộ đếm trong bảng, không tái dùng).
+    fn vm_take_id(&mut self) -> u32;
+    /// ASID kế tiếp (quay vòng `1..=254`); caller kiểm duy nhất trên VSpace sống.
+    fn vm_take_asid(&mut self) -> u16;
+
+    // ---------------------------------------------------------------- mapping + flush
+
+    /// Số slot mapping.
+    fn vm_mappings(&self) -> usize;
+    /// Mapping thứ `i` (`None` ngoài biên).
+    fn vm_mapping(&self, i: usize) -> Option<VmMapping>;
+    /// Ghi mapping thứ `i`.
+    fn vm_set_mapping(&mut self, i: usize, m: VmMapping);
+    /// Số yêu cầu flush đang chờ.
+    fn vm_flushes(&self) -> usize;
+    /// Sức chứa hàng flush.
+    fn vm_flush_capacity(&self) -> usize;
+    /// Đẩy yêu cầu xả **một VA**; `false` khi hàng đầy (caller phải xử lý, không im lặng).
+    fn vm_push_flush_page(&mut self, asid: u16, va: u64) -> bool;
+    /// Đẩy yêu cầu xả **cả ASID** (teardown VSpace).
+    fn vm_push_flush_asid(&mut self, asid: u16) -> bool;
+    /// Thi hành **mọi** yêu cầu flush đang chờ qua `arch` rồi xoá hàng; trả số đã thi hành.
+    fn vm_flush_pending<A: ArchVmOps>(&mut self, arch: &mut A) -> usize;
+}
+
+impl<const MAP: usize, const FLUSH: usize, const UNT: usize, const NT: usize> VmTableOps
+    for VmTables<MAP, FLUSH, UNT, NT>
+{
+    fn vm_untyped_count(&self) -> usize {
+        self.n_untypeds as usize
+    }
+
+    fn vm_untyped_init(
+        &mut self,
+        u: usize,
+        arena_base: u64,
+        capacity: u32,
+        pa_base: u64,
+        object: u16,
+    ) -> bool {
+        if u >= UNT || capacity == 0 || u != self.n_untypeds as usize {
+            return false;
+        }
+        if arena_base & (super::PAGE_TABLE_BYTES as u64 - 1) != 0 {
+            return false;
+        }
+        if pa_base.checked_add(super::UNTYPED_PA_WINDOW).is_none() {
+            return false;
+        }
+        self.untypeds[u] = Untyped {
+            live: true,
+            object,
+            arena_base,
+            capacity,
+            bump: 0,
+            holes: [super::arena::Hole { off: 0, len: 0 }; super::MAX_HOLES],
+            n_holes: 0,
+            pa: vifast_alloc::FrameArena::new(pa_base, super::UNTYPED_PA_WINDOW as u32),
+        };
+        self.n_untypeds += 1;
+        true
+    }
+
+    fn vm_untyped_arena_base(&self, u: usize) -> Option<u64> {
+        self.untypeds
+            .get(u)
+            .filter(|x| x.live)
+            .map(|x| x.arena_base)
+    }
+
+    fn vm_untyped_object(&self, u: usize) -> u16 {
+        self.untypeds.get(u).map_or(super::OBJ_NONE, |x| x.object)
+    }
+
+    fn vm_untyped_bump(&self, u: usize) -> u32 {
+        self.untypeds.get(u).map_or(0, |x| x.bump)
+    }
+
+    fn vm_untyped_capacity(&self, u: usize) -> u32 {
+        self.untypeds.get(u).map_or(0, |x| x.capacity)
+    }
+
+    fn vm_untyped_alloc(&mut self, u: usize, len: u32, align: u32) -> Option<u32> {
+        self.untypeds.get_mut(u).and_then(|x| x.alloc(len, align))
+    }
+
+    fn vm_untyped_free(&mut self, u: usize, off: u32, len: u32) -> bool {
+        self.untypeds.get_mut(u).is_some_and(|x| x.free(off, len))
+    }
+
+    fn vm_untyped_pa_base(&self, u: usize) -> Option<u64> {
+        self.untypeds.get(u).filter(|x| x.live).map(|x| x.pa_base())
+    }
+
+    fn vm_untyped_pa_alloc(&mut self, u: usize, size: u64) -> Option<u32> {
+        self.untypeds.get_mut(u).and_then(|x| x.pa_alloc(size).ok())
+    }
+
+    fn vm_untyped_pa_free(&mut self, u: usize, off: u32, size: u64) -> bool {
+        self.untypeds
+            .get_mut(u)
+            .is_some_and(|x| x.pa_free(off, size))
+    }
+
+    fn vm_untyped_pa_check(&self, u: usize, live: &[(u32, u32)]) -> bool {
+        self.untypeds.get(u).is_some_and(|x| x.pa_check(live))
+    }
+
+    fn vm_untyped_reset(&mut self, u: usize) {
+        if let Some(x) = self.untypeds.get_mut(u) {
+            x.bump = 0;
+            x.n_holes = 0;
+            x.holes = [super::arena::Hole { off: 0, len: 0 }; super::MAX_HOLES];
+            x.reset_pa();
+        }
+    }
+
+    fn vm_slots(&self) -> usize {
+        NT
+    }
+
+    fn vm_meta(&self, i: usize) -> Option<VmObjMeta> {
+        self.metas.get(i).copied()
+    }
+
+    fn vm_set_meta(&mut self, i: usize, m: VmObjMeta) {
+        if let Some(slot) = self.metas.get_mut(i) {
+            *slot = m;
+        }
+    }
+
+    fn vm_take_id(&mut self) -> u32 {
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1).max(1);
+        id
+    }
+
+    fn vm_take_asid(&mut self) -> u16 {
+        let asid = self.next_asid;
+        self.next_asid = if self.next_asid >= 254 {
+            1
+        } else {
+            self.next_asid + 1
+        };
+        asid
+    }
+
+    fn vm_mappings(&self) -> usize {
+        MAP
+    }
+
+    fn vm_mapping(&self, i: usize) -> Option<VmMapping> {
+        self.mappings.get(i).map(|m| VmMapping {
+            live: m.live,
+            vspace: m.vspace,
+            frame: m.frame,
+            va: m.va,
+            level: m.level,
+            flags: m.flags(),
+        })
+    }
+
+    fn vm_set_mapping(&mut self, i: usize, m: VmMapping) {
+        if let Some(slot) = self.mappings.get_mut(i) {
+            *slot = Mapping {
+                live: m.live,
+                vspace: m.vspace,
+                frame: m.frame,
+                va: m.va,
+                level: m.level,
+                flags: encode_flags(m.flags),
+            };
+        }
+    }
+
+    fn vm_flushes(&self) -> usize {
+        self.n_flushes as usize
+    }
+
+    fn vm_flush_capacity(&self) -> usize {
+        FLUSH
+    }
+
+    fn vm_push_flush_page(&mut self, asid: u16, va: u64) -> bool {
+        if (self.n_flushes as usize) >= FLUSH {
+            return false;
+        }
+        self.flushes[self.n_flushes as usize] = Flush {
+            kind: FLUSH_PAGE,
+            asid,
+            va,
+        };
+        self.n_flushes += 1;
+        true
+    }
+
+    fn vm_push_flush_asid(&mut self, asid: u16) -> bool {
+        if (self.n_flushes as usize) >= FLUSH {
+            return false;
+        }
+        self.flushes[self.n_flushes as usize] = Flush {
+            kind: FLUSH_ASID,
+            asid,
+            va: 0,
+        };
+        self.n_flushes += 1;
+        true
+    }
+
+    fn vm_flush_pending<A: ArchVmOps>(&mut self, arch: &mut A) -> usize {
+        let mut n = 0usize;
+        while n < self.n_flushes as usize {
+            arch.flush(self.flushes[n].request());
+            n += 1;
+        }
+        self.clear_flushes();
         n
     }
 }

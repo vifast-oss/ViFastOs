@@ -486,7 +486,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
 
     /// Xoá cap con/cháu của `root`; nếu `root` là cap Untyped thì finalise object + reset
     /// arena của cả cây Untyped (watermark về 0, thiết kế §4.2).
-    fn revoke_children(&mut self, root: CapId) -> Result<usize, KError> {
+    pub(crate) fn revoke_children(&mut self, root: CapId) -> Result<usize, KError> {
         if !self.cap(root)?.alive() {
             return Err(KError::InvalidCapability);
         }
