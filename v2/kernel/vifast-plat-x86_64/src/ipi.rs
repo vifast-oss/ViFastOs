@@ -815,7 +815,12 @@ fn service_flush(hart: usize) {
             asm::invlpg(va + page * PAGE_BYTES);
         }
     }
+    // **KT-418d** — `va` do người gửi cấp và trong ca `KT-340d` là `TLB_VA`/`CHAIN_VA` map
+    // `Perms::USER_RW` (`U/S = 1`); handler IPI chạy CPL0 nên dưới `CR4.SMAP = 1` phép đọc này
+    // cần `RFLAGS.AC = 1` — nếu không sẽ `#PF` **ngay trong handler IPI**. Guard tối giản chỉ
+    // bọc **một** phép đọc (tự `clac` khi ra scope, kể cả đường `mode` khác).
     let obs = if mode_has(mode, MODE_OBSERVE) {
+        let _user = asm::smap::UserAccess::begin();
         asm::read_u64(va)
     } else {
         0

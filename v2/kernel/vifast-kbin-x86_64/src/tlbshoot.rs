@@ -179,8 +179,14 @@ pub fn run(console: &mut Console, tap: usize) {
     // **Sản phẩm** của ca kiểm: `VSpace` do hart 0 kích hoạt, hart 1 nhận qua IPI (mục 2).
     vs.activate();
     // Nạp TLB **trước** khi đổi mapping: hai entry "cũ" nằm trong TLB của hart 0.
-    let stale_tlb = asm::read_u64(TLB_VA);
-    let stale_chain = asm::read_u64(CHAIN_VA);
+    //
+    // **KT-418d** — `TLB_VA`/`CHAIN_VA` map `Perms::USER_RW` (đoạn trên) nên PTE có `U/S = 1`;
+    // dưới `CR4.SMAP = 1` CPL0 chỉ đọc được khi `RFLAGS.AC = 1` ⇒ bọc **cả hai** phép đọc trong
+    // một `UserAccess::begin()` tối giản (một `stac`/`clac`, tự `clac` khi ra scope).
+    let (stale_tlb, stale_chain) = {
+        let _user = asm::smap::UserAccess::begin();
+        (asm::read_u64(TLB_VA), asm::read_u64(CHAIN_VA))
+    };
 
     // ---- 2. Chiều **BSP → hart 1**: `TlbFlush(TLB_VA)` mang `root` + `MODE_OBSERVE`; handler
     // hart 1 nạp `CR3` của VSpace rồi `invlpg` + đọc lại ⇒ `obs` phải là `WORD_A` (và phép đọc ấy
@@ -279,7 +285,11 @@ pub fn run(console: &mut Console, tap: usize) {
                 };
                 // Đọc **trước** `vs.restore()`: `CHAIN_VA` chỉ map trong `VSpace` này, không map
                 // trong cây gốc của ảnh — đọc sau khi trả `CR3` là `#PF` thật (không phải ca kiểm).
-                chain_read = asm::read_u64(CHAIN_VA);
+                // **KT-418d** — trang `US=1` (`Perms::USER_RW`) ⇒ đọc dưới `UserAccess` (SMAP).
+                chain_read = {
+                    let _user = asm::smap::UserAccess::begin();
+                    asm::read_u64(CHAIN_VA)
+                };
                 let seen = chain_read;
                 chain_ok = issued
                     && peer_wait == AckOutcome::Acked
