@@ -2,7 +2,7 @@
 
 Người ghi: **Agent 0**. Agent 2 **không** sửa tệp này; cần đổi thì ghi `BLOCKED.md` + đề xuất.
 Nguồn: `docs/QUYET-DINH-sau-review.md` (QD) §2.3, §4, §8 và `review/src/ViFastOs-dossier.md` §19.1.
-Không gian tên đã chốt (QD §2.1): quyết định v1 giữ `D-01..D-08` (**chỉ áp v1**); quyết định v2 là **`D2-01..D2-265`**. Số cũ `D-09..D-27` **hết hiệu lực**, không dùng lại.
+Không gian tên đã chốt (QD §2.1): quyết định v1 giữ `D-01..D-08` (**chỉ áp v1**); quyết định v2 là **`D2-01..D2-266`**. Số cũ `D-09..D-27` **hết hiệu lực**, không dùng lại.
 
 ---
 
@@ -25,7 +25,7 @@ Ghi chú: D11 (không sửa mò) → **D2-02**; D18 (hồi quy thì revert) → 
 
 ---
 
-## Phần II — D2-01..D2-265: quyết định v2 (D2-01..28 chép QD §8; D2-29..265 bổ sung 2026-11-12..2026-11-30)
+## Phần II — D2-01..D2-266: quyết định v2 (D2-01..28 chép QD §8; D2-29..266 bổ sung 2026-11-12..2026-11-30)
 
 - **D2-01** v1 lưu trữ ở `v1-archive`, sổ lỗi mang sang (mục 6).
 - **D2-02** không sửa mò (D11 cũ).
@@ -745,6 +745,27 @@ Ghi chú: D11 (không sửa mò) → **D2-02**; D18 (hồi quy thì revert) → 
      - Cấp phép thực thi trước cho Lead đi liền mạch theo lịch `D2-256` (Thấp điểm `04:00–06:00` & `10:00–01:00 UTC`): sau khi `spike/integration` T2 PASS trên `main` → mở ngay **`W8f`** 2 slot song song (**`KT-417h`** ∥ **`KT-418d`**, 0 % chồng tệp) → **`W8g` (`KT-417i`)** → **`W8h` (`KT-419`)** → **`W8i` (`KT-419b`)** → **`W8j` (`KT-420c`)**; chỉ dừng hỏi Agent 0 nếu vướng Quy tắc 2.5 hoặc cần đổi hợp đồng/ngân sách.
      - Kỷ luật `STATE.md`: luôn giữ mẫu **`DONE (N task)`** trên dòng `TASK :` và chạy `vifast-agentctl lint --project v2 --strict-state` trước khi commit (đóng lỗi `E_STATE_COUNT` vừa sửa); nếu hiện tượng `nightly --all` 3 bước từng ghi ở `heavy-20261129/README.md` tái diễn, Lead được phép bổ sung assert đếm dòng `plan.tsv` trong `v2/bin/**` theo `D2-253`.
      - Tổng kho sau `D2-265`: **398 task** (**384 DONE** / **3 READY** [`KT-408g`, `KT-417f`, `KT-418d`] / **11 BLOCKED** thuần DAG; Đại tu: **42/56 DONE**, ngay sau merge `spike/integration` + T2 `main` sẽ là **45/56 = 80,4 % DONE**, **0 chờ duyệt**).
+- **D2-266** **Agent 0 — Chốt Đợt `W8d/e` `DONE` 3/3 (`KT-417f` + `KT-417g` + `KT-408g` @ `f55cbef4`, T2 PASS `84/84` trên `main`, chạm mốc `45/56 = 80,4 %`), lệnh Miri Cao điểm 2 & mở `READY` Đợt `W8f` (`KT-417h` ∥ `KT-418d`) kèm bản đồ tiền thi công rà trực tiếp trên mã nguồn** (2026-11-30 06:05 UTC; đối chiếu độc lập git/mã nguồn trên `ba6160b` = cây mã `f55cbef4`, chạy trực tiếp `footprint` [6/6 PASS, `179.824 B`], `tls_tests` [7/7 PASS, `khop=1 duoi_pin=1`], `kt417g` [3/3 PASS], `kt408_machine` [1/1 PASS], kiểm `pl011.rs` an toàn panic và rà trực tiếp 6 tệp lõi VM & x86_64 SMAP trước `10:00 UTC`):
+  1. **Chốt `W8d/e` = `DONE` 3/3 (`KT-417f`, `KT-417g`, `KT-408g`)**:
+     - Xác nhận merge `--no-ff` `spike/integration` (`2f30e7b4`) vào `main` tại `f55cbef4` (24 tệp `+1217/-129`, 0 xung đột; 4 nhánh/worktree `spike/*` đã dọn sạch) và **T2 PASS `84/84 failed=0`** (`811.413 ms`, log `v2/agent/JOURNAL/merge-d2-265-2026-11-30/`).
+     - Xác nhận trực tiếp trên `ba6160b`: `size_of::<Machine<StaticStore, TestObserver>>()` = **`179.824 B`** (`parts=30`, `Cap=32`, `Meta=48`, `vm=7.400` [`mappings=1024`, `flushes=256`, `untypeds=992`, `obj_meta=5128`], `scalars=311`, `padding=1`, `MachineNoop=166560`, `TestObserver=13264`, trần KT-312 `184.832` dư `5.008`, pin D2-84 `196.608` dư `16.784`); `pl011.rs` an toàn panic (`#[panic_handler]` không giữ khoá `TX`/`UART_FLUSH`, `absorb`/`flush_bytes`/`write_byte` 0 nhánh panic bản release & vòng chờ có cận `TX_WAIT_LIMIT`).
+     - Lật **`KT-417f`**, **`KT-417g`**, **`KT-408g`** → **`DONE`**. Chương trình Đại tu đạt **45/56 = 80,4 % `DONE`** (Chặng 2 đạt **22/25 `DONE`** — chỉ còn đúng `KT-417h`, `KT-418d`, `KT-417i` là khép trọn Chặng 2!).
+  2. **Lệnh vận hành Cao điểm 2 (`06:00–10:00 UTC` Thứ 2, giá `2×`, 0 token LLM theo `D2-256`)**:
+     - Lead `git pull --ff-only`, chạy `./v2/bin/v2 nightly --step miri` trên `main` (`f55cbef4` / sau commit `D2-266`, không đổi mã sản phẩm) để hoàn tất bằng chứng UB cho thay đổi `vifast-core` (`KT-417f`/`KT-417g`); các bằng chứng **L1-full 400k** (`1401 s`), **`mutants --all` 36/36** (`4803 s`), **`soak-aarch64` 1000/1000** (`903 s`), **`soak-x86_64` 600/600** trên cùng cây mã `2f30e7b4` được tái dùng hợp lệ theo §6.3.
+     - **Cấm mở sub-agent mới trong `06:00–10:00 UTC`**; mở ngay Đợt **`W8f`** đúng **`10:00 UTC`** (đầu khối Thấp điểm chính 15 h liên tục `10:00–01:00 UTC +1` giá `0,5×`).
+  3. **Mở `READY` Đợt `W8f` Slot 1 — `KT-417h` (P0 ĐƯỜNG GĂNG, 3 h, 0 chạm `spec/`) kèm 3 chỉ dẫn kiến trúc tiền thi công (gỡ trước 3 bẫy lõi)**:
+     - **Bẫy A (Bảo toàn 100 % parity L1 `vifast-sim` & `mut-state-before-cap`)**: `v2/kernel/vifast-core/src/machine/lifecycle.rs:54` hiện trả `Err(KError::NotSupported)` cho `VSpace | PageTable | Frame` trong `Machine::retype`, và oracle `vifast-sim` / 400k seed L1 kỳ vọng đúng hành vi đó; đồng thời `nb_queue_tests.rs` bảo vệ `mut-state-before-cap` trên `Machine::revoke`. **BẮT BUỘC giữ nguyên `Machine::retype` và `Machine::revoke`**; cài API riêng nhận `arch: &mut impl ArchVmOps`: `Machine::add_vm_untyped`, `Machine::retype_vm`, `Machine::vm_{map,unmap,pt_map,pt_unmap,walk}`, và `Machine::revoke_with_vm` (trong đó mọi thay đổi trạng thái VM + `arch` đi trước `kill_cap` và đóng F4 — 0 double-free `teardown_vspace`).
+     - **Bẫy B (Ghép 1 `Untyped` → 4 loại đối tượng với 0 byte tăng)**: `Meta` (48 B, `objmeta.rs:65-94`) đã có sẵn toàn bộ 6 trường của `VmObjHead` (`alive`, `ty`, `id`, `untyped: Option<u8>`, `offset`, `len`, kèm `region: Option<u8>`). `add_vm_untyped` liên kết **một** `Meta` (`ObjType::Untyped`, `Meta.region = Some(r)`) với `m.vm.untypeds[u_idx]` (`u.object = u_obj_idx as u16`) ⇒ **0 byte tăng** ở `Meta` (48 B), `VmTables` (7.400 B), hay `Machine` (179.824 B); `revoke_with_vm` duyệt đúng 1 cây MDB thu hồi cả `TCB` + `VSpace` + `Frame` + `PageTable`, flush TLB qua `arch`, và đặt lại cả `regions[r]` lẫn `vm.untypeds[u_idx]` về 0.
+     - **Bẫy C (Biên `VmObjMeta.owner: u8`)**: `VS_NONE = u8::MAX = 255`; chặn fail-closed `vs_idx < usize::from(VS_NONE)` (`KError::NotEnoughMemory`/`NoSlots`) để khe 255 hoặc chế độ `General` không bao giờ trùng sentinel `VS_NONE` mà vẫn giữ `VmObjMeta == 20 B`.
+  4. **Bản đồ tiền thi công `W8f` Slot 2 — `KT-418d` (`READY`, P1, 2 h, 0 % chồng tệp `KT-417h`, 0 chạm `spec/`) — đã định vị đủ 4 điểm SMAP `US=1` trên mã nguồn**:
+     - **Điểm #1 — Thủ phạm gốc deadlock sau TAP 13 (`# umode: int80 nr=12`)**: `v2/kernel/vifast-plat-x86_64/src/syscall_env.rs:337-342` (`X86_64Env::put_str`) khoá `com::COM1.lock()` (`IrqMcsLock`) rồi gọi thẳng `asm::read_u8(ptr + index)` trên VA user (`US=1`) **KHÔNG có `UserAccess::begin()`** ⇒ dưới `CR4.SMAP = 1`, CPU phát `#PF` trong lúc đang giữ `COM1.lock()` ⇒ handler `#PF` cố in ra `COM1` ⇒ **tự deadlock tức thì ngay cả `-smp 1`**! Cách vá sạch bắt buộc: chép từng khối `[u8; 128]` từ `ptr` vào buffer stack bên trong phạm vi tối giản `UserAccess::begin()`, `drop` (`clac`) **TRƯỚC KHI** khoá `com::COM1.lock()` để xuất/capture (`RFLAGS.AC = 1` không bao giờ chồng lên khoá `COM1`).
+     - **Điểm #2, #3, #4 — 3 điểm SMAP ẩn nằm ngay sau TAP 13 (chạy trên cả 4 hart vì `kbin-x86_64/src/smp.rs:365` chép `CR4` BSP có `SMAP=1` sang AP trampoline)**:
+       - `v2/kernel/vifast-kbin-x86_64/src/tlbshoot.rs:182, 183, 282` (`TLB_VA` và `CHAIN_VA` được map `Perms::USER_RW` tại dòng 174/221 nhưng đọc thẳng qua `asm::read_u64` không `UserAccess::begin()`);
+       - `v2/kernel/vifast-plat-x86_64/src/ipi.rs:819` (`MODE_OBSERVE` trong IPI handler gọi `asm::read_u64(va)` trên `TLB_VA`/`CHAIN_VA` không `UserAccess::begin()`).
+       Bọc đúng phạm vi tối giản `UserAccess::begin()` quanh các phép đọc trên (giữ nguyên 100 % ca âm phần cứng `smap_err=0x1` & `smep_err=0x11` ở `sec_probe.rs`), đồng thời lật mặc định `v2/test/boot/hardening-max.sh` sang **`HARDENING_REQUIRE_FULL=1`** (xoá `# known-blocker:`, cập nhật `--selftest`) và chứng minh `V2_X64_CPU=max bash v2/test/boot/soak-x86_64.sh --smoke` PASS.
+  5. **Đường băng liền mạch Thấp điểm chính (`10:00–01:00 UTC +1`, 15 h liên tục giá `0,5×`, chốt mở mới trước `00:50 UTC` Thứ 3)**:
+     - Lead chạy thẳng chuỗi đã cấp phép trước: **`W8f` (`KT-417h` ∥ `KT-418d`, 0 % chồng tệp)** → merge + T2 (`main` đòi đủ **50/50 TAP SMEP+SMAP**) → **`W8g` (`KT-417i` — khép 100 % Chặng 2 & 0 `core_foreign`/`aobj::machine()`/`static mut MACHINE`!)** → **`W8h` (`KT-419`)** → **`W8i` (`KT-419b`)** → **`W8j` (`KT-420c`)**.
+     - Tổng kho sau `D2-266`: **398 task** (**387 DONE** / **2 READY** [`KT-417h`, `KT-418d`] / **9 BLOCKED** thuần DAG; Đại tu: **45/56 = 80,4 % DONE**, Chặng 2: **22/25 DONE**, **0 chờ duyệt**).
 
 
 
