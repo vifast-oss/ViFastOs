@@ -9,8 +9,8 @@ Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đ�
 
 ```
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-11-30 10:40 JST / 2026-11-30 01:40 UTC (Lead: ĐÃ merge `spike/integration` + T2 PASS 84/84 trên `main` @f55cbef4; 3 task đạt DONE; chờ Agent 0 lật QUEUE) ===
-HEAD          : **`f55cbef4`** (`origin/main`) — merge `--no-ff` `spike/integration` (`2f30e7b4`) vào `main`
-                (`af435ad3`), 0 xung đột, 24 tệp +1217/−129. **T2 PASS 84/84 failed=0 trên `main`**:
+HEAD          : **`6d8cc199`** (`origin/main` lúc ghi; **cây mã đo của T2 là `f55cbef4`**) — merge `--no-ff`
+                `spike/integration` (`2f30e7b4`) vào `main` (`af435ad3`), 0 xung đột, 24 tệp +1217/−129. **T2 PASS 84/84 failed=0 trên `main`**:
                 `# gate-steps registered=84 ran=84 skipped=0 failed=0`, `# gate-wall 811413 ms`
                 (01:18:05–01:31:39 UTC 30/11) ⇒ `KT-417f` + `KT-417g` + `KT-408g` **đạt DONE** (chờ Agent 0 lật
                 `QUEUE`; tiến độ **45/56 = 80,4 %**). Trước: `d04f3c9f` T2 813,6 s (W8c), `09e69e4a` 83/83.
