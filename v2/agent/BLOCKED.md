@@ -17,6 +17,12 @@ Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi n
 > Toàn bộ mục lịch sử vòng 1 → vòng 25 nằm nguyên văn tại
 > [`archive/BLOCKED-chu-ky-1.md`](archive/BLOCKED-chu-ky-1.md) — **đọc-only**.
 
+> **Đợt `W8f` XONG (`2026-11-30 11:25 UTC`)**: **`KT-417h`** (`feat/kt417h` @`ad5d27a6`) + **`KT-418d`**
+> (`fix/kt418d` @`32f0e42b`) đã merge `--no-ff` vào `main` = **`ec10c46d`**, **T2 PASS `84/84 failed=0`**
+> (774,9 s) — gồm bước hardening **`x86_64 -cpu max` 50/50 TAP + marker + halt** dưới SMEP+SMAP thật
+> (nợ `KT-418c` đóng, không còn `# known-blocker:`). Chờ Agent 0 lật `QUEUE` ⇒ Đại tu **47/56 = 83,9 %**,
+> Chặng 2 còn đúng `KT-417i`. Chi tiết: [`JOURNAL/w8f-2026-11-30/`](JOURNAL/w8f-2026-11-30/README.md).
+
 ## 1. Mục BLOCKED kỹ thuật đang mở
 
 **Không có chặn thiết kế hoặc chặn chờ duyệt** (toàn bộ 9 task `BLOCKED` trong `QUEUE.md` chỉ chờ phụ thuộc DAG: `KT-417i`, `KT-419`, `KT-419b`, `KT-420c`, `KT-421`, `KT-422`, `KT-423`, `KT-423b`, `KT-424`).

@@ -1,0 +1,26 @@
+ok 1 - x64: log tốt (mặc định HARDENING_REQUIRE_FULL=1: đủ bằng chứng + boot hoàn tất) ⇒ XANH
+ok 2 - x64 ca âm (mien-tru-da-xoa): boot dừng dở ⇒ ĐỎ kể cả require_full=0 (không còn đường tắt) — # hardening-max: HARDENING_REQUIRE_FULL=0 bị BỎ QUA — từ KT-418d boot chưa hoàn tất luôn ĐỎ (nợ SMAP đã đóng)
+ok 3 - x64: log đối chứng (SMAP tắt, SMEP thật) ⇒ XANH ở chế độ đối chứng
+ok 4 - x64 ca âm (smap-tat): ĐỎ — thiếu dòng '# smep/smap:' đầy đủ với cpuid_smep=1 cpuid_smap=1 smep=1 smap=1 smap_deferred=0 hardened=1
+ok 5 - x64 ca âm (smap-deferred): ĐỎ — thiếu dòng '# smep/smap:' đầy đủ với cpuid_smep=1 cpuid_smap=1 smep=1 smap=1 smap_deferred=0 hardened=1
+ok 6 - x64 ca âm (smap-err-0): ĐỎ — ca âm SMAP không thật: smap_err=0x0 (cần 0x1)
+ok 7 - x64 ca âm (smep-err-sai): ĐỎ — thiếu dòng '# smep/smap:' với SMEP bật thật + ca âm thật (leg đối chứng)
+ok 8 - x64 ca âm (cr4-thieu-smap): ĐỎ — cr4 không bật đủ SMEP(bit20)+SMAP(bit21): '0x0000000000100020'
+ok 9 - x64 ca âm (hardened-0): ĐỎ — thiếu dòng '# smep/smap:' đầy đủ với cpuid_smep=1 cpuid_smap=1 smep=1 smap=1 smap_deferred=0 hardened=1
+ok 10 - x64 ca âm (mat-cross-fault): ĐỎ — thiếu '# vspace: cross fault … user=1' (hook cô lập VSpace không khớp ⇒ lỗi KT-418b) (thiếu khớp: ^# vspace: cross fault vec=14 err=0x6 cr2=0x[0-9a-f]+ cs=0x[0-9a-f]+ rip=0x[0-9a-f]+ user=1$)
+ok 11 - x64 ca âm (mat-ok-12): ĐỎ — thiếu 'ok 12 - umode: ring3 entered' (thiếu khớp: ^ok 12 - umode: ring3 entered$)
+ok 12 - x64 ca âm (cpl3-preempted-0): ĐỎ — thiếu dòng '# sched: cpl3 preempted=… resumed=1 cs=0x…' (thiếu khớp: ^# sched: cpl3 preempted=[1-9][0-9]* resumed=1 cs=0x[0-9a-f]+$)
+ok 13 - x64 ca âm (cpl3-cs-lech): ĐỎ — cs của tick CPL3 (0x1b) khác selector ring 3 công bố (0x23)
+ok 14 - x64 ca âm (marker-2-lan): ĐỎ — boot chưa hoàn tất (ok=50/50 marker=2 halt=1) — KT-418d: phải đủ 50/50 TAP + marker + halt dưới SMEP+SMAP
+ok 15 - x64 ca âm (thieu-halt): ĐỎ — boot chưa hoàn tất (ok=50/50 marker=1 halt=0) — KT-418d: phải đủ 50/50 TAP + marker + halt dưới SMEP+SMAP
+ok 16 - a64: log tốt (PAN thật + boot hoàn tất) ⇒ XANH
+ok 17 - a64 ca âm (pan-khong-co-cpu): ĐỎ — CPU không có PAN (pan_supported=0) — phép kiểm PAN là xanh giả, cần '-cpu max'
+ok 18 - a64 ca âm (pan-fault-ok-0): ĐỎ — dòng '# pan:' thiếu 'fault_ok=1': # pan: va=0x70000000 pan_supported=1 ec=0x25 far=0x70000000 elr=0x4008f898 fault_ok=0 pan_off_read=0x0000000000000000 no_fault=1 restored=1 ok=1
+ok 19 - a64 ca âm (pan-no-fault-0): ĐỎ — dòng '# pan:' thiếu 'no_fault=1': # pan: va=0x70000000 pan_supported=1 ec=0x25 far=0x70000000 elr=0x4008f898 fault_ok=1 pan_off_read=0x0000000000000000 no_fault=0 restored=1 ok=1
+ok 20 - a64 ca âm (pan-restored-0): ĐỎ — dòng '# pan:' thiếu 'restored=1': # pan: va=0x70000000 pan_supported=1 ec=0x25 far=0x70000000 elr=0x4008f898 fault_ok=1 pan_off_read=0x0000000000000000 no_fault=1 restored=0 ok=1
+ok 21 - a64 ca âm (pan-ok-0): ĐỎ — dòng '# pan:' thiếu 'ok=1': # pan: va=0x70000000 pan_supported=1 ec=0x25 far=0x70000000 elr=0x4008f898 fault_ok=1 pan_off_read=0x0000000000000000 no_fault=1 restored=1 ok=0
+ok 22 - a64 ca âm (co-trap): ĐỎ — có trap không rõ lý do (ec=0x00, mã hoá lệnh sai): # trap: slot=4 off=0x200 ec=0x00 il=1 far=0x1 elr=0x2 spsr=0x3c5
+ok 23 - a64 ca âm (thieu-ok-50): ĐỎ — thiếu 'ok 50 - pan: el1 khong doc trang el0' (thiếu khớp: ^ok 50 - pan: el1 khong doc trang el0$)
+ok 24 - a64 ca âm (tap-do): ĐỎ — có 1 TAP đỏ: not ok 49 - ca 49
+ok 25 - a64 ca âm (thieu-marker): ĐỎ — marker 'boot ok' xuất hiện 0 lần (cần đúng 1)
+# hardening-max --selftest: 25/25 ca đúng như phải

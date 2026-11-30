@@ -1,0 +1,9 @@
+== KT-418c hardening: x86_64 -cpu max ==
+# boot x86_64 cpu=max log=/tmp/kt418d/hardening-final/x64-max.log lines=242
+ok 1 - x86_64 -cpu max: SMEP/SMAP bật thật + 2 ca âm thật + cross fault + preempt CPL3 + 50/50 TAP + marker + halt
+# boot x86_64 cpu=max,-smap log=/tmp/kt418d/hardening-final/x64-nosmap.log lines=240
+ok 2 - x86_64 -cpu max,-smap: cả ảnh chạy hết 50/50 TAP + marker + halt (đối chứng SMAP)
+== KT-418c hardening: aarch64 -cpu max ==
+# boot aarch64 cpu=max log=/tmp/kt418d/hardening-final/a64-max.log lines=226
+ok 3 - aarch64 -cpu max: PAN bật thật + data abort thật + 50/50 TAP + marker + halt
+# hardening-max: logdir /tmp/kt418d/hardening-final
