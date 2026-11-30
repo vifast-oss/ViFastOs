@@ -8,12 +8,12 @@ Khối dưới là **nguồn trạng thái hiện tại duy nhất**: lead và s
 Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đổi định dạng hai dòng mốc.
 
 ```
-=== KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-11-30 15:05 JST / 2026-11-30 06:05 UTC (Agent 0 D2-266: chốt W8d/e DONE 45/56 = 80,4 %, mở READY Đợt W8f KT-417h ∥ KT-418d kèm rà mã tiền thi công) ===
-HEAD          : `ba6160b` (`origin/main` — cây mã đo T2 là `f55cbef4`) + commit `D2-266` của Agent 0.
+=== KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-11-30 19:30 JST / 10:30 UTC (Lead: `D2-266` — W8d/e DONE 3/3, Miri PASS 7508 s @b96f720f; ĐỢT W8f ĐANG CHẠY 2 slot `KT-417h` ∥ `KT-418d`) ===
+HEAD          : **`eb6b4b02`** (`origin/main` lúc ghi; **cây mã đo T2 là `f55cbef4`**).
                 **T2 PASS 84/84 failed=0 trên `main` @`f55cbef4`**: `# gate-steps registered=84 ran=84 skipped=0 failed=0`,
                 `# gate-wall 811413 ms` (01:18:05–01:31:39 UTC 30/11; log `JOURNAL/merge-d2-265-2026-11-30/`).
-                W8d/e đã chốt **`DONE`** 3/3: `KT-417f` + `KT-417g` + `KT-408g` (merge `f55cbef4`, 0 xung đột; nhánh
-                `spike/*` đã dọn sạch).
+                W8d/e đã chốt **`DONE`** 3/3: `KT-417f` + `KT-417g` + `KT-408g` (merge `f55cbef4`; nhánh `spike/*` dọn sạch).
+                `eb6b4b02` chỉ thêm bằng chứng Miri (`KT-00`, không đổi cây mã sản phẩm).
 PUSH          : `origin/main` = đồng bộ ngay sau commit `D2-266`.
 KẾ HOẠCH      : **DUY NHẤT [`KE-HOACH-KIEN-TRUC.md`](../../KE-HOACH-KIEN-TRUC.md)** (`D2-259`..`D2-266`,
                 **56 task ≤ 3 h** trong dải `KT-400..KT-424`, 4 Chặng — **0 chờ duyệt**).
@@ -38,22 +38,26 @@ TASK          : **398 task** — **DONE (387 task)** / **2 READY** / **9 BLOCKED
                   `tlbshoot.rs:182,183,282` / `ipi.rs:819` + bật `HARDENING_REQUIRE_FULL=1` + `soak-x86_64-max`)
                 **`BLOCKED` thuần theo DAG (9)**: `KT-417i` (W8g, PRE-APPROVED), `KT-419` (W8h), `KT-419b` (W8i),
                 `KT-420c` (W8j), `KT-421`, `KT-422`, `KT-423`, `KT-423b`, `KT-424`.
-ĐANG CHẠY    : (không — **LỆNH HÀNH ĐỘNG NGAY cho Lead theo lịch `D2-256`**):
-                1. **Cao điểm 2 (`06:00–10:00 UTC` Thứ 2, 0 token LLM — ĐANG BẮT ĐẦU)**: `git pull --ff-only`, chạy
-                   `./v2/bin/v2 nightly --step miri` trên `main` (`f55cbef4` / post-`D2-266`) để hoàn tất bằng chứng
-                   nặng `vifast-core` (L1-full 400k / mutants 36/36 / soak-a64 1000 / soak-x64 600 đã xanh trên cây
-                   trùng `2f30e7b4`, tái dùng hợp lệ §6.3). **Cấm mở sub-agent trong `06:00–10:00 UTC`.**
-                2. **Thấp điểm chính (`10:00–01:00 UTC +1`, 15 h liên tục giá `0,5×`)**: mở ngay Đợt **`W8f`** 2 slot
-                   song song (**`KT-417h`** ∥ **`KT-418d`**) → merge + T2 (`main` đòi đủ SMEP+SMAP 50/50!) → đi thẳng
-                   **`W8g` (`KT-417i`)** (khép 100 % Chặng 2!) → **`W8h` (`KT-419`)** → **`W8i` (`KT-419b`)** →
-                   **`W8j` (`KT-420c`)**; dừng mở mới trước `00:50 UTC` Thứ 3.
+ĐANG CHẠY    : **ĐỢT `W8f` — 2 slot song song (Thấp điểm chính 10:00–01:00 UTC, `D2-266` mục 3+4+5)**:
+                · **Slot 1 `KT-417h`** (nhánh `feat/kt417h`, worktree `/private/tmp/vifast-wt/1`): động cơ VM trên
+                  `Machine<S,O>` + `add_vm_untyped`/`retype_vm`/`vm_*`/`revoke_with_vm`; giữ nguyên `retype`/`revoke`
+                  (bẫy A), 0 byte tăng (bẫy B), chặn `VS_NONE` (bẫy C).
+                · **Slot 2 `KT-418d`** (nhánh `fix/kt418d`, worktree `/private/tmp/vifast-wt/2`): vá 4 điểm SMAP
+                  (`syscall_env.rs:337-342`, `tlbshoot.rs:182/183/282`, `ipi.rs:819`) + `HARDENING_REQUIRE_FULL=1`
+                  + soak-x86_64 `-cpu max` smoke.
+                Sub-agent chạy **T0**; **Lead chạy T1 tuần tự** từng nhánh (tránh quá 3 QEMU) → merge + **T2 `main`**
+                (đòi đủ **50/50 SMEP+SMAP**). Kế: `W8g` (`KT-417i`) → `W8h` (`KT-419`) → `W8i` (`KT-419b`) → `W8j` (`KT-420c`).
 MÁY (sim)     : `size_of::<Machine<StaticStore, TestObserver>>()` = **179.824** B trên `main` `ba6160b`/`f55cbef4`
                 (`parts=30`, `Cap=32`, `caps[512]=16384`, `Meta=48`, `vm=7400` [`mappings=1024`, `flushes=256`,
                 `untypeds=992`, `obj_meta=5128`], `scalars=311`, `padding=1`, `MachineNoop=166560`, `TestObserver=13264`,
                 đo trực tiếp 2026-11-30 bằng `cargo test --manifest-path v2/kernel/Cargo.toml -p vifast-core -- --test-threads=1 footprint --nocapture`)
                 / trần KT-312 **184.832** (dư **5.008**) / pin D2-84 **196.608** (dư **16.784**) / General `VmTables`
                 **29.064** ≤ **32.768**, `UntypedStore` **621.696** ≤ **655.360**.
-CHẠY NẶNG     : **Trên cây mã `f55cbef4` (= `2f30e7b4`)**: T2 `main` PASS **84/84** (811,4 s), L1-full **400k PASS**
+CHẠY NẶNG     : **30/11 Cao điểm 2**: `nightly --only-miri` trên `main` @`b96f720f` **PASS 7508 s**
+                (08:08:47–10:13:55 UTC, `dirty=0`, lock giữ/giải đúng; bằng chứng
+                `target-task/nightly/nightly-20261130-080847-b96f720f/` + `JOURNAL/nightly/…`). Cùng cây mã
+                `2f30e7b4`: L1-full 400k PASS (1401 s), mutants 36/36 KILLED (4803 s), soak-aarch64 1000/1000
+                (903 s), soak-x86_64 600/600 — **tái dùng hợp lệ §6.3**.
                 (1401 s), **soak-aarch64 1000/1000 lỗi=0** (903 s, `KT-408g`), **soak-x86_64 600/600 lỗi=0**,
                 **mutants 36/36 KILLED** (4803 s); **Miri** xếp chạy trong Cao điểm 2 (`06:00–10:00 UTC`).
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===
