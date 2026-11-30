@@ -60,3 +60,20 @@ cross fault + preempt CPL3 + 50/50 TAP + marker + halt`**; đối chứng `-smap
 `t2-main-ec10c46d.log` (T2 84/84), `t1-kt417h-ad5d27a6.log`, `t1-kt418d-32f0e42b.log` + meta,
 `kt418d-red-before.log`, `kt418d-green-hardening-full.log`, `kt418d-green-soak-max.log`,
 `kt418d-green-hardening-selftest.log`, `kt418d-green-soak-selftest.log`.
+
+## Làm mới bằng chứng nặng trên `main` hợp nhất (`ec10c46d` → `aba5529b`)
+
+| Phép đo | Kết quả |
+|---|---|
+| **T2 `gate --fast`** trên `main` @`ec10c46d` | **PASS `84/84 failed=0`** — 774,9 s, gồm hardening `x86_64 -cpu max` **50/50 TAP + marker + halt** |
+| **L1-medium 10k ×4 smp** | **PASS** 164 s (`l1-medium-ec10c46d.log`) |
+| **L1-full 400k** | **PASS** 1399 s, 24/24 task đủ seed (`l1-full-ec10c46d.log`) |
+| **`mutants --all`** | **PASS 36/36 KILLED**, `survived=wrong-reason=stale=0` (110 phút, `mutants-ec10c46d.log`) |
+| **Miri** @`5573b8bd` (`dirty=0`) | **PASS 7493 s** (15:21:23–17:26:16 UTC; `JOURNAL/nightly/nightly-20261130-152123-5573b8bd/`) |
+| **soak-aarch64 1000 ×3** | **PASS `1000/1000 lỗi=0`**, `BUILD_ID=fc42c8cd…` `git=5573b8bd` |
+| **soak-x86_64 600 ×3** (mặc định) | **PASS `600/600 lỗi=0`**, `BUILD_ID=5936c265…` `git=aba5529b` |
+| **soak-x86_64 600 ×3 `V2_X64_CPU=max`** | **PASS `600/600 lỗi=0`** — **lần đầu đo được** dưới SMEP+SMAP thật (nợ cũ "TỪ CHỐI ĐO" đóng) |
+
+Ghi chú: giữa `ec10c46d` (cây mã) và các commit `5573b8bd`/`aba5529b` chỉ có **tài liệu/bằng chứng** thay đổi,
+nên ảnh `# build: algo=kt134-v5 inputs=31b2abc6f08fcbae dirty=0` giống nhau; các soak dùng chung một ảnh,
+khác QEMU cpu model theo thiết kế (`-cpu max` vs mặc định).
