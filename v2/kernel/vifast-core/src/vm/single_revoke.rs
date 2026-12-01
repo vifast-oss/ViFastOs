@@ -774,11 +774,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                         j += 1;
                     }
                 }
-                ObjType::Untyped
-                    if self.objects[i].region.is_none() || self.vm_untyped_index(i).is_none() =>
-                {
-                    return Err(KError::IllegalOperation);
-                }
+                ObjType::Untyped => self.check_untyped_object(i)?,
                 _ => {}
             }
             // Cap trong A3 không bao giờ trỏ cap đã chết.
@@ -790,43 +786,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             }
             i += 1;
         }
-        // **`KT-417k` (`P0-2`, review đối kháng)** — **hai Untyped sống không được chồng
-        // byte**: hai vùng `[arena_base, +capacity)` phải **rời nhau**. Bản đầu của đợt này cho
-        // `core_bridge::init(obj::arena_base(), 64 KiB)` trong khi `obj::init()` đặt `U0` cũng
-        // tại `arena_base()` (96 KiB) ⇒ hai `Region` chồng nhau mà `check_objmem` vẫn xanh, vì
-        // luật cũ chỉ soát **trong** từng Untyped. Luật này bắt đúng lỗi đó (và mọi lần dựng
-        // Untyped chồng về sau). O(n²) trên object sống, 0 mảng phụ.
-        {
-            let mut i = 0usize;
-            while i < self.n_objects {
-                if !self.objects[i].alive || self.objects[i].ty != ObjType::Untyped {
-                    i += 1;
-                    continue;
-                }
-                let Some(ri) = self.objects[i].region else {
-                    return Err(KError::IllegalOperation);
-                };
-                let a = self.regions[usize::from(ri)];
-                let a0 = a.base;
-                let a1 = a.base + a.capacity as u64;
-                let mut j = i + 1;
-                while j < self.n_objects {
-                    if self.objects[j].alive && self.objects[j].ty == ObjType::Untyped {
-                        let Some(rj) = self.objects[j].region else {
-                            return Err(KError::IllegalOperation);
-                        };
-                        let b = self.regions[usize::from(rj)];
-                        let b0 = b.base;
-                        let b1 = b.base + b.capacity as u64;
-                        if a0 < b1 && b0 < a1 {
-                            return Err(KError::IllegalOperation);
-                        }
-                    }
-                    j += 1;
-                }
-                i += 1;
-            }
-        }
+        self.check_untyped_arenas()?;
         // Mọi mapping sống: VSpace/Frame sống, cờ hợp lệ, W^X; đếm của Frame khớp mapping.
         let mut k = 0usize;
         while k < self.vm.vm_mappings() {
