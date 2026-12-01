@@ -62,6 +62,9 @@ pub mod gic;
 pub mod image;
 /// **KT-338c** (D2-244 tầng 1) — hộp thư IPI bitmask dùng chung: `SGI` là chuông, `IpiMailbox` là kind.
 pub mod ipi;
+/// **`KT-419c`** — cầu GICv3 SPI ⇄ core `IrqTable`: bật/mask SPI thật, pending per-hart, drain
+/// ngoài handler (0 `with_machine` trong ngắt — D2-238).
+pub mod irq;
 /// **KT-338b** — khoá MCS bọc lưu/tắt `DAIF.I` (D2-245): tài nguyên đụng ngắt (ở đây:
 /// `core_bridge::LOCKED`) **bắt buộc** tắt ngắt trong vùng găng, nếu không handler IRQ sẽ tự
 /// deadlock trên khoá của chính hart (bẫy D2-238).

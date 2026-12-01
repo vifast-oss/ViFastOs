@@ -411,6 +411,51 @@ impl SyscallEnv for X86_64Env {
         crate::core_bridge::harts() as u64
     }
 
+    /// **`KT-419c`** — vector IDT lớn nhất của ngắt phần cứng (`255`; `0..31` là exception).
+    fn irq_line_count(&mut self) -> u16 {
+        crate::irq::line_count()
+    }
+
+    /// **`KT-419c`** — vector IDT nhỏ nhất của ngắt phần cứng (`32`): dưới `32` là exception
+    /// (SDM Vol 3A Bảng 6-1) ⇒ core từ chối `RangeError` 19.
+    fn irq_line_min(&mut self) -> u16 {
+        crate::irq::line_min()
+    }
+
+    /// **`KT-419c`** — bật/mask line thật: dải ISA ⇒ lập trình redirection IOAPIC (`pin =
+    /// vector - 32`), ngoài dải ⇒ chỉ bitmap core (địa chỉ MSI do thiết bị phát). `Err(17)` ⇔
+    /// IOAPIC không đọc lại đúng trạng thái — caller map về `IllegalOperation` (mã **có trong**
+    /// `errors` của `IrqHandler.*`).
+    fn irq_line_set(&mut self, line: u16, enabled: bool) -> Result<(), u64> {
+        if crate::irq::set_line(line, enabled) {
+            Ok(())
+        } else {
+            Err(u64::from(KError::IllegalOperation.id()))
+        }
+    }
+
+    /// **`KT-419c`** — ảnh này có LAPIC + PCI config ⇒ MSI khả dụng.
+    fn irq_msi_supported(&mut self) -> bool {
+        crate::irq::msi_supported()
+    }
+
+    /// **`KT-419c`** — dải vector MSI `32..=255`.
+    fn irq_msi_vector(&mut self) -> (u16, u16) {
+        crate::irq::msi_vector()
+    }
+
+    /// **`KT-419c`** — routing PCI MSI/MSI-X cho BDF tới vector; bảng routing ở **nền tảng**
+    /// (ngoài `Machine` — `D2-269`). Mã lỗi đã chiếu về tập `errors` của `IrqControl.GetMsi`:
+    /// `14` trùng BDF/vector, `5` function không tồn tại, `18` không có capability MSI/MSI-X.
+    fn irq_msi_route(&mut self, bdf: u16, vector: u16) -> Result<(), u64> {
+        crate::irq::msi_route(bdf, vector)
+    }
+
+    /// **`KT-419c`** — rollback: mask capability + xoá ô bảng routing (idempotent).
+    fn irq_msi_unroute(&mut self, bdf: u16) {
+        crate::irq::msi_unroute(bdf)
+    }
+
     /// `Tcb.Resume` (12) — giữ `entry` để ảnh nạp `RIP` ở lần vào ring 3 **kế tiếp** của đúng TCB
     /// (`take_resume` xoá — một lần). Ảnh **có** ring 3 nên trả `true`.
     fn tcb_resume(&mut self, tcb: ObjId, entry: u64) -> bool {

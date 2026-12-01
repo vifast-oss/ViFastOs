@@ -301,6 +301,36 @@ pub fn prepare(console: &mut Console) -> bool {
         return false;
     }
 
+    // ---- **`KT-419c`** (`D2-269` Q3/Q4) — **bằng chứng IRQ trên IOAPIC/LAPIC thật** (không
+    // phải TAP): vector `0x24` (COM1) lập trình redirection rồi **đọc lại**, mask/bật lại, đẩy
+    // pending + `drain` qua cầu nối, và `GetMsi` fail-closed `18` trên ảnh **không** có thiết bị
+    // MSI. Runner `check_irq` khẳng định đúng dòng này.
+    {
+        let ev =
+            vifast_plat_x86_64::irq::hardware_evidence(vifast_plat_x86_64::exc::VEC_SERIAL as u16);
+        let _ = writeln!(
+            console,
+            "# irq: arch=x86_64 lapic_id={} svr=0x{:03x} ioapic_entries={} vector=0x{:02x} redir_ok={} line_ok={} masked={} unmasked={} claimed={} drains={} msi_supported={} msi_probe={} ok={}",
+            ev.lapic_id,
+            ev.svr,
+            ev.ioapic_entries,
+            ev.vector,
+            u8::from(ev.redir_ok),
+            u8::from(ev.line_ok),
+            u8::from(ev.masked),
+            u8::from(ev.unmasked),
+            u8::from(ev.claimed),
+            ev.drains,
+            ev.msi_supported,
+            ev.msi_probe,
+            u8::from(ev.ok),
+        );
+        if !ev.ok {
+            let _ = writeln!(console, "# irq fail: arch=x86_64 ioapic not ready");
+            return false;
+        }
+    }
+
     let built = core_bridge::with_machine(|m| -> Result<(), KError> {
         UNTYPED.store(report.untyped, Ordering::Release);
         let root = m.add_cnode(ROOT_SLOTS);

@@ -283,6 +283,33 @@ pub fn prepare(
         return false;
     }
 
+    // ---- **`KT-419c`** (`D2-269` Q3/Q4) — **bằng chứng IRQ trên GIC thật** (không phải TAP):
+    // bật/mask/Ack(mở lại) một SPI + đọc lại `GICD_ISENABLER`, đẩy pending + `drain` qua cầu
+    // nối, và `msi_supported=0` (GICv3 không ITS). In **một** dòng `# irq:` cho runner
+    // `check_irq` (chạy ở đây vì `Machine` đã init, TRƯỚC mọi phép đo thiết bị).
+    {
+        let ev =
+            vifast_plat_aarch64::irq::hardware_evidence(vifast_plat_aarch64::irq::uart_intid());
+        let _ = writeln!(
+            console,
+            "# irq: arch=aarch64 gicd_ctlr=0x{:x} gicr_waker=0x{:x} spi={} enabled={} masked={} unmasked={} claimed={} drains={} msi_supported={} ok={}",
+            ev.ctlr,
+            ev.waker,
+            ev.spi,
+            u8::from(ev.enabled),
+            u8::from(ev.masked),
+            u8::from(ev.unmasked),
+            u8::from(ev.claimed),
+            ev.drains,
+            ev.msi,
+            u8::from(ev.ok),
+        );
+        if !ev.ok {
+            let _ = writeln!(console, "# irq fail: arch=aarch64 gic not ready");
+            return false;
+        }
+    }
+
     let built = core_bridge::with_machine(|m| -> Result<(), KError> {
         let untyped = report.untyped;
         UNTYPED.store(untyped, Ordering::Release);

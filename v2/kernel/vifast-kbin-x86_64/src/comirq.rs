@@ -29,12 +29,18 @@
 //!
 //! MMIO/I/O đi qua [`crate::asm`] (crate arch, D2-17); bộ nhớ ring đi qua `asm::read_u64`/
 //! `asm::write_u64` (volatile). Tệp này là logic + bộ đếm + adapter [`vifast_ring::Mem`].
+//!
+//! **`KT-419c`** — ba hàm MMIO `lapic_read`/`ioapic_read`/`ioapic_write` đã **dời** sang
+//! `vifast-plat-x86_64::irq` (bin không thể là dependency của plat, `D2-269`): nơi này chỉ còn
+//! dùng bản của plat. Thêm **`irq::note_claimed`** trong handler (chỉ set pending + mask, KHÔNG
+//! lấy `with_machine` — D2-238) và **`irq::drain`** ở vòng shell (điểm an toàn ngoài ngắt).
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use vifast_plat_x86_64::apic;
 use vifast_plat_x86_64::asm;
 use vifast_plat_x86_64::exc;
+use vifast_plat_x86_64::irq;
 use vifast_plat_x86_64::serial;
 use vifast_ring::{Mem, Ring};
 use vifast_virtio::conchan::{CHANNEL_SLOTS, CHUNK_BYTES, SLOT_BYTES};
@@ -152,27 +158,9 @@ fn push(bytes: &[u8]) -> (usize, usize) {
 
 // ---------------------------------------------------------------- MMIO/IO
 
-/// Đọc thanh ghi LAPIC (MMIO 32-bit) tại `LAPIC_DEFAULT_BASE + offset`.
-fn lapic_read(offset: u32) -> u32 {
-    asm::read_u32(apic::LAPIC_DEFAULT_BASE + offset as u64)
-}
-
-/// Ghi thanh ghi LAPIC (MMIO 32-bit).
-fn lapic_write(offset: u32, value: u32) {
-    asm::write_u32(apic::LAPIC_DEFAULT_BASE + offset as u64, value);
-}
-
-/// Đọc thanh ghi IOAPIC qua `IOREGSEL`/`IOWIN`.
-fn ioapic_read(reg: u32) -> u32 {
-    asm::write_u32(apic::IOAPIC_DEFAULT_BASE + apic::IOAPIC_REGSEL as u64, reg);
-    asm::read_u32(apic::IOAPIC_DEFAULT_BASE + apic::IOAPIC_WIN as u64)
-}
-
-/// Ghi thanh ghi IOAPIC.
-fn ioapic_write(reg: u32, value: u32) {
-    asm::write_u32(apic::IOAPIC_DEFAULT_BASE + apic::IOAPIC_REGSEL as u64, reg);
-    asm::write_u32(apic::IOAPIC_DEFAULT_BASE + apic::IOAPIC_WIN as u64, value);
-}
+// **`KT-419c`** — MMIO LAPIC/IOAPIC sống ở `vifast-plat-x86_64::irq` (dời khỏi bin, `D2-269`);
+// tệp này chỉ gọi bản của plat: `irq::{lapic_read,lapic_write,ioapic_read,ioapic_write}`.
+use vifast_plat_x86_64::irq::{ioapic_read, ioapic_write, lapic_eoi, lapic_read, lapic_write};
 
 /// Đọc thanh ghi COM1 (offset trong bảng 16550).
 fn com_in(offset: u16) -> u8 {
@@ -241,6 +229,8 @@ pub fn init(ring_pa: u64) -> Report {
     //    của exception; đây là bước `qg` của KT-266, giữ nguyên ngữ nghĩa.
     asm::outb(0x21, 0xFF);
     asm::outb(0xA1, 0xFF);
+    // **`KT-419c`** — đường IRQ của core dùng **cùng** đồng hồ LAPIC/IOAPIC của plat; che PIC
+    // trước (hai nguồn ngắt cùng lúc thì vector IRQ4 legacy rơi vào ô IDT của exception).
     // 2) Bật APIC toàn cục nếu firmware chưa bật; địa chỉ base phải là mặc định (ảnh map
     //    3..4 GiB nên chỉ hỗ trợ base này — không map thêm trang MMIO thứ hai).
     let mut msr = asm::read_msr(0x1B); // IA32_APIC_BASE
@@ -335,8 +325,12 @@ pub fn on_irq() -> u32 {
     if bytes == 0 {
         EMPTY_POLLS.fetch_add(1, Ordering::SeqCst);
     }
+    // **`KT-419c`** — handler ngắt **không** lấy `with_machine`: chỉ đẩy pending bitmap + mask
+    // (`note_claimed`); `irq::drain` chạy ở vòng shell (điểm an toàn ngoài ngắt) mới giao cho
+    // core `irq_deliver` ⇒ 0 self-deadlock `IrqMcsLock` (D2-238).
+    let _ = irq::note_claimed(u64::from(COM1_VECTOR));
     // EOI **sau** khi đã lấy hết byte: LAPIC chỉ chuyển ngắt kế tiếp khi nhận EOI.
-    lapic_write(apic::LAPIC_EOI, 0);
+    lapic_eoi();
     bytes
 }
 

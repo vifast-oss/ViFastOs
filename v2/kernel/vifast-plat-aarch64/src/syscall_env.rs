@@ -194,6 +194,41 @@ impl SyscallEnv for Aarch64Env {
         crate::core_bridge::harts() as u64
     }
 
+    /// **`KT-419c`** — INTID lớn nhất của GICv3 (`1023`; SPI `32..=1019`, `1020..1023` là INTID
+    /// đặc biệt). `IrqControl.GetLine` đọc **dải** này để từ chối `RangeError` 19.
+    fn irq_line_count(&mut self) -> u16 {
+        crate::irq::line_count()
+    }
+
+    /// **`KT-419c`** — INTID nhỏ nhất hợp lệ (`32`): SGI/PPI `0..31` **không** phải SPI ⇒ một
+    /// `IrqHandler` ở dải đó không bao giờ nhận ngắt, nên core từ chối `RangeError` 19.
+    fn irq_line_min(&mut self) -> u16 {
+        crate::irq::line_min()
+    }
+
+    /// **`KT-419c`** — bật/mask **SPI thật** ở `GICD_ISENABLER`/`GICD_ICENABLER` + `GICD_IROUTER`
+    /// (hart hiện tại). `Err(17)` ⇔ INTID ngoài dải SPI hoặc GIC không đọc lại đúng trạng thái —
+    /// caller (`IrqHandler.{SetNotification,Ack,Clear}`) map về mã **có trong** `errors` của chữ
+    /// ký (`IllegalOperation` 17), không rò mã ngoài hợp đồng.
+    fn irq_line_set(&mut self, line: u16, enabled: bool) -> Result<(), u64> {
+        if crate::irq::set_line(line, enabled) {
+            Ok(())
+        } else {
+            Err(u64::from(KError::IllegalOperation.id()))
+        }
+    }
+
+    /// **`KT-419c`** — GICv3 của ảnh QEMU `virt` **không có ITS** ⇒ không có địa chỉ MSI:
+    /// `IrqControl.GetMsi` fail-closed `NotSupported` 18 (D2-53 Q11).
+    fn irq_msi_supported(&mut self) -> bool {
+        crate::irq::msi_supported()
+    }
+
+    /// **`KT-419c`** — dải vector MSI `(0, 0)` (không hỗ trợ).
+    fn irq_msi_vector(&mut self) -> (u16, u16) {
+        crate::irq::msi_vector()
+    }
+
     /// `Tcb.Resume` (12) — giữ `entry` để ảnh nạp `ELR_EL1` ở lần vào U-mode **kế tiếp** của
     /// đúng TCB (`take_resume` xoá — một lần). Ảnh **có** U-mode nên trả `true`.
     fn tcb_resume(&mut self, tcb: ObjId, entry: u64) -> bool {

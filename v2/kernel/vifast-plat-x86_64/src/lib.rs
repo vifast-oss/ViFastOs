@@ -86,6 +86,10 @@ pub mod idt;
 pub mod image;
 /// **KT-340d** — `IpiMailbox` dùng chung + IPI fixed-delivery + **TLB shootdown** đa hart.
 pub mod ipi;
+/// **`KT-419c`** — cầu IOAPIC/LAPIC + PCI MSI ⇄ core `IrqTable`: redirection/EOI thật, pending
+/// per-hart, routing MSI ở bảng của nền tảng (ngoài `Machine` — `D2-269`), 0 `with_machine` trong
+/// ngắt (D2-238).
+pub mod irq;
 pub mod irq_lock;
 pub mod mmu;
 pub mod net_client;

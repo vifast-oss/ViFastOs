@@ -1716,9 +1716,47 @@ check_log() {
     check_gpu "$log" || bad=1
     check_input "$log" || bad=1
     check_core "$log" || bad=1
+    check_irq "$log" || bad=1
     check_k5 "$log" || bad=1
     check_digest "$log" || bad=1
     return "$bad"
+}
+
+# ---------------------------------------------------------------- dòng `# irq:` (KT-419c)
+# **KHÔNG phải TAP** — bằng chứng **phần cứng** của cầu nối IRQ aarch64 (`KT-419c`): một SPI
+# (INTID của PL011) được bật/mask/bật lại trên **GICD thật** và đọc lại `GICD_ISENABLER`, pending
+# được `note_claimed` rồi `drain` qua cầu nối (`drains >= 1`), và `GetMsi` **fail-closed**
+# (`msi_supported=0` — GICv3 không ITS). Số TAP **không đổi** (KEEP `TAP_TESTS`/`expected.txt` —
+# `KT-419e` sở hữu nhóm tệp kia).
+check_irq() {
+    local log="$1" line
+    [ -f "$log" ] || {
+        echo "# không có log $log"
+        return 1
+    }
+    line="$(grep -E '^# irq: arch=aarch64 ' "$log" || true)"
+    if [ -z "$line" ]; then
+        echo "# thiếu dòng '# irq: arch=aarch64 …' (KT-419c: bằng chứng GIC SPI thật)"
+        return 1
+    fi
+    if [ "$(printf '%s\n' "$line" | grep -c '')" -ne 1 ]; then
+        echo "# dòng '# irq: arch=aarch64' xuất hiện nhiều lần, cần đúng 1"
+        return 1
+    fi
+    # `ctlr` phải có ARE_NS (bit 4) + EnableGrp1NS (bit 1); `spi=33`; các cờ 1; `drains>=1`;
+    # `msi_supported=0`. Số đọc từ log, không hard-code `GICD_CTLR` đầy đủ.
+    printf '%s\n' "$line" | grep -qE '^# irq: arch=aarch64 gicd_ctlr=0x[0-9a-f]+ gicr_waker=0x[0-9a-f]+ spi=33 enabled=1 masked=1 unmasked=1 claimed=1 drains=[1-9][0-9]* msi_supported=0 ok=1$' || {
+        echo "# dòng '# irq: arch=aarch64' không đạt: $line"
+        return 1
+    }
+    local ctlr
+    ctlr="$(printf '%s\n' "$line" | sed -n 's/.*gicd_ctlr=0x\([0-9a-f]*\) .*/\1/p')"
+    # bit 1 (EnableGrp1NS) = 0x2; bit 4 (ARE_NS) = 0x10 ⇒ $((ctlr & 0x12)) == 0x12.
+    if [ $((0x${ctlr:-0} & 0x12)) -ne $((0x12)) ]; then
+        echo "# GICD_CTLR=0x${ctlr:-0} thiếu ARE_NS|EnableGrp1NS (0x12)"
+        return 1
+    fi
+    return 0
 }
 
 # ---------------------------------------------------------------- `# bootinfo:` (KT-402b)
@@ -2158,6 +2196,18 @@ selftest_negative() {
         fails=$((fails + 1))
     else
         echo "ok $n - ca âm (aa): thiếu dòng '# k5 echo:' ⇒ ĐỎ ($(head -1 "$tmp/aa.out"))"
+    fi
+
+    # (ab) **KT-419c** — thiếu dòng `# irq:` (cầu nối GIC SPI không chạy hoặc ảnh không in bằng
+    # chứng): TAP 36..41 vẫn `ok` nếu chỉ tin lời EL0 ⇒ phải ĐỎ ở đây. Bằng chứng, **không** TAP.
+    n=$((n + 1))
+    cases=$((cases + 1))
+    grep -vF '# irq: arch=aarch64 ' "$good" >"$tmp/ab.log" 2>/dev/null || true
+    if check_log "$tmp/ab.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/ab.out" 2>&1; then
+        echo "not ok $n - ca âm (ab): thiếu dòng '# irq: arch=aarch64' mà kiểm vẫn XANH"
+        fails=$((fails + 1))
+    else
+        echo "ok $n - ca âm (ab): thiếu dòng '# irq: arch=aarch64' ⇒ ĐỎ ($(head -1 "$tmp/ab.out"))"
     fi
 
     # (bb) **KT-402b** (D2-260 mục 5) — **DTB hỏng**: `detect` phải **fail-closed** (halt), không

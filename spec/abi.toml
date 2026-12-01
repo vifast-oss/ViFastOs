@@ -242,12 +242,15 @@ SchedControl = { id = 8, stability = "core", method = { 0 = { name = "Configure"
 Frame = { id = 11, stability = "frozen", method = { 0 = { name = "Map" }, 1 = { name = "Unmap" }, 2 = { name = "GetAddress", unsupported = true, install_at = "Chu-ky-3" }, 3 = { name = "MapIo", unsupported = true, install_at = "Chu-ky-3" }, 4 = { name = "UnmapIo", unsupported = true, install_at = "Chu-ky-3" } }, note = "Map/Unmap ĐÃ CÀI (KT-67a); GetAddress/MapIo/UnmapIo chưa (IOMMU ở D3)" }
 VSpace = { id = 9, stability = "core", method = { 0 = { name = "GetAsid", unsupported = true, install_at = "Chu-ky-3", note = "debug" } }, note = "id/type ĐANG DÙNG: đích Untyped.Retype, tham số vspace? của Tcb.Configure (KT-320/325), cap phụ của Frame.Map. method id 1 để TRỐNG (D2-32)" }
 PageTable = { id = 10, stability = "core", method = { 0 = { name = "Map" }, 1 = { name = "Unmap" } }, note = "id/type ĐANG DÙNG (Untyped.Retype, MissingPageTable 12); Map/Unmap ĐÃ CÀI (KT-417d, D2-262): cài bảng trang do cap PageTable sở hữu vào VSpace tại `va` rồi map `frame` bằng chính bảng đó — mở đường cấp quyền sở hữu bảng cho pager userland ở Chặng 3" }
-# **`KT-419`** (`D2-269` Q1/Q2/Q3) — hai object IRQ lên `core`: `IrqControl`/`IrqHandler`
-# **đã cài** trong `vifast-core` (`core_irq.rs`/`invoke_irq.rs`). `IrqControl` **chỉ** dựng qua
-# `Machine::add_kernel_object` (KHÔNG `Untyped.Retype` — chống leo thang đặc quyền chiếm line);
-# `IrqHandler` **chỉ** sinh từ `IrqControl.GetLine` (trùng line ⇒ `Busy` 14). `GetMsi` giữ
-# `unsupported` + `install_at = "KT-419c"` (routing PCI MSI/MSI-X chưa cài ở W8h-1).
-IrqControl = { id = 12, stability = "core", method = { 0 = { name = "GetLine" }, 1 = { name = "GetMsi", unsupported = true, install_at = "KT-419c" } }, note = "GetLine ĐÃ CÀI (KT-419); GetMsi chưa (KT-419c)" }
+# **`KT-419` + `KT-419c`** (`D2-269` Q1/Q2/Q3) — hai object IRQ lên `core`: `IrqControl`/
+# `IrqHandler` **đã cài** trong `vifast-core` (`core_irq.rs`/`invoke_irq.rs`). `IrqControl`
+# **chỉ** dựng qua `Machine::add_kernel_object` (KHÔNG `Untyped.Retype` — chống leo thang đặc
+# quyền chiếm line); `IrqHandler` **chỉ** sinh từ `IrqControl.GetLine`/`GetMsi` (trùng line/vector
+# ⇒ `Busy` 14). **`KT-419c`**: gỡ `unsupported`/`install_at` của `GetMsi`; routing PCI MSI/MSI-X
+# do **nền tảng** lập trình qua hook `SyscallEnv::irq_msi_route` (bảng của plat, NGOÀI `Machine`);
+# nền tảng không có MSI controller (riscv64; `aarch64` GICv3 **không ITS**) trả `NotSupported` 18
+# **có tên** — fail-closed, KHÔNG `Ok` giả (D2-53 Q11).
+IrqControl = { id = 12, stability = "core", method = { 0 = { name = "GetLine" }, 1 = { name = "GetMsi" } }, note = "GetLine ĐÃ CÀI (KT-419); GetMsi ĐÃ CÀI (KT-419c)" }
 IrqHandler = { id = 13, stability = "core", method = { 0 = { name = "SetNotification" }, 1 = { name = "Ack" }, 2 = { name = "Clear" }, 3 = { name = "SetAffinity" } }, note = "Cả 4 method ĐÃ CÀI (KT-419); handler chỉ sinh từ IrqControl.GetLine" }
 IOSpace = { id = 14, stability = "reserved", install_at = "D3", unsupported = true, method = { 0 = { name = "Flush", unsupported = true }, 1 = { name = "Attach", unsupported = true } } }
 VCpu = { id = 15, stability = "reserved", install_at = "H1", unsupported = true, method = { 0 = { name = "Run", unsupported = true }, 1 = { name = "ReadRegs", unsupported = true }, 2 = { name = "WriteRegs", unsupported = true }, 3 = { name = "InjectIrq", unsupported = true }, 4 = { name = "SetTsc", unsupported = true }, 5 = { name = "Configure", unsupported = true } } }
@@ -349,9 +352,9 @@ returns = []
 # **D2-261** — chữ ký cho các method đã có SỐ trong `[object]` nhưng chưa có
 # `[method_signature]`. Mọi mục dưới đây là `[TK]` (stable-draft, D2-33): KT-417 **chỉ ghi
 # chữ ký**; `Tcb.Exec` **ĐÃ CÀI ở `KT-420c`** (bỏ `unsupported`/`install_at`); `PageTable.{Map,Unmap}`
-# **đã cài ở `KT-417d`** (bỏ `unsupported`, giữ chữ ký); **`KT-419`** — `IrqControl.GetLine` +
-# `IrqHandler.{SetNotification,Ack,Clear,SetAffinity}` **đã cài** (giữ `unsupported` chỉ cho
-# `IrqControl.GetMsi`, mốc `install_at = "KT-419c"`).
+# **đã cài ở `KT-417d`** (bỏ `unsupported`, giữ chữ ký); **`KT-419` + `KT-419c`** — `IrqControl.
+# {GetLine,GetMsi}` + `IrqHandler.{SetNotification,Ack,Clear,SetAffinity}` **đã cài** (0 method
+# IRQ còn `unsupported`).
 # **KT-417d / Q4 F6 (`D2-262`)** — mọi chữ ký dưới đây khai `errors = [...]` tường minh (tập con
 # khác rỗng của 19 mã `[error]`); `check_abi.py` kiểm bằng máy + ca âm.
 
@@ -397,7 +400,7 @@ errors = ["InvalidCapability", "WrongObjectType", "InsufficientRights", "RangeEr
 [method_signature."IrqControl.GetMsi"]
 params = ["irq_control", "msi_request", "vector"]
 returns = ["irq_handler"]
-note = "**CHƯA CÀI** (`install_at = \"KT-419c\"`): giữ `unsupported`; `msi_request` là gói `(bus, dev, fn)` [TK]. Trả `NotSupported` 18 — không `Ok` giả (D2-53 Q11)."
+note = "**ĐÃ CÀI ở `KT-419c`** (`D2-269` Q3/Q4): `msi_request` (MR0) = **BDF nén `u16`** `(bus<<8)|(dev<<3)|fn` (cùng mã hoá `IOSpace.Attach`, `D2-274`); bit `63..16` khác 0 ⇒ `InvalidArgument` 5. `vector` (MR1) ngoài dải nền tảng (`aarch64` INTID SPI/GIC; `x86_64` `32..=255`) ⇒ `InvalidArgument` 5 (**không** `RangeError` — không có trong `errors`, `D2-269`). Trùng BDF/vector đang có handler ⇒ `Busy` 14. Nền tảng **không** có MSI controller (riscv64; `aarch64` GICv3 **không ITS**) ⇒ `NotSupported` 18 **có tên**, KHÔNG `Ok` giả (D2-53 Q11). Routing phần cứng (PCI MSI/MSI-X capability) do **nền tảng** lập trình qua hook `SyscallEnv::irq_msi_route` (bảng của plat, **ngoài** `Machine` — `D2-269`); core chỉ giữ `IrqHandler` (1 handler ↔ 1 vector, trả `a1` = slot cap). KHÔNG trả `msi_addr`/`data` trong ABI: doorbell do nền tảng ghi vào thiết bị."
 errors = ["InvalidCapability", "WrongObjectType", "InsufficientRights", "InvalidArgument", "Busy", "NotSupported"]
 
 [method_signature."IrqHandler.SetNotification"]
