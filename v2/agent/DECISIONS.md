@@ -2,7 +2,7 @@
 
 Người ghi: **Agent 0**. Agent 2 **không** sửa tệp này; cần đổi thì ghi `BLOCKED.md` + đề xuất.
 Nguồn: `docs/QUYET-DINH-sau-review.md` (QD) §2.3, §4, §8 và `review/src/ViFastOs-dossier.md` §19.1.
-Không gian tên đã chốt (QD §2.1): quyết định v1 giữ `D-01..D-08` (**chỉ áp v1**); quyết định v2 là **`D2-01..D2-271`**. Số cũ `D-09..D-27` **hết hiệu lực**, không dùng lại.
+Không gian tên đã chốt (QD §2.1): quyết định v1 giữ `D-01..D-08` (**chỉ áp v1**); quyết định v2 là **`D2-01..D2-272`**. Số cũ `D-09..D-27` **hết hiệu lực**, không dùng lại.
 
 ---
 
@@ -25,7 +25,7 @@ Ghi chú: D11 (không sửa mò) → **D2-02**; D18 (hồi quy thì revert) → 
 
 ---
 
-## Phần II — D2-01..D2-271: quyết định v2 (D2-01..28 chép QD §8; D2-29..271 bổ sung 2026-11-12..2026-12-01)
+## Phần II — D2-01..D2-272: quyết định v2 (D2-01..28 chép QD §8; D2-29..272 bổ sung 2026-11-12..2026-12-01)
 
 - **D2-01** v1 lưu trữ ở `v1-archive`, sổ lỗi mang sang (mục 6).
 - **D2-02** không sửa mò (D11 cũ).
@@ -862,6 +862,21 @@ Ghi chú: D11 (không sửa mò) → **D2-02**; D18 (hồi quy thì revert) → 
      - **Q3**: **DUYỆT** Lead mở rộng `check-api-boundary.py` (`RATCHET_KEYS`, `load_ratchet`, `check_ratchet`, `MINI_BASELINE_HEAD`, selftest — khoá cứng `kernel_service_files ⊆ {loop_svc.rs, mem_svc.rs}` và `found_files ⊆ driver_files ∪ kernel_service_files`) + thêm `kernel_service_files = []` vào `v2/test/baseline/b1.1-ratchet.toml` trong 1 commit hạ tầng sạch ngay sau merge `KT-422c` (TRƯỚC khi mở `KT-423f`) để nhánh `KT-423f` không bị fail-closed thiếu khoá.
      - **Q4**: (i) 3 tệp **`v2/user/Cargo.toml`, `v2/user/Cargo.lock`, `v2/test/baseline/b1.1-ratchet.toml`** do **Lead sở hữu duy nhất lúc merge** (`git diff = 0 dòng` trên mọi nhánh sub-agent); (ii) nhóm tệp cutover (`v2/kernel/vifast-{plat,kbin}-*/Cargo.toml`, `proc_abi.rs`, `check-boot-abi.py`, `expected.txt`, `product-riscv64.sh`) do **đúng 1 nhánh cutover tuần tự duy nhất đang mở** (`KT-421c`/`KT-422c`/`KT-423f`) sửa ⇒ 0 xung đột merge và tự xanh T1 ngay trên nhánh.
   4. **Chốt sớm tránh xung đột `KT-419d` vs `KT-423f` (hiệu đính 1 vị trí tệp của `D2-269`)**: đặt codec `virtio-iommu` thuần (~180 LOC, `#![no_std]`, `#![forbid(unsafe_code)]`) của `KT-419d` tại **`v2/kernel/vifast-plat-common/src/iommu_wire.rs`** thay vì `v2/lib/vifast-virtio/src/iommu.rs` (tên `iommu_wire.rs` không khớp `virtio_*` của B1.1, không cần `vifast-virtio` trong `v2/kernel/*/Cargo.toml`, vì IOMMU thuộc tầng MMU/platform như PLIC/GIC/IOAPIC) ⇒ `KT-423f` đạt 100 % đích `grep -rn "vifast-virtio" v2/kernel/*/Cargo.toml = 0` không mâu thuẫn với `KT-419d`!
+- **D2-272** **Agent 0 — 🎉 KHÉP 100 % CHẶNG 2 (28/28 `DONE`: thẩm định độc lập & chốt `KT-417k` + `KT-417l` `DONE`) & MỞ KHOÁ CHẶNG 3 (`3 READY`: `KT-419`, `KT-420d`, `KT-420c` — khoá `spec/abi.toml` + rút 2,5 h đường găng)** (2026-12-01 13:30 UTC / 22:30 JST; thẩm định độc lập trực tiếp trên `origin/main @ 3a6dbb8`, `JOURNAL/kt417k-2026-12-01/`, `JOURNAL/kt417l-2026-12-01/`):
+  1. **Thẩm định độc lập & CHỐT `DONE` 2/2 (`KT-417k` + `KT-417l`) — CHẶNG 2 HOÀN TẤT 100 % (28/28 `DONE`)**:
+     - **`KT-417k`** (`0ff739ad`, T1 PASS `677,4 s`, **T2 PASS `84/84 failed=0` `769 s`**, `product-riscv64: checks=71 fails=0`): `aobj::machine()` **`87 → 0`**; áp trọn **Lối (4) `D2-270`** (`suite-pager = ["ktest","user"]`, giữ 2 `[[bin]]`, `ktest-user 29 29` + `ktest-pager 9 9` = **38 TAP** = 100 % phủ, `ktest.sh:615` pin `179.824 B` giữ nguyên); vá 2 lỗi P0 từ review đối kháng (`product-all` + chồng arena core/U0), khôi phục 2 bất biến `check_caps`/`resolve_ok`, vá hồi quy deadlock `ktest-ipc`, vá `check_objmem` phân biệt Untyped gốc/con (`vm/check_untyped.rs`), 0 chạm `spec/`.
+     - **`KT-417l`** (`0f5acc9f`/`3a6dbb8`, T1 PASS `734,5 s`, **T2 PASS `84/84 failed=0` `780 s`**): kiểm chứng độc lập bằng máy đạt **7/7 đích B7 = 0**: `aobj::machine()` = `0`, `core_foreign` = `0` + tệp `ABSENT`, `add_foreign_object` = `0`, `foreign_key` = `0`, `VmObjHead` = `0`, `static mut MACHINE` = đúng 5 dòng `.corespace`/doc trong `vifast-plat-*/src/core_bridge.rs`, `struct Machine<A: PhysMem>` trong `vm/` = `0`. Xoá `core_foreign.rs`, `vm/check.rs` (438), `vm/vspace.rs` (744), `invoke.rs` −301, `vm/mod.rs` −759 (tổng `+1233 / −3226`, ròng **−1.993 LOC**); mọi tệp lõi `< 1.500` LOC (`single_revoke.rs` = 1.457); di trú đủ **28/28 ca `plat-common`** (`tests/obj.rs` 21 + `tests/vm_engine.rs` 7, 0 xoá test); vá 3 lỗi thật (`vm_map_install` → `AlreadyMapped`, `vm_rollback_leaf_table` `vm_pt_has_live_mapping`, và **F1 `invoke_vm::vm_abi_code()`** chặn rò `RangeError`/`IllegalOperation` ra ABI kèm `check_abi.py --selftest` **30/30 PASS**). Chạy kiểm độc lập trực tiếp: `vifast-core` **197/197 PASS**, `footprint` **6/6 PASS** (`Machine = 179.824 B`, `parts=30`, `Meta=48`, `vm=7400`, `scalars=311`, `padding=1`), 2 luật `D2-269` (`lifecycle.rs:54` & `Machine::revoke`) nguyên vẹn, `spec/` diff = `0` dòng, `B1.1 ratchet` `3/23/stale=0`.
+  2. **MỞ KHOÁ NGAY CHẶNG 3 — `3 READY` đúng DAG (`KT-419`, `KT-420d`, `KT-420c`) & tối ưu cắt trọn 2,5 h đường găng**:
+     - **Đợt `W8h-1` mở trước (2 slot song song 0 % chồng tệp)**:
+       - **Slot 1 — `KT-419` (`READY`, 2,5 h, chủ `spec/abi.toml` duy nhất ở W8h-1)**: `IrqControl`/`IrqHandler` (`GetLine` + 4 method; giữ `GetMsi` `unsupported, install_at="KT-419c"`), `IrqTable` (~288 B trong `Machine`, tái neo 1 lần `FOOTPRINT_PARTS 30→31` & `Machine ~180.112 ≤ 184.832 B`, giữ cứng `scalars == 311` & trần `184.832`/`196.608 B`), `add_kernel_object`, `rv` PLIC, MMIO `UART0`, `mut-irq-no-ack` (`declarations 55→56`) & Q5 TAP.
+       - **Slot 2 — `KT-420d` (`READY`, 2,5 h, 0 chạm `spec/`, 0 chạm `v2/kernel/`, 0 chạm `v2/user/Cargo.{toml,lock}`)**: `v2/user/runtime/{mmio,dma}.rs` (`DmaBuf` không `Copy`/`Clone`, 4 rào chắn, `llvm-objdump` 0 lệnh đặc quyền `D2-101`) + `PageSource` `Frame` thật (`heap_bytes=8192`, `src=frame frames=2`) + tái xuất qua `vifast-rt` (`#![forbid(unsafe_code)]`).
+     - **`KT-420c` (`READY`, 2,5 h, chủ `spec/abi.toml` — KHOÁ LOẠI TRỪ `spec/abi.toml` + tối ưu W8i-2)**: cả 2 phụ thuộc (`KT-417l`, `KT-420b`) đã `DONE` nên mở `READY` trung thực theo DAG, **nhưng KHÔNG chạy song song với `KT-419`/`KT-419c`/`KT-419b`** (vì cùng chạm `spec/abi.toml`). **Tối ưu đường găng (−2,5 h)**: ghép **`KT-420c` ∥ `KT-419d`** ở **`W8i-2`** (vì `KT-419d` 0 chạm `spec/` và 0 chạm `vifast-core`, chỉ `plat-common/src/iommu_wire.rs` + `plat-*/src/{iommu,pci}.rs` + `ktest-iommu`) — rút đường găng trước `KT-420e` → W9 từ `16 h` xuống **`13,5 h`**!
+  3. **Chỉ đạo vận hành heavy & tối ưu §6 / §6.3 / §6.4 (`D2-256`)**:
+     - **KHÔNG** chạy song song build/test/QEMU trong lúc chuỗi heavy `l1-medium → mutants --all → miri` của `KT-417l` đang chạy (`AGENTS.md` §6); **KHÔNG chạy thừa soak 3 arch** (`D2-259` đã bỏ soak phát hành).
+     - Ngay khi heavy `KT-417l` kết thúc sạch (dự kiến ~`02:00 JST`, còn ~7,5 h Thấp điểm `0,5×` tới biên `09:50 JST`): commit log vào `JOURNAL/kt417l-2026-12-01/` → mở ngay **2 slot song song `KT-419` ∥ `KT-420d`** → T1 → merge → T2 `main` trước `09:50 JST`.
+     - **Cao điểm 1 mai (`10:00–13:00 JST` / `01:00–04:00 UTC`, 0 token LLM)**: chạy **`L1-full 400k`** trên `main` mới nhất (nếu `KT-419` đã merge, 1 lần chạy 400k phủ gộp luôn cả `KT-417l` + `KT-419` theo §6.3!).
+     - *(Đính chính nhẹ mẫu số)*: sau `D2-271` tách W9, chương trình Đại tu là **72 task** (không còn 62) ⇒ tiến độ hiện tại là **51/72 `DONE` (70,8 %)** — Chặng 0 **9/9**, Chặng 1 **12/12**, **Chặng 2 28/28 (100 %)**, Chặng 3 **2/23 `DONE` + 3 `READY` + 18 `BLOCKED`**; tổng kho: **414 task = 393 DONE + 3 READY + 18 BLOCKED** (**0 chờ duyệt**).
+
 
 
 
