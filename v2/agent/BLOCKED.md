@@ -3,6 +3,28 @@
 Người ghi: **Agent 2** dòng OS (Agent 0 đồng bộ bảng phán quyết khi ban hành `D2-*`). Mỗi mục: task, lý do, chặn bởi ai/cái gì, cần gì để mở.
 Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi nhánh**, không thử lần ba.
 
+> **Cập nhật 2026-12-01 17:45 JST — `KT-417k`: CẦN AGENT 0 QUYẾT NGAY (bảng object 256/256 kín ở ảnh `ktest-user`)**
+>
+> Nhánh `task/kt417k` (chưa commit). Sau 2 vòng debug tự boot QEMU (1 luồng, 32 boot): `ktest` **74/74**,
+> `ktest-proc` **10/10**, `ktest-exec` **6/6**, `ktest-user` **29/38** (TAP 1–29 xanh; capalloc 20–24 đã vá:
+> `revoke_with_vm` nay theo **loại** — Untyped teardown giữ cap gốc, Frame chỉ `revoke_children`,
+> VSpace/PageTable teardown + giết cap gốc).
+>
+> **Chặn bởi hợp đồng, không phải bug**: rig pager (TAP 30–37) + FPU (38) cần **thêm ≈26 slot object** nhưng bảng
+> kín **256/256** (đo: pager start n=175 → after loads+frames 248 → after cnodes+eps+vspaces **256**, còn cần
+> 6 TCB + 5 SC; FPU thêm ≈12). Gốc: bản cũ mỗi `aobj::init()` dựng `Machine` **mới** ⇒ bảng object về 0; **một cây
+> chung** (`D2-268`) không reset được, `D2-267` B2/B3 + `spec/abi.toml:27` chốt **`id_reuse="never"`**, và
+> `MAX_OBJECTS=256` gắn pin `size_of::<Machine>() == 179.824 B`. Đã thử hướng rig-dùng-Frame-thật (−8 object) — vẫn thiếu.
+>
+> **4 lối (Lead không tự quyết vì đụng hợp đồng/pin/phủ test)**:
+> 1. **Thu hồi slot object chết ở ranh giới pha** ⇒ chạm `id_reuse="never"` (đổi `spec` + `D2-267` B2/B3) — cần duyệt tường minh.
+> 2. **Nâng `MAX_OBJECTS` 256 → ≥288** ⇒ phá pin `179.824 B`; **khả thi về trần** (184.832 B còn dư 5.008 B) nhưng phải cập nhật pin `D2-84`/`footprint.rs`.
+> 3. **Giảm phủ rig** (bỏ 2 client C/D, −28 object) ⇒ giảm phủ test — cần duyệt.
+> 4. **Tách pager+FPU sang ảnh `ktest-pager` riêng** (bảng object sạch như bản cũ) ⇒ **0 đổi `id_reuse`/pin**, chỉ đổi harness/TAP toàn cục — cần duyệt như `KT-419b` sẽ xin cho `ktest-iommu`.
+>
+> **Đề xuất Lead**: chọn **4** (giữ hợp đồng + pin + phủ test), hoặc **2** nếu Agent 0 chấp nhận nới pin trong trần.
+> Trong khi chờ: `KT-417k` giữ nguyên nhánh (chưa commit/merge); 19:00 JST mở song song `review KT-417k` + `recon W9` (chỉ đọc).
+>
 > **Cập nhật 2026-12-01 15:15 JST / 06:15 UTC (`D2-269`)**: **ĐÃ PHÁN QUYẾT & ĐÓNG SẠCH 16/16 CÂU HỎI CỦA LEAD (0 MỤC BLOCKED KỸ THUẬT HAY CHỜ DUYỆT)!**
 > - Chốt **`KT-417i` = `DONE`** (`37c1e40e`, T2 PASS `84/84 764,3 s` + `L1-medium` 10k `165 s` + Miri `7514 s dirty=0`) và **`KT-417j` = `DONE`** (`64fa4286`/`08e3ee6`, T2 PASS `84/84 782 s`, `vifast-core` **182/182 PASS**, `a64`/`x64` **0 `add_foreign_object`**, duyệt neo boot idempotent theo `(PA,cỡ)`/`(root,asid)`).
 > - Mở **`KT-417k` = `READY`** (đang chạy 1 luồng `task/kt417k` từ 14:39 JST): **DUYỆT** chuyển 5 tệp ktest `rv` sang `KT-417k` (`aobj::machine()` **`87→0`**) kèm ngoại lệ ngân sách **3,5–4 h** một lần (vì cắt đổi nguyên tử không tách được), kèm **2 luật kiểm T0-review bắt buộc** và **chỉ đạo §6.3 tiết kiệm ~2,5 h** (chỉ chạy T2 trên `KT-417k`, gộp `mutants --all` + `L1-medium`/`L1-full` + Miri vào **`KT-417l`** sau khi xoá mã chết!).
