@@ -14,7 +14,7 @@ Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đ�
 > Log máy (`.log`, `meta.txt`) và tên thư mục `nightly-YYYYMMDD-HHMMSS` giữ **UTC** nguyên bản (bằng chứng máy, không đổi).
 > Khung `D2-256`: Cao điểm 1 **10:00–13:00**, khe thấp điểm trưa **13:00–15:00**, Cao điểm 2 **15:00–19:00**,
 > thấp điểm chính **19:00–10:00 (+1)**, biên an toàn **09:50** & **14:50** JST.
-HEAD          : **`fb26592`** + **`D2-271`** (`origin/main`; cây mã đo vẫn là `KT-417j` = `64fa4286`, T2 PASS 84/84 782 s;
+HEAD          : **`96eb6aa4`** + **`D2-271`** (`origin/main`; cây mã đo vẫn là `KT-417j` = `64fa4286`, T2 PASS 84/84 782 s;
                 `KT-417k` trên nhánh `task/kt417k` đã xanh `ktest` 74/74, `ktest-proc` 10/10, `ktest-exec` 6/6,
                 `ktest-user` 29/38 + 191 core test, **ĐÃ MỞ KHOÁ** theo **`D2-270`** Lối 4 để hoàn tất lúc **19:00 JST**).
                 **`KT-417i`** (`37c1e40e`, T2 PASS `84/84` 764,3 s + L1-medium 10k 165 s + Miri 7514 s `dirty=0`)
@@ -37,16 +37,11 @@ TASK          : **414 task** — **DONE (391 task)** / **1 READY** / **22 BLOCKE
                 **`BLOCKED` thuần theo DAG (22)**: `KT-417l` (W8g-4), `KT-419` (W8h-1), `KT-419c` (W8h-2),
                 `KT-419b` (W8i-1), `KT-419d` (W8i-2), `KT-420c` (W8j-1), `KT-420d` (W8j-2, song song W8h!), `KT-420e` (W8j-3, trước W9!),
                 `KT-421`/`421b`/`421c`, `KT-422`/`422b`/`422c`, `KT-423`/`423c`/`423d`/`423f`, `KT-423b`/`423g`/`423h`, `KT-424`.
-ĐANG CHẠY    : Trong Cao điểm 2 (`15:00–19:00 JST`): `review-kt417k` (chỉ đọc, 1 luồng) trên `task/kt417k`.
-                **LỆNH KẾ TIẾP CHO LEAD (đúng `19:00 JST` / `10:00 UTC`, Thấp điểm chính `0,5×`, `D2-270`+`D2-271`)**:
-                1. `git pull --ff-only` nhận **`D2-270` + `D2-271`** → áp **Lối (4)** trên nhánh `task/kt417k` (`suite-pager = ["ktest", "user"]`,
-                   giữ 2 `[[bin]]`, tách `ktest_pager.rs` 9 TAP `1..9` khỏi `ktest_user.rs` 29 TAP `1..29`, cập nhật `expected.txt` +
-                   8 mốc `ktest.sh` giữ cứng dòng `608`, `selftest.sh` xanh) → chốt `review-kt417k` (2 luật `D2-269` + vá `revoke_with_vm`/F4).
-                2. **T1 (`gate --dev`)** → merge `--no-ff` `main` → **chỉ chạy T2 (`gate --fast`) trên `main`** (tiết kiệm ~2,5 h §6.3!).
-                3. Mở ngay **`KT-417l`** (2 h, xoá `vm::Machine<A>`/`VmObjHead`/`obj.rs:94` + `git rm core_foreign.rs` + 7/7 đích B7 = 0 —
-                   **KHÉP 100 % CHẶNG 2!**) → T1 → merge → **1 đợt heavy hợp nhất** (`T2` + `L1-medium` 40k + `mutants --all` + `Miri`).
-                4. Đường băng Chặng 3 (mọi task ≤ 3 h, 0 chờ duyệt): **`KT-419 ∥ KT-420d`** → `KT-419c` → `KT-419b` → `KT-419d` (`iommu_wire.rs`) →
-                   `KT-420c` → **`KT-420e`** (`boot_abi=3` + `Frame.GetAddress` + `pcidrv`) → W9 (song song crate `v2/user/<srv>/`, tuần tự 3 cutover `KT-421c` → `KT-422c` → [Lead prep `kernel_service_files=[]`] → `KT-423f` → `KT-423h`) → `KT-424`.
+ĐANG CHẠY    : **`KT-417l` (W8g-4, phá dỡ động cơ thứ hai — khép 100 % Chặng 2)** — sub-agent `kt417l-impl`
+                trên nhánh `task/kt417l` (slot 1), **T1 run 2 đang chạy** trên `f5281aa2` (bổ sung G5:
+                `check_abi.py` trỏ `vm/single.rs` + `vm_abi_code()` khôi phục F1, selftest 30/30). Trước đó:
+                7/7 B7 = 0, `git rm core_foreign.rs`/`check.rs`/`vspace.rs`, 28 ca plat-common di trú (98 test),
+                2 lỗi engine vá (RangeError rò ABI; HasChildren mất ⇒ PTE treo), pin 0 đổi.
 MÁY (sim)     : `size_of::<Machine<StaticStore, TestObserver>>()` = **179.824** B trên `main` `08e3ee6`/`64fa4286` (bất biến qua `D2-270`/`D2-271`!)
                 (`parts=30`, `Cap=32`, `caps[512]=16384`, `Meta=48`, `vm=7400` [`mappings=1024`, `flushes=256`,
                 `untypeds=992`, `obj_meta=5128`], `scalars=311`, `padding=1`, `MachineNoop=166560`, `TestObserver=13264`,
