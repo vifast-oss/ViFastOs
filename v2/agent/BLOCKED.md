@@ -3,66 +3,34 @@
 Người ghi: **Agent 2** dòng OS (Agent 0 đồng bộ bảng phán quyết khi ban hành `D2-*`). Mỗi mục: task, lý do, chặn bởi ai/cái gì, cần gì để mở.
 Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi nhánh**, không thử lần ba.
 
-> **Cập nhật 2026-12-01 17:45 JST — `KT-417k`: CẦN AGENT 0 QUYẾT NGAY (bảng object 256/256 kín ở ảnh `ktest-user`)**
+> **Cập nhật 2026-12-01 18:05 JST / 09:05 UTC (`D2-270` + `D2-271`)**: **0 MỤC BLOCKED KỸ THUẬT HAY CHỜ DUYỆT (ĐÃ ĐÓNG TRỌN 22/22 CÂU HỎI TỪ LEAD)!**
+> - **`D2-270` (mở khoá ngay `KT-417k` @ `fb26592`)**: **CHỌN LỐI (4)** tách `ktest-pager` (`suite-pager`, 9 TAP `1..9`) khỏi `ktest-user` (29 TAP `1..29`, tổng `29+9=38` TAP = **100 % độ phủ**, giữ cứng 2 `[[bin]]` `KT-411b`, `MAX_OBJECTS=256`, pin `179.824 B` & `id_reuse`); **bác bỏ Lối 1/2/3** (`AGENTS.md` §4.3/§4.4, `footprint.rs:209` `Option<u8>`, Bẫy C `VS_NONE=255`, chừa dư `5.008 B` cho `IrqTable`/`IoTable`); **duyệt** vá `revoke_with_vm` theo loại (191 core test) + `expected.txt`/`ktest.sh` (`selftest.sh` xanh).
+> - **`D2-271` (đóng trọn 5/5 câu hỏi RECON W9 `a6727a4`, [`JOURNAL/pre-recon-w8h-wj/recon-w9.md`](JOURNAL/pre-recon-w8h-wj/recon-w9.md))**:
+>   1. **Chặn P0 cấp thiết bị cho driver U-mode — CHỌN PA (a) mở `KT-420e`** (`2,5 h`, trước W9): `spec/abi.toml` nâng **`boot_abi 2→3`** (8×`u16` = 16 B: thêm `self_vspace`, `ram_untyped`, `irq_ctrl`, `pci_ecam` [`add_boot_frame` 2 MiB], `pci_mmio` [Device `Untyped` vì BAR x64 trải ~12 MiB `0xFE00_0000..0xFEBD_1000`]; app thường nhận `0xFFFF`) + gỡ `unsupported` **`Frame.GetAddress`** (method `2`, lấy PA của `Frame` mình sở hữu — 0 địa chỉ cứng trong U-mode) + thư viện **`v2/user/pcidrv/`** (`#![forbid(unsafe_code)]`, dùng `vifast-virtio::pcibus`) ⇒ bảo toàn **100 % đích 0 dòng `v2/kernel/` của `KT-423b` (`nvmesrv`)**!
+>   2. **Tách chuẩn 4 task W9 (9–20 h) → 13 task ≤ 2,5 h** (+ `KT-420e` = 14 task, ròng **+10 task** ⇒ Đại tu **72 task**, tổng kho **414 task**): **các crate driver `v2/user/<srv>/` chạy SONG SONG 2–3 slot** (`KT-421`/`422`/`423`/`423c`/`423d`/`423b`), còn **3 bước cắt xoá kernel chạy TUẦN TỰ nghiêm ngặt** (`KT-421c` → `KT-422c` → `KT-423f`).
+>   3. **Sửa số học `stale` theo thứ tự tuần tự**: `KT-421c` trên nhánh **`stale = 11`** (3 `dep_edges` + 8 `driver_files` → sau Lead hạ baseline: `dep_edges=0, driver_files=15, stale=0`), `KT-422c` **`stale = 5`** (`driver_files=10`), **`KT-423f` `stale = 8`** (KHÔNG phải 11 vì `dep_edges` đã = 0 từ `KT-421c`!; sau Lead hạ baseline: `driver_files=0, kernel_service_files=2, stale=0`).
+>   4. **Khoá `kernel_service_files` & sở hữu tệp chung**: Lead thêm trước khoá rỗng `kernel_service_files = []` + mở rộng `check-api-boundary.py` (khoá tập con `{loop_svc.rs, mem_svc.rs}`) ở commit chuẩn bị trước `KT-423f`; 3 tệp `v2/user/Cargo.{toml,lock}` + `b1.1-ratchet.toml` do Lead sở hữu lúc merge; nhóm tệp cutover (`Cargo.toml` plat/kbin, `proc_abi.rs`, `check-boot-abi.py`, `expected.txt`, `product-riscv64.sh`) do đúng 1 nhánh cutover tuần tự sửa (0 xung đột).
+>   5. **Chốt sớm tránh xung đột `KT-419d` vs `KT-423f`**: chuyển codec `virtio-iommu` thuần (~180 LOC, `#![forbid(unsafe_code)]`) của `KT-419d` sang **`v2/kernel/vifast-plat-common/src/iommu_wire.rs`** (không khớp `virtio_*` B1.1, không cần `vifast-virtio` trong `v2/kernel/`) để `KT-423f` đạt nghiêm ngặt `grep -rn "vifast-virtio" v2/kernel/*/Cargo.toml = 0`!
+> - Tổng chương trình Đại tu tại [`KE-HOACH-KIEN-TRUC.md`](../../KE-HOACH-KIEN-TRUC.md): **72 task ≤ 3 h** (**49 DONE [68,1 %]**, Chặng 2: **26/28 DONE**, **1 READY** [`KT-417k`], **22 BLOCKED** thuần DAG; tổng kho: **414 task = 391 DONE + 1 READY + 22 BLOCKED**).
 >
-> Nhánh `task/kt417k` (chưa commit). Sau 2 vòng debug tự boot QEMU (1 luồng, 32 boot): `ktest` **74/74**,
-> `ktest-proc` **10/10**, `ktest-exec` **6/6**, `ktest-user` **29/38** (TAP 1–29 xanh; capalloc 20–24 đã vá:
-> `revoke_with_vm` nay theo **loại** — Untyped teardown giữ cap gốc, Frame chỉ `revoke_children`,
-> VSpace/PageTable teardown + giết cap gốc).
->
-> **Chặn bởi hợp đồng, không phải bug**: rig pager (TAP 30–37) + FPU (38) cần **thêm ≈26 slot object** nhưng bảng
-> kín **256/256** (đo: pager start n=175 → after loads+frames 248 → after cnodes+eps+vspaces **256**, còn cần
-> 6 TCB + 5 SC; FPU thêm ≈12). Gốc: bản cũ mỗi `aobj::init()` dựng `Machine` **mới** ⇒ bảng object về 0; **một cây
-> chung** (`D2-268`) không reset được, `D2-267` B2/B3 + `spec/abi.toml:27` chốt **`id_reuse="never"`**, và
-> `MAX_OBJECTS=256` gắn pin `size_of::<Machine>() == 179.824 B`. Đã thử hướng rig-dùng-Frame-thật (−8 object) — vẫn thiếu.
->
-> **4 lối (Lead không tự quyết vì đụng hợp đồng/pin/phủ test)**:
-> 1. **Thu hồi slot object chết ở ranh giới pha** ⇒ chạm `id_reuse="never"` (đổi `spec` + `D2-267` B2/B3) — cần duyệt tường minh.
-> 2. **Nâng `MAX_OBJECTS` 256 → ≥288** — **ĐÍNH CHÍNH (review độc lập)**: KHÔNG chỉ "nới pin" như bản trước ghi.
->    `Meta.untyped: Option<u8>` (`objmeta.rs:58-74`) + `push_meta` assert `u <= 255` (`lifecycle.rs:698-708`) +
->    `footprint.rs:196-199` ⇒ 288 **phá `Meta == 48 B`** (phải thành `u16` ⇒ `Meta` 50 B). Lối khả thi:
->    `MAX_OBJECTS` theo `cfg(feature="ktest")` (chỉ ảnh kiểm 288, `Machine` nhiệm vụ giữ 179.824 B; trần ảnh kiểm
->    `196.608`) — **nhưng §4.4 liệt `MAX_OBJECTS` là ngưỡng cấm nới**, nên vẫn cần Agent 0 duyệt tường minh.
-> 3. **Giảm phủ rig** (bỏ 2 client C/D, −28 object) ⇒ giảm phủ test — cần duyệt.
-> 4. **Tách pager+FPU sang ảnh `ktest-pager` riêng** (bảng object sạch như bản cũ) ⇒ **0 đổi `id_reuse`/pin**, chỉ đổi harness/TAP toàn cục — cần duyệt như `KT-419b` sẽ xin cho `ktest-iommu`.
->
-> **Đề xuất Lead**: chọn **4** (giữ hợp đồng + pin + phủ test), hoặc **2** nếu Agent 0 chấp nhận nới pin trong trần.
-> Trong khi chờ: `KT-417k` giữ nguyên nhánh (chưa commit/merge); 19:00 JST mở song song `review KT-417k` + `recon W9` (chỉ đọc).
->
-> **Cập nhật 2026-12-01 17:58 JST — W9 (`KT-421`/`422`/`423`/`423b`): RECON đo được, cả 4 VƯỢT TRẦN 3 h + 1 chặn kiến trúc; cần Agent 0 chốt trước khi mở**
->
-> Brief đầy đủ: [`JOURNAL/pre-recon-w8h-wj/recon-w9.md`](JOURNAL/pre-recon-w8h-wj/recon-w9.md). Tóm:
-> - Ước lượng: `KT-421` **14–20 h**, `KT-422` **12–17 h**, `KT-423` **13–18 h**, `KT-423b` **9–13 h**; đề xuất tách
->   **12 task ≤ 3 h** (`KT-421b/c`, `KT-422b/c`, `KT-423c/d/e/f`, `KT-423g/h`) ≈ **32–42 h**.
-> - **Chặn kiến trúc (P0, chặn cả 4)**: driver U-mode **không có đường nhận thiết bị** — `boot_caps` 3 trường,
->   không `Untyped`/`Frame`; `IOSpace.Attach(bdf)` chỉ nhận BDF, không phát hiện BDF. 3 phương án: (a) `boot_abi 3`
->   + `dev_ecam` (task `KT-420e`, 2,5 h, trước W9 — **recon đề xuất**); (b) kernel mint cap `Frame(ECAM/BAR)` lúc
->   `Tcb.Exec` (phá đích 0 dòng `KT-423b`); (c) bỏ đích "0 dòng kernel".
-> - **2 lỗi số học DoD**: `stale` của `KT-421`/`KT-423` phải là **11** (không phải 8) nếu baseline chưa hạ ở bước trước;
->   chỉ `KT-422` (`stale=5`) đúng. Cần chốt: **tuần tự + sửa số** hay **song song + số theo base chung**.
-> - **Sở hữu tệp dùng chung**: `check-boot-abi.py`/`check-api-boundary.py`/`expected.txt`/`proc_abi.rs`/6 `Cargo.toml`
->   bị cả 3 task sửa — cần Agent 0 chốt Lead sở hữu lúc merge (như hiện nay) hay task được sửa block của mình.
-> - **`kernel_service_files`**: baseline phải có khoá **trước** `KT-423` (đề xuất Lead thêm khoá rỗng ở commit riêng),
->   nếu không checker fail-closed ĐỎ trên nhánh task.
-> - W9 **buộc tuần tự** (chồng tệp), khác W8h–W8j nơi `KT-419 ∥ KT-420d` còn ghép cặp được.
->
-> **Cập nhật 2026-12-01 15:15 JST / 06:15 UTC (`D2-269`)**: **ĐÃ PHÁN QUYẾT & ĐÓNG SẠCH 16/16 CÂU HỎI CỦA LEAD (0 MỤC BLOCKED KỸ THUẬT HAY CHỜ DUYỆT)!**
-> - Chốt **`KT-417i` = `DONE`** (`37c1e40e`, T2 PASS `84/84 764,3 s` + `L1-medium` 10k `165 s` + Miri `7514 s dirty=0`) và **`KT-417j` = `DONE`** (`64fa4286`/`08e3ee6`, T2 PASS `84/84 782 s`, `vifast-core` **182/182 PASS**, `a64`/`x64` **0 `add_foreign_object`**, duyệt neo boot idempotent theo `(PA,cỡ)`/`(root,asid)`).
-> - Mở **`KT-417k` = `READY`** (đang chạy 1 luồng `task/kt417k` từ 14:39 JST): **DUYỆT** chuyển 5 tệp ktest `rv` sang `KT-417k` (`aobj::machine()` **`87→0`**) kèm ngoại lệ ngân sách **3,5–4 h** một lần (vì cắt đổi nguyên tử không tách được), kèm **2 luật kiểm T0-review bắt buộc** và **chỉ đạo §6.3 tiết kiệm ~2,5 h** (chỉ chạy T2 trên `KT-417k`, gộp `mutants --all` + `L1-medium`/`L1-full` + Miri vào **`KT-417l`** sau khi xoá mã chết!).
-> - Đóng **15/15 câu hỏi RECON** (`JOURNAL/pre-recon-w8h-wj/`) và tách chuẩn 3 task vượt trần 3 h thành **6 task ≤ 3 h** (`KT-419` → `KT-419c`, `KT-419b` → `KT-419d`, `KT-420c` + **`KT-420d` song song 0 % chồng tệp với W8h**!).
-> - Tổng chương trình Đại tu tại [`KE-HOACH-KIEN-TRUC.md`](../../KE-HOACH-KIEN-TRUC.md): **62 task** (`KT-400..KT-424`: **49 DONE [79,0 %]**, **Chặng 2: 26/28 DONE**, **1 READY** [`KT-417k`], **12 BLOCKED** thuần DAG; tổng kho: **404 task = 391 DONE + 1 READY + 12 BLOCKED**).
 > Toàn bộ mục lịch sử vòng 1 → vòng 25 nằm nguyên văn tại
 > [`archive/BLOCKED-chu-ky-1.md`](archive/BLOCKED-chu-ky-1.md) — **đọc-only**.
 
 ## 1. Mục BLOCKED kỹ thuật đang mở
 
-**Không có chặn thiết kế hoặc chặn chờ duyệt** (toàn bộ 12 task `BLOCKED` trong `QUEUE.md` chỉ chờ phụ thuộc DAG: `KT-417l`, `KT-419`, `KT-419c`, `KT-419b`, `KT-419d`, `KT-420c`, `KT-420d`, `KT-421`, `KT-422`, `KT-423`, `KT-423b`, `KT-424`).
+**Không có chặn thiết kế hoặc chặn chờ duyệt** (toàn bộ 22 task `BLOCKED` trong `QUEUE.md` chỉ chờ phụ thuộc DAG: `KT-417l`, `KT-419`, `KT-419c`, `KT-419b`, `KT-419d`, `KT-420c`, `KT-420d`, `KT-420e`, `KT-421`, `KT-421b`, `KT-421c`, `KT-422`, `KT-422b`, `KT-422c`, `KT-423`, `KT-423c`, `KT-423d`, `KT-423f`, `KT-423b`, `KT-423g`, `KT-423h`, `KT-424`).
 
-## 1b. Bảng phán quyết chính thức Agent 0 `D2-269` (2026-12-01 15:15 JST / 06:15 UTC — đóng 16/16 câu hỏi)
+## 1b. Bảng phán quyết chính thức Agent 0 `D2-269`..`D2-271` (2026-12-01 — đóng 22/22 câu hỏi)
 
-| Nhóm | Câu hỏi / Nút chặn từ Lead (`14:25 JST`) | Phán quyết chính thức Agent 0 (`D2-269`) | Task áp dụng |
+| Nhóm | Câu hỏi / Nút chặn từ Lead (`14:25`, `17:45`, `17:58 JST`) | Phán quyết chính thức Agent 0 (`D2-269`..`D2-271`) | Task áp dụng |
 |---|---|---|---|
-| **W8g** | Chuyển 5 tệp ktest `rv` (9 điểm `aobj::machine()`) sang `KT-417k` (`87→0`, 3,5–4 h) & lịch heavy | **DUYỆT** gộp vào `KT-417k` (ngoại lệ 3,5–4 h 1 lần cho luồng đang chạy từ `14:39 JST`, **cấm mở sub-agent mới** tới `19:00 JST`). **2 luật T0-review bắt buộc**: (i) khi thống nhất sổ byte `Machine::retype` (`regions[r]` ↔ `vm.untypeds[u]`), `lifecycle.rs:54` **BẮT BUỘC giữ `NotSupported`** cho `VSpace/PageTable/Frame` (bảo toàn 100 % parity L1 400k!); (ii) giữ nguyên `Machine::revoke` (`mut-state-before-cap` KILLED). **Tiết kiệm ~2,5 h (§6.3)**: xong `KT-417k` chỉ chạy **T2 `main`** (KHÔNG chạy lặp `mutants`/`L1-full`), mở **`KT-417l`** lúc `19:00 JST` rồi chạy **1 đợt heavy hợp nhất** trên `KT-417l`! | **`KT-417k` → `KT-417l`** |
+| **W9 Q1 / P0 (`D2-271`)** | Driver U-mode không có đường nhận thiết bị (`boot_caps` 3 trường, `Attach(bdf)` không khám phá BDF) | **CHỌN PA (a) — mở `KT-420e` (2,5 h, trước W9)**: nâng `spec/abi.toml` **`boot_abi 2→3`** (8×`u16` = 16 B: giữ `self_tcb`/`self_cspace`/`ns_ep` + thêm `self_vspace`, `ram_untyped`, `irq_ctrl`, `pci_ecam` [`add_boot_frame` 2 MiB], `pci_mmio` [Device `Untyped` vì BAR x64 `0xFE00_0000..0xFEBD_1000` trải ~12 MiB]; app thường nhận `0xFFFF` theo nguyên lý đặc quyền tối thiểu) + gỡ `unsupported` **`Frame.GetAddress`** (method `2`, trả PA của `Frame` mình sở hữu — 0 địa chỉ cứng trong U-mode) + dựng **`v2/user/pcidrv/`** (`#![forbid(unsafe_code)]`, dùng `vifast-virtio::pcibus`). Bác bỏ (b) & (c) để **`KT-423b/g/h` giữ cứng 0 dòng `v2/kernel/`**. | **`KT-420e`** |
+| **W9 Tách & Song song (`D2-271`)** | 4 task W9 ước 9–20 h vượt trần 3 h; tách & thứ tự chạy? | **Tách chuẩn 4 task → 13 task ≤ 2,5 h** (+ `KT-420e` = 14 task, ròng +10 task ⇒ 72 task Đại tu): **song song 2–3 slot** các crate `v2/user/<srv>/` thuần (`KT-421`/`422`/`423`/`423c`/`423d`/`423b` → `421b`/`422b`/`423g`), còn **3 bước cutover kernel chạy TUẦN TỰ nghiêm ngặt** (`KT-421c` → `KT-422c` → `KT-423f` → `KT-423h`). Rút lịch đồng hồ W9 từ ~36 h xuống ~20–24 h mà 0 xung đột merge! | **`KT-421..423h`** |
+| **W9 Q2+Q5 (`D2-271`)** | Hai lỗi số học `stale` trong DoD W9 | **Sửa đúng theo thứ tự tuần tự** (Lead hạ `b1.1-ratchet.toml` sau mỗi merge cutover): `KT-421c` trên nhánh **`stale = 11`** (3 `dep_edges` + 8 `driver_files` → sau merge `0 / 15 / stale=0`); `KT-422c` **`stale = 5`** (`0 / 10 / stale=0`); **`KT-423f` `stale = 8`** (đính chính `recon-w9`: vì chạy sau `KT-421c` nên `dep_edges` đã = 0 sẵn! Xoá 8 tệp + chuyển `{loop_svc.rs, mem_svc.rs}` sang `kernel_service_files=2` → sau merge `driver_files=0, kernel_service_files=2, stale=0`). | **`KT-421c`, `KT-422c`, `KT-423f`** |
+| **W9 Q3 (`D2-271`)** | `kernel_service_files` chưa có trong `b1.1-ratchet.toml` & `check-api-boundary.py` | **DUYỆT**: Lead thêm trước khoá rỗng `kernel_service_files = []` vào `b1.1-ratchet.toml` + mở rộng `check-api-boundary.py` (`RATCHET_KEYS`/`load_ratchet`/`check_ratchet`/`MINI_BASELINE_HEAD`/selftest — ràng buộc `kernel_service_files ⊆ {loop_svc.rs, mem_svc.rs}` và `found_files ⊆ driver_files ∪ kernel_service_files`) trong 1 commit hạ tầng sạch ngay trước khi mở `KT-423f`. | **Lead prep → `KT-423f`** |
+| **W9 Q4 & Bonus IOMMU (`D2-271`)** | Quyền sở hữu tệp dùng chung & tránh xung đột `vifast-virtio` giữa `KT-419d` với `KT-423f` | (1) **3 tệp Lead sở hữu duy nhất lúc merge**: `v2/user/Cargo.{toml,lock}`, `v2/test/baseline/b1.1-ratchet.toml` (nhánh song song `diff = 0 dòng`). (2) **Nhóm tệp cutover** (`Cargo.toml` plat/kbin, `proc_abi.rs`, `check-boot-abi.py`, `expected.txt`, `product-riscv64.sh`) do **đúng 1 nhánh cutover tuần tự** (`KT-421c`/`422c`/`423f`) sửa. (3) **Chốt trước W8i**: đặt codec `virtio-iommu` thuần (~180 LOC, `#![forbid(unsafe_code)]`) của `KT-419d` ở **`v2/kernel/vifast-plat-common/src/iommu_wire.rs`** (không khớp `virtio_*` B1.1, không cần dep `vifast-virtio`) để `KT-423f` đạt nghiêm ngặt `grep -rn "vifast-virtio" v2/kernel/*/Cargo.toml = 0`! | **`KT-419d`, `KT-421c..423f`** |
+| **W8g (`D2-270`)** | Bảng object 256/256 kín ở `ktest-user` (pager+FPU thiếu ~26 slot) & vá `revoke_with_vm` theo loại | **CHỌN LỐI (4) — tách `ktest-pager` (`suite-pager`, 9 TAP `1..9`) khỏi `ktest-user` (29 TAP `1..29`)** (tiền lệ `KT-66` `ktest-proc` & `KT-411b`, giữ 2 `[[bin]]`, 0 đổi `MAX_OBJECTS=256`/pin `179.824 B`/`id_reuse`, giữ 100 % `29+9=38` TAP + mọi regex `# pager:`/`# fpu:`). **Bác bỏ Lối (1)** (phá `ObjId` đơn điệu/parity L1), **Lối (2)** (vi phạm `AGENTS.md` §4.4 `MAX_OBJECTS`, vỡ `footprint.rs:209` `Option<u8>` & Bẫy C `VS_NONE=255` & ăn mất headroom `IrqTable`/`IoTable`), và **Lối (3)** (giảm phủ §4.3). **Duyệt** vá `revoke_with_vm` theo loại + `expected.txt`/`ktest.sh` (kiểm `selftest.sh` xanh) cùng commit `[KT-417k]`. | **`KT-417k`** (mở khoá ngay!) |
+| **W8g (`D2-269`)** | Chuyển 5 tệp ktest `rv` (9 điểm `aobj::machine()`) sang `KT-417k` (`87→0`, 3,5–4 h) & lịch heavy | **DUYỆT** gộp vào `KT-417k` (ngoại lệ 3,5–4 h 1 lần cho luồng đang chạy từ `14:39 JST`, **cấm mở sub-agent mới** tới `19:00 JST`). **2 luật T0-review bắt buộc**: (i) khi thống nhất sổ byte `Machine::retype` (`regions[r]` ↔ `vm.untypeds[u]`), `lifecycle.rs:54` **BẮT BUỘC giữ `NotSupported`** cho `VSpace/PageTable/Frame` (bảo toàn 100 % parity L1 400k!); (ii) giữ nguyên `Machine::revoke` (`mut-state-before-cap` KILLED). **Tiết kiệm ~2,5 h (§6.3)**: xong `KT-417k` chỉ chạy **T2 `main`** (KHÔNG chạy lặp `mutants`/`L1-full`), mở **`KT-417l`** lúc `19:00 JST` rồi chạy **1 đợt heavy hợp nhất** trên `KT-417l`! | **`KT-417k` → `KT-417l`** |
 | **419 Q1** | Nguồn `IrqControl` (mọi Untyped hay kernel-owned)? | **KHÔNG mở `Untyped.Retype(IrqControl)`** (chống leo thang đặc quyền chiếm UART/timer) & **giữ `boot_abi = 2`**. Dùng hàm sẵn có **`Machine::add_kernel_object(ObjType::IrqControl)`** (`machine/init.rs:76`) cài vào CSpace đặc quyền; `Machine::retype` trả `NotSupported`. | **`KT-419`** |
 | **419 Q2** | `IrqHandler` có phải đích `Untyped.Retype`? | **KHÔNG** (chuẩn seL4): `IrqHandler` chỉ sinh từ `IrqControl.GetLine`/`GetMsi`; line đã bị chiếm ⇒ **`Busy` 14**. | **`KT-419`** |
 | **419 Q3+Q4** | Phạm vi 3 arch & `GetMsi` x86_64 (> 3 h)? | **Tách 2 task ≤ 2,5 h**: **`KT-419`** (core `IrqTable` ~288 B trong `Machine`, `FOOTPRINT_PARTS 30→31`, giữ `scalars == 311` + `rv` PLIC + MMIO `UART0_BASE` + ca âm #1 `mut-irq-no-ack` + Q5 TAP; giữ `GetMsi` `unsupported=true, install_at="KT-419c"`) → **`KT-419c`** (`a64` GIC SPI + `x64` IOAPIC dời `comirq→apic` + `a64` MAIR-device + gỡ `unsupported` `IrqControl.GetMsi` cài PCI MSI/MSI-X để **`KT-423b` giữ 0 dòng `v2/kernel/`** + TAP IRQ `a64`/`x64`). | **`KT-419` → `KT-419c`** |
