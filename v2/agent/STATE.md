@@ -8,13 +8,14 @@ Khối dưới là **nguồn trạng thái hiện tại duy nhất**: lead và s
 Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đổi định dạng hai dòng mốc.
 
 ```
-=== KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-01 14:25 JST (Lead: **`KT-417j` ĐÃ MERGE `main` + T1 PASS**; chờ T2 Cao điểm 2; đã gửi Agent 0 quyết 3 RECON W8h–W8j) ===
+=== KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-01 14:40 JST (Lead: **`KT-417j` T2 PASS 84/84 → DONE**; **đang chạy `KT-417k`** 1 luồng; Agent 0 chưa trả lời BLOCKED 14:25) ===
 > **Quy ước giờ (Lead, 2026-12-01)**: mọi mốc trong `STATE.md`/`BLOCKED.md`/`JOURNAL/**` của Lead dùng **JST (UTC+9)**.
 > `QUEUE.md`/`DECISIONS.md` của Agent 0 vẫn ghi **UTC** (chủ sở hữu Agent 0) — đối chiếu **JST = UTC + 9**.
 > Log máy (`.log`, `meta.txt`) và tên thư mục `nightly-YYYYMMDD-HHMMSS` giữ **UTC** nguyên bản (bằng chứng máy, không đổi).
 > Khung `D2-256`: Cao điểm 1 **10:00–13:00**, khe thấp điểm trưa **13:00–15:00**, Cao điểm 2 **15:00–19:00**,
 > thấp điểm chính **19:00–10:00 (+1)**, biên an toàn **09:50** & **14:50** JST.
-HEAD          : **`64fa4286`** (`origin/main`; **cây mã `KT-417j`** = merge `aa1c4abc`, T1 PASS 662,5 s).
+HEAD          : **`73222d29`** (`origin/main`; **cây mã `KT-417j`** = merge `aa1c4abc`; **T2 PASS `84/84 failed=0`**
+                trên `main` @`64fa4286` lúc 14:23:50–14:36:58 JST ⇒ `KT-417j` **DONE**, Chặng 2 còn `KT-417k` → `417l`).
                 **T2 PASS `84/84 failed=0` trên `main` @`37c1e40e`** (764,3 s, 09:54:45–10:07:43 JST) ⇒ `KT-417i`
                 **đạt DONE** (48/59 = 81,4 %; Agent 0 lật `QUEUE`). Trước: `ec10c46d` 84/84 (W8f), `f55cbef4` 84/84.
 
@@ -41,10 +42,11 @@ KIẾN TRÚC     : (1) 1 Cây Cap/MDB: `KT-417..417h` **DONE** → **`KT-417i` (
 TASK          : **401 task** — **DONE (389 task)** / **1 READY** [`KT-417i` — **đã T2 PASS @`37c1e40e`**, chờ Agent 0
                 lật] / **11 BLOCKED** (Đại tu: **48/59 = 81,4 %** sau T2, Chặng 2: 25/28, 0 chờ duyệt).
 
-ĐANG CHẠY    : (không — `KT-417j` đã merge `main` `64fa4286`). **Cao điểm 2 (15:00–19:00 JST)**: T2 `gate --fast`
-                trên `main` → `mutants --all` (110 phút) → `l1-tier --tier full` (400k). **Chờ Agent 0** quyết BLOCKED
-                mục 1–3 (chuyển 5 tệp ktest sang `KT-417k` + tách/cắt phạm vi `KT-419`/`419b`/`420c` — cả ba RECON
-                đều ước vượt trần 3 h). Ngay khi có phán quyết: mở `KT-417k` (cắt đổi nguyên tử, khép Chặng 2).
+ĐANG CHẠY    : **`KT-417k` (W8g-3, cắt đổi nguyên tử 87 → 0 `aobj::machine()`)** — sub-agent `kt417k-impl`
+                trên nhánh `task/kt417k` (slot 2) từ **14:39 JST**, một luồng duy nhất (chỉ đạo người điều phối
+                14:35 JST). Phạm vi: 2 sửa lõi (`obj::init` → `add_vm_untyped`; thống nhất sổ byte `Machine::retype`)
+                + `arch_vm()=Some(KernelRootArchVm)` + 24 điểm product/runtime + 9 điểm 5 ktest độc lập + 54 điểm
+                7 suite U-mode + bằng chứng B6 (giữ dòng 608). Xong ⇒ T1 → merge; heavy `mutants`/`L1-full` dồn sau.
 
 MÁY (sim)     : `size_of::<Machine<StaticStore, TestObserver>>()` = **179.824** B trên `main` `37c1e40`/`fb9ba7a0`
                 (`parts=30`, `Cap=32`, `caps[512]=16384`, `Meta=48`, `vm=7400` [`mappings=1024`, `flushes=256`,

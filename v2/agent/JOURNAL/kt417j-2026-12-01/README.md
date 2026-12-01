@@ -1,7 +1,8 @@
 # `KT-417j` (W8g-2) — nối động cơ VM vào đường sản phẩm (2026-12-01)
 
 Nhánh **`task/kt417j`** @ **`aa1c4abc`** (base `1ac60381`), merge `--no-ff` vào `main` = **`64fa4286`**.
-T1 PASS 662,5 s (14:06:55–14:17:58 JST). Chờ **T2** ở Cao điểm 2 (15:00–19:00 JST).
+T1 PASS 662,5 s (14:06:55–14:17:58 JST); **T2 `gate --fast` PASS `84/84 failed=0`** trên `main` (782 s,
+14:23:50–14:36:58 JST) ⇒ **`KT-417j` = DONE**.
 
 ## Nội dung (18 tệp)
 
