@@ -78,11 +78,17 @@ pub mod page;
 /// **KT-420d** (D2-269 Q1) — `DmaBuf` an toàn + primitive volatile (`D2-101`). Đây là **tệp duy
 /// nhất** của `v2/user/` chứa `unsafe` mới (`D2-17`/`D2-253`); gate `#[cfg(any(test, rt_alloc))]`
 /// để ảnh không dùng `vifast-rt` giữ **0 đổi byte** (`D2-109`/`D2-111`).
+///
+/// **F1** (review đối kháng `W8h-1`): backend volatile là `pub(crate)`; `DmaBuf::new` đòi token
+/// [`dma::DmaRegion`] (chỉ runtime phát hành) — driver `#![forbid(unsafe_code)]` không thể tạo
+/// lát ghi từ VA thô. Test âm ở `mod surface_tests` cuối tệp.
 #[cfg(any(test, rt_alloc))]
 pub mod dma;
 
 /// **KT-420d** — `MmioRegion`: cửa sổ MMIO **0 `unsafe`** (kiểm biên/căn lề) cho driver U-mode W9.
 /// Gate như `dma`/`page`: 0 đổi byte ELF của `shell`/`hello`/`procsrv`.
+///
+/// **F1**: không còn trait backend công khai; `MmioRegion` gọi backend `pub(crate)` của [`dma`].
 #[cfg(any(test, rt_alloc))]
 pub mod mmio;
 
@@ -1244,5 +1250,72 @@ pub mod heap {
                 "dòng evidence phải đúng khuôn `src=frame frames=2`"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod surface_tests {
+    //! **KT-420d F1** — biên giới **API**, không chỉ quy ước tài liệu.
+    //!
+    //! Review đối kháng `W8h-1` bắt lỗ soundness: `pub trait MmioAccess` + impl **an toàn** cho
+    //! `VolatileBus` + `DmaBuf::from_raw_parts(va, …)` an toàn ⇒ driver `#![forbid(unsafe_code)]`
+    //! vẫn gọi được volatile/`&mut [u8]` trên VA bất kỳ (UB, bỏ qua `MmioRegion`).
+    //!
+    //! Vá: backend volatile thành `pub(crate)`, không còn trait công khai; `DmaBuf::new` đòi token
+    //! `DmaRegion` (constructor `pub(crate)`), `DmaBuf`/`DmaRegion` không `Copy`/`Clone`. Test này
+    //! là vế **âm** ở mức nguồn (khuôn Lead cho phép: grep API surface trong CI): ai `pub` lại
+    //! backend hoặc thêm constructor nhận `va` thô, các chuỗi dưới đây sẽ xuất hiện và test đỏ.
+
+    const MMIO: &str = include_str!("mmio.rs");
+    const DMA: &str = include_str!("dma.rs");
+
+    #[test]
+    fn mmio_khong_lo_backend_volatile_ra_ngoai() {
+        assert!(
+            MMIO.contains("#![forbid(unsafe_code)]"),
+            "mmio.rs phải khoá bằng máy: forbid(unsafe_code)"
+        );
+        assert!(
+            !MMIO.contains("pub trait MmioAccess"),
+            "backend volatile KHÔNG được là trait công khai (F1)"
+        );
+        assert!(
+            !MMIO.contains("pub struct VolatileBus") && !DMA.contains("pub struct VolatileBus"),
+            "VolatileBus KHÔNG được `pub` (F1)"
+        );
+        // Backend thật vẫn tồn tại nhưng chỉ trong crate:
+        assert!(
+            DMA.contains("pub(crate) fn volatile_read_u8"),
+            "primitive volatile phải còn, chỉ `pub(crate)`"
+        );
+    }
+
+    #[test]
+    fn dmabuf_chi_dung_tu_token_do_runtime_phat_hanh() {
+        assert!(
+            !DMA.contains("pub fn from_raw_parts"),
+            "constructor nhận `va` thô bị cấm (F1)"
+        );
+        assert!(
+            DMA.contains("pub(crate) const fn from_mapped("),
+            "token DmaRegion chỉ runtime phát hành (`pub(crate)`)"
+        );
+        assert!(
+            DMA.contains("pub fn new("),
+            "phải có constructor công khai `DmaBuf::new`"
+        );
+        assert!(
+            DMA.contains("region: DmaRegion"),
+            "constructor công khai phải đòi token DmaRegion"
+        );
+        // Không `Copy`/`Clone`: token/vùng chỉ có MỘT chủ (chống hai `&mut [u8]` cùng byte).
+        assert!(
+            !DMA.contains("impl Copy for DmaBuf") && !DMA.contains("impl Clone for DmaBuf"),
+            "DmaBuf không được Copy/Clone"
+        );
+        assert!(
+            !DMA.contains("#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub struct DmaBuf"),
+            "DmaBuf không được derive Copy"
+        );
     }
 }

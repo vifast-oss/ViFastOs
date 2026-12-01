@@ -1,127 +1,141 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **KT-420d** (`D2-269` Q1, `D2-272`) — `DmaBuf` an toàn + **primitive volatile** của userland.
 //!
-//! # Đây là **nơi duy nhất** của `v2/user/` được phép `unsafe`
+//! # Mô hình mối đe dọa (threat model) — `KT-420d` F1
 //!
-//! `D2-17` cho phép `unsafe` trong `v2/user/runtime/**` (shim ABI dời từ
-//! `kernel/vifast-plat-user/`, `D2-253`); `D2-269` Q1 **duyệt** thêm đúng hai dạng mới **chỉ
-//! trong tệp này**:
+//! Driver W9 (`netsrv`/`blksrv`/`gpusrv`/`nvmesrv`) là **tin cậy ở mức logic**, nhưng **bắt buộc**
+//! `#![forbid(unsafe_code)]` (`D2-269` mục 3): chúng **không được phép** tạo UB bằng API **an
+//! toàn**. Vì vậy mọi truy cập bộ nhớ thô của userland đi qua **đúng hai** cửa đã kiểm:
+//! [`crate::mmio::MmioRegion`] (cửa sổ MMIO) và [`DmaBuf`] (vùng DMA) — cả hai **không** nhận
+//! `va` thô từ driver.
 //!
-//! * `core::slice::from_raw_parts` / `from_raw_parts_mut` để biến `(va, len)` của một vùng DMA đã
-//!   kiểm thành `&[u8]` / `&mut [u8]` — **có 4 rào chắn** (mục dưới);
-//! * `core::ptr::{read_volatile, write_volatile}` trên **địa chỉ user** — cùng điều kiện
-//!   `D2-101`: shim chạy U-mode với page table của chính chương trình, **không** lệnh đặc quyền,
-//!   không CSR, không truy cập vật lý.
+//! # `D2-269` Q1 — 4 rào chắn của `DmaBuf` (bản F1 đã vá)
 //!
-//! Driver W9 (`netsrv`/`blksrv`/`gpusrv`/`nvmesrv`) **bắt buộc** `#![forbid(unsafe_code)]`
-//! (`D2-269` mục 3): chúng chỉ cầm [`DmaBuf`], [`VolatileBus`] và
-//! [`MmioRegion`](crate::mmio::MmioRegion) — toàn bộ con trỏ thô bị khoá trong tệp này.
-//!
-//! # 4 rào chắn của `DmaBuf` (`D2-269` Q1)
-//!
-//! 1. **Biên:** [`DmaBuf::from_raw_parts`] / [`DmaBuf::from_raw_parts_mut`] từ chối `va == 0`
-//!    (giá trị dành riêng "chưa map"), `len == 0`, `len > cap` ([`DmaError::Bounds`]) và
-//!    `len`/`cap` > `isize::MAX` (vùng mà Rust không được phép tạo).
-//! 2. **Tràn số:** `va + len` **và** `iova + len` phải không tràn `usize`/`u64`
-//!    ([`DmaError::Overflow`]) — trước khi bất kỳ `unsafe` nào chạy.
-//! 3. **`// SAFETY:`:** mỗi lời gọi `unsafe` có đúng một khối `SAFETY` giải thích vì sao hợp lệ
-//!    **với các bất biến đã kiểm ở constructor**, không dựa vào lời hứa miệng của caller.
+//! 1. **Token duy nhất:** [`DmaBuf::new`] nhận [`DmaRegion`] — handle **chỉ runtime phát hành**
+//!    (`from_mapped` là `pub(crate)`, trường private, **không `Copy`/`Clone`**). Driver **không**
+//!    thể dựng `DmaRegion` từ VA bất kỳ, nên không thể tạo `&mut [u8]` ngoài vùng runtime đã map.
+//!    (Bản F1 bị review bắt: constructor an toàn nhận `va` thô + `DmaBuf` nhận `va` thô ⇒ driver
+//!    `forbid(unsafe)` vẫn tạo được lát ghi trên VA tuỳ ý.)
+//! 2. **Biên + tràn số:** token kiểm `va != 0`, `bytes > 0`, `va + bytes` không tràn ngay khi
+//!    phát hành; [`DmaBuf::new`] kiểm `len > 0`, `offset + len ≤ bytes` ([`DmaError::Bounds`]),
+//!    `va + offset` và `iova + len` không tràn ([`DmaError::Overflow`]) — **trước** mọi `unsafe`.
+//! 3. **`// SAFETY:`** mỗi lời gọi `unsafe` (lát cắt, volatile) có khối `SAFETY` giải thích vì sao
+//!    hợp lệ **theo bất biến đã kiểm ở constructor**.
 //! 4. **Bằng chứng máy:** `llvm-objdump` trên ELF `vifast-rt` mẫu phải có **0 lệnh đặc quyền**
-//!    (`D2-101`; lệnh + kết quả ghi trong báo cáo/`v2/user/rt/tests/objdump-no-privileged.sh`).
+//!    (`D2-101`; script `v2/user/rt/tests/objdump-no-privileged.sh`, kết quả ghi trong báo cáo).
 //!
-//! `DmaBuf` **KHÔNG `Copy`, KHÔNG `Clone`** (điều kiện riêng (ii) của `D2-269` Q1): một vùng DMA là quyền
-//! sở hữu **duy nhất** trên `[va, va + len)` đã bàn giao cho thiết bị; nhân bản nó là hai chủ
-//! cùng ghi/đọc một cửa sổ — đúng lớp lỗi `&mut` aliasing mà Rust cấm, và trên thực tế là hai
-//! driver cùng lập trình một vòng ring.
+//! `DmaBuf` **KHÔNG `Copy`, KHÔNG `Clone`** (điều kiện (ii) `D2-269` Q1): một vùng DMA là quyền
+//! sở hữu **duy nhất** trên `[va, va + len)`; bản F1 cho phép nhân bản ⇒ hai `&mut [u8]` trên cùng
+//! byte = UB. Giờ token bị **tiêu thụ** khi dựng và không thể sao chép.
+//!
+//! # Vì sao backend volatile nằm trong API **private** (`pub(crate)`)
+//!
+//! `volatile_read_*`/`volatile_write_*` là các hàm **an toàn** (unsafe bên trong) trên **địa chỉ
+//! tuyệt đối**; nếu chúng `pub`, driver `forbid(unsafe)` gọi được `volatile_read_u64(va_bất_kỳ)`
+//! — bỏ qua toàn bộ kiểm biên/căn lề = lỗ F1. Chúng vì thế chỉ `pub(crate)` và **chỉ**
+//! [`crate::mmio::MmioRegion`] gọi (sau khi đã kiểm). `mmio.rs` vẫn `#![forbid(unsafe_code)]`.
 //!
 //! # `sync_for_device` / `sync_for_cpu`
 //!
-//! Hai hook bắt buộc của `D2-239(1)` (giữ nguyên hợp đồng `vifast-virtio::dma::DmaPool`): bàn
-//! giao vùng cho thiết bị / nhận lại từ thiết bị. Bản userland dùng **hàng rào `SeqCst`**
-//! (`core::sync::atomic::fence`) để không một truy cập bộ nhớ nào của chương trình bị xếp lại
-//! qua ranh giới bàn giao — trên RISC-V là `fence iorw, iorw`, trên aarch64 `dmb ish`, trên
-//! x86_64 `mfence`; **không** lệnh nào trong số đó là đặc quyền.
+//! Hai hook bắt buộc của `D2-239(1)` (giữ hợp đồng `vifast-virtio::dma::DmaPool`): bàn giao vùng
+//! cho thiết bị / nhận lại. Bản userland dùng **hàng rào `SeqCst`** (`core::sync::atomic::fence`)
+//! — RISC-V `fence iorw, iorw`, aarch64 `dmb ish`, x86_64 `mfence`; **không** lệnh nào đặc quyền.
 //!
-//! **Nợ `HW1` (cache non-coherent aarch64):** `dc civac`/`dc ivac` là lệnh **đặc quyền ở
-//! U-mode** không có đường syscall trong ABI hiện tại ⇒ bản này **chưa** làm maintenance cache;
-//! trên `a64` có cache không nhất quán với DMA, driver W9 phải coi `sync_for_*` là hàng rào
-//! thứ tự **chưa đủ** cho tới khi `HW1` mở đường (syscall/`Frame` cache-op hoặc map non-cacheable
-//! qua `MAIR`). Ghi nợ đúng chỗ này thay vì thêm `#[cfg(target_arch)]` — `AGENTS.md` §4.8 **cấm**
-//! thêm `cfg(target_arch)` vào kernel/runtime.
+//! **Nợ `HW1` (cache non-coherent aarch64):** `dc civac`/`dc ivac` là lệnh **đặc quyền ở U-mode**
+//! và ABI hiện tại không có syscall cache-op ⇒ bản này **chưa** làm maintenance cache; trên `a64`
+//! có cache không nhất quán với DMA, driver W9 phải coi `sync_for_*` là hàng rào **chưa đủ** cho
+//! tới khi `HW1` mở đường (syscall cache-op hoặc map non-cacheable qua `MAIR`). Ghi nợ đúng chỗ
+//! thay vì `#[cfg(target_arch)]` — `AGENTS.md` §4.8 **cấm** thêm `cfg(target_arch)` vào runtime.
 use core::sync::atomic::{self, Ordering};
 
-/// Lỗi dựng [`DmaBuf`] — tách đúng 4 rào chắn để test âm chỉ đích danh cái bị vi phạm.
+/// Lỗi dựng [`DmaBuf`] — tách đúng rào chắn để test âm chỉ đích danh cái bị vi phạm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DmaError {
-    /// Tham số vô nghĩa: `va == 0`, `len == 0`, hoặc vùng vượt `isize::MAX`.
+    /// Tham số vô nghĩa: `len == 0`, hoặc `offset`/`len` vượt `isize::MAX`.
     InvalidArgument,
-    /// `len > cap` — cửa sổ dùng vượt sức chứa thật của vùng đã cấp.
+    /// Cửa sổ `[offset, offset + len)` vượt quá vùng đã cấp (`bytes` của [`DmaRegion`]).
     Bounds,
-    /// `va + len` hoặc `iova + len` tràn `usize`/`u64`.
+    /// `offset + len`, `va + offset` hoặc `iova + len` tràn `usize`/`u64`.
     Overflow,
-    /// Ghi vào vùng chỉ đọc (dựng bằng [`DmaBuf::from_raw_parts`], không phải `…_mut`).
-    ReadOnly,
 }
 
-/// **Vùng DMA** `[va, va + len)` mà thiết bị thấy ở `iova`, trong một vùng đã cấp `cap` byte.
+/// Handle **duy nhất** cho một vùng nhớ **đã map** mà runtime bảo chứng (hôm nay: vùng của
+/// `page::Frame`/arena; `KT-420e` sẽ phát hành từ cap `Frame` sau `Frame.GetAddress`).
+///
+/// * Trường private, constructor `pub(crate)` ⇒ ngoài crate **không** dựng được từ VA thô.
+/// * **Không `Copy`/`Clone`** ⇒ mỗi handle chỉ cấp được **một** [`DmaBuf`] (token bị tiêu thụ).
+/// * Chỉ runtime (cùng crate) phát hành; W9 sẽ nhận handle qua API runtime ở `KT-420e`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct DmaRegion {
+    va: usize,
+    bytes: usize,
+}
+
+impl DmaRegion {
+    /// Phát hành handle cho vùng `[va, va + bytes)` **đã map**; `None` ⇔ tham số không hợp lệ.
+    ///
+    /// `pub(crate)` là **rào chắn 1**: chỉ mã runtime (đã biết mình map gì) gọi được. Kiểm ngay
+    /// tại đây `va != 0`, `bytes > 0`, `bytes ≤ isize::MAX`, `va + bytes` không tràn — để mọi
+    /// `DmaBuf` dựng từ handle đều có vùng hợp lệ.
+    ///
+    /// **`cfg(test)` hiện tại:** production chưa có driver DMA nào (W9 mở ở `KT-421`) nên *đường
+    /// phát hành công khai* (từ cap `Frame` sau `Frame.GetAddress`, `KT-420e`) chưa tồn tại —
+    /// giai đoạn này chỉ test host mint token. Khi `KT-420e` cắm cap thật, mint chuyển sang
+    /// `pub` **an toàn** (chỉ nhận `Frame` do runtime map, không nhận VA thô) và `cfg(test)` này
+    /// biến mất; `DmaBuf::new`/kích thước token/`DmaBuf` **không đổi**.
+    #[cfg(test)]
+    pub(crate) const fn from_mapped(va: usize, bytes: usize) -> Option<Self> {
+        if va == 0 || bytes == 0 || bytes > isize::MAX as usize {
+            return None;
+        }
+        if va.checked_add(bytes).is_none() {
+            return None;
+        }
+        Some(Self { va, bytes })
+    }
+
+    /// Địa chỉ user của byte đầu vùng.
+    pub const fn va(&self) -> usize {
+        self.va
+    }
+
+    /// Cỡ vùng đã map (byte).
+    pub const fn bytes(&self) -> usize {
+        self.bytes
+    }
+}
+
+/// **Vùng DMA** `[va, va + len)` mà thiết bị thấy ở `iova`, cắt ra từ một [`DmaRegion`] đã cấp.
 ///
 /// * `va` — địa chỉ **user** (chương trình đọc/ghi).
-/// * `len` — cửa sổ đang dùng (≤ `cap`); `cap` là sức chứa thật của vùng đã cấp.
-/// * `iova` — địa chỉ **phía thiết bị** (IOVA do `IOSpace.Attach` cấp ở W9; tệp này **không**
-///   map DMA, **không** đụng IOMMU — đúng ranh giới `KT-419b`).
+/// * `len` — cửa sổ đang dùng (≤ `cap`); `cap` là cỡ vùng đã map.
+/// * `iova` — địa chỉ **phía thiết bị** (IOVA do `IOSpace.Attach` cấp ở W9; tệp này **không** map
+///   DMA, **không** đụng IOMMU — đúng ranh giới `KT-419b`).
 ///
-/// Không `Copy`/`Clone` (xem đầu tệp). Trường private ⇒ chỉ có hai constructor đã kiểm.
+/// Không `Copy`/`Clone`; trường private; chỉ dựng qua [`DmaBuf::new`] **tiêu thụ** token.
 #[derive(Debug, PartialEq, Eq)]
 pub struct DmaBuf {
     va: usize,
     len: usize,
     iova: u64,
     cap: usize,
-    writable: bool,
 }
 
 impl DmaBuf {
-    /// Vùng DMA **dùng chung** (driver chỉ đọc: `used` ring, completion, config thiết bị ghi).
+    /// Cắt cửa sổ `[offset, offset + len)` từ `region` (token **bị tiêu thụ**, kể cả khi `Err`).
     ///
-    /// Kiểm đủ **hai** rào chắn đầu (biên + tràn, mục 1–2 đầu tệp) **trước khi** trả giá trị;
-    /// `Err` không tạo gì.
-    pub fn from_raw_parts(va: usize, len: usize, iova: u64, cap: usize) -> Result<Self, DmaError> {
-        Self::checked(va, len, iova, cap, false)
-    }
-
-    /// Vùng DMA **ghi được** (driver ghi request/descriptor vào ring).
-    ///
-    /// Hợp đồng của caller (kiểm bằng tài liệu, không thể kiểm bằng máy): `[va, va + len)` là
-    /// vùng **duy nhất** chương trình sở hữu, không có `&`/`&mut` Rust nào khác trỏ vào cùng
-    /// byte trong thời gian `DmaBuf` sống — đúng luật `from_raw_parts_mut` của thư viện chuẩn.
-    pub fn from_raw_parts_mut(
-        va: usize,
-        len: usize,
-        iova: u64,
-        cap: usize,
-    ) -> Result<Self, DmaError> {
-        Self::checked(va, len, iova, cap, true)
-    }
-
-    /// Thân kiểm dùng chung cho hai constructor — **chạy trước** mọi `unsafe`.
-    fn checked(
-        va: usize,
-        len: usize,
-        iova: u64,
-        cap: usize,
-        writable: bool,
-    ) -> Result<Self, DmaError> {
-        // Rào chắn 1 (biên/phạm vi): `va`/`len`/`cap` phải tạo được một lát cắt hợp lệ.
-        if va == 0 || len == 0 || len > isize::MAX as usize || cap > isize::MAX as usize {
+    /// Rào chắn 2: `len > 0`, `len/offset ≤ isize::MAX`; `offset + len` không tràn và `≤` cỡ vùng
+    /// ([`DmaError::Bounds`]); `va + offset` và `iova + len` không tràn ([`DmaError::Overflow`]).
+    /// `Err` không tạo `DmaBuf`; token đã mất là **fail-closed** (không thử lại trên vùng mơ hồ).
+    pub fn new(region: DmaRegion, offset: usize, len: usize, iova: u64) -> Result<Self, DmaError> {
+        if len == 0 || len > isize::MAX as usize || offset > isize::MAX as usize {
             return Err(DmaError::InvalidArgument);
         }
-        if len > cap {
+        let end = offset.checked_add(len).ok_or(DmaError::Overflow)?;
+        if end > region.bytes {
             return Err(DmaError::Bounds);
         }
-        // Rào chắn 2 (tràn số): cả hai không gian địa chỉ đều phải cộng được.
-        if va.checked_add(len).is_none() {
-            return Err(DmaError::Overflow);
-        }
+        let va = region.va.checked_add(offset).ok_or(DmaError::Overflow)?;
         if iova.checked_add(len as u64).is_none() {
             return Err(DmaError::Overflow);
         }
@@ -129,8 +143,7 @@ impl DmaBuf {
             va,
             len,
             iova,
-            cap,
-            writable,
+            cap: region.bytes,
         })
     }
 
@@ -154,14 +167,9 @@ impl DmaBuf {
         self.len == 0
     }
 
-    /// Sức chứa thật của vùng đã cấp (≥ [`Self::len`]).
+    /// Cỡ vùng đã map mà cửa sổ cắt ra (≥ [`Self::len`]).
     pub const fn cap(&self) -> usize {
         self.cap
-    }
-
-    /// Vùng có ghi được không (dựng bằng [`Self::from_raw_parts_mut`]).
-    pub const fn is_writable(&self) -> bool {
-        self.writable
     }
 
     /// VA ngay sau byte cuối — không tràn (đã kiểm ở constructor).
@@ -171,36 +179,32 @@ impl DmaBuf {
 
     /// Lát cắt **chỉ đọc** trên vùng DMA.
     ///
-    /// # Safety (nội bộ — đã bảo đảm bằng constructor)
+    /// # Safety (nội bộ — đã bảo đảm bằng token + constructor)
     ///
-    /// `va != 0`, `len > 0`, `len ≤ isize::MAX`, `va + len` không tràn ⇒ `va` là con trỏ hợp lệ
-    /// cho `len` byte theo đúng hợp đồng của `core::slice::from_raw_parts`. Bộ nhớ phải đã được
-    /// map bởi loader/kernel — điều kiện của **caller** khi dựng `DmaBuf` (một `va` chưa map sẽ
-    /// fault ở U-mode, không phải UB im lặng).
+    /// `va` đến từ `DmaRegion` do runtime phát hành cho vùng **đã map**; `len > 0`,
+    /// `len ≤ isize::MAX`, `va + len` không tràn (kiểm ở `DmaRegion::from_mapped` + `DmaBuf::new`).
+    /// Token **không Copy** bị tiêu thụ ⇒ đây là chủ duy nhất của vùng do handle cấp. Thời gian
+    /// sống `&self` chặn `as_mut_slice` chạy song song trên cùng `DmaBuf`.
     pub fn as_slice(&self) -> &[u8] {
-        // SAFETY: 4 bất biến `va != 0`, `len > 0`, `len <= isize::MAX`, không tràn `va + len`
-        // được kiểm **một lần** ở `checked()`; trường private nên không giá trị `DmaBuf` nào
-        // khác đi tới đây. `u8` có căn 1 nên mọi `va` đều hợp lệ; thời gian sống `&self` chặn
-        // `as_mut_slice` chạy song song.
+        // SAFETY: `va != 0`, `len > 0`, `len <= isize::MAX`, `va + len` không tràn — bốn bất biến
+        // được kiểm ở `DmaRegion::from_mapped`/`DmaBuf::new`; trường private nên không giá trị
+        // nào khác đi tới đây. `u8` căn 1 nên mọi `va` hợp lệ; token không Copy bảo đảm một chủ.
         unsafe { core::slice::from_raw_parts(self.va as *const u8, self.len) }
     }
 
-    /// Lát cắt **ghi được** trên vùng DMA; `ReadOnly` nếu vùng dựng bằng [`Self::from_raw_parts`].
+    /// Lát cắt **ghi được** trên vùng DMA.
     ///
-    /// # Safety (nội bộ — đã bảo đảm bằng constructor + `&mut self`)
+    /// # Safety (nội bộ — đã bảo đảm bằng token + `&mut self`)
     ///
-    /// Như [`Self::as_slice`], cộng thêm: `&mut self` bảo đảm không có `&`/`&mut` Rust nào khác
-    /// tới `[va, va + len)` **từ phía chương trình** trong thời gian lát cắt sống. Thiết bị vẫn
-    /// có thể ghi bất đồng bộ — đó là lý do có [`Self::sync_for_cpu`] và là ranh giới trách nhiệm
-    /// của driver (một `&mut` chỉ tồn tại giữa hai lần `sync_*`).
-    pub fn as_mut_slice(&mut self) -> Result<&mut [u8], DmaError> {
-        if !self.writable {
-            return Err(DmaError::ReadOnly);
-        }
-        // SAFETY: như `as_slice`; `from_raw_parts_mut` đòi thêm quyền ghi **duy nhất** —
-        // `&mut self` (không `Copy`/`Clone`) là chủ duy nhất của vùng do constructor khẳng định,
+    /// Như [`Self::as_slice`], cộng thêm: `&mut self` (và `DmaBuf` **không `Copy`/`Clone`**) bảo
+    /// đảm không có `&`/`&mut` Rust nào khác tới `[va, va + len)` **từ phía chương trình** trong
+    /// thời gian lát cắt sống. Thiết bị vẫn ghi bất đồng bộ — đó là lý do có [`Self::sync_for_cpu`]
+    /// và là ranh giới trách nhiệm của driver (một `&mut` chỉ tồn tại giữa hai lần `sync_*`).
+    pub fn as_mut_slice(&mut self) -> &mut [u8] {
+        // SAFETY: như `as_slice`; `from_raw_parts_mut` đòi quyền ghi **duy nhất** — `&mut self`
+        // trên `DmaBuf` không Copy/Clone là chủ duy nhất của vùng do token khẳng định,
         // và `len <= isize::MAX`.
-        Ok(unsafe { core::slice::from_raw_parts_mut(self.va as *mut u8, self.len) })
+        unsafe { core::slice::from_raw_parts_mut(self.va as *mut u8, self.len) }
     }
 
     /// Bàn giao `[va, va + len)` cho thiết bị: hàng rào **SeqCst** chặn mọi truy cập bộ nhớ của
@@ -220,66 +224,15 @@ impl DmaBuf {
     }
 }
 
-/// Backend [`MmioAccess`](crate::mmio::MmioAccess) **thật**: đọc/ghi volatile trên địa chỉ user.
-///
-/// Driver W9 dựng `MmioRegion<VolatileBus>` (xem `vifast_rt::MmioRegion`); không tự gọi
-/// `read_volatile` (cấm `unsafe`). `VolatileBus` là ZST nên dùng làm tham số kiểu, không cấp phát.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct VolatileBus;
+// ---------------------------------------------------------------------------------------------
+// Primitive volatile — **không** thuộc API công khai (`pub(crate)`), chỉ `mmio::MmioRegion` gọi.
+// Nếu để `pub`, driver `forbid(unsafe_code)` gọi được trên VA bất kỳ ⇒ bỏ qua mọi kiểm (F1).
+// ---------------------------------------------------------------------------------------------
 
-/// # Vì sao `cfg(not(test))`
-///
-/// `dma.rs` biên dịch **độc lập** được bằng `rustc --test` (khuôn `page.rs` của bước cổng
-/// `step_user_workspace`), mà khi đó `crate::mmio` **không tồn tại** (tệp là crate root). Impl
-/// thật vì thế chỉ có trong build sản phẩm — nơi `cargo build`/`clippy` kiểm nó; test host dùng
-/// backend giả ở `mmio.rs` (không cần gọi xuống thiết bị thật).
-#[cfg(not(test))]
-impl crate::mmio::MmioAccess for VolatileBus {
-    #[inline]
-    fn read_u8(&self, va: usize) -> u8 {
-        volatile_read_u8(va)
-    }
-
-    #[inline]
-    fn read_u16(&self, va: usize) -> u16 {
-        volatile_read_u16(va)
-    }
-
-    #[inline]
-    fn read_u32(&self, va: usize) -> u32 {
-        volatile_read_u32(va)
-    }
-
-    #[inline]
-    fn read_u64(&self, va: usize) -> u64 {
-        volatile_read_u64(va)
-    }
-
-    #[inline]
-    fn write_u8(&self, va: usize, value: u8) {
-        volatile_write_u8(va, value);
-    }
-
-    #[inline]
-    fn write_u16(&self, va: usize, value: u16) {
-        volatile_write_u16(va, value);
-    }
-
-    #[inline]
-    fn write_u32(&self, va: usize, value: u32) {
-        volatile_write_u32(va, value);
-    }
-
-    #[inline]
-    fn write_u64(&self, va: usize, value: u64) {
-        volatile_write_u64(va, value);
-    }
-}
-
-/// Đọc **volatile** 8 bit tại `va` (địa chỉ user).
+/// Đọc **volatile** 8 bit tại `va` (địa chỉ user **đã kiểm** bởi caller trong crate).
 pub(crate) fn volatile_read_u8(va: usize) -> u8 {
-    // SAFETY: `D2-101` cho phép volatile trên địa chỉ user; caller (`MmioRegion` đã kiểm biên +
-    // căn lề, hoặc test host với mảng cục bộ) bảo đảm `va` đã map và đúng kiểu.
+    // SAFETY: `D2-101` cho phép volatile trên địa chỉ user; caller duy nhất (`MmioRegion`) đã
+    // kiểm biên + căn lề; test host dùng mảng cục bộ đã map.
     unsafe { core::ptr::read_volatile(va as *const u8) }
 }
 
@@ -301,9 +254,9 @@ pub(crate) fn volatile_read_u64(va: usize) -> u64 {
     unsafe { core::ptr::read_volatile(va as *const u64) }
 }
 
-/// Ghi **volatile** 8 bit tại `va` (địa chỉ user).
+/// Ghi **volatile** 8 bit tại `va` (địa chỉ user **đã kiểm** bởi caller trong crate).
 pub(crate) fn volatile_write_u8(va: usize, value: u8) {
-    // SAFETY: như `volatile_read_u8`, quyền ghi thuộc về caller qua `DmaBuf`/`MmioRegion`.
+    // SAFETY: như `volatile_read_u8`; caller duy nhất (`MmioRegion`) đã kiểm biên + căn lề.
     unsafe { core::ptr::write_volatile(va as *mut u8, value) }
 }
 
@@ -330,34 +283,33 @@ mod tests {
     use super::{
         volatile_read_u16, volatile_read_u32, volatile_read_u64, volatile_read_u8,
         volatile_write_u16, volatile_write_u32, volatile_write_u64, volatile_write_u8, DmaBuf,
-        DmaError,
+        DmaError, DmaRegion,
     };
 
-    /// Dựng một `DmaBuf` ghi được trên mảng cục bộ `mem`; trả `(buf, va)`.
-    ///
-    /// `va` lấy **an toàn** (`as_mut_ptr` là hàm an toàn); không có `unsafe` nào ở phía test.
-    fn writable(mem: &mut [u8], len: usize) -> (DmaBuf, usize) {
+    /// Phát hành token cho mảng cục bộ `mem` (giống runtime phát hành cho vùng đã map).
+    fn region(mem: &mut [u8]) -> DmaRegion {
         let va = mem.as_mut_ptr() as usize;
-        let cap = mem.len();
-        match DmaBuf::from_raw_parts_mut(va, len, 0x1000, cap) {
-            Ok(buf) => (buf, va),
-            Err(error) => panic!("dựng DmaBuf mẫu phải được: {:?}", error),
+        match DmaRegion::from_mapped(va, mem.len()) {
+            Some(region) => region,
+            None => panic!("vùng cục bộ phải là token hợp lệ"),
         }
     }
 
     #[test]
-    fn vung_ghi_duoc_roundtrip_qua_lat_cat() {
+    fn vung_dma_tu_token_roundtrip_qua_lat_cat() {
         let mut mem = [0u8; 64];
-        let (mut buf, va) = writable(&mut mem, 16);
-        assert_eq!(buf.va(), va);
+        let region = region(&mut mem);
+        let base = region.va();
+        assert_eq!(region.bytes(), 64);
+        let mut buf = DmaBuf::new(region, 8, 16, 0x1000).expect("cửa sổ hợp lệ");
+        assert_eq!(buf.va(), base + 8);
         assert_eq!(buf.len(), 16);
         assert_eq!(buf.cap(), 64);
         assert_eq!(buf.iova(), 0x1000);
-        assert_eq!(buf.end_va(), va + 16);
-        assert!(buf.is_writable());
+        assert_eq!(buf.end_va(), base + 24);
         assert!(!buf.is_empty());
         {
-            let slice = buf.as_mut_slice().expect("vùng ghi được phải trả &mut");
+            let slice = buf.as_mut_slice();
             assert_eq!(slice.len(), 16);
             slice[0] = 0xA5;
             slice[15] = 0x5A;
@@ -372,66 +324,95 @@ mod tests {
     }
 
     #[test]
-    fn vung_chi_doc_khong_ghi_duoc() {
-        let mut mem = [7u8; 32];
-        let va = mem.as_mut_ptr() as usize;
-        let mut buf = DmaBuf::from_raw_parts(va, 8, 0x2000, 32).expect("vùng đọc hợp lệ");
-        assert!(!buf.is_writable());
-        assert_eq!(buf.as_slice(), &[7u8; 8]);
-        assert_eq!(buf.as_mut_slice().err(), Some(DmaError::ReadOnly));
+    fn token_tu_choi_vung_khong_hop_le() {
+        assert!(
+            DmaRegion::from_mapped(0, 64).is_none(),
+            "VA 0 là 'chưa map'"
+        );
+        assert!(
+            DmaRegion::from_mapped(0x1000, 0).is_none(),
+            "vùng 0 byte vô nghĩa"
+        );
+        assert!(
+            DmaRegion::from_mapped(0x1000, usize::MAX).is_none(),
+            "bytes > isize::MAX"
+        );
+        assert!(
+            DmaRegion::from_mapped(usize::MAX - 3, 8).is_none(),
+            "va + bytes tràn usize"
+        );
+        // Biên trên hợp lệ: `va + bytes` đúng `usize::MAX` không tràn.
+        assert!(
+            DmaRegion::from_mapped(usize::MAX - 8, 8).is_some(),
+            "va + bytes = usize::MAX là hợp lệ"
+        );
     }
 
     #[test]
-    fn bien_va_tran_so_bi_tu_choi() {
+    fn cua_so_vuot_vung_bi_tu_choi() {
+        let mut mem = [0u8; 32];
+        // `offset + len` vượt `bytes` ⇒ Bounds (không phải InvalidArgument).
         assert_eq!(
-            DmaBuf::from_raw_parts_mut(0, 8, 0, 64).err(),
-            Some(DmaError::InvalidArgument),
-            "va 0 là 'chưa map'"
+            DmaBuf::new(region(&mut mem), 24, 16, 0).err(),
+            Some(DmaError::Bounds)
         );
+        // Bắt đầu đúng cuối vùng, xin 1 byte ⇒ Bounds.
         assert_eq!(
-            DmaBuf::from_raw_parts_mut(0x1000, 0, 0, 64).err(),
-            Some(DmaError::InvalidArgument),
-            "len 0 là vùng rỗng"
+            DmaBuf::new(region(&mut mem), 32, 1, 0).err(),
+            Some(DmaError::Bounds)
         );
+        // `len == 0` ⇒ InvalidArgument.
         assert_eq!(
-            DmaBuf::from_raw_parts_mut(0x1000, 17, 0, 16).err(),
-            Some(DmaError::Bounds),
-            "len > cap phải là Bounds, không phải InvalidArgument"
+            DmaBuf::new(region(&mut mem), 0, 0, 0).err(),
+            Some(DmaError::InvalidArgument)
         );
+        // `offset` vượt `isize::MAX` ⇒ InvalidArgument **trước** mọi phép cộng (vùng Rust không
+        // được phép tạo); vì cả `offset` lẫn `len` đều ≤ `isize::MAX`, `offset + len` không thể
+        // tràn `usize` — nhánh `Overflow` chỉ còn đến từ `iova + len` (ca dưới).
         assert_eq!(
-            DmaBuf::from_raw_parts_mut(0x1000, usize::MAX, 0, usize::MAX).err(),
-            Some(DmaError::InvalidArgument),
-            "len > isize::MAX là vùng Rust không được phép tạo"
+            DmaBuf::new(region(&mut mem), usize::MAX - 3, 16, 0).err(),
+            Some(DmaError::InvalidArgument)
         );
-        // Tràn `va + len` — kiểm **trước** mọi `unsafe`.
+        // `len > isize::MAX` ⇒ InvalidArgument (vùng Rust không được phép tạo).
         assert_eq!(
-            DmaBuf::from_raw_parts_mut(usize::MAX - 3, 8, 0, 64).err(),
+            DmaBuf::new(region(&mut mem), 0, usize::MAX, 0).err(),
+            Some(DmaError::InvalidArgument)
+        );
+    }
+
+    #[test]
+    fn iova_tran_bi_tu_choi() {
+        let mut mem = [0u8; 32];
+        assert_eq!(
+            DmaBuf::new(region(&mut mem), 0, 8, u64::MAX - 3).err(),
             Some(DmaError::Overflow)
         );
-        // Tràn `iova + len` (không gian địa chỉ thiết bị cũng phải kiểm).
-        assert_eq!(
-            DmaBuf::from_raw_parts_mut(0x1000, 8, u64::MAX - 3, 64).err(),
-            Some(DmaError::Overflow)
-        );
+        // `iova + len` đúng `u64::MAX` không tràn ⇒ hợp lệ.
+        assert!(DmaBuf::new(region(&mut mem), 0, 8, u64::MAX - 8).is_ok());
     }
 
     #[test]
     fn bien_duoi_va_bien_tren_deu_hop_le() {
         let mut mem = [0u8; 64];
-        let va = mem.as_mut_ptr() as usize;
-        // `len == cap` là biên trên hợp lệ.
-        assert!(DmaBuf::from_raw_parts_mut(va, 64, 0, 64).is_ok());
-        // `len == 1` là biên dưới hợp lệ.
-        assert!(DmaBuf::from_raw_parts_mut(va, 1, 0, 64).is_ok());
-        // `iova + len` đúng `u64::MAX` không tràn ⇒ hợp lệ.
-        assert!(DmaBuf::from_raw_parts(va, 8, u64::MAX - 8, 64).is_ok());
+        // `len == cap` (offset 0) là biên trên hợp lệ.
+        let full = DmaBuf::new(region(&mut mem), 0, 64, 0).expect("cả vùng hợp lệ");
+        assert_eq!(full.len(), 64);
+        // `offset = cap - 1`, `len = 1` là biên trên hợp lệ.
+        let last = DmaBuf::new(region(&mut mem), 63, 1, 0).expect("byte cuối hợp lệ");
+        assert_eq!(last.len(), 1);
+        assert_eq!(last.va(), region_va(&mem) + 63);
+    }
+
+    /// VA của mảng `mem` (không cần token — chỉ để so sánh trong test).
+    fn region_va(mem: &[u8]) -> usize {
+        mem.as_ptr() as usize
     }
 
     #[test]
     fn sync_hai_chieu_khong_lam_mat_du_lieu() {
         let mut mem = [0u8; 16];
-        let (mut buf, _va) = writable(&mut mem, 8);
-        buf.as_mut_slice().expect("vùng ghi được")[0] = 0x42;
+        let mut buf = DmaBuf::new(region(&mut mem), 0, 8, 0x42).expect("cửa sổ hợp lệ");
+        buf.as_mut_slice()[0] = 0x42;
         buf.sync_for_device();
         assert_eq!(
             buf.as_slice()[0],
@@ -444,8 +425,9 @@ mod tests {
 
     #[test]
     fn volatile_primitive_doc_ghi_dung_kieu_va_can_le() {
-        let mut bytes = [0u8; 8];
-        let base = bytes.as_mut_ptr() as usize;
+        // Mảng `u64` bảo đảm căn 8 ⇒ mọi offset 1/2/4/8 dùng dưới đây đều căn tự nhiên.
+        let mut words = [0u64; 2];
+        let base = words.as_mut_ptr() as usize;
         volatile_write_u8(base, 0x11);
         volatile_write_u16(base + 2, 0x2233);
         volatile_write_u32(base + 4, 0x4455_6677);
@@ -453,12 +435,9 @@ mod tests {
         assert_eq!(volatile_read_u16(base + 2), 0x2233);
         assert_eq!(volatile_read_u32(base + 4), 0x4455_6677);
 
-        // `u64` đòi căn 8 ⇒ dùng mảng `u64`.
-        let mut words = [0u64; 2];
-        let word_base = words.as_mut_ptr() as usize;
-        volatile_write_u64(word_base, 0x0102_0304_0506_0708);
-        volatile_write_u64(word_base + 8, u64::MAX);
-        assert_eq!(volatile_read_u64(word_base), 0x0102_0304_0506_0708);
-        assert_eq!(volatile_read_u64(word_base + 8), u64::MAX);
+        volatile_write_u64(base, 0x0102_0304_0506_0708);
+        volatile_write_u64(base + 8, u64::MAX);
+        assert_eq!(volatile_read_u64(base), 0x0102_0304_0506_0708);
+        assert_eq!(volatile_read_u64(base + 8), u64::MAX);
     }
 }
