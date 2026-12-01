@@ -14,7 +14,7 @@ Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đ�
 > Log máy (`.log`, `meta.txt`) và tên thư mục `nightly-YYYYMMDD-HHMMSS` giữ **UTC** nguyên bản (bằng chứng máy, không đổi).
 > Khung `D2-256`: Cao điểm 1 **10:00–13:00**, khe thấp điểm trưa **13:00–15:00**, Cao điểm 2 **15:00–19:00**,
 > thấp điểm chính **19:00–10:00 (+1)**, biên an toàn **09:50** & **14:50** JST.
-HEAD          : **`08e3ee6`** (`origin/main` — cây mã `KT-417j` = merge `64fa4286`, **T2 PASS `84/84 failed=0` 782 s**) + commit `D2-269` của Agent 0.
+HEAD          : **`75b98f20`** (`origin/main` — `D2-269` của Agent 0; cây mã `KT-417j` = `64fa4286`, **T2 PASS `84/84 failed=0` 782 s**).
                 **`KT-417i`** (`37c1e40e`, T2 PASS `84/84` 764,3 s + L1-medium 10k 165 s + Miri 7514 s `dirty=0`)
                 & **`KT-417j`** (`64fa4286`, T2 PASS `84/84` 782 s, `vifast-core` **182/182 PASS**, `a64`/`x64` 0 `add_foreign_object`)
                 đều đã **CHỐT `DONE`**.
