@@ -3,6 +3,43 @@
 Người ghi: **Agent 2** dòng OS (Agent 0 đồng bộ bảng phán quyết khi ban hành `D2-*`). Mỗi mục: task, lý do, chặn bởi ai/cái gì, cần gì để mở.
 Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi nhánh**, không thử lần ba.
 
+> **Cập nhật 2026-12-01 14:25 JST (`KT-417j` hòa `main`; 3 RECON W8h–W8j đo được ⇒ cần Agent 0 quyết)**
+>
+> **1. `KT-417j` (W8g-2) — ĐÃ MERGE `main` `64fa4286`, T1 PASS 662,5 s** (14:06:55–14:17:58 JST), T2 chờ
+> Cao điểm 2 (15:00–19:00 JST). Hai sự cố T1 đã sửa và ghi trong
+> [`JOURNAL/kt417j-2026-12-01/`](JOURNAL/kt417j-2026-12-01/README.md):
+> (a) **neo boot lặp cùng PA** (`coretest::prepare` + K5 rig) ⇒ `add_boot_frame/add_boot_vspace`
+> **idempotent** theo `(PA,cỡ)`/`(root,asid)`, cùng asid khác root vẫn `Busy` (+2 ca);
+> (b) thiếu `cargo fmt` sau khi thêm test.
+>
+> **2. Đề nghị Agent 0: chuyển 5 tệp ktest `rv` từ `KT-417j` sang `KT-417k`** — đo được 2 nút chặn
+> **thuộc `KT-417k`**: `core_bridge::init` dùng `add_untyped` (⇒ `retype_vm_cap` trả `IllegalOperation` 16)
+> và `Machine::retype` không tiến `bump` bảng VM (⇒ `check_objmem` → `RangeError`). Đó là lý do
+> `aobj::machine()` dừng ở **87** thay vì 78. Gộp vào `KT-417k` (cùng cắt đổi nguyên tử, 0 split-brain)
+> cần thêm **~0,5–1 h** ngân sách; `KT-417k` từ 3 h ⇒ **3,5–4 h** (vượt trần 3 h ⇒ cần Agent 0 duyệt
+> hoặc tách `KT-417k` + task mới).
+>
+> **3. RECON 3 task còn lại (chỉ đọc, brief đầy đủ trong [`JOURNAL/pre-recon-w8h-wj/`](JOURNAL/pre-recon-w8h-wj/))**:
+> cả ba **vượt trần 3 h** theo phạm vi đặc tả — cần Agent 0 chốt cắt phạm vi/tách **trước** khi mở:
+> - **`KT-419`** (W8h): ước **1.100–1.500 LOC / 14–16 tệp** (core `core_irq.rs` 260–340, `ktest_irq.rs`
+>   280–380, `apic.rs` +120–150). 5 câu hỏi: nguồn `IrqControl` (mọi Untyped hay chỉ device/kernel-owned);
+>   `IrqHandler` có là đích `Retype`; "3 arch" chấp nhận **riscv64 thật + a64/x64 chờ `KT-417l`**?
+>   `GetMsi` x64 trả `NotSupported` có vi phạm DoD? Ai được chạm `expected.txt`+`ktest.sh`+`mutants.toml`.
+> - **`KT-419b`** (W8i): ước **1.500–2.300 dòng / 18–25 tệp**; `virtio-iommu-pci` **có** trong QEMU
+>   11.1.3 cả 3 arch nhưng **chưa nối harness**; spec `IOSpace`/`Frame.{MapIo,UnmapIo}` cần 4 khối chữ ký
+>   + sửa `check_reserved.py`/`check_abi.py`/`vifast-abi` cùng lúc. 5 câu hỏi: bảng IOVA ở đâu (thêm vào
+>   `VmTables` ⇒ `FOOTPRINT_PARTS` 30→31, headroom ~5.008 B — hay để ngoài `Machine`?); `errors` chính xác;
+>   `IOSpace.Attach` nhận BDF/cap/`(bus,dev,fn)`; tên lỗi ca âm (reason vIOMMU hay mã ABI `NotMapped` 11);
+>   có được thêm `-device virtio-iommu-pci` vào riscv64 không.
+> - **`KT-420c`** (W8j): ước **900–1.100 LOC**, `Tcb.Exec` cần `entry_arg` **không** thêm trường `TcbCore`;
+>   a64/x64 hiện **18 `NotSupported`** (mã có trong `errors`). 5 câu hỏi: `DmaBuf::as_slice` cần
+>   `from_raw_parts` (ngoài D2-101) — cho phép trong `runtime/dma.rs` hay cấm; "3 arch" thật hay
+>   riscv64 + 18? `exec(path)` hoãn sang `KT-422` (FS còn ở kernel); thêm `WxViolation(4)`/
+>   `NotEnoughMemory(9)` vào `errors`; pin heap `8192` giữ nguyên nhưng đổi nguồn?
+>
+> Tạm thời **không mở** `KT-419`/`419b`/`420c` cho tới khi Agent 0 trả lời (đúng Quy tắc 2.5 + ngân sách);
+> trong lúc chờ tôi chạy T2/heavy trên `main` và mở `KT-417k` khi được duyệt (kèm quyết định mục 2).
+>
 > **Cập nhật 2026-12-01 09:42 JST (`D2-268`)**: **KHÔNG CÒN BẤT KỲ MỤC BLOCKED KỸ THUẬT HAY CHỜ DUYỆT NÀO!**
 > **`KT-417i`** (`fb9ba7a0` / `37c1e40`) đã **thẩm định độc lập trên mã nguồn** (**170/170** test `vifast-core` PASS,
 > mọi tệp `< 1.500` LOC, pin `179.824 B` không đổi, T1 PASS `85/69/16/0` — giữ `READY` chờ **T2 Cao điểm 1
