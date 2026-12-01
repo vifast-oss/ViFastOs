@@ -241,6 +241,12 @@ pub fn invocation_phase(
         rotated: stats.rotated.saturating_sub(before.rotated),
         bound: stats.bound.saturating_sub(before.bound),
         unbound: stats.unbound.saturating_sub(before.unbound),
+        // **`KT-419`**: pha KT-67a không gọi 5 method IRQ ⇒ cả **năm** delta phải **0** (khẳng định cũ).
+        irq_get_line: stats.irq_get_line.saturating_sub(before.irq_get_line),
+        irq_notified: stats.irq_notified.saturating_sub(before.irq_notified),
+        irq_acked: stats.irq_acked.saturating_sub(before.irq_acked),
+        irq_cleared: stats.irq_cleared.saturating_sub(before.irq_cleared),
+        irq_affinity: stats.irq_affinity.saturating_sub(before.irq_affinity),
     };
     let fault = FAULT_STATS.last();
     let mut frame_obj = 0u32;

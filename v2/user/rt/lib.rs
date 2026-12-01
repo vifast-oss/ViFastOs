@@ -25,14 +25,17 @@
 //! làm mọi ảnh cũ phình to và trùng `#[panic_handler]`. Runtime tách riêng (`vifast-rt`) chỉ được
 //! link khi chương trình **chọn** dùng — `u1a.elf` của PoC là chương trình đầu tiên.
 //!
-//! # Bộ nhớ: arena tĩnh qua `PageSource`, chưa phải `Untyped` (nói thẳng)
+//! # Bộ nhớ: nguồn `Frame` qua `PageSource`, chưa phải `Untyped` (nói thẳng)
 //!
 //! U-mode hiện **chưa** có cap `Untyped`/`Frame` để tự map trang (đường cấp phát của kernel là
-//! `Untyped.Retype`, chưa mở cho U-mode). Vì vậy PoC cấp phát trên **arena tĩnh** 8 KiB
-//! (`heap::HEAP_BYTES`) — nhưng từ **KT-420** arena đó được chia bởi
-//! [`vifast_user_abi::page::PageArena`] với **nguồn** [`PageSource`] (hôm nay `StaticPages`, 2
-//! trang 4 KiB). API [`heap_stats`] trả `(used, cap)` để chương trình tự in bằng chứng. `KT-420b`
-//! cắm nguồn `Frame`/`Untyped` thật **sau cùng trait** — **hợp đồng API của crate này không đổi**.
+//! `Untyped.Retype`, chưa mở cho U-mode; cap `Frame` cho driver chỉ tới ở `KT-420e`/W9). PoC
+//! `u1a.elf` cấp phát trên **hai khung 4 KiB** của arena `.bss` **đã map** — từ **KT-420d** arena
+//! đó được chia bởi [`vifast_user_abi::page::PageArena`] với **nguồn** [`vifast_user_abi::page::FramePages`]
+//! (mỗi khung một [`vifast_user_abi::page::Frame`] kiểm căn trang/tràn số; `alloc_pages(n)` cấp
+//! dải `n` trang liền trong **một** khung). API [`heap_stats`] trả `(used, cap)` để chương trình
+//! tự in bằng chứng; `entry()` in thêm **một** dòng `# u1a: heap src=frame frames=2` lấy số đo từ
+//! nguồn (D2-102). Khi W9 có cap `Frame` thật, cùng kiểu [`vifast_user_abi::page::Frame`] nhận
+//! cap đó — **hợp đồng API của crate này không đổi** (PA (a) `D2-269` Q5: `heap_bytes = 8192`).
 //!
 //! # Trạng thái
 //!
@@ -40,7 +43,7 @@
 //! |---|---|
 //! | Toolchain | **stable 1.100.0**, `-C panic=abort`, target `riscv64gc-unknown-none-elf` |
 //! | Dùng `alloc` | `Vec`, `String`, `format!` (qua `#[global_allocator]` của chương trình) |
-//! | `unsafe` | **không có** trong tệp này; chỉ ở `v2/user/runtime/lib.rs` `mod heap` |
+//! | `unsafe` | **không có** trong tệp này; `v2/user/runtime/lib.rs` (`mod heap` + shim ABI) và **chỉ** `v2/user/runtime/dma.rs` cho `DmaBuf`/volatile (`KT-420d`, `D2-269` Q1) |
 //! | Đích chạy | ảnh sản phẩm riscv64: `run /u1a.elf` — **exec nạp ELF từ FS** (KT-347 nợ a/b/c) |
 
 // **KT-420** — `not(test)`: ảnh giữ nguyên `no_std` (byte-identical); build **test host**
@@ -53,14 +56,28 @@ extern crate alloc;
 // Phần `heap`/`page` của shim chỉ được biên dịch khi ảnh bật `--cfg rt_alloc`; build test host
 // không có `alloc` nên tái xuất cũng theo cùng điều kiện (hợp đồng của crate khi build ảnh
 // **không đổi** — `KT-347`/`KT-420`).
+/// **KT-420d** — **vùng DMA an toàn** (không `Copy`/`Clone`; 4 rào chắn biên/tràn/`SAFETY`/
+/// objdump) và backend volatile [`VolatileBus`]; `sync_for_device`/`sync_for_cpu` dùng hàng rào
+/// `SeqCst`; cache non-coherent `a64` là **nợ `HW1`** (xem đầu `runtime/dma.rs`).
 #[cfg(rt_alloc)]
-pub use vifast_user_abi::heap::{heap_stats, BumpAlloc, HEAP_BYTES, HEAP_PAGES};
+pub use vifast_user_abi::dma::{DmaBuf, DmaError, VolatileBus};
+#[cfg(rt_alloc)]
+pub use vifast_user_abi::heap::{heap_stats, BumpAlloc, HEAP_BYTES, HEAP_FRAMES, HEAP_PAGES};
+/// **KT-420d** (`D2-269` Q1) — **cửa sổ MMIO an toàn** cho driver U-mode W9: `0 unsafe` trong
+/// tệp, kiểm biên/tràn/căn lề trước mọi truy cập; backend thật là [`VolatileBus`] (duy nhất có
+/// `unsafe`, ở `runtime/dma.rs`). Driver chỉ cần `MmioRegion<VolatileBus>`.
+#[cfg(rt_alloc)]
+pub use vifast_user_abi::mmio::{MmioAccess, MmioError, MmioRegion};
 /// **KT-420** (D2-262) — hợp đồng **cấp trang** của allocator, tái xuất ở crate công khai này
-/// (`vifast_rt::PageSource`) để chương trình không phải biết shim. Hôm nay nguồn là
-/// [`vifast_user_abi::page::StaticPages`] (arena tĩnh); `KT-420b` cắm nguồn `Frame`/`Untyped`
-/// **cùng trait** ⇒ `GlobalAlloc`/`heap_stats()` của chương trình không phải sửa.
+/// (`vifast_rt::PageSource`) để chương trình không phải biết shim.
+///
+/// **KT-420d** (PA (a) `D2-269` Q5): nguồn thật hôm nay là [`FramePages`] — các [`Frame`] đã map
+/// (PoC: hai khung 4 KiB của arena, in `src=frame frames=2`); `StaticPages` giữ cho test/đối
+/// chiếu. `PageSource` có `alloc_pages(n)` (dải `n` trang liền **trong một** khung) từ `KT-420d`.
 #[cfg(rt_alloc)]
-pub use vifast_user_abi::page::{ArenaState, PageArena, PageSource, StaticPages, PAGE_SIZE};
+pub use vifast_user_abi::page::{
+    ArenaState, Frame, FramePages, PageArena, PageSource, StaticPages, PAGE_SIZE,
+};
 
 use core::fmt::{self, Write};
 
@@ -104,12 +121,19 @@ macro_rules! println {
     }};
 }
 
-/// `main` entry của chương trình `vifast-rt`: dựng IPC buffer, chạy `main`, rồi `Exit(0)`.
+/// `main` entry của chương trình `vifast-rt`: dựng IPC buffer, in nguồn heap, chạy `main`, rồi
+/// `Exit(0)`.
 ///
 /// Cùng thứ tự với `_start` của các chương trình cũ (`hello.rs`): buffer IPC phải có **trước**
 /// khi chương trình gọi syscall IPC đầu tiên; `Exit(0)` để kernel thấy `shell_exit=0` sau `exec`.
+///
+/// **KT-420d**: `announce_source()` in **một** dòng `# u1a: heap src=frame frames=2` (số đo từ
+/// nguồn [`vifast_user_abi::page::FramePages`], D2-102) trước `main` — ảnh `shell`/`hello` không
+/// link `vifast-rt` nên **0 đổi byte** (`D2-109`/`D2-111`).
 pub fn entry(main: fn()) -> ! {
     init_ipc_buffer();
+    #[cfg(rt_alloc)]
+    vifast_user_abi::heap::announce_source();
     main();
     exit(0)
 }
