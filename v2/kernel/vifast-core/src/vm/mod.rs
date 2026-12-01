@@ -70,6 +70,9 @@ mod arena;
 /// **0** khe Untyped thêm.
 mod boot;
 mod check;
+/// **`KT-417k-c`** — hai luật **Untyped** của `check_objmem` (gốc/con + arena), tách để
+/// `single_revoke.rs` giữ trần R1 ≤ 1.500 dòng.
+mod check_untyped;
 /// **`KT-417i`** (`D2-267` mục 2) — API **tương thích engine cũ** còn thiếu (`retype_vm_cap`,
 /// `revoke_cap_with_vm`, `protect`, thống kê/truy vấn, đọc-ghi PA, hàng flush) trên **một** cây
 /// Cap/MDB. Gộp từ `spike/kt417i-a`; chỉ **thêm**, engine cũ bên dưới vẫn nguyên tới `KT-417k`.
@@ -78,7 +81,6 @@ mod compat;
 mod objects;
 /// **KT-417h** — động cơ VM chạy trực tiếp trên **một** cây Cap/MDB của `Machine<S, O>`.
 mod single;
-/// **KT-417h** — phần 2 của động cơ (`PageTable.{Map,Unmap}`, `walk`, `Revoke`, `check_objmem`).
 mod single_revoke;
 mod vspace;
 

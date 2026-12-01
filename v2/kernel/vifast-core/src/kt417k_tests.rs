@@ -385,3 +385,45 @@ fn cap_handle_bi_quen_thi_do() {
         "cap handle không phải A3.cap phải làm check_caps đỏ"
     );
 }
+
+/// **`KT-417k-c`** — **Untyped con** (`Retype(Untyped)` — `loop_svc` dùng để tách arena 4 KiB cho
+/// mỗi vòng) **không** có khe bảng VM (byte của nó nằm trong watermark của Untyped cha) và vùng
+/// của nó **nằm trong** vùng cha. `check_objmem` phải **xanh** cho cấu hình này.
+///
+/// Trước bản vá, luật "mọi Untyped phải có khe bảng VM" + luật "hai Untyped sống không chồng
+/// nhau" (P0-2) đều **đỏ oan** cho quan hệ cha–con ⇒ `exec` của ảnh sản phẩm in `check=0`
+/// (T2 bước `product-all`, TAP 40/48/51).
+#[test]
+fn untyped_con_nam_trong_cha_thi_xanh() {
+    let (mut m, u, c) = rig();
+    let child = m
+        .retype(SlotRef::new(c, 0), ObjType::Untyped, 12, 0)
+        .expect("retype Untyped con");
+    let child_obj = m.cap_obj(child).expect("obj Untyped con");
+    assert_eq!(
+        m.objects[child_obj as usize - 1].untyped,
+        Some(u as u8 - 1),
+        "con phải ghi cha = object Untyped gốc"
+    );
+    assert!(
+        m.vm_untyped_index(child_obj as usize - 1).is_none(),
+        "Untyped con không có khe bảng VM (đúng thiết kế)"
+    );
+    m.check_objmem().expect("cha–con lồng nhau phải xanh");
+}
+
+/// **`KT-417k-c`** — regression **P0-2**: hai Untyped **gốc** chồng nhau vẫn **đỏ** (luật mới chỉ
+/// thu hẹp sang cặp **gốc**; lỗi arena core trùng đáy `U0` vẫn bị bắt).
+#[test]
+fn hai_untyped_goc_chong_nhau_van_do() {
+    let (mut m, _u, _c) = rig();
+    let second = m
+        .add_vm_untyped(ARENA + 32 * 1024, 16 * 1024, PA0 + 0x20_0000)
+        .expect("Untyped gốc thứ hai");
+    assert!(second > 0, "cap gốc thứ hai");
+    assert_eq!(
+        m.check_objmem(),
+        Err(KError::IllegalOperation),
+        "hai Untyped **gốc** chồng nhau phải đỏ"
+    );
+}
