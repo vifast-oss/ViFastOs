@@ -141,12 +141,18 @@ fn set_notification(
         return Err(KError::InsufficientRights.id() as u64);
     }
     let ntfn = cptr_obj(m, tcb, args[0], ObjType::Notification)?;
-    m.irq_handler_set_notification(c.obj, ntfn)
+    // **Nguyên tử (`KT-419-fix`)**: kiểm + bật line phần cứng **trước**, chỉ commit core khi hook
+    // thành công — hook lỗi thì handler vẫn chưa bind và line vẫn masked (retry được ở lần sau).
+    let line = m
+        .irq_handler_bindable(c.obj, ntfn)
         .map_err(|e| e.id() as u64)?;
-    // Bind xong mới bật line: trước đó kernel không có `Notification` để giao ngắt.
-    let line = m.irq_handler_line(c.obj).map_err(|e| e.id() as u64)?;
     env.irq_line_set(line, true)
         .map_err(|_| KError::IllegalOperation.id() as u64)?;
+    if let Err(e) = m.irq_handler_set_notification(c.obj, ntfn) {
+        // Bất biến nội bộ: rollback phần cứng để core/HW không lệch.
+        let _ = env.irq_line_set(line, false);
+        return Err(e.id() as u64);
+    }
     bump(&IRQ_NOTIFIED);
     bump(&super::ALLOWED);
     Ok((0, 0))
@@ -162,7 +168,9 @@ fn ack(
         bump(&super::DENIED);
         return Err(KError::IllegalOperation.id() as u64);
     }
-    let line = m.irq_handler_ack(handler).map_err(|e| e.id() as u64)?;
+    // **Nguyên tử (`KT-419-fix`)**: kiểm trước, bật line phần cứng, **rồi** commit `acked`.
+    // Hook lỗi ⇒ không đổi core ⇒ `Ack` **retry được** (trước bản vá `acked = delivered` mất).
+    let line = m.irq_handler_ack_line(handler).map_err(|e| e.id() as u64)?;
     // Ca âm #1: chỉ `Ack` mới bật lại line — `mut-irq-no-ack` bỏ đúng dòng này.
     #[cfg(not(feature = "mut-irq-no-ack"))]
     {
@@ -176,6 +184,7 @@ fn ack(
         let _ = line;
         let _ = &mut *env;
     }
+    m.irq_handler_ack(handler).map_err(|e| e.id() as u64)?;
     bump(&IRQ_ACKED);
     bump(&super::ALLOWED);
     Ok((0, 0))
@@ -191,9 +200,14 @@ fn clear(
         bump(&super::DENIED);
         return Err(KError::IllegalOperation.id() as u64);
     }
-    let line = m.irq_handler_clear(handler).map_err(|e| e.id() as u64)?;
+    // **Nguyên tử (`KT-419-fix`)**: tắt line phần cứng trước, commit core sau; hook lỗi ⇒
+    // trạng thái đã nhận (`delivered`/`acked`) còn nguyên để retry `Clear`.
+    let line = m
+        .irq_handler_clear_line(handler)
+        .map_err(|e| e.id() as u64)?;
     env.irq_line_set(line, false)
         .map_err(|_| KError::IllegalOperation.id() as u64)?;
+    m.irq_handler_clear(handler).map_err(|e| e.id() as u64)?;
     bump(&IRQ_CLEARED);
     bump(&super::ALLOWED);
     Ok((0, 0))

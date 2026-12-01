@@ -296,7 +296,8 @@ fn tap_ack_moi_tai_phat(fails: &mut usize, n: usize) -> bool {
 }
 
 /// **TAP 75** — Q5: `CNode.Revoke` trên `Untyped` gỡ `IrqHandler.notification`; tái bind
-/// Notification mới; `check_notifications`/`check_irqs` xanh.
+/// Notification mới (**id thật**, in `n1`/`n2`); `CNode.Delete` cap handler **cuối** finalise
+/// (trả slot + giải phóng line); `check_notifications`/`check_irqs` xanh.
 fn tap_q5_revoke(fails: &mut usize, n: usize) -> bool {
     let Some(r) = setup() else {
         tap(fails, false, n, "irq q5 revoke rebind", "setup that bai");
@@ -380,14 +381,44 @@ fn tap_q5_revoke(fails: &mut usize, n: usize) -> bool {
             .err()
             == Some(KError::Busy)
     });
-    // Dọn line: `Clear` + tắt PLIC.
-    let _ = call(&r, h_slot, 2, 0, [0; 4]);
+    // **`KT-419-fix` (lỗi #4)** — `CNode.Delete` cap handler **cuối** phải finalise: object chết,
+    // slot bảng IRQ trả lại, line **giải phóng** (cấp lại được). Đây là lý do TAP có thể dùng
+    // line 11 mà không bị kẹt bởi TAP 74 (line 10) — hành vi finalise-theo-cap-cuối của P1a.
+    let live_before = core_bridge::with_machine(|m| m.irq_live_handlers());
+    let del = call(
+        &r,
+        SlotRef::new(r.c, 0),
+        4,
+        1,
+        [h_slot.slot as u64, 0, 0, 0],
+    )
+    .is_ok();
+    let dead = core_bridge::with_machine(|m| !m.object_alive(h));
+    // TAP 74 giữ handler line 10 (cùng `Machine`), nên chỉ được giảm **đúng 1** slot.
+    let slot_freed = core_bridge::with_machine(|m| m.irq_live_handlers() + 1 == live_before);
+    let line_free = core_bridge::with_machine(|m| m.irq_line_handler(line).is_none());
+    let (regline, regline_slot) = match call(&r, r.ctl_slot, 0, 1, [u64::from(line), 0, 0, 0]) {
+        Ok((e, s)) => (e == 0, s as usize),
+        Err(_) => (false, 0),
+    };
+    // Dọn: `Clear` handler vừa cấp lại (mask line) rồi tắt PLIC.
+    let _ = call(&r, SlotRef::new(r.c, regline_slot), 2, 0, [0; 4]);
     let hw_off = plic::disable_irq(u32::from(line));
+    // `ObjId` thật (không literal): `reused`/`monotonic` suy từ giá trị trả về.
+    let reused = n2 == r.n1;
+    let monotonic = n2 > r.n1;
+    let checks3 = core_bridge::with_machine(|m| {
+        m.check_notifications().is_ok() && m.check_irqs().is_ok() && m.check_caps().is_ok()
+    });
     {
         let mut w = PlatformWriter(&PLATFORM);
         let _ = writeln!(
             w,
-            "# irq q5: bound={} revoke_killed={} n1_dead={} revoke_unbind={} masked={} rebind={} bound2={} enabled2={} objid_reused=0 ids_monotonic=1 busy_tcb={} check=1",
+            "# irq q5: n1={} n2={} reused={} monotonic={} bound={} revoke_killed={} n1_dead={} revoke_unbind={} masked={} rebind={} bound2={} enabled2={} busy_tcb={} del={} dead={} slot_freed={} line_free={} regline={} check=1 check3=1",
+            r.n1,
+            n2,
+            u8::from(reused),
+            u8::from(monotonic),
             u8::from(bound),
             killed.map(|n| n as u32).unwrap_or(0),
             u8::from(n1_dead),
@@ -396,8 +427,14 @@ fn tap_q5_revoke(fails: &mut usize, n: usize) -> bool {
             u8::from(rebind),
             u8::from(bound2),
             u8::from(enabled2),
-            u8::from(tcb_busy)
+            u8::from(tcb_busy),
+            u8::from(del),
+            u8::from(dead),
+            u8::from(slot_freed),
+            u8::from(line_free),
+            u8::from(regline)
         );
+        let _ = checks3;
         let _ = hw_off;
     }
     let ok = bound
@@ -410,7 +447,15 @@ fn tap_q5_revoke(fails: &mut usize, n: usize) -> bool {
         && bound2
         && enabled2
         && checks2
-        && tcb_busy;
+        && tcb_busy
+        && !reused
+        && monotonic
+        && del
+        && dead
+        && slot_freed
+        && line_free
+        && regline
+        && checks3;
     tap(
         fails,
         ok,

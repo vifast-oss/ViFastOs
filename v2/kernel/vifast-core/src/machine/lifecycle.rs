@@ -385,6 +385,11 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
 
     /// `CNode.Delete`: xoá cap trong slot (object không bị finalise — chỉ Revoke mới).
     ///
+    /// **Ngoại lệ `KT-419-fix`**: `IrqHandler` do `IrqControl.GetLine` cấp là **object kernel**
+    /// (không thuộc cây `Untyped`), nên khi mất **cap cuối** nó phải được finalise ngay (gỡ
+    /// binding + trả slot line); nếu không, line bị chiếm tới hết boot. Xem
+    /// [`crate::Machine::finalise_irq_handler`].
+    ///
     /// Con của cap bị xoá thuộc về **ông** (tổ tiên sống gần nhất) — MDB kiểu seL4.
     pub fn delete(&mut self, slot: SlotRef) -> Result<(), KError> {
         let cap = self.cap_at(slot.cnode, slot.slot)?;
@@ -435,6 +440,10 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         // này** (không để `bound` trỏ cap chết, `bound_sc` mồ côi) — như sim `delete`.
         if cap_ty == ObjType::Notification && self.object_alive(cap_obj) {
             self.drop_sched_binding_to_cap(cap, cap_obj);
+        }
+        // **`KT-419-fix`** — `IrqHandler` mất cap cuối ⇒ finalise ngay (gỡ binding + trả line).
+        if cap_ty == ObjType::IrqHandler && self.object_alive(cap_obj) {
+            let _ = self.finalise_irq_handler(cap_obj);
         }
         Ok(())
     }
@@ -664,11 +673,23 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         // object Reply của các cap sắp chết để huỷ **sau** khi xoá (như `revoke_children` sim).
         let mut reply_objs = [0u32; GENERAL_MAX_CAPS];
         let mut n_reply = 0usize;
+        // **`KT-419-fix`** — ghi lại object `IrqHandler` sắp mất cap (finalise **sau** khi xoá,
+        // khi `live_caps_of` đã thấy 0) — cùng khuôn `reply_objs`.
+        let mut irq_objs = [0u32; crate::machine::MAX_IRQ_HANDLERS];
+        let mut n_irq = 0usize;
         for &cap in &doomed[..nd] {
             let c = self.caps[cap as usize - 1];
             if c.alive() && c.ty == ObjType::Reply && !reply_objs[..n_reply].contains(&c.obj) {
                 reply_objs[n_reply] = c.obj;
                 n_reply += 1;
+            }
+            if c.alive()
+                && c.ty == ObjType::IrqHandler
+                && n_irq < irq_objs.len()
+                && !irq_objs[..n_irq].contains(&c.obj)
+            {
+                irq_objs[n_irq] = c.obj;
+                n_irq += 1;
             }
         }
         let mut deleted = 0;
@@ -681,6 +702,9 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         }
         for &obj in &reply_objs[..n_reply] {
             self.cancel_reply_object(obj);
+        }
+        for &obj in &irq_objs[..n_irq] {
+            let _ = self.finalise_irq_handler(obj);
         }
         self.clear_dead_reply_in_waiters();
         Ok(deleted)

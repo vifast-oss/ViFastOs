@@ -31,8 +31,10 @@ use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use crate::core_bridge;
 use crate::{PLIC_BASE, UART0_BASE, UART0_IRQ};
 
-/// Số line tối đa (PLIC cổ điển: 1023 nguồn) — trả cho `SyscallEnv::irq_line_count`.
-pub const IRQ_LINE_COUNT: u16 = 1024;
+/// **Line tối đa hợp lệ** (PLIC cổ điển: nguồn `1..=1023`; `0` = "không có nguồn") — trả cho
+/// [`SyscallEnv::irq_line_count`](vifast_core::syscall::SyscallEnv::irq_line_count). `GetLine(0)`
+/// và `GetLine(1024)` đều bị core từ chối `RangeError` 19 (`KT-419-fix`).
+pub const IRQ_LINE_COUNT: u16 = 1023;
 /// Số word bitmap của 1024 line.
 const WORDS: usize = IRQ_LINE_COUNT as usize / 32;
 /// Số hart tối đa của mô hình (`MAX_HARTS = 8`, KT-49).
@@ -82,7 +84,7 @@ pub fn line_count() -> u16 {
 
 /// `true` ⇔ `line` có handler sống (handler PLIC rẽ nhánh sang pending thay vì UART TX-empty).
 pub fn is_registered(line: u32) -> bool {
-    if line == 0 || line >= u32::from(IRQ_LINE_COUNT) {
+    if line == 0 || line > u32::from(IRQ_LINE_COUNT) {
         return false;
     }
     let w = (line / 32) as usize;
@@ -94,7 +96,7 @@ pub fn is_registered(line: u32) -> bool {
 /// `true` ⇔ đọc lại thấy trạng thái mong muốn.
 pub fn set_line(line: u16, enabled: bool) -> bool {
     let irq = u32::from(line);
-    if irq == 0 || irq >= u32::from(IRQ_LINE_COUNT) {
+    if irq == 0 || irq > u32::from(IRQ_LINE_COUNT) {
         return false;
     }
     let w = (irq / 32) as usize;
