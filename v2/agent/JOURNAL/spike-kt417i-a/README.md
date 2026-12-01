@@ -34,7 +34,7 @@ Hạ tầng additive: tách thân chung `retype_vm_from_cap` (`vm/single.rs` +16
 
 | Phép đo @`35f296d9` | Kết quả |
 |---|---|
-| **T1 `gate --dev`** (Lead) | **PASS `85/69/16/0`** — 764,4 s (12:11:41–12:24:27 UTC) |
+| **T1 `gate --dev`** (Lead) | **PASS `85/69/16/0`** — 764,4 s (21:11:41–21:24:27 JST ngày 30/11) |
 | T0 host | core **164** (156 cũ + 8 mới), ktest 6+10, sim **55** suite, L0 xanh |
 | T0 lint | clippy 4 bộ, `fmt --check` kernel+host+user, `v2 rules`, `wake-paths` (2 chế độ), `test-teeth`, `v2 t0` PASS |
 | Pin | `Machine` **179.824 B**, `parts=30`, `Meta=48`, `VmObjMeta=20`, `Cap=32`, `vm=7.400` — **0 đổi**; 0 `unsafe` mới |
@@ -49,7 +49,7 @@ Hạ tầng additive: tách thân chung `retype_vm_from_cap` (`vm/single.rs` +16
 
 `t1-spike-kt417i-a-35f296d9.log`, `t1-spike-kt417i-a-meta.txt`.
 
-## Baseline đo lại bởi Lead trên `main` @`8f43980e` (01/12 18:20 UTC)
+## Baseline đo lại bởi Lead trên `main` @`8f43980e` (01/12 03:20 JST)
 
 - `# kt417b cap: Cap=32 caps[512]=16384 vm=7400 Machine=179824`; `# kt405 abi: … Meta=48 … Machine=179824`;
   footprint `TOTAL 179824`, `scalars=311`, `padding=1` ⇒ pin **không đổi** sau `KT-417h`.

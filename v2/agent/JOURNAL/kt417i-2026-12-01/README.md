@@ -20,7 +20,7 @@ Nhánh **`task/kt417i`** @ **`8c7d1a2a`** (base `b4dcd8b2` = `D2-267`), merge `-
 
 | Phép đo | Kết quả |
 |---|---|
-| **T1 `gate --dev`** @`8c7d1a2a` (Lead) | **PASS `85/69/16/0`** — 768,3 s (23:54:49–00:07:38 UTC) |
+| **T1 `gate --dev`** @`8c7d1a2a` (Lead) | **PASS `85/69/16/0`** — 768,3 s (08:54:49–09:07:38 JST ngày 01/12) |
 | T0 | core **170** (156+8+6), ktest 6+10, sim 55 binary/494 ca; clippy 2 bộ host + 3 target; check 6; fmt; rules; t0 |
 | Pin | `Machine` **179.824 B**, `Meta` 48, `VmObjMeta` 20, `Cap` 32, `vm` 7400, `parts=30`, `MAX_UNTYPEDS=4` — **0 đổi**; 0 `unsafe`/`unwrap` mới |
 | Phạm vi | 10 tệp **chỉ** `vifast-core/src/**`; `plat-*`/`kbin-*`/`sim`/`test`/`spec`/`docs`/`v2/agent`/`v2/bin` = **0** |
@@ -28,11 +28,11 @@ Nhánh **`task/kt417i`** @ **`8c7d1a2a`** (base `b4dcd8b2` = `D2-267`), merge `-
 ## T2 trên `main` — PASS
 
 `./v2/bin/v2 gate --fast` @`37c1e40e` (cây mã `fb9ba7a0`): **PASS `84/84 failed=0`**, `# gate-wall` 764,3 s
-(00:54:45–01:07:43 UTC) ⇒ theo `D2-267` mục 4, **`KT-417i` = `DONE`** (Đại tu **48/58 = 82,8 %**).
+(09:54:45–10:07:43 JST) ⇒ theo `D2-267` mục 4, **`KT-417i` = `DONE`** (Đại tu **48/58 = 82,8 %**).
 Log: `t2-main-37c1e40e.log`.
 
 ## Kế tiếp
 
-`T2` trên `main` ở **Cao điểm 1 (01:00–04:00 UTC)** ⇒ `KT-417i = DONE` (48/58 = 82,8 %); sau đó
+`T2` trên `main` ở **Cao điểm 1 (10:00–13:00 JST)** ⇒ `KT-417i = DONE` (48/58 = 82,8 %); sau đó
 **`KT-417j`** (nối `arch_vm` vào `invoke_vm`, Frame boot, 3 arch boot, bỏ `foreign_key`, 23 điểm) và
 **`KT-417k`** (66 điểm ktest + xoá engine thứ hai + 4 grep = 0 — khép 100 % Chặng 2).
