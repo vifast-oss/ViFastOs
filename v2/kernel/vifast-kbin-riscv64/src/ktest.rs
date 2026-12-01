@@ -99,6 +99,14 @@ mod ktest_fpu;
 #[path = "ktest_pager.rs"]
 mod ktest_pager;
 
+// **`KT-419e`** (`D2-273` PA (a)) — ảnh `ktest-irq`: **bằng chứng ảnh thật** cho U-mode nhận
+// **Device `Untyped`** phủ `UART0` (`Untyped.Retype(Frame, 12)` + `Frame.Map(device=true, RW)` +
+// `MmioRegion::read_u8(LSR)`) và ca âm `DEVICE+EXEC ⇒ WxViolation (4)`. Tách ảnh riêng cùng lý do
+// `ktest-pager` (D2-109/D2-111: thêm đường mới ⇒ ảnh riêng, 0 đổi byte ảnh cũ).
+#[cfg(feature = "suite-irq")]
+#[path = "ktest_irq_image.rs"]
+mod ktest_irq_image;
+
 #[cfg(feature = "suite-proc")]
 #[path = "ktest_proc.rs"]
 mod ktest_proc;
@@ -167,7 +175,8 @@ const _: () = {
         + cfg!(feature = "suite-netsrv") as u8
         + cfg!(feature = "suite-input") as u8
         + cfg!(feature = "suite-gpu") as u8
-        + cfg!(feature = "suite-pager") as u8;
+        + cfg!(feature = "suite-pager") as u8
+        + cfg!(feature = "suite-irq") as u8;
     assert!(n == 1, "phải bật đúng MỘT feature `suite-*`");
 };
 
@@ -202,6 +211,10 @@ pub extern "C" fn rust_main() -> ! {
     #[cfg(feature = "suite-pager")]
     {
         ktest_pager::run()
+    }
+    #[cfg(feature = "suite-irq")]
+    {
+        ktest_irq_image::run()
     }
     #[cfg(feature = "suite-proc")]
     {

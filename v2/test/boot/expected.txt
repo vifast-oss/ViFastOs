@@ -274,3 +274,16 @@ ktest-netsrv 3 3
 # tác vụ bị treo lại, `exit6` mất); `T7` = chạy lại **không** qua `Resume` (đột biến iii: bỏ xoá
 # cờ ở điểm an toàn ⇒ treo lại, `exit7` mất). `Suspend(Abort)` **giữ nguyên** hành vi KT-319;
 # `expected.txt` chỉ giữ số **đếm TAP**, số đo nằm trong journal. TAP 1..10 giữ nguyên nội dung.
+
+# **KT-419e** (`D2-273` PA (a), tách từ gạch (4b) của `KT-419`): ảnh **`ktest-irq`** thứ mười một —
+# **bằng chứng ảnh thật** cho đường cấp thiết bị U-mode của W9: kernel cấp **Device `Untyped`**
+# phủ `UART0_BASE` (`0x1000_0000`, 4 KiB) vào CSpace của chương trình; chính chương trình U-mode
+# gọi `Untyped.Retype(Frame, 12)` → `Frame.Map(va, device=true, RW)` vào **VSpace của nó** rồi
+# đọc `LSR` (offset 5) qua `MmioRegion::read_u8` (`KT-420d`). Bằng chứng: `# irq mmio: lsr=0x…
+# tx_empty=1` (do U-mode in), `# irq pte: va=0x50000000 pa=0x10000000 leaf=1 u=1 … device=1`
+# (kernel **đi lại PTE thật**, không tin lời khai) và bộ đếm invocation (`retype=1 map=2 unmap=1
+# denied=0`). Ca âm trong cùng boot: **cùng Frame**, `DEVICE+EXEC ⇒ WxViolation (4)` **nguyên tử**
+# — lần `Map` thử lại cùng VA với cờ hợp lệ trả `0` (nếu ca âm đã cài PTE phải `AlreadyMapped`) và
+# kernel đi lại PTE thấy **không map** (`# irq pte neg: walk=0 ok=1`). Matrix thành
+# **11 ảnh × smp 1/2/4 = 33 boot**.
+ktest-irq 2 2
