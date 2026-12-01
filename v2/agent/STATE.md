@@ -14,7 +14,7 @@ Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đ�
 > Log máy (`.log`, `meta.txt`) và tên thư mục `nightly-YYYYMMDD-HHMMSS` giữ **UTC** nguyên bản (bằng chứng máy, không đổi).
 > Khung `D2-256`: Cao điểm 1 **10:00–13:00**, khe thấp điểm trưa **13:00–15:00**, Cao điểm 2 **15:00–19:00**,
 > thấp điểm chính **19:00–10:00 (+1)**, biên an toàn **09:50** & **14:50** JST.
-HEAD          : **`e720c2e`** (`origin/main` + **`D2-274`**; **`KT-417l` heavy PASS** [`c54a7fb`: L1-medium 40k `165 s`, `mutants 36/36 KILLED`, Miri `7530 s dirty=0`];
+HEAD          : **`7c959b45`** (`origin/main` + **`D2-274`**; **`KT-417l` heavy PASS** [`c54a7fb`: L1-medium 40k `165 s`, `mutants 36/36 KILLED`, Miri `7530 s dirty=0`];
                 **W8h-1 CHỐT T2 PASS `84/84 failed=0` `@cf6c24ed` (`816 s`)**: **`KT-420d`** & **`KT-419`** đã **CHỐT VÔ ĐIỀU KIỆN `DONE`**;
                 3 RECON `419b` + `420e` + `W9/424` đã được Agent 0 thẩm định mã nguồn & chốt dứt điểm 100 % tại **`D2-274`**!).
 PUSH          : `origin/main` = đồng bộ ngay sau commit `D2-274`.
@@ -38,15 +38,15 @@ TASK          : **420 task** — **DONE (395 task)** / **3 READY** / **22 BLOCKE
                 **`BLOCKED` thuần theo DAG (22 — 100 % PRE-APPROVED `D2-271`/`D2-274`)**: `KT-419b` (W8i-1, phụ thuộc `419c, 419e`),
                 `KT-419d` ∥ `KT-419f` (W8i-2, 0 % chồng tệp!), `KT-420e` (W8j-3, rv + pcidrv) → `KT-420f` (a64/x64, ∥ W9 Đợt A),
                 `KT-421`/`421b`/`421c`, `KT-422`/`422b`/`422c`, `KT-423`/`423c`/`423d`/`423i`/`423f`, `KT-423b`/`423g`/`423h`, `KT-424b`/`424c`/`424`.
-ĐANG CHẠY    : **`KT-420c` (W8j-1) — luồng duy nhất** (slot 2, `task/kt420c` từ `cf6c24ed`; theo `D2-273` KHÔNG mở
-                `KT-419c`/`KT-419e` song song vì trùng `spec/abi.toml` + `kbin-riscv64`): `Tcb.Exec` (16) → core,
-                `invoke_exec.rs`, riscv64 cài thật (ELF từ PA `elf_frame` dưới `with_kernel_root`, W^X/guard/stack,
-                trả `a1=entry`), a64/x64 `NotSupported 18`, `ktest_exec` TAP, `vifast_rt::exec::exec_at`.
-                **LỆNH KẾ TIẾP CHO LEAD (`D2-274` — 0 CÂU HỎI CÒN MỞ TỚI HẾT `KT-424`!)**:
-                1. **Giữ trọn `KT-420c`** → T1 → merge → **T2 `main` trước `09:50 JST`** (cấm tạo/xoá worktree khi T2 chạy!).
-                2. **Cao điểm 1 (`10:00–13:00 JST`)**: **`L1-full 400k`** phủ gộp `417l` + W8h-1 + `420c` (§6.3).
-                3. **Thấp điểm (`13:00–15:00` / `19:00+ JST`)**: `git pull --ff-only` nhận `D2-274` → mở **`KT-419c` ∥ `KT-419e`** (0 % chồng tệp) → T2 → **`KT-419b`** (2,5 h: `IoTable` 816 B + **`VM_MAX_UNTYPEDS 4→6`** +496 B ⇒ 1 lần tái neo 8 pin lên `181.424 B`, dư `3.408 B` dưới `184.832 B`!) → **`KT-419d` ∥ `KT-419f`** (0 % chồng tệp!) → **`KT-420e`** (2,5 h, `rv` slots `35..39` + `Frame.GetAddress` + `pcidrv` 6 host test) → **`KT-420f` ∥ W9 Đợt A (`421`/`422`/`423`)** (R2: crate U-mode 0 chạm `v2/kernel/`/`v2/test/boot/`, QEMU nối ở 3 cutover tuần tự `421c → 422c → 423i → 423f`, `nvmesrv` nạp qua `exec(path)` = **0 dòng `v2/kernel/` thật**) → **`KT-424b` ∥ `KT-424c`** → **`KT-424`**.
-                4. **Cao điểm 2 (`15:00–19:00 JST`)**: **`v2 mutants --all`** (37 mục) + T2 gộp lô.
+ĐANG CHẠY    : **`KT-419c` ∥ `KT-419e` (2 slot song song, 0 % chồng tệp theo `D2-273`/`D2-274`)** —
+                `KT-419c`: `GetMsi` (spec) + GIC SPI `aarch64` + IOAPIC `x86_64` + MAIR-device a64 + TAP a64/x64.
+                `KT-419e` (PA a): `suite-irq` + ảnh `ktest-irq` + `v2/user/programs/irq_mmio.rs` (Device Untyped
+                `UART0` → `Frame.Map(device)` → `MmioRegion::read_u8(5)` LSR + ca âm `DEVICE+EXEC ⇒ WxViolation`).
+                **`KT-420c` ĐÃ CHỐT**: merge `7c959b45`, T1 762 s, **T2 84/84 failed=0** (793 s, 06:16:17–06:29:28 JST).
+                `Tcb.Exec` riscv64 thật (entry_arg, teardown sở hữu VSpace, TAP 10/10, mã 9/entry_arg QEMU);
+                `Machine=180112`, `PARTS=31` giữ nguyên.
+                **`D2-274` đã chốt 100 %**: `VM_MAX_UNTYPEDS 4→6` gộp `KT-419b` (Machine **181.424**, `PARTS=32`,
+                dư 3.408 B); tách `KT-419f`/`KT-420f`/`KT-423i`/`KT-424b`/`KT-424c`; 0 câu hỏi mở tới `KT-424`.
 MÁY (sim)     : `size_of::<Machine<StaticStore, TestObserver>>()` = **180.112** B trên `main` `cf6c24e`/`7de2fd3` (đo trực tiếp 2026-12-01: `vifast-core` **209/209 PASS**, `footprint` **6/6 PASS**, `vifast-urt` **43/43 PASS**)
                 (`parts=31`, `Cap=32`, `caps[512]=16384`, `Meta=48`, `vm=7400` [`mappings=1024`, `flushes=256`,
                 `untypeds=992`, `obj_meta=5128`], **`irqs[16]+free[16]=288`**, `scalars=311`, `padding=1`, `MachineNoop=166848`, `TestObserver=13264`)
