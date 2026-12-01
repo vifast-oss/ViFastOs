@@ -1,0 +1,124 @@
+TAP version 13
+1..50
+# bootinfo: absent src=dtb (QEMU ELF direct boot không cài DTB; xem bootinfo.rs)
+# conf image: build=329c3abb819da51a text=237988
+# build: algo=kt134-v5 inputs=3e6f9f54d618b0ae dirty=1
+ok 1 - pl011: init sequence applied
+# vector: base=0x400ba800 vbar=0x400ba800 slots=16 stride=0x80 align=0x800 aligned=1
+ok 2 - vector: 16 slots, VBAR_EL1 installed
+# brk: count=1 slot=4 kind=sync-cur-spx off=0x200 ec=0x3c il=1 elr=0x40080044 expect=0x40080044 match=1 spsr=0x600003c5 far=0x0
+# trap: other=0
+ok 3 - brk #0: ec=0x3c, elr matches instruction
+# mmu: arena=0x4019f000 frames=96 used=14 root_low=0x4019f000 root_high=0x401a0000 ttbr0=0x401a1000 ttbr1=0x401a8000 level=1
+# mmu: map kernel=0x40080000-0x4019f000 pages=279 boot_ram=0x4019f000-0x401ff000 boot_ram_pages=96 uart=1 gic=32 probe_va=0x50000000 probe_pa=0x400dc000
+# mmu: high alias=0x40080000-0x4019f000 base=0xffffffc080000000 pages=279 physmap_base=0xffffffc000000000 pages_physmap=279
+# mmu: tcr=0x00000015b5193519 mair=0x000000000000ff00 sctlr=0x0000000000c50839
+# mmu: step 1/6 tcr begin
+# mmu: step 1/6 tcr ok
+# mmu: step 2/6 mair begin
+# mmu: step 2/6 mair ok
+# mmu: step 3/6 ttbr0 begin
+# mmu: step 3/6 ttbr0 ok
+# mmu: step 4/6 ttbr1 begin
+# mmu: step 4/6 ttbr1 ok
+# mmu: step 5/6 sctlr begin
+# mmu: step 5/6 sctlr ok
+# mmu: step 6/6 isb begin
+# mmu: step 6/6 isb ok
+# mmu: on=1 sctlr=0x0000000000c50839 m=1
+# mmu: marker before=0x5649464153540001 after=0x5649464153540001 same=1
+# mmu: probe va=0x50000000 read=0x4d4d550000000001 magic=0x4d4d550000000001 match=1
+# high: kmain va=0xffffffc08001aee0 pa=0x4009aee0 match=1 translated=0x4009a000
+# high: entry va=0xffffffc080018c20 pa=0x40098c20 translated=0x40098000 sp=0xffffffc0800a8000
+# physmap: probe pa=0x400db000 va=0xffffffc0400db000 magic=0x504859534d415001
+ok 4 - mmu: SCTLR_EL1.M=1 after ISB
+ok 5 - mmu: identity marker + non-identity probe VA
+# high: jump begin entry=0xffffffc080018c20 sp=0xffffffc0800a8000
+# high: jump ok
+# high: va=0xffffffc080018c6c pa=0x40098c6c match=1 expect_va=0xffffffc080018c20 expect_pa=0x40098c20 translated=0x40098000 entry_ok=1 hw_pc=0x40098000 pc_ok=1 high=1
+# physmap: pa=0x400db000 read=0x504859534d415001 match=1 va=0xffffffc0400db000 expect=0x504859534d415001 base=0xffffffc000000000
+# high: vbar=0xffffffc08003a800 high=0xffffffc08003a800 match=1
+ok 6 - high: PC at high VA, translate matches PA
+ok 7 - physmap: read PA via physmap window
+# pci: map ecam_pa=0x4010000000 ecam_va=0x80000000 ecam_blocks=128 ecam_block_level=2 ecam_block_pa=0x4010000000 ecam_block_ok=1 bar_va=0x10000000 bar_pages=512 net_bar_va=0x10400000 net_bar_pages=512 gpu_bar_va=0x10800000 gpu_bar_pages=512 input_bar_va=0x10600000 input_bar_pages=512 fb_pa=0x42000000 fb_pages=300 fb_walk=0x42000000 input_dma_va=0x401c0000 input_dma_walk=0x401c0000 frames_used=34
+# pci: unmap va=0x8fe01000 pa=0x401fe01000 unmap_pa=0x401fe01000 level=2 translate_ok=1 split=1 neighbor_ok=1 unmapped_ok=1 remap_ok=1 blocks_split=1
+# vspace: map va=0x60000000 pa=0x400dd000 walk=0x400dd000 match=1 pages_high=279 pages_physmap=279 pages_image=279 pages_boot_ram=96 pages_mmio=289
+# vspace: activate begin
+# vspace: activate ok
+# vspace: activate ttbr0=0x401b4000 ttbr1=0x401af000 asid=1
+# vspace: active read=0x5653504143450001 magic=0x5653504143450001 match=1
+ok 8 - vspace: map Frame 4 KiB + walk + activate + read
+# vspace: unmap pa=0x400dd000 walk=Err(NotMapped) match=1 tlbi_acks=0 tlbi_expected=0 tlbi_ok=1
+# fault: kind=Vm hart=0 va=0x60000000 access=Read reason=NotMapped esr=0x0000000096000006 far=0x60000000 elr=0xffffffc08001a138 match=1
+ok 9 - vspace: read after unmap faults with FaultKind::Vm
+# smp: arena pa=0x40117000 alias=0xffffffc080097000 bytes=557056 expect=557056 layout=Ok(()) ok=1
+# gic: dist ctlr=0x00000052 typer=0x037a0008 lines=288 are_ns=1 grp1ns=1
+# gic: rd hart=0 typer=0x0000000001000001 aff=0x0 waker=0x00000000 asleep=0 sre=0x7 sgi=0
+# smp: boot regs tcr=0x00000015b5193519 mair=0x000000000000ff00 ttbr0=0x10000401b4000 ttbr1=0x401af000 sctlr=0x0000000000c50839
+# smp: cpu_on begin hart=1 entry=0x400bb01c ctx=1 fn=0xc4000003
+# smp: hart=1 online
+# smp: hart=1 mpidr=0x0000000080000001 ctx=1 sp=0x40138dd0 slot=1 stack=0x40129000-0x40139000 vbar=0x400ba800 sctlr=0x0000000000c50839 gic_typer=0x0000000101000101 aff=0x1 waker=0x00000000 asleep=0 sre=0x7
+# smp: cpu_on hart=1 rc=0 (success) online=1 waited=190192 mpidr=0x0000000080000001 ctx=1 sp=0x40138dd0 slot=Some(1)
+# smp: cpu_on begin hart=2 entry=0x400bb01c ctx=2 fn=0xc4000003
+# smp: hart=2 online
+# smp: hart=2 mpidr=0x0000000080000002 ctx=2 sp=0x40149dd0 slot=2 stack=0x4013a000-0x4014a000 vbar=0x400ba800 sctlr=0x0000000000c50839 gic_typer=0x0000000201000201 aff=0x2 waker=0x00000000 asleep=0 sre=0x7
+# smp: cpu_on hart=2 rc=0 (success) online=1 waited=133732 mpidr=0x0000000080000002 ctx=2 sp=0x40149dd0 slot=Some(2)
+# smp: cpu_on begin hart=3 entry=0x400bb01c ctx=3 fn=0xc4000003
+# smp: hart=3 online
+# smp: hart=3 mpidr=0x0000000080000003 ctx=3 sp=0x4015add0 slot=3 stack=0x4014b000-0x4015b000 vbar=0x400ba800 sctlr=0x0000000000c50839 gic_typer=0x0000000301000311 aff=0x3 waker=0x00000000 asleep=0 sre=0x7
+# smp: cpu_on hart=3 rc=0 (success) online=1 waited=127582 mpidr=0x0000000080000003 ctx=3 sp=0x4015add0 slot=Some(3)
+# smp: hart1 mpidr=0x0000000080000001 ctx=1 sp=0x40138dd0 slot1=Some(1) hart0_sp_pa=0x40127bb0 slot0=Some(0) online=0xf
+ok 10 - smp: hart 1 online
+# smp: ipi recv=1 intid=0
+# smp: ipi post=sent count=1 waited=22638 sgi=0 target=1
+# ipi: mailbox posted=1 coalesced=0 sent=1 drained=1 empty=0 sgi=0 target=1
+ok 11 - smp: ipi 0->1
+# smp: hart=1 alive
+# smp: report hart=1 sent=true done=1 waited=15243 alive=1
+# smp: hart=2 alive
+# smp: report hart=2 sent=true done=1 waited=14294 alive=1
+# smp: hart=3 alive
+# smp: report hart=3 sent=true done=1 waited=17332 alive=1
+# smp: hart=0 alive
+# smp: report hart0=1 alive=0xf online=0xf harts=4
+ok 12 - smp: all harts report
+# tlbi: remap va=0x60000000 pa=0x400dd000 magic=0x5653504143450001
+# tlbi: hart=1 read1=0x5653504143450001 magic=0x5653504143450001 match=1 sent=true done=1
+# tlbi: shootdown va=0x60000000 targets=0xe expected=3 acks=3 waited=1 timeout=0 send_failed=0x0 ok=1
+# tlbi: hart=1 read2 fault=1 va=0x60000000 access=Read reason=NotMapped esr=0x0000000096000006 far=0x60000000 sent=true done=1 seen=0x3
+ok 13 - tlbi: hart 1 sees unmap
+ok 14 - tlbi: ack from all harts
+# smp: online mask=0xf alive=0xf expect=0xf harts=4 mpidr_ok=1 mpidr=0x80000000,0x80000001,0x80000002,0x80000003
+ok 15 - smp: 4 harts online
+# irq: arch=aarch64 gicd_ctlr=0x52 gicr_waker=0x0 spi=33 enabled=1 masked=1 unmasked=1 claimed=1 drains=1 msi_supported=0 ok=1
+# k5 load: procsrv=0x71000000+4p entry=0x7100000c base=0x71000000 segs=3 shell=0x71200000+3p entry=0x712000d8 segs=2 echo=0x71400000+3p entry=0x714000a4 segs=2 stack=0x7000a000+8192 ring_pa=0x401dd000 ring_va=0x43000000 script=27B
+# umode: eret entry=0x70000000 sp=0x70002000 spsr=0x3c0 mode=EL0t code_va=0x70000000 code_pa=0x400bc000 code_bytes=292 stack_va=0x70001000 stack_pa=0x400d9000
+ok 16 - umode: el0 entered
+el0 says hi
+ok 17 - umode: svc handled
+# umode: el0 ran svc=0 ret=12
+# umode: svc nr=12 imm=0 elr=0x70000010 ptr=0x70000028 len=12 printed=12 error=0 ret=12
+ok 18 - umode: returned to el0
+# umode: exit code=0 nr=14 imm=0
+# umode: done
+# pci: ecam pa=0x4010000000 va=0x80000000 host=1b36:0008 class=0x060000 rev=0x00 empty=0xffff functions=1 buses=256
+ok 19 - pci: ecam
+# pci: no virtio-blk stage=nodevice error=NoDevice
+not ok 20 - pci: virtio-blk found
+# blk: no device
+not ok 21 - blk: sector0
+# net: no device
+not ok 22 - net: device
+# net: dhcp skipped (no device)
+not ok 23 - net: dhcp
+# net: arp skipped (no dhcp)
+not ok 24 - net: arp
+# net: ping skipped (no arp)
+not ok 25 - net: ping
+# net: tcp skipped (no arp)
+not ok 33 - net: tcp connect
+# net: tcp data skipped (no connect)
+not ok 34 - net: tcp data
+# net: dns skipped (no dhcp)
+not ok 35 - net: dns
+# net stats: tx_frames=0 tx_bytes=0 rx_frames=0 rx_bytes=0 notifies=0 errors=0 timeouts=0 id_mismatch=0
