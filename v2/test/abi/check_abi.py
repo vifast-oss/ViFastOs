@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[3]
 # **G7** — số ca **thật** của `--selftest`, chốt fail-closed: `len(cases)` lệch hằng này ⇒ ĐỎ
 # (trước đây số ca chỉ tự khai trong comment/commit, xoá 3 ca F3 vẫn in "23/23 … đúng"). Thêm/bớt
 # ca là việc **có chủ ý** ⇒ sửa hằng cùng lúc; **không** nới hằng để cổng qua.
-SELFTEST_CASES_EXPECTED = 31
+SELFTEST_CASES_EXPECTED = 32
 
 SYSCALLS = {
     0: "Call",
@@ -574,19 +574,29 @@ def selftest() -> int:
         f"muốn rc=1 + nhắc proc_abi, nhận rc={rc}: {out[:300]}",
     ))
 
-    # F5 — `Tcb.Exec` (16, `install_at = "KT-420"`) chưa cài: canh **cả** `unsupported`
-    # lẫn mốc `install_at`; trước bản vá danh sách chỉ có 3 object VM nên Exec rơi khỏi lưới.
+    # F5 — `Tcb.Exec` **ĐÃ CÀI ở `KT-420c`** (`D2-269` Q2): canh chiều **ngược** — method đã cài
+    # thì **cấm** quay lại `unsupported = true` và **cấm** còn `install_at` (một method đã cài mà
+    # vẫn khai mốc "sẽ cài" là spec tự mâu thuẫn, khuôn `PageTable` của `KT-417d`). Trước bản vá
+    # danh sách chỉ có 3 object VM nên Exec rơi khỏi lưới.
     mutate(
-        "âm F5: Tcb.Exec mất unsupported = true ⇒ đỏ",
-        '16 = { name = "Exec", unsupported = true, install_at = "KT-420"',
-        '16 = { name = "Exec", install_at = "KT-420"',
+        "âm F5: Tcb.Exec quay lại unsupported = true ⇒ đỏ",
+        '16 = { name = "Exec", note = "ĐÃ CÀI ở `KT-420c`',
+        '16 = { name = "Exec", unsupported = true, note = "ĐÃ CÀI ở `KT-420c`',
         "Tcb.Exec",
     )
     mutate(
-        "âm F5: Tcb.Exec install_at KT-420→KT-421 ⇒ đỏ",
-        'install_at = "KT-420"',
-        'install_at = "KT-421"',
+        "âm F5: Tcb.Exec còn install_at ⇒ đỏ",
+        '16 = { name = "Exec", note = "ĐÃ CÀI ở `KT-420c`',
+        '16 = { name = "Exec", install_at = "KT-420c", note = "ĐÃ CÀI ở `KT-420c`',
         "Tcb.Exec",
+    )
+    # F5b (`KT-420c`, `D2-269` Q4) — ba mã lỗi mới **phải** nằm trong `errors` của chữ ký: rơi
+    # một mã là U-mode nhận mã ngoài hợp đồng (G5-style). Xoá `WxViolation` ⇒ ĐỎ.
+    mutate(
+        "âm F5b: Tcb.Exec.errors mất WxViolation ⇒ đỏ",
+        'errors = ["InvalidCapability", "WrongObjectType", "InsufficientRights", "InvalidArgument", "WxViolation", "NotEnoughMemory", "AlreadyMapped", "NotSupported"]',
+        'errors = ["InvalidCapability", "WrongObjectType", "InsufficientRights", "InvalidArgument", "NotEnoughMemory", "AlreadyMapped", "NotSupported"]',
+        "Tcb.Exec.errors",
     )
 
     # F6 — 13 chữ ký mới phải khai `errors=[...]` (tập con khác rỗng của 19 mã). Ba ca âm:
@@ -1058,7 +1068,6 @@ def main():
     for obj_name, missing, install_at in (
         ("VSpace", ["GetAsid"], "Chu-ky-3"),
         ("Frame", ["GetAddress", "MapIo", "UnmapIo"], "Chu-ky-3"),
-        ("Tcb", ["Exec"], "KT-420"),
         # **`KT-419`** — `GetMsi` (routing PCI MSI/MSI-X) chưa cài, giữ `unsupported` tới `KT-419c`.
         ("IrqControl", ["GetMsi"], "KT-419c"),
     ):
@@ -1116,6 +1125,28 @@ def main():
             check("install_at" not in m,
                   f"{obj_name}.{meth} ĐÃ CÀI (KT-419) ⇒ không còn install_at, "
                   f"đang {m.get('install_at')!r}")
+    # **`KT-420c` (`D2-269` Q2/Q4)** — `Tcb.Exec` **ĐÃ CÀI**: cùng luật "đã cài ⇒ không
+    # `unsupported`/`install_at`" với `PageTable`/`Irq*`, **cộng** pin chính xác tập `errors`
+    # (8 mã, có 3 mã mới `WxViolation` 4 / `NotEnoughMemory` 9 / `AlreadyMapped` 10): thiếu mã
+    # loader chắc chắn trả ⇒ U-mode nhận mã ngoài hợp đồng; thừa mã ⇒ spec hứa điều không xảy ra.
+    tcb_methods = {
+        m.get("name"): m
+        for m in ((objs.get("Tcb") or {}).get("method") or {}).values()
+        if isinstance(m, dict)
+    }
+    exec_entry = tcb_methods.get("Exec")
+    check(exec_entry is not None, "Tcb.Exec phải có trong [object.Tcb]")
+    if exec_entry is not None:
+        check(exec_entry.get("unsupported") is not True,
+              "Tcb.Exec ĐÃ CÀI (KT-420c) ⇒ không được unsupported = true")
+        check("install_at" not in exec_entry,
+              f"Tcb.Exec ĐÃ CÀI (KT-420c) ⇒ không còn install_at, "
+              f"đang {exec_entry.get('install_at')!r}")
+    exec_sig = (doc.get("method_signature") or {}).get("Tcb.Exec") or {}
+    check(exec_sig.get("errors") == [
+        "InvalidCapability", "WrongObjectType", "InsufficientRights", "InvalidArgument",
+        "WxViolation", "NotEnoughMemory", "AlreadyMapped", "NotSupported",
+    ], f"Tcb.Exec.errors phải đúng 8 mã D2-269 Q4, đang {exec_sig.get('errors')!r}")
     if "Tcb" in objs:
         methods = objs["Tcb"].get("method", {})
         got = [v.get("name") if isinstance(v, dict) else v for _, v in sorted(methods.items(), key=lambda kv: int(kv[0]))]

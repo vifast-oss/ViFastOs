@@ -25,9 +25,9 @@
 //! `NotSupported` và **không lấy khoá**: chúng chạy **bên trong** vùng găng `with_machine`
 //! (`IrqMcsLock` không re-entrant), nên mọi `aobj::layer()` ở đây là tự deadlock (D2-238).
 
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use vifast_core::invoke::{InvokeOp, InvokeOutcome};
+use vifast_core::invoke::{InvokeOp, InvokeOutcome, TCB_EXEC};
 use vifast_core::vm::{FrameBudget, ObjError, ObjKind};
 use vifast_core::CapId;
 use vifast_core::{CapId as CoreCap, KError, ObjId, ObjType, RIGHT_WRITE};
@@ -285,6 +285,70 @@ pub fn registered_untyped(obj: ObjId) -> Option<CapId> {
 ///   `ObjectLayer::map/unmap` + `sfence.vma` — không đọc/ghi PTE ở tầng khác.
 ///
 /// Lỗi giữ **nguồn gốc** ([`MemError::Obj`]/[`MemError::Core`]) để TAP đọc đúng mã ABI.
+/// **`KT-420c` (`D2-269` Q2)** — số mục của bảng `(TCB, entry_arg)` chờ áp ở lần vào U-mode kế
+/// tiếp (bằng `MAX_PROCS` của `user.rs`, bảng tĩnh — không cấp phát).
+const MAX_PENDING_ENTRY: usize = 8;
+
+/// TCB của mục chờ (0 = trống).
+static PENDING_ENTRY_TCB: [AtomicU32; MAX_PENDING_ENTRY] =
+    [const { AtomicU32::new(0) }; MAX_PENDING_ENTRY];
+/// `entry_arg` chờ của mục (giá trị `a0` của ảnh mới).
+static PENDING_ENTRY_ARG: [AtomicU64; MAX_PENDING_ENTRY] =
+    [const { AtomicU64::new(0) }; MAX_PENDING_ENTRY];
+/// Số mục đã dùng.
+static PENDING_ENTRY_N: AtomicU32 = AtomicU32::new(0);
+
+/// Ghi nhận `entry_arg` của `Tcb.Exec` cho `tcb` (`D2-269` Q2: arch giữ, nạp `a0` ở lần vào
+/// U-mode kế tiếp). Trùng `tcb` ⇒ **thay** giá trị cũ (lượt `exec` sau thắng); bảng đầy ⇒
+/// ghi đè mục cuối (fail-open có chủ đích: `entry_arg` là tiện ích, ảnh đã nạp xong).
+pub fn set_pending_entry_arg(tcb: ObjId, arg: u64) {
+    let n = PENDING_ENTRY_N.load(Ordering::Relaxed) as usize;
+    let mut index = 0usize;
+    while index < n.min(MAX_PENDING_ENTRY) {
+        if PENDING_ENTRY_TCB[index].load(Ordering::Relaxed) == tcb {
+            PENDING_ENTRY_ARG[index].store(arg, Ordering::Release);
+            return;
+        }
+        index += 1;
+    }
+    let slot = if n < MAX_PENDING_ENTRY {
+        PENDING_ENTRY_N.store((n + 1) as u32, Ordering::Relaxed);
+        n
+    } else {
+        MAX_PENDING_ENTRY - 1
+    };
+    PENDING_ENTRY_TCB[slot].store(tcb, Ordering::Relaxed);
+    PENDING_ENTRY_ARG[slot].store(arg, Ordering::Release);
+}
+
+/// `entry_arg` **đang chờ** của `tcb` (không tiêu thụ) — dùng cho TAP đối chiếu.
+pub fn pending_entry_arg(tcb: ObjId) -> Option<u64> {
+    let n = PENDING_ENTRY_N.load(Ordering::Relaxed) as usize;
+    let mut index = 0usize;
+    while index < n.min(MAX_PENDING_ENTRY) {
+        if PENDING_ENTRY_TCB[index].load(Ordering::Relaxed) == tcb {
+            return Some(PENDING_ENTRY_ARG[index].load(Ordering::Acquire));
+        }
+        index += 1;
+    }
+    None
+}
+
+/// **Tiêu thụ** `entry_arg` của `tcb` — lấy một lần rồi xoá mục (chỉ áp cho **một** lần vào
+/// U-mode; lượt sau không thấy tham số cũ).
+pub fn take_pending_entry_arg(tcb: ObjId) -> Option<u64> {
+    let n = PENDING_ENTRY_N.load(Ordering::Relaxed) as usize;
+    let mut index = 0usize;
+    while index < n.min(MAX_PENDING_ENTRY) {
+        if PENDING_ENTRY_TCB[index].load(Ordering::Relaxed) == tcb {
+            PENDING_ENTRY_TCB[index].store(0, Ordering::Relaxed);
+            return Some(PENDING_ENTRY_ARG[index].load(Ordering::Acquire));
+        }
+        index += 1;
+    }
+    None
+}
+
 pub fn invoke(op: InvokeOp) -> Result<InvokeOutcome, MemError> {
     // **`KT-417k` (`D2-268` mục 2)** — **unreachable** trên ảnh riscv64: `UserMemAccess::arch_vm()`
     // trả `Some(...)` nên **cả sáu** phép VM đi thẳng `invoke_vm` trên **cùng** cây Cap/MDB
@@ -295,6 +359,15 @@ pub fn invoke(op: InvokeOp) -> Result<InvokeOutcome, MemError> {
     // **không được** gọi `with_machine` (hàm chạy **bên trong** vùng găng của
     // `with_machine` ⇒ tự deadlock `IrqMcsLock`, D2-238). Nền tảng nào chưa nối `arch_vm` thì
     // vẫn đi đường cũ của core, không tới đây.
+    // **`KT-420c` (`D2-269` Q2/Q3)** — `Tcb.Exec` (method 16): core đã **nạp xong** ảnh (cấp
+    // Frame + map trên cây core) và gọi hook này đúng **một** lần khi có `entry_arg`
+    // (`length = 3`). Arch chỉ còn **giữ** `entry_arg` cho lần vào U-mode kế tiếp của TCB
+    // (`exec_frame` áp vào `a0`) rồi **xác nhận** `entry` (`args[0]`, chính `TcbData.entry`) —
+    // không chạm `Machine`/không lấy khoá (đang trong vùng găng `with_machine`, D2-238).
+    if op.ty == vifast_core::ObjType::Tcb && op.method == TCB_EXEC {
+        set_pending_entry_arg(op.obj, op.args[1]);
+        return Ok(InvokeOutcome::Value(op.args[0]));
+    }
     let _ = op;
     Err(MemError::Core(KError::NotSupported))
 }

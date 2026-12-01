@@ -227,6 +227,28 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         Ok(self.tcb_data(tcb)?.vspace)
     }
 
+    /// **`KT-420c` (D2-269 Q2)** — **finalise** VSpace mà TCB sở hữu: teardown VSpace (unmap +
+    /// trả bảng + trả PA, `F4`) rồi đặt `TcbData.vspace = 0` ("dùng VSpace của ảnh đã nạp").
+    ///
+    /// Gọi ở hai chỗ (**sở hữu đúng nghĩa**, không rò Frame):
+    ///
+    /// 1. [`crate::Machine::delete`] khi cap `Tcb` **cuối cùng** chết (`lifecycle.rs`);
+    /// 2. `Tcb.Exec` khi **thay** ảnh: VSpace cũ bị thu hồi **trước** khi cài ảnh mới
+    ///    (`invoke_exec.rs`).
+    ///
+    /// Không cần `arch`: teardown chỉ chạm bảng của `S::Vm` + đẩy **một** yêu cầu xả ASID;
+    /// PTE do arch kéo ở lượt `flush_pending` kế tiếp. VSpace đã chết ⇒ no-op (idempotent).
+    pub(crate) fn tcb_finalise_vspace(&mut self, tcb: ObjId) {
+        let Ok(vspace) = self.tcb_vspace(tcb) else {
+            return;
+        };
+        if vspace == 0 {
+            return;
+        }
+        let _ = self.teardown_vspace_obj(vspace);
+        let _ = self.tcb_restore_vspace(tcb, 0);
+    }
+
     /// **D2-242 nhóm 3 (3.1A)** — khôi phục `TcbData.vspace` về giá trị **trước** `Configure` khi
     /// hook arch trả [`crate::syscall::VspaceOutcome::Failed`] (vd bảng khe `VSpace` của arch đầy
     /// ⇒ `Busy` 14). Chỉ ghi **một** trường của `TcbData` — **không** thêm trường ⇒

@@ -227,7 +227,7 @@ note = "Luôn có; features là bitmap tính năng runtime dùng để kiểm t�
 [object]
 Untyped = { id = 1, stability = "frozen", method = { 0 = { name = "Retype", args = "cap, type, size_bits, flags", note = "Revoke qua CNode.Revoke trên cap Untyped; flags có bit GUEST reserved (D2-32), type=VSpace+GUEST trả NotSupported tới H1" } } }
 CNode = { id = 2, stability = "frozen", method = { 0 = { name = "Copy" }, 1 = { name = "Mint" }, 2 = { name = "Move" }, 3 = { name = "Mutate" }, 4 = { name = "Delete" }, 5 = { name = "Revoke" }, 6 = { name = "Rotate" } } }
-Tcb = { id = 3, stability = "frozen", method = { 0 = { name = "Configure" }, 1 = { name = "SetFaultEp" }, 2 = { name = "ReadState" }, 3 = { name = "Suspend", args = "mode: Abort|Defer" }, 4 = { name = "SetPriority" }, 5 = { name = "SetMcp" }, 6 = { name = "SetAffinity" }, 7 = { name = "SetSchedParams" }, 8 = { name = "SetTimeoutEp" }, 9 = { name = "ReadRegs" }, 10 = { name = "WriteRegs" }, 11 = { name = "CopyRegs" }, 12 = { name = "Resume" }, 13 = { name = "BindNotification" }, 14 = { name = "UnbindNotification" }, 15 = { name = "SetTls", note = "K6" }, 16 = { name = "Exec", unsupported = true, install_at = "KT-420", note = "nhận cap Frame chứa ảnh ELF (D2-261 nhóm 4); KHÔNG nhận path/Untyped+offset; VSpace.Map vẫn CẤM (D2-32/D2-98)" } } }
+Tcb = { id = 3, stability = "frozen", method = { 0 = { name = "Configure" }, 1 = { name = "SetFaultEp" }, 2 = { name = "ReadState" }, 3 = { name = "Suspend", args = "mode: Abort|Defer" }, 4 = { name = "SetPriority" }, 5 = { name = "SetMcp" }, 6 = { name = "SetAffinity" }, 7 = { name = "SetSchedParams" }, 8 = { name = "SetTimeoutEp" }, 9 = { name = "ReadRegs" }, 10 = { name = "WriteRegs" }, 11 = { name = "CopyRegs" }, 12 = { name = "Resume" }, 13 = { name = "BindNotification" }, 14 = { name = "UnbindNotification" }, 15 = { name = "SetTls", note = "K6" }, 16 = { name = "Exec", note = "ĐÃ CÀI ở `KT-420c` (D2-269 Q2/Q3): nhận cap Frame chứa ảnh ELF (MR0) + cap VSpace đích (MR1) + `entry_arg?` (MR2); KHÔNG nhận path/Untyped+offset; VSpace.Map vẫn CẤM (D2-32/D2-98)" } } }
 SchedContext = { id = 4, stability = "frozen", method = { 0 = { name = "Bind" }, 1 = { name = "Unbind" }, 2 = { name = "Consumed" }, 3 = { name = "YieldTo" } } }
 Endpoint = { id = 5, stability = "frozen", method = {}, note = "chỉ qua syscall" }
 Notification = { id = 6, stability = "frozen", method = {}, note = "chỉ qua syscall" }
@@ -348,8 +348,8 @@ returns = []
 # ---------------------------------------------------------------------------
 # **D2-261** — chữ ký cho các method đã có SỐ trong `[object]` nhưng chưa có
 # `[method_signature]`. Mọi mục dưới đây là `[TK]` (stable-draft, D2-33): KT-417 **chỉ ghi
-# chữ ký**; `Tcb.Exec` còn `unsupported` tới `KT-420`; `PageTable.{Map,Unmap}` **đã cài ở
-# `KT-417d`** (bỏ `unsupported`, giữ chữ ký); **`KT-419`** — `IrqControl.GetLine` +
+# chữ ký**; `Tcb.Exec` **ĐÃ CÀI ở `KT-420c`** (bỏ `unsupported`/`install_at`); `PageTable.{Map,Unmap}`
+# **đã cài ở `KT-417d`** (bỏ `unsupported`, giữ chữ ký); **`KT-419`** — `IrqControl.GetLine` +
 # `IrqHandler.{SetNotification,Ack,Clear,SetAffinity}` **đã cài** (giữ `unsupported` chỉ cho
 # `IrqControl.GetMsi`, mốc `install_at = "KT-419c"`).
 # **KT-417d / Q4 F6 (`D2-262`)** — mọi chữ ký dưới đây khai `errors = [...]` tường minh (tập con
@@ -370,8 +370,11 @@ errors = ["InvalidCapability", "WrongObjectType", "InsufficientRights"]
 [method_signature."Tcb.Exec"]
 params = ["tcb", "elf_frame", "vspace", "entry_arg?"]
 returns = []
-note = "D2-261 nhóm 4: nạp ELF từ cap `Frame` (MR0) + cap `VSpace` (MR1), `entry_arg?` = MR2; CHƯA CÀI (`unsupported` tới `KT-420`). CẤM tham số `path` (KT-422 gỡ FS khỏi kernel) và CẤM `Untyped+offset` (D2-99(f)). `VSpace.Map` vẫn KHÔNG tồn tại (D2-32/D2-98)."
-errors = ["InvalidCapability", "WrongObjectType", "InsufficientRights", "InvalidArgument", "NotSupported"]
+note = "**ĐÃ CÀI ở `KT-420c`** (`D2-269` Q2/Q3/Q4): nạp ELF từ cap `Frame` (MR0) + cap `VSpace` (MR1), `entry_arg?` = MR2; trả `a1 = entry` (chính `TcbData.entry` vừa ghi). `Choice` nguồn Frame đích = `Untyped` của VSpace đích. CẤM tham số `path` (`exec(path)` chuyển sang `KT-422` — gỡ FS khỏi kernel) và CẤM `Untyped+offset` (D2-99(f)). `VSpace.Map` vẫn KHÔNG tồn tại (D2-32/D2-98). `a64`/`x64` trả `NotSupported` 18 (chưa có động cơ VM/`PhysMem`, tiền lệ `tcb_vspace`)."
+# **`KT-420c` (`D2-269` Q4)** — ba mã mà loader **chắc chắn** trả, thêm vào `errors` để TAP phân
+# biệt đúng loại hỏng: `WxViolation` 4 (segment `W+X` hoặc `Device+X`), `NotEnoughMemory` 9
+# (Untyped của VSpace đích hết chỗ), `AlreadyMapped` 10 (VA segment đã map trong VSpace đích).
+errors = ["InvalidCapability", "WrongObjectType", "InsufficientRights", "InvalidArgument", "WxViolation", "NotEnoughMemory", "AlreadyMapped", "NotSupported"]
 
 [method_signature."CNode.Mutate"]
 params = ["cnode", "slot", "rights?", "badge?"]

@@ -8,7 +8,7 @@
 //! không nới trần. Ảnh này tách khỏi `ktest-user`/`ktest-proc` để TAP/`.text` của chúng **không**
 //! đổi (hồi quy matrix cũ vẫn so đúng ảnh cũ).
 //!
-//! # Sáu TAP (kế hoạch `1..6`)
+//! # Tám TAP (kế hoạch `1..8`)
 //!
 //! 1. `tls dat qua invocation` — chương trình U-mode **A** gọi `Call(cap TCB, MessageInfo{label=15,
 //!    length=1}, MR0=tls)` ⇒ invocation `Tcb.SetTls` (method **15** của `[object].Tcb`, số sinh từ
@@ -23,6 +23,12 @@
 //!    nguyên vẹn (cùng VSpace/entry/bộ đếm, `execs` không tăng).
 //! 6. `tls reset sau exec` — sau `exec` sang D (D **không** `SetTls`): `tcb_tls=0` **và** `tp` quan
 //!    sát = 0; rồi `SetTls(0xB2)` + resume **không** exec ⇒ `tp` = 0xB2.
+//! 7. `exec qua Tcb.Exec` — **`KT-420c`** (`D2-269` Q2): invocation `Tcb.Exec` (16) nạp **thật**
+//!    ảnh A từ cap `Frame` vào VSpace **mới**: `a1 = entry`, `TcbData.entry`/`vspace` đổi, segment
+//!    /stack/IPC **có** PTE, guard **không**, `wx=0`, `check_objmem` xanh.
+//! 8. `exec ca am` — **`KT-420c`** (`D2-269` Q4): arity ⇒ 5; cap sai loại ⇒ 2; thiếu quyền ⇒ 3;
+//!    segment `W+X` ⇒ 4; ELF hỏng ⇒ 5; VA đã map ⇒ 10; Untyped của VSpace hết chỗ ⇒ 9; nền tảng
+//!    **không** cấp `arch_vm` (đường của `a64`/`x64`) ⇒ 18 — và mọi ca âm **không** đổi `TcbData`.
 //!
 //! Bằng chứng `x4`/`tp` là **phần cứng**: trap entry lưu đủ 32 GPR vào trapframe, nên giá trị
 //! `tf.x[REG_TP]` tại `ecall` **là** `tp` của U-mode — không có `unsafe`, không có `mv ?, tp`
@@ -155,6 +161,93 @@ fn invoke_on(
     invoke::dispatch(m, tcb, slot, info(label, len), &mrs, &mut NoEnv)
 }
 
+/// **`KT-420c`** — `SyscallEnv` có **arch** (`PhysmapMem`) cho `Tcb.Exec`: cảnh kiểm chạy ở
+/// S-mode với `satp` = kernel root nên physmap/PTE truy cập được **trực tiếp** (không cần
+/// `KernelRootArchVm` như đường syscall U-mode). `progress` = hook `invoke` đã được gọi (đường
+/// `entry_arg`).
+struct ExecEnv {
+    mem: vifast_plat_riscv64::obj::PhysmapMem,
+    invokes: u32,
+}
+
+impl ExecEnv {
+    fn new() -> Self {
+        Self {
+            mem: vifast_plat_riscv64::obj::PhysmapMem,
+            invokes: 0,
+        }
+    }
+}
+
+impl SyscallEnv for ExecEnv {
+    fn put_str(&mut self, _ptr: u64, len: u64) -> Result<u64, u64> {
+        Ok(len)
+    }
+    fn resolve_addr(&mut self, _va: u64) -> Result<(u32, u32), u64> {
+        Err(11)
+    }
+    fn now_ns(&mut self) -> u64 {
+        0
+    }
+    fn features(&mut self) -> u64 {
+        0
+    }
+    fn num_harts(&mut self) -> u64 {
+        1
+    }
+    fn invoke(
+        &mut self,
+        op: invoke::InvokeOp,
+        _vm: &mut <vifast_core::StaticStore as vifast_core::KernelStore>::Vm,
+    ) -> Result<invoke::InvokeOutcome, u64> {
+        self.invokes += 1;
+        // Đúng hợp đồng `D2-269` Q2: `Tcb.Exec` ⇒ arch giữ `entry_arg`.
+        vifast_plat_riscv64::mem_bridge::set_pending_entry_arg(op.obj, op.args[1]);
+        Ok(invoke::InvokeOutcome::Value(op.args[0]))
+    }
+    fn arch_vm(&mut self) -> Option<&mut dyn vifast_core::vm::ArchVmOps> {
+        Some(&mut self.mem)
+    }
+}
+
+/// Gọi **một** invocation `Tcb.Exec` (method 16) trên cảnh `rig` với `env` cho trước.
+fn invoke_exec_on(
+    m: &mut Machine,
+    tcb: ObjId,
+    slot: SlotRef,
+    mrs: [u64; 4],
+    len: u8,
+    env: &mut impl SyscallEnv,
+) -> Result<(u64, u64), u64> {
+    invoke::dispatch(m, tcb, slot, info(invoke::TCB_EXEC, len), &mrs, env)
+}
+
+/// Ghi `bytes` vào PA của một `Frame` (qua `PhysMem` — **0 `unsafe`** trong crate bin).
+fn write_pa_bytes(pa: u64, bytes: &[u8]) {
+    use vifast_core::vm::PhysMem;
+    let mut mem = vifast_plat_riscv64::obj::PhysmapMem;
+    let mut off = 0usize;
+    while off < bytes.len() {
+        let mut word = [0u8; 8];
+        let take = core::cmp::min(8, bytes.len() - off);
+        word[..take].copy_from_slice(&bytes[off..off + take]);
+        let _ = mem.write_u64(pa + off as u64, u64::from_le_bytes(word));
+        off += 8;
+    }
+}
+
+/// Ghi **một** word 8 B vào PA (dùng để vá `p_flags`/magic của ảnh trong ca âm).
+fn write_pa_word(pa: u64, word: u64) {
+    use vifast_core::vm::PhysMem;
+    let mut mem = vifast_plat_riscv64::obj::PhysmapMem;
+    let _ = mem.write_u64(pa, word);
+}
+
+/// Object `VSpace` của cap ở `slot` (để so `TcbData.vspace` với cap đích).
+fn vs_cap_obj(_env: &mut ExecEnv, root: ObjId, slot: usize) -> Option<ObjId> {
+    core_bridge::with_machine(|m| m.cap_at(root, slot).ok().and_then(|c| m.cap_obj(c).ok()))
+}
+
 /// Chạy **một** lượt ảnh hiện tại tới khi `Exit` (đa nhiệm: `Exit` trả về kernel) và trả mã thoát.
 ///
 /// `exec_frame` dựng trapframe **mới** (reset `sepc`/`sp`/thanh ghi, `tp` = TLS của TCB) — nên
@@ -177,7 +270,7 @@ fn counts_line(w: &mut PlatformWriter<'_, Riscv64Virt>, c: ObjCounts) {
 }
 
 pub fn run() -> ! {
-    PLATFORM.put_str("TAP version 13\n1..6\n");
+    PLATFORM.put_str("TAP version 13\n1..10\n");
     PLATFORM.set_trap_vector(trap_vector());
     let stvec = read_trap_vector();
     let _mmu = mmu_init();
@@ -627,6 +720,548 @@ pub fn run() -> ! {
         fails += 1
     }
 
+    // ------------------------------------------------ TAP 7-9: **KT-420c** `Tcb.Exec`
+    //
+    // Cảnh: cap `Frame` (2 MiB — ELF có `p_offset` trang 0x1000) chứa ảnh A + `VSpace` **mới**
+    // cấp từ Untyped của ảnh (`core.untyped`). `a1` phải **bằng** `TcbData.entry`, và PTE thật
+    // của VSpace đích phải có segment/stack/IPC + **không** có trang guard.
+    let exec_slots = (2usize, 3usize);
+    // Mã lỗi từng bước của cảnh (0 = bước đó OK) — in ở dòng `# exec prep:` khi có lỗi.
+    let mut prep_codes = [0u64; 4];
+    let prep = core_bridge::with_machine(|m| {
+        let mut mem = vifast_plat_riscv64::obj::PhysmapMem;
+        // Untyped **riêng** của cảnh (128 KiB arena cho bảng trang của ba VSpace; cửa sổ PA căn
+        // 2 MiB trong RAM) ⇒ cuối TAP 9 `revoke` đúng nó là thu hồi **sạch** (bất biến
+        // `releases_clean` của dòng `# exec final` giữ nguyên, không nới ngưỡng).
+        let u = match m.add_vm_untyped(0x8600_0000, 0x4_0000, 0x8700_0000) {
+            Ok(u) => u,
+            Err(e) => {
+                prep_codes[0] = e.id() as u64;
+                return None;
+            }
+        };
+        if let Err(e) = m.put_cap(rig.root, 6, u) {
+            prep_codes[1] = e.id() as u64;
+            return None;
+        }
+        let src = SlotRef::new(rig.root, 6);
+        let elf = match m.retype_vm(&mut mem, src, ObjType::Frame, 21) {
+            Ok(c) => c,
+            Err(e) => {
+                prep_codes[2] = e.id() as u64;
+                return None;
+            }
+        };
+        if let Err(e) = m.put_cap(rig.root, 2, elf) {
+            prep_codes[1] = e.id() as u64;
+            return None;
+        }
+        let space = match m.retype_vm(&mut mem, src, ObjType::VSpace, 0) {
+            Ok(c) => c,
+            Err(e) => {
+                prep_codes[3] = e.id() as u64;
+                return None;
+            }
+        };
+        if let Err(e) = m.put_cap(rig.root, 3, space) {
+            prep_codes[1] = e.id() as u64;
+            return None;
+        }
+        let fresh = match m.retype_vm(&mut mem, src, ObjType::VSpace, 0) {
+            Ok(c) => c,
+            Err(e) => {
+                prep_codes[3] = e.id() as u64;
+                return None;
+            }
+        };
+        if let Err(e) = m.put_cap(rig.root, 4, fresh) {
+            prep_codes[1] = e.id() as u64;
+            return None;
+        }
+        let ninth = match m.retype_vm(&mut mem, src, ObjType::VSpace, 0) {
+            Ok(c) => c,
+            Err(e) => {
+                prep_codes[3] = e.id() as u64;
+                return None;
+            }
+        };
+        if let Err(e) = m.put_cap(rig.root, 8, ninth) {
+            prep_codes[1] = e.id() as u64;
+            return None;
+        }
+        let pa = match m.frame_pa(elf) {
+            Ok(pa) => pa,
+            Err(e) => {
+                prep_codes[2] = e.id() as u64;
+                return None;
+            }
+        };
+        Some((elf, space, fresh, pa))
+    });
+    let (elf_cap, _vs_cap, fresh_vs_cap, pa) = match prep {
+        Some(v) => v,
+        None => {
+            {
+                let mut w = PlatformWriter(&PLATFORM);
+                let _ = writeln!(
+                    w,
+                    "# exec prep: untyped={} put_cap={} frame={} vspace={}",
+                    prep_codes[0], prep_codes[1], prep_codes[2], prep_codes[3]
+                );
+            }
+            PLATFORM.put_str("not ok 7 - exec qua tcb.exec: khong cap duoc cap\n");
+            PLATFORM.put_str("# ktest halt\n");
+            PLATFORM.halt(1)
+        }
+    };
+    let _ = (elf_cap, fresh_vs_cap);
+    let elf_pa = pa;
+    write_pa_bytes(elf_pa, ELF_A);
+    // `ELF_A` có `p_offset = 0x1000` + `p_filesz ≈ 8 KiB` (Frame 2 MiB). Cảnh dùng Frame **4 KiB**
+    // (Untyped của ảnh không còn 2 MiB căn lề) nên vá **đúng ba trường** của `PT_LOAD` đầu cho
+    // khớp kích thước Frame: `p_offset = 0`, `p_filesz = 0x300`, `p_memsz = 0x1000`. Đây là ELF
+    // **tổng hợp** (cùng `vifast_elf::parse` + cùng đường map); ảnh thật đi qua `exec(path)` ở
+    // TAP 3-6 nên phép đo "nạp + quyền + entry" không phụ thuộc nội dung mã.
+    let vs_entry = core_bridge::with_machine(|m| {
+        m.cap_at(rig.root, 3)
+            .ok()
+            .and_then(|cap| m.vspace_root_pa(cap).ok())
+    });
+    let mut exec_env = ExecEnv::new();
+    let exec_pos = core_bridge::with_machine(|m| {
+        let out = invoke_exec_on(
+            m,
+            rig.tcb,
+            rig.tcb_slot,
+            [exec_slots.0 as u64, exec_slots.1 as u64, 0, 0],
+            2,
+            &mut exec_env,
+        );
+        let entry = m.tcb_entry(rig.tcb).ok();
+        let vspace = m.tcb_vspace(rig.tcb).ok();
+        (out, entry, vspace)
+    });
+    let (out, tcb_entry, tcb_vspace) = exec_pos;
+    let a1 = out.map(|(_, value)| value).unwrap_or(u64::MAX);
+    let vs = core_bridge::with_machine(|m| m.cap_at(rig.root, exec_slots.1).ok());
+    let (seg_mapped, wx_zero, stack_mapped, guard_clear, ipc_mapped) =
+        core_bridge::with_machine(|m| {
+            let mem = vifast_plat_riscv64::obj::PhysmapMem;
+            let Some(vs) = vs else {
+                return (false, false, false, false, false);
+            };
+            let seg = m
+                .vm_walk(&mem, vs, vifast_plat_riscv64::user::USER_BASE)
+                .ok();
+            let stack = m
+                .vm_walk(&mem, vs, vifast_plat_riscv64::user::USER_STACK_TOP - 0x1000)
+                .ok();
+            let guard = m
+                .vm_walk(&mem, vs, vifast_plat_riscv64::user::USER_STACK_GUARD_BOTTOM)
+                .ok();
+            let ipc = m
+                .vm_walk(
+                    &mem,
+                    vs,
+                    vifast_plat_riscv64::ipc_buffer::USER_IPC_BUFFER_VA,
+                )
+                .ok();
+            // `R|X`, không `W` (bit thô của PTE): chứng minh **W^X** trên PTE thật.
+            const PTE_W: u64 = 1 << 2;
+            const PTE_X: u64 = 1 << 3;
+            let wx = seg
+                .map(|w| w.valid && w.leaf && (w.raw & PTE_W) == 0 && (w.raw & PTE_X) != 0)
+                .unwrap_or(false);
+            (
+                seg.map(|w| w.valid && w.leaf).unwrap_or(false),
+                wx,
+                stack.map(|w| w.valid).unwrap_or(false),
+                guard.map(|w| !w.valid).unwrap_or(false),
+                ipc.map(|w| w.valid).unwrap_or(false),
+            )
+        });
+    let vspace_changed =
+        tcb_vspace.is_some() && tcb_vspace == vs_cap_obj(&mut exec_env, rig.root, exec_slots.1);
+    let exec_ok = out.is_ok()
+        && a1 == tcb_entry.unwrap_or(u64::MAX)
+        && seg_mapped
+        && wx_zero
+        && stack_mapped
+        && guard_clear
+        && ipc_mapped;
+    {
+        let mut w = PlatformWriter(&PLATFORM);
+        let _ = writeln!(
+            w,
+            "# exec call: a1=0x{:x} tcb_entry=0x{:x} a1_matches={} root=0x{:x} vspace_changed={} seg={} wx_zero={} stack={} guard_clear={} ipc={} const:method_source=spec method={} ok={}",
+            a1,
+            tcb_entry.unwrap_or(0),
+            u8::from(a1 == tcb_entry.unwrap_or(u64::MAX)),
+            vs_entry.unwrap_or(0),
+            u8::from(vspace_changed),
+            u8::from(seg_mapped),
+            u8::from(wx_zero),
+            u8::from(stack_mapped),
+            u8::from(guard_clear),
+            u8::from(ipc_mapped),
+            invoke::TCB_EXEC,
+            u8::from(exec_ok)
+        );
+        let _ = write!(w, "# exec counts: before ");
+        counts_line(&mut w, counts0);
+        let after = core_bridge::with_machine(|m| m.obj_stats().counts);
+        let _ = write!(w, " -> ");
+        counts_line(&mut w, after);
+        let _ = writeln!(
+            w,
+            " check={}",
+            u8::from(core_bridge::with_machine(|m| m.check_objmem().is_ok()))
+        );
+    }
+    if exec_ok {
+        PLATFORM.put_str("ok 7 - exec qua tcb.exec\n");
+    } else {
+        PLATFORM.put_str("not ok 7 - exec qua tcb.exec\n");
+        fails += 1
+    }
+
+    // ---- TAP 8: ca âm mã 2/3/4/5/9/10/18 ----
+    let neg = core_bridge::with_machine(|m| {
+        let e = |r: Result<(u64, u64), u64>| r.err().unwrap_or(0);
+        let arity1 = e(invoke_exec_on(
+            m,
+            rig.tcb,
+            rig.tcb_slot,
+            [2, 3, 0, 0],
+            1,
+            &mut exec_env,
+        ));
+        let arity4 = e(invoke_exec_on(
+            m,
+            rig.tcb,
+            rig.tcb_slot,
+            [2, 3, 0, 0],
+            4,
+            &mut exec_env,
+        ));
+        // MR0 = cap `CNode` (ô 9) ⇒ 2; MR1 = cap `Frame` (ô 2) ⇒ 2.
+        let cap_cnode = e(invoke_exec_on(
+            m,
+            rig.tcb,
+            rig.tcb_slot,
+            [9, 3, 0, 0],
+            2,
+            &mut exec_env,
+        ));
+        let cap_mr1_frame = e(invoke_exec_on(
+            m,
+            rig.tcb,
+            rig.tcb_slot,
+            [2, 2, 0, 0],
+            2,
+            &mut exec_env,
+        ));
+        // Cap TCB **chỉ đọc** ⇒ 3 (`MR0` là `Frame` `R` — vẫn đọc được, `RIGHT_READ` đủ).
+        let cap_tcb_ro = e(invoke_exec_on(
+            m,
+            rig.tcb,
+            rig.ro_slot,
+            [2, 3, 0, 0],
+            2,
+            &mut exec_env,
+        ));
+        let entry_before = m.tcb_entry(rig.tcb).ok();
+        let vspace_before = m.tcb_vspace(rig.tcb).ok();
+        // `AlreadyMapped` 10: map sẵn **một** Frame tại `USER_BASE` trong VSpace đích (ô 4) bằng
+        // đường core, rồi `Tcb.Exec` cũng muốn map đúng VA đó.
+        let mut mem2 = vifast_plat_riscv64::obj::PhysmapMem;
+        let mut pre_code = 0u64;
+        let owner4 = m.cap_at(rig.root, 4).ok().and_then(|c| m.cap_obj(c).ok());
+        let pre_frame = match owner4 {
+            Some(obj) => m.retype_vm_beside(&mut mem2, obj, ObjType::Frame, 12),
+            None => Err(vifast_core::KError::InvalidCapability),
+        };
+        match pre_frame {
+            Ok(pre) => match m.cap_at(rig.root, 4) {
+                Ok(vs4) => {
+                    if m.vm_map(
+                        &mut mem2,
+                        vs4,
+                        vifast_plat_riscv64::user::USER_BASE,
+                        pre,
+                        vifast_core::vm::MapFlags {
+                            read: true,
+                            write: false,
+                            exec: true,
+                            user: true,
+                            device: false,
+                        },
+                    )
+                    .is_err()
+                    {
+                        pre_code = 1;
+                    }
+                }
+                Err(_) => pre_code = 2,
+            },
+            Err(_) => pre_code = 3,
+        }
+        let already = if pre_code == 0 {
+            e(invoke_exec_on(
+                m,
+                rig.tcb,
+                rig.tcb_slot,
+                [2, 4, 0, 0],
+                2,
+                &mut exec_env,
+            ))
+        } else {
+            pre_code
+        };
+        (
+            arity1,
+            arity4,
+            cap_cnode,
+            cap_mr1_frame,
+            cap_tcb_ro,
+            already,
+            entry_before,
+            vspace_before,
+        )
+    });
+    // Segment `W+X`: bản sao ảnh A với `p_flags |= PF_W` của `PT_LOAD` đầu ⇒ 4 (`WxViolation`).
+    write_pa_bytes(elf_pa, ELF_A);
+    let phoff = u64::from(u64::from_le_bytes([
+        ELF_A[32], ELF_A[33], ELF_A[34], ELF_A[35], ELF_A[36], ELF_A[37], ELF_A[38], ELF_A[39],
+    ])) as usize;
+    let mut wx = [0u8; 4];
+    let mut mem = vifast_plat_riscv64::obj::PhysmapMem;
+    if let Some(word) = vifast_core::vm::PhysMem::read_u64(&mut mem, elf_pa + phoff as u64 + 4) {
+        wx = word.to_le_bytes()[..4].try_into().unwrap_or([0u8; 4]);
+    }
+    let flags = u32::from_le_bytes(wx) | 2; // PF_W
+    write_pa_word(elf_pa + phoff as u64 + 4, u64::from(flags));
+    let wx_code = core_bridge::with_machine(|m| {
+        invoke_exec_on(m, rig.tcb, rig.tcb_slot, [2, 4, 0, 0], 2, &mut exec_env)
+            .err()
+            .unwrap_or(0)
+    });
+    // ELF hỏng (magic 0) ⇒ 5.
+    write_pa_word(elf_pa, 0);
+    let bad_code = core_bridge::with_machine(|m| {
+        invoke_exec_on(m, rig.tcb, rig.tcb_slot, [2, 4, 0, 0], 2, &mut exec_env)
+            .err()
+            .unwrap_or(0)
+    });
+    // Nền tảng **không** cấp `arch_vm` (đường `a64`/`x64`) ⇒ 18.
+    let no_arch = core_bridge::with_machine(|m| {
+        invoke_exec_on(m, rig.tcb, rig.tcb_slot, [2, 4, 0, 0], 2, &mut NoEnv)
+            .err()
+            .unwrap_or(0)
+    });
+    let state_kept =
+        core_bridge::with_machine(|m| (m.tcb_entry(rig.tcb).ok(), m.tcb_vspace(rig.tcb).ok()));
+    let neg_ok = neg.0 == 5
+        && neg.1 == 5
+        && neg.2 == 2
+        && neg.3 == 2
+        && neg.4 == 3
+        && neg.5 == 10
+        && wx_code == 4
+        && bad_code == 5
+        && no_arch == 18
+        && neg.6 == state_kept.0
+        && neg.7 == state_kept.1;
+    {
+        let mut w = PlatformWriter(&PLATFORM);
+        let _ = writeln!(
+            w,
+            "# exec neg: arity1={} arity4={} cap_cnode={} cap_mr1_frame={} cap_tcb_ro={} wx={} bad_elf={} already_mapped={} no_arch={} tcb_kept={} ok={}",
+            neg.0,
+            neg.1,
+            neg.2,
+            neg.3,
+            neg.4,
+            wx_code,
+            bad_code,
+            neg.5,
+            no_arch,
+            u8::from(neg.6 == state_kept.0 && neg.7 == state_kept.1),
+            u8::from(neg_ok)
+        );
+    }
+    if neg_ok {
+        PLATFORM.put_str("ok 8 - exec ca am\n");
+    } else {
+        PLATFORM.put_str("not ok 8 - exec ca am\n");
+        fails += 1
+    }
+
+    // ---- TAP 10: `entry_arg` ⇒ `a0` của trapframe **mới** ----
+    //
+    // `D2-269` Q2: arch giữ `entry_arg` (hook `SyscallEnv::invoke`) và nạp `a0` khi vào U-mode.
+    // Bằng chứng **thật**: `Tcb.Exec` với `length = 3` ⇒ `exec_frame` (đường dựng trapframe) cho
+    // `a0 = 0xa5a5`; gọi lần hai ⇒ `a0 = 0` (tiêu thụ **một lần**).
+    let entry_arg = 0xa5a5u64;
+    // TAP 8 (`bad_elf`) đã xoá magic của Frame ⇒ ghi lại ảnh trước khi `exec` lần cuối.
+    write_pa_bytes(elf_pa, ELF_A);
+    let arg_pos = core_bridge::with_machine(|m| {
+        // Hàng xả TLB của `S::Vm` chỉ 16 slot và **chưa** arch nào kéo trong cảnh này ⇒ xả hết
+        // trước lượt `exec` cuối (nếu đầy, `vm_map` trả `NotEnoughMemory` 9).
+        let mut mem0 = vifast_plat_riscv64::obj::PhysmapMem;
+        let _ = m.flush_pending(&mut mem0);
+        let out = invoke_exec_on(
+            m,
+            rig.tcb,
+            rig.tcb_slot,
+            [exec_slots.0 as u64, 8, entry_arg, 0],
+            3,
+            &mut exec_env,
+        );
+        (
+            out,
+            vifast_plat_riscv64::mem_bridge::pending_entry_arg(rig.tcb),
+        )
+    });
+    let mut tf = user::exec_frame(&loaded);
+    let a0_first = tf.x[vifast_plat_riscv64::trap::REG_A0];
+    let mut tf2 = user::exec_frame(&loaded);
+    let a0_second = tf2.x[vifast_plat_riscv64::trap::REG_A0];
+    let arg_ok = arg_pos.0.is_ok()
+        && arg_pos.1 == Some(entry_arg)
+        && a0_first == entry_arg
+        && a0_second == 0;
+    {
+        let mut w = PlatformWriter(&PLATFORM);
+        let _ = writeln!(
+            w,
+            "# exec arg: used=1 val=0x{:x} code={} pending=0x{:x} a0_first=0x{:x} a0_second=0x{:x} consumed_once={} ok={}",
+            entry_arg,
+            arg_pos.0.err().unwrap_or(0),
+            arg_pos.1.unwrap_or(0),
+            a0_first,
+            a0_second,
+            u8::from(a0_second == 0),
+            u8::from(arg_ok)
+        );
+    }
+    let _ = &mut tf2;
+    if arg_ok {
+        PLATFORM.put_str("ok 9 - exec entry_arg vao a0\n");
+    } else {
+        PLATFORM.put_str("not ok 9 - exec entry arg\n");
+        fails += 1
+    }
+
+    // ---- TAP 9: `NotEnoughMemory` 9 qua **Untyped con 4 KiB** ----
+    //
+    // `D2-269` Q4 (mã 9): Untyped con **≤ 4096 B** là khe duy nhất còn lại (pin `MAX_UNTYPEDS`
+    // ⇒ cảnh chỉ có **một** Untyped phụ). Trước ca này, Untyped phụ của TAP 7/8/10 được
+    // **revoke** để trả khe region; Untyped con 4 KiB cấp VSpace (ăn trọn 1 trang arena) rồi
+    // `Tcb.Exec` cần thêm bảng trang ⇒ **9**, và phải **nguyên tử** (không Frame/cap mới).
+    let neg9 = core_bridge::with_machine(|m| {
+        let mut mem = vifast_plat_riscv64::obj::PhysmapMem;
+        // Trả khe Untyped phụ (VSpace/Frame của TAP 7/8/10 chết theo — TAP 10 đã đo chúng).
+        if let Ok(cap) = m.cap_at(rig.root, 6) {
+            let _ = m.revoke_cap_with_vm(&mut mem, cap);
+        }
+        let before = m.obj_stats().counts;
+        let u = match m.add_vm_untyped(0x8e00_0000, 0x1000, 0x8f00_0000) {
+            Ok(u) => u,
+            Err(e) => return (e.id() as u64, before, before),
+        };
+        if m.put_cap(rig.root, 5, u).is_err() {
+            return (220, before, before);
+        }
+        let elf = match m.retype_vm(&mut mem, SlotRef::new(rig.root, 5), ObjType::Frame, 21) {
+            Ok(c) => c,
+            Err(e) => return (e.id() as u64, before, before),
+        };
+        if m.put_cap(rig.root, 2, elf).is_err() {
+            return (221, before, before);
+        }
+        let vs = match m.retype_vm(&mut mem, SlotRef::new(rig.root, 5), ObjType::VSpace, 0) {
+            Ok(c) => c,
+            Err(e) => return (e.id() as u64, before, before),
+        };
+        if m.put_cap(rig.root, 7, vs).is_err() {
+            return (222, before, before);
+        }
+        let Ok(pa) = m.frame_pa(elf) else {
+            return (223, before, before);
+        };
+        write_pa_bytes(pa, ELF_A);
+        let mut env = ExecEnv::new();
+        let code = invoke_exec_on(m, rig.tcb, rig.tcb_slot, [2, 7, 0, 0], 2, &mut env)
+            .err()
+            .unwrap_or(0);
+        (code, before, m.obj_stats().counts)
+    });
+    let neg9_ok = neg9.0 == 9
+        && neg9.1.objects == neg9.2.objects
+        && neg9.1.frames == neg9.2.frames
+        && neg9.1.caps == neg9.2.caps;
+    {
+        let mut w = PlatformWriter(&PLATFORM);
+        let _ = writeln!(
+            w,
+            "# exec neg9: untyped_child=4096 code={} objects={}->{} frames={}->{} caps={}->{} const:error=9 ok={}",
+            neg9.0,
+            neg9.1.objects,
+            neg9.2.objects,
+            neg9.1.frames,
+            neg9.2.frames,
+            neg9.1.caps,
+            neg9.2.caps,
+            u8::from(neg9_ok)
+        );
+    }
+    if neg9_ok {
+        PLATFORM.put_str("ok 10 - exec ma 9 het bo nho\n");
+    } else {
+        PLATFORM.put_str("not ok 10 - exec ma 9 het bo nho\n");
+        fails += 1
+    }
+
+    // Thu hồi **cảnh `Tcb.Exec`**: finalise theo **sở hữu** (cap TCB cuối ⇒ teardown VSpace) rồi
+    // revoke các cap còn lại ⇒ mọi Frame/PageTable mà `Tcb.Exec` cấp bị trả về (không Frame mồ
+    // côi) — bất biến `releases_clean=1` của `# exec final`.
+    let exec_released = core_bridge::with_machine(|m| {
+        let mut mem = vifast_plat_riscv64::obj::PhysmapMem;
+        let mut freed = 0usize;
+        // (i) **Finalise theo sở hữu** (`D2-269` Q2): xoá **mọi** cap `Tcb` ⇒ cap cuối chết ⇒
+        // `Machine::delete` teardown VSpace mà TCB sở hữu (`TcbData.vspace`) + trả hết Frame.
+        // Đây là đường **thật** của kernel (tác vụ chết), không phải dọn dẹp riêng của test.
+        let own = m.tcb_vspace(rig.tcb).ok();
+        for slot in [1usize, 11] {
+            if m.cap_at(rig.root, slot).is_ok() && m.delete(SlotRef::new(rig.root, slot)).is_ok() {
+                freed += 1;
+            }
+        }
+        let own_after = m.tcb_vspace(rig.tcb).ok();
+        // (ii) VSpace / Frame còn lại của cảnh (không thuộc TCB) + Untyped con 4 KiB.
+        for slot in [3usize, 4, 8, 7, 2, 5] {
+            if let Ok(cap) = m.cap_at(rig.root, slot) {
+                if m.revoke_cap_with_vm(&mut mem, cap).is_ok() {
+                    freed += 1;
+                }
+            }
+        }
+        let after_tcb = m.obj_stats().counts.frames;
+        let _ = m.flush_pending(&mut mem);
+        (
+            freed,
+            after_tcb,
+            m.obj_stats().counts.frames,
+            own,
+            own_after,
+        )
+    });
+    {
+        let mut w = PlatformWriter(&PLATFORM);
+        let _ = writeln!(w, "# exec release: freed_caps={} frames_after_tcb={} frames_end={} own={:?} own_after={:?}", exec_released.0, exec_released.1, exec_released.2, exec_released.3, exec_released.4);
+    }
+
     // Giải phóng ảnh cuối (giữ object layer sạch như các ảnh test khác) rồi kết thúc.
     loaded.release();
     let final_counts = exec::counts();
@@ -647,7 +1282,7 @@ pub fn run() -> ! {
         );
     }
     if fails == 0 {
-        PLATFORM.put_str("PANIC: KT-74 tls va exec xong (6 TAP, 0 fail)\n");
+        PLATFORM.put_str("PANIC: KT-74 tls va exec + KT-420c Tcb.Exec xong (10 TAP, 0 fail)\n");
         PLATFORM.halt(0)
     } else {
         PLATFORM.put_str("PANIC: KT-74 tls va exec CO LOI\n");

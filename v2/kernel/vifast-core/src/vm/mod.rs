@@ -379,6 +379,33 @@ pub enum FlushRequest {
     All,
 }
 
+/// **`KT-420c` (`D2-269` Q2)** — bố cục **ảnh user** của một arch, đủ để core nạp ELF cho
+/// `Tcb.Exec` **mà không phải biết arch nào** (AGENTS §4.8: cấm `cfg` theo arch) và **không** chép
+/// hằng của arch vào core.
+///
+/// Vì sao core cần: `Tcb.Exec` chạy **trong** `Machine` (một cây Cap/MDB, `D2-268`) nên phần
+/// *cấp Frame + map* thuộc core; nhưng `vifast_elf::parse_metadata` đòi `e_machine` + cửa sổ
+/// user, còn stack/IPC buffer là bố cục **của arch**. Arch khai **một** giá trị (hằng `const`
+/// trong `arch_vm.rs`), core đọc qua [`ArchVmOps::user_image`] — một nguồn sự thật, không lệch.
+///
+/// `None` ⇔ arch chưa có bố cục user (aarch64/x86_64 hôm nay, host test) ⇒ `Tcb.Exec` trả
+/// `NotSupported` **18** (fail-closed, cùng tiền lệ `tcb_vspace`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UserImageLayout {
+    /// `e_machine` hợp lệ của ELF (`vifast_elf::parse*`) — riscv64: `243` (`EM_RISCV`).
+    pub elf_machine: u16,
+    /// Đáy cửa sổ user (VA) — `vifast_elf` từ chối segment ngoài `[user_base, user_top)`.
+    pub user_base: u64,
+    /// Đỉnh cửa sổ user (VA, không thuộc cửa sổ).
+    pub user_top: u64,
+    /// Đỉnh stack user (SP khởi tạo của ảnh).
+    pub stack_top: u64,
+    /// Số byte stack user (bội số 4096; trang ngay dưới là **guard** không map).
+    pub stack_bytes: u64,
+    /// VA trang **IPC buffer** (cùng `[ipc_buffer]` của `spec/abi.toml`) — map `R|W|U|NX`, zero.
+    pub ipc_buffer_va: u64,
+}
+
 /// Truy cập bộ nhớ vật lý — phần `unsafe`/MMIO nằm ở arch (D2-17). Trả `None`/`false` thay vì
 /// panic để lỗi PTE trở thành [`ObjError::Corrupt`] (không bao giờ đọc rác).
 pub trait PhysMem {
@@ -407,6 +434,16 @@ pub trait ArchVmOps: PhysMem {
     fn flush(&mut self, req: FlushRequest);
     /// Alias truy cập được cho PA `pa` (`None` = ngoài cửa sổ physmap của arch; host: chính PA).
     fn physmap(&self, pa: u64) -> Option<u64>;
+
+    /// **`KT-420c` (`D2-269` Q2)** — bố cục ảnh user của arch (xem [`UserImageLayout`]).
+    ///
+    /// Mặc định `None` = arch **chưa** có bố cục user ⇒ `Tcb.Exec` trả `NotSupported` **18**,
+    /// fail-closed; mọi `impl ArchVmOps` cũ (host test, `vifast-sim`, a64/x64) **không phải
+    /// sửa** và giữ nguyên hành vi. riscv64 override bằng hằng `const` của chính nó
+    /// (`plat-riscv64/src/arch_vm.rs`) — core không chép hằng arch.
+    fn user_image(&self) -> Option<UserImageLayout> {
+        None
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -455,6 +492,14 @@ impl ArchVmOps for &mut dyn ArchVmOps {
 
     fn physmap(&self, pa: u64) -> Option<u64> {
         (**self).physmap(pa)
+    }
+
+    /// **`KT-420c`** — uỷ nhiệm **nguyên vẹn** (method **thứ năm**): thiếu dòng này, mọi lời gọi
+    /// qua `&mut dyn ArchVmOps` (đường `SyscallEnv::arch_vm`) thấy `None` **giả** ⇒ `Tcb.Exec`
+    /// trả `NotSupported` 18 sai dù arch thật có bố cục ảnh user (bẫy đã bắt được ở test host
+    /// `invoke_exec_tests::exec_nap_anh_va_tra_entry`).
+    fn user_image(&self) -> Option<UserImageLayout> {
+        (**self).user_image()
     }
 }
 

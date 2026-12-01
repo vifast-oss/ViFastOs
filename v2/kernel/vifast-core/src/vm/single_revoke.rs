@@ -416,6 +416,32 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         vs_idx: u8,
         asid: u16,
     ) -> Result<(), KError> {
+        let _ = arch;
+        self.vm_teardown_vspace_bare(vs_idx, asid)
+    }
+
+    /// **`KT-420c` (D2-269 Q2)** — teardown VSpace **theo `ObjId`** (không cap/arch) rồi giết cap
+    /// mồ côi: dùng khi **finalise TCB** hoặc `Tcb.Exec` **thay** ảnh (F4). Đã chết ⇒ `Ok(())`.
+    pub(crate) fn teardown_vspace_obj(&mut self, vspace: ObjId) -> Result<(), KError> {
+        if vspace == 0 {
+            return Ok(());
+        }
+        let idx = self.object_index(vspace)?;
+        if !self.vmo_alive(idx) || self.objects[idx].ty != ObjType::VSpace {
+            return Ok(());
+        }
+        let (vs_idx, _root, asid) = self.vm_vspace_of_index(idx)?;
+        if self.vm.vm_flushes() + 1 > self.vm.vm_flush_capacity() {
+            return Err(KError::NotEnoughMemory);
+        }
+        self.vm_teardown_vspace_bare(vs_idx, asid)?;
+        self.vm_kill_orphan_caps();
+        Ok(())
+    }
+
+    /// **`KT-420c`** — teardown **không cần arch** (chỉ chạm `S::Vm`: trả mapping/bảng 4 KiB + đẩy
+    /// **một** yêu cầu xả ASID). Đường **finalise TCB** chạy từ `delete` — nơi không có arch.
+    pub(crate) fn vm_teardown_vspace_bare(&mut self, vs_idx: u8, asid: u16) -> Result<(), KError> {
         let mut i = 0usize;
         while i < self.vm.vm_mappings() {
             let Some(map) = self.vm.vm_mapping(i) else {
@@ -456,6 +482,19 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             }
             i += 1;
         }
+        // **`KT-420c`** — trả PA cho Frame **do VSpace này** cấp: `A3.owner` (đặt bởi
+        // `retype_vm_beside`) + `maps == 0`; Frame của caller (`A3.owner = VS_NONE`) không đụng.
+        let mut i = 0usize;
+        while i < self.n_objects {
+            if self.vmo_alive(i)
+                && self.objects[i].ty == ObjType::Frame
+                && self.vm_a3(i).owner == vs_idx
+                && self.vm_a3(i).maps == 0
+            {
+                let _ = self.vm_free_frame(i);
+            }
+            i += 1;
+        }
         let vs_slot = usize::from(vs_idx);
         if vs_slot < self.n_objects && self.vmo_alive(vs_slot) {
             // Cap của VSpace/bảng lá do `revoke_children` (Untyped) hoặc `revoke_one_with_vm`
@@ -465,7 +504,6 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         if !self.vm.vm_push_flush_asid(asid) {
             return Err(KError::NotEnoughMemory);
         }
-        let _ = arch;
         Ok(())
     }
 

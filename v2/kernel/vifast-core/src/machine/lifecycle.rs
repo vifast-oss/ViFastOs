@@ -441,6 +441,21 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         if cap_ty == ObjType::Notification && self.object_alive(cap_obj) {
             self.drop_sched_binding_to_cap(cap, cap_obj);
         }
+        // **`KT-420c` (D2-269 Q2)** — cap `Tcb` **cuối cùng** chết ⇒ **finalise VSpace** mà TCB
+        // sở hữu (`TcbData.vspace`, đặt bởi `Tcb.Configure`/`Tcb.Exec`): unmap → trả bảng → trả
+        // PA rồi `vspace = 0`. Thiếu bước này, Frame do `Tcb.Exec` cấp sống mãi sau khi tác vụ
+        // chết (đo được ở `ktest-exec`: `# exec final … releases_clean=0`).
+        if cap_ty == ObjType::Tcb && self.object_alive(cap_obj) {
+            let mut live = 0usize;
+            for c in &self.caps[..self.n_caps] {
+                if c.alive() && c.ty == ObjType::Tcb && c.obj == cap_obj {
+                    live += 1;
+                }
+            }
+            if live == 0 {
+                self.tcb_finalise_vspace(cap_obj);
+            }
+        }
         // **`KT-419-fix`** — `IrqHandler` mất cap cuối ⇒ finalise ngay (gỡ binding + trả line).
         if cap_ty == ObjType::IrqHandler && self.object_alive(cap_obj) {
             let _ = self.finalise_irq_handler(cap_obj);

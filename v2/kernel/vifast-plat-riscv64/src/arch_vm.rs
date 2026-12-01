@@ -8,13 +8,26 @@
 //! (D2-17: `unsafe`/asm/MMIO chỉ ở `kernel/vifast-plat-*`). Nhờ đó core giữ
 //! `#![forbid(unsafe_code)]` và **không** biết physmap/`sfence.vma`.
 
-use vifast_core::vm::{ArchVmOps, FlushRequest, PhysMem};
+use vifast_core::vm::{ArchVmOps, FlushRequest, PhysMem, UserImageLayout};
 use vifast_pte::sv39::satp_sv39_asid;
 use vifast_pte::PTE_ENTRIES;
 
 use crate::mmu;
 use crate::obj::PhysmapMem;
 use crate::{debug_halt, Riscv64Virt};
+
+/// **`KT-420c` (`D2-269` Q2)** — **bố cục ảnh user** riscv64: một nguồn cho `Tcb.Exec` của core
+/// (`vifast_elf::parse_metadata` + stack + IPC buffer). Mọi hằng lấy từ `crate::user` /
+/// `crate::ipc_buffer` — **không** chép số tay (core không biết arch nào, `AGENTS §4.8`).
+#[cfg(feature = "user")]
+pub const USER_IMAGE: UserImageLayout = UserImageLayout {
+    elf_machine: crate::user::EM_RISCV,
+    user_base: crate::user::USER_BASE,
+    user_top: crate::user::USER_TOP,
+    stack_top: crate::user::USER_STACK_TOP,
+    stack_bytes: crate::user::USER_STACK_BYTES,
+    ipc_buffer_va: crate::ipc_buffer::USER_IPC_BUFFER_VA,
+};
 
 impl ArchVmOps for PhysmapMem {
     /// Đọc PTE thứ `index` của bảng 4 KiB tại `table_pa` — cùng cửa [`vifast_core::vm::PhysMem`]
@@ -48,6 +61,14 @@ impl ArchVmOps for PhysmapMem {
     /// `Corrupt` thay vì đọc/ghi rác).
     fn physmap(&self, pa: u64) -> Option<u64> {
         mmu::physmap_alias(pa)
+    }
+
+    /// **`KT-420c`** — riscv64 **có** bố cục ảnh user ⇒ `Tcb.Exec` cài thật (`a64`/`x64` giữ
+    /// `None` ⇒ `NotSupported` 18, `D2-269` Q2). Ảnh **không** có feature `user` (không có
+    /// U-mode) ⇒ `None`: fail-closed, không hứa `Tcb.Exec` khi không có U-mode.
+    #[cfg(feature = "user")]
+    fn user_image(&self) -> Option<UserImageLayout> {
+        Some(USER_IMAGE)
     }
 }
 
@@ -265,6 +286,12 @@ impl ArchVmOps for KernelRootArchVm {
 
     fn physmap(&self, pa: u64) -> Option<u64> {
         <PhysmapMem as ArchVmOps>::physmap(&self.mem, pa)
+    }
+
+    /// **`KT-420c`** — uỷ nhiệm **nguyên vẹn**: `Tcb.Exec` đọc bố cục ảnh qua đúng cửa
+    /// `KernelRootArchVm` trong syscall U-mode (nơi `satp` = root user).
+    fn user_image(&self) -> Option<UserImageLayout> {
+        <PhysmapMem as ArchVmOps>::user_image(&self.mem)
     }
 }
 

@@ -81,6 +81,11 @@ pub use vifast_user_abi::page::{
     ArenaState, Frame, FramePages, PageArena, PageSource, StaticPages, PAGE_SIZE,
 };
 
+/// **`KT-420c` (`D2-269` Q2/Q3)** — `exec_at()`: nạp ảnh ELF vào `VSpace` đích qua invocation
+/// `Tcb.Exec` (method 16). `exec(path)` (đọc tệp qua FS U-mode) để **`KT-422b`** — kernel không
+/// đọc tệp, nên chữ ký **chỉ** có cap `Frame`.
+pub mod exec;
+
 use core::fmt::{self, Write};
 
 use vifast_user_abi::{exit, init_ipc_buffer, put};

@@ -450,6 +450,10 @@ exec giu pid cspace
 exec chain 3 buoc
 exec that bai nguyen tu
 tls reset sau exec
+exec qua tcb.exec
+exec ca am
+exec entry_arg vao a0
+exec ma 9 het bo nho
 EOF
 }
 
@@ -759,6 +763,12 @@ EOF
 ^# exec chain: execs=3 pid=0 tcb=[0-9]+ exits=3,4,1 recycled=[1-9][0-9]* freed=[1-9][0-9]* objects=[0-9]+ frames=[0-9]+ caps=[0-9]+ .* frames_same=1 objects_same=1 caps_same=1 total=[0-9]+ ok=1$
 ^# exec atomic: path_err=NotFound elf_err=Elf vspace_same=1 entry_same=1 objects=[0-9]+ frames=[0-9]+ caps=[0-9]+ .* frames_same=1 objects_same=1 caps_same=1 execs_total=[0-9]+ ok=1$
 ^# tls reset: after_exec=0x0 observed=0 exit1=4 set=0xb2 observed2=0xb2 exit2=4 tcb_tls=0xb2 execs_total=[0-9]+ ok=1$
+^# exec call: a1=0x[0-9a-f]+ tcb_entry=0x[0-9a-f]+ a1_matches=1 root=0x[0-9a-f]+ vspace_changed=1 seg=1 wx_zero=1 stack=1 guard_clear=1 ipc=1 const:method_source=spec method=16 ok=1$
+^# exec counts: before objects=[0-9]+ frames=[0-9]+ caps=[0-9]+ .*-> objects=[0-9]+ frames=[0-9]+ caps=[0-9]+ .*check=1$
+^# exec neg: arity1=5 arity4=5 cap_cnode=2 cap_mr1_frame=2 cap_tcb_ro=3 wx=4 bad_elf=5 already_mapped=10 no_arch=18 tcb_kept=1 ok=1$
+^# exec arg: used=1 val=0xa5a5 code=0 pending=0xa5a5 a0_first=0xa5a5 a0_second=0x0 consumed_once=1 ok=1$
+^# exec neg9: untyped_child=4096 code=9 objects=[0-9]+->[0-9]+ frames=[0-9]+->[0-9]+ caps=[0-9]+->[0-9]+ const:error=9 ok=1$
+^# exec release: freed_caps=[0-9]+ frames_after_tcb=[0-9]+ frames_end=[0-9]+ own=Some\([0-9]+\) own_after=Some\(0\)$
 ^# exec final: c0 objects=[0-9]+ frames=[0-9]+ caps=[0-9]+ .* releases_clean=1 fail=0 execs_total=[0-9]+$
 EOF
             ;;
@@ -913,7 +923,7 @@ panic_allow_re() {
         ktest-proc) printf '%s' '^PANIC: u-mode fault scause=0xc stval=0x[0-9a-f]+ sepc=0x[0-9a-f]+ sstatus=0x[0-9a-f]+ from_u=1$' ;;
         ktest-vblk) printf '%s' '^PANIC: KT-72 vblk xong \(6 TAP, 0 fail\)$' ;;
         ktest-con) printf '%s' '^PANIC: KT-73 con xong \(5 TAP, 0 fail\)$' ;;
-        ktest-exec) printf '%s' '^PANIC: KT-74 tls va exec xong \(6 TAP, 0 fail\)$' ;;
+        ktest-exec) printf '%s' '^PANIC: KT-74 tls va exec \+ KT-420c Tcb.Exec xong \(10 TAP, 0 fail\)$' ;;
         ktest-ipc) printf '%s' '^PANIC: KT-329 ipc u-mode \+ mr buffer \+ tcb configure \+ cap transfer \+ configure full \+ tcb resume \+ configure vspace \+ tcb suspend \+ vspace clear \+ hai tcb \+ suspend defer xong \(11 TAP, 0 fail\)$' ;;
         ktest-netsrv) printf '%s' '^PANIC: KT-306 netping xong \(3 TAP, 0 fail\)$' ;;
         *) return 1 ;;

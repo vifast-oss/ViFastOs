@@ -81,7 +81,8 @@ fn danh_sach_trang_hep() {
     assert!(is_whitelisted(ObjType::Tcb, TCB_UNBIND_NOTIFICATION));
     assert!(!is_whitelisted(ObjType::Tcb, 1), "Tcb.SetFaultEp chưa cài");
     assert!(!is_whitelisted(ObjType::Tcb, 4), "Tcb.SetPriority chưa cài");
-    assert!(!is_whitelisted(ObjType::Tcb, vifast_abi::TCB_EXEC));
+    // **`KT-420c` (`D2-269` Q2)** — `Tcb.Exec` (16) **ĐÃ CÀI**: vào danh sách trắng.
+    assert!(is_whitelisted(ObjType::Tcb, vifast_abi::TCB_EXEC));
 }
 
 /// Số method `CNode` **khớp `spec/abi.toml`** `[object].CNode` — đọc từ spec sinh

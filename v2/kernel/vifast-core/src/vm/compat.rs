@@ -119,6 +119,89 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         self.retype_vm_from_cap(arch, src, ty, size_bits)
     }
 
+    /// **`KT-420c` (`D2-269` Q2)** — cấp object VM từ `Untyped` **đứng sau một object VM** (không
+    /// cần cap `Untyped` trong CSpace): nguồn là `Meta.untyped` của chính `owner` — đúng nguồn mà
+    /// động cơ dùng để cấp bảng trang cho VSpace ([`Self::vm_vspace_untyped`], `D2-266` Bẫy B).
+    ///
+    /// Dùng cho `Tcb.Exec`: Frame/trang của ảnh mới cấp từ `Untyped` **của VSpace đích** (thay vì
+    /// đòi tham số `Untyped` thứ tư — `D2-99(f)` cấm `Untyped+offset` trong chữ ký ABI).
+    ///
+    /// Fail-closed: `owner` sống và thuộc `{VSpace, PageTable, Frame}`; object **boot**
+    /// (`Meta.untyped == None`) ⇒ [`KError::IllegalOperation`]; Untyped chưa đăng ký bảng VM ⇒
+    /// cùng mã. Hết byte/slot ⇒ [`KError::NotEnoughMemory`]. Lỗi ⇒ **không** đổi object/byte/cap.
+    pub fn retype_vm_beside(
+        &mut self,
+        arch: &mut impl ArchVmOps,
+        owner: ObjId,
+        ty: ObjType,
+        size_bits: u32,
+    ) -> Result<CapId, KError> {
+        let cap = self.untyped_cap_of_object(owner)?;
+        let created = self.retype_vm_from_cap(arch, cap, ty, size_bits)?;
+        // **`KT-420c`** — đánh dấu **sở hữu** cho `Frame` do cửa này cấp: `A3.owner = <slot
+        // VSpace>` (trường đã có, `VmObjMeta` **không** đổi kích thước). Nhờ đó teardown của
+        // VSpace biết chính xác Frame nào **do nó** cấp để trả PA (`F4`), không đoán qua cap
+        // slot (cap nội bộ có thể bị tái dùng id). `PageTable` giữ nguyên nghĩa `owner` cũ.
+        if ty == ObjType::Frame {
+            if let (Ok(idx), Ok(f_obj)) = (self.object_index(owner), self.cap_obj(created)) {
+                if let (Ok((vs_idx, _, _)), Ok(f_idx)) =
+                    (self.vm_vspace_of_index(idx), self.object_index(f_obj))
+                {
+                    let mut a3 = self.vm_a3(f_idx);
+                    a3.owner = vs_idx;
+                    self.vm.vm_set_meta(f_idx, a3);
+                }
+            }
+        }
+        Ok(created)
+    }
+
+    /// Cap `Untyped` **sống** (có `RIGHT_WRITE`) của Untyped đứng sau object `owner` — cửa hẹp để
+    /// [`Self::retype_vm_beside`] dùng **đúng** thân `retype_vm_from_cap` (một nguồn ngữ nghĩa).
+    ///
+    /// `owner` phải là object VM **cấp từ Untyped** (không phải object boot/harness — chúng không
+    /// có nguồn byte để cấp thêm). Không tìm được cap sống (mọi cap của Untyped đã bị xoá) ⇒
+    /// [`KError::IllegalOperation`] — không tự dựng cap mới (`root_cap` có thể panic khi bảng đầy,
+    /// không dùng trong đường invocation).
+    pub fn untyped_cap_of_object(&self, owner: ObjId) -> Result<CapId, KError> {
+        if owner == 0 {
+            return Err(KError::WrongObjectType);
+        }
+        let idx = self.object_index(owner)?;
+        if !self.vmo_alive(idx) {
+            return Err(KError::InvalidCapability);
+        }
+        let meta = self.objects[idx];
+        if !matches!(
+            meta.ty,
+            ObjType::VSpace | ObjType::PageTable | ObjType::Frame
+        ) {
+            return Err(KError::WrongObjectType);
+        }
+        let u_obj = meta.untyped.ok_or(KError::IllegalOperation)?;
+        let u_idx = usize::from(u_obj);
+        if !self.vmo_alive(u_idx) || self.objects[u_idx].ty != ObjType::Untyped {
+            return Err(KError::IllegalOperation);
+        }
+        // `ObjId` là chỉ số **1-based** (`push_meta`: `idx = obj - 1`).
+        let obj: ObjId = (u_idx + 1) as ObjId;
+        let mut index = 1usize;
+        while index <= self.caps.len() {
+            let cap = index as CapId;
+            if let Ok(c) = self.cap(cap) {
+                if c.alive()
+                    && c.obj == obj
+                    && c.ty == ObjType::Untyped
+                    && c.rights & crate::spec::RIGHT_WRITE != 0
+                {
+                    return Ok(cap);
+                }
+            }
+            index += 1;
+        }
+        Err(KError::IllegalOperation)
+    }
+
     /// `(maps, mapped_w, mapped_x)` của **Frame** có danh tính object `obj` (`KT-417k`: cửa hẹp
     /// cho `mem_bridge::release`, nơi cap đã bị xoá sau khi chuyển cho client nên không còn
     /// `CapId` sống để hỏi).

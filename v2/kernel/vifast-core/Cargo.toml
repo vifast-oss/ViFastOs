@@ -24,9 +24,14 @@ vifast-sync = { path = "../../lib/vifast-sync" }
 # Cả hai **không** phụ thuộc `vifast-core` ⇒ không vòng lặp phụ thuộc (D2-83: plat → core).
 vifast-pte = { path = "../../lib/vifast-pte" }
 vifast-alloc = { path = "../../lib/vifast-alloc" }
+# **`KT-420c` (`D2-269` Q2)** — `Tcb.Exec` nạp ELF trên cây core ⇒ dùng **cùng** parser mà
+# `user/load.rs` dùng (một nguồn sự thật cho luật W^X/cửa sổ user/chồng lấn; `no_std`,
+# `#![forbid(unsafe_code)]`, 0 dependency ngoài — D2-21). Không phải dep sang driver/dịch vụ
+# nên **không** chạm ratchet B1.1 (`targets = vifast-net|fs|vfs`).
+vifast-elf = { path = "../../lib/vifast-elf" }
 
 [features]
-# **KT-403 r2 (D2-259)** — mọi đột biến `mut-*` do `v2/test/mutants.toml` điều khiển:
+# (test) **KT-403 r2 (D2-259)** — mọi đột biến `mut-*` do `v2/test/mutants.toml` điều khiển:
 # công cụ lật cfg trên **bản sao** của cây; **KHÔNG** khai báo feature `mut-*` ở đây nữa.
 # **KT-342b** — hai đột biến **ĐỎ** cho phép kiểm bảo toàn message `NBSend`
 # (`nb_queue_tests.rs`; D2-05). Mỗi feature chỉ dựng lại một nhánh **sai** — không dùng ở sản phẩm.

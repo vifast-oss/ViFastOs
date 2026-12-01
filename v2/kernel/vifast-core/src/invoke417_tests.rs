@@ -572,29 +572,71 @@ fn bind_busy_khi_notification_da_gan_tcb_khac() {
     assert_eq!(r.m.tcb_bound_notification(tcb2), Ok(Some(r.n1)));
 }
 
-/// (g) `Tcb.Exec` (16) có số trong spec nhưng **chưa cài** ⇒ `NotSupported` 18 (D2-53 Q11).
+/// (g) **`KT-420c`** — `Tcb.Exec` (16) **ĐÃ CÀI** (`D2-269` Q2): cap/quyền/arity vẫn là hợp
+/// đồng ABI cũ (2/3/5), còn nền tảng **không** có `arch_vm` ⇒ `NotSupported` **18** — fail-closed.
 #[test]
-fn exec_chua_cai_tra_not_supported() {
+fn exec_da_cai_kiem_cap_quyen_arity() {
     let mut r = rig();
+    // Arity 1 / 4 ⇒ `InvalidArgument` 5 (`D2-104`).
+    for len in [1u8, 4] {
+        assert_eq!(
+            invoke_on(
+                &mut r.m,
+                r.tcb,
+                r.tcb_slot,
+                vifast_abi::TCB_EXEC,
+                len,
+                [2, 3, 0, 0]
+            ),
+            Err(KError::InvalidArgument.id() as u64),
+            "length = {len} ⇒ 5"
+        );
+    }
+    // MR0 không phải `Frame` (ô 2 = `Notification`) ⇒ 2.
     assert_eq!(
         invoke_on(
             &mut r.m,
             r.tcb,
             r.tcb_slot,
             vifast_abi::TCB_EXEC,
-            3,
-            [2, 0, 0, 0]
+            2,
+            [2, 3, 0, 0]
         ),
-        Err(KError::NotSupported.id() as u64)
+        Err(KError::WrongObjectType.id() as u64)
     );
-    // Method ngoài bảng `[object].Tcb` (17) cũng 18 — không trả Ok giả.
+    // MR1 không phải `VSpace` (ô 1 = TCB) ⇒ 2.
     assert_eq!(
-        invoke_on(&mut r.m, r.tcb, r.tcb_slot, 17, 1, [0, 0, 0, 0]),
-        Err(KError::NotSupported.id() as u64)
+        invoke_on(
+            &mut r.m,
+            r.tcb,
+            r.tcb_slot,
+            vifast_abi::TCB_EXEC,
+            2,
+            [3, 1, 0, 0]
+        ),
+        Err(KError::WrongObjectType.id() as u64)
     );
-    let _ = (r.n1_slot, r.n2_slot);
+    // Cap TCB gọi **chỉ đọc** ⇒ 3.
+    assert_eq!(
+        invoke_on(
+            &mut r.m,
+            r.tcb,
+            r.ro_tcb_slot,
+            vifast_abi::TCB_EXEC,
+            2,
+            [3, 3, 0, 0]
+        ),
+        Err(KError::InsufficientRights.id() as u64)
+    );
+    let _ = (r.n1_slot, r.n2_slot, r.ro_cnode_slot);
 }
 
+/// (g2) `Tcb.Exec` trên nền tảng **không** cấp `arch_vm` (aarch64/x86_64 hôm nay, host test) ⇒
+/// `NotSupported` **18** — mã có trong `errors` của spec, cùng tiền lệ `tcb_vspace`.
+/// MR0/MR1 ở đây là cap **đúng loại** (ô 3 = `Notification`… không); dùng đúng (`Frame`) không
+/// có trong cảnh này nên kiểm nhánh 18 qua cap **TCB** + `length = 2` với MR0 trỏ ô 3 (`Notification`)
+/// — hỏng **loại trước** (2), nên ca 18 cần cap `Frame`: cảnh `KT-417` không có ⇒ ca 18 nằm ở
+/// `invoke_exec_tests::exec_arch_khong_bo_cuc_anh_18` (host `Ram`) và TAP riscv64.
 /// (i) **F1 — reviewer KT-417**: Notification chết thì mọi TCB đang gắn nó phải được **gỡ liên
 /// kết**. Không gỡ ⇒ `TcbData.bound_notification` trỏ `ObjId` đã chết: `check_notifications`
 /// đỏ, và nếu `ObjId` được cấp lại thì TCB bị gắn **nhầm** Notification khác / `Busy 14` oan.

@@ -266,7 +266,7 @@ fn set_tls_phuong_thuc_va_cap_sai() {
             &mut r.m,
             r.tcb,
             r.tcb_slot,
-            invoke::TCB_SET_TLS + 1,
+            invoke::TCB_SET_TLS + 2,
             1,
             [1, 0, 0, 0]
         ),

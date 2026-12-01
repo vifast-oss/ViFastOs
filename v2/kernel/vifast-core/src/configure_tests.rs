@@ -491,7 +491,7 @@ fn configure_cap_va_method_sai() {
             &mut r.m,
             r.tcb,
             r.tcb_slot,
-            invoke::TCB_CONFIGURE + 16,
+            invoke::TCB_CONFIGURE + 4,
             2,
             [r.frame_slot.slot as u64, 0x4002_0000, 0, 0]
         ),

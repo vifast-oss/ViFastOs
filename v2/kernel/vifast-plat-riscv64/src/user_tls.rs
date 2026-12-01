@@ -12,7 +12,7 @@ use core::arch::asm;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use vifast_plat_riscv64_logic::trap::{
-    TrapFrame, REG_SP, REG_TP, SSTATUS_SIE, SSTATUS_SPIE, SSTATUS_SPP,
+    TrapFrame, REG_A0, REG_SP, REG_TP, SSTATUS_SIE, SSTATUS_SPIE, SSTATUS_SPP,
 };
 
 // Ngữ cảnh kernel do asm `user_enter` (trong `crate::user`) ghi; tệp này chỉ **đọc** phần tử `tp`
@@ -81,7 +81,25 @@ pub fn exec_frame(loaded: &LoadedInit) -> TrapFrame {
     let current = read_sstatus();
     tf.sstatus = current & !(SSTATUS_SPP | SSTATUS_SPIE | SSTATUS_SIE | SSTATUS_SUM);
     apply_tls(&mut tf);
+    // **`KT-420c`** — `entry_arg?` của `Tcb.Exec` vào `a0` của ảnh **mới** (xem
+    // [`apply_pending_entry_arg`]).
+    apply_pending_entry_arg(&mut tf);
     tf
+}
+
+/// **`KT-420c` (`D2-269` Q2)** — áp `entry_arg` mà hook `SyscallEnv::invoke` đã giữ lúc
+/// `Tcb.Exec` vào `a0` của trapframe **mới**.
+///
+/// Nguồn **duy nhất** là bảng chờ của [`crate::mem_bridge`] (core ghi qua hook khi invocation
+/// có `length = 3`); tiêu thụ **một lần** nên lượt vào U-mode sau không thấy tham số cũ. Ảnh
+/// không gắn TCB core ⇒ `a0 = 0` như trước `KT-420c`.
+pub fn apply_pending_entry_arg(tf: &mut TrapFrame) {
+    let Some(tcb) = core_tcb() else {
+        return;
+    };
+    if let Some(arg) = crate::mem_bridge::take_pending_entry_arg(tcb) {
+        tf.x[REG_A0] = arg;
+    }
 }
 
 /// **KT-74** — nạp con trỏ TLS của TCB vào `x4`/`tp` của trapframe U-mode.

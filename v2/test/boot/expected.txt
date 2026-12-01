@@ -114,7 +114,7 @@ ktest-con 5 5
 # pid/cspace, VSpace mới, **không rò** `objects/frames/caps`; **chuỗi 3 bước** A→B→C mỗi bước chạy
 # thật (`exit` 3/4/1) với `recycled` suy ra (D2-106); thất bại (`path` lạ, ELF hỏng) **nguyên tử**;
 # TLS **reset** sau `exec` rồi `SetTls` lại ⇒ `tp` đổi theo. Matrix thành **7 ảnh × smp 1/2/4 = 21**.
-ktest-exec 6 6
+ktest-exec 10 10
 # **KT-280** (D2-210, mốc microkernel): ảnh **`ktest-ipc`** thứ tám — **IPC từ U-mode**: client
 # U-mode `Call` **chặn** trên Endpoint tới **server U-mode** (hai VSpace, hai cspace, hai TCB),
 # server `Recv` + `Send` trên cap `Reply`, client được **resume** với `a0..a6` lấy từ vùng nhận IPC

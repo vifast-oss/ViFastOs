@@ -491,6 +491,10 @@ pub fn dispatch(
         // tcb_unbind_notification}`); KHÔNG tái dùng cho `IrqHandler` (tránh nới cap TCB).
         (ObjType::Tcb, TCB_BIND_NOTIFICATION) => bind_notification(m, tcb, slot, c, args, len),
         (ObjType::Tcb, TCB_UNBIND_NOTIFICATION) => unbind_notification(m, slot, c, len),
+        // **`KT-420c` (`D2-269` Q2/Q3/Q4)** — `Tcb.Exec` (method 16): nạp ELF từ cap `Frame`
+        // (MR0) vào cap `VSpace` đích (MR1), `entry_arg?` = MR2 ⇒ `a1 = entry`. Tách tệp
+        // `invoke_exec.rs` để giữ trần R1 (≤ 1.500 dòng/tệp) — cùng khuôn `invoke_vm`/`invoke_irq`.
+        (ObjType::Tcb, TCB_EXEC) => invoke_exec::exec(m, tcb, slot, c, args, len, env),
         // **`KT-419` (`D2-269`)** — hai object IRQ: `IrqControl.{GetLine,GetMsi}` +
         // `IrqHandler.{SetNotification,Ack,Clear,SetAffinity}`. Tách tệp `invoke_irq.rs` để giữ
         // trần R1 (≤ 1.500 dòng/tệp); `GetMsi` vẫn `NotSupported` 18 (`install_at = "KT-419c"`).
@@ -1127,6 +1131,7 @@ pub const fn is_whitelisted(ty: ObjType, method: u32) -> bool {
             | (ObjType::Tcb, TCB_SET_TLS)
             | (ObjType::Tcb, TCB_RESUME)
             | (ObjType::Tcb, TCB_SUSPEND)
+            | (ObjType::Tcb, TCB_EXEC)
             | (ObjType::IrqControl, IRQCONTROL_GETLINE)
             | (ObjType::IrqHandler, IRQHANDLER_SETNOTIFICATION)
             | (ObjType::IrqHandler, IRQHANDLER_ACK)
@@ -1174,6 +1179,15 @@ mod invoke_vm;
 #[path = "invoke_irq.rs"]
 mod invoke_irq;
 
+/// **`KT-420c`** — nhánh invocation của `Tcb.Exec` (tách để giữ R1: `invoke.rs` < 1.500 dòng).
+#[path = "invoke_exec.rs"]
+mod invoke_exec;
+
 #[cfg(test)]
 #[path = "invoke_tests.rs"]
 mod tests;
+
+/// **`KT-420c`** — test host của `Tcb.Exec` (đồng bộ với `invoke_exec.rs`, tách để giữ R1).
+#[cfg(test)]
+#[path = "invoke_exec_tests.rs"]
+mod invoke_exec_tests;
