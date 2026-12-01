@@ -1176,7 +1176,7 @@ pub fn pager_phase(
     tap(
         fails,
         pager_invariant,
-        36,
+        tb + 6,
         "pager bat bien reads==misses",
         "so lan doc trang khac so lan miss (hoac sectors khac misses*8)",
     );
@@ -1336,7 +1336,7 @@ pub fn pager_phase(
     tap(
         fails,
         once_ok,
-        37,
+        tb + 7,
         "pager giao dung mot lan",
         "message bi giao/xu ly lap, hoac so dem theo (client,va) khong doc duoc",
     );

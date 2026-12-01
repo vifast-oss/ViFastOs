@@ -312,8 +312,37 @@ pub fn run() -> ! {
             PLATFORM.halt(1)
         }
     };
-    let rig =
-        core_bridge::with_machine(|m| build_rig(m, core.untyped, obj.untyped0, client.vspace));
+    // **`KT-417k` (`T1-run6`)** — **ngoài** vùng găng: `aobj::layer()` dùng **cùng** khoá với
+    // core ⇒ cấp Frame IPC buffer ở đây (trước `with_machine`), rồi truyền `(cap, object_id)`
+    // vào rig. Trong rig gọi `aobj::layer()` là deadlock (treo ảnh ipc ở 0 TAP — đúng lỗi này).
+    let (ipc_frame, client_key, vspace2) = {
+        let am = aobj::layer();
+        let frame = am
+            .retype(obj.untyped0, ObjKind::Frame, 12)
+            .expect("rig: frame 4 KiB");
+        let frame_id = am.cap_key(frame).expect("rig: frame key");
+        // `client.vspace` là cap của **cùng** cây ⇒ `cap_key` cũng phải đọc ngoài khoá.
+        let client_id = am
+            .cap_key(client.vspace)
+            .expect("rig: cap_key vspace client");
+        // **KT-325** — VSpace thứ hai (chỉ để giải danh tính), cấp ngoài khoá.
+        let vs2 = am
+            .retype(obj.untyped0, ObjKind::VSpace, 0)
+            .expect("rig: vspace thu hai");
+        let vs2_id = am.cap_key(vs2).expect("rig: cap_key vspace thu hai");
+        ((frame, frame_id), client_id, (vs2, vs2_id))
+    };
+    let rig = core_bridge::with_machine(|m| {
+        build_rig(
+            m,
+            core.untyped,
+            obj.untyped0,
+            client.vspace,
+            client_key,
+            ipc_frame,
+            vspace2,
+        )
+    });
     {
         let mut w = PlatformWriter(&PLATFORM);
         let _ = writeln!(

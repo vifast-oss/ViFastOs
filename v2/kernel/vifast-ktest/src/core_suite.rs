@@ -361,6 +361,12 @@ where
     let mut fails = 0usize;
     let mut taps = 0usize;
     let u = link.untyped;
+    // **`KT-417k` (`T1-run4`)** — **mốc đầu pha**. Từ D2-268 object layer và core dùng **một**
+    // cây nên `object_count()`/`live_cap_count()` là số **toàn cục**, phụ thuộc **số hart** đã
+    // boot trước pha này (đo: 108/110 object ở smp 1/4) ⇒ dòng in của pha báo **delta** theo mốc
+    // này (`objects_delta`/`caps_delta`) — smp-bất biến và pin tuyệt đối được trong harness.
+    let objects_base = m.object_count();
+    let caps_base = m.live_cap_count();
 
     // ------------------------------------------------------------ TAP 44: Untyped boot
     taps += 1;
@@ -375,7 +381,7 @@ where
         let mut w = PlatformWriter(plat);
         let _ = writeln!(
             w,
-            "# core: untyped id={} base=0x{:x} bytes={} used={} free={} allocated={} gap={} objects={} caps={} check_bytes={} check_all_bytes={}",
+            "# core: untyped id={} base=0x{:x} bytes={} used={} free={} allocated={} gap={} objects_delta={} caps_delta={} check_bytes={} check_all_bytes={}",
             u,
             link.base,
             size,
@@ -383,8 +389,8 @@ where
             free,
             allocated,
             gap,
-            m.object_count(),
-            m.live_cap_count(),
+            m.object_count() - objects_base,
+            m.live_cap_count() - caps_base,
             check_bytes as u8,
             check_all as u8
         );
@@ -409,7 +415,6 @@ where
     // ca chạy). Trên ảnh riscv64 object layer là **một cây** với core ⇒ nền = 3 (Untyped core +
     // U0 + U1); trên ảnh aarch64/x86_64 object layer nằm ngoài ⇒ nền = 0. Các phép đếm tuyệt đối
     // của TAP 45/52 vì vậy đổi thành **tương đối theo nền** — cùng ngữ nghĩa, không nới ngưỡng.
-    let caps_base = m.live_cap_count();
     let rig = build_rig(m, u);
 
     // ------------------------------------------------------------ TAP 45: Retype TCB
@@ -428,10 +433,10 @@ where
         let mut w = PlatformWriter(plat);
         let _ = writeln!(
             w,
-            "# core: tcb retype tcb={} slot=1 objects={} caps={} used={} state={} check_caps={} check_bytes={}",
+            "# core: tcb retype tcb={} slot=1 objects_delta={} caps_delta={} used={} state={} check_caps={} check_bytes={}",
             rig.t0,
-            objects45,
-            caps45,
+            objects45 - objects_base,
+            caps45 - caps_base,
             used45,
             state_name(t0_state),
             m.check_caps().is_ok() as u8,
@@ -822,9 +827,9 @@ where
         let mut w = PlatformWriter(plat);
         let _ = writeln!(
             w,
-            "# core: invariants caps={} objects={} used={} free={} deleted={} check_caps={} check_bytes={} check_all_bytes={} check_sched={} check_sc_refs={} check_budget={} check_mailboxes={} check_ipc={} check_reply_links={} check_notifications={} check_waitaddr={} check_fault={} leak={}",
-            caps52,
-            m.object_count(),
+            "# core: invariants objects_delta={} caps_delta={} used={} free={} deleted={} check_caps={} check_bytes={} check_all_bytes={} check_sched={} check_sc_refs={} check_budget={} check_mailboxes={} check_ipc={} check_reply_links={} check_notifications={} check_waitaddr={} check_fault={} leak={}",
+            m.object_count() - objects_base,
+            caps52 - caps_base,
             used52,
             free52,
             deleted,
