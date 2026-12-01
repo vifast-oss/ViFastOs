@@ -15,7 +15,7 @@
 //!
 //! `GetMsi` **không** thêm trường nào vào `Machine`: routing `(bdf, vector)` nằm ở **bảng của
 //! nền tảng** (`D2-269`), core chỉ dùng `IrqTable` sẵn có (`flags` có `IRQ_FLAG_MSI`). Test
-//! [`msi_khong_doi_dau_chan_machine`] giữ pin `180112 B` / `PARTS = 31` / `scalars = 311`.
+//! [`msi_khong_doi_dau_chan_machine`] giữ pin `181424 B` / `PARTS = 32` / `scalars = 311`.
 #![cfg(test)]
 
 extern crate std;
@@ -528,18 +528,22 @@ fn get_line_bien_duoi_aarch64() {
     assert_eq!(e, KError::RangeError.id() as u64);
 }
 
-/// **Pin dấu chân không nới** (`D2-269`): `GetMsi` chỉ dùng `IrqTable` sẵn có ⇒ `Machine` vẫn
-/// `180112 B`, `PARTS = 31`, `scalars = 311`. Nếu ai thêm cột `bdf` vào bảng IRQ, test này (và
+/// **Pin dấu chân không nới** (`D2-269`): `GetMsi` chỉ dùng `IrqTable` sẵn có ⇒ `Machine` giữ
+/// pin hiện hành `181424 B` (`KT-419b` thêm bảng IOVA — **không** phải `GetMsi`), `PARTS = 32`,
+/// `scalars = 311`. Nếu ai thêm cột `bdf` vào bảng IRQ, test này (và
 /// `footprint`) ĐỎ.
 #[test]
 fn msi_khong_doi_dau_chan_machine() {
     use crate::{Footprint, Machine as M, FOOTPRINT_PARTS};
     use core::mem::size_of;
-    const PARTS: usize = 31;
+    const PARTS: usize = 32;
     assert_eq!(FOOTPRINT_PARTS, PARTS);
     let f = M::<crate::store::StaticStore, crate::observer::TestObserver>::footprint();
     let _: Footprint = f;
-    assert_eq!(f.total, 180_112, "Machine pin 180112 (D2-269)");
+    assert_eq!(
+        f.total, 181_424,
+        "Machine pin 181424 (KT-419b/D2-274: 180112 + IoTable 816 + 496)"
+    );
     assert_eq!(f.scalars, 311, "scalars pin 311");
     assert!(
         size_of::<crate::core_irq::IrqTable>() == 288,

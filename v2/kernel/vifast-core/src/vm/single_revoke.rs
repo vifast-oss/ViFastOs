@@ -269,7 +269,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             // `revoke_cap_with_vm` của nền tảng mới trả object — D2-83).
             return self.revoke_children(root);
         }
-        // **VSpace/PageTable**: teardown **cần arch** (trả bảng trang) ⇒ thực hiện ngay tại
+        // **VSpace/PageTable/IOSpace**: teardown **cần arch** (trả bảng trang/bảng IOVA) ⇒ tại
         // `Revoke`, rồi giết cap gốc — đúng `F4`/`KT-417h` (`teardown_vspace_khong_double_free`).
         //
         // **`C3` (review đối kháng) — NGUYÊN TỬ**: kiểm **khả năng teardown** (hàng flush cho
@@ -297,6 +297,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         let idx = self.object_index(root_obj)?;
         // VSpace/Frame/PageTable đứng riêng (không phải Untyped): teardown đúng object ấy.
         match root_ty {
+            ObjType::IOSpace => return self.io_teardown_vm_root(root_obj),
             ObjType::VSpace => {
                 if self.vmo_alive(idx) {
                     let (vs_idx, _, asid) = self.vm_vspace_of_index(idx)?;
@@ -329,6 +330,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         let Some(u) = self.vm_untyped_index(u_obj) else {
             return Ok(());
         };
+        self.io_teardown_untyped(u_obj);
         // **Nguyên tử**: hàng flush phải đủ cho mọi VSpace trong cây.
         let mut n_vs = 0usize;
         let mut i = 0usize;
@@ -554,6 +556,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         if a3.maps != 0 {
             return Err(KError::HasChildren);
         }
+        self.io_frame_free_gate(idx)?;
         let Some(u) = self.objects[idx].untyped else {
             // **`KT-417i` (B4)** — Frame **boot**: PA do boot/arch sở hữu, **không** nằm trong
             // cửa sổ PA của Untyped nào ⇒ không trả byte/PA; chỉ đánh dấu object chết.
@@ -581,7 +584,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     /// (`pa_base + pa_off`) và Frame **boot** (`Meta.offset`, PA thật do boot sở hữu). Mọi chỗ
     /// kiểm chồng lấn PA (`check_objmem`, `vm_frame_overlap`) đi qua đây để luật chồng lấn là
     /// **một** (không thể cấp trùng PA giữa hai nguồn).
-    pub(super) fn vm_frame_pa(&self, idx: usize) -> Option<u64> {
+    pub(crate) fn vm_frame_pa(&self, idx: usize) -> Option<u64> {
         let m = self.objects.get(idx)?;
         if m.ty != ObjType::Frame || !self.vmo_alive(idx) {
             return None;
@@ -922,7 +925,8 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             }
             u += 1;
         }
-        Ok(())
+        // **`KT-419b`** — móc teardown #6: bất biến bảng IOVA đi cùng `check_objmem`.
+        self.check_ios().map_err(|_| KError::IllegalOperation)
     }
 
     // ==================================================================== Helper nội bộ
@@ -1028,7 +1032,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         Ok(idx)
     }
 
-    pub(super) fn vmo_alive(&self, idx: usize) -> bool {
+    pub(crate) fn vmo_alive(&self, idx: usize) -> bool {
         idx < self.n_objects && idx < self.objects.len() && self.objects[idx].alive
     }
 
@@ -1041,7 +1045,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     }
 
     /// Bản ghi A3 của object slot `idx` (`EMPTY` ngoài biên).
-    pub(super) fn vm_a3(&self, idx: usize) -> VmObjMeta {
+    pub(crate) fn vm_a3(&self, idx: usize) -> VmObjMeta {
         self.vm.vm_meta(idx).unwrap_or(VmObjMeta::EMPTY)
     }
 
@@ -1061,18 +1065,15 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 let c = &self.caps[i];
                 (c.alive(), c.ty, c.obj)
             };
-            if alive
-                && matches!(ty, ObjType::Frame | ObjType::PageTable | ObjType::VSpace)
-                && (obj == 0 || !self.vmo_alive(obj as usize - 1))
-            {
-                self.vm_kill_cap((i + 1) as u16);
+            if alive {
+                self.io_kill_orphan_cap(i, ty, obj);
             }
             i += 1;
         }
     }
 
     /// Giết cap `cap` (1-based) — nửa còn lại của "cap không trỏ object chết".
-    pub(super) fn vm_kill_cap(&mut self, cap: u16) {
+    pub(crate) fn vm_kill_cap(&mut self, cap: u16) {
         let capid = u32::from(cap);
         if capid == 0 || capid as usize > self.n_caps {
             return;

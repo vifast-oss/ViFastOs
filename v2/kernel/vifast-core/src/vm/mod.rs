@@ -92,8 +92,10 @@ pub const PAGE_TABLE_BYTES: u32 = 4096;
 pub const MAX_OBJECTS: usize = 96;
 /// Số cap tối đa.
 pub const MAX_CAPS: usize = 160;
-/// Số Untyped boot tối đa.
-pub const MAX_UNTYPEDS: usize = 4;
+/// Số Untyped boot tối đa của **bảng VM** — **`KT-419b`** (`D2-274` Q5): 4 → **6** (+496 B =
+/// `2 × Untyped 248 B`) để W9 `KT-420e` có đủ khe (`pci_mmio` = 5, `ram_untyped` = 6) mà
+/// **không** đổi `Machine` thêm lần nữa; pin `181.424 B` (trần `184.832`/`196.608` không nới).
+pub const MAX_UNTYPEDS: usize = 6;
 /// Số mapping VSpace cùng lúc.
 pub const MAX_MAPPINGS: usize = 64;
 /// Số hole mỗi không gian (arena/PA) của một Untyped — **cùng** hằng với allocator Frame

@@ -58,6 +58,7 @@ mod check;
 mod check_ipc;
 mod core_capxfer;
 mod core_finalise;
+pub mod core_io;
 mod core_ipc;
 pub mod core_irq;
 mod core_sched;
@@ -176,6 +177,13 @@ mod irq419_tests;
 // rollback `irq_msi_unroute`, và biên dưới `GetLine` theo arch. Chỉ khi `cargo test`.
 #[cfg(test)]
 mod irq419c_tests;
+
+/// **`KT-419b`** (`D2-274`) — test host bảng IOVA (`IOSpace` + `Frame.{MapIo,UnmapIo}` +
+/// `IOSpace.{Attach,Flush}`): 1:1 BDF/`domain`, `AlreadyMapped`/`NotMapped`, fail-closed 18,
+/// hook-before-commit + rollback, 6 móc teardown, pin `Machine = 181424`. Chỉ khi `cargo test`.
+#[cfg(test)]
+#[path = "io419b_tests.rs"]
+mod io419b_tests;
 
 /// **KT-417d** — hợp đồng dispatch `PageTable.{Map,Unmap}` (chuyển khoá + quyền + cờ).
 #[cfg(test)]

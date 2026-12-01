@@ -113,17 +113,16 @@ impl ObjType {
         ALL.iter().copied().find(|t| t.name() == name)
     }
 
-    /// Lõi `1..13` của spec: 8 object gốc (`1..8`) + **3 object VM** (`VSpace` 9/`PageTable` 10/
-    /// `Frame` 11 — D2-242 nhóm 9) + **2 object IRQ** (`IrqControl` 12/`IrqHandler` 13 — `KT-419`
-    /// nâng `stability` lên `core`). Reserved còn `14..16` (`IOSpace`..`PowerControl`).
+    /// Lõi `1..=14` của spec: 8 object gốc (`1..8`) + **3 object VM** (`VSpace` 9/`PageTable` 10/
+    /// `Frame` 11 — D2-242 nhóm 9) + **2 object IRQ** (`IrqControl` 12/`IrqHandler` 13 — `KT-419`)
+    /// + **`IOSpace` 14** (`KT-419b`/`D2-274` nâng `stability` lên `core` khi đã cài
+    ///   `core_io.rs`/`invoke_io.rs`). Reserved còn `15..16` (`VCpu`/`PowerControl`).
     ///
-    /// **Lưu ý**: `IrqControl` **không** phải đích `Untyped.Retype` (xem `Machine::retype`) —
-    /// `is_core` chỉ nói "nhãn ABI là `core`", không nói "được Retype".
+    /// **Lưu ý**: `IrqControl`/`IOSpace` **không** được `Machine::retype` (đường mô hình) tạo —
+    /// `is_core` chỉ nói "nhãn ABI là `core`", không nói "được Retype"; riêng `IOSpace` là đích
+    /// `Untyped.Retype` của **động cơ VM** (`retype_vm_from_cap`), không phải của mô hình.
     pub const fn is_core(self) -> bool {
-        !matches!(
-            self,
-            ObjType::IOSpace | ObjType::VCpu | ObjType::PowerControl
-        )
+        !matches!(self, ObjType::VCpu | ObjType::PowerControl)
     }
 
     /// Cỡ cố định theo `[object_size].riscv64`; `None` nếu cỡ biến thiên (Untyped/CNode).

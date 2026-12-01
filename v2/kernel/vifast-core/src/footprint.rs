@@ -32,7 +32,7 @@ use crate::vm::{
     MAX_UNTYPEDS as VM_MAX_VM_UNTYPEDS,
 };
 
-/// Số thành phần của báo cáo [`Footprint`] (**31** bảng/mảng; scalar + padding tính riêng).
+/// Số thành phần của báo cáo [`Footprint`] (**32** bảng/mảng; scalar + padding tính riêng).
 ///
 /// **KT-405**: 29 → 26 — bốn bảng rời `sched[8]`/`mail[8]`/`published[8]`/`tlb_pending[8]` gộp
 /// thành **một** `perhart[8]` ([`crate::PerHartState`]); ba bảng oracle vẫn là ba phần
@@ -47,7 +47,10 @@ use crate::vm::{
 /// ([`crate::core_irq::IrqTable`], **288 B**): `size_of::<Machine>()` `179824 → 180112`, trần
 /// `184832`/`196608` **không** nới và `scalars` giữ **311** (bảng IRQ là *bảng*, không phải
 /// trường vô hướng).
-pub const FOOTPRINT_PARTS: usize = 31;
+/// **`KT-419b`** (`D2-274` mục 1): 31 → **32** — thêm **một** dòng `io[4]+maps[32]`
+/// ([`crate::core_io::IoTable`], **816 B**); cùng lượt `vm::MAX_UNTYPEDS 4→6` (+2 × 248 B) ⇒
+/// `size_of::<Machine>()` `180112 → 181424`, `padding` giữ `1`, `scalars` giữ **311**.
+pub const FOOTPRINT_PARTS: usize = 32;
 
 /// Phân bố byte **tĩnh** của [`Machine`] (D2-84). `bytes[i]` là `size_of::<[T; N]>()` của
 /// từng bảng; `scalars` là tổng các trường đếm/cờ; `padding` là byte đệm/đuôi `repr(Rust)`:
@@ -132,6 +135,8 @@ impl<S: crate::store::KernelStore, O: CoreObserver> Machine<S, O> {
             vm_obj_meta,
             // **`KT-419`** — bảng IRQ (288 B = `[IrqHandlerData; 16]` 256 + free-list 32).
             size_of::<crate::core_irq::IrqTable>(),
+            // **`KT-419b`** — bảng IOVA (816 B = `IoSpaceData[4]` 48 + `IoMapping[32]` 768).
+            size_of::<crate::core_io::IoTable>(),
         ];
         // 20 × usize + 18 × u64 (9 bộ đếm cũ + 3 bộ đếm chuyển cap KT-63 + `tlb_seq`/
         // `tlb_local_flushes`/`tlb_remote_posts`/`tlb_serviced` của KT-64 + 2 bộ đếm extra cap
@@ -179,9 +184,10 @@ impl<S: crate::store::KernelStore, O: CoreObserver> Machine<S, O> {
                 "wait_buckets_tail[64]",
                 "vm_mappings[64]",
                 "vm_flushes[16]",
-                "vm_untypeds[4]",
+                "vm_untypeds[6]",
                 "vm_obj_meta[256]",
                 "irqs[16]+free[16]",
+                "io[4]+maps[32]",
             ],
             bytes,
             scalars,
@@ -340,32 +346,39 @@ mod tests {
         // **KT-417f** — bốn dòng cuối là **phân hoạch trọn** khối `vm` (`padding ≤ 8 B` chỉ có
         // nghĩa nếu khối này không bị bỏ sót trường nào):
         assert_eq!(
-            f.names[FOOTPRINT_PARTS - 5..],
+            f.names[FOOTPRINT_PARTS - 6..],
             [
                 "vm_mappings[64]",
                 "vm_flushes[16]",
-                "vm_untypeds[4]",
+                "vm_untypeds[6]",
                 "vm_obj_meta[256]",
                 // **`KT-419`** — dòng bảng IRQ (288 B) sau bốn dòng VM.
-                "irqs[16]+free[16]"
+                "irqs[16]+free[16]",
+                // **`KT-419b`** — dòng bảng IOVA (816 B) sau bảng IRQ.
+                "io[4]+maps[32]"
             ],
-            "4 dòng bảng VM + bảng IRQ phải đúng tên/thứ tự (KT-417f/KT-419)"
+            "4 dòng bảng VM + bảng IRQ + bảng IO phải đúng tên/thứ tự (KT-417f/KT-419/KT-419b)"
+        );
+        assert_eq!(
+            f.bytes[FOOTPRINT_PARTS - 2],
+            288,
+            "IrqTable phải 288 B (KT-419/D2-269)"
         );
         assert_eq!(
             f.bytes[FOOTPRINT_PARTS - 1],
-            288,
-            "IrqTable phải 288 B (KT-419/D2-269 pin 180112 = 179824 + 288)"
+            816,
+            "IoTable phải 816 B (KT-419b/D2-274: pin 181424 = 180112 + 816 + 496)"
         );
-        let vm_rows = f.bytes[FOOTPRINT_PARTS - 5..FOOTPRINT_PARTS - 1]
+        let vm_rows = f.bytes[FOOTPRINT_PARTS - 6..FOOTPRINT_PARTS - 2]
             .iter()
             .sum::<usize>();
         assert_eq!(
             vm_rows,
             size_of::<VmTables<VM_MAX_MAPPINGS, VM_MAX_FLUSHES, VM_MAX_VM_UNTYPEDS, MAX_OBJECTS>>(),
-            "4 dòng bảng VM phải phủ trọn size_of::<VmTables<64,16,4,256>>()"
+            "4 dòng bảng VM phải phủ trọn size_of::<VmTables<64,16,6,256>>()"
         );
         assert_eq!(
-            f.bytes[FOOTPRINT_PARTS - 2] - size_of::<[crate::vm::VmObjMeta; MAX_OBJECTS]>(),
+            f.bytes[FOOTPRINT_PARTS - 3] - size_of::<[crate::vm::VmObjMeta; MAX_OBJECTS]>(),
             8,
             "dòng vm_obj_meta[256] phải gánh đúng 8 B bộ đếm của VmTables (4 trường)"
         );

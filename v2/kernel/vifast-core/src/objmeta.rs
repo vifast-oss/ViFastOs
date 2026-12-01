@@ -32,6 +32,9 @@ pub(crate) const BODY_REPLY: u8 = 4;
 pub(crate) const BODY_NOTIFICATION: u8 = 5;
 /// **`KT-419`** — body `IrqHandler` (`IrqTable.entries`, `D2-269`): `idx` là chỉ số bảng IRQ.
 pub(crate) const BODY_IRQ_HANDLER: u8 = 6;
+/// **`KT-419b`** — body `IOSpace` (`IoTable.spaces`, `D2-274`): `idx` là **slot bảng IOVA**
+/// (0..=3) khi đã `Attach`, [`crate::core_io::IO_SPACE_NONE`] khi chưa (không chiếm slot).
+pub(crate) const BODY_IOS_SPACE: u8 = 7;
 
 /// Tham chiếu body của object — chỉ số + cờ sống.
 ///

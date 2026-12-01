@@ -1166,7 +1166,14 @@ pub fn run() -> ! {
             let _ = m.revoke_cap_with_vm(&mut mem, cap);
         }
         let before = m.obj_stats().counts;
-        let u = match m.add_vm_untyped(0x8e00_0000, 0x1000, 0x8f00_0000) {
+        // **`KT-419b`** — hai địa chỉ **đều phải nằm trong RAM 128 MiB** (`0x8000_0000..0x8800_0000`):
+        // `arena_base` là PA **thật** của bảng trang (`vm_zero_block`/`pte_store` qua physmap) và
+        // `pa_base` là cửa sổ PA nhãn để ghi/đọc ELF (`write_pa_bytes`/`read_pa`). Trước bản vá,
+        // `MAX_UNTYPEDS 4→6` làm lời gọi này **thành công** (trước đó hết khe ⇒ rơi sớm vào `9`),
+        // nên PA ngoài RAM (`0x8f00_0000`) lộ ra `RangeError 19` thay vì `9`. Chọn vùng cao còn
+        // trống: arena `0x8620_0000` (sau TAP 7 `0x8600_0000`+0x40000), PA `0x8780_0000` (sau
+        // watermark TAP 7 `0x8700_xxxx`, dưới FDT cuối RAM `~0x87e0_0000`).
+        let u = match m.add_vm_untyped(0x8620_0000, 0x1000, 0x8780_0000) {
             Ok(u) => u,
             Err(e) => return (e.id() as u64, before, before),
         };
@@ -1191,11 +1198,15 @@ pub fn run() -> ! {
             return (223, before, before);
         };
         write_pa_bytes(pa, ELF_A);
+        // **`KT-419b`** — mốc "nguyên tử" phải chụp **sau** phần dựng cảnh (Untyped con + Frame +
+        // VSpace): trước bản vá `add_vm_untyped` hỏng sớm nên vô tình xanh; nay cảnh dựng xong
+        // thật thì mới đo được ca cần đo — **`Tcb.Exec`** không được để lại Frame/cap/object nào.
+        let before_exec = m.obj_stats().counts;
         let mut env = ExecEnv::new();
         let code = invoke_exec_on(m, rig.tcb, rig.tcb_slot, [2, 7, 0, 0], 2, &mut env)
             .err()
             .unwrap_or(0);
-        (code, before, m.obj_stats().counts)
+        (code, before_exec, m.obj_stats().counts)
     });
     let neg9_ok = neg9.0 == 9
         && neg9.1.objects == neg9.2.objects

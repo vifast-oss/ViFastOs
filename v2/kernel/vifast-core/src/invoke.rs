@@ -303,6 +303,23 @@ pub(crate) static IRQ_ACKED: AtomicU32 = AtomicU32::new(0);
 pub(crate) static IRQ_CLEARED: AtomicU32 = AtomicU32::new(0);
 pub(crate) static IRQ_AFFINITY: AtomicU32 = AtomicU32::new(0);
 
+// **`KT-419b`** — số method IOMMU thành công (chẩn đoán/test; **không** thêm trường
+// `InvocationStats` để 0 chạm `kbin-*/src`).
+pub(crate) static IO_MAPPED: AtomicU32 = AtomicU32::new(0);
+pub(crate) static IO_UNMAPPED: AtomicU32 = AtomicU32::new(0);
+pub(crate) static IO_ATTACH: AtomicU32 = AtomicU32::new(0);
+pub(crate) static IO_FLUSHED: AtomicU32 = AtomicU32::new(0);
+
+/// **`KT-419b`** — ảnh chụp `(mapped, unmapped, attach, flushed)` của bốn method IOMMU.
+pub fn io_counts() -> (u32, u32, u32, u32) {
+    (
+        IO_MAPPED.load(Ordering::Relaxed),
+        IO_UNMAPPED.load(Ordering::Relaxed),
+        IO_ATTACH.load(Ordering::Relaxed),
+        IO_FLUSHED.load(Ordering::Relaxed),
+    )
+}
+
 /// **`KT-419c`** — số `IrqControl.GetMsi` thành công (TAP/ảnh kiểm đọc; **không** thêm trường
 /// `InvocationStats` để 0 chạm `kbin-riscv64` — `KT-419e` sở hữu tệp đó).
 pub fn irq_get_msi_count() -> u32 {
@@ -509,6 +526,19 @@ pub fn dispatch(
         // giữ 1 handler ↔ 1 vector, `NotSupported` 18 fail-closed khi nền tảng không có MSI).
         (ObjType::IrqControl, _) | (ObjType::IrqHandler, _) => {
             invoke_irq::dispatch(m, tcb, c, method, args, len, env).unwrap_or_else(|| {
+                bump(&DENIED);
+                Err(KError::NotSupported.id() as u64)
+            })
+        }
+        // **`KT-419b` (`D2-274` mục 1)** — bốn method IOMMU: `Frame.{MapIo,UnmapIo}` +
+        // `IOSpace.{Attach,Flush}`. Tách tệp `invoke_io.rs` để giữ trần R1 (≤ 1.500 dòng/tệp) —
+        // cùng khuôn `invoke_irq`/`invoke_exec`. Nền tảng không có IOMMU ⇒ `NotSupported` 18
+        // fail-closed (kiểm trong `invoke_io`, **trước** mọi thay đổi).
+        (ObjType::Frame, FRAME_MAPIO)
+        | (ObjType::Frame, FRAME_UNMAPIO)
+        | (ObjType::IOSpace, IOSPACE_ATTACH)
+        | (ObjType::IOSpace, IOSPACE_FLUSH) => {
+            invoke_io::dispatch(m, tcb, c, method, args, len, env).unwrap_or_else(|| {
                 bump(&DENIED);
                 Err(KError::NotSupported.id() as u64)
             })
@@ -1147,6 +1177,10 @@ pub const fn is_whitelisted(ty: ObjType, method: u32) -> bool {
             | (ObjType::IrqHandler, IRQHANDLER_ACK)
             | (ObjType::IrqHandler, IRQHANDLER_CLEAR)
             | (ObjType::IrqHandler, IRQHANDLER_SETAFFINITY)
+            | (ObjType::Frame, FRAME_MAPIO)
+            | (ObjType::Frame, FRAME_UNMAPIO)
+            | (ObjType::IOSpace, IOSPACE_ATTACH)
+            | (ObjType::IOSpace, IOSPACE_FLUSH)
     )
 }
 
@@ -1162,6 +1196,21 @@ pub const IRQHANDLER_ACK: u32 = vifast_abi::IRQHANDLER_ACK;
 pub const IRQHANDLER_CLEAR: u32 = vifast_abi::IRQHANDLER_CLEAR;
 /// `IrqHandler.SetAffinity`.
 pub const IRQHANDLER_SETAFFINITY: u32 = vifast_abi::IRQHANDLER_SETAFFINITY;
+
+// ---------------------------------------------------------------------------------------------
+// **`KT-419b`** (`D2-274` mục 1) — bốn hằng method IOMMU lấy từ bảng sinh `vifast-abi`
+// (không chép số tay, D2-11). `Frame.GetAddress` (2) **chưa** cài (mốc `KT-420e`) ⇒ giữ
+// `NotSupported` qua nhánh `_` của `dispatch`.
+// ---------------------------------------------------------------------------------------------
+
+/// `Frame.MapIo` — method 3 của object 11.
+pub const FRAME_MAPIO: u32 = vifast_abi::FRAME_MAPIO;
+/// `Frame.UnmapIo` — method 4 của object 11.
+pub const FRAME_UNMAPIO: u32 = vifast_abi::FRAME_UNMAPIO;
+/// `IOSpace.Attach` — method 1 của object 14.
+pub const IOSPACE_ATTACH: u32 = vifast_abi::IOSPACE_ATTACH;
+/// `IOSpace.Flush` — method 0 của object 14.
+pub const IOSPACE_FLUSH: u32 = vifast_abi::IOSPACE_FLUSH;
 
 /// `true` ⇔ `ty` là loại VM mà invocation Retype được phép tạo (đợt 1).
 pub const fn retype_supported(ty: ObjType) -> bool {
@@ -1188,6 +1237,19 @@ mod invoke_vm;
 /// **`KT-419`** — nhánh invocation của `IrqControl`/`IrqHandler` (tách để giữ R1).
 #[path = "invoke_irq.rs"]
 mod invoke_irq;
+
+/// **Chỉ test** — buộc commit của `MapIo`/`UnmapIo` lỗi để chứng minh nhánh **rollback** hook
+/// (`KT-419b`; `crate::io419b_tests` gọi).
+#[cfg(test)]
+pub(crate) fn io_force_commit_fail(map_iova: Option<u64>, unmap_iova: Option<u64>) {
+    invoke_io::force_map_commit_fail(map_iova.unwrap_or(u64::MAX));
+    invoke_io::force_unmap_commit_fail(unmap_iova.unwrap_or(u64::MAX));
+}
+
+/// **`KT-419b`** — nhánh invocation của bốn method IOMMU (`Frame.{MapIo,UnmapIo}` +
+/// `IOSpace.{Attach,Flush}`) — tách để giữ R1.
+#[path = "invoke_io.rs"]
+mod invoke_io;
 
 /// **`KT-420c`** — nhánh invocation của `Tcb.Exec` (tách để giữ R1: `invoke.rs` < 1.500 dòng).
 #[path = "invoke_exec.rs"]

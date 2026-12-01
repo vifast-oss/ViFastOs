@@ -7,7 +7,8 @@
 //!    `Machine` (**24 bảng**: `Region`, `Meta`, `Cap`, **`VmTables` (`KT-417f`)**, `SlotMem`,
 //!    5 thân ABI, `QueuedMsg`, `WaitNode`/`AddrWord`/`wait_buckets`, `PerHart`), `StaticStore`
 //!    dựng được bằng `const`, và `Machine<StaticStore, O>` đúng **cỡ pin tái neo** ở `KT-417f`
-//!    (184712 → 172424 ở `KT-417b` → **179824** khi nạp bảng VM → **180112** khi thêm bảng IRQ) + `Copy` + `Meta == 48 B`.
+//!    (184712 → 172424 ở `KT-417b` → **179824** khi nạp bảng VM → **180112** khi thêm bảng IRQ
+//!    → **181424** ở `KT-419b` khi thêm bảng IOVA 816 B + `VM_MAX_UNTYPEDS 4→6`) + `Copy` + `Meta == 48 B`.
 //! 2. [`kt408_set_harts`] — `Machine::set_harts(n)` đổi số hart **tại chỗ** (không dựng lại model).
 //! 3. [`kt408_ring_trace_32_b`] — ring trace nhị phân **32 B/bản ghi** luôn bật, byte khớp
 //!    `spec/abi.toml [trace]` (offset `t_ns@0 hart@8 kind@10 tcb@12 a@16 b@24`), và dump thô giải
@@ -24,7 +25,8 @@ use crate::trace::{TraceKind, TraceRecord, RING_CAP, TRACE_RECORD_BYTES};
 
 /// **KT-408** — `KernelStore` phủ **đủ 100 %** bảng: mỗi bảng của `Machine` đọc được qua kiểu
 /// liên kết của `StaticStore` với **đúng** biên `MAX_*` của `machine.rs` (không nới, không cắt).
-/// **`KT-417f`** — thêm bảng thứ **24**: `S::Vm = VmTables<64, 16, 4, 256>` (Mission).
+/// **`KT-417f`** — thêm bảng thứ **24**: `S::Vm = VmTables<64, 16, 6, 256>` (Mission;
+/// **`KT-419b`**: biên Untyped 4 → 6).
 #[test]
 fn kt408_store_phu_100_phan_tram_bang() {
     // `StaticStore` là ZST dựng được bằng `const` (đường `.bss` của kernel).
@@ -84,8 +86,8 @@ fn kt408_store_phu_100_phan_tram_bang() {
     // 256>`; biên `NT = MAX_OBJECTS` (256), **không** 96 (A3, `[limits.plat]` đã xoá).
     assert_eq!(
         core::mem::size_of_val(&m.vm),
-        core::mem::size_of::<crate::vm::VmTables<64, 16, 4, 256>>(),
-        "vm: StaticStore::Vm phải là VmTables<64, 16, 4, 256> (KT-417f)"
+        core::mem::size_of::<crate::vm::VmTables<64, 16, 6, 256>>(),
+        "vm: StaticStore::Vm phải là VmTables<64, 16, 6, 256> (KT-417f + KT-419b)"
     );
     assert!(
         core::mem::size_of_val(&m.vm) <= crate::store::STATIC_VM_BUDGET,
@@ -100,8 +102,9 @@ fn kt408_store_phu_100_phan_tram_bang() {
     );
 }
 
-/// **KT-408** — `Machine<S=StaticStore, O>` khớp pin harness (**`180112`** — tái neo ở
-/// `KT-417f` sau khi nạp bảng VM; trước đó `172424` từ `KT-417b`), `Copy`, `Meta == 48 B`,
+/// **KT-408** — `Machine<S=StaticStore, O>` khớp pin harness (**`181424`** — tái neo ở
+/// `KT-419b` sau bảng IOVA; trước đó `180112` ở `KT-419`, `179824` ở `KT-417f`), `Copy`,
+/// `Meta == 48 B`,
 /// `≤ 184.832 B` (trần KT-312, **không** nới), và `MissionMachine` (observer rỗng) nhỏ hơn.
 #[test]
 fn kt408_machine_giu_co_copy_va_meta_48_b() {
@@ -115,19 +118,19 @@ fn kt408_machine_giu_co_copy_va_meta_48_b() {
     );
     let test = core::mem::size_of::<Machine<StaticStore, TestObserver>>();
     let mission = core::mem::size_of::<Machine<StaticStore, NoopObserver>>();
-    // **`KT-417f`** — số đo **thật** sau khi nạp bảng VM (`VmTables<64, 16, 4, 256>` = 7.400 B):
-    // `172424 + 7400 + 288 (IrqTable, KT-419) = 180112`. Không nới trần KT-312 (`184832`),
-    // headroom còn **4.720 B**.
+    // **`KT-419b`** — số đo **thật**: `180112 + IoTable 816 + 496` (hai Untyped 248 B từ
+    // `MAX_UNTYPEDS 4→6`) = `181424`. Không nới trần KT-312 (`184832`), headroom còn **3.408 B**.
     assert_eq!(
-        test, 180_112,
-        "size_of::<Machine<StaticStore, TestObserver>>() phải khớp pin tái neo 180112 ở KT-417f/KT-419 (đo {test})"
+        test, 181_424,
+        "size_of::<Machine<StaticStore, TestObserver>>() phải khớp pin tái neo 181424 ở KT-419b (đo {test})"
     );
     assert_eq!(
         test,
-        172_424
-            + core::mem::size_of::<crate::vm::VmTables<64, 16, 4, 256>>()
-            + core::mem::size_of::<crate::core_irq::IrqTable>(),
-        "KT-417f: cỡ mới phải đúng bằng pin cũ + bảng VM (không có byte lạ)"
+        180_112
+            + core::mem::size_of::<crate::core_io::IoTable>()
+            + (core::mem::size_of::<crate::vm::VmTables<64, 16, 6, 256>>()
+                - core::mem::size_of::<crate::vm::VmTables<64, 16, 4, 256>>()),
+        "KT-419b: cỡ mới phải đúng bằng pin 180112 + IoTable 816 + 2 Untyped 248 (không byte lạ)"
     );
     assert!(
         test <= 184_832,

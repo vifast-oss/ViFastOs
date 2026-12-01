@@ -1229,8 +1229,8 @@ const _: () = assert!(
 // và bảng VM Mission lấy đúng hằng của động cơ (một nguồn). Nếu ai đổi `MAX_*`/`GENERAL_MAX_*`,
 // bảng VM đổi cỡ ngay tại biên dịch.
 const _: () = assert!(
-    VM_MAX_MAPPINGS == 64 && VM_MAX_FLUSHES == 16 && VM_MAX_UNTYPEDS == 4,
-    "M3: biên bảng VM Mission phải là 64/16/4 (KT-417f)"
+    VM_MAX_MAPPINGS == 64 && VM_MAX_FLUSHES == 16 && VM_MAX_UNTYPEDS == 6,
+    "M3: biên bảng VM Mission phải là 64/16/6 (KT-417f + KT-419b/D2-274: 4→6 cho W9)"
 );
 const _: () = assert!(
     GENERAL_MAX_MAPPINGS == 256
