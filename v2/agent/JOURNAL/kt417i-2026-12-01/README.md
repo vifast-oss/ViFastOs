@@ -25,6 +25,12 @@ Nhánh **`task/kt417i`** @ **`8c7d1a2a`** (base `b4dcd8b2` = `D2-267`), merge `-
 | Pin | `Machine` **179.824 B**, `Meta` 48, `VmObjMeta` 20, `Cap` 32, `vm` 7400, `parts=30`, `MAX_UNTYPEDS=4` — **0 đổi**; 0 `unsafe`/`unwrap` mới |
 | Phạm vi | 10 tệp **chỉ** `vifast-core/src/**`; `plat-*`/`kbin-*`/`sim`/`test`/`spec`/`docs`/`v2/agent`/`v2/bin` = **0** |
 
+## T2 trên `main` — PASS
+
+`./v2/bin/v2 gate --fast` @`37c1e40e` (cây mã `fb9ba7a0`): **PASS `84/84 failed=0`**, `# gate-wall` 764,3 s
+(00:54:45–01:07:43 UTC) ⇒ theo `D2-267` mục 4, **`KT-417i` = `DONE`** (Đại tu **48/58 = 82,8 %**).
+Log: `t2-main-37c1e40e.log`.
+
 ## Kế tiếp
 
 `T2` trên `main` ở **Cao điểm 1 (01:00–04:00 UTC)** ⇒ `KT-417i = DONE` (48/58 = 82,8 %); sau đó
