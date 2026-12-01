@@ -32,7 +32,8 @@
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use vifast_core::vm::{CapId, MapFlags, ObjKind};
+use vifast_core::vm::{MapFlags, ObjKind};
+use vifast_core::CapId;
 use vifast_plat_common::Platform;
 use vifast_ring::{Mem, Ring};
 use vifast_virtio::conchan::{CHANNEL_SLOTS, CHUNK_BYTES, SLOT_BYTES};
@@ -218,7 +219,7 @@ pub struct RingReport {
 ///
 /// Lỗi trả tên chặng (`&'static str`) để TAP in lý do đo được thay vì PANIC im lặng.
 pub fn init_ring(untyped: CapId) -> Result<RingReport, &'static str> {
-    let m = aobj::machine();
+    let m = aobj::layer();
     let frame = m
         .retype(untyped, ObjKind::Frame, 12)
         .map_err(|_| "retype")?;
@@ -257,7 +258,7 @@ pub fn attach(vspace: CapId) -> bool {
     if !s.ready {
         return false;
     }
-    let m = aobj::machine();
+    let m = aobj::layer();
     // Cap Frame đã cấp nằm trong `untyped` của pha; map lại đúng Frame bằng cap đã lưu.
     let flags = MapFlags {
         read: true,

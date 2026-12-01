@@ -47,7 +47,8 @@ use vifast_core::syscall::{
     SyscallEnv, VspaceOutcome, FEATURE_DEBUG_HALT, FEATURE_DEBUG_PUT_STR, FEATURE_MCS_YIELD,
     FEATURE_WAIT_ADDR,
 };
-use vifast_core::vm::{CapId, MapFlags, ObjError, ObjKind};
+use vifast_core::vm::{MapFlags, ObjError, ObjKind};
+use vifast_core::CapId;
 use vifast_core::ObjId;
 use vifast_elf::ElfError;
 use vifast_plat_common::fault::{self, FaultKind, PteFacts, TrapFacts, FAULT_STATS};
@@ -305,7 +306,7 @@ pub(crate) fn enter_loaded_with_root(
     root: Option<(u64, u16)>,
 ) {
     let (root_pa, asid) = root.unwrap_or((loaded.root, loaded.asid));
-    LAST_VSPACE.store(u32::from(loaded.vspace.0), Ordering::Relaxed);
+    LAST_VSPACE.store(loaded.vspace, Ordering::Relaxed);
     LAST_ASID.store(u64::from(asid), Ordering::Relaxed);
     USER_FAULT_RECOVER.store(0, Ordering::Relaxed);
     let current = read_sstatus();
@@ -431,7 +432,7 @@ pub mod trap;
 
 pub(crate) use load::write_page;
 pub use load::{load_init, load_init_slot, load_init_slot_with_stack, LoadError, USER_STACK_PAGES};
-pub(crate) use mem::{user_range_mapped, UserMemAccess};
+pub(crate) use mem::user_range_mapped;
 pub use trap::on_u_exception;
 pub(crate) use trap::read_sstatus;
 
@@ -456,7 +457,7 @@ fn enter_with(
     mode: u64,
     expect_fault: bool,
 ) -> Result<UserSnapshot, LoadError> {
-    LAST_VSPACE.store(u32::from(loaded.vspace.0), Ordering::Relaxed);
+    LAST_VSPACE.store(loaded.vspace, Ordering::Relaxed);
     LAST_ASID.store(u64::from(loaded.asid), Ordering::Relaxed);
     USER_FAULT_RECOVER.store(u32::from(expect_fault), Ordering::Relaxed);
     let mut tf = TrapFrame::zeroed();
@@ -570,9 +571,11 @@ extern "C" fn syscall_on_private_stack() {
             core::ptr::read(core::ptr::addr_of!(SYSCALL_ARGS)),
         )
     };
-    let action = crate::core_bridge::with_machine(|m| {
-        abi::dispatch(m, tcb, 0, nr, args, &mut UserMemAccess, &USER_TASK)
-    });
+    // **`KT-417k`** — `&mut` của **ô duy nhất** `UserMemAccess` (giữ `KernelRootArchVm` cho
+    // `SyscallEnv::arch_vm`); không tạo `&mut` thứ hai trên cùng `static`.
+    let env = crate::user::mem::user_mem();
+    let action =
+        crate::core_bridge::with_machine(|m| abi::dispatch(m, tcb, 0, nr, args, env, &USER_TASK));
     // SAFETY: một người ghi (hart hiện tại), chưa ai đọc cho tới khi quay lại stack cũ.
     unsafe {
         core::ptr::write(

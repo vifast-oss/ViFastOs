@@ -161,6 +161,8 @@ mod kt417i_merge_tests;
 // Frame/VSpace **boot** map/unmap được, và `arch_vm() == None` giữ nguyên đường cũ.
 #[cfg(test)]
 mod kt417j_tests;
+/// **`KT-417k`** — test "một sổ byte" (`Region.cursor` == `vm_untyped_bump`).
+mod kt417k_tests;
 
 /// **KT-417d** — hợp đồng dispatch `PageTable.{Map,Unmap}` (chuyển khoá + quyền + cờ).
 #[cfg(test)]

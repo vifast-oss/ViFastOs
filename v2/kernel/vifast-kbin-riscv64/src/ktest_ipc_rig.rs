@@ -107,16 +107,14 @@ pub fn build_rig(m: &mut Machine, u: ObjId, load_untyped: CapId, client_vspace: 
     // (`add_foreign_object`) + cap gốc; `Tcb.Configure` bind cap đó + VA của buffer.
     let ipc_buf = {
         let frame_key = {
-            let am = aobj::machine();
+            let am = aobj::layer();
             let cap = am
                 .retype(load_untyped, ObjKind::Frame, 12)
                 .expect("rig: frame 4 KiB");
             let id = am.cap_key(cap).expect("rig: frame key");
             mem_bridge::make_key(cap, id)
         };
-        let frame_obj = m
-            .add_foreign_object(ObjType::Frame, frame_key)
-            .expect("rig: đại diện Frame");
+        let frame_obj = mem_bridge::real_obj(m, frame_key).expect("rig: đại diện Frame");
         let frame_cap = m.root_cap(frame_obj);
         m.put_cap(root, RIG_IPC_BUF, frame_cap)
             .expect("rig: cap ipc buffer");
@@ -221,13 +219,11 @@ pub fn build_rig(m: &mut Machine, u: ObjId, load_untyped: CapId, client_vspace: 
     // `user_run::resolve_vspace` giải ra đúng `(root_pa, asid)` của VSpace **thật** mà loader đã
     // dựng cho client (`LoadedInit::root`/`::asid` chính là `vspace_root_pa`/`vspace_asid`).
     let vspace_obj = {
-        let id = aobj::machine()
+        let id = aobj::layer()
             .cap_key(client_vspace)
             .expect("rig: cap_key vspace client");
         let key = mem_bridge::make_key(client_vspace, id);
-        let obj = m
-            .add_foreign_object(ObjType::VSpace, key)
-            .expect("rig: vspace dai dien");
+        let obj = mem_bridge::real_obj(m, key).expect("rig: vspace dai dien");
         let cap = m.root_cap(obj);
         m.put_cap(cnode_c, CS_VSPACE, cap)
             .expect("rig: vspace -> client");
@@ -240,15 +236,13 @@ pub fn build_rig(m: &mut Machine, u: ObjId, load_untyped: CapId, client_vspace: 
     // chối** vào U-mode (fail-closed) — nhưng **bản ghi** `vspace_applied` của TCB đó vẫn là object
     // này, **không** phải giá trị của TCB thứ nhất.
     let vspace_obj2 = {
-        let am = aobj::machine();
+        let am = aobj::layer();
         let cap = am
             .retype(load_untyped, ObjKind::VSpace, 0)
             .expect("rig: vspace thu hai");
         let id = am.cap_key(cap).expect("rig: cap_key vspace thu hai");
         let key = mem_bridge::make_key(cap, id);
-        let obj = m
-            .add_foreign_object(ObjType::VSpace, key)
-            .expect("rig: vspace dai dien 2");
+        let obj = mem_bridge::real_obj(m, key).expect("rig: vspace dai dien 2");
         let cap_core = m.root_cap(obj);
         m.put_cap(cnode_c, CS_VSPACE2, cap_core)
             .expect("rig: vspace 2 -> client");

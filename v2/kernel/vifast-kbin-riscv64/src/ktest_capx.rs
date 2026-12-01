@@ -26,7 +26,8 @@
 
 use core::fmt::Write;
 
-use vifast_core::vm::{CapId, ObjKind};
+use vifast_core::vm::ObjKind;
+use vifast_core::CapId;
 use vifast_core::{
     KError, NonReadyTarget, ObjId, ObjType, SlotRef, TcbState, RIGHTS_ALL, RIGHT_GRANT,
 };
@@ -134,7 +135,7 @@ pub fn capx_phase(
     };
     // ---- key object layer của hai VSpace + Frame "thiếu GRANT" (object layer sở hữu — D2-83).
     let keys = {
-        let m = aobj::machine();
+        let m = aobj::layer();
         let no_grant = m.retype(load_untyped, ObjKind::Frame, 12).ok();
         let key_of = |cap: CapId| m.cap_key(cap).ok().map(|id| mem_bridge::make_key(cap, id));
         match (
@@ -164,15 +165,15 @@ pub fn capx_phase(
         m.put_cap(cnode_a, A_EP, ep_cap)?;
         m.copy(SlotRef::new(cnode_a, A_EP), SlotRef::new(cnode_b, B_EP))?;
         // Cap VSpace **của từng tiến trình** nằm trong cspace của chính nó.
-        let vsa = m.add_foreign_object(ObjType::VSpace, vspace_key_a)?;
-        let vsa_cap = m.root_cap(vsa);
+        let (vsa_cap, _vsa) =
+            mem_bridge::real_cap(m, vspace_key_a).ok_or(KError::InvalidCapability)?;
         m.put_cap(cnode_a, A_VSPACE, vsa_cap)?;
-        let vsb = m.add_foreign_object(ObjType::VSpace, vspace_key_b)?;
-        let vsb_cap = m.root_cap(vsb);
+        let (vsb_cap, _vsb) =
+            mem_bridge::real_cap(m, vspace_key_b).ok_or(KError::InvalidCapability)?;
         m.put_cap(cnode_b, B_VSPACE, vsb_cap)?;
         // Frame **thiếu `RIGHT_GRANT`** trong cspace A (đối chứng chuyển mềm, D2-53 Q6).
-        let frame_obj = m.add_foreign_object(ObjType::Frame, no_grant_key)?;
-        let frame_cap = m.root_cap(frame_obj);
+        let (frame_cap, _frame_obj) =
+            mem_bridge::real_cap(m, no_grant_key).ok_or(KError::InvalidCapability)?;
         m.put_cap(root, TMP_FRAME, frame_cap)?;
         m.copy_rights(
             SlotRef::new(root, TMP_FRAME),
@@ -255,7 +256,7 @@ pub fn capx_phase(
             src.map(|info| (info.obj, info.ty, info.alive)),
         )
     });
-    let pre_walk = aobj::machine()
+    let pre_walk = aobj::layer()
         .walk(client.vspace, VA_MAP)
         .map(|walk| walk.valid)
         .unwrap_or(true);
@@ -292,16 +293,16 @@ pub fn capx_phase(
     let (src_obj, src_rights, src_alive) = src5.unwrap_or((0, 0, false));
     let resolved = mem_bridge::resolve(frame_obj);
     let (frame_pa, frame_bits) = resolved.map(|(_, pa, bits)| (pa, bits)).unwrap_or((0, 0));
-    let phys = resolved.and_then(|(_, pa, _)| aobj::machine().read_phys_u64(pa));
-    let walk_after = aobj::machine().walk(client.vspace, VA_MAP).ok();
+    let phys = resolved.and_then(|(_, pa, _)| aobj::layer().read_phys_u64(pa));
+    let walk_after = aobj::layer().walk(client.vspace, VA_MAP).ok();
     let (walk_valid, walk_pa) = walk_after
         .map(|walk| (walk.valid && walk.leaf && walk.level == 0, walk.phys))
         .unwrap_or((false, 0));
     let caps_ok = core_bridge::with_machine(|m| m.check_caps().is_ok());
     let ipc_ok = core_bridge::with_machine(|m| m.check_ipc().is_ok());
-    let objmem_ok = aobj::machine().check_objmem().is_ok();
+    let objmem_ok = aobj::layer().check_objmem().is_ok();
     // Dọn mapping của client (giữ cap để `check_caps` vẫn kiểm được bất biến của cấp cap).
-    let _ = aobj::machine().unmap(client.vspace, VA_MAP);
+    let _ = aobj::layer().unmap(client.vspace, VA_MAP);
     {
         // F3 (reviewer): in **giá trị thật** của phép đo trước, không dùng chuỗi literal —
         // cùng chuẩn `# mem:`/`# inv:` của các pha trước. Policy in kèm vì là **ngữ nghĩa**

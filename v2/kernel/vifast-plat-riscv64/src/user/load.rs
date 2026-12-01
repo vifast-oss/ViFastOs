@@ -10,7 +10,6 @@
 //! user, bảng dải, `set_load_slot`, …) đúng như khi còn ở cùng tệp.
 
 use super::*;
-use core::fmt::Write;
 
 /// Lỗi nạp `init` — đủ để TAP in/log, **không panic** trong đường nạp.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,7 +86,7 @@ pub fn load_init_slot_with_stack(
         return Err(LoadError::StackOverlap);
     }
 
-    let m = aobj::machine();
+    let m = aobj::layer();
     let vspace = m
         .retype(untyped, ObjKind::VSpace, 0)
         .map_err(LoadError::Obj)?;
@@ -101,7 +100,7 @@ pub fn load_init_slot_with_stack(
     // đi qua `bail!`.
     macro_rules! bail {
         ($pages:expr, $e:expr) => {{
-            // `m` đang giữ ⇒ dùng `release_with` (không gọi `aobj::machine()` lần hai). Truyền
+            // `m` đang giữ ⇒ dùng `release_with` (không gọi `aobj::layer()` lần hai). Truyền
             // `$pages` qua **đối số macro** vì macro hygiene: `init_pages` khai báo sau macro.
             crate::init_pages::release_with(m, vspace, &$pages);
             return Err($e);

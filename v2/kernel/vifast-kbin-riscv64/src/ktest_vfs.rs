@@ -16,7 +16,7 @@
 
 use core::fmt::Write;
 
-use vifast_core::vm::CapId;
+use vifast_core::CapId;
 use vifast_core::{
     FaultAccess, FaultKind, KError, Machine, Message, MessageInfo, NonReadyTarget, ObjId, SlotRef,
     TcbState, VmFaultReason,
@@ -99,13 +99,13 @@ fn tap(fails: &mut usize, ok: bool, number: u32, name: &str, reason: &str) {
 
 /// Đọc một bộ đếm trong khối stats qua **physmap**.
 fn stat(pa: u64, s: Stat) -> u64 {
-    aobj::machine()
+    aobj::layer()
         .read_phys_u64(pa + s.offset() as u64)
         .unwrap_or(0)
 }
 
 fn result_word(pa: u64, field: u64) -> u64 {
-    aobj::machine().read_phys_u64(pa + field * 8).unwrap_or(0)
+    aobj::layer().read_phys_u64(pa + field * 8).unwrap_or(0)
 }
 
 /// Quy VA của client về `(file, page)` theo đúng vùng đã cấu hình.
@@ -159,7 +159,7 @@ fn va_of(client: usize, file: u32, page: u32) -> u64 {
 
 /// Walk VSpace của client tại `va`: trả `Some((pa, raw))` nếu leaf `U|R` hợp lệ.
 fn walk_client(vs: CapId, va: u64) -> Option<(u64, u64)> {
-    let walk = aobj::machine().walk(vs, va).ok()?;
+    let walk = aobj::layer().walk(vs, va).ok()?;
     if walk.valid && walk.leaf && walk.raw & PTE_USER != 0 && walk.raw & PTE_READ != 0 {
         Some((walk.phys, walk.raw))
     } else {
@@ -533,7 +533,7 @@ fn step_client(
                 let mut bad = 0u32;
                 let mut off = 0usize;
                 while off < 64 {
-                    let word = aobj::machine()
+                    let word = aobj::layer()
                         .read_phys_u64(pa_now + (off as u64 / 8) * 8)
                         .unwrap_or(0);
                     let byte = (word >> ((off as u64 % 8) * 8)) as u8;
@@ -707,7 +707,7 @@ pub fn pager_phase(root: ObjId, us: SlotRef, ctl: SlotRef, load_untyped: CapId, 
                 "# pager: rig fail core objects={} caps={} live_caps={} root_slots={}",
                 core.0, core.1, core.2, core.3
             );
-            match aobj::machine().check_objmem() {
+            match aobj::layer().check_objmem() {
                 Ok(stats) => {
                     let _ = writeln!(
                         w,
@@ -724,7 +724,7 @@ pub fn pager_phase(root: ObjId, us: SlotRef, ctl: SlotRef, load_untyped: CapId, 
                     let _ = writeln!(w, "# pager: rig fail check_objmem={:?}", error);
                 }
             }
-            if let Ok(stats) = aobj::machine().untyped_stats(load_untyped) {
+            if let Ok(stats) = aobj::layer().untyped_stats(load_untyped) {
                 let _ = writeln!(
                     w,
                     "# pager: rig fail u0 used={} free={} water={} frames={} objects={} holes={}",
@@ -1230,7 +1230,7 @@ pub fn pager_phase(root: ObjId, us: SlotRef, ctl: SlotRef, load_untyped: CapId, 
     let faults = stat(rig.stats_pa, Stat::Faults);
     let served_final = stat(rig.stats_pa, Stat::Served);
     let rejected_final = stat(rig.stats_pa, Stat::Rejected);
-    let obj_counts = aobj::machine().check_objmem().ok().map(|s| s.counts);
+    let obj_counts = aobj::layer().check_objmem().ok().map(|s| s.counts);
     {
         let mut w = PlatformWriter(&PLATFORM);
         let _ = writeln!(

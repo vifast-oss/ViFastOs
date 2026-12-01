@@ -78,9 +78,12 @@ pub fn run() -> ! {
     // Bảng trang + arena/guard trước (mmu::init bật satp); ASID lease rồi object layer.
     let mmu = mmu::init();
     let _tlb = vifast_plat_riscv64::tlb::init();
-    let obj = vifast_plat_riscv64::obj::init();
     // KT-62: core `no_std` **thật** của ảnh (static trong `.bss`, D2-84) + TCB `init` trên nó.
-    let core = core_bridge::init(obj.arena_end, core_bridge::CORE_ARENA_BYTES);
+    let core = core_bridge::init(
+        vifast_plat_riscv64::obj::arena_base(),
+        core_bridge::CORE_ARENA_BYTES,
+    );
+    let obj = vifast_plat_riscv64::obj::init();
     // KT-66: stack syscall **per-hart** cấp từ arena (một Frame 2 MiB) **trước** `load_init` để
     // Frame 4 KiB của ELF lấy sau; ảnh này không còn `SYSCALL_STACK` 32 KiB trong `.bss`.
     if !user::init_syscall_stacks() {

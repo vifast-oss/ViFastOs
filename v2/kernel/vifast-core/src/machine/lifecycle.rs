@@ -6,6 +6,7 @@
 use super::*;
 use crate::objstate::{EndpointData, NotificationData, ReplyData};
 use crate::store::{KernelStore, SlotWindow, GENERAL_MAX_CAPS, GENERAL_MAX_OBJECTS};
+use crate::vm::VmTableOps;
 
 impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     // ------------------------------------------------------------- Retype
@@ -112,19 +113,30 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         {
             return Err(KError::NotEnoughMemory);
         }
-        // **KT-64** — cửa sổ byte slot phải nằm trong arena (vùng A) **trước** khi cấp: kiểm
-        // bằng `Region::probe` (không đổi watermark) ⇒ lỗi nguyên tử, không đọc ngoài mảng.
+        // **`KT-417k`** — **một sổ byte** cho mọi object: Untyped liên kết bảng VM
+        // (`add_vm_untyped`) cấp offset từ allocator của `S::Vm`, Untyped core thuần
+        // (`add_untyped`) cấp từ `Region`; cửa duy nhất là [`Machine::alloc_untyped_block`], nên
+        // object core (TCB/CNode/SC/…) nằm **trong** watermark của cả hai sổ ⇒ `check_objmem`
+        // (sổ bảng VM) và `check_bytes` (sổ `Region`) cùng xanh, **0 byte lệch**.
+        let cursor_before = self.regions[u_region].cursor;
+        let offset = self
+            .alloc_untyped_block(u_idx, u_region, len, align)
+            .ok_or(KError::NotEnoughMemory)?;
+        // **KT-64** — cửa sổ byte slot phải nằm trong dải word của Region (vùng A). Trước bản vá
+        // phép kiểm chạy **trước** khi cấp bằng `Region::probe`; nay offset do allocator quyết
+        // (có thể đến từ hole), nên kiểm **sau** khi cấp rồi **trả lại đúng block** ⇒ lỗi vẫn
+        // nguyên tử, không đốt byte.
         let slot_win = if ty == ObjType::CNode {
-            let probe = self.regions[u_region]
-                .probe(len, align)
-                .ok_or(KError::NotEnoughMemory)?;
-            Some(arena_slot_base(u_region, probe, child_slots).ok_or(KError::NotEnoughMemory)?)
+            match arena_slot_base(u_region, offset, child_slots) {
+                Some(base) => Some(base),
+                None => {
+                    self.free_untyped_block(u_idx, u_region, offset, len, cursor_before);
+                    return Err(KError::NotEnoughMemory);
+                }
+            }
         } else {
             None
         };
-        let offset = self.regions[u_region]
-            .alloc(len, align)
-            .ok_or(KError::NotEnoughMemory)?;
         let region = if ty == ObjType::Untyped {
             let base = self.regions[u_region]
                 .base
@@ -595,13 +607,26 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 }
             }
             // Reset arena của **mọi** Untyped trong cây + Untyped gốc.
+            //
+            // **`KT-417k`** — Untyped **liên kết bảng VM** (`add_vm_untyped`) có **hai** sổ byte
+            // (`Region.cursor` cho `check_bytes`, `vm.untypeds[u].bump` cho `check_objmem`); reset
+            // một sổ mà bỏ sổ kia là trạng thái nửa vời mà `check_objmem` bắt được. Nên reset
+            // **cả hai** rồi soi gương watermark (một nguồn: bảng VM).
             for &id in &dead[..ndead] {
                 if let Some(r) = self.objects[id as usize - 1].region {
                     self.regions[r as usize].reset();
                 }
+                if let Some(u) = self.vm_untyped_index(id as usize - 1) {
+                    self.vm.vm_untyped_reset(usize::from(u));
+                    self.vm_sync_region(usize::from(u));
+                }
             }
             if let Some(r) = self.objects[u_idx].region {
                 self.regions[r as usize].reset();
+            }
+            if let Some(u) = self.vm_untyped_index(u_idx) {
+                self.vm.vm_untyped_reset(usize::from(u));
+                self.vm_sync_region(usize::from(u));
             }
             // Cap còn sống trỏ object vừa chết cũng phải chết (không cap nào trỏ object chết).
             for i in 1..=self.n_caps as CapId {

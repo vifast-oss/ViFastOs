@@ -24,7 +24,7 @@
 
 use core::fmt::Write;
 
-use vifast_core::vm::CapId;
+use vifast_core::CapId;
 use vifast_core::{Machine, NonReadyTarget, ObjId, ObjType, SlotRef, TcbState};
 use vifast_plat_common::PlatformWriter;
 use vifast_plat_riscv64::core_bridge;

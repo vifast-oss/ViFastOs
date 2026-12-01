@@ -113,6 +113,12 @@ pub extern "C" fn rust_main() -> ! {
     // `init` tự kiểm physmap + `check_objmem`; sai ⇒ PANIC (runner đỏ), không chạy với object
     // layer dở. Ảnh sản phẩm **không** dùng Retype (đó là ảnh test TAP 30..36) nhưng vẫn dựng
     // và tự kiểm để KT-53 (U-mode) dùng lại.
+    // **`KT-417k`** — core `no_std` phải `init` **trước** object layer: Untyped boot của
+    // Frame/PageTable/VSpace nay là Untyped **VM** của chính cây core (`add_vm_untyped`).
+    let core = vifast_plat_riscv64::core_bridge::init(
+        vifast_plat_riscv64::obj::arena_base(),
+        vifast_plat_riscv64::core_bridge::CORE_ARENA_BYTES,
+    );
     let obj = vifast_plat_riscv64::obj::init();
     {
         let mut w = PlatformWriter(&PLATFORM);
@@ -168,10 +174,6 @@ pub extern "C" fn rust_main() -> ! {
     // hữu Frame/PageTable/VSpace — object layer vẫn giữ). Ảnh sản phẩm chạy **một vòng đời TCB
     // thật** (Retype→Configure→Suspend/Resume→revoke) để soak 1.000 boot kiểm core trên kernel
     // sản phẩm, không chỉ trên ảnh test.
-    let core = vifast_plat_riscv64::core_bridge::init(
-        obj.arena_end,
-        vifast_plat_riscv64::core_bridge::CORE_ARENA_BYTES,
-    );
     let smoke = vifast_plat_riscv64::core_bridge::boot_smoke(core.untyped);
     let fp = core.footprint;
     let mut fp_sum = 0usize;

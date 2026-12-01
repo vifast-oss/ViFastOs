@@ -161,7 +161,7 @@ impl CoreBridge for FakeBridge {
         (FAKE_RAM_BASE, FAKE_RAM_BYTES)
     }
 
-    fn obj_alloc_frame(&self) -> Option<FrameLabel> {
+    fn obj_alloc_frame(&self, _m: &mut Machine) -> Option<FrameLabel> {
         let mut n = self.frames.borrow_mut();
         let pa = FAKE_FRAME_BASE + u64::from(*n) * 4096;
         *n += 1;
@@ -173,9 +173,9 @@ impl CoreBridge for FakeBridge {
         })
     }
 
-    fn obj_free_frame(&self, _label: u32) {}
+    fn obj_free_frame(&self, _m: &mut Machine, _label: u32) {}
 
-    fn obj_vm_selftest(&self) -> ObjVmReport {
+    fn obj_vm_selftest(&self, _m: &mut Machine) -> ObjVmReport {
         ObjVmReport {
             vspace: true,
             frame: true,

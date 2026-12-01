@@ -10,7 +10,27 @@ use super::*;
 
 /// Lớp đọc bộ nhớ user của syscall `DebugPutStr`: kiểm dải user + PTE (`U|R`), đọc bằng
 /// `sstatus.SUM`, in **raw** từng byte ra UART.
-pub(crate) struct UserMemAccess;
+pub(crate) struct UserMemAccess {
+    /// **`KT-417k` (`D2-268` mục 2)** — cửa phần cứng của lượt syscall này, tạo **một lần** trên
+    /// `static` (không dựng lại mỗi lời gọi): [`SyscallEnv::arch_vm`] phải trả `&mut` **sống**
+    /// suốt lượt dispatch nên cần một ô nhớ ổn định. [`KernelRootArchVm::refresh`] chụp lại
+    /// `satp` user ngay trước khi trao cho core.
+    arch: crate::arch_vm::KernelRootArchVm,
+}
+
+/// Ô duy nhất của [`UserMemAccess`] — một hart chạy syscall tại một thời điểm (cùng bất biến
+/// `SYSCALL_*` của [`crate::user`]); `with_satp(0)` dựng `const`, `refresh` điền `satp` thật.
+static mut USER_MEM: UserMemAccess = UserMemAccess {
+    arch: crate::arch_vm::KernelRootArchVm::with_satp(0),
+};
+
+/// `&mut` **duy nhất** của [`USER_MEM`] cho một lượt dispatch.
+pub(crate) fn user_mem() -> &'static mut UserMemAccess {
+    // SAFETY: `static` duy nhất; chỉ hart đang xử lý syscall lấy tham chiếu, và mọi lượt dispatch
+    // là tuần tự trên một hart (stack syscall riêng đã chuyển trước khi vào). `addr_of_mut!` để
+    // không tạo tham chiếu `static mut` (Rust 2024).
+    unsafe { &mut *core::ptr::addr_of_mut!(USER_MEM) }
+}
 
 /// **`KT-417g`** — bảng VM của store mặc định: ảnh này dựng `Machine` với
 /// [`vifast_core::StaticStore`] (xem `core_bridge::MACHINE`), nên `S::Vm` là kiểu dưới đây.
@@ -181,41 +201,37 @@ impl SyscallEnv for UserMemAccess {
         crate::ipc_buffer::read_header()
     }
 
+    /// **`KT-417k`** (`D2-268` mục 2, nút chặn (c)) — **bật** đường động cơ VM mới: core nhận
+    /// [`KernelRootArchVm`] nên **cả sáu** phép VM (`Untyped.Retype`, `Frame.{Map,Unmap}`,
+    /// `PageTable.{Map,Unmap}`, `CNode.Revoke`) chạy thẳng trên **cùng** cây Cap/MDB
+    /// (`invoke_vm`), không qua hook object layer / object đại diện.
+    ///
+    /// `refresh` chụp `satp` **user** của lượt này (root user không map physmap — Bẫy #2 của
+    /// `D2-268`), nên mọi `pte_load`/`pte_store` của động cơ tự chuyển về kernel root rồi khôi
+    /// phục **đúng** root user trước khi `sret`. Không lấy khoá nào (đang ở trong
+    /// `with_machine`) ⇒ **0** self-deadlock.
+    fn arch_vm(&mut self) -> Option<&mut dyn vifast_core::vm::ArchVmOps> {
+        self.arch.refresh();
+        Some(&mut self.arch)
+    }
+
     /// **KT-282** — MR4..MR63 trong IPC buffer (D2-83); `va` do core truyền, `None` ⇔ chưa map.
     fn ipc_buffer_words(&mut self, _tcb: ObjId, va: u64) -> Option<[u64; 60]> {
         crate::ipc_buffer::read_words(va)
     }
 }
 
-/// Chạy `f` trên **root kernel** rồi trả lại đúng root user (`LAST_VSPACE`/`LAST_ASID`) — bắt
-/// buộc cho mọi thao tác object layer phát sinh từ syscall U-mode (D2-83): root user không map
-/// nửa cao/physmap (KT-53), nên `PhysMem` chỉ chạm được khi `satp` = root kernel.
+/// Chạy `f` trên **root kernel** rồi khôi phục **đúng** `satp` đã chụp (root user của lượt
+/// syscall này) — bắt buộc cho mọi thao tác object layer phát sinh từ syscall U-mode (D2-83):
+/// root user không map nửa cao/physmap (KT-53), nên `PhysMem` chỉ chạm được khi `satp` = kernel
+/// root.
 ///
-/// Trả `Err(11)` (`NotMapped`) khi chưa có lượt U-mode; nếu không trả lại được root user thì
+/// **`KT-417k`** — không còn hỏi cap của `VSpace` (`LAST_VSPACE`): `satp` **đang chạy** chính là
+/// root user cần khôi phục, nên [`KernelRootArchVm::run_on_kernel_root`] lưu/khôi phục đúng nó.
+/// Nhờ vậy hàm này **0** lời gọi `aobj::layer()` (đường `invoke` cũ đã bị `invoke_vm` thay) và
+/// **0** khoá lồng trong `with_machine`. Trả `Err(11)` khi chưa có lượt U-mode; hỏng khôi phục ⇒
 /// dừng có chẩn đoán (chạy tiếp sẽ `sret` với root kernel — sai nặng, như `resolve_addr`).
 fn with_kernel_root<R>(f: impl FnOnce() -> R) -> Result<R, u64> {
-    let vs = LAST_VSPACE.load(Ordering::Relaxed);
-    if vs == u32::MAX {
-        return Err(ERR_NOT_MAPPED);
-    }
-    let vspace = CapId(vs as u16);
-    let (root, asid) = {
-        let m = aobj::machine();
-        (m.vspace_root_pa(vspace), m.vspace_asid(vspace))
-    };
-    let (Ok(root), Ok(asid)) = (root, asid) else {
-        return Err(ERR_NOT_MAPPED);
-    };
-    if !aobj::restore_kernel_root() {
-        return Err(ERR_NOT_MAPPED);
-    }
-    let out = f();
-    if !aobj::switch_root(root, asid) {
-        vifast_plat_common::Platform::put_str(
-            &Riscv64Virt,
-            "PANIC: u-mode invocation khong tra duoc satp user\n",
-        );
-        crate::debug_halt(1)
-    }
-    Ok(out)
+    let arch = crate::arch_vm::KernelRootArchVm::new();
+    arch.run_on_kernel_root(f).ok_or(ERR_NOT_MAPPED)
 }

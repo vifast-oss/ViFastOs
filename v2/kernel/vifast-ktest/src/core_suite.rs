@@ -687,7 +687,7 @@ where
     taps += 1;
     // D2-83: Frame **thuộc object layer**; core chỉ nhận **nhãn** (PPN) làm khoá futex —
     // một chiều, không đọc byte/PTE của Frame. Đây là cầu nối duy nhất cho WaitAddr.
-    let frame = bridge.obj_alloc_frame();
+    let frame = bridge.obj_alloc_frame(m);
     let (frame_pa, label) = frame.map(|f| (f.pa, f.label)).unwrap_or((0, 0));
     // Bất biến **độc lập** (D2-66): PA của Frame phải nằm trong **cửa sổ PA** mà allocator
     // của Untyped đã cấp (watermark `frame_budget`, nguồn khác `frame_pa`) và trong dải RAM
@@ -732,7 +732,7 @@ where
             m.check_waitaddr().is_ok() as u8
         );
     }
-    bridge.obj_free_frame(label);
+    bridge.obj_free_frame(m, label);
     let tap50 = Tap::new(50, "core waitaddr");
     if ok50 {
         tap50.ok_line().emit(plat);
@@ -760,7 +760,7 @@ where
         .iter()
         .all(|r| matches!(r, Err(KError::NotSupported)));
     // Cùng lúc: object layer (chủ sở hữu VM) vẫn tạo/revoke VSpace + Frame **thật**.
-    let vm = bridge.obj_vm_selftest();
+    let vm = bridge.obj_vm_selftest(m);
     let obj_ok = vm.vspace && vm.frame && vm.health;
     let obj_clean = vm.clean;
     let ok51 = core_not_supported && used_after == used_before && obj_ok && obj_clean;
@@ -768,7 +768,7 @@ where
         let mut w = PlatformWriter(plat);
         let _ = writeln!(
             w,
-            "# core: d2-83 frame={} page_table={} vspace={} atomic={} untyped_used={} obj_frame={} obj_vspace={} obj_health={} owner=obj",
+            "# core: d2-83 frame={} page_table={} vspace={} atomic={} untyped_used={} obj_frame={} obj_vspace={} obj_health={} owner=core-vm",
             err_name(&f51),
             err_name(&pt51),
             err_name(&vs51),

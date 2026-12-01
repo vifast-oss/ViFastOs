@@ -21,13 +21,13 @@
 
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use vifast_core::vm::{CapId, ObjKind};
+use vifast_core::CapId;
 use vifast_core::Machine;
 use vifast_ktest::{CoreBridge, FrameLabel, LinkReport, ObjVmReport};
 
 use crate::core_bridge::{self, CoreReport};
-use crate::obj as aobj;
 use crate::Riscv64Virt;
+use vifast_core::ObjType;
 
 /// Đáy Untyped boot (nhãn PA, D2-83) — ghi bởi [`record`].
 static LINK_BASE: AtomicU64 = AtomicU64::new(0);
@@ -47,7 +47,7 @@ fn cap_of(raw: u32) -> Option<CapId> {
     if raw == u32::MAX {
         None
     } else {
-        Some(CapId(raw as u16))
+        Some(raw)
     }
 }
 
@@ -60,7 +60,7 @@ pub fn record(report: &CoreReport, obj: &crate::obj::ObjReport) {
     LINK_BYTES.store(report.arena_bytes as u64, Ordering::Release);
     LINK_UNTYPED.store(report.untyped, Ordering::Release);
     LINK_HARTS.store(report.harts as u64, Ordering::Release);
-    OBJ_UNTYPED0.store(u32::from(obj.untyped0.0), Ordering::Release);
+    OBJ_UNTYPED0.store(obj.untyped0, Ordering::Release);
 }
 
 /// Dựng [`LinkReport`] từ trạng thái **hiện tại** của `Machine` + bốn số đã [`record`].
@@ -121,13 +121,15 @@ impl CoreBridge for Riscv64Virt {
         (crate::mmu::RAM_PHYS_BASE, crate::mmu::RAM_BYTES)
     }
 
-    fn obj_alloc_frame(&self) -> Option<FrameLabel> {
-        let untyped0 = CapId(OBJ_UNTYPED0.load(Ordering::Acquire) as u16);
-        let om = aobj::machine();
-        let cap = om.retype(untyped0, ObjKind::Frame, 12).ok()?;
-        LAST_FRAME_CAP.store(u32::from(cap.0), Ordering::Release);
-        let pa = om.frame_pa(cap).unwrap_or(0);
-        let budget = om.frame_budget(untyped0).unwrap_or_default();
+    fn obj_alloc_frame(&self, m: &mut Machine) -> Option<FrameLabel> {
+        let untyped0 = OBJ_UNTYPED0.load(Ordering::Acquire);
+        let mut arch = crate::arch_vm::KernelRootArchVm::new();
+        let cap = m
+            .retype_vm_cap(&mut arch, untyped0, ObjType::Frame, 12)
+            .ok()?;
+        LAST_FRAME_CAP.store(cap, Ordering::Release);
+        let pa = m.frame_pa(cap).unwrap_or(0);
+        let budget = m.frame_budget(untyped0).unwrap_or_default();
         Some(FrameLabel {
             pa,
             label: (pa >> 12) as u32,
@@ -136,28 +138,29 @@ impl CoreBridge for Riscv64Virt {
         })
     }
 
-    fn obj_free_frame(&self, _label: u32) {
+    fn obj_free_frame(&self, m: &mut Machine, _label: u32) {
         if let Some(cap) = cap_of(LAST_FRAME_CAP.swap(u32::MAX, Ordering::AcqRel)) {
-            let _ = aobj::machine().revoke(cap);
+            let mut arch = crate::arch_vm::KernelRootArchVm::new();
+            let _ = m.revoke_cap_with_vm(&mut arch, cap);
         }
     }
 
-    fn obj_vm_selftest(&self) -> ObjVmReport {
-        // D2-83: object layer **vẫn** là chủ sở hữu Frame/PageTable/VSpace — `init` lại để phép
-        // đo độc lập với các object TAP 44..50 đã revoke.
-        let obj = aobj::init();
-        let om = aobj::machine();
-        let ovs = om.retype(obj.untyped0, ObjKind::VSpace, 0);
-        let ofr = om.retype(obj.untyped0, ObjKind::Frame, 12);
-        let health = om.check_objmem().is_ok();
-        let counts = om.counts();
+    fn obj_vm_selftest(&self, m: &mut Machine) -> ObjVmReport {
+        // **`KT-417k`** — chính `m` **đang giữ khoá** là cây duy nhất (không `aobj::init()` lồng,
+        // không `aobj::layer()`): tạo/revoke `VSpace` + `Frame` **thật** ngay trên `m`.
+        let untyped0 = OBJ_UNTYPED0.load(Ordering::Acquire);
+        let mut arch = crate::arch_vm::KernelRootArchVm::new();
+        let ovs = m.retype_vm_cap(&mut arch, untyped0, ObjType::VSpace, 0);
+        let ofr = m.retype_vm_cap(&mut arch, untyped0, ObjType::Frame, 12);
+        let health = m.check_objmem().is_ok();
+        let counts = m.counts();
         let vspace = ovs.is_ok();
         let frame = ofr.is_ok();
         if let Ok(cap) = ofr {
-            let _ = om.revoke(cap);
+            let _ = m.revoke_cap_with_vm(&mut arch, cap);
         }
         if let Ok(cap) = ovs {
-            let _ = om.revoke(cap);
+            let _ = m.revoke_cap_with_vm(&mut arch, cap);
         }
         ObjVmReport {
             vspace,
@@ -165,7 +168,7 @@ impl CoreBridge for Riscv64Virt {
             health,
             frames: counts.frames,
             vspaces: counts.vspaces,
-            clean: om.check_objmem().is_ok(),
+            clean: m.check_objmem().is_ok(),
         }
     }
 }

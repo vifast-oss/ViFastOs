@@ -375,6 +375,8 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         if let Some(r) = self.objects[u_obj].region {
             self.regions[usize::from(r)].reset();
         }
+        // **`KT-417k`** — mirror `Region.cursor` theo watermark vừa reset (một sổ byte).
+        self.vm_sync_region(usize::from(u));
         Ok(())
     }
 
@@ -462,7 +464,14 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         };
         let off = self.objects[idx].offset as u32;
         let len = self.objects[idx].len as u32;
-        if len != 0 && !self.vm.vm_untyped_free(u as usize, off, len) {
+        // **`KT-417k`** — `Meta.untyped` là **object index** của Untyped; các cửa `vm_untyped_*`
+        // nhận **slot** của bảng VM. Phải đổi chiều; trước bản vá chỗ này truyền thẳng object
+        // index nên chỉ đúng khi Untyped duy nhất (rig test) — ảnh thật có **ba** Untyped
+        // (mô hình + U0 + U1) nên sẽ trả byte **sai chủ**.
+        let Some(slot) = self.vm_untyped_index(u as usize) else {
+            return Err(KError::IllegalOperation);
+        };
+        if len != 0 && !self.vm_free_block(usize::from(slot), off, len) {
             return Err(KError::RangeError);
         }
         self.vm_drop_object(idx);
@@ -484,7 +493,14 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             return Ok(());
         };
         let size = 1u64 << a3.size_bits;
-        if !self.vm.vm_untyped_pa_free(u as usize, a3.pa_off, size) {
+        // Như [`Self::vm_release_table`]: object index → **slot** bảng VM.
+        let Some(slot) = self.vm_untyped_index(u as usize) else {
+            return Err(KError::IllegalOperation);
+        };
+        if !self
+            .vm
+            .vm_untyped_pa_free(usize::from(slot), a3.pa_off, size)
+        {
             return Err(KError::RangeError);
         }
         self.vm_drop_object(idx);
@@ -503,8 +519,14 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             return None;
         }
         match m.untyped {
+            // **`KT-417k`** — `Meta.untyped` là **object index** của Untyped, còn
+            // `vm_untyped_pa_base`/`vm_untyped_*` nhận **slot** của bảng VM (`u8`): phải đổi
+            // chiều trước khi đọc cửa sổ PA. Trước bản vá chỗ này truyền thẳng object index nên
+            // `frame_pa` trả `RangeError` cho Frame **đầu tiên** của Untyped thứ hai trở đi
+            // (đường cũ không lộ vì mọi suite đi engine `vm::Machine`; `KT-417k` nay đi cửa này).
             Some(u) => {
-                let base = self.vm.vm_untyped_pa_base(u as usize)?;
+                let slot = usize::from(self.vm_untyped_index(u as usize)?);
+                let base = self.vm.vm_untyped_pa_base(slot)?;
                 Some(base + u64::from(self.vm_a3(idx).pa_off))
             }
             None => u64::try_from(m.offset).ok(),
@@ -543,6 +565,30 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     }
 
     // ======================================================================= Bất biến (soát)
+
+    /// `(pa, size_bits)` của **Frame** có danh tính object `obj` — cửa hẹp cho đường sản phẩm chỉ
+    /// có [`ObjId`] trong tay (`KT-417k`: `mem_bridge::resolve` thay `foreign_key`).
+    ///
+    /// **`KT-417k`** — **additive** (khuôn [`Self::vspace_root_and_asid_by_obj`] của `KT-417i`):
+    /// đọc **cùng** `Meta`/`VmObjMeta` mà `frame_pa` của đường `CapId` đọc, nên **không** có bảng
+    /// danh tính thứ hai (0 `foreign_key` mới).
+    ///
+    /// # Fail-closed
+    /// `obj == 0`, ngoài biên, đã chết, sai kiểu ⇒ [`KError::WrongObjectType`]; Frame sống nhưng
+    /// PA hỏng ⇒ [`KError::RangeError`].
+    pub fn frame_by_obj(&self, obj: ObjId) -> Result<(u64, u8), KError> {
+        if obj == 0 {
+            return Err(KError::WrongObjectType);
+        }
+        let Ok(idx) = usize::try_from(obj - 1) else {
+            return Err(KError::WrongObjectType);
+        };
+        if !self.vmo_alive(idx) || self.objects[idx].ty != ObjType::Frame {
+            return Err(KError::WrongObjectType);
+        }
+        let pa = self.vm_frame_pa(idx).ok_or(KError::RangeError)?;
+        Ok((pa, self.vm_a3(idx).size_bits))
+    }
 
     /// `check_objmem` trên **một** cây: byte arena/PA của từng Untyped, W^X toàn cục, mapping
     /// khớp bảng, cap mồ côi, `VmObjMeta` của VSpace/root, và **Bẫy C** (`owner < VS_NONE`).
@@ -722,6 +768,19 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             if uobj >= self.n_objects || !self.objects[uobj].alive {
                 return Err(KError::IllegalOperation);
             }
+            // **`KT-417k`** — **một sổ byte**: `Region.cursor` (sổ `check_bytes`) phải **bằng**
+            // watermark của bảng VM (sổ của chính hàm này) và cỡ arena phải trùng. Lệch nhau =
+            // trạng thái nửa vời (object được cấp mà sổ kia không tiến) ⇒ `RangeError` như mọi
+            // hỏng cấu trúc của hàm này. `add_vm_untyped` dựng hai sổ cùng cỡ; mọi cấp phát đi
+            // qua **một** allocator (`alloc_untyped_block`) nên đẳng thức này là bất biến thật.
+            let Some(region) = self.objects[uobj].region else {
+                return Err(KError::IllegalOperation);
+            };
+            if self.regions[usize::from(region)].capacity != self.vm.vm_untyped_capacity(u) as usize
+                || self.regions[usize::from(region)].cursor != bump as usize
+            {
+                return Err(KError::RangeError);
+            }
             let mut i = 0usize;
             while i < self.n_objects {
                 if self.vmo_alive(i) && self.objects[i].untyped.map(usize::from) == Some(uobj) {
@@ -768,7 +827,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     }
 
     /// Chỉ số `u` trong `vm.untypeds` của Untyped có object slot `u_obj`.
-    pub(super) fn vm_untyped_index(&self, u_obj: usize) -> Option<u8> {
+    pub(crate) fn vm_untyped_index(&self, u_obj: usize) -> Option<u8> {
         let mut u = 0usize;
         while u < self.vm.vm_untyped_count() {
             if usize::from(self.vm.vm_untyped_object(u)) == u_obj {
@@ -913,6 +972,77 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         }
     }
 
+    /// **`KT-417k`** — đồng bộ **mirror** `Region.cursor` của Untyped `u_obj` (0-based) theo
+    /// watermark của bảng VM: **một** sổ byte (bảng VM cấp offset), `Region.cursor` chỉ là bản
+    /// soi để `check_bytes` (API kế toán cũ) đọc **cùng** con số. Dùng sau `free`/`reset` — nơi
+    /// watermark **lùi**, nên mirror phải đặt lại chứ không chỉ `max`.
+    pub(crate) fn vm_sync_region(&mut self, u: usize) {
+        let u_obj = usize::from(self.vm.vm_untyped_object(u));
+        if u_obj >= self.n_objects {
+            return;
+        }
+        let Some(r) = self.objects[u_obj].region else {
+            return;
+        };
+        self.regions[usize::from(r)].cursor = self.vm.vm_untyped_bump(u) as usize;
+    }
+
+    /// Trả block `(off, len)` của Untyped `u` về arena **và** đồng bộ mirror `Region`
+    /// (`KT-417k`: một sổ byte — watermark của bảng VM là nguồn, `Region.cursor` soi theo).
+    pub(super) fn vm_free_block(&mut self, u: usize, off: u32, len: u32) -> bool {
+        let ok = self.vm.vm_untyped_free(u, off, len);
+        self.vm_sync_region(u);
+        ok
+    }
+
+    /// **`KT-417k`** — cấp `len` byte căn `align` trong Untyped slot `u_obj` (0-based): **một**
+    /// sổ byte cho **mọi** object.
+    ///
+    /// Untyped liên kết bảng VM (`add_vm_untyped`) cấp offset từ allocator của `S::Vm`
+    /// ([`VmTableOps::vm_untyped_alloc`], có hole) rồi soi gương watermark sang `Region`; Untyped
+    /// core thuần (`add_untyped`) vẫn cấp từ `Region`. Trước bản vá, đường core (`Machine::retype`
+    /// cho TCB/CNode/SC/…) cấp từ `Region` mà **không** tiến watermark bảng VM ⇒ object core cấp
+    /// từ Untyped VM làm `check_objmem` trả `RangeError` (hai sổ lệch nhau). Nay **mọi** byte của
+    /// một Untyped đi qua **đúng một** allocator ⇒ object core và object VM không bao giờ chồng
+    /// offset, và hai sổ khớp nhau **từng byte** (bất biến trong `check_objmem`).
+    pub(crate) fn alloc_untyped_block(
+        &mut self,
+        u_obj: usize,
+        region: usize,
+        len: usize,
+        align: usize,
+    ) -> Option<usize> {
+        let Some(u) = self.vm_untyped_index(u_obj) else {
+            return self.regions[region].alloc(len, align);
+        };
+        let len32 = u32::try_from(len).ok()?;
+        let align32 = u32::try_from(align).ok()?;
+        let off = self.vm.vm_untyped_alloc(usize::from(u), len32, align32)?;
+        self.vm_mirror_region(u_obj, off, len32);
+        usize::try_from(off).ok()
+    }
+
+    /// Trả **đúng** block vừa cấp bởi [`Self::alloc_untyped_block`] khi bước sau của `Retype`
+    /// hỏng (giữ lỗi **nguyên tử**); `cursor_before` là watermark `Region` trước khi cấp, dùng
+    /// cho Untyped core thuần (không có hole ⇒ lùi watermark là đủ).
+    pub(crate) fn free_untyped_block(
+        &mut self,
+        u_obj: usize,
+        region: usize,
+        off: usize,
+        len: usize,
+        cursor_before: usize,
+    ) {
+        match self.vm_untyped_index(u_obj) {
+            Some(u) => {
+                if let (Ok(off32), Ok(len32)) = (u32::try_from(off), u32::try_from(len)) {
+                    let _ = self.vm_free_block(usize::from(u), off32, len32);
+                }
+            }
+            None => self.regions[region].cursor = cursor_before,
+        }
+    }
+
     /// PA của một object arena (bảng trang) = `arena_base + off`.
     ///
     /// **`KT-417i` (B4)** — root PageTable **boot** không có Untyped: PA thật nằm ở
@@ -925,7 +1055,11 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         let Some(u) = m.untyped else {
             return u64::try_from(m.offset).unwrap_or(0);
         };
-        let base = self.vm.vm_untyped_arena_base(u as usize).unwrap_or(0);
+        // **`KT-417k`** — object index → **slot** bảng VM (xem [`Self::vm_release_table`]).
+        let base = self
+            .vm_untyped_index(u as usize)
+            .and_then(|slot| self.vm.vm_untyped_arena_base(usize::from(slot)))
+            .unwrap_or(0);
         base + self.objects[idx].offset as u64
     }
 
@@ -1046,7 +1180,12 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         let Some(vs_slot) = self.objects.get(usize::from(vs_idx)) else {
             return Err(KError::RangeError);
         };
-        let Some(u) = vs_slot.untyped else {
+        let Some(u_obj) = vs_slot.untyped else {
+            return Err(KError::RangeError);
+        };
+        // **`KT-417k`** — `Meta.untyped` = object index; bảng VM nhận **slot**. Đổi một lần rồi
+        // dùng `u` (slot) cho mọi cửa `vm_untyped_*`, còn `u_obj` (object) cho `Meta`.
+        let Some(u) = self.vm_untyped_index(usize::from(u_obj)) else {
             return Err(KError::RangeError);
         };
         if self.n_objects >= self.objects.len() {
@@ -1061,14 +1200,13 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         };
         let pa = base + u64::from(off);
         if !self.vm_zero_block(arch, pa, PAGE_TABLE_BYTES as usize) {
-            let _ = self.vm.vm_untyped_free(u as usize, off, PAGE_TABLE_BYTES);
+            let _ = self.vm_free_block(u as usize, off, PAGE_TABLE_BYTES);
             return Err(KError::RangeError);
         }
-        let u_obj = usize::from(u);
-        self.vm_mirror_region(u_obj, off, PAGE_TABLE_BYTES);
+        self.vm_mirror_region(usize::from(u_obj), off, PAGE_TABLE_BYTES);
         let obj = self.push_meta(
             ObjType::PageTable,
-            Some(u_obj),
+            Some(usize::from(u_obj)),
             off as usize,
             PAGE_TABLE_BYTES as usize,
             None,
@@ -1086,7 +1224,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             let _ = arch.pte_store(root_pa, i_root, 0);
             let _ = arch.pte_store(pa, i_l1, 0);
             self.vm_drop_object(idx);
-            let _ = self.vm.vm_untyped_free(u as usize, off, PAGE_TABLE_BYTES);
+            let _ = self.vm_free_block(u as usize, off, PAGE_TABLE_BYTES);
             return Err(KError::RangeError);
         }
         let mut pt_a3 = self.vm_a3(pt_idx);
@@ -1127,9 +1265,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 let indices = walk_shape(_va).indices();
                 let _ = arch.pte_store(root_pa, indices[0] as usize, 0);
                 self.vm_drop_object(usize::from(slot));
-                let _ = self
-                    .vm
-                    .vm_untyped_free(untyped as usize, off, PAGE_TABLE_BYTES);
+                let _ = self.vm_free_block(untyped as usize, off, PAGE_TABLE_BYTES);
             }
             LeafInstall::Already => return Ok(()),
         }
@@ -1164,9 +1300,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         let mut k = n;
         while k > 0 {
             k -= 1;
-            let _ = self
-                .vm
-                .vm_untyped_free(u as usize, offs[k], PAGE_TABLE_BYTES);
+            let _ = self.vm_free_block(u as usize, offs[k], PAGE_TABLE_BYTES);
         }
     }
 

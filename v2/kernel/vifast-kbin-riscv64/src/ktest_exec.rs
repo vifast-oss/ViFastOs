@@ -182,8 +182,11 @@ pub fn run() -> ! {
     let stvec = read_trap_vector();
     let _mmu = mmu_init();
     let _tlb = vifast_plat_riscv64::tlb::init();
+    let core = vifast_plat_riscv64::core_bridge::init(
+        vifast_plat_riscv64::obj::arena_base(),
+        vifast_plat_riscv64::core_bridge::CORE_ARENA_BYTES,
+    );
     let obj = vifast_plat_riscv64::obj::init();
-    let core = core_bridge::init(obj.arena_end, core_bridge::CORE_ARENA_BYTES);
     if !user::init_syscall_stacks() {
         PLATFORM.put_str("not ok 1 - tls dat qua invocation: khong cap duoc stack\n");
         PLATFORM.put_str("# ktest halt\n");
@@ -206,7 +209,7 @@ pub fn run() -> ! {
             w,
             "# exec rig: stvec=0x{:x} untyped={} core_untyped={} images={} cspace={} tcb={} tcb_cptr={} tls_const=0x{:x}",
             stvec,
-            obj.untyped0.0,
+            obj.untyped0,
             core.untyped,
             table.len(),
             rig.root,

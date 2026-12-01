@@ -27,7 +27,7 @@
 
 use core::fmt::Write;
 
-use vifast_core::vm::CapId;
+use vifast_core::CapId;
 use vifast_core::{
     FaultKind, Machine, Message, MessageInfo, NonReadyTarget, ObjId, ObjType, SlotRef, SuspendMode,
     TcbState,
@@ -512,7 +512,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     if !user::init_syscall_stacks() {
         fail(platform, "khong cap duoc stack syscall per-hart");
     }
-    let u2 = match aobj::machine().add_untyped(PROD_ARENA_BASE, PROD_ARENA_BYTES, PROD_PA_BASE) {
+    let u2 = match aobj::layer().add_untyped(PROD_ARENA_BASE, PROD_ARENA_BYTES, PROD_PA_BASE) {
         Ok(cap) => cap,
         Err(_) => fail(platform, "add_untyped U2"),
     };

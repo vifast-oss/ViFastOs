@@ -69,6 +69,9 @@ pub const IMAGE_CAP_BYTES: usize = 262_144;
 /// Cỡ vùng RAM **nhãn** cấp cho Untyped boot của core (bắt đầu ngay sau arena object layer).
 /// Core chỉ kế toán byte (D2-83) — K3.5 sẽ dùng làm arena slot; KT-61 không dereference.
 pub const CORE_ARENA_BYTES: usize = 64 * 1024;
+/// Cửa sổ PA **nhãn** của Untyped core (`KT-417k`) — không chồng `0x8200_0000` (U0) hay
+/// `0x8000_0000` (U1) của object layer; core không cấp Frame từ đây (xem `init`).
+pub const CORE_PA_BASE: u64 = 0xC800_0000;
 
 /// `size_of::<Machine>()` — in ra trong TAP/báo cáo (D2-84/D2-85a), cùng `budget.sh` cho ảnh.
 pub const CORE_STATIC_BYTES: usize = core::mem::size_of::<Machine>();
@@ -254,7 +257,22 @@ pub fn init(base: u64, bytes: usize) -> CoreReport {
     m.init_zeroed(1);
     m.set_harts(u16::try_from(harts).unwrap_or(1));
     MACHINE_INIT.store(true, Ordering::Release);
-    let untyped = m.add_untyped(base, bytes);
+    // **`KT-417k` (`D2-268` mục 2)** — Untyped của core cũng là Untyped **VM**
+    // (`add_vm_untyped`), không phải `add_untyped`: `check_objmem` đòi **mọi** Untyped phải liên
+    // kết bảng VM (một sổ byte), nên nếu core dựng arena bằng cửa mô hình thì mọi phép
+    // `check_objmem`/`healthy` trên ảnh thật trả `IllegalOperation` — đúng nút chặn (a) mà
+    // `D2-268` mô tả. Cửa sổ PA nhãn `0xC800_0000` **không** chồng cửa sổ của hai Untyped object
+    // layer (`0x8200_0000`, `0x8000_0000`) và core **không** cấp Frame nào từ đây (chỉ TCB/CNode/
+    // Endpoint tiêu byte arena), nên cửa sổ này chỉ để thoả hình dạng bảng.
+    let untyped_cap = match m.add_vm_untyped(base, u32::try_from(bytes).unwrap_or(0), CORE_PA_BASE)
+    {
+        Ok(cap) => cap,
+        Err(e) => panic!("core: add_vm_untyped loi {:?}", e),
+    };
+    let untyped = match m.cap_obj(untyped_cap) {
+        Ok(obj) => obj,
+        Err(e) => panic!("core: cap_obj untyped loi {:?}", e),
+    };
     let check_caps = m.check_caps().is_ok();
     let check_bytes = m.check_bytes(untyped).is_ok();
     let check_all_bytes = m.check_all_bytes().is_ok();

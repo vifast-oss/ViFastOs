@@ -16,7 +16,8 @@
 
 use core::fmt::Write;
 
-use vifast_core::vm::{CapId, FrameBudget, ObjKind};
+use vifast_core::vm::{FrameBudget, ObjKind};
+use vifast_core::CapId;
 use vifast_core::{CapId as CoreCap, KError, Message, ObjId, ObjType, SlotRef};
 use vifast_core::{RIGHTS_ALL, RIGHT_GRANT, RIGHT_WRITE};
 use vifast_plat_common::{Platform, PlatformWriter};
@@ -69,8 +70,8 @@ pub fn mem_phase() -> usize {
         let _ = writeln!(
             w,
             "# mem: init untyped=2 u0={:?} u1={:?} base0=0x{:x} base1=0x{:x} window={} cap0={} cap1={} physmap={}",
-            u0.0,
-            u1.0,
+            u0,
+            u1,
             b0.base,
             b1.base,
             b0.capacity,
@@ -103,7 +104,7 @@ pub fn mem_phase() -> usize {
 /// TAP 60 — cấp Frame 2 MiB + 4 KiB từ U0, ghi/đọc thật, đối chiếu **hai phía** kế toán byte.
 fn tap60_alloc(u0: CapId, fails: &mut usize) {
     let start = budget_or_zero(u0);
-    let m = aobj::machine();
+    let m = aobj::layer();
     let f2 = m.retype(u0, ObjKind::Frame, 21);
     let f4 = m.retype(u0, ObjKind::Frame, 12);
     let (Ok(f2), Ok(f4)) = (f2, f4) else {
@@ -150,7 +151,7 @@ fn tap60_alloc(u0: CapId, fails: &mut usize) {
         let _ = writeln!(
             w,
             "# mem: alloc cap0={} window={} base=0x{:x} used={} free={} hole={} live4={} live2={} live1g={} pa4=0x{:x} pa2=0x{:x} s21={} s12={} real4={} real2={} live={} stats={} frames={} allocs={} check={} obj={}",
-            u0.0,
+            u0,
             after.capacity,
             after.base,
             after.used,
@@ -177,14 +178,14 @@ fn tap60_alloc(u0: CapId, fails: &mut usize) {
         PLATFORM.put_str("ok 60 - mem alloc frame\n");
     }
     // Trả lại để TAP 61 bắt đầu từ trạng thái sạch.
-    let m = aobj::machine();
+    let m = aobj::layer();
     let _ = m.revoke(f4);
     let _ = m.revoke(f2);
 }
 
 /// TAP 61 — revoke ⇒ byte về 0, cấp lại rơi đúng PA cũ, `check_objmem` sạch.
 fn tap61_revoke(u0: CapId, fails: &mut usize) {
-    let m = aobj::machine();
+    let m = aobj::layer();
     let f2 = m.retype(u0, ObjKind::Frame, 21).ok();
     let f4 = m.retype(u0, ObjKind::Frame, 12).ok();
     let (Some(f2), Some(f4)) = (f2, f4) else {
@@ -248,7 +249,7 @@ fn tap61_revoke(u0: CapId, fails: &mut usize) {
 
 /// TAP 62 — hết memory: Frame 1 GiB thứ hai ⇒ mã 9, nguyên tử, không panic.
 fn tap62_oom(u1: CapId, fails: &mut usize) {
-    let m = aobj::machine();
+    let m = aobj::layer();
     let start = budget_or_zero(u1);
     let big = m.retype(u1, ObjKind::Frame, 30);
     let Ok(big) = big else {
@@ -377,7 +378,9 @@ fn tap63_bridge(u0: CapId, fails: &mut usize) {
     let (slot, rights_ok, obj_ok) = transfer.unwrap_or((0, false, false));
     // --- tra ngược một chiều: core obj → object layer (cap Frame, pa, size_bits).
     let resolved = mem_bridge::resolve(grant.core_obj);
-    let resolve_ok = resolved == Some((grant.obj_cap, grant.pa, grant.size_bits));
+    // **`KT-417k`** — tra ngược bằng **PA/size_bits** (cap trả về là cap gốc **mới** của cùng
+    // object trên cây duy nhất; danh tính cap không còn là khoá của hai bảng).
+    let resolve_ok = resolved.map(|(_, pa, bits)| (pa, bits)) == Some((grant.pa, grant.size_bits));
     let check_caps = core_bridge::with_machine(|m| m.check_caps().is_ok());
     let check_ipc = core_bridge::with_machine(|m| m.check_ipc().is_ok());
     // --- dọn: xoá cap (window → cap gốc) rồi trả Frame; byte phải về 0.
@@ -389,7 +392,7 @@ fn tap63_bridge(u0: CapId, fails: &mut usize) {
     });
     let released = mem_bridge::release(grant).is_ok();
     let end = budget_or_zero(u0);
-    let obj_check = aobj::machine().check_objmem().is_ok();
+    let obj_check = aobj::layer().check_objmem().is_ok();
     let ok = rights_ok
         && obj_ok
         && slot != 0
@@ -406,10 +409,10 @@ fn tap63_bridge(u0: CapId, fails: &mut usize) {
         let mut w = PlatformWriter(&PLATFORM);
         let _ = writeln!(
             w,
-            "# mem: bridge token={} core_obj={} obj_cap={} key=0x{:x} pa=0x{:x} bits={} slot={} rights_ok={} obj_ok={} resolve={} used_granted={} check_caps={} check_ipc={} check_objmem={}",
+            "# mem: bridge token={} core_obj={} obj_cap={} key={} pa=0x{:x} bits={} slot={} rights_ok={} obj_ok={} resolve={} used_granted={} check_caps={} check_ipc={} check_objmem={}",
             token_cap,
             grant.core_obj,
-            grant.obj_cap.0,
+            grant.obj_cap,
             grant.key,
             grant.pa,
             grant.size_bits,
@@ -455,12 +458,16 @@ fn tap64_deny(u0: CapId, fails: &mut usize) {
         Ok(cap) => abi_code(mem_bridge::grant(cap, u0, 12).map(|_| ())),
         Err(_) => 0,
     };
-    // (b) cap client **sai loại**: Frame đại diện của object layer (D2-83).
-    let foreign = core_bridge::with_machine(|m| {
-        let obj = m.add_foreign_object(ObjType::Frame, 0x1234_5678)?;
-        let cap = m.root_cap(obj);
-        Ok::<_, vifast_core::KError>(cap)
-    });
+    // (b) cap client **sai loại**: Frame **thật** của cây duy nhất (D2-83 nay không còn object
+    // đại diện — `KT-417k`).
+    let frame_cap = aobj::layer().retype(u0, ObjKind::Frame, 12).ok();
+    let foreign = match frame_cap {
+        Some(cap) => core_bridge::with_machine(|m| {
+            let obj = m.cap_obj(cap)?;
+            Ok::<_, vifast_core::KError>(m.root_cap(obj))
+        }),
+        None => Err(vifast_core::KError::NotEnoughMemory),
+    };
     let wrong_code = match foreign {
         Ok(cap) => abi_code(mem_bridge::grant(cap, u0, 12).map(|_| ())),
         Err(_) => 0,
@@ -468,7 +475,7 @@ fn tap64_deny(u0: CapId, fails: &mut usize) {
     // (c) cap **không tồn tại** (id ngoài bảng cap) — `InvalidCapability`.
     let invalid_code = abi_code(mem_bridge::grant(CoreCap::MAX, u0, 12).map(|_| ()));
     let end = budget_or_zero(u0);
-    let obj_check = aobj::machine().check_objmem().is_ok();
+    let obj_check = aobj::layer().check_objmem().is_ok();
     let ok = rights_code == 3
         && wrong_code == 2
         && invalid_code == 1

@@ -5,7 +5,7 @@
 //! (segment/stack/IPC buffer) được ghi lại `(VA, CapId)` để `release` **gỡ mapping rồi thu hồi
 //! Frame** — cần cho ảnh test vì object layer chỉ 64 KiB/`MAX_OBJECTS = 96`, và các pha KT-69
 //! (IDL + ring) cần chỗ cho hai chương trình mới sau KT-67a/67b/68.
-use vifast_core::vm::CapId;
+use vifast_core::CapId;
 
 use crate::obj as aobj;
 
@@ -28,7 +28,7 @@ impl InitPages {
     pub const fn new() -> Self {
         Self {
             vas: [0; MAX_INIT_PAGES],
-            caps: [CapId(0); MAX_INIT_PAGES],
+            caps: [0; MAX_INIT_PAGES],
             count: 0,
         }
     }
@@ -124,7 +124,7 @@ impl LoadedInit {
 /// `stack_pages` được kẹp vào `[1, USER_STACK_BYTES/4096]`; `0`/quá lớn ⇒ dùng mặc định 8 trang.
 #[cfg(feature = "user")]
 pub fn map_user_stack(
-    m: &mut vifast_core::vm::Machine<aobj::PhysmapMem>,
+    m: aobj::ObjectLayer,
     vspace: CapId,
     untyped: CapId,
     stack_pages: usize,
@@ -166,16 +166,12 @@ pub fn map_user_stack(
 /// Trả về số Frame thật sự được thu hồi (`revoke` Frame thành công) — evidence `# exec:` đếm
 /// `freed=`; VSpace thu hồi riêng.
 pub fn release_pages(vspace: CapId, pages: &InitPages) -> usize {
-    release_with(aobj::machine(), vspace, pages)
+    release_with(aobj::layer(), vspace, pages)
 }
 
 /// Như [`release_pages`] nhưng dùng **`m` đang có** — loader đang giữ `&mut Machine` nên không
-/// được gọi `aobj::machine()` lần hai (hai `&mut` cùng lúc trên một static).
-pub fn release_with(
-    m: &mut vifast_core::vm::Machine<aobj::PhysmapMem>,
-    vspace: CapId,
-    pages: &InitPages,
-) -> usize {
+/// được gọi `aobj::layer()` lần hai (hai `&mut` cùng lúc trên một static).
+pub fn release_with(m: aobj::ObjectLayer, vspace: CapId, pages: &InitPages) -> usize {
     let mut freed = 0usize;
     let mut index = 0;
     while index < pages.len() {

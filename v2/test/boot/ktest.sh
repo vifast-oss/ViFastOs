@@ -613,7 +613,7 @@ __EVID24__
 ^# core: ipc call=1 recv=1 reply=1 mr=0xfeed blocked_send=1 blocked_reply=1 t0=Ready ep_len=0 reply_caller=0 sent=[0-9]+ delivered=[0-9]+ check_ipc=1 check_reply_links=1$
 ^# core: ntfn signal=1 wake=1 word=0x0 badge=0x0 waiter=0 consumed=0x42 poll=0x8 state=Ready check_notifications=1$
 ^# core: waitaddr frame=0x[0-9a-f]+ label=[0-9]+ offset=64 value=0x1234 woke=1 waiters=0 buckets=0 state=Ready check_waitaddr=1$
-^# core: d2-83 frame=NotSupported page_table=NotSupported vspace=NotSupported atomic=1 untyped_used=[0-9]+ obj_frame=[0-9]+ obj_vspace=[0-9]+ obj_health=1 owner=obj$
+^# core: d2-83 frame=NotSupported page_table=NotSupported vspace=NotSupported atomic=1 untyped_used=[0-9]+ obj_frame=[0-9]+ obj_vspace=[0-9]+ obj_health=1 owner=core-vm$
 ^# core: invariants caps=1 objects=[0-9]+ used=0 free=65536 deleted=[0-9]+ check_caps=1 check_bytes=1 check_all_bytes=1 check_sched=1 check_sc_refs=1 check_budget=1 check_mailboxes=1 check_ipc=1 check_reply_links=1 check_notifications=1 check_waitaddr=1 check_fault=1 leak=0$
 ^# ipc: cap-transfer installed=8 failed=1 unwrap=1 caps4=4 len=2 rights=0xb caps3=3 caps1=1 extra=1 badge=0xa5a5 check_ipc=1 check_caps=1$
 ^# ipc: cap-message direction=call-reply caller_caps=2 reply_caps=2 caller_bound=1 caller_ready=1 rights=0xb reply_caller=0 check_ipc=1 check_reply_links=1$
@@ -623,7 +623,7 @@ __EVID24__
 ^# mem: alloc cap0=[0-9]+ window=1073741824 base=0x82000000 used=2101248 free=[0-9]+ hole=0 live4=1 live2=1 live1g=0 pa4=0x82200000 pa2=0x82000000 s21=1 s12=1 real4=1 real2=1 live=2101248 stats=2101248 frames=2 allocs=2 check=1 obj=1$
 ^# mem: revoke used0=2101248 used1=0 holes=0 frames=0 free=1073741824 realloc4=0x82000000 same=1 stats=0 check=1 obj=1$
 ^# mem: oom window=1073741824 pa1g=0x80000000 second=NotEnoughMemory code=9 small=9 used=1073741824 used_after=1073741824 free=0 atomic=1 panic=0 check=1 obj=1$
-^# mem: bridge token=[0-9]+ core_obj=[0-9]+ obj_cap=[0-9]+ key=0x[0-9a-f]+ pa=0x82000000 bits=12 slot=[0-9]+ rights_ok=1 obj_ok=1 resolve=1 used_granted=4096 check_caps=1 check_ipc=1 check_objmem=1$
+^# mem: bridge token=[0-9]+ core_obj=[0-9]+ obj_cap=[0-9]+ key=[0-9]+ pa=0x82000000 bits=12 slot=[0-9]+ rights_ok=1 obj_ok=1 resolve=1 used_granted=4096 check_caps=1 check_ipc=1 check_objmem=1$
 ^# mem: release released=1 used_after=0 free=1073741824 cap_after=0 caps_check=1 obj=1$
 ^# mem: deny wrong=2 rights=3 invalid=1 used=0 allocs=[0-9]+ atomic=1 obj=1$
 ^# lock: mcs acquired=[0-9]+ contended=[0-9]+ denied=1 overlap=0 in_cs=0 ok=1$

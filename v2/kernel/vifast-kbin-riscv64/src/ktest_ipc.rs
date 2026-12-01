@@ -121,7 +121,8 @@
 
 use core::fmt::Write;
 
-use vifast_core::vm::{CapId, ObjKind};
+use vifast_core::vm::ObjKind;
+use vifast_core::CapId;
 use vifast_core::{
     KError, Machine, NonReadyTarget, ObjId, ObjType, SlotRef, TcbState, RIGHTS_ALL, RIGHT_GRANT,
 };
@@ -267,8 +268,11 @@ pub fn run() -> ! {
     let stvec = read_trap_vector();
     let _mmu = vifast_plat_riscv64::mmu::init();
     let _tlb = vifast_plat_riscv64::tlb::init();
+    let core = vifast_plat_riscv64::core_bridge::init(
+        vifast_plat_riscv64::obj::arena_base(),
+        vifast_plat_riscv64::core_bridge::CORE_ARENA_BYTES,
+    );
     let obj = vifast_plat_riscv64::obj::init();
-    let core = core_bridge::init(obj.arena_end, core_bridge::CORE_ARENA_BYTES);
     if !user::init_syscall_stacks() {
         PLATFORM.put_str("not ok 1 - ipc: umode call: khong cap duoc stack syscall\n");
         PLATFORM.put_str("# ktest halt\n");
@@ -316,7 +320,7 @@ pub fn run() -> ! {
             w,
             "# ipc rig: stvec=0x{:x} untyped={} core_untyped={} cspace_c={} cspace_s={} cspace_alt={} tcb_c={} tcb_s={} ep={} reply={} ipc_buf={}",
             stvec,
-            obj.untyped0.0,
+            obj.untyped0,
             core.untyped,
             rig.cnode_c,
             rig.cnode_s,

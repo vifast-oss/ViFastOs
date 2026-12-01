@@ -30,7 +30,7 @@
 use core::fmt::Write;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use vifast_core::vm::CapId;
+use vifast_core::CapId;
 use vifast_core::{
     FaultKind, Machine, Message, MessageInfo, NonReadyTarget, ObjId, ObjType, SlotRef, SuspendMode,
     TcbState,
@@ -476,7 +476,7 @@ pub fn run(
     // --- nạp 3 chương trình U-mode vào 3 VSpace thật (Untyped U2 của pha demo).
     // U2 **của object layer** cấp Frame/PageTable cho 3 VSpace; core rig dùng Untyped riêng
     // (`core_untyped`) như KT-61/KT-62.
-    let u2 = aobj::machine()
+    let u2 = aobj::layer()
         .add_untyped(DEMO_ARENA_BASE, DEMO_ARENA_BYTES, DEMO_PA_BASE)
         .expect("KT-65: add_untyped U2");
     // KT-73: Frame ring UART (4 KiB) từ cùng Untyped; header/layout là của `vifast_ring` (KT-69).

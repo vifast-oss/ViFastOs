@@ -8,7 +8,8 @@
 
 use core::fmt::Write;
 
-use vifast_core::vm::{CapId, ObjKind};
+use vifast_core::vm::ObjKind;
+use vifast_core::CapId;
 use vifast_core::{ObjId, ObjType, SlotRef};
 use vifast_plat_common::PlatformWriter;
 use vifast_plat_riscv64::core_bridge;
@@ -119,7 +120,7 @@ impl<'a> Task<'a> {
 
 /// Tạo một Frame 4 KiB từ Untyped + trả `(key bắc cầu, PA)` — qua **object layer**.
 fn new_frame(load_untyped: CapId, size_bits: u8) -> Option<(u64, u64)> {
-    let m = aobj::machine();
+    let m = aobj::layer();
     let cap = m.retype(load_untyped, ObjKind::Frame, size_bits).ok()?;
     let id = m.cap_key(cap).ok()?;
     let pa = m.frame_pa(cap).ok()?;
@@ -191,27 +192,27 @@ pub(crate) fn build_rig(
     // ---- object layer: key VSpace + Frame (3 pool, 5 đĩa 4 KiB, stats, 2 result)
     *stage = "object keys";
     let vs_pager_key = {
-        let m = aobj::machine();
+        let m = aobj::layer();
         let id = m.cap_key(pager.vspace).ok()?;
         mem_bridge::make_key(pager.vspace, id)
     };
     let vs_a_key = {
-        let m = aobj::machine();
+        let m = aobj::layer();
         let id = m.cap_key(client_a.vspace).ok()?;
         mem_bridge::make_key(client_a.vspace, id)
     };
     let vs_b_key = {
-        let m = aobj::machine();
+        let m = aobj::layer();
         let id = m.cap_key(client_b.vspace).ok()?;
         mem_bridge::make_key(client_b.vspace, id)
     };
     let vs_c_key = {
-        let m = aobj::machine();
+        let m = aobj::layer();
         let id = m.cap_key(client_c.vspace).ok()?;
         mem_bridge::make_key(client_c.vspace, id)
     };
     let vs_d_key = {
-        let m = aobj::machine();
+        let m = aobj::layer();
         let id = m.cap_key(client_d.vspace).ok()?;
         mem_bridge::make_key(client_d.vspace, id)
     };
@@ -283,11 +284,11 @@ pub(crate) fn build_rig(
         }
 
         *stage = "vspaces";
-        let vs_pager_obj = m.add_foreign_object(ObjType::VSpace, vs_pager_key).ok()?;
-        let vs_a_obj = m.add_foreign_object(ObjType::VSpace, vs_a_key).ok()?;
-        let vs_b_obj = m.add_foreign_object(ObjType::VSpace, vs_b_key).ok()?;
-        let vs_c_obj = m.add_foreign_object(ObjType::VSpace, vs_c_key).ok()?;
-        let vs_d_obj = m.add_foreign_object(ObjType::VSpace, vs_d_key).ok()?;
+        let vs_pager_obj = mem_bridge::real_obj(m, vs_pager_key)?;
+        let vs_a_obj = mem_bridge::real_obj(m, vs_a_key)?;
+        let vs_b_obj = mem_bridge::real_obj(m, vs_b_key)?;
+        let vs_c_obj = mem_bridge::real_obj(m, vs_c_key)?;
+        let vs_d_obj = mem_bridge::real_obj(m, vs_d_key)?;
         {
             let cap = m.root_cap(vs_pager_obj);
             m.put_cap(cn_pager, P_VSPACE as usize, cap)
@@ -326,19 +327,19 @@ pub(crate) fn build_rig(
             let cap = m.root_cap(obj);
             m.put_cap(cn_pager, P_DISK0 as usize + slot, cap).ok()?;
         }
-        let stats_obj = m.add_foreign_object(ObjType::Frame, stats_key).ok()?;
+        let stats_obj = mem_bridge::real_obj(m, stats_key)?;
         {
             let cap = m.root_cap(stats_obj);
             m.put_cap(cn_pager, P_STATS as usize, cap)
         }
         .ok()?;
-        let result_a_obj = m.add_foreign_object(ObjType::Frame, result_a_key).ok()?;
+        let result_a_obj = mem_bridge::real_obj(m, result_a_key)?;
         {
             let cap = m.root_cap(result_a_obj);
             m.put_cap(cn_a, C_RESULT as usize, cap)
         }
         .ok()?;
-        let result_b_obj = m.add_foreign_object(ObjType::Frame, result_b_key).ok()?;
+        let result_b_obj = mem_bridge::real_obj(m, result_b_key)?;
         {
             let cap = m.root_cap(result_b_obj);
             m.put_cap(cn_b, C_RESULT as usize, cap)

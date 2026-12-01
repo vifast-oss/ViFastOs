@@ -325,18 +325,14 @@ pub fn vspace_applied(tcb: ObjId) -> Option<(ObjId, u64, u16, bool)> {
     None
 }
 
-/// **KT-320** — giải `ObjId` (core) của `VSpace` thành `(root_pa, asid)` của object layer.
+/// **KT-320** — giải `ObjId` của `VSpace` thành `(root_pa, asid)` — **một** cây Cap/MDB.
 ///
-/// D2-83: core **không** sở hữu PTE/PA — danh tính object đi qua `Machine::foreign_key` (khoá
-/// đóng gói `CapId`+`object_id` của object layer, cùng khuôn `Frame.Map`), rồi object layer trả
-/// root PA/ASID. `None` = object đã chết/không phải `VSpace` ⇒ fail-closed.
+/// **`KT-417k`** (`D2-268` mục 2) — bỏ hẳn `foreign_key`: `VSpace` nay là object **của core**
+/// (`Meta.ty = VSpace` + `VmObjMeta.root/asid`), nên `vspace_root_and_asid_by_obj(obj)` trả root
+/// PA/ASID từ **cùng** bảng VM mà động cơ map/unmap dùng. Không còn bảng danh tính thứ hai, không
+/// còn "0 split-brain". `None` = object đã chết/không phải `VSpace` ⇒ fail-closed.
 fn resolve_vspace(obj: ObjId) -> Option<(u64, u16)> {
-    let key = crate::core_bridge::with_machine(|m| m.foreign_key(obj).ok())?;
-    let (cap, _) = crate::mem_bridge::decode_key(key);
-    let m = crate::obj::machine();
-    let root = m.vspace_root_pa(cap).ok()?;
-    let asid = m.vspace_asid(cap).ok()?;
-    Some((root, asid))
+    crate::core_bridge::with_machine(|m| m.vspace_root_and_asid_by_obj(obj).ok())
 }
 
 /// **KT-320** — chọn root `satp` cho lượt vào U-mode **kế tiếp** từ `TcbData.vspace` (đã giao

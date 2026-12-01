@@ -31,7 +31,8 @@
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use vifast_core::vm::{CapId, ObjCounts};
+use vifast_core::vm::ObjCounts;
+use vifast_core::CapId;
 use vifast_core::{Machine, SlotRef};
 
 use crate::init_pages::{release_with, LoadedInit};
@@ -134,7 +135,7 @@ impl ExecError {
 
 /// Ảnh chụp bộ đếm object layer — **cùng** nguồn cho `# exec:` trước/sau mỗi bước.
 pub fn counts() -> ObjCounts {
-    aobj::machine().counts()
+    aobj::layer().counts()
 }
 
 /// Kết quả một lần `exec` (đủ số cho TAP, không cấp phát).
@@ -245,7 +246,7 @@ pub fn exec_bytes(
     tcb: SlotRef,
 ) -> Result<ExecReport, ExecError> {
     let before = counts();
-    let old_vspace = u32::from(cur.vspace.0);
+    let old_vspace = cur.vspace;
     let old_entry = cur.entry;
     // (2) Nạp ảnh mới (atomic: lỗi ⇒ ảnh cũ chưa bị chạm; loader đã trả mọi thứ nó cấp).
     // **Nguyên tử (D3, reviewer KT-74)**: loader `reset()` bảng dải VA của ô này **trước** khi ảnh
@@ -263,18 +264,18 @@ pub fn exec_bytes(
     //     không có (ảnh không dựng core) thì bỏ qua: phần ảnh vẫn đúng, TLS coi như chưa đặt.
     let _ = m.tcb_set_tls(tcb, 0);
     // (4) Giải phóng ảnh cũ **sau khi** ảnh mới đã nạp xong (cùng `m` đang giữ — D2-83).
-    let freed_frames = release_with(aobj::machine(), cur.vspace, &cur.pages);
+    let freed_frames = release_with(aobj::layer(), cur.vspace, &cur.pages);
     // (5) Hoán đổi.
     *cur = fresh;
     // (6) Đo lại + tự kiểm object layer.
     let after = counts();
-    let check_ok = aobj::machine().check_objmem().is_ok();
+    let check_ok = aobj::layer().check_objmem().is_ok();
     let execs = EXECS.fetch_add(1, Ordering::Relaxed) + 1;
     Ok(ExecReport {
         pid: pid as u32,
         tcb: u32::try_from(tcb.slot).unwrap_or(0),
         old_vspace,
-        new_vspace: u32::from(cur.vspace.0),
+        new_vspace: cur.vspace,
         old_entry,
         new_entry: cur.entry,
         freed_frames,

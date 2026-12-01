@@ -19,13 +19,20 @@
 #[cfg(any(feature = "ktest", feature = "umode"))]
 use core::arch::asm;
 
-use vifast_core::vm::{CapId, FlushRequest, Machine, ObjError, ObjKind, PhysMem};
+use core::sync::atomic::{AtomicBool, Ordering};
+
+use vifast_core::vm::{FlushRequest, Machine, ObjError, ObjKind, PhysMem};
+use vifast_core::CapId;
 use vifast_plat_common::Platform;
 #[cfg(any(feature = "ktest", feature = "umode"))]
 use vifast_pte::sv39::satp_sv39_asid;
 use vifast_pte::sv39::{align_up, satp_root};
 
-use crate::{mmu, tlb, Riscv64Virt};
+use crate::arch_vm::KernelRootArchVm;
+use crate::{core_bridge, mmu, tlb, Riscv64Virt};
+
+/// **`KT-417k`** — façade object layer trên **một** cây Cap/MDB của core (thay `machine()`).
+pub use crate::obj_layer::{layer, ObjectLayer};
 
 /// Số byte arena object layer (RAM thật sau arena page table KT-46) — `[TK]`, đủ cho 2 Untyped,
 /// nhiều PageTable 4 KiB và bảng trung gian của vài VSpace.
@@ -69,6 +76,35 @@ pub struct ObjReport {
     pub physmap_ok: bool,
 }
 
+impl ObjReport {
+    /// Giá trị rỗng — ô `static` của báo cáo trước lần `init` đầu.
+    const EMPTY: Self = Self {
+        arena_base: 0,
+        arena_end: 0,
+        arena_bytes: 0,
+        untypeds: 0,
+        untyped0: 0,
+        untyped1: 0,
+        window: 0,
+        pa0: 0,
+        pa1: 0,
+        physmap_ok: false,
+    };
+}
+
+/// Đáy arena **kế hoạch** của object layer (`align_up(__kernel_end row, 4 KiB)`) — hàm **thuần**,
+/// không chạm engine nào: boot cần nó **trước** `core_bridge::init` (D2-83: core lấy nhãn PA từ
+/// đây). `obj::init()` vẫn trả cùng giá trị trong [`ObjReport::arena_base`].
+pub fn arena_base() -> u64 {
+    let (_, arena_end) = mmu::arena_range();
+    align_up(arena_end, 4096)
+}
+
+/// Báo cáo của lần `init` **đầu** — các lần sau trả lại **cùng** cap (idempotent như `reset()`
+/// của engine cũ, xem [`init`]).
+static INIT_DONE: AtomicBool = AtomicBool::new(false);
+static mut REPORT: ObjReport = ObjReport::EMPTY;
+
 /// Truy cập 8 B vật lý qua physmap của kernel (D2-17: unsafe chỉ ở `kernel/vifast-plat-*`).
 pub struct PhysmapMem;
 
@@ -98,6 +134,11 @@ static mut MACHINE: Machine<PhysmapMem> = Machine::new(PhysmapMem);
 /// # Panic
 /// `init()` chưa chạy thì vẫn trả `Machine` rỗng (không panic) — TAP sẽ thấy `NoSlots`; các
 /// caller trong repo luôn gọi [`init`] trước.
+///
+/// **`KT-417k`** — **0 điểm gọi**: mọi đường sản phẩm/runtime/ktest đi qua [`layer`] (một cây
+/// Cap/MDB của core). Hàm + `static mut MACHINE` **được giữ** đúng phạm vi `D2-268` (việc xoá
+/// động cơ cũ là của `KT-417l`), nên đánh dấu `dead_code` thay vì xoá.
+#[allow(dead_code)]
 pub fn machine() -> &'static mut Machine<PhysmapMem> {
     // SAFETY: `MACHINE` là static duy nhất, được `init` khởi tạo trước mọi lần dùng; KT-52 chỉ
     // chạy object op trên một hart (BSP). Không tạo hai `&mut` cùng lúc vì mọi hàm nhận `&mut`
@@ -111,23 +152,51 @@ pub fn machine() -> &'static mut Machine<PhysmapMem> {
 /// Arena/layout/physmap hỏng ⇒ panic qua `PanicHandler` của ảnh (không chạy với object layer
 /// dở); thông điệp ổn định để runner đỏ.
 pub fn init() -> ObjReport {
-    let (_, arena_end) = mmu::arena_range();
-    let base = align_up(arena_end, 4096);
-    let m = machine();
-    m.reset();
-    let u0 = m
-        .add_untyped(base, OBJ_ARENA_BYTES, OBJ_PA_BASE_U0)
-        .unwrap_or_else(|e| panic!("obj: untyped U0 loi {:?}", e));
-    let u1 = m
-        .add_untyped(base + OBJ_ARENA_BYTES as u64, 4096, OBJ_PA_BASE_U1)
-        .unwrap_or_else(|e| panic!("obj: untyped U1 loi {:?}", e));
-    // Tự kiểm physmap trên 8 B cuối arena (ngoài watermark; chưa tiêu byte nào) rồi trả 0.
-    let probe = base + OBJ_ARENA_BYTES as u64 - 8;
-    let marker = 0x4b54_3532_4f42_4a21u64; // "KT52OBJ!"
-    let physmap_ok = m.write_phys_u64(probe, marker)
-        && m.read_phys_u64(probe) == Some(marker)
-        && m.write_phys_u64(probe, 0)
-        && m.read_phys_u64(probe) == Some(0);
+    let base = arena_base();
+    // **`KT-417k` (`D2-268` mục 2)** — object layer là **một** cây Cap/MDB của
+    // [`vifast_core::Machine`]: hai Untyped boot (`U0` 96 KiB arena + cửa sổ PA căn 2 MiB, `U1`
+    // 4 KiB + cửa sổ căn 1 GiB — D2-66) được dựng bằng `add_vm_untyped`, nên `retype_vm_cap`
+    // cấp được Frame/PageTable/VSpace **trong** cây core. Trước bản vá, `add_untyped` (đường core
+    // thuần) khiến `retype_vm_cap` trả `IllegalOperation` 16 — nút chặn (a) của `KT-417j`.
+    //
+    // Idempotent **như `reset()` của engine cũ**: gọi lại thì `Revoke` hai cap gốc (teardown cây
+    // con + reset arena, cap gốc **sống lại** — thiết kế §4.2) rồi trả **cùng** `ObjReport`; nhờ
+    // vậy các suite ktest gọi `init()` nhiều lần vẫn thấy arena sạch mà không đốt khe Untyped
+    // (`MAX_UNTYPED_SLOTS = 4`).
+    if let Some(report) = cached_report() {
+        // Dọn **sạch** (byte = 0, không object/cap/mapping nào của hai Untyped còn sống) — ngữ
+        // nghĩa `reset()` của động cơ cũ mà các suite ktest đang dựa vào, nhưng trên **một** cây
+        // cap/MDB. `vm_reset_untyped` (không phải `revoke_cap_with_vm`) vì ảnh kiểm có Frame còn
+        // mapping từ pha trước: giữ chúng sống trong khi watermark reset sẽ chồng byte.
+        core_bridge::with_machine(|m| {
+            for cap in [report.untyped0, report.untyped1] {
+                let mut arch = KernelRootArchVm::new();
+                let _ = m.vm_reset_untyped(&mut arch, cap);
+            }
+        });
+        return report;
+    }
+    let (u0, u1, physmap_ok) = core_bridge::with_machine(|m| {
+        let u0 = m
+            .add_vm_untyped(base, OBJ_ARENA_BYTES, OBJ_PA_BASE_U0)
+            .unwrap_or_else(|e| panic!("obj: untyped U0 loi {:?}", e));
+        let u1 = m
+            .add_vm_untyped(base + OBJ_ARENA_BYTES as u64, 4096, OBJ_PA_BASE_U1)
+            .unwrap_or_else(|e| panic!("obj: untyped U1 loi {:?}", e));
+        // Tự kiểm physmap trên 8 B cuối arena (ngoài watermark; chưa tiêu byte nào) rồi trả 0.
+        let probe = base + OBJ_ARENA_BYTES as u64 - 8;
+        let marker = 0x4b54_3532_4f42_4a21u64; // "KT52OBJ!"
+        let mut arch = KernelRootArchVm::new();
+        let physmap_ok = m.write_phys_u64(&mut arch, probe, marker)
+            && m.read_phys_u64(&arch, probe) == Some(marker)
+            && m.write_phys_u64(&mut arch, probe, 0)
+            && m.read_phys_u64(&arch, probe) == Some(0);
+        // TAP/log cần: object layer dựng xong phải sạch (không object mồ côi, byte khớp).
+        if m.check_objmem().is_err() {
+            panic!("obj: check_objmem sau init that bai");
+        }
+        (u0, u1, physmap_ok)
+    });
     if !physmap_ok {
         panic!("obj: physmap khong doc/ghi duoc");
     }
@@ -143,11 +212,21 @@ pub fn init() -> ObjReport {
         pa1: OBJ_PA_BASE_U1,
         physmap_ok,
     };
-    // TAP/log cần: object layer dựng xong phải sạch (không object mồ côi, byte khớp).
-    if m.check_objmem().is_err() {
-        panic!("obj: check_objmem sau init that bai");
-    }
+    // SAFETY: ghi **một lần** trước khi `INIT_DONE` bật (Release); mọi lần đọc sau đó chỉ đọc
+    // `REPORT` khi cờ đã Acquire ⇒ không có `&mut` thứ hai, không TearW.
+    unsafe { core::ptr::addr_of_mut!(REPORT).write(report) };
+    INIT_DONE.store(true, Ordering::Release);
     report
+}
+
+/// `Some(report)` ⇔ `init` đã chạy **thành công** một lần (cờ Acquire đi trước mọi lần đọc).
+fn cached_report() -> Option<ObjReport> {
+    if !INIT_DONE.load(Ordering::Acquire) {
+        return None;
+    }
+    // SAFETY: cờ Acquire ở trên bảo đảm `REPORT` đã được ghi trọn (Release sau khi ghi); `ObjReport`
+    // là `Copy` thuần số nên đọc một lần không tạo tham chiếu `&mut`.
+    Some(unsafe { *core::ptr::addr_of!(REPORT) })
 }
 
 /// `true` ⇔ `satp` hiện tại đúng root + ASID kernel (dùng sau khi khôi phục `satp`).
@@ -319,7 +398,7 @@ pub fn sum_off() -> bool {
 
 /// `true` ⇔ object layer sạch (`check_objmem`) — TAP/log của ảnh sản phẩm.
 pub fn healthy() -> bool {
-    machine().check_objmem().is_ok()
+    layer().healthy()
 }
 
 /// Tên lỗi để in log (không kéo trait `Debug` vào `no_std` log).

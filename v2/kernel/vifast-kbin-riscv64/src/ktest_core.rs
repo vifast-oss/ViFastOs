@@ -393,8 +393,11 @@ pub fn core_phase() -> usize {
     let mut fails = 0usize;
     // D2-83: object layer **vẫn** là chủ sở hữu Frame/PageTable/VSpace; `init` cho report +
     // cap Untyped để TAP 51 chứng minh VM sống ở đó, không nhân đôi chủ sở hữu.
+    let report = core_bridge::init(
+        vifast_plat_riscv64::obj::arena_base(),
+        core_bridge::CORE_ARENA_BYTES,
+    );
     let obj = aobj::init();
-    let report = core_bridge::init(obj.arena_end, core_bridge::CORE_ARENA_BYTES);
     // **KT-411** (`B5`) — TAP **43..52** nay là **một** bộ ca dùng chung 3 arch
     // (`vifast_ktest::core_suite`); bản sao cục bộ của riscv64 đã xoá. `record` ghi bốn số chỉ
     // `init` biết (base/arena/untyped/harts) để `CoreBridge::link` dựng lại báo cáo mà không cần

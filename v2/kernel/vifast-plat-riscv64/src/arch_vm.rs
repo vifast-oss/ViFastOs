@@ -109,6 +109,31 @@ impl KernelRootArchVm {
         self.cur_satp = mmu::satp_now();
     }
 
+    /// Chạy `f` trong lúc `satp` = **kernel root** rồi khôi phục **đúng** `cur_satp` đã chụp —
+    /// `None` ⇔ chưa có lượt U-mode/không bật MMU (`satp` = 0), fail-closed.
+    ///
+    /// Dùng cho đường object layer phát sinh từ syscall U-mode (`KT-417k`): thay cặp
+    /// `restore_kernel_root()`/`switch_root(root, asid)` cũ — **cùng** ngữ nghĩa nhưng không cần
+    /// cap `VSpace` nào, và hỏng khôi phục thì dừng có chẩn đoán (không `sret` với root kernel).
+    pub fn run_on_kernel_root<R>(&self, f: impl FnOnce() -> R) -> Option<R> {
+        if !mmu::mmu_enabled() {
+            return None;
+        }
+        let saved = mmu::satp_now();
+        if saved == 0 {
+            return None;
+        }
+        let switched = self.enter_kernel();
+        let out = f();
+        if switched {
+            self.restore_or_halt();
+        } else if mmu::satp_now() != saved {
+            // `f` đã đổi `satp` mà không trả lại: khôi phục tường minh, hỏng thì halt.
+            self.restore_or_halt();
+        }
+        Some(out)
+    }
+
     /// `satp` đã lưu (đọc-only, cho log/TAP).
     pub fn current_satp(&self) -> u64 {
         self.cur_satp

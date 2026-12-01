@@ -21,7 +21,8 @@
 
 use core::fmt::Write;
 
-use vifast_core::vm::{CapId, MapFlags, ObjError, ObjKind};
+use vifast_core::vm::{MapFlags, ObjError, ObjKind};
+use vifast_core::CapId;
 use vifast_plat_common::fault::{
     classify_trap, FaultAccess, FaultKind, PteFacts, TrapFacts, VmFaultReason,
 };
@@ -156,7 +157,7 @@ fn print_u64(mut value: u64) {
 /// Dựng VSpace + Frame 4 KiB từ Untyped boot (`aobj::init()` idempotent).
 fn rig() -> Option<(CapId, CapId, CapId)> {
     let report = aobj::init();
-    let m = aobj::machine();
+    let mut m = aobj::layer();
     let vs0 = m.retype(report.untyped0, ObjKind::VSpace, 0).ok()?;
     let vs1 = m.retype(report.untyped0, ObjKind::VSpace, 0).ok()?;
     let fr = m.retype(report.untyped0, ObjKind::Frame, 12).ok()?;
@@ -164,7 +165,7 @@ fn rig() -> Option<(CapId, CapId, CapId)> {
 }
 
 /// TAP 41 — một lượt `map` `W|X` qua đường công khai ⇒ `WxViolation` + mã ABI 4, atomic.
-fn tap_wx_abi(m: &mut vifast_core::vm::Machine<aobj::PhysmapMem>) -> usize {
+fn tap_wx_abi(m: &mut aobj::ObjectLayer) -> usize {
     let Some((vs, _vs1, fr)) = rig() else {
         PLATFORM.put_str("not ok 41 - wx violation qua ABI: retype rig that bai\n");
         return 1;
@@ -208,7 +209,7 @@ fn tap_wx_abi(m: &mut vifast_core::vm::Machine<aobj::PhysmapMem>) -> usize {
 
 /// TAP 42 — `Device` toàn cục (nợ L3 KT-52): Device ở vs0 chặn RX ở vs1; protect Device+EXEC bị
 /// từ chối; `mapped_device` đối xứng; dọn sạch.
-fn tap_device_exec(m: &mut vifast_core::vm::Machine<aobj::PhysmapMem>) -> usize {
+fn tap_device_exec(m: &mut aobj::ObjectLayer) -> usize {
     let Some((vs0, vs1, fr)) = rig() else {
         PLATFORM.put_str("not ok 42 - device exec: retype rig that bai\n");
         return 1;
@@ -255,7 +256,7 @@ fn tap_device_exec(m: &mut vifast_core::vm::Machine<aobj::PhysmapMem>) -> usize 
 
 /// Pha `FaultKind`/W^X — trả số lỗi (0 = sạch); in TAP 38..42.
 pub fn fault_phase() -> usize {
-    let m = aobj::machine();
+    let mut m = aobj::layer();
     let mut fails = 0usize;
 
     // 38..40 — trap **phần cứng thật** (probe S-mode load/store/fetch).
@@ -276,7 +277,7 @@ pub fn fault_phase() -> usize {
     );
 
     // 41..42 — W^X qua ABI/đường công khai + nợ L3 (Device toàn cục).
-    fails += tap_wx_abi(m);
-    fails += tap_device_exec(m);
+    fails += tap_wx_abi(&mut m);
+    fails += tap_device_exec(&mut m);
     fails
 }

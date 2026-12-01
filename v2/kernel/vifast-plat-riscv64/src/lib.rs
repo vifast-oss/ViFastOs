@@ -91,6 +91,7 @@ pub mod exec;
 pub mod mem_bridge;
 pub mod mmu;
 pub mod obj;
+pub mod obj_layer;
 /// KT-70: trạng thái fault VM giao pager server U-mode (tách khỏi `user.rs`, luật R1).
 pub mod pager_fault;
 /// **KT-72** PCI ECAM + gán BAR (`virtio-blk`) — **chỉ ảnh test** (`feature = "ktest"`): ảnh
