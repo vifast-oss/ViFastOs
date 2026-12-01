@@ -143,6 +143,18 @@ mod invoke417_tests;
 #[cfg(test)]
 mod kt417h_tests;
 
+// **`KT-417i`** (`D2-267` mục 2) — test host cho **API tương thích engine cũ** trên động cơ VM
+// mới (`vm/compat.rs`): `retype_vm_cap`/`revoke_cap_with_vm`/`protect`, thống kê + 10 truy vấn,
+// `read/write_phys_u64`, ba cửa hàng flush; mỗi phép 1 ca dương + ≥ 3 ca âm, chỉ khi `cargo test`.
+// Gộp nguyên văn từ nhánh `spike/kt417i-a` (`@35f296d9`).
+#[cfg(test)]
+mod kt417i_apply_tests;
+// **`KT-417i`** (`D2-267` mục 2) — test host cho bản **chính thức** gộp hai spike: `B1`
+// (`SyscallEnv::arch_vm` default ⇒ `None`), `B4` (`add_boot_frame`/`add_boot_vspace`, 0 khe
+// Untyped thêm) và helper `vspace_root_and_asid_by_obj` (`KT-417j`), chỉ khi `cargo test`.
+#[cfg(test)]
+mod kt417i_merge_tests;
+
 /// **KT-417d** — hợp đồng dispatch `PageTable.{Map,Unmap}` (chuyển khoá + quyền + cờ).
 #[cfg(test)]
 mod ptmap_tests;

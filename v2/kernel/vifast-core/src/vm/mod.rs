@@ -65,7 +65,15 @@ use vifast_pte::{FrameSize, PAGE_SIZE_BITS};
 use vifast_pte::{PTE_ACCESSED, PTE_DIRTY, PTE_EXEC, PTE_READ, PTE_USER, PTE_VALID, PTE_WRITE};
 
 mod arena;
+/// **`KT-417i`** (`D2-267` mục 3, nút chặn `B4`) — neo object **boot** (`add_boot_frame`/
+/// `add_boot_vspace`) trên **một** cây cap/MDB: Frame/VSpace có PA **thật** ngoài mọi Untyped,
+/// **0** khe Untyped thêm.
+mod boot;
 mod check;
+/// **`KT-417i`** (`D2-267` mục 2) — API **tương thích engine cũ** còn thiếu (`retype_vm_cap`,
+/// `revoke_cap_with_vm`, `protect`, thống kê/truy vấn, đọc-ghi PA, hàng flush) trên **một** cây
+/// Cap/MDB. Gộp từ `spike/kt417i-a`; chỉ **thêm**, engine cũ bên dưới vẫn nguyên tới `KT-417k`.
+mod compat;
 /// **KT-417e** — định nghĩa **bảng rời** (`VmTables`/`VmObjMeta` A3/`VmObjHead`) + view `VmView`.
 mod objects;
 /// **KT-417h** — động cơ VM chạy trực tiếp trên **một** cây Cap/MDB của `Machine<S, O>`.
@@ -75,6 +83,7 @@ mod single_revoke;
 mod vspace;
 
 use arena::{Hole, Untyped};
+pub use compat::ObjMemStats;
 pub(crate) use objects::{Cap, Flush, Mapping, Object, VmObjHead};
 pub use objects::{VmMapping, VmObjMeta, VmTableOps, VmTables, VmView};
 pub(crate) use objects::{FLUSH_ASID, FLUSH_PAGE};

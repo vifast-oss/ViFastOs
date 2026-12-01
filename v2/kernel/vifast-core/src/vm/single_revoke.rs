@@ -452,7 +452,10 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             return Err(KError::WrongObjectType);
         }
         let Some(u) = self.objects[idx].untyped else {
-            return Err(KError::RangeError);
+            // **`KT-417i` (B4)** — root PageTable **boot**: byte bảng do boot/arch sở hữu, core
+            // **không** trả về arena nào ⇒ chỉ đánh dấu object chết (0 double-free).
+            self.vm_drop_object(idx);
+            return Ok(());
         };
         let off = self.objects[idx].offset as u32;
         let len = self.objects[idx].len as u32;
@@ -472,7 +475,10 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             return Err(KError::HasChildren);
         }
         let Some(u) = self.objects[idx].untyped else {
-            return Err(KError::RangeError);
+            // **`KT-417i` (B4)** — Frame **boot**: PA do boot/arch sở hữu, **không** nằm trong
+            // cửa sổ PA của Untyped nào ⇒ không trả byte/PA; chỉ đánh dấu object chết.
+            self.vm_drop_object(idx);
+            return Ok(());
         };
         let size = 1u64 << a3.size_bits;
         if !self.vm.vm_untyped_pa_free(u as usize, a3.pa_off, size) {
@@ -480,6 +486,57 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         }
         self.vm_drop_object(idx);
         Ok(())
+    }
+
+    /// PA **thật** của một Frame sống (`None` nếu không phải Frame sống).
+    ///
+    /// **`KT-417i` (B4)** — một nguồn duy nhất cho hai loại Frame: Frame của Untyped
+    /// (`pa_base + pa_off`) và Frame **boot** (`Meta.offset`, PA thật do boot sở hữu). Mọi chỗ
+    /// kiểm chồng lấn PA (`check_objmem`, `vm_frame_overlap`) đi qua đây để luật chồng lấn là
+    /// **một** (không thể cấp trùng PA giữa hai nguồn).
+    pub(super) fn vm_frame_pa(&self, idx: usize) -> Option<u64> {
+        let m = self.objects.get(idx)?;
+        if m.ty != ObjType::Frame || !self.vmo_alive(idx) {
+            return None;
+        }
+        match m.untyped {
+            Some(u) => {
+                let base = self.vm.vm_untyped_pa_base(u as usize)?;
+                Some(base + u64::from(self.vm_a3(idx).pa_off))
+            }
+            None => u64::try_from(m.offset).ok(),
+        }
+    }
+
+    /// `(root_pa, asid)` của **VSpace** có danh tính object `obj` — cửa hẹp cho đường sản phẩm
+    /// chỉ có [`ObjId`] trong tay (`KT-417j`: `resolve_vspace` của `user_run.rs` sẽ bỏ
+    /// `foreign_key` và gọi thẳng hàm này trên `Machine` duy nhất).
+    ///
+    /// **`KT-417i`** (`D2-267` mục 2) — **additive**: không thay [`Self::vm_vspace_of_cap`]
+    /// (đường có `CapId`) mà chỉ bắc cầu `ObjId` → `(root_pa, asid)` trên **cùng** một nguồn
+    /// (`Meta.ty` + `VmObjMeta.root`/`asid` của core), nên **không** có bảng danh tính thứ hai.
+    /// `root_pa` là PA **thật** của root PageTable: arena của Untyped với VSpace thường, hoặc
+    /// `Meta.offset` với VSpace **boot** ([`Self::add_boot_vspace`]) — nhờ [`Self::vm_obj_pa`].
+    ///
+    /// # Fail-closed
+    ///
+    /// Object **không** phải VSpace sống (id 0, ngoài biên, đã chết, sai kiểu) ⇒
+    /// [`KError::WrongObjectType`] — **không** đoán, **không** trả `(0, 0)`. VSpace sống nhưng
+    /// bản ghi `root` rỗng ⇒ [`KError::IllegalOperation`] (đúng như
+    /// [`Self::vm_vspace_of_index`]).
+    pub fn vspace_root_and_asid_by_obj(&self, obj: ObjId) -> Result<(u64, u16), KError> {
+        if obj == 0 {
+            return Err(KError::WrongObjectType);
+        }
+        let Ok(idx) = usize::try_from(obj - 1) else {
+            return Err(KError::WrongObjectType);
+        };
+        // `vmo_alive` kiểm biên **trước** khi chỉ số được dùng ⇒ 0 panic, 0 đọc rác.
+        if !self.vmo_alive(idx) || self.objects[idx].ty != ObjType::VSpace {
+            return Err(KError::WrongObjectType);
+        }
+        let (_, root_pa, asid) = self.vm_vspace_of_index(idx)?;
+        Ok((root_pa, asid))
     }
 
     // ======================================================================= Bất biến (soát)
@@ -501,36 +558,32 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                     if frame_level(a3.size_bits).is_none() {
                         return Err(KError::RangeError);
                     }
-                    let Some(u) = self.objects[i].untyped else {
-                        return Err(KError::RangeError);
-                    };
                     let size = 1u64 << a3.size_bits;
-                    if u64::from(a3.pa_off) + size > UNTYPED_PA_WINDOW {
-                        return Err(KError::Alignment);
+                    // **`KT-417i` (B4)** — Frame **boot** (`add_boot_frame`) không thuộc Untyped
+                    // nào: PA thật nằm ở `Meta.offset`, **không** kiểm cửa sổ 1 GiB (PA do
+                    // boot/arch sở hữu có thể nằm ngoài mọi cửa sổ Untyped).
+                    if let Some(u) = self.objects[i].untyped {
+                        if u64::from(a3.pa_off) + size > UNTYPED_PA_WINDOW {
+                            return Err(KError::Alignment);
+                        }
+                        if self.vm_untyped_index(u as usize).is_none() {
+                            return Err(KError::IllegalOperation);
+                        }
                     }
-                    if self.vm_untyped_index(u as usize).is_none() {
-                        return Err(KError::IllegalOperation);
-                    }
-                    // Không chồng Frame sống khác (toàn cục) — O(n²), 0 mảng phụ.
-                    let Some(base) = self.vm.vm_untyped_pa_base(u as usize) else {
+                    let Some(pa) = self.vm_frame_pa(i) else {
                         return Err(KError::RangeError);
                     };
-                    let pa = base + u64::from(a3.pa_off);
                     if pa & (size - 1) != 0 {
                         return Err(KError::Alignment);
                     }
+                    // Không chồng Frame sống khác (toàn cục, **cả** Frame boot) — O(n²), 0 mảng phụ.
                     let mut j = i + 1;
                     while j < self.n_objects {
                         if self.objects[j].alive && self.objects[j].ty == ObjType::Frame {
-                            let o = self.vm_a3(j);
-                            let Some(ou) = self.objects[j].untyped else {
+                            let Some(opa) = self.vm_frame_pa(j) else {
                                 return Err(KError::RangeError);
                             };
-                            let Some(ob) = self.vm.vm_untyped_pa_base(ou as usize) else {
-                                return Err(KError::RangeError);
-                            };
-                            let opa = ob + u64::from(o.pa_off);
-                            let osize = 1u64 << o.size_bits;
+                            let osize = 1u64 << self.vm_a3(j).size_bits;
                             if pa < opa + osize && opa < pa + size {
                                 return Err(KError::AlreadyMapped);
                             }
@@ -546,8 +599,12 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                     {
                         return Err(KError::IllegalOperation);
                     }
+                    // **`KT-417i` (B4)** — root PageTable **boot** (`add_boot_vspace`): không có
+                    // Untyped (PA thật ở `Meta.offset`), nhưng **phải** thuộc một VSpace sống
+                    // (`owner != VS_NONE`, đã kiểm ở trên) — bảng rời **không** được là boot.
+                    let boot_root = self.objects[i].untyped.is_none();
                     if self.objects[i].len != PAGE_TABLE_BYTES as usize
-                        || self.objects[i].untyped.is_none()
+                        || (boot_root && a3.owner == VS_NONE)
                     {
                         return Err(KError::RangeError);
                     }
@@ -850,9 +907,16 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     }
 
     /// PA của một object arena (bảng trang) = `arena_base + off`.
+    ///
+    /// **`KT-417i` (B4)** — root PageTable **boot** không có Untyped: PA thật nằm ở
+    /// `Meta.offset` (do [`Machine::add_boot_vspace`](crate::machine::Machine::add_boot_vspace)
+    /// ghi) nên `vm_pt_map`/`vm_walk` trên VSpace boot đọc đúng bảng thật của arch.
     pub(super) fn vm_obj_pa(&self, idx: usize) -> u64 {
-        let Some(u) = self.objects.get(idx).and_then(|m| m.untyped) else {
+        let Some(m) = self.objects.get(idx) else {
             return 0;
+        };
+        let Some(u) = m.untyped else {
+            return u64::try_from(m.offset).unwrap_or(0);
         };
         let base = self.vm.vm_untyped_arena_base(u as usize).unwrap_or(0);
         base + self.objects[idx].offset as u64
@@ -1106,14 +1170,22 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 i += 1;
                 continue;
             }
-            let a3 = self.vm_a3(i);
-            let Some(u) = self.objects[i].untyped else {
+            // **`KT-417i` (B4)** — `vm_frame_pa` phủ **cả** Frame của Untyped **và** Frame boot
+            // ⇒ luật chồng PA toàn cục là một (không cấp trùng giữa hai nguồn).
+            //
+            // **Giữ nguyên ngữ nghĩa cũ** với object **đại diện** (`add_foreign_object`, D2-83):
+            // chúng là `Frame` nhưng **không** có `VmObjMeta` (`size_bits = 0`, `Meta.offset` =
+            // khoá object-layer chứ **không** phải PA) ⇒ bỏ qua, đúng như trước bản vá (chỉ Frame
+            // có `size_bits` hợp lệ mới tham gia luật chồng lấn PA).
+            if frame_level(self.vm_a3(i).size_bits).is_none() {
+                i += 1;
+                continue;
+            }
+            let Some(other_pa) = self.vm_frame_pa(i) else {
                 i += 1;
                 continue;
             };
-            let base = self.vm.vm_untyped_pa_base(u as usize).unwrap_or(0);
-            let other_pa = base + u64::from(a3.pa_off);
-            let other_size = 1u64 << a3.size_bits;
+            let other_size = 1u64 << self.vm_a3(i).size_bits;
             if pa < other_pa + other_size && other_pa < pa + size {
                 return true;
             }

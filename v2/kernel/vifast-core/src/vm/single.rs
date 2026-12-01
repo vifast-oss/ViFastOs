@@ -147,6 +147,22 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         size_bits: u32,
     ) -> Result<CapId, KError> {
         let src_cap = self.cap_at(src.cnode, src.slot)?;
+        self.retype_vm_from_cap(arch, src_cap, ty, size_bits)
+    }
+
+    /// Thân [`Machine::retype_vm`] **sau** khi đã phân giải cap nguồn — dùng chung cho đường
+    /// `SlotRef` (chính `retype_vm`) và đường `CapId`
+    /// (`Machine::retype_vm_cap` của `KT-417i`, trong `vm/compat.rs`).
+    ///
+    /// Tách **thuần cơ học** (0 đổi ngữ nghĩa: cùng thứ tự kiểm, cùng mã lỗi, cùng tính
+    /// nguyên tử) để hai cửa không thể lệch nhau; `retype_vm` vẫn giữ đúng chữ ký cũ.
+    pub(super) fn retype_vm_from_cap(
+        &mut self,
+        arch: &mut impl ArchVmOps,
+        src_cap: CapId,
+        ty: ObjType,
+        size_bits: u32,
+    ) -> Result<CapId, KError> {
         let (u_obj, u, region, capacity, rights) = self.vm_untyped_cap(src_cap)?;
         match ty {
             ObjType::Frame => {

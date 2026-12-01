@@ -19,7 +19,7 @@
 
 use core::fmt::Debug;
 
-use super::{ArchVmOps, FlushRequest, MapFlags, ObjKind, Untyped};
+use super::{ArchVmOps, FlushRequest, FrameBudget, MapFlags, ObjKind, Untyped};
 
 // ---------------------------------------------------------------------------------------------
 // Hằng số nội bộ của bảng flush
@@ -549,6 +549,27 @@ pub trait VmTableOps: Copy + Debug + Sized + 'static {
     fn vm_push_flush_asid(&mut self, asid: u16) -> bool;
     /// Thi hành **mọi** yêu cầu flush đang chờ qua `arch` rồi xoá hàng; trả số đã thi hành.
     fn vm_flush_pending<A: ArchVmOps>(&mut self, arch: &mut A) -> usize;
+
+    // ---------------------------------------------------------------- truy vấn cho `vm/compat.rs`
+
+    /// Số **hole arena** của Untyped `u` (byte đệm căn lề cũng là hole — bất biến
+    /// `Σ live + Σ hole == bump` của `check_objmem`). `0` khi `u` ngoài biên.
+    ///
+    /// **`KT-417i`** — chỉ để `Machine::untyped_stats` (tương đương engine cũ) đọc
+    /// `UntypedStats.holes`; trait trước đó chỉ mở `bump`/`capacity`.
+    fn vm_untyped_holes(&self, u: usize) -> usize;
+    /// Ảnh chụp **cửa sổ PA** (allocator Frame duy nhất, `KT-67`) của Untyped `u`; `None` khi
+    /// `u` ngoài biên/chưa dựng.
+    ///
+    /// **`KT-417i`** — nguồn của `Machine::frame_budget` (tương đương engine cũ): mọi
+    /// trường đọc **thẳng** từ [`vifast_alloc::FrameArena`] mà bảng VM giữ, không allocator thứ
+    /// hai, nên số của compat layer không thể lệch `check_objmem`.
+    fn vm_pa_budget(&self, u: usize) -> Option<FrameBudget>;
+    /// Rút **toàn bộ** hàng flush qua callback rồi xoá hàng; trả số yêu cầu đã rút.
+    ///
+    /// **`KT-417i`** — ngữ nghĩa `drain_flushes` của engine cũ: bảng flush nằm trong
+    /// `S::Vm` nên chỉ impl này được đọc từng entry; `dyn FnMut` để không cấp phát động.
+    fn vm_drain_flushes(&mut self, f: &mut dyn FnMut(FlushRequest)) -> usize;
 }
 
 impl<const MAP: usize, const FLUSH: usize, const UNT: usize, const NT: usize> VmTableOps
@@ -740,6 +761,44 @@ impl<const MAP: usize, const FLUSH: usize, const UNT: usize, const NT: usize> Vm
         while n < self.n_flushes as usize {
             arch.flush(self.flushes[n].request());
             n += 1;
+        }
+        self.clear_flushes();
+        n
+    }
+
+    fn vm_untyped_holes(&self, u: usize) -> usize {
+        // Untyped chưa dựng (`live == false`) không có hole nào — `0`, không đọc rác.
+        self.untypeds
+            .get(u)
+            .filter(|x| x.live)
+            .map_or(0, |x| x.n_holes as usize)
+    }
+
+    fn vm_pa_budget(&self, u: usize) -> Option<FrameBudget> {
+        let x = self.untypeds.get(u).filter(|x| x.live)?;
+        let arena = &x.pa;
+        Some(FrameBudget {
+            base: arena.base(),
+            capacity: u64::from(arena.capacity()),
+            used: u64::from(arena.used_bytes()),
+            hole_bytes: u64::from(arena.hole_bytes()),
+            free_bytes: u64::from(arena.free_bytes()),
+            holes: arena.hole_count(),
+            live_4k: arena.live_frames(12),
+            live_2m: arena.live_frames(21),
+            live_1g: arena.live_frames(30),
+            allocs: arena.alloc_count(),
+            frees: arena.free_count(),
+        })
+    }
+
+    fn vm_drain_flushes(&mut self, f: &mut dyn FnMut(FlushRequest)) -> usize {
+        let n = self.n_flushes as usize;
+        let mut i = 0usize;
+        while i < n {
+            // Một nguồn giải mã (`Flush::request`) — như `Machine::drain_flushes` engine cũ.
+            f(self.flushes[i].request());
+            i += 1;
         }
         self.clear_flushes();
         n

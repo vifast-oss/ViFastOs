@@ -303,6 +303,40 @@ pub trait SyscallEnv<S: KernelStore = StaticStore> {
     fn ipc_buffer_words(&mut self, _tcb: ObjId, _va: u64) -> Option<[u64; WORDS_IN_IPC_BUFFER]> {
         None
     }
+
+    /// **`KT-417i`** (`D2-267` mục 3, nút chặn `B1`) — cửa để phần `invoke`/`retype` của core lấy
+    /// **động cơ VM của chính nền tảng** (riscv64: `PhysmapMem` ở `arch_vm.rs`) mà **không** phải
+    /// thêm tham số `arch` xuyên qua [`crate::syscall::dispatch`]/[`crate::invoke::dispatch`]
+    /// (0 sửa call-site).
+    ///
+    /// ```text
+    /// fn arch_vm(&mut self) -> Option<&mut dyn ArchVmOps> { None }   // ← mặc định
+    /// ```
+    ///
+    /// # Vì sao là method **có thân mặc định**
+    ///
+    /// Mọi `impl SyscallEnv for X` hiện có (test host, sim, `ktest`, aarch64/x86_64) **biên dịch
+    /// nguyên văn** và giữ **nguyên hành vi**: `None` = nền tảng không có (hoặc chưa nối) động cơ
+    /// VM ⇒ `KT-417j` đi đường cũ. Chỉ riscv64 cài `Some(...)` khi nối.
+    ///
+    /// # Vì sao `&mut dyn` (không generic), và vì sao **chưa** cần impl uỷ nhiệm
+    ///
+    /// Hook là **một** method của trait: generic theo `A: ArchVmOps` sẽ biến hợp đồng thành nhiều
+    /// monomorph hoá và không gọi được từ chỗ không biết `A`; `dyn` giữ nguyên hình dạng trait.
+    /// [`crate::vm::ArchVmOps`] **object-safe** (4 method `&self`/`&mut self`, 0 method generic),
+    /// nên chữ ký này biên dịch được mà **không** cần cặp uỷ nhiệm
+    /// `impl PhysMem for &mut dyn ArchVmOps`/`impl ArchVmOps for &mut dyn ArchVmOps` của spike
+    /// `spike/kt417i-b-proto`: cặp ấy chỉ cần khi **truyền** `&mut dyn ArchVmOps` vào hàm động cơ
+    /// `fn f<A: ArchVmOps>(arch: &mut A)`, việc của `KT-417j`.
+    ///
+    /// # Vòng đời mượn
+    ///
+    /// `&mut self` (không `&self`) ⇒ arch chỉ cho mượn trong phạm vi **một** invocation, đúng
+    /// `arch: &mut impl ArchVmOps` của động cơ; hook **không** được lấy khoá thứ hai
+    /// (`with_machine` lồng = deadlock, D2-238).
+    fn arch_vm(&mut self) -> Option<&mut dyn crate::vm::ArchVmOps> {
+        None
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
