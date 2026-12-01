@@ -56,18 +56,20 @@ extern crate alloc;
 // Phần `heap`/`page` của shim chỉ được biên dịch khi ảnh bật `--cfg rt_alloc`; build test host
 // không có `alloc` nên tái xuất cũng theo cùng điều kiện (hợp đồng của crate khi build ảnh
 // **không đổi** — `KT-347`/`KT-420`).
-/// **KT-420d** — **vùng DMA an toàn** (không `Copy`/`Clone`; 4 rào chắn biên/tràn/`SAFETY`/
-/// objdump) và backend volatile [`VolatileBus`]; `sync_for_device`/`sync_for_cpu` dùng hàng rào
-/// `SeqCst`; cache non-coherent `a64` là **nợ `HW1`** (xem đầu `runtime/dma.rs`).
+/// **KT-420d** — **vùng DMA an toàn**: [`DmaBuf::new`] đòi token [`DmaRegion`] do runtime phát
+/// hành (không `Copy`/`Clone`, không dựng được từ VA thô — F1 review đối kháng); 4 rào chắn
+/// biên/tràn/`SAFETY`/objdump; `sync_for_device`/`sync_for_cpu` dùng hàng rào `SeqCst`; cache
+/// non-coherent `a64` là **nợ `HW1`** (xem đầu `runtime/dma.rs`). Backend volatile **không** nằm
+/// trong API công khai.
 #[cfg(rt_alloc)]
-pub use vifast_user_abi::dma::{DmaBuf, DmaError, VolatileBus};
+pub use vifast_user_abi::dma::{DmaBuf, DmaError, DmaRegion};
 #[cfg(rt_alloc)]
 pub use vifast_user_abi::heap::{heap_stats, BumpAlloc, HEAP_BYTES, HEAP_FRAMES, HEAP_PAGES};
 /// **KT-420d** (`D2-269` Q1) — **cửa sổ MMIO an toàn** cho driver U-mode W9: `0 unsafe` trong
-/// tệp, kiểm biên/tràn/căn lề trước mọi truy cập; backend thật là [`VolatileBus`] (duy nhất có
-/// `unsafe`, ở `runtime/dma.rs`). Driver chỉ cần `MmioRegion<VolatileBus>`.
+/// tệp, kiểm biên/tràn/căn lề trước mọi truy cập. API công khai đúng `MmioRegion::{new, read*,
+/// write*}` (F1: backend volatile đã bị đóng, không còn trait/`VolatileBus` công khai).
 #[cfg(rt_alloc)]
-pub use vifast_user_abi::mmio::{MmioAccess, MmioError, MmioRegion};
+pub use vifast_user_abi::mmio::{MmioError, MmioRegion};
 /// **KT-420** (D2-262) — hợp đồng **cấp trang** của allocator, tái xuất ở crate công khai này
 /// (`vifast_rt::PageSource`) để chương trình không phải biết shim.
 ///
