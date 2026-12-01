@@ -428,17 +428,17 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         Ok(c.obj)
     }
 
-    /// PA **nhãn** của `Frame` = `pa_base(Untyped) + pa_off` (nhãn `D2-66`, **không** phải byte
-    /// arena). Không phải `Frame` ⇒ [`KError::WrongObjectType`]; cap chết ⇒
-    /// [`KError::InvalidCapability`].
+    /// PA **thật** của `Frame` — **một** nguồn cho cả hai loại Frame:
+    ///
+    /// - Frame của Untyped: `pa_base(Untyped) + pa_off` (nhãn `D2-66`, **không** phải byte arena);
+    /// - Frame **boot** (`add_boot_frame`): `Meta.offset` (PA thật ngoài mọi Untyped — B4 của
+    ///   `KT-417i`/`KT-417j`).
+    ///
+    /// Không phải `Frame` ⇒ [`KError::WrongObjectType`]; cap chết ⇒
+    /// [`KError::InvalidCapability`]; bản ghi PA hỏng ⇒ [`KError::RangeError`].
     pub fn frame_pa(&self, cap: CapId) -> Result<u64, KError> {
-        let (_idx, _bits, u, pa_off) = self.vm_frame_of_cap(cap)?;
-        let base = self
-            .vm
-            .vm_untyped_pa_base(usize::from(u))
-            .ok_or(KError::RangeError)?;
-        base.checked_add(u64::from(pa_off))
-            .ok_or(KError::RangeError)
+        let (idx, _bits, _u, _off) = self.vm_frame_of_cap(cap)?;
+        self.vm_frame_pa(usize::from(idx)).ok_or(KError::RangeError)
     }
 
     /// `size_bits` của `Frame` (`12`/`21`/`30`) — engine cũ `frame_size_bits`.

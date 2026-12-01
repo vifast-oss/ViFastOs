@@ -316,12 +316,14 @@ pub fn prepare(
         m.put_cap(root, SLOT_CSPACE, cspace_cap)?;
         // Frame IPC buffer: object **đại diện** (D2-83 — object layer sở hữu Frame thật; ở đây
         // "thật" là một frame arena đã map, core chỉ giữ nhãn).
-        let frame_obj = m.add_foreign_object(ObjType::Frame, buf_pa)?;
-        let frame_cap = m.root_cap(frame_obj);
+        // **`KT-417j` (`D2-268` mục 3)** — Frame **boot** thật (`add_boot_frame`, `Meta.untyped
+        // == None`, PA ở `Meta.offset`) thay object **đại diện** của D2-83; `add_boot_frame` đã
+        // `push_cap` sẵn nên truyền thẳng `CapId`, **không** `m.root_cap()` (hàm legacy).
+        let frame_cap = m.add_boot_frame(buf_pa, 12)?;
         m.put_cap(root, SLOT_FRAME, frame_cap)?;
-        // VSpace **đại diện** cho ca (c): arch từ chối giữ danh tính ⇒ `Failed(Busy)`.
-        let vspace_obj = m.add_foreign_object(ObjType::VSpace, 0x338b_5653)?;
-        let vspace_cap = m.root_cap(vspace_obj);
+        // VSpace **boot** cho ca (c): arch từ chối giữ danh tính ⇒ `Failed(Busy)`. Root PA căn
+        // 4 KiB + ASID thuộc `1..=254` (bất biến của `add_boot_vspace`).
+        let vspace_cap = m.add_boot_vspace(0x338b_5000, 7)?;
         m.put_cap(root, SLOT_VSPACE, vspace_cap)?;
         // Cap TCB **copy thiếu `RIGHT_WRITE`** của TCB core — ca (c) kiểm quyền.
         let ro = m.copy_rights(

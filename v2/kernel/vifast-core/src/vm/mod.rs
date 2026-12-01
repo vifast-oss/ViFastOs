@@ -420,6 +420,55 @@ pub trait ArchVmOps: PhysMem {
     fn physmap(&self, pa: u64) -> Option<u64>;
 }
 
+// ---------------------------------------------------------------------------------------------
+// `KT-417j` — uỷ nhiệm cho `&mut dyn ArchVmOps` (Bẫy #4 của `D2-268` mục 2)
+// ---------------------------------------------------------------------------------------------
+
+/// **`KT-417j`** — [`PhysMem`] cho **tham chiếu động** [`ArchVmOps`].
+///
+/// [`SyscallEnv::arch_vm`](crate::syscall::SyscallEnv::arch_vm) trả
+/// `Option<&mut dyn ArchVmOps>` (một method của trait, xem `D2-267` mục 3). Động cơ VM lại nhận
+/// `arch: &mut impl ArchVmOps` (`A: Sized` ngầm định), nên **không** truyền thẳng `&mut dyn` vào
+/// được. Cặp impl uỷ nhiệm dưới đây làm `&mut dyn ArchVmOps` trở thành **một** `A` hợp lệ:
+///
+/// ```text
+/// let arch: &mut dyn ArchVmOps = env.arch_vm().ok_or(..)?;
+/// m.vm_map(&mut arch, vspace, va, frame, flags)?;   // A = &mut dyn ArchVmOps
+/// ```
+///
+/// Không thêm trạng thái, không cấp phát, **0 `unsafe`**: mọi method chỉ gọi lại đúng method của
+/// trait trên giá trị bên trong (`(**self)`), nên `dyn` vẫn đi qua vtable của arch **thật**
+/// (`PhysmapMem` ở riscv64, `Ram` ở test host) — không có đệ quy, không có bảng thứ hai.
+impl PhysMem for &mut dyn ArchVmOps {
+    fn read_u64(&self, pa: u64) -> Option<u64> {
+        (**self).read_u64(pa)
+    }
+
+    fn write_u64(&mut self, pa: u64, value: u64) -> bool {
+        (**self).write_u64(pa, value)
+    }
+}
+
+/// **`KT-417j`** — [`ArchVmOps`] cho **tham chiếu động** (uỷ nhiệm đủ **bốn** method còn lại;
+/// lý do y hệt [`PhysMem for &mut dyn ArchVmOps`]).
+impl ArchVmOps for &mut dyn ArchVmOps {
+    fn pte_load(&self, table_pa: u64, index: usize) -> Option<u64> {
+        (**self).pte_load(table_pa, index)
+    }
+
+    fn pte_store(&mut self, table_pa: u64, index: usize, value: u64) -> bool {
+        (**self).pte_store(table_pa, index, value)
+    }
+
+    fn flush(&mut self, req: FlushRequest) {
+        (**self).flush(req);
+    }
+
+    fn physmap(&self, pa: u64) -> Option<u64> {
+        (**self).physmap(pa)
+    }
+}
+
 /// Ảnh chụp thống kê của object layer (in TAP; không cấp phát).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ObjCounts {

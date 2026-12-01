@@ -256,13 +256,20 @@ pub fn on_u_exception(tf: &mut TrapFrame, exc: &Exception) {
 fn classify_u_fault(tf: &TrapFrame, exc: &Exception) -> Option<FaultKind> {
     #[cfg(feature = "ktest")]
     {
+        // **`KT-417j` (`D2-268` mục 2, Bẫy #3)** — đọc `(root, asid)` **trực tiếp** từ CSR `satp`
+        // đang hoạt động rồi walk PTE qua `walk_with` + `PhysmapMem`: **0** `aobj-machine()`,
+        // **0** khoá `Machine` (fault có thể xảy ra trong lúc hart đã giữ `IrqMcsLock`). Cùng
+        // mẫu với `UserMemAccess::resolve_addr` (`user/mem.rs`).
+        let satp = mmu::satp_now();
+        let root = satp_root(satp);
+        let user_root = mmu::mmu_enabled()
+            && satp_mode(satp) == SATP_MODE_SV39
+            && root != 0
+            && root != mmu::root_phys();
         let restored = aobj::restore_kernel_root();
-        let vs = LAST_VSPACE.load(Ordering::Relaxed);
-        let pte = if restored && vs != u32::MAX {
-            aobj::machine()
-                .walk(CapId(vs as u16), tf.stval)
-                .ok()
-                .map(|w| PteFacts::new(w.valid, w.leaf, w.raw))
+        let pte = if restored && user_root {
+            let w = walk_with(&aobj::PhysmapMem, root, tf.stval);
+            Some(PteFacts::new(w.valid, w.leaf, w.raw()))
         } else {
             None
         };

@@ -384,7 +384,13 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         flags: MapFlags,
     ) -> Result<(), KError> {
         let (vs_idx, root_pa, asid) = self.vm_vspace_of_cap(vspace)?;
-        let (fr_idx, fr_bits, fr_u, fr_off) = self.vm_frame_of_cap(frame)?;
+        // **`KT-417j`** — Frame **boot** (`add_boot_frame`, `Meta.untyped == None`, PA thật ở
+        // `Meta.offset`) đi **cùng** đường này: PA lấy từ **một** nguồn [`Machine::vm_frame_pa`]
+        // (phủ cả Frame của Untyped lẫn Frame boot), không đọc cửa sổ Untyped.
+        let (fr_idx, fr_bits, fr_u, _fr_off) = self.vm_frame_of_cap(frame)?;
+        let frame_pa = self
+            .vm_frame_pa(usize::from(fr_idx))
+            .ok_or(KError::IllegalOperation)?;
         let level = frame_level(fr_bits).ok_or(KError::InvalidArgument)?;
         let size = 1u64 << fr_bits;
         if !flags.is_valid() {
@@ -428,57 +434,86 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         if self.vm.vm_flushes() + 1 > self.vm.vm_flush_capacity() {
             return Err(KError::NotEnoughMemory);
         }
-        let table_u = self.vm_vspace_untyped(vs_idx)?;
+        // VSpace **boot** ([`Machine::add_boot_vspace`]) **không** có Untyped nguồn ⇒ chỉ cần
+        // `table_u` khi phải cấp bảng trung gian **mới**; map vào bảng **đã có** (hoặc 1 GiB
+        // không cần bảng) vẫn chạy, còn thiếu bảng thì `vm_map_install` trả `NotEnoughMemory`
+        // (fail-closed, không đoán arena).
+        let table_u = if missing == 0 {
+            // Không cần cấp bảng mới ⇒ VSpace boot (không Untyped) vẫn map/unmap được.
+            self.vm_vspace_untyped(vs_idx).ok()
+        } else {
+            Some(self.vm_vspace_untyped(vs_idx).map_err(|e| match e {
+                // VSpace **boot** không có arena để cấp bảng trung gian ⇒ "hết tài nguyên"
+                // (9), không phải lỗi cấu trúc (16) — fail-closed, không đoán arena khác.
+                KError::IllegalOperation => KError::NotEnoughMemory,
+                other => other,
+            })?)
+        };
+        // Untyped dùng để **trả block bảng** khi rollback: giữ **nguyên** lựa chọn cũ (`fr_u`)
+        // cho mọi Frame của Untyped — 0 đổi hành vi đường đang chạy; Frame **boot** không có
+        // `fr_u` nên dùng Untyped của VSpace (đúng nguồn đã cấp block).
+        let free_u = fr_u.or(table_u).unwrap_or(0);
         self.vm_map_install(
-            arch, vs_idx, table_u, root_pa, asid, va, level, map_slot, fr_idx, fr_u, fr_off, flags,
-            missing,
+            arch, vs_idx, table_u, root_pa, asid, va, level, map_slot, fr_idx, frame_pa, flags,
+            free_u, missing,
         )
     }
 
     /// Thân `vm_map` sau mọi phép kiểm (tách để giữ R1 ≤ 1.500 dòng của tệp).
+    ///
+    /// **`KT-417j`** — `table_u: Option<u8>` (VSpace **boot** không có Untyped: `None` khi
+    /// `missing == 0`) và `frame_pa` (PA **thật** của Frame, cả Frame boot) thay cho
+    /// `fr_u`/`fr_off` — nhờ vậy nhánh **map Frame boot** không đi qua cửa sổ Untyped nào.
     #[allow(clippy::too_many_arguments)]
     fn vm_map_install(
         &mut self,
         arch: &mut impl ArchVmOps,
         vs_idx: u8,
-        table_u: u8,
+        table_u: Option<u8>,
         root_pa: u64,
         asid: u16,
         va: u64,
         level: u8,
         map_slot: usize,
         fr_idx: u16,
-        fr_u: u8,
-        fr_off: u32,
+        frame_pa: u64,
         flags: MapFlags,
+        free_u: u8,
         missing: usize,
     ) -> Result<(), KError> {
         let mut block_off = [0u32; PTE_LEVELS - 1];
         let mut block_pa = [0u64; PTE_LEVELS - 1];
         let mut n_block = 0usize;
-        while n_block < missing {
-            let Some(off) =
-                self.vm
-                    .vm_untyped_alloc(table_u as usize, PAGE_TABLE_BYTES, PAGE_TABLE_BYTES)
-            else {
-                self.vm_release_blocks(table_u, &block_off, n_block);
+        if missing > 0 {
+            // Thiếu bảng trung gian mà VSpace **boot** không có Untyped ⇒ fail-closed (không
+            // đoán arena, không mượn Untyped của người khác).
+            let Some(table_u) = table_u else {
                 return Err(KError::NotEnoughMemory);
             };
-            let Some(base) = self.vm.vm_untyped_arena_base(table_u as usize) else {
-                self.vm_release_blocks(table_u, &block_off, n_block);
-                return Err(KError::NotEnoughMemory);
-            };
-            let pa = base + u64::from(off);
-            if !self.vm_zero_block(arch, pa, PAGE_TABLE_BYTES as usize) {
-                let _ = self
-                    .vm
-                    .vm_untyped_free(table_u as usize, off, PAGE_TABLE_BYTES);
-                self.vm_release_blocks(table_u, &block_off, n_block);
-                return Err(KError::RangeError);
+            while n_block < missing {
+                let Some(off) =
+                    self.vm
+                        .vm_untyped_alloc(table_u as usize, PAGE_TABLE_BYTES, PAGE_TABLE_BYTES)
+                else {
+                    self.vm_release_blocks(table_u, &block_off, n_block);
+                    return Err(KError::NotEnoughMemory);
+                };
+                let Some(base) = self.vm.vm_untyped_arena_base(table_u as usize) else {
+                    self.vm_release_blocks(table_u, &block_off, n_block);
+                    return Err(KError::NotEnoughMemory);
+                };
+                let pa = base + u64::from(off);
+                if !self.vm_zero_block(arch, pa, PAGE_TABLE_BYTES as usize) {
+                    let _ = self
+                        .vm
+                        .vm_untyped_free(table_u as usize, off, PAGE_TABLE_BYTES);
+                    self.vm_release_blocks(table_u, &block_off, n_block);
+                    return Err(KError::RangeError);
+                }
+                block_off[n_block] = off;
+                block_pa[n_block] = pa;
+                n_block += 1;
             }
-            block_off[n_block] = off;
-            block_pa[n_block] = pa;
-            n_block += 1;
         }
         let indices = walk_shape(va).indices();
         let mut table = root_pa;
@@ -511,7 +546,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 let off = block_off[used - 1];
                 let obj = self.push_meta(
                     ObjType::PageTable,
-                    Some(self.vm_untyped_object_index(table_u)),
+                    table_u.map(|u| self.vm_untyped_object_index(u)),
                     off as usize,
                     PAGE_TABLE_BYTES as usize,
                     None,
@@ -539,14 +574,9 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             match arch.pte_load(table, leaf_index) {
                 Some(raw) if raw & PTE_VALID != 0 => fail = true,
                 Some(_) => {
-                    let Some(base) = self.vm.vm_untyped_pa_base(fr_u as usize) else {
-                        self.vm_map_rollback(
-                            arch, &written, n_written, &block_off, n_block, fr_u, &created,
-                            n_created,
-                        );
-                        return Err(KError::RangeError);
-                    };
-                    let frame_pa = base + u64::from(fr_off);
+                    // **`KT-417j`** — PTE lá lấy PA **thật** của Frame (`frame_pa`, đã phân giải
+                    // ở `vm_map` qua `vm_frame_pa`) ⇒ Frame boot đi chung đường, không đọc cửa
+                    // sổ Untyped nào.
                     let pte = ((frame_pa >> 12) << PTE_PPN_SHIFT) | flags.bits();
                     if !arch.pte_store(table, leaf_index, pte) {
                         fail = true;
@@ -584,14 +614,17 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         }
         if fail {
             self.vm_map_rollback(
-                arch, &written, n_written, &block_off, n_block, fr_u, &created, n_created,
+                arch, &written, n_written, &block_off, n_block, free_u, &created, n_created,
             );
             return Err(KError::RangeError);
         }
         // Block đã dùng cho bảng: nâng watermark `Region` (kế toán byte của `check_bytes`).
+        // `n_block > 0` ⇒ `table_u` chắc chắn `Some` (nhánh `missing > 0` đã fail-closed ở trên).
         for off in block_off.iter().take(n_block) {
-            let u_obj = self.vm_untyped_object_index(table_u);
-            self.vm_mirror_region(u_obj, *off, PAGE_TABLE_BYTES);
+            if let Some(table_u) = table_u {
+                let u_obj = self.vm_untyped_object_index(table_u);
+                self.vm_mirror_region(u_obj, *off, PAGE_TABLE_BYTES);
+            }
         }
         Ok(())
     }

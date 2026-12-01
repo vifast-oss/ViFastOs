@@ -56,7 +56,12 @@ use vifast_plat_riscv64_logic::trap::{
     tf_reg_offset, Exception, ExceptionKind, TrapFrame, REG_A0, REG_A7, REG_SP, SSTATUS_SIE,
     SSTATUS_SPIE, SSTATUS_SPP, TF_SEPC_OFFSET, TF_SSTATUS_OFFSET,
 };
-use vifast_pte::sv39::{PTE_EXEC, PTE_READ, PTE_USER, PTE_WRITE};
+// **`KT-417j`** — `resolve_addr`/`classify_u_fault` đọc `(root, asid)` **trực tiếp** từ CSR
+// `satp` rồi walk PTE bằng `walk_with` (Bẫy #3 của `D2-268`: 0 khoá `Machine`, 0 self-deadlock).
+use vifast_pte::sv39::{
+    satp_asid, satp_mode, satp_root, walk_with, PTE_EXEC, PTE_READ, PTE_USER, PTE_WRITE,
+    SATP_MODE_SV39,
+};
 // **KT-409b**: phần ngữ nghĩa U-mode/syscall nay ở `vifast_plat_riscv64_logic::user` (dời khỏi `plat-common`).
 use vifast_plat_common::{Platform, PlatformWriter};
 pub use vifast_plat_riscv64_logic::user::*;

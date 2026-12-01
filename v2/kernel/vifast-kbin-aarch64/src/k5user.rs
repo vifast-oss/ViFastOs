@@ -58,7 +58,8 @@ const SLOT_EP_EVENTS: usize = 8;
 const SLOT_EP_ECHO: usize = 9;
 /// Cap `Tcb` của echo (để `Tcb.Configure` bind IPC buffer) — user không dùng.
 const SLOT_TCB_ECHO: usize = 10;
-/// Cap `Frame` của trang IPC buffer (`add_foreign_object`, D2-83).
+/// Cap `Frame` **boot** của trang IPC buffer (`add_boot_frame`, `KT-417j` — thay
+/// `add_foreign_object` của D2-83).
 const SLOT_FRAME: usize = 11;
 const SLOT_TCB_PROCSRV: usize = 12;
 const SLOT_TCB_SHELL: usize = 13;
@@ -385,8 +386,9 @@ fn build_rig(console: &mut Console) -> bool {
         // ---- Cap CNode của chính rig (cho `Tcb.Configure(cspace?)`) + Frame IPC buffer.
         let cspace_cap = m.root_cap(root);
         m.put_cap(root, SLOT_CSPACE, cspace_cap)?;
-        let frame_obj = m.add_foreign_object(ObjType::Frame, ipc_buffer_frame_pa())?;
-        let frame_cap = m.root_cap(frame_obj);
+        // **`KT-417j` (`D2-268` mục 3)** — Frame **boot** thật của trang IPC buffer
+        // (`add_boot_frame`) thay object đại diện; `CapId` trả về dùng thẳng (không `root_cap`).
+        let frame_cap = m.add_boot_frame(ipc_buffer_frame_pa(), 12)?;
         m.put_cap(root, SLOT_FRAME, frame_cap)?;
         // ---- Cấu hình: mọi TCB cùng CSpace; echo bind thêm IPC buffer (đọc MR4..MR63).
         let cspace = SlotRef::new(root, SLOT_CSPACE);

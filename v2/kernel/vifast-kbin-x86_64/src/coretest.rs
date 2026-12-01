@@ -337,12 +337,13 @@ pub fn prepare(console: &mut Console) -> bool {
         let cspace_cap = m.root_cap(root);
         m.put_cap(root, SLOT_CSPACE, cspace_cap)?;
         // Frame IPC buffer: object **đại diện** (D2-83 — object layer sở hữu Frame thật).
-        let frame_obj = m.add_foreign_object(ObjType::Frame, buf_pa)?;
-        let frame_cap = m.root_cap(frame_obj);
+        // **`KT-417j` (`D2-268` mục 3)** — Frame **boot** thật (`add_boot_frame`) thay object
+        // đại diện của D2-83; `CapId` trả về dùng thẳng, **không** `m.root_cap()` (legacy).
+        let frame_cap = m.add_boot_frame(buf_pa, 12)?;
         m.put_cap(root, SLOT_FRAME, frame_cap)?;
-        // VSpace **đại diện** cho ca `vspace?` — arch từ chối giữ ⇒ `Failed(Busy)`.
-        let vspace_obj = m.add_foreign_object(ObjType::VSpace, 0x340c_5653)?;
-        let vspace_cap = m.root_cap(vspace_obj);
+        // VSpace **boot** cho ca `vspace?` — arch từ chối giữ ⇒ `Failed(Busy)`. Root PA căn
+        // 4 KiB + ASID thuộc `1..=254`.
+        let vspace_cap = m.add_boot_vspace(0x340c_5000, 9)?;
         m.put_cap(root, SLOT_VSPACE, vspace_cap)?;
 
         // Lượt 1: CSpace + `Running` (syscall 12/14 không dùng cap).

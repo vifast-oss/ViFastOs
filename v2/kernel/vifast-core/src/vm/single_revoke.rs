@@ -80,6 +80,9 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         if flags.write && flags.exec {
             return Err(KError::WxViolation);
         }
+        // **`KT-417j`** — `vm_frame_of_cap` phủ **cả** Frame boot (B4) ⇒ `PageTable.Map` nhận
+        // Frame boot (IPC buffer trang kernel tĩnh/MMIO) như Frame thường; `vm_map` bên dưới đọc
+        // PA qua **một** nguồn (`vm_frame_pa`), không qua cửa sổ Untyped.
         let (fr_idx, fr_bits, _, _) = self.vm_frame_of_cap(frame)?;
         if fr_bits != PAGE_SIZE_BITS[0] {
             // F2 (review W8a): chỉ lá 4 KiB do caller sở hữu; lá lớn vẫn đi `Frame.Map`.
@@ -812,12 +815,16 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     }
 
     /// `(slot Frame, size_bits, u, pa_off)` của cap `Frame` còn sống.
-    pub(super) fn vm_frame_of_cap(&self, cap: CapId) -> Result<(u16, u8, u8, u32), KError> {
+    ///
+    /// **`KT-417j`** — `u: Option<u8>`: `None` ⇔ **Frame boot** ([`Machine::add_boot_frame`],
+    /// `Meta.untyped == None`, PA thật ở `Meta.offset`, xem [`Self::vm_frame_pa`]). Frame của
+    /// Untyped giữ `Some(u)` **y như trước**; mọi caller cần **PA** thì đi qua
+    /// [`Self::vm_frame_pa`] (một nguồn cho cả hai loại).
+    pub(super) fn vm_frame_of_cap(&self, cap: CapId) -> Result<(u16, u8, Option<u8>, u32), KError> {
         let idx = self.vm_cap_obj(cap, ObjType::Frame)?;
         let a3 = self.vm_a3(idx);
         let m = self.objects[idx];
-        let u = m.untyped.ok_or(KError::IllegalOperation)?;
-        Ok((idx as u16, a3.size_bits, u, a3.pa_off))
+        Ok((idx as u16, a3.size_bits, m.untyped, a3.pa_off))
     }
 
     /// Object slot của cap `cap` kiểu `ty` (còn sống).

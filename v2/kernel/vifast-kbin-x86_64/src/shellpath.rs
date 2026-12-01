@@ -75,7 +75,8 @@ const SLOT_CSPACE: usize = 3;
 const SLOT_EP_REPLY: usize = 4;
 const SLOT_EP_PS: usize = 5;
 const SLOT_EP_EVENTS: usize = 8;
-/// Cap `Frame` của trang IPC buffer (`add_foreign_object`, D2-83).
+/// Cap `Frame` **boot** của trang IPC buffer (`add_boot_frame`, `KT-417j` — thay
+/// `add_foreign_object` của D2-83).
 const SLOT_FRAME: usize = 11;
 /// Cap `Tcb` của shell/procsrv (kernel giữ; U-mode không dùng).
 const SLOT_TCB_SHELL: usize = 12;
@@ -499,8 +500,8 @@ fn build_rig(console: &mut Console, untyped: ObjId, buf_shell: u64, buf_procsrv:
         ] {
             m.copy(SlotRef::new(kroot, k_slot), SlotRef::new(sroot, s_slot))?;
         }
-        let frame = m.add_foreign_object(ObjType::Frame, buf_shell)?;
-        let fcap = m.root_cap(frame);
+        // **`KT-417j` (`D2-268` mục 3)** — Frame **boot** thật của IPC buffer (`add_boot_frame`).
+        let fcap = m.add_boot_frame(buf_shell, 12)?;
         m.put_cap(sroot, SLOT_FRAME, fcap)?;
         let s_tcb = m.retype(us, ObjType::Tcb, 0, 0)?;
         m.put_cap(sroot, SLOT_TCB_SHELL, s_tcb)?;
@@ -528,8 +529,8 @@ fn build_rig(console: &mut Console, untyped: ObjId, buf_shell: u64, buf_procsrv:
         ] {
             m.copy(SlotRef::new(kroot, k_slot), SlotRef::new(proot, p_slot))?;
         }
-        let pframe = m.add_foreign_object(ObjType::Frame, buf_procsrv)?;
-        let pfcap = m.root_cap(pframe);
+        // **`KT-417j` (`D2-268` mục 3)** — Frame **boot** thật của IPC buffer procsrv.
+        let pfcap = m.add_boot_frame(buf_procsrv, 12)?;
         m.put_cap(proot, SLOT_FRAME, pfcap)?;
         let p_tcb = m.retype(us, ObjType::Tcb, 0, 0)?;
         m.put_cap(proot, SLOT_TCB_PROCSRV, p_tcb)?;

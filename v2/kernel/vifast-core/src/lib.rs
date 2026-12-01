@@ -155,6 +155,13 @@ mod kt417i_apply_tests;
 #[cfg(test)]
 mod kt417i_merge_tests;
 
+// **`KT-417j`** (`D2-268` mục 2-3) — test host cho **đường động cơ VM** của `invoke::dispatch`
+// (`invoke_vm.rs`): sáu phép VM (`Untyped.Retype`, `Frame.{Map,Unmap}`, `PageTable.{Map,Unmap}`,
+// `CNode.Revoke`) chạy thẳng trên `&mut Machine` + `arch` khi `SyscallEnv::arch_vm()` trả `Some`,
+// Frame/VSpace **boot** map/unmap được, và `arch_vm() == None` giữ nguyên đường cũ.
+#[cfg(test)]
+mod kt417j_tests;
+
 /// **KT-417d** — hợp đồng dispatch `PageTable.{Map,Unmap}` (chuyển khoá + quyền + cờ).
 #[cfg(test)]
 mod ptmap_tests;
