@@ -97,6 +97,11 @@ pub extern "C" fn vec_handler(
             if !shootdown::handle_ipi(intid) {
                 smpboot::note_ipi(intid);
             }
+            // **`KT-419c`** (`D2-269`) — SPI có handler `IrqHandler` sống: handler GIC **không**
+            // lấy `with_machine`; nó chỉ đẩy pending bitmap per-hart + mask SPI
+            // (`irq::note_claimed`). `irq::drain` chạy ở **điểm an toàn** (đầu mỗi `svc` từ EL0,
+            // `kbin-aarch64/src/umode.rs`) ⇒ 0 self-deadlock `IrqMcsLock` (D2-238).
+            let _ = vifast_plat_aarch64::irq::note_claimed(intid);
             gic::end_irq(intid);
         }
         return 1;

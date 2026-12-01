@@ -400,6 +400,10 @@ pub fn handle(slot: u64, esr_raw: u64, far: u64, elr: u64, spsr: u64, frame: u64
 /// nhầm thành `Exit` — nhờ vậy đột biến "lùi `ELR`" (iii) thật sự lặp thay vì thoát sớm.
 fn handle_svc(slot: u64, esr: Esr, elr: u64, spsr: u64, frame: u64) -> u64 {
     let mut console = Console;
+    // **`KT-419c`** — **điểm an toàn** để drain IRQ core: đang ở EL1, ngoài handler ngắt (DAIF.I
+    // mở lại khi `eret` về EL0), nên `with_machine` trong `irq::drain` không thể lồng khoá
+    // `IrqMcsLock` (D2-238). Handler GIC chỉ set pending (`irq::note_claimed`).
+    let _ = vifast_plat_aarch64::irq::drain();
     // **KT-339a** — đột biến (ii): bỏ nhánh `svc #0` của core trong pha shell sản phẩm ⇒ shell
     // **không** in prompt/help/ps ⇒ TAP 45/46 ĐỎ, log sản phẩm thiếu `shell>`.
     if crate::pshell::svc_blocked() {

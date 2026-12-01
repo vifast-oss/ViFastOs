@@ -27,6 +27,14 @@
 //! `mut-irq-no-ack` phải KILLED (xem `v2/test/mutants.toml`): nếu `Ack` không có tác dụng (hoặc
 //! kernel tự unmask lúc `complete`) thì ca âm #1 vẫn xanh giả.
 //!
+//! # `KT-419c` — MSI (`GetMsi`)
+//!
+//! `IrqHandler` cũng sinh từ [`crate::Machine::irq_get_msi`] cho **MSI vector** (`IRQ_FLAG_MSI`),
+//! nhưng **routing** `(bdf, vector)` + lập trình PCI MSI/MSI-X nằm ở **bảng của nền tảng**
+//! (`D2-269`): `Machine` phải giữ `180112 B` / `PARTS = 31` / `scalars = 311`, nên **không** thêm
+//! cột nào vào [`IrqTable`]. Bất biến core giữ là **một vector ↔ một handler sống** (trùng ⇒
+//! `Busy` 14) và hook-before-commit nguyên tử như `KT-419-fix`.
+//!
 //! `#![forbid(unsafe_code)]` của crate áp nguyên; 0 cấp phát, 0 `unwrap`.
 
 use crate::error::{CheckFailure, KError, ObjId, ObjType};
@@ -60,6 +68,8 @@ pub struct IrqHandlerState {
     pub notification: ObjId,
     /// Hart nhận ngắt (`KT-419` ghim BSP `0`).
     pub hart: u8,
+    /// **`KT-419c`** — handler cấp cho **MSI** (`GetMsi`) thay vì line cứng (`GetLine`).
+    pub msi: bool,
 }
 
 impl IrqHandlerState {
@@ -248,6 +258,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             enabled: e.enabled(),
             notification: e.notification,
             hart: e.hart,
+            msi: e.flags & IRQ_FLAG_MSI != 0,
         })
     }
 
@@ -258,18 +269,22 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     ///
     /// # Biên line (`KT-419-fix` — lỗi review W8h-1)
     ///
-    /// PLIC cổ điển chỉ có line **1..=1023** (`line 0` = "không có nguồn"). `max_line` là line
-    /// **tối đa hợp lệ** ([`crate::syscall::SyscallEnv::irq_line_count`]) ⇒ `line == 0` **và**
-    /// `line > max_line` đều là `RangeError` 19. Trước bản vá core chỉ so `line > max_line` nên
+    /// PLIC cổ điển chỉ có line **1..=1023** (`line 0` = "không có nguồn"). `min_line`/`max_line`
+    /// là dải line **hợp lệ** của nền tảng ([`crate::syscall::SyscallEnv::irq_line_min`]/
+    /// [`crate::syscall::SyscallEnv::irq_line_count`]) ⇒ `line < min_line` **và**
+    /// `line > max_line` đều là `RangeError` 19. `KT-419c`: aarch64 khai `min_line = 32` (INTID
+    /// SGI/PPI `0..31` **không** phải SPI ⇒ một handler ở đó không bao giờ nhận ngắt — đúng lỗi
+    /// `KT-419-fix` nhưng ở biên dưới). Trước bản vá core chỉ so `line > max_line` nên
     /// `GetLine(0)`/`GetLine(1024)` trả `Ok`, tạo handler không bao giờ nhận ngắt (và
     /// `SetNotification` sau đó `IllegalOperation`) — line/handler kẹt.
     pub fn irq_get_line(
         &mut self,
         cspace: ObjId,
         line: u16,
+        min_line: u16,
         max_line: u16,
     ) -> Result<(usize, ObjId), KError> {
-        if line == 0 || line > max_line {
+        if line < min_line || line > max_line {
             return Err(KError::RangeError);
         }
         if self.irq_line_handler(line).is_some() {
@@ -332,6 +347,108 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 Err(e)
             }
         }
+    }
+
+    /// **`IrqControl.GetMsi`** (`KT-419c`, `D2-269` Q3/Q4) — cấp `IrqHandler` cho **MSI vector**
+    /// và cài cap vào slot trống đầu tiên của CSpace `cspace`; trả `(slot, handler)`.
+    ///
+    /// # Vì sao **không** có bảng routing trong `Machine`
+    ///
+    /// `D2-269` chốt `Machine = 180112 B` (`PARTS = 31`, `scalars = 311`) — thêm cột `bdf` vào
+    /// `IrqTable` là tăng `size_of::<Machine>()`. Routing `(bdf, vector)` vì thế nằm ở **bảng của
+    /// nền tảng** (ngoài `Machine`) sau hook [`crate::syscall::SyscallEnv::irq_msi_route`]; core chỉ
+    /// giữ **một** bất biến của mô hình: **một vector ↔ một handler sống** (cùng luật `GetLine`).
+    /// Trùng BDF do nền tảng trả `Busy` 14 (hợp đồng hook); trùng vector bị chặn **ngay ở core**.
+    ///
+    /// # Biên vector
+    ///
+    /// `vector == 0` hoặc `vector > max_vector` ⇒ [`KError::InvalidArgument`] — **không** phải
+    /// `RangeError` 19: chữ ký `IrqControl.GetMsi` (`D2-269`) **không** khai `RangeError`, nên mã ấy
+    /// rò ra U-mode là vi phạm ABI (G5). Nền tảng khai dải vector của mình qua
+    /// [`crate::syscall::SyscallEnv::irq_msi_vector`].
+    ///
+    /// # Nguyên tử (cùng khuôn `KT-419-fix`)
+    ///
+    /// Caller ([`crate::invoke_irq`]) gọi hook nền tảng **trước** (routing phần cứng) rồi mới commit
+    /// qua hàm này; commit lỗi (bảng/cap đầy) ⇒ caller gọi `irq_msi_unroute` để rollback. Hàm này
+    /// **không** chạm MMIO (D2-83).
+    pub fn irq_get_msi(
+        &mut self,
+        cspace: ObjId,
+        vector: u16,
+        max_vector: u16,
+    ) -> Result<(usize, ObjId), KError> {
+        if vector == 0 || vector > max_vector {
+            return Err(KError::InvalidArgument);
+        }
+        // Một vector ↔ một handler sống (kể cả handler line cứng trùng số hiệu).
+        // **Đột biến `mut-msi-no-busy`** (`KT-419c`): bỏ kiểm trùng ⇒ handler thứ hai cùng vector
+        // ⇒ ca `get_msi_trung_vector_busy` ĐỎ (mutants.toml KILLED).
+        #[cfg(not(feature = "mut-msi-no-busy"))]
+        if self.irq_line_handler(vector).is_some() {
+            return Err(KError::Busy);
+        }
+        let n_slots = self.cnode_slot_count(cspace)?;
+        let mut slot = usize::MAX;
+        let mut s = 0usize;
+        while s < n_slots {
+            if self.cnode_slot(cspace, s)?.is_none() {
+                slot = s;
+                break;
+            }
+            s += 1;
+        }
+        if slot == usize::MAX {
+            return Err(KError::Busy);
+        }
+        let idx = self.irqs.pop_free().ok_or(KError::Busy)?;
+        if self.n_objects >= self.objects.len() || self.n_caps >= self.caps.len() {
+            self.irqs.push_free(idx);
+            return Err(KError::Busy);
+        }
+        let handler = self.push_meta(
+            ObjType::IrqHandler,
+            None,
+            0,
+            0,
+            None,
+            None,
+            0,
+            0,
+            BodyRef {
+                kind: BODY_IRQ_HANDLER,
+                idx,
+                alive: true,
+            },
+        );
+        self.irqs.entries[usize::from(idx)] = IrqHandlerData {
+            notification: 0,
+            delivered: 0,
+            acked: 0,
+            line: vector,
+            flags: IRQ_FLAG_ALIVE | IRQ_FLAG_MSI,
+            hart: 0,
+        };
+        let cap = self.push_cap(
+            handler,
+            ObjType::IrqHandler,
+            None,
+            crate::spec::RIGHTS_ALL,
+            None,
+        );
+        match self.put_cap(cspace, slot, cap) {
+            Ok(()) => Ok((slot, handler)),
+            Err(e) => {
+                self.free_irq_handler_body(idx);
+                Err(e)
+            }
+        }
+    }
+
+    /// **`KT-419c`** — handler `handler` có phải cấp cho **MSI** không (TAP/ảnh kiểm).
+    pub fn irq_handler_is_msi(&self, handler: ObjId) -> Result<bool, KError> {
+        let idx = self.irq_handler_index(handler)?;
+        Ok(self.irqs.entries[idx].flags & IRQ_FLAG_MSI != 0)
     }
 
     /// **`IrqHandler.SetNotification`** — gắn 1:1 `Notification` vào handler.

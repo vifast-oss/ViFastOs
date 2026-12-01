@@ -296,10 +296,18 @@ static NOTIF_UNBOUND: AtomicU32 = AtomicU32::new(0);
 
 // **`KT-419`** — số method IRQ thành công (TAP `# irq:` đối chiếu, `D2-269`).
 pub(crate) static IRQ_GETLINE: AtomicU32 = AtomicU32::new(0);
+/// **`KT-419c`** — số `IrqControl.GetMsi` thành công (routing MSI của nền tảng).
+pub(crate) static IRQ_GETMSI: AtomicU32 = AtomicU32::new(0);
 pub(crate) static IRQ_NOTIFIED: AtomicU32 = AtomicU32::new(0);
 pub(crate) static IRQ_ACKED: AtomicU32 = AtomicU32::new(0);
 pub(crate) static IRQ_CLEARED: AtomicU32 = AtomicU32::new(0);
 pub(crate) static IRQ_AFFINITY: AtomicU32 = AtomicU32::new(0);
+
+/// **`KT-419c`** — số `IrqControl.GetMsi` thành công (TAP/ảnh kiểm đọc; **không** thêm trường
+/// `InvocationStats` để 0 chạm `kbin-riscv64` — `KT-419e` sở hữu tệp đó).
+pub fn irq_get_msi_count() -> u32 {
+    IRQ_GETMSI.load(Ordering::Relaxed)
+}
 
 fn bump(counter: &AtomicU32) {
     let _ = counter.fetch_add(1, Ordering::Relaxed);
@@ -495,9 +503,10 @@ pub fn dispatch(
         // (MR0) vào cap `VSpace` đích (MR1), `entry_arg?` = MR2 ⇒ `a1 = entry`. Tách tệp
         // `invoke_exec.rs` để giữ trần R1 (≤ 1.500 dòng/tệp) — cùng khuôn `invoke_vm`/`invoke_irq`.
         (ObjType::Tcb, TCB_EXEC) => invoke_exec::exec(m, tcb, slot, c, args, len, env),
-        // **`KT-419` (`D2-269`)** — hai object IRQ: `IrqControl.{GetLine,GetMsi}` +
+        // **`KT-419` + `KT-419c` (`D2-269`)** — hai object IRQ: `IrqControl.{GetLine,GetMsi}` +
         // `IrqHandler.{SetNotification,Ack,Clear,SetAffinity}`. Tách tệp `invoke_irq.rs` để giữ
-        // trần R1 (≤ 1.500 dòng/tệp); `GetMsi` vẫn `NotSupported` 18 (`install_at = "KT-419c"`).
+        // trần R1 (≤ 1.500 dòng/tệp); **`KT-419c`** cài `GetMsi` (routing MSI do nền tảng, core
+        // giữ 1 handler ↔ 1 vector, `NotSupported` 18 fail-closed khi nền tảng không có MSI).
         (ObjType::IrqControl, _) | (ObjType::IrqHandler, _) => {
             invoke_irq::dispatch(m, tcb, c, method, args, len, env).unwrap_or_else(|| {
                 bump(&DENIED);
@@ -1133,6 +1142,7 @@ pub const fn is_whitelisted(ty: ObjType, method: u32) -> bool {
             | (ObjType::Tcb, TCB_SUSPEND)
             | (ObjType::Tcb, TCB_EXEC)
             | (ObjType::IrqControl, IRQCONTROL_GETLINE)
+            | (ObjType::IrqControl, IRQCONTROL_GETMSI)
             | (ObjType::IrqHandler, IRQHANDLER_SETNOTIFICATION)
             | (ObjType::IrqHandler, IRQHANDLER_ACK)
             | (ObjType::IrqHandler, IRQHANDLER_CLEAR)

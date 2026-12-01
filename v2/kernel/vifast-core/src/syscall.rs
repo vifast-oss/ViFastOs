@@ -354,6 +354,46 @@ pub trait SyscallEnv<S: KernelStore = StaticStore> {
         Err(KError::NotSupported.id() as u64)
     }
 
+    /// **`KT-419c`** — **line nhỏ nhất hợp lệ** của nền tảng (aarch64: INTID `32` — SGI/PPI
+    /// `0..31` không phải SPI; x86_64: vector `32`; riscv64: `1`). `IrqControl.GetLine` từ chối
+    /// `line < min` bằng `RangeError` 19 — nếu chỉ so `max`, `GetLine(1)` trên aarch64 cấp một
+    /// handler **không bao giờ** nhận ngắt (đúng lỗi `KT-419-fix` nhưng ở biên dưới arch).
+    ///
+    /// Mặc định `1` (PLIC: line `1` là line hợp lệ nhỏ nhất; `0` = "không có nguồn").
+    fn irq_line_min(&mut self) -> u16 {
+        1
+    }
+
+    /// **`KT-419c`** — nền tảng có **MSI controller** thật không (PCI MSI/MSI-X route được tới
+    /// CPU interface). `false ⇒ IrqControl.GetMsi` trả `NotSupported` 18 **fail-closed** (không
+    /// `Ok` giả — D2-53 Q11): riscv64 (không có MSI controller) và aarch64 (GICv3 **không ITS**)
+    /// giữ `false`; x86_64 bật khi LAPIC + PCI config sẵn sàng.
+    fn irq_msi_supported(&mut self) -> bool {
+        false
+    }
+
+    /// **`KT-419c`** — dải **vector MSI** hợp lệ `(min, max)` của nền tảng; `(0, 0)` ⇔ không hỗ
+    /// trợ. `IrqControl.GetMsi` từ chối ngoài dải bằng `InvalidArgument` 5 (KHÔNG `RangeError`:
+    /// chữ ký `D2-269` không khai mã 19).
+    fn irq_msi_vector(&mut self) -> (u16, u16) {
+        (0, 0)
+    }
+
+    /// **`KT-419c`** — lập trình **routing MSI** cho PCI function `bdf` (`(bus<<8)|(dev<<3)|fn`,
+    /// cùng mã hoá `IOSpace.Attach` của `D2-274`) tới `vector`.
+    ///
+    /// Trả `Err(mã ABI)` ⇔ không route được — caller (`invoke_irq`) **chiếu** mã về tập `errors`
+    /// của `IrqControl.GetMsi` (`Busy` 14 = trùng BDF/vector đang route; `NotSupported` 18 = nền
+    /// tảng không có MSI/thiết bị không có capability MSI/MSI-X; `InvalidArgument` 5 = BDF không
+    /// tồn tại). **Không** `Ok` giả. Bảng routing là của **nền tảng** (ngoài `Machine`, `D2-269`).
+    fn irq_msi_route(&mut self, _bdf: u16, _vector: u16) -> Result<(), u64> {
+        Err(KError::NotSupported.id() as u64)
+    }
+
+    /// **`KT-419c`** — **rollback** routing vừa lập ở [`Self::irq_msi_route`] khi core không
+    /// commit được handler (bảng/cap đầy). Phải **idempotent** và không đụng thiết bị khác.
+    fn irq_msi_unroute(&mut self, _bdf: u16) {}
+
     fn arch_vm(&mut self) -> Option<&mut dyn crate::vm::ArchVmOps> {
         None
     }

@@ -170,6 +170,13 @@ mod kt417k_tests;
 #[cfg(test)]
 mod irq419_tests;
 
+// **`KT-419c`** (`D2-269` Q3/Q4) — test host cho `IrqControl.GetMsi`: fail-closed `NotSupported`
+// khi nền tảng không có MSI controller, `Busy` 14 khi trùng vector/BDF, `InvalidArgument` 5 cho
+// BDF/vector sai (KHÔNG `RangeError`), quyền `RIGHT_WRITE`, nguyên tử hook-before-commit +
+// rollback `irq_msi_unroute`, và biên dưới `GetLine` theo arch. Chỉ khi `cargo test`.
+#[cfg(test)]
+mod irq419c_tests;
+
 /// **KT-417d** — hợp đồng dispatch `PageTable.{Map,Unmap}` (chuyển khoá + quyền + cờ).
 #[cfg(test)]
 mod ptmap_tests;

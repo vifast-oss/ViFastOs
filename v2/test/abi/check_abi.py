@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[3]
 # **G7** — số ca **thật** của `--selftest`, chốt fail-closed: `len(cases)` lệch hằng này ⇒ ĐỎ
 # (trước đây số ca chỉ tự khai trong comment/commit, xoá 3 ca F3 vẫn in "23/23 … đúng"). Thêm/bớt
 # ca là việc **có chủ ý** ⇒ sửa hằng cùng lúc; **không** nới hằng để cổng qua.
-SELFTEST_CASES_EXPECTED = 32
+SELFTEST_CASES_EXPECTED = 35
 
 SYSCALLS = {
     0: "Call",
@@ -599,6 +599,29 @@ def selftest() -> int:
         "Tcb.Exec.errors",
     )
 
+    # F5c (`KT-419c`, `D2-269` Q3/Q4) — `IrqControl.GetMsi` **ĐÃ CÀI**: canh chiều ngược như
+    # `Tcb.Exec` (cấm quay lại `unsupported`/`install_at`) + pin **chính xác** 6 mã `errors`
+    # (thiếu `Busy` 14 ⇒ mất hợp đồng "trùng vector/BDF ⇒ Busy"; thừa `WxViolation`/
+    # `NotEnoughMemory` ⇒ spec hứa điều `GetMsi` không làm — nó KHÔNG cấp bộ nhớ).
+    mutate(
+        "âm F5c: IrqControl.GetMsi quay lại unsupported = true ⇒ đỏ",
+        '1 = { name = "GetMsi" }',
+        '1 = { name = "GetMsi", unsupported = true }',
+        "IrqControl.GetMsi ĐÃ CÀI",
+    )
+    mutate(
+        "âm F5c: IrqControl.GetMsi còn install_at ⇒ đỏ",
+        '1 = { name = "GetMsi" }',
+        '1 = { name = "GetMsi", install_at = "KT-419c" }',
+        "IrqControl.GetMsi ĐÃ CÀI",
+    )
+    mutate(
+        "âm F5c: IrqControl.GetMsi.errors mất Busy ⇒ đỏ",
+        '"InvalidArgument", "Busy", "NotSupported"]\n\n[method_signature."IrqHandler.SetNotification"]',
+        '"InvalidArgument", "NotSupported"]\n\n[method_signature."IrqHandler.SetNotification"]',
+        "IrqControl.GetMsi.errors",
+    )
+
     # F6 — 13 chữ ký mới phải khai `errors=[...]` (tập con khác rỗng của 19 mã). Ba ca âm:
     # (i) xoá hẳn `errors` của một chữ ký; (ii) mã lạ trong `errors`; (iii) `errors = []`.
     mutate(
@@ -1068,8 +1091,8 @@ def main():
     for obj_name, missing, install_at in (
         ("VSpace", ["GetAsid"], "Chu-ky-3"),
         ("Frame", ["GetAddress", "MapIo", "UnmapIo"], "Chu-ky-3"),
-        # **`KT-419`** — `GetMsi` (routing PCI MSI/MSI-X) chưa cài, giữ `unsupported` tới `KT-419c`.
-        ("IrqControl", ["GetMsi"], "KT-419c"),
+        # **`KT-419c`** — `IrqControl.GetMsi` **đã cài** ⇒ đã rời danh sách này (xem `irq_installed`
+        # bên dưới); bất biến chiều ngược "đã cài ⇒ không `unsupported`/`install_at`" canh nó.
     ):
         by_name = {
             m.get("name"): m
@@ -1102,11 +1125,13 @@ def main():
               f"PageTable.{meth} ĐÃ CÀI (KT-417d) ⇒ không được unsupported = true")
         check("install_at" not in m,
               f"PageTable.{meth} ĐÃ CÀI ⇒ không còn install_at, đang {m.get('install_at')!r}")
-    # **`KT-419` (`D2-269`)** — `IrqControl.GetLine` + 4 method `IrqHandler` **ĐÃ CÀI**: cùng luật
-    # với `PageTable` ở trên — một method đã cài mà còn `unsupported`/`install_at` là spec tự mâu
-    # thuẫn (khuôn `PageTable` của KT-417d). `IrqControl.GetMsi` **không** nằm đây (còn `KT-419c`).
+    # **`KT-419` + `KT-419c` (`D2-269`)** — `IrqControl.{GetLine,GetMsi}` + 4 method `IrqHandler`
+    # **ĐÃ CÀI**: cùng luật với `PageTable` ở trên — một method đã cài mà còn
+    # `unsupported`/`install_at` là spec tự mâu thuẫn (khuôn `PageTable` của KT-417d).
+    # **`KT-419c`**: `GetMsi` rời danh sách "chưa cài" và vào đây (core cài routing MSI qua hook
+    # nền tảng; nền tảng không có controller ⇒ `NotSupported` 18 fail-closed, KHÔNG `Ok` giả).
     irq_installed = (
-        ("IrqControl", ["GetLine"]),
+        ("IrqControl", ["GetLine", "GetMsi"]),
         ("IrqHandler", ["SetNotification", "Ack", "Clear", "SetAffinity"]),
     )
     for obj_name, methods in irq_installed:
@@ -1121,9 +1146,9 @@ def main():
             if m is None:
                 continue
             check(m.get("unsupported") is not True,
-                  f"{obj_name}.{meth} ĐÃ CÀI (KT-419) ⇒ không được unsupported = true")
+                  f"{obj_name}.{meth} ĐÃ CÀI (KT-419/KT-419c) ⇒ không được unsupported = true")
             check("install_at" not in m,
-                  f"{obj_name}.{meth} ĐÃ CÀI (KT-419) ⇒ không còn install_at, "
+                  f"{obj_name}.{meth} ĐÃ CÀI (KT-419/KT-419c) ⇒ không còn install_at, "
                   f"đang {m.get('install_at')!r}")
     # **`KT-420c` (`D2-269` Q2/Q4)** — `Tcb.Exec` **ĐÃ CÀI**: cùng luật "đã cài ⇒ không
     # `unsupported`/`install_at`" với `PageTable`/`Irq*`, **cộng** pin chính xác tập `errors`
@@ -1142,6 +1167,22 @@ def main():
         check("install_at" not in exec_entry,
               f"Tcb.Exec ĐÃ CÀI (KT-420c) ⇒ không còn install_at, "
               f"đang {exec_entry.get('install_at')!r}")
+    # **`KT-419c` (`D2-269` Q3/Q4)** — `IrqControl.GetMsi` **ĐÃ CÀI**: pin **chính xác** tập
+    # `errors` 6 mã đã chốt. `GetMsi` **không** cấp bộ nhớ ⇒ cấm `WxViolation`/`NotEnoughMemory`
+    # (đột biến thêm mã sẽ bị ca này bắt); cấm `RangeError` — `vector` sai dải là `InvalidArgument`
+    # 5 theo chữ ký (TAP/ảnh kiểm tra đúng mã). Thiếu `Busy` 14 ⇒ mất hợp đồng "trùng vector/BDF".
+    getmsi_sig = (doc.get("method_signature") or {}).get("IrqControl.GetMsi") or {}
+    check(getmsi_sig.get("errors") == [
+        "InvalidCapability", "WrongObjectType", "InsufficientRights", "InvalidArgument",
+        "Busy", "NotSupported",
+    ], f"IrqControl.GetMsi.errors phải đúng 6 mã D2-269, đang {getmsi_sig.get('errors')!r}")
+    check(getmsi_sig.get("params") == ["irq_control", "msi_request", "vector"],
+          f"IrqControl.GetMsi.params phải = [irq_control, msi_request, vector], "
+          f"đang {getmsi_sig.get('params')!r}")
+    check(getmsi_sig.get("returns") == ["irq_handler"],
+          f"IrqControl.GetMsi.returns phải = [irq_handler], đang {getmsi_sig.get('returns')!r}")
+    check("install_at" not in getmsi_sig and getmsi_sig.get("unsupported") is not True,
+          "IrqControl.GetMsi ĐÃ CÀI (KT-419c) ⇒ chữ ký không còn unsupported/install_at")
     exec_sig = (doc.get("method_signature") or {}).get("Tcb.Exec") or {}
     check(exec_sig.get("errors") == [
         "InvalidCapability", "WrongObjectType", "InsufficientRights", "InvalidArgument",

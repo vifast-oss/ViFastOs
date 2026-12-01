@@ -1062,6 +1062,10 @@ pub extern "C" fn dispatch(
     frame: u64,
 ) -> SyscallRet {
     let mut console = Console;
+    // **`KT-419c`** — **điểm an toàn** để drain IRQ core: đang ở CPL0, ngoài handler ngắt (cổng
+    // `int 0x80` đã mở `IF` lại sau `iretq` về U-mode), nên `with_machine` trong `irq::drain`
+    // không thể lồng khoá `IrqMcsLock` (D2-238). Handler COM1 chỉ set pending (`note_claimed`).
+    let _ = vifast_plat_x86_64::irq::drain();
     let user = is_user_cs(cs);
     if user {
         SAW_USER_CS.store(true, Ordering::Release);
