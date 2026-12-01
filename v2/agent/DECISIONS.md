@@ -2,7 +2,7 @@
 
 Người ghi: **Agent 0**. Agent 2 **không** sửa tệp này; cần đổi thì ghi `BLOCKED.md` + đề xuất.
 Nguồn: `docs/QUYET-DINH-sau-review.md` (QD) §2.3, §4, §8 và `review/src/ViFastOs-dossier.md` §19.1.
-Không gian tên đã chốt (QD §2.1): quyết định v1 giữ `D-01..D-08` (**chỉ áp v1**); quyết định v2 là **`D2-01..D2-269`**. Số cũ `D-09..D-27` **hết hiệu lực**, không dùng lại.
+Không gian tên đã chốt (QD §2.1): quyết định v1 giữ `D-01..D-08` (**chỉ áp v1**); quyết định v2 là **`D2-01..D2-270`**. Số cũ `D-09..D-27` **hết hiệu lực**, không dùng lại.
 
 ---
 
@@ -25,7 +25,7 @@ Ghi chú: D11 (không sửa mò) → **D2-02**; D18 (hồi quy thì revert) → 
 
 ---
 
-## Phần II — D2-01..D2-269: quyết định v2 (D2-01..28 chép QD §8; D2-29..269 bổ sung 2026-11-12..2026-12-01)
+## Phần II — D2-01..D2-270: quyết định v2 (D2-01..28 chép QD §8; D2-29..270 bổ sung 2026-11-12..2026-12-01)
 
 - **D2-01** v1 lưu trữ ở `v1-archive`, sổ lỗi mang sang (mục 6).
 - **D2-02** không sửa mò (D11 cũ).
@@ -832,6 +832,19 @@ Ghi chú: D11 (không sửa mò) → **D2-02**; D18 (hồi quy thì revert) → 
        - *(Q4 `errors` `Tcb.Exec`)* **DUYỆT** thêm `WxViolation` (4), `NotEnoughMemory` (9), `AlreadyMapped` (10) vào `[method_signature."Tcb.Exec"].errors`.
        - *(Q5 pin `heap_bytes=8192` & tách)* Chọn **PA (a)** giữ `heap_bytes = 8192` (đổi nguồn sang `Frame` thật + `alloc_pages(n)` + `src=frame frames=2`) và tách **`KT-420c`** (spec `Tcb.Exec` + `invoke_exec.rs` + `rv` thật + `rt/exec.rs`) & **`KT-420d`** (0 `spec/`, 0 `v2/kernel/`, phụ thuộc `KT-417l, KT-420b` ⇒ **chạy song song `KT-419` ngay sau `KT-417l`, rút gọn 1 đợt nối tiếp!**). Chuyển phụ thuộc `KT-421..423b` sang `KT-419d, KT-420c, KT-420d`.
      - Tổng kho sau `D2-269`: **404 task** (**391 DONE** / **1 READY** [`KT-417k`] / **12 BLOCKED** thuần DAG; Đại tu: **49/62 = 79,0 % DONE**, Chặng 2: **26/28 DONE**, **0 chờ duyệt**).
+- **D2-270** **Agent 0 — Mở khoá ngay `KT-417k` trên giới hạn `MAX_OBJECTS = 256` của `ktest-user`: CHỌN LỐI (4) tách `ktest-pager` (`suite-pager`, 9 TAP `1..9`) khỏi `ktest-user` (29 TAP `1..29`), bác bỏ Lối 1/2/3 & duyệt vá `revoke_with_vm` theo loại** (2026-12-01 08:48 UTC / 17:48 JST; đối chiếu trực tiếp `d559755`, `spec/abi.toml:27`, `vifast-core/src/machine.rs:34`, `footprint.rs:209-212`, `vm/objects.rs:88`, `kbin-riscv64/Cargo.toml`, `kbin-riscv64/src/{ktest,ktest_user,ktest_proc}.rs`, `v2/test/boot/{expected.txt,ktest.sh,selftest.sh}`):
+  1. **Gốc vấn đề (không phải bug lõi)**: trước `KT-417k`, 7 pha U-mode của `ktest-user` (`init` syscall, `inv`, `capx`, `capa`, `ring`, 5-VSpace `pager`, 2-TCB `fpu`) chạy nhét trong **1 boot** chỉ vừa nhờ bảng 96 object thứ hai bị vứt bỏ bởi `aobj::init()`. Trên **1 Cây Cap/MDB duy nhất** (`Machine` Mission `MAX_OBJECTS = 256`, `ObjId` đơn điệu không tái dùng), 7 pha dồn 1 boot chạm tự nhiên 256/256 khi tới pha 6 (`pager`, n=175→256, còn thiếu ~26 slot cho 6 TCB + 5 SC + FPU).
+  2. **Bác bỏ dứt khoát Lối (1), Lối (2), và Lối (3)**:
+     - **Lối (1) — Thu hồi slot chết**: **TỪ CHỐI** — phá bất biến `ObjId` đơn điệu không tái dùng (`machine.rs:34`, `D2-267` B2/B3), phá parity `vifast-sim` 400k seed và mở nguy cơ ABA. *(Ghi chú đính chính cho hồ sơ: `spec/abi.toml:27` `id_reuse="never"` đóng băng ID loại/syscall ABI, còn `machine.rs:34` + `D2-267` B2/B3 khoá `ObjId`/`CapId` runtime — cả hai đều giữ nguyên vẹn.)*
+     - **Lối (2) — Nâng `MAX_OBJECTS` 256 → ≥ 288**: **CẤM TUYỆT ĐỐI** vì vi phạm **4 ràng buộc cứng cùng lúc**: (i) [`AGENTS.md`](../../AGENTS.md) §4.4 **cấm đích danh nới `MAX_OBJECTS`**; (ii) `footprint.rs:209-212` (`assert!(MAX_OBJECTS - 1 <= u8::MAX)`) — cả `Meta.untyped: Option<u8>` (giữ `Meta == 48 B`) lẫn `VmObjMeta.owner: u8` (`VS_NONE = 255`, Bẫy C `D2-266`) **đều gãy khi `MAX_OBJECTS > 256`**; (iii) `vm/objects.rs:88` (`assert!(size_of::<[VmObjMeta; 256]>() == 5_120)`) + `ktest.sh:608` (`179824 parts=30`); (iv) ngốn **2,5–4,5 KiB** trong phần dư `5.008 B` đã cấp cho `IrqTable` (`KT-419`) & `IoTable` (`KT-419b`).
+     - **Lối (3) — Giảm phủ rig (bỏ 2 client C/D)**: **TỪ CHỐI** — vi phạm `AGENTS.md` §4.3 (bỏ ca kiểm) và làm yếu bài test 4 client `KT-157` (`const:clients=4`).
+  3. **CHỌN & DUYỆT LỐI (4) — Tách `ktest-pager` (`suite-pager`, 9 TAP `1..9`) khỏi `ktest-user` (29 TAP `1..29`)** — đúng tiền lệ chính thức **`KT-66` (`ktest-proc`, `D2-87 §8.6`)** & **`KT-411b`**:
+     - **Giữ cứng 2 `[[bin]]` (`KT-411b`)**: KHÔNG tạo `[[bin]]` mới; chỉ thêm feature **`suite-pager = ["ktest", "user"]`** vào `v2/kernel/vifast-kbin-riscv64/Cargo.toml` (13 → 14 suite), chuyển `ktest_vfs`/`ktest_fpu` sang `#[cfg(feature = "suite-pager")]` + thêm `src/ktest_pager.rs` (boot sạch + `core_bridge::init` + `obj::init` + `pager_phase` [TAP `1..8`] + `fpu_phase` [TAP `9`] + `user::print_stack_evidence()` + `# ktest-pager: taps=9 ok=1` + 1 dòng PANIC có chủ đích) trong `src/ktest.rs`.
+     - **Bảo toàn 100 % độ phủ (`29 + 9 = 38` TAP, 0 mất ca, 0 nới regex)**: `ktest-user` giữ nguyên TAP `1..29` (`init` `1..14`, `inv` `15..18`, `capx` `19`, `capa` `20..24`, `ring` `25..29`, `# ktest-user: taps=29 ok=1`); `ktest-pager` mang nguyên văn 8 TAP pager (`30..37 → 1..8`, giữ đủ `const:clients=4` + 9 regex `# pager:`) và 1 TAP FPU (`38 → 9`, giữ nguyên regex `# fpu:`).
+     - **Cấp phép cập nhật harness trong cùng commit `[KT-417k]` (`KT-54`, không vi phạm §4.2)**: `v2/test/boot/expected.txt` (`ktest-user 29 29` + `ktest-pager 9 9`, matrix `10 ảnh × smp 1/2/4 = 30`) và 8 mốc tham số của `v2/test/boot/ktest.sh` (`LABELS`, `image_path`, `manifest_pager`, `manifest_for`, `evidence_for`, `panic_pattern`, `validate_log`, `build_suite ktest-pager suite-pager`) + xác minh `v2/test/boot/selftest.sh` PASS (không đụng `ktest.sh:608`).
+  4. **Duyệt bản vá gốc `revoke_with_vm` theo loại & kế hoạch chốt `19:00 JST` (`10:00 UTC`)**:
+     - Xác nhận bản vá gốc trên `task/kt417k` (`Untyped` teardown giữ cap gốc; `Frame` chỉ `revoke_children` giữ object; `VSpace`/`PageTable` teardown + giết cap gốc giữ F4; capalloc 20–24 xanh, 191 core test); `review-kt417k` lúc `19:00 JST` kiểm đặc biệt F4 + 2 luật `D2-269` (`lifecycle.rs:54` & `Machine::revoke`) + `29+9=38` TAP.
+     - Trình tự ngay lúc `19:00 JST` (`10:00 UTC` Thấp điểm chính `0,5×`): áp Lối (4) trên `task/kt417k` → `review-kt417k` → T1 → merge `--no-ff` `main` → **T2 `gate --fast` trên `main` (CHỈ T2 theo `D2-269` §6.3)** → mở ngay **`KT-417l`** (2 h, B7 = 0, **khép 100 % Chặng 2** + 1 đợt heavy hợp nhất!). Tổng kho giữ nguyên: **404 task** (**391 DONE** / **1 READY** [`KT-417k`] / **12 BLOCKED**, **0 chờ duyệt**).
 
 
 
