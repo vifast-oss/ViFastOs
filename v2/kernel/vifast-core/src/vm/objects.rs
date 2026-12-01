@@ -9,8 +9,8 @@
 //! - [`VmObjMeta`] — **A3**: bảng riêng **hẹp 20 B** (chỉ trường VM-only + `cap: u16`), **không**
 //!   nhân bản 6 trường đã có trong `Meta` (`live`/`kind`/`id`/`untyped`/`off`/`len`). Vì vậy
 //!   `Meta == 48 B` **không đổi** (0 sửa 3 pin) và mỗi object VM chỉ thêm đúng 20 B khi hợp nhất.
-//! - [`VmObjHead`] — 6 trường ấy, **bảng tạm** thay `Meta` của `KernelStore` cho tới `KT-417f/g`;
-//!   `KT-417h` xoá bảng thứ hai ⇒ `VmObjHead` biến mất, [`VmObjMeta`] ở lại.
+//! **`KT-417l`** — bảng **đầu** của engine thứ hai (cùng `Object`/`Cap`) đã bị **xoá** cùng
+//! `vm::Machine` (`D2-269` mục 3); tệp này chỉ còn **dữ liệu** của động cơ trên một cây.
 //! - [`VmView`] — view mượn `&mut VmTables` + `&mut A: ArchVmOps` (hình `KT-417g` dùng để
 //!   `KernelStore` gọi động cơ mà **không** cần `Machine` thứ hai).
 //!
@@ -19,7 +19,7 @@
 
 use core::fmt::Debug;
 
-use super::{ArchVmOps, FlushRequest, FrameBudget, MapFlags, ObjKind, Untyped};
+use super::{ArchVmOps, FlushRequest, FrameBudget, MapFlags, Untyped};
 
 // ---------------------------------------------------------------------------------------------
 // Hằng số nội bộ của bảng flush
@@ -38,8 +38,8 @@ pub(crate) const FLUSH_ASID: u8 = 1;
 ///
 /// Chỉ chứa các trường riêng của `Frame`/`PageTable`/`VSpace` + `cap: u16` (handle cap tối thiểu
 /// của động cơ). Sáu trường còn lại của một object (`live`/`kind`/`id`/`untyped`/`off`/`len`) đã
-/// có chủ khác: `KT-417f/g` lấy từ `Meta` **48 B** của `KernelStore` (lượt này: bảng tạm
-/// [`VmObjHead`]) ⇒ **không** nhân bản, 0 sửa 3 pin `Meta == 48`.
+/// có chủ khác: `Meta` **48 B** của `KernelStore` cấp (xem `vm::single`) ⇒ **không** nhân bản,
+/// 0 sửa 3 pin `Meta == 48`.
 ///
 /// Bố cục `#[repr(Rust)]` không được phép phình: `u32` + bảy `u16` + hai `u8` = 20 B, canh 4.
 #[derive(Clone, Copy)]
@@ -86,165 +86,19 @@ impl VmObjMeta {
 // bare-metal (không chỉ `cargo test`), nên không thể "trôi" mà không đỏ cổng biên dịch.
 const _: () = assert!(core::mem::size_of::<VmObjMeta>() == 20);
 const _: () = assert!(core::mem::size_of::<[VmObjMeta; 256]>() == 5_120);
-
-/// **KT-417e** — sáu trường "đầu" của một object, tạm thay `Meta` của `KernelStore` cho tới khi
-/// hợp nhất (`KT-417f/g`). `KT-417h` xoá bảng thứ hai ⇒ bảng này biến mất, không phải sửa
-/// [`VmObjMeta`].
-#[derive(Clone, Copy)]
-pub(crate) struct VmObjHead {
-    /// Object còn sống (họ slot `objects`).
-    pub(crate) live: bool,
-    /// Loại object ([`ObjKind`]).
-    pub(crate) kind: ObjKind,
-    /// Key duy nhất của object (cap sao `id` — "key tối thiểu" KT-52).
-    pub(crate) id: u32,
-    /// Chỉ số Untyped chứa object (`U_NONE` với object chưa gán).
-    pub(crate) untyped: u8,
-    /// Offset arena (PageTable/root VSpace); `0` với Frame/VSpace nhãn.
-    pub(crate) off: u32,
-    /// Cỡ block arena (`PAGE_TABLE_BYTES` cho PageTable, `0` cho VSpace/Untyped).
-    pub(crate) len: u32,
-}
-
-impl VmObjHead {
-    /// Bản ghi rỗng — slot object chưa cấp.
-    pub(crate) const EMPTY: Self = Self {
-        live: false,
-        kind: ObjKind::Untyped,
-        id: 0,
-        untyped: super::U_NONE,
-        off: 0,
-        len: 0,
-    };
-}
+// **`KT-417l`** — hai bất biến hình bảng chuyển từ `plat-common/tests/vm_engine.rs` (đã xoá cùng
+// engine thứ hai) thành `const` assert: chạy **khi biên dịch**, mạnh hơn `#[test]` (không thể
+// `#[ignore]`). Trần 12.288 B là phần `Cap` 56→32 B trả lại (`KT-417b`/`KT-417f`).
+const _: () = assert!(core::mem::size_of::<VmTables<64, 16, 4, 256>>() <= 12_288);
+// `NT` **tham số hoá thật**: bảng General (1.024 object) lớn hơn bảng Mission (256).
+const _: () = assert!(
+    core::mem::size_of::<VmTables<256, 32, 16, 1_024>>()
+        > core::mem::size_of::<VmTables<64, 16, 4, 256>>()
+);
 
 // ---------------------------------------------------------------------------------------------
-// Bản làm việc của một object (projection của hai bảng trên)
+// Mapping / Flush (giữ nguyên ngữ nghĩa KT-52, chuyển từ `mod.rs`)
 // ---------------------------------------------------------------------------------------------
-
-/// Bản **làm việc** của một object: ghép [`VmObjHead`] (bảng đầu) + [`VmObjMeta`] (A3) thành một
-/// giá trị `Copy` để logic `map/unmap/revoke/check` đọc-ghi như trước.
-///
-/// Không phải bảng: không lưu ở đâu cả, chỉ là ảnh chụp dựng bằng [`super::Machine::obj_at`] và
-/// ghi lại bằng [`super::Machine::put_obj`]. Khi `KT-417h` xoá bảng thứ hai, "đầu" đọc thẳng từ
-/// `Meta` của `KernelStore` — thân 2.400 LOC của động cơ không phải đổi lần nữa.
-#[derive(Clone, Copy)]
-pub(crate) struct Object {
-    pub(crate) live: bool,
-    pub(crate) kind: ObjKind,
-    pub(crate) id: u32,
-    pub(crate) untyped: u8,
-    pub(crate) cap: u16,
-    pub(crate) off: u32,
-    pub(crate) len: u32,
-    pub(crate) pa_off: u32,
-    pub(crate) size_bits: u8,
-    pub(crate) root: u16,
-    pub(crate) owner: u8,
-    pub(crate) maps: u16,
-    pub(crate) mapped_w: u16,
-    pub(crate) mapped_x: u16,
-    pub(crate) mapped_device: u16,
-    pub(crate) asid: u16,
-}
-
-impl Object {
-    /// Object rỗng (slot chưa cấp / vừa trả về Untyped).
-    pub(crate) const EMPTY: Self = Self {
-        live: false,
-        kind: ObjKind::Untyped,
-        id: 0,
-        untyped: super::U_NONE,
-        cap: super::CAP_NONE,
-        off: 0,
-        len: 0,
-        pa_off: 0,
-        size_bits: 0,
-        root: super::OBJ_NONE,
-        owner: super::VS_NONE,
-        maps: 0,
-        mapped_w: 0,
-        mapped_x: 0,
-        mapped_device: 0,
-        asid: 0,
-    };
-
-    /// Tách phần "đầu" (6 trường sẽ do `Meta` cấp ở `KT-417f/g`).
-    pub(crate) const fn head(self) -> VmObjHead {
-        VmObjHead {
-            live: self.live,
-            kind: self.kind,
-            id: self.id,
-            untyped: self.untyped,
-            off: self.off,
-            len: self.len,
-        }
-    }
-
-    /// Tách phần VM-only + cap (bảng A3 20 B).
-    pub(crate) const fn meta(self) -> VmObjMeta {
-        VmObjMeta {
-            pa_off: self.pa_off,
-            root: self.root,
-            cap: self.cap,
-            maps: self.maps,
-            mapped_w: self.mapped_w,
-            mapped_x: self.mapped_x,
-            mapped_device: self.mapped_device,
-            asid: self.asid,
-            size_bits: self.size_bits,
-            owner: self.owner,
-        }
-    }
-
-    /// Ghép hai bảng rời thành bản làm việc.
-    pub(crate) const fn join(head: VmObjHead, meta: VmObjMeta) -> Self {
-        Self {
-            live: head.live,
-            kind: head.kind,
-            id: head.id,
-            untyped: head.untyped,
-            cap: meta.cap,
-            off: head.off,
-            len: head.len,
-            pa_off: meta.pa_off,
-            size_bits: meta.size_bits,
-            root: meta.root,
-            owner: meta.owner,
-            maps: meta.maps,
-            mapped_w: meta.mapped_w,
-            mapped_x: meta.mapped_x,
-            mapped_device: meta.mapped_device,
-            asid: meta.asid,
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Cap / Mapping / Flush (giữ nguyên ngữ nghĩa KT-52, chuyển từ `mod.rs`)
-// ---------------------------------------------------------------------------------------------
-
-/// Cap tối thiểu: object + quan hệ cha (MDB) + quyền + key.
-#[derive(Clone, Copy)]
-pub(crate) struct Cap {
-    pub(crate) live: bool,
-    pub(crate) obj: u16,
-    pub(crate) kind: ObjKind,
-    pub(crate) rights: u8,
-    pub(crate) parent: u16,
-    pub(crate) id: u32,
-}
-
-impl Cap {
-    pub(crate) const EMPTY: Self = Self {
-        live: false,
-        obj: super::OBJ_NONE,
-        kind: ObjKind::Untyped,
-        rights: 0,
-        parent: super::CAP_NONE,
-        id: 0,
-    };
-}
 
 /// Một mapping VSpace→Frame đang sống.
 #[derive(Clone, Copy)]
@@ -266,17 +120,6 @@ impl Mapping {
         level: 0,
         flags: 0,
     };
-
-    pub(crate) fn new(vspace: u8, frame: u16, va: u64, level: u8, flags: MapFlags) -> Self {
-        Self {
-            live: true,
-            vspace,
-            frame,
-            va,
-            level,
-            flags: encode_flags(flags),
-        }
-    }
 
     pub(crate) fn flags(&self) -> MapFlags {
         decode_flags(self.flags)
@@ -354,9 +197,8 @@ impl Flush {
 /// 256/1.024 object).
 ///
 /// Bảng **đầu** của object (`live`/`kind`/`id`/`untyped`/`off`/`len`) **không** ở đây: đó là 6
-/// trường `Meta` của `KernelStore` sẽ cấp ở `KT-417f/g` (lượt này: [`VmObjHead`] tạm trong
-/// `Machine`). Nhờ vậy `size_of::<VmTables<64, 16, 4, 256>>()` ≈ 7,4 KiB ≤ 12 KiBi thu hồi từ
-/// `Cap` 32 B (`KT-417f` kiểm bằng `assert!`).
+/// trường `Meta` của `KernelStore`. Nhờ vậy `size_of::<VmTables<64, 16, 4, 256>>()` ≈ 7,4 KiB
+/// ≤ 12 KiB thu hồi từ `Cap` 32 B (`KT-417f` kiểm bằng `assert!`).
 #[derive(Clone, Copy)]
 pub struct VmTables<const MAP: usize, const FLUSH: usize, const UNT: usize, const NT: usize> {
     /// Untyped boot (`arena` byte + cửa sổ PA) — `Untyped` của [`super::arena`].

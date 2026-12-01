@@ -47,15 +47,19 @@
 //!
 //! Core **không** sở hữu `Frame`/`PageTable`/`VSpace`: nó chỉ kiểm cap/quyền, giải mã method và
 //! giao việc cho hook [`SyscallEnv::invoke`] (arch cài bằng object layer). Object layer cấp object
-//! và trả **key**; core dựng **object đại diện** + cap rồi cài vào CSpace của caller
-//! ([`Machine::add_foreign_object`]). Nhờ vậy core không đọc/ghi byte/PTE nào.
+//! và trả **key**; core dựng **object đại diện** + cap rồi cài vào CSpace của caller. Nhờ vậy
+//! core không đọc/ghi byte/PTE nào.
+//!
+//! **`KT-417l`** (`D2-269` mục 3) — đường đó **đã xoá**: sáu phép VM đi qua
+//! [`SyscallEnv::arch_vm`](crate::syscall::SyscallEnv::arch_vm) + `invoke_vm` trên **một** cây
+//! Cap/MDB; nền tảng không cấp `arch` nhận `NotSupported` 18 (fail-closed).
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use crate::error::{KError, ObjId, ObjType, SlotRef};
 use crate::ipc::MessageInfo;
 use crate::machine::Machine;
-use crate::spec::{CORE_OBJECTS, RESERVED_OBJECTS, RIGHTS_ALL, RIGHT_WRITE};
+use crate::spec::{CORE_OBJECTS, RESERVED_OBJECTS, RIGHT_WRITE};
 use crate::syscall::{SyscallEnv, VspaceOutcome};
 
 /// Yêu cầu invocation **đã kiểm cap** chuyển cho hook arch (D2-83: core không sở hữu VM).
@@ -311,7 +315,7 @@ pub fn stats() -> InvocationStats {
 
 /// Một invocation **đã qua** kiểm cap/quyền của core, sẵn sàng cho hook arch.
 ///
-/// `key`/`aux_key` là **khoá object layer** (`ObjectLayer::foreign_key`) của cap được gọi và cap
+/// `key`/`aux_key` là **khoá object layer** của cap được gọi và cap
 /// phụ (VSpace với `Frame.Map/Unmap`); `0` khi object không có khoá (Untyped do bridge đăng ký).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Invocation {
@@ -429,22 +433,22 @@ pub fn dispatch(
     // `PageTable.{Map,Unmap}`, `CNode.Revoke`) chạy **thẳng** trên `&mut Machine` + `arch` —
     // không dựng object đại diện, không khoá `with_machine` lồng (D2-238).
     //
-    // `None` (mọi `SyscallEnv` cũ: host test, `vifast-sim`, aarch64/x86_64, riscv64 chưa nối) ⇒
-    // `invoke_vm::dispatch` không được gọi và **đường cũ chạy nguyên vẹn** (`B1` của `KT-417i`).
+    // `None` (nền tảng **không** cấp `arch`: host test cũ, aarch64/x86_64) ⇒ `invoke_vm::dispatch`
+    // không được gọi và sáu phép VM rơi xuống `_` = `NotSupported` 18 — **fail-closed**;
+    // `KT-417l` (`D2-269` mục 3) đã xoá hẳn đường object-đại-diện thứ hai.
     if let Some(arch) = env.arch_vm() {
         if let Some(result) = invoke_vm::dispatch(m, tcb, cap, c, method, args, len, arch) {
             return result;
         }
     }
     match (c.ty, method) {
-        (ObjType::Untyped, METHOD_RETYPE) => retype(m, tcb, c, args, env),
-        (ObjType::Frame, METHOD_MAP) => map(m, tcb, c, args, env),
-        (ObjType::Frame, METHOD_UNMAP) => unmap(m, tcb, c, args, env),
-        // **KT-417d** — `PageTable.{Map,Unmap}` (D2-262 nhóm 4): cài bảng do cap `PageTable`
-        // sở hữu vào VSpace rồi map/gỡ `Frame` ở `MR2`/`va`; hook arch thi hành trên object
-        // layer (D2-83: core không ghi PTE). Object layer `vm` giữ ngữ nghĩa thật.
-        (ObjType::PageTable, METHOD_MAP) => pt_map(m, tcb, c, args, env),
-        (ObjType::PageTable, METHOD_UNMAP) => pt_unmap(m, tcb, c, args, env),
+        // **`KT-417l`** (`D2-269` mục 3) — **sáu** phép VM (`Untyped.Retype`, `Frame.{Map,Unmap}`,
+        // `PageTable.{Map,Unmap}`, `CNode.Revoke`) **chỉ** có **một** đường: động cơ trên một cây
+        // Cap/MDB ở `invoke_vm` (cần `SyscallEnv::arch_vm` trả `Some`). Đường cũ (object đại diện
+        // + hook `SyscallEnv::{invoke,release_object}`) đã **xoá** (module bridge object "đại
+        // diện"); nền tảng
+        // **không** cấp `arch` rơi xuống nhánh `_` dưới đây ⇒ `NotSupported` 18 (fail-closed,
+        // **không** đoán ngữ nghĩa).
         // KT-68: `CNode.Copy/Mint/Move/Delete/Revoke` trên **chính cap CNode** đã gọi — cap
         // này chỉ vào CSpace của caller (khác `Untyped.Retype` không cần cap phụ).
         (ObjType::CNode, _) => cnode(m, tcb, c, method, args, len),
@@ -1069,275 +1073,6 @@ fn cnode(
         }
     }
 }
-
-fn retype(
-    m: &mut Machine,
-    tcb: ObjId,
-    c: crate::error::CapInfo,
-    args: [u64; 4],
-    env: &mut impl SyscallEnv,
-) -> Result<(u64, u64), u64> {
-    if c.rights & RIGHT_WRITE == 0 {
-        return Err(KError::InsufficientRights.id() as u64);
-    }
-    let (dst, cspace) = install_slot(m, tcb, args[0]).map_err(|e| e.id() as u64)?;
-    let ty = retype_target(args[1]).ok_or(KError::NotSupported.id() as u64)?;
-    // `size_bits` do hook arch kiểm theo cỡ Frame/PageTable/VSpace của object layer; core chỉ
-    // chặn giá trị không thể là `u8` hợp lệ (> 30) để lỗi ABI không lẫn với tràn số.
-    if args[2] > 30 {
-        return Err(KError::InvalidArgument.id() as u64);
-    }
-    let flags = u32::try_from(args[3]).map_err(|_| KError::InvalidArgument.id() as u64)?;
-    if flags & crate::spec::FLAG_GUEST != 0 {
-        return Err(if ty == ObjType::VSpace {
-            KError::NotSupported.id() as u64
-        } else {
-            KError::InvalidArgument.id() as u64
-        });
-    }
-    // Đích phải rỗng: kiểm **trước** khi cấp byte bên object layer (nguyên tử).
-    match m.cap_at(cspace, dst) {
-        Err(KError::SlotEmpty) => {}
-        Ok(_) => return Err(KError::SlotOccupied.id() as u64),
-        Err(e) => return Err(e.id() as u64),
-    }
-    let op = Invocation {
-        ty: c.ty,
-        method: METHOD_RETYPE,
-        obj: c.obj,
-        aux_obj: 0,
-        key: 0,
-        aux_key: 0,
-        aux2_obj: 0,
-        aux2_key: 0,
-        args,
-    };
-    let outcome = env.invoke(op.op(), &mut m.vm)?;
-    let InvokeOutcome::Object { ty: made, key } = outcome else {
-        bump(&DENIED);
-        return Err(KError::NotSupported.id() as u64);
-    };
-    // L1 (reviewer-kt67a): object layer phải trả **đúng loại** caller yêu cầu; lệch ⇒ trả
-    // object về object layer, không cài cap sai kiểu vào CSpace.
-    if made != ty {
-        env.release_object(key, &mut m.vm);
-        return Err(KError::NotSupported.id() as u64);
-    }
-    // Object layer đã cấp ⇒ core dựng **object đại diện** + cap rồi cài vào CSpace. Lỗi core
-    // ⇒ **rollback đủ ba bước** (L2): bỏ cap gốc chưa vào slot → đánh dấu object đại diện chết
-    // → trả object/byte về object layer. Không còn cap mồ côi trỏ object chết.
-    match m.add_foreign_object(made, key) {
-        Ok(obj) => {
-            let cap = m.root_cap(obj);
-            match m.put_cap(cspace, dst, cap) {
-                Ok(()) => {
-                    bump(&RETYPE);
-                    bump(&ALLOWED);
-                    // `a1` = slot đích — **hợp đồng ABI** từ D2-99: `spec/abi.toml`
-                    // `[method_signature."Untyped.Retype"].returns = ["slot"]` (KT-67b cập nhật
-                    // spec đúng một lần theo D2-99).
-                    Ok((0, dst as u64))
-                }
-                Err(e) => {
-                    // Slot đích đã kiểm rỗng trước khi cấp ⇒ nhánh này là vi phạm bất biến nội
-                    // bộ; vẫn rollback đủ để **không** để lại cap/object mồ côi.
-                    if m.drop_root_cap(cap).is_ok() {
-                        let _ = m.kill_foreign_object(obj);
-                        env.release_object(key, &mut m.vm);
-                    }
-                    Err(e.id() as u64)
-                }
-            }
-        }
-        Err(e) => {
-            env.release_object(key, &mut m.vm);
-            Err(e.id() as u64)
-        }
-    }
-}
-
-/// Cap phụ ở `MR` — kiểm slot/loại/quyền rồi trả `(ObjId, key object layer)` (D2-83).
-///
-/// `need_write` áp luật M2 (reviewer-kt67a): cap **chỉ đọc** không được map/unmap vì thao tác
-/// ấy sửa PTE của VSpace.
-fn aux_cap(
-    m: &Machine,
-    tcb: ObjId,
-    raw: u64,
-    want: ObjType,
-    need_write: bool,
-) -> Result<(ObjId, u64), u64> {
-    let cspace = m
-        .tcb_info_obj(tcb)
-        .map_err(|_| KError::InvalidCapability.id() as u64)?
-        .cspace
-        .ok_or(KError::InvalidCapability.id() as u64)?;
-    let slot = usize::try_from(raw).map_err(|_| KError::InvalidCapability.id() as u64)?;
-    if slot >= m.cnode_slot_count(cspace).map_err(|e| e.id() as u64)? {
-        return Err(KError::InvalidCapability.id() as u64);
-    }
-    let cap = m.cap_at(cspace, slot).map_err(|e| e.id() as u64)?;
-    let c = m.cap_info(cap).map_err(|e| e.id() as u64)?;
-    if c.ty != want {
-        return Err(KError::WrongObjectType.id() as u64);
-    }
-    if need_write && c.rights & RIGHT_WRITE == 0 {
-        return Err(KError::InsufficientRights.id() as u64);
-    }
-    let key = m.foreign_key(c.obj).map_err(|e| e.id() as u64)?;
-    Ok((c.obj, key))
-}
-
-/// Cap phụ `VSpace` cho `Frame.Map/Unmap`: kiểm loại + lấy khoá object layer.
-fn aux_vspace(m: &Machine, tcb: ObjId, raw: u64) -> Result<(ObjId, u64), u64> {
-    aux_cap(m, tcb, raw, ObjType::VSpace, true)
-}
-
-fn map(
-    m: &mut Machine,
-    tcb: ObjId,
-    c: crate::error::CapInfo,
-    args: [u64; 4],
-    env: &mut impl SyscallEnv,
-) -> Result<(u64, u64), u64> {
-    if c.rights & RIGHT_WRITE == 0 {
-        return Err(KError::InsufficientRights.id() as u64);
-    }
-    let (aux_obj, aux_key) = aux_vspace(m, tcb, args[0])?;
-    let key = m.foreign_key(c.obj).map_err(|e| e.id() as u64)?;
-    let _ = map_flags(args[2]).map_err(|e| e.id() as u64)?;
-    let op = Invocation {
-        ty: c.ty,
-        method: METHOD_MAP,
-        obj: c.obj,
-        aux_obj,
-        key,
-        aux_key,
-        aux2_obj: 0,
-        aux2_key: 0,
-        args,
-    };
-    let value = env.invoke(op.op(), &mut m.vm)?;
-    let InvokeOutcome::Value(value) = value else {
-        bump(&DENIED);
-        return Err(KError::NotSupported.id() as u64);
-    };
-    bump(&MAP);
-    bump(&ALLOWED);
-    Ok((0, value))
-}
-
-fn unmap(
-    m: &mut Machine,
-    tcb: ObjId,
-    c: crate::error::CapInfo,
-    args: [u64; 4],
-    env: &mut impl SyscallEnv,
-) -> Result<(u64, u64), u64> {
-    if c.rights & RIGHT_WRITE == 0 {
-        return Err(KError::InsufficientRights.id() as u64);
-    }
-    let (aux_obj, aux_key) = aux_vspace(m, tcb, args[0])?;
-    let key = m.foreign_key(c.obj).map_err(|e| e.id() as u64)?;
-    let op = Invocation {
-        ty: c.ty,
-        method: METHOD_UNMAP,
-        obj: c.obj,
-        aux_obj,
-        key,
-        aux_key,
-        aux2_obj: 0,
-        aux2_key: 0,
-        args,
-    };
-    let value = env.invoke(op.op(), &mut m.vm)?;
-    let InvokeOutcome::Value(value) = value else {
-        bump(&DENIED);
-        return Err(KError::NotSupported.id() as u64);
-    };
-    bump(&UNMAP);
-    bump(&ALLOWED);
-    Ok((0, value))
-}
-
-/// **KT-417d** — `PageTable.Map` (method 0 của object 10): `args = [vspace cptr, va, frame cptr,
-/// flags]`. Cap được gọi là **bảng trang** do caller sở hữu (`WRITE`); `MR2` là cap **Frame**;
-/// hook arch cài bảng vào VSpace rồi map Frame bằng chính bảng đó (D2-262 nhóm 4).
-fn pt_map(
-    m: &mut Machine,
-    tcb: ObjId,
-    c: crate::error::CapInfo,
-    args: [u64; 4],
-    env: &mut impl SyscallEnv,
-) -> Result<(u64, u64), u64> {
-    if c.rights & RIGHT_WRITE == 0 {
-        return Err(KError::InsufficientRights.id() as u64);
-    }
-    let (aux_obj, aux_key) = aux_vspace(m, tcb, args[0])?;
-    let (frame_obj, frame_key) = aux_cap(m, tcb, args[2], ObjType::Frame, true)?;
-    map_flags(args[3]).map_err(|e| e.id() as u64)?;
-    let key = m.foreign_key(c.obj).map_err(|e| e.id() as u64)?;
-    let op = Invocation {
-        ty: c.ty,
-        method: METHOD_MAP,
-        obj: c.obj,
-        aux_obj,
-        key,
-        aux_key,
-        aux2_obj: frame_obj,
-        aux2_key: frame_key,
-        args,
-    };
-    let value = env.invoke(op.op(), &mut m.vm)?;
-    let InvokeOutcome::Value(value) = value else {
-        bump(&DENIED);
-        return Err(KError::NotSupported.id() as u64);
-    };
-    bump(&MAP);
-    bump(&ALLOWED);
-    Ok((0, value))
-}
-
-/// **KT-417d** — `PageTable.Unmap` (method 1 của object 10): `args = [vspace cptr, va]`.
-///
-/// Cap được gọi là bảng trang (`WRITE`); bảng phải đã cài đúng mức lá của `va` (object layer
-/// trả `MissingPageTable` 12 nếu không) — không gỡ lá của bảng khác.
-fn pt_unmap(
-    m: &mut Machine,
-    tcb: ObjId,
-    c: crate::error::CapInfo,
-    args: [u64; 4],
-    env: &mut impl SyscallEnv,
-) -> Result<(u64, u64), u64> {
-    if c.rights & RIGHT_WRITE == 0 {
-        return Err(KError::InsufficientRights.id() as u64);
-    }
-    let (aux_obj, aux_key) = aux_vspace(m, tcb, args[0])?;
-    let key = m.foreign_key(c.obj).map_err(|e| e.id() as u64)?;
-    let op = Invocation {
-        ty: c.ty,
-        method: METHOD_UNMAP,
-        obj: c.obj,
-        aux_obj,
-        key,
-        aux_key,
-        aux2_obj: 0,
-        aux2_key: 0,
-        args,
-    };
-    let value = env.invoke(op.op(), &mut m.vm)?;
-    let InvokeOutcome::Value(value) = value else {
-        bump(&DENIED);
-        return Err(KError::NotSupported.id() as u64);
-    };
-    bump(&UNMAP);
-    bump(&ALLOWED);
-    Ok((0, value))
-}
-
-/// `RIGHTS_ALL` — cap gốc của object đại diện (đủ 4 bit như `Machine::root_cap`); tái xuất cho
-/// tài liệu/TAP đọc đúng hằng.
-pub const FOREIGN_CAP_RIGHTS: u8 = RIGHTS_ALL;
 
 /// `true` ⇔ `(ty, method)` nằm trong danh sách trắng của KT-67a (dùng cho docs/TAP).
 pub const fn is_whitelisted(ty: ObjType, method: u32) -> bool {

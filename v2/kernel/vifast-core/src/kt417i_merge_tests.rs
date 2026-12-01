@@ -455,7 +455,7 @@ fn b4_ca_am_het_khe_tra_not_enough_memory() {
 
 /// **Helper (a)** — dương: `ObjId` của VSpace → `(root_pa, asid)` **thật**, cho **cả** VSpace
 /// boot (`Meta.offset = PA root`, không Untyped) **và** VSpace thường cấp từ Untyped (PA arena).
-/// Đây là cửa `KT-417j` dùng để bỏ `foreign_key`/`decode_key` ở `user_run.rs`.
+/// Đây là cửa `KT-417j` dùng để bỏ khoá object layer/`decode_key` ở `user_run.rs`.
 #[test]
 fn helper_vspace_root_va_asid_theo_obj() {
     let mut r = rig();

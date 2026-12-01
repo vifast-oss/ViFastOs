@@ -463,7 +463,7 @@ fn tap64_deny(u0: CapId, fails: &mut usize) {
     // **`KT-417k`** — fixture Frame của ca (b) là Frame **thật** (không còn object đại diện) nên
     // cấp/thu hồi nó **ngoài** cửa sổ đo nguyên tử: `budget_or_zero` chụp **sau** khi fixture
     // sống và **trước** khi trả nó, nhờ vậy `allocs`/`used` của riêng fixture không làm nhiễu
-    // phép đo "grant bị từ chối thì 0 byte" (bản cũ dùng `add_foreign_object` nên không tốn gì).
+    // phép đo "grant bị từ chối thì 0 byte" (bản cũ dùng object "đại diện" nên không tốn gì).
     let frame_cap = aobj::layer().retype(u0, ObjKind::Frame, 12).ok();
     let start = budget_or_zero(u0);
     // (a) cap client **thiếu `RIGHT_WRITE`**.

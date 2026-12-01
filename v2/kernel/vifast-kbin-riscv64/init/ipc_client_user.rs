@@ -122,8 +122,8 @@ const SLOT_TCB_T: u64 = 15;
 /// **KT-314** — cap `Tcb` **đích thứ hai** (`Inactive`, `entry = 0`): `Resume` ⇒
 /// `InvalidArgument` (5) — fail-closed, không đoán điểm vào.
 const SLOT_TCB_T2: u64 = 16;
-/// **KT-320** — cap **`VSpace`** của chính client (rig dựng object đại diện trong core, khoá
-/// `foreign_key` trỏ VSpace **thật** của object layer): `MR1` của `Tcb.Configure` tham số
+/// **KT-320** — cap **`VSpace`** của chính client (rig dựng object `VSpace` **thật** trong core;
+/// `KT-417l` đã xoá object "đại diện" + khoá object layer): `MR1` của `Tcb.Configure` tham số
 /// `vspace?`. Ô 4 (`Frame`) là ca âm "vspace không phải VSpace".
 const SLOT_VSPACE: u64 = 17;
 /// **KT-325** — cap **`VSpace` thứ hai** (object layer **thật**, root khác ảnh đã nạp) — TAP 10

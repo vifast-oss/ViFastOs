@@ -5,11 +5,12 @@
 //! # Bất biến sau `KT-417k`
 //!
 //! Trước `KT-417k` tệp này là cây cầu **hai động cơ**: `Frame`/`VSpace` do *object layer* cũ
-//! (`vifast_core::vm::Machine<PhysmapMem>`) sở hữu byte/PA, còn core giữ **object đại diện**
-//! (`add_foreign_object`) + `key` `(object_id << 16) | cap_index`. Đợt `KT-417k` **cắt** cầu đó:
+//! (động cơ thứ hai trong `vifast_core::vm`) sở hữu byte/PA, còn core giữ **object đại diện** +
+//! `key` `(object_id << 16) | cap_index`. Đợt `KT-417k` **cắt** cầu đó; `KT-417l` **xoá nốt**
+//! động cơ thứ hai (`D2-269` mục 3):
 //!
 //! - **Một** chủ sở hữu byte/PA: `Machine` của core ([`crate::core_bridge`]), không còn bảng
-//!   danh tính thứ hai (`foreign_key` **0** chỗ dùng mới).
+//!   danh tính thứ hai (khoá object layer **0** chỗ dùng mới).
 //! - `key` của [`FrameGrant`] nay là **`ObjId`** (danh tính object, không tái dùng) — B6 của
 //!   `D2-267` đổi `key=0x…` thành `key=<ObjId>` trong TAP.
 //! - [`grant`] gọi thẳng `ObjectLayer::retype` (`retype_vm_cap` của core) nên Frame cấp ra là
@@ -127,8 +128,8 @@ pub fn grant(client: CoreCap, source: CapId, size_bits: u8) -> Result<FrameGrant
         Ok(())
     })?;
     // 2) **`KT-417k`** — Frame là object **của core** (`retype_vm_cap`): **một** chủ sở hữu
-    //    byte/PA, **0** object đại diện (`add_foreign_object` đã bỏ khỏi đường này), **0**
-    //    `foreign_key` mới. Cap Frame cấp ra phục vụ cả CSpace (chuyển cap qua IPC) lẫn truy vấn.
+    //    byte/PA, **0** object đại diện, **0** khoá object layer mới. Cap Frame cấp ra phục vụ cả
+    //    CSpace (chuyển cap qua IPC) lẫn truy vấn.
     let obj = aobj::layer();
     let cap = obj
         .retype(source, ObjKind::Frame, size_bits)
@@ -155,7 +156,7 @@ pub fn grant(client: CoreCap, source: CapId, size_bits: u8) -> Result<FrameGrant
 /// không khớp (chỉ số cap bị tái dùng) — fail-closed, không đoán.
 pub fn resolve(core_obj: ObjId) -> Option<(CapId, u64, u8)> {
     // **`KT-417k`** — **một** cây: `Meta.ty = Frame` + `VmObjMeta.pa_off/size_bits` là nguồn
-    // duy nhất (0 `foreign_key`). Cap trả về là cap **gốc** của chính object đó (cùng object ⇒
+    // duy nhất (0 khoá object layer). Cap trả về là cap **gốc** của chính object đó (cùng object ⇒
     // cùng PA/size/mapping counts), nên chỗ dùng cũ không phải biết cây đã đổi chủ.
     let (pa, bits) = core_bridge::with_machine(|m| m.frame_by_obj(core_obj).ok())?;
     // **`KT-417k`** — trả **cap chính (A3) đang sống** của Frame, **không** sinh cap gốc mới:
@@ -193,7 +194,7 @@ pub fn budget(source: CapId) -> Option<FrameBudget> {
 }
 
 /// **`KT-417k`** — `(cap gốc **mới**, `ObjId`)` của object được mã hoá trong `key` — thay cặp
-/// `add_foreign_object` + `root_cap` của đường **hai cây** bằng **object thật** trên **một** cây.
+/// object **đại diện** + `root_cap` của đường **hai cây** bằng **object thật** trên **một** cây.
 ///
 /// Vì sao cần: sau `KT-417k`, `Frame`/`VSpace` là object **của core** (`Meta.ty` + `VmObjMeta`),
 /// nên không dựng "object đại diện" nữa. `key` vẫn là `(ObjId << 16) | cap` (khoá của
@@ -203,7 +204,7 @@ pub fn budget(source: CapId) -> Option<FrameBudget> {
 ///
 /// `None` ⇔ key hỏng/cap chết/danh tính lệch — fail-closed, không đoán.
 /// **`KT-417k`** — `ObjId` của object **thật** sau `key` (danh tính, **chưa** cần cap) — thay
-/// hẳn `add_foreign_object(ty, key)` của đường hai cây: object đã tồn tại trên **một** cây, chỉ
+/// hẳn cặp "object đại diện + khoá" của đường hai cây: object đã tồn tại trên **một** cây, chỉ
 /// cần tra danh tính rồi `root_cap(obj)` như cũ. `None` ⇔ key hỏng/cap chết/danh tính lệch.
 pub fn real_obj(m: &vifast_core::Machine, key: u64) -> Option<ObjId> {
     let (cap, want) = decode_key(key);

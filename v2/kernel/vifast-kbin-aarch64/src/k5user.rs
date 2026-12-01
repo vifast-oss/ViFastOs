@@ -58,8 +58,8 @@ const SLOT_EP_EVENTS: usize = 8;
 const SLOT_EP_ECHO: usize = 9;
 /// Cap `Tcb` của echo (để `Tcb.Configure` bind IPC buffer) — user không dùng.
 const SLOT_TCB_ECHO: usize = 10;
-/// Cap `Frame` **boot** của trang IPC buffer (`add_boot_frame`, `KT-417j` — thay
-/// `add_foreign_object` của D2-83).
+/// Cap `Frame` **boot** của trang IPC buffer (`add_boot_frame`, `KT-417j` — thay object "đại
+/// diện" của D2-83, đã xoá cùng động cơ thứ hai ở `KT-417l`).
 const SLOT_FRAME: usize = 11;
 const SLOT_TCB_PROCSRV: usize = 12;
 const SLOT_TCB_SHELL: usize = 13;

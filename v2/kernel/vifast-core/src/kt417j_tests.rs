@@ -618,16 +618,19 @@ impl ArchVmOps for __RamOnly {
 }
 
 // =============================================================================================
-// Ca 8 — Không có arch ⇒ đường cũ **nguyên vẹn** (`B1` của `KT-417i`)
+// Ca 8 — Không có arch ⇒ **fail-closed** `NotSupported` (`KT-417l`: đường cũ đã xoá)
 // =============================================================================================
 
+/// **`KT-417l`** (`D2-269` mục 3) — nền tảng **không** cấp `arch` (`arch_vm() → None`) thì sáu phép
+/// VM trả `NotSupported` 18 và **không** chạm hook object layer (`invokes == 0`). `KT-417j` để
+/// đường cũ chạy ở đây; `KT-417l` **xoá hẳn** đường ấy (module bridge object "đại diện") nên
+/// hợp đồng mới là
+/// **không đoán ngữ nghĩa** khi thiếu cửa PTE.
 #[test]
-fn khong_co_arch_thi_duong_cu() {
+fn khong_co_arch_thi_not_supported() {
     let mut r = rig();
     let mut env = Env::new(false);
     let id = type_id(ObjType::Frame).expect("Frame");
-    // Env rỗng: hook đường cũ chạy (`invokes == 1`) và trả `NotSupported` — đúng hành vi trước
-    // `KT-417j` (0 thay đổi nào cho nền tảng chưa nối `arch_vm`).
     let err = r
         .call(
             &mut env,
@@ -636,17 +639,16 @@ fn khong_co_arch_thi_duong_cu() {
             [5, id, 12, 0],
             4,
         )
-        .expect_err("hook rỗng ⇒ NotSupported");
+        .expect_err("không có arch ⇒ NotSupported");
     assert_eq!(err, u64::from(crate::KError::NotSupported.id()));
-    assert_eq!(env.invokes, 1, "không có arch ⇒ đường cũ (hook) phải chạy");
-    // Cặp `(Untyped, Map)` **không** nằm trong danh sách trắng: đường cũ trả `NotSupported` và
-    // **không** gọi hook — nhánh `invoke_vm` vắng mặt hoàn toàn (không có nhánh chết nào chạy).
+    assert_eq!(env.invokes, 0, "không còn hook object layer để gọi");
+    // Cặp `(Untyped, Map)` vẫn ngoài danh sách trắng ⇒ cùng mã, cùng 0 lần gọi hook.
     assert_eq!(
         r.call(&mut env, SLOT_UNTYPED, crate::invoke::METHOD_MAP, [0; 4], 3)
-            .expect_err("đường cũ"),
+            .expect_err("ngoài danh sách trắng"),
         u64::from(crate::KError::NotSupported.id())
     );
-    assert_eq!(env.invokes, 1, "cặp ngoài danh sách trắng không gọi hook");
+    assert_eq!(env.invokes, 0);
     // Cờ map mà cảnh đã dùng vẫn là hằng của động cơ (không có bảng cờ thứ hai).
     let _ = MapFlags::RW_NX_USER;
 }

@@ -21,7 +21,7 @@ use core::arch::asm;
 
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use vifast_core::vm::{FlushRequest, Machine, ObjError, ObjKind, PhysMem};
+use vifast_core::vm::{FlushRequest, ObjError, ObjKind, PhysMem};
 use vifast_core::CapId;
 use vifast_plat_common::Platform;
 #[cfg(any(feature = "ktest", feature = "umode"))]
@@ -124,26 +124,6 @@ impl PhysMem for PhysmapMem {
         unsafe { core::ptr::write_volatile(va as *mut u64, value) };
         true
     }
-}
-
-/// Một `Machine` duy nhất cho cả ảnh (single-hart object ops ở KT-52; K3b mới cần khoá).
-static mut MACHINE: Machine<PhysmapMem> = Machine::new(PhysmapMem);
-
-/// Truy cập object layer đã `init`. `&mut` vì mọi thao tác Retype/Map/Revoke đổi trạng thái.
-///
-/// # Panic
-/// `init()` chưa chạy thì vẫn trả `Machine` rỗng (không panic) — TAP sẽ thấy `NoSlots`; các
-/// caller trong repo luôn gọi [`init`] trước.
-///
-/// **`KT-417k`** — **0 điểm gọi**: mọi đường sản phẩm/runtime/ktest đi qua [`layer`] (một cây
-/// Cap/MDB của core). Hàm + `static mut MACHINE` **được giữ** đúng phạm vi `D2-268` (việc xoá
-/// động cơ cũ là của `KT-417l`), nên đánh dấu `dead_code` thay vì xoá.
-#[allow(dead_code)]
-pub fn machine() -> &'static mut Machine<PhysmapMem> {
-    // SAFETY: `MACHINE` là static duy nhất, được `init` khởi tạo trước mọi lần dùng; KT-52 chỉ
-    // chạy object op trên một hart (BSP). Không tạo hai `&mut` cùng lúc vì mọi hàm nhận `&mut`
-    // tuần tự. `addr_of_mut!` tránh `static_mut_refs`.
-    unsafe { &mut *core::ptr::addr_of_mut!(MACHINE) }
 }
 
 /// Dựng 2 Untyped boot trên RAM thật và tự kiểm physmap. **Idempotent** (reset trước khi dựng).

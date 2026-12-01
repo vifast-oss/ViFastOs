@@ -327,7 +327,7 @@ pub fn vspace_applied(tcb: ObjId) -> Option<(ObjId, u64, u16, bool)> {
 
 /// **KT-320** — giải `ObjId` của `VSpace` thành `(root_pa, asid)` — **một** cây Cap/MDB.
 ///
-/// **`KT-417k`** (`D2-268` mục 2) — bỏ hẳn `foreign_key`: `VSpace` nay là object **của core**
+/// **`KT-417k`** (`D2-268` mục 2) — bỏ hẳn khoá object layer: `VSpace` nay là object **của core**
 /// (`Meta.ty = VSpace` + `VmObjMeta.root/asid`), nên `vspace_root_and_asid_by_obj(obj)` trả root
 /// PA/ASID từ **cùng** bảng VM mà động cơ map/unmap dùng. Không còn bảng danh tính thứ hai, không
 /// còn "0 split-brain". `None` = object đã chết/không phải `VSpace` ⇒ fail-closed.

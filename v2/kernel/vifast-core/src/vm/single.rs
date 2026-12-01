@@ -522,6 +522,11 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         let mut created = [0u16; PTE_LEVELS - 1];
         let mut n_created = 0usize;
         let mut fail = false;
+        // **`KT-417l`** — ô PTE lá đã bị chiếm là **xung đột VA**, không phải "lỗi dải": engine
+        // cũ trả `Busy` 14 cho aliasing `PageTable` (review W8a M2) và `PageTable.Map.errors`
+        // của `spec/abi.toml` có `AlreadyMapped` **và** `Busy` nhưng **không** có `RangeError`;
+        // gộp mọi hỏng vào `RangeError` là rò mã nội bộ ra ABI (bất biến F1).
+        let mut leaf_occupied = false;
         for lvl in (level as usize + 1..PTE_LEVELS).rev() {
             let index = indices[PTE_LEVELS - 1 - lvl] as usize;
             let Some(raw) = arch.pte_load(table, index) else {
@@ -571,7 +576,12 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         if !fail {
             let leaf_index = indices[PTE_LEVELS - 1 - level as usize] as usize;
             match arch.pte_load(table, leaf_index) {
-                Some(raw) if raw & PTE_VALID != 0 => fail = true,
+                Some(raw) if raw & PTE_VALID != 0 => {
+                    // Ô lá đã có hiệu lực: hoặc VA này đã map (lẽ ra `vm_va_conflict` bắt), hoặc
+                    // **cùng một bảng lá** vừa được cài ở vùng 1 GiB khác (aliasing M2) ⇒ trùng
+                    // ô PTE thứ `leaf_index`. Cả hai là xung đột VA ⇒ `AlreadyMapped` 10.
+                    leaf_occupied = true;
+                }
                 Some(_) => {
                     // **`KT-417j`** — PTE lá lấy PA **thật** của Frame (`frame_pa`, đã phân giải
                     // ở `vm_map` qua `vm_frame_pa`) ⇒ Frame boot đi chung đường, không đọc cửa
@@ -611,11 +621,15 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 None => fail = true,
             }
         }
-        if fail {
+        if fail || leaf_occupied {
             self.vm_map_rollback(
                 arch, &written, n_written, &block_off, n_block, free_u, &created, n_created,
             );
-            return Err(KError::RangeError);
+            return Err(if leaf_occupied {
+                KError::AlreadyMapped
+            } else {
+                KError::RangeError
+            });
         }
         // Block đã dùng cho bảng: nâng watermark `Region` (kế toán byte của `check_bytes`).
         // `n_block > 0` ⇒ `table_u` chắc chắn `Some` (nhánh `missing > 0` đã fail-closed ở trên).
@@ -652,6 +666,31 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         for slot in created.iter().take(n_created) {
             self.vm_drop_object(usize::from(*slot));
         }
+    }
+
+    /// `pt_pa` còn là bảng **mức lá** của một mapping 4 KiB **sống** trong `vspace` không — dùng
+    /// cho rollback của `PageTable.Map` (giữ `owner` để `HasChildren`/`Unmap` còn đúng).
+    pub(super) fn vm_pt_has_live_mapping(
+        &self,
+        arch: &impl ArchVmOps,
+        root_pa: u64,
+        pt_pa: u64,
+        vs_idx: u8,
+    ) -> bool {
+        let mut i = 0usize;
+        while i < self.vm.vm_mappings() {
+            if let Some(m) = self.vm.vm_mapping(i) {
+                if m.live
+                    && m.vspace == vs_idx
+                    && m.level == 0
+                    && self.vm_leaf_table_pa(arch, root_pa, m.va) == pt_pa
+                {
+                    return true;
+                }
+            }
+            i += 1;
+        }
+        false
     }
 
     /// `Frame.Unmap` — gỡ mapping tại `va` (phải tồn tại), xoá PTE, trả đếm Frame, sinh

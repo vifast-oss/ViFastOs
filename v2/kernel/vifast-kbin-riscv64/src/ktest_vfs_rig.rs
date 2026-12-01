@@ -218,8 +218,8 @@ pub(crate) fn build_rig(
     };
     *stage = "object frames";
     // **`KT-417k`** — mỗi trang một Frame **THẬT** (`new_frame` = `Retype` trên Untyped của
-    // nền tảng) và giữ **chính cap đó** cho CNode: bỏ hẳn `add_foreign_object` của bản cũ, vốn
-    // sinh **object thứ hai** cho cùng một trang. Trên **một** cây object (D2-268) bản cũ tiêu
+    // nền tảng) và giữ **chính cap đó** cho CNode: bỏ hẳn object "đại diện" của bản cũ (đã xoá
+    // cùng động cơ thứ hai ở `KT-417l`), vốn sinh **object thứ hai** cho cùng một trang. Trên **một** cây object (D2-268) bản cũ tiêu
     // gấp đôi slot: `CACHE_CAPACITY + DISK_FRAMES` object dư ⇒ bảng object 256 đầy giữa rig
     // (`# pager: rig fail stage=frame caps`). Số object rig cần vì vậy **giảm 8**.
     let mut pool_pa = [0u64; CACHE_CAPACITY];

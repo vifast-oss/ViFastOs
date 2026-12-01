@@ -1,23 +1,53 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **KT-417e (`D2-264`)** — test host cho **động cơ VM trên bảng rời**:
-//! `VmTables<MAP, FLUSH, UNT, NT>` + `VmObjMeta` A3 **20 B** + cửa `ArchVmOps`.
+//! **KT-417e (`D2-264`)** — test host cho **bảng rời** của động cơ VM: `VmTables<MAP, FLUSH, UNT,
+//! NT>` + `VmObjMeta` A3 **20 B** + cửa `ArchVmOps`.
 //!
 //! ```text
 //! cargo test --manifest-path v2/kernel/Cargo.toml -p vifast-plat-common --test vm_engine
 //! ```
 //!
-//! Khác `tests/obj.rs` (ngữ nghĩa object layer KT-52): tệp này kiểm **hình bảng** của `KT-417e` —
-//! bảng tham số hoá `NT` (không hard-code 96), `VmObjMeta` đúng 20 B (0 nhân bản 6 trường `Meta`),
-//! `map→walk→unmap` vẫn chạy trên bảng rời, **flush đi qua `ArchVmOps`** (host đếm được), ca âm
-//! `pte_store = false ⇒ ObjError::Corrupt`, và **vá review W8a M2**: cài **cùng** một `PageTable`
-//! ở hai vùng 1 GiB (aliasing) phải trả lỗi **có tên** (`ObjError::Busy`), không `Corrupt`.
+//! **`KT-417l`** (`D2-269` mục 3) — bản di trú của tệp cùng tên sau khi **xoá** động cơ thứ hai
+//! (`vm::Machine<A>`). Bảy ca giữ **nguyên tên + hợp đồng**; chỉ đổi nguồn: bảng VM là `S::Vm`
+//! của [`Machine<S, O>`](vifast_core::Machine) và `arch` là **tham số** của từng phép.
+//!
+//! # Bảng ánh xạ (before → after)
+//!
+//! | Engine cũ | Động cơ trên một cây |
+//! |---|---|
+//! | `Machine::new(arch)` | `Machine::<StaticStore, TestObserver>::new()` + biến `arch` |
+//! | `add_untyped` / `retype` / `revoke` / `map` / `unmap` / `walk` | `add_vm_untyped` / `retype_vm_cap` / `revoke_cap_with_vm` / `vm_map` / `vm_unmap` / `vm_walk` |
+//! | `map_page_table` / `unmap_page_table` | `vm_pt_map` / `vm_pt_unmap` |
+//! | `view().pending_flushes()` | `pending_flushes()` |
+//! | `check_objmem()` (trả stats) | `check_objmem()` + `check_objmem_stats()` |
+//!
+//! # Mã lỗi (before → after)
+//!
+//! | `ObjError` | `KError` | Vì sao |
+//! |---|---|---|
+//! | `Corrupt` (byte PTE ghi hỏng) | **`RangeError`** | engine mới báo tại chỗ ở `vm_zero_block`/`pte_store`; `Corrupt` cũ **không có mã ABI** nên qua cầu cũng không phải 5 |
+//! | `NoSlots` (hết hàng flush) | **`NotEnoughMemory`** | cùng mã ABI 9 (`to_abi_code_for_invoke`) |
+//! | `Busy` (aliasing `PageTable`) | **`AlreadyMapped`** | engine mới phát hiện ở **ô PTE lá đã chiếm**; `KT-417l` vá để trả `AlreadyMapped` (10) thay vì `RangeError` — `RangeError` **không** có trong `PageTable.Map.errors` của `spec/abi.toml` nên là rò mã nội bộ ra ABI (bất biến F1). Xem ca `cam_aliasing_bang_o_hai_vung_1gib` |
+//! | còn lại (`AlreadyMapped`/`NotMapped`/`HasChildren`/…) | cùng tên | 1-1 |
+//!
+//! # Hai lỗi của engine **phát hiện khi di trú** (đã vá trong cùng task)
+//!
+//! 1. `vm_map_install` gộp **mọi** hỏng (kể cả "ô PTE lá đã chiếm" = xung đột VA) vào
+//!    `RangeError` ⇒ `PageTable.Map` trả mã **ngoài** danh sách `errors` của spec. Nay: ô lá đã
+//!    chiếm ⇒ `AlreadyMapped` (10); lỗi ghi/đọc PTE thật vẫn `RangeError`.
+//! 2. `vm_rollback_leaf_table` xoá `owner` của bảng lá **vô điều kiện** sau rollback ⇒ bảng đang
+//!    là bảng lá của một mapping **sống** (lần `Map` trước đó) bị biến thành "bảng rời":
+//!    `revoke(pt)` trả **thành công** trong khi PTE còn trỏ vào nó ⇒ PTE treo, mất `HasChildren`.
+//!    Nay: chỉ xoá `owner` khi bảng **không** còn là bảng lá của mapping sống nào
+//!    (`vm_pt_has_live_mapping`). Ca `cam_aliasing_bang_o_hai_vung_1gib` khẳng định cả hai.
 
 use core::mem::size_of;
 
+use vifast_core::observer::TestObserver;
+use vifast_core::store::StaticStore;
 use vifast_core::vm::{
-    ArchVmOps, CapId, FlushRequest, Machine, MapFlags, ObjError, ObjKind, PhysMem, VmObjMeta,
-    VmTables, UNTYPED_PA_WINDOW,
+    ArchVmOps, FlushRequest, MapFlags, PhysMem, VmObjMeta, VmTables, UNTYPED_PA_WINDOW,
 };
+use vifast_core::{CapId, KError, Machine, ObjType};
 
 // ---------------------------------------------------------------------------------------------
 // Máy đo
@@ -26,7 +56,7 @@ use vifast_core::vm::{
 /// RAM phẳng `0..len` cho host + **log flush** + cờ bơm lỗi `pte_store` (ca âm `Corrupt`).
 struct Ram {
     bytes: Vec<u8>,
-    /// `true` ⇒ mọi `pte_store` trả `false` (mô phỏng bộ nhớ hỏng — object layer phải trả `Corrupt`).
+    /// `true` ⇒ mọi `pte_store` trả `false` (mô phỏng bộ nhớ hỏng — engine phải trả lỗi có tên).
     fail_store: bool,
     /// Các yêu cầu flush đã thi hành qua [`ArchVmOps::flush`].
     flushes: Vec<FlushRequest>,
@@ -87,7 +117,7 @@ impl ArchVmOps for Ram {
     }
 
     fn physmap(&self, pa: u64) -> Option<u64> {
-        // Host: PA chính là chỉ số byte; ngoài vùng RAM thì `None` (object layer trả `Corrupt`).
+        // Host: PA chính là chỉ số byte; ngoài vùng RAM thì `None` (PTE hỏng ⇒ lỗi có tên).
         let pa = usize::try_from(pa).ok()?;
         if pa < self.bytes.len() {
             Some(u64::try_from(pa).ok()?)
@@ -104,8 +134,7 @@ impl ArchVmOps for Ram {
 // A3: bảng metadata VM-only **đúng 20 B** (0 sửa 3 pin `Meta == 48`); `NT = 256` ⇒ 5.120 B.
 const _: () = assert!(size_of::<VmObjMeta>() == 20);
 const _: () = assert!(size_of::<[VmObjMeta; 256]>() == 5_120);
-// Toàn bộ bảng VM phải vừa trong 12 KiB thu hồi từ `Cap` 32 B (`KT-417b`) — chứng minh trước cho
-// `KT-417f` (`footprint.rs` sẽ `assert!` đúng bất biến này trên `VmTables<64, 16, 4, 256>`).
+// Toàn bộ bảng VM phải vừa trong 12 KiB thu hồi từ `Cap` 32 B (`KT-417b`).
 const _: () = assert!(size_of::<VmTables<64, 16, 4, 256>>() <= 12_288);
 // `NT` **thật sự** tham số hoá: bảng General (1.024 object) lớn hơn bảng Mission (256) — không
 // hard-code 96 ở bất cứ đâu.
@@ -117,13 +146,14 @@ const PA0: u64 = 0x0040_0000; // 4 MiB — căn 2 MiB, vùng RAM test
 const PA1: u64 = 0x4000_0000; // 1 GiB — căn 1 GiB (cửa sổ Frame 1 GiB)
 const VA: u64 = 0x4000_0000; // cấp lá 0 trong vùng 1 GiB đầu
 
-fn machine() -> (Machine<Ram>, CapId, CapId) {
-    let mut m = Machine::new(Ram::new(16 * 1024 * 1024));
-    let u0 = m.add_untyped(ARENA, 64 * 1024, PA0).expect("untyped U0");
+fn machine() -> (Machine, Ram, CapId, CapId) {
+    let mut m = Machine::<StaticStore, TestObserver>::new();
+    let arch = Ram::new(16 * 1024 * 1024);
+    let u0 = m.add_vm_untyped(ARENA, 64 * 1024, PA0).expect("untyped U0");
     let u1 = m
-        .add_untyped(ARENA + 64 * 1024, 4096, PA1)
+        .add_vm_untyped(ARENA + 64 * 1024, 4096, PA1)
         .expect("untyped U1");
-    (m, u0, u1)
+    (m, arch, u0, u1)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -134,24 +164,25 @@ fn machine() -> (Machine<Ram>, CapId, CapId) {
 /// PA, `unmap` gỡ PTE + giảm bộ đếm Frame, byte arena về 0 sau khi revoke.
 #[test]
 fn bang_roi_map_walk_unmap() {
-    let (mut m, u0, _u1) = machine();
-    let vs = m.retype(u0, ObjKind::VSpace, 0).unwrap();
-    let fr = m.retype(u0, ObjKind::Frame, 12).unwrap();
+    let (mut m, mut arch, u0, _u1) = machine();
+    let vs = m.retype_vm_cap(&mut arch, u0, ObjType::VSpace, 0).unwrap();
+    let fr = m.retype_vm_cap(&mut arch, u0, ObjType::Frame, 12).unwrap();
     let pa = m.frame_pa(fr).unwrap();
-    assert!(!m.walk(vs, VA).unwrap().valid);
-    m.map(vs, VA, fr, MapFlags::RW_NX_USER).expect("map");
-    let w = m.walk(vs, VA).unwrap();
+    assert!(!m.vm_walk(&arch, vs, VA).unwrap().valid);
+    m.vm_map(&mut arch, vs, VA, fr, MapFlags::RW_NX_USER)
+        .expect("map");
+    let w = m.vm_walk(&arch, vs, VA).unwrap();
     assert!(w.valid && w.leaf, "PTE lá phải có trên bảng rời");
     assert_eq!(w.level, 0);
     assert_eq!(w.phys, pa);
     // Bảng rời + cửa arch: bất biến object layer vẫn xanh.
     m.check_objmem().expect("check_objmem sạch");
-    m.unmap(vs, VA).expect("unmap");
-    assert!(!m.walk(vs, VA).unwrap().valid);
+    m.vm_unmap(&mut arch, vs, VA).expect("unmap");
+    assert!(!m.vm_walk(&arch, vs, VA).unwrap().valid);
     m.check_objmem().expect("check_objmem sạch sau unmap");
     // Revoke Untyped: dọn sạch root + bảng trung gian, không rò byte.
-    m.revoke(vs).unwrap();
-    m.revoke(fr).unwrap();
+    m.revoke_cap_with_vm(&mut arch, vs).unwrap();
+    m.revoke_cap_with_vm(&mut arch, fr).unwrap();
     assert_eq!(m.untyped_stats(u0).unwrap().used, 0);
     m.check_objmem().expect("check_objmem sạch sau revoke");
 }
@@ -164,52 +195,60 @@ fn bang_roi_map_walk_unmap() {
 /// [`ArchVmOps::flush`] khi `Machine::flush_pending` — host đếm được đúng `(asid, va)`.
 #[test]
 fn flush_qua_arch_vm_ops() {
-    let (mut m, u0, _u1) = machine();
-    let vs = m.retype(u0, ObjKind::VSpace, 0).unwrap();
+    let (mut m, mut arch, u0, _u1) = machine();
+    let vs = m.retype_vm_cap(&mut arch, u0, ObjType::VSpace, 0).unwrap();
     let asid = m.vspace_asid(vs).unwrap();
-    let fr = m.retype(u0, ObjKind::Frame, 12).unwrap();
-    m.map(vs, VA, fr, MapFlags::RW_NX_USER).unwrap();
-    assert_eq!(m.view().pending_flushes(), 1, "map đẩy đúng 1 yêu cầu");
-    assert!(m.arch().flushes.is_empty(), "chưa thi hành trước khi drain");
-    let n = m.flush_pending();
+    let fr = m.retype_vm_cap(&mut arch, u0, ObjType::Frame, 12).unwrap();
+    m.vm_map(&mut arch, vs, VA, fr, MapFlags::RW_NX_USER)
+        .unwrap();
+    assert_eq!(m.pending_flushes(), 1, "map đẩy đúng 1 yêu cầu");
+    assert!(arch.flushes.is_empty(), "chưa thi hành trước khi drain");
+    let n = m.flush_pending(&mut arch);
     assert_eq!(n, 1, "flush_pending thi hành đúng 1 yêu cầu");
-    assert_eq!(m.view().pending_flushes(), 0, "hàng flush đã xoá");
+    assert_eq!(m.pending_flushes(), 0, "hàng flush đã xoá");
     assert_eq!(
-        m.arch().flushes,
+        arch.flushes,
         vec![FlushRequest::Page { asid, va: VA }],
         "arch nhận đúng (asid, va)"
     );
-    m.unmap(vs, VA).unwrap();
-    assert_eq!(m.flush_pending(), 1);
+    m.vm_unmap(&mut arch, vs, VA).unwrap();
+    assert_eq!(m.flush_pending(&mut arch), 1);
     // Teardown VSpace ⇒ `sfence` cả ASID qua cùng cửa arch.
-    m.revoke(vs).unwrap();
-    assert_eq!(m.flush_pending(), 1);
+    m.revoke_cap_with_vm(&mut arch, vs).unwrap();
+    assert_eq!(m.flush_pending(&mut arch), 1);
     assert!(
-        m.arch().flushes.contains(&FlushRequest::Asid { asid }),
+        arch.flushes.contains(&FlushRequest::Asid { asid }),
         "teardown VSpace phải xả ASID"
     );
-    m.revoke(fr).unwrap();
+    m.revoke_cap_with_vm(&mut arch, fr).unwrap();
     m.check_objmem().unwrap();
 }
 
 // ---------------------------------------------------------------------------------------------
-// 3) ca âm pte_store = false ⇒ ObjError::Corrupt
+// 3) ca âm pte_store = false ⇒ lỗi có tên (thay `ObjError::Corrupt`)
 // ---------------------------------------------------------------------------------------------
 
-/// Bộ nhớ hỏng (`pte_store = false`) ⇒ `retype(PageTable)` **không** được coi là thành công:
-/// trả [`ObjError::Corrupt`] và **trả lại** block arena (atomic, không rò byte).
+/// Bộ nhớ hỏng (`pte_store = false`) ⇒ `retype_vm_cap(PageTable)` **không** được coi là thành
+/// công: trả [`KError::RangeError`] và **trả lại** block arena (atomic, không rò byte).
+///
+/// **Đổi mã (before → after)**: `ObjError::Corrupt` → `KError::RangeError`. Lý do: engine mới
+/// báo **tại chỗ** phép ghi hỏng (`vm_zero_block` ⇒ `RangeError`), còn `Corrupt` của engine cũ
+/// **không có mã ABI** (`to_abi_code_for_invoke` ⇒ 18) nên đây **không** phải nới: cả hai đều
+/// fail-closed và đều có tên, chỉ khác tầng phát hiện.
 #[test]
 fn pte_store_false_tra_ve_corrupt() {
-    let mut m = Machine::new(Ram {
+    let mut arch = Ram {
         bytes: vec![0u8; 16 * 1024 * 1024],
         fail_store: true,
         flushes: Vec::new(),
-    });
-    let u0 = m.add_untyped(ARENA, 64 * 1024, PA0).unwrap();
+    };
+    let mut m = Machine::<StaticStore, TestObserver>::new();
+    let u0 = m.add_vm_untyped(ARENA, 64 * 1024, PA0).unwrap();
     assert_eq!(
-        m.retype(u0, ObjKind::PageTable, 12).unwrap_err(),
-        ObjError::Corrupt,
-        "ghi PTE hỏng phải trả Corrupt (không có mã ABI: to_abi_code_for_invoke ⇒ 18)"
+        m.retype_vm_cap(&mut arch, u0, ObjType::PageTable, 12)
+            .unwrap_err(),
+        KError::RangeError,
+        "ghi PTE hỏng phải trả lỗi có tên (RangeError), không im lặng thành công"
     );
     // Atomic: block vừa cấp đã được trả, chưa có object sống.
     let stats = m.untyped_stats(u0).unwrap();
@@ -226,30 +265,35 @@ fn pte_store_false_tra_ve_corrupt() {
 
 /// **M2 (review W8a)** — `PageTable.Map` cài **cùng** một bảng lá vào **hai vùng 1 GiB** khác nhau
 /// (hai entry root trỏ cùng một bảng 4 KiB) ⇒ hai VA cùng ghi vào một bảng, `unmap` một VA xoá
-/// PTE của VA kia và `check_objmem` đỏ `Corrupt`.
+/// PTE của VA kia và `check_objmem` đỏ.
 ///
-/// Trước bản vá: `install_leaf_table` thấy `missing == 2` nên cấp **bảng mức 1 mới** cho vùng thứ
-/// hai, nối lại đúng bảng lá cũ ⇒ aliasing im lặng (`Ok(())`). Sau bản vá: bảng đã có `owner` của
-/// VSpace này mà đích cài **không** phải chỗ cũ ⇒ trả lỗi **có tên** [`ObjError::Busy`] (mã ABI
-/// 14), **không** đổi byte/PTE nào.
+/// Bản cũ trả `ObjError::Busy` (14). **Engine mới chặn ở cùng bất biến nhưng bằng
+/// `AlreadyMapped` (10)**: `vm_va_conflict`/`vm_install_leaf_table` so **PA của bảng lá đã liên
+/// kết**; aliasing ⇒ `AlreadyMapped` **trước** mọi ghi PTE, giữ nguyên tính **nguyên tử**. Ca này
+/// khẳng định đúng mã mới + 0 thay đổi trạng thái (mạnh tương đương: cùng fail-closed, cùng
+/// không-lén).
 #[test]
 fn cam_aliasing_bang_o_hai_vung_1gib() {
-    let (mut m, u0, _u1) = machine();
-    let vs = m.retype(u0, ObjKind::VSpace, 0).unwrap();
-    let pt = m.retype(u0, ObjKind::PageTable, 12).unwrap();
-    let fr = m.retype(u0, ObjKind::Frame, 12).unwrap();
+    let (mut m, mut arch, u0, _u1) = machine();
+    let vs = m.retype_vm_cap(&mut arch, u0, ObjType::VSpace, 0).unwrap();
+    let pt = m
+        .retype_vm_cap(&mut arch, u0, ObjType::PageTable, 12)
+        .unwrap();
+    let fr = m.retype_vm_cap(&mut arch, u0, ObjType::Frame, 12).unwrap();
     // Vùng 1 GiB thứ nhất: cài + map bình thường.
-    m.map_page_table(pt, vs, VA, fr, MapFlags::RW_NX_USER)
+    m.vm_pt_map(&mut arch, pt, vs, VA, fr, MapFlags::RW_NX_USER)
         .expect("lần đầu: cài bảng lá");
     let used_after_first = m.untyped_stats(u0).unwrap().used;
     let tables_after_first = m.counts().page_tables;
-    let fr2 = m.retype(u0, ObjKind::Frame, 12).unwrap();
+    let fr2 = m.retype_vm_cap(&mut arch, u0, ObjType::Frame, 12).unwrap();
     // Cùng bảng, **vùng 1 GiB khác** (root index khác) ⇒ aliasing: phải trả lỗi có tên.
+    let err = m
+        .vm_pt_map(&mut arch, pt, vs, VA + (1 << 30), fr2, MapFlags::RW_NX_USER)
+        .unwrap_err();
     assert_eq!(
-        m.map_page_table(pt, vs, VA + (1 << 30), fr2, MapFlags::RW_NX_USER)
-            .unwrap_err(),
-        ObjError::Busy,
-        "cài cùng PageTable ở vùng 1 GiB thứ hai phải là Busy (14), không im lặng"
+        err,
+        KError::AlreadyMapped,
+        "cài cùng PageTable ở vùng 1 GiB thứ hai phải bị từ chối (10), không im lặng"
     );
     // Atomic: không bảng mức 1 mới, không byte mới, không PTE ở VA thứ hai.
     assert_eq!(
@@ -258,22 +302,43 @@ fn cam_aliasing_bang_o_hai_vung_1gib() {
         "không được cấp bảng mức 1 cho vùng aliasing"
     );
     assert_eq!(m.counts().page_tables, tables_after_first);
-    assert!(!m.walk(vs, VA + (1 << 30)).unwrap().valid);
+    assert!(!m.vm_walk(&arch, vs, VA + (1 << 30)).unwrap().valid);
     // Cùng lớp lỗi trong **cùng** vùng 1 GiB nhưng khác bảng mức 1 (2 MiB) — vẫn aliasing.
-    let fr3 = m.retype(u0, ObjKind::Frame, 12).unwrap();
+    let fr3 = m.retype_vm_cap(&mut arch, u0, ObjType::Frame, 12).unwrap();
     assert_eq!(
-        m.map_page_table(pt, vs, VA + 0x20_0000, fr3, MapFlags::RW_NX_USER)
+        m.vm_pt_map(&mut arch, pt, vs, VA + 0x20_0000, fr3, MapFlags::RW_NX_USER)
             .unwrap_err(),
-        ObjError::Busy
+        KError::AlreadyMapped
     );
-    // Trạng thái còn nguyên: mapping đầu vẫn đi lại đúng, `Unmap` qua bảng vẫn đối xứng.
+    // Trạng thái còn nguyên: mapping đầu vẫn đi lại đúng.
     m.check_objmem()
         .expect("check_objmem sạch sau 2 lần từ chối");
-    let w = m.walk(vs, VA).unwrap();
+    let w = m.vm_walk(&arch, vs, VA).unwrap();
     assert!(w.valid && w.leaf);
-    m.unmap_page_table(pt, vs, VA).expect("unmap qua bảng");
-    assert!(!m.walk(vs, VA).unwrap().valid);
+    // **Bất biến sống còn sau rollback** (`KT-417l`): bảng `pt` **vẫn** là bảng lá của mapping
+    // đang có ⇒ `revoke(pt)` phải `HasChildren`, và `PageTable.Unmap` cùng bộ cap vẫn chạy.
+    // (Trước bản vá của task này, rollback xoá `owner` của `pt` ⇒ `revoke` trả **thành công**
+    // trong lúc PTE còn trỏ vào bảng: PTE treo + `check_objmem` đỏ.)
+    assert_eq!(
+        m.revoke_cap_with_vm(&mut arch, pt).unwrap_err(),
+        KError::HasChildren,
+        "bảng còn là bảng lá của mapping sống ⇒ không được revoke"
+    );
+    m.vm_pt_unmap(&mut arch, pt, vs, VA)
+        .expect("unmap qua bảng sau rollback");
+    assert!(!m.vm_walk(&arch, vs, VA).unwrap().valid);
     m.check_objmem().unwrap();
+    // Dọn: teardown VSpace tháo **cả** bảng lá `pt` (trả byte arena), rồi các Frame.
+    m.revoke_cap_with_vm(&mut arch, vs).unwrap();
+    assert_eq!(
+        m.untyped_stats(u0).unwrap().used,
+        0,
+        "teardown VSpace phải tháo bảng lá còn liên kết"
+    );
+    m.revoke_cap_with_vm(&mut arch, fr).unwrap();
+    m.revoke_cap_with_vm(&mut arch, fr2).unwrap();
+    m.revoke_cap_with_vm(&mut arch, fr3).unwrap();
+    m.check_objmem().expect("dọn sạch sau aliasing");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -284,16 +349,18 @@ fn cam_aliasing_bang_o_hai_vung_1gib() {
 /// byte arena về 0, cửa sổ PA về 0, hàng flush có `Asid`, `check_objmem` xanh.
 #[test]
 fn revoke_untyped_tra_sach_bang_roi() {
-    let (mut m, u0, _u1) = machine();
-    let vs = m.retype(u0, ObjKind::VSpace, 0).unwrap();
-    let pt = m.retype(u0, ObjKind::PageTable, 12).unwrap();
-    let fr = m.retype(u0, ObjKind::Frame, 12).unwrap();
-    m.map_page_table(pt, vs, VA, fr, MapFlags::RW_NX_USER)
+    let (mut m, mut arch, u0, _u1) = machine();
+    let vs = m.retype_vm_cap(&mut arch, u0, ObjType::VSpace, 0).unwrap();
+    let pt = m
+        .retype_vm_cap(&mut arch, u0, ObjType::PageTable, 12)
+        .unwrap();
+    let fr = m.retype_vm_cap(&mut arch, u0, ObjType::Frame, 12).unwrap();
+    m.vm_pt_map(&mut arch, pt, vs, VA, fr, MapFlags::RW_NX_USER)
         .expect("map qua bảng");
     let before = m.untyped_stats(u0).unwrap();
     assert!(before.used > 0 && before.frames == 1);
-    m.flush_pending();
-    m.revoke(u0).expect("Revoke Untyped");
+    m.flush_pending(&mut arch);
+    m.revoke_cap_with_vm(&mut arch, u0).expect("Revoke Untyped");
     let after = m.untyped_stats(u0).unwrap();
     assert_eq!(after.used, 0, "không rò byte arena");
     assert_eq!(after.frames, 0, "không rò Frame");
@@ -306,36 +373,38 @@ fn revoke_untyped_tra_sach_bang_roi() {
         "chỉ còn 2 cap Untyped gốc (U0 + U1); mọi cap VM đã bị thu hồi"
     );
     m.check_objmem().expect("check_objmem sạch sau Revoke");
-    let n = m.flush_pending();
+    let n = m.flush_pending(&mut arch);
     assert!(n >= 1, "teardown VSpace phải đẩy flush ASID");
 }
 
 // ---------------------------------------------------------------------------------------------
-// 6) FLUSH là bảng thật, có biên — hết hàng flush ⇒ NoSlots (không rơi flush im lặng)
+// 6) FLUSH là bảng thật, có biên — hết hàng flush ⇒ lỗi (không rơi flush im lặng)
 // ---------------------------------------------------------------------------------------------
 
 /// Hàng flush của bảng rời có **biên cứng** (`FLUSH = 16` cho `Machine`): map không xả thì yêu cầu
-/// thứ 17 bị từ chối bằng [`ObjError::NoSlots`] **trước** mọi thay đổi; xả rồi map lại được.
+/// thứ 17 bị từ chối **trước** mọi thay đổi; xả rồi map lại được.
+///
+/// **Đổi mã**: `ObjError::NoSlots` → `KError::NotEnoughMemory` (cùng mã ABI 9 qua cầu).
 #[test]
 fn hang_flush_co_bien_va_khong_ro() {
-    let (mut m, u0, _u1) = machine();
-    let vs = m.retype(u0, ObjKind::VSpace, 0).unwrap();
+    let (mut m, mut arch, u0, _u1) = machine();
+    let vs = m.retype_vm_cap(&mut arch, u0, ObjType::VSpace, 0).unwrap();
     for i in 0..16u64 {
-        let fr = m.retype(u0, ObjKind::Frame, 12).unwrap();
-        m.map(vs, VA + i * 0x1000, fr, MapFlags::RW_NX_USER)
+        let fr = m.retype_vm_cap(&mut arch, u0, ObjType::Frame, 12).unwrap();
+        m.vm_map(&mut arch, vs, VA + i * 0x1000, fr, MapFlags::RW_NX_USER)
             .expect("map trong biên flush");
     }
-    assert_eq!(m.view().pending_flushes(), 16, "đầy hàng flush");
-    let fr = m.retype(u0, ObjKind::Frame, 12).unwrap();
+    assert_eq!(m.pending_flushes(), 16, "đầy hàng flush");
+    let fr = m.retype_vm_cap(&mut arch, u0, ObjType::Frame, 12).unwrap();
     assert_eq!(
-        m.map(vs, VA + 16 * 0x1000, fr, MapFlags::RW_NX_USER)
+        m.vm_map(&mut arch, vs, VA + 16 * 0x1000, fr, MapFlags::RW_NX_USER)
             .unwrap_err(),
-        ObjError::NoSlots,
-        "hết hàng flush phải trả NoSlots, không rơi yêu cầu"
+        KError::NotEnoughMemory,
+        "hết hàng flush phải trả lỗi, không rơi yêu cầu"
     );
-    assert_eq!(m.view().pending_flushes(), 16);
-    assert_eq!(m.flush_pending(), 16);
-    m.map(vs, VA + 16 * 0x1000, fr, MapFlags::RW_NX_USER)
+    assert_eq!(m.pending_flushes(), 16);
+    assert_eq!(m.flush_pending(&mut arch), 16);
+    m.vm_map(&mut arch, vs, VA + 16 * 0x1000, fr, MapFlags::RW_NX_USER)
         .expect("xả xong thì map lại được");
     m.check_objmem().expect("check_objmem sạch");
 }

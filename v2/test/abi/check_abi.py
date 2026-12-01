@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[3]
 # **G7** — số ca **thật** của `--selftest`, chốt fail-closed: `len(cases)` lệch hằng này ⇒ ĐỎ
 # (trước đây số ca chỉ tự khai trong comment/commit, xoá 3 ca F3 vẫn in "23/23 … đúng"). Thêm/bớt
 # ca là việc **có chủ ý** ⇒ sửa hằng cùng lúc; **không** nới hằng để cổng qua.
-SELFTEST_CASES_EXPECTED = 29
+SELFTEST_CASES_EXPECTED = 30
 
 SYSCALLS = {
     0: "Call",
@@ -146,34 +146,48 @@ def _proc_const(text: str, name: str):
 #   1. `vifast-core/src/vm/mod.rs` — `ObjError::abi_code()` (variant → mã `[error]`, `None` = lỗi
 #      nội bộ) và `ObjError::to_abi_code_for_invoke()` (ánh xạ **toàn phần** qua cầu invoke:
 #      `NoSlots ⇒ NotEnoughMemory 9`, lỗi `None` khác ⇒ `NotSupported 18` — F1 review W8a).
-#   2. Thân các hàm **thật** của đường dispatch (`G5_CODE_SLICE`): cap/tham số (`invoke.rs`) →
-#      object layer (`vm/vspace.rs`) → flush slot (`vm/mod.rs`). Tập lỗi = mọi
-#      `ObjError::*`/`KError::*` trong các thân hàm ấy, chiếu qua bảng (1).
+#   1b. **`KT-417l`** — động cơ thứ hai (`vm::Machine<A>`, `vm/vspace.rs`) **đã xoá**; động cơ còn
+#      lại trả `KError` **thẳng** (không qua `ObjError`), nên phép chiếu F1 nằm ở **cửa ABI**:
+#      `invoke_vm::vm_abi_code()` (`RangeError`/`IllegalOperation` — mã nội bộ không có trong
+#      `errors` của 2 chữ ký VM — ⇒ `NotSupported` 18, đúng ánh xạ cũ `Corrupt ⇒ 18`). Máy kiểm
+#      **parse chính hàm ấy** (`KError::X => KError::Y.id()`), không chép tay bảng.
+#   2. Thân các hàm **thật** của đường dispatch (`G5_CODE_SLICE`): cap/tham số (`invoke_vm.rs`) →
+#      động cơ (`vm/single.rs`, `vm/single_revoke.rs`). Tập lỗi = mọi `ObjError::*`/`KError::*`
+#      trong các thân hàm ấy, chiếu qua bảng (1) + (1b).
 # So **ba chiều**: spec `[method_signature."X.Y"].errors` ↔ tập suy từ mã ↔ bảng `[error]`.
 # Thêm một nhánh trả mã **chưa khai** trong spec ⇒ ĐỎ (trước G5: xanh); đổi mã trong `abi_code()`
 # mà không sửa spec ⇒ ĐỎ. Sửa/dời hàm trong lát cắt mà quên máy kiểm ⇒ ĐỎ (không bỏ im lặng).
 # ---------------------------------------------------------------------------------------------
 G5_CODE_FILES = (
-    "v2/kernel/vifast-core/src/vm/vspace.rs",
     "v2/kernel/vifast-core/src/vm/mod.rs",
     # KT-417e tách `vm/mod.rs` → `vm/objects.rs`; tệp vắng vẫn nhận (tìm hàm theo **tên**).
     "v2/kernel/vifast-core/src/vm/objects.rs",
     "v2/kernel/vifast-core/src/invoke.rs",
+    # **KT-417l** (`D2-269` mục 3) — `vm/vspace.rs`/`vm/check.rs` (động cơ thứ hai) đã xoá; VM
+    # của core nay ở `vm/single.rs` (map/unmap/walk) + `vm/single_revoke.rs` (PageTable.Map/
+    # Unmap, teardown), còn phép chiếu mã lỗi F1 ở cửa ABI (`invoke_vm.rs`).
+    "v2/kernel/vifast-core/src/vm/single.rs",
+    "v2/kernel/vifast-core/src/vm/single_revoke.rs",
+    "v2/kernel/vifast-core/src/invoke_vm.rs",
 )
 # Lát cắt **khai báo** theo method: các hàm trên đường mã mà lỗi của chúng đi ra U-mode.
 G5_CODE_SLICE = {
     "PageTable.Map": (
-        "map_page_table", "install_leaf_table", "map", "pt_map", "aux_cap", "map_flags",
+        # cửa ABI: quyền + tham số + cờ (trước khi vào động cơ)
+        "pt_map", "map_flags", "cptr_cap",
+        # động cơ: kiểm cap/cỡ/bảng → cài bảng lá → map PTE → hết slot mapping
+        "vm_pt_map", "vm_install_leaf_table", "vm_map", "vm_free_mapping",
     ),
     "PageTable.Unmap": (
-        "unmap_page_table", "unmap", "ensure_flush_slots", "pt_unmap", "aux_cap",
+        "pt_unmap", "cptr_cap",
+        "vm_pt_unmap", "vm_unmap",
     ),
 }
-# Ghi chú lát cắt: `missing_tables` **không** khai ở đây — lỗi của nó không thoát nguyên trạng ra
-# U-mode: `unmap_page_table` ánh xạ `AlreadyMapped ⇒ NotMapped` tại chỗ gọi, `Corrupt` chiếu thành
-# `NotSupported` (bảng `to_abi_code_for_invoke`), và `AlreadyMapped` (đường Map) đã có tên từ
-# `install_leaf_table`/`map`. Khai nó vào lát cắt sẽ đếm một lỗi **không bao giờ thoát** và làm
-# tập kỳ vọng sai — đây là quyết định mô hình hoá **có ghi lý do**, không phải bỏ sót.
+# Ghi chú lát cắt: `vm_missing_tables` **không** khai ở đây — lỗi của nó không thoát nguyên trạng
+# ra U-mode: `vm_pt_unmap` ánh xạ `AlreadyMapped ⇒ NotMapped` tại chỗ gọi (nay là `KError`, cùng
+# quy tắc "tên ở vế trái `=>` là **đầu vào**, không phải đầu ra"), còn `RangeError` của nó chiếu
+# thành `NotSupported` qua `vm_abi_code`. Khai nó vào lát cắt sẽ đếm một lỗi **không bao giờ
+# thoát** và làm tập kỳ vọng sai — quyết định mô hình hoá **có ghi lý do**, không phải bỏ sót.
 # `--code-root` chỉ dùng cho `--selftest` (mô phỏng cây mã bị đột biến); cổng dùng gốc repo.
 CODE_ROOT = ROOT
 
@@ -241,6 +255,28 @@ def _g5_parse_abi_table(texts) -> tuple[dict, dict, str]:
         raise G5Error("không parse được `ObjError::abi_code()`/`to_abi_code_for_invoke()` trong core")
     return codes, overrides, fallback
 
+def _g5_parse_kerror_projection(texts) -> dict:
+    """Đọc phép chiếu F1 ở **cửa ABI** (`invoke_vm::vm_abi_code`) — `KError::X` ⇒ `KError::Y`.
+
+    `KT-417l`: động cơ trên một cây trả `KError` **thẳng**, không qua `ObjError`, nên mã nội bộ
+    (`RangeError`, `IllegalOperation` — không có trong `errors` của 2 chữ ký VM) phải được chiếu
+    tại cửa ABI đúng như bảng `to_abi_code_for_invoke()` cũ chiếu `Corrupt ⇒ NotSupported`.
+    Không thấy hàm ⇒ `{}` (không chiếu gì); tên mã vẫn được tính là đầu ra ⇒ ĐỎ nếu spec thiếu
+    — fail-closed, không bỏ qua.
+    """
+    out: dict = {}
+    for _rel, text in texts:
+        try:
+            body = _rust_fn_body(text, "vm_abi_code")
+        except G5Error:
+            continue
+        for src, dst in re.findall(
+            r"KError::([A-Z][A-Za-z0-9_]*)\s*=>\s*KError::([A-Z][A-Za-z0-9_]*)\.id\(\)", body
+        ):
+            if src != dst:
+                out[src] = dst
+    return out
+
 
 def g5_expected_errors(code_root: Path = ROOT) -> dict:
     """Tập `errors` kỳ vọng của 2 method VM, **suy từ mã** (không chép tay)."""
@@ -265,6 +301,7 @@ def g5_expected_errors(code_root: Path = ROOT) -> dict:
 
     bodies = {name: find_fn(name) for names in G5_CODE_SLICE.values() for name in names}
     codes, overrides, fallback = _g5_parse_abi_table(texts)
+    kproj = _g5_parse_kerror_projection(texts)
     by_code = {num: name for num, name in enumerate(ERRORS, 1)}
     # Chiều 1: bảng ánh xạ của object layer phải trùng **mã** của spec `[error]`.
     for variant, code in sorted(codes.items()):
@@ -279,15 +316,18 @@ def g5_expected_errors(code_root: Path = ROOT) -> dict:
         got = set()
         for fn in names:
             body = bodies[fn]
-            # Bỏ **mẫu match** (`Err(ObjError::X) => …` / `ObjError::X => …`): tên ấy là đầu vào
-            # được *ánh xạ* tại chỗ gọi, **không** thoát ra caller. Giữ mọi constructor
-            # (`Err(ObjError::X)`, `ok_or(ObjError::X)`, `=> ObjError::X` ở vế phải).
-            body = re.sub(r"(?:Err\(\s*)?ObjError::[A-Za-z0-9_]+\s*\)?\s*=>", "", body)
+            # Bỏ **mẫu match** (`Err(X::Y) => …` / `X::Y => …` với `X` ∈ {`ObjError`, `KError`}):
+            # tên ấy là đầu vào được *ánh xạ* tại chỗ gọi, **không** thoát ra caller (vd.
+            # `Err(KError::AlreadyMapped) => return Err(KError::NotMapped)` ở `vm_pt_unmap`).
+            # Giữ mọi constructor (`Err(X::Y)`, `ok_or(X::Y)`, `=> X::Y` ở vế phải).
+            body = re.sub(
+                r"(?:Err\(\s*)?(?:ObjError|KError)::[A-Za-z0-9_]+\s*\)?\s*=>", "", body
+            )
             for kind, variant in re.findall(
                 r"\b(ObjError|KError)::([A-Z][A-Za-z0-9_]*)", body
             ):
                 if kind == "KError":
-                    got.add(variant)
+                    got.add(kproj.get(variant, variant))
                 elif variant in overrides:
                     got.add(overrides[variant])
                 elif codes.get(variant) is None:
@@ -625,18 +665,44 @@ def selftest() -> int:
         "ObjError::Busy => Some(15)",
         "G5: vm/mod.rs abi_code(Busy)",
     )
+    # **KT-417l** (`D2-269` mục 3) — động cơ thứ hai (`vm/vspace.rs`) đã xoá: 3 ca âm dưới đây
+    # đột biến đúng **tệp/hàm còn sống** của động cơ trên một cây (`vm/single_revoke.rs`,
+    # `vm/single.rs`, `invoke_vm.rs`). Tên ca giữ nguyên **ý nghĩa** (thiếu mã ⇒ ĐỎ; đổi tên hàm
+    # ⇒ ĐỎ fail-closed; tệp vắng ⇒ ĐỎ fail-closed).
     code_case(
-        "âm G5: bỏ nhánh MissingPageTable khỏi unmap_page_table ⇒ ĐỎ (spec thừa mã)",
-        "v2/kernel/vifast-core/src/vm/vspace.rs",
-        "return Err(ObjError::MissingPageTable);",
-        "return Err(ObjError::NotMapped);",
+        "âm G5: bỏ nhánh MissingPageTable khỏi vm_pt_unmap ⇒ ĐỎ (spec thừa mã)",
+        "v2/kernel/vifast-core/src/vm/single_revoke.rs",
+        "return Err(KError::MissingPageTable);",
+        "return Err(KError::NotMapped);",
         "G5: PageTable.Unmap.errors",
     )
     code_case(
-        "âm G5: đổi tên map_page_table trong mã ⇒ ĐỎ (fail-closed, không bỏ qua)",
-        "v2/kernel/vifast-core/src/vm/vspace.rs",
-        "pub fn map_page_table(",
-        "pub fn map_page_table_v2(",
+        "âm G5: đổi tên vm_pt_map trong mã ⇒ ĐỎ (fail-closed, không bỏ qua)",
+        "v2/kernel/vifast-core/src/vm/single_revoke.rs",
+        "pub fn vm_pt_map(",
+        "pub fn vm_pt_map_v2(",
+        "G5: không suy được tập errors từ mã",
+    )
+
+    def code_missing_case(name: str, rel: str, want: str) -> None:
+        """Cây mã **thiếu hẳn** một tệp trong `G5_CODE_FILES` ⇒ ĐỎ (fail-closed, không bỏ qua)."""
+        case_root = tmp / f"code-miss-{abs(hash(name))}"
+        for rel_path in G5_CODE_FILES:
+            if rel_path == rel:
+                continue
+            src = ROOT / rel_path
+            if not src.is_file():
+                continue
+            dst = case_root / rel_path
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+        rc, out = run(base, code_root=case_root)
+        cases.append((name, rc == 1 and want in out,
+                      f"muốn rc=1 + {want!r}, nhận rc={rc}: {out[:300]}"))
+
+    code_missing_case(
+        "âm G5: thiếu tệp vm/single.rs trong cây mã ⇒ ĐỎ (fail-closed)",
+        "v2/kernel/vifast-core/src/vm/single.rs",
         "G5: không suy được tập errors từ mã",
     )
 

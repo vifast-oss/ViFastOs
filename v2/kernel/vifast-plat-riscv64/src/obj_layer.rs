@@ -7,8 +7,8 @@
 //! `KT-417j` để lại **87** điểm gọi `aobj::layer()` — tức động cơ thứ hai
 //! `vifast_core::vm::Machine<PhysmapMem>` (KT-52) — trong đường sản phẩm/runtime `riscv64` và 12
 //! tệp ktest. `KT-417k` **cắt đổi nguyên tử**: mọi điểm gọi đi qua **một** cây Cap/MDB của
-//! `Machine<S, O>`; động cơ cũ chỉ còn `static mut MACHINE` **không dùng** cho tới `KT-417l`
-//! (`git rm core_foreign.rs`, xoá `vm::Machine`).
+//! `Machine<S, O>`. `KT-417l` (`D2-269` mục 3) **xoá nốt** động cơ cũ: `vm::Machine`, module
+//! bridge object "đại diện" và `static` của nó trong `obj.rs` — façade này là **cửa duy nhất**.
 //!
 //! Façade ở đây **không** giữ `&mut Machine` (không thể: `Machine` là `static` sau khoá
 //! `IrqMcsLock` của [`crate::core_bridge`]) và **không** giữ trạng thái nào — nó là **ZST**. Mỗi
