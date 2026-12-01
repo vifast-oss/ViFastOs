@@ -2,7 +2,7 @@
 
 Người ghi: **Agent 0**. Agent 2 **không** sửa tệp này; cần đổi thì ghi `BLOCKED.md` + đề xuất.
 Nguồn: `docs/QUYET-DINH-sau-review.md` (QD) §2.3, §4, §8 và `review/src/ViFastOs-dossier.md` §19.1.
-Không gian tên đã chốt (QD §2.1): quyết định v1 giữ `D-01..D-08` (**chỉ áp v1**); quyết định v2 là **`D2-01..D2-270`**. Số cũ `D-09..D-27` **hết hiệu lực**, không dùng lại.
+Không gian tên đã chốt (QD §2.1): quyết định v1 giữ `D-01..D-08` (**chỉ áp v1**); quyết định v2 là **`D2-01..D2-271`**. Số cũ `D-09..D-27` **hết hiệu lực**, không dùng lại.
 
 ---
 
@@ -25,7 +25,7 @@ Ghi chú: D11 (không sửa mò) → **D2-02**; D18 (hồi quy thì revert) → 
 
 ---
 
-## Phần II — D2-01..D2-270: quyết định v2 (D2-01..28 chép QD §8; D2-29..270 bổ sung 2026-11-12..2026-12-01)
+## Phần II — D2-01..D2-271: quyết định v2 (D2-01..28 chép QD §8; D2-29..271 bổ sung 2026-11-12..2026-12-01)
 
 - **D2-01** v1 lưu trữ ở `v1-archive`, sổ lỗi mang sang (mục 6).
 - **D2-02** không sửa mò (D11 cũ).
@@ -845,6 +845,24 @@ Ghi chú: D11 (không sửa mò) → **D2-02**; D18 (hồi quy thì revert) → 
   4. **Duyệt bản vá gốc `revoke_with_vm` theo loại & kế hoạch chốt `19:00 JST` (`10:00 UTC`)**:
      - Xác nhận bản vá gốc trên `task/kt417k` (`Untyped` teardown giữ cap gốc; `Frame` chỉ `revoke_children` giữ object; `VSpace`/`PageTable` teardown + giết cap gốc giữ F4; capalloc 20–24 xanh, 191 core test); `review-kt417k` lúc `19:00 JST` kiểm đặc biệt F4 + 2 luật `D2-269` (`lifecycle.rs:54` & `Machine::revoke`) + `29+9=38` TAP.
      - Trình tự ngay lúc `19:00 JST` (`10:00 UTC` Thấp điểm chính `0,5×`): áp Lối (4) trên `task/kt417k` → `review-kt417k` → T1 → merge `--no-ff` `main` → **T2 `gate --fast` trên `main` (CHỈ T2 theo `D2-269` §6.3)** → mở ngay **`KT-417l`** (2 h, B7 = 0, **khép 100 % Chặng 2** + 1 đợt heavy hợp nhất!). Tổng kho giữ nguyên: **404 task** (**391 DONE** / **1 READY** [`KT-417k`] / **12 BLOCKED**, **0 chờ duyệt**).
+- **D2-271** **Agent 0 — Đóng trọn 5/5 câu hỏi RECON W9 (`a6727a4`, `JOURNAL/pre-recon-w8h-wj/recon-w9.md`) + chốt sớm tránh xung đột `vifast-virtio` ở `KT-419d`: mở `KT-420e` (`boot_abi 2→3` + `Frame.GetAddress` + `v2/user/pcidrv/`), tách 4 task W9 → 13 task ≤ 2,5 h (song song crate U-mode + tuần tự 3 cutover)** (2026-12-01 09:05 UTC / 18:05 JST; đối chiếu trực tiếp `spec/abi.toml:242,507-521`, `v2/test/baseline/b1.1-ratchet.toml`, `v2/tools/check-api-boundary.py:1075-1270`, `v2/tools/check-boot-abi.py:102-150`, `vifast-core/src/vm/{boot,single}.rs`, `vifast-plat-{riscv64,aarch64,x86_64}/src/pci.rs`):
+  1. **Chặn kiến trúc P0 (Q1 — driver U-mode không có đường nhận/khám phá thiết bị)**: **CHỌN PHƯƠNG ÁN (a) — mở `KT-420e` (`2,5 h`, W8j-3, sau `KT-419d`+`KT-420c`+`KT-420d` và TRƯỚC W9)**; **BÁC BỎ (b)** (phá đích 0 dòng `v2/kernel/` của `KT-423b`) và **BÁC BỎ (c)** (bỏ bằng chứng sống Kiến trúc 5 tầng). Thiết kế chốt của **`KT-420e`** (1 cửa sổ `spec/abi.toml`, đúng Tripwire dòng 507–509 của `spec/abi.toml`, giữ `abi_version = 1`):
+     - Nâng **`boot_abi` `2 → 3`**: mở rộng `[boot_caps.self]` từ 3×`u16` (6 B) → **8×`u16` (16 B, align 2, `#[repr(C)]`, 0 byte tăng `Machine`)**, giữ 3 ô đầu (`self_tcb=10`, `self_cspace=20`, `ns_ep=28`) và thêm 5 ô tuỳ chọn (sentinel vắng `none_cspace = 0xFFFF` cho mọi app thường theo nguyên lý đặc quyền tối thiểu; chỉ root `devmgr`/driver khởi động nhận cap thật): (i) `self_vspace` (`VSpace` tự map MMIO/DMA/heap); (ii) `ram_untyped` (`Untyped` RAM cho DMA `Frame`/`IOSpace`/`PageTable`/`PageSource`); (iii) `irq_ctrl` (`IrqControl` từ `add_kernel_object`, `KT-419`); (iv) `pci_ecam` (`Frame` 2 MiB qua `add_boot_frame(ECAM_BASE, 21)`, căn 2 MiB trên cả 3 arch `rv` `0x3000_0000` / `a64` `0x40_1000_0000` / `x64` ACPI `MCFG` `0xB000_0000`, tốn 0 khe `VmUntyped`); (v) `pci_mmio` (**Device `Untyped`** cho cửa sổ `PCI_MMIO32`, căn 2 MiB trên cả 3 arch `rv` `0x4000_0000` / `a64` `0x1000_0000` / `x64` `0xFE00_0000` — **bắt buộc dùng `Untyped` thay vì 1 `Frame` 2 MiB** vì đo trực tiếp ở `plat-x86_64/src/pci.rs:21-22`: SeaBIOS gán `BAR4=0xFE00_0000` & `BAR1=0xFEBD_1000` trải rộng ~12 MiB, còn `rv`/`a64` dùng 6 leaf × 2 MiB = 12 MiB; U-mode cắt bằng `Untyped.Retype(Frame, 21)` giữ cứng `D2-99(f)` cấm `Untyped+offset`!).
+     - **Gỡ `unsupported` cho `Frame.GetAddress`** (`spec/abi.toml:242`, method id `2` đã đóng băng sẵn!) kèm `[method_signature."Frame.GetAddress"]` (`params = ["frame"]`, `returns = ["pa"]`, `errors = ["InvalidCapability", "WrongObjectType", "InsufficientRights"]`, đòi `RIGHT_READ`): chỉ trả PA của `Frame` caller sở hữu (không rò địa chỉ kernel `D2-29`), giúp U-mode biết PA gốc của `pci_mmio` để gán BAR (`rv`/`a64`) hoặc đối chiếu BAR SeaBIOS (`x64`) với **0 địa chỉ vật lý hardcode trong U-mode**.
+     - Dựng thư viện dùng chung **`v2/user/pcidrv/`** (`#![forbid(unsafe_code)]`, dùng `vifast-virtio::pcibus` + `vifast-rt::MmioRegion` + `Frame.GetAddress`) quét ECAM, gán/đọc BAR, ánh xạ `MmioRegion`, tạo `IOSpace` + `IrqHandler` theo `(vendor, device)` hoặc `(class, subclass, progif)` ⇒ **`KT-423b`/`423g`/`423h` (`nvmesrv`) tìm PCI class `01:08:02` hoàn toàn ở U-mode với `git diff -- v2/kernel/ = 0 dòng`**!
+  2. **Tách chuẩn 4 task W9 (9–20 h) → 13 task ≤ 2,5 h & tối ưu song song + tuần tự (Q2 + Q5)**:
+     - Ròng **+10 task** (`KT-420e`, `KT-421b/c`, `KT-422b/c`, `KT-423c/d/f`, `KT-423g/h`) ⇒ Đại tu **72 task ≤ 3 h**, tổng kho **414 task** (`391 DONE` / `1 READY` / `22 BLOCKED`, **0 chờ duyệt**).
+     - **Song song 2–3 slot (0 % chồng tệp)**: mọi task dựng crate thuần trong `v2/user/<srv>/` (`KT-421`, `KT-422`, `KT-423`, `KT-423c`, `KT-423d`, `KT-423b` → `KT-421b`, `KT-422b`, `KT-423g`) chỉ ghi thư mục crate của mình và **KHÔNG đụng `v2/user/Cargo.{toml,lock}`** (Lead đăng ký workspace member lúc merge) ⇒ rút tổng lịch đồng hồ W9 từ ~36 h xuống **~20–24 h**.
+     - **Tuần tự nghiêm ngặt cho 3 bước cắt xoá kernel**: **`KT-421c` → `KT-422c` → `KT-423f` → `KT-423h`** (Lead hạ `b1.1-ratchet.toml` về `stale=0` ngay sau mỗi merge).
+     - **Sửa chính xác số học `stale`** (`check-api-boundary.py:1196-1197` đếm gộp `dep_edges + driver_files`):
+       - `KT-421c` (cutover Net): gỡ 3 `dep_edges` (`plat-* -> vifast-net`) + 8 `driver_files` ⇒ trên nhánh **`stale = 11`** (sửa lỗi cũ ghi `8`!); sau merge **`dep_edges=0, driver_files=15, stale=0`**, `EP_NAMES` **17→11**.
+       - `KT-422c` (cutover Blk/FS): gỡ 0 `dep_edges` + 5 `driver_files` ⇒ trên nhánh **`stale = 5`**; sau merge **`dep_edges=0, driver_files=10, stale=0`**, `EP_NAMES` **11→10**.
+       - `KT-423f` (cutover GPU/Input/RNG/Console): gỡ 0 `dep_edges` (đã về 0 từ `KT-421c`!) + 8 `driver_files` ⇒ trên nhánh **`stale = 8`** *(đính chính `recon-w9.md`: KHÔNG phải 11 khi chạy tuần tự sau `KT-421c`!)*; chuyển `{loop_svc.rs, mem_svc.rs}` sang `kernel_service_files=2`; sau merge **`dep_edges=0, driver_files=0, kernel_service_files=2, stale=0`**, `grep -rn "vifast-virtio" v2/kernel/*/Cargo.toml = 0`.
+  3. **Khoá `kernel_service_files` (Q3) & Quyền sở hữu tệp dùng chung (Q4)**:
+     - **Q3**: **DUYỆT** Lead mở rộng `check-api-boundary.py` (`RATCHET_KEYS`, `load_ratchet`, `check_ratchet`, `MINI_BASELINE_HEAD`, selftest — khoá cứng `kernel_service_files ⊆ {loop_svc.rs, mem_svc.rs}` và `found_files ⊆ driver_files ∪ kernel_service_files`) + thêm `kernel_service_files = []` vào `v2/test/baseline/b1.1-ratchet.toml` trong 1 commit hạ tầng sạch ngay sau merge `KT-422c` (TRƯỚC khi mở `KT-423f`) để nhánh `KT-423f` không bị fail-closed thiếu khoá.
+     - **Q4**: (i) 3 tệp **`v2/user/Cargo.toml`, `v2/user/Cargo.lock`, `v2/test/baseline/b1.1-ratchet.toml`** do **Lead sở hữu duy nhất lúc merge** (`git diff = 0 dòng` trên mọi nhánh sub-agent); (ii) nhóm tệp cutover (`v2/kernel/vifast-{plat,kbin}-*/Cargo.toml`, `proc_abi.rs`, `check-boot-abi.py`, `expected.txt`, `product-riscv64.sh`) do **đúng 1 nhánh cutover tuần tự duy nhất đang mở** (`KT-421c`/`KT-422c`/`KT-423f`) sửa ⇒ 0 xung đột merge và tự xanh T1 ngay trên nhánh.
+  4. **Chốt sớm tránh xung đột `KT-419d` vs `KT-423f` (hiệu đính 1 vị trí tệp của `D2-269`)**: đặt codec `virtio-iommu` thuần (~180 LOC, `#![no_std]`, `#![forbid(unsafe_code)]`) của `KT-419d` tại **`v2/kernel/vifast-plat-common/src/iommu_wire.rs`** thay vì `v2/lib/vifast-virtio/src/iommu.rs` (tên `iommu_wire.rs` không khớp `virtio_*` của B1.1, không cần `vifast-virtio` trong `v2/kernel/*/Cargo.toml`, vì IOMMU thuộc tầng MMU/platform như PLIC/GIC/IOAPIC) ⇒ `KT-423f` đạt 100 % đích `grep -rn "vifast-virtio" v2/kernel/*/Cargo.toml = 0` không mâu thuẫn với `KT-419d`!
+
 
 
 
