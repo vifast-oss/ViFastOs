@@ -8,57 +8,47 @@ Khối dưới là **nguồn trạng thái hiện tại duy nhất**: lead và s
 Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đổi định dạng hai dòng mốc.
 
 ```
-=== KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-01 22:30 JST / 13:30 UTC (Agent 0 D2-272: 🎉 KHÉP 100 % CHẶNG 2 [28/28 DONE — KT-417k & KT-417l DONE] & MỞ KHOÁ CHẶNG 3 W8h-1: KT-419 ∥ KT-420d READY!) ===
+=== KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-02 04:55 JST / 2026-12-01 19:55 UTC (Agent 0 D2-273: chốt vô điều kiện W8h-1 KT-420d & KT-419 DONE [T2 PASS 84/84 @cf6c24ed 816 s], duyệt PA (a) tách KT-419e, KT-420c đang chạy, mở cặp KT-419c ∥ KT-419e!) ===
 > **Quy ước giờ (Lead, 2026-12-01)**: mọi mốc trong `STATE.md`/`BLOCKED.md`/`JOURNAL/**` của Lead dùng **JST (UTC+9)**.
 > `QUEUE.md`/`DECISIONS.md` của Agent 0 vẫn ghi **UTC** (chủ sở hữu Agent 0) — đối chiếu **JST = UTC + 9**.
 > Log máy (`.log`, `meta.txt`) và tên thư mục `nightly-YYYYMMDD-HHMMSS` giữ **UTC** nguyên bản (bằng chứng máy, không đổi).
 > Khung `D2-256`: Cao điểm 1 **10:00–13:00**, khe thấp điểm trưa **13:00–15:00**, Cao điểm 2 **15:00–19:00**,
 > thấp điểm chính **19:00–10:00 (+1)**, biên an toàn **09:50** & **14:50** JST.
-HEAD          : **`cf6c24ed`** (`origin/main` + **`D2-272`**; **`KT-417k`** [`0ff739ad`, T2 PASS `84/84` `769 s`, `product` `71/71`,
-                `aobj::machine()` `87→0`, tách `ktest-pager` 9 TAP] & **`KT-417l`** [`0f5acc9f`, T2 PASS `84/84` `780 s`,
-                **7/7 đích B7 = 0**, `core_foreign.rs`/`vm/{check,vspace}.rs` đã xoá, **28/28 ca `plat-common`** di trú,
-                **`vifast-core` 197/197 PASS**, `check_abi.py --selftest` **30/30**, F1 `vm_abi_code()`] đều đã **CHỐT `DONE`**!).
-PUSH          : `origin/main` = đồng bộ ngay sau commit `D2-272`.
-KẾ HOẠCH      : **DUY NHẤT [`KE-HOACH-KIEN-TRUC.md`](../../KE-HOACH-KIEN-TRUC.md)** (`D2-259`..`D2-272`,
-                **72 task ≤ 3 h** trong dải `KT-400..KT-424`, 4 Chặng — **0 chờ duyệt**).
-                - **🎉 CHẶNG 2 ĐÓNG 100 % (28/28 `DONE`)**: 1 Cây Cap/MDB duy nhất hoàn chỉnh (0 động cơ thứ 2, 0 `core_foreign`,
-                  0 `aobj::machine()`), pin **`179.824 B`** bất biến!
-                - **MỞ KHOÁ CHẶNG 3 (`D2-272`)**: mở ngay Đợt **`W8h-1`** (**2 slot song song 0 % chồng tệp**: **`KT-419`** ∥ **`KT-420d`**).
-CỔNG          : **T2 PASS 84/84 failed=0 @`0f5acc9f` trên `main`** (mới nhất, 780 s — **`KT-417l`**, kiểm độc lập `vifast-core` **197/197 PASS**,
-                `check_abi.py --selftest` **30/30**, `B1.1 ratchet` `3/23/stale=0`).
-                Trước: `0ff739ad` 84/84 (769 s, `KT-417k`), `64fa4286` 84/84 (782 s, `KT-417j`), `37c1e40e` 84/84 (764,3 s, `KT-417i`).
-KIẾN TRÚC     : (1) **1 Cây Cap/MDB (`KT-417..417l`): DONE 100 %** (7/7 B7 = 0, 1 cây duy nhất, −1.993 LOC mã chết!);
-                (2) **Lõi Kép: DONE 100 %** (`StaticStore` 179.824 B + `UntypedStore` 621.696 B);
-                (3) **Hardening & Audit cổng (`KT-418..418d`, `KT-408c..g`): DONE 100 %** (`soak-x86_64 -cpu max 600/600`!);
-                (4) **Chặng 3 — Driver/Dịch vụ User Space (`B1.2`)**: **ĐANG MỞ `W8h-1`** (`KT-419` ∥ `KT-420d`) → `419c` → `419b` → **`(419d ∥ 420c)` [−2,5 h đường găng!]** → `420e` → W9 → `424`.
-TASK          : **414 task** — **DONE (393 task)** / **3 READY** / **18 BLOCKED** (Đại tu: **51/72 = 70,8 % DONE**, **Chặng 2: 28/28 = 100 % DONE**, **0 chờ duyệt**).
-                **`READY` đúng DAG (3 task — mở `W8h-1` NGAY sau khi heavy `KT-417l` xong; GIỮ KHOÁ LOẠI TRỪ `spec/abi.toml`!)**:
-                · **Slot 1 (`W8h-1`) — `KT-419`** (2,5 h, chủ `spec/abi.toml` duy nhất: `IrqControl`/`IrqHandler` [giữ `GetMsi` `unsupported, install_at="KT-419c"`] + `IrqTable` ~288 B + `add_kernel_object` + `rv` PLIC + MMIO `UART0` + `mut-irq-no-ack` + Q5 TAP)
-                · **Slot 2 (`W8h-1`) — `KT-420d`** (2,5 h, 0 `spec/`, 0 `v2/kernel/`: `v2/user/runtime/{mmio,dma}.rs` [`DmaBuf` không `Copy`/`Clone`, 4 rào chắn, `llvm-objdump` 0 lệnh đặc quyền] + `PageSource` `Frame` thật [`heap_bytes=8192`, `src=frame frames=2`] + `vifast-rt`)
-                · **Ghép `W8i-2` — `KT-420c`** (2,5 h, chủ `spec/abi.toml` `Tcb.Exec` + `invoke_exec.rs` + `rv` thật + `rt::exec_at` — **KHÔNG chạy song song `KT-419`/`419c`/`419b`** vì cùng chạm `spec/abi.toml`; ghép song song **`KT-419d`** [0 `spec/`] ở `W8i-2` cắt trọn **2,5 h đường găng** trước `KT-420e`!)
-                **`BLOCKED` thuần theo DAG (18)**: `KT-419c` (W8h-2), `KT-419b` (W8i-1), `KT-419d` (W8i-2),
-                `KT-420e` (W8j-3, trước W9!), `KT-421`/`421b`/`421c`, `KT-422`/`422b`/`422c`,
+HEAD          : **`7de2fd3`** (`origin/main` + **`D2-273`**; **`KT-417l` heavy PASS** [`c54a7fb`: L1-medium 40k `165 s`, `mutants 36/36 KILLED`, Miri `7530 s dirty=0`];
+                **W8h-1 CHỐT T2 PASS `84/84 failed=0` `@cf6c24ed` (`816 s`)**: **`KT-420d`** [vá F1 `DmaRegion` + F3 cổng, `vifast-urt` **43/43 PASS**, T1 `792 s`] &
+                **`KT-419`** [vá 4 lỗi review, `vifast-core` **209/209 PASS**, `Machine 180.112 B` `PARTS=31`, `mut-irq-no-ack` KILLED `14,6 s`, T1 `685 s`,
+                gạch 4b MMIO `UART0` U-mode tách sang **`KT-419e`**] đều đã **CHỐT VÔ ĐIỀU KIỆN `DONE`**!).
+PUSH          : `origin/main` = đồng bộ ngay sau commit `D2-273`.
+KẾ HOẠCH      : **DUY NHẤT [`KE-HOACH-KIEN-TRUC.md`](../../KE-HOACH-KIEN-TRUC.md)** (`D2-259`..`D2-273`,
+                **73 task ≤ 3 h** trong dải `KT-400..KT-424`, 4 Chặng — **0 chờ duyệt**).
+                - **🎉 CHẶNG 0 (`9/9`), CHẶNG 1 (`12/12`), CHẶNG 2 (`28/28`) ĐÓNG 100 %**!
+                - **CHẶNG 3 (`4/24 DONE` + `3 READY` + `17 BLOCKED`)**: W8h-1 (`KT-419`, `KT-420d`) DONE; **`KT-420c`** đang thi công (slot 2) → kế tiếp mở đồng thời **`KT-419c` ∥ `KT-419e`** (0 % chồng tệp, triệt tiêu 100 % 1,5 h phát sinh của `KT-419e`!).
+CỔNG          : **T2 PASS `84/84 failed=0` `@cf6c24ed` trên `main` (`816 s`, `04:33:15–04:46:50 JST`, `7de2fd3`)** — mới nhất sau 5 vá `review-w8h1`!
+                Kiểm độc lập `@cf6c24e`/`7de2fd3`: `vifast-core` **209/209 PASS**, `footprint` **6/6 PASS** (`180.112 B`),
+                `vifast-urt` **43/43 PASS**, `objdump --selftest` PASS, `check_abi` **31/31**, `check_reserved` **5/5**, `B1.1 ratchet` `3/23/stale=0`.
+KIẾN TRÚC     : (1) **1 Cây Cap/MDB (`KT-417..417l`): DONE 100 %** (7/7 B7 = 0, L1-medium 40k + mutants 36/36 + Miri 7530 s PASS);
+                (2) **Lõi Kép (`StaticStore` 180.112 B + `UntypedStore` 621.696 B): DONE 100 %**;
+                (3) **Hardening & Audit cổng (`KT-418..418d`, `KT-408c..g`): DONE 100 %**;
+                (4) **Chặng 3 (`B1.2`)**: `420`/`420b`/`420d`/`419` **DONE** → **`420c` (đang chạy)** → **`(419c ∥ 419e)` [0 % chồng tệp!]** → `419b` → `419d` → `420e` → W9 → `424`.
+TASK          : **415 task** — **DONE (395 task)** / **3 READY** / **17 BLOCKED** (Đại tu: **53/73 = 72,6 % DONE**, Chặng 3: `4/24 DONE`, **0 chờ duyệt**).
+                **`READY` đúng DAG (3 task — giữ khoá loại trừ `spec/abi.toml` & `kbin-riscv64`!)**:
+                · **`KT-420c`** *(ĐANG CHẠY — slot 2, `task/kt420c` từ `cf6c24ed`)*: 2,5 h, chủ `spec/abi.toml` `Tcb.Exec` + `invoke_exec.rs` + `rv` thật + `rt::exec_at` (**KHÔNG** mở `KT-419c`/`KT-419e` song song trong lúc `KT-420c` chạy!).
+                · **`KT-419c`** *(mở song song `KT-419e` sau `KT-420c`)*: 2,5 h, chủ `spec/abi.toml` chỉ gỡ `GetMsi` + `a64` GIC SPI + `x64` IOAPIC `comirq→apic` + `a64` MAIR-device + TAP `a64`/`x64`.
+                · **`KT-419e`** *(mở song song `KT-419c` — **0 % chồng tệp!**)*: 1,5 h, **0 `spec/`**, **0 `vifast-core`**, **0 `v2/user/Cargo.{toml,lock}`** — `suite-irq`/`ktest-irq` `rv` + `v2/user/programs/irq_mmio.rs` `#![forbid(unsafe_code)]`: Device Untyped `UART0_BASE` → `Frame.Map device=true` → `MmioRegion::read_u8(5)` `LSR` + ca âm `DEVICE+EXEC ⇒ WxViolation` + `objdump`.
+                **`BLOCKED` thuần theo DAG (17)**: `KT-419b` (W8i-1), `KT-419d` (W8i-2),
+                `KT-420e` (W8j-3, phụ thuộc `419d, 419e, 420c, 420d`), `KT-421`/`421b`/`421c`, `KT-422`/`422b`/`422c`,
                 `KT-423`/`423c`/`423d`/`423f`, `KT-423b`/`423g`/`423h`, `KT-424`.
-ĐANG CHẠY    : **`KT-420c` (W8j-1) đang thi công** — slot 2, nhánh `task/kt420c` từ `cf6c24ed`;
-                `Tcb.Exec` (method 16) → `core`, `invoke_exec.rs`, riscv64 cài thật (đọc ELF từ PA `elf_frame`
-                dưới `with_kernel_root`, kiểm W^X/guard/stack, trả `a1=entry`), a64/x64 `NotSupported 18`,
-                `ktest_exec` TAP dương/âm, `vifast_rt::exec::exec_at` (`exec(path)` để `KT-422`).
-                **W8h-1 ĐÃ CHỐT T2**: `main` `cf6c24ed`, `gate --fast` **84/84 failed=0** (816 s, 04:33:15–04:46:50 JST)
-                sau khi vá toàn bộ 5 phát hiện review:
-                - `KT-419` (`a43c2685`, T1 685 s): GetLine biên 0/1024 → `RangeError`; hook **nguyên tử**
-                  (hook trước, commit sau, rollback); Q5 in `ObjId` thật; `Delete/Revoke` **finalise handler**;
-                  pin `scalars=311 padding=1`. Mutant `mut-irq-no-ack` KILLED 14,6 s (có log).
-                - `KT-420d` (`cf6c24ed`, T1 792 s): **F1 soundness** — xoá `MmioAccess`/`VolatileBus` pub,
-                  backend `pub(crate)`, `DmaBuf::new` đòi token `DmaRegion` (!Copy/!Clone), 43 test.
-                - Lead nối cổng: `cargo test -p vifast-urt`, `pv_need heap src=frame`, **quét ELF thật** (2.783 lệnh,
-                  0 đặc quyền), `red-selftest` 21/21.
-                **Nợ còn lại**: `KT-419` chưa chốt DONE vì gạch DoD *Device Untyped MMIO `UART0` + U-mode `LSR`*
-                — đã đề xuất tách **`KT-419e`** (~1–1,5 h), chờ Agent 0. `KT-420d` cũng chờ Agent 0 chốt DONE.
-MÁY (sim)     : `size_of::<Machine<StaticStore, TestObserver>>()` = **179.824** B trên `main` `0f5acc9f`/`3a6dbb8` (đo trực tiếp 2026-12-01: `vifast-core` **197/197 PASS**, `footprint` **6/6 PASS**)
-                (`parts=30`, `Cap=32`, `caps[512]=16384`, `Meta=48`, `vm=7400` [`mappings=1024`, `flushes=256`,
-                `untypeds=992`, `obj_meta=5128`], `scalars=311`, `padding=1`, `MachineNoop=166560`, `TestObserver=13264`)
-                / trần KT-312 **184.832** (dư **5.008** cho `IrqTable` ~288 B + `IoTable` ~816 B) / pin D2-84 **196.608** (dư **16.784**) / General `VmTables`
+ĐANG CHẠY    : **`KT-420c` (slot 2, nhánh `task/kt420c` từ `cf6c24ed`)** — `Tcb.Exec` + `invoke_exec.rs` + `rv` thật + `ktest_exec` + `rt::exec_at`.
+                **LỆNH KẾ TIẾP CHO LEAD (`D2-273`, còn ~5 h Thấp điểm `0,5×` tới biên `09:50 JST`)**:
+                1. **Giữ chạy trọn `KT-420c`** (không huỷ ngang; **KHÔNG** mở `KT-419c` hay `KT-419e` song song trong lúc `KT-420c` chạy) → T1 → merge → **T2 `main` trước biên `09:50 JST`** (cấm tạo/xoá worktree trong lúc T2 chạy theo bài học `t-infra-t2-wiring.txt`!).
+                2. **Cao điểm 1 (`10:00–13:00 JST` / `01:00–04:00 UTC`, 0 token LLM)**: chạy **`L1-full 400k`** trên `main` mới nhất (phủ gộp **`KT-417l` + `KT-419` + `KT-420d` + `KT-420c`** trong 1 lần theo §6.3!).
+                3. **Khe thấp điểm trưa (`13:00–15:00 JST`) / Thấp điểm tối (`19:00 JST`)**: `git pull --ff-only` nhận `D2-273` → mở ngay **2 slot song song `KT-419c` (2,5 h) ∥ `KT-419e` (1,5 h)** (**0 % chồng tệp**, triệt tiêu 100 % 1,5 h phát sinh!) → T1 → merge → T2 → tiếp `KT-419b` → `KT-419d` → `KT-420e` → W9!
+                4. **Cao điểm 2 (`15:00–19:00 JST`)**: chạy **`v2 mutants --all`** (37 mục gồm `mut-irq-no-ack`) + T2 gộp lô.
+MÁY (sim)     : `size_of::<Machine<StaticStore, TestObserver>>()` = **180.112** B trên `main` `cf6c24e`/`7de2fd3` (đo trực tiếp 2026-12-01: `vifast-core` **209/209 PASS**, `footprint` **6/6 PASS**, `vifast-urt` **43/43 PASS**)
+                (`parts=31`, `Cap=32`, `caps[512]=16384`, `Meta=48`, `vm=7400` [`mappings=1024`, `flushes=256`,
+                `untypeds=992`, `obj_meta=5128`], **`irqs[16]+free[16]=288`**, `scalars=311`, `padding=1`, `MachineNoop=166848`, `TestObserver=13264`)
+                / trần KT-312 **184.832** (dư **4.720** cho `IoTable` ~816 B) / pin D2-84 **196.608** (dư **16.496**) / General `VmTables`
                 **29.064** ≤ **32.768**, `UntypedStore` **621.696** ≤ **655.360**.
-CHẠY NẶNG     : **Trên `KT-417l` (`0f5acc9f`)**: T2 `main` PASS **84/84** (780 s); đang chạy `L1-medium` 40k → `mutants --all` → `Miri` (để `L1-full` 400k cho Cao điểm 1 mai `10:00–13:00 JST`, KHÔNG chạy thừa soak 3 arch). **Trên `KT-417k` (`0ff739ad`)**: T2 `main` PASS **84/84** (769 s, product 71/71).
+CHẠY NẶNG     : **Trên `KT-417l` (`3a6dbb88`)**: **PASS 100 %** (`c54a7fb`: T2 `84/84` 780 s, `L1-medium` 40k `165 s`, `mutants --all` **36/36 KILLED**, `Miri` `7530 s dirty=0`). **Trên W8h-1 (`cf6c24ed`/`7de2fd3`)**: **T2 PASS `84/84` (`816 s`)** + `mut-irq-no-ack` KILLED (`14,6 s`); `L1-full 400k` hẹn Cao điểm 1 `10:00–13:00 JST`, `mutants --all` (37 mục) hẹn Cao điểm 2 `15:00–19:00 JST`.
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===
 ```
