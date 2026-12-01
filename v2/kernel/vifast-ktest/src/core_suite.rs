@@ -405,6 +405,11 @@ where
         fails += 1;
     }
 
+    // **`KT-417k`** — số cap **nền** của `Machine` (root cap của các Untyped đã dựng trước khi bộ
+    // ca chạy). Trên ảnh riscv64 object layer là **một cây** với core ⇒ nền = 3 (Untyped core +
+    // U0 + U1); trên ảnh aarch64/x86_64 object layer nằm ngoài ⇒ nền = 0. Các phép đếm tuyệt đối
+    // của TAP 45/52 vì vậy đổi thành **tương đối theo nền** — cùng ngữ nghĩa, không nới ngưỡng.
+    let caps_base = m.live_cap_count();
     let rig = build_rig(m, u);
 
     // ------------------------------------------------------------ TAP 45: Retype TCB
@@ -415,7 +420,7 @@ where
     let objects45 = m.object_count();
     let ok45 = t0_state == TcbState::Inactive
         && used45 > 0
-        && caps45 == 11
+        && caps45 == caps_base + 11
         && m.check_caps().is_ok()
         && m.check_bytes(u).is_ok()
         && m.check_all_bytes().is_ok();
@@ -810,7 +815,7 @@ where
     let ok52 = used52 == 0
         && free52 == link.arena_bytes
         && gap52 == 0
-        && caps52 == 1
+        && caps52 == caps_base + 1
         && deleted >= 9
         && inv.all_ok();
     {

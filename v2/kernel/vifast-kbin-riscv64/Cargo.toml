@@ -38,6 +38,9 @@ suite-net = ["ktest", "net"]
 suite-netsrv = ["ktest", "user", "netsrv"]
 suite-input = ["ktest", "input"]
 suite-gpu = ["ktest", "gpu"]
+# **`D2-270` Lối 4 (`KT-417k`)** — ảnh riêng cho pha pager (KT-70/150/157) + FPU (KT-418):
+# một cây object/Cap dùng chung làm bảng 256 slot đầy nếu chạy sau 29 TAP của `ktest-user`.
+suite-pager = ["ktest", "user"]
 # KT-72: ảnh virtio-blk (PCI ECAM + driver). Bật cùng `ktest`, chỉ cho bin `ktest-vblk`.
 vblk = ["vifast-plat-riscv64/vblk"]
 # KT-53: ảnh test U-mode (kèm ktest) — tách để ảnh chính/guard không link module U-mode.

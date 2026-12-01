@@ -686,8 +686,25 @@ fn run_cd_client(
 }
 
 /// Pha **pager + page cache**: TAP 30..34.
-pub fn pager_phase(root: ObjId, us: SlotRef, ctl: SlotRef, load_untyped: CapId, fails: &mut usize) {
+pub fn pager_phase(
+    root: ObjId,
+    us: SlotRef,
+    ctl: SlotRef,
+    load_untyped: CapId,
+    fails: &mut usize,
+    tap_base: usize,
+) {
+    // **`KT-417k` (`D2-270` Lối 4)** — ảnh `ktest-pager` riêng nên TAP đánh số **1..8** (cũ:
+    // 30..37 trong ảnh `ktest-user`); `tap_base = 1` cho ảnh pager. Cùng phép đo, cùng evidence.
+    let tb = tap_base as u32;
     let mut stage = "start";
+    // **Chẩn đoán (`KT-417k`)**: mức dùng bảng object **trước** khi dựng rig (nền tombstone) —
+    // quyết định rig có vừa `MAX_OBJECTS` hay không mà không phải suy từ số liệu lúc hỏng.
+    {
+        let (objs, caps) = core_bridge::with_machine(|m| (m.object_count(), m.cap_count()));
+        let mut w = PlatformWriter(&PLATFORM);
+        let _ = writeln!(w, "# pager: start objects={} caps={}", objs, caps);
+    }
     let Some((rig, pager_loaded, a_loaded, b_loaded, c_loaded, d_loaded)) =
         build_rig(root, us, ctl, load_untyped, &mut stage)
     else {
@@ -738,14 +755,14 @@ pub fn pager_phase(root: ObjId, us: SlotRef, ctl: SlotRef, load_untyped: CapId, 
             }
         }
         for (number, name) in [
-            (30, "pager fault den server va nap trang"),
-            (31, "pager hit khong doc backend"),
-            (32, "pager eviction LRU khong mat du lieu"),
-            (33, "pager hai client chia se mot trang"),
-            (34, "pager page ngoai file tra ma"),
-            (35, "pager ca am quyen va khong ghi de"),
-            (36, "pager bat bien reads==misses"),
-            (37, "pager giao dung mot lan"),
+            (tb + 0, "pager fault den server va nap trang"),
+            (tb + 1, "pager hit khong doc backend"),
+            (tb + 2, "pager eviction LRU khong mat du lieu"),
+            (tb + 3, "pager hai client chia se mot trang"),
+            (tb + 4, "pager page ngoai file tra ma"),
+            (tb + 5, "pager ca am quyen va khong ghi de"),
+            (tb + 6, "pager bat bien reads==misses"),
+            (tb + 7, "pager giao dung mot lan"),
         ] {
             tap(fails, false, number, name, "dung rig pager that bai");
         }
@@ -1055,7 +1072,7 @@ pub fn pager_phase(root: ObjId, us: SlotRef, ctl: SlotRef, load_untyped: CapId, 
     tap(
         fails,
         tap30,
-        30,
+        tb + 0,
         "pager fault den server va nap trang",
         "fault chua qua core/pager hoac mapping sai",
     );
@@ -1064,7 +1081,7 @@ pub fn pager_phase(root: ObjId, us: SlotRef, ctl: SlotRef, load_untyped: CapId, 
     tap(
         fails,
         tap31,
-        31,
+        tb + 1,
         "pager hit khong doc backend",
         "hit khong do duoc hoac PA khac nhau",
     );
@@ -1081,7 +1098,7 @@ pub fn pager_phase(root: ObjId, us: SlotRef, ctl: SlotRef, load_untyped: CapId, 
     tap(
         fails,
         tap32,
-        32,
+        tb + 2,
         "pager eviction LRU khong mat du lieu",
         "eviction/reload du lieu sai",
     );
@@ -1096,7 +1113,7 @@ pub fn pager_phase(root: ObjId, us: SlotRef, ctl: SlotRef, load_untyped: CapId, 
     tap(
         fails,
         tap33,
-        33,
+        tb + 3,
         "pager hai client chia se mot trang",
         "khong chung minh duoc mot ban nhieu mapping",
     );
@@ -1112,7 +1129,7 @@ pub fn pager_phase(root: ObjId, us: SlotRef, ctl: SlotRef, load_untyped: CapId, 
     tap(
         fails,
         tap34,
-        34,
+        tb + 4,
         "pager page ngoai file tra ma",
         "ma loi sai hoac doc backend sai",
     );
@@ -1131,7 +1148,7 @@ pub fn pager_phase(root: ObjId, us: SlotRef, ctl: SlotRef, load_untyped: CapId, 
     tap(
         fails,
         tap35,
-        35,
+        tb + 5,
         "pager ca am quyen va khong ghi de",
         "ca am khong do duoc hoac PTE/du lieu bi ghi de",
     );

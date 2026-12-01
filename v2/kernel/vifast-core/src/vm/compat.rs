@@ -144,7 +144,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     }
 
     /// Object slot của **Frame** có danh tính `obj` (fail-closed như `frame_by_obj`).
-    fn vm_frame_index_by_obj(&self, obj: ObjId) -> Result<usize, KError> {
+    pub(crate) fn vm_frame_index_by_obj(&self, obj: ObjId) -> Result<usize, KError> {
         if obj == 0 {
             return Err(KError::WrongObjectType);
         }
@@ -279,9 +279,20 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             }
             _ => return Err(KError::WrongObjectType),
         }
-        let deleted = self.revoke_one_with_vm(arch, cap)?;
-        // Bất biến `check_caps`: không cap nào trỏ object **đã chết**. `revoke_one_with_vm` giết
-        // cap gốc; cap khác (nếu có) trỏ cùng object phải chết theo.
+        // **`KT-417k`** — cửa **nền tảng** (`revoke_cap_with_vm`) thu hồi **cả object** của cap
+        // Frame/PageTable/VSpace (đúng `revoke` của engine cũ), nên tự teardown + giết cap gốc;
+        // còn `CNode.Revoke` (`revoke_one_with_vm`) **giữ** cap gốc của ba loại đó. Untyped giữ
+        // nguyên đường `revoke_one_with_vm` (teardown cả cây, **giữ** cap gốc — `§4.2`).
+        let deleted = if ty == ObjType::Untyped {
+            self.revoke_one_with_vm(arch, cap)?
+        } else {
+            let d = self.revoke_children(cap)?;
+            self.revoke_vm_tree(arch, cap)?;
+            self.vm_kill_cap(cap as u16);
+            d
+        };
+        // Bất biến `check_caps`: không cap nào trỏ object **đã chết**. Cap khác (nếu có) trỏ cùng
+        // object phải chết theo.
         self.vm_kill_orphan_caps();
         Ok(deleted)
     }
@@ -672,6 +683,28 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     /// thi hành (ngữ nghĩa `Machine::flush_pending` của engine cũ, nay `arch` là tham số).
     pub fn flush_pending(&mut self, arch: &mut impl ArchVmOps) -> usize {
         self.vm.vm_flush_pending(arch)
+    }
+
+    /// Rút **toàn bộ** hàng flush vào `out` (không gọi callback) rồi xoá hàng; trả số đã rút.
+    ///
+    /// **`KT-417k`** — cửa này để nền tảng gọi callback **ngoài** vùng găng `with_machine`:
+    /// callback của ảnh kiểm (`Machine::tlb_flush`) lại vào `with_machine`, nên nếu core gọi nó
+    /// **trong** khoá thì tự deadlock (`IrqMcsLock` không re-entrant, D2-238). Hàng đợi tối đa
+    /// `MAX_FLUSHES` (16) nên `out` luôn đủ.
+    pub fn take_flushes(&mut self, out: &mut [FlushRequest]) -> usize {
+        let cap = out.len();
+        let mut n = 0usize;
+        let total = self.vm.vm_drain_flushes(&mut |r| {
+            if n < cap {
+                out[n] = r;
+            }
+            n += 1;
+        });
+        if n > cap {
+            n = cap;
+        }
+        let _ = total;
+        n
     }
 
     /// Rút **toàn bộ** hàng flush qua callback (theo thứ tự) rồi xoá hàng; trả số đã rút —

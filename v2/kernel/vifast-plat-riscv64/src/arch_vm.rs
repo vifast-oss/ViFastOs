@@ -123,13 +123,14 @@ impl KernelRootArchVm {
         if saved == 0 {
             return None;
         }
-        let switched = self.enter_kernel();
+        let _was_kernel = self.enter_kernel();
         let out = f();
-        if switched {
-            self.restore_or_halt();
-        } else if mmu::satp_now() != saved {
-            // `f` đã đổi `satp` mà không trả lại: khôi phục tường minh, hỏng thì halt.
-            self.restore_or_halt();
+        // **`C3a` (review đối kháng)** — khôi phục **đúng `saved`** (giá trị đọc được **lúc
+        // vào**), không phải `self.cur_satp`: `KernelRootArchVm` có thể được dựng ở một mốc khác
+        // (vd. bên trong `with_machine`) nên `cur_satp` không phải trạng thái "như lúc vào";
+        // và nếu `f` ĐÃ đổi `satp` thì chỉ `saved` mới là đích trả lại đúng.
+        if mmu::satp_now() != saved {
+            self.restore_to(saved);
         }
         Some(out)
     }
@@ -154,6 +155,21 @@ impl KernelRootArchVm {
             return false;
         }
         mmu::set_satp_asid(crate::tlb::asid())
+    }
+
+    /// Khôi phục **một giá trị `satp` cụ thể** (dùng cho [`Self::run_on_kernel_root`]: trả lại
+    /// đúng trạng thái lúc vào). Hỏng ⇒ PANIC + dừng, cùng chính sách fail-closed.
+    fn restore_to(&self, satp: u64) {
+        if satp == 0 || mmu::satp_now() == satp {
+            return;
+        }
+        if !write_satp(satp) {
+            vifast_plat_common::Platform::put_str(
+                &Riscv64Virt,
+                "PANIC: KernelRootArchVm khong tra duoc satp luc vao\n",
+            );
+            debug_halt(1)
+        }
     }
 
     /// Khôi phục `cur_satp` (root user của lượt syscall). `false` ⇔ không ghi lại được — đây là

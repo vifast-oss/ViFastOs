@@ -312,3 +312,76 @@ fn thu_hoi_frame_theo_obj_sau_khi_xoa_cap() {
     assert_eq!(m.frame_by_obj(obj), Err(KError::WrongObjectType));
     m.check_objmem().expect("check_objmem sau thu hồi");
 }
+
+/// **`KT-417k`** — `Revoke` cap **trong CNode của tiến trình khác** (đường `CNode.Revoke` của
+/// `invoke`, TAP 20 `capalloc`): revoke cap Frame ở `slot` phải xoá **đúng cây con** (con + cháu)
+/// và trả **2** — số đo này là `MR0` của `Revoke` mà chương trình U-mode đối chiếu (`reply[3]`).
+#[test]
+fn revoke_cap_frame_trong_cnode_tra_dung_so_con() {
+    let (mut m, u, c) = rig();
+    let f = m
+        .retype_vm_cap(&mut Ram, u, ObjType::Frame, 12)
+        .expect("frame");
+    m.put_cap(c, 4, f).expect("cap frame ô 4");
+    // Con (5) + cháu (6) của cap Frame ở ô 4; nhánh khác (7) là con của cap Untyped ô 0.
+    let src4 = SlotRef::new(c, 4);
+    m.copy_rights(src4, SlotRef::new(c, 5), None)
+        .expect("con ô 5");
+    m.copy_rights(SlotRef::new(c, 5), SlotRef::new(c, 6), None)
+        .expect("cháu ô 6");
+    m.copy_rights(SlotRef::new(c, 0), SlotRef::new(c, 7), None)
+        .expect("nhánh khác ô 7");
+    let deleted = m.revoke(c, Some(4)).expect("revoke ô 4");
+    assert_eq!(deleted, 2, "revoke cap Frame phải xoá con (5) + cháu (6)");
+    assert_eq!(m.cap_at(c, 5), Err(KError::SlotEmpty), "con đã chết");
+    assert_eq!(m.cap_at(c, 6), Err(KError::SlotEmpty), "cháu đã chết");
+    assert!(m.cap_at(c, 7).is_ok(), "nhánh khác phải còn");
+}
+
+/// **`KT-417k` (`P0-2`, review đối kháng)** — **hai Untyped sống không được chồng byte arena**:
+/// `[arena_base, +capacity)` rời nhau. Bản đầu của đợt này dựng arena core **trùng đáy** `U0`
+/// (64 KiB trong 96 KiB) mà `check_objmem` vẫn xanh vì luật cũ chỉ soát **trong** từng Untyped —
+/// ca này khoá luật mới (chồng ⇒ đỏ).
+#[test]
+fn hai_untyped_chong_arena_bi_bat() {
+    let (mut m, _u, _c) = rig();
+    // Untyped thứ hai **chồng** nửa sau của Untyped đầu (ARENA..ARENA+64 KiB).
+    m.add_vm_untyped(ARENA + 32 * 1024, 16 * 1024, PA0 + 0x20_0000)
+        .expect("add_vm_untyped chồng");
+    assert_eq!(
+        m.check_objmem(),
+        Err(KError::IllegalOperation),
+        "hai Untyped chồng [base, +capacity) phải đỏ"
+    );
+}
+
+/// **`KT-417k` (`P0-2`)** — ca dương: hai Untyped **rời nhau** vẫn xanh (luật mới không bắt oan).
+#[test]
+fn hai_untyped_roi_nhau_van_xanh() {
+    let (mut m, _u, _c) = rig();
+    m.add_vm_untyped(ARENA + (1 << 20), 4096, PA0 + 0x20_0000)
+        .expect("add_vm_untyped rời");
+    m.check_objmem().expect("hai Untyped rời nhau phải xanh");
+}
+
+/// **`KT-417k` (`C1`, review đối kháng)** — cap **handle** (không slot) chỉ hợp lệ khi **chính là**
+/// `A3.cap` của object VM. Một cap handle **bị quên** (con, không slot, không phải `A3.cap`) phải
+/// làm `check_caps` **đỏ** — bản trước của đợt này **miễn** luật cho mọi cap VM nên cap rò thành
+/// vô hình (trái `§4.2`/`§4.3`).
+#[test]
+fn cap_handle_bi_quen_thi_do() {
+    let (mut m, u, c) = rig();
+    let f = m
+        .retype_vm_cap(&mut Ram, u, ObjType::Frame, 12)
+        .expect("frame");
+    m.put_cap(c, 4, f).expect("cap frame ô 4");
+    m.check_caps()
+        .expect("cap handle hợp lệ (A3.cap) phải xanh");
+    let obj = m.cap_obj(f).expect("obj frame");
+    // Cap **thứ hai** cùng object: con của `f` nhưng **không** nằm trong slot ⇒ "handle bị quên".
+    let _forgotten = m.push_cap(obj, ObjType::Frame, Some(f), 0xf, None);
+    assert!(
+        m.check_caps().is_err(),
+        "cap handle không phải A3.cap phải làm check_caps đỏ"
+    );
+}

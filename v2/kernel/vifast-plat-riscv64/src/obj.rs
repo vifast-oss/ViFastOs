@@ -153,6 +153,13 @@ pub fn machine() -> &'static mut Machine<PhysmapMem> {
 /// dở); thông điệp ổn định để runner đỏ.
 pub fn init() -> ObjReport {
     let base = arena_base();
+    // **`KT-417k`** — object layer **bắt buộc** chạy sau `core_bridge::init` (một cây Cap/MDB):
+    // thiếu bước đó thì `Machine` chỉ là `.bss` zero (release không còn `debug_assert`) và
+    // `check_objmem` sẽ đỏ với lỗi khó đọc. Fail-closed ngay tại cửa với thông điệp hành động được
+    // — đúng thứ tự mà `main.rs`/`ktest.rs`/các ảnh U-mode đang dựng.
+    if !core_bridge::is_initialized() {
+        panic!("obj: init phai sau core_bridge::init (KT-417k)");
+    }
     // **`KT-417k` (`D2-268` mục 2)** — object layer là **một** cây Cap/MDB của
     // [`vifast_core::Machine`]: hai Untyped boot (`U0` 96 KiB arena + cửa sổ PA căn 2 MiB, `U1`
     // 4 KiB + cửa sổ căn 1 GiB — D2-66) được dựng bằng `add_vm_untyped`, nên `retype_vm_cap`
@@ -192,8 +199,8 @@ pub fn init() -> ObjReport {
             && m.write_phys_u64(&mut arch, probe, 0)
             && m.read_phys_u64(&arch, probe) == Some(0);
         // TAP/log cần: object layer dựng xong phải sạch (không object mồ côi, byte khớp).
-        if m.check_objmem().is_err() {
-            panic!("obj: check_objmem sau init that bai");
+        if let Err(e) = m.check_objmem() {
+            panic!("obj: check_objmem sau init that bai: {:?}", e);
         }
         (u0, u1, physmap_ok)
     });

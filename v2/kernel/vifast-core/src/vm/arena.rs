@@ -187,6 +187,34 @@ impl Untyped {
         Some(start)
     }
 
+    /// Cấp block **chỉ ở watermark** (không tái dùng hole) — ngữ nghĩa `Region::alloc` của
+    /// sổ byte cũ (`KT-417k`): mọi byte đã cấp đều **tiêu thật**, `untyped_used` tăng đúng
+    /// `len` như TAP 56 của `KT-417k` đo. Hole vẫn được ghi (byte đệm căn lề) nhưng **không**
+    /// cấp lại — đúng `Σ live + Σ hole == bump` của `check_objmem`.
+    pub(crate) fn alloc_top(&mut self, len: u32, align: u32) -> Option<u32> {
+        if len == 0 || align == 0 || !align.is_power_of_two() || align > PAGE_TABLE_BYTES {
+            return None;
+        }
+        let start = align_up_u32(self.bump, align)?;
+        if start as u64 + len as u64 > self.capacity as u64 {
+            return None;
+        }
+        if start > self.bump
+            && !Self::insert(
+                &mut self.holes,
+                &mut self.n_holes,
+                Hole {
+                    off: self.bump,
+                    len: start - self.bump,
+                },
+            )
+        {
+            return None;
+        }
+        self.bump = start + len;
+        Some(start)
+    }
+
     /// Trả block về arena (hole + merge + rewind).
     pub(crate) fn free(&mut self, off: u32, len: u32) -> bool {
         if len == 0 {

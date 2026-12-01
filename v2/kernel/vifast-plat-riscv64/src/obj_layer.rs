@@ -346,7 +346,15 @@ impl ObjectLayer {
     }
 
     /// Rút **toàn bộ** hàng flush qua callback rồi xoá hàng (ngữ nghĩa `drain_flushes` cũ).
-    pub fn drain_flushes(&self, f: impl FnMut(FlushRequest)) -> usize {
-        core_bridge::with_machine(|m| m.drain_flushes(f))
+    pub fn drain_flushes(&self, mut f: impl FnMut(FlushRequest)) -> usize {
+        // **`KT-417k`** — rút hàng đợi **trong** khoá rồi gọi callback **sau** khi nhả khoá:
+        // callback của TAP 59 gọi `core_bridge::with_machine(|m| m.tlb_flush(..))`, nên gọi nó
+        // trong khoá là **tự deadlock** (`IrqMcsLock` không re-entrant, D2-238).
+        let mut buf = [FlushRequest::All; 16];
+        let n = core_bridge::with_machine(|m| m.take_flushes(&mut buf));
+        for req in buf.iter().take(n) {
+            f(*req);
+        }
+        n
     }
 }

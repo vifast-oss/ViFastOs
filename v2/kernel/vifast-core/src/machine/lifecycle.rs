@@ -402,6 +402,15 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             c.set_alive(false);
             c.set_parent(None);
         }
+        // **`KT-417k`** — cap chết thì A3 của object VM không được trỏ nó nữa (`check_objmem`
+        // đỏ `IllegalOperation` nếu A3 trỏ cap đã chết). Trước bản vá, `delete` chỉ xoá cap +
+        // slot, còn `VmObjMeta.cap` giữ id cũ — lộ ra khi object layer dùng chung cây core.
+        if matches!(
+            cap_ty,
+            ObjType::Frame | ObjType::PageTable | ObjType::VSpace
+        ) {
+            self.vm_clear_primary_cap(cap_obj, cap);
+        }
         // **KT-63** — cap Reply bị xoá ⇒ caller đang `BlockedOnReply` được đánh thức
         // `Cancelled` + `Ready` (D2-53 Q8, như `Machine::delete` của sim); waiter Recv còn giữ
         // cap Reply **đã chết** được coi như "không cấp Reply" (Q7b) thay vì lỗi cứng.

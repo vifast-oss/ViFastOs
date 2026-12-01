@@ -183,7 +183,7 @@ pub fn run() -> ! {
     let _mmu = mmu_init();
     let _tlb = vifast_plat_riscv64::tlb::init();
     let core = vifast_plat_riscv64::core_bridge::init(
-        vifast_plat_riscv64::obj::arena_base(),
+        vifast_plat_riscv64::core_bridge::arena_base(),
         vifast_plat_riscv64::core_bridge::CORE_ARENA_BYTES,
     );
     let obj = vifast_plat_riscv64::obj::init();
@@ -366,17 +366,7 @@ pub fn run() -> ! {
 
     // ------------------------------------------------ TAP 3: exec A→B giữ pid/cspace
     let cspace_before = core_bridge::with_machine(|m| m.tcb_info_obj(rig.tcb).ok());
-    let step1 = core_bridge::with_machine(|m| {
-        exec::exec(
-            m,
-            &table,
-            &mut loaded,
-            PID,
-            "/b",
-            obj.untyped0,
-            rig.tcb_slot,
-        )
-    });
+    let step1 = exec::exec(&table, &mut loaded, PID, "/b", obj.untyped0, rig.tcb_slot);
     let cspace_after = core_bridge::with_machine(|m| m.tcb_info_obj(rig.tcb).ok());
     let exit_b = run_once(&loaded);
     let cspace_same =
@@ -454,17 +444,7 @@ pub fn run() -> ! {
         .iter()
         .enumerate()
     {
-        let step = core_bridge::with_machine(|m| {
-            exec::exec(
-                m,
-                &table,
-                &mut loaded,
-                PID,
-                path,
-                obj.untyped0,
-                rig.tcb_slot,
-            )
-        });
+        let step = exec::exec(&table, &mut loaded, PID, path, obj.untyped0, rig.tcb_slot);
         match step {
             Ok(report) => {
                 chain_execs += 1;
@@ -551,30 +531,16 @@ pub fn run() -> ! {
     let vspace_before = loaded.vspace;
     let entry_before = loaded.entry;
     let execs_before = exec::exec_total();
-    let bad_path = core_bridge::with_machine(|m| {
-        exec::exec(
-            m,
-            &table,
-            &mut loaded,
-            PID,
-            "/khong-co",
-            obj.untyped0,
-            rig.tcb_slot,
-        )
-    })
+    let bad_path = exec::exec(
+        &table,
+        &mut loaded,
+        PID,
+        "/khong-co",
+        obj.untyped0,
+        rig.tcb_slot,
+    )
     .err();
-    let bad_elf = core_bridge::with_machine(|m| {
-        exec::exec(
-            m,
-            &table,
-            &mut loaded,
-            PID,
-            "/bad",
-            obj.untyped0,
-            rig.tcb_slot,
-        )
-    })
-    .err();
+    let bad_elf = exec::exec(&table, &mut loaded, PID, "/bad", obj.untyped0, rig.tcb_slot).err();
     let after_bad = exec::counts();
     let atomic_ok = bad_path == Some(exec::ExecError::NotFound)
         && bad_elf
@@ -620,17 +586,7 @@ pub fn run() -> ! {
     }
 
     // ------------------------------------------------ TAP 6: TLS reset sau exec + SetTls lại
-    let to_d = core_bridge::with_machine(|m| {
-        exec::exec(
-            m,
-            &table,
-            &mut loaded,
-            PID,
-            "/d",
-            obj.untyped0,
-            rig.tcb_slot,
-        )
-    });
+    let to_d = exec::exec(&table, &mut loaded, PID, "/d", obj.untyped0, rig.tcb_slot);
     let tls_after_exec = core_bridge::with_machine(|m| m.tcb_tls(rig.tcb).ok());
     let exit_d = run_once(&loaded);
     let observed_reset = user::tls_observed();

@@ -122,39 +122,60 @@ const ERR_EMPTY: u64 = 7;
 /// `cur` là ảnh hiện tại của **ô shell** (`pid`), `tf` là trapframe sẽ chạy tiếp: thành công ⇒
 /// trapframe được thay bằng entry/`sp` của ảnh mới (mọi thanh ghi khác = 0, TLS = 0 — đúng hợp
 /// đồng `exec` của `KT-74`). `fs` là FS đã mount của ảnh sản phẩm (`None` ⇔ ảnh không FS).
-#[allow(clippy::too_many_arguments)]
-pub fn service(
-    m: &mut Machine,
-    rig: &ExecRig,
-    tcb_k: ObjId,
-    cur: &mut LoadedInit,
-    pid: usize,
-    tcb: SlotRef,
-    tf: &mut TrapFrame,
-    untyped: CapId,
-    reply: SlotRef,
-    fs: FsArg<'_>,
-) -> Outcome {
+/// Bước 1 của một lượt phục vụ — chạy **trong** vùng găng `core_bridge::with_machine`.
+///
+/// **`KT-417k` (`P0-1`, review đối kháng)**: `exec` **không** được chạy trong khoá (nó tự lấy
+/// khoá của object layer/core ⇒ lồng khoá = deadlock, và `exec.rs:220-226` đã chốt điều đó).
+/// Nên `poll` chỉ **nhận + kiểm dạng + giải mã đường dẫn**, còn đọc FS và gọi
+/// [`vifast_plat_riscv64::exec::exec_bytes`] nằm ở [`run`] — hàm này **không** giữ khoá.
+pub enum Poll {
+    /// Endpoint rỗng — vòng sau thử lại.
+    Empty,
+    /// Yêu cầu sai dạng/không phục vụ được: lỗi **đã** trả cho shell, mang mã lỗi.
+    Replied(u64),
+    /// Lỗi IPC nội bộ (không trả lời được).
+    Error,
+    /// Yêu cầu hợp lệ: cần `run` **ngoài** khoá.
+    Run {
+        /// Đường dẫn đã giải mã (đệm **0** phần dư).
+        path: [u8; MAX_PATH],
+        /// Số byte có nghĩa của `path`.
+        path_len: u8,
+    },
+}
+
+/// Rút **một** yêu cầu `run` đang chờ trên `EP_EXEC` (không chặn), kiểm dạng rồi giải mã
+/// đường dẫn; **không** `exec` (xem [`Poll`]).
+pub fn poll(m: &mut Machine, rig: &ExecRig, tcb_k: ObjId, reply: SlotRef) -> Poll {
     // 1) Nhận yêu cầu (không chặn: endpoint rỗng ⇒ `Busy` ⇒ `Empty`).
     let request = match m.nb_recv(tcb_k, rig.ep) {
         Ok(Some(request)) => request,
-        Ok(None) | Err(_) => return Outcome::Empty,
+        Ok(None) | Err(_) => return Poll::Empty,
     };
     let label = u64::from(request.info.label());
     // 2) Kiểm **dạng** yêu cầu trước mọi thao tác (không nửa vời): label đúng + độ dài 1..=16.
     let head = request.words().first().copied().unwrap_or(0);
     let len = (head & 0xff) as usize;
     if label != EXEC_REQ {
-        return reply_error(m, tcb_k, reply, 15);
+        return Poll::Replied(match reply_error(m, tcb_k, reply, 15) {
+            Outcome::Failed(code) => code,
+            _ => 0,
+        });
     }
     if len == 0 || len > MAX_PATH {
-        return reply_error(m, tcb_k, reply, 8);
+        return Poll::Replied(match reply_error(m, tcb_k, reply, 8) {
+            Outcome::Failed(code) => code,
+            _ => 0,
+        });
     }
     // Shell đặt `length` = số MR **có nghĩa** (1..=4): `/u1a.elf` (7 B) vừa đúng MR0 nên
     // `length=1`; `/hello.elf` (10 B) cần thêm MR1 nên `length=2`. Chỉ đòi **>=1** (MR0 mang
     // `len` + 7 byte đầu); đòi 2 sẽ từ chối mọi đường dẫn ≤7 B (đo được: err=10 cho `/u1a.elf`).
     if request.info.length() < 1 {
-        return reply_error(m, tcb_k, reply, 10);
+        return Poll::Replied(match reply_error(m, tcb_k, reply, 10) {
+            Outcome::Failed(code) => code,
+            _ => 0,
+        });
     }
     // 3) Giải mã đường dẫn từ MR0 (8 B thấp ở byte cao) + MR1.
     let mut path = [0u8; MAX_PATH];
@@ -169,42 +190,82 @@ pub fn service(
             (mr1 >> ((index - 7) * 8)) as u8
         };
     }
-    let Ok(path_str) = core::str::from_utf8(&path[..len]) else {
-        return reply_error(m, tcb_k, reply, 9);
-    };
-    // 4) KT-347: đọc **cả tệp** ELF từ FS (kernel-mediated; không phải op IPC 24 B/lần).
-    //    Ảnh `product-exec` **không** FS: không có bảng nhúng để rơi về ⇒ fail-closed có mã.
+    if core::str::from_utf8(&path[..len]).is_err() {
+        return Poll::Replied(match reply_error(m, tcb_k, reply, 9) {
+            Outcome::Failed(code) => code,
+            _ => 0,
+        });
+    }
+    // 4) Ảnh `product-exec` **không** FS: không có bảng nhúng để rơi về ⇒ fail-closed có mã.
     #[cfg(not(feature = "product-fs"))]
     {
-        let _ = (fs, path_str);
-        return reply_error(m, tcb_k, reply, ERR_NO_FS);
+        return Poll::Replied(match reply_error(m, tcb_k, reply, ERR_NO_FS) {
+            Outcome::Failed(code) => code,
+            _ => 0,
+        });
+    }
+    #[cfg(feature = "product-fs")]
+    {
+        Poll::Run {
+            path,
+            path_len: len as u8,
+        }
+    }
+}
+
+/// Bước 2 — **ngoài** vùng găng: đọc ELF từ FS rồi `exec` (nguyên tử, hợp đồng `KT-74`), và
+/// cập nhật trapframe của lần chạy kế tiếp khi thành công.
+#[allow(clippy::too_many_arguments)]
+pub fn run(
+    path: &[u8; MAX_PATH],
+    path_len: u8,
+    fs: FsArg<'_>,
+    cur: &mut LoadedInit,
+    pid: usize,
+    untyped: CapId,
+    tcb: SlotRef,
+    tf: &mut TrapFrame,
+    tcb_k: ObjId,
+    reply: SlotRef,
+) -> Outcome {
+    let len = usize::from(path_len);
+    let path = &path[..len];
+    let Ok(path_str) = core::str::from_utf8(path) else {
+        return reply_outside(tcb_k, reply, 9);
+    };
+    #[cfg(not(feature = "product-fs"))]
+    {
+        let _ = (fs, path_str, cur, pid, untyped, tcb, tf, ERR_NO_FS);
+        return reply_outside(tcb_k, reply, ERR_NO_FS);
     }
     #[cfg(feature = "product-fs")]
     {
         let Some(fs) = fs else {
-            return reply_error(m, tcb_k, reply, ERR_NO_FS);
+            return reply_outside(tcb_k, reply, ERR_NO_FS);
         };
         let buf = ELF_BUF.borrow_mut();
         let bytes = match read_file(fs, path_str.as_bytes(), &mut buf[..]) {
-            Ok(0) => return reply_error(m, tcb_k, reply, ERR_EMPTY),
+            Ok(0) => return reply_outside(tcb_k, reply, ERR_EMPTY),
             Ok(bytes) => bytes,
-            Err(FsError::NotFound) => return reply_error(m, tcb_k, reply, 2),
-            Err(FsError::Invalid) => return reply_error(m, tcb_k, reply, 21),
-            Err(FsError::IsDir) => return reply_error(m, tcb_k, reply, 22),
-            Err(_) => return reply_error(m, tcb_k, reply, 23),
+            Err(FsError::NotFound) => return reply_outside(tcb_k, reply, 2),
+            Err(FsError::Invalid) => return reply_outside(tcb_k, reply, 21),
+            Err(FsError::IsDir) => return reply_outside(tcb_k, reply, 22),
+            Err(_) => return reply_outside(tcb_k, reply, ERR_READ),
         };
         // 5) `exec` **nguyên tử** — lỗi ⇒ ảnh cũ nguyên vẹn (hợp đồng `KT-74`).
-        match exec::exec_bytes(m, &buf[..bytes], cur, pid, untyped, tcb) {
+        match exec::exec_bytes(&buf[..bytes], cur, pid, untyped, tcb) {
             Ok(report) => {
                 // 6) Trapframe của **lần chạy kế tiếp** = ảnh mới: `sepc = e_entry`, `sp` đỉnh
                 //    stack user, mọi thanh ghi khác 0 (không rò ngữ cảnh cũ); TLS đã reset.
                 *tf = TrapFrame::zeroed();
                 tf.x[REG_SP] = USER_STACK_TOP;
                 tf.sepc = report.new_entry;
+                let mut shown = [0u8; MAX_PATH];
+                shown[..len].copy_from_slice(path);
                 Outcome::Executed(Executed {
                     report,
-                    path,
-                    path_len: len as u8,
+                    path: shown,
+                    path_len,
                     bytes,
                 })
             }
@@ -213,10 +274,15 @@ pub fn service(
                     ExecError::NotFound => 2,
                     ExecError::Load(_) => 3,
                 };
-                reply_error(m, tcb_k, reply, code)
+                reply_outside(tcb_k, reply, code)
             }
         }
     }
+}
+
+/// Trả `EXEC_REPLY(err)` từ **ngoài** vùng găng (một lượt khoá riêng, không lồng).
+fn reply_outside(tcb_k: ObjId, reply: SlotRef, code: u64) -> Outcome {
+    vifast_plat_riscv64::core_bridge::with_machine(|m| reply_error(m, tcb_k, reply, code))
 }
 
 /// Trả `EXEC_REPLY(err)` cho shell trên endpoint reply của procsrv (`EP_REPLY`, slot 4) — shell

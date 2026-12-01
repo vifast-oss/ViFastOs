@@ -158,7 +158,9 @@ pub fn resolve(core_obj: ObjId) -> Option<(CapId, u64, u8)> {
     // duy nhất (0 `foreign_key`). Cap trả về là cap **gốc** của chính object đó (cùng object ⇒
     // cùng PA/size/mapping counts), nên chỗ dùng cũ không phải biết cây đã đổi chủ.
     let (pa, bits) = core_bridge::with_machine(|m| m.frame_by_obj(core_obj).ok())?;
-    let cap = core_bridge::with_machine(|m| m.root_cap(core_obj));
+    // **`KT-417k`** — trả **cap chính (A3) đang sống** của Frame, **không** sinh cap gốc mới:
+    // cap mới sẽ làm `release` thấy "còn cap" và từ chối thu hồi (TAP 63 `released=1`).
+    let cap = core_bridge::with_machine(|m| m.frame_primary_cap(core_obj).ok())?;
     Some((cap, pa, bits))
 }
 

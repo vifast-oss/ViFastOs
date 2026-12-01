@@ -116,7 +116,7 @@ pub extern "C" fn rust_main() -> ! {
     // **`KT-417k`** — core `no_std` phải `init` **trước** object layer: Untyped boot của
     // Frame/PageTable/VSpace nay là Untyped **VM** của chính cây core (`add_vm_untyped`).
     let core = vifast_plat_riscv64::core_bridge::init(
-        vifast_plat_riscv64::obj::arena_base(),
+        vifast_plat_riscv64::core_bridge::arena_base(),
         vifast_plat_riscv64::core_bridge::CORE_ARENA_BYTES,
     );
     let obj = vifast_plat_riscv64::obj::init();

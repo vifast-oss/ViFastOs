@@ -239,9 +239,18 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         }
     }
 
-    /// Một cap gốc: Untyped ⇒ teardown VM **trước** rồi `revoke_children` (giữ cap gốc — §4.2);
-    /// VSpace/Frame/PageTable ⇒ `revoke_children` (cap con chết theo) rồi mới trả object + giết
-    /// cap gốc (cap còn sống **không** bao giờ trỏ object chết — bất biến `check_caps`).
+    /// Một cap gốc khi `CNode.Revoke`:
+    ///
+    /// - **Untyped** ⇒ `revoke_vm_tree` (teardown VSpace/PT/Frame của cả cây) rồi
+    ///   `revoke_children` — **giữ cap gốc** (`§4.2`, `KT-417h`).
+    /// - **Frame/PageTable/VSpace** ⇒ **chỉ** `revoke_children`: giữ cap gốc **và** object.
+    ///
+    /// **`KT-417k`** — bản `KT-417j` của nhánh thứ hai còn `revoke_vm_tree` + `vm_kill_cap(root)`,
+    /// tức `Revoke` **giết luôn cap gốc**. Điều đó **lệch** đường mô hình (`Machine::revoke`, chỉ
+    /// xoá cây con) và làm hỏng chương trình KT-68 (`capa_client`: `Revoke(slot)` rồi
+    /// `Delete(slot)` phải trả `0`, đo được `SlotEmpty` trước bản vá ⇒ TAP 20–24 đỏ). Ngữ nghĩa
+    /// đúng: `Revoke` = cấp con; teardown object thuộc `Delete` cap **cuối** /
+    /// `revoke_cap_with_vm` của nền tảng (D2-83), không thuộc `Revoke`.
     pub(super) fn revoke_one_with_vm(
         &mut self,
         arch: &mut impl ArchVmOps,
@@ -251,6 +260,27 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         if root_ty == ObjType::Untyped {
             self.revoke_vm_tree(arch, root)?;
             return self.revoke_children(root);
+        }
+        if root_ty == ObjType::Frame {
+            // **`KT-417k`** — riêng **Frame**: `CNode.Revoke` chỉ xoá **cây con**, giữ cap gốc +
+            // Frame (như `Machine::revoke` đường mô hình). Chương trình KT-68 dựa vào đúng ngữ
+            // nghĩa này (`Revoke(slot)` rồi `Delete(slot)` phải trả `0`); Frame không cần
+            // `arch` để giải phóng nên không có lý do teardown ở đây (`Delete` cap cuối /
+            // `revoke_cap_with_vm` của nền tảng mới trả object — D2-83).
+            return self.revoke_children(root);
+        }
+        // **VSpace/PageTable**: teardown **cần arch** (trả bảng trang) ⇒ thực hiện ngay tại
+        // `Revoke`, rồi giết cap gốc — đúng `F4`/`KT-417h` (`teardown_vspace_khong_double_free`).
+        //
+        // **`C3` (review đối kháng) — NGUYÊN TỬ**: kiểm **khả năng teardown** (hàng flush cho
+        // `sfence` của VSpace) **trước** khi xoá bất kỳ cap con nào; nếu để `revoke_children`
+        // chạy trước thì một `NotEnoughMemory` ở `revoke_vm_tree` để lại cây đã mất con mà cap
+        // gốc vẫn sống (nửa vời). `revoke_vm_tree` giữ nguyên kiểm của nó (fail-closed lần hai).
+        if root_ty == ObjType::VSpace
+            && self.vmo_alive(self.object_index(self.cap(root)?.obj)?)
+            && self.vm.vm_flushes() + 1 > self.vm.vm_flush_capacity()
+        {
+            return Err(KError::NotEnoughMemory);
         }
         let deleted = self.revoke_children(root)?;
         self.revoke_vm_tree(arch, root)?;
@@ -566,6 +596,67 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
 
     // ======================================================================= Bất biến (soát)
 
+    /// **`KT-417k`** — cap "chính" (A3) của `obj` **vừa chết** ⇒ xoá liên kết (`CAP_NONE`), giữ bất
+    /// biến `check_objmem` "A3 không bao giờ trỏ cap đã chết". Gọi từ `Machine::delete` cho **ba**
+    /// loại VM (Frame/PageTable/VSpace); loại khác không có A3 nên rỗng.
+    pub(crate) fn vm_clear_primary_cap(&mut self, obj: ObjId, cap: CapId) {
+        let Ok(idx) = usize::try_from(obj.saturating_sub(1)) else {
+            return;
+        };
+        if obj == 0 || !self.vmo_alive(idx) {
+            return;
+        }
+        if !matches!(
+            self.objects[idx].ty,
+            ObjType::Frame | ObjType::PageTable | ObjType::VSpace
+        ) {
+            return;
+        }
+        let mut a3 = self.vm_a3(idx);
+        if a3.cap != CAP_NONE && u32::from(a3.cap) == cap {
+            a3.cap = CAP_NONE;
+            self.vm.vm_set_meta(idx, a3);
+        }
+    }
+
+    /// **`KT-417k` (`C1`, review đối kháng)** — cap **handle** hợp lệ của `obj` (nếu có): cap VM
+    /// **không nằm trong slot** chỉ được tồn tại khi nó **chính là** `A3.cap` của object — một
+    /// nguồn duy nhất là bảng `vm` meta. `check_caps` dùng cửa này thay cho việc **miễn** luật
+    /// "cap con phải nằm trong slot" (bản trước của đợt này đã miễn ⇒ cap handle rò thành vô
+    /// hình, trái `§4.2`/`§4.3`).
+    pub(crate) fn vm_primary_cap(&self, obj: ObjId) -> Option<CapId> {
+        let idx = usize::try_from(obj).ok()?.checked_sub(1)?;
+        if !self.vmo_alive(idx) {
+            return None;
+        }
+        if !matches!(
+            self.objects[idx].ty,
+            ObjType::Frame | ObjType::PageTable | ObjType::VSpace
+        ) {
+            return None;
+        }
+        let a3 = self.vm_a3(idx);
+        if a3.cap == CAP_NONE {
+            return None;
+        }
+        Some(u32::from(a3.cap))
+    }
+
+    /// Cap "chính" (A3) **còn sống** của Frame `obj` — `KT-417k`: `mem_bridge::resolve` dùng để
+    /// **không** sinh thêm cap gốc (sinh thêm thì `release` thấy cap sống và từ chối thu hồi).
+    pub fn frame_primary_cap(&self, obj: ObjId) -> Result<CapId, KError> {
+        let idx = self.vm_frame_index_by_obj(obj)?;
+        let a3 = self.vm_a3(idx);
+        if a3.cap == CAP_NONE {
+            return Err(KError::InvalidCapability);
+        }
+        let cap = u32::from(a3.cap);
+        if !self.cap(cap)?.alive() {
+            return Err(KError::InvalidCapability);
+        }
+        Ok(cap)
+    }
+
     /// `(pa, size_bits)` của **Frame** có danh tính object `obj` — cửa hẹp cho đường sản phẩm chỉ
     /// có [`ObjId`] trong tay (`KT-417k`: `mem_bridge::resolve` thay `foreign_key`).
     ///
@@ -698,6 +789,43 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 }
             }
             i += 1;
+        }
+        // **`KT-417k` (`P0-2`, review đối kháng)** — **hai Untyped sống không được chồng
+        // byte**: hai vùng `[arena_base, +capacity)` phải **rời nhau**. Bản đầu của đợt này cho
+        // `core_bridge::init(obj::arena_base(), 64 KiB)` trong khi `obj::init()` đặt `U0` cũng
+        // tại `arena_base()` (96 KiB) ⇒ hai `Region` chồng nhau mà `check_objmem` vẫn xanh, vì
+        // luật cũ chỉ soát **trong** từng Untyped. Luật này bắt đúng lỗi đó (và mọi lần dựng
+        // Untyped chồng về sau). O(n²) trên object sống, 0 mảng phụ.
+        {
+            let mut i = 0usize;
+            while i < self.n_objects {
+                if !self.objects[i].alive || self.objects[i].ty != ObjType::Untyped {
+                    i += 1;
+                    continue;
+                }
+                let Some(ri) = self.objects[i].region else {
+                    return Err(KError::IllegalOperation);
+                };
+                let a = self.regions[usize::from(ri)];
+                let a0 = a.base;
+                let a1 = a.base + a.capacity as u64;
+                let mut j = i + 1;
+                while j < self.n_objects {
+                    if self.objects[j].alive && self.objects[j].ty == ObjType::Untyped {
+                        let Some(rj) = self.objects[j].region else {
+                            return Err(KError::IllegalOperation);
+                        };
+                        let b = self.regions[usize::from(rj)];
+                        let b0 = b.base;
+                        let b1 = b.base + b.capacity as u64;
+                        if a0 < b1 && b0 < a1 {
+                            return Err(KError::IllegalOperation);
+                        }
+                    }
+                    j += 1;
+                }
+                i += 1;
+            }
         }
         // Mọi mapping sống: VSpace/Frame sống, cờ hợp lệ, W^X; đếm của Frame khớp mapping.
         let mut k = 0usize;
@@ -1017,7 +1145,9 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         };
         let len32 = u32::try_from(len).ok()?;
         let align32 = u32::try_from(align).ok()?;
-        let off = self.vm.vm_untyped_alloc(usize::from(u), len32, align32)?;
+        let off = self
+            .vm
+            .vm_untyped_alloc_top(usize::from(u), len32, align32)?;
         self.vm_mirror_region(u_obj, off, len32);
         usize::try_from(off).ok()
     }
@@ -1193,7 +1323,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         }
         let off = self
             .vm
-            .vm_untyped_alloc(u as usize, PAGE_TABLE_BYTES, PAGE_TABLE_BYTES)
+            .vm_untyped_alloc_top(u as usize, PAGE_TABLE_BYTES, PAGE_TABLE_BYTES)
             .ok_or(KError::NotEnoughMemory)?;
         let Some(base) = self.vm.vm_untyped_arena_base(u as usize) else {
             return Err(KError::NotEnoughMemory);

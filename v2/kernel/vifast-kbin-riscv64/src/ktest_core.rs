@@ -394,7 +394,7 @@ pub fn core_phase() -> usize {
     // D2-83: object layer **vẫn** là chủ sở hữu Frame/PageTable/VSpace; `init` cho report +
     // cap Untyped để TAP 51 chứng minh VM sống ở đó, không nhân đôi chủ sở hữu.
     let report = core_bridge::init(
-        vifast_plat_riscv64::obj::arena_base(),
+        vifast_plat_riscv64::core_bridge::arena_base(),
         core_bridge::CORE_ARENA_BYTES,
     );
     let obj = aobj::init();

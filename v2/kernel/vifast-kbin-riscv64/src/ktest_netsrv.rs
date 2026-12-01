@@ -466,7 +466,7 @@ pub fn run() -> ! {
 
     // ------------------------------------------------ 1) core + U-mode
     let core = vifast_plat_riscv64::core_bridge::init(
-        vifast_plat_riscv64::obj::arena_base(),
+        vifast_plat_riscv64::core_bridge::arena_base(),
         vifast_plat_riscv64::core_bridge::CORE_ARENA_BYTES,
     );
     let obj = vifast_plat_riscv64::obj::init();

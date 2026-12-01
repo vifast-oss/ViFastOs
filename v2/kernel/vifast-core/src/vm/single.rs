@@ -256,7 +256,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         }
         let off = self
             .vm
-            .vm_untyped_alloc(u as usize, PAGE_TABLE_BYTES, PAGE_TABLE_BYTES)
+            .vm_untyped_alloc_top(u as usize, PAGE_TABLE_BYTES, PAGE_TABLE_BYTES)
             .ok_or(KError::NotEnoughMemory)?;
         let base = self
             .vm
@@ -319,7 +319,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         let asid = self.vm_free_asid()?;
         let off = self
             .vm
-            .vm_untyped_alloc(u as usize, PAGE_TABLE_BYTES, PAGE_TABLE_BYTES)
+            .vm_untyped_alloc_top(u as usize, PAGE_TABLE_BYTES, PAGE_TABLE_BYTES)
             .ok_or(KError::NotEnoughMemory)?;
         let base = self
             .vm
@@ -491,10 +491,11 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 return Err(KError::NotEnoughMemory);
             };
             while n_block < missing {
-                let Some(off) =
-                    self.vm
-                        .vm_untyped_alloc(table_u as usize, PAGE_TABLE_BYTES, PAGE_TABLE_BYTES)
-                else {
+                let Some(off) = self.vm.vm_untyped_alloc_top(
+                    table_u as usize,
+                    PAGE_TABLE_BYTES,
+                    PAGE_TABLE_BYTES,
+                ) else {
                     self.vm_release_blocks(table_u, &block_off, n_block);
                     return Err(KError::NotEnoughMemory);
                 };

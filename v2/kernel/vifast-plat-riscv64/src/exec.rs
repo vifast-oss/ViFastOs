@@ -32,8 +32,7 @@
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use vifast_core::vm::ObjCounts;
-use vifast_core::CapId;
-use vifast_core::{Machine, SlotRef};
+use vifast_core::{CapId, SlotRef};
 
 use crate::init_pages::{release_with, LoadedInit};
 use crate::obj as aobj;
@@ -216,10 +215,11 @@ pub fn exec_total() -> u32 {
 ///
 /// `untyped` là cap Untyped cấp Frame/PageTable/VSpace (cùng nguồn với lần nạp đầu).
 ///
-/// `m` là core `Machine` (caller đang giữ lock của `core_bridge`) — **không** gọi
-/// `with_machine` ở đây: lồng lock là deadlock (đo được ở lần boot đầu của `ktest-exec`).
+/// **`KT-417k`** — **không** nhận `&mut Machine`: mọi bước dùng object layer/core đều tự lấy
+/// khoá **tuần tự** (`with_machine`/`aobj::layer()`), nên hàm này **phải** gọi từ **ngoài**
+/// `with_machine` — gọi trong khoá là **deadlock** (`IrqMcsLock` không re-entrant; đo được ở lần
+/// boot đầu của `ktest-exec` trước bản vá này).
 pub fn exec(
-    m: &mut Machine,
     table: &ImageTable,
     cur: &mut LoadedInit,
     pid: usize,
@@ -229,7 +229,7 @@ pub fn exec(
 ) -> Result<ExecReport, ExecError> {
     // (1) Tra path **trước** mọi thao tác — đây là phần "không nửa vời" rẻ nhất.
     let image = table.find(path).ok_or(ExecError::NotFound)?;
-    exec_bytes(m, image.bytes, cur, pid, untyped, tcb)
+    exec_bytes(image.bytes, cur, pid, untyped, tcb)
 }
 
 /// **KT-347** — `exec` trên **byte ELF** đọc từ FS (thay bảng ảnh nhúng của [`exec`]).
@@ -238,7 +238,6 @@ pub fn exec(
 /// tệp vào buffer (API `proc_fs::read_file`) rồi truyền lát cắt. `bytes` **không** cần `'static`
 /// (buffer scratch của kernel), nên không phải nhúng ELF vào ảnh.
 pub fn exec_bytes(
-    m: &mut Machine,
     bytes: &[u8],
     cur: &mut LoadedInit,
     pid: usize,
@@ -262,7 +261,8 @@ pub fn exec_bytes(
     };
     // (3) TLS reset — `exec` tạo **ngữ cảnh mới**, TLS cũ không được rò sang ảnh mới. TCB core
     //     không có (ảnh không dựng core) thì bỏ qua: phần ảnh vẫn đúng, TLS coi như chưa đặt.
-    let _ = m.tcb_set_tls(tcb, 0);
+    //     **`KT-417k`**: một lượt khoá **riêng** (không lồng) — caller không còn giữ `&mut Machine`.
+    let _ = crate::core_bridge::with_machine(|m| m.tcb_set_tls(tcb, 0));
     // (4) Giải phóng ảnh cũ **sau khi** ảnh mới đã nạp xong (cùng `m` đang giữ — D2-83).
     let freed_frames = release_with(aobj::layer(), cur.vspace, &cur.pages);
     // (5) Hoán đổi.
