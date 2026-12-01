@@ -38,6 +38,8 @@ struct FakeEnv {
     ops: [Option<LineOp>; 8],
     n_ops: usize,
     lines: u16,
+    /// `true` ⇔ hook `irq_line_set` trả lỗi (ca âm "hook nền tảng lỗi", `KT-419-fix`).
+    fail: bool,
 }
 
 impl FakeEnv {
@@ -46,6 +48,7 @@ impl FakeEnv {
             ops: [None; 8],
             n_ops: 0,
             lines,
+            fail: false,
         }
     }
 
@@ -85,6 +88,10 @@ impl SyscallEnv for FakeEnv {
         if self.n_ops < self.ops.len() {
             self.ops[self.n_ops] = Some(LineOp { line, enabled });
             self.n_ops += 1;
+        }
+        if self.fail {
+            // Vẫn ghi nhận lượt gọi để test kiểm "đã thử", rồi trả lỗi ABI.
+            return Err(KError::IllegalOperation.id() as u64);
         }
         Ok(())
     }
@@ -468,6 +475,188 @@ fn check_notifications_bat_hai_chu() {
         std::format!("{e:?}").contains("hai noi"),
         "lỗi phải nêu bind hai nơi, nhận {e:?}"
     );
+}
+
+/// **`KT-419-fix`** (review W8h-1, lỗi #1) — biên line của `IrqControl.GetLine`: PLIC chỉ có
+/// `1..=1023`; `GetLine(0)` và `GetLine(1024)` phải `RangeError` 19 (trước bản vá trả `Ok` rồi
+/// `SetNotification` `IllegalOperation` ⇒ line/handler kẹt). Biên dương `1` và `1023` phải `Ok`.
+#[test]
+fn get_line_bien_0_1_1023_1024() {
+    let mut r = rig();
+    let mut env = FakeEnv::new(1023);
+    let call_line = |r: &mut Rig, env: &mut FakeEnv, line: u64| {
+        call(&mut r.m, r.tcb, r.ctl_slot, 0, 1, [line, 0, 0, 0], env)
+    };
+    // Biên âm: 0 là "không có nguồn" — KHÔNG được cấp handler.
+    assert_eq!(
+        call_line(&mut r, &mut env, 0).expect_err("GetLine(0) phải lỗi"),
+        KError::RangeError.id() as u64
+    );
+    assert_eq!(
+        r.m.irq_live_handlers(),
+        0,
+        "GetLine(0) không được tạo handler"
+    );
+    // Biên dương thấp nhất.
+    let (e1, s1) = call_line(&mut r, &mut env, 1).expect("GetLine(1) phải Ok");
+    assert_eq!(e1, 0);
+    assert_eq!(r.m.irq_live_handlers(), 1);
+    assert_eq!(s1 as usize, 6, "slot trống đầu tiên");
+    // Biên dương cao nhất (1023).
+    let (e2, _s2) = call_line(&mut r, &mut env, 1023).expect("GetLine(1023) phải Ok");
+    assert_eq!(e2, 0);
+    assert_eq!(r.m.irq_live_handlers(), 2);
+    // Biên âm cao: 1024 > 1023 ⇒ RangeError, không cấp handler thứ ba.
+    assert_eq!(
+        call_line(&mut r, &mut env, 1024).expect_err("GetLine(1024) phải lỗi"),
+        KError::RangeError.id() as u64
+    );
+    assert_eq!(r.m.irq_live_handlers(), 2);
+    r.m.check_irqs().expect("check_irqs");
+}
+
+/// **`KT-419-fix`** (review W8h-1, lỗi #2) — hook nền tảng lỗi ⇒ **core không đổi** (nguyên tử):
+/// `SetNotification`/`Ack`/`Clear` trả `IllegalOperation` và giữ trạng thái cũ, retry được khi
+/// hook lành (trước bản vá: core sửa trước rồi hook lỗi ⇒ core/HW lệch, `Ack` mất trạng thái).
+#[test]
+fn hook_loi_thi_core_khong_doi_va_retry_duoc() {
+    let mut r = rig();
+    let mut env = FakeEnv::new(32);
+    let (_slot, h) = r.get_line(10, &mut env);
+    let h_slot = SlotRef::new(r.c, 6);
+    // SetNotification: hook lỗi ⇒ chưa bind, line vẫn masked.
+    env.fail = true;
+    let e = call(&mut r.m, r.tcb, h_slot, 0, 1, [2, 0, 0, 0], &mut env)
+        .expect_err("hook lỗi ⇒ SetNotification lỗi");
+    assert_eq!(e, KError::IllegalOperation.id() as u64);
+    assert_eq!(
+        r.m.irq_handler_notification(h).expect("chưa bind"),
+        None,
+        "hook lỗi KHÔNG được commit binding"
+    );
+    assert!(!r.m.irq_handler_state(h).expect("state").enabled);
+    assert!(!r.m.irq_line_enabled(10));
+    // Retry khi hook lành ⇒ Ok.
+    env.fail = false;
+    call(&mut r.m, r.tcb, h_slot, 0, 1, [2, 0, 0, 0], &mut env).expect("retry bind");
+    assert_eq!(r.m.irq_handler_notification(h).expect("bound"), Some(r.n1));
+    // Giao một ngắt rồi cho hook lỗi: `Ack` phải lỗi và **giữ** `acked` để retry được.
+    assert_eq!(r.m.irq_deliver(10), Some(h));
+    env.fail = true;
+    let e = call(&mut r.m, r.tcb, h_slot, 1, 0, [0; 4], &mut env).expect_err("hook lỗi ⇒ Ack lỗi");
+    assert_eq!(e, KError::IllegalOperation.id() as u64);
+    let st = r.m.irq_handler_state(h).expect("state");
+    assert_eq!(
+        (st.delivered, st.acked, st.enabled),
+        (1, 0, false),
+        "hook lỗi ⇒ Ack KHÔNG được commit (retry được)"
+    );
+    env.fail = false;
+    call(&mut r.m, r.tcb, h_slot, 1, 0, [0; 4], &mut env).expect("retry Ack");
+    let st = r.m.irq_handler_state(h).expect("state");
+    assert_eq!((st.delivered, st.acked, st.enabled), (1, 1, true));
+    // Clear: hook lỗi ⇒ giữ `delivered/acked`, retry khi lành.
+    assert_eq!(r.m.irq_deliver(10), Some(h));
+    env.fail = true;
+    let e =
+        call(&mut r.m, r.tcb, h_slot, 2, 0, [0; 4], &mut env).expect_err("hook lỗi ⇒ Clear lỗi");
+    assert_eq!(e, KError::IllegalOperation.id() as u64);
+    let st = r.m.irq_handler_state(h).expect("state");
+    assert_eq!(
+        (st.delivered, st.acked),
+        (2, 1),
+        "Clear lỗi không xoá trạng thái"
+    );
+    env.fail = false;
+    call(&mut r.m, r.tcb, h_slot, 2, 0, [0; 4], &mut env).expect("retry Clear");
+    let st = r.m.irq_handler_state(h).expect("state");
+    assert_eq!((st.delivered, st.acked, st.enabled), (0, 0, false));
+    r.m.check_irqs().expect("check_irqs");
+}
+
+/// **`KT-419-fix`** (review W8h-1, lỗi #3) — Q5 đúng **giá trị thật**: `ObjId` của core là
+/// **đơn điệu** (không tái dùng), nên "tái dùng" đo bằng **giá trị** `n1`/`n2` (không literal):
+/// Notification mới khác id và bind lại được; nếu ai đó ép bảng trỏ id Notification **đã chết**
+/// (mô phỏng tái dùng sai) thì `check_irqs` phải ĐỎ.
+#[test]
+fn q5_id_that_va_id_chet_khong_tro_nham() {
+    let mut r = rig();
+    let mut env = FakeEnv::new(32);
+    let (_slot, h) = r.get_line(10, &mut env);
+    let h_slot = SlotRef::new(r.c, 6);
+    call(&mut r.m, r.tcb, h_slot, 0, 1, [2, 0, 0, 0], &mut env).expect("bind n1");
+    let n1 = r.n1;
+    let killed = r.m.revoke(r.c, Some(5)).expect("revoke untyped");
+    assert!(killed >= 1);
+    assert!(!r.m.object_alive(n1));
+    assert_eq!(r.m.irq_handler_notification(h).expect("gỡ"), None);
+    // Notification mới — cùng đường `Retype`; id **phải khác** và lớn hơn (monotonic).
+    let n2_cap =
+        r.m.retype(SlotRef::new(r.c, 4), ObjType::Notification, 0, 0)
+            .expect("retype n2");
+    r.m.put_cap(r.c, 7, n2_cap).expect("slot 7");
+    let n2 = r.m.cap_obj(n2_cap).expect("obj n2");
+    let reused = n2 == n1;
+    let monotonic = n2 > n1;
+    std::println!(
+        "# q5 id: n1={n1} n2={n2} reused={} monotonic={}",
+        u8::from(reused),
+        u8::from(monotonic)
+    );
+    assert!(!reused, "core không tái dùng ObjId (id đơn điệu)");
+    assert!(monotonic, "ObjId mới phải lớn hơn id đã chết");
+    call(&mut r.m, r.tcb, h_slot, 0, 1, [7, 0, 0, 0], &mut env).expect("tái bind");
+    assert_eq!(r.m.irq_handler_notification(h).expect("bound"), Some(n2));
+    // Mô phỏng **tái dùng sai**: ép bảng trỏ id đã chết ⇒ bất biến phải bắt.
+    let idx = r.m.irq_handler_index(h).expect("idx");
+    r.m.irqs.entries[idx].notification = n1;
+    let e = r.m.check_irqs().expect_err("id chết phải bị bắt");
+    std::println!("# q5 stale: {e:?}");
+    r.m.irqs.entries[idx].notification = n2;
+    r.m.check_irqs().expect("khôi phục xanh");
+}
+
+/// **`KT-419-fix`** (review W8h-1, lỗi #4) — `CNode.Delete` cap `IrqHandler` cuối ⇒ finalise:
+/// gỡ binding + trả slot line (trước bản vá object kernel sống tới hết boot và line bị chiếm).
+#[test]
+fn delete_handler_cap_cuoi_giai_phong_line() {
+    let mut r = rig();
+    let mut env = FakeEnv::new(32);
+    let (_slot, h) = r.get_line(10, &mut env);
+    let h_slot = SlotRef::new(r.c, 6);
+    call(&mut r.m, r.tcb, h_slot, 0, 1, [2, 0, 0, 0], &mut env).expect("bind");
+    assert_eq!(r.m.irq_live_handlers(), 1);
+    // `Delete` qua invocation (label 4 trên cap CNode self ở slot 0, MR0 = slot handler).
+    call(
+        &mut r.m,
+        r.tcb,
+        SlotRef::new(r.c, 0),
+        4,
+        1,
+        [6, 0, 0, 0],
+        &mut env,
+    )
+    .expect("CNode.Delete handler");
+    assert!(!r.m.object_alive(h), "handler phải chết khi mất cap cuối");
+    assert_eq!(r.m.irq_live_handlers(), 0, "slot bảng IRQ phải được trả");
+    assert!(r.m.irq_handler_index(h).is_err());
+    assert_eq!(r.m.irq_line_handler(10), None, "line phải được giải phóng");
+    assert_eq!(
+        r.m.irq_handler_notification(h).err(),
+        Some(KError::InvalidCapability)
+    );
+    // Notification còn sống nhưng **không còn chủ**.
+    assert!(r.m.object_alive(r.n1));
+    assert_eq!(r.m.irq_notification_owner(r.n1), None);
+    r.m.check_notifications().expect("check_notifications");
+    r.m.check_irqs().expect("check_irqs");
+    r.m.check_caps().expect("check_caps sau finalise handler");
+    // Cấp lại đúng line 10 ⇒ chứng minh line được giải phóng thật.
+    let (e2, s2) = call(&mut r.m, r.tcb, r.ctl_slot, 0, 1, [10, 0, 0, 0], &mut env)
+        .expect("GetLine lại line 10");
+    assert_eq!(e2, 0);
+    let _ = s2;
+    assert_eq!(r.m.irq_live_handlers(), 1);
 }
 
 /// **`KT-419`** — `IrqTable` đúng **288 B** và `Machine` đúng pin tái neo **180112 B**

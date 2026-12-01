@@ -256,16 +256,20 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     /// **`IrqControl.GetLine`** (`D2-269` Q1/Q2) — cấp `IrqHandler` cho `line` và **cài cap** vào
     /// slot trống đầu tiên của CSpace `cspace`; trả `(slot, handler)`.
     ///
-    /// Lỗi: `line > max_line` ⇒ `RangeError` 19; line đã có handler sống ⇒ `Busy` 14; bảng
-    /// handler/CSpace/object đầy ⇒ `Busy` 14 (tài nguyên bận — cả ba đều **không** nằm trong
-    /// `errors` của `IrqControl.GetLine`, xem `spec/abi.toml`).
+    /// # Biên line (`KT-419-fix` — lỗi review W8h-1)
+    ///
+    /// PLIC cổ điển chỉ có line **1..=1023** (`line 0` = "không có nguồn"). `max_line` là line
+    /// **tối đa hợp lệ** ([`crate::syscall::SyscallEnv::irq_line_count`]) ⇒ `line == 0` **và**
+    /// `line > max_line` đều là `RangeError` 19. Trước bản vá core chỉ so `line > max_line` nên
+    /// `GetLine(0)`/`GetLine(1024)` trả `Ok`, tạo handler không bao giờ nhận ngắt (và
+    /// `SetNotification` sau đó `IllegalOperation`) — line/handler kẹt.
     pub fn irq_get_line(
         &mut self,
         cspace: ObjId,
         line: u16,
         max_line: u16,
     ) -> Result<(usize, ObjId), KError> {
-        if line > max_line {
+        if line == 0 || line > max_line {
             return Err(KError::RangeError);
         }
         if self.irq_line_handler(line).is_some() {
@@ -335,43 +339,51 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     /// Cùng luật `Tcb.BindNotification` (`D2-261` nhóm 2): `Notification` đã gắn TCB **hoặc**
     /// handler khác ⇒ `Busy` 14; handler đã gắn `Notification` **khác** ⇒ `IllegalOperation` 17;
     /// gắn lại **chính nó** ⇒ idempotent.
-    pub fn irq_handler_set_notification(
-        &mut self,
-        handler: ObjId,
-        ntfn: ObjId,
-    ) -> Result<(), KError> {
+    /// **Kiểm trước, chưa sửa** — trả line nếu `ntfn` bind được; `invoke_irq` dùng hàm này để
+    /// gọi **hook nền tảng trước** (nguyên tử: hook lỗi thì core không đổi, `KT-419-fix`).
+    pub fn irq_handler_bindable(&self, handler: ObjId, ntfn: ObjId) -> Result<u16, KError> {
         let idx = self.irq_handler_index(handler)?;
         if !self.object_alive(ntfn) || self.object_type(ntfn) != Some(ObjType::Notification) {
             return Err(KError::InvalidCapability);
         }
         let cur = self.irqs.entries[idx].notification;
-        if cur == ntfn {
-            return Ok(());
-        }
-        if cur != 0 {
+        if cur != 0 && cur != ntfn {
             return Err(KError::IllegalOperation);
         }
-        // Một Notification ↔ **một** chủ: TCB hoặc IrqHandler.
-        for i in 0..self.n_objects {
-            let (alive, ty) = {
-                let m = &self.objects[i];
-                (m.alive, m.ty)
-            };
-            if !alive || ty != ObjType::Tcb {
-                continue;
+        if cur != ntfn {
+            // Một Notification ↔ **một** chủ: TCB hoặc IrqHandler.
+            for i in 0..self.n_objects {
+                let (alive, ty) = {
+                    let m = &self.objects[i];
+                    (m.alive, m.ty)
+                };
+                if !alive || ty != ObjType::Tcb {
+                    continue;
+                }
+                if self.tcb_data((i as u32) + 1)?.bound_notification == Some(ntfn) {
+                    return Err(KError::Busy);
+                }
             }
-            if self.tcb_data((i as u32) + 1)?.bound_notification == Some(ntfn) {
+            if self.irq_notification_owner(ntfn).is_some() {
                 return Err(KError::Busy);
             }
         }
-        if self.irq_notification_owner(ntfn).is_some() {
-            return Err(KError::Busy);
-        }
+        Ok(self.irqs.entries[idx].line)
+    }
+
+    /// **`IrqHandler.SetNotification`** — commit sau khi hook nền tảng đã bật line thành công
+    /// (`invoke_irq` kiểm bằng [`Self::irq_handler_bindable`] trước). Trả line.
+    pub fn irq_handler_set_notification(
+        &mut self,
+        handler: ObjId,
+        ntfn: ObjId,
+    ) -> Result<u16, KError> {
+        let line = self.irq_handler_bindable(handler, ntfn)?;
+        let idx = self.irq_handler_index(handler)?;
         self.irqs.entries[idx].notification = ntfn;
-        // Trạng thái "line bật" được đặt **cùng** lượt bind: `invoke_irq` gọi hook nền tảng ngay
-        // sau đó, nên core và phần cứng không lệch nhau (một nguồn sự thật cho TAP/`check_irqs`).
+        // Trạng thái "line bật" đặt **sau** hook ⇒ core/HW không lệch nhau.
         self.irqs.entries[idx].flags |= IRQ_FLAG_ENABLED;
-        Ok(())
+        Ok(line)
     }
 
     /// Handler (khác `except`) đang gắn `ntfn` — bất biến 1:1.
@@ -392,26 +404,44 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     /// Trả line để caller gọi hook nền tảng ([`crate::syscall::SyscallEnv::irq_line_set`]).
     /// Không còn ngắt chờ ack (`acked >= delivered`) ⇒ `IllegalOperation` 17 — ca âm #1 dựa đúng
     /// vào điều này: bỏ `Ack` thì `ENABLED` **không** được đặt lại.
-    pub fn irq_handler_ack(&mut self, handler: ObjId) -> Result<u16, KError> {
+    /// **Kiểm trước, chưa sửa** — trả line nếu `Ack` hợp lệ (`acked < delivered`), ngược lại
+    /// `IllegalOperation` 17. Hook nền tảng chạy **trước** commit (`KT-419-fix`: hook lỗi ⇒
+    /// `Ack` retry được, không mất trạng thái).
+    pub fn irq_handler_ack_line(&self, handler: ObjId) -> Result<u16, KError> {
         let idx = self.irq_handler_index(handler)?;
-        let e = &mut self.irqs.entries[idx];
+        let e = &self.irqs.entries[idx];
         if e.acked >= e.delivered {
             return Err(KError::IllegalOperation);
         }
+        Ok(e.line)
+    }
+
+    /// Commit `Ack` sau khi hook đã bật lại line; trả line.
+    pub fn irq_handler_ack(&mut self, handler: ObjId) -> Result<u16, KError> {
+        let line = self.irq_handler_ack_line(handler)?;
+        let idx = self.irq_handler_index(handler)?;
+        let e = &mut self.irqs.entries[idx];
         e.acked = e.delivered;
         e.flags |= IRQ_FLAG_ENABLED;
-        Ok(e.line)
+        Ok(line)
     }
 
     /// **`IrqHandler.Clear`** — xoá trạng thái đã nhận (`delivered`/`acked` = 0) và **mask** lại
     /// line; idempotent. Trả line cho hook nền tảng (tắt line).
+    /// **Kiểm trước, chưa sửa** — trả line nếu handler còn sống (hook tắt line chạy trước commit).
+    pub fn irq_handler_clear_line(&self, handler: ObjId) -> Result<u16, KError> {
+        self.irq_handler_line(handler)
+    }
+
+    /// Commit `Clear` sau khi hook đã tắt line; trả line. Idempotent.
     pub fn irq_handler_clear(&mut self, handler: ObjId) -> Result<u16, KError> {
+        let line = self.irq_handler_clear_line(handler)?;
         let idx = self.irq_handler_index(handler)?;
         let e = &mut self.irqs.entries[idx];
         e.delivered = 0;
         e.acked = 0;
         e.flags &= !IRQ_FLAG_ENABLED;
-        Ok(e.line)
+        Ok(line)
     }
 
     /// **`IrqHandler.SetAffinity`** — ghim hart nhận ngắt. `KT-419` ghim **BSP `hart = 0`**
@@ -481,6 +511,32 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         if was_alive {
             self.irqs.push_free(idx);
         }
+    }
+
+    /// **`KT-419-fix`** — `IrqHandler` mất **cap cuối** (`CNode.Delete`/`CNode.Revoke`) ⇒ finalise:
+    /// gỡ binding `Notification`, mask cờ line, trả slot bảng IRQ + đánh dấu object/body chết.
+    ///
+    /// Vì sao cần: `IrqHandler` do `GetLine` cấp là **object kernel** (không thuộc cây `Untyped`),
+    /// nên nếu chỉ xoá cap thì object + slot line **sống mãi** tới hết boot (TAP 75 phải né line
+    /// 10 vì thế). Finalise theo **cap cuối** là quy ước P1a (ghi trong `docs` journal); trả
+    /// `true` ⇔ vừa finalise (idempotent, `false` nếu còn cap khác/không phải handler).
+    pub fn finalise_irq_handler(&mut self, handler: ObjId) -> bool {
+        if handler == 0 || handler as usize > self.n_objects {
+            return false;
+        }
+        let i = handler as usize - 1;
+        if !self.objects[i].alive || self.objects[i].ty != ObjType::IrqHandler {
+            return false;
+        }
+        // Còn cap khác trỏ object ⇒ chưa được giải phóng.
+        if self.live_caps_of(handler) != 0 {
+            return false;
+        }
+        let idx = self.objects[i].body.idx;
+        self.free_irq_handler_body(idx);
+        self.objects[i].body.alive = false;
+        self.objects[i].alive = false;
+        true
     }
 
     /// **Q5 TAP** — `Notification` chết ⇒ gỡ liên kết khỏi **mọi** handler và **mask** line (ghi

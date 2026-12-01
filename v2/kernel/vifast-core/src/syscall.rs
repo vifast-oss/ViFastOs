@@ -334,9 +334,10 @@ pub trait SyscallEnv<S: KernelStore = StaticStore> {
     /// `&mut self` (không `&self`) ⇒ arch chỉ cho mượn trong phạm vi **một** invocation, đúng
     /// `arch: &mut impl ArchVmOps` của động cơ; hook **không** được lấy khoá thứ hai
     /// (`with_machine` lồng = deadlock, D2-238).
-    /// **`KT-419`** (`D2-269`) — số **line IRQ** nền tảng hỗ trợ; `0` ⇔ nền tảng **không** có IRQ
-    /// (host test cũ, `aarch64`/`x86_64` tới `KT-419c`) ⇒ `IrqControl.GetLine` trả `NotSupported`
-    /// 18 (fail-closed — D2-53 Q11, không `Ok` giả).
+    /// **`KT-419`** (`D2-269`) — **line tối đa hợp lệ** của nền tảng (PLIC `1..=1023`); `0` ⇔
+    /// nền tảng **không** có IRQ (host test cũ, `aarch64`/`x86_64` tới `KT-419c`) ⇒
+    /// `IrqControl.GetLine` trả `NotSupported` 18 (fail-closed — D2-53 Q11, không `Ok` giả).
+    /// `GetLine(0)` và `GetLine(n > max)` đều `RangeError` 19 (`KT-419-fix`).
     ///
     /// Mặc định `0` nên **mọi** `impl SyscallEnv` cũ biên dịch nguyên văn (không phải sửa).
     fn irq_line_count(&mut self) -> u16 {
