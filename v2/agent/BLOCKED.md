@@ -3,6 +3,25 @@
 Người ghi: **Agent 2** dòng OS (Agent 0 đồng bộ bảng phán quyết khi ban hành `D2-*`). Mỗi mục: task, lý do, chặn bởi ai/cái gì, cần gì để mở.
 Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi nhánh**, không thử lần ba.
 
+> **Cập nhật 2026-12-02 05:20 JST — RECON W9 + `KT-424`: 3 rủi ro P0 cần Agent 0 quyết TRƯỚC khi mở W9**
+>
+> Brief: [`JOURNAL/pre-recon-w8h-wj/recon-w9-424.md`](JOURNAL/pre-recon-w8h-wj/recon-w9-424.md). Tóm:
+> 1. **`KT-423f` bị ước thấp (P0)**: đích `grep "vifast-virtio" v2/kernel/*/Cargo.toml = 0` **không thể** đạt bằng 8 tệp
+>    ratchet — `v2/kernel` còn **54 tệp/233 dòng/19 module** dùng `vifast_virtio::` (~35 tệp không khớp mẫu ratchet),
+>    wire thật ~**2,2k LOC** không feature-gate ⇒ cần tách `*_wire.rs` (tiền lệ `iommu_wire.rs`) ⇒ **6–8 h, không 2,5 h**.
+>    Đề xuất: (a) tách **`KT-423i`** (wire `vifast-virtio` → `vifast-plat-common`, 3 h) chạy **trước** `423f`, hoặc
+>    (b) nâng `423f` lên 6–8 h, hoặc (c) thu hẹp `grep = 0` còn `vifast-{plat,kbin}-*`.
+> 2. **"0 chạm `v2/kernel/`" vs DoD "QEMU thật"**: 6 task (`421b/422/423/423c/423g/423b`) muốn vào ảnh phải sửa
+>    `kbin-*/build.rs` + `ktest.sh` + `expected.txt` + `budget*.sh` ⇒ chồng 4 tệp, QEMU **1 làn**.
+>    Cần chốt: nới "0 chạm kernel" hoặc hạ DoD xuống "host test + nối ở cutover".
+> 3. **`KT-424` vượt trần 3 h** (ViShell greenfield + U1b ≈ **2.600–4.000 LOC, 6–8 h**) ⇒ đề xuất tách
+>    `KT-424` (audit + dọn `EP_*`, 3 h) / `KT-424b` (ViShell, 3 h) / `KT-424c` (PoC std U1b, 3 h).
+> 4. **Chủ `vifast-core/Cargo.toml` + `entropy.rs`**: `KT-423d` phải bỏ `vifast-virtio::{rng,rngdev}` khỏi core thì
+>    `423f` mới xanh — cần giao dứt điểm và **cấm** `423f` sửa `vifast-core`.
+>
+> **Lịch thực tế (đo lại)**: đường găng W8j ~11 h + W9 ~24–30 h + `KT-424` 6–8 h ⇒ chốt **khoảng T6–T7
+> (2026-12-05/06)**, không phải "20–24 h" như `D2-271` §2.
+>
 > **Cập nhật 2026-12-02 04:55 JST / 2026-12-01 19:55 UTC (`D2-273`)**: **ĐÓNG MỤC CHẶN `KT-419` (02:35 JST) — DUYỆT PA (a) TÁCH `KT-419e` (1,5 h, 0 `spec/`), CHỐT VÔ ĐIỀU KIỆN W8h-1 (`KT-420d` & `KT-419` `DONE`, T2 PASS `84/84` `@cf6c24ed` `816 s` `7de2fd3`) & MỞ `3 READY` (`KT-420c` đang chạy, tiếp `KT-419c` ∥ `KT-419e`) — 0 MỤC BLOCKED KỸ THUẬT HAY CHỜ DUYỆT!**
 > - **Xác nhận `KT-417l` heavy PASS 100 % (`c54a7fb`)**: `L1-medium` 40k `165 s`, **`mutants --all` `36/36 KILLED`** (`survived=0 wrong-reason=0 stale=0`), **`Miri` `7530 s dirty=0`**.
 > - **Phán quyết `KT-419` gạch (4) MMIO `UART0` U-mode (02:35 JST)**: **CHỌN PA (a) — tách `KT-419e` (1,5 h, `READY`, 0 chạm `spec/`, 0 chạm `vifast-core`, 0 chạm `v2/user/Cargo.{toml,lock}`)**: `suite-irq`/`ktest-irq` `rv` + `v2/user/programs/irq_mmio.rs` (`#![forbid(unsafe_code)]`, `--cfg rt_alloc`) kiểm Device Untyped `UART0_BASE` → `Untyped.Retype(Frame)` → `Frame.Map device=true` → `MmioRegion::read_u8(5)` (`LSR & 0x60 != 0`) + ca âm `DEVICE+EXEC ⇒ WxViolation (4)` + `objdump-no-privileged.sh` + `expected.txt`/`ktest.sh` + `selftest.sh` PASS. Bác bỏ (b), (c), (d). **`KT-420e` phụ thuộc `KT-419e`**; `KT-419c` chỉ phụ thuộc `KT-419` ⇒ **`KT-419c` ∥ `KT-419e` chạy song song 0 % chồng tệp** (triệt tiêu hoàn toàn 1,5 h phát sinh!).
