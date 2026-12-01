@@ -114,6 +114,23 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         self.push_meta(ty, None, 0, 0, None, slots_meta, slot_base, slot_len, body)
     }
 
+    /// Số **cap còn sống** trỏ tới object `obj` — điều kiện tiên quyết của `Revoke` an toàn
+    /// (`KT-417k`: `mem_bridge::release` kiểm thay `foreign_object_has_caps` của đường foreign).
+    ///
+    /// `0` khi `obj` ngoài biên/không tồn tại — fail-closed, không panic.
+    pub fn live_caps_of(&self, obj: ObjId) -> usize {
+        let mut n = 0usize;
+        let mut i = 0usize;
+        while i < self.n_caps {
+            let c = self.caps[i];
+            if c.alive() && c.obj == obj {
+                n += 1;
+            }
+            i += 1;
+        }
+        n
+    }
+
     /// Cap gốc cho một object (không cha) — harness đặt vào CNode bằng [`Machine::put_cap`].
     ///
     /// # Panics

@@ -79,7 +79,8 @@ ktest-guard 4 4
 # **KT-150** (K7, N3/T31): ảnh user thêm **1 TAP** (37: checker "giao đúng một lần" — kernel
 # gửi `deliveries` message `pager.fault`, pager nhận `faults`; `served+rejected == faults`; đếm
 # **theo từng địa chỉ** so với bảng client) ⇒ **37 TAP**. Số TAP khớp manifest `ktest.sh` + kernel.
-ktest-user 38 38
+ktest-user 29 29
+ktest-pager 9 9
 
 # **KT-66** — ảnh demo thứ tư `vifast-kbin-ktest-proc` (bin riêng, cùng feature `ktest,user`):
 # đúng mười ca cũ **15..24** của `ktest-user`, đánh số lại **1..10** (TAP một ảnh phải liên tục
@@ -87,7 +88,7 @@ ktest-user 38 38
 # · 18→4 shell ps từ core · 19→5 shell wait · 20→6 procsrv kill · 21→7 shell exit/finalise ·
 # 22→8 u-mode kernel read fault · 23→9 faultkind exit · 24→10 faultkind wx from u.
 # Boot kết thúc bằng `PANIC: u-mode fault scause=0xc …` có chủ đích (U-mode thực thi trang RW NX).
-# Matrix đầy đủ vì vậy là **4 ảnh × smp 1/2/4 = 12 boot** (trước KT-66: 9 boot); runner kiểm
+# Matrix đầy đủ vì vậy là **4 ảnh × smp 1/2/4 = 12 boot** (trước KT-66: 9 boot; `KT-417k`/`D2-270`: **10 ảnh**); runner kiểm
 # **mọi slot** (không bỏ ảnh nào) — xem `ktest.sh` `want_rows`.
 # **KT-72** (K6, virtio-blk thật): ảnh **`ktest-vblk`** thứ năm — quét PCI ECAM tìm
 # `0x1af4:0x1001` (vendor/device/capacity **đọc từ thiết bị**), gán BAR (firmware không enumerate),

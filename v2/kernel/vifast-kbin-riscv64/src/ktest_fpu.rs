@@ -24,7 +24,7 @@
 
 use core::fmt::Write;
 
-use vifast_core::vm::CapId;
+use vifast_core::CapId;
 use vifast_core::{Machine, NonReadyTarget, ObjId, ObjType, SlotRef, TcbState};
 use vifast_plat_common::PlatformWriter;
 use vifast_plat_riscv64::core_bridge;
@@ -156,12 +156,22 @@ fn build_rig(
 }
 
 /// Pha FPU: TAP 38. Trả số fail (0 = xanh).
-pub fn fpu_phase(_root: ObjId, us: SlotRef, ctl: SlotRef, load_untyped: CapId, fails: &mut usize) {
+/// **`KT-417k` (`D2-270` Lối 4)** — `tap_base` = số TAP đầu của ảnh gọi (1 cho ảnh
+/// `ktest-pager`); cùng phép đo/evidence, chỉ đổi số thứ tự TAP.
+pub fn fpu_phase(
+    _root: ObjId,
+    us: SlotRef,
+    ctl: SlotRef,
+    load_untyped: CapId,
+    fails: &mut usize,
+    tap_base: usize,
+) {
+    let tap_no = tap_base as u32;
     let mut stage = "start";
     let Some((rig, loaded_a, loaded_b)) = build_rig(us, ctl, load_untyped, &mut stage) else {
         let mut w = PlatformWriter(&PLATFORM);
         let _ = writeln!(w, "# fpu: rig FAIL stage={stage}");
-        let _ = writeln!(w, "not ok 38 - fpu hai tac vu khong lan thanh ghi");
+        let _ = writeln!(w, "not ok {} - fpu hai tac vu khong lan thanh ghi", tap_no);
         *fails += 1;
         return;
     };
@@ -255,9 +265,9 @@ pub fn fpu_phase(_root: ObjId, us: SlotRef, ctl: SlotRef, load_untyped: CapId, f
     {
         let mut w = PlatformWriter(&PLATFORM);
         if ok {
-            let _ = writeln!(w, "ok 38 - fpu hai tac vu khong lan thanh ghi");
+            let _ = writeln!(w, "ok {} - fpu hai tac vu khong lan thanh ghi", tap_no);
         } else {
-            let _ = writeln!(w, "not ok 38 - fpu hai tac vu khong lan thanh ghi");
+            let _ = writeln!(w, "not ok {} - fpu hai tac vu khong lan thanh ghi", tap_no);
             *fails += 1;
         }
     }

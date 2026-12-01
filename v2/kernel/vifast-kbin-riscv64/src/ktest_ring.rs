@@ -17,7 +17,8 @@
 
 use core::fmt::Write;
 
-use vifast_core::vm::{CapId, ObjKind};
+use vifast_core::vm::ObjKind;
+use vifast_core::CapId;
 use vifast_core::{KError, Machine, NonReadyTarget, ObjId, ObjType, SlotRef, TcbState};
 use vifast_plat_common::PlatformWriter;
 use vifast_plat_riscv64::core_bridge;
@@ -93,7 +94,7 @@ struct PhysMem {
 
 impl Mem for PhysMem {
     fn load(&self, offset: usize) -> u64 {
-        aobj::machine()
+        aobj::layer()
             .read_phys_u64(self.pa + offset as u64)
             .unwrap_or(0)
     }
@@ -168,18 +169,18 @@ fn build_rig(
     };
     *stage = "vspace keys";
     let server_vs_key = {
-        let m = aobj::machine();
+        let m = aobj::layer();
         let id = m.cap_key(server.vspace).ok()?;
         mem_bridge::make_key(server.vspace, id)
     };
     let client_vs_key = {
-        let m = aobj::machine();
+        let m = aobj::layer();
         let id = m.cap_key(client.vspace).ok()?;
         mem_bridge::make_key(client.vspace, id)
     };
     *stage = "object frame";
     let (frame_key, frame_pa) = {
-        let m = aobj::machine();
+        let m = aobj::layer();
         let cap = m.retype(load_untyped, ObjKind::Frame, 12).ok()?;
         match (m.cap_key(cap), m.frame_pa(cap)) {
             (Ok(id), Ok(pa)) => Some((mem_bridge::make_key(cap, id), pa)),
@@ -208,16 +209,13 @@ fn build_rig(
             .ok()?;
         *stage = "core frame obj";
         // Frame của object layer (D2-83) — cap đại diện trong CSpace **server**.
-        let frame_obj = m.add_foreign_object(ObjType::Frame, frame_key).ok()?;
-        let frame_cap = m.root_cap(frame_obj);
+        let (frame_cap, frame_obj) = mem_bridge::real_cap(m, frame_key)?;
         m.put_cap(s, S_FRAME, frame_cap).ok()?;
         *stage = "core vspace s";
         // VSpace **của từng tiến trình** — cap trong cspace của chính nó (Frame.Map cần).
-        let vs_s = m.add_foreign_object(ObjType::VSpace, server_vs_key).ok()?;
-        let vs_s_cap = m.root_cap(vs_s);
+        let (vs_s_cap, _vs_s) = mem_bridge::real_cap(m, server_vs_key)?;
         m.put_cap(s, S_VSPACE, vs_s_cap).ok()?;
-        let vs_c = m.add_foreign_object(ObjType::VSpace, client_vs_key).ok()?;
-        let vs_c_cap = m.root_cap(vs_c);
+        let (vs_c_cap, _vs_c) = mem_bridge::real_cap(m, client_vs_key)?;
         m.put_cap(c, C_VSPACE, vs_c_cap).ok()?;
         *stage = "core tcb loop";
         // Hai TCB có cspace riêng + SC + độ ưu tiên.
@@ -405,7 +403,7 @@ pub fn ring_phase(root: ObjId, us: SlotRef, ctl: SlotRef, load_untyped: CapId, f
                 "# ring: rig fail core objects={} caps={} live_caps={} root_slots={} occ=0x{:x}",
                 core.0, core.1, core.2, core.3, core.4
             );
-            match aobj::machine().check_objmem() {
+            match aobj::layer().check_objmem() {
                 Ok(stats) => {
                     let _ = writeln!(
                         w,
@@ -422,7 +420,7 @@ pub fn ring_phase(root: ObjId, us: SlotRef, ctl: SlotRef, load_untyped: CapId, f
                     let _ = writeln!(w, "# ring: rig fail check_objmem={:?}", error);
                 }
             }
-            if let Ok(stats) = aobj::machine().untyped_stats(load_untyped) {
+            if let Ok(stats) = aobj::layer().untyped_stats(load_untyped) {
                 let _ = writeln!(
                     w,
                     "# ring: rig fail u0 used={} free={} water={} frames={} objects={} holes={}",
@@ -455,11 +453,11 @@ pub fn ring_phase(root: ObjId, us: SlotRef, ctl: SlotRef, load_untyped: CapId, f
             m.cap_transfer_failed(),
         )
     });
-    let pre_walk_s = aobj::machine()
+    let pre_walk_s = aobj::layer()
         .walk(rig.server_vspace, VA_RING)
         .map(|walk| walk.valid)
         .unwrap_or(true);
-    let pre_walk_c = aobj::machine()
+    let pre_walk_c = aobj::layer()
         .walk(rig.client_vspace, VA_RING)
         .map(|walk| walk.valid)
         .unwrap_or(true);
@@ -516,16 +514,16 @@ pub fn ring_phase(root: ObjId, us: SlotRef, ctl: SlotRef, load_untyped: CapId, f
     let (server_steps, client_steps) = (stat(Stat::ServerSteps), stat(Stat::ClientSteps));
     // Slot 0 (qua physmap) — bằng chứng độc lập rằng byte thật nằm trong Frame chung.
     let slot0 = [
-        aobj::machine()
+        aobj::layer()
             .read_phys_u64(rig.frame_pa + PAYLOAD_OFF as u64)
             .unwrap_or(0),
-        aobj::machine()
+        aobj::layer()
             .read_phys_u64(rig.frame_pa + PAYLOAD_OFF as u64 + 8)
             .unwrap_or(0),
-        aobj::machine()
+        aobj::layer()
             .read_phys_u64(rig.frame_pa + PAYLOAD_OFF as u64 + 16)
             .unwrap_or(0),
-        aobj::machine()
+        aobj::layer()
             .read_phys_u64(rig.frame_pa + PAYLOAD_OFF as u64 + 24)
             .unwrap_or(0),
     ];
@@ -536,8 +534,8 @@ pub fn ring_phase(root: ObjId, us: SlotRef, ctl: SlotRef, load_untyped: CapId, f
             m.cap_transfer_failed().saturating_sub(pre.3),
         )
     });
-    let walk_s = aobj::machine().walk(rig.server_vspace, VA_RING).ok();
-    let walk_c = aobj::machine().walk(rig.client_vspace, VA_RING).ok();
+    let walk_s = aobj::layer().walk(rig.server_vspace, VA_RING).ok();
+    let walk_c = aobj::layer().walk(rig.client_vspace, VA_RING).ok();
     let map_of = |walk: Option<vifast_core::vm::WalkInfo>| {
         walk.map(|w| {
             (
@@ -563,7 +561,7 @@ pub fn ring_phase(root: ObjId, us: SlotRef, ctl: SlotRef, load_untyped: CapId, f
             },
         )
     });
-    let objmem_ok = aobj::machine().check_objmem().is_ok();
+    let objmem_ok = aobj::layer().check_objmem().is_ok();
     let b4_info = b4.map(|info| (info.obj, info.ty, info.rights, info.alive));
     let frame_cap_ok = b4_info
         .map(|(obj, ty, _rights, alive)| obj == rig.frame_obj && ty == ObjType::Frame && alive)

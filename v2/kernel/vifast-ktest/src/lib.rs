@@ -145,12 +145,16 @@ pub trait CoreBridge {
     /// trong RAM (TAP 50).
     fn ram_window(&self) -> (u64, u64);
 
-    /// Cấp một Frame từ **object layer** và trả PA + nhãn + cửa sổ allocator (TAP 50).
-    fn obj_alloc_frame(&self) -> Option<FrameLabel>;
+    /// Cấp một Frame từ **cây duy nhất** và trả PA + nhãn + cửa sổ allocator (TAP 50).
+    ///
+    /// **`KT-417k`** — nhận `m: &mut Machine` **đang giữ khoá**: ba hàm này được gọi **bên trong**
+    /// `with_machine` nên tuyệt đối không được lấy lại khoá (`IrqMcsLock` không re-entrant) — trước
+    /// `KT-417k` chúng gọi `aobj::layer()` và sẽ tự deadlock khi object layer là chính `Machine`.
+    fn obj_alloc_frame(&self, m: &mut Machine) -> Option<FrameLabel>;
 
-    /// Trả Frame về object layer theo nhãn (TAP 50).
-    fn obj_free_frame(&self, label: u32);
+    /// Trả Frame theo nhãn (TAP 50) — cùng luật khoá của [`CoreBridge::obj_alloc_frame`].
+    fn obj_free_frame(&self, m: &mut Machine, label: u32);
 
-    /// Tự kiểm object layer: tạo/revoke `VSpace` + `Frame` **thật** (TAP 51).
-    fn obj_vm_selftest(&self) -> ObjVmReport;
+    /// Tự kiểm cây VM: tạo/revoke `VSpace` + `Frame` **thật** (TAP 51) — cùng luật khoá.
+    fn obj_vm_selftest(&self, m: &mut Machine) -> ObjVmReport;
 }

@@ -15,7 +15,8 @@
 
 use core::fmt::Write;
 
-use vifast_core::vm::{CapId, ObjKind};
+use vifast_core::vm::ObjKind;
+use vifast_core::CapId;
 use vifast_core::RIGHT_READ;
 use vifast_core::{KError, NonReadyTarget, ObjId, ObjType, SlotRef, TcbState};
 use vifast_plat_common::fault::{FaultKind, FAULT_STATS};
@@ -90,7 +91,7 @@ pub fn invocation_phase(
         }
     };
     let vspace_key = {
-        let m = aobj::machine();
+        let m = aobj::layer();
         match m.cap_key(loaded.vspace) {
             Ok(id) => mem_bridge::make_key(loaded.vspace, id),
             Err(error) => {
@@ -107,7 +108,7 @@ pub fn invocation_phase(
     };
     // ---- fixture ca âm M1: Frame B do object layer cấp (chỉ để thử unmap sai Frame)
     let frame_b = {
-        let m = aobj::machine();
+        let m = aobj::layer();
         match m.retype(load_untyped, ObjKind::Frame, 12) {
             Ok(cap) => match (m.frame_pa(cap), m.cap_key(cap)) {
                 (Ok(pa), Ok(id)) => Some((mem_bridge::make_key(cap, id), pa)),
@@ -120,8 +121,8 @@ pub fn invocation_phase(
     let setup = core_bridge::with_machine(|m| -> Result<(ObjId, ObjId), KError> {
         m.copy(SlotRef::new(root, 0), SlotRef::new(root, INV_SLOT_UNTYPED))?;
         let u_obj = m.cap_obj_at(root, INV_SLOT_UNTYPED)?;
-        let vs_obj = m.add_foreign_object(ObjType::VSpace, vspace_key)?;
-        let vs_cap = m.root_cap(vs_obj);
+        let (vs_cap, _vs_obj) =
+            mem_bridge::real_cap(m, vspace_key).ok_or(KError::InvalidCapability)?;
         m.put_cap(root, INV_SLOT_VSPACE, vs_cap)?;
         // M2 fixture: cap VSpace **chỉ READ** — invocation Map/Unmap phải trả 3.
         m.copy_rights(
@@ -132,8 +133,7 @@ pub fn invocation_phase(
         // M1 fixture: Frame B (object layer cấp) — unmap VA của Frame A bằng cap này phải bị
         // từ chối, và mapping Frame A phải còn.
         if let Some((key, _pa)) = frame_b {
-            let b_obj = m.add_foreign_object(ObjType::Frame, key)?;
-            let b_cap = m.root_cap(b_obj);
+            let (b_cap, _b_obj) = mem_bridge::real_cap(m, key).ok_or(KError::InvalidCapability)?;
             m.put_cap(root, INV_SLOT_FRAME_B, b_cap)?;
         }
         let tcb_cap = m.retype(us, ObjType::Tcb, 0, 0)?;
@@ -255,27 +255,27 @@ pub fn invocation_phase(
     });
     let resolved = mem_bridge::resolve(frame_obj);
     let (frame_pa, frame_bits) = resolved.map(|(_, pa, bits)| (pa, bits)).unwrap_or((0, 0));
-    let phys = resolved.and_then(|(_, pa, _)| aobj::machine().read_phys_u64(pa));
-    let walk_after = aobj::machine()
+    let phys = resolved.and_then(|(_, pa, _)| aobj::layer().read_phys_u64(pa));
+    let walk_after = aobj::layer()
         .walk(loaded.vspace, INV_VA)
         .map(|walk| walk.valid)
         .unwrap_or(true);
     // M1: sau lượt chạy, **cả** Frame A và Frame B phải không còn mapping nào (Frame B chưa
     // từng được map; Frame A đã được unmap đúng cap của nó).
     let frame_a_maps = resolved
-        .and_then(|(cap, _, _)| aobj::machine().frame_counts(cap).ok())
+        .and_then(|(cap, _, _)| aobj::layer().frame_counts(cap).ok())
         .map(|(maps, _, _)| maps)
         .unwrap_or(u16::MAX);
     let frame_b_maps = frame_b
         .map(|(key, _)| {
             let (cap, _) = mem_bridge::decode_key(key);
-            aobj::machine()
+            aobj::layer()
                 .frame_counts(cap)
                 .map(|(maps, _, _)| maps)
                 .unwrap_or(u16::MAX)
         })
         .unwrap_or(u16::MAX);
-    let objmem_ok = aobj::machine().check_objmem().is_ok();
+    let objmem_ok = aobj::layer().check_objmem().is_ok();
     let caps_ok = core_bridge::with_machine(|m| m.check_caps().is_ok());
     let fault_ok = matches!(
         fault,

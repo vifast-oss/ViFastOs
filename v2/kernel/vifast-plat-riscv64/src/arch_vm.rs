@@ -109,6 +109,32 @@ impl KernelRootArchVm {
         self.cur_satp = mmu::satp_now();
     }
 
+    /// Chạy `f` trong lúc `satp` = **kernel root** rồi khôi phục **đúng** `cur_satp` đã chụp —
+    /// `None` ⇔ chưa có lượt U-mode/không bật MMU (`satp` = 0), fail-closed.
+    ///
+    /// Dùng cho đường object layer phát sinh từ syscall U-mode (`KT-417k`): thay cặp
+    /// `restore_kernel_root()`/`switch_root(root, asid)` cũ — **cùng** ngữ nghĩa nhưng không cần
+    /// cap `VSpace` nào, và hỏng khôi phục thì dừng có chẩn đoán (không `sret` với root kernel).
+    pub fn run_on_kernel_root<R>(&self, f: impl FnOnce() -> R) -> Option<R> {
+        if !mmu::mmu_enabled() {
+            return None;
+        }
+        let saved = mmu::satp_now();
+        if saved == 0 {
+            return None;
+        }
+        let _was_kernel = self.enter_kernel();
+        let out = f();
+        // **`C3a` (review đối kháng)** — khôi phục **đúng `saved`** (giá trị đọc được **lúc
+        // vào**), không phải `self.cur_satp`: `KernelRootArchVm` có thể được dựng ở một mốc khác
+        // (vd. bên trong `with_machine`) nên `cur_satp` không phải trạng thái "như lúc vào";
+        // và nếu `f` ĐÃ đổi `satp` thì chỉ `saved` mới là đích trả lại đúng.
+        if mmu::satp_now() != saved {
+            self.restore_to(saved);
+        }
+        Some(out)
+    }
+
     /// `satp` đã lưu (đọc-only, cho log/TAP).
     pub fn current_satp(&self) -> u64 {
         self.cur_satp
@@ -129,6 +155,21 @@ impl KernelRootArchVm {
             return false;
         }
         mmu::set_satp_asid(crate::tlb::asid())
+    }
+
+    /// Khôi phục **một giá trị `satp` cụ thể** (dùng cho [`Self::run_on_kernel_root`]: trả lại
+    /// đúng trạng thái lúc vào). Hỏng ⇒ PANIC + dừng, cùng chính sách fail-closed.
+    fn restore_to(&self, satp: u64) {
+        if satp == 0 || mmu::satp_now() == satp {
+            return;
+        }
+        if !write_satp(satp) {
+            vifast_plat_common::Platform::put_str(
+                &Riscv64Virt,
+                "PANIC: KernelRootArchVm khong tra duoc satp luc vao\n",
+            );
+            debug_halt(1)
+        }
     }
 
     /// Khôi phục `cur_satp` (root user của lượt syscall). `false` ⇔ không ghi lại được — đây là

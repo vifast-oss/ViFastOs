@@ -8,7 +8,8 @@
 
 use core::fmt::Write;
 
-use vifast_core::vm::{CapId, ObjKind};
+use vifast_core::vm::ObjKind;
+use vifast_core::CapId;
 use vifast_core::{ObjId, ObjType, SlotRef};
 use vifast_plat_common::PlatformWriter;
 use vifast_plat_riscv64::core_bridge;
@@ -118,12 +119,12 @@ impl<'a> Task<'a> {
 }
 
 /// Tạo một Frame 4 KiB từ Untyped + trả `(key bắc cầu, PA)` — qua **object layer**.
-fn new_frame(load_untyped: CapId, size_bits: u8) -> Option<(u64, u64)> {
-    let m = aobj::machine();
+fn new_frame(load_untyped: CapId, size_bits: u8) -> Option<(u64, u64, CapId)> {
+    let m = aobj::layer();
     let cap = m.retype(load_untyped, ObjKind::Frame, size_bits).ok()?;
     let id = m.cap_key(cap).ok()?;
     let pa = m.frame_pa(cap).ok()?;
-    Some((mem_bridge::make_key(cap, id), pa))
+    Some((mem_bridge::make_key(cap, id), pa, cap))
 }
 
 /// Dựng rig: **năm** CNode/TCB/SC (pager + 4 client + kernel), hai Endpoint, Frame + cap VSpace.
@@ -191,51 +192,64 @@ pub(crate) fn build_rig(
     // ---- object layer: key VSpace + Frame (3 pool, 5 đĩa 4 KiB, stats, 2 result)
     *stage = "object keys";
     let vs_pager_key = {
-        let m = aobj::machine();
+        let m = aobj::layer();
         let id = m.cap_key(pager.vspace).ok()?;
         mem_bridge::make_key(pager.vspace, id)
     };
     let vs_a_key = {
-        let m = aobj::machine();
+        let m = aobj::layer();
         let id = m.cap_key(client_a.vspace).ok()?;
         mem_bridge::make_key(client_a.vspace, id)
     };
     let vs_b_key = {
-        let m = aobj::machine();
+        let m = aobj::layer();
         let id = m.cap_key(client_b.vspace).ok()?;
         mem_bridge::make_key(client_b.vspace, id)
     };
     let vs_c_key = {
-        let m = aobj::machine();
+        let m = aobj::layer();
         let id = m.cap_key(client_c.vspace).ok()?;
         mem_bridge::make_key(client_c.vspace, id)
     };
     let vs_d_key = {
-        let m = aobj::machine();
+        let m = aobj::layer();
         let id = m.cap_key(client_d.vspace).ok()?;
         mem_bridge::make_key(client_d.vspace, id)
     };
     *stage = "object frames";
+    // **`KT-417k`** — mỗi trang một Frame **THẬT** (`new_frame` = `Retype` trên Untyped của
+    // nền tảng) và giữ **chính cap đó** cho CNode: bỏ hẳn `add_foreign_object` của bản cũ, vốn
+    // sinh **object thứ hai** cho cùng một trang. Trên **một** cây object (D2-268) bản cũ tiêu
+    // gấp đôi slot: `CACHE_CAPACITY + DISK_FRAMES` object dư ⇒ bảng object 256 đầy giữa rig
+    // (`# pager: rig fail stage=frame caps`). Số object rig cần vì vậy **giảm 8**.
     let mut pool_pa = [0u64; CACHE_CAPACITY];
-    let mut frame_keys = [0u64; CACHE_CAPACITY];
+    let mut frame_caps = [0u32; CACHE_CAPACITY];
     let mut index = 0usize;
     while index < CACHE_CAPACITY {
-        let (key, pa) = new_frame(load_untyped, 12)?;
-        frame_keys[index] = key;
+        let (key, pa, cap) = new_frame(load_untyped, 12)?;
         pool_pa[index] = pa;
+        frame_caps[index] = cap;
+        let _ = key;
         index += 1;
     }
-    let mut disk_keys = [0u64; DISK_FRAMES as usize];
+    let mut disk_caps = [0u32; DISK_FRAMES as usize];
     let mut disk_index = 0usize;
     while disk_index < DISK_FRAMES as usize {
-        let (key, _pa) = new_frame(load_untyped, 12)?;
-        disk_keys[disk_index] = key;
+        let (_key, _pa, cap) = new_frame(load_untyped, 12)?;
+        disk_caps[disk_index] = cap;
         disk_index += 1;
     }
-    let (stats_key, stats_pa) = new_frame(load_untyped, 12)?;
-    let (result_a_key, result_a_pa) = new_frame(load_untyped, 12)?;
-    let (result_b_key, result_b_pa) = new_frame(load_untyped, 12)?;
+    let (_stats_key, stats_pa, stats_cap) = new_frame(load_untyped, 12)?;
+    let (_result_a_key, result_a_pa, result_a_cap) = new_frame(load_untyped, 12)?;
+    let (_result_b_key, result_b_pa, result_b_cap) = new_frame(load_untyped, 12)?;
 
+    // **Chẩn đoán (`KT-417k`)**: mức dùng bảng object **sau 5 lần nạp ELF + 11 Frame** — phần
+    // lớn nhất của nhu cầu object của rig (một cây 256 slot, D2-268).
+    {
+        let objs = core_bridge::with_machine(|m| m.object_count());
+        let mut w = PlatformWriter(&PLATFORM);
+        let _ = writeln!(w, "# pager: after loads+frames objects={}", objs);
+    }
     let rig = core_bridge::with_machine(|m| -> Option<Rig> {
         *stage = "cnodes";
         let cn_pager = m.add_cnode(32);
@@ -283,11 +297,11 @@ pub(crate) fn build_rig(
         }
 
         *stage = "vspaces";
-        let vs_pager_obj = m.add_foreign_object(ObjType::VSpace, vs_pager_key).ok()?;
-        let vs_a_obj = m.add_foreign_object(ObjType::VSpace, vs_a_key).ok()?;
-        let vs_b_obj = m.add_foreign_object(ObjType::VSpace, vs_b_key).ok()?;
-        let vs_c_obj = m.add_foreign_object(ObjType::VSpace, vs_c_key).ok()?;
-        let vs_d_obj = m.add_foreign_object(ObjType::VSpace, vs_d_key).ok()?;
+        let vs_pager_obj = mem_bridge::real_obj(m, vs_pager_key)?;
+        let vs_a_obj = mem_bridge::real_obj(m, vs_a_key)?;
+        let vs_b_obj = mem_bridge::real_obj(m, vs_b_key)?;
+        let vs_c_obj = mem_bridge::real_obj(m, vs_c_key)?;
+        let vs_d_obj = mem_bridge::real_obj(m, vs_d_key)?;
         {
             let cap = m.root_cap(vs_pager_obj);
             m.put_cap(cn_pager, P_VSPACE as usize, cap)
@@ -312,38 +326,24 @@ pub(crate) fn build_rig(
             m.put_cap(cn, C_VSPACE as usize, cap).ok()?;
         }
 
+        {
+            let mut w = PlatformWriter(&PLATFORM);
+            let _ = writeln!(
+                w,
+                "# pager: after cnodes+eps+vspaces objects={}",
+                m.object_count()
+            );
+        }
         *stage = "frame caps";
-        for (slot, frame_key) in frame_keys.iter().enumerate() {
-            let obj = m.add_foreign_object(ObjType::Frame, *frame_key).ok()?;
-            {
-                let cap = m.root_cap(obj);
-                m.put_cap(cn_pager, P_POOL0 as usize + slot, cap)
-            }
-            .ok()?;
+        for (slot, cap) in frame_caps.iter().enumerate() {
+            m.put_cap(cn_pager, P_POOL0 as usize + slot, *cap).ok()?;
         }
-        for (slot, disk_key) in disk_keys.iter().enumerate() {
-            let obj = m.add_foreign_object(ObjType::Frame, *disk_key).ok()?;
-            let cap = m.root_cap(obj);
-            m.put_cap(cn_pager, P_DISK0 as usize + slot, cap).ok()?;
+        for (slot, cap) in disk_caps.iter().enumerate() {
+            m.put_cap(cn_pager, P_DISK0 as usize + slot, *cap).ok()?;
         }
-        let stats_obj = m.add_foreign_object(ObjType::Frame, stats_key).ok()?;
-        {
-            let cap = m.root_cap(stats_obj);
-            m.put_cap(cn_pager, P_STATS as usize, cap)
-        }
-        .ok()?;
-        let result_a_obj = m.add_foreign_object(ObjType::Frame, result_a_key).ok()?;
-        {
-            let cap = m.root_cap(result_a_obj);
-            m.put_cap(cn_a, C_RESULT as usize, cap)
-        }
-        .ok()?;
-        let result_b_obj = m.add_foreign_object(ObjType::Frame, result_b_key).ok()?;
-        {
-            let cap = m.root_cap(result_b_obj);
-            m.put_cap(cn_b, C_RESULT as usize, cap)
-        }
-        .ok()?;
+        m.put_cap(cn_pager, P_STATS as usize, stats_cap).ok()?;
+        m.put_cap(cn_a, C_RESULT as usize, result_a_cap).ok()?;
+        m.put_cap(cn_b, C_RESULT as usize, result_b_cap).ok()?;
 
         *stage = "tbcs";
         let mut tcb_objs = [0u32; 6];

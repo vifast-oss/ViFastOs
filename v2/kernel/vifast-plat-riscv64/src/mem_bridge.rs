@@ -1,38 +1,34 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-//! **KT-67** — cầu nối D2-83 cho `memsrv`: **core giữ cap, object layer giữ Frame/PA**.
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+//! **`KT-67a`/`KT-417k` (`D2-268` mục 2)** — cầu nối **bộ nhớ user ↔ cây cap/MDB duy nhất** của
+//! `vifast_core::Machine<S,O>`.
 //!
-//! # Biên giới (một chiều, đúng D2-83)
+//! # Bất biến sau `KT-417k`
 //!
-//! - `Frame`/`PageTable`/`VSpace` **chỉ** do object layer (`vifast_core::vm`, KT-52) cấp
-//!   và thu hồi; core **không** Retype ba loại này (pin TAP `core d2-83 boundary`).
-//! - Khi cấp một Frame cho client, `vifast-core` giữ một **object đại diện**
-//!   ([`vifast_core::Machine::add_foreign_object`]) + cap trỏ nó; `key` của object là danh tính
-//!   bên object layer (`(object_id << 16) | cap_index`). Chiều tra cứu là **một chiều**:
-//!   cap core → key → cap object layer → `(pa, size_bits)`; core **không** đọc byte/PTE nào của
-//!   Frame và **không** kế toán PA (D2-83).
-//! - Byte của cửa sổ PA do **một** allocator Frame (`vifast_alloc::FrameArena`) trong object layer
-//!   quản; [`budget`] chỉ là **view** của cùng trạng thái ấy (không phải allocator thứ hai).
+//! Trước `KT-417k` tệp này là cây cầu **hai động cơ**: `Frame`/`VSpace` do *object layer* cũ
+//! (`vifast_core::vm::Machine<PhysmapMem>`) sở hữu byte/PA, còn core giữ **object đại diện**
+//! (`add_foreign_object`) + `key` `(object_id << 16) | cap_index`. Đợt `KT-417k` **cắt** cầu đó:
 //!
-//! # Vì sao quyết định nằm ở đây, chưa phải trong `memsrv` U-mode
+//! - **Một** chủ sở hữu byte/PA: `Machine` của core ([`crate::core_bridge`]), không còn bảng
+//!   danh tính thứ hai (`foreign_key` **0** chỗ dùng mới).
+//! - `key` của [`FrameGrant`] nay là **`ObjId`** (danh tính object, không tái dùng) — B6 của
+//!   `D2-267` đổi `key=0x…` thành `key=<ObjId>` trong TAP.
+//! - [`grant`] gọi thẳng `ObjectLayer::retype` (`retype_vm_cap` của core) nên Frame cấp ra là
+//!   object **thật**; [`release`] thu hồi bằng `revoke_cap_with_vm`.
 //!
-//! KT-67 ưu tiên phần chắc chắn đo được: allocator + cầu nối + TAP trên QEMU (theo chỉ đạo
-//! "ưu tiên `vifast-alloc` + TAP alloc/revoke trên kernel"). Phần **memsrv U-mode** bị **BLOCKED**
-//! vì ABI hiện tại **không** chở được cap trong message từ U-mode (`NBSend` chỉ có label + 4 MR —
-//! `v2/kernel/vifast-plat-user/lib.rs` `send()`), và U-mode **không** có invocation để tạo
-//! `Frame` (bảng dispatch `v2/kernel/vifast-core/src/syscall.rs` chỉ 0..15; Retype VM trong core
-//! trả `NotSupported` tại `v2/kernel/vifast-core/src/machine.rs`). Vì vậy hàm [`grant`] ở đây là
-//! **bước quyết định + thi hành** mà vòng `NBRecv` của memsrv sẽ gọi khi có request (cùng mẫu
-//! "kernel làm scheduler/bridge" của KT-65), và **cơ chế chuyển cap KT-63**
-//! (`prepare_caps`/`deliver_caps`) là đường đưa cap Frame tới client — TAP `mem bridge cap`
-//! chạy đúng đường đó trên 2 TCB thật.
+//! # Vì sao `invoke`/`release_key` còn tồn tại nhưng **fail-closed**
 //!
-//! `unsafe`: **không** — tệp này chỉ gọi API safe của object layer và core (D2-17).
+//! Sáu phép VM (`Untyped.Retype`, `Frame.{Map,Unmap}`, `PageTable.{Map,Unmap}`, `CNode.Revoke`)
+//! nay chạy **thẳng** trong core qua `invoke_vm` khi `SyscallEnv::arch_vm()` trả `Some`
+//! ([`crate::user::mem::UserMemAccess::arch_vm`]) — hook object layer **không còn** được gọi trên
+//! ảnh riscv64. Hai hàm dưới đây là **hợp đồng** của `SyscallEnv`, giữ chữ ký nhưng trả
+//! `NotSupported` và **không lấy khoá**: chúng chạy **bên trong** vùng găng `with_machine`
+//! (`IrqMcsLock` không re-entrant), nên mọi `aobj::layer()` ở đây là tự deadlock (D2-238).
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use vifast_core::invoke::{InvokeOp, InvokeOutcome};
-use vifast_core::spec::{CORE_OBJECTS, RESERVED_OBJECTS};
-use vifast_core::vm::{CapId, FrameBudget, MapFlags, ObjError, ObjKind};
+use vifast_core::vm::{FrameBudget, ObjError, ObjKind};
+use vifast_core::CapId;
 use vifast_core::{CapId as CoreCap, KError, ObjId, ObjType, RIGHT_WRITE};
 
 use crate::core_bridge;
@@ -98,12 +94,12 @@ pub struct FrameGrant {
 
 /// Ghép `key` từ danh tính object layer: `object_id` (không tái dùng) ở cao, chỉ số cap ở thấp.
 pub const fn make_key(cap: CapId, object_id: u32) -> u64 {
-    (object_id as u64) << 16 | cap.0 as u64
+    (object_id as u64) << 16 | cap as u64
 }
 
 /// Tách `key` thành `(cap, object_id)` — dùng để phát hiện cap đã chết/tái dùng chỉ số.
 pub const fn decode_key(key: u64) -> (CapId, u32) {
-    (CapId((key & KEY_CAP_MASK) as u16), (key >> 16) as u32)
+    ((key & KEY_CAP_MASK) as CapId, (key >> 16) as u32)
 }
 
 /// **Quyết định + thi hành** một yêu cầu cấp Frame (bước **kernel-mediated** — D2-96; `memsrv`
@@ -130,48 +126,27 @@ pub fn grant(client: CoreCap, source: CapId, size_bits: u8) -> Result<FrameGrant
         }
         Ok(())
     })?;
-    // 2) Object layer cấp Frame **thật** (tầng duy nhất sở hữu Frame — D2-83).
-    //
-    // **KT-417g** — **một** `&mut` cho cả bước cấp **và** rollback bên dưới. Trước bản vá, hàm này
-    // gọi `aobj-machine()` hai lần liên tiếp (`retype` rồi `let m = …`), tức hai `&mut` trên
-    // cùng một `static` — đúng cặp "gọi lồng" mà `release_with` (`init_pages.rs`) đã vá một lần
-    // cho loader. `obj` **không** giữ khoá nào của arch/core nên mượn nó qua bước 3 là an toàn
-    // (D2-83 một chiều: core không chạm object layer).
-    let obj = aobj::machine();
-    let obj_cap = obj
+    // 2) **`KT-417k`** — Frame là object **của core** (`retype_vm_cap`): **một** chủ sở hữu
+    //    byte/PA, **0** object đại diện (`add_foreign_object` đã bỏ khỏi đường này), **0**
+    //    `foreign_key` mới. Cap Frame cấp ra phục vụ cả CSpace (chuyển cap qua IPC) lẫn truy vấn.
+    let obj = aobj::layer();
+    let cap = obj
         .retype(source, ObjKind::Frame, size_bits)
         .map_err(MemError::Obj)?;
-    let (pa, bits, key) = {
-        let pa = obj.frame_pa(obj_cap).map_err(MemError::Obj)?;
-        let bits = obj.frame_size_bits(obj_cap).map_err(MemError::Obj)?;
-        let id = obj.cap_key(obj_cap).map_err(MemError::Obj)?;
-        (pa, bits, make_key(obj_cap, id))
-    };
-    // 3) Core: object đại diện + cap gốc; lỗi ⇒ rollback object layer (nguyên tử).
-    let made = core_bridge::with_machine(|m| {
-        let obj = m.add_foreign_object(ObjType::Frame, key)?;
-        let cap = m.root_cap(obj);
-        Ok::<(ObjId, CoreCap), KError>((obj, cap))
-    });
-    match made {
-        Ok((core_obj, core_cap)) => Ok(FrameGrant {
-            core_obj,
-            core_cap,
-            obj_cap,
-            key,
-            pa,
-            size_bits: bits,
-        }),
-        Err(error) => {
-            // Rollback dùng **đúng** `&mut` của bước 2 — không mở `&mut` thứ hai.
-            match obj.revoke(obj_cap) {
-                Ok(()) => Err(MemError::Core(error)),
-                // Rollback hỏng là lỗi **nặng hơn** lỗi gốc (Frame mồ côi) — báo đúng nó,
-                // không nuốt (reviewer-kt67 #6).
-                Err(rollback) => Err(MemError::Obj(rollback)),
-            }
-        }
-    }
+    let pa = obj.frame_pa(cap).map_err(MemError::Obj)?;
+    let bits = obj.frame_size_bits(cap).map_err(MemError::Obj)?;
+    // Danh tính object của **chính** cap Frame (cùng nguồn với bảng cap core).
+    let core_obj = core_bridge::with_machine(|m| m.cap_obj(cap)).map_err(MemError::Core)?;
+    Ok(FrameGrant {
+        core_obj,
+        core_cap: cap,
+        obj_cap: cap,
+        // **B6 (`D2-267`)** — `key` nay là **`ObjId`** (danh tính object, không tái dùng), không
+        // còn `(object_id << 16) | cap_index` của hai bảng danh tính.
+        key: u64::from(core_obj),
+        pa,
+        size_bits: bits,
+    })
 }
 
 /// Tra ngược **một chiều** `core obj → (cap object layer, pa, size_bits)` (D2-83).
@@ -179,17 +154,13 @@ pub fn grant(client: CoreCap, source: CapId, size_bits: u8) -> Result<FrameGrant
 /// `None` khi object không phải đại diện Frame, cap bên object layer đã chết, hoặc `object_id`
 /// không khớp (chỉ số cap bị tái dùng) — fail-closed, không đoán.
 pub fn resolve(core_obj: ObjId) -> Option<(CapId, u64, u8)> {
-    let key = core_bridge::with_machine(|m| m.foreign_key(core_obj).ok())?;
-    let (cap, want_id) = decode_key(key);
-    let m = aobj::machine();
-    if m.cap_kind(cap).ok()? != ObjKind::Frame {
-        return None;
-    }
-    if m.cap_key(cap).ok()? != want_id {
-        return None;
-    }
-    let pa = m.frame_pa(cap).ok()?;
-    let bits = m.frame_size_bits(cap).ok()?;
+    // **`KT-417k`** — **một** cây: `Meta.ty = Frame` + `VmObjMeta.pa_off/size_bits` là nguồn
+    // duy nhất (0 `foreign_key`). Cap trả về là cap **gốc** của chính object đó (cùng object ⇒
+    // cùng PA/size/mapping counts), nên chỗ dùng cũ không phải biết cây đã đổi chủ.
+    let (pa, bits) = core_bridge::with_machine(|m| m.frame_by_obj(core_obj).ok())?;
+    // **`KT-417k`** — trả **cap chính (A3) đang sống** của Frame, **không** sinh cap gốc mới:
+    // cap mới sẽ làm `release` thấy "còn cap" và từ chối thu hồi (TAP 63 `released=1`).
+    let cap = core_bridge::with_machine(|m| m.frame_primary_cap(core_obj).ok())?;
     Some((cap, pa, bits))
 }
 
@@ -201,34 +172,60 @@ pub fn resolve(core_obj: ObjId) -> Option<(CapId, u64, u8)> {
 /// Caller phải `delete` mọi cap (core) trỏ tới object đại diện trước — giữ bất biến
 /// `check_caps` "cap sống không trỏ object chết".
 pub fn release(grant: FrameGrant) -> Result<(), MemError> {
-    // **KT-417g** — một `&mut` object layer cho cả kiểm lẫn `revoke` (trước bản vá: hai lời gọi
-    // `aobj-machine()` trong cùng một hàm = hai `&mut` trên một `static`).
-    let obj = aobj::machine();
-    let (maps, writes, execs) = obj.frame_counts(grant.obj_cap).map_err(MemError::Obj)?;
+    // **`KT-417k`** — hỏi **theo danh tính object**, không theo cap: sau khi cap được chuyển cho
+    // client/TAP (rồi `delete`), `grant.obj_cap` có thể không còn sống, nhưng Frame vẫn phải thu
+    // hồi được (đúng luồng "xoá cap trước, trả Frame sau" của TAP 61).
+    let (maps, writes, execs) =
+        core_bridge::with_machine(|m| m.frame_counts_by_obj(grant.core_obj))
+            .map_err(MemError::Core)?;
     if maps != 0 || writes != 0 || execs != 0 {
         return Err(MemError::Obj(ObjError::HasChildren));
     }
-    if core_bridge::with_machine(|m| m.foreign_object_has_caps(grant.core_obj))
-        .map_err(MemError::Core)?
-    {
-        return Err(MemError::Core(KError::IllegalOperation));
-    }
-    // 1) Trả Frame về allocator (object layer là nguồn sự thật byte).
-    obj.revoke(grant.obj_cap).map_err(MemError::Obj)?;
-    // 2) Đánh dấu object đại diện chết (đã chắc không còn cap sống).
-    core_bridge::with_machine(|m| m.kill_foreign_object(grant.core_obj)).map_err(MemError::Core)?;
+    // Không còn cap nào trỏ Frame ⇒ trả byte/PA về Untyped (nguyên tử).
+    core_bridge::with_machine(|m| m.drop_frame_obj(grant.core_obj)).map_err(MemError::Core)?;
     Ok(())
 }
 
 /// Ảnh chụp cửa sổ PA mà `memsrv`/TAP dùng để **đối chiếu** với object layer — view của
 /// allocator Frame duy nhất, không phải allocator thứ hai.
 pub fn budget(source: CapId) -> Option<FrameBudget> {
-    aobj::machine().frame_budget(source).ok()
+    aobj::layer().frame_budget(source).ok()
+}
+
+/// **`KT-417k`** — `(cap gốc **mới**, `ObjId`)` của object được mã hoá trong `key` — thay cặp
+/// `add_foreign_object` + `root_cap` của đường **hai cây** bằng **object thật** trên **một** cây.
+///
+/// Vì sao cần: sau `KT-417k`, `Frame`/`VSpace` là object **của core** (`Meta.ty` + `VmObjMeta`),
+/// nên không dựng "object đại diện" nữa. `key` vẫn là `(ObjId << 16) | cap` (khoá của
+/// [`make_key`]) — `decode_key` cho lại cap gốc; nếu cap còn sống **và** đúng danh tính thì cấp
+/// một cap **gốc mới** cho cùng object (đúng ngữ nghĩa `root_cap` cũ), nhờ vậy call site chỉ đổi
+/// **một** dòng mà không đổi bất biến nào của TAP.
+///
+/// `None` ⇔ key hỏng/cap chết/danh tính lệch — fail-closed, không đoán.
+/// **`KT-417k`** — `ObjId` của object **thật** sau `key` (danh tính, **chưa** cần cap) — thay
+/// hẳn `add_foreign_object(ty, key)` của đường hai cây: object đã tồn tại trên **một** cây, chỉ
+/// cần tra danh tính rồi `root_cap(obj)` như cũ. `None` ⇔ key hỏng/cap chết/danh tính lệch.
+pub fn real_obj(m: &vifast_core::Machine, key: u64) -> Option<ObjId> {
+    let (cap, want) = decode_key(key);
+    if m.cap_key(cap).ok()? != want {
+        return None;
+    }
+    m.cap_obj(cap).ok()
+}
+
+pub fn real_cap(m: &mut vifast_core::Machine, key: u64) -> Option<(CapId, ObjId)> {
+    let (cap, want) = decode_key(key);
+    if m.cap_key(cap).ok()? != want {
+        return None;
+    }
+    let obj = m.cap_obj(cap).ok()?;
+    Some((m.root_cap(obj), obj))
 }
 
 /// Cấp key mới cho một Frame **đã có** (chỉ dùng cho test/chẩn đoán cap cũ): `None` nếu hỏng.
 pub fn key_of(core_obj: ObjId) -> Option<u64> {
-    core_bridge::with_machine(|m| m.foreign_key(core_obj).ok())
+    // **`KT-417k`** — khoá bắc cầu **chính là** `ObjId` (một bảng danh tính).
+    core_bridge::with_machine(|m| m.frame_by_obj(core_obj).ok()).map(|_| u64::from(core_obj))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -259,7 +256,7 @@ pub fn register_untyped(obj: ObjId, cap: CapId) -> bool {
         return false;
     }
     REG_OBJ[n].store(obj, Ordering::Relaxed);
-    REG_CAP[n].store(u32::from(cap.0), Ordering::Relaxed);
+    REG_CAP[n].store(cap, Ordering::Relaxed);
     REG_N.store((n + 1) as u32, Ordering::Relaxed);
     true
 }
@@ -270,39 +267,11 @@ pub fn registered_untyped(obj: ObjId) -> Option<CapId> {
     let mut i = 0usize;
     while i < n.min(MAX_REGISTERED_UNTYPEDS) {
         if REG_OBJ[i].load(Ordering::Relaxed) == obj {
-            return Some(CapId(REG_CAP[i].load(Ordering::Relaxed) as u16));
+            return Some(REG_CAP[i].load(Ordering::Relaxed));
         }
         i += 1;
     }
     None
-}
-
-/// `ObjKind` của object layer → `ObjType` của core (chiều ngược của [`obj_kind`]).
-const fn core_type(kind: ObjKind) -> ObjType {
-    match kind {
-        ObjKind::Frame => ObjType::Frame,
-        ObjKind::PageTable => ObjType::PageTable,
-        ObjKind::VSpace => ObjType::VSpace,
-        ObjKind::Untyped => ObjType::Untyped,
-    }
-}
-
-/// Cờ `Frame.Map` (bit 0 R, 1 W, 2 X, 3 U, 4 Device) → [`MapFlags`] của object layer.
-fn decode_map_flags(bits: u64) -> Result<MapFlags, ObjError> {
-    if bits & !0x1f != 0 {
-        return Err(ObjError::InvalidArgument);
-    }
-    let flags = MapFlags {
-        read: bits & 1 != 0,
-        write: bits & 2 != 0,
-        exec: bits & 4 != 0,
-        user: bits & 8 != 0,
-        device: bits & 16 != 0,
-    };
-    if !flags.is_valid() {
-        return Err(ObjError::InvalidArgument);
-    }
-    Ok(flags)
 }
 
 /// **Thi hành** một invocation (KT-67a) trên object layer — arch cài [`vifast_core::syscall::
@@ -316,146 +285,24 @@ fn decode_map_flags(bits: u64) -> Result<MapFlags, ObjError> {
 ///
 /// Lỗi giữ **nguồn gốc** ([`MemError::Obj`]/[`MemError::Core`]) để TAP đọc đúng mã ABI.
 pub fn invoke(op: InvokeOp) -> Result<InvokeOutcome, MemError> {
-    // **KT-417g** — **một** `&mut` object layer cho toàn hàm (trước bản vá: 13 lời gọi
-    // `aobj-machine()`, trong đó hai cặp nằm liền nhau trong cùng một nhánh). Hàm này chạy
-    // **bên trong** vùng găng của `core_bridge::with_machine` (đường `UserMemAccess::invoke` ←
-    // `abi::dispatch` ← `syscall_on_private_stack`) nên nó **không được** gọi lại `with_machine`;
-    // bảng VM của store đi vào qua `SyscallEnv::invoke(.., &mut S::Vm)` (KT-417g phần 1).
-    let obj = aobj::machine();
-    // **KT-417d (D2-262 nhóm 4)** — `PageTable.{Map,Unmap}`: cap được gọi là **bảng trang do
-    // caller sở hữu** (`key`), `MR0` là cap `VSpace` (`aux_key`), `MR2` là cap `Frame`
-    // (`aux2_key`). Object layer cài bảng vào VSpace rồi map/gỡ Frame — không đường tắt nào
-    // bỏ qua kiểm PTE.
-    if op.ty == ObjType::PageTable {
-        if op.method != METHOD_MAP && op.method != METHOD_UNMAP {
-            return Err(MemError::Core(KError::NotSupported));
-        }
-        let (pt, want_pt) = decode_key(op.key);
-        let (vs, want_vs) = decode_key(op.aux_key);
-        // Cùng **một** `&mut` object layer (`obj`) cho mọi bước kiểm — chỉ mượn lại (`&*obj`),
-        // không `let m = obj` (đó là **move**, sẽ hết quyền dùng `obj` ở bước sau).
-        if obj.cap_kind(pt).ok() != Some(ObjKind::PageTable)
-            || obj.cap_key(pt).ok() != Some(want_pt)
-        {
-            return Err(MemError::Core(KError::InvalidCapability));
-        }
-        if obj.cap_kind(vs).ok() != Some(ObjKind::VSpace) || obj.cap_key(vs).ok() != Some(want_vs) {
-            return Err(MemError::Core(KError::InvalidCapability));
-        }
-        let va = op.args[1];
-        if op.method == METHOD_MAP {
-            let (frame, want_frame) = decode_key(op.aux2_key);
-            if obj.cap_kind(frame).ok() != Some(ObjKind::Frame)
-                || obj.cap_key(frame).ok() != Some(want_frame)
-            {
-                return Err(MemError::Core(KError::InvalidCapability));
-            }
-            let flags = decode_map_flags(op.args[3]).map_err(MemError::Obj)?;
-            obj.map_page_table(pt, vs, va, frame, flags)
-                .map_err(MemError::Obj)?;
-        } else {
-            obj.unmap_page_table(pt, vs, va).map_err(MemError::Obj)?;
-        }
-        let _ = obj.drain_flushes(aobj::run_flush);
-        return Ok(InvokeOutcome::Value(0));
-    }
-    let kind = {
-        if op.ty == ObjType::Untyped {
-            if op.method != METHOD_RETYPE {
-                return Err(MemError::Core(KError::NotSupported));
-            }
-            let cap =
-                registered_untyped(op.obj).ok_or(MemError::Core(KError::InvalidCapability))?;
-            let kind = obj_kind_of_id(op.args[1]).ok_or(MemError::Core(KError::NotSupported))?;
-            let size_bits =
-                u8::try_from(op.args[2]).map_err(|_| MemError::Obj(ObjError::InvalidArgument))?;
-            let new = obj.retype(cap, kind, size_bits).map_err(MemError::Obj)?;
-            let id = obj.cap_key(new).map_err(MemError::Obj)?;
-            return Ok(InvokeOutcome::Object {
-                ty: core_type(kind),
-                key: make_key(new, id),
-            });
-        }
-        match op.ty {
-            ObjType::Frame => op.method,
-            _ => {
-                return Err(MemError::Core(KError::NotSupported));
-            }
-        }
-    };
-    // Frame.Map (0) / Frame.Unmap (1) — cả hai cần cap phụ VSpace.
-    let (vs, want_vs) = decode_key(op.aux_key);
-    let (frame, want_frame) = decode_key(op.key);
-    if obj.cap_kind(vs).ok() != Some(ObjKind::VSpace) || obj.cap_key(vs).ok() != Some(want_vs) {
-        return Err(MemError::Core(KError::InvalidCapability));
-    }
-    if obj.cap_kind(frame).ok() != Some(ObjKind::Frame)
-        || obj.cap_key(frame).ok() != Some(want_frame)
-    {
-        return Err(MemError::Core(KError::InvalidCapability));
-    }
-    let va = op.args[1];
-    match kind {
-        METHOD_MAP => {
-            let flags = decode_map_flags(op.args[2]).map_err(MemError::Obj)?;
-            obj.map(vs, va, frame, flags).map_err(MemError::Obj)?;
-        }
-        METHOD_UNMAP => {
-            // M1 (reviewer-kt67a): **ràng buộc Frame ↔ mapping** — `ObjectLayer::unmap` tìm
-            // theo `va`, nên nếu chỉ gọi nó thì ai có **một** cap Frame bất kỳ + cap VSpace
-            // cũng gỡ được mapping của Frame khác (lỗ quyền). Kiểm leaf tại `va` thuộc **đúng**
-            // cap Frame này trước (so PA — PA Frame là duy nhất), sai ⇒ lỗi **không im lặng**.
-            let walk = obj.walk(vs, va).map_err(MemError::Obj)?;
-            if !walk.valid || !walk.leaf {
-                return Err(MemError::Obj(ObjError::NotMapped));
-            }
-            let frame_pa = obj.frame_pa(frame).map_err(MemError::Obj)?;
-            if walk.phys != frame_pa {
-                return Err(MemError::Core(KError::InvalidCapability));
-            }
-            obj.unmap(vs, va).map_err(MemError::Obj)?;
-        }
-        _ => return Err(MemError::Core(KError::NotSupported)),
-    }
-    let _ = obj.drain_flushes(aobj::run_flush);
-    Ok(InvokeOutcome::Value(0))
+    // **`KT-417k` (`D2-268` mục 2)** — **unreachable** trên ảnh riscv64: `UserMemAccess::arch_vm()`
+    // trả `Some(...)` nên **cả sáu** phép VM đi thẳng `invoke_vm` trên **cùng** cây Cap/MDB
+    // (`retype_vm_cap`/`vm_map`/`vm_unmap`/`vm_pt_map`/`vm_pt_unmap`/`revoke_with_vm`) — không
+    // qua hook object layer, không dựng object đại diện.
+    //
+    // Giữ hàm **fail-closed** thay vì xoá: nó là hợp đồng của `SyscallEnv::invoke`, và ở đây
+    // **không được** gọi `with_machine` (hàm chạy **bên trong** vùng găng của
+    // `with_machine` ⇒ tự deadlock `IrqMcsLock`, D2-238). Nền tảng nào chưa nối `arch_vm` thì
+    // vẫn đi đường cũ của core, không tới đây.
+    let _ = op;
+    Err(MemError::Core(KError::NotSupported))
 }
 
 /// Trả object vừa retype về object layer khi core không dựng nổi đại diện (bảng cap đầy) —
 /// best-effort, giữ nguyên tử của `Untyped.Retype`.
 pub fn release_key(key: u64) {
-    let (cap, want) = decode_key(key);
-    let m = aobj::machine();
-    if m.cap_key(cap).ok() != Some(want) {
-        return;
-    }
-    let _ = m.revoke(cap);
-}
-
-/// Số method — **một nguồn**: lấy từ `vifast_core::invoke` (spec `[object]`).
-const METHOD_RETYPE: u32 = vifast_core::invoke::METHOD_RETYPE;
-const METHOD_MAP: u32 = vifast_core::invoke::METHOD_MAP;
-const METHOD_UNMAP: u32 = vifast_core::invoke::METHOD_UNMAP;
-
-/// Id `[object]` → `ObjKind` (chỉ ba loại VM): **không** chép số — đọc `vifast_abi`.
-fn obj_kind_of_id(raw: u64) -> Option<ObjKind> {
-    // **D2-242 nhóm 9 (9B)**: `VSpace`/`PageTable`/`Frame` đã là object **lõi** (không còn ở
-    // `RESERVED_OBJECTS`) ⇒ tra **hợp** hai bảng, nếu chỉ tra `RESERVED_OBJECTS` thì Retype/Map
-    // VM của riscv64 sẽ hỏng (fail-closed sai chỗ). Số vẫn đọc từ `vifast_abi`, không chép tay.
-    let find = |name: &str| {
-        RESERVED_OBJECTS
-            .iter()
-            .chain(CORE_OBJECTS.iter())
-            .find(|(n, _)| *n == name)
-            .map(|(_, id)| u64::from(*id))
-    };
-    if Some(raw) == find("Frame") {
-        Some(ObjKind::Frame)
-    } else if Some(raw) == find("PageTable") {
-        Some(ObjKind::PageTable)
-    } else if Some(raw) == find("VSpace") {
-        Some(ObjKind::VSpace)
-    } else {
-        None
-    }
+    // Như [`invoke`]: rollback của `Untyped.Retype` trên ảnh riscv64 do **core** làm
+    // (`retype_vm_cap` nguyên tử — lỗi thì chưa cấp gì), nên không còn object layer thứ hai để
+    // trả. Giữ chữ ký cho hợp đồng `SyscallEnv::release_object`; **không** mở khoá lồng.
+    let _ = key;
 }

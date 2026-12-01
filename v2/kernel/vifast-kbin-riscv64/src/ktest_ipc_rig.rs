@@ -70,7 +70,22 @@ pub fn set_running(m: &mut Machine, tcb: ObjId) -> Result<(), KError> {
 /// Bố cục cspace con (giống nhau hai bên để chương trình U-mode hardcode một bảng):
 /// `0` = cap `CNode` của chính nó, `1` = `Endpoint`, `2` = `Reply`; ô `9` để **rỗng** (ca âm
 /// "Call trên ô rỗng").
-pub fn build_rig(m: &mut Machine, u: ObjId, load_untyped: CapId, client_vspace: CapId) -> Rig {
+pub fn build_rig(
+    m: &mut Machine,
+    u: ObjId,
+    load_untyped: CapId,
+    client_vspace: CapId,
+    // **`KT-417k` (`T1-run6`)** — `object_id` của VSpace client, đọc **ngoài** khoá (`cap_key`
+    // cũng `with_machine` ⇒ không gọi trong rig).
+    client_key: u32,
+    // **`KT-417k` (`T1-run6`)** — Frame IPC buffer `(cap, object_id)` đã cấp **ngoài** vùng găng:
+    // `aobj::layer().retype/cap_key` lấy **cùng** khoá với core (`with_machine`) nên gọi trong
+    // đây là **deadlock** (khoá `IrqMcsLock` không tái nhập, D2-238) — đúng lỗi treo ảnh ipc.
+    ipc_frame: (CapId, u32),
+    // **`KT-417k` (`T1-run6`)** — VSpace thứ hai (KT-325) cũng phải cấp **ngoài** khoá: cùng lý do
+    // (`aobj::layer()` lấy cùng khoá core).
+    vspace2: (CapId, u32),
+) -> Rig {
     let root = m.add_cnode(16);
     let us = SlotRef::new(root, RIG_UNTYPED);
     let uc = m.root_cap(u);
@@ -105,18 +120,10 @@ pub fn build_rig(m: &mut Machine, u: ObjId, load_untyped: CapId, client_vspace: 
     m.put_cap(root, RIG_CSPACE, cs).expect("rig: cap cspace");
     // **KT-282** — Frame 4 KiB cho IPC buffer: object layer cấp (D2-83), core giữ **đại diện**
     // (`add_foreign_object`) + cap gốc; `Tcb.Configure` bind cap đó + VA của buffer.
+    let _ = load_untyped;
     let ipc_buf = {
-        let frame_key = {
-            let am = aobj::machine();
-            let cap = am
-                .retype(load_untyped, ObjKind::Frame, 12)
-                .expect("rig: frame 4 KiB");
-            let id = am.cap_key(cap).expect("rig: frame key");
-            mem_bridge::make_key(cap, id)
-        };
-        let frame_obj = m
-            .add_foreign_object(ObjType::Frame, frame_key)
-            .expect("rig: đại diện Frame");
+        let frame_key = mem_bridge::make_key(ipc_frame.0, ipc_frame.1);
+        let frame_obj = mem_bridge::real_obj(m, frame_key).expect("rig: đại diện Frame");
         let frame_cap = m.root_cap(frame_obj);
         m.put_cap(root, RIG_IPC_BUF, frame_cap)
             .expect("rig: cap ipc buffer");
@@ -221,13 +228,8 @@ pub fn build_rig(m: &mut Machine, u: ObjId, load_untyped: CapId, client_vspace: 
     // `user_run::resolve_vspace` giải ra đúng `(root_pa, asid)` của VSpace **thật** mà loader đã
     // dựng cho client (`LoadedInit::root`/`::asid` chính là `vspace_root_pa`/`vspace_asid`).
     let vspace_obj = {
-        let id = aobj::machine()
-            .cap_key(client_vspace)
-            .expect("rig: cap_key vspace client");
-        let key = mem_bridge::make_key(client_vspace, id);
-        let obj = m
-            .add_foreign_object(ObjType::VSpace, key)
-            .expect("rig: vspace dai dien");
+        let key = mem_bridge::make_key(client_vspace, client_key);
+        let obj = mem_bridge::real_obj(m, key).expect("rig: vspace dai dien");
         let cap = m.root_cap(obj);
         m.put_cap(cnode_c, CS_VSPACE, cap)
             .expect("rig: vspace -> client");
@@ -240,15 +242,8 @@ pub fn build_rig(m: &mut Machine, u: ObjId, load_untyped: CapId, client_vspace: 
     // chối** vào U-mode (fail-closed) — nhưng **bản ghi** `vspace_applied` của TCB đó vẫn là object
     // này, **không** phải giá trị của TCB thứ nhất.
     let vspace_obj2 = {
-        let am = aobj::machine();
-        let cap = am
-            .retype(load_untyped, ObjKind::VSpace, 0)
-            .expect("rig: vspace thu hai");
-        let id = am.cap_key(cap).expect("rig: cap_key vspace thu hai");
-        let key = mem_bridge::make_key(cap, id);
-        let obj = m
-            .add_foreign_object(ObjType::VSpace, key)
-            .expect("rig: vspace dai dien 2");
+        let key = mem_bridge::make_key(vspace2.0, vspace2.1);
+        let obj = mem_bridge::real_obj(m, key).expect("rig: vspace dai dien 2");
         let cap_core = m.root_cap(obj);
         m.put_cap(cnode_c, CS_VSPACE2, cap_core)
             .expect("rig: vspace 2 -> client");

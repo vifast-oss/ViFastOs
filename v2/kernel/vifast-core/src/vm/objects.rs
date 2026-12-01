@@ -505,6 +505,9 @@ pub trait VmTableOps: Copy + Debug + Sized + 'static {
     fn vm_untyped_capacity(&self, u: usize) -> u32;
     /// Cấp `len` byte căn `align` trong arena; trả offset.
     fn vm_untyped_alloc(&mut self, u: usize, len: u32, align: u32) -> Option<u32>;
+    /// Như [`VmTableOps::vm_untyped_alloc`] nhưng **chỉ ở watermark** (không tái dùng hole) —
+    /// ngữ nghĩa `Region::alloc` cũ, dùng cho mọi object của `Machine` (`KT-417k`).
+    fn vm_untyped_alloc_top(&mut self, u: usize, len: u32, align: u32) -> Option<u32>;
     /// Trả block về arena.
     fn vm_untyped_free(&mut self, u: usize, off: u32, len: u32) -> bool;
     /// Đáy cửa sổ PA (nhãn) của Untyped `u`.
@@ -631,6 +634,12 @@ impl<const MAP: usize, const FLUSH: usize, const UNT: usize, const NT: usize> Vm
 
     fn vm_untyped_alloc(&mut self, u: usize, len: u32, align: u32) -> Option<u32> {
         self.untypeds.get_mut(u).and_then(|x| x.alloc(len, align))
+    }
+
+    fn vm_untyped_alloc_top(&mut self, u: usize, len: u32, align: u32) -> Option<u32> {
+        self.untypeds
+            .get_mut(u)
+            .and_then(|x| x.alloc_top(len, align))
     }
 
     fn vm_untyped_free(&mut self, u: usize, off: u32, len: u32) -> bool {

@@ -46,7 +46,8 @@
 //! Chương trình `init` do `build.rs` biên dịch từ `init/init_user.rs` (+ `.S`) thành ELF64 tại
 //! `0x4000_0000` rồi nhúng qua `include_bytes!` — không loader động, không reloc, không cần
 //! toolchain ngoài Rust.
-use crate::{ktest_capa, ktest_capx, ktest_fpu, ktest_inv, ktest_ring, ktest_vfs};
+// **`D2-270` Lối 4** — `ktest_vfs`/`ktest_fpu` đã chuyển sang ảnh `ktest-pager`.
+use crate::{ktest_capa, ktest_capx, ktest_inv, ktest_ring};
 use core::fmt::Write;
 
 use vifast_core::syscall::{SyscallEnv, SyscallOutcome, REPLY_NONE};
@@ -72,15 +73,18 @@ static INIT_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/init.elf"));
 const MARKER_BYTES: u64 = 51;
 
 pub fn run() -> ! {
-    PLATFORM.put_str("TAP version 13\n1..38\n");
+    PLATFORM.put_str("TAP version 13\n1..29\n");
     PLATFORM.set_trap_vector(trap_vector());
     let stvec = read_trap_vector();
     // Bảng trang + arena/guard trước (mmu::init bật satp); ASID lease rồi object layer.
     let mmu = mmu::init();
     let _tlb = vifast_plat_riscv64::tlb::init();
-    let obj = vifast_plat_riscv64::obj::init();
     // KT-62: core `no_std` **thật** của ảnh (static trong `.bss`, D2-84) + TCB `init` trên nó.
-    let core = core_bridge::init(obj.arena_end, core_bridge::CORE_ARENA_BYTES);
+    let core = core_bridge::init(
+        vifast_plat_riscv64::core_bridge::arena_base(),
+        core_bridge::CORE_ARENA_BYTES,
+    );
+    let obj = vifast_plat_riscv64::obj::init();
     // KT-66: stack syscall **per-hart** cấp từ arena (một Frame 2 MiB) **trước** `load_init` để
     // Frame 4 KiB của ELF lấy sau; ảnh này không còn `SYSCALL_STACK` 32 KiB trong `.bss`.
     if !user::init_syscall_stacks() {
@@ -468,15 +472,12 @@ pub fn run() -> ! {
     // ---------------- TAP 25..29: KT-69 IDL + ring chia sẻ (hai tiến trình U-mode) ----------
     ktest_ring::ring_phase(sys.root, sys.us, sys.ctl, obj.untyped0, &mut fails);
 
-    // ---------------- TAP 30..37: KT-70/KT-150/KT-157 pager + page cache ----------------
-    // **KT-157**: trả tài nguyên `init` (VSpace + 12 Frame + 3 PageTable) **trước** pha pager —
-    // pha này dựng **năm** VSpace (pager + 4 client U-mode) nên `MAX_OBJECTS = 96` chỉ đủ khi
-    // `init` (đã `Exited`, mọi TAP 1..6 đã đo xong) nhường chỗ. Không đổi TAP nào.
-    loaded.release();
-    ktest_vfs::pager_phase(sys.root, sys.us, sys.ctl, obj.untyped0, &mut fails);
-
-    // ---------------- TAP 38: KT-418 FPU/SIMD eager theo TCB (hai tác vụ U-mode) --------
-    ktest_fpu::fpu_phase(sys.root, sys.us, sys.ctl, obj.untyped0, &mut fails);
+    // **`D2-270` Lối 4 (`KT-417k`)** — pha **pager + page cache** (KT-70/KT-150/KT-157, 8 TAP) và
+    // **FPU/SIMD** (KT-418, 1 TAP) đã **tách sang ảnh riêng `ktest-pager`** (`src/ktest_pager.rs`,
+    // feature `suite-pager`): một cây object/Cap dùng chung (D2-268) làm bảng 256 slot **đầy**
+    // khi hai pha này chạy sau 29 TAP trước ⇒ tách ảnh là lối duy nhất không nới
+    // `MAX_OBJECTS`/không tái dùng `ObjId` (D2-267 B2/B3). Ảnh này giữ đúng **29 TAP**.
+    let _ = loaded;
 
     if fails > 0 {
         PLATFORM.put_str("# ktest halt\n");
@@ -488,12 +489,12 @@ pub fn run() -> ! {
     // (`src/ktest_proc.rs`) để ảnh này trả headroom: không còn `proc_demo`, 3 ELF demo và
     // 32 KiB stack syscall tĩnh trong `.bss` của ảnh này.
     user::print_stack_evidence();
-    PLATFORM.put_str("# ktest-user: taps=38 ok=1\n");
+    PLATFORM.put_str("# ktest-user: taps=29 ok=1\n");
     // PANIC **có chủ đích** (không phải fault): kết thúc boot sạch với đúng **một** dòng PANIC
     // theo mẫu của runner (`expected.txt`: `ktest-user 14 14`). In thẳng + `halt` (không qua
     // `panic!`) để log không có dòng `PANIC at …` thứ hai.
     PLATFORM.put_str(
-        "PANIC: KT-70 u-mode pha syscall, invocation, capalloc, IDL va ring va pager va fpu xong (38 TAP, 0 fail)\n",
+        "PANIC: KT-67b u-mode pha syscall, invocation, capalloc, IDL va ring xong (29 TAP, 0 fail)\n",
     );
     PLATFORM.halt(1)
 }
@@ -1198,17 +1199,49 @@ fn kernel_sys_taps(rig: &SysRig, fails: &mut usize) -> bool {
             }
             len += 1;
         }
-        invariants = m.check_caps().is_ok()
-            && m.check_all_bytes().is_ok()
-            && m.check_sched().is_ok()
-            && m.check_sc_refs().is_ok()
-            && m.check_budget().is_ok()
-            && m.check_mailboxes().is_ok()
-            && m.check_ipc().is_ok()
-            && m.check_reply_links().is_ok()
-            && m.check_notifications().is_ok()
-            && m.check_waitaddr().is_ok()
-            && m.check_fault().is_ok();
+        // **`KT-417k`** — in **từng** bất biến đỏ (chẩn đoán); giá trị `invariants` vẫn là AND.
+        let inv_flags = [
+            ("caps", m.check_caps().is_ok()),
+            ("bytes", m.check_all_bytes().is_ok()),
+            ("sched", m.check_sched().is_ok()),
+            ("sc_refs", m.check_sc_refs().is_ok()),
+            ("budget", m.check_budget().is_ok()),
+            ("mailboxes", m.check_mailboxes().is_ok()),
+            ("ipc", m.check_ipc().is_ok()),
+            ("reply", m.check_reply_links().is_ok()),
+            ("notif", m.check_notifications().is_ok()),
+            ("waitaddr", m.check_waitaddr().is_ok()),
+            ("fault", m.check_fault().is_ok()),
+        ];
+        invariants = inv_flags.iter().all(|(_, ok)| *ok);
+        {
+            let mut w = PlatformWriter(&PLATFORM);
+            if let Err(e) = m.check_caps() {
+                let _ = writeln!(w, "# sys: caps err={} a={} b={}", e.what, e.a, e.b);
+                // Dump 12 cap quanh `e.a`: (cap, ty, obj, slot, parent, alive).
+                for i in 0..12u32 {
+                    let cap = e.a.saturating_sub(6) + i;
+                    if cap == 0 || cap as usize > m.live_cap_count() + 40 {
+                        continue;
+                    }
+                    if let Ok(info) = m.cap_info(cap) {
+                        let _ = writeln!(
+                            w,
+                            "# sys: cap {} ty={:?} obj={} slot={:?} parent={:?} alive={}",
+                            cap, info.ty, info.obj, info.slot, info.parent, info.alive as u8
+                        );
+                    }
+                }
+            }
+            let mut first = "-";
+            for (n, ok) in inv_flags.iter() {
+                if !ok {
+                    first = n;
+                    break;
+                }
+            }
+            let _ = writeln!(w, "# sys: invariant bad={}", first);
+        }
         {
             let mut w = PlatformWriter(&PLATFORM);
             let _ = writeln!(

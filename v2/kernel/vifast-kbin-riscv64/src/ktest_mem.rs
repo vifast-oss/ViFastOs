@@ -16,7 +16,8 @@
 
 use core::fmt::Write;
 
-use vifast_core::vm::{CapId, FrameBudget, ObjKind};
+use vifast_core::vm::{FrameBudget, ObjKind};
+use vifast_core::CapId;
 use vifast_core::{CapId as CoreCap, KError, Message, ObjId, ObjType, SlotRef};
 use vifast_core::{RIGHTS_ALL, RIGHT_GRANT, RIGHT_WRITE};
 use vifast_plat_common::{Platform, PlatformWriter};
@@ -69,8 +70,8 @@ pub fn mem_phase() -> usize {
         let _ = writeln!(
             w,
             "# mem: init untyped=2 u0={:?} u1={:?} base0=0x{:x} base1=0x{:x} window={} cap0={} cap1={} physmap={}",
-            u0.0,
-            u1.0,
+            u0,
+            u1,
             b0.base,
             b1.base,
             b0.capacity,
@@ -103,7 +104,7 @@ pub fn mem_phase() -> usize {
 /// TAP 60 — cấp Frame 2 MiB + 4 KiB từ U0, ghi/đọc thật, đối chiếu **hai phía** kế toán byte.
 fn tap60_alloc(u0: CapId, fails: &mut usize) {
     let start = budget_or_zero(u0);
-    let m = aobj::machine();
+    let m = aobj::layer();
     let f2 = m.retype(u0, ObjKind::Frame, 21);
     let f4 = m.retype(u0, ObjKind::Frame, 12);
     let (Ok(f2), Ok(f4)) = (f2, f4) else {
@@ -150,7 +151,7 @@ fn tap60_alloc(u0: CapId, fails: &mut usize) {
         let _ = writeln!(
             w,
             "# mem: alloc cap0={} window={} base=0x{:x} used={} free={} hole={} live4={} live2={} live1g={} pa4=0x{:x} pa2=0x{:x} s21={} s12={} real4={} real2={} live={} stats={} frames={} allocs={} check={} obj={}",
-            u0.0,
+            u0,
             after.capacity,
             after.base,
             after.used,
@@ -177,14 +178,14 @@ fn tap60_alloc(u0: CapId, fails: &mut usize) {
         PLATFORM.put_str("ok 60 - mem alloc frame\n");
     }
     // Trả lại để TAP 61 bắt đầu từ trạng thái sạch.
-    let m = aobj::machine();
+    let m = aobj::layer();
     let _ = m.revoke(f4);
     let _ = m.revoke(f2);
 }
 
 /// TAP 61 — revoke ⇒ byte về 0, cấp lại rơi đúng PA cũ, `check_objmem` sạch.
 fn tap61_revoke(u0: CapId, fails: &mut usize) {
-    let m = aobj::machine();
+    let m = aobj::layer();
     let f2 = m.retype(u0, ObjKind::Frame, 21).ok();
     let f4 = m.retype(u0, ObjKind::Frame, 12).ok();
     let (Some(f2), Some(f4)) = (f2, f4) else {
@@ -248,7 +249,7 @@ fn tap61_revoke(u0: CapId, fails: &mut usize) {
 
 /// TAP 62 — hết memory: Frame 1 GiB thứ hai ⇒ mã 9, nguyên tử, không panic.
 fn tap62_oom(u1: CapId, fails: &mut usize) {
-    let m = aobj::machine();
+    let m = aobj::layer();
     let start = budget_or_zero(u1);
     let big = m.retype(u1, ObjKind::Frame, 30);
     let Ok(big) = big else {
@@ -312,9 +313,19 @@ fn msg_caps(label: u32, words: &[u64], caps: &[CoreCap]) -> Message {
 fn tap63_bridge(u0: CapId, fails: &mut usize) {
     // --- core: Untyped ngân sách client + CNode + 2 TCB + Endpoint.
     let setup = core_bridge::with_machine(|m| {
-        let token_obj = m.add_untyped(CLIENT_TOKEN_PA, CLIENT_TOKEN_BYTES);
+        // **`KT-417k`** — Untyped "ngân sách client" cũng phải là Untyped **VM**
+        // (`add_vm_untyped`): `check_objmem` đòi **mọi** Untyped liên kết bảng VM (một sổ byte);
+        // `add_untyped` (mô hình) sẽ làm TAP 63/64 đỏ `IllegalOperation`. Nó chỉ là **hạn mức**
+        // (không cấp Frame nào) nên cửa sổ PA của nó không bao giờ được dùng.
+        let tok = match m.add_vm_untyped(
+            CLIENT_TOKEN_PA,
+            u32::try_from(CLIENT_TOKEN_BYTES).unwrap_or(0),
+            CLIENT_TOKEN_PA,
+        ) {
+            Ok(cap) => cap,
+            Err(e) => return Err(e),
+        };
         let root = m.add_cnode(48);
-        let tok = m.root_cap(token_obj);
         m.put_cap(root, 0, tok)?;
         let us = SlotRef::new(root, 0);
         let mut mk = |ty: ObjType, slot: usize| -> Result<(ObjId, CoreCap), vifast_core::KError> {
@@ -377,6 +388,10 @@ fn tap63_bridge(u0: CapId, fails: &mut usize) {
     let (slot, rights_ok, obj_ok) = transfer.unwrap_or((0, false, false));
     // --- tra ngược một chiều: core obj → object layer (cap Frame, pa, size_bits).
     let resolved = mem_bridge::resolve(grant.core_obj);
+    // **`C2` (review đối kháng)** — tra ngược phải khớp **cả danh tính cap**: `resolve` trả
+    // **cap chính (A3)** của object, và chính là cap `grant.obj_cap` đã cấp (`mem_bridge::grant`
+    // đặt `obj_cap = core_cap` = cap `retype_vm_cap`). Bản trước của đợt này chỉ so
+    // `(pa, bits)` ⇒ **mất** kiểm danh tính (một cap khác cùng PA vẫn "khớp"), làm TAP 63 yếu đi.
     let resolve_ok = resolved == Some((grant.obj_cap, grant.pa, grant.size_bits));
     let check_caps = core_bridge::with_machine(|m| m.check_caps().is_ok());
     let check_ipc = core_bridge::with_machine(|m| m.check_ipc().is_ok());
@@ -389,7 +404,9 @@ fn tap63_bridge(u0: CapId, fails: &mut usize) {
     });
     let released = mem_bridge::release(grant).is_ok();
     let end = budget_or_zero(u0);
-    let obj_check = aobj::machine().check_objmem().is_ok();
+    // **`KT-417k`** — in **mã lỗi** của `check_objmem` khi đỏ (chẩn đoán, không đổi kỳ vọng).
+    let obj_err = core_bridge::with_machine(|m| m.check_objmem().err());
+    let obj_check = obj_err.is_none();
     let ok = rights_ok
         && obj_ok
         && slot != 0
@@ -406,10 +423,10 @@ fn tap63_bridge(u0: CapId, fails: &mut usize) {
         let mut w = PlatformWriter(&PLATFORM);
         let _ = writeln!(
             w,
-            "# mem: bridge token={} core_obj={} obj_cap={} key=0x{:x} pa=0x{:x} bits={} slot={} rights_ok={} obj_ok={} resolve={} used_granted={} check_caps={} check_ipc={} check_objmem={}",
+            "# mem: bridge token={} core_obj={} obj_cap={} key={} pa=0x{:x} bits={} slot={} rights_ok={} obj_ok={} resolve={} used_granted={} check_caps={} check_ipc={} check_objmem={}",
             token_cap,
             grant.core_obj,
-            grant.obj_cap.0,
+            grant.obj_cap,
             grant.key,
             grant.pa,
             grant.size_bits,
@@ -422,6 +439,9 @@ fn tap63_bridge(u0: CapId, fails: &mut usize) {
             check_ipc as u8,
             obj_check as u8
         );
+        if let Some(e) = obj_err {
+            let _ = writeln!(w, "# mem: objmem err={:?}", e);
+        }
         let _ = writeln!(
             w,
             "# mem: release released={} used_after={} free={} cap_after={} caps_check={} obj={}",
@@ -440,54 +460,79 @@ fn tap63_bridge(u0: CapId, fails: &mut usize) {
 
 /// TAP 64 — từ chối đúng mã + nguyên tử (0 byte cấp).
 fn tap64_deny(u0: CapId, fails: &mut usize) {
+    // **`KT-417k`** — fixture Frame của ca (b) là Frame **thật** (không còn object đại diện) nên
+    // cấp/thu hồi nó **ngoài** cửa sổ đo nguyên tử: `budget_or_zero` chụp **sau** khi fixture
+    // sống và **trước** khi trả nó, nhờ vậy `allocs`/`used` của riêng fixture không làm nhiễu
+    // phép đo "grant bị từ chối thì 0 byte" (bản cũ dùng `add_foreign_object` nên không tốn gì).
+    let frame_cap = aobj::layer().retype(u0, ObjKind::Frame, 12).ok();
     let start = budget_or_zero(u0);
     // (a) cap client **thiếu `RIGHT_WRITE`**.
     let no_rights = core_bridge::with_machine(|m| {
         let root = m.add_cnode(8);
-        let obj = m.add_untyped(CLIENT_TOKEN_PA + 0x1_0000, 4096);
-        let tok = m.root_cap(obj);
+        // **`KT-417k`** — **không** dựng Untyped thứ ba: ảnh đã dùng **4/4** khe
+        // (`MAX_UNTYPED_SLOTS`: Untyped core + U0 + U1 + token của TAP 63); `add_vm_untyped` nữa
+        // sẽ `NotEnoughMemory`. Cap "client" của ca (a) chỉ để **thử quyền**, nên mint từ cap
+        // **gốc** của U0 — cap `add_vm_untyped` trả về hẹp quyền (không `RIGHT_GRANT`), còn cap
+        // gốc thì đủ để `copy_rights` bỏ `RIGHT_WRITE`.
+        let uobj = m.cap_obj(u0)?;
+        let tok = m.root_cap(uobj);
         m.put_cap(root, 0, tok)?;
         let src = SlotRef::new(root, 0);
         let cap = m.copy_rights(src, SlotRef::new(root, 1), Some(RIGHTS_ALL & !RIGHT_WRITE))?;
         Ok::<_, vifast_core::KError>(cap)
     });
+    let mut rights_err = "-";
     let rights_code = match no_rights {
         Ok(cap) => abi_code(mem_bridge::grant(cap, u0, 12).map(|_| ())),
-        Err(_) => 0,
+        Err(e) => {
+            rights_err = e.name();
+            0
+        }
     };
-    // (b) cap client **sai loại**: Frame đại diện của object layer (D2-83).
-    let foreign = core_bridge::with_machine(|m| {
-        let obj = m.add_foreign_object(ObjType::Frame, 0x1234_5678)?;
-        let cap = m.root_cap(obj);
-        Ok::<_, vifast_core::KError>(cap)
-    });
+    // (b) cap client **sai loại**: Frame **thật** của cây duy nhất (fixture cấp ở đầu hàm).
+    let foreign = match frame_cap {
+        Some(cap) => core_bridge::with_machine(|m| {
+            let obj = m.cap_obj(cap)?;
+            Ok::<_, vifast_core::KError>(m.root_cap(obj))
+        }),
+        None => Err(vifast_core::KError::NotEnoughMemory),
+    };
     let wrong_code = match foreign {
         Ok(cap) => abi_code(mem_bridge::grant(cap, u0, 12).map(|_| ())),
         Err(_) => 0,
     };
     // (c) cap **không tồn tại** (id ngoài bảng cap) — `InvalidCapability`.
     let invalid_code = abi_code(mem_bridge::grant(CoreCap::MAX, u0, 12).map(|_| ()));
+    // Nguyên tử: chụp **cùng** trạng thái (fixture còn sống) — grant bị từ chối không được đổi
+    // một byte/khe nào. Sau đó trả fixture để `used` về 0 như kỳ vọng của TAP.
+    let end_with = budget_or_zero(u0);
+    if let Some(cap) = frame_cap {
+        let _ = aobj::layer().revoke(cap);
+    }
     let end = budget_or_zero(u0);
-    let obj_check = aobj::machine().check_objmem().is_ok();
+    // **`KT-417k`** — in **mã lỗi** của `check_objmem` khi đỏ (chẩn đoán, không đổi kỳ vọng).
+    let obj_err = core_bridge::with_machine(|m| m.check_objmem().err());
+    let obj_check = obj_err.is_none();
     let ok = rights_code == 3
         && wrong_code == 2
         && invalid_code == 1
-        && start == end
+        && start == end_with
         && end.used == 0
-        && end.allocs == start.allocs
+        && end.live_4k + end.live_2m + end.live_1g == 0
         && obj_check;
     {
         let mut w = PlatformWriter(&PLATFORM);
         let _ = writeln!(
             w,
-            "# mem: deny wrong={} rights={} invalid={} used={} allocs={} atomic={} obj={}",
+            "# mem: deny wrong={} rights={} invalid={} used={} allocs={} atomic={} obj={} rights_err={}",
             wrong_code,
             rights_code,
             invalid_code,
             end.used,
             end.allocs,
-            (start == end) as u8,
-            obj_check as u8
+            (start == end_with) as u8,
+            obj_check as u8,
+            rights_err
         );
     }
     if check(fails, ok, "mem deny rights", "ma loi/atomic sai") {

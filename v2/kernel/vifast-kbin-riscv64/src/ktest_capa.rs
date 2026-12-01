@@ -18,7 +18,8 @@
 use core::fmt::Write;
 
 use vifast_core::invoke;
-use vifast_core::vm::{CapId, ObjKind};
+use vifast_core::vm::ObjKind;
+use vifast_core::CapId;
 use vifast_core::{
     KError, Machine, NonReadyTarget, ObjId, ObjType, SlotRef, TcbState, RIGHTS_ALL, RIGHT_READ,
     RIGHT_WRITE,
@@ -204,13 +205,13 @@ fn build_rig(
     };
     *stage = "client vspace key";
     let client_vs_key = {
-        let m = aobj::machine();
+        let m = aobj::layer();
         let id = m.cap_key(client.vspace).ok()?;
         mem_bridge::make_key(client.vspace, id)
     };
     *stage = "object frame";
     let frame = {
-        let m = aobj::machine();
+        let m = aobj::layer();
         let cap = m.retype(load_untyped, ObjKind::Frame, FRAME_BITS).ok()?;
         match (m.cap_key(cap), m.frame_pa(cap)) {
             (Ok(id), Ok(pa)) => Some((mem_bridge::make_key(cap, id), pa)),
@@ -234,12 +235,10 @@ fn build_rig(
                 .ok()?;
         }
         // Frame của object layer (D2-83) — cap đại diện trong CSpace server.
-        let frame_obj = m.add_foreign_object(ObjType::Frame, frame_key).ok()?;
-        let frame_cap = m.root_cap(frame_obj);
+        let (frame_cap, frame_obj) = mem_bridge::real_cap(m, frame_key)?;
         m.put_cap(s, S_FRAME, frame_cap).ok()?;
         // VSpace của client (object layer sở hữu) — cap trong CSpace client.
-        let vs = m.add_foreign_object(ObjType::VSpace, client_vs_key).ok()?;
-        let vs_cap = m.root_cap(vs);
+        let (vs_cap, _vs) = mem_bridge::real_cap(m, client_vs_key)?;
         m.put_cap(c, C_VSPACE, vs_cap).ok()?;
         // Hai TCB có cspace **riêng** + SC + độ ưu tiên.
         let mut tcb_objs = [0u32; 2];
@@ -363,7 +362,7 @@ pub fn capalloc_phase(
     fails: &mut usize,
 ) {
     let mut stage = "start";
-    if let Ok(stats) = aobj::machine().untyped_stats(load_untyped) {
+    if let Ok(stats) = aobj::layer().untyped_stats(load_untyped) {
         let mut w = PlatformWriter(&PLATFORM);
         let _ = writeln!(
             w,
@@ -381,7 +380,7 @@ pub fn capalloc_phase(
         {
             let mut w = PlatformWriter(&PLATFORM);
             let _ = writeln!(w, "# capa: rig fail stage={stage}");
-            if let Ok(stats) = aobj::machine().untyped_stats(load_untyped) {
+            if let Ok(stats) = aobj::layer().untyped_stats(load_untyped) {
                 let _ = writeln!(
                     w,
                     "# capa: u0 sau fail used={} free={} water={} frames={} objects={}",
@@ -406,7 +405,7 @@ pub fn capalloc_phase(
         let empty = (4..8).all(|slot| m.cap_at(rig.c, slot) == Err(KError::SlotEmpty));
         (empty, m.cap_at(rig.s, S_FRAME).is_ok())
     });
-    let pre_walk = aobj::machine()
+    let pre_walk = aobj::layer()
         .walk(rig.client_vspace, VA_MAP)
         .map(|walk| walk.valid)
         .unwrap_or(true);
@@ -441,12 +440,12 @@ pub fn capalloc_phase(
             bytes_ok,
         )
     });
-    let walk_after = aobj::machine().walk(rig.client_vspace, VA_MAP).ok();
+    let walk_after = aobj::layer().walk(rig.client_vspace, VA_MAP).ok();
     let (walk_valid, walk_pa) = walk_after
         .map(|walk| (walk.valid && walk.leaf && walk.level == 0, walk.phys))
         .unwrap_or((false, 0));
-    let phys = aobj::machine().read_phys_u64(walk_pa);
-    let objmem_ok = aobj::machine().check_objmem().is_ok();
+    let phys = aobj::layer().read_phys_u64(walk_pa);
+    let objmem_ok = aobj::layer().check_objmem().is_ok();
     let stats = invoke::stats();
     {
         let mut w = PlatformWriter(&PLATFORM);
@@ -486,7 +485,7 @@ pub fn capalloc_phase(
             walk_pa,
             rig.frame_pa,
             phys.unwrap_or(0),
-            rig.client_vspace.0
+            rig.client_vspace
         );
         let _ = writeln!(
             w,
@@ -535,7 +534,7 @@ pub fn capalloc_phase(
     );
 
     // ---- dọn mapping của client trước khi kiểm bất biến cuối.
-    let _ = aobj::machine().unmap(rig.client_vspace, VA_MAP);
+    let _ = aobj::layer().unmap(rig.client_vspace, VA_MAP);
 
     // =========================================================================================
     // TAP 21..23 — kernel-level qua đúng `invoke::dispatch` (syscall 0), trên `Machine` thật
@@ -566,7 +565,7 @@ pub fn capalloc_phase(
             },
         )
     });
-    let objmem = aobj::machine().check_objmem();
+    let objmem = aobj::layer().check_objmem();
     let objmem_ok = objmem.is_ok();
     let frames_live = objmem.map(|stats| stats.counts.frames).unwrap_or(0);
     {

@@ -361,6 +361,12 @@ where
     let mut fails = 0usize;
     let mut taps = 0usize;
     let u = link.untyped;
+    // **`KT-417k` (`T1-run4`)** — **mốc đầu pha**. Từ D2-268 object layer và core dùng **một**
+    // cây nên `object_count()`/`live_cap_count()` là số **toàn cục**, phụ thuộc **số hart** đã
+    // boot trước pha này (đo: 108/110 object ở smp 1/4) ⇒ dòng in của pha báo **delta** theo mốc
+    // này (`objects_delta`/`caps_delta`) — smp-bất biến và pin tuyệt đối được trong harness.
+    let objects_base = m.object_count();
+    let caps_base = m.live_cap_count();
 
     // ------------------------------------------------------------ TAP 44: Untyped boot
     taps += 1;
@@ -375,7 +381,7 @@ where
         let mut w = PlatformWriter(plat);
         let _ = writeln!(
             w,
-            "# core: untyped id={} base=0x{:x} bytes={} used={} free={} allocated={} gap={} objects={} caps={} check_bytes={} check_all_bytes={}",
+            "# core: untyped id={} base=0x{:x} bytes={} used={} free={} allocated={} gap={} objects_delta={} caps_delta={} check_bytes={} check_all_bytes={}",
             u,
             link.base,
             size,
@@ -383,8 +389,8 @@ where
             free,
             allocated,
             gap,
-            m.object_count(),
-            m.live_cap_count(),
+            m.object_count() - objects_base,
+            m.live_cap_count() - caps_base,
             check_bytes as u8,
             check_all as u8
         );
@@ -405,6 +411,10 @@ where
         fails += 1;
     }
 
+    // **`KT-417k`** — số cap **nền** của `Machine` (root cap của các Untyped đã dựng trước khi bộ
+    // ca chạy). Trên ảnh riscv64 object layer là **một cây** với core ⇒ nền = 3 (Untyped core +
+    // U0 + U1); trên ảnh aarch64/x86_64 object layer nằm ngoài ⇒ nền = 0. Các phép đếm tuyệt đối
+    // của TAP 45/52 vì vậy đổi thành **tương đối theo nền** — cùng ngữ nghĩa, không nới ngưỡng.
     let rig = build_rig(m, u);
 
     // ------------------------------------------------------------ TAP 45: Retype TCB
@@ -415,7 +425,7 @@ where
     let objects45 = m.object_count();
     let ok45 = t0_state == TcbState::Inactive
         && used45 > 0
-        && caps45 == 11
+        && caps45 == caps_base + 11
         && m.check_caps().is_ok()
         && m.check_bytes(u).is_ok()
         && m.check_all_bytes().is_ok();
@@ -423,10 +433,10 @@ where
         let mut w = PlatformWriter(plat);
         let _ = writeln!(
             w,
-            "# core: tcb retype tcb={} slot=1 objects={} caps={} used={} state={} check_caps={} check_bytes={}",
+            "# core: tcb retype tcb={} slot=1 objects_delta={} caps_delta={} used={} state={} check_caps={} check_bytes={}",
             rig.t0,
-            objects45,
-            caps45,
+            objects45 - objects_base,
+            caps45 - caps_base,
             used45,
             state_name(t0_state),
             m.check_caps().is_ok() as u8,
@@ -687,7 +697,7 @@ where
     taps += 1;
     // D2-83: Frame **thuộc object layer**; core chỉ nhận **nhãn** (PPN) làm khoá futex —
     // một chiều, không đọc byte/PTE của Frame. Đây là cầu nối duy nhất cho WaitAddr.
-    let frame = bridge.obj_alloc_frame();
+    let frame = bridge.obj_alloc_frame(m);
     let (frame_pa, label) = frame.map(|f| (f.pa, f.label)).unwrap_or((0, 0));
     // Bất biến **độc lập** (D2-66): PA của Frame phải nằm trong **cửa sổ PA** mà allocator
     // của Untyped đã cấp (watermark `frame_budget`, nguồn khác `frame_pa`) và trong dải RAM
@@ -732,7 +742,7 @@ where
             m.check_waitaddr().is_ok() as u8
         );
     }
-    bridge.obj_free_frame(label);
+    bridge.obj_free_frame(m, label);
     let tap50 = Tap::new(50, "core waitaddr");
     if ok50 {
         tap50.ok_line().emit(plat);
@@ -760,7 +770,7 @@ where
         .iter()
         .all(|r| matches!(r, Err(KError::NotSupported)));
     // Cùng lúc: object layer (chủ sở hữu VM) vẫn tạo/revoke VSpace + Frame **thật**.
-    let vm = bridge.obj_vm_selftest();
+    let vm = bridge.obj_vm_selftest(m);
     let obj_ok = vm.vspace && vm.frame && vm.health;
     let obj_clean = vm.clean;
     let ok51 = core_not_supported && used_after == used_before && obj_ok && obj_clean;
@@ -768,7 +778,7 @@ where
         let mut w = PlatformWriter(plat);
         let _ = writeln!(
             w,
-            "# core: d2-83 frame={} page_table={} vspace={} atomic={} untyped_used={} obj_frame={} obj_vspace={} obj_health={} owner=obj",
+            "# core: d2-83 frame={} page_table={} vspace={} atomic={} untyped_used={} obj_frame={} obj_vspace={} obj_health={} owner=core-vm",
             err_name(&f51),
             err_name(&pt51),
             err_name(&vs51),
@@ -810,16 +820,16 @@ where
     let ok52 = used52 == 0
         && free52 == link.arena_bytes
         && gap52 == 0
-        && caps52 == 1
+        && caps52 == caps_base + 1
         && deleted >= 9
         && inv.all_ok();
     {
         let mut w = PlatformWriter(plat);
         let _ = writeln!(
             w,
-            "# core: invariants caps={} objects={} used={} free={} deleted={} check_caps={} check_bytes={} check_all_bytes={} check_sched={} check_sc_refs={} check_budget={} check_mailboxes={} check_ipc={} check_reply_links={} check_notifications={} check_waitaddr={} check_fault={} leak={}",
-            caps52,
-            m.object_count(),
+            "# core: invariants objects_delta={} caps_delta={} used={} free={} deleted={} check_caps={} check_bytes={} check_all_bytes={} check_sched={} check_sc_refs={} check_budget={} check_mailboxes={} check_ipc={} check_reply_links={} check_notifications={} check_waitaddr={} check_fault={} leak={}",
+            m.object_count() - objects_base,
+            caps52 - caps_base,
             used52,
             free52,
             deleted,

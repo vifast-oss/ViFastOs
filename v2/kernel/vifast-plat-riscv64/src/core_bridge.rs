@@ -69,6 +69,26 @@ pub const IMAGE_CAP_BYTES: usize = 262_144;
 /// Cỡ vùng RAM **nhãn** cấp cho Untyped boot của core (bắt đầu ngay sau arena object layer).
 /// Core chỉ kế toán byte (D2-83) — K3.5 sẽ dùng làm arena slot; KT-61 không dereference.
 pub const CORE_ARENA_BYTES: usize = 64 * 1024;
+/// Cửa sổ PA **nhãn** của Untyped core (`KT-417k`) — không chồng `0x8200_0000` (U0) hay
+/// `0x8000_0000` (U1) của object layer; core không cấp Frame từ đây (xem `init`).
+///
+/// **Phải nằm trong RAM thật** (QEMU virt: `0x8000_0000..0x8800_0000`, 128 MiB) vì TAP 16 của
+/// ảnh `ktest-user` **đọc vật lý** tại PA của Frame — bản đầu dùng `0xC800_0000` (ngoài RAM) nên
+/// `read_phys_u64` trả 0 và TAP 16 đỏ (`phys=0x0`). `0x8600_0000` = 96 MiB, sau U0 và trước trần.
+pub const CORE_PA_BASE: u64 = 0x8600_0000;
+
+/// **`KT-417k` (`P0-2`, review đối kháng)** — đáy **arena byte** của Untyped core: **sau**
+/// `U0` + `U1` của object layer, **không** chồng. Bản đầu truyền thẳng `obj::arena_base()`
+/// (trùng đáy `U0`, 96 KiB) ⇒ hai `Region` chồng nhau suốt đợt; `check_objmem` nay bắt được
+/// (luật "hai Untyped sống không chồng arena"). Mọi call site `core_bridge::init` **phải** dùng
+/// hàm này thay vì `obj::arena_base()`.
+pub fn arena_base() -> u64 {
+    crate::obj::arena_base() + u64::from(crate::obj::OBJ_ARENA_BYTES) + OBJ_ARENA_GAP
+}
+
+/// Khe 4 KiB giữa arena object layer và arena core (cùng luật `obj.arena_end + 4096` của engine
+/// cũ; đủ để một cửa sổ 64 KiB của core **không** dính đuôi `U1` nếu `U0`/`U1` đổi cỡ).
+pub const OBJ_ARENA_GAP: u64 = 4096;
 
 /// `size_of::<Machine>()` — in ra trong TAP/báo cáo (D2-84/D2-85a), cùng `budget.sh` cho ảnh.
 pub const CORE_STATIC_BYTES: usize = core::mem::size_of::<Machine>();
@@ -236,6 +256,16 @@ static MACHINE_INIT: AtomicBool = AtomicBool::new(false);
 pub fn init(base: u64, bytes: usize) -> CoreReport {
     let _guard: IrqMcsGuard<'_, ()> = LOCKED.lock_irqsave();
     debug_assert!(bytes > 0, "core_bridge: Untyped boot phải có cỡ dương");
+    // **`KT-417k`** — **idempotent thật**: ảnh kiểm `ktest` gọi `init` ở **boot** (trước mọi
+    // `aobj::init()` của các pha 30..42) rồi lại trong pha core 43..52. Lần thứ hai **không**
+    // được xoá model: object layer đã có hai Untyped `U0`/`U1` + object/cap từ TAP 30..42, xoá
+    // đi sẽ làm mọi `CapId` đã phát trở thành rác (và `obj::init()` lặp sẽ trả report trỏ cap
+    // chết). Trả lại đúng báo cáo của lần đầu — cùng model, cùng `untyped`.
+    if MACHINE_INIT.load(Ordering::Acquire) {
+        // SAFETY: cờ `Acquire` bảo đảm `REPORT` đã được ghi trọn (ghi trước `Release`); `CoreReport`
+        // là `Copy` thuần số nên đọc một lần không tạo `&mut`.
+        return unsafe { *core::ptr::addr_of!(REPORT) };
+    }
     // SAFETY: static `.corespace` (NOLOAD, MaybeUninit); `write_bytes` ghi 0 toàn bộ **không đọc** giá trị cũ,
     // rồi `init_zeroed` đặt các sentinel khác 0. `Machine` không có `Drop`/con trỏ nên zero là một
     // giá trị bit-valid (enumerate của nó đều nhận 0). Lock đang giữ ⇒ không ai đọc chen giữa.
@@ -253,12 +283,26 @@ pub fn init(base: u64, bytes: usize) -> CoreReport {
     let harts = harts.clamp(1, vifast_core::MAX_HARTS);
     m.init_zeroed(1);
     m.set_harts(u16::try_from(harts).unwrap_or(1));
-    MACHINE_INIT.store(true, Ordering::Release);
-    let untyped = m.add_untyped(base, bytes);
+    // **`KT-417k` (`D2-268` mục 2)** — Untyped của core cũng là Untyped **VM**
+    // (`add_vm_untyped`), không phải `add_untyped`: `check_objmem` đòi **mọi** Untyped phải liên
+    // kết bảng VM (một sổ byte), nên nếu core dựng arena bằng cửa mô hình thì mọi phép
+    // `check_objmem`/`healthy` trên ảnh thật trả `IllegalOperation` — đúng nút chặn (a) mà
+    // `D2-268` mô tả. Cửa sổ PA nhãn `0x8600_0000` **không** chồng cửa sổ của hai Untyped object
+    // layer (`0x8200_0000`, `0x8000_0000`) và core **không** cấp Frame nào từ đây (chỉ TCB/CNode/
+    // Endpoint tiêu byte arena), nên cửa sổ này chỉ để thoả hình dạng bảng.
+    let untyped_cap = match m.add_vm_untyped(base, u32::try_from(bytes).unwrap_or(0), CORE_PA_BASE)
+    {
+        Ok(cap) => cap,
+        Err(e) => panic!("core: add_vm_untyped loi {:?}", e),
+    };
+    let untyped = match m.cap_obj(untyped_cap) {
+        Ok(obj) => obj,
+        Err(e) => panic!("core: cap_obj untyped loi {:?}", e),
+    };
     let check_caps = m.check_caps().is_ok();
     let check_bytes = m.check_bytes(untyped).is_ok();
     let check_all_bytes = m.check_all_bytes().is_ok();
-    CoreReport {
+    let report = CoreReport {
         addr: machine_addr(),
         static_bytes: CORE_STATIC_BYTES,
         pin: CORE_PIN_BYTES,
@@ -273,8 +317,42 @@ pub fn init(base: u64, bytes: usize) -> CoreReport {
         check_all_bytes,
         footprint: Machine::footprint(),
         in_image: in_image_region(machine_addr(), CORE_STATIC_BYTES),
-    }
+    };
+    // Báo cáo phải **ghi xong** trước khi cờ bật: lần `init` sau đọc lại đúng nó (idempotent).
+    // SAFETY: một người ghi (đang giữ `LOCKED`), cờ `Release` chặn mọi lần đọc chen giữa.
+    unsafe { core::ptr::addr_of_mut!(REPORT).write(report) };
+    MACHINE_INIT.store(true, Ordering::Release);
+    report
 }
+
+/// `true` ⇔ model core đã `init` (object layer **bắt buộc** gọi `init` trước — `KT-417k`).
+pub fn is_initialized() -> bool {
+    MACHINE_INIT.load(Ordering::Acquire)
+}
+
+/// Ô báo cáo của lần `init` **đầu** (chỉ đọc khi `MACHINE_INIT` đã `Acquire`).
+static mut REPORT: CoreReport = CoreReport {
+    addr: 0,
+    static_bytes: 0,
+    pin: 0,
+    base: 0,
+    arena_bytes: 0,
+    untyped: 0,
+    harts: 0,
+    objects: 0,
+    caps: 0,
+    check_caps: false,
+    check_bytes: false,
+    check_all_bytes: false,
+    footprint: Footprint {
+        names: [""; vifast_core::FOOTPRINT_PARTS],
+        bytes: [0; vifast_core::FOOTPRINT_PARTS],
+        scalars: 0,
+        padding: 0,
+        total: 0,
+    },
+    in_image: false,
+};
 
 /// `true` ⇔ `[addr, addr+bytes)` nằm trong **vùng ảnh kernel** `[KERNEL_PHYS_BASE, guard_start)`
 /// (trước vùng NOLOAD của per-hart); đây là bằng chứng "static nằm trong ảnh", không phải arena.

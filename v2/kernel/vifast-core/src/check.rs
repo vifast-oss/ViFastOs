@@ -95,6 +95,12 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             }
         }
         // 4) cap ↔ slot + vị trí cap.
+        //
+        // **`KT-417k` (`C1`, review đối kháng)** — kế toán: cap sống **hoặc** ở slot **hoặc** là
+        // cap **handle** của nền tảng (và handle chỉ hợp lệ khi **chính là** `A3.cap` của object
+        // VM — xem nhánh `None`). Bất biến cuối hàm: `live == in_slots + handles`.
+        let mut in_slots = 0usize;
+        let mut handles = 0usize;
         for i in 0..n_caps {
             let cap = (i as u32) + 1;
             let c = &self.caps[i];
@@ -120,6 +126,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                     if slot >= n {
                         return Err(CheckFailure::two("cap o slot ngoai dai", cap, cnode));
                     }
+                    in_slots += 1;
                     match self.cnode_slot(cnode, slot) {
                         Ok(Some(x)) if x == cap => {}
                         _ => {
@@ -132,14 +139,39 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                     }
                 }
                 None => {
+                    // **`KT-417k` (`C1`, review đối kháng)** — luật cũ **giữ nguyên**: cap là
+                    // **con** thì **phải** nằm trong slot. Ngoại lệ duy nhất là cap **handle**
+                    // của nền tảng, và nó chỉ hợp lệ khi **chính là** `A3.cap` của object VM
+                    // (`Machine::vm_primary_cap`) — tức **một** cap handle cho **một** object,
+                    // không phải "miễn cho mọi cap con kiểu VM" như bản trước của đợt này (bản
+                    // đó làm cap handle rò thành **vô hình** trong `check_caps`, trái
+                    // `§4.2`/`§4.3`). Cap handle "quên" (không phải `A3.cap`) ⇒ **đỏ**.
                     if c.parent().is_some() {
-                        return Err(CheckFailure::one(
-                            "cap la con nhung khong nam trong slot nao",
-                            cap,
-                        ));
+                        let primary = self.vm_primary_cap(c.obj);
+                        if primary != Some(cap) {
+                            return Err(CheckFailure::one(
+                                "cap la con nhung khong nam trong slot nao",
+                                cap,
+                            ));
+                        }
+                        handles += 1;
+                    } else {
+                        handles += 1;
                     }
                 }
             }
+        }
+        // Bất biến kế toán: mọi cap sống hoặc ở slot, hoặc là handle (đã kiểm từng cái ở trên) —
+        // không cap nào "rơi ra ngoài" hai sổ này (số âm/thiếu ⇒ đỏ).
+        let live = self.caps[..self.n_caps]
+            .iter()
+            .filter(|c| c.alive())
+            .count();
+        if live != in_slots + handles {
+            return Err(CheckFailure::one(
+                "cap song khong thuoc slot lan handle",
+                live as u32,
+            ));
         }
         Ok(())
     }

@@ -139,8 +139,11 @@ pub fn run() -> ! {
     let stvec = read_trap_vector();
     let mmu = mmu::init();
     let _tlb = vifast_plat_riscv64::tlb::init();
+    let core = vifast_plat_riscv64::core_bridge::init(
+        vifast_plat_riscv64::core_bridge::arena_base(),
+        vifast_plat_riscv64::core_bridge::CORE_ARENA_BYTES,
+    );
     let obj = vifast_plat_riscv64::obj::init();
-    let core = core_bridge::init(obj.arena_end, core_bridge::CORE_ARENA_BYTES);
     // KT-66: stack syscall per-hart cấp từ arena **trước** `load_init` (Frame 2 MiB lấy trước
     // các Frame 4 KiB của ELF; không đụng `.data+.bss`).
     if !user::init_syscall_stacks() {

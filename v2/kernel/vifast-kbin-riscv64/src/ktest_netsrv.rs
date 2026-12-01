@@ -465,8 +465,11 @@ pub fn run() -> ! {
     }
 
     // ------------------------------------------------ 1) core + U-mode
+    let core = vifast_plat_riscv64::core_bridge::init(
+        vifast_plat_riscv64::core_bridge::arena_base(),
+        vifast_plat_riscv64::core_bridge::CORE_ARENA_BYTES,
+    );
     let obj = vifast_plat_riscv64::obj::init();
-    let core = core_bridge::init(obj.arena_end, core_bridge::CORE_ARENA_BYTES);
     if !user::init_syscall_stacks() {
         PLATFORM.put_str("not ok 1 - netsrv: server ran: khong cap duoc stack syscall\n");
         PLATFORM.put_str("# ktest halt\n");
@@ -512,7 +515,7 @@ pub fn run() -> ! {
             w,
             "# netsrv rig: untyped={} core_untyped={} cspace_c={} cspace_s={} cspace_k={} \
              tcb_c={} tcb_s={} tcb_k={} ep_srv={} ep_kern={} reply_client={} reply_kern={}",
-            obj.untyped0.0,
+            obj.untyped0,
             core.untyped,
             rig.cnode_c,
             rig.cnode_s,

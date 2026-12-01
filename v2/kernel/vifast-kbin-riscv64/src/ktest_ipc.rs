@@ -121,7 +121,8 @@
 
 use core::fmt::Write;
 
-use vifast_core::vm::{CapId, ObjKind};
+use vifast_core::vm::ObjKind;
+use vifast_core::CapId;
 use vifast_core::{
     KError, Machine, NonReadyTarget, ObjId, ObjType, SlotRef, TcbState, RIGHTS_ALL, RIGHT_GRANT,
 };
@@ -267,8 +268,11 @@ pub fn run() -> ! {
     let stvec = read_trap_vector();
     let _mmu = vifast_plat_riscv64::mmu::init();
     let _tlb = vifast_plat_riscv64::tlb::init();
+    let core = vifast_plat_riscv64::core_bridge::init(
+        vifast_plat_riscv64::core_bridge::arena_base(),
+        vifast_plat_riscv64::core_bridge::CORE_ARENA_BYTES,
+    );
     let obj = vifast_plat_riscv64::obj::init();
-    let core = core_bridge::init(obj.arena_end, core_bridge::CORE_ARENA_BYTES);
     if !user::init_syscall_stacks() {
         PLATFORM.put_str("not ok 1 - ipc: umode call: khong cap duoc stack syscall\n");
         PLATFORM.put_str("# ktest halt\n");
@@ -308,15 +312,44 @@ pub fn run() -> ! {
             PLATFORM.halt(1)
         }
     };
-    let rig =
-        core_bridge::with_machine(|m| build_rig(m, core.untyped, obj.untyped0, client.vspace));
+    // **`KT-417k` (`T1-run6`)** — **ngoài** vùng găng: `aobj::layer()` dùng **cùng** khoá với
+    // core ⇒ cấp Frame IPC buffer ở đây (trước `with_machine`), rồi truyền `(cap, object_id)`
+    // vào rig. Trong rig gọi `aobj::layer()` là deadlock (treo ảnh ipc ở 0 TAP — đúng lỗi này).
+    let (ipc_frame, client_key, vspace2) = {
+        let am = aobj::layer();
+        let frame = am
+            .retype(obj.untyped0, ObjKind::Frame, 12)
+            .expect("rig: frame 4 KiB");
+        let frame_id = am.cap_key(frame).expect("rig: frame key");
+        // `client.vspace` là cap của **cùng** cây ⇒ `cap_key` cũng phải đọc ngoài khoá.
+        let client_id = am
+            .cap_key(client.vspace)
+            .expect("rig: cap_key vspace client");
+        // **KT-325** — VSpace thứ hai (chỉ để giải danh tính), cấp ngoài khoá.
+        let vs2 = am
+            .retype(obj.untyped0, ObjKind::VSpace, 0)
+            .expect("rig: vspace thu hai");
+        let vs2_id = am.cap_key(vs2).expect("rig: cap_key vspace thu hai");
+        ((frame, frame_id), client_id, (vs2, vs2_id))
+    };
+    let rig = core_bridge::with_machine(|m| {
+        build_rig(
+            m,
+            core.untyped,
+            obj.untyped0,
+            client.vspace,
+            client_key,
+            ipc_frame,
+            vspace2,
+        )
+    });
     {
         let mut w = PlatformWriter(&PLATFORM);
         let _ = writeln!(
             w,
             "# ipc rig: stvec=0x{:x} untyped={} core_untyped={} cspace_c={} cspace_s={} cspace_alt={} tcb_c={} tcb_s={} ep={} reply={} ipc_buf={}",
             stvec,
-            obj.untyped0.0,
+            obj.untyped0,
             core.untyped,
             rig.cnode_c,
             rig.cnode_s,

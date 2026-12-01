@@ -256,7 +256,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         }
         let off = self
             .vm
-            .vm_untyped_alloc(u as usize, PAGE_TABLE_BYTES, PAGE_TABLE_BYTES)
+            .vm_untyped_alloc_top(u as usize, PAGE_TABLE_BYTES, PAGE_TABLE_BYTES)
             .ok_or(KError::NotEnoughMemory)?;
         let base = self
             .vm
@@ -264,7 +264,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             .ok_or(KError::NotEnoughMemory)?;
         let pa = base + u64::from(off);
         if !self.vm_zero_block(arch, pa, PAGE_TABLE_BYTES as usize) {
-            let _ = self.vm.vm_untyped_free(u as usize, off, PAGE_TABLE_BYTES);
+            let _ = self.vm_free_block(u as usize, off, PAGE_TABLE_BYTES);
             return Err(KError::RangeError);
         }
         self.vm_mirror_region(u_obj, off, PAGE_TABLE_BYTES);
@@ -319,7 +319,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         let asid = self.vm_free_asid()?;
         let off = self
             .vm
-            .vm_untyped_alloc(u as usize, PAGE_TABLE_BYTES, PAGE_TABLE_BYTES)
+            .vm_untyped_alloc_top(u as usize, PAGE_TABLE_BYTES, PAGE_TABLE_BYTES)
             .ok_or(KError::NotEnoughMemory)?;
         let base = self
             .vm
@@ -327,7 +327,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             .ok_or(KError::NotEnoughMemory)?;
         let root_pa = base + u64::from(off);
         if !self.vm_zero_block(arch, root_pa, PAGE_TABLE_BYTES as usize) {
-            let _ = self.vm.vm_untyped_free(u as usize, off, PAGE_TABLE_BYTES);
+            let _ = self.vm_free_block(u as usize, off, PAGE_TABLE_BYTES);
             return Err(KError::RangeError);
         }
         self.vm_mirror_region(u_obj, off, PAGE_TABLE_BYTES);
@@ -491,10 +491,11 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 return Err(KError::NotEnoughMemory);
             };
             while n_block < missing {
-                let Some(off) =
-                    self.vm
-                        .vm_untyped_alloc(table_u as usize, PAGE_TABLE_BYTES, PAGE_TABLE_BYTES)
-                else {
+                let Some(off) = self.vm.vm_untyped_alloc_top(
+                    table_u as usize,
+                    PAGE_TABLE_BYTES,
+                    PAGE_TABLE_BYTES,
+                ) else {
                     self.vm_release_blocks(table_u, &block_off, n_block);
                     return Err(KError::NotEnoughMemory);
                 };
@@ -504,9 +505,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 };
                 let pa = base + u64::from(off);
                 if !self.vm_zero_block(arch, pa, PAGE_TABLE_BYTES as usize) {
-                    let _ = self
-                        .vm
-                        .vm_untyped_free(table_u as usize, off, PAGE_TABLE_BYTES);
+                    let _ = self.vm_free_block(table_u as usize, off, PAGE_TABLE_BYTES);
                     self.vm_release_blocks(table_u, &block_off, n_block);
                     return Err(KError::RangeError);
                 }
@@ -648,7 +647,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             let _ = arch.pte_store(table, index, 0);
         }
         for off in block_off.iter().take(n_block) {
-            let _ = self.vm.vm_untyped_free(u as usize, *off, PAGE_TABLE_BYTES);
+            let _ = self.vm_free_block(u as usize, *off, PAGE_TABLE_BYTES);
         }
         for slot in created.iter().take(n_created) {
             self.vm_drop_object(usize::from(*slot));

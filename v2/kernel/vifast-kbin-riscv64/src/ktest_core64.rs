@@ -62,7 +62,7 @@ impl TlbEnv for KernelTlb {
     }
 }
 
-type ObjMac = vifast_core::vm::Machine<aobj::PhysmapMem>;
+type ObjMac = aobj::ObjectLayer;
 
 /// Xả **mọi** `FlushRequest` object layer đang chờ **qua core** (`Machine::tlb_flush`): core
 /// quyết định `active_on`/targets/chờ ack, arch thực thi `sfence.vma`. Trả số yêu cầu đã xử lý;
@@ -92,7 +92,7 @@ fn core_flush_requests(om: &mut ObjMac, seq: &mut u64) -> usize {
 /// `unmap` một **load thật** phải fault `scause=13` tại đúng VA ⇒ **không còn trang cũ đọc được**.
 pub(crate) fn tlb_tap(fails: &mut usize) {
     let obj = aobj::init();
-    let om = aobj::machine();
+    let mut om = aobj::layer();
     let (vs, fr) = match (
         om.retype(obj.untyped0, ObjKind::VSpace, 0),
         om.retype(obj.untyped0, ObjKind::Frame, 12),
@@ -126,7 +126,7 @@ pub(crate) fn tlb_tap(fails: &mut usize) {
     let mut stval_ok = false;
     if switched {
         map_ok = om.map(vs, TLB64_VA, fr, MapFlags::RW_NX_USER).is_ok();
-        requests += core_flush_requests(om, &mut seq);
+        requests += core_flush_requests(&mut om, &mut seq);
         let w = aobj::va_write_u64_sum(TLB64_VA, marker);
         read_ok = w && aobj::va_read_u64_sum(TLB64_VA) == Some(marker) && aobj::sum_off();
         let ro = MapFlags {
@@ -137,10 +137,10 @@ pub(crate) fn tlb_tap(fails: &mut usize) {
             device: false,
         };
         protect_ok = om.protect(vs, TLB64_VA, ro).is_ok();
-        requests += core_flush_requests(om, &mut seq);
+        requests += core_flush_requests(&mut om, &mut seq);
         read_after_protect = protect_ok && aobj::va_read_u64_sum(TLB64_VA) == Some(marker);
         unmap_ok = om.unmap(vs, TLB64_VA).is_ok();
-        requests += core_flush_requests(om, &mut seq);
+        requests += core_flush_requests(&mut om, &mut seq);
         if let Some(t) = probe::probe_fault(ProbeKind::Load, TLB64_VA) {
             stale_load = t.scause;
             stval_ok = t.stval == TLB64_VA;

@@ -19,10 +19,11 @@
 
 use core::fmt::Write;
 
-use vifast_core::vm::{CapId, FlushRequest, Machine, MapFlags, ObjError, ObjKind};
+use vifast_core::vm::{FlushRequest, MapFlags, ObjError, ObjKind};
+use vifast_core::CapId;
 use vifast_plat_common::{Platform, PlatformWriter};
 
-use vifast_plat_riscv64::obj::{self as aobj, PhysmapMem};
+use vifast_plat_riscv64::obj::{self as aobj};
 use vifast_plat_riscv64::Riscv64Virt;
 
 static PLATFORM: Riscv64Virt = Riscv64Virt;
@@ -34,7 +35,7 @@ const WX_VA: u64 = 0x6000_0000;
 /// VA cho ca W^X 2 (`Device+EXEC`).
 const WX2_VA: u64 = 0x6020_0000;
 
-type Mac = Machine<PhysmapMem>;
+type Mac = aobj::ObjectLayer;
 
 /// In một dòng "not ok" + tăng `fails` khi điều kiện sai.
 fn check(fails: &mut usize, ok: bool, tap: &str, detail: &str) -> bool {
@@ -65,7 +66,7 @@ fn flush_all(m: &mut Mac) -> usize {
 pub fn obj_phase() -> usize {
     let mut fails = 0usize;
     let report = aobj::init();
-    let m = aobj::machine();
+    let mut m = aobj::layer();
     {
         let mut w = PlatformWriter(&PLATFORM);
         let _ = writeln!(
@@ -89,17 +90,17 @@ pub fn obj_phase() -> usize {
     }
 
     // ----------------------------------------------------------------------------------- TAP 30
-    tap30_retype_vspace(m, u0, &mut fails);
+    tap30_retype_vspace(&mut m, u0, &mut fails);
     // ----------------------------------------------------------------------------------- TAP 31
-    tap31_byte_invariant(m, u0, &mut fails);
+    tap31_byte_invariant(&mut m, u0, &mut fails);
     // ----------------------------------------------------------------------------------- TAP 32
-    tap32_frame_sizes(m, u0, u1, &mut fails);
+    tap32_frame_sizes(&mut m, u0, u1, &mut fails);
     // ------------------------------------------------------------------------------ TAP 33/34
-    tap34_wx(m, u0, &mut fails);
+    tap34_wx(&mut m, u0, &mut fails);
     // ----------------------------------------------------------------------------------- TAP 35
-    tap35_map_unmap(m, u0, &mut fails);
+    tap35_map_unmap(&mut m, u0, &mut fails);
     // ----------------------------------------------------------------------------------- TAP 36
-    tap36_no_leak(m, u0, &mut fails);
+    tap36_no_leak(&mut m, u0, &mut fails);
     fails
 }
 
@@ -183,7 +184,7 @@ fn tap31_byte_invariant(m: &mut Mac, u0: CapId, fails: &mut usize) {
     // Hết arena ⇒ mọi lần gọi sau trả `NotEnoughMemory` **atomic** (byte trước/sau y hệt).
     // KT-157: arena object layer 64 → 96 KiB ⇒ 24 PageTable 4 KiB; mảng phải đủ chỗ để chạm
     // `NotEnoughMemory` thật (20 phần tử cũ dừng sớm ⇒ `oom=0` ⇒ TAP 31 đỏ oan).
-    let mut caps = [CapId::NONE; 32];
+    let mut caps = [0u32; 32];
     let mut n_caps = 0usize;
     let mut oom = false;
     let mut oom_atomic = false;

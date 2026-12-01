@@ -39,10 +39,11 @@
 
 use core::fmt::Write;
 
-use vifast_core::vm::{CapId, Machine, MapFlags, ObjError, ObjKind};
+use vifast_core::vm::{MapFlags, ObjError, ObjKind};
+use vifast_core::CapId;
 use vifast_plat_common::fault::{classify_trap, FaultKind, PteFacts, TrapFacts};
 use vifast_plat_common::{Platform, PlatformWriter};
-use vifast_plat_riscv64::obj::{self as aobj, PhysmapMem};
+use vifast_plat_riscv64::obj::{self as aobj};
 use vifast_plat_riscv64::probe::{self, ProbeKind};
 use vifast_plat_riscv64::timer::TIMEBASE_HZ;
 use vifast_plat_riscv64::tlb::FlushScope;
@@ -53,7 +54,7 @@ use vifast_traceformat::TraceLine;
 
 static PLATFORM: Riscv64Virt = Riscv64Virt;
 
-type Mac = Machine<PhysmapMem>;
+type Mac = aobj::ObjectLayer;
 
 /// 5 cặp `(id, tag, nội dung tệp)` — `include_str!` chính fixture của K2 (không chép tay, không
 /// sửa): `.scn` đổi là kernel đổi theo ở lần build kế.
@@ -119,7 +120,7 @@ impl Rig {
 /// Dựng rig từ arena boot: `aobj::init()` (idempotent) rồi Retype 2 VSpace + 3 Frame đúng cỡ.
 fn build_rig() -> Option<Rig> {
     let report = aobj::init();
-    let m = aobj::machine();
+    let mut m = aobj::layer();
     let vs0 = match m.retype(report.untyped0, ObjKind::VSpace, 0) {
         Ok(c) => c,
         Err(e) => {
@@ -646,8 +647,8 @@ pub fn conf_phase() -> usize {
             fails += 1;
             continue;
         };
-        let m = aobj::machine();
-        match run_case(id, tag, text, &mut *m, &rig) {
+        let mut m = aobj::layer();
+        match run_case(id, tag, text, &mut m, &rig) {
             Some((n, f)) => {
                 steps += n;
                 fails += f;

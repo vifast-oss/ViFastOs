@@ -80,13 +80,19 @@ mod ktest_ring;
 #[cfg(feature = "suite-user")]
 #[path = "ktest_user.rs"]
 mod ktest_user;
-#[cfg(feature = "suite-user")]
+#[cfg(feature = "suite-pager")]
 #[path = "ktest_vfs.rs"]
 mod ktest_vfs;
-// **KT-418** — FPU/SIMD eager theo TCB: hai tác vụ U-mode dấu phẩy động (TAP 38).
-#[cfg(feature = "suite-user")]
+// **KT-418** — FPU/SIMD eager theo TCB: hai tác vụ U-mode dấu chấm động (TAP 9 của ảnh pager).
+#[cfg(feature = "suite-pager")]
 #[path = "ktest_fpu.rs"]
 mod ktest_fpu;
+// **`D2-270` Lối 4 (`KT-417k`)** — ảnh riêng cho pager + page cache + FPU (9 TAP). Tách khỏi
+// `ktest-user` vì một cây object/Cap dùng chung làm bảng 256 slot đầy khi hai pha này chạy sau
+// 29 TAP trước đó (không nới `MAX_OBJECTS`, không tái dùng `ObjId` — D2-267 B2/B3).
+#[cfg(feature = "suite-pager")]
+#[path = "ktest_pager.rs"]
+mod ktest_pager;
 
 #[cfg(feature = "suite-proc")]
 #[path = "ktest_proc.rs"]
@@ -155,7 +161,8 @@ const _: () = {
         + cfg!(feature = "suite-net") as u8
         + cfg!(feature = "suite-netsrv") as u8
         + cfg!(feature = "suite-input") as u8
-        + cfg!(feature = "suite-gpu") as u8;
+        + cfg!(feature = "suite-gpu") as u8
+        + cfg!(feature = "suite-pager") as u8;
     assert!(n == 1, "phải bật đúng MỘT feature `suite-*`");
 };
 
@@ -167,6 +174,14 @@ static PANIC: PanicHandler<Riscv64Virt> = PanicHandler::new(Riscv64Virt);
 /// ảnh bắt đầu bằng `TAP version 13` do chính suite in, giữ nguyên thứ tự byte).
 #[no_mangle]
 pub extern "C" fn rust_main() -> ! {
+    // **`KT-417k`** — model core **trước** mọi thứ: từ đợt này object layer (`aobj::init()` của
+    // các pha 30..42) là **một cây Cap/MDB** của `Machine`, nên `Machine` phải `init` xong trước
+    // `aobj::init()` đầu tiên. `core_bridge::init` **idempotent** nên pha core 43..52 gọi lại vẫn
+    // dùng đúng model/`ObjId` Untyped này (không xoá model đang có cap U0/U1).
+    let _ = vifast_plat_riscv64::core_bridge::init(
+        vifast_plat_riscv64::core_bridge::arena_base(),
+        vifast_plat_riscv64::core_bridge::CORE_ARENA_BYTES,
+    );
     #[cfg(feature = "suite-base")]
     {
         ktest_base::run()
@@ -178,6 +193,10 @@ pub extern "C" fn rust_main() -> ! {
     #[cfg(feature = "suite-user")]
     {
         ktest_user::run()
+    }
+    #[cfg(feature = "suite-pager")]
+    {
+        ktest_pager::run()
     }
     #[cfg(feature = "suite-proc")]
     {

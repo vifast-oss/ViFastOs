@@ -65,7 +65,7 @@ use super::{
     ArchVmOps, FlushRequest, FrameBudget, MapFlags, ObjCounts, UntypedStats, VmMapping, VmTableOps,
     OBJ_NONE, PAGE_TABLE_BYTES, VS_NONE,
 };
-use crate::error::{CapId, KError, ObjType};
+use crate::error::{CapId, KError, ObjId, ObjType};
 use crate::machine::Machine;
 use crate::observer::CoreObserver;
 use crate::store::KernelStore;
@@ -117,6 +117,95 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         size_bits: u32,
     ) -> Result<CapId, KError> {
         self.retype_vm_from_cap(arch, src, ty, size_bits)
+    }
+
+    /// `(maps, mapped_w, mapped_x)` của **Frame** có danh tính object `obj` (`KT-417k`: cửa hẹp
+    /// cho `mem_bridge::release`, nơi cap đã bị xoá sau khi chuyển cho client nên không còn
+    /// `CapId` sống để hỏi).
+    pub fn frame_counts_by_obj(&self, obj: ObjId) -> Result<(u16, u16, u16), KError> {
+        let idx = self.vm_frame_index_by_obj(obj)?;
+        let a3 = self.vm_a3(idx);
+        Ok((a3.maps, a3.mapped_w, a3.mapped_x))
+    }
+
+    /// Thu hồi **Frame** theo danh tính object (`KT-417k`): trả byte PA + đánh dấu object chết,
+    /// **không** cần cap sống. Từ chối khi Frame còn mapping (`HasChildren`) hoặc còn cap
+    /// (`IllegalOperation`) — cùng điều kiện tiên quyết của `revoke_cap_with_vm`, nhưng dùng được
+    /// sau khi cap đã bị `delete`/chuyển hết.
+    pub fn drop_frame_obj(&mut self, obj: ObjId) -> Result<(), KError> {
+        let idx = self.vm_frame_index_by_obj(obj)?;
+        if self.vm_a3(idx).maps != 0 {
+            return Err(KError::HasChildren);
+        }
+        if self.live_caps_of(obj) != 0 {
+            return Err(KError::IllegalOperation);
+        }
+        self.vm_free_frame(idx)
+    }
+
+    /// Object slot của **Frame** có danh tính `obj` (fail-closed như `frame_by_obj`).
+    pub(crate) fn vm_frame_index_by_obj(&self, obj: ObjId) -> Result<usize, KError> {
+        if obj == 0 {
+            return Err(KError::WrongObjectType);
+        }
+        let idx = usize::try_from(obj - 1).map_err(|_| KError::WrongObjectType)?;
+        if !self.vmo_alive(idx) || self.objects[idx].ty != ObjType::Frame {
+            return Err(KError::WrongObjectType);
+        }
+        Ok(idx)
+    }
+
+    /// **`KT-417k`** — dọn **sạch** một Untyped VM về đúng trạng thái ngay sau
+    /// [`Machine::add_vm_untyped`]: byte arena = 0, PA window = 0, **không** object/cap/mapping
+    /// nào của nó còn sống. Cap gốc **sống lại** (như `Revoke` Untyped §4.2).
+    ///
+    /// Vì sao cần thêm cửa này (không dùng `revoke_cap_with_vm`): `obj::init()` của ảnh kiểm gọi
+    /// lại nhiều lần trong **cùng** một boot và các suite ktest cũ dựa vào `Machine::reset()` của
+    /// động cơ cũ (xoá **toàn bộ** bảng). `revoke_cap_with_vm` cố ý **từ chối** Frame còn mapping
+    /// (giữ bất biến "không thu hồi Frame đang dùng") — đúng cho đường sản phẩm, nhưng để lại
+    /// object sống trong khi watermark reset ⇒ lần cấp sau **chồng byte**.
+    ///
+    /// Cửa này gỡ **mọi** mapping tham chiếu object của Untyped trước, rồi thu hồi bảng/Frame,
+    /// rồi đánh dấu chết mọi object của Untyped + giết cap mồ côi. **Chỉ** dùng cho reset của
+    /// ảnh kiểm (`obj::init` lặp); đường sản phẩm vẫn đi `revoke_cap_with_vm`.
+    pub fn vm_reset_untyped(
+        &mut self,
+        arch: &mut impl ArchVmOps,
+        cap: CapId,
+    ) -> Result<(), KError> {
+        let (u_obj, u, region, _capacity, _rights) = self.vm_untyped_cap(cap)?;
+        // 1) Gỡ **mọi** mapping có Frame hoặc VSpace thuộc Untyped này (không cần PTE: cả hai
+        //    phía đều sắp chết; chỉ cần bảng mapping không còn trỏ object chết).
+        let mut k = 0usize;
+        while k < self.vm.vm_mappings() {
+            let Some(mut map) = self.vm.vm_mapping(k) else {
+                break;
+            };
+            if map.live {
+                let frame_u = self.objects[usize::from(map.frame)].untyped;
+                let vs_u = self.objects[usize::from(map.vspace)].untyped;
+                if frame_u.map(usize::from) == Some(u_obj) || vs_u.map(usize::from) == Some(u_obj) {
+                    map.live = false;
+                    self.vm.vm_set_mapping(k, map);
+                }
+            }
+            k += 1;
+        }
+        // 2) Đánh dấu chết **mọi** object của Untyped (bảng + Frame), xoá A3.
+        let mut i = 0usize;
+        while i < self.n_objects {
+            if self.vmo_alive(i) && self.objects[i].untyped.map(usize::from) == Some(u_obj) {
+                self.vm_drop_object(i);
+            }
+            i += 1;
+        }
+        // 3) Cap trỏ object vừa chết ⇒ chết theo (không cap nào trỏ object chết), rồi reset sổ.
+        self.vm_kill_orphan_caps();
+        self.vm.vm_untyped_reset(usize::from(u));
+        self.regions[region].reset();
+        self.vm_sync_region(usize::from(u));
+        let _ = arch;
+        Ok(())
     }
 
     // ============================================================ Revoke (cap + teardown VM)
@@ -190,9 +279,20 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             }
             _ => return Err(KError::WrongObjectType),
         }
-        let deleted = self.revoke_one_with_vm(arch, cap)?;
-        // Bất biến `check_caps`: không cap nào trỏ object **đã chết**. `revoke_one_with_vm` giết
-        // cap gốc; cap khác (nếu có) trỏ cùng object phải chết theo.
+        // **`KT-417k`** — cửa **nền tảng** (`revoke_cap_with_vm`) thu hồi **cả object** của cap
+        // Frame/PageTable/VSpace (đúng `revoke` của engine cũ), nên tự teardown + giết cap gốc;
+        // còn `CNode.Revoke` (`revoke_one_with_vm`) **giữ** cap gốc của ba loại đó. Untyped giữ
+        // nguyên đường `revoke_one_with_vm` (teardown cả cây, **giữ** cap gốc — `§4.2`).
+        let deleted = if ty == ObjType::Untyped {
+            self.revoke_one_with_vm(arch, cap)?
+        } else {
+            let d = self.revoke_children(cap)?;
+            self.revoke_vm_tree(arch, cap)?;
+            self.vm_kill_cap(cap as u16);
+            d
+        };
+        // Bất biến `check_caps`: không cap nào trỏ object **đã chết**. Cap khác (nếu có) trỏ cùng
+        // object phải chết theo.
         self.vm_kill_orphan_caps();
         Ok(deleted)
     }
@@ -583,6 +683,28 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     /// thi hành (ngữ nghĩa `Machine::flush_pending` của engine cũ, nay `arch` là tham số).
     pub fn flush_pending(&mut self, arch: &mut impl ArchVmOps) -> usize {
         self.vm.vm_flush_pending(arch)
+    }
+
+    /// Rút **toàn bộ** hàng flush vào `out` (không gọi callback) rồi xoá hàng; trả số đã rút.
+    ///
+    /// **`KT-417k`** — cửa này để nền tảng gọi callback **ngoài** vùng găng `with_machine`:
+    /// callback của ảnh kiểm (`Machine::tlb_flush`) lại vào `with_machine`, nên nếu core gọi nó
+    /// **trong** khoá thì tự deadlock (`IrqMcsLock` không re-entrant, D2-238). Hàng đợi tối đa
+    /// `MAX_FLUSHES` (16) nên `out` luôn đủ.
+    pub fn take_flushes(&mut self, out: &mut [FlushRequest]) -> usize {
+        let cap = out.len();
+        let mut n = 0usize;
+        let total = self.vm.vm_drain_flushes(&mut |r| {
+            if n < cap {
+                out[n] = r;
+            }
+            n += 1;
+        });
+        if n > cap {
+            n = cap;
+        }
+        let _ = total;
+        n
     }
 
     /// Rút **toàn bộ** hàng flush qua callback (theo thứ tự) rồi xoá hàng; trả số đã rút —

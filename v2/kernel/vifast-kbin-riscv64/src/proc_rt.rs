@@ -27,7 +27,7 @@
 
 use core::fmt::Write;
 
-use vifast_core::vm::CapId;
+use vifast_core::CapId;
 use vifast_core::{
     FaultKind, Machine, Message, MessageInfo, NonReadyTarget, ObjId, ObjType, SlotRef, SuspendMode,
     TcbState,
@@ -512,7 +512,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     if !user::init_syscall_stacks() {
         fail(platform, "khong cap duoc stack syscall per-hart");
     }
-    let u2 = match aobj::machine().add_untyped(PROD_ARENA_BASE, PROD_ARENA_BYTES, PROD_PA_BASE) {
+    let u2 = match aobj::layer().add_untyped(PROD_ARENA_BASE, PROD_ARENA_BYTES, PROD_PA_BASE) {
         Ok(cap) => cap,
         Err(_) => fail(platform, "add_untyped U2"),
     };
@@ -780,20 +780,29 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 let exec_fs = fs_vol.as_deref_mut();
                 #[cfg(not(feature = "product-fs"))]
                 let exec_fs = None;
-                let outcome = core_bridge::with_machine(|m| {
-                    proc_exec::service(
-                        m,
-                        &rig.exec,
-                        rig.tcb_obj[T_KERN],
+                // **`KT-417k` (`P0-1`, review đối kháng)** — hai bước **tách rời**: `poll` chỉ
+                // nhận/kiểm dạng/giải mã trong **một** vùng găng; `run` (đọc FS + `exec`) chạy
+                // **ngoài** khoá vì `exec` tự lấy khoá object layer/core (lồng khoá = deadlock).
+                let poll = core_bridge::with_machine(|m| {
+                    proc_exec::poll(m, &rig.exec, rig.tcb_obj[T_KERN], rig.ep_slot[3])
+                });
+                let outcome = match poll {
+                    proc_exec::Poll::Empty => proc_exec::Outcome::Empty,
+                    proc_exec::Poll::Replied(code) => proc_exec::Outcome::Failed(code),
+                    proc_exec::Poll::Error => proc_exec::Outcome::Error,
+                    proc_exec::Poll::Run { path, path_len } => proc_exec::run(
+                        &path,
+                        path_len,
+                        exec_fs,
                         &mut task.loaded,
                         SLOT_SHELL,
+                        load_untyped,
                         rig.tcb[T_SHELL],
                         &mut task.tf,
-                        load_untyped,
+                        rig.tcb_obj[T_KERN],
                         rig.ep_slot[3],
-                        exec_fs,
-                    )
-                });
+                    ),
+                };
                 match outcome {
                     proc_exec::Outcome::Empty => {}
                     proc_exec::Outcome::Executed(done) => {
