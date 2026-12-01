@@ -70,6 +70,16 @@ step_user_workspace() {
     "$rustc_bin" --edition 2021 --test "$V2_ROOT/user/runtime/page.rs" \
         -o "$target_dir/page-tests" || return 1
     "$target_dir/page-tests" || return 1
+    # **`KT-420d` (W8h-1)** — host test `MmioRegion`/`DmaBuf` (`rustc --test` cùng khuôn) + ca tự kiểm
+    # "0 lệnh đặc quyền" của `D2-101` (`objdump --selftest`, không cần ELF). Script có cổng gọi để
+    # `check-selftest-wiring` (KT-134) không báo mồ côi.
+    "$rustc_bin" --edition 2021 --test "$V2_ROOT/user/runtime/mmio.rs" \
+        -o "$target_dir/mmio-tests" || return 1
+    "$target_dir/mmio-tests" || return 1
+    "$rustc_bin" --edition 2021 --test "$V2_ROOT/user/runtime/dma.rs" \
+        -o "$target_dir/dma-tests" || return 1
+    "$target_dir/dma-tests" || return 1
+    bash "$V2_ROOT/user/rt/tests/objdump-no-privileged.sh" --selftest || return 1
     CARGO_TARGET_DIR="$target_dir/host" \
         "$CARGO" test --manifest-path "$user_manifest" -p vifast-namesrv || return 1
 }
