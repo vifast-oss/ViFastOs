@@ -99,14 +99,35 @@ lại, còn `install_at`, `errors` mất `Busy`) ⇒ `SELFTEST_CASES_EXPECTED 32
 
 ## 6. Chưa xong / giới hạn (trung thực)
 
-1. **CHƯA có TAP IRQ trên ảnh `aarch64`/`x86_64`** (DoD (4) của task). Lý do: số TAP của hai ảnh
+1. **BẰNG CHỨNG ẢNH THẬT ĐÃ CÓ (2026-12-02, bổ sung sau commit `7668c1ee`)** — `# irq:` **KHÔNG
+   phải TAP** (số TAP giữ 50, `expected.txt`/`ktest.sh` **0 chạm** — thuộc `KT-419e`):
+   * `plat-aarch64/src/irq.rs:hardware_evidence(spi)` + `kbin-aarch64/src/coretest.rs` (in ngay
+     sau `core_bridge::init`, TRƯỚC mọi phép đo thiết bị): bật/mask/bật lại SPI 33 trên **GICD
+     thật** + đọc lại `GICD_ISENABLER`, `note_claimed`→`drain`, `msi_supported=0`.
+   * `plat-x86_64/src/irq.rs:hardware_evidence(0x24)` + `kbin-x86_64/src/coretest.rs`: lập trình
+     IOAPIC pin 4 → vector `0x24` rồi **đọc lại** vector+destination+mask, bật/mask/bật lại, drain,
+     và `msi_route(host bridge)=18` (fail-closed trên ảnh không có thiết bị MSI).
+   * Runner `run-aarch64.sh`/`run-x86_64.sh` có `check_irq()` (gọi trong `check_log`, **regex
+     chặt** + kiểm `GICD_CTLR` có `ARE_NS|EnableGrp1NS (0x12)` / `ioapic_entries>=5`) và **1 ca âm
+     mỗi arch** (xoá dòng `# irq:` khỏi log tốt ⇒ `check_log` ĐỎ; a64 thêm `(ab)`, x64 `(hh)`).
+   * **Boot thật 1 lần/arch** (QEMU, 1 QEMU/lúc, log `/tmp`):
+     - a64: `/tmp/kt419c-aarch64.log` — `# irq: arch=aarch64 gicd_ctlr=0x52 gicr_waker=0x0
+       spi=33 enabled=1 masked=1 unmasked=1 claimed=1 drains=1 msi_supported=0 ok=1` (dòng 93).
+     - x64: `/tmp/kt419c-x86_64.log` — `# irq: arch=x86_64 lapic_id=0 svr=0x1ff ioapic_entries=24
+       vector=0x24 redir_ok=1 line_ok=1 masked=1 unmasked=1 claimed=1 drains=1 msi_supported=1
+       msi_probe=18 ok=1` (dòng 47).
+     Cả hai boot **không có thiết bị** nên các TAP `blk/net/gpu/input` đỏ (đúng ca âm sẵn có) —
+     dòng `# irq:` vẫn in vì nó nằm ngay sau `core_bridge::init`; regex `check_irq` đã chạy khớp
+     trên **chính** hai log này (PASS).
+   * **CÒN NỢ**: `Ack/Clear` đo ở **tầng thanh ghi** (`set_line` mask/unmask + đọc lại), **chưa**
+     gọi `IrqHandler.Ack/Clear` của core trên ảnh (cần dựng cap `IrqControl` + `GetLine` trong
+     ảnh — nợ TAP của task kế).
+2. **CHƯA có TAP IRQ trên ảnh `aarch64`/`x86_64`** (DoD (4) của task). Lý do: số TAP của hai ảnh
    bị khoá chéo bởi `lib/tap-parity.sh` (`soak-<arch>.sh:TAP_TESTS == run-<arch>.sh:EXPECT_TESTS
    == kbin-<arch>/src/main.rs:TAP_TESTS` = 50) và TAP `42..50` đã được cấp số trong dòng U-mode;
    thêm một TAP cần renumber + 6 tệp re-anchor **cùng** một phép đo QEMU 2 arch — không kịp trong
-   ngân sách 2,5 h sau phần core/spec/plat. **Chưa chạy QEMU lần nào** trong task này (0 boot
-   `a64`/`x64`), nên phần **đọc lại thanh ghi GIC/IOAPIC/MSI trên máy thật chưa được đo** — đây
-   là nợ bắt buộc của task kế (đề xuất: `KT-419c-TAP`, ~1 h, thêm 1 TAP/arch + re-anchor 6 tệp,
-   hoặc gắn `# irq:` evidence vào `coretest::prepare` + `check_irq()` ở `run-*.sh`).
+   ngân sách 2,5 h sau phần core/spec/plat. Nay đã có **bằng chứng ảnh thật** (mục 1) nhưng vẫn **chưa có TAP** trong 6 tệp pin
+   `tap-parity`; đề xuất `KT-419c-TAP` (~1 h) nếu muốn TAP chính thức.
 2. **MSI chưa được đo trên thiết bị thật**: ảnh hiện tại **không** có thiết bị MSI (`-device
    nvme` chỉ xuất hiện ở `KT-423g`). Đường MSI (cap `0x05`) và MSI-X (entry `vector - 32`) đã cài
    + **đọc lại** thanh ghi, nhưng chưa chạy lần nào ⇒ rủi ro "đúng cú pháp, sai thực tế" còn mở;

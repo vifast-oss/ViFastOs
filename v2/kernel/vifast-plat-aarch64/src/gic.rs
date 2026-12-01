@@ -471,6 +471,12 @@ pub fn disable_spi(dist_base: u64, intid: u64) -> Result<bool, GicError> {
     Ok(read32(dist_base + GICD_ISENABLER + word * 4) & bit == 0)
 }
 
+/// **`KT-419c`** — đọc `GICD_CTLR` (bằng chứng distributor đã bật `ARE_NS|EnableGrp1NS` và
+/// `RWP = 0`). Chỉ đọc thanh ghi — không đổi trạng thái.
+pub fn distributor_ctlr(dist_base: u64) -> u32 {
+    read32(dist_base + GICD_CTLR)
+}
+
 /// `true` ⇔ SPI `intid` đang bật (đọc `GICD_ISENABLER`), `false` nếu `intid` ngoài dải SPI.
 pub fn spi_enabled(dist_base: u64, intid: u64) -> bool {
     match (spi_word(intid), spi_bit(intid)) {

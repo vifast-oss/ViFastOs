@@ -423,7 +423,7 @@ impl SyscallEnv for X86_64Env {
     }
 
     /// **`KT-419c`** — bật/mask line thật: dải ISA ⇒ lập trình redirection IOAPIC (`pin =
-    /// vector - 32`), ngoài dải ⇒ chỉ bitmap core (MSI doorbell do thiết bị phát). `Err(17)` ⇔
+    /// vector - 32`), ngoài dải ⇒ chỉ bitmap core (địa chỉ MSI do thiết bị phát). `Err(17)` ⇔
     /// IOAPIC không đọc lại đúng trạng thái — caller map về `IllegalOperation` (mã **có trong**
     /// `errors` của `IrqHandler.*`).
     fn irq_line_set(&mut self, line: u16, enabled: bool) -> Result<(), u64> {

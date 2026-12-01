@@ -218,7 +218,7 @@ impl SyscallEnv for Aarch64Env {
         }
     }
 
-    /// **`KT-419c`** — GICv3 của ảnh QEMU `virt` **không có ITS** ⇒ không có MSI doorbell:
+    /// **`KT-419c`** — GICv3 của ảnh QEMU `virt` **không có ITS** ⇒ không có địa chỉ MSI:
     /// `IrqControl.GetMsi` fail-closed `NotSupported` 18 (D2-53 Q11).
     fn irq_msi_supported(&mut self) -> bool {
         crate::irq::msi_supported()

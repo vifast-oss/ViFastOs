@@ -15,7 +15,7 @@
 //!    "ghi destination (word cao) trước, word thấp (vector, mask) sau"; mask = bit 16;
 //! 2. **LAPIC** (`0xFEE0_0000`): EOI (offset `0xB0`) sau khi xử lý — thiếu EOI thì LAPIC không
 //!    chuyển ngắt kế và phép đo treo thay vì đỏ;
-//! 3. **PCI MSI/MSI-X**: capability walk `0x05`/`0x11`, ghi doorbell `0xFEE0_0000 | dest<<12`,
+//! 3. **PCI MSI/MSI-X**: capability walk `0x05`/`0x11`, ghi địa chỉ MSI `0xFEE0_0000 | dest<<12`,
 //!    data = vector. **Bảng routing `(bdf, vector)` của nền tảng** nằm ở [`MSI_ROUTES`] —
 //!    **ngoài** `Machine` (`D2-269`: `Machine` phải giữ `180112 B`);
 //! 4. **pending bitmap**: handler ngắt chỉ set bit + mask (`note_claimed`); [`drain`] chạy ở điểm
@@ -212,7 +212,7 @@ pub fn isa_pin(vector: u16) -> Option<u32> {
 }
 
 /// Bật/tắt line `vector`: dải ISA ⇒ mask/unmask IOAPIC pin thật; ngoài dải ⇒ chỉ ghi bitmap
-/// (MSI: doorbell do thiết bị phát, không qua IOAPIC). `false` ⇔ IOAPIC không đọc lại đúng.
+/// (MSI: địa chỉ MSI do thiết bị phát, không qua IOAPIC). `false` ⇔ IOAPIC không đọc lại đúng.
 pub fn set_line(vector: u16, enabled: bool) -> bool {
     if !(IRQ_LINE_MIN..=IRQ_LINE_COUNT).contains(&vector) {
         return false;
@@ -324,7 +324,7 @@ pub fn pending_count() -> u32 {
 // PCI MSI / MSI-X — routing ở **bảng của nền tảng**
 // ---------------------------------------------------------------------------------------------
 
-/// Địa chỉ doorbell MSI của LAPIC: `0xFEE0_0000 | dest << 12` (SDM Vol 3A §10.11).
+/// Địa chỉ địa chỉ MSI của LAPIC: `0xFEE0_0000 | dest << 12` (SDM Vol 3A §10.11).
 pub const fn msi_address(dest: u8) -> u32 {
     0xFEE0_0000 | ((dest as u32) << 12)
 }
@@ -563,4 +563,107 @@ pub fn msi_routed(bdf: u16) -> bool {
 /// `true` ⇔ vector của ảnh kiểm là vector IDT phần cứng hợp lệ (dùng cho `# irq:` evidence).
 pub const fn vector_ok(vector: u16) -> bool {
     vector >= IRQ_LINE_MIN && vector <= IRQ_LINE_COUNT && (vector as u8) != exc::VEC_SPURIOUS
+}
+
+// ---------------------------------------------------------------------------------------------
+// **`KT-419c`** — bằng chứng phần cứng cho runner (`# irq:`), đo bằng **đọc lại thanh ghi**
+// ---------------------------------------------------------------------------------------------
+
+/// Kết quả đo phần cứng của cầu nối IRQ x86_64 — **không** phải ABI.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct IrqEvidence {
+    /// `LAPIC_ID` → id BSP.
+    pub lapic_id: u8,
+    /// `LAPIC.SVR` đọc lại (bit 8 = APIC bật; có thể 0 nếu ảnh kiểm chưa bật APIC).
+    pub svr: u32,
+    /// Số redirection entry của IOAPIC (`IOAPICVER`).
+    pub ioapic_entries: u32,
+    /// Vector đã lập trình.
+    pub vector: u16,
+    /// Redirection `pin = vector - 32` đọc lại: đúng vector + destination + **không** mask.
+    pub redir_ok: bool,
+    /// `set_line(vector, true)` đọc lại `pin_unmasked` ⇒ bật thật.
+    pub line_ok: bool,
+    /// `set_line(vector, false)` đọc lại ⇒ mask thật (ngữ nghĩa `Clear`).
+    pub masked: bool,
+    /// Bật lại line (ngữ nghĩa `Ack`) đọc lại thấy **không** mask.
+    pub unmasked: bool,
+    /// `note_claimed(vector)` nhận đúng vector có handler (đẩy pending).
+    pub claimed: bool,
+    /// Số lượt `drain` đã chạy trong phép đo (phải ≥ 1).
+    pub drains: u64,
+    /// `msi_supported()` — 1 ⇔ nền tảng có LAPIC + PCI config.
+    pub msi_supported: u8,
+    /// Kết quả `msi_route` cho BDF host bridge (`0x0000`): 18 = fail-closed "không có capability
+    /// MSI/MSI-X" (ảnh không có `-device nvme`); 0 sẽ là **Ok giả** ⇒ runner ĐỎ.
+    pub msi_probe: u64,
+    /// Tất cả điều kiện trên cùng đúng.
+    pub ok: bool,
+}
+
+/// **`KT-419c`** — phép đo IRQ trên **IOAPIC/LAPIC thật** cho ảnh kiểm (runner `check_irq`).
+///
+/// Dùng vector `0x24` (COM1, `exc::VEC_SERIAL`) ⇒ pin ISA 4. Trình tự: lập trình redirection →
+/// đọc lại → mask (`Clear`) → bật lại → `note_claimed` → `drain` → mask lại (dọn). `msi_probe`
+/// gọi `msi_route(0x0000, 0x30)` trên host bridge (không có capability MSI): phải trả 18, chứng
+/// minh `GetMsi` **fail-closed** trên ảnh không có thiết bị MSI.
+pub fn hardware_evidence(vector: u16) -> IrqEvidence {
+    let lapic_id = bsp_lapic_id();
+    let svr = lapic_read(apic::LAPIC_SVR);
+    let ioapic_entries = ioapic_entries();
+    let redir_ok = match isa_pin(vector) {
+        Some(pin) => program_redirection(pin, vector as u8),
+        None => false,
+    };
+    let line_ok = set_line(vector, true) && pin_unmasked(isa_pin(vector).unwrap_or(u32::MAX));
+    let masked = {
+        let ok = set_line(vector, false);
+        let pin_masked = isa_pin(vector)
+            .map(|pin| !pin_unmasked(pin))
+            .unwrap_or(true);
+        ok && pin_masked
+    };
+    // Ngữ nghĩa **Ack** ở tầng nền tảng: bật lại line rồi đọc thanh ghi.
+    let unmasked = set_line(vector, true) && line_enabled(vector);
+    let claimed = note_claimed(u64::from(vector));
+    let before = report();
+    let _ = drain();
+    let after = report();
+    // Dọn: tắt line + mask pin (dọn cả bitmap REGISTERED để không ảnh hưởng pha sau).
+    let _ = set_line(vector, false);
+    if let Some(pin) = isa_pin(vector) {
+        mask_pin(pin);
+    }
+    // Fail-closed của MSI: host bridge không có capability MSI/MSI-X ⇒ 18.
+    let msi_probe = match msi_route(0x0000, 0x30) {
+        Ok(()) => {
+            msi_unroute(0x0000);
+            0
+        }
+        Err(code) => code,
+    };
+    let ok = ioapic_entries > 4
+        && redir_ok
+        && line_ok
+        && masked
+        && unmasked
+        && claimed
+        && after.drains > before.drains
+        && msi_supported()
+        && msi_probe == 18;
+    IrqEvidence {
+        lapic_id,
+        svr,
+        ioapic_entries,
+        vector,
+        redir_ok,
+        line_ok,
+        masked,
+        unmasked,
+        claimed,
+        drains: after.drains - before.drains,
+        msi_supported: u8::from(msi_supported()),
+        msi_probe,
+        ok,
+    }
 }

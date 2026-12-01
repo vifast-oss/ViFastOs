@@ -21,7 +21,7 @@
 //! # MSI
 //!
 //! GICv3 **không có ITS** trên QEMU `virt` của ảnh này (DTB không có `its@…`) ⇒ **không** có MSI
-//! doorbell. [`msi_supported`] trả `false` để `IrqControl.GetMsi` fail-closed `NotSupported` 18
+//! địa chỉ MSI. [`msi_supported`] trả `false` để `IrqControl.GetMsi` fail-closed `NotSupported` 18
 //! (KHÔNG `Ok` giả — D2-53 Q11); routing `(bdf, vector)` vì thế không được lập trình ở đây.
 //!
 //! `unsafe` (MMIO qua [`crate::gic`]) nằm trong danh sách đóng `kernel/vifast-plat-*` (D2-17).
@@ -94,7 +94,7 @@ pub fn line_min() -> u16 {
     IRQ_LINE_MIN
 }
 
-/// `true` ⇔ GICv3 có ITS (MSI doorbell) — **luôn `false`** trên ảnh QEMU `virt` này (không ITS).
+/// `true` ⇔ GICv3 có ITS (địa chỉ MSI) — **luôn `false`** trên ảnh QEMU `virt` này (không ITS).
 pub fn msi_supported() -> bool {
     false
 }
@@ -228,4 +228,77 @@ pub fn pending_count() -> u32 {
 /// INTID của PL011 UART0 — nguồn SPI thật duy nhất của ảnh (KL-406), dùng cho ca ảnh.
 pub const fn uart_intid() -> u16 {
     UART0_IRQ as u16
+}
+
+// ---------------------------------------------------------------------------------------------
+// **`KT-419c`** — bằng chứng phần cứng cho runner (`# irq:`), đo bằng **đọc lại thanh ghi**
+// ---------------------------------------------------------------------------------------------
+
+/// Kết quả đo phần cứng của cầu nối IRQ aarch64 — **không** phải ABI.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GicEvidence {
+    /// `GICD_CTLR` đọc lại (phải có `ARE_NS|EnableGrp1NS`, `RWP = 0`).
+    pub ctlr: u32,
+    /// `GICR_WAKER` của hart 0 (phải `ChildrenAsleep = 0`).
+    pub waker: u32,
+    /// INTID SPI đã dùng cho phép đo.
+    pub spi: u16,
+    /// `set_line(spi, true)` + đọc lại `GICD_ISENABLER` ⇒ bật thật.
+    pub enabled: bool,
+    /// `set_line(spi, false)` + đọc lại ⇒ mask thật (ngữ nghĩa `Clear`/mask của handler).
+    pub masked: bool,
+    /// `set_line(spi, true)` lại sau mask ⇒ unmask thật (ngữ nghĩa `Ack` mở lại line).
+    pub unmasked: bool,
+    /// `note_claimed(spi)` nhận đúng là line có handler (đẩy pending).
+    pub claimed: bool,
+    /// Số lượt `drain` đã chạy trong phép đo (phải tăng ≥ 1).
+    pub drains: u64,
+    /// `msi_supported()` (aarch64 **không ITS** ⇒ 0).
+    pub msi: u8,
+    /// Tất cả điều kiện trên cùng đúng.
+    pub ok: bool,
+}
+
+/// **`KT-419c`** — phép đo IRQ trên **GIC thật** cho ảnh kiểm (runner `check_irq` khẳng định
+/// dòng `# irq:` in từ đây). Không đụng `Machine` ngoài `drain()` (đọc/ghi GIC + bitmap của
+/// cầu nối); gọi **sau** `core_bridge::init` (drain cần `with_machine`).
+///
+/// Thứ tự: enable → đọc lại → mask → đọc lại → enable lại (Ack) → `note_claimed` → `drain` →
+/// mask lại (dọn). Line dùng là **SPI của PL011** (`uart_intid()` = 33) — nguồn SPI thật duy
+/// nhất của ảnh; PL011 vẫn tắt `IMSC.RXIM` nên không có ngắt thật nào được bắn trong phép đo.
+pub fn hardware_evidence(spi: u16) -> GicEvidence {
+    let ctlr = crate::gic::distributor_ctlr(GIC.base);
+    let waker = crate::gic::redistributor_waker(0).unwrap_or(0);
+    let enabled = set_line(spi, true) && line_enabled(spi);
+    let masked = set_line(spi, false) && !line_enabled(spi);
+    // Ngữ nghĩa **Ack** (mở lại line) ở tầng nền tảng: bật lại rồi đọc thanh ghi.
+    let unmasked = set_line(spi, true) && line_enabled(spi);
+    let claimed = note_claimed(u64::from(spi));
+    let before = report();
+    let _ = drain();
+    let after = report();
+    // Dọn: mask lại + xoá pending còn sót của phép đo (không để ngắt giả cho pha sau).
+    let _ = set_line(spi, false);
+    let _ = gic::disable_spi(GIC.base, u64::from(spi));
+    let ok = ctlr & gic::GICD_CTLR_ENABLE_GRP1NS != 0
+        && ctlr & gic::GICD_CTLR_ARE_NS != 0
+        && waker & gic::GICR_WAKER_CHILDREN_ASLEEP == 0
+        && enabled
+        && masked
+        && unmasked
+        && claimed
+        && after.drains > before.drains
+        && !msi_supported();
+    GicEvidence {
+        ctlr,
+        waker,
+        spi,
+        enabled,
+        masked,
+        unmasked,
+        claimed,
+        drains: after.drains - before.drains,
+        msi: u8::from(msi_supported()),
+        ok,
+    }
 }

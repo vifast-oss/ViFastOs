@@ -776,6 +776,41 @@ check_blk() {
 #
 # Vì sao đòi cả **giá trị**, không chỉ sự tồn tại: `r13` (`7C-r13`, D2-242) và `priority_now=9`
 # là **kết quả** của syscall từ ring 3 — một ảnh in dòng mà core không đổi gì thì vẫn phải đỏ.
+# ---------------------------------------------------------------- dòng `# irq:` (KT-419c)
+# **KHÔNG phải TAP** — bằng chứng **phần cứng** của cầu nối IRQ x86_64 (`KT-419c`): vector `0x24`
+# (COM1) lập trình **redirection IOAPIC** rồi **đọc lại** (vector + destination + không mask),
+# mask/bật lại, pending được `note_claimed` rồi `drain` qua cầu nối (`drains >= 1`), và `GetMsi`
+# **fail-closed `18`** trên ảnh **không** có thiết bị MSI (`msi_probe=18`). Số TAP **không đổi**.
+check_irq() {
+    local log="$1" line
+    [ -f "$log" ] || {
+        echo "# không có log $log"
+        return 1
+    }
+    line="$(grep -E '^# irq: arch=x86_64 ' "$log" || true)"
+    if [ -z "$line" ]; then
+        echo "# thiếu dòng '# irq: arch=x86_64 …' (KT-419c: bằng chứng IOAPIC/LAPIC thật)"
+        return 1
+    fi
+    if [ "$(printf '%s\n' "$line" | grep -c '')" -ne 1 ]; then
+        echo "# dòng '# irq: arch=x86_64' xuất hiện nhiều lần, cần đúng 1"
+        return 1
+    fi
+    # `ioapic_entries >= 5` (có ít nhất pin 4 = COM1), `vector=0x24`, các cờ đọc lại 1,
+    # `drains >= 1`, controller MSI có (1) nhưng `msi_probe=18` (không thiết bị ⇒ fail-closed).
+    printf '%s\n' "$line" | grep -qE '^# irq: arch=x86_64 lapic_id=[0-9]+ svr=0x[0-9a-f]{3} ioapic_entries=[1-9][0-9]* vector=0x24 redir_ok=1 line_ok=1 masked=1 unmasked=1 claimed=1 drains=[1-9][0-9]* msi_supported=1 msi_probe=18 ok=1$' || {
+        echo "# dòng '# irq: arch=x86_64' không đạt: $line"
+        return 1
+    }
+    local entries
+    entries="$(printf '%s\n' "$line" | sed -n 's/.*ioapic_entries=\([0-9]*\) .*/\1/p')"
+    if [ "${entries:-0}" -lt 5 ]; then
+        echo "# IOAPIC chỉ có ${entries:-0} redirection entry (< 5) ⇒ không có pin COM1"
+        return 1
+    fi
+    return 0
+}
+
 check_core() {
     local log="$1" bad=0 n
     # TAP 38..43 — nhãn nguyên văn (đổi nhãn là đổi hợp đồng, không được im lặng).
@@ -1072,6 +1107,8 @@ check_log() {
     check_switched_syscall "$log" || bad=1
     # ---- **KT-340c**: `vifast-core` trong ảnh + 6 TAP core (38..43) + dòng bằng chứng.
     check_core "$log" || bad=1
+    # ---- **KT-419c** (bằng chứng, KHÔNG TAP): GIC/IOAPIC thật + `GetMsi` fail-closed.
+    check_irq "$log" || bad=1
     # ---- **KT-413**: bốn hart vào `vifast-core` + bộ ca SMP dùng chung (TAP 48/49).
     check_core_smp "$log" || bad=1
     # ---- **KT-288**: hai dòng `# blk:` — thiết bị + sector 0 khớp đĩa tạm.
@@ -1782,6 +1819,24 @@ selftest_negative() {
         fails=$((fails + 1))
     else
         echo "ok $n - ca âm (dd): mất dòng '# lock: irq' ⇒ ĐỎ ($(head -1 "$tmp/dd.out"))"
+    fi
+
+    # (hh) **KT-419c** — mất dòng `# irq: arch=x86_64` (cầu nối IOAPIC không chạy hoặc ảnh
+    #      không in bằng chứng): 6 TAP core vẫn `ok` nếu chỉ tin lời U-mode ⇒ phải ĐỎ. Bằng
+    #      chứng, **không** TAP; ca âm chứng minh đã phá được dòng (luật 2).
+    n=$((n + 1))
+    cases=$((cases + 1))
+    irq_before="$(grep -c -F '# irq: arch=x86_64 ' "$good" || true)"
+    grep -v -F '# irq: arch=x86_64 ' "$good" >"$tmp/hh.log" 2>/dev/null || true
+    irq_after="$(grep -c -F '# irq: arch=x86_64 ' "$tmp/hh.log" || true)"
+    if [ "${irq_before:-0}" -lt 1 ] || [ "${irq_after:-0}" -ne 0 ]; then
+        echo "not ok $n - ca âm (hh): KHÔNG đột biến được dòng '# irq: arch=x86_64' (trước=${irq_before:-0} sau=${irq_after:-0})"
+        fails=$((fails + 1))
+    elif check_log "$tmp/hh.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/hh.out" 2>&1; then
+        echo "not ok $n - ca âm (hh): mất dòng '# irq: arch=x86_64' mà kiểm vẫn XANH"
+        fails=$((fails + 1))
+    else
+        echo "ok $n - ca âm (hh): mất dòng '# irq: arch=x86_64' ⇒ ĐỎ ($(head -1 "$tmp/hh.out"))"
     fi
 
     # (ee) **KT-336a** — **ngắt không bị hoãn** (`deferred=0`): đúng ca đột biến `mut-no-irq` (bỏ
