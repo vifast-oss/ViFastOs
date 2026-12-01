@@ -41,6 +41,12 @@ suite-gpu = ["ktest", "gpu"]
 # **`D2-270` Lối 4 (`KT-417k`)** — ảnh riêng cho pha pager (KT-70/150/157) + FPU (KT-418):
 # một cây object/Cap dùng chung làm bảng 256 slot đầy nếu chạy sau 29 TAP của `ktest-user`.
 suite-pager = ["ktest", "user"]
+# **`KT-419e`** (`D2-273` PA (a), tách từ gạch (4b) của `KT-419`) — ảnh `ktest-irq`: **bằng chứng
+# ảnh thật** cho U-mode nhận **Device `Untyped`** phủ `UART0` (`0x1000_0000`, 4 KiB), tự
+# `Untyped.Retype(Frame, 12)` + `Frame.Map(..., device=true, RW)` vào **VSpace của chính nó** rồi
+# đọc `LSR` qua `MmioRegion` (`KT-420d`), cùng ca âm `DEVICE+EXEC ⇒ WxViolation (4)`. Bộ feature
+# giữ đúng khuôn `suite-user`/`suite-pager` (thêm **một** `suite-*`, 2 `[[bin]]` không đổi).
+suite-irq = ["ktest", "user"]
 # KT-72: ảnh virtio-blk (PCI ECAM + driver). Bật cùng `ktest`, chỉ cho bin `ktest-vblk`.
 vblk = ["vifast-plat-riscv64/vblk"]
 # KT-53: ảnh test U-mode (kèm ktest) — tách để ảnh chính/guard không link module U-mode.

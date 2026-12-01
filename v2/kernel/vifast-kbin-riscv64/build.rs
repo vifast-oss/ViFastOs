@@ -70,6 +70,11 @@ const WATCH: &[&str] = &[
     "../../lib/vifast-vfs/src/stats.rs",
     "../../lib/vifast-vfs/src/status.rs",
     "../../lib/vifast-fs/src/lib.rs",
+    // **`KT-419e`** — `irq_mmio.elf` (U-mode Device `Untyped` MMIO `UART0`): nguồn duy nhất của
+    // ảnh `ktest-irq`; chỉ ảnh đó nhận `--cfg rt_alloc` + nhánh build dưới đây. Shim `_start`
+    // (`#[no_mangle]` phát qua macro của crate khác — xem đầu `irq_mmio_entry.rs`) đi kèm.
+    "../../user/programs/irq_mmio.rs",
+    "../../user/programs/irq_mmio_entry.rs",
     "init/init.ld",
 ];
 
@@ -264,6 +269,51 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
         // `target/<triple>/release/user-elfs/` (không phải OUT_DIR có hash).
         compile::export_user_elf("hello.elf");
         compile::export_user_elf("u1a.elf");
+    }
+    // **`KT-419e`** (`D2-273` PA (a)) — ảnh `ktest-irq`: **một** chương trình U-mode
+    // `irq_mmio.elf` nhận Device `Untyped` phủ `UART0` từ rig kernel, tự `Retype(Frame, 12)` +
+    // `Map(device=true, RW)` + đọc `LSR` (`MmioRegion`, `KT-420d`) và ca âm `DEVICE+EXEC`.
+    //
+    // Cùng khuôn `u1a` của `PRODUCT_EXEC`: shim + `vifast-rt` biên dịch với `--cfg rt_alloc`
+    // (arena/`GlobalAlloc` + `MmioRegion`), `vifast_abi` dùng **chung** `rlib` của lượt dựng này
+    // (không biên dịch crate `vifast-abi` lần hai). Chỉ ảnh `suite-irq` bật ⇒ 10 ảnh cũ **không
+    // đổi một byte** `OUT_DIR` nào (D2-109/D2-111).
+    if cargo::feature("SUITE_IRQ") {
+        let rt_alloc = [
+            "--cfg",
+            "rt_alloc",
+            "--check-cfg=cfg(rt_alloc)",
+            "--check-cfg=cfg(test)",
+        ];
+        let rt = user::rlibs(
+            dir,
+            TARGET,
+            &[
+                Rlib::new("vifast_user_abi_rt", "../../user/runtime/lib.rs", &[]).with(&rt_alloc),
+                Rlib::new(
+                    "vifast_rt",
+                    "../../user/rt/lib.rs",
+                    &[("vifast_user_abi", 0)],
+                )
+                .with(&rt_alloc),
+                // Shim `_start`: `#[no_mangle]` là thuộc tính unsafe nên phải phát ra từ **crate
+                // khác** thì `irq_mmio.rs` mới giữ được `#![forbid(unsafe_code)]` cấp crate.
+                Rlib::new(
+                    "vifast_irq_entry",
+                    "../../user/programs/irq_mmio_entry.rs",
+                    &[],
+                ),
+            ],
+        );
+        let irq_set = [
+            ("vifast_user_abi", rt[0].as_path()),
+            ("vifast_rt", rt[1].as_path()),
+            ("vifast_abi", p(1)),
+            ("vifast_irq_entry", rt[2].as_path()),
+        ];
+        let irq_sets: [&[(&str, &Path)]; 1] = [&irq_set];
+        let irq = [Program::new("irq_mmio.rs", "irq_mmio.elf", 0).with(&rt_alloc)];
+        user::build(&spec(dir, &init_ld, &programs_dir, &irq_sets, &irq, &[]));
     }
     if cargo::feature("PRODUCT_NET") {
         // **KT-346 (gộp, lead giải xung đột)** — tệp đã dời sang `v2/user/programs/netsrv_prod.rs`

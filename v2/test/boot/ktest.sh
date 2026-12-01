@@ -102,7 +102,7 @@ TARGET="riscv64gc-unknown-none-elf"
 IMG_DIR="${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}/$TARGET/release"
 # Ảnh **sản phẩm** (`src/main.rs`) — ảnh duy nhất in dòng `# build:` (KT-86).
 PRODUCT_IMAGE="$IMG_DIR/vifast-kbin-riscv64"
-LABELS="ktest ktest-guard ktest-user ktest-pager ktest-proc ktest-vblk ktest-con ktest-exec ktest-ipc ktest-netsrv" # thứ tự in bảng + thứ tự boot trong một vòng
+LABELS="ktest ktest-guard ktest-user ktest-pager ktest-proc ktest-vblk ktest-con ktest-exec ktest-ipc ktest-netsrv ktest-irq" # thứ tự in bảng + thứ tự boot trong một vòng
 LABEL_COUNT=0                              # số ảnh (đếm từ LABELS; không hardcode 3/4)
 TIMEOUT_DS=200                        # 20 s/boot (D2-72 Q10), đơn vị 0,1 s
 QEMU_ICOUNT="-icount shift=6"         # D2-74 (shift CỐ ĐỊNH, không `auto`)
@@ -168,6 +168,7 @@ image_path() {
         ktest-exec) printf '%s/vifast-kbin-ktest-exec' "$IMG_DIR" ;;
         ktest-ipc) printf '%s/vifast-kbin-ktest-ipc' "$IMG_DIR" ;;
         ktest-netsrv) printf '%s/vifast-kbin-ktest-netsrv' "$IMG_DIR" ;;
+        ktest-irq) printf '%s/vifast-kbin-ktest-irq' "$IMG_DIR" ;;
         *) return 1 ;;
     esac
 }
@@ -364,6 +365,18 @@ fpu hai tac vu khong lan thanh ghi
 EOF
 }
 
+# **`KT-419e`** (`D2-273` PA (a), ảnh **`ktest-irq`**) — **Device `Untyped` MMIO `UART0` từ
+# U-mode**: (1) chính chương trình U-mode nhận `Untyped` Device phủ `0x1000_0000` (4 KiB), tự
+# `Untyped.Retype(Frame, 12)` → `Frame.Map(device=true, RW)` vào VSpace của nó rồi đọc `LSR` thật
+# (`tx_empty=1`); (2) ca âm **cùng Frame** `DEVICE+EXEC ⇒ WxViolation (4)` **nguyên tử** (lần
+# `Map` thử lại cùng VA trả 0; kernel đi lại PTE thấy không map).
+manifest_irq() {
+    cat <<'EOF'
+irq mmio uart lsr
+irq mmio wx ca am
+EOF
+}
+
 manifest_user() {
     cat <<'EOF'
 init u-mode
@@ -505,6 +518,7 @@ manifest_for() {
         ktest-exec) manifest_exec ;;
         ktest-ipc) manifest_ipc ;;
         ktest-netsrv) manifest_netsrv ;;
+        ktest-irq) manifest_irq ;;
         *) return 1 ;;
     esac | sed -e "s|__SMP__|$2|g" -e "s|__IPI20__|$(ipi_name "$2")|g" \
         -e "s|__CONF37__|$(conf37_name "$2")|g"
@@ -845,6 +859,21 @@ EOF
 ^Platform HART Count *: *__SMP__$
 EOF
             ;;
+        ktest-irq) cat <<'EOF'
+^# irq image: hart=[0-9]+ stvec=0x[0-9a-f]+ direct=1 satp=0x[0-9a-f]+ mode=8 root=0x[0-9a-f]+ core_untyped=[0-9]+ obj_untypeds=2 device_untyped=[0-9]+ device_pa=0x10000000 device_bytes=4096 tcb=[0-9]+ cspace=[0-9]+ elf=[0-9]+$
+^# irq mmio: retype err=0 slot=2$
+^# irq mmio: map err=0 va=0x50000000$
+^# irq mmio: lsr=0x[0-9a-f][0-9a-f] tx_empty=1$
+^# irq pte: va=0x50000000 pa=0x10000000 leaf=1 u=1 frame_pa=0x10000000 size=12 device=1$
+^# irq mmio neg: wx=4 atomic=1$
+^# irq pte neg: va=0x50001000 walk=0 ok=1$
+^# irq stats: retype=[1-9][0-9]* map=[2-9][0-9]* unmap=[1-9][0-9]* denied=0$
+^# irq u: enter=1 exit=0 lsr=0x[0-9a-f][0-9a-f] objmem=1 caps=1$
+^# irq done: taps=2 fails=0 ok=1 mmio_bytes=4096$
+^OpenSBI v[0-9]+\.[0-9]+\.[0-9]+$
+^Platform HART Count *: *__SMP__$
+EOF
+            ;;
         ktest-con) cat <<'EOF'
 ^# con image: hart=[0-9]+ stvec=0x[0-9a-f]+ direct=1 satp=0x[0-9a-f]+ mode=8 root=0x[0-9a-f]+ obj_arena=0x[0-9a-f]+-0x[0-9a-f]+ untyped=[0-9]+ tcb=[0-9]+ elf=[0-9]+$
 ^# con plic: base=0x[0-9a-f]+ ndev=[0-9]+ hart=[0-9]+ ctx=[0-9]+ threshold=0 priority_uart=1 enable_ctx=1 enable_mmode=0 claim_idle=0$
@@ -926,6 +955,7 @@ panic_allow_re() {
         ktest-exec) printf '%s' '^PANIC: KT-74 tls va exec \+ KT-420c Tcb.Exec xong \(10 TAP, 0 fail\)$' ;;
         ktest-ipc) printf '%s' '^PANIC: KT-329 ipc u-mode \+ mr buffer \+ tcb configure \+ cap transfer \+ configure full \+ tcb resume \+ configure vspace \+ tcb suspend \+ vspace clear \+ hai tcb \+ suspend defer xong \(11 TAP, 0 fail\)$' ;;
         ktest-netsrv) printf '%s' '^PANIC: KT-306 netping xong \(3 TAP, 0 fail\)$' ;;
+        ktest-irq) printf '%s' '^PANIC: KT-419e irq mmio UART0 xong \(2 TAP, 0 fail\)$' ;;
         *) return 1 ;;
     esac
 }
@@ -1196,6 +1226,9 @@ validate_norm() {
             check_evidence "$log" "$label" "$smp"
             ;;
         ktest-netsrv)
+            check_evidence "$log" "$label" "$smp"
+            ;;
+        ktest-irq)
             check_evidence "$log" "$label" "$smp"
             ;;
     esac
@@ -1635,6 +1668,7 @@ run_matrix() {
     build_suite ktest-exec suite-exec "$LOGDIR/k3-ktest-build-exec.log"
     build_suite ktest-ipc suite-ipc "$LOGDIR/k3-ktest-build-ipc.log"
     build_suite ktest-netsrv suite-netsrv "$LOGDIR/k3-ktest-build-netsrv.log"
+    build_suite ktest-irq suite-irq "$LOGDIR/k3-ktest-build-irq.log"
     # **KT-347c (lead, 2026-11-24 07:25)** — chờ **có hạn** cho ảnh xuất hiện: khi T2 chạy nhiều làn
     # song song, một làn khác có thể đang build **cùng** package/target với bộ feature khác; cargo
     # thay tệp bin trong `target/release` nên có **khoảng trống ngắn** giữa xoá và ghi lại. Đo được:
