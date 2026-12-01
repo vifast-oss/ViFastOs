@@ -12,9 +12,25 @@
 //!
 //! | Thành phần | Vai trò | `unsafe` |
 //! |---|---|---|
-//! | [`PageSource`] | cấp **một trang** (trả VA) — `StaticPages` hôm nay, `Frame`/`Untyped` ở `KT-420b` | không |
-//! | [`StaticPages`] | nguồn trên **arena tĩnh** của chương trình (giữ nguyên `.bss`, 0 đổi byte ảnh) | không |
+//! | [`PageSource`] | cấp `n` trang **liền nhau** (trả VA) — nguồn thật hôm nay: [`FramePages`] | không |
+//! | [`StaticPages`] | nguồn trên **arena tĩnh** (giữ cho test/đối chiếu; `KT-420b`) | không |
+//! | [`Frame`] | **khung nhớ user đã map** (một hoặc nhiều trang liền VA, căn trang) | không |
+//! | [`FramePages`] | nguồn [`PageSource`] trên các [`Frame`] — cấp `n` trang liền **trong một** khung | không |
 //! | [`PageArena`] | chia trang thành khối căn lề, **không** cấp chồng lấn, hết chỗ ⇒ `None` (fail-closed) | không |
+//!
+//! # `KT-420d` — nguồn `Frame` thật
+//!
+//! `StaticPages` chỉ là số học `base + i * page_size` trên một vùng `.bss`; nó không mô tả **khung
+//! nhớ** nào. `KT-420d` (PA (a) `D2-269` Q5) thêm [`Frame`]/[`FramePages`]: nguồn cấp trang từ các
+//! khung đã map, có **kiểm căn trang + tràn số khi dựng khung** và `alloc_pages(n)` cấp `n` trang
+//! **liền nhau trong cùng một khung** (không cắt ngang khung — một dải liền phải đến từ một khung).
+//! Hợp đồng `PageArena`/`GlobalAlloc`/`heap_stats()` **không đổi**: chỉ nguồn được thay.
+//!
+//! * Hôm nay nguồn của PoC `u1a.elf` là **hai khung 4 KiB** của chính arena đã map (in
+//!   `src=frame frames=2`); đường cấp `Frame` **cap** thật (`Frame.GetAddress`/`Frame.Map`) mở ở
+//!   `KT-420e`/W9 và cắm vào **cùng** [`Frame::new`] — không phải sửa `PageArena`/allocator.
+//! * `Frame` giữ **VA** (không phải PA): U-mode truy cập qua VA; PA/IOVA là chuyện của
+//!   `Frame.GetAddress`/`IOSpace` (`KT-420e`/`KT-419b`) — tệp này **không** đụng IOMMU.
 //!
 //! # Vì sao trả **địa chỉ tuyệt đối** (VA) chứ không phải `&mut [u8]`
 //!
@@ -42,13 +58,38 @@ pub const PAGE_SIZE: usize = 4096;
 
 /// Nguồn cấp **trang** cho allocator. Xem hợp đồng ở đầu tệp.
 pub trait PageSource {
+    /// Cấp `n` trang **liền nhau** (VA của trang đầu), hoặc `None` khi không đủ.
+    ///
+    /// * `n == 0` ⇒ `None` (nguồn không cấp "không trang").
+    /// * **Tất cả hoặc không**: `None` ⇒ không trang nào bị đánh dấu đã cấp.
+    /// * Các trang trả về **chưa từng cấp** (không aliasing) và liền VA nhau.
+    /// * **Không** được trả `0` (giá trị dành riêng "chưa có trang").
+    fn alloc_pages(&mut self, n: usize) -> Option<usize>;
+
     /// Cấp một trang: VA tuyệt đối của trang **chưa cấp**, hoặc `None` khi cạn.
     ///
-    /// **Không** được trả `0` (giá trị dành riêng "chưa có trang").
-    fn alloc_page(&mut self) -> Option<usize>;
+    /// **Không** được trả `0` (giá trị dành riêng "chưa có trang"). Mặc định = `alloc_pages(1)`.
+    fn alloc_page(&mut self) -> Option<usize> {
+        self.alloc_pages(1)
+    }
 
     /// Trần số trang nguồn có thể cấp (cho `capacity`/`heap_stats`).
     fn pages_total(&self) -> usize;
+
+    /// Nhãn nguồn cho dòng evidence (`src=…`) — **dữ liệu**, không phải chuỗi viết trong chỗ in.
+    ///
+    /// Mặc định rỗng (nguồn không tự nhận nhãn); [`StaticPages`] trả `"static"`,
+    /// [`FramePages`] trả `"frame"`.
+    fn source_tag(&self) -> &'static str {
+        ""
+    }
+
+    /// Số **khung** nguồn đang giữ — mặc định `0` (nguồn không phải khung).
+    ///
+    /// Dùng cho dòng evidence `frames=N` (`KT-420d`); phải là **số đo từ nguồn**, không hằng.
+    fn frames_total(&self) -> usize {
+        0
+    }
 }
 
 /// Nguồn trang trên **arena tĩnh** của chương trình — giữ nguyên 8 KiB `.bss` của PoC U1a.
@@ -108,8 +149,12 @@ impl StaticPages {
 }
 
 impl PageSource for StaticPages {
-    fn alloc_page(&mut self) -> Option<usize> {
-        if self.issued >= self.max_pages {
+    fn alloc_pages(&mut self, n: usize) -> Option<usize> {
+        if n == 0 {
+            return None;
+        }
+        let pages = self.issued.checked_add(n)?;
+        if pages > self.max_pages {
             return None;
         }
         let offset = self.issued.checked_mul(self.page_size)?;
@@ -117,12 +162,238 @@ impl PageSource for StaticPages {
         if va == 0 {
             return None;
         }
-        self.issued += 1;
+        // Cả dải `n` trang phải nằm trong `usize` (lời gọi `alloc_pages(n)` trả một dải liền).
+        va.checked_add(n.checked_mul(self.page_size)?)?;
+        self.issued = pages;
         Some(va)
     }
 
     fn pages_total(&self) -> usize {
         self.max_pages
+    }
+
+    fn source_tag(&self) -> &'static str {
+        "static"
+    }
+}
+
+/// **Một khung nhớ user đã map** — `pages` trang `page_size` byte **liền VA**, căn `page_size`.
+///
+/// Đây là mô hình userland của "frame" mà `KT-420d` cấp cho allocator: mọi trang cấp ra đều thuộc
+/// **một** khung, nhờ vậy `alloc_pages(n)` (dải liền cho DMA/ring) không bao giờ cắt ngang khung.
+///
+/// `Frame::new` kiểm **một lần**: `base != 0`, `pages > 0`, `base % page_size == 0`, và
+/// `base + pages * page_size` không tràn `usize`. Trường private ⇒ không có khung "nửa hợp lệ";
+/// `issued` là trạng thái cấp phát **nằm trong khung** (không `static mut`).
+///
+/// Nguồn thật của ảnh PoC hôm nay là hai khung 4 KiB của arena đã map; khi `KT-420e` mở
+/// `Frame.GetAddress`/`Frame.Map`, cùng kiểu này nhận **cap `Frame`** — `PageArena`/allocator
+/// không đổi.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Frame {
+    base: usize,
+    pages: usize,
+    page_size: usize,
+    issued: usize,
+}
+
+impl Frame {
+    /// Khung `pages` trang [`PAGE_SIZE`] bắt đầu tại VA `base`; `None` ⇔ khung không hợp lệ.
+    pub const fn new(base: usize, pages: usize) -> Option<Self> {
+        Self::with_page_size(base, pages, PAGE_SIZE)
+    }
+
+    /// Như [`Self::new`] nhưng cỡ trang tuỳ ý (dùng cho test nhỏ; ảnh thật luôn [`PAGE_SIZE`]).
+    pub const fn with_page_size(base: usize, pages: usize, page_size: usize) -> Option<Self> {
+        if base == 0 || pages == 0 || page_size == 0 {
+            return None;
+        }
+        if !base.is_multiple_of(page_size) {
+            return None;
+        }
+        let bytes = match pages.checked_mul(page_size) {
+            Some(bytes) => bytes,
+            None => return None,
+        };
+        if base.checked_add(bytes).is_none() {
+            return None;
+        }
+        Some(Self {
+            base,
+            pages,
+            page_size,
+            issued: 0,
+        })
+    }
+
+    /// VA của trang đầu khung.
+    pub const fn base(&self) -> usize {
+        self.base
+    }
+
+    /// Số trang của khung.
+    pub const fn pages(&self) -> usize {
+        self.pages
+    }
+
+    /// Cỡ một trang của khung.
+    pub const fn page_size(&self) -> usize {
+        self.page_size
+    }
+
+    /// Số trang đã cấp khỏi khung.
+    pub const fn issued(&self) -> usize {
+        self.issued
+    }
+
+    /// Số trang còn cấp được.
+    pub const fn remaining(&self) -> usize {
+        self.pages - self.issued
+    }
+
+    /// Cấp `n` trang **liền nhau trong khung**; `None` ⇔ `n == 0` hoặc khung không đủ `n` trang.
+    ///
+    /// Không cắt ngang khung: khung còn 1 trang mà xin 2 ⇒ `None` (không lấy từ khung sau).
+    fn alloc_pages(&mut self, n: usize) -> Option<usize> {
+        if n == 0 {
+            return None;
+        }
+        let issued = self.issued.checked_add(n)?;
+        if issued > self.pages {
+            return None;
+        }
+        let offset = self.issued.checked_mul(self.page_size)?;
+        let va = self.base.checked_add(offset)?;
+        self.issued = issued;
+        Some(va)
+    }
+}
+
+/// Nguồn [`PageSource`] trên một danh sách [`Frame`] — "nguồn `Frame` thật" của `KT-420d`.
+///
+/// * Cấp **tuần tự** từ khung đầu; khung đầy thì sang khung kế.
+/// * `alloc_pages(n)` chỉ cấp **trong một** khung (dải liền), không cắt ngang — hết khung dù còn
+///   trang ở khung sau vẫn `None` cho `n` lớn hơn phần còn lại (fail-closed, không trả dải giả).
+/// * `frames_total()` là **số khung thật đang giữ** — dòng evidence `src=frame frames=N` lấy từ
+///   đây (D2-102: số đo từ biến, không hằng viết trong chỗ in).
+///
+/// `N` là trần biên dịch (không `alloc`, dùng được trong allocator `no_std`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FramePages<const N: usize> {
+    frames: [Frame; N],
+    count: usize,
+    current: usize,
+}
+
+impl<const N: usize> FramePages<N> {
+    /// Nguồn trên `count` khung đầu của `frames`; `None` ⇔ `count == 0`, `count > N`, cỡ trang
+    /// khác nhau giữa các khung, hoặc tổng trang tràn `usize`.
+    pub fn new(frames: [Frame; N], count: usize) -> Option<Self> {
+        Self::restore(frames, count, 0)
+    }
+
+    /// Dựng lại nguồn từ `issued_pages` trang đã cấp (trạng thái nằm trong `AtomicUsize` của
+    /// `GlobalAlloc`).
+    ///
+    /// `None` ⇔ tham số hỏng: `count` ngoài `1..=N`, các khung khác cỡ trang, `issued_pages` lớn
+    /// hơn tổng số trang, hoặc tràn số khi cộng. Trạng thái dựng lại **đúng** vị trí cấp kế tiếp
+    /// (kể cả đang ở giữa một khung).
+    pub fn restore(frames: [Frame; N], count: usize, issued_pages: usize) -> Option<Self> {
+        if count == 0 || count > N {
+            return None;
+        }
+        let page_size = frames[0].page_size();
+        let mut total = 0usize;
+        for frame in frames.iter().take(count) {
+            if frame.page_size() != page_size {
+                return None;
+            }
+            total = total.checked_add(frame.pages())?;
+        }
+        if issued_pages > total {
+            return None;
+        }
+        let mut source = Self {
+            frames,
+            count,
+            current: 0,
+        };
+        let mut left = issued_pages;
+        let mut index = 0;
+        while index < count {
+            let pages = source.frames[index].pages;
+            if left >= pages {
+                source.frames[index].issued = pages;
+                left -= pages;
+                index += 1;
+            } else {
+                source.frames[index].issued = left;
+                break;
+            }
+        }
+        source.current = index;
+        Some(source)
+    }
+
+    /// Số khung của nguồn (số đo cho evidence).
+    pub const fn frame_count(&self) -> usize {
+        self.count
+    }
+
+    /// Tổng số trang nguồn có thể cấp.
+    pub fn capacity_pages(&self) -> usize {
+        self.frames
+            .iter()
+            .take(self.count)
+            .fold(0usize, |total, frame| total.saturating_add(frame.pages()))
+    }
+
+    /// Số trang đã cấp.
+    pub fn issued(&self) -> usize {
+        self.frames
+            .iter()
+            .take(self.count)
+            .fold(0usize, |total, frame| total.saturating_add(frame.issued()))
+    }
+
+    /// Cỡ trang của nguồn (`0` khi `count == 0` — không xảy ra với giá trị dựng hợp lệ).
+    pub const fn page_size(&self) -> usize {
+        if self.count == 0 {
+            0
+        } else {
+            self.frames[0].page_size
+        }
+    }
+}
+
+impl<const N: usize> PageSource for FramePages<N> {
+    fn alloc_pages(&mut self, n: usize) -> Option<usize> {
+        if n == 0 {
+            return None;
+        }
+        loop {
+            if self.current >= self.count {
+                return None;
+            }
+            let frame = &mut self.frames[self.current];
+            if frame.remaining() == 0 {
+                self.current += 1;
+                continue;
+            }
+            return frame.alloc_pages(n);
+        }
+    }
+
+    fn pages_total(&self) -> usize {
+        self.capacity_pages()
+    }
+
+    fn source_tag(&self) -> &'static str {
+        "frame"
+    }
+
+    fn frames_total(&self) -> usize {
+        self.frame_count()
     }
 }
 
@@ -498,10 +769,16 @@ mod tests {
         assert_eq!(src.alloc_page(), Some(0x3000));
         assert_eq!(src.alloc_page(), None);
         assert_eq!(src.issued(), 3);
-        // Tràn số ⇒ None (không trả VA rác).
+        // Tràn số ⇒ None (không trả VA rác). **KT-420d** siết: từ `alloc_pages(n)` trả **một
+        // dải** trang, nên dải `[base, base + n*page_size)` phải nằm trọn trong `usize` — trang
+        // đầu tiên đã tràn thì `None` **ngay lần đầu** (trước đây chỉ lần gọi thứ hai bị chặn).
         let mut wide = StaticPages::new(usize::MAX - 8, PAGE_SIZE, 2);
-        assert_eq!(wide.alloc_page(), Some(usize::MAX - 8));
-        assert_eq!(wide.alloc_page(), None, "base + 4096 tràn usize ⇒ từ chối");
+        assert_eq!(
+            wide.alloc_page(),
+            None,
+            "dải [base, base + 4096) tràn usize ⇒ từ chối ngay"
+        );
+        assert_eq!(wide.issued(), 0, "None không được tiêu trang");
     }
 
     /// **G9a** — `align > page_size` **không** bảo đảm được bằng arena một trang ⇒ phải từ chối
@@ -551,5 +828,211 @@ mod tests {
         let arena = PageArena::new(PAGE_SIZE).expect("trang 4 KiB hợp lệ");
         assert_eq!(arena.page_size(), PAGE_SIZE);
         assert_eq!(arena.capacity(0), 0);
+    }
+
+    // ---------------------------------------------------------------- KT-420d: Frame/FramePages
+
+    use super::{Frame, FramePages};
+
+    /// Khung 2 trang mẫu tại `0x8000`.
+    fn frame_2() -> Frame {
+        Frame::new(0x8000, 2).expect("khung 2 trang hợp lệ")
+    }
+
+    #[test]
+    fn khung_hop_le_cap_lien_tiep_va_het_thi_none() {
+        let mut frame = frame_2();
+        assert_eq!(frame.base(), 0x8000);
+        assert_eq!(frame.pages(), 2);
+        assert_eq!(frame.page_size(), PAGE_SIZE);
+        assert_eq!(frame.issued(), 0);
+        assert_eq!(frame.remaining(), 2);
+        assert_eq!(frame.alloc_pages(1), Some(0x8000));
+        assert_eq!(frame.alloc_pages(1), Some(0x9000));
+        assert_eq!(frame.issued(), 2);
+        assert_eq!(frame.remaining(), 0);
+        assert_eq!(frame.alloc_pages(1), None, "hết khung phải None");
+        assert_eq!(frame.issued(), 2, "None không được đổi trạng thái");
+    }
+
+    #[test]
+    fn khung_cap_mot_lan_n_trang_lien_va_khong_cat_ngang() {
+        let mut frame = frame_2();
+        assert_eq!(frame.alloc_pages(2), Some(0x8000));
+        assert_eq!(frame.issued(), 2);
+        assert_eq!(frame.alloc_pages(1), None);
+        // Khung 1 trang: xin 2 ⇒ None (không lấy sang khung khác) và không tiêu trang.
+        let mut one = Frame::new(0xA000, 1).expect("khung 1 trang hợp lệ");
+        assert_eq!(one.alloc_pages(2), None);
+        assert_eq!(one.issued(), 0);
+        assert_eq!(one.alloc_pages(1), Some(0xA000));
+    }
+
+    #[test]
+    fn khung_sai_can_le_hoac_tran_so_bi_tu_choi() {
+        assert_eq!(Frame::new(0, 2), None, "VA 0 là 'chưa map'");
+        assert_eq!(Frame::new(0x8000, 0), None, "khung 0 trang vô nghĩa");
+        assert_eq!(
+            Frame::new(0x8008, 2),
+            None,
+            "base lệch trang phải bị từ chối"
+        );
+        assert_eq!(
+            Frame::new(usize::MAX - (PAGE_SIZE - 1), 2),
+            None,
+            "base + pages * page_size tràn usize"
+        );
+        assert_eq!(
+            Frame::new(0x8000, usize::MAX),
+            None,
+            "pages * page_size tràn"
+        );
+        assert_eq!(
+            Frame::with_page_size(0x8000, 2, PAGE_SIZE),
+            Some(frame_2()),
+            "with_page_size(PAGE_SIZE) phải bằng new"
+        );
+    }
+
+    #[test]
+    fn nguon_khung_cap_tuan_tu_qua_nhieu_khung() {
+        let frames = [
+            Frame::new(0x8000, 1).expect("khung 0"),
+            Frame::new(0x9000, 2).expect("khung 1"),
+        ];
+        let mut source = FramePages::new(frames, 2).expect("nguồn 2 khung hợp lệ");
+        assert_eq!(source.frames_total(), 2);
+        assert_eq!(source.pages_total(), 3);
+        assert_eq!(source.page_size(), PAGE_SIZE);
+        assert_eq!(source.issued(), 0);
+        assert_eq!(source.alloc_pages(1), Some(0x8000), "khung 0");
+        assert_eq!(source.alloc_pages(1), Some(0x9000), "sang khung 1");
+        assert_eq!(source.issued(), 2);
+        assert_eq!(source.alloc_pages(1), Some(0xA000), "trang 2 của khung 1");
+        assert_eq!(source.issued(), 3);
+        assert_eq!(source.alloc_pages(1), None, "hết cả hai khung");
+        assert_eq!(source.issued(), 3);
+    }
+
+    #[test]
+    fn nguon_khung_khong_cat_ngang_khung() {
+        let frames = [
+            Frame::new(0x8000, 1).expect("khung 0"),
+            Frame::new(0x9000, 2).expect("khung 1"),
+        ];
+        let mut source = FramePages::new(frames, 2).expect("nguồn hợp lệ");
+        // Khung 0 chỉ 1 trang, khung 1 có 2 — xin 2 ngay từ đầu **không** được ghép khung.
+        assert_eq!(source.alloc_pages(2), None, "không được cắt ngang khung");
+        assert_eq!(source.issued(), 0, "None không tiêu trang nào");
+        // Cấp trang lẻ vẫn được; sau đó xin 2 vẫn phải nằm trong **một** khung còn đủ.
+        assert_eq!(source.alloc_pages(1), Some(0x8000));
+        assert_eq!(source.alloc_pages(2), Some(0x9000), "khung 1 đủ 2 trang");
+        assert_eq!(source.issued(), 3);
+    }
+
+    #[test]
+    fn nguon_khung_restore_dung_vi_tri_ke_tiep() {
+        let frames = [
+            Frame::new(0x8000, 1).expect("khung 0"),
+            Frame::new(0x9000, 2).expect("khung 1"),
+        ];
+        // issued = 0 ⇒ cấp từ đầu.
+        let mut fresh = FramePages::restore(frames, 2, 0).expect("issued 0 hợp lệ");
+        assert_eq!(fresh.issued(), 0);
+        assert_eq!(fresh.alloc_pages(1), Some(0x8000));
+        // issued = 1 ⇒ khung 0 đã đầy, cấp từ khung 1.
+        let mut after_first = FramePages::restore(frames, 2, 1).expect("issued 1 hợp lệ");
+        assert_eq!(after_first.issued(), 1);
+        assert_eq!(after_first.alloc_pages(1), Some(0x9000));
+        // issued = 2 ⇒ đang ở giữa khung 1 (trang 1): cấp tiếp trang 2 của khung 1.
+        let mut after_second = FramePages::restore(frames, 2, 2).expect("issued 2 hợp lệ");
+        assert_eq!(after_second.issued(), 2);
+        assert_eq!(after_second.alloc_pages(1), Some(0xA000));
+        assert_eq!(after_second.alloc_pages(1), None);
+        // issued = 3 = tổng ⇒ cạn, không cấp được nữa.
+        let mut full = FramePages::restore(frames, 2, 3).expect("issued 3 hợp lệ");
+        assert_eq!(full.issued(), 3);
+        assert_eq!(full.alloc_pages(1), None);
+    }
+
+    #[test]
+    fn nguon_khung_tu_choi_tham_so_hong() {
+        let frames = [
+            Frame::new(0x8000, 1).expect("khung 0"),
+            Frame::new(0x9000, 1).expect("khung 1"),
+        ];
+        assert_eq!(FramePages::new(frames, 0), None, "0 khung vô nghĩa");
+        assert_eq!(
+            FramePages::new(frames, 3),
+            None,
+            "count > N phải bị từ chối"
+        );
+        assert_eq!(
+            FramePages::restore(frames, 2, 3),
+            None,
+            "issued vượt tổng số trang"
+        );
+        // Cỡ trang khác nhau giữa hai khung ⇒ không thể tính `alloc_pages(n)` nhất quán.
+        let mixed = [
+            Frame::with_page_size(0x8000, 1, PAGE_SIZE).expect("khung 0"),
+            Frame::with_page_size(0x2_0000, 1, 2 * PAGE_SIZE).expect("khung 1"),
+        ];
+        assert_eq!(
+            FramePages::new(mixed, 2),
+            None,
+            "trộn cỡ trang phải từ chối"
+        );
+    }
+
+    #[test]
+    fn nguon_khung_bao_dung_nhan_va_so_khung_cho_evidence() {
+        let frames = [
+            Frame::new(0x8000, 1).expect("khung 0"),
+            Frame::new(0x9000, 1).expect("khung 1"),
+        ];
+        let source = FramePages::new(frames, 2).expect("nguồn hợp lệ");
+        assert_eq!(
+            source.source_tag(),
+            "frame",
+            "nhãn evidence của nguồn Frame"
+        );
+        assert_eq!(source.frames_total(), 2, "frames=2 là số đo từ nguồn");
+        let static_source = StaticPages::new(0x8000, PAGE_SIZE, 2);
+        assert_eq!(static_source.source_tag(), "static");
+        assert_eq!(
+            static_source.frames_total(),
+            0,
+            "nguồn tĩnh không phải khung"
+        );
+    }
+
+    /// Nguồn [`FramePages`] cấp cho [`PageArena`] đúng như arena tĩnh: cùng trình tự cấp phát của
+    /// PoC `u1a.elf` phải vừa **hai khung 4 KiB** (8192 B) — bảo toàn `# u1a: heap used=…/8192`.
+    #[test]
+    fn arena_dung_nguon_khung_van_vua_8192_byte() {
+        let frames = [
+            Frame::new(0x8000_0000, 1).expect("khung 0"),
+            Frame::new(0x8000_1000, 1).expect("khung 1"),
+        ];
+        let mut source = FramePages::new(frames, 2).expect("nguồn hợp lệ");
+        let mut arena = PageArena::new(PAGE_SIZE).expect("trang 4 KiB hợp lệ");
+        for elements in [4usize, 8, 16] {
+            assert!(
+                arena.alloc(elements * 8, 8, &mut source).is_some(),
+                "Vec cấp {} phần tử",
+                elements
+            );
+        }
+        assert!(arena.alloc(24, 1, &mut source).is_some(), "String 24 B");
+        let state = arena.state();
+        assert_eq!(state.pages, 1, "PoC chỉ cần một trang");
+        assert!(state.used > 0);
+        assert!(
+            state.used < 2 * PAGE_SIZE,
+            "used={} phải dưới trần 8192",
+            state.used
+        );
+        assert_eq!(source.issued(), 1);
+        assert_eq!(source.frames_total(), 2);
     }
 }

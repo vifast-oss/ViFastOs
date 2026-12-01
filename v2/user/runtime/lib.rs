@@ -75,6 +75,17 @@ pub mod bump;
 #[cfg(any(test, rt_alloc))]
 pub mod page;
 
+/// **KT-420d** (D2-269 Q1) — `DmaBuf` an toàn + primitive volatile (`D2-101`). Đây là **tệp duy
+/// nhất** của `v2/user/` chứa `unsafe` mới (`D2-17`/`D2-253`); gate `#[cfg(any(test, rt_alloc))]`
+/// để ảnh không dùng `vifast-rt` giữ **0 đổi byte** (`D2-109`/`D2-111`).
+#[cfg(any(test, rt_alloc))]
+pub mod dma;
+
+/// **KT-420d** — `MmioRegion`: cửa sổ MMIO **0 `unsafe`** (kiểm biên/căn lề) cho driver U-mode W9.
+/// Gate như `dma`/`page`: 0 đổi byte ELF của `shell`/`hello`/`procsrv`.
+#[cfg(any(test, rt_alloc))]
+pub mod mmio;
+
 /// **Hợp đồng nền tảng** của shim: mọi khác biệt riscv64/aarch64 nằm ở đây.
 ///
 /// Bốn nhóm thao tác (đúng phạm vi KT-339): `invoke` (một lời gọi syscall 6 tham số),
@@ -962,13 +973,15 @@ pub fn exit(code: u64) -> ! {
 // Chỉ biên dịch khi build shim với `--cfg rt_alloc` (chương trình dùng `vifast-rt`) ⇒ **không**
 // đổi một byte ELF của `shell`/`hello`/`procsrv` (D2-109/D2-111).
 // =============================================================================================
-#[cfg(rt_alloc)]
+#[cfg(any(test, rt_alloc))]
 pub mod heap {
     //! **KT-420** — `GlobalAlloc` trên **hai trang 4 KiB** của arena tĩnh, chia bởi
-    //! [`super::page::PageArena`] với nguồn [`super::page::StaticPages`]. Đây là chỗ **duy nhất**
-    //! có `unsafe` (D2-17/D2-253); toàn bộ số học trang/căn lề là mã **an toàn** ở `page.rs` (có
-    //! test host). `KT-420b` chỉ thay nguồn `StaticPages` bằng `Frame`/`Untyped` thật — hợp đồng
-    //! `heap_stats()`/`HEAP_BYTES` và hành vi fail-closed **không đổi**.
+    //! [`super::page::PageArena`] với nguồn [`super::page::FramePages`] (**`KT-420d`**: nguồn
+    //! "khung" thật — [`super::page::Frame`] kiểm căn trang/tràn số khi dựng). Đây là chỗ **duy
+    //! nhất** có `unsafe` (D2-17/D2-253); toàn bộ số học trang/căn lề là mã **an toàn** ở
+    //! `page.rs` (có test host). Hợp đồng `heap_stats()`/`HEAP_BYTES` và hành vi fail-closed
+    //! **không đổi** so với `KT-420` — chỉ **nguồn** trang được thay (`D2-269` Q5 PA (a):
+    //! `heap_bytes = 8192` giữ nguyên, in thêm `src=frame frames=2`).
     //!
     //! # Fail-closed
     //!
@@ -980,17 +993,27 @@ pub mod heap {
     use core::cell::UnsafeCell;
     use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-    use super::page::{ArenaState, PageArena, StaticPages, PAGE_SIZE};
+    use super::page::{ArenaState, Frame, FramePages, PageArena, PageSource, PAGE_SIZE};
     use super::{exit, put};
 
-    /// Số trang của arena PoC (biên của nguồn [`StaticPages`]).
+    /// Số trang của arena PoC.
     pub const HEAP_PAGES: usize = 2;
 
+    /// Số **khung** của arena PoC: mỗi khung [`PAGE_SIZE`] byte (một trang) — đây là số được in
+    /// thành `frames=…` trong dòng evidence `src=frame frames=2` (`KT-420d`).
+    pub const HEAP_FRAMES: usize = HEAP_PAGES;
+
     /// Dung lượng arena (byte) = `HEAP_PAGES * PAGE_SIZE` — **giữ nguyên 8 KiB** để dòng evidence
-    /// `# u1a: heap used=…/8192` của ảnh sản phẩm không đổi (KT-347).
+    /// `# u1a: heap used=…/8192` của ảnh sản phẩm không đổi (`KT-347`, PA (a) `D2-269` Q5).
     pub const HEAP_BYTES: usize = HEAP_PAGES * PAGE_SIZE;
 
-    /// Vùng đệm cấp phát; `UnsafeCell` để `GlobalAlloc` (nhận `&self`) ghi được.
+    /// `repr(align)` chỉ nhận literal: arena phải **căn trang** để mô tả được bằng [`Frame`].
+    /// Bất biến này khoá bằng máy (đổi `PAGE_SIZE` mà quên sửa literal ⇒ lỗi biên dịch).
+    const _: () = assert!(PAGE_SIZE == 4096);
+
+    /// Vùng đệm cấp phát; `UnsafeCell` để `GlobalAlloc` (nhận `&self`) ghi được. `repr(align)`
+    /// bảo đảm `base()` căn [`PAGE_SIZE`] ⇒ hai [`Frame`] 1 trang mô tả đúng hai nửa arena.
+    #[repr(align(4096))]
     struct Arena(UnsafeCell<[u8; HEAP_BYTES]>);
 
     // SAFETY: `BumpAlloc` chỉ cấp các vùng **rời nhau** bằng CAS trên `USED` (một hart U-mode
@@ -1023,11 +1046,66 @@ pub mod heap {
         ARENA.0.get() as *mut u8
     }
 
+    /// Nguồn [`FramePages`] trên `HEAP_FRAMES` khung **1 trang** của arena đã map (`KT-420d`).
+    ///
+    /// `issued` là số trang đã cấp (từ `PAGES`) — dựng lại **đúng** vị trí cấp kế tiếp. `None` ⇔
+    /// arena không mô tả được thành khung (sai căn lề/tràn số — bất biến `#[repr(align(4096))]`
+    /// canh) ⇒ caller đi đường fail-closed, **không** cấp bừa.
+    fn source(issued: usize) -> Option<FramePages<HEAP_FRAMES>> {
+        let base = base() as usize;
+        let mut frames = [Frame::new(PAGE_SIZE, 1)?; HEAP_FRAMES];
+        let mut index = 0;
+        while index < HEAP_FRAMES {
+            let offset = index.checked_mul(PAGE_SIZE)?;
+            let va = base.checked_add(offset)?;
+            frames[index] = Frame::new(va, 1)?;
+            index += 1;
+        }
+        FramePages::restore(frames, HEAP_FRAMES, issued)
+    }
+
+    /// `(nhãn nguồn, số khung)` cho dòng evidence — **số đo từ nguồn thật**, không phải hằng chép
+    /// vào chuỗi in (D2-102).
+    ///
+    /// `src` lấy từ [`FramePages::source_tag`] và `frames` từ [`FramePages::frames_total`]; nguồn
+    /// hỏng trả `("none", 0)` để log **nói thẳng** thay vì che (nhánh cấp phát đã fail-closed).
+    pub fn source_evidence() -> (&'static str, usize) {
+        match source(0) {
+            Some(source) => (source.source_tag(), source.frames_total()),
+            None => ("none", 0),
+        }
+    }
+
+    /// Ghi **đúng** dòng evidence nguồn heap (`KT-420d`, PA (a) `D2-269` Q5) ra `out`.
+    ///
+    /// `tag`/`frames` là **tham số đo được** (từ [`source_evidence`]) — hàm này chỉ là định dạng,
+    /// tách ra để test host so khớp **nguyên văn** dòng mà log sản phẩm sẽ có (regex của
+    /// `product-riscv64.sh` do Lead nối ở bước merge).
+    fn write_evidence_line(
+        out: &mut impl core::fmt::Write,
+        tag: &str,
+        frames: usize,
+    ) -> core::fmt::Result {
+        writeln!(out, "# u1a: heap src={} frames={}", tag, frames)
+    }
+
+    /// In dòng evidence **nguồn heap**: `# u1a: heap src=frame frames=2`. `vifast_rt::entry` gọi
+    /// đúng **một lần** trước `main`.
+    pub fn announce_source() {
+        let (tag, frames) = source_evidence();
+        let mut line = Line {
+            buf: [0u8; 80],
+            len: 0,
+        };
+        let _ = write_evidence_line(&mut line, tag, frames);
+        put(&line.buf[..line.len]);
+    }
+
     /// Cấp `size`B căn `align` — trả **VA tuyệt đối** của khối, `None` ⇔ hết chỗ (fail-closed).
     ///
-    /// **KT-420**: chia bằng [`PageArena`] trên nguồn [`StaticPages`]; trạng thái nằm trong các
-    /// `AtomicUsize` nên `&self` của `GlobalAlloc` vẫn dùng được (không `static mut`, không thêm
-    /// `unsafe` ngoài phần con trỏ). Khoá quay như cũ — PoC U-mode tuần tự.
+    /// **KT-420d**: chia bằng [`PageArena`] trên nguồn [`FramePages`] (khung thật, `PageSource`);
+    /// trạng thái nằm trong các `AtomicUsize` nên `&self` của `GlobalAlloc` vẫn dùng được (không
+    /// `static mut`, không thêm `unsafe` ngoài phần con trỏ). Khoá quay như cũ — PoC U-mode tuần tự.
     fn alloc_offset(size: usize, align: usize) -> Option<usize> {
         while LOCK
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -1045,11 +1123,11 @@ pub mod heap {
 
     /// Thân cấp phát dưới khoá: trả `(VA, used)`; `None` ⇔ trạng thái hỏng **hoặc** hết chỗ.
     ///
-    /// Trạng thái hỏng (`PageArena::restore`/`StaticPages::restore` trả `None`) cũng đi đường
+    /// Trạng thái hỏng (`PageArena::restore`/`FramePages::restore` trả `None`) cũng đi đường
     /// fail-closed của caller ⇒ `# u1a: alloc fail …` rồi `Exit(95)`, không cấp bừa.
     fn allocate_locked(size: usize, align: usize) -> Option<(usize, usize)> {
         let issued = PAGES.load(Ordering::Relaxed);
-        let mut source = StaticPages::restore(base() as usize, PAGE_SIZE, HEAP_PAGES, issued)?;
+        let mut source = source(issued)?;
         let state = ArenaState {
             page: PAGE_VA.load(Ordering::Relaxed),
             cursor: CURSOR.load(Ordering::Relaxed),
@@ -1122,6 +1200,49 @@ pub mod heap {
 
         unsafe fn dealloc(&self, _ptr: *mut u8, _layout: Layout) {
             // Bump: không thu hồi từng khối (chương trình U-mode sống ngắn; KT-362 thay lõi).
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        //! **KT-420d** — bất biến evidence đo được **trên host**: nguồn heap là 2 khung 4 KiB của
+        //! arena đã map và dòng `# u1a: heap src=frame frames=2` lấy đúng số đo đó (PA (a)
+        //! `D2-269` Q5: `heap_bytes` giữ **8192**).
+        //!
+        //! Ca này chạy trong `cargo test -p vifast-urt` (module `heap` mở với
+        //! `#[cfg(any(test, rt_alloc))]`); `announce_source()` chỉ in qua syscall nên **không**
+        //! gọi ở đây — kiểm đúng **dữ liệu** mà nó sẽ in.
+
+        use super::{source_evidence, write_evidence_line, Line, HEAP_BYTES, HEAP_FRAMES};
+
+        #[test]
+        fn nguon_heap_la_hai_khung_4kib_va_giu_8192() {
+            assert_eq!(
+                HEAP_BYTES, 8192,
+                "PA (a) D2-269 Q5: heap_bytes = 8192 giữ nguyên"
+            );
+            assert_eq!(HEAP_FRAMES, 2, "hai khung 4 KiB = 8192 B");
+            assert_eq!(
+                source_evidence(),
+                ("frame", 2),
+                "dòng evidence phải là src=frame frames=2 (số đo từ nguồn)"
+            );
+        }
+
+        #[test]
+        fn dong_evidence_dung_nguyen_van_khuon_test_san_pham() {
+            let (tag, frames) = source_evidence();
+            // Đi **đúng** đường in của ảnh: cùng `Line` 80 B (không cấp phát) + cùng format.
+            let mut line = Line {
+                buf: [0u8; 80],
+                len: 0,
+            };
+            write_evidence_line(&mut line, tag, frames).expect("Line 80 B đủ cho dòng evidence");
+            assert_eq!(
+                &line.buf[..line.len],
+                b"# u1a: heap src=frame frames=2\n",
+                "dòng evidence phải đúng khuôn `src=frame frames=2`"
+            );
         }
     }
 }
