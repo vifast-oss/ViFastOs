@@ -36,3 +36,13 @@ Log: `t2-main-37c1e40e.log`.
 `T2` trên `main` ở **Cao điểm 1 (10:00–13:00 JST)** ⇒ `KT-417i = DONE` (48/58 = 82,8 %); sau đó
 **`KT-417j`** (nối `arch_vm` vào `invoke_vm`, Frame boot, 3 arch boot, bỏ `foreign_key`, 23 điểm) và
 **`KT-417k`** (66 điểm ktest + xoá engine thứ hai + 4 grep = 0 — khép 100 % Chặng 2).
+
+## Heavy trên cây `KT-417i` (Cao điểm 1, 10:49–12:57 JST 01/12)
+
+| Phép đo | Kết quả |
+|---|---|
+| **`l1-tier --tier medium`** (10k × 4 cấu hình smp = 24 task) | **PASS**, 165 s (2 m 45 s) — `l1-medium-37c1e40e.log` |
+| **Miri** (`nightly --only-miri`) | **PASS 7514 s**, `HEAD=ba77ce32 dirty=0` (10:52:00–12:57:14 JST) |
+
+Bằng chứng: `JOURNAL/nightly/nightly-20261201-015200-ba77ce32/` (`driver.log`, `meta.txt`, `summary.log`).
+Đây là lượt heavy **đầu tiên** cho 2 mô-đun mới `vm/compat.rs` + `vm/boot.rs` (và nhánh boot trong `single_revoke.rs`).

@@ -7,10 +7,10 @@
 - nguồn số đo: khối `scope=` bên dưới, trích nguyên văn từ log tóm tắt của chính lần chạy
   (`v2/agent/JOURNAL/nightly/<run-id>/summary.log`); commit log cùng tệp này.
 
-```text scope=nightly/nightly-20261130-152123-5573b8bd/summary.log
-# nightly run=nightly-20261130-152123-5573b8bd head=5573b8bd dirty=0
+```text scope=nightly/nightly-20261201-015200-ba77ce32/summary.log
+# nightly run=nightly-20261201-015200-ba77ce32 head=ba77ce32 dirty=0
 # flags=--only-miri
-# started=2026-11-30T15:21:23Z ended=2026-11-30T17:26:16Z
-# step=miri rc=0 wall_ms=7493000 label=Miri (tập chọn KT-17/KT-23..KT-43, D2-47(a)) log=step-1-miri.log
+# started=2026-12-01T01:52:00Z ended=2026-12-01T03:57:14Z
+# step=miri rc=0 wall_ms=7514000 label=Miri (tập chọn KT-17/KT-23..KT-43, D2-47(a)) log=step-1-miri.log
 # result=PASS
 ```
