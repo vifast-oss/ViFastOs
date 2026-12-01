@@ -448,6 +448,10 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         if let Err(e) = self.check_fault() {
             debug_assert!(false, "bất biến fault vỡ sau public op: {e:?}");
         }
+        // **`KT-419`** — bảng IRQ: body ↔ object, line không trùng, Notification không hai chủ.
+        if let Err(e) = self.check_irqs() {
+            debug_assert!(false, "bất biến IRQ vỡ sau public op: {e:?}");
+        }
     }
 
     /// Một vòng **push migration** tất định (thiết kế §4.8 `:338-342`, D2-53 Q2).

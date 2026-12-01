@@ -75,6 +75,12 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     /// `ty` không phải object lõi, hoặc bảng đầy.
     pub fn add_kernel_object(&mut self, ty: ObjType) -> ObjId {
         assert!(ty.is_core(), "chỉ object lõi mới dựng trực tiếp");
+        // **`KT-419` (`D2-269` Q2)** — `IrqHandler` **chỉ** sinh từ `IrqControl.GetLine` (line +
+        // bảng handler là một cặp do core cấp); dựng thẳng ở đây sẽ tạo handler không line.
+        assert!(
+            ty != ObjType::IrqHandler,
+            "IrqHandler chỉ sinh từ IrqControl.GetLine"
+        );
         // Sim: `fresh_kind(CNode, 0)` cho body 1 slot dù metadata `slots = None`; giữ đúng
         // hành vi đó để `cnode_slot_count` của CNode harness-cấp là 1 (không dùng trong test).
         let (slot_base, slot_len, slots_meta) = if ty == ObjType::CNode {

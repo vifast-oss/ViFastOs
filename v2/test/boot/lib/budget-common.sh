@@ -22,7 +22,7 @@
 #   budget_common_TOTAL          262.144 B  trần hiến định `.data+.bss` (mọi ảnh)
 #   budget_common_PRODUCT         65.536 B  ảnh sản phẩm tối giản `*-product`: **nhỏ hơn** (strict)
 #   budget_common_PRODUCT_SHELL  262.144 B  ảnh `*-product-shell`: **≤**
-#   budget_common_MACHINE        179.824 B  `.corespace` NOLOAD phải ≥ `size_of::<Machine>()`
+#   budget_common_MACHINE        180.112 B  `.corespace` NOLOAD phải ≥ `size_of::<Machine>()`
 #
 # Không có hàm nào nới ngưỡng; ba hằng số trên là nguồn duy nhất, runner không khai lại.
 #
@@ -52,7 +52,7 @@ _BUDGET_COMMON_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 budget_common_TOTAL=$((256 * 1024))          # 262.144 B [TK] — QD §3.5, D2-72 Q5
 budget_common_PRODUCT=$((64 * 1024))         # 65.536 B — D2-243/D2-244 (ảnh sản phẩm tối giản)
 budget_common_PRODUCT_SHELL=$((256 * 1024))  # 262.144 B — D2-250 (ảnh product-shell)
-budget_common_MACHINE=179824                 # D2-84/D2-252 + KT-417f: size_of::<vifast_core::Machine>() (172424 + VmTables 7400)
+budget_common_MACHINE=180112                 # D2-84/D2-252 + KT-417f + KT-419: size_of::<vifast_core::Machine>() (172424 + VmTables 7400 + IrqTable 288)
 # `e_machine` của 3 arch (ELF header, offset 0x12, LE 2 byte) — dùng cho ca kiểm/runner.
 budget_common_EM_X86_64=62
 budget_common_EM_AARCH64=183
@@ -300,11 +300,11 @@ budget_common_selftest() {
     else
         _bc_bad "dòng thiếu 'budget=' mà parse vẫn nhận"
     fi
-    # (7) `.corespace` gate: 179.824 ⇒ nhận; 179.823/0 ⇒ từ chối (KT-417f: bảng VM vào Machine;
-    # pin cũ 172424 + `VmTables<64,16,4,256>` 7400 B).
-    if budget_common_corespace_gate 179824 && ! budget_common_corespace_gate 179823 &&
+    # (7) `.corespace` gate: 180.112 ⇒ nhận; 180.111/0 ⇒ từ chối (KT-417f: bảng VM vào Machine;
+    # KT-419: bảng IRQ 288 B; pin cũ 172424 + `VmTables<64,16,4,256>` 7400 B).
+    if budget_common_corespace_gate 180112 && ! budget_common_corespace_gate 180111 &&
         ! budget_common_corespace_gate 0; then
-        _bc_ok ".corespace gate: ≥179.824 nhận; 179.823/0 từ chối"
+        _bc_ok ".corespace gate: ≥180.112 nhận; 180.111/0 từ chối"
     else
         _bc_bad ".corespace gate sai"
     fi

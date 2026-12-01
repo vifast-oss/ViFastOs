@@ -48,6 +48,11 @@ mod ktest_ipi;
 #[cfg(feature = "suite-base")]
 #[path = "ktest_lock.rs"]
 mod ktest_lock;
+// **`KT-419`** (`D2-269`) — hai TAP IRQ của ảnh `ktest` (74: `Ack` mới tái phát; 75: Q5
+// `CNode.Revoke` gỡ `IrqHandler.notification`), chèn **trước** `trap nested panic`.
+#[cfg(feature = "suite-base")]
+#[path = "ktest_irq.rs"]
+mod ktest_irq;
 #[cfg(feature = "suite-base")]
 #[path = "ktest_mem.rs"]
 mod ktest_mem;

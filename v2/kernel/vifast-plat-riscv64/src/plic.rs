@@ -362,6 +362,17 @@ pub fn on_external_interrupt() -> ClaimOutcome {
     let context = current_context();
     let claim = plic_read(claim_offset(context));
     let stats = stats();
+    // **`KT-419`** — line **có handler core** (`IrqControl.GetLine`) đi đường mới: chỉ đẩy pending
+    // bitmap per-hart + mask line (không chạm core, không lấy khoá — D2-238) rồi complete; drain
+    // ở `lib.rs` mới gọi `irq_deliver`. Đường UART TX-empty cũ giữ nguyên cho TAP 8/9 (line chưa
+    // đăng ký lúc đó).
+    if claim != 0 && crate::irq::note_claimed(claim) {
+        stats.begin_claim(claim, UART0_IRQ);
+        plic_write(claim_offset(context), claim);
+        fence();
+        stats.note_complete();
+        return ClaimOutcome::Unexpected(claim);
+    }
     let outcome = stats.begin_claim(claim, UART0_IRQ);
     match outcome {
         ClaimOutcome::Spurious => {}

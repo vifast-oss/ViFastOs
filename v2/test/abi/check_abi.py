@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[3]
 # **G7** — số ca **thật** của `--selftest`, chốt fail-closed: `len(cases)` lệch hằng này ⇒ ĐỎ
 # (trước đây số ca chỉ tự khai trong comment/commit, xoá 3 ca F3 vẫn in "23/23 … đúng"). Thêm/bớt
 # ca là việc **có chủ ý** ⇒ sửa hằng cùng lúc; **không** nới hằng để cổng qua.
-SELFTEST_CASES_EXPECTED = 30
+SELFTEST_CASES_EXPECTED = 31
 
 SYSCALLS = {
     0: "Call",
@@ -64,7 +64,8 @@ ERRORS = [
 ]
 
 # **D2-242 nhóm 9 (9B)**: `Frame` → `frozen`, `VSpace`/`PageTable` → `core` ⇒ 11 object lõi;
-# reserved còn 5 (`12..16`).
+# **`KT-419` (`D2-269`)**: `IrqControl` (12)/`IrqHandler` (13) → `core` (đã cài) ⇒ 13 object lõi;
+# reserved còn 3 (`14..16`: `IOSpace`, `VCpu`, `PowerControl`).
 CORE_OBJECTS = [
     "Untyped",
     "SchedControl",
@@ -77,12 +78,14 @@ CORE_OBJECTS = [
     "VSpace",
     "PageTable",
     "Frame",
+    "IrqControl",
+    "IrqHandler",
 ]
 
 CORE_IDS = {
     "Untyped": 1, "CNode": 2, "Tcb": 3, "SchedContext": 4,
     "Endpoint": 5, "Notification": 6, "Reply": 7, "SchedControl": 8,
-    "VSpace": 9, "PageTable": 10, "Frame": 11,
+    "VSpace": 9, "PageTable": 10, "Frame": 11, "IrqControl": 12, "IrqHandler": 13,
 }
 
 TCB_METHODS = [
@@ -607,6 +610,12 @@ def selftest() -> int:
         "PageTable.Map ĐÃ CÀI",
     )
     mutate(
+        "âm KT-419: IrqControl.GetLine quay lại unsupported ⇒ đỏ",
+        'IrqControl = { id = 12, stability = "core", method = { 0 = { name = "GetLine" }',
+        'IrqControl = { id = 12, stability = "core", method = { 0 = { name = "GetLine", unsupported = true }',
+        "IrqControl.GetLine ĐÃ CÀI",
+    )
+    mutate(
         "âm F6: IrqHandler.Ack.errors rỗng ⇒ đỏ",
         'errors = ["InvalidCapability", "WrongObjectType", "InsufficientRights", "IllegalOperation"]\n\n[method_signature."IrqHandler.Clear"]',
         'errors = []\n\n[method_signature."IrqHandler.Clear"]',
@@ -1050,6 +1059,8 @@ def main():
         ("VSpace", ["GetAsid"], "Chu-ky-3"),
         ("Frame", ["GetAddress", "MapIo", "UnmapIo"], "Chu-ky-3"),
         ("Tcb", ["Exec"], "KT-420"),
+        # **`KT-419`** — `GetMsi` (routing PCI MSI/MSI-X) chưa cài, giữ `unsupported` tới `KT-419c`.
+        ("IrqControl", ["GetMsi"], "KT-419c"),
     ):
         by_name = {
             m.get("name"): m
@@ -1082,6 +1093,29 @@ def main():
               f"PageTable.{meth} ĐÃ CÀI (KT-417d) ⇒ không được unsupported = true")
         check("install_at" not in m,
               f"PageTable.{meth} ĐÃ CÀI ⇒ không còn install_at, đang {m.get('install_at')!r}")
+    # **`KT-419` (`D2-269`)** — `IrqControl.GetLine` + 4 method `IrqHandler` **ĐÃ CÀI**: cùng luật
+    # với `PageTable` ở trên — một method đã cài mà còn `unsupported`/`install_at` là spec tự mâu
+    # thuẫn (khuôn `PageTable` của KT-417d). `IrqControl.GetMsi` **không** nằm đây (còn `KT-419c`).
+    irq_installed = (
+        ("IrqControl", ["GetLine"]),
+        ("IrqHandler", ["SetNotification", "Ack", "Clear", "SetAffinity"]),
+    )
+    for obj_name, methods in irq_installed:
+        by_name = {
+            m.get("name"): m
+            for m in ((objs.get(obj_name) or {}).get("method") or {}).values()
+            if isinstance(m, dict)
+        }
+        for meth in methods:
+            m = by_name.get(meth)
+            check(m is not None, f"{obj_name}.{meth} phải có trong [object.{obj_name}]")
+            if m is None:
+                continue
+            check(m.get("unsupported") is not True,
+                  f"{obj_name}.{meth} ĐÃ CÀI (KT-419) ⇒ không được unsupported = true")
+            check("install_at" not in m,
+                  f"{obj_name}.{meth} ĐÃ CÀI (KT-419) ⇒ không còn install_at, "
+                  f"đang {m.get('install_at')!r}")
     if "Tcb" in objs:
         methods = objs["Tcb"].get("method", {})
         got = [v.get("name") if isinstance(v, dict) else v for _, v in sorted(methods.items(), key=lambda kv: int(kv[0]))]
@@ -1234,11 +1268,11 @@ def main():
         ):
             check(f'pub const {const}: &str = "{want}";' in text,
                   f"generated.rs: {const} phải = {want!r} (suy từ [calling.*])")
-        # D2-242 nhóm 9: 11 object lõi, 5 reserved.
-        check("pub const CORE_OBJECTS: [(&str, u16); 11]" in text,
-              "generated.rs: CORE_OBJECTS phải 11 object (D2-242 nhóm 9)")
-        check("pub const RESERVED_OBJECTS: [(&str, u16); 5]" in text,
-              "generated.rs: RESERVED_OBJECTS phải còn 5 object (D2-242 nhóm 9)")
+        # D2-242 nhóm 9 + KT-419/D2-269: 13 object lõi, 3 reserved.
+        check("pub const CORE_OBJECTS: [(&str, u16); 13]" in text,
+              "generated.rs: CORE_OBJECTS phải 13 object (D2-242 nhóm 9 + KT-419)")
+        check("pub const RESERVED_OBJECTS: [(&str, u16); 3]" in text,
+              "generated.rs: RESERVED_OBJECTS phải còn 3 object (D2-242 nhóm 9 + KT-419)")
 
     # --- kích thước/căn lề -------------------------------------------
     slot = doc.get("object_size", {}).get("slot", {})

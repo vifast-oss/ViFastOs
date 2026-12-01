@@ -126,6 +126,11 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 let _ = self.wake_from(w);
             }
         }
+        // **`KT-419` (`D2-269` Q5)** — Notification chết ⇒ gỡ liên kết khỏi **mọi** `IrqHandler`
+        // và **mask** line của handler đó (ghi vào Notification đã chết là vô nghĩa; nếu ObjId
+        // được cấp lại, handler cũ **không** được trỏ nhầm — đúng lớp lỗi F1/Q5). Không làm bước
+        // này thì `check_irqs` đỏ và driver nhận ngắt vào Notification ma.
+        let _ = self.unbind_notification_from_handlers(ntfn);
         // **KT-417 / F1 (reviewer `KT-417`)** — Notification chết ⇒ **gỡ liên kết** khỏi **mọi**
         // TCB đang gắn nó. Trước đây nhánh này chỉ đánh thức waiter, nên `TcbData.bound_notification`
         // còn trỏ `ObjId` đã chết: `check_notifications` đỏ, và khi `ObjId` được cấp lại thì TCB bị

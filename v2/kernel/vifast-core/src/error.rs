@@ -113,17 +113,16 @@ impl ObjType {
         ALL.iter().copied().find(|t| t.name() == name)
     }
 
-    /// Lõi `1..11` của spec: 8 object gốc (`1..8`) + **3 object VM** (`VSpace` 9/`PageTable` 10/
-    /// `Frame` 11 — D2-242 nhóm 9 nâng `stability` lên `core`/`frozen`). Reserved còn
-    /// `12..16` (`IrqControl`..`PowerControl`) — chưa cài (`NotSupported`).
+    /// Lõi `1..13` của spec: 8 object gốc (`1..8`) + **3 object VM** (`VSpace` 9/`PageTable` 10/
+    /// `Frame` 11 — D2-242 nhóm 9) + **2 object IRQ** (`IrqControl` 12/`IrqHandler` 13 — `KT-419`
+    /// nâng `stability` lên `core`). Reserved còn `14..16` (`IOSpace`..`PowerControl`).
+    ///
+    /// **Lưu ý**: `IrqControl` **không** phải đích `Untyped.Retype` (xem `Machine::retype`) —
+    /// `is_core` chỉ nói "nhãn ABI là `core`", không nói "được Retype".
     pub const fn is_core(self) -> bool {
         !matches!(
             self,
-            ObjType::IrqControl
-                | ObjType::IrqHandler
-                | ObjType::IOSpace
-                | ObjType::VCpu
-                | ObjType::PowerControl
+            ObjType::IOSpace | ObjType::VCpu | ObjType::PowerControl
         )
     }
 

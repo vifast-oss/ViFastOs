@@ -242,8 +242,13 @@ SchedControl = { id = 8, stability = "core", method = { 0 = { name = "Configure"
 Frame = { id = 11, stability = "frozen", method = { 0 = { name = "Map" }, 1 = { name = "Unmap" }, 2 = { name = "GetAddress", unsupported = true, install_at = "Chu-ky-3" }, 3 = { name = "MapIo", unsupported = true, install_at = "Chu-ky-3" }, 4 = { name = "UnmapIo", unsupported = true, install_at = "Chu-ky-3" } }, note = "Map/Unmap ĐÃ CÀI (KT-67a); GetAddress/MapIo/UnmapIo chưa (IOMMU ở D3)" }
 VSpace = { id = 9, stability = "core", method = { 0 = { name = "GetAsid", unsupported = true, install_at = "Chu-ky-3", note = "debug" } }, note = "id/type ĐANG DÙNG: đích Untyped.Retype, tham số vspace? của Tcb.Configure (KT-320/325), cap phụ của Frame.Map. method id 1 để TRỐNG (D2-32)" }
 PageTable = { id = 10, stability = "core", method = { 0 = { name = "Map" }, 1 = { name = "Unmap" } }, note = "id/type ĐANG DÙNG (Untyped.Retype, MissingPageTable 12); Map/Unmap ĐÃ CÀI (KT-417d, D2-262): cài bảng trang do cap PageTable sở hữu vào VSpace tại `va` rồi map `frame` bằng chính bảng đó — mở đường cấp quyền sở hữu bảng cho pager userland ở Chặng 3" }
-IrqControl = { id = 12, stability = "reserved", install_at = "K3", unsupported = true, method = { 0 = { name = "GetLine", unsupported = true }, 1 = { name = "GetMsi", unsupported = true } } }
-IrqHandler = { id = 13, stability = "reserved", install_at = "K3", unsupported = true, method = { 0 = { name = "SetNotification", unsupported = true }, 1 = { name = "Ack", unsupported = true }, 2 = { name = "Clear", unsupported = true }, 3 = { name = "SetAffinity", unsupported = true } } }
+# **`KT-419`** (`D2-269` Q1/Q2/Q3) — hai object IRQ lên `core`: `IrqControl`/`IrqHandler`
+# **đã cài** trong `vifast-core` (`core_irq.rs`/`invoke_irq.rs`). `IrqControl` **chỉ** dựng qua
+# `Machine::add_kernel_object` (KHÔNG `Untyped.Retype` — chống leo thang đặc quyền chiếm line);
+# `IrqHandler` **chỉ** sinh từ `IrqControl.GetLine` (trùng line ⇒ `Busy` 14). `GetMsi` giữ
+# `unsupported` + `install_at = "KT-419c"` (routing PCI MSI/MSI-X chưa cài ở W8h-1).
+IrqControl = { id = 12, stability = "core", method = { 0 = { name = "GetLine" }, 1 = { name = "GetMsi", unsupported = true, install_at = "KT-419c" } }, note = "GetLine ĐÃ CÀI (KT-419); GetMsi chưa (KT-419c)" }
+IrqHandler = { id = 13, stability = "core", method = { 0 = { name = "SetNotification" }, 1 = { name = "Ack" }, 2 = { name = "Clear" }, 3 = { name = "SetAffinity" } }, note = "Cả 4 method ĐÃ CÀI (KT-419); handler chỉ sinh từ IrqControl.GetLine" }
 IOSpace = { id = 14, stability = "reserved", install_at = "D3", unsupported = true, method = { 0 = { name = "Flush", unsupported = true }, 1 = { name = "Attach", unsupported = true } } }
 VCpu = { id = 15, stability = "reserved", install_at = "H1", unsupported = true, method = { 0 = { name = "Run", unsupported = true }, 1 = { name = "ReadRegs", unsupported = true }, 2 = { name = "WriteRegs", unsupported = true }, 3 = { name = "InjectIrq", unsupported = true }, 4 = { name = "SetTsc", unsupported = true }, 5 = { name = "Configure", unsupported = true } } }
 PowerControl = { id = 16, stability = "reserved", install_at = "P1", unsupported = true, method = { 0 = { name = "HartOffline", unsupported = true }, 1 = { name = "HartOnline", unsupported = true }, 2 = { name = "Suspend", unsupported = true } } }
@@ -343,8 +348,10 @@ returns = []
 # ---------------------------------------------------------------------------
 # **D2-261** — chữ ký cho các method đã có SỐ trong `[object]` nhưng chưa có
 # `[method_signature]`. Mọi mục dưới đây là `[TK]` (stable-draft, D2-33): KT-417 **chỉ ghi
-# chữ ký**; `IrqControl`/`IrqHandler` giữ `unsupported = true` tới `KT-419`, `Tcb.Exec` tới
-# `KT-420`; `PageTable.{Map,Unmap}` **đã cài ở `KT-417d`** (bỏ `unsupported`, giữ chữ ký).
+# chữ ký**; `Tcb.Exec` còn `unsupported` tới `KT-420`; `PageTable.{Map,Unmap}` **đã cài ở
+# `KT-417d`** (bỏ `unsupported`, giữ chữ ký); **`KT-419`** — `IrqControl.GetLine` +
+# `IrqHandler.{SetNotification,Ack,Clear,SetAffinity}` **đã cài** (giữ `unsupported` chỉ cho
+# `IrqControl.GetMsi`, mốc `install_at = "KT-419c"`).
 # **KT-417d / Q4 F6 (`D2-262`)** — mọi chữ ký dưới đây khai `errors = [...]` tường minh (tập con
 # khác rỗng của 19 mã `[error]`); `check_abi.py` kiểm bằng máy + ca âm.
 
@@ -381,37 +388,37 @@ errors = ["InvalidCapability", "InvalidArgument", "SlotEmpty"]
 [method_signature."IrqControl.GetLine"]
 params = ["irq_control", "irq"]
 returns = ["irq_handler"]
-note = "D2-261 nhóm 2: GIỮ `unsupported = true` tới `KT-419`; số method đã cấp (`IrqControl.GetLine = 0`)."
+note = "**ĐÃ CÀI ở `KT-419`** (D2-269 Q1/Q2): `IrqControl` dựng qua `Machine::add_kernel_object` (KHÔNG `Untyped.Retype`); `irq` ngoài dải nền tảng ⇒ `RangeError` 19, line đã có handler sống ⇒ `Busy` 14; thành công trả cap `IrqHandler` mới trong CSpace caller."
 errors = ["InvalidCapability", "WrongObjectType", "InsufficientRights", "RangeError", "Busy", "NotSupported"]
 
 [method_signature."IrqControl.GetMsi"]
 params = ["irq_control", "msi_request", "vector"]
 returns = ["irq_handler"]
-note = "D2-261 nhóm 2: GIỮ `unsupported = true` tới `KT-419`; `msi_request` là gói `(bus, dev, fn)` [TK]."
+note = "**CHƯA CÀI** (`install_at = \"KT-419c\"`): giữ `unsupported`; `msi_request` là gói `(bus, dev, fn)` [TK]. Trả `NotSupported` 18 — không `Ok` giả (D2-53 Q11)."
 errors = ["InvalidCapability", "WrongObjectType", "InsufficientRights", "InvalidArgument", "Busy", "NotSupported"]
 
 [method_signature."IrqHandler.SetNotification"]
 params = ["irq_handler", "notification"]
 returns = []
-note = "D2-261 nhóm 2: driver U-mode nhận ngắt qua `Notification` — KHÔNG tái dùng `Tcb.BindNotification` (tránh nới cap TCB, D2-99(e)); `unsupported` tới `KT-419`."
+note = "**ĐÃ CÀI ở `KT-419`**: driver U-mode nhận ngắt qua `Notification` — KHÔNG tái dùng `Tcb.BindNotification` (tránh nới cap TCB, D2-99(e)); Notification đã gắn TCB/handler khác ⇒ `Busy` 14; gắn chính nó ⇒ idempotent."
 errors = ["InvalidCapability", "WrongObjectType", "InsufficientRights", "Busy", "IllegalOperation"]
 
 [method_signature."IrqHandler.Ack"]
 params = ["irq_handler"]
 returns = []
-note = "Bỏ `Ack` ⇒ ngắt không tái phát (ca âm bắt buộc #1 của `KT-419`); `unsupported` tới `KT-419`."
+note = "**ĐÃ CÀI ở `KT-419`**: kernel mask line khi giao ngắt (`delivered`), driver `Ack` mới unmask ⇒ bỏ `Ack` thì ngắt KHÔNG tái phát (ca âm bắt buộc #1, đột biến `mut-irq-no-ack`). Ack khi chưa có ngắt ⇒ `IllegalOperation` 17."
 errors = ["InvalidCapability", "WrongObjectType", "InsufficientRights", "IllegalOperation"]
 
 [method_signature."IrqHandler.Clear"]
 params = ["irq_handler"]
 returns = []
-note = "Xoá trạng thái đã nhận của handler; `unsupported` tới `KT-419`."
+note = "**ĐÃ CÀI ở `KT-419`**: xoá trạng thái đã nhận (`acked`/bộ đếm `delivered`) của handler, mask lại line — idempotent."
 errors = ["InvalidCapability", "WrongObjectType", "InsufficientRights", "IllegalOperation"]
 
 [method_signature."IrqHandler.SetAffinity"]
 params = ["irq_handler", "hart"]
 returns = []
-note = "Ghim hart nhận ngắt; `unsupported` tới `KT-419`."
+note = "**ĐÃ CÀI ở `KT-419`**: ghim hart nhận ngắt (BSP `hart = 0`; ngoài `0..num_harts` ⇒ `RangeError` 19)."
 errors = ["InvalidCapability", "WrongObjectType", "InsufficientRights", "InvalidArgument", "RangeError"]
 
 [method_signature."PageTable.Map"]

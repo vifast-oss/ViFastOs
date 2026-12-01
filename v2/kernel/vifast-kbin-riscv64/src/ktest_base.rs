@@ -174,7 +174,7 @@ const SBI_ERR_NOT_SUPPORTED: u64 = u64::MAX - 1;
 
 pub fn run() -> ! {
     // KT-336c: kế hoạch TAP = 71 (thêm TAP 70 khoá MCS bọc IRQ; trap lồng dời sang 71).
-    PLATFORM.put_str("TAP version 13\n1..74\n");
+    PLATFORM.put_str("TAP version 13\n1..76\n");
     // KT-45: vector direct-mode trước mọi test trap.
     PLATFORM.set_trap_vector(trap_vector());
     let stvec = read_trap_vector();
@@ -990,9 +990,13 @@ pub fn run() -> ! {
         let _ = writeln!(w, "# ktest: smp fails={} total={}", smp_fails, fails);
     }
 
-    // In `ok 74` TRƯỚC khi kích hoạt: boot này kết thúc bằng `PANIC: nested trap …` + SBI SRST,
+    // **`KT-419`** — hai TAP IRQ ảnh thật (74: ca âm #1 `Ack`; 75: Q5 `Revoke` gỡ binding).
+    // Chạy SAU cùng (trước trap lồng) vì boot chỉ kết thúc một lần bằng PANIC có chủ đích.
+    let _ = crate::ktest_irq::irq_phase(&mut fails, 74);
+
+    // In `ok 76` TRƯỚC khi kích hoạt: boot này kết thúc bằng `PANIC: nested trap …` + SBI SRST,
     // không có `# ktest halt`. ktest.sh đòi đúng dòng PANIC này và **không** có PANIC nào khác.
-    PLATFORM.put_str("ok 74 - trap nested panic\n");
+    PLATFORM.put_str("ok 76 - trap nested panic\n");
     {
         let mut w = PlatformWriter(&PLATFORM);
         let _ = writeln!(

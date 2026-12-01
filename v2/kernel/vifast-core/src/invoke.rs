@@ -252,6 +252,16 @@ pub struct InvocationStats {
     pub bound: u32,
     /// **KT-417** `Tcb.UnbindNotification` thành công.
     pub unbound: u32,
+    /// **`KT-419`** `IrqControl.GetLine` thành công.
+    pub irq_get_line: u32,
+    /// **`KT-419`** `IrqHandler.SetNotification` thành công.
+    pub irq_notified: u32,
+    /// **`KT-419`** `IrqHandler.Ack` thành công.
+    pub irq_acked: u32,
+    /// **`KT-419`** `IrqHandler.Clear` thành công.
+    pub irq_cleared: u32,
+    /// **`KT-419`** `IrqHandler.SetAffinity` thành công.
+    pub irq_affinity: u32,
 }
 
 static ALLOWED: AtomicU32 = AtomicU32::new(0);
@@ -284,6 +294,13 @@ static NOTIF_BOUND: AtomicU32 = AtomicU32::new(0);
 /// **KT-417** số `Tcb.UnbindNotification` thành công.
 static NOTIF_UNBOUND: AtomicU32 = AtomicU32::new(0);
 
+// **`KT-419`** — số method IRQ thành công (TAP `# irq:` đối chiếu, `D2-269`).
+pub(crate) static IRQ_GETLINE: AtomicU32 = AtomicU32::new(0);
+pub(crate) static IRQ_NOTIFIED: AtomicU32 = AtomicU32::new(0);
+pub(crate) static IRQ_ACKED: AtomicU32 = AtomicU32::new(0);
+pub(crate) static IRQ_CLEARED: AtomicU32 = AtomicU32::new(0);
+pub(crate) static IRQ_AFFINITY: AtomicU32 = AtomicU32::new(0);
+
 fn bump(counter: &AtomicU32) {
     let _ = counter.fetch_add(1, Ordering::Relaxed);
 }
@@ -310,6 +327,11 @@ pub fn stats() -> InvocationStats {
         rotated: CNODE_ROTATED.load(Ordering::Relaxed),
         bound: NOTIF_BOUND.load(Ordering::Relaxed),
         unbound: NOTIF_UNBOUND.load(Ordering::Relaxed),
+        irq_get_line: IRQ_GETLINE.load(Ordering::Relaxed),
+        irq_notified: IRQ_NOTIFIED.load(Ordering::Relaxed),
+        irq_acked: IRQ_ACKED.load(Ordering::Relaxed),
+        irq_cleared: IRQ_CLEARED.load(Ordering::Relaxed),
+        irq_affinity: IRQ_AFFINITY.load(Ordering::Relaxed),
     }
 }
 
@@ -469,6 +491,15 @@ pub fn dispatch(
         // tcb_unbind_notification}`); KHÔNG tái dùng cho `IrqHandler` (tránh nới cap TCB).
         (ObjType::Tcb, TCB_BIND_NOTIFICATION) => bind_notification(m, tcb, slot, c, args, len),
         (ObjType::Tcb, TCB_UNBIND_NOTIFICATION) => unbind_notification(m, slot, c, len),
+        // **`KT-419` (`D2-269`)** — hai object IRQ: `IrqControl.{GetLine,GetMsi}` +
+        // `IrqHandler.{SetNotification,Ack,Clear,SetAffinity}`. Tách tệp `invoke_irq.rs` để giữ
+        // trần R1 (≤ 1.500 dòng/tệp); `GetMsi` vẫn `NotSupported` 18 (`install_at = "KT-419c"`).
+        (ObjType::IrqControl, _) | (ObjType::IrqHandler, _) => {
+            invoke_irq::dispatch(m, tcb, c, method, args, len, env).unwrap_or_else(|| {
+                bump(&DENIED);
+                Err(KError::NotSupported.id() as u64)
+            })
+        }
         // Danh sách trắng hẹp: mọi loại/method khác giữ `NotSupported` (D2-53 Q11) — **không**
         // trả `Ok` giả. Đếm để TAP `# inv:` chứng minh nhánh này chạy thật.
         _ => {
@@ -1096,8 +1127,26 @@ pub const fn is_whitelisted(ty: ObjType, method: u32) -> bool {
             | (ObjType::Tcb, TCB_SET_TLS)
             | (ObjType::Tcb, TCB_RESUME)
             | (ObjType::Tcb, TCB_SUSPEND)
+            | (ObjType::IrqControl, IRQCONTROL_GETLINE)
+            | (ObjType::IrqHandler, IRQHANDLER_SETNOTIFICATION)
+            | (ObjType::IrqHandler, IRQHANDLER_ACK)
+            | (ObjType::IrqHandler, IRQHANDLER_CLEAR)
+            | (ObjType::IrqHandler, IRQHANDLER_SETAFFINITY)
     )
 }
+
+/// **`KT-419`** — hằng method IRQ lấy từ bảng sinh `vifast-abi` (không chép số tay, D2-11).
+pub const IRQCONTROL_GETLINE: u32 = vifast_abi::IRQCONTROL_GETLINE;
+/// `IrqControl.GetMsi` — **chưa cài** (`install_at = "KT-419c"`) ⇒ `NotSupported` 18.
+pub const IRQCONTROL_GETMSI: u32 = vifast_abi::IRQCONTROL_GETMSI;
+/// `IrqHandler.SetNotification`.
+pub const IRQHANDLER_SETNOTIFICATION: u32 = vifast_abi::IRQHANDLER_SETNOTIFICATION;
+/// `IrqHandler.Ack`.
+pub const IRQHANDLER_ACK: u32 = vifast_abi::IRQHANDLER_ACK;
+/// `IrqHandler.Clear`.
+pub const IRQHANDLER_CLEAR: u32 = vifast_abi::IRQHANDLER_CLEAR;
+/// `IrqHandler.SetAffinity`.
+pub const IRQHANDLER_SETAFFINITY: u32 = vifast_abi::IRQHANDLER_SETAFFINITY;
 
 /// `true` ⇔ `ty` là loại VM mà invocation Retype được phép tạo (đợt 1).
 pub const fn retype_supported(ty: ObjType) -> bool {
@@ -1120,6 +1169,10 @@ pub fn type_id(ty: ObjType) -> Option<u64> {
 /// để `invoke.rs` giữ dưới trần R1 (≤ 1.500 dòng) — cùng khuôn `#[path]` của `mod tests` dưới.
 #[path = "invoke_vm.rs"]
 mod invoke_vm;
+
+/// **`KT-419`** — nhánh invocation của `IrqControl`/`IrqHandler` (tách để giữ R1).
+#[path = "invoke_irq.rs"]
+mod invoke_irq;
 
 #[cfg(test)]
 #[path = "invoke_tests.rs"]

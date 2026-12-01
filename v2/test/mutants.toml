@@ -23,7 +23,7 @@
 
 version = 1
 frozen_at = "2026-11-24"
-declarations = 55   # 43 khai báo `mut-*` ad-hoc **đã thay thế** (đóng băng tại `67b4ee2a`; nay = 0 trong cây)
+declarations = 56   # 43 khai báo `mut-*` ad-hoc **đã thay thế** (đóng băng tại `67b4ee2a`; nay = 0 trong cây)
                     # + 3 đột biến **SMP 4 hart** mới của `KT-412` (2026-11-25, `mut-smp-*`)
                     # + 3 đột biến **SMP tầng 2 / range shootdown** của `KT-415` (2026-11-26,
                     #   `mut-tier2-*` + `mut-range-pages-one`)
@@ -88,6 +88,14 @@ marker = "test result: FAILED|panicked at|^not ok "
 [[suite]]
 id = "core-invoke417-host"
 command = "cargo test --manifest-path v2/kernel/Cargo.toml -p vifast-core --lib invoke417"
+marker = "test result: FAILED|panicked at|^not ok "
+
+# **`KT-419`** (`D2-269`) — ca âm bắt buộc #1 ở tầng **host**: `Ack` phải bật lại line
+# (`FakeEnv` ghi lại `irq_line_set`). Đột biến `mut-irq-no-ack` bỏ đúng lượt đó ⇒ ca
+# `irq419_tests::ack_moi_bat_lai_line` ĐỎ (không phải chỉ bộ đếm).
+[[suite]]
+id = "core-irq419-host"
+command = "cargo test --manifest-path v2/kernel/Cargo.toml -p vifast-core --lib irq419"
 marker = "test result: FAILED|panicked at|^not ok "
 
 [[suite]]
@@ -622,3 +630,20 @@ marker = "test result: FAILED|panicked at|^not ok "
 expect = "red"
 wired = true
 why = "`invoke::{bind_notification,unbind_notification}` bỏ hẳn `Machine::{tcb_bind_notification,tcb_unbind_notification}` (vẫn đếm `bound`/`unbound`) ⇒ `tcb_bound_notification` **không** đổi ⇒ `invoke417_tests::{bind_unbind_notification, bind_busy_khi_notification_da_gan_tcb_khac, notification_chet_thi_go_lien_ket_tcb}` ĐỎ."
+
+# **`KT-419`** (`D2-269`, ca âm bắt buộc #1) — bỏ tác dụng của `IrqHandler.Ack`: line **không**
+# được bật lại sau khi kernel mask, nên ngắt không tái phát. Đột biến phải **KILLED** bởi
+# `irq419_tests::ack_moi_bat_lai_line` (assert `FakeEnv` nhận `irq_line_set(line, true)` **và**
+# trạng thái `enabled` của handler), không phải bởi bộ đếm `invoke::stats()`.
+[[mutant]]
+id = "mut-irq-no-ack"
+title = "Đột biến `mut-irq-no-ack`"
+kind = "feature"
+feature = "mut-irq-no-ack"
+archs = ["host"]
+crates = ["vifast-core"]
+suite = "core-irq419-host"
+marker = "test result: FAILED|panicked at|^not ok "
+expect = "red"
+wired = true
+why = "`invoke_irq::ack` bỏ lượt `SyscallEnv::irq_line_set(line, true)` (vẫn đếm `irq_acked`) ⇒ line ở nguyên trạng thái kernel đã mask sau `irq_deliver`, ngắt **không** tái phát. `irq419_tests::ack_moi_bat_lai_line` assert `FakeEnv` nhận `set(10,true)` + `enabled == true` sau `Ack` ⇒ ĐỎ. Trên ảnh thật (`ktest_irq.rs` TAP `irq ack moi tai phat`) cùng ngữ nghĩa: `delivered` đứng ở 1 thay vì 2."

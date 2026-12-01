@@ -316,7 +316,12 @@ fn b4_ca_duong_frame_vspace_boot_cap_duoc() {
     assert_eq!(r.m.vm.vm_untyped_count(), 1);
     r.assert_invariants();
     // Pin cấu trúc: `Machine`/`Meta`/`VmObjMeta`/`Cap` không đổi cỡ (0 byte thêm cho B4).
-    assert_eq!(core::mem::size_of::<Machine>(), 179_824);
+    // **`KT-419`** — `+288` B bảng IRQ (`D2-269`): `179824 → 180112`; trần không nới.
+    assert_eq!(
+        core::mem::size_of::<Machine>(),
+        180_112,
+        "Machine phải 180112 B sau bảng IRQ (KT-419/D2-269)"
+    );
     assert_eq!(core::mem::size_of::<crate::machine::Meta>(), 48);
     assert_eq!(core::mem::size_of::<crate::vm::VmObjMeta>(), 20);
     assert_eq!(

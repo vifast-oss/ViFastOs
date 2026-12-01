@@ -59,6 +59,7 @@ mod check_ipc;
 mod core_capxfer;
 mod core_finalise;
 mod core_ipc;
+pub mod core_irq;
 mod core_sched;
 mod core_sync;
 mod core_tcb;
@@ -162,6 +163,12 @@ mod kt417i_merge_tests;
 mod kt417j_tests;
 /// **`KT-417k`** — test "một sổ byte" (`Region.cursor` == `vm_untyped_bump`).
 mod kt417k_tests;
+
+// **`KT-419`** (`D2-269`) — test host cho hai object IRQ: `IrqControl.GetLine` + bốn method
+// `IrqHandler` (1:1 `Notification`, mask/Ack, `CNode.Revoke` gỡ liên kết = Q5), pin `IrqTable`
+// 288 B / `Machine` 180112 B, và **ca âm #1** (`Ack` phải bật lại line). Chỉ khi `cargo test`.
+#[cfg(test)]
+mod irq419_tests;
 
 /// **KT-417d** — hợp đồng dispatch `PageTable.{Map,Unmap}` (chuyển khoá + quyền + cờ).
 #[cfg(test)]

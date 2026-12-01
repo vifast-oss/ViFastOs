@@ -7,7 +7,7 @@
 //!    `Machine` (**24 bảng**: `Region`, `Meta`, `Cap`, **`VmTables` (`KT-417f`)**, `SlotMem`,
 //!    5 thân ABI, `QueuedMsg`, `WaitNode`/`AddrWord`/`wait_buckets`, `PerHart`), `StaticStore`
 //!    dựng được bằng `const`, và `Machine<StaticStore, O>` đúng **cỡ pin tái neo** ở `KT-417f`
-//!    (184712 → 172424 ở `KT-417b` → **179824** khi nạp bảng VM) + `Copy` + `Meta == 48 B`.
+//!    (184712 → 172424 ở `KT-417b` → **179824** khi nạp bảng VM → **180112** khi thêm bảng IRQ) + `Copy` + `Meta == 48 B`.
 //! 2. [`kt408_set_harts`] — `Machine::set_harts(n)` đổi số hart **tại chỗ** (không dựng lại model).
 //! 3. [`kt408_ring_trace_32_b`] — ring trace nhị phân **32 B/bản ghi** luôn bật, byte khớp
 //!    `spec/abi.toml [trace]` (offset `t_ns@0 hart@8 kind@10 tcb@12 a@16 b@24`), và dump thô giải
@@ -100,7 +100,7 @@ fn kt408_store_phu_100_phan_tram_bang() {
     );
 }
 
-/// **KT-408** — `Machine<S=StaticStore, O>` khớp pin harness (**`179824`** — tái neo ở
+/// **KT-408** — `Machine<S=StaticStore, O>` khớp pin harness (**`180112`** — tái neo ở
 /// `KT-417f` sau khi nạp bảng VM; trước đó `172424` từ `KT-417b`), `Copy`, `Meta == 48 B`,
 /// `≤ 184.832 B` (trần KT-312, **không** nới), và `MissionMachine` (observer rỗng) nhỏ hơn.
 #[test]
@@ -116,14 +116,17 @@ fn kt408_machine_giu_co_copy_va_meta_48_b() {
     let test = core::mem::size_of::<Machine<StaticStore, TestObserver>>();
     let mission = core::mem::size_of::<Machine<StaticStore, NoopObserver>>();
     // **`KT-417f`** — số đo **thật** sau khi nạp bảng VM (`VmTables<64, 16, 4, 256>` = 7.400 B):
-    // `172424 + 7400 = 179824`. Không nới trần KT-312 (`184832`), headroom còn **5.008 B**.
+    // `172424 + 7400 + 288 (IrqTable, KT-419) = 180112`. Không nới trần KT-312 (`184832`),
+    // headroom còn **4.720 B**.
     assert_eq!(
-        test, 179_824,
-        "size_of::<Machine<StaticStore, TestObserver>>() phải khớp pin tái neo 179824 ở KT-417f (đo {test})"
+        test, 180_112,
+        "size_of::<Machine<StaticStore, TestObserver>>() phải khớp pin tái neo 180112 ở KT-417f/KT-419 (đo {test})"
     );
     assert_eq!(
         test,
-        172_424 + core::mem::size_of::<crate::vm::VmTables<64, 16, 4, 256>>(),
+        172_424
+            + core::mem::size_of::<crate::vm::VmTables<64, 16, 4, 256>>()
+            + core::mem::size_of::<crate::core_irq::IrqTable>(),
         "KT-417f: cỡ mới phải đúng bằng pin cũ + bảng VM (không có byte lạ)"
     );
     assert!(

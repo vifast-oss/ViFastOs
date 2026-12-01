@@ -119,8 +119,15 @@ mod tests {
             .iter()
             .any(|(n, id)| *n == "SchedControl" && *id == 8));
         // **D2-242 nhóm 9 (9B)**: `VSpace`/`PageTable` → `core`, `Frame` → `frozen` ⇒ ba object
-        // VM nằm trong `CORE_OBJECTS`; reserved còn **5** object `12..16` (IrqControl..PowerControl).
-        for (name, id) in [("VSpace", 9u16), ("PageTable", 10), ("Frame", 11)] {
+        // VM nằm trong `CORE_OBJECTS`; **`KT-419` (`D2-269`)**: `IrqControl` (12)/`IrqHandler` (13)
+        // nâng tiếp lên `core` khi đã cài ⇒ reserved còn **3** object `14..16`.
+        for (name, id) in [
+            ("VSpace", 9u16),
+            ("PageTable", 10),
+            ("Frame", 11),
+            ("IrqControl", 12),
+            ("IrqHandler", 13),
+        ] {
             assert!(
                 CORE_OBJECTS.iter().any(|(n, i)| *n == name && *i == id),
                 "{name} id {id} phải là object lõi (D2-242 nhóm 9)"
@@ -132,12 +139,13 @@ mod tests {
         }
         assert_eq!(
             RESERVED_OBJECTS.len(),
-            5,
-            "reserved còn 12..16 (D2-242 nhóm 9)"
+            3,
+            "reserved còn 14..16 (D2-242 nhóm 9 + KT-419/D2-269)"
         );
         assert!(RESERVED_OBJECTS
             .iter()
-            .any(|(n, id)| *n == "IrqControl" && *id == 12));
+            .any(|(n, id)| *n == "IOSpace" && *id == 14));
+        assert!(!RESERVED_OBJECTS.iter().any(|(n, _)| *n == "IrqControl"));
         assert_eq!(TCB_STATES.len(), 11);
     }
 

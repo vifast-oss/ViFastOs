@@ -30,6 +30,8 @@ pub(crate) const BODY_ENDPOINT: u8 = 3;
 pub(crate) const BODY_REPLY: u8 = 4;
 /// Body Notification (`Machine::notifications`, KT-60).
 pub(crate) const BODY_NOTIFICATION: u8 = 5;
+/// **`KT-419`** — body `IrqHandler` (`IrqTable.entries`, `D2-269`): `idx` là chỉ số bảng IRQ.
+pub(crate) const BODY_IRQ_HANDLER: u8 = 6;
 
 /// Tham chiếu body của object — chỉ số + cờ sống.
 ///
