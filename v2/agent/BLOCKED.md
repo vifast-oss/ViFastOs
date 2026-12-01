@@ -25,6 +25,23 @@ Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi n
 > **Đề xuất Lead**: chọn **4** (giữ hợp đồng + pin + phủ test), hoặc **2** nếu Agent 0 chấp nhận nới pin trong trần.
 > Trong khi chờ: `KT-417k` giữ nguyên nhánh (chưa commit/merge); 19:00 JST mở song song `review KT-417k` + `recon W9` (chỉ đọc).
 >
+> **Cập nhật 2026-12-01 17:58 JST — W9 (`KT-421`/`422`/`423`/`423b`): RECON đo được, cả 4 VƯỢT TRẦN 3 h + 1 chặn kiến trúc; cần Agent 0 chốt trước khi mở**
+>
+> Brief đầy đủ: [`JOURNAL/pre-recon-w8h-wj/recon-w9.md`](JOURNAL/pre-recon-w8h-wj/recon-w9.md). Tóm:
+> - Ước lượng: `KT-421` **14–20 h**, `KT-422` **12–17 h**, `KT-423` **13–18 h**, `KT-423b` **9–13 h**; đề xuất tách
+>   **12 task ≤ 3 h** (`KT-421b/c`, `KT-422b/c`, `KT-423c/d/e/f`, `KT-423g/h`) ≈ **32–42 h**.
+> - **Chặn kiến trúc (P0, chặn cả 4)**: driver U-mode **không có đường nhận thiết bị** — `boot_caps` 3 trường,
+>   không `Untyped`/`Frame`; `IOSpace.Attach(bdf)` chỉ nhận BDF, không phát hiện BDF. 3 phương án: (a) `boot_abi 3`
+>   + `dev_ecam` (task `KT-420e`, 2,5 h, trước W9 — **recon đề xuất**); (b) kernel mint cap `Frame(ECAM/BAR)` lúc
+>   `Tcb.Exec` (phá đích 0 dòng `KT-423b`); (c) bỏ đích "0 dòng kernel".
+> - **2 lỗi số học DoD**: `stale` của `KT-421`/`KT-423` phải là **11** (không phải 8) nếu baseline chưa hạ ở bước trước;
+>   chỉ `KT-422` (`stale=5`) đúng. Cần chốt: **tuần tự + sửa số** hay **song song + số theo base chung**.
+> - **Sở hữu tệp dùng chung**: `check-boot-abi.py`/`check-api-boundary.py`/`expected.txt`/`proc_abi.rs`/6 `Cargo.toml`
+>   bị cả 3 task sửa — cần Agent 0 chốt Lead sở hữu lúc merge (như hiện nay) hay task được sửa block của mình.
+> - **`kernel_service_files`**: baseline phải có khoá **trước** `KT-423` (đề xuất Lead thêm khoá rỗng ở commit riêng),
+>   nếu không checker fail-closed ĐỎ trên nhánh task.
+> - W9 **buộc tuần tự** (chồng tệp), khác W8h–W8j nơi `KT-419 ∥ KT-420d` còn ghép cặp được.
+>
 > **Cập nhật 2026-12-01 15:15 JST / 06:15 UTC (`D2-269`)**: **ĐÃ PHÁN QUYẾT & ĐÓNG SẠCH 16/16 CÂU HỎI CỦA LEAD (0 MỤC BLOCKED KỸ THUẬT HAY CHỜ DUYỆT)!**
 > - Chốt **`KT-417i` = `DONE`** (`37c1e40e`, T2 PASS `84/84 764,3 s` + `L1-medium` 10k `165 s` + Miri `7514 s dirty=0`) và **`KT-417j` = `DONE`** (`64fa4286`/`08e3ee6`, T2 PASS `84/84 782 s`, `vifast-core` **182/182 PASS**, `a64`/`x64` **0 `add_foreign_object`**, duyệt neo boot idempotent theo `(PA,cỡ)`/`(root,asid)`).
 > - Mở **`KT-417k` = `READY`** (đang chạy 1 luồng `task/kt417k` từ 14:39 JST): **DUYỆT** chuyển 5 tệp ktest `rv` sang `KT-417k` (`aobj::machine()` **`87→0`**) kèm ngoại lệ ngân sách **3,5–4 h** một lần (vì cắt đổi nguyên tử không tách được), kèm **2 luật kiểm T0-review bắt buộc** và **chỉ đạo §6.3 tiết kiệm ~2,5 h** (chỉ chạy T2 trên `KT-417k`, gộp `mutants --all` + `L1-medium`/`L1-full` + Miri vào **`KT-417l`** sau khi xoá mã chết!).
