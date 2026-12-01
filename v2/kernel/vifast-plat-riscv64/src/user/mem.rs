@@ -91,26 +91,28 @@ impl SyscallEnv for UserMemAccess {
         if !range.contains_addr(va) {
             return Err(ERR_INVALID_ARGUMENT);
         }
-        let vs = LAST_VSPACE.load(Ordering::Relaxed);
-        if vs == u32::MAX {
+        // **`KT-417j` (`D2-268` mục 2, Bẫy #3)** — `(root_pa, asid)` lấy **trực tiếp** từ CSR
+        // `satp` đang hoạt động (root user của lượt syscall này), **0** `aobj-machine()`, **0**
+        // `core_bridge::with_machine`: `resolve_addr` chạy **bên trong** vùng găng của
+        // `with_machine` (`WaitAddr`/`WakeAddr`) nên lấy khoá lần nữa là tự deadlock `IrqMcsLock`
+        // (D2-238). Root lấy từ `satp` là **cùng** danh tính mà `run_task` đã nạp trước `sret`.
+        let satp = mmu::satp_now();
+        if !mmu::mmu_enabled() || satp_mode(satp) != SATP_MODE_SV39 {
             return Err(ERR_NOT_MAPPED);
         }
-        let vspace = CapId(vs as u16);
-        // **KT-417g** — một `&mut` object layer cho cả `vspace_root_pa`/`vspace_asid` **và**
-        // `walk` ngay dưới (trước bản vá: hai lời gọi `aobj-machine()` trong cùng một hàm ⇒ hai
-        // `&mut` trên một `static`). `restore_kernel_root()` chỉ ghi `satp`/`sfence`, không chạm
-        // object layer, nên mượn `m` qua lời gọi đó là an toàn.
-        let m = aobj::machine();
-        let (root, asid) = (m.vspace_root_pa(vspace), m.vspace_asid(vspace));
-        let (Ok(root), Ok(asid)) = (root, asid) else {
+        let root = satp_root(satp);
+        // `root == 0` hoặc **đang là kernel root** ⇒ không có lượt U-mode nào đang chạy (trước
+        // `KT-417j` trả `NotMapped` qua `LAST_VSPACE == u32::MAX` — cùng ngữ nghĩa fail-closed).
+        if root == 0 || root == mmu::root_phys() {
             return Err(ERR_NOT_MAPPED);
-        };
+        }
+        let asid = satp_asid(satp);
+        // Root user **không** map physmap ⇒ chỉ đọc PTE được sau khi về kernel root (KT-53).
         if !aobj::restore_kernel_root() {
             return Err(ERR_NOT_MAPPED);
         }
-        let walk = m.walk(vspace, va);
-        let back = aobj::switch_root(root, asid);
-        if !back {
+        let walk = walk_with(&aobj::PhysmapMem, root, va);
+        if !aobj::switch_root(root, asid) {
             // F7 reviewer-kt62: từ đây `satp` = root kernel mà đường về U-mode vẫn `sret` ⇒ sai
             // nặng (user chạy với root kernel). Dừng có chẩn đoán, không trả lỗi mềm.
             vifast_plat_common::Platform::put_str(
@@ -119,13 +121,10 @@ impl SyscallEnv for UserMemAccess {
             );
             crate::debug_halt(1)
         }
-        let Ok(info) = walk else {
-            return Err(ERR_NOT_MAPPED);
-        };
-        if !info.valid || !info.leaf || info.level != 0 {
+        if !walk.valid || !walk.leaf || walk.level != 0 {
             return Err(ERR_NOT_MAPPED);
         }
-        Ok(((info.phys >> 12) as u32, (va & 0xfff) as u32))
+        Ok(((walk.phys >> 12) as u32, (va & 0xfff) as u32))
     }
 
     /// `ClockRead` (11) — đồng hồ đơn điệu của nền tảng: **`rdtime`** (`timer::now_ticks`, ns)

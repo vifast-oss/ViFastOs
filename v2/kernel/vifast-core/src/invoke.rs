@@ -424,6 +424,18 @@ pub fn dispatch(
     if !c.alive {
         return Err(KError::InvalidCapability.id() as u64);
     }
+    // **`KT-417j` (`D2-268` mục 2-3)** — nền tảng đã nối **động cơ VM trên một cây Cap/MDB**
+    // (`SyscallEnv::arch_vm` trả `Some`): sáu phép VM (`Untyped.Retype`, `Frame.{Map,Unmap}`,
+    // `PageTable.{Map,Unmap}`, `CNode.Revoke`) chạy **thẳng** trên `&mut Machine` + `arch` —
+    // không dựng object đại diện, không khoá `with_machine` lồng (D2-238).
+    //
+    // `None` (mọi `SyscallEnv` cũ: host test, `vifast-sim`, aarch64/x86_64, riscv64 chưa nối) ⇒
+    // `invoke_vm::dispatch` không được gọi và **đường cũ chạy nguyên vẹn** (`B1` của `KT-417i`).
+    if let Some(arch) = env.arch_vm() {
+        if let Some(result) = invoke_vm::dispatch(m, tcb, cap, c, method, args, len, arch) {
+            return result;
+        }
+    }
     match (c.ty, method) {
         (ObjType::Untyped, METHOD_RETYPE) => retype(m, tcb, c, args, env),
         (ObjType::Frame, METHOD_MAP) => map(m, tcb, c, args, env),
@@ -1367,6 +1379,12 @@ pub fn type_id(ty: ObjType) -> Option<u64> {
         _ => None,
     }
 }
+
+/// **`KT-417j`** — nhánh "có động cơ VM" của [`dispatch`] (sáu phép VM chạy thẳng trên cây
+/// cap/MDB khi `env.arch_vm()` trả `Some(arch)`); `None` ⇒ đường cũ nguyên vẹn. Tách mô-đun con
+/// để `invoke.rs` giữ dưới trần R1 (≤ 1.500 dòng) — cùng khuôn `#[path]` của `mod tests` dưới.
+#[path = "invoke_vm.rs"]
+mod invoke_vm;
 
 #[cfg(test)]
 #[path = "invoke_tests.rs"]

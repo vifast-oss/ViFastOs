@@ -704,8 +704,8 @@ fn build(console: &mut Console) -> Option<ObjId> {
         TCB_SHELL.store(shell, Ordering::Release);
         let cspace_cap = m.root_cap(root);
         m.put_cap(root, SLOT_CSPACE, cspace_cap)?;
-        let frame_obj = m.add_foreign_object(ObjType::Frame, BUFFER_PA.load(Ordering::Acquire))?;
-        let frame_cap = m.root_cap(frame_obj);
+        // **`KT-417j` (`D2-268` mục 3)** — Frame **boot** thật của IPC buffer; `CapId` dùng thẳng.
+        let frame_cap = m.add_boot_frame(BUFFER_PA.load(Ordering::Acquire), 12)?;
         m.put_cap(root, SLOT_FRAME, frame_cap)?;
         let cspace = SlotRef::new(root, SLOT_CSPACE);
         for slot in [SLOT_TCB_KERN, SLOT_TCB_PROCSRV] {

@@ -62,7 +62,7 @@
 //! nhánh **map** một Frame boot cần sửa `vm_frame_of_cap`/`vm_map_install`/rollback (5 điểm, liệt
 //! kê trong báo cáo spike) — cố ý **không** làm ở đây để giữ 0 đổi ngữ nghĩa `vm_map` hiện có.
 
-use crate::error::{CapId, KError, ObjType};
+use crate::error::{CapId, KError, ObjId, ObjType};
 use crate::machine::{BodyRef, Machine};
 use crate::observer::CoreObserver;
 use crate::spec::RIGHTS_ALL;
@@ -105,6 +105,16 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         }
         if self.n_objects >= self.objects.len() || self.n_caps >= self.caps.len() {
             return Err(KError::NotEnoughMemory);
+        }
+        // **Neo lặp cùng một trang boot** (`KT-417j`, phát hiện qua T1 aarch64): nhiều cây cap
+        // (`coretest::prepare` + K5 rig `k5user::build_rig` + shellpath) cùng neo **một** trang
+        // kernel đã cấp — trả **cap mới cho cùng object** thay vì `AlreadyMapped`. Chồng lấn
+        // *khác* PA/cỡ vẫn bị chặn bởi `vm_frame_overlap` bên dưới.
+        if let Some(obj) = self.boot_frame_by_pa(pa, size as usize) {
+            if self.n_caps >= self.caps.len() {
+                return Err(KError::NotEnoughMemory);
+            }
+            return Ok(self.push_cap(obj, ObjType::Frame, None, RIGHTS_ALL, None));
         }
         if self.vm_frame_overlap(pa, size, OBJ_NONE) {
             return Err(KError::AlreadyMapped);
@@ -166,6 +176,15 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         {
             return Err(KError::NotEnoughMemory);
         }
+        // **Neo lặp cùng VSpace boot** (`KT-417j`): `coretest` + `shellpath` cùng dựng một
+        // VSpace đại diện của ảnh — cùng (root_pa, asid) ⇒ trả cap mới cho cùng object; cùng
+        // `asid` nhưng **root khác** vẫn `Busy` (bất biến của `check_objmem`).
+        if let Some(vs) = self.boot_vspace_by_root_asid(root_pa, asid) {
+            if self.n_caps >= self.caps.len() {
+                return Err(KError::NotEnoughMemory);
+            }
+            return Ok(self.push_cap(vs, ObjType::VSpace, None, RIGHTS_ALL, None));
+        }
         if self.vm_asid_live(asid) {
             return Err(KError::Busy);
         }
@@ -194,6 +213,42 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         vs_a3.owner = VS_NONE;
         self.vm.vm_set_meta(vs_idx, vs_a3);
         Ok(cap)
+    }
+
+    /// Object `Frame` **boot** sống đúng `(pa, size)` — nguồn cho tính idempotent của
+    /// [`Self::add_boot_frame`] (`KT-417j`).
+    fn boot_frame_by_pa(&self, pa: u64, size: usize) -> Option<ObjId> {
+        let mut i = 0usize;
+        while i < self.n_objects {
+            let m = &self.objects[i];
+            if self.vmo_alive(i)
+                && m.ty == ObjType::Frame
+                && m.untyped.is_none()
+                && m.offset == pa as usize
+                && m.len == size
+            {
+                return Some((i + 1) as ObjId);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// `VSpace` **boot** sống có `(root_pa, asid)` — nguồn cho tính idempotent của
+    /// [`Self::add_boot_vspace`] (`KT-417j`).
+    fn boot_vspace_by_root_asid(&self, root_pa: u64, asid: u16) -> Option<ObjId> {
+        let mut i = 0usize;
+        while i < self.n_objects {
+            if self.vmo_alive(i) && self.objects[i].ty == ObjType::VSpace {
+                let a3 = self.vm_a3(i);
+                if a3.asid == asid && self.objects[usize::from(a3.root)].offset == root_pa as usize
+                {
+                    return Some((i + 1) as ObjId);
+                }
+            }
+            i += 1;
+        }
+        None
     }
 
     /// `true` ⇔ `asid` đã thuộc **VSpace sống** nào đó (cùng luật với `check_objmem`).
