@@ -18,7 +18,11 @@ Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi n
 >
 > **4 lối (Lead không tự quyết vì đụng hợp đồng/pin/phủ test)**:
 > 1. **Thu hồi slot object chết ở ranh giới pha** ⇒ chạm `id_reuse="never"` (đổi `spec` + `D2-267` B2/B3) — cần duyệt tường minh.
-> 2. **Nâng `MAX_OBJECTS` 256 → ≥288** ⇒ phá pin `179.824 B`; **khả thi về trần** (184.832 B còn dư 5.008 B) nhưng phải cập nhật pin `D2-84`/`footprint.rs`.
+> 2. **Nâng `MAX_OBJECTS` 256 → ≥288** — **ĐÍNH CHÍNH (review độc lập)**: KHÔNG chỉ "nới pin" như bản trước ghi.
+>    `Meta.untyped: Option<u8>` (`objmeta.rs:58-74`) + `push_meta` assert `u <= 255` (`lifecycle.rs:698-708`) +
+>    `footprint.rs:196-199` ⇒ 288 **phá `Meta == 48 B`** (phải thành `u16` ⇒ `Meta` 50 B). Lối khả thi:
+>    `MAX_OBJECTS` theo `cfg(feature="ktest")` (chỉ ảnh kiểm 288, `Machine` nhiệm vụ giữ 179.824 B; trần ảnh kiểm
+>    `196.608`) — **nhưng §4.4 liệt `MAX_OBJECTS` là ngưỡng cấm nới**, nên vẫn cần Agent 0 duyệt tường minh.
 > 3. **Giảm phủ rig** (bỏ 2 client C/D, −28 object) ⇒ giảm phủ test — cần duyệt.
 > 4. **Tách pager+FPU sang ảnh `ktest-pager` riêng** (bảng object sạch như bản cũ) ⇒ **0 đổi `id_reuse`/pin**, chỉ đổi harness/TAP toàn cục — cần duyệt như `KT-419b` sẽ xin cho `ktest-iommu`.
 >
