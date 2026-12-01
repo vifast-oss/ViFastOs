@@ -3,6 +3,22 @@
 Người ghi: **Agent 2** dòng OS (Agent 0 đồng bộ bảng phán quyết khi ban hành `D2-*`). Mỗi mục: task, lý do, chặn bởi ai/cái gì, cần gì để mở.
 Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi nhánh**, không thử lần ba.
 
+> **Cập nhật 2026-12-02 02:35 JST — `KT-419`: thiếu 1 gạch DoD (Device Untyped MMIO `UART0` + U-mode), cần Agent 0 quyết**
+>
+> `KT-419` (nhánh `task/kt419`, commit `23615ed6`) đã xong: spec `IrqControl`/`IrqHandler` → `core`,
+> `IrqTable` 288 B (`FOOTPRINT_PARTS 30→31`, `Machine 179.824 → 180.112`, `scalars=311`), riscv64 PLIC thật,
+> `GetLine`/`Ack`/`Clear`/`SetAffinity`/`SetNotification`, `mut-irq-no-ack` KILLED, Q5 TAP (`ktest` plan 76/76),
+> `check_abi` selftest 31/31, `check_reserved` 5/5. **Nhưng gạch (4) của DoD chưa làm**: *Device Untyped MMIO
+> `UART0_BASE` + `Frame.Map device=true` + U-mode đọc `LSR` + ca âm `DEVICE+EXEC ⇒ WxViolation`*.
+> Lý do trung thực: ảnh `ktest` (`suite-base`) **không có feature `user`**; muốn U-mode phải chạm `v2/user/**`
+> (ngoài ranh giới task) hoặc tách **ảnh `ktest-irq` mới** — vượt ngân sách 2,5 h còn lại. `Frame.Map`/`WxViolation`
+> **đã có** từ `KT-417`; phần thiếu thuần là *bằng chứng ảnh thật*.
+>
+> **4 lối, đề xuất (a)**: (a) tách **`KT-419e`** (~1–1,5 h: ảnh `ktest-irq` + ELF U-mode đọc `LSR` + ca âm Wx) chạy ngay
+> sau T2 hôm nay; (b) cho `KT-419` chạm `v2/user/**` + ảnh mới (cần duyệt nới ranh giới); (c) gộp sang `KT-419c`
+> (a64/x64 IRQ) — cùng phải mở ảnh mới; (d) bỏ gạch (4) khỏi DoD (cần duyệt tường minh).
+> Trong lúc chờ: `KT-419` **giữ nhánh, chưa merge**; `KT-420d` đã merge `main` (`4cbe520f`, T1 PASS 874 s).
+>
 > **Cập nhật 2026-12-01 22:30 JST / 13:30 UTC (`D2-272`)**: **🎉 CHẶNG 2 KHÉP 100 % (28/28 `DONE`) — MỞ KHOÁ CHẶNG 3 (`3 READY`: `KT-419`, `KT-420d`, `KT-420c` [khoá `spec/abi.toml`], 0 MỤC BLOCKED KỸ THUẬT HAY CHỜ DUYỆT)!**
 > - **Thẩm định độc lập & CHỐT `DONE` 2/2 (`KT-417k` + `KT-417l`)**:
 >   - **`KT-417k`** (`0ff739ad`, T1 `677,4 s`, **T2 PASS `84/84 failed=0` `769 s`**, `product-riscv64: checks=71 fails=0`): `aobj::machine()` **`87 → 0`**, áp trọn Lối (4) `D2-270` (`ktest-user` 29 TAP + `ktest-pager` 9 TAP = **38 TAP**, 2 `[[bin]]`, 0 đổi `ktest.sh:615`), 0 chạm `spec/`.

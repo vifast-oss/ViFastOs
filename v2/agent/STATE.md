@@ -14,7 +14,7 @@ Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đ�
 > Log máy (`.log`, `meta.txt`) và tên thư mục `nightly-YYYYMMDD-HHMMSS` giữ **UTC** nguyên bản (bằng chứng máy, không đổi).
 > Khung `D2-256`: Cao điểm 1 **10:00–13:00**, khe thấp điểm trưa **13:00–15:00**, Cao điểm 2 **15:00–19:00**,
 > thấp điểm chính **19:00–10:00 (+1)**, biên an toàn **09:50** & **14:50** JST.
-HEAD          : **`c54a7fb9`** (`origin/main` + **`D2-272`**; **`KT-417k`** [`0ff739ad`, T2 PASS `84/84` `769 s`, `product` `71/71`,
+HEAD          : **`4cbe520f`** (`origin/main` + **`D2-272`**; **`KT-417k`** [`0ff739ad`, T2 PASS `84/84` `769 s`, `product` `71/71`,
                 `aobj::machine()` `87→0`, tách `ktest-pager` 9 TAP] & **`KT-417l`** [`0f5acc9f`, T2 PASS `84/84` `780 s`,
                 **7/7 đích B7 = 0**, `core_foreign.rs`/`vm/{check,vspace}.rs` đã xoá, **28/28 ca `plat-common`** di trú,
                 **`vifast-core` 197/197 PASS**, `check_abi.py --selftest` **30/30**, F1 `vm_abi_code()`] đều đã **CHỐT `DONE`**!).
@@ -39,16 +39,13 @@ TASK          : **414 task** — **DONE (393 task)** / **3 READY** / **18 BLOCKE
                 **`BLOCKED` thuần theo DAG (18)**: `KT-419c` (W8h-2), `KT-419b` (W8i-1), `KT-419d` (W8i-2),
                 `KT-420e` (W8j-3, trước W9!), `KT-421`/`421b`/`421c`, `KT-422`/`422b`/`422c`,
                 `KT-423`/`423c`/`423d`/`423f`, `KT-423b`/`423g`/`423h`, `KT-424`.
-ĐANG CHẠY    : **W8h-1 — 2 slot song song (thấp điểm 0,5×, 0 % chồng tệp)**:
-                - `KT-419` (slot 1, `task/kt419`): `IrqControl`/`IrqHandler` + `IrqTable` trong `Machine`
-                  (+288 B ⇒ `FOOTPRINT_PARTS` 30→31, `Machine ≈ 180.112 ≤ 184.832 B`), riscv64 PLIC thật,
-                  Device Untyped MMIO `UART0`, `mut-irq-no-ack`, Q5 TAP. Chủ `spec/abi.toml` duy nhất.
-                - `KT-420d` (slot 2, `task/kt420d`): `user/runtime/{mmio,dma,page}.rs` + `vifast-rt` —
-                  `MmioRegion`/`DmaBuf` an toàn (4 rào chắn), `PageSource` từ `Frame` thật, `heap_bytes=8192`.
-                  0 chạm `spec/`, `v2/kernel/`, `v2/user/Cargo.*`.
-                Heavy `KT-417l` đã xong sạch: L1-medium 40k PASS 165 s, mutants **36/36 KILLED** (0 survived/
-                wrong-reason/stale), Miri **PASS 7530 s** (`HEAD=3a6dbb88 dirty=0`) — log trong
-                `JOURNAL/kt417l-2026-12-01/`. Chặng 2 **28/28 DONE** (`D2-272`, `main` đã pull).
+ĐANG CHẠY    : **`KT-419` T1 đang chạy** trên nhánh `task/kt419` (slot 1, commit `23615ed6` + merge `main`
+                `a93454c6`): spec `IrqControl`/`IrqHandler` → core, `IrqTable` 288 B, `FOOTPRINT_PARTS 31`,
+                `Machine 180.112`, riscv64 PLIC thật, `mut-irq-no-ack` KILLED, Q5 TAP (plan 76/76).
+                **Chưa merge**: thiếu gạch (4) DoD (Device Untyped MMIO `UART0` + U-mode `LSR` + ca âm Wx) —
+                đã ghi `BLOCKED` 02:35 JST, đề xuất tách `KT-419e`; chờ Agent 0.
+                `KT-420d` **đã merge** `main` `4cbe520f` (T1 PASS 874 s: `MmioRegion`/`DmaBuf` 4 rào chắn +
+                objdump 0 lệnh đặc quyền + `PageSource` Frame thật, `heap_bytes=8192`, `src=frame frames=2`).
 MÁY (sim)     : `size_of::<Machine<StaticStore, TestObserver>>()` = **179.824** B trên `main` `0f5acc9f`/`3a6dbb8` (đo trực tiếp 2026-12-01: `vifast-core` **197/197 PASS**, `footprint` **6/6 PASS**)
                 (`parts=30`, `Cap=32`, `caps[512]=16384`, `Meta=48`, `vm=7400` [`mappings=1024`, `flushes=256`,
                 `untypeds=992`, `obj_meta=5128`], `scalars=311`, `padding=1`, `MachineNoop=166560`, `TestObserver=13264`)
