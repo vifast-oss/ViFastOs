@@ -1,0 +1,16 @@
+== l1-tier: mức medium (kiểm trước khi báo cáo) ==
+   seeds=10000 smp=1,2,4,8 jobs=11 lô/smp=6 tổng_task=24 digest=1
+   core=12 (AGENTS.md §9: sim dùng tối đa core-1)
+   build: cargo test -p vifast-sim --test l1_k1c --no-run
+   bin: /Users/mps/dvchd/ViFastOs/v2/target/debug/build/vifast-sim/d83be7c1d2b8ae2f/out/l1_k1c-d83be7c1d2b8ae2f
+   log: /Users/mps/dvchd/ViFastOs/target-task/kt242-l1/medium-20261201-215912
+
+== gộp ==
+ smp     seed  ipc_min   ipc_sent  delivered   dropped     map   walk  unmap  fault  shoot             digest
+   1    10000        2     121318      24305     59880   25863   7280  13430  23621  13430 07ba1c487ddba153
+   2    10000        2     116469      22878     56388   25886   7032  13555  23242  13555 445e49d36f1bb758
+   4    10000        1     113506      22468     53996   25833   7204  13597  22719  13597 0a8d7517c13c30e3
+   8    10000        2     112632      22324     53127   25890   7004  13646  22613  13646 c38762c73184e8bb
+
+== wall 165 s (2 m 45 s), 4 cấu hình smp × 6 lô = 24 task ==
+== l1-tier: PASS (mọi lô xanh, phủ đủ seed) ==

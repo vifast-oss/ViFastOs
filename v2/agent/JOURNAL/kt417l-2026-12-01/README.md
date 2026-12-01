@@ -42,3 +42,12 @@ Nhánh `task/kt417l` (slot 1) → merge `--no-ff` `main` `0f5acc9f`; T1 PASS **7
 
 ## Kết quả
 **Chặng 2: 28/28 DONE** — mọi thành phần kiến trúc của Chặng 2 đã hoàn tất (một cây Cap/MDB duy nhất, 0 động cơ thứ hai).
+
+## Heavy hợp nhất (sau T2, 1 luồng, §9) — 21:59–01:36 JST
+| Bước | Kết quả | Log |
+|---|---|---|
+| `l1-tier --tier medium` (40k) | **PASS** 165 s (4 cấu hình smp × 6 lô = 24 task, phủ đủ seed) | `heavy-l1-medium.log` |
+| `mutants.py --all` | **36 chạy / 36 KILLED / 0 survived / 0 wrong-reason / 0 stale / 0 chưa-nối** | `heavy-mutants.log` |
+| `nightly --only-miri` | **PASS 7530 s** (`HEAD=3a6dbb88 dirty=0`) | `miri-driver.log`, `nightly-miri-3a6dbb88/` |
+
+Meta: `heavy-meta.txt` (`L1MED_EXIT=0 MUT_EXIT=0 MIRI_EXIT=0`).
