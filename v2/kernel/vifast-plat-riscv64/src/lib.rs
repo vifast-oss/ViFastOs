@@ -77,6 +77,8 @@ pub mod init_pages;
 #[cfg(feature = "user")]
 pub mod ipc_buffer;
 pub mod ipi;
+/// **`KT-419`** — cầu nối IRQ theo line (pending bitmap per-hart + drain ngoài `with_machine`).
+pub mod irq;
 /// **KT-336c** (D2-243): khoá MCS bọc lưu/tắt `sstatus.SIE` — thay spinlock tự chế
 /// `core_bridge::LOCKED` (cùng khuôn `KT-336a` cho `x86_64`, khác CSR).
 pub mod irq_lock;
@@ -537,6 +539,10 @@ pub extern "C" fn trap_dispatch(tf: &mut TrapFrame) {
         // trap nên handler không bị lồng.
         Event::Interrupt { code } if code == INTERRUPT_SUPERVISOR_EXTERNAL => {
             let _ = plic::on_external_interrupt();
+            // **`KT-419`** (`D2-269`) — handler PLIC **không** lấy `with_machine`; nó chỉ đẩy
+            // pending bitmap per-hart. Drain ở đây (sau handler, `SIE = 0`, ngoài vùng găng) mới
+            // giao ngắt cho core `irq_deliver` ⇒ 0 self-deadlock `IrqMcsLock` (D2-238).
+            let _ = irq::drain();
             TRAP_STATS.record_interrupt(&saved, code);
         }
         // KT-50: ngắt **phần mềm S-mode** (mã 1) = IPI thật. Handler xoá MSIP của hart đang chạy

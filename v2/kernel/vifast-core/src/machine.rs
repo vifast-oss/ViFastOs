@@ -49,6 +49,10 @@ pub const MAX_ENDPOINTS: usize = 16;
 pub const MAX_REPLIES: usize = 32;
 /// Số **body Notification** tối đa (biên tĩnh `[TK]`).
 pub const MAX_NOTIFICATIONS: usize = 16;
+/// **`KT-419`** (`D2-269`) — số **handler IRQ** tối đa (một line ↔ một handler sống).
+/// `IrqTable` = `[IrqHandlerData; 16]` (16 B/dòng) + free-list `[u16; 16]` = **288 B**, đúng pin
+/// dấu chân `179824 + 288 = 180112 ≤ 184832` (trần D2-84 không nới).
+pub const MAX_IRQ_HANDLERS: usize = 16;
 /// Số message **đang chờ** tối đa trong mọi hàng gửi Endpoint (pool chung, biên tĩnh `[TK]`).
 /// Mỗi Endpoint có sức chứa riêng [`crate::objstate::ENDPOINT_QUEUE_CAP`] = 8; pool chung nhỏ hơn
 /// tổng 8 × `MAX_ENDPOINTS` là biên của mô hình (như `MAX_TCBS`).
@@ -66,7 +70,7 @@ pub const MAX_FINALISE: usize = MAX_OBJECTS;
 // `use crate::machine::{…}` giữ nguyên.
 pub use crate::objmeta::FinaliseEntry;
 pub(crate) use crate::objmeta::{
-    BodyRef, BODY_ENDPOINT, BODY_NOTIFICATION, BODY_REPLY, BODY_SC, BODY_TCB,
+    BodyRef, BODY_ENDPOINT, BODY_IRQ_HANDLER, BODY_NOTIFICATION, BODY_REPLY, BODY_SC, BODY_TCB,
 };
 pub use crate::objmeta::{Cap, Meta};
 
@@ -117,6 +121,10 @@ pub struct Machine<S: KernelStore = StaticStore, O: CoreObserver = TestObserver>
     pub(crate) n_notifications: usize,
     pub(crate) notification_free: S::NotificationFree,
     pub(crate) n_notification_free: usize,
+    /// **`KT-419`** (`D2-269`) — bảng **IRQ** của mô hình: handler theo line + free-list. Đặt
+    /// **một** struct trong `Machine` (không tách object layer) để `check_notifications`/
+    /// `finalise_notification_body`/`CNode.Revoke` thấy **cùng** nguồn sự thật.
+    pub(crate) irqs: crate::core_irq::IrqTable,
     /// Pool message đang chờ trong hàng gửi Endpoint (KT-60) + free-list chỉ số.
     pub(crate) ipc_msgs: S::IpcMsgs,
     pub(crate) n_ipc_msgs: usize,
@@ -256,6 +264,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             n_notifications: 0,
             notification_free: S::NOTIFICATION_FREE_EMPTY,
             n_notification_free: 0,
+            irqs: crate::core_irq::IrqTable::EMPTY,
             ipc_msgs: S::IPC_MSGS_EMPTY,
             n_ipc_msgs: 0,
             ipc_msg_free: S::IPC_MSG_FREE_EMPTY,
@@ -417,6 +426,8 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         self.vm = S::VM_EMPTY;
         self.wait_buckets = S::WAIT_BUCKETS_EMPTY;
         self.wait_buckets_tail = S::WAIT_BUCKETS_TAIL_EMPTY;
+        // **`KT-419`** — bảng IRQ có free-list (`u16::MAX` ≠ 0) nên zero `.bss` **không** đủ.
+        self.irqs = crate::core_irq::IrqTable::EMPTY;
         // **KT-405** — `PerHartState` có trường **không zero** (`idle = true`; 8 ô
         // `Option<MailboxMsg>` với `None != 0`) ⇒ reset tại chỗ từng hart (không bản tạm lớn).
         for h in self.harts.iter_mut() {

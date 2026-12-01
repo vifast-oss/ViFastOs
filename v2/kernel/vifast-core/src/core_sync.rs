@@ -199,6 +199,12 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 return Err(KError::Busy);
             }
         }
+        // **`KT-419` (`D2-269`)** — chiều ngược lại của cùng bất biến: `Notification` đã thuộc một
+        // `IrqHandler` cũng là "đang bận" (`Busy` 14). Không có bước này thì `Tcb.BindNotification`
+        // tạo ra hai chủ và `check_notifications` đỏ ngay sau op (debug_assert).
+        if self.irq_notification_owner(ntfn_obj).is_some() {
+            return Err(KError::Busy);
+        }
         self.tcb_data_mut(tcb_obj)?.bound_notification = Some(ntfn_obj);
         self.sched_after_op(false);
         Ok(())

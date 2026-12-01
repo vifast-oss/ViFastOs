@@ -6,8 +6,9 @@ Hợp đồng lấy từ thiết kế §4.21 (bảng object) và QD §1 Q-B ("ob
 số reserved, method chưa cài trả NotSupported"). Viết TRƯỚC khi viết bảng reserved
 để "đỏ trước".
 
-**D2-242 nhóm 9 (9B)** — `VSpace`/`PageTable`/`Frame` đã nâng lên `core`/`frozen`; object
-reserved còn **5** (`12..16`: `IrqControl`, `IrqHandler`, `IOSpace`, `VCpu`, `PowerControl`).
+**D2-242 nhóm 9 (9B)** — `VSpace`/`PageTable`/`Frame` đã nâng lên `core`/`frozen`; **`KT-419`**
+(`D2-269`) nâng `IrqControl` (12)/`IrqHandler` (13) lên `core` ⇒ object reserved còn **3**
+(`14..16`: `IOSpace`, `VCpu`, `PowerControl`).
 
 Dùng: `python3 check_reserved.py [--file spec/abi.toml]`
       `python3 check_reserved.py --selftest`
@@ -20,16 +21,15 @@ SPDX = "SPDX-License-Identifier"
 
 # Object reserved theo đúng thứ tự thiết kế §4.21 (sau Reply), kèm method mong đợi.
 # **D2-242 nhóm 9 (9B)**: `VSpace`/`PageTable`/`Frame` → `core`/`frozen` (đã cài hoặc là đích
-# `Retype`) ⇒ còn **5** object reserved `12..16` (IrqControl..PowerControl).
+# `Retype`) ⇒ còn **5** object reserved `12..16`; **`KT-419`** (`D2-269`) nâng tiếp
+# `IrqControl`/`IrqHandler` lên `core` (đã cài) ⇒ còn **3** object reserved `14..16`.
 RESERVED = {
-    "IrqControl": ["GetLine", "GetMsi"],
-    "IrqHandler": ["SetNotification", "Ack", "Clear", "SetAffinity"],
     "IOSpace": ["Flush", "Attach"],
     "VCpu": ["Run", "ReadRegs", "WriteRegs", "InjectIrq", "SetTsc", "Configure"],
     "PowerControl": ["HartOffline", "HartOnline", "Suspend"],
 }
 
-ID_FROM = 12
+ID_FROM = 14
 ID_TO = 16
 
 fails = []
@@ -69,7 +69,7 @@ def selftest() -> int:
         return proc.returncode, proc.stdout + proc.stderr
 
     rc, out = run(base)
-    cases.append(("dương: spec/abi.toml thật xanh, đúng 5 object reserved", rc == 0, out[:300]))
+    cases.append(("dương: spec/abi.toml thật xanh, đúng 3 object reserved", rc == 0, out[:300]))
 
     def mutate(name: str, old: str, new: str, want: str) -> None:
         if old not in text:
@@ -81,15 +81,15 @@ def selftest() -> int:
         cases.append((name, rc == 1 and want in out, f"muốn rc=1 + {want!r}, nhận rc={rc}: {out[:300]}"))
 
     mutate(
-        "âm: IrqControl stability → core ⇒ thiếu object reserved",
-        'IrqControl = { id = 12, stability = "reserved"',
-        'IrqControl = { id = 12, stability = "core"',
-        "thiếu object reserved IrqControl",
+        "âm: IOSpace stability → core ⇒ thiếu object reserved",
+        'IOSpace = { id = 14, stability = "reserved"',
+        'IOSpace = { id = 14, stability = "core"',
+        "thiếu object reserved IOSpace",
     )
     mutate(
-        "âm: IrqControl id 12 → 17 ⇒ ngoài dải reserved",
-        'IrqControl = { id = 12,',
-        'IrqControl = { id = 17,',
+        "âm: IOSpace id 14 → 17 ⇒ ngoài dải reserved",
+        'IOSpace = { id = 14,',
+        'IOSpace = { id = 17,',
         "ngoài dải reserved",
     )
     mutate(
@@ -163,7 +163,7 @@ def main():
         print(f"reserved-check: {path} không có [object] nào")
         return 1
 
-    # 1) đủ **5** object reserved (12..16) theo D2-242 nhóm 9
+    # 1) đủ **3** object reserved (14..16) theo D2-242 nhóm 9 + D2-269/KT-419
     for name in RESERVED:
         check(name in reserved, f"thiếu object reserved {name}")
 

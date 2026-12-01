@@ -237,6 +237,26 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 bound_by[k] = tcb;
             }
         }
+        // **`KT-419` (`D2-269`)** — mở rộng bất biến: **một** `Notification` ↔ **một** TCB **hoặc**
+        // **một** `IrqHandler` (driver U-mode nhận ngắt; `Tcb.BindNotification` vẫn cấm tái dùng
+        // cho driver — D2-261 nhóm 2). TCTX/handler còn sống + đúng kiểu do `check_irqs` canh.
+        for e in self.irqs.entries.iter() {
+            if !e.alive() || e.notification == 0 {
+                continue;
+            }
+            let ntfn = e.notification;
+            let k = ntfn as usize;
+            if k < bound_by.len() {
+                if bound_by[k] != 0 {
+                    return Err(CheckFailure::two(
+                        "Notification bind hai noi (TCB/IrqHandler)",
+                        ntfn,
+                        bound_by[k],
+                    ));
+                }
+                bound_by[k] = u32::MAX; // đánh dấu "đã có chủ" (không phải ObjId thật)
+            }
+        }
         for i in 0..self.n_notifications {
             let n = &self.notifications[i];
             let Some(ntfn) = self.notification_object(i as u32) else {

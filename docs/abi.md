@@ -64,8 +64,8 @@ SINH TỰ ĐỘNG bởi `v2/tools/vifast-gen` từ `spec/abi.toml` — **đừng
 | 9 | `VSpace` | core |
 | 10 | `PageTable` | core |
 | 11 | `Frame` | frozen |
-| 12 | `IrqControl` | reserved |
-| 13 | `IrqHandler` | reserved |
+| 12 | `IrqControl` | core |
+| 13 | `IrqHandler` | core |
 | 14 | `IOSpace` | reserved |
 | 15 | `VCpu` | reserved |
 | 16 | `PowerControl` | reserved |

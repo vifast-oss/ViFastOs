@@ -52,7 +52,18 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         // **D2-242 nhóm 9 (9B)** — ba object VM đã `stability = core`/`frozen` (nhãn ABI) nhưng
         // đường `Retype` của **mô hình** chưa cài (chỉ object layer của sim/plat cài Frame/
         // PageTable); giữ đúng mã ABI cũ `NotSupported` cho tới khi mở chữ ký mới.
-        if matches!(ty, ObjType::VSpace | ObjType::PageTable | ObjType::Frame) {
+        // **`KT-419` (`D2-269` Q1/Q2)** — `IrqControl` **chỉ** dựng qua
+        // `Machine::add_kernel_object` (kernel giữ cap gốc; chống leo thang đặc quyền chiếm line
+        // UART/timer) và `IrqHandler` **chỉ** sinh từ `IrqControl.GetLine`; `Retype` cho cả hai
+        // giữ `NotSupported` — cùng nhánh bảo toàn Bẫy A của `KT-417k` (VSpace/PageTable/Frame).
+        if matches!(
+            ty,
+            ObjType::VSpace
+                | ObjType::PageTable
+                | ObjType::Frame
+                | ObjType::IrqControl
+                | ObjType::IrqHandler
+        ) {
             return Err(KError::NotSupported);
         }
         if !ty.is_core() {
@@ -606,6 +617,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                     BODY_ENDPOINT => self.free_endpoint_body(body.idx),
                     BODY_REPLY => self.free_reply_body(body.idx),
                     BODY_NOTIFICATION => self.free_notification_body(body.idx),
+                    BODY_IRQ_HANDLER => self.free_irq_handler_body(body.idx),
                     _ => {}
                 }
                 let (base, len) = (self.objects[idx].slot_base, self.objects[idx].slot_len);

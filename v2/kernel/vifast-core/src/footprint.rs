@@ -32,7 +32,7 @@ use crate::vm::{
     MAX_UNTYPEDS as VM_MAX_VM_UNTYPEDS,
 };
 
-/// Số thành phần của báo cáo [`Footprint`] (**30** bảng/mảng; scalar + padding tính riêng).
+/// Số thành phần của báo cáo [`Footprint`] (**31** bảng/mảng; scalar + padding tính riêng).
 ///
 /// **KT-405**: 29 → 26 — bốn bảng rời `sched[8]`/`mail[8]`/`published[8]`/`tlb_pending[8]` gộp
 /// thành **một** `perhart[8]` ([`crate::PerHartState`]); ba bảng oracle vẫn là ba phần
@@ -43,7 +43,11 @@ use crate::vm::{
 /// của `VmTables` (`n_untypeds`/`n_flushes`/`next_id`/`next_asid`, 8 B) để **phân hoạch** khối
 /// `vm` được trọn vẹn — nhờ vậy `padding ≤ 8 B` vẫn là phép kiểm **thật** (không có trường nào
 /// bị bỏ sót), còn `scalars` giữ nguyên `311` (pin `kt60_core_parity` phía sim).
-pub const FOOTPRINT_PARTS: usize = 30;
+/// **`KT-419`** (`D2-269`): 30 → **31** — thêm **một** dòng `irqs[16]+free[16]`
+/// ([`crate::core_irq::IrqTable`], **288 B**): `size_of::<Machine>()` `179824 → 180112`, trần
+/// `184832`/`196608` **không** nới và `scalars` giữ **311** (bảng IRQ là *bảng*, không phải
+/// trường vô hướng).
+pub const FOOTPRINT_PARTS: usize = 31;
 
 /// Phân bố byte **tĩnh** của [`Machine`] (D2-84). `bytes[i]` là `size_of::<[T; N]>()` của
 /// từng bảng; `scalars` là tổng các trường đếm/cờ; `padding` là byte đệm/đuôi `repr(Rust)`:
@@ -54,7 +58,7 @@ pub const FOOTPRINT_PARTS: usize = 30;
 /// đúng nghĩa là "phần chưa kể" (0 sửa `scalars` = 311).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Footprint {
-    /// Tên 30 thành phần (cùng thứ tự `bytes`).
+    /// Tên 31 thành phần (cùng thứ tự `bytes`).
     pub names: [&'static str; FOOTPRINT_PARTS],
     /// Byte của từng thành phần.
     pub bytes: [usize; FOOTPRINT_PARTS],
@@ -126,6 +130,8 @@ impl<S: crate::store::KernelStore, O: CoreObserver> Machine<S, O> {
             vm_flushes,
             vm_untypeds,
             vm_obj_meta,
+            // **`KT-419`** — bảng IRQ (288 B = `[IrqHandlerData; 16]` 256 + free-list 32).
+            size_of::<crate::core_irq::IrqTable>(),
         ];
         // 20 × usize + 18 × u64 (9 bộ đếm cũ + 3 bộ đếm chuyển cap KT-63 + `tlb_seq`/
         // `tlb_local_flushes`/`tlb_remote_posts`/`tlb_serviced` của KT-64 + 2 bộ đếm extra cap
@@ -175,6 +181,7 @@ impl<S: crate::store::KernelStore, O: CoreObserver> Machine<S, O> {
                 "vm_flushes[16]",
                 "vm_untypeds[4]",
                 "vm_obj_meta[256]",
+                "irqs[16]+free[16]",
             ],
             bytes,
             scalars,
@@ -333,23 +340,32 @@ mod tests {
         // **KT-417f** — bốn dòng cuối là **phân hoạch trọn** khối `vm` (`padding ≤ 8 B` chỉ có
         // nghĩa nếu khối này không bị bỏ sót trường nào):
         assert_eq!(
-            f.names[FOOTPRINT_PARTS - 4..],
+            f.names[FOOTPRINT_PARTS - 5..],
             [
                 "vm_mappings[64]",
                 "vm_flushes[16]",
                 "vm_untypeds[4]",
-                "vm_obj_meta[256]"
+                "vm_obj_meta[256]",
+                // **`KT-419`** — dòng bảng IRQ (288 B) sau bốn dòng VM.
+                "irqs[16]+free[16]"
             ],
-            "4 dòng bảng VM phải đúng tên/thứ tự (KT-417f)"
+            "4 dòng bảng VM + bảng IRQ phải đúng tên/thứ tự (KT-417f/KT-419)"
         );
-        let vm_rows = f.bytes[FOOTPRINT_PARTS - 4..].iter().sum::<usize>();
+        assert_eq!(
+            f.bytes[FOOTPRINT_PARTS - 1],
+            288,
+            "IrqTable phải 288 B (KT-419/D2-269 pin 180112 = 179824 + 288)"
+        );
+        let vm_rows = f.bytes[FOOTPRINT_PARTS - 5..FOOTPRINT_PARTS - 1]
+            .iter()
+            .sum::<usize>();
         assert_eq!(
             vm_rows,
             size_of::<VmTables<VM_MAX_MAPPINGS, VM_MAX_FLUSHES, VM_MAX_VM_UNTYPEDS, MAX_OBJECTS>>(),
             "4 dòng bảng VM phải phủ trọn size_of::<VmTables<64,16,4,256>>()"
         );
         assert_eq!(
-            f.bytes[FOOTPRINT_PARTS - 1] - size_of::<[crate::vm::VmObjMeta; MAX_OBJECTS]>(),
+            f.bytes[FOOTPRINT_PARTS - 2] - size_of::<[crate::vm::VmObjMeta; MAX_OBJECTS]>(),
             8,
             "dòng vm_obj_meta[256] phải gánh đúng 8 B bộ đếm của VmTables (4 trường)"
         );

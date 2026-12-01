@@ -52,7 +52,12 @@
 # `BootInfo` thật qua `Machine::set_harts(n)` + `PerHartState` mỗi hart · 4 hart preemptive qua
 # timer, 0 double-pick/0 starvation · luật đọc `published` §4.16 luật 3) ⇒ trap lồng dời sang
 # **74** (tổng **74 TAP**). Cùng một hàm `vifast_ktest::smp_suite::run` mà ảnh `aarch64` gọi.
-ktest 74 74
+#
+# **`KT-419`** (D2-269): ảnh chính thêm **2 TAP IRQ** (74: `IrqHandler.Ack` mới bật lại line —
+# ca âm #1, ngắt UART0 loopback **thật** qua PLIC; 75: Q5 `CNode.Revoke` trên `Untyped` gỡ
+# `IrqHandler.notification` rồi tái bind) ⇒ trap lồng dời sang **76** (tổng **76 TAP**).
+# Số TAP khớp manifest `ktest.sh` + kernel (`ktest_base.rs`/`ktest_irq.rs`).
+ktest 76 76
 ktest-guard 4 4
 
 # **KT-71** (K6, tầng 2 VFS): ảnh chính thêm **5 TAP FS** (65..69: rename đè · truncate +

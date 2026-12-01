@@ -84,7 +84,7 @@ pub const ERRORS: [(&str, u16); ERROR_COUNT] = [
     ("RangeError", 19),
 ];
 #[rustfmt::skip]
-pub const CORE_OBJECTS: [(&str, u16); 11] = [
+pub const CORE_OBJECTS: [(&str, u16); 13] = [
     ("Untyped", 1),
     ("CNode", 2),
     ("Tcb", 3),
@@ -96,11 +96,11 @@ pub const CORE_OBJECTS: [(&str, u16); 11] = [
     ("VSpace", 9),
     ("PageTable", 10),
     ("Frame", 11),
-];
-#[rustfmt::skip]
-pub const RESERVED_OBJECTS: [(&str, u16); 5] = [
     ("IrqControl", 12),
     ("IrqHandler", 13),
+];
+#[rustfmt::skip]
+pub const RESERVED_OBJECTS: [(&str, u16); 3] = [
     ("IOSpace", 14),
     ("VCpu", 15),
     ("PowerControl", 16),
