@@ -252,10 +252,24 @@ check_rt() {
     pv_need "$rlog" "u1a: Vec cấp phát qua arena" '^# u1a: vec n=16 sum=376$'
     pv_need "$rlog" "u1a: String + format qua alloc" '^# u1a: alloc-string:376$'
     pv_need "$rlog" "u1a: heap used>0 (alloc thật, không hằng)" '^# u1a: heap used=[1-9][0-9]*/8192$'
-    pv_need "$rlog" "u1a: rt done" '^# u1a: rt done$'
+    # **`KT-420d`** — nguồn heap phải là **Frame thật** (2 khung 4 KiB), không phải mảng tĩnh, và
+    # `heap_bytes` giữ đúng 8192 (PA (a) `D2-269`). Đây là dòng `announce_source()` in từ `entry()`.
+    pv_need "$rlog" "u1a: heap src=frame frames=2" '^# u1a: heap src=frame frames=2$'
     pv_need "$rlog" "u1a: halt sạch sau rt (shell_exit=0)" '^# product halt: shell_exit=0 '
     pv_absent "$rlog" "u1a: không alloc fail" '^# u1a: alloc fail'
     pv_absent "$rlog" "u1a: không panic trong rt" '^# u1a: panic'
+    # **`KT-420d` (D2-101)** — quét **ELF thật** đã seed vào FS: 0 lệnh đặc quyền. Trước đây cổng chỉ
+    # chạy `objdump-no-privileged.sh --selftest` nên hồi quy "lọt csrr/sret vào U-mode" không bị bắt.
+    # Ở `--red-selftest` không có ELF thật (0 build) ⇒ bỏ qua phép quét này để fixture thuần log vẫn xanh;
+    # đường chạy thật (T1/T2) **luôn** có `user-elfs/u1a.elf` do `build.rs` xuất.
+    if [ "$RED_SELFTEST" != "1" ]; then
+        local u1a_elf="$USER_ELFS/u1a.elf"
+        if [ -f "$u1a_elf" ] && bash "$V2_ROOT/user/rt/tests/objdump-no-privileged.sh" "$u1a_elf" >/dev/null 2>&1; then
+            pv_pass "u1a: ELF thật 0 lệnh đặc quyền (D2-101)"
+        else
+            pv_fail "u1a: ELF thật có lệnh đặc quyền hoặc thiếu tệp ($u1a_elf)"
+        fi
+    fi
     pv_result
 }
 
@@ -396,6 +410,7 @@ LOG
 
     # `check_rt`.
     cat >"$tmp/rt.log" <<'LOG'
+# u1a: heap src=frame frames=2
 # u1a: rt up heap_bytes=8192
 # u1a: vec n=16 sum=376
 # u1a: alloc-string:376

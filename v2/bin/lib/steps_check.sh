@@ -82,6 +82,11 @@ step_user_workspace() {
     bash "$V2_ROOT/user/rt/tests/objdump-no-privileged.sh" --selftest || return 1
     CARGO_TARGET_DIR="$target_dir/host" \
         "$CARGO" test --manifest-path "$user_manifest" -p vifast-namesrv || return 1
+    # **`KT-420d`** — test host crate `vifast-urt` (`MmioRegion`/`DmaBuf`/`PageSource`/heap `src=frame`):
+    # trước đây **không** cổng nào chạy (workspace `v2/user` là workspace riêng) ⇒ khẳng định "40 ca xanh"
+    # trong báo cáo task không có răng ở cổng. Chạy đúng crate, cùng target host.
+    CARGO_TARGET_DIR="$target_dir/host" \
+        "$CARGO" test --manifest-path "$user_manifest" -p vifast-urt || return 1
 }
 step_clippy() { "$CARGO" clippy --manifest-path "$MANIFEST" --workspace --all-targets -- -D warnings; }
 # **KT-409 (D2-260 mục 3)** — `clippy -D warnings` cho **workspace kernel** (`v2/kernel/`).
