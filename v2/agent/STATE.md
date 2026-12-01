@@ -14,7 +14,7 @@ Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đ�
 > Log máy (`.log`, `meta.txt`) và tên thư mục `nightly-YYYYMMDD-HHMMSS` giữ **UTC** nguyên bản (bằng chứng máy, không đổi).
 > Khung `D2-256`: Cao điểm 1 **10:00–13:00**, khe thấp điểm trưa **13:00–15:00**, Cao điểm 2 **15:00–19:00**,
 > thấp điểm chính **19:00–10:00 (+1)**, biên an toàn **09:50** & **14:50** JST.
-HEAD          : **`5a9420da`** (`origin/main` + **`D2-272`**; **`KT-417k`** [`0ff739ad`, T2 PASS `84/84` `769 s`, `product` `71/71`,
+HEAD          : **`cf6c24ed`** (`origin/main` + **`D2-272`**; **`KT-417k`** [`0ff739ad`, T2 PASS `84/84` `769 s`, `product` `71/71`,
                 `aobj::machine()` `87→0`, tách `ktest-pager` 9 TAP] & **`KT-417l`** [`0f5acc9f`, T2 PASS `84/84` `780 s`,
                 **7/7 đích B7 = 0**, `core_foreign.rs`/`vm/{check,vspace}.rs` đã xoá, **28/28 ca `plat-common`** di trú,
                 **`vifast-core` 197/197 PASS**, `check_abi.py --selftest` **30/30**, F1 `vm_abi_code()`] đều đã **CHỐT `DONE`**!).
@@ -39,15 +39,21 @@ TASK          : **414 task** — **DONE (393 task)** / **3 READY** / **18 BLOCKE
                 **`BLOCKED` thuần theo DAG (18)**: `KT-419c` (W8h-2), `KT-419b` (W8i-1), `KT-419d` (W8i-2),
                 `KT-420e` (W8j-3, trước W9!), `KT-421`/`421b`/`421c`, `KT-422`/`422b`/`422c`,
                 `KT-423`/`423c`/`423d`/`423f`, `KT-423b`/`423g`/`423h`, `KT-424`.
-ĐANG CHẠY    : **W8h-1 ĐÃ TÍCH HỢP + T2 PASS** — `main` `5a9420da`, `gate --fast` **84/84 failed=0**
-                (780 s, 03:01:44–03:14:45 JST):
-                - `KT-420d` DONE (T1 874 s, merge `4cbe520f`): `MmioRegion`/`DmaBuf` 4 rào chắn + objdump
-                  0 lệnh đặc quyền + `PageSource` Frame thật (`heap_bytes=8192`, `src=frame frames=2`).
-                - `KT-419` đã merge (`5a9420da`) + T2 xanh, **nhưng CHƯA chốt DONE**: thiếu gạch DoD
-                  "Device Untyped MMIO `UART0` + U-mode `LSR` + ca âm Wx" (ảnh `ktest` không có feature `user`).
-                  Đã ghi `BLOCKED` 02:35 JST, 4 lối, đề xuất tách **`KT-419e`** (~1–1,5 h) — chờ Agent 0.
-                Kế tiếp khi có quyết định: `KT-419e` (hoặc phương án Agent 0 chọn) → **`KT-419c`** (a64 GIC SPI +
-                x64 IOAPIC + `GetMsi`) → `KT-419b` → **`KT-419d` ∥ `KT-420c`** → `KT-420e` → W9 → `KT-424`.
+ĐANG CHẠY    : **`KT-420c` (W8j-1) đang thi công** — slot 2, nhánh `task/kt420c` từ `cf6c24ed`;
+                `Tcb.Exec` (method 16) → `core`, `invoke_exec.rs`, riscv64 cài thật (đọc ELF từ PA `elf_frame`
+                dưới `with_kernel_root`, kiểm W^X/guard/stack, trả `a1=entry`), a64/x64 `NotSupported 18`,
+                `ktest_exec` TAP dương/âm, `vifast_rt::exec::exec_at` (`exec(path)` để `KT-422`).
+                **W8h-1 ĐÃ CHỐT T2**: `main` `cf6c24ed`, `gate --fast` **84/84 failed=0** (816 s, 04:33:15–04:46:50 JST)
+                sau khi vá toàn bộ 5 phát hiện review:
+                - `KT-419` (`a43c2685`, T1 685 s): GetLine biên 0/1024 → `RangeError`; hook **nguyên tử**
+                  (hook trước, commit sau, rollback); Q5 in `ObjId` thật; `Delete/Revoke` **finalise handler**;
+                  pin `scalars=311 padding=1`. Mutant `mut-irq-no-ack` KILLED 14,6 s (có log).
+                - `KT-420d` (`cf6c24ed`, T1 792 s): **F1 soundness** — xoá `MmioAccess`/`VolatileBus` pub,
+                  backend `pub(crate)`, `DmaBuf::new` đòi token `DmaRegion` (!Copy/!Clone), 43 test.
+                - Lead nối cổng: `cargo test -p vifast-urt`, `pv_need heap src=frame`, **quét ELF thật** (2.783 lệnh,
+                  0 đặc quyền), `red-selftest` 21/21.
+                **Nợ còn lại**: `KT-419` chưa chốt DONE vì gạch DoD *Device Untyped MMIO `UART0` + U-mode `LSR`*
+                — đã đề xuất tách **`KT-419e`** (~1–1,5 h), chờ Agent 0. `KT-420d` cũng chờ Agent 0 chốt DONE.
 MÁY (sim)     : `size_of::<Machine<StaticStore, TestObserver>>()` = **179.824** B trên `main` `0f5acc9f`/`3a6dbb8` (đo trực tiếp 2026-12-01: `vifast-core` **197/197 PASS**, `footprint` **6/6 PASS**)
                 (`parts=30`, `Cap=32`, `caps[512]=16384`, `Meta=48`, `vm=7400` [`mappings=1024`, `flushes=256`,
                 `untypeds=992`, `obj_meta=5128`], `scalars=311`, `padding=1`, `MachineNoop=166560`, `TestObserver=13264`)
