@@ -8,49 +8,56 @@ Khối dưới là **nguồn trạng thái hiện tại duy nhất**: lead và s
 Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đổi định dạng hai dòng mốc.
 
 ```
-=== KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-01 08:15 JST / 2026-11-30 23:15 UTC (Agent 0 D2-267: chốt W8f DONE 47/58 = 81,0 %, đóng trọn 5 nút chặn B1/B4/B2-B3/B6/B7 & tách chuẩn KT-417i [READY] → KT-417j → KT-417k) ===
-HEAD          : **`37c1e40e`** (`origin/main`; **cây mã `fb9ba7a0`** = merge `KT-417i`). **T2 PASS `84/84 failed=0`**
-                trên `main` @`37c1e40e` (764,3 s, 00:54:45–01:07:43 UTC) ⇒ `KT-417i` **DONE**, Đại tu **48/58 = 82,8 %**.
-                Trước: `ec10c46d` (W8f) T2 84/84; `f55cbef4` (W8d/e) 84/84.
-
-PUSH          : `origin/main` = đồng bộ ngay sau commit `D2-267`.
-KẾ HOẠCH      : **DUY NHẤT [`KE-HOACH-KIEN-TRUC.md`](../../KE-HOACH-KIEN-TRUC.md)** (`D2-259`..`D2-267`,
-                **58 task ≤ 3 h** trong dải `KT-400..KT-424`, 4 Chặng — **0 chờ duyệt**).
-                Agent 0 `D2-267` đã: (1) chốt **`KT-417h`** & **`KT-418d`** = **`DONE`** (**47/58 = 81,0 %** Đại tu,
-                Chặng 2 **24/27 DONE**, **nút thắt #11 hoàn tất 100 %**); (2) đóng sạch 5 nút chặn `KT-417i`:
-                **B1** chọn `SyscallEnv::arch_vm() -> Option<&mut dyn ArchVmOps>` (default `None`, 0 sửa `dispatch`/19 impl),
-                **B4** duyệt `add_boot_{frame,vspace}` dùng `Meta{untyped: None}` + `VmObjMeta` thật (**0 khe Untyped thêm**,
-                `root_pa`/`pa` căn trang fail-closed), **B2/B3** dùng 1 danh tính `ObjId`/`CapId` core bỏ `foreign_key`,
-                **B6** duyệt cập nhật có bảng before/after dòng `ktest.sh:616/626/681` (giữ cứng `608`), **B7** chốt phạm vi
-                `v2/kernel/` (`static mut MACHINE` chỉ xoá `obj.rs:94`); (3) tách chuẩn regex `^KT-[0-9]+[a-z]?$` thành
-                **`KT-417i` (`READY` NGAY)** → **`KT-417j`** → **`KT-417k`** (phụ thuộc `KT-419`/`KT-420c` → `KT-417k`).
-CỔNG          : **T2 PASS 84/84 @`ec10c46d` trên `main`** (mới nhất, 774,9 s — gồm `x86_64 -cpu max` 50/50 SMEP+SMAP).
-                Trước: `f55cbef4` 84/84 (W8d/e), `d04f3c9f` 84/84 (W8c), `09e69e4a` 83/83; `f5f39f6d` 81/81.
-KIẾN TRÚC     : (1) 1 Cây Cap/MDB: `KT-417..417h` **DONE** → **`KT-417i` (`READY`)** → `KT-417j` → `KT-417k` (3 bước cắt đổi);
+=== KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-01 09:42 JST / 2026-12-01 00:42 UTC (Agent 0 D2-268: thẩm định KT-417i @fb9ba7a0 [T1 PASS chờ T2 01:00 UTC] & tinh chỉnh 0 split-brain KT-417j → KT-417k → KT-417l) ===
+HEAD          : `37c1e40` (`origin/main` — cây mã `KT-417i` là `fb9ba7a0`, **đã kiểm T1 PASS `85/69/16/0`, chờ T2 Cao điểm 1 `01:00 UTC`**; cây mã T2 gần nhất là `ec10c46d` `84/84`) + commit `D2-268` của Agent 0.
+                **`KT-417i` đạt thẩm định mã nguồn**: `vifast-core` **170/170 PASS** (+14 ca mới), mọi tệp `< 1.500` LOC,
+                pin `179.824 B` không đổi, 0 đụng call-site; giữ `READY` chờ T2 `main` theo `AGENTS.md` §6.1.
+PUSH          : `origin/main` = đồng bộ ngay sau commit `D2-268`.
+KẾ HOẠCH      : **DUY NHẤT [`KE-HOACH-KIEN-TRUC.md`](../../KE-HOACH-KIEN-TRUC.md)** (`D2-259`..`D2-268`,
+                **59 task ≤ 3 h** trong dải `KT-400..KT-424`, 4 Chặng — **0 chờ duyệt**).
+                Agent 0 `D2-268` đã: (1) thẩm định `KT-417i` (`fb9ba7a0`: T1 PASS `85/69/16/0`, 170/170 core tests,
+                chờ T2 Cao điểm 1 `01:00 UTC` để chốt `DONE` ⇒ **48/59 = 81,4 %**); (2) **gỡ trước 4 bẫy chết người**
+                cho chuỗi cắt đổi cuối: chống split-brain `user/load` ↔ 7 ktest U-mode, cài `KernelRootArchVm` chống
+                fault `satp`/physmap, chuyển `resolve_addr`/`classify_u_fault` walk trực tiếp từ CSR `satp` (chống
+                self-deadlock `IrqMcsLock`), và nối đủ `CNode.Revoke` (`invoke.rs:1005` → `revoke_with_vm`);
+                (3) tinh chỉnh ranh giới 0 split-brain thành 3 bước ≤ 3 h: **`KT-417j`** (lõi + `a64`/`x64` 100 % +
+                `KernelRootArchVm` + `resolve_addr`/`trap` + 5 ktest độc lập) → **`KT-417k`** (cắt đổi nguyên tử toàn bộ
+                U-mode `rv` + 7 ktest U-mode + B6, `aobj::machine()` `78→0`) → **`KT-417l`** (phá dỡ động cơ cũ +
+                `git rm core_foreign.rs` + B7 = 0, khép **100 % Chặng 2**!). Phụ thuộc `KT-419`/`KT-420c` → `KT-417l`.
+CỔNG          : **T1 PASS 85/69/16/0 @`fb9ba7a0` (`KT-417i`, chờ T2 `01:00 UTC`)**; **T2 PASS 84/84 @`ec10c46d`**
+                (774,9 s — gồm `x86_64 -cpu max` 50/50 SMEP+SMAP). Trước: `f55cbef4` 84/84, `d04f3c9f` 84/84, `09e69e4a` 83/83.
+KIẾN TRÚC     : (1) 1 Cây Cap/MDB: `KT-417..417h` **DONE** → **`KT-417i` (`READY`, T1 PASS chờ T2)** → `KT-417j` → `KT-417k` → `KT-417l`;
                 (2) Lõi Kép DONE (`StaticStore` 179.824 B + `UntypedStore` 621.696 B); (3) User Space `KT-420/420b` DONE
                 (`boot_abi=2` 3 trường 6 B + Ratchet Sunset `EP_NAMES ≤ 17`) → `KT-420c`; (4) Hardening & Audit cổng
                 (`KT-418..418d`, `KT-408f/408g`): **ĐÓNG 100 %** (`HARDENING_REQUIRE_FULL=1`, `soak-x86_64 -cpu max 600/600`!).
-TASK          : **400 task** — **DONE (390 task)** / **1 READY** [`KT-417j`] / **9 BLOCKED** thuần DAG
-                (Đại tu: **48/58 = 82,8 % DONE**, Chặng 2: **25/27 DONE**; `KT-417i` đã `T2 PASS` @`37c1e40e`,
-                chờ Agent 0 lật `QUEUE`).
-
-ĐANG CHẠY    : (không). **Cao điểm 1 (01:00–04:00 UTC, 0 token LLM)**: làm mới heavy trên cây mã `fb9ba7a0`
-                (`KT-417i` additive vào `vifast-core`: L1-full 400k → Miri → mutants; soak dùng lại §6.3 nếu cây
-                không đổi). **Thấp điểm chính (`10:00–01:00 UTC`)**: mở **`KT-417j`** (3 h, PRE-APPROVED: nối
-                `arch_vm` vào `invoke_vm.rs`, Frame boot 5 nhánh `vm_map`, boot 3 arch, bỏ `foreign_key`, 23 điểm
-                `aobj::machine()` đường sản phẩm) → **`KT-417k`** (66 điểm ktest + xoá engine thứ hai + 4 grep = 0)
-                → `W8h` (`KT-419`) → `W8i` (`KT-419b`) → `W8j` (`KT-420c`).
-
-MÁY (sim)     : `size_of::<Machine<StaticStore, TestObserver>>()` = **179.824** B trên `main` `8cb9b88`/`ec10c46d`
+TASK          : **401 task** — **DONE (389 task)** / **1 READY** / **11 BLOCKED** (Đại tu: **47/59 DONE**, **48/59 = 81,4 %** sau T2 `01:00 UTC`, **0 chờ duyệt**).
+                **`READY` (đã merge `fb9ba7a0` + T1 PASS, CHỜ T2 Cao điểm 1 `01:00 UTC`)**:
+                · **`KT-417i`** (W8g-1 — API `vm/compat.rs` + `SyscallEnv::arch_vm` + `vm/boot.rs` `add_boot_{frame,vspace}` + `vspace_root_and_asid_by_obj`)
+                **`BLOCKED` thuần theo DAG (11)**: `KT-417j` (W8g-2, PRE-APPROVED), `KT-417k` (W8g-3, PRE-APPROVED),
+                `KT-417l` (W8g-4, PRE-APPROVED, khép 100 % Chặng 2!), `KT-419` (W8h), `KT-419b` (W8i), `KT-420c` (W8j),
+                `KT-421`, `KT-422`, `KT-423`, `KT-423b`, `KT-424`.
+ĐANG CHẠY    : (không — **LỆNH HÀNH ĐỘNG NGAY cho Lead theo lịch `D2-256`, đang sát biên `00:50 UTC` Thứ 3**):
+                1. **Cao điểm 1 (`01:00–04:00 UTC` Thứ 3, giá `2×`, 0 token LLM — SẮP BẮT ĐẦU)**: `git pull --ff-only`,
+                   chạy **T2 `gate --fast` trên `main`** (`fb9ba7a0` / post-`D2-268`) chứng nhận `KT-417i` = `DONE`
+                   (**48/59 = 81,4 %**; không chạy lại soak/L1-full/Miri ở bước additive này, dồn sau `KT-417l` §6.3).
+                   **Cấm mở sub-agent trong `01:00–04:00 UTC`.**
+                2. **Khe thấp điểm trưa (`04:00–06:00 UTC`, 2 h giá `0,5×`, dừng mở mới `05:50 UTC`)**: mở ngay **`KT-417j`**
+                   (W8g-2, 0 split-brain: `invoke_vm.rs` 6 phép gồm `CNode.Revoke` + `&mut dyn ArchVmOps` + 5 nhánh `vm_map`
+                   Frame boot + 100 % `a64`/`x64` `add_boot_*` + `KernelRootArchVm` + `resolve_addr`/`trap` qua `satp` +
+                   5 ktest độc lập `rv`) → T1 PASS → **Cao điểm 2 (`06:00–10:00 UTC`)** merge + T2 `main`.
+                3. **Thấp điểm chính (`10:00–01:00 UTC +1`, 15 h giá `0,5×`)**: chạy liền mạch **`KT-417k`** (cắt đổi
+                   nguyên tử U-mode `rv` + 7 ktest U-mode + B6, `aobj::machine()` `78→0`) → T2 → **`KT-417l`** (xoá động
+                   cơ cũ + `git rm core_foreign.rs` + B7 = 0, khép **100 % Chặng 2**! T2 + `L1-medium` 40k + Miri) →
+                   **`W8h` (`KT-419`)** → **`W8i` (`KT-419b`)** → **`W8j` (`KT-420c`)**.
+MÁY (sim)     : `size_of::<Machine<StaticStore, TestObserver>>()` = **179.824** B trên `main` `37c1e40`/`fb9ba7a0`
                 (`parts=30`, `Cap=32`, `caps[512]=16384`, `Meta=48`, `vm=7400` [`mappings=1024`, `flushes=256`,
                 `untypeds=992`, `obj_meta=5128`], `scalars=311`, `padding=1`, `MachineNoop=166560`, `TestObserver=13264`,
-                đo trực tiếp 2026-11-30 trên `8cb9b88`: `footprint` 6/6, `kt417h_tests` 4/4 PASS)
+                đo trực tiếp 2026-12-01 trên `37c1e40`: `vifast-core` 170/170 PASS)
                 / trần KT-312 **184.832** (dư **5.008**) / pin D2-84 **196.608** (dư **16.784**) / General `VmTables`
                 **29.064** ≤ **32.768**, `UntypedStore` **621.696** ≤ **655.360**.
-CHẠY NẶNG     : **Trên cây mã `ec10c46d` — ĐỦ bộ §6.3**: T2 `main` PASS **84/84** (774,9 s, gồm `x86_64 -cpu max`
-                50/50 SMEP+SMAP); L1-medium 10k PASS (164 s); L1-full 400k PASS (1399 s); `mutants --all` **36/36 KILLED**
-                (110 phút); **Miri PASS 7493 s** @`5573b8bd` (`dirty=0`); **soak-aarch64 1000/1000**; **soak-x86_64 600/600**;
-                **soak-x86_64 `-cpu max` 600/600** (lần đầu đo được dưới SMEP+SMAP!).
-                Ảnh: `# build: algo=kt134-v5 inputs=31b2abc6f08fcbae dirty=0`; log trong `JOURNAL/w8f-2026-11-30/`.
+CHẠY NẶNG     : **Trên cây mã `ec10c46d` (trước additive `KT-417i`) — ĐỦ bộ §6.3**: T2 `main` PASS **84/84** (774,9 s,
+                gồm `x86_64 -cpu max` 50/50 SMEP+SMAP); L1-medium 10k PASS; L1-full 400k PASS; `mutants --all` **36/36
+                KILLED**; **Miri PASS 7493 s** (`dirty=0`); **soak-aarch64 1000/1000**; **soak-x86_64 600/600**;
+                **soak-x86_64 `-cpu max` 600/600**. Trên `fb9ba7a0` (`KT-417i`): T1 PASS `85/69/16/0`, T2 xếp `01:00 UTC`.
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===
 ```
