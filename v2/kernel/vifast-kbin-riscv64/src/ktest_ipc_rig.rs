@@ -30,8 +30,9 @@ pub struct Rig {
     /// **KT-314** — TCB đích (được `Resume` từ U-mode) và TCB đích `entry = 0` (ca âm).
     pub tcb_t: ObjId,
     pub tcb_t2: ObjId,
-    /// **KT-320** — object **đại diện** `VSpace` của client trong core (khoá `foreign_key` trỏ
-    /// VSpace **thật** của object layer — D2-83). `TcbData.vspace` sau `Configure(vspace?)` phải
+    /// **KT-320** — object **đại diện** `VSpace` của client trong core (khoá object layer trỏ
+    /// VSpace **thật** — D2-83; đường ấy đã xoá ở `KT-417l`, nay là object thật của core).
+    /// `TcbData.vspace` sau `Configure(vspace?)` phải
     /// **bằng đúng** giá trị này, và `user_run::vspace_applied` phải báo nó đã được tiêu thụ.
     pub vspace_obj: ObjId,
     /// **KT-325** — `VSpace` **thứ hai** (object layer **thật**, root **khác** ảnh đã nạp) +
@@ -118,8 +119,9 @@ pub fn build_rig(
     }
     let cs = m.root_cap(root);
     m.put_cap(root, RIG_CSPACE, cs).expect("rig: cap cspace");
-    // **KT-282** — Frame 4 KiB cho IPC buffer: object layer cấp (D2-83), core giữ **đại diện**
-    // (`add_foreign_object`) + cap gốc; `Tcb.Configure` bind cap đó + VA của buffer.
+    // **KT-282** — Frame 4 KiB cho IPC buffer: **object thật** của core (D2-83 gốc là object
+    // layer + object "đại diện"; `KT-417l` đã xoá đường ấy) + cap gốc; `Tcb.Configure` bind cap
+    // đó + VA của buffer.
     let _ = load_untyped;
     let ipc_buf = {
         let frame_key = mem_bridge::make_key(ipc_frame.0, ipc_frame.1);
@@ -223,8 +225,8 @@ pub fn build_rig(
     // **KT-320** — object **đại diện** `VSpace` của client trong core + cap ở ô `CS_VSPACE` của
     // cspace client (giá trị `MR1` của `Tcb.Configure` tham số `vspace?`).
     //
-    // D2-83: core **không** sở hữu PTE/PA — nó giữ **danh tính** object qua `foreign_key`
-    // (`(object_id << 16) | cap_index` của object layer, cùng khuôn `Frame.Map`), nên
+    // D2-83: core **không** sở hữu PTE/PA — nó giữ **danh tính** object (trước `KT-417l` là khoá
+    // object layer `(object_id << 16) | cap_index`, nay là `ObjId` trên **một** cây), nên
     // `user_run::resolve_vspace` giải ra đúng `(root_pa, asid)` của VSpace **thật** mà loader đã
     // dựng cho client (`LoadedInit::root`/`::asid` chính là `vspace_root_pa`/`vspace_asid`).
     let vspace_obj = {

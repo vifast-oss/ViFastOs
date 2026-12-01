@@ -14,14 +14,14 @@
 //! - trang kernel tĩnh/`.bss` cấp cho user (IPC buffer, stack khởi động),
 //! - vùng **MMIO** (UART/PLIC/virtio) — PA do DTB, **không** do allocator cấp,
 //! - root page table do loader/arch dựng **trước** khi core có Untyped,
-//! - "VSpace giả" của aarch64/x86_64 (`kbin-aarch64/src/coretest.rs:323`, khoá `0x338b_5653`)
-//!   — ngày nay chỉ là **nhãn** qua `add_foreign_object`.
+//! - "VSpace giả" của aarch64/x86_64 (`kbin-aarch64/src/coretest.rs:323`) — ngày nay neo bằng
+//!   [`Machine::add_boot_vspace`].
 //!
-//! `add_foreign_object` (D2-83) giải quyết ca này bằng **nhãn** `key` trong `Meta.offset`, nhưng
-//! object đại diện **không** có `VmObjMeta` thật ⇒ không map/gỡ/walk được bằng động cơ mới và
-//! `check_objmem` **từ chối** (Frame không có `Meta.untyped`). Hai hàm dưới đây là bản **additive**
-//! thay thế cho đúng ca đó: object **thật** trong bảng VM, chỉ khác `retype_vm` ở chỗ **không**
-//! có Untyped nguồn.
+//! Đường cũ (D2-83) giải quyết ca này bằng **nhãn** `key` trong `Meta.offset` của một object "đại
+//! diện", nhưng object đại diện **không** có `VmObjMeta` thật ⇒ không map/gỡ/walk được bằng động
+//! cơ mới và `check_objmem` **từ chối** (Frame không có `Meta.untyped`). Đường ấy đã bị **xoá**
+//! ở `KT-417l` (`D2-269` mục 3); hai hàm dưới đây là bản **additive** thay thế cho đúng ca đó:
+//! object **thật** trong bảng VM, chỉ khác `retype_vm` ở chỗ **không** có Untyped nguồn.
 //!
 //! # Biểu diễn (0 byte thêm, 0 khe Untyped thêm)
 //!

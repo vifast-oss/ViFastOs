@@ -158,12 +158,11 @@ fn rig() -> Rig {
     m.put_cap(c, 1, tcb_cap).expect("cap tcb");
     m.tcb_configure(SlotRef::new(c, 1), Some(SlotRef::new(c, 0)))
         .expect("cspace = c");
-    // Frame 4 KiB — object **đại diện** (D2-83: core không sở hữu PTE/PA; test host không cần
-    // object layer vì `Tcb.Configure` chỉ kiểm **loại** cap + giữ danh tính).
-    let frame_obj = m
-        .add_foreign_object(ObjType::Frame, 0x2900_0000)
-        .expect("frame đại diện");
-    let frame_cap = m.root_cap(frame_obj);
+    // Frame 4 KiB — **object boot thật** (`KT-417l`, `D2-269` mục 3): `add_boot_frame` neo một
+    // trang thật ngoài mọi Untyped vào **một** cây cap/MDB (thay object "đại diện" của đường
+    // module bridge object "đại diện" đã xoá). `Tcb.Configure` chỉ kiểm **loại** cap + giữ
+    // danh tính.
+    let frame_cap = m.add_boot_frame(0x2900_0000, 12).expect("frame boot");
     m.put_cap(c, 2, frame_cap).expect("cap frame");
     // Cap TCB **chỉ đọc**: Mint bản sao quyền `RIGHT_READ` vào slot 11 (ca quyền âm).
     m.mint(SlotRef::new(c, 1), SlotRef::new(c, 11), RIGHT_READ, None)
@@ -183,13 +182,12 @@ fn rig() -> Rig {
         .retype(SlotRef::new(c, 10), ObjType::Endpoint, 0, 0)
         .expect("retype endpoint 2");
     m.put_cap(c, 14, ep2_cap).expect("cap endpoint 2");
-    // **KT-320** — cap `VSpace` (object **đại diện** của object layer, D2-83) cho `vspace?`
-    // đường xanh; slot 2 (`Frame`) là ca âm "vspace không phải VSpace".
-    let vspace_obj = m
-        .add_foreign_object(ObjType::VSpace, 0x3200_0000)
-        .expect("vspace đại diện");
-    let vspace_cap = m.root_cap(vspace_obj);
+    // **KT-320** — cap `VSpace` cho `vspace?` đường xanh; slot 2 (`Frame`) là ca âm "vspace không
+    // phải VSpace". **`KT-417l`** — `add_boot_vspace` dựng VSpace có root PageTable **thật**
+    // (root `0x3200_0000`, ASID 5) trên **một** cây cap/MDB (D2-269 mục 3).
+    let vspace_cap = m.add_boot_vspace(0x3200_0000, 5).expect("vspace boot");
     m.put_cap(c, 15, vspace_cap).expect("cap vspace");
+    let vspace_obj = m.cap_obj(vspace_cap).expect("obj vspace");
     // **KT-311** — priority/mcp ban đầu (3/10) để `priority?` có dải thật để kiểm: 4..10 hợp lệ,
     // 11 vượt `mcp` ⇒ `InvalidArgument`.
     m.tcb_set_priority(SlotRef::new(c, 1), 3, 10)

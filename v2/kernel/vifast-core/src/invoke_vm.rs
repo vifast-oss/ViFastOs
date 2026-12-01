@@ -44,6 +44,22 @@ use super::{
     DENIED, MAP, METHOD_MAP, METHOD_RETYPE, METHOD_UNMAP, RETYPE, UNMAP,
 };
 
+/// **F1** (`KT-417l`, `D2-269`) — mã **nội bộ** không rò ra ABI.
+///
+/// Động cơ trên một cây trả [`KError`] **thẳng** (không còn bảng `ObjError::abi_code()` của động
+/// cơ đã xoá), nên cửa ABI phải chiếu y như bảng `ObjError::to_abi_code_for_invoke()` cũ: lỗi
+/// *bộ nhớ/trạng thái nội bộ* — `RangeError` (PTE đọc/ghi hỏng, PA ngoài dải arch) và
+/// `IllegalOperation` (Frame/VSpace mất PA dù cap hợp lệ) — ⇒ `NotSupported` 18. Chúng **không**
+/// có trong `errors` của `Frame.*`/`PageTable.*`/`Untyped.Retype` nên rò ra U-mode là vi phạm
+/// `spec/abi.toml` (G5 bắt được). Mọi mã khác đi **1-1**.
+fn vm_abi_code(e: KError) -> u64 {
+    match e {
+        KError::RangeError => KError::NotSupported.id() as u64,
+        KError::IllegalOperation => KError::NotSupported.id() as u64,
+        other => other.id() as u64,
+    }
+}
+
 /// Cửa vào của nhánh "có động cơ VM" — trả `None` ⇔ `(ty, method)` **không** thuộc sáu phép VM,
 /// để [`crate::invoke::dispatch`] đi tiếp đường cũ (Tcb/CNode khác/…).
 ///
@@ -173,7 +189,7 @@ fn retype(
                 // Slot đích đã kiểm rỗng trước khi cấp ⇒ vi phạm bất biến nội bộ; rollback đủ để
                 // không để lại object mồ côi (cùng nguyên tắc L2 của đường cũ).
                 let _ = m.revoke_cap_with_vm(&mut arch, cap);
-                Err(e.id() as u64)
+                Err(vm_abi_code(e))
             }
         },
         Err(e) => Err(e.id() as u64),
@@ -198,7 +214,7 @@ fn map(
     let vs = cptr_cap(m, tcb, args[0], ObjType::VSpace, true)?;
     let flags = flags_of(args[2])?;
     m.vm_map(&mut arch, vs, args[1], cap, flags)
-        .map_err(|e| e.id() as u64)?;
+        .map_err(vm_abi_code)?;
     drain(m, arch);
     bump(&MAP);
     bump(&ALLOWED);
@@ -220,16 +236,15 @@ fn unmap(
     // **M1** — mapping tại `va` phải thuộc **đúng** cap Frame này (so PA thật, một nguồn:
     // `vm_frame_pa`/`frame_pa`), nếu không ai có một cap Frame bất kỳ + cap VSpace cũng gỡ được
     // mapping của Frame khác.
-    let walk = m.vm_walk(&arch, vs, args[1]).map_err(|e| e.id() as u64)?;
+    let walk = m.vm_walk(&arch, vs, args[1]).map_err(vm_abi_code)?;
     if !walk.valid || !walk.leaf {
         return Err(KError::NotMapped.id() as u64);
     }
-    let frame_pa = m.frame_pa(cap).map_err(|e| e.id() as u64)?;
+    let frame_pa = m.frame_pa(cap).map_err(vm_abi_code)?;
     if walk.phys != frame_pa {
         return Err(KError::InvalidCapability.id() as u64);
     }
-    m.vm_unmap(&mut arch, vs, args[1])
-        .map_err(|e| e.id() as u64)?;
+    m.vm_unmap(&mut arch, vs, args[1]).map_err(vm_abi_code)?;
     drain(m, arch);
     bump(&UNMAP);
     bump(&ALLOWED);
@@ -255,7 +270,7 @@ fn pt_map(
     let frame = cptr_cap(m, tcb, args[2], ObjType::Frame, true)?;
     let flags = flags_of(args[3])?;
     m.vm_pt_map(&mut arch, cap, vs, args[1], frame, flags)
-        .map_err(|e| e.id() as u64)?;
+        .map_err(vm_abi_code)?;
     drain(m, arch);
     bump(&MAP);
     bump(&ALLOWED);
@@ -275,7 +290,7 @@ fn pt_unmap(
     }
     let vs = cptr_cap(m, tcb, args[0], ObjType::VSpace, true)?;
     m.vm_pt_unmap(&mut arch, cap, vs, args[1])
-        .map_err(|e| e.id() as u64)?;
+        .map_err(vm_abi_code)?;
     drain(m, arch);
     bump(&UNMAP);
     bump(&ALLOWED);
@@ -312,7 +327,7 @@ fn revoke(
     };
     let deleted = m
         .revoke_with_vm(&mut arch, c.obj, slot)
-        .map_err(|e| e.id() as u64)?;
+        .map_err(vm_abi_code)?;
     drain(m, arch);
     bump(&CNODE_REVOKED);
     bump(&ALLOWED);

@@ -75,8 +75,8 @@ const SLOT_CSPACE: usize = 3;
 const SLOT_EP_REPLY: usize = 4;
 const SLOT_EP_PS: usize = 5;
 const SLOT_EP_EVENTS: usize = 8;
-/// Cap `Frame` **boot** của trang IPC buffer (`add_boot_frame`, `KT-417j` — thay
-/// `add_foreign_object` của D2-83).
+/// Cap `Frame` **boot** của trang IPC buffer (`add_boot_frame`, `KT-417j` — thay object "đại
+/// diện" của D2-83, đã xoá cùng động cơ thứ hai ở `KT-417l`).
 const SLOT_FRAME: usize = 11;
 /// Cap `Tcb` của shell/procsrv (kernel giữ; U-mode không dùng).
 const SLOT_TCB_SHELL: usize = 12;

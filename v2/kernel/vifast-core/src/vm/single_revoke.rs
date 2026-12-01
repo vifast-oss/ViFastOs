@@ -564,8 +564,8 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     }
 
     /// `(root_pa, asid)` của **VSpace** có danh tính object `obj` — cửa hẹp cho đường sản phẩm
-    /// chỉ có [`ObjId`] trong tay (`KT-417j`: `resolve_vspace` của `user_run.rs` sẽ bỏ
-    /// `foreign_key` và gọi thẳng hàm này trên `Machine` duy nhất).
+    /// chỉ có [`ObjId`] trong tay (`KT-417j`: `resolve_vspace` của `user_run.rs` bỏ khoá object
+    /// layer và gọi thẳng hàm này trên `Machine` duy nhất).
     ///
     /// **`KT-417i`** (`D2-267` mục 2) — **additive**: không thay [`Self::vm_vspace_of_cap`]
     /// (đường có `CapId`) mà chỉ bắc cầu `ObjId` → `(root_pa, asid)` trên **cùng** một nguồn
@@ -658,11 +658,11 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     }
 
     /// `(pa, size_bits)` của **Frame** có danh tính object `obj` — cửa hẹp cho đường sản phẩm chỉ
-    /// có [`ObjId`] trong tay (`KT-417k`: `mem_bridge::resolve` thay `foreign_key`).
+    /// có [`ObjId`] trong tay (`KT-417k`: `mem_bridge::resolve` thay khoá object layer).
     ///
     /// **`KT-417k`** — **additive** (khuôn [`Self::vspace_root_and_asid_by_obj`] của `KT-417i`):
     /// đọc **cùng** `Meta`/`VmObjMeta` mà `frame_pa` của đường `CapId` đọc, nên **không** có bảng
-    /// danh tính thứ hai (0 `foreign_key` mới).
+    /// danh tính thứ hai (0 khoá object layer mới).
     ///
     /// # Fail-closed
     /// `obj == 0`, ngoài biên, đã chết, sai kiểu ⇒ [`KError::WrongObjectType`]; Frame sống nhưng
@@ -1340,6 +1340,11 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         if installed == LeafInstall::Already {
             return Ok(());
         }
+        // **`KT-417l`** — `pt` có thể **đã** là bảng lá của mapping **khác** trong VSpace này (lần
+        // `Map` trước thành công). Khi đó **không** được xoá `owner`: `revoke(pt)` sẽ trả nhầm
+        // thành công trong lúc PTE còn trỏ vào bảng ⇒ PTE treo (mất `HasChildren`).
+        let pt_pa = self.vm_obj_pa(pt_idx);
+        let still_linked = self.vm_pt_has_live_mapping(arch, root_pa, pt_pa, vs_idx);
         match installed {
             LeafInstall::Linked => {
                 let indices = walk_shape(_va).indices();
@@ -1359,7 +1364,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             }
             LeafInstall::Already => return Ok(()),
         }
-        if self.vmo_alive(pt_idx) && self.vm_a3(pt_idx).owner == vs_idx {
+        if !still_linked && self.vmo_alive(pt_idx) && self.vm_a3(pt_idx).owner == vs_idx {
             let mut a3 = self.vm_a3(pt_idx);
             a3.owner = VS_NONE;
             self.vm.vm_set_meta(pt_idx, a3);
@@ -1404,7 +1409,8 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             // **`KT-417i` (B4)** — `vm_frame_pa` phủ **cả** Frame của Untyped **và** Frame boot
             // ⇒ luật chồng PA toàn cục là một (không cấp trùng giữa hai nguồn).
             //
-            // **Giữ nguyên ngữ nghĩa cũ** với object **đại diện** (`add_foreign_object`, D2-83):
+            // **Giữ nguyên ngữ nghĩa cũ** với object **đại diện** (đường D2-83, đã xoá ở
+            // `KT-417l`):
             // chúng là `Frame` nhưng **không** có `VmObjMeta` (`size_bits = 0`, `Meta.offset` =
             // khoá object-layer chứ **không** phải PA) ⇒ bỏ qua, đúng như trước bản vá (chỉ Frame
             // có `size_bits` hợp lệ mới tham gia luật chồng lấn PA).
