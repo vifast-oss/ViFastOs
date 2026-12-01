@@ -175,6 +175,10 @@ pub extern "C" fn rust_main() -> ! {
     // thật** (Retype→Configure→Suspend/Resume→revoke) để soak 1.000 boot kiểm core trên kernel
     // sản phẩm, không chỉ trên ảnh test.
     let smoke = vifast_plat_riscv64::core_bridge::boot_smoke(core.untyped);
+    // **`KT-417k-b`** — kỳ vọng **suy ra từ cấu hình obj** (không hằng số): với `U0`/`U1` của
+    // object layer + Untyped core + root cap CNode của `boot_smoke` ⇒ `untypeds + 2` (= 4).
+    // Xem `ObjReport::expected_boot_caps` cho danh sách từng cap.
+    let caps_expected = vifast_plat_riscv64::obj::expected_boot_caps().unwrap_or(usize::MAX);
     let fp = core.footprint;
     let mut fp_sum = 0usize;
     for i in 0..vifast_core::FOOTPRINT_PARTS {
@@ -185,7 +189,7 @@ pub extern "C" fn rust_main() -> ! {
         let mut w = PlatformWriter(&PLATFORM);
         let _ = writeln!(
             w,
-            "# core: product addr=0x{:x} bytes={} pin={} image_cap={} untyped={} retype={} configure={} suspend={} resume={} state_ready={} objects={} caps={} used={} check_caps={} check_bytes={} check_all_bytes={} check_sched={} footprint_ok={}",
+            "# core: product addr=0x{:x} bytes={} pin={} image_cap={} untyped={} retype={} configure={} suspend={} resume={} state_ready={} objects={} caps={} caps_expected={} used={} check_caps={} check_bytes={} check_all_bytes={} check_sched={} footprint_ok={}",
             core.addr,
             core.static_bytes,
             core.pin,
@@ -198,6 +202,7 @@ pub extern "C" fn rust_main() -> ! {
             smoke.state_ready as u8,
             smoke.objects,
             smoke.caps,
+            caps_expected,
             smoke.used,
             core.check_caps as u8,
             core.check_bytes as u8,
@@ -215,7 +220,7 @@ pub extern "C" fn rust_main() -> ! {
         && smoke.state_ready
         && smoke.checks
         && smoke.used == 0
-        && smoke.caps == 1;
+        && smoke.caps == caps_expected;
     if !core_ok {
         PLATFORM.put_str("PANIC: core init product\n");
         PLATFORM.halt(1)

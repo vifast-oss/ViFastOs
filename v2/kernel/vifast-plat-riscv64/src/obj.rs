@@ -77,6 +77,24 @@ pub struct ObjReport {
 }
 
 impl ObjReport {
+    /// **`KT-417k-b`** — số cap **nền** mà ảnh sản phẩm phải thấy sau `core_bridge::init` +
+    /// `obj::init()` + `core_bridge::boot_smoke()` (D2-268/269/270: object layer và core là
+    /// **một** cây `Machine`, nên mọi root cap đều nằm chung một bảng đếm):
+    ///
+    /// 1. `core_bridge::init` dựng **1** Untyped VM cho core (arena `core_bridge::arena_base()`)
+    ///    ⇒ **1** root cap;
+    /// 2. `obj::init()` dựng [`Self::untypeds`] Untyped VM của object layer (`U0`, `U1`) ⇒
+    ///    **`untypeds`** root cap;
+    /// 3. `core_bridge::boot_smoke` dựng CNode 16 ô và **giữ** root cap của CNode đó tới hết
+    ///    smoke (nó chỉ `delete` cap `Tcb` và `revoke` ô 0) ⇒ **1** root cap.
+    ///
+    /// Tổng = `untypeds + 2` (ảnh sản phẩm `U0`/`U1`: 2 + 2 = **4**). Trước `KT-417k` object
+    /// layer và core là **hai** engine (hai bảng cap), smoke chỉ thấy **1** cap của riêng core —
+    /// vì vậy hằng `caps == 1` cũ không còn đúng và **không** phải lỗi VM.
+    pub fn expected_boot_caps(&self) -> usize {
+        1 + self.untypeds + 1
+    }
+
     /// Giá trị rỗng — ô `static` của báo cáo trước lần `init` đầu.
     const EMPTY: Self = Self {
         arena_base: 0,
@@ -234,6 +252,15 @@ fn cached_report() -> Option<ObjReport> {
     // SAFETY: cờ Acquire ở trên bảo đảm `REPORT` đã được ghi trọn (Release sau khi ghi); `ObjReport`
     // là `Copy` thuần số nên đọc một lần không tạo tham chiếu `&mut`.
     Some(unsafe { *core::ptr::addr_of!(REPORT) })
+}
+
+/// **`KT-417k-b`** — số cap **nền** ảnh sản phẩm phải thấy sau `core_bridge::boot_smoke` (đọc từ
+/// báo cáo `obj::init` đã lưu): `untypeds + 2`. Xem [`ObjReport::expected_boot_caps`] cho danh
+/// sách từng cap (1 Untyped core + `untypeds` Untyped object layer + 1 CNode của smoke).
+///
+/// `None` ⇔ `obj::init` chưa chạy: boot product **fail-closed** thay vì so với số đoán.
+pub fn expected_boot_caps() -> Option<usize> {
+    cached_report().map(|report| report.expected_boot_caps())
 }
 
 /// `true` ⇔ `satp` hiện tại đúng root + ASID kernel (dùng sau khi khôi phục `satp`).
