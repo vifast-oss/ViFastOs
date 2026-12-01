@@ -3,6 +3,34 @@
 Người ghi: **Agent 2** dòng OS (Agent 0 đồng bộ bảng phán quyết khi ban hành `D2-*`). Mỗi mục: task, lý do, chặn bởi ai/cái gì, cần gì để mở.
 Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi nhánh**, không thử lần ba.
 
+> **Cập nhật 2026-12-02 05:35 JST — RECON `KT-420e`: CHẶN CỨNG 4/4 khe Untyped; ước 5,0–5,5 h (vượt 2×); 5 câu cần chốt**
+>
+> Brief: [`JOURNAL/pre-recon-w8h-wj/recon-kt420e-2026-12-02.md`](JOURNAL/pre-recon-w8h-wj/recon-kt420e-2026-12-02.md).
+> - **Chặn cứng mới**: `Machine` chỉ có **4 khe Untyped gốc** và ảnh sản phẩm riscv64 **đã dùng 4/4**
+>   (`obj.rs` U0+U1, `core_bridge.rs`, `proc_rt.rs` U2); khe 5 ⇒ `vm_untyped_init` trả `false`.
+>   `pci_ecam` = `add_boot_frame` ⇒ **0 B** ✅; `pci_mmio` = Untyped ⇒ cần khe 5 ⇒ **+~260 B** + tái neo 4 tệp pin;
+>   `ram_untyped` **không thể** là con (giới hạn 4 KiB) ⇒ cần khe 6 hoặc đổi thành boot Frame 2 MiB.
+> - **Ước LOC**: ≈1.300–1.600 dòng ⇒ **5,0–5,5 h, vượt ~2×** ngân sách 2,5 h. Cắt ≤ 2,5 h: **chỉ rv** cấp cap thật;
+>   `pci_mmio` = boot Frame 2 MiB (hoặc nới `UNT` **gộp `419b`**); probe là chương trình boot (0 ảnh ktest mới);
+>   GetAddress 1 dương + 1 âm; pcidrv 6 ca host. Phần a64/x64 ⇒ **`KT-420f` 1–1,5 h**.
+> - **5 câu**: (1) khe Untyped cho `pci_mmio` (a nới 4→5 gộp `419b` / b boot Frame / c additive ~80 LOC);
+>   (2) `ram_untyped` (boot Frame / cap `U2` / nới 6); (3) 5 cap vào ô nào + tiến trình nào + ai đăng ký `vifast-pcidrv`;
+>   (4) `Frame.GetAddress` `RangeError` → chiếu `NotSupported` hay thêm vào spec; có cho PA Frame RAM?
+>   (5) duyệt cắt 2,5 h + tách `KT-420f`, hay nới 420e lên 4–5 h.
+>
+> **Cập nhật 2026-12-02 05:28 JST — RECON `KT-419b` làm mới: khả thi nhưng sát 3 h; 5 câu ABI cần chốt**
+>
+> Brief: [`JOURNAL/pre-recon-w8h-wj/recon-kt419b-2026-12-02.md`](JOURNAL/pre-recon-w8h-wj/recon-kt419b-2026-12-02.md).
+> - **Dấu chân**: `+816 B` ⇒ `Machine 180.928`, `PARTS 31→32`, `scalars` **giữ 311**, dư 3.904 B; **8 tệp pin**
+>   phải tái neo cùng commit (gồm selftest `budget-common` "180.111 bị từ chối" → **180.927**).
+> - **~26 tệp, 1.200–1.400 LOC** ⇒ **3 h sát**; `single_revoke.rs` chỉ còn **43 dòng R1** ⇒ thân teardown **bắt buộc**
+>   ở `core_io.rs`; nếu cần tách **`KT-419b2`** (G5 4 chữ ký + 2 mutant, 0,75 h, 0 chạm `spec`/`vifast-core`).
+> - **6 móc revoke/teardown** đã chỉ đích danh (`revoke_vm_tree`, `revoke_one_with_vm`, `revoke_cap_with_vm`,
+>   `vm_free_frame`, `vm_reset_untyped`, `check_objmem`/`check_ios`).
+> - **5 câu ABI**: (1) `params`/`returns` 4 chữ ký; (2) không có IOMMU ⇒ `NotSupported 18` (fail-closed) hay `Ok`;
+>   (3) 1 `IOSpace` ↔ 1 BDF hay nhiều; (4) `domain` core cấp hay trả qua ABI; (5) cho tái neo 8 tệp pin trong commit
+>   `[KT-419b]` và xác nhận thứ tự `419e` → `419b` (vì `419e` cũng sửa `ktest.sh`).
+>
 > **Cập nhật 2026-12-02 05:20 JST — RECON W9 + `KT-424`: 3 rủi ro P0 cần Agent 0 quyết TRƯỚC khi mở W9**
 >
 > Brief: [`JOURNAL/pre-recon-w8h-wj/recon-w9-424.md`](JOURNAL/pre-recon-w8h-wj/recon-w9-424.md). Tóm:

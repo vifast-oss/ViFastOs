@@ -14,7 +14,7 @@ Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đ�
 > Log máy (`.log`, `meta.txt`) và tên thư mục `nightly-YYYYMMDD-HHMMSS` giữ **UTC** nguyên bản (bằng chứng máy, không đổi).
 > Khung `D2-256`: Cao điểm 1 **10:00–13:00**, khe thấp điểm trưa **13:00–15:00**, Cao điểm 2 **15:00–19:00**,
 > thấp điểm chính **19:00–10:00 (+1)**, biên an toàn **09:50** & **14:50** JST.
-HEAD          : **`b3fbc2c9`** (`origin/main` + **`D2-273`**; **`KT-417l` heavy PASS** [`c54a7fb`: L1-medium 40k `165 s`, `mutants 36/36 KILLED`, Miri `7530 s dirty=0`];
+HEAD          : **`3915da79`** (`origin/main` + **`D2-273`**; **`KT-417l` heavy PASS** [`c54a7fb`: L1-medium 40k `165 s`, `mutants 36/36 KILLED`, Miri `7530 s dirty=0`];
                 **W8h-1 CHỐT T2 PASS `84/84 failed=0` `@cf6c24ed` (`816 s`)**: **`KT-420d`** [vá F1 `DmaRegion` + F3 cổng, `vifast-urt` **43/43 PASS**, T1 `792 s`] &
                 **`KT-419`** [vá 4 lỗi review, `vifast-core` **209/209 PASS**, `Machine 180.112 B` `PARTS=31`, `mut-irq-no-ack` KILLED `14,6 s`, T1 `685 s`,
                 gạch 4b MMIO `UART0` U-mode tách sang **`KT-419e`**] đều đã **CHỐT VÔ ĐIỀU KIỆN `DONE`**!).
