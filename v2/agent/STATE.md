@@ -14,7 +14,7 @@ Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đ�
 > Log máy (`.log`, `meta.txt`) và tên thư mục `nightly-YYYYMMDD-HHMMSS` giữ **UTC** nguyên bản (bằng chứng máy, không đổi).
 > Khung `D2-256`: Cao điểm 1 **10:00–13:00**, khe thấp điểm trưa **13:00–15:00**, Cao điểm 2 **15:00–19:00**,
 > thấp điểm chính **19:00–10:00 (+1)**, biên an toàn **09:50** & **14:50** JST.
-HEAD          : **`7de2fd3`** (`origin/main` + **`D2-273`**; **`KT-417l` heavy PASS** [`c54a7fb`: L1-medium 40k `165 s`, `mutants 36/36 KILLED`, Miri `7530 s dirty=0`];
+HEAD          : **`faacfad6`** (`origin/main` + **`D2-273`**; **`KT-417l` heavy PASS** [`c54a7fb`: L1-medium 40k `165 s`, `mutants 36/36 KILLED`, Miri `7530 s dirty=0`];
                 **W8h-1 CHỐT T2 PASS `84/84 failed=0` `@cf6c24ed` (`816 s`)**: **`KT-420d`** [vá F1 `DmaRegion` + F3 cổng, `vifast-urt` **43/43 PASS**, T1 `792 s`] &
                 **`KT-419`** [vá 4 lỗi review, `vifast-core` **209/209 PASS**, `Machine 180.112 B` `PARTS=31`, `mut-irq-no-ack` KILLED `14,6 s`, T1 `685 s`,
                 gạch 4b MMIO `UART0` U-mode tách sang **`KT-419e`**] đều đã **CHỐT VÔ ĐIỀU KIỆN `DONE`**!).
@@ -38,12 +38,16 @@ TASK          : **415 task** — **DONE (395 task)** / **3 READY** / **17 BLOCKE
                 **`BLOCKED` thuần theo DAG (17)**: `KT-419b` (W8i-1), `KT-419d` (W8i-2),
                 `KT-420e` (W8j-3, phụ thuộc `419d, 419e, 420c, 420d`), `KT-421`/`421b`/`421c`, `KT-422`/`422b`/`422c`,
                 `KT-423`/`423c`/`423d`/`423f`, `KT-423b`/`423g`/`423h`, `KT-424`.
-ĐANG CHẠY    : **`KT-420c` (slot 2, nhánh `task/kt420c` từ `cf6c24ed`)** — `Tcb.Exec` + `invoke_exec.rs` + `rv` thật + `ktest_exec` + `rt::exec_at`.
-                **LỆNH KẾ TIẾP CHO LEAD (`D2-273`, còn ~5 h Thấp điểm `0,5×` tới biên `09:50 JST`)**:
-                1. **Giữ chạy trọn `KT-420c`** (không huỷ ngang; **KHÔNG** mở `KT-419c` hay `KT-419e` song song trong lúc `KT-420c` chạy) → T1 → merge → **T2 `main` trước biên `09:50 JST`** (cấm tạo/xoá worktree trong lúc T2 chạy theo bài học `t-infra-t2-wiring.txt`!).
-                2. **Cao điểm 1 (`10:00–13:00 JST` / `01:00–04:00 UTC`, 0 token LLM)**: chạy **`L1-full 400k`** trên `main` mới nhất (phủ gộp **`KT-417l` + `KT-419` + `KT-420d` + `KT-420c`** trong 1 lần theo §6.3!).
-                3. **Khe thấp điểm trưa (`13:00–15:00 JST`) / Thấp điểm tối (`19:00 JST`)**: `git pull --ff-only` nhận `D2-273` → mở ngay **2 slot song song `KT-419c` (2,5 h) ∥ `KT-419e` (1,5 h)** (**0 % chồng tệp**, triệt tiêu 100 % 1,5 h phát sinh!) → T1 → merge → T2 → tiếp `KT-419b` → `KT-419d` → `KT-420e` → W9!
-                4. **Cao điểm 2 (`15:00–19:00 JST`)**: chạy **`v2 mutants --all`** (37 mục gồm `mut-irq-no-ack`) + T2 gộp lô.
+ĐANG CHẠY    : **`KT-420c` (W8j-1) — luồng duy nhất** (slot 2, `task/kt420c` từ `cf6c24ed`; theo `D2-273` KHÔNG mở
+                `KT-419c`/`KT-419e` song song vì trùng `spec/abi.toml` + `kbin-riscv64`): `Tcb.Exec` (16) → core,
+                `invoke_exec.rs`, riscv64 cài thật (ELF từ PA `elf_frame` dưới `with_kernel_root`, W^X/guard/stack,
+                trả `a1=entry`), a64/x64 `NotSupported 18`, `ktest_exec` TAP, `vifast_rt::exec::exec_at`.
+                **W8h-1 đã CHỐT `DONE`** (`D2-273`, `main @cf6c24ed`/`faacfad6`): `KT-420d` + `KT-419` DONE,
+                T2 **84/84 failed=0** 816 s; review 5 vá đã vào cây (F1 soundness, GetLine biên, hook nguyên tử,
+                Q5 `ObjId` thật, finalise handler); `Machine=180.112 B`, `PARTS=31`, dư **4.720 B** dưới trần KT-312.
+                **`KT-419e` APPROVED (PA a, 1,5 h, READY)**: `suite-irq` + ảnh `ktest-irq` + `v2/user/programs/irq_mmio.rs`
+                (Device Untyped `UART0` → `Frame.Map(device)` → `MmioRegion::read_u8(5)` LSR + ca âm `DEVICE+EXEC ⇒ WxViolation`),
+                chạy song song `KT-419c` ở thấp điểm 13:00–15:00/19:00+ (**0 % chồng tệp**, `KT-420e` phụ thuộc thêm `KT-419e`).
 MÁY (sim)     : `size_of::<Machine<StaticStore, TestObserver>>()` = **180.112** B trên `main` `cf6c24e`/`7de2fd3` (đo trực tiếp 2026-12-01: `vifast-core` **209/209 PASS**, `footprint` **6/6 PASS**, `vifast-urt` **43/43 PASS**)
                 (`parts=31`, `Cap=32`, `caps[512]=16384`, `Meta=48`, `vm=7400` [`mappings=1024`, `flushes=256`,
                 `untypeds=992`, `obj_meta=5128`], **`irqs[16]+free[16]=288`**, `scalars=311`, `padding=1`, `MachineNoop=166848`, `TestObserver=13264`)
