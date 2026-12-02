@@ -20,7 +20,7 @@
 # `build.rs`/`kt347-u1a.sh`/`steps_check.sh`.
 [workspace]
 resolver = "2"
-members = ["runtime", "rt", "programs", "namesrv"]
+members = ["runtime", "rt", "programs", "namesrv", "pcidrv"]
 
 [workspace.package]
 version = "0.1.0"

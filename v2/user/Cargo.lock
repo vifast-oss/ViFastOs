@@ -19,6 +19,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "vifast-pcidrv"
+version = "0.1.0"
+dependencies = [
+ "vifast-abi",
+ "vifast-urt",
+ "vifast-virtio",
+]
+
+[[package]]
 name = "vifast-programs"
 version = "0.1.0"
 dependencies = [

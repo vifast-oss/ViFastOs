@@ -1,14 +1,9 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # **`KT-420e`** (`D2-274` §2, Q3) — `vifast-pcidrv`: thư viện PCI **U-mode** cho W9.
 #
-# Vì sao `[workspace]` **rỗng** ở đây: task này tạo crate **độc lập** để `cargo test -p
-# vifast-pcidrv` chạy được ngay trên nhánh task, **0 chạm** `v2/user/Cargo.toml` (tệp đó thuộc
-# Lead lúc merge — `D2-274` Q3: "Lead đăng ký `\"pcidrv\"` vào `v2/user/Cargo.toml` +
-# `steps_check.sh`"). Lúc merge: **xoá** dòng `[workspace]` dưới, thêm `"pcidrv"` vào
-# `v2/user/Cargo.toml [workspace].members` và nối `cargo test -p vifast-pcidrv` — không sửa gì
-# khác trong crate này.
-[workspace]
-
+# **ĐÃ ĐĂNG KÝ** (`D2-274` Q3, Lead lúc merge): `"pcidrv"` nằm trong `v2/user/Cargo.toml
+# [workspace].members`, và `steps_check.sh` chạy `cargo test -p vifast-pcidrv` (+
+# `--features mmio` với `RUSTFLAGS=--cfg rt_alloc`). Không còn `[workspace]` riêng.
 [package]
 name = "vifast-pcidrv"
 version = "0.1.0"

@@ -87,6 +87,14 @@ step_user_workspace() {
     # trong báo cáo task không có răng ở cổng. Chạy đúng crate, cùng target host.
     CARGO_TARGET_DIR="$target_dir/host" \
         "$CARGO" test --manifest-path "$user_manifest" -p vifast-urt || return 1
+    # **`KT-420e`** — `vifast-pcidrv` (ECAM/BAR/claim/attach/line) là crate U-mode **độc lập** cho
+    # tới khi Lead đăng ký member (`D2-274` Q3). Hai lượt: mặc định (scan ids/class không cần
+    # `MmioRegion`) và `--features mmio` **phải** đi cùng `--cfg rt_alloc` (module `mmio` của shim
+    # chỉ biên dịch khi `any(test, rt_alloc)`), đúng như `kt420e` chạy trên nhánh task.
+    CARGO_TARGET_DIR="$target_dir/host" \
+        "$CARGO" test --manifest-path "$user_manifest" -p vifast-pcidrv || return 1
+    RUSTFLAGS="--cfg rt_alloc" CARGO_TARGET_DIR="$target_dir/host" \
+        "$CARGO" test --manifest-path "$user_manifest" -p vifast-pcidrv --features mmio || return 1
 }
 step_clippy() { "$CARGO" clippy --manifest-path "$MANIFEST" --workspace --all-targets -- -D warnings; }
 # **KT-409 (D2-260 mục 3)** — `clippy -D warnings` cho **workspace kernel** (`v2/kernel/`).
