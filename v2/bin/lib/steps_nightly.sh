@@ -164,6 +164,16 @@ run_nightly_miri() {
     # **KT-30** (K1C-PLAN §5 KT-30 DoD 8): thêm `-p vifast-sync` (MCS lock + Mailbox MPSC; test
     # `kt30_stress` 4 luồng tự gạt bằng `#![cfg(not(miri))]` nên Miri chỉ chạy phần single-thread).
     run_miri_test "vifast-sync (lib + kt30_sync)" -p vifast-sync || return 1
+    # **KT-419b** (`D2-275` duyệt): `core_io`/`invoke_io` nằm dưới `#![forbid(unsafe_code)]`, 0 raw
+    # pointer/alloc/IO, 20 ca host tất định ⇒ đủ điều kiện Miri; nhưng `MANIFEST` là workspace `v2/`
+    # (không chứa `vifast-core`) nên chạy riêng với manifest kernel. Trước `KT-419g` bảng IOVA chưa
+    # từng qua Miri (review W8i F3/F5).
+    if "$CARGO" +nightly miri test --manifest-path "$V2_ROOT/kernel/Cargo.toml" -p vifast-core --lib io419b; then
+        echo "--- Miri vifast-core io419b: OK"
+    else
+        echo "--- Miri vifast-core io419b: FAIL" >&2
+        return 1
+    fi
     t1="$(date +%s)"
     echo "Miri: PASS ($((t1 - t0)) s; không mutation/soak/L1 100k)"
 }
