@@ -151,7 +151,7 @@ QEMU_MIN_MINOR=2
 TIMEOUT_DS=200 # 20 s/boot (D2-72 Q10), đơn vị 0,1 s
 P_NUM=5        # p = 0,5 % = 5/1000 — K5' chốt N = 600 (D2-149) ⇒ n ≥ 3/p = 600 (D2-24)
 P_DEN=1000
-TAP_TESTS=50   # **KT-408e** (D2-263) — khớp `1..50` của ảnh
+TAP_TESTS=45   # **KT-421c** (D2-263) — khớp `1..45` của ảnh sau khi bỏ 5 TAP mạng
                # (`vifast-kbin-x86_64/src/main.rs::TAP_TESTS` = `50 + cfg!(feature = "gpu")` với
                # soak **không** bật `gpu` ⇒ 50) và `EXPECT_TESTS` của `run-x86_64.sh`; số này bị
                # `lib/tap-parity.sh` khoá chéo `soak==run==kbin` nên **không** phải nguồn thứ hai.

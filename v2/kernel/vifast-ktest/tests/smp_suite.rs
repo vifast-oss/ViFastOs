@@ -340,7 +340,7 @@ impl SmpBridge for FakeBridgeX64 {
     }
 }
 
-/// **Ca 6** — profile x64 chạy trên nền tảng giả 4 hart: 0 đỏ, đủ 2 TAP 48..49.
+/// **Ca 6** — profile x64 chạy trên nền tảng giả 4 hart: 0 đỏ, đủ 2 TAP `X64_FIRST_TAP..+1`.
 #[test]
 fn shared_smp_suite_runs_on_fake_platform() {
     let plat = FakePlatform::new();
@@ -351,8 +351,14 @@ fn shared_smp_suite_runs_on_fake_platform() {
         outcome.fails, 0,
         "bộ ca SMP dùng chung phải 0 đỏ trên nền tảng giả; log:\n{out}"
     );
-    assert_eq!(outcome.taps, 2, "đủ 2 TAP (48..49); log:\n{out}");
-    for n in 48..=49u32 {
+    let first = smp_suite::X64_FIRST_TAP;
+    assert_eq!(
+        outcome.taps,
+        2,
+        "đủ 2 TAP ({first}..{}); log:\n{out}",
+        first + 1
+    );
+    for n in first..=first + 1 {
         assert!(
             out.contains(&format!("ok {n} - ")),
             "thiếu TAP {n} trong log:\n{out}"
@@ -360,7 +366,7 @@ fn shared_smp_suite_runs_on_fake_platform() {
     }
 }
 
-/// **Ca 7** — nhãn TAP ổn định + dòng bằng chứng `# core smp:` đúng một lần.
+/// **Ca 7** — nhãn TAP ổn định (số lấy từ `X64_FIRST_TAP`) + dòng bằng chứng `# core smp:` đúng một lần.
 #[test]
 fn shared_smp_suite_tap_labels_are_stable() {
     let plat = FakePlatform::new();
@@ -368,7 +374,11 @@ fn shared_smp_suite_tap_labels_are_stable() {
     let outcome = smp_suite::run_x64(&plat, &bridge, SMP_HARTS);
     let out = plat.take();
     assert_eq!(outcome.taps, 2);
-    for (n, name) in [(48u32, "core smp 4 hart"), (49, "core smp sleep migrate")] {
+    let first = smp_suite::X64_FIRST_TAP;
+    for (n, name) in [
+        (first, "core smp 4 hart"),
+        (first + 1, "core smp sleep migrate"),
+    ] {
         assert!(
             out.contains(&format!("ok {n} - {name}\n")),
             "TAP {n} phải là `ok {n} - {name}`; log:\n{out}"
@@ -417,14 +427,17 @@ fn shared_smp_suite_fails_on_single_hart_machine() {
         "Machine 1 hart phải làm bộ ca SMP đỏ; log:\n{out}"
     );
     assert!(
-        out.contains("not ok 48 - core smp 4 hart"),
+        out.contains(&format!(
+            "not ok {} - core smp 4 hart",
+            smp_suite::X64_FIRST_TAP
+        )),
         "TAP 48 phải đỏ khi chỉ có 1 hart; log:\n{out}"
     );
     let _: ObjId = bridge.untyped;
 }
 
 /// **Ca 10** — **hợp nhất**: hai profile nằm **cùng** một mô-đun, cùng một trait, và **không**
-/// giẫm số TAP của nhau (rv/a64 dùng `first` tham số; x64 cố định 48/49 theo hợp đồng runner).
+/// giẫm số TAP của nhau (rv/a64 dùng `first` tham số; x64 dùng `X64_FIRST_TAP` theo hợp đồng runner).
 #[test]
 fn both_profiles_share_one_module_and_one_bridge() {
     // Cùng một kiểu `SmpBridge` phục vụ cả hai cửa vào (biên dịch = bằng chứng).
@@ -446,9 +459,13 @@ fn both_profiles_share_one_module_and_one_bridge() {
     let b = smp_suite::run_x64(&plat, &x64, SMP_HARTS);
     let out_b = plat.take();
     assert_eq!(b.taps, 2);
-    assert!(out_b.contains("ok 48 - core smp 4 hart\n"), "{out_b}");
+    let first = smp_suite::X64_FIRST_TAP;
     assert!(
-        out_b.contains("ok 49 - core smp sleep migrate\n"),
+        out_b.contains(&format!("ok {first} - core smp 4 hart\n")),
+        "{out_b}"
+    );
+    assert!(
+        out_b.contains(&format!("ok {} - core smp sleep migrate\n", first + 1)),
         "{out_b}"
     );
     // Hai profile **không** phát cùng nhãn TAP.

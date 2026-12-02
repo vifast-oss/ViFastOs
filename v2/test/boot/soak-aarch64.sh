@@ -186,7 +186,7 @@ TIMEOUT_DS=200 # 20 s/boot (D2-72 Q10), đơn vị 0,1 s
 READY_DS=100
 P_NUM=3        # p = 0,3 % = 3/1000 (D2-24)
 P_DEN=1000
-TAP_TESTS=50   # **KT-408e** (D2-263) — khớp `1..50` của ảnh
+TAP_TESTS=43   # **KT-421c** (D2-263) — khớp `1..43` của ảnh sau khi bỏ 7 TAP mạng
                # (`vifast-kbin-aarch64/src/main.rs::TAP_TESTS` = 50) và `EXPECT_TESTS` của
                # `run-aarch64.sh`; số này bị `lib/tap-parity.sh` khoá chéo `soak==run==kbin`
                # nên **không** phải nguồn thứ hai. Lịch sử: **KT-338b** 35 + 6 ca core (36..41);
