@@ -262,12 +262,12 @@ pub fn run(console: &mut Console) -> bool {
             }
         }
     }
-    if !tap(console, 31, "input: device", device_ok) {
+    if !tap(console, 27, "input: device", device_ok) {
         all_ok = false;
     }
     if !device_ok {
         // Plan `1..32` phải đủ dòng: ca "không có bàn phím" in **cả hai** TAP đỏ.
-        tap(console, 32, "input: key", false);
+        tap(console, 28, "input: key", false);
         return false;
     }
     let _ = report;
@@ -319,7 +319,7 @@ pub fn run(console: &mut Console) -> bool {
             a_shift as u8,
         );
     }
-    if !tap(console, 32, "input: key", key_ok) {
+    if !tap(console, 28, "input: key", key_ok) {
         all_ok = false;
     }
 

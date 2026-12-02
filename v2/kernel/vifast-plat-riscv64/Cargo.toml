@@ -40,9 +40,9 @@ vblk = ["block"]
 # KT-73: PCI (dùng lại của KT-72) + virtio-console 2 queue — ảnh `ktest-con`. **KT-342**: nhãn
 # driver **không** còn kéo `ktest`; ảnh test bật `ktest` qua bin (`ktest-con` required-features).
 vcon = []
-# **KT-245** (D2-196): PCI (dùng lại của KT-72) + virtio-net 2 queue + MAC thật — ảnh
-# `ktest-net` **và** (từ **KT-342**) ảnh **sản phẩm** `product-net` (`ping` qua `netsrv` U-mode).
-# Nhãn này **không** kéo `ktest` — đây là mục tiêu của KT-342 (driver không phụ thuộc harness).
+# **`KT-421c`** (D2-271 mục 3) — nhãn `net` chỉ còn bật **module PCI** (`pci.rs`) + leaf BAR của
+# cửa sổ MMIO trong `mmu.rs`; driver `virtio-net`/`tcp` **đã xoá** khỏi crate arch (chuyển sang
+# `v2/user/netsrv/`). Nhãn **không** kéo `ktest`; không còn dep `vifast-net`.
 net = []
 # **KT-255** (D2-200): PCI (dùng lại của KT-72) + virtio-input 1 queue `event` + bảng chuyển mã
 # phím → ASCII — ảnh `ktest-input`. **KT-342**: nhãn driver **không** còn kéo `ktest`.
@@ -98,7 +98,6 @@ vifast-ring = { path = "../../lib/vifast-ring" }
 # **KT-246b** (D2-196): codec mạng **thuần** (Ethernet/ARP/IPv4/ICMP/UDP/DHCP) — `no_std`,
 # `deny(unsafe_code)`, không dependency ngoài (D2-21), 58 test host. Driver `virtio_net` chỉ còn
 # phần MMIO/queue/DMA + chính sách client; **không** còn bản sao codec nào trong kernel.
-vifast-net = { path = "../../lib/vifast-net" }
 
 [lints.rust]
 # **KT-403 r2 (D2-259)** — `#[cfg(feature = "mut-*")]` là **móc đột biến**: `v2/test/mutants.toml`

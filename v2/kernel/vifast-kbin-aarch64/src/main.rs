@@ -95,7 +95,6 @@ mod blk;
 /// **KT-275** (K4' bước 3, D1 trên aarch64): virtio-net + DHCP + ARP + ICMP — TAP 22/23/24/25,
 /// chạy ở `el0_done` **sau** `blk` để số hiệu TAP tuần tự. Tách tệp riêng (luật R1).
 #[cfg(feature = "ktest")]
-mod net;
 /// **KT-418** — cứng hóa `PAN` + ca âm data abort (TAP 50) — chỉ ảnh kiểm (D2-08).
 #[cfg(feature = "ktest")]
 mod pan_probe;
@@ -423,7 +422,7 @@ pub(crate) fn vector_base() -> u64 {
 ///
 /// **KT-412** (`D2-259` mục 6): 46 → **49** (thêm TAP 47..49 của bộ ca SMP dùng chung
 /// `vifast_ktest::smp_suite`).
-pub const TAP_TESTS: usize = 50;
+pub const TAP_TESTS: usize = 43;
 
 /// In một dòng TAP `ok N - <tên>` / `not ok N - <tên>`; trả `ok`.
 ///

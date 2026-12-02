@@ -151,7 +151,7 @@ mod gpu; // KT-337: virtio-gpu 2D (TAP 35) — runner `gpu-x86_64.sh`.
 #[cfg(feature = "ktest")]
 mod lock_report; // KT-336a: khoá MCS bọc IRQ (TAP 34).
 #[cfg(feature = "ktest")]
-mod net; // KT-274: PCI ECAM + virtio-net + ARP (TAP 15..17).
+mod bootchain; // KT-274: PCI ECAM + virtio-net + ARP (TAP 15..17).
 /// **`KT-420f`** — năm cap hạ tầng PCI (ô `35..39`) cho cspace shell: `self_vspace`,
 /// `ram_untyped` (arena thật 16 KiB, cửa sổ PA căn 2 MiB), `irq_ctrl`, `pci_ecam` (**gốc đọc từ
 /// `MCFG` lúc chạy**; `-M pc` ⇒ ô rỗng `0xFFFF` fail-closed), `pci_mmio` (Untyped Device phủ
@@ -196,7 +196,7 @@ pub const HALT_LINE: &str = "# viFastOs x86_64: halt";
 /// sections` (35) + `wx: text write faults` (36); **KT-341** thêm shell CPL3 (44/45) và
 /// **KT-341b** thêm `ps` (46) + `wait`/`kill` qua procsrv (47); **KT-413** thêm SMP của
 /// `vifast-core` (48/49) — tổng **49** (**50** khi bật `gpu`).
-pub const TAP_TESTS: usize = 50 + cfg!(feature = "gpu") as usize;
+pub const TAP_TESTS: usize = 45 + cfg!(feature = "gpu") as usize;
 
 /// `IA32_EFER` mà `_start` bật: `LME` (bit 8) | `NXE` (bit 11).
 ///

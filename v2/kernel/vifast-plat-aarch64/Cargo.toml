@@ -61,7 +61,6 @@ vifast-elf = { path = "../../lib/vifast-elf" }
 # DHCP) — `no_std`, `deny(unsafe_code)`, không dependency ngoài (D2-21), 58 test host. Driver
 # `virtio_net` của crate này chỉ còn phần MMIO/queue/DMA + chính sách client; **không** có bản
 # sao codec nào trong kernel (cùng lý do KT-246b đã de-dup bên riscv64).
-vifast-net = { path = "../../lib/vifast-net" }
 
 [lints.rust]
 # **KT-403 r2 (D2-259)** — `#[cfg(feature = "mut-*")]` là **móc đột biến**: `v2/test/mutants.toml`

@@ -17,7 +17,7 @@
 //! `review/agent0/GOI-ABI-KIEN-TRUC.md` §B.1 #8.)
 //!
 //! **`KT-420b` — `boot_abi = 2`**: chỉ **3** hằng dưới đây còn thuộc **bố cục boot**
-//! (`BootCapLayout`: [`TCB_SLOT_SELF`], [`SLOT_CSPACE`], [`NS_EP`]). 17 `EP_*` **rời** bố cục boot
+//! (`BootCapLayout`: [`TCB_SLOT_SELF`], [`SLOT_CSPACE`], [`NS_EP`]). 11 `EP_*` **rời** bố cục boot
 //! theo PA (a) **Ratchet Sunset** — vẫn giữ ở tệp này làm **bảng nội bộ kernel ↔ userland**, canh
 //! bởi `check-boot-abi.py` với trần `len(EP_NAMES) ≤ 17` (chỉ hạ khi từng dịch vụ rời kernel:
 //! `KT-421` 6 `EP_NET*`, `KT-422` `EP_FS`, `KT-423`…, dọn sạch ở `KT-424`).
@@ -36,7 +36,7 @@ pub const SLOT_SHELL: usize = 1;
 pub const SLOT_CHILD: usize = 2;
 
 // ---------------------------------------------------------------------------------------------
-// **LEGACY (KT-420b)** — 17 `EP_*` dưới đây **KHÔNG còn thuộc** bố cục boot ABI (`boot_abi = 2`,
+// **LEGACY (KT-420b)** — 11 `EP_*` dưới đây **KHÔNG còn thuộc** bố cục boot ABI (`boot_abi = 2`,
 // `BootCapLayout` chỉ có `self_tcb`/`self_cspace`/`ns_ep`). Chúng giữ làm **bảng nội bộ kernel ↔
 // userland** và được `v2/tools/check-boot-abi.py` canh dưới **Ratchet Sunset**:
 // `len(EP_NAMES) ≤ 17` — **cấm tăng**, chỉ hạ khi từng dịch vụ rời kernel (`KT-421` 6 `EP_NET*`,
@@ -220,26 +220,19 @@ pub const ST_ERR: u64 = 2;
 pub const ST_NOFS: u64 = 3;
 
 // ---------------------------------------------------------------------------------------------
-// **KT-342** — ảnh **sản phẩm** chạy **đồng thời** FS + `netsrv` + `exec` (D2-233/D2-243).
-// Không mở ABI mới: ba đường đều đi trên `NB_SEND`/`NB_RECV`/`Call` + Endpoint đã có; thêm
-// endpoint/slot cho **ảnh sản phẩm** (ảnh test giữ nguyên bố cục của nó ở `ktest_netsrv`).
+// **KT-342 / KT-421c** — ảnh **sản phẩm** chạy **đồng thời** FS + `exec` (D2-233/D2-243).
+// Không mở ABI mới: các đường đi trên `NB_SEND`/`NB_RECV`/`Call` + Endpoint đã có.
+//
+// **`KT-421c`** (Ratchet Sunset, `D2-271` mục 3) — **sáu** `EP_NET*` đã **xoá** cùng driver
+// `virtio-net` của kernel: mạng chuyển hẳn sang `netsrv` U-mode (driver thật), endpoint cặp
+// request/reply do **cnode riêng của netsrv** sở hữu (`proc_netsrv::{NETSRV_EP_REQ,NETSRV_EP_REPLY}`
+// trong cspace riêng của tiến trình — không nằm trong bố cục cspace gốc). Hai label `NET_REQ`/
+// `NET_REPLY` cũng đi theo đường cũ (client `socket.vidl` thật thuộc `KT-424b`).
 // ---------------------------------------------------------------------------------------------
 
-/// **KT-342** — `Endpoint` `Ping(ip)` shell → `netsrv` U-mode (ô 9 trống từ KT-65).
-pub const EP_NET: usize = 9;
-/// **KT-342** — `Endpoint` `netsrv` trả lời shell (ô 15 trống).
-pub const EP_NET_REPLY: usize = 15;
-/// **KT-342** — `Endpoint` `netsrv` → dịch vụ mạng của **kernel** (`Call`).
-pub const EP_NET_KERN: usize = 16;
-/// **KT-342** — `Reply` cap của kernel cho `Call` từ `netsrv`.
-pub const EP_NET_KERN_REPLY: usize = 17;
 /// **KT-342** — `Endpoint` `run <path>` shell → kernel (exec kernel-mediated).
 pub const EP_EXEC: usize = 18;
 
-/// **KT-342** — label `Ping(ip)` shell → `netsrv` (hợp đồng nội ảnh, **không** phải ABI).
-pub const NET_REQ: u64 = 0x290;
-/// **KT-342** — label `Reply(code)` `netsrv` → shell.
-pub const NET_REPLY: u64 = 0x292;
 /// **KT-342** — label `Exec(path)` shell → kernel.
 pub const EXEC_REQ: u64 = 0x620;
 /// **KT-342** — label reply lỗi `exec` kernel → shell (thành công thì ảnh shell bị thay).
@@ -263,10 +256,6 @@ pub const EP_MEM: usize = 21;
 pub const EP_LOOP: usize = 22;
 /// **KT-345b** — ô cap `Untyped` 4 KiB riêng cho `loop` (spawn/destroy, `Revoke` sau mỗi vòng).
 pub const LOOP_ARENA: usize = 23;
-/// **KT-345b** — `Endpoint` client thứ hai (`procsrv`) → `netsrv` (ô 26 trống) — 6A đa caller.
-pub const EP_NET_CLIENT: usize = 26;
-/// **KT-345b** — `Endpoint` `netsrv` trả lời client thứ hai (ô 27 trống).
-pub const EP_NET_CLIENT_REPLY: usize = 27;
 /// **KT-345b** — hai ô nháp cho TCB/SchedContext của từng vòng `loop` (xoá sau mỗi vòng).
 pub const LOOP_TCB_SLOT: usize = 24;
 /// **KT-345b** — ô nháp `SchedContext` của từng vòng `loop`.

@@ -2,8 +2,8 @@
 # **KT-404** — `vifast-programs`: các chương trình U-mode của `v2/user/programs/`.
 #
 # Mỗi chương trình một `[[bin]]` trỏ thẳng tệp nguồn hiện có (`path = "<tên>.rs"`) ⇒ **0 dời tệp**.
-# `shell_cmds.rs`/`shell_fs.rs`/`shell_net.rs` **không** phải bin: chúng là `mod` của `shell.rs`
-# (`#[cfg(shell_fs)]`/`#[cfg(shell_net)]`), cargo tự thấy qua `mod` khi lint `shell`.
+# `shell_cmds.rs`/`shell_fs.rs` **không** phải bin: chúng là `mod` của `shell.rs`
+# (`#[cfg(shell_fs)]`), cargo tự thấy qua `mod` khi lint `shell`.
 #
 # Không `src/` ⇒ cargo **không** tự phát hiện bin nào; danh sách dưới đây là **đầy đủ** và là
 # nguồn sự thật duy nhất cho bước `step_user_workspace` của `v2 check`.
@@ -36,10 +36,6 @@ path = "echo.rs"
 [[bin]]
 name = "hello"
 path = "hello.rs"
-
-[[bin]]
-name = "netsrv_prod"
-path = "netsrv_prod.rs"
 
 [[bin]]
 name = "u1a"

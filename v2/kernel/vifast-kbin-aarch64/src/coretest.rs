@@ -745,7 +745,7 @@ pub fn finish(console: &mut Console) -> ! {
     let mut all = true;
     all &= tap(
         console,
-        36,
+        29,
         "core: Machine linked in image, pin + invariants",
         ready()
             && core_bridge::in_image_region(
@@ -756,7 +756,7 @@ pub fn finish(console: &mut Console) -> ! {
     );
     all &= tap(
         console,
-        37,
+        30,
         "core: Tcb.Configure priority from EL0",
         field(&CORE_ERROR, 0) == 0 && facts.priority == PRIORITY_SET,
     );
@@ -771,7 +771,7 @@ pub fn finish(console: &mut Console) -> ! {
     });
     all &= tap(
         console,
-        38,
+        31,
         "ipc: el0 send 8 MR -> endpoint recv (MR4..MR7 buffer)",
         field(&CORE_ERROR, 1) == 0
             && mr_match
@@ -779,7 +779,7 @@ pub fn finish(console: &mut Console) -> ! {
     );
     all &= tap(
         console,
-        39,
+        32,
         "core: Configure rights=3, vspace=14 rollback (no panic)",
         field(&CORE_ERROR, 2) == u64::from(KError::InsufficientRights.id())
             && field(&CORE_ERROR, 3) == u64::from(KError::Busy.id())
@@ -787,7 +787,7 @@ pub fn finish(console: &mut Console) -> ! {
     );
     all &= tap(
         console,
-        40,
+        33,
         "core: Tcb.Suspend(Defer) safe point + Resume entry",
         SWITCHED.load(Ordering::Acquire) == 1
             && SUSPEND_STATE.load(Ordering::Acquire) == state_code(TcbState::Inactive)
@@ -800,7 +800,7 @@ pub fn finish(console: &mut Console) -> ! {
     );
     all &= tap(
         console,
-        41,
+        34,
         "lock: DAIF.I masked in critical section, restored after",
         lock_ok,
     );
@@ -868,7 +868,7 @@ const _: () = assert!(WORDS_IN_REGISTERS == 4);
 const _: () = assert!(TCB_STATE_COUNT == 11);
 /// `TAP_TESTS` phải khớp số TAP mà ảnh phát ra (KT-338b: 35 + 6; KT-339: + 3 ca K5;
 /// **KT-412**: + 3 ca SMP dùng chung ⇒ 49; **KT-418**: + 1 ca `PAN` ⇒ 50).
-const _: () = assert!(TAP_TESTS == 50);
+const _: () = assert!(TAP_TESTS == 43);
 /// Import thuộc về chữ ký `SyscallEnv`/`MessageInfo` — dùng để kiểm biên dịch (không chết).
 const _: fn(u32, u8) -> u64 = |label, len| match MessageInfo::new(label, 0, false, 0, len) {
     Ok(info) => info.pack(),

@@ -234,7 +234,6 @@ vifast-virtio = { path = "../../lib/vifast-virtio" }
 # **KT-341** — ring KT-69 của shell (`Ring`/`conchan`): kernel bơm script bằng **cùng** codec mà
 # `shell.rs` đọc (một định dạng, hai phía) — không chép layout/không codec thứ hai.
 vifast-ring = { path = "../../lib/vifast-ring" }
-vifast-net = { path = "../../lib/vifast-net" }
 
 [lints.rust]
 # **KT-403 r2 (D2-259)** — `#[cfg(feature = "mut-*")]` là **móc đột biến**: `v2/test/mutants.toml`

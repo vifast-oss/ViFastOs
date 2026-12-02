@@ -687,7 +687,7 @@ pub extern "C" fn k5_shell() -> ! {
     );
     let mut all = tap(
         &mut console,
-        42,
+        35,
         "k5: procsrv serves 2 requests from EL0 (svc #0)",
         ok,
     );
@@ -744,7 +744,7 @@ pub extern "C" fn k5_echo() -> ! {
     );
     let mut all = tap(
         &mut console,
-        43,
+        36,
         "k5: shell prompt + help/echo + clean exit from EL0",
         ok,
     );
@@ -842,7 +842,7 @@ pub extern "C" fn k5_finish() -> ! {
     );
     let mut all = tap(
         &mut console,
-        44,
+        37,
         "k5: echo EL0 reads/writes IPC buffer (length + content)",
         ok,
     );

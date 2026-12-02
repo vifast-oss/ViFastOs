@@ -503,25 +503,6 @@ case_red "ev$DEFER_EV" \
     "log ktest-ipc: xoá dòng '# ipc defer: state5=' (evidence bắt buộc của KT-329)" \
     bash "$KTEST" --check-log ktest-ipc "$WORK/log-ipc-no-defer.log" "$SMP"
 
-# --- ca (n): dòng `# netping:` của ảnh KT-306 (NetPing là syscall thật) --------------
-# **KT-306** (D2-219): dòng `# netping: label=0x291 reply=0 rtt_ms=…` do **chính chương trình
-# U-mode** in sau khi syscall `Call` trên `EP_KERN` trả kết quả của **dịch vụ kernel** `NetPing`
-# (`net_svc::NetSvc` — kiểm quyền rồi mới chạm driver). Xoá đúng dòng đó ⇒ runner phải đỏ với
-# token `ev<ordinal>` — chứng minh dòng `# netping:` là evidence **bắt buộc**, không phải trang trí.
-NETSRV_LOG="$(bash "$KTEST" --log-path ktest-netsrv "$SMP" 1)"
-if [ ! -f "$NETSRV_LOG" ]; then
-    echo "# ca (n): chưa có log ktest-netsrv ($NETSRV_LOG) — boot một vòng matrix để lấy"
-    bash "$KTEST" 1 "$SMP" >/dev/null 2>&1 || die "không lấy được log ktest-netsrv"
-fi
-[ -f "$NETSRV_LOG" ] || die "không thấy log ktest-netsrv $NETSRV_LOG"
-NP_EV="$(ev_idx ktest-netsrv "$SMP" '# netping: label=0x291 reply=0 rtt_ms=')"
-[ -n "$NP_EV" ] || die "không tra được ordinal evidence '# netping: label=0x291 reply=0 rtt_ms=' của ktest-netsrv"
-grep -v -F '# netping: label=0x291 reply=0 rtt_ms=' "$NETSRV_LOG" >"$WORK/log-netsrv-no-netping.log"
-mut_diff "$WORK/log-netsrv-no-netping.log" "$NETSRV_LOG" "log ktest-netsrv: xoá dòng '# netping: label=0x291 reply=0 rtt_ms='"
-case_red "ev$NP_EV" \
-    "log ktest-netsrv: xoá dòng '# netping: label=0x291 reply=0 rtt_ms=' (evidence bắt buộc của KT-306)" \
-    bash "$KTEST" --check-log ktest-netsrv "$WORK/log-netsrv-no-netping.log" "$SMP"
-
 # --- ca (p)/(q): hai dòng `# lock:` của ảnh chính (KT-336c) --------------
 # **KT-336c** (D2-243): ảnh `ktest` riscv64 có TAP 70 "khoá MCS bọc `sstatus.SIE`" với hai dòng
 # bằng chứng — `# lock: mcs …` (loại trừ hai ngữ cảnh) và `# lock: irq …` (ngắt bị **hoãn** tới

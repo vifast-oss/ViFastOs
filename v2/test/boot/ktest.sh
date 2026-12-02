@@ -39,70 +39,7 @@
 #                     `Resume` chạy lại (tác vụ đích chạy thật ở `resume_entry`); năm ca âm
 #                     (`Defer` ⇒ 5, arity 0/2 ⇒ 5, `Inactive`/`BlockedOnSend` ⇒ 17, thiếu
 #                     `RIGHT_WRITE` ⇒ 3).
-#   - `ktest-netsrv`: 2 TAP (**KT-281**, D2-210, N1 phần 3) — **net server U-mode**: client U-mode
-#                     `Call` chặn tới server U-mode `netsrv`; server `Recv` `Ping(ip)`, gọi **dịch
-#                     vụ mạng của kernel** bằng syscall `Call` trên `Endpoint` (driver `virtio_net`
-#                     chạy **trong kernel** — server **không** map MMIO, không giữ cap `Frame`/BAR),
-#                     rồi `Send` trên cap `Reply` trả `Reply(rtt)` cho client. Ảnh cần `-netdev
-#                     user,id=n0 -device virtio-net-pci,netdev=n0` (như `ktest-net`); ca âm "không
-#                     thiết bị" (`# netsrv: no device` + `not ok 1`) do `net.sh` chạy **cùng ảnh**.
-#
-# **KT-54 — nguồn sự thật duy nhất là `v2/test/boot/expected.txt`** (mỗi ảnh một dòng
-# `<ảnh> <kế hoạch TAP> <số dòng ok>`): runner **đọc số từ tệp**, không hardcode; `expected.txt` lệch
-# với số TAP mà runner biết tên ⇒ **đỏ** (không cho lệch âm thầm). Ngoài ra runner kiểm:
-#   1. `TAP version 13` đúng 1 lần, dòng kế hoạch `1..N` đúng 1 lần, **thứ tự** version < kế hoạch < ok đầu;
-#   2. dãy `ok` = **1..N liên tục, không trùng, không thiếu** (so cả dãy theo thứ tự) + số dòng ok khớp tệp;
-#   3. không có `not ok` nào;
-#   4. **đúng 1 dòng `PANIC`, đúng mẫu cho phép của ảnh** (ảnh chính: trap lồng; guard: guard page
-#      fault; user: u-mode fault) — PANIC khác mẫu hoặc PANIC thứ hai ⇒ đỏ;
-#   5. mỗi TAP N có **đúng một** dòng `ok N - <tên>` khớp tên trong manifest của runner;
-#   6. mọi dòng `# evidence` bắt buộc của ảnh đều có (ảnh chính **109** mục, guard **5**, user **55**,
-#      proc **32**); KT-66 thêm kiểm **stack syscall per-hart** (`check_stack_lines`: tập hart
-#      0..N-1, `base` phân biệt, `low` trong `[base, top]`, `canary=0`);
-#   8. **KT-55**: mỗi ca conformance in `# conf: scn=N name=… steps=K` và đúng **K** dòng
-#      `# trace: N …` đúng định dạng; ca 24 (2 hart) in `skipped=smp1` trên `-smp 1`;
-#   7. `Platform HART Count` của OpenSBI khớp `-smp` (số hart là **máy ảo** nói, không chỉ kernel tự khai).
-#
-# D2-72 Q2/Q4/Q5/Q10: `-machine virt,aia=none,aclint=on -cpu rv64 -m 128M -smp N`, matrix **1/2/4**
-# cho KT-49, budget riêng cho **mỗi** ảnh test (≤ 262.144 B), timeout 20 s/boot, **chỉ** `kill <pid>`
-# do chính script tạo (AGENTS §9) — không `pkill -f qemu-system`.
-# D2-74: `-icount shift=6` cố định **chỉ** trong runner này (đo định thời tất định); `run.sh`/soak
-# KT-57 giữ dòng D2-72 Q2 không icount.
-#
-# Dùng:
-#   bash v2/test/boot/ktest.sh [NBOOT] [SMP|matrix]     # mặc định 1 boot, 1 hart; `matrix` = 1 2 4
-#     vd: bash v2/test/boot/ktest.sh 50 matrix          # 50 boot × 4 ảnh × smp 1/2/4 = 600 boot
-#   bash v2/test/boot/ktest.sh --check-log <ảnh> <log> [SMP]   # kiểm MỘT log đã có (không build/boot)
-#   bash v2/test/boot/ktest.sh --log-path <ảnh> <SMP> [i]      # in đường dẫn log của runner
-#   bash v2/test/boot/ktest.sh --print-expected               # in bảng expected.txt đã đọc
-#   bash v2/test/boot/ktest.sh --print-evidence <ảnh> [SMP]    # in ordinal + regex từng evidence bắt buộc
-#   bash v2/test/boot/ktest.sh --check-rev <log> [<ảnh>]       # KT-86: cổng danh tính bản dựng trên MỘT log
-#   bash v2/test/boot/ktest.sh --help
-# Biến môi trường: `KT54_LOGDIR` (mặc định `/tmp/k3-ktest`), `KT54_EXPECTED` (chỉ `--check-log`,
-# dùng cho `selftest.sh` — vòng boot thật **luôn** đọc `v2/test/boot/expected.txt`).
-#
-# Exit: 0 = mọi boot sạch (hoặc `--check-log` xanh); 1 = có boot/log đỏ; 2 = lỗi cấu hình môi trường;
-#       3 = **TỪ CHỐI ĐO** (KT-86/D2-125.3: dòng `# build:` không có / lệch HEAD / dirty=1) — cổng đỏ
-#           trước phép đo, không slot nào chạy (không có `ok`).
-set -u
-
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-V2_ROOT="$(cd "$HERE/../.." && pwd)"
-MANIFEST="$V2_ROOT/kernel/Cargo.toml"
-BUDGET="$HERE/budget.sh"
-# KT-86 (D2-125.3): cổng danh tính bản dựng — **một** nguồn sự thật cho rev/dirty
-# (cùng tệp mà `v2/tools/repro-build.sh` và `build.rs` dùng), không chép lại định nghĩa.
-. "$HERE/build-rev.sh"
-EXPECTED_FILE="$HERE/expected.txt"
-LOGDIR="${KT54_LOGDIR:-${V2_RUN_TMP:-${TMPDIR:-/tmp}}/k3-ktest}"
-# KT-242 (P3): LOGDIR riêng theo lần chạy ⇒ tạo trước lần ghi log đầu tiên.
-mkdir -p "$LOGDIR" 2>/dev/null || true
-TARGET="riscv64gc-unknown-none-elf"
-# **KT-407** — tôn trọng `CARGO_TARGET_DIR` (cùng quy ước cargo; xem `run-aarch64.sh`).
-IMG_DIR="${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}/$TARGET/release"
-# Ảnh **sản phẩm** (`src/main.rs`) — ảnh duy nhất in dòng `# build:` (KT-86).
-PRODUCT_IMAGE="$IMG_DIR/vifast-kbin-riscv64"
-LABELS="ktest ktest-guard ktest-user ktest-pager ktest-proc ktest-vblk ktest-con ktest-exec ktest-ipc ktest-netsrv ktest-irq ktest-iommu" # thứ tự in bảng + thứ tự boot trong một vòng
+LABELS="ktest ktest-guard ktest-user ktest-pager ktest-proc ktest-vblk ktest-con ktest-exec ktest-ipc ktest-irq ktest-iommu" # thứ tự in bảng + thứ tự boot trong một vòng
 LABEL_COUNT=0                              # số ảnh (đếm từ LABELS; không hardcode 3/4)
 TIMEOUT_DS=200                        # 20 s/boot (D2-72 Q10), đơn vị 0,1 s
 QEMU_ICOUNT="-icount shift=6"         # D2-74 (shift CỐ ĐỊNH, không `auto`)
@@ -167,7 +104,6 @@ image_path() {
         ktest-con) printf '%s/vifast-kbin-ktest-con' "$IMG_DIR" ;;
         ktest-exec) printf '%s/vifast-kbin-ktest-exec' "$IMG_DIR" ;;
         ktest-ipc) printf '%s/vifast-kbin-ktest-ipc' "$IMG_DIR" ;;
-        ktest-netsrv) printf '%s/vifast-kbin-ktest-netsrv' "$IMG_DIR" ;;
         ktest-irq) printf '%s/vifast-kbin-ktest-irq' "$IMG_DIR" ;;
         ktest-iommu) printf '%s/vifast-kbin-ktest-iommu' "$IMG_DIR" ;;
         *) return 1 ;;
@@ -500,17 +436,6 @@ ipc: tcb suspend defer + resume
 EOF
 }
 
-# **KT-281** (D2-210, N1 phần 3) — net server U-mode: hai TAP của ảnh `ktest-netsrv`.
-# **KT-306** (D2-219): thêm TAP 3 — **`NetPing` là syscall thật** (dịch vụ kernel `net_svc::NetSvc`
-# kiểm quyền trước khi chạm driver + ca âm label sai ⇒ `InvalidArgument` 5, không gửi gói).
-manifest_netsrv() {
-    cat <<'EOF'
-netsrv: server ran
-netsrv: client got reply
-netping: via ipc
-EOF
-}
-
 # Tên TAP 37 của KT-55 phụ thuộc smp: `-smp 1` không chạy ca 24 (cần 2 hart thật).
 conf37_name() {
     if [ "${1:-1}" -ge 2 ]; then printf 'conformance 5/5'; else printf 'conformance 4/5 + 1 skipped'; fi
@@ -528,7 +453,6 @@ manifest_for() {
         ktest-con) manifest_con ;;
         ktest-exec) manifest_exec ;;
         ktest-ipc) manifest_ipc ;;
-        ktest-netsrv) manifest_netsrv ;;
         ktest-irq) manifest_irq ;;
         ktest-iommu) manifest_iommu ;;
         *) return 1 ;;
@@ -848,29 +772,6 @@ EOF
 ^Platform HART Count *: *__SMP__$
 EOF
             ;;
-        ktest-netsrv) cat <<'EOF'
-^# netsrv image: hart=[0-9]+ stvec=0x[0-9a-f]+ satp=0x[0-9a-f]+ mode=8 tables=[0-9]+ used=[0-9]+ const:target=10\.0\.2\.2$
-^# netsrv net: mac=52:54:00:[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2} dhcp ip=10\.0\.2\.15 gw=10\.0\.2\.2 mask=255\.255\.255\.0 server=10\.0\.2\.2$
-^# netsrv arp: gw=[0-9a-f]{2}(:[0-9a-f]{2}){5}$
-^# netsrv rig: untyped=[0-9]+ core_untyped=[0-9]+ cspace_c=[0-9]+ cspace_s=[0-9]+ cspace_k=[0-9]+ tcb_c=[0-9]+ tcb_s=[0-9]+ tcb_k=[0-9]+ ep_srv=[0-9]+ ep_kern=[0-9]+ reply_client=[0-9]+ reply_kern=[0-9]+$
-^# netsrv call: blocked=1 state=BlockedOnSend call=1 ep_len=1 ep_mr=0xa000202 label=0x290 stop=Blocked$
-^# netsrv server: recv=1 label=0x290 mr=0xa000202 client=BlockedOnReply caller=[0-9]+ server=BlockedOnSend kern_blocked=1 kern_len=1 kern_mr=0xa000202 stop=Blocked$
-^# netping kern: n=1 outcome=Served served=1 denied=0 failed=0 label=0x291 len=1 mr=0xa000202 caller=[0-9]+ err=0 rtt_ms=[0-9]+ sent=1 received=1 reply_label=0x291 reply_mr=[0-9]+ server=Ready$
-^# netsrv: ping 10\.0\.2\.2 ok rtt=[0-9]+$
-^# netping: label=0x291 reply=0 rtt_ms=[0-9]+$
-^# netping kern: n=2 outcome=Denied served=1 denied=1 failed=0 label=0x999 len=1 mr=0xa000202 caller=[0-9]+ err=5 rtt_ms=0 sent=1 received=1 reply_label=0x999 reply_mr=5 server=Ready stop=Blocked$
-^# netping: neg label err=5 ok=1$
-^# netping kern: n=3 outcome=Denied served=1 denied=2 failed=0 label=0x291 len=1 mr=0xa000202 caller=[0-9]+ err=3 rtt_ms=0 sent=1 received=1 reply_label=0x291 reply_mr=3 server=Inactive$
-^# netping: neg caller err=3 ok=1$
-^# netsrv reply: applied=1 server_exit=0 client=Ready reply_caller=0 server=Inactive stop=Exit$
-^# netsrv: client got reply=[0-9]+$
-^# netsrv: neg empty=1 reply=18 ok=1$
-^# netsrv client: reply_label=0x292 reply_mr0=[0-9]+ const:label_reply=0x292 const:rtt_ms=[0-9]+$
-^# netsrv final: client_exit=0 server_exit=0 reply_clean=1 check_ipc=1 check_caps=1 capture_client=1 capture_server=1 served=1 denied=2 sent=1 received=1 client=Inactive server=Inactive$
-^OpenSBI v[0-9]+\.[0-9]+\.[0-9]+$
-^Platform HART Count *: *__SMP__$
-EOF
-            ;;
         ktest-irq) cat <<'EOF'
 ^# irq image: hart=[0-9]+ stvec=0x[0-9a-f]+ direct=1 satp=0x[0-9a-f]+ mode=8 root=0x[0-9a-f]+ core_untyped=[0-9]+ obj_untypeds=2 device_untyped=[0-9]+ device_pa=0x10000000 device_bytes=4096 tcb=[0-9]+ cspace=[0-9]+ elf=[0-9]+$
 ^# irq mmio: retype err=0 slot=2$
@@ -976,7 +877,6 @@ panic_allow_re() {
         ktest-con) printf '%s' '^PANIC: KT-73 con xong \(5 TAP, 0 fail\)$' ;;
         ktest-exec) printf '%s' '^PANIC: KT-74 tls va exec \+ KT-420c Tcb.Exec xong \(10 TAP, 0 fail\)$' ;;
         ktest-ipc) printf '%s' '^PANIC: KT-329 ipc u-mode \+ mr buffer \+ tcb configure \+ cap transfer \+ configure full \+ tcb resume \+ configure vspace \+ tcb suspend \+ vspace clear \+ hai tcb \+ suspend defer xong \(11 TAP, 0 fail\)$' ;;
-        ktest-netsrv) printf '%s' '^PANIC: KT-306 netping xong \(3 TAP, 0 fail\)$' ;;
         ktest-irq) printf '%s' '^PANIC: KT-419e irq mmio UART0 xong \(2 TAP, 0 fail\)$' ;;
         ktest-iommu) printf '%s' '^PANIC: KT-419d iommu attach map dma fault xong \(4 TAP, 0 fail\)$' ;;
         *) return 1 ;;
@@ -1248,9 +1148,6 @@ validate_norm() {
         ktest-ipc)
             check_evidence "$log" "$label" "$smp"
             ;;
-        ktest-netsrv)
-            check_evidence "$log" "$label" "$smp"
-            ;;
         ktest-irq)
             check_evidence "$log" "$label" "$smp"
             ;;
@@ -1323,11 +1220,6 @@ run_one() {
         qextra=(-device virtio-serial-pci,id=vser0 \
             -chardev "pipe,id=ch0,path=$con_base" \
             -device virtconsole,bus=vser0.0,chardev=ch0)
-    fi
-    # **KT-281**: ảnh `ktest-netsrv` cần **thiết bị mạng** thật trong dòng QEMU (cùng khuôn
-    # `ktest-net`/`net.sh`): driver `virtio_net` chạy **trong kernel**, server U-mode chỉ điều phối.
-    if [ "$label" = "ktest-netsrv" ]; then
-        qextra=(-netdev user,id=n0 -device virtio-net-pci,netdev=n0)
     fi
     # **`KT-419d`** — ảnh `ktest-iommu`: virtio-iommu **trước** thiết bị, thiết bị DMA **sau** nó
     # với `iommu_platform=on` (+ `disable-legacy=on`: QEMU từ chối legacy/transitional khi
@@ -1700,7 +1592,6 @@ run_matrix() {
     build_suite ktest-con suite-con "$LOGDIR/k3-ktest-build-con.log"
     build_suite ktest-exec suite-exec "$LOGDIR/k3-ktest-build-exec.log"
     build_suite ktest-ipc suite-ipc "$LOGDIR/k3-ktest-build-ipc.log"
-    build_suite ktest-netsrv suite-netsrv "$LOGDIR/k3-ktest-build-netsrv.log"
     build_suite ktest-irq suite-irq "$LOGDIR/k3-ktest-build-irq.log"
     build_suite ktest-iommu suite-iommu "$LOGDIR/k3-ktest-build-iommu.log"
     # **KT-347c (lead, 2026-11-24 07:25)** — chờ **có hạn** cho ảnh xuất hiện: khi T2 chạy nhiều làn

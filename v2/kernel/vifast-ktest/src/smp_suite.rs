@@ -76,7 +76,7 @@ pub const X64_HARTS: usize = 4;
 /// Số TCB dựng cho profile x64: **một** cho mỗi hart + **một** TCB mức cao trên hart 0 (đo priority).
 pub const X64_TCBS: usize = X64_HARTS + 1;
 /// Số TAP đầu của profile x64 — **hợp đồng runner** `run-x86_64.sh` (`ok 48`/`ok 49`), không đổi.
-pub const X64_FIRST_TAP: u32 = 48;
+pub const X64_FIRST_TAP: u32 = 43;
 /// Mức ưu tiên của từng TCB — **khác nhau đôi một** để phép đo priority có nghĩa.
 ///
 /// `PRIO[0..4]` là TCB "chủ" của hart 0..3; `PRIO[4]` là TCB **mức cao nhất** đặt trên hart 0

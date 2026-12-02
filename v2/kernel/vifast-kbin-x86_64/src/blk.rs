@@ -39,8 +39,8 @@ use crate::{check, pit2_latch_read, Console};
 /// Chạy hai phép đo PCI/virtio-blk, in TAP `tap_first`/`tap_first + 1`.
 ///
 /// `scan` là kết quả quét PCI **đã có** của bước net (không quét lại toàn bus — cùng dữ liệu,
-/// cùng thời điểm). `net_bar_base` là BAR của virtio-net: blk phải dùng **leaf khác**.
-pub fn run(console: &mut Console, tap_first: usize, scan: &pci::ScanReport, net_bar_base: u64) {
+/// cùng thời điểm). `KT-421c`: driver net đã rời kernel nên không còn BAR net để so.
+pub fn run(console: &mut Console, tap_first: usize, scan: &pci::ScanReport) {
     // ---------------------------------------------------------------- TAP 24: thiết bị
     let found = pci::init_for(VirtioKind::Blk, scan);
     let mut device_ok = false;
@@ -69,10 +69,10 @@ pub fn run(console: &mut Console, tap_first: usize, scan: &pci::ScanReport, net_
             }
             match virtio_blk::init(&report) {
                 Ok(blk) => {
-                    // "Leaf riêng" trên x86_64 = BAR blk **rời** BAR net (firmware gán, driver
-                    // không ghi đè). Fail-closed: BAR 0/cỡ 0/chồng ⇒ `false`.
-                    let distinct =
-                        bar_disjoint(blk.bar_base, blk.bar_size, net_bar_base, report.bar_size);
+                    // "Leaf riêng" trên x86_64 = BAR blk do **firmware gán**, khác 0 và có cỡ
+                    // thật (`KT-421c`: driver net đã rời kernel nên không còn BAR net để so).
+                    // Fail-closed: BAR 0/cỡ 0 ⇒ `false`.
+                    let distinct = blk.bar_base != 0 && blk.bar_size != 0;
                     let _ = writeln!(
                         console,
                         "# blk: device vendor=0x{:04x} device=0x{:04x} bar={} base=0x{:x} size=0x{:x} net_base=0x{:x} bar_distinct={} capacity={} blk_size={} size_max={} seg_max={} queue={} max={} status=0x{:02x} features=0x{:016x} driver=0x{:016x} flush={}",
@@ -81,7 +81,7 @@ pub fn run(console: &mut Console, tap_first: usize, scan: &pci::ScanReport, net_
                         blk.bar_index,
                         blk.bar_base,
                         blk.bar_size,
-                        net_bar_base,
+                        0u64,
                         distinct as u8,
                         blk.capacity,
                         blk.blk_size,

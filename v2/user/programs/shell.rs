@@ -55,15 +55,11 @@ mod shell_cmds;
 #[cfg(shell_fs)]
 use shell_cmds::*;
 
-/// **KT-401** — tách cơ học tệp nóng `shell.rs` (< 950 dòng): nhánh FS và nhánh mạng.
+/// **KT-401** — tách cơ học tệp nóng `shell.rs` (< 950 dòng): nhánh FS.
 #[cfg(shell_fs)]
 mod shell_fs;
 #[cfg(shell_fs)]
 use shell_fs::fs_dispatch;
-#[cfg(shell_net)]
-mod shell_net;
-#[cfg(shell_net)]
-use shell_net::cmd_ping;
 
 // Cspace dùng chung của ảnh demo (kernel dựng; xem `proc_demo.rs`).
 const EP_PROC: u64 = 2;
@@ -73,22 +69,6 @@ const EP_EVENTS: u64 = 8;
 /// **KT-77c**: endpoint dịch vụ FS phía kernel (slot 7 — khớp `proc_abi::EP_FS`).
 #[cfg(shell_fs)]
 const EP_FS: u64 = 7;
-/// **KT-342**: endpoint `Ping(ip)` → `netsrv` U-mode của ảnh sản phẩm (khớp `proc_abi::EP_NET`).
-#[cfg(shell_net)]
-const EP_NET: u64 = 9;
-/// **KT-342b**: endpoint `netsrv` trả lời shell **trực tiếp** U-mode→U-mode (khớp
-/// `proc_abi::EP_NET_REPLY`). Shell `NBRecv` ô này, **không** qua `EP_REPLY` của kernel.
-#[cfg(shell_net)]
-const EP_NET_REPLY: u64 = 15;
-/// Label `Ping(ip)` shell → `netsrv` (hợp đồng nội ảnh, **không** phải ABI).
-#[cfg(shell_net)]
-const NET_REQ: u64 = 0x290;
-/// Label `Reply(code)` `netsrv` → shell.
-#[cfg(shell_net)]
-const NET_REPLY: u64 = 0x292;
-/// Hạn chờ reply `ping` (số lượt `Yield`) — hết hạn thì trả prompt, không treo.
-#[cfg(shell_net)]
-const NET_REPLY_BUDGET: u32 = 20_000;
 /// **KT-342**: endpoint `run <path>` → kernel-mediated `exec` (khớp `proc_abi::EP_EXEC`).
 #[cfg(shell_exec)]
 const EP_EXEC: u64 = 18;
@@ -150,16 +130,17 @@ const MAX_LINE: usize = 32;
 /// **KT-114** thêm bốn lệnh nữa (`time`/`uptime`/`sync`/`stat`) **cũng chỉ** trong nhánh
 /// `shell_fs` ⇒ ảnh sản phẩm **9 → 13**, ảnh test vẫn **6**.
 /// **KT-137** thêm `cd`/`pwd` (cùng nhánh) ⇒ ảnh sản phẩm **15 → 17**, ảnh test vẫn **6**.
-/// **KT-342** thêm `ping` (`shell_net`) và `run` (`shell_exec`) — **chỉ** trong ELF ảnh sản phẩm
-/// bật feature tương ứng; ảnh test/ca âm giữ nguyên 6/17.
+/// **KT-342** thêm `run` (`shell_exec`) — **chỉ** trong ELF ảnh sản phẩm bật feature tương ứng;
+/// ảnh test/ca âm giữ nguyên 6/17. **`KT-421c`** — `ping`/`shell_net` **đã xoá** cùng driver
+/// `virtio-net` của kernel (client `socket.vidl` thật thuộc `KT-424b`).
 ///
 /// **KT-343** thêm 8 lệnh chỉ có trong nhánh `shell_fs` (`mkdir`/`rm`/`mv`/`ln`/`fsck` +
 /// `uname`/`history`/`!!`) và 2 bí danh exec (`runfs`/`exec`, cùng `shell_exec` với `run`) ⇒
 /// ảnh sản phẩm đầy đủ **29**; ảnh test/không FS giữ nguyên **6** (kỳ vọng harness không đổi).
 #[cfg(shell_fs)]
-const CMDS: u64 = 28 + cfg!(shell_net) as u64 + 3 * cfg!(shell_exec) as u64;
+const CMDS: u64 = 28 + 3 * cfg!(shell_exec) as u64;
 #[cfg(not(shell_fs))]
-const CMDS: u64 = 6 + cfg!(shell_net) as u64 + 3 * cfg!(shell_exec) as u64;
+const CMDS: u64 = 6 + 3 * cfg!(shell_exec) as u64;
 
 /// Adapter [`Mem`] trên VA user (cùng shim `ring_common` của KT-69).
 struct Shm {
@@ -618,11 +599,6 @@ fn run_line(
         return;
     }
     // **KT-342**: hai lệnh chỉ có trong ELF ảnh sản phẩm bật `product-net`/`product-exec`.
-    #[cfg(shell_net)]
-    if starts_with(line, b"ping ") {
-        cmd_ping(&line[5..]);
-        return;
-    }
     #[cfg(shell_exec)]
     if starts_with(line, b"run ") {
         cmd_run(b"run", &line[4..]);
@@ -652,8 +628,6 @@ fn run_line(
         put(b"  help | echo <text> | ps | wait <pid> | kill <pid>");
         #[cfg(shell_fs)]
         put(b" | ls [path] | cd [path] | pwd | cat <path> | write <path> <text> | time | uptime | sync | stat <path> | truncate <path> <size> | jobs | mkdir <path> | rm <path> | mv <src> <dst> | ln <src> <dst> | fsck | uname | history | !! | free | df | loop <n>");
-        #[cfg(shell_net)]
-        put(b" | ping <ip>");
         #[cfg(shell_exec)]
         put(b" | run <path> | runfs <path> [args] | exec <path> [args]");
         put(b" | exit\n");
@@ -684,8 +658,6 @@ pub extern "C" fn _start() -> ! {
     put(b"/ls/cd/pwd/cat/write/time/uptime/sync/stat/truncate/jobs");
     #[cfg(shell_fs)]
     put(b"/mkdir/rm/mv/ln/fsck/uname/free/df/loop");
-    #[cfg(shell_net)]
-    put(b"/ping");
     #[cfg(shell_exec)]
     put(b"/run/runfs/exec");
     put(b"/exit\n");

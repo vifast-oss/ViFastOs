@@ -4,7 +4,7 @@
 
 Vì sao có tệp này
 -----------------
-`v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs` là **một** nguồn phía kernel cho 17 slot endpoint
+`v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs` là **một** nguồn phía kernel cho 11 slot endpoint
 (`EP_*`), 8 hằng bố cục (`SLOT_*`/`LOOP_*`) và 2 mảng slot TCB/SchedContext. Chương trình U-mode
 **không link** crate kernel nên phải chép tay hằng số; trước KT-404d ràng buộc "khớp bảng" chỉ
 được ghi bằng **comment** (`shell.rs:73` "khớp `proc_abi::EP_FS`"…) và `proc_abi.rs:13-15` dẫn
@@ -14,7 +14,7 @@ tới sai đích hoặc `InsufficientRights` — im lặng cho tới lúc chạy
 
 Luật (fail-closed)
 ------------------
-1. Parse `proc_abi.rs`: đủ **17** `EP_*` (trần **ratchet** — xem luật 8), **5**
+1. Parse `proc_abi.rs`: đủ **11** `EP_*` (trần **ratchet** — xem luật 8), **5**
    `SLOT_*`/`LOOP_*`, **8** hằng bố cục boot **v3** (`KT-420e`: `TCB_SLOT_SELF`, `SLOT_CSPACE`,
    `NS_EP`, `SELF_VSPACE`, `RAM_UNTYPED_SLOT`, `IRQ_CTRL_SLOT`, `PCI_ECAM_SLOT`, `PCI_MMIO_SLOT`
    — đúng thứ tự `BOOT_CAPS_SELF_ORDER` của `gen.py`), **2** mảng (`TCB_SLOTS`, `SC_SLOTS`);
@@ -33,15 +33,9 @@ Luật (fail-closed)
    suy ra `BootCapLayout`. Từ **`KT-420e`** bố cục boot ABI (`boot_abi = 3`) có **8 trường**
    trong `spec/abi.toml [boot_caps.self]` — **8** slot tương ứng ở `proc_abi.rs` phải **trùng
    đúng số** với spec (`check_abi.py` đối chiếu chiều kia); 5 ô mới phải đúng dải `35..=39`
-   (`D2-274` §2). 17 `EP_*` là hợp đồng **nội bộ kernel** (legacy) — máy kiểm vẫn canh chúng
+   (`D2-274` §2). 11 `EP_*` là hợp đồng **nội bộ kernel** (legacy) — máy kiểm vẫn canh chúng
    cho tới khi từng dịch vụ rời kernel.
-7. **KT-408c** — cspace **thứ hai** của ảnh sản phẩm riscv64: 5 hằng `SLOT_EP_*` chép tay trong
-   `v2/user/programs/netsrv_prod.rs` phải **trùng số** với bảng copy cap
-   `for (from, to) in [ (EP_*, <ô>), … ]` của `v2/kernel/vifast-kbin-riscv64/src/proc_net.rs`
-   (hợp đồng tên ở `NETSRV_SLOTS`). Fail-closed: thiếu hằng, hằng lạ, thiếu mục copy, ô trùng, ô
-   0 (= cap self), mất dòng mở bảng ⇒ **ĐỎ**. Đây là các ô của **CNode riêng** netsrv nên
-   **không** tham gia bất biến trùng slot của 17 `EP_*` (rule 5).
-8. **`KT-420b` — Ratchet Sunset `EP_*` một chiều**: `len(EP_NAMES) ≤ EP_NAMES_MAX = 17` là
+8. **`KT-420b` — Ratchet Sunset `EP_*` một chiều**: `len(EP_NAMES) ≤ EP_NAMES_MAX = 11` là
    **trần cứng** (`check_ratchet` chạy cả trong `--selftest`); **cấm tăng**, chỉ **hạ** khi từng
    dịch vụ rời kernel (`KT-421` 6 `EP_NET*` → 11, `KT-422` `EP_FS` → 10, `KT-423`/`KT-424` tiếp),
    và mỗi lần hạ phải xoá cả hằng ở `proc_abi.rs` lẫn bản sao U-mode tương ứng. Đây là **dây
@@ -75,37 +69,17 @@ USER_REL = "v2/user"
 # **G7** — số ca **thật** của `--selftest`, chốt fail-closed: đếm ca trong `run_selftest` lệch
 # hằng này ⇒ ĐỎ (trước đây số ca chỉ tự khai trong docstring/comment `steps_check.sh`). Thêm/bớt
 # ca là việc **có chủ ý** ⇒ sửa hằng cùng lúc; **không** nới hằng để cổng qua.
-SELFTEST_CASES_EXPECTED = 27
-
-# **KT-408c** — 5 ô của **CNode riêng** `netsrv` (ảnh sản phẩm riscv64) là một **cspace thứ hai**:
-# `v2/kernel/vifast-kbin-riscv64/src/proc_net.rs` copy cap gốc `EP_*` sang ô `to` của CNode netsrv,
-# còn chương trình U-mode `v2/user/programs/netsrv_prod.rs` chép tay 5 hằng `SLOT_EP_*` để gọi
-# `recv`/`call` trên đúng ô đó. Hai bên **không** link chung ⇒ lệch một số là `netsrv` chờ trên ô
-# trống hoặc trả lời sai kênh, im lặng cho tới lúc chạy ảnh (`KT-404d` §7.1).
-#
-# Bảng dưới là **hợp đồng tên**: hằng U-mode → cap gốc `proc_abi::EP_*` được copy vào ô đó. Đây
-# **không** phải cspace của `proc_abi` (nên không tham gia bất biến trùng slot với 17 `EP_*`).
-PROC_NET_REL = "v2/kernel/vifast-kbin-riscv64/src/proc_net.rs"
-NETSRV_REL = "v2/user/programs/netsrv_prod.rs"
-NETSRV_SLOTS: Dict[str, str] = {
-    "SLOT_EP_NET": "EP_NET",
-    "SLOT_EP_NET_REPLY": "EP_NET_REPLY",
-    "SLOT_EP_KERN": "EP_NET_KERN",
-    "SLOT_EP_CLIENT": "EP_NET_CLIENT",
-    "SLOT_EP_CLIENT_REPLY": "EP_NET_CLIENT_REPLY",
-}
-# Ô 0 của CNode netsrv là cap **self** (`put_cap(cnode, 0, self_cap)`) ⇒ ô endpoint phải > 0.
-NETSRV_SLOT_MIN = 1
+SELFTEST_CASES_EXPECTED = 22
 
 # `spec/kernel.toml` `[cspace].max_caps` = 512 ⇒ slot hợp lệ 0..511.
 MAX_CAPS = 512
 
-# **17 `EP_*` — Ratchet Sunset một chiều (`KT-420b`, luật 8)**: từ `boot_abi = 2`, các hằng này
+# **11 `EP_*` — Ratchet Sunset một chiều (`KT-420b`, luật 8, hạ 17→11 ở `KT-421c`)**: từ `boot_abi = 2`, các hằng này
 # **không còn** trong `[boot_caps]`/`BootCapLayout`; chúng là bảng **nội bộ kernel** (legacy) và
 # chỉ được **giảm** khi từng dịch vụ rời kernel. Trần cứng:
-EP_NAMES_MAX = 17
+EP_NAMES_MAX = 11
 
-# 17 `EP_*` của `proc_abi.rs` (thứ tự đọc trong tệp). Tên **phải** còn đủ trong `proc_abi.rs`:
+# 11 `EP_*` của `proc_abi.rs` (thứ tự đọc trong tệp). Tên **phải** còn đủ trong `proc_abi.rs`:
 # đổi tên ở kernel mà quên bản sao U-mode là đúng lớp lỗi cần bắt; đổi tên **có chủ ý** thì sửa cả
 # bảng này (và hạ `len(EP_NAMES)` nếu hằng đó đã chết — không được thêm tên mới: xem luật 8).
 EP_NAMES: Tuple[str, ...] = (
@@ -117,15 +91,9 @@ EP_NAMES: Tuple[str, ...] = (
     "EP_CTL",
     "EP_EVENTS",
     "EP_FS",
-    "EP_NET",
-    "EP_NET_REPLY",
-    "EP_NET_KERN",
-    "EP_NET_KERN_REPLY",
     "EP_EXEC",
     "EP_MEM",
     "EP_LOOP",
-    "EP_NET_CLIENT",
-    "EP_NET_CLIENT_REPLY",
 )
 
 # 8 hằng `SLOT_*`/`LOOP_*` (5 + 3) — §B.2.2. `SLOT_CHILD` và `SLOT_NETSRV` **cùng số 2** là đúng
@@ -168,28 +136,22 @@ BOOT_SELF_PCI_ORDER: Tuple[str, ...] = (
     "PCI_MMIO_SLOT",
 )
 BOOT_SELF_PCI_BASE = 35
-# Không gian cspace: 17 EP_* (legacy) + **8** slot bố cục boot v3 (đã gồm `SLOT_CSPACE`) + 3 slot
+# Không gian cspace: 11 EP_* (legacy) + **8** slot bố cục boot v3 (đã gồm `SLOT_CSPACE`) + 3 slot
 # `LOOP_*`.
 CSPACE_SLOTS: Tuple[str, ...] = EP_NAMES + BOOT_SELF_SLOTS + (
     "LOOP_ARENA", "LOOP_TCB_SLOT", "LOOP_SC_SLOT",
 )
 
-# 13 tên có bản sao phía U-mode, kèm **đúng** tệp phải chứa nó (đếm được ở base `7f4d217b`:
-# 6 + 8 + 2 = 16 khai báo; +1 `EP_ECHO` ngoài phạm vi = 17 `const EP_*`). Bốn hằng **chỉ kernel**
+# 9 tên có bản sao phía U-mode, kèm **đúng** tệp phải chứa nó. Hai hằng **chỉ kernel**
 # (không có bản sao): `EP_UART` (đường dây KT-73 đã bỏ, giữ slot), `EP_CTL` (cap `SchedControl`,
-# không phải endpoint), `EP_NET_KERN`/`EP_NET_KERN_REPLY` (kernel nhận `Call` từ netsrv; phía
-# netsrv dùng **cspace riêng** `SLOT_EP_KERN = 3`, không phải slot của `proc_abi`).
+# không phải endpoint).
 EXPECTED_COPIES: Dict[str, Tuple[str, ...]] = {
     "EP_FAULT": ("programs/procsrv.rs",),
     "EP_PROC": ("programs/procsrv.rs", "programs/shell.rs"),
     "EP_REPLY": ("programs/procsrv.rs", "programs/shell.rs"),
     "EP_EVENTS": ("programs/procsrv.rs", "programs/shell.rs"),
-    "EP_NET_CLIENT": ("programs/procsrv.rs",),
-    "EP_NET_CLIENT_REPLY": ("programs/procsrv.rs",),
     "EP_PS": ("programs/shell.rs",),
     "EP_FS": ("programs/shell.rs",),
-    "EP_NET": ("programs/shell.rs",),
-    "EP_NET_REPLY": ("programs/shell.rs",),
     "EP_EXEC": ("programs/shell.rs",),
     "EP_MEM": ("programs/shell_cmds.rs",),
     "EP_LOOP": ("programs/shell_cmds.rs",),
@@ -215,20 +177,6 @@ RE_USER_SCALAR = re.compile(
     r"^\s*const\s+(EP_[A-Z0-9_]+)\s*:\s*(?:usize|u64|u32)\s*=\s*"
     r"(0[xX][0-9a-fA-F_]+|\d[\d_]*)\s*;\s*$"
 )
-# **KT-408c** — hằng `SLOT_EP_*` của `netsrv_prod.rs` (kiểu `u64` như hợp đồng U-mode) và mục
-# `(EP_*, <ô>)` của bảng copy cap trong `proc_net.rs`. Hằng số kiểu Rust (`1usize`) được chấp nhận
-# vì bảng kernel viết đúng như vậy.
-RE_NETSRV_SCALAR = re.compile(
-    r"^\s*const\s+(SLOT_EP_[A-Z0-9_]+)\s*:\s*(?:usize|u64|u32)\s*=\s*"
-    r"(0[xX][0-9a-fA-F_]+|\d[\d_]*)\s*;\s*$"
-)
-RE_PROC_NET_SLOT = re.compile(
-    r"\(\s*(EP_[A-Z0-9_]+)\s*,\s*(\d[\d_]*)(?:usize|u64|u32)?\s*\)"
-)
-# Điểm bắt đầu bảng copy cap của netsrv — fail-closed nếu mất dòng này (đổi mã mà quên máy kiểm).
-RE_PROC_NET_HEAD = re.compile(r"for\s+\(\s*from\s*,\s*to\s*\)\s+in\s*\[")
-
-
 class AbiError(Exception):
     """Parse/lệch/thiếu — luôn là ĐỎ (fail-closed), không phải 'bỏ qua'."""
 
@@ -352,135 +300,6 @@ def parse_user(root: Path) -> List[UserCopy]:
             seen[key] = number
             copies.append(UserCopy(rel, name, value, number))
     return copies
-
-
-# ------------------------------------------------------------------ netsrv (CNode thứ hai)
-
-class NetsrvSlot:
-    def __init__(self, name: str, value: int, line: int) -> None:
-        self.name = name
-        self.value = value
-        self.line = line
-
-
-def parse_netsrv_slots(root: Path) -> List[NetsrvSlot]:
-    """Đọc 5 `const SLOT_EP_*` của `v2/user/programs/netsrv_prod.rs` (fail-closed)."""
-    path = root / NETSRV_REL
-    if not path.is_file():
-        raise AbiError("không thấy %s (cspace netsrv)" % path)
-    out: List[NetsrvSlot] = []
-    seen: Dict[str, int] = {}
-    for number, raw in _iter_lines(path):
-        line = raw.strip()
-        if not line.startswith("const SLOT_EP_"):
-            continue
-        match = RE_NETSRV_SCALAR.match(raw)
-        if not match:
-            raise AbiError("%s:%d: dòng `const SLOT_EP_` không parse được: %s" % (path, number, line))
-        name, value = match.group(1), _parse_int(match.group(2))
-        if name in seen:
-            raise AbiError(
-                "%s: `%s` khai báo hai lần (dòng %d và %d)" % (path, name, seen[name], number)
-            )
-        seen[name] = number
-        out.append(NetsrvSlot(name, value, number))
-    if not out:
-        raise AbiError("%s: không có hằng `SLOT_EP_*` nào (cspace netsrv đã đổi?)" % path)
-    return out
-
-
-def parse_proc_net_copies(root: Path) -> Dict[str, int]:
-    """Đọc bảng `for (from, to) in [ (EP_*, <ô>), … ]` của `proc_net.rs` (fail-closed).
-
-    Chỉ đọc **đúng** bảng này (không quét cả tệp): một cặp `(EP_*, N)` ở chỗ khác không được tính,
-    và mất dòng mở bảng ⇒ ĐỎ (máy kiểm không còn canh được gì thì phải đỏ, không được im).
-    """
-    path = root / PROC_NET_REL
-    if not path.is_file():
-        raise AbiError("không thấy %s (bảng copy cap netsrv)" % path)
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise AbiError("không đọc được %s: %s" % (path, exc)) from exc
-    head = RE_PROC_NET_HEAD.search(text)
-    if head is None:
-        raise AbiError("%s: không thấy bảng `for (from, to) in [ … ]` của netsrv" % path)
-    rest = text[head.end():]
-    end = rest.find("]")
-    if end < 0:
-        raise AbiError("%s: bảng copy cap netsrv không có `]` đóng" % path)
-    body = rest[:end]
-    copies: Dict[str, int] = {}
-    for match in RE_PROC_NET_SLOT.finditer(body):
-        name, slot = match.group(1), _parse_int(match.group(2))
-        if name in copies:
-            raise AbiError(
-                "%s: `%s` được copy hai lần (ô %d và %d)" % (path, name, copies[name], slot)
-            )
-        copies[name] = slot
-    if not copies:
-        raise AbiError("%s: bảng copy cap netsrv rỗng/không parse được" % path)
-    return copies
-
-
-def check_netsrv_slots(root: Path, abi: KernelAbi) -> List[Tuple[str, int, str]]:
-    """Canh 5 ô `SLOT_EP_*` của `netsrv_prod.rs` ↔ bảng copy cap `proc_net.rs`.
-
-    Trả danh sách `(hằng U-mode, ô CNode netsrv, cap gốc EP_*)` đã đối chiếu (dùng cho `--verbose`).
-    """
-    slots = parse_netsrv_slots(root)
-    copies = parse_proc_net_copies(root)
-    values: Dict[str, int] = {s.name: s.value for s in slots}
-    line_of: Dict[str, int] = {s.name: s.line for s in slots}
-
-    missing = [name for name in NETSRV_SLOTS if name not in values]
-    if missing:
-        raise AbiError(
-            "%s: thiếu hằng `%s` (cspace netsrv đổi mà máy kiểm chưa cập nhật)"
-            % (NETSRV_REL, ", ".join(missing))
-        )
-    unknown = [s.name for s in slots if s.name not in NETSRV_SLOTS]
-    if unknown:
-        raise AbiError(
-            "%s: hằng lạ `%s` (thêm ô netsrv phải khai báo trong NETSRV_SLOTS của máy kiểm)"
-            % (NETSRV_REL, ", ".join(unknown))
-        )
-
-    # Bất biến ô: phân biệt, > 0 (ô 0 = cap self), < max_caps.
-    owner: Dict[int, str] = {}
-    for name in NETSRV_SLOTS:
-        value = values[name]
-        if value < NETSRV_SLOT_MIN or value >= MAX_CAPS:
-            raise AbiError(
-                "%s:%d: `%s` = %d ngoài %d..%d"
-                % (NETSRV_REL, line_of[name], name, value, NETSRV_SLOT_MIN, MAX_CAPS - 1)
-            )
-        if value in owner:
-            raise AbiError(
-                "ô netsrv trùng: `%s` và `%s` cùng = %d" % (owner[value], name, value)
-            )
-        owner[value] = name
-
-    pairs: List[Tuple[str, int, str]] = []
-    for name, source in NETSRV_SLOTS.items():
-        if source not in abi.scalars:
-            raise AbiError(
-                "`%s` (nguồn của `%s`) không có trong %s" % (source, name, KERNEL_REL)
-            )
-        if source not in copies:
-            raise AbiError(
-                "%s: thiếu mục copy `(%s, …)` — netsrv không nhận được cap này"
-                % (PROC_NET_REL, source)
-            )
-        want = copies[source]
-        got = values[name]
-        if got != want:
-            raise AbiError(
-                "lệch ô netsrv `%s`: %s:%d = %d, nhưng %s copy `%s` vào ô %d"
-                % (name, NETSRV_REL, line_of[name], got, PROC_NET_REL, source, want)
-            )
-        pairs.append((name, got, source))
-    return pairs
 
 
 # ------------------------------------------------------------------ kiểm
@@ -625,11 +444,6 @@ def run_check(root: Path, verbose: bool = False) -> int:
             % (name, USER_ONLY_KNOWN[name], exempt[name])
         )
 
-    # 3b) **KT-408c** — 5 ô `SLOT_EP_*` của `netsrv_prod.rs` ↔ bảng copy cap của `proc_net.rs`
-    #     (cspace **thứ hai**, không phải `proc_abi`): cùng lớp trôi hằng số, khác nguồn.
-    netsrv_pairs = check_netsrv_slots(root, abi)
-    netsrv_compared = len(netsrv_pairs)
-
     # 4) báo cáo.
     if verbose:
         for name in EP_NAMES:
@@ -644,19 +458,12 @@ def run_check(root: Path, verbose: bool = False) -> int:
               % ("TCB_SLOT_SELF", abi.scalars["TCB_SLOT_SELF"]))
         for name in ARRAY_NAMES:
             print("  %-24s = %s" % (name, abi.arrays[name]))
-        for name, slot, source in netsrv_pairs:
-            print(
-                "  %-24s = %-2d (ô CNode netsrv; cap gốc %s = %d)"
-                % (name, slot, source, abi.scalars[source])
-            )
     n_user = len(copies)
     n_files = len({copy.rel for copy in copies})
     print(
         "check-boot-abi: kernel %d/%d EP_* (ratchet) + %d slot boot self + 8 SLOT_*/LOOP_* "
-        "+ 2 mảng; userland %d const EP_* trong %d tệp; %d bản sao khớp tên+giá trị; "
-        "netsrv %d ô SLOT_EP_* khớp bảng copy cap; 0 lệch"
-        % (len(EP_NAMES), EP_NAMES_MAX, len(BOOT_SELF_SLOTS), n_user, n_files, compared,
-           netsrv_compared)
+        "+ 2 mảng; userland %d const EP_* trong %d tệp; %d bản sao khớp tên+giá trị; 0 lệch"
+        % (len(EP_NAMES), EP_NAMES_MAX, len(BOOT_SELF_SLOTS), n_user, n_files, compared)
     )
     return 0
 
@@ -674,15 +481,9 @@ _K_EP = {
     "EP_CTL": 6,
     "EP_EVENTS": 8,
     "EP_FS": 7,
-    "EP_NET": 9,
-    "EP_NET_REPLY": 15,
-    "EP_NET_KERN": 16,
-    "EP_NET_KERN_REPLY": 17,
     "EP_EXEC": 18,
     "EP_MEM": 21,
     "EP_LOOP": 22,
-    "EP_NET_CLIENT": 26,
-    "EP_NET_CLIENT_REPLY": 27,
 }
 _K_SLOT = {
     "SLOT_PROCSRV": 0,
@@ -709,46 +510,6 @@ _K_ARRAY = {
     # **`KT-420e`** — 8 ô bố cục boot v3, đúng thứ tự `BOOT_CAPS_SELF_ORDER`.
     "BOOT_SELF_SLOTS": [10, 20, 28, 35, 36, 37, 38, 39],
 }
-# **KT-408c** — cspace **thứ hai** (netsrv): giá trị ô CNode riêng của ảnh sản phẩm riscv64.
-_K_NETSRV = [
-    ("SLOT_EP_NET", 1),
-    ("SLOT_EP_NET_REPLY", 2),
-    ("SLOT_EP_KERN", 3),
-    ("SLOT_EP_CLIENT", 5),
-    ("SLOT_EP_CLIENT_REPLY", 6),
-]
-# Bảng copy cap trong `proc_net.rs` (thứ tự **nguồn** như cây thật; ô 4 = `EP_FAULT` không có
-# hằng phía U-mode nên ngoài hợp đồng 5 ô).
-_K_PROC_NET = [
-    ("EP_NET", 1),
-    ("EP_NET_REPLY", 2),
-    ("EP_NET_KERN", 3),
-    ("EP_FAULT", 4),
-    ("EP_NET_CLIENT", 5),
-    ("EP_NET_CLIENT_REPLY", 6),
-]
-
-
-def _netsrv_text(slots) -> str:
-    lines = ["// SPDX-License-Identifier: MIT OR Apache-2.0", "// fixture KT-408c — netsrv"]
-    for name, value in slots:
-        lines.append("const %s: u64 = %d;" % (name, value))
-    return "\n".join(lines) + "\n"
-
-
-def _proc_net_text(copies) -> str:
-    lines = [
-        "// SPDX-License-Identifier: MIT OR Apache-2.0",
-        "// fixture KT-408c — bảng copy cap netsrv",
-        "    for (from, to) in [",
-    ]
-    for name, slot in copies:
-        lines.append("        (%s, %dusize)," % (name, slot))
-    lines.append("    ] {")
-    return "\n".join(lines) + "\n"
-
-
-
 def _kernel_text(ep: Dict[str, int], slot: Dict[str, int], arrays: Dict[str, List[int]]) -> str:
     lines = ["// SPDX-License-Identifier: MIT OR Apache-2.0", "// fixture KT-404d", ""]
     for name in sorted(ep):
@@ -779,8 +540,6 @@ def _base_user() -> Dict[str, List[Tuple[str, int]]]:
             ("EP_PROC", 2),
             ("EP_REPLY", 4),
             ("EP_EVENTS", 8),
-            ("EP_NET_CLIENT", 26),
-            ("EP_NET_CLIENT_REPLY", 27),
         ],
         "programs/shell.rs": [
             ("EP_PROC", 2),
@@ -788,8 +547,6 @@ def _base_user() -> Dict[str, List[Tuple[str, int]]]:
             ("EP_PS", 5),
             ("EP_EVENTS", 8),
             ("EP_FS", 7),
-            ("EP_NET", 9),
-            ("EP_NET_REPLY", 15),
             ("EP_EXEC", 18),
         ],
         "programs/shell_cmds.rs": [("EP_MEM", 21), ("EP_LOOP", 22)],
@@ -805,15 +562,6 @@ def _make_tree(root: Path) -> None:
         path = root / USER_REL / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(_user_file(copies), encoding="utf-8")
-    # **KT-408c** — hai tệp của cspace netsrv (ảnh sản phẩm riscv64).
-    netsrv = root / NETSRV_REL
-    netsrv.parent.mkdir(parents=True, exist_ok=True)
-    netsrv.write_text(_netsrv_text(_K_NETSRV), encoding="utf-8")
-    proc_net = root / PROC_NET_REL
-    proc_net.parent.mkdir(parents=True, exist_ok=True)
-    proc_net.write_text(_proc_net_text(_K_PROC_NET), encoding="utf-8")
-
-
 def _edit(path: Path, old: str, new: str) -> None:
     text = path.read_text(encoding="utf-8")
     if old not in text:
@@ -882,10 +630,10 @@ def run_selftest() -> int:
         record("lệch tên (EP_MEM→EP_MEMORY) ⇒ ĐỎ", _case(tmp, "rename", rename, 1))
 
         def missing_copy(root: Path) -> None:
-            _edit(root / USER_REL / "programs/procsrv.rs",
-                  "const EP_NET_CLIENT: u64 = 26;\n", "")
+            _edit(root / USER_REL / "programs/shell.rs",
+                  "const EP_FS: u64 = 7;\n", "")
 
-        record("thiếu bản sao (EP_NET_CLIENT) ⇒ ĐỎ", _case(tmp, "missing-copy", missing_copy, 1))
+        record("thiếu bản sao (EP_FS ở shell) ⇒ ĐỎ", _case(tmp, "missing-copy", missing_copy, 1))
 
         def missing_kernel(root: Path) -> None:
             _edit(root / KERNEL_REL, "pub const EP_UART: usize = 3;\n", "")
@@ -935,42 +683,6 @@ def run_selftest() -> int:
 
         record("2 mảng khác độ dài ⇒ ĐỎ", _case(tmp, "array-len", array_len, 1))
 
-        # ---- **KT-408c**: 5 ô netsrv ↔ bảng copy cap `proc_net.rs`.
-        def netsrv_drift(root: Path) -> None:
-            _edit(root / NETSRV_REL, "const SLOT_EP_KERN: u64 = 3;",
-                  "const SLOT_EP_KERN: u64 = 4;")
-
-        record("lệch ô netsrv (SLOT_EP_KERN 3→4) ⇒ ĐỎ",
-               _case(tmp, "netsrv-drift", netsrv_drift, 1))
-
-        def netsrv_missing(root: Path) -> None:
-            _edit(root / NETSRV_REL, "const SLOT_EP_CLIENT: u64 = 5;\n", "")
-
-        record("thiếu hằng netsrv (SLOT_EP_CLIENT) ⇒ ĐỎ",
-               _case(tmp, "netsrv-missing", netsrv_missing, 1))
-
-        def netsrv_unknown(root: Path) -> None:
-            path = root / NETSRV_REL
-            path.write_text(
-                path.read_text(encoding="utf-8") + "const SLOT_EP_BOGUS: u64 = 7;\n",
-                encoding="utf-8",
-            )
-
-        record("thêm ô netsrv lạ (SLOT_EP_BOGUS) ⇒ ĐỎ",
-               _case(tmp, "netsrv-unknown", netsrv_unknown, 1))
-
-        def proc_net_drop(root: Path) -> None:
-            _edit(root / PROC_NET_REL, "        (EP_NET_CLIENT, 5usize),\n", "")
-
-        record("bảng copy cap thiếu mục (EP_NET_CLIENT) ⇒ ĐỎ",
-               _case(tmp, "proc-net-drop", proc_net_drop, 1))
-
-        def proc_net_no_table(root: Path) -> None:
-            _edit(root / PROC_NET_REL, "for (from, to) in [", "for (from, to) of [")
-
-        record("mất dòng mở bảng copy cap ⇒ ĐỎ (fail-closed)",
-               _case(tmp, "proc-net-no-table", proc_net_no_table, 1))
-
         def missing_file(root: Path) -> None:
             (root / USER_REL / "programs/shell_cmds.rs").unlink()
 
@@ -981,19 +693,19 @@ def run_selftest() -> int:
             try:
                 check_ratchet(tuple("EP_X%d" % i for i in range(EP_NAMES_MAX + 1)))
             except AbiError as exc:
-                return True, "18 > %d ⇒ ĐỎ: %s" % (EP_NAMES_MAX, exc)
-            return False, "18 tên KHÔNG bị từ chối (ratchet mất răng)"
+                return True, "12 > %d ⇒ ĐỎ: %s" % (EP_NAMES_MAX, exc)
+            return False, "12 tên KHÔNG bị từ chối (ratchet mất răng)"
 
-        record("ratchet: EP_NAMES 18 > trần 17 ⇒ ĐỎ (cấm tăng)", ratchet_ceiling())
+        record("ratchet: EP_NAMES 12 > trần 11 ⇒ ĐỎ (cấm tăng)", ratchet_ceiling())
 
         def ratchet_ok() -> Tuple[bool, str]:
             try:
                 check_ratchet(tuple("EP_X%d" % i for i in range(EP_NAMES_MAX)))
             except AbiError as exc:
-                return False, "17 tên bị từ chối oan: %s" % exc
+                return False, "11 tên bị từ chối oan: %s" % exc
             return True, "17 = trần ⇒ chấp nhận (hạ tiếp vẫn hợp lệ)"
 
-        record("ratchet: EP_NAMES đúng 17 ⇒ XANH (hạ tiếp vẫn hợp lệ)", ratchet_ok())
+        record("ratchet: EP_NAMES đúng 11 ⇒ XANH (hạ tiếp vẫn hợp lệ)", ratchet_ok())
 
         def missing_ns_ep(root: Path) -> None:
             _edit(root / KERNEL_REL, "pub const NS_EP: usize = 28;\n", "")
@@ -1010,9 +722,9 @@ def run_selftest() -> int:
 
         def ns_ep_collision(root: Path) -> None:
             _edit(root / KERNEL_REL, "pub const NS_EP: usize = 28;",
-                  "pub const NS_EP: usize = 9;")
+                  "pub const NS_EP: usize = 4;")
 
-        record("`NS_EP` trùng slot `EP_NET` = 9 ⇒ ĐỎ (bố cục cspace hỏng)",
+        record("`NS_EP` trùng slot `EP_REPLY` = 4 ⇒ ĐỎ (bố cục cspace hỏng)",
                _case(tmp, "ns-ep-collision", ns_ep_collision, 1))
 
         # ---- **KT-420e**: 5 cap hạ tầng mới — dải `35..39` + không đụng bố cục cũ.

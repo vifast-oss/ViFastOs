@@ -274,6 +274,7 @@ pub fn run(
                     ExecError::NotFound => 2,
                     ExecError::Load(_) => 3,
                 };
+
                 reply_outside(tcb_k, reply, code)
             }
         }
