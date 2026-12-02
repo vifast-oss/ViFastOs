@@ -397,6 +397,19 @@ pub trait SyscallEnv<S: KernelStore = StaticStore> {
     fn arch_vm(&mut self) -> Option<&mut dyn crate::vm::ArchVmOps> {
         None
     }
+
+    /// **`KT-419b`** (`D2-274` mục 1) — cửa để `invoke_io` lấy **hook IOMMU của nền tảng**
+    /// (SMMU/virtio-iommu/AMD-Vi) mà core **không** chạm MMIO (D2-83). Khuôn
+    /// [`Self::arch_vm`]: method **có thân mặc định** nên mọi `impl SyscallEnv for X` cũ (test
+    /// host, sim, `ktest`, aarch64/x86_64) biên dịch nguyên văn và giữ nguyên hành vi.
+    ///
+    /// `None` ⇔ nền tảng **không** có IOMMU ⇒ `Frame.{MapIo,UnmapIo}`/`IOSpace.{Attach,Flush}`
+    /// trả `NotSupported` 18 **trước** mọi thay đổi (fail-closed, `D2-274` Q2 — KHÔNG `Ok` giả).
+    /// `&mut self` (không `&self`) ⇒ chỉ cho mượn trong phạm vi **một** invocation; hook **không**
+    /// được gọi `with_machine` lồng (deadlock, D2-238) — nó là bảng của nền tảng, ngoài `Machine`.
+    fn iommu(&mut self) -> Option<&mut dyn crate::core_io::IommuOps> {
+        None
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

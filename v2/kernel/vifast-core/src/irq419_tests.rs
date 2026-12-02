@@ -659,8 +659,8 @@ fn delete_handler_cap_cuoi_giai_phong_line() {
     assert_eq!(r.m.irq_live_handlers(), 1);
 }
 
-/// **`KT-419`** — `IrqTable` đúng **288 B** và `Machine` đúng pin tái neo **180112 B**
-/// (`D2-269`: `179824 + 288`; trần `184832`/`196608` **không** nới).
+/// **`KT-419`** — `IrqTable` đúng **288 B**; **`KT-419b`** — `Machine` đúng pin tái neo
+/// **181424 B** (`D2-274`: `180112 + IoTable 816 + 496`; trần `184832`/`196608` **không** nới).
 #[test]
 fn irq_table_dung_288_byte() {
     assert_eq!(
@@ -675,11 +675,20 @@ fn irq_table_dung_288_byte() {
     );
     assert_eq!(
         core::mem::size_of::<Machine>(),
-        180_112,
-        "Machine = 179824 + 288 (KT-419/D2-269)"
+        181_424,
+        "Machine = 180112 + 816 + 496 (KT-419b/D2-274)"
     );
     let f = Machine::footprint();
-    assert_eq!(f.total, 180_112);
-    assert_eq!(f.bytes[crate::footprint::FOOTPRINT_PARTS - 1], 288);
-    assert_eq!(f.scalars, 311, "bảng IRQ không đổi scalars (pin 311)");
+    assert_eq!(f.total, 181_424);
+    assert_eq!(
+        f.bytes[crate::footprint::FOOTPRINT_PARTS - 2],
+        288,
+        "dòng IrqTable đứng ngay trước dòng IoTable"
+    );
+    assert_eq!(
+        f.bytes[crate::footprint::FOOTPRINT_PARTS - 1],
+        816,
+        "dòng IoTable 816 B (KT-419b)"
+    );
+    assert_eq!(f.scalars, 311, "bảng IRQ/IO không đổi scalars (pin 311)");
 }

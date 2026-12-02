@@ -81,6 +81,12 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             ty != ObjType::IrqHandler,
             "IrqHandler chỉ sinh từ IrqControl.GetLine"
         );
+        // **`KT-419b`** — `IOSpace` **chỉ** sinh từ `Untyped.Retype` (cần slot bảng IOVA do
+        // `invoke_io`/`core_io` cấp) — dựng thẳng ở đây sẽ tạo object không có slot.
+        assert!(
+            ty != ObjType::IOSpace,
+            "IOSpace chỉ sinh từ Untyped.Retype (KT-419b)"
+        );
         // Sim: `fresh_kind(CNode, 0)` cho body 1 slot dù metadata `slots = None`; giữ đúng
         // hành vi đó để `cnode_slot_count` của CNode harness-cấp là 1 (không dùng trong test).
         let (slot_base, slot_len, slots_meta) = if ty == ObjType::CNode {

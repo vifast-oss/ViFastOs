@@ -56,6 +56,8 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         // `Machine::add_kernel_object` (kernel giữ cap gốc; chống leo thang đặc quyền chiếm line
         // UART/timer) và `IrqHandler` **chỉ** sinh từ `IrqControl.GetLine`; `Retype` cho cả hai
         // giữ `NotSupported` — cùng nhánh bảo toàn Bẫy A của `KT-417k` (VSpace/PageTable/Frame).
+        // **`KT-419b`** — `IOSpace` lên `core` nhưng vẫn **không** đi đường `Retype` của mô
+        // hình (chỉ `retype_vm_from_cap` của động cơ VM cấp) ⇒ giữ `NotSupported` (Bẫy A).
         if matches!(
             ty,
             ObjType::VSpace
@@ -63,6 +65,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 | ObjType::Frame
                 | ObjType::IrqControl
                 | ObjType::IrqHandler
+                | ObjType::IOSpace
         ) {
             return Err(KError::NotSupported);
         }
@@ -577,6 +580,19 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             let mut dead = [0u32; GENERAL_MAX_OBJECTS];
             let mut ndead = 0usize;
             self.collect_untyped_tree(u_idx, &mut dead, &mut ndead);
+            // **`KT-419b`** (`D2-274`) — **móc teardown** của đường **mô hình** `CNode.Revoke`
+            // (Bẫy A: `Machine::revoke` giữ nguyên hành vi): gỡ mapping IO trỏ Frame của mọi
+            // Untyped trong cây + giải phóng `IOSpace` của chúng **trước** khi object chết.
+            // Không có bước này, dòng `IoTable` sẽ trỏ Frame/`IOSpace` đã chết (`check_ios` đỏ).
+            self.io_teardown_untyped(u_idx);
+            let mut ti = 0usize;
+            while ti < ndead {
+                let oi = dead[ti] as usize - 1;
+                if self.objects[oi].ty == ObjType::Untyped {
+                    self.io_teardown_untyped(oi);
+                }
+                ti += 1;
+            }
             // Finalise CNode (seL4 `finaliseCNode`): cap nằm trong slot của CNode chết phải
             // chết theo **cả cây con của nó**, kể cả khi object đích còn sống.
             for &id in &dead[..ndead] {

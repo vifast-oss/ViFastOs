@@ -46,9 +46,10 @@ expect_fail "reserved syscall 15..31" "dải reserved phải 16..31" v2/test/abi
 g - "$tmp/3.toml" <<'PY'
 import sys
 src = open("spec/abi.toml").read()
-# **D2-242 nhóm 9 + KT-419**: VSpace/PageTable/Frame là object lõi; IrqControl/IrqHandler cũng
-# lên `core` ở KT-419 ⇒ ca âm dùng object reserved còn lại (IOSpace 14) để kiểm dải 14..16.
-out = src.replace("IOSpace = { id = 14,", "IOSpace = { id = 18,", 1)
+# **D2-242 nhóm 9 + KT-419 + KT-419b**: VSpace/PageTable/Frame là object lõi; IrqControl/IrqHandler
+# lên `core` ở KT-419; IOSpace (14) lên `core` ở KT-419b ⇒ ca âm dùng object reserved còn lại
+# (`VCpu` 15) để kiểm dải 15..16.
+out = src.replace("VCpu = { id = 15,", "VCpu = { id = 18,", 1)
 open(sys.argv[1], "w").write(out)
 PY
 expect_fail "object reserved id 18" "ngoài dải reserved" v2/test/abi/check_reserved.py --file "$tmp/3.toml"

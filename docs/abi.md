@@ -66,7 +66,7 @@ SINH TỰ ĐỘNG bởi `v2/tools/vifast-gen` từ `spec/abi.toml` — **đừng
 | 11 | `Frame` | frozen |
 | 12 | `IrqControl` | core |
 | 13 | `IrqHandler` | core |
-| 14 | `IOSpace` | reserved |
+| 14 | `IOSpace` | core |
 | 15 | `VCpu` | reserved |
 | 16 | `PowerControl` | reserved |
 
@@ -82,7 +82,11 @@ SINH TỰ ĐỘNG bởi `v2/tools/vifast-gen` từ `spec/abi.toml` — **đừng
 | `CNode.Revoke` | cnode, slot? | — |
 | `CNode.Rotate` | cnode, slot_a, slot_b | — |
 | `Frame.Map` | frame, vspace, va, flags | — |
+| `Frame.MapIo` | frame, iospace, iova, flags | — |
 | `Frame.Unmap` | frame, vspace, va | — |
+| `Frame.UnmapIo` | frame, iospace, iova | — |
+| `IOSpace.Attach` | iospace, bdf | domain |
+| `IOSpace.Flush` | iospace, iova?, len? | — |
 | `IrqControl.GetLine` | irq_control, irq | irq_handler |
 | `IrqControl.GetMsi` | irq_control, msi_request, vector | irq_handler |
 | `IrqHandler.Ack` | irq_handler | — |

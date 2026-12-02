@@ -239,7 +239,7 @@ SchedControl = { id = 8, stability = "core", method = { 0 = { name = "Configure"
 # `Untyped.Retype` + tham số `vspace?` của `Tcb.Configure`). Method **chưa cài** giữ
 # `unsupported = true` + `install_at` (không mở method ABI mới ở v1.1).
 # **KT-417d** — `PageTable.{Map,Unmap}` **đã cài** (bỏ `unsupported`/`install_at`).
-Frame = { id = 11, stability = "frozen", method = { 0 = { name = "Map" }, 1 = { name = "Unmap" }, 2 = { name = "GetAddress", unsupported = true, install_at = "Chu-ky-3" }, 3 = { name = "MapIo", unsupported = true, install_at = "Chu-ky-3" }, 4 = { name = "UnmapIo", unsupported = true, install_at = "Chu-ky-3" } }, note = "Map/Unmap ĐÃ CÀI (KT-67a); GetAddress/MapIo/UnmapIo chưa (IOMMU ở D3)" }
+Frame = { id = 11, stability = "frozen", method = { 0 = { name = "Map" }, 1 = { name = "Unmap" }, 2 = { name = "GetAddress", unsupported = true, install_at = "Chu-ky-3" }, 3 = { name = "MapIo" }, 4 = { name = "UnmapIo" } }, note = "Map/Unmap ĐÃ CÀI (KT-67a); **MapIo/UnmapIo ĐÃ CÀI ở `KT-419b`** (`D2-274`: bảng IOVA 816 B trong `Machine`, phần cứng đi qua hook `SyscallEnv::iommu`; nền tảng không có IOMMU ⇒ `NotSupported` 18 fail-closed); GetAddress **chưa** (mốc `KT-420e`)" }
 VSpace = { id = 9, stability = "core", method = { 0 = { name = "GetAsid", unsupported = true, install_at = "Chu-ky-3", note = "debug" } }, note = "id/type ĐANG DÙNG: đích Untyped.Retype, tham số vspace? của Tcb.Configure (KT-320/325), cap phụ của Frame.Map. method id 1 để TRỐNG (D2-32)" }
 PageTable = { id = 10, stability = "core", method = { 0 = { name = "Map" }, 1 = { name = "Unmap" } }, note = "id/type ĐANG DÙNG (Untyped.Retype, MissingPageTable 12); Map/Unmap ĐÃ CÀI (KT-417d, D2-262): cài bảng trang do cap PageTable sở hữu vào VSpace tại `va` rồi map `frame` bằng chính bảng đó — mở đường cấp quyền sở hữu bảng cho pager userland ở Chặng 3" }
 # **`KT-419` + `KT-419c`** (`D2-269` Q1/Q2/Q3) — hai object IRQ lên `core`: `IrqControl`/
@@ -252,7 +252,12 @@ PageTable = { id = 10, stability = "core", method = { 0 = { name = "Map" }, 1 = 
 # **có tên** — fail-closed, KHÔNG `Ok` giả (D2-53 Q11).
 IrqControl = { id = 12, stability = "core", method = { 0 = { name = "GetLine" }, 1 = { name = "GetMsi" } }, note = "GetLine ĐÃ CÀI (KT-419); GetMsi ĐÃ CÀI (KT-419c)" }
 IrqHandler = { id = 13, stability = "core", method = { 0 = { name = "SetNotification" }, 1 = { name = "Ack" }, 2 = { name = "Clear" }, 3 = { name = "SetAffinity" } }, note = "Cả 4 method ĐÃ CÀI (KT-419); handler chỉ sinh từ IrqControl.GetLine" }
-IOSpace = { id = 14, stability = "reserved", install_at = "D3", unsupported = true, method = { 0 = { name = "Flush", unsupported = true }, 1 = { name = "Attach", unsupported = true } } }
+# **`KT-419b`** (`D2-274` mục 1) — `IOSpace` lên `core` (đã cài `core_io.rs`/`invoke_io.rs`): cap
+# **chỉ** dựng qua `Untyped.Retype` (`IOSpace` là đích `Retype`), 1:1 với **một** BDF
+# (`Attach` lần hai / BDF đã thuộc `IOSpace` sống khác ⇒ `Busy` 14). `domain = slot_idx (0..=3)`
+# do core cấp **tất định**, trả qua `a1` **chỉ để chẩn đoán/log** (quyền luôn là cap `IOSpace`).
+# Nền tảng **không** có IOMMU ⇒ `NotSupported` 18 fail-closed (D2-53 Q11), KHÔNG `Ok` giả.
+IOSpace = { id = 14, stability = "core", method = { 0 = { name = "Flush" }, 1 = { name = "Attach" } }, note = "**ĐÃ CÀI ở `KT-419b`** (`D2-274`): `Attach` gắn 1:1 BDF (trùng ⇒ `Busy` 14), `Flush` xả IOTLB (0 arg = toàn domain, 2 arg = dải căn 4 KiB); phần cứng IOMMU do nền tảng lập trình qua hook `SyscallEnv::iommu` (bảng ngoài `Machine`), core giữ bảng IOVA 816 B" }
 VCpu = { id = 15, stability = "reserved", install_at = "H1", unsupported = true, method = { 0 = { name = "Run", unsupported = true }, 1 = { name = "ReadRegs", unsupported = true }, 2 = { name = "WriteRegs", unsupported = true }, 3 = { name = "InjectIrq", unsupported = true }, 4 = { name = "SetTsc", unsupported = true }, 5 = { name = "Configure", unsupported = true } } }
 PowerControl = { id = 16, stability = "reserved", install_at = "P1", unsupported = true, method = { 0 = { name = "HartOffline", unsupported = true }, 1 = { name = "HartOnline", unsupported = true }, 2 = { name = "Suspend", unsupported = true } } }
 
@@ -438,6 +443,40 @@ params = ["page_table", "vspace", "va"]
 returns = []
 note = "**ĐÃ CÀI ở `KT-417d`** (D2-262 nhóm 4): gỡ lá 4 KiB tại `va` **qua bảng `page_table`** — bảng phải đang đứng ở mức lá của `va` trong `vspace` (chưa cài ⇒ `InvalidCapability` 1; đúng VSpace nhưng khác mức ⇒ `MissingPageTable` 12); bảng và VSpace cần `WRITE`. Lỗi nội bộ qua cầu invoke: `NoSlots ⇒ NotEnoughMemory` 9, `Corrupt ⇒ NotSupported` 18 (F1)."
 errors = ["InvalidCapability", "WrongObjectType", "InsufficientRights", "Alignment", "MissingPageTable", "NotMapped", "NotEnoughMemory", "NotSupported"]
+
+# ---------------------------------------------------------------------------
+# **`KT-419b`** (`D2-274` mục 1) — bốn chữ ký **đã cài** cùng bảng IOVA 816 B
+# (`vifast-core/src/core_io.rs`) + cầu invoke `invoke_io.rs`. `IOSpace` là **đích**
+# `Untyped.Retype`; cap `Frame`/`IOSpace` được gọi phải có `RIGHT_WRITE` (thiếu ⇒ 3).
+# **IOMMU nền tảng vắng** (`SyscallEnv::iommu()` trả `None`) ⇒ `NotSupported` 18 **trước** mọi
+# thay đổi trạng thái (fail-closed, D2-53 Q11 — KHÔNG `Ok` giả). Hook phần cứng
+# `map/unmap/flush` chạy **ngoài** vùng khoá `Machine` (khuôn `irq_line_set`, D2-238); core commit
+# sau và **rollback hook** nếu commit lỗi. `Frame.UnmapIo`/`IOSpace.Flush` **không** cấp bộ nhớ ⇒
+# tập `errors` **không** có `NotEnoughMemory`/`WxViolation`.
+
+[method_signature."Frame.MapIo"]
+params = ["frame", "iospace", "iova", "flags"]
+returns = []
+note = "**ĐÃ CÀI ở `KT-419b`**: map `frame` vào **không gian IOVA** của cap `IOSpace` tại `iova`; `flags` cùng tập bit với `Frame.Map` (`InvalidArgument` 5 nếu bit lạ/`W⇒R`). `iova` phải căn `1 << size_bits` của Frame (khác ⇒ `Alignment` 6). Trùng `iova` đã map ⇒ `AlreadyMapped` 10; hết slot bảng 32 mục ⇒ `NotEnoughMemory` 9; `IOSpace` chưa `Attach`/BDF đã thuộc space khác ⇒ `Busy` 14. MR0 = cap `IOSpace`, MR1 = `iova`, MR2 = `flags`. IOMMU nền tảng vắng ⇒ `NotSupported` 18."
+errors = ["InvalidCapability", "WrongObjectType", "InsufficientRights", "Alignment", "InvalidArgument", "NotEnoughMemory", "AlreadyMapped", "Busy", "NotSupported"]
+
+[method_signature."Frame.UnmapIo"]
+params = ["frame", "iospace", "iova"]
+returns = []
+note = "**ĐÃ CÀI ở `KT-419b`**: gỡ mapping tại `iova` **của đúng `frame`** (sai chủ ⇒ `InvalidCapability` 1); `iova` không căn 4 KiB ⇒ `Alignment` 6; chưa map ⇒ `NotMapped` 13. MR0 = cap `IOSpace`, MR1 = `iova`. Hook IOTLB `iommu.unmap` chạy **trước** commit core (rollback nếu commit lỗi — bất biến không có PTE mồ côi)."
+errors = ["InvalidCapability", "WrongObjectType", "InsufficientRights", "Alignment", "NotMapped", "NotSupported"]
+
+[method_signature."IOSpace.Attach"]
+params = ["iospace", "bdf"]
+returns = ["domain"]
+note = "**ĐÃ CÀI ở `KT-419b`**: gắn **1:1** `IOSpace` ↔ `bdf` nén `u16` `(bus<<8)|(dev<<3)|fn` (cùng mã hoá `IrqControl.GetMsi`); bit `63..16` khác 0 ⇒ `InvalidArgument` 5; `0xFFFF` = sentinel 'không có thiết bị' ⇒ 5. `Attach` lần hai trên cùng `IOSpace` **hoặc** BDF đã thuộc `IOSpace` sống khác ⇒ `Busy` 14. Trả `a1 = domain` do core cấp **tất định** (`= slot_idx 0..=3`, **chỉ để chẩn đoán/log** — quyền uỷ thác luôn là cap `IOSpace`, KHÔNG BAO GIỜ là số `domain`). Hết slot bảng 4 space ⇒ `NotEnoughMemory` 9. Nền tảng không có IOMMU ⇒ `NotSupported` 18."
+errors = ["InvalidCapability", "WrongObjectType", "InsufficientRights", "InvalidArgument", "Busy", "NotEnoughMemory", "NotSupported"]
+
+[method_signature."IOSpace.Flush"]
+params = ["iospace", "iova?", "len?"]
+returns = []
+note = "**ĐÃ CÀI ở `KT-419b`**: xả IOTLB. **0 arg** (arity 0) = toàn domain; **2 arg** = dải `[iova, iova+len)` (cả hai căn 4 KiB ⇒ khác `Alignment` 6; `len == 0` ⇒ `InvalidArgument` 5 — KHÔNG hiểu thành toàn domain; tràn ⇒ 5); **arity khác** (1/3/4) ⇒ `InvalidArgument` 5. MR0 = `iova?`, MR1 = `len?`. Hook `iommu.flush` chạy **trước** commit core (không đổi bảng IOVA — `Flush` chỉ xả đệm phần cứng). Nền tảng không có IOMMU ⇒ `NotSupported` 18."
+errors = ["InvalidCapability", "WrongObjectType", "InsufficientRights", "Alignment", "InvalidArgument", "NotSupported"]
 
 # ---------------------------------------------------------------------------
 # Trạng thái TCB — **enum đầy đủ §4.4** (D2-33), không phải tập con.

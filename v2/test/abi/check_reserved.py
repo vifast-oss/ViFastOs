@@ -7,8 +7,9 @@ số reserved, method chưa cài trả NotSupported"). Viết TRƯỚC khi viế
 để "đỏ trước".
 
 **D2-242 nhóm 9 (9B)** — `VSpace`/`PageTable`/`Frame` đã nâng lên `core`/`frozen`; **`KT-419`**
-(`D2-269`) nâng `IrqControl` (12)/`IrqHandler` (13) lên `core` ⇒ object reserved còn **3**
-(`14..16`: `IOSpace`, `VCpu`, `PowerControl`).
+(`D2-269`) nâng `IrqControl` (12)/`IrqHandler` (13) lên `core`; **`KT-419b` (`D2-274`)** nâng
+`IOSpace` (14) lên `core` (đã cài `core_io.rs`/`invoke_io.rs`) ⇒ object reserved còn **2**
+(`15..16`: `VCpu`, `PowerControl`).
 
 Dùng: `python3 check_reserved.py [--file spec/abi.toml]`
       `python3 check_reserved.py --selftest`
@@ -22,14 +23,14 @@ SPDX = "SPDX-License-Identifier"
 # Object reserved theo đúng thứ tự thiết kế §4.21 (sau Reply), kèm method mong đợi.
 # **D2-242 nhóm 9 (9B)**: `VSpace`/`PageTable`/`Frame` → `core`/`frozen` (đã cài hoặc là đích
 # `Retype`) ⇒ còn **5** object reserved `12..16`; **`KT-419`** (`D2-269`) nâng tiếp
-# `IrqControl`/`IrqHandler` lên `core` (đã cài) ⇒ còn **3** object reserved `14..16`.
+# `IrqControl`/`IrqHandler` lên `core` (đã cài); **`KT-419b`** (`D2-274`) nâng `IOSpace` (14)
+# lên `core` khi đã cài ⇒ còn **2** object reserved `15..16`.
 RESERVED = {
-    "IOSpace": ["Flush", "Attach"],
     "VCpu": ["Run", "ReadRegs", "WriteRegs", "InjectIrq", "SetTsc", "Configure"],
     "PowerControl": ["HartOffline", "HartOnline", "Suspend"],
 }
 
-ID_FROM = 14
+ID_FROM = 15
 ID_TO = 16
 
 fails = []
@@ -69,7 +70,7 @@ def selftest() -> int:
         return proc.returncode, proc.stdout + proc.stderr
 
     rc, out = run(base)
-    cases.append(("dương: spec/abi.toml thật xanh, đúng 3 object reserved", rc == 0, out[:300]))
+    cases.append(("dương: spec/abi.toml thật xanh, đúng 2 object reserved", rc == 0, out[:300]))
 
     def mutate(name: str, old: str, new: str, want: str) -> None:
         if old not in text:
@@ -80,23 +81,24 @@ def selftest() -> int:
         rc, out = run(path)
         cases.append((name, rc == 1 and want in out, f"muốn rc=1 + {want!r}, nhận rc={rc}: {out[:300]}"))
 
+    # **`KT-419b`** — `IOSpace` đã lên `core`; ca âm trỏ object **còn** reserved (`VCpu` 15).
     mutate(
-        "âm: IOSpace stability → core ⇒ thiếu object reserved",
-        'IOSpace = { id = 14, stability = "reserved"',
-        'IOSpace = { id = 14, stability = "core"',
-        "thiếu object reserved IOSpace",
+        "âm: VCpu stability → core ⇒ thiếu object reserved",
+        'VCpu = { id = 15, stability = "reserved"',
+        'VCpu = { id = 15, stability = "core"',
+        "thiếu object reserved VCpu",
     )
     mutate(
-        "âm: IOSpace id 14 → 17 ⇒ ngoài dải reserved",
-        'IOSpace = { id = 14,',
-        'IOSpace = { id = 17,',
+        "âm: VCpu id 15 → 17 ⇒ ngoài dải reserved",
+        'VCpu = { id = 15,',
+        'VCpu = { id = 17,',
         "ngoài dải reserved",
     )
     mutate(
-        "âm: method IOSpace.Attach mất unsupported ⇒ phải NotSupported",
-        '1 = { name = "Attach", unsupported = true }',
-        '1 = { name = "Attach" }',
-        "Attach) phải unsupported = true",
+        "âm: method VCpu.ReadRegs mất unsupported ⇒ phải NotSupported",
+        '1 = { name = "ReadRegs", unsupported = true }',
+        '1 = { name = "ReadRegs" }',
+        "ReadRegs) phải unsupported = true",
     )
     mutate(
         "âm: object_reserved 17..31 → 18..31",
@@ -163,7 +165,7 @@ def main():
         print(f"reserved-check: {path} không có [object] nào")
         return 1
 
-    # 1) đủ **3** object reserved (14..16) theo D2-242 nhóm 9 + D2-269/KT-419
+    # 1) đủ **2** object reserved (15..16) theo D2-242 nhóm 9 + D2-269/KT-419 + D2-274/KT-419b
     for name in RESERVED:
         check(name in reserved, f"thiếu object reserved {name}")
 

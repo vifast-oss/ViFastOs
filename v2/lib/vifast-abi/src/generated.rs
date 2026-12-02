@@ -84,7 +84,7 @@ pub const ERRORS: [(&str, u16); ERROR_COUNT] = [
     ("RangeError", 19),
 ];
 #[rustfmt::skip]
-pub const CORE_OBJECTS: [(&str, u16); 13] = [
+pub const CORE_OBJECTS: [(&str, u16); 14] = [
     ("Untyped", 1),
     ("CNode", 2),
     ("Tcb", 3),
@@ -98,10 +98,10 @@ pub const CORE_OBJECTS: [(&str, u16); 13] = [
     ("Frame", 11),
     ("IrqControl", 12),
     ("IrqHandler", 13),
+    ("IOSpace", 14),
 ];
 #[rustfmt::skip]
-pub const RESERVED_OBJECTS: [(&str, u16); 3] = [
-    ("IOSpace", 14),
+pub const RESERVED_OBJECTS: [(&str, u16); 2] = [
     ("VCpu", 15),
     ("PowerControl", 16),
 ];
@@ -352,7 +352,7 @@ pub const IPC_BUFFER_CONFIGURE_OFFSET: usize = 608; // [TK] — CHƯA đóng bă
 #[rustfmt::skip]
 /// (method, params, returns) — từ `[method_signature]` (stable-draft).
 #[rustfmt::skip]
-pub const METHOD_SIGNATURES: [(&str, &[&str], &[&str]); 29] = [
+pub const METHOD_SIGNATURES: [(&str, &[&str], &[&str]); 33] = [
     ("CNode.Copy", &["cnode", "src", "dst", "rights?"], &[]),
     ("CNode.Delete", &["cnode", "slot"], &[]),
     ("CNode.Mint", &["cnode", "src", "dst", "rights?", "badge?"], &[]),
@@ -361,7 +361,11 @@ pub const METHOD_SIGNATURES: [(&str, &[&str], &[&str]); 29] = [
     ("CNode.Revoke", &["cnode", "slot?"], &[]),
     ("CNode.Rotate", &["cnode", "slot_a", "slot_b"], &[]),
     ("Frame.Map", &["frame", "vspace", "va", "flags"], &[]),
+    ("Frame.MapIo", &["frame", "iospace", "iova", "flags"], &[]),
     ("Frame.Unmap", &["frame", "vspace", "va"], &[]),
+    ("Frame.UnmapIo", &["frame", "iospace", "iova"], &[]),
+    ("IOSpace.Attach", &["iospace", "bdf"], &["domain"]),
+    ("IOSpace.Flush", &["iospace", "iova?", "len?"], &[]),
     ("IrqControl.GetLine", &["irq_control", "irq"], &["irq_handler"]),
     ("IrqControl.GetMsi", &["irq_control", "msi_request", "vector"], &["irq_handler"]),
     ("IrqHandler.Ack", &["irq_handler"], &[]),

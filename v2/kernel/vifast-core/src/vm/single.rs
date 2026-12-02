@@ -174,8 +174,50 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             ObjType::VSpace => {
                 self.retype_vm_vspace(arch, src_cap, u_obj, u, region, capacity, rights, size_bits)
             }
+            // **`KT-419b`** (`D2-274` mục 1) — `IOSpace` là đích `Untyped.Retype` của **động cơ
+            // VM** (không phải đường mô hình `Machine::retype` của Bẫy A). Slot bảng IOVA cấp ở
+            // `IOSpace.Attach` (nên `Attach` mới có `NotEnoughMemory 9`), không ở đây.
+            ObjType::IOSpace => self.retype_vm_ios(src_cap, u_obj, rights, size_bits),
             _ => Err(KError::NotSupported),
         }
+    }
+
+    /// **`KT-419b`** — cấp `IOSpace` từ cap `Untyped` (động cơ VM): object **không** tiêu byte
+    /// arena/PA (không có bộ nhớ riêng — bảng IOVA 816 B nằm trong `Machine`), `body.idx =
+    /// IO_SPACE_NONE` (chưa `Attach`). `size_bits` phải `0` (giống `VSpace`).
+    ///
+    /// Lỗi **nguyên tử**: `NotEnoughMemory` khi hết bảng object/cap; `InvalidArgument` khi
+    /// `size_bits != 0`. `A3` để `EMPTY` (IOSpace không có metadata VM — `check_objmem` bỏ qua).
+    fn retype_vm_ios(
+        &mut self,
+        src_cap: CapId,
+        u_obj: usize,
+        rights: u8,
+        size_bits: u32,
+    ) -> Result<CapId, KError> {
+        if size_bits != 0 {
+            return Err(KError::InvalidArgument);
+        }
+        if self.n_objects >= self.objects.len() || self.n_caps >= self.caps.len() {
+            return Err(KError::NotEnoughMemory);
+        }
+        let obj = self.push_meta(
+            ObjType::IOSpace,
+            Some(u_obj),
+            0,
+            0,
+            None,
+            None,
+            0,
+            0,
+            BodyRef {
+                kind: crate::objmeta::BODY_IOS_SPACE,
+                idx: crate::core_io::IO_SPACE_NONE,
+                alive: true,
+            },
+        );
+        let cap = self.push_cap(obj, ObjType::IOSpace, Some(src_cap), rights, None);
+        Ok(cap)
     }
 
     #[allow(clippy::too_many_arguments)]

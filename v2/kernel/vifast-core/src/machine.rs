@@ -125,6 +125,10 @@ pub struct Machine<S: KernelStore = StaticStore, O: CoreObserver = TestObserver>
     /// **một** struct trong `Machine` (không tách object layer) để `check_notifications`/
     /// `finalise_notification_body`/`CNode.Revoke` thấy **cùng** nguồn sự thật.
     pub(crate) irqs: crate::core_irq::IrqTable,
+    /// **`KT-419b`** (`D2-274` mục 1) — bảng **IOVA** của mô hình: 4 không gian (`IOSpace`) +
+    /// 32 mapping, **816 B**. Đặt **ngay sau** `irqs` để `sum(bytes) + scalars + padding` khớp
+    /// pin `181.424` (`padding` giữ `1`; `scalars` giữ `311` — bảng, không phải trường vô hướng).
+    pub(crate) io: crate::core_io::IoTable,
     /// Pool message đang chờ trong hàng gửi Endpoint (KT-60) + free-list chỉ số.
     pub(crate) ipc_msgs: S::IpcMsgs,
     pub(crate) n_ipc_msgs: usize,
@@ -265,6 +269,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             notification_free: S::NOTIFICATION_FREE_EMPTY,
             n_notification_free: 0,
             irqs: crate::core_irq::IrqTable::EMPTY,
+            io: crate::core_io::IoTable::EMPTY,
             ipc_msgs: S::IPC_MSGS_EMPTY,
             n_ipc_msgs: 0,
             ipc_msg_free: S::IPC_MSG_FREE_EMPTY,
@@ -428,6 +433,9 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         self.wait_buckets_tail = S::WAIT_BUCKETS_TAIL_EMPTY;
         // **`KT-419`** — bảng IRQ có free-list (`u16::MAX` ≠ 0) nên zero `.bss` **không** đủ.
         self.irqs = crate::core_irq::IrqTable::EMPTY;
+        // **`KT-419b`** — bảng IOVA **all-zero = rỗng** nên zero `.bss` đã đúng; vẫn đặt tường
+        // minh (một nguồn "trạng thái đầu" với `with_observer`, không phụ thuộc loader).
+        self.io = crate::core_io::IoTable::EMPTY;
         // **KT-405** — `PerHartState` có trường **không zero** (`idle = true`; 8 ô
         // `Option<MailboxMsg>` với `None != 0`) ⇒ reset tại chỗ từng hart (không bản tạm lớn).
         for h in self.harts.iter_mut() {

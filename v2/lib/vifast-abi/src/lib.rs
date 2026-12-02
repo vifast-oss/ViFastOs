@@ -120,13 +120,15 @@ mod tests {
             .any(|(n, id)| *n == "SchedControl" && *id == 8));
         // **D2-242 nhóm 9 (9B)**: `VSpace`/`PageTable` → `core`, `Frame` → `frozen` ⇒ ba object
         // VM nằm trong `CORE_OBJECTS`; **`KT-419` (`D2-269`)**: `IrqControl` (12)/`IrqHandler` (13)
-        // nâng tiếp lên `core` khi đã cài ⇒ reserved còn **3** object `14..16`.
+        // nâng tiếp lên `core` khi đã cài; **`KT-419b` (`D2-274`)**: `IOSpace` (14) lên `core`
+        // (đã cài `core_io.rs`/`invoke_io.rs`) ⇒ reserved còn **2** object `15..16`.
         for (name, id) in [
             ("VSpace", 9u16),
             ("PageTable", 10),
             ("Frame", 11),
             ("IrqControl", 12),
             ("IrqHandler", 13),
+            ("IOSpace", 14),
         ] {
             assert!(
                 CORE_OBJECTS.iter().any(|(n, i)| *n == name && *i == id),
@@ -139,12 +141,13 @@ mod tests {
         }
         assert_eq!(
             RESERVED_OBJECTS.len(),
-            3,
-            "reserved còn 14..16 (D2-242 nhóm 9 + KT-419/D2-269)"
+            2,
+            "reserved còn 15..16 (D2-242 nhóm 9 + KT-419/D2-269 + KT-419b/D2-274)"
         );
+        assert!(!RESERVED_OBJECTS.iter().any(|(n, _)| *n == "IOSpace"));
         assert!(RESERVED_OBJECTS
             .iter()
-            .any(|(n, id)| *n == "IOSpace" && *id == 14));
+            .any(|(n, id)| *n == "VCpu" && *id == 15));
         assert!(!RESERVED_OBJECTS.iter().any(|(n, _)| *n == "IrqControl"));
         assert_eq!(TCB_STATES.len(), 11);
     }

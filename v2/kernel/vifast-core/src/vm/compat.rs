@@ -274,6 +274,9 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             }
             k += 1;
         }
+        // 1b) **`KT-419b`** — gỡ mapping IO trỏ Frame của Untyped + giải phóng `IOSpace` của nó
+        // (slot bảng IOVA) **trước** khi object bị đánh dấu chết.
+        self.io_teardown_untyped(u_obj);
         // 2) Đánh dấu chết **mọi** object của Untyped (bảng + Frame), xoá A3.
         let mut i = 0usize;
         while i < self.n_objects {
@@ -343,6 +346,9 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                     return Err(KError::NotEnoughMemory);
                 }
             }
+            // **`KT-419b`** — `IOSpace`: không cần hàng flush/arch; teardown ở
+            // `revoke_vm_tree` (nhánh `IOSpace`) rồi giết cap gốc như VSpace/PageTable.
+            ObjType::IOSpace => {}
             ObjType::Untyped => {
                 // Nguyên tử: đếm `VSpace` của **đúng** Untyped này (mỗi teardown một `sfence`).
                 let mut n_vs = 0usize;

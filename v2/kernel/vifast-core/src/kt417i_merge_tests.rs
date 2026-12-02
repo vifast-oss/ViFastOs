@@ -316,17 +316,19 @@ fn b4_ca_duong_frame_vspace_boot_cap_duoc() {
     assert_eq!(r.m.vm.vm_untyped_count(), 1);
     r.assert_invariants();
     // Pin cấu trúc: `Machine`/`Meta`/`VmObjMeta`/`Cap` không đổi cỡ (0 byte thêm cho B4).
-    // **`KT-419`** — `+288` B bảng IRQ (`D2-269`): `179824 → 180112`; trần không nới.
+    // **`KT-419b`** (`D2-274`) — `180112 + 816` (IoTable) `+ 496` (VM_MAX_UNTYPEDS 4→6)
+    // = `181424`; trần KT-312/`D2-84` **không** nới.
     assert_eq!(
         core::mem::size_of::<Machine>(),
-        180_112,
-        "Machine phải 180112 B sau bảng IRQ (KT-419/D2-269)"
+        181_424,
+        "Machine phải 181424 B sau bảng IOVA + 2 Untyped (KT-419b/D2-274)"
     );
     assert_eq!(core::mem::size_of::<crate::machine::Meta>(), 48);
     assert_eq!(core::mem::size_of::<crate::vm::VmObjMeta>(), 20);
     assert_eq!(
         core::mem::size_of::<<StaticStore as crate::store::KernelStore>::Vm>(),
-        7_400
+        7_896,
+        "VmTables<64,16,6,256> = 7.896 B (KT-419b: +496 cho hai Untyped)"
     );
     // **Thu hồi** VSpace boot: root PageTable boot chết theo mà **0 byte/PA** nào được trả về
     // (không double-free — đúng lỗi `F4` nếu boot root bị coi là bảng của Untyped).

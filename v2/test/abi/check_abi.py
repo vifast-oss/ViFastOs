@@ -65,7 +65,8 @@ ERRORS = [
 
 # **D2-242 nhóm 9 (9B)**: `Frame` → `frozen`, `VSpace`/`PageTable` → `core` ⇒ 11 object lõi;
 # **`KT-419` (`D2-269`)**: `IrqControl` (12)/`IrqHandler` (13) → `core` (đã cài) ⇒ 13 object lõi;
-# reserved còn 3 (`14..16`: `IOSpace`, `VCpu`, `PowerControl`).
+# **`KT-419b` (`D2-274`)**: `IOSpace` (14) → `core` (đã cài `core_io.rs`/`invoke_io.rs`) ⇒
+# **14** object lõi; reserved còn **2** (`15..16`: `VCpu`, `PowerControl`).
 CORE_OBJECTS = [
     "Untyped",
     "SchedControl",
@@ -80,12 +81,14 @@ CORE_OBJECTS = [
     "Frame",
     "IrqControl",
     "IrqHandler",
+    "IOSpace",
 ]
 
 CORE_IDS = {
     "Untyped": 1, "CNode": 2, "Tcb": 3, "SchedContext": 4,
     "Endpoint": 5, "Notification": 6, "Reply": 7, "SchedControl": 8,
     "VSpace": 9, "PageTable": 10, "Frame": 11, "IrqControl": 12, "IrqHandler": 13,
+    "IOSpace": 14,
 }
 
 TCB_METHODS = [
@@ -632,8 +635,11 @@ def selftest() -> int:
     )
     mutate(
         "âm F6: PageTable.Map.errors có mã lạ ⇒ đỏ",
-        '"AlreadyMapped", "Busy", "NotSupported"]',
-        '"AlreadyMapped", "Busy", "NotSupported", "KhongCoMaNay"]',
+        # **`KT-419b`** — dùng **cả dòng** `errors` của `PageTable.Map` (có `WxViolation`) làm
+        # chuỗi đột biến: chuỗi ngắn `"AlreadyMapped", "Busy", "NotSupported"]` nay xuất hiện
+        # **hai** lần (thêm `Frame.MapIo`) nên `replace(..., 1)` sẽ đột biến nhầm chữ ký.
+        '"WxViolation", "Alignment", "InvalidArgument", "NotEnoughMemory", "AlreadyMapped", "Busy", "NotSupported"]',
+        '"WxViolation", "Alignment", "InvalidArgument", "NotEnoughMemory", "AlreadyMapped", "Busy", "NotSupported", "KhongCoMaNay"]',
         "F6: PageTable.Map.errors có mã lạ",
     )
     mutate(
@@ -664,8 +670,8 @@ def selftest() -> int:
     )
     mutate(
         "âm F3: PageTable.Map.errors thiếu NotSupported ⇒ đỏ",
-        '"AlreadyMapped", "Busy", "NotSupported"]',
-        '"AlreadyMapped", "Busy"]',
+        '"WxViolation", "Alignment", "InvalidArgument", "NotEnoughMemory", "AlreadyMapped", "Busy", "NotSupported"]',
+        '"WxViolation", "Alignment", "InvalidArgument", "NotEnoughMemory", "AlreadyMapped", "Busy"]',
         "G5: PageTable.Map.errors",
     )
     mutate(
@@ -940,12 +946,14 @@ def main():
                 count = digits
         check(count != "" and int(count) == len(sig_keys),
               f"generated.rs phải có đúng {len(sig_keys)} chữ ký (METHOD_SIGNATURES), đang {count or '?'}")
-    # --- **Q4 F6 (D2-262)** — 13 chữ ký mới phải khai `errors=[...]` tường minh ---------
+    # --- **Q4 F6 (D2-262)** — 17 chữ ký mới phải khai `errors=[...]` tường minh ---------
     # Trước bản vá, `check_abi.py` chỉ pin tay `Tcb.Configure.errors`; 13 chữ ký của
     # `D2-261 nhóm 2/4/6` (`spec/abi.toml` `[method_signature]`) **thiếu hẳn** bảng lỗi mà cõng
-    # vẫn xanh — đúng lỗ hổng F6. Bất biến: mỗi tên trong danh sách **pin 13** phải có `errors`
+    # vẫn xanh — đúng lỗ hổng F6. Bất biến: mỗi tên trong danh sách **pin 17** phải có `errors`
     # là **tập con khác rỗng** của 19 mã `[error]`, không trùng phần tử. Danh sách pin còn bắt
-    # trường hợp ai xoá mất một chữ ký khỏi spec (đếm 13 ⇒ fail-closed).
+    # trường hợp ai xoá mất một chữ ký khỏi spec (đếm 17 ⇒ fail-closed).
+    # **`KT-419b`** (`D2-274` mục 1): 13 → 17 — thêm `Frame.{MapIo,UnmapIo}` +
+    # `IOSpace.{Attach,Flush}` (bốn chữ ký **đã cài** cùng bảng IOVA 816 B).
     f6_signatures = [
         "Tcb.BindNotification",
         "Tcb.UnbindNotification",
@@ -960,8 +968,12 @@ def main():
         "IrqHandler.SetAffinity",
         "PageTable.Map",
         "PageTable.Unmap",
+        "Frame.MapIo",
+        "Frame.UnmapIo",
+        "IOSpace.Attach",
+        "IOSpace.Flush",
     ]
-    check(len(f6_signatures) == 13, "F6: danh sách chữ ký phải đúng 13 tên (D2-262 Q4)")
+    check(len(f6_signatures) == 17, "F6: danh sách chữ ký phải đúng 17 tên (D2-262 Q4 + KT-419b)")
     for name in f6_signatures:
         entry = methods.get(name)
         check(isinstance(entry, dict), f"F6: thiếu chữ ký {name} trong [method_signature]")
@@ -1090,7 +1102,9 @@ def main():
     # (kiểm ngay dưới) — không nới lưới, chỉ chuyển chiều.
     for obj_name, missing, install_at in (
         ("VSpace", ["GetAsid"], "Chu-ky-3"),
-        ("Frame", ["GetAddress", "MapIo", "UnmapIo"], "Chu-ky-3"),
+        # **`KT-419b`** — `Frame.{MapIo,UnmapIo}` **đã cài** ⇒ rời danh sách này (khối
+        # `io_installed` bên dưới canh chiều ngược); `GetAddress` vẫn `install_at` tới `KT-420e`.
+        ("Frame", ["GetAddress"], "Chu-ky-3"),
         # **`KT-419c`** — `IrqControl.GetMsi` **đã cài** ⇒ đã rời danh sách này (xem `irq_installed`
         # bên dưới); bất biến chiều ngược "đã cài ⇒ không `unsupported`/`install_at`" canh nó.
     ):
@@ -1196,6 +1210,68 @@ def main():
         methods = objs["CNode"].get("method", {})
         got = [v.get("name") if isinstance(v, dict) else v for _, v in sorted(methods.items(), key=lambda kv: int(kv[0]))]
         check(got == CNODE_METHODS, f"CNode.method sai; đang {got}")
+
+    # **`KT-419b` (`D2-274` mục 1)** — `Frame.{MapIo,UnmapIo}` + `IOSpace.{Attach,Flush}`
+    # **ĐÃ CÀI** (bảng IOVA 816 B trong `Machine`, cầu invoke `invoke_io.rs`): cùng luật "đã cài
+    # ⇒ không `unsupported`/`install_at`" (`PageTable`/`Irq*`/`Tcb.Exec`), **cộng** pin **chính
+    # xác** `params`/`returns`/`errors` của bốn chữ ký — `D2-274` đã chốt từng mã, nên spec thừa
+    # mã là hứa điều core không làm, thiếu mã là để lọt mã ngoài hợp đồng ra U-mode (F3/G5-style).
+    io_installed = (
+        ("Frame", ["MapIo", "UnmapIo"]),
+        ("IOSpace", ["Attach", "Flush"]),
+    )
+    for obj_name, meths in io_installed:
+        by_name = {
+            m.get("name"): m
+            for m in ((objs.get(obj_name) or {}).get("method") or {}).values()
+            if isinstance(m, dict)
+        }
+        for meth in meths:
+            m = by_name.get(meth)
+            check(m is not None, f"{obj_name}.{meth} phải có trong [object.{obj_name}]")
+            if m is None:
+                continue
+            check(m.get("unsupported") is not True,
+                  f"{obj_name}.{meth} ĐÃ CÀI (KT-419b) ⇒ không được unsupported = true")
+            check("install_at" not in m,
+                  f"{obj_name}.{meth} ĐÃ CÀI (KT-419b) ⇒ không còn install_at, "
+                  f"đang {m.get('install_at')!r}")
+    io_sigs = {
+        "Frame.MapIo": (
+            ["frame", "iospace", "iova", "flags"],
+            [],
+            ["InvalidCapability", "WrongObjectType", "InsufficientRights", "Alignment",
+             "InvalidArgument", "NotEnoughMemory", "AlreadyMapped", "Busy", "NotSupported"],
+        ),
+        "Frame.UnmapIo": (
+            ["frame", "iospace", "iova"],
+            [],
+            ["InvalidCapability", "WrongObjectType", "InsufficientRights", "Alignment",
+             "NotMapped", "NotSupported"],
+        ),
+        "IOSpace.Attach": (
+            ["iospace", "bdf"],
+            ["domain"],
+            ["InvalidCapability", "WrongObjectType", "InsufficientRights", "InvalidArgument",
+             "Busy", "NotEnoughMemory", "NotSupported"],
+        ),
+        "IOSpace.Flush": (
+            ["iospace", "iova?", "len?"],
+            [],
+            ["InvalidCapability", "WrongObjectType", "InsufficientRights", "Alignment",
+             "InvalidArgument", "NotSupported"],
+        ),
+    }
+    for name, (want_params, want_returns, want_errors) in io_sigs.items():
+        entry = (doc.get("method_signature") or {}).get(name) or {}
+        check(entry.get("params") == want_params,
+              f"{name}.params phải đúng D2-274 {want_params}, đang {entry.get('params')!r}")
+        check(entry.get("returns") == want_returns,
+              f"{name}.returns phải đúng D2-274 {want_returns}, đang {entry.get('returns')!r}")
+        check(entry.get("errors") == want_errors,
+              f"{name}.errors phải đúng tập D2-274 {want_errors}, đang {entry.get('errors')!r}")
+        check("install_at" not in entry and entry.get("unsupported") is not True,
+              f"{name} ĐÃ CÀI (KT-419b) ⇒ chữ ký không còn unsupported/install_at")
 
     # --- **D2-261 nhóm 8 (8A)**: `[boot_caps]` ↔ `proc_abi.rs` + artifact sinh ---
     check_boot_caps(doc, proc_abi)
@@ -1340,11 +1416,11 @@ def main():
         ):
             check(f'pub const {const}: &str = "{want}";' in text,
                   f"generated.rs: {const} phải = {want!r} (suy từ [calling.*])")
-        # D2-242 nhóm 9 + KT-419/D2-269: 13 object lõi, 3 reserved.
-        check("pub const CORE_OBJECTS: [(&str, u16); 13]" in text,
-              "generated.rs: CORE_OBJECTS phải 13 object (D2-242 nhóm 9 + KT-419)")
-        check("pub const RESERVED_OBJECTS: [(&str, u16); 3]" in text,
-              "generated.rs: RESERVED_OBJECTS phải còn 3 object (D2-242 nhóm 9 + KT-419)")
+        # D2-242 nhóm 9 + KT-419/D2-269 + KT-419b/D2-274: 14 object lõi, 2 reserved.
+        check("pub const CORE_OBJECTS: [(&str, u16); 14]" in text,
+              "generated.rs: CORE_OBJECTS phải 14 object (D2-242 nhóm 9 + KT-419 + KT-419b)")
+        check("pub const RESERVED_OBJECTS: [(&str, u16); 2]" in text,
+              "generated.rs: RESERVED_OBJECTS phải còn 2 object (D2-242 nhóm 9 + KT-419 + KT-419b)")
 
     # --- kích thước/căn lề -------------------------------------------
     slot = doc.get("object_size", {}).get("slot", {})

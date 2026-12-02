@@ -382,13 +382,16 @@ fn pin_machine_tang_dung_8_byte_moi_tcb() {
     /// →bit `flags`) ⇒ **giảm** `24 × MAX_CAPS(512) = 12.288 B`. Ngữ nghĩa **không đổi**,
     /// `Copy` giữ nguyên, 0 `unsafe`, 0 global `static`; **không** nới pin `196608`.
     const KT417B_GIAM_MOI_CAP: usize = 24;
-    /// **KT-417f** — bảng VM (`S::Vm`) vào `Machine`: `+size_of::<VmTables<64, 16, 4, 256>>()`.
-    /// Lấy **trực tiếp** từ kiểu (không gõ tay 7.400) để phép tính tự đỏ nếu cỡ bảng VM đổi mà
-    /// không ai cập nhật kế toán. Pin `196608` **không** nới.
-    const KT417F_THEM_VM: usize = core::mem::size_of::<crate::vm::VmTables<64, 16, 4, 256>>();
+    /// **KT-417f** — bảng VM (`S::Vm`) vào `Machine`: `+size_of::<VmTables<64, 16, 6, 256>>()`.
+    /// Lấy **trực tiếp** từ kiểu (không gõ tay) để phép tính tự đỏ nếu cỡ bảng VM đổi mà không
+    /// ai cập nhật kế toán. Pin `196608` **không** nới. **`KT-419b`**: `MAX_UNTYPEDS 4→6`
+    /// (+496 B) — tên hằng giữ `KT417F_` vì đây vẫn là khoản "bảng VM vào Machine", chỉ đổi biên.
+    const KT417F_THEM_VM: usize = core::mem::size_of::<crate::vm::VmTables<64, 16, 6, 256>>();
     /// **`KT-419`** — bảng IRQ trong `Machine` (`IrqTable` = 288 B). Lấy **trực tiếp** từ kiểu
     /// như `KT417F_THEM_VM` để phép tính tự đỏ nếu cỡ bảng đổi. Pin `196608` **không** nới.
     const KT419_THEM_IRQ: usize = core::mem::size_of::<crate::core_irq::IrqTable>();
+    /// **`KT-419b`** — bảng IOVA trong `Machine` (`IoTable` = 816 B). Lấy **trực tiếp** từ kiểu.
+    const KT419B_THEM_IO: usize = core::mem::size_of::<crate::core_io::IoTable>();
     let them = core::mem::size_of::<Machine>() as isize - PIN_CU as isize;
     let tcb = core::mem::size_of::<TcbData>();
     let msg = core::mem::size_of::<crate::ipc::Message>();
@@ -399,13 +402,14 @@ fn pin_machine_tang_dung_8_byte_moi_tcb() {
         + KT309_THEM_SCALAR
         + KT311_THEM_MOI_TCB * crate::MAX_TCBS
         + KT417F_THEM_VM
-        + KT419_THEM_IRQ) as isize;
+        + KT419_THEM_IRQ
+        + KT419B_THEM_IO) as isize;
     let giam = (KT312_GIAM_MOI_META * crate::MAX_OBJECTS
         + KT405_GIAM_RONG
         + KT417B_GIAM_MOI_CAP * crate::MAX_CAPS) as isize;
     let tinh = tang - giam;
     std::println!(
-        "# tls pin: size_of_machine={} pin_cu={} delta={} size_of_tcbdata={} size_of_message={} max_tcbs={} 8xmax={} kt282={} kt309_tcb={} kt309_msg={} kt309_scalar={} kt311_tcb={} kt312_giam={} tinh={} khop={} duoi_pin={}",
+        "# tls pin: size_of_machine={} pin_cu={} delta={} size_of_tcbdata={} size_of_message={} max_tcbs={} 8xmax={} kt282={} kt309_tcb={} kt309_msg={} kt309_scalar={} kt311_tcb={} kt419b_io={} kt312_giam={} tinh={} khop={} duoi_pin={}",
         core::mem::size_of::<Machine>(),
         PIN_CU,
         them,
@@ -417,6 +421,7 @@ fn pin_machine_tang_dung_8_byte_moi_tcb() {
         KT309_THEM_MOI_TCB * crate::MAX_TCBS,
         KT309_THEM_MOI_MSG * crate::MAX_QUEUED_MESSAGES,
         KT309_THEM_SCALAR,
+        KT419B_THEM_IO,
         KT311_THEM_MOI_TCB * crate::MAX_TCBS + KT417F_THEM_VM,
         giam,
         tinh,
@@ -427,8 +432,9 @@ fn pin_machine_tang_dung_8_byte_moi_tcb() {
         them, tinh,
         "tăng pin phải đúng 8 B (TLS) + 24 B (IPC buffer) + 8 B (extra_caps_dst) × MAX_TCBS \
          + 128 B × MAX_QUEUED_MESSAGES + 16 B (hai bộ đếm) + 8 B (entry) × MAX_TCBS \
-         + size_of::<VmTables<64,16,4,256>>() (KT-417f: bảng VM vào Machine) \
+         + size_of::<VmTables<64,16,6,256>>() (KT-417f/KT-419b: bảng VM vào Machine) \
          + size_of::<IrqTable>() = 288 B (KT-419: bảng IRQ) \
+         + size_of::<IoTable>() = 816 B (KT-419b: bảng IOVA) \
          − 40 B × MAX_OBJECTS (KT-312) − 80 B (KT-405: PerHartState +48, HartSched.len −64, \
          EndpointCore −256, QueuedMsg.next +192) − 24 B × MAX_CAPS (KT-417b: Cap 56 → 32 B)"
     );
@@ -440,7 +446,8 @@ fn pin_machine_tang_dung_8_byte_moi_tcb() {
             + KT309_THEM_SCALAR
             + KT311_THEM_MOI_TCB * crate::MAX_TCBS
             + KT417F_THEM_VM
-            + KT419_THEM_IRQ) as isize
+            + KT419_THEM_IRQ
+            + KT419B_THEM_IO) as isize
             - (KT312_GIAM_MOI_META * crate::MAX_OBJECTS
                 + KT405_GIAM_RONG
                 + KT417B_GIAM_MOI_CAP * crate::MAX_CAPS) as isize,
