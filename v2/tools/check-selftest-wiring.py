@@ -119,6 +119,16 @@ NGOAI_LE: Tuple[Tuple[str, str], ...] = (
         "mô-đun chứa 461 ca của package checkers/wake; cổng gọi qua shim check-wake-paths.py --selftest (KT-407)",
     ),
     #
+    # **KT-420g (D2-275 §3, 2026-12-02)** — `v2/tools/check-user-raw-bypass.py` (luật R5: cấm
+    # `unsafe`/`peek_u64`/`poke_u64`/`atomic_*`/`*_volatile` trong 6 crate driver U-mode): task
+    # **cấm** sửa `v2/bin/**`, **Lead** nối `--selftest` vào `v2/bin/lib/steps_check.sh`
+    # (`step_user_workspace`) lúc merge. Miễn trừ **tạm thời** — phải **xoá** mục này ngay khi
+    # nối cổng (để lại sẽ sinh `W_EXEMPT_UNUSED`, đúng như công cụ tự báo).
+    (
+        "v2/tools/check-user-raw-bypass.py",
+        "KT-420g: Lead nối --selftest vào steps_check.sh lúc merge (task cấm sửa v2/bin/**)",
+    ),
+    #
     # **KT-265 (D2-204)** — `v2/test/boot/soak-aarch64.sh` và `v2/test/boot/budget-aarch64.sh`:
     # hai script **mới** của task KT-265, `--selftest` của chúng **không** cần QEMU (thuần bash,
     # ~0,3 s) nhưng task bị cấm thêm bước vào `v2/bin/v2` — lead nối cổng ở bước tích hợp. Miễn
