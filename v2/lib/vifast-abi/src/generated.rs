@@ -352,7 +352,7 @@ pub const IPC_BUFFER_CONFIGURE_OFFSET: usize = 608; // [TK] — CHƯA đóng bă
 #[rustfmt::skip]
 /// (method, params, returns) — từ `[method_signature]` (stable-draft).
 #[rustfmt::skip]
-pub const METHOD_SIGNATURES: [(&str, &[&str], &[&str]); 33] = [
+pub const METHOD_SIGNATURES: [(&str, &[&str], &[&str]); 34] = [
     ("CNode.Copy", &["cnode", "src", "dst", "rights?"], &[]),
     ("CNode.Delete", &["cnode", "slot"], &[]),
     ("CNode.Mint", &["cnode", "src", "dst", "rights?", "badge?"], &[]),
@@ -360,6 +360,7 @@ pub const METHOD_SIGNATURES: [(&str, &[&str], &[&str]); 33] = [
     ("CNode.Mutate", &["cnode", "slot", "rights?", "badge?"], &[]),
     ("CNode.Revoke", &["cnode", "slot?"], &[]),
     ("CNode.Rotate", &["cnode", "slot_a", "slot_b"], &[]),
+    ("Frame.GetAddress", &["frame"], &["pa"]),
     ("Frame.Map", &["frame", "vspace", "va", "flags"], &[]),
     ("Frame.MapIo", &["frame", "iospace", "iova", "flags"], &[]),
     ("Frame.Unmap", &["frame", "vspace", "va"], &[]),
@@ -476,11 +477,12 @@ pub const RISCV64_DEBUG_INFO_RETURN_MR_REGS: [&str; 3] = ["a3", "a4", "a5"];
 pub const X86_64_DEBUG_INFO_RETURN_VALUE_REG: &str = "rdx";
 pub const X86_64_DEBUG_INFO_RETURN_MR_REGS: [&str; 3] = ["r10", "r8", "r9"];
 #[rustfmt::skip]
-pub const BOOT_ABI: u32 = 2;
+pub const BOOT_ABI: u32 = 3;
 #[rustfmt::skip]
 pub const BOOT_CAPS_NONE_CSPACE: u16 = 0xFFFF;
-/// **D2-264 mục 4 / KT-420b** — bố cục cap lúc boot v2 (`#[repr(C)]`; thứ tự
-/// trường là ABI, 3 × u16 = 6 B). Cần trường thứ 4 ⇒ bump `boot_abi` 2 → 3.
+/// **D2-264 mục 4 / KT-420b → KT-420e** — bố cục cap lúc boot **v3** (`#[repr(C)]`;
+/// thứ tự trường là ABI, 8 × u16 = 16 B, align 2). Cần trường thứ 9 ⇒ bump
+/// `boot_abi` 3 → 4.
 #[rustfmt::skip]
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -491,10 +493,25 @@ pub struct BootCapLayout {
     pub self_cspace: u16,
     /// Slot cap `Endpoint` của namesrv — tra cứu endpoint dịch vụ theo tên.
     pub ns_ep: u16,
+    /// Slot cap `VSpace` của chính tác vụ (`MR0` của `Frame.Map`; `KT-420e`).
+    pub self_vspace: u16,
+    /// Slot cap `Untyped` RAM độc lập của driver — nguồn `Retype` (`Frame`/`PageTable`/`IOSpace`; `KT-420e`).
+    pub ram_untyped: u16,
+    /// Slot cap `IrqControl` — `GetLine`/`GetMsi` (`KT-419`/`KT-419c`; `KT-420e`).
+    pub irq_ctrl: u16,
+    /// Slot cap `Frame` 2 MiB của ECAM PCIe (`add_boot_frame(ECAM_BASE, 21)`; `KT-420e`).
+    pub pci_ecam: u16,
+    /// Slot cap `Untyped` **Device** phủ cửa sổ PA MMIO PCI (khe Untyped 5; `KT-420e`).
+    pub pci_mmio: u16,
 }
 #[rustfmt::skip]
 pub const BOOT_CAPS: BootCapLayout = BootCapLayout {
     self_tcb: 10,
     self_cspace: 20,
     ns_ep: 28,
+    self_vspace: 35,
+    ram_untyped: 36,
+    irq_ctrl: 37,
+    pci_ecam: 38,
+    pci_mmio: 39,
 };

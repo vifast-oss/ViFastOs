@@ -134,6 +134,12 @@ check_log() { # $1 = log, $2 = nhóm (product|no-netsrv)
     pv_reset
     pv_need "$log" "boot: image=product (kernel thật)" '^# k3 image=product '
     pv_need "$log" "boot: shell U-mode lên (cmds=…/ping/run)" '^# shell: up cmds=help(/[a-z]+)+$'
+    # **`KT-420e`** (`D2-274` §2 Q3) — **một** `pv_need` cho probe PCI của ảnh sản phẩm:
+    # U-mode tự map ECAM từ cap boot 2 MiB (ô 38) + `Frame.GetAddress` trả PA **thật** + quét
+    # config space. QEMU `product` **không** có NVMe ⇒ `found=0` là kết quả hợp lệ; nhánh
+    # `found=1` (máy có NVMe) kiểm thêm `bdf/vendor/class/bar0/ioas` của `pcidrv`.
+    pv_need "$log" "pci: ECAM map + GetAddress PA thật + quét NVMe (cap boot 38/39)" \
+        '^# pci: found=[01] (ecam=0x[0-9a-f]+ map=ok|bdf=0x[0-9a-f]+ vendor=0x[0-9a-f]+ class=0x[0-9a-f]+ bar0=0x[0-9a-f]+ ioas=[0-9]+ ecam=0x[0-9a-f]+ map=ok)$'
     pv_need "$log" "fs: volume virtio-blk thật" '^# product fs: medium=virtio-blk '
     pv_need "$log" "fs: ls đọc thư mục gốc" '^# shell: ls n=[0-9]+ path=/$'
     pv_need "$log" "fs: write + fsync" '^# shell: write /note\.txt bytes=5 sync=ok$'
@@ -328,6 +334,7 @@ RUN OK
 # netsrv: ping 10.0.2.2 rtt_ms=1 err=0 handle=3 client=1
 # netsrv: ping 10.0.2.2 rtt_ms=1 err=0 handle=4 client=2
 # product net: served=1 denied=0 failed=0 err=0 rtt_ms=1 sent=1 received=1 direct_pushed_proc=1 direct_pushed=1 fwd=0
+# pci: found=0 ecam=0x30000000 map=ok
 # netsrv: reply nb err=0
 # shell: ping 10.0.2.2 rtt_ms=1 err=0
 # proc: ping 10.0.2.2 rtt_ms=1 err=0 handle=5

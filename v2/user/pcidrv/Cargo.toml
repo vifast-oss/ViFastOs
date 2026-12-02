@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# **`KT-420e`** (`D2-274` §2, Q3) — `vifast-pcidrv`: thư viện PCI **U-mode** cho W9.
+#
+# Vì sao `[workspace]` **rỗng** ở đây: task này tạo crate **độc lập** để `cargo test -p
+# vifast-pcidrv` chạy được ngay trên nhánh task, **0 chạm** `v2/user/Cargo.toml` (tệp đó thuộc
+# Lead lúc merge — `D2-274` Q3: "Lead đăng ký `\"pcidrv\"` vào `v2/user/Cargo.toml` +
+# `steps_check.sh`"). Lúc merge: **xoá** dòng `[workspace]` dưới, thêm `"pcidrv"` vào
+# `v2/user/Cargo.toml [workspace].members` và nối `cargo test -p vifast-pcidrv` — không sửa gì
+# khác trong crate này.
+[workspace]
+
+[package]
+name = "vifast-pcidrv"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.100.0"
+license = "MIT OR Apache-2.0"
+description = "KT-420e: PCI U-mode (ECAM/MmioRegion, scan ids/class, BAR, claim Frame→PA→Map device, IOSpace.Attach, GetMsi) — no_std, 0 unsafe"
+
+[lib]
+name = "vifast_pcidrv"
+path = "lib.rs"
+
+# `mmio` — bật mô-đun `ecam` (adapter trên `vifast_user_abi::MmioRegion`). **Phải** đi kèm
+# `--cfg rt_alloc` của shim (module `mmio` của `vifast-urt` chỉ biên dịch khi `any(test, rt_alloc)`
+# — đúng cờ mà `build.rs` của ảnh truyền cho chương trình dùng `vifast-rt`). Test host mặc định
+# **không** bật: `MmioRegion` cần VA thật, host chỉ kiểm phần thuần (scan/BAR/claim/cap/invoke).
+# Ảnh: `--cfg feature="mmio" --cfg rt_alloc`.
+[features]
+default = []
+mmio = []
+
+[dependencies]
+# Shim ABI U-mode: `MmioRegion` (KT-420d, cửa sổ MMIO 0 unsafe) + `call` (invocation, `D2-97`).
+vifast-urt = { path = "../runtime" }
+# Logic THUẦN của PCI (BAR mask → cỡ, cap list, `ScanRange`/`PciBus`): **một** nguồn với kernel —
+# KHÔNG chép lại quy tắc PCI §6.2.5.1 ở driver (`D2-110A`).
+vifast-virtio = { path = "../../lib/vifast-virtio" }
+# Mã lỗi ABI **sinh từ spec** (`vifast_abi::ERRORS`) — driver không chép số tay (`D2-11`).
+vifast-abi = { path = "../../lib/vifast-abi" }
+
+[dev-dependencies]
+# Không thêm: test host dùng `std` qua `extern crate std` trong `#[cfg(test)]` (crate `no_std`).

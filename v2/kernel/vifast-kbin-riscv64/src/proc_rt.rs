@@ -50,6 +50,8 @@ use crate::proc_exec;
 use crate::proc_fs::{FsSvc, FsVol};
 #[cfg(feature = "product-net")]
 use crate::proc_net;
+#[cfg(feature = "product-exec")]
+use crate::proc_pci;
 
 #[cfg(feature = "product-fs")]
 use crate::{loop_svc, mem_svc};
@@ -65,6 +67,16 @@ type FsArg<'a> = Option<(&'a mut FsSvc, &'a mut FsVol)>;
 #[cfg(not(feature = "product-fs"))]
 type FsArg<'a> = Option<&'a mut ()>;
 
+/// **`KT-420e`** — ô chương trình U-mode của probe PCI (`user::MAX_PROCS = 6`: ô 0 `procsrv`,
+/// 1 `shell`, 2 `netsrv`, **3** probe).
+#[cfg(feature = "product-exec")]
+const SLOT_PCI: usize = 3;
+
+/// Số lượt U-mode tối đa của probe trước khi coi là treo (probe chỉ in 1–2 dòng rồi `Exit`;
+/// 8 lượt là **chặn trên** fail-closed, không phải ngưỡng thời gian).
+#[cfg(feature = "product-exec")]
+const PCI_PROBE_TURNS: usize = 8;
+
 /// Ô `.bss` giữ `Fs` của ảnh sản phẩm (**một** lần dựng cho cả đời ảnh).
 #[cfg(feature = "product-fs")]
 static FS_SLOT: StaticSlot<FsVol> = StaticSlot::new();
@@ -77,6 +89,12 @@ static SHELL_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shell.elf"))
 /// [`proc_net::build`] dựng). Không nạp ở ảnh không bật feature.
 #[cfg(feature = "product-net")]
 static NETSRV_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/netsrv_prod.elf"));
+
+/// **`KT-420e`** (`D2-274` §2) — probe PCI U-mode của ảnh sản phẩm (`product-exec`): tự map ECAM
+/// từ cap boot 2 MiB, quét config space, `Frame.GetAddress` ra PA. **Một** `pv_need` của
+/// `v2/test/boot/product-riscv64.sh` canh dòng `# pci:` của nó — **0 ảnh ktest mới**.
+#[cfg(feature = "product-exec")]
+static PCI_PROBE_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pci_probe.elf"));
 
 /// Vùng RAM cho Untyped **U2** của pha shell (VSpace/Frame/ring) — ngoài mọi vùng kernel/object
 /// layer; PA thật, **không** đụng trần `.data+.bss` (D2-72 Q5). Cùng dải với ảnh test để hai ảnh
@@ -118,6 +136,8 @@ struct Task {
 
 /// Cap/slot kernel dựng cho procsrv/shell — bố cục slot lấy từ [`crate::proc_abi`].
 struct Rig {
+    /// **`KT-420e`** — CNode gốc của ảnh (ô 0 = cap `Untyped` core; probe PCI dùng cùng nguồn byte).
+    root: ObjId,
     tcb: [SlotRef; N_TCB],
     tcb_obj: [ObjId; N_TCB],
     ep_slot: [SlotRef; 7],
@@ -254,6 +274,7 @@ fn build_rig(untyped: ObjId) -> Rig {
         #[cfg(feature = "product-fs")]
         let loopd = loop_svc::build(m, root, us, tcb_obj[T_KERN]);
         Rig {
+            root,
             tcb,
             tcb_obj,
             ep_slot,
@@ -380,6 +401,28 @@ fn service(m: &mut Machine, rig: &mut Rig, svc: &mut Svc, fs: &mut FsArg<'_>) {
 ///
 /// `Stop::Blocked` **không** đánh dấu `exited`: đó là trạng thái bình thường của server U-mode
 /// đang `Recv` chờ request (KT-342), không phải kết thúc tác vụ.
+/// Tên [`Stop`] cho dòng evidence của probe PCI (`KT-420e`) — không in `{:?}` để log ổn định.
+#[cfg(feature = "product-exec")]
+fn stop_name(stop: Option<Stop>) -> &'static str {
+    match stop {
+        Some(Stop::Exit { .. }) => "exit",
+        Some(Stop::Yield) => "yield",
+        Some(Stop::Blocked(_)) => "blocked",
+        Some(Stop::Halt { .. }) => "halt",
+        Some(Stop::Fault) => "fault",
+        None => "none",
+    }
+}
+
+/// Mã thoát/kết thúc của probe nếu có (`exit`/`halt`), ngược lại `0`.
+#[cfg(feature = "product-exec")]
+fn stop_code(stop: Option<Stop>) -> u64 {
+    match stop {
+        Some(Stop::Exit { code }) | Some(Stop::Halt { code }) => code,
+        _ => 0,
+    }
+}
+
 fn turn(task: &mut Task, tcb_obj: ObjId) -> Option<Stop> {
     user::set_active_slot(task.slot);
     user::bind_core_tcb(tcb_obj);
@@ -677,6 +720,82 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
             fail(platform, "load netsrv")
         }
     };
+
+    // **`KT-420e`** (`D2-274` §2 Q3) — probe PCI: nạp `pci_probe.elf` vào ô [`SLOT_PCI`] rồi dựng
+    // **cspace riêng** (`proc_pci::build`: 5 cap ô `35..39` + TCB/SC). Chạy **trước** shell (một
+    // lượt bounded) để dòng `# pci:` nằm sớm trong log; fault/hỏng **không** chặn boot (probe là
+    // **chẩn đoán**, cùng chính sách `product-net: no device` của `KT-342a`) — nhưng mọi bước
+    // **cấp cap** hỏng thì `fail()` (fail-closed ở phần kernel, không im lặng).
+    #[cfg(feature = "product-exec")]
+    let pci_probe = match user::load_init_slot(PCI_PROBE_ELF, load_untyped, SLOT_PCI) {
+        Ok(loaded) => {
+            if !loaded.check_ok || loaded.wx_pages != 0 || !loaded.high_half_unmapped {
+                fail(platform, "pci probe: ke hoach nap sai (W^X/cờ)");
+            }
+            let pci = core_bridge::with_machine(|m| {
+                proc_pci::build(m, rig.root, SlotRef::new(rig.root, 0), loaded.vspace)
+            });
+            {
+                let mut w = PlatformWriter(platform);
+                let _ = writeln!(
+                    w,
+                    "# product pci: ecam=0x{:x} mmio=0x{:x} ram_untyped=1 pci_mmio=1 irq_ctrl=1 self_vspace=1 shell_slots_empty={} shell_fail_closed={}",
+                    vifast_plat_riscv64::pci::ECAM_BASE,
+                    vifast_plat_riscv64::pci::PCI_MMIO_WINDOW_BASE,
+                    pci.shell_slots_empty,
+                    pci.shell_fail_closed() as u8
+                );
+            }
+            let mut probe = Task {
+                slot: SLOT_PCI,
+                loaded,
+                tf: TrapFrame::zeroed(),
+                exited: false,
+            };
+            probe.tf.x[REG_SP] = user::USER_STACK_TOP;
+            probe.tf.sepc = probe.loaded.entry;
+            let mut stop = None;
+            let mut turns = 0usize;
+            for _ in 0..PCI_PROBE_TURNS {
+                turns += 1;
+                let Some(current) = turn(&mut probe, pci.tcb_obj) else {
+                    break;
+                };
+                stop = Some(current);
+                if matches!(current, Stop::Exit { .. } | Stop::Halt { .. } | Stop::Fault) {
+                    break;
+                }
+            }
+            // **Trả tài nguyên của probe** (VSpace + PageTable + Frame) **trước** khi shell chạy:
+            // `load_init_slot` cấp VSpace gốc từ Untyped `U1` (arena **4 KiB** = đúng **một**
+            // `PageTable`); không trả thì `Tcb.Exec` của shell (`run /hello.elf`) **không** cấp
+            // được PageTable gốc cho VSpace mới ⇒ `ExecError::Load` (đo được: `# product exec:
+            // err=3` ở lần boot đầu). `release` là API **đã có** của loader (`KT-69`), không mở
+            // đường mới.
+            probe.loaded.release();
+            let mut w = PlatformWriter(platform);
+            let _ = writeln!(
+                w,
+                "# product pci: probe_turns={} probe_stop={} exit_code={}",
+                turns,
+                stop_name(stop),
+                stop_code(stop)
+            );
+            Some(pci)
+        }
+        Err(error) => {
+            let mut w = PlatformWriter(platform);
+            let _ = writeln!(
+                w,
+                "# product pci: load that bai kind={} ({:?}) — chay tiep khong probe",
+                error.name(),
+                error
+            );
+            None
+        }
+    };
+    #[cfg(feature = "product-exec")]
+    let _ = &pci_probe;
 
     let mut tasks = [
         Task {

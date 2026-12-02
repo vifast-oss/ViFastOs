@@ -14,9 +14,11 @@ tới sai đích hoặc `InsufficientRights` — im lặng cho tới lúc chạy
 
 Luật (fail-closed)
 ------------------
-1. Parse `proc_abi.rs`: đủ **17** `EP_*` (trần **ratchet** — xem luật 8), **8**
-   `SLOT_*`/`LOOP_*`, **3** hằng bố cục boot `KT-420b` (`TCB_SLOT_SELF`, `SLOT_CSPACE`, `NS_EP`),
-   **2** mảng (`TCB_SLOTS`, `SC_SLOTS`); thiếu/trùng/không parse được dòng `pub const` nào ⇒ **ĐỎ**.
+1. Parse `proc_abi.rs`: đủ **17** `EP_*` (trần **ratchet** — xem luật 8), **5**
+   `SLOT_*`/`LOOP_*`, **8** hằng bố cục boot **v3** (`KT-420e`: `TCB_SLOT_SELF`, `SLOT_CSPACE`,
+   `NS_EP`, `SELF_VSPACE`, `RAM_UNTYPED_SLOT`, `IRQ_CTRL_SLOT`, `PCI_ECAM_SLOT`, `PCI_MMIO_SLOT`
+   — đúng thứ tự `BOOT_CAPS_SELF_ORDER` của `gen.py`), **2** mảng (`TCB_SLOTS`, `SC_SLOTS`);
+   thiếu/trùng/không parse được dòng `pub const` nào ⇒ **ĐỎ**.
 2. Parse **mọi** `.rs` dưới `v2/user/`: gom `const EP_*: u64 = N;`. Dòng bắt đầu bằng
    `const EP_` mà không parse được ⇒ **ĐỎ** (không bỏ qua dòng lạ).
 3. Mỗi bản sao **bắt buộc** (bảng `EXPECTED_COPIES`) phải có **đúng một** khai báo trong đúng
@@ -28,9 +30,11 @@ Luật (fail-closed)
    (`spec/kernel.toml`); `TCB_SLOTS`/`SC_SLOTS` **cùng độ dài** (§B.2), không trùng nhau và
    không đụng slot endpoint. Slot là **danh từ riêng** của cspace nên trùng số = hỏng bố cục.
 6. Không đọc/không sửa `spec/`; tệp này canh **hiện trạng khớp kernel ↔ userland**, **không**
-   suy ra `BootCapLayout`. Từ `KT-420b`, bố cục boot ABI (`boot_abi = 2`) chỉ còn **3 trường**
-   trong `spec/abi.toml [boot_caps.self]`; 17 `EP_*` là hợp đồng **nội bộ kernel** (legacy) —
-   máy kiểm vẫn canh chúng cho tới khi từng dịch vụ rời kernel.
+   suy ra `BootCapLayout`. Từ **`KT-420e`** bố cục boot ABI (`boot_abi = 3`) có **8 trường**
+   trong `spec/abi.toml [boot_caps.self]` — **8** slot tương ứng ở `proc_abi.rs` phải **trùng
+   đúng số** với spec (`check_abi.py` đối chiếu chiều kia); 5 ô mới phải đúng dải `35..=39`
+   (`D2-274` §2). 17 `EP_*` là hợp đồng **nội bộ kernel** (legacy) — máy kiểm vẫn canh chúng
+   cho tới khi từng dịch vụ rời kernel.
 7. **KT-408c** — cspace **thứ hai** của ảnh sản phẩm riscv64: 5 hằng `SLOT_EP_*` chép tay trong
    `v2/user/programs/netsrv_prod.rs` phải **trùng số** với bảng copy cap
    `for (from, to) in [ (EP_*, <ô>), … ]` của `v2/kernel/vifast-kbin-riscv64/src/proc_net.rs`
@@ -71,7 +75,7 @@ USER_REL = "v2/user"
 # **G7** — số ca **thật** của `--selftest`, chốt fail-closed: đếm ca trong `run_selftest` lệch
 # hằng này ⇒ ĐỎ (trước đây số ca chỉ tự khai trong docstring/comment `steps_check.sh`). Thêm/bớt
 # ca là việc **có chủ ý** ⇒ sửa hằng cùng lúc; **không** nới hằng để cổng qua.
-SELFTEST_CASES_EXPECTED = 23
+SELFTEST_CASES_EXPECTED = 27
 
 # **KT-408c** — 5 ô của **CNode riêng** `netsrv` (ảnh sản phẩm riscv64) là một **cspace thứ hai**:
 # `v2/kernel/vifast-kbin-riscv64/src/proc_net.rs` copy cap gốc `EP_*` sang ô `to` của CNode netsrv,
@@ -141,12 +145,33 @@ SLOT_LOOP_NAMES: Tuple[str, ...] = (
 # 2 mảng bố cục (§B.2.2 #19/#20).
 ARRAY_NAMES: Tuple[str, ...] = ("TCB_SLOTS", "SC_SLOTS")
 
-# Không gian cspace: 17 EP_* (legacy) + `SLOT_CSPACE` (cap CNode của chính cspace) + 3 slot
-# `LOOP_*` + **`NS_EP`** (`KT-420b`: slot endpoint namesrv — cap boot **duy nhất** cho tra cứu
-# tên, thay dần 17 `EP_*`).
-BOOT_SELF_SLOTS: Tuple[str, ...] = ("NS_EP",)
+# **8** hằng của bố cục boot **v3** (`KT-420e`, `D2-274` §2) — đúng thứ tự `BOOT_CAPS_SELF_ORDER`
+# của `gen.py`/`spec/abi.toml [boot_caps.self]`: ba trường v2 (`self_tcb`/`self_cspace`/`ns_ep`)
+# rồi **năm** cap hạ tầng W9 (`self_vspace`, `ram_untyped`, `irq_ctrl`, `pci_ecam`, `pci_mmio`).
+BOOT_SELF_SLOTS: Tuple[str, ...] = (
+    "TCB_SLOT_SELF",
+    "SLOT_CSPACE",
+    "NS_EP",
+    "SELF_VSPACE",
+    "RAM_UNTYPED_SLOT",
+    "IRQ_CTRL_SLOT",
+    "PCI_ECAM_SLOT",
+    "PCI_MMIO_SLOT",
+)
+# 5 ô **mới** phải liên tiếp `35..=39` theo đúng thứ tự trên (`D2-274` §2 chốt); lệch dải/đảo
+# thứ tự ⇒ U-mode đọc cap sai ô (bố cục boot là ABI, không phải chi tiết cài đặt).
+BOOT_SELF_PCI_ORDER: Tuple[str, ...] = (
+    "SELF_VSPACE",
+    "RAM_UNTYPED_SLOT",
+    "IRQ_CTRL_SLOT",
+    "PCI_ECAM_SLOT",
+    "PCI_MMIO_SLOT",
+)
+BOOT_SELF_PCI_BASE = 35
+# Không gian cspace: 17 EP_* (legacy) + **8** slot bố cục boot v3 (đã gồm `SLOT_CSPACE`) + 3 slot
+# `LOOP_*`.
 CSPACE_SLOTS: Tuple[str, ...] = EP_NAMES + BOOT_SELF_SLOTS + (
-    "SLOT_CSPACE", "LOOP_ARENA", "LOOP_TCB_SLOT", "LOOP_SC_SLOT",
+    "LOOP_ARENA", "LOOP_TCB_SLOT", "LOOP_SC_SLOT",
 )
 
 # 13 tên có bản sao phía U-mode, kèm **đúng** tệp phải chứa nó (đếm được ở base `7f4d217b`:
@@ -485,6 +510,19 @@ def run_check(root: Path, verbose: bool = False) -> int:
     if missing:
         raise AbiError("thiếu mảng bố cục trong %s: %s" % (kernel_path, ", ".join(missing)))
 
+    # **`KT-420e`** — mảng `BOOT_SELF_SLOTS` (8 ô, thứ tự `BOOT_CAPS_SELF_ORDER`) phải **bằng**
+    # đúng 8 hằng vừa kiểm: hai cách đọc của **một** bố cục; lệch ⇒ kernel `put_cap` theo mảng
+    # nhưng máy kiểm/U-mode đọc theo hằng (hoặc ngược lại).
+    if "BOOT_SELF_SLOTS" not in abi.arrays:
+        raise AbiError("thiếu mảng `BOOT_SELF_SLOTS` (8 ô bố cục boot v3) trong %s" % kernel_path)
+    boot_array = abi.arrays["BOOT_SELF_SLOTS"]
+    want_array = [abi.scalars[name] for name in BOOT_SELF_SLOTS]
+    if boot_array != want_array:
+        raise AbiError(
+            "`BOOT_SELF_SLOTS` = %s ≠ 8 hằng bố cục boot %s (một bố cục, hai cách đọc)"
+            % (boot_array, want_array)
+        )
+
     # 2) bất biến cspace: không trùng slot, trong 0..max_caps-1.
     slot_owner: Dict[int, str] = {}
     for name in CSPACE_SLOTS:
@@ -507,17 +545,34 @@ def run_check(root: Path, verbose: bool = False) -> int:
             "`TCB_SLOT_SELF` = %d nhưng `TCB_SLOTS[0]` = %d (KT-420b: cùng một ô, hai cách đọc)"
             % (abi.scalars["TCB_SLOT_SELF"], tcb_slots[0])
         )
+    # **`KT-420e`** (`D2-274` §2) — **5** cap hạ tầng mới phải đúng dải liên tiếp `35..=39` theo
+    # đúng thứ tự `BOOT_CAPS_SELF_ORDER`: bố cục boot là ABI nên lệch một ô là U-mode đọc cap
+    # sai chỗ (kernel cấp ô 36 nhưng U-mode đọc `ram_untyped` ở 37). Fail-closed: thiếu hằng đã
+    # bị luật 1 bắt; ở đây bắt **giá trị**.
+    for offset, name in enumerate(BOOT_SELF_PCI_ORDER):
+        want = BOOT_SELF_PCI_BASE + offset
+        got = abi.scalars[name]
+        if got != want:
+            raise AbiError(
+                "`%s` = %d nhưng `D2-274` §2 chốt ô %d của `BootCapLayout` v3 "
+                "(dải 35..39, thứ tự self_vspace→ram_untyped→irq_ctrl→pci_ecam→pci_mmio)"
+                % (name, got, want)
+            )
     if len(tcb_slots) != len(sc_slots):
         raise AbiError(
             "`TCB_SLOTS` %d phần tử ≠ `SC_SLOTS` %d phần tử (phải cùng độ dài, §B.2)"
             % (len(tcb_slots), len(sc_slots))
         )
     seen_array: Dict[int, str] = {}
+    # **`KT-420e`** — `TCB_SLOT_SELF` **là** `TCB_SLOTS[0]` (cùng một ô, hai cách đọc — luật ngay
+    # trên đã pin đẳng thức đó), nên nó không tham gia bất biến "array không đụng slot cspace";
+    # nếu không, bố cục boot v3 (8 ô, có `self_tcb`) tự báo trùng với chính nó.
+    array_shared = {"TCB_SLOT_SELF"}
     for name, values in (("TCB_SLOTS", tcb_slots), ("SC_SLOTS", sc_slots)):
         for value in values:
             if not 0 <= value < MAX_CAPS:
                 raise AbiError("`%s` có slot %d ngoài 0..%d" % (name, value, MAX_CAPS - 1))
-            if value in slot_owner:
+            if value in slot_owner and slot_owner[value] not in array_shared:
                 raise AbiError(
                     "`%s` slot %d trùng slot của `%s`" % (name, value, slot_owner[value])
                 )
@@ -641,8 +696,19 @@ _K_SLOT = {
     # **KT-420b** — 3 hằng bố cục boot v2 (`BootCapLayout`): `self_tcb`/`self_cspace`/`ns_ep`.
     "TCB_SLOT_SELF": 10,  # = TCB_SLOTS[0]
     "NS_EP": 28,
+    # **`KT-420e`** — 5 ô `35..39` của `BootCapLayout` v3 (`boot_abi = 3`).
+    "SELF_VSPACE": 35,
+    "RAM_UNTYPED_SLOT": 36,
+    "IRQ_CTRL_SLOT": 37,
+    "PCI_ECAM_SLOT": 38,
+    "PCI_MMIO_SLOT": 39,
 }
-_K_ARRAY = {"TCB_SLOTS": [10, 11, 12, 13, 14], "SC_SLOTS": [30, 31, 32, 33, 34]}
+_K_ARRAY = {
+    "TCB_SLOTS": [10, 11, 12, 13, 14],
+    "SC_SLOTS": [30, 31, 32, 33, 34],
+    # **`KT-420e`** — 8 ô bố cục boot v3, đúng thứ tự `BOOT_CAPS_SELF_ORDER`.
+    "BOOT_SELF_SLOTS": [10, 20, 28, 35, 36, 37, 38, 39],
+}
 # **KT-408c** — cspace **thứ hai** (netsrv): giá trị ô CNode riêng của ảnh sản phẩm riscv64.
 _K_NETSRV = [
     ("SLOT_EP_NET", 1),
@@ -689,7 +755,7 @@ def _kernel_text(ep: Dict[str, int], slot: Dict[str, int], arrays: Dict[str, Lis
         lines.append("pub const %s: usize = %d;" % (name, ep[name]))
     for name in sorted(slot):
         lines.append("pub const %s: usize = %d;" % (name, slot[name]))
-    for name in ("TCB_SLOTS", "SC_SLOTS"):
+    for name in ("TCB_SLOTS", "SC_SLOTS", "BOOT_SELF_SLOTS"):
         values = arrays[name]
         lines.append(
             "pub const %s: [usize; %d] = [%s];"
@@ -948,6 +1014,35 @@ def run_selftest() -> int:
 
         record("`NS_EP` trùng slot `EP_NET` = 9 ⇒ ĐỎ (bố cục cspace hỏng)",
                _case(tmp, "ns-ep-collision", ns_ep_collision, 1))
+
+        # ---- **KT-420e**: 5 cap hạ tầng mới — dải `35..39` + không đụng bố cục cũ.
+        def missing_self_vspace(root: Path) -> None:
+            _edit(root / KERNEL_REL, "pub const SELF_VSPACE: usize = 35;\n", "")
+
+        record("kernel thiếu `SELF_VSPACE` (cap boot self_vspace) ⇒ ĐỎ",
+               _case(tmp, "missing-self-vspace", missing_self_vspace, 1))
+
+        def pci_slot_off_by_one(root: Path) -> None:
+            _edit(root / KERNEL_REL, "pub const PCI_MMIO_SLOT: usize = 39;",
+                  "pub const PCI_MMIO_SLOT: usize = 40;")
+
+        record("`PCI_MMIO_SLOT` 39→40 ⇒ ĐỎ (ngoài dải 35..39 của D2-274)",
+               _case(tmp, "pci-slot-off-by-one", pci_slot_off_by_one, 1))
+
+        def irq_ctrl_collision(root: Path) -> None:
+            _edit(root / KERNEL_REL, "pub const IRQ_CTRL_SLOT: usize = 37;",
+                  "pub const IRQ_CTRL_SLOT: usize = 34;")
+
+        record("`IRQ_CTRL_SLOT` 37→34 ⇒ ĐỎ (đè `SC_SLOTS[4]` + lệch dải)",
+               _case(tmp, "irq-ctrl-collision", irq_ctrl_collision, 1))
+
+        def boot_self_slots_drift(root: Path) -> None:
+            _edit(root / KERNEL_REL,
+                  "pub const BOOT_SELF_SLOTS: [usize; 8] = [10, 20, 28, 35, 36, 37, 38, 39];",
+                  "pub const BOOT_SELF_SLOTS: [usize; 8] = [10, 20, 28, 35, 36, 37, 39, 38];")
+
+        record("`BOOT_SELF_SLOTS` đảo 2 ô (38↔39) ⇒ ĐỎ (một bố cục, hai cách đọc)",
+               _case(tmp, "boot-self-slots-drift", boot_self_slots_drift, 1))
 
     if cases != SELFTEST_CASES_EXPECTED:
         print(

@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[3]
 # **G7** — số ca **thật** của `--selftest`, chốt fail-closed: `len(cases)` lệch hằng này ⇒ ĐỎ
 # (trước đây số ca chỉ tự khai trong comment/commit, xoá 3 ca F3 vẫn in "23/23 … đúng"). Thêm/bớt
 # ca là việc **có chủ ý** ⇒ sửa hằng cùng lúc; **không** nới hằng để cổng qua.
-SELFTEST_CASES_EXPECTED = 37
+SELFTEST_CASES_EXPECTED = 40
 
 SYSCALLS = {
     0: "Call",
@@ -114,21 +114,37 @@ TCB_METHODS = [
 CNODE_METHODS = ["Copy", "Mint", "Move", "Mutate", "Delete", "Revoke", "Rotate"]
 
 # ---------------------------------------------------------------------------------------------
-# **D2-264 mục 4 / KT-420b** — `[boot_caps]` **v2**: `boot_abi = 2`, đúng **3 trường** `u16` trong
-# `[boot_caps.self]` (`self_tcb`/`self_cspace`/`ns_ep`), **một** profile `BOOT_CAPS`. Nguồn **thứ
-# hai** để đối chiếu là `proc_abi.rs` đang chạy (kernel) — spec không được lệch khỏi mã.
+# **D2-264 mục 4 / KT-420b → KT-420e** — `[boot_caps]` **v3**: `boot_abi = 3`, đúng **8 trường**
+# `u16` (**16 B**, align 2) trong `[boot_caps.self]` (`self_tcb`/`self_cspace`/`ns_ep`/
+# `self_vspace`/`ram_untyped`/`irq_ctrl`/`pci_ecam`/`pci_mmio`), **một** profile `BOOT_CAPS`.
+# Nguồn **thứ hai** để đối chiếu là `proc_abi.rs` đang chạy (kernel) — spec không được lệch khỏi mã.
 #
 # 17 `EP_*` **rời** bố cục boot theo PA (a) Ratchet Sunset: `[boot_caps.cspace]`/`[boot_caps.proc*]`
 # và `none_proc` đã bị xoá; hằng vẫn ở `proc_abi.rs` (nhãn `// LEGACY (KT-420b)`) và được
 # `v2/tools/check-boot-abi.py` canh (`len(EP_NAMES) ≤ 17`). Bảng dưới đây là **hợp đồng giá trị**
-# của 3 trường boot còn lại (đổi số ⇒ sửa spec + bảng này + `boot_caps_layout.rs`).
+# của 8 trường boot (đổi số ⇒ sửa spec + bảng này + `boot_caps_layout.rs` + `check-boot-abi.py`).
 # ---------------------------------------------------------------------------------------------
 BOOT_CAPS_SELF = {
     "self_tcb": ("TCB_SLOT_SELF", 10),
     "self_cspace": ("SLOT_CSPACE", 20),
     "ns_ep": ("NS_EP", 28),
+    "self_vspace": ("SELF_VSPACE", 35),
+    "ram_untyped": ("RAM_UNTYPED_SLOT", 36),
+    "irq_ctrl": ("IRQ_CTRL_SLOT", 37),
+    "pci_ecam": ("PCI_ECAM_SLOT", 38),
+    "pci_mmio": ("PCI_MMIO_SLOT", 39),
 }
-BOOT_CAPS_SELF_ORDER = ["self_tcb", "self_cspace", "ns_ep"]
+BOOT_CAPS_SELF_ORDER = [
+    "self_tcb",
+    "self_cspace",
+    "ns_ep",
+    "self_vspace",
+    "ram_untyped",
+    "irq_ctrl",
+    "pci_ecam",
+    "pci_mmio",
+]
+BOOT_CAPS_SELF_BYTES = 2 * len(BOOT_CAPS_SELF_ORDER)
 PROC_ABI = ROOT / "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs"
 
 
@@ -422,10 +438,10 @@ def check_boot_caps(doc: dict, proc_abi: Path = PROC_ABI) -> None:
     check(isinstance(bc, dict) and bool(bc), "thiếu [boot_caps] (D2-264 mục 4)")
     if not isinstance(bc, dict):
         return
-    # Tripwire **2 → 3**: cần trường thứ 4 lúc boot ⇒ bump `boot_abi`, không nhét trước.
-    check(bc.get("boot_abi") == 2,
-          f"[boot_caps].boot_abi phải = 2 (KT-420b: 3 trường, 6 B), đang {bc.get('boot_abi')!r}; "
-          "thêm/bớt trường ⇒ bump boot_abi 2 → 3")
+    # Tripwire **3 → 4**: cần trường thứ 9 lúc boot ⇒ bump `boot_abi`, không nhét trước.
+    check(bc.get("boot_abi") == 3,
+          f"[boot_caps].boot_abi phải = 3 (KT-420e: 8 trường, 16 B), đang {bc.get('boot_abi')!r}; "
+          "thêm/bớt trường ⇒ bump boot_abi 3 → 4")
     check(bc.get("none_cspace") == 0xFFFF,
           f"[boot_caps].none_cspace phải = 0xFFFF, đang {bc.get('none_cspace')!r}")
     # Bảng cũ **phải biến mất** — còn sót = spec nói hai đằng (17 `EP_*` vẫn trong bố cục boot).
@@ -458,17 +474,21 @@ def check_boot_caps(doc: dict, proc_abi: Path = PROC_ABI) -> None:
     if generated.exists():
         text = generated.read_text(encoding="utf-8")
         for needle in (
-            "pub const BOOT_ABI: u32 = 2;",
+            "pub const BOOT_ABI: u32 = 3;",
             "pub const BOOT_CAPS_NONE_CSPACE: u16 = 0xFFFF;",
             "pub struct BootCapLayout {",
             "pub const BOOT_CAPS: BootCapLayout = BootCapLayout {",
+            "// thứ tự trường là ABI, 8 × u16 = 16 B, align 2",
         ):
-            check(needle in text, f"generated.rs: thiếu {needle!r} (D2-264 mục 4 / KT-420b)")
-        # Bố cục **đúng 3 trường u16** theo thứ tự hợp đồng — không chỉ "có struct".
+            check(needle in text, f"generated.rs: thiếu {needle!r} (D2-264 mục 4 / KT-420e)")
+        # Bố cục **đúng 8 trường u16** theo thứ tự hợp đồng + **đúng 16 B** (tripwire kích thước
+        # ở `boot_caps_layout.rs`; ở đây canh **spec sinh ra đúng** bố cục ấy, không chỉ "có struct").
         body = re.search(r"pub struct BootCapLayout \{(.*?)\n\}", text, re.S)
         fields = re.findall(r"pub ([a-z_]+): u16,", body.group(1)) if body else []
         check(fields == BOOT_CAPS_SELF_ORDER,
               f"generated.rs: BootCapLayout phải đúng trường {BOOT_CAPS_SELF_ORDER}, đang {fields}")
+        check(len(fields) * 2 == BOOT_CAPS_SELF_BYTES,
+              f"generated.rs: BootCapLayout phải {BOOT_CAPS_SELF_BYTES} B, đang {len(fields) * 2} B")
         # **Một** profile duy nhất: 2 profile cũ + sentinel proc phải **biến mất**.
         for gone in ("BOOT_CAPS_TEST", "BOOT_CAPS_PRODUCT", "BOOT_CAPS_NONE_PROC"):
             check(gone not in text, f"generated.rs: {gone} phải đã bị xoá (một profile duy nhất)")
@@ -563,9 +583,9 @@ def selftest() -> int:
         "clobbered phải",
     )
     mutate(
-        "âm: [boot_caps].boot_abi 2→3 ⇒ đỏ (KT-420b tripwire 2 → 3)",
-        "boot_abi = 2\nnone_cspace = 0xFFFF",
+        "âm: [boot_caps].boot_abi 3→4 ⇒ đỏ (KT-420e tripwire 3 → 4)",
         "boot_abi = 3\nnone_cspace = 0xFFFF",
+        "boot_abi = 4\nnone_cspace = 0xFFFF",
         "[boot_caps].boot_abi",
     )
     mutate(
@@ -575,10 +595,16 @@ def selftest() -> int:
         ".self].self_cspace",
     )
     mutate(
-        "âm: bỏ trường [boot_caps.self].ns_ep ⇒ đỏ (đúng 3 trường)",
+        "âm: bỏ trường [boot_caps.self].ns_ep ⇒ đỏ (đúng 8 trường)",
         'ns_ep = { value = 28, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#NS_EP" }\n',
         "",
         "[boot_caps.self] phải đúng",
+    )
+    mutate(
+        "âm: [boot_caps.self].pci_mmio 39→40 ⇒ đỏ (KT-420e ô 35..39)",
+        "pci_mmio = { value = 39,",
+        "pci_mmio = { value = 40,",
+        ".self].pci_mmio",
     )
 
     # --- **KT-417 hardening**: case âm cho F2a/F2b/F5 -----------------------------
@@ -615,8 +641,8 @@ def selftest() -> int:
 
     mutate_gen(
         "âm F2a: khoá lạ trong [boot_caps] ⇒ gen TỪ CHỐI (không bỏ im lặng)",
-        "boot_abi = 2\n",
-        "boot_abi = 2\nboot_abii = 2\n",
+        "boot_abi = 3\n",
+        "boot_abi = 3\nboot_abii = 3\n",
     )
     mutate_gen(
         "âm F2a: khoá lạ trong [boot_caps.self] ⇒ gen TỪ CHỐI",
@@ -624,16 +650,16 @@ def selftest() -> int:
         'self_tcbx = { value = 10, source = "x" }\nself_tcb = { value = 10,',
     )
     mutate_gen(
-        "âm F2a: thiếu trường [boot_caps.self].ns_ep ⇒ gen TỪ CHỐI (đúng 3 trường)",
+        "âm F2a: thiếu trường [boot_caps.self].ns_ep ⇒ gen TỪ CHỐI (đúng 8 trường)",
         'ns_ep = { value = 28, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#NS_EP" }\n',
         "",
         "phải là { value, source }",
     )
     mutate_gen(
-        "âm KT-420b: [boot_caps].boot_abi 2→3 ⇒ gen TỪ CHỐI (chưa bump)",
-        "boot_abi = 2\n",
+        "âm KT-420e: [boot_caps].boot_abi 3→4 ⇒ gen TỪ CHỐI (chưa bump)",
         "boot_abi = 3\n",
-        "boot_abi phải = 2",
+        "boot_abi = 4\n",
+        "boot_abi phải = 3",
     )
 
     # F2b — `proc_abi.rs` là **nguồn thứ hai**; vắng tệp thì phép đối chiếu KHÔNG được bỏ qua.
@@ -690,6 +716,22 @@ def selftest() -> int:
         '"InvalidArgument", "Busy", "NotSupported"]\n\n[method_signature."IrqHandler.SetNotification"]',
         '"InvalidArgument", "NotSupported"]\n\n[method_signature."IrqHandler.SetNotification"]',
         "IrqControl.GetMsi.errors",
+    )
+
+    # F5d (`KT-420e`, `D2-274` Q4) — `Frame.GetAddress` **ĐÃ CÀI**: cấm quay lại
+    # `unsupported`/`install_at` + pin **chính xác** 4 mã (thiếu `NotSupported` ⇒ rơi hợp đồng
+    # chiếu lỗi nội bộ; thiếu `InsufficientRights` ⇒ spec hứa đọc PA không cần quyền).
+    mutate(
+        "âm F5d: Frame.GetAddress quay lại unsupported = true ⇒ đỏ",
+        '2 = { name = "GetAddress" }',
+        '2 = { name = "GetAddress", unsupported = true }',
+        "Frame.GetAddress ĐÃ CÀI",
+    )
+    mutate(
+        "âm F5d: Frame.GetAddress.errors mất NotSupported ⇒ đỏ",
+        'errors = ["InvalidCapability", "WrongObjectType", "InsufficientRights", "NotSupported"]',
+        'errors = ["InvalidCapability", "WrongObjectType", "InsufficientRights"]',
+        "Frame.GetAddress.errors",
     )
 
     # F6 — 13 chữ ký mới phải khai `errors=[...]` (tập con khác rỗng của 19 mã). Ba ca âm:
@@ -1203,8 +1245,8 @@ def main():
     for obj_name, missing, install_at in (
         ("VSpace", ["GetAsid"], "Chu-ky-3"),
         # **`KT-419b`** — `Frame.{MapIo,UnmapIo}` **đã cài** ⇒ rời danh sách này (khối
-        # `io_installed` bên dưới canh chiều ngược); `GetAddress` vẫn `install_at` tới `KT-420e`.
-        ("Frame", ["GetAddress"], "Chu-ky-3"),
+        # `io_installed` bên dưới canh chiều ngược). **`KT-420e`** — `Frame.GetAddress` **đã cài**
+        # (khối `getaddr_installed` bên dưới) nên cũng rời danh sách "chưa cài".
         # **`KT-419c`** — `IrqControl.GetMsi` **đã cài** ⇒ đã rời danh sách này (xem `irq_installed`
         # bên dưới); bất biến chiều ngược "đã cài ⇒ không `unsupported`/`install_at`" canh nó.
     ):
@@ -1264,6 +1306,34 @@ def main():
             check("install_at" not in m,
                   f"{obj_name}.{meth} ĐÃ CÀI (KT-419/KT-419c) ⇒ không còn install_at, "
                   f"đang {m.get('install_at')!r}")
+    # **`KT-420e` (`D2-274` Q4)** — `Frame.GetAddress` **ĐÃ CÀI**: same "đã cài ⇒ không
+    # `unsupported`/`install_at`" luật, **cộng** pin **chính xác** chữ ký 4 mã `errors` +
+    # `params`/`returns`. Thiếu `NotSupported` ⇒ mất hợp đồng chiếu `RangeError`/`IllegalOperation`
+    # (F1 của `invoke_vm`); thiếu `InsufficientRights` ⇒ spec hứa đọc PA mà không cần `RIGHT_READ`.
+    frame_methods = {
+        m.get("name"): m
+        for m in ((objs.get("Frame") or {}).get("method") or {}).values()
+        if isinstance(m, dict)
+    }
+    getaddr_entry = frame_methods.get("GetAddress")
+    check(getaddr_entry is not None, "Frame.GetAddress phải có trong [object.Frame]")
+    if getaddr_entry is not None:
+        check(getaddr_entry.get("unsupported") is not True,
+              "Frame.GetAddress ĐÃ CÀI (KT-420e) ⇒ không được unsupported = true")
+        check("install_at" not in getaddr_entry,
+              f"Frame.GetAddress ĐÃ CÀI (KT-420e) ⇒ không còn install_at, "
+              f"đang {getaddr_entry.get('install_at')!r}")
+    getaddr_sig = (doc.get("method_signature") or {}).get("Frame.GetAddress") or {}
+    check(getaddr_sig.get("params") == ["frame"],
+          f"Frame.GetAddress.params phải = [frame], đang {getaddr_sig.get('params')!r}")
+    check(getaddr_sig.get("returns") == ["pa"],
+          f"Frame.GetAddress.returns phải = [pa], đang {getaddr_sig.get('returns')!r}")
+    check(getaddr_sig.get("errors") == [
+        "InvalidCapability", "WrongObjectType", "InsufficientRights", "NotSupported",
+    ], f"Frame.GetAddress.errors phải đúng 4 mã D2-274 Q4, đang {getaddr_sig.get('errors')!r}")
+    check("install_at" not in getaddr_sig and getaddr_sig.get("unsupported") is not True,
+          "Frame.GetAddress ĐÃ CÀI (KT-420e) ⇒ chữ ký không còn unsupported/install_at")
+
     # **`KT-420c` (`D2-269` Q2/Q4)** — `Tcb.Exec` **ĐÃ CÀI**: cùng luật "đã cài ⇒ không
     # `unsupported`/`install_at`" với `PageTable`/`Irq*`, **cộng** pin chính xác tập `errors`
     # (8 mã, có 3 mã mới `WxViolation` 4 / `NotEnoughMemory` 9 / `AlreadyMapped` 10): thiếu mã
