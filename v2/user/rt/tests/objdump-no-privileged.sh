@@ -51,7 +51,10 @@ find_objdump() {
 # Đếm số dòng lệnh (`<địa chỉ>:` ở đầu dòng) và số lệnh cấm trong một bản disassembly.
 scan() { # <tệp disassembly>
     local text="$1" insns bad
-    insns="$(grep -cE '^[0-9a-f]+:' "$text" 2>/dev/null || true)"
+    # **KT-422** (2026-12-02): `llvm-objdump` của Rust 1.100 (LLVM 23.1.5) thụt lề 4 dấu cách trước
+    # địa chỉ lệnh ⇒ mẫu `^[0-9a-f]+:` bỏ sót **mọi** dòng (`insns=0` ⇒ "không có lệnh" ⇒ báo sạch oan).
+    # Phải cho phép khoảng trắng đầu dòng; selftest thêm mẫu có thụt lề (ca 3) để không tái diễn.
+    insns="$(grep -cE '^[[:space:]]*[0-9a-f]+:' "$text" 2>/dev/null || true)"
     bad="$(grep -cE "$FORBIDDEN" "$text" 2>/dev/null || true)"
     printf '%s %s\n' "${insns:-0}" "${bad:-0}"
 }
@@ -75,8 +78,14 @@ DIS
 4000000c: 0000100f      fence.i
 40000010: 8082          ret
 DIS
+    # 3) **Thụt lề** — đúng định dạng `llvm-objdump` 23.x: phải đếm được lệnh, không được "0 insns".
+    cat >"$tmp/indented.dis" <<'DIS'
+    40000000: 00000073      ecall
+    40000004: 00000013      nop
+DIS
     read -r _ dirty <<<"$(scan "$tmp/dirty.dis")"
     read -r _ clean <<<"$(scan "$tmp/clean.dis")"
+    read -r indented _ <<<"$(scan "$tmp/indented.dis")"
     if [ "${dirty:-0}" -ne 4 ]; then
         echo "not ok - selftest: bẩn phải bắt 4 lệnh, bắt ${dirty:-0}" >&2
         fails=$((fails + 1))
@@ -85,8 +94,12 @@ DIS
         echo "not ok - selftest: sạch phải 0 lệnh bị bắt, bắt ${clean:-1}" >&2
         fails=$((fails + 1))
     fi
+    if [ "${indented:-0}" -ne 2 ]; then
+        echo "not ok - selftest: dòng thụt lề phải đếm 2 lệnh, đếm ${indented:-0}" >&2
+        fails=$((fails + 1))
+    fi
     if [ "$fails" -eq 0 ]; then
-        echo "# objdump selftest: dirty=${dirty} clean=${clean} ok=1"
+        echo "# objdump selftest: dirty=${dirty} clean=${clean} indented=${indented} ok=1"
         return 0
     fi
     return 1
