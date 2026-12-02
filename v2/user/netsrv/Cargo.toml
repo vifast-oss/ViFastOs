@@ -18,6 +18,10 @@ path = "src/lib.rs"
 doctest = false
 
 [dependencies]
+# Ngăn xếp DHCP/ARP/ICMP/UDP/DNS/TCP (`KT-421b`, no_std)
+vifast-net = { path = "../../lib/vifast-net" }
+# Stub typed sinh từ `spec/protocols/{socket,ns}.vidl` — `vifast_idl::{socket,ns}`
+vifast-idl = { path = "../../lib/vifast-idl" }
 vifast-abi = { path = "../../lib/vifast-abi" }
 # `mmio` bật `Ecam`/`EcamCfg` (adapter config space trên `MmioRegion`) — quét ECAM của U-mode.
 vifast-pcidrv = { path = "../pcidrv", features = ["mmio"] }
@@ -33,6 +37,8 @@ vifast-rt = { path = "../rt" }
 # Host test dùng **một** mô hình thiết bị virtio-pci dùng chung (`KT-420g`): bật feature `fake`
 # (module cần `alloc`, không vào ảnh). Feature **không** đổi `Cargo.lock` (cùng package/version).
 vifast-virtio-u = { path = "../virtio-u", features = ["fake"] }
+# Mock NS server thật cho host e2e (`NameService::handle`) — `D2-275` Q3(b)
+vifast-namesrv = { path = "../namesrv" }
 
 # Feature **chỉ** để bật artefact `elf-probe` (không phải cờ của ảnh sản phẩm): mặc định TẮT để
 # `cargo test`/`cargo check` không build bin này — harness test host link `std`, mà `vifast-rt`
