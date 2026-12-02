@@ -34,3 +34,19 @@ sau vùng TAP 7), mốc nguyên tử chụp **sau** khi dựng cảnh ⇒ `# exe
 - Hook IOMMU nền tảng (`plat-*/src/iommu.rs`) = `KT-419d`; trên 3 ảnh 4 method trả `18` đúng fail-closed.
 - `CNode.Delete` cap cuối đường mô hình chưa teardown `IOSpace` (ngoài 6 móc `D2-274`, cùng hành vi Bẫy A).
 - Rollback kiểm bằng móc `cfg(test)`.
+
+## `L1-full 400k` — PASS @`ea55e8e8` (10:10:56 JST)
+`bash v2/tools/l1-tier.sh --tier full --jobs 10 --logdir /tmp/l1-full-ea55e8e8`
+```
+ smp     seed  ipc_min   ipc_sent  delivered   dropped     map   walk  unmap  fault  shoot             digest
+   1   100000        2    1212005     241652    599447  257149  71791 135089 237384 135089 41dcfff2bfe7874b
+   2   100000        1    1165252     230975    563729  257119  71615 135162 232694 135162 bb5ca86c6cfb3b77
+   4   100000        1    1137396     224646    542215  257593  71491 135359 228958 135359 d6242c27351950c5
+   8   100000        1    1125144     222393    531693  257115  71692 135082 226118 135082 84e74e4c9216cc1f
+```
+**`l1-tier: PASS` (mọi lô xanh, phủ đủ seed)**, wall **1234 s (20 m 34 s)**; 4 cấu hình × 5 lô = 20 task.
+Phủ gộp: `KT-417l` + W8h-1 + `420c` + `419c` + `419e` + `419b`.
+
+**Ghi chú `T-INFRA` (09:29–09:50)**: lần chạy đầu dùng lại `/tmp/l1-full` còn log cũ **27/11** (`cua6`, K=6) ⇒
+gộp 2 bộ lô ⇒ đỏ oan "phủ 200000/100000". **Không phải lỗi mã**; chạy lại với logdir sạch
+(`/tmp/l1-full-ea55e8e8`) ⇒ PASS. Bài học: logdir L1 phải mới mỗi lần.
