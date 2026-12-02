@@ -14,7 +14,7 @@ Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đ�
 > Log máy (`.log`, `meta.txt`) và tên thư mục `nightly-YYYYMMDD-HHMMSS` giữ **UTC** nguyên bản (bằng chứng máy, không đổi).
 > Khung `D2-256`: Cao điểm 1 **10:00–13:00**, khe thấp điểm trưa **13:00–15:00**, Cao điểm 2 **15:00–19:00**,
 > thấp điểm chính **19:00–10:00 (+1)**, biên an toàn **09:50** & **14:50** JST.
-HEAD          : **`35eb648d`** (`origin/main` + **`D2-274`**; **`KT-417l` heavy PASS** [`c54a7fb`: L1-medium 40k `165 s`, `mutants 36/36 KILLED`, Miri `7530 s dirty=0`];
+HEAD          : **`d4038ded`** (`origin/main` + **`D2-274`**; **`KT-417l` heavy PASS** [`c54a7fb`: L1-medium 40k `165 s`, `mutants 36/36 KILLED`, Miri `7530 s dirty=0`];
                 **W8h-1 CHỐT T2 PASS `84/84 failed=0` `@cf6c24ed` (`816 s`)**: **`KT-420d`** & **`KT-419`** đã **CHỐT VÔ ĐIỀU KIỆN `DONE`**;
                 3 RECON `419b` + `420e` + `W9/424` đã được Agent 0 thẩm định mã nguồn & chốt dứt điểm 100 % tại **`D2-274`**!).
 PUSH          : `origin/main` = đồng bộ ngay sau commit `D2-274`.

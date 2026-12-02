@@ -3,6 +3,31 @@
 Người ghi: **Agent 2** dòng OS (Agent 0 đồng bộ bảng phán quyết khi ban hành `D2-*`). Mỗi mục: task, lý do, chặn bởi ai/cái gì, cần gì để mở.
 Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi nhánh**, không thử lần ba.
 
+> **Cập nhật 2026-12-02 14:15 JST — RECON W9 (3 driver U-mode): 2 chặn cứng + 5 câu cần Agent 0 chốt**
+>
+> Brief: [`JOURNAL/pre-recon-w8h-wj/recon-w9-drivers.md`](JOURNAL/pre-recon-w8h-wj/recon-w9-drivers.md).
+> - **Chặn cứng P0**: `DmaRegion::from_mapped` đang `#[cfg(test)]` (`v2/user/runtime/dma.rs:86-95`) ⇒ **cả 3 driver
+>   W9 không có đường tạo token `DmaRegion`** ⇒ `DmaBuf` vô dụng. Đã bổ sung vào phạm vi `KT-420e` (mint
+>   `from_frame(&Frame, va)` + 4 hàm volatile trên `DmaBuf`); nếu vượt ngân sách thì tách **`KT-420g`** (2 h).
+> - **`vifast-virtio` đã là crate U-mode hợp lệ** (`v2/user/programs/Cargo.toml:22`, `Cargo.lock` đã ghim,
+>   `#![no_std]`+`#![forbid(unsafe_code)]`, B1.1 không quét `v2/user/**`) ⇒ **0 port**, chỉ cần adapter 2 trait
+>   (`MmioBus` trên `MmioRegion`, `DmaPool` trên `DmaBuf`) ≈ **890 LOC** ở crate mới `v2/user/virtio-u/`
+>   (không đặt `v2/lib/` kẻo kéo `vifast-urt` có `unsafe` vào đồ thị kernel).
+> - **3 slot 0 % chồng tệp** khả thi: `v2/user/{netsrv,blksrv,gpusrv}/` rời nhau; nhưng phải có **commit prep của
+>   Lead** (đăng ký 3 member + `Cargo.lock`) trước, nếu không `Cargo.lock` xung đột 3 chiều.
+> - **Đính chính QUEUE**: `net.vidl` **không tồn tại** (giao diện mạng là `socket.vidl`); `riscv64imac-unknown-none-elf`
+>   **không cài** (dùng `riscv64gc`); ảnh sản phẩm `rv` **không IOMMU** ⇒ `IOSpace.Attach` = `18`, driver phải
+>   **poll + PA** (QUEUE ghi `IOSpace`/`IrqHandler` như bắt buộc là sai); `KT-423` không có "23 ảnh PPM golden"
+>   (so sánh sống ở `gpu.sh` ⇒ thuộc `KT-423f`).
+> - **R5 mới**: `peek_u64`/`poke_u64`/`atomic_*` trong `v2/user/runtime/lib.rs:908-963` là **hàm an toàn** ⇒ driver
+>   `forbid(unsafe_code)` vẫn chạm VA bất kỳ, phá mô hình `KT-420d`; đề xuất checker `check-user-raw-bypass.py`.
+>
+> **5 câu Agent 0**: (1) Lead prep commit đăng ký 3 member + lock? (2) cho phép crate mới `vifast-virtio-u` trong W9
+> (không cần `D2-275`)? (3) `KT-421b` phục vụ `socket.vidl`; đăng ký tên qua `ns` U-mode hay chờ `NS_EP`; gpu chỉ
+> `term.vidl`? (4) tách **`KT-420g`** hay gộp `KT-420e` (⇒ 3,5 h, vượt)? (5) `ram_untyped` cỡ nào (4 KiB net/blk,
+> **2 MiB gpu** vì FB 1.200 KiB cần PA liên tục ≤ 64 KiB?); xác nhận `Attach` optional + `18`; sửa target
+> `riscv64gc`; thêm checker R5.
+>
 > **Cập nhật 2026-12-02 05:45 JST / 2026-12-01 20:45 UTC (`D2-274`)**: **ĐÓNG DỨT ĐIỂM 100 % CẢ 3 RECON (`KT-419b` 05:28 JST + `KT-420e` 05:35 JST + `W9/KT-424` 05:20 JST) — 0 MỤC BLOCKED KỸ THUẬT HAY CHỜ DUYỆT TỚI TẬN CUỐI `KT-424`!**
 > - **1. `KT-419b` (5 câu ABI + dấu chân + tách `KT-419f`, `2,5 h` + `0,75 h`)**:
 >   - **Gộp nâng `VM_MAX_UNTYPEDS 4 → 6` (`+496 B`) CÙNG `IoTable` (`+816 B`) trong `KT-419b`** (1 lần tái neo **duy nhất** 8 tệp pin lên **`Machine = 181.424 B`** [`PARTS 31→32`, `vm_untypeds[6]=1.488 B`, `io=816 B`, `scalars=311`, `padding=1`, `budget-common` reject `181.423`], còn dư **`3.408 B`** dưới trần KT-312 `184.832 B` và `StaticStore::Vm = 7.896 ≤ 12.288 B` — 0 nới trần, giải triệt để P0 4/4 khe của `KT-420e`!).
