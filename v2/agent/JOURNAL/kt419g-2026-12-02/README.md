@@ -35,3 +35,8 @@ QEMU rv smp1: `ktest-iommu` **4/4**, `# iommu core: attach=1 maps=3 unmaps=2 flu
 - F1 2 MiB/1 GiB **chỉ chứng minh host** (rig arena 16 KiB); QEMU vẫn ca 4 KiB (driver forward nguyên `size_bits`).
 - `Machine::revoke` (đường mô hình, `NoArch`) **không** detach phần cứng — không có kênh; đã ghi rõ.
 - F4 **chưa** tách pha `prepare→mở khoá→hook→khoá→commit` (đúng phạm vi `D2-275` PA b).
+
+## `mutants --all` — **41/41 KILLED, 0 survived** @`ff4d4f74` (21:58:00 JST)
+`python3.12 v2/tools/mutants.py --root . --all --verbose`, wall 1 h 40 m. Gồm `mut-iommu-no-fault` (**KILLED 216,9 s**,
+QEMU `ktest-iommu`), `mut-io-attach-no-busy` (11,2 s), `mut-io-frame-free-gate` (11,6 s), `mut-msi-no-busy` (5,5 s),
+`mut-irq-no-ack` (7,9 s); `# mutants: chạy=41 killed=41 survived=0 wrong-reason=0 stale=0 chưa-nối=0`.
