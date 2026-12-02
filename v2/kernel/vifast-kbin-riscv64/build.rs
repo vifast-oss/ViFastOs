@@ -392,9 +392,12 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
         // `Obj(NotEnoughMemory)` = `# product exec: err=3`. `-C opt-level=z` + `panic=abort` +
         // `strip` chỉ ảnh hưởng **kích thước**, không đổi ngữ nghĩa.
         let small = [
-            "-C", "opt-level=z",
-            "-C", "codegen-units=1",
-            "-C", "panic=abort",
+            "-C",
+            "opt-level=z",
+            "-C",
+            "codegen-units=1",
+            "-C",
+            "panic=abort",
         ];
         let rt_alloc_small: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();
         let virtio_u_small: Vec<&str> = virtio_u_cfgs.iter().chain(small.iter()).copied().collect();
@@ -404,11 +407,13 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
             dir,
             TARGET,
             &[
-                Rlib::new("vifast_user_abi", "../../user/runtime/lib.rs", &[]).with(&rt_alloc_small),
+                Rlib::new("vifast_user_abi", "../../user/runtime/lib.rs", &[])
+                    .with(&rt_alloc_small),
                 Rlib::new("vifast_abi", "../../lib/vifast-abi/src/lib.rs", &[]).with(&empty_small),
                 Rlib::new("vifast_net", "../../lib/vifast-net/src/lib.rs", &[]).with(&empty_small),
                 Rlib::new("vifast_idl", "../../lib/vifast-idl/src/lib.rs", &[]).with(&empty_small),
-                Rlib::new("vifast_virtio", "../../lib/vifast-virtio/src/lib.rs", &[]).with(&empty_small),
+                Rlib::new("vifast_virtio", "../../lib/vifast-virtio/src/lib.rs", &[])
+                    .with(&empty_small),
                 Rlib::new(
                     "vifast_virtio_u",
                     "../../user/virtio-u/src/lib.rs",
@@ -439,8 +444,12 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
                     ],
                 )
                 .with(&rt_alloc_small),
-                Rlib::new("vifast_rt", "../../user/rt/lib.rs", &[("vifast_user_abi", 0)])
-                    .with(&rt_alloc_small),
+                Rlib::new(
+                    "vifast_rt",
+                    "../../user/rt/lib.rs",
+                    &[("vifast_user_abi", 0)],
+                )
+                .with(&rt_alloc_small),
             ],
         );
         let net_set = [

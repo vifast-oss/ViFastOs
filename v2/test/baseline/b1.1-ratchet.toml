@@ -11,6 +11,8 @@
 # thêm mục = nới ratchet, phải qua Agent 0. Mục "stale" (đã biến mất khỏi cây) chỉ in cảnh báo.
 #
 # Sinh từ cây tại `67b4ee2a` (KT-400 đã merge) — 3 cạnh dep + 23 tệp driver.
+# **KT-421c** (2026-12-03): cắt mạng khỏi kernel — bỏ 3 cạnh `-> vifast-net` và 8 tệp net/tcp đã xoá
+# (ratchet chỉ được GIẢM; `stale=11 -> 0`).
 version = 1
 frozen_at = "2026-11-24"
 targets = ["vifast-net", "vifast-fs", "vifast-vfs"]
@@ -18,33 +20,22 @@ sources = ["vifast-core", "vifast-plat-*"]
 driver_patterns = ["virtio_*", "*tcp*", "*_svc"]
 
 dep_edges = [
-    "vifast-plat-aarch64 -> vifast-net",
-    "vifast-plat-riscv64 -> vifast-net",
-    "vifast-plat-x86_64 -> vifast-net",
 ]
 
 driver_files = [
     "v2/kernel/vifast-kbin-riscv64/src/loop_svc.rs",
     "v2/kernel/vifast-kbin-riscv64/src/mem_svc.rs",
-    "v2/kernel/vifast-kbin-riscv64/src/net_svc.rs",
-    "v2/kernel/vifast-plat-aarch64/src/tcp.rs",
     "v2/kernel/vifast-plat-aarch64/src/virtio_blk.rs",
     "v2/kernel/vifast-plat-aarch64/src/virtio_gpu.rs",
     "v2/kernel/vifast-plat-aarch64/src/virtio_input.rs",
-    "v2/kernel/vifast-plat-aarch64/src/virtio_net.rs",
-    "v2/kernel/vifast-plat-aarch64/tests/tcp.rs",
     "v2/kernel/vifast-plat-aarch64/tests/virtio_blk.rs",
     "v2/kernel/vifast-plat-aarch64/tests/virtio_gpu.rs",
     "v2/kernel/vifast-plat-aarch64/tests/virtio_input.rs",
-    "v2/kernel/vifast-plat-aarch64/tests/virtio_net.rs",
-    "v2/kernel/vifast-plat-riscv64/src/tcp.rs",
     "v2/kernel/vifast-plat-riscv64/src/virtio_blk.rs",
     "v2/kernel/vifast-plat-riscv64/src/virtio_console.rs",
     "v2/kernel/vifast-plat-riscv64/src/virtio_gpu.rs",
     "v2/kernel/vifast-plat-riscv64/src/virtio_input.rs",
-    "v2/kernel/vifast-plat-riscv64/src/virtio_net.rs",
     "v2/kernel/vifast-plat-x86_64/src/virtio_blk.rs",
     "v2/kernel/vifast-plat-x86_64/src/virtio_gpu.rs",
-    "v2/kernel/vifast-plat-x86_64/src/virtio_net.rs",
     "v2/kernel/vifast-plat-x86_64/tests/virtio_blk.rs",
 ]

@@ -178,11 +178,15 @@ impl Write for Line {
 }
 
 /// In một dòng evidence `# net: …` (không cấp phát).
+///
+/// **KT-421c** — thân macro **không** dùng `$…:tt` passthrough (`E_STRICT_MACRO_TT`, KT-194/KT-202):
+/// tham số được khai kiểu `expr` và chỉ chuyển vào `write!`, nên không thể chở `mod`/`include!`/`#[path]`
+/// từ lời gọi.
 macro_rules! net_line {
-    ($($arg:tt)*) => {{
+    ($($arg:expr),* $(,)?) => {{
         let mut line = Line::new();
         let _ = write!(line, "# net: ");
-        let _ = write!(line, $($arg)*);
+        let _ = write!(line, $($arg),*);
         let _ = writeln!(line);
         line.flush();
     }};

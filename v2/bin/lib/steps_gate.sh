@@ -50,13 +50,11 @@ step_algo_strict() { bash "$V2_ROOT/test/boot/algo-strict.sh"; }
 step_persist_red() { bash "$V2_ROOT/test/boot/persist.sh" --red-selftest; }
 # **KT-245** (D2-196): tự kiểm validator của runner virtio-net — chứng minh bộ kiểm **không
 # rỗng** (5 đột biến log tốt + ca âm "PASS giả" đều phải bị từ chối). Không QEMU, không sửa cây.
-step_net_red() { bash "$V2_ROOT/test/boot/net.sh" --red-selftest; }
 # **KT-250** (D2-195): runner QEMU aarch64 — build ảnh `vifast-kbin-aarch64`, boot, TAP 5 ca,
 # 5 ca âm (marker sai/thiếu ok/not ok/plan sai/log rỗng). ~10 s; chạy ở **cả T1 và T2**.
 step_aarch64() { bash "$V2_ROOT/test/boot/run-aarch64.sh"; }
 # **KT-246** (D2-196): runner virtio-net **đầy đủ** — ca dương (DHCP+ARP+ping) + 2 ca âm, 3 boot
 # QEMU (~40 s) ⇒ chỉ T2 (thêm vào `V2_T2_ONLY_STEPS`).
-step_net_run() { bash "$V2_ROOT/test/boot/net.sh"; }
 # **KT-257** (D2-201): runner QEMU x86_64 — build ảnh `vifast-kbin-x86_64`, boot long mode, marker,
 # 5 ca âm. ~10 s; chạy ở **cả T1 và T2**.
 step_x86_64() { bash "$V2_ROOT/test/boot/run-x86_64.sh"; }

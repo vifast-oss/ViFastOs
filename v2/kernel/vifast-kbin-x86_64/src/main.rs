@@ -141,6 +141,8 @@ pub(crate) use com::{com_guard, com_report, Console};
 #[cfg(feature = "ktest")]
 mod blk; // KT-288: virtio-blk đọc sector 0 (TAP 26/27).
 #[cfg(feature = "ktest")]
+mod bootchain; // KT-274: PCI ECAM + virtio-net + ARP (TAP 15..17).
+#[cfg(feature = "ktest")]
 mod coresmp; // KT-413: 4 hart vào `vifast-core` qua `SmpBridge` + bộ ca SMP chung — TAP 48/49.
 #[cfg(feature = "ktest")]
 mod coretest; // KT-340c: `vifast-core::Machine` + IPC ring 3 qua `int 0x80` — TAP 38..43.
@@ -150,8 +152,6 @@ mod dispatch; // KT-413c: `Machine::dispatch(hart)` trên TCB thật (TAP 22..25
 mod gpu; // KT-337: virtio-gpu 2D (TAP 35) — runner `gpu-x86_64.sh`.
 #[cfg(feature = "ktest")]
 mod lock_report; // KT-336a: khoá MCS bọc IRQ (TAP 34).
-#[cfg(feature = "ktest")]
-mod bootchain; // KT-274: PCI ECAM + virtio-net + ARP (TAP 15..17).
 /// **`KT-420f`** — năm cap hạ tầng PCI (ô `35..39`) cho cspace shell: `self_vspace`,
 /// `ram_untyped` (arena thật 16 KiB, cửa sổ PA căn 2 MiB), `irq_ctrl`, `pci_ecam` (**gốc đọc từ
 /// `MCFG` lúc chạy**; `-M pc` ⇒ ô rỗng `0xFFFF` fail-closed), `pci_mmio` (Untyped Device phủ

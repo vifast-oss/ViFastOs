@@ -161,9 +161,7 @@ do_gate_fast() {
     lane_step sau4 52 "ca âm git-guard (KT-85)" step_neg1
     lane_step sau4 53 "ca âm git-guard song song (R5)" step_neg2
     lane_step sau4 54 "ca âm git-guard b (KT-85b)" step_neg3
-    lane_step D 55 "selftest validator net (KT-245)" step_net_red
     lane_step sau5 56 "QEMU aarch64 (K4' bước 3)" step_aarch64
-    lane_step sau5 57 "QEMU virtio-net (KT-245/246)" step_net_run
     lane_step main 58 "kiểm máy --cfg test (KT-256)" step_no_cfg_test
     lane_step sau6 59 "QEMU x86_64 (K5' bước 1)" step_x86_64
     lane_step sau6 60 "QEMU virtio-input (KT-255)" step_input_run

@@ -591,7 +591,13 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 // cspace riêng + 5 cap boot + TCB/SC. Ordinal sau probe: tổng 6 Untyped của máy
                 // (core + U0/U1 + U2 + probe ram/dev + net ram/dev) đúng trần `MAX_UNTYPEDS`.
                 let net_rig = core_bridge::with_machine(|m| {
-                    proc_netsrv::build(m, rig.root, SlotRef::new(rig.root, 0), loaded.vspace, net_ram)
+                    proc_netsrv::build(
+                        m,
+                        rig.root,
+                        SlotRef::new(rig.root, 0),
+                        loaded.vspace,
+                        net_ram,
+                    )
                 });
                 {
                     let mut w = PlatformWriter(platform);
@@ -675,12 +681,12 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
             }
             let pci = core_bridge::with_machine(|m| {
                 proc_pci::build(
-                m,
-                rig.root,
-                SlotRef::new(rig.root, 0),
-                loaded.vspace,
-                net_reuse,
-            )
+                    m,
+                    rig.root,
+                    SlotRef::new(rig.root, 0),
+                    loaded.vspace,
+                    net_reuse,
+                )
             });
             {
                 let mut w = PlatformWriter(platform);
