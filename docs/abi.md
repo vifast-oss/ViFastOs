@@ -81,6 +81,7 @@ SINH TỰ ĐỘNG bởi `v2/tools/vifast-gen` từ `spec/abi.toml` — **đừng
 | `CNode.Mutate` | cnode, slot, rights?, badge? | — |
 | `CNode.Revoke` | cnode, slot? | — |
 | `CNode.Rotate` | cnode, slot_a, slot_b | — |
+| `Frame.GetAddress` | frame | pa |
 | `Frame.Map` | frame, vspace, va, flags | — |
 | `Frame.MapIo` | frame, iospace, iova, flags | — |
 | `Frame.Unmap` | frame, vspace, va | — |
@@ -140,14 +141,19 @@ Arch còn `reserved = true` (chưa mở) không có mặt trong bảng này; `�
 | `a` | 16 | 8 | `u64` |
 | `b` | 24 | 8 | `u64` |
 
-## Boot caps (`[boot_caps]`, D2-264 mục 4 — `boot_abi = 2`)
+## Boot caps (`[boot_caps]`, D2-264 mục 4 / KT-420e — `boot_abi = 3`)
 
-`boot_abi = 2` · sentinel `none_cspace = 0xFFFF`
+`boot_abi = 3` · sentinel `none_cspace = 0xFFFF`
 
-| Trường (`[boot_caps.self]`) | Slot |
-|---|---:|
-| `self_tcb` | 10 |
-| `self_cspace` | 20 |
-| `ns_ep` | 28 |
+| Trường (`[boot_caps.self]`) | Slot | Offset (B) |
+|---|---:|---:|
+| `self_tcb` | 10 | 0 |
+| `self_cspace` | 20 | 2 |
+| `ns_ep` | 28 | 4 |
+| `self_vspace` | 35 | 6 |
+| `ram_untyped` | 36 | 8 |
+| `irq_ctrl` | 37 | 10 |
+| `pci_ecam` | 38 | 12 |
+| `pci_mmio` | 39 | 14 |
 
-**Một** profile `BOOT_CAPS` (3 × `u16` = 6 B, align 2): bố cục **độc lập ảnh** nên không còn `[boot_caps.proc*]`/2 profile. 17 `EP_*` đã rời bố cục boot (PA (a) Ratchet Sunset, `KT-420b`) — cần cap thứ 4 lúc boot ⇒ bump `boot_abi` 2 → 3.
+**Một** profile `BOOT_CAPS` (**8 × `u16` = 16 B**, align 2): bố cục **độc lập ảnh** nên không có `[boot_caps.proc*]`/2 profile; ảnh không có cap nào trong 5 cap mới thì ô đó = `0xFFFF` (sentinel vắng). 17 `EP_*` đã rời bố cục boot (PA (a) Ratchet Sunset, `KT-420b`) — cần cap thứ 9 lúc boot ⇒ bump `boot_abi` 3 → 4.

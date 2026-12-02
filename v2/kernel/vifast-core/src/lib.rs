@@ -188,6 +188,13 @@ mod io419b_tests;
 /// **KT-417d** — hợp đồng dispatch `PageTable.{Map,Unmap}` (chuyển khoá + quyền + cờ).
 #[cfg(test)]
 mod ptmap_tests;
+
+/// **`KT-420e`** (`D2-274` Q4) — test host cho `Frame.GetAddress`: 1 ca dương (PA thật của Frame
+/// Untyped **và** Frame boot) + 3 ca âm (`InsufficientRights` 3 khi thiếu `RIGHT_READ`,
+/// `InvalidCapability` 1 khi cap chết, `WrongObjectType` 2 khi gọi thẳng trên cap `VSpace`) + ca
+/// chiếu lỗi nội bộ `RangeError`/`IllegalOperation` ⇒ `NotSupported` 18.
+#[cfg(test)]
+mod kt420e_tests;
 // **KT-417g** — hợp đồng hook `SyscallEnv::{invoke,release_object}` nhận `&mut S::Vm` của
 // `KernelStore` (không lấy lại `with_machine` ⇒ không deadlock), chỉ khi `cargo test`.
 #[cfg(test)]

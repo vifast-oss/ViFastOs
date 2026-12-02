@@ -83,6 +83,61 @@ pub const TCB_SLOT_SELF: usize = 10;
 /// dành), không đụng slot nào khác.
 pub const NS_EP: usize = 28;
 
+// ---------------------------------------------------------------------------------------------
+// **`KT-420e`** (`D2-274` §2) — **năm** cap hạ tầng nối tiếp `ns_ep` trong `BootCapLayout` **v3**
+// (`boot_abi = 3`), đúng thứ tự `gen.py` `BOOT_CAPS_SELF_ORDER` ⇒ ô `35..39` liên tiếp, 0 đè lên
+// bố cục cũ (cao nhất trước đó là `SC_SLOTS[4] = 34`). Chúng là cap **boot** nên cả 5 phải nằm
+// trong `BootCapLayout` (tripwire `boot_abi` 3 → 4 nếu cần ô thứ 9):
+//
+// | hằng | ô | cap | ai cấp |
+// |---|---:|---|---|
+// | [`SELF_VSPACE`] | 35 | `VSpace` của chính tác vụ | cap đã có của loader (`LoadedInit::vspace`) |
+// | [`RAM_UNTYPED_SLOT`] | 36 | `Untyped` RAM độc lập | `add_vm_untyped` — khe Untyped **6** |
+// | [`IRQ_CTRL_SLOT`] | 37 | `IrqControl` | `add_kernel_object(IrqControl)` (`KT-419`) |
+// | [`PCI_ECAM_SLOT`] | 38 | `Frame` 2 MiB ECAM | `add_boot_frame(ECAM_BASE, 21)` |
+// | [`PCI_MMIO_SLOT`] | 39 | `Untyped` **Device** cửa sổ MMIO | `add_vm_untyped` — khe Untyped **5** |
+//
+// Ảnh/nền tảng **không** có cap nào trong 5 ô này (app thường `u1a`/`shell`; `a64`/`x64` — cap
+// thật thuộc `KT-420f`) ⇒ ô đó = [`BOOT_CAP_NONE`] (`0xFFFF`, sentinel vắng của
+// `spec/abi.toml [boot_caps].none_cspace`): U-mode đọc `0xFFFF` là biết **không có** cap, không
+// đoán và không thử `cap_at` trên ô rỗng.
+// ---------------------------------------------------------------------------------------------
+
+/// **`KT-420e`** — ô cap `VSpace` của **chính** tác vụ (`BootCapLayout.self_vspace`, `MR0` của
+/// `Frame.Map`/`Frame.Unmap`/`PageTable.Map`). Ô 35 trống (bố cục cũ dùng tới 34).
+pub const SELF_VSPACE: usize = 35;
+/// **`KT-420e`** — ô cap `Untyped` **RAM** độc lập của driver (nguồn `Untyped.Retype` cho
+/// `Frame`/`PageTable`/`IOSpace`; `BootCapLayout.ram_untyped`). Khe Untyped **6** của
+/// `vifast_core::vm::MAX_UNTYPEDS = 6` (`KT-419b`), **không** phải `U2` của kernel (cấp `U2` cho
+/// driver = leo thang đặc quyền — `D2-274` Q2 bác PA b).
+pub const RAM_UNTYPED_SLOT: usize = 36;
+/// **`KT-420e`** — ô cap `IrqControl` (`BootCapLayout.irq_ctrl`): driver `GetLine`/`GetMsi` trên
+/// **một** controller do kernel dựng bằng `add_kernel_object` (KHÔNG `Untyped.Retype` — chống
+/// leo thang chiếm line, `D2-269` Q2).
+pub const IRQ_CTRL_SLOT: usize = 37;
+/// **`KT-420e`** — ô cap `Frame` 2 MiB của ECAM PCIe (`BootCapLayout.pci_ecam`,
+/// `add_boot_frame(ECAM_BASE, 21)`): driver map Device RW rồi tự quét config space — 0 hằng PA
+/// trong driver (`Frame.GetAddress` cho PA thật).
+pub const PCI_ECAM_SLOT: usize = 38;
+/// **`KT-420e`** — ô cap `Untyped` **Device** phủ cửa sổ PA MMIO PCI (`BootCapLayout.pci_mmio`,
+/// `add_vm_untyped` khe **5**, `PCI_MMIO_WINDOW_BASE`): driver `Retype(Frame)` **tuần tự** theo
+/// watermark PA (`D2-99(f)`) để map BAR — đủ cả BAR 12 MiB mà firmware `x64` đã gán.
+pub const PCI_MMIO_SLOT: usize = 39;
+
+/// **`KT-420e`** — sentinel "vắng" của một ô cap boot: `0xFFFF` (`= BootCapLayout::
+/// BOOT_CAPS_NONE_CSPACE`), **không** phải `0` (`0` = `CS_SELF`, một ô cap thật). Bố cục boot **v3**
+/// dùng nó cho ô `35..39` khi tiến trình không nhận cap đó (app thường, `a64`/`x64`).
+pub const BOOT_CAP_NONE: usize = 0xFFFF;
+
+/// **`KT-420e`** — **8 ô** của `BootCapLayout` **v3** đúng thứ tự `BOOT_CAPS_SELF_ORDER` của
+/// `v2/tools/vifast-gen/gen.py` (`self_tcb, self_cspace, ns_ep, self_vspace, ram_untyped,
+/// irq_ctrl, pci_ecam, pci_mmio`): một nguồn để kernel `put_cap` và U-mode đọc theo **chỉ số**
+/// trường thay vì chép tay 8 hằng. **Số literal** (không phải tên hằng) là **có chủ ý**:
+/// `check-boot-abi.py` đối chiếu mảng ↔ 8 hằng ở trên (`BOOT_SELF_SLOTS`) nên lệch một ô là ĐỎ —
+/// bố cục boot là ABI, không được để hai cách đọc trôi khỏi nhau.
+#[rustfmt::skip]
+pub const BOOT_SELF_SLOTS: [usize; 8] = [10, 20, 28, 35, 36, 37, 38, 39];
+
 /// `PS_REQ` — shell yêu cầu bảng TCB; kernel trả `PS_REPLY` (đọc từ `Machine`, không bảng tĩnh).
 pub const PS_REQ: u64 = 0x602;
 /// Reply của kernel cho [`PS_REQ`].

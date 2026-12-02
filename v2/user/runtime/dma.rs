@@ -48,6 +48,21 @@
 //! thay vì `#[cfg(target_arch)]` — `AGENTS.md` §4.8 **cấm** thêm `cfg(target_arch)` vào runtime.
 use core::sync::atomic::{self, Ordering};
 
+// `dma.rs` được biên dịch **hai** đường: (a) thành phần của lib `vifast-urt` khi `--cfg rt_alloc`
+// (có `crate::page`), (b) `rustc --test dma.rs` độc lập (không có `page`) — nên `from_frame`
+// chỉ tồn tại ở đường (a); test host của nó chạy qua `cargo test -p vifast-urt`.
+#[cfg(rt_alloc)]
+use crate::page::Frame;
+
+/// Căn lề của một vùng DMA: một **khung** luôn căn trang 4 KiB (`D2-101`/`D2-274`).
+pub const FRAME_ALIGN: usize = 4096;
+/// Cỡ khung 4 KiB (`Frame` nhỏ nhất ABI cấp).
+pub const FRAME_4K: usize = 4096;
+/// Cỡ khung 2 MiB (`size_bits = 21` — `pci_ecam`/`pci_mmio`).
+pub const FRAME_2M: usize = 2 << 20;
+/// Cỡ khung 1 GiB (`size_bits = 30` — `Untyped` cửa sổ PA).
+pub const FRAME_1G: usize = 1 << 30;
+
 /// Lỗi dựng [`DmaBuf`] — tách đúng rào chắn để test âm chỉ đích danh cái bị vi phạm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DmaError {
@@ -84,8 +99,41 @@ impl DmaRegion {
     /// `pub` **an toàn** (chỉ nhận `Frame` do runtime map, không nhận VA thô) và `cfg(test)` này
     /// biến mất; `DmaBuf::new`/kích thước token/`DmaBuf` **không đổi**.
     #[cfg(test)]
+    #[allow(clippy::question_mark)] // `?` chưa ổn định trong `const fn` (E0658) — giữ `if` tường minh
     pub(crate) const fn from_mapped(va: usize, bytes: usize) -> Option<Self> {
         if va == 0 || bytes == 0 || bytes > isize::MAX as usize {
+            return None;
+        }
+        if va.checked_add(bytes).is_none() {
+            return None;
+        }
+        Some(Self { va, bytes })
+    }
+
+    /// **`KT-420e`** (`D2-274` §2, chặn P0 của W9) — mint token DMA từ một [`Frame`] **caller đã
+    /// map** vào VSpace của chính nó (chuỗi `Frame.GetAddress` + `Frame.Map` của `pcidrv`).
+    ///
+    /// # Vì sao an toàn (và vì sao **không** nhận VA thô)
+    ///
+    /// * `frame` là kiểu [`Frame`] của runtime — **chỉ** dựng được từ `Frame::new`/`alloc_pages`
+    ///   trên vùng runtime đã map, nên `base` đã là VA user hợp lệ của chính chương trình
+    ///   (`D2-101`: U-mode không chạm được bộ nhớ kernel/tiến trình khác).
+    /// * `va` (VA runtime của khung) **phải bằng** `frame.base()` và căn **4 KiB**; `bytes =
+    ///   pages × page_size` phải đúng một trong ba cỡ khung mà ABI cấp (`4 KiB`, `2 MiB`,
+    ///   `1 GiB`) — mọi cỡ khác ⇒ `None` (fail-closed, không đoán).
+    /// * `va + bytes` không tràn `usize`; `bytes > 0`. Token vẫn **`!Copy`/`!Clone`** ⇒
+    ///   **1 token ↔ 1 arena**, cấp đúng một [`DmaBuf`].
+    ///
+    /// Đây là **cửa phát hành công khai duy nhất** (bản `KT-420d` chỉ có `from_mapped` `cfg(test)`
+    /// nên driver W9 **không có đường** tạo token — P0 do recon W9 phát hiện).
+    #[cfg(rt_alloc)]
+    #[allow(clippy::question_mark)] // `?` không dùng được ở đây vì nhánh `const` kế cận; giữ `if` rõ ràng
+    pub fn from_frame(frame: &Frame, va: usize) -> Option<Self> {
+        let bytes = frame.pages().checked_mul(frame.page_size())?;
+        if va != frame.base() || bytes == 0 || !va.is_multiple_of(FRAME_ALIGN) {
+            return None;
+        }
+        if !matches!(bytes, FRAME_4K | FRAME_2M | FRAME_1G) {
             return None;
         }
         if va.checked_add(bytes).is_none() {
@@ -207,6 +255,55 @@ impl DmaBuf {
         unsafe { core::slice::from_raw_parts_mut(self.va as *mut u8, self.len) }
     }
 
+    // -----------------------------------------------------------------------------------------
+    // **`KT-420e`** (chặn P0 của W9) — truy cập **volatile** trên cửa sổ DMA: virtqueue
+    // (`used->idx`, `avail->idx`, doorbell KHÔNG thuộc đây) cần compiler **không** hoist/khử lần
+    // đọc-ghi. Bốn hàm dưới kiểm **biên + căn lề tự nhiên** trước rồi mới gọi primitive của tệp
+    // này (nơi duy nhất có `unsafe` của userland DMA, `D2-17`); nhờ vậy crate `virtio-u` giữ được
+    // `#![forbid(unsafe_code)]` mà vẫn poll ring đúng.
+    // -----------------------------------------------------------------------------------------
+
+    /// Đọc **volatile** `u8` tại `off` trong cửa sổ; `None` ⇔ `off + 1 > len` (ngoài biên).
+    pub fn read_u8_at(&self, off: usize) -> Option<u8> {
+        let va = self.volatile_va(off, 1)?;
+        Some(volatile_read_u8(va))
+    }
+
+    /// Đọc **volatile** `u16` (căn 2) tại `off`; `None` ⇔ ngoài biên hoặc `off` lẻ.
+    pub fn read_u16_at(&self, off: usize) -> Option<u16> {
+        let va = self.volatile_va(off, 2)?;
+        Some(volatile_read_u16(va))
+    }
+
+    /// Ghi **volatile** `u16` (căn 2) tại `off`; `None` ⇔ ngoài biên hoặc `off` lẻ.
+    pub fn write_u16_at(&self, off: usize, value: u16) -> Option<()> {
+        let va = self.volatile_va(off, 2)?;
+        volatile_write_u16(va, value);
+        Some(())
+    }
+
+    /// Ghi **volatile** `u32` (căn 4) tại `off`; `None` ⇔ ngoài biên hoặc `off` không căn 4.
+    pub fn write_u32_at(&self, off: usize, value: u32) -> Option<()> {
+        let va = self.volatile_va(off, 4)?;
+        volatile_write_u32(va, value);
+        Some(())
+    }
+
+    /// VA tuyệt đối của `[off, off + size)` **sau khi** kiểm biên (tràn `off + size`, vượt
+    /// `len`), tràn `va + off`, và căn **tự nhiên** của `size` — đúng ba rào chắn của
+    /// [`crate::mmio::MmioRegion::checked_va`], để hai cửa truy cập có **cùng** ngữ nghĩa lỗi.
+    fn volatile_va(&self, off: usize, size: usize) -> Option<usize> {
+        let end = off.checked_add(size)?;
+        if end > self.len {
+            return None;
+        }
+        let va = self.va.checked_add(off)?;
+        if !va.is_multiple_of(size) {
+            return None;
+        }
+        Some(va)
+    }
+
     /// Bàn giao `[va, va + len)` cho thiết bị: hàng rào **SeqCst** chặn mọi truy cập bộ nhớ của
     /// chương trình bị xếp lại sau thời điểm này (spec virtio §2.7.13).
     ///
@@ -283,8 +380,10 @@ mod tests {
     use super::{
         volatile_read_u16, volatile_read_u32, volatile_read_u64, volatile_read_u8,
         volatile_write_u16, volatile_write_u32, volatile_write_u64, volatile_write_u8, DmaBuf,
-        DmaError, DmaRegion,
+        DmaError, DmaRegion, FRAME_1G, FRAME_2M, FRAME_4K,
     };
+    #[cfg(rt_alloc)]
+    use crate::page::Frame;
 
     /// Phát hành token cho mảng cục bộ `mem` (giống runtime phát hành cho vùng đã map).
     fn region(mem: &mut [u8]) -> DmaRegion {
@@ -439,5 +538,96 @@ mod tests {
         volatile_write_u64(base + 8, u64::MAX);
         assert_eq!(volatile_read_u64(base), 0x0102_0304_0506_0708);
         assert_eq!(volatile_read_u64(base + 8), u64::MAX);
+    }
+    // -----------------------------------------------------------------------------------------
+    // **`KT-420e`** — mint `DmaRegion` từ `Frame` (chặn P0 của W9) + volatile trên `DmaBuf`.
+    // -----------------------------------------------------------------------------------------
+
+    /// Khung 1 trang tại VA căn 4 KiB của mảng tĩnh (giả "khung đã map" của runtime).
+    #[repr(align(4096))]
+    struct Page([u8; 4096]);
+
+    #[cfg(rt_alloc)]
+    #[test]
+    fn from_frame_dung_can_le_va_co() {
+        let mut page = Page([0u8; 4096]);
+        let base = page.0.as_mut_ptr() as usize;
+        let frame = Frame::new(base, 1).expect("khung 4 KiB hợp lệ");
+        // Đúng: VA runtime = base khung, cỡ 4 KiB.
+        let region = DmaRegion::from_frame(&frame, base).expect("khung 4 KiB phải mint được");
+        assert_eq!(region.va(), base);
+        assert_eq!(region.bytes(), FRAME_4K);
+        assert_eq!(FRAME_4K, 4096);
+        assert_eq!(FRAME_2M, 2 * 1024 * 1024);
+        // Token từ Frame cắt được cửa sổ như token thường (cùng `DmaBuf::new`).
+        let mut buf = DmaBuf::new(region, 8, 16, 0x2000).expect("cửa sổ hợp lệ");
+        buf.as_mut_slice()[0] = 0x77;
+        assert_eq!(buf.as_slice()[0], 0x77);
+        assert_eq!(buf.iova(), 0x2000);
+        let _ = FRAME_1G;
+    }
+
+    /// Khung 2 MiB: **một byte** nhưng căn 2 MiB (đủ để `Frame::with_page_size` nhận).
+    #[repr(align(2097152))]
+    struct BigPage([u8; 1]);
+
+    #[cfg(rt_alloc)]
+    #[test]
+    fn from_frame_tu_choi_sai_va_va_co_khong_abi() {
+        let mut page = Page([0u8; 4096]);
+        let base = page.0.as_mut_ptr() as usize;
+        let frame = Frame::new(base, 1).expect("khung 4 KiB hợp lệ");
+        // `va` **khác** `frame.base()` ⇒ không phải VA runtime của khung ⇒ `None`.
+        assert!(DmaRegion::from_frame(&frame, base + 4096).is_none());
+        assert!(DmaRegion::from_frame(&frame, 0).is_none());
+        // Cỡ khung **không** thuộc ba cỡ ABI cấp: 3 trang × 4 KiB = 12 KiB ⇒ `None`.
+        let weird = Frame::new(base, 3).expect("khung 12 KiB hợp lệ về hình dạng");
+        assert!(DmaRegion::from_frame(&weird, base).is_none());
+        // Hai bất biến còn lại (VA lệch căn, `va + bytes` tràn) **không dựng được** qua `Frame`:
+        // `Frame::new`/`with_page_size` đã từ chối base lệch cỡ trang và `base + bytes` tràn —
+        // nên hai phép kiểm đó trong `from_frame` là **phòng thủ** (không có giá trị công khai
+        // nào chạm tới). Ca này chốt đúng các bất biến của `Frame` thay vì bịa giá trị.
+        assert!(
+            Frame::new(base + 1, 1).is_none(),
+            "Frame từ chối base lệch căn"
+        );
+        assert!(
+            Frame::with_page_size(usize::MAX - FRAME_1G + 1, 1, FRAME_1G).is_none(),
+            "Frame từ chối base + bytes tràn usize"
+        );
+        // Cỡ 2 MiB: 1 trang 2 MiB (căn 2 MiB ở trên) ⇒ mint được, `bytes = 2 MiB`.
+        let big_page = BigPage([0u8; 1]);
+        let big_base = big_page.0.as_ptr() as usize;
+        let big = Frame::with_page_size(big_base, 1, FRAME_2M).expect("1 trang 2 MiB hợp lệ");
+        let region = DmaRegion::from_frame(&big, big_base).expect("cỡ 2 MiB thuộc ABI");
+        assert_eq!(region.bytes(), FRAME_2M);
+        // 1 GiB: bất biến cỡ (không cấp 1 GiB thật trong test) — hằng số phải khớp ba cỡ ABI.
+        assert_eq!(FRAME_1G, 1 << 30);
+    }
+
+    #[test]
+    fn volatile_tren_dmabuf_kiem_bien_va_roundtrip() {
+        let mut mem = [0u8; 64];
+        let mut buf = DmaBuf::new(region(&mut mem), 0, 16, 0).expect("cửa sổ hợp lệ");
+        // Round-trip qua volatile (compiler không khử được): u8 / u16 / u32.
+        assert_eq!(buf.write_u32_at(0, 0xDEAD_BEEF), Some(()));
+        assert_eq!(buf.read_u16_at(0), Some(0xBEEF), "nửa thấp little-endian");
+        assert_eq!(buf.write_u16_at(2, 0x1234), Some(()));
+        assert_eq!(buf.read_u8_at(2), Some(0x34));
+        assert_eq!(buf.read_u16_at(2), Some(0x1234));
+        // Biên: `off + size == len` hợp lệ; vượt 1 byte ⇒ None (không panic, không chạm).
+        assert_eq!(buf.read_u8_at(15), Some(0));
+        assert_eq!(buf.read_u8_at(16), None);
+        assert_eq!(buf.read_u16_at(15), None, "u16 vượt biên");
+        assert_eq!(buf.write_u16_at(16, 1), None);
+        assert_eq!(buf.write_u32_at(13, 0), None, "u32 lệch căn + vượt biên");
+        // Căn lề tự nhiên: `off` lẻ với u16 ⇒ None; `off % 4 != 0` với u32 ⇒ None.
+        assert_eq!(buf.read_u16_at(3), None);
+        assert_eq!(buf.write_u32_at(2, 0), None);
+        // Cửa sổ 16 B nên `off = 14` + u32 vượt biên và lệch căn — vẫn `None` (không panic).
+        assert_eq!(buf.write_u32_at(14, 0), None);
+        // Tràn số học `off + size` ⇒ None chứ không wrap.
+        assert_eq!(buf.read_u16_at(usize::MAX), None);
+        assert_eq!(buf.write_u32_at(usize::MAX - 1, 0), None);
     }
 }

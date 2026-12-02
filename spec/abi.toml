@@ -239,7 +239,7 @@ SchedControl = { id = 8, stability = "core", method = { 0 = { name = "Configure"
 # `Untyped.Retype` + tham số `vspace?` của `Tcb.Configure`). Method **chưa cài** giữ
 # `unsupported = true` + `install_at` (không mở method ABI mới ở v1.1).
 # **KT-417d** — `PageTable.{Map,Unmap}` **đã cài** (bỏ `unsupported`/`install_at`).
-Frame = { id = 11, stability = "frozen", method = { 0 = { name = "Map" }, 1 = { name = "Unmap" }, 2 = { name = "GetAddress", unsupported = true, install_at = "Chu-ky-3" }, 3 = { name = "MapIo" }, 4 = { name = "UnmapIo" } }, note = "Map/Unmap ĐÃ CÀI (KT-67a); **MapIo/UnmapIo ĐÃ CÀI ở `KT-419b`** (`D2-274`: bảng IOVA 816 B trong `Machine`, phần cứng đi qua hook `SyscallEnv::iommu`; nền tảng không có IOMMU ⇒ `NotSupported` 18 fail-closed); GetAddress **chưa** (mốc `KT-420e`)" }
+Frame = { id = 11, stability = "frozen", method = { 0 = { name = "Map" }, 1 = { name = "Unmap" }, 2 = { name = "GetAddress" }, 3 = { name = "MapIo" }, 4 = { name = "UnmapIo" } }, note = "Map/Unmap ĐÃ CÀI (KT-67a); **MapIo/UnmapIo ĐÃ CÀI ở `KT-419b`** (`D2-274`: bảng IOVA 816 B trong `Machine`, phần cứng đi qua hook `SyscallEnv::iommu`; nền tảng không có IOMMU ⇒ `NotSupported` 18 fail-closed); **GetAddress ĐÃ CÀI ở `KT-420e`** (`D2-274` Q4: trả PA thật của Frame — RAM lẫn Device/Boot — cho mọi caller sở hữu có `RIGHT_READ`; đọc `VmObjMeta`/`Meta.offset`, 0 phình `VmObjMeta`; lỗi nội bộ chiếu `NotSupported` 18 qua `vm_abi_code`)" }
 VSpace = { id = 9, stability = "core", method = { 0 = { name = "GetAsid", unsupported = true, install_at = "Chu-ky-3", note = "debug" } }, note = "id/type ĐANG DÙNG: đích Untyped.Retype, tham số vspace? của Tcb.Configure (KT-320/325), cap phụ của Frame.Map. method id 1 để TRỐNG (D2-32)" }
 PageTable = { id = 10, stability = "core", method = { 0 = { name = "Map" }, 1 = { name = "Unmap" } }, note = "id/type ĐANG DÙNG (Untyped.Retype, MissingPageTable 12); Map/Unmap ĐÃ CÀI (KT-417d, D2-262): cài bảng trang do cap PageTable sở hữu vào VSpace tại `va` rồi map `frame` bằng chính bảng đó — mở đường cấp quyền sở hữu bảng cho pager userland ở Chặng 3" }
 # **`KT-419` + `KT-419c`** (`D2-269` Q1/Q2/Q3) — hai object IRQ lên `core`: `IrqControl`/
@@ -310,6 +310,19 @@ note = "Map Frame vào VSpace; cap VSpace ở MR0 phải có RIGHT_WRITE (D2-99(
 params = ["frame", "vspace", "va"]
 returns = []
 # D2-99(d): 11.1; MR0 = cap VSpace, MR1 = va. Leaf tại va phải thuộc đúng cap Frame (D2-99(f)).
+
+# **`KT-420e`** (`D2-274` Q4) — `Frame.GetAddress` (11.2) **ĐÃ CÀI**: trả PA **thật** của Frame
+# (RAM của Untyped lẫn Device/Boot) để driver U-mode (W9 `pcidrv`/`nvmesrv`) không phải hardcode
+# hằng PA của nền tảng. `pa` = `a3.pa` của `VmObjMeta` (Frame Untyped: `pa_base + pa_off`; Frame
+# boot: `Meta.offset`) — **một** nguồn với `Machine::frame_pa`, 0 byte phình `VmObjMeta`.
+# Quyền: cap được gọi phải có `RIGHT_READ` (thiếu ⇒ 3) — đúng ngữ nghĩa seL4. Lỗi nội bộ
+# (`RangeError`/`IllegalOperation`) chiếu `NotSupported` 18 qua `vm_abi_code`, **không** thêm
+# `RangeError` vào hợp đồng ABI.
+[method_signature."Frame.GetAddress"]
+params = ["frame"]
+returns = ["pa"]
+errors = ["InvalidCapability", "WrongObjectType", "InsufficientRights", "NotSupported"]
+note = "PA thật của Frame (RAM/Device/Boot) cho caller sở hữu có `RIGHT_READ`; lỗi nội bộ ⇒ `NotSupported` 18."
 
 [method_signature."Tcb.Configure"]
 params = ["tcb", "cspace?", "vspace?", "entry?", "ipc_buffer?", "priority?"]
@@ -545,32 +558,46 @@ fields = ["nr: u64"]
 fields = ["ip: u64", "kind: u64"]
 
 # ---------------------------------------------------------------------------
-# **D2-264 mục 4 / KT-420b** — Hợp đồng **bố cục cap lúc boot** (`BootCapLayout`) **v2**:
-# `boot_abi = 2`, đúng **3 trường** `u16` trong `[boot_caps.self]` (`#[repr(C)]`, 6 B, align 2),
-# **một profile duy nhất** `BOOT_CAPS`. `boot_abi` là khoá **riêng** của hợp đồng boot —
-# **độc lập** `abi_version` (giữ 1, D2-261 §B.0).
+# **D2-264 mục 4 / KT-420b → KT-420e (`D2-274` §2)** — Hợp đồng **bố cục cap lúc boot**
+# (`BootCapLayout`) **v3**: `boot_abi = 3`, đúng **8 trường** `u16` trong `[boot_caps.self]`
+# (`#[repr(C)]`, **16 B**, align 2), thứ tự `self_tcb, self_cspace, ns_ep, self_vspace,
+# ram_untyped, irq_ctrl, pci_ecam, pci_mmio` — **một profile duy nhất** `BOOT_CAPS`. `boot_abi`
+# là khoá **riêng** của hợp đồng boot — **độc lập** `abi_version` (giữ 1, D2-261 §B.0).
 #
-# Vì sao 3: mỗi tiến trình chỉ nhận cap **của chính nó** (TCB + CNode self) và **một** endpoint tra
-# cứu tên dịch vụ (`ns_ep`) ⇒ bố cục **độc lập ảnh** ⇒ xoá `[boot_caps.cspace]`/`[boot_caps.proc*]`
-# cùng lý do duy nhất khiến phải có 2 profile; `none_proc` thành chết nên xoá luôn. 17 `EP_*` **rời**
-# bố cục boot theo **PA (a) Ratchet Sunset** — vẫn ở `proc_abi.rs` làm bảng nội bộ kernel, canh bởi
-# `v2/tools/check-boot-abi.py` (`len(EP_NAMES) ≤ 17`).
+# Vì sao 8 (v3): W9 mở driver U-mode (`pcidrv`, `nvmesrv`, …) nên tiến trình cần **năm** cap
+# hạ tầng ngoài ba cap self: `self_vspace` (cap VSpace của chính nó — `MR0` của `Frame.Map`),
+# `ram_untyped` (Untyped RAM độc lập để `Retype(Frame/PageTable/IOSpace)`), `irq_ctrl`
+# (`IrqControl` để `GetLine`/`GetMsi` — `KT-419c`), `pci_ecam` (Frame 2 MiB của ECAM —
+# `add_boot_frame(ECAM_BASE, 21)`) và `pci_mmio` (Device Untyped phủ cửa sổ PA
+# `PCI_MMIO_WINDOW_BASE` — khe Untyped **5**). Ba trường v2 giữ **nguyên thứ tự** ở đầu bảng nên
+# offset 0/2/4 không đổi; 5 trường mới nối tiếp ở 6..14 (bảng ô cap `35..39` của `proc_abi.rs`).
 #
-# **Tripwire**: cần thêm một cap thứ 4 lúc boot (vd. cap trang cho `PageSource`) ⇒ đó là
-# `boot_abi` **2 → 3**, không nhét trường "để dành". `IOSpace` tạo lúc chạy qua `Untyped.Retype`
-# nên **không** phải cap boot (chốt cho `KT-419b`, D2-264 mục 4).
-# Sentinel "vắng" của slot cap vẫn là `0xFFFF` (`none_cspace`); KHÔNG dùng `0` vì `0` = `CS_SELF`.
+# Vì sao **một** profile: bố cục **độc lập ảnh** — ảnh nào không có thiết bị PCI thì kernel cấp
+# `0xFFFF` (sentinel vắng) ở ô đó, U-mode tự fail-closed. `a64`/`x64` cấp `0xFFFF` **toàn bộ** ô
+# `35..39` ở `KT-420e` (cap thật thuộc `KT-420f`); 17 `EP_*` vẫn **rời** bố cục boot theo PA (a)
+# Ratchet Sunset — ở `proc_abi.rs` làm bảng nội bộ kernel, canh bởi `v2/tools/check-boot-abi.py`
+# (`len(EP_NAMES) ≤ 17`).
+#
+# **Tripwire**: cần thêm một cap thứ 9 lúc boot ⇒ đó là `boot_abi` **3 → 4**, không nhét trường
+# "để dành". `IOSpace`/`IrqHandler` tạo lúc chạy (`Untyped.Retype`/`GetLine`) nên **không** phải
+# cap boot (chốt cho `KT-419b`/`KT-419c`). Sentinel "vắng" của slot cap vẫn là `0xFFFF`
+# (`none_cspace`); KHÔNG dùng `0` vì `0` = `CS_SELF`.
 
 [boot_caps]
-boot_abi = 2
+boot_abi = 3
 none_cspace = 0xFFFF
 source = "review/agent0/GOI-ABI-KIEN-TRUC.md#text:Phần B.2"
-note = "`BootCapLayout` v2: `self_tcb` + `self_cspace` + `ns_ep` (3 × u16 = 6 B, align 2); 17 `EP_*` đã rời bố cục boot ở KT-420b (Ratchet Sunset ở check-boot-abi.py, giữ hằng ở proc_abi.rs dưới nhãn LEGACY)."
+note = "`BootCapLayout` v3 (`KT-420e`, `D2-274`): `self_tcb` + `self_cspace` + `ns_ep` + `self_vspace` + `ram_untyped` + `irq_ctrl` + `pci_ecam` + `pci_mmio` (8 × u16 = 16 B, align 2). Ảnh/nền tảng không có cap nào trong 5 cap mới ⇒ ô đó = `0xFFFF` (sentinel vắng); 17 `EP_*` vẫn ngoài bố cục boot (Ratchet Sunset ở check-boot-abi.py)."
 
 [boot_caps.self]
 self_tcb = { value = 10, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#TCB_SLOT_SELF" }
 self_cspace = { value = 20, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#SLOT_CSPACE" }
 ns_ep = { value = 28, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#NS_EP" }
+self_vspace = { value = 35, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#SELF_VSPACE" }
+ram_untyped = { value = 36, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#RAM_UNTYPED_SLOT" }
+irq_ctrl = { value = 37, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#IRQ_CTRL_SLOT" }
+pci_ecam = { value = 38, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#PCI_ECAM_SLOT" }
+pci_mmio = { value = 39, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#PCI_MMIO_SLOT" }
 
 # ---------------------------------------------------------------------------
 # Traceformat (D2-38/D2-40): bản ghi 32 B dùng chung sim/QEMU.

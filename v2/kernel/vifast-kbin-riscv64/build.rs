@@ -259,10 +259,41 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
             ("vifast_rt", rt[1].as_path()),
             ("vifast_user_abi", rt[0].as_path()),
         ];
-        let exec_sets: [&[(&str, &Path)]; 2] = [&shim, &rt_set];
+        // **`KT-420e`** (`D2-274` §2 Q3) — `vifast_pcidrv`: thư viện PCI U-mode, biên dịch **trong**
+        // lượt này với `--cfg feature="mmio"` (adapter `Ecam` trên `MmioRegion`) + `rt_alloc`
+        // (cùng `rlib` shim của `rt`), `--extern` ba crate nó khai trong `Cargo.toml`.
+        let pcidrv_cfgs = [
+            "--cfg",
+            "rt_alloc",
+            "--cfg",
+            "feature=\"mmio\"",
+            "--check-cfg=cfg(rt_alloc)",
+            "--check-cfg=cfg(feature, values(\"mmio\"))",
+            "--check-cfg=cfg(test)",
+        ];
+        let pcidrv = compile::compile_rlib(
+            TARGET,
+            "vifast_pcidrv",
+            &dir.join("../../user/pcidrv/lib.rs"),
+            &[
+                ("vifast_user_abi", rt[0].as_path()),
+                ("vifast_abi", p(1)),
+                ("vifast_virtio", p(5)),
+            ],
+            &pcidrv_cfgs,
+        );
+        let probe_set = [
+            ("vifast_user_abi", rt[0].as_path()),
+            ("vifast_rt", rt[1].as_path()),
+            ("vifast_abi", p(1)),
+            ("vifast_pcidrv", pcidrv.as_path()),
+        ];
+        let exec_sets: [&[(&str, &Path)]; 3] = [&shim, &rt_set, &probe_set];
         let execs = [
             Program::new("hello.rs", "hello.elf", 0),
             Program::new("u1a.rs", "u1a.elf", 1).with(&rt_alloc),
+            // **`KT-420e`** — probe PCI (1 `pv_need` của ảnh sản phẩm; `forbid(unsafe_code)`).
+            Program::new("pci_probe.rs", "pci_probe.elf", 2).with(&rt_alloc),
         ];
         user::build(&spec(dir, &init_ld, &programs_dir, &exec_sets, &execs, &[]));
         // Runner host seed đĩa FS bằng `vifast-fsutil` — xuất ELF ra đường dẫn **xác định** dưới

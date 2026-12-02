@@ -340,19 +340,54 @@ def gen_debug_info(out: list[str], doc: dict) -> None:
 
 
 # ---------------------------------------------------------------------------------------------
-# **D2-264 mục 4 / KT-420b** — `[boot_caps]` v2 → `BootCapLayout` (`#[repr(C)]`, 3 × `u16` = 6 B)
-# + **một** profile `BOOT_CAPS`. Thứ tự trường là **hợp đồng ABI bố cục** (sửa ⇒ bump
-# `boot_abi`, đúng luật tripwire 2 → 3 của `boot_caps_layout.rs`). 17 `EP_*` **rời** bố cục boot
-# (PA (a) Ratchet Sunset) nên gen **không** còn bảng `cspace`/`proc` — mọi khoá lạ vẫn bị `die`.
+# **D2-264 mục 4 / KT-420b → KT-420e (`D2-274` §2)** — `[boot_caps]` v3 → `BootCapLayout`
+# (`#[repr(C)]`, **8 × `u16` = 16 B**) + **một** profile `BOOT_CAPS`. Thứ tự trường là **hợp đồng
+# ABI bố cục** (sửa ⇒ bump `boot_abi`, đúng luật tripwire 3 → 4 của `boot_caps_layout.rs`).
+# 17 `EP_*` **rời** bố cục boot (PA (a) Ratchet Sunset) nên gen **không** có bảng `cspace`/`proc`
+# — mọi khoá lạ vẫn bị `die`.
 # ---------------------------------------------------------------------------------------------
 
-BOOT_CAPS_SELF_ORDER = ["self_tcb", "self_cspace", "ns_ep"]
+BOOT_CAPS_SELF_ORDER = [
+    "self_tcb",
+    "self_cspace",
+    "ns_ep",
+    "self_vspace",
+    "ram_untyped",
+    "irq_ctrl",
+    "pci_ecam",
+    "pci_mmio",
+]
 
 # **KT-420b (kế thừa F2a của KT-417)** — tập khoá **hợp lệ** của `[boot_caps*]`. Khoá ngoài tập
 # này là lỗi (`die`), không được bỏ im lặng: gõ sai tên trường vẫn phải ĐỎ. Thêm trường ⇒ sửa
-# **cả** spec, gen, máy kiểm **và bump `boot_abi`** (2 → 3) — không có trường "để dành".
+# **cả** spec, gen, máy kiểm **và bump `boot_abi`** (3 → 4) — không có trường "để dành".
 BOOT_CAPS_TOP_KEYS = {"boot_abi", "none_cspace", "source", "note", "self"}
 BOOT_CAPS_SELF_KEYS = set(BOOT_CAPS_SELF_ORDER)
+
+# **`KT-420e`** — doc-comment **một nguồn** cho từng trường của `BootCapLayout` v3 (spec không
+# chứa doc; gen phát ra đúng thứ tự `BOOT_CAPS_SELF_ORDER`). Thiếu một tên ở đây ⇒ `KeyError`
+# ngay lúc sinh (fail-closed, không phát struct thiếu doc).
+BOOT_CAPS_SELF_DOC = {
+    "self_tcb": "Slot cap TCB của chính tác vụ (sentinel `BOOT_CAPS_NONE_CSPACE`).",
+    "self_cspace": "Slot cap `CNode` của chính cspace (sentinel `BOOT_CAPS_NONE_CSPACE`).",
+    "ns_ep": "Slot cap `Endpoint` của namesrv — tra cứu endpoint dịch vụ theo tên.",
+    "self_vspace": (
+        "Slot cap `VSpace` của chính tác vụ (`MR0` của `Frame.Map`; `KT-420e`)."
+    ),
+    "ram_untyped": (
+        "Slot cap `Untyped` RAM độc lập của driver — nguồn `Retype` "
+        "(`Frame`/`PageTable`/`IOSpace`; `KT-420e`)."
+    ),
+    "irq_ctrl": (
+        "Slot cap `IrqControl` — `GetLine`/`GetMsi` (`KT-419`/`KT-419c`; `KT-420e`)."
+    ),
+    "pci_ecam": (
+        "Slot cap `Frame` 2 MiB của ECAM PCIe (`add_boot_frame(ECAM_BASE, 21)`; `KT-420e`)."
+    ),
+    "pci_mmio": (
+        "Slot cap `Untyped` **Device** phủ cửa sổ PA MMIO PCI (khe Untyped 5; `KT-420e`)."
+    ),
+}
 BOOT_CAPS_LEAF_KEYS = {"value", "source", "note"}
 
 
@@ -380,20 +415,20 @@ def _boot_val(table, key: str, where: str):
             f"hợp lệ: {', '.join(sorted(BOOT_CAPS_LEAF_KEYS))}")
     value = leaf["value"]
     if not isinstance(value, int) or isinstance(value, bool):
-        die(f"[boot_caps].{where} phải là số nguyên u16 (bố cục 3 × u16)")
+        die(f"[boot_caps].{where} phải là số nguyên u16 (bố cục 8 × u16)")
     return value
 
 
 def gen_boot_caps(out: list[str], doc: dict) -> None:
-    """Sinh `BootCapLayout` (3 trường) + **một** profile `BOOT_CAPS` từ `[boot_caps]`."""
+    """Sinh `BootCapLayout` (8 trường, 16 B) + **một** profile `BOOT_CAPS` từ `[boot_caps]`."""
     bc = doc.get("boot_caps")
     if not isinstance(bc, dict) or not bc:
         die("spec thiếu [boot_caps] (D2-264 mục 4)")
     _boot_table(bc, "[boot_caps]", BOOT_CAPS_TOP_KEYS)
-    # Tripwire **2 → 3**: thêm trường thứ 4 = bump `boot_abi`, không nhét trước.
-    if bc.get("boot_abi") != 2:
-        die(f"[boot_caps].boot_abi phải = 2 (KT-420b: 3 trường, 6 B), đang {bc.get('boot_abi')!r}; "
-            f"thêm/bớt trường ⇒ bump boot_abi 2 → 3")
+    # Tripwire **3 → 4**: thêm trường thứ 9 = bump `boot_abi`, không nhét trước.
+    if bc.get("boot_abi") != 3:
+        die(f"[boot_caps].boot_abi phải = 3 (KT-420e: 8 trường, 16 B), đang {bc.get('boot_abi')!r}; "
+            f"thêm/bớt trường ⇒ bump boot_abi 3 → 4")
     none_cspace = bc.get("none_cspace")
     if not isinstance(none_cspace, int) or not 0 < none_cspace <= 0xFFFF:
         die("[boot_caps].none_cspace phải là số dương ≤ 0xFFFF")
@@ -402,7 +437,7 @@ def gen_boot_caps(out: list[str], doc: dict) -> None:
     for stale in ("cspace", "proc"):
         if stale in bc:
             die(f"[boot_caps].{stale} đã bị xoá ở KT-420b — 17 `EP_*`/ô chương trình không còn "
-                f"thuộc bố cục boot; bảng hợp lệ: self/{{self_tcb,self_cspace,ns_ep}}")
+                f"thuộc bố cục boot; bảng hợp lệ: self/{{{','.join(BOOT_CAPS_SELF_ORDER)}}}")
     self_tbl = _boot_table(bc.get("self"), "[boot_caps.self]", BOOT_CAPS_SELF_KEYS)
     values = {key: _boot_val(self_tbl, key, f"self.{key}") for key in BOOT_CAPS_SELF_ORDER}
     for key in BOOT_CAPS_SELF_ORDER:
@@ -413,18 +448,16 @@ def gen_boot_caps(out: list[str], doc: dict) -> None:
     out.append(f"pub const BOOT_ABI: u32 = {int(bc['boot_abi'])};")
     out.append("#[rustfmt::skip]")
     out.append(f"pub const BOOT_CAPS_NONE_CSPACE: u16 = 0x{none_cspace:04X};")
-    out.append("/// **D2-264 mục 4 / KT-420b** — bố cục cap lúc boot v2 (`#[repr(C)]`; thứ tự")
-    out.append("/// trường là ABI, 3 × u16 = 6 B). Cần trường thứ 4 ⇒ bump `boot_abi` 2 → 3.")
+    out.append("/// **D2-264 mục 4 / KT-420b → KT-420e** — bố cục cap lúc boot **v3** (`#[repr(C)]`;")
+    out.append("/// thứ tự trường là ABI, 8 × u16 = 16 B, align 2). Cần trường thứ 9 ⇒ bump")
+    out.append("/// `boot_abi` 3 → 4.")
     out.append("#[rustfmt::skip]")
     out.append("#[repr(C)]")
     out.append("#[derive(Clone, Copy, Debug, PartialEq, Eq)]")
     out.append("pub struct BootCapLayout {")
-    out.append("    /// Slot cap TCB của chính tác vụ (sentinel `BOOT_CAPS_NONE_CSPACE`).")
-    out.append("    pub self_tcb: u16,")
-    out.append("    /// Slot cap `CNode` của chính cspace (sentinel `BOOT_CAPS_NONE_CSPACE`).")
-    out.append("    pub self_cspace: u16,")
-    out.append("    /// Slot cap `Endpoint` của namesrv — tra cứu endpoint dịch vụ theo tên.")
-    out.append("    pub ns_ep: u16,")
+    for key in BOOT_CAPS_SELF_ORDER:
+        out.append("    /// " + BOOT_CAPS_SELF_DOC[key])
+        out.append(f"    pub {key}: u16,")
     out.append("}")
     out.append("#[rustfmt::skip]")
     out.append("pub const BOOT_CAPS: BootCapLayout = BootCapLayout {")
@@ -505,16 +538,17 @@ def gen_md(doc: dict) -> str:
         # F2a: docs cũng phải fail-closed trên khoá lạ (trước đây khoá lạ lọt vào bảng docs).
         _boot_table(bc, "[boot_caps]", BOOT_CAPS_TOP_KEYS)
         self_tbl = _boot_table(bc.get("self"), "[boot_caps.self]", BOOT_CAPS_SELF_KEYS)
-        out += ["", "## Boot caps (`[boot_caps]`, D2-264 mục 4 — `boot_abi = 2`)", "",
+        out += ["", "## Boot caps (`[boot_caps]`, D2-264 mục 4 / KT-420e — `boot_abi = 3`)", "",
                 f"`boot_abi = {bc.get('boot_abi')}` · sentinel `none_cspace = 0x"
                 f"{int(bc.get('none_cspace', 0)):04X}`", "",
-                "| Trường (`[boot_caps.self]`) | Slot |", "|---|---:|"]
-        for key in BOOT_CAPS_SELF_ORDER:
+                "| Trường (`[boot_caps.self]`) | Slot | Offset (B) |", "|---|---:|---:|"]
+        for pos, key in enumerate(BOOT_CAPS_SELF_ORDER):
             leaf = self_tbl.get(key) or {}
-            out.append(f"| `{key}` | {leaf.get('value', '—')} |")
-        out += ["", "**Một** profile `BOOT_CAPS` (3 × `u16` = 6 B, align 2): bố cục **độc lập ảnh** "
-                "nên không còn `[boot_caps.proc*]`/2 profile. 17 `EP_*` đã rời bố cục boot (PA (a) "
-                "Ratchet Sunset, `KT-420b`) — cần cap thứ 4 lúc boot ⇒ bump `boot_abi` 2 → 3."]
+            out.append(f"| `{key}` | {leaf.get('value', '—')} | {2 * pos} |")
+        out += ["", "**Một** profile `BOOT_CAPS` (**8 × `u16` = 16 B**, align 2): bố cục **độc lập "
+                "ảnh** nên không có `[boot_caps.proc*]`/2 profile; ảnh không có cap nào trong 5 cap "
+                "mới thì ô đó = `0xFFFF` (sentinel vắng). 17 `EP_*` đã rời bố cục boot (PA (a) "
+                "Ratchet Sunset, `KT-420b`) — cần cap thứ 9 lúc boot ⇒ bump `boot_abi` 3 → 4."]
     out.append("")
     return "\n".join(out)
 

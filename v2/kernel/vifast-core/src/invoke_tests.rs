@@ -39,7 +39,8 @@ fn type_id_sinh_tu_spec() {
     assert_eq!(type_id(ObjType::Tcb), None);
 }
 
-/// Danh sách trắng hẹp: năm cặp VM (Untyped.Retype, Frame.Map/Unmap, PageTable.Map/Unmap) + bảy cặp
+/// Danh sách trắng hẹp: **sáu** cặp VM (Untyped.Retype, Frame.{Map,Unmap,GetAddress},
+/// PageTable.{Map,Unmap}) + bảy cặp
 /// `CNode` (`Copy/Mint/Move/Mutate/Delete/Revoke/Rotate`) + các cặp `Tcb` đã cài
 /// (`Configure/SetTls/Resume/Suspend/BindNotification/UnbindNotification`); method **không**
 /// có trong `[object]` (vd `CNode` 7) và mọi cặp khác **không** nằm trong danh sách
@@ -68,7 +69,11 @@ fn danh_sach_trang_hep() {
     assert!(is_whitelisted(ObjType::CNode, 3));
     assert!(is_whitelisted(ObjType::CNode, 6));
     assert!(!is_whitelisted(ObjType::CNode, 7));
-    assert!(!is_whitelisted(ObjType::Frame, 2));
+    // **`KT-420e`** (`D2-274` Q4) — `Frame.GetAddress` (2) **ĐÃ CÀI** ⇒ vào danh sách trắng; chỉ
+    // method **không có** trong `[object].Frame` (5..) mới ngoài danh sách.
+    assert!(is_whitelisted(ObjType::Frame, FRAME_GETADDRESS));
+    assert_eq!(FRAME_GETADDRESS, 2);
+    assert!(!is_whitelisted(ObjType::Frame, 5));
     assert!(!is_whitelisted(ObjType::Untyped, 7));
     assert!(!is_whitelisted(ObjType::VSpace, METHOD_MAP));
     assert!(!is_whitelisted(ObjType::Endpoint, METHOD_RETYPE));

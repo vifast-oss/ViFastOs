@@ -530,6 +530,11 @@ pub fn dispatch(
                 Err(KError::NotSupported.id() as u64)
             })
         }
+        // **`KT-420e` (`D2-274` Q4)** — `Frame.GetAddress` (11.2): trả PA thật của Frame
+        // (`a1`), cho **mọi** caller sở hữu có `RIGHT_READ` (RAM lẫn Device/Boot). Chỉ đọc
+        // `VmObjMeta`/`Meta.offset` nên **không** cần `SyscallEnv::arch_vm` — chạy được cả trên
+        // nền tảng không có động cơ VM (a64/x64), nơi Frame chỉ đến từ `add_boot_frame`.
+        (ObjType::Frame, FRAME_GETADDRESS) => invoke_vm::get_address(m, cap, c),
         // **`KT-419b` (`D2-274` mục 1)** — bốn method IOMMU: `Frame.{MapIo,UnmapIo}` +
         // `IOSpace.{Attach,Flush}`. Tách tệp `invoke_io.rs` để giữ trần R1 (≤ 1.500 dòng/tệp) —
         // cùng khuôn `invoke_irq`/`invoke_exec`. Nền tảng không có IOMMU ⇒ `NotSupported` 18
@@ -1177,6 +1182,7 @@ pub const fn is_whitelisted(ty: ObjType, method: u32) -> bool {
             | (ObjType::IrqHandler, IRQHANDLER_ACK)
             | (ObjType::IrqHandler, IRQHANDLER_CLEAR)
             | (ObjType::IrqHandler, IRQHANDLER_SETAFFINITY)
+            | (ObjType::Frame, FRAME_GETADDRESS)
             | (ObjType::Frame, FRAME_MAPIO)
             | (ObjType::Frame, FRAME_UNMAPIO)
             | (ObjType::IOSpace, IOSPACE_ATTACH)
@@ -1207,6 +1213,11 @@ pub const IRQHANDLER_SETAFFINITY: u32 = vifast_abi::IRQHANDLER_SETAFFINITY;
 pub const FRAME_MAPIO: u32 = vifast_abi::FRAME_MAPIO;
 /// `Frame.UnmapIo` — method 4 của object 11.
 pub const FRAME_UNMAPIO: u32 = vifast_abi::FRAME_UNMAPIO;
+/// **`KT-420e`** (`D2-274` Q4) — `Frame.GetAddress` (method 2 của `[object].Frame`): **ĐÃ CÀI**.
+/// Đọc PA thật của Frame qua `Machine::frame_pa` (một nguồn, `a3.pa_off`/`Meta.offset`), 0 phình
+/// `VmObjMeta`; cap được gọi phải có `RIGHT_READ`; lỗi nội bộ chiếu `NotSupported` 18
+/// (`vm_abi_code`) — không mở `RangeError` ra ABI.
+pub const FRAME_GETADDRESS: u32 = vifast_abi::FRAME_GETADDRESS;
 /// `IOSpace.Attach` — method 1 của object 14.
 pub const IOSPACE_ATTACH: u32 = vifast_abi::IOSPACE_ATTACH;
 /// `IOSpace.Flush` — method 0 của object 14.
@@ -1232,7 +1243,7 @@ pub fn type_id(ty: ObjType) -> Option<u64> {
 /// cap/MDB khi `env.arch_vm()` trả `Some(arch)`); `None` ⇒ đường cũ nguyên vẹn. Tách mô-đun con
 /// để `invoke.rs` giữ dưới trần R1 (≤ 1.500 dòng) — cùng khuôn `#[path]` của `mod tests` dưới.
 #[path = "invoke_vm.rs"]
-mod invoke_vm;
+pub(crate) mod invoke_vm;
 
 /// **`KT-419`** — nhánh invocation của `IrqControl`/`IrqHandler` (tách để giữ R1).
 #[path = "invoke_irq.rs"]

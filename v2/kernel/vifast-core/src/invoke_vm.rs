@@ -17,9 +17,15 @@
 //! | `Frame.Map` / `Frame.Unmap` | [`Machine::vm_map`] / [`Machine::vm_unmap`] |
 //! | `PageTable.Map` / `PageTable.Unmap` | [`Machine::vm_pt_map`] / [`Machine::vm_pt_unmap`] |
 //! | `CNode.Revoke` | [`Machine::revoke_with_vm`] (teardown VM **trước**, rồi `revoke_children`) |
+//! | `Frame.GetAddress` | [`get_address`] — **chỉ đọc** `VmObjMeta`/`Meta.offset` (0 đổi trạng thái) |
 //!
 //! `None` ⇒ **không** vào tệp này: `dispatch` đi đường cũ **nguyên vẹn** (mọi test/sim/ảnh chưa
 //! nối `arch_vm` giữ đúng hành vi — `KT-417i` mục `B1`).
+//!
+//! **`KT-420e`** — `Frame.GetAddress` (11.2) là phép **đọc thuần** nên `invoke.rs` gọi thẳng
+//! [`get_address`] ở nhánh `match`: nó **không** cần `arch` (0 PTE/TLB) và vì vậy chạy được cả
+//! trên nền tảng **không** có động cơ VM. Sáu phép trên vẫn **chỉ** một đường qua `arch_vm`
+//! (`D2-269` mục 3).
 //!
 //! # Bốn luật của ABI được giữ **y nguyên** ở đây
 //!
@@ -332,4 +338,45 @@ fn revoke(
     bump(&CNODE_REVOKED);
     bump(&ALLOWED);
     Ok((0, deleted as u64))
+}
+
+// =============================================================================================
+// Frame.GetAddress (`KT-420e`, D2-274 Q4) — đọc PA, 0 đổi trạng thái
+// =============================================================================================
+
+/// `Frame.GetAddress` (method 2 của object 11) — trả `a1 = pa` **thật** của Frame.
+///
+/// # Hợp đồng (`D2-274` Q4)
+///
+/// - **Quyền**: cap **được gọi** phải có `RIGHT_READ` (thiếu ⇒ `InsufficientRights` 3, **trước**
+///   mọi lần đọc). Đúng ngữ nghĩa seL4 và nhất quán luật 1 của tệp này (quyền kiểm trước).
+/// - **Loại**: `Machine::frame_pa` trả `WrongObjectType` 2 nếu cap trỏ object không phải `Frame`
+///   (đường phòng thủ: `dispatch` đã lọc `c.ty`, nhưng object sau cap có thể đã chết/đổi loại).
+/// - **PA**: **một** nguồn với `Frame.Unmap`/`Frame.Map` — `Machine::frame_pa` (Frame của Untyped:
+///   `pa_base + a3.pa_off`; Frame **boot**: `Meta.offset`). Cho **mọi** Frame (RAM lẫn
+///   Device/Boot): driver W9 cần PA của **cả hai** loại để lập trình DMA (`nvmesrv`) và BAR
+///   (`pcidrv`). 0 byte phình `VmObjMeta` — không thêm trường, chỉ đọc `a3` sẵn có.
+/// - **Lỗi nội bộ**: `RangeError` (PA ngoài cửa sổ Untyped/bản ghi hỏng) và `IllegalOperation`
+///   chiếu `NotSupported` 18 qua [`vm_abi_code`] — **không** thêm `RangeError` vào
+///   `[method_signature."Frame.GetAddress"]` (spec đã chốt 4 mã).
+// `pub(crate)` (không phải `pub(super)`) chỉ để `kt420e_tests` gọi **thẳng** và kiểm các nhánh
+// mà `invoke::dispatch` không chạm tới (`WrongObjectType` 2 khi object sau cap không phải Frame).
+pub(crate) fn get_address(
+    m: &Machine,
+    cap: CapId,
+    c: crate::error::CapInfo,
+) -> Result<(u64, u64), u64> {
+    if c.rights & crate::spec::RIGHT_READ == 0 {
+        return Err(KError::InsufficientRights.id() as u64);
+    }
+    let pa = m.frame_pa(cap).map_err(vm_abi_code)?;
+    bump(&ALLOWED);
+    Ok((0, pa))
+}
+
+/// **`KT-420e`** — chỉ để test: chứng minh **chiếu** lỗi nội bộ của `Frame.GetAddress` sang ABI
+/// đúng `D2-274` Q4 (`RangeError`/`IllegalOperation` ⇒ `NotSupported` 18, 0 rò `RangeError` 19).
+#[cfg(test)]
+pub(crate) fn vm_abi_code_for_test(e: KError) -> u64 {
+    vm_abi_code(e)
 }

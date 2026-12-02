@@ -477,6 +477,11 @@ mod net_svc;
 mod proc_exec;
 #[cfg(feature = "product-net")]
 mod proc_net;
+// **`KT-420e`** (`D2-274` §2 Q3) — cấp 5 cap hạ tầng PCI (ô `35..39`) + cspace riêng cho probe
+// trên ảnh sản phẩm. Khai báo ở **cuối tệp** như các mô-đun sản phẩm khác: ảnh không feature giữ
+// nguyên từng dòng panic location (cùng lý do `mod proc_fs` của KT-77c).
+#[cfg(feature = "product-exec")]
+mod proc_pci;
 // **KT-345b** — `free`/`df`/`loop`: hai dịch vụ **của kernel** trên ảnh sản phẩm (cùng điều kiện
 // `product-fs` với shell nhánh FS). Khai báo ở cuối tệp như các mô-đun sản phẩm khác.
 #[cfg(feature = "product-fs")]
