@@ -50,3 +50,10 @@ Phủ gộp: `KT-417l` + W8h-1 + `420c` + `419c` + `419e` + `419b`.
 **Ghi chú `T-INFRA` (09:29–09:50)**: lần chạy đầu dùng lại `/tmp/l1-full` còn log cũ **27/11** (`cua6`, K=6) ⇒
 gộp 2 bộ lô ⇒ đỏ oan "phủ 200000/100000". **Không phải lỗi mã**; chạy lại với logdir sạch
 (`/tmp/l1-full-ea55e8e8`) ⇒ PASS. Bài học: logdir L1 phải mới mỗi lần.
+
+## `mutants --all` — **38/38 KILLED** @`ea55e8e8` (12:10:17 JST)
+`python3.12 v2/tools/mutants.py --root . --all --verbose` (bắt buộc `python3.12` — `python3` hệ thống < 3.11
+không có `tomllib`: lần đầu **EXIT=2 ngay**, `T-INFRA` công cụ, không phải lỗi mã).
+`# mutants: chạy=38 killed=38 survived=0 wrong-reason=0 stale=0 chưa-nối=0`
+Bao gồm `mut-irq-no-ack` (10,8 s) + `mut-msi-no-busy` (10,8 s) + `mut-state-before-cap` (11,0 s, KILLED giữ luật `D2-269`);
+wall ~**1 h 34 m** (10:36:11–12:10:17), log `/tmp/kt403-mutants-0j6sbyj8/`.

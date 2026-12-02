@@ -14,7 +14,7 @@ Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đ�
 > Log máy (`.log`, `meta.txt`) và tên thư mục `nightly-YYYYMMDD-HHMMSS` giữ **UTC** nguyên bản (bằng chứng máy, không đổi).
 > Khung `D2-256`: Cao điểm 1 **10:00–13:00**, khe thấp điểm trưa **13:00–15:00**, Cao điểm 2 **15:00–19:00**,
 > thấp điểm chính **19:00–10:00 (+1)**, biên an toàn **09:50** & **14:50** JST.
-HEAD          : **`8acf64b0`** (`origin/main` + **`D2-274`**; **`KT-417l` heavy PASS** [`c54a7fb`: L1-medium 40k `165 s`, `mutants 36/36 KILLED`, Miri `7530 s dirty=0`];
+HEAD          : **`938b30d5`** (`origin/main` + **`D2-274`**; **`KT-417l` heavy PASS** [`c54a7fb`: L1-medium 40k `165 s`, `mutants 36/36 KILLED`, Miri `7530 s dirty=0`];
                 **W8h-1 CHỐT T2 PASS `84/84 failed=0` `@cf6c24ed` (`816 s`)**: **`KT-420d`** & **`KT-419`** đã **CHỐT VÔ ĐIỀU KIỆN `DONE`**;
                 3 RECON `419b` + `420e` + `W9/424` đã được Agent 0 thẩm định mã nguồn & chốt dứt điểm 100 % tại **`D2-274`**!).
 PUSH          : `origin/main` = đồng bộ ngay sau commit `D2-274`.
@@ -38,13 +38,17 @@ TASK          : **420 task** — **DONE (395 task)** / **3 READY** / **22 BLOCKE
                 **`BLOCKED` thuần theo DAG (22 — 100 % PRE-APPROVED `D2-271`/`D2-274`)**: `KT-419b` (W8i-1, phụ thuộc `419c, 419e`),
                 `KT-419d` ∥ `KT-419f` (W8i-2, 0 % chồng tệp!), `KT-420e` (W8j-3, rv + pcidrv) → `KT-420f` (a64/x64, ∥ W9 Đợt A),
                 `KT-421`/`421b`/`421c`, `KT-422`/`422b`/`422c`, `KT-423`/`423c`/`423d`/`423i`/`423f`, `KT-423b`/`423g`/`423h`, `KT-424b`/`424c`/`424`.
-ĐANG CHẠY    : **Cao điểm 1 (10:00–13:00 JST) — chạy nặng 0 token LLM**. `L1-full 400k` **PASS** @`ea55e8e8`
-                (10:10:56 JST, wall **1234 s = 20 m 34 s**, `l1-tier: PASS` phủ đủ 4×100k seed, digest 4 cấu hình;
-                phủ gộp `KT-417l` + W8h-1 + `420c` + `419c` + `419e` + `419b`).
-                Ghi chú `T-INFRA` 09:29–09:50: lần đầu dùng lại `/tmp/l1-full` còn log cũ 27/11 (`cua6`, K=6)
-                ⇒ gộp 2 bộ lô ⇒ đỏ oan "200000/100000"; logdir sạch ⇒ PASS (không phải lỗi mã).
-                Tiếp trong Cao điểm 1: `v2 mutants --all` (38 mục, có `mut-msi-no-busy`).
-                Sau 13:00 (thấp điểm): mở `KT-419d ∥ KT-419f` (0 % chồng tệp) → T1 → merge → T2 → `KT-420e`.
+ĐANG CHẠY    : **Cao điểm 1 xong 2 đợt nặng trên `main` `ea55e8e8`**:
+                - **`L1-full 400k` PASS** (10:10:56 JST, 1234 s = 20 m 34 s, `l1-tier: PASS`, đủ 4×100k seed,
+                  digest 4 cấu hình; phủ gộp `l` + W8h-1 + `420c` + `419c` + `419e` + `419b`).
+                - **`mutants --all` 38/38 KILLED, 0 survived** (12:10:17 JST, wall ~1 h 34 m; gồm `mut-irq-no-ack`,
+                  `mut-msi-no-busy`, `mut-state-before-cap`).
+                Ghi chú `T-INFRA` (không phải lỗi mã): (a) logdir L1 cũ 27/11 làm đỏ oan "200000/100000" →
+                chạy logdir sạch PASS; (b) `mutants.py` cần **`python3.12`** (`python3` hệ thống thiếu `tomllib`).
+                **13:00 (thấp điểm)**: mở **`KT-419d ∥ KT-419f`** (0 % chồng tệp: `plat-common/src/iommu_wire.rs` +
+                `plat-*/src/iommu.rs` + ảnh `ktest-iommu` vs G5 4 chữ ký + 2 mutant `declarations 57→59`);
+                lưu ý QUEUE còn `BLOCKED` chờ Agent 0 flip `419b/419c/419e/420c` DONE — deps đã DONE bằng T2.
+                **15:00–19:00**: `Miri` (~7.530 s) + T2 gộp lô.
 MÁY (sim)     : `size_of::<Machine<StaticStore, TestObserver>>()` = **180.112** B trên `main` `cf6c24e`/`7de2fd3` (đo trực tiếp 2026-12-01: `vifast-core` **209/209 PASS**, `footprint` **6/6 PASS**, `vifast-urt` **43/43 PASS**)
                 (`parts=31`, `Cap=32`, `caps[512]=16384`, `Meta=48`, `vm=7400` [`mappings=1024`, `flushes=256`,
                 `untypeds=992`, `obj_meta=5128`], **`irqs[16]+free[16]=288`**, `scalars=311`, `padding=1`, `MachineNoop=166848`, `TestObserver=13264`)
