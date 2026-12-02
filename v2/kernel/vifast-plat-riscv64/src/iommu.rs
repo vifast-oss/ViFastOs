@@ -11,26 +11,34 @@
 //! nền tảng. Không phụ thuộc `vifast-virtio` mới: chỉ dùng lại `pci`/`pcibus` đã có cho BAR/cap
 //! (`pci.rs` sẵn có), **không** chép driver nào vào `vifast-virtio` (R1 `KT-423i`/`KT-423f`).
 //!
-//! # Bất biến khoá (`D2-238` / `D2-269`)
+//! # Bất biến khoá (`D2-238` / `D2-269`) — **ĐÍNH CHÍNH `F4`** (`KT-419g`, `D2-275` §2)
 //!
-//! Driver **không** gọi `core_bridge::with_machine`. Nó chỉ chạm MMIO + đệm `.bss` của mình; core
-//! gọi ba hook `map`/`unmap`/`flush` **ngoài** vùng khoá `Machine` (`invoke_io`). Vì vậy không có
-//! đường nào lấy khoá thứ hai trong lúc giữ khoá thứ nhất ⇒ không self-deadlock `IrqMcsLock`.
-//! Poll `used` có **hạn** theo `rdtime`; hết hạn trả lỗi, **không** treo.
+//! Driver **không** gọi `core_bridge::with_machine`; nó chỉ chạm MMIO + đệm `.bss` của mình nên
+//! **không** tự lấy khoá `Machine` lồng. **Nhưng** trên đường syscall sản phẩm, `user.rs` gọi
+//! `abi::dispatch` **trong** `with_machine` ⇒ hook `map`/`unmap`/`flush`/`attach`/`detach` chạy
+//! **trong** vùng găng (ngắt tắt), không phải "ngoài vùng khoá" như tuyên bố cũ. Vì vậy
+//! `D2-275` chốt **PA (b)**: tổ hợp `feature = "user"` + `feature = "iommu"` bị `compile_error!`
+//! ở `plat-riscv64/src/lib.rs` (không ảnh nào hiện chạy cả hai). Poll `used` có **hạn** theo
+//! `rdtime` (200 ms); hết hạn trả lỗi, **không** treo. Tách pha
+//! `prepare → unlock → hook → lock → commit` ở `user.rs` là việc của vòng sau.
 //!
-//! # Thứ tự teardown F4 (`recon §6`)
+//! # Thứ tự teardown F4 (`recon §6`) + **`KT-419g` F2**
 //!
-//! Core gọi `unmap` (hook nền tảng) **trước**, rồi mới xoá bảng `IoTable` và trả PA — tệp này
-//! không tự ý xoá/khôi phục bảng core. `unmap` gửi `UNMAP` **một** trang (hoặc cả dải khi
-//! rollback `map`) và chờ completion; lỗi ⇒ `Err(mã ABI)` để core rollback.
+//! Core gọi `unmap(domain, iova, size_bits)` → `detach(domain, bdf)` (hook nền tảng) **trước**,
+//! rồi mới xoá bảng `IoTable` và trả PA — tệp này không tự ý xoá/khôi phục bảng core. `unmap`
+//! gửi `UNMAP` **đúng cỡ `2^size_bits`** (F1: Frame 2 MiB/1 GiB ⇒ một request, không hardcode
+//! 4 KiB) và chờ completion; lỗi ⇒ `Err(mã ABI)` để core rollback/giữ bảng (fail-closed). Kế
+//! hoạch teardown là `IoTeardownPlan` trên stack của core; hook đi qua `ArchVmOps::iommu()`.
 //!
-//! # Kênh `attach` (giới hạn đã biết, trung thực)
+//! # Kênh `attach`/`detach` (`KT-419g` F2)
 //!
-//! [`IommuOps`] của `KT-419b` chỉ có ba method (`map`/`unmap`/`flush`): core **không** có hook
-//! `Attach`. Tệp này cung cấp [`attach`] cho rig/`ktest-iommu` và cho nền tảng gọi đúng lúc
-//! `IOSpace.Attach` (nếu sau này core mở hook — cần sửa `vifast-core`, **ngoài phạm vi**
-//! `KT-419d`). `flush` của virtio-iommu **không** có request riêng: `MAP`/`UNMAP` được thiết bị
-//! áp dụng đồng bộ nên `flush` là **no-op có đếm** (ghi rõ trong báo cáo).
+//! [`IommuOps`] có đủ năm method (`map`/`unmap`/`attach`/`detach`/`flush`): core gọi [`attach`]
+//! **giữa** prepare/commit của `IOSpace.Attach` (commit lỗi ⇒ [`detach`] rollback) và gọi
+//! [`detach`] trong **mọi** móc teardown chạm `IOSpace` **sau** khi gỡ PTE, **trước** khi xoá
+//! bảng. [`detach`] gửi `VIRTIO_IOMMU_T_DETACH` rồi **xoá** `state().attached` (fail-closed: poll
+//! hết hạn ⇒ `NotSupported`, core giữ bảng IOVA). Rig `ktest-iommu` gọi thẳng [`attach`]/[`map`]/
+//! [`unmap`] như trước (không qua core) — xem TAP 2/4. `flush` của virtio-iommu **không** có
+//! request riêng: `MAP`/`UNMAP` được thiết bị áp dụng đồng bộ nên `flush` là **no-op có đếm**.
 //!
 //! # Mutant
 //!
@@ -222,6 +230,8 @@ pub struct IommuState {
     pub flushes: u64,
     /// Số `ATTACH` thành công.
     pub attaches: u64,
+    /// Số `DETACH` thành công (**`KT-419g` F2** — teardown phần cứng).
+    pub detaches: u64,
     /// Số fault event đã nhận.
     pub faults: u64,
     /// Timeout poll.
@@ -266,6 +276,7 @@ impl IommuState {
         unmaps: 0,
         flushes: 0,
         attaches: 0,
+        detaches: 0,
         faults: 0,
         timeouts: 0,
         errors: 0,
@@ -764,6 +775,46 @@ pub fn attach(domain: u32, bdf: u16) -> Result<(), u64> {
     Ok(())
 }
 
+/// `DETACH(domain, bdf)` — gỡ endpoint khỏi address space (**`KT-419g` F2**).
+///
+/// Gửi `VIRTIO_IOMMU_T_DETACH` rồi **xoá** `state().attached` (chỉ sau khi thiết bị xác nhận
+/// `OK`): thiếu bước này, `Attach` kế tiếp bị glue từ chối `Busy 14` dù core đã trả slot, và PTE
+/// cũ của domain vẫn sống trong address space (domain cấp lại thừa hưởng mapping chủ trước).
+/// Fail-closed: chưa `ATTACH`/domain lạ ⇒ `NotSupported`, poll hết hạn ⇒ `NotSupported` (không
+/// xoá `attached`, để core giữ bảng IOVA — PA không bị trả khi DMA còn hiệu lực).
+pub fn detach(domain: u32, bdf: u16) -> Result<(), u64> {
+    {
+        let st = state();
+        if !st.ready {
+            return Err(iommu_wire::ABI_NOT_SUPPORTED);
+        }
+        if !st.attached || st.domain != domain {
+            return Err(iommu_wire::ABI_NOT_SUPPORTED);
+        }
+    }
+    let req = Req::Detach {
+        domain,
+        endpoint: u32::from(bdf),
+    };
+    let tail = match submit(req) {
+        Ok(tail) => tail,
+        Err(code) => {
+            let st = state();
+            st.errors = st.errors.wrapping_add(1);
+            return Err(code);
+        }
+    };
+    if !tail.ok() {
+        let st = state();
+        st.errors = st.errors.wrapping_add(1);
+        return Err(tail.abi_code());
+    }
+    let st = state();
+    st.attached = false;
+    st.detaches = st.detaches.wrapping_add(1);
+    Ok(())
+}
+
 /// Gửi `MAP [iova, iova + 2^size_bits)` → `pa`; `flags` thô của `Frame.MapIo`.
 pub fn map(domain: u32, iova: u64, pa: u64, size_bits: u8, flags: u8) -> Result<(), u64> {
     let st = state();
@@ -994,6 +1045,11 @@ pub fn flush_count() -> u64 {
     state().flushes
 }
 
+/// Số `DETACH` thành công (**`KT-419g` F2**).
+pub fn detach_count() -> u64 {
+    state().detaches
+}
+
 /// Số lượt hook lỗi.
 pub fn error_count() -> u64 {
     state().errors
@@ -1034,9 +1090,23 @@ impl IommuOps for Backend {
         map(domain, iova, pa, size_bits, flags)
     }
 
-    fn unmap(&mut self, domain: u32, iova: u64) -> Result<(), u64> {
-        // `IommuOps::unmap` chỉ nói "gỡ một trang" (dùng cho rollback) ⇒ `size_bits = 12`.
-        unmap(domain, iova, 12)
+    /// **`KT-419g` F1** — `size_bits` **do core truyền** (`IoMapping.size_bits`), không hardcode
+    /// `12`: Frame 2 MiB/1 GiB ⇒ **một** request `UNMAP` đúng cỡ (trước bản vá chỉ gỡ 4 KiB ⇒
+    /// 511/512 PTE còn sống trong khi core đã mở cổng thu hồi PA).
+    fn unmap(&mut self, domain: u32, iova: u64, size_bits: u8) -> Result<(), u64> {
+        unmap(domain, iova, size_bits)
+    }
+
+    /// **`KT-419g` F2** — gửi `ATTACH` trước commit `IOSpace.Attach` (core gọi giữa prepare và
+    /// commit; commit lỗi ⇒ core gọi `detach` rollback).
+    fn attach(&mut self, domain: u32, bdf: u16) -> Result<(), u64> {
+        attach(domain, bdf)
+    }
+
+    /// **`KT-419g` F2** — gửi `DETACH` trong teardown, **sau** `unmap` và **trước** khi core xoá
+    /// bảng/trả PA; xoá `state().attached` để slot/domain cấp lại không thừa hưởng mapping.
+    fn detach(&mut self, domain: u32, bdf: u16) -> Result<(), u64> {
+        detach(domain, bdf)
     }
 
     fn flush(&mut self, domain: u32, _iova: u64, _len: u64) -> Result<(), u64> {

@@ -524,7 +524,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                     None => Err(KError::SlotEmpty),
                     Some(cap) => {
                         if self.cap(cap)?.alive() {
-                            deleted += self.revoke_children(cap)?;
+                            deleted += self.revoke_children(cap, &mut crate::core_io::NoArch)?;
                         }
                         Ok(deleted)
                     }
@@ -534,7 +534,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 for s in 0..n {
                     if let Some(cap) = self.cnode_slot(cnode, s)? {
                         if self.cap(cap)?.alive() {
-                            deleted += self.revoke_children(cap)?;
+                            deleted += self.revoke_children(cap, &mut crate::core_io::NoArch)?;
                         }
                     }
                 }
@@ -545,7 +545,11 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
 
     /// Xoá cap con/cháu của `root`; nếu `root` là cap Untyped thì finalise object + reset
     /// arena của cả cây Untyped (watermark về 0, thiết kế §4.2).
-    pub(crate) fn revoke_children(&mut self, root: CapId) -> Result<usize, KError> {
+    pub(crate) fn revoke_children<A: crate::vm::ArchVmOps>(
+        &mut self,
+        root: CapId,
+        arch: &mut A,
+    ) -> Result<usize, KError> {
         if !self.cap(root)?.alive() {
             return Err(KError::InvalidCapability);
         }
@@ -584,12 +588,12 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             // (Bẫy A: `Machine::revoke` giữ nguyên hành vi): gỡ mapping IO trỏ Frame của mọi
             // Untyped trong cây + giải phóng `IOSpace` của chúng **trước** khi object chết.
             // Không có bước này, dòng `IoTable` sẽ trỏ Frame/`IOSpace` đã chết (`check_ios` đỏ).
-            self.io_teardown_untyped(u_idx);
+            self.io_teardown_untyped(arch, u_idx)?;
             let mut ti = 0usize;
             while ti < ndead {
                 let oi = dead[ti] as usize - 1;
                 if self.objects[oi].ty == ObjType::Untyped {
-                    self.io_teardown_untyped(oi);
+                    self.io_teardown_untyped(arch, oi)?;
                 }
                 ti += 1;
             }

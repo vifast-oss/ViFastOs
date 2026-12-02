@@ -446,6 +446,21 @@ pub trait ArchVmOps: PhysMem {
     fn user_image(&self) -> Option<UserImageLayout> {
         None
     }
+
+    /// **`KT-419g` F2** — **hook IOMMU của nền tảng** cho **teardown** (`revoke`/`delete`/
+    /// `vm_reset_untyped`): cùng nguồn [`crate::syscall::SyscallEnv::iommu`] (một backend
+    /// `'static` của nền tảng), mở thêm cho đường teardown vì teardown **không** có `env` trong
+    /// tay (chỉ có `arch`).
+    ///
+    /// `None` (mặc định) ⇔ không có IOMMU/đường mô hình ⇒ core chỉ dọn bảng (hành vi cũ, 0
+    /// thay đổi với mọi `impl ArchVmOps` cũ). Có hook ⇒ [`crate::core_io::io_teardown_hw`] gọi
+    /// `unmap(size_bits)` → `detach` **trước** khi xoá bảng/trả PA (`D2-275` §2).
+    ///
+    /// Bất biến mượn: hook chỉ được lấy trong **một** nhánh (teardown **hoặc** invocation), không
+    /// cùng lúc với `SyscallEnv::iommu()` (cùng `&'static mut` của nền tảng).
+    fn iommu(&mut self) -> Option<&mut dyn crate::core_io::IommuOps> {
+        None
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -502,6 +517,13 @@ impl ArchVmOps for &mut dyn ArchVmOps {
     /// `invoke_exec_tests::exec_nap_anh_va_tra_entry`).
     fn user_image(&self) -> Option<UserImageLayout> {
         (**self).user_image()
+    }
+
+    /// **`KT-419g` F2** — uỷ nhiệm **nguyên vẹn** hook IOMMU teardown: đường syscall truyền
+    /// `&mut dyn ArchVmOps` (qua `SyscallEnv::arch_vm`) xuống `revoke_*`; thiếu dòng này thì hook
+    /// của nền tảng **mất** sau một lớp `dyn` ⇒ `detach` không bao giờ chạy (F2 tái sinh âm thầm).
+    fn iommu(&mut self) -> Option<&mut dyn crate::core_io::IommuOps> {
+        (**self).iommu()
     }
 }
 

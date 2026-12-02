@@ -33,9 +33,15 @@ use crate::vm::{ArchVmOps, FlushRequest, PhysMem};
 // ---------------------------------------------------------------------------------------------
 
 /// RAM phẳng 16 MiB — đủ để `retype_vm` cấp Frame/bảng (test này không map PTE).
+///
+/// **`KT-419g` F2** — kèm **thiết bị IOMMU giả** dùng chung (`dev`) để teardown đi qua
+/// `ArchVmOps::iommu()` ghi được `unmap`/`detach` **cùng** một bảng PTE với đường syscall
+/// (`FakeEnv`): nhờ đó ca "revoke ⇒ 0 PTE còn + detach" và "domain cấp lại không thừa hưởng
+/// mapping" kiểm được thật.
 struct Ram {
     bytes: std::vec::Vec<u8>,
     flushes: u32,
+    dev: Dev,
 }
 
 impl Ram {
@@ -43,6 +49,7 @@ impl Ram {
         Self {
             bytes: std::vec![0u8; 16 * 1024 * 1024],
             flushes: 0,
+            dev: new_dev(),
         }
     }
 }
@@ -93,11 +100,52 @@ impl ArchVmOps for Ram {
             None
         }
     }
+
+    /// **`KT-419g` F2** — teardown lấy hook IOMMU qua `arch` (không có `env`): trả **chính**
+    /// `Ram` (thiết bị giả dùng chung với `FakeEnv`), đúng kênh `ArchVmOps::iommu` mà
+    /// `plat-riscv64` cài bằng `crate::iommu::backend()`.
+    fn iommu(&mut self) -> Option<&mut dyn IommuOps> {
+        Some(self as &mut dyn IommuOps)
+    }
+}
+
+/// **`KT-419g` F2** — thiết bị giả trên đường teardown (`revoke_*` chỉ có `arch`).
+impl IommuOps for Ram {
+    fn map(
+        &mut self,
+        domain: u32,
+        iova: u64,
+        pa: u64,
+        size_bits: u8,
+        flags: u8,
+    ) -> Result<(), u64> {
+        dev_map(&self.dev, domain, iova, pa, size_bits, flags)
+    }
+
+    fn unmap(&mut self, domain: u32, iova: u64, size_bits: u8) -> Result<(), u64> {
+        dev_unmap(&self.dev, domain, iova, size_bits)
+    }
+
+    fn attach(&mut self, domain: u32, bdf: u16) -> Result<(), u64> {
+        dev_attach(&self.dev, domain, bdf)
+    }
+
+    fn detach(&mut self, domain: u32, bdf: u16) -> Result<(), u64> {
+        dev_detach(&self.dev, domain, bdf)
+    }
+
+    fn flush(&mut self, domain: u32, iova: u64, len: u64) -> Result<(), u64> {
+        dev_flush(&self.dev, domain, iova, len)
+    }
 }
 
 /// Loại lượt hook đã gọi.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HookKind {
+    /// `IommuOps::attach`.
+    Attach,
+    /// `IommuOps::detach`.
+    Detach,
     /// `IommuOps::map`.
     Map,
     /// `IommuOps::unmap`.
@@ -112,30 +160,170 @@ struct HookOp {
     kind: HookKind,
     domain: u32,
     iova: u64,
-    /// `map`: PA; `flush`: `len`; `unmap`: 0.
+    /// `map`: PA; `flush`: `len`; `unmap`/`attach`/`detach`: 0.
     arg: u64,
-    /// `map`: `size_bits`.
+    /// `map`/`unmap`: `size_bits` (**F1** — `unmap` phải mang đúng cỡ của `Frame`).
     size_bits: u8,
     /// `map`: cờ quyền thô.
     flags: u8,
+    /// `attach`/`detach`: BDF nén (0 với loại khác).
+    bdf: u16,
 }
 
-/// Hook IOMMU giả — ghi lại mọi lượt gọi; `no_iommu` ⇔ `SyscallEnv::iommu()` trả `None`
-/// (ca fail-closed); `fail` ⇔ lượt kế tiếp của loại đó trả `Err(code)`.
-struct FakeEnv {
-    ops: [Option<HookOp>; 16],
-    n_ops: usize,
-    no_iommu: bool,
+/// Trạng thái **thiết bị IOMMU giả** dùng chung cho đường syscall (`FakeEnv`) và đường teardown
+/// (`Ram` qua `ArchVmOps::iommu`) — **`KT-419g` F2**.
+///
+/// `ptes` mô phỏng bảng PTE của address space: mỗi dòng `(domain, iova, size_bits)` **đang sống**
+/// trên thiết bị; `attach`/`detach` theo dõi endpoint. `fail` ⇔ lượt kế tiếp của loại đó trả
+/// `Err(code)` **trước khi** áp dụng (ca fail-closed: bảng core phải giữ nguyên).
+struct DevState {
+    ops: std::vec::Vec<HookOp>,
+    ptes: std::vec::Vec<(u32, u64, u8)>,
+    attached: [bool; crate::core_io::MAX_IO_SPACES],
     fail: Option<(HookKind, u64)>,
+}
+
+impl DevState {
+    fn record(&mut self, op: HookOp) -> Result<(), u64> {
+        self.ops.push(op);
+        match self.fail {
+            Some((kind, code)) if kind == op.kind => {
+                self.fail = None;
+                Err(code)
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Thiết bị giả chia sẻ giữa `Ram` và `FakeEnv` (một `Machine`/một test).
+type Dev = std::rc::Rc<std::cell::RefCell<DevState>>;
+
+fn new_dev() -> Dev {
+    std::rc::Rc::new(std::cell::RefCell::new(DevState {
+        ops: std::vec::Vec::new(),
+        ptes: std::vec::Vec::new(),
+        attached: [false; crate::core_io::MAX_IO_SPACES],
+        fail: None,
+    }))
+}
+
+fn dev_map(
+    dev: &Dev,
+    domain: u32,
+    iova: u64,
+    pa: u64,
+    size_bits: u8,
+    flags: u8,
+) -> Result<(), u64> {
+    let mut d = dev.borrow_mut();
+    let out = d.record(HookOp {
+        kind: HookKind::Map,
+        domain,
+        iova,
+        arg: pa,
+        size_bits,
+        flags,
+        bdf: 0,
+    });
+    if out.is_ok() {
+        d.ptes.push((domain, iova, size_bits));
+    }
+    out
+}
+
+fn dev_unmap(dev: &Dev, domain: u32, iova: u64, size_bits: u8) -> Result<(), u64> {
+    let mut d = dev.borrow_mut();
+    let out = d.record(HookOp {
+        kind: HookKind::Unmap,
+        domain,
+        iova,
+        arg: 0,
+        size_bits,
+        flags: 0,
+        bdf: 0,
+    });
+    if out.is_ok() {
+        d.ptes
+            .retain(|e| !(e.0 == domain && e.1 == iova && e.2 == size_bits));
+    }
+    out
+}
+
+fn dev_attach(dev: &Dev, domain: u32, bdf: u16) -> Result<(), u64> {
+    let mut d = dev.borrow_mut();
+    let out = d.record(HookOp {
+        kind: HookKind::Attach,
+        domain,
+        iova: 0,
+        arg: 0,
+        size_bits: 0,
+        flags: 0,
+        bdf,
+    });
+    if out.is_ok() {
+        if let Some(slot) = d.attached.get_mut(usize::try_from(domain).unwrap_or(0)) {
+            *slot = true;
+        }
+    }
+    out
+}
+
+fn dev_detach(dev: &Dev, domain: u32, bdf: u16) -> Result<(), u64> {
+    let mut d = dev.borrow_mut();
+    let out = d.record(HookOp {
+        kind: HookKind::Detach,
+        domain,
+        iova: 0,
+        arg: 0,
+        size_bits: 0,
+        flags: 0,
+        bdf,
+    });
+    if out.is_ok() {
+        if let Some(slot) = d.attached.get_mut(usize::try_from(domain).unwrap_or(0)) {
+            *slot = false;
+        }
+        // DETACH gỡ **toàn bộ** PTE của domain khỏi address space: cấp lại cùng domain cho
+        // `IOSpace` khác không được thừa hưởng mapping của chủ trước (cross-owner DMA).
+        d.ptes.retain(|e| e.0 != domain);
+    }
+    out
+}
+
+fn dev_flush(dev: &Dev, domain: u32, iova: u64, len: u64) -> Result<(), u64> {
+    let mut d = dev.borrow_mut();
+    d.record(HookOp {
+        kind: HookKind::Flush,
+        domain,
+        iova,
+        arg: len,
+        size_bits: 0,
+        flags: 0,
+        bdf: 0,
+    })
+}
+
+/// Hook IOMMU giả trên **đường syscall** — ghi vào thiết bị `dev` (chia sẻ với `Ram`);
+/// `no_iommu` ⇔ `SyscallEnv::iommu()` trả `None` (ca fail-closed).
+struct FakeEnv {
+    dev: Dev,
+    no_iommu: bool,
 }
 
 impl FakeEnv {
     fn new() -> Self {
         Self {
-            ops: [None; 16],
-            n_ops: 0,
+            dev: new_dev(),
             no_iommu: false,
-            fail: None,
+        }
+    }
+
+    /// `FakeEnv` dùng **cùng** thiết bị giả với `Ram` (ca F2: map qua syscall, revoke qua teardown).
+    fn with_dev(dev: &Dev) -> Self {
+        Self {
+            dev: std::rc::Rc::clone(dev),
+            no_iommu: false,
         }
     }
 
@@ -145,26 +333,39 @@ impl FakeEnv {
         e
     }
 
-    fn record(&mut self, op: HookOp) -> Result<(), u64> {
-        if self.n_ops < self.ops.len() {
-            self.ops[self.n_ops] = Some(op);
-            self.n_ops += 1;
-        }
-        match self.fail {
-            Some((kind, code)) if kind == op.kind => {
-                self.fail = None;
-                Err(code)
-            }
-            _ => Ok(()),
-        }
+    /// Đặt lỗi cho lượt **kế tiếp** của `kind` (trả `Err(code)` trước khi áp dụng).
+    fn fail(&mut self, kind: HookKind, code: u64) {
+        self.dev.borrow_mut().fail = Some((kind, code));
     }
 
     fn count(&self) -> usize {
-        self.n_ops
+        self.dev.borrow().ops.len()
+    }
+
+    /// Số lượt đã gọi của **một** loại hook.
+    fn count_of(&self, kind: HookKind) -> usize {
+        self.dev
+            .borrow()
+            .ops
+            .iter()
+            .filter(|o| o.kind == kind)
+            .count()
+    }
+
+    /// Lượt **thứ `nth`** (0-based) của một loại hook.
+    fn op(&self, kind: HookKind, nth: usize) -> HookOp {
+        self.dev
+            .borrow()
+            .ops
+            .iter()
+            .filter(|o| o.kind == kind)
+            .nth(nth)
+            .copied()
+            .expect("lượt hook của loại đã hỏi")
     }
 
     fn last(&self) -> HookOp {
-        self.ops[self.n_ops - 1].expect("lượt hook cuối")
+        *self.dev.borrow().ops.last().expect("lượt hook cuối")
     }
 }
 
@@ -177,36 +378,23 @@ impl IommuOps for FakeEnv {
         size_bits: u8,
         flags: u8,
     ) -> Result<(), u64> {
-        self.record(HookOp {
-            kind: HookKind::Map,
-            domain,
-            iova,
-            arg: pa,
-            size_bits,
-            flags,
-        })
+        dev_map(&self.dev, domain, iova, pa, size_bits, flags)
     }
 
-    fn unmap(&mut self, domain: u32, iova: u64) -> Result<(), u64> {
-        self.record(HookOp {
-            kind: HookKind::Unmap,
-            domain,
-            iova,
-            arg: 0,
-            size_bits: 0,
-            flags: 0,
-        })
+    fn unmap(&mut self, domain: u32, iova: u64, size_bits: u8) -> Result<(), u64> {
+        dev_unmap(&self.dev, domain, iova, size_bits)
+    }
+
+    fn attach(&mut self, domain: u32, bdf: u16) -> Result<(), u64> {
+        dev_attach(&self.dev, domain, bdf)
+    }
+
+    fn detach(&mut self, domain: u32, bdf: u16) -> Result<(), u64> {
+        dev_detach(&self.dev, domain, bdf)
     }
 
     fn flush(&mut self, domain: u32, iova: u64, len: u64) -> Result<(), u64> {
-        self.record(HookOp {
-            kind: HookKind::Flush,
-            domain,
-            iova,
-            arg: len,
-            size_bits: 0,
-            flags: 0,
-        })
+        dev_flush(&self.dev, domain, iova, len)
     }
 }
 
@@ -254,6 +442,8 @@ const SLOT_SPACES: [usize; 5] = [2, 3, 4, 5, 6];
 struct Rig {
     m: Machine<StaticStore, TestObserver>,
     ram: Ram,
+    /// Thiết bị IOMMU giả dùng chung với `ram` (**`KT-419g` F2**).
+    dev: Dev,
     c: ObjId,
     tcb: ObjId,
     space0: ObjId,
@@ -300,9 +490,11 @@ fn rig() -> Rig {
     let tcb = m.cap_obj(tcb_cap).expect("obj tcb");
     let frame0 = m.cap_obj(frame0_cap).expect("obj frame0");
     let frame1 = m.cap_obj(frame1_cap).expect("obj frame1");
+    let dev = std::rc::Rc::clone(&ram.dev);
     Rig {
         m,
         ram,
+        dev,
         c,
         tcb,
         space0,
@@ -375,6 +567,12 @@ impl Rig {
         env: &mut FakeEnv,
     ) -> Result<(u64, u64), u64> {
         self.call(space_slot, 0, len, [iova, length, 0, 0], env)
+    }
+
+    /// `FakeEnv` dùng **cùng** thiết bị giả với `r.ram` — ca F2: map qua đường syscall rồi revoke
+    /// qua teardown (`ArchVmOps::iommu`) phải thấy **một** bảng PTE.
+    fn env(&self) -> FakeEnv {
+        FakeEnv::with_dev(&self.dev)
     }
 
     /// Dựng cảnh `space0` đã `Attach` BDF `0x0008`.
@@ -467,11 +665,17 @@ fn attach_domain_tat_dinh_va_luu_bdf() {
             attached: false
         }
     );
+    // **`KT-419g` F2** — 4 `Attach` đầu mỗi lượt gọi **một** hook `attach` (endpoint gắn vào
+    // domain trước khi core commit); lượt thứ 5 (`NotEnoughMemory`) **không** chạm hook.
     assert_eq!(
-        env.count(),
-        0,
-        "Attach không gọi hook IOMMU (chưa có gì để lập trình)"
+        env.count_of(HookKind::Attach),
+        4,
+        "mỗi Attach thành công một hook"
     );
+    let last = env.last();
+    assert_eq!(last.kind, HookKind::Attach);
+    assert_eq!(last.domain, 3);
+    assert_eq!(last.bdf, 0x0020);
 }
 
 /// 1:1 **nghiêm ngặt**: `Attach` lần hai trên cùng `IOSpace` ⇒ `Busy 14`; BDF đã thuộc
@@ -550,7 +754,7 @@ fn map_io_duong_ghi_dung_bang_va_goi_hook() {
     assert_eq!(op.size_bits, 12);
     assert_eq!(op.flags, FLAGS_RW as u8);
     assert_eq!(op.arg, map.pa);
-    assert_eq!(env.count(), 1, "đúng một lượt hook map");
+    assert_eq!(env.count_of(HookKind::Map), 1, "đúng một lượt hook map");
     r.m.check_ios().expect("check_ios");
     r.m.check_objmem().expect("check_objmem");
     assert!(crate::invoke::io_counts().0 >= 1);
@@ -820,7 +1024,7 @@ fn hook_loi_core_khong_doi_va_ma_lai_bi_chieu() {
     r.attached(&mut env);
     let iova = 0x4000_0000u64;
     // Hook `map` trả `IllegalOperation 17` (KHÔNG có trong `errors` của MapIo) ⇒ 18.
-    env.fail = Some((HookKind::Map, u64::from(KError::IllegalOperation.id())));
+    env.fail(HookKind::Map, u64::from(KError::IllegalOperation.id()));
     let e = r
         .map(SLOT_FRAME0, SLOT_SPACE0, iova, FLAGS_RW, &mut env)
         .expect_err("hook map lỗi");
@@ -830,7 +1034,7 @@ fn hook_loi_core_khong_doi_va_ma_lai_bi_chieu() {
     // Hook thành công, nhưng hook `unmap` lỗi `NotMapped 11` (có trong errors) ⇒ mapping còn.
     r.map(SLOT_FRAME0, SLOT_SPACE0, iova, FLAGS_RW, &mut env)
         .expect("map");
-    env.fail = Some((HookKind::Unmap, u64::from(KError::NotMapped.id())));
+    env.fail(HookKind::Unmap, u64::from(KError::NotMapped.id()));
     let e = r
         .unmap(SLOT_FRAME0, SLOT_SPACE0, iova, &mut env)
         .expect_err("hook unmap lỗi");
@@ -841,7 +1045,7 @@ fn hook_loi_core_khong_doi_va_ma_lai_bi_chieu() {
         .expect("state")
         .is_some());
     // `flush` hook lỗi ⇒ không đổi gì (và mã lạ chiếu 18).
-    env.fail = Some((HookKind::Flush, u64::from(KError::IllegalOperation.id())));
+    env.fail(HookKind::Flush, u64::from(KError::IllegalOperation.id()));
     let e = r
         .flush_raw(SLOT_SPACE0, 0, 0, 0, &mut env)
         .expect_err("hook flush lỗi");
@@ -863,11 +1067,17 @@ fn rollback_map_io_khi_commit_loi() {
         .expect_err("commit lỗi");
     crate::invoke::io_force_commit_fail(None, None);
     assert_eq!(e, err(KError::NotEnoughMemory));
-    assert_eq!(env.count(), 2, "hook map rồi hook unmap (rollback)");
-    assert_eq!(env.ops[0].expect("map").kind, HookKind::Map);
-    let rb = env.ops[1].expect("unmap");
+    assert_eq!(env.count_of(HookKind::Map), 1, "một hook map");
+    assert_eq!(
+        env.count_of(HookKind::Unmap),
+        1,
+        "một hook unmap (rollback)"
+    );
+    let rb = env.op(HookKind::Unmap, 0);
     assert_eq!(rb.kind, HookKind::Unmap);
     assert_eq!((rb.domain, rb.iova), (0, iova));
+    // **`KT-419g` F1** — rollback `map` phải gỡ **đúng cỡ** của Frame (không hardcode 4 KiB).
+    assert_eq!(rb.size_bits, 12, "unmap rollback mang size_bits của Frame");
     // Bảng core **không** có dòng nào; `n_maps` vẫn 0.
     assert_eq!(r.m.io_mapping_state(r.space0, iova).expect("state"), None);
     assert_eq!(r.m.io_space_state(r.space0).expect("state").n_maps, 0);
@@ -1100,3 +1310,10 @@ fn check_ios_bat_duoc_bang_bi_sua() {
     r.m.objects[fidx].alive = true;
     r.m.check_ios().expect("Frame sống lại thì xanh");
 }
+
+/// **`KT-419g`** — test F1 (`size_bits` 12/21/30) + F2 (`detach`/thứ tự teardown), tách tệp
+/// con để `io419b_tests.rs` giữ < 1.500 dòng; dùng chung rig/`FakeEnv` của module cha
+/// (`use super::*`).
+#[cfg(test)]
+#[path = "io419b_tests/io419g_tests.rs"]
+mod io419g_tests;

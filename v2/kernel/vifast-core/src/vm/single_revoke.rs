@@ -259,7 +259,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         let root_ty = self.cap(root)?.ty;
         if root_ty == ObjType::Untyped {
             self.revoke_vm_tree(arch, root)?;
-            return self.revoke_children(root);
+            return self.revoke_children(root, &mut *arch);
         }
         if root_ty == ObjType::Frame {
             // **`KT-417k`** — riêng **Frame**: `CNode.Revoke` chỉ xoá **cây con**, giữ cap gốc +
@@ -267,7 +267,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             // nghĩa này (`Revoke(slot)` rồi `Delete(slot)` phải trả `0`); Frame không cần
             // `arch` để giải phóng nên không có lý do teardown ở đây (`Delete` cap cuối /
             // `revoke_cap_with_vm` của nền tảng mới trả object — D2-83).
-            return self.revoke_children(root);
+            return self.revoke_children(root, &mut *arch);
         }
         // **VSpace/PageTable/IOSpace**: teardown **cần arch** (trả bảng trang/bảng IOVA) ⇒ tại
         // `Revoke`, rồi giết cap gốc — đúng `F4`/`KT-417h` (`teardown_vspace_khong_double_free`).
@@ -282,7 +282,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         {
             return Err(KError::NotEnoughMemory);
         }
-        let deleted = self.revoke_children(root)?;
+        let deleted = self.revoke_children(root, &mut *arch)?;
         self.revoke_vm_tree(arch, root)?;
         self.vm_kill_cap(root as u16);
         Ok(deleted)
@@ -297,7 +297,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         let idx = self.object_index(root_obj)?;
         // VSpace/Frame/PageTable đứng riêng (không phải Untyped): teardown đúng object ấy.
         match root_ty {
-            ObjType::IOSpace => return self.io_teardown_vm_root(root_obj),
+            ObjType::IOSpace => return self.io_teardown_vm_root(arch, root_obj),
             ObjType::VSpace => {
                 if self.vmo_alive(idx) {
                     let (vs_idx, _, asid) = self.vm_vspace_of_index(idx)?;
@@ -330,7 +330,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         let Some(u) = self.vm_untyped_index(u_obj) else {
             return Ok(());
         };
-        self.io_teardown_untyped(u_obj);
+        self.io_teardown_untyped(arch, u_obj)?;
         // **Nguyên tử**: hàng flush phải đủ cho mọi VSpace trong cây.
         let mut n_vs = 0usize;
         let mut i = 0usize;

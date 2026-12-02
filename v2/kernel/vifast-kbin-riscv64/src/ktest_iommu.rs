@@ -24,7 +24,10 @@
 //!    canary `0xa5` trong đệm **nguyên vẹn** (DMA không chạm được) — fail-closed có bằng chứng.
 //! 4. `iommu core` — bảng `IoTable` thật: `retype_vm(IOSpace/Frame)` + `io_attach` +
 //!    `io_map_prepare`/`io_map_commit` + `io_unmap_prepare`/`io_unmap_commit` + `io_flush_prepare`
-//!    — hook nền tảng (glue) chạy **ngoài** vùng khoá `Machine` (không `with_machine` lồng).
+//!    — **rig gọi** hook nền tảng (glue) **ngoài** vùng khoá `Machine` (không `with_machine`
+//!    lồng). **ĐÍNH CHÍNH `F4`** (`KT-419g`, `D2-275` §2): đây là cách **rig** làm; đường syscall
+//!    sản phẩm (`plat-riscv64/src/user.rs`) gọi `abi::dispatch` **trong** `with_machine`, nên tổ
+//!    hợp `user`+`iommu` bị `compile_error!` chặn (không ảnh nào chạy cả hai).
 //!    Bộ đếm hook: `map≥3 unmap≥2 flush≥1`, `attach=1`, `errors=0`.
 //!
 //! Mọi dòng `# iommu:` in từ **biến đo** (D2-102); không `unwrap`; không `unsafe` trong tệp này.
@@ -78,7 +81,7 @@ fn fail_closed_code_before_init() -> Option<u64> {
     let map = backend
         .map(0, 0x1000_0000, RIG_RAM_BASE, SIZE_BITS, IO_RW)
         .err();
-    let unmap = backend.unmap(0, 0x1000_0000).err();
+    let unmap = backend.unmap(0, 0x1000_0000, SIZE_BITS).err();
     let flush = backend.flush(0, 0, 0).err();
     match (map, unmap, flush) {
         (Some(a), Some(b), Some(c)) if a == b && b == c => Some(a),

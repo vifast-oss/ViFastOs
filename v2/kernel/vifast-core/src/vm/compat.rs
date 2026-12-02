@@ -276,7 +276,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         }
         // 1b) **`KT-419b`** — gỡ mapping IO trỏ Frame của Untyped + giải phóng `IOSpace` của nó
         // (slot bảng IOVA) **trước** khi object bị đánh dấu chết.
-        self.io_teardown_untyped(u_obj);
+        self.io_teardown_untyped(arch, u_obj)?;
         // 2) Đánh dấu chết **mọi** object của Untyped (bảng + Frame), xoá A3.
         let mut i = 0usize;
         while i < self.n_objects {
@@ -290,7 +290,6 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         self.vm.vm_untyped_reset(usize::from(u));
         self.regions[region].reset();
         self.vm_sync_region(usize::from(u));
-        let _ = arch;
         Ok(())
     }
 
@@ -375,7 +374,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         let deleted = if ty == ObjType::Untyped {
             self.revoke_one_with_vm(arch, cap)?
         } else {
-            let d = self.revoke_children(cap)?;
+            let d = self.revoke_children(cap, &mut *arch)?;
             self.revoke_vm_tree(arch, cap)?;
             self.vm_kill_cap(cap as u16);
             d
