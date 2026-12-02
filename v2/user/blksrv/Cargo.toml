@@ -11,15 +11,37 @@ description = "KT-422: virtio-blk U-mode (1 queue req) — no_std, forbid(unsafe
 
 [lib]
 path = "src/lib.rs"
+# Doc của crate là sơ đồ/bảng `text` (ví dụ cần `--cfg rt_alloc` + thiết bị thật) — tắt doctest
+# thay vì để `cargo test` host đỏ vì môi trường.
+doctest = false
+
+# `elf` — bật `[[bin]] elf-probe` (ELF cho `objdump-no-privileged.sh`, `D2-101`). Tắt mặc định để
+# `cargo test`/clippy host không dựng bin `#![no_main]` bằng harness `std`; `KT-422` build ELF
+# bằng: `cargo build -p vifast-blksrv --features elf --target riscv64gc-unknown-none-elf`.
+[features]
+default = []
+elf = []
+
+[[bin]]
+name = "elf-probe"
+path = "src/bin/elf-probe.rs"
+required-features = ["elf"]
 
 [dependencies]
 vifast-abi = { path = "../../lib/vifast-abi" }
-vifast-pcidrv = { path = "../pcidrv" }
+# Feature `mmio` của `pcidrv` = adapter `Ecam` trên `MmioRegion` (`KT-420e`): `Blksrv::new` nhận
+# `ecam` để tự quét config space — thiếu feature này thì `Ecam` không biên dịch (0 thay đổi
+# `Cargo.lock`: feature không nằm trong lock, `pcidrv` đã là member).
+vifast-pcidrv = { path = "../pcidrv", features = ["mmio"] }
 vifast-virtio-u = { path = "../virtio-u" }
 vifast-virtio = { path = "../../lib/vifast-virtio" }
 vifast-urt = { path = "../runtime" }
 vifast-rt = { path = "../rt" }
 
-# Placeholder chưa dùng hết dep cho tới khi task W9 tương ứng viết mã (Lead prep `D2-275` Q1).
+[dev-dependencies]
+# Mô hình thiết bị virtio-pci cho **host test** (`FakeBus`/`FakeDma`/`BlkHook` — `KT-420g`): bật
+# feature `fake` chỉ ở build test; ảnh sản phẩm không kéo `alloc` của mô hình.
+vifast-virtio-u = { path = "../virtio-u", features = ["fake"] }
+
 [lints.cargo]
 unused_dependencies = "allow"
