@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# **`KT-423c`** (`D2-275` §3 Q3, `D2-274` R2) — `vifast-inputsrv`: driver **virtio-input** chạy ở
+# **User Space** (`#![no_std]`, `#![forbid(unsafe_code)]`), 0 dòng `v2/kernel/`.
+#
+# Crate **mới**: `v2/user/Cargo.toml` (`members`) + `v2/user/Cargo.lock` do **Lead** đăng ký lúc
+# merge (`D2-275` Q1) — task này **không** sửa hai tệp đó. Để `cargo test` chạy được **trước** khi
+# đăng ký, crate tự khai `[workspace]` rỗng (khuôn `KT-420e` `pcidrv`): nó là workspace root của
+# **chính nó**, nên `cargo test --manifest-path v2/user/inputsrv/Cargo.toml` không cần `-p` và
+# không ghi vào `Cargo.lock` của Lead. Lead xoá `[workspace]` + thêm member lúc merge.
+#
+# Dependency **không mới**: `vifast-abi`/`vifast-idl`/`vifast-pcidrv`/`vifast-virtio-u`/
+# `vifast-virtio`/`vifast-urt`/`vifast-rt` đều đã nằm trong `v2/user/Cargo.lock` của Lead
+# (`D2-275` Q1); `vifast-idl` là crate workspace `v2/lib/` đã có từ `KT-420`.
+[package]
+name = "vifast-inputsrv"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.100.0"
+license = "MIT OR Apache-2.0"
+description = "KT-423c: virtio-input U-mode (event+status queue, term.vidl/namesrv) — no_std, forbid(unsafe_code)"
+
+[lib]
+path = "src/lib.rs"
+# Doc của crate là sơ đồ/khối `text` (không chạy được trên host: cần `--cfg rt_alloc` + phần cứng).
+doctest = false
+
+[dependencies]
+# Mã lỗi ABI + `CORE_OBJECTS` (id object `Frame`) **sinh từ spec** — driver không chép số (`D2-11`).
+vifast-abi = { path = "../../lib/vifast-abi" }
+# Stub typed `term.vidl`/`ns.vidl` (method id + encode/decode sinh từ `spec/protocols/*.vidl`).
+vifast-idl = { path = "../../lib/vifast-idl" }
+# PCI U-mode: `Ecam`/`EcamCfg` (`mmio` = adapter trên `MmioRegion`), `claim`/`attach`, `Invoke`.
+vifast-pcidrv = { path = "../pcidrv", features = ["mmio"] }
+# Adapter virtio U-mode: `BarWindow` (MmioBus), `DmaArena` (DmaPool), `open`.
+vifast-virtio-u = { path = "../virtio-u" }
+# Logic THUẦN của virtio (`input`/`queue`/`features`/`mmio`/`dma`/`pcibus`) — **một** nguồn với
+# kernel (`D2-110A`), không chép lại bảng mã phím/giải mã `virtio_input_event`.
+vifast-virtio = { path = "../../lib/vifast-virtio" }
+vifast-urt = { path = "../runtime" }
+# Chỉ bin `elf-probe` dùng (ELF cho `objdump-no-privileged.sh`): thư viện **không** link
+# `vifast-rt` (`#[panic_handler]` của runtime sẽ trùng `panic_impl` của harness host — `KT-420g`).
+vifast-rt = { path = "../rt" }
+
+[dev-dependencies]
+# Host test dùng mô hình thiết bị virtio-pci **dùng chung** (`KT-420g`, feature `fake`).
+# Feature không đổi `Cargo.lock` (cùng package/version).
+vifast-virtio-u = { path = "../virtio-u", features = ["fake"] }
+
+# Feature **chỉ** để dựng `src/bin/elf-probe.rs` (ELF cho `objdump-no-privileged.sh`, `D2-101`):
+# mặc định TẮT — harness test host link `std`, mà `vifast-rt` có `#[panic_handler]` ⇒
+# `E0152 duplicate lang_item panic_impl` (bài học `KT-420g`).
+[features]
+default = []
+probe = []
+
+[[bin]]
+name = "elf-probe"
+path = "src/bin/elf-probe.rs"
+required-features = ["probe"]
+
+# `rt_alloc` là `--cfg` do ảnh U-mode truyền (`RUSTFLAGS`), không phải feature: khai để
+# `clippy -D warnings` không báo `unexpected_cfgs` (cùng khuôn `v2/user/virtio-u/Cargo.toml`).
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(rt_alloc)", "cfg(test)"] }
+
+# `vifast-rt` chỉ bin `probe` dùng ⇒ lib/test không thấy nó; giữ allow như 3 driver W9 khác.
+[lints.cargo]
+unused_dependencies = "allow"
+
+# **Xem đầu tệp**: crate là workspace root của chính nó cho tới khi Lead đăng ký member
+# (`D2-275` Q1) — Lead xoá bảng rỗng này lúc merge.
+[workspace]
