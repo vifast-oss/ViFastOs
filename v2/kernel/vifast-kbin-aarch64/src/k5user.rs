@@ -41,7 +41,7 @@ use vifast_plat_aarch64::userload;
 use vifast_plat_aarch64::vspace::VSpace;
 use vifast_plat_aarch64::{asm, debug_halt};
 
-use crate::{tap, Console};
+use crate::{pci_caps, tap, Console};
 
 // ---------------------------------------------------------------------------------------------
 // Const của giao thức — **khớp** hằng trong `programs/*.rs` (một giao thức, hai phía)
@@ -65,8 +65,10 @@ const SLOT_TCB_PROCSRV: usize = 12;
 const SLOT_TCB_SHELL: usize = 13;
 const SLOT_TCB_KERN: usize = 14;
 const SLOT_TCB_SERVER: usize = 15;
-/// Số ô của CSpace K5 (cùng 16 ô với coretest; đủ cho 6 Endpoint + 5 TCB + Frame/CNode).
-const K5_SLOTS: usize = 16;
+/// Số ô của CSpace K5 — **40** ô (trước `KT-420f`: 16) để đủ ô cap thiết bị `35..39` của
+/// `BootCapLayout` v3; các ô `0..15` giữ **nguyên** bố cục cũ nên `procsrv`/`shell`/`echo`
+/// không đổi byte.
+const K5_SLOTS: usize = 40;
 
 /// `Tcb`/`Endpoint` lấy từ Untyped riêng của K5 (4 frame = 16 KiB; object cần ~4 KiB).
 const K5_ARENA_FRAMES: usize = 4;
@@ -165,6 +167,10 @@ static PROC_TAKEOVER: AtomicBool = AtomicBool::new(false);
 static ALL_OK: AtomicBool = AtomicBool::new(true);
 /// PA của ring UART đã map (in bằng chứng).
 static RING_PA: AtomicU64 = AtomicU64::new(0);
+/// **`KT-420f`** — PA bảng gốc `TTBR0` của `VSpace` đang hoạt động (`VSpace::root_low`).
+static VSPACE_ROOT: AtomicU64 = AtomicU64::new(0);
+/// **`KT-420f`** — ASID của `VSpace` đang hoạt động (`VSpace::id`, `VSPACE_ID = 1`).
+static VSPACE_ASID: AtomicU64 = AtomicU64::new(0);
 /// `true` ⇔ K5 đang điều khiển U-mode (handler `svc` dùng để định tuyến).
 pub fn active() -> bool {
     let phase = PHASE.load(Ordering::Acquire);
@@ -303,6 +309,10 @@ pub fn load(vs: &mut VSpace<SharedBootMemory>, console: &mut Console) -> bool {
         let _ = writeln!(console, "# k5 fail: stage=activate");
         return false;
     }
+    // **`KT-420f`** — gốc bảng trang + ASID **đọc từ** `VSpace` vừa activate: nguồn của cap
+    // `self_vspace` (ô 35) mà `build_rig` cấp; không chép hằng PA của ảnh.
+    VSPACE_ROOT.store(vs.root_low(), Ordering::Release);
+    VSPACE_ASID.store(u64::from(vs.id()), Ordering::Release);
 
     let _ = writeln!(
         console,
@@ -353,7 +363,14 @@ fn build_rig(console: &mut Console) -> bool {
         let _ = writeln!(console, "# k5 fail: stage=rig arena=0");
         return false;
     }
-    let built = core_bridge::with_machine(|m| -> Result<(), KError> {
+    // **`KT-420f`** — gốc `TTBR0` + ASID do `load` đo sau `activate` (cap `self_vspace` ô 35).
+    let vspace_root = VSPACE_ROOT.load(Ordering::Acquire);
+    let vspace_asid = VSPACE_ASID.load(Ordering::Acquire) as u16;
+    if vspace_root == 0 || vspace_asid == 0 {
+        let _ = writeln!(console, "# pci fail: stage=vspace (load chưa đo)");
+        return false;
+    }
+    let built = core_bridge::with_machine(|m| -> Result<pci_caps::CapsEvidence, KError> {
         // ---- Untyped + CNode gốc của K5.
         let untyped = m.add_untyped(arena, K5_ARENA_FRAMES * 0x1000);
         let root = m.add_cnode(K5_SLOTS);
@@ -416,12 +433,31 @@ fn build_rig(console: &mut Console) -> bool {
         // ---- Kern chạy (Ready) suốt cả ba pha; server chờ tới pha echo mới `Recv`.
         m.start_tcb(kern)?;
         m.start_tcb(server)?;
-        Ok(())
+
+        // ---- **`KT-420f`** (`D2-274` §2) — năm cap thiết bị PCI ở ô `35..39` của **chính**
+        // cspace này (tác vụ U-mode dùng chung). Ca âm `D2-274`: cả 5 ô phải **rỗng** trước khi
+        // cấp (app thường như `echo`/procsrv chỉ thấy 16 ô cũ + 5 ô nay có cap nên **không** lấy
+        // được cap thiết bị ngoài ý muốn của kernel).
+        let empty_before = pci_caps::slots_empty(m, root);
+        if empty_before != 5 {
+            return Err(KError::Busy);
+        }
+        pci_caps::build(m, root, vspace_root, vspace_asid)
     });
-    if built.is_err() {
-        let _ = writeln!(console, "# k5 fail: stage=rig (xem PANIC trước)");
+    match built {
+        Err(_) => {
+            let _ = writeln!(console, "# k5 fail: stage=rig (xem PANIC trước)");
+            false
+        }
+        Ok(evidence) => {
+            pci_caps::announce(console, &evidence);
+            if !evidence.ok() {
+                let _ = writeln!(console, "# pci fail: stage=caps (số đo không khớp)");
+                return false;
+            }
+            true
+        }
     }
-    built.is_ok()
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -165,6 +165,15 @@ mod pshell;
 #[cfg(feature = "ktest")]
 mod ecam;
 
+/// **`KT-420f`** — năm cap hạ tầng PCI (ô `35..39`) cho ảnh aarch64: `self_vspace`,
+/// `ram_untyped` (arena thật 16 KiB, cửa sổ PA căn 2 MiB), `irq_ctrl`, `pci_ecam` (Frame 2 MiB
+/// `0x40_1000_0000`), `pci_mmio` (Untyped Device = cửa sổ MMIO 32-bit của PCIe).
+/// **Chỉ ảnh kiểm** (`ktest`): D2-08 cấm ảnh sản phẩm chứa marker `# pci:` (bộ quét 23 tiền tố
+/// của `budget-aarch64.sh`), nên cap PCI + dòng bằng chứng chỉ nằm ở ảnh kiểm — nơi cùng mã
+/// U-mode (`k5user`/`pshell`) chạy. Ảnh sản phẩm-shell không cấp cap (xem báo cáo `KT-420f`).
+#[cfg(feature = "ktest")]
+mod pci_caps;
+
 /// **KT-338c** (D2-08) — nhánh **ảnh sản phẩm**: `kmain` rẽ vào `product::boot` **trước** dòng
 /// TAP đầu tiên. Luôn được biên dịch (cả hai ảnh): ảnh sản phẩm cần `product::boot` + handler
 /// vector tối thiểu; ảnh kiểm dùng hằng [`product::KTEST`].

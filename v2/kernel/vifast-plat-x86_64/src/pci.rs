@@ -733,6 +733,16 @@ fn detect_access() -> Access {
     Access::Legacy
 }
 
+/// **`KT-420f`** (`D2-274` §2) — đường truy cập PCI **đọc từ ACPI lúc chạy**, công khai cho
+/// `boot_caps.pci_ecam`: `Access::Ecam(..)` ⇒ gốc ECAM lấy từ `MCFG`; `Access::Legacy` ⇒ ảnh
+/// `-M pc` **không có** `MCFG` nên caller phải để ô 38 **rỗng** (fail-closed, `0xFFFF`).
+///
+/// Cùng **một** hàm [`detect_access`] mà driver dùng — không có bản sao thứ hai của phép
+/// `RSDP → RSDT/XSDT → MCFG` + kiểm checksum + kiểm `boot::mmio_mapped`.
+pub fn access_runtime() -> Access {
+    detect_access()
+}
+
 /// Quét **mọi** bus/device/function trong dải của đường truy cập đã chọn.
 ///
 /// Chỉ function 0 được kiểm cho thiết bị **đơn function** (bit 7 của `header_type` = 0) — đúng

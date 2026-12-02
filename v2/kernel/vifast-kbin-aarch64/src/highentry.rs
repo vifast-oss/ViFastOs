@@ -417,6 +417,18 @@ pub extern "C" fn high_entry() -> ! {
         "# vspace: active read=0x{read:016x} magic=0x{VSPACE_MAGIC:016x} match={}",
         active_ok as u8,
     );
+    // **`KT-420f`** (`D2-274` §2) — e2e **MAIR-device**: descriptor lá của cửa sổ ECAM phải là
+    // `MemAttr::Device`, `MAIR_EL1` thật phải có byte `Device-nGnRnE` ở đúng slot, và MMIO
+    // **đọc + ghi** qua VA đã map phải chạy (in `# pci: mair … ok=1`).
+    //
+    // **Vì sao ở đây (sau `activate`)**: trước `activate` CPU còn chạy bảng **boot** — cửa sổ
+    // ECAM `0x8000_0000` chỉ có trong bảng `VSpace`, nên đọc MMIO thật lúc đó là **data abort**
+    // (`ec=0x25 far=0x80000000`, đo được ở lượt boot đầu của `KT-420f`). `ecam::probe` (KT-305)
+    // chỉ walk **phần mềm**, không chạm phần cứng.
+    if let Err(error) = ecam::mair_probe(&mut vs, &mut console) {
+        let _ = writeln!(console, "PANIC: pci: mair-device lỗi {error:?}");
+        debug_halt(3)
+    }
     if !tap(
         &mut console,
         8,

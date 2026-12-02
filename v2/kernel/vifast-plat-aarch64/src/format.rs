@@ -124,6 +124,23 @@ pub const fn mair_byte(attr: MemAttr) -> u64 {
     (MAIR_EL1 >> (8 * attr.index())) & 0xFF
 }
 
+/// **`KT-420f`** — đối chiếu **descriptor leaf** với `MAIR_EL1` **thật** cho `MemAttr::Device`.
+///
+/// Trả **hai** số đo `(idx_ok, byte_ok)` thay vì một boolean: nơi in phải cho biết **cái nào**
+/// sai (leaf chọn sai slot ≠ `MAIR_EL1` không có byte `Device-nGnRnE`), nếu không log "ok=0" sẽ
+/// là câu trả lời không hành động được.
+///
+/// `idx_ok` = `AttrIndx` của leaf **đúng** slot của [`MemAttr::Device`]; `byte_ok` = byte
+/// `MAIR_EL1` **ở slot mà leaf chọn** đúng `Device-nGnRnE` ([`MAIR_DEVICE_NGNRNE`]). Leaf chọn
+/// slot Normal ⇒ `byte_ok = false` luôn (byte Normal là `0xFF`), đó là chủ ý: phép đo nói
+/// "thuộc tính mà leaf **thật sự** dùng là Device", không chỉ "tồn tại một slot Device".
+pub const fn mair_device_ok(leaf: u64, mair_el1: u64) -> (bool, bool) {
+    let idx = Aarch64::leaf_mair_index(leaf);
+    let idx_ok = idx == mair_index(MemAttr::Device);
+    let byte_ok = ((mair_el1 >> (8 * (idx & 0b111))) & 0xFF) == MAIR_DEVICE_NGNRNE;
+    (idx_ok, byte_ok)
+}
+
 /// Định dạng AArch64 VMSA 4 KiB granule, 4 mức, 39-bit VA canonical, 48-bit PA (D2-147).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Aarch64;
@@ -379,5 +396,43 @@ impl PageTableFormat for Aarch64 {
     /// (`InvalidPerms`) thay vì lặng lẽ cấp quyền đọc.
     fn perms_valid(perms: Perms) -> bool {
         perms.read
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **`KT-420f`** — `mair_device_ok` phải phân biệt **đúng ba** lớp sai: leaf chọn slot khác,
+    /// `MAIR_EL1` không có byte Device ở slot leaf chọn, và ca dương (leaf Device + `MAIR_EL1`
+    /// của ảnh). Đây là phép kiểm **host** cho logic mà `ecam::mair_probe` in ra trên QEMU.
+    #[test]
+    fn mair_device_ok_phan_biet_ba_lop_sai() {
+        let device = Aarch64::encode_leaf(
+            0x40_1000_0000,
+            Perms::KERNEL_RW,
+            MemAttr::Device,
+            Shareability::Inner,
+        );
+        let normal = Aarch64::encode_leaf(
+            0xC200_0000,
+            Perms::KERNEL_RW,
+            MemAttr::Normal,
+            Shareability::Inner,
+        );
+        // Ca dương: leaf Device + `MAIR_EL1` thật của ảnh (byte 0 = 0x00, byte 1 = 0xFF).
+        assert_eq!(Aarch64::leaf_mair_index(device), 0);
+        assert_eq!(mair_device_ok(device, MAIR_EL1), (true, true));
+        // Leaf Normal: chọn sai slot (1) và byte ở slot 1 là 0xFF ≠ 0x00 ⇒ **cả hai** sai.
+        assert_eq!(Aarch64::leaf_mair_index(normal), 1);
+        assert_eq!(mair_device_ok(normal, MAIR_EL1), (false, false));
+        // `MAIR_EL1` đảo byte (Device ở slot 1): leaf Device đúng slot nhưng byte slot 0 ≠ 0x00.
+        assert_eq!(mair_device_ok(device, 0x00FF), (true, false));
+        // Hằng số mô tả trong doc phải khớp byte thật của `MAIR_EL1`.
+        assert_eq!(mair_byte(MemAttr::Device), MAIR_DEVICE_NGNRNE);
+        assert_eq!(mair_byte(MemAttr::Normal), MAIR_NORMAL_WB_RW_ALLOC);
+        // `mair_index` đi theo `MemAttr::index` (một nguồn: `vifast-pte`).
+        assert_eq!(mair_index(MemAttr::Device), MemAttr::Device.index());
+        assert_eq!(mair_index(MemAttr::Normal), MemAttr::Normal.index());
     }
 }
