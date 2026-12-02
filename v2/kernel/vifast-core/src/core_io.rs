@@ -36,11 +36,16 @@
 //! ngoài** rồi mới commit core; commit lỗi ⇒ gọi hook ngược để rollback (không có PTE mồ côi,
 //! không có bảng core trỏ PTE không tồn tại). Hook **không** chạm `Machine` (D2-238: 0 khoá lồng).
 //!
-//! # Teardown (6 móc, `D2-274`)
+//! # Teardown (6 móc + hook phần cứng, `D2-274` / **`KT-419g` F2**)
 //!
 //! Thân teardown ở **tệp này** (giữ `vm/single_revoke.rs` ≤ 1.500 dòng — R1): `revoke_vm_tree`
-//! nhánh `IOSpace`/`Untyped`, `revoke_one_with_vm`, `revoke_cap_with_vm`, `vm_free_frame` (gate
-//! `io_maps == 0`), `vm_reset_untyped` (gỡ mapping trỏ Frame chết), `check_objmem` (bất biến `io`).
+//! nhánh `IOSpace` (#1) / `Untyped` (#2), `revoke_one_with_vm` (#3), `revoke_cap_with_vm` (#4),
+//! `vm_free_frame` (gate `io_maps == 0` — #5), `vm_reset_untyped` (gỡ mapping trỏ Frame chết —
+//! #6). **Thứ tự bắt buộc** (`D2-275` §2): `iommu.unmap(size_bits)` → `iommu.detach(domain, bdf)`
+//! → xoá bảng `IoTable` → trả PA. Kế hoạch teardown là [`IoTeardownPlan`] trên **stack**
+//! (0 cấp phát); hook chạy qua [`crate::vm::ArchVmOps::iommu`] — **cùng** nguồn
+//! [`crate::syscall::SyscallEnv::iommu`] của nền tảng (teardown không có `env` trong tay).
+//! Đường **mô hình** `Machine::revoke` không có arch ⇒ hook = `None` (chỉ dọn bảng core).
 //!
 //! `#![forbid(unsafe_code)]` của crate áp nguyên; 0 cấp phát, 0 `unwrap`.
 
@@ -257,6 +262,144 @@ pub struct IoFlushPlan {
     pub len: u64,
 }
 
+/// Một lượt `unmap` của kế hoạch teardown (**`KT-419g` F2**) — đủ `size_bits` để gỡ **đúng cỡ**
+/// (F1) trước khi [`IommuOps::detach`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IoUnmapEntry {
+    /// Domain của space chứa mapping.
+    pub domain: u32,
+    /// IOVA của mapping.
+    pub iova: u64,
+    /// Cỡ trang của `Frame` (12/21/30).
+    pub size_bits: u8,
+}
+
+/// Một lượt `detach` của kế hoạch teardown (**`KT-419g` F2**).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IoDetachEntry {
+    /// Domain ID.
+    pub domain: u32,
+    /// BDF của endpoint đã gắn.
+    pub bdf: u16,
+}
+
+/// **Kế hoạch teardown IOMMU trên stack** (**`KT-419g` F2**, `D2-275` §2) — **0 cấp phát**.
+///
+/// Teardown trong core (`revoke_vm_tree`/`revoke_children`/`vm_reset_untyped`/`revoke_cap_with_vm`)
+/// chạy trên `&mut Machine`; hook phần cứng đi qua [`crate::vm::ArchVmOps::iommu`] (cùng nguồn
+/// `SyscallEnv::iommu` của nền tảng). Để giữ thứ tự **`unmap(size_bits)` → `detach` → xoá bảng →
+/// trả PA**, core thu kế hoạch (tối đa 32 mapping + 4 space) vào struct này **trước**, chạy hook,
+/// rồi mới xoá dòng bảng — không cấp phát, không mượn `&mut Machine` lồng.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IoTeardownPlan {
+    /// Số lượt `unmap` đã thu.
+    pub(crate) n_unmaps: usize,
+    /// Số lượt `detach` đã thu.
+    pub(crate) n_detaches: usize,
+    /// Các lượt `unmap` (mỗi dòng bảng IOVA sống một lượt).
+    pub(crate) unmaps: [IoUnmapEntry; MAX_IO_MAPPINGS],
+    /// Các lượt `detach` (mỗi space sống một lượt).
+    pub(crate) detaches: [IoDetachEntry; MAX_IO_SPACES],
+}
+
+impl IoTeardownPlan {
+    /// Kế hoạch rỗng — `const` để dựng trên stack (0 cấp phát).
+    pub const EMPTY: Self = Self {
+        n_unmaps: 0,
+        n_detaches: 0,
+        unmaps: [IoUnmapEntry {
+            domain: 0,
+            iova: 0,
+            size_bits: 0,
+        }; MAX_IO_MAPPINGS],
+        detaches: [IoDetachEntry {
+            domain: 0,
+            bdf: IO_BDF_NONE,
+        }; MAX_IO_SPACES],
+    };
+
+    /// Số lượt `unmap` đã thu.
+    pub const fn unmaps(&self) -> usize {
+        self.n_unmaps
+    }
+
+    /// Số lượt `detach` đã thu.
+    pub const fn detaches(&self) -> usize {
+        self.n_detaches
+    }
+
+    /// Thêm một lượt `unmap` (bỏ qua nếu trùng `(domain, iova)` — một dòng bảng IOVA có thể được
+    /// thu từ cả hai phía `io_plan_untyped`: mapping trỏ Frame của Untyped **và** mapping của
+    /// space thuộc Untyped).
+    pub(crate) fn push_unmap(&mut self, domain: u32, iova: u64, size_bits: u8) {
+        let mut i = 0usize;
+        while i < self.n_unmaps {
+            let e = &self.unmaps[i];
+            if e.domain == domain && e.iova == iova {
+                return;
+            }
+            i += 1;
+        }
+        if self.n_unmaps < MAX_IO_MAPPINGS {
+            self.unmaps[self.n_unmaps] = IoUnmapEntry {
+                domain,
+                iova,
+                size_bits,
+            };
+            self.n_unmaps += 1;
+        }
+    }
+
+    /// Thêm một lượt `detach` (theo `domain`; bỏ qua nếu trùng).
+    pub(crate) fn push_detach(&mut self, domain: u32, bdf: u16) {
+        let mut i = 0usize;
+        while i < self.n_detaches {
+            if self.detaches[i].domain == domain {
+                return;
+            }
+            i += 1;
+        }
+        if self.n_detaches < MAX_IO_SPACES {
+            self.detaches[self.n_detaches] = IoDetachEntry { domain, bdf };
+            self.n_detaches += 1;
+        }
+    }
+}
+
+/// Chạy kế hoạch teardown trên **hook IOMMU của nền tảng** (**`KT-419g` F2**):
+/// `unmap(domain, iova, size_bits)` cho **từng** PTE (theo thứ tự thu) → `detach(domain, bdf)`
+/// cho từng space. **0 cấp phát**; gọi **trước** khi core xoá bảng/trả PA.
+///
+/// `arch.iommu() == None` ⇔ nền tảng **không** có IOMMU (host test `NoopIommu`, ảnh không bật
+/// `iommu`) hoặc đường **mô hình** không có arch ⇒ chỉ dọn bảng core (không có gì để gỡ phần
+/// cứng). Hook lỗi (kể cả poll hết hạn — `NotSupported 18`) ⇒ dừng và **không** xoá bảng: PA
+/// không bao giờ bị trả khi DMA còn hiệu lực (fail-closed, `D2-275` §2).
+pub(crate) fn io_teardown_hw(
+    arch: &mut dyn crate::vm::ArchVmOps,
+    plan: &IoTeardownPlan,
+) -> Result<(), KError> {
+    let Some(iommu) = arch.iommu() else {
+        return Ok(());
+    };
+    let mut i = 0usize;
+    while i < plan.n_unmaps {
+        let e = &plan.unmaps[i];
+        if iommu.unmap(e.domain, e.iova, e.size_bits).is_err() {
+            return Err(KError::NotSupported);
+        }
+        i += 1;
+    }
+    let mut k = 0usize;
+    while k < plan.n_detaches {
+        let d = &plan.detaches[k];
+        if iommu.detach(d.domain, d.bdf).is_err() {
+            return Err(KError::NotSupported);
+        }
+        k += 1;
+    }
+    Ok(())
+}
+
 /// **Hook IOMMU của nền tảng** (`D2-274` Q2) — khuôn [`crate::vm::ArchVmOps`]: core **không**
 /// chạm MMIO (D2-83), chỉ gọi ba phép này **ngoài** vùng khoá `Machine` (D2-238).
 ///
@@ -270,11 +413,65 @@ pub trait IommuOps {
     fn map(&mut self, domain: u32, iova: u64, pa: u64, size_bits: u8, flags: u8)
         -> Result<(), u64>;
 
-    /// Gỡ PTE tại `iova` + xả IOTLB của **một** trang (dùng cho rollback `map`/`unmap`).
-    fn unmap(&mut self, domain: u32, iova: u64) -> Result<(), u64>;
+    /// Gỡ PTE `[iova, iova + (1 << size_bits))` + xả IOTLB **đúng cỡ** ấy.
+    ///
+    /// **`KT-419g` F1** (`review-w8i`): trước bản vá hook chỉ có `(domain, iova)` nên driver
+    /// hardcode 4 KiB — Frame 2 MiB/1 GiB (`gpusrv` cần 2 MiB) chỉ gỡ 1/512 hoặc 1/262.144
+    /// trang, 511/512 PTE còn dịch được trong khi `io_maps_of_frame == 0` đã mở cổng
+    /// `vm_free_frame` (PA bị thu hồi khi DMA còn hiệu lực). `size_bits` **luôn** lấy từ
+    /// [`IoMapping::size_bits`] (core) — rollback `map` cũng truyền đúng cỡ.
+    fn unmap(&mut self, domain: u32, iova: u64, size_bits: u8) -> Result<(), u64>;
+
+    /// Gắn endpoint `bdf` vào `domain` (gửi `ATTACH`) — **`KT-419g` F2**.
+    ///
+    /// `invoke_io::attach` gọi hook này **trước** commit core (`IOSpace.Attach`); commit lỗi ⇒
+    /// gọi [`Self::detach`] để rollback. `domain` là slot bảng **đã cấp** (core cấp tất định
+    /// `= slot_idx`), nên hook chạy được trước khi dòng `IoSpaceData` được ghi.
+    fn attach(&mut self, domain: u32, bdf: u16) -> Result<(), u64>;
+
+    /// Gỡ endpoint khỏi `domain` (gửi `DETACH`) — **`KT-419g` F2**.
+    ///
+    /// Gọi trong **mọi móc teardown** chạm `IOSpace`, **sau** khi gỡ hết PTE của domain và
+    /// **trước** khi core xoá bảng/xoá `attached`/trả PA — nếu không, PTE cũ sống sau revoke và
+    /// slot/domain cấp lại **thừa hưởng** mapping của chủ trước (cross-owner DMA).
+    fn detach(&mut self, domain: u32, bdf: u16) -> Result<(), u64>;
 
     /// Xả IOTLB: `len == 0` ⇒ toàn domain; ngược lại dải `[iova, iova + len)` (cả hai căn 4 KiB).
     fn flush(&mut self, domain: u32, iova: u64, len: u64) -> Result<(), u64>;
+}
+
+/// **Arch rỗng** cho đường **mô hình** (`Machine::revoke` — không có `arch` thật): mọi thao tác
+/// PTE/physmap trả "không làm được", [`crate::vm::ArchVmOps::iommu`] giữ mặc định `None` ⇒
+/// teardown chỉ dọn bảng core (`KT-419g` F2: không có kênh phần cứng để `detach`).
+///
+/// Không cấp cho ảnh nào — chỉ để `revoke_children` có **một** đường tham số hoá thay vì
+/// `Option<&mut dyn …>` (trait object với lifetime elided không reborrow được hai lần).
+pub(crate) struct NoArch;
+
+impl crate::vm::PhysMem for NoArch {
+    fn read_u64(&self, _pa: u64) -> Option<u64> {
+        None
+    }
+
+    fn write_u64(&mut self, _pa: u64, _value: u64) -> bool {
+        false
+    }
+}
+
+impl crate::vm::ArchVmOps for NoArch {
+    fn pte_load(&self, _table_pa: u64, _index: usize) -> Option<u64> {
+        None
+    }
+
+    fn pte_store(&mut self, _table_pa: u64, _index: usize, _value: u64) -> bool {
+        false
+    }
+
+    fn flush(&mut self, _req: crate::vm::FlushRequest) {}
+
+    fn physmap(&self, _pa: u64) -> Option<u64> {
+        None
+    }
 }
 
 impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
@@ -385,9 +582,14 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     /// **`IOSpace.Attach`** (`D2-274` Q3/Q4) — gắn 1:1 `IOSpace` ↔ `bdf`, cấp slot bảng (domain)
     /// **tất định** = chỉ số slot; trả `domain` cho `a1` (chỉ chẩn đoán/log).
     ///
-    /// Lỗi (đều **trước** mọi thay đổi): `IOSpace` chưa `Attach`/BDF đã thuộc space sống khác ⇒
+    /// Lỗi (đều **trước** mọi thay đổi): `IOSpace` đã `Attach`/BDF đã thuộc space sống khác ⇒
     /// [`KError::Busy`] (14); hết 4 slot ⇒ [`KError::NotEnoughMemory`] (9). `bdf`/`args[1]>>16`
     /// do `invoke_io` kiểm (`InvalidArgument` 5 — cùng luật `IrqControl.GetMsi`).
+    ///
+    /// Đây là **một nguồn** cho cả hai cửa: rig/test gọi trực tiếp (bảng core, không phần cứng —
+    /// hook `attach` chỉ chạy trên đường invocation), còn `invoke_io::attach` gọi
+    /// [`Self::io_attach_domain`] để lấy `domain` **trước** hook rồi gọi chính hàm này để commit
+    /// sau hook (**`KT-419g` F2**).
     ///
     /// **Đột biến `mut-io-attach-no-busy`** (`KT-419f`): bỏ **hẳn** kiểm 1:1 ⇒ ca
     /// `attach_trung_bdf_busy`/`attach_hai_lan_busy` của `io419b_tests` phải ĐỎ.
@@ -436,6 +638,48 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         };
         // Liên kết object → slot nằm ở `Meta.body.idx` (12 B/space không đủ trường object id).
         self.objects[idx].body.idx = slot as u16;
+        Ok(slot as u32)
+    }
+
+    /// **`KT-419g` F2** — `domain` mà `IOSpace.Attach` **sẽ** cấp (read-only, 0 thay đổi):
+    /// cùng phép kiểm 1:1/hết slot với [`Self::io_attach`], nhưng **không** ghi bảng.
+    ///
+    /// `invoke_io::attach` gọi hàm này để biết `domain` **trước** hook `attach` (gửi `ATTACH`),
+    /// rồi gọi [`Self::io_attach`] để commit; hai hàm là **cặp đôi** (cùng điều kiện lỗi) — có
+    /// host test chốt chúng cho cùng kết quả trên cùng trạng thái.
+    ///
+    /// Ghi chú: **không** nằm trong lát cắt `check_abi` G5 (lỗi vẫn thoát qua `io_attach`, một
+    /// nguồn) — nếu sau này `io_attach` đổi signature thì phải cập nhật cả đây.
+    pub fn io_attach_domain(&self, space: ObjId, bdf: u16) -> Result<u32, KError> {
+        let idx = self.io_space_index(space)?;
+        #[cfg(not(feature = "mut-io-attach-no-busy"))]
+        {
+            if self.objects[idx].body.idx != IO_SPACE_NONE {
+                return Err(KError::Busy);
+            }
+            let mut i = 0usize;
+            while i < MAX_IO_SPACES {
+                let e = &self.io.spaces[i];
+                if e.alive() && e.bdf == bdf {
+                    return Err(KError::Busy);
+                }
+                i += 1;
+            }
+        }
+        #[cfg(feature = "mut-io-attach-no-busy")]
+        let _ = idx;
+        let mut slot = usize::MAX;
+        let mut i = 0usize;
+        while i < MAX_IO_SPACES {
+            if !self.io.spaces[i].alive() {
+                slot = i;
+                break;
+            }
+            i += 1;
+        }
+        if slot == usize::MAX {
+            return Err(KError::NotEnoughMemory);
+        }
         Ok(slot as u32)
     }
 
@@ -675,13 +919,28 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         n
     }
 
-    /// **Móc teardown `revoke_vm_tree`** — `IOSpace` đứng riêng: gỡ mọi mapping + trả slot bảng
-    /// IOVA 816 B; object chết theo (cap do caller `revoke_*` giết). Idempotent.
-    pub(crate) fn io_teardown_vm_root(&mut self, root_obj: ObjId) -> Result<(), KError> {
+    /// **Móc teardown #1 (`revoke_vm_tree` nhánh `IOSpace`)** — **`KT-419g` F2**: thu kế hoạch
+    /// (`unmap` mọi PTE của space theo **đúng `size_bits`** → `detach` endpoint), chạy hook qua
+    /// [`ArchVmOps::iommu`], **rồi** mới gỡ bảng IOVA 816 B + trả slot. `IOSpace` chưa `Attach`
+    /// ⇒ không có PTE/domain để gỡ ⇒ chỉ teardown bảng. Idempotent.
+    ///
+    /// Hook lỗi ⇒ `Err(NotSupported)` **trước** khi xoá bảng: PA không bị trả khi DMA còn hiệu
+    /// lực (fail-closed, `D2-275` §2 F2).
+    pub(crate) fn io_teardown_vm_root(
+        &mut self,
+        arch: &mut impl crate::vm::ArchVmOps,
+        root_obj: ObjId,
+    ) -> Result<(), KError> {
         let Ok(idx) = self.object_index(root_obj) else {
             return Ok(());
         };
         if self.vmo_alive(idx) && self.objects[idx].ty == ObjType::IOSpace {
+            let mut plan = IoTeardownPlan::EMPTY;
+            let slot = self.objects[idx].body.idx;
+            if slot != IO_SPACE_NONE && usize::from(slot) < MAX_IO_SPACES {
+                self.io_plan_space(usize::from(slot), &mut plan);
+            }
+            io_teardown_hw(arch, &plan)?;
             self.io_teardown_space(root_obj);
         }
         Ok(())
@@ -744,13 +1003,27 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         self.io_destroy_space_obj(idx)
     }
 
-    /// **Móc teardown `vm_reset_untyped`/`revoke_vm_tree` (Untyped)** — gỡ mọi mapping IO trỏ
-    /// `Frame` **của** Untyped `u_obj` (chỉ số object), rồi giải phóng mọi `IOSpace` của Untyped
-    /// ấy (slot + body; **không** giết cap — caller xử lý cây cap).
+    /// **Móc teardown #2/#5 (`vm_reset_untyped`/`revoke_vm_tree`/`revoke_children` nhánh
+    /// `Untyped`)** — gỡ mọi mapping IO trỏ `Frame` **của** Untyped `u_obj` (chỉ số object),
+    /// rồi giải phóng mọi `IOSpace` của Untyped ấy (slot + body; **không** giết cap — caller xử
+    /// lý cây cap).
     ///
-    /// Thứ tự: **mapping trước, space sau** — bất biến "mapping sống ⇒ Frame sống" không bao giờ
-    /// bị vi phạm giữa chừng.
-    pub(crate) fn io_teardown_untyped(&mut self, u_obj: usize) {
+    /// **`KT-419g` F2** — thứ tự: thu kế hoạch (unmap mọi PTE theo `size_bits` **+** detach mọi
+    /// space của Untyped) → chạy hook [`ArchVmOps::iommu`] → **mới** xoá dòng bảng/space. Hook
+    /// lỗi ⇒ `Err(NotSupported)` và **giữ nguyên** bảng (không trả PA khi DMA còn hiệu lực).
+    /// Đường **mô hình** (`Machine::revoke`, không có arch) truyền [`NoArch`] — `iommu() == None`
+    /// ⇒ chỉ dọn bảng core (không có kênh phần cứng để gỡ) — ghi rõ trong báo cáo.
+    ///
+    /// Thứ tự trong kế hoạch: **mapping trước, space sau** — bất biến "mapping sống ⇒ Frame
+    /// sống" không bao giờ bị vi phạm giữa chừng.
+    pub(crate) fn io_teardown_untyped(
+        &mut self,
+        arch: &mut impl crate::vm::ArchVmOps,
+        u_obj: usize,
+    ) -> Result<(), KError> {
+        let mut plan = IoTeardownPlan::EMPTY;
+        self.io_plan_untyped(u_obj, &mut plan);
+        io_teardown_hw(arch, &plan)?;
         let mut i = 0usize;
         while i < MAX_IO_MAPPINGS {
             let m = &self.io.maps[i];
@@ -779,6 +1052,65 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 && self.objects[i].untyped.map(usize::from) == Some(u_obj)
             {
                 self.io_destroy_space_obj(i);
+            }
+            i += 1;
+        }
+        Ok(())
+    }
+
+    /// Thu kế hoạch teardown của **một slot `IOSpace`**: mọi dòng mapping sống (kèm `size_bits`
+    /// của `Frame`) + một `detach(domain, bdf)` (**`KT-419g` F2**).
+    pub(crate) fn io_plan_space(&self, slot: usize, plan: &mut IoTeardownPlan) {
+        if slot >= MAX_IO_SPACES || !self.io.spaces[slot].alive() {
+            return;
+        }
+        let domain = self.io.spaces[slot].domain;
+        let bdf = self.io.spaces[slot].bdf;
+        let mut i = 0usize;
+        while i < MAX_IO_MAPPINGS {
+            let m = &self.io.maps[i];
+            if m.live() && usize::from(m.space) == slot {
+                plan.push_unmap(domain, m.iova, m.size_bits);
+            }
+            i += 1;
+        }
+        plan.push_detach(domain, bdf);
+    }
+
+    /// Thu kế hoạch teardown của **một `Untyped`**: mapping trỏ `Frame` của nó (bất kể space) +
+    /// mọi mapping của những `IOSpace` thuộc nó + `detach` mọi space ấy (**`KT-419g` F2**).
+    ///
+    /// Hai nguồn chồng nhau được [`IoTeardownPlan::push_unmap`] khử trùng theo `(domain, iova)`
+    /// nên mỗi PTE chỉ được gỡ **một** lần.
+    pub(crate) fn io_plan_untyped(&self, u_obj: usize, plan: &mut IoTeardownPlan) {
+        let mut i = 0usize;
+        while i < MAX_IO_MAPPINGS {
+            let m = &self.io.maps[i];
+            if m.live() {
+                let fr = usize::from(m.frame);
+                let same =
+                    fr < self.n_objects && self.objects[fr].untyped.map(usize::from) == Some(u_obj);
+                if same && usize::from(m.space) < MAX_IO_SPACES {
+                    plan.push_unmap(
+                        self.io.spaces[usize::from(m.space)].domain,
+                        m.iova,
+                        m.size_bits,
+                    );
+                }
+            }
+            i += 1;
+        }
+        let mut i = 0usize;
+        while i < MAX_IO_SPACES {
+            if self.io.spaces[i].alive() {
+                let Some(obj) = self.io_space_object_of_slot(i) else {
+                    i += 1;
+                    continue;
+                };
+                let oi = usize::try_from(obj - 1).unwrap_or(usize::MAX);
+                if oi < self.n_objects && self.objects[oi].untyped.map(usize::from) == Some(u_obj) {
+                    self.io_plan_space(i, plan);
+                }
             }
             i += 1;
         }

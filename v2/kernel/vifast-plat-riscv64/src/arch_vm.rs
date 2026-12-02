@@ -66,6 +66,16 @@ impl ArchVmOps for PhysmapMem {
     /// **`KT-420c`** — riscv64 **có** bố cục ảnh user ⇒ `Tcb.Exec` cài thật (`a64`/`x64` giữ
     /// `None` ⇒ `NotSupported` 18, `D2-269` Q2). Ảnh **không** có feature `user` (không có
     /// U-mode) ⇒ `None`: fail-closed, không hứa `Tcb.Exec` khi không có U-mode.
+    /// **`KT-419g` F2** — hook IOMMU cho **teardown** (`revoke`/`delete`/`vm_reset_untyped`):
+    /// teardown không có `SyscallEnv` trong tay, chỉ có `arch`, nên cửa này trả **cùng** backend
+    /// `'static` mà `SyscallEnv::iommu()` trả (`crate::iommu::backend()`). Chỉ ảnh bật feature
+    /// `iommu` (`ktest-iommu`) mới có `Some`; mọi ảnh khác giữ mặc định `None` (hành vi cũ,
+    /// 0 đổi byte).
+    #[cfg(feature = "iommu")]
+    fn iommu(&mut self) -> Option<&mut dyn vifast_core::core_io::IommuOps> {
+        Some(crate::iommu::backend())
+    }
+
     #[cfg(feature = "user")]
     fn user_image(&self) -> Option<UserImageLayout> {
         Some(USER_IMAGE)
@@ -292,6 +302,12 @@ impl ArchVmOps for KernelRootArchVm {
     /// `KernelRootArchVm` trong syscall U-mode (nơi `satp` = root user).
     fn user_image(&self) -> Option<UserImageLayout> {
         <PhysmapMem as ArchVmOps>::user_image(&self.mem)
+    }
+
+    /// **`KT-419g` F2** — uỷ nhiệm **nguyên vẹn** hook IOMMU teardown (cùng backend
+    /// `SyscallEnv::iommu()` của nền tảng); `None` khi ảnh không bật feature `iommu`.
+    fn iommu(&mut self) -> Option<&mut dyn vifast_core::core_io::IommuOps> {
+        <PhysmapMem as ArchVmOps>::iommu(&mut self.mem)
     }
 }
 

@@ -1257,6 +1257,13 @@ pub(crate) fn io_force_commit_fail(map_iova: Option<u64>, unmap_iova: Option<u64
     invoke_io::force_unmap_commit_fail(unmap_iova.unwrap_or(u64::MAX));
 }
 
+/// **Chỉ test** — buộc `IOSpace.Attach` "commit core lỗi" sau hook `attach` (BDF cho trước) để
+/// chứng minh nhánh **rollback `detach`** của `KT-419g` F2 là thật.
+#[cfg(test)]
+pub(crate) fn io_force_attach_fail(bdf: Option<u16>) {
+    invoke_io::force_attach_commit_fail(bdf.unwrap_or(u16::MAX));
+}
+
 /// **`KT-419b`** — nhánh invocation của bốn method IOMMU (`Frame.{MapIo,UnmapIo}` +
 /// `IOSpace.{Attach,Flush}`) — tách để giữ R1.
 #[path = "invoke_io.rs"]

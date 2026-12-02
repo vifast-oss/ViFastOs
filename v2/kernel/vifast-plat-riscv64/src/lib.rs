@@ -79,6 +79,19 @@ pub mod init_pages;
 /// (feature `iommu`); ảnh khác **0 đổi byte** (`D2-109`/`D2-111`).
 #[cfg(feature = "iommu")]
 pub mod iommu;
+
+// **`KT-419g` F4** (`review-w8i`, `D2-275` §2 PA (b)) — **fail-closed ở thời điểm biên dịch**:
+// đường syscall U-mode gọi `abi::dispatch` **trong** `core_bridge::with_machine`
+// (`src/user.rs:578`), nên hook IOMMU (`IommuOps::{map,unmap,attach,detach,flush}` + teardown)
+// sẽ chạy **trong** vùng găng `Machine` (ngắt tắt) — poll `used` tới 200 ms trong khoá là
+// stall/self-deadlock tiềm ẩn (rig `ktest-iommu` gọi hook **ngoài** khoá nên lỗi bị che). Chưa
+// ảnh nào cần **cả** U-mode **và** IOMMU; khi nào cần, phải tách pha
+// `prepare → unlock → hook → lock → commit` ở `src/user.rs` **trước** khi gỡ `compile_error!`.
+#[cfg(all(feature = "user", feature = "iommu"))]
+compile_error!(
+    "KT-419g: tổ hợp user+iommu chưa hỗ trợ — hook IOMMU phải chạy ngoài with_machine; \
+     xem D2-275 F4"
+);
 /// KT-67b: đọc header IPC buffer của U-mode (chỉ ảnh có `user`; tách khỏi `user` cho R1).
 #[cfg(feature = "user")]
 pub mod ipc_buffer;

@@ -22,9 +22,20 @@
 //!
 //! Nền tảng **không** có IOMMU ([`SyscallEnv::iommu`] trả `None`) ⇒ `NotSupported` 18 **trước**
 //! mọi kiểm khác và **trước** mọi thay đổi (KHÔNG `Ok` giả — D2-53 Q11). Khi có hook: core kiểm
-//! hết (prepare) → **hook nền tảng** (`map`/`unmap`/`flush`, ngoài vùng khoá `Machine` — D2-238)
-//! → **commit** core; commit lỗi ⇒ hook ngược **rollback** (không PTE mồ côi, không bảng core trỏ
-//! PTE không tồn tại). Hook lỗi ⇒ core **không** đổi (invocation retry được).
+//! hết (prepare) → **hook nền tảng** (`map`/`unmap`/`attach`/`detach`/`flush`) → **commit** core;
+//! commit lỗi ⇒ hook ngược **rollback** (không PTE mồ côi, không bảng core trỏ PTE không tồn
+//! tại). Hook lỗi ⇒ core **không** đổi (invocation retry được).
+//!
+//! # ĐÍNH CHÍNH `F4` (`review-w8i`, `D2-275` §2 — **`KT-419g`**)
+//!
+//! Trên **đường syscall sản phẩm** hiện tại, `plat-riscv64/src/user.rs` gọi `abi::dispatch`
+//! **trong** `core_bridge::with_machine` ⇒ năm hook trên chạy **trong vùng găng** `Machine` (ngắt
+//! tắt), **không** phải "ngoài vùng khoá" như tuyên bố cũ. Vì vậy `D2-275` chốt **PA (b)**: khi
+//! một ảnh bật **đồng thời** `feature = "user"` và `feature = "iommu"`, `vifast-plat-riscv64` báo
+//! `compile_error!` (xem `plat-riscv64/src/lib.rs`) — không có ảnh IOMMU + U-mode nào chạy với
+//! hook trong khoá. Tách pha `prepare → unlock → hook → lock → commit` ở `user.rs` là việc của
+//! vòng sau (khi nào có ảnh cần cả hai mới gỡ `compile_error!`). Rig `ktest-iommu` gọi hook
+//! **ngoài** `with_machine` (đúng thứ tự, không đại diện đường syscall sản phẩm).
 //!
 //! # `IOSpace.Attach` — `domain` chỉ để chẩn đoán
 //!
@@ -54,6 +65,9 @@ use core::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 static FORCE_MAP_FAIL: AtomicU64 = AtomicU64::new(u64::MAX);
 #[cfg(test)]
 static FORCE_UNMAP_FAIL: AtomicU64 = AtomicU64::new(u64::MAX);
+// **`KT-419g` F2** — móc test cho nhánh **rollback `attach`** (commit core lỗi sau hook `attach`).
+#[cfg(test)]
+static FORCE_ATTACH_FAIL: AtomicU64 = AtomicU64::new(u64::MAX);
 
 /// **Chỉ test** — đặt IOVA mà `MapIo` phải "commit lỗi" (kích rollback hook `unmap`).
 #[cfg(test)]
@@ -65,6 +79,12 @@ pub(super) fn force_map_commit_fail(iova: u64) {
 #[cfg(test)]
 pub(super) fn force_unmap_commit_fail(iova: u64) {
     FORCE_UNMAP_FAIL.store(iova, AtomicOrdering::Relaxed);
+}
+
+/// **Chỉ test** — đặt BDF mà `Attach` phải "commit lỗi" (kích rollback hook `detach`).
+#[cfg(test)]
+pub(super) fn force_attach_commit_fail(bdf: u16) {
+    FORCE_ATTACH_FAIL.store(u64::from(bdf), AtomicOrdering::Relaxed);
 }
 
 /// Tập `errors` **chính xác** của `Frame.MapIo` (`D2-274` Q1) — dùng để **chiếu** mã nội bộ/hook
@@ -185,8 +205,11 @@ pub(super) fn dispatch(
 
 /// Lấy hook IOMMU **trước** mọi thay đổi — `None` ⇒ `NotSupported` 18 (fail-closed, `D2-274` Q2).
 ///
-/// Trả `&mut dyn IommuOps` mượn từ `env` (không liên quan `Machine`) — hook chạy **ngoài** vùng
-/// khoá `Machine` (D2-238) và **không** được gọi `with_machine` lồng.
+/// Trả `&mut dyn IommuOps` mượn từ `env` (không liên quan `Machine`). **ĐÍNH CHÍNH `F4`**
+/// (`KT-419g`, `D2-275` §2): trên đường syscall hiện tại `dispatch` chạy **trong** `with_machine`
+/// (`plat-riscv64/src/user.rs:578`) nên hook chạy **trong** vùng găng — tổ hợp `user`+`iommu` bị
+/// `compile_error!` chặn ở `plat-riscv64/src/lib.rs`; tách pha `prepare→unlock→hook→lock→commit`
+/// là việc của vòng sau. Hook **không** được tự gọi `with_machine` lồng (không có `Machine`).
 fn require_iommu(env: &mut impl SyscallEnv) -> Result<&mut dyn IommuOps, u64> {
     match env.iommu() {
         Some(iommu) => Ok(iommu),
@@ -233,7 +256,7 @@ fn map_io(
     let commit = m.io_map_commit(plan);
     if let Err(e) = commit {
         // Commit lỗi (bất biến nội bộ) ⇒ **rollback hook** để PTE phần cứng không mồ côi.
-        let _ = iommu.unmap(plan.domain, plan.iova);
+        let _ = iommu.unmap(plan.domain, plan.iova, plan.size_bits);
         return Err(io_kerror_code(e, &MAPIO_ERRORS));
     }
     bump(&IO_MAPPED);
@@ -265,7 +288,7 @@ fn unmap_io(
         .io_unmap_prepare(c.obj, space, args[1])
         .map_err(|e| io_kerror_code(e, &UNMAPIO_ERRORS))?;
     iommu
-        .unmap(plan.domain, plan.iova)
+        .unmap(plan.domain, plan.iova, plan.size_bits)
         .map_err(|e| io_abi_code(e, &UNMAPIO_ERRORS))?;
     #[cfg(test)]
     let commit = if FORCE_UNMAP_FAIL.load(AtomicOrdering::Relaxed) == plan.iova {
@@ -293,9 +316,10 @@ fn attach(
     len: usize,
     env: &mut impl SyscallEnv,
 ) -> Result<(u64, u64), u64> {
-    // Hook **không** dùng trực tiếp, nhưng `Attach` vẫn fail-closed: nền tảng không có IOMMU thì
-    // không có gì để gắn (D2-274 Q2 — KHÔNG `Ok` giả).
-    let _iommu = require_iommu(env)?;
+    // Fail-closed **trước** mọi thay đổi: nền tảng không có IOMMU thì không có gì để gắn
+    // (D2-274 Q2 — KHÔNG `Ok` giả). Hook `attach` **có** dùng (F2 của `KT-419g`): gửi `ATTACH`
+    // cho endpoint trước khi core commit dòng `IoSpaceData`.
+    let iommu = require_iommu(env)?;
     if len != 1 {
         bump(&super::DENIED);
         return Err(KError::InvalidArgument.id() as u64);
@@ -315,9 +339,33 @@ fn attach(
         bump(&super::DENIED);
         return Err(KError::InvalidArgument.id() as u64);
     }
+    // **`domain` trước → hook → commit** (khuôn `map_io`): `domain = slot_idx` tất định nên
+    // `ATTACH` gửi được **trước** khi core ghi dòng (`D2-275` §2 F2). `io_attach_domain` kiểm
+    // 1:1/hết slot **không** đổi trạng thái ⇒ hook lỗi thì core chưa đổi (retry được).
     let domain = m
-        .io_attach(c.obj, bdf)
+        .io_attach_domain(c.obj, bdf)
         .map_err(|e| io_kerror_code(e, &ATTACH_ERRORS))?;
+    iommu
+        .attach(domain, bdf)
+        .map_err(|e| io_abi_code(e, &ATTACH_ERRORS))?;
+    // Commit (`io_attach` kiểm lại lần hai + ghi dòng). Lỗi ⇒ **rollback hook**.
+    #[cfg(test)]
+    let commit = if FORCE_ATTACH_FAIL.load(AtomicOrdering::Relaxed) == u64::from(bdf) {
+        Err(KError::Busy)
+    } else {
+        m.io_attach(c.obj, bdf)
+    };
+    #[cfg(not(test))]
+    let commit = m.io_attach(c.obj, bdf);
+    match commit {
+        Ok(committed) => {
+            debug_assert_eq!(committed, domain);
+        }
+        Err(e) => {
+            let _ = iommu.detach(domain, bdf);
+            return Err(io_kerror_code(e, &ATTACH_ERRORS));
+        }
+    }
     bump(&IO_ATTACH);
     bump(&super::ALLOWED);
     // `a1 = domain` — **chỉ chẩn đoán/log** (quyền luôn là cap `IOSpace`).

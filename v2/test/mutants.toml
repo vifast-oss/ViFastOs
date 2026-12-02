@@ -23,7 +23,7 @@
 
 version = 1
 frozen_at = "2026-11-24"
-declarations = 59   # 43 khai báo `mut-*` ad-hoc **đã thay thế** (đóng băng tại `67b4ee2a`; nay = 0 trong cây)
+declarations = 60   # 43 khai báo `mut-*` ad-hoc **đã thay thế** (đóng băng tại `67b4ee2a`; nay = 0 trong cây)
                     # + 3 đột biến **SMP 4 hart** mới của `KT-412` (2026-11-25, `mut-smp-*`)
                     # + 3 đột biến **SMP tầng 2 / range shootdown** của `KT-415` (2026-11-26,
                     #   `mut-tier2-*` + `mut-range-pages-one`)
@@ -36,6 +36,8 @@ declarations = 59   # 43 khai báo `mut-*` ad-hoc **đã thay thế** (đóng b�
                     #   `mut-notif-bind-unbind-noop`)
                     # + 2 đột biến **bảng IOVA/teardown `KT-419b`** của `KT-419f` (2026-12-02,
                     #   `mut-io-*`: `mut-io-attach-no-busy`, `mut-io-frame-free-gate`)
+                    # + 1 đột biến **fault event IOMMU** của `KT-419g` (2026-12-02,
+                    #   `mut-iommu-no-fault` — `record_fault` bỏ ghi nhận ⇒ TAP 3 `ktest-iommu` ĐỎ)
 
 [[suite]]
 id = "selfbreak"
@@ -56,6 +58,15 @@ marker = "^not ok |^FAIL|không khớp"
 id = "ktest-riscv64"
 command = "bash v2/test/boot/ktest.sh"
 marker = "^not ok |^FAIL|không khớp"
+
+# **`KT-419g`** (`D2-275` §2) — ảnh `ktest-iommu` (virtio-iommu + virtio-rng sau IOMMU + fault
+# `REPORT_FAULT`), **chỉ chạy được trên QEMU riscv64** (cần OpenSBI + `-device virtio-iommu-pci`):
+# suite này gọi runner ảnh kiểm như `ktest-riscv64`; marker của mục `mut-iommu-no-fault` chỉ đúng
+# hàng `ktest-iommu` để đỏ do hạ tầng/ảnh khác không bị tính là KILLED.
+[[suite]]
+id = "ktest-iommu"
+command = "bash v2/test/boot/ktest.sh 1 1"
+marker = "^not ok - ktest-iommu |^not ok "
 
 [[suite]]
 id = "l1-host"
@@ -705,3 +716,22 @@ marker = "test result: FAILED|panicked at|^not ok "
 expect = "red"
 wired = true
 why = "`Machine::io_frame_free_gate` bỏ cổng `io_maps_of_frame_index(frame) != 0` ⇒ thu hồi `Frame` còn mapping IO (mất `HasChildren`, PA có thể bị cấp lại trong khi IOVA vẫn trỏ). `io419b_tests::frame_free_gate_io_maps` assert `revoke_cap_with_vm == Err(HasChildren)` + `drop_frame_obj == Err(HasChildren)` ⇒ ĐỎ."
+
+# ── **`KT-419g`** (`D2-275` §2, review W8i F2) — móc `#[cfg(feature = "mut-iommu-no-fault")]` đã
+# đặt sẵn trong `plat-riscv64/src/iommu.rs::record_fault` (KT-419d). Bật cfg ⇒ fault event
+# (`REPORT_FAULT`) **không** được ghi nhận ⇒ TAP 3 `iommu fault` của ảnh `ktest-iommu` không thể
+# xanh: `# iommu fault:` in `reason=NONE abi=NotMapped(0) faults=0` thay vì
+# `reason=UNMAPPED abi=NotMapped(11) canary_intact=1 faults>0` ⇒ runner ĐỎ đúng hàng
+# `not ok - ktest-iommu`. **Cần QEMU riscv64 + OpenSBI** (glue là MMIO/PCI, không có đường host).
+[[mutant]]
+id = "mut-iommu-no-fault"
+title = "Đột biến `mut-iommu-no-fault`"
+kind = "feature"
+feature = "mut-iommu-no-fault"
+archs = ["riscv64"]
+crates = ["vifast-plat-riscv64"]
+suite = "ktest-iommu"
+marker = "^not ok - ktest-iommu "
+expect = "red"
+wired = true
+why = "`record_fault` bỏ ghi nhận `REPORT_FAULT` ⇒ TAP 3 `iommu fault` của `ktest-iommu` không thấy fault (`faults=0`, `abi=0`) ⇒ runner `not ok - ktest-iommu` (thiếu evidence `# iommu fault: reason=UNMAPPED ... abi=NotMapped(11)`); cần QEMU riscv64."
