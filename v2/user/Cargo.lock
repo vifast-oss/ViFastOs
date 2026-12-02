@@ -10,18 +10,22 @@ version = "0.1.0"
 name = "vifast-blksrv"
 version = "0.1.0"
 dependencies = [
+ "vifast-pcidrv",
  "vifast-rt",
  "vifast-urt",
  "vifast-virtio",
+ "vifast-virtio-u",
 ]
 
 [[package]]
 name = "vifast-gpusrv"
 version = "0.1.0"
 dependencies = [
+ "vifast-pcidrv",
  "vifast-rt",
  "vifast-urt",
  "vifast-virtio",
+ "vifast-virtio-u",
 ]
 
 [[package]]
@@ -40,9 +44,11 @@ dependencies = [
 name = "vifast-netsrv"
 version = "0.1.0"
 dependencies = [
+ "vifast-pcidrv",
  "vifast-rt",
  "vifast-urt",
  "vifast-virtio",
+ "vifast-virtio-u",
 ]
 
 [[package]]

@@ -13,6 +13,12 @@ description = "KT-423: virtio-gpu U-mode (control+cursor, 2D) — no_std, forbid
 path = "src/lib.rs"
 
 [dependencies]
+vifast-pcidrv = { path = "../pcidrv" }
+vifast-virtio-u = { path = "../virtio-u" }
 vifast-virtio = { path = "../../lib/vifast-virtio" }
 vifast-urt = { path = "../runtime" }
 vifast-rt = { path = "../rt" }
+
+# Placeholder chưa dùng hết dep cho tới khi task W9 tương ứng viết mã (Lead prep `D2-275` Q1).
+[lints.cargo]
+unused_dependencies = "allow"
