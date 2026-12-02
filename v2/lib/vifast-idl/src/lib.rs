@@ -266,7 +266,8 @@ mod tests {
         assert_eq!(decode(METHOD_SERVED | REPLY_BIT, 4, &mr), None);
         let (info, mr) = encode_ready();
         assert_eq!(decode(METHOD_READY, 0, &mr), Some(Request::Ready));
-        let _ = decode(METHOD_READY, 0, &mr);
+        // Lượt giải mã **thứ hai** phải cho cùng kết quả (không panic, không state ẩn).
+        assert!(decode(METHOD_READY, 0, &mr).is_some());
         let _ = info;
         let (info, mr) = encode_finish(11, 2, 8);
         assert_eq!(
@@ -277,11 +278,11 @@ mod tests {
                 misses: 8
             })
         );
-        let _ = decode(METHOD_FINISH, 3, &mr);
+        assert!(decode(METHOD_FINISH, 3, &mr).is_some());
         let _ = info;
         let (info, mr) = encode_stop();
         assert_eq!(decode(METHOD_STOP, 0, &mr), Some(Request::Stop));
-        let _ = decode(METHOD_STOP, 0, &mr);
+        assert!(decode(METHOD_STOP, 0, &mr).is_some());
         let _ = info;
     }
 

@@ -102,7 +102,7 @@ TARGET="riscv64gc-unknown-none-elf"
 IMG_DIR="${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}/$TARGET/release"
 # Ảnh **sản phẩm** (`src/main.rs`) — ảnh duy nhất in dòng `# build:` (KT-86).
 PRODUCT_IMAGE="$IMG_DIR/vifast-kbin-riscv64"
-LABELS="ktest ktest-guard ktest-user ktest-pager ktest-proc ktest-vblk ktest-con ktest-exec ktest-ipc ktest-netsrv ktest-irq" # thứ tự in bảng + thứ tự boot trong một vòng
+LABELS="ktest ktest-guard ktest-user ktest-pager ktest-proc ktest-vblk ktest-con ktest-exec ktest-ipc ktest-netsrv ktest-irq ktest-iommu" # thứ tự in bảng + thứ tự boot trong một vòng
 LABEL_COUNT=0                              # số ảnh (đếm từ LABELS; không hardcode 3/4)
 TIMEOUT_DS=200                        # 20 s/boot (D2-72 Q10), đơn vị 0,1 s
 QEMU_ICOUNT="-icount shift=6"         # D2-74 (shift CỐ ĐỊNH, không `auto`)
@@ -169,6 +169,7 @@ image_path() {
         ktest-ipc) printf '%s/vifast-kbin-ktest-ipc' "$IMG_DIR" ;;
         ktest-netsrv) printf '%s/vifast-kbin-ktest-netsrv' "$IMG_DIR" ;;
         ktest-irq) printf '%s/vifast-kbin-ktest-irq' "$IMG_DIR" ;;
+        ktest-iommu) printf '%s/vifast-kbin-ktest-iommu' "$IMG_DIR" ;;
         *) return 1 ;;
     esac
 }
@@ -377,6 +378,16 @@ irq mmio wx ca am
 EOF
 }
 
+# **`KT-419d`** — ảnh `ktest-iommu` (virtio-iommu + DMA qua IOVA + fault `REPORT_FAULT` + bảng core).
+manifest_iommu() {
+    cat <<'EOF'
+iommu pci
+iommu attach map dma
+iommu fault
+iommu core
+EOF
+}
+
 manifest_user() {
     cat <<'EOF'
 init u-mode
@@ -519,6 +530,7 @@ manifest_for() {
         ktest-ipc) manifest_ipc ;;
         ktest-netsrv) manifest_netsrv ;;
         ktest-irq) manifest_irq ;;
+        ktest-iommu) manifest_iommu ;;
         *) return 1 ;;
     esac | sed -e "s|__SMP__|$2|g" -e "s|__IPI20__|$(ipi_name "$2")|g" \
         -e "s|__CONF37__|$(conf37_name "$2")|g"
@@ -874,6 +886,16 @@ EOF
 ^Platform HART Count *: *__SMP__$
 EOF
             ;;
+        ktest-iommu) cat <<'EOF'
+^# iommu pci: hart=[0-9]+ stvec=0x[0-9a-f]+ direct=1 satp=0x[0-9a-f]+ mode=8 root=0x[0-9a-f]+ iommu_bdf=0x[0-9a-f]+ device=0x1057 bar=0x[0-9a-f]+ features=0x[0-9a-f]+ driver=0x100000004 granule=0x[0-9a-f]+ nq=[2-9][0-9]* reqq=[0-9]+ evtq=[0-9]+ status=0xf$
+^# iommu dma: attach=1 domain=0 bdf=0x[0-9a-f]+ ring_pa=0x[0-9a-f]+ data_pa=0x[0-9a-f]+ len=16 wrote=1 rng=none last=\(1, 0, 16\)$
+^# iommu fault: reason=UNMAPPED abi=NotMapped\(11\) canary_intact=1 faults=[1-9][0-9]* timeouts=[0-9]+ requests=[1-9][0-9]*$
+^# iommu core: attach=1 maps=[3-9][0-9]* unmaps=[2-9][0-9]* flushes=[1-9][0-9]* overlap=10 errors=0 fail_closed=18 code=0$
+^# iommu done: taps=4 fails=0 ok=1 ring_pa=0x[0-9a-f]+ data_pa=0x[0-9a-f]+ bdf=0x[0-9a-f]+ dma_len=16 iova_ring=0x10000000 iova_data=0x10001000$
+^OpenSBI v[0-9]+\.[0-9]+\.[0-9]+$
+^Platform HART Count *: *__SMP__$
+EOF
+            ;;
         ktest-con) cat <<'EOF'
 ^# con image: hart=[0-9]+ stvec=0x[0-9a-f]+ direct=1 satp=0x[0-9a-f]+ mode=8 root=0x[0-9a-f]+ obj_arena=0x[0-9a-f]+-0x[0-9a-f]+ untyped=[0-9]+ tcb=[0-9]+ elf=[0-9]+$
 ^# con plic: base=0x[0-9a-f]+ ndev=[0-9]+ hart=[0-9]+ ctx=[0-9]+ threshold=0 priority_uart=1 enable_ctx=1 enable_mmode=0 claim_idle=0$
@@ -956,6 +978,7 @@ panic_allow_re() {
         ktest-ipc) printf '%s' '^PANIC: KT-329 ipc u-mode \+ mr buffer \+ tcb configure \+ cap transfer \+ configure full \+ tcb resume \+ configure vspace \+ tcb suspend \+ vspace clear \+ hai tcb \+ suspend defer xong \(11 TAP, 0 fail\)$' ;;
         ktest-netsrv) printf '%s' '^PANIC: KT-306 netping xong \(3 TAP, 0 fail\)$' ;;
         ktest-irq) printf '%s' '^PANIC: KT-419e irq mmio UART0 xong \(2 TAP, 0 fail\)$' ;;
+        ktest-iommu) printf '%s' '^PANIC: KT-419d iommu attach map dma fault xong \(4 TAP, 0 fail\)$' ;;
         *) return 1 ;;
     esac
 }
@@ -1231,6 +1254,9 @@ validate_norm() {
         ktest-irq)
             check_evidence "$log" "$label" "$smp"
             ;;
+        ktest-iommu)
+            check_evidence "$log" "$label" "$smp"
+            ;;
     esac
     [ -z "$MISSING" ] || return 1
     return 0
@@ -1302,6 +1328,13 @@ run_one() {
     # `ktest-net`/`net.sh`): driver `virtio_net` chạy **trong kernel**, server U-mode chỉ điều phối.
     if [ "$label" = "ktest-netsrv" ]; then
         qextra=(-netdev user,id=n0 -device virtio-net-pci,netdev=n0)
+    fi
+    # **`KT-419d`** — ảnh `ktest-iommu`: virtio-iommu **trước** thiết bị, thiết bị DMA **sau** nó
+    # với `iommu_platform=on` (+ `disable-legacy=on`: QEMU từ chối legacy/transitional khi
+    # `VIRTIO_F_ACCESS_PLATFORM` được hỗ trợ). Không đụng `run.sh` (chỉ `ktest.sh` `rv`).
+    if [ "$label" = "ktest-iommu" ]; then
+        qextra=(-device virtio-iommu-pci,granule=4k \
+            -device virtio-rng-pci,iommu_platform=on,disable-legacy=on)
     fi
     # KT-73: bơm byte host → `chr` của virtio-console khi guest đã arm `rx` (đồng bộ theo log).
     if [ -n "$con_base" ]; then
@@ -1669,6 +1702,7 @@ run_matrix() {
     build_suite ktest-ipc suite-ipc "$LOGDIR/k3-ktest-build-ipc.log"
     build_suite ktest-netsrv suite-netsrv "$LOGDIR/k3-ktest-build-netsrv.log"
     build_suite ktest-irq suite-irq "$LOGDIR/k3-ktest-build-irq.log"
+    build_suite ktest-iommu suite-iommu "$LOGDIR/k3-ktest-build-iommu.log"
     # **KT-347c (lead, 2026-11-24 07:25)** — chờ **có hạn** cho ảnh xuất hiện: khi T2 chạy nhiều làn
     # song song, một làn khác có thể đang build **cùng** package/target với bộ feature khác; cargo
     # thay tệp bin trong `target/release` nên có **khoảng trống ngắn** giữa xoá và ghi lại. Đo được:

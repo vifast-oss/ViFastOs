@@ -50,6 +50,14 @@ impl SyscallEnv for UserMemAccess {
         true
     }
 
+    /// **`KT-419d`** (`D2-274` Q2) — cửa hook IOMMU của nền tảng cho `invoke_io`. Chỉ ảnh
+    /// `ktest-iommu` bật feature `iommu`; ảnh khác giữ **mặc định `None`** ⇒ bốn chữ ký
+    /// `KT-419b` vẫn fail-closed `NotSupported 18` (0 đổi hành vi/byte).
+    #[cfg(feature = "iommu")]
+    fn iommu(&mut self) -> Option<&mut dyn vifast_core::core_io::IommuOps> {
+        Some(crate::iommu::backend())
+    }
+
     /// **KT-320/KT-325 + D2-242 nhóm 3** — giữ danh tính `VSpace` để `run_task` tiêu thụ
     /// (D2-83); `0` = xoá; bảng khe **tràn** ⇒ `Failed(Busy)` 14 (core rollback).
     fn tcb_vspace(&mut self, tcb: ObjId, vspace: ObjId) -> VspaceOutcome {

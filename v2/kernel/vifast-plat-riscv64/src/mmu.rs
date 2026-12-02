@@ -491,7 +491,8 @@ fn map_mmio(builder: &mut PageTableBuilder<'_>) -> Result<(), MapError> {
         feature = "block",
         feature = "net",
         feature = "input",
-        feature = "gpu"
+        feature = "gpu",
+        feature = "iommu"
     ))]
     {
         builder.map(
