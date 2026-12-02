@@ -68,13 +68,22 @@ fn put(ok: bool, number: usize, name: &str, fails: &mut usize, why: &str) {
     }
 }
 
-/// `Err(18)` (NotSupported) — fail-closed **trước** init; trả `true` ⇔ đủ cả ba.
-fn fail_closed_before_init() -> bool {
+/// Mã lỗi **đo được** của ba hook `map`/`unmap`/`flush` **trước** init.
+///
+/// `Some(c)` ⇔ cả ba cùng trả `Err(c)`; `None` ⇔ lệch (không fail-closed). Dùng cho **cả**
+/// khẳng định TAP 1 **và** dòng bằng chứng `fail_closed=` in ở TAP 4 — trước `KT-419g` dòng đó
+/// in hằng chuỗi `18` nên `ktest.sh` pin một giá trị **không thể đỏ** (review W8i F3, KT-80).
+fn fail_closed_code_before_init() -> Option<u64> {
     let backend = iommu::backend();
-    let map = backend.map(0, 0x1000_0000, RIG_RAM_BASE, SIZE_BITS, IO_RW);
-    let unmap = backend.unmap(0, 0x1000_0000);
-    let flush = backend.flush(0, 0, 0);
-    map == Err(NOT_SUPPORTED) && unmap == Err(NOT_SUPPORTED) && flush == Err(NOT_SUPPORTED)
+    let map = backend
+        .map(0, 0x1000_0000, RIG_RAM_BASE, SIZE_BITS, IO_RW)
+        .err();
+    let unmap = backend.unmap(0, 0x1000_0000).err();
+    let flush = backend.flush(0, 0, 0).err();
+    match (map, unmap, flush) {
+        (Some(a), Some(b), Some(c)) if a == b && b == c => Some(a),
+        _ => None,
+    }
 }
 
 /// `true` ⇔ `data` mang đúng canary (chưa bị ghi).
@@ -132,7 +141,8 @@ pub fn run() -> ! {
     );
 
     // ---------------------------------------------------------------- fail-closed trước init
-    let closed = fail_closed_before_init();
+    let closed_code = fail_closed_code_before_init();
+    let closed = closed_code == Some(NOT_SUPPORTED);
 
     // ---------------------------------------------------------------- 1) PCI + init IOMMU
     let mut fails = 0usize;
@@ -400,13 +410,14 @@ pub fn run() -> ! {
         let _ = writeln!(
             w,
             "# iommu core: attach={} maps={} unmaps={} flushes={} overlap={} errors={} \
-             fail_closed=18 code={}",
+             fail_closed={} code={}",
             u8::from(attach_ok),
             iommu::map_count(),
             iommu::unmap_count(),
             iommu::flush_count(),
             overlap,
             iommu::error_count(),
+            closed_code.unwrap_or(0),
             code,
         );
     }
