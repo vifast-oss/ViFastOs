@@ -166,6 +166,12 @@ pub fn load_init_slot_with_stack(
             if !write_page(pa, data) {
                 bail!(init_pages, LoadError::Physmap);
             }
+            // **`KT-421c`** — hàng flush của VM chỉ có `MAX_FLUSHES = 16` ô và trước đây chỉ
+            // được rút ở **cuối** `load_init_slot`; chương trình U-mode > 16 trang (ảnh
+            // `netsrv_qemu.elf` ~23 trang) chạm trần giữa chừng ⇒ `ObjError::NotEnoughMemory`
+            // ngay ở `Frame.Map`. Rút ngay sau **mỗi** trang là cùng tập `sfence.vma` được thi
+            // hành, chỉ sớm hơn; ảnh ≤ 16 trang không đổi hành vi (hàng rỗng khi tới cuối).
+            let _ = m.drain_flushes(aobj::run_flush);
             if let Err(e) = m.map(vspace, va, frame, flags) {
                 bail!(init_pages, LoadError::Obj(e));
             }

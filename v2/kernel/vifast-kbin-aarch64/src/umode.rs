@@ -684,9 +684,6 @@ pub extern "C" fn el0_done() -> ! {
     let mut console = Console;
     let _ = writeln!(console, "# umode: done");
     let blk_ok = crate::blk::run(&mut console);
-    if !crate::net::run(&mut console) {
-        debug_halt(5)
-    }
     if !crate::wxprobe::run(&mut console, blk_ok) {
         debug_halt(5)
     }
@@ -700,11 +697,6 @@ pub extern "C" fn el0_done() -> ! {
     // `-device virtio-keyboard-pci` ⇒ `# input: no device` + hai TAP đỏ ⇒ dừng **trước** marker
     // (ca âm của runner). Có thiết bị nhưng không có phím ⇒ TAP 32 đỏ sau `INPUT_WAIT_SECS`.
     if !crate::input::run(&mut console) {
-        debug_halt(5)
-    }
-    // **KT-303** — TAP 35 (DNS) đỏ ⇒ **không** in marker (bất biến "TAP đỏ ⇒ không marker"),
-    // nhưng các bước `wx`/`gpu`/`input` đã chạy và in TAP của chúng.
-    if crate::net::dns_red() {
         debug_halt(5)
     }
     // **KT-338b** — pha core: chương trình EL0 **thứ hai** gọi `Tcb.Configure`/`Send`/

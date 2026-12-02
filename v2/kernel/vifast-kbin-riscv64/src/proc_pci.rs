@@ -6,7 +6,7 @@
 //!
 //! `D2-274` §2: "app thường (`u1a`/`shell`) ô `36..39` = `0xFFFF`, có ca âm từ chối". Nếu cấp cap
 //! PCI vào CNode gốc (shell dùng chung) thì shell — một app **thường** — cũng thấy cap thiết bị.
-//! Vì vậy probe có **CNode riêng 64 ô** (khuôn `proc_net::build` của `netsrv`), và CNode gốc
+//! Vì vậy probe có **CNode riêng 64 ô** (khuôn `proc_netsrv::build` của `netsrv`), và CNode gốc
 //! **không** bị chạm vào `35..39`; [`PciRig::shell_slots_empty`] là số đo **chứng minh** điều đó
 //! (`ShellSlots::check` = 4/4 ô `36..39` phải `SlotEmpty`).
 //!
@@ -97,8 +97,14 @@ impl PciRig {
 /// Dựng cspace + TCB + 5 cap của tiến trình probe.
 ///
 /// `root` là CNode gốc ảnh sản phẩm; `us` là cap `Untyped` core ở ô 0 của CNode gốc (cùng nguồn
-/// byte với `proc_net::build`); `vspace` là cap `VSpace` của ảnh probe do loader trả.
-pub fn build(m: &mut Machine, root: ObjId, us: SlotRef, vspace: CapId) -> PciRig {
+/// byte với `proc_netsrv::build`); `vspace` là cap `VSpace` của ảnh probe do loader trả.
+pub fn build(
+    m: &mut Machine,
+    root: ObjId,
+    us: SlotRef,
+    vspace: CapId,
+    reuse: Option<ObjId>,
+) -> PciRig {
     // 1) CNode riêng 64 ô — probe **không** dùng chung cspace với shell.
     let cnode = m.add_cnode(PROBE_CNODE_SLOTS);
     let self_cap = m.root_cap(cnode);
@@ -111,11 +117,26 @@ pub fn build(m: &mut Machine, root: ObjId, us: SlotRef, vspace: CapId) -> PciRig
     // 2) Năm cap hạ tầng — đúng thứ tự/ô `D2-274` §2.
     m.put_cap(cnode, SELF_VSPACE, vspace)
         .expect("KT-420e: cap self_vspace");
-    let ram = m
-        .add_vm_untyped(RAM_ARENA_BASE, RAM_ARENA_BYTES, RAM_PA_BASE)
-        .expect("KT-420e: add_vm_untyped ram_untyped (khe 6)");
-    m.put_cap(cnode, RAM_UNTYPED_SLOT, ram)
-        .expect("KT-420e: cap ram_untyped");
+    // **`KT-421c`** — trần `MAX_UNTYPED_SLOTS` của VM chỉ **6** và boot đã dùng đủ khi netsrv
+    // sống (core + U0/U1 + U2 + net ram/dev). Probe **dùng lại** hai cap của netsrv (cùng nguồn,
+    // khác cspace): probe không chạm `ram_untyped`/`pci_mmio` khi `found=0`. Ảnh không NIC
+    // (`mut-no-netsrv`) thì netsrv vắng ⇒ probe tự cấp (chỉ 4 untyped đã dùng, còn khe).
+    match reuse {
+        Some(src) => {
+            m.copy(
+                SlotRef::new(src, RAM_UNTYPED_SLOT),
+                SlotRef::new(cnode, RAM_UNTYPED_SLOT),
+            )
+            .expect("KT-421c: copy ram_untyped tu netsrv");
+        }
+        None => {
+            let ram = m
+                .add_vm_untyped(RAM_ARENA_BASE, RAM_ARENA_BYTES, RAM_PA_BASE)
+                .expect("KT-420e: add_vm_untyped ram_untyped (khe 6)");
+            m.put_cap(cnode, RAM_UNTYPED_SLOT, ram)
+                .expect("KT-420e: cap ram_untyped");
+        }
+    }
     let irq_obj = m.add_kernel_object(ObjType::IrqControl);
     let irq_cap = m.root_cap(irq_obj);
     m.put_cap(cnode, IRQ_CTRL_SLOT, irq_cap)
@@ -125,11 +146,22 @@ pub fn build(m: &mut Machine, root: ObjId, us: SlotRef, vspace: CapId) -> PciRig
         .expect("KT-420e: add_boot_frame ECAM 2 MiB");
     m.put_cap(cnode, PCI_ECAM_SLOT, ecam)
         .expect("KT-420e: cap pci_ecam");
-    let dev = m
-        .add_vm_untyped(DEV_ARENA_BASE, DEV_ARENA_BYTES, PCI_MMIO_WINDOW_BASE)
-        .expect("KT-420e: add_vm_untyped pci_mmio (khe 5)");
-    m.put_cap(cnode, PCI_MMIO_SLOT, dev)
-        .expect("KT-420e: cap pci_mmio");
+    match reuse {
+        Some(src) => {
+            m.copy(
+                SlotRef::new(src, PCI_MMIO_SLOT),
+                SlotRef::new(cnode, PCI_MMIO_SLOT),
+            )
+            .expect("KT-421c: copy pci_mmio tu netsrv");
+        }
+        None => {
+            let dev = m
+                .add_vm_untyped(DEV_ARENA_BASE, DEV_ARENA_BYTES, PCI_MMIO_WINDOW_BASE)
+                .expect("KT-420e: add_vm_untyped pci_mmio (khe 5)");
+            m.put_cap(cnode, PCI_MMIO_SLOT, dev)
+                .expect("KT-420e: cap pci_mmio");
+        }
+    }
 
     // 3) TCB + SchedContext của probe — **cùng** nguồn byte (`us`) với các TCB kernel dựng khác.
     let tcb_cap = m

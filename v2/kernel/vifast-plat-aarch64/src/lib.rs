@@ -89,7 +89,6 @@ pub mod sysreg;
 /// **KT-289** (K4' bước 3, N1 phần 2 trên aarch64): **TCP client** — máy trạng thái ở
 /// `vifast_net::tcp` (không viết lại), tệp này chỉ còn chính sách dựng/gửi/chờ segment + retransmit
 /// có hạn (3 s/bước, ≤ 3 lần).
-pub mod tcp;
 pub mod tlb;
 /// **KT-406** — UART RX **IRQ thật**: `PL011 → GIC SPI 33 → ring KT-69 → shell`. `unsafe` của
 /// đường MMIO/ring nằm ở [`asm`]/[`pl011`] (D2-17); tệp này là logic + bộ đếm + adapter `Mem`.
@@ -115,7 +114,6 @@ pub mod virtio_input;
 /// **KT-275** (K4' bước 3, D1 trên aarch64): driver **virtio-net** (virtio-pci modern) — hai
 /// queue `rx`/`tx`, MAC thật từ `virtio_net_config`, DHCP client + ARP + ICMP echo trên
 /// `vifast-net` (codec thuần, không viết lại).
-pub mod virtio_net;
 pub mod vspace;
 /// **KT-277** (K4' bước 3): **W^X toàn ảnh** — tách `.text` RX / `.data` RW theo symbol linker,
 /// trang guard của stack per-hart **không map**, một định nghĩa cho cả bảng boot lẫn `VSpace`.
@@ -215,12 +213,6 @@ pub use vector::{
 pub use virtio_blk::{
     ascii16, has_magic, hex16, high_to_pa, sector0_evidence, BlkReport, CacheStats, Sector0,
     SECTOR0_MAGIC,
-};
-pub use virtio_net::{
-    arp_build_request, arp_parse_reply, dhcp_acquire, dhcp_frame, dhcp_frame_parse, dns_query,
-    icmp_echo_frame, ping, udp_echo, udp_recv, udp_send, DnsAnswer, NetConfig4, NetReport,
-    PingStats, Stats as NetStats, UdpEcho, DNS_PORT, DNS_SERVER_IP, UDP_CLIENT_PORT,
-    UDP_ECHO_PAYLOAD, UDP_ECHO_PORT, UDP_MAX_PAYLOAD,
 };
 pub use vspace::{Frame, VSpace, VSpaceId};
 pub use wx::{

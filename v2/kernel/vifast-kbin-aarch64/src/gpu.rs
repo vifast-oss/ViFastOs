@@ -238,7 +238,7 @@ pub fn run(console: &mut SerialConsole) -> bool {
         }
         None => false,
     };
-    if !tap(console, 28, "gpu: device", device_ok) {
+    if !tap(console, 24, "gpu: device", device_ok) {
         all_ok = false;
     }
 
@@ -362,7 +362,7 @@ pub fn run(console: &mut SerialConsole) -> bool {
     } else {
         let _ = writeln!(console, "# gpu draw: skipped (no device)");
     }
-    if !tap(console, 29, "gpu: draw", draw_ok) {
+    if !tap(console, 25, "gpu: draw", draw_ok) {
         all_ok = false;
     }
 
@@ -448,7 +448,7 @@ pub fn run(console: &mut SerialConsole) -> bool {
             Some(text_console) => text_console,
             None => {
                 let _ = writeln!(console, "# gpu console: err=geometry");
-                let _ = tap(console, 30, "gpu: console", false);
+                let _ = tap(console, 26, "gpu: console", false);
                 let stats = virtio_gpu::stats();
                 let _ = writeln!(
                     console,
@@ -584,7 +584,7 @@ pub fn run(console: &mut SerialConsole) -> bool {
     } else {
         let _ = writeln!(console, "# gpu console: skipped (no device)");
     }
-    if !tap(console, 30, "gpu: console", console_ok) {
+    if !tap(console, 26, "gpu: console", console_ok) {
         all_ok = false;
     }
     // Marker cho runner: **sau** khi flush lô console xong ⇒ `screendump` lúc này có đủ ba dòng.

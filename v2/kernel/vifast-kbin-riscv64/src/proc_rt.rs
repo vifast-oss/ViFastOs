@@ -40,8 +40,6 @@ use vifast_plat_riscv64::trap::{TrapFrame, REG_SP};
 use vifast_plat_riscv64::user::{self, LoadedInit, Stop};
 use vifast_plat_riscv64::{core_bridge, uart_console, Riscv64Virt};
 
-#[cfg(feature = "product-net")]
-use crate::net_svc::{NetSvc, Outcome as NetOutcome};
 use crate::proc_abi::*;
 #[cfg(feature = "product-exec")]
 use crate::proc_exec;
@@ -49,7 +47,7 @@ use crate::proc_exec;
 #[cfg(feature = "product-fs")]
 use crate::proc_fs::{FsSvc, FsVol};
 #[cfg(feature = "product-net")]
-use crate::proc_net;
+use crate::proc_netsrv;
 #[cfg(feature = "product-exec")]
 use crate::proc_pci;
 
@@ -76,6 +74,9 @@ const SLOT_PCI: usize = 3;
 /// 8 lượt là **chặn trên** fail-closed, không phải ngưỡng thời gian).
 #[cfg(feature = "product-exec")]
 const PCI_PROBE_TURNS: usize = 8;
+/// Số lượt tối đa chạy `netsrv` **ngay trong khối nạp** (`KT-421c`): đủ cho DHCP + ping + hai
+/// phiên `socket.vidl` + `SERVE_TURNS` vòng phục vụ rồi `Exit` (mỗi lượt là một `turn`).
+const NETSRV_BOOT_TURNS: usize = 64;
 
 /// Ô `.bss` giữ `Fs` của ảnh sản phẩm (**một** lần dựng cho cả đời ảnh).
 #[cfg(feature = "product-fs")]
@@ -85,10 +86,11 @@ static FS_SLOT: StaticSlot<FsVol> = StaticSlot::new();
 /// `init/shell_user.rs`); `CARGO_FEATURE_USER` bật ⇒ `build.rs` đã sinh hai tệp này.
 static PROCSRV_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/procsrv.elf"));
 static SHELL_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shell.elf"));
-/// **KT-342** — net server U-mode của ảnh sản phẩm (`product-net`; cnode riêng do
-/// [`proc_net::build`] dựng). Không nạp ở ảnh không bật feature.
+/// **`KT-421c`** — net server U-mode của ảnh sản phẩm (`product-net`): **driver `virtio-net`
+/// thật** + ngăn xếp `vifast-net` + `socket.vidl` (crate `vifast-netsrv`, `forbid(unsafe_code)`).
+/// Cnode riêng do [`proc_netsrv::build`] dựng; không nạp ở ảnh không bật feature.
 #[cfg(feature = "product-net")]
-static NETSRV_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/netsrv_prod.elf"));
+static NETSRV_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/netsrv_qemu.elf"));
 
 /// **`KT-420e`** (`D2-274` §2) — probe PCI U-mode của ảnh sản phẩm (`product-exec`): tự map ECAM
 /// từ cap boot 2 MiB, quét config space, `Frame.GetAddress` ra PA. **Một** `pv_need` của
@@ -141,9 +143,6 @@ struct Rig {
     tcb: [SlotRef; N_TCB],
     tcb_obj: [ObjId; N_TCB],
     ep_slot: [SlotRef; 7],
-    /// **KT-342** — cap/TCB của `netsrv` U-mode + endpoint dịch vụ kernel.
-    #[cfg(feature = "product-net")]
-    net: proc_net::NetRig,
     /// **KT-342** — endpoint `run` của shell → kernel.
     #[cfg(feature = "product-exec")]
     exec: proc_exec::ExecRig,
@@ -167,21 +166,6 @@ struct Svc {
     shell_exit_core: Option<u64>,
     /// Số reply FS đã gửi (KT-77c) — 0 ở ảnh **không** `product-fs`.
     fs_replies: u64,
-    /// **KT-342b** — số reply **trực tiếp** `netsrv`→`shell` đã thấy trong hàng `EP_NET_REPLY`
-    /// (0 ở ảnh không `product-net`).
-    #[cfg(feature = "product-net")]
-    net_replies: u64,
-    /// **KT-342b** — `Endpoint.send.pushed` **luỹ kế** của `EP_NET_REPLY` ở lần in gần nhất
-    /// (đếm đơn điệu ⇒ không phụ thuộc thời điểm `shell` đã `NBRecv` hay chưa).
-    #[cfg(feature = "product-net")]
-    net_pushed_seen: u64,
-    /// **KT-342b** — số request `NetSvc` đã phục vụ ở lần in gần nhất.
-    #[cfg(feature = "product-net")]
-    net_served_seen: u64,
-    /// **KT-345b** — `pushed` luỹ kế của hàng `EP_NET_CLIENT_REPLY` (caller thứ hai) ở lần in
-    /// gần nhất ⇒ `direct_pushed_proc=1` chứng minh `netsrv` trả lời trực tiếp cho **cả hai**.
-    #[cfg(feature = "product-net")]
-    net_client_pushed_seen: u64,
     /// **KT-342** — số lần `exec` thành công trên ảnh sản phẩm (0 ở ảnh không `product-exec`).
     #[cfg(feature = "product-exec")]
     execs: u64,
@@ -263,9 +247,6 @@ fn build_rig(untyped: ObjId) -> Rig {
             m.tcb_set_priority(tcb[i], 5, 10).expect("KT-77b: priority");
             m.start_tcb(tcb_obj[i]).expect("KT-77b: Ready");
         }
-        // **KT-342**: hai đường của ảnh sản phẩm — mạng (`netsrv` + cnode riêng) và `run`.
-        #[cfg(feature = "product-net")]
-        let net = proc_net::build(m, root, us);
         #[cfg(feature = "product-exec")]
         let exec = proc_exec::build(m, root, us);
         // **KT-345b** — hai dịch vụ của kernel cho `free`/`loop`, cùng cspace gốc.
@@ -278,8 +259,6 @@ fn build_rig(untyped: ObjId) -> Rig {
             tcb,
             tcb_obj,
             ep_slot,
-            #[cfg(feature = "product-net")]
-            net,
             #[cfg(feature = "product-exec")]
             exec,
             #[cfg(feature = "product-fs")]
@@ -447,92 +426,6 @@ fn turn(task: &mut Task, tcb_obj: ObjId) -> Option<Stop> {
     Some(stop)
 }
 
-/// **KT-342** — một lượt của `netsrv` **chỉ khi** TCB của nó `Ready` (đang chờ request đã có
-/// message) hoặc `Running`; mọi trạng thái chặn khác ⇒ bỏ lượt, **không** lỗi.
-#[cfg(all(feature = "product-net", not(feature = "mut-no-netsrv")))]
-fn net_turn(rig: &Rig, task: &mut Task) -> Option<Stop> {
-    let ready = core_bridge::with_machine(|m| {
-        matches!(
-            m.tcb_state(rig.net.tcb_obj),
-            Ok(TcbState::Ready) | Ok(TcbState::Running { .. })
-        )
-    });
-    if !ready {
-        return None;
-    }
-    // **KT-342**: `netsrv` là tác vụ **duy nhất** dùng syscall **chặn** (`Recv`/`Call`), nên mỗi
-    // lượt resume phải lấy `a0..a6` từ **vùng nhận IPC** của core — cùng hợp đồng
-    // `user_run::apply_ipc_return` mà `ktest_netsrv` gọi trước mỗi lượt server. Không có message
-    // (lượt đầu, chưa ai gọi) ⇒ hàm trả `false` và **không** chạm trapframe.
-    let _ = user::apply_ipc_return(&mut task.tf, rig.net.tcb_obj);
-    turn(task, rig.net.tcb_obj)
-}
-
-/// **KT-342** — phục vụ một request `ping` đang chờ trên `EP_NET_KERN` (nếu có): `NetSvc` kiểm
-/// quyền rồi chạm driver **một** lần; trả `true` ⇔ vừa phục vụ xong một request.
-#[cfg(feature = "product-net")]
-fn net_service(
-    platform: &Riscv64Virt,
-    rig: &Rig,
-    svc: &mut Svc,
-    netsvc: &mut NetSvc,
-    out: &mut NetOutcome,
-) -> bool {
-    let pending = core_bridge::with_machine(|m| proc_net::pending(m, rig.net.ep_kern_obj));
-    let mut did = false;
-    if pending {
-        let outcome = core_bridge::with_machine(|m| netsvc.service(m));
-        *out = outcome;
-        did = true;
-    }
-    // **KT-342b** — `netsrv` trả lời `shell` **trực tiếp** U-mode→U-mode trên `EP_NET_REPLY`
-    // (`NBSend`, xem `init/netsrv_prod_user.rs`): kernel **không** chuyển tiếp kết quả qua
-    // `EP_REPLY` nữa (`fwd=0`). Bằng chứng **phía kernel** là bộ đếm **luỹ kế** `pushed` của
-    // hàng `EP_NET_REPLY` (hàng của `shell`): `direct_pushed=1` ⇔ `netsrv` đã đẩy **đúng một**
-    // reply vào hàng đó. Đếm luỹ kế nên không phụ thuộc việc `shell` đã `NBRecv` hay chưa —
-    // khác `len` (về 0 ngay sau khi shell lấy). Dòng chỉ in khi **có** thay đổi (serve hoặc
-    // push) để log không phình theo vòng lặp.
-    let pushed = core_bridge::with_machine(|m| {
-        m.endpoint_info(rig.net.ep_reply_obj)
-            .map(|info| info.pushed)
-            .unwrap_or(0)
-    });
-    // **KT-345b** — cùng phép đo trên hàng reply của caller thứ hai (`procsrv`).
-    let pushed_proc = core_bridge::with_machine(|m| {
-        m.endpoint_info(rig.net.ep_client_reply_obj)
-            .map(|info| info.pushed)
-            .unwrap_or(0)
-    });
-    let changed = pushed != svc.net_pushed_seen
-        || pushed_proc != svc.net_client_pushed_seen
-        || netsvc.served != svc.net_served_seen;
-    if changed {
-        svc.net_pushed_seen = pushed;
-        svc.net_client_pushed_seen = pushed_proc;
-        svc.net_served_seen = netsvc.served;
-        if pushed >= 1 && svc.net_replies == 0 {
-            svc.net_replies = 1;
-        }
-        let mut w = PlatformWriter(platform);
-        let _ = writeln!(
-            w,
-            "# product net: served={} denied={} failed={} err={} rtt_ms={} sent={} received={} label=0x{:x} caller={} direct_pushed_proc={} direct_pushed={} fwd=0",
-            netsvc.served,
-            netsvc.denied,
-            netsvc.failed,
-            netsvc.last_err,
-            netsvc.last_rtt_ms,
-            netsvc.sent,
-            netsvc.received,
-            netsvc.last_label,
-            netsvc.last_caller,
-            pushed_proc,
-            pushed
-        );
-    }
-    did
-}
-
 /// Cửa sổ RX **ở S-mode**: mở nguồn (IER.RX + PLIC line 10 + cổng external), chờ ngắt thật đẩy
 /// byte vào ring tới khi ring có dữ liệu hoặc hết [`RX_WINDOW_TICKS`], rồi đóng và vét cạn `RBR`.
 ///
@@ -627,46 +520,23 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     if !load_ok || !ring.check || !ring_mapped {
         fail(platform, "ke hoach nap shell sai (W^X/cờ/ring)");
     }
-    // **KT-342**: mở mạng **trước** khi hạ U-mode (PCI ECAM/BAR/DMA + DHCP + ARP đều chạm MMIO ở
-    // S-mode) — cùng lý do `proc_fs::open`; lỗi ⇒ PANIC có tên (fail-closed, không chạy mạng dở).
-    // **KT-342a (D2-249)** — **không có NIC** ⇒ chạy tiếp **không mạng** (in `# product net: no
-    // device`), vì một OS phải boot được trên máy không có card mạng; ca 8/10 của
-    // `guard_selftest.sh` (clean-boot, không `-netdev`) đã bắt được hồi quy này. Có thiết bị mà
-    // driver/DHCP/ARP hỏng thì vẫn **fail-closed** (PANIC có tên) như trước.
+    // **`KT-421c`** — phần mạng **duy nhất** còn ở kernel: **gán BAR** cho `virtio-net` (QEMU
+    // `virt` không có firmware nào gán — chính sách **nền tảng**, không phải driver). Driver +
+    // ngăn xếp + `socket.vidl` chạy ở `netsrv` U-mode; kernel chỉ cấp cap boot (`proc_netsrv::build`).
+    // **KT-342a (D2-249)** — **không có NIC** ⇒ chạy tiếp **không mạng**; có thiết bị mà gán BAR
+    // hỏng ⇒ PANIC có tên (fail-closed).
     #[cfg(feature = "product-net")]
-    let net_setup = match proc_net::open() {
-        Ok(setup) => Some(setup),
-        Err(proc_net::NetOpenError::NoDevice) => {
+    let net_device = match proc_netsrv::open() {
+        Ok(()) => true,
+        Err(proc_netsrv::NetOpenError::NoDevice) => {
             let mut w = PlatformWriter(platform);
             let _ = writeln!(w, "# product net: no device (chạy tiếp không mạng)");
-            None
+            false
         }
         Err(why) => fail(platform, why.reason()),
     };
-    #[cfg(feature = "product-net")]
-    if let Some(setup) = &net_setup {
-        proc_net::report(platform, setup);
-    }
 
     let mut rig = build_rig(core_untyped);
-    // **KT-342**: dịch vụ `NetPing` của kernel (KT-306, `net_svc::NetSvc`) — caller duy nhất là
-    // `netsrv` U-mode vừa dựng; chính sách IP lấy từ DHCP/ARP thật (không hằng của bài test).
-    // **KT-342a (D2-249)** — `NetSvc` chỉ tồn tại khi **có** thiết bị mạng; không có NIC ⇒ `None`
-    // và mọi đường `NetPing` bị bỏ qua (shell vẫn chạy FS/exec). `netsrv` U-mode không được nạp.
-    #[cfg(feature = "product-net")]
-    let mut netsvc = net_setup.as_ref().map(|setup| {
-        NetSvc::new(
-            rig.tcb_obj[T_KERN],
-            rig.net.ep_kern,
-            rig.net.reply_kern,
-            rig.net.reply_kern_obj,
-            rig.net.tcb_obj,
-            setup.config.ip,
-            setup.mac,
-            setup.config.gw,
-            setup.gw_mac,
-        )
-    });
     {
         let mut w = PlatformWriter(platform);
         let _ = writeln!(
@@ -704,21 +574,85 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     #[cfg(not(feature = "product-fs"))]
     let mut fs_none: FsArg = None;
 
-    // **KT-342**: nạp `netsrv` U-mode vào ô [`SLOT_NETSRV`] (cùng loader `vifast-elf` + W^X của
-    // shell/procsrv; cnode riêng đã dựng trong `build_rig`).
-    #[cfg(feature = "product-net")]
-    let netsrv = match user::load_init_slot(NETSRV_ELF, load_untyped, SLOT_NETSRV) {
-        Ok(loaded) => loaded,
-        Err(error) => {
-            let mut w = PlatformWriter(platform);
-            let _ = writeln!(
-                w,
-                "# product load: netsrv that bai kind={} ({:?})",
-                error.name(),
-                error
-            );
-            fail(platform, "load netsrv")
+    let netsrv = if net_device {
+        // **`KT-421c`** — nguồn nhớ riêng của netsrv: `Untyped` RAM 8 MiB căn 2 MiB. Ảnh U-mode
+        // thật (~86 KiB text + stack 32 KiB) **không vừa** arena `U0` 96 KiB dùng chung cho
+        // procsrv/shell (đo được `Obj(NotEnoughMemory)`), nên nạp từ **chính** arena DMA của
+        // driver rồi đặt cap đó vào ô 36 — cùng một Untyped, không đốt thêm khe.
+        let net_ram = match core_bridge::with_machine(proc_netsrv::arena) {
+            Ok(cap) => cap,
+            Err(why) => fail(platform, why.reason()),
+        };
+        match user::load_init_slot(NETSRV_ELF, net_ram, SLOT_NETSRV) {
+            Ok(loaded) => {
+                if !loaded.check_ok || loaded.wx_pages != 0 || !loaded.high_half_unmapped {
+                    fail(platform, "netsrv: ke hoach nap sai (W^X/cờ)");
+                }
+                // cspace riêng + 5 cap boot + TCB/SC. Ordinal sau probe: tổng 6 Untyped của máy
+                // (core + U0/U1 + U2 + probe ram/dev + net ram/dev) đúng trần `MAX_UNTYPEDS`.
+                let net_rig = core_bridge::with_machine(|m| {
+                    proc_netsrv::build(m, rig.root, SlotRef::new(rig.root, 0), loaded.vspace, net_ram)
+                });
+                {
+                    let mut w = PlatformWriter(platform);
+                    let _ = writeln!(
+                        w,
+                        "# product net: u-mode rig ram_untyped=8MiB dev_pa=0x{:x} ecam=0x{:x} tcb={}",
+                        proc_netsrv::DEV_PA_BASE,
+                        vifast_plat_riscv64::pci::ECAM_BASE,
+                        net_rig.tcb_obj
+                    );
+                }
+                // **`KT-421c`** — chạy netsrv **ngay** (bounded) tới `Exit` rồi **thu hồi**
+                // VSpace/Frame: VM chỉ có `MAX_MAPPINGS = 64` slot và ảnh 86 KiB giữ **32** slot
+                // sống. Để nó sống tới lúc shell `run /hello.elf` thì `Tcb.Exec` hết slot
+                // (`# product exec: err=3`) và probe PCI sau đó cũng `Obj(NotEnoughMemory)`.
+                // `release()` là API loader đã có (`KT-69`), cùng khuôn `probe.loaded.release()`.
+                let mut task = Task {
+                    slot: SLOT_NETSRV,
+                    loaded,
+                    tf: TrapFrame::zeroed(),
+                    exited: false,
+                };
+                task.tf.x[REG_SP] = user::USER_STACK_TOP;
+                task.tf.sepc = task.loaded.entry;
+                user::enable_multitask(true);
+                let mut turns = 0usize;
+                let mut exit = None;
+                while turns < NETSRV_BOOT_TURNS {
+                    turns += 1;
+                    match turn(&mut task, net_rig.tcb_obj) {
+                        Some(Stop::Exit { code }) => {
+                            exit = Some(code);
+                            break;
+                        }
+                        Some(Stop::Fault) => {
+                            exit = Some(u64::MAX);
+                            break;
+                        }
+                        Some(Stop::Halt { .. }) => {
+                            exit = Some(u64::MAX - 1);
+                            break;
+                        }
+                        Some(Stop::Yield) | Some(Stop::Blocked(_)) | None => {}
+                    }
+                }
+                task.loaded.release();
+                Some((task, net_rig, exit))
+            }
+            Err(error) => {
+                let mut w = PlatformWriter(platform);
+                let _ = writeln!(
+                    w,
+                    "# product load: netsrv that bai kind={} ({:?})",
+                    error.name(),
+                    error
+                );
+                fail(platform, "load netsrv")
+            }
         }
+    } else {
+        None
     };
 
     // **`KT-420e`** (`D2-274` §2 Q3) — probe PCI: nạp `pci_probe.elf` vào ô [`SLOT_PCI`] rồi dựng
@@ -726,6 +660,13 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     // lượt bounded) để dòng `# pci:` nằm sớm trong log; fault/hỏng **không** chặn boot (probe là
     // **chẩn đoán**, cùng chính sách `product-net: no device` của `KT-342a`) — nhưng mọi bước
     // **cấp cap** hỏng thì `fail()` (fail-closed ở phần kernel, không im lặng).
+    // **`KT-421c`** — hai cap hạ tầng của netsrv (ô 36/39) để probe **dùng lại** khi có NIC:
+    // VM chỉ có 6 khe `Untyped` và boot đã dùng đủ. Không NIC ⇒ `None` (probe tự cấp).
+    #[cfg(all(feature = "product-net", not(feature = "mut-no-netsrv")))]
+    let net_reuse = netsrv.as_ref().map(|(_, rig, _)| rig.cnode);
+    #[cfg(not(all(feature = "product-net", not(feature = "mut-no-netsrv"))))]
+    let net_reuse: Option<ObjId> = None;
+
     #[cfg(feature = "product-exec")]
     let pci_probe = match user::load_init_slot(PCI_PROBE_ELF, load_untyped, SLOT_PCI) {
         Ok(loaded) => {
@@ -733,7 +674,13 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 fail(platform, "pci probe: ke hoach nap sai (W^X/cờ)");
             }
             let pci = core_bridge::with_machine(|m| {
-                proc_pci::build(m, rig.root, SlotRef::new(rig.root, 0), loaded.vspace)
+                proc_pci::build(
+                m,
+                rig.root,
+                SlotRef::new(rig.root, 0),
+                loaded.vspace,
+                net_reuse,
+            )
             });
             {
                 let mut w = PlatformWriter(platform);
@@ -797,6 +744,10 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     #[cfg(feature = "product-exec")]
     let _ = &pci_probe;
 
+    // **`KT-421c`** — nạp `netsrv_qemu.elf` (driver U-mode thật) vào ô [`SLOT_NETSRV`] **chỉ khi**
+    // có thiết bị mạng; cùng loader `vifast-elf` + W^X của shell/procsrv. Không NIC ⇒ không nạp
+    // (boot tiếp — `KT-342a`).
+    #[cfg(feature = "product-net")]
     let mut tasks = [
         Task {
             slot: SLOT_PROCSRV,
@@ -815,28 +766,13 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         task.tf.x[REG_SP] = user::USER_STACK_TOP;
         task.tf.sepc = task.loaded.entry;
     }
+    // netsrv đã **chạy xong và tự trả tài nguyên** trong khối nạp của nó (xem trên): vòng chính
+    // chỉ còn kiểm `exited` để in evidence halt.
     #[cfg(feature = "product-net")]
-    let mut net_task = Task {
-        slot: SLOT_NETSRV,
-        loaded: netsrv,
-        tf: TrapFrame::zeroed(),
-        exited: false,
+    let (mut net_task, net_rig, mut net_exit) = match netsrv {
+        Some((task, rig, exit)) => (Some(task), Some(rig), exit),
+        None => (None, None, None),
     };
-    #[cfg(feature = "product-net")]
-    {
-        net_task.tf.x[REG_SP] = user::USER_STACK_TOP;
-        net_task.tf.sepc = net_task.loaded.entry;
-    }
-    #[cfg(feature = "product-net")]
-    let mut net_exit = false;
-    // **KT-342a (D2-249)** — **không có NIC** ⇒ đánh dấu `netsrv` đã "xong" để vòng lặp không quay
-    // nó (nếu quay, nó chờ `NetPing` không bao giờ tới ⇒ boot **treo**, đo được: `clean-boot
-    // exit=124` trong `guard_selftest`). Đây là bất biến **đúng**: không thiết bị ⇒ không dịch vụ.
-    #[cfg(feature = "product-net")]
-    if net_setup.is_none() {
-        net_task.exited = true;
-        net_exit = true;
-    }
     user::enable_multitask(true);
     let mut svc = Svc::default();
     let start = platform.now_ticks();
@@ -960,22 +896,19 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 }
             }
         }
-        // **KT-342**: một lượt `netsrv` (chỉ khi TCB `Ready`) + phục vụ request đang chờ trên
-        // `EP_NET_KERN` — `NetSvc` kiểm quyền rồi chạm driver **một** lần.
+        // **`KT-421c`** — một lượt `netsrv` U-mode: chương trình tự chạy DHCP → ping → phiên
+        // `socket.vidl` → vòng phục vụ hữu hạn rồi `Exit` (trong **một** lượt `turn`). Fault/halt
+        // bất thường **không** chặn boot (net là năng lực phụ như probe PCI); runner sẽ thiếu
+        // dòng `# net:` và đỏ đúng lý do.
         #[cfg(all(feature = "product-net", not(feature = "mut-no-netsrv")))]
-        if shell_code.is_none() && !net_task.exited {
-            match net_turn(&rig, &mut net_task) {
-                Some(Stop::Exit { code }) if code == 0 => net_exit = true,
-                Some(Stop::Exit { .. }) => fail(platform, "netsrv thoat loi"),
-                Some(Stop::Fault) | Some(Stop::Halt { .. }) => {
-                    fail(platform, "netsrv dung ngoai y muon")
+        if let (Some(task), Some(net_rig)) = (net_task.as_mut(), net_rig.as_ref()) {
+            if shell_code.is_none() && !task.exited {
+                match turn(task, net_rig.tcb_obj) {
+                    Some(Stop::Exit { code }) => net_exit = Some(code),
+                    Some(Stop::Fault) => net_exit = Some(u64::MAX),
+                    Some(Stop::Halt { .. }) => net_exit = Some(u64::MAX - 1),
+                    Some(Stop::Yield) | Some(Stop::Blocked(_)) | None => {}
                 }
-                Some(Stop::Yield) | Some(Stop::Blocked(_)) | None => {}
-            }
-            let mut outcome = NetOutcome::Empty;
-            // **KT-342a (D2-249)** — chỉ phục vụ khi **có** `NetSvc` (có NIC).
-            if let Some(svc_net) = netsvc.as_mut() {
-                let _ = net_service(platform, &rig, &mut svc, svc_net, &mut outcome);
             }
         }
         if let Some(code) = shell_code {
@@ -1038,8 +971,10 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 let mut w = PlatformWriter(platform);
                 let _ = writeln!(
                     w,
-                    "# product halt net: replies={} net_exit={}",
-                    svc.net_replies, net_exit as u8
+                    "# product halt net: u-mode_exit={} device={} ran={}",
+                    net_exit.map(|code| code as i64).unwrap_or(-1),
+                    net_device as u8,
+                    net_task.is_some() as u8
                 );
             }
             #[cfg(feature = "product-exec")]

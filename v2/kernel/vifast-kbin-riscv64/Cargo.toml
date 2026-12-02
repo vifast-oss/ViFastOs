@@ -34,8 +34,6 @@ suite-persist = ["ktest", "vblk"]
 suite-con = ["ktest", "user", "con"]
 suite-exec = ["ktest", "user", "exec"]
 suite-ipc = ["ktest", "user", "ipc"]
-suite-net = ["ktest", "net"]
-suite-netsrv = ["ktest", "user", "netsrv"]
 suite-input = ["ktest", "input"]
 suite-gpu = ["ktest", "gpu"]
 # **`D2-270` Lối 4 (`KT-417k`)** — ảnh riêng cho pha pager (KT-70/150/157) + FPU (KT-418):
@@ -66,9 +64,9 @@ product-shell = ["user"]
 # **không** FS (parity FS phải đỏ). Nhãn `block` (crate arch) **không** kéo `ktest` — bài học
 # KT-77b cho virtio-blk (`vblk = ["ktest"]` trước KT-77c).
 product-fs = ["product-shell", "vifast-plat-riscv64/block"]
-# **KT-342** (D2-233/D2-243) — ảnh **sản phẩm** có **net server U-mode** + driver `virtio-net`
-# trong kernel: `ping <ip>` của shell đi qua `netsrv` (không `ktest` — nhãn driver đã tách khỏi
-# harness ở `vifast-plat-riscv64/Cargo.toml`, cùng khuôn `block` của KT-77c).
+# **`KT-421c`** (D2-271 mục 3) — ảnh **sản phẩm** có `netsrv` U-mode: **driver `virtio-net`
+# thật** + ngăn xếp + `socket.vidl` (crate `vifast-netsrv`), kernel chỉ **gán BAR** + cấp cap boot
+# (`proc_netsrv.rs`). Nhãn `net` của crate arch **đã xoá** cùng driver kernel (`D2-271`).
 product-net = ["product-shell", "vifast-plat-riscv64/net"]
 # **KT-342** — ảnh **sản phẩm** có `run <path>`: exec kernel-mediated (D2-96) với bảng ảnh nhúng
 # (`/hello.elf`); giữ pid/cspace, giải phóng VSpace cũ (cơ chế KT-74).
@@ -99,16 +97,6 @@ exec = ["ktest", "user", "vifast-plat-riscv64/exec"]
 # (cùng lý do KT-72/73/74/245/255/263: `.text`/TAP của các ảnh cũ không đổi, và đây là **đường
 # mới** — tác vụ U-mode chặn trong IPC rồi resume).
 ipc = ["ktest", "user"]
-# **KT-245** (D2-196): ảnh `ktest-net` — PCI ECAM + virtio-net hai queue + MAC thật + gửi/nhận
-# frame thô. Tách ảnh riêng (cùng lý do KT-72/73: `.text`/mapping của các ảnh cũ không đổi, và ảnh
-# này cần `-netdev`/`-device virtio-net-pci` trong dòng QEMU).
-net = ["ktest", "vifast-plat-riscv64/net"]
-# **KT-281** (D2-210, N1 phần 3): ảnh `ktest-netsrv` — **net server U-mode**: client U-mode `Call`
-# chặn tới server U-mode, server gọi **dịch vụ mạng của kernel** (syscall `Call` trên Endpoint —
-# driver `virtio_net` ở kernel) rồi `Reply(rtt)` về client. Tách ảnh riêng (D2-109/D2-111: thêm
-# đường mới ⇒ tách ảnh, không nới trần; `.text`/TAP của 8 ảnh cũ không đổi) và cần `-netdev`/
-# `-device virtio-net-pci` trong dòng QEMU như `ktest-net`.
-netsrv = ["ktest", "user", "vifast-plat-riscv64/net"]
 # **KT-255** (D2-200): ảnh `ktest-input` — PCI ECAM + virtio-input một queue `event` + bảng chuyển
 # mã phím → ASCII. Tách ảnh riêng (cùng lý do KT-72/73/245: `.text`/mapping của các ảnh cũ không
 # đổi, và ảnh này cần `-device virtio-keyboard-pci` + monitor `sendkey` trong dòng QEMU).
@@ -166,9 +154,8 @@ vifast-vfs = { path = "../../lib/vifast-vfs" }
 vifast-abi = { path = "../../lib/vifast-abi" }
 # KT-72: hằng số/mã lỗi virtio dùng trong ảnh test vblk (logic đã test host ở crate này).
 vifast-virtio = { path = "../../lib/vifast-virtio" }
-# **KT-246b**: địa chỉ (`Ipv4Addr`/`MacAddr`) cho ảnh `ktest-net` — cùng crate mà driver dùng, để
-# ảnh và driver không có hai định nghĩa "địa chỉ" khác nhau.
-vifast-net = { path = "../../lib/vifast-net" }
+# **`KT-421c`** — `vifast-net` **đã gỡ** khỏi crate ảnh: driver/ngăn xếp mạng nằm ở
+# `v2/user/netsrv/` (dep U-mode), kernel chỉ còn `proc_netsrv.rs` cấp cap (0 dòng giao thức mạng).
 
 [lints.rust]
 # **KT-403 r2 (D2-259)** — `#[cfg(feature = "mut-*")]` là **móc đột biến**: `v2/test/mutants.toml`

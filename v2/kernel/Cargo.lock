@@ -42,7 +42,6 @@ dependencies = [
  "vifast-core",
  "vifast-kbuild",
  "vifast-ktest",
- "vifast-net",
  "vifast-plat-aarch64",
  "vifast-plat-common",
  "vifast-virtio",
@@ -58,7 +57,6 @@ dependencies = [
  "vifast-idl",
  "vifast-kbuild",
  "vifast-ktest",
- "vifast-net",
  "vifast-plat-common",
  "vifast-plat-riscv64",
  "vifast-pte",
@@ -78,7 +76,6 @@ dependencies = [
  "vifast-elf",
  "vifast-kbuild",
  "vifast-ktest",
- "vifast-net",
  "vifast-plat-common",
  "vifast-plat-x86_64",
  "vifast-ring",
@@ -98,10 +95,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "vifast-net"
-version = "0.1.0"
-
-[[package]]
 name = "vifast-objmem"
 version = "0.1.0"
 
@@ -111,7 +104,6 @@ version = "0.1.0"
 dependencies = [
  "vifast-core",
  "vifast-elf",
- "vifast-net",
  "vifast-plat-common",
  "vifast-plat-x86_64",
  "vifast-pte",
@@ -138,7 +130,6 @@ dependencies = [
  "vifast-core",
  "vifast-elf",
  "vifast-ktest",
- "vifast-net",
  "vifast-plat-common",
  "vifast-plat-riscv64-logic",
  "vifast-pte",
@@ -162,7 +153,6 @@ version = "0.1.0"
 dependencies = [
  "vifast-core",
  "vifast-elf",
- "vifast-net",
  "vifast-plat-common",
  "vifast-pte",
  "vifast-sync",

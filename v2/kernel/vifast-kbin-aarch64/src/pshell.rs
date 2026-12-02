@@ -807,7 +807,7 @@ pub extern "C" fn enter_shell() -> ! {
         );
         let mut all = crate::tap(
             &mut console,
-            45,
+            38,
             "shell: procsrv serves WAIT from EL0 (product path)",
             ok,
         );
@@ -990,7 +990,7 @@ pub extern "C" fn done() -> ! {
         );
         let _ = crate::tap(
             &mut console,
-            46,
+            39,
             "shell: product path help/echo/ps/exit over PL011 (0 marker)",
             all,
         );
@@ -1001,7 +1001,7 @@ pub extern "C" fn done() -> ! {
         all &= smp_fails == 0;
         // **KT-418** — cứng hóa `PAN` + ca âm data abort thật (TAP 50), sau bộ ca SMP để số hiệu
         // TAP tuần tự.
-        all &= crate::pan_probe::run(&mut console, 50);
+        all &= crate::pan_probe::run(&mut console, 43);
     }
     #[cfg(not(feature = "ktest"))]
     let _ = writeln!(

@@ -239,7 +239,7 @@ EXPECT_MARKER="${EXPECT_MARKER:-# viFastOs aarch64: boot ok}"
 # `BootInfo` qua `Machine::set_harts(n)` + `PerHartState` mỗi hart · 4 hart preemptive qua timer,
 # 0 double-pick/0 starvation · luật đọc `published` §4.16 luật 3) ⇒ 46 → **49 TAP**. Cùng **một**
 # hàm `vifast_ktest::smp_suite::run` mà ảnh `riscv64` gọi (chỉ khác số TAP đầu).
-EXPECT_TESTS="${EXPECT_TESTS:-50}"
+EXPECT_TESTS="${EXPECT_TESTS:-43}"
 # **KT-339** — feature của ảnh **kiểm**: mặc định `ktest`; đột biến đặt
 # `KTEST_FEATURES="ktest,mut-info-x1"` (hai đột biến bắt buộc của KT-339) để cùng một runner
 # chứng minh TAP mới **ĐỎ** — không cần script QEMU thứ hai (một đường boot duy nhất).
@@ -1736,7 +1736,6 @@ check_log() {
     check_umode "$log" || bad=1
     check_pci "$log" || bad=1
     check_blk "$log" || bad=1
-    check_net "$log" || bad=1
     check_wx "$log" || bad=1
     check_dma "$log" || bad=1
     check_gpu "$log" || bad=1
@@ -1968,30 +1967,6 @@ selftest_negative() {
         echo "ok $n - ca âm (l): không có đĩa ⇒ '# blk: no device' + TAP ĐỎ ($(head -1 "$tmp/l.out"))"
     fi
 
-    # (m) **KT-275** — **không có mạng**: ảnh phải in `# net: no device` và TAP phải ĐỎ.
-    # Ca âm **thật** (boot QEMU lần ba, có đĩa nhưng **không** `-netdev`/`-device virtio-net-pci`):
-    # chứng minh driver mạng **fail-closed** khi thiếu thiết bị, thay vì in `ok` cho một card
-    # không tồn tại. Đĩa vẫn có để `blk` xanh — nếu không, ảnh dừng ở `blk` và **không** in dòng
-    # `# net:` nào, tức ca âm sẽ đỏ vì lý do sai.
-    n=$((n + 1))
-    cases=$((cases + 1))
-    out="$LOGDIR/boot-nonet.log"
-    if ! qg_boot "$out" "$TIMEOUT_DS" "$QEMU" -M virt,gic-version=3 -cpu cortex-a72 -m 128M \
-        -nographic -smp "$EXPECT_SMP" -kernel "$IMAGE" -no-reboot -nic none \
-        -drive "file=$DISK,if=none,id=d0,format=raw,snapshot=on" \
-        -device virtio-blk-pci,drive=d0 -device virtio-gpu-pci; then
-        echo "not ok $n - ca âm (m): boot không có mạng bị treo/timeout"
-        fails=$((fails + 1))
-    elif check_log "$out" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/m.out" 2>&1; then
-        echo "not ok $n - ca âm (m): không có mạng mà kiểm vẫn XANH"
-        fails=$((fails + 1))
-    elif ! grep -Fq '# net: no device' "$out"; then
-        echo "not ok $n - ca âm (m): thiếu dòng '# net: no device'"
-        fails=$((fails + 1))
-    else
-        echo "ok $n - ca âm (m): không có mạng ⇒ '# net: no device' + TAP ĐỎ ($(head -1 "$tmp/m.out"))"
-    fi
-
     # (n) **KT-277** — thiếu **cả** dòng `# wx:` (ảnh không tách `.text` RX / `.data` RW, hoặc
     # không thử ghi vào `.text`). TAP 22 vẫn có thể `ok` nếu ảnh tự khai — dòng bằng chứng mới là
     # thứ bộ kiểm đòi, nên thiếu nó phải ĐỎ.
@@ -2024,35 +1999,19 @@ selftest_negative() {
     n=$((n + 1))
     cases=$((cases + 1))
     out="$LOGDIR/boot-nogpu.log"
-    srv_log="$LOGDIR/kt289-tcp-server-nogpu.log"
-    # **KT-289**: boot này **có** mạng nên khách chạy tới TCP trước khi hỏng ở GPU — server phải
-    # có, nếu không TAP 33/34 đỏ vì lý do sai và `# gpu: no device` không bao giờ được in.
-    if ! start_tcp_server "$srv_log"; then
-        echo "not ok $n - ca âm (p): không dựng được TCP server trên 127.0.0.1:$TCP_PORT"
-        fails=$((fails + 1))
-        stop_tcp_server
-    elif ! qg_boot "$out" "$TIMEOUT_DS" "$QEMU" -M virt,gic-version=3 -cpu cortex-a72 -m 128M \
+    if ! qg_boot "$out" "$TIMEOUT_DS" "$QEMU" -M virt,gic-version=3 -cpu cortex-a72 -m 128M \
         -nographic -smp "$EXPECT_SMP" -kernel "$IMAGE" -no-reboot -nic none \
-        -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
         -drive "file=$DISK,if=none,id=d0,format=raw,snapshot=on" \
         -device virtio-blk-pci,drive=d0; then
         echo "not ok $n - ca âm (p): boot không có GPU bị treo/timeout"
         fails=$((fails + 1))
-        stop_tcp_server
-    elif ! wait_tcp_server "$srv_log"; then
-        echo "not ok $n - ca âm (p): server TCP không có đủ bằng chứng hai chiều (log $srv_log)"
-        fails=$((fails + 1))
-        stop_tcp_server
     elif check_log "$out" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/p.out" 2>&1; then
         echo "not ok $n - ca âm (p): không có GPU mà kiểm vẫn XANH"
         fails=$((fails + 1))
-        stop_tcp_server
     elif ! grep -Fq '# gpu: no device' "$out"; then
         echo "not ok $n - ca âm (p): thiếu dòng '# gpu: no device'"
         fails=$((fails + 1))
-        stop_tcp_server
     else
-        stop_tcp_server
         echo "ok $n - ca âm (p): không có GPU ⇒ '# gpu: no device' + TAP ĐỎ ($(head -1 "$tmp/p.out"))"
     fi
 
@@ -2065,88 +2024,21 @@ selftest_negative() {
     n=$((n + 1))
     cases=$((cases + 1))
     out="$LOGDIR/boot-nokbd.log"
-    srv_log="$LOGDIR/kt289-tcp-server-nokbd.log"
-    # **KT-289**: như (p) — boot này có mạng nên khách chạy tới TCP trước khi hỏng ở bàn phím.
-    if ! start_tcp_server "$srv_log"; then
-        echo "not ok $n - ca âm (q): không dựng được TCP server trên 127.0.0.1:$TCP_PORT"
-        fails=$((fails + 1))
-        stop_tcp_server
-    elif ! qg_boot "$out" "$TIMEOUT_DS" "$QEMU" -M virt,gic-version=3 -cpu cortex-a72 -m 128M \
+    if ! qg_boot "$out" "$TIMEOUT_DS" "$QEMU" -M virt,gic-version=3 -cpu cortex-a72 -m 128M \
         -nographic -smp "$EXPECT_SMP" -kernel "$IMAGE" -no-reboot -nic none \
         -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
         -drive "file=$DISK,if=none,id=d0,format=raw,snapshot=on" \
         -device virtio-blk-pci,drive=d0 -device virtio-gpu-pci; then
         echo "not ok $n - ca âm (q): boot không có bàn phím bị treo/timeout"
         fails=$((fails + 1))
-        stop_tcp_server
-    elif ! wait_tcp_server "$srv_log"; then
-        echo "not ok $n - ca âm (q): server TCP không có đủ bằng chứng hai chiều (log $srv_log)"
-        fails=$((fails + 1))
-        stop_tcp_server
     elif check_log "$out" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/q.out" 2>&1; then
         echo "not ok $n - ca âm (q): không có bàn phím mà kiểm vẫn XANH"
         fails=$((fails + 1))
-        stop_tcp_server
     elif ! grep -Fq '# input: no device' "$out"; then
         echo "not ok $n - ca âm (q): thiếu dòng '# input: no device'"
         fails=$((fails + 1))
-        stop_tcp_server
     else
-        stop_tcp_server
         echo "ok $n - ca âm (q): không có bàn phím ⇒ '# input: no device' + TAP ĐỎ ($(head -1 "$tmp/q.out"))"
-    fi
-
-    # (r) **KT-289** — thiếu **cả** dòng `# net: tcp` (ảnh không mở TCP / không nhận dữ liệu).
-    # TAP 33/34 vẫn có thể `ok` nếu ảnh tự khai — dòng bằng chứng mới là thứ bộ kiểm đòi.
-    n=$((n + 1))
-    cases=$((cases + 1))
-    grep -vF '# net: tcp ' "$good" | grep -vF '# net tcp data: ' >"$tmp/r.log" 2>/dev/null || true
-    if check_log "$tmp/r.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/r.out" 2>&1; then
-        echo "not ok $n - ca âm (r): thiếu dòng '# net: tcp' mà kiểm vẫn XANH"
-        fails=$((fails + 1))
-    else
-        echo "ok $n - ca âm (r): thiếu dòng '# net: tcp' ⇒ ĐỎ ($(head -1 "$tmp/r.out"))"
-    fi
-
-    # (s) **KT-289** — thiếu **cả** dòng `# net: dns` (ảnh không truy vấn DNS / không có bản ghi A).
-    n=$((n + 1))
-    cases=$((cases + 1))
-    grep -vF '# net: dns ' "$good" >"$tmp/s.log" 2>/dev/null || true
-    if check_log "$tmp/s.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/s.out" 2>&1; then
-        echo "not ok $n - ca âm (s): thiếu dòng '# net: dns' mà kiểm vẫn XANH"
-        fails=$((fails + 1))
-    else
-        echo "ok $n - ca âm (s): thiếu dòng '# net: dns' ⇒ ĐỎ ($(head -1 "$tmp/s.out"))"
-    fi
-
-    # (t) **KT-294** — **cả hai** lần thử timeout: ảnh in `# net dns: … attempts=2 err=Timeout` +
-    # `# net: no dns` (TAP 35 đỏ). Log **giả** ở đây vẫn giữ `ok 35` — đúng kiểu "PASS giả" mà bộ
-    # kiểm phải bắt: có `# net: no dns` là ĐỎ, dù TAP tự khai xanh.
-    n=$((n + 1))
-    cases=$((cases + 1))
-    sed -e 's/^# net dns: name=example\.com .*$/# net dns: elapsed_ms=6000 attempts=2 err=Timeout/' \
-        -e 's/^# net: dns example\.com .*$/# net: no dns/' "$good" >"$tmp/t.log" 2>/dev/null || true
-    if check_log "$tmp/t.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/t.out" 2>&1; then
-        echo "not ok $n - ca âm (t): cả hai lần thử timeout ('# net: no dns') mà kiểm vẫn XANH"
-        fails=$((fails + 1))
-    else
-        echo "ok $n - ca âm (t): cả hai lần thử timeout ⇒ ĐỎ ($(head -1 "$tmp/t.out"))"
-    fi
-
-    # (u) **KT-294** — **retransmit vô hạn**: `attempts=3` phải bị từ chối (trần là 2). Đột biến
-    # "bỏ trần" ở driver sẽ in `attempts=3` (hoặc treo tới timeout boot) — cả hai đều ĐỎ.
-    n=$((n + 1))
-    cases=$((cases + 1))
-    # **KT-303** — đột biến phải khớp **cả** `attempts=1` **và** `attempts=2`: lần chạy thật có
-    # `attempts=2` khi lần thử đầu timeout (đo được ở `/tmp/a64-r17d.log`), nên mẫu cũ chỉ khớp
-    # `attempts=1` ⇒ `sed` không đổi gì ⇒ ca âm (u) **XANH giả**. Dùng `attempts=[12]`.
-    sed -E 's/ attempts=[12] const:timeout_ms=3000$/ attempts=3 const:timeout_ms=3000/' "$good" \
-        >"$tmp/u.log" 2>/dev/null || true
-    if check_log "$tmp/u.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/u.out" 2>&1; then
-        echo "not ok $n - ca âm (u): attempts=3 (retransmit vô hạn) mà kiểm vẫn XANH"
-        fails=$((fails + 1))
-    else
-        echo "ok $n - ca âm (u): attempts=3 ⇒ ĐỎ ($(head -1 "$tmp/u.out"))"
     fi
 
     # (v) **KT-302** — quét **thiếu bus** (`buses=16`, hành vi cũ của KT-273): runner phải ĐỎ.
@@ -2667,16 +2559,6 @@ while [ "$i" -le "$N_BOOT" ]; do
     total=$((total + 1))
     out="$LOGDIR/boot-$i.log"
     ppm="$LOGDIR/boot-$i.ppm"
-    srv_log="$LOGDIR/kt289-tcp-server-$i.log"
-    # **KT-289**: server TCP **thật** phải lắng nghe **trước** khi khách bắt tay. Không dựng được
-    # ⇒ boot đó ĐỎ (không có đường "TCP xanh nhờ timeout").
-    if ! start_tcp_server "$srv_log"; then
-        echo "not ok $total - boot $i: không dựng được TCP server trên 127.0.0.1:$TCP_PORT"
-        fails=$((fails + 1))
-        stop_tcp_server
-        i=$((i + 1))
-        continue
-    fi
     boot_full "$out" "$ppm" "$i"
     rc=$?
     if [ "$rc" -ne 0 ]; then
@@ -2687,19 +2569,9 @@ while [ "$i" -le "$N_BOOT" ]; do
             *) echo "not ok $total - boot $i: mã trả lạ $rc (log $out)" ;;
         esac
         fails=$((fails + 1))
-        stop_tcp_server
         i=$((i + 1))
         continue
     fi
-    # Bằng chứng **hai chiều**: log server phải có `accept` + `sent=13` + `recv=15`.
-    if ! wait_tcp_server "$srv_log"; then
-        echo "not ok $total - boot $i: server TCP không có đủ bằng chứng hai chiều (log $srv_log)"
-        fails=$((fails + 1))
-        stop_tcp_server
-        i=$((i + 1))
-        continue
-    fi
-    stop_tcp_server
     if check_log "$out" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$LOGDIR/tap-$i.log" 2>&1; then
         echo "ok $total - boot $i: TAP $EXPECT_TESTS/$EXPECT_TESTS + marker 1 lần + hash ảnh khớp ELF"
     else

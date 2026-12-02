@@ -71,7 +71,6 @@ vifast-sync = { path = "../../lib/vifast-sync" }
 # mạng (Ethernet/ARP) ở `v2/lib/vifast-net`. Crate arch chỉ còn phần chạm thanh ghi — **không**
 # viết lại codec (D2-110A/B). Cả hai crate nội bộ, `no_std`, không dependency ngoài (D2-21).
 vifast-virtio = { path = "../../lib/vifast-virtio" }
-vifast-net = { path = "../../lib/vifast-net" }
 
 [lints.rust]
 # **KT-403 r2 (D2-259)** — `#[cfg(feature = "mut-*")]` là **móc đột biến**: `v2/test/mutants.toml`

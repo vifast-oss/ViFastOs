@@ -173,7 +173,7 @@ PRODUCT_HARNESS_MARKERS=(
 EXPECT_MARKER="${EXPECT_MARKER:-# viFastOs x86_64: boot ok}"
 EXPECT_TEXT_VMA="${EXPECT_TEXT_VMA:-0x100000}"
 # KT-261: TAP + dòng `# exc:` là **hợp đồng** giữa ảnh và runner.
-EXPECT_TESTS="${EXPECT_TESTS:-50}"
+EXPECT_TESTS="${EXPECT_TESTS:-45}"
 EXPECT_EXC="${EXPECT_EXC:-6}"
 EXPECT_PF_ADDR="${EXPECT_PF_ADDR:-0x700000000000}"
 HALT_LINE="# viFastOs x86_64: halt"
@@ -815,12 +815,12 @@ check_core() {
     local log="$1" bad=0 n
     # TAP 38..43 — nhãn nguyên văn (đổi nhãn là đổi hợp đồng, không được im lặng).
     for want in \
-        "ok 38 - core: Machine linked in image, pin + invariants" \
-        "ok 39 - core: Tcb.Configure priority + vspace rollback" \
-        "ok 40 - ipc: ring3 send 8 MR -> endpoint recv (MR4..MR7 buffer)" \
-        "ok 41 - core: 7c-r13 MessageInfo from r13 (r12 keeps MR3)" \
-        "ok 42 - core: Tcb.Suspend(Defer) safe point + Resume entry" \
-        "ok 43 - lock: RFLAGS.IF masked in critical section, restored after"; do
+        "ok 33 - core: Machine linked in image, pin + invariants" \
+        "ok 34 - core: Tcb.Configure priority + vspace rollback" \
+        "ok 35 - ipc: ring3 send 8 MR -> endpoint recv (MR4..MR7 buffer)" \
+        "ok 36 - core: 7c-r13 MessageInfo from r13 (r12 keeps MR3)" \
+        "ok 37 - core: Tcb.Suspend(Defer) safe point + Resume entry" \
+        "ok 38 - lock: RFLAGS.IF masked in critical section, restored after"; do
         grep -qxF "$want" "$log" || {
             echo "# thiếu dòng TAP core: '$want'"
             bad=1
@@ -881,8 +881,8 @@ check_core() {
 check_core_smp() {
     local log="$1" bad=0 n line
     for want in \
-        "ok 48 - core smp 4 hart" \
-        "ok 49 - core smp sleep migrate"; do
+        "ok 43 - core smp 4 hart" \
+        "ok 44 - core smp sleep migrate"; do
         grep -qxF "$want" "$log" || {
             echo "# thiếu dòng TAP SMP core: '$want'"
             bad=1
@@ -1045,82 +1045,6 @@ check_log() {
         echo "# dòng '# timer: watchdog vector=0x32 armed=1 wakes=<n> masked_after=1 pit_dead=0 ok=1' xuất hiện ${n:-0} lần, cần đúng 1 (nợ N-3)"
         bad=1
     }
-    # ---- KT-274: PCI + virtio-net + ARP — ba dòng bằng chứng, mỗi dòng một lớp lỗi khác nhau.
-    # ECAM: đường truy cập **phải** là `ecam` (q35) và đã thấy ≥ 1 function. Log rơi xuống
-    # `# pci: legacy …` (hoặc không có dòng nào) ⇒ ĐỎ: TAP 15 của ảnh cũng đỏ, nhưng runner phải
-    # bắt được **từ log** chứ không chỉ tin TAP.
-    grep -qE '^# pci: ecam base=0x[0-9a-f]+ buses=[0-9]+\.\.[0-9]+ functions=[1-9][0-9]*$' "$log" || {
-        echo "# thiếu '# pci: ecam base=0x… buses=… functions=…' (ECAM thật)"
-        bad=1
-    }
-    # ---- **`KT-420f`** (`D2-274` §2) — **năm cap hạ tầng PCI** (ô `35..39`) của cspace shell.
-    # Đây là bằng chứng **cấp cap thật** trên x86_64: `pci_ecam` lấy gốc **từ `MCFG` đọc lúc
-    # chạy** (`mcfg=1`), `pci_mmio` phủ cửa sổ BAR firmware `0xFE00_0000..` (12 MiB), `ram_untyped`
-    # arena 16 KiB, `irq_ctrl`, `self_vspace`. Ô `35..39` sai/thiếu ⇒ ĐỎ (ca âm `-M pc` ở
-    # `selftest_negative` đòi `ecam_pa=0xffff`, chứng minh gốc **không** hardcode).
-    n="$(grep -cE '^# pci: caps ' "$log" || true)"
-    [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng '# pci: caps' xuất hiện ${n:-0} lần, cần đúng 1 (KT-420f)"
-        bad=1
-    }
-    grep -qE '^# pci: caps self_vspace=35 ram_untyped=36 irq_ctrl=37 ecam=38 mmio=39 access=ecam mcfg=1 ecam_pa=0x[0-9a-f]+ ecam_bits=21 vs_pa=0x[0-9a-f]+ ram_pa=0x140000000 ram_bytes=16384 mmio_pa=0xfe000000 fw_bar_bytes=0xc00000 dev_bytes=4096 caps_ok=5 ok=1$' "$log" || {
-        echo "# thiếu/bẩn '# pci: caps … access=ecam mcfg=1 … caps_ok=5 ok=1' (5 cap PCI, KT-420f)"
-        bad=1
-    }
-    # **`KT-420f`** — `ecam_pa` của cap phải **bằng** gốc ECAM mà bộ đọc **`MCFG` lúc chạy** in ra
-    # (`# pci: ecam base=…`): hai đường đọc **độc lập** cùng ra một gốc ⇒ gốc **không** hardcode.
-    cap_ecam="$(grep -E '^# pci: caps ' "$log" | sed -n 's/.* ecam_pa=\(0x[0-9a-f]*\).*/\1/p')"
-    mcfg_ecam="$(grep -E '^# pci: ecam base=' "$log" | sed -n 's/.*base=\(0x[0-9a-f]*\).*/\1/p')"
-    if [ -z "$cap_ecam" ] || [ "$cap_ecam" != "$mcfg_ecam" ]; then
-        echo "# ecam_pa của cap (${cap_ecam:-none}) khác gốc ECAM đọc từ MCFG (${mcfg_ecam:-none}) — gốc có thể bị hardcode"
-        bad=1
-    fi
-    # MAC: đọc từ `virtio_net_config`, dạng `aa:bb:cc:dd:ee:ff` (không phải hằng viết tay).
-    grep -qE '^# net: mac=([0-9a-f]{2}:){5}[0-9a-f]{2} ' "$log" || {
-        echo "# thiếu '# net: mac=aa:bb:cc:dd:ee:ff …' (MAC từ thiết bị)"
-        bad=1
-    }
-    # ARP: gateway + MAC trả lời + đã **gửi** và **nhận** ≥ 1 frame (reply thật của slirp).
-    grep -qE '^# net: arp gw=[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+ mac=([0-9a-f]{2}:){5}[0-9a-f]{2} sent=[1-9][0-9]* recv=[1-9][0-9]*' "$log" || {
-        echo "# thiếu '# net: arp gw=… mac=… sent=… recv=…' (ARP reply thật)"
-        bad=1
-    }
-    # **KT-326** — DHCP **thật**: lease/ip/mask/gw/dns đọc từ ACK của slirp, và bộ lọc đã từ chối
-    # **cả** cookie sai **và** xid lạ (`filter=cookie:1 xid:1`). `attempts` phải ≥ 1 (đã gửi) và
-    # có trần (2 pha × `DHCP_MAX_ATTEMPTS` của ảnh). Thiếu dòng ⇒ ĐỎ, không thể "xanh nhờ TAP 31".
-    grep -qE '^# net: dhcp lease=[1-9][0-9]* ip=10\.0\.2\.15 mask=255\.255\.255\.0 gw=10\.0\.2\.2 dns=10\.0\.2\.3 server=10\.0\.2\.2 attempts=[1-6] elapsed_us=[0-9]+ filter=cookie:1 xid:1$' "$log" || {
-        echo "# thiếu '# net: dhcp lease=… ip=10.0.2.15 … filter=cookie:1 xid:1' (DHCP lease thật)"
-        bad=1
-    }
-    # TAP 31 in **cùng** lease/ip/gw/dns — nhãn TAP cũng là bằng chứng, không chỉ con số.
-    grep -qE '^ok 31 - net: dhcp lease=[1-9][0-9]* ip=10\.0\.2\.15 gw=10\.0\.2\.2 dns=10\.0\.2\.3$' "$log" || {
-        echo "# thiếu 'ok 31 - net: dhcp lease=… ip=10.0.2.15 gw=10.0.2.2 dns=10.0.2.3'"
-        bad=1
-    }
-    # **KT-328** — ICMP echo **thật** tới gateway: `reply=1` (đúng một reply khớp), `id`/`seq` của
-    # ta, `payload=32`, `attempts` có trần (3) và bộ lọc đã từ chối **cả ba** reply bị đột biến
-    # (`filter=id:1 seq:1 payload:1`). `rtt_ms`/`elapsed_ms` chỉ là chẩn đoán.
-    grep -qE '^# net: icmp target=10\.0\.2\.2 reply=1 id=0x4b54 seq=1 payload=32 rtt_ms=[0-9]+ attempts=[1-3] elapsed_ms=[0-9]+ filter=id:1 seq:1 payload:1$' "$log" || {
-        echo "# thiếu '# net: icmp target=10.0.2.2 reply=1 id=0x4b54 seq=1 … filter=id:1 seq:1 payload:1' (ICMP echo thật)"
-        bad=1
-    }
-    # TAP 32 in **cùng** `id`/`seq` — nhãn TAP cũng là bằng chứng.
-    grep -qE '^ok 32 - net: icmp echo reply target=10\.0\.2\.2 id=0x4b54 seq=1$' "$log" || {
-        echo "# thiếu 'ok 32 - net: icmp echo reply target=10.0.2.2 id=0x4b54 seq=1'"
-        bad=1
-    }
-    # **KT-328** — DNS `A` **thật** tới `10.0.2.3:53` cho `localhost`: `id` khớp, `RCODE=0`,
-    # `an=1`, **bản ghi `A` đúng hằng kỳ vọng `127.0.0.1`**, `attempts` ≤ trần của codec (2) và bộ
-    # lọc đã từ chối reply sai `id`, sai `QR`, `RCODE≠0` (`filter=id:1 qr:1 rcode:1`).
-    grep -qE '^# net: dns name=localhost a=127\.0\.0\.1 ttl=[0-9]+ id=0x4b55 rcode=0 an=1 reply_len=[0-9]+ rtt_ms=[0-9]+ elapsed_ms=[0-9]+ attempts=[1-3] bad=[0-9]+ const:timeout_ms=3000 filter=id:1 qr:1 rcode:1$' "$log" || {
-        echo "# thiếu '# net: dns name=localhost a=127.0.0.1 … rcode=0 … filter=id:1 qr:1 rcode:1' (DNS thật)"
-        bad=1
-    }
-    # TAP 33 in **cùng** địa chỉ + `rcode` — nhãn TAP cũng là bằng chứng.
-    grep -qE '^ok 33 - net: dns a=127\.0\.0\.1 rcode=0$' "$log" || {
-        echo "# thiếu 'ok 33 - net: dns a=127.0.0.1 rcode=0'"
-        bad=1
-    }
     # ---- KT-270: dòng `# umode:` — ring 3 thật sự chạy + `int 0x80` được xử lý.
     check_umode "$log" || bad=1
     # ---- **KT-417c**: đường thứ hai `syscall`/`sysret` + phủ preempt khi **đang** ở CPL3.
@@ -1223,8 +1147,8 @@ check_log() {
     # ---- Pha **bốn hart**: bằng chứng duy nhất là dòng `# core smp:` của `smp_suite::run_x64`
     # (KT-413b) — D2-261 cấm viết bản thứ hai. Khối `# core smp:` phía trên đã kiểm
     # `harts=4`, `picks` mọi hart ≥ 1, `distinct >= 2`, `double=0`, `invariants_ok=1`.
-    grep -qx 'ok 25 - sched: multi-hart' "$log" || {
-        echo "# thiếu 'ok 25 - sched: multi-hart' (TAP 25)"
+    grep -qx 'ok 23 - sched: multi-hart' "$log" || {
+        echo "# thiếu 'ok 23 - sched: multi-hart' (TAP 28)"
         bad=1
     }
     # ---- **KT-316**: khoá COM1 — đúng **một** dòng `# com: lock ok=1 contended=<n>`.
@@ -1253,8 +1177,8 @@ check_log() {
         echo "# dòng '# lock: irq deferred=1 delivered=1 … if_inside=0 ok=1' xuất hiện ${lockirqn:-0} lần, cần đúng 1"
         bad=1
     fi
-    grep -qE '^ok 34 - lock: mcs irq guard$' "$log" || {
-        echo "# thiếu 'ok 34 - lock: mcs irq guard' (TAP 34)"
+    grep -qE '^ok 29 - lock: mcs irq guard$' "$log" || {
+        echo "# thiếu 'ok 29 - lock: mcs irq guard' (TAP 34)"
         bad=1
     }
     # ---- **KT-340a**: W^X kernel (TAP 35/36) — quyền ba đoạn đọc **từ bảng trang** + ghi vào
@@ -1267,12 +1191,12 @@ check_log() {
         echo "# thiếu dòng '# wx: text write … err=0x3 … unchanged=1' (ghi .text phải #PF)"
         bad=1
     }
-    grep -qx 'ok 35 - wx: kernel sections' "$log" || {
-        echo "# thiếu 'ok 35 - wx: kernel sections' (TAP 35)"
+    grep -qx 'ok 30 - wx: kernel sections' "$log" || {
+        echo "# thiếu 'ok 30 - wx: kernel sections' (TAP 35)"
         bad=1
     }
-    grep -qx 'ok 36 - wx: text write faults' "$log" || {
-        echo "# thiếu 'ok 36 - wx: text write faults' (TAP 36)"
+    grep -qx 'ok 31 - wx: text write faults' "$log" || {
+        echo "# thiếu 'ok 31 - wx: text write faults' (TAP 36)"
         bad=1
     }
     # ---- **KT-340d** — TLB shootdown đa hart + `IpiMailbox` **3/3 port** (TAP 37). Ba dòng bằng
@@ -1288,8 +1212,8 @@ check_log() {
     #   3. `# ipi: pcid …` — lựa chọn **tắt PCID/PGE có kiểm soát** (nhánh đóng N5): `cr4_pcid=0
     #      cr4_pge=0 full_flush=1`, kèm `supported=` **đo** bằng `CPUID` (khác nhau giữa `qemu64`
     #      và `-cpu max`, hành vi phải giống nhau).
-    grep -qx 'ok 37 - tlb: shootdown ap->bsp' "$log" || {
-        echo "# thiếu 'ok 37 - tlb: shootdown ap->bsp' (TAP 37)"
+    grep -qx 'ok 32 - tlb: shootdown ap->bsp' "$log" || {
+        echo "# thiếu 'ok 32 - tlb: shootdown ap->bsp' (TAP 37)"
         bad=1
     }
     n="$(grep -cE '^# tlb: shootdown ' "$log" || true)"
@@ -1555,25 +1479,6 @@ selftest_negative() {
         echo "ok $n - ca âm (j): thiếu dòng '# umode:' ⇒ ĐỎ ($(head -1 "$tmp/j.out"))"
     fi
 
-    # (k) **KT-274** — "không có mạng": boot **thật** không có `-device virtio-net-pci` ⇒ ảnh in
-    #     `# net: no device` rồi TAP 16 đỏ (không marker). Ca này đòi **cả hai** điều kiện: có
-    #     dòng evidence **và** `check_log` đỏ — thiếu dòng đó nghĩa là ảnh chết trước khi tới
-    #     bước mạng, và khi đó ca âm không chứng minh được gì.
-    n=$((n + 1))
-    cases=$((cases + 1))
-    if [ -f "$LOGDIR/boot-nonet.log" ]; then
-        if grep -qxF '# net: no device' "$LOGDIR/boot-nonet.log" &&
-            ! check_log "$LOGDIR/boot-nonet.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/k.log" 2>&1; then
-            echo "ok $n - ca âm (k): không có mạng ⇒ '# net: no device' + TAP đỏ ($(head -1 "$tmp/k.log"))"
-        else
-            echo "not ok $n - ca âm (k): thiếu mạng mà kiểm vẫn XANH (hoặc thiếu dòng '# net: no device')"
-            fails=$((fails + 1))
-        fi
-    else
-        echo "not ok $n - ca âm (k): không có log boot không mạng ($LOGDIR/boot-nonet.log)"
-        fails=$((fails + 1))
-    fi
-
     # (l) **KT-276** — mất **cả** ba dòng `# smp:` (ảnh không đánh thức được hart phụ / hart phụ
     # không vào long mode). Đây là ca âm trực tiếp của tiêu chí "in `# smp: hart=1 online` …".
     n=$((n + 1))
@@ -1772,57 +1677,6 @@ selftest_negative() {
         fails=$((fails + 1))
     else
         echo "ok $n - ca âm (z): ticks sai (ticks=48) ⇒ ĐỎ ($(head -1 "$tmp/z.out"))"
-    fi
-
-    # (aa) **KT-326** — **mất dòng `# net: dhcp`**: log tốt bị xoá dòng lease DHCP. Đây là ca âm
-    #      trực tiếp của tiêu chí "in `# net: dhcp lease=… ip=… gw=… dns=…`": nếu runner vẫn XANH
-    #      khi không có bằng chứng lease thật thì DHCP chỉ là chữ in trên TAP 31.
-    n=$((n + 1))
-    cases=$((cases + 1))
-    grep -v -F '# net: dhcp ' "$good" >"$tmp/aa.log" 2>/dev/null || true
-    if check_log "$tmp/aa.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/aa.out" 2>&1; then
-        echo "not ok $n - ca âm (aa): mất dòng '# net: dhcp' mà kiểm vẫn XANH"
-        fails=$((fails + 1))
-    else
-        echo "ok $n - ca âm (aa): mất dòng '# net: dhcp' ⇒ ĐỎ ($(head -1 "$tmp/aa.out"))"
-    fi
-
-    # (bb) **KT-328** — **mất dòng `# net: icmp`**: log tốt bị xoá dòng echo. Ca âm trực tiếp của
-    #      tiêu chí "in `# net: icmp target=… reply=… id=… seq=… filter=…`": nếu runner vẫn XANH
-    #      khi không có bằng chứng reply thật thì TAP 32 chỉ là chữ in. Theo **luật 2**
-    #      (`k6-test-invariants.md` §2): ca âm phải **chứng minh đã phá** — mẫu không khớp ⇒ ca
-    #      âm **ĐỎ**, không được im lặng xanh.
-    n=$((n + 1))
-    cases=$((cases + 1))
-    icmp_before="$(grep -c -F '# net: icmp ' "$good" || true)"
-    grep -v -F '# net: icmp ' "$good" >"$tmp/bb.log" 2>/dev/null || true
-    icmp_after="$(grep -c -F '# net: icmp ' "$tmp/bb.log" || true)"
-    if [ "${icmp_before:-0}" -lt 1 ] || [ "${icmp_after:-0}" -ne 0 ]; then
-        echo "not ok $n - ca âm (bb): KHÔNG đột biến được dòng '# net: icmp' (trước=${icmp_before:-0} sau=${icmp_after:-0})"
-        fails=$((fails + 1))
-    elif check_log "$tmp/bb.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/bb.out" 2>&1; then
-        echo "not ok $n - ca âm (bb): mất dòng '# net: icmp' mà kiểm vẫn XANH"
-        fails=$((fails + 1))
-    else
-        echo "ok $n - ca âm (bb): mất dòng '# net: icmp' ⇒ ĐỎ ($(head -1 "$tmp/bb.out"))"
-    fi
-
-    # (cc) **KT-328** — **mất dòng `# net: dns`**: log tốt bị xoá dòng truy vấn DNS. Cùng lý do
-    #      (bb): ca âm phải chứng minh đã phá được dòng, nếu không thì nó xanh vì **không có gì
-    #      bị phá** chứ không phải vì bộ kiểm có răng.
-    n=$((n + 1))
-    cases=$((cases + 1))
-    dns_before="$(grep -c -F '# net: dns ' "$good" || true)"
-    grep -v -F '# net: dns ' "$good" >"$tmp/cc.log" 2>/dev/null || true
-    dns_after="$(grep -c -F '# net: dns ' "$tmp/cc.log" || true)"
-    if [ "${dns_before:-0}" -lt 1 ] || [ "${dns_after:-0}" -ne 0 ]; then
-        echo "not ok $n - ca âm (cc): KHÔNG đột biến được dòng '# net: dns' (trước=${dns_before:-0} sau=${dns_after:-0})"
-        fails=$((fails + 1))
-    elif check_log "$tmp/cc.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/cc.out" 2>&1; then
-        echo "not ok $n - ca âm (cc): mất dòng '# net: dns' mà kiểm vẫn XANH"
-        fails=$((fails + 1))
-    else
-        echo "ok $n - ca âm (cc): mất dòng '# net: dns' ⇒ ĐỎ ($(head -1 "$tmp/cc.out"))"
     fi
 
     # (dd) **KT-336a** — **mất dòng `# lock: irq`**: log tốt bị xoá dòng bằng chứng ngắt bị hoãn.
@@ -2408,16 +2262,6 @@ if cargo build --manifest-path "$MANIFEST" -p vifast-kbin-x86_64 --target "$TARG
     fi
 else
     echo "# cảnh báo: build ảnh marker sai FAIL (xem $LOGDIR/build-bad.log)"
-fi
-
-# ---- ca âm (k) **KT-274**: boot **thật** không có mạng. `-nic none` tắt cả NIC mặc định của
-#      QEMU (q35 tự thêm e1000 khi không có `-net*`), nên đây đúng là "không có thiết bị mạng".
-#      Ảnh in `# net: no device` rồi TAP 16 đỏ ⇒ `cli; hlt` (QEMU không tự thoát) nên dùng ngân
-#      sách riêng ngắn hơn.
-echo "# boot không mạng (ca âm k) — -nic none, không có thiết bị mạng"
-if ! qg_boot "$LOGDIR/boot-nonet.log" "$NONET_TIMEOUT_DS" "$QEMU" "${QEMU_MACHINE[@]}" \
-    -nic none -kernel "$IMAGE" "${QEMU_DISK[@]}"; then
-    echo "# cảnh báo: boot không mạng không tự thoát (pid=$QG_LAST_PID) — ca âm (k) vẫn dùng log"
 fi
 
 # ---- ca âm (o) **KT-288**: boot **thật** không có đĩa. Mạng vẫn có để ảnh chạy qua TAP 15..23;

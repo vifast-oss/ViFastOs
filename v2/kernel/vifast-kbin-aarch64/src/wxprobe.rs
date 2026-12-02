@@ -270,7 +270,7 @@ pub fn run(console: &mut Console, blk_ok: bool) -> bool {
         data_rw as u8,
         data_in_rw_region as u8,
     );
-    if !tap(console, 26, "wx: text RX (write faults), data RW", wx_ok) {
+    if !tap(console, 22, "wx: text RX (write faults), data RW", wx_ok) {
         all_ok = false;
     }
 
@@ -294,7 +294,7 @@ pub fn run(console: &mut Console, blk_ok: bool) -> bool {
     );
     if !tap(
         console,
-        27,
+        23,
         "dma: cache maintenance before/after DMA",
         dma_ok,
     ) {

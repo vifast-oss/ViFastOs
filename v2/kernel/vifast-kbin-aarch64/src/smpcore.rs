@@ -28,7 +28,7 @@ use vifast_plat_aarch64::{asm, core_bridge, debug_halt, pl011};
 use crate::Console;
 
 /// Số TAP đầu của bộ ca SMP trên ảnh `aarch64` (36..41 core, 42..44 k5, 45..46 shell).
-pub const FIRST_TAP: u32 = 47;
+pub const FIRST_TAP: u32 = 40;
 
 /// Nền tảng **hẹp** cho bộ ca SMP — xem đầu tệp.
 pub struct SmpPlat;

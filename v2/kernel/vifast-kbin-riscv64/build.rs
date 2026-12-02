@@ -47,7 +47,6 @@ const WATCH: &[&str] = &[
     "init/init_user.S",
     "../../user/programs/shell_cmds.rs",
     "../../user/programs/shell_fs.rs",
-    "../../user/programs/shell_net.rs",
     "init/inv_user.S",
     "init/pager_common.rs",
     "init/pager_client_common.rs",
@@ -75,6 +74,27 @@ const WATCH: &[&str] = &[
     // (`#[no_mangle]` phát qua macro của crate khác — xem đầu `irq_mmio_entry.rs`) đi kèm.
     "../../user/programs/irq_mmio.rs",
     "../../user/programs/irq_mmio_entry.rs",
+    // **`KT-421c`** — `netsrv_qemu.elf` (driver `virtio-net` + ngăn xếp + `socket.vidl` U-mode).
+    "../../user/programs/netsrv_qemu.rs",
+    "../../user/netsrv/src/lib.rs",
+    "../../user/netsrv/src/dev.rs",
+    "../../user/netsrv/src/stack.rs",
+    "../../user/netsrv/src/socket.rs",
+    "../../user/netsrv/src/ns.rs",
+    "../../user/pcidrv/lib.rs",
+    "../../user/pcidrv/cap.rs",
+    "../../user/pcidrv/claim.rs",
+    "../../user/pcidrv/ecam.rs",
+    "../../user/pcidrv/invoke.rs",
+    "../../user/pcidrv/scan.rs",
+    "../../user/pcidrv/bar.rs",
+    "../../user/pcidrv/error.rs",
+    "../../user/virtio-u/src/lib.rs",
+    "../../user/virtio-u/src/bus.rs",
+    "../../user/virtio-u/src/open.rs",
+    "../../user/virtio-u/src/pool.rs",
+    "../../lib/vifast-net/src/lib.rs",
+    "../../lib/vifast-virtio/src/lib.rs",
     "init/init.ld",
 ];
 
@@ -203,28 +223,20 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
     user::build(&spec(dir, &init_ld, init_dir, &sets, INIT_PROGRAMS, &[]));
 
     // 2) `procsrv` + `shell` — **cùng nguồn** `v2/user/programs/` với aarch64 (D2-233 mục 3).
-    // **KT-345b** — `procsrv` là caller thứ hai của `netsrv`; chỉ ảnh có `product-net` mới biên
-    // dịch nhánh đó (ảnh test giữ **nguyên từng byte** ELF cũ). GIỮ NGUYÊN `cfg!(feature = …)`
-    // của bản trước `KT-404c`: `cfg!` trong build script **không** thấy feature của crate (feature
-    // đến bằng `CARGO_FEATURE_*`) nên nhánh này luôn rỗng; đổi sang `cargo::feature` sẽ **đổi
-    // byte** ELF `procsrv` ⇒ ngoài phạm vi task này (nợ đã ghi trong journal).
-    let procsrv_extra: &[&str] = if cfg!(feature = "product-net") {
-        &["--cfg", "product_net"]
-    } else {
-        &[]
-    };
-    // **KT-77c/KT-342** — ba năng lực **chỉ ảnh sản phẩm**: `ls`/`cat`/`write` (FS của kernel),
-    // `ping <ip>` (qua `netsrv` U-mode), `run <path>` (exec kernel-mediated). Mỗi năng lực một
-    // `--cfg` để ảnh test/ca âm "shell nhưng không FS" giữ nguyên từng byte (`help cmds=6`) và
-    // kỳ vọng của harness **không** phải sửa.
+    // **`KT-421c`** — nhánh `cfg!(feature = "product-net")` (chết: `cfg!` của build script không
+    // thấy `CARGO_FEATURE_*`) đã **xoá** cùng đường `netsrv` cũ của kernel; `procsrv` không còn
+    // đường `ping` nên ELF của nó trở về đúng bộ shim ABI (`D2-271` mục 3).
+    // **KT-77c** — hai năng lực còn lại của ảnh sản phẩm: `ls`/`cat`/`write` (FS) và `run <path>`
+    // (exec kernel-mediated). Mỗi năng lực một `--cfg` để ảnh test/ca âm giữ nguyên từng byte
+    // (`help cmds=6`) và kỳ vọng của harness **không** phải sửa. `shell_net` đã chết ở `KT-421c`
+    // (driver mạng chuyển hẳn sang `netsrv` U-mode — client `socket.vidl` thuộc `KT-424b`).
     let shell_args = cargo::cfgs(&[
         ("shell_fs", Some(cargo::feature("PRODUCT_FS"))),
-        ("shell_net", Some(cargo::feature("PRODUCT_NET"))),
         ("shell_exec", Some(cargo::feature("PRODUCT_EXEC"))),
     ]);
     let shell_args: Vec<&str> = shell_args.iter().map(String::as_str).collect();
     let shared = [
-        Program::new("procsrv.rs", "procsrv.elf", SET_SHIM).with(procsrv_extra),
+        Program::new("procsrv.rs", "procsrv.elf", SET_SHIM),
         Program::new("shell.rs", "shell.elf", SET_SHELL).with(&shell_args),
     ];
     user::build(&spec(dir, &init_ld, &programs_dir, &sets, &shared, &[]));
@@ -346,23 +358,103 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
         let irq = [Program::new("irq_mmio.rs", "irq_mmio.elf", 0).with(&rt_alloc)];
         user::build(&spec(dir, &init_ld, &programs_dir, &irq_sets, &irq, &[]));
     }
+    // **`KT-421c`** (`D2-271` mục 3) — **cutover Net**: `netsrv` chạy **driver thật ở U-mode**
+    // trên ảnh sản phẩm. Chương trình `netsrv_qemu.elf` link `vifast-netsrv` (driver + ngăn xếp
+    // `vifast-net` + server `socket.vidl`) qua `vifast-virtio-u`/`vifast-pcidrv`; kernel chỉ còn
+    // **cấp cap boot** (`proc_netsrv.rs`) + **gán BAR** (`plat-riscv64::pci`). Toàn bộ chuỗi `rlib`
+    // dựng trong **một** lượt (thứ tự = thứ tự phụ thuộc, như `Rlib` yêu cầu).
     if cargo::feature("PRODUCT_NET") {
-        // **KT-346 (gộp, lead giải xung đột)** — tệp đã dời sang `v2/user/programs/netsrv_prod.rs`
-        // (KT-346) **và** KT-345b thêm đột biến `mut-net-one-caller`; giữ **cả hai**.
-        let mut net_extra: Vec<&str> = Vec::new();
-        if cargo::feature("MUT_NET_ONE_CALLER") {
-            net_extra.push("--cfg");
-            net_extra.push("mut_net_one_caller");
-        }
-        let net_sets: [&[(&str, &Path)]; 1] = [&shim];
-        let netsrv = [Program::new("netsrv_prod.rs", "netsrv_prod.elf", 0)];
-        user::build(&spec(
+        let rt_alloc = [
+            "--cfg",
+            "rt_alloc",
+            "--check-cfg=cfg(rt_alloc)",
+            "--check-cfg=cfg(test)",
+        ];
+        let virtio_u_cfgs = [
+            "--cfg",
+            "rt_alloc",
+            "--check-cfg=cfg(rt_alloc)",
+            "--check-cfg=cfg(feature, values(\"fake\"))",
+            "--check-cfg=cfg(test)",
+        ];
+        let mmio_cfgs = [
+            "--cfg",
+            "rt_alloc",
+            "--cfg",
+            "feature=\"mmio\"",
+            "--check-cfg=cfg(rt_alloc)",
+            "--check-cfg=cfg(feature, values(\"mmio\"))",
+            "--check-cfg=cfg(test)",
+        ];
+        // **`KT-421c`** — ảnh `netsrv_qemu.elf` phải **nhỏ** để vừa **64 slot mapping** của VM
+        // (`MAX_MAPPINGS`, bất biến `Machine`): ảnh ~86 KiB = 23 trang + stack + IPC đẩy tổng
+        // mapping sống tới 60, rồi `Tcb.Exec` của shell (`run /hello.elf`) cần thêm ~13 ⇒
+        // `Obj(NotEnoughMemory)` = `# product exec: err=3`. `-C opt-level=z` + `panic=abort` +
+        // `strip` chỉ ảnh hưởng **kích thước**, không đổi ngữ nghĩa.
+        let small = [
+            "-C", "opt-level=z",
+            "-C", "codegen-units=1",
+            "-C", "panic=abort",
+        ];
+        let rt_alloc_small: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();
+        let virtio_u_small: Vec<&str> = virtio_u_cfgs.iter().chain(small.iter()).copied().collect();
+        let mmio_small: Vec<&str> = mmio_cfgs.iter().chain(small.iter()).copied().collect();
+        let empty_small: Vec<&str> = small.to_vec();
+        let net_libs = user::rlibs(
             dir,
-            &init_ld,
-            &programs_dir,
-            &net_sets,
-            &netsrv,
-            &net_extra,
-        ));
+            TARGET,
+            &[
+                Rlib::new("vifast_user_abi", "../../user/runtime/lib.rs", &[]).with(&rt_alloc_small),
+                Rlib::new("vifast_abi", "../../lib/vifast-abi/src/lib.rs", &[]).with(&empty_small),
+                Rlib::new("vifast_net", "../../lib/vifast-net/src/lib.rs", &[]).with(&empty_small),
+                Rlib::new("vifast_idl", "../../lib/vifast-idl/src/lib.rs", &[]).with(&empty_small),
+                Rlib::new("vifast_virtio", "../../lib/vifast-virtio/src/lib.rs", &[]).with(&empty_small),
+                Rlib::new(
+                    "vifast_virtio_u",
+                    "../../user/virtio-u/src/lib.rs",
+                    &[("vifast_user_abi", 0), ("vifast_virtio", 4)],
+                )
+                .with(&virtio_u_small),
+                Rlib::new(
+                    "vifast_pcidrv",
+                    "../../user/pcidrv/lib.rs",
+                    &[
+                        ("vifast_user_abi", 0),
+                        ("vifast_abi", 1),
+                        ("vifast_virtio", 4),
+                    ],
+                )
+                .with(&mmio_small),
+                Rlib::new(
+                    "vifast_netsrv",
+                    "../../user/netsrv/src/lib.rs",
+                    &[
+                        ("vifast_user_abi", 0),
+                        ("vifast_abi", 1),
+                        ("vifast_net", 2),
+                        ("vifast_idl", 3),
+                        ("vifast_virtio", 4),
+                        ("vifast_virtio_u", 5),
+                        ("vifast_pcidrv", 6),
+                    ],
+                )
+                .with(&rt_alloc_small),
+                Rlib::new("vifast_rt", "../../user/rt/lib.rs", &[("vifast_user_abi", 0)])
+                    .with(&rt_alloc_small),
+            ],
+        );
+        let net_set = [
+            ("vifast_user_abi", net_libs[0].as_path()),
+            ("vifast_abi", net_libs[1].as_path()),
+            ("vifast_net", net_libs[2].as_path()),
+            ("vifast_idl", net_libs[3].as_path()),
+            ("vifast_pcidrv", net_libs[6].as_path()),
+            ("vifast_netsrv", net_libs[7].as_path()),
+            ("vifast_rt", net_libs[8].as_path()),
+        ];
+        let net_sets: [&[(&str, &Path)]; 1] = [&net_set];
+        let net_small: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();
+        let net = [Program::new("netsrv_qemu.rs", "netsrv_qemu.elf", 0).with(&net_small)];
+        user::build(&spec(dir, &init_ld, &programs_dir, &net_sets, &net, &[]));
     }
 }

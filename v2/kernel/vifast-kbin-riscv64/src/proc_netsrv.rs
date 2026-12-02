@@ -1,0 +1,247 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! **`KT-421c`** (`D2-271` mục 3, `D2-274` R2/R4, `D2-275` Q5) — rig cap của **`netsrv` U-mode**
+//! trên ảnh **sản phẩm** riscv64: cấp đúng **năm** cap hạ tầng `BootCapLayout` v3 (ô `35..39`) +
+//! cnode/tcb/sc, rồi để `proc_rt` chạy `netsrv_qemu.elf` **một lượt**.
+//!
+//! # Đây là **toàn bộ** phần mạng còn lại của kernel
+//!
+//! `KT-421c` đã xoá `net_svc.rs` (dịch vụ `NetPing`), `proc_net.rs` cũ (mở PCI/DHCP/ARP ở S-mode)
+//! và `plat-*/src/{virtio_net,tcp}.rs`. Kernel chỉ còn **hai** việc, không phải driver:
+//!
+//! 1. [`open`] — gọi [`vifast_plat_riscv64::pci::init_for`] để **gán BAR** (firmware-less `rv`:
+//!    QEMU `virt` không có firmware nào gán BAR; đây là chính sách của **nền tảng**, không phải
+//!    driver) rồi trả `NoDevice` **sạch** khi không có NIC (boot tiếp không mạng — `KT-342a`);
+//! 2. [`build`] — dựng cspace riêng của `netsrv` với năm cap boot (self_vspace/ram_untyped/
+//!    irq_ctrl/pci_ecam/pci_mmio) + TCB/SC + endpoint request/reply nội ảnh.
+//!
+//! Mọi thứ khác (PCI ECAM/BAR, DMA, virtqueue, DHCP/ARP/ICMP/UDP/DNS/TCP, `socket.vidl`) chạy
+//! **trong** `netsrv` (`v2/user/netsrv/`, `#![forbid(unsafe_code)]`) — bằng chứng QEMU thật nằm ở
+//! `v2/test/boot/product-riscv64.sh` (dòng `# net:` do chính U-mode in).
+//!
+//! # `ram_untyped` 8 MiB căn 2 MiB (`D2-275` Q5 #1)
+//!
+//! `RAM_ARENA_BASE = 0x8110_0000` (sau arena `U2` `0x8100_0000 + 512 KiB`) và **PA nhãn = PA
+//! thật** (`RAM_PA_BASE = RAM_ARENA_BASE`) ⇒ `Frame.GetAddress` trả đúng địa chỉ RAM QEMU để
+//! thiết bị DMA vào (IOVA = PA). Trước `KT-421c` `proc_pci` dùng PA nhãn giả `0xC200_0000` (chỉ đủ
+//! cho probe **không** DMA); driver thật **bắt buộc** PA thật.
+//!
+//! `pci_mmio` là `Untyped` **Device** có PA nhãn = [`vifast_plat_riscv64::pci::BAR_ASSIGN_BASE_NET`]
+//! (leaf BAR mà [`vifast_plat_riscv64::pci::init_for`] vừa gán) ⇒ `Retype(Frame, 21)` **đầu tiên**
+//! của driver rơi đúng leaf đó (`D2-99(f)`: driver không chọn offset, watermark tuần tự).
+
+use vifast_core::{Machine, ObjId, ObjType, SlotRef};
+use vifast_plat_riscv64::pci::{self, BAR_ASSIGN_BASE_NET};
+use vifast_virtio::pci::{PciError, VirtioKind};
+
+use crate::proc_abi::{SLOT_CSPACE, TCB_SLOT_SELF};
+
+// ---------------------------------------------------------------------------------------------
+// Ô cspace **riêng** của netsrv (không thuộc `proc_abi`: app thường không thấy cap nào ở đây)
+// ---------------------------------------------------------------------------------------------
+
+/// Ô `Endpoint` request của server — client `socket.vidl` gửi vào (`NBSend`).
+pub const NETSRV_EP_REQ: usize = 9;
+/// Ô `Endpoint` reply của server — server `NBSend` kết quả về.
+pub const NETSRV_EP_REPLY: usize = 15;
+/// Ô `Endpoint` fault của netsrv (`Exit` đi hàng gửi — D2-25).
+const NETSRV_EP_FAULT: usize = 4;
+/// Ô `SchedContext` của netsrv trong cnode riêng.
+pub const NETSRV_SC_SLOT: usize = 30;
+/// Cỡ cnode của netsrv: **64 ô** như cnode gốc (đủ `0..42` cho cap boot + ô nháp Retype).
+pub const NETSRV_CNODE_SLOTS: usize = 64;
+
+/// Ô cap `VSpace` của chính netsrv (`BootCapLayout.self_vspace`).
+pub const SELF_VSPACE: usize = 35;
+/// Ô cap `Untyped` RAM 8 MiB (`BootCapLayout.ram_untyped`).
+pub const RAM_UNTYPED_SLOT: usize = 36;
+/// Ô cap `IrqControl` (`BootCapLayout.irq_ctrl`).
+pub const IRQ_CTRL_SLOT: usize = 37;
+/// Ô cap `Frame` 2 MiB ECAM (`BootCapLayout.pci_ecam`).
+pub const PCI_ECAM_SLOT: usize = 38;
+/// Ô cap `Untyped` Device leaf BAR (`BootCapLayout.pci_mmio`).
+pub const PCI_MMIO_SLOT: usize = 39;
+
+// ---------------------------------------------------------------------------------------------
+// Vùng RAM/PA của hai Untyped — **ngoài** mọi vùng đã dùng (xem đầu tệp)
+// ---------------------------------------------------------------------------------------------
+
+/// Arena **thật** của `ram_untyped` — 8 MiB trong RAM QEMU `virt`, **sau** arena `U2` của pha shell
+/// (`0x8100_0000+512 KiB`), console ring của U2 (`PROD_PA_BASE = 0x8120_0000+512 KiB`) và arena
+/// probe PCI (`0x8110_0000+64 KiB`) — đo được: đặt ở `0x8110_0000` thì Frame của ảnh netsrv rơi
+/// **vào** ring `0x8120_0000` ⇒ `Obj(AlreadyMapped)`.
+pub const RAM_ARENA_BASE: u64 = 0x8140_0000;
+/// Cỡ arena `ram_untyped`: **8 MiB** = 4 khối 2 MiB (`D2-275` Q5 #1).
+pub const RAM_ARENA_BYTES: u32 = 8 * 1024 * 1024;
+/// Cửa sổ **PA** của `ram_untyped` — **sau** arena (arena cấp PageTable, cửa sổ PA cấp Frame):
+/// hai vùng **phải rời nhau** vì engine tính `PA = pa_base + offset` cho Frame còn PageTable lấy
+/// `PA = arena_base + offset`; đặt trùng (bản đầu: cả hai `0x8140_0000`) thì bảng trang của
+/// `Frame.Map` **zero đè** root PageTable ⇒ `Obj(AlreadyMapped)`. Vùng này là RAM thật nên DMA
+/// dùng PA thật (`IOVA = PA`).
+pub const RAM_PA_BASE: u64 = 0x81C0_0000;
+
+/// Arena (byte thật) của `pci_mmio` — 4 KiB trong khoảng trống `0x8128_0000..0x8140_0000`
+/// (không bao giờ bị ghi: `Untyped` **Device** chỉ dùng để `Retype(Frame, 21)` nhãn).
+pub const DEV_ARENA_BASE: u64 = 0x8130_0000;
+/// Cỡ arena `pci_mmio` (4 KiB — `Untyped` cần **một** trang byte; `Frame` chỉ tiêu cửa sổ PA nhãn).
+pub const DEV_ARENA_BYTES: u32 = 4096;
+/// Cửa sổ **PA nhãn** của `pci_mmio` — đúng leaf BAR mà `pci::init_for(VirtioKind::Net)` gán.
+pub const DEV_PA_BASE: u64 = BAR_ASSIGN_BASE_NET;
+
+/// Lỗi mở mạng của ảnh sản phẩm — tách "không có thiết bị" khỏi "có thiết bị nhưng hỏng".
+///
+/// Cùng hợp đồng `KT-342a` (D2-249): **không** NIC ⇒ boot tiếp `# product net: no device`; có
+/// thiết bị mà gán BAR hỏng ⇒ `fail` có tên (không chạy mạng dở).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetOpenError {
+    /// Không tìm thấy thiết bị mạng ⇒ **chạy tiếp không mạng**.
+    NoDevice,
+    /// Có thiết bị nhưng `pci::init_for`/gán BAR hỏng ⇒ PANIC có tên (fail-closed).
+    Device(&'static str),
+}
+
+impl NetOpenError {
+    /// Lý do dạng chữ cho `proc_rt::fail`.
+    pub const fn reason(self) -> &'static str {
+        match self {
+            NetOpenError::NoDevice => "pci net: khong tim thay thiet bi",
+            NetOpenError::Device(why) => why,
+        }
+    }
+}
+
+/// Gán BAR cho `virtio-net` ở **S-mode** (firmware-less `rv`) — **không** mở driver, không DHCP.
+///
+/// `pci::init_for` là chính sách của **nền tảng** (giữ nguyên từ trước `KT-421c`): quét ECAM, chọn
+/// BAR, ghi địa chỉ trong cửa sổ MMIO PCI, bật command. Driver U-mode đọc lại BAR đó qua ECAM.
+pub fn open() -> Result<(), NetOpenError> {
+    match pci::init_for(VirtioKind::Net) {
+        Ok(_) => Ok(()),
+        Err(fail) if fail.error == PciError::NoDevice => Err(NetOpenError::NoDevice),
+        // Có function nhưng capability/BAR/gán địa chỉ hỏng ⇒ fail-closed, **không** coi là
+        // "máy không có mạng" (đúng tách của `KT-342a`).
+        Err(fail) => Err(NetOpenError::Device(fail.error.name())),
+    }
+}
+
+/// Kết quả dựng: TCB của netsrv mà `proc_rt` cần để chạy lượt U-mode.
+pub struct NetRig {
+    /// Object TCB của `netsrv` (để `turn`/`start_tcb`).
+    pub tcb_obj: ObjId,
+    /// Cap `Untyped` RAM 8 MiB (ô 36) — ảnh probe **dùng lại** cap này (cùng nguồn) thay vì
+    /// đốt thêm một `Untyped`: trần `MAX_UNTYPED_SLOTS` của VM chỉ **6** và boot đã dùng đủ
+    /// (core + U0/U1 + U2 + net ram/dev). Probe không chạm `ram_untyped`/`pci_mmio` khi
+    /// `found=0`, nên dùng lại là đúng nghĩa "một nguồn nhớ, hai cspace".
+    pub ram: vifast_core::CapId,
+    /// Cap `Untyped` **Device** (ô 39) có PA nhãn = [`DEV_PA_BASE`] — cũng dùng lại cho probe.
+    pub dev: vifast_core::CapId,
+    /// CNode riêng của netsrv — nguồn **copy** cap ô 36/39 cho probe (`CNode.Copy`, cùng object,
+    /// khác cspace; `put_cap` không nhận cap đã nằm trong slot nên phải `copy`).
+    pub cnode: ObjId,
+}
+
+/// Tạo **nguồn nhớ** của netsrv: `Untyped` RAM 8 MiB căn 2 MiB (`D2-275` Q5 #1).
+///
+/// Trả **cap gốc** (không đặt vào cnode nào) để `proc_rt` dùng nó làm `load_untyped` cho
+/// `load_init_slot` — ảnh `netsrv_qemu.elf` (~86 KiB text/rodata) + stack 32 KiB + IPC/PageTable
+/// không vừa arena `U0` 96 KiB (đo được: `load that bai kind=Obj(NotEnoughMemory)`). Sau khi nạp,
+/// **[`build`] đặt đúng cap này vào ô 36**, watermark còn lại là arena DMA của driver — cùng một
+/// `Untyped`, không đốt thêm khe (`MAX_UNTYPEDS` giữ nguyên).
+pub fn arena(m: &mut Machine) -> Result<vifast_core::CapId, NetOpenError> {
+    m.add_vm_untyped(RAM_ARENA_BASE, RAM_ARENA_BYTES, RAM_PA_BASE)
+        .map_err(|_| NetOpenError::Device("khong tao duoc ram_untyped netsrv"))
+}
+
+/// Dựng cspace riêng của `netsrv` + TCB/SC + năm cap boot + hai endpoint nội ảnh.
+///
+/// `root` là CNode gốc ảnh sản phẩm; `us` là cap `Untyped` core ở ô 0 (cùng nguồn byte với
+/// `proc_pci::build`); `vspace` là cap `VSpace` của chương trình do loader trả.
+pub fn build(
+    m: &mut Machine,
+    root: ObjId,
+    us: SlotRef,
+    vspace: vifast_core::CapId,
+    ram: vifast_core::CapId,
+) -> NetRig {
+    // 1) CNode riêng 64 ô — netsrv **không** dùng chung cspace với shell/procsrv (app thường
+    //    `35..39` = `0xFFFF`, đúng `D2-274` §2 ca âm).
+    let cnode = m.add_cnode(NETSRV_CNODE_SLOTS);
+    let self_cap = m.root_cap(cnode);
+    m.put_cap(cnode, SLOT_CSPACE, self_cap)
+        .expect("KT-421c: cspace self");
+
+    // 2) Năm cap hạ tầng — đúng ô/thứ tự `D2-274` §2.
+    m.put_cap(cnode, SELF_VSPACE, vspace)
+        .expect("KT-421c: cap self_vspace");
+    m.put_cap(cnode, RAM_UNTYPED_SLOT, ram)
+        .expect("KT-421c: cap ram_untyped");
+    let irq_obj = m.add_kernel_object(ObjType::IrqControl);
+    let irq_cap = m.root_cap(irq_obj);
+    m.put_cap(cnode, IRQ_CTRL_SLOT, irq_cap)
+        .expect("KT-421c: cap irq_ctrl");
+    let ecam = m
+        .add_boot_frame(pci::ECAM_BASE, 21)
+        .expect("KT-421c: add_boot_frame ECAM 2 MiB");
+    m.put_cap(cnode, PCI_ECAM_SLOT, ecam)
+        .expect("KT-421c: cap pci_ecam");
+    let dev = m
+        .add_vm_untyped(DEV_ARENA_BASE, DEV_ARENA_BYTES, DEV_PA_BASE)
+        .expect("KT-421c: add_vm_untyped pci_mmio (khe 5, leaf BAR net)");
+    m.put_cap(cnode, PCI_MMIO_SLOT, dev)
+        .expect("KT-421c: cap pci_mmio");
+
+    // 3) Hai endpoint nội ảnh: request (client `socket.vidl`) + reply. Không phải boot ABI
+    //    (`R4` chỉ canh bản sao `EP_*` cũ; đây là cặp **mới** do chính server sở hữu).
+    let ep_req = m
+        .retype(us, ObjType::Endpoint, 0, 0)
+        .expect("KT-421c: retype endpoint request");
+    m.put_cap(cnode, NETSRV_EP_REQ, ep_req)
+        .expect("KT-421c: put endpoint request");
+    let ep_reply = m
+        .retype(us, ObjType::Endpoint, 0, 0)
+        .expect("KT-421c: retype endpoint reply");
+    m.put_cap(cnode, NETSRV_EP_REPLY, ep_reply)
+        .expect("KT-421c: put endpoint reply");
+    let ep_fault = m
+        .retype(us, ObjType::Endpoint, 0, 0)
+        .expect("KT-421c: retype endpoint fault");
+    m.put_cap(cnode, NETSRV_EP_FAULT, ep_fault)
+        .expect("KT-421c: put endpoint fault");
+
+    // 4) TCB + SchedContext của netsrv — cùng nguồn byte (`us`) với procsrv/shell/probe.
+    let tcb_cap = m
+        .retype(us, ObjType::Tcb, 0, 0)
+        .expect("KT-421c: retype tcb netsrv");
+    m.put_cap(cnode, TCB_SLOT_SELF, tcb_cap)
+        .expect("KT-421c: cap tcb netsrv");
+    let sc_cap = m
+        .retype(us, ObjType::SchedContext, 0, 0)
+        .expect("KT-421c: retype sc netsrv");
+    m.put_cap(cnode, NETSRV_SC_SLOT, sc_cap)
+        .expect("KT-421c: cap sc netsrv");
+    let tcb = SlotRef::new(cnode, TCB_SLOT_SELF);
+    let tcb_obj = m.cap_obj(tcb_cap).expect("KT-421c: tcb obj netsrv");
+    m.tcb_configure(tcb, Some(SlotRef::new(cnode, SLOT_CSPACE)))
+        .expect("KT-421c: cspace netsrv");
+    m.tcb_set_fault_ep(tcb, SlotRef::new(cnode, NETSRV_EP_FAULT))
+        .expect("KT-421c: fault ep netsrv");
+    m.sched_control_configure(
+        SlotRef::new(root, crate::proc_abi::EP_CTL),
+        SlotRef::new(cnode, NETSRV_SC_SLOT),
+        1_000,
+        10_000,
+    )
+    .expect("KT-421c: SC netsrv");
+    m.set_sched_params(tcb, Some(SlotRef::new(cnode, NETSRV_SC_SLOT)))
+        .expect("KT-421c: params netsrv");
+    // Ưu tiên cao hơn shell: khi client gọi, server chạy ngay (cùng lý do `PRIO_SERVER` cũ).
+    m.tcb_set_priority(tcb, 6, 10)
+        .expect("KT-421c: priority netsrv");
+    m.start_tcb(tcb_obj).expect("KT-421c: start netsrv");
+
+    NetRig {
+        tcb_obj,
+        ram,
+        dev,
+        cnode,
+    }
+}

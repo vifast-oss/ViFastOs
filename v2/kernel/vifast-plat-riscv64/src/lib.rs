@@ -135,11 +135,10 @@ pub mod plic;
 #[cfg(feature = "ktest")]
 pub mod probe;
 pub mod smp;
-/// **KT-268** TCP client trên virtio-net (N1 phần 2) — mở/gửi/nhận/đóng một kết nối, timeout 3 s
-/// mỗi bước, retransmit tối đa 3 lần. Máy trạng thái thuần ở `vifast-net::tcp`; tệp này chỉ dựng
-/// frame + chờ segment + thi hành hành động. Chỉ ảnh test `ktest-net` (`feature = "net"`).
-#[cfg(feature = "net")]
-pub mod tcp;
+// **`KT-421c`** — `tcp.rs`/`virtio_net.rs` **đã xoá**: TCP client + driver `virtio-net` chuyển
+// hẳn sang `v2/user/netsrv/` (driver U-mode thật, `vifast-net` + `vifast-virtio-u`). Kernel chỉ
+// còn **gán BAR** qua `pci::init_for` (chính sách nền tảng) — nhãn `net` giữ để bật module PCI +
+// map leaf BAR, **không** còn driver nào trong crate arch.
 pub mod tf_store;
 pub mod timer;
 pub mod tlb;
@@ -185,11 +184,6 @@ pub mod virtio_gpu;
 /// (D2-200: chưa có người nhận bàn phím ở U-mode).
 #[cfg(feature = "input")]
 pub mod virtio_input;
-/// **KT-245** driver virtio-net (`0x1000`) — hai virtqueue rx/tx, MAC thật từ `virtio_net_config`,
-/// dùng lại `pci.rs` của KT-72 (không nhân đôi đường ECAM/BAR). Chỉ ảnh test `ktest-net`
-/// (`feature = "net"`); ảnh sản phẩm **không** bật (D2-196: chưa có net server U-mode).
-#[cfg(feature = "net")]
-pub mod virtio_net;
 
 // **KT-81**: địa chỉ nền tảng **dẫn xuất** từ bảng một nguồn
 // [`vifast_plat_common::resources::REGIONS`] — không còn hằng số viết tay thứ hai để lệch.

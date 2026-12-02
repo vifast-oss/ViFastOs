@@ -450,7 +450,7 @@ pub fn run(console: &mut Console) -> ! {
     }
     // **KT-418** — cứng hóa `SMEP`/`SMAP` + **ca âm phần cứng** (TAP 50) trên trang mã ring 3
     // vừa map `US=1` trong `VSpace` **đang hoạt động** (đúng bảng trang mà ring 3 sẽ chạy).
-    crate::sec_probe::run(console, 50, VSPACE_CODE_VA);
+    crate::sec_probe::run(console, 45, VSPACE_CODE_VA);
     // ---- **KT-418c** — arm ca cô lập **SAU** `sec_probe::run` (lỗi `-cpu max` của KT-418b).
     //
     // `sec_probe::run` gọi `exc_arm(VEC_PF, …)` cho **hai** ca âm `SMEP`/`SMAP`, mà `exc_arm` **xoá

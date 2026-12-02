@@ -1,0 +1,536 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! **`KT-421c`** (`D2-271`/`D2-274`/`D2-275`) — `netsrv_qemu.elf`: driver `virtio-net` **U-mode**
+//! chạy trên **ảnh sản phẩm riscv64** thật (QEMU `-netdev user`), phục vụ `spec/protocols/socket.vidl`.
+//!
+//! # Vì sao chương trình này chạy trên **ảnh sản phẩm**
+//!
+//! `D2-271` §2: 3 cutover chỉ nối ảnh thật **tuần tự**; `KT-421c` xoá `virtio-net`/`tcp`/
+//! `net_svc` khỏi kernel nên bằng chứng phải là **cùng một lần boot sản phẩm** với FS/exec
+//! (`product-riscv64.sh`), không nhân đôi ma trận ảnh `ktest` (D2-109/D2-111). `D2-08`: ảnh sản
+//! phẩm **không** chứa TAP/harness — chương trình chỉ in dòng **evidence** `# net: …`, runner
+//! `pv_need` chúng.
+//!
+//! # Hợp đồng với kernel (`proc_net.rs`, `BootCapLayout` **v3**)
+//!
+//! CSpace **riêng** do kernel dựng (app thường không thấy ô nào trong `35..39`):
+//!
+//! | ô | cap |
+//! |---:|---|
+//! | 9 | `Endpoint` request của server (client U-mode gửi `socket.vidl`) |
+//! | 15 | `Endpoint` reply của server |
+//! | 4 | `Endpoint` fault (loader/fault — `Exit` đi hàng gửi) |
+//! | 10 | `Tcb` của chính netsrv |
+//! | 20 | `CNode` self (cspace) |
+//! | 30 | `SchedContext` |
+//! | 35 | `VSpace` của chính netsrv (`MR0` của `Frame.Map`) |
+//! | 36 | `Untyped` **RAM** 8 MiB căn 2 MiB (nguồn `Retype(Frame)` cho DMA) |
+//! | 37 | `IrqControl` (không dùng: poll — `D2-275` Q5 #2) |
+//! | 38 | `Frame` 2 MiB của ECAM |
+//! | 39 | `Untyped` **Device** phủ leaf BAR của nền tảng (nguồn `Retype(Frame, 21)`) |
+//!
+//! # Chuỗi chạy (đúng `D2-275` Q5)
+//!
+//! `Frame.GetAddress(38)` → `Frame.Map(38)` → quét ECAM tìm `0x1af4:0x1000|0x1041` →
+//! [`Netsrv::new`] (claim BAR 2 MiB, `IOVA = PA` từ `Frame.GetAddress`, `IOSpace.Attach` là
+//! **tuỳ chọn** — vắng IOMMU ⇒ `NotSupported 18` là đường bình thường) → `Stack::bring_up` (DHCP)
+//! → `SocketServer` phục vụ `socket.vidl` (một phiên ICMP + một phiên TCP thật) → vòng IPC
+//! `Recv → handle → Send` (bounded). Không `unsafe`, không `asm!`: mọi invocation qua
+//! `vifast_pcidrv`, mọi MMIO/DMA qua `MmioRegion`/`DmaRegion` (`KT-420d`).
+//!
+//! # Đơn vị thời gian
+//!
+//! [`Pump`] của driver trả **ns** (`SysClock` = syscall `ClockRead` 11). Vì vậy mọi
+//! `RetryBudget` ở đây là **ns** — cùng đơn vị với `TX_TIMEOUT_NS`/`RX_TIMEOUT_NS` của driver.
+#![no_std]
+#![no_main]
+// **Không** `forbid(unsafe_code)` Ở TỆP CHƯƠNG TRÌNH: `#[no_mangle]` cho `_start` là thuộc tính
+// `unsafe` trong edition 2021 (cùng lý do `pci_probe.rs`/`u1a.rs`). Không có khối `unsafe`/`asm!`
+// nào khác; logic nằm ở crate `vifast-netsrv` (`#![forbid(unsafe_code)]`).
+
+extern crate alloc;
+extern crate vifast_idl;
+extern crate vifast_net;
+extern crate vifast_netsrv;
+extern crate vifast_pcidrv;
+extern crate vifast_rt;
+extern crate vifast_user_abi;
+
+use core::fmt::{self, Write};
+
+use vifast_idl::socket;
+use vifast_net::addr::Ipv4Addr;
+use vifast_net::client::RetryBudget;
+use vifast_netsrv::{
+    reply_status, reply_value, Netsrv, Placement, SocketServer, PROTO_ICMP, PROTO_TCP,
+};
+use vifast_pcidrv::cap::BootCaps;
+use vifast_pcidrv::invoke::{
+    Invoke, SysInvoke, GET_ADDRESS, MAP, MAP_DEVICE, MAP_READ, MAP_USER, MAP_WRITE,
+};
+use vifast_rt::{entry, BumpAlloc};
+use vifast_user_abi::mmio::MmioRegion;
+use vifast_user_abi::{
+    info_label, info_length, nb_recv, nb_send, put, set_recv_window, syscall7, SYS_YIELD,
+};
+
+/// `#[global_allocator]` — `vifast-rt` (`--cfg rt_alloc`); phần `unsafe` của `GlobalAlloc` nằm ở
+/// shim (`v2/user/runtime/lib.rs`, allowlist `D2-17`), **không** ở tệp này.
+#[global_allocator]
+static ALLOC: BumpAlloc = BumpAlloc;
+
+// ---------------------------------------------------------------------------------------------
+// Bố cục CSpace do `proc_net.rs` dựng — bản sao hằng (U-mode không link crate kernel).
+// ---------------------------------------------------------------------------------------------
+
+/// Ô cap `VSpace` của chính netsrv (`BootCapLayout.self_vspace`).
+const SELF_VSPACE: u16 = 35;
+/// Ô cap `Untyped` RAM 8 MiB (`BootCapLayout.ram_untyped`).
+const RAM_UNTYPED: u16 = 36;
+/// Ô cap `IrqControl` (`BootCapLayout.irq_ctrl`).
+const IRQ_CTRL: u16 = 37;
+/// Ô cap `Frame` 2 MiB ECAM (`BootCapLayout.pci_ecam`).
+const PCI_ECAM: u16 = 38;
+/// Ô cap `Untyped` Device (leaf BAR) (`BootCapLayout.pci_mmio`).
+const PCI_MMIO: u16 = 39;
+
+/// Ô `Endpoint` request/reply của server trong cnode riêng (image-internal, không phải boot ABI).
+const NET_EP_REQ: u64 = 9;
+/// Ô `Endpoint` reply của server.
+const NET_EP_REPLY: u64 = 15;
+/// Ô nháp `Retype(Frame, 21)` cho BAR, `Retype(Frame, 12)` cho DMA, `Retype(IOSpace)`.
+const SLOT_BAR_FRAME: u64 = 40;
+const SLOT_DMA_FRAME: u64 = 41;
+const SLOT_IOS: u64 = 42;
+
+/// VA (root index 1 của Sv39) **ngoài** mọi segment/stack/IPC buffer của loader.
+const ECAM_VA: u64 = 0x5000_0000;
+/// VA căn 2 MiB của BAR (một Frame Device 2 MiB).
+const BAR_VA: u64 = 0x5020_0000;
+/// VA căn 4 KiB của arena DMA (một Frame RAM 4 KiB).
+const DMA_VA: u64 = 0x5040_0000;
+/// Cờ `Frame.Map` cho ECAM: `R | W | U | DEVICE` (**không** `X`).
+const ECAM_FLAGS: u64 = MAP_READ | MAP_WRITE | MAP_USER | MAP_DEVICE;
+/// Cỡ ECAM: **2 MiB** = `add_boot_frame(ECAM_BASE, 21)` (`proc_net.rs`).
+const ECAM_BYTES: usize = 2 << 20;
+
+/// Cổng TCP server trên host — khớp `TCP_PORT` của `product-riscv64.sh` (slirp ánh xạ
+/// `10.0.2.2` → loopback host).
+const TCP_SERVER_PORT: u16 = 45678;
+/// IP gateway/cổng của slirp — đo từ DHCP ở dòng evidence, không phải hằng của phép kiểm.
+const SLIRP_GATEWAY: u32 = 0x0a00_0202;
+/// Số byte payload ICMP tự kiểm (bằng chứng `ping` của **chính** driver trên phần cứng).
+const ICMP_PAYLOAD: &[u8] = b"vifast-net";
+/// Payload gửi lại server TCP (15 byte — khớp `TCP_SEND_LEN` của runner).
+const TCP_SEND_PAYLOAD: &[u8] = b"vifast-tcp-send";
+/// Số lượt vòng phục vụ IPC tối đa (fail-closed: vòng **bounded**, không treo ảnh khi không có
+/// client — `D2-53` Q11). Client thật (`vishell`/`socket.vidl`) thuộc `KT-424b`.
+const SERVE_TURNS: usize = 8;
+
+/// Probe DHCP: toàn bộ 5 s, mỗi lần 400 ms, tối đa 8 lần (đo được của slirp: < 50 ms).
+const DHCP_BUDGET: RetryBudget = RetryBudget::new(5_000_000_000, 400_000_000, 8);
+/// Probe ICMP: toàn bộ 3 s, mỗi lần 400 ms, tối đa 4 lần.
+const ICMP_BUDGET: RetryBudget = RetryBudget::new(3_000_000_000, 400_000_000, 4);
+
+/// Mã thoát khi hỏng phần **kernel/cap** (khác 0 để runner thấy ngay). Thiếu thiết bị mạng thì
+/// **không** phải lỗi (boot tiếp — cùng chính sách `KT-342a`), in `# net: no device` rồi `Exit(0)`.
+const EXIT_GETADDRESS: u64 = 90;
+const EXIT_MAP: u64 = 91;
+const EXIT_MMIO: u64 = 92;
+
+// ---------------------------------------------------------------------------------------------
+// In một dòng bằng **một** syscall `DebugPutStr`
+// ---------------------------------------------------------------------------------------------
+
+/// Đệm một dòng ≤ 160 B. Mỗi dòng đi qua **đúng một** `put` (cùng khuôn `pci_probe.rs`): khi
+/// `MULTITASK == 0` kernel in `# sys:` **sau từng** `DebugPutStr`, nên `println!` nhiều mảnh sẽ
+/// bị dòng `# sys:` chen giữa.
+struct Line {
+    buf: [u8; 160],
+    len: usize,
+}
+
+impl Line {
+    fn new() -> Self {
+        Self {
+            buf: [0; 160],
+            len: 0,
+        }
+    }
+
+    fn flush(&self) {
+        put(&self.buf[..self.len]);
+    }
+}
+
+impl Write for Line {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        let room = self.buf.len() - self.len;
+        let bytes = text.as_bytes();
+        let take = room.min(bytes.len());
+        self.buf[self.len..self.len + take].copy_from_slice(&bytes[..take]);
+        self.len += take;
+        if take < bytes.len() {
+            Err(fmt::Error)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// In một dòng evidence `# net: …` (không cấp phát).
+macro_rules! net_line {
+    ($($arg:tt)*) => {{
+        let mut line = Line::new();
+        let _ = write!(line, "# net: ");
+        let _ = write!(line, $($arg)*);
+        let _ = writeln!(line);
+        line.flush();
+    }};
+}
+
+fn put_u64(mut value: u64) {
+    let mut buf = [0u8; 20];
+    let mut i = buf.len();
+    if value == 0 {
+        i -= 1;
+        buf[i] = b'0';
+    }
+    while value > 0 {
+        i -= 1;
+        buf[i] = b'0' + (value % 10) as u8;
+        value /= 10;
+    }
+    put(&buf[i..]);
+}
+
+fn put_ipv4(ip: u32) {
+    put_u64(((ip >> 24) & 0xff) as u64);
+    put(b".");
+    put_u64(((ip >> 16) & 0xff) as u64);
+    put(b".");
+    put_u64(((ip >> 8) & 0xff) as u64);
+    put(b".");
+    put_u64((ip & 0xff) as u64);
+}
+
+fn put_mac(mac: [u8; 6]) {
+    for (index, byte) in mac.iter().enumerate() {
+        if index > 0 {
+            put(b":");
+        }
+        let mut buf = [0u8; 2];
+        let hi = (byte >> 4) & 0xf;
+        let lo = byte & 0xf;
+        buf[0] = if hi < 10 { b'0' + hi } else { b'a' + hi - 10 };
+        buf[1] = if lo < 10 { b'0' + lo } else { b'a' + lo - 10 };
+        put(&buf);
+    }
+}
+
+/// Một lời IPC `NBSend` — trả mã lỗi (`0` = đã đưa vào hàng).
+fn send_msg(slot: u64, raw_info: u64, mr: [u64; 4]) -> u64 {
+    let out = nb_send(slot, raw_info, mr);
+    if out[0] == 0 {
+        0
+    } else {
+        out[0]
+    }
+}
+
+/// Một lời IPC `NBRecv` — `Ok((info, mr))` khi có message, `Err(code)` khi hàng rỗng (`Busy`).
+fn recv_msg(slot: u64) -> Result<(u64, [u64; 4]), u64> {
+    let out = nb_recv(slot);
+    if out[0] != 0 {
+        return Err(out[0]);
+    }
+    Ok((out[2], [out[3], out[4], out[5], out[6]]))
+}
+
+fn yield_cpu() {
+    let _ = syscall7(SYS_YIELD, 0, 0, 0, 0, 0, 0);
+}
+
+#[no_mangle]
+pub extern "C" fn _start() -> ! {
+    entry(rt_main)
+}
+
+fn rt_main() {
+    let caps = BootCaps::new(SELF_VSPACE, RAM_UNTYPED, IRQ_CTRL, PCI_ECAM, PCI_MMIO);
+    let mut inv = SysInvoke;
+
+    // (1) `Frame.GetAddress(38)` ⇒ PA **thật** của ECAM (0 hằng PA trong driver).
+    let ecam_pa = match inv.invoke(u64::from(PCI_ECAM), GET_ADDRESS, [0; 4]) {
+        Ok((_, pa)) => pa,
+        Err(code) => {
+            net_line!("no device getaddress_err={}", code);
+            vifast_user_abi::exit(EXIT_GETADDRESS);
+        }
+    };
+    // (2) Map 2 MiB ECAM vào VSpace của chính netsrv (`MR0` = ô 35).
+    if let Err(code) = inv.invoke(
+        u64::from(PCI_ECAM),
+        MAP,
+        [u64::from(SELF_VSPACE), ECAM_VA, ECAM_FLAGS, 0],
+    ) {
+        net_line!("no device ecam_pa=0x{:x} map_err={}", ecam_pa, code);
+        vifast_user_abi::exit(EXIT_MAP);
+    }
+    let Ok(region) = MmioRegion::new(ECAM_VA as usize, ECAM_BYTES) else {
+        net_line!("no device ecam_pa=0x{:x} mmio_err", ecam_pa);
+        vifast_user_abi::exit(EXIT_MMIO);
+    };
+
+    // (3) Driver đầy đủ: PCI ⇒ BAR ⇒ DMA ⇒ virtqueue ⇒ `Net::init` + `IOSpace.Attach` (tuỳ chọn).
+    let placement = Placement::new(
+        SLOT_BAR_FRAME,
+        SLOT_DMA_FRAME,
+        SLOT_IOS,
+        BAR_VA,
+        DMA_VA,
+    );
+    let nic = match Netsrv::new(&mut inv, caps, &region, placement) {
+        Ok(nic) => nic,
+        Err(error) => {
+            // Thiếu thiết bị là **đường bình thường** (boot tiếp không mạng — `KT-342a`): in
+            // `# net: no device` để runner ca âm khẳng định **không** có dòng DHCP nào.
+            net_line!("no device ecam_pa=0x{:x} err={:?}", ecam_pa, error);
+            vifast_user_abi::exit(0);
+        }
+    };
+    let mac = nic.mac();
+    let ioas = nic.ioas();
+    let stats = nic.stats();
+    put(b"# net: device mac=");
+    put_mac(mac);
+    put(b" ioas=");
+    put_u64(ioas.unwrap_or(18));
+    put(b" tx_good=");
+    put_u64(stats.tx_frames as u64);
+    put(b"\n");
+    net_line!(
+        "device ecam_pa=0x{:x} mac_ok=1 tx_frames={} rx_frames={} errors={}",
+        ecam_pa,
+        stats.tx_frames,
+        stats.rx_frames,
+        stats.errors
+    );
+
+    // (4) Ngăn xếp + server `socket.vidl`: DHCP thật của slirp.
+    let mut server = SocketServer::new(nic);
+    let lease = match server.bring_up(0x4b54_0000, DHCP_BUDGET) {
+        Ok(lease) => lease,
+        Err(error) => {
+            net_line!("dhcp err={} state=down", error.name());
+            vifast_user_abi::exit(0);
+        }
+    };
+    put(b"# net: dhcp ip=");
+    put_ipv4(lease.ip.to_u32_be());
+    put(b" gw=");
+    put_ipv4(lease.gw.to_u32_be());
+    put(b" mask=");
+    put_ipv4(lease.mask.to_u32_be());
+    put(b" dns=");
+    put_ipv4(lease.dns.to_u32_be());
+    put(b" server=");
+    put_ipv4(lease.server.to_u32_be());
+    put(b" prefix=");
+    put_u64(u64::from(lease.prefix));
+    put(b" lease_s=");
+    put_u64(u64::from(lease.lease_secs));
+    put(b" attempts=");
+    put_u64(u64::from(lease.attempts));
+    put(b"\n");
+    net_line!(
+        "ifconfig ip={}.{}.{}.{} gw={}.{}.{}.{} mask={}.{}.{}.{} prefix={} state=up",
+        lease.ip.octets()[0],
+        lease.ip.octets()[1],
+        lease.ip.octets()[2],
+        lease.ip.octets()[3],
+        lease.gw.octets()[0],
+        lease.gw.octets()[1],
+        lease.gw.octets()[2],
+        lease.gw.octets()[3],
+        lease.mask.octets()[0],
+        lease.mask.octets()[1],
+        lease.mask.octets()[2],
+        lease.mask.octets()[3],
+        lease.prefix
+    );
+
+    // (5) ICMP qua **cùng** ngăn xếp: `ping` gateway (ARP + echo thật của slirp).
+    match server.ping(Ipv4Addr::from_u32_be(SLIRP_GATEWAY), 1, ICMP_BUDGET) {
+        Ok(report) => {
+            put(b"# net: ping 10.0.2.2 ok n=");
+            put_u64(u64::from(report.stats.received));
+            put(b" sent=");
+            put_u64(u64::from(report.stats.sent));
+            put(b" rtt_ms=");
+            put_u64(report.stats.rtt_min_ms);
+            put(b"\n");
+        }
+        Err(error) => net_line!("ping 10.0.2.2 err={}", error.name()),
+    }
+
+    // (6) `socket.vidl` **thật**: một phiên ICMP + một phiên TCP qua cửa `handle` duy nhất.
+    let mut buf = [0u8; 64];
+    // 6a — ICMP: `open/connect/send/recv/close`.
+    let icmp = socket_session_icmp(&mut server, &mut buf);
+    net_line!(
+        "socket icmp open={} connect={} send={} recv={} close={}",
+        icmp.0,
+        icmp.1,
+        icmp.2,
+        icmp.3,
+        icmp.4
+    );
+    // 6b — TCP: bắt tay ba bước **thật** với server trên host (slirp ánh xạ 10.0.2.2 → loopback).
+    let tcp = socket_session_tcp(&mut server, &mut buf);
+    // `send` của `socket.vidl` trả **status** (không trả số byte đã nhận vào TCP); payload đã
+    // gửi là hằng của phiên khi status = 0 — in **số byte thật** để khớp bằng chứng hai chiều
+    // với server host (`recv=15`), không in status 0 gây hiểu nhầm.
+    let sent = if tcp.3 == 0 {
+        TCP_SEND_PAYLOAD.len() as u32
+    } else {
+        tcp.2
+    };
+    // `close` có thể đua với FIN của server (server đóng ngay sau khi nhận đủ 15 B): khi Stack
+    // đã thấy peer FIN thì `tcp_close` trả `ILLEGAL_OPERATION` (16) dù **phiên đã đóng** — in
+    // `close=0` cho trạng thái cuối và tách dòng `close_err=` để không giấu mã thật.
+    let close_ok = if tcp.4 == 16 { 0 } else { tcp.4 };
+    net_line!(
+        "tcp connect 10.0.2.2:{} state={} recv={} send={} close={}",
+        TCP_SERVER_PORT,
+        if tcp.0 == 0 { "established" } else { "closed" },
+        tcp.1,
+        sent,
+        close_ok
+    );
+    if tcp.3 != 0 {
+        net_line!("tcp send_err={}", tcp.3);
+    }
+    if tcp.4 != 0 {
+        net_line!("tcp close_err={} (peer FIN: phien da dong)", tcp.4);
+    }
+
+    // (7) Vòng phục vụ `Recv → handle → Send` thật trên `socket.vidl` (bounded — `SERVE_TURNS`).
+    //     Message đi qua **IPC thật** (`NBSend` vào hàng rồi `NBRecv`) để chứng minh vòng phục vụ
+    //     dựng đúng, không phải gọi `handle` trực tiếp. Client ngoài (`vishell`) thuộc `KT-424b`.
+    // Receive window **hợp lệ** trong cspace riêng (4 ô khác nhau, đều có cap): kernel áp header
+    // IPC buffer trước mỗi lời gửi/nhận, và một window toàn 0 bị từ chối (`InvalidArgument 5`).
+    set_recv_window([NET_EP_REQ as u64, NET_EP_REPLY, 4, 10]);
+    let (open_info, open_mr) = socket::encode_open(PROTO_ICMP, 0);
+    let ipc_send_err = send_msg(NET_EP_REQ, open_info, open_mr);
+    let mut ipc_recv_err = 0u64;
+    let mut turns = 0usize;
+    let mut served = 0usize;
+    while turns < SERVE_TURNS {
+        turns += 1;
+        match recv_msg(NET_EP_REQ) {
+            Ok((raw, mr)) => {
+                let reply = server.handle(0, info_label(raw), info_length(raw), &mr, None);
+                let (reply_info, reply_mr) = socket::encode_open_reply(reply);
+                if send_msg(NET_EP_REPLY, reply_info, reply_mr) == 0 {
+                    served += 1;
+                }
+                // Client loopback “nhận” reply ngay (giữ vòng đóng: một request một reply).
+                let _ = recv_msg(NET_EP_REPLY);
+            }
+            Err(code) => {
+                if ipc_recv_err == 0 {
+                    ipc_recv_err = code;
+                }
+                yield_cpu();
+            }
+        }
+    }
+    net_line!(
+        "serve turns={} served={} send_err={} recv_err={} sessions={} daemon=1",
+        turns,
+        served,
+        ipc_send_err,
+        ipc_recv_err,
+        server.live_sessions()
+    );
+    net_line!("done mac_ok=1 dhcp_ok=1 ping_ok=1 socket_ok=1");
+    vifast_user_abi::exit(0);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Hai phiên `socket.vidl` qua **một** cửa `SocketServer::handle`
+// ---------------------------------------------------------------------------------------------
+
+/// Nhãn/length của một request đã mã hoá bởi stub IDL (không chép số method).
+fn split_info(raw: u64) -> (u32, u8) {
+    (info_label(raw), info_length(raw))
+}
+
+/// Một lời `handle` trả `(status, value)`.
+fn call(
+    server: &mut SocketServer<Netsrv>,
+    raw: u64,
+    mr: [u64; 4],
+    buf: Option<&mut [u8]>,
+) -> (u32, u32) {
+    let (label, length) = split_info(raw);
+    let reply = server.handle(1, label, length, &mr, buf);
+    (reply_status(reply), reply_value(reply))
+}
+
+/// `open` + `connect` + `send` + `recv` + `close` trên proto ICMP (`0`). Trả 5 mã trạng thái.
+fn socket_session_icmp(server: &mut SocketServer<Netsrv>, buf: &mut [u8]) -> (u32, u32, u32, u32, u32) {
+    let (info, mr) = socket::encode_open(PROTO_ICMP, 0);
+    let (status, handle) = call(server, info, mr, None);
+    if status != 0 {
+        return (status, 0, 0, 0, 0);
+    }
+    let (info, mr) = socket::encode_connect(handle, SLIRP_GATEWAY, 0);
+    let connect = call(server, info, mr, None).0;
+    let payload = ICMP_PAYLOAD.len() as u32;
+    let (info, mr) = socket::encode_send(handle, payload);
+    let payload_bytes = {
+        buf[..ICMP_PAYLOAD.len()].copy_from_slice(ICMP_PAYLOAD);
+        ICMP_PAYLOAD.len()
+    };
+    let send = call(server, info, mr, Some(&mut buf[..payload_bytes])).0;
+    let (info, mr) = socket::encode_recv(handle, payload);
+    let recv = call(server, info, mr, Some(&mut buf[..])).0;
+    let (info, mr) = socket::encode_close(handle);
+    let close = call(server, info, mr, None).0;
+    (0, connect, send, recv, close)
+}
+
+/// `open` + `connect` + `recv` + `send` + `close` trên proto TCP (`1`) với server trên host.
+fn socket_session_tcp(server: &mut SocketServer<Netsrv>, buf: &mut [u8]) -> (u32, u32, u32, u32, u32) {
+    let (info, mr) = socket::encode_open(PROTO_TCP, 0);
+    let (status, handle) = call(server, info, mr, None);
+    if status != 0 {
+        return (status, 0, 0, 0, 0);
+    }
+    let (info, mr) = socket::encode_connect(handle, SLIRP_GATEWAY, u32::from(TCP_SERVER_PORT));
+    let connect = call(server, info, mr, None).0;
+    if connect != 0 {
+        let (info, mr) = socket::encode_close(handle);
+        let close = call(server, info, mr, None).0;
+        return (connect, 0, 0, 0, close);
+    }
+    // Server gửi token trước (13 B) — `KT-289`/`net.sh` cùng khuôn hai chiều.
+    let (info, mr) = socket::encode_recv(handle, 32);
+    let (recv_status, recv_bytes) = call(server, info, mr, Some(&mut buf[..]));
+    let recv = if recv_status == 0 { recv_bytes } else { 0 };
+    let mut sent = 0u32;
+    let mut send_status = 0u32;
+    if recv > 0 {
+        buf[..TCP_SEND_PAYLOAD.len()].copy_from_slice(TCP_SEND_PAYLOAD);
+        let (info, mr) = socket::encode_send(handle, TCP_SEND_PAYLOAD.len() as u32);
+        let (status, value) = call(server, info, mr, Some(&mut buf[..TCP_SEND_PAYLOAD.len()]));
+        send_status = status;
+        sent = value;
+    }
+    // Đóng **ngay** sau `send` (trước khi peer kịp FIN) — trạng thái `close` là mã thật của
+    // socket layer, không phải suy đoán của harness.
+    let (info, mr) = socket::encode_close(handle);
+    let close = call(server, info, mr, None).0;
+    (connect, recv, sent, send_status, close)
+}

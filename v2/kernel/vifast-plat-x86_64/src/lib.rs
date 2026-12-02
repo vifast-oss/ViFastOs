@@ -92,7 +92,6 @@ pub mod ipi;
 pub mod irq;
 pub mod irq_lock;
 pub mod mmu;
-pub mod net_client;
 pub mod pci;
 /// **KT-413b** — cấp PCID riêng cho `VSpace` + bật `CR4.PCIDE` khi CPU hỗ trợ (mặc định tắt).
 pub mod pcid;
@@ -113,7 +112,6 @@ pub mod umode;
 pub mod userload;
 pub mod virtio_blk;
 pub mod virtio_gpu;
-pub mod virtio_net;
 /// **KT-340b** — `VSpace` **động** cho tác vụ ring 3 (kernel/MMIO chia sẻ, cây user riêng).
 pub mod vspace;
 /// **KT-340a** — W^X ảnh kernel x86_64 (tách `.text` RX / `.rodata` R / `.data` RW NX).

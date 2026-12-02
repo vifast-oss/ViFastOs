@@ -144,16 +144,9 @@ mod ktest_exec;
 #[path = "ktest_ipc.rs"]
 mod ktest_ipc;
 
-#[cfg(feature = "suite-net")]
-#[path = "ktest_net.rs"]
-mod ktest_net;
-
-#[cfg(feature = "suite-netsrv")]
-#[path = "ktest_netsrv.rs"]
-mod ktest_netsrv;
-#[cfg(feature = "suite-netsrv")]
-#[path = "net_svc.rs"]
-mod net_svc;
+// **`KT-421c`** — hai suite mạng `ktest-net`/`ktest-netsrv` **đã xoá** cùng driver
+// `virtio-net`/`net_svc` của kernel (mạng chuyển hẳn sang `netsrv` U-mode; bằng chứng ở
+// `product-riscv64.sh` dòng `# net:`).
 
 #[cfg(feature = "suite-input")]
 #[path = "ktest_input.rs"]
@@ -178,8 +171,6 @@ const _: () = {
         + cfg!(feature = "suite-con") as u8
         + cfg!(feature = "suite-exec") as u8
         + cfg!(feature = "suite-ipc") as u8
-        + cfg!(feature = "suite-net") as u8
-        + cfg!(feature = "suite-netsrv") as u8
         + cfg!(feature = "suite-input") as u8
         + cfg!(feature = "suite-gpu") as u8
         + cfg!(feature = "suite-pager") as u8
@@ -251,14 +242,6 @@ pub extern "C" fn rust_main() -> ! {
     #[cfg(feature = "suite-ipc")]
     {
         ktest_ipc::run()
-    }
-    #[cfg(feature = "suite-net")]
-    {
-        ktest_net::run()
-    }
-    #[cfg(feature = "suite-netsrv")]
-    {
-        ktest_netsrv::run()
     }
     #[cfg(feature = "suite-input")]
     {

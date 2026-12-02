@@ -29,7 +29,6 @@ ktest = [
     "dep:vifast-plat-common",
     "dep:vifast-abi",
     "dep:vifast-virtio",
-    "dep:vifast-net",
     # **KT-338b** — `vifast-core::Machine` + `SyscallEnv` của crate arch (D2-233/D2-244). Chỉ ảnh
     # kiểm: trần `.data+.bss` sản phẩm aarch64 là 65.536 B, nhỏ hơn `size_of::<Machine>()`.
     "vifast-plat-aarch64/core",
@@ -54,7 +53,6 @@ shell = [
     "dep:vifast-plat-common",
     "dep:vifast-abi",
     "dep:vifast-virtio",
-    "dep:vifast-net",
 ]
 # **KT-339a** — ảnh **sản phẩm** có shell: `product::boot` rẽ vào `pshell::boot`. Trần
 # `.data+.bss` của ảnh này là **256 KiB** (D2-250), không phải 64 KiB của ảnh tối giản.
@@ -108,7 +106,6 @@ vifast-abi = { path = "../../lib/vifast-abi", optional = true }
 # `vifast_net::addr::{Ipv4Addr, MacAddr}` (định dạng địa chỉ trong dòng evidence). Không chép lại
 # hằng/kiểu nào của hai crate này vào ảnh (cùng lý do KT-274 đã làm bên x86_64).
 vifast-virtio = { path = "../../lib/vifast-virtio", optional = true }
-vifast-net = { path = "../../lib/vifast-net", optional = true }
 # **KT-412** — bộ ca SMP dùng chung 2 arch (`vifast_ktest::smp_suite`). `optional` + bật trong
 # `ktest` ⇒ ảnh sản phẩm **không** kéo crate này (D2-08).
 vifast-ktest = { path = "../vifast-ktest", optional = true }

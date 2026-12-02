@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # **KT-342** — runner ảnh **SẢN PHẨM** riscv64 hợp nhất: **một** boot làm **đồng thời**
-# FS đọc/ghi (`ls`/`cat`/`write`), `netsrv` U-mode (`ping`: driver ICMP ở kernel `NetSvc`,
-# **reply** `netsrv`→`shell` trực tiếp U-mode→U-mode trên `EP_NET_REPLY` — KT-342b) và `exec`
+# FS đọc/ghi (`ls`/`cat`/`write`), **driver `virtio-net` chạy hoàn toàn ở U-mode** (`netsrv`:
+# DHCP/ifconfig/ping/`socket.vidl` ICMP+TCP/vòng phục vụ IPC — `KT-421c`) và `exec`
 # (`run /hello.elf`) — **không** cần `ktest` (D2-08, D2-233, D2-243, D2-250).
 #
 # # Vì sao có runner riêng (không nhét vào `run.sh`)
@@ -27,8 +27,8 @@
 #   5. **Ca âm** (chạy mặc định, không cờ):
 #      - `--negative feature-graph`: build `product-all,mut-ktest-driver` ⇒ cổng đồ thị **phải**
 #        đỏ (đột biến (i)).
-#      - `--negative no-netsrv`: build `product-all,mut-no-netsrv` ⇒ boot lên nhưng **thiếu**
-#        evidence `# netsrv:`/`# product net:` ⇒ các phép kiểm netsrv **phải** đỏ (đột biến (ii)).
+#      - `--negative no-netsrv`: build `product-all,mut-no-netsrv` ⇒ boot lên nhưng `netsrv`
+#        U-mode **không được chạy** ⇒ thiếu toàn bộ evidence `# net:` (đột biến (ii)).
 #      - `--negative no-net`: **cùng** ảnh, KHÔNG có `-netdev` ⇒ kernel PANIC có tên
 #        (`pci net: khong tim thay thiet bi`), **không** tới `# product halt:`.
 #
@@ -184,24 +184,30 @@ check_log() { # $1 = log, $2 = nhóm (product|no-netsrv)
     # **KT-347** — ELF nạp **từ FS**: kernel in `src=fs bytes=<n>` (n > 0) thay `include_bytes!`.
     pv_need "$log" "exec: ELF đọc từ FS (src=fs bytes>0)" '^# product exec: path=/hello\.elf src=fs bytes=[1-9][0-9]* '
     if [ "$group" = "product" ]; then
-        pv_need "$log" "net: netsrv U-mode chạy" '^# netsrv: ping 10\.0\.2\.2 rtt_ms=[0-9]+ err=[0-9]+ handle=[0-9]+ client=[0-9]+$'
-        pv_need "$log" "net: shell nhận reply của netsrv" '^# shell: ping 10\.0\.2\.2 rtt_ms=[0-9]+ err=0$'
-        pv_need "$log" "net: kernel ping thật (served=1 sent=1 received=1)" '^# product net: served=1 denied=0 failed=0 err=0 rtt_ms=[0-9]+ sent=1 received=1 '
-        # **KT-342b** — reply đi **trực tiếp** `netsrv`→`shell` (U-mode→U-mode): hàng `EP_NET_REPLY`
-        # của `shell` nhận **đúng một** message do `netsrv` đẩy (`direct_pushed=1`) và kernel
-        # **không** gửi hộ (`fwd=0`). Bỏ dòng này ⇒ về lại đường vòng qua `EP_REPLY` (nợ KT-342).
-        pv_need "$log" "net: reply trực tiếp U-mode→U-mode (direct_pushed=1, fwd=0)" '^# product net: .* direct_pushed=1 fwd=0$'
-        pv_need "$log" "net: netsrv tự báo NBSend trả 0" '^# netsrv: reply nb err=0$'
-        # **KT-345b** — đa caller (D2-242 6A): caller thứ hai (`procsrv`, kênh riêng) cũng nhận
-        # reply trực tiếp của `netsrv`; kernel thấy `pushed` tăng trên **cả hai** hàng reply.
-        pv_need "$log" "net: caller 2 (procsrv) nhận reply trực tiếp" '^# proc: ping 10\.0\.2\.2 rtt_ms=[0-9]+ err=0 handle=[0-9]+$'
-        pv_need "$log" "net: direct_pushed cho cả hai caller (shell + procsrv)" '^# product net: .* direct_pushed_proc=1 direct_pushed=1 fwd=0$'
-        local n_c1 n_c2
-        n_c1="$(LC_ALL=C grep -a -c '^# netsrv: ping .* client=1$' "$log" 2>/dev/null || true)"
-        n_c2="$(LC_ALL=C grep -a -c '^# netsrv: ping .* client=2$' "$log" 2>/dev/null || true)"
-        pv_item "net: hai caller đồng thời được phục vụ (client=1: ${n_c1:-0}, client=2: ${n_c2:-0})" \
-            "$([ "${n_c1:-0}" -ge 1 ] && [ "${n_c2:-0}" -ge 1 ] && echo 0 || echo 1)"
-        pv_need "$log" "net: tổng kết replies=1" '^# product halt net: replies=1 '
+        # **`KT-421c`** (`D2-271` mục 3) — toàn bộ đường mạng nay là **driver + ngăn xếp +
+        # `socket.vidl` ở U-mode** (`netsrv_qemu.elf`, `vifast-netsrv`). Kernel chỉ còn **gán
+        # BAR** (`pci::init_for`, firmware-less `rv`) + **cấp 5 cap boot** (`proc_net.rs`). Mỗi
+        # dòng dưới đây do chính U-mode in (`D2-08`: ảnh sản phẩm **không** có TAP/harness).
+        pv_need "$log" "net: kernel cấp rig U-mode (5 cap + vspace)" \
+            '^# product net: u-mode rig ram_untyped=8MiB dev_pa=0x40400000 ecam=0x30000000 tcb=[0-9]+$'
+        pv_need "$log" "net: U-mode tìm thấy virtio-net + MAC thật" \
+            '^# net: device mac=([0-9a-f]{2}:){5}[0-9a-f]{2} ioas=(18|[0-9]+) tx_good=[0-9]+$'
+        pv_need "$log" "net: DHCP slirp thật (ip/gw/mask/dns/lease)" \
+            '^# net: dhcp ip=10\.0\.2\.15 gw=10\.0\.2\.2 mask=255\.255\.255\.0 dns=10\.0\.2\.3 server=10\.0\.2\.2 prefix=24 lease_s=[0-9]+ attempts=[0-9]+$'
+        pv_need "$log" "net: ifconfig state=up" \
+            '^# net: ifconfig ip=10\.0\.2\.15 gw=10\.0\.2\.2 mask=255\.255\.255\.0 prefix=24 state=up$'
+        pv_need "$log" "net: ICMP ping gateway thật (echo của slirp)" \
+            '^# net: ping 10\.0\.2\.2 ok n=[1-9][0-9]* sent=[1-9][0-9]* rtt_ms=[0-9]+$'
+        pv_need "$log" "net: socket.vidl ICMP qua handle (5 method OK)" \
+            '^# net: socket icmp open=0 connect=0 send=0 recv=0 close=0$'
+        pv_need "$log" "net: TCP bắt tay thật tới host:45678 + hai chiều" \
+            '^# net: tcp connect 10\.0\.2\.2:45678 state=established recv=[1-9][0-9]* send=[1-9][0-9]* close=0$'
+        pv_need "$log" "net: vòng phục vụ IPC Recv→handle→Send (served≥1)" \
+            '^# net: serve turns=[0-9]+ served=[1-9][0-9]* send_err=0 recv_err=14 sessions=[1-9][0-9]* daemon=1$'
+        pv_need "$log" "net: tổng kết driver U-mode" \
+            '^# net: done mac_ok=1 dhcp_ok=1 ping_ok=1 socket_ok=1$'
+        pv_need "$log" "net: netsrv U-mode thoát sạch (Exit 0)" \
+            '^# product halt net: u-mode_exit=0 device=1 ran=1$'
     fi
     pv_need "$log" "exec: bảng ảnh + exec nguyên tử" '^# product exec: path=/hello\.elf .*check=1$'
     pv_need "$log" "exec: ảnh đích chạy thật (RUN OK)" '^RUN OK$'
@@ -331,18 +337,22 @@ ok 1 - k3 boot
 # product exec: path=/hello.elf src=fs bytes=516 check=1
 RUN OK
 # hello: run ok
-# netsrv: ping 10.0.2.2 rtt_ms=1 err=0 handle=3 client=1
-# netsrv: ping 10.0.2.2 rtt_ms=1 err=0 handle=4 client=2
-# product net: served=1 denied=0 failed=0 err=0 rtt_ms=1 sent=1 received=1 direct_pushed_proc=1 direct_pushed=1 fwd=0
 # pci: found=0 ecam=0x30000000 map=ok
-# netsrv: reply nb err=0
-# shell: ping 10.0.2.2 rtt_ms=1 err=0
-# proc: ping 10.0.2.2 rtt_ms=1 err=0 handle=5
+# product net: u-mode rig ram_untyped=8MiB dev_pa=0x40400000 ecam=0x30000000 tcb=102
+# net: device mac=52:54:00:12:34:56 ioas=18 tx_good=0
+# net: device ecam_pa=0x30000000 mac_ok=1 tx_frames=0 rx_frames=0 errors=0
+# net: dhcp ip=10.0.2.15 gw=10.0.2.2 mask=255.255.255.0 dns=10.0.2.3 server=10.0.2.2 prefix=24 lease_s=86400 attempts=2
+# net: ifconfig ip=10.0.2.15 gw=10.0.2.2 mask=255.255.255.0 prefix=24 state=up
+# net: ping 10.0.2.2 ok n=1 sent=1 rtt_ms=226
+# net: socket icmp open=0 connect=0 send=0 recv=0 close=0
+# net: tcp connect 10.0.2.2:45678 state=established recv=13 send=15 close=0
+# net: serve turns=8 served=1 send_err=0 recv_err=14 sessions=1 daemon=1
+# net: done mac_ok=1 dhcp_ok=1 ping_ok=1 socket_ok=1
 # product halt exec: execs=1
 LOG
     # Dòng `# product halt …` trong log thật còn field sau dấu cách cuối ⇒ in bằng `printf` để
     # **giữ** dấu cách đó (heredoc của một số công cụ soạn thảo cắt trailing space).
-    printf '# product halt net: replies=1 \n# product halt: shell_exit=0 \n' >>"$1"
+    printf '# product halt net: u-mode_exit=0 device=1 ran=1\n# product halt: shell_exit=0 \n' >>"$1"
 }
 
 red_selftest() {
@@ -376,15 +386,16 @@ red_selftest() {
     mk 'df-lech-kernel' 's/^# shell: df 6\/8162 block$/# shell: df 7\/8162 block/' 'fs: df 6/8162'
     mk 'loop-ro-ri' 's/^# shell: loop n=6 LOOP OK used=3\/3$/# shell: loop n=6 LOOP OK used=3\/4/' 'life: loop không rò rỉ'
     mk 'exec-src-kernel' 's/src=fs bytes=516/src=kernel bytes=516/' 'exec: ELF đọc từ FS'
-    mk 'thieu-client2' '/^# netsrv: ping .* client=2$/d' 'net: hai caller'
-    mk 'fwd-1' 's/direct_pushed_proc=1 direct_pushed=1 fwd=0/direct_pushed_proc=1 direct_pushed=1 fwd=1/' 'net: reply trực tiếp'
+    mk 'thieu-dhcp' '/^# net: dhcp /d' 'net: DHCP'
+    mk 'tcp-khong-bat-tay' 's/state=established recv=13 send=15/state=closed recv=0 send=0/' 'net: TCP bắt tay'
+    mk 'ipc-served-0' 's/served=1 send_err=0/served=0 send_err=5/' 'net: vòng phục vụ IPC'
     mk 'thieu-ok1' '/^ok 1 - k3 boot$/d' "log: đúng một 'ok 1 - k3 boot'"
     mk 'co-not-ok' 's/^# product halt exec: execs=1$/not ok 9 - gia\n# product halt exec: execs=1/' "log: không 'not ok'"
     mk 'co-panic' 's/^# product halt exec: execs=1$/PANIC: gia\n# product halt exec: execs=1/' 'log: không PANIC'
     mk 'thieu-execs' '/^# product halt exec: execs=1$/d' 'halt: execs=1'
 
     # Nhóm `no-netsrv`: cùng log nhưng **không** có đường mạng — validator nhóm đó vẫn phải xanh.
-    sed '/^# netsrv:/d; /^# product net:/d; /^# shell: ping /d; /^# proc: ping /d; /^# product halt net:/d' \
+    sed '/^# net: /d; /^# product net: u-mode rig /d; /^# product halt net:/d' \
         "$tmp/good.log" >"$tmp/no-netsrv.log"
     if check_log "$tmp/no-netsrv.log" no-netsrv; then
         _ok "dương: nhóm no-netsrv (không dòng mạng) ⇒ XANH"
@@ -736,9 +747,8 @@ boot_and_feed() { # $1 = log, $2 = 1 nếu bật netdev, $3 = lệnh exec cuối
         # Sau ba ca âm, chạy ảnh tốt để chứng minh shell **còn sống** và halt sạch.
         send_wait 'run /hello.elf' '^# product exec: path=/hello\.elf ' || rc=1
     else
-        if [ "$with_net" = 1 ]; then
-            send_wait 'ping 10.0.2.2' '^# shell: ping 10\.0\.2\.2 rtt_ms=[0-9]+ err=0$' || rc=1
-        fi
+        # **`KT-421c`** — `netsrv` chạy **tự động** trong vòng kernel sau khi rig xong (không cần
+        # lệnh shell): bằng chứng `# net:` do chính U-mode in. Shell chỉ cần lệnh exec cuối.
         send_wait "$exec_verb $target" "^# product exec: path=${target_re} " || rc=1
     fi
     # 3) chờ ảnh tự halt (hello `Exit(0)` ⇒ `# product halt:` + QEMU rc=0), hạn cứng.
@@ -769,7 +779,9 @@ if [ "$NEG" = "no-net" ]; then
         bad "no-net: thiếu '# product net: no device'"
     fi
     if has "$log" '^PANIC'; then bad "no-net: vẫn PANIC (phải chỉ báo no device)"; else good "no-net: không PANIC"; fi
-    if has "$log" '^# netsrv:'; then bad "no-net: vẫn có '# netsrv:' (ca âm không có răng)"; else good "no-net: không có '# netsrv:' (đúng: không NIC)"; fi
+    if has "$log" '^# net: device'; then bad "no-net: vẫn có '# net: device' (ca âm không có răng)"; else good "no-net: không có '# net: device' (đúng: không NIC)"; fi
+    if has "$log" '^# net: dhcp '; then bad "no-net: vẫn DHCP khi không có NIC"; else good "no-net: không DHCP (đúng: không NIC)"; fi
+    if has "$log" '^# product halt net: u-mode_exit=-1 device=0'; then good "no-net: netsrv không nạp (device=0)"; else bad "no-net: halt net phải u-mode_exit=-1 device=0"; fi
     echo
     echo "# product-riscv64: negative=no-net checks=$CHECKS fails=$FAILS log=$log"
     [ "$FAILS" -eq 0 ] || exit 1
@@ -799,16 +811,118 @@ if [ "$SCENARIO" = "common" ]; then
     exit 0
 fi
 
+# ---------------------------------------------------------------- TCP server trên host
+# **`KT-421c`** — phiên TCP của `netsrv` là **bắt tay ba bước thật** với server trên host; slirp
+# ánh xạ `10.0.2.2` → loopback. Server ghi mốc `listen`/`accept`/`sent`/`recv` để bằng chứng
+# **hai chiều** (không chỉ tin log của khách). Cùng khuôn `net.sh` của KT-268 (đã xoá cùng
+# `ktest-net`), giữ ở đây vì `KT-421c` chuyển bằng chứng mạng sang ảnh sản phẩm.
+TCP_PORT=45678
+TCP_TOKEN="vifast-tcp-ok"
+TCP_SEND_LEN=15
+TCP_SERVER_PID=""
+write_tcp_server() {
+    cat >"$LOGDIR/kt421c-tcp-server.py" <<'PY'
+import socket, sys
+
+port = int(sys.argv[1])
+token = sys.argv[2].encode()
+log = sys.argv[3]
+
+
+def note(line):
+    with open(log, "a") as handle:
+        handle.write(line + "\n")
+
+
+srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+try:
+    srv.bind(("127.0.0.1", port))
+except OSError as error:
+    note("bind_err=%s" % error)
+    sys.exit(2)
+srv.listen(1)
+note("listen port=%d" % port)
+srv.settimeout(90.0)
+try:
+    conn, addr = srv.accept()
+except socket.timeout:
+    note("accept_timeout")
+    sys.exit(3)
+note("accept peer=%s:%d" % addr)
+conn.sendall(token)
+note("sent=%d" % len(token))
+conn.settimeout(10.0)
+total = 0
+try:
+    while total < 15:
+        data = conn.recv(4096)
+        if not data:
+            break
+        total += len(data)
+except socket.timeout:
+    note("recv_timeout")
+note("recv=%d" % total)
+conn.close()
+srv.close()
+PY
+}
+start_tcp_server() {
+    local srv_log="$LOGDIR/kt421c-tcp-server.log" i
+    command -v python3 >/dev/null 2>&1 || {
+        echo "# product-riscv64: không có python3 để dựng TCP server" >&2
+        return 1
+    }
+    write_tcp_server
+    rm -f "$srv_log"
+    python3 "$LOGDIR/kt421c-tcp-server.py" "$TCP_PORT" "$TCP_TOKEN" "$srv_log" &
+    TCP_SERVER_PID=$!
+    for i in $(seq 1 50); do
+        if grep -q '^listen ' "$srv_log" 2>/dev/null; then
+            return 0
+        fi
+        if grep -q '^bind_err=' "$srv_log" 2>/dev/null; then
+            echo "# product-riscv64: TCP server không bind được 127.0.0.1:$TCP_PORT" >&2
+            cat "$srv_log" >&2
+            return 1
+        fi
+        sleep 0.1
+    done
+    echo "# product-riscv64: TCP server không lắng nghe sau 5 s" >&2
+    return 1
+}
+wait_tcp_server() {
+    local srv_log="$LOGDIR/kt421c-tcp-server.log" i
+    for i in $(seq 1 300); do
+        if grep -qE '^(recv=|accept_timeout|bind_err)' "$srv_log" 2>/dev/null; then
+            break
+        fi
+        sleep 0.1
+    done
+    if [ -n "$TCP_SERVER_PID" ]; then
+        kill "$TCP_SERVER_PID" 2>/dev/null || true
+        wait "$TCP_SERVER_PID" 2>/dev/null || true
+        TCP_SERVER_PID=""
+    fi
+    if grep -q '^accept ' "$srv_log" && grep -qx 'sent=13' "$srv_log" \
+        && grep -qx "recv=$TCP_SEND_LEN" "$srv_log"; then
+        good "net: server host xác nhận accept + sent=13 + recv=$TCP_SEND_LEN"
+    else
+        bad "net: server host thiếu bằng chứng hai chiều (accept/sent=13/recv=$TCP_SEND_LEN)"
+    fi
+}
+
 # ---------------------------------------------------------------- dương tính
 log="$LOGDIR/kt343-product.log"
+if start_tcp_server; then :; else bad "net: TCP server host không sẵn sàng"; fi
 boot_and_feed "$log" 1 run 1 || true
+wait_tcp_server
 
 if [ "$NEG" = "no-netsrv" ]; then
     # **Đột biến (ii)**: boot phải lên tới `# product halt:` nhưng **thiếu** đường netsrv.
     if has "$log" '^# product halt:'; then good "no-netsrv: boot vẫn lên (chỉ mất đường netsrv)"; else bad "no-netsrv: boot không tới halt (đỏ vì lý do SAI)"; fi
-    if has "$log" '^# netsrv:'; then bad "no-netsrv: vẫn có '# netsrv:' (đột biến không có răng)"; else good "no-netsrv: thiếu '# netsrv:'"; fi
-    if has "$log" '^# product net: served='; then bad "no-netsrv: vẫn phục vụ request (đột biến không có răng)"; else good "no-netsrv: kernel không phục vụ ping"; fi
-    if has "$log" '^# shell: ping 10\.0\.2\.2 rtt_ms='; then bad "no-netsrv: shell vẫn nhận reply (đột biến không có răng)"; else good "no-netsrv: shell không nhận reply"; fi
+    if has "$log" '^# net: '; then bad "no-netsrv: vẫn có '# net:' (đột biến không có răng)"; else good "no-netsrv: thiếu toàn bộ '# net:'"; fi
+    if has "$log" '^# product halt net: u-mode_exit=-1 device=1 ran=1'; then good "no-netsrv: netsrv nạp nhưng không chạy (u-mode_exit=-1)"; else bad "no-netsrv: halt net phải u-mode_exit=-1 ran=1"; fi
     # Các nhánh còn lại (FS + exec) vẫn phải xanh ⇒ chứng minh đột biến chỉ cắt đúng đường netsrv.
     PV_ON_OK=good
     PV_ON_BAD=bad
