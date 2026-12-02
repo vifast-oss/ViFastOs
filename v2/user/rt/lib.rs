@@ -61,6 +61,12 @@ extern crate alloc;
 /// biên/tràn/`SAFETY`/objdump; `sync_for_device`/`sync_for_cpu` dùng hàng rào `SeqCst`; cache
 /// non-coherent `a64` là **nợ `HW1`** (xem đầu `runtime/dma.rs`). Backend volatile **không** nằm
 /// trong API công khai.
+///
+/// **`KT-420g`** (`D2-275` §3) — **đường mint cho driver W9** là
+/// `DmaRegion::map_from_cap(vspace_cptr, frame_cptr, va, bytes) -> Result<(DmaRegion, u64), DmaError>`:
+/// nó tự gọi `Frame.Map` + `Frame.GetAddress` rồi mới phát token (PA do kernel trả), và **rollback**
+/// `Frame.Unmap` nếu bước sau hỏng. `DmaRegion::from_frame` **giữ cho test host** — **không** dùng
+/// làm đường phát hành của driver (nó nhận `Frame` dựng từ VA thô).
 #[cfg(rt_alloc)]
 pub use vifast_user_abi::dma::{DmaBuf, DmaError, DmaRegion};
 #[cfg(rt_alloc)]

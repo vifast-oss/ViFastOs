@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# **`KT-420g`** (`D2-275`) — adapter virtio U-mode: `MmioBus` trên `MmioRegion`, `DmaPool` trên `DmaBuf`,
-# `PciReport → Transport`, `fake::DeviceModel` cho host test. **Placeholder** do Lead đăng ký ở prep
-# commit (`D2-275` Q1) để 3 task W9 khỏi tranh `Cargo.lock`; `KT-420g` điền thân.
+# **`KT-420g`** (`D2-275` §3) — adapter virtio U-mode: `MmioBus` trên `MmioRegion`, `DmaPool` trên
+# `DmaBuf`, `PciReport → Transport`, `fake::DeviceModel` cho host test.
+#
+# Khung crate + `[workspace].members` do Lead đăng ký ở prep commit (`D2-275` Q1); `KT-420g` điền
+# thân. **Không** thêm dependency (mọi crate đã có trong `Cargo.lock` của Lead) — chỉ thêm
+# `features.fake` (module test host, không vào ảnh) và khai `cfg(rt_alloc)` cho lint.
 [package]
 name = "vifast-virtio-u"
 version.workspace = true
@@ -12,8 +15,31 @@ description = "KT-420g: adapter virtio U-mode (bus/pool/open/fake) — no_std, f
 
 [lib]
 path = "src/lib.rs"
+# Doc của crate là sơ đồ/ví dụ `text` (không chạy được trên host: cần `--cfg rt_alloc`) —
+# rustdoc không build lib thiếu cờ đó, nên tắt doctest thay vì để `cargo test` đỏ vì môi trường.
+doctest = false
+
+# `fake` — mô hình thiết bị virtio-pci cho **host test** của 3 driver W9 (`netsrv`/`blksrv`/
+# `gpusrv`): `FakeBus` + `FakeDma` + `DeviceModel` generic + hook net/blk/gpu. **Không** bật ở ảnh
+# sản phẩm ⇒ module dùng `alloc` (`Vec`) chỉ tồn tại trong build test host.
+[features]
+default = []
+fake = []
 
 [dependencies]
 vifast-virtio = { path = "../../lib/vifast-virtio" }
+# Shim ABI U-mode (`[lib] name = "vifast_user_abi"`): `MmioRegion` + `DmaBuf`/`DmaRegion`.
 vifast-urt = { path = "../runtime" }
+# **Giữ theo prep commit của Lead** (`D2-275` Q1) nhưng **không** dùng được ở đây: `vifast-rt` là
+# runtime **chương trình** (có `#[panic_handler]`) ⇒ mọi phụ thuộc vào nó làm host test của crate
+# này chết `E0152: duplicate lang item panic_impl`. Đúng ra nên bỏ ở lần merge của Lead (kèm một
+# dòng `Cargo.lock`); trong lúc đó `allow` để 0 cảnh báo — xem báo cáo `KT-420g`.
 vifast-rt = { path = "../rt" }
+
+[lints.cargo]
+unused_dependencies = "allow"
+
+# `rt_alloc` là `--cfg` do ảnh U-mode truyền (`RUSTFLAGS`), không phải feature: khai để
+# `clippy -D warnings` không báo `unexpected_cfgs` (cùng khuôn `v2/user/runtime/Cargo.toml`).
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(rt_alloc)", "cfg(test)"] }
