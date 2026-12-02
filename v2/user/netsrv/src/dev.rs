@@ -739,6 +739,12 @@ impl Netsrv {
         self.clock.fallbacks()
     }
 
+    /// Đồng hồ của driver (syscall `ClockRead`, cùng đơn vị ns) — `KT-421b` cần nó cho ngăn xếp
+    /// [`crate::stack`] (`vifast-net` nhận `Clock::now(&self)` tách khỏi `Link`).
+    pub fn now(&mut self) -> u64 {
+        self.clock.now()
+    }
+
     /// Ảnh chụp evidence cho TAP/`KT-421c`: mọi số **đọc lại từ trạng thái driver**, không hằng.
     pub fn evidence(&self) -> NetsrvEvidence {
         NetsrvEvidence {

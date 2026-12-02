@@ -55,13 +55,38 @@
 //!
 //! Dòng evidence và cách đóng gói thành dịch vụ (`socket.vidl` + `namesrv`) thuộc `KT-421b`;
 //! nối ảnh QEMU thật thuộc `KT-421c` (Lead) — **không** thuộc task này.
+//!
+//! # `KT-421b` — ba tầng phía trên driver
+//!
+//! | Module | Vai | Kiểm trên host? |
+//! |---|---|---|
+//! | [`dev`] | driver `virtio-net` p1 (`KT-421`): PCI/BAR/DMA/ring/feature | 17 ca `tests/net.rs` + 3 ca unit |
+//! | [`stack`] | ngăn xếp `vifast-net` (DHCP/ARP/ICMP/UDP/DNS/TCP) trên **một** đường frame | `tests/e2e.rs` qua rig `fake` |
+//! | [`socket`] | server **`spec/protocols/socket.vidl`** (`vifast_idl::socket`, 6 method) | `tests/e2e.rs` |
+//! | [`ns`] | client **`spec/protocols/ns.vidl`** trên cap `ns_ep = 28` (`vifast_idl::ns`) | `tests/e2e.rs` với `vifast-namesrv` thật |
+//!
+//! `KT-421c` chỉ cần đổi đường frame: cài [`stack::Pump`] cho [`dev::Netsrv`] (đã cài sẵn) và
+//! gọi [`stack::Stack::bring_up`] — **không** sửa logic mạng của `vifast-net`.
 #![no_std]
 #![forbid(unsafe_code)]
 
 pub mod dev;
+pub mod ns;
+pub mod socket;
+pub mod stack;
 
 pub use dev::{
     accept_attach, bar_region, find_net, init, own_token, read_window, recv, recv_wait, send,
     NetWindow, Netsrv, NetsrvError, NetsrvEvidence, Placement, SysClock, ARENA_BYTES,
     MAX_BAR_BYTES, NET_CLASS, NET_QUEUE_SIZE, RX_TIMEOUT_NS, TX_TIMEOUT_NS,
+};
+pub use ns::{NsClient, NsError, NsReply, NsTransport, NS_EP, NS_EP_SLOT, SERVICE_NAME};
+pub use socket::{
+    pack_reply, reply_status, reply_value, Session, SessionState, SocketServer, SocketStats,
+    MAX_SESSIONS, POLL_CLOSED, POLL_READABLE, POLL_WRITABLE, PROTO_ICMP, PROTO_TCP,
+};
+pub use stack::{
+    link_error, ClockCell, DevLink, DnsParams, IfConfig, PingReport, Pump, SockAddrPair, Stack,
+    StackError, StackStats, TcpParams, UdpParams, ARP_CACHE, DEFAULT_TX_TIMEOUT_NS,
+    ICMP_MAX_PAYLOAD,
 };
