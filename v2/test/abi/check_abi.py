@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[3]
 # **G7** — số ca **thật** của `--selftest`, chốt fail-closed: `len(cases)` lệch hằng này ⇒ ĐỎ
 # (trước đây số ca chỉ tự khai trong comment/commit, xoá 3 ca F3 vẫn in "23/23 … đúng"). Thêm/bớt
 # ca là việc **có chủ ý** ⇒ sửa hằng cùng lúc; **không** nới hằng để cổng qua.
-SELFTEST_CASES_EXPECTED = 35
+SELFTEST_CASES_EXPECTED = 37
 
 SYSCALLS = {
     0: "Call",
@@ -145,8 +145,10 @@ def _proc_const(text: str, name: str):
 
 
 # ---------------------------------------------------------------------------------------------
-# **G5 (`KT-420b`) — F3 CÓ NGUỒN**: thay danh sách `errors` **chép tay** của 2 chữ ký VM bằng
+# **G5 (`KT-420b`) — F3 CÓ NGUỒN**: thay danh sách `errors` **chép tay** của các chữ ký VM bằng
 # phép suy tập kỳ vọng **từ đường mã thật** + bảng ánh xạ ABI của chính object layer.
+# **`KT-419f`** (`D2-274` mục 1) mở cùng bảo đảm cho **bốn chữ ký IO** (`Frame.{MapIo,UnmapIo}`,
+# `IOSpace.{Attach,Flush}`) — nguồn là cầu `invoke_io.rs` + bảng IOVA `core_io.rs`.
 #
 # Nguồn (đọc bằng máy; không thấy ⇒ ĐỎ, fail-closed):
 #   1. `vifast-core/src/vm/mod.rs` — `ObjError::abi_code()` (variant → mã `[error]`, `None` = lỗi
@@ -157,9 +159,12 @@ def _proc_const(text: str, name: str):
 #      `invoke_vm::vm_abi_code()` (`RangeError`/`IllegalOperation` — mã nội bộ không có trong
 #      `errors` của 2 chữ ký VM — ⇒ `NotSupported` 18, đúng ánh xạ cũ `Corrupt ⇒ 18`). Máy kiểm
 #      **parse chính hàm ấy** (`KError::X => KError::Y.id()`), không chép tay bảng.
+#      **`KT-419f`**: cửa thứ hai `invoke_io::io_abi_code()` (danh sách trắng `allowed`, chưa có
+#      cặp `KError::X ⇒ KError::Y`; parse cùng hàm để cửa IO không bị bỏ quên nếu đổi sang match).
 #   2. Thân các hàm **thật** của đường dispatch (`G5_CODE_SLICE`): cap/tham số (`invoke_vm.rs`) →
-#      động cơ (`vm/single.rs`, `vm/single_revoke.rs`). Tập lỗi = mọi `ObjError::*`/`KError::*`
-#      trong các thân hàm ấy, chiếu qua bảng (1) + (1b).
+#      động cơ (`vm/single.rs`, `vm/single_revoke.rs`); với IO: `invoke_io.rs` (quyền/arity/BDF/
+#      chiếu mã) → `core_io.rs` (`io_attach`, `io_*_prepare/commit`, `io_space_*`). Tập lỗi = mọi
+#      `ObjError::*`/`KError::*` trong các thân hàm ấy, chiếu qua bảng (1) + (1b).
 # So **ba chiều**: spec `[method_signature."X.Y"].errors` ↔ tập suy từ mã ↔ bảng `[error]`.
 # Thêm một nhánh trả mã **chưa khai** trong spec ⇒ ĐỎ (trước G5: xanh); đổi mã trong `abi_code()`
 # mà không sửa spec ⇒ ĐỎ. Sửa/dời hàm trong lát cắt mà quên máy kiểm ⇒ ĐỎ (không bỏ im lặng).
@@ -175,6 +180,13 @@ G5_CODE_FILES = (
     "v2/kernel/vifast-core/src/vm/single.rs",
     "v2/kernel/vifast-core/src/vm/single_revoke.rs",
     "v2/kernel/vifast-core/src/invoke_vm.rs",
+    # **`KT-419f`** (`D2-274` mục 1 — G5 cho bốn chữ ký IO): cửa ABI (`invoke_io.rs`: quyền/arity/
+    # cấp `domain`/chiếu mã) + bảng IOVA (`core_io.rs`: `io_attach`, `io_*_prepare/commit`,
+    # `io_space_*`). Tên `flush` **không duy nhất** trong lá cắt (`ArchVmOps`/`IommuOps`/hàm
+    # dispatch) ⇒ lát cắt ghim **tệp** bằng hậu tố `invoke_io.rs::flush` (xem `find_fn`), không
+    # dựa vào thứ tự tệp.
+    "v2/kernel/vifast-core/src/invoke_io.rs",
+    "v2/kernel/vifast-core/src/core_io.rs",
 )
 # Lát cắt **khai báo** theo method: các hàm trên đường mã mà lỗi của chúng đi ra U-mode.
 G5_CODE_SLICE = {
@@ -187,6 +199,33 @@ G5_CODE_SLICE = {
     "PageTable.Unmap": (
         "pt_unmap", "cptr_cap",
         "vm_pt_unmap", "vm_unmap",
+    ),
+    # **`KT-419f`** (`D2-274` mục 1) — `Frame.{MapIo,UnmapIo}` + `IOSpace.{Attach,Flush}`: cùng
+    # bảo đảm F3 với hai chữ ký VM ở trên, nhưng nguồn là **cầu `invoke_io` + bảng `core_io`**.
+    # Lát cắt **hẹp có chủ ý**: chỉ hàm mà lỗi của nó thoát ra U-mode qua bốn method này
+    # (`require_iommu` cho `NotSupported` fail-closed; `cptr_obj` cho cap phụ;
+    # `io_space_index`/`io_space_slot` cho object chết/sai loại). Không khai hàm teardown
+    # (`io_teardown_*`): lỗi của chúng không đi qua đường invocation.
+    "Frame.MapIo": (
+        # cửa ABI: hook trước mọi kiểm (fail-closed) + quyền/arity + cap `IOSpace`
+        "map_io", "require_iommu", "cptr_obj",
+        # bảng IOVA: mọi phép kiểm trước hook/commit + commit sau hook
+        "io_map_prepare", "io_map_commit",
+    ),
+    "Frame.UnmapIo": (
+        "unmap_io", "require_iommu", "cptr_obj",
+        "io_unmap_prepare", "io_unmap_commit",
+    ),
+    "IOSpace.Attach": (
+        # `attach`: arity/BDF nén/`0xFFFF` ⇒ InvalidArgument → `io_attach`: 1:1 BDF (Busy) +
+        # hết slot (NotEnoughMemory)
+        "attach", "require_iommu", "io_attach", "io_space_index",
+    ),
+    "IOSpace.Flush": (
+        # `flush` có ba định nghĩa trong lá cắt ⇒ ghim **tệp** (`invoke_io.rs`) để không lấy nhầm
+        # `ArchVmOps::flush` của động cơ VM (tên trần, `vm/mod.rs` đứng trước trong danh sách tệp).
+        "invoke_io.rs::flush", "require_iommu",
+        "io_flush_prepare", "io_space_slot", "io_space_index",
     ),
 }
 # Ghi chú lát cắt: `vm_missing_tables` **không** khai ở đây — lỗi của nó không thoát nguyên trạng
@@ -261,31 +300,47 @@ def _g5_parse_abi_table(texts) -> tuple[dict, dict, str]:
         raise G5Error("không parse được `ObjError::abi_code()`/`to_abi_code_for_invoke()` trong core")
     return codes, overrides, fallback
 
-def _g5_parse_kerror_projection(texts) -> dict:
-    """Đọc phép chiếu F1 ở **cửa ABI** (`invoke_vm::vm_abi_code`) — `KError::X` ⇒ `KError::Y`.
+def _g5_parse_kerror_projection(
+    texts, names=("vm_abi_code", "io_abi_code")
+) -> dict:
+    """Đọc phép chiếu F1 ở **cửa ABI** — `KError::X` ⇒ `KError::Y` của từng cửa.
 
     `KT-417l`: động cơ trên một cây trả `KError` **thẳng**, không qua `ObjError`, nên mã nội bộ
     (`RangeError`, `IllegalOperation` — không có trong `errors` của 2 chữ ký VM) phải được chiếu
     tại cửa ABI đúng như bảng `to_abi_code_for_invoke()` cũ chiếu `Corrupt ⇒ NotSupported`.
+
+    **`KT-419f`** (`D2-274` mục 1): mở thành **danh sách** cửa — `vm_abi_code` (VM) + `io_abi_code`
+    (IOMMU). Mỗi cửa được parse **riêng** rồi hợp nhất; cùng một `KError` nguồn mà hai cửa chiếu
+    về **hai mã khác nhau** ⇒ `G5Error` (không để cửa sau ghi đè im lặng — mã lỗi ABI là không
+    gian tên toàn cục). `io_abi_code` hiện chiếu bằng **danh sách trắng** (`allowed: &[KError]`,
+    không phải `match`) nên regex dưới không khớp — vẫn parse để nếu ai đổi sang `match` thì mã
+    chiếu được tính đúng, không rơi về "đầu ra nguyên trạng".
+
     Không thấy hàm ⇒ `{}` (không chiếu gì); tên mã vẫn được tính là đầu ra ⇒ ĐỎ nếu spec thiếu
     — fail-closed, không bỏ qua.
     """
     out: dict = {}
-    for _rel, text in texts:
-        try:
-            body = _rust_fn_body(text, "vm_abi_code")
-        except G5Error:
-            continue
-        for src, dst in re.findall(
-            r"KError::([A-Z][A-Za-z0-9_]*)\s*=>\s*KError::([A-Z][A-Za-z0-9_]*)\.id\(\)", body
-        ):
-            if src != dst:
+    for name in names:
+        for _rel, text in texts:
+            try:
+                body = _rust_fn_body(text, name)
+            except G5Error:
+                continue
+            for src, dst in re.findall(
+                r"KError::([A-Z][A-Za-z0-9_]*)\s*=>\s*KError::([A-Z][A-Za-z0-9_]*)\.id\(\)", body
+            ):
+                if src == dst:
+                    continue
+                if src in out and out[src] != dst:
+                    raise G5Error(
+                        f"`{name}` chiếu KError::{src} ⇒ {dst} nhưng cửa khác chiếu ⇒ {out[src]}"
+                    )
                 out[src] = dst
     return out
 
 
 def g5_expected_errors(code_root: Path = ROOT) -> dict:
-    """Tập `errors` kỳ vọng của 2 method VM, **suy từ mã** (không chép tay)."""
+    """Tập `errors` kỳ vọng của **mọi method trong `G5_CODE_SLICE`**, suy từ mã (không chép tay)."""
     texts = []
     for rel in G5_CODE_FILES:
         path = code_root / rel
@@ -294,15 +349,27 @@ def g5_expected_errors(code_root: Path = ROOT) -> dict:
     if not texts:
         raise G5Error(f"không đọc được tệp nào trong {G5_CODE_FILES} (code_root={code_root})")
 
-    def find_fn(name: str) -> str:
-        for _rel, text in texts:
+    def find_fn(spec: str) -> str:
+        """Tìm thân hàm theo **tên**, hoặc theo `"<đuôi-tệp>::<tên>"` khi tên không duy nhất.
+
+        `KT-419f`: `flush` có **ba** định nghĩa trong `G5_CODE_FILES` (`ArchVmOps` ở `vm/mod.rs`,
+        `IommuOps` ở `core_io.rs`, hàm dispatch ở `invoke_io.rs`) — tên trần sẽ lấy nhầm hàm của
+        động cơ VM. Hậu tố tệp chỉ **thu hẹp phạm vi tìm**, không miễn kiểm: không thấy ⇒ vẫn
+        `G5Error` (fail-closed).
+        """
+        head, sep, tail = spec.partition("::")
+        rel_hint = head if sep else ""
+        name = tail if sep else head
+        for rel, text in texts:
+            if sep and not rel.endswith(rel_hint):
+                continue
             try:
                 return _rust_fn_body(text, name)
             except G5Error:
                 continue
         raise G5Error(
             "không thấy thân hàm `%s` trong %s"
-            % (name, ", ".join(rel for rel, _ in texts))
+            % (spec, ", ".join(rel for rel, _ in texts))
         )
 
     bodies = {name: find_fn(name) for names in G5_CODE_SLICE.values() for name in names}
@@ -730,6 +797,39 @@ def selftest() -> int:
         "pub fn vm_pt_map(",
         "pub fn vm_pt_map_v2(",
         "G5: không suy được tập errors từ mã",
+    )
+
+    # **`KT-419f`** (`D2-274` mục 1) — G5 phủ **bốn chữ ký IO**: ca âm đột biến **mã thật** của
+    # đường `invoke_io`/`core_io` (không phải spec) ⇒ chứng minh F3 cho `Frame.{MapIo,UnmapIo}`/
+    # `IOSpace.{Attach,Flush}` **có nguồn**, không chỉ là danh sách chép tay. Trước bản vá, bốn
+    # chữ ký này chỉ có F6 ("tập con khác rỗng") canh — thêm một nhánh trả mã lạ vẫn xanh.
+    code_case(
+        # `Busy` **giữ nguyên** ở nhánh "gọi lần hai" ⇒ chỉ ca 1:1 BDF bị đột biến: tập suy ra
+        # **thừa** `HasChildren`, đúng loại sai mà G5 phải bắt (`errors` phải ĐÚNG tập).
+        "âm G5: IOSpace.Attach trả HasChildren thay Busy khi trùng BDF ⇒ ĐỎ",
+        "v2/kernel/vifast-core/src/core_io.rs",
+        """                if e.alive() && e.bdf == bdf {
+                    return Err(KError::Busy);
+                }""",
+        """                if e.alive() && e.bdf == bdf {
+                    return Err(KError::HasChildren);
+                }""",
+        "G5: IOSpace.Attach.errors",
+    )
+    code_case(
+        # `Flush` đổi `Alignment` 6 → `Busy` 14 (nhánh căn 4 KiB của dải): spec **thiếu** một mã
+        # thật + **thừa** một mã core không trả ⇒ hai chiều đều phải ĐỎ.
+        "âm G5: IOSpace.Flush đổi Alignment→Busy trong mã ⇒ ĐỎ",
+        "v2/kernel/vifast-core/src/core_io.rs",
+        """        if iova & (IO_MIN_ALIGN - 1) != 0 || len & (IO_MIN_ALIGN - 1) != 0 {
+            return Err(KError::Alignment);
+        }
+        if len == 0 || iova.checked_add(len).is_none() {""",
+        """        if iova & (IO_MIN_ALIGN - 1) != 0 || len & (IO_MIN_ALIGN - 1) != 0 {
+            return Err(KError::Busy);
+        }
+        if len == 0 || iova.checked_add(len).is_none() {""",
+        "G5: IOSpace.Flush.errors",
     )
 
     def code_missing_case(name: str, rel: str, want: str) -> None:
