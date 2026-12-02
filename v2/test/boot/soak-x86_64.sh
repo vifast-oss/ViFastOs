@@ -19,12 +19,14 @@
 #   - D2-08: ảnh sản phẩm KHÔNG chứa chuỗi `ktest` (kiểm trước khi soak, như `run.sh`).
 #
 # Bất biến của MỖI boot (fail-closed, không nới):
-#   1. đúng 1 `TAP version 13`; đúng 1 `1..36`; đúng **36** dòng `ok N - `, đủ số 1..36,
+#   1. đúng 1 `TAP version 13`; đúng 1 `1..45`; đúng **45** dòng `ok N - `, đủ số 1..45,
 #      **không** dòng `not ok` nào (KT-261 7 ca exception + KT-266 4 ca APIC/timer + KT-270 3 ca
 #      U-mode + KT-274 3 ca PCI/net + KT-278 4 ca SMP + KT-286 2 ca preemption + KT-304 1 ca tác
 #      vụ ring 3 + KT-310 1 ca **nhiều hart** + KT-288 2 ca virtio-blk + KT-316 1 ca khoá COM1 +
 #      KT-318 2 ca scheduler (priority tĩnh + sleep/wake) + **KT-326 1 ca DHCP** +
-#      **KT-328 2 ca mạng (ICMP + DNS)** + **KT-336a 1 ca khoá MCS bọc IRQ** = 34);
+#      **KT-328 2 ca mạng (ICMP + DNS)** + **KT-336a 1 ca khoá MCS bọc IRQ** = 34;
+#      **KT-421c** (`D2-271`) xoá **5** TAP mạng (`16/17`, `31..33`) ⇒ `1..50` → **45**: dải
+#      `18..30` dời **−2** (`16..28`), dải `34..50` dời **−5** (`29..45`));
 #   2. đúng 1 `# viFastOs x86_64: boot ok` (marker **nguyên văn**, in sau khi mọi TAP xanh);
 #   3. đúng 1 `# conf image: build=<16 hex> text=<len>`, build/text **khớp ELF** (D2-80);
 #   4. **KT-261** — đúng **6** dòng `# exc: vec=… err=… rip=… cs=0x8 rflags=…`: `#BP` 3/err 0,
@@ -33,18 +35,10 @@
 #      `isr_unknown` 254/err 0. Ảnh không chạy handler exception ⇒ ĐỎ dù TAP 1..7 xanh;
 #   5. **KT-266** — `# apic: id=… version=0x… svr=0x…` + `# apic: ioapic id=… ver=0x… entries=…`
 #      + `# timer: hz=… ticks=…` (ticks > 0) + `# timer: eoi=… ticks=…` (ticks > 0);
-#   6. **KT-274** — `# pci: ecam base=0x… buses=… functions=<n>` (ECAM thật, không legacy) +
-#      `# net: mac=<6 octet> …` (MAC đọc từ thiết bị) + `# net: arp gw=<ip> mac=<mac> sent=<n>
-#      recv=<n>` (ARP reply **thật** của slirp, sent/recv ≥ 1) + **KT-326** `# net: dhcp
-#      lease=<secs> ip=10.0.2.15 mask=255.255.255.0 gw=10.0.2.2 dns=10.0.2.3
-#      server=10.0.2.2 attempts=<n> elapsed_us=<n> filter=cookie:1 xid:1` (lease **thật** của
-#      slirp qua DISCOVER→OFFER→REQUEST→ACK; bộ lọc đã chặn cookie sai **và** xid lạ) + TAP 31 in
-#      **cùng** lease/ip/gw/dns + **KT-328** `# net: icmp target=10.0.2.2 reply=1 id=0x4b54
-#      seq=1 payload=32 rtt_ms=<n> attempts=<n> elapsed_ms=<n> filter=id:1 seq:1 payload:1` (echo
-#      **thật** của slirp, `id`/`seq` khớp, bộ lọc chặn reply bị đột biến) + `# net: dns
-#      name=localhost a=127.0.0.1 ttl=<n> id=0x4b55 rcode=0 an=1 reply_len=<n> rtt_ms=<n>
-#      elapsed_ms=<n> attempts=<n> const:timeout_ms=3000 filter=id:1 qr:1 rcode:1` (truy vấn `A`
-#      **thật** tới `10.0.2.3:53`, `RCODE=0`, địa chỉ **đúng hằng** `127.0.0.1`);
+#   6. **KT-274** — `# pci: ecam base=0x… buses=… functions=<n>` (ECAM thật, không legacy).
+#      **ĐÃ GỠ ở `KT-421c`** (`D2-271`): năm TAP mạng (`16/17` = `net: device`/`arp`, `31..33` =
+#      `dhcp`/`icmp`/`dns`) bị xoá cùng driver `virtio-net` khỏi kernel ⇒ bộ đọc log **không** còn
+#      đòi dòng `# net:` nào. Xem mục 1 về đánh số lại TAP;
 #   7. **KT-270** — đúng **một** dòng `# umode: ring3 ran nr=12 ret=<len>` với `ret > 0`: ring 3
 #      **thật sự** chạy và `int 0x80` được xử lý. Ảnh chỉ chạy CPL0 **không** có dòng này ⇒ ĐỎ;
 #   8. **KT-288** — `# blk: device … vendor=0x1af4 … bar_distinct=1 capacity=8 … status=0x0f` +
@@ -89,7 +83,8 @@
 #   bash v2/test/boot/soak-x86_64.sh --smoke N [LANES]   # N < 600: chỉ để đỏ trước/kiểm marker;
 #                                                         # LUÔN exit 1 (không phải bằng chứng cổng)
 #   bash v2/test/boot/soak-x86_64.sh --selftest          # kiểm bộ đọc log trên log tổng hợp:
-#                                                         # 2 ca dương + 47 ca âm, KHÔNG mở QEMU
+#                                                         # 3 ca dương + 62 ca âm + 11 ca tap-parity,
+#                                                         # KHÔNG mở QEMU
 #   bash v2/test/boot/soak-x86_64.sh --help
 #
 # Biến môi trường: `SOAK_X86_64_LOGDIR`/`KT_LOGDIR` (mặc định `$V2_RUN_TMP` hoặc
@@ -128,7 +123,7 @@ TARGET="x86_64-unknown-none"
 # **KT-407** — tôn trọng `CARGO_TARGET_DIR` (cùng quy ước cargo; xem `run-aarch64.sh`).
 IMG_DIR="${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}/$TARGET/release"
 IMAGE="$IMG_DIR/vifast-kbin-x86_64"
-# **KT-340a** (D2-08) — soak chạy **ảnh ktest** (hợp đồng TAP 34 của soak là hợp đồng của ảnh
+# **KT-340a** (D2-08) — soak chạy **ảnh ktest** (hợp đồng TAP 29 của soak là hợp đồng của ảnh
 # kiểm); ảnh **sản phẩm** được build **không** feature `ktest` và kiểm riêng (0 harness marker +
 # ngân sách) ở đầu soak. Hai bản sao trong `$LOGDIR` để không đè nhau trong `target/`.
 # **KT-333c** (D2-243 mục 3b) — logdir **riêng theo phiên**: `$V2_RUN_TMP` hoặc
@@ -152,13 +147,14 @@ TIMEOUT_DS=200 # 20 s/boot (D2-72 Q10), đơn vị 0,1 s
 P_NUM=5        # p = 0,5 % = 5/1000 — K5' chốt N = 600 (D2-149) ⇒ n ≥ 3/p = 600 (D2-24)
 P_DEN=1000
 TAP_TESTS=45   # **KT-421c** (D2-263) — khớp `1..45` của ảnh sau khi bỏ 5 TAP mạng
-               # (`vifast-kbin-x86_64/src/main.rs::TAP_TESTS` = `50 + cfg!(feature = "gpu")` với
+               # (`vifast-kbin-x86_64/src/main.rs::TAP_TESTS` = `45 + cfg!(feature = "gpu")` với
                # soak **không** bật `gpu` ⇒ 50) và `EXPECT_TESTS` của `run-x86_64.sh`; số này bị
                # `lib/tap-parity.sh` khoá chéo `soak==run==kbin` nên **không** phải nguồn thứ hai.
                # Lịch sử: KT-341b dừng ở 47 (2 ca procsrv 46/47) suốt Peak 2 nên soak ĐỎ vì lệch
-               # 47 ↔ 50 (`D2-263`). **KT-413** thêm 48/49 (`core smp 4 hart`, `core smp sleep
-               # migrate` — `smp_suite::run_x64`); **KT-418** thêm 50 (`smep/smap: bat va ca am`,
-               # `sec_probe.rs`) + hai dòng bằng chứng `# smep/smap:` (kmain + sec_probe).
+               # 47 ↔ 50 (`D2-263`). **KT-413** thêm 48/49 → **43/44** sau `KT-421c`
+               # (`core smp 4 hart`, `core smp sleep migrate` — `smp_suite::run_x64`); **KT-418**
+               # thêm 50 → **45** (`smep/smap: bat va ca am`, `sec_probe.rs`) + hai dòng bằng chứng
+               # `# smep/smap:` (kmain + sec_probe).
 EXPECT_EXC=6   # KT-261: #BP, #UD, #PF, #GP, isr_unknown + #PF (P|W) của ca W^X
 EXPECT_PF_ADDR=0x700000000000
 MARKER="# viFastOs x86_64: boot ok"
@@ -357,62 +353,12 @@ check_boot_log() {
         bad=1
     }
 
-    # (6) **KT-274** — PCI ECAM + virtio-net + ARP: ba dòng bằng chứng.
+    # (6) **KT-274** — PCI ECAM: một dòng bằng chứng (phần mạng đã gỡ ở `KT-421c`).
     n="$(grep -cE '^# pci: ecam base=0x[0-9a-f]+ buses=[0-9]+\.\.[0-9]+ functions=[1-9][0-9]*$' "$log" || true)"
     [ "${n:-0}" -eq 1 ] || {
         echo "# dòng '# pci: ecam base=0x… buses=… functions=…' xuất hiện ${n:-0} lần, cần đúng 1"
         bad=1
     }
-    n="$(grep -cE '^# net: mac=([0-9a-f]{2}:){5}[0-9a-f]{2} ' "$log" || true)"
-    [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng '# net: mac=aa:bb:cc:dd:ee:ff …' xuất hiện ${n:-0} lần, cần đúng 1"
-        bad=1
-    }
-    n="$(grep -cE '^# net: arp gw=[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+ mac=([0-9a-f]{2}:){5}[0-9a-f]{2} sent=[1-9][0-9]* recv=[1-9][0-9]*' "$log" || true)"
-    [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng '# net: arp gw=… mac=… sent=… recv=…' xuất hiện ${n:-0} lần, cần đúng 1"
-        bad=1
-    }
-    # **KT-326** — DHCP lease **thật** + bộ lọc chặn **cả** cookie sai **và** xid lạ; TAP 31 in
-    # cùng lease/ip/gw/dns (nhãn TAP cũng là bằng chứng, không chỉ số hiệu).
-    n="$(grep -cE '^# net: dhcp lease=[1-9][0-9]* ip=10\.0\.2\.15 mask=255\.255\.255\.0 gw=10\.0\.2\.2 dns=10\.0\.2\.3 server=10\.0\.2\.2 attempts=[1-6] elapsed_us=[0-9]+ filter=cookie:1 xid:1$' "$log" || true)"
-    [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng '# net: dhcp lease=… ip=10.0.2.15 … filter=cookie:1 xid:1' xuất hiện ${n:-0} lần, cần đúng 1"
-        bad=1
-    }
-    n="$(grep -cE '^ok 31 - net: dhcp lease=[1-9][0-9]* ip=10\.0\.2\.15 gw=10\.0\.2\.2 dns=10\.0\.2\.3$' "$log" || true)"
-    [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng 'ok 31 - net: dhcp lease=… ip=10.0.2.15 gw=10.0.2.2 dns=10.0.2.3' xuất hiện ${n:-0} lần, cần đúng 1"
-        bad=1
-    }
-    # **KT-328** — ICMP echo **thật** (reply của slirp) + DNS `A` **thật** với địa chỉ **đúng hằng**
-    # `127.0.0.1`; cả hai kèm phép tự kiểm bộ lọc (`filter=…:1`) nên đột biến bỏ một phép kiểm
-    # làm dòng không khớp ⇒ ĐỎ. Cùng khuôn đếm "đúng 1 lần" như DHCP: một dòng hai lần là log bị
-    # ghép, không phải bằng chứng.
-    n="$(grep -cE '^# net: icmp target=10\.0\.2\.2 reply=1 id=0x4b54 seq=1 payload=32 rtt_ms=[0-9]+ attempts=[1-3] elapsed_ms=[0-9]+ filter=id:1 seq:1 payload:1$' "$log" || true)"
-    [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng '# net: icmp target=10.0.2.2 reply=1 id=0x4b54 seq=1 … filter=id:1 seq:1 payload:1' xuất hiện ${n:-0} lần, cần đúng 1"
-        bad=1
-    }
-    n="$(grep -cE '^ok 32 - net: icmp echo reply target=10\.0\.2\.2 id=0x4b54 seq=1$' "$log" || true)"
-    [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng 'ok 32 - net: icmp echo reply target=10.0.2.2 id=0x4b54 seq=1' xuất hiện ${n:-0} lần, cần đúng 1"
-        bad=1
-    }
-    # **KT-347b** — KT-335b (D2-246) thêm trường `bad=<n>` vào dòng DNS; regex cũ đòi
-    # `attempts=[1-2] const:…` liền nhau nên KHÔNG khớp log thật (soak smoke bắt được). Đây là
-    # sửa **khớp bằng chứng**, không nới ngưỡng: vẫn đòi đúng 1 dòng, rcode=0, filter đủ.
-    n="$(grep -cE '^# net: dns name=localhost a=127\.0\.0\.1 ttl=[0-9]+ id=0x4b55 rcode=0 an=1 reply_len=[0-9]+ rtt_ms=[0-9]+ elapsed_ms=[0-9]+ attempts=[1-2] bad=[0-9]+ const:timeout_ms=3000 filter=id:1 qr:1 rcode:1$' "$log" || true)"
-    [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng '# net: dns name=localhost a=127.0.0.1 … rcode=0 … filter=id:1 qr:1 rcode:1' xuất hiện ${n:-0} lần, cần đúng 1"
-        bad=1
-    }
-    n="$(grep -cE '^ok 33 - net: dns a=127\.0\.0\.1 rcode=0$' "$log" || true)"
-    [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng 'ok 33 - net: dns a=127.0.0.1 rcode=0' xuất hiện ${n:-0} lần, cần đúng 1"
-        bad=1
-    }
-
     # (7) **KT-270** — bằng chứng U-mode: đúng **một** dòng `# umode: ring3 ran nr=12 ret=<len>`
     #     với `ret > 0`. Dòng này chỉ in khi ring 3 **thật sự** chạy và handler `int 0x80` đọc
     #     được số hiệu từ `rax` của ring 3; ảnh chỉ chạy CPL0 **không** có ⇒ ĐỎ.
@@ -601,12 +547,12 @@ check_boot_log() {
         echo "# dòng '# lock: irq deferred=1 delivered=1 … if_inside=0 ok=1' xuất hiện ${n:-0} lần, cần đúng 1"
         bad=1
     }
-    n="$(grep -cE '^ok 34 - lock: mcs irq guard$' "$log" || true)"
+    n="$(grep -cE '^ok 29 - lock: mcs irq guard$' "$log" || true)"
     [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng 'ok 34 - lock: mcs irq guard' xuất hiện ${n:-0} lần, cần đúng 1"
+        echo "# dòng 'ok 29 - lock: mcs irq guard' xuất hiện ${n:-0} lần, cần đúng 1"
         bad=1
     }
-    # **KT-340a** — W^X kernel: bằng chứng + hai TAP (35/36).
+    # **KT-340a** — W^X kernel: bằng chứng + hai TAP (30/31).
     n="$(grep -cE '^# wx: cr0_wp=1 text_end=0x[0-9a-f]+ .* wx_pages=[0-9]+ pt=0x[0-9a-f]+$' "$log" || true)"
     [ "${n:-0}" -eq 1 ] || {
         echo "# dòng '# wx: cr0_wp=1 … wx_pages=… pt=0x…' xuất hiện ${n:-0} lần, cần đúng 1"
@@ -617,18 +563,18 @@ check_boot_log() {
         echo "# dòng '# wx: text write … err=0x3 … unchanged=1' xuất hiện ${n:-0} lần, cần đúng 1"
         bad=1
     }
-    n="$(grep -cE '^ok 35 - wx: kernel sections$' "$log" || true)"
+    n="$(grep -cE '^ok 30 - wx: kernel sections$' "$log" || true)"
     [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng 'ok 35 - wx: kernel sections' xuất hiện ${n:-0} lần, cần đúng 1"
+        echo "# dòng 'ok 30 - wx: kernel sections' xuất hiện ${n:-0} lần, cần đúng 1"
         bad=1
     }
-    n="$(grep -cE '^ok 36 - wx: text write faults$' "$log" || true)"
+    n="$(grep -cE '^ok 31 - wx: text write faults$' "$log" || true)"
     [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng 'ok 36 - wx: text write faults' xuất hiện ${n:-0} lần, cần đúng 1"
+        echo "# dòng 'ok 31 - wx: text write faults' xuất hiện ${n:-0} lần, cần đúng 1"
         bad=1
     }
 
-    # **KT-340d** — TLB shootdown đa hart + `IpiMailbox` 3/3 port (TAP 37): hart 1 đọc lại VA sau
+    # **KT-340d** — TLB shootdown đa hart + `IpiMailbox` 3/3 port (TAP 32): hart 1 đọc lại VA sau
     # `TlbFlush` phải thấy mapping **mới** (`remap_obs` = frame B), và BSP phải phục vụ `TlbFlush`
     # của hart 1 **trong lúc chờ ACK** (`own_wait=acked`) — đúng lỗi v1 **N5**. Ba dòng, mỗi dòng
     # **đúng một** lần: "đã gửi" và "đã ACK" là hai số khác nhau nên không thể xanh nhờ một dòng.
@@ -642,9 +588,9 @@ check_boot_log() {
         echo "# dòng '# tlb: shootdown … remap_obs=<mới> … own_wait=acked … ok=1' xuất hiện ${n:-0} lần, cần đúng 1"
         bad=1
     }
-    n="$(grep -cE '^ok 37 - tlb: shootdown ap->bsp$' "$log" || true)"
+    n="$(grep -cE '^ok 32 - tlb: shootdown ap->bsp$' "$log" || true)"
     [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng 'ok 37 - tlb: shootdown ap->bsp' xuất hiện ${n:-0} lần, cần đúng 1"
+        echo "# dòng 'ok 32 - tlb: shootdown ap->bsp' xuất hiện ${n:-0} lần, cần đúng 1"
         bad=1
     }
     n="$(grep -cE '^# ipi: mailbox posted=[1-9][0-9]* coalesced=[0-9]+ sent=[1-9][0-9]* drained=[1-9][0-9]* empty=[0-9]+ acked=[1-9][0-9]* invalid=0 local=[0-9]+ timeouts=0 busy=[0-9]+ vector=0x30 target=1 online=0x[0-9a-f]+ ok=1$' "$log" || true)"
@@ -658,7 +604,7 @@ check_boot_log() {
         bad=1
     }
 
-    # **KT-340c** — `vifast-core` trong ảnh + `7C-r13` + sáu TAP core (38..43). Ba dòng bằng chứng
+    # **KT-340c** — `vifast-core` trong ảnh + `7C-r13` + sáu TAP core (33..38). Ba dòng bằng chứng
     # dưới đây là ba bất biến **độc lập**: (i) `Machine` nằm trong `.bss` ảnh và qua pin D2-84;
     # (ii) `MessageInfo` trả về ở `r13` (kernel đối chiếu vùng nhận + mã thoát ring 3); (iii)
     # `RFLAGS.IF` tắt trong vùng găng và **khôi phục** sau khi nhả khoá.
@@ -678,12 +624,12 @@ check_boot_log() {
         bad=1
     }
     for want in \
-        "ok 38 - core: Machine linked in image, pin + invariants" \
-        "ok 39 - core: Tcb.Configure priority + vspace rollback" \
-        "ok 40 - ipc: ring3 send 8 MR -> endpoint recv (MR4..MR7 buffer)" \
-        "ok 41 - core: 7c-r13 MessageInfo from r13 (r12 keeps MR3)" \
-        "ok 42 - core: Tcb.Suspend(Defer) safe point + Resume entry" \
-        "ok 43 - lock: RFLAGS.IF masked in critical section, restored after"; do
+        "ok 33 - core: Machine linked in image, pin + invariants" \
+        "ok 34 - core: Tcb.Configure priority + vspace rollback" \
+        "ok 35 - ipc: ring3 send 8 MR -> endpoint recv (MR4..MR7 buffer)" \
+        "ok 36 - core: 7c-r13 MessageInfo from r13 (r12 keeps MR3)" \
+        "ok 37 - core: Tcb.Suspend(Defer) safe point + Resume entry" \
+        "ok 38 - lock: RFLAGS.IF masked in critical section, restored after"; do
         n="$(grep -Fxc "$want" "$log" || true)"
         [ "${n:-0}" -eq 1 ] || {
             echo "# dòng '$want' xuất hiện ${n:-0} lần, cần đúng 1"
@@ -741,21 +687,21 @@ check_boot_log() {
         bad=1
     }
 
-    # (11b) **KT-408e** (D2-263) — TAP 48..50 + bằng chứng **SMEP/SMAP** (`KT-413`/`KT-418`):
+    # (11b) **KT-408e** (D2-263) — TAP 43..45 + bằng chứng **SMEP/SMAP** (`KT-413`/`KT-418`):
     # kiểm **đích danh** nhãn từng ca, không chỉ dựa phép đếm `ok` ở (1) — ảnh in lặp ca cũ vẫn
-    # đủ 50 dòng `ok` nhưng rơi mất pha bốn hart / SMEP-SMAP thì phải ĐỎ. Tên ca lấy **nguyên văn**
+    # đủ 45 dòng `ok` nhưng rơi mất pha bốn hart / SMEP-SMAP thì phải ĐỎ. Tên ca lấy **nguyên văn**
     # từ `run-x86_64.sh::check_core_smp` và `sec_probe.rs` (một hợp đồng, không hai bản).
     for line in \
-        'ok 48 - core smp 4 hart' \
-        'ok 49 - core smp sleep migrate' \
-        'ok 50 - smep/smap: bat va ca am'; do
+        'ok 43 - core smp 4 hart' \
+        'ok 44 - core smp sleep migrate' \
+        'ok 45 - smep/smap: bat va ca am'; do
         n="$(grep -Fxc "$line" "$log" || true)"
         [ "${n:-0}" -eq 1 ] || {
             echo "# dòng '$line' xuất hiện ${n:-0} lần, cần đúng 1"
             bad=1
         }
     done
-    # Hai dòng `# smep/smap:` — một ở `kmain` (bật `CR4` khi `CPUID.07H` cho phép) + một ở TAP 50
+    # Hai dòng `# smep/smap:` — một ở `kmain` (bật `CR4` khi `CPUID.07H` cho phép) + một ở TAP 45
     # (`sec_probe` đo ca âm thật). Cả hai phải kết luận `hardened=1`; theo `fpu.rs::hardened()`
     # nghĩa là "CPU có thì **đã bật**" nên đúng trên cả `qemu64` (không có SMEP/SMAP) lẫn
     # `-cpu max` (có và bật), còn `hardened=0` = có mà chưa bật ⇒ ĐỎ.
@@ -784,7 +730,7 @@ selftest() {
     good="$tmp/good.log"
     cat >"$good" <<'EOF'
 TAP version 13
-1..50
+1..45
 # conf image: build=0123456789abcdef text=135168
 # viFastOs x86_64: long mode cr0=0x0000000080000011 cr4=0x0000000000000020 cr3=0x0000000000116000 efer=0x0000000000000d00 lma=1
 # viFastOs x86_64: boot eax=0x00000000 ebx=0x00001580 pvh_magic=0x336ec578 pvh_ok=1
@@ -829,24 +775,20 @@ ok 14 - umode: exit
 # pci: ecam base=0xb0000000 buses=0..255 functions=7
 ok 15 - pci: ecam
 # pci: dev 00:02.0 vendor=0x1af4 device=0x1000 class=0x0200 network hdr=0x00
-# net: mac=52:54:00:12:34:56 mtu=65535 status=0x0001 queues=3 rx=16 tx=16 features=0x0000010130bf8024 driver=0x0000000100000020
-ok 16 - net: device
-# net: arp gw=10.0.2.2 mac=52:55:0a:00:02:02 sent=1 recv=1 elapsed_us=1999 errors=0 timeouts=0
-ok 17 - net: arp
 # smp: hart=1 online
 # smp: hart=2 online
 # smp: hart=3 online
-ok 18 - smp: online
+ok 16 - smp: online
 # smp: tss bases=[0x1370a4, 0x13710c, 0x137174, 0x1371dc] ist1=[0x11c000, 0x11d000, 0x11e000, 0x11f000] distinct=Ok(()) ist1_distinct=Ok(()) tr=0x28 type=0x8b ok=1
-ok 19 - smp: tss
+ok 17 - smp: tss
 # smp: ipi recv=1 intid=0x30
-ok 20 - smp: ipi
+ok 18 - smp: ipi
 # smp: hart=1 alive
 # smp: hart=2 alive
 # smp: hart=3 alive
 # smp: hart=0 alive
 # smp: online mask=0xf alive=0xf expect=0xf harts=4 ap_ticks=10 waited_online_us=10563 waited_alive_us=159968
-ok 21 - smp: alive
+ok 19 - smp: alive
 # sched: tcb=t2 hart=0 prio=3 state=Running n=1
 # sched: tcb=t2 hart=0 prio=3 state=Running n=2
 # sched: tcb=t3 hart=0 prio=2 state=Running n=3
@@ -860,40 +802,33 @@ ok 21 - smp: alive
 # sched: ticks=8 tcbs=4 preempts=3 wakes=4 viol=0 sleep_viol=0
 # sched: progress picks=8 distinct=4 delta=8
 # sched: hart=0 picked=t2 n=3
-ok 22 - sched: two tasks ran
-ok 23 - sched: preempted
-ok 24 - sched: block wake
+ok 20 - sched: two tasks ran
+ok 21 - sched: preempted
+ok 22 - sched: block wake
 # core smp: online mask=0xf harts=4 expect=4
 # core smp: init addr=0x22f000 size=184712 pin=196608 harts=4 untyped=1 base=0x212000 bytes=16384 healthy=1
 # core smp: harts=4 picks=[2, 2, 2, 2] first=[t4, t1, t2, t3] distinct=4 double=0 prio_ok=1 sleep_ok=1 migrate=0 invariants_ok=1
-ok 25 - sched: multi-hart
+ok 23 - sched: multi-hart
 # blk: device vendor=0x1af4 device=0x1001 bar=4 base=0xfe004000 size=0x4000 net_base=0xfe000000 bar_distinct=1 capacity=8 blk_size=512 size_max=0 seg_max=254 queue=8 max=256 status=0x0f features=0x0000010130007e54 driver=0x0000000100000200 flush=1
-ok 26 - blk: device
+ok 24 - blk: device
 # blk: sector0 hex=5649464153544f532d4b543238382d53 ascii="VIFASTOS-KT288-S" magic=1 capacity=8 status=0x0f dma=0x133000 desc=0x133000 avail=0x133080 used=0x133098 requests=1 completions=1 errors=0 timeouts=0
-ok 27 - blk: sector0
+ok 25 - blk: sector0
 # com: lock ok=1 contended=3
-ok 28 - com: lock
+ok 26 - com: lock
 # sched: prio first=t2 viol=0 ticks=8 preempts=3 picks=[1, 3, 3, 1]
 # sched: sleep wakes=4 viol=0 ticks=8
-ok 29 - sched: priority
-ok 30 - sched: sleep wake
-# net: dhcp lease=86400 ip=10.0.2.15 mask=255.255.255.0 gw=10.0.2.2 dns=10.0.2.3 server=10.0.2.2 attempts=2 elapsed_us=7507 filter=cookie:1 xid:1
-ok 31 - net: dhcp lease=86400 ip=10.0.2.15 gw=10.0.2.2 dns=10.0.2.3
-# net: icmp target=10.0.2.2 reply=1 id=0x4b54 seq=1 payload=32 rtt_ms=0 attempts=1 elapsed_ms=1 filter=id:1 seq:1 payload:1
-ok 32 - net: icmp echo reply target=10.0.2.2 id=0x4b54 seq=1
-# net: arp dns=52:55:0a:00:02:03 ip=10.0.2.3
-# net: dns name=localhost a=127.0.0.1 ttl=0 id=0x4b55 rcode=0 an=1 reply_len=43 rtt_ms=20 elapsed_ms=22 attempts=1 bad=0 const:timeout_ms=3000 filter=id:1 qr:1 rcode:1
-ok 33 - net: dns a=127.0.0.1 rcode=0
+ok 27 - sched: priority
+ok 28 - sched: sleep wake
 # lock: mcs acquired=2 contended=1 denied=1 overlap=0 in_cs=0 ok=1
 # lock: irq deferred=1 delivered=1 before=2 during=2 after=3 if_before=1 if_inside=0 ok=1
-ok 34 - lock: mcs irq guard
+ok 29 - lock: mcs irq guard
 # exc: vec=14 err=0x3 rip=0x1002b0 cs=0x8 rflags=0x10002
 # exc: cr2=0x100040
 # wx: cr0_wp=1 text_end=0x123000 rodata_end=0x124000 data_end=0x151000 text=0x0000000000100063 rodata=0x0000000000121063 data=0x8000000000124063 low=0x8000000000008063 wx_pages=1 pt=0x116000
 # wx: text write addr=0x100040 err=0x3 cr2=0x100040 unchanged=1
 # wx: data write addr=0x124100 written=1 restored=1
-ok 35 - wx: kernel sections
-ok 36 - wx: text write faults
+ok 30 - wx: kernel sections
+ok 31 - wx: text write faults
 # core: addr=0x1570c0 size=184792 pin=196608 in_image=1 harts=1 objects=10 caps=10 healthy=1
 # core buffer: va=0x1000005000 mr_offset=80 extra_offset=560 configure_offset=608 harts=1
 # core configure: priority_old=4 priority_now=9 err_cfg=0 err_vspace=14 err_entry=0 vspace=0 configure=2
@@ -901,12 +836,12 @@ ok 36 - wx: text write faults
 # core 7c-r13: recv_err=0 exit=0x4 info_seen_expected=0x80000341 mr3_expected=0x34100003 area_info=0x80000341 area_mr3=0x34100003
 # core suspend: switched=1 state=Inactive resume_entry=0x10000001c6 resume_ok=1 exit=0x4 deferred=1 resume_stat=1
 # core lock: irq_before=1 irq_inside=0 irq_after=1 acquired=14 overlap=0 in_cs=0 ok=1
-ok 38 - core: Machine linked in image, pin + invariants
-ok 39 - core: Tcb.Configure priority + vspace rollback
-ok 40 - ipc: ring3 send 8 MR -> endpoint recv (MR4..MR7 buffer)
-ok 41 - core: 7c-r13 MessageInfo from r13 (r12 keeps MR3)
-ok 42 - core: Tcb.Suspend(Defer) safe point + Resume entry
-ok 43 - lock: RFLAGS.IF masked in critical section, restored after
+ok 33 - core: Machine linked in image, pin + invariants
+ok 34 - core: Tcb.Configure priority + vspace rollback
+ok 35 - ipc: ring3 send 8 MR -> endpoint recv (MR4..MR7 buffer)
+ok 36 - core: 7c-r13 MessageInfo from r13 (r12 keeps MR3)
+ok 37 - core: Tcb.Suspend(Defer) safe point + Resume entry
+ok 38 - lock: RFLAGS.IF masked in critical section, restored after
 # shell: load entry=0x700000d0 base=0x70000000+3p segs=2 stack_top=0x70010000 buf_va=0x70009000 ring_va=0x43000000 script=27B root=0x1ed000
 # shell: enter cpl=3 entry=0x700000d0 rsp=0x70010000 cr3=0x1ed000 tcb=18 untyped=11 fresh=0
 # shell: up cmds=help/echo/ps/wait/kill/exit
@@ -933,22 +868,22 @@ shell>
 # proc: victim pid=8 suspend=1 (kernel thi hành Tcb.Suspend sau EV_KILL)
 # shell: kill pid=8 code=0
 shell>
-ok 44 - shell: prompt + clean Exit from CPL3 through core int 0x80
-ok 45 - shell: help + echo builtin (16 core syscalls, no ktest code in ELF)
-ok 46 - shell: ps served by kernel EP_PS from Machine TcbState (n=3)
-ok 47 - shell: wait + kill via procsrv EP_PROC, victim suspended by kernel
+ok 39 - shell: prompt + clean Exit from CPL3 through core int 0x80
+ok 40 - shell: help + echo builtin (16 core syscalls, no ktest code in ELF)
+ok 41 - shell: ps served by kernel EP_PS from Machine TcbState (n=3)
+ok 42 - shell: wait + kill via procsrv EP_PROC, victim suspended by kernel
 # tlb: shootdown va=0x1000006000 stale=0xa1a1111122223333 remap_obs=0xb2b2444455556666 expect=(0xa1a1111122223333,0xb2b2444455556666) adopt_ack=1 remap_ack=2 remap_seq=2 chain_va=0x1000007000 chain_obs=0xd4d4aaaabbbbcccc chain_ack=3 chain_seq=3 chain_read=0xd4d4aaaabbbbcccc expect_chain=(0xc3c3777788889999,0xd4d4aaaabbbbcccc) peer_wait=acked own_wait=acked remap_ok=1 chain_ok=1 restored=1 ok=1
 # ipi: mailbox posted=6 coalesced=0 sent=6 drained=6 empty=2 acked=6 invalid=0 local=0 timeouts=0 busy=0 vector=0x30 target=1 online=0xf ok=1
 # ipi: pcid supported=0 pge_supported=1 cr4_pcid=0 cr4_pge=0 full_flush=1 reason=no-pcid-per-va-invlpg
-ok 37 - tlb: shootdown ap->bsp
-# KT-413 — TAP 48/49 của `vifast-ktest::smp_suite::run_x64` (bốn hart + sleep/migrate).
-ok 48 - core smp 4 hart
-ok 49 - core smp sleep migrate
+ok 32 - tlb: shootdown ap->bsp
+# KT-413 — TAP 43/44 của `vifast-ktest::smp_suite::run_x64` (bốn hart + sleep/migrate).
+ok 43 - core smp 4 hart
+ok 44 - core smp sleep migrate
 # KT-418 — SMEP/SMAP: `kmain` bật `CR4.SMEP/SMAP` khi `CPUID.07H` cho phép (mặc định `qemu64`
-# không có ⇒ 0/0, `hardened()` vẫn 1 vì "không có gì để bật"); `sec_probe` (TAP 50) in dòng đo.
+# không có ⇒ 0/0, `hardened()` vẫn 1 vì "không có gì để bật"); `sec_probe` (TAP 45) in dòng đo.
 # smep/smap: cpuid_smep=0 cpuid_smap=0 smep=0 smap=0 cr4=0x0000000000000020 hardened=1
 # smep/smap: va=0x1000000000 cpuid_smep=0 cpuid_smap=0 smep=0 smap=0 smap_deferred=0 cr4=0x0000000000000020 smap_err=0x0 smap_cr2=0x0 smap_ok=1 smep_err=0x0 smep_cr2=0x0 smep_ok=1 hardened=1
-ok 50 - smep/smap: bat va ca am
+ok 45 - smep/smap: bat va ca am
 # viFastOs x86_64: boot ok
 # viFastOs x86_64: halt
 EOF
@@ -1061,11 +996,24 @@ EOF
     grep -v -F '# pci: ecam ' "$good" >"$tmp/q.log" || true
     neg "thiếu dòng '# pci: ecam '" "$tmp/q.log"
 
-    grep -v -F '# net: mac=' "$good" >"$tmp/r.log" || true
-    neg "thiếu dòng '# net: mac='" "$tmp/r.log"
+    # **KT-421c** — hai ca mạng của **KT-274** **chuyển hoá** thành ca không-mạng (xoá driver
+    # `virtio-net` khỏi kernel ⇒ ảnh không còn dòng `# net:`; vẫn giữ **đủ số ca**, D2-269/§4.3):
+    #   • "thiếu `# net: mac`" (mất bằng chứng nhận dạng thiết bị) ⇒ `# blk: device` mất
+    #     `bar_distinct=1` (không còn chứng minh BAR blk **khác** BAR thiết bị khác);
+    #   • "thiếu `# net: arp`" (mất dòng bằng chứng của một bước) ⇒ thiếu dòng
+    #     `# timer: watchdog` (không còn chứng minh watchdog LAPIC phát ngắt thật — nợ N-3).
+    sed 's/ bar_distinct=1 capacity=8 / bar_distinct=0 capacity=8 /' \
+        "$good" >"$tmp/r.log" || true
+    if [ "$(grep -c 'bar_distinct=0' "$tmp/r.log" || true)" -ne 1 ]; then
+        cases=$((cases + 1))
+        fails=$((fails + 1))
+        echo "not ok $cases - ca âm (KT-421c): KHÔNG đột biến được 'bar_distinct=1'"
+    else
+        neg "blk: bar_distinct=0 (BAR blk trùng BAR thiết bị khác)" "$tmp/r.log"
+    fi
 
-    grep -v -F '# net: arp ' "$good" >"$tmp/s.log" || true
-    neg "thiếu dòng '# net: arp '" "$tmp/s.log"
+    grep -v '^# timer: watchdog ' "$good" >"$tmp/s.log" || true
+    neg "thiếu dòng '# timer: watchdog ' (watchdog LAPIC không phát ngắt — nợ N-3)" "$tmp/s.log"
 
     grep -v -F '# umode: ring3 ran ' "$good" >"$tmp/t.log" || true
     neg "thiếu dòng '# umode: ring3 ran …' (ảnh không xuống ring 3)" "$tmp/t.log"
@@ -1161,35 +1109,37 @@ EOF
         "$good" >"$tmp/ao.log" || true
     neg "ticks sai (48 thay vì 8)" "$tmp/ao.log"
 
-    # **KT-326** — mất dòng `# net: dhcp` (ảnh không có lease DHCP thật): bộ đọc phải ĐỎ, không
-    # thể "xanh nhờ TAP 31". Đây là ca âm trực tiếp của bất biến DHCP ở mục 6.
-    grep -v -F '# net: dhcp ' "$good" >"$tmp/ap.log" || true
-    neg "thiếu dòng '# net: dhcp '" "$tmp/ap.log"
+    # **KT-421c** — ba ca mạng của **KT-326**/**KT-328** **chuyển hoá** thành ca không-mạng, giữ
+    # đủ số ca và cùng lớp bất biến:
+    #   • "thiếu `# net: dhcp`" (mất bằng chứng một bước, không thể xanh nhờ TAP) ⇒ thiếu dòng
+    #     `# shell: ps n=3` (kernel không còn trả lời `ps` từ `TcbState` — mất bằng chứng một bước);
+    #   • "thiếu `# net: icmp`" (ca tự khẳng định đã phá) ⇒ thiếu dòng `# sched: hart=0 picked=`
+    #     (bộ đọc đòi đúng 1 dòng; ca giữ nguyên khuôn `grep -c` trước/sau);
+    #   • "thiếu `# net: dns`" (ca tự khẳng định đã phá) ⇒ thiếu dòng `# core smp: init`
+    #     (không còn bằng chứng bốn hart dựng `Machine`; ca giữ nguyên khuôn `grep -c` trước/sau).
+    grep -v -F '# shell: ps n=3' "$good" >"$tmp/ap.log" || true
+    neg "thiếu dòng '# shell: ps n=3' (kernel không trả lời ps từ TcbState)" "$tmp/ap.log"
 
-    # **KT-328** — mất dòng `# net: icmp` (ảnh không có echo thật): bộ đọc phải ĐỎ, không thể
-    # "xanh nhờ TAP 32". Ca âm **tự khẳng định đã phá** (`grep -c` trước/sau) — mẫu không khớp
-    # thì ca ĐỎ, không im lặng xanh (luật 2 của `k6-test-invariants.md`).
-    icmp_before="$(grep -c -F '# net: icmp ' "$good" || true)"
-    grep -v -F '# net: icmp ' "$good" >"$tmp/aq.log" || true
-    icmp_after="$(grep -c -F '# net: icmp ' "$tmp/aq.log" || true)"
-    if [ "${icmp_before:-0}" -lt 1 ] || [ "${icmp_after:-0}" -ne 0 ]; then
+    picked_before="$(grep -c -F '# sched: hart=0 picked=' "$good" || true)"
+    grep -v -F '# sched: hart=0 picked=' "$good" >"$tmp/aq.log" || true
+    picked_after="$(grep -c -F '# sched: hart=0 picked=' "$tmp/aq.log" || true)"
+    if [ "${picked_before:-0}" -lt 1 ] || [ "${picked_after:-0}" -ne 0 ]; then
         cases=$((cases + 1))
         fails=$((fails + 1))
-        echo "not ok $cases - ca âm (KT-328): KHÔNG đột biến được dòng '# net: icmp' (trước=${icmp_before:-0} sau=${icmp_after:-0})"
+        echo "not ok $cases - ca âm (KT-421c): KHÔNG đột biến được dòng '# sched: hart=0 picked=' (trước=${picked_before:-0} sau=${picked_after:-0})"
     else
-        neg "thiếu dòng '# net: icmp '" "$tmp/aq.log"
+        neg "thiếu dòng '# sched: hart=0 picked='" "$tmp/aq.log"
     fi
 
-    # **KT-328** — mất dòng `# net: dns`: cùng lý do, phải ĐỎ.
-    dns_before="$(grep -c -F '# net: dns ' "$good" || true)"
-    grep -v -F '# net: dns ' "$good" >"$tmp/ar.log" || true
-    dns_after="$(grep -c -F '# net: dns ' "$tmp/ar.log" || true)"
-    if [ "${dns_before:-0}" -lt 1 ] || [ "${dns_after:-0}" -ne 0 ]; then
+    coresmp_before="$(grep -c -F '# core smp: init ' "$good" || true)"
+    grep -v -F '# core smp: init ' "$good" >"$tmp/ar.log" || true
+    coresmp_after="$(grep -c -F '# core smp: init ' "$tmp/ar.log" || true)"
+    if [ "${coresmp_before:-0}" -lt 1 ] || [ "${coresmp_after:-0}" -ne 0 ]; then
         cases=$((cases + 1))
         fails=$((fails + 1))
-        echo "not ok $cases - ca âm (KT-328): KHÔNG đột biến được dòng '# net: dns' (trước=${dns_before:-0} sau=${dns_after:-0})"
+        echo "not ok $cases - ca âm (KT-421c): KHÔNG đột biến được dòng '# core smp: init ' (trước=${coresmp_before:-0} sau=${coresmp_after:-0})"
     else
-        neg "thiếu dòng '# net: dns '" "$tmp/ar.log"
+        neg "thiếu dòng '# core smp: init ' (không có bằng chứng bốn hart dựng Machine)" "$tmp/ar.log"
     fi
 
     # **KT-336a** — mất dòng `# lock: irq` (ngắt không được đo): phải ĐỎ. Ca âm **tự khẳng
@@ -1219,7 +1169,7 @@ EOF
     # **KT-340d** — ba ca âm của bộ đọc mới: mất dòng `# tlb:` (không có phép đo shootdown),
     # `remap_obs` **quay về dữ liệu cũ** (đúng khuôn đột biến `mut-no-shootdown` /
     # `mut-no-ipi-invlpg`), và `own_wait=timeout` (đúng khuôn đột biến `mut-no-wait-drain`, lỗi v1
-    # N5). Mỗi ca **phải ĐỎ** — nếu không thì TAP 37 chỉ là chữ in.
+    # N5). Mỗi ca **phải ĐỎ** — nếu không thì TAP 32 chỉ là chữ in.
     grep -v '^# tlb: shootdown ' "$good" >"$tmp/au.log" || true
     neg "thiếu dòng '# tlb: shootdown '" "$tmp/au.log"
 
@@ -1244,7 +1194,7 @@ EOF
     grep -v '^# ipi: mailbox ' "$good" >"$tmp/ax.log" || true
     neg "thiếu dòng '# ipi: mailbox '" "$tmp/ax.log"
 
-    # **KT-341** — bỏ bằng chứng shell (prompt/help/echo/exit) ⇒ soak **ĐỎ**: TAP 44/45 không thể
+    # **KT-341** — bỏ bằng chứng shell (prompt/help/echo/exit) ⇒ soak **ĐỎ**: TAP 39/40 không thể
     # xanh nếu kernel không có dòng tổng hợp; đây là ca âm của phép đo mới.
     grep -v -E '^# shell: (exit code=0 state=0 puts=|load |enter )' "$good" >"$tmp/ay.log" || true
     neg "thiếu bằng chứng shell (prompt/help/echo/exit)" "$tmp/ay.log"
@@ -1268,18 +1218,18 @@ EOF
     grep -v '^# timer: lapic-window ' "$good" >"$tmp/ba.log" || true
     neg "thiếu dòng '# timer: lapic-window ' (D2-257)" "$tmp/ba.log"
 
-    # **KT-408e** (D2-263) — ba ca âm cho TAP 48..50 + SMEP/SMAP (`KT-413`/`KT-418`). Chỉ đếm số
-    # dòng `ok` là **không đủ**: ảnh in lặp ca cũ vẫn đủ 50 dòng. Mất bằng chứng SMEP/SMAP, hoặc
-    # `hardened=0` ("CPU có mà chưa bật"), hoặc sai nhãn TAP 49 ⇒ soak phải ĐỎ.
+    # **KT-408e** (D2-263) — ba ca âm cho TAP 43..45 + SMEP/SMAP (`KT-413`/`KT-418`). Chỉ đếm số
+    # dòng `ok` là **không đủ**: ảnh in lặp ca cũ vẫn đủ 45 dòng. Mất bằng chứng SMEP/SMAP, hoặc
+    # `hardened=0` ("CPU có mà chưa bật"), hoặc sai nhãn TAP 44 ⇒ soak phải ĐỎ.
     grep -v -F '# smep/smap: ' "$good" >"$tmp/bb.log" || true
     neg "thiếu dòng '# smep/smap: ' (không có bằng chứng SMEP/SMAP)" "$tmp/bb.log"
 
     sed 's/hardened=1$/hardened=0/' "$good" >"$tmp/bc.log" || true
     neg "hardened=0 (CPU có SMEP/SMAP mà chưa bật)" "$tmp/bc.log"
 
-    sed 's/^ok 49 - core smp sleep migrate$/ok 49 - core smp nhan-khac/' \
+    sed 's/^ok 44 - core smp sleep migrate$/ok 44 - core smp nhan-khac/' \
         "$good" >"$tmp/bd.log" || true
-    neg "TAP 49 sai nhãn (không phải 'core smp sleep migrate')" "$tmp/bd.log"
+    neg "TAP 44 sai nhãn (không phải 'core smp sleep migrate')" "$tmp/bd.log"
 
     # **KT-413c** — ca **dương** hồi quy cho schema nhiều hart **mới**: đổi `picks`/`first` (vẫn
     # đúng schema + bất biến `double=0`, mọi hart ≥ 1, `distinct >= 2`) **phải XANH**. Nếu ĐỎ thì
@@ -1480,7 +1430,7 @@ for pair in "x86_64-product-shell:$PRODUCT_IMAGE" "x86_64-ktest:$KTEST_IMAGE"; d
     grep -E '^# image=' "$LOGDIR/budget-$label.log" || true
 done
 
-# Soak đo **ảnh kiểm** (TAP 34 là hợp đồng của soak).
+# Soak đo **ảnh kiểm** (TAP 29 là hợp đồng của soak).
 IMAGE="$KTEST_IMAGE"
 
 # D2-80: BUILD_ID (FNV-1a 64 trên `.text`, kernel tự in) + sha256 (toàn ảnh) + kích thước.

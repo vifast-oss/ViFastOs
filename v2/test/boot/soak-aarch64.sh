@@ -14,11 +14,13 @@
 #   - D2-08: ảnh sản phẩm KHÔNG chứa chuỗi `ktest` (kiểm trước khi soak, như `run.sh`).
 #
 # Bất biến của MỖI boot (fail-closed, không nới):
-#   1. đúng 1 `TAP version 13`; đúng 1 `1..46`; đúng **46** dòng `ok N - `, đủ số 1..46,
+#   1. đúng 1 `TAP version 13`; đúng 1 `1..43`; đúng **43** dòng `ok N - `, đủ số 1..43,
 #      **không** dòng `not ok` nào (KT-269 thêm 3 ca U-mode: 15 → 18; KT-273 thêm 3 ca PCI/blk:
 #      18 → 21; **KT-275** thêm 4 ca mạng: 21 → 25; KT-277 thêm 2 ca W^X/cache-DMA: 25 → 27;
 #      **KT-279** thêm 3 ca GPU: 27 → 30; **KT-283** thêm 2 ca bàn phím: 30 → 32;
-#      **KT-289** thêm 3 ca TCP/DNS: 32 → 35);
+#      **KT-289** thêm 3 ca TCP/DNS: 32 → 35; **KT-421c** (`D2-271`) xoá **7** TAP mạng
+#      (`22..25`, `33..35`) ⇒ `1..50` → **43**: dải `26..32` dời **−4** (`22..28`), dải
+#      `36..50` dời **−7** (`29..43`));
 #   2. đúng 1 `# viFastOs aarch64: boot ok` (marker **nguyên văn**, in sau khi mọi TAP xanh);
 #   3. đúng 1 `# conf image: build=<16 hex> text=<len>`, build/text **khớp ELF** (D2-80);
 #   4. `# smp: online mask=0xf alive=0xf expect=0xf harts=4 mpidr_ok=1` — **bốn** hart (KT-262);
@@ -28,10 +30,10 @@
 #      `svc #0`) và `ret > 0` (DebugPutStr trả độ dài chuỗi đã in): bằng chứng EL0 **thật sự** chạy
 #      và `svc` được xử lý. Ảnh chỉ chạy EL1 (không `eret` xuống EL0) **không** có dòng này ⇒ ĐỎ
 #      dù TAP 1..21 vẫn xanh;
-#   6. **KT-275** — bốn dòng bằng chứng mạng: `# net: device … vendor=0x1af4 … mac=<6 octet> …
-#      assigned=… readback=…`, `# net: dhcp ip=10.0.2.15 gw=10.0.2.2 mask=255.255.255.0
-#      server=10.0.2.2`, `# net: arp gw=<mac>`, `# net: ping 10.0.2.2 ok n=3 rtt=<ms>` — mỗi dòng
-#      **đúng một** lần. Ảnh mất virtio-net/DHCP/ARP/ICMP ⇒ soak ĐỎ dù TAP 1..21 vẫn xanh;
+#   6. **ĐÃ GỠ ở `KT-421c`** (`D2-271`) — bốn TAP mạng 22..25 (`# net: device`/`dhcp`/`arp`/
+#      `ping`) và ba TAP 33..35 (TCP/DNS) bị xoá cùng driver `virtio-net` khỏi kernel ⇒ bộ đọc
+#      log **không** còn đòi dòng `# net:` nào; bằng chứng mạng đã chuyển sang ảnh sản phẩm
+#      (`product-riscv64.sh`, `KT-421c`). Xem mục 1 về đánh số lại TAP;
 #   7. **không** dòng `PANIC` nào (tính cả dòng thụt đầu dòng — fail-closed);
 #   8. quá **20 s** ⇒ `kill` đúng PID, boot đó **đỏ** (không retry).
 #   5c. **KT-277** — đúng **một** dòng `# wx: … text=RX data=RW ok=1 … fault_ec=0x25 …` và đúng
@@ -53,7 +55,7 @@
 #      status_queue_size=16 key_a_bit=1`, `# input dma:` phải có `identity=1 armed=8
 #      status_queue_idle=1`, `# input: key a ` phải có `code=30 ascii=0x61 shift=0`, và `# input
 #      stats:` phải có `errors=0 timeouts=0 id_mismatch=0` + `clean_lines > 0` + `inval_lines > 0`.
-#      Ảnh mất bàn phím ⇒ soak ĐỎ dù TAP 1..30 vẫn xanh.
+#      Ảnh mất bàn phím ⇒ soak ĐỎ dù TAP 1..26 vẫn xanh.
 #
 # **KT-283 — bàn phím có mặt trong soak, ghi rõ lựa chọn**: `QEMU_ARGS` **giữ**
 # `-device virtio-keyboard-pci` và mỗi boot mở **HMP monitor** trên unix socket riêng rồi bơm
@@ -81,7 +83,9 @@
 # (bỏ `-device virtio-gpu-pci` trong soak) **bị loại**: ảnh sẽ in `not ok 28..30` ⇒ soak ĐỎ, tức
 # phải nới bất biến TAP — không được phép.
 #
-# **KT-289 — TCP/DNS có mặt trong soak, ghi rõ lựa chọn**: ảnh in TAP 33/34 cho **TCP client**
+# **KT-289 — TCP/DNS có mặt trong soak, ghi rõ lựa chọn** (lịch sử: `KT-421c` đã xoá TAP 33/34/35
+# và driver net khỏi kernel; hạ tầng TCP/DNS dưới đây chỉ còn là hạ tầng chết, chờ dọn riêng):
+# ảnh **từng** in TAP 33/34 cho **TCP client**
 # (khuôn `net.sh` riscv64 KT-268), nên mỗi boot soak cần **server TCP thật** trên host. Soak chạy
 # **3 luồng song song** ⇒ dùng **một** server `python3` nhận **nhiều** kết nối (mỗi boot một kết
 # nối, xử lý tuần tự), khởi động **trước** boot dò và dừng sau khi mọi luồng xong; trap `EXIT`
@@ -115,7 +119,7 @@
 #     **không** thể do resolver thật trả) ⇒ interpose hỏng là soak ĐỎ, **không** âm thầm quay
 #     lại resolver host.
 #   - Đột biến (`SOAK_DNS_MUTATION`, **chỉ** để kiểm chứng cơ chế, không phải cổng): `off` =
-#     không dựng server ⇒ DNS timeout ⇒ ĐỎ; `nxdomain` = server trả NXDOMAIN ⇒ TAP 35 ĐỎ;
+#     không dựng server ⇒ DNS timeout ⇒ ĐỎ; `nxdomain` = server trả NXDOMAIN ⇒ TAP 33..35 ĐỎ;
 #     `wrongip` = server trả `203.0.113.9` ⇒ log boot không có `a=192.0.2.123` ⇒ ĐỎ.
 #   6. **không** dòng `PANIC` nào (tính cả dòng thụt đầu dòng — fail-closed);
 #   7. quá **20 s** ⇒ `kill` đúng PID, boot đó **đỏ** (không retry).
@@ -130,7 +134,8 @@
 #                                                         # LUÔN exit 1 (không phải bằng chứng cổng)
 #   bash v2/test/boot/soak-aarch64.sh --selftest          # kiểm bộ đọc log + 2 lỗi harness
 #                                                         # (log/QEMU, sendkey) trên log tổng hợp:
-#                                                         # 1 ca dương + 45 ca âm, KHÔNG mở QEMU
+#                                                         # 1 ca dương + 50 ca âm + 11 ca tap-parity,
+#                                                         # KHÔNG mở QEMU
 #   bash v2/test/boot/soak-aarch64.sh --help
 #
 # Biến môi trường: `SOAK_AARCH64_LOGDIR`/`KT_LOGDIR` (mặc định `$V2_RUN_TMP` hoặc
@@ -187,14 +192,14 @@ READY_DS=100
 P_NUM=3        # p = 0,3 % = 3/1000 (D2-24)
 P_DEN=1000
 TAP_TESTS=43   # **KT-421c** (D2-263) — khớp `1..43` của ảnh sau khi bỏ 7 TAP mạng
-               # (`vifast-kbin-aarch64/src/main.rs::TAP_TESTS` = 50) và `EXPECT_TESTS` của
+               # (`vifast-kbin-aarch64/src/main.rs::TAP_TESTS` = 43) và `EXPECT_TESTS` của
                # `run-aarch64.sh`; số này bị `lib/tap-parity.sh` khoá chéo `soak==run==kbin`
                # nên **không** phải nguồn thứ hai. Lịch sử: **KT-338b** 35 + 6 ca core (36..41);
                # **KT-339** +3 ca K3.5 (42..44); KT-339a +45/46 (shell sản phẩm) = 46 — dừng ở
                # đây suốt Peak 2 nên soak ĐỎ 1.000/1.000 (lệch 46 ↔ 50, `D2-263`). **KT-412**
-               # thêm 47..49 (`smp_suite::run`: `smp harts bootinfo`, `smp 4 hart preemptive`,
-               # `smp published rule`) + dòng `# smp core:`; **KT-418** thêm 50
-               # (`pan: el1 khong doc trang el0` + dòng `# pan:`).
+               # thêm 47..49 → **40..42** sau `KT-421c` (`smp_suite::run`: `smp harts bootinfo`,
+               # `smp 4 hart preemptive`, `smp published rule`) + dòng `# smp core:`; **KT-418**
+               # thêm 50 → **43** (`pan: el1 khong doc trang el0` + dòng `# pan:`).
 # **KT-273** — hex 16 byte đầu của sector 0. Giá trị dưới đây là của chữ ký `VIFASTOS-KT273-S0`
 # (dùng cho `--selftest`, không có đĩa thật); đường chạy thật **ghi đè** bằng `od` trên đĩa tạm.
 WANT_SECTOR0_HEX=5649464153544f532d4b543237332d53
@@ -403,90 +408,6 @@ check_boot_log() {
         bad=1
     }
 
-    # (5c) **KT-275** — virtio-net + DHCP + ARP + ICMP. Cùng bất biến `run-aarch64.sh`
-    #      (`check_net`): MAC **đọc từ `virtio_net_config`** (không toàn 0), BAR gán rồi đọc lại
-    #      đúng, DHCP/ARP/ping **thật** của slirp. Ảnh mất mạng ⇒ soak ĐỎ dù TAP 1..21 vẫn xanh.
-    n="$(grep -cE '^# net: device ' "$log" || true)"
-    [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng '# net: device ' xuất hiện ${n:-0} lần, cần đúng 1"
-        bad=1
-    }
-    grep -E '^# net: device ' "$log" | grep -Fq "vendor=0x1af4" || {
-        echo "# dòng '# net: device' không có 'vendor=0x1af4'"
-        bad=1
-    }
-    grep -E '^# net: device ' "$log" | grep -Eq 'mac=([0-9a-f]{2}:){5}[0-9a-f]{2}( |$)' || {
-        echo "# dòng '# net: device' không có 'mac=<6 octet>'"
-        bad=1
-    }
-    grep -E '^# net: device ' "$log" | grep -Eq 'mac=(00:){5}00( |$)' && {
-        echo "# MAC toàn 0 — không phải MAC đọc từ thiết bị"
-        bad=1
-    }
-    n="$(grep -cE '^# net: dhcp ip=10\.0\.2\.15 gw=10\.0\.2\.2 mask=255\.255\.255\.0 server=10\.0\.2\.2$' "$log" || true)"
-    [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng '# net: dhcp ip=10.0.2.15 gw=10.0.2.2 mask=255.255.255.0 server=10.0.2.2' xuất hiện ${n:-0} lần, cần đúng 1"
-        bad=1
-    }
-    n="$(grep -cE '^# net: arp gw=[0-9a-f]{2}(:[0-9a-f]{2}){5}$' "$log" || true)"
-    [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng '# net: arp gw=<mac>' xuất hiện ${n:-0} lần, cần đúng 1"
-        bad=1
-    }
-    # MAC toàn 0 / broadcast là giá trị **vô nghĩa** cho một host (cùng bất biến `arp_parse_reply`).
-    grep -E '^# net: arp gw=' "$log" | grep -Eq 'gw=(00:){5}00$' && {
-        echo "# ARP trả MAC toàn 0 — không phải reply hợp lệ"
-        bad=1
-    }
-    grep -E '^# net: arp gw=' "$log" | grep -Eq 'gw=(ff:){5}ff$' && {
-        echo "# ARP trả MAC broadcast — không phải reply hợp lệ"
-        bad=1
-    }
-    n="$(grep -cE '^# net: ping 10\.0\.2\.2 ok n=3 rtt=[0-9]+$' "$log" || true)"
-    [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng '# net: ping 10.0.2.2 ok n=3 rtt=<ms>' xuất hiện ${n:-0} lần, cần đúng 1"
-        bad=1
-    }
-    # (5c2) **KT-289** — TCP client + DNS. Cùng bất biến `run-aarch64.sh` (`check_net`): bắt tay
-    #       ba bước **thật** với server trên host (`# net: tcp connect … state=established`), nhận
-    #       **đúng** chuỗi server gửi (`# net: tcp recv=13 first=vifast-tcp-ok`), gửi lại + đóng
-    #       FIN (`# net tcp data: … send=ok close=ok`), và DNS **thật** của slirp
-    #       (`# net: dns example.com a=<ip> ttl=<n>`). Ảnh mất TCP/DNS ⇒ soak ĐỎ dù TAP 1..32
-    #       vẫn xanh. Dòng `# net: no tcp`/`# net: no dns` là dấu hiệu **thất bại** — có nó là ĐỎ.
-    n="$(grep -cE '^# net: tcp connect 10\.0\.2\.2:45678 ok rtt=[0-9]+ state=established$' "$log" || true)"
-    [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng '# net: tcp connect 10.0.2.2:45678 ok rtt=<ms> state=established' xuất hiện ${n:-0} lần, cần đúng 1"
-        bad=1
-    }
-    n="$(grep -cE '^# net: tcp recv=13 first=vifast-tcp-ok$' "$log" || true)"
-    [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng '# net: tcp recv=13 first=vifast-tcp-ok' xuất hiện ${n:-0} lần, cần đúng 1"
-        bad=1
-    }
-    n="$(grep -cE '^# net tcp data: recv=13 sent=15 send=ok close=ok state=(fin-wait-2|time-wait|closing|last-ack|closed) retransmits=[0-9]+ elapsed_ms=[0-9]+ const:timeout_ms=3000$' "$log" || true)"
-    [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng '# net tcp data:' (recv=13 sent=15 send=ok close=ok) xuất hiện ${n:-0} lần, cần đúng 1"
-        bad=1
-    }
-    n="$(grep -cE '^# net: dns example\.com a=[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+ ttl=[0-9]+$' "$log" || true)"
-    [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng '# net: dns example.com a=<ip> ttl=<n>' xuất hiện ${n:-0} lần, cần đúng 1"
-        bad=1
-    }
-    # **KT-294** — dòng `# net dns:` phải có `attempts=1|2` (cùng bất biến `run-aarch64.sh`):
-    # `attempts=2` = lần đầu timeout rồi gửi lại; `attempts=3` = retransmit vô hạn ⇒ ĐỎ.
-    n="$(grep -cE '^# net dns: name=example\.com id=0x4b55 rcode=0 an=1 reply_len=[0-9]+ rtt_ms=[0-9]+ elapsed_ms=[0-9]+ attempts=(1|2) const:timeout_ms=3000$' "$log" || true)"
-    [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng '# net dns: … attempts=(1|2) const:timeout_ms=3000' xuất hiện ${n:-0} lần, cần đúng 1"
-        bad=1
-    }
-    for want in '# net: no tcp' '# net: no dns'; do
-        n="$(grep -Fc "$want" "$log" || true)"
-        [ "${n:-0}" -eq 0 ] || {
-            echo "# log có '$want' (bước TCP/DNS thất bại)"
-            bad=1
-        }
-    done
     # (5c) **KT-277** — W^X toàn ảnh + cache maintenance trước DMA. Cùng bất biến `run-aarch64.sh`
     #      (`check_wx`/`check_dma`): quyền đọc lại **từ bảng trang** (`text=RX data=RW ok=1`), một
     #      lần **ghi** vào `.text` từ EL1 phải sinh data abort quyền (`fault_ec=0x25`,
@@ -542,7 +463,7 @@ check_boot_log() {
     #      identity (`pa=0x42000000 walk=0x42000000 identity=1 bytes=1228800 pages=300`), ca âm đối
     #      chứng `bogus=InvalidResourceId`, console flush **một lô** (`commands=2`, `matched=29/29`),
     #      và cache maintenance framebuffer **đã chạy** (`fb_clean_lines>0`). Ảnh mất GPU ⇒ soak ĐỎ
-    #      dù TAP 1..27 vẫn xanh.
+    #      dù TAP 1..23 vẫn xanh.
     for want in \
         '^# gpu pci: ' \
         '^# gpu dev: ' \
@@ -638,7 +559,7 @@ check_boot_log() {
     #      **hai** queue `event`/`status` + bitmap `EV_BITS` bật `KEY_A`, trang DMA map identity
     #      (`identity=1`) với 8 đệm arm sẵn, `sendkey a` ⇒ `code=30 ascii=0x61 shift=0`, và cache
     #      maintenance **đã chạy** (`clean_lines>0`, `inval_lines>0`). Ảnh mất bàn phím ⇒ soak ĐỎ
-    #      dù TAP 1..30 vẫn xanh.
+    #      dù TAP 1..26 vẫn xanh.
     for want in \
         '^# input pci: ' \
         '^# input cap: ' \
@@ -729,15 +650,15 @@ check_boot_log() {
 
     # (5d) **KT-408e** (D2-263) — bằng chứng **bốn hart tầng core** + **PAN**, kiểm **đích danh**
     # từng dòng thay vì chỉ dựa vào phép đếm `ok` ở (1): một ảnh rơi mất pha SMP/PAN mà vẫn in đủ
-    # số dòng `ok` (vd in lặp ca cũ) phải ĐỎ. Nguồn: `KT-412` `smp_suite::run` (TAP 47..49, dùng
-    # chung 3 arch) + dòng tổng kết `# smp core:` của `kbin-aarch64/src/smpcore.rs`; `KT-418`
-    # `pan_probe.rs` (TAP 50) + dòng `# pan:`.
+    # số dòng `ok` (vd in lặp ca cũ) phải ĐỎ. Nguồn: `KT-412` `smp_suite::run` (TAP 40..42 sau
+    # `KT-421c`, dùng chung 3 arch) + dòng tổng kết `# smp core:` của `kbin-aarch64/src/smpcore.rs`;
+    # `KT-418` `pan_probe.rs` (TAP 43) + dòng `# pan:`.
     for line in \
         '# smp core: taps=3 fails=0 boot_harts=4' \
-        'ok 47 - smp harts bootinfo' \
-        'ok 48 - smp 4 hart preemptive' \
-        'ok 49 - smp published rule' \
-        'ok 50 - pan: el1 khong doc trang el0'; do
+        'ok 40 - smp harts bootinfo' \
+        'ok 41 - smp 4 hart preemptive' \
+        'ok 42 - smp published rule' \
+        'ok 43 - pan: el1 khong doc trang el0'; do
         n="$(grep -Fxc "$line" "$log" || true)"
         [ "${n:-0}" -eq 1 ] || {
             echo "# dòng '$line' xuất hiện ${n:-0} lần, cần đúng 1"
@@ -785,7 +706,7 @@ selftest() {
     good="$tmp/good.log"
     cat >"$good" <<'EOF'
 TAP version 13
-1..50
+1..43
 # conf image: build=0123456789abcdef text=37044
 ok 1 - pl011: init sequence applied
 ok 2 - vector: 16 slots, VBAR_EL1 installed
@@ -831,43 +752,24 @@ ok 19 - pci: ecam
 ok 20 - pci: virtio-blk found
 # blk: sector0 hex=5649464153544f532d4b543237332d53 ascii="VIFASTOS-KT273-S" magic=1 capacity=8 status=0x0f dma=0x400cc000 desc=0x400cc000 avail=0x400cc080 used=0x400cc098
 ok 21 - blk: sector0
-# net: device bus=0 dev=1 func=0 vendor=0x1af4 device=0x1000 bar=4 kind=mem64 size=0x4000 assigned=0x10400000 readback=0x10400000 mac=52:54:00:12:34:56 mtu=65535 status=0x0001 queues=3 rx=16 tx=16 features=0x0000010130bf8024 driver=0x0000000100000020 dma=0x400cd000
-ok 22 - net: device
-# net: dhcp ip=10.0.2.15 gw=10.0.2.2 mask=255.255.255.0 server=10.0.2.2
-ok 23 - net: dhcp
-# net: arp gw=52:55:0a:00:02:02
-ok 24 - net: arp
-# net: ping 10.0.2.2 ok n=3 rtt=0
-ok 25 - net: ping
-# net: tcp connect 10.0.2.2:45678 ok rtt=1 state=established
-# net tcp connect: iss=0x4b540001 snd_una=0x4b540002 rcv_nxt=0x12345679 retransmits=0 elapsed_ms=1 const:timeout_ms=3000 const:port=45678
-ok 33 - net: tcp connect
-# net: tcp recv=13 first=vifast-tcp-ok
-# net tcp data: recv=13 sent=15 send=ok close=ok state=fin-wait-2 retransmits=0 elapsed_ms=2 const:timeout_ms=3000
-ok 34 - net: tcp data
-# net: arp dns=52:55:0a:00:02:03 ip=10.0.2.3
-# net dns: name=example.com id=0x4b55 rcode=0 an=1 reply_len=45 rtt_ms=1 elapsed_ms=1 attempts=1 const:timeout_ms=3000
-# net: dns example.com a=93.184.216.34 ttl=3600
-ok 35 - net: dns
-# net stats: tx_frames=6 tx_bytes=860 rx_frames=6 rx_bytes=1466 notifies=13 errors=0 timeouts=0 id_mismatch=0
 # wx: text=RX data=RW ok=1 text_bytes=77824 data_bytes=782336 guard_pages=8 guard_bytes=32768 text_va=0xffffffc080000100 data_va=0xffffffc080013000 text_perms=RX data_perms=RW fault_ec=0x25 fault_access=Write fault_va=0xffffffc080000100 fault_elr=0xffffffc080004cf4 low_fault_ec=0x25 low_fault_va=0x40080100 text_unchanged=1 data_rw=1 data_in_rw=1
-ok 26 - wx: text RX (write faults), data RW
+ok 22 - wx: text RX (write faults), data RW
 # dma: cache-clean ok=1 lines=64 bytes=4096 ops=1 inval_lines=64 inval_bytes=4096 inval_ops=1 poll_inval=1 line=64 ctr=0x000000008444c004
-ok 27 - dma: cache maintenance before/after DMA
+ok 23 - dma: cache maintenance before/after DMA
 # gpu pci: bus=0 dev=3 func=0 vendor=0x1af4 device=0x1050 bar=4 kind=mem64 size=0x4000 assigned=0x10800000 readback=0x10800000 command=0x0006 caps=1 other_bars=2 reserved=6
 # gpu dev: num_queues=2 queue_max=64 queue_size=16 device_features=0x0000010130000002 driver_features=0x0000000100000000 version1=1 device_status=0x0f num_scanouts=1 num_capsets=0
 # gpu dma: desc=0x400d2000 avail=0x400d2100 used=0x400d2128 cmd=0x400d2200 resp=0x400d2600 dma=0x400d2000 notify_off=0 notify_addr=0x10803000 queue=0
 # gpu fb: pa=0x42000000 walk=0x42000000 identity=1 bytes=1228800 pages=300 stride=2560 attach_entries=19
-ok 28 - gpu: device
+ok 24 - gpu: device
 # gpu display: w=1280 h=800 enabled=1 scanouts=1
 # gpu resource: id=1 format=1 w=640 h=480 entries=19 chunk=65536
 # gpu scanout: id=0 resource=1 w=640 h=480 host_w=1280 host_h=800 enabled=1 bogus=InvalidResourceId
 # gpu draw: rect=40,40,200,120 color=0xff0000 text=ViFast at=40,200 fg=0xffffff bg=0x000000 stride=2560
 # gpu: drawn
-ok 29 - gpu: draw
+ok 25 - gpu: draw
 # gpu console scroll: lines=60 scrolls=1 row0=1 row_last=1 ok=1
 # gpu console: origin=8,8 cols=79 rows=59 lines=3 chars=29 newlines=3 scrolls=0 dirty=8,8,88,24 flushes=1 commands=2 matched=29/29 text=ViFastOs|gpu console|0123456789
-ok 30 - gpu: console
+ok 26 - gpu: console
 # gpu: console done lines=3
 # gpu stats: commands=10 notifies=10 errors=0 timeouts=0 id_mismatch=0 rejects=1 fb_clean_lines=19344 fb_clean_bytes=1237248 fb_clean_ops=2 published=10 queue_size=16 device_status=0x0f
 # input pci: bus=0 dev=4 func=0 vendor=0x1af4 device=0x1052 class=0x090000 rev=0x01 bar=4 kind=mem64 size=0x4000 assigned=0x10600000 readback=0x10600000 command=0x0006 caps=1 other_bars=3 reserved=6
@@ -875,10 +777,10 @@ ok 30 - gpu: console
 # input name: QEMU Virtio Keyboard
 # input dev: name_len=20 devids_bustype=6 devids_vendor=0x627 devids_product=0x1 devids_version=0x1 num_queues=2 queue_max=64 queue_size=16 status_queue_size=16 device_features=0x10130000000 driver_features=0x100000000 version1=1 rep_feature=0 device_status=0x0f config_generation=6 ev_bits_len=29 key_a_bit=1
 # input dma: desc=0x400d6000 avail=0x400d6100 used=0x400d6128 buf=0x400d6400 dma=0x400d6000 walk=0x400d6000 identity=1 armed=8 notify_off=0 notify_addr=0x10603000 queue=0 status_notify_off=1 status_queue_idle=1
-ok 31 - input: device
+ok 27 - input: device
 # input: ready
 # input: key a code=30 ascii=0x61 shift=0 elapsed_ms=153
-ok 32 - input: key
+ok 28 - input: key
 # input stats: events=1 syncs=0 key_downs=1 key_ups=0 notifies=2 errors=0 timeouts=0 id_mismatch=0 clean_lines=128 clean_bytes=8192 clean_ops=2 inval_lines=64 inval_ops=1 published=9 queue_size=16 device_status=0x0f
 # core phase: eret entry=0x70000034 sp=0x70002000 mode=EL0t nr_syscalls=8
 # core switch: nr=0 state=0x0 — điểm an toàn, kernel tiếp quản
@@ -890,36 +792,36 @@ ok 32 - input: key
 # core ipc: send_err=0 len=8 mr0=0x338b0000 mr3=0x338b0003 mr4=0x338b0004 mr7=0x338b0007 server=Ready
 # core suspend: switched=1 state=Inactive resume_entry=0x70000114 resume_ok=1 exit=0 deferred=1 resume_stat=1
 # core lock: irq_before=1 irq_inside=0 irq_after=1 acquired=14 overlap=0 in_cs=0 ok=1
-ok 36 - core: Machine linked in image, pin + invariants
-ok 37 - core: Tcb.Configure priority from EL0
-ok 38 - ipc: el0 send 8 MR -> endpoint recv (MR4..MR7 buffer)
-ok 39 - core: Configure rights=3, vspace=14 rollback (no panic)
-ok 40 - core: Tcb.Suspend(Defer) safe point + Resume entry
-ok 41 - lock: DAIF.I masked in critical section, restored after
+ok 29 - core: Machine linked in image, pin + invariants
+ok 30 - core: Tcb.Configure priority from EL0
+ok 31 - ipc: el0 send 8 MR -> endpoint recv (MR4..MR7 buffer)
+ok 32 - core: Configure rights=3, vspace=14 rollback (no panic)
+ok 33 - core: Tcb.Suspend(Defer) safe point + Resume entry
+ok 34 - lock: DAIF.I masked in critical section, restored after
 # k5 load: procsrv=0x71000000+4p entry=0x7100000c base=0x71000000 segs=3 shell=0x71200000+3p entry=0x712000d8 segs=2 echo=0x71400000+3p entry=0x7140000c segs=2 stack=0x7000a000+8192 ring_pa=0x400d5000 ring_va=0x43000000 script=27B
 # k5 proc: up=1 wait_pid=66 wait_code=65535 kill_pid=67 kill_code=0 reply_wait=1 reply_kill=1 yields=3 timeout=0 takeover=1 root=9 state=Inactive
 # k5 shell: exit=0 state=Inactive transcript=0xf puts=9 events_help=1 events_echo=1
 # k5 echo: exit=0 state=Inactive len=8 reg0=0xe0a0 reg3=0xe0a3 buf0=0xff0000e1ff buf3=0xff0000e1fc got0=0xff0000e1ff got3=0xff0000e1fc prefill0=0xe100 mask=0xff0000ff
 # k5 core: invariants=1
-ok 42 - k5: procsrv serves 2 requests from EL0 (svc #0)
-ok 43 - k5: shell prompt + help/echo + clean exit from EL0
-ok 44 - k5: echo EL0 reads/writes IPC buffer (length + content)
+ok 35 - k5: procsrv serves 2 requests from EL0 (svc #0)
+ok 36 - k5: shell prompt + help/echo + clean exit from EL0
+ok 37 - k5: echo EL0 reads/writes IPC buffer (length + content)
 # shell proc: up=1 wait_pid=16962 wait_code=65535 reply_wait=1 yields=2 timeout=0 takeover=1 state=Inactive
 # shell: exit code=0 state=Inactive transcript=0xf puts=42 help=1 echo=1 ps=1 replies=1 entries=3 yields=1
 # shell: invariants=1
-ok 45 - shell: procsrv serves WAIT from EL0 (product path)
-ok 46 - shell: product path help/echo/ps/exit over PL011 (0 marker)
+ok 38 - shell: procsrv serves WAIT from EL0 (product path)
+ok 39 - shell: product path help/echo/ps/exit over PL011 (0 marker)
 # KT-412 — bốn hart tầng core (`vifast-ktest::smp_suite::run`) + tổng kết `# smp core:`.
 # smp: boot_harts=4 model_harts=4 per_hart=1 idempotent=1 check_sched=1
-ok 47 - smp harts bootinfo
+ok 40 - smp harts bootinfo
 # smp: harts=4 tcbs=8 ticks=8 double_pick=0 starved=0 sched_bad=0 published_bad=0 ran=4,4,4,4,4,4,4,4
-ok 48 - smp 4 hart preemptive
+ok 41 - smp 4 hart preemptive
 # smp: published cross_read=1 owner_only=1 value_guard=1 range_guard=1
-ok 49 - smp published rule
+ok 42 - smp published rule
 # smp core: taps=3 fails=0 boot_harts=4
 # KT-418 — PAN: EL1 không đọc được trang EL0 (`cortex-a72` = ARMv8.0 ⇒ pan_supported=0).
 # pan: va=0x70000000 pan_supported=0 (CPU khong co PAN — ARMv8.0) ok=1
-ok 50 - pan: el1 khong doc trang el0
+ok 43 - pan: el1 khong doc trang el0
 # viFastOs aarch64: boot ok
 # viFastOs aarch64: halt
 EOF
@@ -949,7 +851,7 @@ EOF
     neg "thiếu 'TAP version 13'" "$tmp/a.log"
 
     sed "s/^1\.\.$TAP_TESTS\$/1..$((TAP_TESTS - 1))/" "$good" >"$tmp/b.log" || true
-    neg "plan sai (1..14)" "$tmp/b.log"
+    neg "plan sai (1..$((TAP_TESTS - 1)))" "$tmp/b.log"
 
     grep -v '^ok 7 - ' "$good" >"$tmp/c.log" || true
     neg "thiếu 'ok 7'" "$tmp/c.log"
@@ -1006,21 +908,30 @@ EOF
     grep -v -F '# blk: sector0 ' "$good" >"$tmp/r.log" || true
     neg "thiếu dòng '# blk: sector0 ' (không đọc được đĩa)" "$tmp/r.log"
 
-    # **KT-275** — bốn ca âm cho bất biến mạng (chỉ **thêm** kiểm, không bỏ kiểm cũ).
-    grep -v -F '# net: device ' "$good" >"$tmp/s.log" || true
-    neg "thiếu dòng '# net: device ' (không có card mạng)" "$tmp/s.log"
+    # **KT-421c** — bốn ca mạng của **KT-275** được **chuyển hoá** thành ca không-mạng cùng "răng"
+    # (xoá driver `virtio-net` khỏi kernel ⇒ ảnh không còn dòng `# net:`; vẫn giữ **đủ số ca**,
+    # D2-269/§4.3 — không ca nào bị bỏ):
+    #   • "thiếu `# net: device`" (mất bằng chứng thiết bị) ⇒ thiếu `# smp: hart=2 online` (mất
+    #     bằng chứng hart phụ — cùng lớp "một dòng bằng chứng bắt buộc vắng mặt");
+    #   • "DHCP timeout" (giá trị của dòng bằng chứng sai) ⇒ `# pci: ecam` quét thiếu bus
+    #     (`buses=16` thay `buses=256`, KT-302 — cùng lớp "dòng có mặt nhưng dữ liệu không đạt");
+    #   • "ARP trả MAC toàn 0" (giá trị vô nghĩa) ⇒ `# input name:` không phải tên **đọc từ**
+    #     thiết bị;
+    #   • "ping chỉ 2/3" (số đếm trong dòng không khớp) ⇒ `# dma:` có `lines × line != bytes`.
+    grep -v -F '# smp: hart=2 online' "$good" >"$tmp/s.log" || true
+    neg "thiếu dòng '# smp: hart=2 online' (mất bằng chứng hart phụ)" "$tmp/s.log"
 
-    sed 's/^# net: dhcp ip=10\.0\.2\.15 gw=10\.0\.2\.2 mask=255\.255\.255\.0 server=10\.0\.2\.2$/# net: dhcp error=Timeout/' \
+    sed 's/^# pci: ecam pa=0x4010000000 va=0x80000000 host=1b36:0008 class=0x060000 rev=0x00 empty=0xffff functions=5 buses=256$/# pci: ecam pa=0x4010000000 va=0x80000000 host=1b36:0008 class=0x060000 rev=0x00 empty=0xffff functions=5 buses=16/' \
         "$good" >"$tmp/t.log" || true
-    neg "DHCP timeout (không lấy được địa chỉ)" "$tmp/t.log"
+    neg "ECAM chỉ quét 16 bus (KT-302)" "$tmp/t.log"
 
-    sed 's/^# net: arp gw=52:55:0a:00:02:02$/# net: arp gw=00:00:00:00:00:00/' \
+    sed 's/^# input name: QEMU Virtio Keyboard$/# input name: QEMU Fake Keyboard/' \
         "$good" >"$tmp/u.log" || true
-    neg "ARP trả MAC toàn 0" "$tmp/u.log"
+    neg "tên thiết bị không đọc từ thiết bị ('QEMU Fake Keyboard')" "$tmp/u.log"
 
-    sed 's/^# net: ping 10\.0\.2\.2 ok n=3 rtt=0$/# net: ping 10.0.2.2 ok n=2 rtt=0/' \
+    sed 's/^# dma: cache-clean ok=1 lines=64 /# dma: cache-clean ok=1 lines=63 /' \
         "$good" >"$tmp/v.log" || true
-    neg "ping chỉ 2/3 reply (mất gói)" "$tmp/v.log"
+    neg "lines×line khác bytes (dma)" "$tmp/v.log"
     # **KT-277** — hai ca âm cho bất biến W^X/cache-DMA (chỉ **thêm** kiểm, không bỏ kiểm cũ).
     grep -v -F '# wx: ' "$good" >"$tmp/s.log" || true
     neg "thiếu dòng '# wx: ' (không có bằng chứng W^X)" "$tmp/s.log"
@@ -1071,34 +982,42 @@ EOF
     grep -v -F '# input: ready' "$good" >"$tmp/ae.log" || true
     neg "thiếu dòng '# input: ready' (không arm đệm trước khi bơm phím)" "$tmp/ae.log"
 
-    # **KT-289** — hai ca âm cho bất biến TCP/DNS (chỉ **thêm** kiểm, không bỏ kiểm cũ).
-    grep -v -F '# net: tcp ' "$good" | grep -v -F '# net tcp data: ' >"$tmp/af.log" || true
-    neg "thiếu dòng '# net: tcp' (không mở/nhận được TCP)" "$tmp/af.log"
+    # **KT-421c** — ba ca TCP/DNS (`KT-289`/`KT-294`) **chuyển hoá** sang ca không-mạng, giữ đủ
+    # số ca và cùng lớp bất biến:
+    #   • "thiếu `# net: tcp`" (mất một bước giao thức có bằng chứng) ⇒ `# tlbi: hart=1 read1`
+    #     không `match=1` (hart phụ **chưa nạp TLB** — bước shootdown không được chứng minh);
+    #   • "thiếu `# net: dns`" (nội dung bản ghi sai) ⇒ `# blk: sector0` hex không khớp **16 byte
+    #     đầu** của đĩa tạm;
+    #   • "`attempts=3`" (vượt trần retry) ⇒ `# gpu stats:` có `rejects=0` (thiết bị **không**
+    #     kiểm `resource_id` — mất phép kiểm âm).
+    sed 's/^# tlbi: hart=1 read1=0x5653504143450001 magic=0x5653504143450001 match=1 /# tlbi: hart=1 read1=0x5653504143450001 magic=0x5653504143450001 match=0 /' \
+        "$good" >"$tmp/af.log" || true
+    neg "read1 không match=1 (hart 1 chưa nạp TLB)" "$tmp/af.log"
 
-    grep -v -F '# net: dns ' "$good" >"$tmp/ag.log" || true
-    neg "thiếu dòng '# net: dns' (không có bản ghi A)" "$tmp/ag.log"
+    sed 's/^# blk: sector0 hex=[0-9a-f]* /# blk: sector0 hex=00000000000000000000000000000000 /' \
+        "$good" >"$tmp/ag.log" || true
+    neg "sector0 hex sai (không khớp 16 byte đầu đĩa tạm)" "$tmp/ag.log"
 
-    # **KT-294** — `attempts=3` = retransmit vô hạn (trần là 2) ⇒ phải ĐỎ.
-    sed 's/ attempts=1 const:timeout_ms=3000$/ attempts=3 const:timeout_ms=3000/' \
+    sed 's/ rejects=1 fb_clean_lines=/ rejects=0 fb_clean_lines=/' \
         "$good" >"$tmp/ah.log" || true
-    neg "attempts=3 (retransmit vô hạn)" "$tmp/ah.log"
+    neg "rejects=0 (thiết bị không kiểm resource_id)" "$tmp/ah.log"
 
     # **KT-305** — `blocks_split=0` (unmap block **không** chia nhỏ, tức xoá cả block) ⇒ phải ĐỎ.
     sed 's/ blocks_split=1$/ blocks_split=0/' "$good" >"$tmp/ai.log" || true
     neg "blocks_split=0 (unmap block không chia nhỏ)" "$tmp/ai.log"
 
-    # **KT-408e** (D2-263) — ba ca âm mới cho pha SMP/PAN (TAP 47..50). Chỉ đếm số dòng `ok` là
-    # **không đủ**: ảnh in lặp một ca cũ vẫn đủ 50 dòng. Thiếu dòng bằng chứng hoặc sai nhãn TAP 50
-    # ⇒ soak phải ĐỎ.
+    # **KT-408e** (D2-263) — ba ca âm mới cho pha SMP/PAN (TAP 40..43 sau `KT-421c`). Chỉ đếm số
+    # dòng `ok` là **không đủ**: ảnh in lặp một ca cũ vẫn đủ 43 dòng. Thiếu dòng bằng chứng hoặc
+    # sai nhãn TAP 43 ⇒ soak phải ĐỎ.
     grep -v -F '# smp core: ' "$good" >"$tmp/aj.log" || true
     neg "thiếu '# smp core:' (mất tổng kết bốn hart tầng core)" "$tmp/aj.log"
 
     grep -v -E '^# pan: ' "$good" >"$tmp/ak.log" || true
     neg "thiếu '# pan:' (không có bằng chứng PAN)" "$tmp/ak.log"
 
-    sed 's/^ok 50 - pan: el1 khong doc trang el0$/ok 50 - pan: nhan-khac/' \
+    sed 's/^ok 43 - pan: el1 khong doc trang el0$/ok 43 - pan: nhan-khac/' \
         "$good" >"$tmp/al.log" || true
-    neg "TAP 50 sai nhãn (không phải 'pan: el1 khong doc trang el0')" "$tmp/al.log"
+    neg "TAP 43 sai nhãn (không phải 'pan: el1 khong doc trang el0')" "$tmp/al.log"
 
     # ---------------------------------------------------------------- KT-348b — ca kiểm có răng
     # (a) log THIẾU phải báo `không có log` **kèm lý do** (KT-348: 7 boot 814..823 chỉ báo
@@ -1372,7 +1291,7 @@ fi
 # hai (topology PCI tất định: host bridge + virtio-net + virtio-blk). Ba luồng song song mỗi luồng
 # một QEMU ⇒ mỗi QEMU một slirp riêng, cùng dải `10.0.2.x`, không tranh cổng host (không hostfwd).
 DISK="$LOGDIR/disk0.raw"
-# **KT-283**: thêm **bàn phím** (`-device virtio-keyboard-pci`) — ảnh in TAP 31/32 cho
+# **KT-283**: thêm **bàn phím** (`-device virtio-keyboard-pci`) — ảnh in TAP 27/28 cho
 # virtio-input, nên thiếu thiết bị là soak ĐỎ vì lý do sai. `-monitor` **không** nằm trong mảng
 # này: mỗi boot mở socket riêng (`boot_keys`) để 1.000 boot không tranh một đường dẫn.
 QEMU_ARGS=(-M virt,gic-version=3 -cpu cortex-a72 -m 128M -nographic -smp 4 \
@@ -1435,7 +1354,7 @@ _soak_a64_cleanup() {
 run_common_trap _soak_a64_cleanup
 
 # ------------------------------------------------------------------ TCP server trên host (KT-289)
-# Ảnh aarch64 in TAP 33/34 cho **TCP client**; khách nối `10.0.2.2:45678` → slirp ánh xạ về
+# Ảnh aarch64 **từng** in TAP 33/34 cho **TCP client** (đã xoá ở `KT-421c`); khách nối `10.0.2.2:45678` → slirp ánh xạ về
 # `127.0.0.1:45678` của host (`sotranslate_out4`; `hostfwd` là chiều host → guest nên **không**
 # dùng được — KT-268). Soak chạy **3 luồng song song** ⇒ **một** server nhận **nhiều** kết nối
 # (mỗi boot một kết nối), xử lý tuần tự; log ghi từng mốc để đếm bằng chứng hai chiều. Cùng khuôn
@@ -1755,7 +1674,8 @@ write_soak_qemu_wrapper
 # Trap **chuỗi**: giữ `qg_cleanup` của `qemu_guard.sh` (KT-78) và thêm dọn server TCP + DNS —
 # đặt **trước** khi dựng server để `die` giữa chừng cũng không để tiến trình nền lại.
 # **KT-348b** — trap EXIT/INT/TERM đã gộp ở `_soak_a64_cleanup` (một chỗ duy nhất).
-# **KT-289**: server TCP phải lắng nghe **trước** boot dò (ảnh chạy tới TAP 33/34 ở mọi boot).
+# **KT-289**: server TCP phải lắng nghe **trước** boot dò (lịch sử: ảnh từng chạy tới TAP 33/34;
+# `KT-421c` đã xoá TAP 33/34 nên tầng này là hạ tầng chết — giữ tạm, chờ dọn riêng).
 start_soak_tcp_server
 # **KT-300**: server DNS cục bộ phải lắng nghe **trước** boot dò (ảnh chạy tới TAP 35 ở mọi
 # boot), và QEMU từ đây chạy qua wrapper nạp interpose (chỉ soak; `run-aarch64.sh` giữ nguyên).
@@ -1764,7 +1684,7 @@ QEMU="$DNS_WRAPPER"
 echo "# dns server: local=0.0.0.0:$DNS_PORT answer=$DNS_ANSWER_IP ttl=$DNS_TTL mutation=${DNS_MUTATION:-none} dylib=$DNS_DYLIB kind=$DNS_KIND var=$DNS_PRELOAD_VAR"
 # **KT-408e** (D2-263) — boot dò **chuyển xuống** ngay sau `boot_keys()` (bên dưới): từ nay nó
 # được chấm bằng **chính** `check_boot_log` của soak, nên nó phải là một boot sạch **đầy đủ**
-# (monitor + `sendkey a` — ảnh aarch64 có TAP 32 `input: key` phụ thuộc phím). Xem khối
+# (monitor + `sendkey a` — ảnh aarch64 có TAP 28 `input: key` phụ thuộc phím). Xem khối
 # "cổng danh tính + bất biến" sau `boot_keys()`.
 
 # ------------------------------------------------------------------ log
@@ -1789,7 +1709,7 @@ echo "# log: $RUNDIR/boot-<i>.log (mỗi boot một tệp; kết quả: $RESULTS
 # sổ 5 s của ảnh (`input::INPUT_WAIT_SECS`): dưới tải máy đo, các boot có `elapsed_ms`
 # 1.578–3.827 và boot 861 chạm **5.076 s** ⇒ ảnh hết hạn, QEMU thoát, lần `connect` sau đó nhận
 # `[Errno 2] No such file or directory` (socket monitor đã bị QEMU xoá khi thoát) — harness cũ
-# `send_key … || true` **nuốt** lỗi đó nên boot đỏ trông như lỗi nhân `TAP 32 input: key`.
+# `send_key … || true` **nuốt** lỗi đó nên boot đỏ trông như lỗi nhân `TAP 28 input: key`.
 #
 # Nay `lib/monitor-sendkey.py` nối monitor **trước** (Python khởi động chạy song song với lúc
 # khách boot), poll tệp log bằng `read(2)` (không spawn `grep` mỗi 50 ms) và gửi `sendkey a` trên
@@ -1893,7 +1813,7 @@ boot_keys() {
 
 # --------------------------------------------------- cổng danh tính + bất biến (D2-80, KT-408e)
 # **KT-408e** (D2-263) — boot dò **một** lần theo **đúng** khuôn `soak-x86_64.sh:1403-1408`:
-# dùng **cùng** đường bơm phím `monitor-sendkey.py` như mọi boot soak (ảnh aarch64 có TAP 32
+# dùng **cùng** đường bơm phím `monitor-sendkey.py` như mọi boot soak (ảnh aarch64 có TAP 28
 # `input: key` phụ thuộc phím ⇒ boot dò bằng `qg_boot` trần sẽ in `not ok 32`), rồi chấm bằng
 # **chính** `check_boot_log` của soak. Mọi lệch TAP/bất biến ⇒ `exit 3` (`TỪ CHỐI ĐO`) ở **boot
 # 0** sau ~2 s, **không** đốt 1.000 boot. Bằng chứng Peak 2 (`becc1756`): lệch `1..46` ↔ 50 làm
