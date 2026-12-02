@@ -27,7 +27,6 @@
 # * `vifast-abi` — `CORE_OBJECTS`/`ERRORS` sinh từ `spec/abi.toml` (`D2-11`, không chép số);
 # * `vifast-idl` — `ns` codec để **đăng ký endpoint** theo `ns.vidl` (không mở `spec/`);
 # * `vifast-rt` — **chỉ** bin `elf-probe` (artefact cho `objdump-no-privileged.sh`, `D2-101`).
-[workspace]
 
 [package]
 name = "vifast-rngsrv"

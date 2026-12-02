@@ -101,7 +101,7 @@ step_user_workspace() {
         "$CARGO" test --manifest-path "$user_manifest" -p vifast-virtio-u --features fake || return 1
     # **`KT-421`/`KT-422`/`KT-423`** (W9 Đợt A) — host test của 3 driver U-mode (rig `fake` của `KT-420g`):
     # `netsrv` 20 ca, `blksrv` 13 ca, `gpusrv` 16 ca. Trước đây **0 cổng nào** chạy chúng.
-    for crate in vifast-netsrv vifast-blksrv vifast-gpusrv; do
+    for crate in vifast-netsrv vifast-blksrv vifast-gpusrv vifast-fssrv vifast-inputsrv vifast-rngsrv; do
         RUSTFLAGS="--cfg rt_alloc" CARGO_TARGET_DIR="$target_dir/host" \
             "$CARGO" test --manifest-path "$user_manifest" -p "$crate" || return 1
     done

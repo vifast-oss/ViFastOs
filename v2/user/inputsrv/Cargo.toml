@@ -69,4 +69,3 @@ unused_dependencies = "allow"
 
 # **Xem đầu tệp**: crate là workspace root của chính nó cho tới khi Lead đăng ký member
 # (`D2-275` Q1) — Lead xoá bảng rỗng này lúc merge.
-[workspace]

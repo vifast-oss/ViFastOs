@@ -19,6 +19,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "vifast-fs"
+version = "0.1.0"
+
+[[package]]
+name = "vifast-fssrv"
+version = "0.1.0"
+dependencies = [
+ "vifast-abi",
+ "vifast-fs",
+ "vifast-idl",
+ "vifast-virtio",
+ "vifast-virtio-u",
+]
+
+[[package]]
 name = "vifast-gpusrv"
 version = "0.1.0"
 dependencies = [
@@ -33,6 +48,19 @@ dependencies = [
 [[package]]
 name = "vifast-idl"
 version = "0.1.0"
+
+[[package]]
+name = "vifast-inputsrv"
+version = "0.1.0"
+dependencies = [
+ "vifast-abi",
+ "vifast-idl",
+ "vifast-pcidrv",
+ "vifast-rt",
+ "vifast-urt",
+ "vifast-virtio",
+ "vifast-virtio-u",
+]
 
 [[package]]
 name = "vifast-namesrv"
@@ -83,6 +111,19 @@ dependencies = [
 [[package]]
 name = "vifast-ring"
 version = "0.1.0"
+
+[[package]]
+name = "vifast-rngsrv"
+version = "0.1.0"
+dependencies = [
+ "vifast-abi",
+ "vifast-idl",
+ "vifast-pcidrv",
+ "vifast-rt",
+ "vifast-urt",
+ "vifast-virtio",
+ "vifast-virtio-u",
+]
 
 [[package]]
 name = "vifast-rt"

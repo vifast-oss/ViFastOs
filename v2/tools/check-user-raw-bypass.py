@@ -57,7 +57,17 @@ HERE = Path(__file__).resolve()
 DEFAULT_ROOT = HERE.parent.parent.parent  # v2/tools/… → gốc repo
 
 #: Các thư mục crate U-mode thuộc phạm vi R5 (`D2-275` §3).
-GUARD_DIRS: Tuple[str, ...] = ("netsrv", "blksrv", "gpusrv", "nvmesrv", "pcidrv", "virtio-u")
+GUARD_DIRS: Tuple[str, ...] = (
+    "netsrv",
+    "blksrv",
+    "gpusrv",
+    "fssrv",
+    "inputsrv",
+    "rngsrv",
+    "nvmesrv",
+    "pcidrv",
+    "virtio-u",
+)
 
 #: Từ khoá `unsafe` — `_` là ký tự word nên `unsafe_code` **không** khớp.
 RE_UNSAFE = re.compile(r"\bunsafe\b")

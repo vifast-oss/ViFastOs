@@ -41,7 +41,6 @@ vifast-virtio = { path = "../../lib/vifast-virtio" }
 vifast-virtio-u = { path = "../virtio-u", features = ["fake"] }
 
 # Crate độc lập trên nhánh task (xem đầu tệp) — Lead xoá lúc merge.
-[workspace]
 
 # Không `--cfg` riêng nào: crate chạy nguyên trên host test và ảnh U-mode.
 [lints.rust]
