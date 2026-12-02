@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# **`KT-423d`** (`D2-274` R1/R2, `D2-275` Q5) — driver `virtio-rng` **U-mode** (1 queue
+# `requestq`) trong `v2/user/rngsrv/`.
+#
+# # Vì sao có `[workspace]` rỗng
+#
+# `KT-423d` chạy **song song** `KT-421b`/`KT-422b`/`KT-423c` và **không** được sửa
+# `v2/user/Cargo.{toml,lock}` (2 tệp Lead sở hữu). Crate mới vì thế tự làm workspace **độc lập**
+# để `cargo test --manifest-path v2/user/rngsrv/Cargo.toml` chạy được ngay trên nhánh:
+#
+# ```text
+# [workspace]            # rỗng — crate này là workspace root tạm thời
+# ```
+#
+# Lead **xoá** bảng này, thêm `"rngsrv"` vào `v2/user/Cargo.toml [workspace].members` và cập nhật
+# `Cargo.lock` lúc merge (cùng khuôn `KT-420e` `pcidrv` trước khi được đăng ký).
+#
+# # Dep
+#
+# Toàn bộ path dep nội bộ đã có (0 dep ngoài, 0 license mới — `D2-21`):
+#
+# * `vifast-virtio` — **logic giao thức** virtio thuần (`rng`, `rngdev`, `pci`, `pcibus`, `queue`,
+#   `dma`) dùng **chung** với kernel (`D2-110A`: một nguồn, không chép lại);
+# * `vifast-pcidrv` (feature `mmio`) — quét ECAM, `claim` BAR, `IOSpace.Attach`;
+# * `vifast-virtio-u` — adapter `BarWindow`/`DmaArena` + `open`; feature `fake` **chỉ** host test;
+# * `vifast-urt` — shim ABI U-mode (`MmioRegion`, `DmaRegion`, syscall `ClockRead`);
+# * `vifast-abi` — `CORE_OBJECTS`/`ERRORS` sinh từ `spec/abi.toml` (`D2-11`, không chép số);
+# * `vifast-idl` — `ns` codec để **đăng ký endpoint** theo `ns.vidl` (không mở `spec/`);
+# * `vifast-rt` — **chỉ** bin `elf-probe` (artefact cho `objdump-no-privileged.sh`, `D2-101`).
+[workspace]
+
+[package]
+name = "vifast-rngsrv"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.100.0"
+license = "MIT OR Apache-2.0"
+description = "KT-423d: virtio-rng U-mode (1 queue requestq, 32-64 B entropy) — no_std, forbid(unsafe_code)"
+
+[lib]
+path = "src/lib.rs"
+# Doc của crate là sơ đồ/bảng `text` (chạy cần cap boot + QEMU) — tắt doctest thay vì để
+# `cargo test` host đỏ vì môi trường.
+doctest = false
+
+# `probe` — bật `[[bin]] elf-probe` (ELF cho `objdump-no-privileged.sh`, `D2-101`). Tắt mặc định
+# để `cargo test`/clippy host không dựng bin `#![no_main]` bằng harness `std` (bài học `KT-420g`:
+# `vifast-rt` có `#[panic_handler]` ⇒ `E0152 duplicate lang_item panic_impl`).
+[features]
+default = []
+probe = []
+
+[[bin]]
+name = "elf-probe"
+path = "src/bin/elf-probe.rs"
+required-features = ["probe"]
+
+[dependencies]
+vifast-abi = { path = "../../lib/vifast-abi" }
+# Feature `mmio` = adapter `Ecam` trên `MmioRegion` (`KT-420e`): `Rngsrv::new` nhận `ecam` để tự
+# quét config space. Feature **không** đổi `Cargo.lock` (cùng package/version).
+vifast-pcidrv = { path = "../pcidrv", features = ["mmio"] }
+vifast-virtio-u = { path = "../virtio-u" }
+vifast-virtio = { path = "../../lib/vifast-virtio" }
+vifast-urt = { path = "../runtime" }
+# `ns` codec — đăng ký tên `rng` với `namesrv` (`spec/protocols/ns.vidl`, `bytes16`).
+vifast-idl = { path = "../../lib/vifast-idl" }
+# Chỉ bin `elf-probe` dùng (ELF cho `objdump`): thư viện **không** link `vifast-rt`.
+vifast-rt = { path = "../rt" }
+
+[dev-dependencies]
+# Mô hình thiết bị virtio-pci dùng chung (`KT-420g`): bật feature `fake` chỉ ở build test (module
+# cần `alloc`, không vào ảnh). Feature **không** đổi `Cargo.lock`.
+vifast-virtio-u = { path = "../virtio-u", features = ["fake"] }
+
+# `rt_alloc` là `--cfg` do ảnh U-mode truyền (`RUSTFLAGS`), không phải feature: khai để
+# `clippy -D warnings` không báo `unexpected_cfgs` (cùng khuôn `v2/user/virtio-u/Cargo.toml`).
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(rt_alloc)", "cfg(test)"] }
+
+# `vifast-abi`/`vifast-idl` là dep có chủ đích cho đường sản phẩm (không phải placeholder).
+[lints.cargo]
+unused_dependencies = "allow"
