@@ -148,7 +148,7 @@ P_NUM=5        # p = 0,5 % = 5/1000 — K5' chốt N = 600 (D2-149) ⇒ n ≥ 3/
 P_DEN=1000
 TAP_TESTS=45   # **KT-421c** (D2-263) — khớp `1..45` của ảnh sau khi bỏ 5 TAP mạng
                # (`vifast-kbin-x86_64/src/main.rs::TAP_TESTS` = `45 + cfg!(feature = "gpu")` với
-               # soak **không** bật `gpu` ⇒ 50) và `EXPECT_TESTS` của `run-x86_64.sh`; số này bị
+               # soak **không** bật `gpu` ⇒ 45) và `EXPECT_TESTS` của `run-x86_64.sh`; số này bị
                # `lib/tap-parity.sh` khoá chéo `soak==run==kbin` nên **không** phải nguồn thứ hai.
                # Lịch sử: KT-341b dừng ở 47 (2 ca procsrv 46/47) suốt Peak 2 nên soak ĐỎ vì lệch
                # 47 ↔ 50 (`D2-263`). **KT-413** thêm 48/49 → **43/44** sau `KT-421c`

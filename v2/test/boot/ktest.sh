@@ -74,6 +74,20 @@ die() {
     exit 2
 }
 
+# **KT-421c** — khôi phục khối thiết lập bị mất khi sửa runner (đường dẫn + biến): `HERE` rỗng làm
+# `. "$HERE/qemu_guard.sh"` trỏ `/qemu_guard.sh` ⇒ QEMU smoke T1 đỏ (`T-INFRA` oan).
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+V2_ROOT="$(cd "$HERE/../.." && pwd)"
+MANIFEST="$V2_ROOT/kernel/Cargo.toml"
+BUDGET="$HERE/budget.sh"
+# KT-86 (D2-125.3): cổng danh tính bản dựng — **một** nguồn sự thật cho rev/dirty.
+. "$HERE/build-rev.sh"
+EXPECTED_FILE="$HERE/expected.txt"
+LOGDIR="${KT54_LOGDIR:-${V2_RUN_TMP:-${TMPDIR:-/tmp}}/k3-ktest}"
+mkdir -p "$LOGDIR" 2>/dev/null || true
+TARGET="riscv64gc-unknown-none-elf"
+IMG_DIR="${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}/$TARGET/release"
+
 # KT-78 (OD-K6-6): **mọi** boot đi qua `qemu_guard.sh` — QEMU trong process group riêng, timeout
 # giết cả group, trap EXIT/INT/TERM/HUP dọn sạch, watchdog dọn khi cha chết (kể cả SIGKILL).
 . "$HERE/qemu_guard.sh"
