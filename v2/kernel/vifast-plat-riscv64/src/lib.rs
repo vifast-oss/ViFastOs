@@ -73,6 +73,12 @@ pub mod core_bridge;
 pub mod fpu;
 /// KT-69: danh sách trang của chương trình U-mode + `LoadedInit::release` (tách khỏi `user` cho R1).
 pub mod init_pages;
+/// **`KT-419d`** (`D2-269` Q4/Q5, `D2-271` mục 4) — **glue IOMMU** riscv64: virtio-iommu
+/// (`0x1af4:0x1057`) + `virtio-rng` sau IOMMU (`iommu_platform=on`, IOVA thật qua MAP/UNMAP) +
+/// fault event `REPORT_FAULT`; cài `IommuOps` cho `SyscallEnv::iommu()`. Chỉ ảnh `ktest-iommu`
+/// (feature `iommu`); ảnh khác **0 đổi byte** (`D2-109`/`D2-111`).
+#[cfg(feature = "iommu")]
+pub mod iommu;
 /// KT-67b: đọc header IPC buffer của U-mode (chỉ ảnh có `user`; tách khỏi `user` cho R1).
 #[cfg(feature = "user")]
 pub mod ipc_buffer;
@@ -100,13 +106,15 @@ pub mod pager_fault;
 /// sản phẩm chưa mở K6-driver nên giữ nguyên `.text` (KT-73 mở cho sản phẩm).
 /// KT-73: console **dùng lại** module này (`init_for(VirtioKind::Console)`) — một đường quét
 /// ECAM/BAR/cap cho mọi thiết bị virtio.
+/// **`KT-419d`** — glue IOMMU dùng lại đúng đường ECAM/BAR/cap này (feature `iommu`).
 #[cfg(any(
     feature = "vblk",
     feature = "vcon",
     feature = "block",
     feature = "net",
     feature = "input",
-    feature = "gpu"
+    feature = "gpu",
+    feature = "iommu"
 ))]
 pub mod pci;
 pub mod plic;

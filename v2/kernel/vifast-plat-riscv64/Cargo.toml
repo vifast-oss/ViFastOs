@@ -55,6 +55,11 @@ exec = ["user"]
 # 640×480 ở dải PA riêng — ảnh `ktest-gpu`. **KT-342**: nhãn driver **không** còn kéo `ktest`.
 gpu = []
 
+# **`KT-419d`** (`D2-269` Q4 / `D2-271` mục 4) — **glue IOMMU** của riscv64: PCI ECAM + virtio-iommu
+# (`0x1af4:0x1057`) + `virtio-rng` sau IOMMU (`iommu_platform=on`) + `SyscallEnv::iommu()`.
+# Giữ mọi ảnh cũ **0 đổi byte** (chỉ ảnh `ktest-iommu` bật feature này). Không kéo `ktest`.
+iommu = []
+
 # **KT-336c** — đột biến (i) của khoá MCS bọc IRQ: `IrqState::save_and_disable` **không**
 # `csrc sstatus,SIE` ⇒ ngắt mềm chạy ngay trong vùng găng ⇒ TAP 70 ĐỎ. Chỉ dùng cho đột biến,
 # **không** phải feature sản phẩm.

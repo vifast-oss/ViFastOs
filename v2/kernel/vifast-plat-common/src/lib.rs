@@ -70,6 +70,11 @@ pub mod fault;
 // **KT-418** — ngữ cảnh FPU/SIMD **eager theo TCB**: kiểu vùng lưu 272 B + sổ khe theo TCB
 // (thuần an toàn, chạy host). Vùng lưu thật nằm ở crate arch (`.bss`), **ngoài** `TcbCore`.
 pub mod fpu;
+// **`KT-419d`** (`D2-269` Q4 / `D2-271` mục 4) — codec **thuần** virtio-iommu (head/tail,
+// `ATTACH`/`DETACH`/`MAP`/`UNMAP`, fault event `REPORT_FAULT`) + hình virtqueue split. Tên
+// `iommu_wire` **không** khớp `virtio_*` của ratchet B1.1; crate này `#![forbid(unsafe_code)]`
+// nên codec chạy test host, còn MMIO nằm ở `vifast-plat-{riscv64,aarch64,x86_64}/src/iommu.rs`.
+pub mod iommu_wire;
 pub mod ipi;
 // **KT-411** — khoá MCS bọc lưu/tắt ngắt: **một** bản dùng chung 3 arch (nợ `KT-409b`,
 // trước đây 3 bản 408/395/367 LOC). Phần arch chỉ còn `IrqState` + `impl IrqSave`.

@@ -287,3 +287,15 @@ ktest-netsrv 3 3
 # kernel đi lại PTE thấy **không map** (`# irq pte neg: walk=0 ok=1`). Matrix thành
 # **11 ảnh × smp 1/2/4 = 33 boot**.
 ktest-irq 2 2
+
+# **`KT-419d`** (`D2-269` Q4/Q5, `D2-271` mục 4) — ảnh **`ktest-iommu`** thứ mười hai —
+# **bằng chứng ảnh thật** cho driver `virtio-iommu` + glue `plat-riscv64`: kernel probe
+# `0x1af4:0x1057` + thiết bị DMA sau nó (`virtio-rng`, `iommu_platform=on`), `ATTACH` BDF thật,
+# `MAP` trang ring/đệm IOVA → PA, thiết bị ghi 16 byte qua IOMMU **thật** (`# iommu dma: … len=16
+# wrote=1 overlap=10`), rồi `UNMAP` trang đệm và phát lại request ⇒ thiết bị bị chặn, QEMU báo
+# fault trên **eventq** (`REPORT_FAULT`): `# iommu fault: reason=UNMAPPED abi=NotMapped(11)
+# canary_intact=1 …` (DMA không chạm được canary) + bảng `IoTable` core (`io_attach`/
+# `io_map_prepare`/`commit`/`unmap`/`flush`) trên **cùng** driver: `# iommu core: attach=1 maps=…
+# unmaps=… flushes=… errors=0 fail_closed=18 code=0`. Trước `init`, ba hook `map`/`unmap`/`flush`
+# fail-closed `NotSupported 18`. Matrix thành **12 ảnh × smp 1/2/4 = 36 boot**.
+ktest-iommu 4 4

@@ -107,6 +107,13 @@ mod ktest_pager;
 #[path = "ktest_irq_image.rs"]
 mod ktest_irq_image;
 
+// **`KT-419d`** (`D2-269` Q4/Q5) — ảnh `ktest-iommu`: virtio-iommu + DMA qua IOVA + fault
+// `REPORT_FAULT` chặn thiết bị (canary nguyên vẹn) + bảng `IoTable` core. Tách ảnh riêng cùng lý
+// do `ktest-irq`/`ktest-pager` (D2-109/D2-111: thêm đường mới ⇒ ảnh riêng, 0 đổi byte ảnh cũ).
+#[cfg(feature = "suite-iommu")]
+#[path = "ktest_iommu.rs"]
+mod ktest_iommu;
+
 #[cfg(feature = "suite-proc")]
 #[path = "ktest_proc.rs"]
 mod ktest_proc;
@@ -176,7 +183,8 @@ const _: () = {
         + cfg!(feature = "suite-input") as u8
         + cfg!(feature = "suite-gpu") as u8
         + cfg!(feature = "suite-pager") as u8
-        + cfg!(feature = "suite-irq") as u8;
+        + cfg!(feature = "suite-irq") as u8
+        + cfg!(feature = "suite-iommu") as u8;
     assert!(n == 1, "phải bật đúng MỘT feature `suite-*`");
 };
 
@@ -215,6 +223,10 @@ pub extern "C" fn rust_main() -> ! {
     #[cfg(feature = "suite-irq")]
     {
         ktest_irq_image::run()
+    }
+    #[cfg(feature = "suite-iommu")]
+    {
+        ktest_iommu::run()
     }
     #[cfg(feature = "suite-proc")]
     {

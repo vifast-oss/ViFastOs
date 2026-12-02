@@ -47,6 +47,11 @@ suite-pager = ["ktest", "user"]
 # đọc `LSR` qua `MmioRegion` (`KT-420d`), cùng ca âm `DEVICE+EXEC ⇒ WxViolation (4)`. Bộ feature
 # giữ đúng khuôn `suite-user`/`suite-pager` (thêm **một** `suite-*`, 2 `[[bin]]` không đổi).
 suite-irq = ["ktest", "user"]
+# **`KT-419d`** (`D2-269` Q4, `D2-271` mục 4) — ảnh `ktest-iommu`: bằng chứng ảnh thật cho
+# virtio-iommu (`0x1af4:0x1057`) + `virtio-rng` sau IOMMU (`iommu_platform=on`) — DMA qua IOVA
+# thật, fault `REPORT_FAULT` bị chặn (`reason=UNMAPPED abi=NotMapped(11)`), ca core
+# `AlreadyMapped`. Giữ đúng **2 `[[bin]]`** (tiền lệ `KT-411b`/`D2-270`); 10 ảnh cũ 0 đổi byte.
+suite-iommu = ["ktest", "vifast-plat-riscv64/iommu"]
 # KT-72: ảnh virtio-blk (PCI ECAM + driver). Bật cùng `ktest`, chỉ cho bin `ktest-vblk`.
 vblk = ["vifast-plat-riscv64/vblk"]
 # KT-53: ảnh test U-mode (kèm ktest) — tách để ảnh chính/guard không link module U-mode.
