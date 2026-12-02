@@ -87,7 +87,6 @@ version = "0.1.0"
 name = "vifast-virtio-u"
 version = "0.1.0"
 dependencies = [
- "vifast-rt",
  "vifast-urt",
  "vifast-virtio",
 ]

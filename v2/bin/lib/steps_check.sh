@@ -95,6 +95,14 @@ step_user_workspace() {
         "$CARGO" test --manifest-path "$user_manifest" -p vifast-pcidrv || return 1
     RUSTFLAGS="--cfg rt_alloc" CARGO_TARGET_DIR="$target_dir/host" \
         "$CARGO" test --manifest-path "$user_manifest" -p vifast-pcidrv --features mmio || return 1
+    # **`KT-420g`** — adapter virtio U-mode (bus/pool/open/fake): 20 ca L2 (12 không fake + 8 fake, gồm driver
+    # THẬT `netdev`/`blkdev`/`gpudev`); cần `--cfg rt_alloc` (bus/pool bọc `MmioRegion`/`DmaBuf` của shim).
+    RUSTFLAGS="--cfg rt_alloc" CARGO_TARGET_DIR="$target_dir/host" \
+        "$CARGO" test --manifest-path "$user_manifest" -p vifast-virtio-u --features fake || return 1
+    # **`KT-420g`** — luật R5 (D2-275): driver U-mode `forbid(unsafe_code)` không được đi vòng qua shim
+    # (`peek_u64`/`poke_u64`/atomic thô/volatile). Chạy **cả** selftest (17 ca) **và** quét cây thật.
+    python3 "$V2_ROOT/tools/check-user-raw-bypass.py" --selftest || return 1
+    python3 "$V2_ROOT/tools/check-user-raw-bypass.py" || return 1
 }
 step_clippy() { "$CARGO" clippy --manifest-path "$MANIFEST" --workspace --all-targets -- -D warnings; }
 # **KT-409 (D2-260 mục 3)** — `clippy -D warnings` cho **workspace kernel** (`v2/kernel/`).

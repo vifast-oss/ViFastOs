@@ -30,14 +30,9 @@ fake = []
 vifast-virtio = { path = "../../lib/vifast-virtio" }
 # Shim ABI U-mode (`[lib] name = "vifast_user_abi"`): `MmioRegion` + `DmaBuf`/`DmaRegion`.
 vifast-urt = { path = "../runtime" }
-# **Giữ theo prep commit của Lead** (`D2-275` Q1) nhưng **không** dùng được ở đây: `vifast-rt` là
-# runtime **chương trình** (có `#[panic_handler]`) ⇒ mọi phụ thuộc vào nó làm host test của crate
-# này chết `E0152: duplicate lang item panic_impl`. Đúng ra nên bỏ ở lần merge của Lead (kèm một
-# dòng `Cargo.lock`); trong lúc đó `allow` để 0 cảnh báo — xem báo cáo `KT-420g`.
-vifast-rt = { path = "../rt" }
-
-[lints.cargo]
-unused_dependencies = "allow"
+# **KHÔNG** phụ thuộc `vifast-rt`: runtime chương trình có `#[panic_handler]` ⇒ host test sẽ chết
+# `E0152: duplicate lang item panic_impl`. Adapter chỉ cần trait của `vifast-virtio` + shim
+# `vifast-urt`; Lead đã bỏ dep này lúc merge (`KT-420g`, `D2-275` Q1).
 
 # `rt_alloc` là `--cfg` do ảnh U-mode truyền (`RUSTFLAGS`), không phải feature: khai để
 # `clippy -D warnings` không báo `unexpected_cfgs` (cùng khuôn `v2/user/runtime/Cargo.toml`).
