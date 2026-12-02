@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# **KT-421: virtio-net U-mode (2 queue RX/TX)** — placeholder do Lead đăng ký ở prep commit (`D2-275` Q1) để 3 task W9 khỏi tranh
-# `Cargo.lock`; task tương ứng điền thân.
+# **`KT-421`** (`D2-275`) — driver `virtio-net` **U-mode** (2 queue RX/TX) trong `v2/user/netsrv/`.
+#
+# Khung crate + `members` + 3 path-dep (Lead prep `D2-275` Q1) và dep `vifast-abi`
+# (prep (2), `D2-275` Q5 #3b) do **Lead** đăng ký; task này chỉ điền thân (`src/**`, `tests/**`)
+# + khai `[[bin]] elf-probe` (để có ELF cho `objdump-no-privileged.sh`, `D2-101`).
 [package]
 name = "vifast-netsrv"
 version.workspace = true
@@ -11,14 +14,44 @@ description = "KT-421: virtio-net U-mode (2 queue RX/TX) — no_std, forbid(unsa
 
 [lib]
 path = "src/lib.rs"
+# Doc của crate là sơ đồ/khối `text` (không chạy được trên host: cần `--cfg rt_alloc` + phần cứng).
+doctest = false
 
 [dependencies]
 vifast-abi = { path = "../../lib/vifast-abi" }
-vifast-pcidrv = { path = "../pcidrv" }
+# `mmio` bật `Ecam`/`EcamCfg` (adapter config space trên `MmioRegion`) — quét ECAM của U-mode.
+vifast-pcidrv = { path = "../pcidrv", features = ["mmio"] }
+# Adapter virtio U-mode: `BarWindow` (MmioBus), `DmaArena` (DmaPool), `open`, `fake` (host test).
 vifast-virtio-u = { path = "../virtio-u" }
 vifast-virtio = { path = "../../lib/vifast-virtio" }
 vifast-urt = { path = "../runtime" }
+# Chỉ bin `elf-probe` dùng (ELF cho `objdump`): thư viện **không** link `vifast-rt`
+# (`#[panic_handler]` của runtime sẽ trùng `panic_impl` của harness host — xem `KT-420g`).
 vifast-rt = { path = "../rt" }
+
+[dev-dependencies]
+# Host test dùng **một** mô hình thiết bị virtio-pci dùng chung (`KT-420g`): bật feature `fake`
+# (module cần `alloc`, không vào ảnh). Feature **không** đổi `Cargo.lock` (cùng package/version).
+vifast-virtio-u = { path = "../virtio-u", features = ["fake"] }
+
+# Feature **chỉ** để bật artefact `elf-probe` (không phải cờ của ảnh sản phẩm): mặc định TẮT để
+# `cargo test`/`cargo check` không build bin này — harness test host link `std`, mà `vifast-rt`
+# (chỉ bin dùng) có `#[panic_handler]` ⇒ `E0152 duplicate lang_item panic_impl` (bài học `KT-420g`).
+[features]
+default = []
+probe = []
+
+# ELF `elf-probe`: `vifast_rt::entry(|| {})` — không `alloc`, chỉ để `objdump-no-privileged.sh` có
+# artefact chứng minh 0 lệnh đặc quyền (`D2-101`). Build: `--features probe --bin elf-probe`.
+[[bin]]
+name = "elf-probe"
+path = "src/bin/elf-probe.rs"
+required-features = ["probe"]
+
+# `rt_alloc` là `--cfg` do ảnh U-mode truyền (`RUSTFLAGS`), không phải feature: khai để
+# `clippy -D warnings` không báo `unexpected_cfgs` (cùng khuôn `v2/user/virtio-u/Cargo.toml`).
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(rt_alloc)", "cfg(test)"] }
 
 # Placeholder chưa dùng hết dep cho tới khi task W9 tương ứng viết mã (Lead prep `D2-275` Q1).
 [lints.cargo]
