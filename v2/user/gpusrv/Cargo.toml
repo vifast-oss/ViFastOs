@@ -14,11 +14,31 @@ path = "src/lib.rs"
 
 [dependencies]
 vifast-abi = { path = "../../lib/vifast-abi" }
-vifast-pcidrv = { path = "../pcidrv" }
+# `mmio` = adapter `Ecam` trên `MmioRegion` của shim (`pcidrv/Cargo.toml` yêu cầu đi kèm
+# `--cfg rt_alloc`, đúng bộ cờ ảnh U-mode và `step_user_workspace` truyền).
+vifast-pcidrv = { path = "../pcidrv", features = ["mmio"] }
 vifast-virtio-u = { path = "../virtio-u" }
 vifast-virtio = { path = "../../lib/vifast-virtio" }
 vifast-urt = { path = "../runtime" }
 vifast-rt = { path = "../rt" }
+
+# Host test (D2-05): `fake` = mô hình thiết bị virtio-pci + `GpuHook`/`FakeLayout` của
+# `KT-420g` — **không** chép lại mô hình ở đây. Feature chỉ bật cho test host, ảnh sản phẩm không
+# bật (nên `alloc`/`Vec` không vào artefact).
+[dev-dependencies]
+vifast-virtio-u = { path = "../virtio-u", features = ["fake"] }
+
+# `probe` chỉ bật khi dựng `src/bin/elf-probe.rs` cho `objdump-no-privileged.sh` (`D2-101`):
+# `cargo test`/`clippy --workspace` **không** dựng bin này cho target host (bin U-mode không liên
+# kết được với `std` của host).
+[features]
+default = []
+probe = []
+
+[[bin]]
+name = "elf-probe"
+path = "src/bin/elf-probe.rs"
+required-features = ["probe"]
 
 # Placeholder chưa dùng hết dep cho tới khi task W9 tương ứng viết mã (Lead prep `D2-275` Q1).
 [lints.cargo]
