@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# **KT-423: virtio-gpu U-mode (control+cursor, 2D)** — placeholder do Lead đăng ký ở prep commit (`D2-275` Q1) để 3 task W9 khỏi tranh
+# `Cargo.lock`; task tương ứng điền thân.
+[package]
+name = "vifast-gpusrv"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "KT-423: virtio-gpu U-mode (control+cursor, 2D) — no_std, forbid(unsafe_code)"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+vifast-virtio = { path = "../../lib/vifast-virtio" }
+vifast-urt = { path = "../runtime" }
+vifast-rt = { path = "../rt" }

@@ -42,3 +42,7 @@ merge `1f695d97`, Lead đăng ký `vifast-pcidrv` (`ecb10ffb`).
   được chạy lại trong đợt `nightly`/`repro-check` Cao điểm 2 (ghi bổ sung khi có).
 - `DmaRegion::from_frame` là **mint tạm** cho W9; `D2-275` chốt `KT-420g` thay bằng `map_from_cap` (tự gọi `Frame.Map`
   + `Frame.GetAddress`) để driver `forbid(unsafe)` không thể giả mạo `Frame::new(VA thô)`.
+
+## T2 @`215a5909` — **PASS `84/84 failed=0`** (16:12:58 JST, 813 s)
+`./v2/bin/v2 gate --fast` trên cây gộp `419f + 419d + F3 + 420e` + Lead đăng ký `pcidrv`; log
+`t2-main-215a5909.log`. Đây là T2 đầu tiên phủ `boot_abi 3`/`pcidrv`/`DmaRegion` và toàn bộ W8i.

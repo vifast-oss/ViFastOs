@@ -7,6 +7,24 @@ name = "vifast-abi"
 version = "0.1.0"
 
 [[package]]
+name = "vifast-blksrv"
+version = "0.1.0"
+dependencies = [
+ "vifast-rt",
+ "vifast-urt",
+ "vifast-virtio",
+]
+
+[[package]]
+name = "vifast-gpusrv"
+version = "0.1.0"
+dependencies = [
+ "vifast-rt",
+ "vifast-urt",
+ "vifast-virtio",
+]
+
+[[package]]
 name = "vifast-idl"
 version = "0.1.0"
 
@@ -16,6 +34,15 @@ version = "0.1.0"
 dependencies = [
  "vifast-abi",
  "vifast-idl",
+]
+
+[[package]]
+name = "vifast-netsrv"
+version = "0.1.0"
+dependencies = [
+ "vifast-rt",
+ "vifast-urt",
+ "vifast-virtio",
 ]
 
 [[package]]
@@ -55,3 +82,12 @@ version = "0.1.0"
 [[package]]
 name = "vifast-virtio"
 version = "0.1.0"
+
+[[package]]
+name = "vifast-virtio-u"
+version = "0.1.0"
+dependencies = [
+ "vifast-rt",
+ "vifast-urt",
+ "vifast-virtio",
+]

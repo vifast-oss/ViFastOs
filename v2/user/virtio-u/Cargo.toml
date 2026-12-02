@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# **`KT-420g`** (`D2-275`) — adapter virtio U-mode: `MmioBus` trên `MmioRegion`, `DmaPool` trên `DmaBuf`,
+# `PciReport → Transport`, `fake::DeviceModel` cho host test. **Placeholder** do Lead đăng ký ở prep
+# commit (`D2-275` Q1) để 3 task W9 khỏi tranh `Cargo.lock`; `KT-420g` điền thân.
+[package]
+name = "vifast-virtio-u"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "KT-420g: adapter virtio U-mode (bus/pool/open/fake) — no_std, forbid(unsafe_code)"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+vifast-virtio = { path = "../../lib/vifast-virtio" }
+vifast-urt = { path = "../runtime" }
+vifast-rt = { path = "../rt" }
