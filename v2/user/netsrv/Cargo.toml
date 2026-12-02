@@ -13,6 +13,7 @@ description = "KT-421: virtio-net U-mode (2 queue RX/TX) — no_std, forbid(unsa
 path = "src/lib.rs"
 
 [dependencies]
+vifast-abi = { path = "../../lib/vifast-abi" }
 vifast-pcidrv = { path = "../pcidrv" }
 vifast-virtio-u = { path = "../virtio-u" }
 vifast-virtio = { path = "../../lib/vifast-virtio" }

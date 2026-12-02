@@ -13,6 +13,7 @@ description = "KT-422: virtio-blk U-mode (1 queue req) — no_std, forbid(unsafe
 path = "src/lib.rs"
 
 [dependencies]
+vifast-abi = { path = "../../lib/vifast-abi" }
 vifast-pcidrv = { path = "../pcidrv" }
 vifast-virtio-u = { path = "../virtio-u" }
 vifast-virtio = { path = "../../lib/vifast-virtio" }
