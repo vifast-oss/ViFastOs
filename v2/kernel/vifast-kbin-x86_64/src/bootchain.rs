@@ -86,7 +86,7 @@ pub fn run(console: &mut Console) -> ! {
 
     // ---- 11. virtio-gpu 2D (chỉ khi bật `gpu`) — TAP 46.
     #[cfg(feature = "gpu")]
-    crate::gpu::run(console, &scan, 0, 46);
+    crate::gpu::run(console, &scan, 46);
 
     // ---- 12. Xong: marker **duy nhất** + halt sạch.
     let _ = write!(console, "{BOOT_MARKER}");
