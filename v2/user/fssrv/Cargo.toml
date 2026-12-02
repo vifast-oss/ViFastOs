@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# **`KT-422b`** (`D2-274` R1/R2, W9-2b) — `fssrv`: server `fs.vidl` U-mode trên `blk.vidl`.
+#
+# # Vì sao tệp này có `[workspace]` **rỗng**
+#
+# `vifast-fssrv` là crate **mới**; `v2/user/Cargo.toml` (workspace thành viên) do **Lead** sửa lúc
+# merge (`D2-275` Q1: prep commit đăng ký member + `Cargo.lock`). Trong lúc chờ, crate phải
+# build/test **độc lập** trên nhánh task — cùng khuôn `KT-420e` đã dùng cho `pcidrv`. Vì thế:
+#
+#   * `[workspace]` rỗng ⇒ cargo không đòi crate phải là member của `v2/user/`;
+#   * chạy `cargo test --manifest-path v2/user/fssrv/Cargo.toml` (KHÔNG `cargo test -p vifast-fssrv`);
+#   * **Lead xoá `[workspace]`** này lúc merge (khi đã thành member) — agent **không** sửa
+#     `v2/user/Cargo.{toml,lock}`.
+#
+# # Dependency: đúng danh sách Lead duyệt
+#
+# `vifast-fs` (FS v3 `no_std`, 0 unsafe) + `vifast-idl` (stub `fs.vidl`/`ns.vidl` sinh tự động) +
+# `vifast-abi` (bảng `ERRORS` — một nguồn cho mã lỗi ABI, D2-11). **Dev** mới cần `vifast-virtio`
+# + `vifast-virtio-u` (feature `fake`) để dựng `FakeBus`/`FakeDma`/`BlkHook` trên host.
+# **Không** phụ thuộc `vifast-blksrv`: tầng dưới là trait [`SectorDevice`] do `KT-422c` nối
+# `Blksrv` vào bằng một adapter mỏng (0 % chồng tệp với `KT-422`).
+[package]
+name = "vifast-fssrv"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.100.0"
+license = "MIT OR Apache-2.0"
+description = "KT-422b: server fs.vidl U-mode (mount/open/read/write/readdir/stat/sync) trên blk.vidl — no_std, forbid(unsafe_code)"
+
+[lib]
+name = "vifast_fssrv"
+path = "src/lib.rs"
+
+[dependencies]
+vifast-abi = { path = "../../lib/vifast-abi" }
+vifast-fs = { path = "../../lib/vifast-fs" }
+vifast-idl = { path = "../../lib/vifast-idl" }
+
+[dev-dependencies]
+vifast-virtio = { path = "../../lib/vifast-virtio" }
+vifast-virtio-u = { path = "../virtio-u", features = ["fake"] }
+
+# Crate độc lập trên nhánh task (xem đầu tệp) — Lead xoá lúc merge.
+[workspace]
+
+# Không `--cfg` riêng nào: crate chạy nguyên trên host test và ảnh U-mode.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(test)"] }
