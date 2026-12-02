@@ -3,6 +3,33 @@
 Người ghi: **Agent 2** dòng OS (Agent 0 đồng bộ bảng phán quyết khi ban hành `D2-*`). Mỗi mục: task, lý do, chặn bởi ai/cái gì, cần gì để mở.
 Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi nhánh**, không thử lần ba.
 
+> **Cập nhật 2026-12-02 14:20 JST — REVIEW W8i: **2 lỗi soundness thật** (F1 `unmap` thiếu `size_bits`, F2 revoke không detach HW) + 2 lỗi bằng chứng (F3 literal, F4 hook trong khoá) — CẦN QUYẾT NGAY**
+>
+> Review đối kháng 12 mục (chỉ đọc) trên `419b/419c/419d/419e/419f` @`d4038ded`: **7 PASS, 2 FAIL, 3 PASS-caveat**.
+> - **F1 (P0, soundness)**: `IommuOps::unmap(domain, iova)` **thiếu `size_bits`** (`core_io.rs:274`, `invoke_io.rs:267-269`),
+>   driver hardcode 12 (`iommu.rs:1037-1039`) dù core cho `{12,21,30}`. Frame 2 MiB/1 GiB ⇒ core xoá 1 dòng nhưng
+>   thiết bị chỉ unmap 4 KiB ⇒ **511/512 trang vẫn dịch được**, mà `io_maps_of_frame==0` lại mở cổng
+>   `vm_free_frame` ⇒ **PA bị thu hồi trong khi DMA còn hiệu lực** (rollback `map` cũng chỉ gỡ 4 KiB). Test không thấy vì
+>   rig gọi hàm có `size_bits`, `FakeIommu` không có kênh đó.
+> - **F2 (P0, F4)**: revoke **không gỡ uỷ quyền phần cứng** — `io_drop_space_slot` (`core_io.rs:660-676`) không gọi
+>   `IommuOps`, không có `detach` (`grep "fn detach" iommu.rs` = 0), `state().attached` không bao giờ xoá ⇒ PTE cũ sống sau
+>   revoke, slot/domain cấp lại **thừa hưởng** mapping chủ trước (cross-owner DMA), và PA tái dùng khi DMA còn hiệu lực.
+> - **F3 (bằng chứng giả)**: `ktest_iommu.rs:403` in **chuỗi literal** `fail_closed=18`, `ktest.sh:893` pin đúng chuỗi đó ⇒
+>   phép pin **không thể đỏ** (vi phạm KT-80). Hành vi thật chỉ kiểm một phần ở TAP 1 (`backend.map()==18` trước init),
+>   **không** phải `SyscallEnv::iommu()==None` của đường syscall.
+> - **F4 (tích hợp sai doc)**: `plat-riscv64/src/user.rs:578` bọc `abi::dispatch` **trong `with_machine`** ⇒ hook IOMMU chạy
+>   trong vùng găng (ngắt tắt); 3 tệp khẳng định ngược lại (`invoke_io.rs:25,189`, `iommu.rs:16-19`, `ktest_iommu.rs:27`);
+>   không có `compile_error!` cấm tổ hợp `user`+`iommu`; poll tới 200 ms trong khoá ⇒ stall/self-deadlock tiềm ẩn
+>   (rig làm đúng nên lỗi bị che).
+> - **F5 (bằng chứng đứt)**: **không có `JOURNAL/kt419d-2026-12-02/`**; 419f chỉ README (mất T1 log, 37/37, 2 mutant);
+>   `main @d4038ded` **chưa T2** (§6.1 buộc vì 419d đổi layout ảnh/QEMU); `STATE.md` trích T2 `@cf6c24ed`;
+>   `l1-full`/`mutants` meta thiếu fingerprint §6.3.
+>
+> **Đề xuất (cần Agent 0 duyệt)**: mở **`KT-419g` (2 h)**: `IommuOps::unmap(domain,iova,size_bits)` + `detach(domain)`
+> gọi trong 6 móc teardown + `FakeIommu` ghi `size_bits`/detach + test âm; chặn `MapIo/UnmapIo` cho 21/30 **hoặc** hỗ trợ
+> đúng; sửa F3 đo thật; F4 chọn (a) refactor bridge prepare→hook→commit hoặc (b) docs + `compile_error!` cấm `user`+`iommu`.
+> Tôi đang sửa F3 (đo thật) + dựng `JOURNAL/kt419d-*` ngay; F1/F2 chờ duyệt (đụng trait core nội bộ, không `spec/`).
+>
 > **Cập nhật 2026-12-02 14:15 JST — RECON W9 (3 driver U-mode): 2 chặn cứng + 5 câu cần Agent 0 chốt**
 >
 > Brief: [`JOURNAL/pre-recon-w8h-wj/recon-w9-drivers.md`](JOURNAL/pre-recon-w8h-wj/recon-w9-drivers.md).
