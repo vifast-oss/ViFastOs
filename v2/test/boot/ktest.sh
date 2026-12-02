@@ -87,6 +87,22 @@ LOGDIR="${KT54_LOGDIR:-${V2_RUN_TMP:-${TMPDIR:-/tmp}}/k3-ktest}"
 mkdir -p "$LOGDIR" 2>/dev/null || true
 TARGET="riscv64gc-unknown-none-elf"
 IMG_DIR="${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}/$TARGET/release"
+# Ảnh **sản phẩm** (`src/main.rs`) — ảnh duy nhất in dòng `# build:` (KT-86).
+PRODUCT_IMAGE="$IMG_DIR/vifast-kbin-riscv64"
+LABEL_COUNT=0                              # số ảnh (đếm từ LABELS; không hardcode)
+TIMEOUT_DS=200                        # 20 s/boot (D2-72 Q10), đơn vị 0,1 s
+QEMU_ICOUNT="-icount shift=6"         # D2-74 (shift CỐ ĐỊNH, không `auto`)
+QEMU_MIN_MAJOR=9                      # sàn D2-72 Q2: QEMU >= 9.2
+QEMU_MIN_MINOR=2
+CHECK_IMAGE=""
+CHECK_LABEL=""
+CHECK_LOG=""
+CHECK_SMP=1
+LOGP_LABEL=""
+LOGP_SMP=1
+LOGP_I=1
+PRINT_LABEL=""
+PRINT_SMP=1
 
 # KT-78 (OD-K6-6): **mọi** boot đi qua `qemu_guard.sh` — QEMU trong process group riêng, timeout
 # giết cả group, trap EXIT/INT/TERM/HUP dọn sạch, watchdog dọn khi cha chết (kể cả SIGKILL).
