@@ -112,4 +112,35 @@ mod tests {
         cfg.install(0x18, 0x0000_C001, 0);
         assert_eq!(bar_of(&mut cfg, 2), None);
     }
+
+    /// **`KT-420f`** — BAR 32-bit **đa kích thước**: 4 KiB (BAR2) và 64 KiB (BAR3) đo **đúng cỡ**
+    /// + đúng base, `probe_bar` khôi phục nguyên giá trị firmware đã gán (x64: SeaBIOS gán trước),
+    /// và `choose_bar` chọn BAR **lớn nhất** (64 KiB) — đường `pcidrv` của driver W9 dùng.
+    #[test]
+    fn bar_32_bit_4k_va_64k_do_dung_co_khoi_phuc() {
+        let mut cfg = Cfg::new();
+        // BAR2 = 4 KiB @ 0xFD00_0000 (mask 0xFFFF_F000); BAR3 = 64 KiB @ 0xFD80_0000
+        // (mask 0xFFFF_0000). Cả hai là BAR memory 32-bit (bit 2 = 0).
+        cfg.install(0x18, 0xFD00_0000, 0xFFFF_F000);
+        cfg.install(0x1C, 0xFD80_0000, 0xFFFF_0000);
+
+        let (base4k, bar4k) = bar_of(&mut cfg, 2).expect("BAR2 4 KiB đo được");
+        assert_eq!(base4k, 0xFD00_0000, "base 32-bit giữ đúng");
+        assert_eq!(bar4k.kind, BarKind::Memory32);
+        assert_eq!(bar4k.size, 4 * 1024, "mask 4 KiB");
+        assert!(!bar4k.occupies_two(), "BAR 32 bit chỉ chiếm một thanh ghi");
+
+        let (base64k, bar64k) = bar_of(&mut cfg, 3).expect("BAR3 64 KiB đo được");
+        assert_eq!(base64k, 0xFD80_0000);
+        assert_eq!(bar64k.kind, BarKind::Memory32);
+        assert_eq!(bar64k.size, 64 * 1024, "mask 64 KiB");
+
+        // Khôi phục **nguyên** giá trị firmware sau khi đo (bắt buộc: ghi đè BAR là phá thiết bị).
+        assert_eq!(cfg.read32(0x18), 0xFD00_0000, "probe phải khôi phục BAR2");
+        assert_eq!(cfg.read32(0x1C), 0xFD80_0000, "probe phải khôi phục BAR3");
+
+        // `choose_bar` chọn BAR **lớn nhất** trong các BAR memory đo được (64 KiB > 4 KiB).
+        let (index, kind, size) = bar_of_any(&mut cfg).expect("phải chọn được BAR lớn nhất");
+        assert_eq!((index, kind, size), (3, BarKind::Memory32, 64 * 1024));
+    }
 }

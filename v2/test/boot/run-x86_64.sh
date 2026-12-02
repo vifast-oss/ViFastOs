@@ -1053,6 +1053,28 @@ check_log() {
         echo "# thiếu '# pci: ecam base=0x… buses=… functions=…' (ECAM thật)"
         bad=1
     }
+    # ---- **`KT-420f`** (`D2-274` §2) — **năm cap hạ tầng PCI** (ô `35..39`) của cspace shell.
+    # Đây là bằng chứng **cấp cap thật** trên x86_64: `pci_ecam` lấy gốc **từ `MCFG` đọc lúc
+    # chạy** (`mcfg=1`), `pci_mmio` phủ cửa sổ BAR firmware `0xFE00_0000..` (12 MiB), `ram_untyped`
+    # arena 16 KiB, `irq_ctrl`, `self_vspace`. Ô `35..39` sai/thiếu ⇒ ĐỎ (ca âm `-M pc` ở
+    # `selftest_negative` đòi `ecam_pa=0xffff`, chứng minh gốc **không** hardcode).
+    n="$(grep -cE '^# pci: caps ' "$log" || true)"
+    [ "${n:-0}" -eq 1 ] || {
+        echo "# dòng '# pci: caps' xuất hiện ${n:-0} lần, cần đúng 1 (KT-420f)"
+        bad=1
+    }
+    grep -qE '^# pci: caps self_vspace=35 ram_untyped=36 irq_ctrl=37 ecam=38 mmio=39 access=ecam mcfg=1 ecam_pa=0x[0-9a-f]+ ecam_bits=21 vs_pa=0x[0-9a-f]+ ram_pa=0x140000000 ram_bytes=16384 mmio_pa=0xfe000000 fw_bar_bytes=0xc00000 dev_bytes=4096 caps_ok=5 ok=1$' "$log" || {
+        echo "# thiếu/bẩn '# pci: caps … access=ecam mcfg=1 … caps_ok=5 ok=1' (5 cap PCI, KT-420f)"
+        bad=1
+    }
+    # **`KT-420f`** — `ecam_pa` của cap phải **bằng** gốc ECAM mà bộ đọc **`MCFG` lúc chạy** in ra
+    # (`# pci: ecam base=…`): hai đường đọc **độc lập** cùng ra một gốc ⇒ gốc **không** hardcode.
+    cap_ecam="$(grep -E '^# pci: caps ' "$log" | sed -n 's/.* ecam_pa=\(0x[0-9a-f]*\).*/\1/p')"
+    mcfg_ecam="$(grep -E '^# pci: ecam base=' "$log" | sed -n 's/.*base=\(0x[0-9a-f]*\).*/\1/p')"
+    if [ -z "$cap_ecam" ] || [ "$cap_ecam" != "$mcfg_ecam" ]; then
+        echo "# ecam_pa của cap (${cap_ecam:-none}) khác gốc ECAM đọc từ MCFG (${mcfg_ecam:-none}) — gốc có thể bị hardcode"
+        bad=1
+    fi
     # MAC: đọc từ `virtio_net_config`, dạng `aa:bb:cc:dd:ee:ff` (không phải hằng viết tay).
     grep -qE '^# net: mac=([0-9a-f]{2}:){5}[0-9a-f]{2} ' "$log" || {
         echo "# thiếu '# net: mac=aa:bb:cc:dd:ee:ff …' (MAC từ thiết bị)"
@@ -2421,6 +2443,14 @@ if ! qg_boot "$LOGDIR/boot-noacpi.log" "$NONET_TIMEOUT_DS" "$QEMU" -M q35,acpi=o
     -m 128M -nographic -no-reboot -smp 4 -kernel "$IMAGE" -nic none; then
     echo "# cảnh báo: boot không ACPI không tự thoát (pid=$QG_LAST_PID) — ca âm (cc) vẫn dùng log"
 fi
+
+# ---- **`KT-420f`** — ca âm "không MCFG" **không** boot được trên x86_64: `bootinfo` của ảnh
+#      (KT-402/KT-274) **fail-closed** ngay khi thiếu `MCFG` — đo được `-M pc`:
+#      `# bootinfo: fail-closed err=missing-table:mcfg` (không tới `boot_caps`). Vì vậy nhánh
+#      `access=legacy ⇒ ô 38 = 0xFFFF` được kiểm bằng **đường mã** (`pci::access_runtime()` trả
+#      `Legacy` ⇒ `pci_caps` **không** cấp Frame ECAM) + ca dương q35 ở `check_log`; boot `-M pc`
+#      **không** phải ca của runner này (nó là ca âm của `bootinfo`, đã có ở ca (cc) với
+#      `acpi=off`). Ghi ở báo cáo `KT-420f`.
 
 # ---- ca âm (bắt buộc, chạy **mặc định**): bộ kiểm phải ĐỎ khi kỳ vọng/ảnh sai
 good="$LOGDIR/boot-1.log"

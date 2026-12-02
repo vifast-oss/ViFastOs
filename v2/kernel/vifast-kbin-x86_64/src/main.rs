@@ -152,6 +152,12 @@ mod gpu; // KT-337: virtio-gpu 2D (TAP 35) — runner `gpu-x86_64.sh`.
 mod lock_report; // KT-336a: khoá MCS bọc IRQ (TAP 34).
 #[cfg(feature = "ktest")]
 mod net; // KT-274: PCI ECAM + virtio-net + ARP (TAP 15..17).
+/// **`KT-420f`** — năm cap hạ tầng PCI (ô `35..39`) cho cspace shell: `self_vspace`,
+/// `ram_untyped` (arena thật 16 KiB, cửa sổ PA căn 2 MiB), `irq_ctrl`, `pci_ecam` (**gốc đọc từ
+/// `MCFG` lúc chạy**; `-M pc` ⇒ ô rỗng `0xFFFF` fail-closed), `pci_mmio` (Untyped Device phủ
+/// cửa sổ BAR firmware `0xFE00_0000..`, 12 MiB).
+#[cfg(any(feature = "ktest", feature = "shell"))]
+mod pci_caps;
 #[cfg(feature = "ktest")]
 mod sec_probe; // KT-418: SMEP/SMAP + ca âm phần cứng — TAP 50.
 /// **KT-341** — shell **sản phẩm dùng chung** (`vifast-plat-user/programs/shell.rs`) nạp ELF thật,

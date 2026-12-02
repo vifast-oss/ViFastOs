@@ -761,6 +761,32 @@ check_pci() {
         echo "# BAR đọc lại (${readback:-none}) khác địa chỉ đã gán (${assigned:-none})"
         bad=1
     fi
+    # ---- **`KT-420f`** (`D2-274` §2) — **năm cap hạ tầng PCI** (ô `35..39`) cấp cho cspace
+    # U-mode của rig K5: `self_vspace`, `ram_untyped` (arena thật 16 KiB / cửa sổ PA căn 2 MiB),
+    # `irq_ctrl`, `pci_ecam` (Frame 2 MiB `0x40_1000_0000`), `pci_mmio` (Untyped Device = cửa sổ
+    # MMIO 32-bit `0x1000_0000`). Số `ecam_pa`/`mmio_pa`/`vs_pa` là **đọc lại** từ `Machine`.
+    n="$(grep -cE '^# pci: caps ' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# pci: caps ' xuất hiện ${n:-0} lần, cần đúng 1 (KT-420f)"
+        bad=1
+    fi
+    grep -qE '^# pci: caps self_vspace=35 ram_untyped=36 irq_ctrl=37 ecam=38 mmio=39 vs_pa=0x[0-9a-f]+ ecam_pa=0x4010000000 ecam_bits=21 ram_pa=0xc2000000 ram_bytes=16384 mmio_pa=0x10000000 dev_bytes=4096 caps_ok=5 ok=1$' "$log" || {
+        echo "# thiếu/bẩn '# pci: caps … ecam_pa=0x4010000000 ecam_bits=21 … caps_ok=5 ok=1' (KT-420f)"
+        bad=1
+    }
+    # ---- **`KT-420f`** — e2e **MAIR-device**: descriptor lá của cửa sổ ECAM phải dùng `AttrIndx`
+    # của `MemAttr::Device` (0), `MAIR_EL1` thật phải có byte `Device-nGnRnE` (0x00) ở slot đó, và
+    # **đọc + ghi lại** `Command` của host bridge qua VA đã map phải chạy (`cmd_before=cmd_after`).
+    # Đây là bằng chứng MMIO **thật** đi qua `MAIR` — không phải lời khai hằng số.
+    n="$(grep -cE '^# pci: mair ' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# pci: mair ' xuất hiện ${n:-0} lần, cần đúng 1 (KT-420f)"
+        bad=1
+    fi
+    grep -qE '^# pci: mair leaf_attr=0 mair_idx=0 mair_byte=0x00 mair_el1=0x[0-9a-f]+ pa=0x4010000004 vendor=0x[0-9a-f]{4} cmd_before=0x[0-9a-f]{2} cmd_after=0x[0-9a-f]{2} ok=1$' "$log" || {
+        echo "# thiếu/bẩn '# pci: mair … leaf_attr=0 mair_byte=0x00 … ok=1' (MAIR-device, KT-420f)"
+        bad=1
+    }
     return "$bad"
 }
 
@@ -2230,6 +2256,26 @@ selftest_negative() {
         fails=$((fails + 1))
     else
         echo "ok $n - ca âm (bb): DTB hỏng ⇒ '# bootinfo: fail-closed err=…' + halt ($(grep -m1 '^# bootinfo: fail-closed' "$out"))"
+    fi
+
+    # (cc) **`KT-420f`** — descriptor lá chọn **sai slot** `MAIR` (`leaf_attr=0` → `1`): bộ kiểm
+    # phải ĐỎ. Đây là ca âm chứng minh dòng `# pci: mair` không phải lời khai tự khen — nếu
+    # `check_pci` chỉ đòi "có dòng", ca này sẽ XANH (đúng lớp lỗi harness dấu cao su).
+    n=$((n + 1))
+    cases=$((cases + 1))
+    sed 's/^\(# pci: mair \)leaf_attr=0 /\1leaf_attr=1 /' "$good" >"$tmp/cc.log" 2>/dev/null || true
+    cc_mut="$(grep -cE '^# pci: mair leaf_attr=1 ' "$tmp/cc.log" || true)"
+    if [ "${cc_mut:-0}" -ne 1 ]; then
+        echo "not ok $n - ca âm (cc): KHÔNG đột biến được 'leaf_attr=0' → '1' (dòng '# pci: mair')"
+        fails=$((fails + 1))
+    elif check_log "$tmp/cc.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/cc.out" 2>&1; then
+        echo "not ok $n - ca âm (cc): descriptor chọn sai slot MAIR mà kiểm vẫn XANH"
+        fails=$((fails + 1))
+    elif ! grep -qF "MAIR-device" "$tmp/cc.out"; then
+        echo "not ok $n - ca âm (cc): ĐỎ nhưng KHÔNG phải lý do 'MAIR-device' ($(head -1 "$tmp/cc.out"))"
+        fails=$((fails + 1))
+    else
+        echo "ok $n - ca âm (cc): leaf chọn sai slot MAIR ⇒ ĐỎ ($(head -1 "$tmp/cc.out"))"
     fi
 
     NEG_CASES=$cases

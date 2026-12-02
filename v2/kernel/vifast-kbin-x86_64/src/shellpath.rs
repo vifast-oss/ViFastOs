@@ -64,7 +64,7 @@ use vifast_plat_x86_64::umode::{
 use vifast_plat_x86_64::userload;
 use vifast_plat_x86_64::vspace::VSpace;
 
-use crate::Console;
+use crate::{pci_caps, Console};
 
 // ---------------------------------------------------------------------------------------------
 // Bố cục CSpace — **khớp hằng số của `shell.rs`/`procsrv.rs`** (một giao thức, hai phía).
@@ -81,8 +81,9 @@ const SLOT_FRAME: usize = 11;
 /// Cap `Tcb` của shell/procsrv (kernel giữ; U-mode không dùng).
 const SLOT_TCB_SHELL: usize = 12;
 const SLOT_TCB_PROCSRV: usize = 12;
-/// Số ô CSpace của rig (cùng 16 ô với `coretest`).
-const SHELL_SLOTS: usize = 16;
+/// Số ô CSpace của shell — **40** ô (trước `KT-420f`: 16) để đủ ô cap thiết bị `35..39` của
+/// `BootCapLayout` v3; các ô `0..15` giữ **nguyên** bố cục cũ (`coretest` vẫn 16 ô).
+const SHELL_SLOTS: usize = 40;
 const PROCSRV_SLOTS: usize = 16;
 
 /// CSpace **của kernel** — nơi giữ cap Endpoint/TCB để kernel *tự* nhận `PS_REQ`/`EV_*` và trả
@@ -424,6 +425,9 @@ struct Rig {
     victim: ObjId,
     /// CSpace **của kernel** (cap Endpoint/TCB để kernel tự phục vụ giao thức).
     kernel_root: ObjId,
+    /// **`KT-420f`** — số đo 5 cap thiết bị PCI đã cấp cho cspace shell (ô `35..39`). `None` trên
+    /// ảnh **sản phẩm** (D2-08: ảnh sản phẩm **0** marker `# pci:` — cap PCI chỉ cấp ở ảnh kiểm).
+    caps: Option<pci_caps::CapsEvidence>,
 }
 
 /// Dựng **ba** CSpace (kernel/shell/procsrv) + Endpoint dùng chung + 4 TCB.
@@ -431,7 +435,18 @@ struct Rig {
 /// Endpoint được cấp **một lần** trong CSpace của kernel rồi `CNode.Copy` sang hai CSpace tác vụ —
 /// nhờ vậy cả ba bên nói **cùng** một đối tượng Endpoint (một giao thức), không phải ba bản sao
 /// không ai nối với ai.
-fn build_rig(console: &mut Console, untyped: ObjId, buf_shell: u64, buf_procsrv: u64) -> Rig {
+fn build_rig(
+    console: &mut Console,
+    untyped: ObjId,
+    buf_shell: u64,
+    buf_procsrv: u64,
+    shell_root_pa: u64,
+) -> Rig {
+    #[cfg(not(feature = "ktest"))]
+    let _ = shell_root_pa;
+    // **`KT-420f`** — arena của hai Untyped lấy **PA RAM cố định** (`pci_caps::RAM_ARENA_PA`,
+    // giữ chỗ tĩnh trong identity map), **không** tiêu frame `BootArena`: 5 frame thêm làm
+    // `tlb: map tlb1` hết frame (`OutOfFrames`, đo được lượt chạy đầu).
     let built = core_bridge::with_machine(|m: &mut Machine| -> Result<Rig, KError> {
         // ---- 1) CSpace của kernel + Endpoint dùng chung.
         let kroot = m.add_cnode(KERNEL_SLOTS);
@@ -551,12 +566,28 @@ fn build_rig(console: &mut Console, untyped: ObjId, buf_shell: u64, buf_procsrv:
         let procsrv_tcb = m.cap_obj_at(proot, SLOT_TCB_PROCSRV)?;
         m.start_tcb(procsrv_tcb)?;
 
+        // ---- **`KT-420f`** — năm cap thiết bị PCI ở ô `35..39` của cspace **shell**; ca âm
+        // trước khi cấp: cả 5 ô phải **rỗng** (ô `35..39` nằm ngoài bố cục 0..15 cũ).
+        // **`KT-420f`** (`D2-274` §2) — 5 cap thiết bị PCI ở ô `35..39` **chỉ** trên ảnh kiểm:
+        // D2-08 cấm ảnh sản phẩm chứa marker `# pci:` (bộ quét 23 tiền tố). Ảnh kiểm chạy **cùng**
+        // mã shell nên bằng chứng cap không mất.
+        #[cfg(feature = "ktest")]
+        let caps = {
+            if pci_caps::slots_empty(m, sroot) != 5 {
+                return Err(KError::Busy);
+            }
+            Some(pci_caps::build(m, sroot, shell_root_pa, 1)?)
+        };
+        #[cfg(not(feature = "ktest"))]
+        let caps = None;
+
         Ok(Rig {
             shell_tcb,
             procsrv_tcb,
             kernel_tcb,
             victim,
             kernel_root: kroot,
+            caps,
         })
     });
     match built {
@@ -705,7 +736,15 @@ fn prepare_and_run(console: &mut Console, fresh: bool) -> ! {
         let (untyped, _fresh) = machine_untyped(console, &mut arena, fresh);
         untyped
     };
-    let rig = build_rig(console, untyped, buf_shell, buf_procsrv);
+    let rig = build_rig(console, untyped, buf_shell, buf_procsrv, shell_root);
+    #[cfg(feature = "ktest")]
+    if let Some(caps) = &rig.caps {
+        pci_caps::announce(console, caps);
+        if !caps.ok() {
+            let _ = writeln!(console, "PANIC: shellpath: cap PCI sai số đo (KT-420f)");
+            asm::halt(3)
+        }
+    }
     let mut script = [0u8; 128];
     let script_len = script_for_this_image(&mut script, u64::from(rig.victim));
     let ring_pa = make_ring(console, &mut arena, &script[..script_len]);
