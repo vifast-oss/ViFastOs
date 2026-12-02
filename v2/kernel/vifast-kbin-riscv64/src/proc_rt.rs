@@ -574,6 +574,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     #[cfg(not(feature = "product-fs"))]
     let mut fs_none: FsArg = None;
 
+    #[cfg(feature = "product-net")]
     let netsrv = if net_device {
         // **`KT-421c`** — nguồn nhớ riêng của netsrv: `Untyped` RAM 8 MiB căn 2 MiB. Ảnh U-mode
         // thật (~86 KiB text + stack 32 KiB) **không vừa** arena `U0` 96 KiB dùng chung cho
@@ -753,7 +754,6 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     // **`KT-421c`** — nạp `netsrv_qemu.elf` (driver U-mode thật) vào ô [`SLOT_NETSRV`] **chỉ khi**
     // có thiết bị mạng; cùng loader `vifast-elf` + W^X của shell/procsrv. Không NIC ⇒ không nạp
     // (boot tiếp — `KT-342a`).
-    #[cfg(feature = "product-net")]
     let mut tasks = [
         Task {
             slot: SLOT_PROCSRV,
