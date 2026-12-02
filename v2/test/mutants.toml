@@ -23,7 +23,7 @@
 
 version = 1
 frozen_at = "2026-11-24"
-declarations = 57   # 43 khai báo `mut-*` ad-hoc **đã thay thế** (đóng băng tại `67b4ee2a`; nay = 0 trong cây)
+declarations = 59   # 43 khai báo `mut-*` ad-hoc **đã thay thế** (đóng băng tại `67b4ee2a`; nay = 0 trong cây)
                     # + 3 đột biến **SMP 4 hart** mới của `KT-412` (2026-11-25, `mut-smp-*`)
                     # + 3 đột biến **SMP tầng 2 / range shootdown** của `KT-415` (2026-11-26,
                     #   `mut-tier2-*` + `mut-range-pages-one`)
@@ -34,6 +34,8 @@ declarations = 57   # 43 khai báo `mut-*` ad-hoc **đã thay thế** (đóng b�
                     # + 2 đột biến **dispatch invocation `KT-417`** của `KT-417b` (2026-11-26, đóng
                     #   `Q6` theo `D2-262` mục 4: `mut-cnode-mutate-rotate-noop`,
                     #   `mut-notif-bind-unbind-noop`)
+                    # + 2 đột biến **bảng IOVA/teardown `KT-419b`** của `KT-419f` (2026-12-02,
+                    #   `mut-io-*`: `mut-io-attach-no-busy`, `mut-io-frame-free-gate`)
 
 [[suite]]
 id = "selfbreak"
@@ -96,6 +98,14 @@ marker = "test result: FAILED|panicked at|^not ok "
 [[suite]]
 id = "core-irq419-host"
 command = "cargo test --manifest-path v2/kernel/Cargo.toml -p vifast-core --lib irq419"
+marker = "test result: FAILED|panicked at|^not ok "
+
+# **`KT-419f`** (`D2-274` mục 1) — suite **host** cho bảng IOVA 816 B (`core_io.rs`): chạy đúng
+# tệp ca `io419b` của crate (không QEMU, không ảnh) nên hai đột biến `mut-io-*` bị chấm **đúng ca**
+# (`attach_hai_lan_va_bdf_trung_busy`, `frame_free_gate_io_maps`), không phải đỏ do hạ tầng.
+[[suite]]
+id = "core-io419b-host"
+command = "cargo test --manifest-path v2/kernel/Cargo.toml -p vifast-core --lib io419b"
 marker = "test result: FAILED|panicked at|^not ok "
 
 [[suite]]
@@ -664,3 +674,34 @@ marker = "test result: FAILED|panicked at|^not ok "
 expect = "red"
 wired = true
 why = "`invoke_irq::get_msi` + `Machine::irq_get_msi` bỏ kiểm `irq_line_handler(vector)` ⇒ handler thứ hai cùng vector được tạo. `irq419c_tests::get_msi_trung_vector_busy` assert lần hai trả `Busy` 14 ⇒ ĐỎ."
+
+# ── **`KT-419f`** (`D2-274` mục 1) — hai đột biến của **bảng IOVA 816 B** + teardown `KT-419b`
+# (`core_io.rs`). Móc `#[cfg(feature = "mut-io-*")]` do `KT-419b` đặt sẵn; suite host
+# `core-io419b-host` chấm đúng tệp ca `io419b`, nên verdict là KILLED **theo assert của ca**
+# (không phải đỏ biên dịch/hạ tầng).
+
+[[mutant]]
+id = "mut-io-attach-no-busy"
+title = "Đột biến `mut-io-attach-no-busy`"
+kind = "feature"
+feature = "mut-io-attach-no-busy"
+archs = ["host"]
+crates = ["vifast-core"]
+suite = "core-io419b-host"
+marker = "test result: FAILED|panicked at|^not ok "
+expect = "red"
+wired = true
+why = "`Machine::io_attach` bỏ **hẳn** kiểm 1:1 (`IOSpace` đã Attach + BDF đã thuộc space sống khác) ⇒ `Attach` lần hai cấp slot thứ hai thay vì `Busy` 14. `io419b_tests::attach_hai_lan_va_bdf_trung_busy` `expect_err(\"lần hai\")` + `assert_eq!(e, err(KError::Busy))` ⇒ ĐỎ."
+
+[[mutant]]
+id = "mut-io-frame-free-gate"
+title = "Đột biến `mut-io-frame-free-gate`"
+kind = "feature"
+feature = "mut-io-frame-free-gate"
+archs = ["host"]
+crates = ["vifast-core"]
+suite = "core-io419b-host"
+marker = "test result: FAILED|panicked at|^not ok "
+expect = "red"
+wired = true
+why = "`Machine::io_frame_free_gate` bỏ cổng `io_maps_of_frame_index(frame) != 0` ⇒ thu hồi `Frame` còn mapping IO (mất `HasChildren`, PA có thể bị cấp lại trong khi IOVA vẫn trỏ). `io419b_tests::frame_free_gate_io_maps` assert `revoke_cap_with_vm == Err(HasChildren)` + `drop_frame_obj == Err(HasChildren)` ⇒ ĐỎ."
