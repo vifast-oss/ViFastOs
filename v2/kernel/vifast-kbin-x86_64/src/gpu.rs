@@ -65,9 +65,9 @@ pub const GPU_HOLD_MS: u64 = 500;
 
 /// Chạy pha GPU 2D: TAP 35 + các dòng `# gpu:` bằng chứng + giữ khung.
 ///
-/// Gọi từ `net::run` **sau** TAP 34, **trước** marker. Đỏ ⇒ `check` halt (không marker) — runner
-/// không bao giờ thấy "boot ok" khi GPU hỏng.
-pub fn run(console: &mut Console, scan: &pci::ScanReport, net_bar_base: u64, tap: usize) {
+/// Gọi từ `bootchain::run` **sau** `blk::run`, **trước** marker. Đỏ ⇒ `check` halt (không marker)
+/// — runner không bao giờ thấy "boot ok" khi GPU hỏng.
+pub fn run(console: &mut Console, scan: &pci::ScanReport, tap: usize) {
     let mut device_ok = false;
     let mut draw_ok = false;
     let mut console_ok = false;
@@ -96,12 +96,14 @@ pub fn run(console: &mut Console, scan: &pci::ScanReport, net_bar_base: u64, tap
                 found.bar_assigned,
                 found.bar_readback,
                 found.command,
-                net_bar_base,
+                // `KT-421c`: driver net đã rời kernel nên **không còn** BAR net để so. Giữ
+                // trường `net_base=` (hợp đồng dòng log) với giá trị 0 = "không có BAR net",
+                // cùng khuôn `blk.rs`; điều kiện "leaf riêng" giờ là BAR gpu do firmware gán,
+                // khác 0 và có cỡ thật.
+                0u64,
             );
-            // "Leaf riêng" trên x86_64 = BAR gpu **rời** BAR net (firmware đã gán, driver không
-            // ghi đè). Fail-closed: BAR 0 / cỡ 0 / chồng ⇒ `false`.
-            let distinct =
-                bar_disjoint(found.bar_base, found.bar_size, net_bar_base, found.bar_size);
+            // Fail-closed: BAR 0 / cỡ 0 ⇒ `false` (firmware chưa gán hoặc driver chưa thấy BAR).
+            let distinct = found.bar_base != 0 && found.bar_size != 0;
             match virtio_gpu::init(&found, &mut now) {
                 Ok(gpu) => {
                     let version_ok = gpu.device_features & (1u64 << 32) != 0
@@ -427,18 +429,4 @@ pub fn run(console: &mut Console, scan: &pci::ScanReport, net_bar_base: u64, tap
     // `KEY_A` được dùng bởi runner (sendkey) — nhắc compiler rằng codec chung đã được kiểm ở crate
     // thuần; không có bảng phím thứ hai trong ảnh x86_64.
     let _ = KEY_A;
-}
-
-/// `true` ⇔ hai BAR **rời nhau** (không chồng byte nào) và đều khác 0/có cỡ.
-///
-/// Cùng phép kiểm `blk::bar_disjoint` của KT-288 — "leaf riêng" trên x86_64 là **địa chỉ** rời
-/// nhau do firmware gán, không phải leaf cố định như riscv64/aarch64.
-fn bar_disjoint(a: u64, a_len: u64, b: u64, b_len: u64) -> bool {
-    if a == 0 || b == 0 || a_len == 0 || b_len == 0 {
-        return false;
-    }
-    let (Some(a_end), Some(b_end)) = (a.checked_add(a_len), b.checked_add(b_len)) else {
-        return false;
-    };
-    a_end <= b || b_end <= a
 }
