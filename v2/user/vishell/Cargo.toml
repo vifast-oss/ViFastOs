@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# **`KT-424b`** (`D2-274` R5, W10a) — `vifast-vishell`: shell + trình thông dịch **ViScript gọn**
+# cho ViFastOs U-mode, chạy trên shim runtime U-mode (`vifast-urt`, cùng cửa syscall của
+# `vifast-rt`) + FS U-mode (`fs_qemu`, `KT-422c`) + `exec`.
+#
+# # Vì sao tệp này có `[workspace]` **rỗng**
+#
+# `vifast-vishell` là crate **mới**; `v2/user/Cargo.toml` (workspace thành viên) do **Lead** sửa
+# lúc merge (`D2-274` R5 / `D2-275` Q1: prep commit đăng ký member + `Cargo.lock`). Trong lúc
+# chờ, crate phải build/test **độc lập** trên nhánh task — cùng khuôn `KT-420e`/`KT-422b`:
+#
+#   * `[workspace]` rỗng ⇒ cargo không đòi crate phải là member của `v2/user/`;
+#   * chạy `cargo test --manifest-path v2/user/vishell/Cargo.toml` (KHÔNG `cargo test -p`);
+#   * **Lead xoá `[workspace]`** này lúc merge (khi đã thành member) — agent **không** sửa
+#     `v2/user/Cargo.{toml,lock}`.
+#
+# # Dependency: đúng danh sách được duyệt (không thêm dep ngoài)
+#
+# * `vifast-urt` (lib name `vifast_user_abi`) — **chỉ** cho `[[bin]] vishell` (feature `probe`):
+#   shim syscall an toàn. **Không** kéo `vifast-rt` vào ELF probe: `Tcb.Exec` con chỉ cấp
+#   **4 KiB stack** + ảnh `product-all` chỉ còn **8 slot mapping**; `vifast-rt` cần thêm
+#   arena 8 KiB (`.bss`) + panic handler `core::fmt` (~6 KiB `.text`) ⇒ `Load(NotEnoughMemory)`
+#   (đo QEMU: `# shell: run err=3`). Chi tiết + số đo ở `src/bin/vishell.rs`.
+#   Thư viện lõi (`src/lib.rs`) **không** phụ thuộc crate nào khác ngoài `core` ⇒ host test chạy
+#   được mà không cần toolchain bare-metal.
+#
+# Không khai `vifast-idl`/`vifast-abi`: xem `src/lib.rs` §"Vì sao chưa dùng `.vidl` ở đường chạy
+# thật" — ảnh sản phẩm hôm nay chỉ có `fs_qemu` nói giao thức `OP_*` của `KT-422c`; thêm dep
+# `.vidl` mà không có server `.vidl` là **dead code** (D2-11: một nguồn sự thật).
+
+[workspace]
+
+[package]
+name = "vifast-vishell"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.100.0"
+license = "MIT OR Apache-2.0"
+description = "KT-424b: shell + ViScript gọn U-mode (parser/interpreter no_std, probe ELF) — forbid(unsafe_code)"
+
+[lib]
+name = "vifast_vishell"
+path = "src/lib.rs"
+
+# ELF U-mode **probe** — nguồn do `scripts/build-probe.sh` biên dịch bằng `$RUSTC` trực tiếp với
+# `--cfg rt_alloc` + linker script `init.ld` (đúng cách 3 `build.rs` của `vifast-kbin-*` dựng
+# ELF). `cargo check/build --features probe --target <bare-metal>` vẫn được để **lint** nguồn;
+# đừng dùng `cargo build` để lấy ELF chạy được (thiếu linker script/cờ liên kết).
+[[bin]]
+name = "vishell"
+path = "src/bin/vishell.rs"
+required-features = ["probe"]
+
+[features]
+default = []
+# `probe`: bật module `wire` (FS U-mode qua endpoint slot 7 + `exec` streaming slot 18) + bin
+# ELF. Host test **không** bật feature này; chúng dùng `Vfs`/`Exec`/`Output` giả.
+probe = ["dep:vifast-urt"]
+
+[dependencies]
+# Package `vifast-urt`, lib name `vifast_user_abi` (giữ nguyên tên crate shim của ảnh).
+vifast-urt = { path = "../runtime", optional = true }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(test)", "cfg(rt_alloc)"] }
