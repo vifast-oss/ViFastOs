@@ -115,6 +115,11 @@ const WATCH: &[&str] = &[
     "../../lib/vifast-fs/src/consts.rs",
     "../../lib/vifast-idl/src/lib.rs",
     "../../lib/vifast-idl/src/generated.rs",
+    // **`KT-423j`** — `rng_qemu.elf` (driver `virtio-rng` U-mode + cổng chất lượng entropy).
+    "../../user/programs/rng_qemu.rs",
+    "../../user/rngsrv/src/lib.rs",
+    "../../user/rngsrv/src/dev.rs",
+    "../../user/rngsrv/src/wire.rs",
     "init/init.ld",
 ];
 
@@ -597,5 +602,225 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
         let fs_small: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();
         let fs = [Program::new("fs_qemu.rs", "fs_qemu.elf", 0).with(&fs_small)];
         user::build(&spec(dir, &init_ld, &programs_dir, &fs_sets, &fs, &[]));
+    }
+    // **`KT-423j`** (`D2-271` cutover #3) — **entropy U-mode**: `rng_qemu` chạy **driver
+    // `virtio-rng` hoàn toàn ở U-mode** trên ảnh sản phẩm. Kernel chỉ còn **gán BAR**
+    // (`proc_rng::open`) + **cấp cap boot** (`proc_rng::build`) + **chuyển lượt** (`proc_rt`);
+    // bằng chứng là dòng `# rng: bytes=… distinct=… chi2=… ok=1` do chính U-mode in.
+    //
+    // Chuỗi `rlib` dựng trong **một** lượt (thứ tự = thứ tự phụ thuộc, như `Rlib` yêu cầu):
+    // shim ABI → `vifast-abi`/`vifast-idl`/`vifast-virtio` → adapter U-mode (`virtio-u`,
+    // `pcidrv`) → `rngsrv` → `vifast-rt`.
+    if cargo::feature("PRODUCT_RNG") {
+        let rt_alloc = [
+            "--cfg",
+            "rt_alloc",
+            "--check-cfg=cfg(rt_alloc)",
+            "--check-cfg=cfg(test)",
+        ];
+        let virtio_u_cfgs = [
+            "--cfg",
+            "rt_alloc",
+            "--check-cfg=cfg(rt_alloc)",
+            "--check-cfg=cfg(feature, values(\"fake\"))",
+            "--check-cfg=cfg(test)",
+        ];
+        let mmio_cfgs = [
+            "--cfg",
+            "rt_alloc",
+            "--cfg",
+            "feature=\"mmio\"",
+            "--check-cfg=cfg(rt_alloc)",
+            "--check-cfg=cfg(feature, values(\"mmio\"))",
+            "--check-cfg=cfg(test)",
+        ];
+        // Ảnh chia **64 slot mapping** của VM (`MAX_MAPPINGS`) với shell ⇒ cùng lý do
+        // `KT-421c`/`KT-422c`: `-C opt-level=z` + `panic=abort` + `strip` chỉ đổi **kích thước**.
+        let small = [
+            "-C",
+            "opt-level=z",
+            "-C",
+            "codegen-units=1",
+            "-C",
+            "panic=abort",
+        ];
+        let rt_alloc_small: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();
+        let virtio_u_small: Vec<&str> = virtio_u_cfgs.iter().chain(small.iter()).copied().collect();
+        let mmio_small: Vec<&str> = mmio_cfgs.iter().chain(small.iter()).copied().collect();
+        let empty_small: Vec<&str> = small.to_vec();
+        let rng_libs = user::rlibs(
+            dir,
+            TARGET,
+            &[
+                Rlib::new("vifast_user_abi", "../../user/runtime/lib.rs", &[])
+                    .with(&rt_alloc_small),
+                Rlib::new("vifast_abi", "../../lib/vifast-abi/src/lib.rs", &[]).with(&empty_small),
+                Rlib::new("vifast_idl", "../../lib/vifast-idl/src/lib.rs", &[]).with(&empty_small),
+                Rlib::new("vifast_virtio", "../../lib/vifast-virtio/src/lib.rs", &[])
+                    .with(&empty_small),
+                Rlib::new(
+                    "vifast_virtio_u",
+                    "../../user/virtio-u/src/lib.rs",
+                    &[("vifast_user_abi", 0), ("vifast_virtio", 3)],
+                )
+                .with(&virtio_u_small),
+                Rlib::new(
+                    "vifast_pcidrv",
+                    "../../user/pcidrv/lib.rs",
+                    &[
+                        ("vifast_user_abi", 0),
+                        ("vifast_abi", 1),
+                        ("vifast_virtio", 3),
+                    ],
+                )
+                .with(&mmio_small),
+                Rlib::new(
+                    "vifast_rngsrv",
+                    "../../user/rngsrv/src/lib.rs",
+                    &[
+                        ("vifast_user_abi", 0),
+                        ("vifast_abi", 1),
+                        ("vifast_idl", 2),
+                        ("vifast_virtio", 3),
+                        ("vifast_virtio_u", 4),
+                        ("vifast_pcidrv", 5),
+                    ],
+                )
+                .with(&rt_alloc_small),
+                Rlib::new(
+                    "vifast_rt",
+                    "../../user/rt/lib.rs",
+                    &[("vifast_user_abi", 0)],
+                )
+                .with(&rt_alloc_small),
+            ],
+        );
+        let rng_set = [
+            ("vifast_user_abi", rng_libs[0].as_path()),
+            ("vifast_abi", rng_libs[1].as_path()),
+            ("vifast_idl", rng_libs[2].as_path()),
+            ("vifast_pcidrv", rng_libs[5].as_path()),
+            ("vifast_rngsrv", rng_libs[6].as_path()),
+            ("vifast_rt", rng_libs[7].as_path()),
+        ];
+        let rng_sets: [&[(&str, &Path)]; 1] = [&rng_set];
+        let rng_small: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();
+        let rng = [Program::new("rng_qemu.rs", "rng_qemu.elf", 0).with(&rng_small)];
+        user::build(&spec(dir, &init_ld, &programs_dir, &rng_sets, &rng, &[]));
+    }
+    // **`KT-423j`** (`D2-271` cutover #3) — **bàn phím U-mode**: `input_qemu` chạy **driver
+    // `virtio-keyboard` hoàn toàn ở U-mode (hai virtqueue `event`/`status`)** trên ảnh sản phẩm. Kernel chỉ còn **gán BAR**
+    // (`proc_rng::open`) + **cấp cap boot** (`proc_rng::build`) + **chuyển lượt** (`proc_rt`);
+    // bằng chứng là dòng `# input: key a code=30 ascii=0x61` do chính U-mode in.
+    //
+    // Chuỗi `rlib` dựng trong **một** lượt (thứ tự = thứ tự phụ thuộc, như `Rlib` yêu cầu):
+    // shim ABI → `vifast-abi`/`vifast-idl`/`vifast-virtio` → adapter U-mode (`virtio-u`,
+    // `pcidrv`) → `inputsrv` → `vifast-rt`.
+    if cargo::feature("PRODUCT_INPUT") {
+        let rt_alloc = [
+            "--cfg",
+            "rt_alloc",
+            "--check-cfg=cfg(rt_alloc)",
+            "--check-cfg=cfg(test)",
+        ];
+        let virtio_u_cfgs = [
+            "--cfg",
+            "rt_alloc",
+            "--check-cfg=cfg(rt_alloc)",
+            "--check-cfg=cfg(feature, values(\"fake\"))",
+            "--check-cfg=cfg(test)",
+        ];
+        let mmio_cfgs = [
+            "--cfg",
+            "rt_alloc",
+            "--cfg",
+            "feature=\"mmio\"",
+            "--check-cfg=cfg(rt_alloc)",
+            "--check-cfg=cfg(feature, values(\"mmio\"))",
+            "--check-cfg=cfg(test)",
+        ];
+        // Ảnh chia **64 slot mapping** của VM (`MAX_MAPPINGS`) với shell ⇒ cùng lý do
+        // `KT-421c`/`KT-422c`: `-C opt-level=z` + `panic=abort` + `strip` chỉ đổi **kích thước**.
+        let small = [
+            "-C",
+            "opt-level=z",
+            "-C",
+            "codegen-units=1",
+            "-C",
+            "panic=abort",
+        ];
+        let rt_alloc_small: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();
+        let virtio_u_small: Vec<&str> = virtio_u_cfgs.iter().chain(small.iter()).copied().collect();
+        let mmio_small: Vec<&str> = mmio_cfgs.iter().chain(small.iter()).copied().collect();
+        let empty_small: Vec<&str> = small.to_vec();
+        let input_libs = user::rlibs(
+            dir,
+            TARGET,
+            &[
+                Rlib::new("vifast_user_abi", "../../user/runtime/lib.rs", &[])
+                    .with(&rt_alloc_small),
+                Rlib::new("vifast_abi", "../../lib/vifast-abi/src/lib.rs", &[]).with(&empty_small),
+                Rlib::new("vifast_idl", "../../lib/vifast-idl/src/lib.rs", &[]).with(&empty_small),
+                Rlib::new("vifast_virtio", "../../lib/vifast-virtio/src/lib.rs", &[])
+                    .with(&empty_small),
+                Rlib::new(
+                    "vifast_virtio_u",
+                    "../../user/virtio-u/src/lib.rs",
+                    &[("vifast_user_abi", 0), ("vifast_virtio", 3)],
+                )
+                .with(&virtio_u_small),
+                Rlib::new(
+                    "vifast_pcidrv",
+                    "../../user/pcidrv/lib.rs",
+                    &[
+                        ("vifast_user_abi", 0),
+                        ("vifast_abi", 1),
+                        ("vifast_virtio", 3),
+                    ],
+                )
+                .with(&mmio_small),
+                Rlib::new(
+                    "vifast_inputsrv",
+                    "../../user/inputsrv/src/lib.rs",
+                    &[
+                        ("vifast_user_abi", 0),
+                        ("vifast_abi", 1),
+                        ("vifast_idl", 2),
+                        ("vifast_virtio", 3),
+                        ("vifast_virtio_u", 4),
+                        ("vifast_pcidrv", 5),
+                    ],
+                )
+                .with(&rt_alloc_small),
+                Rlib::new(
+                    "vifast_rt",
+                    "../../user/rt/lib.rs",
+                    &[("vifast_user_abi", 0)],
+                )
+                .with(&rt_alloc_small),
+            ],
+        );
+        let input_set = [
+            ("vifast_user_abi", input_libs[0].as_path()),
+            ("vifast_abi", input_libs[1].as_path()),
+            ("vifast_idl", input_libs[2].as_path()),
+            // `input_qemu` gọi thẳng `vifast_virtio::input::{key_to_ascii, EV_KEY, EV_SYN}` để
+            // in `ascii=0x61` **từ bảng chuyển mã của chuẩn** (một nguồn với driver, `D2-110A`).
+            ("vifast_virtio", input_libs[3].as_path()),
+            ("vifast_pcidrv", input_libs[5].as_path()),
+            ("vifast_inputsrv", input_libs[6].as_path()),
+            ("vifast_rt", input_libs[7].as_path()),
+        ];
+        let input_sets: [&[(&str, &Path)]; 1] = [&input_set];
+        let input_small: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();
+        let input = [Program::new("input_qemu.rs", "input_qemu.elf", 0).with(&input_small)];
+        user::build(&spec(
+            dir,
+            &init_ld,
+            &programs_dir,
+            &input_sets,
+            &input,
+            &[],
+        ));
     }
 }
