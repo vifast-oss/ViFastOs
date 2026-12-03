@@ -94,11 +94,25 @@ pub use vifast_virtio::gpudev::{FB_BYTES, FB_HEIGHT, FB_PAGES, FB_STRIDE, FB_WID
 /// `vendor_id` của mọi thiết bị virtio (`spec` virtio 1.2 §4.1.2).
 pub use vifast_virtio::pci::VENDOR_VIRTIO;
 
-/// Class code PCI của thiết bị hiển thị: `03:00:00` (Display controller / VGA).
+/// Class code PCI của thiết bị hiển thị — subclass `0x80` (**Other display**): đây là class
+/// **thật** của `virtio-gpu-pci` (QEMU `hw/display/virtio-gpu-pci.c`: `PCI_CLASS_DISPLAY_OTHER`,
+/// đo lại trên QEMU 11: `0x03_8000`; bản đầu của crate đoán `0x03_0000` nên `find` trả
+/// `NotFound` dù kernel đã gán BAR — nợ `KT-423j-b`).
 ///
 /// `probe_assigned` trả `class = (class << 16) | (subclass << 8) | prog_if`; giá trị này là **bộ
 /// lọc thứ hai** sau `is_virtio_gpu` — một thiết bị virtio khác (net/blk) không được nhận nhầm.
-pub const GPU_CLASS: u32 = 0x0003_0000;
+pub const GPU_CLASS: u32 = 0x0003_8000;
+
+/// Class code PCI của `virtio-vga` — subclass `0x00` (Display controller / VGA), **cùng**
+/// device id `0x1050` và cùng driver 2D. Nhận cả hai subclass hiển thị; bộ lọc chỉ loại class
+/// **không phải** `0x03` (vd network `0x02`).
+pub const GPU_CLASS_VGA: u32 = 0x0003_0000;
+
+/// `true` ⇔ `class` (24 bit) là **Display controller** mà driver nhận: `0x0380` (virtio-gpu-pci)
+/// hoặc `0x0300` (virtio-vga).
+pub const fn is_display_class(class: u32) -> bool {
+    class == GPU_CLASS || class == GPU_CLASS_VGA
+}
 
 /// Cỡ khung DMA cấp cho driver = **2 MiB** (`Retype(Frame, 21)`, `D2-275` Q5).
 ///

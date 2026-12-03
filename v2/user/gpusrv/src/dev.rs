@@ -41,7 +41,9 @@ use vifast_virtio::pci::{VirtioKind, VENDOR_VIRTIO};
 use vifast_virtio::pcibus::{probe_assigned, PciReport, ScanRange};
 use vifast_virtio_u::{DmaArena, OpenError};
 
-use crate::{GpuError, SpinClock, DMA_FRAME_BYTES, DMA_FRAME_SIZE_BITS, GPU_CLASS, MAX_BAR_BYTES};
+use crate::{
+    is_display_class, GpuError, SpinClock, DMA_FRAME_BYTES, DMA_FRAME_SIZE_BITS, MAX_BAR_BYTES,
+};
 
 /// Cỡ cửa sổ ECAM mà `pcidrv`/kernel cấp (`add_boot_frame(ECAM_BASE, 21)` — 2 MiB).
 pub const ECAM_BYTES: usize = 2 << 20;
@@ -230,7 +232,7 @@ pub fn find(ecam: &Ecam, scan: ScanRange) -> Result<Found, GpuError> {
         }
         // `read32(0x08)` = revision | prog_if<<8 | subclass<<16 | class<<24 ⇒ `>> 8` = class 24 bit.
         let class = class_revision >> 8;
-        if class != GPU_CLASS {
+        if !is_display_class(class) {
             continue;
         }
         return Ok(Found {

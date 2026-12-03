@@ -289,8 +289,13 @@ fn rt_main() {
     };
     // `# input: ready` — driver đã arm đủ đệm; runner/người đọc biết phím gửi **sau** dòng này là
     // chắc chắn vào ring (QEMU **đệm** sự kiện khi ring rỗng, nên gửi trước cũng không mất).
+    //
+    // Dòng marker phải **đúng** `# input: ready` (không kèm trường): `lib/monitor-sendkey.py`
+    // chờ đúng chuỗi `# input: ready\n` trong log để gửi phím — gộp trường vào cùng dòng làm nó
+    // không bao giờ khớp (đo được ở lượt chạy đầu của `KT-423j`: `fail reason=ready-timeout`).
+    input_line!("ready");
     input_line!(
-        "ready device=0x{:04x} vendor=0x{:04x} bar_pa=0x{:x} bar_size={} dma_pa=0x{:x} queues=2 event_q={} status_q={} ioas={}",
+        "dev device=0x{:04x} vendor=0x{:04x} bar_pa=0x{:x} bar_size={} dma_pa=0x{:x} queues=2 event_q={} status_q={} ioas={}",
         srv_report.device,
         srv_report.vendor,
         bar_pa,

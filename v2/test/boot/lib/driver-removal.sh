@@ -68,7 +68,9 @@ dr_guard_log() {
     esac
     local refs toml_refs
     case "$kind" in
-        gpu) refs="$(dr_kernel_refs 'virtio_gpu|virtio-gpu|gpu::')" ;;
+        # `virtio::gpu::` (không phải `gpu::` trần): `proc_gpu::` là **rig cap** của ảnh sản
+        # phẩm (`KT-423j-b`), không phải driver — pattern cũ bắt oan và làm runner ĐỎ giả.
+        gpu) refs="$(dr_kernel_refs 'virtio_gpu|virtio-gpu|virtio::gpu::')" ;;
         input) refs="$(dr_kernel_refs 'virtio_input|virtio-input|input::run')" ;;
         rng) refs="$(dr_kernel_refs 'virtio_rng|virtio-rng')" ;;
         *)
