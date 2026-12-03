@@ -14,7 +14,7 @@ Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đ�
 > Log máy (`.log`, `meta.txt`) và tên thư mục `nightly-YYYYMMDD-HHMMSS` giữ **UTC** nguyên bản (bằng chứng máy, không đổi).
 > Khung `D2-256`: Cao điểm 1 **10:00–13:00**, khe thấp điểm trưa **13:00–15:00**, Cao điểm 2 **15:00–19:00**,
 > thấp điểm chính **19:00–10:00 (+1)**, biên an toàn **09:50** & **14:50** JST.
-HEAD          : **`3df7efc1`** (`origin/main` + **`D2-275`**; **4 task W8i/W8j DONE**: `KT-420c` T2 `@7c959b45` `793 s`, `KT-419e`+`KT-419c` T2 `@12096dbb` `788 s`, `KT-419b` T2 `@ea55e8e8` `739 s` + **`L1-full 400k` `1234 s`** + **`mutants 38/38 KILLED`** + **`Machine = 181.424 B`**!; `KT-419f` & `KT-419d` đã T1 trên `main`, giữ `READY` chờ T2 gộp `15:00 JST` + vá F3 + `JOURNAL/kt419d-*`; `review-w8i` [`a0f4e18`] & `recon-w9-drivers` [`8e3d25b`] đã được Agent 0 đóng 100 % tại **`D2-275`**!).
+HEAD          : **`af3b2f1c`** (`origin/main` + **`D2-275`**; **4 task W8i/W8j DONE**: `KT-420c` T2 `@7c959b45` `793 s`, `KT-419e`+`KT-419c` T2 `@12096dbb` `788 s`, `KT-419b` T2 `@ea55e8e8` `739 s` + **`L1-full 400k` `1234 s`** + **`mutants 38/38 KILLED`** + **`Machine = 181.424 B`**!; `KT-419f` & `KT-419d` đã T1 trên `main`, giữ `READY` chờ T2 gộp `15:00 JST` + vá F3 + `JOURNAL/kt419d-*`; `review-w8i` [`a0f4e18`] & `recon-w9-drivers` [`8e3d25b`] đã được Agent 0 đóng 100 % tại **`D2-275`**!).
 PUSH          : `origin/main` = đồng bộ ngay sau commit `D2-275`.
 KẾ HOẠCH      : **DUY NHẤT [`KE-HOACH-KIEN-TRUC.md`](../../KE-HOACH-KIEN-TRUC.md)** (`D2-259`..`D2-275`,
                 **80 task ≤ 3 h** trong dải `KT-400..KT-424`, 4 Chặng — **0 chờ duyệt tới tận cuối chương trình!**).
@@ -33,16 +33,18 @@ TASK          : **422 task** — **DONE (399 task)** / **2 READY** / **21 BLOCKE
                 · **`KT-419f`** *(T1 PASS `897 s` `@3ad8e9a`)*: G5 4 chữ ký IO (`check_abi 37/37`) + 2 mutant `mut-io-*` KILLED (`declarations 59`) + Miri `io419b` (được `D2-275` duyệt nối `steps_nightly.sh`). Bổ sung log F5 + T2 gộp → `DONE`.
                 · **`KT-419d`** *(T1 PASS `782 s` `@d4038de`)*: `iommu_wire.rs` (`946`, +15 ca `plat-common`) + `plat-rv/iommu.rs` (`1.328`) + `ktest-iommu 4/4`. Vá F3 (`fail_closed` đo thật) + dựng `JOURNAL/kt419d-*` + T2 gộp → `DONE` (F1/F2/F4 + `mut-iommu-no-fault` đã tách chuẩn sang `KT-419g`, glue `a64`/`x64` gộp `KT-420f`!).
                 **`BLOCKED` thuần theo DAG (21 — 100 % PRE-APPROVED `D2-271`..`D2-275`)**: **`KT-420e`** *(đang chạy slot dev, cửa sổ `spec/` CUỐI CÙNG — giữ gọn `2,5 h`, KHÔNG nhồi `420g`!)*, **`KT-419g`** ∥ **`KT-420g`** *(mở `19:00 JST`, `0 %` chồng tệp!)*, **`KT-420f`** *(∥ W9 Đợt A)*, `KT-421`/`421b`/`421c`, `KT-422`/`422b`/`422c`, `KT-423`/`423c`/`423d`/`423i`/`423f`, `KT-423b`/`423g`/`423h`, `KT-424b`/`424c`/`424`.
-ĐANG CHẠY    : **`KT-423b` + `KT-423i` ĐÃ MERGE; `KT-423f` (cutover #3) ∥ `KT-423g` (nvmesrv p2) ĐANG CHẠY**
-                (mở 19:52 JST 03/12, giờ thấp điểm; mỗi task 2,5 h):
-                - `KT-423b` xong: `v2/user/nvmesrv/` lõi NVMe (proto+msix+dev+bus) **49 host ca**, `# nvme:` probe,
-                  `attach/map_io ⇒ NotSupported 18`, objdump `privileged=0`, **0 dòng `v2/kernel/`**.
-                - `KT-423i` xong: `conchan.rs`+`pci_wire.rs` sang `vifast-plat-common` (112 ca host), 8 điểm gọi UART,
-                  3 `driver_report.rs` cầu nối (423f xoá); `grep vifast_virtio::{conchan,pci,pcibus}` trong kernel = 0.
-                - `v2 check` PASS sau cả hai; teeth siết `plat-riscv64-logic/tests/tlb.rs` (2 `let _ = allocate()` →
-                  `assert!(!…rollover)`); ratchet `driver_files=14 stale=0`.
-                **Tiếp**: `KT-423f`/`423g` xong → Lead merge (chuyển `loop_svc.rs`/`mem_svc.rs` sang
-                `kernel_service_files`, hạ ratchet `driver_files=2`) → `KT-423h` → `KT-424` (chốt đại tu).
+ĐANG CHẠY    : **CUTOVER #3 + `rngsrv`/`nvmesrv` ĐÃ MERGE, T2 PASS** (`af3b2f1c`):
+                - `KT-423f`: kernel **0 dòng `vifast-virtio`** (`cargo tree` 0/6 crate), xoá 23 tệp driver+rig, ratchet
+                  **`driver_files=0`, `kernel_service_files=2`, `dep_edges=0`, `stale=0`**; a64 43→34 TAP, x64 46→43,
+                  ktest 10→9 ảnh.
+                - `KT-423j`: `rngsrv` chạy thật (`# rng: bytes=2048 distinct=57 chi2=218.56 ok=1`, dev `0x1005`), runner
+                  `rng.sh` + bước cổng 89 (selftest 16/16); `inputsrv` chặn config-space, `gpusrv` chưa nối.
+                - `KT-423g`: `nvmesrv` trên `-device nvme` — rig `proc_nvme`, BAR0 tự gán, arena DMA thật, **sửa lỗi thật
+                  DW3 completion wire** ⇒ Identify Controller thật (`page0=0x1af41b36`); nợ I/O thật (`Timeout`).
+                - **T1 PASS** (`t1.log`) + **T2 PASS 83/83** (`t2.log`) tại `af3b2f1c`; `hardening-max.sh` cập nhật TAP
+                  x64 43/a64 34 (chạy thật 3/3, selftest 25/25).
+                **Tiếp (giờ thấp điểm)**: `KT-423g-b` (I/O thật NVMe) ∥ `KT-423j-b` (inputsrv config + gpu PPM) → `KT-423h`
+                (blk.vidl+fssrv trên NVMe) → `KT-424` (chốt đại tu: audit, `mutants --all`, L1-medium, soak).
 MÁY (sim)     : `size_of::<Machine<StaticStore, TestObserver>>()` = **181.424** B trên `main` `ea55e8e`/`a0f4e18` (đo trực tiếp 2026-12-02: `vifast-core` **252/252 PASS**, `footprint` **6/6 PASS**, `plat-common` **104/104 PASS**, `vifast-{urt,rt,namesrv}` **55/55 PASS**)
                 (`parts=32`, `Cap=32`, `caps[512]=16384`, `Meta=48`, `vm=7896` [`mappings=1024`, `flushes=256`,
                 **`untypeds[6]=1488`**, `obj_meta=5128`], **`irqs[16]+free[16]=288`**, **`io[4]+maps[32]=816`**, `scalars=311`, `padding=1`, `MachineNoop=168160`, `TestObserver=13264`)
