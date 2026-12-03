@@ -31,11 +31,11 @@ suite-user = ["ktest", "user"]
 suite-proc = ["ktest", "user"]
 # **`KT-422c`** — `suite-vblk`/`suite-persist`/feature `vblk` **đã xoá** cùng driver
 # `virtio-blk` + `vifast-fs` của kernel (đĩa/FS chuyển hẳn sang `fs_qemu` U-mode).
-suite-con = ["ktest", "user", "con"]
+# **`KT-423f`** — `suite-con`/`suite-input`/`suite-gpu` **đã xoá** cùng ba driver cuối
+# (`virtio_console`/`virtio_input`/`virtio_gpu`): console/bàn phím/màn hình chạy ở
+# `v2/user/{inputsrv,gpusrv}` U-mode (bằng chứng ở `gpu.sh`/`input.sh`/`product-riscv64.sh`).
 suite-exec = ["ktest", "user", "exec"]
 suite-ipc = ["ktest", "user", "ipc"]
-suite-input = ["ktest", "input"]
-suite-gpu = ["ktest", "gpu"]
 # **`D2-270` Lối 4 (`KT-417k`)** — ảnh riêng cho pha pager (KT-70/150/157) + FPU (KT-418):
 # một cây object/Cap dùng chung làm bảng 256 slot đầy nếu chạy sau 29 TAP của `ktest-user`.
 suite-pager = ["ktest", "user"]
@@ -84,9 +84,6 @@ bench-bkl = []
 #     khi boot tới marker), đúng lý do "driver không còn là điều kiện của `ktest`".
 # (ii) `mut-no-netsrv` bỏ **một** dòng gọi `netsrv` khỏi vòng sản phẩm ⇒ boot vẫn lên nhưng thiếu
 #     evidence `# netsrv:`/`# product net:` ⇒ runner ĐỎ ở đúng phép kiểm netsrv.
-# KT-73: ảnh `ktest-con` — UART RX IRQ → ring → U-mode + virtio-console hai queue. Ảnh sản phẩm
-# và các ảnh cũ **không** bật (giữ nguyên `.text`/mapping; xem `docs/k6-console.md` §6).
-con = ["ktest", "user", "vifast-plat-riscv64/vcon"]
 # KT-74: ảnh `ktest-exec` — `Tcb.SetTls` (core) + `exec(path)` (plat). Tách ảnh riêng để `.text`
 # của 6 ảnh cũ **không đổi** (D2-109/D2-111: tách khi chạm trần hoặc khi thêm đường mới).
 exec = ["ktest", "user", "vifast-plat-riscv64/exec"]
@@ -95,15 +92,6 @@ exec = ["ktest", "user", "vifast-plat-riscv64/exec"]
 # (cùng lý do KT-72/73/74/245/255/263: `.text`/TAP của các ảnh cũ không đổi, và đây là **đường
 # mới** — tác vụ U-mode chặn trong IPC rồi resume).
 ipc = ["ktest", "user"]
-# **KT-255** (D2-200): ảnh `ktest-input` — PCI ECAM + virtio-input một queue `event` + bảng chuyển
-# mã phím → ASCII. Tách ảnh riêng (cùng lý do KT-72/73/245: `.text`/mapping của các ảnh cũ không
-# đổi, và ảnh này cần `-device virtio-keyboard-pci` + monitor `sendkey` trong dòng QEMU).
-input = ["ktest", "vifast-plat-riscv64/input"]
-# **KT-263** (D2-203): ảnh `ktest-gpu` — PCI ECAM + virtio-gpu 2D một queue `controlq` +
-# framebuffer 640×480 ở dải PA riêng (300 frame). Tách ảnh riêng (cùng lý do KT-72/73/245/255:
-# `.text`/mapping của các ảnh cũ không đổi, và ảnh này cần `-device virtio-gpu-pci` + monitor
-# `screendump` trong dòng QEMU).
-gpu = ["ktest", "vifast-plat-riscv64/gpu"]
 # **KT-336c** (D2-243): ba feature **đột biến** của khoá MCS bọc IRQ (chỉ để chứng minh TAP 70 có
 # răng — D2-05): (i) `mut-no-irq` không tắt `sstatus.SIE`; (ii) `mut-leak-unlock` quên nhả khoá ở
 # một nhánh `Drop`; (iii) `mut-no-lock` bỏ phần MCS ⇒ `overlap > 0`. Không dùng cho ảnh sản phẩm.
@@ -148,8 +136,9 @@ vifast-traceformat = { path = "../../lib/vifast-traceformat", default-features =
 vifast-idl = { path = "../../lib/vifast-idl" }
 vifast-ring = { path = "../../lib/vifast-ring" }
 vifast-abi = { path = "../../lib/vifast-abi" }
-# KT-72: hằng số/mã lỗi virtio dùng trong ảnh test vblk (logic đã test host ở crate này).
-vifast-virtio = { path = "../../lib/vifast-virtio" }
+# **`KT-423f`** — **không còn** dependency `crate driver (v2/lib/)` của *kernel*: ba driver cuối đã xoá.
+# U-mode (`gpusrv`/`inputsrv`/`rngsrv`/`netsrv`/`fssrv`) vẫn link `crate driver (v2/lib/)` qua Rlib riêng
+# của `build.rs` (`--extern` cho ELF U-mode, không phải dependency của ảnh kernel).
 # **`KT-421c`** — `vifast-net` **đã gỡ** khỏi crate ảnh: driver/ngăn xếp mạng nằm ở
 # `v2/user/netsrv/` (dep U-mode), kernel chỉ còn `proc_netsrv.rs` cấp cap (0 dòng giao thức mạng).
 

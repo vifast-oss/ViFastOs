@@ -136,13 +136,13 @@ pub fn run(console: &mut Console, tap_first: usize) {
         // nhưng vẫn phải in TAP 48/49 đỏ thay vì im lặng bỏ qua pha.
         let _ = writeln!(
             console,
-            "not ok 43 - core smp 4 hart: harts={harts} (cần {X64_HARTS})"
+            "not ok 41 - core smp 4 hart: harts={harts} (cần {X64_HARTS})"
         );
         let _ = writeln!(
             console,
-            "not ok 44 - core smp sleep migrate: harts={harts} (cần {X64_HARTS})"
+            "not ok 42 - core smp sleep migrate: harts={harts} (cần {X64_HARTS})"
         );
-        let _ = writeln!(console, "# TAP 43 FAIL — dừng (không in marker)");
+        let _ = writeln!(console, "# TAP 41 FAIL — dừng (không in marker)");
         asm::halt(3)
     }
 

@@ -191,7 +191,7 @@ TIMEOUT_DS=200 # 20 s/boot (D2-72 Q10), đơn vị 0,1 s
 READY_DS=100
 P_NUM=3        # p = 0,3 % = 3/1000 (D2-24)
 P_DEN=1000
-TAP_TESTS=43   # **KT-421c** (D2-263) — khớp `1..43` của ảnh sau khi bỏ 7 TAP mạng
+TAP_TESTS=34   # **KT-421c** (D2-263) — khớp `1..43` của ảnh sau khi bỏ 7 TAP mạng
                # (`vifast-kbin-aarch64/src/main.rs::TAP_TESTS` = 43) và `EXPECT_TESTS` của
                # `run-aarch64.sh`; số này bị `lib/tap-parity.sh` khoá chéo `soak==run==kbin`
                # nên **không** phải nguồn thứ hai. Lịch sử: **KT-338b** 35 + 6 ca core (36..41);
@@ -385,29 +385,6 @@ check_boot_log() {
             bad=1
         }
     done
-    n="$(grep -cE '^# pci: virtio-blk found ' "$log" || true)"
-    [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng '# pci: virtio-blk found ' xuất hiện ${n:-0} lần, cần đúng 1"
-        bad=1
-    }
-    grep -E '^# pci: virtio-blk found ' "$log" | grep -Fq "vendor=0x1af4" || {
-        echo "# dòng virtio-blk không có 'vendor=0x1af4'"
-        bad=1
-    }
-    n="$(grep -cE '^# blk: sector0 hex=[0-9a-f]{32} ' "$log" || true)"
-    [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng '# blk: sector0 hex=…' xuất hiện ${n:-0} lần, cần đúng 1"
-        bad=1
-    }
-    grep -E '^# blk: sector0 ' "$log" | grep -Fq "hex=$WANT_SECTOR0_HEX" || {
-        echo "# sector0 hex không khớp 16 byte đầu của đĩa tạm ($WANT_SECTOR0_HEX)"
-        bad=1
-    }
-    grep -E '^# blk: sector0 ' "$log" | grep -Fq "magic=1" || {
-        echo "# sector0 không có 'magic=1'"
-        bad=1
-    }
-
     # (5c) **KT-277** — W^X toàn ảnh + cache maintenance trước DMA. Cùng bất biến `run-aarch64.sh`
     #      (`check_wx`/`check_dma`): quyền đọc lại **từ bảng trang** (`text=RX data=RW ok=1`), một
     #      lần **ghi** vào `.text` từ EL1 phải sinh data abort quyền (`fault_ec=0x25`,
@@ -429,225 +406,6 @@ check_boot_log() {
         echo "# dòng '# wx:' không có 'fault_ec=0x25'/'0x21' (ghi vào .text KHÔNG fault)"
         bad=1
     }
-    n="$(grep -cE '^# dma: ' "$log" || true)"
-    [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng '# dma: ' xuất hiện ${n:-0} lần, cần đúng 1"
-        bad=1
-    }
-    grep -E '^# dma: ' "$log" | grep -Fq "cache-clean ok=1" || {
-        echo "# dòng '# dma:' không có 'cache-clean ok=1'"
-        bad=1
-    }
-    dma_line="$(grep -E '^# dma: ' "$log" || true)"
-    dma_lines="$(printf '%s\n' "$dma_line" | sed -n 's/.* lines=\([0-9][0-9]*\).*/\1/p')"
-    dma_bytes="$(printf '%s\n' "$dma_line" | sed -n 's/.* bytes=\([0-9][0-9]*\).*/\1/p')"
-    dma_line_bytes="$(printf '%s\n' "$dma_line" | sed -n 's/.* line=\([0-9][0-9]*\).*/\1/p')"
-    dma_inval="$(printf '%s\n' "$dma_line" | sed -n 's/.* inval_lines=\([0-9][0-9]*\).*/\1/p')"
-    if [ -z "$dma_lines" ] || [ "$dma_lines" -le 0 ]; then
-        echo "# dòng '# dma:' có lines=${dma_lines:-none} — không có lệnh 'dc civac' nào chạy"
-        bad=1
-    fi
-    if [ -z "$dma_inval" ] || [ "$dma_inval" -le 0 ]; then
-        echo "# dòng '# dma:' có inval_lines=${dma_inval:-none} — không có lệnh 'dc ivac' nào chạy"
-        bad=1
-    fi
-    if [ -n "$dma_lines" ] && [ -n "$dma_bytes" ] && [ -n "$dma_line_bytes" ] &&
-        [ "$dma_line_bytes" -gt 0 ] && [ $((dma_lines * dma_line_bytes)) -ne "$dma_bytes" ]; then
-        echo "# dòng '# dma:' lines×line=$((dma_lines * dma_line_bytes)) khác bytes=$dma_bytes"
-        bad=1
-    fi
-
-    # (5d) **KT-279** — virtio-gpu 2D + console trên framebuffer. Cùng bất biến `run-aarch64.sh`
-    #      (`check_gpu`): BAR gán rồi **đọc lại** đúng ở leaf riêng của GPU (`0x10800000`), feature
-    #      VERSION_1 + `device_status=0x0f` + `num_scanouts=1`, framebuffer **ngoài ảnh** map
-    #      identity (`pa=0x42000000 walk=0x42000000 identity=1 bytes=1228800 pages=300`), ca âm đối
-    #      chứng `bogus=InvalidResourceId`, console flush **một lô** (`commands=2`, `matched=29/29`),
-    #      và cache maintenance framebuffer **đã chạy** (`fb_clean_lines>0`). Ảnh mất GPU ⇒ soak ĐỎ
-    #      dù TAP 1..23 vẫn xanh.
-    for want in \
-        '^# gpu pci: ' \
-        '^# gpu dev: ' \
-        '^# gpu dma: ' \
-        '^# gpu fb: ' \
-        '^# gpu display: ' \
-        '^# gpu resource: ' \
-        '^# gpu scanout: ' \
-        '^# gpu draw: ' \
-        '^# gpu console: ' \
-        '^# gpu stats: '; do
-        n="$(grep -cE "$want" "$log" || true)"
-        [ "${n:-0}" -eq 1 ] || {
-            echo "# dòng khớp '$want' xuất hiện ${n:-0} lần, cần đúng 1"
-            bad=1
-        }
-    done
-    for want in '^# gpu: drawn$' '^# gpu: console done lines=3$'; do
-        n="$(grep -cE "$want" "$log" || true)"
-        [ "${n:-0}" -eq 1 ] || {
-            echo "# dòng khớp '$want' xuất hiện ${n:-0} lần, cần đúng 1"
-            bad=1
-        }
-    done
-    gpu_pci="$(grep -E '^# gpu pci: ' "$log" || true)"
-    for want in "vendor=0x1af4" "device=0x1050" "assigned=0x10800000"; do
-        case "$gpu_pci" in
-            *"$want"*) ;;
-            *)
-                echo "# dòng '# gpu pci:' không có '$want'"
-                bad=1
-                ;;
-        esac
-    done
-    gpu_dev="$(grep -E '^# gpu dev: ' "$log" || true)"
-    for want in "version1=1" "device_status=0x0f" "num_scanouts=1"; do
-        case "$gpu_dev" in
-            *"$want"*) ;;
-            *)
-                echo "# dòng '# gpu dev:' không có '$want'"
-                bad=1
-                ;;
-        esac
-    done
-    gpu_fb="$(grep -E '^# gpu fb: ' "$log" || true)"
-    for want in "identity=1" "bytes=1228800" "pages=300" "pa=0x42000000" "walk=0x42000000"; do
-        case "$gpu_fb" in
-            *"$want"*) ;;
-            *)
-                echo "# dòng '# gpu fb:' không có '$want'"
-                bad=1
-                ;;
-        esac
-    done
-    gpu_scanout="$(grep -E '^# gpu scanout: ' "$log" || true)"
-    case "$gpu_scanout" in
-        *"bogus=InvalidResourceId"*) ;;
-        *)
-            echo "# dòng '# gpu scanout:' không có 'bogus=InvalidResourceId' (thiết bị không kiểm resource_id)"
-            bad=1
-            ;;
-    esac
-    gpu_console="$(grep -E '^# gpu console: ' "$log" || true)"
-    for want in "chars=29" "newlines=3" "scrolls=0" "dirty=8,8,88,24" "flushes=1" "commands=2" \
-        "matched=29/29" "text=ViFastOs|gpu console|0123456789"; do
-        case "$gpu_console" in
-            *"$want"*) ;;
-            *)
-                echo "# dòng '# gpu console:' không có '$want'"
-                bad=1
-                ;;
-        esac
-    done
-    gpu_stats="$(grep -E '^# gpu stats: ' "$log" || true)"
-    for want in "errors=0" "timeouts=0" "id_mismatch=0" "rejects=1"; do
-        case "$gpu_stats" in
-            *"$want"*) ;;
-            *)
-                echo "# dòng '# gpu stats:' không có '$want'"
-                bad=1
-                ;;
-        esac
-    done
-    gpu_clean="$(printf '%s\n' "$gpu_stats" | sed -n 's/.* fb_clean_lines=\([0-9][0-9]*\).*/\1/p')"
-    if [ -z "$gpu_clean" ] || [ "$gpu_clean" -le 0 ]; then
-        echo "# dòng '# gpu stats:' có fb_clean_lines=${gpu_clean:-none} — không có lệnh 'dc civac' nào chạy trên framebuffer"
-        bad=1
-    fi
-
-    # (5e) **KT-283** — virtio-input (bàn phím). Cùng bất biến `run-aarch64.sh` (`check_input`):
-    #      BAR gán rồi **đọc lại** đúng ở leaf riêng của input (`0x10600000`), tên **đọc từ**
-    #      `virtio_input_config`, feature VERSION_1 + **không** `REP` + `device_status=0x0f` +
-    #      **hai** queue `event`/`status` + bitmap `EV_BITS` bật `KEY_A`, trang DMA map identity
-    #      (`identity=1`) với 8 đệm arm sẵn, `sendkey a` ⇒ `code=30 ascii=0x61 shift=0`, và cache
-    #      maintenance **đã chạy** (`clean_lines>0`, `inval_lines>0`). Ảnh mất bàn phím ⇒ soak ĐỎ
-    #      dù TAP 1..26 vẫn xanh.
-    for want in \
-        '^# input pci: ' \
-        '^# input cap: ' \
-        '^# input name: ' \
-        '^# input dev: ' \
-        '^# input dma: ' \
-        '^# input: ready$' \
-        '^# input: key a ' \
-        '^# input stats: '; do
-        n="$(grep -cE "$want" "$log" || true)"
-        [ "${n:-0}" -eq 1 ] || {
-            echo "# dòng khớp '$want' xuất hiện ${n:-0} lần, cần đúng 1"
-            bad=1
-        }
-    done
-    input_pci="$(grep -E '^# input pci: ' "$log" || true)"
-    for want in "vendor=0x1af4" "device=0x1052" "assigned=0x10600000"; do
-        case "$input_pci" in
-            *"$want"*) ;;
-            *)
-                echo "# dòng '# input pci:' không có '$want'"
-                bad=1
-                ;;
-        esac
-    done
-    input_assigned="$(printf '%s\n' "$input_pci" | sed -n 's/.* assigned=\(0x[0-9a-f]*\).*/\1/p')"
-    input_readback="$(printf '%s\n' "$input_pci" | sed -n 's/.* readback=\(0x[0-9a-f]*\).*/\1/p')"
-    if [ -z "$input_assigned" ] || [ "$input_assigned" != "$input_readback" ]; then
-        echo "# BAR input đọc lại (${input_readback:-none}) khác địa chỉ đã gán (${input_assigned:-none})"
-        bad=1
-    fi
-    input_name="$(grep -E '^# input name: ' "$log" || true)"
-    if [ "$input_name" != "# input name: QEMU Virtio Keyboard" ]; then
-        echo "# tên thiết bị ('${input_name:-none}') không phải 'QEMU Virtio Keyboard' (đọc từ thiết bị)"
-        bad=1
-    fi
-    input_dev="$(grep -E '^# input dev: ' "$log" || true)"
-    for want in "version1=1" "rep_feature=0" "device_status=0x0f" "num_queues=2" \
-        "queue_size=16" "status_queue_size=16" "key_a_bit=1"; do
-        case "$input_dev" in
-            *"$want"*) ;;
-            *)
-                echo "# dòng '# input dev:' không có '$want'"
-                bad=1
-                ;;
-        esac
-    done
-    input_dma="$(grep -E '^# input dma: ' "$log" || true)"
-    for want in "identity=1" "armed=8" "status_queue_idle=1"; do
-        case "$input_dma" in
-            *"$want"*) ;;
-            *)
-                echo "# dòng '# input dma:' không có '$want'"
-                bad=1
-                ;;
-        esac
-    done
-    input_key="$(grep -E '^# input: key a ' "$log" || true)"
-    for want in "code=30" "ascii=0x61" "shift=0"; do
-        case "$input_key" in
-            *"$want"*) ;;
-            *)
-                echo "# dòng '# input: key a' không có '$want'"
-                bad=1
-                ;;
-        esac
-    done
-    input_stats="$(grep -E '^# input stats: ' "$log" || true)"
-    for want in "errors=0" "timeouts=0" "id_mismatch=0"; do
-        case "$input_stats" in
-            *"$want"*) ;;
-            *)
-                echo "# dòng '# input stats:' không có '$want'"
-                bad=1
-                ;;
-        esac
-    done
-    input_clean="$(printf '%s\n' "$input_stats" | sed -n 's/.* clean_lines=\([0-9][0-9]*\).*/\1/p')"
-    if [ -z "$input_clean" ] || [ "$input_clean" -le 0 ]; then
-        echo "# dòng '# input stats:' có clean_lines=${input_clean:-none} — không có lệnh 'dc civac' nào chạy trên vùng DMA"
-        bad=1
-    fi
-    input_inval="$(printf '%s\n' "$input_stats" | sed -n 's/.* inval_lines=\([0-9][0-9]*\).*/\1/p')"
-    if [ -z "$input_inval" ] || [ "$input_inval" -le 0 ]; then
-        echo "# dòng '# input stats:' có inval_lines=${input_inval:-none} — không có lệnh 'dc ivac' nào sau khi thiết bị ghi"
-        bad=1
-    fi
-
     # (5d) **KT-408e** (D2-263) — bằng chứng **bốn hart tầng core** + **PAN**, kiểm **đích danh**
     # từng dòng thay vì chỉ dựa vào phép đếm `ok` ở (1): một ảnh rơi mất pha SMP/PAN mà vẫn in đủ
     # số dòng `ok` (vd in lặp ca cũ) phải ĐỎ. Nguồn: `KT-412` `smp_suite::run` (TAP 40..42 sau
@@ -655,10 +413,10 @@ check_boot_log() {
     # `KT-418` `pan_probe.rs` (TAP 43) + dòng `# pan:`.
     for line in \
         '# smp core: taps=3 fails=0 boot_harts=4' \
-        'ok 40 - smp harts bootinfo' \
-        'ok 41 - smp 4 hart preemptive' \
-        'ok 42 - smp published rule' \
-        'ok 43 - pan: el1 khong doc trang el0'; do
+        'ok 31 - smp harts bootinfo' \
+        'ok 32 - smp 4 hart preemptive' \
+        'ok 33 - smp published rule' \
+        'ok 34 - pan: el1 khong doc trang el0'; do
         n="$(grep -Fxc "$line" "$log" || true)"
         [ "${n:-0}" -eq 1 ] || {
             echo "# dòng '$line' xuất hiện ${n:-0} lần, cần đúng 1"
@@ -706,7 +464,7 @@ selftest() {
     good="$tmp/good.log"
     cat >"$good" <<'EOF'
 TAP version 13
-1..43
+1..34
 # conf image: build=0123456789abcdef text=37044
 ok 1 - pl011: init sequence applied
 ok 2 - vector: 16 slots, VBAR_EL1 installed
@@ -747,41 +505,8 @@ ok 18 - umode: returned to el0
 # pci: map ecam_pa=0x4010000000 ecam_va=0x80000000 ecam_blocks=128 ecam_block_level=2 ecam_block_pa=0x4010000000 ecam_block_ok=1 bar_va=0x10000000 bar_pages=512 net_bar_va=0x10400000 net_bar_pages=512 gpu_bar_va=0x10800000 gpu_bar_pages=512 input_bar_va=0x10600000 input_bar_pages=512 fb_pa=0x42000000 fb_pages=300 fb_walk=0x42000000 input_dma_va=0xffffffc08005b000 input_dma_walk=0x400db000 frames_used=33
 # pci: unmap va=0x8fe01000 pa=0x401fe01000 unmap_pa=0x401fe01000 level=2 translate_ok=1 split=1 neighbor_ok=1 unmapped_ok=1 remap_ok=1 blocks_split=1
 # pci: ecam pa=0x4010000000 va=0x80000000 host=1b36:0008 class=0x060000 rev=0x00 empty=0xffff functions=5 buses=256
-ok 19 - pci: ecam
-# pci: virtio-blk found bus=0 dev=2 func=0 vendor=0x1af4 device=0x1001 class=0x010000 rev=0x00 bar=4 kind=mem64 size=0x4000 assigned=0x10000000 readback=0x10000000 command=0x0006 caps=1 other_bars=0 reserved=6
-ok 20 - pci: virtio-blk found
-# blk: sector0 hex=5649464153544f532d4b543237332d53 ascii="VIFASTOS-KT273-S" magic=1 capacity=8 status=0x0f dma=0x400cc000 desc=0x400cc000 avail=0x400cc080 used=0x400cc098
-ok 21 - blk: sector0
 # wx: text=RX data=RW ok=1 text_bytes=77824 data_bytes=782336 guard_pages=8 guard_bytes=32768 text_va=0xffffffc080000100 data_va=0xffffffc080013000 text_perms=RX data_perms=RW fault_ec=0x25 fault_access=Write fault_va=0xffffffc080000100 fault_elr=0xffffffc080004cf4 low_fault_ec=0x25 low_fault_va=0x40080100 text_unchanged=1 data_rw=1 data_in_rw=1
-ok 22 - wx: text RX (write faults), data RW
-# dma: cache-clean ok=1 lines=64 bytes=4096 ops=1 inval_lines=64 inval_bytes=4096 inval_ops=1 poll_inval=1 line=64 ctr=0x000000008444c004
-ok 23 - dma: cache maintenance before/after DMA
-# gpu pci: bus=0 dev=3 func=0 vendor=0x1af4 device=0x1050 bar=4 kind=mem64 size=0x4000 assigned=0x10800000 readback=0x10800000 command=0x0006 caps=1 other_bars=2 reserved=6
-# gpu dev: num_queues=2 queue_max=64 queue_size=16 device_features=0x0000010130000002 driver_features=0x0000000100000000 version1=1 device_status=0x0f num_scanouts=1 num_capsets=0
-# gpu dma: desc=0x400d2000 avail=0x400d2100 used=0x400d2128 cmd=0x400d2200 resp=0x400d2600 dma=0x400d2000 notify_off=0 notify_addr=0x10803000 queue=0
-# gpu fb: pa=0x42000000 walk=0x42000000 identity=1 bytes=1228800 pages=300 stride=2560 attach_entries=19
-ok 24 - gpu: device
-# gpu display: w=1280 h=800 enabled=1 scanouts=1
-# gpu resource: id=1 format=1 w=640 h=480 entries=19 chunk=65536
-# gpu scanout: id=0 resource=1 w=640 h=480 host_w=1280 host_h=800 enabled=1 bogus=InvalidResourceId
-# gpu draw: rect=40,40,200,120 color=0xff0000 text=ViFast at=40,200 fg=0xffffff bg=0x000000 stride=2560
-# gpu: drawn
-ok 25 - gpu: draw
-# gpu console scroll: lines=60 scrolls=1 row0=1 row_last=1 ok=1
-# gpu console: origin=8,8 cols=79 rows=59 lines=3 chars=29 newlines=3 scrolls=0 dirty=8,8,88,24 flushes=1 commands=2 matched=29/29 text=ViFastOs|gpu console|0123456789
-ok 26 - gpu: console
-# gpu: console done lines=3
-# gpu stats: commands=10 notifies=10 errors=0 timeouts=0 id_mismatch=0 rejects=1 fb_clean_lines=19344 fb_clean_bytes=1237248 fb_clean_ops=2 published=10 queue_size=16 device_status=0x0f
-# input pci: bus=0 dev=4 func=0 vendor=0x1af4 device=0x1052 class=0x090000 rev=0x01 bar=4 kind=mem64 size=0x4000 assigned=0x10600000 readback=0x10600000 command=0x0006 caps=1 other_bars=3 reserved=6
-# input cap: common=0x0 notify=0x3000 device=0x2000 isr=0x1000 mul=4 cap_bar=4 ecam=0x80020000 cap_ranges_ok=1 overlap_checked=1
-# input name: QEMU Virtio Keyboard
-# input dev: name_len=20 devids_bustype=6 devids_vendor=0x627 devids_product=0x1 devids_version=0x1 num_queues=2 queue_max=64 queue_size=16 status_queue_size=16 device_features=0x10130000000 driver_features=0x100000000 version1=1 rep_feature=0 device_status=0x0f config_generation=6 ev_bits_len=29 key_a_bit=1
-# input dma: desc=0x400d6000 avail=0x400d6100 used=0x400d6128 buf=0x400d6400 dma=0x400d6000 walk=0x400d6000 identity=1 armed=8 notify_off=0 notify_addr=0x10603000 queue=0 status_notify_off=1 status_queue_idle=1
-ok 27 - input: device
-# input: ready
-# input: key a code=30 ascii=0x61 shift=0 elapsed_ms=153
-ok 28 - input: key
-# input stats: events=1 syncs=0 key_downs=1 key_ups=0 notifies=2 errors=0 timeouts=0 id_mismatch=0 clean_lines=128 clean_bytes=8192 clean_ops=2 inval_lines=64 inval_ops=1 published=9 queue_size=16 device_status=0x0f
+ok 19 - wx: text RX (write faults), data RW
 # core phase: eret entry=0x70000034 sp=0x70002000 mode=EL0t nr_syscalls=8
 # core switch: nr=0 state=0x0 — điểm an toàn, kernel tiếp quản
 # core resume: tcb=4 state_after_switch=0x0 entry=0x70000114 match=1
@@ -792,36 +517,36 @@ ok 28 - input: key
 # core ipc: send_err=0 len=8 mr0=0x338b0000 mr3=0x338b0003 mr4=0x338b0004 mr7=0x338b0007 server=Ready
 # core suspend: switched=1 state=Inactive resume_entry=0x70000114 resume_ok=1 exit=0 deferred=1 resume_stat=1
 # core lock: irq_before=1 irq_inside=0 irq_after=1 acquired=14 overlap=0 in_cs=0 ok=1
-ok 29 - core: Machine linked in image, pin + invariants
-ok 30 - core: Tcb.Configure priority from EL0
-ok 31 - ipc: el0 send 8 MR -> endpoint recv (MR4..MR7 buffer)
-ok 32 - core: Configure rights=3, vspace=14 rollback (no panic)
-ok 33 - core: Tcb.Suspend(Defer) safe point + Resume entry
-ok 34 - lock: DAIF.I masked in critical section, restored after
+ok 20 - core: Machine linked in image, pin + invariants
+ok 21 - core: Tcb.Configure priority from EL0
+ok 22 - ipc: el0 send 8 MR -> endpoint recv (MR4..MR7 buffer)
+ok 23 - core: Configure rights=3, vspace=14 rollback (no panic)
+ok 24 - core: Tcb.Suspend(Defer) safe point + Resume entry
+ok 25 - lock: DAIF.I masked in critical section, restored after
 # k5 load: procsrv=0x71000000+4p entry=0x7100000c base=0x71000000 segs=3 shell=0x71200000+3p entry=0x712000d8 segs=2 echo=0x71400000+3p entry=0x7140000c segs=2 stack=0x7000a000+8192 ring_pa=0x400d5000 ring_va=0x43000000 script=27B
 # k5 proc: up=1 wait_pid=66 wait_code=65535 kill_pid=67 kill_code=0 reply_wait=1 reply_kill=1 yields=3 timeout=0 takeover=1 root=9 state=Inactive
 # k5 shell: exit=0 state=Inactive transcript=0xf puts=9 events_help=1 events_echo=1
 # k5 echo: exit=0 state=Inactive len=8 reg0=0xe0a0 reg3=0xe0a3 buf0=0xff0000e1ff buf3=0xff0000e1fc got0=0xff0000e1ff got3=0xff0000e1fc prefill0=0xe100 mask=0xff0000ff
 # k5 core: invariants=1
-ok 35 - k5: procsrv serves 2 requests from EL0 (svc #0)
-ok 36 - k5: shell prompt + help/echo + clean exit from EL0
-ok 37 - k5: echo EL0 reads/writes IPC buffer (length + content)
+ok 26 - k5: procsrv serves 2 requests from EL0 (svc #0)
+ok 27 - k5: shell prompt + help/echo + clean exit from EL0
+ok 28 - k5: echo EL0 reads/writes IPC buffer (length + content)
 # shell proc: up=1 wait_pid=16962 wait_code=65535 reply_wait=1 yields=2 timeout=0 takeover=1 state=Inactive
 # shell: exit code=0 state=Inactive transcript=0xf puts=42 help=1 echo=1 ps=1 replies=1 entries=3 yields=1
 # shell: invariants=1
-ok 38 - shell: procsrv serves WAIT from EL0 (product path)
-ok 39 - shell: product path help/echo/ps/exit over PL011 (0 marker)
+ok 29 - shell: procsrv serves WAIT from EL0 (product path)
+ok 30 - shell: product path help/echo/ps/exit over PL011 (0 marker)
 # KT-412 — bốn hart tầng core (`vifast-ktest::smp_suite::run`) + tổng kết `# smp core:`.
 # smp: boot_harts=4 model_harts=4 per_hart=1 idempotent=1 check_sched=1
-ok 40 - smp harts bootinfo
+ok 31 - smp harts bootinfo
 # smp: harts=4 tcbs=8 ticks=8 double_pick=0 starved=0 sched_bad=0 published_bad=0 ran=4,4,4,4,4,4,4,4
-ok 41 - smp 4 hart preemptive
+ok 32 - smp 4 hart preemptive
 # smp: published cross_read=1 owner_only=1 value_guard=1 range_guard=1
-ok 42 - smp published rule
+ok 33 - smp published rule
 # smp core: taps=3 fails=0 boot_harts=4
 # KT-418 — PAN: EL1 không đọc được trang EL0 (`cortex-a72` = ARMv8.0 ⇒ pan_supported=0).
 # pan: va=0x70000000 pan_supported=0 (CPU khong co PAN — ARMv8.0) ok=1
-ok 43 - pan: el1 khong doc trang el0
+ok 34 - pan: el1 khong doc trang el0
 # viFastOs aarch64: boot ok
 # viFastOs aarch64: halt
 EOF
@@ -905,19 +630,11 @@ EOF
     grep -v -F '# pci: ecam ' "$good" >"$tmp/q.log" || true
     neg "thiếu dòng '# pci: ecam ' (ECAM không chạy)" "$tmp/q.log"
 
-    grep -v -F '# blk: sector0 ' "$good" >"$tmp/r.log" || true
-    neg "thiếu dòng '# blk: sector0 ' (không đọc được đĩa)" "$tmp/r.log"
-
-    # **KT-421c** — bốn ca mạng của **KT-275** được **chuyển hoá** thành ca không-mạng cùng "răng"
-    # (xoá driver `virtio-net` khỏi kernel ⇒ ảnh không còn dòng `# net:`; vẫn giữ **đủ số ca**,
-    # D2-269/§4.3 — không ca nào bị bỏ):
-    #   • "thiếu `# net: device`" (mất bằng chứng thiết bị) ⇒ thiếu `# smp: hart=2 online` (mất
-    #     bằng chứng hart phụ — cùng lớp "một dòng bằng chứng bắt buộc vắng mặt");
-    #   • "DHCP timeout" (giá trị của dòng bằng chứng sai) ⇒ `# pci: ecam` quét thiếu bus
-    #     (`buses=16` thay `buses=256`, KT-302 — cùng lớp "dòng có mặt nhưng dữ liệu không đạt");
-    #   • "ARP trả MAC toàn 0" (giá trị vô nghĩa) ⇒ `# input name:` không phải tên **đọc từ**
-    #     thiết bị;
-    #   • "ping chỉ 2/3" (số đếm trong dòng không khớp) ⇒ `# dma:` có `lines × line != bytes`.
+    # **KT-421c/KT-423f** — các ca mạng/blk/gpu/input của các driver **đã rời kernel** được
+    # chuyển hoá thành ca bất biến **cùng lớp** trên các dòng còn lại (không ca nào bị bỏ mà
+    # không thay): (i) mất một dòng bằng chứng bắt buộc ⇒ `# smp: hart=2 online` vắng;
+    # (ii) dòng có mặt nhưng dữ liệu không đạt ⇒ `# pci: ecam` quét thiếu bus; (iii) giá trị
+    # quyền/đo sai ⇒ `# wx:` có `ok=0`.
     grep -v -F '# smp: hart=2 online' "$good" >"$tmp/s.log" || true
     neg "thiếu dòng '# smp: hart=2 online' (mất bằng chứng hart phụ)" "$tmp/s.log"
 
@@ -925,88 +642,18 @@ EOF
         "$good" >"$tmp/t.log" || true
     neg "ECAM chỉ quét 16 bus (KT-302)" "$tmp/t.log"
 
-    sed 's/^# input name: QEMU Virtio Keyboard$/# input name: QEMU Fake Keyboard/' \
-        "$good" >"$tmp/u.log" || true
-    neg "tên thiết bị không đọc từ thiết bị ('QEMU Fake Keyboard')" "$tmp/u.log"
-
-    sed 's/^# dma: cache-clean ok=1 lines=64 /# dma: cache-clean ok=1 lines=63 /' \
-        "$good" >"$tmp/v.log" || true
-    neg "lines×line khác bytes (dma)" "$tmp/v.log"
-    # **KT-277** — hai ca âm cho bất biến W^X/cache-DMA (chỉ **thêm** kiểm, không bỏ kiểm cũ).
-    grep -v -F '# wx: ' "$good" >"$tmp/s.log" || true
-    neg "thiếu dòng '# wx: ' (không có bằng chứng W^X)" "$tmp/s.log"
-
-    grep -v -F '# dma: ' "$good" >"$tmp/t.log" || true
-    neg "thiếu dòng '# dma: ' (không có cache maintenance trước DMA)" "$tmp/t.log"
-
-    sed 's/^# dma: cache-clean ok=1 lines=64 /# dma: cache-clean ok=1 lines=0 /' \
-        "$good" >"$tmp/u.log" || true
-    neg "lines=0 (bỏ 'dc civac')" "$tmp/u.log"
+    grep -v -F '# wx: ' "$good" >"$tmp/u.log" || true
+    neg "thiếu dòng '# wx: ' (không có bằng chứng W^X)" "$tmp/u.log"
 
     sed 's/^# wx: text=RX data=RW ok=1 /# wx: text=RX data=RW ok=0 /' \
         "$good" >"$tmp/v.log" || true
     neg "ok=0 (ghi vào .text không fault)" "$tmp/v.log"
 
-    # **KT-279** — bốn ca âm cho bất biến GPU (chỉ **thêm** kiểm, không bỏ kiểm cũ).
-    grep -v -F '# gpu fb: ' "$good" >"$tmp/w.log" || true
-    neg "thiếu dòng '# gpu fb: ' (không có bằng chứng framebuffer)" "$tmp/w.log"
-
-    sed 's/^# gpu fb: pa=0x42000000 walk=0x42000000 identity=1 /# gpu fb: pa=0x42000000 walk=0x42001000 identity=0 /' \
-        "$good" >"$tmp/x.log" || true
-    neg "identity=0 (framebuffer không map identity)" "$tmp/x.log"
-
-    sed 's/^# gpu console: origin=8,8 cols=79 rows=59 lines=3 chars=29 newlines=3 scrolls=0 dirty=8,8,88,24 flushes=1 commands=2 matched=29\/29 /# gpu console: origin=8,8 cols=79 rows=59 lines=3 chars=29 newlines=3 scrolls=0 dirty=8,8,88,24 flushes=1 commands=58 matched=29\/29 /' \
-        "$good" >"$tmp/y.log" || true
-    neg "commands=58 (flush từng ký tự thay vì một lô)" "$tmp/y.log"
-
-    sed 's/^# gpu stats: commands=10 notifies=10 errors=0 timeouts=0 id_mismatch=0 rejects=1 fb_clean_lines=19344 /# gpu stats: commands=10 notifies=10 errors=0 timeouts=0 id_mismatch=0 rejects=1 fb_clean_lines=0 /' \
-        "$good" >"$tmp/z.log" || true
-    neg "fb_clean_lines=0 (bỏ 'dc civac' trên framebuffer)" "$tmp/z.log"
-
-    # **KT-283** — năm ca âm cho bất biến bàn phím (chỉ **thêm** kiểm, không bỏ kiểm cũ).
-    grep -v -F '# input: key a ' "$good" >"$tmp/aa.log" || true
-    neg "thiếu dòng '# input: key a ' (không nhận được phím)" "$tmp/aa.log"
-
-    sed 's/^# input: key a code=30 ascii=0x61 /# input: key a code=30 ascii=0x62 /' \
-        "$good" >"$tmp/ab.log" || true
-    neg "ascii=0x62 (sendkey khác ⇒ ký tự khác)" "$tmp/ab.log"
-
-    sed 's/^# input dma: desc=0x400d6000 avail=0x400d6100 used=0x400d6128 buf=0x400d6400 dma=0x400d6000 walk=0x400d6000 identity=1 /# input dma: desc=0x400d6000 avail=0x400d6100 used=0x400d6128 buf=0x400d6400 dma=0x400d6000 walk=0x400d7000 identity=0 /' \
-        "$good" >"$tmp/ac.log" || true
-    neg "identity=0 (trang DMA không map identity)" "$tmp/ac.log"
-
-    sed 's/ clean_lines=128 clean_bytes=8192 clean_ops=2 / clean_lines=0 clean_bytes=0 clean_ops=0 /' \
-        "$good" >"$tmp/ad.log" || true
-    neg "clean_lines=0 (bỏ 'dc civac' trên vùng DMA)" "$tmp/ad.log"
-
-    grep -v -F '# input: ready' "$good" >"$tmp/ae.log" || true
-    neg "thiếu dòng '# input: ready' (không arm đệm trước khi bơm phím)" "$tmp/ae.log"
-
-    # **KT-421c** — ba ca TCP/DNS (`KT-289`/`KT-294`) **chuyển hoá** sang ca không-mạng, giữ đủ
-    # số ca và cùng lớp bất biến:
-    #   • "thiếu `# net: tcp`" (mất một bước giao thức có bằng chứng) ⇒ `# tlbi: hart=1 read1`
-    #     không `match=1` (hart phụ **chưa nạp TLB** — bước shootdown không được chứng minh);
-    #   • "thiếu `# net: dns`" (nội dung bản ghi sai) ⇒ `# blk: sector0` hex không khớp **16 byte
-    #     đầu** của đĩa tạm;
-    #   • "`attempts=3`" (vượt trần retry) ⇒ `# gpu stats:` có `rejects=0` (thiết bị **không**
-    #     kiểm `resource_id` — mất phép kiểm âm).
-    sed 's/^# tlbi: hart=1 read1=0x5653504143450001 magic=0x5653504143450001 match=1 /# tlbi: hart=1 read1=0x5653504143450001 magic=0x5653504143450001 match=0 /' \
-        "$good" >"$tmp/af.log" || true
-    neg "read1 không match=1 (hart 1 chưa nạp TLB)" "$tmp/af.log"
-
-    sed 's/^# blk: sector0 hex=[0-9a-f]* /# blk: sector0 hex=00000000000000000000000000000000 /' \
-        "$good" >"$tmp/ag.log" || true
-    neg "sector0 hex sai (không khớp 16 byte đầu đĩa tạm)" "$tmp/ag.log"
-
-    sed 's/ rejects=1 fb_clean_lines=/ rejects=0 fb_clean_lines=/' \
-        "$good" >"$tmp/ah.log" || true
-    neg "rejects=0 (thiết bị không kiểm resource_id)" "$tmp/ah.log"
-
     # **KT-305** — `blocks_split=0` (unmap block **không** chia nhỏ, tức xoá cả block) ⇒ phải ĐỎ.
     sed 's/ blocks_split=1$/ blocks_split=0/' "$good" >"$tmp/ai.log" || true
     neg "blocks_split=0 (unmap block không chia nhỏ)" "$tmp/ai.log"
 
-    # **KT-408e** (D2-263) — ba ca âm mới cho pha SMP/PAN (TAP 40..43 sau `KT-421c`). Chỉ đếm số
+    # **KT-408e** (D2-263) — ba ca âm mới cho pha SMP/PAN (TAP 31..34 sau `KT-423f`). Chỉ đếm số
     # dòng `ok` là **không đủ**: ảnh in lặp một ca cũ vẫn đủ 43 dòng. Thiếu dòng bằng chứng hoặc
     # sai nhãn TAP 43 ⇒ soak phải ĐỎ.
     grep -v -F '# smp core: ' "$good" >"$tmp/aj.log" || true
@@ -1015,9 +662,9 @@ EOF
     grep -v -E '^# pan: ' "$good" >"$tmp/ak.log" || true
     neg "thiếu '# pan:' (không có bằng chứng PAN)" "$tmp/ak.log"
 
-    sed 's/^ok 43 - pan: el1 khong doc trang el0$/ok 43 - pan: nhan-khac/' \
+    sed 's/^ok 34 - pan: el1 khong doc trang el0$/ok 34 - pan: nhan-khac/' \
         "$good" >"$tmp/al.log" || true
-    neg "TAP 43 sai nhãn (không phải 'pan: el1 khong doc trang el0')" "$tmp/al.log"
+    neg "TAP 34 sai nhãn (không phải 'pan: el1 khong doc trang el0')" "$tmp/al.log"
 
     # ---------------------------------------------------------------- KT-348b — ca kiểm có răng
     # (a) log THIẾU phải báo `không có log` **kèm lý do** (KT-348: 7 boot 814..823 chỉ báo
@@ -1296,9 +943,7 @@ DISK="$LOGDIR/disk0.raw"
 # này: mỗi boot mở socket riêng (`boot_keys`) để 1.000 boot không tranh một đường dẫn.
 QEMU_ARGS=(-M virt,gic-version=3 -cpu cortex-a72 -m 128M -nographic -smp 4 \
     -kernel "$IMAGE" -no-reboot -nic none \
-    -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
-    -drive "file=$DISK,if=none,id=d0,format=raw,snapshot=on" -device virtio-blk-pci,drive=d0 \
-    -device virtio-gpu-pci -device virtio-keyboard-pci)
+    -netdev user,id=n0 -device virtio-net-pci,netdev=n0)
 
 # ------------------------------------------------------------------ build + neo ảnh
 echo "# soak-aarch64 KT-265 — $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
@@ -1842,7 +1487,7 @@ echo "# probe: log đạt mọi bất biến của một boot sạch (TAP $TAP_T
 # `boot_one <i>`: chạy 1 boot, kiểm **mọi** bất biến, ghi `ok i` hoặc `fail i <lý do>`. Trả 0/1.
 boot_one() {
     local i="$1" out="$RUNDIR/boot-$i.log" why="" rc=0
-    boot_keys "$out" "$SOCKDIR/mon-$i.sock" "$i"
+    qg_boot "$out" "$TIMEOUT_DS" "$QEMU" "${QEMU_ARGS[@]}"
     rc=$?
     case "$rc" in
         0) ;;

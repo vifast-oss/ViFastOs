@@ -152,12 +152,6 @@ no-lapic-timer = []
 # được ngoài `HZ_MAX` ⇒ TAP 10 ĐỎ. Chứng minh cổng bắt được timer **sai nhịp** (trước KT-297
 # cổng chỉ đòi `hz > 0`). Chỉ dùng cho đột biến.
 wrong-hz = []
-# **KT-288** — đột biến (ii) của virtio-blk: chữ ký sector 0 sai ⇒ `magic=0` ⇒ TAP 25 ĐỎ (hex vẫn
-# đúng — lớp lỗi "đọc được nhưng không nhận ra chữ ký"). Chỉ dùng cho đột biến.
-bad-blk-magic = []
-# **KT-288** — đột biến (iii) của virtio-blk: BAR lấy **sai leaf** (địa chỉ chưa map) ⇒ lần đọc
-# common config đầu tiên `#PF` ⇒ ảnh halt, không marker (ĐỎ). Chỉ dùng cho đột biến.
-bad-blk-bar = []
 # **KT-304** — đột biến (i) của tác vụ ring 3: **không** nạp `TSS.RSP0` cho tác vụ U (nạp 0).
 # Tick timer đầu tiên từ CPL3 đẩy frame vào địa chỉ 0 ⇒ `#DF` (vector 8) ⇒ ảnh halt, không
 # marker (ĐỎ). Chứng minh `RSP0` là **bắt buộc** khi vào ring 3 từ scheduler. Chỉ dùng cho đột biến.
@@ -199,10 +193,6 @@ no-prio = []
 # tick) ⇒ log in `hard=1 wakes=3` và TAP 29/30 ĐỎ. Đây là ca chứng minh trần cứng: boot **không**
 # treo, đỏ **có chẩn đoán**. Chỉ dùng cho đột biến.
 no-wake = []
-# **KT-337** — bật pha **virtio-gpu 2D** (TAP 35) cho runner `gpu-x86_64.sh`: PCI (BAR firmware
-# đã gán) → sáu lệnh 2D → framebuffer 640×480 → `screendump` PPM. Ảnh **không** bật feature này
-# giữ nguyên 34 TAP của `run-x86_64.sh`.
-gpu = []
 
 # **KT-336a** — ba đột biến của khoá MCS bọc IRQ (chuyển tiếp feature của `vifast-plat-x86_64`):
 # (i) `mut-no-irq` bỏ `cli` ⇒ ngắt mềm chạy trong vùng găng; (ii) `mut-leak-unlock` bỏ nhánh nhả
@@ -234,12 +224,9 @@ vifast-elf = { path = "../../lib/vifast-elf", optional = true }
 # (`SYS_DEBUG_PUT_STR`, `SYS_EXIT`) — không chép tay 12/14 (D2-11). Crate `no_std`, không
 # dependency ngoài; `global_asm!` nhận `const` operand nên stub ring 3 đổi theo spec.
 vifast-abi = { path = "../../lib/vifast-abi" }
-# **KT-274** (D2-208): bước PCI/net dùng thẳng **kiểu** của các crate thuần đã có host test —
-# `vifast_plat_x86_64::pci::VirtioKind` (loại thiết bị cần tìm; nguồn là
-# `vifast-plat-common::pci_wire`, `KT-423i`) + `vifast_virtio::features::DRIVER_OK` (bit
-# `device_status` phải đọc lại) + `vifast_net::addr::Ipv4Addr` (địa chỉ slirp). Không chép lại
-# hằng/kiểu nào của các crate này vào ảnh.
-vifast-virtio = { path = "../../lib/vifast-virtio" }
+# **`KT-423f`** — **không còn** dependency `crate driver (v2/lib/)` của kernel: driver `virtio_blk`/
+# `virtio_gpu` đã xoá (chạy ở `v2/user/{blksrv,gpusrv}` U-mode); wire PCI nằm ở
+# `vifast-plat-common::pci_wire` (`KT-423i`).
 # **KT-341** — ring KT-69 của shell (`Ring`/`conchan`): kernel bơm script bằng **cùng** codec mà
 # `shell.rs` đọc (một định dạng, hai phía) — không chép layout/không codec thứ hai. Từ
 # **`KT-423i`** codec nằm ở `vifast-plat-common::conchan` (dời khỏi crate driver).

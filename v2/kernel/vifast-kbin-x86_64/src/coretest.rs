@@ -841,7 +841,7 @@ pub fn finish(console: &mut Console) {
     let report_bytes = REPORT_BYTES.load(Ordering::Acquire) as usize;
     check(
         console,
-        33,
+        31,
         "core: Machine linked in image, pin + invariants",
         ready()
             && core_bridge::in_image_region(REPORT_ADDR.load(Ordering::Acquire), report_bytes)
@@ -849,7 +849,7 @@ pub fn finish(console: &mut Console) {
     );
     check(
         console,
-        34,
+        32,
         "core: Tcb.Configure priority + vspace rollback",
         field(&CORE_ERROR, 0) == 0
             && field(&CORE_ERROR, 1) == u64::from(KError::Busy.id())
@@ -868,7 +868,7 @@ pub fn finish(console: &mut Console) {
     });
     check(
         console,
-        35,
+        33,
         "ipc: ring3 send 8 MR -> endpoint recv (MR4..MR7 buffer)",
         field(&CORE_ERROR, 2) == 0
             && mr_match
@@ -879,7 +879,7 @@ pub fn finish(console: &mut Console) {
     // vùng nhận của TCB do **kernel** đọc.
     check(
         console,
-        36,
+        34,
         "core: 7c-r13 MessageInfo from r13 (r12 keeps MR3)",
         field(&CORE_ERROR, 3) == 0
             && mask != NO_U64
@@ -889,7 +889,7 @@ pub fn finish(console: &mut Console) {
     );
     check(
         console,
-        37,
+        35,
         "core: Tcb.Suspend(Defer) safe point + Resume entry",
         SWITCHED.load(Ordering::Acquire) == 1
             && SUSPEND_STATE.load(Ordering::Acquire) == state_code(TcbState::Inactive)
@@ -903,7 +903,7 @@ pub fn finish(console: &mut Console) {
     );
     check(
         console,
-        38,
+        36,
         "lock: RFLAGS.IF masked in critical section, restored after",
         lock_ok,
     );

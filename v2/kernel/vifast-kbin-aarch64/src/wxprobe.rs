@@ -38,7 +38,6 @@ use vifast_plat_aarch64::format::Perms;
 use vifast_plat_aarch64::pl011;
 use vifast_plat_aarch64::split_mmu::{high_alias_va, KERNEL_HIGH_BASE};
 use vifast_plat_aarch64::sysreg::Esr;
-use vifast_plat_aarch64::virtio_blk;
 use vifast_plat_aarch64::vspace::VSpace;
 use vifast_plat_aarch64::wx::{self, ImageLayout};
 
@@ -206,11 +205,12 @@ fn check_write_fault(fault: Option<faults::RawFault>, expect_va: u64) -> (bool, 
     (ok, ec, raw.far, raw.elr)
 }
 
-/// Chạy hai phép đo KT-277, in `# wx:`/`# dma:` + TAP 22/23. Trả `true` ⇔ **cả hai** xanh.
+/// Chạy phép đo W^X của KT-277, in `# wx:` + TAP 19. Trả `true` ⇔ xanh.
 ///
-/// `blk_ok` = kết quả ba ca PCI/virtio-blk (TAP 19/20/21): dòng `# dma:` chỉ có nghĩa khi driver
-/// **thật sự** phát request (không có đĩa ⇒ không có `dc` nào để đếm ⇒ `ok=0`, đúng fail-closed).
-pub fn run(console: &mut Console, blk_ok: bool) -> bool {
+/// **`KT-423f`** — phép đo cache DMA (từng là TAP 23) **đã xoá** cùng driver `virtio-blk`
+/// (`cache::cache_stats` chỉ được driver sinh ra); cache maintenance của DMA nay do driver
+/// U-mode (`blksrv`/`fs_qemu`) tự làm và được kiểm ở `persist-umode.sh`.
+pub fn run(console: &mut Console) -> bool {
     let mut all_ok = true;
     let layout = layout();
     let text_start = TEXT_START_PA.load(Ordering::Relaxed);
@@ -270,34 +270,7 @@ pub fn run(console: &mut Console, blk_ok: bool) -> bool {
         data_rw as u8,
         data_in_rw_region as u8,
     );
-    if !tap(console, 22, "wx: text RX (write faults), data RW", wx_ok) {
-        all_ok = false;
-    }
-
-    // ---------------------------------------------------------------- TAP 23: cache DMA
-    let stats = virtio_blk::cache_stats();
-    let ctr = asm::read_ctr_el0();
-    let line = cache::cache_line_bytes(ctr);
-    let dma_ok = blk_ok && stats.ok();
-    let _ = writeln!(
-        console,
-        "# dma: cache-clean ok={} lines={} bytes={} ops={} inval_lines={} inval_bytes={} inval_ops={} poll_inval={} line={} ctr=0x{ctr:016x}",
-        dma_ok as u8,
-        stats.clean_lines,
-        stats.clean_bytes,
-        stats.clean_ops,
-        stats.inval_lines,
-        stats.inval_bytes,
-        stats.inval_ops,
-        stats.poll_inval,
-        line,
-    );
-    if !tap(
-        console,
-        23,
-        "dma: cache maintenance before/after DMA",
-        dma_ok,
-    ) {
+    if !tap(console, 19, "wx: text RX (write faults), data RW", wx_ok) {
         all_ok = false;
     }
 

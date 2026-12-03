@@ -8,8 +8,8 @@
 //! Codec **thuần** (head/tail/`ATTACH`/`DETACH`/`MAP`/`UNMAP`/fault event + hình virtqueue split)
 //! ở [`vifast_plat_common::iommu_wire`] — `#![forbid(unsafe_code)]`, test host. Tệp này chỉ còn
 //! **MMIO/PCI** (thuộc danh sách đóng `kernel/vifast-plat-*` của `D2-17`) và **chính sách** của
-//! nền tảng. Không phụ thuộc `vifast-virtio` mới: chỉ dùng lại `pci`/`pcibus` đã có cho BAR/cap
-//! (`pci.rs` sẵn có), **không** chép driver nào vào `vifast-virtio` (R1 `KT-423i`/`KT-423f`).
+//! nền tảng. Không phụ thuộc crate driver (`v2/lib/`) mới: chỉ dùng lại `pci`/`pcibus` đã có cho BAR/cap
+//! (`pci.rs` sẵn có), **không** chép driver nào vào crate driver (`v2/lib/`) (R1 `KT-423i`/`KT-423f`).
 //!
 //! # Bất biến khoá (`D2-238` / `D2-269`) — **ĐÍNH CHÍNH `F4`** (`KT-419g`, `D2-275` §2)
 //!
@@ -60,9 +60,22 @@ use vifast_plat_common::pci_wire::{
     COMMAND_BUS_MASTER, COMMAND_MEMORY,
 };
 use vifast_plat_common::Platform;
-use vifast_virtio::features::{ACK, DRIVER, DRIVER_OK, FEATURES_OK, F_VERSION_1};
 
 use crate::pci::{Ecam, PCI_MMIO_WINDOW_BASE};
+
+// ---------------------------------------------------------------------------------------------
+// Bit `device_status` của VirtIO 1.2 §2.7.1 — **hằng spec**, khai cục bộ để crate arch không
+// phụ thuộc crate driver (`v2/lib/`) (`KT-423f`: crate driver không còn trong kernel). Giá trị y hệt
+// crate driver (`v2/lib/`) (cùng spec, không phải bản sao logic driver).
+// ---------------------------------------------------------------------------------------------
+const ACK: u8 = 1;
+const DRIVER: u8 = 2;
+const DRIVER_OK: u8 = 4;
+const FEATURES_OK: u8 = 8;
+/// Bit `FAILED` của `device_status` (spec §2.7.1).
+const FAILED: u8 = 128;
+/// `VIRTIO_F_VERSION_1` = bit 32 của `device_features` (spec §6).
+const F_VERSION_1: u32 = 32;
 
 // ---------------------------------------------------------------------------------------------
 // Hằng số thiết bị (Virtio 1.0 §4.1.4.3 — common config; giống `vifast-virtio::blkdev`).
@@ -620,9 +633,7 @@ pub fn init() -> Result<IommuReport, IommuError> {
         ACK | DRIVER | FEATURES_OK | DRIVER_OK,
     );
     let status = mmio_read8(common + C_DEVICE_STATUS);
-    if status & (FEATURES_OK | DRIVER_OK) != FEATURES_OK | DRIVER_OK
-        || status & vifast_virtio::features::FAILED != 0
-    {
+    if status & (FEATURES_OK | DRIVER_OK) != FEATURES_OK | DRIVER_OK || status & FAILED != 0 {
         return Err(IommuError::Status);
     }
 

@@ -8,8 +8,8 @@
 //! gửi request sai vẫn có thể qua, vì test không bao giờ chạy mã của driver.
 //!
 //! Tệp này đóng đúng lỗ ấy: nó gọi [`vifast_virtio::blk::build_request`] — **chính hàm** mà
-//! `v2/kernel/vifast-plat-aarch64/src/virtio_blk.rs::submit` gọi (cùng mã, biên dịch vào ảnh;
-//! **`KT-422c`**: bản riscv64 đã xoá — driver blk ra U-mode, đối chứng chuyển sang aarch64) — rồi
+//! `v2/user/blksrv` dùng (cùng mã, biên dịch vào ảnh U-mode; **`KT-423f`**: adapter
+//! `virtio_blk.rs` cuối cùng của kernel đã xoá — blk chạy hoàn toàn ở U-mode) — rồi
 //! đưa kết quả cho `StrictBlk` kiểm. Không chép lại công thức nào.
 //!
 //! # Phủ
@@ -188,8 +188,10 @@ fn hinh_dang_request_dung() {
 /// (b) tệp adapter của riscv64 **không** quay lại tự dựng header (không sinh nguồn thứ hai).
 const DRIVER_SRC: &str = include_str!("../src/blkdev.rs");
 
-/// Adapter của một nền tảng (chỉ còn MMIO/DMA/clock) — phải **không** chứa `ReqHeader::new(`.
-const ADAPTER_SRC: &str = include_str!("../../../kernel/vifast-plat-aarch64/src/virtio_blk.rs");
+// **`KT-423f`** — **không** còn adapter `virtio_blk.rs` nào trong `v2/kernel/` (aarch64 là bản
+// cuối, đã xoá cùng cutover #3): nguồn duy nhất dựng request là `blkdev` ở trên, và adapter
+// U-mode (`v2/user/blksrv`) chỉ gọi `blkdev::Blk`. Vì vậy ca "adapter không tự dựng header" cũ
+// **hết đối tượng**; hai khẳng định `DRIVER_SRC` bên dưới giữ đúng bất biến "một nguồn".
 
 #[test]
 fn driver_that_dung_build_request() {
@@ -202,12 +204,6 @@ fn driver_that_dung_build_request() {
     assert!(
         !DRIVER_SRC.contains("ReqHeader::new("),
         "blkdev tự dựng header (ReqHeader::new) ⇒ lại có hai nguồn"
-    );
-    // **KT-334** — adapter nền tảng **không** được dựng lại header/độ dài: nếu có, hai nguồn
-    // lại xuất hiện ở tầng plat và test host ở trên không còn chứng minh gì về mã đang chạy.
-    assert!(
-        !ADAPTER_SRC.contains("ReqHeader::new("),
-        "adapter virtio_blk của plat tự dựng header (ReqHeader::new) ⇒ lại có hai nguồn"
     );
     // Độ dài descriptor phải lấy từ request đã dựng, không viết `SECTOR_BYTES` lần thứ hai.
     assert!(

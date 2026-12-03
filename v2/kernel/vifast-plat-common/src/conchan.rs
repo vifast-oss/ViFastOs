@@ -21,7 +21,7 @@
 //! trọn 3 word đầu cho dữ liệu + 1 word đếm. 32 slot ⇒ 768 B đệm — đủ cho một dòng lệnh shell và
 //! cho ca "ring đầy" có ý nghĩa mà không cần thêm Frame.
 
-/// Cỡ dữ liệu mỗi slot (3 word) — trùng `vifast_virtio::console::TX_CHUNK_BYTES`.
+/// Cỡ dữ liệu mỗi slot (3 word) — trùng codec slot của console U-mode (`v2/lib/`).
 pub const CHUNK_BYTES: usize = 24;
 /// Số slot của kênh console (luỹ thừa 2, khớp frame 4 KiB của ring KT-69).
 pub const CHANNEL_SLOTS: u32 = 32;

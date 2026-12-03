@@ -1134,7 +1134,7 @@ pub extern "C" fn dispatch(
             #[cfg(feature = "ktest")]
             crate::check(
                 &mut console,
-                39,
+                37,
                 "shell: prompt from CPL3 via int 0x80",
                 false,
             );
@@ -1276,7 +1276,7 @@ fn finish(console: &mut Console, code: u64) -> ! {
         let exited = state == Some(TcbState::Inactive);
         crate::check(
             console,
-            39,
+            37,
             "shell: prompt + clean Exit from CPL3 through core int 0x80",
             code == 0
                 && exited
@@ -1287,19 +1287,19 @@ fn finish(console: &mut Console, code: u64) -> ! {
         );
         crate::check(
             console,
-            40,
+            38,
             "shell: help + echo builtin (core syscalls, no ktest code in ELF)",
             capture.help && capture.echo,
         );
         crate::check(
             console,
-            41,
+            39,
             "shell: ps served by kernel EP_PS from Machine TcbState (n=3)",
             capture.ps && PS_REPLIES.load(Ordering::Acquire) >= 1,
         );
         crate::check(
             console,
-            42,
+            40,
             "shell: wait + kill via procsrv EP_PROC, victim suspended by kernel",
             capture.wait && capture.kill && kill_ok && victim_suspended,
         );

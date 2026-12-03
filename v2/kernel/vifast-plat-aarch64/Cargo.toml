@@ -45,11 +45,9 @@ vifast-pte = { path = "../../lib/vifast-pte" }
 # **KT-338c** (D2-244 tầng 1): doorbell bitmask **chung** 3 port — `IpiMailbox`/`IpiKind` nằm ở
 # `vifast-plat-common` (đã host-test 452/452). Crate arch chỉ **dùng** bitmask + gửi `SGI`.
 vifast-plat-common = { path = "../vifast-plat-common" }
-# **KT-273** (K4' bước 3, PCI ECAM + virtio-blk): phần **thuần** của virtio-blk (split queue,
-# request header) ở crate driver `vifast-virtio` từ KT-72; **wire PCI** (BAR mask, capability
-# list) từ **`KT-423i`** ở `vifast-plat-common::pci_wire` — crate arch **dùng lại**, không chép
-# logic sang bản thứ hai (D2-110A). Cả hai `no_std`, `forbid(unsafe_code)`, không dependency ngoài.
-vifast-virtio = { path = "../../lib/vifast-virtio" }
+# **`KT-423f`** — **không còn** dependency `crate driver (v2/lib/)`: ba driver kernel
+# (`virtio_blk`/`virtio_gpu`/`virtio_input`) đã xoá, chạy ở `v2/user/{blksrv,gpusrv,inputsrv}`
+# U-mode. Wire PCI nằm ở `vifast-plat-common::pci_wire` (KT-423i).
 # **KT-339** — ring chia sẻ KT-69: kernel bơm script vào ring của shell bằng **cùng** crate
 # (`vifast-ring` + codec `conchan` của `vifast-plat-common` từ **`KT-423i`**) mà chương trình
 # U-mode dùng. `no_std`, không `unsafe`, không dependency ngoài.

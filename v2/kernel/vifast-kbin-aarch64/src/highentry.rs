@@ -20,7 +20,6 @@ use vifast_plat_aarch64::pci;
 use vifast_plat_aarch64::resources::{GIC, GIC_CPU, UART0};
 use vifast_plat_aarch64::shootdown::Targets;
 use vifast_plat_aarch64::split_mmu::{high_alias_va, KERNEL_HIGH_BASE, PHYSMAP_BASE};
-use vifast_plat_aarch64::virtio_gpu;
 use vifast_plat_aarch64::vspace::{Frame, VSpace};
 use vifast_plat_aarch64::{asm, debug_halt, gic, smp, vector};
 use vifast_plat_common::fault::{FaultAccess, VmFaultReason};
@@ -31,7 +30,7 @@ use crate::bootmmu::{
     VSPACE_PROBE_PA, VSPACE_VA,
 };
 use crate::mapwin::{map_identity_into, map_window_blocks_into, map_window_into};
-use crate::{bootram, ecam, faults, gpu, input, smpboot, tap, umode, wxprobe, Console};
+use crate::{bootram, ecam, faults, smpboot, tap, umode, wxprobe, Console};
 /// **KT-253** — chạy ở **VA nửa cao** (được [`asm::jump_high`] nhảy tới).
 ///
 /// Phép đo (không thể giả):
@@ -276,88 +275,13 @@ pub extern "C" fn high_entry() -> ! {
             debug_halt(3)
         }
     };
-    // ---- **KT-279**: leaf BAR của **virtio-gpu** (leaf 4, `0x1080_0000`) — mỗi loại thiết bị một
-    // leaf 2 MiB (`pci::bar_assign_base`), nên driver GPU **không** đụng leaf blk/net. Kiểm "chưa
-    // có mapping" **trước** khi map, cùng lý do CAO-2/D2-110C ở trên.
-    let gpu_bar_base = pci::bar_assign_base(pci::VirtioKind::Gpu);
-    if vs.walk(gpu_bar_base) != Err(MapError::NotMapped) {
-        let _ = writeln!(
-            console,
-            "PANIC: pci: cửa sổ BAR GPU 0x{gpu_bar_base:x} đã có mapping trước khi gán"
-        );
-        debug_halt(3)
-    }
-    let pages_bar_gpu = match map_window_into(
-        &mut vs,
-        gpu_bar_base,
-        gpu_bar_base,
-        pci::BAR_ASSIGN_BYTES,
-        Perms::KERNEL_RW,
-        MemAttr::Device,
-    ) {
-        Ok(pages) => pages,
-        Err(error) => {
-            let _ = writeln!(console, "PANIC: pci: map cửa sổ BAR GPU lỗi {error:?}");
-            debug_halt(3)
-        }
-    };
-    // ---- **KT-279**: cửa sổ **framebuffer** của virtio-gpu — 300 trang RAM **ngoài ảnh**
-    // (`virtio_gpu::FB_PHYS_BASE = 0x4200_0000`), map **identity** (`VA == PA`) với `Normal` (đây
-    // là RAM, không phải MMIO) để driver vẽ và thiết bị DMA đọc **cùng** một dải PA. Căn 2 MiB ⇒
-    // **một** bảng mức 3 (1 frame arena) phủ trọn 300 trang.
-    //
-    // Vì sao **không** `.bss`: 640×480×4 = 1.228.800 B > trần `.data+.bss` 262.144 B (I7) — xem
-    // bảng ba phương án đã đo trong tài liệu đầu `virtio_gpu.rs`.
-    if vs.walk(virtio_gpu::FB_PHYS_BASE) != Err(MapError::NotMapped) {
-        let _ = writeln!(
-            console,
-            "PANIC: gpu: cửa sổ framebuffer 0x{:x} đã có mapping trước khi map",
-            virtio_gpu::FB_PHYS_BASE
-        );
-        debug_halt(3)
-    }
-    let pages_fb = match map_window_into(
-        &mut vs,
-        virtio_gpu::FB_PHYS_BASE,
-        virtio_gpu::FB_PHYS_BASE,
-        virtio_gpu::FB_BYTES as u64,
-        Perms::KERNEL_RW,
-        MemAttr::Normal,
-    ) {
-        Ok(pages) => pages,
-        Err(error) => {
-            let _ = writeln!(console, "PANIC: gpu: map framebuffer lỗi {error:?}");
-            debug_halt(3)
-        }
-    };
-    // PA **đọc lại từ bảng trang** cho VA của framebuffer — `gpu.rs` in `identity=` từ số này,
-    // nên "framebuffer map identity" là phép **đo**, không phải lời khai.
-    let fb_walk_pa = match vs.walk(virtio_gpu::FB_PHYS_BASE) {
-        Ok(translation) => translation.pa,
-        Err(error) => {
-            let _ = writeln!(console, "PANIC: gpu: walk framebuffer lỗi {error:?}");
-            debug_halt(3)
-        }
-    };
-    gpu::publish_fb_walk(fb_walk_pa);
-    // ---- **KT-283**: leaf BAR của **virtio-input** (leaf 3, `0x1060_0000`) + PA **đọc lại từ
-    // bảng trang** của trang DMA. Chi tiết ở `input::map_window` (giữ `main.rs` dưới trần R1).
-    let (input_bar_base, pages_bar_input, input_dma_va, input_dma_walk_pa) =
-        match input::map_window(&mut vs) {
-            Ok(measured) => measured,
-            Err(stage) => {
-                let _ = writeln!(console, "PANIC: input: map BAR/trang DMA lỗi {stage}");
-                debug_halt(3)
-            }
-        };
     let _ = writeln!(
         console,
-        "# pci: map ecam_pa=0x{:x} ecam_va=0x{:x} ecam_blocks={ecam_blocks} ecam_block_level={ecam_block_level} ecam_block_pa=0x{ecam_block_pa:x} ecam_block_ok={} bar_va=0x{:x} bar_pages={pages_bar} net_bar_va=0x{net_bar_base:x} net_bar_pages={pages_bar_net} gpu_bar_va=0x{gpu_bar_base:x} gpu_bar_pages={pages_bar_gpu} input_bar_va=0x{input_bar_base:x} input_bar_pages={pages_bar_input} fb_pa=0x{:x} fb_pages={pages_fb} fb_walk=0x{fb_walk_pa:x} input_dma_va=0x{input_dma_va:x} input_dma_walk=0x{input_dma_walk_pa:x} frames_used={}",
+        "# pci: map ecam_pa=0x{:x} ecam_va=0x{:x} ecam_blocks={ecam_blocks} ecam_block_level={ecam_block_level} ecam_block_pa=0x{ecam_block_pa:x} ecam_block_ok={} bar_va=0x{:x} bar_pages={pages_bar} net_bar_va=0x{net_bar_base:x} net_bar_pages={pages_bar_net} frames_used={}",
         pci::ECAM_BASE,
         pci::ECAM_VA_BASE,
         ecam_block_ok as u8,
         pci::BAR_ASSIGN_BASE,
-        virtio_gpu::FB_PHYS_BASE,
         vs.mmu().low().memory().frames_used(),
     );
 
@@ -429,6 +353,11 @@ pub extern "C" fn high_entry() -> ! {
         let _ = writeln!(console, "PANIC: pci: mair-device lỗi {error:?}");
         debug_halt(3)
     }
+    // **`KT-423f`** — dòng `# pci: ecam` của **nền tảng**: quét thật host bridge + slot trống
+    // sau `activate` (trước đó CPU còn chạy bảng **boot**, đọc MMIO ECAM sẽ data abort — cùng
+    // lý do `mair_probe` ở trên). Driver `virtio-blk` đã rời kernel nhưng bằng chứng ECAM vẫn
+    // phải đo trên ảnh thật (`run-aarch64.sh` đòi dòng `# pci: ecam`).
+    ecam::report_scan(&mut console);
     if !tap(
         &mut console,
         8,

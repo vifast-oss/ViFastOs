@@ -683,20 +683,7 @@ pub extern "C" fn core_done() -> ! {
 pub extern "C" fn el0_done() -> ! {
     let mut console = Console;
     let _ = writeln!(console, "# umode: done");
-    let blk_ok = crate::blk::run(&mut console);
-    if !crate::wxprobe::run(&mut console, blk_ok) {
-        debug_halt(5)
-    }
-    // **KT-279**: virtio-gpu 2D + console trên framebuffer — TAP 28/29/30, sau `wxprobe` để số
-    // hiệu TAP tuần tự. Không có `-device virtio-gpu-pci` ⇒ `# gpu: no device` + ba TAP đỏ ⇒
-    // dừng **trước** marker (ca âm của runner).
-    if !crate::gpu::run(&mut console) {
-        debug_halt(5)
-    }
-    // **KT-283**: virtio-input (bàn phím) — TAP 31/32, sau `gpu` để số hiệu TAP tuần tự. Không có
-    // `-device virtio-keyboard-pci` ⇒ `# input: no device` + hai TAP đỏ ⇒ dừng **trước** marker
-    // (ca âm của runner). Có thiết bị nhưng không có phím ⇒ TAP 32 đỏ sau `INPUT_WAIT_SECS`.
-    if !crate::input::run(&mut console) {
+    if !crate::wxprobe::run(&mut console) {
         debug_halt(5)
     }
     // **KT-338b** — pha core: chương trình EL0 **thứ hai** gọi `Tcb.Configure`/`Send`/

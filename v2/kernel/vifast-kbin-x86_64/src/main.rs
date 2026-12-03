@@ -139,8 +139,6 @@ pub(crate) use com::{com_guard, com_report, Console};
 // **KT-340a** (D2-08): các mô-đun **chỉ** phục vụ pha kiểm bị `cfg` gỡ khỏi ảnh sản phẩm (mô tả
 // đầy đủ nằm trong từng tệp — R1 nhờ tách tệp, xem `v2/docs/k5-x86_64-boot.md`).
 #[cfg(feature = "ktest")]
-mod blk; // KT-288: virtio-blk đọc sector 0 (TAP 26/27).
-#[cfg(feature = "ktest")]
 mod bootchain; // KT-274: PCI ECAM + virtio-net + ARP (TAP 15..17).
 #[cfg(feature = "ktest")]
 mod coresmp; // KT-413: 4 hart vào `vifast-core` qua `SmpBridge` + bộ ca SMP chung — TAP 48/49.
@@ -148,8 +146,6 @@ mod coresmp; // KT-413: 4 hart vào `vifast-core` qua `SmpBridge` + bộ ca SMP 
 mod coretest; // KT-340c: `vifast-core::Machine` + IPC ring 3 qua `int 0x80` — TAP 38..43.
 #[cfg(feature = "ktest")]
 mod dispatch; // KT-413c: `Machine::dispatch(hart)` trên TCB thật (TAP 22..25).
-#[cfg(all(feature = "ktest", feature = "gpu"))]
-mod gpu; // KT-337: virtio-gpu 2D (TAP 35) — runner `gpu-x86_64.sh`.
 #[cfg(feature = "ktest")]
 mod lock_report; // KT-336a: khoá MCS bọc IRQ (TAP 34).
 /// **`KT-420f`** — năm cap hạ tầng PCI (ô `35..39`) cho cspace shell: `self_vspace`,
@@ -196,7 +192,7 @@ pub const HALT_LINE: &str = "# viFastOs x86_64: halt";
 /// sections` (35) + `wx: text write faults` (36); **KT-341** thêm shell CPL3 (44/45) và
 /// **KT-341b** thêm `ps` (46) + `wait`/`kill` qua procsrv (47); **KT-413** thêm SMP của
 /// `vifast-core` (48/49) — tổng **49** (**50** khi bật `gpu`).
-pub const TAP_TESTS: usize = 45 + cfg!(feature = "gpu") as usize;
+pub const TAP_TESTS: usize = 43;
 
 /// `IA32_EFER` mà `_start` bật: `LME` (bit 8) | `NXE` (bit 11).
 ///

@@ -89,9 +89,6 @@ mod umode;
 
 /// **KT-273** (K4' bước 3): PCI ECAM + virtio-blk — TAP 19/20/21, chạy ở `el0_done` (sau U-mode)
 /// để số hiệu TAP tuần tự. Tách tệp riêng (luật R1).
-#[cfg(feature = "ktest")]
-mod blk;
-
 /// **KT-275** (K4' bước 3, D1 trên aarch64): virtio-net + DHCP + ARP + ICMP — TAP 22/23/24/25,
 /// chạy ở `el0_done` **sau** `blk` để số hiệu TAP tuần tự. Tách tệp riêng (luật R1).
 #[cfg(feature = "ktest")]
@@ -106,13 +103,6 @@ mod wxprobe;
 /// **KT-279** (K4' bước 3, D1 phần 4 trên aarch64): **virtio-gpu 2D + console trên framebuffer**
 /// — TAP 28/29/30, chạy ở `el0_done` **sau** `wxprobe` để số hiệu TAP tuần tự. Tách tệp riêng
 /// (luật R1).
-#[cfg(feature = "ktest")]
-mod gpu;
-
-/// **KT-283** (K4' bước 3, D1 phần 3 trên aarch64): **virtio-input (bàn phím)** — TAP 31/32, chạy
-/// ở `el0_done` **sau** `gpu` để số hiệu TAP tuần tự. Tách tệp riêng (luật R1).
-#[cfg(feature = "ktest")]
-mod input;
 /// Hai hàm map cửa sổ vào `VSpace` (`map_window_into`/`map_identity_into`) — tách khỏi `main.rs`
 /// để giữ trần R1 (1.500 dòng/tệp); dùng chung cho ECAM/BAR/framebuffer/UART/GIC.
 #[cfg(any(feature = "ktest", feature = "product-shell"))]
@@ -422,7 +412,7 @@ pub(crate) fn vector_base() -> u64 {
 ///
 /// **KT-412** (`D2-259` mục 6): 46 → **49** (thêm TAP 47..49 của bộ ca SMP dùng chung
 /// `vifast_ktest::smp_suite`).
-pub const TAP_TESTS: usize = 43;
+pub const TAP_TESTS: usize = 34;
 
 /// In một dòng TAP `ok N - <tên>` / `not ok N - <tên>`; trả `ok`.
 ///
