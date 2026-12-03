@@ -1,0 +1,13 @@
+TAP version 13
+ok 1 - boot A: FS U-mode mount ok (# fs: mount ok)
+ok 2 - boot A: write /persist.txt sync=ok qua FS U-mode
+ok 3 - boot A: không PANIC
+ok 4 - boot A: df qua FS U-mode (# shell: df …)
+ok 5 - host: /persist.txt trên đĩa = 'hello' (vifast-fsutil, độc lập kernel)
+ok 6 - host: fsck sạch sau boot A
+ok 7 - boot B: cat /persist.txt đúng 'hello' sau reboot QEMU thật
+ok 8 - boot B: FS U-mode mount lại đĩa (replay journal)
+ok 9 - boot B: không PANIC
+1..9
+
+# persist-umode: checks=9 fails=0 logdir=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt422c-persist

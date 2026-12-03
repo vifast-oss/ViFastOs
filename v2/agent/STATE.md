@@ -14,7 +14,7 @@ Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đ�
 > Log máy (`.log`, `meta.txt`) và tên thư mục `nightly-YYYYMMDD-HHMMSS` giữ **UTC** nguyên bản (bằng chứng máy, không đổi).
 > Khung `D2-256`: Cao điểm 1 **10:00–13:00**, khe thấp điểm trưa **13:00–15:00**, Cao điểm 2 **15:00–19:00**,
 > thấp điểm chính **19:00–10:00 (+1)**, biên an toàn **09:50** & **14:50** JST.
-HEAD          : **`efad62ab`** (`origin/main` + **`D2-275`**; **4 task W8i/W8j DONE**: `KT-420c` T2 `@7c959b45` `793 s`, `KT-419e`+`KT-419c` T2 `@12096dbb` `788 s`, `KT-419b` T2 `@ea55e8e8` `739 s` + **`L1-full 400k` `1234 s`** + **`mutants 38/38 KILLED`** + **`Machine = 181.424 B`**!; `KT-419f` & `KT-419d` đã T1 trên `main`, giữ `READY` chờ T2 gộp `15:00 JST` + vá F3 + `JOURNAL/kt419d-*`; `review-w8i` [`a0f4e18`] & `recon-w9-drivers` [`8e3d25b`] đã được Agent 0 đóng 100 % tại **`D2-275`**!).
+HEAD          : **`8a298ba1`** (`origin/main` + **`D2-275`**; **4 task W8i/W8j DONE**: `KT-420c` T2 `@7c959b45` `793 s`, `KT-419e`+`KT-419c` T2 `@12096dbb` `788 s`, `KT-419b` T2 `@ea55e8e8` `739 s` + **`L1-full 400k` `1234 s`** + **`mutants 38/38 KILLED`** + **`Machine = 181.424 B`**!; `KT-419f` & `KT-419d` đã T1 trên `main`, giữ `READY` chờ T2 gộp `15:00 JST` + vá F3 + `JOURNAL/kt419d-*`; `review-w8i` [`a0f4e18`] & `recon-w9-drivers` [`8e3d25b`] đã được Agent 0 đóng 100 % tại **`D2-275`**!).
 PUSH          : `origin/main` = đồng bộ ngay sau commit `D2-275`.
 KẾ HOẠCH      : **DUY NHẤT [`KE-HOACH-KIEN-TRUC.md`](../../KE-HOACH-KIEN-TRUC.md)** (`D2-259`..`D2-275`,
                 **80 task ≤ 3 h** trong dải `KT-400..KT-424`, 4 Chặng — **0 chờ duyệt tới tận cuối chương trình!**).
@@ -33,17 +33,21 @@ TASK          : **422 task** — **DONE (399 task)** / **2 READY** / **21 BLOCKE
                 · **`KT-419f`** *(T1 PASS `897 s` `@3ad8e9a`)*: G5 4 chữ ký IO (`check_abi 37/37`) + 2 mutant `mut-io-*` KILLED (`declarations 59`) + Miri `io419b` (được `D2-275` duyệt nối `steps_nightly.sh`). Bổ sung log F5 + T2 gộp → `DONE`.
                 · **`KT-419d`** *(T1 PASS `782 s` `@d4038de`)*: `iommu_wire.rs` (`946`, +15 ca `plat-common`) + `plat-rv/iommu.rs` (`1.328`) + `ktest-iommu 4/4`. Vá F3 (`fail_closed` đo thật) + dựng `JOURNAL/kt419d-*` + T2 gộp → `DONE` (F1/F2/F4 + `mut-iommu-no-fault` đã tách chuẩn sang `KT-419g`, glue `a64`/`x64` gộp `KT-420f`!).
                 **`BLOCKED` thuần theo DAG (21 — 100 % PRE-APPROVED `D2-271`..`D2-275`)**: **`KT-420e`** *(đang chạy slot dev, cửa sổ `spec/` CUỐI CÙNG — giữ gọn `2,5 h`, KHÔNG nhồi `420g`!)*, **`KT-419g`** ∥ **`KT-420g`** *(mở `19:00 JST`, `0 %` chồng tệp!)*, **`KT-420f`** *(∥ W9 Đợt A)*, `KT-421`/`421b`/`421c`, `KT-422`/`422b`/`422c`, `KT-423`/`423c`/`423d`/`423i`/`423f`, `KT-423b`/`423g`/`423h`, `KT-424b`/`424c`/`424`.
-ĐANG CHẠY    : **`KT-421c` CUTOVER #1 ĐÃ MERGE — T2 PASS `82/82` @`efad62ab`** (13 m 0 s, 08:39:03 JST 03/12):
-                - Kernel sạch mạng: xoá `net_svc`/`proc_net`/`tcp`/`virtio_net` (3 plat), `EP_NAMES 17→11`, 0 cạnh dep
-                  sang `vifast-net`, `stale=11→0` sau khi hạ ratchet; `check-boot-abi` 11/11 + 12 bản sao + 22/22 selftest.
-                - netsrv U-mode chạy **thật** trên ảnh sản phẩm: DHCP/ifconfig/ping/socket.vidl/TCP (recv=13 send=15
-                  close=0) + `serve` IPC; probe PCI `# pci: found=0`; `# product halt: shell_exit=0` + net exit 0.
-                - a64 `36/36 (tests=43)` + 25/25 ca âm; x64 `47/47 (tests=45)`; `gpu-x86_64` 46/46 + PPM OK;
-                  `hardening-max` x64 45/45 ×2 + a64 43/43. T1 PASS 717 s.
-                - Nợ: soak thật a64 còn TCP/DNS server cũ (KT-300) — dọn ở `KT-424`; `KT-423f` cần thêm
-                  `kernel_service_files = []` + mở rộng `check-api-boundary.py` (D2-271 Q3).
-                **Tiếp**: `KT-422c` (cutover #2 — blksrv+fssrv, xoá `virtio-blk`/`proc_fs`, EP_NAMES 11→10) → sau đó
-                `423i`/`423g`/`424b`/`424c` song song → `423f` → `423h` → `KT-424`.
+ĐANG CHẠY    : **`KT-422c` CUTOVER #2 + `KT-424b`/`KT-424c` ĐÃ MERGE — T2 PASS `82/82` @`main`** (14 m 19 s,
+                15:29:54 JST 03/12):
+                - FS U-mode thật (rv product-all): `# fs: mount ok replay=0 flush=1 used=53/8162`; shell `ls/cat/
+                  write/mkdir/stat/rm/mv/ln/df/fsck` **qua** fssrv+blksrv U-mode; `# fs: recv ok 0x612`/`reply ok 0x613`.
+                - `exec(path)`: `# product exec: path=/hello.elf src=fs bytes=8496 check=1 RUN OK` + `/u1a.elf` `rt up`;
+                  `# product halt exec: execs=1`. `test-persist`: boot A write + host fsutil get/fsck + boot B cat đúng
+                  `hello` (9/9); `--crash` 15/15 (cắt giữa commit journal, replay 24 B tiền tố).
+                - Kernel rv sạch blk: **`EP_NAMES 11→10`**, `driver_files=14 (đóng băng 14) stale=0`, `check-boot-abi`
+                  10/10 + 22/22; `ktest` 71 TAP, `ktest-pager` 1 TAP (FPU), `persist.sh` cũ xoá.
+                - `KT-424b` ViShell (38 host ca, QEMU 28/28) + `KT-424c` PAL std U1b (42 host ca, `u1b-demo` QEMU);
+                  `v2 check` 51 bước PASS, T1 PASS 793 s.
+                - Nợ: DoD #3 `driver_files=10/stale=5` không đạt (14/0) ⇒ đề xuất `KT-422d` (blk a64/x64); soak thật
+                  a64 còn TCP/DNS cũ (KT-300) ⇒ dọn ở `KT-424`; `fs.vidl` server cho u1b/vishell chờ `KT-424`.
+                **Tiếp (giờ thấp điểm 19:00 JST)**: `KT-423f` (cutover #3 rng+fs .vidl) → `KT-423h` → `KT-424`; song song
+                `KT-423i`/`KT-423g`.
 MÁY (sim)     : `size_of::<Machine<StaticStore, TestObserver>>()` = **181.424** B trên `main` `ea55e8e`/`a0f4e18` (đo trực tiếp 2026-12-02: `vifast-core` **252/252 PASS**, `footprint` **6/6 PASS**, `plat-common` **104/104 PASS**, `vifast-{urt,rt,namesrv}` **55/55 PASS**)
                 (`parts=32`, `Cap=32`, `caps[512]=16384`, `Meta=48`, `vm=7896` [`mappings=1024`, `flushes=256`,
                 **`untypeds[6]=1488`**, `obj_meta=5128`], **`irqs[16]+free[16]=288`**, **`io[4]+maps[32]=816`**, `scalars=311`, `padding=1`, `MachineNoop=168160`, `TestObserver=13264`)

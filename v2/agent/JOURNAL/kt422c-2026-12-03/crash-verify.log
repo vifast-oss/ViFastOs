@@ -1,0 +1,19 @@
+TAP version 13
+# crash: ảnh=/Users/mps/dvchd/ViFastOs/v2/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 đĩa=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt422c-persist/crash/kt422c-crash.img payload=40B
+ok 1 - crash: không có dòng hoàn tất '# shell: write /crash.txt' (cắt trước khi sync trả về)
+ok 2 - crash: boot A mount ok trước khi ghi
+ok 3 - crash: boot A không PANIC
+ok 4 - crash: poller thấy journal commit (VC01) và SIGKILL cả group QEMU giữa lúc ghi
+ok 5 - crash: bản sao ảnh sau cắt byte-identical (sha256 khớp)
+ok 6 - crash: journal header ĐỔI sau lệnh write (564a303103000000→564a303101000000) — transaction của khách đã vào journal
+ok 7 - crash: commit record 'VC01' còn trên đĩa (cắt đúng lúc commit chưa bị xoá)
+ok 8 - crash: host fsck bản sao sau cắt sạch (replay được)
+ok 9 - crash: /crash.txt = tiền tố MỚI 24/40 B (replay đã áp dữ liệu, không rác)
+ok 10 - crash: boot B mount ok sau cắt điện
+ok 11 - crash: boot B journal replay=1 (transaction đã commit được phát lại)
+ok 12 - crash: boot B '# shell: fsck ok' (fsck trong khách sạch)
+ok 13 - crash: boot B không PANIC
+ok 14 - crash: boot B đọc /crash.txt khớp host (bytes=24 first='01234567')
+ok 15 - crash: fsck lần cuối trên ảnh gốc sạch
+# crash: log=/tmp/persist-port/crash.log
+# crash: checks=15 fails=0 logdir=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt422c-persist/crash
