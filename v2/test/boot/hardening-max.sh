@@ -178,11 +178,11 @@ check_hardening_x64() { # <log> [require_full=1] [smap_required=1]
     tap="$(grep -c '^ok ' "$log")"
     marker="$(grep -c '^# viFastOs x86_64: boot ok$' "$log")"
     halt="$(grep -c '^# viFastOs x86_64: halt$' "$log")"
-    if [ "$tap" -ne 45 ] || [ "$marker" -ne 1 ] || [ "$halt" -ne 1 ]; then
+    if [ "$tap" -ne 43 ] || [ "$marker" -ne 1 ] || [ "$halt" -ne 1 ]; then
         if [ "$require_full" != "1" ]; then
             echo "# hardening-max: HARDENING_REQUIRE_FULL=$require_full bị BỎ QUA — từ KT-418d boot chưa hoàn tất luôn ĐỎ (nợ SMAP đã đóng)" >&2
         fi
-        _deny "boot chưa hoàn tất (ok=$tap/45 marker=$marker halt=$halt) — KT-418d: phải đủ 45/45 TAP + marker + halt dưới SMEP+SMAP"
+        _deny "boot chưa hoàn tất (ok=$tap/43 marker=$marker halt=$halt) — KT-418d: phải đủ 43/43 TAP + marker + halt dưới SMEP+SMAP"
         return 1
     fi
     return 0
@@ -230,8 +230,8 @@ check_hardening_a64() { # <log>
         _deny "có $notok TAP đỏ: $(grep -E '^not ok' "$log" | head -1)"
         return 1
     fi
-    if [ "$tap" -ne 43 ]; then
-        _deny "TAP xanh $tap != 50"
+    if [ "$tap" -ne 34 ]; then
+        _deny "TAP xanh $tap != 34"
         return 1
     fi
     if [ "$marker" -ne 1 ]; then
@@ -255,11 +255,11 @@ selftest() {
     _ok() { ca=$((ca + 1)); echo "ok $ca - $1"; }
     _bad() { ca=$((ca + 1)); fails=$((fails + 1)); echo "not ok $ca - $1"; }
 
-    # ---- log x86_64 "tốt" (đủ mọi mẫu mà check_hardening_x64 đòi), 45 dòng `ok`.
+    # ---- log x86_64 "tốt" (đủ mọi mẫu mà check_hardening_x64 đòi), 43 dòng `ok` (sau cutover #3).
     good="$tmp/x64-good.log"
     {
         echo 'TAP version 13'
-        echo '1..45'
+        echo '1..43'
         # **KT-417c** — GDT thứ tự `planned`: user **code** = entry 4 ⇒ `cs = 0x23`, user data =
         # entry 3 ⇒ `ss = 0x1b` (trước KT-417c là `0x1b`/`0x23`).
         echo '# umode: iretq entry=0x100000000f sp=0x1000002000 rflags=0x202 cs=0x23 ss=0x1b code_va=0x1000000000'
@@ -268,8 +268,8 @@ selftest() {
         echo '# vspace: cross fault vec=14 err=0x6 cr2=0x1000003000 cs=0x23 rip=0x1000000027 user=1'
         echo 'ok 12 - umode: ring3 entered'
         echo '# sched: cpl3 preempted=1 resumed=1 cs=0x23'
-        for i in $(seq 1 45); do
-            case $i in 12 | 45) continue ;; esac
+        for i in $(seq 1 43); do
+            case $i in 12 | 43) continue ;; esac
             echo "ok $i - ca $i"
         done
         echo '# viFastOs x86_64: boot ok'
@@ -325,10 +325,10 @@ selftest() {
     good="$tmp/a64-good.log"
     {
         echo 'TAP version 13'
-        echo '1..43'
+        echo '1..34'
         echo '# pan: va=0x70000000 pan_supported=1 ec=0x25 far=0x70000000 elr=0x4008f898 fault_ok=1 pan_off_read=0x0000000000000000 no_fault=1 restored=1 ok=1'
         echo 'ok 34 - pan: el1 khong doc trang el0'
-        for i in $(seq 1 42); do echo "ok $i - ca $i"; done
+        for i in $(seq 1 33); do echo "ok $i - ca $i"; done
         echo '# viFastOs aarch64: boot ok'
         echo '# viFastOs aarch64: halt'
     } >"$good"
@@ -349,7 +349,7 @@ selftest() {
     mk64 'pan-ok-0' 's/ ok=1$/ ok=0/'
     mk64 'co-trap' 's/^# viFastOs aarch64: halt$/# trap: slot=4 off=0x200 ec=0x00 il=1 far=0x1 elr=0x2 spsr=0x3c5\n# viFastOs aarch64: halt/'
     mk64 'thieu-ok-34' '/^ok 34 - pan/d'
-    mk64 'tap-do' 's/^ok 42 - ca 42$/not ok 42 - ca 42/'
+    mk64 'tap-do' 's/^ok 33 - ca 33$/not ok 33 - ca 33/'
     mk64 'thieu-marker' '/^# viFastOs aarch64: boot ok/d'
 
     echo "# hardening-max --selftest: $((ca - fails))/$ca ca đúng như phải"
@@ -504,7 +504,7 @@ run_x64() {
     boot_x64 "$LOGDIR/x64-max.log" "$X64_CPU" || return 2
     # **KT-418d** — `$REQUIRE_FULL` mặc định `1`; đặt `0` **không** nới (check fail-closed).
     if check_hardening_x64 "$LOGDIR/x64-max.log" "$REQUIRE_FULL"; then
-        echo "ok 1 - x86_64 -cpu $X64_CPU: SMEP/SMAP bật thật + 2 ca âm thật + cross fault + preempt CPL3 + 45/45 TAP + marker + halt"
+        echo "ok 1 - x86_64 -cpu $X64_CPU: SMEP/SMAP bật thật + 2 ca âm thật + cross fault + preempt CPL3 + 43/43 TAP + marker + halt"
     else
         echo "not ok 1 - x86_64 -cpu $X64_CPU: $fail_reason"
         rc=1
@@ -513,7 +513,7 @@ run_x64() {
     # không còn lỗi nào khác ngoài 4 điểm `SMAP` đã vá ở `KT-418d`).
     boot_x64 "$LOGDIR/x64-nosmap.log" "$X64_CPU,-smap" || return 2
     if check_hardening_x64 "$LOGDIR/x64-nosmap.log" 1 0; then
-        echo "ok 2 - x86_64 -cpu $X64_CPU,-smap: cả ảnh chạy hết 45/45 TAP + marker + halt (đối chứng SMAP)"
+        echo "ok 2 - x86_64 -cpu $X64_CPU,-smap: cả ảnh chạy hết 43/43 TAP + marker + halt (đối chứng SMAP)"
     else
         echo "not ok 2 - x86_64 -cpu $X64_CPU,-smap: $fail_reason"
         rc=1
@@ -534,7 +534,7 @@ run_a64() {
     }
     boot_a64 "$LOGDIR/a64-max.log" "$A64_CPU" || return $?
     if check_hardening_a64 "$LOGDIR/a64-max.log"; then
-        echo "ok 3 - aarch64 -cpu $A64_CPU: PAN bật thật + data abort thật + 43/43 TAP + marker + halt"
+        echo "ok 3 - aarch64 -cpu $A64_CPU: PAN bật thật + data abort thật + 34/34 TAP + marker + halt"
     else
         echo "not ok 3 - aarch64 -cpu $A64_CPU: $fail_reason"
         rc=1
