@@ -742,71 +742,73 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         match fs_ram_opt {
             Some(fs_ram) => {
                 fs_ram_cap = Some(fs_ram);
-        // Stack **48 KiB** (12 trang, không phải 8): `Fs` (inode + bitmap + journal) **sống trên
-        // stack** cả đời server và `vifast_fs::mount` dùng thêm buffer; đo được 32 KiB **tràn**
-        // 4,3 KiB (`scause=0xf` tại `0x400f6f08`) ⇒ cấp dư, không nới ngưỡng nào.
-        // **`KT-422c`** — stack **4 trang (16 KiB)**: `Fs` nay ở `.bss` (StaticSlot + `initialize()`
-        // tại chỗ) nên chỉ cần buffer mount ~1 KiB; giữ **ngân sách mapping 64** cho `exec`
-        // (`shell 28 + fs 24 + con 12 = 64` — đo được `Load(Obj(NotEnoughMemory))` ở 8 trang).
-        match user::load_init_slot_with_stack(FS_QEMU_ELF, fs_ram, SLOT_FS, 3) {
-            Ok(loaded) => {
-                if !loaded.check_ok || loaded.wx_pages != 0 || !loaded.high_half_unmapped {
-                    fail(platform, "fs_qemu: ke hoach nap sai (W^X/cờ)");
-                }
-                // **`KT-422c`** — trang IPC buffer của loader (VA `USER_IPC_BUFFER_VA`) để bind
-                // vào TCB fs (`Recv` đọc header 60 word; thiếu ⇒ `Alignment` 5).
-                let mut ipc_frame = None;
-                for i in 0..crate::proc_fs_srv::FS_CNODE_SLOTS {
-                    if loaded.pages.va(i) == vifast_plat_riscv64::ipc_buffer::USER_IPC_BUFFER_VA {
-                        ipc_frame = Some(loaded.pages.cap(i));
-                        break;
-                    }
-                }
-                let Some(ipc_frame) = ipc_frame else {
-                    fail(platform, "fs_qemu: khong tim thay trang IPC buffer");
-                };
-                let srv = core_bridge::with_machine(|m| {
-                    proc_fs_srv::build(
-                        m,
-                        rig.root,
-                        SlotRef::new(rig.root, 0),
-                        loaded.vspace,
-                        fs_ram,
-                        net_reuse,
-                        ipc_frame,
-                    )
-                });
-                {
-                    let mut w = PlatformWriter(platform);
-                    let _ = writeln!(
+                // Stack **48 KiB** (12 trang, không phải 8): `Fs` (inode + bitmap + journal) **sống trên
+                // stack** cả đời server và `vifast_fs::mount` dùng thêm buffer; đo được 32 KiB **tràn**
+                // 4,3 KiB (`scause=0xf` tại `0x400f6f08`) ⇒ cấp dư, không nới ngưỡng nào.
+                // **`KT-422c`** — stack **4 trang (16 KiB)**: `Fs` nay ở `.bss` (StaticSlot + `initialize()`
+                // tại chỗ) nên chỉ cần buffer mount ~1 KiB; giữ **ngân sách mapping 64** cho `exec`
+                // (`shell 28 + fs 24 + con 12 = 64` — đo được `Load(Obj(NotEnoughMemory))` ở 8 trang).
+                match user::load_init_slot_with_stack(FS_QEMU_ELF, fs_ram, SLOT_FS, 3) {
+                    Ok(loaded) => {
+                        if !loaded.check_ok || loaded.wx_pages != 0 || !loaded.high_half_unmapped {
+                            fail(platform, "fs_qemu: ke hoach nap sai (W^X/cờ)");
+                        }
+                        // **`KT-422c`** — trang IPC buffer của loader (VA `USER_IPC_BUFFER_VA`) để bind
+                        // vào TCB fs (`Recv` đọc header 60 word; thiếu ⇒ `Alignment` 5).
+                        let mut ipc_frame = None;
+                        for i in 0..crate::proc_fs_srv::FS_CNODE_SLOTS {
+                            if loaded.pages.va(i)
+                                == vifast_plat_riscv64::ipc_buffer::USER_IPC_BUFFER_VA
+                            {
+                                ipc_frame = Some(loaded.pages.cap(i));
+                                break;
+                            }
+                        }
+                        let Some(ipc_frame) = ipc_frame else {
+                            fail(platform, "fs_qemu: khong tim thay trang IPC buffer");
+                        };
+                        let srv = core_bridge::with_machine(|m| {
+                            proc_fs_srv::build(
+                                m,
+                                rig.root,
+                                SlotRef::new(rig.root, 0),
+                                loaded.vspace,
+                                fs_ram,
+                                net_reuse,
+                                ipc_frame,
+                            )
+                        });
+                        {
+                            let mut w = PlatformWriter(platform);
+                            let _ = writeln!(
                         w,
                         "# product fs: u-mode rig ram_untyped=8MiB dev_pa=0x{:x} ecam=0x{:x} tcb={}",
                         proc_fs_srv::DEV_PA_BASE,
                         vifast_plat_riscv64::pci::ECAM_BASE,
                         srv.tcb_obj
                     );
+                        }
+                        let mut task = Task {
+                            slot: SLOT_FS,
+                            loaded,
+                            tf: TrapFrame::zeroed(),
+                            exited: false,
+                        };
+                        task.tf.x[REG_SP] = user::USER_STACK_TOP;
+                        task.tf.sepc = task.loaded.entry;
+                        Some((task, srv.tcb_obj))
+                    }
+                    Err(error) => {
+                        let mut w = PlatformWriter(platform);
+                        let _ = writeln!(
+                            w,
+                            "# product load: fs_qemu that bai kind={} ({:?})",
+                            error.name(),
+                            error
+                        );
+                        None
+                    }
                 }
-                let mut task = Task {
-                    slot: SLOT_FS,
-                    loaded,
-                    tf: TrapFrame::zeroed(),
-                    exited: false,
-                };
-                task.tf.x[REG_SP] = user::USER_STACK_TOP;
-                task.tf.sepc = task.loaded.entry;
-                Some((task, srv.tcb_obj))
-            }
-            Err(error) => {
-                let mut w = PlatformWriter(platform);
-                let _ = writeln!(
-                    w,
-                    "# product load: fs_qemu that bai kind={} ({:?})",
-                    error.name(),
-                    error
-                );
-                None
-            }
-        }
             }
             None => {
                 let mut w = PlatformWriter(platform);

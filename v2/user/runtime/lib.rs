@@ -1365,6 +1365,9 @@ pub mod static_slot {
         /// # An toàn
         /// Như [`Self::get`].
         #[allow(unsafe_code)]
+        // `mut_from_ref` là **hợp đồng có chủ ý** của shim U-mode: ô `StaticSlot` chỉ dùng tuần tự
+        // (một hart, init rồi serve), không tạo hai `&mut` cùng lúc — xem doc module + SAFETY.
+        #[allow(clippy::mut_from_ref)]
         pub fn get_mut(&self) -> &mut T {
             // SAFETY: xem doc module.
             unsafe { &mut *self.value.get() }

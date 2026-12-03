@@ -4,7 +4,7 @@
 #
 # D2-08: ảnh test KHÔNG nằm trong ảnh sản phẩm — cùng crate nhưng bin + feature riêng. Mỗi boot chỉ
 # kết thúc được một lần bằng PANIC có chủ đích ⇒ **năm** ảnh test (KT-66 thêm `ktest-proc`;
-# KT-72 thêm `ktest-vblk` — ảnh virtio-blk cần `-drive`):
+# KT-72 thêm `ktest-vblk` — **đã bỏ ở `KT-422c`** (driver virtio-blk ra U-mode; đường đĩa thật = `persist-umode.sh`):
 #   - `ktest`       : 71 TAP — KT-45 (image + trap) + KT-46 (mmu/walk/guard) + KT-48 (PLIC/UART IRQ)
 #                     + KT-47 (timer SBI) + KT-49 (SMP 15..19) + KT-50 (IPI 20..24) + KT-51 (TLB/ASID
 #                     25..29) + KT-52 (object layer 30..36) + KT-55 (conformance 5 `.scn` 37:
@@ -39,7 +39,7 @@
 #                     `Resume` chạy lại (tác vụ đích chạy thật ở `resume_entry`); năm ca âm
 #                     (`Defer` ⇒ 5, arity 0/2 ⇒ 5, `Inactive`/`BlockedOnSend` ⇒ 17, thiếu
 #                     `RIGHT_WRITE` ⇒ 3).
-LABELS="ktest ktest-guard ktest-user ktest-pager ktest-proc ktest-vblk ktest-con ktest-exec ktest-ipc ktest-irq ktest-iommu" # thứ tự in bảng + thứ tự boot trong một vòng
+LABELS="ktest ktest-guard ktest-user ktest-pager ktest-proc ktest-con ktest-exec ktest-ipc ktest-irq ktest-iommu" # thứ tự in bảng + thứ tự boot trong một vòng
 LABEL_COUNT=0                              # số ảnh (đếm từ LABELS; không hardcode 3/4)
 TIMEOUT_DS=200                        # 20 s/boot (D2-72 Q10), đơn vị 0,1 s
 QEMU_ICOUNT="-icount shift=6"         # D2-74 (shift CỐ ĐỊNH, không `auto`)
@@ -130,7 +130,6 @@ image_path() {
         ktest-user) printf '%s/vifast-kbin-ktest-user' "$IMG_DIR" ;;
         ktest-pager) printf '%s/vifast-kbin-ktest-pager' "$IMG_DIR" ;;
         ktest-proc) printf '%s/vifast-kbin-ktest-proc' "$IMG_DIR" ;;
-        ktest-vblk) printf '%s/vifast-kbin-ktest-vblk' "$IMG_DIR" ;;
         ktest-con) printf '%s/vifast-kbin-ktest-con' "$IMG_DIR" ;;
         ktest-exec) printf '%s/vifast-kbin-ktest-exec' "$IMG_DIR" ;;
         ktest-ipc) printf '%s/vifast-kbin-ktest-ipc' "$IMG_DIR" ;;
@@ -479,7 +478,6 @@ manifest_for() {
         ktest-user) manifest_user ;;
         ktest-pager) manifest_pager ;;
         ktest-proc) manifest_proc ;;
-        ktest-vblk) manifest_vblk ;;
         ktest-con) manifest_con ;;
         ktest-exec) manifest_exec ;;
         ktest-ipc) manifest_ipc ;;
@@ -718,23 +716,6 @@ EOF
 ^Platform HART Count *: *__SMP__$
 EOF
             ;;
-        ktest-vblk) cat <<'EOF'
-^# vblk image: hart=[0-9]+ stvec=0x[0-9a-f]+ direct=1 satp=0x[0-9a-f]+ mode=8 tables=[0-9]+ used=[0-9]+ const:disk_bytes=4194304$
-^# vblk pci: functions=[0-9]+ bus=[0-9]+ dev=[0-9]+ func=[0-9]+ vendor=0x1af4 device=0x100[12] bar=[0-9]+ kind=mem(32|64) size=[0-9]+ assigned=0x[0-9a-f]+ readback=0x[0-9a-f]+ command=0x[0-9a-f]+$
-^# vblk cap: common=0x[0-9a-f]+ notify=0x[0-9a-f]+ device=0x[0-9a-f]+ isr=0x[0-9a-f]+ mul=[0-9]+ cap_bar=[0-9]+ ecam=0x[0-9a-f]+ ecam_identity=1 bar_identity=1 cap_ranges_ok=1 overlap_checked=1 other_bars=[0-9]+ reserved_ranges=[0-9]+$
-^# vblk dev: capacity=[1-9][0-9]* blk_size=512 size_max=[0-9]+ seg_max=[0-9]+ num_queues=[1-9][0-9]* queue_max=[0-9]+ queue_size=[3-9][0-9]* device_features=0x[0-9a-f]+ driver_features=0x100000200 flush_feature=1 status=0xf notify_off=[0-9]+ notify_addr=0x[0-9a-f]+ config_generation=[0-9]+$
-^# vblk dma: desc=0x[0-9a-f]+ avail=0x[0-9a-f]+ used=0x[0-9a-f]+ req=0x[0-9a-f]+ data=0x[0-9a-f]+ status_pa=0x[0-9a-f]+ identity=1 version1=1 status_readback=0xf$
-^# vblk io: const:sectors=8 const:passes=2 writes=16 reads=16 compared=8192 \(=reads\(16\)\*512\) mismatched=0 first_diff=[0-9]+ requests=[0-9]+ completions=[0-9]+ const:first_lba=6000$
-^# vblk flush: calls=2 flushes=[0-9]+ completions=2 device_status=0xf driver_ok=1 errors=[0-9]+ timeouts=0$
-^# vblk fs: phase=write formatted=1 wrote=69 fsck_clean=1 found=0 fixed=0 unfixed=0 const:payload_len=69$
-^# vblk fs: phase=remount read_len=69 content_match=1 fsck_clean=1 const:payload_len=69$
-^# vblk magic: lba0_read=1 lba0_zero=1 lba1_read=1 lba1_magic=VF04 lba1_version=4 lba1_total_blocks=8192$
-^# vblk loi: capacity=8192 refused=OutOfRange refused_no_request=1 \(=requests_after\([0-9]+\)-requests_before\([0-9]+\)\) forced=Io forced_requests=1 \(=requests_after\([0-9]+\)-requests_before\([0-9]+\)\) recovered=1 device_status=0xf id_mismatch=0 timeouts=0 const:id_timeout_proven=0 errors_before=[0-9]+ errors_after=[0-9]+ errors_delta=1 \(=after-before\) fs_err_refused=Invalid$
-^# vblk stats: requests=[0-9]+ reads=[0-9]+ writes=[0-9]+ flushes=[0-9]+ completions=[0-9]+ errors=[0-9]+ notifies=[0-9]+ id_mismatch=0 timeouts=0 capacity=8192$
-^OpenSBI v[0-9]+\.[0-9]+\.[0-9]+$
-^Platform HART Count *: *__SMP__$
-EOF
-            ;;
         ktest-exec) cat <<'EOF'
 ^# exec rig: stvec=0x[0-9a-f]+ untyped=[0-9]+ core_untyped=[0-9]+ images=[0-9]+ cspace=[0-9]+ tcb=[0-9]+ tcb_cptr=[0-9]+ tls_const=0x74310001$
 ^# tls: set=0x74310001 observed_first=0 observed=0x74310001 method=15 const:method_source=spec traps=[0-9]+ stats=[0-9]+ sys0_calls=[0-9]+ sys0_err=0 exit=1 exit2=1 tcb=0x[0-9a-f]+ tcb_tls=0x74310001 ok=1$
@@ -903,7 +884,6 @@ panic_allow_re() {
         ktest-user) printf '%s' '^PANIC: KT-67b u-mode pha syscall, invocation, capalloc, IDL va ring xong \(29 TAP, 0 fail\)$' ;;
         ktest-pager) printf '%s' '^PANIC: KT-70 pager va page cache va FPU xong \(9 TAP, 0 fail\)$' ;;
         ktest-proc) printf '%s' '^PANIC: u-mode fault scause=0xc stval=0x[0-9a-f]+ sepc=0x[0-9a-f]+ sstatus=0x[0-9a-f]+ from_u=1$' ;;
-        ktest-vblk) printf '%s' '^PANIC: KT-72 vblk xong \(6 TAP, 0 fail\)$' ;;
         ktest-con) printf '%s' '^PANIC: KT-73 con xong \(5 TAP, 0 fail\)$' ;;
         ktest-exec) printf '%s' '^PANIC: KT-74 tls va exec \+ KT-420c Tcb.Exec xong \(10 TAP, 0 fail\)$' ;;
         ktest-ipc) printf '%s' '^PANIC: KT-329 ipc u-mode \+ mr buffer \+ tcb configure \+ cap transfer \+ configure full \+ tcb resume \+ configure vspace \+ tcb suspend \+ vspace clear \+ hai tcb \+ suspend defer xong \(11 TAP, 0 fail\)$' ;;
@@ -1166,9 +1146,6 @@ validate_norm() {
             check_stack_lines "$log" "$smp"
             check_evidence "$log" "$label" "$smp"
             ;;
-        ktest-vblk)
-            check_evidence "$log" "$label" "$smp"
-            ;;
         ktest-exec)
             check_evidence "$log" "$label" "$smp"
             ;;
@@ -1217,21 +1194,8 @@ run_one() {
     log="$(log_path "$label" "$smp" "$idx")"
     t0="$(now_s)"
     RUN_RESULT=""
-    # KT-72: mỗi boot ảnh vblk nhận một ảnh đĩa raw **4 MiB** mới (8192 sector 512 B) qua
-    # `-drive`+`-device virtio-blk-pci`; xoá trước mỗi boot để kết quả tất định (không phụ thuộc
-    # lần chạy trước) và để test **format từ đầu** trên thiết bị thật.
-    if [ "$label" = "ktest-vblk" ]; then
-        disk="$LOGDIR/vblk-smp$smp-boot$idx.img"
-        rm -f "$disk"
-        if ! dd if=/dev/zero of="$disk" bs=1m count=4 2>/dev/null; then
-            echo "not ok - $label smp=$smp boot $idx: không tạo được ảnh đĩa 4 MiB $disk" >&2
-            fails=$((fails + 1))
-            RUN_RESULT=FAIL
-            record_row "$label" "$smp" "$idx" "-" FAIL "$disk"
-            return 1
-        fi
-        qextra=(-drive "file=$disk,format=raw,if=none,id=hd0" -device virtio-blk-pci,drive=hd0)
-    fi
+    # **`KT-422c`** — ảnh `ktest-vblk` đã xoá (driver virtio-blk + vifast-fs ra U-mode); `-drive`
+    # của nó cũng bỏ. Đường test đĩa thật nay là `persist-umode.sh` + ảnh `product-all`.
     # KT-73: ảnh `ktest-con` cần **virtio-console** trên bus virtio-serial + một `chardev pipe`:
     # `.out` là bằng chứng **độc lập phía host** cho byte guest ghi (tx); `.in` (FIFO) là byte host
     # bơm cho rx. FIFO được tạo mới mỗi boot; bơm **sau** khi guest in marker `# con: rx armed`.
@@ -1618,7 +1582,6 @@ run_matrix() {
     build_suite ktest-user suite-user "$LOGDIR/k3-ktest-build-user.log"
     build_suite ktest-pager suite-pager "$LOGDIR/k3-ktest-build-pager.log"
     build_suite ktest-proc suite-proc "$LOGDIR/k3-ktest-build-proc.log"
-    build_suite ktest-vblk suite-vblk "$LOGDIR/k3-ktest-build-vblk.log"
     build_suite ktest-con suite-con "$LOGDIR/k3-ktest-build-con.log"
     build_suite ktest-exec suite-exec "$LOGDIR/k3-ktest-build-exec.log"
     build_suite ktest-ipc suite-ipc "$LOGDIR/k3-ktest-build-ipc.log"

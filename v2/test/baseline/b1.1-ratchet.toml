@@ -13,6 +13,7 @@
 # Sinh từ cây tại `67b4ee2a` (KT-400 đã merge) — 3 cạnh dep + 23 tệp driver.
 # **KT-421c** (2026-12-03): cắt mạng khỏi kernel — bỏ 3 cạnh `-> vifast-net` và 8 tệp net/tcp đã xoá
 # (ratchet chỉ được GIẢM; `stale=11 -> 0`).
+# **KT-422c** (2026-12-03): bỏ thêm `plat-riscv64/src/virtio_blk.rs` (blk ra U-mode) — `stale=1 -> 0`.
 version = 1
 frozen_at = "2026-11-24"
 targets = ["vifast-net", "vifast-fs", "vifast-vfs"]
@@ -31,7 +32,6 @@ driver_files = [
     "v2/kernel/vifast-plat-aarch64/tests/virtio_blk.rs",
     "v2/kernel/vifast-plat-aarch64/tests/virtio_gpu.rs",
     "v2/kernel/vifast-plat-aarch64/tests/virtio_input.rs",
-    "v2/kernel/vifast-plat-riscv64/src/virtio_blk.rs",
     "v2/kernel/vifast-plat-riscv64/src/virtio_console.rs",
     "v2/kernel/vifast-plat-riscv64/src/virtio_gpu.rs",
     "v2/kernel/vifast-plat-riscv64/src/virtio_input.rs",

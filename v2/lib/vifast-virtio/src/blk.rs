@@ -120,7 +120,7 @@ pub struct BuiltRequest {
 ///
 /// # Đây là mã của driver **thật**
 ///
-/// `v2/kernel/vifast-plat-riscv64/src/virtio_blk.rs` (`submit`) gọi **đúng hàm này** — không chép
+/// `v2/kernel/vifast-plat-aarch64/src/virtio_blk.rs` (`submit`) gọi **đúng hàm này** — không chép
 /// lại công thức ở đâu khác. Nhờ vậy test host (`tests/driver_request.rs`) chạy **cùng** mã được
 /// biên dịch vào ảnh, và `StrictBlk` kiểm đúng cái driver thật sự gửi.
 ///

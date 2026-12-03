@@ -355,16 +355,15 @@ def selftest() -> int:
                     "; ".join(rep.errors),
                 )
             )
-        # Đối chứng dương **trên tệp THẬT**: bốn driver virtio thật phải được nhận là driver
+        # Đối chứng dương **trên tệp THẬT**: ba driver virtio thật phải được nhận là driver
         # (nếu không, luật arch báo oan trên cây thật ⇒ `v2 check` đỏ). Ca này chết nếu ai đó
         # đổi marker ngữ nghĩa sang thứ các driver thật **không** có.
         _real_root = _REPO_ROOT
         # **KT-421c** (2026-12-03): `virtio_net.rs` đã bị xoá khỏi kernel (mạng ra U-mode) ⇒ đối chứng
-        # dương chỉ còn 4 driver virtio thật; danh sách phải **co theo cây**, không giữ tệp đã xoá.
+        # dương phải **co theo cây**. **KT-422c**: `virtio_blk.rs` (rv) cũng xoá (blk ra U-mode) ⇒ còn 3 driver.
         _real_virtio = (
             "v2/kernel/vifast-plat-riscv64/src/virtio_input.rs",
             "v2/kernel/vifast-plat-riscv64/src/virtio_gpu.rs",
-            "v2/kernel/vifast-plat-riscv64/src/virtio_blk.rs",
             "v2/kernel/vifast-plat-riscv64/src/virtio_console.rs",
         )
         _real_missing = [r for r in _real_virtio if not (_real_root / r).is_file()]
@@ -376,7 +375,7 @@ def selftest() -> int:
         ]
         cases.append(
             (
-                "KT-267 (b) đối chứng dương trên tệp THẬT: 4 driver virtio được nhận",
+                "KT-267 (b) đối chứng dương trên tệp THẬT: 3 driver virtio được nhận",
                 not _real_missing and not _real_not_driver,
                 f"missing={_real_missing} not_driver={_real_not_driver}",
             )

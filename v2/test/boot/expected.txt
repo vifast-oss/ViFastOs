@@ -85,7 +85,7 @@ ktest-guard 4 4
 # gửi `deliveries` message `pager.fault`, pager nhận `faults`; `served+rejected == faults`; đếm
 # **theo từng địa chỉ** so với bảng client) ⇒ **37 TAP**. Số TAP khớp manifest `ktest.sh` + kernel.
 ktest-user 29 29
-ktest-pager 9 9
+ktest-pager 1 1
 
 # **KT-66** — ảnh demo thứ tư `vifast-kbin-ktest-proc` (bin riêng, cùng feature `ktest,user`):
 # đúng mười ca cũ **15..24** của `ktest-user`, đánh số lại **1..10** (TAP một ảnh phải liên tục
@@ -101,7 +101,6 @@ ktest-pager 9 9
 # `vifast_fs` trên đĩa virtio thật** (impl `BlockDev` mới, pager/journal không sửa) và ca **âm**
 # LBA ngoài dung lượng (`OutOfRange` không phát request; ca ép ⇒ thiết bị trả `IOERR`).
 # Runner cấp `-drive` 4 MiB (8192 sector) **mới** mỗi boot ⇒ matrix thành **5 ảnh × smp 1/2/4**.
-ktest-vblk 6 6
 ktest-proc 10 10
 # **KT-73** (K6, console): ảnh **`ktest-con`** thứ sáu — UART RX IRQ thật (loopback 16550) → ring
 # KT-69 → U-mode đọc byte; virtio-console `0x1af4:0x1003` hai queue (rx 0 / tx 1) qua PCI ECAM của

@@ -665,7 +665,11 @@ fn cmd_run(verb: &[u8], path: &[u8]) {
             // Ngắn hơn `size` đã khai ⇒ `EXEC_END` sẽ bị kernel từ chối (không exec nửa ảnh).
             break;
         }
-        if !send_retry(EP_EXEC, EXEC_DATA, [count as u64, reply[1], reply[2], reply[3]]) {
+        if !send_retry(
+            EP_EXEC,
+            EXEC_DATA,
+            [count as u64, reply[1], reply[2], reply[3]],
+        ) {
             put(b"# shell: ");
             put(verb);
             put(b" timeout\n");

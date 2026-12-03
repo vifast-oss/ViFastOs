@@ -8,7 +8,8 @@
 //! gửi request sai vẫn có thể qua, vì test không bao giờ chạy mã của driver.
 //!
 //! Tệp này đóng đúng lỗ ấy: nó gọi [`vifast_virtio::blk::build_request`] — **chính hàm** mà
-//! `v2/kernel/vifast-plat-riscv64/src/virtio_blk.rs::submit` gọi (cùng mã, biên dịch vào ảnh) — rồi
+//! `v2/kernel/vifast-plat-aarch64/src/virtio_blk.rs::submit` gọi (cùng mã, biên dịch vào ảnh;
+//! **`KT-422c`**: bản riscv64 đã xoá — driver blk ra U-mode, đối chứng chuyển sang aarch64) — rồi
 //! đưa kết quả cho `StrictBlk` kiểm. Không chép lại công thức nào.
 //!
 //! # Phủ
@@ -188,7 +189,7 @@ fn hinh_dang_request_dung() {
 const DRIVER_SRC: &str = include_str!("../src/blkdev.rs");
 
 /// Adapter của một nền tảng (chỉ còn MMIO/DMA/clock) — phải **không** chứa `ReqHeader::new(`.
-const ADAPTER_SRC: &str = include_str!("../../../kernel/vifast-plat-riscv64/src/virtio_blk.rs");
+const ADAPTER_SRC: &str = include_str!("../../../kernel/vifast-plat-aarch64/src/virtio_blk.rs");
 
 #[test]
 fn driver_that_dung_build_request() {
