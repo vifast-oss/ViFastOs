@@ -78,9 +78,12 @@ thiếu kịch bản `vishell` ⇒ mã thoát fail-closed.
 v2 nightly: PASS (1 bước; bằng chứng /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261203-194648-ec7c821d; STATUS.md đã sinh)
 ```
 
-T1 chạy trên cây ứng viên: log `kt424-2026-12-04/t1.log`. T2 cuối: `kt424-2026-12-04/t2-candidate.log`
-(lượt ghi tại chỗ này là lượt bị luật K6 chặn vì báo cáo chứa số ngoài `scope=`; sau khi sửa báo cáo, Lead
-chạy lại và cập nhật đúng tệp đó trước khi gọi `DONE`).
+T1 chạy trên cây ứng viên: log `kt424-2026-12-04/t1.log`. T2 cuối trên ứng viên đã commit:
+
+```text scope=kt424-2026-12-04/t2-final.log
+# gate-steps registered=84 ran=84 skipped=0 failed=0
+v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
+```
 
 ## Nợ còn mở (đã ghi `BLOCKED.md`)
 
