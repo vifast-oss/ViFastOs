@@ -32,13 +32,27 @@ export CARGO_TARGET_DIR="$TARGET_DIR"
 # `-C link-arg` chỉ có tác dụng ở lượt biên dịch bin; rlib bỏ qua (an toàn khi áp cho mọi crate).
 export RUSTFLAGS="--cfg rt_alloc --check-cfg=cfg(rt_alloc) -C link-arg=-T$LDS ${RUSTFLAGS:-}"
 
+# Profile ảnh PoC: crate là **member** của workspace `v2/user` ⇒ `[profile.release]` trong
+# `u1b-std/Cargo.toml` bị cargo bỏ qua ("profiles for the non root package will be ignored").
+# Cấu hình phải nằm ở workspace root — hoặc ở đây, bằng `--config` (không sửa `v2/user/Cargo.toml`
+# theo phạm vi task). Giữ đúng giá trị đã đo khi crate còn `[workspace]` rỗng: `opt-level="z"`
+# + LTO + 1 codegen unit ⇒ ảnh ≤ 6 trang mapping (`MAX_MAPPINGS = 64`, shell+fs U-mode giữ 56).
+PROFILE_FLAGS=(
+    --config 'profile.release.panic="abort"'
+    --config 'profile.release.opt-level="z"'
+    --config 'profile.release.lto=true'
+    --config 'profile.release.codegen-units=1'
+    --config 'profile.release.debug=0'
+)
+
 echo "# u1b-build: crate=$CRATE target=$TARGET lds=$LDS"
 "$CARGO" build \
     --manifest-path "$CRATE/Cargo.toml" \
     --target "$TARGET" \
     --release \
     --features demo \
-    --bin u1b-demo || exit 1
+    --bin u1b-demo \
+    "${PROFILE_FLAGS[@]}" || exit 1
 
 ELF="$TARGET_DIR/$TARGET/release/u1b-demo"
 [ -f "$ELF" ] || { echo "# u1b-build: khong thay $ELF" >&2; exit 1; }

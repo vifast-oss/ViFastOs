@@ -135,7 +135,11 @@ pub trait Futex {
     /// trả [`WaitOutcome::WouldBlock`] để caller `Yield`.
     fn wait(&mut self, addr: u64, expected: u64) -> Result<WaitOutcome, ThreadError>;
     /// Đánh thức tối đa `n` waiter ở `addr`; trả số đã đánh thức.
-    fn wake(&mut self, addr: u64, n: u32) -> Result<u32, ThreadError>;
+    ///
+    /// Tên theo wrapper syscall `WakeAddr` (10) — **không** đặt `wake` trần: `check-wake-paths`
+    /// (D2-144) coi `wake(` trong mã sản phẩm là API chỉ-dùng-cho-test; `wake_addr(` mới là dạng
+    /// được phép.
+    fn wake_addr(&mut self, addr: u64, n: u32) -> Result<u32, ThreadError>;
 }
 
 /// `WaitAddr`/`WakeAddr` thật trên [`System`].
@@ -167,7 +171,7 @@ impl<S: Syscalls> Futex for KernelFutex<S> {
         }
     }
 
-    fn wake(&mut self, addr: u64, n: u32) -> Result<u32, ThreadError> {
+    fn wake_addr(&mut self, addr: u64, n: u32) -> Result<u32, ThreadError> {
         let reply = self.sys.wake_addr(addr, n);
         if reply[0] != 0 {
             return Err(ThreadError::Abi(reply[0]));
@@ -260,7 +264,7 @@ impl Mutex {
     ) -> Result<u32, ThreadError> {
         self.value.store(value, Ordering::Release);
         self.state.store(UNLOCKED, Ordering::Release);
-        let _ = futex.wake(self.address(), 1)?;
+        let _ = futex.wake_addr(self.address(), 1)?;
         Ok(value)
     }
 
@@ -544,7 +548,7 @@ impl Futex for CoopFutex {
         Ok(WaitOutcome::WouldBlock)
     }
 
-    fn wake(&mut self, _addr: u64, n: u32) -> Result<u32, ThreadError> {
+    fn wake_addr(&mut self, _addr: u64, n: u32) -> Result<u32, ThreadError> {
         let woken = n.min(self.waiters);
         self.waiters -= woken;
         self.wakes = self.wakes.saturating_add(woken);
@@ -755,12 +759,16 @@ mod tests {
             fn wait(&mut self, _addr: u64, _expected: u64) -> Result<WaitOutcome, ThreadError> {
                 Ok(WaitOutcome::Parked)
             }
-            fn wake(&mut self, _addr: u64, _n: u32) -> Result<u32, ThreadError> {
+            fn wake_addr(&mut self, _addr: u64, _n: u32) -> Result<u32, ThreadError> {
                 Ok(0)
             }
         }
         let mutex = Mutex::new(0);
-        let _ = mutex.try_acquire();
+        assert_eq!(
+            mutex.try_acquire(),
+            Ok(0),
+            "khoá phải lấy được trước khi thử park"
+        );
         assert_eq!(mutex.acquire(&mut NeverWake), Err(ThreadError::Deadlock));
     }
 
@@ -769,7 +777,7 @@ mod tests {
         let sys = MockSys::default();
         let mut futex = KernelFutex::new(sys);
         assert_eq!(futex.wait(0x1000, 0), Ok(WaitOutcome::Parked));
-        assert_eq!(futex.wake(0x1000, 2), Ok(2));
+        assert_eq!(futex.wake_addr(0x1000, 2), Ok(2));
         sys_mut(&mut futex).wait_rejects = true;
         assert_eq!(futex.wait(0x1000, 1), Ok(WaitOutcome::WouldBlock));
     }

@@ -2,8 +2,8 @@
 
 Lớp **`sys::pal::vifast`** dựng theo hình dạng `std::sys`: thread/`Mutex`, clock, alloc,
 fs (`fs.vidl`), stdout — **0 `unsafe`** ngoài shim đóng (`vifast_user_abi`/`vifast_rt` đã có
-trong danh sách D2-17/D2-253). Crate **không** phải thành viên workspace (`[workspace]` rỗng để
-test độc lập); Lead đăng ký ở bước tích hợp.
+trong danh sách D2-17/D2-253). Crate là **member** của workspace `v2/user/Cargo.toml` từ commit
+wiring của Lead (`33e91a29`); test/lint bằng `cargo … -p vifast-u1b-std` chạy từ `v2/user/`.
 
 ## API
 
@@ -13,7 +13,7 @@ test độc lập); Lead đăng ký ở bước tích hợp.
 | | `KernelThreads`, `ThreadConfig`, `ThreadId` | `Tcb.Configure`(0) + `Tcb.Resume`(12) qua `Call`; extended params ghi vào **IPC buffer của caller** (`set_configure_params`); thiếu cap `Tcb`/`VSpace`/IPC-Frame ⇒ `NotSupported` **trước** khi gửi invocation. |
 | | `Coop`, `CoopFutex`, `TaskCtx`, `CoopStep`, `CoopReport` | 2 "luồng" hợp tác trên **một** TCB: chạy thật trên ảnh hôm nay (không cần cap `Tcb`); `Coop::run` bounded `MAX_COOP_TURNS=128` ⇒ `Deadlock`. |
 | `…::clock` | `ClockRead`, `Clock`, `Instant`, `Duration`, `ClockError` | `ClockRead`(11) → ns đơn điệu; `decode_reply` kiểm `err`; `Instant`/`Duration` bão hoà/có kiểm. |
-| `…::alloc` | `Heap<S: PageSource>`, `HeapStats`, `AllocError`, `FrameArenaPages` | `Heap` cấp khối trên `PageSource` (arena trang thật); `FrameArenaPages` nối `PageArena` ⇄ `FrameArena` (4 KiB, `check_accounting`); OOM/layout sai **nguyên tử**, đếm `ooms`. Global allocator vẫn là `vifast_rt::BumpAlloc` (không thay). |
+| `…::alloc` | `Heap<S: PageSource>`, `HeapStats`, `AllocError`, `FrameArenaPages`, `PageArena`, `StaticPages`, `PAGE_SIZE` | `Heap` cấp khối trên `PageSource` (arena trang thật); `FrameArenaPages` nối `PageArena` ⇄ `FrameArena` (4 KiB, `check_accounting`); OOM/layout sai **nguyên tử**, đếm `ooms`. `PageSource`/`PageArena`/`StaticPages` là **bản PAL-local** của `vifast_user_abi::page` (xem mục dưới). Global allocator vẫn là `vifast_rt::BumpAlloc` (không thay). |
 | `…::fs` | `Fs<I: Ipc>`, `KernelIpc`, `BufferCap`, `Ipc`, `Stat`, `FsError`, `mock::MockFs`, `wire` (stub) | 10 method `fs.vidl` (0..9) qua `vifast_idl::fs`: `encode_*`/`decode`/`decode_reply`; cap buffer trong send window (`set_send_caps`); reply `status \| value<<8`; path ≤ 24 B, `MAX_IO=4096`. `MockFs` = server loopback **trên dây thật** cho host test. |
 | `…::stdout` | `print_line`, `print_raw`, `println_u1b!`, `print_u1b!`, `Console`, `ConsoleOut`, `Stdout<S>`, `Sink`, `Stats` | gom dòng có trần `LINE_CAP=512` (đầy thì xả, **không mất byte**), đếm `bytes`/`puts`. |
 
@@ -23,7 +23,7 @@ test độc lập); Lead đăng ký ở bước tích hợp.
 
 | Hạng mục | Kết quả | Lệnh |
 |---|---|---|
-| Host test | **38 ca PASS** (35 lib + 3 tích hợp `tests/pal_public.rs`) | `RUSTFLAGS="--cfg rt_alloc --check-cfg=cfg(rt_alloc)" cargo test --manifest-path v2/user/u1b-std/Cargo.toml` |
+| Host test | **42 ca PASS** (39 lib + 3 tích hợp `tests/pal_public.rs`); build với `--cfg rt_alloc` thêm 2 ca đối chiếu shim (`hang_so_trang_khop_shim`, `hanh_vi_khop_shim_tung_buoc`) ⇒ 44 | `(cd v2/user && cargo test -p vifast-u1b-std)` |
 | Clippy | 3 target bare (`riscv64gc/aarch64/x86_64-unknown-none`) **0 warning**, host tests 0 warning, bin 0 warning | `cargo clippy --manifest-path … --lib --target <t> -- -D warnings` |
 | fmt / rules | `cargo fmt --check` PASS; `./v2/bin/v2 rules` PASS | — |
 | ELF đặc quyền | `# objdump: … insns=2794 privileged=0` | `scripts/objdump-no-privileged.sh` |
@@ -60,6 +60,27 @@ thêm ảnh + stack + IPC buffer ⇒ trần thực tế **6 trang ảnh**. Vì v
 trần ⇒ `# shell: run err=3` (`ERR_TOO_LARGE` là mã chung cho `ExecError::Load` — đo được, không
 đoán: ảnh 7 trang in `mappings=56` rồi `err=3`; ảnh 2 trang cùng crate chạy `# u1b: min up/done`).
 
+## Bản sao `page` trong crate (vì sao không re-export)
+
+`v2/user/runtime/lib.rs` mở `pub mod page;` bằng `#[cfg(any(test, rt_alloc))]`; `rt_alloc` là
+`--cfg` do `build.rs` của `vifast-kbin-*` truyền cho **ảnh** U-mode, không phải feature. Khi
+`vifast-urt` được build làm **dependency** của crate này trong workspace `v2/user`
+(`cargo test -p vifast-u1b-std` trên host, không có `RUSTFLAGS`), module đó **vắng** ⇒
+`E0432: unresolved import vifast_user_abi::page`.
+
+Thêm feature cho `vifast-urt` đã thử và **revert**: feature hợp nhất toàn workspace ⇒
+`vifast-virtio-u` (`compile_error!` khi thiếu `--cfg rt_alloc`) nổ và `programs/u1a.rs` mất
+`vifast_rt::BumpAlloc`/`heap_stats`.
+
+Vì vậy `src/page.rs` giữ bản sao **tối thiểu, thuần an toàn (0 `unsafe`)** của `PageSource` +
+`StaticPages` + `PageArena` + `PAGE_SIZE`, chép **nguyên logic** `new`/`alloc`/`fit`/`capacity`/
+`state`/`alloc_pages` từ `v2/user/runtime/page.rs` (`KT-420`); bỏ `Frame`/`FramePages`/`restore`
+(PAL không dùng). **Luật đồng bộ**: `runtime/page.rs` vẫn là nguồn sự thật cho ảnh U-mode — đổi
+ngữ nghĩa các hàm được chép thì phải sửa **cả hai**. Hai ca **đối chiếu shim** (chỉ biên dịch khi
+có `--cfg rt_alloc`): `hang_so_trang_khop_shim` bắt lệch `PAGE_SIZE`, `hanh_vi_khop_shim_tung_buoc`
+so từng bước `(VA, page, cursor, pages, used, capacity, issued)` với module gốc trên cùng dãy
+layout (cấp liền trang/sang trang/căn 4096/OOM/layout sai).
+
 ## Chưa xong / cần Lead nối
 
 1. **`fs.vidl` server U-mode**: ảnh hôm nay chỉ có `fs_qemu` với giao thức `OP_*` legacy, không có
@@ -73,18 +94,21 @@ trần ⇒ `# shell: run err=3` (`ERR_TOO_LARGE` là mã chung cho `ExecError::L
    nghĩa cần kernel đọc/ghi user word (D2-53 Q4).
 4. **Global allocator**: vẫn `vifast_rt::BumpAlloc` (8 KiB); `Heap<PageSource>` là API PAL độc lập,
    chưa thay `#[global_allocator]` (thay cần `unsafe` — ngoài phạm vi 0-unsafe của task).
-5. **Đăng ký workspace + lock**: crate có `[workspace]` rỗng để test độc lập; Lead thêm member và
-   cập nhật `Cargo.lock` khi merge (task cấm sửa `v2/user/Cargo.*`).
+5. **Profile release của ảnh**: cargo **bỏ qua** `[profile.release]` của member (cảnh báo
+   "profiles for the non root package will be ignored"), nên cấu hình `opt-level="z"`+LTO của ảnh
+   PoC nằm trong `scripts/build-demo.sh` (`--config profile.release.…`), không ở `Cargo.toml`.
+   Nếu Lead muốn `cargo build --release` trực tiếp cho ảnh đúng trần trang thì phải khai profile
+   ở **workspace root** `v2/user/Cargo.toml` (ngoài phạm vi task này).
 
 ## Lệnh
 
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"
 export CARGO_TARGET_DIR=/tmp/u1b-target
-export RUSTFLAGS="--cfg rt_alloc --check-cfg=cfg(rt_alloc)"
-cargo test   --manifest-path v2/user/u1b-std/Cargo.toml
-cargo clippy --manifest-path v2/user/u1b-std/Cargo.toml --tests -- -D warnings
-bash v2/user/u1b-std/scripts/build-demo.sh        # ELF + strip + objdump 0 đặc quyền
+cd v2/user
+cargo test   -p vifast-u1b-std                    # host, KHÔNG cần RUSTFLAGS
+cargo clippy -p vifast-u1b-std --all-targets -- -D warnings
+bash u1b-std/scripts/build-demo.sh                # ELF + strip + objdump 0 đặc quyền
 # ảnh sản phẩm (một lần, dùng target riêng của slot):
 ( cd v2/kernel && cargo build -p vifast-kbin-riscv64 --bin vifast-kbin-riscv64 \
     --target riscv64gc-unknown-none-elf --release --features product-all )
@@ -95,9 +119,10 @@ KERNEL_IMAGE=…/vifast-kbin-riscv64 bash v2/user/u1b-std/scripts/run-demo-qemu.
 
 | Tệp | Vai trò |
 |---|---|
-| `Cargo.toml` | crate độc lập (`[workspace]` rỗng), `demo` feature kéo `vifast-rt`; profile release `opt-level=z`+LTO (trần trang) |
+| `Cargo.toml` | member workspace `v2/user` (**không** `[workspace]` lồng), `demo` feature kéo `vifast-rt`; profile release `opt-level=z`+LTO nằm trong `scripts/build-demo.sh` (cargo bỏ qua profile member) |
 | `src/lib.rs` | gốc + `sys::pal::vifast` re-export + macro `println_u1b!`/`print_u1b!` |
 | `src/thread.rs`, `src/clock.rs`, `src/alloc.rs`, `src/fs.rs`, `src/stdout.rs` | 5 module PAL + ca host |
+| `src/page.rs` | **bản PAL-local** (rút gọn) của `vifast_user_abi::page`: `PageSource`/`StaticPages`/`PageArena` — vì module gốc gate `#[cfg(any(test, rt_alloc))]` (xem mục "Bản sao `page`") |
 | `src/bin/u1b-demo.rs` | ứng dụng PoC chạy trên QEMU (log `# u1b:`) |
 | `tests/pal_public.rs` | 3 ca tích hợp qua **đường dẫn công khai** `sys::pal::vifast` |
 | `scripts/build-demo.sh` | build ELF rv64 + strip + kiểm 0 lệnh đặc quyền |

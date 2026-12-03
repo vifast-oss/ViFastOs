@@ -30,8 +30,12 @@
 
 use vifast_alloc::{AllocError as FrameArenaError, Frame as ArenaFrame, FrameArena};
 
-/// Cỡ trang 4 KiB (cùng `vifast_user_abi::page::PAGE_SIZE`).
-pub use vifast_user_abi::page::{PageArena, PageSource, StaticPages, PAGE_SIZE};
+/// Nguồn trang + arena + cỡ trang: **bản PAL-local** của `vifast_user_abi::page`.
+///
+/// Không `pub use` thẳng module gated của `vifast-urt`: khi crate này được build làm dependency
+/// trong workspace `v2/user` (host test không có `--cfg rt_alloc`), module đó **không tồn tại**
+/// (`E0432`). Bản sao tối thiểu + lý do ở đầu tệp `src/page.rs` (module private, không re-export).
+pub use crate::page::{ArenaState, PageArena, PageSource, StaticPages, PAGE_SIZE};
 
 /// Trần số trang một [`FrameArenaPages`] theo dõi (bảng tĩnh, không cấp phát động).
 pub const MAX_TRACKED: usize = 16;
@@ -257,7 +261,6 @@ impl<const N: usize> PageSource for FrameArenaPages<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vifast_user_abi::page::StaticPages;
 
     const BASE_VA: usize = 0x8000_0000;
     const ARENA_BASE: u64 = 0x9000_0000;

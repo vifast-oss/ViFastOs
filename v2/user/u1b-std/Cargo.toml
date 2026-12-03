@@ -2,20 +2,22 @@
 # **`KT-424c`** (`D2-274` R5, W10b) — `vifast-u1b-std`: lớp PAL `sys::pal::vifast` cho PoC
 # đường tiến tới Rust `std` (`stdout`/`clock`/`alloc`/`fs`/`thread`).
 #
-# # Vì sao tệp này có `[workspace]` **rỗng**
+# # Workspace
 #
-# Crate **mới** trên nhánh task; `v2/user/Cargo.toml` (workspace member) do **Lead** sửa lúc
-# merge (`D2-274` R5: "Lead đăng ký member lúc merge"). Trong lúc chờ, crate phải build/test
-# **độc lập** — cùng khuôn `vifast-fssrv`/`vifast-pcidrv`:
+# Crate là member của workspace `v2/user/Cargo.toml` từ commit wiring của Lead
+# (`33e91a29`, `D2-274` R5). **Không** khai `[workspace]` ở đây: workspace lồng trong member
+# làm mọi lệnh `cargo -p vifast-u1b-std` từ `v2/user/` chết
+# `multiple workspace roots found in the same workspace` (đo lúc mở `KT-424c` fix).
 #
-#   * `[workspace]` rỗng ⇒ cargo không đòi crate phải là member của `v2/user/`;
-#   * chạy `cargo test --manifest-path v2/user/u1b-std/Cargo.toml`;
-#   * **Lead xoá `[workspace]`** này lúc merge (khi đã thành member) — agent **không** sửa
-#     `v2/user/Cargo.{toml,lock}`.
+# Profile ảnh PoC (`opt-level="z"`, LTO, `codegen-units=1`, `panic=abort`) **không** khai ở đây:
+# cargo bỏ qua `[profile.*]` của member không phải workspace root. Cấu hình đó nằm trong
+# `scripts/build-demo.sh` (`--config profile.release.…`) — đường build duy nhất của `u1b-demo.elf`.
 #
 # # Dependency (đúng danh sách Lead duyệt ở `KT-424c`)
 #
-# `vifast-urt` (shim ABI U-mode: `ecall`/`svc`/`int 0x80`, `PageSource`, `StaticSlot`),
+# `vifast-urt` (shim ABI U-mode: `ecall`/`svc`/`int 0x80`, `StaticSlot` — **không** dùng
+# `vifast_user_abi::page`: module đó gate `#[cfg(any(test, rt_alloc))]` nên vắng khi build làm
+# dependency host; crate giữ bản sao tối thiểu trong `src/page.rs`, xem đầu tệp đó),
 # `vifast-idl` (stub `fs.vidl` sinh tự động — **một nguồn** với `spec/protocols/fs.vidl`),
 # `vifast-abi` (bảng `ERRORS` + method id `Tcb.*`, D2-11), `vifast-alloc` (`FrameArena` —
 # nguồn trang cho `PageSource`).
@@ -51,20 +53,6 @@ vifast-idl = { path = "../../lib/vifast-idl" }
 vifast-abi = { path = "../../lib/vifast-abi" }
 vifast-alloc = { path = "../../lib/vifast-alloc" }
 vifast-rt = { path = "../rt", optional = true }
-
-# Crate độc lập trên nhánh task (xem đầu tệp) — Lead xoá `[workspace]` lúc merge.
-[workspace]
-
-# Ảnh U-mode là `no_std` + `panic=abort` — cùng cờ mà `build.rs` của 3 `vifast-kbin-*` truyền
-# cho `$RUSTC` (`-C panic=abort -C opt-level=1 -C debuginfo=0`).
-[profile.release]
-panic = "abort"
-# `opt-level = "z"` + LTO: ảnh PoC phải ≤ **8 trang mapping** mới nạp được cạnh shell+fs U-mode
-# (`MAX_MAPPINGS = 64`, đo `mappings=56` lúc `exec`) — xem `MAX_ELF_BYTES`/`ERR_TOO_LARGE`.
-opt-level = "z"
-lto = true
-codegen-units = 1
-debug = 0
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = [
