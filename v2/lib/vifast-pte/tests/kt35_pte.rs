@@ -255,9 +255,12 @@ fn pte_array_khong_panic_moi_chi_so_va_set_tra_cu() {
     );
 
     // Quét toàn dải chỉ số (và hai biên) không panic.
+    // **`KT-424c`** — kiểm **kết quả** của `set` thay vì nuốt: 0..4 là ô hợp lệ (trả PTE **cũ**),
+    // 4 là biên ngoài dải (trả `None`, không panic) — đúng hợp đồng `Option<Pte>` của `PteArray`.
     for index in 0..=4 {
-        let _ = array.get(index);
-        let _ = array.set(index, Pte::from_raw(index as u64));
+        assert_eq!(array.get(index).is_some(), index < 4, "get({index})");
+        let old = array.set(index, Pte::from_raw(index as u64));
+        assert_eq!(old.is_some(), index < 4, "set({index})");
     }
     assert_eq!(array.get(4), None);
 

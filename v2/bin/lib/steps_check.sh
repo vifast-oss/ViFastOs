@@ -105,6 +105,13 @@ step_user_workspace() {
         RUSTFLAGS="--cfg rt_alloc" CARGO_TARGET_DIR="$target_dir/host" \
             "$CARGO" test --manifest-path "$user_manifest" -p "$crate" || return 1
     done
+    # **`KT-424b`/`KT-424c`** (W10) — host test của `vifast-vishell` (38 ca: parser/interp ViScript) và
+    # `vifast-u1b-std` (42 ca: PAL `thread`/`clock`/`alloc`/`fs`/`stdout`). Trước đây 0 cổng nào chạy
+    # chúng (crate mới chỉ được agent chạy T0 trên nhánh).
+    for crate in vifast-vishell vifast-u1b-std; do
+        CARGO_TARGET_DIR="$target_dir/host" \
+            "$CARGO" test --manifest-path "$user_manifest" -p "$crate" || return 1
+    done
     # **`KT-420g`** — luật R5 (D2-275): driver U-mode `forbid(unsafe_code)` không được đi vòng qua shim
     # (`peek_u64`/`poke_u64`/atomic thô/volatile). Chạy **cả** selftest (17 ca) **và** quét cây thật.
     python3 "$V2_ROOT/tools/check-user-raw-bypass.py" --selftest || return 1
