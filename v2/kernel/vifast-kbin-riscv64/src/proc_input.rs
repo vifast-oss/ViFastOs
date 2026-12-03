@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! **`KT-423j`** (`D2-271` cutover #3, `D2-274` R2, `D2-275` Q3) — rig cap của **`inputsrv` U-mode**
+//! trên ảnh sản phẩm riscv64: cấp **năm** cap hạ tầng `BootCapLayout` v3 (ô `35..39`) + TCB/SC,
+//! rồi để `proc_rt` chạy `input_qemu.elf` **một lượt**.
+//!
+//! # Đây là **toàn bộ** phần bàn phím còn lại của kernel
+//!
+//! `KT-423f` đã xoá `virtio_input.rs` khỏi `v2/kernel/`; kernel chỉ còn **hai** việc, không phải
+//! driver: [`open`] **gán BAR** (firmware-less `rv` — chính sách **nền tảng**) rồi trả `NoDevice`
+//! **sạch** khi không có bàn phím (`KT-342a`), và [`build`] dựng cspace riêng với năm cap boot.
+//! Mọi thứ khác (PCI ECAM/BAR, DMA, hai virtqueue `event`/`status`, giải mã `EV_KEY` → ASCII, LED)
+//! chạy **trong** `input_qemu` (`v2/user/inputsrv`, `#![forbid(unsafe_code)]`) — bằng chứng QEMU
+//! thật là dòng `# input: key a code=30 ascii=0x61` do chính U-mode in.
+//!
+//! # Cùng vùng nhớ và cùng leaf BAR với `proc_rng`
+//!
+//! Hai ảnh `product-rng`/`product-input` **không** bao giờ bật cùng nhau (mỗi ảnh một thiết bị —
+//! `MAX_MAPPINGS`/`MAX_UNTYPED_SLOTS` là bất biến, không nới), nhưng vẫn đặt **cùng** dải để bản
+//! đồ bộ nhớ chỉ có **một** định nghĩa: arena `ram_untyped` 2 MiB căn 2 MiB, `pci_mmio` leaf 0
+//! cửa sổ MMIO PCI (`PCI_DRIVER_LEAVES = 1` khi ảnh chỉ bật `product-shell`). PA nhãn = PA thật
+//! ⇒ `Frame.GetAddress` trả đúng RAM QEMU và DMA đi `IOVA = PA` (ảnh `rv` không IOMMU).
+
+use vifast_core::{Machine, ObjId, ObjType, SlotRef};
+use vifast_plat_riscv64::pci::{self, PCI_MMIO_WINDOW_BASE};
+use vifast_plat_riscv64::pci::{PciError, VirtioKind};
+
+use crate::proc_abi::{SLOT_CSPACE, TCB_SLOT_SELF};
+
+/// Ô `SchedContext` của input trong cnode riêng.
+pub const INPUT_SC_SLOT: usize = 30;
+/// Cỡ cnode của input: **64 ô** (đủ `0..42` cho cap boot + ô nháp `Retype`).
+pub const INPUT_CNODE_SLOTS: usize = 64;
+
+/// Ô cap `VSpace` của chính input (`BootCapLayout.self_vspace`).
+pub const SELF_VSPACE: usize = 35;
+/// Ô cap `Untyped` RAM 2 MiB (`BootCapLayout.ram_untyped`).
+pub const RAM_UNTYPED_SLOT: usize = 36;
+/// Ô cap `IrqControl` (`BootCapLayout.irq_ctrl`).
+pub const IRQ_CTRL_SLOT: usize = 37;
+/// Ô cap `Frame` 2 MiB ECAM (`BootCapLayout.pci_ecam`).
+pub const PCI_ECAM_SLOT: usize = 38;
+/// Ô cap `Untyped` Device leaf BAR (`BootCapLayout.pci_mmio`).
+pub const PCI_MMIO_SLOT: usize = 39;
+
+/// Arena **thật** của `ram_untyped` (2 MiB, căn 2 MiB) — ngoài mọi vùng của U2/netsrv/fs/rng.
+pub const RAM_ARENA_BASE: u64 = 0x83C0_0000;
+/// Cỡ arena `ram_untyped`: **8 MiB** — khung DMA của driver là `Frame` **2 MiB** liên tục
+/// (`virtqueue`+`status` ring trong một trang, nhưng `Retype(Frame, 21)` là đơn vị cấp của
+/// `ram_untyped`), nên arena phải rộng hơn 2 MiB cộng phần ảnh/PageTable đã dùng.
+pub const RAM_ARENA_BYTES: u32 = 8 * 1024 * 1024;
+/// Cửa sổ **PA** của `ram_untyped` — **sau** arena (arena cấp PageTable, cửa sổ PA cấp Frame);
+/// hai vùng phải **rời nhau** (bài học `KT-421c`: đặt trùng ⇒ `Obj(AlreadyMapped)`).
+pub const RAM_PA_BASE: u64 = 0x8440_0000;
+
+/// Arena (byte thật) của `pci_mmio` — 4 KiB (Untyped **Device** chỉ cần **một** trang byte).
+pub const DEV_ARENA_BASE: u64 = 0x83B0_0000;
+/// Cỡ arena `pci_mmio` (4 KiB).
+pub const DEV_ARENA_BYTES: u32 = 4096;
+/// Cửa sổ **PA nhãn** của `pci_mmio` — leaf 0 cửa sổ MMIO PCI (nơi [`open`] gán BAR input).
+pub const DEV_PA_BASE: u64 = PCI_MMIO_WINDOW_BASE;
+
+/// Lỗi mở bàn phím của ảnh sản phẩm: tách "không có thiết bị" khỏi "có thiết bị nhưng hỏng".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputOpenError {
+    /// Không tìm thấy `virtio-keyboard` ⇒ **chạy tiếp** (`# product input: no device`).
+    NoDevice,
+    /// Có thiết bị nhưng `pci::init_for_at`/gán BAR hỏng ⇒ PANIC có tên (fail-closed).
+    Device(&'static str),
+}
+
+impl InputOpenError {
+    /// Lý do dạng chữ cho `proc_rt::fail`.
+    pub const fn reason(self) -> &'static str {
+        match self {
+            InputOpenError::NoDevice => "pci input: khong tim thay thiet bi",
+            InputOpenError::Device(why) => why,
+        }
+    }
+}
+
+/// Gán BAR cho `virtio-keyboard` ở **S-mode** (firmware-less `rv`) — **không** mở driver.
+pub fn open() -> Result<(), InputOpenError> {
+    match pci::init_for_at(VirtioKind::Input, DEV_PA_BASE) {
+        Ok(_) => Ok(()),
+        Err(fail) if fail.error == PciError::NoDevice => Err(InputOpenError::NoDevice),
+        Err(fail) => Err(InputOpenError::Device(fail.error.name())),
+    }
+}
+
+/// Kết quả dựng: TCB của input mà `proc_rt` cần để chạy lượt U-mode.
+pub struct InputRig {
+    /// Object TCB của `input_qemu` (để `turn`/`start_tcb`).
+    pub tcb_obj: ObjId,
+}
+
+/// Tạo **nguồn nhớ** của input: `Untyped` RAM 2 MiB căn 2 MiB — `load_untyped` **và** arena DMA.
+pub fn arena(m: &mut Machine) -> Result<vifast_core::CapId, InputOpenError> {
+    m.add_vm_untyped(RAM_ARENA_BASE, RAM_ARENA_BYTES, RAM_PA_BASE)
+        .map_err(|_| InputOpenError::Device("khong tao duoc ram_untyped input"))
+}
+
+/// Dựng cspace riêng của `input_qemu` + TCB/SC + năm cap boot `35..39`.
+pub fn build(
+    m: &mut Machine,
+    root: ObjId,
+    us: SlotRef,
+    vspace: vifast_core::CapId,
+    ram: vifast_core::CapId,
+) -> InputRig {
+    let cnode = m.add_cnode(INPUT_CNODE_SLOTS);
+    let self_cap = m.root_cap(cnode);
+    m.put_cap(cnode, SLOT_CSPACE, self_cap)
+        .expect("KT-423j: cspace self");
+    m.put_cap(cnode, SELF_VSPACE, vspace)
+        .expect("KT-423j: cap self_vspace");
+    m.put_cap(cnode, RAM_UNTYPED_SLOT, ram)
+        .expect("KT-423j: cap ram_untyped");
+    let irq_obj = m.add_kernel_object(ObjType::IrqControl);
+    let irq_cap = m.root_cap(irq_obj);
+    m.put_cap(cnode, IRQ_CTRL_SLOT, irq_cap)
+        .expect("KT-423j: cap irq_ctrl");
+    let ecam = m
+        .add_boot_frame(pci::ECAM_BASE, 21)
+        .expect("KT-423j: add_boot_frame ECAM 2 MiB");
+    m.put_cap(cnode, PCI_ECAM_SLOT, ecam)
+        .expect("KT-423j: cap pci_ecam");
+    let dev = m
+        .add_vm_untyped(DEV_ARENA_BASE, DEV_ARENA_BYTES, DEV_PA_BASE)
+        .expect("KT-423j: add_vm_untyped pci_mmio (leaf 0)");
+    m.put_cap(cnode, PCI_MMIO_SLOT, dev)
+        .expect("KT-423j: cap pci_mmio");
+    let tcb_cap = m
+        .retype(us, ObjType::Tcb, 0, 0)
+        .expect("KT-423j: retype tcb input");
+    m.put_cap(cnode, TCB_SLOT_SELF, tcb_cap)
+        .expect("KT-423j: cap tcb input");
+    let sc_cap = m
+        .retype(us, ObjType::SchedContext, 0, 0)
+        .expect("KT-423j: retype sc input");
+    m.put_cap(cnode, INPUT_SC_SLOT, sc_cap)
+        .expect("KT-423j: cap sc input");
+    let tcb = SlotRef::new(cnode, TCB_SLOT_SELF);
+    let tcb_obj = m.cap_obj(tcb_cap).expect("KT-423j: tcb obj input");
+    m.tcb_configure(tcb, Some(SlotRef::new(cnode, SLOT_CSPACE)))
+        .expect("KT-423j: cspace input");
+    m.sched_control_configure(
+        SlotRef::new(root, crate::proc_abi::EP_CTL),
+        SlotRef::new(cnode, INPUT_SC_SLOT),
+        1_000,
+        10_000,
+    )
+    .expect("KT-423j: SC input");
+    m.set_sched_params(tcb, Some(SlotRef::new(cnode, INPUT_SC_SLOT)))
+        .expect("KT-423j: params input");
+    m.tcb_set_priority(tcb, 6, 10)
+        .expect("KT-423j: priority input");
+    m.start_tcb(tcb_obj).expect("KT-423j: start input");
+    InputRig { tcb_obj }
+}

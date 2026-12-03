@@ -1,0 +1,371 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! **`KT-423j`** (`D2-271` cutover #3, `D2-274` R2, `D2-275` Q3/Q5) — `input_qemu.elf`: driver
+//! **`virtio-keyboard` chạy hoàn toàn ở U-mode** trên ảnh sản phẩm riscv64 thật.
+//!
+//! # Vì sao chương trình này tồn tại
+//!
+//! `KT-423f` đã xoá `virtio_input.rs` khỏi kernel, nên bằng chứng "bàn phím hoạt động" **chỉ** có
+//! thể do U-mode in ra. `KT-423j` nối crate `vifast-inputsrv` (`KT-423c`) vào ảnh thật bằng chương
+//! trình này: probe PCI → claim BAR → DMA → `InputSrv::init` → **poll có trần** cho tới khi có
+//! `EV_KEY` thật, rồi in **một** dòng `# input: key a code=30 ascii=0x61 value=1` mà runner
+//! `v2/test/boot/input.sh` chấm (byte `a` đến từ `sendkey a` của HMP monitor, không phải hằng).
+//!
+//! # Hợp đồng với kernel ([`crate::proc_input`], `BootCapLayout` **v3**)
+//!
+//! | ô | cap |
+//! |---:|---|
+//! | 35 | `VSpace` của chính input (`MR0` của `Frame.Map`) |
+//! | 36 | `Untyped` **RAM** 2 MiB (nguồn `Retype(Frame, 21)` cho DMA) |
+//! | 37 | `IrqControl` (không dùng: poll — `D2-275` Q5 #2) |
+//! | 38 | `Frame` 2 MiB của ECAM |
+//! | 39 | `Untyped` **Device** phủ leaf BAR đầu cửa sổ MMIO PCI (nguồn `Retype(Frame, 21)`) |
+//!
+//! # Vì sao **không** chờ `# input: ready` rồi mới gửi phím
+//!
+//! `virtio-input` của QEMU **đệm** sự kiện khi chưa có descriptor (`virtio_input_send` →
+//! `virtio_input_fill` hỏng ⇒ `QTAILQ_INSERT_TAIL(&vinput->queue, …)`), nên `sendkey a` gửi **ngay
+//! sau khi QEMU khởi động** là an toàn và **không** phụ thuộc thời điểm driver arm đệm. Runner vì
+//! thế gửi phím **trước** khi khách boot xong (không có cửa sổ thời gian nào để trượt), đúng bài
+//! học `KT-348b` ("chờ dòng ready rồi mới gửi" là nguồn flake dưới tải).
+//!
+//! # Poll **có trần**, không treo
+//!
+//! [`SpinClock::new`] với trần `POLL_SPINS` vòng: vắng phím thì hết ngân sách và chương trình in
+//! `# input: none` rồi `Exit` — **không** treo ảnh (cùng lý do `D2-275` Q5 #2: U-mode không có cap
+//! timer nên ngân sách phải là **vòng lặp** đo được, không phải deadline).
+#![no_std]
+#![no_main]
+// Không `forbid(unsafe_code)` Ở TỆP CHƯƠNG TRÌNH: `#[no_mangle]` cho `_start` là thuộc tính
+// `unsafe` trong edition 2021 (cùng lý do `pci_probe.rs`/`rng_qemu.rs`). Toàn bộ logic nằm trong
+// `vifast-inputsrv` (`#![forbid(unsafe_code)]`).
+
+extern crate alloc;
+extern crate vifast_inputsrv;
+extern crate vifast_pcidrv;
+extern crate vifast_rt;
+extern crate vifast_user_abi;
+extern crate vifast_virtio;
+
+use core::fmt::{self, Write};
+
+use vifast_inputsrv::dev::{self, Layout};
+use vifast_inputsrv::{InputSrv, Poll, SpinClock};
+use vifast_pcidrv::cap::BootCaps;
+use vifast_pcidrv::invoke::{Invoke, SysInvoke, RETYPE, SIZE_BITS_4K};
+use vifast_rt::{entry, BumpAlloc};
+use vifast_user_abi::syscall7;
+use vifast_virtio::input::{InputEvent, EV_KEY, EV_SYN};
+
+/// `#[global_allocator]` — `vifast-rt` (`--cfg rt_alloc`); `unsafe` của `GlobalAlloc` nằm ở shim
+/// (`v2/user/runtime/lib.rs`, allowlist `D2-17`), **không** ở tệp này.
+#[global_allocator]
+static ALLOC: BumpAlloc = BumpAlloc;
+
+/// Ô cap `VSpace` của chính input (`BootCapLayout.self_vspace`).
+const SELF_VSPACE: u16 = 35;
+/// Ô cap `Untyped` RAM 2 MiB (`BootCapLayout.ram_untyped`).
+const RAM_UNTYPED: u16 = 36;
+/// Ô cap `IrqControl` (`BootCapLayout.irq_ctrl`).
+const IRQ_CTRL: u16 = 37;
+/// Ô cap `Frame` 2 MiB ECAM (`BootCapLayout.pci_ecam`).
+const PCI_ECAM: u16 = 38;
+/// Ô cap `Untyped` Device leaf BAR (`BootCapLayout.pci_mmio`).
+const PCI_MMIO: u16 = 39;
+
+/// Ô nháp `Retype(Frame, 21)` cho BAR, `Retype(Frame, 21)` cho DMA, `Retype(IOSpace)`.
+const SLOT_BAR_FRAME: u64 = 40;
+const SLOT_DMA_FRAME: u64 = 41;
+const SLOT_IOS: u64 = 42;
+
+/// VA (root index 1 của Sv39) **ngoài** mọi segment/stack/IPC buffer của loader.
+const ECAM_VA: u64 = 0x5000_0000;
+/// VA căn 2 MiB của BAR (một Frame Device 2 MiB).
+const BAR_VA: u64 = 0x5020_0000;
+/// VA căn 2 MiB của arena DMA (`Retype(Frame, 21)` — virtqueue + đệm sự kiện trong một trang).
+const DMA_VA: u64 = 0x5040_0000;
+
+/// Cỡ khung DMA cấp cho driver: **một** trang 4 KiB (`vifast_virtio::dma::DMA_PAGE_BYTES`) — đủ
+/// cho cả hai virtqueue + 16 đệm sự kiện.
+const DMA_BYTES: usize = 4096;
+/// Ngân sách poll **mỗi** lượt (vòng đọc `used->idx`) — đo được và tất định, không phải deadline.
+const POLL_SPINS: u64 = 4_000_000;
+/// Số lượt poll rồi `Yield` để kernel kịp chạy vòng của nó (mỗi `Yield` là một `turn`).
+const POLL_ROUNDS: usize = 8;
+/// Mã syscall `Yield` của shim U-mode (`D2-274` §2: `SYS_YIELD`).
+const SYS_YIELD: u64 = 12;
+
+/// Đệm một dòng ≤ 176 B và in bằng **một** syscall `DebugPutStr`.
+struct Line {
+    buf: [u8; 176],
+    len: usize,
+}
+
+impl Line {
+    fn new() -> Self {
+        Self {
+            buf: [0; 176],
+            len: 0,
+        }
+    }
+
+    fn flush(&self) {
+        vifast_user_abi::put(&self.buf[..self.len]);
+    }
+}
+
+impl Write for Line {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        let room = self.buf.len() - self.len;
+        let bytes = text.as_bytes();
+        let take = room.min(bytes.len());
+        self.buf[self.len..self.len + take].copy_from_slice(&bytes[..take]);
+        self.len += take;
+        if take < bytes.len() {
+            Err(fmt::Error)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// In **một** dòng `# input: …`.
+macro_rules! input_line {
+    ($($arg:expr),* $(,)?) => {{
+        let mut line = Line::new();
+        let _ = write!(line, "# input: ");
+        let _ = write!(line, $($arg),*);
+        let _ = writeln!(line);
+        line.flush();
+    }};
+}
+use input_line;
+
+#[no_mangle]
+pub extern "C" fn _start() -> ! {
+    entry(rt_main)
+}
+
+/// `true` ⇔ sự kiện là **phím thật** (`EV_KEY`) chứ không phải `EV_SYN`/`EV_LED` của thiết bị.
+fn is_key(event: InputEvent) -> bool {
+    event.event_type == EV_KEY
+}
+
+fn rt_main() {
+    let caps = BootCaps::new(SELF_VSPACE, RAM_UNTYPED, IRQ_CTRL, PCI_ECAM, PCI_MMIO);
+    let mut inv = SysInvoke;
+    let layout = Layout::new(ECAM_VA, BAR_VA, DMA_VA, SLOT_BAR_FRAME, SLOT_DMA_FRAME);
+
+    // (1) ECAM map + tìm `0x1af4:0x1052|0x1012` (class `09:00:00`) + đọc toàn bộ số đo PCI.
+    let (ecam, found, report) = match dev::probe(&mut inv, &caps, &layout) {
+        Ok(triple) => triple,
+        Err(error) => {
+            input_line!("no device stage=probe reason={}", error.name());
+            vifast_user_abi::exit(0);
+        }
+    };
+    let _ = &ecam;
+    // (2) BAR `Frame` 2 MiB + khung DMA 2 MiB (token mint bởi `DmaRegion::map_from_cap`).
+    let bar_claimed = match dev::claim_bar(
+        &mut inv,
+        &caps,
+        found.bdf,
+        layout.bar_va,
+        layout.bar_slot,
+    ) {
+        Ok(claimed) => claimed,
+        Err(error) => {
+            input_line!("no device stage=claim_bar reason={}", error.name());
+            vifast_user_abi::exit(0);
+        }
+    };
+    // (2b) Khung DMA **4 KiB** — `InputSrv::init` chỉ cần **một** trang (`DMA_PAGE_BYTES`) cho cả
+    // hai virtqueue + 16 đệm sự kiện (`RING_OFF`/`STATUS_RING_OFF`/`BUF_OFF` đều trong 4 KiB).
+    //
+    // **Vì sao không `Retype(Frame, 21)` như `dev::dma_frame`**: `FrameArena` của kernel là bump
+    // allocator **không đệm căn lề** (`vifast-alloc`: `want != used ⇒ Alignment`), mà `ram_untyped`
+    // này đã bị loader dùng cho ảnh ELF + PageTable trước đó ⇒ watermark **không** còn căn 2 MiB.
+    // `Retype(Frame, 12)` (4 KiB) luôn căn đúng và đủ cho driver; **không** nới hằng số nào của
+    // driver (`DMA_FRAME_BYTES` vẫn là cỡ **tối đa** nó nhận, chỉ cấp ít hơn).
+    let (_, dma_slot) = match inv.invoke(
+        u64::from(RAM_UNTYPED),
+        RETYPE,
+        [SLOT_DMA_FRAME, dev::FRAME_OBJECT, SIZE_BITS_4K, 0],
+    ) {
+        Ok(pair) => pair,
+        Err(code) => {
+            input_line!("no device stage=dma_frame abi={}", code);
+            vifast_user_abi::exit(0);
+        }
+    };
+    let dma_va = usize::try_from(DMA_VA).unwrap_or(0);
+    let (dma_region, dma_pa_raw) = match vifast_user_abi::dma::DmaRegion::map_from_cap(
+        u64::from(SELF_VSPACE),
+        dma_slot,
+        dma_va,
+        DMA_BYTES,
+    ) {
+        Ok(pair) => pair,
+        Err(error) => {
+            input_line!("no device stage=mint detail={:?}", error);
+            vifast_user_abi::exit(0);
+        }
+    };
+    let dma_token = match vifast_user_abi::dma::DmaBuf::new(dma_region, 0, DMA_BYTES, dma_pa_raw) {
+        Ok(token) => token,
+        Err(error) => {
+            input_line!("no device stage=dma_buf detail={:?}", error);
+            vifast_user_abi::exit(0);
+        }
+    };
+    let reserved = vifast_inputsrv::dev::Reserved {
+        bar: bar_claimed,
+        token: dma_token,
+        dma_pa: dma_pa_raw,
+    };
+    let bar_pa = reserved.bar.pa;
+    let dma_pa = reserved.dma_pa;
+    // (3) Dịch mọi offset xuống gốc khung đã claim (watermark `Retype` không cho chọn offset).
+    let pci = match dev::bind_bar(&report, &reserved.bar) {
+        Ok(pci) => pci,
+        Err(error) => {
+            input_line!("no device stage=bind reason={}", error.name());
+            vifast_user_abi::exit(0);
+        }
+    };
+    let region = match dev::bar_region(&reserved.bar) {
+        Ok(region) => region,
+        Err(error) => {
+            input_line!("no device stage=region reason={}", error.name());
+            vifast_user_abi::exit(0);
+        }
+    };
+    let (mut bus, mut dma) = match dev::attach_device(&region, &pci, reserved.token) {
+        Ok(pair) => pair,
+        Err(error) => {
+            input_line!("no device stage=attach reason={}", error.name());
+            vifast_user_abi::exit(0);
+        }
+    };
+    // (4) `IOSpace.Attach` **tuỳ chọn**: `NotSupported 18` = vắng IOMMU ⇒ đường `IOVA = PA`.
+    let ioas = dev::attach_optional(&mut inv, &caps, found.bdf, SLOT_IOS).unwrap_or(None);
+    let mut srv = InputSrv::new();
+    let srv_report = match srv.init(&mut bus, &mut dma, &pci) {
+        Ok(report) => report,
+        Err(error) => {
+            // Chẩn đoán: đọc lại 8 byte header device-config **bằng** cửa sổ BAR để phân biệt
+            // "địa chỉ sai" với "thiết bị không trả select/subsel".
+            let dev_off = pci.caps.device.offset as u64;
+            let at = usize::try_from(BAR_VA + dev_off).unwrap_or(0);
+            let mut raw = [0u8; 8];
+            let mut probe_ok = 1u8;
+            if let Ok(window) = vifast_user_abi::mmio::MmioRegion::new(at, 8) {
+                for (index, slot) in raw.iter_mut().enumerate() {
+                    *slot = window.read_u8(index).unwrap_or(0xee);
+                }
+                probe_ok = 0;
+            }
+            input_line!(
+                "no device stage=init reason={} detail={} bar_base=0x{:x} report_bar=0x{:x} report_size={} claim_pa=0x{:x} dev_off=0x{:x} status=0x{:02x} raw={:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x} probe_ok={}",
+                error.name(),
+                error.detail(),
+                pci.bar_base,
+                report.bar_base,
+                report.bar_size,
+                bar_pa,
+                dev_off,
+                srv.device_status(&bus),
+                raw[0],
+                raw[1],
+                raw[2],
+                raw[3],
+                raw[4],
+                raw[5],
+                raw[6],
+                raw[7],
+                probe_ok
+            );
+            vifast_user_abi::exit(0);
+        }
+    };
+    // `# input: ready` — driver đã arm đủ đệm; runner/người đọc biết phím gửi **sau** dòng này là
+    // chắc chắn vào ring (QEMU **đệm** sự kiện khi ring rỗng, nên gửi trước cũng không mất).
+    input_line!(
+        "ready device=0x{:04x} vendor=0x{:04x} bar_pa=0x{:x} bar_size={} dma_pa=0x{:x} queues=2 event_q={} status_q={} ioas={}",
+        srv_report.device,
+        srv_report.vendor,
+        bar_pa,
+        srv_report.bar_size,
+        dma_pa,
+        srv.event_queue_size(),
+        srv.status_queue_size(),
+        match ioas {
+            Some(domain) => domain as i64,
+            None => -1,
+        }
+    );
+
+    // (5) Poll **có trần** cho tới khi có `EV_KEY` thật; giữa các lượt `Yield` để kernel chạy.
+    let mut clock = SpinClock::new(POLL_SPINS);
+    let mut key: Option<InputEvent> = None;
+    let mut rounds = 0usize;
+    while rounds < POLL_ROUNDS && key.is_none() {
+        rounds += 1;
+        loop {
+            match srv.poll_bounded(&mut bus, &mut dma, &mut clock) {
+                Poll::Event(event) => {
+                    if is_key(event) {
+                        key = Some(event);
+                        break;
+                    }
+                    // `EV_SYN`/`EV_REL` không phải phím — đếm rồi đọc tiếp (không bỏ lượt).
+                    let _ = EV_SYN;
+                }
+                Poll::NoInput => break,
+            }
+        }
+        if key.is_none() {
+            let _ = syscall7(SYS_YIELD, 0, 0, 0, 0, 0, 0);
+        }
+    }
+    let stats = srv.stats();
+    match key {
+        Some(event) => {
+            let shift = false;
+            let ascii = vifast_virtio::input::key_to_ascii(event.code, shift);
+            match ascii {
+                Some(byte) => input_line!(
+                    "key {} code={} ascii=0x{:02x} value={} rounds={} events={} syncs={} key_downs={} errors={} len_mismatch={} id_mismatch={} notifies={}",
+                    core::str::from_utf8(&[byte]).unwrap_or("?"),
+                    event.code,
+                    byte,
+                    event.value,
+                    rounds,
+                    stats.events,
+                    stats.syncs,
+                    stats.key_downs,
+                    stats.errors,
+                    stats.len_mismatch,
+                    stats.id_mismatch,
+                    stats.notifies
+                ),
+                None => input_line!(
+                    "key ? code={} value={} ascii=none rounds={} events={}",
+                    event.code,
+                    event.value,
+                    rounds,
+                    stats.events
+                ),
+            }
+        }
+        None => input_line!(
+            "none rounds={} events={} timeouts={} errors={} key_downs={}",
+            rounds,
+            stats.events,
+            stats.timeouts,
+            stats.errors,
+            stats.key_downs
+        ),
+    }
+    let _ = syscall7(SYS_YIELD, 0, 0, 0, 0, 0, 0);
+    vifast_user_abi::exit(0);
+}

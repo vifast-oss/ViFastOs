@@ -33,7 +33,13 @@ use vifast_core::{
 };
 use vifast_plat_common::{Platform, PlatformWriter};
 use vifast_plat_riscv64::obj as aobj;
-#[cfg(feature = "product-fs")]
+// **`KT-423j`** — `product-rng` cũng cần `TrapFrame`/`REG_SP`: nó chạy `rng_qemu` **một lượt**
+// bằng đúng đường `turn` của netsrv/probe, không mở đường chạy thứ hai.
+#[cfg(any(
+    feature = "product-fs",
+    feature = "product-rng",
+    feature = "product-input"
+))]
 use vifast_plat_riscv64::trap::{TrapFrame, REG_SP};
 use vifast_plat_riscv64::user::{self, LoadedInit, Stop};
 use vifast_plat_riscv64::{core_bridge, uart_console, Riscv64Virt};
@@ -45,10 +51,16 @@ use crate::proc_exec;
 /// `KT-77c`, đã xoá cùng driver S-mode).
 #[cfg(feature = "product-fs")]
 use crate::proc_fs_srv;
+/// **`KT-423j`** — rig cap của driver `virtio-keyboard` U-mode (`vifast-inputsrv`, `KT-423c`).
+#[cfg(feature = "product-input")]
+use crate::proc_input;
 #[cfg(feature = "product-net")]
 use crate::proc_netsrv;
 #[cfg(feature = "product-exec")]
 use crate::proc_pci;
+/// **`KT-423j`** — rig cap của driver `virtio-rng` U-mode (`vifast-rngsrv`, `KT-423d`).
+#[cfg(feature = "product-rng")]
+use crate::proc_rng;
 
 #[cfg(feature = "product-fs")]
 use crate::{loop_svc, mem_svc};
@@ -61,6 +73,28 @@ const SLOT_PCI: usize = 3;
 /// **`KT-422c`** — ô chương trình U-mode của `fs_qemu` (driver `virtio-blk` + `vifast-fs`).
 #[cfg(feature = "product-fs")]
 const SLOT_FS: usize = 4;
+
+/// **`KT-423j`** — ô chương trình U-mode của `rng_qemu`. **Dùng lại ô 2** (`netsrv`) thay vì mở
+/// ô mới: `vifast_plat_riscv64::user::MAX_PROCS` là **6** và `product-all` đã dùng `0..4`; ảnh
+/// `product-rng` (chỉ `product-shell`) không có netsrv nên ô 2 trống, và `#[cfg]` dưới đây khoá
+/// hai feature lại với nhau để không bao giờ hai tiến trình tranh một ô bảng dải.
+#[cfg(feature = "product-rng")]
+const SLOT_RNG: usize = 2;
+
+/// Số lượt U-mode tối đa của `rng_qemu` (32 mẫu entropy 64 B + bring-up); chặn trên fail-closed,
+/// không phải ngưỡng thời gian.
+#[cfg(feature = "product-rng")]
+const RNG_BOOT_TURNS: usize = 64;
+
+/// **`KT-423j`** — ô chương trình U-mode của `input_qemu` (dùng lại ô 2 như `rng_qemu`: mỗi ảnh
+/// chỉ bật **một** server thiết bị, và `MAX_PROCS` của loader là **6** — không mở ô mới).
+#[cfg(feature = "product-input")]
+const SLOT_INPUT: usize = 2;
+
+/// Số lượt U-mode tối đa của `input_qemu` (8 lượt poll × `Yield` + bring-up); chặn trên
+/// fail-closed, **không** phải ngưỡng thời gian.
+#[cfg(feature = "product-input")]
+const INPUT_BOOT_TURNS: usize = 24;
 
 /// **`KT-422c` — CHẶN KỸ THUẬT, `false`**: `fs_qemu` nạp được (12 trang stack, ảnh 68 KiB) nhưng
 /// **`Fs::mount` cần ~50 KiB stack** (`Fs` 13,4 KiB × 2-3 bản: `empty` → `mount` → ô trả về, cộng
@@ -95,6 +129,16 @@ static FS_QEMU_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fs_qemu.el
 /// Cnode riêng do [`proc_netsrv::build`] dựng; không nạp ở ảnh không bật feature.
 #[cfg(feature = "product-net")]
 static NETSRV_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/netsrv_qemu.elf"));
+/// **`KT-423j`** — entropy server U-mode của ảnh sản phẩm (`product-rng`): **driver
+/// `virtio-rng` thật** + cổng chất lượng `rngdev` (crate `vifast-rngsrv`,
+/// `forbid(unsafe_code)`). Cnode riêng do [`proc_rng::build`] dựng.
+#[cfg(feature = "product-rng")]
+static RNG_QEMU_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/rng_qemu.elf"));
+/// **`KT-423j`** — bàn phím server U-mode của ảnh sản phẩm (`product-input`): **driver
+/// `virtio-keyboard` thật** (hai virtqueue) + giải mã `EV_KEY` → ASCII (crate `vifast-inputsrv`,
+/// `forbid(unsafe_code)`). Cnode riêng do [`proc_input::build`] dựng.
+#[cfg(feature = "product-input")]
+static INPUT_QEMU_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/input_qemu.elf"));
 
 /// **`KT-420e`** (`D2-274` §2) — probe PCI U-mode của ảnh sản phẩm (`product-exec`): tự map ECAM
 /// từ cap boot 2 MiB, quét config space, `Frame.GetAddress` ra PA. **Một** `pv_need` của
@@ -341,7 +385,11 @@ fn service(m: &mut Machine, rig: &mut Rig, svc: &mut Svc) {
 /// `Stop::Blocked` **không** đánh dấu `exited`: đó là trạng thái bình thường của server U-mode
 /// đang `Recv` chờ request (KT-342), không phải kết thúc tác vụ.
 /// Tên [`Stop`] cho dòng evidence của probe PCI (`KT-420e`) — không in `{:?}` để log ổn định.
-#[cfg(feature = "product-exec")]
+#[cfg(any(
+    feature = "product-exec",
+    feature = "product-rng",
+    feature = "product-input"
+))]
 fn stop_name(stop: Option<Stop>) -> &'static str {
     match stop {
         Some(Stop::Exit { .. }) => "exit",
@@ -354,7 +402,11 @@ fn stop_name(stop: Option<Stop>) -> &'static str {
 }
 
 /// Mã thoát/kết thúc của probe nếu có (`exit`/`halt`), ngược lại `0`.
-#[cfg(feature = "product-exec")]
+#[cfg(any(
+    feature = "product-exec",
+    feature = "product-rng",
+    feature = "product-input"
+))]
 fn stop_code(stop: Option<Stop>) -> u64 {
     match stop {
         Some(Stop::Exit { code }) | Some(Stop::Halt { code }) => code,
@@ -401,6 +453,126 @@ fn rx_window(platform: &Riscv64Virt) -> (u64, u32) {
     }
     let (late, _) = uart_console::rx_end();
     (uart_console::stats().irqs.saturating_sub(before), late)
+}
+
+/// **`KT-423j`** — xử lý kết quả **gán BAR** của một server thiết bị U-mode, trả `true` ⇔ **có**
+/// thiết bị.
+///
+/// Ba đường, **không** đường nào im lặng: có thiết bị ⇒ in `# product <kind>: device=1` và chạy
+/// tiếp; **vắng** thiết bị (`NoDevice`) ⇒ in `# product <kind>: no device (chay tiep khong <kind>)`
+/// rồi boot tiếp (`KT-342a`, cùng hợp đồng `product-net: no device`); có thiết bị mà gán BAR hỏng
+/// ⇒ `fail` có tên (fail-closed, không chạy nửa đường).
+#[cfg(any(feature = "product-rng", feature = "product-input"))]
+fn device_srv_open(
+    platform: &Riscv64Virt,
+    opened: Result<(), Option<&'static str>>,
+    kind: &str,
+) -> bool {
+    match opened {
+        Ok(()) => {
+            let mut w = PlatformWriter(platform);
+            let _ = writeln!(w, "# product {kind}: device=1");
+            true
+        }
+        Err(None) => {
+            let mut w = PlatformWriter(platform);
+            let _ = writeln!(w, "# product {kind}: no device (chay tiep khong {kind})");
+            false
+        }
+        Err(Some(why)) => fail(platform, why),
+    }
+}
+
+/// **`KT-423j`** — nạp **một** server thiết bị U-mode vào ô `slot`, dựng cspace riêng của rig, chạy
+/// **bounded** tới `Exit`/`Halt`/`Fault` rồi `release()` toàn bộ VSpace/Frame.
+///
+/// `release()` là **bắt buộc**, không phải tối ưu: VM chỉ có `MAX_MAPPINGS = 64` slot và một ảnh
+/// U-mode giữ vài chục slot sống — để nó sống tiếp thì `Tcb.Exec`/các tác vụ sau hết slot
+/// (`KT-421c`/`KT-422c` đã đo `# product exec: err=3`).
+///
+/// `arena`/`build` nhận tường minh để hàm này **không** biết gì về loại thiết bị: mỗi rig giữ
+/// quyết định cspace/arena của mình (`proc_rng`, `proc_input`, …), đây chỉ là **một** đường chạy.
+#[cfg(any(feature = "product-rng", feature = "product-input"))]
+#[allow(clippy::too_many_arguments)]
+fn run_device_srv<A, B>(
+    platform: &Riscv64Virt,
+    root: ObjId,
+    kind: &str,
+    slot: usize,
+    max_turns: usize,
+    dev_pa: u64,
+    ram_bytes: u32,
+    elf: &'static [u8],
+    arena: A,
+    build: B,
+) where
+    A: Fn(&mut Machine) -> Result<CapId, &'static str>,
+    B: Fn(&mut Machine, ObjId, SlotRef, CapId, CapId) -> ObjId,
+{
+    let ram = match core_bridge::with_machine(|m| arena(m)) {
+        Ok(cap) => cap,
+        Err(why) => fail(platform, why),
+    };
+    let loaded = match user::load_init_slot(elf, ram, slot) {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            let mut w = PlatformWriter(platform);
+            let _ = writeln!(
+                w,
+                "# product load: {kind}_qemu that bai kind={} ({:?})",
+                error.name(),
+                error
+            );
+            return;
+        }
+    };
+    if !loaded.check_ok || loaded.wx_pages != 0 || !loaded.high_half_unmapped {
+        fail(platform, "device_srv: ke hoach nap sai (W^X/cờ)");
+    }
+    let tcb_obj =
+        core_bridge::with_machine(|m| build(m, root, SlotRef::new(root, 0), loaded.vspace, ram));
+    {
+        let mut w = PlatformWriter(platform);
+        let _ = writeln!(
+            w,
+            "# product {kind}: u-mode rig ram_untyped={}MiB dev_pa=0x{:x} ecam=0x{:x} tcb={}",
+            ram_bytes >> 20,
+            dev_pa,
+            vifast_plat_riscv64::pci::ECAM_BASE,
+            tcb_obj
+        );
+    }
+    let mut task = Task {
+        slot,
+        loaded,
+        tf: TrapFrame::zeroed(),
+        exited: false,
+    };
+    task.tf.x[REG_SP] = user::USER_STACK_TOP;
+    task.tf.sepc = task.loaded.entry;
+    user::enable_multitask(true);
+    let mut turns = 0usize;
+    let mut stop = None;
+    while turns < max_turns {
+        turns += 1;
+        let Some(current) = turn(&mut task, tcb_obj) else {
+            break;
+        };
+        let done = matches!(current, Stop::Exit { .. } | Stop::Halt { .. } | Stop::Fault);
+        stop = Some(current);
+        if done {
+            break;
+        }
+    }
+    task.loaded.release();
+    let mut w = PlatformWriter(platform);
+    let _ = writeln!(
+        w,
+        "# product {kind}: srv_turns={} srv_stop={} exit_code={}",
+        turns,
+        stop_name(stop),
+        stop_code(stop)
+    );
 }
 
 /// Chạy shell sản phẩm tới khi shell `Exit` (rồi `halt(0)`) hoặc một bước hỏng (PANIC + halt(1)).
@@ -520,6 +692,61 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
             w,
             "# product rx: const:window_ticks={} const:watchdog_s={} const:rx_path={}",
             RX_WINDOW_TICKS, WATCHDOG_SECS, RX_PATH
+        );
+    }
+    // **`KT-423j`** — **cutover #3, phần còn nợ**: nối server thiết bị **U-mode** vào ảnh thật.
+    // Kernel chỉ **gán BAR** (`proc_<kind>::open`, firmware-less `rv`) rồi cấp **năm** cap boot
+    // (`proc_<kind>::build`); driver + virtqueue + evidence chạy **trong** U-mode. Runner
+    // `v2/test/boot/{rng,input}.sh` chấm dòng `# rng:`/`# input:` — trước `KT-423j` chỉ kiểm
+    // "driver đã rời kernel", tức **không** có bằng chứng runtime nào.
+    // **Không có thiết bị** ⇒ `# product <kind>: no device` + boot tiếp (`KT-342a`); có thiết bị mà
+    // gán BAR hỏng ⇒ `fail` có tên (fail-closed, không chạy nửa đường).
+    #[cfg(feature = "product-rng")]
+    let rng_present = device_srv_open(
+        platform,
+        proc_rng::open().map_err(|e| match e {
+            proc_rng::RngOpenError::NoDevice => None,
+            other => Some(other.reason()),
+        }),
+        "rng",
+    );
+    #[cfg(feature = "product-rng")]
+    if rng_present {
+        run_device_srv(
+            platform,
+            rig.root,
+            "rng",
+            SLOT_RNG,
+            RNG_BOOT_TURNS,
+            proc_rng::DEV_PA_BASE,
+            proc_rng::RAM_ARENA_BYTES,
+            RNG_QEMU_ELF,
+            |m| proc_rng::arena(m).map_err(|e| e.reason()),
+            |m, root, us, vspace, ram| proc_rng::build(m, root, us, vspace, ram).tcb_obj,
+        );
+    }
+    #[cfg(feature = "product-input")]
+    let input_present = device_srv_open(
+        platform,
+        proc_input::open().map_err(|e| match e {
+            proc_input::InputOpenError::NoDevice => None,
+            other => Some(other.reason()),
+        }),
+        "input",
+    );
+    #[cfg(feature = "product-input")]
+    if input_present {
+        run_device_srv(
+            platform,
+            rig.root,
+            "input",
+            SLOT_INPUT,
+            INPUT_BOOT_TURNS,
+            proc_input::DEV_PA_BASE,
+            proc_input::RAM_ARENA_BYTES,
+            INPUT_QEMU_ELF,
+            |m| proc_input::arena(m).map_err(|e| e.reason()),
+            |m, root, us, vspace, ram| proc_input::build(m, root, us, vspace, ram).tcb_obj,
         );
     }
     // **`KT-422c`** — phần **duy nhất** còn ở kernel cho đĩa/FS: **gán BAR** cho `virtio-blk`

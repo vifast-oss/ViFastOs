@@ -71,6 +71,24 @@ product-net = ["product-shell", "vifast-plat-riscv64/net"]
 product-exec = ["product-shell", "vifast-plat-riscv64/exec"]
 # **KT-342** — ảnh sản phẩm **hợp nhất**: FS + `netsrv` + `exec` trên **một** boot (tiêu chí 3).
 product-all = ["product-fs", "product-net", "product-exec"]
+# **`KT-423j`** (`D2-271` cutover #3) — ảnh **sản phẩm** có **entropy U-mode** (`rng_qemu`:
+# driver `virtio-rng` chạy hoàn toàn ở U-mode). Kernel chỉ **gán BAR** (`proc_rng::open`) + cấp
+# cap boot (`proc_rng::build`); dòng `# rng:` do chính U-mode in.
+#
+# **Vì sao là ảnh riêng, không phải `product-all`**: `product-all` đã dùng **6/6** khe
+# `Untyped` (`MAX_UNTYPED_SLOTS` = bất biến, không nới — xem `proc_fs_srv.rs`) và cửa sổ MMIO PCI
+# của nó chỉ có 3 leaf (feature `net`), trong khi BAR rng nằm ở leaf 6. Ảnh `product-rng` giữ
+# **đúng 6** khe (core + U0/U1 + U2 + rng ram + rng dev) và cửa sổ 1 leaf (leaf 0).
+#
+# Nhãn `net` của crate arch chỉ còn **bật `pci.rs`** (ECAM + `init_for`/`init_for_at` gán BAR +
+# map leaf cửa sổ MMIO trong `mmu.rs`) — driver `virtio-net` đã xoá từ `KT-421c`, nên nó **không**
+# kéo driver/harness nào. `proc_rng::open` gọi `pci::init_for_at`, cùng chính sách nền tảng
+# (firmware-less `rv`) mà netsrv/fs dùng.
+product-rng = ["product-shell", "vifast-plat-riscv64/net"]
+# **`KT-423j`** — ảnh **sản phẩm** có **bàn phím U-mode** (`input_qemu`: driver `virtio-keyboard`
+# chạy hoàn toàn ở U-mode, hai virtqueue `event`/`status`). Cùng lý do `product-rng`: ảnh riêng
+# (6/6 khe `Untyped`, cửa sổ MMIO 1 leaf) — **không** ghép với `product-all`.
+product-input = ["product-shell", "vifast-plat-riscv64/net"]
 # **KT-415** (D2-259 mục 6) — ảnh **bench**: pha đo tranh khoá Big Kernel Lock trên N hart
 # (`src/bench_bkl.rs`) in `# bench: kind=bkl …`. Chỉ `v2/tools/bench-bkl.sh` bật; ảnh sản phẩm
 # không feature giữ nguyên từng byte (D2-08/D2-109).

@@ -486,6 +486,14 @@ mod proc_pci;
 mod loop_svc;
 #[cfg(feature = "product-fs")]
 mod mem_svc;
+// **`KT-423j`** — rig cap của `rngsrv` U-mode trên ảnh sản phẩm (feature `product-rng`). Khai báo
+// ở **cuối tệp** như các mô-đun sản phẩm khác: ảnh không feature giữ nguyên từng dòng panic
+// location (cùng lý do `mod proc_fs` của KT-77c).
+#[cfg(feature = "product-rng")]
+mod proc_rng;
+// **`KT-423j`** — rig cap của `inputsrv` U-mode (feature `product-input`), cùng chỗ khai báo.
+#[cfg(feature = "product-input")]
+mod proc_input;
 // **KT-415** — pha đo tranh khoá Big Kernel Lock (feature `bench-bkl`). Khai báo ở **cuối tệp**
 // như các mô-đun sản phẩm khác: ảnh không feature giữ nguyên từng dòng panic location.
 #[cfg(feature = "bench-bkl")]
