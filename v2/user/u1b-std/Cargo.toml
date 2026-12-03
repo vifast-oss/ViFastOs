@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# **`KT-424c`** (`D2-274` R5, W10b) — `vifast-u1b-std`: lớp PAL `sys::pal::vifast` cho PoC
+# đường tiến tới Rust `std` (`stdout`/`clock`/`alloc`/`fs`/`thread`).
+#
+# # Vì sao tệp này có `[workspace]` **rỗng**
+#
+# Crate **mới** trên nhánh task; `v2/user/Cargo.toml` (workspace member) do **Lead** sửa lúc
+# merge (`D2-274` R5: "Lead đăng ký member lúc merge"). Trong lúc chờ, crate phải build/test
+# **độc lập** — cùng khuôn `vifast-fssrv`/`vifast-pcidrv`:
+#
+#   * `[workspace]` rỗng ⇒ cargo không đòi crate phải là member của `v2/user/`;
+#   * chạy `cargo test --manifest-path v2/user/u1b-std/Cargo.toml`;
+#   * **Lead xoá `[workspace]`** này lúc merge (khi đã thành member) — agent **không** sửa
+#     `v2/user/Cargo.{toml,lock}`.
+#
+# # Dependency (đúng danh sách Lead duyệt ở `KT-424c`)
+#
+# `vifast-urt` (shim ABI U-mode: `ecall`/`svc`/`int 0x80`, `PageSource`, `StaticSlot`),
+# `vifast-idl` (stub `fs.vidl` sinh tự động — **một nguồn** với `spec/protocols/fs.vidl`),
+# `vifast-abi` (bảng `ERRORS` + method id `Tcb.*`, D2-11), `vifast-alloc` (`FrameArena` —
+# nguồn trang cho `PageSource`).
+#
+# `vifast-rt` **chỉ** cho `[[bin]] u1b-demo` (entry/`println!`/panic handler fail-closed), sau
+# feature `demo` ⇒ build test host **không** kéo `#[panic_handler]` của `vifast-rt` vào harness
+# (`E0152 duplicate lang item panic_impl` — đã đo trong probe).
+[package]
+name = "vifast-u1b-std"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.100.0"
+license = "MIT OR Apache-2.0"
+description = "KT-424c: PoC PAL sys::pal::vifast (stdout/clock/alloc/fs/thread) cho đường tiến tới Rust std — no_std, forbid(unsafe_code)"
+
+[lib]
+name = "vifast_u1b_std"
+path = "src/lib.rs"
+
+[[bin]]
+name = "u1b-demo"
+path = "src/bin/u1b-demo.rs"
+required-features = ["demo"]
+
+[features]
+default = []
+# Ứng dụng PoC (`src/bin/u1b-demo.rs`) — bật `vifast-rt` (entry + panic handler + BumpAlloc).
+demo = ["dep:vifast-rt"]
+
+[dependencies]
+vifast-urt = { path = "../runtime" }
+vifast-idl = { path = "../../lib/vifast-idl" }
+vifast-abi = { path = "../../lib/vifast-abi" }
+vifast-alloc = { path = "../../lib/vifast-alloc" }
+vifast-rt = { path = "../rt", optional = true }
+
+# Crate độc lập trên nhánh task (xem đầu tệp) — Lead xoá `[workspace]` lúc merge.
+[workspace]
+
+# Ảnh U-mode là `no_std` + `panic=abort` — cùng cờ mà `build.rs` của 3 `vifast-kbin-*` truyền
+# cho `$RUSTC` (`-C panic=abort -C opt-level=1 -C debuginfo=0`).
+[profile.release]
+panic = "abort"
+# `opt-level = "z"` + LTO: ảnh PoC phải ≤ **8 trang mapping** mới nạp được cạnh shell+fs U-mode
+# (`MAX_MAPPINGS = 64`, đo `mappings=56` lúc `exec`) — xem `MAX_ELF_BYTES`/`ERR_TOO_LARGE`.
+opt-level = "z"
+lto = true
+codegen-units = 1
+debug = 0
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = [
+    "cfg(rt_alloc)",
+    "cfg(test)",
+] }
