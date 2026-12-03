@@ -33,6 +33,7 @@ dependencies = [
  "vifast-abi",
  "vifast-fs",
  "vifast-idl",
+ "vifast-namesrv",
  "vifast-virtio",
  "vifast-virtio-u",
 ]
@@ -98,6 +99,7 @@ name = "vifast-nvmesrv"
 version = "0.1.0"
 dependencies = [
  "vifast-abi",
+ "vifast-idl",
  "vifast-pcidrv",
  "vifast-rt",
  "vifast-urt",

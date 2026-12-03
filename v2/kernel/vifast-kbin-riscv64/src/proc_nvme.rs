@@ -28,7 +28,7 @@
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use vifast_core::{CapId, Machine, ObjId, SlotRef};
+use vifast_core::{CapId, Machine, ObjId, ObjType, SlotRef};
 
 /// Ô cap `VSpace` của **chính** ảnh — `BootCapLayout.self_vspace`
 /// ([`crate::proc_abi::SELF_VSPACE`]).
@@ -42,9 +42,14 @@ pub const PCI_ECAM_SLOT: usize = crate::proc_abi::PCI_ECAM_SLOT;
 /// Ô `Frame` 2 MiB leaf BAR (`BootCapLayout.pci_mmio`) — cửa sổ MMIO của ổ NVMe.
 pub const PCI_MMIO_SLOT: usize = crate::proc_abi::PCI_MMIO_SLOT;
 
-/// Đường dẫn **duy nhất** được cấp cap hạ tầng qua đường `run` (khớp `v2/user/nvmesrv/`). Mọi
-/// ảnh khác (`/hello.elf`, `/u1a.elf`, `/vishell.elf`, …) **không** bị đổi hành vi một byte.
+/// Đường dẫn ảnh **dịch vụ khối NVMe** (`KT-423h`) — được cấp cap hạ tầng qua đường `run`.
+/// Mọi ảnh khác (`/hello.elf`, `/u1a.elf`, `/vishell.elf`, …) **không** bị đổi hành vi một byte.
 pub const NVME_PATH: &[u8] = b"/nvmesrv.elf";
+
+/// **`KT-423h`** — ảnh **probe** I/O thật của `KT-423g` (write/flush/read/verify) trên đĩa NVMe
+/// **chưa format**. Cùng crate, **tách file ELF** để giữ ngân sách text 16 KiB của từng ảnh
+/// (`nvmesrv.elf` là dịch vụ). Cùng chính sách cap như [`NVME_PATH`].
+pub const NVME_PROBE_PATH: &[u8] = b"/nvme-probe.elf";
 
 /// PA của khung **2 MiB** cấp cho arena DMA của driver — **RAM QEMU thật**, `virt` 128 MiB
 /// (`0x8000_0000..0x8800_0000`), nằm **sau** mọi arena đã reserved:
@@ -74,6 +79,35 @@ static DMA_FRAME: AtomicU32 = AtomicU32::new(0);
 /// `Untyped` RAM của rig FS thì đã cạn (`NotEnoughMemory` 9 — đo `run15`).
 static LOAD_UNTYPED: AtomicU32 = AtomicU32::new(0);
 
+// ---------------------------------------------------------------------------------------------
+// **`KT-423h`** — kênh `blk.vidl` giữa `fssrv` (`fs_qemu`) và `nvmesrv` (`run /nvmesrv.elf`) +
+// **một** Frame 4 KiB dùng chung cho dữ liệu sector.
+//
+// Vì sao kernel: hai tiến trình được nạp ở **hai thời điểm** (`fs_qemu` lúc boot, `nvmesrv` qua
+// `exec(path)` sau) và `exec` giữ nguyên cnode gốc ⇒ kernel chỉ cần **cấp cap** (Endpoint + Frame)
+// vào đúng ô cố định; **0 dòng driver**, 0 dòng FS. Đây là cùng khuôn `proc_fs_srv`/`proc_netsrv`
+// (`D2-278`: rig cấp cap là chính sách nền tảng, driver là U-mode).
+//
+// Ô được chọn **ngoài** mọi bố cục boot/rig đang dùng (`BootCapLayout` 10/20/28/30..39, ô nháp
+// 0/40/41/43/62 của các rig khác): 43 (Frame chia sẻ), 46/47 (Endpoint request/reply `blk.vidl`),
+// 48 (Endpoint kênh `ns.vidl` để `nvmesrv` đăng ký tên `blk` với server FS).
+// ---------------------------------------------------------------------------------------------
+
+/// Ô cap `Frame` 4 KiB **dùng chung** giữa `fs_qemu` và `nvmesrv` (dữ liệu `blk.vidl`).
+pub const SHARED_FRAME_SLOT: usize = 43;
+/// PA thật của Frame chia sẻ — sau khung DMA 2 MiB của driver ([`DMA_FRAME_PA`]..
+/// `0x8360_0000`), trong RAM QEMU `virt` 128 MiB.
+pub const SHARED_FRAME_PA: u64 = 0x8360_0000;
+/// Cỡ Frame chia sẻ: **4 KiB** (`add_boot_frame` chỉ nhận `12`/`21`/`30`; một sector 512 B +
+/// dư cho PRP/list là đủ, không đốt thêm bộ nhớ).
+pub const SHARED_FRAME_BITS: u8 = 12;
+/// Ô Endpoint **request** `blk.vidl` (fssrv → nvmesrv).
+pub const BLK_EP_REQ: usize = 46;
+/// Ô Endpoint **reply** `blk.vidl` (nvmesrv → fssrv).
+pub const BLK_EP_REP: usize = 47;
+/// Ô Endpoint kênh **`ns.vidl`** (nvmesrv đăng ký tên `blk`; fssrv là server định danh tạm).
+pub const NS_CHANNEL: usize = 48;
+
 /// Ghi nhớ cnode của rig FS (`proc_rt` gọi ngay sau `proc_fs_srv::build`).
 pub fn remember_fs(cnode: ObjId) {
     FS_CNODE.store(cnode, Ordering::Release);
@@ -90,9 +124,49 @@ pub fn remember_load_untyped(cap: CapId) {
     LOAD_UNTYPED.store(cap, Ordering::Release);
 }
 
-/// `true` ⇔ `path` đúng là ảnh driver NVMe (so **từng byte**, không `starts_with`).
+/// **`KT-423h`** — cấp kênh `blk.vidl` cho cặp `fssrv` (cnode `fs`) ↔ `nvmesrv` (`run`).
+///
+/// Trả `true` ⇔ đủ **4** cap (3 Endpoint + 1 Frame) đã nằm ở **cả** cnode gốc (ảnh `exec` của
+/// shell thấy) **lẫn** cnode rig FS. Không cấp cap nào ngoài `Untyped` lõi đã có (root slot 0 là
+/// nguồn duy nhất) ⇒ **không** nới `MAX_UNTYPEDS`/`MAX_MAPPINGS`.
+///
+/// Fail-closed: bất kỳ bước nào hỏng ⇒ `false`; caller in `# product fs: … blk_ipc=0` và
+/// `nvmesrv`/`fssrv` không thấy endpoint (`ns.vidl` ⇒ `SlotEmpty` 8, mount dừng **có tên**).
+pub fn publish(m: &mut Machine, root: ObjId, fs: ObjId) -> bool {
+    let source = SlotRef::new(root, 0);
+    // (1) Ba Endpoint: request/reply `blk.vidl` + kênh đăng ký tên `ns.vidl`.
+    for slot in [BLK_EP_REQ, BLK_EP_REP, NS_CHANNEL] {
+        let Ok(cap) = m.retype(source, ObjType::Endpoint, 0, 0) else {
+            return false;
+        };
+        if m.put_cap(root, slot, cap).is_err() {
+            return false;
+        }
+        if m.copy(SlotRef::new(root, slot), SlotRef::new(fs, slot))
+            .is_err()
+        {
+            return false;
+        }
+    }
+    // (2) Một Frame 4 KiB dùng chung cho dữ liệu sector (xem đầu mục).
+    let Ok(frame) = m.add_boot_frame(SHARED_FRAME_PA, SHARED_FRAME_BITS) else {
+        return false;
+    };
+    if m.put_cap(root, SHARED_FRAME_SLOT, frame).is_err() {
+        return false;
+    }
+    m.copy(
+        SlotRef::new(root, SHARED_FRAME_SLOT),
+        SlotRef::new(fs, SHARED_FRAME_SLOT),
+    )
+    .is_ok()
+}
+
+/// `true` ⇔ `path` là **một trong hai** ảnh NVMe U-mode (dịch vụ / probe) — so **từng byte**,
+/// không `starts_with` (đường dẫn khác không được cấp cap phần cứng).
 pub fn is_nvme_path(path: &[u8]) -> bool {
-    path.len() == NVME_PATH.len() && path == NVME_PATH
+    (path.len() == NVME_PATH.len() && path == NVME_PATH)
+        || (path.len() == NVME_PROBE_PATH.len() && path == NVME_PROBE_PATH)
 }
 
 /// Số ô cap hạ tầng đã chuyển được (5 = đủ) — evidence `# nvme: rig caps=N`.

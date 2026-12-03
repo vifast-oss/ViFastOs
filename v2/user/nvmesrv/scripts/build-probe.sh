@@ -86,6 +86,10 @@ echo "# build-probe: rustc=$RUSTC target=$TARGET out=$OUT_DIR"
 # (2) `vifast-virtio` — `DmaBuf`/`DmaPool` thuần (một nguồn với kernel, `D2-110A`).
 "$RUSTC" --target "$TARGET" --edition 2021 --crate-name vifast_virtio --crate-type rlib \
     "${base[@]}" "${deps[@]}" -o "$OUT_DIR/libvifast_virtio.rlib" "$V2/lib/vifast-virtio/src/lib.rs" || exit 1
+# (2b) **`KT-423h`** — `vifast-idl`: stub typed `blk.vidl`/`ns.vidl` (encode/decode) cho tầng dịch vụ
+#      của `nvmesrv` (một nguồn với `spec/protocols/*.vidl`, `D2-102c`). 0 dependency.
+"$RUSTC" --target "$TARGET" --edition 2021 --crate-name vifast_idl --crate-type rlib \
+    "${base[@]}" "${deps[@]}" -o "$OUT_DIR/libvifast_idl.rlib" "$V2/lib/vifast-idl/src/lib.rs" || exit 1
 # (3) Shim ABI U-mode (`MmioRegion`, syscall, `DmaRegion`) — `--cfg rt_alloc` như mọi ảnh U-mode.
 "$RUSTC" --target "$TARGET" --edition 2021 --crate-name vifast_user_abi --crate-type rlib \
     "${base[@]}" "${deps[@]}" "${rt_alloc[@]}" "${check_cfg[@]}" \
@@ -108,35 +112,46 @@ echo "# build-probe: rustc=$RUSTC target=$TARGET out=$OUT_DIR"
     "${base[@]}" "${deps[@]}" "${rt_alloc[@]}" --cfg 'feature="mmio"' "${check_cfg[@]}" \
     --extern "vifast_abi=$OUT_DIR/libvifast_abi.rlib" \
     --extern "vifast_virtio=$OUT_DIR/libvifast_virtio.rlib" \
+    --extern "vifast_idl=$OUT_DIR/libvifast_idl.rlib" \
     --extern "vifast_user_abi=$OUT_DIR/libvifast_user_abi.rlib" \
     --extern "vifast_pcidrv=$OUT_DIR/libvifast_pcidrv.rlib" \
     --extern "vifast_rt=$OUT_DIR/libvifast_rt.rlib" \
     -o "$OUT_DIR/libvifast_nvmesrv.rlib" "$V2/user/nvmesrv/src/lib.rs" || exit 1
-# (7) ELF probe — entry từ `vifast_nvmesrv::elf_entry!`, LTO fat + strip (ngân sách slot mapping).
-"$RUSTC" --target "$TARGET" --edition 2021 -C panic=abort -C opt-level=z -C codegen-units=1 \
-    -C lto=fat -C embed-bitcode=yes -C debuginfo=0 -C strip=symbols -C relocation-model=static \
-    "-Clink-arg=-T$INIT_LD" -Clink-arg=--gc-sections -Clink-arg=--no-relax \
-    "${deps[@]}" \
-    --extern "vifast_abi=$OUT_DIR/libvifast_abi.rlib" \
-    --extern "vifast_virtio=$OUT_DIR/libvifast_virtio.rlib" \
-    --extern "vifast_user_abi=$OUT_DIR/libvifast_user_abi.rlib" \
-    --extern "vifast_rt=$OUT_DIR/libvifast_rt.rlib" \
-    --extern "vifast_pcidrv=$OUT_DIR/libvifast_pcidrv.rlib" \
-    --extern "vifast_nvmesrv=$OUT_DIR/libvifast_nvmesrv.rlib" \
-    -o "$OUT_DIR/nvmesrv.elf" "$V2/user/nvmesrv/programs/nvmesrv.rs" || exit 1
+# (7) Hai ELF U-mode — **tách file theo chế độ** (`KT-423h`): "tách file" là cách duy nhất giữ
+#     ngân sách **text ≤ 16 KiB** CỦA TỪNG ảnh, không nới ngân sách:
+#       * `nvmesrv.elf`       — dịch vụ khối NVMe (`blk.vidl` + `namesrv`) cho `fssrv` mount;
+#       * `nvme-probe.elf` — bằng chứng I/O thật của `KT-423g` (write/flush/read/verify) trên
+#         đĩa **trưa format**; runner `nvme.sh` dùng ở nhánh (a).
+#     Link độc lập (mỗi ảnh một `_start`), LTO fat + strip (ngân sách slot mapping).
+link_elf() { # <đầu-ra> <nguồn>
+    "$RUSTC" --target "$TARGET" --edition 2021 -C panic=abort -C opt-level=z -C codegen-units=1 \
+        -C lto=fat -C embed-bitcode=yes -C debuginfo=0 -C strip=symbols -C relocation-model=static \
+        "-Clink-arg=-T$INIT_LD" -Clink-arg=--gc-sections -Clink-arg=--no-relax \
+        "${deps[@]}" \
+        --extern "vifast_abi=$OUT_DIR/libvifast_abi.rlib" \
+        --extern "vifast_virtio=$OUT_DIR/libvifast_virtio.rlib" \
+        --extern "vifast_idl=$OUT_DIR/libvifast_idl.rlib" \
+        --extern "vifast_user_abi=$OUT_DIR/libvifast_user_abi.rlib" \
+        --extern "vifast_rt=$OUT_DIR/libvifast_rt.rlib" \
+        --extern "vifast_pcidrv=$OUT_DIR/libvifast_pcidrv.rlib" \
+        --extern "vifast_nvmesrv=$OUT_DIR/libvifast_nvmesrv.rlib" \
+        -o "$1" "$2" || exit 1
+}
+link_elf "$OUT_DIR/nvmesrv.elf" "$V2/user/nvmesrv/programs/nvmesrv.rs"
+link_elf "$OUT_DIR/nvme-probe.elf" "$V2/user/nvmesrv/programs/nvmesrv_probe.rs"
 
-size="$(wc -c <"$OUT_DIR/nvmesrv.elf" | tr -d ' ')"
-[ "$size" -gt 0 ] || die "ELF rỗng"
-if [ "$size" -gt $((40 * 1024)) ]; then
-    die "ELF $size B > 40 KiB (trần run / MAX_ELF_BYTES của kernel)"
-fi
-# In số **trang segment** để người đo thấy ngân sách mapping của `Tcb.Exec` (ảnh `product-all`
-# còn ~8 slot khi shell + procsrv + fs_qemu đã sống).
-SEGMENTS="$(python3 - "$OUT_DIR/nvmesrv.elf" <<'PYELF'
+# Đo cả **file** (trần `run` 40 KiB) lẫn **.text** (ngân sách 16 KiB của task) — in từ section
+# header, không chép tay số; **vượt là FAIL** (không nới ngân sách, `KT-423h`).
+for elf in nvmesrv.elf nvme-probe.elf; do
+    [ -s "$OUT_DIR/$elf" ] || die "$elf rỗng"
+    read -r size text segments <<EOF
+$(python3 - "$OUT_DIR/$elf" <<'PYELF'
 import struct, sys
 data = open(sys.argv[1], "rb").read()
 e_phoff, = struct.unpack_from("<Q", data, 32)
+e_shoff, = struct.unpack_from("<Q", data, 40)
 e_phentsize, e_phnum = struct.unpack_from("<HH", data, 54)
+e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHH", data, 58)
 pages = 0
 for i in range(e_phnum):
     off = e_phoff + i * e_phentsize
@@ -147,13 +162,19 @@ for i in range(e_phnum):
     p_memsz, = struct.unpack_from("<Q", data, off + 40)
     if p_memsz:
         first = p_vaddr & ~0xFFF
-        end = p_vaddr + p_memsz
-        pages += (end - first + 0xFFF) // 0x1000
-print(pages)
+        pages += (p_vaddr + p_memsz - first + 0xFFF) // 0x1000
+shoff = [struct.unpack_from("<IIQQQQ", data, e_shoff + i * e_shentsize) for i in range(e_shnum)]
+shstr = shoff[e_shstrndx][4]
+text = 0
+for name, typ, flags, addr, offset, size in shoff:
+    if data[shstr + name:shstr + name + 5] == b".text":
+        text = size
+print(len(data), text, pages)
 PYELF
-)"
-echo "# build-probe: nvmesrv.elf ${size} B segments=${SEGMENTS} trang"
-if [ "${SEGMENTS:-99}" -gt 6 ]; then
-    echo "build-probe: CẢNH BÁO ${SEGMENTS} trang segment > 6 — ảnh product-all chỉ còn ~8 slot mapping" >&2
-fi
+)
+EOF
+    echo "# build-probe: $elf ${size} B text=${text} segments=${segments} trang"
+    [ "$size" -le $((40 * 1024)) ] || die "$elf $size B > 40 KiB (trần run / MAX_ELF_BYTES)"
+    [ "$text" -le 16384 ] || die "$elf .text=$text B > 16384 (ngân sách text — cắt/tách file, không nới)"
+done
 echo "$OUT_DIR/nvmesrv.elf"

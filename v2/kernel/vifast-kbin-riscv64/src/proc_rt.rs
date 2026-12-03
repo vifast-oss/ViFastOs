@@ -1071,7 +1071,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                             fail(platform, "fs_qemu: khong tim thay trang IPC buffer");
                         };
                         let srv = core_bridge::with_machine(|m| {
-                            proc_fs_srv::build(
+                            let srv = proc_fs_srv::build(
                                 m,
                                 rig.root,
                                 SlotRef::new(rig.root, 0),
@@ -1079,7 +1079,13 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                                 fs_ram,
                                 net_reuse,
                                 ipc_frame,
-                            )
+                            );
+                            // **`KT-423h`** — kênh `blk.vidl` giữa `fssrv` và `nvmesrv`
+                            // (`run /nvmesrv.elf`): 3 Endpoint + 1 Frame 4 KiB dùng chung, cấp
+                            // **một lần** lúc boot; `exec` giữ nguyên cnode gốc nên ảnh driver
+                            // thấy đúng ô 43/46/47/48. 0 dòng driver, 0 dòng FS trong kernel.
+                            let _ = crate::proc_nvme::publish(m, rig.root, srv.cnode);
+                            srv
                         });
                         // **`KT-423g`** (`D2-278`) — nhớ CNode của rig FS: nguồn **copy** 5 cap hạ tầng
                         // cho ảnh `/nvmesrv.elf` khi shell `run` nó (`proc_nvme::lend`). Chính sách

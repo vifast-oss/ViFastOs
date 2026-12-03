@@ -72,7 +72,11 @@ use core::fmt::{self, Write};
 
 use vifast_blksrv::{Blksrv, OpenPlan};
 use vifast_fs::{BlockDev, Fs, FsError, INODE_DIR, INODE_FILE, INODE_SYMLINK, MAX_PATH};
-use vifast_fssrv::disk::{DiskError, SectorDevice, SectorDisk, SECTOR_BYTES};
+use vifast_fssrv::disk::{
+    BlkWire, DiskError, IpcBlk, SectorDevice, SectorDisk, WireError, SECTOR_BYTES,
+};
+use vifast_fssrv::ns::{NameTable, BLK_NAME};
+use vifast_idl::ns as nsv;
 use vifast_pcidrv::cap::BootCaps;
 use vifast_pcidrv::invoke::{
     Invoke, SysInvoke, GET_ADDRESS, MAP, MAP_DEVICE, MAP_READ, MAP_USER, MAP_WRITE,
@@ -82,7 +86,8 @@ use vifast_rt::{entry, BumpAlloc};
 use vifast_user_abi::mmio::MmioRegion;
 use vifast_user_abi::static_slot::StaticSlot;
 use vifast_user_abi::{
-    info, put, set_recv_window, syscall7, yield_now, MAX_CAPS, SYS_NB_RECV, SYS_NB_SEND, SYS_YIELD,
+    info, info_label, info_length, put, read_received_caps, set_recv_window, syscall7, yield_now,
+    MAX_CAPS, SYS_NB_RECV, SYS_NB_SEND, SYS_YIELD,
 };
 
 /// `#[global_allocator]` — `vifast-rt` (`--cfg rt_alloc`); phần `unsafe` của `GlobalAlloc` nằm ở
@@ -110,11 +115,13 @@ const FS_EP_REQ: u64 = 7;
 /// Ô `Endpoint` reply FS = **copy** của `EP_REPLY` (slot 4 cnode gốc).
 const FS_EP_REPLY: u64 = 4;
 
-/// Hai ô **trống** trong cnode của fs_qemu (11/12) — CPTR thứ 3/4 của **receive window**. Kernel
-/// đòi 4 CPTR **khác nhau** (`set_recv_window_for`: trùng ⇒ `InvalidArgument` 5) nên không được
-/// lặp ô 7; giao thức FS của shell không chuyển cap nên đây chỉ là đích dự phòng hợp lệ.
-const SLOT_WINDOW_SPARE0: u64 = 11;
-const SLOT_WINDOW_SPARE1: u64 = 12;
+/// **`KT-423h`** — bốn ô **trống** nhận cap của message `ns.vidl` (ô 13..16). Vì sao không dùng
+/// 11/12: `nvmesrv` gửi `register` kèm **một** cap `Endpoint`; kernel cài cap vào receive window
+/// **theo thứ tự**, ô 7 (request FS) đang bận ⇒ phải là ô trống, **khác nhau**.
+const SLOT_WINDOW_NVME0: u64 = 13;
+const SLOT_WINDOW_NVME1: u64 = 14;
+const SLOT_WINDOW_NVME2: u64 = 15;
+const SLOT_WINDOW_NVME3: u64 = 16;
 
 /// `KError::Busy` (14) — `NB_Recv` trên hàng rỗng; **không** phải lỗi (chỉ `Yield` rồi thử lại).
 const NB_RECV_BUSY: u64 = 14;
@@ -151,6 +158,34 @@ const REPLY_BUDGET: u64 = 200_000;
 
 /// `a1` của `Recv`/`NBSendRecv` khi **không** có cap Reply (`syscall::REPLY_NONE`, `spec` ABI).
 const REPLY_NONE: u64 = u64::MAX;
+
+// ---------------------------------------------------------------------------------------------
+// **`KT-423h`** — `fssrv` trên đĩa **NVMe**: `blk.vidl` qua Endpoint tới `nvmesrv`.
+//
+// Ô cap do rig `proc_nvme::publish` cấp lúc boot (`fs_qemu` và ảnh `run /nvmesrv.elf` cùng thấy):
+// 43 Frame 4 KiB dùng chung (dữ liệu sector), 46/47 Endpoint request/reply `blk.vidl`, 48 Endpoint
+// kênh `ns.vidl` (nvmesrv đăng ký `blk`; bảng tên nằm ở `fssrv::ns::NameTable`). Số **không** nới.
+// ---------------------------------------------------------------------------------------------
+
+/// Ô `Frame` 4 KiB dùng chung (`proc_nvme::SHARED_FRAME_SLOT`).
+const SHARED_SLOT: u64 = 43;
+/// Ô Endpoint request `blk.vidl` (`proc_nvme::BLK_EP_REQ`).
+const BLK_EP_REQ: u64 = 46;
+/// Ô Endpoint reply `blk.vidl` (`proc_nvme::BLK_EP_REP`).
+const BLK_EP_REP: u64 = 47;
+/// Ô Endpoint kênh `ns.vidl` (`proc_nvme::NS_CHANNEL`).
+const NS_CHANNEL: u64 = 48;
+/// VA map Frame 4 KiB dùng chung (ngoài segment/stack/IPC buffer/BAR/DMA).
+const SHARED_VA: u64 = 0x6050_0000;
+/// Cỡ Frame dùng chung (một sector 512 B + dư).
+const SHARED_BYTES: usize = 4096;
+/// Cờ map Frame **RAM**: `R | W | U` (không `DEVICE`).
+const RAM_FLAGS: u64 = MAP_READ | MAP_WRITE | MAP_USER;
+/// Nhãn nội bộ **kết thúc**: `fssrv` bảo `nvmesrv` in tổng kết + `Exit(0)` (không phải method của
+/// `blk.vidl` — dải label nội bộ ảnh, ngoài 0..4).
+const BLK_DONE_LABEL: u32 = 0x7_F01;
+/// Trần vòng chờ reply `blk.vidl` (mỗi vòng một `Yield` — không treo server).
+const BLK_REPLY_BUDGET: u64 = 400_000;
 
 // Giao thức FS của shell (bản sao **hằng** từ `proc_abi.rs` cũ — `EP_FS` đã rời bảng legacy ở
 // `KT-422c`: endpoint giờ thuộc rig U-mode `proc_fs_srv.rs`, không còn trong `EP_NAMES`).
@@ -289,7 +324,45 @@ const fn err_code(error: FsError) -> u64 {
 /// dịch **chỉ khi** `dev` const; đĩa thật (`SectorDisk<BlkVol>`) chỉ có sau khi driver chạy.
 /// `DiskSlot` giữ `Option` và `set()` ở đường init — nhờ vậy `Fs` **một bản duy nhất** nằm ở
 /// `.bss` ([`FS`]), không bao giờ copy 13,4 KiB qua stack.
-struct DiskSlot(Option<SectorDisk<BlkVol>>);
+/// **`KT-423h`** — phương tiện của ảnh: `virtio-blk` (mặc định) hoặc **NVMe qua `blk.vidl`**
+/// (`nvmesrv`). Enum để `Fs` chỉ có **một** bản generic (`Fs<DiskSlot>`) — mount lại trên NVMe
+/// không sinh bản `Fs` thứ hai (tiết kiệm ~15 KiB text + 13 KiB `.data` mapping, `KT-423h`).
+enum DiskVol {
+    Virtio(SectorDisk<BlkVol>),
+    Nvme(SectorDisk<IpcBlk<IpcWire>>),
+}
+
+impl DiskVol {
+    fn read(&mut self, lba: u32, out: &mut [u8; vifast_fs::BLOCK_SIZE]) -> Result<(), FsError> {
+        match self {
+            DiskVol::Virtio(disk) => disk.read(lba, out),
+            DiskVol::Nvme(disk) => disk.read(lba, out),
+        }
+    }
+
+    fn write(&mut self, lba: u32, data: &[u8; vifast_fs::BLOCK_SIZE]) -> Result<(), FsError> {
+        match self {
+            DiskVol::Virtio(disk) => disk.write(lba, data),
+            DiskVol::Nvme(disk) => disk.write(lba, data),
+        }
+    }
+
+    fn block_count(&self) -> u32 {
+        match self {
+            DiskVol::Virtio(disk) => disk.block_count(),
+            DiskVol::Nvme(disk) => disk.block_count(),
+        }
+    }
+
+    fn flush(&mut self) -> Result<(), FsError> {
+        match self {
+            DiskVol::Virtio(disk) => disk.flush(),
+            DiskVol::Nvme(disk) => disk.flush(),
+        }
+    }
+}
+
+struct DiskSlot(Option<DiskVol>);
 
 impl DiskSlot {
     const fn empty() -> Self {
@@ -297,10 +370,15 @@ impl DiskSlot {
     }
 
     fn set(&mut self, disk: SectorDisk<BlkVol>) {
-        self.0 = Some(disk);
+        self.0 = Some(DiskVol::Virtio(disk));
     }
 
-    fn disk(&mut self) -> Result<&mut SectorDisk<BlkVol>, FsError> {
+    /// **`KT-423h`** — gắn volume NVMe (sau khi đã `fs.clear()`; `initialize()` mount lại).
+    fn set_nvme(&mut self, disk: SectorDisk<IpcBlk<IpcWire>>) {
+        self.0 = Some(DiskVol::Nvme(disk));
+    }
+
+    fn disk(&mut self) -> Result<&mut DiskVol, FsError> {
         self.0.as_mut().ok_or(FsError::Io)
     }
 }
@@ -315,7 +393,7 @@ impl BlockDev for DiskSlot {
     }
 
     fn block_count(&self) -> u32 {
-        self.0.as_ref().map_or(0, |disk| disk.block_count())
+        self.0.as_ref().map_or(0, DiskVol::block_count)
     }
 
     fn flush(&mut self) -> Result<(), FsError> {
@@ -325,6 +403,230 @@ impl BlockDev for DiskSlot {
 
 /// **Một** bản `Fs` của tiến trình — `.bss`, `const` init, `initialize()` tại chỗ.
 static FS: StaticSlot<Fs<DiskSlot>> = StaticSlot::new(Fs::empty(DiskSlot::empty()));
+/// Biên **duy nhất** giữa `fssrv` (`IpcBlk`) và IPC thật của ảnh: `NBSend` request trên ô 46,
+/// `NBRecv` reply trên ô 47, dữ liệu sector trong Frame 4 KiB dùng chung tại [`SHARED_VA`].
+struct IpcWire;
+
+impl IpcWire {
+    fn region() -> Result<MmioRegion, WireError> {
+        MmioRegion::new(SHARED_VA as usize, SHARED_BYTES)
+            .map_err(|_| WireError::Transport(EXIT_MMIO as u32))
+    }
+
+    /// Chép `data` (≤ 4 KiB) vào Frame dùng chung — từng `u64` little-endian.
+    fn stage_shared(data: &[u8]) -> Result<(), WireError> {
+        if data.len() > SHARED_BYTES {
+            return Err(WireError::BadReply);
+        }
+        let shared = Self::region()?;
+        let mut index = 0usize;
+        while index + 8 <= data.len() {
+            let mut word = [0u8; 8];
+            word.copy_from_slice(&data[index..index + 8]);
+            let _ = shared.write_u64(index, u64::from_le_bytes(word));
+            index += 8;
+        }
+        let rest = data.len() - index;
+        if rest > 0 {
+            let mut word = [0u8; 8];
+            word[..rest].copy_from_slice(&data[index..]);
+            let _ = shared.write_u64(index, u64::from_le_bytes(word));
+        }
+        Ok(())
+    }
+
+    /// Lấy `out` (≤ 4 KiB) từ Frame dùng chung.
+    fn fetch_shared(out: &mut [u8]) -> Result<(), WireError> {
+        if out.len() > SHARED_BYTES {
+            return Err(WireError::BadReply);
+        }
+        let shared = Self::region()?;
+        let mut index = 0usize;
+        while index + 8 <= out.len() {
+            let word = shared.read_u64(index).map_err(|_| WireError::BadReply)?;
+            out[index..index + 8].copy_from_slice(&word.to_le_bytes());
+            index += 8;
+        }
+        let rest = out.len() - index;
+        if rest > 0 {
+            let word = shared.read_u64(index).map_err(|_| WireError::BadReply)?;
+            out[index..].copy_from_slice(&word.to_le_bytes()[..rest]);
+        }
+        Ok(())
+    }
+}
+
+impl BlkWire for IpcWire {
+    fn stage(&mut self, data: &[u8]) -> Result<(), WireError> {
+        Self::stage_shared(data)
+    }
+
+    fn fetch(&mut self, data: &mut [u8]) -> Result<(), WireError> {
+        Self::fetch_shared(data)
+    }
+
+    fn roundtrip(&mut self, label: u32, sector: u64, count: u32) -> Result<u64, WireError> {
+        // `length` = **arity của method** (`blk.vidl`): `capacity`/`sector_size`/`flush` = 0 MR,
+        // `read`/`write` = 2 MR. Gửi sai arity ⇒ `nvmesrv` trả `ERR|5<<8` (decode fail-closed) —
+        // đo được `BadReply` khi gửi `capacity` với `length=2`.
+        let arity = vifast_idl::blk::arity(label).unwrap_or(2);
+        let raw = info(label, 0, false, arity);
+        let sent = syscall7(SYS_NB_SEND, BLK_EP_REQ, raw, sector, u64::from(count), 0, 0);
+        if sent[0] != 0 {
+            return Err(WireError::Transport(sent[0] as u32));
+        }
+        let mut budget = BLK_REPLY_BUDGET;
+        while budget > 0 {
+            let r = syscall7(SYS_NB_RECV, BLK_EP_REP, 0, 0, 0, 0, 0);
+            if r[0] == 0 {
+                let reply_label = info_label(r[2]);
+                let length = info_length(r[2]);
+                if reply_label == label | vifast_idl::blk::REPLY_BIT && length == 1 {
+                    return Ok(r[3]);
+                }
+                return Err(WireError::BadReply);
+            }
+            if r[0] != NB_RECV_BUSY {
+                return Err(WireError::Transport(r[0] as u32));
+            }
+            budget -= 1;
+            yield_cpu();
+        }
+        Err(WireError::Timeout)
+    }
+}
+
+/// Nhận **một** message trên kênh `ns.vidl`; trả `true` ⇔ nó là `register` (đã trả reply).
+/// `nvmesrv` gửi `ns.register(name="blk")` kèm cap Endpoint (ô 46); kernel cài cap vào receive
+/// window — `fssrv` **tra bảng** ra endpoint như `namesrv` thật (`fssrv::ns::NameTable`).
+fn poll_namesrv(table: &mut NameTable) -> bool {
+    let r = syscall7(SYS_NB_RECV, NS_CHANNEL, 0, 0, 0, 0, 0);
+    if r[0] != 0 {
+        return false;
+    }
+    // Cap Endpoint của `blk` do kernel cài vào receive window. Runtime chỉ đọc được số cap từ
+    // header nếu ta ghi `MessageInfo` vừa nhận vào header (`note_received` — cùng khuôn
+    // `capa_server_user`); thiếu bước này `info_caps` đọc số cũ (0) và đăng ký bị từ chối.
+    vifast_user_abi::note_received(r[2]);
+    let cap_count = read_received_caps().count;
+    // `ns.vidl` có **một** method `register`; kernel đã kiểm arity + cài cap Endpoint vào window.
+    // Ở đây chỉ cần xác nhận **có** cap (`cap_count != 0`) rồi trả `OK` — tên `blk` là hằng của
+    // ảnh (`fssrv::ns::BLK_NAME`), không có bảng tên thứ hai để lệch.
+    let status = if cap_count == 0 { 5 } else { 0 };
+    table.register(BLK_NAME, BLK_EP_REQ as u32);
+    let (raw, words) = nsv::encode_register_reply(status);
+    let _ = syscall7(
+        SYS_NB_SEND,
+        BLK_EP_REP,
+        raw,
+        words[0],
+        words[1],
+        words[2],
+        words[3],
+    );
+    // **Nhường lượt ngay** để `nvmesrv` (đang `NBRecv` trên ô 47 chờ reply đăng ký) **lấy** message
+    // vừa gửi. Không nhường, lượt `recv(47)` đầu của `IpcBlk::negotiate` sẽ nhận **chính** reply
+    // đăng ký (cùng `label=0|REPLY_BIT`) ⇒ tưởng `capacity=0` và từ chối `NOFS` (đo được `Refused 3`).
+    yield_cpu();
+    true
+}
+
+/// Mount volume NVMe **qua `blk.vidl`** rồi tự kiểm đọc/ghi tệp runner seed.
+///
+/// Trả `true` ⇔ mount + đọc `/nvme.txt` khớp + ghi `/nvme-out.txt` + `fsync` thành công; lỗi in
+/// **một** dòng `# fs: nvme err=…` có tên rồi `false` (fail-closed, không mount nửa vời).
+fn nvme_mount_and_verify(inv: &mut SysInvoke, table: &mut NameTable) -> bool {
+    let ep = match table.lookup_blk() {
+        Ok(ep) => ep,
+        Err(error) => {
+            ev_line!("fs", "ns lookup name=blk err={}", error.name());
+            return false;
+        }
+    };
+    ev_line!("fs", "ns lookup name=blk ep={} ok=1", ep);
+    if let Err(code) = inv.invoke(
+        SHARED_SLOT,
+        MAP,
+        [u64::from(SELF_VSPACE), SHARED_VA, RAM_FLAGS, 0],
+    ) {
+        ev_line!("fs", "nvme shared_map err={}", code);
+        return false;
+    }
+    let ipc = match IpcBlk::negotiate(IpcWire) {
+        Ok(ipc) => ipc,
+        Err(error) => {
+            ev_line!("fs", "nvme connect err={}", error.name());
+            return false;
+        }
+    };
+    let sectors = ipc.capacity_sectors();
+    let mut disk = SectorDisk::new(ipc);
+    let mut probe = [0u8; vifast_fs::BLOCK_SIZE];
+    let formatted = match vifast_fs::BlockDev::read(&mut disk, 1, &mut probe) {
+        Ok(()) => &probe[..4] == b"VF04",
+        Err(_) => false,
+    };
+    if !formatted {
+        ev_line!("fs", "nvme err=unformatted");
+        return false;
+    }
+    // Dùng lại **một** `Fs` (generic `DiskSlot`): mount lại trên NVMe — shell đã được thay bằng
+    // `nvmesrv` nên không còn request FS trên volume cũ; `SectorDisk` không cache nên `initialize`
+    // reset sạch trạng thái (inode/bitmap/journal) tại chỗ.
+    let fs = FS.get_mut();
+    fs.dev_mut().set_nvme(disk);
+    if let Err(error) = fs.initialize() {
+        ev_line!("fs", "nvme mount err={:?}", error);
+        return false;
+    }
+    let (used, total) = fs.usage();
+    ev_line!(
+        "fs",
+        "mount ok medium=nvme sectors={} formatted=1 used={} total={}",
+        sectors,
+        used,
+        total
+    );
+    // Đọc tệp runner seed bằng `vifast-fsutil put-file` — so **từng byte** với mẫu.
+    let mut buf = [0u8; 32];
+    let read = match fs.lookup(b"/nvme.txt", SERVER_UID) {
+        Ok(ino) => fs.read(ino, 0, &mut buf, SERVER_UID).unwrap_or(0),
+        Err(_) => 0,
+    };
+    let expect = b"vifast-nvme-ok\n";
+    let matched = read == expect.len() && &buf[..expect.len()] == expect;
+    ev_line!(
+        "fs",
+        "nvme read path=/nvme.txt bytes={} match={}",
+        read,
+        matched as u8
+    );
+    // Ghi tệp mới + barrier thật (`fsync`: commit + `dev.flush()`).
+    let payload = b"vifast nvme write\n";
+    // Ảnh runner seed lại mỗi lần chạy ⇒ tệp chưa tồn tại; `create` là đường duy nhất.
+    let ino = match fs.create(b"/nvme-out.txt", SERVER_UID, INODE_FILE) {
+        Ok(ino) => ino,
+        Err(_) => {
+            ev_line!("fs", "nvme write err=create");
+            return false;
+        }
+    };
+    let written = match fs.write(ino, 0, payload, SERVER_UID) {
+        Ok(written) => written,
+        Err(_) => {
+            ev_line!("fs", "nvme write err=io");
+            return false;
+        }
+    };
+    let flushed = fs.fsync().is_ok();
+    ev_line!(
+        "fs",
+        "nvme write path=/nvme-out.txt bytes={} flush={}",
+        written,
+        flushed as u8
+    );
+    matched && written == payload.len() && flushed
+}
 
 /// Trạng thái giao thức + đường dẫn đang nạp (bố cục y như `proc_fs::FsSvc`).
 struct Svc {
@@ -795,9 +1097,18 @@ fn rt_main() {
     // dù shell `NBSend` trả 0. Vì vậy 4 CPTR phải **khác nhau** (đúng như `netsrv_qemu.rs`:
     // `[9, 15, 4, 10]`): ô 7 (request), ô 4 (reply), hai ô trống 11/12 làm đích dự phòng cho cap
     // nhận (giao thức FS của shell **không** chuyển cap nên chúng chỉ cần hợp lệ trong cnode).
-    let window: [u64; MAX_CAPS] = [FS_EP_REQ, FS_EP_REPLY, SLOT_WINDOW_SPARE0, SLOT_WINDOW_SPARE1];
+    let window: [u64; MAX_CAPS] = [
+        SLOT_WINDOW_NVME0,
+        SLOT_WINDOW_NVME1,
+        SLOT_WINDOW_NVME2,
+        SLOT_WINDOW_NVME3,
+    ];
     set_recv_window(window);
-    ev_line!("fs", "recv window=0x{:x} magic set", FS_EP_REQ);
+    // **`KT-423h`** — chờ `nvmesrv` (`run`) đăng ký `blk` trên kênh `ns.vidl` rồi mount volume
+    // NVMe **qua `blk.vidl`** (`IpcBlk`). Boot không có `-device nvme` không ai gửi ⇒ `NB_Recv`
+    // trả `Busy` mỗi lượt (không đổi hành vi đường virtio-blk).
+    let mut namesrv = NameTable::new();
+    let mut nvme_state: u8 = 0;
     let mut svc = Svc::new();
     let mut turns = 0u64;
     let mut announced = false;
@@ -805,6 +1116,15 @@ fn rt_main() {
     let mut reply_ok = false;
     let mut recv_err = 0u64;
     loop {
+        // **`KT-423h`** — chờ `nvmesrv` đăng ký tên `blk`; nhận xong thì mount NVMe ngay trong
+        // lượt này (các lượt `read`/`write` của `blk.vidl` chạy `NBSend`/`NBRecv` + `Yield`, nên
+        // `nvmesrv` có lượt để phục vụ). Xong/không xong đều đóng vòng bằng `BLK_DONE`.
+        if nvme_state == 0 && poll_namesrv(&mut namesrv) {
+            let mounted = nvme_mount_and_verify(&mut inv, &mut namesrv);
+            nvme_state = if mounted { 1 } else { 2 };
+            let done = info(BLK_DONE_LABEL, 0, false, 0);
+            let _ = syscall7(SYS_NB_SEND, BLK_EP_REQ, done, 0, 0, 0, 0);
+        }
         // `NB_Recv` + `Yield`: `Busy` (14) = hàng rỗng (chưa có request), **không** phải lỗi.
         // Lỗi khác `Busy` (vd 5 `InvalidArgument` của header/window) in **một lần** có tên.
         let r = syscall7(SYS_NB_RECV, FS_EP_REQ, 0, 0, 0, 0, 0);

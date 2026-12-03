@@ -31,8 +31,16 @@
 #
 # `1..N` + `ok n - <nhãn>`; exit 0 = xanh, 1 = đỏ, 2 = lỗi môi trường/thiếu công cụ.
 #
+# Hai nhánh (KT-423h):
+#   (a) **`--probe`** (mặc định): đĩa NVMe **chưa format** ⇒ `nvme-probe.elf` chạy
+#       write→flush→read→verify (bằng chứng I/O thật của `KT-423g`).
+#   (b) **`--fs`**: đĩa NVMe **đã format + seed** bằng `vifast-fsutil` ⇒ `run /nvmesrv.elf`
+#       (dịch vụ khối) đăng ký `blk` với `namesrv`, `fs_qemu` mount volume NVMe **qua
+#       `blk.vidl`**, đọc tệp seed + ghi tệp mới (kiểm persistence **trên host** sau khi QEMU tắt).
+#
 # Dùng:
-#   bash v2/test/boot/nvme.sh                 # build ảnh + ELF + seed + boot + TAP
+#   bash v2/test/boot/nvme.sh                 # nhánh (a) probe
+#   bash v2/test/boot/nvme.sh --fs            # nhánh (b) fssrv trên NVMe
 #   bash v2/test/boot/nvme.sh --no-build      # dùng ảnh/ELF đã build
 #   KT423G_NVME_IMAGE=<ảnh> KT423G_LOGDIR=/tmp/kt423g bash v2/test/boot/nvme.sh
 set -u
@@ -47,8 +55,9 @@ LOGDIR="${KT423G_LOGDIR:-/tmp/vifast-kt423g-nvme-$(date +%Y%m%d-%H%M%S)-$$}"
 CHECKS=0
 FAILS=0
 SMP=1
+MODE=probe
 READY_DS=250  # 25 s tới `shell>`
-TIMEOUT_DS=400
+TIMEOUT_DS=600
 QEMU=""
 SBI=""
 FSUTIL=""
@@ -77,6 +86,8 @@ check_absent() { # <nhãn> <log> <regex>
 while [ "$#" -gt 0 ]; do
     case "$1" in
     --no-build) BUILD=0; shift ;;
+    --fs) MODE=fs; shift ;;
+    --probe) MODE=probe; shift ;;
     --image)
         [ "$#" -ge 2 ] || die "--image cần tham số"
         IMAGE="$2"
@@ -136,22 +147,46 @@ build_fsutil() {
     [ -x "$FSUTIL" ] || die "không thấy $FSUTIL"
 }
 
-# ELF U-mode `nvmesrv.elf`: dựng bằng **rustc trực tiếp** (`scripts/build-probe.sh`) — cùng bộ cờ
-# mà 3 `build.rs` của `vifast-kbin-*` dùng. **Không** đụng `v2/kernel/**`.
+# Hai ELF U-mode **tách file** theo chế độ (`KT-423h` — giữ ngân sách text 16 KiB từng ảnh):
+# `nvmesrv.elf` (dịch vụ khối) và `nvme-probe.elf` (bằng chứng I/O `KT-423g`). Dựng bằng
+# **rustc trực tiếp** (`scripts/build-probe.sh`) — cùng bộ cờ mà 3 `build.rs` của `vifast-kbin-*`
+# dùng. **Không** đụng `v2/kernel/**`.
+ELF_DIR="${CARGO_TARGET_DIR:-$REPO/target}/nvmesrv-probe"
+if [ "$MODE" = fs ]; then
+    ELF="${KT423H_NVME_ELF:-$ELF_DIR/nvmesrv.elf}"
+else
+    ELF="${KT423G_NVME_ELF:-$ELF_DIR/nvme-probe.elf}"
+fi
+RUN_PATH="/$(basename "$ELF")"
+RUN_PATH_ESC="$(printf '%s' "$RUN_PATH" | sed 's/\./\\./g')"
 build_elf() {
     if [ "$BUILD" = 0 ] && [ -f "$ELF" ]; then return 0; fi
     bash "$V2_ROOT/user/nvmesrv/scripts/build-probe.sh" >"$LOGDIR/elf-build.log" 2>&1 ||
-        die "build nvmesrv.elf FAIL (xem $LOGDIR/elf-build.log)"
+        die "build nvmesrv ELF FAIL (xem $LOGDIR/elf-build.log)"
     [ -f "$ELF" ] || die "không thấy $ELF sau build"
+    [ -f "$ELF_DIR/nvme-probe.elf" ] || die "thiếu $ELF_DIR/nvme-probe.elf"
 }
 
-# Seed ELF lên **đĩa FS** rồi đọc lại so byte (không tin bước ghi).
-seed_disk() { # <đĩa> <elf>
+# Seed ELF lên **đĩa FS** rồi đọc lại so byte (không tin bước ghi). Seed **cả hai** ELF để nhánh
+# nào cũng `run` được từ đĩa (0 `include_bytes!`).
+seed_disk() { # <đĩa> <elf> <path>
     dd if=/dev/zero of="$1" bs=1024 count=4096 >/dev/null 2>&1 || return 1
     "$FSUTIL" mkfs "$1" >/dev/null || return 1
-    "$FSUTIL" put-file "$1" "/nvmesrv.elf" "$2" || return 1
-    "$FSUTIL" get "$1" "/nvmesrv.elf" >"$LOGDIR/seed-nvmesrv.out" || return 1
-    cmp -s "$LOGDIR/seed-nvmesrv.out" "$2"
+    "$FSUTIL" put-file "$1" "/nvmesrv.elf" "$ELF_DIR/nvmesrv.elf" || return 1
+    "$FSUTIL" put-file "$1" "/nvme-probe.elf" "$ELF_DIR/nvme-probe.elf" || return 1
+    "$FSUTIL" get "$1" "$3" >"$LOGDIR/seed-$(basename "$3").out" || return 1
+    cmp -s "$LOGDIR/seed-$(basename "$3").out" "$2"
+}
+
+# **Nhánh (b)** — seed ổ NVMe bằng đúng `vifast-fsutil` (mkfs + put-file) và kiểm trên host rằng
+# tệp đọc lại **từ ảnh** khớp từng byte trước khi QEMU boot.
+seed_nvme() {
+    dd if=/dev/zero of="$NVMEDISK" bs=1024 count=16384 >/dev/null 2>&1 || return 1
+    "$FSUTIL" mkfs "$NVMEDISK" >/dev/null || return 1
+    printf 'vifast-nvme-ok\n' >"$LOGDIR/nvme.txt"
+    "$FSUTIL" put-file "$NVMEDISK" "/nvme.txt" "$LOGDIR/nvme.txt" || return 1
+    "$FSUTIL" get "$NVMEDISK" "/nvme.txt" >"$LOGDIR/seed-nvme.out" || return 1
+    cmp -s "$LOGDIR/seed-nvme.out" "$LOGDIR/nvme.txt"
 }
 
 # ---------------------------------------------------------------- 1) dựng đầu vào
@@ -160,15 +195,20 @@ if [ -z "$IMAGE" ]; then
     IMG_DIR="${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}/$TARGET/release"
     IMAGE="$IMG_DIR/vifast-kbin-riscv64"
 fi
-ELF="${KT423G_NVME_ELF:-${CARGO_TARGET_DIR:-$REPO/target}/nvmesrv-probe/nvmesrv.elf}"
 build_image
 build_fsutil
 build_elf
 ELF_BYTES="$(wc -c <"$ELF" | tr -d ' ')"
 DISK="$LOGDIR/fs.img"
 NVMEDISK="$LOGDIR/nvme.img"
-seed_disk "$DISK" "$ELF" || die "seed đĩa FS (/nvmesrv.elf) bằng vifast-fsutil FAIL"
-dd if=/dev/zero of="$NVMEDISK" bs=1024 count=16384 >/dev/null 2>&1 || die "không tạo được ổ NVMe 16 MiB"
+seed_disk "$DISK" "$ELF" "$RUN_PATH" || die "seed đĩa FS ($RUN_PATH) bằng vifast-fsutil FAIL"
+if [ "$MODE" = fs ]; then
+    seed_nvme || die "seed ổ NVMe (mkfs + put-file /nvme.txt) FAIL"
+    echo "# nvme: mode=fs elf=$RUN_PATH bytes=$ELF_BYTES"
+else
+    dd if=/dev/zero of="$NVMEDISK" bs=1024 count=16384 >/dev/null 2>&1 || die "không tạo được ổ NVMe 16 MiB"
+    echo "# nvme: mode=probe elf=$RUN_PATH bytes=$ELF_BYTES"
+fi
 
 # ---------------------------------------------------------------- 2) boot + kịch bản serial
 LOG="$LOGDIR/boot.log"
@@ -201,10 +241,15 @@ if ! has "$LOG" '^shell>$'; then
 else
     good "boot: lên được prompt shell> (U-mode)"
     # `run /nvmesrv.elf`: shell đọc tệp từ FS U-mode rồi chuyển từng khối cho kernel (`exec(path)`).
-    printf 'run /nvmesrv.elf\n' >&9
+    printf 'run %s\n' "$RUN_PATH" >&9
+    if [ "$MODE" = fs ]; then
+        WANT='^# nvme: blk read/write ok=1 reads=[0-9]+ writes=[0-9]+ flushes=[0-9]+$'
+    else
+        WANT='^# nvme: verify lba=0 bytes=4096 match=1 at=-1 ok=1$'
+    fi
     n=0
-    while [ "$n" -lt 400 ]; do
-        has "$LOG" '^# nvme: found=1 ' && break
+    while [ "$n" -lt 4000 ]; do
+        has "$LOG" "$WANT" && break
         kill -0 "$QPID" 2>/dev/null || break
         sleep 0.05
         n=$((n + 1))
@@ -225,61 +270,49 @@ rm -f "$FIFO"
 # ---------------------------------------------------------------- 3) TAP
 check "boot: FS U-mode mount ok (# fs: mount ok)" "$LOG" '^# fs: mount ok '
 check "boot: đĩa FS là virtio-blk U-mode (# blk: bdf=…)" "$LOG" '^# blk: bdf=0:[0-9]+\.[0-9] '
-check "ca âm D2-274 §2: CSpace app thường KHÔNG có cap PCI (shell_slots_empty=4)" \
-    "$LOG" '^# product pci: .*shell_slots_empty=4 shell_fail_closed=1$'
 check "QEMU -device nvme: PCI class 01:08:02 có trên bus (probe có cap thấy)" \
     "$LOG" '^# pci: found=1 .*class=0x10802 '
 check "QEMU -device nvme: BAR0 firmware-less = 0x0 (driver phải tự gán)" \
     "$LOG" '^# pci: found=1 .*bar0=0x0 '
-check "exec(path): kernel nạp /nvmesrv.elf **từ đĩa FS** (bytes = $ELF_BYTES)" \
-    "$LOG" "^# product exec: path=/nvmesrv\\.elf src=fs bytes=${ELF_BYTES} "
+check "exec(path): kernel nạp ${RUN_PATH} **từ đĩa FS** (bytes = $ELF_BYTES)" \
+    "$LOG" "^# product exec: path=${RUN_PATH_ESC} src=fs bytes=${ELF_BYTES} "
 check "exec(path) nguyên tử: check=1 (frames/objects/caps đều khớp)" \
-    "$LOG" '^# product exec: path=/nvmesrv\.elf .*check=1$'
-check "cs âm D2-275 Q5 #2: Attach/MapIo ⇒ NotSupported 18" \
+    "$LOG" "^# product exec: path=${RUN_PATH_ESC} .*check=1$"
+check "ca âm D2-275 Q5 #2: Attach/MapIo ⇒ NotSupported 18" \
     "$LOG" '^# nvme: attach err=18 map_io err=18 not_supported=18$'
-check "rig kernel (D2-278) cấp đủ 5 cap hạ tầng cho ảnh exec(path): missing=0" \
-    "$LOG" '^# nvme: caps self_vspace=(0|18) ram_untyped=(0|18) irq_ctrl=(0|18) pci_ecam=0 pci_mmio=0 missing=0$'
-check "driver tự gán BAR0 (firmware-less): mask=0xffffc000 assign=1" \
-    "$LOG" '^# nvme: bar bdf=0x[0-9a-f]+ pa=0x[0-9a-f]+ off=0x10000 mask=0xffffc000 base=0x[0-9a-f]+10000 assign=1 '
-check "đọc thanh ghi THẬT của controller NVMe qua U-mode MMIO (CAP/VS = 0x10400)" \
-    "$LOG" '^# nvme: found=1 bdf=0x[0-9a-f]+ vendor=0x1b36 device=0x0010 class=0x010802 bar0=0x0 cap=0x4008200f0107ff vs=0x10400 ecam=0x[0-9a-f]+ map=ok$'
 check_absent "boot: không PANIC" "$LOG" '^PANIC'
-# ---------------------------------------------------------------------------------------------
-# **`KT-423g-b`** — I/O **thật** trên `-device nvme` (nợ `423g` "lệnh sau Timeout" đã đóng)
-#
-# `Nvme::new` xong ⇒ controller **thật** đã nhận trọn chuỗi admin (Identify ×3, SetFeatures,
-# CreateIOCQ, CreateIOSQ) và driver in `# nvme: init ok …`. Sau đó **bốn** dòng evidence của
-# `write → flush → read → verify`:
-#   ^# nvme: write lba=0 blocks=8 bytes=4096 digest=0x… ok=1
-#   ^# nvme: flush ok=1
-#   ^# nvme: read  lba=0 blocks=8 bytes=4096 sha=0x… ok=1
-#   ^# nvme: verify lba=0 bytes=4096 match=1 at=-1 ok=1
-# `verify` so **từng byte**; `digest`/`sha` là hai số driver tính trên **hai** đệm ở **hai**
-# thời điểm (mẫu trước khi ghi / dữ liệu đọc về) — runner kiểm chúng **bằng nhau**, rồi kiểm
-# **thêm** trên host rằng 4096 B đầu của `nvme.img` đúng mẫu (I/O thật xuống thiết bị, không
-# phải "đọc lại RAM của driver").
-# ---------------------------------------------------------------------------------------------
-check "driver khởi tạo **thật** controller: init ok ver=1.x nsid=1 nsze=32768 lba=512 ioq=1" \
-    "$LOG" '^# nvme: init ok ver=1\.[0-9]+ nsid=1 nsze=32768 lba=512 ioq=1 mdts=[0-9]+ page=4096 dma_pa=0x83400000$'
-check "I/O thật: write ok=1 (8 block × 512 B = 4096 B qua PRP1)" \
-    "$LOG" '^# nvme: write lba=0 blocks=8 bytes=4096 digest=0x[0-9a-f]{16} ok=1$'
-check "I/O thật: flush ok=1 (VWC = 1)" "$LOG" '^# nvme: flush ok=1$'
-check "I/O thật: read ok=1 (đọc lại 4096 B qua PRP1)" \
-    "$LOG" '^# nvme: read lba=0 blocks=8 bytes=4096 sha=0x[0-9a-f]{16} ok=1$'
-check "I/O thật: verify khớp **từng byte** (match=1 at=-1 ok=1)" \
-    "$LOG" '^# nvme: verify lba=0 bytes=4096 match=1 at=-1 ok=1$'
-WRITE_DIGEST="$(sed -n 's/^# nvme: write lba=0 blocks=8 bytes=4096 digest=0x\([0-9a-f]\{16\}\) ok=1$/\1/p' "$LOG" | head -n 1)"
-READ_SHA="$(sed -n 's/^# nvme: read lba=0 blocks=8 bytes=4096 sha=0x\([0-9a-f]\{16\}\) ok=1$/\1/p' "$LOG" | head -n 1)"
-if [ -n "$WRITE_DIGEST" ] && [ "$WRITE_DIGEST" = "$READ_SHA" ]; then
-    good "digest(mẫu đã ghi) == sha(dữ liệu đọc về) = 0x$WRITE_DIGEST"
-else
-    bad "digest(mẫu ghi)=${WRITE_DIGEST:-?} ≠ sha(đọc về)=${READ_SHA:-?}"
-fi
-# **Kiểm phía host** (độc lập với driver): 4096 B đầu của **ổ NVMe** (`nvme.img`) phải đúng mẫu
-# `(i*31+7) & 0xff` **và** có FNV-1a bằng `digest` driver in — chứng minh `write`+`flush` đã
-# thật sự ghi xuống thiết bị. Thiếu `python3` ⇒ `# SKIP` (không tính PASS giả).
-if command -v python3 >/dev/null 2>&1; then
-    HOST_CHECK="$(python3 - "$NVMEDISK" "$WRITE_DIGEST" <<'PY'
+check_absent "boot: không có fault u-mode (# product fault)" "$LOG" '^# product fault'
+if [ "$MODE" = probe ]; then
+    # -----------------------------------------------------------------------------------------
+    # **Nhánh (a)** — `nvme-probe.elf` trên đĩa NVMe **chưa format**: bằng chứng I/O thật
+    # `KT-423g` (init → write → flush → read → verify) + kiểm **độc lập trên host** 4096 B đầu.
+    # -----------------------------------------------------------------------------------------
+    check "ca âm D2-274 §2: CSpace app thường KHÔNG có cap PCI (shell_slots_empty=4)" \
+        "$LOG" '^# product pci: .*shell_slots_empty=4 shell_fail_closed=1$'
+    check "rig kernel (D2-278) cấp đủ 5 cap hạ tầng cho ảnh exec(path): missing=0" \
+        "$LOG" '^# nvme: caps self_vspace=(0|18) ram_untyped=(0|18) irq_ctrl=(0|18) pci_ecam=0 pci_mmio=0 missing=0$'
+    check "driver tự gán BAR0 (firmware-less): mask=0xffffc000 assign=1" \
+        "$LOG" '^# nvme: bar bdf=0x[0-9a-f]+ pa=0x[0-9a-f]+ off=0x10000 mask=0xffffc000 base=0x[0-9a-f]+10000 assign=1 '
+    check "đọc thanh ghi THẬT của controller NVMe qua U-mode MMIO (CAP/VS = 0x10400)" \
+        "$LOG" '^# nvme: found=1 bdf=0x[0-9a-f]+ vendor=0x1b36 device=0x0010 class=0x010802 bar0=0x0 cap=0x4008200f0107ff vs=0x10400 ecam=0x[0-9a-f]+ map=ok$'
+    check "driver khởi tạo **thật** controller: init ok ver=1.x nsid=1 nsze=32768 lba=512 ioq=1" \
+        "$LOG" '^# nvme: init ok ver=1\.[0-9]+ nsid=1 nsze=32768 lba=512 ioq=1 mdts=[0-9]+ page=4096 dma_pa=0x83400000$'
+    check "I/O thật: write ok=1 (8 block × 512 B = 4096 B qua PRP1)" \
+        "$LOG" '^# nvme: write lba=0 blocks=8 bytes=4096 digest=0x[0-9a-f]{16} ok=1$'
+    check "I/O thật: flush ok=1 (VWC = 1)" "$LOG" '^# nvme: flush ok=1$'
+    check "I/O thật: read ok=1 (đọc lại 4096 B qua PRP1)" \
+        "$LOG" '^# nvme: read lba=0 blocks=8 bytes=4096 sha=0x[0-9a-f]{16} ok=1$'
+    check "I/O thật: verify khớp **từng byte** (match=1 at=-1 ok=1)" \
+        "$LOG" '^# nvme: verify lba=0 bytes=4096 match=1 at=-1 ok=1$'
+    WRITE_DIGEST="$(sed -n 's/^# nvme: write lba=0 blocks=8 bytes=4096 digest=0x\([0-9a-f]\{16\}\) ok=1$/\1/p' "$LOG" | head -n 1)"
+    READ_SHA="$(sed -n 's/^# nvme: read lba=0 blocks=8 bytes=4096 sha=0x\([0-9a-f]\{16\}\) ok=1$/\1/p' "$LOG" | head -n 1)"
+    if [ -n "$WRITE_DIGEST" ] && [ "$WRITE_DIGEST" = "$READ_SHA" ]; then
+        good "digest(mẫu đã ghi) == sha(dữ liệu đọc về) = 0x$WRITE_DIGEST"
+    else
+        bad "digest(mẫu ghi)=${WRITE_DIGEST:-?} ≠ sha(đọc về)=${READ_SHA:-?}"
+    fi
+    if command -v python3 >/dev/null 2>&1; then
+        HOST_CHECK="$(python3 - "$NVMEDISK" "$WRITE_DIGEST" <<'PYHOST'
 import sys
 
 path, want = sys.argv[1], sys.argv[2]
@@ -290,16 +323,53 @@ for byte in first:
     hash ^= byte
     hash = (hash * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
 print("1" if ok and ("%016x" % hash) == want else "0 0x%016x" % hash)
-PY
+PYHOST
 )"
-    if [ "$HOST_CHECK" = "1" ]; then
-        good "host: 4096 B đầu ổ NVMe khớp **từng byte** mẫu + FNV-1a = 0x$WRITE_DIGEST"
+        if [ "$HOST_CHECK" = "1" ]; then
+            good "host: 4096 B đầu ổ NVMe khớp **từng byte** mẫu + FNV-1a = 0x$WRITE_DIGEST"
+        else
+            bad "host: ổ NVMe không khớp mẫu (fnv1a=${HOST_CHECK:-?})"
+        fi
     else
-        bad "host: ổ NVMe không khớp mẫu (fnv1a=${HOST_CHECK:-?})"
+        CHECKS=$((CHECKS + 1))
+        echo "ok $CHECKS - host: kiểm ổ NVMe # SKIP (thiếu python3)"
     fi
 else
-    CHECKS=$((CHECKS + 1))
-    echo "ok $CHECKS - host: kiểm ổ NVMe # SKIP (thiếu python3)"
+    # -----------------------------------------------------------------------------------------
+    # **Nhánh (b)** — `fssrv` trên đĩa **NVMe** qua `blk.vidl` của `nvmesrv`:
+    # ns.register → fssrv tra bảng ra endpoint → mount volume NVMe → đọc tệp seed → ghi + fsync.
+    # -----------------------------------------------------------------------------------------
+    check "ns.vidl: nvmesrv đăng ký tên blk (kèm cap Endpoint) ok=1" \
+        "$LOG" '^# nvme: ns register name=blk ep=46 ok=1$'
+    check "namesrv (fssrv): tra bảng ra endpoint blk trước khi mount" \
+        "$LOG" '^# fs: ns lookup name=blk ep=[0-9]+ ok=1$'
+    check "fssrv mount ok trên đĩa **NVMe** (# fs: mount ok medium=nvme)" \
+        "$LOG" '^# fs: mount ok medium=nvme sectors=8192 formatted=1 used=[0-9]+ total=[0-9]+$'
+    check "fssrv đọc tệp runner seed từ NVMe khớp **từng byte**" \
+        "$LOG" '^# fs: nvme read path=/nvme\.txt bytes=15 match=1$'
+    check "fssrv ghi tệp mới trên NVMe + barrier (fsync) ok" \
+        "$LOG" '^# fs: nvme write path=/nvme-out\.txt bytes=18 flush=1$'
+    check "blk.vidl: nvmesrv phục vụ **cả** đọc lẫn ghi cho fssrv (ok=1)" \
+        "$LOG" '^# nvme: blk read/write ok=1 reads=[1-9][0-9]* writes=[1-9][0-9]*$'
+    check "nvmesrv in tổng kết + Exit sau BLK_DONE" \
+        "$LOG" '^# nvme: blk read/write ok=1 reads=[1-9][0-9]* writes=[1-9][0-9]* flushes=[0-9]+$'
+    check_absent "fssrv không lỗi kết nối/đọc-ghi trên blk.vidl" \
+        "$LOG" '^# fs: nvme (connect err|write err|shared_map|unformatted|err=)'
+    # **Persistence trên host** — đọc lại **chính ảnh** `nvme.img` sau QEMU: tệp do `fssrv` ghi
+    # phải có thật (không phải "ghi vào RAM của driver").
+    printf 'vifast nvme write\n' >"$LOGDIR/expect-out.txt"
+    if "$FSUTIL" get "$NVMEDISK" "/nvme-out.txt" >"$LOGDIR/nvme-out.out" 2>"$LOGDIR/nvme-out.err" &&
+        cmp -s "$LOGDIR/nvme-out.out" "$LOGDIR/expect-out.txt"; then
+        good "host: /nvme-out.txt trên ảnh NVMe bền **sau khi tắt máy** (18 B khớp)"
+    else
+        bad "host: /nvme-out.txt không bền/không khớp ($(head -n 1 "$LOGDIR/nvme-out.err" 2>/dev/null))"
+    fi
+    if "$FSUTIL" get "$NVMEDISK" "/nvme.txt" >"$LOGDIR/nvme-in.out" 2>/dev/null &&
+        cmp -s "$LOGDIR/nvme-in.out" "$LOGDIR/nvme.txt"; then
+        good "host: tệp seed /nvme.txt vẫn nguyên trên ảnh NVMe (0 hỏng FS)"
+    else
+        bad "host: tệp seed /nvme.txt hỏng/không đọc lại được"
+    fi
 fi
 # Không đạt: in **trạng thái chặn có tên** (số đo) để chẩn đoán — không giả vờ DONE.
 if has "$LOG" '^# nvme: init fail'; then
