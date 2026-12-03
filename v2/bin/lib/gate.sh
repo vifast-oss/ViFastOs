@@ -157,6 +157,7 @@ do_gate_fast() {
     lane_step main 48 "algo= nghiêm ngặt ở đường đo (KT-145)" step_algo_strict
     lane_step sau 49 "selftest persist đỏ-trước (KT-75)" step_persist_red
     lane_step sau 50 "cắt điện giữa lúc ghi (KT-136)" step_persist_crash
+    lane_step B 86 "selftest validator rng (KT-423j)" step_rng_red
     lane_step sau3 51 "selfbreak 5 luật K6 (KT-80)" step_selfbreak
     lane_step sau4 52 "ca âm git-guard (KT-85)" step_neg1
     lane_step sau4 53 "ca âm git-guard song song (R5)" step_neg2

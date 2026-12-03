@@ -48,6 +48,9 @@ step_pre_measure() { bash "$V2_ROOT/tools/pre-measure.sh" --selftest; }
 step_pin_artifact() { bash "$V2_ROOT/tools/pin-artifact.sh" --selftest; }
 step_algo_strict() { bash "$V2_ROOT/test/boot/algo-strict.sh"; }
 step_persist_red() { bash "$V2_ROOT/test/boot/persist-umode.sh" --red-selftest; }
+# **`KT-423j`** — validator của runner `rng.sh` (entropy U-mode) có răng: 1 ca dương + 15 ca âm,
+# **0 QEMU** (~1,4 s) ⇒ chạy ở **cả T1 và T2**; cần cổng gọi để `check-selftest-wiring` không báo mồ côi.
+step_rng_red() { bash "$V2_ROOT/test/boot/rng.sh" --red-selftest; }
 # **KT-245** (D2-196): tự kiểm validator của runner virtio-net — chứng minh bộ kiểm **không
 # rỗng** (5 đột biến log tốt + ca âm "PASS giả" đều phải bị từ chối). Không QEMU, không sửa cây.
 # **KT-250** (D2-195): runner QEMU aarch64 — build ảnh `vifast-kbin-aarch64`, boot, TAP 5 ca,
