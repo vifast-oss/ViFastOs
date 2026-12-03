@@ -7,6 +7,10 @@ name = "vifast-abi"
 version = "0.1.0"
 
 [[package]]
+name = "vifast-alloc"
+version = "0.1.0"
+
+[[package]]
 name = "vifast-blksrv"
 version = "0.1.0"
 dependencies = [
@@ -133,6 +137,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "vifast-u1b-std"
+version = "0.1.0"
+dependencies = [
+ "vifast-abi",
+ "vifast-alloc",
+ "vifast-idl",
+ "vifast-rt",
+ "vifast-urt",
+]
+
+[[package]]
 name = "vifast-urt"
 version = "0.1.0"
 
@@ -146,4 +161,11 @@ version = "0.1.0"
 dependencies = [
  "vifast-urt",
  "vifast-virtio",
+]
+
+[[package]]
+name = "vifast-vishell"
+version = "0.1.0"
+dependencies = [
+ "vifast-urt",
 ]

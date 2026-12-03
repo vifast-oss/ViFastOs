@@ -61,6 +61,8 @@ GUARD_DIRS: Tuple[str, ...] = (
     "netsrv",
     "blksrv",
     "gpusrv",
+    "vishell",
+    "u1b-std",
     "fssrv",
     "inputsrv",
     "rngsrv",

@@ -20,7 +20,7 @@
 # `build.rs`/`kt347-u1a.sh`/`steps_check.sh`.
 [workspace]
 resolver = "2"
-members = ["runtime", "rt", "programs", "namesrv", "pcidrv", "virtio-u", "netsrv", "blksrv", "gpusrv", "fssrv", "inputsrv", "rngsrv"]
+members = ["runtime", "rt", "programs", "namesrv", "pcidrv", "virtio-u", "netsrv", "blksrv", "gpusrv", "fssrv", "inputsrv", "rngsrv", "vishell", "u1b-std"]
 
 [workspace.package]
 version = "0.1.0"

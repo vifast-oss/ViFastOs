@@ -47,7 +47,7 @@ step_guard() { bash "$V2_ROOT/test/boot/guard_selftest.sh"; }
 step_pre_measure() { bash "$V2_ROOT/tools/pre-measure.sh" --selftest; }
 step_pin_artifact() { bash "$V2_ROOT/tools/pin-artifact.sh" --selftest; }
 step_algo_strict() { bash "$V2_ROOT/test/boot/algo-strict.sh"; }
-step_persist_red() { bash "$V2_ROOT/test/boot/persist.sh" --red-selftest; }
+step_persist_red() { bash "$V2_ROOT/test/boot/persist-umode.sh" --red-selftest; }
 # **KT-245** (D2-196): tự kiểm validator của runner virtio-net — chứng minh bộ kiểm **không
 # rỗng** (5 đột biến log tốt + ca âm "PASS giả" đều phải bị từ chối). Không QEMU, không sửa cây.
 # **KT-250** (D2-195): runner QEMU aarch64 — build ảnh `vifast-kbin-aarch64`, boot, TAP 5 ca,
@@ -93,7 +93,7 @@ step_wake_depinfo_product_fs() { python3 "$V2_ROOT/tools/check-wake-depinfo.py" 
 # **KT-293/296**: selftest của `soak-x86_64.sh` (thuần bash, ~0,3 s) — nối vào cổng để **xoá**
 # miễn trừ tạm thời trong `check-selftest-wiring.py`.
 step_x64_soak_selfcheck() { bash "$V2_ROOT/test/boot/soak-x86_64.sh" --selftest; }
-step_persist_crash() { bash "$V2_ROOT/test/boot/persist.sh" --crash; }
+step_persist_crash() { bash "$V2_ROOT/test/boot/persist-umode.sh" --crash; }
 step_selfbreak() { bash "$V2_ROOT/test/rules/selfbreak.sh"; }
 step_neg1() { bash "$V2_ROOT/tools/git-guard/neg-test.sh"; }
 step_neg2() { bash "$V2_ROOT/tools/git-guard/neg-test.sh" --selftest-parallel; }

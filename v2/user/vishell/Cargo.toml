@@ -28,7 +28,6 @@
 # thật" — ảnh sản phẩm hôm nay chỉ có `fs_qemu` nói giao thức `OP_*` của `KT-422c`; thêm dep
 # `.vidl` mà không có server `.vidl` là **dead code** (D2-11: một nguồn sự thật).
 
-[workspace]
 
 [package]
 name = "vifast-vishell"

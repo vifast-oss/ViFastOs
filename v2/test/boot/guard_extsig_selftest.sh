@@ -287,7 +287,7 @@ else
     bad_case "F7 qg_infra_verdict 2 ⇒ rc=$rc (đòi 4): $out"
 fi
 f7_tail_case ktest.sh 'qg_infra after "\$INFRA_LOG"' 'echo "# ktest.sh: PASS"' ktest.sh
-f7_tail_case persist.sh 'qg_infra after "\$INFRA_LOG"' 'echo "# persist.sh: PASS"' persist.sh
+f7_tail_case persist-umode.sh 'qg_infra after "\$INFRA_LOG"' 'echo "# persist-umode.sh: PASS"' persist-umode.sh
 f7_tail_case run.sh 'qg_infra after "\$INFRA_LOG"' 'qg_infra_verdict' run.sh
 f7_tail_case soak.sh 'qg_infra after "\$INFRA_LOG"' 'qg_infra_verdict' soak.sh
 f7_tail_case soak-aarch64.sh 'qg_infra after "\$INFRA_LOG"' 'qg_infra_verdict' soak-aarch64.sh
