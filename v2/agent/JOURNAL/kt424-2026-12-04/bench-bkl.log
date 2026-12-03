@@ -1,0 +1,6 @@
+# build ảnh bench (riscv64gc-unknown-none-elf, release, features=bench-bkl)
+# bench-bkl: arch=riscv64 smp=4 mode=bkl icount=none (số ĐO, không phải smoke)
+# bench-bkl telemetry: kind=bkl harts=4 ops=8000 acquired=8004 contended=7841 in_cs=0 overlap=0 ratio_ppm=979635 done=0xf mask=0xf
+# bench-bkl: build_id=5b5fbc51a0f5756f wall_ms=892 qemu_rc=0 ok=1
+# bench-bkl: history=/Users/mps/dvchd/ViFastOs/v2/test/perf/bkl.csv (nhãn measure=bkl)
+# bench-bkl: PASS — harts=4 ops=8000 acquired=8004 contended=7841 ratio_ppm=979635

@@ -1,0 +1,7 @@
+# B1.1 ratchet: dep_edges=0 (đóng băng 0, mới 0) driver_files=0 (đóng băng 0, mới 0) kernel_service_files=2 (đóng băng 2, mới 0) stale=0
+# B1.1: XANH (0 vi phạm, ratchet một chiều)
+grep vifast-virtio trong 6 manifest kernel = 0
+grep [limits.plat] trong spec/kernel.toml = 0
+core_foreign | static mut MACHINE | aobj::machine() = 5 dòng, toàn bộ trong 4 khai báo + 1 doc của core_bridge.rs (.corespace)
+cargo metadata --no-deps (v2/user) = OK
+grep EP_ trong v2/kernel + v2/user (mọi .rs) = 0

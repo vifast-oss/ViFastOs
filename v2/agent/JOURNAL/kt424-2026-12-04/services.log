@@ -1,0 +1,12 @@
+# nvme: init ok ver=1.4 nsid=1 nsze=32768 lba=512 ioq=1 mdts=7 dma_pa=0x83400000
+# nvme: write lba=0 blocks=8 bytes=4096 digest=0xc43309b99f626325 ok=1
+# nvme: flush ok=1
+# nvme: read lba=0 blocks=8 bytes=4096 sha=0xc43309b99f626325 ok=1
+# nvme: verify lba=0 bytes=4096 match=1 at=-1 ok=1
+# fs: mount ok medium=nvme sectors=8192 formatted=1 used=2 total=8162
+# nvme: blk read/write ok=1 reads=25 writes=22 flushes=5
+# rng: bytes=2048 distinct=57 chi2=218.56 ok=1
+# input: key a code=30 ascii=0x61 value=1 events=1 key_downs=1 notifies=2
+# gpu: create_2d ok scanout ok fill=307200 sha=921a3374ac1e0325 ok=1
+# product exec: path=/vishell.elf src=fs bytes=24928 … check=1
+# product exec: path=/u1b-demo.elf src=fs bytes=16736 … check=1
