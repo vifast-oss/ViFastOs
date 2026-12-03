@@ -11,8 +11,8 @@
 //! thức FS mà shell U-mode đang nói (`OP_*` / `FS_REQ` / `FS_REPLY`, bố cục MR ở `proc_fs` cũ).
 //!
 //! ```text
-//! shell.rs ──NBSend(EP_FS)──► fs_qemu (tệp này) ──► vifast_blksrv ──► virtio-blk (PCI/DMA)
-//!         ◄──NBSend(EP_REPLY)──                          └──► vifast_fs (journal + bitmap)
+//! shell.rs ──NBSend(fs (slot 7))──► fs_qemu (tệp này) ──► vifast_blksrv ──► virtio-blk (PCI/DMA)
+//!         ◄──NBSend(ep::REPLY_U64)──                          └──► vifast_fs (journal + bitmap)
 //! kernel: 0 dòng driver, 0 dòng FS; chỉ cấp cap (proc_fs_srv.rs) + chuyển lượt (proc_rt.rs)
 //! ```
 //!
@@ -44,8 +44,8 @@
 //!
 //! | ô | cap |
 //! |---:|---|
-//! | 7 | `Endpoint` request FS (**copy** của `EP_FS` trong cnode gốc — shell gửi vào) |
-//! | 4 | `Endpoint` reply (**copy** của `EP_REPLY` — server trả về) |
+//! | 7 | `Endpoint` request FS (**copy** của `fs` (slot 7) trong cnode gốc — shell gửi vào) |
+//! | 4 | `Endpoint` reply (**copy** của `ep::REPLY_U64` — server trả về) |
 //! | 10 | `Tcb` của chính fs_qemu |
 //! | 20 | `CNode` self (cspace) |
 //! | 30 | `SchedContext` |
@@ -61,6 +61,10 @@
 // `unsafe`/`asm!` nào khác; logic nằm ở crate `vifast-blksrv`/`vifast-fs`
 // (`#![forbid(unsafe_code)]`).
 
+
+#[path = "../../kernel/vifast-plat-common/src/ns_layout.rs"]
+mod ns_layout;
+use ns_layout::ep;
 extern crate alloc;
 extern crate vifast_blksrv;
 extern crate vifast_fs;
@@ -110,10 +114,6 @@ const PCI_ECAM: u16 = 38;
 /// Ô `Untyped` Device leaf BAR (`BootCapLayout.pci_mmio`).
 const PCI_MMIO: u16 = 39;
 
-/// Ô `Endpoint` request FS trong cnode riêng = **copy** của `EP_FS` (slot 7 cnode gốc).
-const FS_EP_REQ: u64 = 7;
-/// Ô `Endpoint` reply FS = **copy** của `EP_REPLY` (slot 4 cnode gốc).
-const FS_EP_REPLY: u64 = 4;
 
 /// **`KT-423h`** — bốn ô **trống** nhận cap của message `ns.vidl` (ô 13..16). Vì sao không dùng
 /// 11/12: `nvmesrv` gửi `register` kèm **một** cap `Endpoint`; kernel cài cap vào receive window
@@ -153,7 +153,7 @@ const EXIT_MOUNT: u64 = 96;
 
 /// Trần lượt phục vụ của vòng `NBRecv → handle → NBSend` (bounded — không treo ảnh khi shell
 /// thoát; kernel cũng ngừng chuyển lượt khi shell `Exit`). Mỗi lượt = một `Yield`.
-/// Hạn gửi reply (`NBSend` + `Yield`) trước khi bỏ — shell luôn vào `recv(EP_REPLY)` sau khi gửi.
+/// Hạn gửi reply (`NBSend` + `Yield`) trước khi bỏ — shell luôn vào `recv(ep::REPLY_U64)` sau khi gửi.
 const REPLY_BUDGET: u64 = 200_000;
 
 /// `a1` của `Recv`/`NBSendRecv` khi **không** có cap Reply (`syscall::REPLY_NONE`, `spec` ABI).
@@ -169,10 +169,6 @@ const REPLY_NONE: u64 = u64::MAX;
 
 /// Ô `Frame` 4 KiB dùng chung (`proc_nvme::SHARED_FRAME_SLOT`).
 const SHARED_SLOT: u64 = 43;
-/// Ô Endpoint request `blk.vidl` (`proc_nvme::BLK_EP_REQ`).
-const BLK_EP_REQ: u64 = 46;
-/// Ô Endpoint reply `blk.vidl` (`proc_nvme::BLK_EP_REP`).
-const BLK_EP_REP: u64 = 47;
 /// Ô Endpoint kênh `ns.vidl` (`proc_nvme::NS_CHANNEL`).
 const NS_CHANNEL: u64 = 48;
 /// VA map Frame 4 KiB dùng chung (ngoài segment/stack/IPC buffer/BAR/DMA).
@@ -185,10 +181,10 @@ const RAM_FLAGS: u64 = MAP_READ | MAP_WRITE | MAP_USER;
 /// `blk.vidl` — dải label nội bộ ảnh, ngoài 0..4).
 const BLK_DONE_LABEL: u32 = 0x7_F01;
 /// Trần vòng chờ reply `blk.vidl` (mỗi vòng một `Yield` — không treo server).
-const BLK_REPLY_BUDGET: u64 = 400_000;
+const BLK_REPLYLY_BUDGET: u64 = 400_000;
 
-// Giao thức FS của shell (bản sao **hằng** từ `proc_abi.rs` cũ — `EP_FS` đã rời bảng legacy ở
-// `KT-422c`: endpoint giờ thuộc rig U-mode `proc_fs_srv.rs`, không còn trong `EP_NAMES`).
+// Giao thức FS của shell (bản sao **hằng** từ `proc_abi.rs` cũ — `fs` (slot 7) đã rời bảng legacy ở
+// `KT-422c`: endpoint giờ thuộc rig U-mode `proc_fs_srv.rs`, không còn trong `SVC_NAMES`).
 const FS_REQ: u64 = 0x612;
 const FS_REPLY: u64 = 0x613;
 const OP_PATH: u64 = 0x10;
@@ -471,13 +467,13 @@ impl BlkWire for IpcWire {
         // đo được `BadReply` khi gửi `capacity` với `length=2`.
         let arity = vifast_idl::blk::arity(label).unwrap_or(2);
         let raw = info(label, 0, false, arity);
-        let sent = syscall7(SYS_NB_SEND, BLK_EP_REQ, raw, sector, u64::from(count), 0, 0);
+        let sent = syscall7(SYS_NB_SEND, ep::BLK_REQ_U64, raw, sector, u64::from(count), 0, 0);
         if sent[0] != 0 {
             return Err(WireError::Transport(sent[0] as u32));
         }
-        let mut budget = BLK_REPLY_BUDGET;
+        let mut budget = BLK_REPLYLY_BUDGET;
         while budget > 0 {
-            let r = syscall7(SYS_NB_RECV, BLK_EP_REP, 0, 0, 0, 0, 0);
+            let r = syscall7(SYS_NB_RECV, ep::BLK_REPLYLY_U64, 0, 0, 0, 0, 0);
             if r[0] == 0 {
                 let reply_label = info_label(r[2]);
                 let length = info_length(r[2]);
@@ -513,11 +509,11 @@ fn poll_namesrv(table: &mut NameTable) -> bool {
     // Ở đây chỉ cần xác nhận **có** cap (`cap_count != 0`) rồi trả `OK` — tên `blk` là hằng của
     // ảnh (`fssrv::ns::BLK_NAME`), không có bảng tên thứ hai để lệch.
     let status = if cap_count == 0 { 5 } else { 0 };
-    table.register(BLK_NAME, BLK_EP_REQ as u32);
+    table.register(BLK_NAME, ep::BLK_REQ_U64 as u32);
     let (raw, words) = nsv::encode_register_reply(status);
     let _ = syscall7(
         SYS_NB_SEND,
-        BLK_EP_REP,
+        ep::BLK_REPLYLY_U64,
         raw,
         words[0],
         words[1],
@@ -1092,7 +1088,7 @@ fn rt_main() {
     // `init_ipc_buffer()` (magic `b"KT67b"` + window **toàn 0**) cho **mọi** ELF U-mode; kernel
     // (`syscall.rs::apply_ipc_header` → `Machine::set_recv_window_for`) từ chối header có **hai
     // CPTR trùng nhau** (`queue.rs`: `if window[..i].contains(w) ⇒ InvalidArgument`). Window toàn 0
-    // ⇒ 4 lần cùng ô 0; window `[FS_EP_REQ; 4]` (bản sửa trước) ⇒ 4 lần cùng ô 7 — **cả hai**
+    // ⇒ 4 lần cùng ô 0; window `[ep::FS_U64; 4]` (bản sửa trước) ⇒ 4 lần cùng ô 7 — **cả hai**
     // đều bị từ chối **trước khi** `nb_recv` chạm hàng đợi, nên server không bao giờ thấy request
     // dù shell `NBSend` trả 0. Vì vậy 4 CPTR phải **khác nhau** (đúng như `netsrv_qemu.rs`:
     // `[9, 15, 4, 10]`): ô 7 (request), ô 4 (reply), hai ô trống 11/12 làm đích dự phòng cho cap
@@ -1123,11 +1119,11 @@ fn rt_main() {
             let mounted = nvme_mount_and_verify(&mut inv, &mut namesrv);
             nvme_state = if mounted { 1 } else { 2 };
             let done = info(BLK_DONE_LABEL, 0, false, 0);
-            let _ = syscall7(SYS_NB_SEND, BLK_EP_REQ, done, 0, 0, 0, 0);
+            let _ = syscall7(SYS_NB_SEND, ep::BLK_REQ_U64, done, 0, 0, 0, 0);
         }
         // `NB_Recv` + `Yield`: `Busy` (14) = hàng rỗng (chưa có request), **không** phải lỗi.
         // Lỗi khác `Busy` (vd 5 `InvalidArgument` của header/window) in **một lần** có tên.
-        let r = syscall7(SYS_NB_RECV, FS_EP_REQ, 0, 0, 0, 0, 0);
+        let r = syscall7(SYS_NB_RECV, ep::FS_U64, 0, 0, 0, 0, 0);
         if r[0] != 0 {
             if r[0] != NB_RECV_BUSY && recv_err == 0 {
                 recv_err = r[0];
@@ -1159,13 +1155,13 @@ fn rt_main() {
         let len = reply_len(&reply);
         let raw = info(FS_REPLY as u32, 0, false, len);
         // **`KT-422c`** — reply cũng **không chặn được** (IPC của kernel là `NB_*`): gửi lại có
-        // hạn + `Yield` cho tới khi shell vào `recv(EP_REPLY)`; hết hạn thì đếm lỗi và bỏ reply
+        // hạn + `Yield` cho tới khi shell vào `recv(ep::REPLY_U64)`; hết hạn thì đếm lỗi và bỏ reply
         // (shell in `fs khong san sang` — fail-closed, không treo).
         let mut budget = REPLY_BUDGET;
         loop {
             let sent = syscall7(
                 SYS_NB_SEND,
-                FS_EP_REPLY,
+                ep::REPLY_U64,
                 raw,
                 reply[0],
                 reply[1],

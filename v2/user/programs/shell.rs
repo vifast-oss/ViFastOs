@@ -15,7 +15,7 @@
 //!   in mã trả về. Không phải syscall mới.
 //! - **KT-77c** (chỉ khi build ELF này với `--cfg shell_fs`, tức ảnh `product-fs`):
 //!   `ls`, `cat <path>`, `write <path> <text>` — **dịch vụ FS của kernel**
-//!   (`EP_FS`, `FS_REQ`/`FS_REPLY`, bố cục MR ở `src/proc_fs.rs`). Cùng hai syscall đã có
+//!   (`fs` (slot 7), `FS_REQ`/`FS_REPLY`, bố cục MR ở `src/proc_fs.rs`). Cùng hai syscall đã có
 //!   (`NBSend`/`NBRecv`), **không** mở ABI. `write` tự `fsync` (journal + `flush` thiết bị) nên
 //!   dữ liệu qua reboot; chờ reply có **hạn** (`FS_REPLY_BUDGET` lượt) để ảnh **không** FS/không
 //!   đĩa **không treo** — in `fs khong san sang` rồi trả prompt.
@@ -35,6 +35,9 @@
 #![no_std]
 #![no_main]
 
+#[path = "../../kernel/vifast-plat-common/src/ns_layout.rs"]
+mod ns_layout;
+use ns_layout::ep;
 extern crate vifast_ring;
 extern crate vifast_user_abi;
 extern crate vifast_virtio;
@@ -62,20 +65,14 @@ mod shell_fs;
 use shell_fs::fs_dispatch;
 
 // Cspace dùng chung của ảnh demo (kernel dựng; xem `proc_demo.rs`).
-const EP_PROC: u64 = 2;
-const EP_REPLY: u64 = 4;
-const EP_PS: u64 = 5;
-const EP_EVENTS: u64 = 8;
 /// **`KT-422c`** — endpoint request của **FS server U-mode** (`fs_qemu`) trong cspace gốc: slot 7
-/// (bố cục cspace từ `KT-77b`). **Không** còn là `EP_*` legacy: `EP_FS` đã rời bảng kernel ↔
-/// userland (`check-boot-abi.py`, `EP_NAMES 11→10`); endpoint do `proc_fs_srv` **copy** sang cnode
+/// (bố cục cspace từ `KT-77b`). **Không** còn là hằng endpoint legacy: `fs` (slot 7) đã rời bảng kernel ↔
+/// userland (`check-boot-abi.py`, `SVC_NAMES 11→10`); endpoint do `proc_fs_srv` **copy** sang cnode
 /// của server, shell vẫn `NBSend` đúng **object** đó ở slot 7. Đề xuất `KT-424b`: tra cứu
 /// `namesrv("fs")` thay cho hằng slot (khi vishell lên).
 #[cfg(shell_fs)]
-const FS_EP: u64 = 7;
-/// **KT-342**: endpoint `run <path>` → kernel-mediated `exec` (khớp `proc_abi::EP_EXEC`).
+/// **KT-342**: endpoint `run <path>` → kernel-mediated `exec` (khớp `proc_abi::ep::EXEC_U64`).
 #[cfg(shell_exec)]
-const EP_EXEC: u64 = 18;
 /// **`KT-422c`** — ba label của đường `run`: shell đọc ELF **qua FS U-mode** rồi chuyển từng khối
 /// 24 B; kernel chỉ ghép + `Tcb.Exec` (nguyên tử). Cùng bố cục `OP_CAT`, không mở ABI.
 #[cfg(shell_exec)]
@@ -290,7 +287,7 @@ fn state_name(code: u64) -> &'static [u8] {
 /// Chờ **một** reply có đúng `want` label; `Busy`/message khác ⇒ `Yield` rồi thử lại.
 fn wait_reply(want: u64) -> (u64, [u64; 4]) {
     loop {
-        let (err, info, mr) = recv(EP_REPLY);
+        let (err, info, mr) = recv(ep::REPLY_U64);
         if err == 0 && info & 0xFFFFF == want {
             return (info & 0xFFFFF, mr);
         }
@@ -302,7 +299,7 @@ fn wait_reply(want: u64) -> (u64, [u64; 4]) {
 /// (không thêm đường kernel). In `ready=`, `running=`, `blocked=`, `other=`.
 #[cfg(shell_fs)]
 fn cmd_jobs() {
-    send(EP_PS, PS_REQ, [0, 0, 0, 0]);
+    send(ep::PS_U64, PS_REQ, [0, 0, 0, 0]);
     let (_, mr) = wait_reply(PS_REPLY);
     let mut ready = 0u64;
     let mut running = 0u64;
@@ -335,7 +332,7 @@ fn cmd_jobs() {
 }
 
 fn cmd_ps() {
-    send(EP_PS, PS_REQ, [0, 0, 0, 0]);
+    send(ep::PS_U64, PS_REQ, [0, 0, 0, 0]);
     let (_, mr) = wait_reply(PS_REPLY);
     let mut list = [0u64; 8];
     let mut count = 0usize;
@@ -366,11 +363,11 @@ fn cmd_ps() {
         }
         put(b"\n");
     }
-    send(EP_EVENTS, EV_PS, [count as u64, 0, 0, 0]);
+    send(ep::EVENTS_U64, EV_PS, [count as u64, 0, 0, 0]);
 }
 
 fn cmd_wait(pid: u64) {
-    send(EP_PROC, WAIT_REQ, [pid, 0, 0, 0]);
+    send(ep::PROC_U64, WAIT_REQ, [pid, 0, 0, 0]);
     let (_, mr) = wait_reply(REPLY_WAIT);
     put(b"# shell: wait pid=");
     put_u64(mr[0]);
@@ -380,7 +377,7 @@ fn cmd_wait(pid: u64) {
 }
 
 fn cmd_kill(pid: u64) {
-    send(EP_PROC, KILL_REQ, [pid, 0, 0, 0]);
+    send(ep::PROC_U64, KILL_REQ, [pid, 0, 0, 0]);
     let (_, mr) = wait_reply(REPLY_KILL);
     put(b"# shell: kill pid=");
     put_u64(mr[0]);
@@ -643,7 +640,7 @@ fn cmd_run(verb: &[u8], path: &[u8]) {
         }
         index += 1;
     }
-    if !send_retry(EP_EXEC, EXEC_BEGIN, [size, mr1, mr2, 0]) {
+    if !send_retry(ep::EXEC_U64, EXEC_BEGIN, [size, mr1, mr2, 0]) {
         put(b"# shell: ");
         put(verb);
         put(b" timeout\n");
@@ -666,7 +663,7 @@ fn cmd_run(verb: &[u8], path: &[u8]) {
             break;
         }
         if !send_retry(
-            EP_EXEC,
+            ep::EXEC_U64,
             EXEC_DATA,
             [count as u64, reply[1], reply[2], reply[3]],
         ) {
@@ -677,7 +674,7 @@ fn cmd_run(verb: &[u8], path: &[u8]) {
         }
         offset += count;
     }
-    if !send_retry(EP_EXEC, EXEC_END, [0, 0, 0, 0]) {
+    if !send_retry(ep::EXEC_U64, EXEC_END, [0, 0, 0, 0]) {
         put(b"# shell: ");
         put(verb);
         put(b" timeout\n");
@@ -693,7 +690,7 @@ fn cmd_run(verb: &[u8], path: &[u8]) {
             return;
         }
         budget -= 1;
-        let (err, info, mr) = recv(EP_REPLY);
+        let (err, info, mr) = recv(ep::REPLY_U64);
         if err == 0 && info & 0xFFFFF == EXEC_REPLY {
             put(b"# shell: ");
             put(verb);
@@ -752,7 +749,7 @@ fn run_line(
         put(b"# shell: echo ");
         put(&line[5..]);
         put(b"\n");
-        send(EP_EVENTS, EV_ECHO, [line.len() as u64, 0, 0, 0]);
+        send(ep::EVENTS_U64, EV_ECHO, [line.len() as u64, 0, 0, 0]);
     } else if line == b"help" {
         put(b"# shell: help cmds=");
         put_u64(CMDS);
@@ -763,7 +760,7 @@ fn run_line(
         #[cfg(shell_exec)]
         put(b" | run <path> | runfs <path> [args] | exec <path> [args]");
         put(b" | exit\n");
-        send(EP_EVENTS, EV_HELP, [CMDS, 0, 0, 0]);
+        send(ep::EVENTS_U64, EV_HELP, [CMDS, 0, 0, 0]);
     } else if line == b"ps" {
         cmd_ps();
     } else if starts_with(line, b"wait ") {

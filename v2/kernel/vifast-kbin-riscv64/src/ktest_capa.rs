@@ -44,13 +44,13 @@ static CAPA_CLIENT_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/capa_c
 
 /// CNode **server** (16 slot).
 const S_SELF: usize = 0;
-const S_EP_REQ: usize = 1;
-const S_EP_RESP: usize = 2;
+const S_SLOT_REQ: usize = 1;
+const S_SLOT_RESP: usize = 2;
 const S_FRAME: usize = 5;
 /// CNode **client** (16 slot).
 const C_SELF: usize = 0;
-const C_EP_REQ: usize = 1;
-const C_EP_RESP: usize = 2;
+const C_SLOT_REQ: usize = 1;
+const C_SLOT_RESP: usize = 2;
 const C_VSPACE: usize = 3;
 /// Slot tạm của rig trong cspace gốc (13..24 đã dùng ở pha KT-67a/67b) — 25..28.
 const TMP_TCB_S: usize = 25;
@@ -228,7 +228,7 @@ fn build_rig(
         let c_self = m.root_cap(c);
         m.put_cap(c, C_SELF, c_self).ok()?;
         // Endpoint REQ/RESP — cùng object, cap ở **cả hai** CSpace.
-        for (slot_s, slot_c) in [(S_EP_REQ, C_EP_REQ), (S_EP_RESP, C_EP_RESP)] {
+        for (slot_s, slot_c) in [(S_SLOT_REQ, C_SLOT_REQ), (S_SLOT_RESP, C_SLOT_RESP)] {
             let ep = m.retype(us, ObjType::Endpoint, 0, 0).ok()?;
             m.put_cap(s, slot_s, ep).ok()?;
             m.copy(SlotRef::new(s, slot_s), SlotRef::new(c, slot_c))
@@ -635,7 +635,7 @@ fn tap21(fails: &mut usize, rig: &Rig) {
             CNODE_MINT,
             4,
             [
-                S_EP_REQ as u64,
+                S_SLOT_REQ as u64,
                 3,
                 u64::from(RIGHT_READ | RIGHT_WRITE),
                 0xABC,
@@ -677,7 +677,7 @@ fn tap21(fails: &mut usize, rig: &Rig) {
             && moved
                 .map(|c| c.cap == moved_cap && c.badge == Some(0xABC) && c.parent.is_some())
                 .unwrap_or(false);
-        let ep_cap = m.cap_at(rig.s, S_EP_REQ).ok();
+        let ep_cap = m.cap_at(rig.s, S_SLOT_REQ).ok();
         let parent_ok = moved.map(|c| c.parent == ep_cap).unwrap_or(false);
         // Dọn: xoá cap Mint/Move ở slot 3.
         let cleanup = kinvoke(m, rig.tcb_s, rig.s, CNODE_DELETE, 1, [3, 0, 0, 0]) == Ok((0, 0));
@@ -731,10 +731,10 @@ fn tap22(fails: &mut usize, rig: &Rig) {
         // Tránh 8..11: **receive window** của server (cap CNode client được cài ở slot 8).
         let mut build_ok = true;
         for (src, dst) in [
-            (S_EP_REQ as u64, 6u64),
+            (S_SLOT_REQ as u64, 6u64),
             (6, 7),
             (7, 9),
-            (S_EP_REQ as u64, 10),
+            (S_SLOT_REQ as u64, 10),
         ] {
             if kinvoke(m, rig.tcb_s, rig.s, CNODE_COPY, 2, [src, dst, 0, 0]) != Ok((0, 0)) {
                 build_ok = false;
@@ -756,7 +756,7 @@ fn tap22(fails: &mut usize, rig: &Rig) {
         let reparented = b_child
             .map(|b| {
                 cap_info_at(m, rig.s, 7)
-                    .map(|after| after.parent == m.cap_at(rig.s, S_EP_REQ).ok())
+                    .map(|after| after.parent == m.cap_at(rig.s, S_SLOT_REQ).ok())
                     .unwrap_or(false)
                     && b.cap != 0
             })
@@ -859,7 +859,7 @@ fn tap23(fails: &mut usize, rig: &Rig) {
             rig.s,
             CNODE_COPY,
             2,
-            [S_EP_REQ as u64, S_EP_REQ as u64, 0, 0],
+            [S_SLOT_REQ as u64, S_SLOT_REQ as u64, 0, 0],
         ) == Err(KError::SlotOccupied.id() as u64);
         // Quyền vượt nguồn (EP cap đủ 4 bit; 0xFF có bit lạ) ⇒ 3.
         let rights = kinvoke(
@@ -868,7 +868,7 @@ fn tap23(fails: &mut usize, rig: &Rig) {
             rig.s,
             CNODE_COPY,
             3,
-            [S_EP_REQ as u64, 10, 0xFF, 0],
+            [S_SLOT_REQ as u64, 10, 0xFF, 0],
         ) == Err(KError::InsufficientRights.id() as u64);
         // Slot ngoài bảng ⇒ 19.
         let range = kinvoke(
@@ -877,7 +877,7 @@ fn tap23(fails: &mut usize, rig: &Rig) {
             rig.s,
             CNODE_COPY,
             2,
-            [S_EP_REQ as u64, 99, 0, 0],
+            [S_SLOT_REQ as u64, 99, 0, 0],
         ) == Err(KError::RangeError.id() as u64);
         // Cap CNode **chỉ READ** ⇒ 3.
         let ro_cap = m.copy_rights(
@@ -891,7 +891,7 @@ fn tap23(fails: &mut usize, rig: &Rig) {
                 rig.tcb_s,
                 SlotRef::new(rig.s, 10),
                 info(CNODE_COPY, 2),
-                &[S_EP_REQ as u64, 11, 0, 0],
+                &[S_SLOT_REQ as u64, 11, 0, 0],
                 &mut CapaEnv,
             ) == Err(KError::InsufficientRights.id() as u64);
         // **KT-417**: `Mutate` (3) / `Rotate` (6) **đã cài** ⇒ giữ ca âm nhưng theo **luật mới**
@@ -904,16 +904,16 @@ fn tap23(fails: &mut usize, rig: &Rig) {
             rig.s,
             invoke::CNODE_MUTATE,
             2,
-            [S_EP_REQ as u64, 0x80, 0, 0],
+            [S_SLOT_REQ as u64, 0x80, 0, 0],
         ) == Err(KError::InvalidArgument.id() as u64);
         let rotate = kinvoke(m, rig.tcb_s, rig.s, invoke::CNODE_ROTATE, 2, [11, 12, 0, 0])
             == Err(KError::SlotEmpty.id() as u64);
         let other_object = invoke::dispatch(
             m,
             rig.tcb_s,
-            SlotRef::new(rig.s, S_EP_REQ),
+            SlotRef::new(rig.s, S_SLOT_REQ),
             info(CNODE_COPY, 2),
-            &[S_EP_REQ as u64, 11, 0, 0],
+            &[S_SLOT_REQ as u64, 11, 0, 0],
             &mut CapaEnv,
         ) == Err(KError::NotSupported.id() as u64);
         let denied_ok = invoke::stats().denied >= denied0 + 3;
@@ -924,7 +924,7 @@ fn tap23(fails: &mut usize, rig: &Rig) {
             rig.s,
             CNODE_COPY,
             1,
-            [S_EP_REQ as u64, 11, 0, 0],
+            [S_SLOT_REQ as u64, 11, 0, 0],
         ) == Err(KError::InvalidArgument.id() as u64);
         let long = kinvoke(
             m,
@@ -932,7 +932,7 @@ fn tap23(fails: &mut usize, rig: &Rig) {
             rig.s,
             CNODE_COPY,
             5,
-            [S_EP_REQ as u64, 11, 0, 0],
+            [S_SLOT_REQ as u64, 11, 0, 0],
         ) == Err(KError::InvalidArgument.id() as u64);
         // D2-104 — arity **chính xác**: thừa MR cho **từng** method ⇒ 5 (không bỏ qua).
         // Copy 2|3, Mint 2|3|4, Move 2, Delete 1, Revoke 0|1.
@@ -956,7 +956,7 @@ fn tap23(fails: &mut usize, rig: &Rig) {
                 rig.s,
                 method,
                 len,
-                [S_EP_REQ as u64, 11, 0, 0],
+                [S_SLOT_REQ as u64, 11, 0, 0],
             ) == Err(KError::InvalidArgument.id() as u64)
             {
                 arity_hits += 1;
@@ -971,13 +971,13 @@ fn tap23(fails: &mut usize, rig: &Rig) {
             rig.tcb_s,
             SlotRef::new(rig.s, 10),
             info(CNODE_COPY, 2),
-            &[S_EP_REQ as u64, 11, 0, 0],
+            &[S_SLOT_REQ as u64, 11, 0, 0],
             &mut CapaEnv,
         ) == Err(KError::SlotEmpty.id() as u64);
         // Cap chết **ngoài slot** (root_cap → drop_root_cap): `alive = 0`; không cap nào trỏ
         // object chết (bất biến `check_caps`).
         let dead_ok = {
-            let ep = m.cap_at(rig.s, S_EP_REQ).ok();
+            let ep = m.cap_at(rig.s, S_SLOT_REQ).ok();
             match ep.and_then(|cap| m.cap_obj(cap).ok()) {
                 Some(obj) => {
                     let dead = m.root_cap(obj);
@@ -990,8 +990,8 @@ fn tap23(fails: &mut usize, rig: &Rig) {
         };
         // Bảo đảm Frame cap và EP vẫn sống (không ca âm nào phá object).
         let live_ok = m.cap_at(rig.s, S_FRAME).is_ok()
-            && m.cap_at(rig.s, S_EP_REQ).is_ok()
-            && m.cap_at(rig.s, S_EP_RESP).is_ok();
+            && m.cap_at(rig.s, S_SLOT_REQ).is_ok()
+            && m.cap_at(rig.s, S_SLOT_RESP).is_ok();
         let caps_ok = m.check_caps().is_ok();
         {
             let mut w = PlatformWriter(&PLATFORM);

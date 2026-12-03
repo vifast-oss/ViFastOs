@@ -92,7 +92,7 @@ pub const RX_TIMEOUT_NS: u64 = 10_000_000;
 
 /// Bước nhảy của [`SysClock`] khi syscall `ClockRead` hỏng: 1 ms. Nhờ nó mọi `deadline` hữu hạn
 /// vẫn hết hạn trong ≤ `timeout / 1 ms` vòng — **không** treo vô hạn (`D2-53` Q11 fail-closed).
-const CLOCK_FALLBACK_STEP_NS: u64 = 1_000_000;
+const CLOCK_FALLBACK_STEP: u64 = 1_000_000;
 
 /// Số parity của `dev`/`func` khi dựng `Bdf` từ vòng quét (vòng quét chỉ đi trong dải hợp lệ;
 /// nhánh `min` là phòng thủ để **không** panic nếu ai gọi `PciBus::cfg` bằng số sai).
@@ -484,7 +484,7 @@ impl Clock for SysClock {
         if out[0] == 0 && out[1] != 0 {
             return out[1];
         }
-        self.fallback = self.fallback.saturating_add(CLOCK_FALLBACK_STEP_NS);
+        self.fallback = self.fallback.saturating_add(CLOCK_FALLBACK_STEP);
         self.fallback
     }
 }

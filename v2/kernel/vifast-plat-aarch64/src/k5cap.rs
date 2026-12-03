@@ -3,7 +3,7 @@
 //! từng lần `DebugPutStr` và bật cờ khi chuỗi in ra **đúng** một mốc của shell.
 //!
 //! Vì sao cần: TAP 43 phải chứng minh shell **in** prompt + `help` + `echo` + `exit` bằng dữ liệu
-//! kernel đọc, không tin lời chương trình (D2-102) — và không phụ thuộc hàng `EP_EVENTS` (message
+//! kernel đọc, không tin lời chương trình (D2-102) — và không phụ thuộc hàng `ep::EVENTS` (message
 //! của TCB thoát bị `Machine::exit` dọn theo `unlink_tcb_queues`). Hàm ở đây **thuần safe Rust**,
 //! không thêm `unsafe` ngoài `asm.rs` (D2-17); chỉ 4 cờ `AtomicU64`.
 //!

@@ -95,6 +95,11 @@ pub mod irq_lock;
 // kernel. Phần MMIO ECAM/CF8 vẫn ở `vifast-plat-*/src/pci.rs`.
 pub mod pci_wire;
 pub mod resources;
+// **`KT-424`** (`D2-274` R4) — **bảng tên → ô cspace** dùng chung kernel ↔ U-mode: **một** nguồn
+// thay cho 12 hằng endpoint legacy chép tay (`proc_abi.rs` + bản sao mỗi chương trình). Kernel
+// đọc qua `vifast_plat_common::ns_layout` (cả 3 arch); chương trình U-mode `#[path]`-include
+// đúng tệp này (chúng là ELF `no_std` biên dịch bằng `$RUSTC`, không phải crate cargo).
+pub mod ns_layout;
 pub mod smp;
 pub mod untyped_store;
 

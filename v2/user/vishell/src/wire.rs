@@ -15,8 +15,8 @@
 //!
 //! `run /vishell.elf` là `Tcb.Exec` từ shell: kernel **giữ** CSpace và IPC buffer của TCB (chỉ
 //! thay ảnh/VSpace — `vifast-core/src/invoke_exec.rs`), nên probe thừa hưởng đúng các endpoint mà
-//! shell đang dùng: slot 7 (`EP_FS` request của `fs_qemu`), slot 4 (`EP_REPLY`), slot 18
-//! (`EP_EXEC`). Đây là bố cục `KT-77b`/`KT-422c`, không mở ABI mới.
+//! shell đang dùng: slot 7 (`fs` (slot 7) request của `fs_qemu`), slot 4 (`ep::REPLY_U64`), slot 18
+//! (`ep::EXEC_U64`). Đây là bố cục `KT-77b`/`KT-422c`, không mở ABI mới.
 //!
 //! # Bất biến
 //!
@@ -24,6 +24,9 @@
 //!   **hạn** (`SEND_RETRY_BUDGET`/`REPLY_BUDGET`) ⇒ treo server không treo ảnh.
 //! * Mọi phép cắt mảng đều kiểm biên trước (`unpack` kẹp theo `len` và số byte thật trong MR).
 
+#[path = "../../../kernel/vifast-plat-common/src/ns_layout.rs"]
+mod ns_layout;
+use ns_layout::ep;
 use vifast_user_abi::{put, syscall7, yield_now, SYS_NB_RECV, SYS_NB_SEND};
 
 use crate::error::{ExecError, FsError};
@@ -34,17 +37,10 @@ use crate::interp::{EntryKind, Exec, Output, Vfs};
 // canh bản gốc trong kernel khi Lead nối cổng.
 // ---------------------------------------------------------------------------------------------
 
-/// Slot 7 — endpoint request FS (`EP_FS`) của shell/probe trong cnode gốc.
-pub const FS_EP: u64 = 7;
-/// Slot 4 — endpoint reply dùng chung (`EP_REPLY`).
-pub const EP_REPLY: u64 = 4;
-
 /// Hai ô **trống** của cnode 64 ô (bố cục `KT-77b`) — CPTR dự phòng của receive window; kernel
 /// đòi 4 CPTR **khác nhau** nên không lặp ô 7/4.
 const SLOT_WINDOW_SPARE0: u64 = 11;
 const SLOT_WINDOW_SPARE1: u64 = 12;
-/// Slot 18 — endpoint `run <path>` của kernel (`EP_EXEC`).
-pub const EP_EXEC: u64 = 18;
 
 /// Label request FS (khớp `proc_abi::FS_REQ`).
 const FS_REQ: u64 = 0x612;
@@ -97,18 +93,18 @@ pub const MAX_ELF_BYTES: u64 = 40 * 1024;
 /// Trần độ dài đường dẫn của `run` — kernel mang path trong hai MR word (16 B).
 pub const MAX_RUN_PATH: usize = 16;
 
-/// FS dây: request trên [`FS_EP`], reply trên [`EP_REPLY`].
+/// FS dây: request trên [`ep::FS_U64`], reply trên [`ep::REPLY_U64`].
 pub struct FsWire;
 
 impl FsWire {
     /// Gửi một request FS (4 MR) và chờ **một** reply 4 MR. `None` ⇔ timeout/lỗi syscall.
     fn call(words: [u64; 4]) -> Option<[u64; 4]> {
-        if !send_retry(FS_EP, FS_REQ, words) {
+        if !send_retry(ep::FS_U64, FS_REQ, words) {
             return None;
         }
         let mut budget = REPLY_BUDGET;
         while budget > 0 {
-            let (error, info, mr) = recv(EP_REPLY);
+            let (error, info, mr) = recv(ep::REPLY_U64);
             if error == 0 && info & 0xF_FFFF == FS_REPLY {
                 return Some(mr);
             }
@@ -349,7 +345,7 @@ impl Exec for ExecWire {
             }
             index += 1;
         }
-        if !send_retry(EP_EXEC, EXEC_BEGIN, [size, mr1, mr2, 0]) {
+        if !send_retry(ep::EXEC_U64, EXEC_BEGIN, [size, mr1, mr2, 0]) {
             return Err(ExecError::Refused);
         }
         // 3) Chuyển ảnh: mỗi khối 24 B đọc bằng `OP_CAT` (đường dẫn đã nạp).
@@ -368,7 +364,7 @@ impl Exec for ExecWire {
                 break;
             }
             if !send_retry(
-                EP_EXEC,
+                ep::EXEC_U64,
                 EXEC_DATA,
                 [count as u64, reply[1], reply[2], reply[3]],
             ) {
@@ -376,13 +372,13 @@ impl Exec for ExecWire {
             }
             offset += count;
         }
-        if !send_retry(EP_EXEC, EXEC_END, [0, 0, 0, 0]) {
+        if !send_retry(ep::EXEC_U64, EXEC_END, [0, 0, 0, 0]) {
             return Err(ExecError::Refused);
         }
         // 4) Chỉ có reply khi **lỗi** (thành công ⇒ kernel đã thay ảnh, hàm này không trở lại).
         let mut budget = REPLY_BUDGET;
         while budget > 0 {
-            let (error, info, mr) = recv(EP_REPLY);
+            let (error, info, mr) = recv(ep::REPLY_U64);
             if error == 0 && info & 0xF_FFFF == EXEC_REPLY {
                 return Err(exec_kernel_error(mr[0]));
             }
@@ -413,7 +409,12 @@ impl Output for Console {
 /// `fs_qemu` gọi `set_recv_window` với 4 ô khác nhau (cùng cách). Probe **nhận cap?** Không —
 /// giao thức FS không chuyển cap — nên 2 ô dự phòng 11/12 chỉ cần hợp lệ, không cần nội dung.
 pub fn init_window() {
-    vifast_user_abi::set_recv_window([FS_EP, EP_REPLY, SLOT_WINDOW_SPARE0, SLOT_WINDOW_SPARE1]);
+    vifast_user_abi::set_recv_window([
+        ep::FS_U64,
+        ep::REPLY_U64,
+        SLOT_WINDOW_SPARE0,
+        SLOT_WINDOW_SPARE1,
+    ]);
 }
 
 /// Nạp tệp kịch bản vào `out` (dùng cho `/vishell.vs`).
@@ -554,9 +555,9 @@ mod tests {
     #[test]
     fn hang_so_boc_lay_khop_anh() {
         // Bố cục cspace của ảnh sản phẩm — nếu ai đó đổi, test này buộc đọc lại `proc_abi`.
-        assert_eq!(FS_EP, 7);
-        assert_eq!(EP_REPLY, 4);
-        assert_eq!(EP_EXEC, 18);
+        assert_eq!(ep::FS_U64, 7);
+        assert_eq!(ep::REPLY_U64, 4);
+        assert_eq!(ep::EXEC_U64, 18);
         assert_eq!(FS_REQ, 0x612);
         assert_eq!(FS_REPLY, 0x613);
         assert_eq!(MAX_RUN_PATH, 16);

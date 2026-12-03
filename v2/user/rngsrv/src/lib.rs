@@ -71,7 +71,7 @@ pub use dev::{
 };
 pub use wire::{
     decode_reply, decode_request, encode_error, encode_reply, encode_request, ns_register,
-    serve_read, Reply, EP_NAME, EP_NAME_LEN, MAX_BYTES, METHOD_READ, MIN_BYTES, STATUS_OK,
+    serve_read, Reply, MAX_BYTES, METHOD_READ, MIN_BYTES, STATUS_OK, SVC_NAME, SVC_NAME_LEN,
 };
 
 /// `_start` của ELF `elf-probe` — định nghĩa ở **crate khác** (`vifast-rt`) để bin vẫn giữ

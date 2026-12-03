@@ -30,8 +30,8 @@ use vifast_user_abi::{
 
 /// Slot CSpace **riêng của server** (kernel dựng lúc spawn, xem `ktest_capa.rs`).
 const SLOT_SELF: u64 = 0;
-const SLOT_EP_REQ: u64 = 1;
-const SLOT_EP_RESP: u64 = 2;
+const SLOT_REQ: u64 = 1;
+const SLOT_RESP: u64 = 2;
 const SLOT_FRAME: u64 = 5;
 /// Receive window của server — nơi kernel cài cap CNode client (message đầu mang cap).
 const WINDOW: [u64; MAX_CAPS] = [8, 9, 10, 11];
@@ -91,7 +91,7 @@ pub extern "C" fn _start() -> ! {
     set_recv_window(WINDOW);
     let mut client_cnode = 0u64;
     loop {
-        let answer = nb_recv(SLOT_EP_REQ);
+        let answer = nb_recv(SLOT_REQ);
         if answer[0] == ERR_BUSY {
             let _ = yield_now();
             continue;
@@ -114,7 +114,7 @@ pub extern "C" fn _start() -> ! {
             OP_ALLOC => {
                 let slot = alloc_frame(client_cnode);
                 let sent = nb_send(
-                    SLOT_EP_RESP,
+                    SLOT_RESP,
                     info(OP_ALLOC, 0, false, 1),
                     [slot, 0, 0, 0],
                 );
@@ -138,7 +138,7 @@ pub extern "C" fn _start() -> ! {
                     [target, 0, 0, 0],
                 );
                 let sent = nb_send(
-                    SLOT_EP_RESP,
+                    SLOT_RESP,
                     info(OP_REVOKE_DELETE, 0, false, 2),
                     [revoked[1], deleted[0], 0, 0],
                 );
@@ -158,7 +158,7 @@ pub extern "C" fn _start() -> ! {
                     exit(EXIT_REVOKE);
                 }
                 let sent = nb_send(
-                    SLOT_EP_RESP,
+                    SLOT_RESP,
                     info(OP_REVOKE_SOURCE, 0, false, 1),
                     [revoked[1], 0, 0, 0],
                 );
@@ -178,7 +178,7 @@ pub extern "C" fn _start() -> ! {
                 }
                 // Ack để client `Exit` **sau** khi server xử lý xong (Exit của client không
                 // mang fault_ep ⇒ TCB Inactive ngay, có thể làm rơi message đang xếp hàng).
-                let ack = nb_send(SLOT_EP_RESP, info(OP_DONE, 0, false, 1), [0, 0, 0, 0]);
+                let ack = nb_send(SLOT_RESP, info(OP_DONE, 0, false, 1), [0, 0, 0, 0]);
                 if ack[0] != 0 {
                     exit(EXIT_REPLY);
                 }

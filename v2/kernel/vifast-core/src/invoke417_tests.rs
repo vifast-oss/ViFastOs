@@ -137,7 +137,7 @@ fn so_method_va_boot_caps_sinh_tu_spec() {
         .any(|(name, id)| *name == "Exec" && u32::from(*id) == invoke::TCB_EXEC));
     // `[boot_caps]` **v3** (`KT-420e`, `boot_abi = 3`): **một** profile, đúng **8** trường `u16`
     // (`self_tcb`/`self_cspace`/`ns_ep` + 5 cap hạ tầng W9 `self_vspace`/`ram_untyped`/`irq_ctrl`/
-    // `pci_ecam`/`pci_mmio`). 17 `EP_*` vẫn **rời** bố cục boot (PA (a) Ratchet Sunset) ⇒ struct
+    // `pci_ecam`/`pci_mmio`). 17 hằng endpoint vẫn **rời** bố cục boot (PA (a) Ratchet Sunset) ⇒ struct
     // **không** còn `fault`/`tcb`/`sc`/`child`/`netsrv`; cần trường thứ 9 ⇒ bump `boot_abi`
     // 3 → 4 (tripwire ở `vifast-abi/tests/boot_caps_layout.rs`).
     assert_eq!(vifast_abi::BOOT_ABI, 3);

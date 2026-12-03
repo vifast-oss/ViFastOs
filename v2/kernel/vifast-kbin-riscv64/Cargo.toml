@@ -70,7 +70,17 @@ product-net = ["product-shell", "vifast-plat-riscv64/net"]
 # (`/hello.elf`); giữ pid/cspace, giải phóng VSpace cũ (cơ chế KT-74).
 product-exec = ["product-shell", "vifast-plat-riscv64/exec"]
 # **KT-342** — ảnh sản phẩm **hợp nhất**: FS + `netsrv` + `exec` trên **một** boot (tiêu chí 3).
-product-all = ["product-fs", "product-net", "product-exec"]
+product-all = ["product-fs", "product-net", "product-exec", "product-apps"]
+# **`KT-424`** (`D2-274` R4, W10c — "chốt đại tu") — **ứng dụng U-mode của ảnh sản phẩm**:
+# `vishell.elf` (shell + ViScript gọn, `KT-424b`) và `u1b-demo.elf` (PAL `sys::pal::vifast`,
+# `KT-424c`). Hai ELF này là **ảnh con `exec`** nạp từ đĩa FS U-mode (`run /vishell.elf`) nên:
+#   * **không** thêm `proc_*` rig (không cap boot mới, không khe `Untyped` mới — `product-all`
+#     đã dùng **6/6**), không tốn khe `MAX_PROCS`;
+#   * bật cùng bộ phụ thuộc mà đường chạy thật cần: FS U-mode (`fs_qemu`, `product-fs`) + exec
+#     (`product-exec`);
+#   * `build.rs` dựng + xuất artefact `target/<triple>/release/user-elfs/{vishell,u1b-demo}.elf`;
+#     runner `v2/test/boot/vishell.sh` seed lên đĩa rồi `run` thật trên QEMU (TAP + ca âm).
+product-apps = ["product-fs", "product-exec"]
 # **`KT-423j`** (`D2-271` cutover #3) — ảnh **sản phẩm** có **entropy U-mode** (`rng_qemu`:
 # driver `virtio-rng` chạy hoàn toàn ở U-mode). Kernel chỉ **gán BAR** (`proc_rng::open`) + cấp
 # cap boot (`proc_rng::build`); dòng `# rng:` do chính U-mode in.

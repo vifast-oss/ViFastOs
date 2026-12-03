@@ -39,6 +39,9 @@
 #![no_main]
 #![forbid(unsafe_code)]
 
+#[path = "../../../kernel/vifast-plat-common/src/ns_layout.rs"]
+mod ns_layout;
+use ns_layout::ep;
 extern crate vifast_abi;
 extern crate vifast_idl;
 extern crate vifast_nvmesrv;
@@ -97,10 +100,6 @@ const SLOT_BAR_FRAME: u64 = 40;
 const SLOT_DMA_FRAME: u64 = 41;
 /// Ô cap `Frame` **4 KiB dùng chung** `blk.vidl` (`proc_nvme::SHARED_FRAME_SLOT`).
 const SHARED_SLOT: u64 = 43;
-/// Ô Endpoint request `blk.vidl` (`proc_nvme::BLK_EP_REQ`).
-const BLK_EP_REQ: u64 = 46;
-/// Ô Endpoint reply `blk.vidl` (`proc_nvme::BLK_EP_REP`).
-const BLK_EP_REP: u64 = 47;
 /// Ô Endpoint kênh `ns.vidl` (`proc_nvme::NS_CHANNEL`).
 const NS_CHANNEL: u64 = 48;
 /// Bốn ô nhận cap (receive window) — **khác nhau** và hợp lệ trong cnode gốc (49..52 trống).
@@ -541,7 +540,7 @@ fn register_blk() -> bool {
     // `ns.vidl`: `register` mang **một** cap `Endpoint` (ô 46) trong send window; bốn ô nhận cap
     // (reply không mang cap) phải **khác nhau** — kernel từ chối window trùng (`InvalidArgument`).
     set_recv_window(RECV_WINDOW);
-    set_send_caps(&[BLK_EP_REQ]);
+    set_send_caps(&[ep::BLK_REQ_U64]);
     let _ = syscall7(
         SYS_NB_SEND,
         NS_CHANNEL,
@@ -553,7 +552,7 @@ fn register_blk() -> bool {
     );
     let mut budget = 200_000u64;
     while budget > 0 {
-        let r = syscall7(SYS_NB_RECV, BLK_EP_REP, 0, 0, 0, 0, 0);
+        let r = syscall7(SYS_NB_RECV, ep::BLK_REPLYLY_U64, 0, 0, 0, 0, 0);
         if r[0] == 0 {
             let label = info_label(r[2]);
             let length = info_length(r[2]);
@@ -591,7 +590,15 @@ fn copy_to_shared(shared: &MmioRegion, data: &[u8]) {
 /// Reply `blk.vidl`: `label | REPLY_BIT`, `length = 1`, `MR0 = value`.
 fn reply_blk(label: u32, value: u64) {
     let info = info(label | blk::REPLY_BIT, 0, false, 1);
-    let _ = syscall7(SYS_NB_SEND, BLK_EP_REP, info as u64, value, 0, 0, 0);
+    let _ = syscall7(
+        SYS_NB_SEND,
+        ep::BLK_REPLYLY_U64,
+        info as u64,
+        value,
+        0,
+        0,
+        0,
+    );
 }
 
 /// Tên method → `label` đã có `REPLY_BIT`? (nhãn `status` cho vòng lặp bên dưới).
@@ -604,7 +611,7 @@ fn serve(store: NvmeStore) -> ! {
     {
         let mut out = Out::new();
         out.s("# nvme: ns register name=blk ep=");
-        out.d(BLK_EP_REQ);
+        out.d(ep::BLK_REQ_U64);
         out.s(" ok=");
         out.d(u64::from(u8::from(registered)));
         out.s("\n");
@@ -619,7 +626,7 @@ fn serve(store: NvmeStore) -> ! {
     };
     let mut announced = false;
     loop {
-        let r = syscall7(SYS_NB_RECV, BLK_EP_REQ, 0, 0, 0, 0, 0);
+        let r = syscall7(SYS_NB_RECV, ep::BLK_REQ_U64, 0, 0, 0, 0, 0);
         if r[0] != 0 {
             yield_cpu();
             continue;

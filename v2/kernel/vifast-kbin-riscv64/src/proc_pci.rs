@@ -38,6 +38,8 @@
 use vifast_core::{CapId, KError, Machine, ObjId, ObjType, SlotRef};
 use vifast_plat_riscv64::pci::{ECAM_BASE, PCI_MMIO_WINDOW_BASE};
 
+use crate::proc_abi::ep;
+
 use crate::proc_abi::{
     IRQ_CTRL_SLOT, PCI_ECAM_SLOT, PCI_MMIO_SLOT, RAM_UNTYPED_SLOT, SELF_VSPACE, SLOT_CSPACE,
     TCB_SLOT_SELF,
@@ -180,7 +182,7 @@ pub fn build(
     m.tcb_configure(tcb, Some(SlotRef::new(cnode, SLOT_CSPACE)))
         .expect("KT-420e: cspace probe");
     m.sched_control_configure(
-        SlotRef::new(root, crate::proc_abi::EP_CTL),
+        SlotRef::new(root, crate::proc_abi::ep::CTL),
         SlotRef::new(cnode, PROBE_SC_SLOT),
         1_000,
         10_000,

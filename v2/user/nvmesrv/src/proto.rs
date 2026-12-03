@@ -79,7 +79,7 @@ pub mod admin {
     /// Asynchronous Event Request.
     pub const ASYNC_EVENT: u8 = 0x0C;
     /// Keep Alive.
-    pub const KEEP_ALIVE: u8 = 0x18;
+    pub const KEEPALIVE: u8 = 0x18;
 }
 
 /// Opcode **I/O** (spec Figure 341).

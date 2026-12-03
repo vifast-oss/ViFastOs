@@ -5,10 +5,10 @@
 //!
 //! ```text
 //! shell U-mode                              kernel (dịch vụ này)
-//!   NBSend(EP_LOOP, Loop(n))  ─────────────►  nb_recv(EP_LOOP)
+//!   NBSend(ep::LOOP, Loop(n))  ─────────────►  nb_recv(ep::LOOP)
 //!                                              lặp n vòng: Retype(Tcb)+Retype(SC) từ arena riêng,
 //!                                              Configure/Start, rồi Delete+Revoke ⇒ finalise
-//!   NBRecv(EP_REPLY)  ◄───────────────────    nb_send(EP_REPLY, Loop(ok, before, after))
+//!   NBRecv(ep::REPLY)  ◄───────────────────    nb_send(ep::REPLY, Loop(ok, before, after))
 //! ```
 //!
 //! # Vì sao có Untyped riêng (ô [`LOOP_ARENA`])
@@ -24,9 +24,10 @@
 
 use vifast_core::{Machine, Message, MessageInfo, ObjId, ObjType, SlotRef};
 
+use crate::proc_abi::ep;
+
 use crate::proc_abi::{
-    EP_CTL, EP_LOOP, EP_REPLY, LOOP_ARENA, LOOP_MAX, LOOP_REPLY, LOOP_REQ, LOOP_SC_SLOT,
-    LOOP_TCB_SLOT, SLOT_CSPACE,
+    LOOP_ARENA, LOOP_MAX, LOOP_REPLY, LOOP_REQ, LOOP_SC_SLOT, LOOP_TCB_SLOT, SLOT_CSPACE,
 };
 
 /// Dịch vụ `loop`: endpoint request + reply + arena riêng + cap cần để dựng TCB.
@@ -50,7 +51,7 @@ fn msg(label: u64, words: &[u64]) -> Message {
     Message::new(info, words).expect("KT-345b: Message loop")
 }
 
-/// Dựng `Endpoint EP_LOOP` + Untyped 4 KiB riêng và dịch vụ.
+/// Dựng `Endpoint ep::LOOP` + Untyped 4 KiB riêng và dịch vụ.
 pub fn build(m: &mut Machine, root: ObjId, us: SlotRef, tcb_k: ObjId) -> LoopRig {
     // `size_bits = 12` ⇒ 4096 B: đủ cho TCB + SchedContext của **một** vòng (Revoke sau mỗi vòng
     // nên không tích luỹ), và ≤ `ARENA_ALIGN` mà `Untyped.Retype` chấp nhận.
@@ -61,16 +62,16 @@ pub fn build(m: &mut Machine, root: ObjId, us: SlotRef, tcb_k: ObjId) -> LoopRig
         .expect("KT-345b: put LOOP_ARENA");
     let ep_cap = m
         .retype(us, ObjType::Endpoint, 0, 0)
-        .expect("KT-345b: retype EP_LOOP");
-    m.put_cap(root, EP_LOOP, ep_cap)
-        .expect("KT-345b: put EP_LOOP");
+        .expect("KT-345b: retype ep::LOOP");
+    m.put_cap(root, ep::LOOP, ep_cap)
+        .expect("KT-345b: put ep::LOOP");
     LoopRig {
         svc: LoopSvc {
-            ep: SlotRef::new(root, EP_LOOP),
-            reply: SlotRef::new(root, EP_REPLY),
+            ep: SlotRef::new(root, ep::LOOP),
+            reply: SlotRef::new(root, ep::REPLY),
             tcb_k,
             arena: SlotRef::new(root, LOOP_ARENA),
-            ctl: SlotRef::new(root, EP_CTL),
+            ctl: SlotRef::new(root, ep::CTL),
             cspace: SlotRef::new(root, SLOT_CSPACE),
         },
     }

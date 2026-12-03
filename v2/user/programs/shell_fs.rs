@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! `shell_fs.rs` — nhánh **FS của shell** (`#[cfg(shell_fs)]`, KT-77c/KT-114/KT-137/KT-343):
 //! `fs_dispatch` + `cd`/`pwd` + `ls`/`cat`/`write`/`truncate`/`time`/`uptime`/`sync`/`stat`,
-//! `fs_call`/`fs_set_path`/`fs_status`/`no_fs`/`pack_bytes` qua dịch vụ FS của kernel (`EP_FS`,
+//! `fs_call`/`fs_set_path`/`fs_status`/`no_fs`/`pack_bytes` qua dịch vụ FS của kernel (`fs` (slot 7),
 //! `FS_REQ`/`FS_REPLY`). Tách cơ học khỏi `shell.rs` (KT-401, mỗi tệp < 950 dòng); không mở
 //! ABI, không đổi giao thức — mọi lời gọi vẫn qua `NBSend`/`NBRecv` đã có.
 
 #![allow(unused_imports)] // glob lấy helper/cfg từ tệp cha — không phải mọi mục đều dùng.
 
+use super::ep;
 use super::*;
 
 /// `truncate <path> <size>` — **KT-125**: đổi cỡ tệp về `size` byte qua `OP_TRUNC` (opcode **đã
@@ -41,7 +42,7 @@ fn cmd_truncate(path: &[u8], size: u64) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// **KT-77c** — lệnh FS (`ls`/`cat`/`write`) qua dịch vụ FS **của kernel** (`EP_FS`).
+// **KT-77c** — lệnh FS (`ls`/`cat`/`write`) qua dịch vụ FS **của kernel** (`fs` (slot 7)).
 // **KT-114** thêm `time`/`uptime` (`ClockRead` 11) và `sync`/`stat` (`OP_SYNC`/`OP_STAT`) vào
 // **cùng** nhánh `#[cfg(shell_fs)]` — ảnh test (không FS) không thấy bốn lệnh này.
 //
@@ -285,12 +286,12 @@ fn unpack_bytes(words: [u64; 3], out: &mut [u8; FS_BYTES], len: usize) {
 pub(super) fn fs_call(words: [u64; 4]) -> Option<[u64; 4]> {
     // **`KT-422c`** — dịch vụ FS nay là **U-mode** (`fs_qemu`): `NBSend` một lần có thể `Busy`
     // (server chưa tới lượt `Recv`) ⇒ **mất request**. Gửi có hạn + `Yield` như đường `exec`.
-    if !send_retry(FS_EP, FS_REQ, words) {
+    if !send_retry(ep::FS_U64, FS_REQ, words) {
         return None;
     }
     let mut budget = FS_REPLY_BUDGET;
     while budget > 0 {
-        let (err, info, mr) = recv(EP_REPLY);
+        let (err, info, mr) = recv(ep::REPLY_U64);
         if err == 0 && info & 0xFFFFF == FS_REPLY {
             return Some([mr[0], mr[1], mr[2], mr[3]]);
         }
@@ -394,7 +395,7 @@ fn cmd_ls(path: &[u8]) {
     put(b" path=");
     put(path);
     put(b"\n");
-    send(EP_EVENTS, EV_PS, [count, 0, 0, 0]);
+    send(ep::EVENTS_U64, EV_PS, [count, 0, 0, 0]);
 }
 
 /// `cat <path>` — in **nội dung thật** rồi `# shell: cat ok bytes=<n> first=<8 byte đầu>`.
@@ -494,7 +495,7 @@ fn cmd_write(path: &[u8], text: &[u8]) {
     put(b" sync=");
     put(if sync_ok { b"ok" } else { b"loi" });
     put(b"\n");
-    send(EP_EVENTS, EV_ECHO, [text.len() as u64, 0, 0, 0]);
+    send(ep::EVENTS_U64, EV_ECHO, [text.len() as u64, 0, 0, 0]);
 }
 
 /// **KT-114** `time` — đọc đồng hồ **đơn điệu** của nền tảng bằng `ClockRead` (11) đã có trong

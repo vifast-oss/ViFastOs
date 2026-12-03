@@ -18,9 +18,9 @@
 //! | slot | cap |
 //! |---|---|
 //! | 0 | `CNode` của chính cspace |
-//! | 1 | `Endpoint` `EP_SRV` — `Recv` request của client |
+//! | 1 | `Endpoint` `SLOT_SRV` — `Recv` request của client |
 //! | 2 | `Reply` — kernel gắn `Reply.caller` khi `Call` của client tới |
-//! | 3 | `Endpoint` `EP_KERN` — `Call` tới **dịch vụ mạng của kernel** |
+//! | 3 | `Endpoint` `SLOT_KERN` — `Call` tới **dịch vụ mạng của kernel** |
 //!
 //! Không `unsafe`, không `asm!` (R5).
 
@@ -34,11 +34,11 @@ use vifast_user_abi::{
 };
 
 /// Slot `Endpoint` — nơi server `Recv` request của client.
-const SLOT_EP_SRV: u64 = 1;
+const SLOT_SRV: u64 = 1;
 /// Slot `Reply` — `Send` trên nó = `Reply` cho client đang `BlockedOnReply`.
 const SLOT_REPLY: u64 = 2;
 /// Slot `Endpoint` — dịch vụ mạng của **kernel** (driver `virtio_net` ở kernel).
-const SLOT_EP_KERN: u64 = 3;
+const SLOT_KERN: u64 = 3;
 
 /// Label request `Ping(ip)` từ client (hợp đồng của bài test, **không** phải ABI).
 const LABEL_REQ: u32 = 0x290;
@@ -112,7 +112,7 @@ pub extern "C" fn _start() -> ! {
     // ---- 1) `Recv` **chặn** trên Endpoint: kernel chạy client trước, client `Call` tới ⇒ message
     // `Ping(ip)` được giao vào vùng nhận IPC của server và server được đánh thức.
     // `answer = [error, value, MessageInfo, MR0..MR3]`.
-    let request = recv(SLOT_EP_SRV, SLOT_REPLY);
+    let request = recv(SLOT_SRV, SLOT_REPLY);
     if request[0] != 0 {
         put(b"# netsrv: server recv err=");
         put_u64(request[0]);
@@ -129,7 +129,7 @@ pub extern "C" fn _start() -> ! {
     // (`virtio_net`) chạy trong kernel, server không thấy thanh ghi nào.
     // `Call` **chặn** (`BlockedOnSend{call}`) cho tới khi kernel `reply_msg` ⇒ server được resume
     // với `a0 = error`, `a1 = length`, `a3 = MR0 = RTT (ms)`.
-    let ping = call(SLOT_EP_KERN, info(LABEL_KERN, 0, false, 1), [ip, 0, 0, 0]);
+    let ping = call(SLOT_KERN, info(LABEL_KERN, 0, false, 1), [ip, 0, 0, 0]);
     if ping[0] != 0 {
         // Kernel từ chối (không có driver / ping lỗi): **vẫn** trả lời client để nó không treo —
         // đỏ có kiểm soát, có chẩn đoán.
@@ -160,7 +160,7 @@ pub extern "C" fn _start() -> ! {
     // ---- 4) Ca âm: **label sai** ⇒ dịch vụ kernel **kiểm quyền** rồi từ chối (`InvalidArgument`
     // 5) và **không** gửi gói nào. Đây là phép kiểm **quyền**, không phải kiểm định dạng chuỗi.
     // `Call` trả `a0 = 0` (IPC thành công) + `a1 = length` + `a3 = MR0` = **mã lỗi** của dịch vụ.
-    let bad = call(SLOT_EP_KERN, info(LABEL_BAD, 0, false, 1), [ip, 0, 0, 0]);
+    let bad = call(SLOT_KERN, info(LABEL_BAD, 0, false, 1), [ip, 0, 0, 0]);
     if bad[0] != 0 || bad[3] != 5 {
         put(b"# netping: neg label err=");
         put_u64(bad[3]);

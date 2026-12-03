@@ -33,14 +33,12 @@ use vifast_core::{
 };
 use vifast_plat_common::{Platform, PlatformWriter};
 use vifast_plat_riscv64::obj as aobj;
-// **`KT-423j`** — `product-rng` cũng cần `TrapFrame`/`REG_SP`: nó chạy `rng_qemu` **một lượt**
-// bằng đúng đường `turn` của netsrv/probe, không mở đường chạy thứ hai.
-#[cfg(any(
-    feature = "product-fs",
-    feature = "product-rng",
-    feature = "product-input",
-    feature = "product-gpu"
-))]
+// **`KT-424`** — `TrapFrame`/`REG_SP` là kiểu/lệnh **luôn** dùng (`Task.tf` của procsrv + shell,
+// `tf.x[REG_SP]` lúc nạp ảnh) nên import **không** được gate theo feature. Trước `KT-424` nó bị
+// gate `any(product-fs, product-rng, product-input, product-gpu)` ⇒ **ba** tổ hợp ảnh
+// (`product-shell`, `product-net`, `product-exec`) **không biên dịch được**; `product-all` che mất
+// vì nó bật `product-fs`. Phát hiện khi quét ma trận feature của W10c; sửa bằng **một** import
+// vô điều kiện (không đổi ảnh nào đang build được — cùng một import).
 use vifast_plat_riscv64::trap::{TrapFrame, REG_SP};
 use vifast_plat_riscv64::user::{self, LoadedInit, Stop};
 use vifast_plat_riscv64::{core_bridge, uart_console, Riscv64Virt};
@@ -66,6 +64,7 @@ use crate::proc_pci;
 #[cfg(feature = "product-rng")]
 use crate::proc_rng;
 
+use crate::proc_abi::ep;
 #[cfg(feature = "product-fs")]
 use crate::{loop_svc, mem_svc};
 
@@ -259,9 +258,17 @@ fn build_rig(untyped: ObjId) -> Rig {
         let uc = m.root_cap(untyped);
         m.put_cap(root, 0, uc).expect("KT-77b: cap untyped");
         // **`KT-422c`** — endpoint **request FS** ở slot **7** (bố cục `KT-77b`): shell `NBSend`
-        // vào đây; `fs_qemu` nhận **copy** cap qua `proc_fs_srv::build`. `EP_FS` đã rời bảng
-        // `proc_abi` (`EP_NAMES 11→10`) nhưng **ô 7 vẫn là endpoint FS** của ảnh.
-        let ep_slots = [EP_FAULT, EP_PROC, EP_UART, EP_REPLY, EP_PS, EP_EVENTS, 7];
+        // vào đây; `fs_qemu` nhận **copy** cap qua `proc_fs_srv::build`. `fs` (slot 7) đã rời bảng
+        // `proc_abi` (`SVC_NAMES 11→10`) nhưng **ô 7 vẫn là endpoint FS** của ảnh.
+        let ep_slots = [
+            ep::FAULT,
+            ep::PROC,
+            ep::UART,
+            ep::REPLY,
+            ep::PS,
+            ep::EVENTS,
+            7,
+        ];
         let mut ep_slot = [SlotRef::new(root, 0); 7];
         for (i, slot) in ep_slots.iter().enumerate() {
             let cap = m
@@ -276,8 +283,8 @@ fn build_rig(untyped: ObjId) -> Rig {
         let ctl_cap = m
             .retype(us, ObjType::SchedControl, 0, 0)
             .expect("KT-77b: retype SchedControl");
-        m.put_cap(root, EP_CTL, ctl_cap).expect("KT-77b: cap ctl");
-        let ctl = SlotRef::new(root, EP_CTL);
+        m.put_cap(root, ep::CTL, ctl_cap).expect("KT-77b: cap ctl");
+        let ctl = SlotRef::new(root, ep::CTL);
         let cspace = SlotRef::new(root, SLOT_CSPACE);
         let mut tcb = [SlotRef::new(root, 0); N_TCB];
         let mut tcb_obj = [0u32; N_TCB];
@@ -733,9 +740,9 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
             rig.tcb_obj[T_SHELL],
             rig.tcb_obj[T_VICTIM],
             rig.tcb_obj[T_KERN],
-            EP_PROC,
-            EP_PS,
-            EP_EVENTS,
+            ep::PROC,
+            ep::PS,
+            ep::EVENTS,
             SLOT_CSPACE,
             INPUT_MODE,
             INJECT_COUNT

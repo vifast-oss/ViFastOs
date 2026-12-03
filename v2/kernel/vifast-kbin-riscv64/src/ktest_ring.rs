@@ -42,14 +42,14 @@ static RING_CLIENT_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ring_c
 
 /// CSpace **server** (producer) — 16 slot.
 const S_SELF: usize = 0;
-const S_EP_SEND: usize = 1;
-const S_EP_RECV: usize = 2;
+const S_SLOT_SEND: usize = 1;
+const S_SLOT_RECV: usize = 2;
 const S_VSPACE: usize = 3;
 const S_FRAME: usize = 5;
 /// CSpace **client** (consumer) — 16 slot; `C_RECV` = ô đầu receive window.
 const C_SELF: usize = 0;
-const C_EP_RECV: usize = 1;
-const C_EP_SEND: usize = 2;
+const C_SLOT_RECV: usize = 1;
+const C_SLOT_SEND: usize = 2;
 const C_VSPACE: usize = 3;
 const C_RECV: usize = 4;
 /// Slot tạm của rig trong cspace gốc — 25..28 (capa đã xoá cap tạm của nó ở cuối TAP 24;
@@ -201,11 +201,11 @@ fn build_rig(
         // Endpoint hai chiều sẽ để bên gửi đọc lại message của chính nó (hàng đợi chung).
         let ep_send = m.retype(us, ObjType::Endpoint, 0, 0).ok()?;
         let ep_recv = m.retype(us, ObjType::Endpoint, 0, 0).ok()?;
-        m.put_cap(s, S_EP_SEND, ep_send).ok()?;
-        m.put_cap(s, S_EP_RECV, ep_recv).ok()?;
-        m.copy(SlotRef::new(s, S_EP_SEND), SlotRef::new(c, C_EP_RECV))
+        m.put_cap(s, S_SLOT_SEND, ep_send).ok()?;
+        m.put_cap(s, S_SLOT_RECV, ep_recv).ok()?;
+        m.copy(SlotRef::new(s, S_SLOT_SEND), SlotRef::new(c, C_SLOT_RECV))
             .ok()?;
-        m.copy(SlotRef::new(s, S_EP_RECV), SlotRef::new(c, C_EP_SEND))
+        m.copy(SlotRef::new(s, S_SLOT_RECV), SlotRef::new(c, C_SLOT_SEND))
             .ok()?;
         *stage = "core frame obj";
         // Frame của object layer (D2-83) — cap đại diện trong CSpace **server**.

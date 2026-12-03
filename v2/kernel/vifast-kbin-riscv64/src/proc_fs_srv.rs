@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **`KT-422c`** (`D2-271` mục 3, `D2-274` R2/R4, `D2-275` Q5) — rig cap của **`fs_qemu`** (driver
 //! `virtio-blk` + `vifast-fs` **U-mode**) trên ảnh sản phẩm riscv64: cấp **năm** cap hạ tầng
-//! `BootCapLayout` v3 (ô `35..39`) + TCB/SC, **copy** hai endpoint `EP_FS`/`EP_REPLY` của cspace
+//! `BootCapLayout` v3 (ô `35..39`) + TCB/SC, **copy** hai endpoint `fs` (slot 7)/`ep::REPLY` của cspace
 //! gốc vào cnode riêng của tiến trình, rồi để `proc_rt` chạy nó **mỗi vòng** (vòng phục vụ).
 //!
 //! # Đây là **toàn bộ** phần đĩa/FS còn lại của kernel
@@ -24,7 +24,7 @@
 //!
 //! # Vì sao **copy** endpoint thay vì mở endpoint mới
 //!
-//! Shell/procsrv nói cùng giao thức với dịch vụ FS **cũ** (`EP_FS` slot 7, reply `EP_REPLY`
+//! Shell/procsrv nói cùng giao thức với dịch vụ FS **cũ** (`fs` (slot 7) slot 7, reply `ep::REPLY`
 //! slot 4 — bố cục cspace cố định từ `KT-77b`). Endpoint là **object**: copy cap sang cnode của
 //! `fs_qemu` cho nó `NBRecv` đúng object mà shell `NBSend` vào, và `NBSend` reply đúng object mà
 //! shell `NBRecv` — **0 đổi byte** phía shell, **0** dòng logic FS trong kernel.
@@ -45,17 +45,14 @@ use vifast_core::{Machine, ObjId, ObjType, SlotRef};
 use vifast_plat_riscv64::pci::{self, BAR_ASSIGN_BASE};
 use vifast_plat_riscv64::pci::{PciError, VirtioKind};
 
-use crate::proc_abi::{EP_REPLY, SLOT_CSPACE, TCB_SLOT_SELF};
+use crate::proc_abi::ep;
+
+use crate::proc_abi::{SLOT_CSPACE, TCB_SLOT_SELF};
 
 // ---------------------------------------------------------------------------------------------
 // Ô cspace **riêng** của fs_qemu (không thuộc `proc_abi`: app thường không thấy cap nào ở đây)
 // ---------------------------------------------------------------------------------------------
 
-/// Ô `Endpoint` request FS — **copy** của endpoint slot **7** cnode gốc (bố cục `KT-77b`; hằng
-/// còn lại ở **ảnh**: `shell::FS_EP`, không còn `EP_FS` legacy — `EP_NAMES 11→10`).
-pub const FS_EP_REQ: usize = 7;
-/// Ô `Endpoint` reply FS — **copy** của [`EP_REPLY`] (slot 4 cnode gốc).
-pub const FS_EP_REPLY: usize = EP_REPLY;
 /// Ô `SchedContext` của fs_qemu trong cnode riêng.
 pub const FS_SC_SLOT: usize = 30;
 /// Cỡ cnode của fs_qemu: **64 ô** như cnode gốc (đủ `0..42` cho cap boot + ô nháp Retype).
@@ -204,17 +201,14 @@ pub fn build(
         .expect("KT-422c: cap pci_mmio (Frame BAR)");
 
     // 3) **Copy** hai endpoint của cspace gốc (cùng object, khác cspace) — shell giữ nguyên bố
-    //    cục `EP_FS`/`EP_REPLY`; fs_qemu nhận/trả lời trên **đúng** hai object đó.
+    //    cục `fs` (slot 7)/`ep::REPLY`; fs_qemu nhận/trả lời trên **đúng** hai object đó.
+    m.copy(SlotRef::new(root, ep::FS), SlotRef::new(cnode, ep::FS))
+        .expect("KT-422c: copy fs (slot 7) sang cnode fs_qemu");
     m.copy(
-        SlotRef::new(root, FS_EP_REQ),
-        SlotRef::new(cnode, FS_EP_REQ),
+        SlotRef::new(root, ep::REPLY),
+        SlotRef::new(cnode, ep::REPLY),
     )
-    .expect("KT-422c: copy EP_FS sang cnode fs_qemu");
-    m.copy(
-        SlotRef::new(root, EP_REPLY),
-        SlotRef::new(cnode, FS_EP_REPLY),
-    )
-    .expect("KT-422c: copy EP_REPLY sang cnode fs_qemu");
+    .expect("KT-422c: copy ep::REPLY sang cnode fs_qemu");
 
     // 4) TCB + SchedContext của fs_qemu — cùng nguồn byte (`us`) với procsrv/shell/probe.
     let tcb_cap = m
@@ -243,7 +237,7 @@ pub fn build(
     )
     .expect("KT-422c: cspace + ipc buffer fs_qemu");
     m.sched_control_configure(
-        SlotRef::new(root, crate::proc_abi::EP_CTL),
+        SlotRef::new(root, crate::proc_abi::ep::CTL),
         SlotRef::new(cnode, FS_SC_SLOT),
         1_000,
         10_000,

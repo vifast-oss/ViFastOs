@@ -27,8 +27,8 @@ use vifast_user_abi::{
 
 /// Slot CSpace **riêng của client** (kernel dựng lúc spawn).
 const SLOT_SELF: u64 = 0;
-const SLOT_EP_REQ: u64 = 1;
-const SLOT_EP_RESP: u64 = 2;
+const SLOT_REQ: u64 = 1;
+const SLOT_RESP: u64 = 2;
 const SLOT_VSPACE: u64 = 3;
 /// Receive window của client (4 CPTR phân biệt, không dùng cap nào) — header hợp lệ.
 const WINDOW: [u64; MAX_CAPS] = [12, 13, 14, 15];
@@ -69,10 +69,10 @@ const EXIT_LEAK: u64 = 77;
 const EXIT_REALLOC: u64 = 78;
 const EXIT_STALE: u64 = 79;
 
-/// `NBRecv(EP_RESP)` + `Yield` tới khi có message (không chặn cứng — scheduler tuần tự).
+/// `NBRecv(SLOT_RESP)` + `Yield` tới khi có message (không chặn cứng — scheduler tuần tự).
 fn wait_reply() -> [u64; 7] {
     loop {
-        let answer = nb_recv(SLOT_EP_RESP);
+        let answer = nb_recv(SLOT_RESP);
         if answer[0] == ERR_BUSY {
             let _ = yield_now();
             continue;
@@ -83,7 +83,7 @@ fn wait_reply() -> [u64; 7] {
 
 /// Gửi request tới server (label = op, `MR0`/`MR1` tuỳ op).
 fn request(op: u32, len: u8, mrs: [u64; 4]) -> [u64; 7] {
-    let sent = nb_send(SLOT_EP_REQ, info(op, 0, false, len), mrs);
+    let sent = nb_send(SLOT_REQ, info(op, 0, false, len), mrs);
     if sent[0] != 0 {
         exit(EXIT_SEND);
     }
@@ -114,7 +114,7 @@ pub extern "C" fn _start() -> ! {
 
     // 1) Đăng ký với capalloc: message mang cap CNode **của chính mình** (slot 0).
     let _ = set_send_caps(&[SLOT_SELF]);
-    let sent = nb_send(SLOT_EP_REQ, info(OP_ALLOC, 1, false, 0), [0, 0, 0, 0]);
+    let sent = nb_send(SLOT_REQ, info(OP_ALLOC, 1, false, 0), [0, 0, 0, 0]);
     if sent[0] != 0 {
         exit(EXIT_SEND);
     }
@@ -151,7 +151,7 @@ pub extern "C" fn _start() -> ! {
     if grandchild[0] != 0 {
         exit(EXIT_COPY);
     }
-    let sibling = cnode(METHOD_CNODE_COPY, 2, [SLOT_EP_REQ, slot + 3, 0, 0]);
+    let sibling = cnode(METHOD_CNODE_COPY, 2, [SLOT_REQ, slot + 3, 0, 0]);
     if sibling[0] != 0 {
         exit(EXIT_COPY);
     }

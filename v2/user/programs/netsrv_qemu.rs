@@ -47,6 +47,10 @@
 // `unsafe` trong edition 2021 (cùng lý do `pci_probe.rs`/`u1a.rs`). Không có khối `unsafe`/`asm!`
 // nào khác; logic nằm ở crate `vifast-netsrv` (`#![forbid(unsafe_code)]`).
 
+
+#[path = "../../kernel/vifast-plat-common/src/ns_layout.rs"]
+mod ns_layout;
+use ns_layout::ep;
 extern crate alloc;
 extern crate vifast_idl;
 extern crate vifast_net;
@@ -93,10 +97,6 @@ const PCI_ECAM: u16 = 38;
 /// Ô cap `Untyped` Device (leaf BAR) (`BootCapLayout.pci_mmio`).
 const PCI_MMIO: u16 = 39;
 
-/// Ô `Endpoint` request/reply của server trong cnode riêng (image-internal, không phải boot ABI).
-const NET_EP_REQ: u64 = 9;
-/// Ô `Endpoint` reply của server.
-const NET_EP_REPLY: u64 = 15;
 /// Ô nháp `Retype(Frame, 21)` cho BAR, `Retype(Frame, 12)` cho DMA, `Retype(IOSpace)`.
 const SLOT_BAR_FRAME: u64 = 40;
 const SLOT_DMA_FRAME: u64 = 41;
@@ -423,23 +423,29 @@ fn rt_main() {
     //     dựng đúng, không phải gọi `handle` trực tiếp. Client ngoài (`vishell`) thuộc `KT-424b`.
     // Receive window **hợp lệ** trong cspace riêng (4 ô khác nhau, đều có cap): kernel áp header
     // IPC buffer trước mỗi lời gửi/nhận, và một window toàn 0 bị từ chối (`InvalidArgument 5`).
-    set_recv_window([NET_EP_REQ as u64, NET_EP_REPLY, 4, 10]);
+// **`KT-424`** — hai ô endpoint **trong cnode riêng của `netsrv`** (không thuộc bố cục cspace
+// chung `ns_layout`): kernel `proc_netsrv::build` cấp cap vào đúng 9/15, chương trình U-mode
+// nhận cùng số. Đổi bố cục là đổi **cả hai** phía (`proc_netsrv::{NETSRV_SLOT_REQ,NETSRV_SLOT_REPLY}`).
+const NET_SLOT_REQ: u64 = 9;
+const NET_SLOT_REPLY: u64 = 15;
+
+    set_recv_window([NET_SLOT_REQ as u64, NET_SLOT_REPLY, 4, 10]);
     let (open_info, open_mr) = socket::encode_open(PROTO_ICMP, 0);
-    let ipc_send_err = send_msg(NET_EP_REQ, open_info, open_mr);
+    let ipc_send_err = send_msg(NET_SLOT_REQ, open_info, open_mr);
     let mut ipc_recv_err = 0u64;
     let mut turns = 0usize;
     let mut served = 0usize;
     while turns < SERVE_TURNS {
         turns += 1;
-        match recv_msg(NET_EP_REQ) {
+        match recv_msg(NET_SLOT_REQ) {
             Ok((raw, mr)) => {
                 let reply = server.handle(0, info_label(raw), info_length(raw), &mr, None);
                 let (reply_info, reply_mr) = socket::encode_open_reply(reply);
-                if send_msg(NET_EP_REPLY, reply_info, reply_mr) == 0 {
+                if send_msg(NET_SLOT_REPLY, reply_info, reply_mr) == 0 {
                     served += 1;
                 }
                 // Client loopback “nhận” reply ngay (giữ vòng đóng: một request một reply).
-                let _ = recv_msg(NET_EP_REPLY);
+                let _ = recv_msg(NET_SLOT_REPLY);
             }
             Err(code) => {
                 if ipc_recv_err == 0 {

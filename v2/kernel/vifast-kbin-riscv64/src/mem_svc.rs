@@ -6,7 +6,7 @@
 //!
 //! `spec/abi.toml` đóng băng 16 syscall `0..15` và vòng này chỉ được sửa `spec/v1-parity.toml`
 //! (D2-252), nên `free` đi **đúng đường** mà `net_svc`/`FsSvc` đã dùng: shell gửi `NBSend` trên
-//! một `Endpoint`, kernel `nb_recv` request, đo rồi `nb_send` reply về `EP_REPLY` của shell. Đây
+//! một `Endpoint`, kernel `nb_recv` request, đo rồi `nb_send` reply về `ep::REPLY` của shell. Đây
 //! là dịch vụ **của kernel** (`MemSvc`), không phải chương trình U-mode thứ sáu.
 //!
 //! # Số liệu là số **thật** của object layer
@@ -21,7 +21,9 @@
 
 use vifast_core::{Machine, Message, MessageInfo, ObjId, ObjType, SlotRef};
 
-use crate::proc_abi::{EP_MEM, EP_REPLY, MEM_FREE, MEM_REPLY, MEM_REQ, MEM_TOTAL};
+use crate::proc_abi::ep;
+
+use crate::proc_abi::{MEM_FREE, MEM_REPLY, MEM_REQ, MEM_TOTAL};
 
 /// Dịch vụ bộ nhớ của kernel: endpoint request + endpoint reply của shell.
 pub struct MemSvc {
@@ -41,17 +43,17 @@ fn msg(label: u64, words: &[u64]) -> Message {
     Message::new(info, words).expect("KT-345b: Message mem")
 }
 
-/// Dựng `Endpoint EP_MEM` (ô 21) và dịch vụ. `tcb_k` = TCB kernel nhận request / gửi reply,
+/// Dựng `Endpoint ep::MEM` (ô 21) và dịch vụ. `tcb_k` = TCB kernel nhận request / gửi reply,
 /// `root` = CNode gốc của ảnh sản phẩm (kernel và shell dùng chung).
 pub fn build(m: &mut Machine, root: ObjId, us: SlotRef, tcb_k: ObjId) -> MemRig {
     let cap = m
         .retype(us, ObjType::Endpoint, 0, 0)
-        .expect("KT-345b: retype EP_MEM");
-    m.put_cap(root, EP_MEM, cap).expect("KT-345b: put EP_MEM");
+        .expect("KT-345b: retype ep::MEM");
+    m.put_cap(root, ep::MEM, cap).expect("KT-345b: put ep::MEM");
     MemRig {
         svc: MemSvc {
-            ep: SlotRef::new(root, EP_MEM),
-            reply: SlotRef::new(root, EP_REPLY),
+            ep: SlotRef::new(root, ep::MEM),
+            reply: SlotRef::new(root, ep::REPLY),
             tcb_k,
         },
     }

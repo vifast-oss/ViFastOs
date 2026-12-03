@@ -48,9 +48,9 @@ pub const FLAGS_RWU: u64 = 1 | 2 | 8;
 /// CSpace pager — 32 slot (slot 0 = cap **CNode** của chính pager, không phải TCB).
 pub const P_SELF: u64 = 0;
 /// Endpoint nhận `fault`/`stop` từ kernel.
-pub const P_EP_FAULT: u64 = 1;
+pub const P_SLOT_FAULT: u64 = 1;
 /// Endpoint gửi `ready`/`served`/`finish` về kernel.
-pub const P_EP_REPLY: u64 = 2;
+pub const P_SLOT_REPLY: u64 = 2;
 /// Cap VSpace của client A (pager map hộ).
 pub const P_VS_A: u64 = 3;
 /// Cap VSpace của client B.

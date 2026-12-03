@@ -42,8 +42,8 @@ use vifast_user_abi::{
 };
 
 /// Ô CSpace **của server** (kernel dựng lúc spawn — xem `ktest_ring.rs`).
-const S_EP_SEND: u64 = 1;
-const S_EP_RECV: u64 = 2;
+const S_SLOT_SEND: u64 = 1;
+const S_SLOT_RECV: u64 = 2;
 const S_VSPACE: u64 = 3;
 const S_FRAME: u64 = 5;
 
@@ -122,7 +122,7 @@ fn step(ring: &Ring<Shm>) {
     ring.set_stat(Stat::ServerSteps, count);
     let mut handled = 0;
     while handled < 4 {
-        let answer = nb_recv(S_EP_RECV);
+        let answer = nb_recv(S_SLOT_RECV);
         if answer[0] != 0 {
             break;
         }
@@ -145,7 +145,7 @@ fn step(ring: &Ring<Shm>) {
                 ring.add_stat(Stat::SyncMsgs, 1);
                 labels_add(ring, METHOD_SYNC);
                 let (reply_info, reply_mr) = encode_sync_reply(0);
-                let _ = nb_send(S_EP_SEND, reply_info, reply_mr);
+                let _ = nb_send(S_SLOT_SEND, reply_info, reply_mr);
                 if ATTACHED.load(Ordering::Relaxed) == 1
                     && count < TOTAL
                     && SENT.load(Ordering::Relaxed) < TOTAL
@@ -160,7 +160,7 @@ fn step(ring: &Ring<Shm>) {
                 got: _got,
             }) => {
                 let (reply_info, reply_mr) = encode_finish_reply(0);
-                let _ = nb_send(S_EP_SEND, reply_info, reply_mr);
+                let _ = nb_send(S_SLOT_SEND, reply_info, reply_mr);
                 labels_add(ring, METHOD_FINISH);
                 ring.set_stat(Stat::Wrap, ring.stats().head / u64::from(SLOTS));
                 ring.set_stat(Stat::ServerDone, 1);
@@ -206,7 +206,7 @@ pub extern "C" fn _start() -> ! {
     if set_send_caps(&[S_FRAME]) != 1 {
         exit(62)
     }
-    if nb_send(S_EP_SEND, attach_info, attach_mr)[0] != 0 {
+    if nb_send(S_SLOT_SEND, attach_info, attach_mr)[0] != 0 {
         exit(63)
     }
     // 3) vòng scheduler: mỗi lượt một bước rồi `Yield`.

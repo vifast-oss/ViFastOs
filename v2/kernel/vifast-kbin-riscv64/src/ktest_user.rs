@@ -877,7 +877,7 @@ fn kernel_sys_taps(rig: &SysRig, fails: &mut usize) -> bool {
         make_running_locked(m);
         // **KT-401** — message `NBSend` **đã trả `Ok`** không bị gỡ khi sender đổi trạng thái
         // (ngữ nghĩa `keep_committed` mở cho **mọi** đường từ KT-401) ⇒ TAP 7/8 có thể để lại
-        // message **đã cam kết** trên `EP_SVC`. TAP 9 kiểm vòng `Call→Recv→Reply` nên phải
+        // message **đã cam kết** trên `svc`. TAP 9 kiểm vòng `Call→Recv→Reply` nên phải
         // **dọn hàng** trước: nếu không, `Recv` của t1 sẽ `pop` message cũ thay vì đăng ký
         // waiter (đúng lỗi đã đo ở `JOURNAL/kt342b-user.md` §2.3). `drained9` là bằng chứng.
         make_running(m, rig.t1);

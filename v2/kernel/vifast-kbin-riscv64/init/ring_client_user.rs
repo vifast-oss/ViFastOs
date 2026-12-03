@@ -37,8 +37,8 @@ use vifast_user_abi::{
 };
 
 /// Ô CSpace **của client** (kernel dựng lúc spawn — xem `ktest_ring.rs`).
-const C_EP_RECV: u64 = 1;
-const C_EP_SEND: u64 = 2;
+const C_SLOT_RECV: u64 = 1;
+const C_SLOT_SEND: u64 = 2;
 const C_VSPACE: u64 = 3;
 /// Ô đầu receive window — nơi kernel cài cap Frame nhận từ server.
 const C_RECV: u64 = 4;
@@ -59,7 +59,7 @@ static ORDER: AtomicU64 = AtomicU64::new(1);
 
 /// Nhận `attach`: cap Frame + hình học, map, kiểm rỗng, trả lời. `false` nếu chưa có message.
 fn poll_attach(ring: &Ring<Shm>) -> bool {
-    let answer = nb_recv(C_EP_RECV);
+    let answer = nb_recv(C_SLOT_RECV);
     if answer[0] != 0 {
         return false;
     }
@@ -114,7 +114,7 @@ fn poll_attach(ring: &Ring<Shm>) -> bool {
     ring.set_stat(Stat::EmptyCodeLast, u64::from(last_code));
     ring.set_stat(Stat::EmptyTail, ring.stats().tail);
     let (reply_info, reply_mr) = encode_attach_reply(0);
-    if nb_send(C_EP_SEND, reply_info, reply_mr)[0] != 0 {
+    if nb_send(C_SLOT_SEND, reply_info, reply_mr)[0] != 0 {
         exit(74)
     }
     ATTACHED.store(1, Ordering::Relaxed);
@@ -167,7 +167,7 @@ fn poll_replies(ring: &Ring<Shm>) -> bool {
     let mut done = false;
     let mut handled = 0;
     while handled < 4 {
-        let answer = nb_recv(C_EP_RECV);
+        let answer = nb_recv(C_SLOT_RECV);
         if answer[0] != 0 {
             break;
         }
@@ -219,11 +219,11 @@ fn step(ring: &Ring<Shm>) {
             let phase = PHASE.load(Ordering::Relaxed);
             PHASE.store(phase + 1, Ordering::Relaxed);
             let (sync_info, sync_mr) = encode_sync(phase as u32, got);
-            let _ = nb_send(C_EP_SEND, sync_info, sync_mr);
+            let _ = nb_send(C_SLOT_SEND, sync_info, sync_mr);
         } else {
             ring.set_stat(Stat::FinishMsgs, 1);
             let (finish_info, finish_mr) = encode_finish(0, TOTAL, got);
-            if nb_send(C_EP_SEND, finish_info, finish_mr)[0] != 0 {
+            if nb_send(C_SLOT_SEND, finish_info, finish_mr)[0] != 0 {
                 exit(75)
             }
             FINISH_SENT.store(1, Ordering::Relaxed);
