@@ -3,6 +3,33 @@
 Người ghi: **Agent 2** dòng OS (Agent 0 đồng bộ bảng phán quyết khi ban hành `D2-*`). Mỗi mục: task, lý do, chặn bởi ai/cái gì, cần gì để mở.
 Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi nhánh**, không thử lần ba.
 
+> **Cập nhật 2026-12-04 06:15 JST / 2026-12-03 21:15 UTC — CHẶNG 3 ĐÓNG (cutover #1/#2/#3 + `KT-424`): 6 đề xuất cần Agent 0 phán quyết**
+> 1. **`D2-278` (kiến trúc, đã đo)**: `exec(path)`/`Tcb.Exec` **giữ CSpace của shell** ⇒ 5 ô `BootCapLayout 35..39`
+>    = `InvalidCapability` (đo: `missing=5`, fail-closed `exit=94`). Vì vậy driver U-mode cần **rig kernel cấp cap lúc boot**
+>    (`proc_net/fs_srv/nvme/rng/input/gpu` — mỗi rig ≤ 165 dòng, chỉ cấp cap + policy, **0 dòng logic driver**).
+>    Đề nghị định nghĩa: *"0 dòng `v2/kernel/`"* áp cho **logic driver**; rig cấp cap là **chính sách nền tảng**, có tên + test.
+>    (`KT-423g`/`423h` đã đi theo hướng này sau khi đo được chặn cứng.)
+> 2. **`D2-279` (sunset `EP_*`)**: đã xoá **toàn bộ** 12 hằng `EP_*` + bản sao U-mode/a64/x64 ⇒ **0 token `EP_`**.
+>    Thay bằng **bảng tên có biên** `v2/kernel/vifast-plat-common/src/ns_layout.rs` (14 dòng, `const fn lookup/must`,
+>    tên sai = lỗi biên dịch) + `ns.register` runtime cho dịch vụ (`blk`, `rng`, `net`, `fs`). Đề nghị chốt hướng này
+>    thay vì chờ tiến trình `namesrv` độc lập (xem mục 3).
+> 3. **`KT-425` (đề xuất, 2,5 h)**: `namesrv` thành **tiến trình độc lập** (`ns.vidl` server thật, cấp `MAX_PROCS`)
+>    để bỏ `NameTable` bounded trong `fssrv`/`nvmesrv`; hiện đã đối chiếu chéo ngữ nghĩa với `vifast-namesrv`.
+> 4. **`KT-426` (đề xuất, 1,5 h)**: dọn **51 hàm `pub` 0-caller** trong `plat-*` (audit `KT-424` đo được; toàn bộ là API
+>    chẩn đoán `pub`, **không xoá** trong `KT-424` vì không có T2 chứng minh).
+> 5. **`KT-427` (đề xuất, 2 h)**: viết **mutant cho crate U-mode** (`fssrv`/`netsrv`/`nvmesrv`) thay 2 mutant đã xoá
+>    (`mut-df-round-up` vá `proc_fs.rs` đã xoá, `mut-net-one-caller` vá `build.rs` net đã xoá) ⇒ khôi phục độ phủ
+>    `mutants` cho đường đã ra U-mode (hiện 39/39 KILLED nhưng **không còn** phủ `df`/`net-one-caller`).
+> 6. **`KT-428` (đề xuất, 2,5 h)**: `u1b-std` mới có `pal_public` + demo; cần `fs.vidl` client + **thread spawn cap** +
+>    clock/alloc dưới `u1b` thật trên QEMU.
+>
+> **Bằng chứng chốt Chặng 3** (đo, không viết tay): `check-api-boundary --ratchet` = `dep_edges=0 driver_files=0
+> kernel_service_files=2 stale=0`; `grep -rn "vifast-virtio" v2/kernel/*/Cargo.toml` = 0; `grep -c "[limits.plat]"
+> spec/kernel.toml` = 0; `core_foreign|static mut MACHINE|aobj::machine()` = 5 dòng (4 khai báo + 1 doc, toàn bộ
+> `core_bridge.rs`); `cargo metadata --no-deps` (v2/user) OK; `grep -rn "EP_"` = 0; `mutants --all` **39/39 KILLED,
+> 0 survived, 0 stale**; `l1-tier --tier medium` **PASS 40.000 seed / 178 s**; `bench-bkl` **PASS**; T2 **83/83**;
+> Miri đang chạy. Báo cáo đầy đủ: `reports/KT-424-nghiem-thu-chang3.md`.
+
 > **Cập nhật 2026-12-02 14:30 JST / 05:30 UTC (`D2-275`) — ĐÓNG DỨT ĐIỂM 100 % `REVIEW W8i` (`a0f4e18` F1..F5) & `RECON W9` (`8e3d25b` Q1..Q5 + BẮT LỖI SOUNDNESS `DmaRegion`) — 0 CHỜ DUYỆT TỚI TẬN CUỐI `KT-424`!**
 > - **1. Chứng nhận T2 & trạng thái trung thực (`AGENTS.md` §6.1)**: chốt vô điều kiện **`DONE`** 4 task (`KT-420c`, `KT-419e`, `KT-419c`, `KT-419b` — T2 `84/84` + `L1-full 400k` `1234 s` + `mutants 38/38 KILLED` + `Machine = 181.424 B`); **giữ `KT-419f` & `KT-419d` = `READY`** chờ **T2 gộp `15:00–19:00 JST`** (cùng `KT-420e` + vá F3 + `JOURNAL/kt419d-*` + fingerprint §6.3); **duyệt Lead thêm Miri `vifast-core --lib io419b` vào `v2/bin/lib/steps_nightly.sh` (`D2-253`)**.
 > - **2. Phán quyết `REVIEW W8i` (`a0f4e18` F1..F5) ⇒ `KT-419g` (`2,5 h`, `0 spec/`, `PRE-APPROVED`, chạy `19:00 JST ∥ KT-420g`)**:
