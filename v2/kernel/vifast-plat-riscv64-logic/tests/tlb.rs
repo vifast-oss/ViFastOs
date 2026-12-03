@@ -63,7 +63,9 @@ fn cap_asid_khong_trung_trong_cung_the_he() {
 fn can_asid_tang_the_he_va_bao_rollover() {
     let pool = AsidAllocator::new();
     for _ in 0..ASID_COUNT {
-        let _ = pool.allocate();
+        // **`KT-423b`** (teeth) — cấp đủ 256 ASID rồi mới thử rollover; khẳng định **không** rollover
+        // trong 256 lần đầu (nếu rollover sớm, phép đo dưới sẽ xanh giả).
+        assert!(!pool.allocate().rollover, "rollover sớm trong 256 ASID đầu");
     }
     // Cạn ⇒ thế hệ +1, nạp lại đủ 256, báo `rollover` để người gọi phát **một** flush toàn bộ.
     let lease = pool.allocate();
@@ -112,7 +114,8 @@ fn free_sai_the_he_bi_tu_choi() {
     let pool = AsidAllocator::new();
     let old = pool.allocate();
     for _ in 0..(ASID_COUNT - 1) {
-        let _ = pool.allocate();
+        // Cấp tới sát trần: chưa được rollover (rollover chỉ xảy ra ở lần cấp vượt 256).
+        assert!(!pool.allocate().rollover, "rollover trước khi cạn ASID");
     }
     let rollover = pool.allocate();
     assert!(rollover.rollover);

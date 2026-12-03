@@ -12,7 +12,6 @@
 # *Ghi chú cho Lead lúc merge*: khi thêm `"nvmesrv"` vào `members` của `v2/user/Cargo.toml`, **xoá**
 # dòng `[workspace]` bên dưới (một package chỉ thuộc **một** workspace; cargo báo lỗi nếu một
 # member tự khai workspace riêng). Đó là thao tác **1 dòng** trong tệp **duy nhất** này.
-[workspace]
 
 [package]
 name = "vifast-nvmesrv"
