@@ -1072,7 +1072,14 @@ def run_stub_selftest(args):
 # khỏi cây) chỉ in cảnh báo, không đỏ. Baseline thiếu/hỏng ⇒ **ĐỎ fail-closed** (không đoán).
 
 RATCHET_REL = "v2/test/baseline/b1.1-ratchet.toml"
-RATCHET_KEYS = ("targets", "sources", "driver_patterns", "dep_edges", "driver_files")
+RATCHET_KEYS = (
+    "targets",
+    "sources",
+    "driver_patterns",
+    "dep_edges",
+    "driver_files",
+    "kernel_service_files",
+)
 
 
 class RatchetError(Exception):
@@ -1174,7 +1181,14 @@ def load_ratchet(root):
     for key in RATCHET_KEYS:
         if not isinstance(data.get(key), list):
             raise RatchetError("B1.1-BASELINE thiếu mảng `%s`" % key)
-    for key in ("targets", "sources", "driver_patterns", "dep_edges", "driver_files"):
+    for key in (
+        "targets",
+        "sources",
+        "driver_patterns",
+        "dep_edges",
+        "driver_files",
+        "kernel_service_files",
+    ):
         if not all(isinstance(v, str) for v in data[key]):
             raise RatchetError("B1.1-BASELINE `%s` phải là mảng chuỗi" % key)
     return data
@@ -1186,25 +1200,37 @@ def check_ratchet(root, verbose=False):
     frozen_edges = set(data["dep_edges"])
     found_edges = scan_dep_edges(root, data)
     frozen_files = set(data["driver_files"])
+    frozen_services = set(data["kernel_service_files"])
     found_files = scan_driver_files(root, data)
 
     problems = []
     for edge in sorted(found_edges - frozen_edges):
         problems.append("B1.1-DEP %s" % edge)
-    for path in sorted(found_files - frozen_files):
+    # `KT-423f` (`D2-271` Q3) — tệp khớp mẫu driver nhưng **là dịch vụ kernel** (`*_svc.rs`) được
+    # khai riêng trong `kernel_service_files`; đích cuối `driver_files=0, kernel_service_files=2`.
+    # Tệp nằm ở **cả hai** danh sách ⇒ ĐỎ (không đoán ý; một nguồn sự thật cho mỗi tệp).
+    both = frozen_files & frozen_services
+    for path in sorted(found_files - frozen_files - frozen_services):
         problems.append("B1.1-DRIVER %s" % path)
+    for path in sorted(both):
+        problems.append("B1.1-DOUBLE %s (nằm ở cả driver_files và kernel_service_files)" % path)
     stale = ["dep %s" % e for e in sorted(frozen_edges - found_edges)]
     stale += ["file %s" % f for f in sorted(frozen_files - found_files)]
+    stale += ["service %s" % f for f in sorted(frozen_services - found_files)]
 
     print(
-        "# B1.1 ratchet: dep_edges=%d (đóng băng %d, mới %d) driver_files=%d (đóng băng %d, mới %d) stale=%d"
+        "# B1.1 ratchet: dep_edges=%d (đóng băng %d, mới %d) driver_files=%d (đóng băng %d, mới %d) "
+        "kernel_service_files=%d (đóng băng %d, mới %d) stale=%d"
         % (
             len(found_edges),
             len(frozen_edges),
             len(found_edges - frozen_edges),
-            len(found_files),
+            len(found_files - frozen_services),
             len(frozen_files),
-            len(found_files - frozen_files),
+            len(found_files - frozen_files - frozen_services),
+            len(frozen_services),
+            len(frozen_services),
+            len(frozen_services - found_files),
             len(stale),
         )
     )
@@ -1261,16 +1287,18 @@ def _mini_manifest(crate, deps):
     return body
 
 
-def _mini_baseline(edges, files):
+def _mini_baseline(edges, files, services=()):
     out = MINI_BASELINE_HEAD + "\ndep_edges = [\n"
     out += "".join('    "%s",\n' % e for e in edges)
     out += "]\n\ndriver_files = [\n"
     out += "".join('    "%s",\n' % f for f in files)
+    out += "]\n\nkernel_service_files = [\n"
+    out += "".join('    "%s",\n' % f for f in services)
     out += "]\n"
     return out
 
 
-def _mini_tree(base, edges, files):
+def _mini_tree(base, edges, files, services=()):
     """Dựng `v2/kernel/{crate}/Cargo.toml` + tệp driver + baseline mini."""
     kernel = os.path.join(base, "v2", "kernel")
     crates = {}
@@ -1284,11 +1312,11 @@ def _mini_tree(base, edges, files):
             os.path.join(kernel, crate, "Cargo.toml"),
             _mini_manifest(crate, sorted(deps)),
         )
-    for rel in files:
+    for rel in list(files) + list(services):
         _mini_write(os.path.join(base, rel), "// SPDX-License-Identifier: MIT OR Apache-2.0\n")
     _mini_write(
         os.path.join(base, RATCHET_REL),
-        _mini_baseline(sorted(edges), sorted(files)),
+        _mini_baseline(sorted(edges), sorted(files), sorted(services)),
     )
 
 
@@ -1296,15 +1324,23 @@ def _mini_run(base, verbose=False):
     data = load_ratchet(base)
     frozen_edges = set(data["dep_edges"])
     frozen_files = set(data["driver_files"])
+    frozen_services = set(data["kernel_service_files"])
     found_edges = scan_dep_edges(base, data)
     found_files = scan_driver_files(base, data)
     problems = ["B1.1-DEP %s" % e for e in sorted(found_edges - frozen_edges)]
-    problems += ["B1.1-DRIVER %s" % f for f in sorted(found_files - frozen_files)]
-    return problems, len(frozen_edges - found_edges) + len(frozen_files - found_files)
+    problems += [
+        "B1.1-DRIVER %s" % f for f in sorted(found_files - frozen_files - frozen_services)
+    ]
+    problems += ["B1.1-DOUBLE %s" % f for f in sorted(frozen_files & frozen_services)]
+    return problems, (
+        len(frozen_edges - found_edges)
+        + len(frozen_files - found_files)
+        + len(frozen_services - found_files)
+    )
 
 
 def run_ratchet_selftest(args):
-    """5 ca: dương XANH, 3 ca âm ĐỎ-đúng-mã, ca "giảm" vẫn XANH. Exit 0 ⇔ đúng hết."""
+    """7 ca: dương XANH (gồm dịch vụ kernel), 4 ca âm ĐỎ-đúng-mã, ca "giảm" vẫn XANH. Exit 0 ⇔ đúng hết."""
     base0 = tempfile.mkdtemp(prefix="kt403-b1.1-", dir="/tmp")
     total = 0
     fail = 0
@@ -1352,6 +1388,25 @@ def run_ratchet_selftest(args):
         ["v2/kernel/vifast-plat-riscv64/src/virtio_net.rs"],
     )
     run_case("ok", "cây hợp lệ (baseline khớp) ⇒ XANH", False, [])
+
+    # (1b) **`KT-423f`** — tệp khớp mẫu `*_svc` khai là **dịch vụ kernel**: XANH (không phải
+    # "driver mới"), và `driver_files` có thể rỗng. Đích cuối `D2-271`.
+    _mini_tree(
+        os.path.join(base0, "svc"),
+        [],
+        [],
+        ["v2/kernel/vifast-kbin-riscv64/src/loop_svc.rs"],
+    )
+    run_case("svc", "tệp `loop_svc.rs` khai ở kernel_service_files ⇒ XANH", False, [])
+
+    # (1c) CA ÂM — cùng một tệp khai ở **cả hai** danh sách: ĐỎ `B1.1-DOUBLE` (mỗi tệp một nguồn).
+    _mini_tree(
+        os.path.join(base0, "double"),
+        [],
+        ["v2/kernel/vifast-kbin-riscv64/src/loop_svc.rs"],
+        ["v2/kernel/vifast-kbin-riscv64/src/loop_svc.rs"],
+    )
+    run_case("double", "cùng tệp ở cả driver_files và kernel_service_files ⇒ ĐỎ B1.1-DOUBLE", True, ["B1.1-DOUBLE"])
 
     # (2) CA ÂM — thêm dependency mới net/fs/vfs vào `plat-*`: ĐỎ `B1.1-DEP`.
     _mini_tree(

@@ -23,6 +23,13 @@ driver_patterns = ["virtio_*", "*tcp*", "*_svc"]
 dep_edges = [
 ]
 
+# **`KT-423f`** (`D2-271` Q3) — tệp khớp mẫu `*_svc` nhưng **là dịch vụ kernel** (không phải
+# driver) khai ở đây; đích cuối `driver_files=0, kernel_service_files=2`. Lead thêm khoá rỗng
+# trước khi mở `KT-423f`; lúc merge `KT-423f` chuyển `loop_svc.rs`/`mem_svc.rs` từ
+# `driver_files` sang đây (ratchet chỉ được GIẢM).
+kernel_service_files = [
+]
+
 driver_files = [
     "v2/kernel/vifast-kbin-riscv64/src/loop_svc.rs",
     "v2/kernel/vifast-kbin-riscv64/src/mem_svc.rs",
