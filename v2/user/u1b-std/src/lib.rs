@@ -13,7 +13,7 @@
 //! |---|---|---|
 //! | [`stdout`] | [`Stdout`] + [`Console`] + macro `println_u1b!` | syscall `DebugPutStr` (12) của [`vifast_user_abi::put`] |
 //! | [`clock`] | [`ClockRead`], [`Instant`], [`Duration`] | syscall `ClockRead` (11) — "vDSO" hiện là syscall, **không** trang thời gian |
-//! | [`alloc`] | [`Heap`] trên [`PageSource`], [`FrameArenaPages`] | [`vifast_user_abi::page`] + `vifast_alloc::FrameArena` |
+//! | [`alloc`] | [`Heap`] trên [`PageSource`], [`FrameArenaPages`] | bản PAL-local của `vifast_user_abi::page` (xem `src/page.rs`) + `vifast_alloc::FrameArena` |
 //! | [`fs`] | [`Fs`] client **`fs.vidl`** (10 method) | stub `vifast_idl::fs` + IPC `Call` (0 syscall mới) |
 //! | [`thread`] | [`Mutex`] trên `WaitAddr`/`WakeAddr`, [`KernelThreads`] (`Tcb.Configure`/`Resume`/`ReadState`), [`Coop`] | syscall 9/10 + invocation `Tcb.*` (`spec/abi.toml`) |
 //!
@@ -52,10 +52,15 @@
 //! sys::pal::vifast
 //!   ├── stdout  Stdout<Sink> (Console = DebugPutStr) + println_u1b!
 //!   ├── clock   ClockRead → Instant/Duration (ns)
-//!   ├── alloc   Heap<S: PageSource> + FrameArenaPages (vifast-alloc)
+//!   ├── alloc   Heap<S: PageSource> + FrameArenaPages (vifast-alloc); page.rs = bản sao PAL-local
 //!   ├── fs      Fs<Ipc> — fs.vidl 10 method qua stub sinh tự động
 //!   └── thread  Mutex (WaitAddr) + KernelThreads (Tcb.*) + Coop
 //! ```
+
+// `page` là **bản PAL-local** (không phải module gated của `vifast-urt`) — xem `src/page.rs`
+// đầu tệp: `vifast_user_abi::page` chỉ tồn tại khi ảnh biên dịch với `--cfg rt_alloc`, còn
+// crate này phải build/test được làm **dependency** của workspace host (không có cfg đó).
+mod page;
 
 pub mod alloc;
 pub mod clock;
