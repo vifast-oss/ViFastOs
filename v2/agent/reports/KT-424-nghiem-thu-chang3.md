@@ -1,4 +1,4 @@
-# Nghiệm thu chốt Đại tu (Chặng 3) — `KT-424`
+# Nghiệm thu chốt Đại tu (Chặng cuối) — `KT-424`
 
 Trạng thái: code + bằng chứng đo đã đủ; chờ lượt T2 cuối trên ứng viên đã commit rồi mới gọi `DONE`.
 Mọi số đo nằm trong khối `scope=` bên dưới (trích nguyên văn từ log trong `JOURNAL/kt424-2026-12-04/`);
@@ -58,7 +58,8 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 ```
 
 Tất cả đều có ca âm: vắng thiết bị ⇒ không có dòng evidence của dịch vụ đó; `Attach`/`MapIo` ⇒
-`NotSupported 18`; LBA ngoài dung lượng hoặc quá MDTS ⇒ lỗi có tên; thiếu kịch bản `vishell` ⇒ mã thoát fail-closed.
+`NotSupported` (mã ABI `NotSupported`, xem khối log dưới); LBA ngoài dung lượng hoặc quá MDTS ⇒ lỗi có tên;
+thiếu kịch bản `vishell` ⇒ mã thoát fail-closed.
 
 ## Lượt nặng
 

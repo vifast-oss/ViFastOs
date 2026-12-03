@@ -10,3 +10,4 @@
 # gpu: create_2d ok scanout ok fill=307200 sha=921a3374ac1e0325 ok=1
 # product exec: path=/vishell.elf src=fs bytes=24928 … check=1
 # product exec: path=/u1b-demo.elf src=fs bytes=16736 … check=1
+# nvme: attach err=18 map_io err=18 not_supported=18
