@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# **`KT-423b`** (`D2-271`/`D2-274`/`D2-275` R2, W9b-1) — `vifast-nvmesrv`: **lõi giao thức NVMe +
+# MSI-X thuần** trong User Space (`no_std`, `#![forbid(unsafe_code)]`).
+#
+# # Vì sao có `[workspace]` rỗng ở đây
+#
+# `D2-271` §2 Q4: crate U-mode dựng **song song** trong `v2/user/<srv>/` **không** đụng
+# `v2/user/Cargo.{toml,lock}` (Lead đăng ký `members` + lock lúc merge, tránh xung đột 3 chiều).
+# Khai một workspace **riêng** để `cargo test --manifest-path v2/user/nvmesrv/Cargo.toml` chạy độc
+# lập **trước** khi merge.
+#
+# *Ghi chú cho Lead lúc merge*: khi thêm `"nvmesrv"` vào `members` của `v2/user/Cargo.toml`, **xoá**
+# dòng `[workspace]` bên dưới (một package chỉ thuộc **một** workspace; cargo báo lỗi nếu một
+# member tự khai workspace riêng). Đó là thao tác **1 dòng** trong tệp **duy nhất** này.
+[workspace]
+
+[package]
+name = "vifast-nvmesrv"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.100.0"
+license = "MIT OR Apache-2.0"
+description = "KT-423b: lõi giao thức NVMe + MSI-X U-mode (proto/msix/dev) — no_std, forbid(unsafe_code)"
+
+[lib]
+path = "src/lib.rs"
+# Doc của crate là sơ đồ/bảng `text` (một số ví dụ cần `--cfg rt_alloc` + thiết bị thật) — tắt
+# doctest thay vì để `cargo test` host đỏ vì môi trường (cùng khuôn `vifast-blksrv`).
+doctest = false
+
+# `mmio`   — adapter `Regs` trên `MmioRegion` của shim (`vifast-urt`, `D2-269` Q1). Cần
+#            `RUSTFLAGS=--cfg rt_alloc` (module `mmio` của shim chỉ biên dịch khi `any(test,
+#            rt_alloc)` — đúng cờ mà `build.rs` của ảnh truyền). Mặc định **tắt** để
+#            `cargo test`/clippy host chạy được **không** cần cờ (bài học `KT-420e`).
+# `probe`  — bật `[[bin]] nvmesrv`: chương trình U-mode probe PCI class `01:08:02` + BAR0 (bằng
+#            chứng `# nvme: …`). Đi kèm `mmio` (cần `MmioRegion`).
+# `elf`    — bật `[[bin]] elf-probe`: ELF tối thiểu cho `objdump-no-privileged.sh` (`D2-101`).
+[features]
+default = []
+mmio = ["vifast-pcidrv/mmio"]
+probe = ["mmio"]
+elf = []
+
+[[bin]]
+name = "nvmesrv"
+path = "programs/nvmesrv.rs"
+required-features = ["probe"]
+
+[[bin]]
+name = "elf-probe"
+path = "src/bin/elf-probe.rs"
+required-features = ["elf"]
+
+[dependencies]
+# Mã lỗi ABI (`spec/abi.toml [error]`, `D2-11`: driver **không** chép số tay).
+vifast-abi = { path = "../../lib/vifast-abi" }
+# PCI trong U-mode: `BootCaps`, `Ecam`, `claim`/`attach`, `Match::NVME` (`KT-420e`). Feature `mmio`
+# bật **ở crate này** (không phải mặc định) — xem `[features]`.
+vifast-pcidrv = { path = "../pcidrv" }
+# Shim ABI U-mode (`MmioRegion`/`call`) — `[lib] name = "vifast_user_abi"`.
+vifast-urt = { path = "../runtime" }
+# Runtime chương trình U-mode (`entry`, `println!`, `BumpAlloc`) — chỉ bin/program dùng, lib không.
+vifast-rt = { path = "../rt" }
+# `DmaPool`/`DmaBuf` **thuần** (`vifast-virtio`, một nguồn với kernel — `D2-110A`) + hằng PCI.
+vifast-virtio = { path = "../../lib/vifast-virtio" }
+
+# **Không** khai `[profile.*]` ở đây: crate này là **workspace riêng** khi test độc lập, nhưng
+# lúc merge nó thành member của `v2/user/Cargo.toml` — profile của member bị cargo **bỏ qua** kèm
+# cảnh báo. Workspace đích đã đặt đúng `panic = "abort"`, `opt-level = 1`, `debug = 0` (cùng cờ
+# mà 3 `build.rs` truyền cho ảnh U-mode), nên bản merge dùng đúng cấu hình ảnh.
+#
+# Build ELF **độc lập** (trước merge) reproduces đúng cờ đó bằng biến môi trường:
+#   CARGO_PROFILE_DEV_PANIC=abort CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_DEV_DEBUG=0 \
+#     RUSTFLAGS="--cfg rt_alloc" cargo build --target riscv64gc-unknown-none-elf --features elf
+
+# `rt_alloc` là `--cfg` do ảnh truyền (`RUSTFLAGS`), không phải feature: khai để `clippy -D
+# warnings` không báo `unexpected_cfgs` (cùng khuôn `v2/user/pcidrv/Cargo.toml`).
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(rt_alloc)", "cfg(test)"] }
+
+[lints.cargo]
+unused_dependencies = "allow"
