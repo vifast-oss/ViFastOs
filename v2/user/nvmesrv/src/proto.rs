@@ -494,7 +494,14 @@ pub const fn check_identify_cns(cns: u8) -> Result<(), ProtoError> {
 /// `NSID` có hợp lệ cho `Identify` với `cns` đó?
 ///
 /// Controller: `NSID` bị bỏ qua (`0` hoặc bất kỳ). Namespace: cần `>= 1` và khác
-/// `0xFFFF_FFFF` (giá trị "broadcast", không có namespace đơn). Danh sách: `>= 1`.
+/// `0xFFFF_FFFF` (giá trị "broadcast", không có namespace đơn).
+///
+/// **Danh sách namespace (`CNS = 02h`)**: `NSID` là **mốc bắt đầu** — danh sách chỉ chứa các
+/// namespace có ID **lớn hơn** `NSID` (NVM Express 2.0 §5.15.4; QEMU
+/// `nvme_identify_nslist`: `if (ns->params.nsid <= min_nsid) continue;`). Vì vậy **`0` hợp lệ**
+/// và là giá trị driver phải gửi khi quét lần đầu: gửi `1` sẽ **bỏ sót** namespace `1` (QEMU
+/// trả danh sách rỗng — đo `KT-423g-b`). `0xFFFF_FFFE`/`0xFFFF_FFFF` bị từ chối (spec: hai giá
+/// trị đó không phải NSID hợp lệ cho danh sách).
 pub const fn check_identify_nsid(cns: u8, nsid: u32) -> Result<(), ProtoError> {
     match cns {
         cns::CONTROLLER => Ok(()),
@@ -506,7 +513,7 @@ pub const fn check_identify_nsid(cns: u8, nsid: u32) -> Result<(), ProtoError> {
             }
         }
         cns::NAMESPACE_LIST => {
-            if nsid == 0 {
+            if nsid >= u32::MAX - 1 {
                 Err(ProtoError::IdentifyNsid)
             } else {
                 Ok(())
@@ -1045,15 +1052,34 @@ pub struct Completion {
     pub result: u32,
     /// `DW2` — `SQHD[15:0] | SQID[31:16]`.
     pub sq: u32,
-    /// `DW3` ở **dạng nội bộ** của driver: `CID[15:0] | P[16] | SF[31:17]`.
+    /// `DW3` — **đúng như trên dây**: `CID[15:0] | P[16] | SF[31:17]` (NVMe Base Spec 2.0
+    /// Figure 93: `DW3[15:0] = CID`, `DW3[16] = P`, `DW3[31:17] = SF`). Dạng **nội bộ** của
+    /// driver vì thế **chính là** dạng dây; không có bước chuyển đổi nào.
     ///
-    /// **`KT-423g` (đo trên QEMU `-device nvme`)** — dạng **trên dây** của NVMe **khác hẳn**:
-    /// `P = DW3[0]`, `SF = DW3[15:1]`, `CID = DW3[31:16]`. Bản đầu của tệp này chép nguyên
-    /// `status` nội bộ vào DW3 (`to_bytes`) và đọc nguyên DW3 vào `status` (`parse`) ⇒ trên phần
-    /// cứng thật, driver đọc `cid = SF`, `phase = CID[0]`, `sf = CID[15:1]`: một completion
-    /// `DW3 = 0x0001_0000` (dây: `P=0, SF=0, CID=1`) bị đọc thành `cid=0, P=1, SF=0` — **khớp
-    /// giả** với lệnh đầu (`cid 0`) và bỏ qua kiểm phase. Model host dùng chung `build` nên 61 ca
-    /// vẫn xanh (lỗi **chỉ** phần cứng lộ). [`Self::to_bytes`]/[`Self::parse`] nay chuyển đổi.
+    /// # `KT-423g-b` — sửa lại kết luận sai của `KT-423f` (đo trên QEMU `-device nvme` 11.1.3)
+    ///
+    /// `KT-423f` đọc completion **thành công** `DW3 = 0x0001_0000` (QEMU ghi cho `Identify
+    /// Controller` `cid = 0`: `P = 1` ở bit 16, `SF = 0`) rồi kết luận **ngược** rằng dây là
+    /// `CID[31:16] | SF[15:1] | P[0]` và thêm bước "chuyển đổi". Hệ quả **đo được** (`run2` của
+    /// `KT-423g-b`):
+    ///
+    /// ```text
+    /// # nvme: diag prp1=0x83402000 cq3=0x10000 sq_head=1 sq_dw0=0x6 sq_dw10=1 \
+    ///          page0=0x1af41b36 nn=256
+    /// # nvme: init fail err=0 name=Timeout dma_pa=0x83400000 cc=0x460001 csts=0x1 \
+    ///          aqa=0x3f003f asq=0x83400000 acq=0x83401000
+    /// ```
+    ///
+    /// Thiết bị **đã** hoàn thành lệnh đầu (`sq_dw0 = 0x6` = `Identify`, `cid = 0`; `page0` là
+    /// `VID 0x1b36 | SSVID 0x1af4` của QEMU; `nn = 256`) và ghi `DW3 = 0x1_0000` = `P = 1,
+    /// SF = 0, CID = 0`; nhưng bước "chuyển đổi" đọc thành `cid = 1, phase = false` ⇒ driver
+    /// **không bao giờ** nhận completion đầu ⇒ `Timeout` **sai chỗ chẩn đoán**.
+    ///
+    /// QEMU ghi đúng đặc tả (`hw/nvme/ctrl.c`, `nvme_post_cqes`):
+    /// `req->cqe.status = cpu_to_le16((req->status << 1) | cq->phase)` ở `DW3[31:16]`, còn
+    /// `req->cqe.command_id` ở `DW3[15:0]`. [`Self::to_bytes`]/[`Self::parse`] vì thế chép
+    /// nguyên `DW3`; hai hàm [`Self::wire_dw3`]/[`Self::from_wire_dw3`] là **đồng nhất** (giữ
+    /// tên để test pin bất biến "dây = nội bộ").
     pub status: u32,
 }
 
@@ -1114,20 +1140,20 @@ impl Completion {
         self.cid() == cid && self.status_field().is_success()
     }
 
-    /// `DW3` **trên dây** từ dạng nội bộ: `CID[31:16] | SF[15:1] | P[0]`.
+    /// `DW3` **trên dây** — **đồng nhất** với dạng nội bộ (`CID[15:0] | P[16] | SF[31:17]`).
+    ///
+    /// Không có phép đảo bit nào: đặc tả NVMe đặt `CID` ở nửa thấp và `P` ở bit 16, đúng bằng
+    /// quy ước nội bộ của driver (`KT-423g-b` đo lại; xem [`Completion::status`]).
     pub const fn wire_dw3(&self) -> u32 {
-        ((self.cid() as u32) << 16)
-            | (((self.status >> 17) & 0x7FFF) << 1)
-            | ((self.phase() as u32) & 1)
+        self.status
     }
 
-    /// `DW3` **nội bộ** từ dạng trên dây (nghịch đảo [`Self::wire_dw3`]).
+    /// `DW3` **nội bộ** từ dạng trên dây — **đồng nhất**, nghịch đảo của [`Self::wire_dw3`].
     pub const fn from_wire_dw3(dw3: u32) -> u32 {
-        (dw3 >> 16) | (((dw3 >> 1) & 0x7FFF) << 17) | ((dw3 & 1) << 16)
+        dw3
     }
 
-    /// Mã hoá 16 B little-endian **theo đúng định dạng trên dây** (DW3 chuyển qua
-    /// [`Self::wire_dw3`]).
+    /// Mã hoá 16 B little-endian (`DW3` = [`Self::wire_dw3`], tức `status` nguyên bản).
     pub fn to_bytes(self) -> [u8; CQ_ENTRY_BYTES] {
         let mut out = [0u8; CQ_ENTRY_BYTES];
         out[0..4].copy_from_slice(&self.result.to_le_bytes());
@@ -1137,8 +1163,7 @@ impl Completion {
         out
     }
 
-    /// Giải mã từ **đúng** 16 B **theo định dạng trên dây** (`DW3[0]=P`, `DW3[15:1]=SF`,
-    /// `DW3[31:16]=CID`) rồi đổi về dạng nội bộ của driver.
+    /// Giải mã từ **đúng** 16 B (`DW3[15:0] = CID`, `DW3[16] = P`, `DW3[31:17] = SF`).
     pub fn parse(bytes: &[u8]) -> Result<Self, ProtoError> {
         check_cq_entry(bytes)?;
         let dw3 = u32_at(bytes, 12).ok_or(ProtoError::BufferTooSmall)?;

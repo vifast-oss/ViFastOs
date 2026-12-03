@@ -210,14 +210,18 @@ const ABI_INVALID_CAPABILITY: u64 = 1;
 /// mỗi dòng evidence phải đi qua **đúng một** `put` (bài học `KT-420e`/`KT-419e`), nếu không
 /// `pv_need` neo `$` sẽ đỏ dù nội dung đúng.
 struct Line {
-    buf: [u8; 200],
+    /// **`KT-423g-b`** — 320 B: khối evidence I/O thật in **bốn** dòng trong **một** `put`
+    /// (write 71 + flush 18 + read 67 + verify 46 = **202 B**); 200 B của bản đầu **cắt** mất
+    /// `verify … at=-1`, nên TAP không thấy dòng đó. Tăng cỡ đệm (không tăng code) là cách rẻ
+    /// nhất: ảnh `exec` chỉ còn **40 B** headroom text 16 KiB (đo `KT-423g-b`).
+    buf: [u8; 320],
     len: usize,
 }
 
 impl Line {
     fn new() -> Self {
         Self {
-            buf: [0; 200],
+            buf: [0; 320],
             len: 0,
         }
     }
@@ -672,12 +676,16 @@ fn rt_main() {
             payload.len(),
             digest
         );
+        // `match=1 at=-1` là phép so **từng byte**; `ok=1` lặp lại cùng kết quả để dòng này
+        // cùng khuôn `ok=1` với write/flush/read (runner neo **bốn** dòng).
+        let matched = u8::from(mismatch < 0);
         let _ = writeln!(
             line,
-            "# nvme: verify lba=0 bytes={} match={} at={}",
+            "# nvme: verify lba=0 bytes={} match={} at={} ok={}",
             payload.len(),
-            u8::from(mismatch < 0),
-            mismatch
+            matched,
+            mismatch,
+            matched
         );
         line.flush();
     }

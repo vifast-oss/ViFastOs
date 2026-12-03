@@ -871,12 +871,17 @@ impl<R: Regs, D: DmaPool> Nvme<R, D> {
     }
 
     /// `Identify Namespace List` → NSID đầu tiên; rồi `Identify Namespace` cho NSID đó.
+    ///
+    /// **`KT-423g-b` (đo trên QEMU `-device nvme`)**: `CNS = 02h` trả các namespace có `NSID`
+    /// **lớn hơn** `NSID` của lệnh (spec §5.15.4). Bản trước gửi `NSID = 1` ⇒ QEMU bỏ qua
+    /// namespace `1` và trả danh sách rỗng ⇒ `NvmeError::Namespace`. Quét lần đầu phải gửi
+    /// **`NSID = 0`** (cùng giá trị Linux dùng: `nvme_scan_ns_list` bắt đầu từ `0`).
     fn identify_namespace(&mut self) -> Result<(), NvmeError> {
         // (a) Danh sách namespace: mảng `u32` NSID kết thúc bằng 0.
         let cid = self.next_cid();
         let command = proto::identify(
             proto::cns::NAMESPACE_LIST,
-            1,
+            0,
             self.pa_of(self.identify.off),
             cid,
         )?;

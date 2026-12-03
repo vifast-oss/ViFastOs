@@ -733,8 +733,12 @@ fn execute(
                     page.to_vec()
                 }
                 proto::cns::NAMESPACE_LIST => {
+                    // **`KT-423g-b`** — model **đúng** hành vi QEMU (`nvme_identify_nslist`):
+                    // danh sách chỉ chứa các namespace có `nsid > min_nsid` (NSID của lệnh).
+                    // Nhờ vậy lỗi "gửi NSID = 1 ⇒ bỏ sót namespace 1" **đỏ trên host** chứ không
+                    // chỉ lộ trên QEMU (bài học `KT-423f`: model dễ dãi che lỗi thật).
                     let mut page = vec![0u8; proto::IDENTIFY_BYTES];
-                    if model.has_namespace {
+                    if model.has_namespace && model.nsid > nsid {
                         page[..4].copy_from_slice(&model.nsid.to_le_bytes());
                     }
                     page
