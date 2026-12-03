@@ -105,7 +105,7 @@ step_user_workspace() {
         RUSTFLAGS="--cfg rt_alloc" CARGO_TARGET_DIR="$target_dir/host" \
             "$CARGO" test --manifest-path "$user_manifest" -p "$crate" || return 1
     done
-    # **`KT-423b`** — 49 ca host của lõi NVMe (`proto`/`msix`/`dev`/`bus`); `KT-423f`/`423g`/`423h` nối ảnh sau.
+    # **`KT-423b`** — 61 ca host của lõi NVMe (`proto`/`msix`/`dev`/`bus`/`verify`); `KT-423f`/`423g`/`423h` nối ảnh sau.
     # **`KT-424b`/`KT-424c`** (W10) — host test của `vifast-vishell` (38 ca: parser/interp ViScript) và
     # `vifast-u1b-std` (42 ca: PAL `thread`/`clock`/`alloc`/`fs`/`stdout`). Trước đây 0 cổng nào chạy
     # chúng (crate mới chỉ được agent chạy T0 trên nhánh).

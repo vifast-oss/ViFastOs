@@ -14,6 +14,9 @@
 # **KT-421c** (2026-12-03): cắt mạng khỏi kernel — bỏ 3 cạnh `-> vifast-net` và 8 tệp net/tcp đã xoá
 # (ratchet chỉ được GIẢM; `stale=11 -> 0`).
 # **KT-422c** (2026-12-03): bỏ thêm `plat-riscv64/src/virtio_blk.rs` (blk ra U-mode) — `stale=1 -> 0`.
+# **KT-423f** (2026-12-03): CUTOVER #3 — xoá 12 tệp driver còn lại (gpu/input/console/blk a64/x64) ⇒
+# `driver_files=0`; `loop_svc.rs`/`mem_svc.rs` chuyển sang `kernel_service_files` (2) — ĐÍCH `D2-271`:
+# `dep_edges=0, driver_files=0, kernel_service_files=2, stale=0`.
 version = 1
 frozen_at = "2026-11-24"
 targets = ["vifast-net", "vifast-fs", "vifast-vfs"]
@@ -28,21 +31,9 @@ dep_edges = [
 # trước khi mở `KT-423f`; lúc merge `KT-423f` chuyển `loop_svc.rs`/`mem_svc.rs` từ
 # `driver_files` sang đây (ratchet chỉ được GIẢM).
 kernel_service_files = [
+    "v2/kernel/vifast-kbin-riscv64/src/loop_svc.rs",
+    "v2/kernel/vifast-kbin-riscv64/src/mem_svc.rs",
 ]
 
 driver_files = [
-    "v2/kernel/vifast-kbin-riscv64/src/loop_svc.rs",
-    "v2/kernel/vifast-kbin-riscv64/src/mem_svc.rs",
-    "v2/kernel/vifast-plat-aarch64/src/virtio_blk.rs",
-    "v2/kernel/vifast-plat-aarch64/src/virtio_gpu.rs",
-    "v2/kernel/vifast-plat-aarch64/src/virtio_input.rs",
-    "v2/kernel/vifast-plat-aarch64/tests/virtio_blk.rs",
-    "v2/kernel/vifast-plat-aarch64/tests/virtio_gpu.rs",
-    "v2/kernel/vifast-plat-aarch64/tests/virtio_input.rs",
-    "v2/kernel/vifast-plat-riscv64/src/virtio_console.rs",
-    "v2/kernel/vifast-plat-riscv64/src/virtio_gpu.rs",
-    "v2/kernel/vifast-plat-riscv64/src/virtio_input.rs",
-    "v2/kernel/vifast-plat-x86_64/src/virtio_blk.rs",
-    "v2/kernel/vifast-plat-x86_64/src/virtio_gpu.rs",
-    "v2/kernel/vifast-plat-x86_64/tests/virtio_blk.rs",
 ]
