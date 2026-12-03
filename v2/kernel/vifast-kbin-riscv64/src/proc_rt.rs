@@ -603,7 +603,10 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     };
     // **`KT-422c`** — shell **5 trang (20 KiB)** thay 8: nhường **3 slot mapping** cho `exec` con
     // (ngân sách `MAX_MAPPINGS = 64` của VM đã dùng 59 với shell + fs U-mode).
-    let shell = match user::load_init_slot_with_stack(SHELL_ELF, load_untyped, SLOT_SHELL, 5) {
+    // **`KT-423g`** — **3 trang (12 KiB)**: ảnh `/nvmesrv.elf` (driver + DMA, 8 trang segment)
+    // cần thêm 2 slot **trong lúc nạp** (`MAX_MAPPINGS` tính trước khi ảnh shell cũ được thu hồi);
+    // đo được `# product exec: err=3` khi shell còn 5 trang. Không nới `MAX_MAPPINGS`.
+    let shell = match user::load_init_slot_with_stack(SHELL_ELF, load_untyped, SLOT_SHELL, 3) {
         Ok(loaded) => loaded,
         Err(e) => {
             let mut w = PlatformWriter(platform);
@@ -671,6 +674,26 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     };
 
     let mut rig = build_rig(core_untyped);
+    // **`KT-423g`** (`D2-278`) — khung DMA **2 MiB** cho driver NVMe, cấp **trước** khi rig FS dựng
+    // (rig FS giữ 24 MiB ảnh và đã cạn cửa sổ `Untyped` RAM 8 MiB của nó). Nguồn: `load_untyped`
+    // (Untyped nạp ảnh, 24 MiB, mới dùng ~1 MiB) — `put_cap` vào ô 62 của cnode gốc để có
+    // `SlotRef` cho `retype` (API `Machine::retype` nhận `SlotRef`). Ô 62 **không** thuộc
+    // `BootCapLayout` nên ảnh U-mode **không** thấy thêm quyền nào (không nới khe `Untyped`).
+    // **`KT-423g`** (`D2-278`) — nhớ cap `Untyped` **nạp ảnh** (`load_untyped`, 24 MiB, mới dùng
+    // ~1 MiB) để rig cấp cho ảnh driver ở ô 36: ảnh tự `Retype(Frame, 2 MiB)` **qua ABI** (đường
+    // duy nhất hỗ trợ `Frame` — `Machine::retype` nội bộ trả `NotSupported` 18, đo `run25`), còn
+    // `Untyped` RAM của rig FS đã cạn (`NotEnoughMemory` 9, đo `run15`). Không nới khe Untyped.
+    #[cfg(any(feature = "product-fs", feature = "product-exec"))]
+    {
+        crate::proc_nvme::remember_load_untyped(load_untyped);
+        // Khung **2 MiB** trên **RAM thật** (`add_boot_frame` — không đốt khe `Untyped` nào, cùng
+        // khuôn `proc_fs_srv` cho arena thiết bị). PA đã reserved trong `proc_nvme::DMA_FRAME_PA`.
+        if let Ok(frame) =
+            core_bridge::with_machine(|m| m.add_boot_frame(crate::proc_nvme::DMA_FRAME_PA, 21))
+        {
+            crate::proc_nvme::remember_dma_frame(frame);
+        }
+    }
     {
         let mut w = PlatformWriter(platform);
         let _ = writeln!(
@@ -1005,6 +1028,26 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                                 ipc_frame,
                             )
                         });
+                        // **`KT-423g`** (`D2-278`) — nhớ CNode của rig FS: nguồn **copy** 5 cap hạ tầng
+                        // cho ảnh `/nvmesrv.elf` khi shell `run` nó (`proc_nvme::lend`). Chính sách
+                        // nền tảng, 0 dòng driver.
+                        crate::proc_nvme::remember_fs(srv.cnode);
+                        // **`KT-423g`** — khung **2 MiB** riêng cho arena DMA của driver NVMe,
+                        // retype từ `Untyped` **nạp ảnh** (`load_untyped`): `Untyped` RAM của rig
+                        // FS đã cạn (đo `NotEnoughMemory` 9 với `Retype(Frame, 2 MiB)`).
+                        // Không nới khe `Untyped` nào — đây vẫn là 1 `Untyped` đã có.
+                        // Ô `0` của cnode gốc **chính là** cap `Untyped` lõi (`build_rig` đặt ở đó;
+                        // `proc_fs_srv::build` cũng nhận `SlotRef::new(root, 0)` làm nguồn byte).
+                        if let Ok(frame) = core_bridge::with_machine(|m| {
+                            m.retype(
+                                SlotRef::new(rig.root, 0),
+                                vifast_core::ObjType::Frame,
+                                21,
+                                0,
+                            )
+                        }) {
+                            crate::proc_nvme::remember_dma_frame(frame);
+                        }
                         {
                             let mut w = PlatformWriter(platform);
                             let _ = writeln!(

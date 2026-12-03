@@ -153,7 +153,12 @@ pub mod reg {
     /// `CSTS` — Controller Status (32 bit).
     pub const CSTS: usize = 0x001C;
     /// `AQA` — Admin Queue Attributes (32 bit).
-    pub const AQA: usize = 0x0020;
+    ///
+    /// **`KT-423g` (đo trên QEMU `-device nvme`)**: spec NVMe đặt `AQA` ở **`0x24`**; bản đầu của
+    /// driver ghi `0x20` (vùng reserved) ⇒ QEMU đọc `AQA = 0` (`asqs = acqs = 0`), **từ chối**
+    /// `CC.EN` và giữ `CSTS.RDY = 0` ⇒ `NvmeError::NotReady`. Log đo được:
+    /// `init fail name=NotReady cc=0x460001 csts=0x2 aqa=0x0 asq=0x83400000 acq=0x83401000`.
+    pub const AQA: usize = 0x0024;
     /// `ASQ` — Admin Submission Queue Base Address (64 bit).
     pub const ASQ: usize = 0x0028;
     /// `ACQ` — Admin Completion Queue Base Address (64 bit).
@@ -1040,7 +1045,15 @@ pub struct Completion {
     pub result: u32,
     /// `DW2` — `SQHD[15:0] | SQID[31:16]`.
     pub sq: u32,
-    /// `DW3` — `CID[15:0] | P[16] | SF[31:17]`.
+    /// `DW3` ở **dạng nội bộ** của driver: `CID[15:0] | P[16] | SF[31:17]`.
+    ///
+    /// **`KT-423g` (đo trên QEMU `-device nvme`)** — dạng **trên dây** của NVMe **khác hẳn**:
+    /// `P = DW3[0]`, `SF = DW3[15:1]`, `CID = DW3[31:16]`. Bản đầu của tệp này chép nguyên
+    /// `status` nội bộ vào DW3 (`to_bytes`) và đọc nguyên DW3 vào `status` (`parse`) ⇒ trên phần
+    /// cứng thật, driver đọc `cid = SF`, `phase = CID[0]`, `sf = CID[15:1]`: một completion
+    /// `DW3 = 0x0001_0000` (dây: `P=0, SF=0, CID=1`) bị đọc thành `cid=0, P=1, SF=0` — **khớp
+    /// giả** với lệnh đầu (`cid 0`) và bỏ qua kiểm phase. Model host dùng chung `build` nên 61 ca
+    /// vẫn xanh (lỗi **chỉ** phần cứng lộ). [`Self::to_bytes`]/[`Self::parse`] nay chuyển đổi.
     pub status: u32,
 }
 
@@ -1101,23 +1114,38 @@ impl Completion {
         self.cid() == cid && self.status_field().is_success()
     }
 
-    /// Mã hoá 16 B little-endian.
+    /// `DW3` **trên dây** từ dạng nội bộ: `CID[31:16] | SF[15:1] | P[0]`.
+    pub const fn wire_dw3(&self) -> u32 {
+        ((self.cid() as u32) << 16)
+            | (((self.status >> 17) & 0x7FFF) << 1)
+            | ((self.phase() as u32) & 1)
+    }
+
+    /// `DW3` **nội bộ** từ dạng trên dây (nghịch đảo [`Self::wire_dw3`]).
+    pub const fn from_wire_dw3(dw3: u32) -> u32 {
+        (dw3 >> 16) | (((dw3 >> 1) & 0x7FFF) << 17) | ((dw3 & 1) << 16)
+    }
+
+    /// Mã hoá 16 B little-endian **theo đúng định dạng trên dây** (DW3 chuyển qua
+    /// [`Self::wire_dw3`]).
     pub fn to_bytes(self) -> [u8; CQ_ENTRY_BYTES] {
         let mut out = [0u8; CQ_ENTRY_BYTES];
         out[0..4].copy_from_slice(&self.result.to_le_bytes());
         out[4..8].copy_from_slice(&0u32.to_le_bytes());
         out[8..12].copy_from_slice(&self.sq.to_le_bytes());
-        out[12..16].copy_from_slice(&self.status.to_le_bytes());
+        out[12..16].copy_from_slice(&self.wire_dw3().to_le_bytes());
         out
     }
 
-    /// Giải mã từ **đúng** 16 B.
+    /// Giải mã từ **đúng** 16 B **theo định dạng trên dây** (`DW3[0]=P`, `DW3[15:1]=SF`,
+    /// `DW3[31:16]=CID`) rồi đổi về dạng nội bộ của driver.
     pub fn parse(bytes: &[u8]) -> Result<Self, ProtoError> {
         check_cq_entry(bytes)?;
+        let dw3 = u32_at(bytes, 12).ok_or(ProtoError::BufferTooSmall)?;
         Ok(Self {
             result: u32_at(bytes, 0).ok_or(ProtoError::BufferTooSmall)?,
             sq: u32_at(bytes, 8).ok_or(ProtoError::BufferTooSmall)?,
-            status: u32_at(bytes, 12).ok_or(ProtoError::BufferTooSmall)?,
+            status: Self::from_wire_dw3(dw3),
         })
     }
 }

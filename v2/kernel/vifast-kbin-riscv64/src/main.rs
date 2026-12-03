@@ -480,6 +480,11 @@ mod proc_netsrv;
 // nguyên từng dòng panic location (cùng lý do `mod proc_fs` của KT-77c).
 #[cfg(feature = "product-exec")]
 mod proc_pci;
+// **`KT-423g`** (`D2-278`) — rig **cấp cap** cho ảnh driver NVMe (`run /nvmesrv.elf`): gọi từ
+// `proc_exec` (product-exec) và `proc_rt` (product-fs) ⇒ bật khi **một trong hai** ảnh đó có mặt;
+// vắng rig FS thì `lend` trả 0 (fail-closed, không cấp cap giả).
+#[cfg(any(feature = "product-fs", feature = "product-exec"))]
+mod proc_nvme;
 // **KT-345b** — `free`/`df`/`loop`: hai dịch vụ **của kernel** trên ảnh sản phẩm (cùng điều kiện
 // `product-fs` với shell nhánh FS). Khai báo ở cuối tệp như các mô-đun sản phẩm khác.
 #[cfg(feature = "product-fs")]

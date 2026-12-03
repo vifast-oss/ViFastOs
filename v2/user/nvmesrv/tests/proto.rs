@@ -654,3 +654,114 @@ fn check_entry_bien_64_va_16() {
     assert_eq!(proto::sq_bytes(64), 4096);
     assert_eq!(proto::cq_bytes(64), 1024);
 }
+
+// ---------------------------------------------------------------------------------------------
+// **`KT-423g`** — `DW3` của completion: **dây** vs **nội bộ** (lỗi chỉ phần cứng lộ)
+// ---------------------------------------------------------------------------------------------
+//
+// Đặc tả NVMe: `DW3[0] = P`, `DW3[15:1] = SF`, `DW3[31:16] = CID`. Bản đầu của driver đóng gói
+// nội bộ `CID[15:0] | P[16] | SF[31:17]` rồi **chép nguyên** vào/ra DW3 ⇒ trên QEMU thật, một
+// entry `DW3 = 0x0001_0000` (dây: `P=0, SF=0, CID=1`) bị đọc thành `cid=0, P=1, SF=0`: khớp giả
+// với lệnh đầu (`cid 0`) và **bỏ qua** kiểm phase/status. Hai ca đầu dưới đây **ĐỎ-TRƯỚC #1/#2**:
+// trên mã cũ chúng đỏ; trên mã đã chuyển đổi wire↔nội bộ chúng xanh.
+
+/// **ĐỎ-TRƯỚC #1** — `DW3` dây `0x0001_0000` (`P=0, SF=0, CID=1`) phải giải ra **đúng** phần dây.
+#[test]
+fn do_truoc_1_dw3_day_doc_dung_phase_va_cid() {
+    let mut bytes = [0u8; 16];
+    bytes[12..16].copy_from_slice(&0x0001_0000u32.to_le_bytes());
+    let completion = Completion::parse(&bytes).expect("16 B hợp lệ");
+    assert_eq!(completion.cid(), 1, "CID ở DW3[31:16]");
+    assert!(!completion.phase(), "P ở DW3[0] = 0");
+    assert!(completion.status_field().is_success(), "SF ở DW3[15:1] = 0");
+}
+
+/// **ĐỎ-TRƯỚC #2** — `DW3` dây mang **lỗi** (`SF=0x2 Invalid Field`, `CID=7`, `P=1`) **không**
+/// được đọc thành "thành công": mã cũ lấy `cid = SF<<1|P = 0x0005` ⇒ `status_field() = 0` (SF nằm
+/// ở bit 17+ của dạng nội bộ) nên báo thành công sai.
+#[test]
+fn do_truoc_2_dw3_day_loi_khong_thanh_cong_gia() {
+    let mut bytes = [0u8; 16];
+    bytes[12..16].copy_from_slice(&((7u32 << 16) | (0x2u32 << 1) | 1).to_le_bytes());
+    let completion = Completion::parse(&bytes).expect("16 B hợp lệ");
+    assert_eq!(completion.cid(), 7);
+    assert!(completion.phase());
+    assert_eq!(
+        completion.status_field(),
+        StatusField::INVALID_FIELD,
+        "SF đọc đúng từ DW3[15:1] (SC=0x2, DNR=0)"
+    );
+    assert!(!completion.status_field().is_success());
+}
+
+/// `to_bytes` phải phát **định dạng dây**: `build(cid=7, P=1, SF=0)` ⇒ `DW3 = 0x0007_0001`.
+#[test]
+fn to_bytes_phat_dw3_theo_dinh_dang_day() {
+    let completion = Completion::build(7, 0, 0, 0, StatusField::SUCCESS, true);
+    let bytes = completion.to_bytes();
+    assert_eq!(
+        u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]),
+        0x0007_0001
+    );
+    // Và bản thân `status` nội bộ vẫn giữ quy ước cũ (CID thấp, P bit 16).
+    assert_eq!(completion.status, 7 | (1 << 16));
+}
+
+/// Round-trip `build` → `to_bytes` → `parse` cho nhiều tổ hợp (CID biên, phase, lỗi).
+#[test]
+fn round_trip_build_to_bytes_parse() {
+    let cases = [
+        (0u16, true, StatusField::SUCCESS),
+        (1, false, StatusField::SUCCESS),
+        (0xFFFF, true, StatusField::SUCCESS),
+        (42, true, StatusField::INVALID_FIELD.with_dnr()),
+        (9, false, StatusField::DATA_TRANSFER_ERROR.with_dnr()),
+    ];
+    for (cid, phase, status) in cases {
+        let built = Completion::build(cid, 3, 5, 0xDEAD_BEEF, status, phase);
+        let parsed = Completion::parse(&built.to_bytes()).expect("round-trip");
+        assert_eq!(parsed.cid(), cid);
+        assert_eq!(parsed.phase(), phase);
+        assert_eq!(parsed.status_field(), status);
+        assert_eq!(parsed.result, 0xDEAD_BEEF);
+        assert_eq!(parsed.sqid(), 3);
+        assert_eq!(parsed.sqhd(), 5);
+    }
+}
+
+/// `wire_dw3`/`from_wire_dw3` là **nghịch đảo** trên toàn miền `u32` (lấy mẫu rộng).
+#[test]
+fn wire_va_noi_bo_la_nghich_dao() {
+    for wire in [
+        0u32,
+        1,
+        0x0001_0000,
+        0xFFFF_FFFF,
+        0x8001_FFFF,
+        0x0007_0005,
+        0x1234_ABCD,
+    ] {
+        let internal = Completion::from_wire_dw3(wire);
+        let back = Completion {
+            result: 0,
+            sq: 0,
+            status: internal,
+        };
+        assert_eq!(back.wire_dw3(), wire, "dw3=0x{wire:08x}");
+    }
+}
+
+/// `success(...)`/`failure(...)` sau khi qua dây vẫn mang đúng `P`/`SF` (dùng bởi model host).
+#[test]
+fn success_failure_qua_day_giu_phase_va_status() {
+    let ok = Completion::success(3, 0, 1).to_bytes();
+    let parsed = Completion::parse(&ok).expect("16 B");
+    assert_eq!(parsed.cid(), 3);
+    assert!(parsed.phase());
+    assert!(parsed.status_field().is_success());
+
+    let bad = Completion::failure(4, 0, 1, StatusField::INVALID_OPCODE.with_dnr()).to_bytes();
+    let parsed = Completion::parse(&bad).expect("16 B");
+    assert_eq!(parsed.cid(), 4);
+    assert!(!parsed.status_field().is_success());
+}

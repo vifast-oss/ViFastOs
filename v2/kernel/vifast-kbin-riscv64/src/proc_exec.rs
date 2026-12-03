@@ -250,6 +250,21 @@ pub fn run(
     // vượt ngân sách mapping 64 (đo `mappings=59` + con 12 = 71).
     match exec::exec_bytes_with_stack(&buf[..bytes], cur, pid, untyped, tcb, 1) {
         Ok(report) => {
+            // **`KT-423g`** (`D2-278`) — ảnh **driver** (`/nvmesrv.elf`) cần cap phần cứng
+            // (`VSpace` của chính nó + `Untyped` RAM + `Frame` ECAM/BAR); ảnh `exec` thừa hưởng
+            // CSpace của **shell** nên 5 ô đó là `0xFFFF` (đo `missing=5` — xem
+            // `v2/user/nvmesrv/src/lib.rs`). Rig **cấp cap** là chính sách nền tảng (cùng khuôn
+            // `proc_netsrv`/`proc_fs_srv`), **không** phải driver: chỉ **copy** cap của rig FS
+            // sang cspace gốc. Đường dẫn khác (`/hello.elf`, `/u1a.elf`, …) **không** đổi hành vi.
+            //
+            // Không in evidence ở đây: ảnh vừa `exec` tự in `# nvme: caps …` từ **đo** của nó
+            // (số đo kernel không thay thế được số đo của chính driver).
+            let path_len = STREAM_PATH_LEN.load(Ordering::Acquire);
+            if crate::proc_nvme::is_nvme_path(&STREAM_PATH.borrow_mut()[..path_len]) {
+                let _ = vifast_plat_riscv64::core_bridge::with_machine(|m| {
+                    crate::proc_nvme::lend(m, reply.cnode, cur.vspace)
+                });
+            }
             *tf = TrapFrame::zeroed();
             tf.x[REG_SP] = USER_STACK_TOP;
             tf.sepc = report.new_entry;

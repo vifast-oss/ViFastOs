@@ -130,6 +130,10 @@ pub fn open() -> Result<(), FsOpenError> {
 pub struct FsRig {
     /// Object TCB của `fs_qemu` (để `turn`/`start_tcb`).
     pub tcb_obj: ObjId,
+    /// **`KT-423g`** (`D2-278`) — CNode **riêng** của rig FS: nguồn **copy** cap hạ tầng cho ảnh
+    /// driver NVMe (`proc_nvme::lend`) — cùng object (`Untyped` RAM/BAR, `Frame` ECAM), khác
+    /// cspace, nên **không** đốt khe `Untyped` nào (ảnh `product-all` đã dùng 6/6).
+    pub cnode: ObjId,
 }
 
 /// Tạo **nguồn nhớ** của fs_qemu: `Untyped` RAM 8 MiB căn 2 MiB (`D2-275` Q5 #1).
@@ -253,5 +257,5 @@ pub fn build(
         .expect("KT-422c: priority fs_qemu");
     m.start_tcb(tcb_obj).expect("KT-422c: start fs_qemu");
 
-    FsRig { tcb_obj }
+    FsRig { tcb_obj, cnode }
 }
