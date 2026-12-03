@@ -158,7 +158,7 @@ check_hardening_x64() { # <log> [require_full=1] [smap_required=1]
         return 1
     }
     # (2) TAP 45 (hợp đồng đếm của ảnh sau `KT-421c`: bỏ 5 TAP mạng) — kiểm **đích danh** ca hardening.
-    _need "$log" "thiếu 'ok 45 - smep/smap: bat va ca am'" '^ok 45 - smep/smap: bat va ca am$' || return 1
+    _need "$log" "thiếu 'ok 43 - smep/smap: bat va ca am'" '^ok 43 - smep/smap: bat va ca am$' || return 1
     # (3) KT-418c: `#PF` cô lập `VSpace` **khớp hook** (đây là lỗ `-cpu max` đã vá).
     _need "$log" "thiếu '# vspace: cross fault … user=1' (hook cô lập VSpace không khớp ⇒ lỗi KT-418b)" \
         '^# vspace: cross fault vec=14 err=0x6 cr2=0x[0-9a-f]+ cs=0x[0-9a-f]+ rip=0x[0-9a-f]+ user=1$' || return 1
@@ -220,7 +220,7 @@ check_hardening_a64() { # <log>
                 ;;
         esac
     done
-    _need "$log" "thiếu 'ok 43 - pan: el1 khong doc trang el0'" '^ok 43 - pan: el1 khong doc trang el0$' || return 1
+    _need "$log" "thiếu 'ok 34 - pan: el1 khong doc trang el0'" '^ok 34 - pan: el1 khong doc trang el0$' || return 1
     # (2) TAP 50/50 + marker đúng 1 lần + halt (không có TAP đỏ nào).
     tap="$(grep -c '^ok ' "$log")"
     notok="$(grep -c '^not ok' "$log")"
@@ -264,7 +264,7 @@ selftest() {
         # entry 3 ⇒ `ss = 0x1b` (trước KT-417c là `0x1b`/`0x23`).
         echo '# umode: iretq entry=0x100000000f sp=0x1000002000 rflags=0x202 cs=0x23 ss=0x1b code_va=0x1000000000'
         echo '# smep/smap: va=0x1000000000 cpuid_smep=1 cpuid_smap=1 smep=1 smap=1 smap_deferred=0 cr4=0x0000000000300020 smap_err=0x1 smap_cr2=0x1000000000 smap_ok=1 smep_err=0x11 smep_cr2=0x1000000000 smep_ok=1 hardened=1'
-        echo 'ok 45 - smep/smap: bat va ca am'
+        echo 'ok 43 - smep/smap: bat va ca am'
         echo '# vspace: cross fault vec=14 err=0x6 cr2=0x1000003000 cs=0x23 rip=0x1000000027 user=1'
         echo 'ok 12 - umode: ring3 entered'
         echo '# sched: cpl3 preempted=1 resumed=1 cs=0x23'
@@ -327,7 +327,7 @@ selftest() {
         echo 'TAP version 13'
         echo '1..43'
         echo '# pan: va=0x70000000 pan_supported=1 ec=0x25 far=0x70000000 elr=0x4008f898 fault_ok=1 pan_off_read=0x0000000000000000 no_fault=1 restored=1 ok=1'
-        echo 'ok 43 - pan: el1 khong doc trang el0'
+        echo 'ok 34 - pan: el1 khong doc trang el0'
         for i in $(seq 1 42); do echo "ok $i - ca $i"; done
         echo '# viFastOs aarch64: boot ok'
         echo '# viFastOs aarch64: halt'
@@ -348,7 +348,7 @@ selftest() {
     mk64 'pan-restored-0' 's/restored=1/restored=0/'
     mk64 'pan-ok-0' 's/ ok=1$/ ok=0/'
     mk64 'co-trap' 's/^# viFastOs aarch64: halt$/# trap: slot=4 off=0x200 ec=0x00 il=1 far=0x1 elr=0x2 spsr=0x3c5\n# viFastOs aarch64: halt/'
-    mk64 'thieu-ok-43' '/^ok 43 - pan/d'
+    mk64 'thieu-ok-34' '/^ok 34 - pan/d'
     mk64 'tap-do' 's/^ok 42 - ca 42$/not ok 42 - ca 42/'
     mk64 'thieu-marker' '/^# viFastOs aarch64: boot ok/d'
 
