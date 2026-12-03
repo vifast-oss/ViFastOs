@@ -20,7 +20,7 @@
 //! 9 — **FPU/SIMD eager theo TCB** (`KT-418`), nguyên văn TAP 38: hai tác vụ U-mode dấu phẩy
 //! động không lẫn thanh ghi.
 //!
-//! Kết thúc: `# ktest-pager: taps=9 ok=1` + **một** dòng `PANIC:` **có chủ đích** (khuôn
+//! Kết thúc: `# ktest-pager: taps=1 ok=1` + **một** dòng `PANIC:` **có chủ đích** (khuôn
 //! `ktest_proc`), để runner kiểm đúng một PANIC.
 
 use core::fmt::Write;
@@ -112,7 +112,7 @@ pub fn run() -> ! {
         PLATFORM.halt(1)
     }
     user::print_stack_evidence();
-    PLATFORM.put_str("# ktest-pager: taps=9 ok=1\n");
+    PLATFORM.put_str("# ktest-pager: taps=1 ok=1\n");
     // PANIC **có chủ đích** (không phải fault): kết thúc boot sạch với đúng **một** dòng PANIC.
     PLATFORM.put_str("PANIC: KT-418 FPU xong (1 TAP, 0 fail)\n");
     PLATFORM.halt(1)

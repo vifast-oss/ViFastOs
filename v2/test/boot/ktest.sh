@@ -318,15 +318,9 @@ EOF
 }
 
 manifest_pager() {
+    # **`KT-422c`** — 8 TAP pager (`ktest_vfs`) đã xoá cùng `vifast-vfs` khỏi kernel; ảnh chỉ còn
+    # TAP **FPU** (KT-418), đánh số lại 9 → 1.
     cat <<'EOF'
-pager fault den server va nap trang
-pager hit khong doc backend
-pager eviction LRU khong mat du lieu
-pager hai client chia se mot trang
-pager page ngoai file tra ma
-pager ca am quyen va khong ghi de
-pager bat bien reads==misses
-pager giao dung mot lan
 fpu hai tac vu khong lan thanh ghi
 EOF
 }
@@ -700,20 +694,7 @@ EOF
 EOF
             ;;
         ktest-pager) cat <<'EOF'
-^# pager image: hart=[0-9]+ stvec=0x[0-9a-f]+ direct=1 satp=0x[0-9a-f]+ mode=8 root=0x[0-9a-f]+ obj_arena=0x[0-9a-f]+-0x[0-9a-f]+ untyped=2 cspace=[0-9]+$
-^# pager: fault kind=Vm va=0x[0-9a-f]+ client=0 access=Read reason=NotMapped core_fault=1 faults=[1-9][0-9]* ready=1 const:page=4096 const:sector=512$
-^# pager: cache const:capacity=3 hits=2 misses=7 evictions=4 reads=7 sectors=56 served=9 rejected=1 entries=3 unique=3 \(=entries\(3\) nếu keys_unique\) shared=2 reloads=2 const:clients=4 magic=0x[0-9a-f]+ const:magic_expected=0x[0-9a-f]+$
-^# pager: map p2_a=0x[0-9a-f]+ p2_b=0x[0-9a-f]+ p2_same=1 \(=p2_a==p2_b\) hit_delta0=1 \(reads_before=[0-9]+ reads_after=[0-9]+\) mapping_bad=0 walks_ok=[1-9][0-9]*$
-^# pager: evict evictions=4 \(=misses\(7\)-min\(capacity\(3\),unique\(3\)\)\) walk_gone=1 \(file=0 page=1 va=0x[0-9a-f]+\) pa_changed=1 \(file=0 page=0 first=0x[0-9a-f]+ reload=0x[0-9a-f]+\) reloads=2 kernel_data_ok=[1-9][0-9]* kernel_data_bad=0 a_done=5 b_done=4$
-^# pager: data a_ok=5 a_bytes=20480 \(=a_ok\*4096\) a_bad=0 a_bad_bytes=0 b_ok=4 b_bytes=16384 \(=b_ok\*4096\) b_bad=0 b_bad_bytes=0$
-^# pager: reject client=1 page=99 status=5 name=InvalidArgument reads_before=[0-9]+ reads_after=[0-9]+ delta=0 \(=reads_after-reads_before\) exit=0x80000005$
-^# pager: exit pager=0 a=0 b=2147483653 steps=[0-9]+ const:starts=3 exits=3 \(=\(pager==0\)\+\(a==0\)\+\(b==0x8000_0000\|status\)\)$
-^# pager: neg aux_status=2 name=WrongObjectType over_status=10 name=AlreadyMapped pa_same=1 \(walk=0x[0-9a-f]+ exp=0x[0-9a-f]+\) magic=0x[0-9a-f]+ const:neg_over=10 \(aux=P_SELF là CNode cap, không phải VSpace ⇒ core trả WrongObjectType trước object layer\)$
-^# pager: clients=4 deliveries=[1-9][0-9]* faults=[1-9][0-9]* served=[0-9]+ rejected=[0-9]+ expected_va=[1-9][0-9]* distinct_va=[1-9][0-9]* ok=1$
 ^# fpu: tcb_a=[0-9]+ tcb_b=[0-9]+ slot_a=[0-9]+ slot_b=[0-9]+ valid_a=1 valid_b=1 saves=[0-9]+ skipped=[0-9]+ restores=[0-9]+ fresh=[0-9]+ overflow=0 steps=[0-9]+ code_a=0 code_b=0$
-^# ktest-pager: taps=9 ok=1$
-^OpenSBI v[0-9]+\.[0-9]+\.[0-9]+$
-^Platform HART Count *: *__SMP__$
 EOF
             ;;
         ktest-exec) cat <<'EOF'
@@ -882,7 +863,7 @@ panic_allow_re() {
         ktest) printf '%s' '^PANIC: nested trap \(KT-45: trap trong handler = fatal, khong resume\)$' ;;
         ktest-guard) printf '%s' '^PANIC: guard page fault scause=0xf stval=0x[0-9a-f]+ sepc=0x[0-9a-f]+ sstatus=0x[0-9a-f]+$' ;;
         ktest-user) printf '%s' '^PANIC: KT-67b u-mode pha syscall, invocation, capalloc, IDL va ring xong \(29 TAP, 0 fail\)$' ;;
-        ktest-pager) printf '%s' '^PANIC: KT-70 pager va page cache va FPU xong \(9 TAP, 0 fail\)$' ;;
+        ktest-pager) printf '%s' '^PANIC: KT-418 FPU xong \(1 TAP, 0 fail\)$' ;;
         ktest-proc) printf '%s' '^PANIC: u-mode fault scause=0xc stval=0x[0-9a-f]+ sepc=0x[0-9a-f]+ sstatus=0x[0-9a-f]+ from_u=1$' ;;
         ktest-con) printf '%s' '^PANIC: KT-73 con xong \(5 TAP, 0 fail\)$' ;;
         ktest-exec) printf '%s' '^PANIC: KT-74 tls va exec \+ KT-420c Tcb.Exec xong \(10 TAP, 0 fail\)$' ;;
