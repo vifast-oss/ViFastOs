@@ -283,7 +283,11 @@ fn unpack_bytes(words: [u64; 3], out: &mut [u8; FS_BYTES], len: usize) {
 /// Gửi **một** request FS và chờ reply có hạn. `None` = không có dịch vụ FS trong ảnh này.
 #[cfg(shell_fs)]
 pub(super) fn fs_call(words: [u64; 4]) -> Option<[u64; 4]> {
-    send(EP_FS, FS_REQ, words);
+    // **`KT-422c`** — dịch vụ FS nay là **U-mode** (`fs_qemu`): `NBSend` một lần có thể `Busy`
+    // (server chưa tới lượt `Recv`) ⇒ **mất request**. Gửi có hạn + `Yield` như đường `exec`.
+    if !send_retry(FS_EP, FS_REQ, words) {
+        return None;
+    }
     let mut budget = FS_REPLY_BUDGET;
     while budget > 0 {
         let (err, info, mr) = recv(EP_REPLY);

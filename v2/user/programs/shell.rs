@@ -66,15 +66,24 @@ const EP_PROC: u64 = 2;
 const EP_REPLY: u64 = 4;
 const EP_PS: u64 = 5;
 const EP_EVENTS: u64 = 8;
-/// **KT-77c**: endpoint dịch vụ FS phía kernel (slot 7 — khớp `proc_abi::EP_FS`).
+/// **`KT-422c`** — endpoint request của **FS server U-mode** (`fs_qemu`) trong cspace gốc: slot 7
+/// (bố cục cspace từ `KT-77b`). **Không** còn là `EP_*` legacy: `EP_FS` đã rời bảng kernel ↔
+/// userland (`check-boot-abi.py`, `EP_NAMES 11→10`); endpoint do `proc_fs_srv` **copy** sang cnode
+/// của server, shell vẫn `NBSend` đúng **object** đó ở slot 7. Đề xuất `KT-424b`: tra cứu
+/// `namesrv("fs")` thay cho hằng slot (khi vishell lên).
 #[cfg(shell_fs)]
-const EP_FS: u64 = 7;
+const FS_EP: u64 = 7;
 /// **KT-342**: endpoint `run <path>` → kernel-mediated `exec` (khớp `proc_abi::EP_EXEC`).
 #[cfg(shell_exec)]
 const EP_EXEC: u64 = 18;
-/// Label request `Exec(path)` shell → kernel.
+/// **`KT-422c`** — ba label của đường `run`: shell đọc ELF **qua FS U-mode** rồi chuyển từng khối
+/// 24 B; kernel chỉ ghép + `Tcb.Exec` (nguyên tử). Cùng bố cục `OP_CAT`, không mở ABI.
 #[cfg(shell_exec)]
-const EXEC_REQ: u64 = 0x620;
+const EXEC_BEGIN: u64 = 0x622;
+#[cfg(shell_exec)]
+const EXEC_DATA: u64 = 0x623;
+#[cfg(shell_exec)]
+const EXEC_END: u64 = 0x624;
 /// Label reply lỗi `exec` kernel → shell (thành công thì ảnh shell **bị thay**, không có reply).
 #[cfg(shell_exec)]
 const EXEC_REPLY: u64 = 0x621;
@@ -114,6 +123,13 @@ const FS_BYTES: usize = 24;
 /// Hạn chờ một reply FS (số lượt `Yield`) — ảnh **không** FS/không đĩa ⇒ trả prompt, không treo.
 #[cfg(shell_fs)]
 const FS_REPLY_BUDGET: u32 = 20_000;
+/// **`KT-422c`** — `kind` của tệp thường trên dây FS (`stat`): cùng `INODE_FILE` của FS v4.
+#[cfg(all(shell_exec, shell_fs))]
+const KIND_FILE: u64 = 1;
+/// **`KT-422c`** — trần ảnh `run` (bằng `proc_exec::MAX_ELF_BYTES = 40 KiB`, `KT-401`): tệp lớn
+/// hơn bị từ chối **trước** khi gửi (`err=7`), không để kernel cắt im lặng.
+#[cfg(shell_exec)]
+const MAX_RUN_BYTES: u64 = 40 * 1024;
 
 /// VA ring UART → shell (kernel map; khớp `vifast_plat_riscv64::uart_console::VA_CON_RING`).
 const VA_CON_RING: u64 = 0x4300_0000;
@@ -529,12 +545,52 @@ fn first_token(line: &[u8]) -> &[u8] {
     line
 }
 
-/// `run <path>` / `runfs <path>` / `exec <path>` — **KT-342/KT-343**: yêu cầu kernel **thay ảnh**
-/// hiện tại bằng ELF trong bảng ảnh sản phẩm (`/hello.elf`). `exec` là **kernel-mediated policy**
-/// (D2-96); shell chỉ gửi yêu cầu.
-/// Thành công ⇒ ảnh shell bị thay (không quay lại đây); thất bại ⇒ kernel trả `EXEC_REPLY` và
-/// shell in lỗi rồi trả prompt (không treo tới watchdog).
-#[cfg(shell_exec)]
+/// Gửi một message **có thử lại** trên NB_SEND (hàng đợi endpoint có hạn ⇒ `Busy` 14 thì
+/// `Yield` rồi gửi lại). Trả `false` khi hết hạn — caller in lỗi có tên, không treo.
+///
+/// **`KT-422c`** — `shell_fs` dùng chung (dịch vụ FS nay ở **U-mode**, `NBSend` một lần có thể
+/// `Busy` khi server chưa tới lượt `Recv`) nên hằng này phải biên dịch cả ở `product-fs` **không**
+/// `shell_exec` — trước đây `#[cfg(shell_exec)]` làm `product-fs` đỏ lúc build.
+/// Hạn gửi lại của [`send_retry`] — tách khỏi `EXEC_REPLY_BUDGET` để `product-fs` (không
+/// `shell_exec`) vẫn biên dịch được đường FS U-mode.
+#[cfg(any(shell_exec, shell_fs))]
+const SEND_RETRY_BUDGET: u32 = 20_000;
+
+#[cfg(any(shell_exec, shell_fs))]
+fn send_retry(ep: u64, label: u64, mr: [u64; 4]) -> bool {
+    let words = if mr[3] != 0 {
+        4
+    } else if mr[2] != 0 {
+        3
+    } else if mr[1] != 0 {
+        2
+    } else if mr[0] != 0 {
+        1
+    } else {
+        0
+    };
+    let info = label | (words << INFO_LEN_SHIFT);
+    let mut budget = SEND_RETRY_BUDGET;
+    while budget > 0 {
+        let r = syscall7(SYS_NB_SEND, ep, info, mr[0], mr[1], mr[2], mr[3]);
+        if r[0] == 0 {
+            return true;
+        }
+        budget -= 1;
+        yield_cpu();
+    }
+    false
+}
+
+/// `run <path>` / `runfs <path>` / `exec <path>` — **KT-342/KT-343/KT-422c**: thay ảnh shell hiện
+/// tại bằng ELF trên **FS U-mode**.
+///
+/// **`KT-422c`** — kernel không còn `vifast-fs`: shell đọc tệp qua FS server U-mode (`OP_STAT` +
+/// `OP_CAT` 24 B) rồi chuyển từng khối cho kernel (`EXEC_BEGIN` → `EXEC_DATA`* → `EXEC_END`);
+/// kernel kiểm `len == size` rồi `Tcb.Exec` **nguyên tử** (D2-96, không mở ABI). Thành công ⇒
+/// ảnh shell **bị thay** (không quay lại đây); lỗi ⇒ kernel trả `EXEC_REPLY` và shell in rồi trả
+/// prompt (không treo tới watchdog).
+#[cfg(all(shell_exec, shell_fs))]
 fn cmd_run(verb: &[u8], path: &[u8]) {
     if path.is_empty() || path.len() > 16 {
         put(b"# shell: ");
@@ -542,29 +598,91 @@ fn cmd_run(verb: &[u8], path: &[u8]) {
         put(b" path khong hop le\n");
         return;
     }
-    // MR0 = `len` ở byte 0 + **7** byte đường dẫn ở bit 8..63 (8 byte không vừa: `<<8` sẽ tràn
-    // mất byte thứ 8 — lỗi làm kernel giải mã `/hello.lf` ⇒ `NotFound`); phần còn lại ở MR1.
-    let mut mr0 = 0u64;
-    let mut mr1 = 0u64;
-    let mut index = 0usize;
-    while index < path.len() {
-        if index < 7 {
-            mr0 |= (path[index] as u64) << (8 + index * 8);
-        } else {
-            mr1 |= (path[index] as u64) << ((index - 7) * 8);
-        }
-        index += 1;
-    }
     put(b"# shell: ");
     put(verb);
     put(b" path=");
     put(path);
     put(b"\n");
-    send(EP_EXEC, EXEC_REQ, [(path.len() as u64) | mr0, mr1, 0, 0]);
+    // 1) Kích thước tệp (OP_STAT) — cần trước khi khai `EXEC_BEGIN`.
+    if shell_fs::fs_set_path(path).is_err() {
+        shell_fs::no_fs();
+        return;
+    }
+    let Some(stat) = shell_fs::fs_call([OP_STAT, 0, 0, 0]) else {
+        shell_fs::no_fs();
+        return;
+    };
+    // **`KT-422c`** — shell tự `OP_STAT` **trước** khi chuyển ảnh (streaming `EXEC_BEGIN/DATA/END`):
+    // tệp thiếu/không đọc được ⇒ in `run err=<mã>` (hợp đồng cũ của `proc_fs`; runner `âm exec`
+    // canh `^# shell: (run|runfs|exec) err=[0-9]+$`) thay vì chỉ `fs loi code=…`.
+    if !matches!(stat[0] & 0xff, 0 | 1) {
+        put(b"# shell: ");
+        put(verb);
+        put(b" err=");
+        put_u64((stat[0] >> 8) & 0xff);
+        put(b"\n");
+        return;
+    }
+    let size = stat[1];
+    let kind = (stat[0] >> 8) & 0xff;
+    if kind != KIND_FILE || size == 0 || size > MAX_RUN_BYTES {
+        put(b"# shell: ");
+        put(verb);
+        put(b" err=7\n");
+        return;
+    }
+    // 2) `EXEC_BEGIN`: MR0 = size; MR1 = len | 7 byte đầu; MR2 = 8 byte tiếp.
+    let mut mr1 = path.len() as u64;
+    let mut mr2 = 0u64;
+    let mut index = 0usize;
+    while index < path.len() {
+        if index < 7 {
+            mr1 |= (path[index] as u64) << (8 + index * 8);
+        } else {
+            mr2 |= (path[index] as u64) << ((index - 7) * 8);
+        }
+        index += 1;
+    }
+    if !send_retry(EP_EXEC, EXEC_BEGIN, [size, mr1, mr2, 0]) {
+        put(b"# shell: ");
+        put(verb);
+        put(b" timeout\n");
+        return;
+    }
+    // 3) Chuyển ảnh: mỗi khối 24 B đọc bằng `OP_CAT` (cùng bố cục dây với `cat`).
+    let mut offset = 0usize;
+    while (offset as u64) < size {
+        let head = OP_CAT | ((offset as u64) << 8);
+        let Some(reply) = shell_fs::fs_call([head, 0, 0, 0]) else {
+            shell_fs::no_fs();
+            return;
+        };
+        if shell_fs::fs_status(reply).is_none() {
+            return;
+        }
+        let count = ((reply[0] >> 8) & 0xff) as usize;
+        if count == 0 {
+            // Ngắn hơn `size` đã khai ⇒ `EXEC_END` sẽ bị kernel từ chối (không exec nửa ảnh).
+            break;
+        }
+        if !send_retry(EP_EXEC, EXEC_DATA, [count as u64, reply[1], reply[2], reply[3]]) {
+            put(b"# shell: ");
+            put(verb);
+            put(b" timeout\n");
+            return;
+        }
+        offset += count;
+    }
+    if !send_retry(EP_EXEC, EXEC_END, [0, 0, 0, 0]) {
+        put(b"# shell: ");
+        put(verb);
+        put(b" timeout\n");
+        return;
+    }
+    // 4) Chỉ có reply khi **lỗi** (thành công ⇒ ảnh shell đã bị thay).
     let mut budget = EXEC_REPLY_BUDGET;
     loop {
         if budget == 0 {
-            // Kernel không thay ảnh cũng không trả lời ⇒ dừng có chẩn đoán (không im lặng).
             put(b"# shell: ");
             put(verb);
             put(b" timeout\n");
@@ -582,6 +700,16 @@ fn cmd_run(verb: &[u8], path: &[u8]) {
         }
         yield_cpu();
     }
+}
+
+/// Ảnh **`product-exec` không FS** (`mut-no-netsrv` không đụng nhánh này; chỉ ca build riêng
+/// `product-exec`): không có đường đọc ELF ⇒ từ chối **có mã** thay vì treo.
+#[cfg(all(shell_exec, not(shell_fs)))]
+fn cmd_run(verb: &[u8], path: &[u8]) {
+    let _ = path;
+    put(b"# shell: ");
+    put(verb);
+    put(b" err=4\n");
 }
 
 /// Chạy **một** dòng lệnh. `cwd`/`last` chỉ tồn tại ở ảnh có FS (`shell_fs`) — ảnh test không có

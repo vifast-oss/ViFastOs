@@ -45,6 +45,8 @@ impl LoadError {
     }
 }
 
+
+
 /// Nạp `init` ELF vào một VSpace mới: parse `vifast-elf`, map segment **theo quyền**, map stack
 /// user + để hở trang guard, rồi `check_objmem`.
 ///

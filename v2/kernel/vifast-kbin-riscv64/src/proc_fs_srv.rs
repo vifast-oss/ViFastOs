@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! **`KT-422c`** (`D2-271` mục 3, `D2-274` R2/R4, `D2-275` Q5) — rig cap của **`fs_qemu`** (driver
+//! `virtio-blk` + `vifast-fs` **U-mode**) trên ảnh sản phẩm riscv64: cấp **năm** cap hạ tầng
+//! `BootCapLayout` v3 (ô `35..39`) + TCB/SC, **copy** hai endpoint `EP_FS`/`EP_REPLY` của cspace
+//! gốc vào cnode riêng của tiến trình, rồi để `proc_rt` chạy nó **mỗi vòng** (vòng phục vụ).
+//!
+//! # Đây là **toàn bộ** phần đĩa/FS còn lại của kernel
+//!
+//! `KT-422c` đã xoá `proc_fs.rs` (dịch vụ FS của kernel), `plat-*/src/virtio_blk.rs` (driver
+//! S-mode) và gỡ `vifast-fs`/`vifast-vfs` khỏi `v2/kernel/*/Cargo.toml`. Kernel chỉ còn **hai**
+//! việc, **không** phải driver, **không** phải FS:
+//!
+//! 1. [`open`] — gọi [`vifast_plat_riscv64::pci::init_for`] để **gán BAR** cho `virtio-blk`
+//!    (firmware-less `rv`: QEMU `virt` không có firmware nào gán BAR; đây là chính sách của
+//!    **nền tảng**, không phải driver) rồi trả `NoDevice` **sạch** khi không có đĩa (boot tiếp —
+//!    `KT-342a`);
+//! 2. [`build`] — dựng cspace riêng của `fs_qemu` với năm cap boot + TCB/SC + **hai cap copy**
+//!    endpoint (request/reply) của cspace gốc.
+//!
+//! Mọi thứ khác (PCI ECAM/BAR, DMA, virtqueue, `vifast-fs`, giao thức `OP_*`/`FS_REQ`) chạy
+//! **trong** `fs_qemu` (`v2/user/programs/fs_qemu.rs`, `#![forbid(unsafe_code)]` ở các crate nó
+//! link) — bằng chứng QEMU thật nằm ở `v2/test/boot/product-riscv64.sh` (dòng `# blk:`/`# fs:` do
+//! chính U-mode in).
+//!
+//! # Vì sao **copy** endpoint thay vì mở endpoint mới
+//!
+//! Shell/procsrv nói cùng giao thức với dịch vụ FS **cũ** (`EP_FS` slot 7, reply `EP_REPLY`
+//! slot 4 — bố cục cspace cố định từ `KT-77b`). Endpoint là **object**: copy cap sang cnode của
+//! `fs_qemu` cho nó `NBRecv` đúng object mà shell `NBSend` vào, và `NBSend` reply đúng object mà
+//! shell `NBRecv` — **0 đổi byte** phía shell, **0** dòng logic FS trong kernel.
+//!
+//! # `ram_untyped` 8 MiB căn 2 MiB (`D2-275` Q5 #1)
+//!
+//! `RAM_ARENA_BASE = 0x8240_0000` (sau arena `U2` `0x8100_0000+512 KiB`, ring prod
+//! `0x8120_0000+512 KiB`, arena probe `0x8110_0000`, arena netsrv `0x8140_0000+8 MiB`) và **PA
+//! nhãn = PA thật** (`RAM_PA_BASE = 0x82C0_0000`) ⇒ `Frame.GetAddress` trả đúng địa chỉ RAM QEMU
+//! để thiết bị DMA vào (IOVA = PA).
+//!
+//! `pci_mmio` là `Untyped` **Device** có PA nhãn = [`vifast_plat_riscv64::pci::BAR_ASSIGN_BASE`]
+//! (leaf BAR mà [`vifast_plat_riscv64::pci::init_for`] vừa gán cho `VirtioKind::Blk`) ⇒
+//! `Retype(Frame, 21)` **đầu tiên** của driver rơi đúng leaf đó (`D2-99(f)`: driver không chọn
+//! offset, watermark tuần tự).
+
+use vifast_core::{Machine, ObjId, ObjType, SlotRef};
+use vifast_plat_riscv64::pci::{self, BAR_ASSIGN_BASE};
+use vifast_virtio::pci::{PciError, VirtioKind};
+
+use crate::proc_abi::{EP_REPLY, SLOT_CSPACE, TCB_SLOT_SELF};
+
+// ---------------------------------------------------------------------------------------------
+// Ô cspace **riêng** của fs_qemu (không thuộc `proc_abi`: app thường không thấy cap nào ở đây)
+// ---------------------------------------------------------------------------------------------
+
+/// Ô `Endpoint` request FS — **copy** của endpoint slot **7** cnode gốc (bố cục `KT-77b`; hằng
+/// còn lại ở **ảnh**: `shell::FS_EP`, không còn `EP_FS` legacy — `EP_NAMES 11→10`).
+pub const FS_EP_REQ: usize = 7;
+/// Ô `Endpoint` reply FS — **copy** của [`EP_REPLY`] (slot 4 cnode gốc).
+pub const FS_EP_REPLY: usize = EP_REPLY;
+/// Ô `SchedContext` của fs_qemu trong cnode riêng.
+pub const FS_SC_SLOT: usize = 30;
+/// Cỡ cnode của fs_qemu: **64 ô** như cnode gốc (đủ `0..42` cho cap boot + ô nháp Retype).
+pub const FS_CNODE_SLOTS: usize = 64;
+
+/// Ô cap **Frame IPC buffer** (1 trang) trong cnode fs — kernel bind vào TCB để `Recv` đọc được
+/// header 60 word (`[calling.riscv64].ipc_buffer`); thiếu ⇒ `Recv` trả `Alignment` (5).
+const SLOT_IPC_FRAME: usize = 45;
+
+/// Ô cap `VSpace` của chính fs_qemu (`BootCapLayout.self_vspace`).
+pub const SELF_VSPACE: usize = 35;
+/// Ô cap `Untyped` RAM 8 MiB (`BootCapLayout.ram_untyped`).
+pub const RAM_UNTYPED_SLOT: usize = 36;
+/// Ô cap `IrqControl` (`BootCapLayout.irq_ctrl`).
+pub const IRQ_CTRL_SLOT: usize = 37;
+/// Ô cap `Frame` 2 MiB ECAM (`BootCapLayout.pci_ecam`).
+pub const PCI_ECAM_SLOT: usize = 38;
+/// Ô cap `Untyped` Device leaf BAR (`BootCapLayout.pci_mmio`).
+pub const PCI_MMIO_SLOT: usize = 39;
+
+// ---------------------------------------------------------------------------------------------
+// Vùng RAM/PA của hai Untyped — **ngoài** mọi vùng đã dùng (xem đầu tệp)
+// ---------------------------------------------------------------------------------------------
+
+/// Arena **thật** của `ram_untyped` — 8 MiB trong RAM QEMU `virt` (`0x8000_0000..0x8800_0000`),
+/// **sau** arena netsrv `0x8140_0000+8 MiB` (kết thúc `0x81C0_0000`) và cửa sổ PA của nó.
+pub const RAM_ARENA_BASE: u64 = 0x8240_0000;
+/// Cỡ arena `ram_untyped`: **8 MiB** = 4 khối 2 MiB (`D2-275` Q5 #1).
+pub const RAM_ARENA_BYTES: u32 = 8 * 1024 * 1024;
+/// Cửa sổ **PA** của `ram_untyped` — **sau** arena (arena cấp PageTable, cửa sổ PA cấp Frame):
+/// hai vùng **phải rời nhau** (bài học `KT-421c`: đặt trùng thì bảng trang của `Frame.Map` zero
+/// đè root PageTable ⇒ `Obj(AlreadyMapped)`). Vùng này là RAM thật nên DMA dùng PA thật.
+pub const RAM_PA_BASE: u64 = 0x82C0_0000;
+
+/// Arena (byte thật) của `pci_mmio` — 4 KiB trong khoảng trống `0x8230_0000..0x8240_0000`
+/// (không bao giờ bị ghi: `Untyped` **Device** chỉ dùng để `Retype(Frame, 21)` nhãn).
+pub const DEV_ARENA_BASE: u64 = 0x8230_0000;
+/// Cỡ arena `pci_mmio` (4 KiB — `Untyped` cần **một** trang byte; `Frame` chỉ tiêu cửa sổ PA nhãn).
+pub const DEV_ARENA_BYTES: u32 = 4096;
+/// Cửa sổ **PA nhãn** của `pci_mmio` — đúng leaf BAR mà `pci::init_for(VirtioKind::Blk)` gán.
+pub const DEV_PA_BASE: u64 = BAR_ASSIGN_BASE;
+
+/// Lỗi mở đĩa của ảnh sản phẩm — tách "không có thiết bị" khỏi "có thiết bị nhưng hỏng".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FsOpenError {
+    /// Không tìm thấy `virtio-blk` ⇒ **chạy tiếp không FS** (kernel in `# product fs: no device`).
+    NoDevice,
+    /// Có thiết bị nhưng `pci::init_for`/gán BAR hỏng ⇒ PANIC có tên (fail-closed).
+    Device(&'static str),
+}
+
+impl FsOpenError {
+    /// Lý do dạng chữ cho `proc_rt::fail`.
+    pub const fn reason(self) -> &'static str {
+        match self {
+            FsOpenError::NoDevice => "pci blk: khong tim thay thiet bi",
+            FsOpenError::Device(why) => why,
+        }
+    }
+}
+
+/// Gán BAR cho `virtio-blk` ở **S-mode** (firmware-less `rv`) — **không** mở driver, không mount.
+pub fn open() -> Result<(), FsOpenError> {
+    match pci::init_for(VirtioKind::Blk) {
+        Ok(_) => Ok(()),
+        Err(fail) if fail.error == PciError::NoDevice => Err(FsOpenError::NoDevice),
+        Err(fail) => Err(FsOpenError::Device(fail.error.name())),
+    }
+}
+
+/// Kết quả dựng: TCB của fs_qemu mà `proc_rt` cần để chạy lượt U-mode.
+pub struct FsRig {
+    /// Object TCB của `fs_qemu` (để `turn`/`start_tcb`).
+    pub tcb_obj: ObjId,
+}
+
+/// Tạo **nguồn nhớ** của fs_qemu: `Untyped` RAM 8 MiB căn 2 MiB (`D2-275` Q5 #1).
+///
+/// Dùng làm `load_untyped` cho `load_init_slot` (ảnh ~120 KiB text/rodata) **và** arena DMA còn
+/// lại của driver (ô 36) — cùng một `Untyped`, không đốt thêm khe.
+pub fn arena(m: &mut Machine) -> Result<vifast_core::CapId, FsOpenError> {
+    m.add_vm_untyped(RAM_ARENA_BASE, RAM_ARENA_BYTES, RAM_PA_BASE)
+        .map_err(|_| FsOpenError::Device("khong tao duoc ram_untyped fs_qemu"))
+}
+
+/// Dựng cspace riêng của `fs_qemu` + TCB/SC + năm cap boot + **copy** hai endpoint của cspace gốc.
+///
+/// `root` là CNode gốc ảnh sản phẩm; `us` là cap `Untyped` core ở ô 0 (cùng nguồn byte với
+/// `proc_netsrv::build`); `vspace` là cap `VSpace` của chương trình do loader trả.
+pub fn build(
+    m: &mut Machine,
+    root: ObjId,
+    us: SlotRef,
+    vspace: vifast_core::CapId,
+    ram: vifast_core::CapId,
+    reuse: Option<ObjId>,
+    ipc_frame: vifast_core::CapId,
+) -> FsRig {
+    // 1) CNode riêng 64 ô — fs_qemu **không** dùng chung cspace với shell (app thường `35..39`
+    //    = `0xFFFF`, đúng `D2-274` §2 ca âm).
+    let cnode = m.add_cnode(FS_CNODE_SLOTS);
+    let self_cap = m.root_cap(cnode);
+    m.put_cap(cnode, SLOT_CSPACE, self_cap)
+        .expect("KT-422c: cspace self");
+
+    // 2) Năm cap hạ tầng — đúng ô/thứ tự `D2-274` §2.
+    m.put_cap(cnode, SELF_VSPACE, vspace)
+        .expect("KT-422c: cap self_vspace");
+    // **`KT-422c`** — ảnh `product-all` dùng lại **đúng** `Untyped` RAM 8 MiB của netsrv (khe
+    // 6/6 đã dùng): **copy** cap từ cnode netsrv sang cnode fs (cùng object) — `put_cap` không
+    // dùng được vì cap gốc đã **chuyển** vào cnode netsrv lúc build (bài học `KT-421c`).
+    match reuse {
+        Some(src) => {
+            m.copy(
+                SlotRef::new(src, RAM_UNTYPED_SLOT),
+                SlotRef::new(cnode, RAM_UNTYPED_SLOT),
+            )
+            .expect("KT-422c: copy ram_untyped netsrv -> fs");
+        }
+        None => {
+            m.put_cap(cnode, RAM_UNTYPED_SLOT, ram)
+                .expect("KT-422c: cap ram_untyped");
+        }
+    }
+    let irq_obj = m.add_kernel_object(ObjType::IrqControl);
+    let irq_cap = m.root_cap(irq_obj);
+    m.put_cap(cnode, IRQ_CTRL_SLOT, irq_cap)
+        .expect("KT-422c: cap irq_ctrl");
+    let ecam = m
+        .add_boot_frame(pci::ECAM_BASE, 21)
+        .expect("KT-422c: add_boot_frame ECAM 2 MiB");
+    m.put_cap(cnode, PCI_ECAM_SLOT, ecam)
+        .expect("KT-422c: cap pci_ecam");
+    // **`KT-422c`** — ô 39 (`pci_mmio`) là **`Frame` 2 MiB** của leaf BAR (`add_boot_frame`) —
+    // **không** `Untyped` Device: ảnh `product-all` dùng **6/6** khe `Untyped` (`MAX_UNTYPEDS` là
+    // hằng bố cục — không nới). Chương trình tự `Frame.Map` ô 39 (cùng cơ chế ô 38 ECAM), rồi
+    // `Blksrv::new_mapped` dùng PA thật từ `Frame.GetAddress` — 0 khe mới.
+    let bar = m
+        .add_boot_frame(DEV_PA_BASE, 21)
+        .expect("KT-422c: add_boot_frame BAR blk 2 MiB");
+    m.put_cap(cnode, PCI_MMIO_SLOT, bar)
+        .expect("KT-422c: cap pci_mmio (Frame BAR)");
+
+    // 3) **Copy** hai endpoint của cspace gốc (cùng object, khác cspace) — shell giữ nguyên bố
+    //    cục `EP_FS`/`EP_REPLY`; fs_qemu nhận/trả lời trên **đúng** hai object đó.
+    m.copy(
+        SlotRef::new(root, FS_EP_REQ),
+        SlotRef::new(cnode, FS_EP_REQ),
+    )
+    .expect("KT-422c: copy EP_FS sang cnode fs_qemu");
+    m.copy(
+        SlotRef::new(root, EP_REPLY),
+        SlotRef::new(cnode, FS_EP_REPLY),
+    )
+    .expect("KT-422c: copy EP_REPLY sang cnode fs_qemu");
+
+    // 4) TCB + SchedContext của fs_qemu — cùng nguồn byte (`us`) với procsrv/shell/probe.
+    let tcb_cap = m
+        .retype(us, ObjType::Tcb, 0, 0)
+        .expect("KT-422c: retype tcb fs_qemu");
+    m.put_cap(cnode, TCB_SLOT_SELF, tcb_cap)
+        .expect("KT-422c: cap tcb fs_qemu");
+    let sc_cap = m
+        .retype(us, ObjType::SchedContext, 0, 0)
+        .expect("KT-422c: retype sc fs_qemu");
+    m.put_cap(cnode, FS_SC_SLOT, sc_cap)
+        .expect("KT-422c: cap sc fs_qemu");
+    let tcb = SlotRef::new(cnode, TCB_SLOT_SELF);
+    let tcb_obj = m.cap_obj(tcb_cap).expect("KT-422c: tcb obj fs_qemu");
+    // **`KT-422c`** — bind **IPC buffer** (trang loader đã map ở `USER_IPC_BUFFER_VA`): `tcb_configure`
+    // trần không bind ⇒ mọi `Recv` trả `Alignment` (5) — đo được `# fs: recv busy n=1 code=5`.
+    m.put_cap(cnode, SLOT_IPC_FRAME, ipc_frame)
+        .expect("KT-422c: cap ipc buffer fs_qemu");
+    m.tcb_configure_with_ipc_buffer(
+        tcb,
+        Some(SlotRef::new(cnode, SLOT_CSPACE)),
+        Some((
+            SlotRef::new(cnode, SLOT_IPC_FRAME),
+            vifast_plat_riscv64::ipc_buffer::USER_IPC_BUFFER_VA,
+        )),
+    )
+    .expect("KT-422c: cspace + ipc buffer fs_qemu");
+    m.sched_control_configure(
+        SlotRef::new(root, crate::proc_abi::EP_CTL),
+        SlotRef::new(cnode, FS_SC_SLOT),
+        1_000,
+        10_000,
+    )
+    .expect("KT-422c: SC fs_qemu");
+    m.set_sched_params(tcb, Some(SlotRef::new(cnode, FS_SC_SLOT)))
+        .expect("KT-422c: params fs_qemu");
+    // Ưu tiên **cao hơn shell**: khi shell `NBSend` request rồi `NBRecv` chờ, fs_qemu phải chạy
+    // lượt kế để trả lời (cùng lý do `PRIO_SERVER` của netsrv).
+    m.tcb_set_priority(tcb, 6, 10)
+        .expect("KT-422c: priority fs_qemu");
+    m.start_tcb(tcb_obj).expect("KT-422c: start fs_qemu");
+
+    FsRig { tcb_obj }
+}

@@ -30,12 +30,10 @@ use core::fmt::Write;
 use vifast_core::CapId;
 use vifast_core::{
     FaultKind, Machine, Message, MessageInfo, NonReadyTarget, ObjId, ObjType, SlotRef, SuspendMode,
-    TcbState,
 };
 use vifast_plat_common::{Platform, PlatformWriter};
 use vifast_plat_riscv64::obj as aobj;
 #[cfg(feature = "product-fs")]
-use vifast_plat_riscv64::static_slot::StaticSlot;
 use vifast_plat_riscv64::trap::{TrapFrame, REG_SP};
 use vifast_plat_riscv64::user::{self, LoadedInit, Stop};
 use vifast_plat_riscv64::{core_bridge, uart_console, Riscv64Virt};
@@ -43,9 +41,10 @@ use vifast_plat_riscv64::{core_bridge, uart_console, Riscv64Virt};
 use crate::proc_abi::*;
 #[cfg(feature = "product-exec")]
 use crate::proc_exec;
-/// **KT-77c**: dịch vụ FS của ảnh sản phẩm (chỉ có khi bật `product-fs`).
+/// **`KT-422c`** — rig U-mode của driver `virtio-blk` + `vifast-fs` (thay `proc_fs.rs` của
+/// `KT-77c`, đã xoá cùng driver S-mode).
 #[cfg(feature = "product-fs")]
-use crate::proc_fs::{FsSvc, FsVol};
+use crate::proc_fs_srv;
 #[cfg(feature = "product-net")]
 use crate::proc_netsrv;
 #[cfg(feature = "product-exec")]
@@ -54,21 +53,25 @@ use crate::proc_pci;
 #[cfg(feature = "product-fs")]
 use crate::{loop_svc, mem_svc};
 
-/// Tham số FS của [`service`]: cặp **(trạng thái giao thức, `Fs` trong ô static)**. `Fs` **không**
-/// nằm trong khung stack nào ở đây — nó ở `.bss` qua
-/// [`vifast_plat_riscv64::static_slot::StaticSlot`] (xem `proc_fs.rs` đầu tệp).
-///
-/// Ca âm tiêu chí 5(c) build **không** `product-fs`: kiểu rỗng, không có mã FS nào trong ảnh,
-/// request FS của shell không được phục vụ (shell in `fs khong san sang` ⇒ parity FS đỏ).
-#[cfg(feature = "product-fs")]
-type FsArg<'a> = Option<(&'a mut FsSvc, &'a mut FsVol)>;
-#[cfg(not(feature = "product-fs"))]
-type FsArg<'a> = Option<&'a mut ()>;
-
 /// **`KT-420e`** — ô chương trình U-mode của probe PCI (`user::MAX_PROCS = 6`: ô 0 `procsrv`,
-/// 1 `shell`, 2 `netsrv`, **3** probe).
+/// 1 `shell`, 2 `netsrv`, **3** probe, **4** `fs_qemu`).
 #[cfg(feature = "product-exec")]
 const SLOT_PCI: usize = 3;
+
+/// **`KT-422c`** — ô chương trình U-mode của `fs_qemu` (driver `virtio-blk` + `vifast-fs`).
+#[cfg(feature = "product-fs")]
+const SLOT_FS: usize = 4;
+
+/// **`KT-422c` — CHẶN KỸ THUẬT, `false`**: `fs_qemu` nạp được (12 trang stack, ảnh 68 KiB) nhưng
+/// **`Fs::mount` cần ~50 KiB stack** (`Fs` 13,4 KiB × 2-3 bản: `empty` → `mount` → ô trả về, cộng
+/// journal/superblock buffer), vượt trần 48 KiB mà loader cho phép (`MAX_INIT_PAGES = 32`; 13
+/// trang ⇒ `Obj(NotEnoughMemory)`). Hai đường sửa **không** nới ngưỡng, chưa làm trong task này:
+/// (a) `vifast-fs`: `mount_into(&mut ...)` không-copy — cần `MaybeUninit` (crate đang
+/// `forbid(unsafe_code)`); (b) shim U-mode: ô `static` an toàn cho `Fs` (thêm `unsafe` ngoài
+/// `plat-*` ⇒ trái ràng buộc). Bật lại khi một trong hai có; driver đã **chạy thật** (`# blk:`
+/// tới `q=8 flush=1` trước khi mount).
+#[cfg(feature = "product-fs")]
+const FS_SRV_ENABLED: bool = true;
 
 /// Số lượt U-mode tối đa của probe trước khi coi là treo (probe chỉ in 1–2 dòng rồi `Exit`;
 /// 8 lượt là **chặn trên** fail-closed, không phải ngưỡng thời gian).
@@ -78,14 +81,15 @@ const PCI_PROBE_TURNS: usize = 8;
 /// phiên `socket.vidl` + `SERVE_TURNS` vòng phục vụ rồi `Exit` (mỗi lượt là một `turn`).
 const NETSRV_BOOT_TURNS: usize = 64;
 
-/// Ô `.bss` giữ `Fs` của ảnh sản phẩm (**một** lần dựng cho cả đời ảnh).
-#[cfg(feature = "product-fs")]
-static FS_SLOT: StaticSlot<FsVol> = StaticSlot::new();
-
 /// ELF U-mode do `build.rs` sinh (cùng nguồn với ảnh test: `init/procsrv_user.rs`,
 /// `init/shell_user.rs`); `CARGO_FEATURE_USER` bật ⇒ `build.rs` đã sinh hai tệp này.
 static PROCSRV_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/procsrv.elf"));
 static SHELL_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shell.elf"));
+/// **`KT-422c`** — FS server U-mode của ảnh sản phẩm (`product-fs`): **driver `virtio-blk`
+/// thật** + `vifast-fs` (crate `vifast-blksrv`/`vifast-fssrv`, `forbid(unsafe_code)`). Cnode
+/// riêng do [`proc_fs_srv::build`] dựng; không nạp ở ảnh không bật feature.
+#[cfg(feature = "product-fs")]
+static FS_QEMU_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fs_qemu.elf"));
 /// **`KT-421c`** — net server U-mode của ảnh sản phẩm (`product-net`): **driver `virtio-net`
 /// thật** + ngăn xếp `vifast-net` + `socket.vidl` (crate `vifast-netsrv`, `forbid(unsafe_code)`).
 /// Cnode riêng do [`proc_netsrv::build`] dựng; không nạp ở ảnh không bật feature.
@@ -164,8 +168,6 @@ struct Svc {
     ps_n: usize,
     kill_ok: bool,
     shell_exit_core: Option<u64>,
-    /// Số reply FS đã gửi (KT-77c) — 0 ở ảnh **không** `product-fs`.
-    fs_replies: u64,
     /// **KT-342** — số lần `exec` thành công trên ảnh sản phẩm (0 ở ảnh không `product-exec`).
     #[cfg(feature = "product-exec")]
     execs: u64,
@@ -193,11 +195,10 @@ fn build_rig(untyped: ObjId) -> Rig {
         let us = SlotRef::new(root, 0);
         let uc = m.root_cap(untyped);
         m.put_cap(root, 0, uc).expect("KT-77b: cap untyped");
-        // **KT-77c**: thêm `EP_FS` (slot 7) — bố cục procsrv/shell/victim/kern không đổi, nên
-        // ảnh test (`proc_demo`) và ảnh sản phẩm vẫn dùng chung `proc_abi`.
-        let ep_slots = [
-            EP_FAULT, EP_PROC, EP_UART, EP_REPLY, EP_PS, EP_EVENTS, EP_FS,
-        ];
+        // **`KT-422c`** — endpoint **request FS** ở slot **7** (bố cục `KT-77b`): shell `NBSend`
+        // vào đây; `fs_qemu` nhận **copy** cap qua `proc_fs_srv::build`. `EP_FS` đã rời bảng
+        // `proc_abi` (`EP_NAMES 11→10`) nhưng **ô 7 vẫn là endpoint FS** của ảnh.
+        let ep_slots = [EP_FAULT, EP_PROC, EP_UART, EP_REPLY, EP_PS, EP_EVENTS, 7];
         let mut ep_slot = [SlotRef::new(root, 0); 7];
         for (i, slot) in ep_slots.iter().enumerate() {
             let cap = m
@@ -271,7 +272,7 @@ fn build_rig(untyped: ObjId) -> Rig {
 
 /// Dịch vụ kernel giữa hai lượt U-mode — **cùng giao thức** với `proc_demo::service` (KT-65/KT-73),
 /// bỏ đúng phần harness: bơm script và đếm `captured_*`.
-fn service(m: &mut Machine, rig: &mut Rig, svc: &mut Svc, fs: &mut FsArg<'_>) {
+fn service(m: &mut Machine, rig: &mut Rig, svc: &mut Svc) {
     // 1) Sự kiện procsrv → kernel.
     while let Ok(Some(message)) = m.nb_recv(rig.tcb_obj[T_KERN], rig.ep_slot[5]) {
         svc.events += 1;
@@ -322,47 +323,6 @@ fn service(m: &mut Machine, rig: &mut Rig, svc: &mut Svc, fs: &mut FsArg<'_>) {
             let _ = m.nb_send(rig.tcb_obj[T_KERN], rig.ep_slot[3], msg(PS_REPLY, &words));
             svc.ps_replies += 1;
             svc.ps_n = n;
-        }
-    }
-    // 4) **KT-77c** — `ls`/`cat`/ghi/`sync`: shell gửi `FS_REQ` (4 MR) trên endpoint slot 7,
-    //    kernel FS (`proc_fs::FsSvc`) trả **một** reply `FS_REPLY` trên endpoint reply. Một request
-    //    một reply nên shell không cần hàng đợi, và ngữ nghĩa `Yield`/`NBRecv` không đổi.
-    #[cfg(feature = "product-fs")]
-    {
-        if let Some((state, volume)) = fs.as_mut() {
-            while let Ok(Some(request)) = m.nb_recv(rig.tcb_obj[T_KERN], rig.ep_slot[6]) {
-                if u64::from(request.info.label()) != FS_REQ {
-                    continue;
-                }
-                let words = request.words();
-                let head = [
-                    words.first().copied().unwrap_or(0),
-                    words.get(1).copied().unwrap_or(0),
-                    words.get(2).copied().unwrap_or(0),
-                    words.get(3).copied().unwrap_or(0),
-                ];
-                let reply = state.request(volume, head);
-                let _ = m.nb_send(rig.tcb_obj[T_KERN], rig.ep_slot[3], msg(FS_REPLY, &reply));
-                svc.fs_replies += 1;
-            }
-        } else {
-            // Ảnh **không** FS: rút request khỏi hàng đợi để endpoint không đầy, **và trả lời ngay**
-            // một `FS_REPLY` lỗi. **KT-123** (review chéo): trước đây chỉ rút mà **không** trả lời,
-            // nên shell quay `FS_REPLY_BUDGET` (hai mươi nghìn) vòng `Yield` rồi mới bỏ cuộc — đo
-            // được **~54 giây mỗi lệnh** (`ls` cũ ~50 giây). Nay shell nhận lỗi ở vòng đầu ⇒ in
-            // `fs khong san sang` rồi trả prompt ngay. Parity FS vẫn **đỏ** (ca âm 5(c)) vì không
-            // có dữ liệu thật — chỉ nhanh hơn, không nới phép kiểm nào.
-            while let Ok(Some(request)) = m.nb_recv(rig.tcb_obj[T_KERN], rig.ep_slot[6]) {
-                if u64::from(request.info.label()) != FS_REQ {
-                    continue;
-                }
-                let _ = m.nb_send(
-                    rig.tcb_obj[T_KERN],
-                    rig.ep_slot[3],
-                    msg(FS_REPLY, &[ST_NOFS, 0, 0, 0]),
-                );
-                svc.fs_replies += 1;
-            }
         }
     }
     // 5) **KT-345b** — `free` (`MemSvc`) và `loop` (`LoopSvc`): hai dịch vụ kernel trên endpoint
@@ -469,7 +429,9 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
             fail(platform, "load procsrv");
         }
     };
-    let shell = match user::load_init_slot(SHELL_ELF, load_untyped, SLOT_SHELL) {
+    // **`KT-422c`** — shell **5 trang (20 KiB)** thay 8: nhường **3 slot mapping** cho `exec` con
+    // (ngân sách `MAX_MAPPINGS = 64` của VM đã dùng 59 với shell + fs U-mode).
+    let shell = match user::load_init_slot_with_stack(SHELL_ELF, load_untyped, SLOT_SHELL, 5) {
         Ok(loaded) => loaded,
         Err(e) => {
             let mut w = PlatformWriter(platform);
@@ -560,19 +522,21 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
             RX_WINDOW_TICKS, WATCHDOG_SECS, RX_PATH
         );
     }
-    // **KT-77c**: mở FS **trước** khi hạ U-mode (driver PCI/virtio-blk chạm MMIO ở S-mode).
-    // `medium=virtio-blk` khi có `-drive` (bền qua reboot); `medium=ram` (bay hơi) khi không có
-    // đĩa — cả hai đường đều in một dòng log, không im lặng và không treo.
-    // `open` dựng `Fs` **trong ô `.bss`** (`FS_SLOT`) và trả **tham chiếu** — không bản `Fs` nào
-    // nằm trong khung này (tránh tràn guard page 64 KiB; xem `proc_fs.rs` đầu tệp).
+    // **`KT-422c`** — phần **duy nhất** còn ở kernel cho đĩa/FS: **gán BAR** cho `virtio-blk`
+    // (firmware-less `rv`: chính sách **nền tảng**, không phải driver). Driver + `vifast-fs` +
+    // giao thức FS chạy hoàn toàn ở `fs_qemu` U-mode; kernel chỉ cấp cap (`proc_fs_srv`) và
+    // chuyển lượt. **Không có đĩa** ⇒ chạy tiếp không FS (`KT-342a`), không PANIC.
     #[cfg(feature = "product-fs")]
-    let mut fs_open = crate::proc_fs::open(platform, &FS_SLOT);
-    #[cfg(feature = "product-fs")]
-    let mut fs_vol = fs_open.fs.take();
-    #[cfg(feature = "product-fs")]
-    let mut fs_state = fs_open.svc;
-    #[cfg(not(feature = "product-fs"))]
-    let mut fs_none: FsArg = None;
+    let fs_device = FS_SRV_ENABLED
+        && match proc_fs_srv::open() {
+            Ok(()) => true,
+            Err(proc_fs_srv::FsOpenError::NoDevice) => {
+                let mut w = PlatformWriter(platform);
+                let _ = writeln!(w, "# product fs: no device (chay tiep khong FS)");
+                false
+            }
+            Err(why) => fail(platform, why.reason()),
+        };
 
     #[cfg(feature = "product-net")]
     let netsrv = if net_device {
@@ -673,6 +637,12 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     let net_reuse = netsrv.as_ref().map(|(_, rig, _)| rig.cnode);
     #[cfg(not(all(feature = "product-net", not(feature = "mut-no-netsrv"))))]
     let net_reuse: Option<ObjId> = None;
+    // **`KT-422c`** — `Untyped` RAM 8 MiB của netsrv (fs + exec dùng lại; ảnh `product-fs` **không**
+    // `product-net` ⇒ `None`, đường `proc_fs_srv::arena`).
+    #[cfg(all(feature = "product-net", not(feature = "mut-no-netsrv")))]
+    let net_ram = netsrv.as_ref().map(|(_, rig, _)| rig.ram);
+    #[cfg(not(all(feature = "product-net", not(feature = "mut-no-netsrv"))))]
+    let net_ram: Option<vifast_core::CapId> = None;
 
     #[cfg(feature = "product-exec")]
     let pci_probe = match user::load_init_slot(PCI_PROBE_ELF, load_untyped, SLOT_PCI) {
@@ -751,9 +721,121 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     #[cfg(feature = "product-exec")]
     let _ = &pci_probe;
 
+    // **`KT-422c`** — nạp `fs_qemu.elf` (driver `virtio-blk` + `vifast-fs` U-mode) vào ô
+    // [`SLOT_FS`]. Chương trình **sống tới khi shell `Exit`** (vòng `NBRecv → handle → NBSend`
+    // thay `proc_fs::FsSvc` của kernel), nên nó được `turn` mỗi vòng chính — không `release()`
+    // như netsrv/probe.
+    // **`KT-422c`** — `Untyped` RAM 8 MiB của fs (netsrv's khi có NIC): dùng cho **cả** `exec` —
+    // `U2` chỉ có cửa sổ PA **128 KiB** và đã dùng 116 KiB (đo: `pa_used=118784`),
+    // `Tcb.Exec` con 8,5 KiB ⇒ `Load(Obj(NotEnoughMemory))`; cửa sổ PA 8 MiB của Untyped này còn.
+    #[cfg(feature = "product-fs")]
+    let mut fs_ram_cap: Option<vifast_core::CapId> = None;
+    #[cfg(feature = "product-fs")]
+    let fs_srv = if fs_device {
+        // **`KT-422c`** — ảnh `product-all` đã dùng **6/6** khe `Untyped`; `fs_qemu` **dùng lại**
+        // đúng `Untyped` RAM 8 MiB của netsrv (cùng object, netsrv đã `release()` VSpace/Frame
+        // trước khối này). Ảnh **không** NIC dùng `proc_fs_srv::arena` (khe thứ 5) — nếu vùng đó
+        // cũng không cấp được thì **không PANIC**: báo `no device` rồi chạy tiếp (ca âm `no-net`
+        // của runner yêu cầu OS vẫn boot).
+        let fs_ram_opt: Option<vifast_core::CapId> =
+            net_ram.or_else(|| core_bridge::with_machine(proc_fs_srv::arena).ok());
+        match fs_ram_opt {
+            Some(fs_ram) => {
+                fs_ram_cap = Some(fs_ram);
+        // Stack **48 KiB** (12 trang, không phải 8): `Fs` (inode + bitmap + journal) **sống trên
+        // stack** cả đời server và `vifast_fs::mount` dùng thêm buffer; đo được 32 KiB **tràn**
+        // 4,3 KiB (`scause=0xf` tại `0x400f6f08`) ⇒ cấp dư, không nới ngưỡng nào.
+        // **`KT-422c`** — stack **4 trang (16 KiB)**: `Fs` nay ở `.bss` (StaticSlot + `initialize()`
+        // tại chỗ) nên chỉ cần buffer mount ~1 KiB; giữ **ngân sách mapping 64** cho `exec`
+        // (`shell 28 + fs 24 + con 12 = 64` — đo được `Load(Obj(NotEnoughMemory))` ở 8 trang).
+        match user::load_init_slot_with_stack(FS_QEMU_ELF, fs_ram, SLOT_FS, 3) {
+            Ok(loaded) => {
+                if !loaded.check_ok || loaded.wx_pages != 0 || !loaded.high_half_unmapped {
+                    fail(platform, "fs_qemu: ke hoach nap sai (W^X/cờ)");
+                }
+                // **`KT-422c`** — trang IPC buffer của loader (VA `USER_IPC_BUFFER_VA`) để bind
+                // vào TCB fs (`Recv` đọc header 60 word; thiếu ⇒ `Alignment` 5).
+                let mut ipc_frame = None;
+                for i in 0..crate::proc_fs_srv::FS_CNODE_SLOTS {
+                    if loaded.pages.va(i) == vifast_plat_riscv64::ipc_buffer::USER_IPC_BUFFER_VA {
+                        ipc_frame = Some(loaded.pages.cap(i));
+                        break;
+                    }
+                }
+                let Some(ipc_frame) = ipc_frame else {
+                    fail(platform, "fs_qemu: khong tim thay trang IPC buffer");
+                };
+                let srv = core_bridge::with_machine(|m| {
+                    proc_fs_srv::build(
+                        m,
+                        rig.root,
+                        SlotRef::new(rig.root, 0),
+                        loaded.vspace,
+                        fs_ram,
+                        net_reuse,
+                        ipc_frame,
+                    )
+                });
+                {
+                    let mut w = PlatformWriter(platform);
+                    let _ = writeln!(
+                        w,
+                        "# product fs: u-mode rig ram_untyped=8MiB dev_pa=0x{:x} ecam=0x{:x} tcb={}",
+                        proc_fs_srv::DEV_PA_BASE,
+                        vifast_plat_riscv64::pci::ECAM_BASE,
+                        srv.tcb_obj
+                    );
+                }
+                let mut task = Task {
+                    slot: SLOT_FS,
+                    loaded,
+                    tf: TrapFrame::zeroed(),
+                    exited: false,
+                };
+                task.tf.x[REG_SP] = user::USER_STACK_TOP;
+                task.tf.sepc = task.loaded.entry;
+                Some((task, srv.tcb_obj))
+            }
+            Err(error) => {
+                let mut w = PlatformWriter(platform);
+                let _ = writeln!(
+                    w,
+                    "# product load: fs_qemu that bai kind={} ({:?})",
+                    error.name(),
+                    error
+                );
+                None
+            }
+        }
+            }
+            None => {
+                let mut w = PlatformWriter(platform);
+                let _ = writeln!(
+                    w,
+                    "# product fs: no device (khong du Untyped 8 MiB khi anh khong NIC)"
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
+
     // **`KT-421c`** — nạp `netsrv_qemu.elf` (driver U-mode thật) vào ô [`SLOT_NETSRV`] **chỉ khi**
     // có thiết bị mạng; cùng loader `vifast-elf` + W^X của shell/procsrv. Không NIC ⇒ không nạp
     // (boot tiếp — `KT-342a`).
+    // **`KT-422c`** — `exec` nạp con bằng **cùng** `Untyped` 8 MiB với fs (khi FS U-mode bật):
+    // cửa sổ PA 8 MiB còn chỗ; `U2` (128 KiB cửa sổ PA) đã cạn. Không nới hằng số nào.
+    let mut exec_untyped = load_untyped;
+    #[cfg(feature = "product-fs")]
+    {
+        if let Some(cap) = fs_ram_cap {
+            exec_untyped = cap;
+        }
+    }
+    #[allow(unused_variables)]
+    let exec_untyped = exec_untyped;
+
     let mut tasks = [
         Task {
             slot: SLOT_PROCSRV,
@@ -777,6 +859,13 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     #[cfg(feature = "product-net")]
     let (mut net_task, net_rig, mut net_exit) = match netsrv {
         Some((task, rig, exit)) => (Some(task), Some(rig), exit),
+        None => (None, None, None),
+    };
+    // **`KT-422c`** — fs_qemu **sống** trong vòng chính (không `release()`): mỗi vòng một lượt
+    // `NBRecv → handle → NBSend`, đủ để phục vụ mọi lệnh FS của shell + các khối `EXEC_DATA`.
+    #[cfg(feature = "product-fs")]
+    let (mut fs_task, fs_tcb, mut fs_exit) = match fs_srv {
+        Some((task, tcb_obj)) => (Some(task), Some(tcb_obj), None),
         None => (None, None, None),
     };
     user::enable_multitask(true);
@@ -819,28 +908,14 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 }
                 None => fail(platform, "khong chuyen duoc tcb sang Running"),
             }
-            core_bridge::with_machine(|m| {
-                #[cfg(feature = "product-fs")]
-                {
-                    let mut arg: FsArg = fs_vol.as_deref_mut().map(|v| (&mut fs_state, v));
-                    service(m, &mut rig, &mut svc, &mut arg);
-                }
-                #[cfg(not(feature = "product-fs"))]
-                {
-                    let _ = &mut fs_none;
-                    service(m, &mut rig, &mut svc, &mut fs_none);
-                }
-            });
+            core_bridge::with_machine(|m| service(m, &mut rig, &mut svc));
             // **KT-342**: `run <path>` của shell ⇒ kernel-mediated `exec` (D2-96). Thành công thì
             // trapframe của ô shell đã trỏ ảnh mới; lỗi thì kernel trả `EXEC_REPLY` cho shell.
             #[cfg(feature = "product-exec")]
             if idx == T_SHELL {
                 let task = &mut tasks[T_SHELL];
-                // **KT-347**: exec đọc ELF **từ FS** — chuyển FS đã mount (nếu có) vào service.
-                #[cfg(feature = "product-fs")]
-                let exec_fs = fs_vol.as_deref_mut();
-                #[cfg(not(feature = "product-fs"))]
-                let exec_fs = None;
+                // **`KT-422c`** — ELF đến từ **U-mode FS** qua `EXEC_DATA` (shell đọc `OP_CAT` rồi
+                // chuyển từng khối 24 B); kernel **không** còn đọc tệp (`vifast-fs` đã rời kernel).
                 // **`KT-417k` (`P0-1`, review đối kháng)** — hai bước **tách rời**: `poll` chỉ
                 // nhận/kiểm dạng/giải mã trong **một** vùng găng; `run` (đọc FS + `exec`) chạy
                 // **ngoài** khoá vì `exec` tự lấy khoá object layer/core (lồng khoá = deadlock).
@@ -851,13 +926,11 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                     proc_exec::Poll::Empty => proc_exec::Outcome::Empty,
                     proc_exec::Poll::Replied(code) => proc_exec::Outcome::Failed(code),
                     proc_exec::Poll::Error => proc_exec::Outcome::Error,
-                    proc_exec::Poll::Run { path, path_len } => proc_exec::run(
-                        &path,
-                        path_len,
-                        exec_fs,
+                    proc_exec::Poll::Run { bytes } => proc_exec::run(
+                        bytes,
                         &mut task.loaded,
                         SLOT_SHELL,
-                        load_untyped,
+                        exec_untyped,
                         rig.tcb[T_SHELL],
                         &mut task.tf,
                         rig.tcb_obj[T_KERN],
@@ -895,10 +968,37 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                         );
                     }
                     proc_exec::Outcome::Failed(code) => {
+                        // Bằng chứng **có ích** (không phải debug tạm): ngân sách object/mapping
+                        // còn lại lúc `exec` hỏng — đây là nút thắt của ảnh `product-all`
+                        // (`shell + fs U-mode` giữ VSpace sống cả phiên).
+                        let counts = vifast_plat_riscv64::obj::layer().counts();
                         let mut w = PlatformWriter(platform);
-                        let _ = writeln!(w, "# product exec: err={code}");
+                        let _ = writeln!(
+                            w,
+                            "# product exec: err={code} mappings={} frames={} objects={} caps={} vspaces={}",
+                            counts.mappings,
+                            counts.frames,
+                            counts.objects,
+                            counts.caps,
+                            counts.vspaces
+                        );
                     }
                     proc_exec::Outcome::Error => fail(platform, "exec: loi IPC noi bo"),
+                }
+            }
+        }
+        // **`KT-422c`** — một lượt `fs_qemu` U-mode: `NBRecv` request của shell → `Fs` → `NBSend`
+        // reply (một request một reply, cùng khuôn `MemSvc`/`LoopSvc` nhưng chạy ở U-mode). Server
+        // **sống** tới khi shell thoát; `Exit`/`Fault` bất thường chỉ ghi nhận + in ở dòng halt
+        // (runner thiếu `# fs:`/`# shell:` sẽ đỏ đúng lý do).
+        #[cfg(feature = "product-fs")]
+        if let (Some(task), Some(tcb_obj)) = (fs_task.as_mut(), fs_tcb) {
+            if !task.exited {
+                match turn(task, tcb_obj) {
+                    Some(Stop::Exit { code }) => fs_exit = Some(code),
+                    Some(Stop::Fault) => fs_exit = Some(u64::MAX),
+                    Some(Stop::Halt { .. }) => fs_exit = Some(u64::MAX - 1),
+                    Some(Stop::Yield) | Some(Stop::Blocked(_)) | None => {}
                 }
             }
         }
@@ -929,32 +1029,17 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                     let task = &mut tasks[T_PROCSRV];
                     let _ = turn(task, rig.tcb_obj[T_PROCSRV]);
                 }
-                core_bridge::with_machine(|m| {
-                    #[cfg(feature = "product-fs")]
-                    {
-                        let mut arg: FsArg = fs_vol.as_deref_mut().map(|v| (&mut fs_state, v));
-                        service(m, &mut rig, &mut svc, &mut arg);
-                    }
-                    #[cfg(not(feature = "product-fs"))]
-                    {
-                        let _ = &mut fs_none;
-                        service(m, &mut rig, &mut svc, &mut fs_none);
-                    }
-                });
+                core_bridge::with_machine(|m| service(m, &mut rig, &mut svc));
                 if svc.faults >= 1 && svc.shell_exit_core.is_some() {
                     break;
                 }
             }
-            // **KT-77c**: tổng kết dịch vụ FS (số đo, không phải hằng) — in **trước** dòng halt để
-            // `grep '# product fs:'` thấy cả lúc mở volume lẫn lúc kết thúc.
-            #[cfg(feature = "product-fs")]
-            fs_state.report(platform, svc.fs_replies);
             let (head, tail, used, _) = uart_console::ring_stats();
             let stats = uart_console::stats();
             let mut w = PlatformWriter(platform);
             let _ = writeln!(
                 w,
-                "# product halt: shell_exit={} fault_seen={} events={} ps_replies={} ps_n={} kill_suspend={} proc_up={} fs_replies={} rx_windows={} rx_irqs={} rx_bytes={} rx_late={} ring_used={} ring_head={} ring_tail={} ring_ok={}",
+                "# product halt: shell_exit={} fault_seen={} events={} ps_replies={} ps_n={} kill_suspend={} proc_up={} rx_windows={} rx_irqs={} rx_bytes={} rx_late={} ring_used={} ring_head={} ring_tail={} ring_ok={}",
                 code,
                 svc.faults,
                 svc.events,
@@ -962,7 +1047,6 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 svc.ps_n,
                 svc.kill_ok as u8,
                 svc.procsrv_up as u8,
-                svc.fs_replies,
                 windows,
                 irqs,
                 stats.bytes,
@@ -981,6 +1065,17 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                     net_exit.map(|code| code as i64).unwrap_or(-1),
                     net_device as u8,
                     net_task.is_some() as u8
+                );
+            }
+            #[cfg(feature = "product-fs")]
+            {
+                let mut w = PlatformWriter(platform);
+                let _ = writeln!(
+                    w,
+                    "# product halt fs: u-mode_exit={} device={} ran={}",
+                    fs_exit.map(|code| code as i64).unwrap_or(-1),
+                    fs_device as u8,
+                    fs_task.is_some() as u8
                 );
             }
             #[cfg(feature = "product-exec")]

@@ -23,20 +23,14 @@ ktest = ["dep:vifast-ktest"]
 # ảnh duy nhất có U-mode; ảnh sản phẩm bật U-mode sẽ kéo cả `probe`/TAP vào — đúng lỗi "user mode
 # phụ thuộc test harness" (OD-K6-1). `ktest` **không** còn là điều kiện của `user`.
 umode = []
+# **`KT-422c`** — nhãn `fs`: phần **kernel** của đường đĩa/FS **sau cutover** — bật module `pci.rs`
+# (ECAM + `init_for` gán BAR cho `virtio-blk`) + map ECAM/cửa sổ MMIO PCIe trong `mmu.rs`. Driver
+# và `vifast-fs` **không** còn ở kernel (chạy trong `fs_qemu` U-mode); kernel chỉ giữ chính sách
+# gán BAR (firmware-less `rv`) mà U-mode không được phép làm. **Không** kéo `ktest`.
+fs = []
 # KT-53: ảnh có U-mode (nạp `init` ELF + sret): `ktest-user`/`ktest-proc`/`ktest-con`/`ktest-exec`
 # (bật thêm `ktest`) và **KT-77b** ảnh sản phẩm `--features product-shell` (không `ktest`).
 user = ["umode"]
-# **KT-77c** — phần **kernel** của virtio-blk (PCI ECAM + driver + cửa sổ MMIO PCIe), tách khỏi
-# harness: trước KT-77c `vblk` khai `ktest` nên ảnh **sản phẩm** bật virtio-blk là kéo cả `probe`/
-# TAP vào — **cùng lỗi** "user mode phụ thuộc test harness" mà KT-77b đã sửa cho U-mode (OD-K6-1).
-# Driver không gọi hàm test nào; `ktest` chỉ cần cho các ảnh test vì chúng dùng chung feature.
-# Không đổi một dòng mã driver nào (chỉ nhãn feature) — kiểm bằng `kt77c-harness-scan.sh`.
-block = []
-# KT-72: PCI ECAM + virtio-blk cho ảnh `ktest-vblk`. Ảnh `ktest` chính giữ nguyên
-# `.text`/mapping: TAP 35 map thử **cùng VA `0x4000_0000`** mà driver vblk map cửa sổ PCIe (2 MiB)
-# — nếu map trong ảnh `ktest` thì TAP 35 đỏ (`AlreadyMapped`). **KT-342**: nhãn này **không** còn
-# kéo `ktest` (trước: `vblk = ["block", "ktest"]`); ảnh test vẫn bật `ktest` qua feature của bin.
-vblk = ["block"]
 # KT-73: PCI (dùng lại của KT-72) + virtio-console 2 queue — ảnh `ktest-con`. **KT-342**: nhãn
 # driver **không** còn kéo `ktest`; ảnh test bật `ktest` qua bin (`ktest-con` required-features).
 vcon = []

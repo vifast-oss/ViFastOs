@@ -32,7 +32,7 @@ use vifast_plat_riscv64::mmu;
 use vifast_plat_riscv64::user;
 use vifast_plat_riscv64::{read_trap_vector, trap_vector, Riscv64Virt};
 
-use crate::{ktest_fpu, ktest_vfs};
+use crate::ktest_fpu;
 
 static PLATFORM: Riscv64Virt = Riscv64Virt;
 
@@ -66,7 +66,7 @@ fn build_rig(m: &mut Machine, u: ObjId) -> Rig {
 }
 
 pub fn run() -> ! {
-    PLATFORM.put_str("TAP version 13\n1..9\n");
+    PLATFORM.put_str("TAP version 13\n1..1\n");
     PLATFORM.set_trap_vector(trap_vector());
     let stvec = read_trap_vector();
     // Bảng trang + arena/guard trước (mmu::init bật satp); ASID lease rồi object layer — **cùng**
@@ -103,9 +103,10 @@ pub fn run() -> ! {
     }
     let mut fails = 0usize;
     // TAP 1..8 — pager + page cache (nguyên văn 8 TAP cũ 30..37, đánh số lại 1..8).
-    ktest_vfs::pager_phase(rig.root, rig.us, rig.ctl, obj.untyped0, &mut fails, 1);
     // TAP 9 — FPU/SIMD eager theo TCB (nguyên văn TAP 38).
-    ktest_fpu::fpu_phase(rig.root, rig.us, rig.ctl, obj.untyped0, &mut fails, 9);
+    // **`KT-422c`** — 8 TAP pager (`ktest_vfs`) **đã xoá** cùng `vifast-vfs` khỏi
+    // `v2/kernel/*/Cargo.toml`; còn TAP **FPU** (KT-418) độc lập, đánh số lại 9 → 1.
+    ktest_fpu::fpu_phase(rig.root, rig.us, rig.ctl, obj.untyped0, &mut fails, 1);
     if fails > 0 {
         PLATFORM.put_str("# ktest halt\n");
         PLATFORM.halt(1)
@@ -113,6 +114,6 @@ pub fn run() -> ! {
     user::print_stack_evidence();
     PLATFORM.put_str("# ktest-pager: taps=9 ok=1\n");
     // PANIC **có chủ đích** (không phải fault): kết thúc boot sạch với đúng **một** dòng PANIC.
-    PLATFORM.put_str("PANIC: KT-70 pager va page cache va FPU xong (9 TAP, 0 fail)\n");
+    PLATFORM.put_str("PANIC: KT-418 FPU xong (1 TAP, 0 fail)\n");
     PLATFORM.halt(1)
 }

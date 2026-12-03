@@ -1319,3 +1319,55 @@ mod surface_tests {
         );
     }
 }
+
+pub mod static_slot {
+    //! Ô `static` **an toàn** cho trạng thái lớn (`.bss`) của chương trình U-mode — **`KT-422c`**.
+    //!
+    //! Vì sao: `Fs` của `vifast-fs` là **13,4 KiB**; dựng nó bằng giá trị trả về khiến 2–3 bản
+    //! cùng sống trên stack (đo trên QEMU rv64: tràn **~50 KiB** > trần 48 KiB của loader) ⇒
+    //! mount đỏ. Đặt **một** bản trong `.bss` (`Fs::empty` là `const fn`) rồi `initialize()` **tại
+    //! chỗ** (`&mut self`) — đỉnh stack còn buffer superblock (~1 KiB).
+    //!
+    //! An toàn: ảnh U-mode chạy **một hart**, ô chỉ dùng ở đường boot đơn luồng (không có
+    //! interrupt handler nào chạm trạng thái này) — cùng lập luận `Sync` với [`heap::Arena`].
+    use core::cell::UnsafeCell;
+
+    /// Ô chứa **một** giá trị, khởi tạo `const`, truy cập `&`/`&mut` không `unsafe` ở chỗ dùng.
+    pub struct StaticSlot<T> {
+        value: UnsafeCell<T>,
+    }
+
+    // SAFETY: ảnh U-mode một hart; chỉ đường boot (đơn luồng) chạm ô — xem doc module.
+    #[allow(unsafe_code)]
+    unsafe impl<T> Sync for StaticSlot<T> {}
+
+    impl<T> StaticSlot<T> {
+        /// Khởi tạo lúc biên dịch (`static SLOT: StaticSlot<T> = StaticSlot::new(T::new())`).
+        pub const fn new(value: T) -> Self {
+            Self {
+                value: UnsafeCell::new(value),
+            }
+        }
+
+        /// Tham chiếu chia sẻ.
+        ///
+        /// # An toàn
+        /// Không được gọi khi đang có `&mut` sống khác (cùng luật `UnsafeCell`); chương trình
+        /// dùng ô **tuần tự**: `get_mut()` ở đường init rồi `get_mut()` trong vòng phục vụ.
+        #[allow(unsafe_code)]
+        pub fn get(&self) -> &T {
+            // SAFETY: xem doc module (một hart, đơn luồng, không alias `&mut`).
+            unsafe { &*self.value.get() }
+        }
+
+        /// Tham chiếu **thay đổi** (đường init/serve tuần tự).
+        ///
+        /// # An toàn
+        /// Như [`Self::get`].
+        #[allow(unsafe_code)]
+        pub fn get_mut(&self) -> &mut T {
+            // SAFETY: xem doc module.
+            unsafe { &mut *self.value.get() }
+        }
+    }
+}

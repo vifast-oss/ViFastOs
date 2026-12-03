@@ -40,8 +40,6 @@ mod ktest_core64;
 #[path = "ktest_fault.rs"]
 mod ktest_fault;
 #[cfg(feature = "suite-base")]
-#[path = "ktest_fs.rs"]
-mod ktest_fs;
 #[cfg(feature = "suite-base")]
 #[path = "ktest_ipi.rs"]
 mod ktest_ipi;
@@ -76,6 +74,11 @@ mod ktest_capa;
 #[cfg(feature = "suite-user")]
 #[path = "ktest_capx.rs"]
 mod ktest_capx;
+#[cfg(feature = "suite-pager")]
+// **KT-418** — FPU/SIMD eager theo TCB: hai tác vụ U-mode dấu chấm động (TAP 9 của ảnh pager).
+#[cfg(feature = "suite-pager")]
+#[path = "ktest_fpu.rs"]
+mod ktest_fpu;
 #[cfg(feature = "suite-user")]
 #[path = "ktest_inv.rs"]
 mod ktest_inv;
@@ -85,13 +88,6 @@ mod ktest_ring;
 #[cfg(feature = "suite-user")]
 #[path = "ktest_user.rs"]
 mod ktest_user;
-#[cfg(feature = "suite-pager")]
-#[path = "ktest_vfs.rs"]
-mod ktest_vfs;
-// **KT-418** — FPU/SIMD eager theo TCB: hai tác vụ U-mode dấu chấm động (TAP 9 của ảnh pager).
-#[cfg(feature = "suite-pager")]
-#[path = "ktest_fpu.rs"]
-mod ktest_fpu;
 // **`D2-270` Lối 4 (`KT-417k`)** — ảnh riêng cho pager + page cache + FPU (9 TAP). Tách khỏi
 // `ktest-user` vì một cây object/Cap dùng chung làm bảng 256 slot đầy khi hai pha này chạy sau
 // 29 TAP trước đó (không nới `MAX_OBJECTS`, không tái dùng `ObjId` — D2-267 B2/B3).
@@ -124,13 +120,9 @@ mod proc_abi;
 #[path = "proc_demo.rs"]
 mod proc_demo;
 
-#[cfg(feature = "suite-vblk")]
-#[path = "ktest_vblk.rs"]
-mod ktest_vblk;
-
-#[cfg(feature = "suite-persist")]
-#[path = "ktest_persist.rs"]
-mod ktest_persist;
+// **`KT-422c`** — hai suite `ktest-vblk`/`ktest-persist` **đã xoá** cùng driver `virtio-blk` +
+// `vifast-fs` của kernel (đĩa/FS chuyển hẳn sang `fs_qemu` U-mode; bằng chứng ở
+// `product-riscv64.sh` dòng `# blk:`/`# fs:`).
 
 #[cfg(feature = "suite-con")]
 #[path = "ktest_con.rs"]
@@ -166,8 +158,6 @@ const _: () = {
         + cfg!(feature = "suite-guard") as u8
         + cfg!(feature = "suite-user") as u8
         + cfg!(feature = "suite-proc") as u8
-        + cfg!(feature = "suite-vblk") as u8
-        + cfg!(feature = "suite-persist") as u8
         + cfg!(feature = "suite-con") as u8
         + cfg!(feature = "suite-exec") as u8
         + cfg!(feature = "suite-ipc") as u8
@@ -222,14 +212,6 @@ pub extern "C" fn rust_main() -> ! {
     #[cfg(feature = "suite-proc")]
     {
         ktest_proc::run()
-    }
-    #[cfg(feature = "suite-vblk")]
-    {
-        ktest_vblk::run()
-    }
-    #[cfg(feature = "suite-persist")]
-    {
-        ktest_persist::run()
     }
     #[cfg(feature = "suite-con")]
     {

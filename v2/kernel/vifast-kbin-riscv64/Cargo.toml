@@ -29,8 +29,8 @@ suite-base = ["ktest"]
 suite-guard = ["ktest"]
 suite-user = ["ktest", "user"]
 suite-proc = ["ktest", "user"]
-suite-vblk = ["ktest", "vblk"]
-suite-persist = ["ktest", "vblk"]
+# **`KT-422c`** — `suite-vblk`/`suite-persist`/feature `vblk` **đã xoá** cùng driver
+# `virtio-blk` + `vifast-fs` của kernel (đĩa/FS chuyển hẳn sang `fs_qemu` U-mode).
 suite-con = ["ktest", "user", "con"]
 suite-exec = ["ktest", "user", "exec"]
 suite-ipc = ["ktest", "user", "ipc"]
@@ -50,8 +50,6 @@ suite-irq = ["ktest", "user"]
 # thật, fault `REPORT_FAULT` bị chặn (`reason=UNMAPPED abi=NotMapped(11)`), ca core
 # `AlreadyMapped`. Giữ đúng **2 `[[bin]]`** (tiền lệ `KT-411b`/`D2-270`); 10 ảnh cũ 0 đổi byte.
 suite-iommu = ["ktest", "vifast-plat-riscv64/iommu"]
-# KT-72: ảnh virtio-blk (PCI ECAM + driver). Bật cùng `ktest`, chỉ cho bin `ktest-vblk`.
-vblk = ["vifast-plat-riscv64/vblk"]
 # KT-53: ảnh test U-mode (kèm ktest) — tách để ảnh chính/guard không link module U-mode.
 user = ["vifast-plat-riscv64/user"]
 # **KT-77b** (OD-K6-2): ảnh **sản phẩm** có U-mode + procsrv + shell. Bật `user` (không `ktest`)
@@ -59,11 +57,11 @@ user = ["vifast-plat-riscv64/user"]
 # `v2/agent/JOURNAL/kt77b-harness-scan.sh`. Ca âm của tiêu chí 3 = build **không** feature này
 # (`bash v2/tools/repro-build.sh` mặc định) ⇒ runner parity phải đỏ `exit 5`.
 product-shell = ["user"]
-# **KT-77c** (D2-123.2): ảnh **sản phẩm** có **FS + virtio-blk** — `ls`/`cat`/ghi tệp/đọc lại sau
-# reboot. Tách `product-fs` khỏi `product-shell` để **ca âm tiêu chí 5(c)** build được ảnh có shell
-# **không** FS (parity FS phải đỏ). Nhãn `block` (crate arch) **không** kéo `ktest` — bài học
-# KT-77b cho virtio-blk (`vblk = ["ktest"]` trước KT-77c).
-product-fs = ["product-shell", "vifast-plat-riscv64/block"]
+# **`KT-422c`** (`D2-271` mục 3) — ảnh **sản phẩm** có **FS U-mode** (`fs_qemu`: driver
+# `virtio-blk` + `vifast-fs` chạy hoàn toàn ở U-mode). Kernel chỉ **gán BAR** (`proc_fs_srv::open`)
+# + cấp cap (`proc_fs_srv::build`); nhãn `block` của crate arch **đã xoá** cùng driver kernel.
+# Tên feature giữ nguyên (`check-no-cfg-test.py` mặc định `product-fs`, `mutants.toml`).
+product-fs = ["product-shell", "vifast-plat-riscv64/fs"]
 # **`KT-421c`** (D2-271 mục 3) — ảnh **sản phẩm** có `netsrv` U-mode: **driver `virtio-net`
 # thật** + ngăn xếp + `socket.vidl` (crate `vifast-netsrv`), kernel chỉ **gán BAR** + cấp cap boot
 # (`proc_netsrv.rs`). Nhãn `net` của crate arch **đã xoá** cùng driver kernel (`D2-271`).
@@ -141,16 +139,14 @@ vifast-core = { path = "../vifast-core" }
 # KT-55: IR conformance (đọc 5 `.scn` bằng `include_str!`) + dòng trace chuẩn hoá dùng chung
 # với sim. Cả hai `no_std`, không cấp phát, không dependency ngoài (D2-21).
 vifast-scenario = { path = "../../lib/vifast-scenario" }
-# KT-71: FS (journal/tx/fsck) + VFS tầng 2 (page cache write-back) — cả hai `no_std`,
-# `#![forbid(unsafe_code)]`; cùng mã chạy trong test host.
-vifast-fs = { path = "../../lib/vifast-fs" }
+# **`KT-422c`** — `vifast-fs`/`vifast-vfs` **đã gỡ** khỏi crate ảnh: FS (journal/tx/fsck) +
+# driver đĩa chạy ở `v2/user/fssrv`/`v2/user/blksrv` (dep U-mode của `fs_qemu.elf`), không còn
+# dòng FS nào trong kernel. Host test của hai crate lib vẫn xanh (`cargo test -p vifast-fs`).
 vifast-traceformat = { path = "../../lib/vifast-traceformat", default-features = false }
 # KT-69: IDL stub sinh từ `.vidl` (method id/label/encode-decode) + ring 1P/1C trên Frame chia sẻ.
 # Cả hai `no_std`, không phụ thuộc crate ngoài (D2-21).
 vifast-idl = { path = "../../lib/vifast-idl" }
 vifast-ring = { path = "../../lib/vifast-ring" }
-# KT-70: pager + page cache tầng 1 (dùng lại `vifast-fs::BlockDev`); bảng mã lỗi cho evidence.
-vifast-vfs = { path = "../../lib/vifast-vfs" }
 vifast-abi = { path = "../../lib/vifast-abi" }
 # KT-72: hằng số/mã lỗi virtio dùng trong ảnh test vblk (logic đã test host ở crate này).
 vifast-virtio = { path = "../../lib/vifast-virtio" }

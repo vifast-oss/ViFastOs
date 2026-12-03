@@ -40,7 +40,7 @@ pub const SLOT_CHILD: usize = 2;
 // `BootCapLayout` chỉ có `self_tcb`/`self_cspace`/`ns_ep`). Chúng giữ làm **bảng nội bộ kernel ↔
 // userland** và được `v2/tools/check-boot-abi.py` canh dưới **Ratchet Sunset**:
 // `len(EP_NAMES) ≤ 17` — **cấm tăng**, chỉ hạ khi từng dịch vụ rời kernel (`KT-421` 6 `EP_NET*`,
-// `KT-422` `EP_FS`, `KT-423`…); dọn sạch ở `KT-424`. Bản sao U-mode vẫn đối chiếu **từng giá trị**
+// `KT-422c` `EP_FS` — **10**, `KT-423`…); dọn sạch ở `KT-424`. Bản sao U-mode vẫn đối chiếu **từng giá trị**
 // (luật 3 của máy kiểm) cho tới khi dịch vụ đó chuyển sang tra cứu động qua `namesrv`.
 // ---------------------------------------------------------------------------------------------
 
@@ -160,64 +160,13 @@ pub const EV_HELP: u64 = 0x507;
 pub const FAULT_EXIT: u64 = 0x608;
 
 // ---------------------------------------------------------------------------------------------
-// **KT-77c** — dịch vụ **FS của ảnh sản phẩm** (`proc_fs.rs`). Không mở ABI mới: request/reply đi
-// trên `NB_SEND`/`NB_RECV` đã có, thêm **một** endpoint và **một** label. Bố cục MR ở
-// `proc_fs.rs` (mỗi request = một reply 4 word).
+// **`KT-422c`** — dịch vụ FS **đã rời kernel**: `proc_fs.rs` xoá cùng driver `virtio-blk` S-mode.
+// `EP_FS`/`FS_REQ`/`FS_REPLY`/`OP_*`/`ST_*` **không còn** ở bảng kernel ↔ userland: endpoint
+// request/reply do **cnode riêng của `fs_qemu`** giữ (`proc_fs_srv::{FS_EP_REQ, FS_EP_REPLY}` —
+// hai cap **copy** từ cspace gốc), và shell U-mode trỏ thẳng slot 7/4 của cspace chính nó bằng
+// hằng **image-internal** `FS_EP` (xem `v2/user/programs/shell.rs`). `EP_NAMES` hạ **11 → 10**
+// (`check-boot-abi.py`).
 // ---------------------------------------------------------------------------------------------
-
-/// Slot endpoint `FS_REQ` → kernel (slot 7 trống từ KT-65; `EP_CTL` = 6 là cap, không phải ep).
-pub const EP_FS: usize = 7;
-/// Label request FS từ shell U-mode → kernel (shell gửi trên [`EP_FS`]).
-pub const FS_REQ: u64 = 0x612;
-/// Label reply FS từ kernel → shell (kernel gửi trên [`EP_REPLY`]).
-pub const FS_REPLY: u64 = 0x613;
-
-/// `OP_PATH` — nạp đường dẫn (byte trong 3 MR word tiếp theo) vào kernel trước thao tác.
-pub const OP_PATH: u64 = 0x10;
-/// `OP_LS` — liệt kê entry thứ `index` của thư mục đang nạp.
-pub const OP_LS: u64 = 0x11;
-/// `OP_CAT` — đọc 24 B tệp tại `offset`.
-pub const OP_CAT: u64 = 0x12;
-/// `OP_WRITE` — ghi `len` B (tạo tệp nếu chưa có).
-pub const OP_WRITE: u64 = 0x13;
-/// `OP_TRUNC` — cắt tệp về `size` (giữ `write` idempotent).
-pub const OP_TRUNC: u64 = 0x14;
-/// `OP_STAT` — kích thước/kiểu của đường dẫn đang nạp.
-pub const OP_STAT: u64 = 0x15;
-/// `OP_SYNC` — `Fs::fsync` + `flush` xuống phương tiện.
-pub const OP_SYNC: u64 = 0x16;
-
-// ---------------------------------------------------------------------------------------------
-// **KT-343** — 11 lệnh `deferred-K7` (D2-239): thao tác FS còn thiếu đi trên **cùng** giao thức
-// `FS_REQ`/`FS_REPLY` đã có của KT-77c (không mở ABI syscall, không thêm endpoint). `OP_PATH2`
-// là **đường dẫn thứ hai** cho `mv`/`ln` — cùng bố cục 24 B/lần như `OP_PATH`; `mv`/`ln` đọc
-// `path` (nguồn) + `path2` (đích), các op còn lại đọc `path`.
-// ---------------------------------------------------------------------------------------------
-
-/// **KT-343** — tạo thư mục (`Fs::mkdir`) trên đường dẫn đang nạp.
-pub const OP_MKDIR: u64 = 0x17;
-/// **KT-343** — xoá mục (`Fs::unlink`; thư mục phải rỗng).
-pub const OP_RM: u64 = 0x18;
-/// **KT-343** — đổi tên/di chuyển (`Fs::rename`): nguồn ở `path`, đích ở `path2`.
-pub const OP_MV: u64 = 0x19;
-/// **KT-343** — tạo liên kết cứng (`Fs::link`): nguồn ở `path`, đích ở `path2`.
-pub const OP_LN: u64 = 0x1a;
-/// **KT-343** — kiểm tra toàn vẹn FS (`Fs::fsck`).
-pub const OP_FSCK: u64 = 0x1b;
-/// **KT-343** — nạp **đường dẫn thứ hai** vào kernel; `len = 0` = bắt đầu mới.
-pub const OP_PATH2: u64 = 0x1c;
-/// **KT-345b** — số liệu volume cho `df` (`fsstat.vidl`): reply `[ST_OK, used, total, block_size]`.
-pub const OP_STATFS: u64 = 0x1d;
-
-/// Reply: thành công (`len`/`kind`/`ino` nằm ở byte cao của word 0).
-pub const ST_OK: u64 = 0;
-/// Reply: hết dữ liệu (hết entry của thư mục / hết tệp).
-pub const ST_END: u64 = 1;
-/// Reply: lỗi — mã lỗi ở byte 1 của word 0 ([`crate::proc_fs`] `err_code`).
-pub const ST_ERR: u64 = 2;
-/// **KT-123**: dịch vụ FS **không sẵn sàng** (ảnh có `product-fs` nhưng mount hỏng). Khác `ST_ERR`
-/// (lỗi của một thao tác cụ thể) — shell in `fs khong san sang` thay vì `fs loi code=<n>`.
-pub const ST_NOFS: u64 = 3;
 
 // ---------------------------------------------------------------------------------------------
 // **KT-342 / KT-421c** — ảnh **sản phẩm** chạy **đồng thời** FS + `exec` (D2-233/D2-243).
@@ -233,8 +182,17 @@ pub const ST_NOFS: u64 = 3;
 /// **KT-342** — `Endpoint` `run <path>` shell → kernel (exec kernel-mediated).
 pub const EP_EXEC: usize = 18;
 
-/// **KT-342** — label `Exec(path)` shell → kernel.
+/// **KT-342** — label `Exec(path)` shell → kernel. **`KT-422c`**: không còn dùng (shell đọc ELF
+/// qua FS U-mode rồi chuyển từng khối bằng `EXEC_BEGIN`/`EXEC_DATA`/`EXEC_END`); giữ giá trị để
+/// bản sao U-mode cũ/ảnh test cũ không lệch số.
 pub const EXEC_REQ: u64 = 0x620;
+/// **`KT-422c`** — `EXEC_BEGIN`: `MR0 = size`, `MR1 = len | 7 byte đầu của path`, `MR2` = 8 byte
+/// tiếp. Shell khai kích thước + đường dẫn (chỉ để in evidence) trước khi chuyển khối.
+pub const EXEC_BEGIN: u64 = 0x622;
+/// **`KT-422c`** — `EXEC_DATA`: `MR0 = n ≤ 24`, `MR1..MR3` = `n` byte ELF (cùng bố cục `OP_CAT`).
+pub const EXEC_DATA: u64 = 0x623;
+/// **`KT-422c`** — `EXEC_END`: hết ảnh; kernel kiểm `len == size` rồi `Tcb.Exec` (nguyên tử).
+pub const EXEC_END: u64 = 0x624;
 /// **KT-342** — label reply lỗi `exec` kernel → shell (thành công thì ảnh shell bị thay).
 pub const EXEC_REPLY: u64 = 0x621;
 

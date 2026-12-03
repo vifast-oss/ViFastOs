@@ -121,9 +121,8 @@ pub mod pager_fault;
 /// ECAM/BAR/cap cho mọi thiết bị virtio.
 /// **`KT-419d`** — glue IOMMU dùng lại đúng đường ECAM/BAR/cap này (feature `iommu`).
 #[cfg(any(
-    feature = "vblk",
+    feature = "fs",
     feature = "vcon",
-    feature = "block",
     feature = "net",
     feature = "input",
     feature = "gpu",
@@ -164,9 +163,8 @@ pub mod user_stack;
 /// **KT-74** (như trên): `apply_tls`/`exec_frame`/`restore_kernel_tp`/`tls_observed`.
 #[cfg(feature = "user")]
 pub mod user_tls;
-/// **KT-72** driver virtio-blk thật (virtqueue + read/write/flush) — chỉ ảnh test.
-#[cfg(any(feature = "vblk", feature = "block"))]
-pub mod virtio_blk;
+// **`KT-422c`** — driver `virtio-blk` **đã xoá** khỏi kernel: đĩa chạy ở `v2/user/blksrv`
+// (crate U-mode), chỉ còn `pci.rs` (ECAM + gán BAR, chính sách nền tảng) cho `proc_fs_srv::open`.
 /// **KT-73** driver virtio-console (`0x1003`) — hai virtqueue rx/tx, dùng lại `pci.rs` của KT-72
 /// (không nhân đôi đường ECAM/BAR). Chỉ ảnh test `ktest-con` (`feature = "vcon"`).
 #[cfg(feature = "vcon")]
