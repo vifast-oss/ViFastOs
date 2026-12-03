@@ -31,3 +31,9 @@ v2/agent/JOURNAL/**/soak/
 v2/agent/JOURNAL/**/parity/
 v2/agent/JOURNAL/**/persist/
 v2/agent/JOURNAL/**/ktest-matrix/
+
+# **`KT-423f`/`KT-423j`** (2026-12-03) — tệp rác do thử nghiệm QEMU monitor/FIFO cục bộ sinh ra ở gốc repo.
+fifo
+fifo*
+mon.out
+*.mon.out
