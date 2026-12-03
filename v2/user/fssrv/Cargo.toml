@@ -39,6 +39,9 @@ vifast-idl = { path = "../../lib/vifast-idl" }
 [dev-dependencies]
 vifast-virtio = { path = "../../lib/vifast-virtio" }
 vifast-virtio-u = { path = "../virtio-u", features = ["fake"] }
+# **`KT-423h`** — đối chiếu bảng tên trong ảnh với **lõi `vifast-namesrv` thật** trên host (một
+# nguồn ngữ nghĩa `ns.vidl`; ảnh không link crate này, chỉ host test).
+vifast-namesrv = { path = "../namesrv" }
 
 # Crate độc lập trên nhánh task (xem đầu tệp) — Lead xoá lúc merge.
 

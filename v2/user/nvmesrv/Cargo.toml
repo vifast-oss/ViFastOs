@@ -58,6 +58,9 @@ vifast-abi = { path = "../../lib/vifast-abi" }
 vifast-pcidrv = { path = "../pcidrv" }
 # Shim ABI U-mode (`MmioRegion`/`call`) — `[lib] name = "vifast_user_abi"`.
 vifast-urt = { path = "../runtime" }
+# **`KT-423h`** — stub typed `blk.vidl` (`capacity`/`sector_size`/`read`/`write`/`flush`) cho tầng
+# dịch vụ `src/blk.rs`: hợp đồng byte **một nguồn** với `spec/protocols/blk.vidl` (`D2-102c`).
+vifast-idl = { path = "../../lib/vifast-idl" }
 # Runtime chương trình U-mode (`entry`, `println!`, `BumpAlloc`) — chỉ bin/program dùng, lib không.
 vifast-rt = { path = "../rt" }
 # `DmaPool`/`DmaBuf` **thuần** (`vifast-virtio`, một nguồn với kernel — `D2-110A`) + hằng PCI.

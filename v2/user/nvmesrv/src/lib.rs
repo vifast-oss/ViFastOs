@@ -83,12 +83,14 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod blk;
 pub mod bus;
 pub mod dev;
 pub mod msix;
 pub mod proto;
 pub mod verify;
 
+pub use blk::{BlkIoError, BlkService, BlkStats, SectorIo};
 pub use bus::{RegError, Regs};
 pub use dev::{
     abi_code, attach, map_io, pa_only, placement, write_not_found, Kind, Nvme, NvmeError,
