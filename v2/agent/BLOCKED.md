@@ -141,3 +141,26 @@ Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi n
 [`archive/BLOCKED-chu-ky-1.md`](archive/BLOCKED-chu-ky-1.md) giữ nguyên văn: bảng REVIEW vòng 1; bảng
 `BLOCKED` theo `PATCH-BRIEF` §1; `YC-01..YC-18`; dòng ViScript; `KT-67`; `KT-74`; `KT-75`; `KT-76`/S1;
 `KT-78`; `KT-77a`; ghi chú phối hợp `KT-80`; vá `KT-77a` sau review.
+
+## 2026-12-03 — Lead trình Agent 0 (sau cutover #2 + W10a/b)
+
+### 1. Trạng thái cần ghi vào `QUEUE.md`
+| Task | Trạng thái đề xuất | Bằng chứng |
+|---|---|---|
+| `KT-421c` | **DONE** (Lead cập nhật ở mục trước) | T2 PASS 82/82 @`efad62ab`; `product-riscv64` 75/0 |
+| `KT-422c` | **REVIEW** (không DONE trọn — xem §2) | FS U-mode mount/ls/cat/write + `exec(path)` + persist 9/9 + `--crash` 15/15; `EP_NAMES 10`; ratchet `driver_files=14 stale=0`; T2 PASS 82/82 @`main` 15:29 JST |
+| `KT-424b` | **DONE** (chờ Agent 0 xác nhận) | 38 host ca, QEMU 28/28, `v2 check`+T1+T2 PASS |
+| `KT-424c` | **DONE** (chờ Agent 0 xác nhận) | 42 host ca, `u1b-demo` QEMU, `v2 check`+T1+T2 PASS |
+| `KT-423i` | **READY** (dep `KT-422c` đã đạt phần cần) | — |
+| `KT-423f` | **BLOCKED thêm** — cần `KT-423i` + commit Lead `kernel_service_files = []` + mở rộng `check-api-boundary.py` (`D2-271` Q3) trước khi mở | — |
+| `KT-423g`, `KT-423h`, `KT-424` | giữ BLOCKED theo dep | — |
+
+### 2. `KT-422c` — DoD #3 KHÔNG đạt (đề nghị tách task)
+- DoD ghi `driver_files=10, stale=5`; **số thật `driver_files=14, stale=0`** (sau khi Lead hạ ratchet 15→14).
+- 4 tệp còn: `plat-{aarch64,x86_64}/src/virtio_blk.rs` + hai `tests/virtio_blk.rs` — phục vụ **ảnh ktest riêng** của aarch64/x86_64 (TAP 19/20/21 a64, 24/25 x64). Xoá kéo theo renumber ~20 TAP + 2 runner + ca âm.
+- **Đề nghị**: mở **`KT-422d`** (1,5 h) "xoá `virtio_blk` a64/x64 + renumber TAP 2 ảnh ktest + ratchet `driver_files=10`" (không chặn `KT-423f` vì 423f chỉ cần `v2/kernel/vifast-virtio` = 0 ở **rv**).
+- Nợ khác: `product-exec` một mình không build (pre-existing); soak thật a64 còn TCP/DNS cũ (KT-300) — dọn trong `KT-424`.
+
+### 3. Ghi chú `D2` cần Agent 0 ban hành
+- `D2-276` (đề nghị): `ktest` rv dồn số TAP 76→71 và `ktest-pager` 9→1 (bỏ pha FS `KT-71`/`KT-77c` cùng `vifast-vfs`) — đổi **hợp đồng đếm TAP** của 2 ảnh ktest; `expected.txt` + `manifest_*` + `evidence_for` đã theo.
+- `D2-277` (đề nghị): `persist.sh` cũ **xoá**, thay bằng `persist-umode.sh` (2 chế độ `--red-selftest` 16 ca + `--crash` 15/15); bước cổng `sau 49/50` đã trỏ runner mới.
