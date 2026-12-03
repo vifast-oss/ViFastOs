@@ -448,7 +448,7 @@ pub fn core_phase() -> usize {
 /// `PANIC` có chủ đích) nên `Machine` vẫn sống và Untyped boot còn chỗ cho 8 TCB + 8
 /// `SchedContext` của bộ ca.
 pub fn smp_phase() -> usize {
-    let outcome = vifast_ktest::smp_suite::run(&PLATFORM, &PLATFORM, 71);
+    let outcome = vifast_ktest::smp_suite::run(&PLATFORM, &PLATFORM, 66);
     {
         let mut w = PlatformWriter(&PLATFORM);
         let _ = writeln!(

@@ -174,7 +174,7 @@ const SBI_ERR_NOT_SUPPORTED: u64 = u64::MAX - 1;
 
 pub fn run() -> ! {
     // KT-336c: kế hoạch TAP = 71 (thêm TAP 70 khoá MCS bọc IRQ; trap lồng dời sang 71).
-    PLATFORM.put_str("TAP version 13\n1..76\n");
+    PLATFORM.put_str("TAP version 13\n1..71\n");
     // KT-45: vector direct-mode trước mọi test trap.
     PLATFORM.set_trap_vector(trap_vector());
     let stvec = read_trap_vector();
@@ -972,12 +972,12 @@ pub fn run() -> ! {
         PLATFORM.halt(1)
     }
 
-    // ---------------------------- 65..69) FS tầng 2 (KT-71) + 70) khoá MCS bọc IRQ (KT-336c)
-    // KT-71: pha FS (TAP 65..69) chạy TRƯỚC trap lồng — mỗi boot chỉ kết thúc một lần bằng
-    // PANIC có chủ đích, nên TAP cuối (trap lồng) bị dời sang 71.
+    // ---------------------------- 65) khoá MCS bọc IRQ (KT-336c) — **KT-422c**: 5 TAP FS (65..69)
+    // **`KT-422c`**: 5 TAP FS tầng 2 (`KT-71`) đã xoá cùng `vifast-vfs` khỏi kernel ⇒ dồn số:
+    // 65 = khoá MCS, 66..68 = SMP, 69..70 = IRQ, 71 = trap lồng.
     // **KT-336c**: khoá MCS bọc `sstatus.SIE` — chạy SAU cùng nhưng TRƯỚC trap lồng (boot chỉ
     // PANIC một lần). Ca này đo trên `core_bridge`-style khoá riêng nên không phụ thuộc pha FS.
-    ktest_lock::lock_phase(&mut fails, 70);
+    ktest_lock::lock_phase(&mut fails, 65);
 
     // **KT-412** — pha SMP dùng chung (TAP 71..73): `Machine::set_harts(n)` từ `BootInfo` thật +
     // 4 hart preemptive qua timer + luật đọc `published` §4.16. Cùng **một** hàm với ảnh
@@ -991,11 +991,11 @@ pub fn run() -> ! {
 
     // **`KT-419`** — hai TAP IRQ ảnh thật (74: ca âm #1 `Ack`; 75: Q5 `Revoke` gỡ binding).
     // Chạy SAU cùng (trước trap lồng) vì boot chỉ kết thúc một lần bằng PANIC có chủ đích.
-    let _ = crate::ktest_irq::irq_phase(&mut fails, 74);
+    let _ = crate::ktest_irq::irq_phase(&mut fails, 69);
 
-    // In `ok 76` TRƯỚC khi kích hoạt: boot này kết thúc bằng `PANIC: nested trap …` + SBI SRST,
+    // In `ok 71` TRƯỚC khi kích hoạt: boot này kết thúc bằng `PANIC: nested trap …` + SBI SRST,
     // không có `# ktest halt`. ktest.sh đòi đúng dòng PANIC này và **không** có PANIC nào khác.
-    PLATFORM.put_str("ok 76 - trap nested panic\n");
+    PLATFORM.put_str("ok 71 - trap nested panic\n");
     {
         let mut w = PlatformWriter(&PLATFORM);
         let _ = writeln!(

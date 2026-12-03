@@ -57,7 +57,7 @@
 # ca âm #1, ngắt UART0 loopback **thật** qua PLIC; 75: Q5 `CNode.Revoke` trên `Untyped` gỡ
 # `IrqHandler.notification` rồi tái bind) ⇒ trap lồng dời sang **76** (tổng **76 TAP**).
 # Số TAP khớp manifest `ktest.sh` + kernel (`ktest_base.rs`/`ktest_irq.rs`).
-ktest 76 76
+ktest 71 71
 ktest-guard 4 4
 
 # **KT-71** (K6, tầng 2 VFS): ảnh chính thêm **5 TAP FS** (65..69: rename đè · truncate +
