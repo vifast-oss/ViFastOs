@@ -42,20 +42,15 @@ use vifast_plat_aarch64::vspace::VSpace;
 use vifast_plat_aarch64::{asm, debug_halt};
 
 use crate::{pci_caps, tap, Console};
+use vifast_plat_common::ns_layout::ep;
 
 // ---------------------------------------------------------------------------------------------
 // Const của giao thức — **khớp** hằng trong `programs/*.rs` (một giao thức, hai phía)
 // ---------------------------------------------------------------------------------------------
 
-/// Ô CSpace chung của rig K5 — **khớp** hằng `EP_*` của procsrv/shell/echo.
+/// Ô CSpace chung của rig K5 — **khớp** hằng hằng endpoint của procsrv/shell/echo.
 const SLOT_UNTYPED: usize = 0;
-const SLOT_EP_FAULT: usize = 1;
-const SLOT_EP_PROC: usize = 2;
 const SLOT_CSPACE: usize = 3;
-const SLOT_EP_REPLY: usize = 4;
-const SLOT_EP_PS: usize = 5;
-const SLOT_EP_EVENTS: usize = 8;
-const SLOT_EP_ECHO: usize = 9;
 /// Cap `Tcb` của echo (để `Tcb.Configure` bind IPC buffer) — user không dùng.
 const SLOT_TCB_ECHO: usize = 10;
 /// Cap `Frame` **boot** của trang IPC buffer (`add_boot_frame`, `KT-417j` — thay object "đại
@@ -379,14 +374,7 @@ fn build_rig(console: &mut Console) -> bool {
         m.put_cap(root, SLOT_UNTYPED, untyped_cap)?;
         let us = SlotRef::new(root, SLOT_UNTYPED);
         // ---- Sáu Endpoint: fault/proc/reply/ps/events/echo (đúng số ô user gọi).
-        for slot in [
-            SLOT_EP_FAULT,
-            SLOT_EP_PROC,
-            SLOT_EP_REPLY,
-            SLOT_EP_PS,
-            SLOT_EP_EVENTS,
-            SLOT_EP_ECHO,
-        ] {
+        for slot in [ep::FAULT, ep::PROC, ep::REPLY, ep::PS, ep::EVENTS, ep::ECHO] {
             make_endpoint(m, root, us, slot)?;
         }
         // ---- Năm TCB.
@@ -477,7 +465,7 @@ fn start_and_run(m: &mut Machine, tcb: ObjId) -> Result<(), KError> {
     m.transition_tcb(tcb, NonReadyTarget::Running { hart: 0 })
 }
 
-/// Vào pha procsrv: đóng gói sẵn yêu cầu **WAIT** trên `EP_PROC` rồi `eret`.
+/// Vào pha procsrv: đóng gói sẵn yêu cầu **WAIT** trên `ep::PROC` rồi `eret`.
 fn enter_procsrv(console: &mut Console) -> ! {
     let root = ROOT.load(Ordering::Acquire);
     let kern = TCB_KERN.load(Ordering::Acquire);
@@ -485,7 +473,7 @@ fn enter_procsrv(console: &mut Console) -> ! {
     let sent = core_bridge::with_machine(|m| -> Result<(), KError> {
         start_and_run(m, procsrv)?;
         let request = msg(WAIT_REQ, &[PID_WAIT, 0, 0, 0])?;
-        m.nb_send(kern, SlotRef::new(root, SLOT_EP_PROC), request)
+        m.nb_send(kern, SlotRef::new(root, ep::PROC), request)
     });
     if sent.is_err() {
         let _ = writeln!(console, "# k5 fail: stage=procsrv-request (xem PANIC sau)");
@@ -503,8 +491,8 @@ fn service_procsrv(m: &mut Machine) -> Result<Option<u64>, KError> {
     let root = ROOT.load(Ordering::Acquire);
     let kern = TCB_KERN.load(Ordering::Acquire);
     let procsrv = TCB_PROCSRV.load(Ordering::Acquire);
-    // ---- 1) Sự kiện procsrv báo (`EP_EVENTS`) — mỗi lần chỉ một message đang chờ.
-    while let Ok(Some(message)) = m.nb_recv(kern, SlotRef::new(root, SLOT_EP_EVENTS)) {
+    // ---- 1) Sự kiện procsrv báo (`ep::EVENTS`) — mỗi lần chỉ một message đang chờ.
+    while let Ok(Some(message)) = m.nb_recv(kern, SlotRef::new(root, ep::EVENTS)) {
         match message.info.label() {
             EV_UP => {
                 EV_UP_N.fetch_add(1, Ordering::Relaxed);
@@ -522,8 +510,8 @@ fn service_procsrv(m: &mut Machine) -> Result<Option<u64>, KError> {
             _ => {}
         }
     }
-    // ---- 2) Trả lời của procsrv (`EP_REPLY`) — rút để hàng Endpoint không đầy.
-    while let Ok(Some(message)) = m.nb_recv(kern, SlotRef::new(root, SLOT_EP_REPLY)) {
+    // ---- 2) Trả lời của procsrv (`ep::REPLY`) — rút để hàng Endpoint không đầy.
+    while let Ok(Some(message)) = m.nb_recv(kern, SlotRef::new(root, ep::REPLY)) {
         match message.info.label() {
             REPLY_WAIT => {
                 REPLY_WAIT_N.fetch_add(1, Ordering::Relaxed);
@@ -538,7 +526,7 @@ fn service_procsrv(m: &mut Machine) -> Result<Option<u64>, KError> {
     if EV_WAIT_N.load(Ordering::Acquire) >= 1 && EV_KILL_N.load(Ordering::Acquire) == 0 {
         let request = msg(KILL_REQ, &[PID_KILL, 0, 0, 0])?;
         // Endpoint có thể còn đầy nếu procsrv chưa rút; `Busy` là bình thường ⇒ thử lại lượt sau.
-        let _ = m.nb_send(kern, SlotRef::new(root, SLOT_EP_PROC), request);
+        let _ = m.nb_send(kern, SlotRef::new(root, ep::PROC), request);
     }
     // ---- 4) Đủ hai yêu cầu ⇒ kết thúc pha (ĐIỂM TIẾP QUẢN DUY NHẤT của pha này).
     let done = EV_KILL_N.load(Ordering::Acquire) >= 1
@@ -617,13 +605,13 @@ pub fn after_exit(code: u64) -> Option<u64> {
     None
 }
 
-/// Rút `EP_EVENTS` (HELP/ECHO) — gọi ở **đầu** [`k5_echo`] (ranh giới pha shell→echo) và ở
+/// Rút `ep::EVENTS` (HELP/ECHO) — gọi ở **đầu** [`k5_echo`] (ranh giới pha shell→echo) và ở
 /// `Exit` của shell.
 fn drain_shell_events() {
     let root = ROOT.load(Ordering::Acquire);
     let kern = TCB_KERN.load(Ordering::Acquire);
     core_bridge::with_machine(|m| {
-        while let Ok(Some(message)) = m.nb_recv(kern, SlotRef::new(root, SLOT_EP_EVENTS)) {
+        while let Ok(Some(message)) = m.nb_recv(kern, SlotRef::new(root, ep::EVENTS)) {
             match message.info.label() {
                 EV_HELP => {
                     EV_HELP_N.fetch_add(1, Ordering::Relaxed);
@@ -711,7 +699,7 @@ pub extern "C" fn k5_shell() -> ! {
 #[no_mangle]
 pub extern "C" fn k5_echo() -> ! {
     let mut console = Console;
-    // **Ranh giới pha**: message `help`/`echo` của shell nằm trong hàng `EP_EVENTS` **sau** khi
+    // **Ranh giới pha**: message `help`/`echo` của shell nằm trong hàng `ep::EVENTS` **sau** khi
     // TCB shell `Exit` (core hoãn/xoá message theo `unlink_tcb_queues` chỉ khi rời pha; đo được
     // message còn nguyên ở đây). Rút **trước** khi đọc bằng chứng ⇒ TAP 43 thấy `help_cmds` +
     // `echo_len` do kernel đọc, không tin lời chương trình.
@@ -760,12 +748,12 @@ pub extern "C" fn k5_echo() -> ! {
         );
         index += 1;
     }
-    // ---- Server chặn `Recv(EP_ECHO)` **trước** khi echo gửi ⇒ message giao ngay khi gửi.
+    // ---- Server chặn `Recv(ep::ECHO)` **trước** khi echo gửi ⇒ message giao ngay khi gửi.
     let root = ROOT.load(Ordering::Acquire);
     let server = TCB_SERVER.load(Ordering::Acquire);
     let echo = TCB_ECHO.load(Ordering::Acquire);
     let entered = core_bridge::with_machine(|m| -> Result<(), KError> {
-        m.recv(server, SlotRef::new(root, SLOT_EP_ECHO), None)?;
+        m.recv(server, SlotRef::new(root, ep::ECHO), None)?;
         start_and_run(m, echo)
     });
     if entered.is_err() {

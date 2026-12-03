@@ -28,6 +28,7 @@
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
+use crate::proc_abi::ep;
 use vifast_core::{CapId, Machine, ObjId, ObjType, SlotRef};
 
 /// Ô cap `VSpace` của **chính** ảnh — `BootCapLayout.self_vspace`
@@ -101,10 +102,6 @@ pub const SHARED_FRAME_PA: u64 = 0x8360_0000;
 /// Cỡ Frame chia sẻ: **4 KiB** (`add_boot_frame` chỉ nhận `12`/`21`/`30`; một sector 512 B +
 /// dư cho PRP/list là đủ, không đốt thêm bộ nhớ).
 pub const SHARED_FRAME_BITS: u8 = 12;
-/// Ô Endpoint **request** `blk.vidl` (fssrv → nvmesrv).
-pub const BLK_EP_REQ: usize = 46;
-/// Ô Endpoint **reply** `blk.vidl` (nvmesrv → fssrv).
-pub const BLK_EP_REP: usize = 47;
 /// Ô Endpoint kênh **`ns.vidl`** (nvmesrv đăng ký tên `blk`; fssrv là server định danh tạm).
 pub const NS_CHANNEL: usize = 48;
 
@@ -135,7 +132,7 @@ pub fn remember_load_untyped(cap: CapId) {
 pub fn publish(m: &mut Machine, root: ObjId, fs: ObjId) -> bool {
     let source = SlotRef::new(root, 0);
     // (1) Ba Endpoint: request/reply `blk.vidl` + kênh đăng ký tên `ns.vidl`.
-    for slot in [BLK_EP_REQ, BLK_EP_REP, NS_CHANNEL] {
+    for slot in [ep::BLK_REQ, ep::BLK_REPLY, NS_CHANNEL] {
         let Ok(cap) = m.retype(source, ObjType::Endpoint, 0, 0) else {
             return false;
         };

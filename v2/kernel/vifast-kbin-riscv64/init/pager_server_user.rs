@@ -20,7 +20,7 @@ extern crate vifast_vfs;
 mod common;
 
 use common::{
-    result, P_DISK0, P_EP_FAULT, P_EP_REPLY, P_POOL0, P_SELF, P_STATS, P_VSPACE, P_VS_A, P_VS_B,
+    result, P_DISK0, P_SLOT_FAULT, P_SLOT_REPLY, P_POOL0, P_SELF, P_STATS, P_VSPACE, P_VS_A, P_VS_B,
     P_VS_C, P_VS_D, VA_DISK, VA_POOL, VA_RESULT, VA_STATS, CLIENTS, DISK_FRAMES, FLAGS_RU,
     FLAGS_RWU,
 };
@@ -251,7 +251,7 @@ impl Server {
     /// Gửi `served`; `status_id = 0` ⇔ thành công (mọi mã lỗi khác lấy từ [`err`]).
     fn send_served(&mut self, client: u32, page: u32, slot: u8, status_id: u16) {
         let (info_word, mr) = encode_served(client, page, u32::from(slot), u32::from(status_id));
-        let _ = nb_send(P_EP_REPLY, info_word, mr);
+        let _ = nb_send(P_SLOT_REPLY, info_word, mr);
     }
 
     fn reject_status(&mut self, client: u32, page: u32, status: vifast_vfs::Status) {
@@ -404,7 +404,7 @@ pub extern "C" fn _start() -> ! {
     st(Stat::SectorSize, BLOCK_SIZE as u64);
     st(Stat::Clients, u64::from(CLIENTS));
     let (ready_info, ready_mr) = encode_ready();
-    if nb_send(P_EP_REPLY, ready_info, ready_mr)[0] != 0 {
+    if nb_send(P_SLOT_REPLY, ready_info, ready_mr)[0] != 0 {
         exit(62)
     }
     put(b"U: pager up\n");
@@ -416,7 +416,7 @@ pub extern "C" fn _start() -> ! {
         }
         let mut handled = 0;
         while handled < 4 {
-            let answer = nb_recv(P_EP_FAULT);
+            let answer = nb_recv(P_SLOT_FAULT);
             if answer[0] != 0 {
                 break;
             }
@@ -441,7 +441,7 @@ pub extern "C" fn _start() -> ! {
                         stats.hits as u32,
                         stats.misses as u32,
                     );
-                    let _ = nb_send(P_EP_REPLY, finish_info, finish_mr);
+                    let _ = nb_send(P_SLOT_REPLY, finish_info, finish_mr);
                     server.publish();
                     server.done = true;
                 }

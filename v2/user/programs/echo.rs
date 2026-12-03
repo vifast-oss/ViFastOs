@@ -7,7 +7,7 @@
 //! 1. đọc **MR4..MR7** mà kernel đã ghi sẵn vào IPC buffer (`mrs()` — trang do loader map);
 //! 2. ghi lại 4 word đó với một **biến đổi biết trước** (`set_mr()`), chứng minh chiều **ghi**
 //!    buffer của U-mode;
-//! 3. `send(EP_ECHO, label, 4 MR thanh ghi)` với `length = 8` ⇒ kernel phải đọc **thêm**
+//! 3. `send(ep::ECHO_U64, label, 4 MR thanh ghi)` với `length = 8` ⇒ kernel phải đọc **thêm**
 //!    MR4..MR7 từ buffer vừa ghi (chiều **đọc** buffer của kernel qua hook `SyscallEnv`);
 //! 4. `Exit(0)`.
 //!
@@ -16,11 +16,12 @@
 #![no_std]
 #![no_main]
 
+#[path = "../../kernel/vifast-plat-common/src/ns_layout.rs"]
+mod ns_layout;
+use ns_layout::ep;
 extern crate vifast_user_abi;
 use vifast_user_abi::{exit, mrs, put, send, set_mr};
 
-/// Ô cap Endpoint echo trong CSpace chung của ảnh (khớp `k5user::SLOT_EP_ECHO`).
-const EP_ECHO: u64 = 9;
 /// Label của message echo (khớp `k5user::ECHO_LABEL`).
 const ECHO_LABEL: u64 = 0x660;
 /// Dịch bit `length` trong `MessageInfo` (`spec/abi.toml`).
@@ -64,7 +65,7 @@ pub extern "C" fn _start() -> ! {
     put_hex(after[0]);
     put(b"\n");
     let info = ECHO_LABEL | (8u64 << INFO_LEN_SHIFT);
-    let _ = send(EP_ECHO, info, REG_MRS);
+    let _ = send(ep::ECHO_U64, info, REG_MRS);
     exit(0)
 }
 

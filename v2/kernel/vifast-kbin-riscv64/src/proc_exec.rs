@@ -7,7 +7,7 @@
 //! `spec/abi.toml` đóng băng 16 syscall (`0..15`) và `[object].Tcb` **không** có method `Exec`
 //! (D2-15/D2-74); luật vòng này cấm sửa `spec/` (D2-04). Quyết định *exec tiến trình nào sang
 //! ảnh nào* là **policy** (D2-96) — kernel thi hành, shell chỉ gửi yêu cầu trên `Endpoint`
-//! `EP_EXEC` bằng `NBSend` (đường IPC đã có, **không** mở ABI).
+//! `ep::EXEC` bằng `NBSend` (đường IPC đã có, **không** mở ABI).
 //!
 //! # KT-347 — **đọc ELF từ FS** (đóng nợ KT-346 mục 1)
 //!
@@ -39,7 +39,9 @@ use vifast_plat_riscv64::static_slot::Scratch;
 use vifast_plat_riscv64::trap::{TrapFrame, REG_SP};
 use vifast_plat_riscv64::user::{LoadedInit, USER_STACK_TOP};
 
-use crate::proc_abi::{EP_EXEC, EXEC_BEGIN, EXEC_DATA, EXEC_END, EXEC_REPLY};
+use crate::proc_abi::ep;
+
+use crate::proc_abi::{EXEC_BEGIN, EXEC_DATA, EXEC_END, EXEC_REPLY};
 
 /// Số byte đường dẫn tối đa mang trong **hai** MR word (8 + 8).
 const MAX_PATH: usize = 16;
@@ -63,24 +65,25 @@ const _: () = assert!(
 /// Buffer scratch đọc ELF từ FS — **tái dùng** (nhiều lượt `run` hỏng rồi thử lại).
 static ELF_BUF: Scratch<[u8; MAX_ELF_BYTES]> = Scratch::new([0u8; MAX_ELF_BYTES]);
 
-/// Đường IPC `run` shell → kernel: endpoint `EP_EXEC` + object của nó.
+/// Đường IPC `run` shell → kernel: endpoint `ep::EXEC` + object của nó.
 pub struct ExecRig {
-    /// Slot `EP_EXEC` trong CNode gốc (kernel giữ).
+    /// Slot `ep::EXEC` trong CNode gốc (kernel giữ).
     pub ep: SlotRef,
 }
 
-/// Dựng endpoint `EP_EXEC` (16 slot dùng chung cspace sản phẩm).
+/// Dựng endpoint `ep::EXEC` (16 slot dùng chung cspace sản phẩm).
 pub fn build(m: &mut Machine, root: ObjId, us: SlotRef) -> ExecRig {
     let cap = m
         .retype(us, vifast_core::ObjType::Endpoint, 0, 0)
-        .expect("KT-342: retype EP_EXEC");
-    m.put_cap(root, EP_EXEC, cap).expect("KT-342: put EP_EXEC");
+        .expect("KT-342: retype ep::EXEC");
+    m.put_cap(root, ep::EXEC, cap)
+        .expect("KT-342: put ep::EXEC");
     ExecRig {
-        ep: SlotRef::new(root, EP_EXEC),
+        ep: SlotRef::new(root, ep::EXEC),
     }
 }
 
-/// Kết quả một lượt phục vụ `EP_EXEC`.
+/// Kết quả một lượt phục vụ `ep::EXEC`.
 pub enum Outcome {
     /// Không có yêu cầu (endpoint rỗng) — vòng sau thử lại.
     Empty,
@@ -117,7 +120,7 @@ const ERR_BAD_PATH: u64 = 8;
 // Trước `KT-422c`, kernel đọc tệp từ `Fs` của chính nó (`proc_fs::read_file`). Driver + FS đã ra
 // U-mode, nên đường đọc tệp duy nhất là **shell đọc qua FS server** rồi chuyển từng khối 24 B
 // (3 MR word) cho kernel; kernel **không** còn `vifast-fs`/`File`/đĩa. Không mở ABI mới: vẫn là
-// `NBSend` trên endpoint `EP_EXEC` đã có (label mới chỉ là **nội bộ ảnh**).
+// `NBSend` trên endpoint `ep::EXEC` đã có (label mới chỉ là **nội bộ ảnh**).
 // ---------------------------------------------------------------------------------------------
 
 /// Trần kích thước một ảnh `run` — bằng cỡ buffer scratch ([`MAX_ELF_BYTES`]).
@@ -293,7 +296,7 @@ fn reply_outside(tcb_k: ObjId, reply: SlotRef, code: u64) -> Outcome {
     vifast_plat_riscv64::core_bridge::with_machine(|m| reply_error(m, tcb_k, reply, code))
 }
 
-/// Trả `EXEC_REPLY(err)` cho shell trên endpoint reply của procsrv (`EP_REPLY`, slot 4) — shell
+/// Trả `EXEC_REPLY(err)` cho shell trên endpoint reply của procsrv (`ep::REPLY`, slot 4) — shell
 /// đang `NBRecv` chờ trong `cmd_run`.
 fn reply_error(m: &mut Machine, tcb_k: ObjId, reply: SlotRef, code: u64) -> Outcome {
     let info = match vifast_core::MessageInfo::new(EXEC_REPLY as u32, 0, false, 0, 1) {

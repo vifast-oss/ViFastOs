@@ -11,7 +11,7 @@
 //! | slot | cap |
 //! |---|---|
 //! | 0 | `CNode` của chính cspace |
-//! | 1 | `Endpoint` `EP_SRV` (gửi `Call` tới server) |
+//! | 1 | `Endpoint` `SLOT_SRV` (gửi `Call` tới server) |
 //! | 2 | `Reply` (client **không** dùng — ca âm "Call trên cap không phải Endpoint") |
 //! | 9 | **rỗng** — ca âm "Call trên ô rỗng" |
 //!
@@ -25,15 +25,15 @@ extern crate vifast_user_abi;
 use vifast_user_abi::{call, exit, info, info_label, init_ipc_buffer, put, set_recv_window};
 
 /// Slot `Endpoint` — nơi client gửi `Call` tới server.
-const SLOT_EP_SRV: u64 = 1;
+const SLOT_SRV: u64 = 1;
 /// Slot `Reply` — **không** phải Endpoint: `Call` trên nó phải trả lỗi (ca âm).
 const SLOT_REPLY: u64 = 2;
 /// Slot **rỗng** — `Call` trên ô rỗng phải trả `InvalidCapability` (1) (ca âm).
 const SLOT_EMPTY: u64 = 9;
-/// **KT-306** — bản cap `EP_KERN` của **dịch vụ kernel** `NetPing`. Client **không** phải net
+/// **KT-306** — bản cap `SLOT_KERN` của **dịch vụ kernel** `NetPing`. Client **không** phải net
 /// server ⇒ request **hợp lệ** vẫn bị từ chối `InsufficientRights` (3): đây là phép kiểm **quyền**
 /// của dịch vụ (không phải kiểm định dạng chuỗi).
-const SLOT_EP_KERN: u64 = 3;
+const SLOT_KERN: u64 = 3;
 /// Label `NetPing` **hợp lệ** — dùng cho ca âm quyền (chỉ **caller** sai).
 const LABEL_NETPING: u32 = 0x291;
 
@@ -80,7 +80,7 @@ pub extern "C" fn _start() -> ! {
     // ---- 1) `Call` **chặn** trên Endpoint: kernel chạy server U-mode (server gọi kernel driver
     // ping) rồi resume ta với `Reply(rtt)`.
     // `answer = [error, value, MessageInfo, MR0..MR3]`.
-    let answer = call(SLOT_EP_SRV, info(LABEL_REQ, 0, false, 1), [TARGET_IP, 0, 0, 0]);
+    let answer = call(SLOT_SRV, info(LABEL_REQ, 0, false, 1), [TARGET_IP, 0, 0, 0]);
     if answer[0] != 0 {
         put(b"# netsrv: client call err=");
         put_u64(answer[0]);
@@ -118,11 +118,11 @@ pub extern "C" fn _start() -> ! {
     put_u64(wrong[0]);
     put(b" ok=1\n");
 
-    // ---- 4) **KT-306** ca âm **quyền**: client giữ cap `EP_KERN` và gửi request **hợp lệ**
+    // ---- 4) **KT-306** ca âm **quyền**: client giữ cap `SLOT_KERN` và gửi request **hợp lệ**
     // (`label = 0x291`, `MR0 = ip`) nhưng **không phải** net server ⇒ dịch vụ kernel trả
     // `InsufficientRights` (3) trong `MR0` và **không** gửi gói nào. Cap một mình **không đủ**.
     let rogue = call(
-        SLOT_EP_KERN,
+        SLOT_KERN,
         info(LABEL_NETPING, 0, false, 1),
         [TARGET_IP, 0, 0, 0],
     );

@@ -33,6 +33,8 @@ use vifast_core::{Machine, ObjId, ObjType, SlotRef};
 use vifast_plat_riscv64::pci::{self, BAR_ASSIGN_BASE_NET};
 use vifast_plat_riscv64::pci::{PciError, VirtioKind};
 
+use crate::proc_abi::ep;
+
 use crate::proc_abi::{SLOT_CSPACE, TCB_SLOT_SELF};
 
 // ---------------------------------------------------------------------------------------------
@@ -40,11 +42,11 @@ use crate::proc_abi::{SLOT_CSPACE, TCB_SLOT_SELF};
 // ---------------------------------------------------------------------------------------------
 
 /// Ô `Endpoint` request của server — client `socket.vidl` gửi vào (`NBSend`).
-pub const NETSRV_EP_REQ: usize = 9;
+pub const NETSRV_SLOT_REQ: usize = 9;
 /// Ô `Endpoint` reply của server — server `NBSend` kết quả về.
-pub const NETSRV_EP_REPLY: usize = 15;
+pub const NETSRV_SLOT_REPLY: usize = 15;
 /// Ô `Endpoint` fault của netsrv (`Exit` đi hàng gửi — D2-25).
-const NETSRV_EP_FAULT: usize = 4;
+const NETSRV_SLOT_FAULT: usize = 4;
 /// Ô `SchedContext` của netsrv trong cnode riêng.
 pub const NETSRV_SC_SLOT: usize = 30;
 /// Cỡ cnode của netsrv: **64 ô** như cnode gốc (đủ `0..42` cho cap boot + ô nháp Retype).
@@ -190,21 +192,21 @@ pub fn build(
         .expect("KT-421c: cap pci_mmio");
 
     // 3) Hai endpoint nội ảnh: request (client `socket.vidl`) + reply. Không phải boot ABI
-    //    (`R4` chỉ canh bản sao `EP_*` cũ; đây là cặp **mới** do chính server sở hữu).
+    //    (`R4` chỉ canh bản sao endpoint cũ; đây là cặp **mới** do chính server sở hữu).
     let ep_req = m
         .retype(us, ObjType::Endpoint, 0, 0)
         .expect("KT-421c: retype endpoint request");
-    m.put_cap(cnode, NETSRV_EP_REQ, ep_req)
+    m.put_cap(cnode, NETSRV_SLOT_REQ, ep_req)
         .expect("KT-421c: put endpoint request");
     let ep_reply = m
         .retype(us, ObjType::Endpoint, 0, 0)
         .expect("KT-421c: retype endpoint reply");
-    m.put_cap(cnode, NETSRV_EP_REPLY, ep_reply)
+    m.put_cap(cnode, NETSRV_SLOT_REPLY, ep_reply)
         .expect("KT-421c: put endpoint reply");
     let ep_fault = m
         .retype(us, ObjType::Endpoint, 0, 0)
         .expect("KT-421c: retype endpoint fault");
-    m.put_cap(cnode, NETSRV_EP_FAULT, ep_fault)
+    m.put_cap(cnode, NETSRV_SLOT_FAULT, ep_fault)
         .expect("KT-421c: put endpoint fault");
 
     // 4) TCB + SchedContext của netsrv — cùng nguồn byte (`us`) với procsrv/shell/probe.
@@ -222,10 +224,10 @@ pub fn build(
     let tcb_obj = m.cap_obj(tcb_cap).expect("KT-421c: tcb obj netsrv");
     m.tcb_configure(tcb, Some(SlotRef::new(cnode, SLOT_CSPACE)))
         .expect("KT-421c: cspace netsrv");
-    m.tcb_set_fault_ep(tcb, SlotRef::new(cnode, NETSRV_EP_FAULT))
+    m.tcb_set_fault_ep(tcb, SlotRef::new(cnode, NETSRV_SLOT_FAULT))
         .expect("KT-421c: fault ep netsrv");
     m.sched_control_configure(
-        SlotRef::new(root, crate::proc_abi::EP_CTL),
+        SlotRef::new(root, crate::proc_abi::ep::CTL),
         SlotRef::new(cnode, NETSRV_SC_SLOT),
         1_000,
         10_000,

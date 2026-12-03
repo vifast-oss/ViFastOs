@@ -1167,7 +1167,7 @@ impl NsTransport for NsEndpoint {
 fn ca_16_namesrv_dang_ky_tra_cuu() {
     println!("# ca 16: namesrv đăng ký/tra cứu/gỡ");
     assert_eq!(ns_client::NS_EP, 28, "ns_ep của spec là 28");
-    assert_eq!(ns_client::NS_EP_SLOT, 28);
+    assert_eq!(ns_client::NS_BOOT_SLOT, 28);
     let mut client = NsClient::new(NsEndpoint::new());
     assert_eq!(client.ep(), 28);
     client.register_self(7).expect("đăng ký tên socket phải OK");

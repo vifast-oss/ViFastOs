@@ -16,11 +16,14 @@
 //! `JOURNAL/kt77b-harness-scan.sh` §slot; tệp đó **không** có mục `slot`, phát hiện của `KT-416b`
 //! `review/agent0/GOI-ABI-KIEN-TRUC.md` §B.1 #8.)
 //!
-//! **`KT-420b` — `boot_abi = 2`**: chỉ **3** hằng dưới đây còn thuộc **bố cục boot**
-//! (`BootCapLayout`: [`TCB_SLOT_SELF`], [`SLOT_CSPACE`], [`NS_EP`]). 11 `EP_*` **rời** bố cục boot
-//! theo PA (a) **Ratchet Sunset** — vẫn giữ ở tệp này làm **bảng nội bộ kernel ↔ userland**, canh
-//! bởi `check-boot-abi.py` với trần `len(EP_NAMES) ≤ 17` (chỉ hạ khi từng dịch vụ rời kernel:
-//! `KT-421` 6 `EP_NET*`, `KT-422` `EP_FS`, `KT-423`…, dọn sạch ở `KT-424`).
+//! **`KT-424`** — **12 hằng endpoint legacy đã xoá** khỏi tệp này (`D2-274` R4, chốt đại tu
+//! `KT-424`). Chúng không còn là hợp đồng kernel ↔ userland; bố cục cspace chung nay nằm ở **một**
+//! bảng tên có biên [`ns_layout::ROWS`] (`init/ns_layout.rs`, khuôn `NameTable` của `vifast-namesrv`)
+//! mà kernel **và** mọi chương trình U-mode `#[path]`-include **cùng** tệp ⇒ không còn bản sao để
+//! trôi, và mã nguồn tra cứu theo **tên** ([`ep::PROC`]) thay vì viết số.
+//!
+//! Ở tệp này chỉ còn **hằng bố cục boot** (`boot_abi = 3`, `BootCapLayout`): [`TCB_SLOT_SELF`],
+//! [`SLOT_CSPACE`], [`NS_EP`] và 5 ô `35..=39`; cùng các nhãn message [`PS_REQ`]/[`EXEC_BEGIN`]…
 //!
 //! Không logic, không `unsafe`, không cấp phát (R1/R5 không áp dụng; tệp chỉ khai báo hằng).
 
@@ -36,28 +39,14 @@ pub const SLOT_SHELL: usize = 1;
 pub const SLOT_CHILD: usize = 2;
 
 // ---------------------------------------------------------------------------------------------
-// **LEGACY (KT-420b)** — 11 `EP_*` dưới đây **KHÔNG còn thuộc** bố cục boot ABI (`boot_abi = 2`,
-// `BootCapLayout` chỉ có `self_tcb`/`self_cspace`/`ns_ep`). Chúng giữ làm **bảng nội bộ kernel ↔
-// userland** và được `v2/tools/check-boot-abi.py` canh dưới **Ratchet Sunset**:
-// `len(EP_NAMES) ≤ 17` — **cấm tăng**, chỉ hạ khi từng dịch vụ rời kernel (`KT-421` 6 `EP_NET*`,
-// `KT-422c` `EP_FS` — **10**, `KT-423`…); dọn sạch ở `KT-424`. Bản sao U-mode vẫn đối chiếu **từng giá trị**
-// (luật 3 của máy kiểm) cho tới khi dịch vụ đó chuyển sang tra cứu động qua `namesrv`.
+// **`KT-424`** (`D2-274` R4) — **bảng tên → ô cspace** của ảnh: một nguồn duy nhất, dùng chung với
+// mọi chương trình U-mode (`#[path]`-include đúng tệp, khuôn `init/ring_common.rs`). Tệp bảng là
+// `init/ns_layout.rs`; ở đây chỉ **re-export** module [`ep`] để mã kernel viết `ep::PROC` thay cho
+// hằng số chép tay. `v2/tools/check-boot-abi.py` đọc `ns_layout::ROWS` và bắt mọi `const endpoint`
+// mọc lại (luật "0 hardcode").
 // ---------------------------------------------------------------------------------------------
 
-/// Slot cspace của endpoint fault (core ghi `FaultKind` — D2-25/QD §1 Q-A).
-pub const EP_FAULT: usize = 1;
-/// Slot endpoint yêu cầu `wait`/`kill` → procsrv.
-pub const EP_PROC: usize = 2;
-/// Slot endpoint `LINE` của KT-65 (KT-73 bỏ đường này; giữ slot để bố cục không đổi).
-pub const EP_UART: usize = 3;
-/// Slot endpoint reply của procsrv.
-pub const EP_REPLY: usize = 4;
-/// Slot endpoint `PS_REQ` → kernel.
-pub const EP_PS: usize = 5;
-/// Slot cap `SchedControl` (không phải endpoint).
-pub const EP_CTL: usize = 6;
-/// Slot endpoint sự kiện procsrv → kernel (`EV_*`).
-pub const EP_EVENTS: usize = 8;
+pub use vifast_plat_common::ns_layout::ep;
 
 /// Slot giữ cap `CNode` của chính cspace (shell/procsrv không dùng; bố cục cố định).
 pub const SLOT_CSPACE: usize = 20;
@@ -78,7 +67,7 @@ pub const SC_SLOTS: [usize; 5] = [30, 31, 32, 33, 34];
 pub const TCB_SLOT_SELF: usize = 10;
 
 /// **KT-420b** — slot cap `Endpoint` của **namesrv** (dịch vụ định danh endpoint, `KT-420`):
-/// mỗi tiến trình tra cứu endpoint của dịch vụ khác theo **tên** thay vì 17 hằng `EP_*`
+/// mỗi tiến trình tra cứu endpoint của dịch vụ khác theo **tên** thay vì 17 hằng hằng endpoint
 /// hardcode. Đây là `BootCapLayout.ns_ep`. Ô 28 là ô trống sau bố cục cũ (0..27 đã dùng; ô 19 để
 /// dành), không đụng slot nào khác.
 pub const NS_EP: usize = 28;
@@ -161,10 +150,10 @@ pub const FAULT_EXIT: u64 = 0x608;
 
 // ---------------------------------------------------------------------------------------------
 // **`KT-422c`** — dịch vụ FS **đã rời kernel**: `proc_fs.rs` xoá cùng driver `virtio-blk` S-mode.
-// `EP_FS`/`FS_REQ`/`FS_REPLY`/`OP_*`/`ST_*` **không còn** ở bảng kernel ↔ userland: endpoint
-// request/reply do **cnode riêng của `fs_qemu`** giữ (`proc_fs_srv::{FS_EP_REQ, FS_EP_REPLY}` —
+// `fs` (slot 7)/`FS_REQ`/`FS_REPLY`/`OP_*`/`ST_*` **không còn** ở bảng kernel ↔ userland: endpoint
+// request/reply do **cnode riêng của `fs_qemu`** giữ (`proc_fs_srv::{ep::FS, ep::REPLY}` —
 // hai cap **copy** từ cspace gốc), và shell U-mode trỏ thẳng slot 7/4 của cspace chính nó bằng
-// hằng **image-internal** `FS_EP` (xem `v2/user/programs/shell.rs`). `EP_NAMES` hạ **11 → 10**
+// hằng **image-internal** `ep::FS` (xem `v2/user/programs/shell.rs`). `SVC_NAMES` hạ **11 → 10**
 // (`check-boot-abi.py`).
 // ---------------------------------------------------------------------------------------------
 
@@ -172,15 +161,12 @@ pub const FAULT_EXIT: u64 = 0x608;
 // **KT-342 / KT-421c** — ảnh **sản phẩm** chạy **đồng thời** FS + `exec` (D2-233/D2-243).
 // Không mở ABI mới: các đường đi trên `NB_SEND`/`NB_RECV`/`Call` + Endpoint đã có.
 //
-// **`KT-421c`** (Ratchet Sunset, `D2-271` mục 3) — **sáu** `EP_NET*` đã **xoá** cùng driver
+// **`KT-421c`** (Ratchet Sunset, `D2-271` mục 3) — **sáu** endpoint `net*` đã **xoá** cùng driver
 // `virtio-net` của kernel: mạng chuyển hẳn sang `netsrv` U-mode (driver thật), endpoint cặp
-// request/reply do **cnode riêng của netsrv** sở hữu (`proc_netsrv::{NETSRV_EP_REQ,NETSRV_EP_REPLY}`
+// request/reply do **cnode riêng của netsrv** sở hữu (`proc_netsrv::{NETSRV_SLOT_REQ,NETSRV_SLOT_REPLY}`
 // trong cspace riêng của tiến trình — không nằm trong bố cục cspace gốc). Hai label `NET_REQ`/
 // `NET_REPLY` cũng đi theo đường cũ (client `socket.vidl` thật thuộc `KT-424b`).
 // ---------------------------------------------------------------------------------------------
-
-/// **KT-342** — `Endpoint` `run <path>` shell → kernel (exec kernel-mediated).
-pub const EP_EXEC: usize = 18;
 
 /// **KT-342** — label `Exec(path)` shell → kernel. **`KT-422c`**: không còn dùng (shell đọc ELF
 /// qua FS U-mode rồi chuyển từng khối bằng `EXEC_BEGIN`/`EXEC_DATA`/`EXEC_END`); giữ giá trị để
@@ -206,12 +192,6 @@ pub const SLOT_NETSRV: usize = 2;
 // ba đường đi trên `NB_SEND`/`NB_RECV`/`Call` đã có.
 // ---------------------------------------------------------------------------------------------
 
-/// **KT-345b** — `Endpoint` dịch vụ bộ nhớ của kernel (`MemSvc`, `meminfo.vidl`).
-/// Ô 21 trống (bố cục cũ dùng 0..18 + 20).
-pub const EP_MEM: usize = 21;
-/// **KT-345b** — `Endpoint` dịch vụ `loop` của kernel (spawn/destroy TCB n lần).
-/// Ô 22 trống.
-pub const EP_LOOP: usize = 22;
 /// **KT-345b** — ô cap `Untyped` 4 KiB riêng cho `loop` (spawn/destroy, `Revoke` sau mỗi vòng).
 pub const LOOP_ARENA: usize = 23;
 /// **KT-345b** — hai ô nháp cho TCB/SchedContext của từng vòng `loop` (xoá sau mỗi vòng).

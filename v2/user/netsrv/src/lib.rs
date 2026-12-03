@@ -5,7 +5,7 @@
 //! # Vì sao có crate này (và vì sao nó **không** ở kernel)
 //!
 //! `KT-421c` sẽ xoá `virtio-net` khỏi cả ba `vifast-plat-*` (ratchet
-//! `driver_files: stale=11 → 0`, `EP_NAMES 17 → 11`). Việc đó chỉ trung thực nếu driver **đã**
+//! `driver_files: stale=11 → 0`, `SVC_NAMES 17 → 11`). Việc đó chỉ trung thực nếu driver **đã**
 //! chạy được ở U-mode với **cùng** logic giao thức mà kernel dùng — nên crate này **không** viết
 //! lại virtqueue/feature/ring:
 //!
@@ -80,7 +80,7 @@ pub use dev::{
     NetWindow, Netsrv, NetsrvError, NetsrvEvidence, Placement, SysClock, ARENA_BYTES,
     MAX_BAR_BYTES, NET_CLASS, NET_QUEUE_SIZE, RX_TIMEOUT_NS, TX_TIMEOUT_NS,
 };
-pub use ns::{NsClient, NsError, NsReply, NsTransport, NS_EP, NS_EP_SLOT, SERVICE_NAME};
+pub use ns::{NsClient, NsError, NsReply, NsTransport, NS_BOOT_SLOT, NS_EP, SERVICE_NAME};
 pub use socket::{
     pack_reply, reply_status, reply_value, Session, SessionState, SocketServer, SocketStats,
     MAX_SESSIONS, POLL_CLOSED, POLL_READABLE, POLL_WRITABLE, PROTO_ICMP, PROTO_TCP,

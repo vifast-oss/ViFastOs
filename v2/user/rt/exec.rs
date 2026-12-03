@@ -53,7 +53,7 @@ use vifast_user_abi::{call, info};
 ///
 /// Vì sao là hằng **chép tay**: shim `vifast_user_abi` **không** phụ thuộc crate nào (mọi ảnh
 /// U-mode link nó, kể cả `hello.elf` 33 dòng) nên không kéo `vifast-abi` vào ảnh; còn `vifast-rt`
-/// là crate **tuỳ chọn** (chỉ ảnh chọn dùng). Cùng khuôn các `EP_*` của `proc_abi.rs` — máy kiểm
+/// là crate **tuỳ chọn** (chỉ ảnh chọn dùng). Cùng khuôn các hằng endpoint của `proc_abi.rs` — máy kiểm
 /// `check-boot-abi.py` canh bản sao; giá trị dưới đây khớp `vifast_abi::TCB_EXEC`.
 pub const EXEC_METHOD: u32 = 16;
 

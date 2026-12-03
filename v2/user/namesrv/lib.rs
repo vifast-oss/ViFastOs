@@ -6,7 +6,7 @@
 //!
 //! # Vì sao có crate này
 //!
-//! `KT-420b` bỏ 17 hằng `EP_*` hardcode: mỗi tiến trình chỉ nhận **một** cap `NS_EP` lúc boot rồi
+//! `KT-420b` bỏ 17 hằng hằng endpoint hardcode: mỗi tiến trình chỉ nhận **một** cap `NS_EP` lúc boot rồi
 //! **tra cứu** endpoint của dịch vụ khác theo **tên**. Hợp đồng dây là
 //! [`spec/protocols/ns.vidl`](../../../../spec/protocols/ns.vidl) (3 method: `register`,
 //! `lookup`, `unregister`); stub typed do `vifast-idl` sinh. Crate này là **lõi kiểm được trên

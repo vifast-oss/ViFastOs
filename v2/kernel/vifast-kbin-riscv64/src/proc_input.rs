@@ -24,6 +24,8 @@ use vifast_core::{Machine, ObjId, ObjType, SlotRef};
 use vifast_plat_riscv64::pci::{self, PCI_MMIO_WINDOW_BASE};
 use vifast_plat_riscv64::pci::{PciError, VirtioKind};
 
+use crate::proc_abi::ep;
+
 use crate::proc_abi::{SLOT_CSPACE, TCB_SLOT_SELF};
 
 /// Ô `SchedContext` của input trong cnode riêng.
@@ -144,7 +146,7 @@ pub fn build(
     m.tcb_configure(tcb, Some(SlotRef::new(cnode, SLOT_CSPACE)))
         .expect("KT-423j: cspace input");
     m.sched_control_configure(
-        SlotRef::new(root, crate::proc_abi::EP_CTL),
+        SlotRef::new(root, crate::proc_abi::ep::CTL),
         SlotRef::new(cnode, INPUT_SC_SLOT),
         1_000,
         10_000,

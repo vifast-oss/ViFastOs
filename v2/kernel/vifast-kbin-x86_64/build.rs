@@ -31,7 +31,7 @@ const TARGET: &str = "x86_64-unknown-none";
 const PROGRAMS: &[Program<'_>] = &[
     Program::new("shell.rs", "shell.elf", 0).at(0x7000_0000),
     // **KT-341b** — `procsrv` cùng nguồn `v2/user/programs/procsrv.rs` (riscv64/aarch64 dùng
-    // chung): trả lời `wait`/`kill` trên `EP_PROC`, báo `EV_KILL` cho kernel thi hành
+    // chung): trả lời `wait`/`kill` trên `ep::PROC`, báo `EV_KILL` cho kernel thi hành
     // `Tcb.Suspend`. Cách `shell` 2 MiB (`userload::USER_WINDOW_BASE..END`).
     Program::new("procsrv.rs", "procsrv.elf", 0).at(0x7020_0000),
 ];

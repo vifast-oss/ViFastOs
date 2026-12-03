@@ -42,6 +42,7 @@ use vifast_plat_riscv64::user::{self, LoadedInit, Stop, USER_BASE};
 use vifast_plat_riscv64::{core_bridge, uart_console, Riscv64Virt};
 
 // KT-77b: bố cục cspace/nhãn message **một nguồn** cho cả ảnh test và ảnh sản phẩm.
+use crate::proc_abi::ep;
 use crate::proc_abi::*;
 
 /// ELF U-mode do `build.rs` sinh (KT-65).
@@ -144,7 +145,7 @@ struct Rig {
     /// Object của endpoint theo **đúng** cspace slot 1..8 (fault, proc, uart, reply, ps, events).
     /// KT-73: đường `LINE` qua `uart_ep` đã bỏ (shell đọc byte từ ring) ⇒ driver demo không đọc
     /// `_ep` nữa, nhưng **vẫn giữ** endpoint trong cspace để bố cục slot của chương trình U-mode
-    /// không đổi (EP_PROC/EP_REPLY/EP_PS/EP_EVENTS vẫn dùng).
+    /// không đổi (ep::PROC/ep::REPLY/ep::PS/ep::EVENTS vẫn dùng).
     _ep: [ObjId; 6],
     ep_slot: [SlotRef; 6],
 }
@@ -162,7 +163,7 @@ fn build_rig(untyped: ObjId) -> Rig {
         let uc = m.root_cap(untyped);
         m.put_cap(root, 0, uc).expect("KT-65: cap untyped");
         let mut ep = [0u32; 6];
-        let ep_slots = [EP_FAULT, EP_PROC, EP_UART, EP_REPLY, EP_PS, EP_EVENTS];
+        let ep_slots = [ep::FAULT, ep::PROC, ep::UART, ep::REPLY, ep::PS, ep::EVENTS];
         let mut ep_slot = [SlotRef::new(root, 0); 6];
         for (i, slot) in ep_slots.iter().enumerate() {
             let cap = m
@@ -178,8 +179,8 @@ fn build_rig(untyped: ObjId) -> Rig {
         let ctl_cap = m
             .retype(us, ObjType::SchedControl, 0, 0)
             .expect("KT-65: retype SchedControl");
-        m.put_cap(root, EP_CTL, ctl_cap).expect("KT-65: cap ctl");
-        let ctl = SlotRef::new(root, EP_CTL);
+        m.put_cap(root, ep::CTL, ctl_cap).expect("KT-65: cap ctl");
+        let ctl = SlotRef::new(root, ep::CTL);
         let cspace = SlotRef::new(root, SLOT_CSPACE);
         let mut tcb = [SlotRef::new(root, 0); 5];
         let mut tcb_obj = [0u32; 5];
@@ -371,7 +372,7 @@ fn service(m: &mut Machine, rig: &Rig, demo: &mut Demo, script: &[([u8; 24], usi
 /// Trạng thái điều phối của demo để **không** nằm trong khung stack bị ghi đè (chẩn đoán KT-65:
 /// biến cục bộ `steps`/`tcb_index` từng bị zero sau lượt U-mode đầu của shell — xem
 /// `docs/k35-procsrv.md` §6). Dùng static để vòng lặp có nguồn sự thật ngoài stack.
-static STEP_NO: AtomicU64 = AtomicU64::new(0);
+static STEPS: AtomicU64 = AtomicU64::new(0);
 static TURN_NO: AtomicU64 = AtomicU64::new(0);
 static CUR_TASK: AtomicU64 = AtomicU64::new(0);
 
@@ -638,11 +639,11 @@ pub fn run(
     user::enable_multitask(true);
     user::capture_begin();
     const ORDER: [usize; 3] = [T_PROCSRV, T_SHELL, T_CHILD];
-    STEP_NO.store(0, Ordering::Relaxed);
+    STEPS.store(0, Ordering::Relaxed);
     TURN_NO.store(0, Ordering::Relaxed);
     let mut running = true;
-    while running && STEP_NO.load(Ordering::Relaxed) < 240 {
-        let _ = STEP_NO.fetch_add(1, Ordering::Relaxed) + 1;
+    while running && STEPS.load(Ordering::Relaxed) < 240 {
+        let _ = STEPS.fetch_add(1, Ordering::Relaxed) + 1;
         let turn = TURN_NO.fetch_add(1, Ordering::Relaxed);
         CUR_TASK.store(
             ORDER[(turn as usize) % ORDER.len()] as u64,
@@ -897,7 +898,7 @@ pub fn run(
             demo.shell_exit_code.map(|c| c as i64).unwrap_or(-1),
             shell_state.map(tcb_name).unwrap_or("none"),
             demo.fault_seen,
-            STEP_NO.load(Ordering::Relaxed),
+            STEPS.load(Ordering::Relaxed),
             user::captured_contains(SLOT_SHELL, b"# shell: exit code=0") as u8
         );
     }
@@ -929,7 +930,7 @@ pub fn run(
         let _ = writeln!(
             w,
             "# proc: sched steps={} loads=3 events={} faults={} ps={} invariant={}",
-            STEP_NO.load(Ordering::Relaxed),
+            STEPS.load(Ordering::Relaxed),
             demo.events,
             demo.fault_seen,
             demo.ps_entries,

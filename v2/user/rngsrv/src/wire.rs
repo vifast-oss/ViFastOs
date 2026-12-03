@@ -43,9 +43,9 @@ use vifast_abi::ERRORS;
 use vifast_idl::ns;
 
 /// Tên dịch vụ trong `namesrv` — `bytes16` (little-endian, đệm 0) của `ns.vidl`.
-pub const EP_NAME: [u8; 16] = *b"rng\0\0\0\0\0\0\0\0\0\0\0\0\0";
-/// Số byte có nghĩa của [`EP_NAME`] (`1..=16`, ASCII thường).
-pub const EP_NAME_LEN: u32 = 3;
+pub const SVC_NAME: [u8; 16] = *b"rng\0\0\0\0\0\0\0\0\0\0\0\0\0";
+/// Số byte có nghĩa của [`SVC_NAME`] (`1..=16`, ASCII thường).
+pub const SVC_NAME_LEN: u32 = 3;
 
 /// Method `read` — id sinh **tuần tự** từ giao thức nội bộ (0; `spec/` không có `rng.vidl`).
 pub const METHOD_READ: u32 = 0;
@@ -286,7 +286,7 @@ where
 /// `rngsrv` gọi `ns.lookup`-của-client khi cần đăng ký; `KT-423f` nối `Recv`/`Send` + cap
 /// `Endpoint` thật (task này **0 boot**).
 pub fn ns_register() -> (u64, [u64; 4]) {
-    ns::encode_register(EP_NAME, EP_NAME_LEN)
+    ns::encode_register(SVC_NAME, SVC_NAME_LEN)
 }
 
 // `MIN_BYTES`/`MAX_BYTES` phải nằm trong hợp đồng `rngdev` ([16, 256]) — kiểm ở compile time

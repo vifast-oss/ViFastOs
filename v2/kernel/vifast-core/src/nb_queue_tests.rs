@@ -4,7 +4,7 @@
 //! # Vì sao test này tồn tại (lỗi thật đã đo được)
 //!
 //! Ảnh sản phẩm `riscv64` (`KT-342`) cho `netsrv` U-mode trả lời `shell` bằng **một** `NBSend`
-//! trên `EP_NET_REPLY` rồi `Exit(0)` ngay. Đo trên QEMU: `nb_send` trả **0** (thành công),
+//! trên `net` reply rồi `Exit(0)` ngay. Đo trên QEMU: `nb_send` trả **0** (thành công),
 //! `Endpoint.last_mr` có giá trị, nhưng hàng gửi **rỗng** ngay sau đó và `shell` `NBRecv` mãi
 //! `Busy`(14) — message **mất**. Bộ đếm của Endpoint chỉ đúng chỗ đó: `push=1 pop=0 **rm=1**`
 //! (message bị **gỡ** chứ không bị lấy).

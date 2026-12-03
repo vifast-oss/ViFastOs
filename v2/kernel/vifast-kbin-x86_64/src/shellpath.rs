@@ -65,16 +65,13 @@ use vifast_plat_x86_64::userload;
 use vifast_plat_x86_64::vspace::VSpace;
 
 use crate::{pci_caps, Console};
+use vifast_plat_common::ns_layout::ep;
 
 // ---------------------------------------------------------------------------------------------
 // Bố cục CSpace — **khớp hằng số của `shell.rs`/`procsrv.rs`** (một giao thức, hai phía).
 // ---------------------------------------------------------------------------------------------
 const SLOT_UNTYPED: usize = 0;
-const SLOT_EP_PROC: usize = 2;
 const SLOT_CSPACE: usize = 3;
-const SLOT_EP_REPLY: usize = 4;
-const SLOT_EP_PS: usize = 5;
-const SLOT_EP_EVENTS: usize = 8;
 /// Cap `Frame` **boot** của trang IPC buffer (`add_boot_frame`, `KT-417j` — thay object "đại
 /// diện" của D2-83, đã xoá cùng động cơ thứ hai ở `KT-417l`).
 const SLOT_FRAME: usize = 11;
@@ -89,10 +86,10 @@ const PROCSRV_SLOTS: usize = 16;
 /// CSpace **của kernel** — nơi giữ cap Endpoint/TCB để kernel *tự* nhận `PS_REQ`/`EV_*` và trả
 /// `PS_REPLY` (D2-93: policy ở kernel, cùng bố cục riscv64 `proc_rt`).
 const K_SLOT_UNTYPED: usize = 0;
-const K_SLOT_EP_PROC: usize = 1;
-const K_SLOT_EP_REPLY: usize = 2;
-const K_SLOT_EP_PS: usize = 3;
-const K_SLOT_EP_EVENTS: usize = 4;
+const K_SLOT_PROC: usize = 1;
+const K_SLOT_REPLY: usize = 2;
+const K_SLOT_PS: usize = 3;
+const K_SLOT_EVENTS: usize = 4;
 const K_SLOT_TCB_VICTIM: usize = 13;
 const K_SLOT_TCB_KERN: usize = 14;
 const K_SLOT_CSPACE: usize = 15;
@@ -455,12 +452,7 @@ fn build_rig(
         let uc = m.root_cap(untyped);
         m.put_cap(kroot, K_SLOT_UNTYPED, uc)?;
         let us = SlotRef::new(kroot, K_SLOT_UNTYPED);
-        for slot in [
-            K_SLOT_EP_PROC,
-            K_SLOT_EP_REPLY,
-            K_SLOT_EP_PS,
-            K_SLOT_EP_EVENTS,
-        ] {
+        for slot in [K_SLOT_PROC, K_SLOT_REPLY, K_SLOT_PS, K_SLOT_EVENTS] {
             let cap = m.retype(us, ObjType::Endpoint, 0, 0)?;
             m.put_cap(kroot, slot, cap)?;
         }
@@ -508,10 +500,10 @@ fn build_rig(
         let suc = m.root_cap(untyped);
         m.put_cap(sroot, SLOT_UNTYPED, suc)?;
         for (k_slot, s_slot) in [
-            (K_SLOT_EP_PROC, SLOT_EP_PROC),
-            (K_SLOT_EP_REPLY, SLOT_EP_REPLY),
-            (K_SLOT_EP_PS, SLOT_EP_PS),
-            (K_SLOT_EP_EVENTS, SLOT_EP_EVENTS),
+            (K_SLOT_PROC, ep::PROC),
+            (K_SLOT_REPLY, ep::REPLY),
+            (K_SLOT_PS, ep::PS),
+            (K_SLOT_EVENTS, ep::EVENTS),
         ] {
             m.copy(SlotRef::new(kroot, k_slot), SlotRef::new(sroot, s_slot))?;
         }
@@ -538,9 +530,9 @@ fn build_rig(
         let pc = m.root_cap(proot);
         m.put_cap(proot, SLOT_CSPACE, pc)?;
         for (k_slot, p_slot) in [
-            (K_SLOT_EP_PROC, SLOT_EP_PROC),
-            (K_SLOT_EP_REPLY, SLOT_EP_REPLY),
-            (K_SLOT_EP_EVENTS, SLOT_EP_EVENTS),
+            (K_SLOT_PROC, ep::PROC),
+            (K_SLOT_REPLY, ep::REPLY),
+            (K_SLOT_EVENTS, ep::EVENTS),
         ] {
             m.copy(SlotRef::new(kroot, k_slot), SlotRef::new(proot, p_slot))?;
         }
@@ -905,7 +897,7 @@ fn service_ps(console: &mut Console) {
     }
     loop {
         let request = core_bridge::with_machine(|m| {
-            match m.nb_recv(kernel, SlotRef::new(kroot, K_SLOT_EP_PS)) {
+            match m.nb_recv(kernel, SlotRef::new(kroot, K_SLOT_PS)) {
                 Ok(Some(message)) => Some(message),
                 _ => None,
             }
@@ -944,7 +936,7 @@ fn service_ps(console: &mut Console) {
         core_bridge::with_machine(|m| {
             let _ = m.nb_send(
                 kernel,
-                SlotRef::new(kroot, K_SLOT_EP_REPLY),
+                SlotRef::new(kroot, K_SLOT_REPLY),
                 msg(PS_REPLY, &words),
             );
         });
@@ -967,7 +959,7 @@ fn service_events(console: &mut Console) {
     }
     loop {
         let label = core_bridge::with_machine(|m| {
-            match m.nb_recv(kernel, SlotRef::new(kroot, K_SLOT_EP_EVENTS)) {
+            match m.nb_recv(kernel, SlotRef::new(kroot, K_SLOT_EVENTS)) {
                 Ok(Some(message)) => Some(u64::from(message.info.label())),
                 _ => None,
             }
@@ -1294,13 +1286,13 @@ fn finish(console: &mut Console, code: u64) -> ! {
         crate::check(
             console,
             39,
-            "shell: ps served by kernel EP_PS from Machine TcbState (n=3)",
+            "shell: ps served by kernel ep::PS from Machine TcbState (n=3)",
             capture.ps && PS_REPLIES.load(Ordering::Acquire) >= 1,
         );
         crate::check(
             console,
             40,
-            "shell: wait + kill via procsrv EP_PROC, victim suspended by kernel",
+            "shell: wait + kill via procsrv ep::PROC, victim suspended by kernel",
             capture.wait && capture.kill && kill_ok && victim_suspended,
         );
         crate::bootchain::run(console)

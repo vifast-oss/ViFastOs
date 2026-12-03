@@ -117,6 +117,30 @@ const WATCH: &[&str] = &[
     "../../lib/vifast-idl/src/generated.rs",
     // **`KT-423j`** — `rng_qemu.elf` (driver `virtio-rng` U-mode + cổng chất lượng entropy).
     "../../user/programs/rng_qemu.rs",
+    // **`KT-424`** (`D2-274` R4) — `ns_layout.rs`: **bảng tên → ô cspace** dùng chung kernel ↔
+    // U-mode (mọi chương trình `#[path]`-include đúng tệp này) ⇒ sửa bảng phải dựng lại ELF.
+    "../vifast-plat-common/src/ns_layout.rs",
+    // **`KT-424`** (W10c) — hai **ứng dụng U-mode** của ảnh sản phẩm: `vishell.elf` (shell +
+    // ViScript gọn, `KT-424b`) và `u1b-demo.elf` (PAL `sys::pal::vifast`, `KT-424c`). Chúng là
+    // **ảnh con `exec`** nạp từ đĩa FS — không nhúng vào kernel, không đốt khe `Untyped`.
+    "../../user/vishell/src/lib.rs",
+    "../../user/vishell/src/error.rs",
+    "../../user/vishell/src/interp.rs",
+    "../../user/vishell/src/lexer.rs",
+    "../../user/vishell/src/num.rs",
+    "../../user/vishell/src/parser.rs",
+    "../../user/vishell/src/vars.rs",
+    "../../user/vishell/src/wire.rs",
+    "../../user/vishell/src/bin/vishell.rs",
+    "../../user/u1b-std/src/lib.rs",
+    "../../user/u1b-std/src/alloc.rs",
+    "../../user/u1b-std/src/clock.rs",
+    "../../user/u1b-std/src/fs.rs",
+    "../../user/u1b-std/src/page.rs",
+    "../../user/u1b-std/src/stdout.rs",
+    "../../user/u1b-std/src/thread.rs",
+    "../../user/u1b-std/src/bin/u1b-demo.rs",
+    "../../lib/vifast-alloc/src/lib.rs",
     "../../user/rngsrv/src/lib.rs",
     "../../user/rngsrv/src/dev.rs",
     "../../user/rngsrv/src/wire.rs",
@@ -927,5 +951,129 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
         let gpu_small: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();
         let gpu = [Program::new("gpu_qemu.rs", "gpu_qemu.elf", 0).with(&gpu_small)];
         user::build(&spec(dir, &init_ld, &programs_dir, &gpu_sets, &gpu, &[]));
+    }
+
+    // **`KT-424`** (`D2-274` R4, W10c) — **ứng dụng U-mode của ảnh sản phẩm**: `vishell.elf`
+    // (`KT-424b`: shell + trình thông dịch ViScript gọn, chạy `Tcb.Exec` từ FS U-mode) và
+    // `u1b-demo.elf` (`KT-424c`: PAL `sys::pal::vifast` — stdout/clock/alloc/fs/thread).
+    //
+    // # Vì sao hook này **không** là một rig `proc_*` như `proc_rng`/`proc_gpu`
+    //
+    // Hai ứng dụng này là **ảnh con `exec`** (`run /vishell.elf`), không phải tiến trình thứ 6
+    // của ảnh: chúng thừa hưởng CSpace của `shell` (endpoint FS slot 7, reply 4, exec 18) nên
+    // **không** cần cap boot mới, **không** cần khe `Untyped` mới (ảnh `product-all` đã dùng
+    // **6/6** — hằng bất biến), và **không** tốn khe `MAX_PROCS`. Vì thế kernel không cấp cap
+    // nào cho chúng ở đây; hook này chỉ **dựng + xuất artefact** để runner `v2/test/boot/
+    // vishell.sh` seed lên đĩa FS bằng `vifast-fsutil` rồi `run` thật.
+    //
+    // # Bộ cờ: đúng bộ đã **đo** ở hai crate (LTO fat + `opt-level=z` + `strip`)
+    //
+    // Ngân sách `Tcb.Exec` của ảnh `product-all`: **8** slot mapping còn lại + stack **1 trang**.
+    // `vishell` đo được 24.928 B / 6 trang segment; `u1b-demo` 16.736 B / 6 trang (`.text` 7.842 B
+    // ≤ trần 16 KiB của đường exec). Thiếu LTO fat/`opt-level=z` là vượt ngân sách (`err=3`
+    // `NotEnoughMemory` đã đo ở `KT-424b`) ⇒ `rlib` phải `embed-bitcode=yes` để bước link LTO.
+    if cargo::feature("PRODUCT_APPS") {
+        let rt_alloc = [
+            "--cfg",
+            "rt_alloc",
+            "--check-cfg=cfg(rt_alloc)",
+            "--check-cfg=cfg(test)",
+        ];
+        let probe_cfgs = [
+            "--cfg",
+            "feature=\"probe\"",
+            "--check-cfg=cfg(feature, values(\"probe\"))",
+            "--check-cfg=cfg(rt_alloc)",
+            "--check-cfg=cfg(test)",
+        ];
+        // Cờ kích thước dùng cho **cả** `rlib` và ELF (như `KT-423h`/`KT-423j`), cộng
+        // `embed-bitcode` để ELF chạy LTO fat thật (không có nó, LTO bỏ qua và ảnh phình).
+        let small = [
+            "-C",
+            "opt-level=z",
+            "-C",
+            "codegen-units=1",
+            "-C",
+            "embed-bitcode=yes",
+        ];
+        let small_rt: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();
+        let small_probe: Vec<&str> = probe_cfgs.iter().chain(small.iter()).copied().collect();
+        let small_plain: Vec<&str> = small.to_vec();
+        let apps_libs = user::rlibs(
+            dir,
+            TARGET,
+            &[
+                Rlib::new("vifast_user_abi", "../../user/runtime/lib.rs", &[]).with(&small_rt),
+                Rlib::new("vifast_abi", "../../lib/vifast-abi/src/lib.rs", &[]).with(&small_plain),
+                Rlib::new("vifast_idl", "../../lib/vifast-idl/src/lib.rs", &[]).with(&small_plain),
+                Rlib::new("vifast_alloc", "../../lib/vifast-alloc/src/lib.rs", &[])
+                    .with(&small_plain),
+                Rlib::new(
+                    "vifast_rt",
+                    "../../user/rt/lib.rs",
+                    &[("vifast_user_abi", 0)],
+                )
+                .with(&small_rt),
+                Rlib::new(
+                    "vifast_vishell",
+                    "../../user/vishell/src/lib.rs",
+                    &[("vifast_user_abi", 0)],
+                )
+                .with(&small_probe),
+                Rlib::new(
+                    "vifast_u1b_std",
+                    "../../user/u1b-std/src/lib.rs",
+                    &[
+                        ("vifast_user_abi", 0),
+                        ("vifast_idl", 2),
+                        ("vifast_abi", 1),
+                        ("vifast_alloc", 3),
+                    ],
+                )
+                .with(&small_rt),
+            ],
+        );
+        // LTO fat ở bước link: `opt-level=z` phải đi **sau** `opt-level=1` mặc định của
+        // `compile_user_elf` (rustc lấy cờ cuối), và `embed-bitcode` phải bật ở cả rlib.
+        let link_small = [
+            "-C",
+            "lto=fat",
+            "-C",
+            "opt-level=z",
+            "-C",
+            "codegen-units=1",
+            "-C",
+            "embed-bitcode=yes",
+        ];
+        let link_rt: Vec<&str> = rt_alloc.iter().chain(link_small.iter()).copied().collect();
+        let vishell_set = [
+            ("vifast_vishell", apps_libs[5].as_path()),
+            ("vifast_user_abi", apps_libs[0].as_path()),
+        ];
+        let u1b_set = [
+            ("vifast_u1b_std", apps_libs[6].as_path()),
+            ("vifast_rt", apps_libs[4].as_path()),
+            ("vifast_user_abi", apps_libs[0].as_path()),
+            ("vifast_abi", apps_libs[1].as_path()),
+        ];
+        let vishell_sets: [&[(&str, &Path)]; 1] = [&vishell_set];
+        let u1b_sets: [&[(&str, &Path)]; 1] = [&u1b_set];
+        let vishell_src = dir.join("../../user/vishell/src/bin");
+        let u1b_src = dir.join("../../user/u1b-std/src/bin");
+        let vishell = [Program::new("vishell.rs", "vishell.elf", 0).with(&link_small)];
+        let u1b = [Program::new("u1b-demo.rs", "u1b-demo.elf", 0).with(&link_rt)];
+        user::build(&spec(
+            dir,
+            &init_ld,
+            &vishell_src,
+            &vishell_sets,
+            &vishell,
+            &[],
+        ));
+        user::build(&spec(dir, &init_ld, &u1b_src, &u1b_sets, &u1b, &[]));
+        // Runner host (`v2/test/boot/vishell.sh`) cần đường dẫn **xác định** — không phải OUT_DIR
+        // có hash (cùng khuôn `KT-347` cho `hello.elf`/`u1a.elf`).
+        compile::export_user_elf("vishell.elf");
+        compile::export_user_elf("u1b-demo.elf");
     }
 }

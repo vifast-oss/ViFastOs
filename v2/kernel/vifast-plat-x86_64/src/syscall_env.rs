@@ -170,7 +170,7 @@ const PATTERN_EXIT: usize = 3;
 /// **KT-341b** — `ps` do **kernel** trả lời (`PS_REPLY` dựng từ `TcbState` của `Machine`); mẫu
 /// đòi đúng `n=3` (procsrv + shell + victim) — nếu kernel trả bảng rỗng/sai số, TAP 46 ĐỎ.
 const PATTERN_PS: usize = 4;
-/// **KT-341b** — `wait`/`kill` do **procsrv** U-mode trả lời trên `EP_PROC`.
+/// **KT-341b** — `wait`/`kill` do **procsrv** U-mode trả lời trên `ep::PROC`.
 const PATTERN_WAIT: usize = 5;
 const PATTERN_KILL: usize = 6;
 

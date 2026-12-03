@@ -366,7 +366,7 @@ static TICK_COUNT: AtomicU64 = AtomicU64::new(0);
 static PREEMPTS: AtomicU64 = AtomicU64::new(0);
 static WAKES_MEASURED: AtomicU64 = AtomicU64::new(0);
 static VIOL: AtomicU64 = AtomicU64::new(0);
-static SLEEP_VIOL: AtomicU64 = AtomicU64::new(0);
+static BAD_SLEEP: AtomicU64 = AtomicU64::new(0);
 
 /// Chạy pha scheduler: dựng **Machine mới** với Untyped riêng rồi đo kịch bản dispatch.
 ///
@@ -420,7 +420,7 @@ pub fn run(console: &mut Console, tap_first: usize) {
         PREEMPTS.store(rep.preempts, Ordering::Release);
         WAKES_MEASURED.store(rep.wakes, Ordering::Release);
         VIOL.store(rep.viol, Ordering::Release);
-        SLEEP_VIOL.store(rep.sleep_viol, Ordering::Release);
+        BAD_SLEEP.store(rep.sleep_viol, Ordering::Release);
     }
 
     // ---- Bằng chứng: mỗi lượt dispatch một dòng `tcb=… hart=… prio=… state=Running`.
@@ -508,7 +508,7 @@ pub fn report(console: &mut Console, tap_first: usize) {
     let preempts = PREEMPTS.load(Ordering::Acquire);
     let wakes = WAKES_MEASURED.load(Ordering::Acquire);
     let viol = VIOL.load(Ordering::Acquire);
-    let sleep_viol = SLEEP_VIOL.load(Ordering::Acquire);
+    let sleep_viol = BAD_SLEEP.load(Ordering::Acquire);
     let picks = [
         PICKS[0].load(Ordering::Acquire),
         PICKS[1].load(Ordering::Acquire),

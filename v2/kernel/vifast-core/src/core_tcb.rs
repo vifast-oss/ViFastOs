@@ -281,7 +281,7 @@ mod tests {
         m.tcb_set_fault_ep(child_slot, ep_slot)
             .expect("fault_ep child");
         m.start_tcb(ps).expect("ps Ready");
-        // procsrv `Recv` chặn trên EP_FAULT — đúng lượt nhận fault của QD §1 Q-A.
+        // procsrv `Recv` chặn trên ep::FAULT — đúng lượt nhận fault của QD §1 Q-A.
         m.recv(ps, ep_slot, None).expect("ps Recv");
         m.exit(child, 42).expect("child Exit");
         assert_eq!(

@@ -21,6 +21,8 @@ use vifast_core::{Machine, ObjId, ObjType, SlotRef};
 use vifast_plat_riscv64::pci::{self, PCI_MMIO_WINDOW_BASE};
 use vifast_plat_riscv64::pci::{PciError, VirtioKind};
 
+use crate::proc_abi::ep;
+
 use crate::proc_abi::{SLOT_CSPACE, TCB_SLOT_SELF};
 
 /// Ô `SchedContext` của gpu trong cnode riêng; cnode **64 ô** (`0..43` + ô nháp `Retype`).
@@ -135,7 +137,7 @@ pub fn build(
     m.tcb_configure(tcb, Some(SlotRef::new(cnode, SLOT_CSPACE)))
         .expect("KT-423j-b: cspace gpu");
     m.sched_control_configure(
-        SlotRef::new(root, crate::proc_abi::EP_CTL),
+        SlotRef::new(root, crate::proc_abi::ep::CTL),
         SlotRef::new(cnode, GPU_SC_SLOT),
         1_000,
         10_000,

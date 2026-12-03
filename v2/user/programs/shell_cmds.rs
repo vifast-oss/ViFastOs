@@ -9,6 +9,7 @@
 
 #![allow(dead_code)]
 
+use super::ep;
 use super::shell_fs::{fs_call, fs_set_path, fs_status, no_fs, pack_bytes};
 use super::{
     parse_u64, put, put_u64, recv, run_line, send, starts_with, yield_cpu, Cwd, FS_BYTES,
@@ -246,15 +247,13 @@ pub(super) fn cmd_bang(last: &mut [u8; MAX_LINE], last_len: &mut usize, cwd: &mu
 // ---------------------------------------------------------------------------------------------
 // **KT-345b** — `free` (`meminfo.vidl` 4C), `df` (`fsstat.vidl` 4C) và `loop` (D2-252).
 // Ba lệnh đi trên giao thức **một request → một reply** đã có (`NBSend`/`NBRecv`); không mở ABI.
-// Hằng số khớp `proc_abi::EP_MEM`/`EP_LOOP`/`OP_STATFS`/`MEM_*`/`LOOP_*` (U-mode không link crate
+// Hằng số khớp `proc_abi::ep::MEM_U64`/`ep::LOOP_U64`/`OP_STATFS`/`MEM_*`/`LOOP_*` (U-mode không link crate
 // kernel nên giữ bản sao như mọi lệnh KT-343).
 // ---------------------------------------------------------------------------------------------
 
 /// **KT-345b** — endpoint + label của hai dịch vụ kernel; `OP_STATFS` của `proc_fs`.
 #[cfg(shell_fs)]
-const EP_MEM: u64 = 21;
 #[cfg(shell_fs)]
-const EP_LOOP: u64 = 22;
 #[cfg(shell_fs)]
 const MEM_REQ: u64 = 0x630;
 #[cfg(shell_fs)]
@@ -269,14 +268,14 @@ const OP_STATFS: u64 = 0x1d;
 #[cfg(shell_fs)]
 const LOOP_MAX_ARG: u64 = 32;
 
-/// **KT-345b** — một request lên `ep`, chờ **đúng** reply `want` trên `EP_REPLY` có hạn
+/// **KT-345b** — một request lên `ep`, chờ **đúng** reply `want` trên `ep::REPLY_U64` có hạn
 /// (`FS_REPLY_BUDGET` lượt `Yield`; ảnh không có dịch vụ ⇒ trả `None`, không treo).
 #[cfg(shell_fs)]
 fn reply_call(ep: u64, label: u64, words: [u64; 4], want: u64) -> Option<[u64; 4]> {
     send(ep, label, words);
     let mut budget = FS_REPLY_BUDGET;
     while budget > 0 {
-        let (err, info, mr) = recv(super::EP_REPLY);
+        let (err, info, mr) = recv(super::ep::REPLY_U64);
         if err == 0 && info & 0xFFFFF == want {
             return Some([mr[0], mr[1], mr[2], mr[3]]);
         }
@@ -290,7 +289,7 @@ fn reply_call(ep: u64, label: u64, words: [u64; 4], want: u64) -> Option<[u64; 4
 /// (`Untyped` sống) qua `MemSvc`, không phải hằng của bài test.
 #[cfg(shell_fs)]
 pub(super) fn cmd_free() {
-    match reply_call(EP_MEM, MEM_REQ, [0, 0, 0, 0], MEM_REPLY) {
+    match reply_call(ep::MEM_U64, MEM_REQ, [0, 0, 0, 0], MEM_REPLY) {
         // Reply `MemInfo`: MR0 = total, MR1 = free (byte).
         Some(reply) => {
             put(b"# shell: free ");
@@ -332,7 +331,7 @@ pub(super) fn cmd_loop(arg: &[u8]) {
         return;
     };
     let n = core::cmp::min(n, LOOP_MAX_ARG);
-    match reply_call(EP_LOOP, LOOP_REQ, [n, 0, 0, 0], LOOP_REPLY) {
+    match reply_call(ep::LOOP_U64, LOOP_REQ, [n, 0, 0, 0], LOOP_REPLY) {
         Some(reply) => {
             put(b"# shell: loop n=");
             put_u64(n);

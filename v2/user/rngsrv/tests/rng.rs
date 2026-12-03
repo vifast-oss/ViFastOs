@@ -35,8 +35,8 @@ use vifast_rngsrv::dev::{
 };
 use vifast_rngsrv::wire::{
     decode_reply, decode_request, encode_error, encode_reply, encode_request, ns_register,
-    serve_read, EP_NAME, EP_NAME_LEN, MAX_BYTES, MIN_BYTES, STATUS_INVALID_ARGUMENT, STATUS_OK,
-    STATUS_SHORT, STATUS_TIMEOUT,
+    serve_read, MAX_BYTES, MIN_BYTES, STATUS_INVALID_ARGUMENT, STATUS_OK, STATUS_SHORT,
+    STATUS_TIMEOUT, SVC_NAME, SVC_NAME_LEN,
 };
 use vifast_virtio::blkdev::Transport;
 use vifast_virtio::mmio::MmioBus;
@@ -746,8 +746,8 @@ fn serve_read_tu_nguon_gia() {
 #[test]
 fn ns_dang_ky_ten_rng() {
     let (info, mrs) = ns_register();
-    assert_eq!(EP_NAME, *b"rng\0\0\0\0\0\0\0\0\0\0\0\0\0");
-    assert_eq!(EP_NAME_LEN, 3);
+    assert_eq!(SVC_NAME, *b"rng\0\0\0\0\0\0\0\0\0\0\0\0\0");
+    assert_eq!(SVC_NAME_LEN, 3);
     let caps = ((info >> vifast_idl::ns::INFO_CAPS_SHIFT) & 0x7) as u32;
     assert_eq!(caps, 1, "register mang cap Endpoint");
     let request =
@@ -755,8 +755,8 @@ fn ns_dang_ky_ten_rng() {
     assert_eq!(
         request,
         vifast_idl::ns::Request::Register {
-            name: EP_NAME,
-            len: EP_NAME_LEN,
+            name: SVC_NAME,
+            len: SVC_NAME_LEN,
         }
     );
 }

@@ -5,7 +5,7 @@
 //! # Vì sao `ns_ep` lấy từ `vifast_abi`, không chép số
 //!
 //! `ns_ep = 28` là **ô cap boot** trong `spec/abi.toml` (`[boot_caps]`), sinh vào
-//! `vifast_abi::BOOT_CAPS.ns_ep` (`KT-420e`, `boot_abi = 3`). [`NS_EP`]/[`NS_EP_SLOT`] đọc thẳng
+//! `vifast_abi::BOOT_CAPS.ns_ep` (`KT-420e`, `boot_abi = 3`). [`NS_EP`]/[`NS_BOOT_SLOT`] đọc thẳng
 //! từ đó — đổi spec là crate này đổi theo, **không** có hằng `28` viết tay (`D2-11`). Tên dịch vụ
 //! và endpoint do **tầng IPC** cấp (`Call` trên `Endpoint`), ở đây chỉ có hợp đồng dây.
 //!
@@ -33,10 +33,10 @@ use vifast_abi::BOOT_CAPS;
 use vifast_idl::ns;
 
 /// Ô cap `ns_ep` lúc boot (đọc từ `spec/abi.toml` — **không** chép số `28`).
-pub const NS_EP_SLOT: u16 = BOOT_CAPS.ns_ep;
+pub const NS_BOOT_SLOT: u16 = BOOT_CAPS.ns_ep;
 
 /// CPTR của cap namesrv trong CSpace của tiến trình (dạng `u64` cho lời gọi IPC).
-pub const NS_EP: u64 = NS_EP_SLOT as u64;
+pub const NS_EP: u64 = NS_BOOT_SLOT as u64;
 
 /// Tên dịch vụ mà `netsrv` đăng ký với namesrv (đúng `spec/protocols/socket.vidl`).
 pub const SERVICE_NAME: &[u8] = b"socket";
@@ -294,7 +294,7 @@ mod tests {
     /// `ns_ep` **không** chép tay: phải bằng ô `ns_ep` của `boot_abi` trong spec.
     #[test]
     fn ns_ep_doc_tu_boot_caps() {
-        assert_eq!(NS_EP_SLOT, BOOT_CAPS.ns_ep);
+        assert_eq!(NS_BOOT_SLOT, BOOT_CAPS.ns_ep);
         assert_eq!(NS_EP, u64::from(BOOT_CAPS.ns_ep));
     }
 

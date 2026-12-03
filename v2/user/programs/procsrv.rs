@@ -18,16 +18,15 @@
 #![no_std]
 #![no_main]
 
+#[path = "../../kernel/vifast-plat-common/src/ns_layout.rs"]
+mod ns_layout;
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use ns_layout::ep;
 
 extern crate vifast_user_abi;
 use vifast_user_abi::{exit, put, syscall7, SYS_NB_RECV, SYS_NB_SEND, SYS_YIELD};
 
 // Cspace dùng chung của ảnh demo (kernel dựng; xem `proc_demo.rs`).
-const EP_FAULT: u64 = 1;
-const EP_PROC: u64 = 2;
-const EP_REPLY: u64 = 4;
-const EP_EVENTS: u64 = 8;
 
 /// Label của message chuyển tiếp `FaultKind::Exit` từ kernel sang procsrv.
 const FAULT_EXIT: u64 = 0x608;
@@ -119,10 +118,10 @@ fn exit_code_of(pid: u64) -> u64 {
 #[no_mangle]
 pub extern "C" fn _start() -> ! {
     put(b"# proc: up proto=wait/kill\n");
-    send(EP_EVENTS, EV_UP, [0, 0, 0, 0]);
+    send(ep::EVENTS_U64, EV_UP, [0, 0, 0, 0]);
     loop {
         // ---------------------------------------------------------- fault (Exit của con)
-        let (err, info, mr) = recv(EP_FAULT);
+        let (err, info, mr) = recv(ep::FAULT_U64);
         if err == 0 {
             let label = info & 0xFFFFF;
             if label == FAULT_EXIT {
@@ -134,14 +133,14 @@ pub extern "C" fn _start() -> ! {
                 put_u64(code);
                 put(b"\n");
                 record_exit(pid, code);
-                send(EP_EVENTS, EV_FAULT, [pid, code, 0, 0]);
+                send(ep::EVENTS_U64, EV_FAULT, [pid, code, 0, 0]);
             }
         }
         // `Tcb.last_fault` bị core xoá ở **đầu** mọi lệnh IPC kế (reset_ipc_error), nên kernel
         // phải có cơ hội đọc ngay sau lượt `NBRecv` vừa thụ lý fault: nhường CPU ở đây.
         yield_cpu();
         // ---------------------------------------------------------- yêu cầu shell (wait/kill)
-        let (err, info, mr) = recv(EP_PROC);
+        let (err, info, mr) = recv(ep::PROC_U64);
         if err == 0 {
             let label = info & 0xFFFFF;
             let pid = mr[0];
@@ -152,14 +151,14 @@ pub extern "C" fn _start() -> ! {
                 put(b" code=");
                 put_u64(code);
                 put(b"\n");
-                send(EP_REPLY, REPLY_WAIT, [pid, code, 0, 0]);
-                send(EP_EVENTS, EV_WAIT, [pid, code, 0, 0]);
+                send(ep::REPLY_U64, REPLY_WAIT, [pid, code, 0, 0]);
+                send(ep::EVENTS_U64, EV_WAIT, [pid, code, 0, 0]);
             } else if label == KILL_REQ {
                 put(b"# proc: kill pid=");
                 put_u64(pid);
                 put(b" code=0\n");
-                send(EP_REPLY, REPLY_KILL, [pid, 0, 0, 0]);
-                send(EP_EVENTS, EV_KILL, [pid, 0, 0, 0]);
+                send(ep::REPLY_U64, REPLY_KILL, [pid, 0, 0, 0]);
+                send(ep::EVENTS_U64, EV_KILL, [pid, 0, 0, 0]);
             }
         }
         yield_cpu();

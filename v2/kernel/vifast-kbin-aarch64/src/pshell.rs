@@ -23,7 +23,7 @@
 //! Một TCB U-mode `Running` tại một thời điểm ("kernel là scheduler tuần tự", KT-338b §8.2).
 //! `procsrv` vòng `NBRecv`/`Yield`; mỗi `Yield` là một `svc` → handler chạy **dịch vụ kernel**
 //! (rút sự kiện/trả lời, bơm yêu cầu kế) rồi `eret` lại đúng chỗ vừa trap. Shell cũng vậy; lệnh
-//! `ps` của nó là `NBSend(EP_PS)` + `NBRecv(EP_REPLY)`, kernel trả `PS_REPLY` đọc từ `Machine`.
+//! `ps` của nó là `NBSend(ep::PS)` + `NBRecv(ep::REPLY)`, kernel trả `PS_REPLY` đọc từ `Machine`.
 //! `exit` là syscall của core ⇒ kernel tiếp quản (không trả về EL0).
 //!
 //! # Nợ đã biết (ghi thẳng)
@@ -74,18 +74,14 @@ use vifast_plat_aarch64::{boot_mmu, tlb};
 use vifast_plat_aarch64::{gic, uart_rx};
 
 use crate::{Console, BOOT_MARKER};
+use vifast_plat_common::ns_layout::ep;
 
 // ---------------------------------------------------------------------------------------------
 // Hằng của giao thức — **khớp** hằng trong `programs/*.rs` (một giao thức, hai phía)
 // ---------------------------------------------------------------------------------------------
 
 const SLOT_UNTYPED: usize = 0;
-const SLOT_EP_FAULT: usize = 1;
-const SLOT_EP_PROC: usize = 2;
 const SLOT_CSPACE: usize = 3;
-const SLOT_EP_REPLY: usize = 4;
-const SLOT_EP_PS: usize = 5;
-const SLOT_EP_EVENTS: usize = 8;
 const SLOT_FRAME: usize = 11;
 const SLOT_TCB_PROCSRV: usize = 12;
 const SLOT_TCB_SHELL: usize = 13;
@@ -657,7 +653,7 @@ pub fn start(console: &mut Console) -> ! {
     let sent = core_bridge::with_machine(|m| -> Result<(), KError> {
         start_and_run(m, procsrv)?;
         let request = msg(WAIT_REQ, &[PID_WAIT, 0, 0, 0])?;
-        m.nb_send(kern, SlotRef::new(root, SLOT_EP_PROC), request)
+        m.nb_send(kern, SlotRef::new(root, ep::PROC), request)
     });
     if sent.is_err() {
         let _ = writeln!(console, "# shell fail: stage=procsrv-request");
@@ -687,13 +683,7 @@ fn build(console: &mut Console) -> Option<ObjId> {
         let untyped_cap = m.root_cap(untyped);
         m.put_cap(root, SLOT_UNTYPED, untyped_cap)?;
         let us = SlotRef::new(root, SLOT_UNTYPED);
-        for slot in [
-            SLOT_EP_FAULT,
-            SLOT_EP_PROC,
-            SLOT_EP_REPLY,
-            SLOT_EP_PS,
-            SLOT_EP_EVENTS,
-        ] {
+        for slot in [ep::FAULT, ep::PROC, ep::REPLY, ep::PS, ep::EVENTS] {
             make_endpoint(m, root, us, slot)?;
         }
         let kern = make_tcb(m, root, us, SLOT_TCB_KERN)?;
@@ -736,7 +726,7 @@ fn build(console: &mut Console) -> Option<ObjId> {
 fn service_procsrv(m: &mut Machine) -> Result<Option<u64>, KError> {
     let root = ROOT.load(Ordering::Acquire);
     let kern = TCB_KERN.load(Ordering::Acquire);
-    while let Ok(Some(message)) = m.nb_recv(kern, SlotRef::new(root, SLOT_EP_EVENTS)) {
+    while let Ok(Some(message)) = m.nb_recv(kern, SlotRef::new(root, ep::EVENTS)) {
         match message.info.label() {
             EV_UP => {
                 EV_UP_N.fetch_add(1, Ordering::Relaxed);
@@ -749,7 +739,7 @@ fn service_procsrv(m: &mut Machine) -> Result<Option<u64>, KError> {
             _ => {}
         }
     }
-    while let Ok(Some(message)) = m.nb_recv(kern, SlotRef::new(root, SLOT_EP_REPLY)) {
+    while let Ok(Some(message)) = m.nb_recv(kern, SlotRef::new(root, ep::REPLY)) {
         if message.info.label() == REPLY_WAIT {
             REPLY_WAIT_N.fetch_add(1, Ordering::Relaxed);
         }
@@ -835,7 +825,7 @@ pub extern "C" fn enter_shell() -> ! {
 fn service_shell(m: &mut Machine) {
     let root = ROOT.load(Ordering::Acquire);
     let kern = TCB_KERN.load(Ordering::Acquire);
-    while let Ok(Some(message)) = m.nb_recv(kern, SlotRef::new(root, SLOT_EP_EVENTS)) {
+    while let Ok(Some(message)) = m.nb_recv(kern, SlotRef::new(root, ep::EVENTS)) {
         match message.info.label() {
             EV_HELP => {
                 EV_HELP_N.fetch_add(1, Ordering::Relaxed);
@@ -849,7 +839,7 @@ fn service_shell(m: &mut Machine) {
             _ => {}
         }
     }
-    while let Ok(Some(request)) = m.nb_recv(kern, SlotRef::new(root, SLOT_EP_PS)) {
+    while let Ok(Some(request)) = m.nb_recv(kern, SlotRef::new(root, ep::PS)) {
         if request.info.label() == PS_REQ {
             // Bảng TCB **đọc từ `Machine`** — không phải bảng tĩnh; shell tự định dạng/in.
             let ids = [
@@ -879,7 +869,7 @@ fn service_shell(m: &mut Machine) {
                 entries[2] | (entries[3] << 16),
             ];
             if let Ok(message) = msg(PS_REPLY, &words) {
-                let _ = m.nb_send(kern, SlotRef::new(root, SLOT_EP_REPLY), message);
+                let _ = m.nb_send(kern, SlotRef::new(root, ep::REPLY), message);
             }
             PS_ENTRIES.store(n as u64, Ordering::Release);
             PS_REPLIES.fetch_add(1, Ordering::Relaxed);
@@ -961,7 +951,7 @@ pub extern "C" fn done() -> ! {
     // `EV_PS` **không** dùng làm bằng chứng: shell gửi nó rồi `Exit` ngay, và `Machine::exit`
     // dọn message của TCB thoát (`unlink_tcb_queues`) trước khi kernel kịp rút — đo được ở lượt
     // chạy 2026-11-23 (`ps=0` dù shell đã in `ps n=3`). Bằng chứng `ps` là **kernel-side**:
-    // `PS_REQ` đã tới EP_PS (replies) + bảng TCB đọc từ `Machine` có ≥ 3 mục.
+    // `PS_REQ` đã tới ep::PS (replies) + bảng TCB đọc từ `Machine` có ≥ 3 mục.
     #[allow(unused_mut)]
     let mut all = exit == 0
         && state == Some(TcbState::Inactive)
