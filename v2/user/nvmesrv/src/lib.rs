@@ -43,10 +43,43 @@
 //! Ảnh sản phẩm `rv` **không** gắn NVMe (thuộc `KT-423g`) ⇒ `found=0` là kết quả **hợp lệ**;
 //! điều phải chứng minh là ECAM map + quét chạy thật (`map=ok` + `ecam` = PA kernel cấp).
 //!
+//! # **`KT-423g`** — chỗ bế tắc **đo được** của đường `exec(path)` (đọc trước khi làm `423h`)
+//!
+//! `run /nvmesrv.elf` **chạy được**: kernel in `# product exec: path=/nvmesrv.elf src=fs
+//! bytes=… check=1` (`v2/test/boot/nvme.sh`, 12 TAP), tức cơ chế "ELF từ **đĩa**, 0 dòng
+//! `v2/kernel/`" là **đúng**. Nhưng ảnh `exec(path)` **thừa hưởng CSpace của shell**, mà shell là
+//! "app thường": `BootCapLayout` ô `35..39` (`self_vspace`/`ram_untyped`/`irq_ctrl`/`pci_ecam`/
+//! `pci_mmio`) = `0xFFFF`. Hai phép đo **độc lập**, cùng một lần boot:
+//!
+//! ```text
+//! # product pci: … shell_slots_empty=4 shell_fail_closed=1
+//! # nvme: caps self_vspace=1 ram_untyped=1 irq_ctrl=1 pci_ecam=1 pci_mmio=1 missing=5
+//! # nvme: no cap pci_or_dma missing=5 exec_path=shell reason=BootCapLayout_35_39_none exit=94
+//! ```
+//!
+//! (`1` = `InvalidCapability`.) Không có `self_vspace` + `Untyped` RAM + `Frame` ECAM/MMIO thì
+//! **không** có đường ABI nào map BAR0 hay mint [`vifast_virtio::dma::DmaRegion`] ⇒ driver dừng
+//! **trước** lần chạm thiết bị nào (fail-closed có tên). Tự `exec` chính mình qua **invocation**
+//! `Tcb.Exec` **không** phải lối thoát: nó thay `VSpace` của TCB và thu hồi ảnh cũ **trong lúc
+//! caller còn chạy trong ảnh đó**, còn `sepc` chỉ được đặt lại trên đường **kernel-mediated**
+//! (`proc_exec`: `EXEC_BEGIN/DATA/END`). Vì vậy `423g` cần **một** quyết định của Lead, chọn một:
+//!
+//! * **(a)** rig kernel như `proc_netsrv`/`proc_fs_srv` (`proc_nvme.rs`, 5 cap + chính sách gán
+//!   BAR) rồi nạp `nvmesrv.elf` **từ đĩa** vào TCB của rig đó — nhất quán kiến trúc, nhưng **không**
+//!   còn "0 dòng `v2/kernel/`";
+//! * **(b)** **0 dòng kernel**: đặt phần cứng vào chương trình **đã có cap** trong ảnh sản phẩm
+//!   (`v2/user/programs/pci_probe.rs` — nó đã thấy `class=0x10802 bar0=0x0` trên ảnh này), đổi lại
+//!   ELF nằm trong ảnh chứ không nạp bằng `run`.
+//!
+//! Dữ kiện phần cứng đo được cho cả hai đường: NVMe là `bdf=0x18 vendor=0x1b36 class=0x10802`,
+//! **`BAR0 = 0x0`** (firmware-less ⇒ driver phải tự gán BAR0 qua ECAM), cửa sổ MMIO PCI
+//! `0x4000_0000`.
+//!
 //! # Test
 //!
-//! `cargo test --manifest-path v2/user/nvmesrv/Cargo.toml` chạy **ba** bộ host test (proto/msix/dev)
-//! với rig giả `FakeMmio`/`FakeDma` — 0 cap, 0 VM, 0 QEMU (`D2-05`: đỏ trước).
+//! `cargo test --manifest-path v2/user/nvmesrv/Cargo.toml` chạy **bốn** bộ host test (proto/msix/
+//! dev/**verify**) với rig giả `FakeMmio`/`FakeDma` — 0 cap, 0 VM, 0 QEMU (`D2-05`: đỏ trước).
+//! `verify` (`KT-423g`) là ghi → flush → đọc lại → so **từng byte** + mọi ca âm của kế hoạch I/O.
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -54,6 +87,7 @@ pub mod bus;
 pub mod dev;
 pub mod msix;
 pub mod proto;
+pub mod verify;
 
 pub use bus::{RegError, Regs};
 pub use dev::{
@@ -70,6 +104,10 @@ pub use proto::{
     ControllerInfo, IoQueue, NamespaceInfo, ProtoError, Prp, StatusField, CQ_ENTRY_BYTES,
     IDENTIFY_BYTES, MAX_BLOCKS, MAX_PRP_LIST_ENTRIES, MAX_QUEUE_ENTRIES, MIN_QUEUE_ENTRIES,
     PAGE_BYTES, SQ_ENTRY_BYTES,
+};
+pub use verify::{
+    byte_at, check, digest, fill, plan as io_plan, roundtrip, IoPlan, VerifyError, VerifyReport,
+    PATTERN_SEED,
 };
 
 /// `_start` của một ELF U-mode — **phát từ crate này** để bin giữ `#![forbid(unsafe_code)]`.
