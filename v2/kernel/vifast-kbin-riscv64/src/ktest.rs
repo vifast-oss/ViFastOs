@@ -124,10 +124,6 @@ mod proc_demo;
 // `vifast-fs` của kernel (đĩa/FS chuyển hẳn sang `fs_qemu` U-mode; bằng chứng ở
 // `product-riscv64.sh` dòng `# blk:`/`# fs:`).
 
-#[cfg(feature = "suite-con")]
-#[path = "ktest_con.rs"]
-mod ktest_con;
-
 #[cfg(feature = "suite-exec")]
 #[path = "ktest_exec.rs"]
 mod ktest_exec;
@@ -140,14 +136,6 @@ mod ktest_ipc;
 // `virtio-net`/`net_svc` của kernel (mạng chuyển hẳn sang `netsrv` U-mode; bằng chứng ở
 // `product-riscv64.sh` dòng `# net:`).
 
-#[cfg(feature = "suite-input")]
-#[path = "ktest_input.rs"]
-mod ktest_input;
-
-#[cfg(feature = "suite-gpu")]
-#[path = "ktest_gpu.rs"]
-mod ktest_gpu;
-
 use vifast_plat_common::PanicHandler;
 use vifast_plat_riscv64::Riscv64Virt;
 
@@ -158,11 +146,8 @@ const _: () = {
         + cfg!(feature = "suite-guard") as u8
         + cfg!(feature = "suite-user") as u8
         + cfg!(feature = "suite-proc") as u8
-        + cfg!(feature = "suite-con") as u8
         + cfg!(feature = "suite-exec") as u8
         + cfg!(feature = "suite-ipc") as u8
-        + cfg!(feature = "suite-input") as u8
-        + cfg!(feature = "suite-gpu") as u8
         + cfg!(feature = "suite-pager") as u8
         + cfg!(feature = "suite-irq") as u8
         + cfg!(feature = "suite-iommu") as u8;
@@ -213,10 +198,6 @@ pub extern "C" fn rust_main() -> ! {
     {
         ktest_proc::run()
     }
-    #[cfg(feature = "suite-con")]
-    {
-        ktest_con::run()
-    }
     #[cfg(feature = "suite-exec")]
     {
         ktest_exec::run()
@@ -224,14 +205,6 @@ pub extern "C" fn rust_main() -> ! {
     #[cfg(feature = "suite-ipc")]
     {
         ktest_ipc::run()
-    }
-    #[cfg(feature = "suite-input")]
-    {
-        ktest_input::run()
-    }
-    #[cfg(feature = "suite-gpu")]
-    {
-        ktest_gpu::run()
     }
 }
 

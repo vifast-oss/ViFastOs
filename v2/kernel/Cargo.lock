@@ -40,7 +40,6 @@ dependencies = [
  "vifast-ktest",
  "vifast-plat-aarch64",
  "vifast-plat-common",
- "vifast-virtio",
 ]
 
 [[package]]
@@ -58,7 +57,6 @@ dependencies = [
  "vifast-ring",
  "vifast-scenario",
  "vifast-traceformat",
- "vifast-virtio",
 ]
 
 [[package]]
@@ -73,7 +71,6 @@ dependencies = [
  "vifast-plat-common",
  "vifast-plat-x86_64",
  "vifast-ring",
- "vifast-virtio",
 ]
 
 [[package]]
@@ -103,7 +100,6 @@ dependencies = [
  "vifast-pte",
  "vifast-ring",
  "vifast-sync",
- "vifast-virtio",
 ]
 
 [[package]]
@@ -129,7 +125,6 @@ dependencies = [
  "vifast-pte",
  "vifast-ring",
  "vifast-sync",
- "vifast-virtio",
 ]
 
 [[package]]
@@ -150,7 +145,6 @@ dependencies = [
  "vifast-plat-common",
  "vifast-pte",
  "vifast-sync",
- "vifast-virtio",
 ]
 
 [[package]]
@@ -174,8 +168,4 @@ dependencies = [
 
 [[package]]
 name = "vifast-traceformat"
-version = "0.1.0"
-
-[[package]]
-name = "vifast-virtio"
 version = "0.1.0"

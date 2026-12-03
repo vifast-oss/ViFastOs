@@ -120,14 +120,7 @@ pub mod pager_fault;
 /// KT-73: console **dùng lại** module này (`init_for(VirtioKind::Console)`) — một đường quét
 /// ECAM/BAR/cap cho mọi thiết bị virtio.
 /// **`KT-419d`** — glue IOMMU dùng lại đúng đường ECAM/BAR/cap này (feature `iommu`).
-#[cfg(any(
-    feature = "fs",
-    feature = "vcon",
-    feature = "net",
-    feature = "input",
-    feature = "gpu",
-    feature = "iommu"
-))]
+#[cfg(any(feature = "fs", feature = "net", feature = "iommu"))]
 pub mod pci;
 pub mod plic;
 /// KT-56: probe trap **thật** cho `FaultKind` (chỉ ảnh test — `#[cfg(feature = "ktest")]`).
@@ -165,28 +158,9 @@ pub mod user_stack;
 pub mod user_tls;
 // **`KT-422c`** — driver `virtio-blk` **đã xoá** khỏi kernel: đĩa chạy ở `v2/user/blksrv`
 // (crate U-mode), chỉ còn `pci.rs` (ECAM + gán BAR, chính sách nền tảng) cho `proc_fs_srv::open`.
-/// **KT-73** driver virtio-console (`0x1003`) — hai virtqueue rx/tx, dùng lại `pci.rs` của KT-72
-/// (không nhân đôi đường ECAM/BAR). Chỉ ảnh test `ktest-con` (`feature = "vcon"`).
-#[cfg(feature = "vcon")]
-pub mod virtio_console;
-// **`KT-423i`** — cầu nối TẠM THỜI `pci_wire::PciReport` → kiểu driver còn ở `vifast-virtio`;
-// xoá cùng 8 mục driver ở `KT-423f` (xem doc đầu tệp). Chỉ `virtio_gpu`/`virtio_input` cần
-// (console chỉ đọc **trường** của báo cáo, không truyền cả struct cho driver).
-#[cfg(any(feature = "gpu", feature = "input"))]
-mod driver_report;
-/// **KT-263** driver virtio-gpu 2D (`0x1050`/`0x1010`) — một virtqueue `controlq`, chuỗi lệnh
-/// `GET_DISPLAY_INFO` → `RESOURCE_CREATE_2D` → `RESOURCE_ATTACH_BACKING` → `SET_SCANOUT` →
-/// `TRANSFER_TO_HOST_2D` → `RESOURCE_FLUSH`, framebuffer 640×480 ở dải PA riêng; dùng lại `pci.rs`
-/// của KT-72 (không nhân đôi đường ECAM/BAR). Chỉ ảnh test `ktest-gpu` (`feature = "gpu"`); ảnh
-/// sản phẩm **không** bật (D2-203: chưa có người nhận màn hình ở U-mode).
-#[cfg(feature = "gpu")]
-pub mod virtio_gpu;
-/// **KT-255** driver virtio-input (`0x1012`, bàn phím) — một virtqueue `event`, đọc
-/// `virtio_input_config` (tên/danh tính/`EV_BITS`), dùng lại `pci.rs` của KT-72 (không nhân đôi
-/// đường ECAM/BAR). Chỉ ảnh test `ktest-input` (`feature = "input"`); ảnh sản phẩm **không** bật
-/// (D2-200: chưa có người nhận bàn phím ở U-mode).
-#[cfg(feature = "input")]
-pub mod virtio_input;
+// **`KT-423f`** — ba driver cuối (`virtio_gpu`/`virtio_input`/`virtio_console`) + cầu nối
+// `driver_report` **đã xoá**: GPU/bàn phím/console chạy ở `v2/user/{gpusrv,inputsrv}` U-mode.
+// `pci.rs` **giữ** (chính sách ECAM/gán BAR của nền tảng cho `proc_{netsrv,fs_srv}`).
 
 // **KT-81**: địa chỉ nền tảng **dẫn xuất** từ bảng một nguồn
 // [`vifast_plat_common::resources::REGIONS`] — không còn hằng số viết tay thứ hai để lệch.

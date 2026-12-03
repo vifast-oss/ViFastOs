@@ -28,7 +28,6 @@ path = "src/main.rs"
 ktest = [
     "dep:vifast-plat-common",
     "dep:vifast-abi",
-    "dep:vifast-virtio",
     # **KT-338b** — `vifast-core::Machine` + `SyscallEnv` của crate arch (D2-233/D2-244). Chỉ ảnh
     # kiểm: trần `.data+.bss` sản phẩm aarch64 là 65.536 B, nhỏ hơn `size_of::<Machine>()`.
     "vifast-plat-aarch64/core",
@@ -52,7 +51,6 @@ shell = [
     "dep:vifast-core",
     "dep:vifast-plat-common",
     "dep:vifast-abi",
-    "dep:vifast-virtio",
 ]
 # **KT-339a** — ảnh **sản phẩm** có shell: `product::boot` rẽ vào `pshell::boot`. Trần
 # `.data+.bss` của ảnh này là **256 KiB** (D2-250), không phải 64 KiB của ảnh tối giản.
@@ -101,11 +99,9 @@ vifast-plat-common = { path = "../vifast-plat-common", optional = true }
 # (`SYS_DEBUG_PUT_STR`, `SYS_EXIT`) — không chép tay 12/14 (D2-11). Crate `no_std`, không
 # dependency ngoài; `global_asm!` nhận `const` operand nên stub EL0 đổi theo spec.
 vifast-abi = { path = "../../lib/vifast-abi", optional = true }
-# **KT-275** (K4' bước 3, D1 trên aarch64): bước mạng dùng thẳng **kiểu** của hai crate thuần đã
-# có host test — `vifast_virtio::features::DRIVER_OK` (bit `device_status` phải đọc lại) +
-# `vifast_net::addr::{Ipv4Addr, MacAddr}` (định dạng địa chỉ trong dòng evidence). Không chép lại
-# hằng/kiểu nào của hai crate này vào ảnh (cùng lý do KT-274 đã làm bên x86_64).
-vifast-virtio = { path = "../../lib/vifast-virtio", optional = true }
+# **`KT-423f`** — **không còn** dependency `crate driver (v2/lib/)`: driver `virtio_blk`/`virtio_gpu`/
+# `virtio_input` đã xoá (chạy ở `v2/user/{blksrv,gpusrv,inputsrv}` U-mode). U-mode shell vẫn
+# link codec `conchan` qua Rlib riêng của `build.rs` (không phải dependency của ảnh kernel).
 # **KT-412** — bộ ca SMP dùng chung 2 arch (`vifast_ktest::smp_suite`). `optional` + bật trong
 # `ktest` ⇒ ảnh sản phẩm **không** kéo crate này (D2-08).
 vifast-ktest = { path = "../vifast-ktest", optional = true }

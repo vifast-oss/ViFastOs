@@ -63,30 +63,23 @@ pub fn run(console: &mut Console) -> ! {
     // ---- 3. Preemption hai tác vụ kernel + timer — TAP 20..23.
     crate::dispatch::run(console, 20);
 
-    // ---- 4. virtio-blk — TAP 24/25. Không còn BAR net để đối chiếu (driver đã rời kernel).
-    crate::blk::run(console, 24, &scan);
-
     // ---- 5. Khoá COM1 — TAP 26.
-    crate::com_report(console, 26);
+    crate::com_report(console, 24);
 
     // ---- 6. Priority tĩnh + sleep/wake — TAP 27/28.
-    crate::dispatch::report(console, 27);
+    crate::dispatch::report(console, 25);
 
     // ---- 7. Khoá MCS bọc `SIE` — TAP 29.
-    crate::lock_report::report(console, 29);
+    crate::lock_report::report(console, 27);
 
     // ---- 8. W^X kernel — TAP 30/31.
-    crate::wx_probe::run(console, 30);
+    crate::wx_probe::run(console, 28);
 
     // ---- 9. TLB shootdown đa hart — TAP 32.
-    crate::tlbshoot::run(console, 32);
+    crate::tlbshoot::run(console, 30);
 
     // ---- 10. Bộ ca SMP dùng chung của core — TAP 43/44.
-    crate::coresmp::run(console, 43);
-
-    // ---- 11. virtio-gpu 2D (chỉ khi bật `gpu`) — TAP 46.
-    #[cfg(feature = "gpu")]
-    crate::gpu::run(console, &scan, 46);
+    crate::coresmp::run(console, 41);
 
     // ---- 12. Xong: marker **duy nhất** + halt sạch.
     let _ = write!(console, "{BOOT_MARKER}");

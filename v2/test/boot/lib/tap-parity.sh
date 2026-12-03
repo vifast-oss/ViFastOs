@@ -293,7 +293,7 @@ tap_parity_cases() {
     _mut_kbin_x64_down() {
         v="$(_tp_read "$1/v2/kernel/vifast-kbin-x86_64/src/main.rs" kbin)" || return 1
         _tp_mutate "$1" "v2/kernel/vifast-kbin-x86_64/src/main.rs" \
-            "s/^(pub const TAP_TESTS: usize = )[0-9]+( \+ cfg!)/\1$((v - 1))\2/"
+            "s/^(pub const TAP_TESTS: usize = )[0-9]+;/\1$((v - 1));/"
     }
     # ---- 4 ca fail-closed: thiếu tệp / parse hỏng / khai báo trùng / mất call-site.
     _mut_missing() { rm -f "$1/v2/test/boot/soak-aarch64.sh"; }

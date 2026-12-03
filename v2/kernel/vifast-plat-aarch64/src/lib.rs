@@ -98,22 +98,9 @@ pub mod umode;
 /// đọc bộ nhớ user (`syscall_env`). `unsafe` của đường nạp chỉ nằm ở [`asm`] (D2-17).
 pub mod userload;
 pub mod vector;
-/// **KT-273**: driver **virtio-blk** (virtio-pci modern) — virtqueue trong một trang DMA, request
-/// `IN`/`OUT`/`FLUSH`, poll `used` có trần `CNTPCT_EL0`.
-pub mod virtio_blk;
-// **`KT-423i`** — cầu nối TẠM THỜI `pci_wire::PciReport` → kiểu driver còn ở `vifast-virtio`;
-// xoá cùng 8 mục driver ở `KT-423f` (xem doc đầu tệp).
-mod driver_report;
-/// **KT-279** (K4' bước 3, D1 phần 4 trên aarch64): driver **virtio-gpu 2D** (virtio-pci
-/// modern) — một queue `controlq`, `RESOURCE_CREATE_2D`/`ATTACH_BACKING`/`SET_SCANOUT`/
-/// `TRANSFER_TO_HOST_2D`/`RESOURCE_FLUSH`, framebuffer **300 trang ngoài ảnh** (không vào
-/// `.data+.bss`), cache maintenance trước/sau DMA.
-pub mod virtio_gpu;
-/// **KT-283** (K4' bước 3, D1 phần 3 trên aarch64): driver **virtio-input** (bàn phím,
-/// virtio-pci modern) — hai queue `event`/`status`, `virtio_input_event` 8 byte, poll `used` có
-/// trần `CNTPCT_EL0`, cache maintenance trước/sau DMA; bảng chuyển mã là của
-/// `vifast_virtio::input` (**không** viết lại).
-pub mod virtio_input;
+/// **`KT-423f`** — driver `virtio_blk`/`virtio_gpu`/`virtio_input` **đã xoá** khỏi kernel:
+/// đĩa/màn hình/bàn phím chạy ở `v2/user/{blksrv,gpusrv,inputsrv}` (crate U-mode); kernel chỉ
+/// còn chính sách ECAM/gán BAR ở [`pci`]. Cầu nối `driver_report` xoá cùng ba driver.
 /// **KT-275** (K4' bước 3, D1 trên aarch64): driver **virtio-net** (virtio-pci modern) — hai
 /// queue `rx`/`tx`, MAC thật từ `virtio_net_config`, DHCP client + ARP + ICMP echo trên
 /// `vifast-net` (codec thuần, không viết lại).
@@ -212,10 +199,6 @@ pub use umode::{
 };
 pub use vector::{
     is_aligned, vector_offset, VectorKind, VECTOR_ALIGN, VECTOR_COUNT, VECTOR_STRIDE,
-};
-pub use virtio_blk::{
-    ascii16, has_magic, hex16, high_to_pa, sector0_evidence, BlkReport, CacheStats, Sector0,
-    SECTOR0_MAGIC,
 };
 pub use vspace::{Frame, VSpace, VSpaceId};
 pub use wx::{

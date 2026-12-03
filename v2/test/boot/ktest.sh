@@ -39,7 +39,7 @@
 #                     `Resume` chạy lại (tác vụ đích chạy thật ở `resume_entry`); năm ca âm
 #                     (`Defer` ⇒ 5, arity 0/2 ⇒ 5, `Inactive`/`BlockedOnSend` ⇒ 17, thiếu
 #                     `RIGHT_WRITE` ⇒ 3).
-LABELS="ktest ktest-guard ktest-user ktest-pager ktest-proc ktest-con ktest-exec ktest-ipc ktest-irq ktest-iommu" # thứ tự in bảng + thứ tự boot trong một vòng
+LABELS="ktest ktest-guard ktest-user ktest-pager ktest-proc ktest-exec ktest-ipc ktest-irq ktest-iommu" # thứ tự in bảng + thứ tự boot trong một vòng
 LABEL_COUNT=0                              # số ảnh (đếm từ LABELS; không hardcode 3/4)
 TIMEOUT_DS=200                        # 20 s/boot (D2-72 Q10), đơn vị 0,1 s
 QEMU_ICOUNT="-icount shift=6"         # D2-74 (shift CỐ ĐỊNH, không `auto`)
@@ -130,7 +130,6 @@ image_path() {
         ktest-user) printf '%s/vifast-kbin-ktest-user' "$IMG_DIR" ;;
         ktest-pager) printf '%s/vifast-kbin-ktest-pager' "$IMG_DIR" ;;
         ktest-proc) printf '%s/vifast-kbin-ktest-proc' "$IMG_DIR" ;;
-        ktest-con) printf '%s/vifast-kbin-ktest-con' "$IMG_DIR" ;;
         ktest-exec) printf '%s/vifast-kbin-ktest-exec' "$IMG_DIR" ;;
         ktest-ipc) printf '%s/vifast-kbin-ktest-ipc' "$IMG_DIR" ;;
         ktest-irq) printf '%s/vifast-kbin-ktest-irq' "$IMG_DIR" ;;
@@ -407,17 +406,6 @@ vblk loi ngoai dai
 EOF
 }
 
-# KT-73: ảnh **console** (5 TAP) — UART RX IRQ → ring → U-mode + virtio-console hai queue.
-manifest_con() {
-    cat <<'EOF'
-con uart irq ring
-con u-mode doc ring
-con pci
-con ghi doc
-con ca am
-EOF
-}
-
 # KT-74: ảnh **`Tcb.SetTls` + `exec(path)`** (6 TAP) — TLS qua invocation + tp quan sát tại trap,
 # ca âm, `exec` giữ pid/cspace + không rò, chuỗi 3 bước, thất bại nguyên tử, TLS reset sau exec.
 manifest_exec() {
@@ -467,7 +455,6 @@ manifest_for() {
         ktest-user) manifest_user ;;
         ktest-pager) manifest_pager ;;
         ktest-proc) manifest_proc ;;
-        ktest-con) manifest_con ;;
         ktest-exec) manifest_exec ;;
         ktest-ipc) manifest_ipc ;;
         ktest-irq) manifest_irq ;;
@@ -775,22 +762,6 @@ EOF
 ^Platform HART Count *: *__SMP__$
 EOF
             ;;
-        ktest-con) cat <<'EOF'
-^# con image: hart=[0-9]+ stvec=0x[0-9a-f]+ direct=1 satp=0x[0-9a-f]+ mode=8 root=0x[0-9a-f]+ obj_arena=0x[0-9a-f]+-0x[0-9a-f]+ untyped=[0-9]+ tcb=[0-9]+ elf=[0-9]+$
-^# con plic: base=0x[0-9a-f]+ ndev=[0-9]+ hart=[0-9]+ ctx=[0-9]+ threshold=0 priority_uart=1 enable_ctx=1 enable_mmode=0 claim_idle=0$
-^# con ring: pa=0x[0-9a-f]+ phys=0x[0-9a-f]+ va=0x43000000 const:slots=32 const:slot_bytes=32 head=0 tail=0 check=1 const:capacity=768$
-^# con uart: irqs=[1-9][0-9]* bytes=30 const:payload=30 chunks=[1-9][0-9]* const:chunks_want=2 head=[0-9]+ const:head0=0 tail=0 used=[0-9]+ seq=[0-9]+ empty_polls=[0-9]+ empty_bytes=0 drops=0 timeouts=0 inject_ok=1 inject_ticks=[0-9]+ rx_begin=1 rx_end=1$
-^# con u: map=1 exit=0 match=1 head=[0-9]+ tail=[0-9]+ used=0 captured=[1-9][0-9]* prefix="[^"]*"$
-^# con pci: vendor=0x1af4 device=0x1003 bus=0 dev=[0-9]+ func=0 bar=4 kind=mem64 size=0x4000 assigned=0x40200000 readback=0x40200000 command=0x6 ecam=0x[0-9a-f]+ other_bars=[0-9]+ reserved=5 overlap=1 caps_in_bar=1 ecam_id=1 bar_id=1 const:assign=0x40200000$
-^# con queue: num_queues=64 rx_max=128 rx_size=8 rx_notify_off=[0-9]+ tx_max=128 tx_size=8 tx_notify_off=[0-9]+ notify_mul=4 device_features=0x[0-9a-f]+ driver_features=0x100000000 const:version1=1 multiport=0 status=0xf generations=[0-9]+/[0-9]+ .*$
-^# con tx: one=Ok\(14\) two=Ok\(10\) writes=2 write_bytes=24 const:tx_want=24 notifies=[0-9]+ last_tx_used_len=[0-9]+ const:tx_len_note=0..=24 driver_status=0xf$
-^# con rx: got=14 const:want=14 ok=1 busy=0 errors=0 timeouts=0 id_mismatch=0 last_rx_used_len=14 armed=1 head=[0-9]+/[0-9]+$
-^# con neg: busy=1 const:busy_code=14 read_try=Busy ring_slots_ok=32 const:slots_want=32 ring_bytes_ok=768 const:bytes_want=768 drops=2 const:drops_want=2 full_code=9 const:full_want=9 consumed=768 order_ok=1 head=[0-9]+ tail=[0-9]+ used=0 timeouts=0$
-^# con done: fails=0 const:plan=5 .*$
-^OpenSBI v[0-9]+\.[0-9]+\.[0-9]+$
-^Platform HART Count *: *__SMP__$
-EOF
-            ;;
         ktest-proc) cat <<'EOF'
 ^# user core: static=181424 pin=196608 image_cap=262144 untyped=65536 harts=__SMP__ tcb=[0-9]+ ep=[0-9]+ cspace=[0-9]+ state=Running current=1 check=1$
 ^# init load: elf=1 entry=0x40000000 segs=3 text=1 ro=1 data=1 stack=8 image_end=0x[0-9a-f]+ guard=0x400f7000 guard_none=1 wx=0 flags=1 high=1 root=0x[0-9a-f]+ asid=[1-9][0-9]* check=1$
@@ -851,7 +822,6 @@ panic_allow_re() {
         ktest-user) printf '%s' '^PANIC: KT-67b u-mode pha syscall, invocation, capalloc, IDL va ring xong \(29 TAP, 0 fail\)$' ;;
         ktest-pager) printf '%s' '^PANIC: KT-418 FPU xong \(1 TAP, 0 fail\)$' ;;
         ktest-proc) printf '%s' '^PANIC: u-mode fault scause=0xc stval=0x[0-9a-f]+ sepc=0x[0-9a-f]+ sstatus=0x[0-9a-f]+ from_u=1$' ;;
-        ktest-con) printf '%s' '^PANIC: KT-73 con xong \(5 TAP, 0 fail\)$' ;;
         ktest-exec) printf '%s' '^PANIC: KT-74 tls va exec \+ KT-420c Tcb.Exec xong \(10 TAP, 0 fail\)$' ;;
         ktest-ipc) printf '%s' '^PANIC: KT-329 ipc u-mode \+ mr buffer \+ tcb configure \+ cap transfer \+ configure full \+ tcb resume \+ configure vspace \+ tcb suspend \+ vspace clear \+ hai tcb \+ suspend defer xong \(11 TAP, 0 fail\)$' ;;
         ktest-irq) printf '%s' '^PANIC: KT-419e irq mmio UART0 xong \(2 TAP, 0 fail\)$' ;;
@@ -1116,9 +1086,6 @@ validate_norm() {
         ktest-exec)
             check_evidence "$log" "$label" "$smp"
             ;;
-        ktest-con)
-            check_evidence "$log" "$label" "$smp"
-            ;;
         ktest-ipc)
             check_evidence "$log" "$label" "$smp"
             ;;
@@ -1163,25 +1130,6 @@ run_one() {
     RUN_RESULT=""
     # **`KT-422c`** — ảnh `ktest-vblk` đã xoá (driver virtio-blk + vifast-fs ra U-mode); `-drive`
     # của nó cũng bỏ. Đường test đĩa thật nay là `persist-umode.sh` + ảnh `product-all`.
-    # KT-73: ảnh `ktest-con` cần **virtio-console** trên bus virtio-serial + một `chardev pipe`:
-    # `.out` là bằng chứng **độc lập phía host** cho byte guest ghi (tx); `.in` (FIFO) là byte host
-    # bơm cho rx. FIFO được tạo mới mỗi boot; bơm **sau** khi guest in marker `# con: rx armed`.
-    if [ "$label" = "ktest-con" ]; then
-        con_base="$LOGDIR/con-smp$smp-boot$idx"
-        rm -f "$con_base.in" "$con_base.out"
-        if ! mkfifo "$con_base.in"; then
-            echo "not ok - $label smp=$smp boot $idx: không tạo được FIFO $con_base.in" >&2
-            fails=$((fails + 1))
-            RUN_RESULT=FAIL
-            record_row "$label" "$smp" "$idx" "-" FAIL "mkfifo"
-            return 1
-        fi
-        : >"$con_base.out"
-        qg_tmp "$con_base.in" "$con_base.out"
-        qextra=(-device virtio-serial-pci,id=vser0 \
-            -chardev "pipe,id=ch0,path=$con_base" \
-            -device virtconsole,bus=vser0.0,chardev=ch0)
-    fi
     # **`KT-419d`** — ảnh `ktest-iommu`: virtio-iommu **trước** thiết bị, thiết bị DMA **sau** nó
     # với `iommu_platform=on` (+ `disable-legacy=on`: QEMU từ chối legacy/transitional khi
     # `VIRTIO_F_ACCESS_PLATFORM` được hỗ trợ). Không đụng `run.sh` (chỉ `ktest.sh` `rv`).
@@ -1549,7 +1497,6 @@ run_matrix() {
     build_suite ktest-user suite-user "$LOGDIR/k3-ktest-build-user.log"
     build_suite ktest-pager suite-pager "$LOGDIR/k3-ktest-build-pager.log"
     build_suite ktest-proc suite-proc "$LOGDIR/k3-ktest-build-proc.log"
-    build_suite ktest-con suite-con "$LOGDIR/k3-ktest-build-con.log"
     build_suite ktest-exec suite-exec "$LOGDIR/k3-ktest-build-exec.log"
     build_suite ktest-ipc suite-ipc "$LOGDIR/k3-ktest-build-ipc.log"
     build_suite ktest-irq suite-irq "$LOGDIR/k3-ktest-build-irq.log"

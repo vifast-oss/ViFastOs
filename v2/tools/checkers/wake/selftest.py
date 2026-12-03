@@ -355,29 +355,25 @@ def selftest() -> int:
                     "; ".join(rep.errors),
                 )
             )
-        # Đối chứng dương **trên tệp THẬT**: ba driver virtio thật phải được nhận là driver
-        # (nếu không, luật arch báo oan trên cây thật ⇒ `v2 check` đỏ). Ca này chết nếu ai đó
-        # đổi marker ngữ nghĩa sang thứ các driver thật **không** có.
+        # Đối chứng **trên cây THẬT** (CT-423f): sau cutover #3, kernel **không còn** tệp driver
+        # virtio nào — cả ba tệp cuối (`virtio_input`/`virtio_gpu`/`virtio_console` của
+        # `plat-riscv64`) đã xoá, driver chạy ở U-mode (`v2/user/{gpusrv,inputsrv}`). Ca này giữ
+        # cho danh sách "co theo cây" **không trôi**: nếu ai đó khôi phục driver vào `v2/kernel/`,
+        # danh sách phải được cập nhật **và** ratchet B1.1 (`driver_files`) sẽ đỏ trước.
+        # Bằng chứng luật arch còn răng nằm ở bốn ca tổng hợp phía trên (`_kt267b_cases`), không
+        # phụ thuộc tệp thật nào.
         _real_root = _REPO_ROOT
-        # **KT-421c** (2026-12-03): `virtio_net.rs` đã bị xoá khỏi kernel (mạng ra U-mode) ⇒ đối chứng
-        # dương phải **co theo cây**. **KT-422c**: `virtio_blk.rs` (rv) cũng xoá (blk ra U-mode) ⇒ còn 3 driver.
         _real_virtio = (
             "v2/kernel/vifast-plat-riscv64/src/virtio_input.rs",
             "v2/kernel/vifast-plat-riscv64/src/virtio_gpu.rs",
             "v2/kernel/vifast-plat-riscv64/src/virtio_console.rs",
         )
-        _real_missing = [r for r in _real_virtio if not (_real_root / r).is_file()]
-        _real_not_driver = [
-            r
-            for r in _real_virtio
-            if (_real_root / r).is_file()
-            and not _is_virtio_driver((_real_root / r).read_text(encoding="utf-8", errors="replace"))
-        ]
+        _real_present = [r for r in _real_virtio if (_real_root / r).is_file()]
         cases.append(
             (
-                "KT-267 (b) đối chứng dương trên tệp THẬT: 3 driver virtio được nhận",
-                not _real_missing and not _real_not_driver,
-                f"missing={_real_missing} not_driver={_real_not_driver}",
+                "KT-423f đối chứng trên cây THẬT: 3 driver virtio cuối đã rời kernel",
+                not _real_present,
+                f"present={_real_present} (cây thật còn driver kernel ⇒ cập nhật danh sách)",
             )
         )
 

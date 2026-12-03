@@ -31,23 +31,14 @@ fs = []
 # KT-53: ảnh có U-mode (nạp `init` ELF + sret): `ktest-user`/`ktest-proc`/`ktest-con`/`ktest-exec`
 # (bật thêm `ktest`) và **KT-77b** ảnh sản phẩm `--features product-shell` (không `ktest`).
 user = ["umode"]
-# KT-73: PCI (dùng lại của KT-72) + virtio-console 2 queue — ảnh `ktest-con`. **KT-342**: nhãn
-# driver **không** còn kéo `ktest`; ảnh test bật `ktest` qua bin (`ktest-con` required-features).
-vcon = []
 # **`KT-421c`** (D2-271 mục 3) — nhãn `net` chỉ còn bật **module PCI** (`pci.rs`) + leaf BAR của
 # cửa sổ MMIO trong `mmu.rs`; driver `virtio-net`/`tcp` **đã xoá** khỏi crate arch (chuyển sang
 # `v2/user/netsrv/`). Nhãn **không** kéo `ktest`; không còn dep `vifast-net`.
 net = []
-# **KT-255** (D2-200): PCI (dùng lại của KT-72) + virtio-input 1 queue `event` + bảng chuyển mã
-# phím → ASCII — ảnh `ktest-input`. **KT-342**: nhãn driver **không** còn kéo `ktest`.
-input = []
 # KT-74: `exec(path)` (nạp ELF mới thay ảnh hiện tại) — chỉ ảnh `ktest-exec`; module `exec` cần
 # loader U-mode nên kéo theo `user`. Ảnh sản phẩm **không** bật (chưa có U-mode/shell — nợ D2-113
 # ghi `BLOCKED` có số ở `docs/k6-exec.md` §7).
 exec = ["user"]
-# **KT-263** (D2-203): PCI (dùng lại của KT-72) + virtio-gpu 2D một queue `controlq` + framebuffer
-# 640×480 ở dải PA riêng — ảnh `ktest-gpu`. **KT-342**: nhãn driver **không** còn kéo `ktest`.
-gpu = []
 
 # **`KT-419d`** (`D2-269` Q4 / `D2-271` mục 4) — **glue IOMMU** của riscv64: PCI ECAM + virtio-iommu
 # (`0x1af4:0x1057`) + `virtio-rng` sau IOMMU (`iommu_platform=on`) + `SyscallEnv::iommu()`.
@@ -82,11 +73,9 @@ vifast-elf = { path = "../../lib/vifast-elf" }
 # Crate nội bộ, `forbid(unsafe_code)`, không `alloc` (D2-21). D2-83: core **không** sở hữu
 # Frame/PageTable/VSpace — phần đó vẫn ở `vifast-plat-common::obj` (KT-52).
 vifast-core = { path = "../vifast-core" }
-# KT-73/255/263: logic THUẦN của driver virtio-console/gpu/input (split ring, request header) —
-# `no_std`, `forbid(unsafe_code)`, test host đầy đủ (`v2/lib/vifast-virtio/tests/`); crate arch
-# chỉ còn phần chạm thanh ghi. **KT-423i**: wire PCI (BAR/capability) đã dời sang
-# `vifast-plat-common::pci_wire`, không còn ở crate driver.
-vifast-virtio = { path = "../../lib/vifast-virtio" }
+# **`KT-423f`** — **không còn** dependency `crate driver (v2/lib/)`: driver `virtio-console/gpu/input`
+# của kernel đã xoá, chạy ở `v2/user/{gpusrv,inputsrv}` U-mode. Glue IOMMU dùng hằng spec
+# cục bộ + `vifast-plat-common::pci_wire` (KT-419d/KT-423i).
 # KT-73: ring 1P/1C của KT-69 (header/slot/magic) dùng làm kênh byte UART → U-mode; kernel cài
 # `Mem` bằng physmap (`uart_console::PhysMem`). Crate `no_std`, không unsafe.
 vifast-ring = { path = "../../lib/vifast-ring" }

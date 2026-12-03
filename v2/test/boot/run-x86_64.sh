@@ -167,13 +167,13 @@ KTEST_IMAGE="$LOGDIR/vifast-kbin-ktest-x86_64"
 # bằng chứng **sản phẩm** (D2-80) và chẩn đoán kernel, không phải harness.
 PRODUCT_HARNESS_MARKERS=(
     'TAP version 13' 'not ok' '# TAP ' 'ok 1 - ' 'ktest'
-    '# smp:' '# net:' '# umode:' '# sched:' '# blk:' '# lock:' '# apic:' '# timer:' '# wx:'
+    '# smp:' '# net:' '# umode:' '# sched:' '# lock:' '# apic:' '# timer:' '# wx:'
     '# tlb:' '# ipi:'
 )
 EXPECT_MARKER="${EXPECT_MARKER:-# viFastOs x86_64: boot ok}"
 EXPECT_TEXT_VMA="${EXPECT_TEXT_VMA:-0x100000}"
 # KT-261: TAP + dòng `# exc:` là **hợp đồng** giữa ảnh và runner.
-EXPECT_TESTS="${EXPECT_TESTS:-45}"
+EXPECT_TESTS="${EXPECT_TESTS:-43}"
 EXPECT_EXC="${EXPECT_EXC:-6}"
 EXPECT_PF_ADDR="${EXPECT_PF_ADDR:-0x700000000000}"
 HALT_LINE="# viFastOs x86_64: halt"
@@ -291,32 +291,6 @@ case "${1:-}" in
     exit $?
     ;;
 esac
-
-# ---------------------------------------------------------------- đĩa tạm (KT-288)
-# Nội dung **biết trước**: 8 sector 512 B, 17 byte đầu là chữ ký `VIFASTOS-KT288-S0` (8 byte đầu
-# khớp `virtio_blk::SECTOR0_MAGIC`). Ảnh in hex 16 byte đầu của sector 0; runner băm lại **cùng**
-# 16 byte từ tệp bằng `od` ⇒ "đọc được sector 0" không thể là đọc ra số 0 rồi tự khen (khuôn
-# KT-273 của `run-aarch64.sh`).
-DISK="$LOGDIR/disk0.raw"
-DISK_SECTORS=8
-make_disk() {
-    dd if=/dev/zero of="$DISK" bs=512 count="$DISK_SECTORS" 2>/dev/null || return 1
-    printf 'VIFASTOS-KT288-S0' | dd of="$DISK" bs=1 seek=0 conv=notrunc 2>/dev/null || return 1
-    return 0
-}
-make_disk || die "không tạo được đĩa tạm $DISK"
-WANT_SECTOR0_HEX="$(od -An -tx1 -N16 "$DISK" 2>/dev/null | tr -d ' \n')"
-[ "${#WANT_SECTOR0_HEX}" -eq 32 ] || die "không đọc được 16 byte đầu của $DISK"
-# Dung lượng theo sector 512 B — **đo từ tệp** (không hardcode 8): ảnh đọc `capacity` từ
-# `virtio_blk_config`, runner đối chiếu với đĩa nó vừa tạo.
-DISK_BYTES="$(wc -c <"$DISK" | tr -d ' ')"
-WANT_CAPACITY=$((DISK_BYTES / 512))
-[ "$WANT_CAPACITY" -eq "$DISK_SECTORS" ] || die "đĩa tạm $DISK_BYTES byte, cần $((DISK_SECTORS * 512))"
-
-# **KT-288**: một đĩa `virtio-blk-pci` trên tệp tạm 8 sector. Một chỗ quyết định: mọi lần boot
-# của runner dùng **cùng** máy + **cùng** thiết bị, trừ ca âm (k) cố ý bỏ mạng và ca âm (o) cố ý
-# bỏ đĩa. `format=raw` + `if=none` + `id=d0` đúng khuôn KT-273.
-QEMU_DISK=(-drive "file=$DISK,if=none,id=d0,format=raw" -device virtio-blk-pci,drive=d0)
 
 # ---------------------------------------------------------------- objdump (nhiều nguồn)
 # macOS không có `llvm-objdump` trong PATH mặc định; `llvm-tools` của rustup thì có. Thử lần lượt
@@ -685,91 +659,6 @@ check_switched_syscall() {
     return "$bad"
 }
 
-# ---------------------------------------------------------------- kiểm dòng `# blk:` (KT-288)
-# Hai dòng **bằng chứng đĩa** — đây là phần "virtio-blk đọc sector 0 thật" của KT-288:
-#
-#   `# blk: device … vendor=0x1af4 … bar_distinct=1 capacity=<n> … status=0x0f`
-#       Thiết bị **thật** (vendor virtio), BAR **rời** BAR của virtio-net (leaf riêng — trên
-#       x86_64 firmware gán BAR nên "riêng" là bất biến kiểm được), dung lượng **đọc từ
-#       `virtio_blk_config`** khớp đĩa runner vừa tạo, và `device_status` đọc lại đủ bốn bit
-#       `ACK|DRIVER|FEATURES_OK|DRIVER_OK` (`0x0f`).
-#   `# blk: sector0 hex=<32 hex> … magic=1`
-#       Hex phải khớp **16 byte đầu của đĩa tạm** (runner băm lại từ tệp bằng `od`) và `magic=1`
-#       chỉ khi 8 byte đầu khớp `VIFASTOS`. Nhờ vậy "đọc được sector 0" không thể là đọc ra số 0
-#       rồi tự khen. `errors=0`/`timeouts=0` chốt là request hoàn tất thật, không phải timeout.
-check_blk() {
-    local log="$1" bad=0 n line
-    n="$(grep -cE '^# blk: device ' "$log" || true)"
-    if [ "${n:-0}" -ne 1 ]; then
-        echo "# dòng '# blk: device ' xuất hiện ${n:-0} lần, cần đúng 1"
-        bad=1
-    fi
-    line="$(grep -E '^# blk: device ' "$log" || true)"
-    case "$line" in
-        *"vendor=0x1af4"*) ;;
-        *)
-            echo "# dòng blk: device không có 'vendor=0x1af4' (vendor của virtio)"
-            bad=1
-            ;;
-    esac
-    case "$line" in
-        *"bar_distinct=1"*) ;;
-        *)
-            echo "# dòng blk: device không có 'bar_distinct=1' (BAR blk đè BAR net?)"
-            bad=1
-            ;;
-    esac
-    case "$line" in
-        *"capacity=$WANT_CAPACITY "*) ;;
-        *)
-            echo "# dòng blk: device không có 'capacity=$WANT_CAPACITY' (dung lượng đĩa tạm)"
-            bad=1
-            ;;
-    esac
-    case "$line" in
-        *"status=0x0f"*) ;;
-        *)
-            echo "# dòng blk: device không có 'status=0x0f' (chưa DRIVER_OK đầy đủ)"
-            bad=1
-            ;;
-    esac
-    n="$(grep -cE '^# blk: sector0 hex=[0-9a-f]{32} ' "$log" || true)"
-    if [ "${n:-0}" -ne 1 ]; then
-        echo "# dòng '# blk: sector0 hex=…' xuất hiện ${n:-0} lần, cần đúng 1"
-        bad=1
-    fi
-    line="$(grep -E '^# blk: sector0 ' "$log" || true)"
-    case "$line" in
-        *"hex=$WANT_SECTOR0_HEX"*) ;;
-        *)
-            echo "# sector0 hex không khớp 16 byte đầu của đĩa tạm ($WANT_SECTOR0_HEX)"
-            bad=1
-            ;;
-    esac
-    case "$line" in
-        *"magic=1"*) ;;
-        *)
-            echo "# sector0 không có 'magic=1' (chữ ký VIFASTOS không khớp)"
-            bad=1
-            ;;
-    esac
-    case "$line" in
-        *"errors=0"*) ;;
-        *)
-            echo "# sector0 không có 'errors=0' (request đĩa có lỗi)"
-            bad=1
-            ;;
-    esac
-    case "$line" in
-        *"timeouts=0"*) ;;
-        *)
-            echo "# sector0 không có 'timeouts=0' (poll used quá hạn)"
-            bad=1
-            ;;
-    esac
-    return "$bad"
-}
-
 # ---------------------------------------------------------------- kiểm `vifast-core` (KT-340c)
 # Sáu ca TAP 38..43 có nhãn **nguyên văn** + sáu dòng `# core …` bằng chứng. Mỗi dòng là một lớp
 # lỗi **khác nhau**; thiếu một dòng ⇒ ĐỎ dù số `ok` đủ (đúng khuôn `check_umode`).
@@ -815,12 +704,12 @@ check_core() {
     local log="$1" bad=0 n
     # TAP 38..43 — nhãn nguyên văn (đổi nhãn là đổi hợp đồng, không được im lặng).
     for want in \
-        "ok 33 - core: Machine linked in image, pin + invariants" \
-        "ok 34 - core: Tcb.Configure priority + vspace rollback" \
-        "ok 35 - ipc: ring3 send 8 MR -> endpoint recv (MR4..MR7 buffer)" \
-        "ok 36 - core: 7c-r13 MessageInfo from r13 (r12 keeps MR3)" \
-        "ok 37 - core: Tcb.Suspend(Defer) safe point + Resume entry" \
-        "ok 38 - lock: RFLAGS.IF masked in critical section, restored after"; do
+        "ok 31 - core: Machine linked in image, pin + invariants" \
+        "ok 32 - core: Tcb.Configure priority + vspace rollback" \
+        "ok 33 - ipc: ring3 send 8 MR -> endpoint recv (MR4..MR7 buffer)" \
+        "ok 34 - core: 7c-r13 MessageInfo from r13 (r12 keeps MR3)" \
+        "ok 35 - core: Tcb.Suspend(Defer) safe point + Resume entry" \
+        "ok 36 - lock: RFLAGS.IF masked in critical section, restored after"; do
         grep -qxF "$want" "$log" || {
             echo "# thiếu dòng TAP core: '$want'"
             bad=1
@@ -881,8 +770,8 @@ check_core() {
 check_core_smp() {
     local log="$1" bad=0 n line
     for want in \
-        "ok 43 - core smp 4 hart" \
-        "ok 44 - core smp sleep migrate"; do
+        "ok 41 - core smp 4 hart" \
+        "ok 42 - core smp sleep migrate"; do
         grep -qxF "$want" "$log" || {
             echo "# thiếu dòng TAP SMP core: '$want'"
             bad=1
@@ -1057,8 +946,6 @@ check_log() {
     check_irq "$log" || bad=1
     # ---- **KT-413**: bốn hart vào `vifast-core` + bộ ca SMP dùng chung (TAP 48/49).
     check_core_smp "$log" || bad=1
-    # ---- **KT-288**: hai dòng `# blk:` — thiết bị + sector 0 khớp đĩa tạm.
-    check_blk "$log" || bad=1
     # ---- KT-276 + **KT-278**: SMP **4 hart** — mỗi dòng một lớp lỗi khác nhau.
     # `hart=N online` cho **cả ba** hart phụ: trampoline real mode chạy thật trên từng hart.
     for h in 1 2 3; do
@@ -1177,8 +1064,8 @@ check_log() {
         echo "# dòng '# lock: irq deferred=1 delivered=1 … if_inside=0 ok=1' xuất hiện ${lockirqn:-0} lần, cần đúng 1"
         bad=1
     fi
-    grep -qE '^ok 29 - lock: mcs irq guard$' "$log" || {
-        echo "# thiếu 'ok 29 - lock: mcs irq guard' (TAP 34)"
+    grep -qE '^ok 27 - lock: mcs irq guard$' "$log" || {
+        echo "# thiếu 'ok 27 - lock: mcs irq guard' (TAP 27)"
         bad=1
     }
     # ---- **KT-340a**: W^X kernel (TAP 35/36) — quyền ba đoạn đọc **từ bảng trang** + ghi vào
@@ -1191,12 +1078,12 @@ check_log() {
         echo "# thiếu dòng '# wx: text write … err=0x3 … unchanged=1' (ghi .text phải #PF)"
         bad=1
     }
-    grep -qx 'ok 30 - wx: kernel sections' "$log" || {
-        echo "# thiếu 'ok 30 - wx: kernel sections' (TAP 35)"
+    grep -qx 'ok 28 - wx: kernel sections' "$log" || {
+        echo "# thiếu 'ok 28 - wx: kernel sections' (TAP 35)"
         bad=1
     }
-    grep -qx 'ok 31 - wx: text write faults' "$log" || {
-        echo "# thiếu 'ok 31 - wx: text write faults' (TAP 36)"
+    grep -qx 'ok 29 - wx: text write faults' "$log" || {
+        echo "# thiếu 'ok 29 - wx: text write faults' (TAP 36)"
         bad=1
     }
     # ---- **KT-340d** — TLB shootdown đa hart + `IpiMailbox` **3/3 port** (TAP 37). Ba dòng bằng
@@ -1212,8 +1099,8 @@ check_log() {
     #   3. `# ipi: pcid …` — lựa chọn **tắt PCID/PGE có kiểm soát** (nhánh đóng N5): `cr4_pcid=0
     #      cr4_pge=0 full_flush=1`, kèm `supported=` **đo** bằng `CPUID` (khác nhau giữa `qemu64`
     #      và `-cpu max`, hành vi phải giống nhau).
-    grep -qx 'ok 32 - tlb: shootdown ap->bsp' "$log" || {
-        echo "# thiếu 'ok 32 - tlb: shootdown ap->bsp' (TAP 37)"
+    grep -qx 'ok 30 - tlb: shootdown ap->bsp' "$log" || {
+        echo "# thiếu 'ok 30 - tlb: shootdown ap->bsp' (TAP 37)"
         bad=1
     }
     n="$(grep -cE '^# tlb: shootdown ' "$log" || true)"
@@ -1372,7 +1259,7 @@ selftest_negative() {
         --features ktest,no-wx --target-dir "$LOGDIR/target-no-wx" >"$LOGDIR/build-no-wx.log" 2>&1 &&
         cp "$LOGDIR/target-no-wx/$TARGET/release/vifast-kbin-x86_64" "$WX_MUT_IMAGE" 2>/dev/null; then
         qg_boot "$WX_MUT_LOG" "$TIMEOUT_DS" "$QEMU" "${QEMU_MACHINE[@]}" \
-            -kernel "$WX_MUT_IMAGE" "${QEMU_NET[@]}" "${QEMU_DISK[@]}" || true
+            -kernel "$WX_MUT_IMAGE" "${QEMU_NET[@]}" || true
         if check_log "$WX_MUT_LOG" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/b2.log" 2>&1; then
             echo "not ok $n - ca âm (b2): ảnh đột biến no-wx mà kiểm vẫn XANH"
             fails=$((fails + 1))
@@ -1514,25 +1401,6 @@ selftest_negative() {
         fails=$((fails + 1))
     else
         echo "ok $n - ca âm (n): mất dòng '# sched:' ⇒ ĐỎ ($(head -1 "$tmp/n.out"))"
-    fi
-
-    # (o) **KT-288** — "không có đĩa": boot **thật** không có `-drive`/`-device virtio-blk-pci` ⇒
-    #     ảnh in `# blk: no device` rồi TAP 25 đỏ (không marker). Ca này đòi **cả hai** điều kiện:
-    #     có dòng evidence **và** `check_log` đỏ — thiếu dòng đó nghĩa là ảnh chết trước khi tới
-    #     bước đĩa, và khi đó ca âm không chứng minh được gì.
-    n=$((n + 1))
-    cases=$((cases + 1))
-    if [ -f "$LOGDIR/boot-nodisk.log" ]; then
-        if grep -qxF '# blk: no device' "$LOGDIR/boot-nodisk.log" &&
-            ! check_log "$LOGDIR/boot-nodisk.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/o.log" 2>&1; then
-            echo "ok $n - ca âm (o): không có đĩa ⇒ '# blk: no device' + TAP đỏ ($(head -1 "$tmp/o.log"))"
-        else
-            echo "not ok $n - ca âm (o): thiếu đĩa mà kiểm vẫn XANH (hoặc thiếu dòng '# blk: no device')"
-            fails=$((fails + 1))
-        fi
-    else
-        echo "not ok $n - ca âm (o): không có log boot không đĩa ($LOGDIR/boot-nodisk.log)"
-        fails=$((fails + 1))
     fi
 
     # (p) **KT-304** — tác vụ ring 3 **không chạy lại**: log tốt bị sửa `resumed=0` (bị preempt
@@ -2105,7 +1973,7 @@ fi
 total=$((total + 1))
 MIN_LOG="$LOGDIR/product-min-boot.log"
 if ! qg_boot "$MIN_LOG" "$TIMEOUT_DS" "$QEMU" "${QEMU_MACHINE[@]}" \
-    -kernel "$PRODUCT_IMAGE" "${QEMU_NET[@]}" "${QEMU_DISK[@]}"; then
+    -kernel "$PRODUCT_IMAGE" "${QEMU_NET[@]}"; then
     echo "not ok $total - sản phẩm tối giản: boot quá $((TIMEOUT_DS / 10)) s (pid=$QG_LAST_PID), log $MIN_LOG"
     fails=$((fails + 1))
 else
@@ -2129,7 +1997,7 @@ fi
 total=$((total + 1))
 PROD_LOG="$LOGDIR/product-boot.log"
 if ! qg_boot "$PROD_LOG" "$TIMEOUT_DS" "$QEMU" "${QEMU_MACHINE[@]}" \
-    -kernel "$PRODUCT_SHELL_IMAGE" "${QEMU_NET[@]}" "${QEMU_DISK[@]}"; then
+    -kernel "$PRODUCT_SHELL_IMAGE" "${QEMU_NET[@]}"; then
     echo "not ok $total - sản phẩm: boot quá $((TIMEOUT_DS / 10)) s (pid=$QG_LAST_PID), log $PROD_LOG"
     fails=$((fails + 1))
 else
@@ -2213,7 +2081,7 @@ while [ "$i" -le "$N_BOOT" ]; do
     total=$((total + 1))
     out="$LOGDIR/boot-$i.log"
     if ! qg_boot "$out" "$TIMEOUT_DS" "$QEMU" "${QEMU_MACHINE[@]}" \
-        -kernel "$IMAGE" "${QEMU_NET[@]}" "${QEMU_DISK[@]}"; then
+        -kernel "$IMAGE" "${QEMU_NET[@]}"; then
         echo "not ok $total - boot $i: quá $((TIMEOUT_DS / 10)) s (treo, pid=$QG_LAST_PID), log $out"
         fails=$((fails + 1))
         i=$((i + 1))
@@ -2256,24 +2124,12 @@ if cargo build --manifest-path "$MANIFEST" -p vifast-kbin-x86_64 --target "$TARG
     cp "$LOGDIR/target-bad/$TARGET/release/vifast-kbin-x86_64" "$BAD_IMAGE" 2>/dev/null || true
     if [ -f "$BAD_IMAGE" ]; then
         if ! qg_boot "$LOGDIR/boot-bad.log" "$TIMEOUT_DS" "$QEMU" "${QEMU_MACHINE[@]}" \
-            -kernel "$BAD_IMAGE" "${QEMU_NET[@]}" "${QEMU_DISK[@]}"; then
+            -kernel "$BAD_IMAGE" "${QEMU_NET[@]}"; then
             echo "# cảnh báo: ảnh marker sai không thoát (pid=$QG_LAST_PID) — ca âm (b) vẫn dùng log"
         fi
     fi
 else
     echo "# cảnh báo: build ảnh marker sai FAIL (xem $LOGDIR/build-bad.log)"
-fi
-
-# ---- ca âm (o) **KT-288**: boot **thật** không có đĩa. Mạng vẫn có để ảnh chạy qua TAP 15..23;
-#      tới bước blk thì `pci::init_for(VirtioKind::Blk)` trả `NoDevice` ⇒ ảnh in
-#      `# blk: no device` rồi TAP 25 ĐỎ ⇒ `cli; hlt` (QEMU không tự thoát) nên dùng ngân sách
-#      riêng ngắn hơn. Đây là ca âm **thật** (boot QEMU lần hai, không `-drive`), không phải biến
-#      đổi log: nó chứng minh driver **fail-closed** khi thiếu thiết bị, thay vì đọc ra số 0 rồi
-#      in `ok`.
-echo "# boot không đĩa (ca âm o) — không có -drive/-device virtio-blk-pci"
-if ! qg_boot "$LOGDIR/boot-nodisk.log" "$NODISK_TIMEOUT_DS" "$QEMU" "${QEMU_MACHINE[@]}" \
-    -kernel "$IMAGE" "${QEMU_NET[@]}"; then
-    echo "# cảnh báo: boot không đĩa không tự thoát (pid=$QG_LAST_PID) — ca âm (o) vẫn dùng log"
 fi
 
 # ---- ca âm (cc) **KT-402b** (D2-260 mục 5): **không có bảng ACPI** (`-M q35,acpi=off` ⇒ QEMU

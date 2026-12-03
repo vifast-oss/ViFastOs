@@ -146,7 +146,7 @@ QEMU_MIN_MINOR=2
 TIMEOUT_DS=200 # 20 s/boot (D2-72 Q10), đơn vị 0,1 s
 P_NUM=5        # p = 0,5 % = 5/1000 — K5' chốt N = 600 (D2-149) ⇒ n ≥ 3/p = 600 (D2-24)
 P_DEN=1000
-TAP_TESTS=45   # **KT-421c** (D2-263) — khớp `1..45` của ảnh sau khi bỏ 5 TAP mạng
+TAP_TESTS=43   # **KT-421c** (D2-263) — khớp `1..45` của ảnh sau khi bỏ 5 TAP mạng
                # (`vifast-kbin-x86_64/src/main.rs::TAP_TESTS` = `45 + cfg!(feature = "gpu")` với
                # soak **không** bật `gpu` ⇒ 45) và `EXPECT_TESTS` của `run-x86_64.sh`; số này bị
                # `lib/tap-parity.sh` khoá chéo `soak==run==kbin` nên **không** phải nguồn thứ hai.
@@ -162,8 +162,6 @@ HALT_LINE="# viFastOs x86_64: halt"
 # **KT-288** — hex 16 byte đầu của sector 0. Giá trị dưới đây là của chữ ký
 # `VIFASTOS-KT288-S0` (dùng cho `--selftest`, không có đĩa thật); đường chạy thật **ghi đè**
 # bằng `od` trên đĩa tạm.
-WANT_SECTOR0_HEX=5649464153544f532d4b543238382d53
-WANT_CAPACITY=8
 SMOKE=0
 SELFTEST=0
 
@@ -372,38 +370,6 @@ check_boot_log() {
         bad=1
     }
 
-    # (8) **KT-288** — virtio-blk: thiết bị thật + sector 0 khớp **16 byte đầu của đĩa tạm**.
-    n="$(grep -cE '^# blk: device ' "$log" || true)"
-    [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng '# blk: device ' xuất hiện ${n:-0} lần, cần đúng 1"
-        bad=1
-    }
-    line="$(grep -E '^# blk: device ' "$log" || true)"
-    for want in "vendor=0x1af4" "bar_distinct=1" "capacity=$WANT_CAPACITY " "status=0x0f"; do
-        case "$line" in
-            *"$want"*) ;;
-            *)
-                echo "# dòng '# blk: device' không có '$want'"
-                bad=1
-                ;;
-        esac
-    done
-    n="$(grep -cE '^# blk: sector0 hex=[0-9a-f]{32} ' "$log" || true)"
-    [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng '# blk: sector0 hex=…' xuất hiện ${n:-0} lần, cần đúng 1"
-        bad=1
-    }
-    line="$(grep -E '^# blk: sector0 ' "$log" || true)"
-    for want in "hex=$WANT_SECTOR0_HEX" "magic=1" "errors=0" "timeouts=0"; do
-        case "$line" in
-            *"$want"*) ;;
-            *)
-                echo "# dòng '# blk: sector0' không có '$want'"
-                bad=1
-                ;;
-        esac
-    done
-
     # (9) **KT-278** — SMP 4 hart + IPI + TSS per-hart.
     for h in 1 2 3; do
         n="$(grep -Fxc "# smp: hart=$h online" "$log" || true)"
@@ -547,9 +513,9 @@ check_boot_log() {
         echo "# dòng '# lock: irq deferred=1 delivered=1 … if_inside=0 ok=1' xuất hiện ${n:-0} lần, cần đúng 1"
         bad=1
     }
-    n="$(grep -cE '^ok 29 - lock: mcs irq guard$' "$log" || true)"
+    n="$(grep -cE '^ok 27 - lock: mcs irq guard$' "$log" || true)"
     [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng 'ok 29 - lock: mcs irq guard' xuất hiện ${n:-0} lần, cần đúng 1"
+        echo "# dòng 'ok 27 - lock: mcs irq guard' xuất hiện ${n:-0} lần, cần đúng 1"
         bad=1
     }
     # **KT-340a** — W^X kernel: bằng chứng + hai TAP (30/31).
@@ -563,14 +529,14 @@ check_boot_log() {
         echo "# dòng '# wx: text write … err=0x3 … unchanged=1' xuất hiện ${n:-0} lần, cần đúng 1"
         bad=1
     }
-    n="$(grep -cE '^ok 30 - wx: kernel sections$' "$log" || true)"
+    n="$(grep -cE '^ok 28 - wx: kernel sections$' "$log" || true)"
     [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng 'ok 30 - wx: kernel sections' xuất hiện ${n:-0} lần, cần đúng 1"
+        echo "# dòng 'ok 28 - wx: kernel sections' xuất hiện ${n:-0} lần, cần đúng 1"
         bad=1
     }
-    n="$(grep -cE '^ok 31 - wx: text write faults$' "$log" || true)"
+    n="$(grep -cE '^ok 29 - wx: text write faults$' "$log" || true)"
     [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng 'ok 31 - wx: text write faults' xuất hiện ${n:-0} lần, cần đúng 1"
+        echo "# dòng 'ok 29 - wx: text write faults' xuất hiện ${n:-0} lần, cần đúng 1"
         bad=1
     }
 
@@ -588,9 +554,9 @@ check_boot_log() {
         echo "# dòng '# tlb: shootdown … remap_obs=<mới> … own_wait=acked … ok=1' xuất hiện ${n:-0} lần, cần đúng 1"
         bad=1
     }
-    n="$(grep -cE '^ok 32 - tlb: shootdown ap->bsp$' "$log" || true)"
+    n="$(grep -cE '^ok 30 - tlb: shootdown ap->bsp$' "$log" || true)"
     [ "${n:-0}" -eq 1 ] || {
-        echo "# dòng 'ok 32 - tlb: shootdown ap->bsp' xuất hiện ${n:-0} lần, cần đúng 1"
+        echo "# dòng 'ok 30 - tlb: shootdown ap->bsp' xuất hiện ${n:-0} lần, cần đúng 1"
         bad=1
     }
     n="$(grep -cE '^# ipi: mailbox posted=[1-9][0-9]* coalesced=[0-9]+ sent=[1-9][0-9]* drained=[1-9][0-9]* empty=[0-9]+ acked=[1-9][0-9]* invalid=0 local=[0-9]+ timeouts=0 busy=[0-9]+ vector=0x30 target=1 online=0x[0-9a-f]+ ok=1$' "$log" || true)"
@@ -624,12 +590,12 @@ check_boot_log() {
         bad=1
     }
     for want in \
-        "ok 33 - core: Machine linked in image, pin + invariants" \
-        "ok 34 - core: Tcb.Configure priority + vspace rollback" \
-        "ok 35 - ipc: ring3 send 8 MR -> endpoint recv (MR4..MR7 buffer)" \
-        "ok 36 - core: 7c-r13 MessageInfo from r13 (r12 keeps MR3)" \
-        "ok 37 - core: Tcb.Suspend(Defer) safe point + Resume entry" \
-        "ok 38 - lock: RFLAGS.IF masked in critical section, restored after"; do
+        "ok 31 - core: Machine linked in image, pin + invariants" \
+        "ok 32 - core: Tcb.Configure priority + vspace rollback" \
+        "ok 33 - ipc: ring3 send 8 MR -> endpoint recv (MR4..MR7 buffer)" \
+        "ok 34 - core: 7c-r13 MessageInfo from r13 (r12 keeps MR3)" \
+        "ok 35 - core: Tcb.Suspend(Defer) safe point + Resume entry" \
+        "ok 36 - lock: RFLAGS.IF masked in critical section, restored after"; do
         n="$(grep -Fxc "$want" "$log" || true)"
         [ "${n:-0}" -eq 1 ] || {
             echo "# dòng '$want' xuất hiện ${n:-0} lần, cần đúng 1"
@@ -692,9 +658,9 @@ check_boot_log() {
     # đủ 45 dòng `ok` nhưng rơi mất pha bốn hart / SMEP-SMAP thì phải ĐỎ. Tên ca lấy **nguyên văn**
     # từ `run-x86_64.sh::check_core_smp` và `sec_probe.rs` (một hợp đồng, không hai bản).
     for line in \
-        'ok 43 - core smp 4 hart' \
-        'ok 44 - core smp sleep migrate' \
-        'ok 45 - smep/smap: bat va ca am'; do
+        'ok 41 - core smp 4 hart' \
+        'ok 42 - core smp sleep migrate' \
+        'ok 43 - smep/smap: bat va ca am'; do
         n="$(grep -Fxc "$line" "$log" || true)"
         [ "${n:-0}" -eq 1 ] || {
             echo "# dòng '$line' xuất hiện ${n:-0} lần, cần đúng 1"
@@ -730,7 +696,7 @@ selftest() {
     good="$tmp/good.log"
     cat >"$good" <<'EOF'
 TAP version 13
-1..45
+1..43
 # conf image: build=0123456789abcdef text=135168
 # viFastOs x86_64: long mode cr0=0x0000000080000011 cr4=0x0000000000000020 cr3=0x0000000000116000 efer=0x0000000000000d00 lma=1
 # viFastOs x86_64: boot eax=0x00000000 ebx=0x00001580 pvh_magic=0x336ec578 pvh_ok=1
@@ -809,26 +775,22 @@ ok 22 - sched: block wake
 # core smp: init addr=0x22f000 size=184712 pin=196608 harts=4 untyped=1 base=0x212000 bytes=16384 healthy=1
 # core smp: harts=4 picks=[2, 2, 2, 2] first=[t4, t1, t2, t3] distinct=4 double=0 prio_ok=1 sleep_ok=1 migrate=0 invariants_ok=1
 ok 23 - sched: multi-hart
-# blk: device vendor=0x1af4 device=0x1001 bar=4 base=0xfe004000 size=0x4000 net_base=0xfe000000 bar_distinct=1 capacity=8 blk_size=512 size_max=0 seg_max=254 queue=8 max=256 status=0x0f features=0x0000010130007e54 driver=0x0000000100000200 flush=1
-ok 24 - blk: device
-# blk: sector0 hex=5649464153544f532d4b543238382d53 ascii="VIFASTOS-KT288-S" magic=1 capacity=8 status=0x0f dma=0x133000 desc=0x133000 avail=0x133080 used=0x133098 requests=1 completions=1 errors=0 timeouts=0
-ok 25 - blk: sector0
 # com: lock ok=1 contended=3
-ok 26 - com: lock
+ok 24 - com: lock
 # sched: prio first=t2 viol=0 ticks=8 preempts=3 picks=[1, 3, 3, 1]
 # sched: sleep wakes=4 viol=0 ticks=8
-ok 27 - sched: priority
-ok 28 - sched: sleep wake
+ok 25 - sched: priority
+ok 26 - sched: sleep wake
 # lock: mcs acquired=2 contended=1 denied=1 overlap=0 in_cs=0 ok=1
 # lock: irq deferred=1 delivered=1 before=2 during=2 after=3 if_before=1 if_inside=0 ok=1
-ok 29 - lock: mcs irq guard
+ok 27 - lock: mcs irq guard
 # exc: vec=14 err=0x3 rip=0x1002b0 cs=0x8 rflags=0x10002
 # exc: cr2=0x100040
 # wx: cr0_wp=1 text_end=0x123000 rodata_end=0x124000 data_end=0x151000 text=0x0000000000100063 rodata=0x0000000000121063 data=0x8000000000124063 low=0x8000000000008063 wx_pages=1 pt=0x116000
 # wx: text write addr=0x100040 err=0x3 cr2=0x100040 unchanged=1
 # wx: data write addr=0x124100 written=1 restored=1
-ok 30 - wx: kernel sections
-ok 31 - wx: text write faults
+ok 28 - wx: kernel sections
+ok 29 - wx: text write faults
 # core: addr=0x1570c0 size=184792 pin=196608 in_image=1 harts=1 objects=10 caps=10 healthy=1
 # core buffer: va=0x1000005000 mr_offset=80 extra_offset=560 configure_offset=608 harts=1
 # core configure: priority_old=4 priority_now=9 err_cfg=0 err_vspace=14 err_entry=0 vspace=0 configure=2
@@ -836,12 +798,12 @@ ok 31 - wx: text write faults
 # core 7c-r13: recv_err=0 exit=0x4 info_seen_expected=0x80000341 mr3_expected=0x34100003 area_info=0x80000341 area_mr3=0x34100003
 # core suspend: switched=1 state=Inactive resume_entry=0x10000001c6 resume_ok=1 exit=0x4 deferred=1 resume_stat=1
 # core lock: irq_before=1 irq_inside=0 irq_after=1 acquired=14 overlap=0 in_cs=0 ok=1
-ok 33 - core: Machine linked in image, pin + invariants
-ok 34 - core: Tcb.Configure priority + vspace rollback
-ok 35 - ipc: ring3 send 8 MR -> endpoint recv (MR4..MR7 buffer)
-ok 36 - core: 7c-r13 MessageInfo from r13 (r12 keeps MR3)
-ok 37 - core: Tcb.Suspend(Defer) safe point + Resume entry
-ok 38 - lock: RFLAGS.IF masked in critical section, restored after
+ok 31 - core: Machine linked in image, pin + invariants
+ok 32 - core: Tcb.Configure priority + vspace rollback
+ok 33 - ipc: ring3 send 8 MR -> endpoint recv (MR4..MR7 buffer)
+ok 34 - core: 7c-r13 MessageInfo from r13 (r12 keeps MR3)
+ok 35 - core: Tcb.Suspend(Defer) safe point + Resume entry
+ok 36 - lock: RFLAGS.IF masked in critical section, restored after
 # shell: load entry=0x700000d0 base=0x70000000+3p segs=2 stack_top=0x70010000 buf_va=0x70009000 ring_va=0x43000000 script=27B root=0x1ed000
 # shell: enter cpl=3 entry=0x700000d0 rsp=0x70010000 cr3=0x1ed000 tcb=18 untyped=11 fresh=0
 # shell: up cmds=help/echo/ps/wait/kill/exit
@@ -868,22 +830,22 @@ shell>
 # proc: victim pid=8 suspend=1 (kernel thi hành Tcb.Suspend sau EV_KILL)
 # shell: kill pid=8 code=0
 shell>
-ok 39 - shell: prompt + clean Exit from CPL3 through core int 0x80
-ok 40 - shell: help + echo builtin (16 core syscalls, no ktest code in ELF)
-ok 41 - shell: ps served by kernel EP_PS from Machine TcbState (n=3)
-ok 42 - shell: wait + kill via procsrv EP_PROC, victim suspended by kernel
+ok 37 - shell: prompt + clean Exit from CPL3 through core int 0x80
+ok 38 - shell: help + echo builtin (16 core syscalls, no ktest code in ELF)
+ok 39 - shell: ps served by kernel EP_PS from Machine TcbState (n=3)
+ok 40 - shell: wait + kill via procsrv EP_PROC, victim suspended by kernel
 # tlb: shootdown va=0x1000006000 stale=0xa1a1111122223333 remap_obs=0xb2b2444455556666 expect=(0xa1a1111122223333,0xb2b2444455556666) adopt_ack=1 remap_ack=2 remap_seq=2 chain_va=0x1000007000 chain_obs=0xd4d4aaaabbbbcccc chain_ack=3 chain_seq=3 chain_read=0xd4d4aaaabbbbcccc expect_chain=(0xc3c3777788889999,0xd4d4aaaabbbbcccc) peer_wait=acked own_wait=acked remap_ok=1 chain_ok=1 restored=1 ok=1
 # ipi: mailbox posted=6 coalesced=0 sent=6 drained=6 empty=2 acked=6 invalid=0 local=0 timeouts=0 busy=0 vector=0x30 target=1 online=0xf ok=1
 # ipi: pcid supported=0 pge_supported=1 cr4_pcid=0 cr4_pge=0 full_flush=1 reason=no-pcid-per-va-invlpg
-ok 32 - tlb: shootdown ap->bsp
+ok 30 - tlb: shootdown ap->bsp
 # KT-413 — TAP 43/44 của `vifast-ktest::smp_suite::run_x64` (bốn hart + sleep/migrate).
-ok 43 - core smp 4 hart
-ok 44 - core smp sleep migrate
+ok 41 - core smp 4 hart
+ok 42 - core smp sleep migrate
 # KT-418 — SMEP/SMAP: `kmain` bật `CR4.SMEP/SMAP` khi `CPUID.07H` cho phép (mặc định `qemu64`
 # không có ⇒ 0/0, `hardened()` vẫn 1 vì "không có gì để bật"); `sec_probe` (TAP 45) in dòng đo.
 # smep/smap: cpuid_smep=0 cpuid_smap=0 smep=0 smap=0 cr4=0x0000000000000020 hardened=1
 # smep/smap: va=0x1000000000 cpuid_smep=0 cpuid_smap=0 smep=0 smap=0 smap_deferred=0 cr4=0x0000000000000020 smap_err=0x0 smap_cr2=0x0 smap_ok=1 smep_err=0x0 smep_cr2=0x0 smep_ok=1 hardened=1
-ok 45 - smep/smap: bat va ca am
+ok 43 - smep/smap: bat va ca am
 # viFastOs x86_64: boot ok
 # viFastOs x86_64: halt
 EOF
@@ -1002,16 +964,6 @@ EOF
     #     `bar_distinct=1` (không còn chứng minh BAR blk **khác** BAR thiết bị khác);
     #   • "thiếu `# net: arp`" (mất dòng bằng chứng của một bước) ⇒ thiếu dòng
     #     `# timer: watchdog` (không còn chứng minh watchdog LAPIC phát ngắt thật — nợ N-3).
-    sed 's/ bar_distinct=1 capacity=8 / bar_distinct=0 capacity=8 /' \
-        "$good" >"$tmp/r.log" || true
-    if [ "$(grep -c 'bar_distinct=0' "$tmp/r.log" || true)" -ne 1 ]; then
-        cases=$((cases + 1))
-        fails=$((fails + 1))
-        echo "not ok $cases - ca âm (KT-421c): KHÔNG đột biến được 'bar_distinct=1'"
-    else
-        neg "blk: bar_distinct=0 (BAR blk trùng BAR thiết bị khác)" "$tmp/r.log"
-    fi
-
     grep -v '^# timer: watchdog ' "$good" >"$tmp/s.log" || true
     neg "thiếu dòng '# timer: watchdog ' (watchdog LAPIC không phát ngắt — nợ N-3)" "$tmp/s.log"
 
@@ -1022,12 +974,12 @@ EOF
         "$good" >"$tmp/u.log" || true
     neg "nr sai (13 thay vì 12)" "$tmp/u.log"
 
-    grep -v -F '# blk: device ' "$good" >"$tmp/v.log" || true
-    neg "thiếu dòng '# blk: device '" "$tmp/v.log"
+    grep -v -F '# wx: ' "$good" >"$tmp/v.log" || true
+    neg "thiếu dòng '# wx: ' (không có bằng chứng W^X)" "$tmp/v.log"
 
-    sed 's/^# blk: sector0 hex=[0-9a-f]*/# blk: sector0 hex=00000000000000000000000000000000/' \
+    sed 's/ err=0x3 cr2=0x[0-9a-f]* unchanged=1$/ err=0x3 cr2=0x0 unchanged=0/' \
         "$good" >"$tmp/w.log" || true
-    neg "sector0 hex sai (đọc ra số 0)" "$tmp/w.log"
+    neg "unchanged=0 (ghi vào .text ĐỔI được nội dung)" "$tmp/w.log"
 
     grep -v -F '# smp: tss bases=' "$good" >"$tmp/x.log" || true
     neg "thiếu dòng '# smp: tss bases='" "$tmp/x.log"
@@ -1227,7 +1179,7 @@ EOF
     sed 's/hardened=1$/hardened=0/' "$good" >"$tmp/bc.log" || true
     neg "hardened=0 (CPU có SMEP/SMAP mà chưa bật)" "$tmp/bc.log"
 
-    sed 's/^ok 44 - core smp sleep migrate$/ok 44 - core smp nhan-khac/' \
+    sed 's/^ok 42 - core smp sleep migrate$/ok 44 - core smp nhan-khac/' \
         "$good" >"$tmp/bd.log" || true
     neg "TAP 44 sai nhãn (không phải 'core smp sleep migrate')" "$tmp/bd.log"
 
@@ -1334,11 +1286,9 @@ fi
 # **Cùng** biến, **cùng** ngữ nghĩa với `run-x86_64.sh` — nếu hai script lệch model thì bằng chứng
 # runner và soak không còn so sánh được. Probe **và** mọi boot dùng chung `QEMU_ARGS`.
 X64_CPU="${V2_X64_CPU:-qemu64}"
-DISK="$LOGDIR/disk0.raw"
 QEMU_ARGS=(-M q35 -cpu "$X64_CPU" -m 128M -nographic -no-reboot -smp 4 \
     -kernel "$IMAGE" \
-    -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
-    -drive "file=$DISK,if=none,id=d0,format=raw,snapshot=on" -device virtio-blk-pci,drive=d0)
+    -netdev user,id=n0 -device virtio-net-pci,netdev=n0)
 
 # ------------------------------------------------------------------ build + neo ảnh
 echo "# soak-x86_64 KT-293 — $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
@@ -1355,16 +1305,6 @@ else
 fi
 
 mkdir -p "$LOGDIR" 2>/dev/null || true
-# **KT-288** — đĩa tạm: 8 sector 512 B, 17 byte đầu `VIFASTOS-KT288-S0` (8 byte đầu khớp
-# `virtio_blk::SECTOR0_MAGIC`). Soak đòi **cùng** hex 16 byte đầu trong mỗi log.
-dd if=/dev/zero of="$DISK" bs=512 count=8 2>/dev/null || die "không tạo được đĩa tạm $DISK"
-printf 'VIFASTOS-KT288-S0' | dd of="$DISK" bs=1 seek=0 conv=notrunc 2>/dev/null ||
-    die "không ghi được chữ ký vào $DISK"
-WANT_SECTOR0_HEX="$(od -An -tx1 -N16 "$DISK" 2>/dev/null | tr -d ' \n')"
-[ "${#WANT_SECTOR0_HEX}" -eq 32 ] || die "không đọc được 16 byte đầu của $DISK"
-DISK_BYTES="$(wc -c <"$DISK" | tr -d ' ')"
-WANT_CAPACITY=$((DISK_BYTES / 512))
-[ "$WANT_CAPACITY" -eq 8 ] || die "đĩa tạm $DISK_BYTES byte, cần 4096"
 
 # KT-78/OD-K6-6: boot đi qua `qemu_guard.sh` — process group riêng, timeout kill **cả group**,
 # trap dọn sạch, watchdog dọn khi cha chết (kể cả SIGKILL). 3 luồng = 3 subshell cùng script.

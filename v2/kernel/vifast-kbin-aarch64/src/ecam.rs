@@ -182,6 +182,29 @@ impl MairProbe {
 ///
 /// Trả `Err` khi walk/không map; caller **PANIC** (fail-closed). In **một** dòng
 /// `# pci: mair … ok=1` để runner đòi (khuôn `KT-305`).
+/// **`KT-423f`** — in dòng bằng chứng quét **toàn dải** ECAM (`# pci: ecam …`) sau khi
+/// `high_entry` map xong cửa sổ: đọc host bridge (class `0x060000`) và một slot trống
+/// (`0xffff`). Đây là phần **nền tảng** còn lại sau khi `virtio_blk` rời kernel — trước
+/// `KT-423f` dòng này do chính driver in; nay không driver nào ở kernel được phép quét PCI
+/// (driver chạy ở U-mode), nhưng ECAM vẫn phải được đo trên ảnh thật.
+pub fn report_scan(console: &mut Console) {
+    let probe = pci::probe_ecam();
+    let _ = writeln!(
+        console,
+        "# pci: ecam pa=0x{:x} va=0x{:x} host={:04x}:{:04x} class=0x{:06x} rev=0x{:02x} \
+         empty=0x{:04x} functions={} buses={}",
+        pci::ECAM_BASE,
+        pci::ECAM_VA_BASE,
+        probe.host_vendor,
+        probe.host_device,
+        probe.host_class,
+        probe.host_revision,
+        probe.empty_vendor,
+        probe.functions_seen,
+        probe.buses_scanned,
+    );
+}
+
 pub fn mair_probe<M: TableMemory>(
     vs: &mut VSpace<M>,
     console: &mut Console,

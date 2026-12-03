@@ -110,11 +110,9 @@ pub mod umode;
 /// **KT-341** — loader ELF U-mode (nạp `shell`/`procsrv` dùng chung nguồn Rust).
 #[cfg(feature = "core")]
 pub mod userload;
-pub mod virtio_blk;
-// **`KT-423i`** — cầu nối TẠM THỜI `pci_wire::PciReport` → kiểu driver còn ở `vifast-virtio`;
-// xoá cùng 8 mục driver ở `KT-423f` (xem doc đầu tệp).
-mod driver_report;
-pub mod virtio_gpu;
+// **`KT-423f`** — driver `virtio_blk`/`virtio_gpu` **đã xoá** khỏi kernel: đĩa chạy ở
+// `v2/user/blksrv`, màn hình ở `v2/user/gpusrv` (crate U-mode); kernel chỉ còn chính sách
+// ECAM/gán BAR ở [`pci`]. Cầu nối `driver_report` xoá cùng hai driver.
 /// **KT-340b** — `VSpace` **động** cho tác vụ ring 3 (kernel/MMIO chia sẻ, cây user riêng).
 pub mod vspace;
 /// **KT-340a** — W^X ảnh kernel x86_64 (tách `.text` RX / `.rodata` R / `.data` RW NX).
