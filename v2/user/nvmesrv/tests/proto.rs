@@ -71,7 +71,8 @@ fn command_prp_dw6_dw9_va_dw10_dw12() {
 // ---------------------------------------------------------------------------------------------
 
 /// `Identify`: `CNS` ở `DW10`, `PRP1` trỏ trang 4 KiB; `NSID` bị bỏ qua cho Controller, bắt buộc
-/// `>= 1` cho Namespace; CNS lạ bị từ chối **trước** khi phát lệnh.
+/// `>= 1` cho Namespace, còn **danh sách** nhận `0` (mốc bắt đầu — xem [`check_identify_nsid`]);
+/// CNS lạ bị từ chối **trước** khi phát lệnh.
 #[test]
 fn identify_cns_controller_namespace_va_ca_am() {
     let controller = proto::identify(cns::CONTROLLER, 0, 0x8000, 3).expect("controller");
@@ -86,6 +87,11 @@ fn identify_cns_controller_namespace_va_ca_am() {
 
     let list = proto::identify(cns::NAMESPACE_LIST, 1, 0x9000, 5).expect("list");
     assert_eq!(list.dw10(), 2);
+    // **`KT-423g-b`** — quét danh sách lần đầu **phải** gửi `NSID = 0`: QEMU
+    // (`nvme_identify_nslist`) chỉ trả namespace có `nsid > min_nsid`; gửi `1` bỏ sót
+    // namespace `1` (đo `run2`: danh sách rỗng ⇒ `NvmeError::Namespace`).
+    let first = proto::identify(cns::NAMESPACE_LIST, 0, 0x9000, 5).expect("list từ đầu");
+    assert_eq!(first.nsid(), 0, "NSID = 0 ⇒ mọi namespace có ID > 0");
 
     assert_eq!(
         proto::identify(cns::NAMESPACE, 0, 0x8000, 1).err(),
@@ -111,6 +117,20 @@ fn identify_cns_controller_namespace_va_ca_am() {
         check_identify_nsid(cns::CONTROLLER, 9),
         Ok(()),
         "controller bỏ qua NSID"
+    );
+    assert_eq!(
+        check_identify_nsid(cns::NAMESPACE_LIST, 0),
+        Ok(()),
+        "NSID = 0 = quét danh sách từ đầu (giá trị driver phải gửi)"
+    );
+    assert_eq!(
+        check_identify_nsid(cns::NAMESPACE_LIST, u32::MAX - 1),
+        Err(ProtoError::IdentifyNsid),
+        "0xFFFF_FFFE không phải NSID hợp lệ cho danh sách"
+    );
+    assert_eq!(
+        check_identify_nsid(cns::NAMESPACE_LIST, u32::MAX),
+        Err(ProtoError::IdentifyNsid)
     );
 }
 
@@ -656,54 +676,63 @@ fn check_entry_bien_64_va_16() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// **`KT-423g`** — `DW3` của completion: **dây** vs **nội bộ** (lỗi chỉ phần cứng lộ)
+// **`KT-423g-b`** — `DW3` của completion: **dây = nội bộ** (sửa kết luận sai của `KT-423f`)
 // ---------------------------------------------------------------------------------------------
 //
-// Đặc tả NVMe: `DW3[0] = P`, `DW3[15:1] = SF`, `DW3[31:16] = CID`. Bản đầu của driver đóng gói
-// nội bộ `CID[15:0] | P[16] | SF[31:17]` rồi **chép nguyên** vào/ra DW3 ⇒ trên QEMU thật, một
-// entry `DW3 = 0x0001_0000` (dây: `P=0, SF=0, CID=1`) bị đọc thành `cid=0, P=1, SF=0`: khớp giả
-// với lệnh đầu (`cid 0`) và **bỏ qua** kiểm phase/status. Hai ca đầu dưới đây **ĐỎ-TRƯỚC #1/#2**:
-// trên mã cũ chúng đỏ; trên mã đã chuyển đổi wire↔nội bộ chúng xanh.
+// NVMe Base Spec 2.0 Figure 93: `DW3[15:0] = CID`, `DW3[16] = P`, `DW3[31:17] = SF`. QEMU ghi
+// **đúng** đặc tả (`hw/nvme/ctrl.c`, `nvme_post_cqes`:
+// `req->cqe.status = (SF << 1) | P` ở `DW3[31:16]`, `req->cqe.command_id` ở `DW3[15:0]`) ⇒
+// **không** có phép đảo bit nào: dạng nội bộ của driver = dạng dây.
+//
+// Số đo `run2` của `KT-423g-b`: QEMU hoàn thành `Identify Controller` cho lệnh `cid = 0` và ghi
+// `DW3 = 0x0001_0000` (`P = 1`, `SF = 0`, `CID = 0`); driver phải đọc **đúng** vậy mới nhận được
+// completion đầu. Bước "chuyển đổi" của `KT-423f` đọc thành `cid = 1, phase = false` ⇒
+// `# nvme: init fail name=Timeout` **giả** dù thiết bị đã ghi `page0 = 0x1af41b36`, `nn = 256`.
+// Hai ca đầu dưới đây **ĐỎ-TRƯỚC #1/#2**: trên mã `KT-423f` (có chuyển đổi) chúng đỏ.
 
-/// **ĐỎ-TRƯỚC #1** — `DW3` dây `0x0001_0000` (`P=0, SF=0, CID=1`) phải giải ra **đúng** phần dây.
+/// **ĐỎ-TRƯỚC #1** — `DW3` **đo được** từ QEMU cho `Identify Controller` `cid = 0` thành công
+/// (`0x0001_0000`) phải giải ra `cid = 0`, `P = 1`, `SF = 0` (đúng như thiết bị đã ghi).
 #[test]
-fn do_truoc_1_dw3_day_doc_dung_phase_va_cid() {
+fn do_truoc_1_dw3_qemu_identify_controller_cid0_thanh_cong() {
     let mut bytes = [0u8; 16];
     bytes[12..16].copy_from_slice(&0x0001_0000u32.to_le_bytes());
     let completion = Completion::parse(&bytes).expect("16 B hợp lệ");
-    assert_eq!(completion.cid(), 1, "CID ở DW3[31:16]");
-    assert!(!completion.phase(), "P ở DW3[0] = 0");
-    assert!(completion.status_field().is_success(), "SF ở DW3[15:1] = 0");
+    assert_eq!(completion.cid(), 0, "CID ở DW3[15:0]");
+    assert!(completion.phase(), "P ở DW3[16] = 1");
+    assert!(
+        completion.status_field().is_success(),
+        "SF ở DW3[31:17] = 0"
+    );
 }
 
-/// **ĐỎ-TRƯỚC #2** — `DW3` dây mang **lỗi** (`SF=0x2 Invalid Field`, `CID=7`, `P=1`) **không**
-/// được đọc thành "thành công": mã cũ lấy `cid = SF<<1|P = 0x0005` ⇒ `status_field() = 0` (SF nằm
-/// ở bit 17+ của dạng nội bộ) nên báo thành công sai.
+/// **ĐỎ-TRƯỚC #2** — completion **lỗi** trên dây: `CID = 7`, `P = 1`, `SF = 0x2`
+/// (`Invalid Field`) ⇒ `DW3 = (0x2 << 17) | (1 << 16) | 7 = 0x0005_0007`; driver phải đọc
+/// **đúng** `CID`/`P`/`SF` và **không** báo thành công.
 #[test]
 fn do_truoc_2_dw3_day_loi_khong_thanh_cong_gia() {
     let mut bytes = [0u8; 16];
-    bytes[12..16].copy_from_slice(&((7u32 << 16) | (0x2u32 << 1) | 1).to_le_bytes());
+    bytes[12..16].copy_from_slice(&0x0005_0007u32.to_le_bytes());
     let completion = Completion::parse(&bytes).expect("16 B hợp lệ");
     assert_eq!(completion.cid(), 7);
     assert!(completion.phase());
     assert_eq!(
         completion.status_field(),
         StatusField::INVALID_FIELD,
-        "SF đọc đúng từ DW3[15:1] (SC=0x2, DNR=0)"
+        "SF đọc đúng từ DW3[31:17] (SC=0x2, DNR=0)"
     );
     assert!(!completion.status_field().is_success());
 }
 
-/// `to_bytes` phải phát **định dạng dây**: `build(cid=7, P=1, SF=0)` ⇒ `DW3 = 0x0007_0001`.
+/// `to_bytes` phát **đúng dạng dây** (= nội bộ): `build(cid=7, P=1, SF=0)` ⇒ `DW3 = 0x0001_0007`.
 #[test]
 fn to_bytes_phat_dw3_theo_dinh_dang_day() {
     let completion = Completion::build(7, 0, 0, 0, StatusField::SUCCESS, true);
     let bytes = completion.to_bytes();
     assert_eq!(
         u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]),
-        0x0007_0001
+        0x0001_0007
     );
-    // Và bản thân `status` nội bộ vẫn giữ quy ước cũ (CID thấp, P bit 16).
+    // `status` nội bộ **chính là** DW3 trên dây (CID thấp, P bit 16, SF từ bit 17).
     assert_eq!(completion.status, 7 | (1 << 16));
 }
 
@@ -729,7 +758,7 @@ fn round_trip_build_to_bytes_parse() {
     }
 }
 
-/// `wire_dw3`/`from_wire_dw3` là **nghịch đảo** trên toàn miền `u32` (lấy mẫu rộng).
+/// `wire_dw3`/`from_wire_dw3` **đồng nhất** (dây = nội bộ) trên toàn miền `u32` (lấy mẫu rộng).
 #[test]
 fn wire_va_noi_bo_la_nghich_dao() {
     for wire in [

@@ -17,9 +17,15 @@
 #    của `D2-274` §2 (`shell_slots_empty=4 shell_fail_closed=1`) và probe PCI **có** cap in
 #    `# pci: found=1 … class=0x10802` ⇒ thiết bị NVMe **có thật** trên bus.
 #
-# Đó là hai phép đo **độc lập** cùng nói một điều: `run <path>` thừa hưởng CSpace của **shell**
-# (`BootCapLayout` ô `35..39` = `0xFFFF`), nên driver **không** chạm được BAR0/DMA từ đường này —
-# fail-closed có tên (`# nvme: no cap pci_or_dma … exit=94`), **không** PANIC, **không** ghi bừa.
+# Đó là hai phép đo **độc lập**: `run <path>` thừa hưởng CSpace của **shell** (`BootCapLayout`
+# ô `35..39` = `0xFFFF`), nên đường đó fail-closed có tên (`# nvme: no cap pci_or_dma … exit=94`);
+# còn ảnh `exec(path)` của **riêng** `/nvmesrv.elf` được rig `proc_nvme` (`D2-278`) **copy** cap
+# hạ tầng sang (`missing=0`) — không nới `MAX_MAPPINGS`/`MAX_UNTYPED_SLOTS` nào.
+#
+# **`KT-423g-b`** — đóng nợ cuối: sau khi sửa `DW3` (dây = nội bộ, NVMe Figure 93) và `NSID = 0`
+# cho `Identify Namespace List`, `Nvme::new` **thành công** trên QEMU thật và driver chạy
+# `write → flush → read → verify` **từng byte**; runner neo **5** dòng evidence (`init ok` + 4
+# dòng I/O) và kiểm **độc lập trên host** rằng 4096 B đầu của `nvme.img` đúng mẫu.
 #
 # # Bằng chứng TAP
 #
@@ -122,7 +128,10 @@ build_image() {
 build_fsutil() {
     FSUTIL="${KT423G_FSUTIL:-${CARGO_TARGET_DIR:-$REPO/target}/release/vifast-fsutil}"
     if [ -x "$FSUTIL" ]; then return 0; fi
-    ( cd "$REPO" && cargo build --release -p vifast-fsutil ) >"$LOGDIR/fsutil-build.log" 2>&1 ||
+    # Workspace duy nhất của dòng OS là **`v2/Cargo.toml`** (gốc repo chỉ có workspace rỗng,
+    # `KT-400`) ⇒ `-p vifast-fsutil` phải chạy từ `$V2_ROOT`, không phải `$REPO` (đo `run1`:
+    # `error: package ID specification 'vifast-fsutil' did not match any packages`).
+    ( cd "$V2_ROOT" && cargo build --release -p vifast-fsutil ) >"$LOGDIR/fsutil-build.log" 2>&1 ||
         die "build vifast-fsutil FAIL (xem $LOGDIR/fsutil-build.log)"
     [ -x "$FSUTIL" ] || die "không thấy $FSUTIL"
 }
@@ -235,32 +244,67 @@ check "driver tự gán BAR0 (firmware-less): mask=0xffffc000 assign=1" \
 check "đọc thanh ghi THẬT của controller NVMe qua U-mode MMIO (CAP/VS = 0x10400)" \
     "$LOG" '^# nvme: found=1 bdf=0x[0-9a-f]+ vendor=0x1b36 device=0x0010 class=0x010802 bar0=0x0 cap=0x4008200f0107ff vs=0x10400 ecam=0x[0-9a-f]+ map=ok$'
 check_absent "boot: không PANIC" "$LOG" '^PANIC'
-# **Nợ `423g`**: `Nvme::new` + `read`/`write`/`verify` trên QEMU cần `DmaPool` trên arena 2 MiB
-# đã mint bằng `DmaRegion::map_from_cap` — chưa nối xong (xem báo cáo). Khi xong, runner thêm:
-#   ^# nvme: init ok …   ^# nvme: write lba=… ok=1   ^# nvme: read … sha=… ok=1   ^# nvme: verify …
-# **Nợ `423g`** (báo cáo trung thực): tầng DMA chặn ở **khung 2 MiB** — `Untyped` RAM của rig FS
-# (8 MiB) và `Untyped` lõi đều đã cạn ⇒ `Retype(Frame, 2 MiB)` = `NotEnoughMemory` 9; ô 36 vì thế
-# chỉ là `Untyped` (copy dự phòng) nên `DmaRegion::map_from_cap` (chỉ nhận 4K/2M/1G) từ chối.
-# Runner khẳng định **đúng** trạng thái đó (không giả vờ DONE); khi rig cấp được khung, nhánh
-# `write/read/verify` bên dưới tự bật.
-if has "$LOG" '^# nvme: read lba=[0-9]+ blocks=[0-9]+ bytes=[0-9]+ sha=0x[0-9a-f]+ ok=1$'; then
-    CHECKS=$((CHECKS + 1))
-    echo "ok $CHECKS - driver I/O thật: write → flush → read → verify khớp từng byte"
-elif has "$LOG" '^# nvme: diag prp1=0x[0-9a-f]+ cq3=0x[0-9a-f]+ sq_head=1 sq_dw0=0x6 sq_dw10=1 page0=0x[1-9a-f][0-9a-f]* nn=[0-9]+$'; then
-    # **`KT-423g`** — sau khi sửa `DW3` wire↔nội bộ: Identify Controller **trả dữ liệu thật**
-    # (`page0` = `VID|SSVID` của QEMU), controller nhận `nn`; nợ còn lại là lệnh **sau** (Timeout).
-    CHECKS=$((CHECKS + 1))
-    echo "ok $CHECKS - CHẶN có tên (không DONE): DW3 đã đúng wire ⇒ Identify trả dữ liệu THẬT (VID/SSVID), nợ: lệnh sau Timeout"
-elif has "$LOG" '^# nvme: diag prp1=0x[0-9a-f]+ cq3=0x1[0-9a-f]{4} sq_head=1 sq_dw0=0x6 sq_dw10=1 page0=0x0 nn=0$'; then
-    CHECKS=$((CHECKS + 1))
-    echo "ok $CHECKS - CHẶN có tên (không DONE): Identify ĐÚNG nhưng trang PRP1 vẫn 0 ⇒ lỗi phía thiết bị/bộ nhớ, không phải driver"
-elif has "$LOG" '^# nvme: found=0 stage=dma_blocked_frame err=0$'; then
-    CHECKS=$((CHECKS + 1))
-    echo "ok $CHECKS - CHẶN có tên (không DONE): arena DMA cần khung 2 MiB, cả hai Untyped đã cạn (NotEnoughMemory 9)"
+# ---------------------------------------------------------------------------------------------
+# **`KT-423g-b`** — I/O **thật** trên `-device nvme` (nợ `423g` "lệnh sau Timeout" đã đóng)
+#
+# `Nvme::new` xong ⇒ controller **thật** đã nhận trọn chuỗi admin (Identify ×3, SetFeatures,
+# CreateIOCQ, CreateIOSQ) và driver in `# nvme: init ok …`. Sau đó **bốn** dòng evidence của
+# `write → flush → read → verify`:
+#   ^# nvme: write lba=0 blocks=8 bytes=4096 digest=0x… ok=1
+#   ^# nvme: flush ok=1
+#   ^# nvme: read  lba=0 blocks=8 bytes=4096 sha=0x… ok=1
+#   ^# nvme: verify lba=0 bytes=4096 match=1 at=-1 ok=1
+# `verify` so **từng byte**; `digest`/`sha` là hai số driver tính trên **hai** đệm ở **hai**
+# thời điểm (mẫu trước khi ghi / dữ liệu đọc về) — runner kiểm chúng **bằng nhau**, rồi kiểm
+# **thêm** trên host rằng 4096 B đầu của `nvme.img` đúng mẫu (I/O thật xuống thiết bị, không
+# phải "đọc lại RAM của driver").
+# ---------------------------------------------------------------------------------------------
+check "driver khởi tạo **thật** controller: init ok ver=1.x nsid=1 nsze=32768 lba=512 ioq=1" \
+    "$LOG" '^# nvme: init ok ver=1\.[0-9]+ nsid=1 nsze=32768 lba=512 ioq=1 mdts=[0-9]+ page=4096 dma_pa=0x83400000$'
+check "I/O thật: write ok=1 (8 block × 512 B = 4096 B qua PRP1)" \
+    "$LOG" '^# nvme: write lba=0 blocks=8 bytes=4096 digest=0x[0-9a-f]{16} ok=1$'
+check "I/O thật: flush ok=1 (VWC = 1)" "$LOG" '^# nvme: flush ok=1$'
+check "I/O thật: read ok=1 (đọc lại 4096 B qua PRP1)" \
+    "$LOG" '^# nvme: read lba=0 blocks=8 bytes=4096 sha=0x[0-9a-f]{16} ok=1$'
+check "I/O thật: verify khớp **từng byte** (match=1 at=-1 ok=1)" \
+    "$LOG" '^# nvme: verify lba=0 bytes=4096 match=1 at=-1 ok=1$'
+WRITE_DIGEST="$(sed -n 's/^# nvme: write lba=0 blocks=8 bytes=4096 digest=0x\([0-9a-f]\{16\}\) ok=1$/\1/p' "$LOG" | head -n 1)"
+READ_SHA="$(sed -n 's/^# nvme: read lba=0 blocks=8 bytes=4096 sha=0x\([0-9a-f]\{16\}\) ok=1$/\1/p' "$LOG" | head -n 1)"
+if [ -n "$WRITE_DIGEST" ] && [ "$WRITE_DIGEST" = "$READ_SHA" ]; then
+    good "digest(mẫu đã ghi) == sha(dữ liệu đọc về) = 0x$WRITE_DIGEST"
+else
+    bad "digest(mẫu ghi)=${WRITE_DIGEST:-?} ≠ sha(đọc về)=${READ_SHA:-?}"
+fi
+# **Kiểm phía host** (độc lập với driver): 4096 B đầu của **ổ NVMe** (`nvme.img`) phải đúng mẫu
+# `(i*31+7) & 0xff` **và** có FNV-1a bằng `digest` driver in — chứng minh `write`+`flush` đã
+# thật sự ghi xuống thiết bị. Thiếu `python3` ⇒ `# SKIP` (không tính PASS giả).
+if command -v python3 >/dev/null 2>&1; then
+    HOST_CHECK="$(python3 - "$NVMEDISK" "$WRITE_DIGEST" <<'PY'
+import sys
+
+path, want = sys.argv[1], sys.argv[2]
+first = open(path, "rb").read()[:4096]
+ok = all(byte == ((i * 31 + 7) & 0xFF) for i, byte in enumerate(first))
+hash = 0xCBF29CE484222325
+for byte in first:
+    hash ^= byte
+    hash = (hash * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+print("1" if ok and ("%016x" % hash) == want else "0 0x%016x" % hash)
+PY
+)"
+    if [ "$HOST_CHECK" = "1" ]; then
+        good "host: 4096 B đầu ổ NVMe khớp **từng byte** mẫu + FNV-1a = 0x$WRITE_DIGEST"
+    else
+        bad "host: ổ NVMe không khớp mẫu (fnv1a=${HOST_CHECK:-?})"
+    fi
 else
     CHECKS=$((CHECKS + 1))
-    echo "not ok $CHECKS - thiếu cả evidence I/O thật lẫn dòng chặn có tên"
-    FAILS=$((FAILS + 1))
+    echo "ok $CHECKS - host: kiểm ổ NVMe # SKIP (thiếu python3)"
+fi
+# Không đạt: in **trạng thái chặn có tên** (số đo) để chẩn đoán — không giả vờ DONE.
+if has "$LOG" '^# nvme: init fail'; then
+    grep -a -m1 -E '^# nvme: init fail' "$LOG" >&2 || true
+    grep -a -E '^# nvme: diag' "$LOG" >&2 || true
 fi
 
 echo "# nvme: log=$(basename "$LOG") elf=${ELF_BYTES}B checks=$CHECKS fails=$FAILS"
