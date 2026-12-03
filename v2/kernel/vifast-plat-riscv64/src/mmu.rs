@@ -486,9 +486,8 @@ fn map_mmio(builder: &mut PageTableBuilder<'_>) -> Result<(), MapError> {
     // gán BAR modern của virtio-blk. Cả hai là Device RW NX; ảnh sản phẩm **không** map (không
     // đổi `.text`/mapping của soak).
     #[cfg(any(
-        feature = "vblk",
+        feature = "fs",
         feature = "vcon",
-        feature = "block",
         feature = "net",
         feature = "input",
         feature = "gpu",

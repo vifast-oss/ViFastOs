@@ -467,7 +467,7 @@ fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
 // được: `JOURNAL/kt77c-logs/kt77c-baseline-lineshift.log`). Khai báo ở cuối ⇒ không dòng nào
 // của mã cũ bị dịch ⇒ baseline giữ đúng sha.
 #[cfg(feature = "product-fs")]
-mod proc_fs;
+mod proc_fs_srv;
 // **KT-342** (D2-233/D2-243): mạng + exec của ảnh **sản phẩm** — cùng điều kiện biên dịch theo
 // feature sản phẩm, **không** kéo `ktest` (D2-08). Khai báo ở cuối tệp để ảnh không feature giữ
 // nguyên từng dòng panic location (cùng lý do `mod proc_fs` của KT-77c).

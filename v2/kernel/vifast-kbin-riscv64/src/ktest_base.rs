@@ -119,8 +119,8 @@
 //! vì mỗi boot chỉ kết thúc được một lần bằng PANIC có chủ đích; U-mode/syscall là KT-53.
 
 use crate::{
-    ktest_conf, ktest_core, ktest_fault, ktest_fs, ktest_ipi, ktest_lock, ktest_mem, ktest_obj,
-    ktest_smp, ktest_tlb,
+    ktest_conf, ktest_core, ktest_fault, ktest_ipi, ktest_lock, ktest_mem, ktest_obj, ktest_smp,
+    ktest_tlb,
 };
 use core::fmt::Write;
 use core::sync::atomic::AtomicU64;
@@ -975,7 +975,6 @@ pub fn run() -> ! {
     // ---------------------------- 65..69) FS tầng 2 (KT-71) + 70) khoá MCS bọc IRQ (KT-336c)
     // KT-71: pha FS (TAP 65..69) chạy TRƯỚC trap lồng — mỗi boot chỉ kết thúc một lần bằng
     // PANIC có chủ đích, nên TAP cuối (trap lồng) bị dời sang 71.
-    ktest_fs::fs_phase(&mut fails);
     // **KT-336c**: khoá MCS bọc `sstatus.SIE` — chạy SAU cùng nhưng TRƯỚC trap lồng (boot chỉ
     // PANIC một lần). Ca này đo trên `core_bridge`-style khoá riêng nên không phụ thuộc pha FS.
     ktest_lock::lock_phase(&mut fails, 70);

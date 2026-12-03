@@ -244,6 +244,22 @@ pub fn exec_bytes(
     untyped: CapId,
     tcb: SlotRef,
 ) -> Result<ExecReport, ExecError> {
+    exec_bytes_with_stack(bytes, cur, pid, untyped, tcb, user::USER_STACK_PAGES)
+}
+
+/// **`KT-422c`** — như [`exec_bytes`] nhưng chọn **số trang stack** của ảnh mới.
+///
+/// Ảnh `product-all` đã tiêu gần hết **ngân sách mapping 64** (shell + fs U-mode giữ VSpace sống
+/// suốt phiên); con của `exec` chỉ cần in/exit ⇒ 1 trang. Không nới ngưỡng: chọn **ít** hơn mặc
+/// định, không đụng `USER_STACK_PAGES`/`MAX_MAPPINGS`.
+pub fn exec_bytes_with_stack(
+    bytes: &[u8],
+    cur: &mut LoadedInit,
+    pid: usize,
+    untyped: CapId,
+    tcb: SlotRef,
+    stack_pages: usize,
+) -> Result<ExecReport, ExecError> {
     let before = counts();
     let old_vspace = cur.vspace;
     let old_entry = cur.entry;
@@ -252,7 +268,7 @@ pub fn exec_bytes(
     // mới chắc nạp được; lỗi **muộn** (Ob/Physmap/Image) sẽ để ảnh cũ chạy với bảng dải rác nếu
     // không khôi phục ⇒ chụp trước, trả lại đúng bảng cũ khi lỗi.
     let saved_ranges = user::ranges_save();
-    let fresh = match user::load_init_slot(bytes, untyped, pid) {
+    let fresh = match user::load_init_slot_with_stack(bytes, untyped, pid, stack_pages) {
         Ok(fresh) => fresh,
         Err(e) => {
             user::ranges_restore(&saved_ranges);

@@ -95,6 +95,23 @@ const WATCH: &[&str] = &[
     "../../user/virtio-u/src/pool.rs",
     "../../lib/vifast-net/src/lib.rs",
     "../../lib/vifast-virtio/src/lib.rs",
+    // **`KT-422c`** — `fs_qemu.elf` (driver `virtio-blk` + `vifast-fs` U-mode). Mọi tệp nguồn mà
+    // ELF này link: chương trình + 3 crate dịch vụ + crate giao thức dùng chung.
+    "../../user/programs/fs_qemu.rs",
+    "../../user/fssrv/src/lib.rs",
+    "../../user/fssrv/src/disk.rs",
+    "../../user/fssrv/src/server.rs",
+    "../../user/fssrv/src/status.rs",
+    "../../user/fssrv/src/wire.rs",
+    "../../user/fssrv/src/ns.rs",
+    "../../user/blksrv/src/lib.rs",
+    "../../lib/vifast-fs/src/lib.rs",
+    "../../lib/vifast-fs/src/fs.rs",
+    "../../lib/vifast-fs/src/dir.rs",
+    "../../lib/vifast-fs/src/tx.rs",
+    "../../lib/vifast-fs/src/consts.rs",
+    "../../lib/vifast-idl/src/lib.rs",
+    "../../lib/vifast-idl/src/generated.rs",
     "init/init.ld",
 ];
 
@@ -465,5 +482,117 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
         let net_small: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();
         let net = [Program::new("netsrv_qemu.rs", "netsrv_qemu.elf", 0).with(&net_small)];
         user::build(&spec(dir, &init_ld, &programs_dir, &net_sets, &net, &[]));
+    }
+    // **`KT-422c`** (`D2-271` mục 3) — **cutover Blk/FS**: `fs_qemu` chạy **driver `virtio-blk` +
+    // `vifast-fs` hoàn toàn ở U-mode** trên ảnh sản phẩm. Kernel chỉ còn **gán BAR**
+    // (`proc_fs_srv::open`) + **cấp cap** (`proc_fs_srv::build`) + **chuyển lượt** (`proc_rt`).
+    //
+    // Chuỗi `rlib` dựng trong **một** lượt (thứ tự = thứ tự phụ thuộc, như `Rlib` yêu cầu):
+    // shim ABI → `vifast-abi`/`vifast-fs`/`vifast-idl`/`vifast-virtio` → adapter U-mode
+    // (`virtio-u`, `pcidrv`) → hai crate dịch vụ (`fssrv`, `blksrv`) → `vifast-rt`.
+    if cargo::feature("PRODUCT_FS") {
+        let rt_alloc = [
+            "--cfg",
+            "rt_alloc",
+            "--check-cfg=cfg(rt_alloc)",
+            "--check-cfg=cfg(test)",
+        ];
+        let virtio_u_cfgs = [
+            "--cfg",
+            "rt_alloc",
+            "--check-cfg=cfg(rt_alloc)",
+            "--check-cfg=cfg(feature, values(\"fake\"))",
+            "--check-cfg=cfg(test)",
+        ];
+        let mmio_cfgs = [
+            "--cfg",
+            "rt_alloc",
+            "--cfg",
+            "feature=\"mmio\"",
+            "--check-cfg=cfg(rt_alloc)",
+            "--check-cfg=cfg(feature, values(\"mmio\"))",
+            "--check-cfg=cfg(test)",
+        ];
+        // Kích thước: ảnh chia **64 slot mapping** của VM (`MAX_MAPPINGS`) với shell/procsrv —
+        // cùng lý do `KT-421c` (`netsrv_qemu.elf`): `-C opt-level=z` + `panic=abort` + `strip`.
+        let small = [
+            "-C",
+            "opt-level=z",
+            "-C",
+            "codegen-units=1",
+            "-C",
+            "panic=abort",
+        ];
+        let rt_alloc_small: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();
+        let virtio_u_small: Vec<&str> = virtio_u_cfgs.iter().chain(small.iter()).copied().collect();
+        let mmio_small: Vec<&str> = mmio_cfgs.iter().chain(small.iter()).copied().collect();
+        let empty_small: Vec<&str> = small.to_vec();
+        let fs_libs = user::rlibs(
+            dir,
+            TARGET,
+            &[
+                Rlib::new("vifast_user_abi", "../../user/runtime/lib.rs", &[])
+                    .with(&rt_alloc_small),
+                Rlib::new("vifast_abi", "../../lib/vifast-abi/src/lib.rs", &[]).with(&empty_small),
+                Rlib::new("vifast_fs", "../../lib/vifast-fs/src/lib.rs", &[]).with(&empty_small),
+                Rlib::new("vifast_idl", "../../lib/vifast-idl/src/lib.rs", &[]).with(&empty_small),
+                Rlib::new("vifast_virtio", "../../lib/vifast-virtio/src/lib.rs", &[])
+                    .with(&empty_small),
+                Rlib::new(
+                    "vifast_virtio_u",
+                    "../../user/virtio-u/src/lib.rs",
+                    &[("vifast_user_abi", 0), ("vifast_virtio", 4)],
+                )
+                .with(&virtio_u_small),
+                Rlib::new(
+                    "vifast_pcidrv",
+                    "../../user/pcidrv/lib.rs",
+                    &[
+                        ("vifast_user_abi", 0),
+                        ("vifast_abi", 1),
+                        ("vifast_virtio", 4),
+                    ],
+                )
+                .with(&mmio_small),
+                Rlib::new(
+                    "vifast_fssrv",
+                    "../../user/fssrv/src/lib.rs",
+                    &[("vifast_abi", 1), ("vifast_fs", 2), ("vifast_idl", 3)],
+                )
+                .with(&empty_small),
+                Rlib::new(
+                    "vifast_blksrv",
+                    "../../user/blksrv/src/lib.rs",
+                    &[
+                        ("vifast_user_abi", 0),
+                        ("vifast_abi", 1),
+                        ("vifast_virtio", 4),
+                        ("vifast_virtio_u", 5),
+                        ("vifast_pcidrv", 6),
+                    ],
+                )
+                .with(&rt_alloc_small),
+                Rlib::new(
+                    "vifast_rt",
+                    "../../user/rt/lib.rs",
+                    &[("vifast_user_abi", 0)],
+                )
+                .with(&rt_alloc_small),
+            ],
+        );
+        let fs_set = [
+            ("vifast_user_abi", fs_libs[0].as_path()),
+            ("vifast_abi", fs_libs[1].as_path()),
+            ("vifast_fs", fs_libs[2].as_path()),
+            ("vifast_idl", fs_libs[3].as_path()),
+            ("vifast_pcidrv", fs_libs[6].as_path()),
+            ("vifast_fssrv", fs_libs[7].as_path()),
+            ("vifast_blksrv", fs_libs[8].as_path()),
+            ("vifast_rt", fs_libs[9].as_path()),
+        ];
+        let fs_sets: [&[(&str, &Path)]; 1] = [&fs_set];
+        let fs_small: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();
+        let fs = [Program::new("fs_qemu.rs", "fs_qemu.elf", 0).with(&fs_small)];
+        user::build(&spec(dir, &init_ld, &programs_dir, &fs_sets, &fs, &[]));
     }
 }

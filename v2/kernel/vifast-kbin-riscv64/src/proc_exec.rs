@@ -30,24 +30,16 @@
 //! frames=… objects=… caps=… check=1` (số đo từ `ExecReport`); ảnh đích in `RUN OK` +
 //! `# hello: run ok` (hoặc `# u1a: rt done`) rồi `Exit(0)`.
 
+use core::sync::atomic::{AtomicUsize, Ordering};
+
 use vifast_core::CapId;
 use vifast_core::{Machine, ObjId, SlotRef};
-use vifast_fs::FsError;
 use vifast_plat_riscv64::exec::{self, ExecError, ExecReport};
 use vifast_plat_riscv64::static_slot::Scratch;
 use vifast_plat_riscv64::trap::{TrapFrame, REG_SP};
 use vifast_plat_riscv64::user::{LoadedInit, USER_STACK_TOP};
 
-use crate::proc_abi::{EP_EXEC, EXEC_REPLY, EXEC_REQ};
-#[cfg(feature = "product-fs")]
-use crate::proc_fs::{read_file, FsVol};
-
-/// FS của ảnh sản phẩm khi bật `product-fs`; ảnh `product-exec` **không** FS thì kiểu rỗng
-/// (mọi yêu cầu `run` trả `err=4` — fail-closed, không có bảng nhúng để rơi về).
-#[cfg(feature = "product-fs")]
-pub type FsArg<'a> = Option<&'a mut FsVol>;
-#[cfg(not(feature = "product-fs"))]
-pub type FsArg<'a> = Option<&'a mut ()>;
+use crate::proc_abi::{EP_EXEC, EXEC_BEGIN, EXEC_DATA, EXEC_END, EXEC_REPLY};
 
 /// Số byte đường dẫn tối đa mang trong **hai** MR word (8 + 8).
 const MAX_PATH: usize = 16;
@@ -113,113 +105,136 @@ pub struct Executed {
 }
 
 /// Mã lỗi `EXEC_REPLY` (ổn định — shell in số, product script kiểm `err=[0-9]+`).
+const ERR_TOO_LARGE: u64 = 3;
 const ERR_NO_FS: u64 = 4;
 const ERR_READ: u64 = 6;
 const ERR_EMPTY: u64 = 7;
+const ERR_BAD_PATH: u64 = 8;
 
-/// Rút **một** yêu cầu `run` đang chờ trên `EP_EXEC` (không chặn), kiểm dạng rồi `exec`.
-///
-/// `cur` là ảnh hiện tại của **ô shell** (`pid`), `tf` là trapframe sẽ chạy tiếp: thành công ⇒
-/// trapframe được thay bằng entry/`sp` của ảnh mới (mọi thanh ghi khác = 0, TLS = 0 — đúng hợp
-/// đồng `exec` của `KT-74`). `fs` là FS đã mount của ảnh sản phẩm (`None` ⇔ ảnh không FS).
-/// Bước 1 của một lượt phục vụ — chạy **trong** vùng găng `core_bridge::with_machine`.
-///
-/// **`KT-417k` (`P0-1`, review đối kháng)**: `exec` **không** được chạy trong khoá (nó tự lấy
-/// khoá của object layer/core ⇒ lồng khoá = deadlock, và `exec.rs:220-226` đã chốt điều đó).
-/// Nên `poll` chỉ **nhận + kiểm dạng + giải mã đường dẫn**, còn đọc FS và gọi
-/// [`vifast_plat_riscv64::exec::exec_bytes`] nằm ở [`run`] — hàm này **không** giữ khoá.
+// ---------------------------------------------------------------------------------------------
+// **`KT-422c`** — ELF đi qua **IPC** từ U-mode FS (`EXEC_BEGIN` → `EXEC_DATA`* → `EXEC_END`).
+//
+// Trước `KT-422c`, kernel đọc tệp từ `Fs` của chính nó (`proc_fs::read_file`). Driver + FS đã ra
+// U-mode, nên đường đọc tệp duy nhất là **shell đọc qua FS server** rồi chuyển từng khối 24 B
+// (3 MR word) cho kernel; kernel **không** còn `vifast-fs`/`File`/đĩa. Không mở ABI mới: vẫn là
+// `NBSend` trên endpoint `EP_EXEC` đã có (label mới chỉ là **nội bộ ảnh**).
+// ---------------------------------------------------------------------------------------------
+
+/// Trần kích thước một ảnh `run` — bằng cỡ buffer scratch ([`MAX_ELF_BYTES`]).
+static STREAM_LEN: AtomicUsize = AtomicUsize::new(0);
+/// Kích thước shell **khai** ở `EXEC_BEGIN` (kiểm khớp ở `EXEC_END` — không cắt im lặng).
+static STREAM_EXPECT: AtomicUsize = AtomicUsize::new(0);
+/// Đường dẫn của lần `run` (MR của `EXEC_BEGIN`, ≤ [`MAX_PATH`]) — chỉ để in evidence.
+static STREAM_PATH: Scratch<[u8; MAX_PATH]> = Scratch::new([0u8; MAX_PATH]);
+/// Số byte có nghĩa của `STREAM_PATH` (ghi bởi `EXEC_BEGIN`).
+static STREAM_PATH_LEN: AtomicUsize = AtomicUsize::new(0);
+/// Cờ lỗi giữa chừng (tràn/không khớp) — `EXEC_END` trả lỗi **có tên** thay vì exec nửa vời.
+static STREAM_ERR: AtomicUsize = AtomicUsize::new(0);
+
+/// Một khối `EXEC_DATA` chở tối đa 3 MR word = 24 B (bằng `OP_CAT` của giao thức FS).
+const DATA_BYTES: usize = 24;
+
+/// Kết quả một lượt [`poll`]: `Poll::Run` ⇒ cần [`run`] **ngoài** khoá.
 pub enum Poll {
-    /// Endpoint rỗng — vòng sau thử lại.
+    /// Không có gì để làm (đã ghép thêm byte, hoặc endpoint rỗng).
     Empty,
-    /// Yêu cầu sai dạng/không phục vụ được: lỗi **đã** trả cho shell, mang mã lỗi.
+    /// Yêu cầu sai dạng/không phục vụ được: lỗi **đã** trả cho shell.
     Replied(u64),
     /// Lỗi IPC nội bộ (không trả lời được).
     Error,
-    /// Yêu cầu hợp lệ: cần `run` **ngoài** khoá.
+    /// Ảnh đã đủ byte: cần `run` **ngoài** khoá.
     Run {
-        /// Đường dẫn đã giải mã (đệm **0** phần dư).
-        path: [u8; MAX_PATH],
-        /// Số byte có nghĩa của `path`.
-        path_len: u8,
+        /// Số byte ELF trong buffer scratch.
+        bytes: usize,
     },
 }
 
-/// Rút **một** yêu cầu `run` đang chờ trên `EP_EXEC` (không chặn), kiểm dạng rồi giải mã
-/// đường dẫn; **không** `exec` (xem [`Poll`]).
+/// Bước 1 — nhận **một** message của giao thức `EXEC_*` (chạy **trong** vùng găng, không `exec`).
+///
+/// Trả [`Poll::Run`] khi `EXEC_END` tới và ảnh đã đủ byte; **không** exec ở đây (exec tự lấy
+/// khoá object layer/core ⇒ lồng khoá = deadlock, `KT-417k`).
 pub fn poll(m: &mut Machine, rig: &ExecRig, tcb_k: ObjId, reply: SlotRef) -> Poll {
-    // 1) Nhận yêu cầu (không chặn: endpoint rỗng ⇒ `Busy` ⇒ `Empty`).
     let request = match m.nb_recv(tcb_k, rig.ep) {
         Ok(Some(request)) => request,
         Ok(None) | Err(_) => return Poll::Empty,
     };
     let label = u64::from(request.info.label());
-    // 2) Kiểm **dạng** yêu cầu trước mọi thao tác (không nửa vời): label đúng + độ dài 1..=16.
-    let head = request.words().first().copied().unwrap_or(0);
-    let len = (head & 0xff) as usize;
-    if label != EXEC_REQ {
-        return Poll::Replied(match reply_error(m, tcb_k, reply, 15) {
-            Outcome::Failed(code) => code,
-            _ => 0,
-        });
-    }
-    if len == 0 || len > MAX_PATH {
-        return Poll::Replied(match reply_error(m, tcb_k, reply, 8) {
-            Outcome::Failed(code) => code,
-            _ => 0,
-        });
-    }
-    // Shell đặt `length` = số MR **có nghĩa** (1..=4): `/u1a.elf` (7 B) vừa đúng MR0 nên
-    // `length=1`; `/hello.elf` (10 B) cần thêm MR1 nên `length=2`. Chỉ đòi **>=1** (MR0 mang
-    // `len` + 7 byte đầu); đòi 2 sẽ từ chối mọi đường dẫn ≤7 B (đo được: err=10 cho `/u1a.elf`).
-    if request.info.length() < 1 {
-        return Poll::Replied(match reply_error(m, tcb_k, reply, 10) {
-            Outcome::Failed(code) => code,
-            _ => 0,
-        });
-    }
-    // 3) Giải mã đường dẫn từ MR0 (8 B thấp ở byte cao) + MR1.
-    let mut path = [0u8; MAX_PATH];
-    // MR0 chứa **7** byte đầu (bit 8..63; byte 0 là `len`), phần còn lại ở MR1 — khớp
-    // `shell_user::cmd_run`. 8 byte ở MR0 sẽ tràn khi `<<8` (lỗi cũ: `/hello.lf` ⇒ NotFound).
-    let mr0 = head >> 8;
-    let mr1 = request.words().get(1).copied().unwrap_or(0);
-    for (index, slot) in path.iter_mut().take(len).enumerate() {
-        *slot = if index < 7 {
-            (mr0 >> (index * 8)) as u8
-        } else {
-            (mr1 >> ((index - 7) * 8)) as u8
-        };
-    }
-    if core::str::from_utf8(&path[..len]).is_err() {
-        return Poll::Replied(match reply_error(m, tcb_k, reply, 9) {
-            Outcome::Failed(code) => code,
-            _ => 0,
-        });
-    }
-    // 4) Ảnh `product-exec` **không** FS: không có bảng nhúng để rơi về ⇒ fail-closed có mã.
-    #[cfg(not(feature = "product-fs"))]
-    {
-        return Poll::Replied(match reply_error(m, tcb_k, reply, ERR_NO_FS) {
-            Outcome::Failed(code) => code,
-            _ => 0,
-        });
-    }
-    #[cfg(feature = "product-fs")]
-    {
-        Poll::Run {
-            path,
-            path_len: len as u8,
+    let words = request.words();
+    let head = words.first().copied().unwrap_or(0);
+    match label {
+        EXEC_BEGIN => {
+            STREAM_LEN.store(0, Ordering::Release);
+            STREAM_ERR.store(0, Ordering::Release);
+            let size = head as usize;
+            let path_len = ((words.get(1).copied().unwrap_or(0)) & 0xff) as usize;
+            let mr1 = words.get(1).copied().unwrap_or(0) >> 8;
+            let mr2 = words.get(2).copied().unwrap_or(0);
+            if size == 0 {
+                return Poll::Replied(code_or_zero(reply_error(m, tcb_k, reply, ERR_EMPTY)));
+            }
+            if size > MAX_ELF_BYTES {
+                return Poll::Replied(code_or_zero(reply_error(m, tcb_k, reply, ERR_TOO_LARGE)));
+            }
+            if path_len == 0 || path_len > MAX_PATH || path_len > 16 {
+                return Poll::Replied(code_or_zero(reply_error(m, tcb_k, reply, ERR_BAD_PATH)));
+            }
+            let mut path = STREAM_PATH.borrow_mut();
+            for index in 0..path_len {
+                path[index] = if index < 7 {
+                    (mr1 >> (index * 8)) as u8
+                } else {
+                    (mr2 >> ((index - 7) * 8)) as u8
+                };
+            }
+            STREAM_PATH_LEN.store(path_len, Ordering::Release);
+            STREAM_EXPECT.store(size, Ordering::Release);
+            Poll::Empty
         }
+        EXEC_DATA => {
+            let count = core::cmp::min((head & 0xff) as usize, DATA_BYTES);
+            let len = STREAM_LEN.load(Ordering::Acquire);
+            let expect = STREAM_EXPECT.load(Ordering::Acquire);
+            if len.saturating_add(count) > expect || len.saturating_add(count) > MAX_ELF_BYTES {
+                STREAM_ERR.store(1, Ordering::Release);
+                return Poll::Empty;
+            }
+            let mut buf = ELF_BUF.borrow_mut();
+            let mut index = 0usize;
+            while index < count {
+                let word = words.get(1 + index / 8).copied().unwrap_or(0);
+                buf[len + index] = (word >> ((index % 8) * 8)) as u8;
+                index += 1;
+            }
+            STREAM_LEN.store(len + count, Ordering::Release);
+            Poll::Empty
+        }
+        EXEC_END => {
+            let len = STREAM_LEN.load(Ordering::Acquire);
+            let expect = STREAM_EXPECT.load(Ordering::Acquire);
+            if STREAM_ERR.load(Ordering::Acquire) != 0 {
+                return Poll::Replied(code_or_zero(reply_error(m, tcb_k, reply, ERR_READ)));
+            }
+            if len != expect || len == 0 {
+                return Poll::Replied(code_or_zero(reply_error(m, tcb_k, reply, ERR_READ)));
+            }
+            Poll::Run { bytes: len }
+        }
+        _ => Poll::Replied(code_or_zero(reply_error(m, tcb_k, reply, 15))),
     }
 }
 
-/// Bước 2 — **ngoài** vùng găng: đọc ELF từ FS rồi `exec` (nguyên tử, hợp đồng `KT-74`), và
+fn code_or_zero(outcome: Outcome) -> u64 {
+    match outcome {
+        Outcome::Failed(code) => code,
+        _ => 0,
+    }
+}
+
+/// Bước 2 — **ngoài** vùng găng: `exec` ảnh trong buffer scratch (nguyên tử, hợp đồng `KT-74`),
 /// cập nhật trapframe của lần chạy kế tiếp khi thành công.
 #[allow(clippy::too_many_arguments)]
 pub fn run(
-    path: &[u8; MAX_PATH],
-    path_len: u8,
-    fs: FsArg<'_>,
+    bytes: usize,
     cur: &mut LoadedInit,
     pid: usize,
     untyped: CapId,
@@ -228,55 +243,32 @@ pub fn run(
     tcb_k: ObjId,
     reply: SlotRef,
 ) -> Outcome {
-    let len = usize::from(path_len);
-    let path = &path[..len];
-    let Ok(path_str) = core::str::from_utf8(path) else {
-        return reply_outside(tcb_k, reply, 9);
-    };
-    #[cfg(not(feature = "product-fs"))]
-    {
-        let _ = (fs, path_str, cur, pid, untyped, tcb, tf, ERR_NO_FS);
-        return reply_outside(tcb_k, reply, ERR_NO_FS);
-    }
-    #[cfg(feature = "product-fs")]
-    {
-        let Some(fs) = fs else {
-            return reply_outside(tcb_k, reply, ERR_NO_FS);
-        };
-        let buf = ELF_BUF.borrow_mut();
-        let bytes = match read_file(fs, path_str.as_bytes(), &mut buf[..]) {
-            Ok(0) => return reply_outside(tcb_k, reply, ERR_EMPTY),
-            Ok(bytes) => bytes,
-            Err(FsError::NotFound) => return reply_outside(tcb_k, reply, 2),
-            Err(FsError::Invalid) => return reply_outside(tcb_k, reply, 21),
-            Err(FsError::IsDir) => return reply_outside(tcb_k, reply, 22),
-            Err(_) => return reply_outside(tcb_k, reply, ERR_READ),
-        };
-        // 5) `exec` **nguyên tử** — lỗi ⇒ ảnh cũ nguyên vẹn (hợp đồng `KT-74`).
-        match exec::exec_bytes(&buf[..bytes], cur, pid, untyped, tcb) {
-            Ok(report) => {
-                // 6) Trapframe của **lần chạy kế tiếp** = ảnh mới: `sepc = e_entry`, `sp` đỉnh
-                //    stack user, mọi thanh ghi khác 0 (không rò ngữ cảnh cũ); TLS đã reset.
-                *tf = TrapFrame::zeroed();
-                tf.x[REG_SP] = USER_STACK_TOP;
-                tf.sepc = report.new_entry;
-                let mut shown = [0u8; MAX_PATH];
-                shown[..len].copy_from_slice(path);
-                Outcome::Executed(Executed {
-                    report,
-                    path: shown,
-                    path_len,
-                    bytes,
-                })
-            }
-            Err(error) => {
-                let code = match error {
-                    ExecError::NotFound => 2,
-                    ExecError::Load(_) => 3,
-                };
-
-                reply_outside(tcb_k, reply, code)
-            }
+    let path_len = STREAM_PATH_LEN.load(Ordering::Acquire);
+    let buf = ELF_BUF.borrow_mut();
+    // **`KT-422c`** — ảnh `exec` con dùng **2 trang stack (8 KiB)**: 1 trang đủ cho `hello` nhưng
+    // `u1a.elf` (rt + alloc + fmt) tràn (`scause=0xf` tại `0x400fdfb0`); 8 trang mặc định thì
+    // vượt ngân sách mapping 64 (đo `mappings=59` + con 12 = 71).
+    match exec::exec_bytes_with_stack(&buf[..bytes], cur, pid, untyped, tcb, 1) {
+        Ok(report) => {
+            *tf = TrapFrame::zeroed();
+            tf.x[REG_SP] = USER_STACK_TOP;
+            tf.sepc = report.new_entry;
+            let mut shown = [0u8; MAX_PATH];
+            let path = STREAM_PATH.borrow_mut();
+            shown[..path_len].copy_from_slice(&path[..path_len]);
+            Outcome::Executed(Executed {
+                report,
+                path: shown,
+                path_len: path_len as u8,
+                bytes,
+            })
+        }
+        Err(error) => {
+            let code = match error {
+                ExecError::NotFound => 2,
+                ExecError::Load(_) => ERR_TOO_LARGE,
+            };
+            reply_outside(tcb_k, reply, code)
         }
     }
 }

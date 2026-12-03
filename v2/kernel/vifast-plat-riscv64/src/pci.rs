@@ -14,6 +14,7 @@
 //! Báo cáo [`PciReport`] dùng chung 3 arch; TAP của `ktest-vblk` in cùng các trường như trước.
 
 use core::ptr::{read_volatile, write_volatile};
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use vifast_virtio::pci::{PciCfg, VirtioKind, CFG_VENDOR_ID};
 use vifast_virtio::pcibus::{discover, DriverAssign, PciBus, PciPolicy, ScanRange};
@@ -235,4 +236,27 @@ pub fn init() -> Result<PciReport, PciFail> {
 /// Quét bus/device cho **loại thiết bị** `kind`, gán BAR và đọc capability.
 pub fn init_for(kind: VirtioKind) -> Result<PciReport, PciFail> {
     discover(&mut EcamBus, &policy(kind))
+}
+
+/// **`KT-422c`** — gán BAR tại **leaf chỉ định** thay vì `bar_assign_base(kind)`.
+///
+/// Ảnh `product-all` dùng **6/6** khe `Untyped`; `fs_qemu` **dùng lại** cap `Untyped` Device của
+/// netsrv (ô 39) nên leaf BAR của `virtio-blk` phải **dịch** sang leaf netsrv đã dùng. Kernel
+/// gọi hàm này **sau** khi netsrv thoát: (1) dời `virtio-net` về leaf blk (`BAR_ASSIGN_BASE`,
+/// net đã chết — BAR của nó không còn ai chạm), (2) gán `virtio-blk` tại leaf net — hai BAR
+/// **rời nhau** (không chồng lấn). `base` phải nằm trong cửa sổ MMIO PCI (`discover` kiểm).
+pub fn init_for_at(kind: VirtioKind, base: u64) -> Result<PciReport, PciFail> {
+    ASSIGN_AT.store(base, Ordering::Relaxed);
+    let mut policy = policy(kind);
+    policy.assign.base = assign_at_base;
+    discover(&mut EcamBus, &policy)
+}
+
+/// Leaf BAR ghi đè cho [`init_for_at`] — **một** giá trị, đặt rồi dùng ngay trong cùng lời gọi
+/// (kernel đơn luồng ở đường boot; `discover` không gọi lại `init_for_at`).
+static ASSIGN_AT: AtomicU64 = AtomicU64::new(0);
+
+/// `assign.base` là **fn pointer** (không bắt biến) nên giá trị đi qua static ở trên.
+fn assign_at_base(_kind: VirtioKind) -> u64 {
+    ASSIGN_AT.load(Ordering::Relaxed)
 }

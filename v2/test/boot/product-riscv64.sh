@@ -140,7 +140,7 @@ check_log() { # $1 = log, $2 = nhóm (product|no-netsrv)
     # `found=1` (máy có NVMe) kiểm thêm `bdf/vendor/class/bar0/ioas` của `pcidrv`.
     pv_need "$log" "pci: ECAM map + GetAddress PA thật + quét NVMe (cap boot 38/39)" \
         '^# pci: found=[01] (ecam=0x[0-9a-f]+ map=ok|bdf=0x[0-9a-f]+ vendor=0x[0-9a-f]+ class=0x[0-9a-f]+ bar0=0x[0-9a-f]+ ioas=[0-9]+ ecam=0x[0-9a-f]+ map=ok)$'
-    pv_need "$log" "fs: volume virtio-blk thật" '^# product fs: medium=virtio-blk '
+    pv_need "$log" "fs: volume virtio-blk thật (server U-mode)" '^# fs: medium=virtio-blk '
     pv_need "$log" "fs: ls đọc thư mục gốc" '^# shell: ls n=[0-9]+ path=/$'
     pv_need "$log" "fs: write + fsync" '^# shell: write /note\.txt bytes=5 sync=ok$'
     pv_need "$log" "fs: cat đọc lại đúng byte" '^# shell: cat ok bytes=5 first=hello$'
@@ -164,14 +164,14 @@ check_log() { # $1 = log, $2 = nhóm (product|no-netsrv)
     # **KT-345b** — ba lệnh cuối bảng 28: `free` (MemSvc), `df` (OP_STATFS), `loop` (LoopSvc).
     pv_need "$log" "mem: free in <free>/<total> KiB (số đo thật)" '^# shell: free [0-9]+/[0-9]+ KiB$'
     pv_need "$log" "fs: df khớp vùng dữ liệu (6/8162 trên đĩa 4 MiB)" '^# shell: df [0-9]+/[0-9]+ block$'
-    if LC_ALL=C grep -aqE '^# product fs: .* used=([0-9]+) total=([0-9]+)' "$log"; then
+    if LC_ALL=C grep -aqE '^# fs: medium=.* used=([0-9]+) total=([0-9]+)' "$log"; then
         local fs_used fs_total
-        fs_used="$(sed -n 's/^# product fs: .* used=\([0-9]*\) total=\([0-9]*\).*/\1/p' "$log" | head -1)"
-        fs_total="$(sed -n 's/^# product fs: .* used=\([0-9]*\) total=\([0-9]*\).*/\2/p' "$log" | head -1)"
+        fs_used="$(sed -n 's/^# fs: .* used=\([0-9]*\) total=\([0-9]*\).*/\1/p' "$log" | head -1)"
+        fs_total="$(sed -n 's/^# fs: .* used=\([0-9]*\) total=\([0-9]*\).*/\2/p' "$log" | head -1)"
         pv_need "$log" "fs: df ${fs_used}/${fs_total} khớp dòng evidence của kernel (cùng nguồn số)" \
             "^# shell: df ${fs_used}/${fs_total} block\$"
     else
-        pv_fail "fs: thiếu dòng '# product fs: used= total='"
+        pv_fail "fs: thiếu dòng '# fs: medium=… used= total='"
     fi
     pv_need "$log" "life: loop 6 LOOP OK (spawn/destroy TCB thật)" '^# shell: loop n=6 LOOP OK used=[0-9]+/[0-9]+$'
     local loop_used loop_before loop_after
@@ -308,7 +308,7 @@ TAP version 13
 ok 1 - k3 boot
 # k3 image=product kernel=1
 # shell: up cmds=help/echo/ps/exit/run
-# product fs: medium=virtio-blk used=6 total=8162
+# fs: medium=virtio-blk used=6 total=8162
 # shell: ls n=5 path=/
 # shell: write /note.txt bytes=5 sync=ok
 # shell: cat ok bytes=5 first=hello
@@ -713,7 +713,7 @@ boot_and_feed() { # $1 = log, $2 = 1 nếu bật netdev, $3 = lệnh exec cuối
         done < <(product_scenario_lines)
     elif [ "$full" = 1 ]; then
         # **KT-345b** — ba lệnh cuối bảng 28 chạy **trước** khi kịch bản sửa FS, để `df` so được
-        # với dòng evidence `# product fs: used= total=` lúc mở (cùng nguồn số, chưa bị ghi thêm).
+        # với dòng evidence `# fs: medium=… used= total=` lúc mở (cùng nguồn số, chưa bị ghi thêm).
         send_wait 'free' '^# shell: free [0-9]+/[0-9]+ KiB$' || rc=1
         send_wait 'df' '^# shell: df [0-9]+/[0-9]+ block$' || rc=1
         send_wait 'loop 6' '^# shell: loop n=6 LOOP OK used=[0-9]+/[0-9]+$' || rc=1

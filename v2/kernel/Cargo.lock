@@ -27,10 +27,6 @@ name = "vifast-elf"
 version = "0.1.0"
 
 [[package]]
-name = "vifast-fs"
-version = "0.1.0"
-
-[[package]]
 name = "vifast-idl"
 version = "0.1.0"
 
@@ -53,7 +49,6 @@ version = "0.1.0"
 dependencies = [
  "vifast-abi",
  "vifast-core",
- "vifast-fs",
  "vifast-idl",
  "vifast-kbuild",
  "vifast-ktest",
@@ -63,7 +58,6 @@ dependencies = [
  "vifast-ring",
  "vifast-scenario",
  "vifast-traceformat",
- "vifast-vfs",
  "vifast-virtio",
 ]
 
@@ -181,14 +175,6 @@ dependencies = [
 [[package]]
 name = "vifast-traceformat"
 version = "0.1.0"
-
-[[package]]
-name = "vifast-vfs"
-version = "0.1.0"
-dependencies = [
- "vifast-abi",
- "vifast-fs",
-]
 
 [[package]]
 name = "vifast-virtio"

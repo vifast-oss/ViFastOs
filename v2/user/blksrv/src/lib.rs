@@ -463,6 +463,45 @@ impl Blksrv {
         inv: &mut I,
         plan: &OpenPlan,
     ) -> Result<Self, BlksrvError> {
+        // (0)..(4) giống hệt [`Self::new_mapped`] — tách để hai đường không lệch nhau.
+        let (bdf, report) = Self::prepare(caps, ecam, inv, plan)?;
+        // (5) BAR: Frame 2 MiB từ Untyped **Device**, PA thật từ `Frame.GetAddress`.
+        let claimed = claim(inv, caps, bdf, plan.bar_va, plan.bar_slot, SIZE_BITS_2M)
+            .map_err(BlksrvError::Driver)?;
+        Self::finish(caps, inv, plan, &report, &claimed)
+    }
+
+    /// **`KT-422c`** — như [`Self::new`] nhưng **BAR đã map sẵn** từ cap `Frame` 2 MiB (ô
+    /// `pci_mmio` của ảnh sản phẩm là **Frame** sau cutover: kernel tạo `add_boot_frame` ở leaf
+    /// BAR — không cần `Untyped` Device, tiết kiệm 1 khe `Untyped` cho `fs_qemu` khi ảnh có
+    /// **cả** netsrv: 6/6 khe đã dùng).
+    ///
+    /// `bar_pa` = `Frame.GetAddress(ô 39)` từ chương trình (PA **thật**, không hằng). Bước (6)
+    /// vẫn kiểm BAR nằm trong khung 2 MiB như đường `claim` — cùng `bar_window`, cùng fail-closed.
+    pub fn new_mapped<I: Invoke>(
+        caps: &BootCaps,
+        ecam: &Ecam,
+        inv: &mut I,
+        plan: &OpenPlan,
+        bar_pa: u64,
+    ) -> Result<Self, BlksrvError> {
+        let (_bdf, report) = Self::prepare(caps, ecam, inv, plan)?;
+        let claimed = Claimed {
+            pa: bar_pa,
+            va: plan.bar_va,
+            frame_slot: plan.bar_slot,
+            size_bits: SIZE_BITS_2M,
+        };
+        Self::finish(caps, inv, plan, &report, &claimed)
+    }
+
+    /// Bước (0)..(4) dùng chung: kiểm kế hoạch/cap, tìm thiết bị, đo cấu hình, IOMMU tuỳ chọn.
+    fn prepare<I: Invoke>(
+        caps: &BootCaps,
+        ecam: &Ecam,
+        inv: &mut I,
+        plan: &OpenPlan,
+    ) -> Result<(Bdf, PciReport), BlksrvError> {
         // (0) Kế hoạch phải **không** tự chồng ô: hai cap ghi cùng một ô là lỗi lập trình của
         //     caller (driver không tự chọn ô — `D2-274` §2), phát hiện **trước** mọi invocation.
         if plan.bar_slot == plan.dma_slot
@@ -482,11 +521,19 @@ impl Blksrv {
         if let Some(slot) = plan.ios_slot {
             pa_only(attach(inv, caps, bdf, slot))?;
         }
-        // (5) BAR: Frame 2 MiB từ Untyped **Device**, PA thật từ `Frame.GetAddress`.
-        let claimed = claim(inv, caps, bdf, plan.bar_va, plan.bar_slot, SIZE_BITS_2M)
-            .map_err(BlksrvError::Driver)?;
-        // (6) BAR phải nằm trong khung vừa claim — sai ⇒ không đoán VA.
-        let (bar_va, bar_pa) = bar_window(&claimed, report.bar_base, report.bar_size)?;
+        Ok((bdf, report))
+    }
+
+    /// Bước (5)..(8) dùng chung sau khi đã có `Claimed` (từ `claim` **hoặc** từ Frame đã map).
+    fn finish<I: Invoke>(
+        caps: &BootCaps,
+        inv: &mut I,
+        plan: &OpenPlan,
+        report: &PciReport,
+        claimed: &Claimed,
+    ) -> Result<Self, BlksrvError> {
+        // (6) BAR phải nằm trong khung 2 MiB đã claim — sai ⇒ không đoán VA.
+        let (bar_va, bar_pa) = bar_window(claimed, report.bar_base, report.bar_size)?;
         let bar = MmioRegion::new(bar_va as usize, report.bar_size as usize)
             .map_err(BlksrvError::Mmio)?;
         // (7) Arena DMA từ `ram_untyped`: `Retype(Frame,12)` rồi mint token qua `map_from_cap`
@@ -502,7 +549,7 @@ impl Blksrv {
         let token = Token::new(region, 0, DMA_BYTES, dma_pa).map_err(BlksrvError::Dma)?;
         // (8) Adapter dựng `BarWindow`/`DmaArena` đã kiểm BAR/capability (một chỗ, `D2-110A`).
         let (transport, mut window, mut arena) =
-            vifast_virtio_u::open(&report, &bar, token).map_err(BlksrvError::Open)?;
+            vifast_virtio_u::open(report, &bar, token).map_err(BlksrvError::Open)?;
         let driver = BlkDriver::bring_up(&transport, &mut window, &mut arena)?;
         Ok(Self {
             bar,

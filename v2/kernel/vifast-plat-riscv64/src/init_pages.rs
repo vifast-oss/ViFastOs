@@ -141,13 +141,17 @@ pub fn map_user_stack(
     while stack_va < USER_STACK_TOP {
         let frame = m
             .retype(untyped, ObjKind::Frame, 12)
-            .map_err(LoadError::Obj)?;
+            .map_err(|e| {
+                LoadError::Obj(e)
+            })?;
         let pa = m.frame_pa(frame).map_err(LoadError::Obj)?;
         if !write_page(pa, &[]) {
             return Err(LoadError::Physmap);
         }
         m.map(vspace, stack_va, frame, MapFlags::RW_NX_USER)
-            .map_err(LoadError::Obj)?;
+            .map_err(|e| {
+                LoadError::Obj(e)
+            })?;
         if !init_pages.push(stack_va, frame) {
             return Err(LoadError::Image);
         }

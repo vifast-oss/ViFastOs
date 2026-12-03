@@ -33,9 +33,9 @@ Luật (fail-closed)
    suy ra `BootCapLayout`. Từ **`KT-420e`** bố cục boot ABI (`boot_abi = 3`) có **8 trường**
    trong `spec/abi.toml [boot_caps.self]` — **8** slot tương ứng ở `proc_abi.rs` phải **trùng
    đúng số** với spec (`check_abi.py` đối chiếu chiều kia); 5 ô mới phải đúng dải `35..=39`
-   (`D2-274` §2). 11 `EP_*` là hợp đồng **nội bộ kernel** (legacy) — máy kiểm vẫn canh chúng
+   (`D2-274` §2). 10 `EP_*` là hợp đồng **nội bộ kernel** (legacy) — máy kiểm vẫn canh chúng
    cho tới khi từng dịch vụ rời kernel.
-8. **`KT-420b` — Ratchet Sunset `EP_*` một chiều**: `len(EP_NAMES) ≤ EP_NAMES_MAX = 11` là
+8. **`KT-420b` — Ratchet Sunset `EP_*` một chiều**: `len(EP_NAMES) ≤ EP_NAMES_MAX = 10` là
    **trần cứng** (`check_ratchet` chạy cả trong `--selftest`); **cấm tăng**, chỉ **hạ** khi từng
    dịch vụ rời kernel (`KT-421` 6 `EP_NET*` → 11, `KT-422` `EP_FS` → 10, `KT-423`/`KT-424` tiếp),
    và mỗi lần hạ phải xoá cả hằng ở `proc_abi.rs` lẫn bản sao U-mode tương ứng. Đây là **dây
@@ -77,9 +77,9 @@ MAX_CAPS = 512
 # **11 `EP_*` — Ratchet Sunset một chiều (`KT-420b`, luật 8, hạ 17→11 ở `KT-421c`)**: từ `boot_abi = 2`, các hằng này
 # **không còn** trong `[boot_caps]`/`BootCapLayout`; chúng là bảng **nội bộ kernel** (legacy) và
 # chỉ được **giảm** khi từng dịch vụ rời kernel. Trần cứng:
-EP_NAMES_MAX = 11
+EP_NAMES_MAX = 10
 
-# 11 `EP_*` của `proc_abi.rs` (thứ tự đọc trong tệp). Tên **phải** còn đủ trong `proc_abi.rs`:
+# 10 `EP_*` của `proc_abi.rs` (thứ tự đọc trong tệp). Tên **phải** còn đủ trong `proc_abi.rs`:
 # đổi tên ở kernel mà quên bản sao U-mode là đúng lớp lỗi cần bắt; đổi tên **có chủ ý** thì sửa cả
 # bảng này (và hạ `len(EP_NAMES)` nếu hằng đó đã chết — không được thêm tên mới: xem luật 8).
 EP_NAMES: Tuple[str, ...] = (
@@ -90,7 +90,6 @@ EP_NAMES: Tuple[str, ...] = (
     "EP_PS",
     "EP_CTL",
     "EP_EVENTS",
-    "EP_FS",
     "EP_EXEC",
     "EP_MEM",
     "EP_LOOP",
@@ -136,7 +135,7 @@ BOOT_SELF_PCI_ORDER: Tuple[str, ...] = (
     "PCI_MMIO_SLOT",
 )
 BOOT_SELF_PCI_BASE = 35
-# Không gian cspace: 11 EP_* (legacy) + **8** slot bố cục boot v3 (đã gồm `SLOT_CSPACE`) + 3 slot
+# Không gian cspace: 10 EP_* (legacy) + **8** slot bố cục boot v3 (đã gồm `SLOT_CSPACE`) + 3 slot
 # `LOOP_*`.
 CSPACE_SLOTS: Tuple[str, ...] = EP_NAMES + BOOT_SELF_SLOTS + (
     "LOOP_ARENA", "LOOP_TCB_SLOT", "LOOP_SC_SLOT",
@@ -151,7 +150,6 @@ EXPECTED_COPIES: Dict[str, Tuple[str, ...]] = {
     "EP_REPLY": ("programs/procsrv.rs", "programs/shell.rs"),
     "EP_EVENTS": ("programs/procsrv.rs", "programs/shell.rs"),
     "EP_PS": ("programs/shell.rs",),
-    "EP_FS": ("programs/shell.rs",),
     "EP_EXEC": ("programs/shell.rs",),
     "EP_MEM": ("programs/shell_cmds.rs",),
     "EP_LOOP": ("programs/shell_cmds.rs",),
@@ -480,7 +478,6 @@ _K_EP = {
     "EP_PS": 5,
     "EP_CTL": 6,
     "EP_EVENTS": 8,
-    "EP_FS": 7,
     "EP_EXEC": 18,
     "EP_MEM": 21,
     "EP_LOOP": 22,
@@ -546,7 +543,6 @@ def _base_user() -> Dict[str, List[Tuple[str, int]]]:
             ("EP_REPLY", 4),
             ("EP_PS", 5),
             ("EP_EVENTS", 8),
-            ("EP_FS", 7),
             ("EP_EXEC", 18),
         ],
         "programs/shell_cmds.rs": [("EP_MEM", 21), ("EP_LOOP", 22)],
@@ -618,10 +614,10 @@ def run_selftest() -> int:
         record("lệch giá trị (EP_FAULT 1→2) ⇒ ĐỎ", _case(tmp, "value-drift", value_drift, 1))
 
         def value_drift_b(root: Path) -> None:
-            _edit(root / USER_REL / "programs/shell.rs", "const EP_FS: u64 = 7;",
-                  "const EP_FS: u64 = 8;")
+            _edit(root / USER_REL / "programs/shell.rs", "const EP_PS: u64 = 5;",
+                  "const EP_PS: u64 = 6;")
 
-        record("lệch giá trị (EP_FS 7→8) ⇒ ĐỎ", _case(tmp, "value-drift-b", value_drift_b, 1))
+        record("lệch giá trị (EP_PS 5→6) ⇒ ĐỎ", _case(tmp, "value-drift-b", value_drift_b, 1))
 
         def rename(root: Path) -> None:
             _edit(root / USER_REL / "programs/shell_cmds.rs", "const EP_MEM: u64 = 21;",
@@ -631,9 +627,9 @@ def run_selftest() -> int:
 
         def missing_copy(root: Path) -> None:
             _edit(root / USER_REL / "programs/shell.rs",
-                  "const EP_FS: u64 = 7;\n", "")
+                  "const EP_PS: u64 = 5;\n", "")
 
-        record("thiếu bản sao (EP_FS ở shell) ⇒ ĐỎ", _case(tmp, "missing-copy", missing_copy, 1))
+        record("thiếu bản sao (EP_PS ở shell) ⇒ ĐỎ", _case(tmp, "missing-copy", missing_copy, 1))
 
         def missing_kernel(root: Path) -> None:
             _edit(root / KERNEL_REL, "pub const EP_UART: usize = 3;\n", "")
