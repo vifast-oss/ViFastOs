@@ -18,7 +18,7 @@ use vifast_gpusrv::dev::{self, DmaMint, Layout};
 use vifast_gpusrv::{check_rect, GpuError, GpuSrv, SpinClock};
 use vifast_gpusrv::{
     ATTACH_CHUNK_BYTES, CMD_OFF, CTRL_HDR_BYTES, DMA_FRAME_BYTES, FB_BYTES, FB_HEIGHT, FB_OFFSET,
-    FB_STRIDE, FB_WIDTH, GPU_CLASS, MAX_ATTACH_ENTRIES, MAX_BAR_BYTES, RESOURCE_ID,
+    FB_STRIDE, FB_WIDTH, GPU_CLASS, GPU_CLASS_VGA, MAX_ATTACH_ENTRIES, MAX_BAR_BYTES, RESOURCE_ID,
 };
 use vifast_pcidrv::cap::BootCaps;
 use vifast_pcidrv::claim::{Claimed, BAR_FLAGS};
@@ -256,6 +256,15 @@ fn tim_thiet_bi_theo_ids_va_class_khong_hardcode_bdf() {
     // Bản **transitional** 0x1010 cũng phải nhận (cùng driver, khác device id).
     let (_buffer, ecam) = ecam_with(&[(3, 0, 0x1af4, 0x1010, GPU_CLASS)]);
     assert_eq!(dev::find(&ecam, SCAN).expect("transitional").device, 0x1010);
+
+    // `virtio-vga` cùng id nhưng subclass `0x00` (`0x03_0000`) — cũng là display ⇒ nhận.
+    let (_buffer, ecam) = ecam_with(&[(5, 0, 0x1af4, 0x1050, GPU_CLASS_VGA)]);
+    assert_eq!(
+        dev::find(&ecam, SCAN)
+            .expect("virtio-vga (class 03:00)")
+            .class,
+        GPU_CLASS_VGA
+    );
 }
 
 #[test]

@@ -499,6 +499,10 @@ mod proc_rng;
 // **`KT-423j`** — rig cap của `inputsrv` U-mode (feature `product-input`), cùng chỗ khai báo.
 #[cfg(feature = "product-input")]
 mod proc_input;
+// **`KT-423j-b`** — rig cap của `gpusrv` U-mode (feature `product-gpu`): cùng khuôn, khai báo
+// ở cuối tệp để ảnh không feature giữ nguyên từng dòng panic location.
+#[cfg(feature = "product-gpu")]
+mod proc_gpu;
 // **KT-415** — pha đo tranh khoá Big Kernel Lock (feature `bench-bkl`). Khai báo ở **cuối tệp**
 // như các mô-đun sản phẩm khác: ảnh không feature giữ nguyên từng dòng panic location.
 #[cfg(feature = "bench-bkl")]

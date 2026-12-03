@@ -27,7 +27,8 @@
 //! | 6 | device id/class sai | `dev::find` ⇒ `NotFound` (không đoán BDF) |
 //! | 7 | hai queue **khác cỡ** | `event=16`, `status=8`, doorbell đúng từng queue |
 //! | 8 | LED qua queue `status` | `EV_LED` đúng type/code/value, hoàn tất được thu |
-//! | 9 | `select` lệch | `init` fail-closed `Stage("config_select")` |
+//! | 9 | `select` lệch (view **khác** `(0,0,0)`) | `init` fail-closed `Stage("config_select")` |
+//! | 9b | `virtio-keyboard` thật: **không** có `EV_BITS(EV_REL/EV_ABS)` | `init` **xanh**, bitmap vắng ⇒ cờ `false` |
 //! | 10 | `term.vidl`/`ns.vidl` | status word, reply, `register` tên `input`, `ns_ep = 28` |
 //! | 11 | chuỗi PCI + `Attach` tuỳ chọn | `Retype(Frame,21)`/`GetAddress`/`Map` + `18 ⇒ None` |
 
@@ -238,6 +239,13 @@ impl ConfigModel {
         }
     }
 
+    /// Bỏ một view (mô phỏng `virtio-keyboard` thật: **không** có `EV_REL`/`EV_ABS`).
+    fn without(mut self, select: u8, subsel: u8) -> Self {
+        self.views
+            .retain(|view| !(view.select == select && view.subsel == subsel));
+        self
+    }
+
     /// View khớp `(select, subsel)` hiện tại.
     fn view(&self) -> Option<&ConfigView> {
         self.views
@@ -252,17 +260,28 @@ impl ConfigModel {
         }
         let view = self.view();
         if offset < 8 {
+            // **QEMU thật** (`hw/input/virtio-input.c`): view **vắng** ⇒ `memset(config, 0)` —
+            // header `(0, 0, 0)`, không echo `select`/`subsel` đã ghi. `virtio-keyboard` không có
+            // `EV_BITS(EV_REL)`/`EV_BITS(EV_ABS)` nên đây là đường **thường gặp**, không phải lỗi.
             let size = view.map(|view| view.payload.len() as u8).unwrap_or(0);
             return match offset {
                 0 => {
-                    if self.echo {
+                    if view.is_none() {
+                        0
+                    } else if self.echo {
                         self.select
                     } else {
                         // Ca âm: trả `select` **khác** cái đã ghi (§5.8.4 nói thiết bị phải echo).
                         self.select.wrapping_add(1)
                     }
                 }
-                1 => self.subsel,
+                1 => {
+                    if view.is_none() {
+                        0
+                    } else {
+                        self.subsel
+                    }
+                }
                 2 => size,
                 _ => 0, // 5 byte `reserved`
             };
@@ -333,6 +352,11 @@ impl<H: DeviceHooks> CfgBus<H> {
     /// Bật/tắt echo `select`/`subsel` (ca âm `config_select`).
     fn set_echo(&mut self, echo: bool) {
         self.cfg.echo = echo;
+    }
+
+    /// Thay **toàn bộ** mô hình device config (vd bàn phím QEMU **không** có `EV_REL`/`EV_ABS`).
+    fn set_config_model(&mut self, cfg: ConfigModel) {
+        self.cfg = cfg;
     }
 }
 
@@ -1026,6 +1050,36 @@ fn config_select_lech_fail_closed() {
     assert_eq!(error.detail(), "config_select");
     assert!(!srv.ready(), "driver không ở trạng thái ready");
     assert_eq!(srv.stats().events, 0);
+}
+
+// ---------------------------------------------------------------------------------------------
+// 9b. Bàn phím QEMU thật: **không** có `EV_BITS(EV_REL)`/`EV_BITS(EV_ABS)` ⇒ init vẫn xanh
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn ban_phim_khong_co_ev_rel_abs_van_init_duoc() {
+    // Đo trên QEMU thật (`KT-423j`): `virtio_keyboard_config[]` chỉ có `EV_BITS(EV_REP)`,
+    // `EV_BITS(EV_LED)` và (thêm động) `EV_BITS(EV_KEY)` — **không** `EV_REL`/`EV_ABS`.
+    // View vắng ⇒ thiết bị trả header `(0, 0, 0)`; đó **không** phải lỗi driver.
+    let mut bus = base_bus(InputModel::new());
+    bus.set_config_model(
+        ConfigModel::keyboard()
+            .without(CFG_EV_BITS, EV_REL as u8)
+            .without(CFG_EV_BITS, EV_ABS as u8),
+    );
+    let mut dma = bus.dma(BASE_PA, POOL_BYTES);
+    let mut srv = InputSrv::new();
+    let report = srv
+        .init(&mut bus, &mut dma, &pci_report(FakeLayout::default()))
+        .expect("init trên bàn phím QEMU phải thành công");
+    assert!(srv.ready(), "driver ở trạng thái ready");
+    assert_eq!(report.armed, 8, "vẫn arm đủ 8 đệm");
+    assert!(report.key_a_supported, "EV_BITS(EV_KEY) vẫn đọc được");
+    assert_eq!(report.ev_rel_len, 0, "không có view EV_REL ⇒ 0 byte");
+    assert_eq!(report.ev_abs_len, 0, "không có view EV_ABS ⇒ 0 byte");
+    assert!(!report.rel_x_supported, "thiếu view ⇒ cờ false, không đoán");
+    assert!(!report.abs_x_supported, "thiếu view ⇒ cờ false, không đoán");
+    assert_eq!(srv.stats().errors, 0);
 }
 
 // ---------------------------------------------------------------------------------------------

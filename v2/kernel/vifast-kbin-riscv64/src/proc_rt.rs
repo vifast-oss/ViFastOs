@@ -38,7 +38,8 @@ use vifast_plat_riscv64::obj as aobj;
 #[cfg(any(
     feature = "product-fs",
     feature = "product-rng",
-    feature = "product-input"
+    feature = "product-input",
+    feature = "product-gpu"
 ))]
 use vifast_plat_riscv64::trap::{TrapFrame, REG_SP};
 use vifast_plat_riscv64::user::{self, LoadedInit, Stop};
@@ -51,6 +52,9 @@ use crate::proc_exec;
 /// `KT-77c`, đã xoá cùng driver S-mode).
 #[cfg(feature = "product-fs")]
 use crate::proc_fs_srv;
+/// **`KT-423j-b`** — rig cap của driver `virtio-gpu` U-mode (`vifast-gpusrv`, `KT-423`).
+#[cfg(feature = "product-gpu")]
+use crate::proc_gpu;
 /// **`KT-423j`** — rig cap của driver `virtio-keyboard` U-mode (`vifast-inputsrv`, `KT-423c`).
 #[cfg(feature = "product-input")]
 use crate::proc_input;
@@ -96,6 +100,16 @@ const SLOT_INPUT: usize = 2;
 #[cfg(feature = "product-input")]
 const INPUT_BOOT_TURNS: usize = 24;
 
+/// **`KT-423j-b`** — ô chương trình U-mode của `gpu_qemu` (dùng lại ô 2 như `rng_qemu`/
+/// `input_qemu`: mỗi ảnh chỉ bật **một** server thiết bị, `MAX_PROCS` của loader là **6**).
+#[cfg(feature = "product-gpu")]
+const SLOT_GPU: usize = 2;
+
+/// Số lượt U-mode tối đa của `gpu_qemu` (init + 6 lệnh 2D + tô framebuffer + flush); chặn trên
+/// fail-closed, **không** phải ngưỡng thời gian.
+#[cfg(feature = "product-gpu")]
+const GPU_BOOT_TURNS: usize = 32;
+
 /// **`KT-422c` — CHẶN KỸ THUẬT, `false`**: `fs_qemu` nạp được (12 trang stack, ảnh 68 KiB) nhưng
 /// **`Fs::mount` cần ~50 KiB stack** (`Fs` 13,4 KiB × 2-3 bản: `empty` → `mount` → ô trả về, cộng
 /// journal/superblock buffer), vượt trần 48 KiB mà loader cho phép (`MAX_INIT_PAGES = 32`; 13
@@ -139,6 +153,11 @@ static RNG_QEMU_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/rng_qemu.
 /// `forbid(unsafe_code)`). Cnode riêng do [`proc_input::build`] dựng.
 #[cfg(feature = "product-input")]
 static INPUT_QEMU_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/input_qemu.elf"));
+/// **`KT-423j-b`** — GPU server U-mode của ảnh sản phẩm (`product-gpu`): **driver `virtio-gpu`
+/// 2D thật** + tô 4 vùng màu + `sha` (crate `vifast-gpusrv`, `forbid(unsafe_code)`). Cnode riêng
+/// do [`proc_gpu::build`] dựng.
+#[cfg(feature = "product-gpu")]
+static GPU_QEMU_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/gpu_qemu.elf"));
 
 /// **`KT-420e`** (`D2-274` §2) — probe PCI U-mode của ảnh sản phẩm (`product-exec`): tự map ECAM
 /// từ cap boot 2 MiB, quét config space, `Frame.GetAddress` ra PA. **Một** `pv_need` của
@@ -388,7 +407,8 @@ fn service(m: &mut Machine, rig: &mut Rig, svc: &mut Svc) {
 #[cfg(any(
     feature = "product-exec",
     feature = "product-rng",
-    feature = "product-input"
+    feature = "product-input",
+    feature = "product-gpu"
 ))]
 fn stop_name(stop: Option<Stop>) -> &'static str {
     match stop {
@@ -405,7 +425,8 @@ fn stop_name(stop: Option<Stop>) -> &'static str {
 #[cfg(any(
     feature = "product-exec",
     feature = "product-rng",
-    feature = "product-input"
+    feature = "product-input",
+    feature = "product-gpu"
 ))]
 fn stop_code(stop: Option<Stop>) -> u64 {
     match stop {
@@ -462,7 +483,11 @@ fn rx_window(platform: &Riscv64Virt) -> (u64, u32) {
 /// tiếp; **vắng** thiết bị (`NoDevice`) ⇒ in `# product <kind>: no device (chay tiep khong <kind>)`
 /// rồi boot tiếp (`KT-342a`, cùng hợp đồng `product-net: no device`); có thiết bị mà gán BAR hỏng
 /// ⇒ `fail` có tên (fail-closed, không chạy nửa đường).
-#[cfg(any(feature = "product-rng", feature = "product-input"))]
+#[cfg(any(
+    feature = "product-rng",
+    feature = "product-input",
+    feature = "product-gpu"
+))]
 fn device_srv_open(
     platform: &Riscv64Virt,
     opened: Result<(), Option<&'static str>>,
@@ -492,7 +517,11 @@ fn device_srv_open(
 ///
 /// `arena`/`build` nhận tường minh để hàm này **không** biết gì về loại thiết bị: mỗi rig giữ
 /// quyết định cspace/arena của mình (`proc_rng`, `proc_input`, …), đây chỉ là **một** đường chạy.
-#[cfg(any(feature = "product-rng", feature = "product-input"))]
+#[cfg(any(
+    feature = "product-rng",
+    feature = "product-input",
+    feature = "product-gpu"
+))]
 #[allow(clippy::too_many_arguments)]
 fn run_device_srv<A, B>(
     platform: &Riscv64Virt,
@@ -770,6 +799,30 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
             INPUT_QEMU_ELF,
             |m| proc_input::arena(m).map_err(|e| e.reason()),
             |m, root, us, vspace, ram| proc_input::build(m, root, us, vspace, ram).tcb_obj,
+        );
+    }
+    #[cfg(feature = "product-gpu")]
+    let gpu_present = device_srv_open(
+        platform,
+        proc_gpu::open().map_err(|e| match e {
+            proc_gpu::GpuOpenError::NoDevice => None,
+            other => Some(other.reason()),
+        }),
+        "gpu",
+    );
+    #[cfg(feature = "product-gpu")]
+    if gpu_present {
+        run_device_srv(
+            platform,
+            rig.root,
+            "gpu",
+            SLOT_GPU,
+            GPU_BOOT_TURNS,
+            proc_gpu::DEV_PA_BASE,
+            proc_gpu::RAM_ARENA_BYTES,
+            GPU_QEMU_ELF,
+            |m| proc_gpu::arena(m).map_err(|e| e.reason()),
+            |m, root, us, vspace, ram| proc_gpu::build(m, root, us, vspace, ram).tcb_obj,
         );
     }
     // **`KT-422c`** — phần **duy nhất** còn ở kernel cho đĩa/FS: **gán BAR** cho `virtio-blk`

@@ -823,4 +823,109 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
             &[],
         ));
     }
+    // **`KT-423j-b`** (`D2-271` cutover #3) — **GPU U-mode**: `gpu_qemu` chạy **driver
+    // `virtio-gpu` 2D hoàn toàn ở U-mode** (controlq: `CREATE_2D` → `ATTACH_BACKING` →
+    // `SET_SCANOUT` → `TRANSFER_TO_HOST_2D`/`RESOURCE_FLUSH`) trên ảnh sản phẩm. Kernel chỉ còn
+    // **gán BAR** (`proc_gpu::open`) + **cấp cap** (`proc_gpu::build`, kể cả `Frame` DMA 2 MiB
+    // dựng bằng `add_boot_frame`) + **chuyển lượt** (`proc_rt`); bằng chứng là dòng
+    // `# gpu: create_2d ok scanout ok fill=… sha=… ok=1` do chính U-mode in, và ảnh PPM do
+    // `gpu.sh` chụp (`screendump`) so bốn vùng màu.
+    //
+    // `gpusrv` **không** phụ thuộc `vifast-idl` ⇒ bộ `rlib` ngắn hơn bộ input một mục; mọi thứ
+    // khác giữ **cùng** bộ cờ (`rt_alloc`/`mmio`/`fake`) và **cùng** mức tối ưu kích thước.
+    if cargo::feature("PRODUCT_GPU") {
+        let rt_alloc = [
+            "--cfg",
+            "rt_alloc",
+            "--check-cfg=cfg(rt_alloc)",
+            "--check-cfg=cfg(test)",
+        ];
+        let virtio_u_cfgs = [
+            "--cfg",
+            "rt_alloc",
+            "--check-cfg=cfg(rt_alloc)",
+            "--check-cfg=cfg(feature, values(\"fake\"))",
+            "--check-cfg=cfg(test)",
+        ];
+        let mmio_cfgs = [
+            "--cfg",
+            "rt_alloc",
+            "--cfg",
+            "feature=\"mmio\"",
+            "--check-cfg=cfg(rt_alloc)",
+            "--check-cfg=cfg(feature, values(\"mmio\"))",
+            "--check-cfg=cfg(test)",
+        ];
+        let small = [
+            "-C",
+            "opt-level=z",
+            "-C",
+            "codegen-units=1",
+            "-C",
+            "panic=abort",
+        ];
+        let rt_alloc_small: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();
+        let virtio_u_small: Vec<&str> = virtio_u_cfgs.iter().chain(small.iter()).copied().collect();
+        let mmio_small: Vec<&str> = mmio_cfgs.iter().chain(small.iter()).copied().collect();
+        let empty_small: Vec<&str> = small.to_vec();
+        let gpu_libs = user::rlibs(
+            dir,
+            TARGET,
+            &[
+                Rlib::new("vifast_user_abi", "../../user/runtime/lib.rs", &[])
+                    .with(&rt_alloc_small),
+                Rlib::new("vifast_abi", "../../lib/vifast-abi/src/lib.rs", &[]).with(&empty_small),
+                Rlib::new("vifast_virtio", "../../lib/vifast-virtio/src/lib.rs", &[])
+                    .with(&empty_small),
+                Rlib::new(
+                    "vifast_virtio_u",
+                    "../../user/virtio-u/src/lib.rs",
+                    &[("vifast_user_abi", 0), ("vifast_virtio", 2)],
+                )
+                .with(&virtio_u_small),
+                Rlib::new(
+                    "vifast_pcidrv",
+                    "../../user/pcidrv/lib.rs",
+                    &[
+                        ("vifast_user_abi", 0),
+                        ("vifast_abi", 1),
+                        ("vifast_virtio", 2),
+                    ],
+                )
+                .with(&mmio_small),
+                Rlib::new(
+                    "vifast_gpusrv",
+                    "../../user/gpusrv/src/lib.rs",
+                    &[
+                        ("vifast_user_abi", 0),
+                        ("vifast_abi", 1),
+                        ("vifast_virtio", 2),
+                        ("vifast_virtio_u", 3),
+                        ("vifast_pcidrv", 4),
+                    ],
+                )
+                .with(&rt_alloc_small),
+                Rlib::new(
+                    "vifast_rt",
+                    "../../user/rt/lib.rs",
+                    &[("vifast_user_abi", 0)],
+                )
+                .with(&rt_alloc_small),
+            ],
+        );
+        let gpu_set = [
+            ("vifast_user_abi", gpu_libs[0].as_path()),
+            ("vifast_abi", gpu_libs[1].as_path()),
+            // `gpu_qemu` gọi thẳng `vifast_virtio::dma::DmaPool` (tô framebuffer trong arena) và
+            // `vifast_virtio::gpu::Rect` (rect toàn framebuffer) — một nguồn với driver.
+            ("vifast_virtio", gpu_libs[2].as_path()),
+            ("vifast_pcidrv", gpu_libs[4].as_path()),
+            ("vifast_gpusrv", gpu_libs[5].as_path()),
+            ("vifast_rt", gpu_libs[6].as_path()),
+        ];
+        let gpu_sets: [&[(&str, &Path)]; 1] = [&gpu_set];
+        let gpu_small: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();
+        let gpu = [Program::new("gpu_qemu.rs", "gpu_qemu.elf", 0).with(&gpu_small)];
+        user::build(&spec(dir, &init_ld, &programs_dir, &gpu_sets, &gpu, &[]));
+    }
 }

@@ -19,8 +19,10 @@
 //! 5) num_queues ≥ 2; queue `event`: size = min(16, max), ghi/đọc lại; desc/avail/used = PA thật
 //! 6) queue `status`: size = min(8, max) — **khác** cỡ queue `event` (topology QEMU thật)
 //! 7) DRIVER_OK: đọc lại status
-//! 8) device config: name / devids / EV_BITS(EV_KEY, EV_REL, EV_ABS) — `select`/`subsel` ghi rồi
-//!    **đọc lại header**: thiết bị trả view khác ⇒ fail-closed (`config_select`)
+//! 8) device config: name / devids (bắt buộc) + `EV_BITS` từng event class (**tuỳ chọn**:
+//!    `virtio-keyboard` thật không có `EV_REL`/`EV_ABS`). `select`/`subsel` ghi rồi **đọc lại
+//!    header**: view vắng = `(0,0,0)` ⇒ bỏ qua class đó; mismatch khác `(0,0,0)` ⇒ fail-closed
+//!    (`config_select`)
 //! 9) arm **8** đệm 8 B trên queue `event` rồi notify **một** lần (QEMU huỷ cả lô nếu thiếu đệm)
 //! ```
 //!
@@ -476,6 +478,39 @@ impl InputSrv {
         Ok(header)
     }
 
+    /// Như [`Self::select_config`] nhưng view **có thể vắng** — dùng cho `EV_BITS`.
+    ///
+    /// # Vì sao phải có hàm này (đo trên QEMU thật, `KT-423j`)
+    ///
+    /// `virtio-keyboard` của QEMU **không** có view `EV_BITS(EV_REL)`/`EV_BITS(EV_ABS)` (chỉ
+    /// `EV_KEY`, `EV_REP`, `EV_LED`). Với view vắng, spec bắt thiết bị trả header `(0, 0, 0)`;
+    /// bản trước coi mọi mismatch là lỗi nên `init` chết ở `config_select` **trước** khi arm
+    /// đệm — ảnh thật in `# input: no device … raw=0` dù bàn phím hoàn toàn bình thường.
+    ///
+    /// Phân biệt **hai** trường hợp (không nới fail-closed):
+    /// * `(0, 0, 0)` ⇒ view vắng ⇒ `Ok(None)` (event class đó không được hỗ trợ);
+    /// * mismatch **khác** `(0, 0, 0)` (thiết bị trả view khác cái đã ghi) ⇒
+    ///   [`SrvError::Stage("config_select")`] — vẫn đỏ.
+    fn select_config_optional<B: MmioBus>(
+        bus: &mut B,
+        device_cfg: u64,
+        select: u8,
+        subsel: u8,
+    ) -> Result<Option<InputConfigHeader>, SrvError> {
+        bus.write8(device_cfg + CFG_SELECT_OFF as u64, select);
+        bus.write8(device_cfg + CFG_SUBSEL_OFF as u64, subsel);
+        let mut raw = [0u8; CFG_HEADER_BYTES];
+        bus.read_bytes(device_cfg, &mut raw);
+        let header = InputConfigHeader::parse(&raw).ok_or(SrvError::Stage("config"))?;
+        if header.select == select && header.subsel == subsel {
+            return Ok(Some(header));
+        }
+        if header.select == 0 && header.subsel == 0 && header.size == 0 {
+            return Ok(None);
+        }
+        Err(SrvError::Stage("config_select"))
+    }
+
     /// Đọc `n` byte union (offset 8) của view đang chọn vào `out`; trả số byte đã đọc.
     fn read_config_payload<B: MmioBus>(
         bus: &B,
@@ -645,15 +680,32 @@ impl InputSrv {
         let mut ids_raw = [0u8; 8];
         let ids_len = Self::read_config_payload(bus, device_cfg, &ids_header, &mut ids_raw);
         let devids = decode_devids(&ids_raw[..ids_len]).ok_or(SrvError::Stage("devids"))?;
-        let key_header = Self::select_config(bus, device_cfg, CFG_EV_BITS, EV_KEY as u8)?;
+        // `EV_BITS` là **tuỳ chọn theo event class**: bàn phím thật của QEMU chỉ có `EV_KEY`
+        // (+ `EV_REP`/`EV_LED`), không có `EV_REL`/`EV_ABS` — view vắng trả header `(0,0,0)`.
         let mut ev_key_bits = [0u8; EV_BITS_BYTES];
-        let ev_key_len = Self::read_config_payload(bus, device_cfg, &key_header, &mut ev_key_bits);
-        let rel_header = Self::select_config(bus, device_cfg, CFG_EV_BITS, EV_REL as u8)?;
         let mut ev_rel_bits = [0u8; EV_BITS_BYTES];
-        let ev_rel_len = Self::read_config_payload(bus, device_cfg, &rel_header, &mut ev_rel_bits);
-        let abs_header = Self::select_config(bus, device_cfg, CFG_EV_BITS, EV_ABS as u8)?;
         let mut ev_abs_bits = [0u8; EV_BITS_BYTES];
-        let ev_abs_len = Self::read_config_payload(bus, device_cfg, &abs_header, &mut ev_abs_bits);
+        let ev_key_len =
+            match Self::select_config_optional(bus, device_cfg, CFG_EV_BITS, EV_KEY as u8)? {
+                Some(header) => {
+                    Self::read_config_payload(bus, device_cfg, &header, &mut ev_key_bits)
+                }
+                None => 0,
+            };
+        let ev_rel_len =
+            match Self::select_config_optional(bus, device_cfg, CFG_EV_BITS, EV_REL as u8)? {
+                Some(header) => {
+                    Self::read_config_payload(bus, device_cfg, &header, &mut ev_rel_bits)
+                }
+                None => 0,
+            };
+        let ev_abs_len =
+            match Self::select_config_optional(bus, device_cfg, CFG_EV_BITS, EV_ABS as u8)? {
+                Some(header) => {
+                    Self::read_config_payload(bus, device_cfg, &header, &mut ev_abs_bits)
+                }
+                None => 0,
+            };
         let config_generation = bus.read8(common + C_CONFIG_GENERATION);
         // ---- 9) lưu trạng thái (khối riêng: không giữ `&mut` qua lời gọi `arm_event`)
         self.common = common;

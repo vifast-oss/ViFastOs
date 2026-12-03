@@ -89,6 +89,11 @@ product-rng = ["product-shell", "vifast-plat-riscv64/net"]
 # chạy hoàn toàn ở U-mode, hai virtqueue `event`/`status`). Cùng lý do `product-rng`: ảnh riêng
 # (6/6 khe `Untyped`, cửa sổ MMIO 1 leaf) — **không** ghép với `product-all`.
 product-input = ["product-shell", "vifast-plat-riscv64/net"]
+# **`KT-423j-b`** — ảnh **sản phẩm** có **GPU U-mode** (`gpu_qemu`: driver `virtio-gpu` 2D chạy
+# hoàn toàn ở U-mode — `CREATE_2D`/`ATTACH_BACKING`/`SET_SCANOUT`/`TRANSFER_TO_HOST_2D`). Cùng lý
+# do `product-rng`/`product-input`: ảnh riêng (6/6 khe `Untyped`, cửa sổ MMIO 1 leaf), **không**
+# ghép với `product-all`. `net` chỉ bật `pci.rs` (ECAM + gán BAR) — driver net đã xoá (`KT-421c`).
+product-gpu = ["product-shell", "vifast-plat-riscv64/net"]
 # **KT-415** (D2-259 mục 6) — ảnh **bench**: pha đo tranh khoá Big Kernel Lock trên N hart
 # (`src/bench_bkl.rs`) in `# bench: kind=bkl …`. Chỉ `v2/tools/bench-bkl.sh` bật; ảnh sản phẩm
 # không feature giữ nguyên từng byte (D2-08/D2-109).
