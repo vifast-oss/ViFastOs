@@ -111,6 +111,9 @@ pub mod umode;
 #[cfg(feature = "core")]
 pub mod userload;
 pub mod virtio_blk;
+// **`KT-423i`** — cầu nối TẠM THỜI `pci_wire::PciReport` → kiểu driver còn ở `vifast-virtio`;
+// xoá cùng 8 mục driver ở `KT-423f` (xem doc đầu tệp).
+mod driver_report;
 pub mod virtio_gpu;
 /// **KT-340b** — `VSpace` **động** cho tác vụ ring 3 (kernel/MMIO chia sẻ, cây user riêng).
 pub mod vspace;

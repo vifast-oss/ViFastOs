@@ -66,10 +66,10 @@ vifast-plat-common = { path = "../vifast-plat-common" }
 # **KT-336a** (D2-232): khoá MCS dùng chung `vifast_sync::McsLock`; IRQ guard nằm ở lớp platform
 # (`irq_lock.rs`) để `vifast-sync` **không** cần `cfg(target_arch)` (R2).
 vifast-sync = { path = "../../lib/vifast-sync" }
-# **KT-274** (K5' bước 5): PCI (BAR/capability/BAR-probe) + virtio-net (feature, `virtio_net_config`,
-# `virtio_net_hdr`, split queue) là logic **thuần** đã có host test ở `v2/lib/vifast-virtio`; codec
-# mạng (Ethernet/ARP) ở `v2/lib/vifast-net`. Crate arch chỉ còn phần chạm thanh ghi — **không**
-# viết lại codec (D2-110A/B). Cả hai crate nội bộ, `no_std`, không dependency ngoài (D2-21).
+# **KT-288/KT-337**: driver virtio-blk/gpu (split queue, request header) là logic **thuần** đã có
+# host test ở `v2/lib/vifast-virtio`; **wire PCI** (BAR/capability/BAR-probe) từ **`KT-423i`** ở
+# `vifast-plat-common::pci_wire`. Crate arch chỉ còn phần chạm thanh ghi — **không** viết lại codec
+# (D2-110A/B). Cả hai crate nội bộ, `no_std`, không dependency ngoài (D2-21).
 vifast-virtio = { path = "../../lib/vifast-virtio" }
 
 [lints.rust]

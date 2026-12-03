@@ -101,6 +101,9 @@ pub mod vector;
 /// **KT-273**: driver **virtio-blk** (virtio-pci modern) — virtqueue trong một trang DMA, request
 /// `IN`/`OUT`/`FLUSH`, poll `used` có trần `CNTPCT_EL0`.
 pub mod virtio_blk;
+// **`KT-423i`** — cầu nối TẠM THỜI `pci_wire::PciReport` → kiểu driver còn ở `vifast-virtio`;
+// xoá cùng 8 mục driver ở `KT-423f` (xem doc đầu tệp).
+mod driver_report;
 /// **KT-279** (K4' bước 3, D1 phần 4 trên aarch64): driver **virtio-gpu 2D** (virtio-pci
 /// modern) — một queue `controlq`, `RESOURCE_CREATE_2D`/`ATTACH_BACKING`/`SET_SCANOUT`/
 /// `TRANSFER_TO_HOST_2D`/`RESOURCE_FLUSH`, framebuffer **300 trang ngoài ảnh** (không vào

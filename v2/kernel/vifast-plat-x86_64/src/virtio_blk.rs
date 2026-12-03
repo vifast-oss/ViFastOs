@@ -188,7 +188,7 @@ static BLK: vifast_virtio::blkdev::Blk = vifast_virtio::blkdev::Blk::new();
 
 /// Khởi tạo driver từ kết quả PCI (BAR đã do firmware gán).
 pub fn init(pci: &PciReport) -> Result<BlkReport, &'static str> {
-    let transport = blkdev::Transport::from_report(pci);
+    let transport = blkdev::Transport::from_report(&crate::driver_report::report(pci));
     BLK.init(&mut Mmio, &transport, &mut Dma)
 }
 

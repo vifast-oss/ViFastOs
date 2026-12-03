@@ -169,6 +169,11 @@ pub mod user_tls;
 /// (không nhân đôi đường ECAM/BAR). Chỉ ảnh test `ktest-con` (`feature = "vcon"`).
 #[cfg(feature = "vcon")]
 pub mod virtio_console;
+// **`KT-423i`** — cầu nối TẠM THỜI `pci_wire::PciReport` → kiểu driver còn ở `vifast-virtio`;
+// xoá cùng 8 mục driver ở `KT-423f` (xem doc đầu tệp). Chỉ `virtio_gpu`/`virtio_input` cần
+// (console chỉ đọc **trường** của báo cáo, không truyền cả struct cho driver).
+#[cfg(any(feature = "gpu", feature = "input"))]
+mod driver_report;
 /// **KT-263** driver virtio-gpu 2D (`0x1050`/`0x1010`) — một virtqueue `controlq`, chuỗi lệnh
 /// `GET_DISPLAY_INFO` → `RESOURCE_CREATE_2D` → `RESOURCE_ATTACH_BACKING` → `SET_SCANOUT` →
 /// `TRANSFER_TO_HOST_2D` → `RESOURCE_FLUSH`, framebuffer 640×480 ở dải PA riêng; dùng lại `pci.rs`

@@ -3,7 +3,8 @@
 //!
 //! Kernel map ring vào VSpace này tại `VA_RING` (0x4300_0000); chương trình **không** nhận cap
 //! Frame, không map gì — nó chỉ đọc byte đã có. Mỗi slot 24 byte do kernel (handler UART) ghi;
-//! codec `vifast_virtio::conchan` là **cùng một** hàm hai bên dùng (không có layout thứ hai).
+//! codec `vifast_plat_common::conchan` là **cùng một** tệp nguồn hai bên dùng (nạp bằng
+//! `#[path]` vì chương trình U-mode không link cả `vifast-plat-common`; không có layout thứ hai).
 //!
 //! Bằng chứng: in `# con: u bytes=… sum=… first=… last=… seq=… slots=… slot_bytes=… check=…` —
 //! kernel so **nguyên chuỗi** với giá trị nó tính từ payload đã bơm (D2-102: in từ biến đo,
@@ -17,14 +18,18 @@
 
 extern crate vifast_ring;
 extern crate vifast_user_abi;
-extern crate vifast_virtio;
+
+/// Cùng **một tệp nguồn** codec với kernel (`vifast-plat-common/src/conchan.rs`). Chương trình
+/// U-mode **không** link `vifast-plat-common` (crate đó kéo `vifast-core`/alloc/objmem) nên nạp
+/// module bằng `#[path]`: không chép code, không có codec thứ hai.
+#[path = "../../vifast-plat-common/src/conchan.rs"]
+mod conchan;
 
 use vifast_ring::{Mem, Ring, ERR_EMPTY};
 use vifast_user_abi::{
     atomic_load_acquire, atomic_load_relaxed, atomic_store_release, atomic_store_relaxed, exit,
     put,
 };
-use vifast_virtio::conchan;
 
 /// VA ring trong VSpace của chương trình (kernel map — hằng phải khớp
 /// `vifast_plat_riscv64::uart_console::VA_CON_RING`).

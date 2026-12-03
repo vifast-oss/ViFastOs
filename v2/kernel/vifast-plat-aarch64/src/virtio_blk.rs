@@ -259,7 +259,7 @@ pub fn init(pci: &PciReport, dma_pa: u64) -> Result<BlkReport, &'static str> {
     if dma_pa & 0xfff != 0 {
         return Err("dma_align");
     }
-    let transport = blkdev::Transport::from_report(pci);
+    let transport = blkdev::Transport::from_report(&crate::driver_report::report(pci));
     let mut dma = Dma { base: dma_pa };
     let report = BLK.init(&mut Mmio, &transport, &mut dma)?;
     DMA_PA.store(dma_pa, Ordering::Relaxed);

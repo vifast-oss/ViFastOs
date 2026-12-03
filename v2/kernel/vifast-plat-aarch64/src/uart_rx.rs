@@ -32,8 +32,8 @@
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
+use vifast_plat_common::conchan::{CHANNEL_SLOTS, CHUNK_BYTES, SLOT_BYTES};
 use vifast_ring::{Mem, Ring};
-use vifast_virtio::conchan::{CHANNEL_SLOTS, CHUNK_BYTES, SLOT_BYTES};
 
 use crate::pl011;
 
@@ -137,7 +137,7 @@ fn push(bytes: &[u8]) -> (usize, usize) {
     let mut index = 0usize;
     while index < bytes.len() {
         let end = (index + CHUNK_BYTES).min(bytes.len());
-        let (words, count) = vifast_virtio::conchan::pack(&bytes[index..end]);
+        let (words, count) = vifast_plat_common::conchan::pack(&bytes[index..end]);
         match ring.send(&words) {
             Ok(()) => {
                 sent += 1;

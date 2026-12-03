@@ -288,7 +288,12 @@ pub fn init(pci: &PciReport, dma_pa: u64) -> Result<InputReport, &'static str> {
         return Err("dma_align");
     }
     let mut dma = Dma { base: dma_pa };
-    let report = INPUT.init(&mut Mmio, &mut dma, pci, true)?;
+    let report = INPUT.init(
+        &mut Mmio,
+        &mut dma,
+        &crate::driver_report::report(pci),
+        true,
+    )?;
     DMA_PA.store(dma_pa, Ordering::Relaxed);
     Ok(report)
 }

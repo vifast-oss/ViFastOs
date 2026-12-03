@@ -180,7 +180,13 @@ static GPU: Gpu = Gpu::new();
 
 /// Khởi tạo driver từ kết quả PCI. Lỗi trả **tên chặng** để TAP in ra lý do đo được.
 pub fn init(pci: &PciReport) -> Result<GpuReport, &'static str> {
-    GPU.init(&mut Mmio, &mut Dma, &mut Tick, pci, FB_PHYS_BASE)
+    GPU.init(
+        &mut Mmio,
+        &mut Dma,
+        &mut Tick,
+        &crate::virtio_report::report(pci),
+        FB_PHYS_BASE,
+    )
 }
 
 /// Ảnh chụp bộ đếm (superset dùng chung; riscv64 không có bộ đếm cache framebuffer).

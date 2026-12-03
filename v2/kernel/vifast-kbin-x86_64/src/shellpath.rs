@@ -342,8 +342,8 @@ fn make_ring(console: &mut Console, arena: &mut BootArena, script: &[u8]) -> u64
     let ring = vifast_ring::Ring::new(PhysMem { base: pa });
     if ring
         .init(
-            vifast_virtio::conchan::CHANNEL_SLOTS,
-            vifast_virtio::conchan::SLOT_BYTES,
+            vifast_plat_common::conchan::CHANNEL_SLOTS,
+            vifast_plat_common::conchan::SLOT_BYTES,
         )
         .is_err()
     {
@@ -352,14 +352,14 @@ fn make_ring(console: &mut Console, arena: &mut BootArena, script: &[u8]) -> u64
     }
     let mut start = 0usize;
     while start < script.len() {
-        let mut slot = [0u8; vifast_virtio::conchan::CHUNK_BYTES];
+        let mut slot = [0u8; vifast_plat_common::conchan::CHUNK_BYTES];
         let mut used = 0usize;
         while start < script.len() && used < slot.len() {
             slot[used] = script[start];
             used += 1;
             start += 1;
         }
-        let (words, _) = vifast_virtio::conchan::pack(&slot[..used]);
+        let (words, _) = vifast_plat_common::conchan::pack(&slot[..used]);
         if ring.send(&words).is_err() {
             let _ = writeln!(console, "PANIC: shellpath: ring send lỗi");
             asm::halt(3)

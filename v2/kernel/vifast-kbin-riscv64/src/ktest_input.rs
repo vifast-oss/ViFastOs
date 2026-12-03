@@ -32,13 +32,13 @@ use core::fmt::Write;
 use vifast_plat_common::{Platform, PlatformWriter};
 use vifast_plat_riscv64::mmu;
 use vifast_plat_riscv64::pci;
+use vifast_plat_riscv64::pci::{COMMAND_BUS_MASTER, COMMAND_MEMORY};
 use vifast_plat_riscv64::timer::TIMEBASE_HZ;
 use vifast_plat_riscv64::virtio_input;
 use vifast_plat_riscv64::{read_trap_vector, trap_vector, Riscv64Virt};
 use vifast_virtio::input::{
     is_shift, key_to_ascii, KeyState, EVENT_BUFS, EV_KEY, KEY_A, KEY_F1, Q_EVENT,
 };
-use vifast_virtio::pci::{COMMAND_BUS_MASTER, COMMAND_MEMORY};
 
 static PLATFORM: Riscv64Virt = Riscv64Virt;
 
@@ -112,7 +112,7 @@ pub fn run() -> ! {
     let mut fails = 0usize;
 
     // ------------------------------------------------ 1) PCI: tìm + gán BAR + capability
-    let pci_report = match pci::init_for(vifast_virtio::pci::VirtioKind::Input) {
+    let pci_report = match pci::init_for(pci::VirtioKind::Input) {
         Ok(report) => {
             let ecam_ok = identity(report.ecam_addr);
             let bar_ok = identity(report.bar_assigned);

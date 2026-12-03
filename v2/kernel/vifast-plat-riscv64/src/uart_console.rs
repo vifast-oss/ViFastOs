@@ -9,7 +9,7 @@
 //!    đọc `RBR` tới khi `LSR.DataReady = 0`, gom theo **slot 24 byte** rồi `Ring::send` vào ring
 //!    của KT-69 (header/magic/slot do `vifast_ring` quyết — không có layout thứ hai).
 //! 3. **U-mode** mở cùng Frame ở `VA_CON_RING` (kernel map) và `Ring::recv` từng slot, bóc byte
-//!    bằng codec [`vifast_virtio::conchan`] dùng chung với kernel ⇒ shell đọc **byte thật** từ
+//!    bằng codec [`vifast_plat_common::conchan`] dùng chung với kernel ⇒ shell đọc **byte thật** từ
 //!    ring, không phải message dòng do kernel cắm sẵn.
 //!
 //! # Nguồn byte của ca kiểm = loopback 16550 (MCR bit 4)
@@ -34,9 +34,9 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 use vifast_core::vm::{MapFlags, ObjKind};
 use vifast_core::CapId;
+use vifast_plat_common::conchan::{CHANNEL_SLOTS, CHUNK_BYTES, SLOT_BYTES};
 use vifast_plat_common::Platform;
 use vifast_ring::{Mem, Ring};
-use vifast_virtio::conchan::{CHANNEL_SLOTS, CHUNK_BYTES, SLOT_BYTES};
 
 use crate::mmu;
 use crate::obj as aobj;
@@ -312,7 +312,7 @@ fn push(bytes: &[u8]) -> (usize, usize) {
     let mut index = 0usize;
     while index < bytes.len() {
         let end = (index + CHUNK_BYTES).min(bytes.len());
-        let (words, count) = vifast_virtio::conchan::pack(&bytes[index..end]);
+        let (words, count) = vifast_plat_common::conchan::pack(&bytes[index..end]);
         match ring.send(&words) {
             Ok(()) => {
                 sent += 1;
@@ -451,7 +451,7 @@ pub fn inject_loopback(bytes: &[u8]) -> (bool, u64, u64) {
         return (false, 0, 0);
     }
     let head_before = Ring::new(PhysMem { base: s.phys }).stats().head;
-    let want = vifast_virtio::conchan::chunks_for(bytes.len()) as u64;
+    let want = vifast_plat_common::conchan::chunks_for(bytes.len()) as u64;
     let (rx_on, _) = rx_begin();
     let loop_on = loopback_on();
     let written = inject_thr(bytes) as u64;
@@ -499,7 +499,7 @@ pub fn consume(out: &mut [u8]) -> usize {
     let mut slot = [0u8; CHUNK_BYTES];
     let mut copied = 0usize;
     while ring.recv(&mut words).is_ok() {
-        let count = vifast_virtio::conchan::unpack(&words, &mut slot);
+        let count = vifast_plat_common::conchan::unpack(&words, &mut slot);
         if count == 0 {
             break;
         }

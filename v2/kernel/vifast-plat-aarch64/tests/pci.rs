@@ -31,7 +31,7 @@ use vifast_plat_aarch64::pci::{
 };
 use vifast_plat_aarch64::resources::{self, PCI_ECAM, PCI_MMIO32, PCI_PIO};
 use vifast_plat_aarch64::split_mmu::PHYSMAP_BASE;
-use vifast_virtio::pci::{first_conflict, BarKind, VirtioKind, CONFLICT_RESERVED};
+use vifast_plat_common::pci_wire::{first_conflict, BarKind, VirtioKind, CONFLICT_RESERVED};
 
 /// `true` ⇔ hai khoảng `[a, a+alen)` và `[b, b+blen)` chồng nhau (khoảng rỗng ⇒ không).
 fn overlaps(a: u64, alen: u64, b: u64, blen: u64) -> bool {

@@ -36,10 +36,10 @@ use vifast_plat_aarch64::asm;
 use vifast_plat_aarch64::format::{MemAttr, Perms};
 use vifast_plat_aarch64::mmu::{MapError, TableMemory};
 use vifast_plat_aarch64::pci::{self, bar_kind_name, PciError, VirtioKind};
+use vifast_plat_aarch64::pci::{COMMAND_BUS_MASTER, COMMAND_MEMORY};
 use vifast_plat_aarch64::virtio_input::{self, InputReport};
 use vifast_plat_aarch64::vspace::VSpace;
 use vifast_virtio::input::{key_to_ascii, KeyState, EVENT_BUFS, KEY_A};
-use vifast_virtio::pci::{COMMAND_BUS_MASTER, COMMAND_MEMORY};
 
 use crate::mapwin::map_window_into;
 use crate::{tap, Console};

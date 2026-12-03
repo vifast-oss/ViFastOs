@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **Adapter PCIe ECAM trên QEMU `virt` aarch64** — KT-334 (trước: driver đầy đủ KT-273).
 //!
-//! Quy trình quét/đo BAR/capability đã chuyển về [`vifast_virtio::pcibus`] (crate thuần, test
-//! host). Tệp này giữ phần **thuộc nền tảng aarch64**:
+//! Quy trình quét/đo BAR/capability đã chuyển về [`vifast_plat_common::pci_wire`] (crate thuần,
+//! test host; `KT-423i` dời từ `vifast-virtio` để kernel không phụ thuộc crate driver). Tệp này giữ phần **thuộc nền tảng aarch64**:
 //!
 //! - ECAM ở PA `0x40_1000_0000` — PA này **không canonical** 39-bit (bit 38 = 1) và
 //!   `PHYSMAP_BASE + PA` tràn `u64`, nên driver map một **cửa sổ VA riêng** [`ECAM_VA_BASE`]
@@ -14,17 +14,19 @@
 //!
 //! Báo cáo [`PciReport`] dùng chung 3 arch; TAP của ảnh aarch64 in cùng các trường như trước.
 
-use vifast_virtio::pci::{
-    PciCfg, CFG_DEVICE_ID, CFG_HEADER_TYPE, CFG_STATUS, CFG_VENDOR_ID, STATUS_CAP_LIST,
+use vifast_plat_common::pci_wire::{
+    discover, DriverAssign, PciBus, PciCfg, PciPolicy, ScanRange, CFG_DEVICE_ID, CFG_HEADER_TYPE,
+    CFG_STATUS, CFG_VENDOR_ID, STATUS_CAP_LIST,
 };
-use vifast_virtio::pcibus::{discover, DriverAssign, PciBus, PciPolicy, ScanRange};
 
 use crate::asm;
 use crate::resources::{GIC, GICR, GIC_CPU, PCI_ECAM, PCI_MMIO32, RAM, UART0};
 
 /// Re-export các kiểu mà **ảnh**/test cần (một chiều: ảnh chỉ phụ thuộc crate arch, D2-17).
-pub use vifast_virtio::pci::{BarKind, PciError, VirtioKind};
-pub use vifast_virtio::pcibus::{bar_kind_name, PciFail, PciReport};
+pub use vifast_plat_common::pci_wire::{
+    bar_kind_name, BarKind, PciError, PciFail, PciReport, VirtioKind, COMMAND_BUS_MASTER,
+    COMMAND_MEMORY,
+};
 
 /// Base ECAM của QEMU `virt` aarch64 — **dẫn xuất** từ bảng tài nguyên (một nguồn, KT-81).
 pub const ECAM_BASE: u64 = PCI_ECAM.base;
