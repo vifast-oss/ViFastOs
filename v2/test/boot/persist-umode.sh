@@ -106,6 +106,23 @@ find_qemu() {
     [ -f "${SBI:-/nonexistent}" ] || die "không thấy OpenSBI fw_dynamic (đặt OPENSBI=...)"
 }
 
+# **`KT-422c`** — ảnh phải là `product-all` (có `fs_qemu` U-mode + `# shell:`), không phải ảnh
+# `ktest` mà các làn khác vừa build vào cùng target. Runner **tự build** đúng bộ feature (trừ khi
+# `KT422C_PERSIST_IMAGE` chỉ định ảnh ngoài), rồi mới boot — trước đây `gate --fast` dùng ảnh
+# `ktest` còn sót trong `kernel/target` nên boot A không tới `shell>` (đo được ở T2 03/12).
+build_image() {
+    if [ -n "${KT422C_PERSIST_IMAGE:-}" ]; then
+        [ -f "$IMAGE" ] || die "không thấy ảnh KT422C_PERSIST_IMAGE=$IMAGE"
+        return 0
+    fi
+    command -v cargo >/dev/null 2>&1 || die "không có cargo (cần build ảnh product-all)"
+    ( cd "$V2_ROOT/kernel" && \
+        CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}" \
+        cargo build --release -p vifast-kbin-riscv64 --target "$TARGET" --features product-all \
+    ) >"$LOGDIR/kt422c-image-build.log" 2>&1 || die "build ảnh product-all FAIL (xem $LOGDIR/kt422c-image-build.log)"
+    [ -f "$IMAGE" ] || die "không thấy ảnh $IMAGE sau build"
+}
+
 # Host `vifast-fsutil` — cùng crate `vifast-fs` với dịch vụ U-mode.
 build_fsutil() {
     command -v cargo >/dev/null 2>&1 || die "không có cargo (cần build vifast-fsutil)"
@@ -294,8 +311,9 @@ verify_tap() {
 # --- đường chính -----------------------------------------------------------------------------
 run_main() {
     [ -f "$IMAGE" ] || die "không thấy ảnh $IMAGE (build: cargo build -p vifast-kbin-riscv64 --release --features product-all)"
-    find_qemu
     mkdir -p "$LOGDIR" || die "không tạo được $LOGDIR"
+    build_image
+    find_qemu
     build_fsutil
     DISK="$LOGDIR/disk.persist.img"
     rm -f "$DISK"
@@ -702,10 +720,10 @@ run_crash() {
     # `KT422C_PERSIST_LOGDIR` thì để log cạnh các log chi tiết; `KT422C_CRASH_LOG` thắng tất cả.
     CRASH_LOG="${KT422C_CRASH_LOG:-${KT422C_PERSIST_LOGDIR:-/tmp/persist-port}/crash.log}"
     mkdir -p "$(dirname "$CRASH_LOG")" || die "không tạo được thư mục $CRASH_LOG"
-    [ -f "$IMAGE" ] || die "không thấy ảnh $IMAGE (build: cargo build -p vifast-kbin-riscv64 --release --features product-all)"
+    mkdir -p "$LOGDIR" || die "không tạo được $LOGDIR"
+    build_image
     find_qemu
     command -v python3 >/dev/null 2>&1 || die "ca --crash cần python3 (poller journal)"
-    mkdir -p "$LOGDIR" || die "không tạo được $LOGDIR"
     build_fsutil
     CRASH_DIR="$LOGDIR/crash"
     mkdir -p "$CRASH_DIR" || die "không tạo được $CRASH_DIR"
