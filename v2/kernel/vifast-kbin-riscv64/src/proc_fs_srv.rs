@@ -43,7 +43,7 @@
 
 use vifast_core::{Machine, ObjId, ObjType, SlotRef};
 use vifast_plat_riscv64::pci::{self, BAR_ASSIGN_BASE};
-use vifast_virtio::pci::{PciError, VirtioKind};
+use vifast_plat_riscv64::pci::{PciError, VirtioKind};
 
 use crate::proc_abi::{EP_REPLY, SLOT_CSPACE, TCB_SLOT_SELF};
 

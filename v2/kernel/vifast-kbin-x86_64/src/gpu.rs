@@ -27,6 +27,7 @@
 
 use core::fmt::Write;
 
+use vifast_plat_x86_64::pci::VirtioKind;
 use vifast_plat_x86_64::pci::{self, PciError};
 use vifast_plat_x86_64::timebase::PitClock;
 use vifast_plat_x86_64::virtio_gpu;
@@ -36,7 +37,6 @@ use vifast_virtio::gpu::{
 };
 use vifast_virtio::gpu_console::{verify_text, Console as GpuConsole};
 use vifast_virtio::input::KEY_A;
-use vifast_virtio::pci::VirtioKind;
 
 use crate::{check, pit2_latch_read, Console};
 

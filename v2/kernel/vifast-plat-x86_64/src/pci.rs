@@ -31,12 +31,11 @@
 //! tính tay + ca âm (checksum sai, bảng cụt, không RSDP). Phần chạm MMIO/cổng I/O đi qua
 //! [`crate::asm`] (mô-đun duy nhất có `unsafe`), nên tệp này **không** có `unsafe`.
 
-use vifast_virtio::pci::{PciCfg, CFG_DEVICE_ID, CFG_HEADER_TYPE, CFG_VENDOR_ID};
+use vifast_plat_common::pci_wire::{PciCfg, CFG_DEVICE_ID, CFG_HEADER_TYPE, CFG_VENDOR_ID};
 // **KT-288**: tái xuất **công khai** hai kiểu mà ảnh cần để phân biệt "không có thiết bị"
 // (`PciError::NoDevice` — ca âm "không có đĩa") và để chọn loại thiết bị (`VirtioKind::Blk`) —
 // cùng khuôn `vifast-plat-aarch64/src/pci.rs` (KT-273). Không đổi hành vi, chỉ mở đường dùng.
-pub use vifast_virtio::pci::{PciError, VirtioKind};
-pub use vifast_virtio::pcibus::probe_assigned;
+pub use vifast_plat_common::pci_wire::{probe_assigned, PciError, VirtioKind};
 
 use crate::asm;
 use crate::boot;
@@ -800,12 +799,13 @@ pub fn scan() -> ScanReport {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Tìm thiết bị + BAR + capability — dùng transport chung `vifast_virtio::pcibus`
+// Tìm thiết bị + BAR + capability — dùng transport chung `pci_wire` (vifast-plat-common)
 // ---------------------------------------------------------------------------------------------
 
-/// Lỗi khởi tạo + báo cáo dùng chung 3 arch (KT-334): quyết định quét/đo BAR/capability nằm ở
-/// `vifast-virtio`; tệp này chỉ giữ chính sách x86_64 (BAR **firmware đã gán**, không ghi đè).
-pub use vifast_virtio::pcibus::{bar_kind_name, PciFail, PciReport};
+/// Lỗi khởi tạo + báo cáo dùng chung 3 arch (KT-334; `KT-423i` dời sang
+/// `vifast-plat-common::pci_wire`): quyết định quét/đo BAR/capability nằm ở wire; tệp này chỉ giữ
+/// chính sách x86_64 (BAR **firmware đã gán**, không ghi đè).
+pub use vifast_plat_common::pci_wire::{bar_kind_name, PciFail, PciReport};
 
 /// Cỡ BAR lớn nhất chấp nhận khi firmware đã gán (BAR 64-bit có thể tới 2^40; virtio dùng 16 KiB).
 pub const MAX_FW_BAR_BYTES: u64 = 1 << 40;

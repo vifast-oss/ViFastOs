@@ -62,10 +62,20 @@
 //! U-mode/syscall: 3 syscall ABI (DebugPutStr 12, DebugHalt 13, Exit 14), 19 mã lỗi, state
 //! "TCB-like" tối thiểu, kiểm dải user; phần trapframe/asm/`SUM` ở arch. Không CNode/TCB/IPC
 //! (K3b), không procsrv/shell (K3.5) — xem `v2/docs/k3-riscv64.md` §12..§16.
+//!
+//! **`KT-423i`** (`D2-274` R1 PA (a)) mở [`conchan`] + [`pci_wire`]: codec kênh byte console
+//! (24 B/slot trên ring KT-69) và wire PCI ECAM/BAR (config space, mask BAR, capability list,
+//! quét bus/device/function) — **không phải** VirtIO, nên dời khỏi crate driver `vifast-virtio`
+//! để `KT-423f` xoá được crate đó khỏi `Cargo.toml` của 6 crate kernel. Phần chạm phần cứng
+//! (MMIO ECAM/CF8, UART, ring) vẫn nằm ở `vifast-plat-{riscv64,aarch64,x86_64}` / ảnh.
 #![no_std]
 #![forbid(unsafe_code)]
 
 pub mod bootinfo;
+// **`KT-423i`** (`D2-274` R1 PA (a)) — codec kênh byte console 24 B/slot trên ring KT-69. Đây
+// **không phải** VirtIO, nên dời từ `vifast-virtio` về crate an toàn dùng chung; phần chạm phần
+// cứng (UART RX/TX, ring) vẫn ở `vifast-plat-{riscv64,aarch64,x86_64}` / ảnh.
+pub mod conchan;
 pub mod fault;
 // **KT-418** — ngữ cảnh FPU/SIMD **eager theo TCB**: kiểu vùng lưu 272 B + sổ khe theo TCB
 // (thuần an toàn, chạy host). Vùng lưu thật nằm ở crate arch (`.bss`), **ngoài** `TcbCore`.
@@ -79,6 +89,11 @@ pub mod ipi;
 // **KT-411** — khoá MCS bọc lưu/tắt ngắt: **một** bản dùng chung 3 arch (nợ `KT-409b`,
 // trước đây 3 bản 408/395/367 LOC). Phần arch chỉ còn `IrqState` + `impl IrqSave`.
 pub mod irq_lock;
+// **`KT-423i`** (`D2-274` R1 PA (a)) — wire PCI ECAM/BAR tối giản (config space, mask BAR,
+// capability list, quét bus/device/function, `discover`/`probe_assigned`) — chép nguyên logic
+// kernel đang dùng từ `vifast-virtio::{pci,pcibus}` để `KT-423f` xoá được crate driver khỏi
+// kernel. Phần MMIO ECAM/CF8 vẫn ở `vifast-plat-*/src/pci.rs`.
+pub mod pci_wire;
 pub mod resources;
 pub mod smp;
 pub mod untyped_store;

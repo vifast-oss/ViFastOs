@@ -37,16 +37,16 @@
 use core::fmt::Write;
 
 use vifast_core::{Machine, NonReadyTarget, ObjId, ObjType, SlotRef, TcbState};
+use vifast_plat_common::conchan;
 use vifast_plat_common::{Platform, PlatformWriter};
 use vifast_plat_riscv64::pci;
+use vifast_plat_riscv64::pci::{VirtioKind, COMMAND_BUS_MASTER, COMMAND_MEMORY};
 use vifast_plat_riscv64::timer::TIMEBASE_HZ;
 use vifast_plat_riscv64::uart_console;
 use vifast_plat_riscv64::user::{self, LoadedInit};
 use vifast_plat_riscv64::virtio_console;
 use vifast_plat_riscv64::{read_trap_vector, trap_vector, Riscv64Virt};
-use vifast_virtio::conchan;
 use vifast_virtio::console::ConsoleError;
-use vifast_virtio::pci::{VirtioKind, COMMAND_BUS_MASTER, COMMAND_MEMORY};
 
 static PLATFORM: Riscv64Virt = Riscv64Virt;
 

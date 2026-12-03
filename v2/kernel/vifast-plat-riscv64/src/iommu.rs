@@ -55,13 +55,12 @@ use vifast_plat_common::iommu_wire::{
     DESC_F_WRITE, MAP_F_MMIO, MAP_F_READ, MAP_F_WRITE, MAX_REQ_BYTES, VIRTIO_F_ACCESS_PLATFORM,
     VIRTIO_IOMMU_PCI_DEVICE, VIRTIO_PCI_VENDOR,
 };
+use vifast_plat_common::pci_wire::{
+    caps_fit, choose_bar, parse_caps, BarKind, PciCfg, VirtioCaps, CFG_BAR0, CFG_COMMAND,
+    COMMAND_BUS_MASTER, COMMAND_MEMORY,
+};
 use vifast_plat_common::Platform;
 use vifast_virtio::features::{ACK, DRIVER, DRIVER_OK, FEATURES_OK, F_VERSION_1};
-use vifast_virtio::pci::parse_caps;
-use vifast_virtio::pci::{
-    BarKind, PciCfg, VirtioCaps, CFG_BAR0, CFG_COMMAND, COMMAND_BUS_MASTER, COMMAND_MEMORY,
-};
-use vifast_virtio::pcibus::{caps_fit, choose_bar};
 
 use crate::pci::{Ecam, PCI_MMIO_WINDOW_BASE};
 

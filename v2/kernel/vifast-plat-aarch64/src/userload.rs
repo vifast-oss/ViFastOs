@@ -339,20 +339,20 @@ pub fn map_ring_with_script<M: TableMemory>(
 pub fn fill_ring(pa: u64, script: &[u8]) -> Result<(), LoadError> {
     let ring = vifast_ring::Ring::new(PhysMem { base: pa });
     ring.init(
-        vifast_virtio::conchan::CHANNEL_SLOTS,
-        vifast_virtio::conchan::SLOT_BYTES,
+        vifast_plat_common::conchan::CHANNEL_SLOTS,
+        vifast_plat_common::conchan::SLOT_BYTES,
     )
     .map_err(|_| LoadError::Ring)?;
     let mut start = 0usize;
     while start < script.len() {
-        let mut slot = [0u8; vifast_virtio::conchan::CHUNK_BYTES];
+        let mut slot = [0u8; vifast_plat_common::conchan::CHUNK_BYTES];
         let mut used = 0usize;
         while start < script.len() && used < slot.len() {
             slot[used] = script[start];
             used += 1;
             start += 1;
         }
-        let (words, _) = vifast_virtio::conchan::pack(&slot[..used]);
+        let (words, _) = vifast_plat_common::conchan::pack(&slot[..used]);
         ring.send(&words).map_err(|_| LoadError::Ring)?;
     }
     Ok(())

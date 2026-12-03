@@ -316,7 +316,13 @@ pub fn init(pci: &PciReport, dma_pa: u64) -> Result<GpuReport, &'static str> {
         return Err("dma_align");
     }
     let mut dma = Dma { base: dma_pa };
-    GPU.init(&mut Mmio, &mut dma, &mut Tick, pci, FB_PHYS_BASE)
+    GPU.init(
+        &mut Mmio,
+        &mut dma,
+        &mut Tick,
+        &crate::driver_report::report(pci),
+        FB_PHYS_BASE,
+    )
 }
 
 /// `GET_DISPLAY_INFO` — mode **thiết bị báo**.

@@ -2,7 +2,8 @@
 //! **Adapter PCI riscv64** — ECAM + chính sách gán BAR riêng của nền tảng (KT-334).
 //!
 //! Trước KT-334 tệp này chứa **toàn bộ** quy trình quét/đo BAR/capability (và bản sao gần y hệt
-//! nằm ở aarch64). Nay quy trình ấy ở [`vifast_virtio::pcibus`] — crate **thuần**, test host được.
+//! nằm ở aarch64). Nay quy trình ấy ở [`vifast_plat_common::pci_wire`] — crate **thuần**, test
+//! host được (`KT-423i` dời từ `vifast-virtio` để kernel không phụ thuộc crate driver).
 //! Ở đây chỉ còn phần thuộc nền tảng:
 //!
 //! - [`Ecam`] — truy cập config space qua cửa sổ ECAM 2 MiB đã map Device RW (con trỏ thô,
@@ -16,11 +17,16 @@
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use vifast_virtio::pci::{PciCfg, VirtioKind, CFG_VENDOR_ID};
-use vifast_virtio::pcibus::{discover, DriverAssign, PciBus, PciPolicy, ScanRange};
+use vifast_plat_common::pci_wire::{
+    discover, DriverAssign, PciBus, PciCfg, PciPolicy, ScanRange, CFG_VENDOR_ID,
+};
 
-pub use vifast_virtio::pci::BarKind;
-pub use vifast_virtio::pcibus::{bar_kind_name, PciFail, PciReport};
+// **`KT-423i`** — re-export nguyên bộ kiểu/hằng mà **ảnh**/test dùng (một chiều: ảnh chỉ phụ
+// thuộc crate arch, D2-17). Nguồn duy nhất là wire PCI ở `vifast-plat-common`.
+pub use vifast_plat_common::pci_wire::{
+    bar_kind_name, BarKind, PciError, PciFail, PciReport, VirtioKind, COMMAND_BUS_MASTER,
+    COMMAND_MEMORY,
+};
 
 use crate::mmu::{
     PLIC_WINDOW_BYTES, PLIC_WINDOW_HIGH_BASE, PLIC_WINDOW_LOW_BASE, RAM_BYTES, RAM_PHYS_BASE,

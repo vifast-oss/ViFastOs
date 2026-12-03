@@ -183,7 +183,13 @@ static GPU: Gpu = Gpu::new();
 /// Khởi tạo driver từ kết quả PCI. `now` là đồng hồ µs (PIT kênh 2).
 pub fn init(pci: &PciReport, now: &mut dyn FnMut() -> u64) -> Result<GpuReport, &'static str> {
     let mut clock = ClockFn { now };
-    GPU.init(&mut Mmio, &mut Dma, &mut clock, pci, FB_PHYS_BASE)
+    GPU.init(
+        &mut Mmio,
+        &mut Dma,
+        &mut clock,
+        &crate::driver_report::report(pci),
+        FB_PHYS_BASE,
+    )
 }
 
 /// Ảnh chụp bộ đếm.

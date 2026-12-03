@@ -26,12 +26,12 @@
 // định trên hằng là mục đích, không phải sơ suất (cùng khuôn `tests/virtio_net.rs`).
 #![allow(clippy::assertions_on_constants)]
 
+use vifast_plat_x86_64::pci::VirtioKind;
 use vifast_plat_x86_64::virtio_blk::{
     ascii16, bar_disjoint, has_magic, hex16, sector0_evidence, DATA_OFF, DMA_PAGE_BYTES,
     POLL_TIMEOUT_US, QUEUE_SIZE, REQ_OFF, SECTOR0_MAGIC, SECTOR_BYTES, STATUS_OFF,
 };
 use vifast_virtio::blk::{build_request, T_FLUSH, T_IN, T_OUT};
-use vifast_virtio::pci::VirtioKind;
 use vifast_virtio::queue::VqLayout;
 
 /// Chuỗi 17 byte mà `run-x86_64.sh` ghi vào đầu đĩa tạm (hợp đồng runner ↔ ảnh).

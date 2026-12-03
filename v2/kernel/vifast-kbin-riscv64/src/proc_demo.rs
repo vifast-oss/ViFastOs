@@ -598,7 +598,7 @@ pub fn run(
             con_ring.tail,
             con_ring.check as u8,
             shell_ring as u8,
-            vifast_virtio::conchan::channel_bytes()
+            vifast_plat_common::conchan::channel_bytes()
         );
     }
     // --- rig core: cspace dùng chung + 6 endpoint + 5 TCB + 5 SC + SchedControl.

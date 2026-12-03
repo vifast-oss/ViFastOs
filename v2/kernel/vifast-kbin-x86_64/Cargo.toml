@@ -45,7 +45,15 @@ ktest = [
 # (NOLOAD `.corespace`), loader ELF, rig `int 0x80`, ring KT-69. Bật bởi ảnh **sản phẩm**
 # (`--features product-shell`) và bởi `ktest` (TAP 44/45 trên cùng mã). Ảnh sản phẩm mặc định
 # (không feature) giữ nguyên đường tối giản tới marker — D2-08 vẫn tách hai artefact.
-shell = ["vifast-plat-x86_64/core", "dep:vifast-core", "dep:vifast-elf"]
+# **`KT-423i`** — `shellpath`/`comirq` bơm script bằng codec `conchan`, nay nằm ở
+# `vifast-plat-common` (dời khỏi crate driver): crate arch đã phụ thuộc crate này nên chỉ cần
+# `dep:` ở đây để đường shell sản phẩm gọi được; không thêm dependency ngoài (D2-21).
+shell = [
+    "vifast-plat-x86_64/core",
+    "dep:vifast-core",
+    "dep:vifast-elf",
+    "dep:vifast-plat-common",
+]
 # **KT-341** — ảnh **sản phẩm** có shell: bật `shell` cho nhánh `product::boot`.
 product-shell = ["shell"]
 # **KT-406** — đường **kiểm hồi quy** của runner cũ: kernel bơm sẵn `help/echo/ps/exit` vào ring
@@ -226,13 +234,15 @@ vifast-elf = { path = "../../lib/vifast-elf", optional = true }
 # (`SYS_DEBUG_PUT_STR`, `SYS_EXIT`) — không chép tay 12/14 (D2-11). Crate `no_std`, không
 # dependency ngoài; `global_asm!` nhận `const` operand nên stub ring 3 đổi theo spec.
 vifast-abi = { path = "../../lib/vifast-abi" }
-# **KT-274** (D2-208): bước PCI/net dùng thẳng **kiểu** của hai crate thuần đã có host test —
-# `vifast_virtio::pci::VirtioKind` (loại thiết bị cần tìm) + `vifast_virtio::features::DRIVER_OK`
-# (bit `device_status` phải đọc lại) + `vifast_net::addr::Ipv4Addr` (địa chỉ slirp). Không chép
-# lại hằng/kiểu nào của hai crate này vào ảnh.
+# **KT-274** (D2-208): bước PCI/net dùng thẳng **kiểu** của các crate thuần đã có host test —
+# `vifast_plat_x86_64::pci::VirtioKind` (loại thiết bị cần tìm; nguồn là
+# `vifast-plat-common::pci_wire`, `KT-423i`) + `vifast_virtio::features::DRIVER_OK` (bit
+# `device_status` phải đọc lại) + `vifast_net::addr::Ipv4Addr` (địa chỉ slirp). Không chép lại
+# hằng/kiểu nào của các crate này vào ảnh.
 vifast-virtio = { path = "../../lib/vifast-virtio" }
 # **KT-341** — ring KT-69 của shell (`Ring`/`conchan`): kernel bơm script bằng **cùng** codec mà
-# `shell.rs` đọc (một định dạng, hai phía) — không chép layout/không codec thứ hai.
+# `shell.rs` đọc (một định dạng, hai phía) — không chép layout/không codec thứ hai. Từ
+# **`KT-423i`** codec nằm ở `vifast-plat-common::conchan` (dời khỏi crate driver).
 vifast-ring = { path = "../../lib/vifast-ring" }
 
 [lints.rust]

@@ -82,9 +82,10 @@ vifast-elf = { path = "../../lib/vifast-elf" }
 # Crate nội bộ, `forbid(unsafe_code)`, không `alloc` (D2-21). D2-83: core **không** sở hữu
 # Frame/PageTable/VSpace — phần đó vẫn ở `vifast-plat-common::obj` (KT-52).
 vifast-core = { path = "../vifast-core" }
-# KT-72: logic THUẦN của virtio-blk (split ring, PCI cap/BAR, blk config) — `no_std`,
-# `forbid(unsafe_code)`, test host đầy đủ (`v2/lib/vifast-virtio/tests/logic.rs`); crate arch chỉ
-# còn phần chạm thanh ghi.
+# KT-73/255/263: logic THUẦN của driver virtio-console/gpu/input (split ring, request header) —
+# `no_std`, `forbid(unsafe_code)`, test host đầy đủ (`v2/lib/vifast-virtio/tests/`); crate arch
+# chỉ còn phần chạm thanh ghi. **KT-423i**: wire PCI (BAR/capability) đã dời sang
+# `vifast-plat-common::pci_wire`, không còn ở crate driver.
 vifast-virtio = { path = "../../lib/vifast-virtio" }
 # KT-73: ring 1P/1C của KT-69 (header/slot/magic) dùng làm kênh byte UART → U-mode; kernel cài
 # `Mem` bằng physmap (`uart_console::PhysMem`). Crate `no_std`, không unsafe.

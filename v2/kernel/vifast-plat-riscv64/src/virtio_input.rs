@@ -166,7 +166,12 @@ static INPUT: Input = Input::new();
 
 /// Khởi tạo driver từ kết quả PCI. Lỗi trả **tên chặng** để TAP in ra lý do đo được.
 pub fn init(pci: &PciReport) -> Result<InputReport, &'static str> {
-    INPUT.init(&mut Mmio, &mut Dma, pci, false)
+    INPUT.init(
+        &mut Mmio,
+        &mut Dma,
+        &crate::virtio_report::report(pci),
+        false,
+    )
 }
 
 /// Ảnh chụp bộ đếm.

@@ -28,11 +28,11 @@
 
 use core::fmt::Write;
 
+use vifast_plat_x86_64::pci::VirtioKind;
 use vifast_plat_x86_64::pci::{self, PciError};
 use vifast_plat_x86_64::timebase::PitClock;
 use vifast_plat_x86_64::virtio_blk::{self, bar_disjoint, sector0_evidence, SECTOR_BYTES};
 use vifast_virtio::features::DRIVER_OK;
-use vifast_virtio::pci::VirtioKind;
 
 use crate::{check, pit2_latch_read, Console};
 

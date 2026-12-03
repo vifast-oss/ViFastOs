@@ -57,6 +57,9 @@ const WATCH: &[&str] = &[
     "../../user/runtime/lib.rs",
     "../../lib/vifast-abi/src/lib.rs",
     "../../lib/vifast-abi/src/generated.rs",
+    // **`KT-423i`** — codec `conchan` nay ở `vifast-plat-common`, được `con_client_user.rs`
+    // nhúng bằng `#[path]`; sửa codec phải dựng lại artefact U-mode.
+    "../vifast-plat-common/src/conchan.rs",
     "../../lib/vifast-ring/src/lib.rs",
     "../../lib/vifast-idl/src/lib.rs",
     "../../lib/vifast-idl/src/generated.rs",
