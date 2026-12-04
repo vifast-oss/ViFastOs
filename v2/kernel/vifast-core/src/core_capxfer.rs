@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! KT-63 — **chuyển cap qua IPC** (port `resolve_caps`/`prepare_caps`/`deliver_caps` của sim,
 //! tách khỏi `core_ipc.rs` để giữ R1 ≤ 1.500 dòng): chụp ảnh cap nguồn ở `admit`, lập kế hoạch
-//! [`crate::ipc::plan_cap_transfer`] theo receive window của bên nhận, cài cap con **bỏ
-//! `RIGHT_GRANT`** vào window và cập nhật `MessageInfo.caps`/`extra_caps_unwrapped`/`badge`.
+//! [`crate::ipc::plan_cap_transfer`] theo receive window của bên nhận, cài cap con **giữ đúng
+//! quyền cap nguồn** (kể cả `RIGHT_GRANT` — `D2-290`) vào window và cập nhật
+//! `MessageInfo.caps`/`extra_caps_unwrapped`/`badge`.
 //!
 //! Model-only `[TK]`, không phải ABI. Message **không** copy object — chỉ cap tham chiếu.
 
@@ -13,7 +14,6 @@ use crate::ipc::{
 };
 use crate::machine::Machine;
 use crate::observer::CoreObserver;
-use crate::spec::RIGHT_GRANT;
 use crate::store::KernelStore;
 
 impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
@@ -81,7 +81,8 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     /// message **nhận**: `caps` = số cap **cài được**, `extra_caps_unwrapped` = số cap unwrap,
     /// `badge` = OR các badge unwrap (port `deliver_caps` của sim). Cap nguồn chết giữa lúc
     /// xếp hàng và lúc giao ⇒ thất bại **mềm** (không tạo cap mồ côi, không mất message).
-    /// Cap nhận **mất `RIGHT_GRANT`** (thiết kế §4.6 `:319`), giữ badge nguồn.
+    /// Cap nhận **giữ đúng quyền cap nguồn** — kể cả `RIGHT_GRANT` (`D2-290`); giữ badge nguồn.
+    /// Nguồn **thiếu** `RIGHT_GRANT` vẫn **thất bại mềm** ở `plan_cap_transfer` (bất biến không nới).
     fn deliver_caps(
         &mut self,
         msg: &mut Message,
@@ -107,7 +108,9 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 self.cap_transfer_failed += 1;
                 continue;
             }
-            let rights = snap.rights & !RIGHT_GRANT;
+            // **`D2-290`** — cap con giữ **đúng** quyền nguồn: nguồn có `RIGHT_GRANT` thì cap
+            // nhận cũng có (để namesrv U-mode chuyển tiếp được cap dịch vụ trong reply).
+            let rights = snap.rights;
             let cap = self.push_cap(snap.obj, snap.ty, Some(snap.cap), rights, snap.badge);
             self.cnode_set_slot(dst.cnode, dst.slot, Some(cap))?;
             self.caps[cap as usize - 1].set_slot(Some(dst));
@@ -196,7 +199,8 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     ///   (kiểm **tất cả** slot trước khi cài ⇒ không cài nửa chừng);
     /// * cap nguồn **chết** giữa lúc xếp hàng và lúc giao ⇒ **thất bại mềm** cho riêng cap đó
     ///   (`cap_transfer_failed` tăng), message **vẫn** giao — cùng chuẩn KT-63;
-    /// * cap cài sang receiver **bỏ `RIGHT_GRANT`**, **giữ badge** nguồn (thiết kế §4.6).
+    /// * cap cài sang receiver **giữ đúng quyền cap nguồn** — kể cả `RIGHT_GRANT` (`D2-290`),
+    ///   **giữ badge** nguồn; nguồn thiếu `RIGHT_GRANT` ⇒ **thất bại mềm** (không nới).
     fn deliver_extra_caps(&mut self, receiver: ObjId, msg: &mut Message) -> Result<(), KError> {
         let n = msg.n_extra as usize;
         if n == 0 {
@@ -220,7 +224,9 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 self.cap_transfer_failed += 1;
                 continue;
             }
-            let rights = snap.rights & !RIGHT_GRANT;
+            // **`D2-290`** — cap con giữ **đúng** quyền nguồn: nguồn có `RIGHT_GRANT` thì cap
+            // nhận cũng có (để namesrv U-mode chuyển tiếp được cap dịch vụ trong reply).
+            let rights = snap.rights;
             let cap = self.push_cap(snap.obj, snap.ty, Some(snap.cap), rights, snap.badge);
             self.cnode_set_slot(cspace, slot, Some(cap))?;
             self.caps[cap as usize - 1].set_slot(Some(SlotRef::new(cspace, slot)));

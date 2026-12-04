@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! KT-25 — **IPC core 2**: `Call/Reply/ReplyRecv/NBSendRecv/NBSendWait`, **4 cap**
-//! (GRANT/bỏ GRANT/unwrap badge/receive window), **thất bại mềm** (D2-53 Q6), vòng đời
+//! (**giữ** GRANT/thiếu GRANT, unwrap badge, receive window), **thất bại mềm** (D2-53 Q6), vòng đời
 //! `Reply` bị xoá/revoke ⇒ caller **`Cancelled`** (D2-53 Q8), `NBSendRecv`/`NBSendWait`
 //! theo **Q15**, donation không rò `SchedContext` (KT-21).
 //!
@@ -288,11 +288,11 @@ struct CapInfoRow {
 }
 
 // ===========================================================================
-// 1. 4 cap: cài đủ, **bỏ `RIGHT_GRANT`**, badge giữ nguyên (DoD 3).
+// 1. 4 cap: cài đủ, **giữ `RIGHT_GRANT`**, badge giữ nguyên (DoD 3; `D2-290`).
 // ===========================================================================
 
 #[test]
-fn bon_cap_cai_du_bo_grant_giu_badge() {
+fn bon_cap_cai_du_giu_grant_giu_badge() {
     let mut r = Rig::new(2);
     r.recv(1, 0, Some(0)).expect("server Recv + Reply cap");
     let caps = r.src_caps;
@@ -309,12 +309,12 @@ fn bon_cap_cai_du_bo_grant_giu_badge() {
     for (k, c) in w.iter().enumerate() {
         let c = c.unwrap_or_else(|| panic!("window slot {k} phải có cap"));
         assert_eq!(c.ty, ObjType::Endpoint);
-        assert_eq!(
+        assert_ne!(
             c.rights & RIGHT_GRANT,
             0,
-            "cap nhận được **bỏ** RIGHT_GRANT (thiết kế :319)"
+            "cap nhận **giữ** RIGHT_GRANT (D2-290)"
         );
-        assert_eq!(c.rights, RIGHTS_ALL & !RIGHT_GRANT);
+        assert_eq!(c.rights, RIGHTS_ALL);
     }
     let (installed, unwrapped, failed) = r.m.cap_transfer_stats();
     assert_eq!((installed, unwrapped, failed), (4, 0, 0));
@@ -322,7 +322,7 @@ fn bon_cap_cai_du_bo_grant_giu_badge() {
 }
 
 #[test]
-fn cap_da_nhan_khong_chuyen_lai_duoc_vi_mat_grant() {
+fn cap_da_nhan_chuyen_lai_duoc_vi_giu_grant() {
     let mut r = Rig::new(2);
     r.recv(1, 0, None).expect("server Recv");
     r.send(0, 0, msg_caps(70, &[], &r.src_caps))
@@ -330,22 +330,45 @@ fn cap_da_nhan_khong_chuyen_lai_duoc_vi_mat_grant() {
     let nhan =
         r.m.cap_at(r.win[1][0].cnode, r.win[1][0].slot)
             .expect("cap đã nhận");
-    assert_eq!(
+    assert_ne!(
         r.m.cap_info(nhan).expect("info").rights & RIGHT_GRANT,
         0,
-        "cap nhận đã mất RIGHT_GRANT"
+        "cap nhận **giữ** RIGHT_GRANT (D2-290 ⇒ chuyển tiếp được)"
     );
-    // Server chuyển lại **chính cap đã nhận** cho client: thiếu GRANT ⇒ thất bại **mềm**,
-    // message vẫn giao, không có cap nào cài (D2-53 Q6 + "bỏ GRANT đúng").
+    // Server chuyển lại **chính cap đã nhận** cho client: nguồn còn GRANT ⇒ cài được, đúng
+    // ngữ nghĩa `D2-290` (trước đây mất GRANT nên thất bại mềm).
     r.recv(0, 0, None).expect("client Recv");
     r.send(1, 0, msg_caps(71, &[5], &[nhan]))
-        .expect("thất bại mềm ⇒ không lỗi");
+        .expect("có GRANT ⇒ cài được");
     let info = r.m.tcb_ipc_info(r.t[0]).expect("ipc").expect("đã nhận");
+    assert_eq!(info.caps(), 1, "một cap cài được");
+    assert_eq!(r.m.cap_transfer_failed(), 0);
+    assert_eq!(
+        r.m.cap_transfer_installed(),
+        5,
+        "4 cap đầu + 1 cap chuyển tiếp"
+    );
+    assert_eq!(r.m.tcb_ipc_regs(r.t[0]).expect("regs")[0], 5, "MR vẫn giao");
+    let lai = r.win_caps(0)[0].expect("cap chuyển tiếp phải cài vào window[0]");
+    assert_eq!(lai.rights, RIGHTS_ALL, "giữ nguyên quyền cap nguồn");
+    r.kiem("chuyển lại cap giữ GRANT");
+}
+
+#[test]
+fn nguon_thieu_grant_van_that_bai_mem_va_khong_cai_cap() {
+    let mut r = Rig::new(2);
+    r.recv(1, 0, None).expect("server Recv");
+    let nogrant = r.nogrant_s_cap();
+    // Ca **âm**: nguồn **thiếu** `RIGHT_GRANT` ⇒ vẫn thất bại **mềm** (không nới bất biến).
+    r.send(0, 0, msg_caps(72, &[6], &[nogrant]))
+        .expect("Send không lỗi (mềm)");
+    let info = r.m.tcb_ipc_info(r.t[1]).expect("ipc").expect("đã nhận");
     assert_eq!(info.caps(), 0, "không cap nào cài được");
     assert_eq!(r.m.cap_transfer_failed(), 1);
-    assert_eq!(r.m.tcb_ipc_regs(r.t[0]).expect("regs")[0], 5, "MR vẫn giao");
-    assert!(r.win_caps(0).iter().all(|c| c.is_none()));
-    r.kiem("chuyển lại cap mất GRANT");
+    assert_eq!(r.m.cap_transfer_installed(), 0);
+    assert_eq!(r.m.tcb_ipc_regs(r.t[1]).expect("regs")[0], 6, "MR vẫn giao");
+    assert!(r.win_caps(1).iter().all(|c| c.is_none()));
+    r.kiem("nguồn thiếu GRANT");
 }
 
 // ===========================================================================

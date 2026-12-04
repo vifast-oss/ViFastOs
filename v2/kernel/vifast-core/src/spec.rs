@@ -24,7 +24,8 @@ pub use vifast_abi::{
 pub const RIGHT_READ: u8 = 1 << 0;
 /// Quyền ghi — `Retype` cần quyền này trên Untyped nguồn (giống sim KT-10 F3).
 pub const RIGHT_WRITE: u8 = 1 << 1;
-/// Quyền cấp cap (Copy/Mint; IPC K3b).
+/// Quyền cấp cap (Copy/Mint; IPC K3b). Khi chuyển cap qua IPC, cap con **giữ nguyên** tập
+/// quyền của cap nguồn — nguồn có bit này thì cap nhận cũng có (`D2-290`).
 pub const RIGHT_GRANT: u8 = 1 << 2;
 /// Quyền cấp Reply (IPC K3b).
 pub const RIGHT_GRANT_REPLY: u8 = 1 << 3;

@@ -392,7 +392,8 @@ pub struct CapSnapshot {
     pub obj: ObjId,
     /// Loại object.
     pub ty: ObjType,
-    /// Quyền của cap nguồn (quyền **đã lọc** khi cài = `rights & !RIGHT_GRANT`).
+    /// Quyền của cap nguồn — cap con cài sang receiver giữ **đúng** tập này, kể cả
+    /// `RIGHT_GRANT` (`D2-290`).
     pub rights: u8,
     /// Badge nguồn (giữ nguyên khi cài; OR vào message khi unwrap).
     pub badge: Option<u64>,
@@ -481,7 +482,8 @@ impl Default for CapPlan {
 ///    **unwrap**: badge OR vào message, `extra_caps_unwrapped` tăng, **không** chiếm window;
 /// 2. thiếu `RIGHT_GRANT` ⇒ **thất bại mềm** (`skipped += 1`), message vẫn giao;
 /// 3. ô window đích **đã có cap** ⇒ **thất bại mềm**;
-/// 4. còn lại ⇒ cài vào `window[i]` (bên gọi tạo cap con **bỏ** `RIGHT_GRANT`, giữ badge).
+/// 4. còn lại ⇒ cài vào `window[i]` (bên gọi tạo cap con **giữ đúng quyền cap nguồn** —
+///    kể cả `RIGHT_GRANT`, `D2-290`; giữ badge).
 ///
 /// `caps.len() > 4` ⇒ `InvalidArgument` (biên ABI, **không** nới). `window = None` (TCB nhận
 /// **chưa bind**) ⇒ `InvalidArgument` khi có cap **cần cài**; message chỉ mang cap **unwrap**

@@ -204,13 +204,23 @@ const REPLY_NONE: u64 = u64::MAX;
 //
 // Ô cap do rig `proc_nvme::publish` cấp lúc boot (`fs_qemu` và ảnh `run /nvmesrv.elf` cùng thấy):
 // 43 Frame 4 KiB dùng chung (dữ liệu sector), 46/47 Endpoint request/reply `blk.vidl`. Tên `blk`
-// tra qua **`namesrv` thật** (`ns.lookup` trên `NS_EP` ô 28, `KT-425`): reply cap cài cap
-// `Endpoint` vào receive window của fs — `IpcWire` gửi request lên **chính cap đã tra**.
-// Không còn kênh 48 tự chế / `NameTable` trong ảnh. Số ô **không** nới.
+// tra qua **`namesrv` thật** (`ns.lookup` trên `NS_EP` ô 28, `KT-425`); reply cap cài cap
+// `Endpoint` vào receive window của fs rồi `D2-290` cho phép **giữ** `RIGHT_GRANT` ⇒ `fs_qemu`
+// **chuyển ngay** cap đã nhận từ window[0] sang ô riêng [`SLOT_BLK_CAP`] (44) và `IpcWire` gửi
+// request lên **chính cap đã tra** (không đoán ô 46). Chỉ khi namesrv xác nhận tên **không**
+// kèm cap mới fallback cap rig của ảnh (in lý do có tên). Không còn kênh 48 tự chế / `NameTable`
+// trong ảnh. Số ô **không** nới.
 // ---------------------------------------------------------------------------------------------
 
 /// Ô `Frame` 4 KiB dùng chung (`proc_nvme::SHARED_FRAME_SLOT`).
 const SHARED_SLOT: u64 = 43;
+/// Ô **riêng** giữ cap `Endpoint` `blk.vidl` do `ns.lookup` trả (`D2-290`). Vì sao phải chuyển
+/// khỏi window: reply cap của `lookup` luôn vào **window[0]** (`SLOT_WINDOW_NVME0` = 13), mà ô
+/// đó còn là đích buffer cap của `fs.vidl` (`KT-429`) — giữ nguyên thì request `fs.vidl` đầu
+/// tiên bị kernel bỏ cap **mềm** (ô đích bận) và client mất buffer.
+const SLOT_BLK_CAP: u64 = 44;
+/// `CNode.Move` = method 2 của object `CNode` (`spec/abi.toml`).
+const CNODE_MOVE_METHOD: u32 = 2;
 /// VA map Frame 4 KiB dùng chung (ngoài segment/stack/IPC buffer/BAR/DMA).
 const SHARED_VA: u64 = 0x6050_0000;
 /// Cỡ Frame dùng chung (một sector 512 B + dư).
@@ -608,15 +618,55 @@ impl NsWire for IpcNs {
 /// được); `Err(Missing)` ⇔ namesrv sống nhưng `blk` chưa đăng ký (chờ `nvmesrv`); lỗi khác ⇒
 /// fail-closed **có tên** (không mount nửa đường).
 ///
-/// **`KT-425`** — khi namesrv xác nhận tên **mà** reply không kèm cap (mô hình IPC: cap qua IPC
-/// **mất `RIGHT_GRANT`** ⇒ namesrv U-mode không chuyển tiếp được cap dịch vụ —
-/// `docs/k1c-ipc-semantics.md` §10), fs dùng cap **rig** `proc_nvme::publish` đã cấp cho chính nó
-/// ở ô [`ep::BLK_REQ_U64`] (cùng object `Endpoint` với cap `nvmesrv` đăng ký). Đây **không** phải
-/// đoán ô: cap đó là của chính fs, cấp lúc boot; `lookup` chỉ xác nhận dịch vụ đã đăng ký.
+/// **`D2-290`** — cap chuyển qua IPC **giữ đúng quyền cap nguồn** (kể cả `RIGHT_GRANT`), nên
+/// namesrv U-mode **chuyển tiếp được** cap `Endpoint` dịch vụ trong reply `ns.lookup`: kernel
+/// cài cap thật vào window[0] của fs. Hàm **chuyển ngay** cap đó sang ô riêng [`SLOT_BLK_CAP`]
+/// (`CNode.Move`) để chừa window[0] cho buffer cap `fs.vidl` (`KT-429`), rồi dùng **chính cap
+/// đã tra** — không đoán ô.
+///
+/// Chỉ fallback cap **rig** `proc_nvme::publish` (ô [`ep::BLK_REQ_U64`], cùng object `Endpoint`
+/// với cap `nvmesrv` đăng ký) khi `namesrv` xác nhận tên **mà** reply **không** kèm cap
+/// (`lookup_cap` = `Ok(None)`) — in dòng `# fs: ns lookup cap=none fallback=rig`, không im lặng.
 fn lookup_blk() -> Result<u64, NsError> {
-    Ok(NsClient::new(IpcNs)
-        .lookup_cap(BLK_NAME)?
-        .unwrap_or(u64::from(ep::BLK_REQ_U64)))
+    match NsClient::new(IpcNs).lookup_cap(BLK_NAME)? {
+        Some(cptr) => {
+            if let Some(slot) = move_blk_cap(cptr) {
+                ev_line!("fs", "ns lookup name=blk ep={} cap=ok", slot);
+                return Ok(slot);
+            }
+            // `CNode.Move` bị từ chối (ô đích bận — bố cục rig không xảy ra): vẫn dùng **đúng
+            // cap vừa nhận** ở window[0], không đoán ô; in lý do có tên.
+            ev_line!(
+                "fs",
+                "ns lookup name=blk ep={} cap=ok move=0 (dung cap window)",
+                cptr
+            );
+            Ok(cptr)
+        }
+        None => {
+            ev_line!("fs", "ns lookup cap=none fallback=rig");
+            Ok(u64::from(ep::BLK_REQ_U64))
+        }
+    }
+}
+
+/// `CNode.Move(src, dst)` trên cspace của fs — chuyển cap nhận từ reply `ns.lookup` khỏi
+/// window[0] sang ô riêng. Trả `Some(dst)` ⇔ kernel nhận; `None` ⇒ giữ nguyên nguồn.
+fn move_blk_cap(src: u64) -> Option<u64> {
+    let moved = syscall7(
+        SYS_CALL,
+        SLOT_CSPACE,
+        info(CNODE_MOVE_METHOD, 0, false, 2),
+        src,
+        SLOT_BLK_CAP,
+        0,
+        0,
+    );
+    if moved[0] == 0 {
+        Some(SLOT_BLK_CAP)
+    } else {
+        None
+    }
 }
 
 /// Mount volume NVMe **qua `blk.vidl`** rồi tự kiểm đọc/ghi tệp runner seed.
