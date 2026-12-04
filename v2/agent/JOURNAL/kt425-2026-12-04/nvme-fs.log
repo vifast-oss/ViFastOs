@@ -1,0 +1,30 @@
+# nvme: mode=fs elf=/nvmesrv.elf bytes=24928
+ok 1 - boot: lên được prompt shell> (U-mode)
+ok 2 - boot: FS U-mode mount ok (# fs: mount ok)
+ok 3 - boot: đĩa FS là virtio-blk U-mode (# blk: bdf=…)
+ok 4 - QEMU -device nvme: PCI class 01:08:02 có trên bus (probe có cap thấy)
+ok 5 - QEMU -device nvme: BAR0 firmware-less = 0x0 (driver phải tự gán)
+ok 6 - exec(path): kernel nạp /nvmesrv.elf **từ đĩa FS** (bytes = 24928)
+ok 7 - exec(path) nguyên tử: check=1 (frames/objects/caps đều khớp)
+ok 8 - ca âm D2-275 Q5 #2: Attach/MapIo ⇒ NotSupported 18
+ok 9 - boot: không PANIC
+ok 10 - boot: không có fault u-mode (# product fault)
+ok 11 - ns.vidl: nvmesrv đăng ký tên blk (kèm cap Endpoint) ok=1
+ok 12 - namesrv (fssrv): tra bảng ra endpoint blk trước khi mount
+ok 13 - KT-425: namesrv là tiến trình U-mode độc lập (rig + lazy sau exec)
+ok 14 - KT-425: namesrv lên + bố cục cap (ep=28, reply=29, window 13..16, cap_base=48)
+ok 15 - KT-425 ca âm: tra tên chưa đăng ký ⇒ SlotEmpty(8) có tên
+ok 16 - KT-425 ca âm: đăng ký trùng ⇒ SlotOccupied(7) có tên
+ok 17 - KT-425 ca âm: tên sai ⇒ InvalidArgument(5) có tên
+ok 18 - KT-425 ca âm: bảng đầy ⇒ Busy(14) có tên
+ok 19 - KT-425: fssrv tra blk **trước** khi có ai đăng ký ⇒ namesrv trả SlotEmpty có tên
+ok 20 - fssrv mount ok trên đĩa **NVMe** (# fs: mount ok medium=nvme)
+ok 21 - fssrv đọc tệp runner seed từ NVMe khớp **từng byte**
+ok 22 - fssrv ghi tệp mới trên NVMe + barrier (fsync) ok
+ok 23 - blk.vidl: nvmesrv phục vụ **cả** đọc lẫn ghi cho fssrv (ok=1)
+ok 24 - nvmesrv in tổng kết + Exit sau BLK_DONE
+ok 25 - fssrv không lỗi kết nối/đọc-ghi trên blk.vidl
+ok 26 - host: /nvme-out.txt trên ảnh NVMe bền **sau khi tắt máy** (18 B khớp)
+ok 27 - host: tệp seed /nvme.txt vẫn nguyên trên ảnh NVMe (0 hỏng FS)
+# nvme: log=boot.log elf=24928B checks=27 fails=0
+EXIT=0
