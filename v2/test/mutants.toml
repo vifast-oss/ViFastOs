@@ -38,6 +38,11 @@ declarations = 60   # 43 khai báo `mut-*` ad-hoc **đã thay thế** (đóng b�
                     #   `mut-io-*`: `mut-io-attach-no-busy`, `mut-io-frame-free-gate`)
                     # + 1 đột biến **fault event IOMMU** của `KT-419g` (2026-12-02,
                     #   `mut-iommu-no-fault` — `record_fault` bỏ ghi nhận ⇒ TAP 3 `ktest-iommu` ĐỎ)
+                    # + **`KT-427`** (`D2-280`, 2026-12-04) — **2 mục TÁI NEO U-mode** thay 2 mục
+                    #   `KT-422c` đã xoá (`mut-df-round-up` → `v2/user/fssrv` `statfs`;
+                    #   `mut-net-one-caller` → `v2/user/netsrv` `open`): `kind = "build"` +
+                    #   `patches` mã nguồn U-mode, suite **host** mới; `covered` 58 → 60 (khớp
+                    #   `declarations` — 0 nới ngưỡng, 0 xoá mục nào khác).
 
 [[suite]]
 id = "selfbreak"
@@ -117,6 +122,22 @@ marker = "test result: FAILED|panicked at|^not ok "
 [[suite]]
 id = "core-io419b-host"
 command = "cargo test --manifest-path v2/kernel/Cargo.toml -p vifast-core --lib io419b"
+marker = "test result: FAILED|panicked at|^not ok "
+
+# **`KT-427`** (`D2-280`) — hai suite **host** cho **crate U-mode** (`v2/user/`), thay suite
+# `product-riscv64` của 2 đột biến đã mất mã bám. Chạy trên **bản sao đã vá** của
+# `kind = "build"` (không QEMU) nên rẻ và chấm đúng ca của crate, không đỏ vì hạ tầng.
+# `RUSTFLAGS='--cfg rt_alloc'` là cờ **bắt buộc** của `vifast-urt`/`vifast-virtio-u` (thiếu ⇒
+# `compile_error!`), `RUST_MIN_STACK` lặp đúng `.cargo/config.toml` gốc (`_copy_tree` không copy
+# `.cargo/`); cả hai đã là cách `v2 check` / `steps_check.sh` chạy các crate này.
+[[suite]]
+id = "user-fssrv-host"
+command = "RUST_MIN_STACK=8388608 RUSTFLAGS='--cfg rt_alloc' cargo test --manifest-path v2/user/Cargo.toml -p vifast-fssrv --test fs -- kt427_df_tong_block_khong_lam_tron_len"
+marker = "test result: FAILED|panicked at|^not ok "
+
+[[suite]]
+id = "user-netsrv-host"
+command = "RUST_MIN_STACK=8388608 RUSTFLAGS='--cfg rt_alloc' cargo test --manifest-path v2/user/Cargo.toml -p vifast-netsrv --test e2e -- ca_19_socket_hai_caller_cung_luc"
 marker = "test result: FAILED|panicked at|^not ok "
 
 [[suite]]
@@ -702,3 +723,62 @@ marker = "^not ok - ktest-iommu "
 expect = "red"
 wired = true
 why = "`record_fault` bỏ ghi nhận `REPORT_FAULT` ⇒ TAP 3 `iommu fault` của `ktest-iommu` không thấy fault (`faults=0`, `abi=0`) ⇒ runner `not ok - ktest-iommu` (thiếu evidence `# iommu fault: reason=UNMAPPED ... abi=NotMapped(11)`); cần QEMU riscv64."
+
+# ── **`KT-427`** (`D2-280`) — **TÁI NEO 2 đột biến U-mode** thay hai mục bị `KT-422c` xoá vì mã
+# bám đã rời kernel (`proc_fs.rs` của `fssrv`, `build.rs` net của `netsrv`):
+#   (i) `mut-df-round-up` — `FsServer::statfs` (dịch vụ `fs.vidl` phục vụ `df`) làm tròn **lên**
+#       tổng block của vùng DATA;
+#   (ii) `mut-net-one-caller` — `SocketServer::open` giả định server chỉ phục vụ **một** caller.
+# Cả hai là `kind = "build"` + `patches` **mã nguồn U-mode** (cùng khuôn `mut-ring-*` của
+# `KT-408b`): `apply_feature` chỉ lật cfg trong `v2/kernel/**/*.rs`, và `v2/user` cố ý **không**
+# khai feature `mut-*` trong Cargo (manifest là nguồn duy nhất). Suite **host** mới chấm đúng ca
+# của crate (không QEMU); `marker` = `test result: FAILED` / `panicked at` để đỏ do hạ tầng
+# không bị tính là KILLED.
+
+[[mutant]]
+id = "mut-df-round-up"
+title = "Đột biến `mut-df-round-up` (tái neo U-mode)"
+kind = "build"
+feature = "mut-df-round-up"
+archs = ["host"]
+crates = ["vifast-fssrv"]
+patches = [
+    { file = "v2/user/fssrv/src/server.rs", find = """    pub fn statfs(&self) -> (u64, u64, u64) {
+        let (used, total) = self.fs.usage();
+        (u64::from(used), u64::from(total), BLOCK_SIZE as u64)
+    }""", replace = """    pub fn statfs(&self) -> (u64, u64, u64) {
+        let (used, total) = self.fs.usage();
+        // đột biến KT-427: làm tròn LÊN tổng block (lỗi `df` của `proc_fs` cũ, KT-345b).
+        let total = total.saturating_add(7) & !7;
+        (u64::from(used), u64::from(total), BLOCK_SIZE as u64)
+    }""" },
+]
+suite = "user-fssrv-host"
+marker = "test result: FAILED|panicked at|^not ok "
+expect = "red"
+wired = true
+why = "`FsServer::statfs` của `fssrv` (U-mode) làm tròn **lên** tổng block: đĩa 4 MiB = 8162 block → **8168** ⇒ `kt427_df_tong_block_khong_lam_tron_len` assert `total == 8162` ĐỎ; ảnh sản phẩm sẽ in `# shell: df 6/8168` trái `product-riscv64.sh:166` (ghim `6/8162`). Cùng ngữ nghĩa đột biến `proc_fs` cũ (KT-345b) nhưng bám mã U-mode hiện hành."
+
+[[mutant]]
+id = "mut-net-one-caller"
+title = "Đột biến `mut-net-one-caller` (tái neo U-mode)"
+kind = "build"
+feature = "mut-net-one-caller"
+archs = ["host"]
+crates = ["vifast-netsrv"]
+patches = [
+    { file = "v2/user/netsrv/src/socket.rs", find = """        let Some(index) = self.sessions.iter().position(|slot| slot.is_none()) else {
+            return self.refuse(status::BUSY);
+        };""", replace = """        // đột biến KT-427: giả định server chỉ phục vụ MỘT caller — badge khác bị từ chối.
+        if self.sessions.iter().flatten().any(|slot| slot.client != client) {
+            return self.refuse(status::BUSY);
+        }
+        let Some(index) = self.sessions.iter().position(|slot| slot.is_none()) else {
+            return self.refuse(status::BUSY);
+        };""" },
+]
+suite = "user-netsrv-host"
+marker = "test result: FAILED|panicked at|^not ok "
+expect = "red"
+wired = true
+why = "`SocketServer::open` của `netsrv` (U-mode) giả định **một caller**: đã có phiên sống của badge khác ⇒ badge thứ hai bị `Busy` 14 ⇒ `ca_19_socket_hai_caller_cung_luc` ĐỎ (badge 8 không mở được phiên trong khi badge 7 còn sống). Tương đương ca đa caller U-mode cũ của KT-345b (`client=1` = 0 lần phục vụ khi `mut-net-one-caller` bật)."
