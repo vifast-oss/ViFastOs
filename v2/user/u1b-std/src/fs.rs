@@ -25,7 +25,9 @@
 //! vào vòng IPC là việc của `KT-424` (Lead), không phải của crate này.
 
 use vifast_idl::fs as wire;
-use vifast_user_abi::{call, info_caps, info_label, info_length, set_send_caps};
+use vifast_user_abi::{
+    info_caps, info_label, info_length, nb_recv, nb_send, set_send_caps, yield_now,
+};
 
 /// `status` = thành công (`fs.vidl`, bảng KT-77c).
 pub const OK: u32 = 0;
@@ -93,11 +95,61 @@ pub trait Ipc {
     ) -> Result<IpcReply, FsError>;
 }
 
-/// IPC thật: đặt CPTR buffer vào send window (header IPC buffer) rồi `Call` (0 syscall mới).
-#[derive(Clone, Copy, Debug, Default)]
-pub struct KernelIpc;
+/// `KError::Busy` (14) — `NBRecv` trên hàng rỗng: **chưa** có reply, thử lại (không phải lỗi).
+const NB_RECV_BUSY: u64 = 14;
+/// Ô endpoint **reply** của ảnh (`ep::REPLY_U64` = 4 — cùng object `fssrv` trả về). Không phải
+/// cửa ABI mới: `fs_qemu` (server) `NBSend` reply lên **đúng** endpoint shell đang dùng.
+pub const REPLY_EP: u64 = 4;
+/// Trần vòng `NBRecv` chờ reply (mỗi vòng một `Yield` — server có lượt để chạy). Hết hạn ⇒
+/// [`FsError::NoService`] **có tên**, **không treo**: đây là đường phát hiện "server vắng" của
+/// client (khi endpoint cap có mà không ai phục vụ).
+pub const REPLY_BUDGET: u32 = 200_000;
 
-impl Ipc for KernelIpc {
+/// IPC thật của ảnh: `NBSend` request (đặt CPTR buffer vào send window) rồi `NBRecv` reply trên
+/// [`REPLY_EP`] **có hạn**; dữ liệu đi qua **vùng đã map** của buffer cap.
+///
+/// # Vì sao **không** `Call`
+///
+/// `fs_qemu` phải giữ vòng `NBRecv` **không chặn**: cùng một tiến trình vừa phục vụ endpoint FS
+/// vừa phải chờ `nvmesrv` đăng ký `ns.vidl` (mount NVMe theo yêu cầu — `nvme.sh --fs`), mà kernel
+/// chỉ có **một** endpoint chờ mỗi lần (`Recv` chặn cứng). `NBSend` + reply trên `ep::REPLY` là
+/// cùng hợp đồng dây, **0** syscall mới; đổi lại client phải **tự** có hạn chờ (xem
+/// [`REPLY_BUDGET`]) — nhờ vậy ca "server vắng" trả `NoService` thay vì treo.
+///
+/// # Buffer cap: vùng đã map
+///
+/// Request `read`/`write`/… mang **một** cap `Frame` (CPTR trong send window). Ảnh thật map Frame
+/// đó vào VSpace của mình một lần ([`DmaRegion`](vifast_urt::dma::DmaRegion)) rồi truyền lát cắt
+/// đã map qua [`Self::window`]: client chép **vào** cửa sổ trước khi gửi và chép **ra** sau reply
+/// — server đọc/ghi **cùng** byte vật lý, không copy qua dây. Không có cửa sổ (host test / chưa
+/// map) thì [`BufferCap::bytes`] là vùng giả của mock.
+#[derive(Debug, Default)]
+pub struct KernelIpc<'w> {
+    /// CPTR endpoint reply (mặc định [`REPLY_EP`] = 4).
+    pub reply: u64,
+    /// Cửa sổ đã map của buffer cap (`None` ⇔ chưa map / test host).
+    pub window: Option<&'w mut [u8]>,
+}
+
+impl<'w> KernelIpc<'w> {
+    /// IPC thật trên endpoint reply `reply` (không có cửa sổ map sẵn).
+    pub const fn new(reply: u64) -> Self {
+        Self {
+            reply,
+            window: None,
+        }
+    }
+
+    /// Gắn cửa sổ đã map của **buffer cap** (cùng CPTR truyền cho [`Fs::new`]).
+    pub fn with_window(window: &'w mut [u8]) -> Self {
+        Self {
+            reply: REPLY_EP,
+            window: Some(window),
+        }
+    }
+}
+
+impl Ipc for KernelIpc<'_> {
     fn call(
         &mut self,
         target: u64,
@@ -105,25 +157,46 @@ impl Ipc for KernelIpc {
         mr: [u64; 4],
         cap: Option<BufferCap<'_>>,
     ) -> Result<IpcReply, FsError> {
-        match cap {
-            Some(buffer) => {
-                let count = set_send_caps(&[buffer.cptr]);
-                if usize::from(info_caps(info)) != count {
-                    // Stub đã khai số cap; lệch ⇒ gửi đi sẽ bị kernel/server từ chối — fail-closed
-                    // ngay tại client, không đốt IPC.
-                    return Err(FsError::Invalid);
-                }
-            }
-            None => {
-                if info_caps(info) != 0 {
-                    return Err(FsError::Invalid);
-                }
-                let _ = set_send_caps(&[]);
-            }
+        let mut cap = cap;
+        // (1) Send window: đúng số cap stub đã khai, lệch ⇒ fail-closed **trước** khi đốt IPC.
+        let count = match cap {
+            Some(ref buffer) => set_send_caps(&[buffer.cptr]),
+            None => set_send_caps(&[]),
+        };
+        if usize::from(info_caps(info)) != count {
+            return Err(FsError::Invalid);
         }
-        let reply = call(target, info, mr);
-        if reply[0] != 0 {
-            return Err(FsError::Abi(reply[0]));
+        // (2) Chép request vào **vùng đã map** (server đọc Frame, không đọc slice Rust của client).
+        if let (Some(window), Some(buffer)) = (self.window.as_deref_mut(), cap.as_mut()) {
+            let n = buffer.bytes.len().min(window.len());
+            window[..n].copy_from_slice(&buffer.bytes[..n]);
+        }
+        // (3) `NBSend` — không chặn (server có thể đang chờ `ns.vidl`); hàng đầy ⇒ `Busy` có tên.
+        let sent = nb_send(target, info, mr);
+        if sent[0] != 0 {
+            return Err(FsError::Abi(sent[0]));
+        }
+        // (4) `NBRecv` reply **có hạn**: `Busy` ⇒ `Yield` cho server chạy rồi thử lại; hết hạn ⇒
+        //     `NoService` (ca "server vắng" — không treo, không đoán dữ liệu).
+        let mut budget = REPLY_BUDGET;
+        let reply = loop {
+            let reply = nb_recv(self.reply);
+            if reply[0] == 0 {
+                break reply;
+            }
+            if reply[0] != NB_RECV_BUSY {
+                return Err(FsError::Abi(reply[0]));
+            }
+            budget -= 1;
+            if budget == 0 {
+                return Err(FsError::NoService);
+            }
+            yield_now();
+        };
+        // (5) Chép kết quả **ra** slice của caller (server vừa ghi vào Frame).
+        if let (Some(window), Some(buffer)) = (self.window.as_deref(), cap.as_mut()) {
+            let n = buffer.bytes.len().min(window.len());
+            buffer.bytes[..n].copy_from_slice(&window[..n]);
         }
         Ok(IpcReply {
             info: reply[2],

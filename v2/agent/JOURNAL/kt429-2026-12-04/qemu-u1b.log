@@ -1,0 +1,4 @@
+# u1b: fs ipc open=ok fd=1 ep=7 write=12 read=12 match=1
+# u1b: fs ipc absent slot=63 err=InvalidCapability ok=1
+# u1b: fs ipc badcap cap=20 err=InvalidCapability ok=1
+# u1b: fs ipc fds open=16 err=Busy ok=1

@@ -10,8 +10,10 @@
 //! # u1b: clock ns=3969408000 ns2=3969408040 delta=40 uptime_ms=3969 mono=1
 //! # u1b: alloc vec n=16 sum=376 string=11 heap used=254/8192
 //! # u1b: alloc ledger pages=3 live=3 after=0 free=65536->65536 accounting=1
-//! # u1b: fs loopback open=ok fd=1 write=12 read=12 bytes=12 match=1
-//! # u1b: fs ipc ep=7 skip=server-absent (fs_qemu NBRecv OP_* legacy; Call se block — KT-428 con lai)
+//! # u1b: fs ipc open=ok fd=1 ep=7 write=12 read=12 match=1
+//! # u1b: fs ipc absent slot=18 err=InvalidCapability ok=1
+//! # u1b: fs ipc badcap cap=20 err=InvalidCapability ok=1
+//! # u1b: fs ipc fds open=16 err=Busy ok=1
 //! # u1b: mutex kernel_lock=4 value=4
 //! # u1b: thread coop tasks=2 turns=2 waits=1 values=5,6 total=6
 //! # u1b: thread spawn ok tasks=1 slot=0 running=1
@@ -20,12 +22,12 @@
 //!
 //! # Ngân sách trang của ảnh (`MAX_MAPPINGS = 64`)
 //!
-//! **`KT-428`** — đo lại ngân sách: lúc `exec` VM đã giữ **54/64** mapping, nên ảnh mới chỉ được
-//! ≤ **8 trang** (ảnh + stack 1 + IPC buffer 1). Bản `KT-428` dùng **8 trang** (`.text` 4,
-//! `.rodata` 1, `.bss` 3) — `new_pages=10`, `mappings` đỉnh 64, `check=1`. Trần này là lý do
-//! `format!` (tiện ích fmt, không phải PAL) **không** có trong **bin**; `File`/`Dir` và loopback
-//! `MockFs` **có** (đó là bằng chứng QEMU của client `fs.vidl`), còn bản `Heap` trên
-//! `PageSource` chỉ chạy ở host.
+//! **`KT-428`/`KT-429`** — đo lại ngân sách: lúc `exec` VM đã giữ **42/64** mapping (đo ở dòng
+//! `# product exec bundle: … mappings=`), nên ảnh mới chỉ được ≤ **8 trang** (ảnh + stack 1 +
+//! IPC buffer 1) — `new_pages=10`, `check=1`. Trần này là lý do `format!` (tiện ích fmt, không
+//! phải PAL) **không** có trong **bin**; `File`/`Dir` **có** (bằng chứng QEMU của client
+//! `fs.vidl` nói với **server thật**), còn loopback `MockFs` **đã bỏ khỏi ảnh** (`KT-429`: chỉ
+//! host test dùng) và bản `Heap` trên `PageSource` cũng chỉ chạy ở host.
 //!
 //! # Vì sao `_start` tự viết thay `vifast_rt::entry`
 //!
@@ -60,7 +62,7 @@ use alloc::vec::Vec;
 
 use vifast_u1b_std::alloc::probe_frame_ledger;
 use vifast_u1b_std::clock::ClockRead;
-use vifast_u1b_std::fs::{mock::MockFs, Fs};
+use vifast_u1b_std::fs::{Fs, KernelIpc, REPLY_EP};
 use vifast_u1b_std::println_u1b;
 use vifast_u1b_std::thread::{
     Coop, CoopFutex, CoopStep, Futex, KernelFutex, KernelThreads, Mutex, System, TaskCtx,
@@ -71,16 +73,31 @@ use vifast_u1b_std::thread::{
 /// (namesrv) chưa merge nên client giữ endpoint tĩnh như hiện tại.
 const FS_EP: u64 = 7;
 
-// **`KT-428`** (`D2-283`) — ô cap bundle do `proc_exec::bundle_pal_caps` cấp **sau** `Tcb.Exec`
-// (ảnh mới có VSpace mới nên cap phải cấp lúc đó, không phải cap boot). Bốn hằng dưới đây là
-// **bản sao** có canh của `proc_exec::EXEC_*` (cùng khuôn `check-boot-abi.py`).
+// **`KT-428`** (`D2-283`) — ô cap bundle do `proc_exec::bundle_exec_caps` cấp **sau** `Tcb.Exec`
+// (ảnh mới có VSpace mới nên cap phải cấp lúc đó, không phải cap boot). Các hằng dưới đây là
+// **bản sao** có canh của `proc_exec::EXEC_*` (cùng khuôn `check-boot-abi.py`); `KT-429` dời
+// buffer 41 → **49** và IPC buffer 40 → **50** vì `/nvmesrv.elf` dùng 40/41 làm ô nháp `Retype`.
 const CAP_SELF_VSPACE: u64 = 35;
-const CAP_BUF_FRAME: u64 = 41;
+const CAP_BUF_FRAME: u64 = 49;
 const CAP_THREAD_TCB: u64 = 42;
 /// VA ảnh PAL map Frame buffer dữ liệu (`proc_exec::DATA_FRAME_VA`).
 const DATA_FRAME_VA: u64 = 0x4008_0000;
-/// Cùng đường dẫn mock của fssrv loopback — `open` là O_CREAT nên tệp có thể chưa tồn tại.
+/// Cỡ Frame buffer của bundle (`Frame` 4 KiB — `Untyped.Retype(…, 12)`).
+const BUF_FRAME_BYTES: usize = 4096;
+/// Ô cap **trống** trong cspace của ảnh — ca âm "server vắng": `NBSend` vào ô trống trả
+/// `InvalidCapability` (1) **ngay**, không qua IPC, không treo.
+///
+/// **63** = ô cuối của root cnode 64 ô: ảnh `exec` thừa hưởng cap boot (≤ 39), endpoint
+/// `ep::*` (≤ 48) và bundle `KT-429` (49/50). **Không** dùng ô 18: đó là kênh `exec` của
+/// shell — gửi vào đó thì kernel *nhận* rồi trả lỗi `err=15` (đo được, không phải ca "vắng").
+const EMPTY_CAP_SLOT: u64 = 63;
+/// Ô cap **không phải Frame** (CNode self, `proc_abi::SLOT_CSPACE`) — ca âm "buffer cap sai":
+/// server trả `ERR + InvalidCapability` (1).
+const NON_FRAME_CAP: u64 = 20;
+/// Đường dẫn tệp của PoC — `open` của `fs.vidl` là **O_CREAT** nên tệp có thể chưa tồn tại.
 const DEMO_FILE: &[u8] = b"/u1b-demo.txt";
+/// Trần fd của `fssrv` (`fssrv::MAX_FDS = 16`) — **bản sao có canh** cho ca âm "fd quá bảng".
+const MAX_FDS: u32 = 16;
 
 /// `#[global_allocator]` — `BumpAlloc` của `vifast-rt` (shim `unsafe` trong danh sách đóng).
 #[global_allocator]
@@ -168,52 +185,126 @@ fn rt_main() {
     println_u1b!("# u1b: done");
 }
 
-/// **`KT-428`** — hai lớp bằng chứng FS:
+/// **`KT-429`** (`D2-286`) — client `fs.vidl` nói với **server thật** (`fs_qemu`), không loopback:
 ///
-/// 1. **loopback fssrv thật** (`MockFs` nói **đúng** stub dây `vifast_idl::fs`, chạy trên CPU
-///    thật của QEMU): chứng minh client `File` mở/ghi/đọc/đóng đúng byte, không phải "wire=ok"
-///    suông;
-/// 2. **IPC thật**: `KernelIpc::Call` trên endpoint `FS_EP` (slot 7 thừa hưởng của shell) —
-///    hôm nay `fs_qemu` chỉ nói giao thức `FS_REQ`/`OP_*` legacy nên trả lỗi **có tên**
-///    (fail-closed); khi server `fs.vidl` nối (phần còn lại của `KT-428`) cùng dòng này thành
-///    `open=ok` mà **không** phải sửa client.
+/// 1. **map Frame buffer** của bundle (cap [`CAP_BUF_FRAME`]) vào VSpace của ảnh tại
+///    [`DATA_FRAME_VA`] — `DmaRegion::map_from_cap` = `Frame.Map` + `Frame.GetAddress`, **một**
+///    mapping (trần `MAX_MAPPINGS` là hằng cứng — đo ở dòng `# product exec bundle:`);
+/// 2. `open`/`write`/`close` rồi `open`/`read`/`close` trên `/u1b-demo.txt` **của đĩa thật**;
+/// 3. ba ca âm **có tên**, không treo: server vắng (ô cap trống), buffer cap sai (ô cap không
+///    phải `Frame`), fd quá bảng (`MAX_FDS + 1` lần `open`).
+///
+/// `MockFs` (loopback) **đã bỏ khỏi ảnh QEMU**: nó chỉ còn là mock của host test, đúng kế hoạch
+/// trang của `KT-428`/`KT-429` (ảnh `exec` chỉ được ≈ 8 trang).
 fn log_fs() {
-    // **Loopback fssrv thật trên CPU thật**: `MockFs` nói **đúng** stub dây `vifast_idl::fs`
-    // (một nguồn `spec/protocols/fs.vidl`), nên `File` mở/ghi/seek/đọc/đóng ở đây chứng minh
-    // **logic client + mã dây** chạy trên QEMU, không phải chỉ trên host.
-    let mut fs = Fs::new(MockFs::new(), FS_EP, 21);
-    let mut evidence = (0u32, 0usize, 0usize, false);
+    // (1) Buffer cap → mapping **một** trang: đây là `Frame` của bundle, do ảnh tự map (bundle
+    //     không thêm mapping nào). Lỗi ⇒ in lý do và bỏ phần IPC (không đoán dữ liệu).
+    let mapped = vifast_rt::DmaRegion::map_from_cap(
+        CAP_SELF_VSPACE,
+        CAP_BUF_FRAME,
+        DATA_FRAME_VA as usize,
+        BUF_FRAME_BYTES,
+    );
+    let mut window = match mapped {
+        Ok((region, pa)) => vifast_rt::DmaBuf::new(region, 0, BUF_FRAME_BYTES, pa).ok(),
+        Err(error) => {
+            println_u1b!("# u1b: fs ipc map err={:?}", error);
+            None
+        }
+    };
+    let mut fs = match window.as_mut() {
+        Some(buf) => Fs::new(
+            KernelIpc::with_window(buf.as_mut_slice()),
+            FS_EP,
+            CAP_BUF_FRAME,
+        ),
+        None => Fs::new(KernelIpc::new(REPLY_EP), FS_EP, CAP_BUF_FRAME),
+    };
+
+    // (2) Ca dương: ghi rồi đọc lại **cùng** tệp qua server (byte so khớp từng byte).
+    let payload: &[u8] = b"u1b-pal-data";
+    let mut fd = 0u32;
+    let mut written = 0usize;
     if let Ok(mut file) = fs.file(DEMO_FILE) {
-        let payload: &[u8] = b"u1b-pal-data";
-        if let Ok(written) = file.write(payload) {
-            if file.seek(0).is_ok() {
-                let mut buffer = [0u8; 32];
-                if let Ok(read) = file.read(&mut buffer) {
-                    evidence = (file.fd(), written, read, &buffer[..read] == payload);
-                }
-            }
+        fd = file.fd();
+        if let Ok(count) = file.write(payload) {
+            written = count;
         }
         let _ = file.close();
     }
-    let (fd, written, read, matched) = evidence;
+    let mut read = 0usize;
+    let mut matched = false;
+    if written == payload.len() {
+        let mut buffer = [0u8; 32];
+        if let Ok(mut file) = fs.file(DEMO_FILE) {
+            if let Ok(count) = file.read(&mut buffer) {
+                read = count;
+                matched = count == payload.len() && &buffer[..count] == payload;
+            }
+            let _ = file.close();
+        }
+    }
     println_u1b!(
-        "# u1b: fs loopback open=ok fd={} write={} read={} bytes={} match={}",
+        "# u1b: fs ipc open=ok fd={} ep={} write={} read={} match={}",
         fd,
+        FS_EP,
         written,
         read,
-        written,
         matched as u8
     );
 
-    // **IPC thật**: endpoint `FS_EP` (slot 7) của ảnh — nhưng `fs_qemu` hôm nay **chỉ** nói
-    // giao thức `FS_REQ`/`OP_*` legacy bằng `NBRecv` + `NBSend` reply; client `fs.vidl` dùng
-    // `Call` sẽ **block** vì server không `Recv` kèm reply cap (đã đo: `Call` ⇒ tác vụ
-    // `BlockedOnSend` ⇒ kernel dừng "tác vụ dừng ngoài ý muốn"). Vì vậy **không** gửi mù:
-    // nối server `fs.vidl` (Recv/ReplyRecv + buffer cap) là phần còn lại của `KT-428`.
-    println_u1b!(
-        "# u1b: fs ipc ep={} skip=server-absent (fs_qemu NBRecv OP_* legacy; Call se block — KT-428 con lai)",
-        FS_EP
-    );
+    // (3a) Ca âm — **server vắng**: ô cap **trống** trong cspace của ảnh ⇒ `NBSend` trả
+    //      `InvalidCapability` (1) ngay tại kernel, không chờ, không treo.
+    let mut absent = Fs::new(KernelIpc::new(REPLY_EP), EMPTY_CAP_SLOT, CAP_BUF_FRAME);
+    let absent_err = match absent.open(DEMO_FILE) {
+        Err(vifast_u1b_std::fs::FsError::Abi(code)) if code == 1 => {
+            println_u1b!(
+                "# u1b: fs ipc absent slot={} err=InvalidCapability ok=1",
+                EMPTY_CAP_SLOT
+            );
+            true
+        }
+        Err(_) => false,
+        Ok(_) => false,
+    };
+    if !absent_err {
+        println_u1b!(
+            "# u1b: fs ipc absent slot={} err=other ok=0",
+            EMPTY_CAP_SLOT
+        );
+    }
+
+    // (3b) Ca âm — **buffer cap sai**: ô cap không phải `Frame` (CNode self) ⇒ server không map
+    //      được, trả `ERR + InvalidCapability` (1) — client nhận mã có tên, không nhận dữ liệu.
+    let mut badcap = Fs::new(KernelIpc::new(REPLY_EP), FS_EP, NON_FRAME_CAP);
+    match badcap.read(fd, 0, &mut [0u8; 8]) {
+        Err(vifast_u1b_std::fs::FsError::Abi(code)) if code == 1 => {
+            println_u1b!(
+                "# u1b: fs ipc badcap cap={} err=InvalidCapability ok=1",
+                NON_FRAME_CAP
+            )
+        }
+        Err(_) => println_u1b!("# u1b: fs ipc badcap cap={} err=other ok=0", NON_FRAME_CAP),
+        Ok(_) => println_u1b!("# u1b: fs ipc badcap cap={} err=none ok=0", NON_FRAME_CAP),
+    }
+
+    // (3c) Ca âm — **fd quá bảng**: mở `MAX_FDS + 1` lần ⇒ lần cuối `Busy` (14), đúng `fs.vidl`.
+    let mut opened = 0u32;
+    let mut last = 0u64;
+    let mut index = 0u32;
+    while index <= MAX_FDS {
+        match fs.open(DEMO_FILE) {
+            Ok(_) => opened += 1,
+            Err(vifast_u1b_std::fs::FsError::Abi(code)) => last = code,
+            Err(_) => last = u64::MAX,
+        }
+        index += 1;
+    }
+    if opened == MAX_FDS && last == 14 {
+        println_u1b!("# u1b: fs ipc fds open={} err=Busy ok=1", opened);
+    } else {
+        println_u1b!("# u1b: fs ipc fds open={} err={} ok=0", opened, last);
+    }
 }
 
 /// **`KT-428`** — hai mốc `ClockRead` (11): `ns`/`ns2`/`delta` + `uptime_ms` (cùng nguồn số với

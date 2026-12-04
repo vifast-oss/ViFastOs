@@ -624,7 +624,13 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         Ok(report) => report,
         Err(stage) => fail(platform, stage),
     };
-    let procsrv = match user::load_init_slot(PROCSRV_ELF, load_untyped, SLOT_PROCSRV) {
+    // **`KT-429`** — stack `procsrv` **3 trang (12 KiB)** thay 8 (32 KiB): `procsrv` chỉ giữ
+    // bảng tiến trình + một lượt IPC `wait`/`kill`, sâu nhất là `MemSvc`-style reply; 8 trang
+    // chiếm **5 ô `MAX_MAPPINGS`** sống cả phiên (trần 64 là hằng cứng), ăn vào ngân sách
+    // `Tcb.Exec` của ảnh con. Đo sau khi hạ: `# product exec bundle: … mappings=` (KT-429) và
+    // `# proc: up` vẫn xanh; ảnh nào cần thêm stack thì **nâng ở đây**, không nới `MAX_MAPPINGS`.
+    let procsrv = match user::load_init_slot_with_stack(PROCSRV_ELF, load_untyped, SLOT_PROCSRV, 3)
+    {
         Ok(loaded) => loaded,
         Err(e) => {
             let mut w = PlatformWriter(platform);
@@ -1305,26 +1311,30 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                             report.after.caps,
                             report.check_ok as u8
                         );
-                        // **`KT-428`** (`D2-283`) — bằng chứng bundle cap của ảnh `exec` (ô
-                        // root + TCB/SC dự phòng). Chỉ in khi ảnh thuộc diện bundle ⇒ ảnh khác
-                        // giữ **nguyên** log (0 dòng mới).
-                        if done.bundle != 0 {
-                            let mut w = PlatformWriter(platform);
-                            let _ = writeln!(
-                                w,
-                                "# product exec bundle: path={} vspace={} ipc={} buf={} tcb={} sc={} buf_va=0x{:x} ok={} err={} step={}",
-                                shown,
-                                proc_exec::EXEC_VSPACE_SLOT,
-                                proc_exec::EXEC_IPC_SLOT,
-                                proc_exec::EXEC_BUF_SLOT,
-                                proc_exec::EXEC_TCB_SLOT,
-                                proc_exec::EXEC_SC_SLOT,
-                                proc_exec::DATA_FRAME_VA,
-                                (done.bundle == 1) as u8,
-                                done.bundle_err,
-                                done.bundle_step
-                            );
-                        }
+                        // **`KT-428`** (`D2-283`) + **`KT-429`** (`D2-286`) — bằng chứng bundle
+                        // cap của **mọi** ảnh `exec` (ô root + TCB/SC dự phòng) + ngân sách
+                        // `mappings` **sau** bundle (số đo, không suy đoán) — `MAX_MAPPINGS` là
+                        // trần cứng nên mỗi lần `exec` phải thấy số thật.
+                        let counts = vifast_plat_riscv64::obj::layer().counts();
+                        let mut w = PlatformWriter(platform);
+                        let _ = writeln!(
+                            w,
+                            "# product exec bundle: path={} vspace={} ipc={} buf={} tcb={} sc={} buf_va=0x{:x} ok={} err={} step={} mappings={} objects={} frames={} caps={}",
+                            shown,
+                            proc_exec::EXEC_VSPACE_SLOT,
+                            proc_exec::EXEC_IPC_SLOT,
+                            proc_exec::EXEC_BUF_SLOT,
+                            proc_exec::EXEC_TCB_SLOT,
+                            proc_exec::EXEC_SC_SLOT,
+                            proc_exec::DATA_FRAME_VA,
+                            (done.bundle == 1) as u8,
+                            done.bundle_err,
+                            done.bundle_step,
+                            counts.mappings,
+                            counts.objects,
+                            counts.frames,
+                            counts.caps
+                        );
                     }
                     proc_exec::Outcome::Failed(code) => {
                         // Bằng chứng **có ích** (không phải debug tạm): ngân sách object/mapping
