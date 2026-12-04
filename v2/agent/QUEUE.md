@@ -653,6 +653,7 @@ Từ chối tên task sai quy tắc `KT-425-soak-tap-sync` (`^KT-[0-9]+[a-z]?$`)
 | KT-426 | **P1** **Chặng 3 nối tiếp (`D2-280`) — Dọn 51 hàm `pub` 0-caller trong `plat-*`**: audit `KT-424` đo được; mỗi lần xoá phải chứng minh 0 caller + T2 không hồi quy (hoặc giữ nếu là API chẩn đoán có test) | KT-424 | 1,5 h | READY | **(PRE-APPROVED `D2-280`)** 0 `spec/`, 0 `vifast-core`; báo cáo danh sách xoá/giữ kèm lý do. |
 | KT-427 | **P1** **Chặng 3 nối tiếp (`D2-280`) — Mutant cho crate U-mode**: viết mutant cho `fssrv`/`netsrv`/`nvmesrv` thay 2 mutant đã mất code bám (`mut-df-round-up`, `mut-net-one-caller`); đích `mutants --all` phủ lại đường `df` + `net-one-caller` ở U-mode | KT-424 | 2 h | READY | **(PRE-APPROVED `D2-280`)** `v2/test/mutants.toml` (Lead sở hữu) — agent soạn đề xuất, Lead nối; 0 `spec/`. |
 | KT-428 | **P1** **Chặng 3 nối tiếp (`D2-280`) — `u1b-std` p2**: client `fs.vidl` + thread-spawn cap + `clock`/`alloc` thật trên QEMU (demo mở rộng), giữ 42 ca host xanh | KT-424c | 2,5 h | DONE | **(PRE-APPROVED `D2-280`)** 0 `vifast-core`, 0 `spec/`; giữ `MAX_*` không nới. |
+| KT-429 | **P1** **Chặng 3 nối tiếp (`D2-286`) — `fs.vidl` SERVER trong `fs_qemu` + TỔNG QUÁT bundle cap cho ảnh `exec`**: (1) `fs_qemu` phục vụ **cả** legacy `FS_REQ` **và** `fs.vidl` (`Recv` + reply cap + buffer cap `Frame.Map`, bảng fd nhỏ) — giữ `# fs: mount ok medium=…` + TAP `nvme.sh --fs`/`vishell.sh`; (2) bỏ nhánh loopback khỏi ảnh QEMU để giữ đỉnh `MAX_MAPPINGS`; (3) bundle cap (`D2-283`) không gated theo path mà cấp cho **mọi** ảnh `exec` (cấp ô động/dọn cap trước để tránh `SlotOccupied` khi exec lặp) | KT-428 | 2,5 h | READY | **(PRE-APPROVED `D2-286`)** Nền `D2-283`/`D2-284`; 0 `spec/`; 0 nới hằng; QEMU `vishell.sh` + `nvme.sh --fs` phải xanh. |
 
 
 APPROVED 2026-11-12 Agent 0
@@ -722,3 +723,6 @@ hằng nào; `MAX_MAPPINGS=64` đã đo đỉnh 64 khi namesrv nạp sớm ⇒ g
 T2 `84/84`, soak 7/7, mutants `39/39 KILLED`, L1-full 400k PASS, runner `vishell.sh` 4 boot 30/30 TAP,
 host `vifast-u1b-std` **53 ca**. Báo cáo `reports/KT-428-nghiem-thu.md`. Phần server `fs.vidl` trong
 `fs_qemu` + tổng quát hoá bundle cap ⇒ **`KT-429`** (mở `READY`, khung 19:00).
+**APPROVED 2026-12-04 (thay quyền Agent 0) — `KT-429` mở `READY` (`D2-286`)**, khung phát triển
+`19:00 JST` cùng `KT-425` (vá PANIC), `KT-426`, `KT-427`. Không đổi 80 task Đại tu (đã `80/80 DONE`);
+`KT-429` là **nối tiếp**, đóng nốt `D2-283` #2 + tổng quát hoá bundle cap.
