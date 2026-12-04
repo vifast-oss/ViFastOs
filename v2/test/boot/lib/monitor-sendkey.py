@@ -77,6 +77,30 @@ def log_has_ready_line(path):
     return b"# input: ready\n" in data
 
 
+HALT_MARKERS = (
+    b"# viFastOs aarch64: halt\n",
+    b"# viFastOs x86_64: halt\n",
+    b"# viFastOs riscv64: halt\n",
+    b"# product halt:",
+)
+"""**`KT-423f`** — khách đã halt sạch trước khi kịp in `# input: ready` (ảnh **không còn driver
+bàn phím trong kernel**: `virtio_keyboard` đã ra U-mode ở cutover #3, riêng `aarch64`/`x86_64`
+chưa có dịch vụ input U-mode) ⇒ **không cần gửi phím**. Chỉ coi là hợp lệ khi log có marker halt
+**nguyên văn** và **không** có dòng `not ok` — mọi trường hợp khác vẫn fail như cũ."""
+
+
+def log_has_clean_halt(path):
+    """`True` ⇔ log có marker halt sạch (và không có TAP đỏ) — ảnh tự kết thúc, không nhận phím."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except FileNotFoundError:
+        return False
+    if b"not ok " in data:
+        return False
+    return any(marker in data for marker in HALT_MARKERS)
+
+
 def monitor_alive(sock):
     """`False` ⇔ QEMU đã đóng đầu kia (EOF) — phân biệt 'chưa tới ready' với 'QEMU đã thoát'."""
     try:
@@ -128,6 +152,8 @@ def main():
         if time.monotonic() - t_start > ready_timeout:
             return finish(1, prefix + "fail reason=ready-timeout\n", kbd_log)
         if not monitor_alive(sock):
+            if log_has_clean_halt(log_path):
+                return finish(0, prefix + "ok reason=guest-halted-before-keys\n", kbd_log)
             return finish(1, prefix + "fail reason=qemu-exit-before-ready\n", kbd_log)
         time.sleep(0.005)
     ready_ms = int(round((time.monotonic() - t_start) * 1000))

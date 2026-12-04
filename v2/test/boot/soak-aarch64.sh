@@ -191,6 +191,12 @@ TIMEOUT_DS=200 # 20 s/boot (D2-72 Q10), đơn vị 0,1 s
 READY_DS=100
 P_NUM=3        # p = 0,3 % = 3/1000 (D2-24)
 P_DEN=1000
+# **`KT-423f`/`D2-282`** — ảnh aarch64 **không còn TAP mạng** (bốn TAP `# net:` 22..25 đã gỡ ở
+# `KT-421c` cùng driver `virtio-net` khỏi kernel; mạng nay thuộc `netsrv` U-mode của ảnh **riscv64**).
+# Vì vậy các khẳng định **DNS/TCP** của soak (di sản `KT-289`/`KT-300`) **bỏ qua có tên** thay vì đo
+# hạ tầng chết: `NET_IN_IMAGE=0`. Khi aarch64 có dịch vụ net U-mode (task parity) ⇒ đặt lại 1 và
+# khôi phục nguyên vẹn 3 khẳng định (không nới ngưỡng, chỉ bật lại kiểm).
+NET_IN_IMAGE=0
 TAP_TESTS=34   # **KT-421c** (D2-263) — khớp `1..43` của ảnh sau khi bỏ 7 TAP mạng
                # (`vifast-kbin-aarch64/src/main.rs::TAP_TESTS` = 43) và `EXPECT_TESTS` của
                # `run-aarch64.sh`; số này bị `lib/tap-parity.sh` khoá chéo `soak==run==kbin`
@@ -1597,9 +1603,13 @@ DNS_ATTEMPTS1="$(grep -h -c 'attempts=1 const:timeout_ms=3000' \
     "$PROBE_LOG" "$RUNDIR"/boot-*.log 2>/dev/null | awk '{s += $1} END {print s + 0}')"
 echo "# dns server: queries=${DNS_QUERIES:-0} replies=${DNS_REPLIES:-0} local_hits=${DNS_LOCAL_HITS:-0} attempts1=${DNS_ATTEMPTS1:-0} (cần ≥ $((N + 1)) truy vấn/trả lời và đúng $((N + 1)) local_hits; log $DNS_SERVER_LOG)"
 DNS_BAD=0
-# **KT-348b** — soak dừng sớm vì hạ tầng (đĩa/log/QEMU) thì số truy vấn **không thể** đủ N+1; đó
-# không phải "interpose hỏng" ⇒ không kết luận DNS, nêu rõ lý do đã dừng (tránh báo sai nguyên nhân).
-if [ "${SOAK_ABORTED:-0}" -ne 0 ]; then
+# **`D2-282`** — ảnh aarch64 không còn TAP mạng ⇒ ba khẳng định DNS (di sản `KT-300`) **bỏ qua có
+# tên**; không nới ngưỡng nào, chỉ tắt kiểm hạ tầng đã chết. Khi có netsrv U-mode cho aarch64 ⇒
+# đặt `NET_IN_IMAGE=1` và khôi phục nguyên vẹn.
+if [ "$NET_IN_IMAGE" -eq 0 ]; then
+    echo "# dns server: BỎ QUA có tên — ảnh aarch64 không còn TAP mạng (KT-421c/KT-423f, D2-282)"
+elif [ "${SOAK_ABORTED:-0}" -ne 0 ]; then
+    # **KT-348b** — soak dừng sớm vì hạ tầng thì số truy vấn không thể đủ N+1; không kết luận DNS.
     echo "# dns server: KHÔNG kết luận được (soak dừng sớm vì hạ tầng — xem dòng '# soak-aarch64.sh: hạ tầng')"
 else
     [ "${DNS_QUERIES:-0}" -ge $((N + 1)) ] || {
