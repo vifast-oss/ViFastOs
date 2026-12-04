@@ -41,7 +41,7 @@
 //!
 //! **KT-25 — IPC core 2** (D2-53 Q6/Q8/Q15; `v2/docs/k1c-ipc-semantics.md` §10-§12):
 //! - **receive window** 4 ô CSpace/TCB (`tcb_set_recv_window`; model API `[TK]`, không thêm chữ
-//!   ký ABI) + chuyển **≤ 4 cap** (`ipc::plan_cap_transfer`): cap nhận **mất `RIGHT_GRANT`**,
+//!   ký ABI) + chuyển **≤ 4 cap** (`ipc::plan_cap_transfer`): cap nhận **giữ** `RIGHT_GRANT` (`D2-290`),
 //!   giữ badge; thiếu GRANT/ô đích có cap ⇒ **thất bại mềm** (`cap_transfer_failed`), message
 //!   vẫn giao; cap trỏ chính Endpoint đang gọi + badge ⇒ **unwrap** vào `Message.badge`
 //!   (`extra_caps_unwrapped`).

@@ -37,7 +37,7 @@
 //!   (OR badge vào message, không chiếm window); thiếu `RIGHT_GRANT` / ô đích đã có cap ⇒
 //!   **thất bại mềm** (D2-53 Q6: message **vẫn** giao, `MessageInfo.caps` = số cap cài được,
 //!   `Machine::cap_transfer_failed` tăng, **không** thêm bit MessageInfo). Hàm này **không**
-//!   đổi trạng thái — `Machine` cài cap theo kế hoạch qua `derive` (bỏ `RIGHT_GRANT`).
+//!   đổi trạng thái — `Machine` cài cap theo kế hoạch qua `derive` (**giữ** `RIGHT_GRANT` — `D2-290`).
 
 use crate::kobj::{CapId, KError, ObjId, ObjType, SlotRef};
 

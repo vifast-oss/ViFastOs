@@ -39,7 +39,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         n
     }
 
-    /// **KT-63** — số cap **cài được** vào receive window qua đường IPC (`RIGHT_GRANT` đã bỏ).
+    /// **KT-63** — số cap **cài được** vào receive window qua đường IPC (`RIGHT_GRANT` giữ nguyên — `D2-290`).
     pub fn cap_transfer_installed(&self) -> u64 {
         self.cap_transfer_installed
     }
