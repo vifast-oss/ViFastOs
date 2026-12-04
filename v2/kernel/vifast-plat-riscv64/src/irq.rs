@@ -29,7 +29,7 @@
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use crate::core_bridge;
-use crate::{PLIC_BASE, UART0_BASE, UART0_IRQ};
+use crate::{UART0_BASE, UART0_IRQ};
 
 /// **Line tối đa hợp lệ** (PLIC cổ điển: nguồn `1..=1023`; `0` = "không có nguồn") — trả cho
 /// [`SyscallEnv::irq_line_count`](vifast_core::syscall::SyscallEnv::irq_line_count). `GetLine(0)`
@@ -136,11 +136,6 @@ pub fn note_claimed(line: u32) -> bool {
     true
 }
 
-/// Đếm claim = 0 (spurious) — TAP đọc.
-pub fn note_spurious() {
-    SPURIOUS.fetch_add(1, Ordering::Relaxed);
-}
-
 /// **Ngoài `with_machine`** — giao mọi ngắt đang pending của hart hiện tại cho core
 /// (`irq_deliver`): kernel mask + `notification_signal`. Trả số ngắt đã giao.
 ///
@@ -166,18 +161,6 @@ pub fn drain() -> usize {
                 DELIVERED.fetch_add(1, Ordering::Relaxed);
             }
         }
-    }
-    n
-}
-
-/// Số bit đang pending của hart hiện tại (chẩn đoán/TAP).
-pub fn pending_count() -> u32 {
-    let hart = current_hart().min(HARTS - 1);
-    let mut n = 0u32;
-    for w in 0..PEND_WORDS {
-        n += PENDING[hart * PEND_WORDS + w]
-            .load(Ordering::Relaxed)
-            .count_ones();
     }
     n
 }
@@ -226,7 +209,7 @@ pub fn loopback_write_byte(value: u8) {
 }
 
 /// Đọc và **tiêu thụ** byte RX trong loopback (hạ mức nguồn `RX data available`).
-pub fn loopback_read_byte() -> Option<u8> {
+pub(crate) fn loopback_read_byte() -> Option<u8> {
     if uart_read(UART_LSR) & 0x01 == 0 {
         return None;
     }
@@ -242,16 +225,6 @@ pub fn loopback_rearm(value: u8) {
         n += 1;
     }
     loopback_write_byte(value);
-}
-
-/// Đọc `LSR` (line status) qua MMIO kernel — 0x60 = THR empty + TEMT.
-pub fn uart_lsr() -> u8 {
-    uart_read(UART_LSR)
-}
-
-/// Địa chỉ PLIC (nhãn nền tảng) — dùng cho TAP evidence.
-pub const fn plic_base() -> u64 {
-    PLIC_BASE as u64
 }
 
 /// Line UART0 của QEMU `virt` — nguồn IRQ thật duy nhất của ảnh P1a.

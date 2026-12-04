@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **KT-77c** — ô `static` **một lần ghi** cho một object lớn, cấp phát trong `.bss` của ảnh.
+//! **KT-77c/KT-347** — ô `static` cho object/buffer lớn, cấp phát trong `.bss` của ảnh.
 //!
 //! # Vì sao cần
 //!
@@ -19,75 +19,17 @@
 //!
 //! # An toàn
 //!
-//! - Chỉ **một** lần ghi: `taken` chuyển `false → true` bằng `compare_exchange`; lần thứ hai trả
-//!   `None` (không ghi đè, không có hai `&mut` cùng lúc).
-//! - Người dùng là runtime kernel **tuần tự trên BSP** (hart phụ park trong `rust_secondary_main`),
-//!   đúng giả định đã dùng cho `Machine` (D2-84) — không có truy cập song song.
+//! Người dùng là runtime kernel **tuần tự trên BSP** (hart phụ park trong `rust_secondary_main`),
+//! đúng giả định đã dùng cho `Machine` (D2-84) — không có truy cập song song, không giữ hai
+//! `&mut` cùng lúc. `StaticSlot` một-lần-ghi của KT-77c **đã xoá** ở `KT-426` khi hết caller;
+//! kiểu còn lại là [`Scratch`] — buffer ELF/đường dẫn của `proc_exec`.
 
 use core::cell::UnsafeCell;
-use core::mem::MaybeUninit;
-use core::sync::atomic::{AtomicBool, Ordering};
-
-/// Ô `static` chứa **một** `T` dựng một lần, trả `&'static mut T`.
-pub struct StaticSlot<T> {
-    inner: UnsafeCell<MaybeUninit<T>>,
-    taken: AtomicBool,
-}
-
-// SAFETY: xem khối "An toàn" ở đầu tệp — một lần ghi, một người dùng tuần tự trên BSP.
-unsafe impl<T: Send> Sync for StaticSlot<T> {}
-
-impl<T> Default for StaticSlot<T> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl<T> StaticSlot<T> {
-    /// Ô chưa có giá trị — dùng được trong `static` (không cấp phát, `.bss`).
-    pub const fn new() -> Self {
-        Self {
-            inner: UnsafeCell::new(MaybeUninit::uninit()),
-            taken: AtomicBool::new(false),
-        }
-    }
-
-    /// Dựng `T` **một lần** bằng `make` rồi trả `&'static mut T`.
-    ///
-    /// `None` ⇔ `make` trả `None` (giữ ô trống cho lần sau) hoặc ô đã được dựng trước đó.
-    pub fn init_with(&self, make: impl FnOnce() -> Option<T>) -> Option<&'static mut T> {
-        if self
-            .taken
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
-        {
-            return None;
-        }
-        let value = match make() {
-            Some(value) => value,
-            None => {
-                self.taken.store(false, Ordering::SeqCst);
-                return None;
-            }
-        };
-        // SAFETY: `taken` vừa chuyển false→true nên chỉ nhánh này ghi; `UnsafeCell` cho phép ghi
-        // qua `&self`; sau khi ghi, `assume_init_mut` hợp lệ vì giá trị đã được khởi tạo đủ.
-        unsafe {
-            let slot = &mut *self.inner.get();
-            slot.write(value);
-            Some(slot.assume_init_mut())
-        }
-    }
-
-    /// `true` ⇔ ô đã có giá trị (chẩn đoán, không cấp quyền truy cập).
-    pub fn is_filled(&self) -> bool {
-        self.taken.load(Ordering::SeqCst)
-    }
-}
 
 /// **KT-347** — ô `static` **tái dùng** cho buffer scratch tuần tự (ví dụ byte ELF đọc từ FS).
 ///
-/// Khác [`StaticSlot`] (một lần ghi): ô này dùng lại được nhiều lượt. Bất biến an toàn: chỉ
+/// Khác `StaticSlot` (một lần ghi — đã xoá ở `KT-426`): ô này dùng lại được nhiều lượt. Bất biến
+/// an toàn: chỉ
 /// **một** người dùng tuần tự (vòng lặp chính của kernel trên BSP — cùng giả định D2-84 của
 /// `Machine`) và **không** giữ hai `&mut` cùng lúc; `borrow` trả `&mut` trong thời gian ngắn.
 pub struct Scratch<T> {

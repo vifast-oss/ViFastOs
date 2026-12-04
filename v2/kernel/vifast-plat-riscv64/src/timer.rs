@@ -160,7 +160,7 @@ pub fn init() -> TimerArm {
 /// `trap_sstatus` = `sstatus` trong trapframe (lúc trap), `handler_sstatus` = `csrr sstatus` **bây
 /// giờ** (trong handler, SIE đã bị hardware xoá). Trả `None` nếu chưa arm (ngắt lạc) — handler nên
 /// nạp `u64::MAX` để dập ngắt thay vì bắn lại liên tục.
-pub fn on_timer_interrupt(trap_sstatus: u64, handler_sstatus: u64) -> Option<TickSample> {
+pub(crate) fn on_timer_interrupt(trap_sstatus: u64, handler_sstatus: u64) -> Option<TickSample> {
     let now = now_ticks();
     let sample: TickSample = stats().record_tick(now)?;
     stats().record_sstatus(trap_sstatus, handler_sstatus);

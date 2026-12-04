@@ -38,7 +38,6 @@ use crate::apic;
 use crate::asm;
 #[cfg(feature = "core")]
 use crate::core_bridge;
-use crate::exc;
 
 /// Vector IDT nhỏ nhất của ngắt phần cứng (`0..31` là exception).
 pub const IRQ_LINE_MIN: u16 = 32;
@@ -154,7 +153,7 @@ pub fn ioapic_entries() -> u32 {
 /// Thứ tự an toàn: ghi **destination (word cao)** trước rồi mới ghi word thấp (vector + mask = 0)
 /// — nếu ngược, một ngắt có thể tới với destination cũ. ISA IRQ là **edge**, polarity **high**
 /// ⇒ bit 13/15 = 0 (giữ nguyên mặc định của QEMU).
-pub fn program_redirection(pin: u32, vector: u8) -> bool {
+pub(crate) fn program_redirection(pin: u32, vector: u8) -> bool {
     let Some(reg) = apic::ioapic_redtbl_reg(pin) else {
         return false;
     };
@@ -175,7 +174,7 @@ pub fn program_redirection(pin: u32, vector: u8) -> bool {
 }
 
 /// Mask một `pin` IOAPIC (không đổi vector/destination).
-pub fn mask_pin(pin: u32) {
+pub(crate) fn mask_pin(pin: u32) {
     if let Some(reg) = apic::ioapic_redtbl_reg(pin) {
         let low = ioapic_read(reg);
         ioapic_write(reg, apic::ioapic_redir_low_masked(low));
@@ -183,7 +182,7 @@ pub fn mask_pin(pin: u32) {
 }
 
 /// `true` ⇔ redirection `pin` đang **không** mask.
-pub fn pin_unmasked(pin: u32) -> bool {
+pub(crate) fn pin_unmasked(pin: u32) -> bool {
     apic::ioapic_redtbl_reg(pin)
         .map(|reg| !apic::ioapic_redir_is_masked(ioapic_read(reg)))
         .unwrap_or(false)
@@ -206,7 +205,7 @@ pub fn is_registered(vector: u64) -> bool {
 /// Pin IOAPIC của `vector` (`vector - 32`) nếu thuộc dải ISA `0..=23`; `None` ⇔ không ánh xạ được
 /// (vector `56..=255` không có nguồn IOAPIC — đăng ký handler ở đó là hợp lệ nhưng line chỉ bật
 /// được khi là MSI).
-pub fn isa_pin(vector: u16) -> Option<u32> {
+pub(crate) fn isa_pin(vector: u16) -> Option<u32> {
     let irq = u32::from(vector).checked_sub(u32::from(IRQ_LINE_MIN))?;
     (irq <= u32::from(ISA_IRQ_MAX)).then_some(irq)
 }
@@ -308,24 +307,12 @@ pub fn drain() -> usize {
     }
 }
 
-/// Số bit pending của hart hiện tại.
-pub fn pending_count() -> u32 {
-    let hart = current_hart();
-    let mut n = 0u32;
-    for w in 0..WORDS {
-        n += PENDING[hart * WORDS + w]
-            .load(Ordering::Relaxed)
-            .count_ones();
-    }
-    n
-}
-
 // ---------------------------------------------------------------------------------------------
 // PCI MSI / MSI-X — routing ở **bảng của nền tảng**
 // ---------------------------------------------------------------------------------------------
 
 /// Địa chỉ địa chỉ MSI của LAPIC: `0xFEE0_0000 | dest << 12` (SDM Vol 3A §10.11).
-pub const fn msi_address(dest: u8) -> u32 {
+pub(crate) const fn msi_address(dest: u8) -> u32 {
     0xFEE0_0000 | ((dest as u32) << 12)
 }
 
@@ -354,17 +341,12 @@ fn cfg_write32(bus: u8, dev: u8, func: u8, off: u8, value: u32) {
 }
 
 /// Tách **BDF nén** `(bus<<8)|(dev<<3)|fn` (cùng mã hoá `IOSpace.Attach`, `D2-274`).
-pub const fn bdf_parts(bdf: u16) -> (u8, u8, u8) {
+pub(crate) const fn bdf_parts(bdf: u16) -> (u8, u8, u8) {
     (
         (bdf >> 8) as u8,
         ((bdf >> 3) & 0x1F) as u8,
         (bdf & 0x07) as u8,
     )
-}
-
-/// Ghép BDF nén từ ba trường (đối chiếu test).
-pub const fn bdf_pack(bus: u8, dev: u8, func: u8) -> u16 {
-    ((bus as u16) << 8) | (((dev as u16) & 0x1F) << 3) | ((func as u16) & 0x07)
 }
 
 /// Duyệt danh sách capability của function; trả `(cap_id, offset)` của **MSI** `0x05` hoặc
@@ -506,7 +488,7 @@ fn free_route() -> Option<usize> {
 /// Mã lỗi (đã chiếu về tập `errors` của `IrqControl.GetMsi`): `Busy` 14 (BDF/vector đã route),
 /// `InvalidArgument` 5 (function không tồn tại), `NotSupported` 18 (không có capability
 /// MSI/MSI-X, bảng MSI-X không đủ lớn, BAR không hỗ trợ).
-pub fn msi_route(bdf: u16, vector: u16) -> Result<(), u64> {
+pub(crate) fn msi_route(bdf: u16, vector: u16) -> Result<(), u64> {
     let (bus, dev, func) = bdf_parts(bdf);
     if cfg_read32(bus, dev, func, 0x00) == 0xFFFF_FFFF {
         // Không có function (vendor/device = 0xFFFF) ⇒ BDF sai.
@@ -539,7 +521,7 @@ pub fn msi_route(bdf: u16, vector: u16) -> Result<(), u64> {
 
 /// **Rollback** routing `bdf` (idempotent — `GetMsi` gọi khi core không commit được handler):
 /// mask capability MSI/MSI-X rồi xoá ô bảng.
-pub fn msi_unroute(bdf: u16) {
+pub(crate) fn msi_unroute(bdf: u16) {
     let (bus, dev, func) = bdf_parts(bdf);
     if let Some((id, cap)) = find_msi_cap(bus, dev, func) {
         let ctrl = cfg_read32(bus, dev, func, cap.wrapping_add(2));
@@ -558,11 +540,6 @@ pub fn msi_unroute(bdf: u16) {
 /// `true` ⇔ `bdf` đang route MSI (TAP/ảnh kiểm).
 pub fn msi_routed(bdf: u16) -> bool {
     route_index(bdf).is_some()
-}
-
-/// `true` ⇔ vector của ảnh kiểm là vector IDT phần cứng hợp lệ (dùng cho `# irq:` evidence).
-pub const fn vector_ok(vector: u16) -> bool {
-    vector >= IRQ_LINE_MIN && vector <= IRQ_LINE_COUNT && (vector as u8) != exc::VEC_SPURIOUS
 }
 
 // ---------------------------------------------------------------------------------------------

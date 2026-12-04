@@ -41,10 +41,7 @@ use core::arch::asm;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use vifast_plat_common::ipi::{IpiKind, KindSet};
-use vifast_plat_common::smp::{hart_bit, mask_count, HartMask, MAX_HARTS};
-use vifast_pte::sv39::satp_asid;
-#[cfg(feature = "ktest")]
-use vifast_pte::sv39::{PTE_EXEC, PTE_READ, PTE_WRITE};
+use vifast_plat_common::smp::{hart_bit, HartMask, MAX_HARTS};
 // **KT-409b**: phần ngữ nghĩa TLB/ASID nay ở `vifast_plat_riscv64_logic::tlb` (dời khỏi `plat-common`).
 use vifast_plat_common::Platform;
 pub use vifast_plat_riscv64_logic::tlb::*;
@@ -252,11 +249,6 @@ pub fn active_on() -> u64 {
     ACTIVE_ON.bits()
 }
 
-/// Hart có đang nạp ASID kernel không.
-pub fn is_active(hart: usize) -> bool {
-    ACTIVE_ON.contains(hart)
-}
-
 /// Lease kernel hiện tại.
 pub fn lease() -> AsidLease {
     AsidLease {
@@ -274,11 +266,6 @@ pub fn asid_state() -> AsidState {
 /// Số hiệu shootdown gần nhất đã phát.
 pub fn last_seq() -> u64 {
     SEQ.load(Ordering::SeqCst)
-}
-
-/// Tổng số shootdown đã phát.
-pub fn shootdown_count() -> u64 {
-    SHOOTDOWNS.load(Ordering::SeqCst)
 }
 
 /// `acked_seq` của `hart` (0 = chưa ack gì; TAP in bằng chứng).
@@ -302,7 +289,7 @@ pub fn request_seq(hart: usize) -> u64 {
 }
 
 /// Mask hart đã ack `seq` (chỉ đọc; không bao gồm logic `active_on`).
-pub fn ack_mask(seq: u64) -> u64 {
+pub(crate) fn ack_mask(seq: u64) -> u64 {
     let mut acked = [0u64; MAX_HARTS];
     for (hart, slot) in acked.iter_mut().enumerate() {
         *slot = ACKED[hart].load(Ordering::SeqCst);
@@ -380,11 +367,6 @@ pub fn allocate_lease() -> AsidLease {
     ASIDS.allocate()
 }
 
-/// Free một lease (ASID về hưu trong thế hệ — không trả free-list; Q4).
-pub fn free_lease(lease: AsidLease) -> bool {
-    ASIDS.free(lease)
-}
-
 /// Thay lease kernel bằng `lease`, áp ASID lên hart hiện tại và — nếu `rollover` — phát **một**
 /// `FlushScope::All` tới `active_on` (cạn ASID ⇒ `generation += 1` + flush toàn bộ, Q4).
 ///
@@ -436,7 +418,7 @@ fn post_request(hart: usize, seq: u64, asid: u16, scope: FlushScope) -> ipi::Pos
 /// Trả `true` ⇔ vừa xử lý một yêu cầu **mới** (đã flush + ack). Hart nhận **adopt** ASID trong
 /// yêu cầu trước khi flush (giữ mọi hart cùng thế hệ ASID — nếu thiếu bước này, một hart còn thẻ
 /// ASID cũ sẽ không bị `sfence (asid mới, va)` xả ⇒ stale TLB thật).
-pub fn handle_kinds(kinds: KindSet) -> bool {
+pub(crate) fn handle_kinds(kinds: KindSet) -> bool {
     if !kinds.contains(IpiKind::TlbFlush) {
         return false;
     }
@@ -610,27 +592,6 @@ pub fn shootdown(scope: FlushScope, timeout_ticks: u64) -> ShootdownOutcome {
     }
 }
 
-/// Số hart **còn thiếu** ack của lần shootdown gần nhất (chẩn đoán).
-pub fn last_missing() -> u64 {
-    let info = last_shootdown();
-    ack_missing(info.acked, info.targets)
-}
-
-/// Số hart trong `active_on` (tiện log/TAP).
-pub fn active_count() -> usize {
-    mask_count(active_on()) as usize
-}
-
-/// Đọc `satp` của hart hiện tại (wrapper cho TAP; `mmu` cũng có).
-pub fn satp_asid_now() -> u16 {
-    satp_asid(mmu::satp_now())
-}
-
-/// `true` ⇔ lease kernel đã init và không phải `ASID_NONE`.
-pub fn initialized() -> bool {
-    asid() != ASID_NONE
-}
-
 /// Chỉ dùng nội bộ: đọc leaf PTE level-1 của VA thử nghiệm (ktest) — khai báo ở `mmu`.
 #[cfg(feature = "ktest")]
 pub use crate::mmu::{
@@ -655,18 +616,6 @@ pub fn write_phys_u64(pa: u64, value: u64) -> bool {
         }
         None => false,
     }
-}
-
-/// `true` ⇔ PTE của VA thử nghiệm là leaf 4 KiB/2 MiB không exec (bằng chứng dựng bảng).
-#[cfg(feature = "ktest")]
-pub fn probe_leaf_ok(pa: u64) -> bool {
-    let walk = mmu::walk_sw(PROBE_VA);
-    walk.valid
-        && walk.leaf
-        && walk.level == 1
-        && walk.phys == pa
-        && walk.raw() & PTE_EXEC == 0
-        && walk.raw() & (PTE_READ | PTE_WRITE) == (PTE_READ | PTE_WRITE)
 }
 
 const _: () = {

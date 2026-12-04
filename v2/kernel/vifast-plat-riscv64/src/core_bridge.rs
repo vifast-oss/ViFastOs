@@ -326,7 +326,7 @@ pub fn init(base: u64, bytes: usize) -> CoreReport {
 }
 
 /// `true` ⇔ model core đã `init` (object layer **bắt buộc** gọi `init` trước — `KT-417k`).
-pub fn is_initialized() -> bool {
+pub(crate) fn is_initialized() -> bool {
     MACHINE_INIT.load(Ordering::Acquire)
 }
 

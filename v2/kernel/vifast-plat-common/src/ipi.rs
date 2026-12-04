@@ -126,7 +126,7 @@ impl IpiKind {
     /// `TlbFlush`/`VmKick` có bit riêng; năm loại còn lại (`Wake`, `Reschedule`, `Migrate`,
     /// `Stop`, `PowerReq`) đều cần hart đích **chạy** nên dùng bit `Wake` — gộp chuông là đúng
     /// ngữ nghĩa coalesce của tầng 1 (không mất kind nào **của tầng 2**, vì payload ở ring).
-    pub const fn for_msg(msg: Msg) -> Self {
+    pub(crate) const fn for_msg(msg: Msg) -> Self {
         match msg {
             Msg::TlbFlush { .. } => Self::TlbFlush,
             Msg::VmKick { .. } => Self::VmKick,
@@ -442,7 +442,7 @@ impl<const N: usize> HartTier2<N> {
     ///
     /// Thứ tự **bắt buộc**: ring trước, chuông sau — chuông là `Release`/`AcqRel` nên người nhận
     /// thấy message (hoặc cờ) trước khi thấy bit.
-    pub fn send_as(&self, kind: IpiKind, msg: Msg) -> Tier2Send {
+    pub(crate) fn send_as(&self, kind: IpiKind, msg: Msg) -> Tier2Send {
         let outcome = self.ring.post(msg);
         // **Đột biến** `mut-tier2-no-doorbell-on-overflow`: ring đầy ⇒ **không** rung chuông ⇒
         // hart đích không bao giờ bị đánh thức cho message đã rơi ⇒ **mất wake**. Chỉ dùng cho
@@ -708,35 +708,11 @@ impl PerHartIpiStats {
         self.slots.get(hart)
     }
 
-    /// Tổng `sent` trên mọi hart.
-    pub fn total_sent(&self) -> u64 {
-        self.slots
-            .iter()
-            .map(|slot| slot.snapshot().sent)
-            .sum::<u64>()
-    }
-
-    /// Tổng `delivered` trên mọi hart.
-    pub fn total_delivered(&self) -> u64 {
-        self.slots
-            .iter()
-            .map(|slot| slot.snapshot().delivered)
-            .sum::<u64>()
-    }
-
     /// Tổng `traps` trên mọi hart.
     pub fn total_traps(&self) -> u64 {
         self.slots
             .iter()
             .map(|slot| slot.snapshot().traps)
-            .sum::<u64>()
-    }
-
-    /// Tổng `spurious` trên mọi hart.
-    pub fn total_spurious(&self) -> u64 {
-        self.slots
-            .iter()
-            .map(|slot| slot.snapshot().spurious)
             .sum::<u64>()
     }
 }

@@ -165,13 +165,13 @@ pub fn map_user_stack(
 ///
 /// Trả về số Frame thật sự được thu hồi (`revoke` Frame thành công) — evidence `# exec:` đếm
 /// `freed=`; VSpace thu hồi riêng.
-pub fn release_pages(vspace: CapId, pages: &InitPages) -> usize {
+pub(crate) fn release_pages(vspace: CapId, pages: &InitPages) -> usize {
     release_with(aobj::layer(), vspace, pages)
 }
 
 /// Như [`release_pages`] nhưng dùng **`m` đang có** — loader đang giữ `&mut Machine` nên không
 /// được gọi `aobj::layer()` lần hai (hai `&mut` cùng lúc trên một static).
-pub fn release_with(m: aobj::ObjectLayer, vspace: CapId, pages: &InitPages) -> usize {
+pub(crate) fn release_with(m: aobj::ObjectLayer, vspace: CapId, pages: &InitPages) -> usize {
     let mut freed = 0usize;
     let mut index = 0;
     while index < pages.len() {

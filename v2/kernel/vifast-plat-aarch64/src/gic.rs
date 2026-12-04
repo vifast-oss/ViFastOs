@@ -260,11 +260,6 @@ pub const fn is_spurious(intid: u64) -> bool {
     intid >= ICC_SPURIOUS_MIN
 }
 
-/// `true` ⇔ `intid` là **SGI** (`0..15`) — dải duy nhất mà KT-259 dùng cho IPI.
-pub const fn is_sgi(intid: u64) -> bool {
-    intid < 16
-}
-
 // =====================================================================================
 // SPI — **KT-406** (UART RX IRQ thật)
 // =====================================================================================
@@ -463,7 +458,7 @@ pub fn enable_spi(dist_base: u64, intid: u64, aff0: u8) -> Result<SpiInfo, GicEr
 }
 
 /// Tắt lại **một SPI** đã bật bằng [`enable_spi`]; `true` ⇔ đọc lại thấy bit đã 0.
-pub fn disable_spi(dist_base: u64, intid: u64) -> Result<bool, GicError> {
+pub(crate) fn disable_spi(dist_base: u64, intid: u64) -> Result<bool, GicError> {
     let word = spi_word(intid).ok_or(GicError::InvalidSpi)?;
     let bit = spi_bit(intid).ok_or(GicError::InvalidSpi)?;
     write32(dist_base + GICD_ICENABLER + word * 4, bit);
@@ -473,7 +468,7 @@ pub fn disable_spi(dist_base: u64, intid: u64) -> Result<bool, GicError> {
 
 /// **`KT-419c`** — đọc `GICD_CTLR` (bằng chứng distributor đã bật `ARE_NS|EnableGrp1NS` và
 /// `RWP = 0`). Chỉ đọc thanh ghi — không đổi trạng thái.
-pub fn distributor_ctlr(dist_base: u64) -> u32 {
+pub(crate) fn distributor_ctlr(dist_base: u64) -> u32 {
     read32(dist_base + GICD_CTLR)
 }
 
@@ -514,7 +509,7 @@ pub fn redistributor_waker(hart: usize) -> Result<u32, GicError> {
 }
 
 /// Gửi **SGI** `sgi` tới `hart` qua `ICC_SGI1R_EL1` (topology phẳng).
-pub fn send_sgi(hart: usize, sgi: u32) -> Result<(), GicError> {
+pub(crate) fn send_sgi(hart: usize, sgi: u32) -> Result<(), GicError> {
     let value = sgi1r_for_hart(sgi, hart).ok_or(GicError::InvalidHart)?;
     asm::write_icc_sgi1r_el1(value);
     asm::isb();

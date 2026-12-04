@@ -82,7 +82,7 @@ pub fn outb(port: u16, value: u8) {
 
 /// Ghi một word ra cổng I/O 16-bit (`out dx, ax`).
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
-pub fn outw(port: u16, value: u16) {
+pub(crate) fn outw(port: u16, value: u16) {
     // SAFETY: như `outb`.
     unsafe {
         asm!(
@@ -112,7 +112,7 @@ pub fn inb(port: u16) -> u8 {
 
 /// Ghi một dword ra cổng I/O 32-bit (`out dx, eax`) — **KT-274**: `CONFIG_ADDRESS` `0xCF8`.
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
-pub fn outl(port: u16, value: u32) {
+pub(crate) fn outl(port: u16, value: u32) {
     // SAFETY: `out` chỉ ghi cổng I/O; `nomem`/`nostack` đúng vì không đụng bộ nhớ/stack.
     unsafe {
         asm!(
@@ -126,7 +126,7 @@ pub fn outl(port: u16, value: u32) {
 
 /// Đọc một dword từ cổng I/O 32-bit (`in eax, dx`) — **KT-274**: `CONFIG_DATA` `0xCFC`.
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
-pub fn inl(port: u16) -> u32 {
+pub(crate) fn inl(port: u16) -> u32 {
     let value: u32;
     // SAFETY: `in` chỉ đọc cổng I/O; không đụng bộ nhớ.
     unsafe {
@@ -155,7 +155,7 @@ pub fn write_cr3(value: u64) {
 
 /// `invlpg` cho **một** trang — **KT-340a** (sau khi đổi lá bảng trang).
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
-pub fn invlpg(va: u64) {
+pub(crate) fn invlpg(va: u64) {
     // SAFETY: `invlpg` ở CPL0; `va` là địa chỉ canonical bất kỳ.
     unsafe {
         asm!("invlpg [{}]", in(reg) va, options(nostack, preserves_flags));
@@ -178,7 +178,7 @@ pub fn read_cr3() -> u64 {
 /// Ghi một bit mà CPU **không** hỗ trợ ⇒ `#GP` ngay lệnh `mov cr4` ⇒ boot chết; vì vậy caller
 /// ([`crate::pcid::enable`]) kiểm `CPUID.01H:ECX[17]` **trước** khi gọi.
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
-pub fn write_cr4(value: u64) {
+pub(crate) fn write_cr4(value: u64) {
     // SAFETY: `mov cr4, r64` ở CPL0; caller chỉ bật bit mà `CPUID` vừa xác nhận là có.
     unsafe {
         asm!("mov cr4, {}", in(reg) value, options(nomem, nostack, preserves_flags));
@@ -191,7 +191,7 @@ pub fn write_cr4(value: u64) {
 /// có kiểm soát" là đúng trên CPU đang chạy — `-cpu qemu64` **không** có `PCID`, `-cpu max` **có**.
 /// `CPUID` không truy cập bộ nhớ, không tác dụng phụ; `EBX` để LLVM tự cấp thanh ghi.
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
-pub fn cpuid_leaf1() -> (u32, u32, u32) {
+pub(crate) fn cpuid_leaf1() -> (u32, u32, u32) {
     let eax: u32;
     let ecx: u32;
     let edx: u32;
@@ -219,7 +219,7 @@ pub fn cpuid_leaf1() -> (u32, u32, u32) {
 /// Trả `None` ⇔ CPU **không** có leaf 7 (`CPUID.00H:EAX < 7`) — khi đó hai bit kia vô nghĩa và
 /// ghi `CR4` với chúng sẽ `#GP`. Caller **phải** kiểm trước khi bật (fail-safe, không đoán).
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
-pub fn cpuid_leaf7_ebx() -> Option<u32> {
+pub(crate) fn cpuid_leaf7_ebx() -> Option<u32> {
     let max_leaf: u32;
     // SAFETY: `cpuid` chỉ đọc thanh ghi; leaf 0 hợp lệ trên mọi CPU ≥ 486.
     unsafe {
@@ -582,7 +582,7 @@ pub fn outb(_port: u16, _value: u8) {
 
 /// Stub host của [`outw`].
 #[cfg(not(all(target_arch = "x86_64", target_os = "none")))]
-pub fn outw(_port: u16, _value: u16) {
+pub(crate) fn outw(_port: u16, _value: u16) {
     host_only("outw")
 }
 
@@ -594,13 +594,13 @@ pub fn inb(_port: u16) -> u8 {
 
 /// Stub host của [`outl`].
 #[cfg(not(all(target_arch = "x86_64", target_os = "none")))]
-pub fn outl(_port: u16, _value: u32) {
+pub(crate) fn outl(_port: u16, _value: u32) {
     host_only("outl")
 }
 
 /// Stub host của [`inl`].
 #[cfg(not(all(target_arch = "x86_64", target_os = "none")))]
-pub fn inl(_port: u16) -> u32 {
+pub(crate) fn inl(_port: u16) -> u32 {
     host_only("inl")
 }
 
@@ -618,13 +618,13 @@ pub fn write_cr3(_value: u64) {
 
 /// Stub host của [`write_cr4`] (**KT-413b**).
 #[cfg(not(all(target_arch = "x86_64", target_os = "none")))]
-pub fn write_cr4(_value: u64) {
+pub(crate) fn write_cr4(_value: u64) {
     host_only("write_cr4")
 }
 
 /// Stub host của [`invlpg`].
 #[cfg(not(all(target_arch = "x86_64", target_os = "none")))]
-pub fn invlpg(_va: u64) {
+pub(crate) fn invlpg(_va: u64) {
     host_only("invlpg")
 }
 
@@ -636,7 +636,7 @@ pub fn read_msr(_msr: u32) -> u64 {
 
 /// Stub host của [`cpuid_leaf1`] (**KT-340d**).
 #[cfg(not(all(target_arch = "x86_64", target_os = "none")))]
-pub fn cpuid_leaf1() -> (u32, u32, u32) {
+pub(crate) fn cpuid_leaf1() -> (u32, u32, u32) {
     host_only("cpuid_leaf1")
 }
 

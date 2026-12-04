@@ -100,7 +100,7 @@ pub fn probe_fault(kind: ProbeKind, addr: u64) -> Option<ProbeTrap> {
 ///
 /// Ghi lại trapframe (nguồn duy nhất của `FaultKind`), đặt `sepc` về `probe_after` để resume
 /// ngay sau instruction lỗi, rồi trả `true` (handler không dump/PANIC).
-pub fn on_trap(tf: &mut TrapFrame) -> bool {
+pub(crate) fn on_trap(tf: &mut TrapFrame) -> bool {
     if ARMED.load(Ordering::SeqCst) == 0 {
         return false;
     }

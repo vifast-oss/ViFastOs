@@ -168,17 +168,17 @@ pub struct ExecReport {
 
 impl ExecReport {
     /// `frames` **không** đổi (không rò Frame).
-    pub fn frames_same(&self) -> bool {
+    pub(crate) fn frames_same(&self) -> bool {
         self.before.frames == self.after.frames
     }
 
     /// `objects` **không** đổi.
-    pub fn objects_same(&self) -> bool {
+    pub(crate) fn objects_same(&self) -> bool {
         self.before.objects == self.after.objects
     }
 
     /// `caps` **không** đổi.
-    pub fn caps_same(&self) -> bool {
+    pub(crate) fn caps_same(&self) -> bool {
         self.before.caps == self.after.caps
     }
 
@@ -237,7 +237,7 @@ pub fn exec(
 /// Cùng **nguyên tử** và cùng thứ tự 6 bước với [`exec`]; khác duy nhất nguồn byte: caller đọc
 /// tệp vào buffer (API `proc_fs::read_file`) rồi truyền lát cắt. `bytes` **không** cần `'static`
 /// (buffer scratch của kernel), nên không phải nhúng ELF vào ảnh.
-pub fn exec_bytes(
+pub(crate) fn exec_bytes(
     bytes: &[u8],
     cur: &mut LoadedInit,
     pid: usize,

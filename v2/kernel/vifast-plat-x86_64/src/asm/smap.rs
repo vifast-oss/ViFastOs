@@ -48,13 +48,13 @@ pub fn set_smap_enabled(on: bool) {
 }
 
 /// `true` ⇔ `CR4.SMAP` đã bật ⇒ `stac`/`clac` dùng được.
-pub fn smap_enabled() -> bool {
+pub(crate) fn smap_enabled() -> bool {
     SMAP_ON.load(Ordering::Relaxed)
 }
 
 /// Bật `RFLAGS.AC` — cho phép CPL0 chạm trang `US=1` cho tới `clac` kế tiếp.
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
-pub fn stac() {
+pub(crate) fn stac() {
     // SAFETY: `stac` ở CPL0; chỉ đổi `RFLAGS.AC`, không đụng bộ nhớ.
     unsafe {
         asm!("stac", options(nomem, nostack));
@@ -63,7 +63,7 @@ pub fn stac() {
 
 /// Tắt `RFLAGS.AC` — đóng cửa sổ truy cập trang user.
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
-pub fn clac() {
+pub(crate) fn clac() {
     // SAFETY: như `stac`.
     unsafe {
         asm!("clac", options(nomem, nostack));
@@ -72,13 +72,13 @@ pub fn clac() {
 
 /// Stub host của [`stac`] — **panic** (không có `RFLAGS` của khách trên host).
 #[cfg(not(all(target_arch = "x86_64", target_os = "none")))]
-pub fn stac() {
+pub(crate) fn stac() {
     super::host_only("stac")
 }
 
 /// Stub host của [`clac`] — **panic**.
 #[cfg(not(all(target_arch = "x86_64", target_os = "none")))]
-pub fn clac() {
+pub(crate) fn clac() {
     super::host_only("clac")
 }
 

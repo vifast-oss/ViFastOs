@@ -131,7 +131,7 @@ pub const fn range_pages(len: u64) -> u64 {
 /// `dsb ishst` **một lần** cho cả range (nó là hàng rào cho store bảng trang, không phải cho từng
 /// VA), rồi `tlbi vae1is` **mỗi trang**, rồi `dsb ish` + `isb` — đúng thứ tự của
 /// [`LOCAL_SEQUENCE`], chỉ gộp bước 1 và 3 ra khỏi vòng lặp.
-pub fn apply_local_range(start: u64, len: u64) {
+pub(crate) fn apply_local_range(start: u64, len: u64) {
     asm::dsb_ishst();
     for page in 0..range_pages(len) {
         asm::tlbi_vae1is(crate::tlb::tlbi_va_arg(start + page * PAGE_BYTES));
@@ -141,22 +141,12 @@ pub fn apply_local_range(start: u64, len: u64) {
 }
 
 /// Chạy chuỗi **của hart phụ** ([`REMOTE_SEQUENCE`]) cho **một range** — gọi từ handler SGI.
-pub fn apply_remote_range(start: u64, len: u64) {
+pub(crate) fn apply_remote_range(start: u64, len: u64) {
     for page in 0..range_pages(len) {
         asm::tlbi_vae1is(crate::tlb::tlbi_va_arg(start + page * PAGE_BYTES));
     }
     asm::dsb_ish();
     asm::isb();
-}
-
-/// Chạy chuỗi **cục bộ** ([`LOCAL_SEQUENCE`]) cho `va`.
-pub fn apply_local(va: u64) {
-    apply_local_range(va, 0);
-}
-
-/// Chạy chuỗi **của hart phụ** ([`REMOTE_SEQUENCE`]) cho `va` — gọi từ handler SGI.
-pub fn apply_remote(va: u64) {
-    apply_remote_range(va, 0);
 }
 
 // =====================================================================================
@@ -352,7 +342,7 @@ pub fn invalidate(va: u64, targets: Targets) -> Shootdown {
 ///
 /// `len == 0` ⇒ đúng một trang — cùng ngữ nghĩa [`invalidate`]. Thứ tự bước giống hệt
 /// [`invalidate`]; chỉ payload `(start, len)` thay cho một `va`.
-pub fn invalidate_range(start: u64, len: u64, targets: Targets) -> Shootdown {
+pub(crate) fn invalidate_range(start: u64, len: u64, targets: Targets) -> Shootdown {
     ACKS.reset();
     // LEN **trước** VA: cặp `(va, len)` nhất quán với người đọc (xem `PENDING_LEN`).
     PENDING_LEN.store(len, Ordering::Release);

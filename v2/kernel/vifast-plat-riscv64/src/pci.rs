@@ -185,7 +185,7 @@ impl PciBus for EcamBus {
 /// identity của chính cửa sổ PCIe driver map (`mmu::map_mmio`) — tức gán BAR vào đó sẽ đè lên
 /// mapping khác (image/RAM/ECAM/PLIC…). Trang **chưa map** không tính là xung đột (chưa có gì để
 /// đè); lớp kiểm còn lại là `RESERVED_RANGES` + BAR function khác.
-pub fn mmu_range_conflict(assigned: u64, size: u64) -> bool {
+pub(crate) fn mmu_range_conflict(assigned: u64, size: u64) -> bool {
     let end = assigned.saturating_add(size);
     let mut page = assigned & !0xfff;
     while page < end {

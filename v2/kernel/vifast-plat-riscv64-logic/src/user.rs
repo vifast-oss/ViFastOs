@@ -251,20 +251,20 @@ impl UserTask {
     }
 
     /// Ghi nhận `(a0, a1)` trả về cho user.
-    pub fn record_return(&self, error: u64, value: u64) {
+    pub(crate) fn record_return(&self, error: u64, value: u64) {
         self.last_error.store(error, Ordering::Relaxed);
         self.last_value.store(value, Ordering::Relaxed);
     }
 
     /// Ghi nhận một syscall **ngoài dải** đã bị từ chối bằng mã lỗi ABI.
-    pub fn record_bad(&self, nr: u64, error: u64) {
+    pub(crate) fn record_bad(&self, nr: u64, error: u64) {
         self.bad_calls.fetch_add(1, Ordering::Relaxed);
         self.last_bad_nr.store(nr, Ordering::Relaxed);
         self.last_bad_error.store(error, Ordering::Relaxed);
     }
 
     /// Ghi nhận `DebugPutStr` in thành công `bytes` byte user.
-    pub fn record_put(&self, bytes: u64) {
+    pub(crate) fn record_put(&self, bytes: u64) {
         self.put_calls.fetch_add(1, Ordering::Relaxed);
         self.put_bytes.fetch_add(bytes, Ordering::Relaxed);
     }

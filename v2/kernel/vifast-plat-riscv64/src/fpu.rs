@@ -95,7 +95,7 @@ fn area_ptr(slot: usize) -> *mut FpuArea {
 }
 
 /// Đọc `sstatus.FS` (0..3).
-pub fn read_fs() -> u64 {
+pub(crate) fn read_fs() -> u64 {
     let value: u64;
     // SAFETY: chỉ đọc CSR `sstatus` của hart hiện tại.
     unsafe { asm!("csrr {}, sstatus", out(reg) value, options(nomem, nostack)) };
@@ -103,7 +103,7 @@ pub fn read_fs() -> u64 {
 }
 
 /// Đặt `sstatus.FS` = `fs` (0..3) — xoá hai bit rồi đặt lại, không đụng bit khác.
-pub fn set_fs(fs: u64) {
+pub(crate) fn set_fs(fs: u64) {
     let bits = (fs & 0b11) << SSTATUS_FS_SHIFT;
     // SAFETY: chỉ sửa hai bit `FS` của CSR `sstatus` của hart hiện tại.
     unsafe {

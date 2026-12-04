@@ -111,11 +111,6 @@ pub const MMIO_MAP_LOW_BYTES: u64 = 1 << 30;
 /// Chỉ số `PDPT` của vùng MMIO thấp (`2 GiB / 1 GiB`).
 pub const MMIO_LOW_PDPT_INDEX: usize = 2;
 
-/// Entry **lá 2 MiB** của vùng MMIO thấp: `MMIO_MAP_LOW_BASE + index × 2 MiB | P | RW | PS | PCD`.
-pub const fn mmio_low_pd_entry(index: usize) -> u64 {
-    (MMIO_MAP_LOW_BASE + ((index as u64) * LARGE_PAGE_BYTES)) | PD_MMIO_FLAGS
-}
-
 /// `true` ⇔ `[addr, addr + len)` nằm **trọn** trong một trong hai cửa sổ MMIO đã map
 /// (2..3 GiB hoặc 3..4 GiB).
 ///

@@ -33,9 +33,8 @@ use core::arch::asm;
 use core::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 
 use vifast_plat_common::smp::{
-    classify_hart_status, hart_bit, hart_start_ok, mask_count, start_decision, HartMask,
-    HartStatus, StartDecision, HART_AREA_BYTES, MAX_HARTS, SBI_EXT_HSM, SBI_HSM_HART_GET_STATUS,
-    SBI_HSM_HART_START,
+    hart_bit, hart_start_ok, mask_count, start_decision, HartMask, StartDecision, HART_AREA_BYTES,
+    MAX_HARTS, SBI_EXT_HSM, SBI_HSM_HART_GET_STATUS, SBI_HSM_HART_START,
 };
 use vifast_plat_common::Platform;
 use vifast_plat_riscv64_logic::timer::TIMEBASE_HZ;
@@ -260,7 +259,7 @@ fn sbi_hsm(fid: u64, a0: u64, a1: u64, a2: u64) -> (i64, i64) {
 }
 
 /// `sbi_hart_start(hartid, start_addr, opaque)` — trả mã SBI (`0` thành công).
-pub fn hart_start(hartid: usize, start_addr: usize, opaque: usize) -> i64 {
+pub(crate) fn hart_start(hartid: usize, start_addr: usize, opaque: usize) -> i64 {
     sbi_hsm(
         SBI_HSM_HART_START,
         hartid as u64,
@@ -271,7 +270,7 @@ pub fn hart_start(hartid: usize, start_addr: usize, opaque: usize) -> i64 {
 }
 
 /// `sbi_hart_get_status(hartid)` — trả mã trạng thái SBI HSM (`1` = `STOPPED`, `-3` = không có).
-pub fn hart_status(hartid: usize) -> i64 {
+pub(crate) fn hart_status(hartid: usize) -> i64 {
     let (error, value) = sbi_hsm(SBI_HSM_HART_GET_STATUS, hartid as u64, 0, 0);
     if error == 0 {
         value
@@ -281,7 +280,7 @@ pub fn hart_status(hartid: usize) -> i64 {
 }
 
 /// Địa chỉ entry cho hart thứ cấp (`_start_secondary`, 4-byte aligned trong `.text.entry`).
-pub fn secondary_entry() -> usize {
+pub(crate) fn secondary_entry() -> usize {
     extern "C" {
         fn _start_secondary();
     }
@@ -435,7 +434,7 @@ pub fn ticket_of(hart: usize) -> u64 {
 
 /// Ghi địa chỉ trapframe của trap gần nhất trên `hart` — `trap_dispatch` gọi ở mọi trap; TAP
 /// "stack/guard" kiểm frame nằm trong `.trap_stack` **của chính hart đó**.
-pub fn note_trap_frame(hart: usize, frame: usize) {
+pub(crate) fn note_trap_frame(hart: usize, frame: usize) {
     if hart < MAX_HARTS {
         LAST_FRAME[hart].store(frame as u64, Ordering::SeqCst);
     }
@@ -473,41 +472,6 @@ pub fn absent_mask() -> u64 {
 /// Bitmask hart `hart_start` thành công.
 pub fn started_mask() -> u64 {
     STARTED.bits()
-}
-
-/// Mã `hart_get_status` của `hart` (`-99` = chưa probe).
-pub fn status_of(hart: usize) -> i64 {
-    if hart < MAX_HARTS {
-        STATUS[hart].load(Ordering::SeqCst)
-    } else {
-        -99
-    }
-}
-
-/// Mã `hart_start` của `hart`.
-pub fn start_code_of(hart: usize) -> i64 {
-    if hart < MAX_HARTS {
-        START_CODE[hart].load(Ordering::SeqCst)
-    } else {
-        0
-    }
-}
-
-/// `true` ⇔ `hart` có trong DTB/domain (theo mask probe).
-pub fn is_present(hart: usize) -> bool {
-    PRESENT.contains(hart)
-}
-
-/// Mô tả trạng thái SBI của `hart` (dùng cho log `# smp:`).
-pub fn status_name(hart: usize) -> &'static str {
-    match classify_hart_status(status_of(hart)) {
-        HartStatus::Started => "started",
-        HartStatus::Stopped => "stopped",
-        HartStatus::Pending => "pending",
-        HartStatus::Suspended => "suspended",
-        HartStatus::Invalid => "invalid",
-        HartStatus::Error(_) => "error",
-    }
 }
 
 /// Bit của hart trong mask — tiện cho ktest (không cần import `hart_bit`).
@@ -553,11 +517,6 @@ pub fn barrier_join(round: u64, timeout_ticks: u64) -> bool {
     true
 }
 
-/// Đọc arrival hiện tại (BSP chờ đủ `expected`).
-pub fn barrier_arrivals() -> u64 {
-    BARRIER_ARRIVED.bits()
-}
-
 /// BSP chờ đủ arrival (hoặc timeout); trả `(arrived_mask, timed_out)`.
 pub fn barrier_wait_arrivals(timeout_ticks: u64) -> (u64, bool) {
     let expected = BARRIER_EXPECTED.load(Ordering::SeqCst);
@@ -577,9 +536,4 @@ pub fn barrier_wait_release(round: u64, timeout_ticks: u64) -> bool {
     spin_until(timeout_ticks, || {
         BARRIER_RELEASED.load(Ordering::SeqCst) >= round
     })
-}
-
-/// Kỳ vọng đã đặt cho vòng barrier hiện tại (BSP).
-pub fn barrier_expected() -> u64 {
-    BARRIER_EXPECTED.load(Ordering::SeqCst)
 }

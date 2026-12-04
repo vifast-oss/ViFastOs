@@ -101,7 +101,7 @@ pub fn init_syscall_stacks() -> bool {
 /// **Fail-closed (M1 reviewer KT-66):** canary hỏng nghĩa là stack đã tràn xuống `.trap_stack` —
 /// kernel **không** được chạy tiếp trên trạng thái hỏng (đúng cơ chế sự cố KT-65). In evidence
 /// `canary=1` rồi `PANIC` + halt ngay; không chỉ cộng biến đếm rồi đi tiếp.
-pub fn check_stack_canary(hart: usize) {
+pub(crate) fn check_stack_canary(hart: usize) {
     let h = hart.min(MAX_HARTS - 1);
     // SAFETY: chỉ đọc canary/ghi bộ đếm của block đã cấp; hart boot gọi sau mỗi lượt dispatch.
     unsafe {
@@ -149,13 +149,13 @@ fn scan_stack_low(hart: usize) -> u64 {
 }
 
 /// Số hart đã cấp stack (0 ⇒ `init_syscall_stacks` chưa chạy).
-pub fn stack_harts() -> usize {
+pub(crate) fn stack_harts() -> usize {
     // SAFETY: đọc một `usize` do hart boot ghi một lần trước mọi lượt U-mode.
     unsafe { STACK_HARTS }
 }
 
 /// Block NOLOAD đã cấp cho hart: `(base, top)` — `None` nếu chưa cấp.
-pub fn stack_block(hart: usize) -> Option<(u64, u64)> {
+pub(crate) fn stack_block(hart: usize) -> Option<(u64, u64)> {
     // SAFETY: như `stack_harts` (bảng chỉ ghi lúc init).
     unsafe {
         if hart >= STACK_HARTS {

@@ -86,7 +86,7 @@ impl<M: TableMemory> VSpace<M> {
     }
 
     /// Wrapper định tuyến bên dưới (ghi) — cho chẩn đoán/đường đặc biệt.
-    pub fn mmu_mut(&mut self) -> &mut SplitMmu<M> {
+    pub(crate) fn mmu_mut(&mut self) -> &mut SplitMmu<M> {
         &mut self.mmu
     }
 
