@@ -1,0 +1,54 @@
+# shell: input=ring va=0x43000000
+shell>
+# u1a: heap src=frame frames=2
+# blk: bdf=0:1.0 vendor=0x1af4 device=0x1001 class=0x010000
+# blk: bar=4 base=0x40000000 size=16384 va=0x60000000 iova=pa
+# blk: cap=4 q=8 ver1=1 flush=1 dma_pa=0x40000000
+# fs: probe block1_magic=56463034 formatted=1
+# fs: mount begin
+# fs: medium=virtio-blk sectors=8192 formatted=1 used=140 total=8162
+# fs: mount ok replay=0 migrated=0 flush=1
+# shell: help cmds=31
+  help | echo <text> | ps | wait <pid> | kill <pid> | ls [path] | cd [path] | pwd | cat <path> | write <path> <text> | time | uptime | sync | stat <path> | truncate <path> <size> | jobs | mkdir <path> | rm <path> | mv <src> <dst> | ln <src> <dst> | fsck | uname | history | !! | free | df | loop <n> | run <path> | runfs <path> [args] | exec <path> [args] | exit
+shell>
+# shell: uname ViFastOs riscv64 bootinfo-v3
+shell>
+# shell: ps n=3
+  pid=49 state=Ready
+  pid=51 state=Ready
+  pid=53 state=Ready
+shell>
+# fs: recv label=0x612 mr0=0x1d info=0x10000612
+# fs: recv ok label=0x612 len=1 (NBSend cua shell da vao hang)
+# fs: reply ok label=0x613 len=4
+# fs: serve turns=1 served=1 errors=0 fds=0 (vong NBRecv)
+# shell: df 140/8162 block
+shell>
+  f hello.elf
+  f u1a.elf
+  f vishell.elf
+  f u1b-demo.elf
+  f hello.txt
+  f demo.vs
+  f vishell.vs
+# shell: ls n=7 path=/
+shell>
+Xin chao ViFastOs!
+Kernel 0 driver, dich vu U-mode.
+
+# shell: cat ok bytes=52 first=Xin chao
+shell>
+# shell: stat path=/hello.txt kind=1 size=52 ino=6
+shell>
+# shell: free 8821/8876 KiB
+shell>
+# shell: uptime ms=10874
+shell>
+# shell: mkdir path=/tmp ok
+shell>
+# shell: write /note.txt bytes=23 sync=ok
+shell>
+hello from U-mode shell
+# shell: cat ok bytes=23 first=hello fr
+shell>
+# shell: fsck ok

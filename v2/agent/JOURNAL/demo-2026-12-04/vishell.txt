@@ -1,0 +1,34 @@
+# shell: run path=/vishell.elf
+# fs: recv label=0x612 mr0=0x10 info=0x10000612
+# fs: recv ok label=0x612 len=1 (NBSend cua shell da vao hang)
+# fs: reply ok label=0x613 len=0
+# fs: serve turns=1 served=1 errors=0 fds=0 (vong NBRecv)
+# product exec: path=/vishell.elf src=fs bytes=24928 pid=1 tcb=11 old_entry=0x40004786 new_entry=0x40001d86 old_vspace=21 new_vspace=168 freed_frames=11 new_pages=8 frames=58->55 objects=118->114 caps=119->116 check=1
+# vishell: up impl=probe
+# vishell: script path=/vishell.vs bytes=195
+=== ViShell: ngon ngu kich ban chay tren U-mode ===
+bat dau vong lap
+vong 0
+vong 1
+vong 2
+  f hello.elf
+  f u1a.elf
+  f vishell.elf
+  f u1b-demo.elf
+  f hello.txt
+  f demo.vs
+  f vishell.vs
+# vishell: ls n=7 path=/
+Xin chao ViFastOs!
+Kernel 0 driver, dich vu U-mode.
+
+# vishell: cat ok bytes=52
+=== ket thuc kich ban ===
+# vishell: exit code=0
+# sys: nr=14 err=0 value=0 tcb=51 state=BlockedOnSend src=core
+# u-mode exit: code=0 faultkind=Exit{0} tcb=51 state=BlockedOnSend
+# proc: recv exit pid=51 code=0
+# product halt: shell_exit=0 fault_seen=1 events=2 ps_replies=0 ps_n=0 kill_suspend=0 proc_up=1 rx_windows=1168 rx_irqs=0 rx_bytes=17 rx_late=17 ring_used=0 ring_head=14 ring_tail=14 ring_ok=1
+# product halt net: u-mode_exit=0 device=1 ran=1
+# product halt fs: u-mode_exit=-1 device=1 ran=1
+# product halt exec: execs=1
