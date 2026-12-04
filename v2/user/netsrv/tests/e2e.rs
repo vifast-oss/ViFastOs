@@ -32,6 +32,7 @@
 //! | 16 | `namesrv`: đăng ký/tra cứu/gỡ tên qua `ns.vidl` + `ns_ep = 28` | dương |
 //! | 17 | `namesrv` **trùng tên** ⇒ `SlotOccupied` (7), không đè cap | **âm** |
 //! | 18 | In số ca **từ nguồn test** (`include_str!`) + danh sách ca | evidence |
+//! | 19 | `socket.vidl` **hai caller** cùng lúc (badge 7 + 8, hai phiên sống song song) | dương |
 //!
 //! `unwrap`/`expect` **được phép trong test** (ràng buộc "0 `unwrap`" chỉ áp mã sản phẩm).
 
@@ -1272,4 +1273,84 @@ fn ca_18_so_ca_va_evidence() {
         "DoD KT-421b yêu cầu >= 6 ca âm, nguồn chỉ có {negative}"
     );
     println!("# netsrv e2e: cases={cases} negative={negative} rig=virtio-fake stack=vifast-net");
+}
+
+/// **`KT-427`** (`D2-280`) — `socket.vidl` phục vụ **nhiều caller**: hai badge khác nhau mở hai
+/// phiên ICMP **sống song song**, mỗi phiên đi trọn `send → recv`, rồi đóng bằng chính badge của
+/// mình. Đột biến `mut-net-one-caller` (server giả định chỉ một caller, badge thứ hai bị `Busy`)
+/// ⇒ ca này ĐỎ — tương đương ca U-mode cũ (`client=1` = 0 lần phục vụ khi bật đột biến).
+#[test]
+fn ca_19_socket_hai_caller_cung_luc() {
+    println!("# ca 19: socket.vidl hai caller cùng lúc");
+    let mut server = socket_server();
+    server
+        .stack_mut()
+        .pump_mut()
+        .push(&dhcp_frame(DHCPOFFER, XID, GW_IP));
+    server
+        .stack_mut()
+        .pump_mut()
+        .push(&dhcp_frame(DHCPACK, XID, GW_IP));
+    server.bring_up(XID, budget()).expect("lease");
+    server
+        .stack_mut()
+        .pump_mut()
+        .push(&arp_reply_frame(GW_IP, GW_MAC));
+
+    // Caller 7: phiên ICMP sống (connect xong) và **giữ nguyên** khi caller 8 vào.
+    let h7 = socket_open(&mut server, 7, SOCK_PROTO_ICMP);
+    let (info, mr) = socket::encode_connect(h7, GW_IP.to_u32_be(), 0);
+    assert_eq!(
+        reply_status(socket_call(&mut server, 7, info, mr, None)),
+        0,
+        "caller 7 connect"
+    );
+
+    // Caller 8 — **badge khác** — phải được cấp handle riêng và connect được trong khi phiên 7 sống.
+    let h8 = socket_open(&mut server, 8, SOCK_PROTO_ICMP);
+    let (info, mr) = socket::encode_connect(h8, GW_IP.to_u32_be(), 0);
+    assert_eq!(
+        reply_status(socket_call(&mut server, 8, info, mr, None)),
+        0,
+        "caller 8 connect"
+    );
+    assert_eq!(server.live_sessions(), 2, "hai badge ⇒ hai phiên sống");
+    assert_eq!(server.session(0).map(|s| s.client), Some(7));
+    assert_eq!(server.session(1).map(|s| s.client), Some(8));
+
+    // Trọn vòng send → recv của caller 8 trong khi phiên caller 7 vẫn mở.
+    let payload = b"hai-caller-cung-luc";
+    let (info, mr) = socket::encode_send(h8, payload.len() as u32);
+    let mut send_buf = [0u8; 32];
+    send_buf[..payload.len()].copy_from_slice(payload);
+    assert_eq!(
+        reply_status(socket_call(&mut server, 8, info, mr, Some(&mut send_buf))),
+        0,
+        "caller 8 send"
+    );
+    server
+        .stack_mut()
+        .pump_mut()
+        .push(&icmp_reply(ICMP_ECHO_SEQ, payload));
+    let (info, mr) = socket::encode_recv(h8, payload.len() as u32);
+    let mut recv_buf = [0u8; 32];
+    let word = socket_call(&mut server, 8, info, mr, Some(&mut recv_buf));
+    assert_eq!(reply_status(word), 0, "caller 8 recv");
+    assert_eq!(reply_value(word) as usize, payload.len());
+    assert_eq!(&recv_buf[..payload.len()], payload);
+
+    // Phiên caller 7 **không** bị caller 8 đè: poll vẫn đọc/ghi được.
+    let (info, mr) = socket::encode_poll(h7);
+    assert_eq!(
+        reply_value(socket_call(&mut server, 7, info, mr, None)),
+        POLL_READABLE | POLL_WRITABLE,
+        "phiên caller 7 vẫn sống sau khi caller 8 làm việc"
+    );
+
+    // Mỗi badge đóng đúng handle của mình (không đóng hộ caller khác).
+    let (info, mr) = socket::encode_close(h8);
+    assert_eq!(reply_status(socket_call(&mut server, 8, info, mr, None)), 0);
+    let (info, mr) = socket::encode_close(h7);
+    assert_eq!(reply_status(socket_call(&mut server, 7, info, mr, None)), 0);
+    assert_eq!(server.live_sessions(), 0);
 }

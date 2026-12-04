@@ -225,6 +225,25 @@ fn format_roi_mount_doc_dung_superblock_va_dung_luong() {
     assert_eq!(&buffer, b"hello virtio");
 }
 
+/// **`KT-427`** (`D2-280`) — `df` của **U-mode** (`FsServer::statfs`) trả tổng block **đúng**
+/// vùng DATA của superblock, **không** làm tròn lên bội số 8: đĩa 4 MiB ⇒ `8192 − 30 = 8162`
+/// block (`8162 % 8 = 2`). Đột biến `mut-df-round-up` làm tròn lên (8168) ⇒ ca này ĐỎ, đúng
+/// nghĩa `df` cũ ở `proc_fs` (đã xoá ở `KT-422c`) mà `product-riscv64.sh:166` vẫn ghim
+/// (`# shell: df 6/8162 block`).
+#[test]
+fn kt427_df_tong_block_khong_lam_tron_len() {
+    let server = fresh();
+    let (used, total, block_size) = server.statfs();
+    assert_eq!(total, u64::from(CAPACITY as u32 - DATA_START));
+    assert_eq!(total, 8162, "4 MiB / 512 B − DATA_START(30)");
+    assert_eq!(
+        total % 8,
+        2,
+        "8162 không chia hết 8 ⇒ mọi phép làm tròn lên đều lộ"
+    );
+    assert_eq!((used, block_size), (0, BLOCK_SIZE as u64));
+}
+
 #[test]
 fn mount_dia_chua_format_tra_loi_dong() {
     let disk = vec![0u8; DISK_BYTES];
