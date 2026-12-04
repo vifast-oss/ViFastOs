@@ -474,7 +474,8 @@ stage=nodevice error=NoDevice`, `# blk: no device`, `not ok 20`, `not ok 21`, **
 - Trần poll bằng `CNTPCT_EL0` (2 s) — bước 3 **chưa** có timer per-hart (nợ §7.1); `CNTFRQ_EL0 = 0`
   ⇒ lùi về trần **số vòng** (`POLL_SPIN_LIMIT`), ghi rõ trong mã.
 - Trạng thái driver bằng `Atomic*` (không `UnsafeCell`): crate `#![deny(unsafe_code)]` ngoài
-  `asm` (D2-17); trang DMA nằm ở `asm::dma_page` — mô-đun duy nhất được `unsafe`.
+  `asm` (D2-17); trang DMA cấp từ `bootmem` và zero bằng `asm::zero_boot_ram` (`asm::dma_page`
+  đã xoá ở `KT-426`) — `asm` là mô-đun duy nhất được `unsafe`.
 
 ### 10.5 Còn thiếu của B3.10 (ghi rõ)
 
@@ -511,7 +512,8 @@ MSI-X, net server U-mode. **Không** tuyên bố K4' đạt.
 1. **DMA bằng PA**: sau `activate` hart 0 chạy ở alias nửa cao ⇒ caller đổi bằng
    `virtio_net::high_to_pa` (cùng công thức `virtio_blk` KT-273) trước khi ghi descriptor.
 2. **Trạng thái bằng `Atomic*`**, không `UnsafeCell`: crate `#![deny(unsafe_code)]` ngoài `asm`
-   (D2-17). Trang DMA là **trang thứ hai** trong `asm` (`dma_page_net`) — dùng chung trang với
+   (D2-17). Trang DMA là **trang thứ hai** của arena (`dma_page_net` đã xoá ở `KT-426`; nay cấp
+   qua `bootmem`) — dùng chung trang với
    virtio-blk thì driver thứ hai ghi đè ring của driver thứ nhất (hỏng im lặng).
 3. **Trần thời gian bằng `CNTPCT_EL0`** (2 s poll, 3 s/bước mạng); `CNTFRQ_EL0 = 0` ⇒ `now_us`
    trả tick (ngân sách **ngắn hơn** thật ⇒ fail-closed, không treo).
@@ -673,7 +675,8 @@ trong U-mode. **Không** tuyên bố K4' đạt.
 | sau KT-279 | **229.608 B** | 262.144 B | 87,6 % |
 | **delta** | **+4.096 B** | — | +1,6 điểm |
 
-Delta **đúng 4.096 B** = **một** trang DMA 4 KiB của virtio-gpu (`asm::dma_page_gpu`). Framebuffer
+Delta **đúng 4.096 B** = **một** trang DMA 4 KiB của virtio-gpu (`asm::dma_page_gpu` — đã xoá ở
+`KT-426`; nay cấp qua `bootmem`). Framebuffer
 đóng góp **0 B** vào `.data+.bss`. Bốn phương án đã **đo** trước khi chọn:
 
 | Phương án | Cỡ | Vừa? |
@@ -790,7 +793,8 @@ trong U-mode. **Không** tuyên bố K4' đạt.
 | sau KT-283 | **233.704 B** | 262.144 B | 89,2 % |
 | **delta** | **+4.096 B** | — | +1,6 điểm |
 
-Delta **đúng 4.096 B** = **một** trang DMA 4 KiB của virtio-input (`asm::dma_page_input`), chứa
+Delta **đúng 4.096 B** = **một** trang DMA 4 KiB của virtio-input (`asm::dma_page_input` — đã xoá
+ở `KT-426`; nay cấp qua `bootmem`), chứa
 **cả hai** ring (`event` 430 B tại `0x000`, `status` 430 B tại `0x200`) + 8 đệm sự kiện 8 B tại
 `0x400`. Trạng thái driver là `Atomic*` (~20 ô = 160 B, nằm trong `.bss` đã có). Còn **28.440 B**
 trống — **không** nới trần I7 một byte nào.

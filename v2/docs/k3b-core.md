@@ -1625,7 +1625,7 @@ Chi tiết: [`k6-console.md`](k6-console.md). Quy ước (D2-112): **mọi số 
 tên chip).
 
 - **Đóng nợ "shell chưa UART IRQ" (K3, bản trước)**: `kernel/vifast-plat-riscv64/src/uart_console.rs` nhận
-  ngắt **RX** của UART0 (PLIC line của UART, context của hart (dành cho chế độ S)) trong `plic::on_external_interrupt`;
+  ngắt **RX** của UART0 (PLIC line của UART, context của hart (dành cho chế độ S)) trong `plic::on_external_interrupt` (nay `pub(crate)` — `KT-426`);
   đọc `RBR` tới khi `LSR.DataReady` tắt rồi `Ring::send` vào ring của **KT-69** (`vifast-ring`:
   magic/header/slot **không** đổi; codec byte trên slot bốn word do `vifast-virtio::conchan`
   quyết). Cửa sổ ngắt **hẹp** (`rx_begin`/`rx_end`), `rx_end` vét cạn `RBR`; handler có trần nên

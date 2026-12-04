@@ -117,7 +117,7 @@ thật** (KT-75+), không phải bảng ảnh nhúng.
 | reset `entry`/`sepc` | `user::exec_frame` = trapframe **mới** từ `e_entry` ảnh mới, `sp` = đỉnh stack user |
 | reset thanh ghi | **mọi** GPR = **không** (kể cả `a0` — ảnh mới không thấy tham số ảnh cũ) |
 | reset TLS | xoá TLS của TCB (`tcb_set_tls` với **không**) **trước** khi hoán ảnh ⇒ ảnh mới vào với `tp` = giá trị đó |
-| giải phóng ảnh cũ | `init_pages::release_with` (unmap → flush → revoke từng Frame + VSpace) |
+| giải phóng ảnh cũ | `init_pages::release_with` (nay `pub(crate)` — `KT-426`; unmap → flush → revoke từng Frame + VSpace) |
 | **nguyên tử** | tra `path` và **parse**/kiểm W^X/overlap ELF **trước** khi cấp gì; **mọi** đường lỗi của loader đi qua `bail!` ⇒ trả lại Frame/VSpace vừa cấp; ảnh cũ **chỉ** bị giải phóng **sau** khi ảnh mới nạp xong |
 | đo không rò | `# exec:` in `objects/frames/caps` **trước → sau** + `check_objmem` |
 

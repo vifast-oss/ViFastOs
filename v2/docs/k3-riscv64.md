@@ -283,16 +283,16 @@ Cổng đo (do script thực thi, không phải người):
   (`PhysMemory`), `probe_guard_load`/`probe_guard_store`, `read_u64`/`write_u64` cho TAP.
   **Module `timer`** (KT-47): `now_ticks` (`rdtime`), `set_timer_deadline` (SBI TIME ecall),
   `enable_timer`/`disable_timer` (`sie.STIE`/`sstatus.SIE`), `read_sie`/`read_sstatus`, `init`
-  (arm + bật), `on_timer_interrupt` (đếm tick + trả deadline kế cho `trap_dispatch`).
-  **Module `plic`** (KT-48/49): MMIO `plic_read`/`plic_write`, `probe_ndev`, `init` (threshold 0,
+  (arm + bật), `on_timer_interrupt` (nay `pub(crate)` — `KT-426`; đếm tick + trả deadline kế cho `trap_dispatch`).
+  **Module `plic`** (KT-48/49): MMIO `plic_read`/`plic_write`, `probe_ndev` (nay `pub(crate)` — `KT-426`), `init` (threshold 0,
   priority 1, enable context `2*hart+1`), `init_hart` (mỗi hart tự threshold + enable round-trip
   trên **context của mình**, kiểm context M-mode `2*h`), `claim`/`complete`, `enable_irq`/
   `disable_irq` + `irq_enabled`, `enable_external`/`disable_external` (`sie.SEIE` + `sstatus.SIE`),
   UART `IER`/`IIR` (`uart_enable_tx_irq`/`uart_disable_tx_irq`), và `on_external_interrupt`
-  (claim → IIR → complete → re-arm / tắt sau N) — bộ đếm `PLIC_STATS.get(hart)`.
-  **Module `smp`** (KT-49): `_start_secondary` (asm ở `lib`), `hart_start`/`hart_status` (SBI HSM
+  (nay `pub(crate)` — `KT-426`; claim → IIR → complete → re-arm / tắt sau N) — bộ đếm `PLIC_STATS.get(hart)`.
+  **Module `smp`** (KT-49): `_start_secondary` (asm ở `lib`), `hart_start`/`hart_status` (nay `pub(crate)` — `KT-426`; SBI HSM
   `ecall`), `init` (probe + start + chờ online), `secondary_setup` (adopt `satp`, `stvec`, online),
-  `release`/`finish`/`wait_release`, `take_ticket`, `note_trap_frame`, barrier
+  `release`/`finish`/`wait_release`, `take_ticket`, `note_trap_frame` (nay `pub(crate)` — `KT-426`), barrier
   (`barrier_begin`/`join`/`wait_arrivals`/`release`, timeout) — `unsafe` thuộc D2-17.
 - Phần **logic** chạy host (D2-72 Q12): `cargo test --manifest-path v2/kernel/Cargo.toml
   -p vifast-plat-common` — 13 test trap KT-45 + **1 test API `Platform` KT-47** (`now_ns`/
@@ -507,7 +507,7 @@ next        = deadline + (missed+1)·TICK_TICKS    (luôn > now)
 Cài đặt asm/CSR/SBI nằm ở `vifast-plat-riscv64::timer` (`unsafe` thuộc danh sách đóng D2-17):
 `now_ticks`, `read_sie`, `read_sstatus`, `set_timer_deadline`, `enable_timer`, `disable_timer`,
 `init()` (arm deadline đầu `now + TICK_TICKS` → `set_timer` → bật cổng), `on_timer_interrupt`
-(đếm tick + trả deadline kế). Toàn bộ *ngữ nghĩa* (hằng số, `classify`, bộ đếm) ở plat-common để
+(nay `pub(crate)` — `KT-426`; đếm tick + trả deadline kế). Toàn bộ *ngữ nghĩa* (hằng số, `classify`, bộ đếm) ở plat-common để
 chạy host (D2-72 Q12).
 
 ### 10.4 `sstatus.SIE` khi vào/ra trap (P2a) + đường trap timer
