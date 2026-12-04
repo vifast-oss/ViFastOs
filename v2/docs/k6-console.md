@@ -26,8 +26,8 @@ là trích nguyên văn** từ đúng tệp đó; ngoài khối chỉ có **đ�
 ```
 
 Đường đi: byte tới `RBR` → `IER.RX` → PLIC line của UART → `sie.SEIE`/`sstatus.SIE` →
-`trap_dispatch` → `plic::on_external_interrupt` (nay `pub(crate)` — `KT-426`) → claim → `IIR` mã nguồn RX ⇒
-`uart_console::on_rx_irq` (nay `pub(crate)` — `KT-426`) → drain `RBR` (có trần) → `conchan::pack` → `Ring::send` (ring của KT-69,
+`trap_dispatch` → `plic::on_external_interrupt` → claim → `IIR` mã nguồn RX ⇒
+`uart_console::on_rx_irq` → drain `RBR` (có trần) → `conchan::pack` → `Ring::send` (ring của KT-69,
 **không** layout mới) → complete. Kernel **map** Frame ring vào VSpace của chương trình U-mode tại
 `VA_CON_RING` (R|W|U, NX); U-mode **không** nhận cap, **không** tự map, **không** lệnh đặc quyền.
 Cửa sổ ngắt **hẹp** (`rx_begin`/`rx_end`), `rx_end` **vét cạn** `RBR` sau khi đóng cổng nên byte
@@ -73,7 +73,7 @@ là **một** đường quét ECAM → đo BAR bằng mask → **kiểm chồng 
 `0x4020_0000` (leaf thứ hai của cửa sổ PCIe); hằng `PCI_DRIVER_WINDOW_BYTES` mô tả đúng số leaf
 driver tự map — lệch ⇒ `BarConflict` fail-closed.
 
-**Vì sao miễn trừ này KHÔNG fail-open**: `mmu_range_conflict` (nay `pub(crate)` — `KT-426`) chỉ bỏ qua leaf khi **cả ba** đúng —
+**Vì sao miễn trừ này KHÔNG fail-open**: `mmu_range_conflict` chỉ bỏ qua leaf khi **cả ba** đúng —
 leaf nằm trong **đúng** hai leaf driver tự map, là `leaf`, và **identity** (`walk.phys ≤ page` và
 `page − walk.phys < leaf_bytes`). Hai lớp kiểm không bị nới và chạy **trước khi ghi BAR**.
 
