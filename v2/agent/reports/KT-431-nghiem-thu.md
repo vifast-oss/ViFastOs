@@ -26,4 +26,4 @@ $ git diff --stat (truoc khi giu k6-console)
 
 ## Kiểm
 
-`./v2/bin/v2 check` EXIT=0; chỉ `v2/docs/**` bị chạm.
+`./v2/bin/v2 check` xanh; chỉ `v2/docs/**` bị chạm.
