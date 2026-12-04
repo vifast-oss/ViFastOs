@@ -343,11 +343,6 @@ impl PerHartTimerStats {
     pub fn total_ticks(&self) -> u64 {
         self.slots.iter().map(|slot| slot.snapshot().ticks).sum()
     }
-
-    /// Tổng số tick trễ trên mọi hart.
-    pub fn total_late(&self) -> u64 {
-        self.slots.iter().map(|slot| slot.snapshot().late).sum()
-    }
 }
 
 impl Default for PerHartTimerStats {

@@ -480,7 +480,7 @@ fn probe_virtio(cfg: &mut Ecam, assign: u64) -> Result<(u64, VirtioCaps), IommuE
 }
 
 /// `true` ⇔ `(bus, dev, func)` đọc được vendor id khác `0xffff` (ECAM mapped).
-pub fn ecam_ready() -> bool {
+pub(crate) fn ecam_ready() -> bool {
     Ecam {
         bus: 0,
         dev: 0,
@@ -1055,11 +1055,6 @@ pub fn flush_count() -> u64 {
     state().flushes
 }
 
-/// Số `DETACH` thành công (**`KT-419g` F2**).
-pub fn detach_count() -> u64 {
-    state().detaches
-}
-
 /// Số lượt hook lỗi.
 pub fn error_count() -> u64 {
     state().errors
@@ -1073,12 +1068,6 @@ pub fn rng_completions() -> u64 {
 /// Chẩn đoán rng: `(used->idx, id, len)` của lượt `rng_fill` gần nhất.
 pub fn rng_last() -> (u16, u32, u32) {
     state().rng_last
-}
-
-/// Tắt đường hook IOMMU (dùng khi teardown ảnh test). Không gửi gì cho thiết bị.
-pub fn shutdown() {
-    let st = state();
-    st.ready = false;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1347,11 +1336,6 @@ pub fn rng_fill() -> Result<usize, RngError> {
     st.rng_used = wanted;
     st.rng_completions = st.rng_completions.wrapping_add(1);
     Ok(len as usize)
-}
-
-/// Đệm DMA (VA kernel) để rig ghi canary/đọc byte thiết bị vừa ghi.
-pub fn rng_data_va() -> u64 {
-    rng_data().as_mut_ptr() as u64
 }
 
 /// PA của đệm DMA (map vào IOVA bằng [`map`]).

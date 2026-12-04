@@ -479,7 +479,7 @@ impl Access {
     }
 
     /// Một function cụ thể — cài [`PciCfg`] để dùng chung logic BAR/cap của `vifast-virtio`.
-    pub const fn function(&self, bus: u8, dev: u8, func: u8) -> Function<'_> {
+    pub(crate) const fn function(&self, bus: u8, dev: u8, func: u8) -> Function<'_> {
         Function {
             access: self,
             bus,
@@ -657,11 +657,6 @@ impl PciDevice {
         revision: 0,
         header_type: 0,
     };
-
-    /// `true` ⇔ thiết bị đa function.
-    pub const fn multi_function(&self) -> bool {
-        self.header_type & HEADER_TYPE_MULTI_FUNCTION != 0
-    }
 }
 
 /// Kết quả quét bus/device/function.

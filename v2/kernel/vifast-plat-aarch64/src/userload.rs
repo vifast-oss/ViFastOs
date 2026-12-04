@@ -32,7 +32,6 @@ use vifast_elf::ElfError;
 use crate::asm;
 use crate::bootmem;
 use crate::format::{MemAttr, Perms};
-use crate::split_mmu::PHYSMAP_BASE;
 use crate::vspace::{Frame, VSpace};
 
 /// Cửa sổ VA **nửa thấp** dành cho chương trình U-mode nạp từ ELF.
@@ -356,11 +355,6 @@ pub fn fill_ring(pa: u64, script: &[u8]) -> Result<(), LoadError> {
         ring.send(&words).map_err(|_| LoadError::Ring)?;
     }
     Ok(())
-}
-
-/// VA physmap của một PA — tiện cho chẩn đoán (`# k5 ring: pa=… va=…`).
-pub const fn physmap_of(pa: u64) -> u64 {
-    PHYSMAP_BASE + pa
 }
 
 #[cfg(test)]

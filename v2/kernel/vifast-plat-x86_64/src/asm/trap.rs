@@ -506,12 +506,6 @@ pub fn probe_unknown() {
     unsafe { vifast_probe_unknown() }
 }
 
-/// Địa chỉ lệnh `int3` của [`probe_int3`] — để ảnh khẳng định `rip` bắt được **đúng** lệnh.
-#[cfg(all(target_arch = "x86_64", target_os = "none"))]
-pub fn probe_int3_insn() -> u64 {
-    vifast_probe_int3 as *const () as usize as u64
-}
-
 /// Địa chỉ lệnh **kế tiếp** `int3` — cũng là RIP mà CPU lưu cho `#BP`.
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
 pub fn probe_int3_next() -> u64 {
@@ -546,12 +540,6 @@ pub fn probe_gp_insn() -> u64 {
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
 pub fn probe_gp_resume() -> u64 {
     vifast_probe_gp_resume as *const () as usize as u64
-}
-
-/// Địa chỉ lệnh `int 0x30` của [`probe_unknown`].
-#[cfg(all(target_arch = "x86_64", target_os = "none"))]
-pub fn probe_unknown_insn() -> u64 {
-    vifast_probe_unknown as *const () as usize as u64
 }
 
 /// Địa chỉ nhãn resume của [`probe_unknown`].
@@ -827,12 +815,6 @@ pub fn probe_unknown() {
     host_only("probe_unknown")
 }
 
-/// Stub host của [`probe_int3_insn`].
-#[cfg(not(all(target_arch = "x86_64", target_os = "none")))]
-pub fn probe_int3_insn() -> u64 {
-    host_only("probe_int3_insn")
-}
-
 /// Stub host của [`probe_ud2_insn`].
 #[cfg(not(all(target_arch = "x86_64", target_os = "none")))]
 pub fn probe_ud2_insn() -> u64 {
@@ -861,12 +843,6 @@ pub fn probe_gp_insn() -> u64 {
 #[cfg(not(all(target_arch = "x86_64", target_os = "none")))]
 pub fn probe_gp_resume() -> u64 {
     host_only("probe_gp_resume")
-}
-
-/// Stub host của [`probe_unknown_insn`].
-#[cfg(not(all(target_arch = "x86_64", target_os = "none")))]
-pub fn probe_unknown_insn() -> u64 {
-    host_only("probe_unknown_insn")
 }
 
 /// Stub host của [`probe_unknown_resume`].

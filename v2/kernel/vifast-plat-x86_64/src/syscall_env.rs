@@ -134,11 +134,6 @@ fn user_range_ok(va: u64, len: u64) -> bool {
     false
 }
 
-/// `true` ⇔ dải `[va, va+len)` là trang user **đã đăng ký** (bằng chứng cho TAP).
-pub fn user_addr_ok(va: u64, len: u64) -> bool {
-    user_range_ok(va, len)
-}
-
 /// Đọc `words` word (8 B) tại `va` của **trang user đã đăng ký** — `None` ⇔ ngoài dải.
 fn read_user_words(va: u64, words: &mut [u64]) -> Option<()> {
     let bytes = (words.len() as u64).checked_mul(8)?;
@@ -210,11 +205,6 @@ pub fn capture_reset() {
         slot.store(0, Ordering::Release);
     }
     CAPTURE_ON.store(true, Ordering::Release);
-}
-
-/// Tắt capture (không đếm thêm byte).
-pub fn capture_off() {
-    CAPTURE_ON.store(false, Ordering::Release);
 }
 
 /// Cập nhật bộ khớp mẫu với **một** byte vừa in (khớp prefix đơn giản — mẫu không chồng nhau).

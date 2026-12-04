@@ -624,7 +624,7 @@ fn map_physmap(builder: &mut PageTableBuilder<'_>, layout: &Layout) -> Result<()
 /// mang thẻ cũ không khớp thẻ mới. Chỉ khi ASID được **phát lại** ở thế hệ mới mới cần xả TLB, và
 /// lúc đó `tlb::replace_lease` phát `FlushScope::All` (Q4). Cập nhật `SATP_VALUE` để hart thứ cấp
 /// `adopt_satp` nhận luôn ASID đúng.
-pub fn set_satp_asid(asid: u16) -> bool {
+pub(crate) fn set_satp_asid(asid: u16) -> bool {
     let root = ROOT_PHYS.load(Ordering::SeqCst);
     if root == 0 {
         return false;
@@ -689,7 +689,7 @@ pub fn satp_now() -> u64 {
 
 /// Hart **thứ cấp** adopt `satp` của BSP (SBI HSM đánh thức hart với `satp = 0`): ghi lại `satp`
 /// mode 8 + `sfence.vma`, đọc lại xác nhận. Trả `false` nếu MMU chưa bật (hart vào quá sớm).
-pub fn adopt_satp() -> bool {
+pub(crate) fn adopt_satp() -> bool {
     let satp = SATP_VALUE.load(Ordering::SeqCst);
     if satp == 0 || !MMU_ENABLED.load(Ordering::SeqCst) {
         return false;
@@ -710,11 +710,6 @@ pub fn adopt_satp() -> bool {
 /// PPN bảng gốc đã cấp (= `arena_start`).
 pub fn root_phys() -> u64 {
     ROOT_PHYS.load(Ordering::SeqCst)
-}
-
-/// Số bảng 4 KiB đã cấp (gốc + trung gian).
-pub fn table_count() -> usize {
-    TABLE_COUNT.load(Ordering::SeqCst) as usize
 }
 
 /// Walk **phần mềm** trên bảng đang hoạt động — dùng đối chiếu với walk phần cứng.
@@ -778,7 +773,7 @@ pub fn trap_stack_range_of(hart: usize) -> (u64, u64) {
 }
 
 /// `true` ⇔ `pa` là **guard của một hart** (trong vùng NOLOAD per-hart).
-pub fn is_guard_page(pa: u64) -> bool {
+pub(crate) fn is_guard_page(pa: u64) -> bool {
     guard_owner(pa).is_some()
 }
 
@@ -799,16 +794,6 @@ pub fn guard_owner(pa: u64) -> Option<usize> {
     }
 }
 
-/// Đỉnh stack của `hart` (`sp` ban đầu) — bằng chứng per-hart.
-pub fn stack_top_of(hart: usize) -> u64 {
-    hart_area_base() + stack_top_offset(hart.min(MAX_HARTS - 1))
-}
-
-/// Đỉnh trap stack của `hart` (`sscratch` ban đầu) — bằng chứng per-hart.
-pub fn trap_top_of(hart: usize) -> u64 {
-    hart_area_base() + trap_top_offset(hart.min(MAX_HARTS - 1))
-}
-
 /// **KT-66**: syscall stack `[bottom, top)` của `hart` — NOLOAD per-hart, identity-mapped thấp
 /// (dùng được khi `satp` = root user, khác physmap/nửa cao).
 pub fn syscall_stack_range_of(hart: usize) -> (u64, u64) {
@@ -817,11 +802,6 @@ pub fn syscall_stack_range_of(hart: usize) -> (u64, u64) {
         base + syscall_bottom_offset(hart.min(MAX_HARTS - 1)),
         base + syscall_top_offset(hart.min(MAX_HARTS - 1)),
     )
-}
-
-/// Đỉnh syscall stack của `hart` (`sp` khởi đầu khi dispatch).
-pub fn syscall_top_of(hart: usize) -> u64 {
-    hart_area_base() + syscall_top_offset(hart.min(MAX_HARTS - 1))
 }
 
 /// Arena page table `[start, end)`.
@@ -1120,7 +1100,7 @@ pub fn unmap_scratch_4k(va: u64) -> bool {
 /// Guard page fault **thật** (`scause` 12/13/15, `stval` trong guard page **của hart nào đó**)
 /// — KT-46/49. Guard per-hart nên kiểm theo **chủ sở hữu** ([`guard_owner`]), không chỉ guard
 /// của hart 0.
-pub fn is_guard_fault(exc: &Exception) -> bool {
+pub(crate) fn is_guard_fault(exc: &Exception) -> bool {
     if !matches!(
         exc.kind,
         ExceptionKind::InstructionPageFault
@@ -1143,7 +1123,7 @@ pub enum GuardOutcome {
 
 /// Xử lý guard fault. Mặc định **fatal**; chỉ load fault đi kèm cờ [`probe_guard_load`] mới được
 /// resume (đúng 1 instruction `ld` 4 B) để TAP kiểm `scause=13` trước khi kiểm `scause=15` fatal.
-pub fn handle_guard_fault(tf: &mut TrapFrame) -> GuardOutcome {
+pub(crate) fn handle_guard_fault(tf: &mut TrapFrame) -> GuardOutcome {
     // Resume **chỉ** có trong ảnh test (feature `ktest`); ảnh sản phẩm biên dịch nhánh này ra
     // ngoài ⇒ mọi guard fault luôn fatal, không có probe/chuỗi test trong ảnh sản phẩm.
     #[cfg(feature = "ktest")]

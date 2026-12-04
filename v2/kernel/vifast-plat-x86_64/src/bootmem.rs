@@ -86,7 +86,7 @@ impl BootArena {
     }
 
     /// `true` ⇔ `pa` là một frame **của arena** (căn 4 KiB, trong `[base, base+frames*4K)`).
-    pub fn contains_frame(&self, pa: u64) -> bool {
+    pub(crate) fn contains_frame(&self, pa: u64) -> bool {
         pa & (FRAME_BYTES - 1) == 0
             && pa >= self.base
             && pa < self.base + (self.frames as u64) * FRAME_BYTES

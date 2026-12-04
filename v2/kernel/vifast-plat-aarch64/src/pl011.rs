@@ -217,17 +217,17 @@ pub const TX_WAIT_LIMIT: u32 = 1_000_000;
 // ---------------------------------------------------------------- truy cập thanh ghi
 
 /// Địa chỉ MMIO của thanh ghi `offset` trong khối PL011.
-pub const fn reg_addr(offset: u32) -> u64 {
+pub(crate) const fn reg_addr(offset: u32) -> u64 {
     UART0.base + offset as u64
 }
 
 /// Đọc thanh ghi PL011.
-pub fn read_reg(offset: u32) -> u32 {
+pub(crate) fn read_reg(offset: u32) -> u32 {
     asm::mmio_read_u32(reg_addr(offset))
 }
 
 /// Ghi thanh ghi PL011.
-pub fn write_reg(offset: u32, value: u32) {
+pub(crate) fn write_reg(offset: u32, value: u32) {
     asm::mmio_write_u32(reg_addr(offset), value);
 }
 
@@ -419,11 +419,6 @@ pub fn flush_pending() -> usize {
     dropped
 }
 
-/// `true` ⇔ UART đang bận truyền (`FR.BUSY`).
-pub fn is_busy() -> bool {
-    read_reg(FR) & FR_BUSY != 0
-}
-
 // ---------------------------------------------------------------- **KT-406** — đường RX
 
 /// Trần byte **một** lần vét FIFO RX — handler ngắt không bao giờ quay vô hạn.
@@ -439,20 +434,13 @@ pub fn rx_enable() -> bool {
     read_reg(IMSC) & IMSC_RXIM != 0
 }
 
-/// Tắt `IMSC.RXIM`; trả `true` ⇔ đọc lại thấy bit đã 0.
-pub fn rx_disable() -> bool {
-    write_reg(IMSC, read_reg(IMSC) & !IMSC_RXIM);
-    asm::dsb_sy();
-    read_reg(IMSC) & IMSC_RXIM == 0
-}
-
 /// `UARTMIS` đọc lại — bằng chứng `irq=… mis=0x…` và ca âm "ngắt treo".
 pub fn masked_status() -> u32 {
     read_reg(MIS)
 }
 
 /// `true` ⇔ còn byte trong FIFO RX (`FR.RXFE = 0`).
-pub fn rx_pending() -> bool {
+pub(crate) fn rx_pending() -> bool {
     read_reg(FR) & FR_RXFE == 0
 }
 
@@ -460,7 +448,7 @@ pub fn rx_pending() -> bool {
 ///
 /// Đọc `DR` **xoá** nguồn ngắt RX tương ứng (DDI 0183 §3.2) ⇒ vòng lặp này là toàn bộ phần
 /// "ack" của ngắt RX phía thiết bị; GIC vẫn phải `EOI` riêng.
-pub fn rx_drain(out: &mut [u8]) -> usize {
+pub(crate) fn rx_drain(out: &mut [u8]) -> usize {
     let limit = out.len().min(RX_DRAIN_LIMIT);
     let mut count = 0usize;
     while count < limit && rx_pending() {

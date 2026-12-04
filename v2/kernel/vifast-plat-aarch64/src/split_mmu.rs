@@ -231,7 +231,7 @@ impl<M: TableMemory> SplitMmu<M> {
     }
 
     /// Bảng nửa cao (ghi) — dùng cho chẩn đoán/đường đặc biệt.
-    pub fn high_mut(&mut self) -> &mut PageTable<Aarch64, M> {
+    pub(crate) fn high_mut(&mut self) -> &mut PageTable<Aarch64, M> {
         &mut self.high
     }
 

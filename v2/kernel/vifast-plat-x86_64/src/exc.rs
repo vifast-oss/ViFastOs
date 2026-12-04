@@ -311,9 +311,4 @@ impl FrameReturn {
     pub const fn resume(rip: u64) -> Self {
         Self { rip, new_rsp: 0 }
     }
-
-    /// `true` ⇔ stub phải **halt** thay vì `iretq` (handler trả `rip = 0`).
-    pub const fn is_halt(&self) -> bool {
-        self.rip == 0 && self.new_rsp == 0
-    }
 }

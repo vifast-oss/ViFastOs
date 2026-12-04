@@ -230,7 +230,7 @@ pub fn report(layout: &ImageLayout) -> WxReport {
 ///
 /// `None` ⇔ `va` **không map**. Chỉ đọc bộ nhớ bảng trang; không đụng cache.
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
-pub fn walk_leaf(root_pa: u64, va: u64) -> Option<u64> {
+pub(crate) fn walk_leaf(root_pa: u64, va: u64) -> Option<u64> {
     let mut table = root_pa & !0xFFF;
     let mut level = 4;
     loop {
@@ -253,18 +253,6 @@ pub fn walk_leaf(root_pa: u64, va: u64) -> Option<u64> {
 #[cfg(not(all(target_arch = "x86_64", target_os = "none")))]
 pub fn report(_layout: &ImageLayout) -> WxReport {
     WxReport::default()
-}
-
-/// `true` ⇔ `CR0.WP` đang bật.
-pub fn cr0_wp() -> bool {
-    #[cfg(all(target_arch = "x86_64", target_os = "none"))]
-    {
-        crate::asm::read_cr0() & CR0_WP != 0
-    }
-    #[cfg(not(all(target_arch = "x86_64", target_os = "none")))]
-    {
-        false
-    }
 }
 
 /// PA bảng PT kernel đã cài (0 = chưa bật).

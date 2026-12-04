@@ -78,7 +78,7 @@ use vifast_pte::{MapError, PageTable, Perms, TableMemory, Translation, Walk, Wal
 
 use crate::asm;
 use crate::bootmem::FRAME_BYTES;
-use crate::format::{MemAttr, X86_64};
+use crate::format::X86_64;
 use crate::ipi;
 use crate::pcid;
 
@@ -234,19 +234,6 @@ impl<M: TableMemory> VSpace<M> {
     /// này thì CPU vẫn dùng PA cũ.
     pub fn map(&mut self, va: u64, pa: u64, perms: Perms) -> Result<(), MapError> {
         self.pt.map(va, pa, perms)?;
-        self.flush_va(va, ipi::MODE_OBSERVE);
-        Ok(())
-    }
-
-    /// Như [`Self::map`] nhưng cho **MMIO** (`Device`: `PWT|PCD` = uncached).
-    pub fn map_device(&mut self, va: u64, pa: u64, perms: Perms) -> Result<(), MapError> {
-        self.pt.map_with(
-            va,
-            pa,
-            perms,
-            MemAttr::Device,
-            vifast_pte::Shareability::Inner,
-        )?;
         self.flush_va(va, ipi::MODE_OBSERVE);
         Ok(())
     }

@@ -64,27 +64,7 @@ pub fn vmalle1() {
     crate::asm::tlbi_vmalle1();
 }
 
-/// Xoá toàn bộ TLB EL1&0, broadcast inner-shareable.
-pub fn vmalle1is() {
-    crate::asm::tlbi_vmalle1is();
-}
-
 /// Xoá entry TLB của `va` (mọi ASID) — gọi sau khi sửa/xoá lá bảng trang.
-pub fn vae1(va: u64) {
+pub(crate) fn vae1(va: u64) {
     crate::asm::tlbi_vae1(tlbi_va_arg(va));
-}
-
-/// Xoá entry TLB của `va`, broadcast inner-shareable.
-pub fn vae1is(va: u64) {
-    crate::asm::tlbi_vae1is(tlbi_va_arg(va));
-}
-
-/// Xoá mọi entry TLB của `asid` (dùng khi huỷ cả VSpace).
-pub fn aside1(asid: u16) {
-    crate::asm::tlbi_aside1(asid as u64);
-}
-
-/// Xoá mọi entry TLB của `asid`, broadcast inner-shareable.
-pub fn aside1is(asid: u16) {
-    crate::asm::tlbi_aside1is(asid as u64);
 }

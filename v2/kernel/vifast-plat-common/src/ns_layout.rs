@@ -117,7 +117,7 @@ pub const fn lookup(name: &[u8]) -> Option<usize> {
 
 /// Tra cứu theo tên, **panic có tên** khi thiếu — chỉ dùng cho hằng `const` của [`ep`]
 /// (lỗi lúc biên dịch, không phải lúc chạy).
-pub const fn must(name: &[u8]) -> usize {
+pub(crate) const fn must(name: &[u8]) -> usize {
     match lookup(name) {
         Some(slot) => slot,
         None => panic!("ns_layout: ten khong co trong bang"),

@@ -86,7 +86,7 @@ fn fence() {
 }
 
 /// `IIR` có phải nguồn RX (data available / character timeout) không.
-pub const fn iir_is_rx(iir: u32) -> bool {
+pub(crate) const fn iir_is_rx(iir: u32) -> bool {
     matches!(iir & 0x0f, IIR_RX_AVAILABLE | IIR_RX_TIMEOUT)
 }
 
@@ -358,7 +358,7 @@ fn drain_rbr() -> u32 {
 /// Handler cho một ngắt RX: trả số byte đã đọc (0 = "nguồn RX nhưng không có dữ liệu" — ca âm).
 ///
 /// Được [`crate::plic::on_external_interrupt`] gọi khi `iir_is_rx` **và** RX đang bật.
-pub fn on_rx_irq() -> u32 {
+pub(crate) fn on_rx_irq() -> u32 {
     if !state().rx_on {
         return 0;
     }
@@ -372,7 +372,7 @@ pub fn on_rx_irq() -> u32 {
 }
 
 /// `true` ⇔ đường RX đang bật (handler chỉ xử lý RX khi bật — giữ nguyên hành vi TX của KT-48).
-pub fn rx_enabled() -> bool {
+pub(crate) fn rx_enabled() -> bool {
     state().rx_on
 }
 
@@ -425,13 +425,8 @@ fn loopback_off() -> bool {
     uart_read(UART_MCR) & MCR_LOOP == 0
 }
 
-/// `true` ⇔ loopback 16550 đang bật (đọc register — bằng chứng ca kiểm).
-pub fn loopback_active() -> bool {
-    uart_read(UART_MCR) & MCR_LOOP != 0
-}
-
 /// Ghi `bytes` vào `THR` (chỉ dùng khi loopback bật: byte quay lại `RBR` qua thiết bị).
-pub fn inject_thr(bytes: &[u8]) -> usize {
+pub(crate) fn inject_thr(bytes: &[u8]) -> usize {
     for byte in bytes {
         uart_write(UART_THR, *byte);
         INJECTED.fetch_add(1, Ordering::SeqCst);
@@ -479,41 +474,6 @@ pub fn inject_loopback(bytes: &[u8]) -> (bool, u64, u64) {
     (ok, head - head_before, elapsed)
 }
 
-/// Đẩy `bytes` vào ring **từ đường kernel** (không qua UART) — dùng cho ca kiểm backpressure
-/// (ring đầy) và ca âm của TAP; trả `(slot_ok, byte_ok)`.
-pub fn produce(bytes: &[u8]) -> (usize, usize) {
-    let (slots, bytes_ok) = push(bytes);
-    BYTES.fetch_add(bytes_ok as u64, Ordering::SeqCst);
-    (slots, bytes_ok)
-}
-
-/// Kernel đóng vai **consumer** (sau khi chương trình U-mode đã ngừng): đọc ring qua physmap,
-/// trả số byte đã chép vào `out` — dùng để đối chiếu thứ tự byte khi không còn U-mode.
-pub fn consume(out: &mut [u8]) -> usize {
-    let s = state();
-    if !s.ready {
-        return 0;
-    }
-    let ring = Ring::new(PhysMem { base: s.phys });
-    let mut words = [0u64; 4];
-    let mut slot = [0u8; CHUNK_BYTES];
-    let mut copied = 0usize;
-    while ring.recv(&mut words).is_ok() {
-        let count = vifast_plat_common::conchan::unpack(&words, &mut slot);
-        if count == 0 {
-            break;
-        }
-        let room = out.len().saturating_sub(copied);
-        let take = count.min(room);
-        out[copied..copied + take].copy_from_slice(&slot[..take]);
-        copied += take;
-        if take < count {
-            break;
-        }
-    }
-    copied
-}
-
 /// `true` ⇔ ring header hợp lệ (magic/version/hình học/`head >= tail`).
 pub fn ring_check() -> bool {
     let s = state();
@@ -531,9 +491,4 @@ pub fn ring_stats() -> (u64, u64, u64, u64) {
     }
     let stats = Ring::new(PhysMem { base: s.phys }).stats();
     (stats.head, stats.tail, stats.used, stats.seq)
-}
-
-/// `head` lúc init — chứng minh ring tiến từ 0 của lần boot này.
-pub fn head_at_init() -> u64 {
-    state().head0
 }

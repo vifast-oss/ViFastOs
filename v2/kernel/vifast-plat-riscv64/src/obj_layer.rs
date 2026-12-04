@@ -179,30 +179,6 @@ impl ObjectLayer {
         })
     }
 
-    /// `PageTable.Map` — bảng lá do caller sở hữu.
-    pub fn map_page_table(
-        &self,
-        pt: CapId,
-        vspace: CapId,
-        va: u64,
-        frame: CapId,
-        flags: MapFlags,
-    ) -> Result<(), ObjError> {
-        core_bridge::with_machine(|m| {
-            let mut arch = KernelRootArchVm::new();
-            m.vm_pt_map(&mut arch, pt, vspace, va, frame, flags)
-                .map_err(kerr)
-        })
-    }
-
-    /// `PageTable.Unmap`.
-    pub fn unmap_page_table(&self, pt: CapId, vspace: CapId, va: u64) -> Result<(), ObjError> {
-        core_bridge::with_machine(|m| {
-            let mut arch = KernelRootArchVm::new();
-            m.vm_pt_unmap(&mut arch, pt, vspace, va).map_err(kerr)
-        })
-    }
-
     /// Đổi cờ quyền của mapping đã có (W^X/Device toàn cục giữ nguyên).
     pub fn protect(&self, vspace: CapId, va: u64, flags: MapFlags) -> Result<(), ObjError> {
         core_bridge::with_machine(|m| {

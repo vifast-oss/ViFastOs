@@ -190,15 +190,6 @@ pub fn stats() -> DoorbellStats {
     }
 }
 
-/// Xoá bộ đếm (dùng cho test host; ảnh không gọi).
-pub fn reset_stats() {
-    POSTED.store(0, Ordering::Relaxed);
-    COALESCED.store(0, Ordering::Relaxed);
-    SENT.store(0, Ordering::Relaxed);
-    DRAINED.store(0, Ordering::Relaxed);
-    EMPTY.store(0, Ordering::Relaxed);
-}
-
 /// Bitmask kind đang chờ của `hart` — không drain (đọc để in bằng chứng).
 pub fn pending(hart: usize) -> KindSet {
     match IPI_MAILBOXES.try_get(hart) {

@@ -262,19 +262,6 @@ pub fn register_untyped(obj: ObjId, cap: CapId) -> bool {
     true
 }
 
-/// Cap Untyped của object layer đã đăng ký cho `core ObjId` — `None` ⇒ fail-closed.
-pub fn registered_untyped(obj: ObjId) -> Option<CapId> {
-    let n = REG_N.load(Ordering::Relaxed) as usize;
-    let mut i = 0usize;
-    while i < n.min(MAX_REGISTERED_UNTYPEDS) {
-        if REG_OBJ[i].load(Ordering::Relaxed) == obj {
-            return Some(REG_CAP[i].load(Ordering::Relaxed));
-        }
-        i += 1;
-    }
-    None
-}
-
 /// **Thi hành** một invocation (KT-67a) trên object layer — arch cài [`vifast_core::syscall::
 /// SyscallEnv::invoke`]. Core đã kiểm cap/quyền/loại; ở đây chỉ còn **danh sách trắng hẹp** và
 /// biên object layer:

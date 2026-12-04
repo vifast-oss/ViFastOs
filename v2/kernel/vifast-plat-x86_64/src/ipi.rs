@@ -241,15 +241,6 @@ pub fn stats() -> IpiStats {
     }
 }
 
-/// Xoá bộ đếm — **chỉ** cho test (ảnh không gọi: bộ đếm là bằng chứng tích luỹ của cả boot).
-pub fn reset_stats() {
-    for slot in [
-        &POSTED, &COALESCED, &SENT, &DRAINED, &EMPTY, &ACKED, &INVALID, &LOCAL, &TIMEOUTS, &BUSY,
-    ] {
-        slot.store(0, Ordering::Relaxed);
-    }
-}
-
 // ---------------------------------------------------------------------------------------------
 // Gửi IPI (ICR fixed-delivery) — không self-target, lỗi ⇒ gỡ bit
 // ---------------------------------------------------------------------------------------------
@@ -700,7 +691,7 @@ pub fn shootdown(targets: u32, va: u64, mode: u64, seq: u64) -> (u32, u32) {
 /// **KT-415**: một yêu cầu cho cả range (một bit chuông, một ACK mỗi hart) thay vì `N` yêu cầu
 /// đơn — dùng cho teardown vùng/`VSpace::free_range`. `len == 0` ⇒ đúng một trang, cùng ngữ nghĩa
 /// [`shootdown`]. `MODE_OBSERVE` chỉ đọc lại **VA đầu** (đọc cả range là việc của caller).
-pub fn shootdown_range(targets: u32, va: u64, len: u64, mode: u64, seq: u64) -> (u32, u32) {
+pub(crate) fn shootdown_range(targets: u32, va: u64, len: u64, mode: u64, seq: u64) -> (u32, u32) {
     let mut acked = 0u32;
     let mut hart = 0usize;
     while hart < MAX_HARTS {
@@ -753,7 +744,7 @@ pub fn drain_current() -> KindSet {
 /// Vì sao: vòng chờ ACK gọi `drain` **mỗi** bước lặp, nên phần lớn lần gọi gặp hộp thư rỗng — đó là
 /// trạng thái **bình thường**, không phải "IPI tới mà không có kind". `empty > 0` chỉ có nghĩa khi
 /// nó đi kèm một IPI **thật** (handler), nên chỉ [`drain_current`] (đường handler) mới cộng.
-pub fn drain_waiting() -> KindSet {
+pub(crate) fn drain_waiting() -> KindSet {
     drain_inner(false)
 }
 

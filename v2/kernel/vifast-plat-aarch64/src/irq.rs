@@ -171,11 +171,6 @@ pub fn note_claimed(intid: u64) -> bool {
     true
 }
 
-/// Đếm claim spurious — TAP đọc.
-pub fn note_spurious() {
-    SPURIOUS.fetch_add(1, Ordering::Relaxed);
-}
-
 /// **Ngoài ngắt** — giao mọi ngắt đang pending của hart hiện tại cho core (`irq_deliver`).
 ///
 /// Mỗi INTID một lượt [`core_bridge::with_machine`] **riêng** (không giữ khoá qua nhiều INTID,
@@ -211,18 +206,6 @@ pub fn drain() -> usize {
         }
         n
     }
-}
-
-/// Số bit đang pending của hart hiện tại (chẩn đoán/TAP).
-pub fn pending_count() -> u32 {
-    let hart = current_hart();
-    let mut n = 0u32;
-    for w in 0..PEND_WORDS {
-        n += PENDING[hart * PEND_WORDS + w]
-            .load(Ordering::Relaxed)
-            .count_ones();
-    }
-    n
 }
 
 /// INTID của PL011 UART0 — nguồn SPI thật duy nhất của ảnh (KL-406), dùng cho ca ảnh.

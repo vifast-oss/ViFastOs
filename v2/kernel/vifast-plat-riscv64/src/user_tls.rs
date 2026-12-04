@@ -93,7 +93,7 @@ pub fn exec_frame(loaded: &LoadedInit) -> TrapFrame {
 /// Nguồn **duy nhất** là bảng chờ của [`crate::mem_bridge`] (core ghi qua hook khi invocation
 /// có `length = 3`); tiêu thụ **một lần** nên lượt vào U-mode sau không thấy tham số cũ. Ảnh
 /// không gắn TCB core ⇒ `a0 = 0` như trước `KT-420c`.
-pub fn apply_pending_entry_arg(tf: &mut TrapFrame) {
+pub(crate) fn apply_pending_entry_arg(tf: &mut TrapFrame) {
     let Some(tcb) = core_tcb() else {
         return;
     };

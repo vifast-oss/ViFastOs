@@ -610,21 +610,6 @@ impl PerHartTlbStats {
     pub fn try_get(&self, hart: usize) -> Option<&TlbCounters> {
         self.slots.get(hart)
     }
-
-    /// Tổng số yêu cầu đã gửi remote trên mọi hart.
-    pub fn total_sent(&self) -> u64 {
-        self.slots.iter().map(|slot| slot.snapshot().sent).sum()
-    }
-
-    /// Tổng số yêu cầu đã xử lý trên mọi hart.
-    pub fn total_received(&self) -> u64 {
-        self.slots.iter().map(|slot| slot.snapshot().received).sum()
-    }
-
-    /// Tổng số timeout trên mọi hart.
-    pub fn total_timeouts(&self) -> u64 {
-        self.slots.iter().map(|slot| slot.snapshot().timeouts).sum()
-    }
 }
 
 impl Default for PerHartTlbStats {

@@ -1127,7 +1127,7 @@ pub fn acpi_checksum_ok(table: &[u8]) -> bool {
 ///
 /// Chỉ kiểm checksum của bảng **khớp chữ ký** (bảng khác có thể còn trỏ tương đối chưa vá bởi
 /// firmware); độ dài thì kiểm cho **mọi** bảng để không trượt sang rác.
-pub fn find_acpi_table<'a>(
+pub(crate) fn find_acpi_table<'a>(
     blob: &'a [u8],
     sig: &[u8; 4],
     name: &'static str,
@@ -1452,28 +1452,3 @@ pub fn build_acpi_bootinfo(
 
 /// COM1 chuẩn ISA (I/O port) — hằng **kiến trúc PC**, không phải địa chỉ QEMU `virt`.
 pub const X86_COM1_BASE: u64 = 0x3F8;
-
-/// Kiểm **một** bảng ACPI độc lập (dùng cho `MADT`/`FADT`/`MCFG` rời) — checksum + độ dài.
-pub fn check_acpi_table(
-    table: &[u8],
-    sig: &[u8; 4],
-    name: &'static str,
-) -> Result<(), BootInfoError> {
-    if table.len() < ACPI_HEADER_BYTES {
-        return Err(BootInfoError::Truncated {
-            needed: ACPI_HEADER_BYTES,
-            have: table.len(),
-        });
-    }
-    if &table[..4] != sig {
-        return Err(BootInfoError::BadTable(name));
-    }
-    let len = le32(table, 4)? as usize;
-    if len < ACPI_HEADER_BYTES || len > table.len() {
-        return Err(BootInfoError::BadTable(name));
-    }
-    if !acpi_checksum_ok(&table[..len]) {
-        return Err(BootInfoError::BadChecksum { what: name });
-    }
-    Ok(())
-}

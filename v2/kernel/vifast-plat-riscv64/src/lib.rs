@@ -416,7 +416,7 @@ pub fn trap_vector() -> usize {
 }
 
 /// Cài vector trap direct-mode vào `stvec` (tiện cho ảnh kernel).
-pub fn install_trap_vector() {
+pub(crate) fn install_trap_vector() {
     Riscv64Virt.set_trap_vector(trap_vector());
 }
 
@@ -662,11 +662,6 @@ pub fn debug_lock_do<R>(f: impl FnOnce() -> R) -> R {
     result
 }
 
-/// In một chuỗi ra UART trong vùng khoá (một lần `put_str`, không xen ký tự giữa các hart).
-pub fn debug_put_str_atomic(s: &str) {
-    debug_lock_do(|| debug_put_str(s));
-}
-
 // ---------------------------------------------------------------------------------------------
 // KT-55 / D2-80 — BUILD_ID của **chính ảnh** (16 hex FNV-1a của `.text`)
 // ---------------------------------------------------------------------------------------------
@@ -751,7 +746,7 @@ pub fn park_forever() -> ! {
 }
 
 /// In một byte ra UART — ghi thẳng THR; QEMU không cần chờ LSR.
-pub fn debug_put_byte(byte: u8) {
+pub(crate) fn debug_put_byte(byte: u8) {
     // SAFETY: MMIO của thiết bị 16550 trên QEMU virt; ghi một byte vào THR.
     unsafe {
         core::ptr::write_volatile(UART0_BASE as *mut u8, byte);
@@ -759,7 +754,7 @@ pub fn debug_put_byte(byte: u8) {
 }
 
 /// `DebugPutStr` mức platform (syscall 12 dùng lại hàm này ở K3 trở đi).
-pub fn debug_put_str(s: &str) {
+pub(crate) fn debug_put_str(s: &str) {
     for byte in s.bytes() {
         debug_put_byte(byte);
     }

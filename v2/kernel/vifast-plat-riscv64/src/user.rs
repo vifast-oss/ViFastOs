@@ -134,7 +134,7 @@ fn slot_index(slot: usize) -> usize {
 }
 
 /// Chọn ô bảng dải cho lượt nạp kế tiếp.
-pub fn set_load_slot(slot: usize) {
+pub(crate) fn set_load_slot(slot: usize) {
     LOAD_SLOT.store(slot_index(slot) as u32, Ordering::Relaxed);
 }
 
@@ -198,7 +198,7 @@ fn capture_byte(byte: u8) {
 }
 
 /// Số byte U-mode đã in của ô tác vụ `slot` (chỉ có nghĩa khi capture bật).
-pub fn captured_len(slot: usize) -> usize {
+pub(crate) fn captured_len(slot: usize) -> usize {
     CAP_LEN[slot_index(slot)].load(Ordering::Relaxed) as usize
 }
 
@@ -363,7 +363,7 @@ static SYS_ERR: [AtomicU64; SYS_MAX] = [const { AtomicU64::new(0) }; SYS_MAX];
 static SYS_VAL: [AtomicU64; SYS_MAX] = [const { AtomicU64::new(0) }; SYS_MAX];
 
 /// Ghi sổ **một** syscall đã dispatch (KT-62) — bằng chứng `# sys:`/TAP, không đổi ngữ nghĩa.
-pub fn record_sys(nr: u64, error: u64, value: u64) {
+pub(crate) fn record_sys(nr: u64, error: u64, value: u64) {
     if let Ok(index) = usize::try_from(nr) {
         if index < SYS_MAX {
             SYS_CALLS[index].fetch_add(1, Ordering::Relaxed);

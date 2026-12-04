@@ -29,7 +29,7 @@ pub const F_EXIT: u64 = 1 << 3;
 pub const F_ALL: u64 = F_PROMPT | F_HELP | F_ECHO | F_EXIT;
 
 /// FNV-1a 64-bit của một chuỗi — `const fn` để tính hash mốc lúc biên dịch.
-pub const fn fnv(bytes: &[u8]) -> u64 {
+pub(crate) const fn fnv(bytes: &[u8]) -> u64 {
     let mut hash = FNV_OFFSET;
     let mut index = 0;
     while index < bytes.len() {
@@ -44,7 +44,7 @@ pub const fn fnv(bytes: &[u8]) -> u64 {
 static FLAGS: AtomicU64 = AtomicU64::new(0);
 
 /// Bật cờ nếu `(len, hash)` khớp **nguyên** một mốc.
-pub fn observe_hash(hash: u64, len: u64) {
+pub(crate) fn observe_hash(hash: u64, len: u64) {
     const MARKERS: [(u64, u64, u64); 4] = [
         (F_PROMPT, 7, fnv(b"shell>\n")),
         (F_HELP, 19, fnv(b"# shell: help cmds=")),

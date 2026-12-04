@@ -411,105 +411,6 @@ mod imp {
         unsafe { core::ptr::write_bytes(pa as *mut u8, 0, bytes) };
     }
 
-    // ------------------------------------------------- trang DMA động (KT-273/275/279/283, KT-338a)
-
-    /// PA của trang DMA thứ `index` — cấp **một lần** từ arena boot
-    /// ([`crate::bootmem::alloc_boot_frame`]) rồi ghi nhớ; `index` ngoài
-    /// [`crate::bootmem::BOOT_DMA_FRAMES`] là lỗi lập trình (panic).
-    ///
-    /// **Vì sao không còn `static`**: bốn trang `static` cũ chiếm 16 KiB `.bss` (D2-236). Nay
-    /// chúng là frame **động** của arena ngoài ảnh. Trang DMA **phải identity-map** (`VA == PA`)
-    /// vì (a) thiết bị DMA bằng PA, (b) `DmaPool::sync_for_device` phát `dc civac` trên **PA**,
-    /// (c) `Dma::read_u16` đọc thẳng PA. `main.rs` map identity cả vùng RAM boot vào bảng boot
-    /// **và** `VSpace` trước khi driver chạy — thiếu mapping ấy là fault thật, không im lặng.
-    fn dma_page_pa(index: usize) -> u64 {
-        static PA: [core::sync::atomic::AtomicU64; crate::bootmem::BOOT_DMA_FRAMES] =
-            [const { core::sync::atomic::AtomicU64::new(0) }; crate::bootmem::BOOT_DMA_FRAMES];
-        let known = PA[index].load(core::sync::atomic::Ordering::Acquire);
-        if known != 0 {
-            return known;
-        }
-        let pa = match crate::bootmem::alloc_boot_frame() {
-            Some(pa) => pa,
-            None => panic!("arena boot hết frame cho trang DMA (KT-338a)"),
-        };
-        // Frame vừa cấp chưa ai zero (arena nằm ngoài `.bss`) — zero **trước** khi bàn giao.
-        zero_boot_ram(pa, 4096);
-        PA[index].store(pa, core::sync::atomic::Ordering::Release);
-        pa
-    }
-
-    /// PA trang DMA của `virtio-blk` (KT-273) — **PA**, không phải alias.
-    ///
-    /// Trước KT-338a hàm này trả **VA** (nửa cao sau `activate`) và caller đổi sang PA bằng
-    /// `virtio_blk::high_to_pa`; nay vùng RAM boot map identity nên PA **là** VA, và caller dùng
-    /// thẳng — descriptor của thiết bị luôn cần PA.
-    pub fn dma_page_addr() -> u64 {
-        dma_page_pa(0)
-    }
-
-    /// Trang DMA của `virtio-blk` dưới dạng lát byte ghi được (4 KiB), tại **identity VA**
-    /// (`VA == PA`).
-    pub fn dma_page() -> &'static mut [u8; 4096] {
-        // SAFETY: `dma_page_pa(0)` cấp một lần, đã zero, map identity RW; hợp đồng một hart +
-        // driver tự tuần tự hoá (một request một lúc) giữ nguyên như trang `.bss` cũ.
-        unsafe { &mut *(dma_page_pa(0) as *mut [u8; 4096]) }
-    }
-
-    /// PA trang DMA của `virtio-net` (KT-275) — **PA**, không phải alias (xem [`dma_page_addr`]).
-    pub fn dma_page_net_addr() -> u64 {
-        dma_page_pa(1)
-    }
-
-    /// Trang DMA của `virtio-net` dưới dạng lát byte ghi được (4 KiB), tại identity VA.
-    pub fn dma_page_net() -> &'static mut [u8; 4096] {
-        // SAFETY: như `dma_page` — một hart, driver tự tuần tự hoá.
-        unsafe { &mut *(dma_page_pa(1) as *mut [u8; 4096]) }
-    }
-
-    /// PA trang DMA của `virtio-gpu` (KT-279) — **PA**, không phải alias (xem [`dma_page_addr`]).
-    pub fn dma_page_gpu_addr() -> u64 {
-        dma_page_pa(2)
-    }
-
-    /// Trang DMA của `virtio-gpu` dưới dạng lát byte ghi được (4 KiB), tại identity VA.
-    pub fn dma_page_gpu() -> &'static mut [u8; 4096] {
-        // SAFETY: như `dma_page` — một hart, driver tự tuần tự hoá.
-        unsafe { &mut *(dma_page_pa(2) as *mut [u8; 4096]) }
-    }
-
-    /// PA trang DMA của `virtio-input` (KT-283) — **PA**, không phải alias (xem [`dma_page_addr`]).
-    pub fn dma_page_input_addr() -> u64 {
-        dma_page_pa(3)
-    }
-
-    /// Trang DMA của `virtio-input` dưới dạng lát byte ghi được (4 KiB), tại identity VA.
-    pub fn dma_page_input() -> &'static mut [u8; 4096] {
-        // SAFETY: như `dma_page` — một hart, driver tự tuần tự hoá.
-        unsafe { &mut *(dma_page_pa(3) as *mut [u8; 4096]) }
-    }
-
-    // ------------------------------------------------------------------ framebuffer GPU (KT-279)
-
-    /// Lát byte ghi được trên vùng RAM **ngoài ảnh** — framebuffer của virtio-gpu (KT-279).
-    ///
-    /// **Vì sao ở `asm`**: đây là bộ nhớ thô chia sẻ với **thiết bị** (DMA), cùng loại với bốn
-    /// trang DMA động ở trên; `asm` là mô-đun duy nhất của crate được `unsafe` (D2-17). Framebuffer
-    /// **không** nằm trong `.bss` (1.228.800 B sẽ vượt trần I7 262.144 B) mà ở dải PA
-    /// `virtio_gpu::FB_PHYS_BASE`, đã map **identity** (`VA == PA`) trong `VSpace` của ảnh.
-    ///
-    /// # Hợp đồng của caller
-    ///
-    /// `addr` phải là base của một cửa sổ đã map `KERNEL_RW` + `MemAttr::Normal`, `len` phải nằm
-    /// **trọn** trong cửa sổ ấy, và không ai khác (trừ DMA của thiết bị) giữ tham chiếu tới vùng
-    /// này. Ảnh boot gọi **một** lần qua `virtio_gpu::framebuffer()`.
-    pub fn gpu_framebuffer(addr: u64, len: usize) -> &'static mut [u8] {
-        // SAFETY: xem "Hợp đồng của caller" — `addr`/`len` do `virtio_gpu` cấp từ hằng đã kiểm
-        // `const _: () = assert!` (trong RAM, sau vùng ảnh, căn 2 MiB) và cửa sổ đã map trong
-        // `main.rs` trước `activate`.
-        unsafe { core::slice::from_raw_parts_mut(addr as *mut u8, len) }
-    }
-
     // ------------------------------------------------------------------ bộ nhớ thô (KT-249)
 
     /// Đọc 64 bit tại **địa chỉ tuyệt đối** `addr` (VA sau khi MMU bật, PA trước đó).
@@ -762,38 +663,6 @@ mod imp {
         let value: u64;
         // SAFETY: `mrs` thanh ghi hệ thống EL1; chỉ đọc.
         unsafe { asm!("mrs {}, vbar_el1", out(reg) value, options(nostack, preserves_flags)) };
-        value
-    }
-
-    /// Đọc `ESR_EL1` (nguyên nhân trap).
-    pub fn read_esr_el1() -> u64 {
-        let value: u64;
-        // SAFETY: `mrs` thanh ghi hệ thống EL1; chỉ đọc.
-        unsafe { asm!("mrs {}, esr_el1", out(reg) value, options(nostack, preserves_flags)) };
-        value
-    }
-
-    /// Đọc `FAR_EL1` (địa chỉ gây fault).
-    pub fn read_far_el1() -> u64 {
-        let value: u64;
-        // SAFETY: `mrs` thanh ghi hệ thống EL1; chỉ đọc.
-        unsafe { asm!("mrs {}, far_el1", out(reg) value, options(nostack, preserves_flags)) };
-        value
-    }
-
-    /// Đọc `ELR_EL1`.
-    pub fn read_elr_el1() -> u64 {
-        let value: u64;
-        // SAFETY: `mrs` thanh ghi hệ thống EL1; chỉ đọc.
-        unsafe { asm!("mrs {}, elr_el1", out(reg) value, options(nostack, preserves_flags)) };
-        value
-    }
-
-    /// Đọc `SPSR_EL1`.
-    pub fn read_spsr_el1() -> u64 {
-        let value: u64;
-        // SAFETY: `mrs` thanh ghi hệ thống EL1; chỉ đọc.
-        unsafe { asm!("mrs {}, spsr_el1", out(reg) value, options(nostack, preserves_flags)) };
         value
     }
 
@@ -1154,38 +1023,6 @@ mod imp {
     pub fn read_cntfrq_el0() -> u64 {
         host_stub("mrs cntfrq_el0")
     }
-    /// Stub host của trang DMA — **panic**: trên host không có vùng DMA của ảnh.
-    pub fn dma_page_addr() -> u64 {
-        host_stub("dma page addr")
-    }
-    /// Stub host của trang DMA — **panic**: như `dma_page_addr`.
-    pub fn dma_page() -> &'static mut [u8; 4096] {
-        host_stub("dma page")
-    }
-    /// Stub host của trang DMA thứ hai (virtio-net) — **panic**: như `dma_page_addr`.
-    pub fn dma_page_net_addr() -> u64 {
-        host_stub("dma page net addr")
-    }
-    /// Stub host của trang DMA thứ hai (virtio-net) — **panic**: như `dma_page_addr`.
-    pub fn dma_page_net() -> &'static mut [u8; 4096] {
-        host_stub("dma page net")
-    }
-    /// Stub host của trang DMA thứ ba (virtio-gpu) — **panic**: như `dma_page_addr`.
-    pub fn dma_page_gpu_addr() -> u64 {
-        host_stub("dma page gpu addr")
-    }
-    /// Stub host của trang DMA thứ ba (virtio-gpu) — **panic**: như `dma_page_addr`.
-    pub fn dma_page_gpu() -> &'static mut [u8; 4096] {
-        host_stub("dma page gpu")
-    }
-    /// Stub host của trang DMA thứ tư (virtio-input) — **panic**: như `dma_page_addr`.
-    pub fn dma_page_input_addr() -> u64 {
-        host_stub("dma page input addr")
-    }
-    /// Stub host của trang DMA thứ tư (virtio-input) — **panic**: như `dma_page_addr`.
-    pub fn dma_page_input() -> &'static mut [u8; 4096] {
-        host_stub("dma page input")
-    }
     /// Stub host của lát arena boot — **panic**: trên host không có vùng RAM boot ngoài ảnh.
     pub fn arena_words(va: u64) -> &'static [core::sync::atomic::AtomicU64] {
         let _ = va;
@@ -1194,10 +1031,6 @@ mod imp {
     /// Stub host của zero vùng RAM boot — **panic**: như `arena_words`.
     pub fn zero_boot_ram(_pa: u64, _bytes: usize) {
         host_stub("zero boot ram")
-    }
-    /// Stub host của framebuffer GPU — **panic**: trên host không có cửa sổ RAM ngoài ảnh.
-    pub fn gpu_framebuffer(_addr: u64, _len: usize) -> &'static mut [u8] {
-        host_stub("gpu framebuffer")
     }
     /// Stub host của đọc bộ nhớ thô — **panic**: trên host không có bản đồ của kernel.
     pub fn read_u64(_addr: u64) -> u64 {
@@ -1302,22 +1135,6 @@ mod imp {
     /// Stub host của `mrs vbar_el1`.
     pub fn read_vbar_el1() -> u64 {
         host_stub("mrs vbar_el1")
-    }
-    /// Stub host của `mrs esr_el1`.
-    pub fn read_esr_el1() -> u64 {
-        host_stub("mrs esr_el1")
-    }
-    /// Stub host của `mrs far_el1`.
-    pub fn read_far_el1() -> u64 {
-        host_stub("mrs far_el1")
-    }
-    /// Stub host của `mrs elr_el1`.
-    pub fn read_elr_el1() -> u64 {
-        host_stub("mrs elr_el1")
-    }
-    /// Stub host của `mrs spsr_el1`.
-    pub fn read_spsr_el1() -> u64 {
-        host_stub("mrs spsr_el1")
     }
     /// Stub host của `mrs daif`.
     pub fn read_daif() -> u64 {

@@ -15,8 +15,7 @@
 //! Báo cáo [`PciReport`] dùng chung 3 arch; TAP của ảnh aarch64 in cùng các trường như trước.
 
 use vifast_plat_common::pci_wire::{
-    discover, DriverAssign, PciBus, PciCfg, PciPolicy, ScanRange, CFG_DEVICE_ID, CFG_HEADER_TYPE,
-    CFG_STATUS, CFG_VENDOR_ID, STATUS_CAP_LIST,
+    discover, DriverAssign, PciBus, PciCfg, PciPolicy, ScanRange, CFG_DEVICE_ID, CFG_VENDOR_ID,
 };
 
 use crate::asm;
@@ -308,14 +307,4 @@ pub fn init() -> Result<PciReport, PciFail> {
 /// Quét dải bus/device/function cho **loại thiết bị** `kind`, gán BAR và đọc capability.
 pub fn init_for(kind: VirtioKind) -> Result<PciReport, PciFail> {
     discover(&mut EcamBus, &policy(kind))
-}
-
-/// `true` ⇔ function này khai **có** capability list (`status` bit 4) — chẩn đoán nhanh.
-pub fn has_cap_list(ecam: &Ecam) -> bool {
-    ecam.read16(CFG_STATUS) & STATUS_CAP_LIST != 0
-}
-
-/// `true` ⇔ function này là **multi-function** (`header_type` bit 7).
-pub fn is_multifunction(ecam: &Ecam) -> bool {
-    ecam.read8(CFG_HEADER_TYPE) & 0x80 != 0
 }

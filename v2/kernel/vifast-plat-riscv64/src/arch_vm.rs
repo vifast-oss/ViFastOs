@@ -166,11 +166,6 @@ impl KernelRootArchVm {
         Some(out)
     }
 
-    /// `satp` đã lưu (đọc-only, cho log/TAP).
-    pub fn current_satp(&self) -> u64 {
-        self.cur_satp
-    }
-
     /// `satp` của **kernel root** hiện hành (`ROOT_PHYS` + ASID lease của hart này).
     fn kernel_satp() -> u64 {
         satp_sv39_asid(mmu::root_phys(), crate::tlb::asid())

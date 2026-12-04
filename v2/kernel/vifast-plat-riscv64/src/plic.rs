@@ -156,7 +156,7 @@ impl PlicReport {
 /// 0 là an toàn; `init` đặt lại priority UART = 1 sau probe. **D2-75** (2026-11-15): probe được
 /// phép ở **cả ảnh sản phẩm** với điều kiện **không phá trạng thái** — mỗi nguồn write-1 →
 /// read-back → ghi 0 → đọc lại 0, panic nếu khôi phục thất bại.
-pub fn probe_ndev() -> u32 {
+pub(crate) fn probe_ndev() -> u32 {
     let mut ndev = 0u32;
     let mut irq = 1u32;
     while irq <= PLIC_MAX_SOURCES {
@@ -273,14 +273,6 @@ pub fn claim() -> u32 {
     plic_read(claim_offset(current_context()))
 }
 
-/// Ghi complete cho `irq` (chỉ gọi với `irq != 0` — PLIC spec).
-pub fn complete(irq: u32) {
-    if irq != 0 {
-        plic_write(claim_offset(current_context()), irq);
-        fence();
-    }
-}
-
 /// Bật cổng CPU cho ngắt external: `sie.SEIE = 1` **rồi** `sstatus.SIE = 1` (nguồn trước, cổng
 /// sau — đối xứng `timer::enable_timer`, P2a). Trả `true` ⇔ đọc lại thấy **cả hai**.
 pub fn enable_external() -> bool {
@@ -335,11 +327,6 @@ pub fn uart_disable_tx_irq() -> bool {
     uart_read(UART_IER) & UART_IER_TX_EMPTY == 0
 }
 
-/// `true` ⇔ `IER.TX-empty` đang bật (đọc register).
-pub fn uart_tx_irq_enabled() -> bool {
-    uart_read(UART_IER) & UART_IER_TX_EMPTY != 0
-}
-
 /// Tạo **level transition** cho nguồn TX-empty: `IER` 2 → 0 → 2. PLIC cổ điển level-triggered
 /// không tự pending lại khi nguồn còn mức cao sau claim, nên handler phải hạ rồi nâng mức để có
 /// ngắt kế (xem `plat-common::plic`).
@@ -358,7 +345,7 @@ fn uart_rearm_tx_irq() {
 /// 3. line khác: đếm "IRQ ngoài dự kiến" rồi **complete** — không treo (K3-PLAN §4.1 KT-48).
 ///
 /// Không in trong handler (in làm trễ/ngập log); TAP đọc [`PLIC_STATS`].
-pub fn on_external_interrupt() -> ClaimOutcome {
+pub(crate) fn on_external_interrupt() -> ClaimOutcome {
     let context = current_context();
     let claim = plic_read(claim_offset(context));
     let stats = stats();
@@ -414,14 +401,9 @@ pub fn on_external_interrupt() -> ClaimOutcome {
     outcome
 }
 
-/// `true` ⇔ đủ [`UART_IRQ_LIMIT`] ngắt UART đã xử lý (TAP/product chờ mốc này).
-pub fn uart_irqs_done() -> bool {
-    stats().snapshot().uart_irqs >= UART_IRQ_LIMIT
-}
-
 /// `true` ⇔ bit enable của `irq` trong **context bất kỳ** đang bật (đọc register) — dùng để kiểm
 /// chéo context M-mode của chính hart (`2*hart`) **không** bị bật (KT-48/49).
-pub fn context_enabled(context: u32, irq: u32) -> bool {
+pub(crate) fn context_enabled(context: u32, irq: u32) -> bool {
     if irq == 0 || irq > PLIC_MAX_SOURCES {
         return false;
     }

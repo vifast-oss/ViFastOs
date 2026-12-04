@@ -93,11 +93,6 @@ fn read_user_words(va: u64, words: &mut [u64]) -> Option<()> {
     Some(())
 }
 
-/// `true` ⇔ dải `[va, va+len)` là trang user **đã đăng ký** (bằng chứng cho TAP).
-pub fn user_addr_ok(va: u64, len: u64) -> bool {
-    user_range_ok(va, len)
-}
-
 // ---------------------------------------------------------------------------------------------
 // Tcb.Resume — điểm vào do core giao, arch giữ tới lần vào U-mode kế tiếp (D2-83)
 // ---------------------------------------------------------------------------------------------

@@ -129,7 +129,7 @@ pub fn send_ipi(hart: usize) -> i64 {
 // nền tảng + test host; arch dùng CSR. Deviation ghi ở `v2/docs/k3-riscv64.md` §13.4.
 
 /// `true` ⇔ `sip.SSIP` của hart đang chạy đang bật (ngắt phần mềm có nguồn thật).
-pub fn ipi_pending_current() -> bool {
+pub(crate) fn ipi_pending_current() -> bool {
     let value: u64;
     // SAFETY: chỉ đọc CSR `sip`, không tác dụng phụ.
     unsafe { asm!("csrr {}, sip", out(reg) value, options(nomem, nostack)) };
@@ -137,7 +137,7 @@ pub fn ipi_pending_current() -> bool {
 }
 
 /// Xoá `sip.SSIP` của hart đang chạy (dập ngắt phần mềm trước khi `sret`).
-pub fn clear_ipi_current() {
+pub(crate) fn clear_ipi_current() {
     // SAFETY: ghi bit SSIP của `sip` trên hart hiện tại — privileged spec cho S-mode ghi SSIP.
     unsafe { asm!("csrc sip, {}", in(reg) SIE_SSIE, options(nomem, nostack)) };
 }
@@ -157,15 +157,6 @@ pub fn enable_ipi() -> bool {
         asm!("csrs sstatus, {}", in(reg) SSTATUS_SIE, options(nomem, nostack));
     }
     timer::read_sie() & SIE_SSIE != 0 && timer::read_sstatus() & SSTATUS_SIE != 0
-}
-
-/// Tắt cổng IPI (`sie.SSIE = 0`) — `sstatus.SIE` do người gọi quyết định (timer/PLIC dùng chung).
-///
-/// Cặp đối xứng của [`enable_ipi`]; KT-50 dùng `set_global_irq` cho vùng chờ khoá, KT-51 sẽ dùng
-/// `disable_ipi` khi tắt hẳn đường IPI lúc teardown.
-pub fn disable_ipi() {
-    // SAFETY: clear bit SSIE của `sie` trên hart hiện tại.
-    unsafe { asm!("csrc sie, {}", in(reg) SIE_SSIE, options(nomem, nostack)) };
 }
 
 /// Bật/tắt `sstatus.SIE` (dùng cho vùng "đang giữ khoá ⇒ không nhận trap" của test drain).
@@ -308,7 +299,7 @@ fn run_ipi_test_hook() {
 
 /// Handler IPI (`Event::Ipi`, `scause = (1<<63)|1`): đọc `sip.SSIP` trước khi xoá (trap "spurious"
 /// nếu không có ngắt thật), rồi drain hộp thư của hart đang chạy. Trả kind đã giao (log/TAP).
-pub fn on_ipi_interrupt() -> KindSet {
+pub(crate) fn on_ipi_interrupt() -> KindSet {
     let pending = ipi_pending_current();
     IPI_STATS.get(current_hart()).record_trap(pending);
     // KT-336c: hook test-only chạy **trước** drain — vùng găng của ca kiểm không dính TLB/kind.

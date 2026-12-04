@@ -226,7 +226,7 @@ pub enum Req {
 
 impl Req {
     /// Tổng độ dài request (gồm head + tail).
-    pub const fn wire_len(self) -> usize {
+    pub(crate) const fn wire_len(self) -> usize {
         match self {
             Req::Attach { .. } | Req::Detach { .. } | Req::ReportFault { .. } => 24,
             Req::Map { .. } => 40,
@@ -516,7 +516,7 @@ impl FaultEvent {
     }
 
     /// Reason đã chuẩn hoá (`None` = lạ ⇒ fail-closed `NotSupported` 18).
-    pub const fn canonical_reason(self) -> Option<FaultReason> {
+    pub(crate) const fn canonical_reason(self) -> Option<FaultReason> {
         FaultReason::from_u8(self.reason)
     }
 
