@@ -649,7 +649,7 @@ Từ chối tên task sai quy tắc `KT-425-soak-tap-sync` (`^KT-[0-9]+[a-z]?$`)
 
 **APPROVED 2026-11-17 Agent 0** — quyết định cổng K6 `OD-K6-1..8` tại [`reports/QUYET-DINH-A0-K6-2026-11-17.md`](reports/QUYET-DINH-A0-K6-2026-11-17.md) (sha256 `0361fb7e…`), ghi thành **D2-119**. Kèm: (i) `spec/v1-parity.toml` **tạo mới** được phép ở KT-77a (không đổi ABI); (ii) đính chính của lead: số lỗi v1 đã đóng là **2/7** (N4, N6), **1/7 hoãn K5'** (N5), **4/7 mở** (N1/N2/N3/N7) — KT-83 chốt lại trước khi văn bản đóng K6 dùng con số.
 | KT-77 | ~~**K6** đưa U-mode + shell vào ảnh sản phẩm~~ → **tách thành KT-77a/77b** (D2-119) | — | — | DONE | superseded |
-| KT-425 | **P1** **Chặng 3 nối tiếp (`D2-280`) — `namesrv` thành TIẾN TRÌNH ĐỘC LẬP**: server thật theo `ns.vidl` (`register`/`lookup`/`unregister`), bỏ `NameTable` bounded trong `fssrv`/`nvmesrv`; đánh giá `MAX_PROCS`/`MAX_UNTYPEDS` **không nới nếu chưa đo**; host test + QEMU 2 dịch vụ dùng namesrv thật | KT-423h, KT-424 | 2,5 h | READY | **(PRE-APPROVED `D2-280`)** Nối tiếp `KT-424`; `ns.vidl` đã có; 0 `spec/`; khuôn `proc_*` + `add_boot_frame`. |
+| KT-425 | **P1** **Chặng 3 nối tiếp (`D2-280`) — `namesrv` thành TIẾN TRÌNH ĐỘC LẬP**: server thật theo `ns.vidl` (`register`/`lookup`/`unregister`), bỏ `NameTable` bounded trong `fssrv`/`nvmesrv`; đánh giá `MAX_PROCS`/`MAX_UNTYPEDS` **không nới nếu chưa đo**; host test + QEMU 2 dịch vụ dùng namesrv thật | KT-423h, KT-424 | 2,5 h | REVIEW | **(PRE-APPROVED `D2-280`)** Nối tiếp `KT-424`; `ns.vidl` đã có; 0 `spec/`; khuôn `proc_*` + `add_boot_frame`. |
 | KT-426 | **P1** **Chặng 3 nối tiếp (`D2-280`) — Dọn 51 hàm `pub` 0-caller trong `plat-*`**: audit `KT-424` đo được; mỗi lần xoá phải chứng minh 0 caller + T2 không hồi quy (hoặc giữ nếu là API chẩn đoán có test) | KT-424 | 1,5 h | READY | **(PRE-APPROVED `D2-280`)** 0 `spec/`, 0 `vifast-core`; báo cáo danh sách xoá/giữ kèm lý do. |
 | KT-427 | **P1** **Chặng 3 nối tiếp (`D2-280`) — Mutant cho crate U-mode**: viết mutant cho `fssrv`/`netsrv`/`nvmesrv` thay 2 mutant đã mất code bám (`mut-df-round-up`, `mut-net-one-caller`); đích `mutants --all` phủ lại đường `df` + `net-one-caller` ở U-mode | KT-424 | 2 h | READY | **(PRE-APPROVED `D2-280`)** `v2/test/mutants.toml` (Lead sở hữu) — agent soạn đề xuất, Lead nối; 0 `spec/`. |
 | KT-428 | **P1** **Chặng 3 nối tiếp (`D2-280`) — `u1b-std` p2**: client `fs.vidl` + thread-spawn cap + `clock`/`alloc` thật trên QEMU (demo mở rộng), giữ 42 ca host xanh | KT-424c | 2,5 h | READY | **(PRE-APPROVED `D2-280`)** 0 `vifast-core`, 0 `spec/`; giữ `MAX_*` không nới. |
@@ -705,3 +705,15 @@ BLOCKED` theo phụ thuộc ngoài Đại tu). Bằng chứng chốt: `reports/K
 trong từng dòng; `JOURNAL/kt4*` tương ứng). **Đại tu Chặng 0–3: 80/80 task `DONE` = 100 %** (Chặng 0 `9/9`,
 Chặng 1 `12/12`, Chặng 2 `28/28`, Chặng 3 `31/31` — chưa tính `KT-424b`/`424c` đã gộp vào Chặng 3 và 4 task
 nối tiếp `KT-425`..`KT-428` đang `READY`). Tổng kho: **424 task = 418 `DONE` + 6 `READY` + 0 `BLOCKED`**.
+**CẬP NHẬT 2026-12-04 15:10 JST (Lead, thay quyền Agent 0) — `KT-425` chuyển `REVIEW`:**
+nhánh `task/kt425` (`965ac973`) có **code xong**: namesrv là tiến trình U-mode độc lập (ep 28, reply 29,
+cửa sổ 13..16, cap 48..56, nạp **sau** `exec`), `fssrv` bỏ `NameTable`, `nvmesrv` đăng ký qua `Call(NS_EP)`,
+7 check runner mới, host test `vifast-namesrv` 10 + `fssrv` 37 + `nvmesrv` 34 xanh, `v2 check` PASS,
+`objdump` 0 lệnh đặc quyền. **QEMU đỏ**: `PANIC: product shell: tac vu dung ngoai y muon` ngay sau
+`# nvme: attach` — nguyên nhân đo được: `nvmesrv` gọi `Call(NS_EP)` **chặn** nhưng `turn()` chưa có
+đường đánh thức cho cặp `BlockedOnSend`→`Recv` **khi tiến trình nhận được nạp trễ sau `exec`**
+(`# ns: up` in sau `# product exec`). Bằng chứng: `/tmp/vifast-kt423g-nvme-20261204-150420-76830/boot.log`
+(`ok 1..8`, `not ok 9` PANIC, thiếu `# fs: mount ok medium=nvme`). **Việc còn lại (khung 19:00, 1 slot):**
+(1) sửa `Task.blocked`/`apply_ipc_return`/`turn()` cho trường hợp tiến trình nhận nạp trễ; (2) chạy lại
+`bash v2/test/boot/nvme.sh --fs` **không** `--no-build` ⇒ kỳ vọng `ok 1..27`; (3) merge + T2. Không nới
+hằng nào; `MAX_MAPPINGS=64` đã đo đỉnh 64 khi namesrv nạp sớm ⇒ giữ nạp trễ.
