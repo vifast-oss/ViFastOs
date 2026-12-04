@@ -200,6 +200,8 @@ struct Task {
     loaded: LoadedInit,
     tf: TrapFrame,
     exited: bool,
+    /// **`KT-425`** — lượt trước chặn ở IPC ⇒ nạp lại `a0..a6` (`apply_ipc_return`).
+    blocked: bool,
 }
 
 /// Cap/slot kernel dựng cho procsrv/shell — bố cục slot lấy từ [`crate::proc_abi`].
@@ -452,6 +454,11 @@ fn turn(task: &mut Task, tcb_obj: ObjId) -> Option<Stop> {
     if !entered {
         return None;
     }
+    if task.blocked {
+        // Nửa thứ hai của hợp đồng resume (`sepc += 4` là nửa đầu, ở trap).
+        task.blocked = false;
+        let _ = user::apply_ipc_return(&mut task.tf, tcb_obj);
+    }
     let stop = user::run_task(&task.loaded, &mut task.tf);
     task.tf = user::saved_tf();
     match stop {
@@ -460,12 +467,11 @@ fn turn(task: &mut Task, tcb_obj: ObjId) -> Option<Stop> {
                 let _ = m.tcb_yield(tcb_obj);
             });
         }
-        Stop::Blocked(_) => {}
+        Stop::Blocked(_) => task.blocked = true,
         _ => task.exited = true,
     }
     Some(stop)
 }
-
 /// Cửa sổ RX **ở S-mode**: mở nguồn (IER.RX + PLIC line 10 + cổng external), chờ ngắt thật đẩy
 /// byte vào ring tới khi ring có dữ liệu hoặc hết [`RX_WINDOW_TICKS`], rồi đóng và vét cạn `RBR`.
 ///
@@ -583,6 +589,7 @@ fn run_device_srv<A, B>(
         loaded,
         tf: TrapFrame::zeroed(),
         exited: false,
+        blocked: false,
     };
     task.tf.x[REG_SP] = user::USER_STACK_TOP;
     task.tf.sepc = task.loaded.entry;
@@ -624,7 +631,10 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         Ok(report) => report,
         Err(stage) => fail(platform, stage),
     };
-    let procsrv = match user::load_init_slot(PROCSRV_ELF, load_untyped, SLOT_PROCSRV) {
+    // **`KT-425`** — `procsrv` **4 trang stack** (thay 8): chỉ in dòng ≤ 64 B ra UART, 16 KiB dư;
+    // nhường slot mapping cho namesrv (cùng khuôn shell 5→3 trang của `KT-423g`).
+    let procsrv = match user::load_init_slot_with_stack(PROCSRV_ELF, load_untyped, SLOT_PROCSRV, 4)
+    {
         Ok(loaded) => loaded,
         Err(e) => {
             let mut w = PlatformWriter(platform);
@@ -642,7 +652,9 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     // **`KT-423g`** — **3 trang (12 KiB)**: ảnh `/nvmesrv.elf` (driver + DMA, 8 trang segment)
     // cần thêm 2 slot **trong lúc nạp** (`MAX_MAPPINGS` tính trước khi ảnh shell cũ được thu hồi);
     // đo được `# product exec: err=3` khi shell còn 5 trang. Không nới `MAX_MAPPINGS`.
-    let shell = match user::load_init_slot_with_stack(SHELL_ELF, load_untyped, SLOT_SHELL, 3) {
+    // **`KT-425`** — shell **2 trang**: nhường 1 slot mapping (`MAX_MAPPINGS = 64`) cho namesrv;
+    // shell chỉ chạy **trước** `exec` (con nhận stack 1 trang riêng). Không nới hằng nào.
+    let shell = match user::load_init_slot_with_stack(SHELL_ELF, load_untyped, SLOT_SHELL, 2) {
         Ok(loaded) => loaded,
         Err(e) => {
             let mut w = PlatformWriter(platform);
@@ -894,6 +906,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                     loaded,
                     tf: TrapFrame::zeroed(),
                     exited: false,
+                    blocked: false,
                 };
                 task.tf.x[REG_SP] = user::USER_STACK_TOP;
                 task.tf.sepc = task.loaded.entry;
@@ -985,6 +998,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 loaded,
                 tf: TrapFrame::zeroed(),
                 exited: false,
+                blocked: false,
             };
             probe.tf.x[REG_SP] = user::USER_STACK_TOP;
             probe.tf.sepc = probe.loaded.entry;
@@ -1040,6 +1054,8 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     // `Tcb.Exec` con 8,5 KiB ⇒ `Load(Obj(NotEnoughMemory))`; cửa sổ PA 8 MiB của Untyped này còn.
     #[cfg(feature = "product-fs")]
     let mut fs_ram_cap: Option<vifast_core::CapId> = None;
+    #[cfg(feature = "product-fs")]
+    let mut fs_cnode: Option<vifast_core::ObjId> = None;
     #[cfg(feature = "product-fs")]
     let fs_srv = if fs_device {
         // **`KT-422c`** — ảnh `product-all` đã dùng **6/6** khe `Untyped`; `fs_qemu` **dùng lại**
@@ -1098,6 +1114,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                         // cho ảnh `/nvmesrv.elf` khi shell `run` nó (`proc_nvme::lend`). Chính sách
                         // nền tảng, 0 dòng driver.
                         crate::proc_nvme::remember_fs(srv.cnode);
+                        fs_cnode = Some(srv.cnode);
                         // **`KT-423g`** — khung **2 MiB** riêng cho arena DMA của driver NVMe,
                         // retype từ `Untyped` **nạp ảnh** (`load_untyped`): `Untyped` RAM của rig
                         // FS đã cạn (đo `NotEnoughMemory` 9 với `Retype(Frame, 2 MiB)`).
@@ -1118,10 +1135,11 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                             let mut w = PlatformWriter(platform);
                             let _ = writeln!(
                         w,
-                        "# product fs: u-mode rig ram_untyped=8MiB dev_pa=0x{:x} ecam=0x{:x} tcb={}",
+                        "# product fs: u-mode rig ram_untyped=8MiB dev_pa=0x{:x} ecam=0x{:x} tcb={} mappings={}",
                         proc_fs_srv::DEV_PA_BASE,
                         vifast_plat_riscv64::pci::ECAM_BASE,
-                        srv.tcb_obj
+                        srv.tcb_obj,
+                        vifast_plat_riscv64::obj::layer().counts().mappings
                     );
                         }
                         let mut task = Task {
@@ -1129,6 +1147,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                             loaded,
                             tf: TrapFrame::zeroed(),
                             exited: false,
+                            blocked: false,
                         };
                         task.tf.x[REG_SP] = user::USER_STACK_TOP;
                         task.tf.sepc = task.loaded.entry;
@@ -1180,12 +1199,14 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
             loaded: procsrv,
             tf: TrapFrame::zeroed(),
             exited: false,
+            blocked: false,
         },
         Task {
             slot: SLOT_SHELL,
             loaded: shell,
             tf: TrapFrame::zeroed(),
             exited: false,
+            blocked: false,
         },
     ];
     for task in tasks.iter_mut() {
@@ -1206,6 +1227,15 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         Some((task, tcb_obj)) => (Some(task), Some(tcb_obj), None),
         None => (None, None, None),
     };
+    // **`KT-425`** — namesrv nạp **muộn** (sau `exec` đầu tiên): `MAX_OBJECTS = 96` /
+    // `MAX_MAPPINGS = 64` là ngân sách cả ảnh; lúc `exec`, VSpace cũ của shell **chưa** thu hồi.
+    // **`KT-425`** — namesrv U-mode (ô 5) nạp **sau** `exec`; `Recv` chặn trên `NS_EP`.
+    #[cfg(feature = "product-fs")]
+    let mut ns_task: Option<Task> = None;
+    #[cfg(feature = "product-fs")]
+    let mut ns_tcb: Option<vifast_core::ObjId> = None;
+    #[cfg(feature = "product-fs")]
+    let mut ns_exit: Option<u64> = None;
     user::enable_multitask(true);
     let mut svc = Svc::default();
     let start = platform.now_ticks();
@@ -1279,13 +1309,29 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                     proc_exec::Outcome::Empty => {}
                     proc_exec::Outcome::Executed(done) => {
                         svc.execs += 1;
+                        // Nạp namesrv ngay sau `exec` (trước lượt đầu ảnh mới) — một lần.
+                        #[cfg(feature = "product-fs")]
+                        if ns_task.is_none() {
+                            if let Some((loaded, tf, tcb_obj)) =
+                                crate::proc_namesrv::load(rig.root, fs_ram_cap, fs_cnode)
+                            {
+                                ns_task = Some(Task {
+                                    slot: crate::proc_namesrv::SLOT,
+                                    loaded,
+                                    tf,
+                                    exited: false,
+                                    blocked: false,
+                                });
+                                ns_tcb = Some(tcb_obj);
+                            }
+                        }
                         let report = done.report;
                         let shown = core::str::from_utf8(&done.path[..done.path_len as usize])
                             .unwrap_or("?");
                         let mut w = PlatformWriter(platform);
                         let _ = writeln!(
                             w,
-                            "# product exec: path={} src=fs bytes={} pid={} tcb={} old_entry=0x{:x} new_entry=0x{:x} old_vspace={} new_vspace={} freed_frames={} new_pages={} frames={}->{} objects={}->{} caps={}->{} check={}",
+                            "# product exec: path={} src=fs bytes={} pid={} tcb={} old_entry=0x{:x} new_entry=0x{:x} old_vspace={} new_vspace={} freed_frames={} new_pages={} frames={}->{} objects={}->{} caps={}->{} mappings={}->{} check={}",
                             shown,
                             done.bytes,
                             report.pid,
@@ -1302,6 +1348,8 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                             report.after.objects,
                             report.before.caps,
                             report.after.caps,
+                            report.before.mappings,
+                            report.after.mappings,
                             report.check_ok as u8
                         );
                     }
@@ -1336,6 +1384,17 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                     Some(Stop::Exit { code }) => fs_exit = Some(code),
                     Some(Stop::Fault) => fs_exit = Some(u64::MAX),
                     Some(Stop::Halt { .. }) => fs_exit = Some(u64::MAX - 1),
+                    Some(Stop::Yield) | Some(Stop::Blocked(_)) | None => {}
+                }
+            }
+        }
+        #[cfg(feature = "product-fs")]
+        if let (Some(task), Some(tcb_obj)) = (ns_task.as_mut(), ns_tcb) {
+            if !task.exited {
+                match turn(task, tcb_obj) {
+                    Some(Stop::Exit { code }) => ns_exit = Some(code),
+                    Some(Stop::Fault) => ns_exit = Some(u64::MAX),
+                    Some(Stop::Halt { .. }) => ns_exit = Some(u64::MAX - 1),
                     Some(Stop::Yield) | Some(Stop::Blocked(_)) | None => {}
                 }
             }
@@ -1414,6 +1473,16 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                     fs_exit.map(|code| code as i64).unwrap_or(-1),
                     fs_device as u8,
                     fs_task.is_some() as u8
+                );
+            }
+            #[cfg(feature = "product-fs")]
+            {
+                let mut w = PlatformWriter(platform);
+                let _ = writeln!(
+                    w,
+                    "# product halt ns: u-mode_exit={} ran={}",
+                    ns_exit.map(|code| code as i64).unwrap_or(-1),
+                    ns_task.is_some() as u8
                 );
             }
             #[cfg(feature = "product-exec")]

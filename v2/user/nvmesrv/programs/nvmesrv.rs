@@ -67,7 +67,7 @@ use vifast_user_abi::mmio::MmioRegion;
 use vifast_user_abi::static_slot::StaticSlot;
 use vifast_user_abi::{
     exit, info, info_label, info_length, put, set_recv_window, set_send_caps, syscall7, MAX_CAPS,
-    SYS_NB_RECV, SYS_NB_SEND, SYS_YIELD,
+    SYS_CALL, SYS_NB_RECV, SYS_NB_SEND, SYS_YIELD,
 };
 use vifast_virtio::dma::{DmaArena, DmaBuf as DriverBuf, DmaPool};
 
@@ -100,12 +100,12 @@ const SLOT_BAR_FRAME: u64 = 40;
 const SLOT_DMA_FRAME: u64 = 41;
 /// Ô cap `Frame` **4 KiB dùng chung** `blk.vidl` (`proc_nvme::SHARED_FRAME_SLOT`).
 const SHARED_SLOT: u64 = 43;
-/// Ô Endpoint kênh `ns.vidl` (`proc_nvme::NS_CHANNEL`).
-const NS_CHANNEL: u64 = 48;
 /// Bốn ô nhận cap (receive window) — **khác nhau** và hợp lệ trong cnode gốc (49..52 trống).
 const RECV_WINDOW: [u64; MAX_CAPS] = [49, 50, 51, 52];
 /// Tên dịch vụ đăng ký với `namesrv` (`ns.vidl` `bytes16`).
 const BLK_NAME: &[u8] = b"blk";
+/// Ô `NS_EP` (`BootCapLayout.ns_ep`) — **sinh từ `spec/abi.toml`**, không chép số (`D2-11`).
+const NS_EP: u64 = vifast_abi::BOOT_CAPS.ns_ep as u64;
 
 /// `_start` → runtime `vifast-rt`.
 fn start() -> ! {
@@ -531,39 +531,88 @@ fn yield_cpu() {
 // Chế độ **service**: đăng ký `blk` + phục vụ `blk.vidl` cho `fssrv`
 // ---------------------------------------------------------------------------------------------
 
-/// `ns.register(name="blk", len=3)` kèm **cap Endpoint** (ô 46) trong send window; chờ reply trên
-/// ô 47. `true` ⇔ namesrv trả `OK`. Evidence in **một** dòng (kể cả khi hỏng — có tên).
-fn register_blk() -> bool {
-    let mut name = [0u8; 16];
-    name[..BLK_NAME.len()].copy_from_slice(BLK_NAME);
-    let (raw_info, mr) = ns::encode_register(name, BLK_NAME.len() as u32);
-    // `ns.vidl`: `register` mang **một** cap `Endpoint` (ô 46) trong send window; bốn ô nhận cap
-    // (reply không mang cap) phải **khác nhau** — kernel từ chối window trùng (`InvalidArgument`).
-    set_recv_window(RECV_WINDOW);
-    set_send_caps(&[ep::BLK_REQ_U64]);
-    let _ = syscall7(
-        SYS_NB_SEND,
-        NS_CHANNEL,
-        raw_info,
-        mr[0],
-        mr[1],
-        mr[2],
-        mr[3],
-    );
-    let mut budget = 200_000u64;
-    while budget > 0 {
-        let r = syscall7(SYS_NB_RECV, ep::BLK_REPLYLY_U64, 0, 0, 0, 0, 0);
-        if r[0] == 0 {
-            let label = info_label(r[2]);
-            let length = info_length(r[2]);
-            let status = ns::decode_register_reply(label, length, &[r[3], r[4], r[5], r[6]])
-                .unwrap_or(u32::MAX);
-            return status == 0;
-        }
-        budget -= 1;
-        yield_cpu();
+/// **`KT-425`** — `ns.register(name)` bằng `Call` trên `NS_EP` (namesrv **thật**, tiến trình
+/// U-mode thứ 6): kernel cài cap `Reply` cho namesrv ⇒ reply về qua cap đó, **không** còn kênh 48
+/// tự chế của `KT-423h`. Trả `status` (`0` = OK); `Err(code)` ⇔ lỗi syscall/transport (vd `1`
+/// `InvalidCapability` khi namesrv vắng). `cap` = CPTR cap `Endpoint` `blk.vidl` (ô 46) trao cho
+/// namesrv giữ.
+///
+/// Ngân sách text của ảnh là **16 KiB** (`build-probe.sh` từ chối ELF lớn hơn): đường đăng ký chỉ
+/// kéo `encode_register`/`decode_register_reply`; `lookup`/`unregister` của `ns.vidl` do **client
+/// `fssrv`** và **namesrv** kiểm (ca âm `# ns: neg …` của namesrv + `# fs: ns lookup …`), không
+/// nhân đôi vào driver.
+fn ns_register(name: &[u8], cap: u64) -> Result<u32, u64> {
+    // Người gọi duy nhất là `register_blk` với `BLK_NAME` (3 B ≤ 16 của `bytes16`).
+    let mut field = [0u8; 16];
+    let len = name.len();
+    field[..len].copy_from_slice(&name[..len]);
+    let (raw, mr) = ns::encode_register(field, name.len() as u32);
+    set_send_caps(&[cap]);
+    let r = syscall7(SYS_CALL, NS_EP, raw, mr[0], mr[1], mr[2], mr[3]);
+    if r[0] != 0 {
+        return Err(r[0]);
     }
-    false
+    ns::decode_register_reply(
+        info_label(r[2]),
+        info_length(r[2]),
+        &[r[3], r[4], r[5], r[6]],
+    )
+    .ok_or(u64::MAX)
+}
+
+/// Tên mã trạng thái `ns.vidl` (`spec/abi.toml [error]`) — in evidence **có tên**, không số trần.
+fn ns_status_name(code: u32) -> &'static str {
+    match code {
+        0 => "OK",
+        1 => "InvalidCapability",
+        5 => "InvalidArgument",
+        7 => "SlotOccupied",
+        8 => "SlotEmpty",
+        14 => "Busy",
+        _ => "Unknown",
+    }
+}
+
+/// In **một** dòng `# nvme: ns register name=<…> ep=<…>` + kết quả (`ok=1` / `err=Tên(mã)`).
+fn ns_evidence(name: &str, result: Result<u32, u64>) {
+    let mut out = Out::new();
+    out.s("# nvme: ns register name=");
+    out.s(name);
+    out.s(" ep=");
+    out.d(ep::BLK_REQ_U64);
+    match result {
+        Ok(0) => out.s(" ok=1"),
+        Ok(status) => {
+            out.s(" err=");
+            out.s(ns_status_name(status));
+            out.s("(");
+            out.d(u64::from(status));
+            out.s(") failclosed=1");
+        }
+        Err(code) => {
+            // `1` = `InvalidCapability` (cap `NS_EP` vắng ⇒ namesrv chưa lên): in **mã** kèm tên
+            // chung để không nhân đôi nhánh chữ trong ngân sách 16 KiB text của ảnh.
+            out.s(" err=Transport(");
+            out.d(code);
+            out.s(") failclosed=1");
+        }
+    }
+    out.s("\n");
+    out.flush();
+}
+
+/// Đăng ký `blk` với **namesrv thật** trên `NS_EP` (ô 28) bằng `Call`.
+///
+/// `true` ⇔ namesrv trả `OK` (kèm cap `Endpoint` ô 46 trong reply window của namesrv). Ca âm
+/// (`SlotEmpty`/`SlotOccupied`/`InvalidArgument`/`Busy`) do **namesrv** in bằng bảng nháp lúc
+/// khởi động (`# ns: neg …`) và do `fssrv` in khi tra `blk` trước khi đăng ký (`# fs: ns lookup
+/// …`); driver chỉ giữ **một** đường để không vượt ngân sách 16 KiB text của ảnh.
+fn register_blk() -> bool {
+    // Receive window: 4 ô **khác nhau** — kernel kiểm cả 4 CPTR trước mọi `Recv`.
+    set_recv_window(RECV_WINDOW);
+    let real = ns_register(BLK_NAME, ep::BLK_REQ_U64);
+    ns_evidence("blk", real);
+    real == Ok(0)
 }
 
 /// Chép dữ liệu giữa Frame dùng chung (`MmioRegion` trên RAM) và đệm của chương trình — từng
@@ -608,15 +657,6 @@ const BLK_DONE: u32 = 0x7_F01;
 fn serve(store: NvmeStore) -> ! {
     let mut service = BlkService::new(store);
     let registered = register_blk();
-    {
-        let mut out = Out::new();
-        out.s("# nvme: ns register name=blk ep=");
-        out.d(ep::BLK_REQ_U64);
-        out.s(" ok=");
-        out.d(u64::from(u8::from(registered)));
-        out.s("\n");
-        out.flush();
-    }
     if !registered {
         // `namesrv` từ chối/không có endpoint: vẫn phục vụ được (cap đã ở cspace) nhưng in rõ
         // trạng thái — runner đỏ đúng dòng thiếu nếu kênh đăng ký hỏng.
