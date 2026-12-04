@@ -38,3 +38,4 @@ fifo*
 mon.out
 *.mon.out
 v2/docs/.kt243-l6.*
+v2/agent/JOURNAL/.kt243-l6.*
