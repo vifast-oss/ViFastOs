@@ -343,6 +343,25 @@ else
         "$LOG" '^# nvme: ns register name=blk ep=46 ok=1$'
     check "namesrv (fssrv): tra bảng ra endpoint blk trước khi mount" \
         "$LOG" '^# fs: ns lookup name=blk ep=[0-9]+ ok=1$'
+    # -----------------------------------------------------------------------------------------
+    # **`KT-425`** (`D2-280`) — `namesrv` là **tiến trình U-mode độc lập** (ô 5): chứng minh nó
+    # lên thật (`# product ns: … namesrv=1`), phục vụ `ns.vidl`, và **bốn ca âm có tên** (bảng
+    # nháp lúc khởi động — không đụng bảng thật).
+    # -----------------------------------------------------------------------------------------
+    check "KT-425: namesrv là tiến trình U-mode độc lập (rig + lazy sau exec)" \
+        "$LOG" '^# product ns: u-mode rig ep=28 tcb=[0-9]+ mappings=[0-9]+ namesrv=1 lazy=1$'
+    check "KT-425: namesrv lên + bố cục cap (ep=28, reply=29, window 13..16, cap_base=48)" \
+        "$LOG" '^# ns: up ep=28 reply=29 window=13,14,15,16 cap_base=48 entries=8$'
+    check "KT-425 ca âm: tra tên chưa đăng ký ⇒ SlotEmpty(8) có tên" \
+        "$LOG" '^# ns: neg lookup name=absent err=SlotEmpty\(8\) got=8 failclosed=1$'
+    check "KT-425 ca âm: đăng ký trùng ⇒ SlotOccupied(7) có tên" \
+        "$LOG" '^# ns: neg register name=dup err=SlotOccupied\(7\) got=7 first=0 failclosed=1$'
+    check "KT-425 ca âm: tên sai ⇒ InvalidArgument(5) có tên" \
+        "$LOG" '^# ns: neg register name=BAD! err=InvalidArgument\(5\) got=5 failclosed=1$'
+    check "KT-425 ca âm: bảng đầy ⇒ Busy(14) có tên" \
+        "$LOG" '^# ns: neg register name=k8 err=Busy\(14\) got=14 entries=8 failclosed=1$'
+    check "KT-425: fssrv tra blk **trước** khi có ai đăng ký ⇒ namesrv trả SlotEmpty có tên" \
+        "$LOG" '^# fs: ns lookup name=blk err=SlotEmpty failclosed=1$'
     check "fssrv mount ok trên đĩa **NVMe** (# fs: mount ok medium=nvme)" \
         "$LOG" '^# fs: mount ok medium=nvme sectors=8192 formatted=1 used=[0-9]+ total=[0-9]+$'
     check "fssrv đọc tệp runner seed từ NVMe khớp **từng byte**" \

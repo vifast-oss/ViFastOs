@@ -627,6 +627,51 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
         let fs = [Program::new("fs_qemu.rs", "fs_qemu.elf", 0).with(&fs_small)];
         user::build(&spec(dir, &init_ld, &programs_dir, &fs_sets, &fs, &[]));
     }
+    // **`KT-425`** (`D2-280`) — **`namesrv` U-mode**: tiến trình **độc lập** phục vụ
+    // `spec/protocols/ns.vidl` (`register`/`lookup`/`unregister`). Kernel chỉ cấp cap
+    // (`proc_namesrv`) + chuyển lượt; bảng tên/`handle` nằm ở `vifast-namesrv` (host test) +
+    // `namesrv_qemu.rs`. **Không** `rt_alloc` (chương trình không cấp phát) ⇒ ELF ~18 KiB, 4
+    // trang ảnh; LTO fat + `opt-level=z` giữ ngân sách `MAX_MAPPINGS = 64` của ảnh (`KT-425`).
+    if cargo::feature("PRODUCT_FS") {
+        let small = [
+            "-C",
+            "opt-level=z",
+            "-C",
+            "codegen-units=1",
+            "-C",
+            "panic=abort",
+        ];
+        let empty_small: Vec<&str> = small.to_vec();
+        let namesrv_libs = user::rlibs(
+            dir,
+            TARGET,
+            &[
+                Rlib::new("vifast_user_abi", "../../user/runtime/lib.rs", &[]).with(&empty_small),
+                Rlib::new("vifast_idl", "../../lib/vifast-idl/src/lib.rs", &[]).with(&empty_small),
+                Rlib::new(
+                    "vifast_namesrv",
+                    "../../user/namesrv/lib.rs",
+                    &[("vifast_idl", 1)],
+                )
+                .with(&empty_small),
+            ],
+        );
+        let namesrv_set = [
+            ("vifast_user_abi", namesrv_libs[0].as_path()),
+            ("vifast_idl", namesrv_libs[1].as_path()),
+            ("vifast_namesrv", namesrv_libs[2].as_path()),
+        ];
+        let namesrv_sets: [&[(&str, &Path)]; 1] = [&namesrv_set];
+        let namesrv = [Program::new("namesrv_qemu.rs", "namesrv_qemu.elf", 0).with(&empty_small)];
+        user::build(&spec(
+            dir,
+            &init_ld,
+            &programs_dir,
+            &namesrv_sets,
+            &namesrv,
+            &[],
+        ));
+    }
     // **`KT-423j`** (`D2-271` cutover #3) — **entropy U-mode**: `rng_qemu` chạy **driver
     // `virtio-rng` hoàn toàn ở U-mode** trên ảnh sản phẩm. Kernel chỉ còn **gán BAR**
     // (`proc_rng::open`) + **cấp cap boot** (`proc_rng::build`) + **chuyển lượt** (`proc_rt`);

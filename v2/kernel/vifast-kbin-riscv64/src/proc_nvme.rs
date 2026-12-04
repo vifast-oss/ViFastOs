@@ -90,8 +90,8 @@ static LOAD_UNTYPED: AtomicU32 = AtomicU32::new(0);
 // (`D2-278`: rig cấp cap là chính sách nền tảng, driver là U-mode).
 //
 // Ô được chọn **ngoài** mọi bố cục boot/rig đang dùng (`BootCapLayout` 10/20/28/30..39, ô nháp
-// 0/40/41/43/62 của các rig khác): 43 (Frame chia sẻ), 46/47 (Endpoint request/reply `blk.vidl`),
-// 48 (Endpoint kênh `ns.vidl` để `nvmesrv` đăng ký tên `blk` với server FS).
+// 0/40/41/43/62 của các rig khác): 43 (Frame chia sẻ), 46/47 (Endpoint request/reply `blk.vidl`).
+// **`KT-425`** — ô 48 (kênh `ns.vidl` tạm) **không còn** dùng.
 // ---------------------------------------------------------------------------------------------
 
 /// Ô cap `Frame` 4 KiB **dùng chung** giữa `fs_qemu` và `nvmesrv` (dữ liệu `blk.vidl`).
@@ -102,8 +102,9 @@ pub const SHARED_FRAME_PA: u64 = 0x8360_0000;
 /// Cỡ Frame chia sẻ: **4 KiB** (`add_boot_frame` chỉ nhận `12`/`21`/`30`; một sector 512 B +
 /// dư cho PRP/list là đủ, không đốt thêm bộ nhớ).
 pub const SHARED_FRAME_BITS: u8 = 12;
-/// Ô Endpoint kênh **`ns.vidl`** (nvmesrv đăng ký tên `blk`; fssrv là server định danh tạm).
-pub const NS_CHANNEL: usize = 48;
+/// **`KT-425`** — kênh `ns.vidl` **tạm** (ô 48) của `KT-423h` **đã bỏ**: `nvmesrv` đăng ký `blk`
+/// với **`namesrv` thật** trên `NS_EP` (ô 28, `proc_namesrv`), `fssrv` `lookup` cùng endpoint.
+/// Không còn endpoint/ô nào riêng cho đăng ký tên trong rig này.
 
 /// Ghi nhớ cnode của rig FS (`proc_rt` gọi ngay sau `proc_fs_srv::build`).
 pub fn remember_fs(cnode: ObjId) {
@@ -123,7 +124,7 @@ pub fn remember_load_untyped(cap: CapId) {
 
 /// **`KT-423h`** — cấp kênh `blk.vidl` cho cặp `fssrv` (cnode `fs`) ↔ `nvmesrv` (`run`).
 ///
-/// Trả `true` ⇔ đủ **4** cap (3 Endpoint + 1 Frame) đã nằm ở **cả** cnode gốc (ảnh `exec` của
+/// Trả `true` ⇔ đủ **3** cap (2 Endpoint + 1 Frame) đã nằm ở **cả** cnode gốc (ảnh `exec` của
 /// shell thấy) **lẫn** cnode rig FS. Không cấp cap nào ngoài `Untyped` lõi đã có (root slot 0 là
 /// nguồn duy nhất) ⇒ **không** nới `MAX_UNTYPEDS`/`MAX_MAPPINGS`.
 ///
@@ -131,8 +132,9 @@ pub fn remember_load_untyped(cap: CapId) {
 /// `nvmesrv`/`fssrv` không thấy endpoint (`ns.vidl` ⇒ `SlotEmpty` 8, mount dừng **có tên**).
 pub fn publish(m: &mut Machine, root: ObjId, fs: ObjId) -> bool {
     let source = SlotRef::new(root, 0);
-    // (1) Ba Endpoint: request/reply `blk.vidl` + kênh đăng ký tên `ns.vidl`.
-    for slot in [ep::BLK_REQ, ep::BLK_REPLY, NS_CHANNEL] {
+    // (1) Hai Endpoint: request/reply `blk.vidl` (`KT-425` bỏ kênh đăng ký tên 48 — `ns.vidl`
+    //     đi qua `NS_EP` 28 của namesrv thật).
+    for slot in [ep::BLK_REQ, ep::BLK_REPLY] {
         let Ok(cap) = m.retype(source, ObjType::Endpoint, 0, 0) else {
             return false;
         };

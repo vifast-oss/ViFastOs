@@ -366,6 +366,15 @@ pub fn run(
     root: ObjId,
 ) -> Outcome {
     let path_len = STREAM_PATH_LEN.load(Ordering::Acquire);
+    // **`KT-425`** (`D2-280`) — **policy đường dẫn `/namesrv.elf`**: namesrv là **dịch vụ boot**
+    // (một `NS_EP` duy nhất). Chạy nó **lần hai** bằng `run` sẽ chia message `register`/`lookup`
+    // giữa hai server (đánh tráo dịch vụ ngoài mọi kiểm của `ns.vidl`) ⇒ **từ chối có tên**
+    // (`EXEC_REPLY` mã 8 `ERR_BAD_PATH`), không nạp, shell giữ nguyên. Ảnh `product-exec` không
+    // có namesrv nên nhánh này chỉ tồn tại khi `product-fs` (nơi namesrv được dựng).
+    #[cfg(feature = "product-fs")]
+    if crate::proc_namesrv::is_namesrv_path(&STREAM_PATH.borrow_mut()[..path_len]) {
+        return reply_outside(tcb_k, reply, ERR_BAD_PATH);
+    }
     let buf = ELF_BUF.borrow_mut();
     // **`KT-422c`** — ảnh `exec` con dùng **2 trang stack (8 KiB)**: 1 trang đủ cho `hello` nhưng
     // `u1a.elf` (rt + alloc + fmt) tràn (`scause=0xf` tại `0x400fdfb0`); 8 trang mặc định thì

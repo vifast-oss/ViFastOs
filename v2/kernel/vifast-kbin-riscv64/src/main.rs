@@ -491,6 +491,11 @@ mod proc_nvme;
 mod loop_svc;
 #[cfg(feature = "product-fs")]
 mod mem_svc;
+// **`KT-425`** (`D2-280`) — rig cap cho **`namesrv`** (tiến trình U-mode **độc lập** phục vụ
+// `ns.vidl`): cần cnode riêng + TCB/SC + `NS_EP`/`Reply`. Khai báo ở **cuối tệp** như các mô-đun
+// sản phẩm khác (ảnh không feature giữ nguyên từng dòng panic location).
+#[cfg(feature = "product-fs")]
+mod proc_namesrv;
 // **`KT-423j`** — rig cap của `rngsrv` U-mode trên ảnh sản phẩm (feature `product-rng`). Khai báo
 // ở **cuối tệp** như các mô-đun sản phẩm khác: ảnh không feature giữ nguyên từng dòng panic
 // location (cùng lý do `mod proc_fs` của KT-77c).
