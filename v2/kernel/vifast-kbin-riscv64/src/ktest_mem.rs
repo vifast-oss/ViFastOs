@@ -8,7 +8,7 @@
 //! | `ok 60 - mem alloc frame` | `vifast-alloc` (qua object layer): cấp `Frame` **2 MiB + 4 KiB** từ Untyped U0 (cấp giảm dần), PA nhãn đúng căn/cửa sổ, **ghi/đọc thật** qua physmap; **ba nguồn độc lập** bằng nhau: `live` (test biết nó cấp gì) = `stats.pa_used` (**Σ span Frame liệt kê từ bảng object**, không đọc allocator) = `used` (watermark của `FrameArena`) và `check_objmem` sạch (kiểm `Σ span + Σ hole == used` từ danh sách, không tautology) |
 //! | `ok 61 - mem revoke frame` | `Revoke` Frame ⇒ byte/watermark/hole về 0, `frames=0`; cấp lại 4 KiB rơi **đúng PA cũ**; `check_objmem` sạch + `stats=0` |
 //! | `ok 62 - mem out of memory` | Cửa sổ 1 GiB (U1): Frame 1 GiB thứ hai ⇒ `NotEnoughMemory` **mã 9**, nguyên tử (không đổi byte), **không panic**; trả Frame ⇒ byte về 0 |
-//! | `ok 63 - mem bridge cap` | D2-83: Frame của object layer được **đại diện** bằng cap core; chuyển cap Frame qua **KT-63** (`Send` → receive window của TCB nhận) ⇒ cap cài **bỏ `RIGHT_GRANT`**, `resolve(core obj) → (obj cap, pa, bits)` đúng, `check_caps`/`check_ipc` xanh; `release` trả byte về 0 |
+//! | `ok 63 - mem bridge cap` | D2-83: Frame của object layer được **đại diện** bằng cap core; chuyển cap Frame qua **KT-63** (`Send` → receive window của TCB nhận) ⇒ cap cài **giữ** `RIGHT_GRANT` (`D2-290`), `resolve(core obj) → (obj cap, pa, bits)` đúng, `check_caps`/`check_ipc` xanh; `release` trả byte về 0 |
 //! | `ok 64 - mem deny rights` | Từ chối đúng mã: cap client **sai loại** ⇒ `WrongObjectType{2}`, **thiếu `RIGHT_WRITE`** ⇒ `InsufficientRights{3}`, cap **chết** ⇒ `InvalidCapability{1}`; cả ba **nguyên tử** (0 byte cấp) |
 //!
 //! Số đo do chính boot in ở các dòng `# mem:` — `ktest.sh` grep đúng các dòng đó; tài liệu
@@ -381,7 +381,7 @@ fn tap63_bridge(u0: CapId, fails: &mut usize) {
         .map_err(KError::id)?;
         let installed = m.cap_at(root, 4).map_err(KError::id)?;
         let info = m.cap_info(installed).map_err(KError::id)?;
-        let rights_ok = info.rights == (RIGHTS_ALL & !RIGHT_GRANT);
+        let rights_ok = info.rights == (RIGHTS_ALL);
         let obj_ok = info.obj == grant.core_obj;
         Ok((installed, rights_ok, obj_ok))
     });

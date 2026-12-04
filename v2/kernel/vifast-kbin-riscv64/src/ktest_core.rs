@@ -19,7 +19,7 @@
 //! | `ok 50 - core waitaddr` | `WaitAddr(nhãn Frame, +64, 0)` chặn, `SetAddr`/`WakeAddr(1)` đánh thức; nhãn **không có byte** (D2-83), bucket rỗng, `check_waitaddr` xanh |
 //! | `ok 51 - core d2-83 boundary` | `Retype` `Frame`/`PageTable`/`VSpace` trong core ⇒ **`NotSupported` 3/3**, `untyped_used` không đổi (atomic); **cùng lúc** object layer tạo/revoke VSpace+Frame thật ⇒ biên giới một chiều giữ nguyên |
 //! | `ok 52 - core invariants` | Revoke cây Untyped ⇒ byte về 0 (`used=0 free=size gap=0`), cap còn đúng 1; **12/12** bất biến xanh, 0 rò |
-//! | `ok 53 - core cap transfer` | 4 cap Endpoint→Recv qua 2 TCB: cap nhận **bỏ `RIGHT_GRANT`** (giữ badge), thiếu GRANT/ô bận ⇒ thất bại **mềm**, unwrap badge thành `Message.badge`; `check_ipc`/`check_caps` xanh |
+//! | `ok 53 - core cap transfer` | 4 cap Endpoint→Recv qua 2 TCB: cap nhận **giữ** `RIGHT_GRANT` (`D2-290`), thiếu GRANT/ô bận ⇒ thất bại **mềm**, unwrap badge thành `Message.badge`; `check_ipc`/`check_caps` xanh |
 //! | `ok 54 - core cap message` | message mang cap qua **Call/Reply**: caller `BlockedOnReply` nhận 2 cap vào receive window, caller `Ready`, `Reply.caller` sạch; `check_ipc`/`check_reply_links` xanh |
 //! | `ok 55 - core revoke finalise` | `Revoke` cây Untyped khi có caller/Recv waiter/Notification waiter/hàng ⇒ caller `Ready + Cancelled`, cả hai waiter thức (`Ready + Cancelled`), hàng rỗng, `ipc_dropped=1`, phủ QEMU cho đường finalise IPC |
 //!
@@ -68,13 +68,13 @@ fn msg_caps(label: u32, words: &[u64], caps: &[CapId]) -> Message {
     Message::with_cap_ids(label, words, caps).expect("kt63: message cap hợp lệ")
 }
 
-/// `true` ⇔ `n` ô window `base..base+n` đều có cap quyền **đã bỏ `RIGHT_GRANT`**.
+/// `true` ⇔ `n` ô window `base..base+n` đều có cap quyền **giữ nguyên** (gồm `RIGHT_GRANT`, `D2-290`).
 fn window_rights_ok_n(m: &Machine, root: ObjId, base: usize, n: usize) -> bool {
     (0..n).all(|k| {
         m.cap_at(root, base + k)
             .ok()
             .and_then(|c| m.cap_info(c).ok())
-            .map(|i| i.rights == (RIGHTS_ALL & !RIGHT_GRANT))
+            .map(|i| i.rights == (RIGHTS_ALL))
             .unwrap_or(false)
     })
 }
@@ -127,7 +127,7 @@ fn cap_ipc_taps(m: &mut Machine, u: ObjId, fails: &mut usize) {
         .copy_rights(
             SlotRef::new(root, 11),
             SlotRef::new(root, 44),
-            Some(RIGHTS_ALL & !RIGHT_GRANT),
+            Some(RIGHTS_ALL),
         )
         .expect("kt63: cap thiếu GRANT");
     let badge_cap = m
@@ -177,7 +177,7 @@ fn cap_ipc_taps(m: &mut Machine, u: ObjId, fails: &mut usize) {
         && m.cap_at(root, 47)
             .ok()
             .and_then(|c| m.cap_info(c).ok())
-            .map(|i| i.rights == (RIGHTS_ALL & !RIGHT_GRANT))
+            .map(|i| i.rights == (RIGHTS_ALL))
             .unwrap_or(false);
     let ok53 = caps1 == 4
         && len1 == 2
@@ -203,7 +203,7 @@ fn cap_ipc_taps(m: &mut Machine, u: ObjId, fails: &mut usize) {
             unwrapped,
             caps1,
             len1,
-            if rights_ok1 { RIGHTS_ALL & !RIGHT_GRANT } else { 0 },
+            if rights_ok1 { RIGHTS_ALL } else { 0 },
             caps2,
             caps3,
             extra3,
@@ -276,7 +276,7 @@ fn cap_ipc_taps(m: &mut Machine, u: ObjId, fails: &mut usize) {
             "# ipc: cap-message direction=call-reply caller_caps=2 reply_caps=2 caller_bound={} caller_ready={} rights=0x{:x} reply_caller=0 check_ipc={} check_reply_links={}",
             blocked as u8,
             t0_ready as u8,
-            if t0_rights { RIGHTS_ALL & !RIGHT_GRANT } else { 0 },
+            if t0_rights { RIGHTS_ALL } else { 0 },
             m.check_ipc().is_ok() as u8,
             m.check_reply_links().is_ok() as u8
         );

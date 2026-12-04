@@ -67,8 +67,8 @@ const TMP_SC_B: usize = 24;
 const VA_MAP: u64 = 0x4100_0000;
 /// Giá trị client ghi lần hai (kernel đọc physmap phải thấy đúng).
 const MAGIC2: u64 = 0x8877_6655_4433_2211;
-/// Nửa byte thấp của quyền: `R|W|G` = quyền của cap nhận (bỏ `RIGHT_GRANT` khỏi `RIGHTS_ALL`).
-const RECV_RIGHTS: u8 = RIGHTS_ALL & !RIGHT_GRANT;
+/// Nửa byte thấp của quyền: `R|W|G` = quyền của cap nhận (`RIGHTS_ALL`, giữ `RIGHT_GRANT` — `D2-290`).
+const RECV_RIGHTS: u8 = RIGHTS_ALL;
 
 /// Rig của pha capx — mọi thứ thuộc kernel, không phải chương trình.
 struct Rig {

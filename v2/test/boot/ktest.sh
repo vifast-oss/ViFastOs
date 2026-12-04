@@ -582,8 +582,8 @@ __EVID24__
 ^# core: waitaddr frame=0x[0-9a-f]+ label=[0-9]+ offset=64 value=0x1234 woke=1 waiters=0 buckets=0 state=Ready check_waitaddr=1$
 ^# core: d2-83 frame=NotSupported page_table=NotSupported vspace=NotSupported atomic=1 untyped_used=[0-9]+ obj_frame=[0-9]+ obj_vspace=[0-9]+ obj_health=1 owner=core-vm$
 ^# core: invariants objects_delta=14 caps_delta=1 used=0 free=65536 deleted=[0-9]+ check_caps=1 check_bytes=1 check_all_bytes=1 check_sched=1 check_sc_refs=1 check_budget=1 check_mailboxes=1 check_ipc=1 check_reply_links=1 check_notifications=1 check_waitaddr=1 check_fault=1 leak=0$
-^# ipc: cap-transfer installed=8 failed=1 unwrap=1 caps4=4 len=2 rights=0xb caps3=3 caps1=1 extra=1 badge=0xa5a5 check_ipc=1 check_caps=1$
-^# ipc: cap-message direction=call-reply caller_caps=2 reply_caps=2 caller_bound=1 caller_ready=1 rights=0xb reply_caller=0 check_ipc=1 check_reply_links=1$
+^# ipc: cap-transfer installed=8 failed=1 unwrap=1 caps4=4 len=2 rights=0xf caps3=3 caps1=1 extra=1 badge=0xa5a5 check_ipc=1 check_caps=1$
+^# ipc: cap-message direction=call-reply caller_caps=2 reply_caps=2 caller_bound=1 caller_ready=1 rights=0xf reply_caller=0 check_ipc=1 check_reply_links=1$
 ^# ipc: revoke deleted=[0-9]+ caller=Ready caller_err=Cancelled recv_waiter=Ready notif_waiter=Ready sender=Ready sender_err=Cancelled queue=0 queued=1 pending=0 sent=[0-9]+ dropped=1 check_ipc=1 check_reply_links=1 check_notifications=1$
 ^# core: phase fails=0 static=181424 pin=196608 image_cap=262144$
 ^# mem: init untyped=2 u0=[0-9]+ u1=[0-9]+ base0=0x82000000 base1=0x80000000 window=1073741824 cap0=1073741824 cap1=1073741824 physmap=1$
@@ -644,7 +644,7 @@ EOF
 ^# inv: deny2 ran=1 frame_a_maps=0 frame_b_maps=0 walk_after=0$
 ^# inv: fault va=0x41000000 kind=Vm\{NotMapped,Read\} ok=1 snap_state=Faulted$
 ^# capx: pre cspace_b4=empty cspace_b5=empty walk=0 a5=Frame src_alive=1 policy=copy$
-^# capx: recv slot=4 ty=Frame rights=0xb obj=[0-9]+ from_obj=[0-9]+ from_rights=0xf installed=1 failed=1$
+^# capx: recv slot=4 ty=Frame rights=0xf obj=[0-9]+ from_obj=[0-9]+ from_rights=0xf installed=1 failed=1$
 ^# capx: map va=0x41000000 pa=0x[0-9a-f]+ bits=12 walk=1 walk_pa=0x[0-9a-f]+ phys=0x8877665544332211 caps=1 ipc=1 obj=1 src_alive=1$
 ^# capa: u-mode server_exit=0 client_exit=0 steps=[0-9]+ src_obj=[0-9]+ src_ty=Frame src_rights=0xf src_alive=1$
 ^# capa: cap slot client4\.\.7=1111 server8=1 copies=[0-9]+ revokes=[0-9]+ deletes=[0-9]+ mints=[0-9]+ moves=[0-9]+ denied=[0-9]+$
