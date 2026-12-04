@@ -5,7 +5,7 @@
 //! đánh thức Recv waiter khi object nhận bị finalise) — parity sim↔core nằm ở
 //! `kt60_core_parity.rs` (mở rộng KT-63). Tệp này pin:
 //!
-//! 1. receive window + `plan_cap_transfer`: 4 cap cài đủ, **bỏ `RIGHT_GRANT`**, giữ badge;
+//! 1. receive window + `plan_cap_transfer`: 4 cap cài đủ, **giữ `RIGHT_GRANT`** (`D2-290`), giữ badge;
 //!    thiếu GRANT/ô bận ⇒ thất bại **mềm**; window chưa bind/cap nguồn chết/5 cap ⇒ lỗi
 //!    **cứng trước khi giao** (message không vào đường IPC); unwrap badge không chiếm window.
 //! 2. finalise IPC khi `Revoke`/`Delete`: caller `BlockedOnReply` ⇒ `Cancelled + Ready`;
@@ -165,11 +165,11 @@ impl Rig {
 }
 
 // =============================================================================================
-// 1. Chuyển cap qua IPC — 4 cap, bỏ GRANT, badge, unwrap, thất bại mềm, lỗi cứng.
+// 1. Chuyển cap qua IPC — 4 cap, **giữ GRANT**, badge, unwrap, thất bại mềm, lỗi cứng.
 // =============================================================================================
 
 #[test]
-fn kt63_core_chuyen_bon_cap_bo_grant_va_giu_badge() {
+fn kt63_core_chuyen_bon_cap_giu_grant_va_giu_badge() {
     let mut r = build();
     r.m.tcb_set_recv_window(r.ts[1], r.win[0]).expect("bind");
     assert_eq!(r.m.tcb_recv_window(r.t[1]).expect("window"), Some(r.win[0]));
@@ -187,11 +187,30 @@ fn kt63_core_chuyen_bon_cap_bo_grant_va_giu_badge() {
         let cap = r.win_cap(0, k).expect("ô window phải có cap");
         let ci = r.m.cap_info(cap).expect("cap_info");
         assert_eq!(ci.ty, ObjType::Endpoint);
-        assert_eq!(ci.rights & RIGHT_GRANT, 0, "bỏ RIGHT_GRANT");
-        assert_eq!(ci.rights, RIGHTS_ALL & !RIGHT_GRANT);
+        assert_ne!(ci.rights & RIGHT_GRANT, 0, "giữ RIGHT_GRANT (D2-290)");
+        assert_eq!(ci.rights, RIGHTS_ALL);
     }
     assert_eq!(r.m.cap_transfer_stats(), (4, 0, 0));
     r.kiem("4 cap sau");
+}
+
+#[test]
+fn kt63_core_nguon_thieu_grant_khong_cai_cap_nao() {
+    let mut r = build();
+    r.m.tcb_set_recv_window(r.ts[1], r.win[0]).expect("bind");
+    r.m.recv(r.t[1], r.eps[0], None).expect("Recv");
+    // Ca **âm**: nguồn **thiếu** `RIGHT_GRANT` ⇒ vẫn thất bại **mềm**, `caps` = 0 (D2-53 Q6;
+    // `D2-290` chỉ đổi việc **giữ** grant, KHÔNG nới bất biến này).
+    r.m.send(r.t[0], r.eps[0], msg_caps(18, &[6], &[r.nogrant]))
+        .expect("thất bại mềm ⇒ message vẫn giao");
+    r.kiem("nguồn thiếu GRANT");
+    let info = r.info(1).expect("đã nhận");
+    assert_eq!(info.caps(), 0, "không cap nào cài được");
+    assert_eq!(r.m.cap_transfer_failed(), 1);
+    assert_eq!(r.m.cap_transfer_installed(), 0);
+    assert!(r.win_cap(0, 0).is_none(), "ô window vẫn trống");
+    let area = r.m.tcb_ipc_area(r.t[1]).expect("ipc_area");
+    assert_eq!(area.mr(0), Some(6), "MR vẫn giao");
 }
 
 #[test]

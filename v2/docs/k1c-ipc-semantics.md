@@ -154,7 +154,7 @@ IPC, kernel **chụp ảnh** cap (`ipc::CapSnapshot { cap, obj, ty, rights, badg
 |---|---|---|
 | `resolve_caps` | mọi message có cap, **trước** khi cấp `msg_id` | cap chết/không tồn tại ⇒ **`InvalidCapability`** (lỗi **cứng**, message không vào IPC) |
 | `plan_cap_transfer` | trước khi giao (waiter đã biết, hoặc lúc `recv`/`nb_recv` **trước** khi pop) | quyết định cài/unwrap/bỏ theo bảng dưới |
-| `deliver_caps` | lúc giao message (`ipc::transfer`) | `derive` cap con vào window: **bỏ `RIGHT_GRANT`**, giữ `badge`; cập nhật `MessageInfo` của message **nhận** |
+| `deliver_caps` | lúc giao message (`ipc::transfer`) | `derive` cap con vào window: **giữ đúng quyền cap nguồn** (kể cả `RIGHT_GRANT` — `D2-290`), giữ `badge`; cập nhật `MessageInfo` của message **nhận** |
 
 **Bảng quyết định theo vị trí** (cap thứ `i` ứng ô window thứ `i`):
 
@@ -163,7 +163,7 @@ IPC, kernel **chụp ảnh** cap (`ipc::CapSnapshot { cap, obj, ty, rights, badg
 | cap trỏ **chính Endpoint đang gọi** **và** có `badge` | **unwrap**: không chuyển cap, badge **OR** vào message | `extra_caps_unwrapped` += 1; khung window **không** bị chiếm |
 | cap nguồn **thiếu `RIGHT_GRANT`** | **thất bại mềm** | `caps` = số cài được; `cap_transfer_failed` += 1 |
 | ô window đích **đã có cap** | **thất bại mềm** (không đè cap cũ) | `caps` = số cài được; `cap_transfer_failed` += 1 |
-| còn lại | cài cap con (mất `RIGHT_GRANT`, giữ `badge`) | `caps` = số cài được |
+| còn lại | cài cap con (**giữ đúng quyền nguồn** — kể cả `RIGHT_GRANT`, giữ `badge`) | `caps` = số cài được |
 
 - **Không** thêm bit/cờ vào `MessageInfo` (35 bit giữ nguyên — D2-15 mục 2): "thất bại chuyển
   cap" là **bộ đếm mềm** `Machine::cap_transfer_failed` (đọc bằng `cap_transfer_failed()`/
@@ -174,10 +174,18 @@ IPC, kernel **chụp ảnh** cap (`ipc::CapSnapshot { cap, obj, ty, rights, badg
 - Cap nguồn chết **giữa lúc xếp hàng và lúc giao** (bên gửi `BlockedOnSend` bị revoke cap) ⇒
   thất bại **mềm** (không tạo cap mồ côi, message vẫn giao).
 - `Message.caps` của message **đã giao** được **xoá** (cap đã nằm trong window của bên nhận);
-  muốn gửi tiếp phải chỉ cap trong CSpace của mình — và cap đã nhận **mất `RIGHT_GRANT`** nên
-  không chuyển tiếp được (thất bại mềm), đúng "bỏ GRANT".
+  muốn gửi tiếp phải chỉ cap trong CSpace của mình. Cap đã nhận **giữ đúng quyền của cap
+  nguồn** (`D2-290`, 2026-12-05): nguồn có `RIGHT_GRANT` thì cap nhận **cũng có** và **chuyển
+  tiếp được** (trước `D2-290` cap nhận bị lọc mất `RIGHT_GRANT` nên thất bại mềm). Nguồn
+  **thiếu** `RIGHT_GRANT` vẫn thất bại mềm — **bất biến này không nới**.
 - `badge` của message **nhận** = OR các badge unwrap (model-only `[TK]`); `transfer` xoá vùng
   nhận mỗi message nên badge **không** rò giữa các message.
+
+**`D2-290` (2026-12-05) — hệ quả trên ảnh sản phẩm:** `namesrv` U-mode (tiến trình độc lập)
+nhận cap `Endpoint` dịch vụ từ `register`, `CNode.Move` nó sang ô bảng tên và **chuyển tiếp
+được** trong reply của `ns.lookup` (`MessageInfo.caps = 1`); `fssrv`/`fs_qemu` dùng **cap thật**
+trả về, chỉ fallback cap rig khi namesrv xác nhận tên **không** kèm cap (in dòng
+`# fs: ns lookup cap=none fallback=rig`, không đoán ô).
 
 ## 11. Vòng đời `Reply` (KT-25, D2-53 Q8)
 

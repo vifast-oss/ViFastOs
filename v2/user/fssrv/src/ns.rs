@@ -241,16 +241,20 @@ impl<W: NsWire> NsClient<W> {
     }
 
     /// Như [`NsClient::lookup`] nhưng trả `Ok(None)` khi `namesrv` xác nhận tên **mà** tầng IPC
-    /// không cài cap vào reply.
+    /// không cài cap vào reply (ca **không** có cap thật).
     ///
-    /// # Vì sao cần (đo được, không phải giả thuyết)
+    /// # `D2-290` — cap thật là đường chính
     ///
-    /// Cap chuyển qua IPC **mất `RIGHT_GRANT`** (`docs/k1c-ipc-semantics.md` §10) ⇒ `namesrv`
-    /// (tiến trình U-mode) **không thể** chuyển tiếp cap dịch vụ nhận từ `register`: cài thất bại
-    /// **mềm**, `MessageInfo.caps` của reply = 0. Caller phải có cap hợp lệ trong CSpace của
-    /// **chính nó** — ảnh `product-all`: `proc_nvme::publish` đã cấp đúng cap `blk_req` cho
-    /// `fs_qemu` lẫn `nvmesrv` (cùng object `Endpoint`). `Ok(None)` **không** có nghĩa "đoán":
-    /// status đã là `OK`, cap dùng là cap rig của chính caller.
+    /// `D2-290` sửa ngữ nghĩa chuyển cap: cap cài sang receiver **giữ đúng quyền cap nguồn**
+    /// (kể cả `RIGHT_GRANT`) — trước đó bị lọc mất `RIGHT_GRANT` nên `namesrv` U-mode **không
+    /// thể** chuyển tiếp cap dịch vụ nhận từ `register` (cài thất bại mềm, `MessageInfo.caps`
+    /// của reply = 0). Nay reply `lookup` mang **cap thật** (`MessageInfo.caps = 1`) và caller
+    /// dùng đúng cap đó (`docs/k1c-ipc-semantics.md` §10).
+    ///
+    /// `Ok(None)` chỉ còn là **ca lùi có tên**: `namesrv` sống, status `OK`, nhưng reply không
+    /// kèm cap (vd bảng tên giữ CPTR đã chết). Caller được phép dùng cap **rig** của **chính nó**
+    /// — ảnh `product-all`: `proc_nvme::publish` cấp cùng object `Endpoint` cho `fs_qemu` lẫn
+    /// `nvmesrv` — nhưng **phải in lý do** (`# fs: ns lookup cap=none fallback=rig`), không đoán ô.
     pub fn lookup_cap(&mut self, name: &[u8]) -> Result<Option<u64>, NsError> {
         if !valid_name(name) {
             return Err(NsError::BadName);
@@ -471,10 +475,10 @@ mod tests {
         assert_eq!(client.lookup_blk(), Err(NsError::BadReply));
     }
 
-    /// **`KT-425`** — reply `OK` **không** cap (mô hình IPC bỏ `RIGHT_GRANT` khi chuyển cap:
-    /// `namesrv` không chuyển tiếp được cap dịch vụ): `lookup` strict vẫn `BadReply` — **không**
-    /// nới hợp đồng `ns.vidl` — còn [`NsClient::lookup_cap`] trả `Ok(None)` để caller (đã có cap
-    /// rig của chính nó) dùng tiếp, không đoán slot, không bịa cap.
+    /// **`D2-290`** — reply `OK` **không** cap (ca lùi: namesrv không có cap thật để trả):
+    /// `lookup` strict vẫn `BadReply` — **không** nới hợp đồng `ns.vidl` — còn
+    /// [`NsClient::lookup_cap`] trả `Ok(None)` để caller fallback cap rig **của chính nó** và in
+    /// lý do; không đoán slot, không bịa cap.
     #[test]
     fn lookup_ok_khong_cap_thi_lookup_cap_tra_none() {
         struct Wire;

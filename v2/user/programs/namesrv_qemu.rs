@@ -25,10 +25,12 @@
 //! # Cap `Endpoint` của dịch vụ được **giữ** qua mỗi lần `register`
 //!
 //! `register` trao cap cho namesrv; kernel cài cap nhận vào **một ô của receive window**
-//! ([`WINDOW`]). Ô đó sẽ bị lần `register` **sau** dùng lại ⇒ namesrv `CNode.Copy` cap sang ô
-//! **riêng của bảng** ([`CAP_BASE`]..`CAP_BASE+MAX_ENTRIES`) ngay khi đăng ký thành công. `lookup`
-//! trả lại **chính cap đã copy** (reply window của người gọi) — không đoán slot, không bịa số.
-//! `unregister` xoá cap đã copy (`CNode.Delete`) để ô tái dùng (không rò cap).
+//! ([`WINDOW`]). `D2-290` bảo đảm cap nhận **giữ đúng quyền cap nguồn** (kể cả `RIGHT_GRANT`)
+//! nên namesrv **chuyển tiếp được** nó: ngay khi đăng ký thành công, namesrv `CNode.Move` cap từ
+//! window sang ô **riêng của bảng** ([`CAP_BASE`]..`CAP_BASE+MAX_ENTRIES`) — ô window trống lại
+//! cho lần `register` sau. `lookup` trả lại **chính cap đã giữ** (reply window của người gọi,
+//! `MessageInfo.caps = 1`) — không đoán slot, không bịa số. `unregister` xoá cap đã giữ
+//! (`CNode.Delete`) để ô tái dùng (không rò cap).
 //!
 //! # Ca âm in **có tên** (đo từ chính `NameService`, không phải lời)
 //!
@@ -42,7 +44,7 @@
 //! | ô | cap |
 //! |---:|---|
 //! | 10 | `Tcb` của chính namesrv |
-//! | 20 | `CNode` self (để `CNode.Copy`/`Delete` cap dịch vụ) |
+//! | 20 | `CNode` self (để `CNode.Move`/`Delete` cap dịch vụ) |
 //! | 28 | `Endpoint` `NS_EP` (copy từ cnode gốc — mọi client `Call` vào đây) |
 //! | 29 | `Reply` (ô kernel cài reply cap mỗi lần `Recv`) |
 //! | 30 | `SchedContext` |
@@ -82,16 +84,16 @@ use vifast_user_abi::{
 const NS_EP: u64 = 28;
 /// Ô `Reply` — kernel cài reply cap của **người gọi** vào đây mỗi lượt `Recv`.
 const REPLY_SLOT: u64 = 29;
-/// Ô `CNode` của chính cspace — nguồn invocation `CNode.Copy`/`CNode.Delete`.
+/// Ô `CNode` của chính cspace — nguồn invocation `CNode.Move`/`CNode.Delete`.
 const SLOT_CSPACE: u64 = 20;
 /// Ô đầu của dải cap **riêng** cho các `Endpoint` đã đăng ký (`MAX_ENTRIES` ô liền).
 const CAP_BASE: u64 = 48;
 /// Bốn ô nhận cap (**khác nhau**, trống trong cnode của namesrv) — receive window.
 const WINDOW: [u64; MAX_CAPS] = [13, 14, 15, 16];
 
-/// Method `CNode.Copy` / `CNode.Delete` (`spec/abi.toml` `[object].CNode`; cùng số với
+/// Method `CNode.Move` / `CNode.Delete` (`spec/abi.toml` `[object].CNode`; cùng số với
 /// `capa_server_user.rs`/`KT-68`).
-const METHOD_CNODE_COPY: u32 = 0;
+const METHOD_CNODE_MOVE: u32 = 2;
 const METHOD_CNODE_DELETE: u32 = 4;
 
 /// Mã lỗi ABI `SlotOccupied` — dùng khi quét ô cap trống.
@@ -148,29 +150,32 @@ macro_rules! ev_line {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Cap dịch vụ: cấp ô riêng (CNode.Copy) + trả ô (CNode.Delete)
+// Cap dịch vụ: cấp ô riêng (CNode.Move) + trả ô (CNode.Delete)
 // ---------------------------------------------------------------------------------------------
 
-/// `CNode.Copy` một cap từ ô window sang ô **trống đầu tiên** của [`CAP_BASE`]..`CAP_BASE+8`.
+/// `CNode.Move` một cap từ ô window sang ô **trống đầu tiên** của [`CAP_BASE`]..`CAP_BASE+8`.
 ///
-/// Trả `Some(slot)` ⇔ copy thành công (ô đó **giờ** giữ cap); `None` ⇔ dải đầy (bảng tên vẫn
+/// Move (không Copy) để ô window trống lại cho lần `register` sau — cap đã giữ **giữ nguyên**
+/// quyền nguồn (kể cả `RIGHT_GRANT`, `D2-290`) nên `lookup` chuyển tiếp được.
+///
+/// Trả `Some(slot)` ⇔ move thành công (ô đó **giờ** giữ cap); `None` ⇔ dải đầy (bảng tên vẫn
 /// nhận tên nhưng `lookup` sẽ trả `InvalidCapability` — fail-closed, không đoán).
 fn keep_cap(src: u64) -> Option<u32> {
     let mut slot = CAP_BASE;
     while slot < CAP_BASE + MAX_ENTRIES as u64 {
-        let copied = syscall7(
+        let moved = syscall7(
             SYS_CALL,
             SLOT_CSPACE,
-            info(METHOD_CNODE_COPY, 0, false, 2),
+            info(METHOD_CNODE_MOVE, 0, false, 2),
             src,
             slot,
             0,
             0,
         );
-        if copied[0] == 0 {
+        if moved[0] == 0 {
             return Some(slot as u32);
         }
-        if copied[0] != ERR_SLOT_OCCUPIED {
+        if moved[0] != ERR_SLOT_OCCUPIED {
             return None;
         }
         slot += 1;
@@ -380,7 +385,7 @@ fn rt_main() -> ! {
                     let ep = checked(&name, len)
                         .map(|name| entry_cap(&service, name))
                         .unwrap_or(u32::MAX);
-                    ev_line!("# ns: register name={} ep={} ok=1", shown, ep);
+                    ev_line!("# ns: register name={} ep={} ok=1 cap=ok", shown, ep);
                 } else {
                     errors += 1;
                     ev_line!(
@@ -395,7 +400,7 @@ fn rt_main() -> ! {
                 match response.cap_slot {
                     Some(slot) => {
                         served += 1;
-                        ev_line!("# ns: lookup name={} ep={} ok=1", shown, slot);
+                        ev_line!("# ns: lookup name={} ep={} ok=1 cap=ok", shown, slot);
                         if !announced {
                             announced = true;
                             ev_line!(

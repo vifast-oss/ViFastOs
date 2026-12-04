@@ -221,7 +221,8 @@ impl Machine {
 
     // ------------------------------------------- KT-25: bộ đếm chuyển cap (mềm, D2-53 Q6)
 
-    /// Số cap **cài được** vào receive window qua đường IPC (đã bỏ `RIGHT_GRANT`).
+    /// Số cap **cài được** vào receive window qua đường IPC (giữ **đúng** quyền cap nguồn —
+    /// kể cả `RIGHT_GRANT`, `D2-290`).
     pub fn cap_transfer_installed(&self) -> u64 {
         self.cap_transfer_installed
     }
@@ -614,8 +615,9 @@ impl Machine {
                 self.cap_transfer_failed += 1;
                 continue;
             }
-            // Cap nhận **mất** `RIGHT_GRANT` (thiết kế `:319`), giữ badge nguồn.
-            let rights = snap.rights & !RIGHT_GRANT;
+            // **`D2-290`** — cap nhận giữ **đúng** quyền cap nguồn: nguồn có `RIGHT_GRANT` thì cap
+            // nhận cũng có (namesrv U-mode chuyển tiếp được cap dịch vụ trong reply); giữ badge.
+            let rights = snap.rights;
             let cap = self.push_cap(snap.obj, snap.ty, Some(snap.cap), rights, snap.badge);
             self.cnode_set_slot(dst.cnode, dst.slot, Some(cap))?;
             self.caps[cap as usize - 1].slot = Some(*dst);
