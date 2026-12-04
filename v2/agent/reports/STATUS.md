@@ -3,15 +3,20 @@
 
 # Trạng thái nightly — ViFastOs v2
 
-- kết quả: FAIL
+- kết quả: PASS
 - nguồn số đo: khối `scope=` bên dưới, trích nguyên văn từ log tóm tắt của chính lần chạy
   (`v2/agent/JOURNAL/nightly/<run-id>/summary.log`); commit log cùng tệp này.
 
-```text scope=nightly/nightly-20261204-013332-767f51e8/summary.log
-# nightly run=nightly-20261204-013332-767f51e8 head=767f51e8 dirty=0
+```text scope=nightly/nightly-20261204-014709-4078b13c/summary.log
+# nightly run=nightly-20261204-014709-4078b13c head=4078b13c dirty=0
 # flags=--soak (profile=mặc định (4 bước KT-348, trước KT-347b); N=1000/1000/600/600; runs=3)
-# started=2026-12-04T01:33:32Z ended=2026-12-04T01:38:14Z
-# step=soak rc=0 wall_ms=258000 label=Soak riscv64 ảnh sản phẩm (N=1000 × 3 luồng) log=step-1-soak.log
-# step=soak rc=3 wall_ms=24000 label=Soak aarch64 ảnh sản phẩm (N=1000 × 3 luồng) log=step-2-soak.log
-# result=FAIL
+# started=2026-12-04T01:47:09Z ended=2026-12-04T02:27:42Z
+# step=soak rc=0 wall_ms=260000 label=Soak riscv64 ảnh sản phẩm (N=1000 × 3 luồng) log=step-1-soak.log
+# step=soak rc=0 wall_ms=438000 label=Soak aarch64 ảnh sản phẩm (N=1000 × 3 luồng) log=step-2-soak.log
+# step=soak rc=0 wall_ms=854000 label=Soak x86_64 ảnh sản phẩm (N=600 × 3 luồng) log=step-3-soak.log
+# step=soak rc=0 wall_ms=837000 label=Soak x86_64 -cpu max ảnh sản phẩm (N=600 × 3 luồng) log=step-4-soak.log
+# step=product rc=0 wall_ms=13000 label=Ảnh sản phẩm aarch64 (boot thật + ca âm) log=step-5-product.log
+# step=product rc=0 wall_ms=12000 label=Ảnh sản phẩm x86_64 (boot thật + ca âm) log=step-6-product.log
+# step=product rc=0 wall_ms=19000 label=pmemsave-ring (ring đã pmemsave, ca âm) log=step-7-product.log
+# result=PASS
 ```
