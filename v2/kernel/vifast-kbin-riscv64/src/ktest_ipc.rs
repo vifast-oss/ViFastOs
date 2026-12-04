@@ -1077,7 +1077,8 @@ pub fn run() -> ! {
     // được cap — không phải "cap giả"), cộng bốn dòng do hai chương trình U-mode in.
     let ok5 = cap_sent == 1
         && cap_recv == 1
-        && matches!(srv_cap, Some((_, ObjType::Frame, rights, true)) if rights & RIGHT_GRANT == 0)
+        // **`D2-290`** — cap nhận **giữ** `RIGHT_GRANT` (nguồn có grant ⇒ cap con có grant).
+        && matches!(srv_cap, Some((_, ObjType::Frame, rights, true)) if rights & RIGHT_GRANT != 0)
         && matches!(
             (srv_cap, srv_copy),
             (Some(a), Some(b)) if a.0 == b.0 && a.1 == ObjType::Frame && b.3
