@@ -1,0 +1,30 @@
+# blk: bdf=0:1.0 vendor=0x1af4 device=0x1001 class=0x010000
+# blk: bar=4 base=0x40000000 size=16384 va=0x60000000 iova=pa
+# blk: cap=4 q=8 ver1=1 flush=1 dma_pa=0x40000000
+# fs: probe block1_magic=56463034 formatted=1
+# fs: mount begin
+# fs: medium=virtio-blk sectors=8192 formatted=1 used=101 total=8162
+# fs: mount ok replay=0 migrated=0 flush=1
+# fs: recv label=0x612 mr0=0x10 info=0x10000612
+# fs: recv ok label=0x612 len=1 (NBSend cua shell da vao hang)
+# fs: reply ok label=0x613 len=0
+# fs: serve turns=1 served=1 errors=0 fds=0 (vong NBRecv)
+# product exec: path=/u1b-demo.elf src=fs bytes=24928 pid=1 tcb=11 old_entry=0x40004786 new_entry=0x4000168c old_vspace=21 new_vspace=168 freed_frames=11 new_pages=10 frames=58->57 objects=118->116 caps=119->118 check=1
+# product exec bundle: path=/u1b-demo.elf vspace=35 ipc=40 buf=41 tcb=42 sc=44 buf_va=0x40080000 ok=1 err=0 step=11
+# u1b: pal up boot_abi=3 arch=riscv64
+# u1b: caps tcb=10 cspace=20 ns=28 vspace=35 ram_untyped=36 irq_ctrl=37 ecam=38 mmio=39
+# u1b: stdout write=ok bytes=22
+# u1b: stdout ok bytes=32
+# u1b: clock ns=7286294000 ns2=7286359000 delta=65000 uptime_ms=7286 mono=1
+# u1b: alloc vec n=16 sum=376 string=11 heap used=254/8192
+# u1b: alloc ledger pages=3 live=3 after=0 free=65536->65536 accounting=1
+# u1b: fs loopback open=ok fd=1 write=12 read=12 bytes=12 match=1
+# u1b: fs ipc ep=7 skip=server-absent (fs_qemu NBRecv OP_* legacy; Call se block — KT-428 con lai)
+# u1b: mutex kernel_lock=4 value=4
+# u1b: thread coop tasks=2 turns=2 waits=1 values=5,6 total=6
+# u1b: thread spawn ok tasks=1 slot=0 running=1
+# u1b: done
+# product halt: shell_exit=0 fault_seen=1 events=2 ps_replies=0 ps_n=0 kill_suspend=0 proc_up=1 rx_windows=1099 rx_irqs=0 rx_bytes=25 rx_late=25 ring_used=0 ring_head=2 ring_tail=2 ring_ok=1
+# product halt net: u-mode_exit=0 device=1 ran=1
+# product halt fs: u-mode_exit=-1 device=1 ran=1
+# product halt exec: execs=1

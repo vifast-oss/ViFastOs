@@ -652,7 +652,7 @@ Từ chối tên task sai quy tắc `KT-425-soak-tap-sync` (`^KT-[0-9]+[a-z]?$`)
 | KT-425 | **P1** **Chặng 3 nối tiếp (`D2-280`) — `namesrv` thành TIẾN TRÌNH ĐỘC LẬP**: server thật theo `ns.vidl` (`register`/`lookup`/`unregister`), bỏ `NameTable` bounded trong `fssrv`/`nvmesrv`; đánh giá `MAX_PROCS`/`MAX_UNTYPEDS` **không nới nếu chưa đo**; host test + QEMU 2 dịch vụ dùng namesrv thật | KT-423h, KT-424 | 2,5 h | REVIEW | **(PRE-APPROVED `D2-280`)** Nối tiếp `KT-424`; `ns.vidl` đã có; 0 `spec/`; khuôn `proc_*` + `add_boot_frame`. |
 | KT-426 | **P1** **Chặng 3 nối tiếp (`D2-280`) — Dọn 51 hàm `pub` 0-caller trong `plat-*`**: audit `KT-424` đo được; mỗi lần xoá phải chứng minh 0 caller + T2 không hồi quy (hoặc giữ nếu là API chẩn đoán có test) | KT-424 | 1,5 h | READY | **(PRE-APPROVED `D2-280`)** 0 `spec/`, 0 `vifast-core`; báo cáo danh sách xoá/giữ kèm lý do. |
 | KT-427 | **P1** **Chặng 3 nối tiếp (`D2-280`) — Mutant cho crate U-mode**: viết mutant cho `fssrv`/`netsrv`/`nvmesrv` thay 2 mutant đã mất code bám (`mut-df-round-up`, `mut-net-one-caller`); đích `mutants --all` phủ lại đường `df` + `net-one-caller` ở U-mode | KT-424 | 2 h | READY | **(PRE-APPROVED `D2-280`)** `v2/test/mutants.toml` (Lead sở hữu) — agent soạn đề xuất, Lead nối; 0 `spec/`. |
-| KT-428 | **P1** **Chặng 3 nối tiếp (`D2-280`) — `u1b-std` p2**: client `fs.vidl` + thread-spawn cap + `clock`/`alloc` thật trên QEMU (demo mở rộng), giữ 42 ca host xanh | KT-424c | 2,5 h | READY | **(PRE-APPROVED `D2-280`)** 0 `vifast-core`, 0 `spec/`; giữ `MAX_*` không nới. |
+| KT-428 | **P1** **Chặng 3 nối tiếp (`D2-280`) — `u1b-std` p2**: client `fs.vidl` + thread-spawn cap + `clock`/`alloc` thật trên QEMU (demo mở rộng), giữ 42 ca host xanh | KT-424c | 2,5 h | DONE | **(PRE-APPROVED `D2-280`)** 0 `vifast-core`, 0 `spec/`; giữ `MAX_*` không nới. |
 
 
 APPROVED 2026-11-12 Agent 0
@@ -717,3 +717,8 @@ cửa sổ 13..16, cap 48..56, nạp **sau** `exec`), `fssrv` bỏ `NameTable`, 
 (1) sửa `Task.blocked`/`apply_ipc_return`/`turn()` cho trường hợp tiến trình nhận nạp trễ; (2) chạy lại
 `bash v2/test/boot/nvme.sh --fs` **không** `--no-build` ⇒ kỳ vọng `ok 1..27`; (3) merge + T2. Không nới
 hằng nào; `MAX_MAPPINGS=64` đã đo đỉnh 64 khi namesrv nạp sớm ⇒ giữ nạp trễ.
+**CẬP NHẬT 2026-12-04 18:15 JST (Lead, thay quyền Agent 0) — `KT-428` DONE:** merge `28bed4af`
+(bundle cap `D2-283`, thread spawn thật, `fs.vidl` client, clock/alloc); bằng chứng ứng viên `b60b9ce3`:
+T2 `84/84`, soak 7/7, mutants `39/39 KILLED`, L1-full 400k PASS, runner `vishell.sh` 4 boot 30/30 TAP,
+host `vifast-u1b-std` **53 ca**. Báo cáo `reports/KT-428-nghiem-thu.md`. Phần server `fs.vidl` trong
+`fs_qemu` + tổng quát hoá bundle cap ⇒ **`KT-429`** (mở `READY`, khung 19:00).
