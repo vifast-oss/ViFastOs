@@ -19,8 +19,13 @@
 #
 # **`KT-428`** (`D2-283`) — boot 2 gõ thêm `uptime` **trước** `run /u1b-demo.elf` để đối chiếu
 # `clock::now` (syscall 11) với `# shell: uptime ms=` trong **cùng** boot, và kiểm bằng chứng mới
-# của PAL: `fs.vidl` loopback khớp byte, `thread::spawn` trên TCB/SC **do rig `proc_exec` cấp**
-# (`# product exec bundle: … ok=1`), kế toán Frame cấp/trả (`alloc ledger`), clock hai mốc.
+# của PAL: `thread::spawn` trên TCB/SC **do rig `proc_exec` cấp** (`# product exec bundle: … ok=1`),
+# kế toán Frame cấp/trả (`alloc ledger`), clock hai mốc.
+#
+# **`KT-429`** (`D2-286`) — boot 2 kiểm client `fs.vidl` nói với **server thật** (`fs_qemu`):
+# `open`/`write`/`read` khớp byte + ba ca âm **có tên** (server vắng ⇒ `InvalidCapability`,
+# buffer cap sai ⇒ `InvalidCapability`, fd quá bảng ⇒ `Busy`) và bundle cap đã **tổng quát** cho
+# mọi ảnh `exec` (boot 1 `/vishell.elf` cũng có dòng `# product exec bundle:`).
 #
 # # Bằng chứng TAP
 #
@@ -270,18 +275,24 @@ run /u1b-demo.elf')"
     check "u1b: stdout/alloc/clock/thread đều chạy" "$log2" '^# u1b: thread coop tasks=2 '
     # **`KT-428`** — bằng chứng mới: client `fs.vidl` (loopback fssrv cùng stub dây) + thread
     # spawn thật (TCB do rig `proc_exec` cấp) + clock hai mốc + allocator.
-    check "u1b: fs.vidl loopback mở/ghi/đọc khớp byte" "$log2" \
-        '^# u1b: fs loopback open=ok fd=[0-9]+ write=12 read=12 bytes=12 match=1$'
-    check "u1b: fs IPC thật báo đúng 'chưa có server fs.vidl' (không gửi mù)" "$log2" \
-        '^# u1b: fs ipc ep=7 skip=server-absent '
+    # **`KT-429`** (`D2-286`) — client `fs.vidl` nói với **server thật** (`fs_qemu`), không loopback:
+    # `open`/`write`/`close` + `open`/`read`/`close` trên đĩa thật, byte khớp; ba ca âm có tên.
+    check "u1b: fs.vidl qua server thật mở/ghi/đọc khớp byte" "$log2" \
+        '^# u1b: fs ipc open=ok fd=[0-9]+ ep=7 write=12 read=12 match=1$'
+    check "u1b: ca âm — server vắng ⇒ InvalidCapability (không treo)" "$log2" \
+        '^# u1b: fs ipc absent slot=[0-9]+ err=InvalidCapability ok=1$'
+    check "u1b: ca âm — buffer cap sai ⇒ InvalidCapability" "$log2" \
+        '^# u1b: fs ipc badcap cap=[0-9]+ err=InvalidCapability ok=1$'
+    check "u1b: ca âm — fd quá bảng ⇒ Busy (16 fd)" "$log2" \
+        '^# u1b: fs ipc fds open=16 err=Busy ok=1$'
     check "u1b: thread spawn TCB thật (Configure+Resume)" "$log2" \
         '^# u1b: thread spawn ok tasks=1 slot=[0-9]+ running=1$'
     check "u1b: allocator thật (Vec/String/Heap)" "$log2" \
         '^# u1b: alloc vec n=16 sum=376 string=11 heap used=[0-9]+/[0-9]+$'
     check "u1b: alloc không rò — kế toán Frame trước/sau (cấp 3, trả 3)" "$log2" \
         '^# u1b: alloc ledger pages=3 live=3 after=0 free=[0-9]+->[0-9]+ accounting=1$'
-    check "kernel: bundle cap cho ảnh exec (VSpace/IPC/buffer/TCB/SC)" "$log2" \
-        '^# product exec bundle: path=/u1b-demo\.elf vspace=35 ipc=40 buf=41 tcb=42 sc=44 .*ok=1 err=0 step=11$'
+    check "kernel: bundle cap cho ảnh exec (VSpace/IPC/buffer/TCB/SC) + ngân sách mappings" "$log2" \
+        '^# product exec bundle: path=/u1b-demo\.elf vspace=35 ipc=50 buf=49 tcb=42 sc=44 .*ok=1 err=0 step=11 mappings=[0-9]+ objects=[0-9]+ frames=[0-9]+ caps=[0-9]+$'
     # Đối chiếu `clock::now` ↔ `# shell: uptime ms=` (cùng boot, cùng nguồn syscall 11):
     # `uptime_ms` của demo phải ≥ shell và lệch không quá 3 s (thời gian exec + chạy demo).
     local shell_ms u1b_ms

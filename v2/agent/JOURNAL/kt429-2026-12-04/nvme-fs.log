@@ -1,0 +1,6 @@
+ok 2 - boot: FS U-mode mount ok (# fs: mount ok)
+ok 12 - namesrv (fssrv): tra bảng ra endpoint blk trước khi mount
+ok 13 - fssrv mount ok trên đĩa **NVMe** (# fs: mount ok medium=nvme)
+ok 15 - fssrv ghi tệp mới trên NVMe + barrier (fsync) ok
+ok 18 - fssrv không lỗi kết nối/đọc-ghi trên blk.vidl
+ok 20 - host: tệp seed /nvme.txt vẫn nguyên trên ảnh NVMe (0 hỏng FS)

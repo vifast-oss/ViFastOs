@@ -1,0 +1,5 @@
+# blk: ecam_unmap=1 (tra lai o MAX_MAPPINGS cho anh exec)
+# fs: mount ok replay=0 migrated=0 flush=1
+# fs: mount ok medium=nvme sectors=8192 formatted=1 used=2 total=8162
+# fs: nvme read path=/nvme.txt bytes=15 match=1
+# fs: nvme write path=/nvme-out.txt bytes=18 flush=1

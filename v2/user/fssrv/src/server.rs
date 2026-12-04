@@ -129,6 +129,19 @@ impl<D: BlockDev> FsServer<D> {
         &mut self.fs
     }
 
+    /// **`KT-429`** — dựng server **tại chỗ** từ một `Fs` đã có (`const`): ảnh U-mode giữ
+    /// [`FsServer`] trong `.bss` qua `StaticSlot` và gắn đĩa **sau** khi driver chạy
+    /// ([`Self::attach`]) — `Fs::mount` trả-theo-giá-trị sẽ copy 13,4 KiB qua stack (đã đo tràn
+    /// guard page ở `KT-422c`), nên đường `const` + `attach` là đường duy nhất của ảnh.
+    pub const fn from_parts(fs: Fs<D>) -> Self {
+        Self {
+            fs,
+            fds: [Slot::FREE; MAX_FDS],
+            ops: 0,
+            opened: 0,
+        }
+    }
+
     /// Tháo volume ra khỏi server (ca `sync` → mount lại của host test; `KT-422c` đóng dịch vụ).
     pub fn into_dev(self) -> D {
         self.fs.into_dev()

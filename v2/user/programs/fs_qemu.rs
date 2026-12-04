@@ -80,6 +80,8 @@ use vifast_fssrv::disk::{
     BlkWire, DiskError, IpcBlk, SectorDevice, SectorDisk, WireError, SECTOR_BYTES,
 };
 use vifast_fssrv::ns::{NsClient, NsError, NsReply, NsWire, NsWireError, BLK_NAME};
+use vifast_fssrv::{wire, FsServer};
+use vifast_idl::fs as fsw;
 use vifast_pcidrv::cap::BootCaps;
 use vifast_pcidrv::invoke::{
     Invoke, SysInvoke, GET_ADDRESS, MAP, MAP_DEVICE, MAP_READ, MAP_USER, MAP_WRITE,
@@ -89,12 +91,16 @@ use vifast_rt::{entry, BumpAlloc};
 use vifast_user_abi::mmio::MmioRegion;
 use vifast_user_abi::static_slot::StaticSlot;
 use vifast_user_abi::{
-    info, info_label, info_length, note_received, put, read_received_caps, set_recv_window,
+    info, info_caps, info_label, info_length, note_received, put, read_received_caps, set_recv_window,
     set_send_caps, syscall7, yield_now, MAX_CAPS, SYS_CALL, SYS_NB_RECV, SYS_NB_SEND, SYS_YIELD,
 };
 
 /// `#[global_allocator]` — `vifast-rt` (`--cfg rt_alloc`); phần `unsafe` của `GlobalAlloc` nằm ở
 /// shim (`v2/user/runtime/lib.rs`, allowlist `D2-17`), **không** ở tệp này.
+///
+/// **`KT-429`** — arena 8 KiB này nằm trong `.bss` của ảnh (2 trang `MAX_MAPPINGS` của **toàn
+/// máy**); ảnh `fs.vidl` thêm ~5 KiB `.text` nên đã **lấy lại** hai trang đó ở chỗ khác: stack
+/// `procsrv` 8 → 3 trang (`proc_rt::load_procsrv`) — xem dòng đo `# product exec bundle:`.
 #[global_allocator]
 static ALLOC: BumpAlloc = BumpAlloc;
 
@@ -121,6 +127,41 @@ const SLOT_WINDOW_NVME0: u64 = 13;
 const SLOT_WINDOW_NVME1: u64 = 14;
 const SLOT_WINDOW_NVME2: u64 = 15;
 const SLOT_WINDOW_NVME3: u64 = 16;
+
+// ---------------------------------------------------------------------------------------------
+// **`KT-429`** (`D2-286`) — server `fs.vidl` của `fs_qemu`: nhận **buffer cap** của client
+// (`Frame` 4 KiB), `Frame.Map` vào VSpace của **chính server** rồi `read`/`write` trên đó.
+//
+// Ô nhận cap = **window[0]** (`SLOT_WINDOW_NVME0` = 13): kernel cài cap nhận vào receive window
+// **theo thứ tự cap trong message**, mỗi request `fs.vidl` mang **đúng một** cap ⇒ luôn vào ô 0.
+// Sau mỗi request server **dọn** ô đó (`CNode.Delete`) — kernel **bỏ qua** cap khi ô đích đang
+// bận (`plan_cap_transfer`: `occupied[i] ⇒ skipped`), nên không dọn thì request thứ hai mất cap
+// **im lặng** (đo được: `read`/`write` lần 2 trả `InvalidArgument`).
+// ---------------------------------------------------------------------------------------------
+
+/// Ô `CNode` self của fs_qemu (`proc_fs_srv::SLOT_CSPACE` = 20) — đích của `CNode.Delete`.
+const SLOT_CSPACE: u64 = 20;
+/// VA (root index 1) map **buffer của client** — ngoài segment/stack/IPC buffer (`0x4000_…`),
+/// ECAM (`0x5000_0000`), BAR (`0x6000_0000`), DMA (`0x6020_0000`), Frame chia sẻ (`0x6050_0000`).
+const CLIENT_BUF_VA: u64 = 0x6060_0000;
+/// Cỡ buffer `fs.vidl`: **một trang 4 KiB** (client gửi cap `Frame` 4 KiB; `MAX_IO` = 512 B của
+/// client nằm trong một trang).
+const CLIENT_BUF_BYTES: usize = 4096;
+/// Trần **staging** cho buffer `fs.vidl`: bằng trần I/O của client (`fs::MAX_IO = 512` — `KT-428`
+/// hạ trần vì stack ảnh `exec` chỉ 1 trang). Vùng đệm này nằm trên **stack** `rt_main`, mà ảnh
+/// `fs_qemu` chỉ có 4 trang stack ⇒ **không** giữ 4 KiB ở đây. Request dài hơn ⇒ `InvalidArgument`
+/// của `wire::handle` (fail-closed, không tràn stack).
+const CLIENT_STAGE_BYTES: usize = 512;
+/// Cờ `Frame.Map` cho buffer RAM: `R | W | U` (không `X`, không `DEVICE`).
+const CLIENT_BUF_FLAGS: u64 = MAP_READ | MAP_WRITE | MAP_USER;
+/// `Frame.Map`/`Frame.Unmap` = method 0/1 của object `Frame` (`spec/abi.toml`).
+const FRAME_MAP_METHOD: u32 = 0;
+const FRAME_UNMAP_METHOD: u32 = 1;
+/// `CNode.Delete` = method 4 của object `CNode` (`spec/abi.toml`).
+const CNODE_DELETE_METHOD: u32 = 4;
+/// Nhãn `fs.vidl` là **id method 0..=9** (`spec/protocols/fs.vidl`, stub `vifast_idl::fs`): dải
+/// này **không** chồng nhãn legacy (`FS_REQ` = 0x612) hay dải nội bộ ảnh (`0x7_F0x`).
+const FS_VIDL_MAX_LABEL: u32 = 9;
 
 /// `KError::Busy` (14) — `NB_Recv` trên hàng rỗng; **không** phải lỗi (chỉ `Yield` rồi thử lại).
 const NB_RECV_BUSY: u64 = 14;
@@ -397,7 +438,14 @@ impl BlockDev for DiskSlot {
 }
 
 /// **Một** bản `Fs` của tiến trình — `.bss`, `const` init, `initialize()` tại chỗ.
-static FS: StaticSlot<Fs<DiskSlot>> = StaticSlot::new(Fs::empty(DiskSlot::empty()));
+///
+/// **`KT-429`** — bọc trong [`FsServer`] (`fssrv`): cùng **một** volume phục vụ **hai** giao
+/// thức — `OP_*` legacy của shell (qua [`FsServer::fs_mut`], đúng `Svc` cũ **0 đổi**) và
+/// `fs.vidl` 10 method (`wire::handle` + bảng fd tĩnh của `fssrv`). `from_parts` là `const fn`
+/// nên `Fs` vẫn **một bản** ở `.bss` (không copy 13,4 KiB qua stack); đĩa gắn **tại chỗ** bằng
+/// `FsServer::attach` (`dev_mut().set` + `initialize`) đúng khuôn `KT-422c`.
+static FS: StaticSlot<FsServer<DiskSlot>> =
+    StaticSlot::new(FsServer::from_parts(Fs::empty(DiskSlot::empty())));
 /// Biên **duy nhất** giữa `fssrv` (`IpcBlk`) và IPC thật của ảnh: `NBSend` request trên ô 46,
 /// `NBRecv` reply trên ô 47, dữ liệu sector trong Frame 4 KiB dùng chung tại [`SHARED_VA`].
 struct IpcWire {
@@ -606,7 +654,7 @@ fn nvme_mount_and_verify(inv: &mut SysInvoke, blk_cap: u64) -> bool {
     // Dùng lại **một** `Fs` (generic `DiskSlot`): mount lại trên NVMe — shell đã được thay bằng
     // `nvmesrv` nên không còn request FS trên volume cũ; `SectorDisk` không cache nên `initialize`
     // reset sạch trạng thái (inode/bitmap/journal) tại chỗ.
-    let fs = FS.get_mut();
+    let fs = FS.get_mut().fs_mut();
     fs.dev_mut().set_nvme(disk);
     if let Err(error) = fs.initialize() {
         ev_line!("fs", "nvme mount err={:?}", error);
@@ -639,15 +687,15 @@ fn nvme_mount_and_verify(inv: &mut SysInvoke, blk_cap: u64) -> bool {
     // Ảnh runner seed lại mỗi lần chạy ⇒ tệp chưa tồn tại; `create` là đường duy nhất.
     let ino = match fs.create(b"/nvme-out.txt", SERVER_UID, INODE_FILE) {
         Ok(ino) => ino,
-        Err(_) => {
-            ev_line!("fs", "nvme write err=create");
+        Err(error) => {
+            ev_line!("fs", "nvme write err=create e={:?}", error);
             return false;
         }
     };
     let written = match fs.write(ino, 0, payload, SERVER_UID) {
         Ok(written) => written,
-        Err(_) => {
-            ev_line!("fs", "nvme write err=io");
+        Err(error) => {
+            ev_line!("fs", "nvme write err=io e={:?}", error);
             return false;
         }
     };
@@ -1038,8 +1086,27 @@ fn rt_main() {
             vifast_user_abi::exit(0);
         }
     };
+    // (3b) **`KT-429`** — **gỡ mapping ECAM**: 2 MiB ECAM chỉ dùng để **quét PCI một lần** ở trên
+    //      (`Blksrv::new_mapped` đã lấy xong BDF/BAR); giữ mapping này ăn **một ô
+    //      `MAX_MAPPINGS` toàn máy** suốt phiên, mà trần 64 là hằng cứng — `Tcb.Exec` của ảnh
+    //      con cần đủ ô cho ảnh mới (đo được: thiếu một ô ⇒ `# product exec: err=3`). Gỡ ngay
+    //      sau khi driver mở xong, cap `Frame` ở ô 38 giữ nguyên (không có đường đọc ECAM sau).
+    let unmapped = syscall7(
+        SYS_CALL,
+        u64::from(PCI_ECAM),
+        info(FRAME_UNMAP_METHOD, 0, false, 2),
+        u64::from(SELF_VSPACE),
+        ECAM_VA,
+        0,
+        0,
+    );
     let report = dev.report();
     let sectors = dev.capacity_sectors();
+    ev_line!(
+        "blk",
+        "ecam_unmap={} (tra lai o MAX_MAPPINGS cho anh exec)",
+        (unmapped[0] == 0) as u8
+    );
     ev_line!(
         "blk",
         "bdf={}:{}.{} vendor=0x{:04x} device=0x{:04x} class=0x{:06x}",
@@ -1095,7 +1162,7 @@ fn rt_main() {
     ev_line!("fs", "mount begin");
     // **`KT-422c`** — `Fs` **một bản** ở `.bss`: gắn đĩa rồi `initialize()` **tại chỗ** (thay
     // `Fs::mount` trả-theo-giá-trị: 2–3 bản 13,4 KiB trên stack ⇒ tràn ~50 KiB).
-    let fs = FS.get_mut();
+    let fs = FS.get_mut().fs_mut();
     fs.dev_mut().set(disk);
     if let Err(error) = fs.initialize() {
         ev_line!("fs", "mount err={:?}", error);
@@ -1210,30 +1277,87 @@ fn rt_main() {
             continue;
         }
         let label = vifast_user_abi::info_label(r[2]);
+        let length = vifast_user_abi::info_length(r[2]);
         let words = [r[3], r[4], r[5], r[6]];
         if turns == 0 {
             ev_line!("fs", "recv label=0x{:x} mr0=0x{:x} info=0x{:x}", label, words[0], r[2]);
         }
-        if u64::from(label) != FS_REQ {
+        // **`KT-429`** — hai giao thức trên **cùng** endpoint `fs` (slot 7): `FS_REQ` (legacy của
+        // shell, `OP_*` nằm trong MR0) và `fs.vidl` (nhãn = id method 0..=9, buffer đi bằng
+        // **buffer cap** của client). Nhãn lạ ⇒ đếm lỗi, không trả lời (client tự fail-closed).
+        let is_vidl = label <= FS_VIDL_MAX_LABEL;
+        if u64::from(label) != FS_REQ && !is_vidl {
             svc.errors = svc.errors.saturating_add(1);
             continue;
         }
-        if !recv_ok {
+        if !recv_ok && !is_vidl {
             recv_ok = true;
             ev_line!(
                 "fs",
                 "recv ok label=0x{:x} len={} (NBSend cua shell da vao hang)",
                 label,
-                vifast_user_abi::info_length(r[2])
+                length
             );
         }
         turns = turns.saturating_add(1);
-        let reply = svc.request(FS.get_mut(), words);
-        let len = reply_len(&reply);
-        let raw = info(FS_REPLY as u32, 0, false, len);
+        let (raw, reply) = if is_vidl {
+            // **`KT-429`** — nhánh `fs.vidl`: map buffer cap của client (nếu request mang cap)
+            // rồi để `fssrv::wire::handle` phục vụ 10 method trên **cùng** volume.
+            let mapped = map_client_buffer(r[2]);
+            // Ca âm **có tên**: client gửi cap nhưng **không** map được (không phải `Frame`,
+            // thiếu quyền, …) ⇒ `ERR + InvalidCapability` (1) — không lộ oracle, không treo.
+            // `status = ERR` (2) | `InvalidCapability` (1) << 8 — đúng `status | value << 8`
+            // của `fs.vidl` (một nguồn: `fssrv::status::err_code`).
+            // Staging 512 B **trên stack**: ảnh `fs_qemu` chỉ có 4 trang stack, nên vùng đệm
+            // phải theo trần buffer của `fs.vidl` phía client (`u1b_std::fs::MAX_IO = 512`,
+            // `KT-428` hạ trần vì stack ảnh `exec` 1 trang). Request dài hơn ⇒ `InvalidArgument`
+            // của `wire::handle` (fail-closed), không tràn stack.
+            let mut stage = [0u8; CLIENT_STAGE_BYTES];
+            let (raw, mr) = match mapped {
+                ClientBuf::BadCap => (info(label | fsw::REPLY_BIT, 0, false, 1), [0x102, 0, 0, 0]),
+                ClientBuf::NoCap => wire::handle(FS.get_mut(), 0, label, length, &words, None),
+                ClientBuf::Mapped(ref region) => {
+                    // `write` cần dữ liệu **trong** buffer ⇒ chép vào trước; `read` cần dữ liệu
+                    // server ghi ⇒ chép ra sau. Chép **cả hai chiều** cho mọi method có buffer:
+                    // một đường, không nhánh theo method (lỗi chép ⇒ `InvalidCapability`).
+                    if !stage_in(region, &mut stage) {
+                        (info(label | fsw::REPLY_BIT, 0, false, 1), [0x102, 0, 0, 0])
+                    } else {
+                        // badge: endpoint chưa `Mint` badge ⇒ **0** cho mọi client (`fs.vidl`: fd
+                        // thuộc badge; 0 = một tenant duy nhất — đúng ảnh một-client này).
+                        let out = wire::handle(
+                            FS.get_mut(),
+                            0,
+                            label,
+                            length,
+                            &words,
+                            Some(&mut stage[..]),
+                        );
+                        if stage_out(region, &stage) {
+                            out
+                        } else {
+                            (info(label | fsw::REPLY_BIT, 0, false, 1), [0x102, 0, 0, 0])
+                        }
+                    }
+                }
+            };
+            // Giải phóng **sau** khi `handle` xong: `Frame.Unmap` + trả cap về kernel
+            // (`CNode.Delete`) ⇒ ô window[0] trống cho request kế (xem đầu khối).
+            if matches!(mapped, ClientBuf::Mapped(_)) {
+                let _ = unmap_client_frame();
+            }
+            if !matches!(mapped, ClientBuf::NoCap) {
+                let _ = drop_window_cap();
+            }
+            (raw, mr)
+        } else {
+            let reply = svc.request(FS.get_mut().fs_mut(), words);
+            let len = reply_len(&reply);
+            (info(FS_REPLY as u32, 0, false, len), reply)
+        };
         // **`KT-422c`** — reply cũng **không chặn được** (IPC của kernel là `NB_*`): gửi lại có
-        // hạn + `Yield` cho tới khi shell vào `recv(ep::REPLY_U64)`; hết hạn thì đếm lỗi và bỏ reply
-        // (shell in `fs khong san sang` — fail-closed, không treo).
+        // hạn + `Yield` cho tới khi client vào `NBRecv(ep::REPLY_U64)`; hết hạn thì đếm lỗi và bỏ
+        // reply (client in lỗi có tên — fail-closed, không treo).
         let mut budget = REPLY_BUDGET;
         loop {
             let sent = syscall7(
@@ -1248,7 +1372,12 @@ fn rt_main() {
             if sent[0] == 0 {
                 if !reply_ok {
                     reply_ok = true;
-                    ev_line!("fs", "reply ok label=0x{:x} len={}", FS_REPLY, len);
+                    ev_line!(
+                        "fs",
+                        "reply ok label=0x{:x} len={}",
+                        info_label(raw),
+                        info_length(raw)
+                    );
                 }
                 break;
             }
@@ -1270,6 +1399,108 @@ fn rt_main() {
             );
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// **`KT-429`** (`D2-286`) — buffer cap của client cho `fs.vidl`: map → dùng → unmap (+ trả cap).
+//
+// Vì sao **không** `DmaRegion`/`DmaBuf` của runtime: đường đó kéo theo `Frame.GetAddress` +
+// bảng IOVA + token (≈ 2 trang `.text` của ảnh — `MAX_MAPPINGS` là trần cứng, mỗi trang của
+// `fs_qemu` ăn một ô mapping **toàn máy**). Ở đây server **chỉ** cần cửa sổ đọc/ghi trên **một**
+// trang RAM đã map, nên dùng lại [`MmioRegion`] (đã có trong ảnh cho Frame chia sẻ `blk.vidl`)
+// + staging 4 KiB trên stack: `Frame.Map` → chép vào → `wire::handle` → chép ra → `Frame.Unmap`.
+// Bất biến: **một** mapping sống tại một thời điểm, không giữ qua request.
+// ---------------------------------------------------------------------------------------------
+
+/// Kết quả map buffer của **một** request `fs.vidl`.
+enum ClientBuf {
+    /// Request **không** mang cap (method không cần buffer: `open`/`close`/`mkdir`/`unlink`/…).
+    NoCap,
+    /// Cap `Frame` đã map vào VSpace của server — cửa sổ đọc/ghi ở [`CLIENT_BUF_VA`].
+    Mapped(MmioRegion),
+    /// Request **có** cap nhưng map hỏng (không phải `Frame`, thiếu quyền, …) ⇒ ca âm có tên.
+    BadCap,
+}
+
+/// `Frame.Map(buffer, self_vspace, va, R|W|U)` — map cap buffer của client vào VSpace server.
+fn map_client_buffer(raw_info: u64) -> ClientBuf {
+    if info_caps(raw_info) == 0 {
+        return ClientBuf::NoCap;
+    }
+    let mapped = syscall7(
+        SYS_CALL,
+        SLOT_WINDOW_NVME0,
+        info(FRAME_MAP_METHOD, 0, false, 3),
+        u64::from(SELF_VSPACE),
+        CLIENT_BUF_VA,
+        CLIENT_BUF_FLAGS,
+        0,
+    );
+    if mapped[0] == 0 {
+        if let Ok(region) = MmioRegion::new(CLIENT_BUF_VA as usize, CLIENT_BUF_BYTES) {
+            return ClientBuf::Mapped(region);
+        }
+        let _ = unmap_client_frame();
+    }
+    // Không map được (cap không phải `Frame`/thiếu quyền/cửa sổ sai) ⇒ **trả cap** để request kế
+    // còn ô nhận (kernel bỏ qua cap khi ô đích bận — xem đầu khối), rồi báo ca âm cho caller.
+    let _ = drop_window_cap();
+    ClientBuf::BadCap
+}
+
+/// `Frame.Unmap(buffer, self_vspace, va)` — gỡ mapping **một** trang vừa map cho request.
+fn unmap_client_frame() -> bool {
+    let r = syscall7(
+        SYS_CALL,
+        SLOT_WINDOW_NVME0,
+        info(FRAME_UNMAP_METHOD, 0, false, 2),
+        u64::from(SELF_VSPACE),
+        CLIENT_BUF_VA,
+        0,
+        0,
+    );
+    r[0] == 0
+}
+
+/// `CNode.Delete(slot)` trên cspace **của server** — trả cap buffer về kernel (ô window[0]).
+fn drop_window_cap() -> bool {
+    let r = syscall7(
+        SYS_CALL,
+        SLOT_CSPACE,
+        info(CNODE_DELETE_METHOD, 0, false, 1),
+        SLOT_WINDOW_NVME0,
+        0,
+        0,
+        0,
+    );
+    r[0] == 0
+}
+
+/// Chép `[0, stage)` từ cửa sổ mapped **vào** stage (little-endian từng `u64`, 0 unsafe).
+fn stage_in(region: &MmioRegion, stage: &mut [u8]) -> bool {
+    let mut index = 0usize;
+    while index + 8 <= stage.len() {
+        let Ok(word) = region.read_u64(index) else {
+            return false;
+        };
+        stage[index..index + 8].copy_from_slice(&word.to_le_bytes());
+        index += 8;
+    }
+    true
+}
+
+/// Chép `stage` **ra** cửa sổ mapped (cùng bố cục little-endian của [`stage_in`]).
+fn stage_out(region: &MmioRegion, stage: &[u8]) -> bool {
+    let mut index = 0usize;
+    while index + 8 <= stage.len() {
+        let mut word = [0u8; 8];
+        word.copy_from_slice(&stage[index..index + 8]);
+        if region.write_u64(index, u64::from_le_bytes(word)).is_err() {
+            return false;
+        }
+        index += 8;
+    }
+    true
 }
 
 /// Số MR word **có nghĩa** của một reply 4 word (0..4) — shell lọc theo `length`.

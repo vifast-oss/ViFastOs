@@ -1,0 +1,3 @@
+fs_qemu.elf  truoc (base main):  seg 13 + 3 + 7 = 23 trang   .text=53230 .rodata=11240 .data=13984 .bss=12288
+fs_qemu.elf  sau  (KT-429):      seg 15 + 3 + 7 = 25 trang   .text=58354 .rodata=12016 .data=14256 .bss=12288
+u1b-demo.elf truoc = sau: 8 trang anh (24928 B; .text=15712 .rodata=3608 .bss=8240)
