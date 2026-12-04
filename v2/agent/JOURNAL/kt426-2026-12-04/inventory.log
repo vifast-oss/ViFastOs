@@ -1,0 +1,13 @@
+# KT-426: danh sách máy sinh (đếm reference ngoài crate, bỏ dòng định nghĩa/comment/string)
+pub fn trong 5 crate                 = 1872
+0 caller ngoài crate (N)             = 509  (a=106, b=219, c=184)
+nhom a (xoa)                         = 105  (104 def + 3 cascade ngoai N)
+nhom b (ha pub -> pub(crate))        = 101  (93 ten; 8 cap cfg host/bare-metal)
+nhom c (giu pub, co ly do)           = 303
+  - API teardown VSpace::free_range  = 2
+  - re-export cong khai (pub use)    = 19
+  - asm primitive (cfg doi)          = 40 ten (80 def)
+  - test dung (tests/ hoac cfg(test)) = 184
+cargo check 3 kbin                   = EXIT=0 (12 cau hinh, 0 canh bao moi)
+cargo test 4 crate plat host         = 612 passed / 0 failed
+v2 check                             = EXIT=0

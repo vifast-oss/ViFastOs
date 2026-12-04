@@ -1,26 +1,27 @@
-# `KT-426` — dọn hàm `pub` 0-caller trong `plat-*`
+# `KT-426` — dọn hàm `pub` không caller trong `plat-*`
 
-**Trạng thái**: DONE. Merge `0c7f8d7d`.
+**Trạng thái**: DONE.
 
 ## Kết quả
 
-| Nhóm | Số lượng |
-|---|---|
-| Đo được (0 caller ngoài crate) | 509 |
-| Xoá | 105 (104 def + cascade) |
-| Hạ `pub` → `pub(crate)` | 101 |
-| Giữ `pub` có lý do | 303 |
-
-Lý do nhóm giữ: re-export `pub use` (hạ sẽ vỡ), 40 asm primitive cfg đôi, 18 hàm sinh `dead_code`
-dưới cfg khác, 184 hàm test dùng. **Không** thêm `#[allow(dead_code)]` nào; **0** cảnh báo mới.
+Chia ba nhóm, mỗi nhóm có lý do: **xoá** (di sản driver virtio đã xoá, TAP/đếm chẩn đoán, di sản
+ktest-console), **hạ `pub` thành `pub(crate)`** (caller chỉ trong crate), **giữ `pub`** (re-export
+`pub use`, asm primitive cfg đôi, hàm sinh `dead_code` dưới cfg khác, hàm test dùng).
+Không thêm `#[allow(dead_code)]` nào.
 
 ## Bằng chứng
 
-```text scope=kt426-2026-12-04-clean.log
-55 files changed, 114 insertions(+), 904 deletions(-)
+```text scope=kt426-2026-12-04/inventory.log
+0 caller ngoài crate (N)             = 509  (a=106, b=219, c=184)
+nhom a (xoa)                         = 105  (104 def + 3 cascade ngoai N)
+nhom b (ha pub -> pub(crate))        = 101  (93 ten; 8 cap cfg host/bare-metal)
+nhom c (giu pub, co ly do)           = 303
+cargo check 3 kbin                   = EXIT=0 (12 cau hinh, 0 canh bao moi)
+cargo test 4 crate plat host         = 612 passed / 0 failed
+v2 check                             = EXIT=0
 ```
 
-`cargo check` 3 kbin EXIT=0 (ma trận 12 cấu hình), host test **612 passed**, `v2 check` PASS.
+## Ghi chú trung thực
 
-**Ghi chú trung thực**: audit `KT-423f` báo "51 hàm" nhưng script gốc không còn trong repo; con số đo lại
-theo định nghĩa "0 caller ngoài crate" là **509** — đã xử lý từng nhóm có lý do, không xoá mù.
+Audit cũ báo một con số nhỏ nhưng script gốc không còn trong repo; số đo lại theo định nghĩa
+"không caller ngoài crate" khác hẳn — đã xử lý từng nhóm có lý do, không xoá mù.
