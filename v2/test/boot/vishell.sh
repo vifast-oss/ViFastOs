@@ -17,6 +17,11 @@
 #     `/vishell.vs` ⇒ chương trình fail-closed có tên (`# vishell: loi NotFound line=1`,
 #     `shell_exit=66`), **không** có `# vishell: exit code=0`, không `PANIC`.
 #
+# **`KT-428`** (`D2-283`) — boot 2 gõ thêm `uptime` **trước** `run /u1b-demo.elf` để đối chiếu
+# `clock::now` (syscall 11) với `# shell: uptime ms=` trong **cùng** boot, và kiểm bằng chứng mới
+# của PAL: `fs.vidl` loopback khớp byte, `thread::spawn` trên TCB/SC **do rig `proc_exec` cấp**
+# (`# product exec bundle: … ok=1`), kế toán Frame cấp/trả (`alloc ledger`), clock hai mốc.
+#
 # # Bằng chứng TAP
 #
 # `1..N` + `ok n - <nhãn>`; exit 0 = xanh, 1 = đỏ, 2 = lỗi môi trường/thiếu công cụ.
@@ -254,12 +259,40 @@ main() {
     check_absent "boot 1: không fault U-mode" "$log1" '^# product fault'
 
     # ---- boot 2: ca dương `u1b-demo.elf` (PAL stdout/clock/alloc/fs/thread) ----
+    # **`KT-428`** — gõ `uptime` **trước** `run` để đối chiếu `clock::now` (syscall 11) với
+    # `# shell: uptime ms=` của shell trong **cùng** một boot (hai dòng, cùng nguồn `ClockRead`).
     local log2
-    log2="$(boot_case u1b 0 'run /u1b-demo.elf')"
+    log2="$(boot_case u1b 0 'uptime
+run /u1b-demo.elf')"
     check "u1b: PAL lên (boot_abi=3, arch=riscv64)" "$log2" '^# u1b: pal up boot_abi=3 arch=riscv64$'
     check "u1b: đọc đúng 8 ô BootCapLayout v3" "$log2" \
         '^# u1b: caps tcb=10 cspace=20 ns=28 vspace=35 ram_untyped=36 irq_ctrl=37 ecam=38 mmio=39$'
     check "u1b: stdout/alloc/clock/thread đều chạy" "$log2" '^# u1b: thread coop tasks=2 '
+    # **`KT-428`** — bằng chứng mới: client `fs.vidl` (loopback fssrv cùng stub dây) + thread
+    # spawn thật (TCB do rig `proc_exec` cấp) + clock hai mốc + allocator.
+    check "u1b: fs.vidl loopback mở/ghi/đọc khớp byte" "$log2" \
+        '^# u1b: fs loopback open=ok fd=[0-9]+ write=12 read=12 bytes=12 match=1$'
+    check "u1b: fs IPC thật báo đúng 'chưa có server fs.vidl' (không gửi mù)" "$log2" \
+        '^# u1b: fs ipc ep=7 skip=server-absent '
+    check "u1b: thread spawn TCB thật (Configure+Resume)" "$log2" \
+        '^# u1b: thread spawn ok tasks=1 slot=[0-9]+ running=1$'
+    check "u1b: allocator thật (Vec/String/Heap)" "$log2" \
+        '^# u1b: alloc vec n=16 sum=376 string=11 heap used=[0-9]+/[0-9]+$'
+    check "u1b: alloc không rò — kế toán Frame trước/sau (cấp 3, trả 3)" "$log2" \
+        '^# u1b: alloc ledger pages=3 live=3 after=0 free=[0-9]+->[0-9]+ accounting=1$'
+    check "kernel: bundle cap cho ảnh exec (VSpace/IPC/buffer/TCB/SC)" "$log2" \
+        '^# product exec bundle: path=/u1b-demo\.elf vspace=35 ipc=40 buf=41 tcb=42 sc=44 .*ok=1 err=0 step=11$'
+    # Đối chiếu `clock::now` ↔ `# shell: uptime ms=` (cùng boot, cùng nguồn syscall 11):
+    # `uptime_ms` của demo phải ≥ shell và lệch không quá 3 s (thời gian exec + chạy demo).
+    local shell_ms u1b_ms
+    shell_ms="$(LC_ALL=C grep -a -oE '^# shell: uptime ms=[0-9]+' "$log2" | head -1 | grep -oE '[0-9]+$')"
+    u1b_ms="$(LC_ALL=C grep -a -oE '^# u1b: clock ns=[0-9]+ ns2=[0-9]+ delta=[0-9]+ uptime_ms=[0-9]+ mono=1' "$log2" | head -1 | sed -E 's/.*uptime_ms=([0-9]+).*/\1/')"
+    if [ -n "$shell_ms" ] && [ -n "$u1b_ms" ] && [ "$u1b_ms" -ge "$shell_ms" ] && \
+        [ "$((u1b_ms - shell_ms))" -le 30000 ]; then
+        good "u1b: clock::now khớp # shell: uptime ms= (shell=$shell_ms demo=$u1b_ms)"
+    else
+        bad "u1b: clock::now lệch # shell: uptime ms= (shell=${shell_ms:-?} demo=${u1b_ms:-?})"
+    fi
     check "u1b: hết chương trình (# u1b: done)" "$log2" '^# u1b: done$'
     check "kernel: nạp /u1b-demo.elf TỪ ĐĨA FS (bytes=$u1b_bytes)" "$log2" \
         "^# product exec: path=/u1b-demo\\.elf src=fs bytes=${u1b_bytes} "

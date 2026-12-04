@@ -84,3 +84,35 @@ fn coope_hai_task_kieu_std_join_tra_gia_tri() {
     assert_eq!(report.joined, 2);
     assert_eq!(shared.total.value(), 2);
 }
+
+#[test]
+fn duong_dan_pal_cong_khai_file_dir_va_ledger_frame() {
+    use vifast_u1b_std::sys::pal::vifast::alloc::{probe_frame_ledger, PAGE_SIZE};
+    use vifast_u1b_std::sys::pal::vifast::fs::{mock::MockFs, Fs};
+
+    let mut fs = Fs::new(MockFs::new(), 7, 21);
+    {
+        let mut file = fs.file(b"/u1b-demo.txt").expect("mo tep");
+        assert_eq!(file.write(b"pal"), Ok(3));
+        assert_eq!(file.seek(0), Ok(0));
+        let mut buffer = [0u8; 8];
+        assert_eq!(file.read(&mut buffer), Ok(3));
+        assert_eq!(&buffer[..3], b"pal");
+        file.close().expect("close");
+    }
+    {
+        let mut dir = fs.dir(b"/u1b-demo.txt").expect("mo thu muc");
+        let mut names = [0u8; 32];
+        assert_eq!(
+            dir.next(&mut names).expect("entry"),
+            Some(&b"/u1b-demo.txt"[..])
+        );
+        assert_eq!(dir.next(&mut names).expect("END"), None);
+        dir.close().expect("close");
+    }
+    let report =
+        probe_frame_ledger(0x9000_0000, 2 * PAGE_SIZE as u32, 0x8000_0000, 2).expect("ledger");
+    assert_eq!((report.pages_live, report.pages_after), (2, 0));
+    assert_eq!(report.free_before, report.free_after, "không rò byte nào");
+    assert!(report.accounting_ok);
+}

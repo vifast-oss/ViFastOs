@@ -34,10 +34,15 @@
 //! # `KernelThreads` fail-closed trên ảnh hôm nay
 //!
 //! `Tcb.Configure` cần cap `Tcb` của luồng mới + cap `VSpace` + Frame IPC buffer của luồng mới.
-//! Ảnh sản phẩm (`proc_demo`) chỉ cấp ba cap self (`self_tcb`/`cspace`/`ns_ep`) ⇒
-//! [`KernelThreads::spawn`] trả [`ThreadError::NotSupported`] và ứng dụng PoC in dòng **có tên**
-//! `# u1b: thread spawn kernel=not_supported` rồi chạy [`Coop`] (2 task, cùng `Mutex`). Nối cap
-//! TCB/stack thật là `KT-424` (Lead) — **không** sửa `v2/kernel/**`/`v2/test/**` ở đây.
+//! **`KT-428`** — [`KernelThreads::check_spawn_caps`] kiểm **trước khi gửi** và trả
+//! [`ThreadError::Missing`] nói **đúng** cap còn thiếu (`Tcb` → `cspace` → `vspace` → IPC-Frame)
+//! thay cho `NotSupported` chung. **`D2-283`** đã cấp đủ cap: rig `proc_exec::bundle_pal_caps`
+//! cho ảnh `exec` **VSpace** ô 35, **IPC buffer** ô 40 (bind `Tcb.Configure`), **Frame buffer**
+//! ô 41, **TCB** ô 42, **SC** ô 44 — nên trên ảnh sản phẩm `spawn` chạy **thật**
+//! (`Tcb.Configure` + `Tcb.Resume`, đo QEMU: `# u1b: thread spawn ok tasks=1 running=1`).
+//! Giới hạn **có tên**: vòng `proc_rt` chỉ chạy procsrv/shell, nên TCB mới được `Resume` nhưng
+//! **chưa có lượt chạy** — [`KernelThreads::join`] vì thế fail-closed (`Deadlock`) nếu gọi.
+//! Không nới `MAX_TCBS`/`MAX_THREADS` ở đây.
 
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
@@ -67,6 +72,9 @@ pub const MAX_TASKS: usize = 4;
 pub enum ThreadError {
     /// Kernel/nền tảng không hỗ trợ (ảnh chưa cấp cap Tcb cho luồng mới ⇒ `18`).
     NotSupported,
+    /// **`KT-428`** — fail-closed **trước khi gửi**: chuỗi nói **đúng** cap nào còn thiếu
+    /// (vd `"cap VSpace cua luong moi (config.vspace)"`), không nới bảng/không đoán.
+    Missing(&'static str),
     /// Không còn slot/bảng tĩnh đầy.
     NoSpace,
     /// Trạng thái gọi sai (luồng chưa spawn, đã join, slot lạ).
@@ -293,8 +301,9 @@ pub struct ThreadConfig {
     pub vspace: u64,
     /// CPTR `Frame` dùng làm trang IPC buffer của luồng mới.
     pub ipc_frame: u64,
-    /// Offset trong `ipc_frame` (byte, thường `0`).
-    pub ipc_offset: u64,
+    /// **VA** của trang IPC buffer trong VSpace của luồng mới (`spec/abi.toml` `Tcb.Configure`:
+    /// `MR1` là **VA**, không phải offset — `USER_IPC_BUFFER_VA` của ảnh).
+    pub ipc_va: u64,
     /// Độ ưu tiên (0 = giữ mặc định).
     pub priority: u8,
 }
@@ -348,6 +357,9 @@ pub struct KernelThreads<S: Syscalls = System> {
     config: ThreadConfig,
     tcb: [u64; MAX_THREADS],
     used: [bool; MAX_THREADS],
+    /// **`KT-428`** — slot đã `join` (distinguish "chưa từng spawn" khỏi "đã join rồi" trong
+    /// [`ThreadState`]; `used = false` một mình không nói được điều đó).
+    joined: [bool; MAX_THREADS],
     next: usize,
     budget: u32,
 }
@@ -360,6 +372,7 @@ impl<S: Syscalls> KernelThreads<S> {
             config,
             tcb: [0; MAX_THREADS],
             used: [false; MAX_THREADS],
+            joined: [false; MAX_THREADS],
             next: 0,
             budget: 1_024,
         }
@@ -374,6 +387,39 @@ impl<S: Syscalls> KernelThreads<S> {
             return Err(ThreadError::NoSpace);
         }
         self.tcb[slot] = tcb_cptr;
+        self.joined[slot] = false;
+        Ok(())
+    }
+
+    /// Cấu hình `Tcb.Configure` đang dùng (chẩn đoán/`check_spawn_caps`).
+    pub const fn config(&self) -> ThreadConfig {
+        self.config
+    }
+
+    /// **`KT-428`** — kiểm **trước khi gửi** bảng cap + config; lỗi có **tên đúng thứ còn thiếu**
+    /// theo thứ tự `Tcb` → `cspace` → `vspace` → IPC-Frame.
+    ///
+    /// Ảnh sản phẩm hôm nay (u1b-demo `exec` từ shell) hỏng ở cả ba chỗ đầu: cspace thừa hưởng
+    /// chỉ có TCB `10..13` (đã dùng bởi procsrv/shell/victim/kern), **không có** ô cap `VSpace`
+    /// (ô 35 của `BootCapLayout` không được `put_cap` cho shell) và **không có** Frame IPC buffer.
+    /// Trả lỗi ở đây thay vì gửi `Tcb.Configure` nửa vời; **không** nới `MAX_TCBS`/`MAX_THREADS`.
+    pub fn check_spawn_caps(&self) -> Result<(), ThreadError> {
+        if !self.tcb.iter().any(|cap| *cap != 0 && *cap != 0xFFFF) {
+            return Err(ThreadError::Missing("cap Tcb cho luong moi (register_tcb)"));
+        }
+        if self.config.cspace == 0 || self.config.cspace == 0xFFFF {
+            return Err(ThreadError::Missing("cap CNode cspace (config.cspace)"));
+        }
+        if self.config.vspace == 0 || self.config.vspace == 0xFFFF {
+            return Err(ThreadError::Missing(
+                "cap VSpace cua luong moi (config.vspace)",
+            ));
+        }
+        if self.config.ipc_frame == 0 || self.config.ipc_frame == 0xFFFF {
+            return Err(ThreadError::Missing(
+                "cap Frame IPC buffer (config.ipc_frame)",
+            ));
+        }
         Ok(())
     }
 
@@ -385,6 +431,29 @@ impl<S: Syscalls> KernelThreads<S> {
     /// Syscall của mock/ảnh thật (đọc số đo trong test).
     pub const fn syscalls(&self) -> &S {
         &self.sys
+    }
+
+    /// **`KT-428`** — syscall nền tảng (mock cần đổi cờ giữa hai lượt trong test).
+    pub fn syscalls_mut(&mut self) -> &mut S {
+        &mut self.sys
+    }
+
+    /// **`KT-428`** — trạng thái của một slot theo [`ThreadState`] (không đụng kernel).
+    pub fn state(&self, id: ThreadId) -> Result<ThreadState, ThreadError> {
+        let slot = id.index();
+        if slot >= MAX_THREADS {
+            return Err(ThreadError::BadState);
+        }
+        if self.used[slot] {
+            return Ok(ThreadState::Running);
+        }
+        if self.tcb[slot] == 0 || self.tcb[slot] == 0xFFFF {
+            return Ok(ThreadState::Empty);
+        }
+        if self.joined[slot] {
+            return Ok(ThreadState::Joined);
+        }
+        Ok(ThreadState::Ready)
     }
 
     /// Lua chọn slot trống kế tiếp (con trỏ vòng).
@@ -403,26 +472,17 @@ impl<S: Syscalls> KernelThreads<S> {
 
     /// `Tcb.Configure` (mask `cspace|vspace|entry|priority`) rồi `Tcb.Resume`.
     ///
-    /// Trả [`ThreadError::NotSupported`] **trước khi gửi** khi chưa có cap nào (ảnh hôm nay) —
-    /// fail-closed có tên, không gửi invocation nửa vời.
+    /// [check_spawn_caps](Self::check_spawn_caps) chạy **trước** mọi lời gọi kernel ⇒ ảnh thiếu
+    /// cap nhận [`ThreadError::Missing`] **có tên**, không gửi invocation nửa vời.
     pub fn spawn(&mut self, entry: fn()) -> Result<ThreadId, ThreadError> {
+        self.check_spawn_caps()?;
         let slot = match self.free_slot() {
             Some(slot) => slot,
-            None => {
-                // Không có cap `Tcb` nào được cấp (ảnh hôm nay) ⇒ nền tảng chưa hỗ trợ; có cap
-                // nhưng đã dùng hết ⇒ hết slot. Hai lỗi khác nhau, không gộp.
-                if self.tcb.iter().all(|cap| *cap == 0) {
-                    return Err(ThreadError::NotSupported);
-                }
-                return Err(ThreadError::NoSpace);
-            }
+            // Đủ cap `Tcb` nhưng mọi slot đang bận ⇒ hết slot (khác "thiếu cap" ở trên).
+            None => return Err(ThreadError::NoSpace),
         };
         if self.tcb[slot] == 0 || self.tcb[slot] == 0xFFFF {
             return Err(ThreadError::NoSpace);
-        }
-        if self.config.ipc_frame == 0 || self.config.ipc_frame == 0xFFFF {
-            // Thiếu Frame cap cho IPC buffer của luồng mới ⇒ `Tcb.Configure` không thể bind.
-            return Err(ThreadError::NotSupported);
         }
         let entry_addr = entry as usize as u64;
         let mut mask = CONFIGURE_MASK_CSPACE | CONFIGURE_MASK_VSPACE | CONFIGURE_MASK_ENTRY;
@@ -439,7 +499,7 @@ impl<S: Syscalls> KernelThreads<S> {
         let reply = self.sys.call(
             self.tcb[slot],
             configure,
-            [self.config.ipc_frame, self.config.ipc_offset, mask, 0],
+            [self.config.ipc_frame, self.config.ipc_va, mask, 0],
         );
         if reply[0] != 0 {
             return Err(ThreadError::Abi(reply[0]));
@@ -450,6 +510,7 @@ impl<S: Syscalls> KernelThreads<S> {
             return Err(ThreadError::Abi(reply[0]));
         }
         self.used[slot] = true;
+        self.joined[slot] = false;
         Ok(ThreadId(slot as u32))
     }
 
@@ -480,8 +541,23 @@ impl<S: Syscalls> KernelThreads<S> {
             }
         }
         self.used[slot] = false;
+        self.joined[slot] = true;
         Ok(EXIT_CODES[slot].load(Ordering::Acquire) as u32)
     }
+}
+
+/// **`KT-428`** — trạng thái một slot của [`KernelThreads`] (máy trạng thái thuần, kiểm được
+/// trên host: `Empty → Ready → Running → Joined → Running …`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThreadState {
+    /// Chưa có cap `Tcb` ở slot (ảnh chưa cấp cap cho luồng mới).
+    Empty,
+    /// Có cap `Tcb`, chưa `spawn`.
+    Ready,
+    /// Đã `Tcb.Configure` + `Tcb.Resume`, chưa `join`.
+    Running,
+    /// Đã `join` (exit code đã đọc); slot cấp lại được cho lần `spawn` sau.
+    Joined,
 }
 
 /// Bước của một task hợp tác.
@@ -692,6 +768,10 @@ mod tests {
         /// `true` ⇒ `wait_addr` luôn trả `InvalidArgument` (mô phỏng kernel chưa so bộ nhớ user).
         wait_rejects: bool,
         yield_count: u32,
+        /// **`KT-428`** — mã lỗi ABI giả cho `Tcb.Configure`/`Tcb.Resume` (`0` = thành công), dùng
+        /// để kiểm client **giữ nguyên** mã kernel trả và **không** đánh dấu slot đang chạy.
+        configure_err: u64,
+        resume_err: u64,
     }
 
     impl Syscalls for MockSys {
@@ -699,7 +779,12 @@ mod tests {
             let label = vifast_user_abi::info_label(info);
             let length = vifast_user_abi::info_length(info);
             self.calls.push((target, label, length));
-            [0, 0, 0, 0, 0, 0, 0]
+            let injected = match label {
+                TCB_CONFIGURE => self.configure_err,
+                TCB_RESUME => self.resume_err,
+                _ => 0,
+            };
+            [injected, 0, 0, 0, 0, 0, 0]
         }
 
         fn wait_addr(&mut self, _addr: u64, _expected: u64) -> [u64; 7] {
@@ -796,16 +881,25 @@ mod tests {
             cspace: 20,
             vspace: 35,
             ipc_frame: 12,
-            ipc_offset: 0,
+            ipc_va: 0,
             priority: 3,
         };
         let mut threads = KernelThreads::new(MockSys::default(), config);
-        // Chưa có cap Tcb ⇒ fail-closed, **không** gửi invocation.
-        assert_eq!(threads.spawn(worker_entry), Err(ThreadError::NotSupported));
+        // Chưa có cap Tcb ⇒ fail-closed **có tên**, không gửi invocation nào.
+        assert_eq!(
+            threads.spawn(worker_entry),
+            Err(ThreadError::Missing("cap Tcb cho luong moi (register_tcb)"))
+        );
         assert!(threads.syscalls().calls.is_empty());
         threads.register_tcb(0, 10).expect("cap Tcb slot 0");
+        assert_eq!(
+            threads.state(ThreadId(0)),
+            Ok(ThreadState::Ready),
+            "cap đã đăng ký, chưa spawn"
+        );
         let id = threads.spawn(worker_entry).expect("spawn");
         assert_eq!(id.index(), 0);
+        assert_eq!(threads.state(id), Ok(ThreadState::Running));
         let calls = &threads.syscalls().calls;
         assert_eq!(calls.len(), 2);
         assert_eq!(calls[0].1, TCB_CONFIGURE);
@@ -815,12 +909,154 @@ mod tests {
     }
 
     #[test]
+    fn kernel_threads_thieu_cap_bao_dung_ten_theo_thu_tu() {
+        // (1) thiếu VSpace: có Tcb + cspace nhưng vspace = 0/0xFFFF.
+        let mut threads = KernelThreads::new(
+            MockSys::default(),
+            ThreadConfig {
+                cspace: 20,
+                vspace: 0,
+                ipc_frame: 12,
+                ipc_va: 0,
+                priority: 0,
+            },
+        );
+        threads.register_tcb(0, 10).expect("cap Tcb");
+        assert_eq!(
+            threads.spawn(worker_entry),
+            Err(ThreadError::Missing(
+                "cap VSpace cua luong moi (config.vspace)"
+            ))
+        );
+        assert_eq!(threads.state(ThreadId(0)), Ok(ThreadState::Ready));
+        assert!(threads.syscalls().calls.is_empty(), "không gửi invocation");
+
+        // (2) thiếu IPC-Frame: vspace có nhưng `ipc_frame = 0`.
+        let mut threads = KernelThreads::new(
+            MockSys::default(),
+            ThreadConfig {
+                cspace: 20,
+                vspace: 35,
+                ipc_frame: 0,
+                ipc_va: 0,
+                priority: 0,
+            },
+        );
+        threads.register_tcb(0, 10).expect("cap Tcb");
+        assert_eq!(
+            threads.spawn(worker_entry),
+            Err(ThreadError::Missing(
+                "cap Frame IPC buffer (config.ipc_frame)"
+            ))
+        );
+        assert!(threads.syscalls().calls.is_empty());
+
+        // (3) thiếu cspace.
+        let threads = KernelThreads::new(
+            MockSys::default(),
+            ThreadConfig {
+                cspace: 0xFFFF,
+                vspace: 35,
+                ipc_frame: 12,
+                ipc_va: 0,
+                priority: 0,
+            },
+        );
+        assert_eq!(
+            threads.check_spawn_caps(),
+            Err(ThreadError::Missing("cap Tcb cho luong moi (register_tcb)")),
+            "thiếu Tcb xét trước (thứ tự ổn định)"
+        );
+    }
+
+    #[test]
+    fn kernel_threads_configure_loi_giu_nguyen_ma_va_khong_chay_slot() {
+        let config = ThreadConfig {
+            cspace: 20,
+            vspace: 35,
+            ipc_frame: 12,
+            ipc_va: 0,
+            priority: 0,
+        };
+        let sys = MockSys {
+            configure_err: 1, // InvalidCapability của kernel
+            ..MockSys::default()
+        };
+        let mut threads = KernelThreads::new(sys, config);
+        threads.register_tcb(0, 10).expect("cap");
+        assert_eq!(threads.spawn(worker_entry), Err(ThreadError::Abi(1)));
+        assert_eq!(
+            threads.state(ThreadId(0)),
+            Ok(ThreadState::Ready),
+            "Configure lỗi ⇒ slot **không** Running"
+        );
+        assert_eq!(threads.syscalls().calls.len(), 1, "không gửi Resume");
+        // Lần sau (kernel hết lỗi) dùng lại được đúng slot.
+        threads.syscalls_mut().configure_err = 0;
+        let id = threads.spawn(worker_entry).expect("spawn lai");
+        assert_eq!(id.index(), 0);
+        assert_eq!(threads.state(id), Ok(ThreadState::Running));
+    }
+
+    #[test]
+    fn kernel_threads_resume_loi_giu_nguyen_ma_va_khong_chay_slot() {
+        let config = ThreadConfig {
+            cspace: 20,
+            vspace: 35,
+            ipc_frame: 12,
+            ipc_va: 0,
+            priority: 0,
+        };
+        let sys = MockSys {
+            resume_err: 5,
+            ..MockSys::default()
+        };
+        let mut threads = KernelThreads::new(sys, config);
+        threads.register_tcb(0, 10).expect("cap");
+        assert_eq!(threads.spawn(worker_entry), Err(ThreadError::Abi(5)));
+        assert_eq!(threads.state(ThreadId(0)), Ok(ThreadState::Ready));
+    }
+
+    #[test]
+    fn kernel_threads_trang_thai_empty_ready_running_joined() {
+        let config = ThreadConfig {
+            cspace: 20,
+            vspace: 35,
+            ipc_frame: 12,
+            ipc_va: 0,
+            priority: 0,
+        };
+        let mut threads = KernelThreads::new(MockSys::default(), config);
+        assert_eq!(
+            threads.state(ThreadId(0)),
+            Ok(ThreadState::Empty),
+            "chưa cấp cap Tcb"
+        );
+        assert_eq!(
+            threads.state(ThreadId(MAX_THREADS as u32)),
+            Err(ThreadError::BadState)
+        );
+        threads.register_tcb(0, 10).expect("cap");
+        assert_eq!(threads.state(ThreadId(0)), Ok(ThreadState::Ready));
+        let id = threads.spawn(worker_entry).expect("spawn");
+        assert_eq!(threads.state(id), Ok(ThreadState::Running));
+        // Luồng con thoát ⇒ join trả mã, slot về `Joined`.
+        exit_current(&mut MockSys::default(), id, 7).expect("exit");
+        assert_eq!(threads.join(id), Ok(7));
+        assert_eq!(threads.state(id), Ok(ThreadState::Joined));
+        // Cấp lại được: `spawn` lần hai trên cùng slot ⇒ Running.
+        let again = threads.spawn(worker_entry).expect("spawn lai");
+        assert_eq!(again.index(), 0);
+        assert_eq!(threads.state(again), Ok(ThreadState::Running));
+    }
+
+    #[test]
     fn kernel_threads_join_cho_wake_va_tra_exit_code() {
         let config = ThreadConfig {
             cspace: 20,
             vspace: 35,
             ipc_frame: 12,
-            ipc_offset: 0,
+            ipc_va: 0,
             priority: 0,
         };
         let mut threads = KernelThreads::new(MockSys::default(), config);
@@ -841,7 +1077,7 @@ mod tests {
             cspace: 20,
             vspace: 35,
             ipc_frame: 12,
-            ipc_offset: 0,
+            ipc_va: 0,
             priority: 0,
         };
         let sys = MockSys {
@@ -862,7 +1098,7 @@ mod tests {
             cspace: 20,
             vspace: 35,
             ipc_frame: 12,
-            ipc_offset: 0,
+            ipc_va: 0,
             priority: 0,
         };
         let mut threads = KernelThreads::new(MockSys::default(), config);

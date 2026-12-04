@@ -1273,6 +1273,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                         &mut task.tf,
                         rig.tcb_obj[T_KERN],
                         rig.ep_slot[3],
+                        rig.root,
                     ),
                 };
                 match outcome {
@@ -1304,6 +1305,26 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                             report.after.caps,
                             report.check_ok as u8
                         );
+                        // **`KT-428`** (`D2-283`) — bằng chứng bundle cap của ảnh `exec` (ô
+                        // root + TCB/SC dự phòng). Chỉ in khi ảnh thuộc diện bundle ⇒ ảnh khác
+                        // giữ **nguyên** log (0 dòng mới).
+                        if done.bundle != 0 {
+                            let mut w = PlatformWriter(platform);
+                            let _ = writeln!(
+                                w,
+                                "# product exec bundle: path={} vspace={} ipc={} buf={} tcb={} sc={} buf_va=0x{:x} ok={} err={} step={}",
+                                shown,
+                                proc_exec::EXEC_VSPACE_SLOT,
+                                proc_exec::EXEC_IPC_SLOT,
+                                proc_exec::EXEC_BUF_SLOT,
+                                proc_exec::EXEC_TCB_SLOT,
+                                proc_exec::EXEC_SC_SLOT,
+                                proc_exec::DATA_FRAME_VA,
+                                (done.bundle == 1) as u8,
+                                done.bundle_err,
+                                done.bundle_step
+                            );
+                        }
                     }
                     proc_exec::Outcome::Failed(code) => {
                         // Bằng chứng **có ích** (không phải debug tạm): ngân sách object/mapping

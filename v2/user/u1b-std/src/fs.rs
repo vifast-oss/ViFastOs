@@ -52,10 +52,13 @@ pub enum FsError {
     BadPath,
     /// `size`/`len` vượt `u32` hoặc buffer thiếu cho method cần cap.
     Invalid,
-    /// Server chưa sẵn sàng (`status = NOFS`).
+    /// Server chưa sẵn sàng (`status = NOFS`) — **chỉ** khi server trả đúng `status = 3`; client
+    /// không tự bịa trạng thái này khi chưa gọi IPC.
     NoService,
     /// Reply sai label/`length`/phương thức, hoặc `value` vượt `u32` — **không** nhận dữ liệu.
     BadReply,
+    /// Đã [`File::close`]/[`Dir::close`] rồi — dùng lại handle là lỗi, không đoán fd.
+    Closed,
 }
 
 /// Reply thô của một `Call`: `MessageInfo` + 4 MR (đúng `[u64; 7]` của shim, đã bỏ `error/value`).
@@ -370,6 +373,45 @@ impl<I: Ipc> Fs<I> {
         Self::expect_ok(reply)
     }
 
+    /// **`KT-428`** — mở tệp và trả [`File`] (vị trí tuần tự bắt đầu ở `0`).
+    pub fn file(&mut self, path: &[u8]) -> Result<File<'_, I>, FsError> {
+        let fd = self.open(path)?;
+        Ok(File {
+            fs: self,
+            fd,
+            offset: 0,
+            closed: false,
+        })
+    }
+
+    /// **`KT-428`** — mở thư mục và trả [`Dir`] (lặp `readdir` từ `index = 0`).
+    pub fn dir(&mut self, path: &[u8]) -> Result<Dir<'_, I>, FsError> {
+        let fd = self.open(path)?;
+        Ok(Dir {
+            fs: self,
+            fd,
+            index: 0,
+            closed: false,
+        })
+    }
+
+    /// **`KT-428`** — ghi trọn `data` vào `path` (`open` → `write` → `close`), trả số byte.
+    ///
+    /// `close` chạy **cả** khi `write` lỗi (best-effort) để không bỏ fd ở server — lỗi `write`
+    /// vẫn là lỗi trả về (không nuốt mã nguồn).
+    pub fn write_file(&mut self, path: &[u8], data: &[u8]) -> Result<usize, FsError> {
+        let fd = self.open(path)?;
+        let written = self.write(fd, 0, data);
+        let closed = self.close(fd);
+        match written {
+            Ok(written) => {
+                closed?;
+                Ok(written)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     /// Đường dẫn `bytes24` + `len`; fail-closed trước khi gửi.
     fn path(&self, path: &[u8]) -> Result<([u8; PATH_MAX], u32), FsError> {
         if path.is_empty() || path.len() > PATH_MAX {
@@ -390,8 +432,148 @@ impl<I: Ipc> Fs<I> {
     }
 }
 
-/// Trần buffer I/O của client PoC (một trang); vượt trần ⇒ `Invalid` (không cấp phát).
-pub const MAX_IO: usize = 4096;
+/// Trần buffer I/O của client PoC; vượt trần ⇒ `Invalid` (không cấp phát).
+///
+/// **`KT-428`** — hạ `4096 → 512`: `write` cần một bản `&mut` trên **stack**, mà ảnh `exec` chỉ
+/// có **1 trang stack** (4 KiB, `exec_bytes_with_stack(…, 1)`) ⇒ mảng 4 KiB làm tràn guard. Trần
+/// 512 B đủ cho PoC; nới lại là quyết định của `KT-364a` khi stack ảnh lớn hơn.
+pub const MAX_IO: usize = 512;
+
+/// **`KT-428`** — tệp đang mở, API mức `std::fs::File` trên **cùng** client `fs.vidl`.
+///
+/// `File` giữ con trỏ vị trí tuần tự ([`File::read`]/[`File::write`] tự dời `offset`), còn
+/// [`File::read_at`]/[`File::write_at`] không đụng vị trí — đúng hình dạng `Read`/`Write`/`Seek`
+/// của `std` mà `KT-364a` sẽ cần. Handle **mượn** [`Fs`] (`&mut`) nên chỉ một tệp mở tại một thời
+/// điểm trong PoC; `std` thật sẽ dùng fd + bảng của kernel.
+pub struct File<'a, I: Ipc> {
+    fs: &'a mut Fs<I>,
+    fd: u32,
+    offset: u64,
+    closed: bool,
+}
+
+impl<'a, I: Ipc> File<'a, I> {
+    /// fd do server cấp (`fs.vidl` ≥ 1).
+    pub const fn fd(&self) -> u32 {
+        self.fd
+    }
+
+    /// Vị trí tuần tự hiện tại (byte).
+    pub const fn offset(&self) -> u64 {
+        self.offset
+    }
+
+    /// Đọc tuần tự vào `buf`; trả số byte đọc được (`0` = hết tệp, **không** phải lỗi).
+    pub fn read(&mut self, buf: &mut [u8]) -> Result<usize, FsError> {
+        let read = self.read_at(self.offset, buf)?;
+        self.offset = self.offset.saturating_add(read as u64);
+        Ok(read)
+    }
+
+    /// Đọc tại `off`, **không** dời vị trí tuần tự.
+    pub fn read_at(&mut self, off: u64, buf: &mut [u8]) -> Result<usize, FsError> {
+        self.check_open()?;
+        self.fs.read(self.fd, off, buf)
+    }
+
+    /// Ghi tuần tự; dời `offset` theo số byte server đã nhận.
+    pub fn write(&mut self, buf: &[u8]) -> Result<usize, FsError> {
+        let written = self.write_at(self.offset, buf)?;
+        self.offset = self.offset.saturating_add(written as u64);
+        Ok(written)
+    }
+
+    /// Ghi tại `off`, **không** dời vị trí tuần tự.
+    pub fn write_at(&mut self, off: u64, buf: &[u8]) -> Result<usize, FsError> {
+        self.check_open()?;
+        self.fs.write(self.fd, off, buf)
+    }
+
+    /// Đặt lại vị trí tuần tự (không kiểm biên — `fs.vidl` không có `seek`, lần đọc quá cuối
+    /// trả `ok(0)` nên đây là thao tác client thuần, không đốt IPC).
+    pub fn seek(&mut self, off: u64) -> Result<u64, FsError> {
+        self.check_open()?;
+        self.offset = off;
+        Ok(self.offset)
+    }
+
+    /// `stat(fd)` của `fs.vidl`.
+    pub fn stat(&mut self) -> Result<Stat, FsError> {
+        self.check_open()?;
+        self.fs.stat(self.fd)
+    }
+
+    /// `sync(fd)` — đẩy dữ liệu xuống phương tiện.
+    pub fn sync(&mut self) -> Result<(), FsError> {
+        self.check_open()?;
+        self.fs.sync(self.fd)
+    }
+
+    /// `close(fd)`; gọi lần hai ⇒ [`FsError::Closed`] (fail-closed, không gửi IPC).
+    pub fn close(&mut self) -> Result<(), FsError> {
+        self.check_open()?;
+        self.fs.close(self.fd)?;
+        self.closed = true;
+        Ok(())
+    }
+
+    fn check_open(&self) -> Result<(), FsError> {
+        if self.closed {
+            Err(FsError::Closed)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// **`KT-428`** — thư mục đang mở: lặp `readdir(index)` của `fs.vidl` **một nguồn** một chiều.
+///
+/// `next` tăng `index` sau mỗi tên; `END` (0 byte) ⇒ `None`. Bộ đệm tên do **người gọi** giữ
+/// (không cấp phát), đúng quy ước buffer cap của `fs.vidl`.
+pub struct Dir<'a, I: Ipc> {
+    fs: &'a mut Fs<I>,
+    fd: u32,
+    index: u32,
+    closed: bool,
+}
+
+impl<'a, I: Ipc> Dir<'a, I> {
+    /// fd của thư mục.
+    pub const fn fd(&self) -> u32 {
+        self.fd
+    }
+
+    /// Chỉ số entry kế tiếp (`readdir` index).
+    pub const fn index(&self) -> u32 {
+        self.index
+    }
+
+    /// Tên entry kế tiếp trong `names`; `None` = hết (`status = END`).
+    ///
+    /// Trả **lát cắt của `names`** (không copy, không cấp phát). `names` phải ≥ 1 byte; tên dài
+    /// hơn `names` ⇒ server fail-closed `InvalidArgument` (5) theo `fs.vidl`.
+    pub fn next<'n>(&mut self, names: &'n mut [u8]) -> Result<Option<&'n [u8]>, FsError> {
+        if self.closed {
+            return Err(FsError::Closed);
+        }
+        let len = self.fs.readdir(self.fd, self.index, names)?;
+        if len == 0 {
+            return Ok(None);
+        }
+        self.index = self.index.saturating_add(1);
+        Ok(Some(&names[..len]))
+    }
+
+    /// `close(fd)`; lần hai ⇒ [`FsError::Closed`].
+    pub fn close(&mut self) -> Result<(), FsError> {
+        if self.closed {
+            return Err(FsError::Closed);
+        }
+        self.fs.close(self.fd)?;
+        self.closed = true;
+        Ok(())
+    }
+}
 
 /// Kết quả `stat` (`fs.vidl`: `[size u64, ino u64]` + `kind` ở `value`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -772,5 +954,103 @@ mod tests {
         assert_eq!(value & 0xFF, u64::from(ERR));
         assert_eq!(value >> 8, 5, "InvalidArgument");
         assert_eq!(mock.errors(), 1);
+    }
+
+    // ------------------------------------------------------------------ `KT-428`: `File`/`Dir`
+    // Ba ca dưới đây chạy **cùng** stub dây `vifast_idl::fs` mà server thật (`fssrv`) dùng —
+    // chứng minh API mức `std` không mở đường dây thứ hai.
+
+    #[test]
+    fn file_api_ghi_doc_tuan_tu_va_offset_chay_dung() {
+        let mut fs = client();
+        {
+            let mut file = fs.file(b"/u1b-demo.txt").expect("mo tep");
+            assert_eq!(file.fd(), 1);
+            assert_eq!(file.offset(), 0);
+            assert_eq!(file.write(b"abcd"), Ok(4));
+            assert_eq!(file.offset(), 4, "write dời vị trí tuần tự");
+            assert_eq!(file.seek(0), Ok(0));
+            let mut buffer = [0u8; 8];
+            assert_eq!(file.read(&mut buffer), Ok(4));
+            assert_eq!(&buffer[..4], b"abcd");
+            assert_eq!(file.offset(), 4, "read dời vị trí tuần tự");
+            assert_eq!(file.stat().expect("stat").size, 4);
+            file.sync().expect("sync");
+            file.close().expect("close");
+            // Handle đã đóng: **không** gửi thêm IPC nào, fail-closed có tên.
+            assert_eq!(file.close(), Err(FsError::Closed));
+            assert_eq!(file.read(&mut buffer), Err(FsError::Closed));
+            assert_eq!(file.seek(2), Err(FsError::Closed));
+        }
+        // `File` nhả `&mut Fs` sau scope ⇒ dùng lại client được, số request đúng bằng 5.
+        assert_eq!(fs.ipc().calls(), 6);
+        assert_eq!(fs.ipc().errors(), 0);
+    }
+
+    #[test]
+    fn file_api_doc_het_tep_va_read_at_loi_giu_ma_abi() {
+        let mut fs = client();
+        let mut file = fs.file(b"/u1b-demo.txt").expect("mo tep");
+        assert_eq!(file.write(b"xyz"), Ok(3));
+        assert_eq!(file.seek(3), Ok(3));
+        let mut buffer = [0u8; 4];
+        assert_eq!(file.read(&mut buffer), Ok(0), "hết tệp ⇒ 0 byte, không lỗi");
+        assert_eq!(file.offset(), 3, "0 byte không dời vị trí");
+        // `off` vượt cuối: server (mock) trả `InvalidArgument`; `read_at` **không** dời vị trí.
+        assert_eq!(file.read_at(99, &mut buffer), Err(FsError::Abi(5)));
+        assert_eq!(file.offset(), 3);
+    }
+
+    #[test]
+    fn dir_api_lap_ten_den_end_va_dong_lai_fail_closed() {
+        let mut fs = client();
+        let mut dir = fs.dir(b"/u1b-demo.txt").expect("mo thu muc");
+        assert_eq!(dir.fd(), 1);
+        let mut names = [0u8; 32];
+        assert_eq!(
+            dir.next(&mut names).expect("entry dau"),
+            Some(&b"/u1b-demo.txt"[..])
+        );
+        assert_eq!(dir.index(), 1);
+        assert_eq!(dir.next(&mut names).expect("het entry"), None, "END");
+        assert_eq!(dir.next(&mut names).expect("van het"), None);
+        dir.close().expect("close");
+        assert_eq!(dir.next(&mut names), Err(FsError::Closed));
+    }
+
+    #[test]
+    fn write_file_mot_luot_ghi_tron_va_khong_bo_fd() {
+        let mut fs = client();
+        assert_eq!(fs.write_file(b"/u1b-demo.txt", b"mot luot"), Ok(8));
+        // Mở lại được ngay (fd của server đã đóng):
+        let mut file = fs.file(b"/u1b-demo.txt").expect("mo lai");
+        let mut buffer = [0u8; 16];
+        assert_eq!(file.read(&mut buffer), Ok(8));
+        assert_eq!(&buffer[..8], b"mot luot");
+        file.close().expect("close");
+    }
+
+    #[test]
+    fn nofs_that_duoc_anh_xa_thanh_no_service_khong_doan() {
+        /// IPC giả trả **đúng** `status = NOFS` (3) của `fs.vidl` — không phải lỗi khác.
+        struct NoFs;
+        impl Ipc for NoFs {
+            fn call(
+                &mut self,
+                _target: u64,
+                _info: u64,
+                _mr: [u64; 4],
+                _cap: Option<BufferCap<'_>>,
+            ) -> Result<IpcReply, FsError> {
+                Ok(IpcReply {
+                    info: wire::encode_info(wire::METHOD_OPEN | wire::REPLY_BIT, 0, 1),
+                    mr: [u64::from(NOFS), 0, 0, 0],
+                })
+            }
+        }
+        let mut fs = Fs::new(NoFs, 7, 21);
+        assert_eq!(fs.open(b"/x"), Err(FsError::NoService));
+        assert_eq!(fs.file(b"/x").err(), Some(FsError::NoService));
+        assert_eq!(fs.dir(b"/x").err(), Some(FsError::NoService));
     }
 }

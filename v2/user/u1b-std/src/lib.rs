@@ -40,7 +40,8 @@
 //!    wake là **khả năng thật** khi kernel chưa so bộ nhớ — ghi nợ `KT-424` (§README).
 //! 4. **`Tcb.Configure` cần cap `Tcb` + `VSpace` + Frame IPC buffer của luồng mới**; ảnh sản phẩm
 //!    hôm nay (`proc_demo`) chỉ cấp `self_tcb`/`cspace`/`ns_ep` ⇒ [`KernelThreads::spawn`] trả
-//!    `NotSupported` **fail-closed** trên QEMU (in `# u1b: thread spawn kernel=not_supported`).
+//!    `NotSupported`/`Missing` **fail-closed**; từ `KT-428` rig `proc_exec` cấp đủ cap (VSpace,
+//!    IPC buffer, Frame buffer, TCB, SC) nên `spawn` chạy thật trên QEMU.
 //!    Đường 2 luồng của PoC là [`thread::Coop`] — cùng `Mutex`/cùng ngữ nghĩa park-wake, 1 TCB.
 //! 5. **`fs.vidl` chưa có server IPC trong ảnh**: `fs_qemu` còn nói `OP_*` legacy (`KT-422c`),
 //!    `fssrv` là thư viện. Ứng dụng PoC chạy [`fs::Fs`] trên **loopback dây thật** (mock server
@@ -81,14 +82,16 @@ pub mod sys {
             pub use crate::stdout;
             pub use crate::thread;
 
-            pub use crate::alloc::{AllocError, FrameArenaPages, Heap, HeapStats};
+            pub use crate::alloc::{
+                probe_frame_ledger, AllocError, FrameArenaPages, Heap, HeapStats, LedgerReport,
+            };
             pub use crate::clock::{Clock, ClockError, ClockRead, Duration, Instant};
-            pub use crate::fs::{Fs, FsError, Ipc, IpcReply};
+            pub use crate::fs::{Dir, File, Fs, FsError, Ipc, IpcReply, Stat};
             pub use crate::stdout::{Console, Sink, Stdout};
             pub use crate::thread::{
                 join_word_addr, Coop, CoopFutex, CoopReport, CoopStep, Futex, KernelFutex,
                 KernelThreads, Mutex, Syscalls, System, TaskCtx, ThreadConfig, ThreadError,
-                ThreadId, WaitOutcome,
+                ThreadId, ThreadState, WaitOutcome,
             };
         }
     }
