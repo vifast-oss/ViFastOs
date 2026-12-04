@@ -1,0 +1,6 @@
+$ git diff --stat (truoc khi giu k6-console)
+ v2/docs/k3-riscv64.md      | 12 ++++++------
+ v2/docs/k3b-core.md        |  2 +-
+ v2/docs/k4-aarch64-boot.md | 12 ++++++++----
+ v2/docs/k6-exec.md         |  2 +-
+ 4 files changed, 14 insertions(+), 12 deletions(-)
