@@ -32,7 +32,7 @@
 
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-use vifast_core::CapId;
+use vifast_core::{CapId, KError, ObjType};
 use vifast_core::{Machine, ObjId, SlotRef};
 use vifast_plat_riscv64::exec::{self, ExecError, ExecReport};
 use vifast_plat_riscv64::static_slot::Scratch;
@@ -41,7 +41,119 @@ use vifast_plat_riscv64::user::{LoadedInit, USER_STACK_TOP};
 
 use crate::proc_abi::ep;
 
-use crate::proc_abi::{EXEC_BEGIN, EXEC_DATA, EXEC_END, EXEC_REPLY};
+use crate::proc_abi::{EXEC_BEGIN, EXEC_DATA, EXEC_END, EXEC_REPLY, SLOT_CSPACE};
+
+// ---------------------------------------------------------------------------------------------
+// **`KT-428`** (`D2-283`) — **bundle cap cho ảnh `exec`**: ảnh chạy được `thread::spawn` + client
+// `fs.vidl` (buffer cap) thay vì fail-closed vì thiếu ô cap.
+//
+// Lý do phải làm ở `proc_exec` (không phải "cấp thêm cap boot"): `Tcb.Exec` **tạo VSpace mới**
+// bằng loader (`exec_bytes_with_stack`), nên cap `VSpace` + trang IPC buffer + Frame dữ liệu chỉ
+// tồn tại **sau** khi ảnh mới nạp xong. Bundle chỉ thêm cap/object **không thêm mapping mới**
+// (`MAX_MAPPINGS` giữ 64): trang IPC buffer do loader đã map, Frame dữ liệu do ảnh tự
+// `Frame.Map` khi cần (u1b-demo map một lần, 1 mapping).
+//
+// | ô root | cap | bên dùng |
+// |---:|---|---|
+// | 35 | `VSpace` của chính ảnh mới (`MR0` của `Frame.Map`) | `thread::spawn` (`vspace?`) + map buffer |
+// | 40 | `Frame` 4 KiB **IPC buffer** (loader đã map tại `USER_IPC_BUFFER_VA`) | `Tcb.Configure(ipc_buffer?)` + send/receive window |
+// | 41 | `Frame` 4 KiB **buffer dữ liệu** (chưa map; ảnh tự `Frame.Map` tại [`DATA_FRAME_VA`]) | buffer cap của `fs.vidl` (`read`/`write`) |
+// | 42 | `Tcb` dự phòng (state `Ready`, cspace = root) | `thread::spawn` (cap `Tcb` cho luồng mới) |
+// | 43 | **KHÔNG dùng** — `proc_nvme::SHARED_FRAME_SLOT` đã chiếm (`blk.vidl`) |  |
+// | 44 | `SchedContext` dự phòng đã `Configure` | `Tcb` dự phòng |
+//
+// Bảo vệ: chỉ áp cho **ảnh PAL** [`PAL_DEMO_PATH`] (bundle đúng nhu cầu, không đụng `hello`/`u1a`/
+// `vishell`); cộng thêm TCB + SC **đo được** (`tcb_slot`/`sc_slot` in ở dòng evidence riêng, không
+// đụng ngưỡng `MAX_TCBS`/`MAX_SCHED_CONTEXTS`).
+// ---------------------------------------------------------------------------------------------
+
+/// Ô cap `VSpace` của chính ảnh `exec` (đúng `BootCapLayout.self_vspace`, `BOOT_SELF_SLOTS[3]`).
+pub const EXEC_VSPACE_SLOT: usize = 35;
+/// Ô cap `Frame` **IPC buffer** (loader đã map tại `USER_IPC_BUFFER_VA`).
+pub const EXEC_IPC_SLOT: usize = 40;
+/// Ô cap `Frame` **buffer dữ liệu** (chưa map — ảnh tự map tại [`DATA_FRAME_VA`]).
+pub const EXEC_BUF_SLOT: usize = 41;
+/// Ô cap `Tcb` dự phòng cho `thread::spawn`.
+pub const EXEC_TCB_SLOT: usize = 42;
+/// Ô cap `SchedContext` dự phòng (đã `Configure` budget/period).
+///
+/// **Không** dùng ô `43`: `proc_nvme::SHARED_FRAME_SLOT` **đã** chiếm 43 (Frame chia sẻ
+/// `blk.vidl`, cấp vào root cnode lúc rig FS dựng) — đo `SlotOccupied` 7 ở lần chạy đầu.
+pub const EXEC_SC_SLOT: usize = 44;
+/// VA ảnh PAL map buffer dữ liệu: 512 KiB trên trang IPC buffer, **dưới** guard stack
+/// (`USER_STACK_GUARD_BOTTOM = 0x400f_f000`) nên không đè ảnh/stack (ảnh ≤ 40 KiB từ
+/// `0x4001_0000`).
+pub const DATA_FRAME_VA: u64 = 0x4008_0000;
+/// Đường dẫn ảnh PAL nhận bundle (so **byte** với đường dẫn `EXEC_BEGIN`).
+pub const PAL_DEMO_PATH: &[u8] = b"/u1b-demo.elf";
+
+/// Bước đang chạy của [`bundle_pal_caps`] — bằng chứng khi bundle lỗi (0 = chưa vào).
+pub static BUNDLE_STEP: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+/// Cấp bundle cap cho ảnh vừa `exec` (xem bảng ở đầu khối). Chạy **sau** khi `exec` commit:
+/// lỗi ở đây **không** làm hỏng ảnh đã nạp — trả `Err` để caller in lý do có tên.
+fn bundle_pal_caps(
+    m: &mut Machine,
+    root: ObjId,
+    untyped: CapId,
+    tcb: SlotRef,
+    cur: &LoadedInit,
+    frame: Option<CapId>,
+) -> Result<(), KError> {
+    let ipc_va = vifast_plat_riscv64::ipc_buffer::USER_IPC_BUFFER_VA;
+    let mut ipc_cap = None;
+    let mut index = 0;
+    while index < cur.pages.len() {
+        if cur.pages.va(index) == ipc_va {
+            ipc_cap = Some(cur.pages.cap(index));
+        }
+        index += 1;
+    }
+    let ipc_cap = ipc_cap.ok_or(KError::InvalidCapability)?;
+
+    // (a) `VSpace` của chính ảnh mới — cap loader đã cấp, chỉ đặt vào ô 35.
+    BUNDLE_STEP.store(1, core::sync::atomic::Ordering::Relaxed);
+    m.put_cap(root, EXEC_VSPACE_SLOT, cur.vspace)?;
+    // (b) `Frame` IPC buffer (loader đã map) + bind cho TCB đang chạy ảnh mới: từ đây
+    //     `set_send_caps`/receive window của header được kernel đọc đúng.
+    BUNDLE_STEP.store(2, core::sync::atomic::Ordering::Relaxed);
+    m.put_cap(root, EXEC_IPC_SLOT, ipc_cap)?;
+    BUNDLE_STEP.store(3, core::sync::atomic::Ordering::Relaxed);
+    m.tcb_configure_with_ipc_buffer(
+        tcb,
+        Some(SlotRef::new(root, SLOT_CSPACE)),
+        Some((SlotRef::new(root, EXEC_IPC_SLOT), ipc_va)),
+    )?;
+
+    // (c) `Frame` buffer dữ liệu 4 KiB — ảnh tự `Frame.Map` (1 mapping, xem đầu khối).
+    //     `Frame` **phải** retype **ngoài** khoá `Machine` (`obj_layer::retype` tự lấy khoá;
+    //     gọi trong `with_machine` = deadlock — đã đo), nên caller truyền cap đã retype vào.
+    let frame = frame.ok_or(KError::NotEnoughMemory)?;
+    BUNDLE_STEP.store(4, core::sync::atomic::Ordering::Relaxed);
+    m.put_cap(root, EXEC_BUF_SLOT, frame)?;
+
+    // (d) một cặp `Tcb` + `SchedContext` dự phòng cho `thread::spawn` (state `Ready`).
+    let tcb_cap = m.retype(SlotRef::new(root, 0), ObjType::Tcb, 0, 0)?;
+    let tcb_obj = m.cap_obj(tcb_cap)?;
+    BUNDLE_STEP.store(5, core::sync::atomic::Ordering::Relaxed);
+    m.put_cap(root, EXEC_TCB_SLOT, tcb_cap)?;
+    let sc_cap = m.retype(SlotRef::new(root, 0), ObjType::SchedContext, 0, 0)?;
+    BUNDLE_STEP.store(6, core::sync::atomic::Ordering::Relaxed);
+    m.put_cap(root, EXEC_SC_SLOT, sc_cap)?;
+    let sched_tcb = SlotRef::new(root, EXEC_TCB_SLOT);
+    let sched_sc = SlotRef::new(root, EXEC_SC_SLOT);
+    BUNDLE_STEP.store(7, core::sync::atomic::Ordering::Relaxed);
+    m.tcb_configure(sched_tcb, Some(SlotRef::new(root, SLOT_CSPACE)))?;
+    BUNDLE_STEP.store(8, core::sync::atomic::Ordering::Relaxed);
+    m.sched_control_configure(SlotRef::new(root, ep::CTL), sched_sc, 1_000, 10_000)?;
+    BUNDLE_STEP.store(9, core::sync::atomic::Ordering::Relaxed);
+    m.set_sched_params(sched_tcb, Some(sched_sc))?;
+    BUNDLE_STEP.store(10, core::sync::atomic::Ordering::Relaxed);
+    m.tcb_set_priority(sched_tcb, 5, 10)?;
+    BUNDLE_STEP.store(11, core::sync::atomic::Ordering::Relaxed);
+    m.start_tcb(tcb_obj)?;
+    Ok(())
+}
 
 /// Số byte đường dẫn tối đa mang trong **hai** MR word (8 + 8).
 const MAX_PATH: usize = 16;
@@ -105,6 +217,12 @@ pub struct Executed {
     pub path_len: u8,
     /// Số byte ELF đọc được từ FS (bằng chứng "đọc từ FS", không phải bảng nhúng).
     pub bytes: usize,
+    /// **`KT-428`** — `0` = ảnh không thuộc diện bundle; `1` = bundle cap xong; `2` = lỗi.
+    pub bundle: u8,
+    /// Mã `[error]` của `KError` khi `bundle = 2` (`0` nếu không có lỗi).
+    pub bundle_err: u8,
+    /// Bước cuối cùng đã chạy của bundle (0 = chưa vào, 1..=11 xem `bundle_pal_caps`).
+    pub bundle_step: u8,
 }
 
 /// Mã lỗi `EXEC_REPLY` (ổn định — shell in số, product script kiểm `err=[0-9]+`).
@@ -245,6 +363,7 @@ pub fn run(
     tf: &mut TrapFrame,
     tcb_k: ObjId,
     reply: SlotRef,
+    root: ObjId,
 ) -> Outcome {
     let path_len = STREAM_PATH_LEN.load(Ordering::Acquire);
     let buf = ELF_BUF.borrow_mut();
@@ -268,6 +387,29 @@ pub fn run(
                     crate::proc_nvme::lend(m, reply.cnode, cur.vspace)
                 });
             }
+            // **`KT-428`** (`D2-283`) — bundle cap cho ảnh PAL (chỉ `/u1b-demo.elf`): VSpace +
+            // IPC buffer + Frame buffer + 1 cặp TCB/SC. Lỗi **không** làm hỏng ảnh đã nạp —
+            // ghi mã để caller in dòng riêng.
+            let is_pal = {
+                let path = STREAM_PATH.borrow_mut();
+                path_len == PAL_DEMO_PATH.len() && &path[..path_len] == PAL_DEMO_PATH
+            };
+            let (bundle, bundle_err) = if is_pal {
+                // `Frame` buffer retype **trước** (hàm này tự lấy khoá `Machine` — không được
+                // lồng trong `with_machine`), rồi bundle phần còn lại trong **một** khoá.
+                let frame = vifast_plat_riscv64::obj_layer::layer()
+                    .retype(untyped, vifast_core::vm::ObjKind::Frame, 12)
+                    .ok();
+                BUNDLE_STEP.store(0, core::sync::atomic::Ordering::Relaxed);
+                match vifast_plat_riscv64::core_bridge::with_machine(|m| {
+                    bundle_pal_caps(m, root, untyped, tcb, cur, frame)
+                }) {
+                    Ok(()) => (1u8, 0u8),
+                    Err(error) => (2u8, error.id() as u8),
+                }
+            } else {
+                (0u8, 0u8)
+            };
             *tf = TrapFrame::zeroed();
             tf.x[REG_SP] = USER_STACK_TOP;
             tf.sepc = report.new_entry;
@@ -279,6 +421,9 @@ pub fn run(
                 path: shown,
                 path_len: path_len as u8,
                 bytes,
+                bundle,
+                bundle_err,
+                bundle_step: BUNDLE_STEP.load(core::sync::atomic::Ordering::Relaxed),
             })
         }
         Err(error) => {

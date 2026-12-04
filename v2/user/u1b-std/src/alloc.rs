@@ -224,6 +224,69 @@ impl<const N: usize> FrameArenaPages<N> {
     }
 }
 
+/// **`KT-428`** — số đo một vòng cấp/thu hồi Frame (ledger của `FrameArena`, **0 deref**):
+/// dùng cho bằng chứng QEMU "cấp N frame rồi trả N frame, sổ cái không lệch".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LedgerReport {
+    /// Số Frame đang sống **sau khi cấp** (đo từ bảng theo dõi).
+    pub pages_live: usize,
+    /// Số Frame đang sống **sau khi thu hồi** (phải `0`).
+    pub pages_after: usize,
+    /// Byte còn cấp được trước vòng (đo từ `FrameArena`).
+    pub free_before: u32,
+    /// Byte còn cấp được sau vòng (**phải bằng** `free_before`).
+    pub free_after: u32,
+    /// `check_accounting()` xanh **cả** sau cấp và sau thu hồi.
+    pub accounting_ok: bool,
+}
+
+/// **`KT-428`** — cấp `pages` Frame từ một `FrameArena` mới rồi trả **đủ**, đo sổ cái hai đầu.
+///
+/// Không map, không ghi bộ nhớ (VA chỉ là số dẫn xuất) ⇒ chạy được cả trên QEMU lẫn host mà
+/// không cần cửa sổ PA thật. `pages == 0` hoặc vượt [`MAX_TRACKED`] ⇒ `NoSpace` (fail-closed,
+/// không cấp trang nào).
+pub fn probe_frame_ledger(
+    arena_base: u64,
+    bytes: u32,
+    va_base: usize,
+    pages: usize,
+) -> Result<LedgerReport, AllocError> {
+    if pages == 0 || pages > MAX_TRACKED {
+        return Err(AllocError::NoSpace);
+    }
+    let arena = FrameArena::new(arena_base, bytes);
+    let mut source =
+        FrameArenaPages::<MAX_TRACKED>::new(arena, va_base).ok_or(AllocError::NoSpace)?;
+    let free_before = source.free_bytes();
+    let mut allocated = [0usize; MAX_TRACKED];
+    let mut index = 0;
+    while index < pages {
+        match source.alloc_pages(1) {
+            Some(va) => {
+                allocated[index] = va;
+                index += 1;
+            }
+            None => return Err(AllocError::OutOfMemory),
+        }
+    }
+    let pages_live = source.live_pages();
+    source.check_accounting()?;
+    let mut released = 0;
+    while released < pages {
+        source.release(allocated[released])?;
+        released += 1;
+    }
+    let pages_after = source.live_pages();
+    source.check_accounting()?;
+    Ok(LedgerReport {
+        pages_live,
+        pages_after,
+        free_before,
+        free_after: source.free_bytes(),
+        accounting_ok: true,
+    })
+}
+
 impl<const N: usize> PageSource for FrameArenaPages<N> {
     fn alloc_pages(&mut self, n: usize) -> Option<usize> {
         // Chỉ một trang/lần: xem "Giới hạn có chủ ý" ở đầu tệp. `n != 1` ⇒ fail-closed, **không**
@@ -346,6 +409,28 @@ mod tests {
         assert_eq!(pages.alloc_pages(2), None);
         assert_eq!(pages.live_pages(), 0);
         assert_eq!(pages.arena().used_bytes(), 0, "all-or-nothing");
+    }
+
+    #[test]
+    fn probe_ledger_cap_roi_tra_du_va_so_cai_khong_lech() {
+        let report =
+            probe_frame_ledger(ARENA_BASE, 4 * PAGE_SIZE as u32, BASE_VA, 3).expect("probe");
+        assert_eq!(report.pages_live, 3, "cấp đúng 3 Frame");
+        assert_eq!(report.pages_after, 0, "trả đủ ⇒ 0 Frame sống");
+        assert_eq!(
+            report.free_after, report.free_before,
+            "thu hồi trả sổ cái về đúng ban đầu (không rò)"
+        );
+        assert!(report.accounting_ok);
+        // Biên: 0 trang / vượt trần theo dõi ⇒ fail-closed, không cấp.
+        assert_eq!(
+            probe_frame_ledger(ARENA_BASE, PAGE_SIZE as u32, BASE_VA, 0),
+            Err(AllocError::NoSpace)
+        );
+        assert_eq!(
+            probe_frame_ledger(ARENA_BASE, PAGE_SIZE as u32, BASE_VA, MAX_TRACKED + 1),
+            Err(AllocError::NoSpace)
+        );
     }
 
     #[test]
