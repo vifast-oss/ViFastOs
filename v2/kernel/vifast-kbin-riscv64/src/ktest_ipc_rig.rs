@@ -173,7 +173,8 @@ pub fn build_rig(
     m.copy_rights(
         SlotRef::new(root, RIG_IPC_BUF),
         SlotRef::new(cnode_c, CS_FRAME_NO_GRANT),
-        Some(RIGHTS_ALL),
+        // **`D2-290`** — cap nguồn **thiếu** `RIGHT_GRANT` (ca âm giữ nguyên: thất bại mềm).
+        Some(RIGHTS_ALL & !RIGHT_GRANT),
     )
     .expect("rig: frame no-grant -> client");
     // **KT-311** — CSpace **thứ hai** (`cnode_alt`) cho tham số `cspace?`:

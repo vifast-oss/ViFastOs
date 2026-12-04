@@ -69,6 +69,8 @@ const VA_MAP: u64 = 0x4100_0000;
 const MAGIC2: u64 = 0x8877_6655_4433_2211;
 /// Nửa byte thấp của quyền: `R|W|G` = quyền của cap nhận (`RIGHTS_ALL`, giữ `RIGHT_GRANT` — `D2-290`).
 const RECV_RIGHTS: u8 = RIGHTS_ALL;
+/// Quyền của cap **nguồn thiếu** `RIGHT_GRANT` (ca âm: chuyển vẫn thất bại mềm — `D2-290`).
+const NO_GRANT_RIGHTS: u8 = RIGHTS_ALL & !RIGHT_GRANT;
 
 /// Rig của pha capx — mọi thứ thuộc kernel, không phải chương trình.
 struct Rig {
@@ -178,7 +180,7 @@ pub fn capx_phase(
         m.copy_rights(
             SlotRef::new(root, TMP_FRAME),
             SlotRef::new(cnode_a, A_FRAME_NO_GRANT),
-            Some(RECV_RIGHTS),
+            Some(NO_GRANT_RIGHTS),
         )?;
         m.delete(SlotRef::new(root, TMP_FRAME))?;
         // TCB + SchedContext cho hai tiến trình, cspace riêng từng bên.

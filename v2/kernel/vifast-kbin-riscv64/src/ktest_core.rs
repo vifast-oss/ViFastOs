@@ -127,7 +127,8 @@ fn cap_ipc_taps(m: &mut Machine, u: ObjId, fails: &mut usize) {
         .copy_rights(
             SlotRef::new(root, 11),
             SlotRef::new(root, 44),
-            Some(RIGHTS_ALL),
+            // **`D2-290`** — nguồn **thiếu** `RIGHT_GRANT` (ca âm: chuyển vẫn thất bại mềm).
+            Some(RIGHTS_ALL & !RIGHT_GRANT),
         )
         .expect("kt63: cap thiếu GRANT");
     let badge_cap = m
