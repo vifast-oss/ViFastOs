@@ -96,3 +96,19 @@ thread-spawn cap. Đề xuất task mới: `KT-425`..`KT-428`.
 `main` sau merge `KT-424` + wiring bước cổng `vishell`; journal: `kt421c`, `kt422c`, `kt423-`, `kt423f-`,
 `kt424-2026-12-04`; lệnh tái lập: `./v2/bin/v2 check` → `gate --dev` → `gate --fast`; nặng: `mutants --all`,
 `tools/l1-tier.sh --tier medium`, `nightly --only-miri`, `tools/bench-bkl.sh`.
+
+## Lượt nặng bổ sung (cao điểm, sau khi Agent 0 thay quyền)
+
+```text scope=kt424-2026-12-04/soak.log
+--- nightly 1: PASS (260s; log /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261204-014709-4078b13c/step-1-soak.log)
+--- nightly 4: PASS (837s; log /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261204-014709-4078b13c/step-4-soak.log)
+v2 nightly: PASS (7 bước; bằng chứng /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261204-014709-4078b13c; STATUS.md đã sinh)
+```
+
+```text scope=kt424-2026-12-04/t2-final2.log
+# gate-steps registered=84 ran=84 skipped=0 failed=0
+```
+
+```text scope=kt424-2026-12-04/l1-full.log
+== l1-tier: PASS (mọi lô xanh, phủ đủ seed) ==
+```
