@@ -232,7 +232,26 @@ impl<W: NsWire> NsClient<W> {
     }
 
     /// `lookup(name)` → CPTR cap `Endpoint` **đã cài** vào receive window của ảnh gọi.
+    ///
+    /// Hợp đồng `ns.vidl`: `lookup` **thành công phải** mang cap ⇒ thiếu cap là
+    /// [`NsError::BadReply`] (fail-closed, không đoán slot). Client đã **có** cap dịch vụ từ
+    /// đường khác (ảnh này: rig `proc_nvme::publish`) dùng [`NsClient::lookup_cap`].
     pub fn lookup(&mut self, name: &[u8]) -> Result<u64, NsError> {
+        self.lookup_cap(name)?.ok_or(NsError::BadReply)
+    }
+
+    /// Như [`NsClient::lookup`] nhưng trả `Ok(None)` khi `namesrv` xác nhận tên **mà** tầng IPC
+    /// không cài cap vào reply.
+    ///
+    /// # Vì sao cần (đo được, không phải giả thuyết)
+    ///
+    /// Cap chuyển qua IPC **mất `RIGHT_GRANT`** (`docs/k1c-ipc-semantics.md` §10) ⇒ `namesrv`
+    /// (tiến trình U-mode) **không thể** chuyển tiếp cap dịch vụ nhận từ `register`: cài thất bại
+    /// **mềm**, `MessageInfo.caps` của reply = 0. Caller phải có cap hợp lệ trong CSpace của
+    /// **chính nó** — ảnh `product-all`: `proc_nvme::publish` đã cấp đúng cap `blk_req` cho
+    /// `fs_qemu` lẫn `nvmesrv` (cùng object `Endpoint`). `Ok(None)` **không** có nghĩa "đoán":
+    /// status đã là `OK`, cap dùng là cap rig của chính caller.
+    pub fn lookup_cap(&mut self, name: &[u8]) -> Result<Option<u64>, NsError> {
         if !valid_name(name) {
             return Err(NsError::BadName);
         }
@@ -243,7 +262,7 @@ impl<W: NsWire> NsClient<W> {
         if status != 0 {
             return Err(status_error(status).unwrap_or(NsError::BadReply));
         }
-        reply.cap.ok_or(NsError::BadReply)
+        Ok(reply.cap)
     }
 
     /// `unregister(name)` — idempotent theo nghĩa trả `SlotEmpty` nếu chưa có.
@@ -450,6 +469,34 @@ mod tests {
         }
         let mut client = NsClient::new(Wire);
         assert_eq!(client.lookup_blk(), Err(NsError::BadReply));
+    }
+
+    /// **`KT-425`** — reply `OK` **không** cap (mô hình IPC bỏ `RIGHT_GRANT` khi chuyển cap:
+    /// `namesrv` không chuyển tiếp được cap dịch vụ): `lookup` strict vẫn `BadReply` — **không**
+    /// nới hợp đồng `ns.vidl` — còn [`NsClient::lookup_cap`] trả `Ok(None)` để caller (đã có cap
+    /// rig của chính nó) dùng tiếp, không đoán slot, không bịa cap.
+    #[test]
+    fn lookup_ok_khong_cap_thi_lookup_cap_tra_none() {
+        struct Wire;
+        impl NsWire for Wire {
+            fn call(
+                &mut self,
+                _raw_info: u64,
+                _mr: [u64; 4],
+                _cap: Option<u64>,
+            ) -> Result<NsReply, NsWireError> {
+                let (info, words) = ns::encode_lookup_reply(0);
+                Ok(NsReply {
+                    label: (info & u64::from(ns::LABEL_MASK)) as u32,
+                    length: 1,
+                    mr: words,
+                    cap: None,
+                })
+            }
+        }
+        let mut client = NsClient::new(Wire);
+        assert_eq!(client.lookup_cap(BLK_NAME), Ok(None));
+        assert_eq!(client.lookup(BLK_NAME), Err(NsError::BadReply));
     }
 
     /// Request đăng ký phải decode lại được thành **đúng** `ns.Request::Register` với tên `fs`,

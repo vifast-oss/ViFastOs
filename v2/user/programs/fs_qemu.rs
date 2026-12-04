@@ -79,7 +79,7 @@ use vifast_fs::{BlockDev, Fs, FsError, INODE_DIR, INODE_FILE, INODE_SYMLINK, MAX
 use vifast_fssrv::disk::{
     BlkWire, DiskError, IpcBlk, SectorDevice, SectorDisk, WireError, SECTOR_BYTES,
 };
-use vifast_fssrv::ns::{NsClient, NsError, NsReply, NsWire, NsWireError};
+use vifast_fssrv::ns::{NsClient, NsError, NsReply, NsWire, NsWireError, BLK_NAME};
 use vifast_pcidrv::cap::BootCaps;
 use vifast_pcidrv::invoke::{
     Invoke, SysInvoke, GET_ADDRESS, MAP, MAP_DEVICE, MAP_READ, MAP_USER, MAP_WRITE,
@@ -556,11 +556,19 @@ impl NsWire for IpcNs {
     }
 }
 
-/// Tra tên `blk` với **namesrv thật**: `Some(cptr)` ⇔ tên đã đăng ký và cap đã cài vào receive
-/// window của fs; `Err(Missing)` ⇔ namesrv sống nhưng `blk` chưa đăng ký (chờ `nvmesrv`);
-/// lỗi khác ⇒ fail-closed **có tên** (không mount nửa đường).
+/// Tra tên `blk` với **namesrv thật**: `Ok(cptr)` ⇔ tên đã đăng ký (cap reply nếu kernel cài
+/// được); `Err(Missing)` ⇔ namesrv sống nhưng `blk` chưa đăng ký (chờ `nvmesrv`); lỗi khác ⇒
+/// fail-closed **có tên** (không mount nửa đường).
+///
+/// **`KT-425`** — khi namesrv xác nhận tên **mà** reply không kèm cap (mô hình IPC: cap qua IPC
+/// **mất `RIGHT_GRANT`** ⇒ namesrv U-mode không chuyển tiếp được cap dịch vụ —
+/// `docs/k1c-ipc-semantics.md` §10), fs dùng cap **rig** `proc_nvme::publish` đã cấp cho chính nó
+/// ở ô [`ep::BLK_REQ_U64`] (cùng object `Endpoint` với cap `nvmesrv` đăng ký). Đây **không** phải
+/// đoán ô: cap đó là của chính fs, cấp lúc boot; `lookup` chỉ xác nhận dịch vụ đã đăng ký.
 fn lookup_blk() -> Result<u64, NsError> {
-    NsClient::new(IpcNs).lookup_blk()
+    Ok(NsClient::new(IpcNs)
+        .lookup_cap(BLK_NAME)?
+        .unwrap_or(u64::from(ep::BLK_REQ_U64)))
 }
 
 /// Mount volume NVMe **qua `blk.vidl`** rồi tự kiểm đọc/ghi tệp runner seed.
@@ -1135,6 +1143,7 @@ fn rt_main() {
     let mut nvme_state: u8 = 0;
     let mut lookup_ticks = 0u64;
     let mut ns_absent = false;
+    let mut ns_probed = false;
     let mut svc = Svc::new();
     let mut turns = 0u64;
     let mut announced = false;
@@ -1142,20 +1151,33 @@ fn rt_main() {
     let mut reply_ok = false;
     let mut recv_err = 0u64;
     loop {
-        // **`KT-425`** — tra `blk` với **namesrv thật** mỗi 64 lượt (chưa đăng ký ⇒ `Missing`,
-        // không phải lỗi — `nvmesrv` chưa chạy). Có cap thì mount NVMe ngay (các lượt
+        // **`KT-425`** — tra `blk` với **namesrv thật**; có cap thì mount NVMe ngay (các lượt
         // `read`/`write` của `blk.vidl` chạy `NBSend`/`NBRecv` + `Yield`, nên `nvmesrv` có lượt
         // phục vụ). Xong/không xong đều đóng vòng bằng `BLK_DONE`.
+        //
+        // **Trước khi xác nhận namesrv sống**, tra **mỗi lượt** (không phải mỗi 64): `Call` vào
+        // cap `NS_EP` **vắng** trả `InvalidCapability` ngay (không chặn), còn lượt đầu sau khi
+        // namesrv nạp (ngay sau `exec`, trước lượt đầu của nó và của `nvmesrv`) cho ca âm
+        // `SlotEmpty` **tất định** — fssrv nhận lượt trước `nvmesrv` trong cùng vòng. Thấy
+        // namesrv trả lời rồi thì giãn về mỗi 64 lượt (poll `SlotEmpty` = chờ `nvmesrv`).
         lookup_ticks += 1;
-        if nvme_state == 0 && lookup_ticks % 64 == 1 {
+        if nvme_state == 0 && (!ns_probed || lookup_ticks % 64 == 1) {
             match lookup_blk() {
                 Ok(cap) => {
+                    ns_probed = true;
                     let mounted = nvme_mount_and_verify(&mut inv, cap);
                     nvme_state = if mounted { 1 } else { 2 };
                     let done = info(BLK_DONE_LABEL, 0, false, 0);
                     let _ = syscall7(SYS_NB_SEND, ep::BLK_REQ_U64, done, 0, 0, 0, 0);
                 }
-                Err(NsError::Missing) => {}
+                Err(NsError::Missing) => {
+                    // Ca âm **có tên**: namesrv sống, `blk` chưa đăng ký (`nvmesrv` chưa chạy) —
+                    // in **một** lần (runner neo dòng này), sau đó chỉ chờ.
+                    if !ns_probed {
+                        ns_probed = true;
+                        ev_line!("fs", "ns lookup name=blk err=SlotEmpty failclosed=1");
+                    }
+                }
                 // **`KT-425`** — namesrv nạp **sau** `exec` thành công đầu tiên (ngân sách
                 // object/mapping của ảnh): `NoService` (không có cap `NS_EP` hoặc chưa có server)
                 // ⇒ **chờ**, không mount nửa đường; lỗi khác (transport/reply hỏng) ⇒ fail-closed.

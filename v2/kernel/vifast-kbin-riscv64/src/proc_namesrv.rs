@@ -80,6 +80,71 @@ pub struct NamesrvRig {
     pub cnode: ObjId,
 }
 
+/// **`KT-425`** — vòng đời `namesrv` trong vòng chính của ảnh: nạp **một lần** ngay sau `exec`
+/// thành công đầu tiên (ngân sách `MAX_OBJECTS = 96`/`MAX_MAPPINGS = 64` là của **cả ảnh**; lúc
+/// `exec`, VSpace cũ của shell chưa thu hồi), rồi mỗi vòng đúng **một** lượt phục vụ.
+///
+/// Trạng thái nằm ở đây thay vì `proc_rt` để phần "nạp trễ + một lượt" của namesrv là **một**
+/// khối (khuôn `MemSvc`/`LoopSvc` của `KT-345b`) — `proc_rt` chỉ còn ba lời gọi.
+pub struct Namesrv {
+    task: Option<crate::proc_rt::Task>,
+    tcb: Option<ObjId>,
+    /// Mã `Exit`/`Fault`/`Halt` của namesrv (`None` = chưa thoát — bình thường: server sống tới
+    /// khi ảnh halt).
+    exit: Option<u64>,
+}
+
+impl Namesrv {
+    /// Chưa nạp — ảnh chưa `exec` lần nào.
+    pub const fn new() -> Self {
+        Self {
+            task: None,
+            tcb: None,
+            exit: None,
+        }
+    }
+
+    /// Nạp `namesrv` **một lần** (gọi sau `exec` thành công; các lần sau là no-op). Lỗi nạp đã
+    /// in dòng **có tên** trong [`load`]; ở đây chỉ giữ trạng thái "không có namesrv".
+    pub fn after_exec(
+        &mut self,
+        root: ObjId,
+        arena: Option<vifast_core::CapId>,
+        fs_cnode: Option<ObjId>,
+    ) {
+        if self.task.is_none() {
+            if let Some((loaded, tf, tcb_obj)) = load(root, arena, fs_cnode) {
+                self.task = Some(crate::proc_rt::Task::new(SLOT, loaded, tf));
+                self.tcb = Some(tcb_obj);
+            }
+        }
+    }
+
+    /// Một lượt `turn` (khuôn `fs`/`net`: `Blocked`/`None` = server đang chờ IPC, không phải lỗi).
+    pub fn serve(&mut self) {
+        let (Some(task), Some(tcb_obj)) = (self.task.as_mut(), self.tcb) else {
+            return;
+        };
+        match crate::proc_rt::turn(task, tcb_obj) {
+            Some(vifast_plat_riscv64::user::Stop::Exit { code }) => self.exit = Some(code),
+            Some(vifast_plat_riscv64::user::Stop::Fault) => self.exit = Some(u64::MAX),
+            Some(vifast_plat_riscv64::user::Stop::Halt { .. }) => self.exit = Some(u64::MAX - 1),
+            _ => {}
+        }
+    }
+
+    /// Dòng halt: namesrv có mặt và đã thoát hay chưa (`-1` = chưa thoát).
+    pub fn halt(&self) {
+        let mut w = PlatformWriter(&vifast_plat_riscv64::Riscv64Virt);
+        let _ = writeln!(
+            w,
+            "# product halt ns: u-mode_exit={} ran={}",
+            self.exit.map(|code| code as i64).unwrap_or(-1),
+            self.task.is_some() as u8
+        );
+    }
+}
+
 /// Policy **đường dẫn** của `namesrv` — so **từng byte** (không `starts_with`).
 ///
 /// Dùng ở `proc_exec`: `run /namesrv.elf` bị **từ chối có tên** (`ERR_BAD_PATH` 8) — namesrv là
