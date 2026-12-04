@@ -79,8 +79,7 @@ use vifast_fs::{BlockDev, Fs, FsError, INODE_DIR, INODE_FILE, INODE_SYMLINK, MAX
 use vifast_fssrv::disk::{
     BlkWire, DiskError, IpcBlk, SectorDevice, SectorDisk, WireError, SECTOR_BYTES,
 };
-use vifast_fssrv::ns::{NameTable, BLK_NAME};
-use vifast_idl::ns as nsv;
+use vifast_fssrv::ns::{NsClient, NsError, NsReply, NsWire, NsWireError, BLK_NAME};
 use vifast_pcidrv::cap::BootCaps;
 use vifast_pcidrv::invoke::{
     Invoke, SysInvoke, GET_ADDRESS, MAP, MAP_DEVICE, MAP_READ, MAP_USER, MAP_WRITE,
@@ -90,8 +89,8 @@ use vifast_rt::{entry, BumpAlloc};
 use vifast_user_abi::mmio::MmioRegion;
 use vifast_user_abi::static_slot::StaticSlot;
 use vifast_user_abi::{
-    info, info_label, info_length, put, read_received_caps, set_recv_window, syscall7, yield_now,
-    MAX_CAPS, SYS_NB_RECV, SYS_NB_SEND, SYS_YIELD,
+    info, info_label, info_length, note_received, put, read_received_caps, set_recv_window,
+    set_send_caps, syscall7, yield_now, MAX_CAPS, SYS_CALL, SYS_NB_RECV, SYS_NB_SEND, SYS_YIELD,
 };
 
 /// `#[global_allocator]` — `vifast-rt` (`--cfg rt_alloc`); phần `unsafe` của `GlobalAlloc` nằm ở
@@ -160,17 +159,17 @@ const REPLY_BUDGET: u64 = 200_000;
 const REPLY_NONE: u64 = u64::MAX;
 
 // ---------------------------------------------------------------------------------------------
-// **`KT-423h`** — `fssrv` trên đĩa **NVMe**: `blk.vidl` qua Endpoint tới `nvmesrv`.
+// **`KT-423h`/`KT-425`** — `fssrv` trên đĩa **NVMe**: `blk.vidl` qua Endpoint tới `nvmesrv`.
 //
 // Ô cap do rig `proc_nvme::publish` cấp lúc boot (`fs_qemu` và ảnh `run /nvmesrv.elf` cùng thấy):
-// 43 Frame 4 KiB dùng chung (dữ liệu sector), 46/47 Endpoint request/reply `blk.vidl`, 48 Endpoint
-// kênh `ns.vidl` (nvmesrv đăng ký `blk`; bảng tên nằm ở `fssrv::ns::NameTable`). Số **không** nới.
+// 43 Frame 4 KiB dùng chung (dữ liệu sector), 46/47 Endpoint request/reply `blk.vidl`. Tên `blk`
+// tra qua **`namesrv` thật** (`ns.lookup` trên `NS_EP` ô 28, `KT-425`): reply cap cài cap
+// `Endpoint` vào receive window của fs — `IpcWire` gửi request lên **chính cap đã tra**.
+// Không còn kênh 48 tự chế / `NameTable` trong ảnh. Số ô **không** nới.
 // ---------------------------------------------------------------------------------------------
 
 /// Ô `Frame` 4 KiB dùng chung (`proc_nvme::SHARED_FRAME_SLOT`).
 const SHARED_SLOT: u64 = 43;
-/// Ô Endpoint kênh `ns.vidl` (`proc_nvme::NS_CHANNEL`).
-const NS_CHANNEL: u64 = 48;
 /// VA map Frame 4 KiB dùng chung (ngoài segment/stack/IPC buffer/BAR/DMA).
 const SHARED_VA: u64 = 0x6050_0000;
 /// Cỡ Frame dùng chung (một sector 512 B + dư).
@@ -401,7 +400,11 @@ impl BlockDev for DiskSlot {
 static FS: StaticSlot<Fs<DiskSlot>> = StaticSlot::new(Fs::empty(DiskSlot::empty()));
 /// Biên **duy nhất** giữa `fssrv` (`IpcBlk`) và IPC thật của ảnh: `NBSend` request trên ô 46,
 /// `NBRecv` reply trên ô 47, dữ liệu sector trong Frame 4 KiB dùng chung tại [`SHARED_VA`].
-struct IpcWire;
+struct IpcWire {
+    /// CPTR cap `Endpoint` của `blk` **do `ns.lookup` trả** (reply cap cài vào receive window
+    /// của fs) — dùng đúng cap đã tra, không đoán ô 46.
+    blk: u64,
+}
 
 impl IpcWire {
     fn region() -> Result<MmioRegion, WireError> {
@@ -467,7 +470,15 @@ impl BlkWire for IpcWire {
         // đo được `BadReply` khi gửi `capacity` với `length=2`.
         let arity = vifast_idl::blk::arity(label).unwrap_or(2);
         let raw = info(label, 0, false, arity);
-        let sent = syscall7(SYS_NB_SEND, ep::BLK_REQ_U64, raw, sector, u64::from(count), 0, 0);
+        let sent = syscall7(
+            SYS_NB_SEND,
+            self.blk,
+            raw,
+            sector,
+            u64::from(count),
+            0,
+            0,
+        );
         if sent[0] != 0 {
             return Err(WireError::Transport(sent[0] as u32));
         }
@@ -492,54 +503,80 @@ impl BlkWire for IpcWire {
     }
 }
 
-/// Nhận **một** message trên kênh `ns.vidl`; trả `true` ⇔ nó là `register` (đã trả reply).
-/// `nvmesrv` gửi `ns.register(name="blk")` kèm cap Endpoint (ô 46); kernel cài cap vào receive
-/// window — `fssrv` **tra bảng** ra endpoint như `namesrv` thật (`fssrv::ns::NameTable`).
-fn poll_namesrv(table: &mut NameTable) -> bool {
-    let r = syscall7(SYS_NB_RECV, NS_CHANNEL, 0, 0, 0, 0, 0);
-    if r[0] != 0 {
-        return false;
+/// **`KT-425`** — transport thật của `ns.vidl`: `Call(NS_EP)` chặn tới reply, cap `Reply` do
+/// kernel cài cho **namesrv** (tiến trình U-mode độc lập). `NS_EP` là hằng bố cục boot
+/// (`vifast_fssrv::ns::NS_EP` — bản sao U-mode, checker đối chiếu `proc_abi.rs`).
+struct IpcNs;
+
+impl NsWire for IpcNs {
+    fn call(
+        &mut self,
+        raw_info: u64,
+        mr: [u64; 4],
+        cap: Option<u64>,
+    ) -> Result<NsReply, NsWireError> {
+        match cap {
+            Some(slot) => {
+                set_send_caps(&[slot]);
+            }
+            None => {
+                set_send_caps(&[]);
+            }
+        }
+        let r = syscall7(
+            SYS_CALL,
+            u64::from(vifast_fssrv::ns::NS_EP),
+            raw_info,
+            mr[0],
+            mr[1],
+            mr[2],
+            mr[3],
+        );
+        if r[0] != 0 {
+            // `InvalidCapability` (1) = `NS_EP` vắng ⇒ namesrv **không có** — fail-closed có tên.
+            return Err(if r[0] == 1 {
+                NsWireError::NoService
+            } else {
+                NsWireError::Transport(r[0] as u32)
+            });
+        }
+        note_received(r[2]);
+        let caps = read_received_caps();
+        let reply_cap = if caps.count > 0 {
+            Some(caps.slots[0])
+        } else {
+            None
+        };
+        Ok(NsReply {
+            label: info_label(r[2]),
+            length: info_length(r[2]),
+            mr: [r[3], r[4], r[5], r[6]],
+            cap: reply_cap,
+        })
     }
-    // Cap Endpoint của `blk` do kernel cài vào receive window. Runtime chỉ đọc được số cap từ
-    // header nếu ta ghi `MessageInfo` vừa nhận vào header (`note_received` — cùng khuôn
-    // `capa_server_user`); thiếu bước này `info_caps` đọc số cũ (0) và đăng ký bị từ chối.
-    vifast_user_abi::note_received(r[2]);
-    let cap_count = read_received_caps().count;
-    // `ns.vidl` có **một** method `register`; kernel đã kiểm arity + cài cap Endpoint vào window.
-    // Ở đây chỉ cần xác nhận **có** cap (`cap_count != 0`) rồi trả `OK` — tên `blk` là hằng của
-    // ảnh (`fssrv::ns::BLK_NAME`), không có bảng tên thứ hai để lệch.
-    let status = if cap_count == 0 { 5 } else { 0 };
-    table.register(BLK_NAME, ep::BLK_REQ_U64 as u32);
-    let (raw, words) = nsv::encode_register_reply(status);
-    let _ = syscall7(
-        SYS_NB_SEND,
-        ep::BLK_REPLYLY_U64,
-        raw,
-        words[0],
-        words[1],
-        words[2],
-        words[3],
-    );
-    // **Nhường lượt ngay** để `nvmesrv` (đang `NBRecv` trên ô 47 chờ reply đăng ký) **lấy** message
-    // vừa gửi. Không nhường, lượt `recv(47)` đầu của `IpcBlk::negotiate` sẽ nhận **chính** reply
-    // đăng ký (cùng `label=0|REPLY_BIT`) ⇒ tưởng `capacity=0` và từ chối `NOFS` (đo được `Refused 3`).
-    yield_cpu();
-    true
+}
+
+/// Tra tên `blk` với **namesrv thật**: `Ok(cptr)` ⇔ tên đã đăng ký (cap reply nếu kernel cài
+/// được); `Err(Missing)` ⇔ namesrv sống nhưng `blk` chưa đăng ký (chờ `nvmesrv`); lỗi khác ⇒
+/// fail-closed **có tên** (không mount nửa đường).
+///
+/// **`KT-425`** — khi namesrv xác nhận tên **mà** reply không kèm cap (mô hình IPC: cap qua IPC
+/// **mất `RIGHT_GRANT`** ⇒ namesrv U-mode không chuyển tiếp được cap dịch vụ —
+/// `docs/k1c-ipc-semantics.md` §10), fs dùng cap **rig** `proc_nvme::publish` đã cấp cho chính nó
+/// ở ô [`ep::BLK_REQ_U64`] (cùng object `Endpoint` với cap `nvmesrv` đăng ký). Đây **không** phải
+/// đoán ô: cap đó là của chính fs, cấp lúc boot; `lookup` chỉ xác nhận dịch vụ đã đăng ký.
+fn lookup_blk() -> Result<u64, NsError> {
+    Ok(NsClient::new(IpcNs)
+        .lookup_cap(BLK_NAME)?
+        .unwrap_or(u64::from(ep::BLK_REQ_U64)))
 }
 
 /// Mount volume NVMe **qua `blk.vidl`** rồi tự kiểm đọc/ghi tệp runner seed.
 ///
 /// Trả `true` ⇔ mount + đọc `/nvme.txt` khớp + ghi `/nvme-out.txt` + `fsync` thành công; lỗi in
 /// **một** dòng `# fs: nvme err=…` có tên rồi `false` (fail-closed, không mount nửa vời).
-fn nvme_mount_and_verify(inv: &mut SysInvoke, table: &mut NameTable) -> bool {
-    let ep = match table.lookup_blk() {
-        Ok(ep) => ep,
-        Err(error) => {
-            ev_line!("fs", "ns lookup name=blk err={}", error.name());
-            return false;
-        }
-    };
-    ev_line!("fs", "ns lookup name=blk ep={} ok=1", ep);
+fn nvme_mount_and_verify(inv: &mut SysInvoke, blk_cap: u64) -> bool {
+    ev_line!("fs", "ns lookup name=blk ep={} ok=1", blk_cap);
     if let Err(code) = inv.invoke(
         SHARED_SLOT,
         MAP,
@@ -548,7 +585,7 @@ fn nvme_mount_and_verify(inv: &mut SysInvoke, table: &mut NameTable) -> bool {
         ev_line!("fs", "nvme shared_map err={}", code);
         return false;
     }
-    let ipc = match IpcBlk::negotiate(IpcWire) {
+    let ipc = match IpcBlk::negotiate(IpcWire { blk: blk_cap }) {
         Ok(ipc) => ipc,
         Err(error) => {
             ev_line!("fs", "nvme connect err={}", error.name());
@@ -1103,8 +1140,10 @@ fn rt_main() {
     // **`KT-423h`** — chờ `nvmesrv` (`run`) đăng ký `blk` trên kênh `ns.vidl` rồi mount volume
     // NVMe **qua `blk.vidl`** (`IpcBlk`). Boot không có `-device nvme` không ai gửi ⇒ `NB_Recv`
     // trả `Busy` mỗi lượt (không đổi hành vi đường virtio-blk).
-    let mut namesrv = NameTable::new();
     let mut nvme_state: u8 = 0;
+    let mut lookup_ticks = 0u64;
+    let mut ns_absent = false;
+    let mut ns_probed = false;
     let mut svc = Svc::new();
     let mut turns = 0u64;
     let mut announced = false;
@@ -1112,14 +1151,52 @@ fn rt_main() {
     let mut reply_ok = false;
     let mut recv_err = 0u64;
     loop {
-        // **`KT-423h`** — chờ `nvmesrv` đăng ký tên `blk`; nhận xong thì mount NVMe ngay trong
-        // lượt này (các lượt `read`/`write` của `blk.vidl` chạy `NBSend`/`NBRecv` + `Yield`, nên
-        // `nvmesrv` có lượt để phục vụ). Xong/không xong đều đóng vòng bằng `BLK_DONE`.
-        if nvme_state == 0 && poll_namesrv(&mut namesrv) {
-            let mounted = nvme_mount_and_verify(&mut inv, &mut namesrv);
-            nvme_state = if mounted { 1 } else { 2 };
-            let done = info(BLK_DONE_LABEL, 0, false, 0);
-            let _ = syscall7(SYS_NB_SEND, ep::BLK_REQ_U64, done, 0, 0, 0, 0);
+        // **`KT-425`** — tra `blk` với **namesrv thật**; có cap thì mount NVMe ngay (các lượt
+        // `read`/`write` của `blk.vidl` chạy `NBSend`/`NBRecv` + `Yield`, nên `nvmesrv` có lượt
+        // phục vụ). Xong/không xong đều đóng vòng bằng `BLK_DONE`.
+        //
+        // **Trước khi xác nhận namesrv sống**, tra **mỗi lượt** (không phải mỗi 64): `Call` vào
+        // cap `NS_EP` **vắng** trả `InvalidCapability` ngay (không chặn), còn lượt đầu sau khi
+        // namesrv nạp (ngay sau `exec`, trước lượt đầu của nó và của `nvmesrv`) cho ca âm
+        // `SlotEmpty` **tất định** — fssrv nhận lượt trước `nvmesrv` trong cùng vòng. Thấy
+        // namesrv trả lời rồi thì giãn về mỗi 64 lượt (poll `SlotEmpty` = chờ `nvmesrv`).
+        lookup_ticks += 1;
+        if nvme_state == 0 && (!ns_probed || lookup_ticks % 64 == 1) {
+            match lookup_blk() {
+                Ok(cap) => {
+                    ns_probed = true;
+                    let mounted = nvme_mount_and_verify(&mut inv, cap);
+                    nvme_state = if mounted { 1 } else { 2 };
+                    let done = info(BLK_DONE_LABEL, 0, false, 0);
+                    let _ = syscall7(SYS_NB_SEND, ep::BLK_REQ_U64, done, 0, 0, 0, 0);
+                }
+                Err(NsError::Missing) => {
+                    // Ca âm **có tên**: namesrv sống, `blk` chưa đăng ký (`nvmesrv` chưa chạy) —
+                    // in **một** lần (runner neo dòng này), sau đó chỉ chờ.
+                    if !ns_probed {
+                        ns_probed = true;
+                        ev_line!("fs", "ns lookup name=blk err=SlotEmpty failclosed=1");
+                    }
+                }
+                // **`KT-425`** — namesrv nạp **sau** `exec` thành công đầu tiên (ngân sách
+                // object/mapping của ảnh): `NoService` (không có cap `NS_EP` hoặc chưa có server)
+                // ⇒ **chờ**, không mount nửa đường; lỗi khác (transport/reply hỏng) ⇒ fail-closed.
+                Err(NsError::NoService) => {
+                    if !ns_absent {
+                        ns_absent = true;
+                        ev_line!("fs", "ns lookup name=blk err=InvalidCapability(1) waiting=1");
+                    }
+                }
+                Err(error) => {
+                    ev_line!(
+                        "fs",
+                        "ns lookup name=blk err={}({}) failclosed=1",
+                        error.name(),
+                        error.code()
+                    );
+                    nvme_state = 2;
+                }
+            }
         }
         // `NB_Recv` + `Yield`: `Busy` (14) = hàng rỗng (chưa có request), **không** phải lỗi.
         // Lỗi khác `Busy` (vd 5 `InvalidArgument` của header/window) in **một lần** có tên.

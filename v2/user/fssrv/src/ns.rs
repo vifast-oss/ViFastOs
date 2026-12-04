@@ -1,236 +1,72 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Đăng ký `fssrv` với `namesrv` qua `ns.vidl` (endpoint `NS_EP = 28`).
+//! **`KT-425`** (`D2-280`) — **client `ns.vidl`** của `fssrv`/`nvmesrv`: tra `blk` qua
+//! **`namesrv` thật** (tiến trình U-mode độc lập), thay `NameTable` **tạm** của `KT-423h`.
 //!
-//! # Vì sao chỉ là **request builder**, không phải client đầy đủ
+//! # Vì sao là **client có wire tách được**, không phải bảng tên thứ hai
 //!
-//! `namesrv` đã có lõi kiểm chứng trên host (`v2/user/namesrv/`, `KT-420`); `KT-422c` là nơi nối
-//! vòng IPC thật (`Recv` → lookup → reply) trong ảnh sản phẩm. Tệp này giữ phần **thuần** mà
-//! `fssrv` cần và kiểm được trên host: hằng bố cục boot [`NS_EP`], tên dịch vụ, và request
-//! `ns.register` đóng gói bằng stub sinh tự động — **một nguồn** với `spec/protocols/ns.vidl`.
+//! `KT-423h` phải giữ một `NameTable` bounded **trong** `fssrv` vì ảnh chưa có tiến trình
+//! `namesrv`. `KT-425` dựng tiến trình đó (`v2/user/namesrv` + `namesrv_qemu.rs`) ⇒ `fssrv`
+//! không còn lý do giữ bảng: mọi thao tác đi qua `Call(NS_EP)` đúng `spec/protocols/ns.vidl`.
+//! Tệp này chỉ còn **bộ chuyển**: byte dây (`vifast_idl::ns`) + ánh xạ mã trạng thái **có tên**
+//! (`spec/abi.toml [error]`, tra bảng — không chép số tay) + một trait [`NsWire`] để host test
+//! chạy **toàn bộ** logic mà không cần QEMU (`D2-05`: đỏ trước).
 //!
-//! # Vì sao `NS_EP = 28` là hằng **chép** (và được canh bằng máy)
+//! # Fail-closed **có tên**
 //!
-//! `NS_EP` thuộc **bố cục boot** (`BootCapLayout`, `boot_abi = 2` — `KT-420b`), không phải hằng
-//! của dịch vụ này. Chương trình U-mode không link crate kernel nên phải có bản sao; bản sao được
-//! `v2/tools/check-boot-abi.py` đối chiếu **từng giá trị** với
-//! `v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs` (luật 3 của checker). Ở đây chỉ **một** chỗ
-//! khai, để `KT-422c` không phải chép lại lần thứ ba.
+//! | tình huống | `NsError` | mã ABI |
+//! |---|---|---|
+//! | `NS_EP` không có cap (namesrv vắng) | [`NsError::NoService`] | `InvalidCapability` 1 |
+//! | tên sai `[a-z0-9_-]{1,16}` | [`NsError::BadName`] | `InvalidArgument` 5 |
+//! | đăng ký trùng tên | [`NsError::Occupied`] | `SlotOccupied` 7 |
+//! | tra tên chưa đăng ký | [`NsError::Missing`] | `SlotEmpty` 8 |
+//! | bảng namesrv đầy | [`NsError::Busy`] | `Busy` 14 |
+//!
+//! `lookup` thành công **phải** mang cap (reply cap của `ns.vidl`); thiếu cap ⇒ `BadReply`
+//! — không đoán slot, không dùng cap cũ.
+//!
+//! # `NS_EP = 28` là hằng bố cục boot
+//!
+//! `NS_EP` thuộc `BootCapLayout` (`KT-420b`), không phải hằng của dịch vụ. Chương trình U-mode
+//! không link crate kernel ⇒ bản sao ở đây được `v2/tools/check-boot-abi.py` đối chiếu **từng
+//! giá trị** với `proc_abi.rs` (luật 3 của checker).
 
 use vifast_idl::ns;
 
-/// Endpoint `namesrv` trong bố cục boot (`boot_abi = 2`, `KT-420b`).
+/// Endpoint `namesrv` trong bố cục boot (`boot_abi = 3`, `KT-420b`/`KT-425`).
 pub const NS_EP: u32 = 28;
 
-/// Tên dịch vụ đăng ký với `namesrv` (`ns.vidl`: `bytes16` ⇒ tối đa [`NAME_MAX`] byte).
+/// Tên dịch vụ FS đăng ký với `namesrv` (`ns.vidl`: `bytes16` ⇒ tối đa [`NAME_MAX`] byte).
 pub const SERVICE_NAME: &[u8] = b"fs";
+
+/// Tên endpoint NVMe mà `nvmesrv` đăng ký (`spec/protocols/ns.vidl` `bytes16`).
+pub const BLK_NAME: &[u8] = b"blk";
 
 /// Độ dài tối đa của tên trong `ns.vidl` (`bytes16`).
 pub const NAME_MAX: usize = 16;
 
 /// Request `ns.register("fs")` — trả `(MessageInfo, MR0..MR3)` để gửi tới [`NS_EP`].
 ///
-/// Đường sản phẩm (`KT-422c`): `Send(ns_ep, info, mr)` kèm cap `Endpoint` của `fssrv` trong
-/// send window; `namesrv` giữ CPTR + badge. Hàm này **không** gửi gì (0 syscall) nên host test
-/// kiểm được đúng byte dây.
+/// Đường sản phẩm: `Call(NS_EP, info, mr)` kèm cap `Endpoint` của `fssrv` trong send window;
+/// `namesrv` giữ CPTR + badge rồi trả `u32` status. Hàm này **không** gửi gì (0 syscall) nên
+/// host test kiểm được đúng byte dây.
 pub fn register_request() -> (u64, [u64; 4]) {
     ns::encode_register(field(SERVICE_NAME), SERVICE_NAME.len() as u32)
 }
 
-/// Request `ns.lookup(name)` — client (`shell`, `rt::exec`) dùng để tìm endpoint `fs`.
+/// Request `ns.lookup(name)` — client (`fs_qemu`, `nvmesrv`) dùng để tìm endpoint dịch vụ.
 pub fn lookup_request(name: &[u8]) -> Option<(u64, [u64; 4])> {
-    if name.is_empty() || name.len() > NAME_MAX {
+    if !valid_name(name) {
         return None;
     }
     Some(ns::encode_lookup(field(name), name.len() as u32))
 }
 
-/// Đệm `name` vào trường nội tuyến `bytes16` (đệm 0). `name` dài hơn [`NAME_MAX`] bị **cắt** ở
-/// đây chỉ vì hàm là `const`-friendly; caller phải kiểm trước (`lookup_request` trả `None`).
+/// Đệm `name` vào trường nội tuyến `bytes16` (đệm 0); caller phải kiểm `valid_name` trước.
 fn field(name: &[u8]) -> [u8; NAME_MAX] {
     let mut out = [0u8; NAME_MAX];
     let len = core::cmp::min(name.len(), NAME_MAX);
     out[..len].copy_from_slice(&name[..len]);
     out
-}
-
-// ---------------------------------------------------------------------------------------------
-// **`KT-423h`** — bảng đăng ký tên **trong ảnh** (`fssrv` là chủ sở hữu tạm khi chưa có tiến
-// trình `namesrv` riêng — nợ `KT-420b`/`KT-424`) + tra cứu `blk` fail-closed.
-//
-// Vì sao ở đây: ảnh `product-all` chưa có rig `namesrv` (chưa có tiến trình thứ 6 — `MAX_PROCS`
-// là hằng bố cục, không nới). `fssrv` vì thế giữ **bảng tên** đúng ngữ nghĩa `ns.vidl`
-// (`register`/`lookup`/`unregister`, tên `[a-z0-9_-]{1,16}`, trùng ⇒ `SlotOccupied`, không có ⇒
-// `SlotEmpty`, đầy ⇒ `Busy`) để `nvmesrv` đăng ký `blk` và `fssrv` **tra ra** endpoint trước khi
-// mount. Hợp đồng dây vẫn là `vifast-idl::ns` (một nguồn với `spec/protocols/ns.vidl`); host test
-// đối chiếu bảng này với **lõi `vifast-namesrv` thật** (`tests` dưới) nên không có bản sao ngữ
-// nghĩa thứ hai. Khi `KT-420b` dựng `namesrv` thành tiến trình, chỗ này chỉ đổi thành `Call`.
-// ---------------------------------------------------------------------------------------------
-
-/// Tên endpoint NVMe mà `nvmesrv` đăng ký (`spec/protocols/ns.vidl` `bytes16`).
-pub const BLK_NAME: &[u8] = b"blk";
-
-/// Số tên tối đa của bảng trong một ảnh (bounded — đầy ⇒ [`ABI_BUSY`]).
-pub const MAX_NAMES: usize = 4;
-
-/// Mã trạng thái của `ns.vidl` — **số** lấy từ bảng `[error]` (test `ma_trang_thai_khop_bang_abi`
-/// ở cuối tệp đối chiếu `vifast_abi::ERRORS`).
-pub const ABI_OK: u32 = 0;
-/// `SlotOccupied` (7) — tên đã có (không ghi đè cap cũ — chống đánh tráo dịch vụ).
-pub const ABI_OCCUPIED: u32 = 7;
-/// `SlotEmpty` (8) — tên chưa đăng ký.
-pub const ABI_SLOT_EMPTY: u32 = 8;
-/// `Busy` (14) — bảng đầy.
-pub const ABI_BUSY: u32 = 14;
-
-/// Lỗi tra cứu của `fssrv` — **fail-closed có tên** khi `namesrv` chưa có endpoint.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NsLookupError {
-    /// Bảng không có tên `blk` (`SlotEmpty` 8) — `fssrv` **không** mount.
-    NoEndpoint,
-    /// Tên sai `ns.vidl` (rỗng/quá 16/ký tự lạ).
-    BadName,
-}
-
-impl NsLookupError {
-    /// Tên để in evidence (`D2-102`).
-    pub const fn name(self) -> &'static str {
-        match self {
-            NsLookupError::NoEndpoint => "NoEndpoint",
-            NsLookupError::BadName => "BadName",
-        }
-    }
-
-    /// Mã ABI gốc (`SlotEmpty` 8 / `InvalidArgument` 5).
-    pub const fn code(self) -> u32 {
-        match self {
-            NsLookupError::NoEndpoint => ABI_SLOT_EMPTY,
-            NsLookupError::BadName => crate::status::ABI_INVALID_ARGUMENT,
-        }
-    }
-}
-
-/// Một ô: tên + CPTR endpoint của dịch vụ (bảng **không** giữ cap — cap đã ở CSpace của ảnh).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct NameEntry {
-    name: [u8; NAME_MAX],
-    len: u8,
-    ep: u32,
-}
-
-impl NameEntry {
-    const EMPTY: NameEntry = NameEntry {
-        name: [0; NAME_MAX],
-        len: 0,
-        ep: 0,
-    };
-
-    fn name_bytes(&self) -> &[u8] {
-        &self.name[..self.len as usize]
-    }
-}
-
-/// Bảng tên **có biên** của ảnh (`ns.vidl` thu nhỏ, xem đầu mục).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NameTable {
-    entries: [NameEntry; MAX_NAMES],
-    len: usize,
-}
-
-impl Default for NameTable {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl NameTable {
-    /// Bảng rỗng.
-    pub const fn new() -> Self {
-        Self {
-            entries: [NameEntry::EMPTY; MAX_NAMES],
-            len: 0,
-        }
-    }
-
-    /// Số tên đã đăng ký.
-    pub fn len(&self) -> usize {
-        self.len
-    }
-
-    /// Bảng rỗng?
-    pub fn is_empty(&self) -> bool {
-        self.len == 0
-    }
-
-    /// Đăng ký `name` cho endpoint `ep`; trả mã `ns.vidl` (`OK`/`INVALID`/`OCCUPIED`/`BUSY`).
-    pub fn register(&mut self, name: &[u8], ep: u32) -> u32 {
-        if !valid_name(name) {
-            return crate::status::ABI_INVALID_ARGUMENT;
-        }
-        if self.find(name).is_some() {
-            return ABI_OCCUPIED;
-        }
-        if self.len == MAX_NAMES {
-            return ABI_BUSY;
-        }
-        let mut field = [0u8; NAME_MAX];
-        field[..name.len()].copy_from_slice(name);
-        self.entries[self.len] = NameEntry {
-            name: field,
-            len: name.len() as u8,
-            ep,
-        };
-        self.len += 1;
-        ABI_OK
-    }
-
-    /// Tra `name` → CPTR endpoint; `Err(mã ns.vidl)` nếu sai/không có.
-    pub fn lookup(&self, name: &[u8]) -> Result<u32, u32> {
-        if !valid_name(name) {
-            return Err(crate::status::ABI_INVALID_ARGUMENT);
-        }
-        match self.find(name) {
-            Some(index) => Ok(self.entries[index].ep),
-            None => Err(ABI_SLOT_EMPTY),
-        }
-    }
-
-    /// Bỏ đăng ký (dồn ô — `len` luôn là số ô đang dùng).
-    pub fn unregister(&mut self, name: &[u8]) -> u32 {
-        let Some(mut index) = self.find(name) else {
-            return if valid_name(name) {
-                ABI_SLOT_EMPTY
-            } else {
-                crate::status::ABI_INVALID_ARGUMENT
-            };
-        };
-        while index + 1 < self.len {
-            self.entries[index] = self.entries[index + 1];
-            index += 1;
-        }
-        self.len -= 1;
-        self.entries[self.len] = NameEntry::EMPTY;
-        ABI_OK
-    }
-
-    /// tra `blk` — lỗi **có tên** để `fssrv` dừng trước khi mount (fail-closed).
-    pub fn lookup_blk(&self) -> Result<u32, NsLookupError> {
-        match self.lookup(BLK_NAME) {
-            Ok(ep) => Ok(ep),
-            Err(ABI_SLOT_EMPTY) => Err(NsLookupError::NoEndpoint),
-            Err(_) => Err(NsLookupError::BadName),
-        }
-    }
-
-    fn find(&self, name: &[u8]) -> Option<usize> {
-        let mut index = 0;
-        while index < self.len {
-            if self.entries[index].name_bytes() == name {
-                return Some(index);
-            }
-            index += 1;
-        }
-        None
-    }
 }
 
 /// Tên hợp lệ theo `ns.vidl`: `1..=NAME_MAX` byte, `[a-z0-9_-]`.
@@ -249,12 +85,422 @@ pub fn valid_name(name: &[u8]) -> bool {
     true
 }
 
+/// Mã lỗi ABI — **tra bảng** `spec/abi.toml [error]` (sinh vào `vifast_abi::ERRORS`), `D2-11`.
+const fn abi_u32(name: &str) -> u32 {
+    let mut index = 0;
+    while index < vifast_abi::ERRORS.len() {
+        if str_eq(vifast_abi::ERRORS[index].0, name) {
+            return vifast_abi::ERRORS[index].1 as u32;
+        }
+        index += 1;
+    }
+    0
+}
+
+/// So `&str` trong `const fn`.
+const fn str_eq(left: &str, right: &str) -> bool {
+    let (left, right) = (left.as_bytes(), right.as_bytes());
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut index = 0;
+    while index < left.len() {
+        if left[index] != right[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// Lỗi client `ns.vidl` — **có tên**, mỗi biến thể mang mã ABI gốc.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NsError {
+    /// `NS_EP` không có cap (namesrv vắng) — `InvalidCapability` 1: **không** mount nửa đường.
+    NoService,
+    /// Tên sai `ns.vidl` — `InvalidArgument` 5.
+    BadName,
+    /// Tên đã đăng ký — `SlotOccupied` 7 (không ghi đè cap cũ).
+    Occupied,
+    /// Tên chưa đăng ký — `SlotEmpty` 8.
+    Missing,
+    /// Bảng namesrv đầy — `Busy` 14.
+    Busy,
+    /// Lỗi transport khác (mã syscall/`Call`).
+    Transport(u32),
+    /// Reply sai hình (label/length/thiếu cap) — fail-closed, không đoán.
+    BadReply,
+}
+
+impl NsError {
+    /// Tên để in evidence (`D2-102`) — **trùng** tên mã `spec/abi.toml [error]` khi có.
+    pub const fn name(self) -> &'static str {
+        match self {
+            NsError::NoService => "InvalidCapability",
+            NsError::BadName => "InvalidArgument",
+            NsError::Occupied => "SlotOccupied",
+            NsError::Missing => "SlotEmpty",
+            NsError::Busy => "Busy",
+            NsError::Transport(_) => "Transport",
+            NsError::BadReply => "BadReply",
+        }
+    }
+
+    /// Mã ABI gốc (`0` cho lỗi không có mã tương ứng — `Transport`/`BadReply` in kèm số).
+    pub const fn code(self) -> u32 {
+        match self {
+            NsError::NoService => abi_u32("InvalidCapability"),
+            NsError::BadName => abi_u32("InvalidArgument"),
+            NsError::Occupied => abi_u32("SlotOccupied"),
+            NsError::Missing => abi_u32("SlotEmpty"),
+            NsError::Busy => abi_u32("Busy"),
+            NsError::Transport(code) => code,
+            NsError::BadReply => 0,
+        }
+    }
+}
+
+/// Reply thô một lời gọi `ns.vidl` — đủ cho mọi method của interface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NsReply {
+    /// `label` của `MessageInfo` (có `REPLY_BIT`).
+    pub label: u32,
+    /// `length` (số MR) của `MessageInfo`.
+    pub length: u8,
+    /// `MR0..MR3` của reply.
+    pub mr: [u64; 4],
+    /// CPTR cap nhận được trong reply (`lookup` thành công) — từ receive window.
+    pub cap: Option<u64>,
+}
+
+/// Lỗi tầng transport của client — tách khỏi ngữ nghĩa `ns.vidl`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NsWireError {
+    /// `Call` trả `InvalidCapability` (1): `NS_EP` vắng/không phải Endpoint (namesrv vắng).
+    NoService,
+    /// Lỗi syscall khác (mã gốc).
+    Transport(u32),
+    /// Reply sai hình (label/arity) — fail-closed.
+    BadReply,
+}
+
+/// Tầng vận chuyển một lời gọi `ns.vidl` — **biên duy nhất** giữa client và IPC của ảnh.
+///
+/// `cap`: CPTR nguồn của cap `Endpoint` dịch vụ cần **trao** cho namesrv (`register`); `None`
+/// cho `lookup`/`unregister`. Reply **có** cap ⇒ `NsReply.cap = Some(cptr)`.
+pub trait NsWire {
+    /// `Call(NS_EP, raw_info, mr)`; `cap = Some(cptr)` ⇒ `set_send_caps([cptr])` trước khi gửi.
+    fn call(
+        &mut self,
+        raw_info: u64,
+        mr: [u64; 4],
+        cap: Option<u64>,
+    ) -> Result<NsReply, NsWireError>;
+}
+
+/// Client `ns.vidl` — thuần logic trên [`NsWire`], host-test được toàn bộ.
+pub struct NsClient<W: NsWire> {
+    wire: W,
+}
+
+impl<W: NsWire> NsClient<W> {
+    /// Bọc một transport.
+    pub const fn new(wire: W) -> Self {
+        Self { wire }
+    }
+
+    /// Transport bên dưới (evidence/đổi trần).
+    pub fn wire(&self) -> &W {
+        &self.wire
+    }
+
+    /// Transport bên dưới (ghi).
+    pub fn wire_mut(&mut self) -> &mut W {
+        &mut self.wire
+    }
+
+    /// `register(name, cap)`; `cap` = CPTR cap `Endpoint` của dịch vụ trong cspace **của ảnh**.
+    pub fn register(&mut self, name: &[u8], cap: u64) -> Result<(), NsError> {
+        if !valid_name(name) {
+            return Err(NsError::BadName);
+        }
+        let (raw, mr) = ns::encode_register(field(name), name.len() as u32);
+        let reply = self.wire.call(raw, mr, Some(cap)).map_err(wire_error)?;
+        let status = ns::decode_register_reply(reply.label, reply.length, &reply.mr)
+            .ok_or(NsError::BadReply)?;
+        status_result(status)
+    }
+
+    /// `lookup(name)` → CPTR cap `Endpoint` **đã cài** vào receive window của ảnh gọi.
+    ///
+    /// Hợp đồng `ns.vidl`: `lookup` **thành công phải** mang cap ⇒ thiếu cap là
+    /// [`NsError::BadReply`] (fail-closed, không đoán slot). Client đã **có** cap dịch vụ từ
+    /// đường khác (ảnh này: rig `proc_nvme::publish`) dùng [`NsClient::lookup_cap`].
+    pub fn lookup(&mut self, name: &[u8]) -> Result<u64, NsError> {
+        self.lookup_cap(name)?.ok_or(NsError::BadReply)
+    }
+
+    /// Như [`NsClient::lookup`] nhưng trả `Ok(None)` khi `namesrv` xác nhận tên **mà** tầng IPC
+    /// không cài cap vào reply.
+    ///
+    /// # Vì sao cần (đo được, không phải giả thuyết)
+    ///
+    /// Cap chuyển qua IPC **mất `RIGHT_GRANT`** (`docs/k1c-ipc-semantics.md` §10) ⇒ `namesrv`
+    /// (tiến trình U-mode) **không thể** chuyển tiếp cap dịch vụ nhận từ `register`: cài thất bại
+    /// **mềm**, `MessageInfo.caps` của reply = 0. Caller phải có cap hợp lệ trong CSpace của
+    /// **chính nó** — ảnh `product-all`: `proc_nvme::publish` đã cấp đúng cap `blk_req` cho
+    /// `fs_qemu` lẫn `nvmesrv` (cùng object `Endpoint`). `Ok(None)` **không** có nghĩa "đoán":
+    /// status đã là `OK`, cap dùng là cap rig của chính caller.
+    pub fn lookup_cap(&mut self, name: &[u8]) -> Result<Option<u64>, NsError> {
+        if !valid_name(name) {
+            return Err(NsError::BadName);
+        }
+        let (raw, mr) = ns::encode_lookup(field(name), name.len() as u32);
+        let reply = self.wire.call(raw, mr, None).map_err(wire_error)?;
+        let status = ns::decode_lookup_reply(reply.label, reply.length, &reply.mr)
+            .ok_or(NsError::BadReply)?;
+        if status != 0 {
+            return Err(status_error(status).unwrap_or(NsError::BadReply));
+        }
+        Ok(reply.cap)
+    }
+
+    /// `unregister(name)` — idempotent theo nghĩa trả `SlotEmpty` nếu chưa có.
+    pub fn unregister(&mut self, name: &[u8]) -> Result<(), NsError> {
+        if !valid_name(name) {
+            return Err(NsError::BadName);
+        }
+        let (raw, mr) = ns::encode_unregister(field(name), name.len() as u32);
+        let reply = self.wire.call(raw, mr, None).map_err(wire_error)?;
+        let status = ns::decode_unregister_reply(reply.label, reply.length, &reply.mr)
+            .ok_or(NsError::BadReply)?;
+        status_result(status)
+    }
+
+    /// Đăng ký tên `blk` (endpoint của `nvmesrv`).
+    pub fn register_blk(&mut self, cap: u64) -> Result<(), NsError> {
+        self.register(BLK_NAME, cap)
+    }
+
+    /// Tra tên `blk` — trả CPTR cap `Endpoint` cài trong receive window của ảnh gọi.
+    pub fn lookup_blk(&mut self) -> Result<u64, NsError> {
+        self.lookup(BLK_NAME)
+    }
+}
+
+/// `Result<u32, NsWireError>` → `Result<(), NsError>` theo mã trạng thái `ns.vidl`.
+fn status_result(status: u32) -> Result<(), NsError> {
+    match status {
+        0 => Ok(()),
+        other => Err(status_error(other).unwrap_or(NsError::BadReply)),
+    }
+}
+
+/// Mã trạng thái `ns.vidl` → [`NsError`] **có tên**; `None` ⇔ mã lạ (fail-closed ở caller).
+fn status_error(status: u32) -> Option<NsError> {
+    if status == abi_u32("InvalidArgument") {
+        Some(NsError::BadName)
+    } else if status == abi_u32("SlotOccupied") {
+        Some(NsError::Occupied)
+    } else if status == abi_u32("SlotEmpty") {
+        Some(NsError::Missing)
+    } else if status == abi_u32("Busy") {
+        Some(NsError::Busy)
+    } else if status == abi_u32("InvalidCapability") {
+        Some(NsError::NoService)
+    } else {
+        None
+    }
+}
+
+/// Lỗi transport của wire → [`NsError`] (giữ mã gốc khi có).
+fn wire_error(error: NsWireError) -> NsError {
+    match error {
+        NsWireError::NoService => NsError::NoService,
+        NsWireError::Transport(code) => NsError::Transport(code),
+        NsWireError::BadReply => NsError::BadReply,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vifast_namesrv::{status, NameService};
+
+    /// Wire **giả** chạy đúng `NameService` của `vifast-namesrv` (một nguồn ngữ nghĩa
+    /// `ns.vidl`) — mô phỏng namesrv mà **không** cần QEMU. CPTR đăng ký chính là "slot" mà
+    /// `NameService` ghi lại, nên reply `lookup` cài đúng cap đó (đúng hợp đồng reply cap).
+    struct FakeNs {
+        service: NameService,
+        calls: u32,
+        absent: bool,
+    }
+
+    impl FakeNs {
+        fn new() -> Self {
+            Self {
+                service: NameService::new(),
+                calls: 0,
+                absent: false,
+            }
+        }
+    }
+
+    impl NsWire for FakeNs {
+        fn call(
+            &mut self,
+            raw_info: u64,
+            mr: [u64; 4],
+            cap: Option<u64>,
+        ) -> Result<NsReply, NsWireError> {
+            self.calls += 1;
+            if self.absent {
+                return Err(NsWireError::NoService);
+            }
+            let label = (raw_info & u64::from(ns::LABEL_MASK)) as u32;
+            let length = ((raw_info >> u64::from(ns::INFO_LENGTH_SHIFT)) & 0x7F) as u8;
+            let request = ns::decode(label, length, &mr).ok_or(NsWireError::BadReply)?;
+            match request {
+                ns::Request::Register { name, len } => {
+                    let status = match cap {
+                        Some(slot) => self.service.register(&name[..len as usize], slot as u32),
+                        None => status::INVALID_CAP,
+                    };
+                    let (info, words) = ns::encode_register_reply(status);
+                    Ok(NsReply {
+                        label: (info & u64::from(ns::LABEL_MASK)) as u32,
+                        length: ((info >> u64::from(ns::INFO_LENGTH_SHIFT)) & 0x7F) as u8,
+                        mr: words,
+                        cap: None,
+                    })
+                }
+                ns::Request::Lookup { name, len } => {
+                    match self.service.lookup(&name[..len as usize]) {
+                        Ok(slot) => {
+                            let (info, words) = ns::encode_lookup_reply(status::OK);
+                            Ok(NsReply {
+                                label: (info & u64::from(ns::LABEL_MASK)) as u32,
+                                length: ((info >> u64::from(ns::INFO_LENGTH_SHIFT)) & 0x7F) as u8,
+                                mr: words,
+                                cap: Some(u64::from(slot)),
+                            })
+                        }
+                        Err(code) => {
+                            let (info, words) = ns::encode_lookup_reply(code);
+                            Ok(NsReply {
+                                label: (info & u64::from(ns::LABEL_MASK)) as u32,
+                                length: ((info >> u64::from(ns::INFO_LENGTH_SHIFT)) & 0x7F) as u8,
+                                mr: words,
+                                cap: None,
+                            })
+                        }
+                    }
+                }
+                ns::Request::Unregister { name, len } => {
+                    let status = self.service.unregister(&name[..len as usize]);
+                    let (info, words) = ns::encode_unregister_reply(status);
+                    Ok(NsReply {
+                        label: (info & u64::from(ns::LABEL_MASK)) as u32,
+                        length: ((info >> u64::from(ns::INFO_LENGTH_SHIFT)) & 0x7F) as u8,
+                        mr: words,
+                        cap: None,
+                    })
+                }
+            }
+        }
+    }
+
+    /// Đăng ký `blk` (cap 46) → tra ra **đúng** cap trong receive window; trùng ⇒ `SlotOccupied`
+    /// **có tên**; `unregister` rồi tra lại ⇒ `SlotEmpty` **có tên** (đúng `ns.vidl`).
+    #[test]
+    fn dang_ky_tra_cuu_va_ca_am_co_ten() {
+        let mut client = NsClient::new(FakeNs::new());
+        assert_eq!(client.lookup_blk(), Err(NsError::Missing));
+        assert_eq!(client.register_blk(46), Ok(()));
+        assert_eq!(client.lookup_blk(), Ok(46));
+        assert_eq!(client.register_blk(47), Err(NsError::Occupied));
+        assert_eq!(client.lookup_blk(), Ok(46), "cap cũ phải giữ nguyên");
+        assert_eq!(client.unregister(BLK_NAME), Ok(()));
+        assert_eq!(client.lookup_blk(), Err(NsError::Missing));
+        assert_eq!(client.unregister(BLK_NAME), Err(NsError::Missing));
+        assert_eq!(client.register(b"HOA", 1), Err(NsError::BadName));
+        assert_eq!(client.lookup(b""), Err(NsError::BadName));
+        // Mã in ra trùng bảng `spec/abi.toml [error]`.
+        assert_eq!(NsError::Missing.code(), abi_u32("SlotEmpty"));
+        assert_eq!(NsError::Occupied.code(), abi_u32("SlotOccupied"));
+        assert_eq!(NsError::BadName.code(), abi_u32("InvalidArgument"));
+        assert_eq!(NsError::NoService.code(), abi_u32("InvalidCapability"));
+        assert_eq!(NsError::Busy.code(), abi_u32("Busy"));
+        assert_eq!(NsError::Busy.name(), "Busy");
+    }
+
+    /// **Namesrv vắng** (`NS_EP` không có cap) ⇒ `NoService` **có tên** ngay, không mount nửa
+    /// đường; không lần gọi nào chạm bảng.
+    #[test]
+    fn namesrv_vang_fail_closed_co_ten() {
+        let mut ns = FakeNs::new();
+        ns.absent = true;
+        let mut client = NsClient::new(ns);
+        assert_eq!(client.lookup_blk(), Err(NsError::NoService));
+        assert_eq!(client.register_blk(46), Err(NsError::NoService));
+        assert_eq!(NsError::NoService.name(), "InvalidCapability");
+        assert_eq!(NsError::NoService.code(), 1);
+    }
+
+    /// Reply thiếu cap cho `lookup` thành công ⇒ `BadReply` (không đoán slot/không dùng cap cũ).
+    #[test]
+    fn lookup_thieu_cap_la_bad_reply() {
+        struct Wire;
+        impl NsWire for Wire {
+            fn call(
+                &mut self,
+                _raw_info: u64,
+                _mr: [u64; 4],
+                _cap: Option<u64>,
+            ) -> Result<NsReply, NsWireError> {
+                let (info, words) = ns::encode_lookup_reply(0);
+                Ok(NsReply {
+                    label: (info & u64::from(ns::LABEL_MASK)) as u32,
+                    length: 1,
+                    mr: words,
+                    cap: None,
+                })
+            }
+        }
+        let mut client = NsClient::new(Wire);
+        assert_eq!(client.lookup_blk(), Err(NsError::BadReply));
+    }
+
+    /// **`KT-425`** — reply `OK` **không** cap (mô hình IPC bỏ `RIGHT_GRANT` khi chuyển cap:
+    /// `namesrv` không chuyển tiếp được cap dịch vụ): `lookup` strict vẫn `BadReply` — **không**
+    /// nới hợp đồng `ns.vidl` — còn [`NsClient::lookup_cap`] trả `Ok(None)` để caller (đã có cap
+    /// rig của chính nó) dùng tiếp, không đoán slot, không bịa cap.
+    #[test]
+    fn lookup_ok_khong_cap_thi_lookup_cap_tra_none() {
+        struct Wire;
+        impl NsWire for Wire {
+            fn call(
+                &mut self,
+                _raw_info: u64,
+                _mr: [u64; 4],
+                _cap: Option<u64>,
+            ) -> Result<NsReply, NsWireError> {
+                let (info, words) = ns::encode_lookup_reply(0);
+                Ok(NsReply {
+                    label: (info & u64::from(ns::LABEL_MASK)) as u32,
+                    length: 1,
+                    mr: words,
+                    cap: None,
+                })
+            }
+        }
+        let mut client = NsClient::new(Wire);
+        assert_eq!(client.lookup_cap(BLK_NAME), Ok(None));
+        assert_eq!(client.lookup(BLK_NAME), Err(NsError::BadReply));
+    }
 
     /// Request đăng ký phải decode lại được thành **đúng** `ns.Request::Register` với tên `fs`,
-    /// `label = METHOD_REGISTER`, `caps = 0`, `length = 3` (bytes16 = 2 word + len).
+    /// `label = METHOD_REGISTER`, `caps = 1`, `length = 3` (bytes16 = 2 word + len).
     #[test]
     fn dang_ky_giai_ma_lai_dung_ten_va_arity() {
         let (info, mr) = register_request();
@@ -273,77 +519,6 @@ mod tests {
             }
             other => panic!("decode register: {other:?}"),
         }
-    }
-
-    /// **`KT-423h`** — bảng tên trong ảnh: đăng ký `blk`, tra ra đúng endpoint; trùng ⇒
-    /// `SlotOccupied`, tên lạ ⇒ `SlotEmpty`, bảng đầy ⇒ `Busy` — **không** ghi đè.
-    #[test]
-    fn bang_ten_dang_ky_va_tra_cuu_blk() {
-        let mut table = NameTable::new();
-        assert_eq!(table.lookup_blk(), Err(NsLookupError::NoEndpoint));
-        assert_eq!(table.register(BLK_NAME, 46), ABI_OK);
-        assert_eq!(table.lookup_blk(), Ok(46));
-        assert_eq!(table.register(BLK_NAME, 99), ABI_OCCUPIED);
-        assert_eq!(table.lookup_blk(), Ok(46), "cap cũ phải giữ nguyên");
-        assert_eq!(table.unregister(BLK_NAME), ABI_OK);
-        assert_eq!(table.lookup_blk(), Err(NsLookupError::NoEndpoint));
-        assert_eq!(table.unregister(BLK_NAME), ABI_SLOT_EMPTY);
-        assert_eq!(
-            table.register(b"HOA", 1),
-            crate::status::ABI_INVALID_ARGUMENT
-        );
-        assert_eq!(table.register(b"", 1), crate::status::ABI_INVALID_ARGUMENT);
-    }
-
-    /// **`KT-423h`** — ngữ nghĩa `register`/`lookup`/`unregister` của bảng phải **trùng** lõi
-    /// `vifast-namesrv` thật trên cùng chuỗi thao tác (một nguồn `ns.vidl`, không bản sao lệch).
-    #[test]
-    fn bang_ten_khop_loi_namesrv_that() {
-        let ops: [(&[u8], u32); 6] = [
-            (b"blk", 46),
-            (b"fs", 7),
-            (b"blk", 99),
-            (b"blk-too-long-name", 1),
-            (b"", 2),
-            (b"blk", 0),
-        ];
-        let mut mine = NameTable::new();
-        let mut theirs = vifast_namesrv::NameService::new();
-        for (name, ep) in ops {
-            assert_eq!(
-                mine.register(name, ep),
-                theirs.register(name, ep),
-                "register {name:?}"
-            );
-        }
-        for name in [&b"blk"[..], b"fs", b"missing", b"blk-too-long-name"] {
-            assert_eq!(mine.lookup(name), theirs.lookup(name), "lookup {name:?}");
-        }
-        assert_eq!(mine.unregister(b"fs"), theirs.unregister(b"fs"));
-        assert_eq!(mine.lookup(b"fs"), theirs.lookup(b"fs"));
-        assert_eq!(mine.len(), theirs.len());
-    }
-
-    /// Mã trạng thái của bảng **khớp bảng `spec/abi.toml` `[error]`** (sinh vào `vifast_abi`).
-    #[test]
-    fn ma_trang_thai_bang_ten_khop_abi() {
-        fn code(name: &str) -> u32 {
-            let mut index = 0;
-            while index < vifast_abi::ERRORS.len() {
-                let (entry, value) = vifast_abi::ERRORS[index];
-                if entry.as_bytes() == name.as_bytes() {
-                    return u32::from(value);
-                }
-                index += 1;
-            }
-            panic!("spec/abi.toml [error] thiếu mã {name}");
-        }
-        assert_eq!(ABI_OK, 0);
-        assert_eq!(ABI_OCCUPIED, code("SlotOccupied"));
-        assert_eq!(ABI_SLOT_EMPTY, code("SlotEmpty"));
-        assert_eq!(ABI_BUSY, code("Busy"));
-        assert_eq!(NsLookupError::NoEndpoint.code(), code("SlotEmpty"));
-        assert_eq!(NsLookupError::BadName.code(), code("InvalidArgument"));
     }
 
     /// `NS_EP` là hằng bố cục boot `KT-420b` — ghim **đúng 28** (bản sao U-mode; máy kiểm

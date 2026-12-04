@@ -27,7 +27,7 @@
 
 use core::fmt::Write;
 
-use vifast_core::CapId;
+use vifast_core::{CapId, TcbState};
 use vifast_core::{
     FaultKind, Machine, Message, MessageInfo, NonReadyTarget, ObjId, ObjType, SlotRef, SuspendMode,
 };
@@ -195,11 +195,27 @@ const RX_PATH: &str = "uart-rx-irq->plic->ring->u-mode";
 const WATCHDOG_SECS: u64 = 600;
 
 /// Một tác vụ U-mode do runtime này chạy.
-struct Task {
+pub(crate) struct Task {
     slot: usize,
     loaded: LoadedInit,
     tf: TrapFrame,
     exited: bool,
+    /// **`KT-425`** — lượt trước chặn ở IPC ⇒ nạp lại `a0..a6` (`apply_ipc_return`).
+    blocked: bool,
+}
+
+impl Task {
+    /// Tác vụ mới (ảnh đã nạp, chưa chạy lượt nào) — **một** chỗ giữ bất biến
+    /// `exited = blocked = false`; `proc_namesrv` dùng chung để không chép lại bố cục.
+    pub(crate) fn new(slot: usize, loaded: LoadedInit, tf: TrapFrame) -> Self {
+        Self {
+            slot,
+            loaded,
+            tf,
+            exited: false,
+            blocked: false,
+        }
+    }
 }
 
 /// Cap/slot kernel dựng cho procsrv/shell — bố cục slot lấy từ [`crate::proc_abi`].
@@ -231,7 +247,7 @@ struct Svc {
     kill_ok: bool,
     shell_exit_core: Option<u64>,
     /// **KT-342** — số lần `exec` thành công trên ảnh sản phẩm (0 ở ảnh không `product-exec`).
-    #[cfg(feature = "product-exec")]
+    /// Không gate theo feature: policy chặn IPC của ô shell đọc nó ở **mọi** ảnh (`KT-425`).
     execs: u64,
 }
 
@@ -442,7 +458,17 @@ fn stop_code(stop: Option<Stop>) -> u64 {
     }
 }
 
-fn turn(task: &mut Task, tcb_obj: ObjId) -> Option<Stop> {
+pub(crate) fn turn(task: &mut Task, tcb_obj: ObjId) -> Option<Stop> {
+    // **`KT-425`** — đường **đánh thức IPC chặn**: TCB `BlockedOn*` (Call/Recv chờ message,
+    // hoặc chờ Reply) chỉ chạy lại **sau khi** core chuyển nó `Ready` (message/reply tới).
+    // Bảng `ALLOWED` **cấm** `BlockedOn* → Running`, nên phải kiểm trạng thái **trước**: trước
+    // bản vá, `transition_tcb` hỏng bị đọc thành "tác vụ đứng ngoài ý muốn" và ảnh PANIC đúng
+    // lúc namesrv (receiver nạp **trễ** sau `exec`) vừa nhận message `Call` của `nvmesrv`.
+    // `None` = **chưa tới lượt** (không phải lỗi) — policy của caller quyết định.
+    let ready = core_bridge::with_machine(|m| m.tcb_state(tcb_obj).ok() == Some(TcbState::Ready));
+    if !ready {
+        return None;
+    }
     user::set_active_slot(task.slot);
     user::bind_core_tcb(tcb_obj);
     let entered = core_bridge::with_machine(|m| {
@@ -452,6 +478,11 @@ fn turn(task: &mut Task, tcb_obj: ObjId) -> Option<Stop> {
     if !entered {
         return None;
     }
+    if task.blocked {
+        // Nửa thứ hai của hợp đồng resume (`sepc += 4` là nửa đầu, ở trap).
+        task.blocked = false;
+        let _ = user::apply_ipc_return(&mut task.tf, tcb_obj);
+    }
     let stop = user::run_task(&task.loaded, &mut task.tf);
     task.tf = user::saved_tf();
     match stop {
@@ -460,12 +491,11 @@ fn turn(task: &mut Task, tcb_obj: ObjId) -> Option<Stop> {
                 let _ = m.tcb_yield(tcb_obj);
             });
         }
-        Stop::Blocked(_) => {}
+        Stop::Blocked(_) => task.blocked = true,
         _ => task.exited = true,
     }
     Some(stop)
 }
-
 /// Cửa sổ RX **ở S-mode**: mở nguồn (IER.RX + PLIC line 10 + cổng external), chờ ngắt thật đẩy
 /// byte vào ring tới khi ring có dữ liệu hoặc hết [`RX_WINDOW_TICKS`], rồi đóng và vét cạn `RBR`.
 ///
@@ -578,12 +608,7 @@ fn run_device_srv<A, B>(
             tcb_obj
         );
     }
-    let mut task = Task {
-        slot,
-        loaded,
-        tf: TrapFrame::zeroed(),
-        exited: false,
-    };
+    let mut task = Task::new(slot, loaded, TrapFrame::zeroed());
     task.tf.x[REG_SP] = user::USER_STACK_TOP;
     task.tf.sepc = task.loaded.entry;
     user::enable_multitask(true);
@@ -624,7 +649,10 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         Ok(report) => report,
         Err(stage) => fail(platform, stage),
     };
-    let procsrv = match user::load_init_slot(PROCSRV_ELF, load_untyped, SLOT_PROCSRV) {
+    // **`KT-425`** — `procsrv` **4 trang stack** (thay 8): chỉ in dòng ≤ 64 B ra UART, 16 KiB dư;
+    // nhường slot mapping cho namesrv (cùng khuôn shell 5→3 trang của `KT-423g`).
+    let procsrv = match user::load_init_slot_with_stack(PROCSRV_ELF, load_untyped, SLOT_PROCSRV, 4)
+    {
         Ok(loaded) => loaded,
         Err(e) => {
             let mut w = PlatformWriter(platform);
@@ -642,7 +670,9 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     // **`KT-423g`** — **3 trang (12 KiB)**: ảnh `/nvmesrv.elf` (driver + DMA, 8 trang segment)
     // cần thêm 2 slot **trong lúc nạp** (`MAX_MAPPINGS` tính trước khi ảnh shell cũ được thu hồi);
     // đo được `# product exec: err=3` khi shell còn 5 trang. Không nới `MAX_MAPPINGS`.
-    let shell = match user::load_init_slot_with_stack(SHELL_ELF, load_untyped, SLOT_SHELL, 3) {
+    // **`KT-425`** — shell **2 trang**: nhường 1 slot mapping (`MAX_MAPPINGS = 64`) cho namesrv;
+    // shell chỉ chạy **trước** `exec` (con nhận stack 1 trang riêng). Không nới hằng nào.
+    let shell = match user::load_init_slot_with_stack(SHELL_ELF, load_untyped, SLOT_SHELL, 2) {
         Ok(loaded) => loaded,
         Err(e) => {
             let mut w = PlatformWriter(platform);
@@ -889,12 +919,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 // sống. Để nó sống tới lúc shell `run /hello.elf` thì `Tcb.Exec` hết slot
                 // (`# product exec: err=3`) và probe PCI sau đó cũng `Obj(NotEnoughMemory)`.
                 // `release()` là API loader đã có (`KT-69`), cùng khuôn `probe.loaded.release()`.
-                let mut task = Task {
-                    slot: SLOT_NETSRV,
-                    loaded,
-                    tf: TrapFrame::zeroed(),
-                    exited: false,
-                };
+                let mut task = Task::new(SLOT_NETSRV, loaded, TrapFrame::zeroed());
                 task.tf.x[REG_SP] = user::USER_STACK_TOP;
                 task.tf.sepc = task.loaded.entry;
                 user::enable_multitask(true);
@@ -980,12 +1005,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                     pci.shell_fail_closed() as u8
                 );
             }
-            let mut probe = Task {
-                slot: SLOT_PCI,
-                loaded,
-                tf: TrapFrame::zeroed(),
-                exited: false,
-            };
+            let mut probe = Task::new(SLOT_PCI, loaded, TrapFrame::zeroed());
             probe.tf.x[REG_SP] = user::USER_STACK_TOP;
             probe.tf.sepc = probe.loaded.entry;
             let mut stop = None;
@@ -1040,6 +1060,8 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     // `Tcb.Exec` con 8,5 KiB ⇒ `Load(Obj(NotEnoughMemory))`; cửa sổ PA 8 MiB của Untyped này còn.
     #[cfg(feature = "product-fs")]
     let mut fs_ram_cap: Option<vifast_core::CapId> = None;
+    #[cfg(feature = "product-fs")]
+    let mut fs_cnode: Option<vifast_core::ObjId> = None;
     #[cfg(feature = "product-fs")]
     let fs_srv = if fs_device {
         // **`KT-422c`** — ảnh `product-all` đã dùng **6/6** khe `Untyped`; `fs_qemu` **dùng lại**
@@ -1098,6 +1120,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                         // cho ảnh `/nvmesrv.elf` khi shell `run` nó (`proc_nvme::lend`). Chính sách
                         // nền tảng, 0 dòng driver.
                         crate::proc_nvme::remember_fs(srv.cnode);
+                        fs_cnode = Some(srv.cnode);
                         // **`KT-423g`** — khung **2 MiB** riêng cho arena DMA của driver NVMe,
                         // retype từ `Untyped` **nạp ảnh** (`load_untyped`): `Untyped` RAM của rig
                         // FS đã cạn (đo `NotEnoughMemory` 9 với `Retype(Frame, 2 MiB)`).
@@ -1118,18 +1141,14 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                             let mut w = PlatformWriter(platform);
                             let _ = writeln!(
                         w,
-                        "# product fs: u-mode rig ram_untyped=8MiB dev_pa=0x{:x} ecam=0x{:x} tcb={}",
+                        "# product fs: u-mode rig ram_untyped=8MiB dev_pa=0x{:x} ecam=0x{:x} tcb={} mappings={}",
                         proc_fs_srv::DEV_PA_BASE,
                         vifast_plat_riscv64::pci::ECAM_BASE,
-                        srv.tcb_obj
+                        srv.tcb_obj,
+                        vifast_plat_riscv64::obj::layer().counts().mappings
                     );
                         }
-                        let mut task = Task {
-                            slot: SLOT_FS,
-                            loaded,
-                            tf: TrapFrame::zeroed(),
-                            exited: false,
-                        };
+                        let mut task = Task::new(SLOT_FS, loaded, TrapFrame::zeroed());
                         task.tf.x[REG_SP] = user::USER_STACK_TOP;
                         task.tf.sepc = task.loaded.entry;
                         Some((task, srv.tcb_obj))
@@ -1175,18 +1194,8 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     let exec_untyped = exec_untyped;
 
     let mut tasks = [
-        Task {
-            slot: SLOT_PROCSRV,
-            loaded: procsrv,
-            tf: TrapFrame::zeroed(),
-            exited: false,
-        },
-        Task {
-            slot: SLOT_SHELL,
-            loaded: shell,
-            tf: TrapFrame::zeroed(),
-            exited: false,
-        },
+        Task::new(SLOT_PROCSRV, procsrv, TrapFrame::zeroed()),
+        Task::new(SLOT_SHELL, shell, TrapFrame::zeroed()),
     ];
     for task in tasks.iter_mut() {
         task.tf.x[REG_SP] = user::USER_STACK_TOP;
@@ -1206,6 +1215,10 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         Some((task, tcb_obj)) => (Some(task), Some(tcb_obj), None),
         None => (None, None, None),
     };
+    // **`KT-425`** — namesrv U-mode (ô 5) nạp **sau** `exec` đầu tiên (ngân sách object/mapping
+    // của cả ảnh); vòng đời `nạp ⇒ một lượt/vòng ⇒ halt` nằm trong [`crate::proc_namesrv::Namesrv`].
+    #[cfg(feature = "product-fs")]
+    let mut ns = crate::proc_namesrv::Namesrv::new();
     user::enable_multitask(true);
     let mut svc = Svc::default();
     let start = platform.now_ticks();
@@ -1240,7 +1253,12 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                         );
                     }
                 }
+                // **`KT-425`** — sau `exec`, ô shell chạy chương trình **người dùng** (`nvmesrv`,
+                // `vishell`, …): `Call`/`Recv` chặn là **bình thường**, vòng chính phải tiếp tục
+                // cho server khác nhận lượt rồi đánh thức lại (`turn` nạp `a0..a6` ở lượt sau).
+                // Shell **thật** (chưa `exec`) hay procsrv chặn thì vẫn là lỗi có tên.
                 Some(Stop::Fault) => fail(platform, "u-mode fault trong pha shell"),
+                Some(Stop::Blocked(_)) | None if idx == T_SHELL && svc.execs > 0 => {}
                 Some(Stop::Halt { .. }) | Some(Stop::Blocked(_)) => {
                     fail(platform, "tac vu dung ngoai y muon")
                 }
@@ -1280,13 +1298,17 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                     proc_exec::Outcome::Empty => {}
                     proc_exec::Outcome::Executed(done) => {
                         svc.execs += 1;
+                        // **`KT-425`** — nạp namesrv **một lần** ngay sau `exec` đầu tiên (trước
+                        // lượt đầu của ảnh mới).
+                        #[cfg(feature = "product-fs")]
+                        ns.after_exec(rig.root, fs_ram_cap, fs_cnode);
                         let report = done.report;
                         let shown = core::str::from_utf8(&done.path[..done.path_len as usize])
                             .unwrap_or("?");
                         let mut w = PlatformWriter(platform);
                         let _ = writeln!(
                             w,
-                            "# product exec: path={} src=fs bytes={} pid={} tcb={} old_entry=0x{:x} new_entry=0x{:x} old_vspace={} new_vspace={} freed_frames={} new_pages={} frames={}->{} objects={}->{} caps={}->{} check={}",
+                            "# product exec: path={} src=fs bytes={} pid={} tcb={} old_entry=0x{:x} new_entry=0x{:x} old_vspace={} new_vspace={} freed_frames={} new_pages={} frames={}->{} objects={}->{} caps={}->{} mappings={}->{} check={}",
                             shown,
                             done.bytes,
                             report.pid,
@@ -1303,6 +1325,8 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                             report.after.objects,
                             report.before.caps,
                             report.after.caps,
+                            report.before.mappings,
+                            report.after.mappings,
                             report.check_ok as u8
                         );
                         // **`KT-428`** (`D2-283`) — bằng chứng bundle cap của ảnh `exec` (ô
@@ -1361,6 +1385,8 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 }
             }
         }
+        #[cfg(feature = "product-fs")]
+        ns.serve();
         // **`KT-421c`** — một lượt `netsrv` U-mode: chương trình tự chạy DHCP → ping → phiên
         // `socket.vidl` → vòng phục vụ hữu hạn rồi `Exit` (trong **một** lượt `turn`). Fault/halt
         // bất thường **không** chặn boot (net là năng lực phụ như probe PCI); runner sẽ thiếu
@@ -1437,6 +1463,8 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                     fs_task.is_some() as u8
                 );
             }
+            #[cfg(feature = "product-fs")]
+            ns.halt();
             #[cfg(feature = "product-exec")]
             {
                 let mut w = PlatformWriter(platform);
