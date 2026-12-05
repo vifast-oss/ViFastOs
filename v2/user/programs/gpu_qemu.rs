@@ -12,6 +12,27 @@
 //! `# gpu: create_2d ok scanout ok fill=… sha=… ok=1`. Runner `v2/test/boot/gpu.sh` chụp PPM
 //! (`screendump`) rồi `gpu_ppm.py` so **đúng 4 vùng màu** trên ảnh chụp — bằng chứng pixel thật.
 //!
+//! # `KT-436` — vì sao **không** đăng ký `namesrv` (khác `net`)
+//!
+//! `KT-436` yêu cầu các dịch vụ còn lại (`net`, `gpu`, `input`, `rng`) đăng ký tên qua
+//! `NS_EP`. Với chương trình này, **chưa thể** và **chưa nên**, vì ba lý do đo được:
+//!
+//! 1. **Không có `Endpoint` nào để đăng ký**: đây là driver **một lượt** (bring-up → in evidence
+//!    → `Exit`), không có hợp đồng request/reply trong `spec/protocols/` ⇒ không tồn tại object
+//!    `Endpoint` mang tên dịch vụ. `ns.vidl` `register` **bắt buộc** mang cap `Endpoint` — gửi
+//!    rỗng là request sai hợp đồng, namesrv trả `InvalidCapability` (1).
+//! 2. **Cspace riêng không có `NS_EP`**: rig `proc_gpu` chỉ cấp `35..39` (+ DMA frame), **không** copy
+//!    ô `28`; `Call(28)` trả `InvalidCapability` **ngay** (`KT-436b`, phần kernel — ngoài phạm vi
+//!    user-space của task này).
+//! 3. **namesrv không tồn tại trong ảnh này**: ảnh bật feature `product-gpu`, **không** bật
+//!    `product-fs`/`product-exec` nên `namesrv` (nạp **trễ sau `exec` đầu tiên**, `KT-425`)
+//!    không bao giờ lên.
+//!
+//! Vì vậy chương trình **cố ý không** gọi `ns.register`: thêm một lời gọi luôn hỏng chỉ tạo dòng
+//! evidence giả. Đường đúng là `KT-436b` (kernel: cấp `NS_EP` + `Endpoint` dịch vụ) và định
+//! nghĩa `spec/protocols/<tên>.vidl` trước — khi đó client `ns` sẽ được thêm vào crate và
+//! chương trình này đăng ký **một** lần ngay sau bring-up.
+//!
 //! # Hợp đồng với kernel ([`crate::proc_gpu`], `BootCapLayout` v3)
 //!
 //! | ô | cap |
