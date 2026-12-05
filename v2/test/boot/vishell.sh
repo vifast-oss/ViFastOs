@@ -32,6 +32,13 @@
 # code của luồng con (`# u1b: thread join ok tasks=1 value=42`) và ca âm **join hai lần** trả
 # `BadState` **có tên** (không treo).
 #
+# **`KT-442`** — boot 2 kiểm `u1b-std` đọc/ghi tệp **lớn hơn** `MAX_IO = 512` **liền mạch**:
+# `File::write`/`read` nhận buffer 4 KiB rồi client tự chia **8 lô** 512 B theo `off` (không đổi
+# `fs.vidl`/ABI); dòng evidence `# u1b: file big write=4096 read=4096 match=1 chunks=8` lấy
+# `chunks` từ số request **đo được** (`IpcStats`), byte đọc về khớp từng byte. Kèm hai ca âm:
+# đọc **quá** EOF ⇒ `0` byte không lỗi, và **ghi** khi FS không phục vụ buffer ⇒
+# `InvalidCapability` **có tên** (không giả vờ thành công).
+#
 # # Bằng chứng TAP
 #
 # `1..N` + `ok n - <nhãn>`; exit 0 = xanh, 1 = đỏ, 2 = lỗi môi trường/thiếu công cụ.
@@ -293,6 +300,14 @@ run /u1b-demo.elf')"
     # `open`/`write`/`close` + `open`/`read`/`close` trên đĩa thật, byte khớp; ba ca âm có tên.
     check "u1b: fs.vidl qua server thật mở/ghi/đọc khớp byte" "$log2" \
         '^# u1b: fs ipc open=ok fd=[0-9]+ ep=7 write=12 read=12 match=1$'
+    # **`KT-442`** — tệp 4 KiB: client chia **8 lô** 512 B theo `off` (số lô **đo** từ `IpcStats`),
+    # đọc lại khớp từng byte; hai ca âm có tên (EOF trả 0, ghi khi buffer/FS không phục vụ).
+    check "u1b: tệp 4 KiB ghi/đọc liền mạch (8 lô × 512 B, byte khớp)" "$log2" \
+        '^# u1b: file big write=4096 read=4096 match=1 chunks=8$'
+    check "u1b: ca âm — đọc quá EOF ⇒ 0 byte, không lỗi" "$log2" \
+        '^# u1b: file big eof read=0 ok=1$'
+    check "u1b: ca âm — ghi khi buffer/FS không phục vụ ⇒ InvalidCapability có tên" "$log2" \
+        '^# u1b: file big badcap write err=InvalidCapability ok=1$'
     check "u1b: ca âm — server vắng ⇒ InvalidCapability (không treo)" "$log2" \
         '^# u1b: fs ipc absent slot=[0-9]+ err=InvalidCapability ok=1$'
     check "u1b: ca âm — buffer cap sai ⇒ InvalidCapability" "$log2" \

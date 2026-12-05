@@ -19,6 +19,15 @@
 //! vào send window trước mỗi request qua [`Ipc`] — host test thay `Ipc` bằng mock nên kiểm được
 //! **cả** số cap trong `MessageInfo` lẫn byte trong buffer.
 //!
+//! # Buffer lớn: chia lô theo `off` (`KT-442`)
+//!
+//! Khung dây **một** message vẫn là [`MAX_IO`] = 512 B (`fs_qemu` staging 512 B/lượt), nhưng
+//! **buffer của client** không còn bị chặn ở 512 B: [`Fs::read`]/[`Fs::write`] chia buffer lớn
+//! thành các lô `MAX_IO` theo `off` tăng dần — server đã hỗ trợ `off`, **không** đổi `fs.vidl`
+//! hay ABI. Quy ước lỗi giữa đường: `read` giữ byte đã đọc (`Ok(n)` nếu `n > 0`), `write` trả
+//! `Err` ngay (không giả vờ thành công). `File::read`/`write` và `Fs::write_file` hưởng cùng
+//! đường này.
+//!
 //! # Trạng thái nối server thật (`KT-429`, đo lại `KT-438`)
 //!
 //! `KT-429` đã nối client này với **server thật** `fs_qemu` trên đĩa (nhánh `fs.vidl` của
@@ -495,9 +504,40 @@ impl<I: Ipc> Fs<I> {
     }
 
     /// `read(fd, off, buf)` → số byte đọc (`END` ⇒ 0, hết tệp).
+    ///
+    /// **`KT-442`** — `buf` lớn hơn [`MAX_IO`] được đọc **liền mạch**: mỗi lô tối đa [`MAX_IO`]
+    /// byte là **một** request `fs.vidl` (khung dây không đổi), `off` tăng dần; dừng khi gặp lô
+    /// ngắn (hết dữ liệu hiện có) hoặc đủ `buf`. Lỗi giữa đường: đã nhận được > 0 byte thì trả
+    /// `Ok(số byte đã đọc)` — phần đã ghi vào `buf` **không** mất; chưa có byte nào thì trả `Err`.
+    /// Quy ước này khác [`Fs::write`] (ghi lỗi ⇒ `Err` ngay); cả hai ghi ở tài liệu [`File`].
     pub fn read(&mut self, fd: u32, off: u64, buf: &mut [u8]) -> Result<usize, FsError> {
+        let mut total = 0usize;
+        while total < buf.len() {
+            let end = total.saturating_add(MAX_IO).min(buf.len());
+            let chunk_len = end - total;
+            match self.read_once(fd, off.saturating_add(total as u64), &mut buf[total..end]) {
+                Ok(0) => break, // `END`/hết tệp — không còn lô nào
+                Ok(read) => {
+                    total += read;
+                    if read < chunk_len {
+                        break; // lô ngắn ⇒ hết dữ liệu hiện có
+                    }
+                }
+                Err(error) => {
+                    return if total > 0 { Ok(total) } else { Err(error) };
+                }
+            }
+        }
+        Ok(total)
+    }
+
+    /// **Một** message `read` (khung dây ≤ [`MAX_IO`]): `END`/hết tệp ⇒ `Ok(0)`.
+    fn read_once(&mut self, fd: u32, off: u64, buf: &mut [u8]) -> Result<usize, FsError> {
         if buf.is_empty() {
             return Ok(0);
+        }
+        if buf.len() > MAX_IO {
+            return Err(FsError::Invalid);
         }
         let len = u32::try_from(buf.len()).map_err(|_| FsError::Invalid)?;
         let (info, mr) = wire::encode_read(fd, off, len);
@@ -521,18 +561,38 @@ impl<I: Ipc> Fs<I> {
     }
 
     /// `write(fd, off, buf)` → số byte đã ghi.
+    ///
+    /// **`KT-442`** — `buf` lớn hơn [`MAX_IO`] được ghi **liền mạch** theo lô [`MAX_IO`] B
+    /// (`off` tăng dần, mỗi lô một request). Ghi ngắn (`value < len`) ⇒ gửi tiếp phần còn lại ở
+    /// `off + đã ghi` (đúng `fs.vidl`). Lỗi giữa đường ⇒ trả `Err` **ngay** (không giả vờ thành
+    /// công): các lô trước đã nằm ở server và **không** rollback. Reply `OK` mà không ghi được
+    /// byte nào ⇒ [`FsError::BadReply`] (fail-closed, không lặp vô hạn).
     pub fn write(&mut self, fd: u32, off: u64, buf: &[u8]) -> Result<usize, FsError> {
+        let mut total = 0usize;
+        while total < buf.len() {
+            let end = total.saturating_add(MAX_IO).min(buf.len());
+            match self.write_once(fd, off.saturating_add(total as u64), &buf[total..end]) {
+                Ok(0) => return Err(FsError::BadReply),
+                Ok(written) => total += written,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(total)
+    }
+
+    /// **Một** message `write` (khung dây ≤ [`MAX_IO`]); chỉ [`Fs::write`] (đường chia lô) gọi.
+    fn write_once(&mut self, fd: u32, off: u64, buf: &[u8]) -> Result<usize, FsError> {
         if buf.is_empty() {
             return Ok(0);
+        }
+        if buf.len() > MAX_IO {
+            return Err(FsError::Invalid);
         }
         let len = u32::try_from(buf.len()).map_err(|_| FsError::Invalid)?;
         let (info, mr) = wire::encode_write(fd, off, len);
         // `BufferCap` cần `&mut`; server chỉ **đọc** buffer của `write` nên bản `&mut` chỉ để
         // chung một kiểu — không có nhánh nào ghi vào đây.
         let mut copy = [0u8; MAX_IO];
-        if buf.len() > MAX_IO {
-            return Err(FsError::Invalid);
-        }
         copy[..buf.len()].copy_from_slice(buf);
         let reply = self.request(
             info,
@@ -682,7 +742,8 @@ impl<I: Ipc> Fs<I> {
     /// **`KT-428`** — ghi trọn `data` vào `path` (`open` → `write` → `close`), trả số byte.
     ///
     /// `close` chạy **cả** khi `write` lỗi (best-effort) để không bỏ fd ở server — lỗi `write`
-    /// vẫn là lỗi trả về (không nuốt mã nguồn).
+    /// vẫn là lỗi trả về (không nuốt mã nguồn). **`KT-442`** — `data` lớn hơn [`MAX_IO`] được
+    /// [`Fs::write`] chia lô nội bộ, nên `write_file` ghi được tệp lớn liền mạch.
     pub fn write_file(&mut self, path: &[u8], data: &[u8]) -> Result<usize, FsError> {
         let fd = self.open(path)?;
         let written = self.write(fd, 0, data);
@@ -716,11 +777,16 @@ impl<I: Ipc> Fs<I> {
     }
 }
 
-/// Trần buffer I/O của client PoC; vượt trần ⇒ `Invalid` (không cấp phát).
+/// Khung dây của **một** message I/O: một request `read`/`write` chở tối đa 512 B.
 ///
 /// **`KT-428`** — hạ `4096 → 512`: `write` cần một bản `&mut` trên **stack**, mà ảnh `exec` chỉ
-/// có **1 trang stack** (4 KiB, `exec_bytes_with_stack(…, 1)`) ⇒ mảng 4 KiB làm tràn guard. Trần
-/// 512 B đủ cho PoC; nới lại là quyết định của `KT-364a` khi stack ảnh lớn hơn.
+/// có **1 trang stack** (4 KiB, `exec_bytes_with_stack(…, 1)`) ⇒ mảng 4 KiB làm tràn guard; server
+/// `fs_qemu` cũng staging đúng 512 B/lượt (`CLIENT_STAGE_BYTES`). Hằng này **giữ 512**: nó là
+/// trần **một message**, không phải trần buffer của client.
+///
+/// **`KT-442`** — [`Fs::read`]/[`Fs::write`] (và qua đó [`File::read`]/[`File::write`]) chia
+/// buffer **lớn hơn** `MAX_IO` thành nhiều lô `MAX_IO` theo `off` tăng dần (server đã hỗ trợ
+/// `off`, `fs.vidl` **không** đổi). Một lô vượt trần ⇒ [`FsError::Invalid`] (không cắt ngầm).
 pub const MAX_IO: usize = 512;
 
 /// **`KT-428`** — tệp đang mở, API mức `std::fs::File` trên **cùng** client `fs.vidl`.
@@ -729,6 +795,11 @@ pub const MAX_IO: usize = 512;
 /// [`File::read_at`]/[`File::write_at`] không đụng vị trí — đúng hình dạng `Read`/`Write`/`Seek`
 /// của `std` mà `KT-364a` sẽ cần. Handle **mượn** [`Fs`] (`&mut`) nên chỉ một tệp mở tại một thời
 /// điểm trong PoC; `std` thật sẽ dùng fd + bảng của kernel.
+///
+/// **`KT-442`** — bốn method I/O nhận **buffer lớn hơn [`MAX_IO`]**: client chia lô `MAX_IO` B
+/// theo `off` tăng dần (server đã hỗ trợ `off`; `fs.vidl` không đổi). Quy ước lỗi giữa đường:
+/// **`read`** giữ byte đã đọc (trả `Ok(n)` nếu `n > 0`), **`write`** trả `Err` ngay (byte của lô
+/// trước đã ở server, không rollback) — xem [`Fs::read`]/[`Fs::write`].
 pub struct File<'a, I: Ipc> {
     fs: &'a mut Fs<I>,
     fd: u32,
@@ -748,26 +819,32 @@ impl<'a, I: Ipc> File<'a, I> {
     }
 
     /// Đọc tuần tự vào `buf`; trả số byte đọc được (`0` = hết tệp, **không** phải lỗi).
+    ///
+    /// **`KT-442`** — `buf` lớn hơn [`MAX_IO`] được chia lô trong [`Fs::read`]; lỗi giữa đường
+    /// sau khi đã đọc > 0 byte ⇒ trả số byte đã đọc (quy ước `read`).
     pub fn read(&mut self, buf: &mut [u8]) -> Result<usize, FsError> {
         let read = self.read_at(self.offset, buf)?;
         self.offset = self.offset.saturating_add(read as u64);
         Ok(read)
     }
 
-    /// Đọc tại `off`, **không** dời vị trí tuần tự.
+    /// Đọc tại `off`, **không** dời vị trí tuần tự. **`KT-442`** — chia lô qua [`Fs::read`].
     pub fn read_at(&mut self, off: u64, buf: &mut [u8]) -> Result<usize, FsError> {
         self.check_open()?;
         self.fs.read(self.fd, off, buf)
     }
 
     /// Ghi tuần tự; dời `offset` theo số byte server đã nhận.
+    ///
+    /// **`KT-442`** — `buf` lớn hơn [`MAX_IO`] được chia lô trong [`Fs::write`]; lỗi giữa đường
+    /// ⇒ `Err` ngay, `offset` **không** dời (xem quy ước ở [`File`]).
     pub fn write(&mut self, buf: &[u8]) -> Result<usize, FsError> {
         let written = self.write_at(self.offset, buf)?;
         self.offset = self.offset.saturating_add(written as u64);
         Ok(written)
     }
 
-    /// Ghi tại `off`, **không** dời vị trí tuần tự.
+    /// Ghi tại `off`, **không** dời vị trí tuần tự. **`KT-442`** — chia lô qua [`Fs::write`].
     pub fn write_at(&mut self, off: u64, buf: &[u8]) -> Result<usize, FsError> {
         self.check_open()?;
         self.fs.write(self.fd, off, buf)
@@ -880,10 +957,13 @@ pub struct Stat {
 pub mod mock {
     use super::*;
 
-    /// Sức chứa tệp của mock (byte).
-    pub const MAX_FILE: usize = 256;
+    /// Sức chứa tệp của mock (byte) — **`KT-442`** nâng `256 → 4096` để host test kiểm được
+    /// buffer lớn hơn [`MAX_IO`] (tối thiểu 8 lô × 512 B = 4 KiB).
+    pub const MAX_FILE: usize = 4096;
     /// Số byte đầu của `rename` (hai đường dẫn 24 B nối tiếp).
     pub const RENAME_BYTES: usize = PATH_MAX * 2;
+    /// Số request `write` tối đa mock ghi lại `(off, len)` — đủ 8 lô của 4 KiB `KT-442`.
+    const WRITE_TRACE: usize = 16;
 
     /// Server mock một tệp + một thư mục, không cấp phát.
     pub struct MockFs {
@@ -894,6 +974,9 @@ pub mod mock {
         fd_open: bool,
         calls: usize,
         errors: usize,
+        /// Vết `(off, len)` của các request `write` — host test `KT-442` kiểm `off` tăng dần.
+        trace: [(u64, u32); WRITE_TRACE],
+        traced: usize,
     }
 
     impl Default for MockFs {
@@ -920,6 +1003,8 @@ pub mod mock {
                 fd_open: false,
                 calls: 0,
                 errors: 0,
+                trace: [(0, 0); WRITE_TRACE],
+                traced: 0,
             }
         }
 
@@ -931,6 +1016,12 @@ pub mod mock {
         /// Số request bị từ chối (decode/cap sai).
         pub const fn errors(&self) -> usize {
             self.errors
+        }
+
+        /// Vết `(off, len)` của các request `write` đã nhận (tối đa [`WRITE_TRACE`] lượt) —
+        /// host test `KT-442` dùng để kiểm `off` tăng dần của buffer lớn.
+        pub fn write_trace(&self) -> &[(u64, u32)] {
+            &self.trace[..self.traced]
         }
 
         /// Nội dung tệp hiện tại.
@@ -982,6 +1073,12 @@ pub mod mock {
                     }
                 }
                 wire::Request::Write { fd, off, len } => {
+                    // **`KT-442`** — ghi lại `off`/`len` **trước** mọi kiểm khác: test lớn đối
+                    // chiếu đúng vết request mà client đã gửi.
+                    if self.traced < WRITE_TRACE {
+                        self.trace[self.traced] = (off, len);
+                        self.traced += 1;
+                    }
                     let Some(buffer) = cap else {
                         return ERR | (5 << 8);
                     };
@@ -1312,6 +1409,234 @@ mod tests {
         assert_eq!(file.read(&mut buffer), Ok(8));
         assert_eq!(&buffer[..8], b"mot luot");
         file.close().expect("close");
+    }
+
+    // ------------------------------------------- `KT-442`: buffer lớn — chia lô `MAX_IO` B
+
+    /// Dữ liệu mẫu `8 × MAX_IO` byte (4 KiB) — mọi vị trí một giá trị khác nhau.
+    fn mau_lon() -> [u8; 8 * MAX_IO] {
+        let mut data = [0u8; 8 * MAX_IO];
+        for (index, byte) in data.iter_mut().enumerate() {
+            *byte = ((index * 7 + 3) & 0xFF) as u8;
+        }
+        data
+    }
+
+    /// `KT-442` — ghi 4 KiB: client gửi **đúng 8** message `write`, `off` 0/512/…/3584,
+    /// nội dung trên dây khớp **từng byte** (mock đếm message + ghi vết `off`/`len`).
+    #[test]
+    fn file_ghi_4096_thanh_8_lo_off_tang_dan() {
+        let mut fs = client();
+        let data = mau_lon();
+        {
+            let mut file = fs.file(b"/u1b-demo.txt").expect("mo tep");
+            assert_eq!(file.write(&data), Ok(data.len()), "ghi trọn 4096 B");
+            assert_eq!(
+                file.offset(),
+                data.len() as u64,
+                "offset dời theo tổng byte"
+            );
+            file.close().expect("close");
+        }
+        let trace = fs.ipc().write_trace();
+        assert_eq!(trace.len(), 8, "4096 B ⇒ đúng 8 message write (không thừa)");
+        for (index, (off, len)) in trace.iter().enumerate() {
+            assert_eq!(*off, (index * MAX_IO) as u64, "off lô {index}");
+            assert_eq!(*len, MAX_IO as u32, "lô {index} đầy 512 B");
+        }
+        assert_eq!(
+            fs.ipc().contents(),
+            &data[..],
+            "byte trên dây khớp dữ liệu ghi"
+        );
+        // open + 8 write + close = 10 request.
+        assert_eq!(
+            fs.ipc().calls(),
+            10,
+            "đúng 10 message, không lặp/không thừa"
+        );
+    }
+
+    /// `KT-442` — đọc 4 KiB: **8** message `read`, nội dung khớp từng byte.
+    #[test]
+    fn file_doc_4096_thanh_8_lo_noi_dung_khop() {
+        let mut fs = client();
+        let data = mau_lon();
+        assert_eq!(fs.write_file(b"/u1b-demo.txt", &data), Ok(data.len()));
+        let calls_before = fs.ipc().calls();
+        let mut buffer = [0u8; 8 * MAX_IO];
+        {
+            let mut file = fs.file(b"/u1b-demo.txt").expect("mo lai");
+            assert_eq!(file.read(&mut buffer), Ok(data.len()), "đọc trọn 4096 B");
+            assert_eq!(file.offset(), data.len() as u64);
+            file.close().expect("close");
+        }
+        assert_eq!(&buffer[..], &data[..], "byte đọc về khớp từng byte");
+        // open + 8 read + close = 10 request cho riêng lượt đọc 4 KiB.
+        assert_eq!(fs.ipc().calls() - calls_before, 10);
+    }
+
+    /// `KT-442` — lô cuối **ngắn** dừng ở EOF (không gửi lô thừa), buffer rỗng ⇒ 0 message.
+    #[test]
+    fn lo_cuoi_ngan_dung_o_eof_va_rong_khong_gui() {
+        let mut fs = client();
+        let data = mau_lon();
+        let ngan = &data[..MAX_IO + 100]; // 612 B: lô 1 đầy 512, lô 2 ngắn 100
+        {
+            let mut file = fs.file(b"/u1b-demo.txt").expect("mo tep");
+            assert_eq!(file.write(ngan), Ok(ngan.len()));
+            file.close().expect("close");
+        }
+        let want: &[(u64, u32)] = &[(0, MAX_IO as u32), (MAX_IO as u64, 100)];
+        assert_eq!(fs.ipc().write_trace(), want, "lô cuối ngắn đúng 100 B");
+        let calls_before = fs.ipc().calls();
+        let mut buffer = [0u8; 8 * MAX_IO];
+        {
+            let mut file = fs.file(b"/u1b-demo.txt").expect("mo lai");
+            assert_eq!(
+                file.read(&mut buffer),
+                Ok(ngan.len()),
+                "lô 2 ngắn ⇒ dừng, không đọc lô 3"
+            );
+            assert_eq!(&buffer[..ngan.len()], ngan);
+            assert_eq!(
+                file.read(&mut buffer[..1]),
+                Ok(0),
+                "đọc ở EOF ⇒ 0, không lỗi"
+            );
+            let mut rong: [u8; 0] = [];
+            assert_eq!(file.read(&mut rong), Ok(0), "buffer rỗng ⇒ 0 message");
+            assert_eq!(file.write(&rong), Ok(0), "buffer rỗng ⇒ 0 message");
+            file.close().expect("close");
+        }
+        // open + 2 read (lô 1 đầy, lô 2 ngắn) + 1 read EOF + close = 5; hai lượt rỗng không đốt IPC.
+        assert_eq!(fs.ipc().calls() - calls_before, 5);
+    }
+
+    /// IPC giả chuyển tiếp [`mock::MockFs`] nhưng message `read`/`write` thứ `fail_at` trả lỗi
+    /// ABI **giữa đường** — kiểm quy ước lỗi của `KT-442` (không có lô nào “xanh giả”).
+    struct FailNth {
+        inner: mock::MockFs,
+        method: u32,
+        fail_at: usize,
+        seen: usize,
+    }
+
+    impl FailNth {
+        fn new(method: u32, fail_at: usize) -> Self {
+            Self {
+                inner: mock::MockFs::new(),
+                method,
+                fail_at,
+                seen: 0,
+            }
+        }
+    }
+
+    impl Ipc for FailNth {
+        fn call(
+            &mut self,
+            target: u64,
+            info: u64,
+            mr: [u64; 4],
+            cap: Option<BufferCap<'_>>,
+        ) -> Result<IpcReply, FsError> {
+            if vifast_user_abi::info_label(info) == self.method {
+                self.seen += 1;
+                if self.seen == self.fail_at {
+                    return Err(FsError::Abi(5));
+                }
+            }
+            self.inner.call(target, info, mr, cap)
+        }
+    }
+
+    /// `KT-442` — **`read`** lỗi giữa đường: trả số byte đã đọc (`Ok(512)`), không mất lô 1, không
+    /// ghi bừa các lô sau.
+    #[test]
+    fn read_loi_giua_duong_giu_byte_da_doc() {
+        let mut fs = Fs::new(FailNth::new(wire::METHOD_READ, 2), 7, 21);
+        let data = mau_lon();
+        assert_eq!(fs.write_file(b"/u1b-demo.txt", &data), Ok(data.len()));
+        let mut buffer = [0u8; 8 * MAX_IO];
+        {
+            let mut file = fs.file(b"/u1b-demo.txt").expect("mo tep");
+            assert_eq!(
+                file.read(&mut buffer),
+                Ok(MAX_IO),
+                "lô 2 lỗi ⇒ trả byte lô 1, không mất dữ liệu đã đọc"
+            );
+            assert_eq!(&buffer[..MAX_IO], &data[..MAX_IO]);
+            assert!(
+                buffer[MAX_IO..].iter().all(|byte| *byte == 0),
+                "các lô sau lỗi không bị ghi bừa"
+            );
+            assert_eq!(file.offset(), MAX_IO as u64, "offset chỉ dời phần đã đọc");
+            file.close().expect("close");
+        }
+    }
+
+    /// `KT-442` — **`write`** lỗi giữa đường: trả `Err` **ngay** (không `Ok` một phần), byte lô 1
+    /// đã ở server (không rollback) — quy ước ghi rõ trong tài liệu [`File`].
+    #[test]
+    fn write_loi_giua_duong_tra_err_ngay_khong_ok() {
+        let mut fs = Fs::new(FailNth::new(wire::METHOD_WRITE, 2), 7, 21);
+        let data = mau_lon();
+        {
+            let mut file = fs.file(b"/u1b-demo.txt").expect("mo tep");
+            assert_eq!(
+                file.write(&data),
+                Err(FsError::Abi(5)),
+                "lô 2 lỗi ⇒ Err ngay (không Ok byte đã ghi)"
+            );
+            assert_eq!(file.offset(), 0, "write lỗi không dời vị trí");
+            file.close().expect("close");
+        }
+        assert_eq!(
+            fs.ipc().inner.contents().len(),
+            MAX_IO,
+            "lô 1 đã ở server (không rollback)"
+        );
+        assert_eq!(
+            fs.ipc().inner.write_trace().len(),
+            1,
+            "lô lỗi không tới server"
+        );
+    }
+
+    /// `KT-442` — **`NOFS`** (`status = 3`, dịch vụ chưa sẵn sàng) trên đường **ghi** buffer lớn:
+    /// trả [`FsError::NoService`] **có tên** ngay, không giả vờ thành công (không lô nào “xanh”).
+    #[test]
+    fn write_khi_nofs_tra_no_service_co_ten() {
+        /// IPC giả trả **đúng** `status = NOFS` với **cùng** method của request (read/write).
+        struct NoFs;
+        impl Ipc for NoFs {
+            fn call(
+                &mut self,
+                _target: u64,
+                info: u64,
+                _mr: [u64; 4],
+                _cap: Option<BufferCap<'_>>,
+            ) -> Result<IpcReply, FsError> {
+                let method = vifast_user_abi::info_label(info) & !wire::REPLY_BIT;
+                Ok(IpcReply {
+                    info: wire::encode_info(method | wire::REPLY_BIT, 0, 1),
+                    mr: [u64::from(NOFS), 0, 0, 0],
+                })
+            }
+        }
+        let mut fs = Fs::new(NoFs, 7, 21);
+        let mut buffer = [0u8; 8 * MAX_IO];
+        assert_eq!(
+            fs.write(1, 0, &buffer),
+            Err(FsError::NoService),
+            "ghi khi FS chưa sẵn sàng ⇒ NoService có tên"
+        );
+        assert_eq!(
+            fs.read(1, 0, &mut buffer),
+            Err(FsError::NoService),
+            "đọc khi FS chưa sẵn sàng ⇒ NoService có tên"
+        );
     }
 
     #[test]
