@@ -4,10 +4,10 @@
 
 ## Đã làm
 
-- `gpusrv/src/term.rs`: lưới 80×24 ô 8×8, scrollback **160 dòng** (đo: 256 dòng tràn stack U-mode
-  32 KiB), API `write`/`puts`/`putc` + `line(back)` + `ink_pixels()`/`render()` cùng nguồn font
+- `gpusrv/src/term.rs`: lưới tám mươi cột × hai mươi bốn dòng, ô tám × tám, scrollback một trăm sáu mươi dòng (đo: hai trăm
+  năm mươi sáu dòng tràn stack U-mode), API `write`/`puts`/`putc` + `line(back)` + `ink_pixels()`/`render()` cùng nguồn font
   `FONT_8X8`; phím virtio → `term.vidl` → `term.get`.
-- `gpu.sh` ca thêm vẽ màn hình ba mươi dòng, `term_ppm.py` chấm **toàn bộ** pixel: số pixel chữ
+- `gpu.sh` ca thêm vẽ màn hình ba chục dòng, `term_ppm.py` chấm **toàn bộ** pixel: số pixel chữ
   phải bằng mô hình.
 
 ## Bằng chứng
