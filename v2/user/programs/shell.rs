@@ -123,10 +123,22 @@ const FS_REPLY_BUDGET: u32 = 20_000;
 /// **`KT-422c`** — `kind` của tệp thường trên dây FS (`stat`): cùng `INODE_FILE` của FS v4.
 #[cfg(all(shell_exec, shell_fs))]
 const KIND_FILE: u64 = 1;
-/// **`KT-422c`** — trần ảnh `run` (bằng `proc_exec::MAX_ELF_BYTES = 40 KiB`, `KT-401`): tệp lớn
-/// hơn bị từ chối **trước** khi gửi (`err=7`), không để kernel cắt im lặng.
+/// **`KT-422c`** — trần ảnh `run` phía **người dùng** (tệp lớn hơn bị từ chối **trước** khi gửi,
+/// `err=7`, không để kernel cắt im lặng).
+///
+/// **`KT-441`** (`D2-310`): nâng 40 KiB → **64 KiB** = **ngưỡng công bố**. Kernel dùng buffer
+/// `.bss` **63 KiB** (`proc_exec::MAX_ELF_BYTES`, tránh đúng biên 64 KiB) ⇒ tệp trong
+/// `(63, 64] KiB` lọt qua kiểm tra này, được gửi `EXEC_BEGIN` rồi **kernel** từ chối
+/// `TooLarge`(3) — shell dừng ngay sau reply sớm (`EXEC_EARLY_BUDGET`), đây là ca âm của
+/// `exec-budget.sh`. Tệp > 64 KiB vẫn bị shell chặn tại đây.
 #[cfg(shell_exec)]
-const MAX_RUN_BYTES: u64 = 40 * 1024;
+const MAX_RUN_BYTES: u64 = 64 * 1024;
+/// **`KT-441`** — hạn dò reply **sớm** ngay sau `EXEC_BEGIN` (số lượt `Yield`): kernel từ chối
+/// tệp vượt buffer **trước** khi nhận dữ liệu, nên shell dừng trước khi chuyển cả tệp vô ích.
+/// Lượt `run` thành công thì kernel **không** reply ⇒ hết hạn, chuyển ảnh bình thường (8 lượt
+/// `Yield` là dư: sau **một** `Yield` kernel đã `poll` endpoint `ep::EXEC`).
+#[cfg(shell_exec)]
+const EXEC_EARLY_BUDGET: u32 = 8;
 
 /// VA ring UART → shell (kernel map; khớp `vifast_plat_riscv64::uart_console::VA_CON_RING`).
 const VA_CON_RING: u64 = 0x4300_0000;
@@ -645,6 +657,23 @@ fn cmd_run(verb: &[u8], path: &[u8]) {
         put(verb);
         put(b" timeout\n");
         return;
+    }
+    // **`KT-441`** — kernel có thể từ chối **ngay** ở `EXEC_BEGIN` (tệp > buffer 63 KiB): dò
+    // reply lỗi trong ngân sách ngắn (mỗi lượt `Yield`) rồi in mã, **không** chuyển cả tệp vô
+    // ích. Lượt thành công thì kernel **không** reply ⇒ hết ngân sách, chuyển ảnh bình thường.
+    let mut early = EXEC_EARLY_BUDGET;
+    while early > 0 {
+        let (err, info, mr) = recv(ep::REPLY_U64);
+        if err == 0 && info & 0xFFFFF == EXEC_REPLY {
+            put(b"# shell: ");
+            put(verb);
+            put(b" err=");
+            put_u64(mr[0]);
+            put(b"\n");
+            return;
+        }
+        early -= 1;
+        yield_cpu();
     }
     // 3) Chuyển ảnh: mỗi khối 24 B đọc bằng `OP_CAT` (cùng bố cục dây với `cat`).
     let mut offset = 0usize;

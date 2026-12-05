@@ -5,6 +5,12 @@
 # **có tên** (`NotEnoughMemory`) — không PANIC, ảnh cũ **nguyên vẹn** — và một ảnh hỏng **giữa**
 # đường nạp phải **rollback** (map lại ảnh cũ) để shell còn trả lời được.
 #
+# **`KT-441`** (`D2-310`) — phần **trần tệp**: kernel `MAX_ELF_BYTES = 63 KiB` (buffer `.bss`,
+# tránh đúng biên 64 KiB) và shell khai ngưỡng công bố `MAX_RUN_BYTES = 64 KiB`. Runner thêm hai
+# mức: ELF **thật 56 KiB** (> 40 KiB cũ) phải nạp + chạy, và tệp **64 KiB** (đúng ngưỡng công bố,
+# trên buffer kernel) phải bị **kernel** từ chối `TooLarge`(3) **có tên** — không PANIC, ảnh cũ
+# còn sống.
+#
 # # Vì sao cần runner riêng (không nhét vào `vishell.sh`)
 #
 # `vishell.sh` kiểm **hai ứng dụng** của ảnh bằng 4 boot cố định; ở đây đại lượng đo là **hàm của
@@ -24,7 +30,7 @@
 # `1..N` + `ok n - <nhãn>`; exit 0 = xanh, 1 = đỏ, 2 = lỗi môi trường/thiếu công cụ.
 #
 # Dùng:
-#   bash v2/test/boot/exec-budget.sh              # build ảnh + 4 boot QEMU (≈ 1 phút)
+#   bash v2/test/boot/exec-budget.sh              # build ảnh + 6 boot QEMU (≈ 1,5 phút)
 #   bash v2/test/boot/exec-budget.sh --no-build   # dùng ảnh đã build
 #   KT433_LOGDIR=/tmp/kt433 bash v2/test/boot/exec-budget.sh
 set -u
@@ -49,6 +55,12 @@ OLD_CEILING_PAGES=12
 # 20 như trước `KT-436b`: 20 + hello 2 + stack 1 + IPC 1 = **24** = đúng trần đo được.
 BIG_PAGES=20
 OVER_PAGES=30
+# **`KT-441`** — hai mức **trần tệp** (byte thật của ELF, không phải số trang): 56 KiB là ảnh
+# lớn nhất **file-backed** chạy được dưới buffer 63 KiB (mapping 13 trang + stack + IPC = 15 ≤ 24
+# ô, đo được); 64 KiB = **đúng ngưỡng công bố** của shell nhưng **trên** buffer kernel ⇒ kernel
+# phải từ chối `TooLarge`(3) có tên, shell không được chuyển cả tệp (reply sớm).
+BIG_FILE_BYTES=$((56 * 1024))
+OVER_FILE_BYTES=$((64 * 1024))
 CHECKS=0
 FAILS=0
 QEMU=""
@@ -133,6 +145,18 @@ build_fsutil() {
 grow_elf() {
     python3 "$HERE/lib/exec-elf-grow.py" "$ELFS/hello.elf" "$@" ||
         die "dựng ELF đo FAIL ($*)"
+}
+
+# `payload_for_file <nguồn.elf> <byte-đích>` — payload (byte file-backed) cần thêm để tệp đích
+# **đúng** `byte-đích`; `grow_elf` đặt payload ở cuối tệp sau khi căn 4 KiB. In ra payload.
+payload_for_file() {
+    python3 - "$1" "$2" <<'PY'
+import sys
+
+source, target = sys.argv[1], int(sys.argv[2], 0)
+base = (len(open(source, 'rb').read()) + 0xFFF) & ~0xFFF
+print(target - base if target > base else 0)
+PY
 }
 
 # `seed_disk <đĩa> <elf>` — mkfs + put-file rồi đọc lại **từng byte** trên host trước khi boot.
@@ -308,9 +332,10 @@ PY
     fi
 
     # ---- ca 4: ảnh lớn với payload THẬT (file-backed + .bss), không chỉ zero-fill ----
-    # Trần **tệp** của `run` là `MAX_ELF_BYTES` = 40 KiB (`proc_exec`) và `shell::MAX_RUN_BYTES`;
-    # ảnh 28 KiB **file thật** + 8 trang `.bss` = 15 trang ảnh (> trần cũ 12) vẫn phải nạp và chạy
-    # — nghĩa là với ảnh thật cỡ đó, trần mapping **không còn** là nút thắt.
+    # Trần **tệp** (từ `KT-441`): kernel `MAX_ELF_BYTES` = 63 KiB (`proc_exec`), shell
+    # `MAX_RUN_BYTES` = 64 KiB. Ảnh 28 KiB **file thật** + 8 trang `.bss` = 15 trang ảnh (> trần
+    # cũ 12) vẫn phải nạp và chạy — nghĩa là với ảnh thật cỡ đó, trần mapping **không còn** là
+    # nút thắt.
     local elf4 log4
     elf4="$LOGDIR/payload.elf"
     grow_elf "$elf4" $((20 * 1024)) 8 >/dev/null
@@ -319,13 +344,55 @@ PY
         '^# hello: run ok$'
     check_absent "ca 4: không PANIC" "$log4" '^PANIC'
 
-    echo "# exec-budget: log=$log1 $log2 $log3 $log4"
+    # ---- ca 5 (`KT-441`): ELF THẬT 56 KiB — file-backed, > trần cũ 40 KiB, dưới buffer 63 KiB ----
+    # Đây là mức **lớn nhất** chạy được của trần tệp mới: payload 44 KiB = 11 trang + 2 trang nền
+    # + stack 1 + IPC 1 = 15/24 ô mapping ⇒ **trần mapping không phải nút thắt** ở mức này (ghi
+    # nhận bằng phép đo, không nới hằng nào).
+    local elf5 log5 payload5 file5
+    payload5="$(payload_for_file "$ELFS/hello.elf" "$BIG_FILE_BYTES")"
+    elf5="$LOGDIR/real-$BIG_FILE_BYTES.elf"
+    grow_elf "$elf5" "$payload5" 0 >/dev/null
+    file5="$(wc -c <"$elf5" | tr -d ' ')"
+    log5="$(boot_run real56 "$elf5")"
+    check "tệp thật ${file5} B (> 40 KiB cũ) nạp + chạy: exec OK + bytes đúng + check=1" "$log5" \
+        "^# product exec: path=/big\\.elf src=fs bytes=${file5} .*check=1\$"
+    check "ca 5: ảnh 56 KiB chạy tới nơi (in RUN OK + # hello: run ok)" "$log5" '^# hello: run ok$'
+    check_absent "ca 5: không PANIC" "$log5" '^PANIC'
+
+    # ---- ca 6 (`KT-441`): tệp 64 KiB ĐÚNG ngưỡng công bố — kernel (buffer 63 KiB) từ chối ----
+    # Shell cho qua (`size > MAX_RUN_BYTES` sai) ⇒ gửi `EXEC_BEGIN`; kernel thấy
+    # `size > MAX_ELF_BYTES` ⇒ trả `EXEC_REPLY(3)` **có tên** `TooLarge`, shell dừng sau reply sớm
+    # (không chuyển tệp), ảnh cũ nguyên vẹn. Đây là ca âm **bắt buộc** của `D2-310`.
+    local elf6 log6 payload6 file6 alive6
+    payload6="$(payload_for_file "$ELFS/hello.elf" "$OVER_FILE_BYTES")"
+    elf6="$LOGDIR/over-$OVER_FILE_BYTES.elf"
+    grow_elf "$elf6" "$payload6" 0 >/dev/null
+    file6="$(wc -c <"$elf6" | tr -d ' ')"
+    log6="$(boot_run over64 "$elf6")"
+    check "tệp ${file6} B vượt buffer kernel 63 KiB: lỗi CÓ TÊN (err=3 name=TooLarge)" "$log6" \
+        '^# product exec: err=3 name=TooLarge '
+    check "ca 6: shell in đúng mã kernel (err=3, không phải err=7 phía shell)" "$log6" \
+        '^# shell: run err=3$'
+    check_absent "ca 6: KHÔNG nạp ảnh quá lớn (không có '# product exec: path=/big.elf')" "$log6" \
+        '^# product exec: path=/big\.elf '
+    check_absent "ca 6: không PANIC" "$log6" '^PANIC'
+    check "ca 6: ảnh cũ NGUYÊN VẸN — shell trả lời uptime lần hai" "$log6" '^# shell: uptime ms='
+    alive6="$(LC_ALL=C grep -a -c '^# shell: uptime ms=' "$log6")"
+    if [ "${alive6:-0}" -ge 2 ]; then
+        good "ca 6: shell chạy tiếp sau lượt hỏng (2 dòng uptime sau khi trả lỗi)"
+    else
+        bad "ca 6: shell KHÔNG chạy tiếp (uptime=$alive6)"
+    fi
+
+    echo "# exec-budget: log=$log1 $log2 $log3 $log4 $log5 $log6"
     echo "# exec-budget: đo được (dòng kernel, không chép tay):"
     evidence "$log1"
     evidence "$log2"
     evidence "$log4"
+    evidence "$log5"
+    evidence "$log6"
     if [ "$FAILS" -eq 0 ]; then
-        echo "ok $((CHECKS + 1)) - exec-budget.sh: ảnh exec lớn hơn trần cũ chạy, vượt trần báo NotEnoughMemory, rollback giữ ảnh cũ"
+        echo "ok $((CHECKS + 1)) - exec-budget.sh: ảnh exec lớn hơn trần cũ chạy, vượt trần báo NotEnoughMemory, rollback giữ ảnh cũ, tệp 56 KiB chạy, tệp 64 KiB báo TooLarge"
         return 0
     fi
     echo "not ok $((CHECKS + 1)) - exec-budget.sh: $FAILS/$((CHECKS + 1)) phép kiểm ĐỎ" >&2
