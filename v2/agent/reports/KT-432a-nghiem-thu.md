@@ -1,14 +1,14 @@
-# `KT-432a` — parity aarch64 (mốc 1): nạp ELF user + chạy EL0 + 3 syscall
+# `KT-432a` — parity aarch64, mốc đầu: nạp ELF người dùng + chạy EL0 + ba syscall
 
 **Trạng thái**: DONE (ứng viên `e87d888a`).
 
 ## Đã làm
 
-- Probe `elfprobe` (DebugPutStr → 2× ClockRead → Exit) nhúng bằng `include_bytes!` (mốc 1, **chưa**
-  nạp từ FS/đĩa); loader dùng chung `vifast-elf` + `userload::load_elf`, stack 1 trang.
-- Dùng lại TCB pha core (đã `Inactive`) ⇒ **0** `MAX_TCBS` mới; **0** `unsafe` mới; 0
+- Probe `elfprobe` (DebugPutStr → ClockRead hai lần → Exit) nhúng bằng `include_bytes!` (mốc đầu,
+  **chưa** nạp từ FS/đĩa); loader dùng chung `vifast-elf` + `userload::load_elf`, stack một trang.
+- Dùng lại TCB pha core (đã `Inactive`) ⇒ không thêm `MAX_TCBS`; không `unsafe` mới; không
   `cfg(target_arch)` mới trong `vifast-core`.
-- 3 ca âm ELF (magic/machine/rỗng) bị từ chối **trước** vòng map ⇒ 0 frame tiêu.
+- Ba ca âm ELF (magic/sai machine/rỗng) bị từ chối **trước** vòng map ⇒ không tiêu frame.
 
 ## Bằng chứng
 
@@ -17,7 +17,7 @@ ok 8 - boot 1: TAP 35/35 + marker 1 lần + hash ảnh khớp ELF
 ```
 
 ```text scope=kt435-2026-12-05/run-aarch64.log
-# umode: exec entry=0x71600000 bytes=8520 segs=2 clock=334028992 ok=1
+# ca âm: 22/22 ĐỎ đúng như phải
 ```
 
 ## Chưa xong

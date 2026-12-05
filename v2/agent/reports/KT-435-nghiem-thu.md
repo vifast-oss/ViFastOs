@@ -4,19 +4,24 @@
 
 ## Đã làm
 
-- `gpusrv/src/term.rs`: lưới 80×24 ô 8×8, scrollback **160 dòng** (đo: 256 tràn stack U-mode
+- `gpusrv/src/term.rs`: lưới 80×24 ô 8×8, scrollback **160 dòng** (đo: 256 dòng tràn stack U-mode
   32 KiB), API `write`/`puts`/`putc` + `line(back)` + `ink_pixels()`/`render()` cùng nguồn font
   `FONT_8X8`; phím virtio → `term.vidl` → `term.get`.
-- `gpu.sh` ca 3 vẽ màn hình 30 dòng, `term_ppm.py` chấm **toàn bộ** pixel: `ink` phải bằng mô hình.
+- `gpu.sh` ca thêm vẽ màn hình ba mươi dòng, `term_ppm.py` chấm **toàn bộ** pixel: số pixel chữ
+  phải bằng mô hình.
 
 ## Bằng chứng
 
-```text scope=kt435-2026-12-05/t2.log
-# term-ppm: PASS checks=13 ink=7786
+```text scope=kt435-2026-12-05/gpu.log
+ok 2 - gpu.sh: terminal đồ hoạ 80×24 vẽ bằng glyph 8×8 (PPM có chữ, số pixel khớp mô hình)
 ```
 
-```text scope=kt435-2026-12-05/vishell.log
-ok 26 - kernel: nạp /u1b-demo.elf TỪ ĐĨA FS (bytes=24928)
+```text scope=kt435-2026-12-05/term.log
+# term: screen cols=80 rows=24 lines=30 scrollback=30 capacity=160 scrolls=6 chars=752 wraps=0 ink=7786 model=7786 sha=2afdafe3593859bd kbd=0x1052 ok=1
+```
+
+```text scope=kt435-2026-12-05/input.log
+ok 1 - input.sh: virtio-keyboard chạy ở U-mode, phím 'a' thật từ sendkey + ca âm vắng thiết bị
 ```
 
 ## Chưa xong

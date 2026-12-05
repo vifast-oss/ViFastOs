@@ -1,0 +1,24 @@
+# qemu boot=ok arch=riscv64 marker=1 log=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt423jb-gpu/boot-term.log
+# product gpu: device=1
+# product gpu: u-mode rig ram_untyped=2MiB dev_pa=0x40000000 ecam=0x30000000 tcb=82
+# gpu: ready device=0x1050 vendor=0x1af4 bar_pa=0x40000000 dma_pa=0x85400000 mode=1280x800 fb=640x480 enabled=1 warn=1 entries=19
+# gpu: create_2d ok scanout ok fill=307200 sha=921a3374ac1e0325 ok=1
+# term: screen cols=80 rows=24 lines=30 scrollback=30 capacity=160 scrolls=6 chars=752 wraps=0 ink=7786 model=7786 sha=2afdafe3593859bd kbd=0x1052 ok=1
+# term: scrollback back=24 len=51 ok=1
+# gpu: stats commands=8 errors=0 timeouts=0 ticks=0
+# product gpu: srv_turns=1 srv_stop=exit exit_code=0
+# term-ppm: ok 1 - term_ppm: term.ppm: kích thước 640×480 đúng cỡ resource terminal
+# term-ppm: ok 2 - term_ppm: term.ppm: maxval=255
+# term-ppm: ok 3 - term_ppm: term.ppm: toàn bộ 307200 pixel là nền/chữ (0 pixel lạ)
+# term-ppm: ok 4 - term_ppm: term.ppm: pixel chữ=7786 nền=299414
+# term-ppm: ok 5 - term_ppm: term.ppm: evidence ink=7786 == model=7786 (mô hình tự khớp)
+# term-ppm: ok 6 - term_ppm: term.ppm: ảnh chụp có đúng 7786 pixel chữ như evidence
+# term-ppm: ok 7 - term_ppm: term.ppm: evidence cols×rows = 80×24
+# term-ppm: ok 8 - term_ppm: term.ppm: evidence sha=2afdafe3593859bd
+# term-ppm: ok 9 - term_ppm: term.ppm: evidence ok=1
+# term-ppm: ok 10 - term_ppm: term.ppm: 7786 pixel chữ ≥ sàn 3000
+# term-ppm: ok 11 - term_ppm: term.ppm: chữ trải trên 18 hàng ký tự ≥ 8
+# term-ppm: ok 12 - term_ppm: term.ppm: chữ trong 386 ô ký tự ≥ 100
+# term-ppm: ok 13 - term_ppm: term.ppm: 0 pixel chữ ngoài vùng lưới 80×24 ô
+# term-ppm: # term_ppm: 13 kiểm, 0 đỏ
+# term-ppm: PASS checks=13 ink=7786 shot=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt423jb-gpu/term.ppm
