@@ -645,10 +645,10 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     };
     // **`KT-429`** — stack `procsrv` **3 trang (12 KiB)**: nó chỉ giữ bảng tiến trình + một lượt
     // IPC `wait`/`kill`; 8 trang chiếm 5 ô `MAX_MAPPINGS` sống cả phiên (trần 64 là hằng cứng).
-    // **`KT-436b`** — **1 trang (4 KiB)**: `namesrv` nạp **sớm** giữ thêm 6 ô mapping nên đỉnh
-    // `exec` chạm trần 64 (đo `# product exec: err=3 mappings=56` khi `procsrv` còn 3 trang;
-    // `u1b-demo.elf` cần 10 ô ⇒ phải hạ thêm). `procsrv` chỉ giữ bảng tiến trình **ở static** +
-    // một lượt IPC, mọi bộ đệm ≤ 20 B; không nới `MAX_MAPPINGS`.
+    // **`KT-436b`** — **1 trang (4 KiB)**: `namesrv` nạp **sớm** giữ thêm 5 ô mapping (`KT-440`
+    // đo lại) nên đỉnh `exec` phải vừa 64 (`# product exec: err=3` khi `procsrv` còn 3 trang).
+    // `procsrv` chỉ giữ bảng tiến trình **ở static** + một lượt IPC, mọi bộ đệm ≤ 20 B;
+    // `KT-440` đã đòi lại ngân sách mapping mà **không** nới hằng nào.
     let procsrv = match user::load_init_slot_with_stack(PROCSRV_ELF, load_untyped, SLOT_PROCSRV, 1)
     {
         Ok(loaded) => loaded,
@@ -889,9 +889,9 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     // **`KT-436b`** — `namesrv` **thứ tự mới**: `NS_EP`+`Reply` dựng **ngay tại đây** (trước
     // `proc_netsrv::build`) rồi nạp ELF **trước** netsrv. Vì sao buộc phải "sớm" trên ảnh có NIC:
     // netsrv `Call(NS_EP)` trong **khối nạp** của nó, còn netsrv **không thể sống** tới lúc nạp
-    // trễ — đo được `MAX_MAPPINGS = 64`: shell 18 + `fs_qemu` 30 + namesrv 6 = 54, netsrv cần 30
-    // ⇒ 84 > 64 (`fs_qemu` không nạp được). Vì vậy đăng ký xong ⇒ netsrv `Exit` như `KT-421c`
-    // (giữ `# product halt net: u-mode_exit=0 device=1 ran=1`), namesrv sống tới halt.
+    // trễ sau `exec` — nó `Exit` ngay sau bring-up. Đường trễ cũng không đủ ngân sách: sau
+    // `exec` đã có shell + `fs_qemu` (27 trang) + namesrv (5) + netsrv (30) > 64. Vì vậy đăng ký
+    // xong ⇒ netsrv `Exit` như `KT-421c` (`# product halt net: u-mode_exit=0 …`), ns sống tới halt.
     // Đường **không NIC** (ảnh không `product-net`, `guard_selftest` không `-netdev`) giữ nguyên
     // hành vi cũ: rig+nạp **trễ** sau `exec` (`Namesrv::after_exec`).
     #[cfg(feature = "product-fs")]

@@ -17,9 +17,19 @@
 //!
 //! Ảnh `product-all` đã dùng **6/6** khe `Untyped` (`vm::MAX_UNTYPEDS` là hằng bố cục — không
 //! nới). `namesrv.elf` vì thế nạp từ **cùng** `Untyped` 8 MiB mà `fs_qemu`/`exec` đang dùng
-//! (`proc_rt` truyền `fs_ram`): arena còn ~8 MiB, chương trình chỉ ~4 trang ảnh + 2 trang stack
-//! + 1 trang IPC buffer = **7 mapping** (ngân sách `MAX_MAPPINGS = 64`; trước `KT-425` đã dùng
-//! **51** — đo `# product fs: … mappings=51`).
+//! (`proc_rt` truyền `fs_ram`): arena còn ~8 MiB, chương trình chỉ **3 trang ảnh** + 1 trang
+//! stack + 1 trang IPC buffer = **5 mapping** (ngân sách `MAX_MAPPINGS = 64`; đo
+//! `# product ns: … mappings=21` — 16 ô của procsrv/shell/ring + 5 của namesrv).
+//!
+//! # **`KT-440`** — đòi lại 4 ô `MAX_MAPPINGS` mà `KT-436b` chiếm (nền 54 -> **50**)
+//!
+//! `KT-436b` nạp sớm (NIC) làm nền trước `exec` tăng 50 -> 54 ⇒ trần ảnh `exec` 24 -> 20. Hai
+//! thay đổi **chỉ-kích-thước**, không nới hằng nào, đưa nền về **50** (trần **24**): (a) LTO fat
+//! cho `fs_qemu` — 26 -> 23 trang (`build.rs`); (b) script linker **riêng**
+//! [`init_namesrv.ld`](../init/init_namesrv.ld) gộp `.text`+`.rodata` của ảnh này (ảnh
+//! không có `.data`/`.bss`) — 4 -> 3 trang. W^X không đổi: segment vẫn **không ghi**, chỉ trang
+//! `.rodata` trở thành thực thi được. Đo lại: `# product ns: … mappings=21`,
+//! `# product fs: … mappings=48`, `# product exec: … mappings=50->…`.
 //!
 //! # Fail-closed
 //!
@@ -109,7 +119,7 @@ pub struct NsCaps {
 ///
 /// Gọi **một lần** ngay sau `build_rig` (trước `proc_netsrv::build`); cnode/VSpace/TCB vẫn do
 /// [`build`] dựng **sau** khi nạp ELF — phần "ống" (endpoint) rẻ (0 mapping) nên tách được khỏi
-/// phần "nhớ" (6 mapping của ảnh namesrv).
+/// phần "nhớ" (**5** mapping của ảnh namesrv: ảnh 3 + stack 1 + IPC 1 — `KT-440`).
 ///
 /// `None` ⇔ `retype`/`put_cap` hỏng: caller in `# product ns: rig=0` và chạy tiếp **không**
 /// namesrv; rig `netsrv` khi đó **không** được cấp `NS_EP` (in `InvalidCapability` có tên).
