@@ -14,7 +14,7 @@ Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đ�
 > Log máy (`.log`, `meta.txt`) và tên thư mục `nightly-YYYYMMDD-HHMMSS` giữ **UTC** nguyên bản (bằng chứng máy, không đổi).
 > Khung `D2-256`: Cao điểm 1 **10:00–13:00**, khe thấp điểm trưa **13:00–15:00**, Cao điểm 2 **15:00–19:00**,
 > thấp điểm chính **19:00–10:00 (+1)**, biên an toàn **09:50** & **14:50** JST.
-HEAD          : **`40855318`** (`origin/main` + **`D2-275`**; **4 task W8i/W8j DONE**: `KT-420c` T2 `@7c959b45` `793 s`, `KT-419e`+`KT-419c` T2 `@12096dbb` `788 s`, `KT-419b` T2 `@ea55e8e8` `739 s` + **`L1-full 400k` `1234 s`** + **`mutants 38/38 KILLED`** + **`Machine = 181.424 B`**!; `KT-419f` & `KT-419d` đã T1 trên `main`, giữ `READY` chờ T2 gộp `15:00 JST` + vá F3 + `JOURNAL/kt419d-*`; `review-w8i` [`a0f4e18`] & `recon-w9-drivers` [`8e3d25b`] đã được Agent 0 đóng 100 % tại **`D2-275`**!).
+HEAD          : **`474f3da2`** (`origin/main` + **`D2-275`**; **4 task W8i/W8j DONE**: `KT-420c` T2 `@7c959b45` `793 s`, `KT-419e`+`KT-419c` T2 `@12096dbb` `788 s`, `KT-419b` T2 `@ea55e8e8` `739 s` + **`L1-full 400k` `1234 s`** + **`mutants 38/38 KILLED`** + **`Machine = 181.424 B`**!; `KT-419f` & `KT-419d` đã T1 trên `main`, giữ `READY` chờ T2 gộp `15:00 JST` + vá F3 + `JOURNAL/kt419d-*`; `review-w8i` [`a0f4e18`] & `recon-w9-drivers` [`8e3d25b`] đã được Agent 0 đóng 100 % tại **`D2-275`**!).
 PUSH          : `origin/main` = đồng bộ ngay sau commit `D2-275`.
 KẾ HOẠCH      : **DUY NHẤT [`KE-HOACH-KIEN-TRUC.md`](../../KE-HOACH-KIEN-TRUC.md)** (`D2-259`..`D2-275`,
                 **80 task ≤ 3 h** trong dải `KT-400..KT-424`, 4 Chặng — **0 chờ duyệt tới tận cuối chương trình!**).
@@ -33,16 +33,19 @@ TASK          : **422 task** — **DONE (399 task)** / **2 READY** / **21 BLOCKE
                 · **`KT-419f`** *(T1 PASS `897 s` `@3ad8e9a`)*: G5 4 chữ ký IO (`check_abi 37/37`) + 2 mutant `mut-io-*` KILLED (`declarations 59`) + Miri `io419b` (được `D2-275` duyệt nối `steps_nightly.sh`). Bổ sung log F5 + T2 gộp → `DONE`.
                 · **`KT-419d`** *(T1 PASS `782 s` `@d4038de`)*: `iommu_wire.rs` (`946`, +15 ca `plat-common`) + `plat-rv/iommu.rs` (`1.328`) + `ktest-iommu 4/4`. Vá F3 (`fail_closed` đo thật) + dựng `JOURNAL/kt419d-*` + T2 gộp → `DONE` (F1/F2/F4 + `mut-iommu-no-fault` đã tách chuẩn sang `KT-419g`, glue `a64`/`x64` gộp `KT-420f`!).
                 **`BLOCKED` thuần theo DAG (21 — 100 % PRE-APPROVED `D2-271`..`D2-275`)**: **`KT-420e`** *(đang chạy slot dev, cửa sổ `spec/` CUỐI CÙNG — giữ gọn `2,5 h`, KHÔNG nhồi `420g`!)*, **`KT-419g`** ∥ **`KT-420g`** *(mở `19:00 JST`, `0 %` chồng tệp!)*, **`KT-420f`** *(∥ W9 Đợt A)*, `KT-421`/`421b`/`421c`, `KT-422`/`422b`/`422c`, `KT-423`/`423c`/`423d`/`423i`/`423f`, `KT-423b`/`423g`/`423h`, `KT-424b`/`424c`/`424`.
-ĐANG CHẠY    : **ĐÊM — ỨNG VIÊN `437aa0bb` (KT-439 + KT-440), T2 84/84**
-                - `KT-440` DONE: nền mapping trước `exec` giảm bốn ô, trần ảnh mới về hai mươi tư; LTO fat cho
-                  `fs_qemu` + script linker riêng cho `namesrv` (W^X giữ); `exec-budget` mười bảy trên mười bảy.
-                - `KT-439` DONE: ảnh **không NIC** nay có FS thật (arena chia sẻ, vẫn sáu trên sáu `Untyped`);
-                  ca `--negative no-net` xanh mười tám kiểm trong bốn giây (trước: bảy kiểm, hai đỏ, mười phút).
-                - Bằng chứng: T2 **84/84**, `v2 check` PASS, `nvme` ba mươi mốt, `vishell` ba mươi tám, `product`
-                  bảy mươi lăm. Soak/mutants/L1-full/Miri **tái dùng** (core + điểm bám không đổi).
-                - Kho: **440 dòng = 439 DONE + 1 BLOCKED (`KT-436c`)**.
-                **Tiếp**: `KT-432c` (dịch vụ thật trên a64/x64), `KT-441` (tăng `MAX_ELF_BYTES` có đo), terminal GPU
-                đã xong; rà `u1b-std` cho file lớn.
+ĐANG CHẠY    : **ỨNG VIÊN `dd8c5e80` — BA TASK MỚI, T2 84/84 + SOAK BA ARCH**
+                - `KT-441` DONE: `MAX_ELF_BYTES` **40 -> 63 KiB**; ảnh **56 KiB** chạy được (15 trang),
+                  tệp **64 KiB** bị từ chối `err=3 name=TooLarge`; `.data+.bss` kernel **108.616** < 262.144.
+                - `KT-442` DONE: `u1b-std` chia lô **512 B** theo offset — tệp **4 KiB** ghi/đọc khớp
+                  (`chunks=8`), `MAX_IO` giữ 512, `fs.vidl` không đổi; host **63** ca, `vishell` **41 ok**.
+                - `KT-432c` DONE **mốc 2a**: aarch64 ramdisk **2** chương trình + `run <tên>` trên pshell,
+                  quay lại pshell sau `Exit`; TAP **36**, `run-aarch64` **34/34**, soak selftest **48/48**.
+                - Bằng chứng: T2 **84/84**, soak **riscv 1000 / x86_64 600 / aarch64 1000** PASS,
+                  `l1-tier medium` PASS, `exec-budget` **26/26**, `v2 check` PASS. Mutants/L1-full/Miri
+                  **tái dùng** (core + điểm bám không đổi).
+                - Kho: **440 dòng = 440 DONE + 1 BLOCKED (`KT-436c`)**.
+                **Tiếp**: mốc 2b aarch64 (TCB riêng + scheduler, `fs` thật), `KT-436c` (chờ protocol), và
+                mở rộng app mẫu dùng tệp lớn.
 
 MÁY (sim)     : `size_of::<Machine<StaticStore, TestObserver>>()` = **181.424** B trên `main` `ea55e8e`/`a0f4e18` (đo trực tiếp 2026-12-02: `vifast-core` **252/252 PASS**, `footprint` **6/6 PASS**, `plat-common` **104/104 PASS**, `vifast-{urt,rt,namesrv}` **55/55 PASS**)
                 (`parts=32`, `Cap=32`, `caps[512]=16384`, `Meta=48`, `vm=7896` [`mappings=1024`, `flushes=256`,
