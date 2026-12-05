@@ -1239,6 +1239,10 @@ fn finish(console: &mut Console, code: u64) -> ! {
     });
     let kill_ok = KILL_OK.load(Ordering::Acquire);
     KILL_OK.store(kill_ok, Ordering::Release);
+    // **KT-432b** (`D2-296`) — TCB của shell (`Exit` ⇒ `Inactive`) được pha **ELF probe** dùng lại
+    // (`elfprobe::run` → `start_tcb` + `Running`). Chốt **trước** `ACTIVE.store(false)` vì
+    // `current_tcb()` trả `None` ngoài pha shell; mốc 1 **không** cấp TCB mới (xem `elfprobe`).
+    let probe_tcb = current_tcb();
     let _ = writeln!(
         console,
         "# shell: exit code={code} state={} puts={} bytes={} hash=0x{:016x} prompt={} help={} echo={} exit_line={} ps={} wait={} kill={} syscalls={} yields={} user_cs={} switches={} ps_replies={} victim_suspended={} kill_ok={} objects={objects} caps={caps}",
@@ -1295,11 +1299,18 @@ fn finish(console: &mut Console, code: u64) -> ! {
             "shell: wait + kill via procsrv ep::PROC, victim suspended by kernel",
             capture.wait && capture.kill && kill_ok && victim_suspended,
         );
-        crate::bootchain::run(console)
+        // **KT-432b** (`D2-296`) — mốc 1 parity x86_64: nạp `elfprobe.elf` + chạy CPL3 với ba
+        // syscall, phát TAP **44**, rồi mới trả chuỗi boot về `bootchain::run` (PCI/SMP/TLB +
+        // marker + halt). Cùng chỗ móc với aarch64 (`pshell::finish` → `elfprobe::start`):
+        // `coretest`/`dispatch`/`coresmp` đều **dựng lại** `Machine` nên TCB pha shell chỉ còn
+        // sống tới đây.
+        crate::elfprobe::run(console, probe_tcb)
     }
     #[cfg(all(feature = "product-shell", not(feature = "ktest")))]
     {
         let _ = capture;
+        // **KT-432b** — pha ELF probe chỉ có ở ảnh kiểm; ảnh sản phẩm không dùng TCB này.
+        let _ = probe_tcb;
         // **KT-406** — bằng chứng UART RX **IRQ thật** của lần boot này (bộ đếm handler, không
         // phải số viết tay): `irq>0` + `rx>0` ⇒ byte đã qua COM1 → IOAPIC → handler → ring;
         // `drops=0` ⇒ không mất byte; `head>0` ⇒ shell **đã tiêu thụ** ring.
@@ -1327,6 +1338,7 @@ fn finish(console: &mut Console, code: u64) -> ! {
     #[cfg(not(any(feature = "ktest", feature = "product-shell")))]
     {
         let _ = code;
+        let _ = probe_tcb;
         asm::halt(0)
     }
 }

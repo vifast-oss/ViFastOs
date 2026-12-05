@@ -55,7 +55,15 @@ pub const ENTRIES_PER_FRAME: usize = 512;
 /// (VSpace + 3 trang ảnh + 2 stack + ring + IPC buffer + Untyped riêng 4 frame) ⇒ 32 frame
 /// **hết** (boot dừng `PANIC: shellpath: map stack lỗi no-frame`). Arena là NOLOAD, **không**
 /// đụng `.data+.bss`; tăng số frame chỉ tăng địa chỉ ảo của `.bootpt` (báo riêng trong budget).
-pub const BOOT_ARENA_FRAMES: usize = 64;
+///
+/// **KT-432b** (`D2-296`): 64 → 80. Đo **trước khi** đổi (`# dbg: frames=<n>` tạm thời ở từng
+/// pha của `bootchain::run`, model `qemu64`): PCI xong **48/64**, W^X xong **52/64**, core-SMP
+/// xong **60/64**, hết chuỗi **64/64** — tức **0** frame dự phòng. Pha **ELF probe** cần **7**
+/// frame (VSpace: PML4 + PDPT + PD + PT = 4; ảnh ELF 2 trang; stack 1 trang), nên 64 không đủ
+/// (đo được: `PANIC: tlb: tạo VSpace lỗi OutOfFrames` khi probe chạy **trước** TLB). 80 frame để
+/// lại **9** frame cuối boot (71/80 sau probe). Tiền lệ cùng loại: `KT-339` nâng arena aarch64
+/// 64 → 96 khi K5 nạp ba ELF — đây là **dung lượng tài nguyên**, không phải ngưỡng kiểm.
+pub const BOOT_ARENA_FRAMES: usize = 80;
 
 /// Một bảng trang 4 KiB (512 entry × 8 B), căn 4 KiB.
 ///

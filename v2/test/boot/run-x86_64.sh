@@ -89,7 +89,9 @@
 #      **Hotfix KT-417c (X3)** thêm sáu ca **câm** (gg)..(ll): `cs` tự khai ở cửa nhanh, `rip`
 #      ngoài dải mã user (cửa nhanh **và** `int 0x80`), `retcs` sai (pin `0x23`), `cs` của
 #      `int 0x80` sai (`0x1b`), `ug` (GS sau `Exit`) khác `0x0`.
-#      Cả **ba mươi bảy** phải **ĐỎ** — nếu một ca xanh thì bộ kiểm là dấu cao su.
+#      **KT-432b** (`D2-296`) thêm **hai** ca (nn)/(oo): mất dòng `# umode: exec` của ELF probe
+#      (probe không chạy xong) và ELF **sai `e_machine`** bị nhận (`neg_machine=20` → `0`).
+#      Cả **ba mươi chín** phải **ĐỎ** — nếu một ca xanh thì bộ kiểm là dấu cao su.
 #      **KT-313** thêm **một ca dương** hồi quy: đúng khuôn soak `picks=[2, 4, 1, 1]
 #      first=[a, a, u, c] diff=1 double=0` **phải XANH** (trước KT-313 nó ĐỎ vì
 #      `first[0] != first[i]`).
@@ -98,7 +100,7 @@
 #
 # Biến môi trường (dùng cho ca âm và cho đo lại):
 #   EXPECT_MARKER   dòng marker phải xuất hiện đúng 1 lần (mặc định `# viFastOs x86_64: boot ok`)
-#   EXPECT_TESTS    số ca TAP (mặc định **43** — KT-261: 7 ca exception; KT-266: 4 ca APIC/timer;
+#   EXPECT_TESTS    số ca TAP (mặc định **44** — KT-261: 7 ca exception; KT-266: 4 ca APIC/timer;
 #                   KT-270: 3 ca U-mode; KT-274: 3 ca PCI/net; KT-278: 4 ca SMP; KT-286: 2 ca
 #                   preemption; KT-304: 1 ca tác vụ ring 3; KT-310/KT-315: 1 ca nhiều hart;
 #                   KT-288: 2 ca virtio-blk; KT-316: 1 ca khoá COM1; KT-318: 2 ca scheduler
@@ -109,6 +111,9 @@
 #                   phải còn ở kernel context để nạp `CR3` của `VSpace` dùng chung (xem
 #                   `vifast-kbin-x86_64::tlbshoot`); số hiệu 37 (không phải 22) để TAP 22..36
 #                   **không đổi** — TAP 13 cho phép số hiệu không theo thứ tự)
+#                   **KT-432b** (`D2-296`): thêm **1** ca — `umode: elf exec
+#                   (DebugPutStr+Clock+Exit)` = TAP **44** (nạp một ELF người dùng bằng
+#                   `userload`, chạy CPL3, ba syscall; xem `check_elfprobe`), **43 + 1 = 44**.
 #   EXPECT_EXC      số dòng `# exc: vec=` (mặc định 6 — 5 exception có chủ đích + `#PF` của ca W^X)
 #   EXPECT_PF_ADDR  `cr2` của ca `#PF` (mặc định 0x700000000000)
 #   EXPECT_TEXT_VMA VMA của `.text` (mặc định 0x100000)
@@ -173,7 +178,7 @@ PRODUCT_HARNESS_MARKERS=(
 EXPECT_MARKER="${EXPECT_MARKER:-# viFastOs x86_64: boot ok}"
 EXPECT_TEXT_VMA="${EXPECT_TEXT_VMA:-0x100000}"
 # KT-261: TAP + dòng `# exc:` là **hợp đồng** giữa ảnh và runner.
-EXPECT_TESTS="${EXPECT_TESTS:-43}"
+EXPECT_TESTS="${EXPECT_TESTS:-44}"
 EXPECT_EXC="${EXPECT_EXC:-6}"
 EXPECT_PF_ADDR="${EXPECT_PF_ADDR:-0x700000000000}"
 HALT_LINE="# viFastOs x86_64: halt"
@@ -457,6 +462,104 @@ check_umode() {
         echo "# dòng '# umode: ring3 ran nr=12 ret=<len>' không đúng (nr phải 12, ret > 0)"
         bad=1
     }
+    return "$bad"
+}
+
+# ------------------------------------------------- kiểm ELF probe CPL3 (KT-432b, D2-296)
+# **Mốc 1 parity x86_64**: **một** ELF người dùng (nhúng trong ảnh kiểm) được `userload` nạp vào
+# `VSpace` **riêng** — 2 trang ảnh + **một** trang stack — rồi `iretq` xuống CPL3 với **ba**
+# syscall (`DebugPutStr`, `ClockRead`, `Exit`). Bằng chứng **kernel-side** (không tin lời CPL3):
+#
+#   - `# umode: elf load src=image entry=0x70400000 … neg_magic=2 neg_machine=20 neg_empty=1 ok=1`
+#     — **ba ca âm ELF** (magic hỏng / sai `e_machine` / rỗng) bị **cùng** loader từ chối với mã
+#     `ElfError` **có tên**: `BadMagic` 2, `WrongMachine` 20, `TooSmall` 1;
+#   - `# umode: exec entry=0x70400000 bytes=… segs=… clock=… ok=1` — entry **đúng** VA liên kết
+#     (`Program::at` trong `build.rs`) và các số là **đo** được;
+#   - `# umode: exec probe … syscalls>=4 puts>=2 clock1>0 clock2>=clock1 exit=0 exit_seen=1
+#     bad_entry=0 user_cs=1 state=Inactive` — `puts` do kernel đếm `DebugPutStr` trả `value ==
+#     len`; `clock1/clock2` do kernel giữ (`SyscallEnv::now_ns` — PIT kênh 2); `state` đọc từ
+#     `Machine` sau `Exit`; `user_cs=1` ⇔ **mọi** `int 0x80` có `cs` = `USER_CS` (0x23) **đo từ
+#     frame CPU** + `rip` trong cửa sổ mã probe;
+#   - nhãn TAP **44** **nguyên văn**.
+#
+# Xoá/sửa **một** trong các dòng ấy ⇒ ĐỎ dù số `ok` vẫn đủ (cùng khuôn `check_umode`/`check_core`).
+check_elfprobe() {
+    local log="$1" bad=0 n line puts clock1 clock2 syscalls
+    # (1) Dòng nạp — đúng **một**, entry = VA liên kết, ba mã ca âm đúng.
+    n="$(grep -cE '^# umode: elf load src=image entry=0x70400000 bytes=[1-9][0-9]* ' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# umode: elf load src=image entry=0x70400000 …' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
+    line="$(grep -E '^# umode: elf load src=image entry=0x70400000 ' "$log" || true)"
+    for want in "neg_magic=2" "neg_machine=20" "neg_empty=1" "ok=1"; do
+        case "$line" in
+            *"$want"*) ;;
+            *)
+                echo "# dòng '# umode: elf load' không có '$want' (KT-432b: ca âm ELF phải bị từ chối đúng mã)"
+                bad=1
+                ;;
+        esac
+    done
+    printf '%s\n' "$line" | grep -qE ' segs=[1-9][0-9]* pages=[1-9][0-9]* stack=0x[0-9a-f]+\+4096 ' || {
+        echo "# dòng '# umode: elf load' thiếu 'segs>=1 pages>=1 stack=0x…+4096' ($line)"
+        bad=1
+    }
+    # (2) Cửa vào CPL3 — `cs`/`ss` **của ảnh** (đo ở `iretq`), không tự khai trong chương trình.
+    n="$(grep -cE '^# umode: exec iretq entry=0x70400000 sp=0x[0-9a-f]+ cs=0x23 ss=0x1b ' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# umode: exec iretq entry=0x70400000 … cs=0x23 ss=0x1b …' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
+    # (3) Bằng chứng sau `Exit`: entry/bytes/segs/clock + `ok=1`.
+    n="$(grep -cE '^# umode: exec entry=0x70400000 bytes=[1-9][0-9]* segs=[1-9][0-9]* clock=[1-9][0-9]* ok=1$' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# umode: exec entry=0x70400000 bytes=… segs=… clock=… ok=1' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
+    # (4) Số đo từng syscall — `puts`/`clock`/`exit`/`state` do **kernel** giữ.
+    line="$(grep -E '^# umode: exec probe ' "$log" || true)"
+    n="$(grep -cE '^# umode: exec probe ' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# umode: exec probe …' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
+    puts="$(printf '%s\n' "$line" | sed -n 's/.* puts=\([0-9][0-9]*\) .*/\1/p')"
+    clock1="$(printf '%s\n' "$line" | sed -n 's/.* clock1=\([0-9][0-9]*\) .*/\1/p')"
+    clock2="$(printf '%s\n' "$line" | sed -n 's/.* clock2=\([0-9][0-9]*\) .*/\1/p')"
+    syscalls="$(printf '%s\n' "$line" | sed -n 's/.* syscalls=\([0-9][0-9]*\) .*/\1/p')"
+    if [ -z "$puts" ] || [ "$puts" -lt 2 ]; then
+        echo "# dòng '# umode: exec probe' có puts='${puts:-none}', cần ≥ 2 (DebugPutStr từ CPL3)"
+        bad=1
+    fi
+    if [ -z "$clock1" ] || [ "$clock1" -eq 0 ]; then
+        echo "# dòng '# umode: exec probe' có clock1='${clock1:-none}', cần > 0 (ClockRead)"
+        bad=1
+    fi
+    if [ -z "$clock2" ] || [ -z "$clock1" ] || [ "$clock2" -lt "$clock1" ]; then
+        echo "# dòng '# umode: exec probe' có clock2='${clock2:-none}' < clock1='${clock1:-none}' (đồng hồ lùi)"
+        bad=1
+    fi
+    if [ -z "$syscalls" ] || [ "$syscalls" -lt 4 ]; then
+        echo "# dòng '# umode: exec probe' có syscalls='${syscalls:-none}', cần ≥ 4 (2 puts + 2 clock + exit)"
+        bad=1
+    fi
+    for want in "exit=0" "exit_seen=1" "bad_entry=0" "user_cs=1" "state=Inactive" \
+        "neg_magic=2" "neg_machine=20" "neg_empty=1"; do
+        case "$line" in
+            *"$want"*) ;;
+            *)
+                echo "# dòng '# umode: exec probe' không có '$want'"
+                bad=1
+                ;;
+        esac
+    done
+    # (5) Nhãn TAP cuối phải **đích danh** (một `ok 44` cùng số nhưng nhãn khác ⇒ ĐỎ).
+    n="$(grep -Fxc 'ok 44 - umode: elf exec (DebugPutStr+Clock+Exit)' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng 'ok 44 - umode: elf exec (DebugPutStr+Clock+Exit)' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
     return "$bad"
 }
 
@@ -936,6 +1039,8 @@ check_log() {
     }
     # ---- KT-270: dòng `# umode:` — ring 3 thật sự chạy + `int 0x80` được xử lý.
     check_umode "$log" || bad=1
+    # ---- **KT-432b** (`D2-296`): ELF probe CPL3 + TAP 44 (mốc 1 parity x86_64).
+    check_elfprobe "$log" || bad=1
     # ---- **KT-417c**: đường thứ hai `syscall`/`sysret` + phủ preempt khi **đang** ở CPL3.
     check_syscall "$log" || bad=1
     check_cpl3 "$log" || bad=1
@@ -1754,6 +1859,45 @@ selftest_negative() {
         fails=$((fails + 1))
     else
         echo "ok $n - ca âm (mm): Switched từ int80 ⇒ ĐỎ ($(head -1 "$tmp/mm.out"))"
+    fi
+
+    # (nn) **KT-432b** — mất bằng chứng `# umode: exec` (probe CPL3 không chạy xong) ⇒ ĐỎ dù
+    #      TAP 44 vẫn là dòng `ok` (bản sao của lỗi "không đo được cửa vào CPL3").
+    n=$((n + 1))
+    cases=$((cases + 1))
+    sed '/^# umode: exec entry=0x70400000 /d' "$good" >"$tmp/nn.log" 2>/dev/null || true
+    nn_mut="$(grep -cE '^# umode: exec entry=0x70400000 ' "$tmp/nn.log" || true)"
+    if [ "${nn_mut:-0}" -ne 0 ]; then
+        echo "not ok $n - ca âm (nn): KHÔNG đột biến được (xoá dòng '# umode: exec')"
+        fails=$((fails + 1))
+    elif check_log "$tmp/nn.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/nn.out" 2>&1; then
+        echo "not ok $n - ca âm (nn): mất bằng chứng '# umode: exec' mà kiểm vẫn XANH"
+        fails=$((fails + 1))
+    elif ! grep -qF "umode: exec" "$tmp/nn.out"; then
+        echo "not ok $n - ca âm (nn): ĐỎ nhưng KHÔNG phải lý do 'umode: exec'"
+        fails=$((fails + 1))
+    else
+        echo "ok $n - ca âm (nn): mất '# umode: exec' ⇒ ĐỎ ($(head -1 "$tmp/nn.out"))"
+    fi
+
+    # (oo) **KT-432b** — ca âm ELF (sai `e_machine`) bị **nhận** thay vì từ chối (`neg_machine=20`
+    #      → `neg_machine=0`) ⇒ ĐỎ: chứng minh mã `WrongMachine` 20 là **điều kiện đo**, không
+    #      phải chuỗi trang trí trong dòng log.
+    n=$((n + 1))
+    cases=$((cases + 1))
+    sed 's/neg_machine=20/neg_machine=0/' "$good" >"$tmp/oo.log" 2>/dev/null || true
+    oo_mut="$(grep -c 'neg_machine=0' "$tmp/oo.log" || true)"
+    if [ "${oo_mut:-0}" -ne 2 ]; then
+        echo "not ok $n - ca âm (oo): KHÔNG đột biến được 'neg_machine=20' → 'neg_machine=0' (mut=$oo_mut)"
+        fails=$((fails + 1))
+    elif check_log "$tmp/oo.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/oo.out" 2>&1; then
+        echo "not ok $n - ca âm (oo): ELF sai e_machine mà kiểm vẫn XANH"
+        fails=$((fails + 1))
+    elif ! grep -qF "neg_machine=20" "$tmp/oo.out"; then
+        echo "not ok $n - ca âm (oo): ĐỎ nhưng KHÔNG phải lý do 'neg_machine=20'"
+        fails=$((fails + 1))
+    else
+        echo "ok $n - ca âm (oo): ELF sai e_machine ⇒ ĐỎ ($(head -1 "$tmp/oo.out"))"
     fi
 
     # **KT-413c** — ca **dương** hồi quy cho schema nhiều hart **mới**: đổi `picks`/`first` trên
