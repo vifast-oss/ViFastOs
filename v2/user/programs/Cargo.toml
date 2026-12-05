@@ -41,6 +41,13 @@ path = "hello.rs"
 name = "u1a"
 path = "u1a.rs"
 
+# **KT-432a** (`D2-296`) — ELF probe mốc 1 parity aarch64: 3 syscall `DebugPutStr`/`ClockRead`/
+# `Exit` ở EL0. `v2/kernel/vifast-kbin-aarch64/build.rs` biên dịch cùng tệp này cho target
+# `aarch64-unknown-none` rồi nhúng vào ảnh kiểm bằng `include_bytes!` (chưa cần FS/đĩa).
+[[bin]]
+name = "elfprobe"
+path = "elfprobe.rs"
+
 # `--cfg` riêng của từng ảnh do `build.rs` cấp (`shell_fs`, `shell_net`, `shell_exec`,
 # `product_net`, `rt_alloc`, `mut_*`). Khai báo để `clippy -D warnings` không báo
 # `unexpected_cfgs`; bước `step_user_workspace` của `v2 check` bật đúng bộ cờ của **ảnh sản

@@ -40,6 +40,10 @@ const PROGRAMS: &[Program<'_>] = &[
     Program::new("procsrv.rs", "procsrv.elf", SET_SHIM).at(0x7100_0000),
     Program::new("shell.rs", "shell.elf", SET_SHELL).at(0x7120_0000),
     Program::new("echo.rs", "echo.elf", SET_SHIM).at(0x7140_0000),
+    // **KT-432a** (`D2-296`) — mốc 1 parity aarch64: ELF probe nhỏ nhất chạy ở EL0 với ba syscall
+    // (`DebugPutStr`/`ClockRead`/`Exit`). Ảnh kiểm nhúng bằng `include_bytes!` (chưa có FS/đĩa);
+    // mốc 2 (`KT-432c`) mới nạp từ dịch vụ tệp. Điểm vào cách `echo` 2 MiB như ba mốc trên.
+    Program::new("elfprobe.rs", "elfprobe.elf", SET_SHIM).at(0x7160_0000),
 ];
 
 /// Mẫu linker script của arch này (phần khác nhau giữa 3 arch nằm gọn ở đây).

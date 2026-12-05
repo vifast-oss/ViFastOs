@@ -138,6 +138,13 @@ mod coretest;
 #[cfg(feature = "ktest")]
 mod k5user;
 
+/// **KT-432a** (`D2-296`) — **mốc 1** parity aarch64: nạp **một** ELF người dùng (nhúng bằng
+/// `include_bytes!`, chưa cần FS/đĩa) vào `VSpace` user rồi chạy ở **EL0** với đúng ba syscall
+/// (`DebugPutStr`/`ClockRead`/`Exit`) — TAP 35, cộng ba ca âm ELF (magic/sai `e_machine`/rỗng).
+/// Chỉ ảnh kiểm (D2-08): ảnh sản phẩm không có harness.
+#[cfg(feature = "ktest")]
+mod elfprobe;
+
 /// **KT-412** (`D2-259` mục 6) — bộ ca **SMP dùng chung** (`vifast_ktest::smp_suite`, TAP 47..49)
 /// trên `Machine` thật của ảnh: `set_harts(n)` từ `BootInfo`, 4 hart preemptive, luật đọc
 /// `published` §4.16. Cùng **một** hàm mà ảnh `riscv64` gọi. Chỉ ảnh kiểm (D2-08).
@@ -412,7 +419,10 @@ pub(crate) fn vector_base() -> u64 {
 ///
 /// **KT-412** (`D2-259` mục 6): 46 → **49** (thêm TAP 47..49 của bộ ca SMP dùng chung
 /// `vifast_ktest::smp_suite`).
-pub const TAP_TESTS: usize = 34;
+/// **KT-432a** (`D2-296`, mốc 1 parity aarch64): 34 → **35** — TAP cuối là
+/// `umode: elf exec (DebugPutStr+Clock+Exit)` (một ELF U-mode nạp từ `include_bytes!`, chạy ở
+/// EL0, ba syscall; see `elfprobe.rs`). Chỉ **tăng**, không đổi số của TAP cũ.
+pub const TAP_TESTS: usize = 35;
 
 /// In một dòng TAP `ok N - <tên>` / `not ok N - <tên>`; trả `ok`.
 ///

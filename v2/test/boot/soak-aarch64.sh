@@ -197,15 +197,14 @@ P_DEN=1000
 # hạ tầng chết: `NET_IN_IMAGE=0`. Khi aarch64 có dịch vụ net U-mode (task parity) ⇒ đặt lại 1 và
 # khôi phục nguyên vẹn 3 khẳng định (không nới ngưỡng, chỉ bật lại kiểm).
 NET_IN_IMAGE=0
-TAP_TESTS=34   # **KT-421c** (D2-263) — khớp `1..43` của ảnh sau khi bỏ 7 TAP mạng
-               # (`vifast-kbin-aarch64/src/main.rs::TAP_TESTS` = 43) và `EXPECT_TESTS` của
-               # `run-aarch64.sh`; số này bị `lib/tap-parity.sh` khoá chéo `soak==run==kbin`
-               # nên **không** phải nguồn thứ hai. Lịch sử: **KT-338b** 35 + 6 ca core (36..41);
-               # **KT-339** +3 ca K3.5 (42..44); KT-339a +45/46 (shell sản phẩm) = 46 — dừng ở
-               # đây suốt Peak 2 nên soak ĐỎ 1.000/1.000 (lệch 46 ↔ 50, `D2-263`). **KT-412**
-               # thêm 47..49 → **40..42** sau `KT-421c` (`smp_suite::run`: `smp harts bootinfo`,
+TAP_TESTS=35   # **KT-432a** (`D2-296`, mốc 1 parity aarch64) — 34 → **35**: TAP cuối
+               # `umode: elf exec (DebugPutStr+Clock+Exit)` (một ELF U-mode **nhúng**, nạp vào
+               # VSpace user rồi chạy ở EL0). Khớp `1..35` của ảnh (`vifast-kbin-aarch64/src/
+               # main.rs::TAP_TESTS`) và `EXPECT_TESTS` của `run-aarch64.sh`; số này bị
+               # `lib/tap-parity.sh` khoá chéo `soak==run==kbin` nên **không** phải nguồn thứ hai.
+               # Lịch sử: **KT-412** thêm 3 TAP SMP dùng chung (`smp harts bootinfo`,
                # `smp 4 hart preemptive`, `smp published rule`) + dòng `# smp core:`; **KT-418**
-               # thêm 50 → **43** (`pan: el1 khong doc trang el0` + dòng `# pan:`).
+               # thêm `pan: el1 khong doc trang el0` + dòng `# pan:` ⇒ 34 (TAP 31..34).
 # **KT-273** — hex 16 byte đầu của sector 0. Giá trị dưới đây là của chữ ký `VIFASTOS-KT273-S0`
 # (dùng cho `--selftest`, không có đĩa thật); đường chạy thật **ghi đè** bằng `od` trên đĩa tạm.
 WANT_SECTOR0_HEX=5649464153544f532d4b543237332d53
@@ -422,7 +421,8 @@ check_boot_log() {
         'ok 31 - smp harts bootinfo' \
         'ok 32 - smp 4 hart preemptive' \
         'ok 33 - smp published rule' \
-        'ok 34 - pan: el1 khong doc trang el0'; do
+        'ok 34 - pan: el1 khong doc trang el0' \
+        'ok 35 - umode: elf exec (DebugPutStr+Clock+Exit)'; do
         n="$(grep -Fxc "$line" "$log" || true)"
         [ "${n:-0}" -eq 1 ] || {
             echo "# dòng '$line' xuất hiện ${n:-0} lần, cần đúng 1"
@@ -439,6 +439,50 @@ check_boot_log() {
     }
     grep -E '^# pan: ' "$log" | grep -Fq 'ok=1' || {
         echo "# dòng '# pan:' không có 'ok=1' (chưa chứng minh EL1 không đọc được trang EL0)"
+        bad=1
+    }
+
+    # (5e) **KT-432a** (`D2-296`, mốc 1 parity aarch64) — pha ELF-probe: **đúng một** dòng mỗi
+    # loại, cùng bất biến `run-aarch64.sh::check_elfprobe`: loader nạp ELF **thật** trong ảnh
+    # (`entry=0x71600000`, `src=image` = ELF **nhúng** — mốc 1 chưa có FS/đĩa; ba ca âm bị từ chối mã 2/20/1), EL0 chạy (`# umode: exec entry=… ok=1`),
+    # và bằng chứng kernel-side của ba syscall (`puts`, `clock1/clock2`, `exit`). Ảnh mất pha này
+    # mà vẫn in đủ 35 dòng `ok` (in lặp ca cũ) ⇒ soak ĐỎ.
+    n="$(grep -cE '^# umode: elf load src=image entry=0x71600000 bytes=[0-9]+ ' "$log" || true)"
+    [ "${n:-0}" -eq 1 ] || {
+        echo "# dòng '# umode: elf load src=image entry=0x71600000 …' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    }
+    for want in "neg_magic=2" "neg_machine=20" "neg_empty=1" "ok=1"; do
+        grep -E '^# umode: elf load src=image entry=0x71600000 ' "$log" | grep -Fq "$want" || {
+            echo "# dòng '# umode: elf load' không có '$want' (KT-432a)"
+            bad=1
+        }
+    done
+    n="$(grep -cE '^# umode: exec entry=0x71600000 bytes=[1-9][0-9]* segs=[1-9][0-9]* clock=[1-9][0-9]* ok=1$' "$log" || true)"
+    [ "${n:-0}" -eq 1 ] || {
+        echo "# dòng '# umode: exec entry=0x71600000 bytes=… segs=… clock=… ok=1' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    }
+    n="$(grep -cE '^# umode: exec probe ' "$log" || true)"
+    [ "${n:-0}" -eq 1 ] || {
+        echo "# dòng '# umode: exec probe …' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    }
+    for want in "exit=0" "neg_magic=2" "neg_machine=20" "neg_empty=1"; do
+        grep -E '^# umode: exec probe ' "$log" | grep -Fq "$want" || {
+            echo "# dòng '# umode: exec probe' không có '$want'"
+            bad=1
+        }
+    done
+    probe_line="$(grep -E '^# umode: exec probe ' "$log" || true)"
+    probe_clock1="$(printf '%s\n' "$probe_line" | sed -n 's/.* clock1=\([0-9][0-9]*\) .*/\1/p')"
+    probe_clock2="$(printf '%s\n' "$probe_line" | sed -n 's/.* clock2=\([0-9][0-9]*\) .*/\1/p')"
+    [ -n "$probe_clock1" ] && [ "$probe_clock1" -gt 0 ] || {
+        echo "# dòng '# umode: exec probe' có clock1='${probe_clock1:-none}', cần > 0 (ClockRead từ EL0)"
+        bad=1
+    }
+    [ -n "$probe_clock1" ] && [ -n "$probe_clock2" ] && [ "$probe_clock2" -ge "$probe_clock1" ] || {
+        echo "# dòng '# umode: exec probe' có clock2 < clock1 (đồng hồ lùi)"
         bad=1
     }
 
@@ -470,7 +514,7 @@ selftest() {
     good="$tmp/good.log"
     cat >"$good" <<'EOF'
 TAP version 13
-1..34
+1..35
 # conf image: build=0123456789abcdef text=37044
 ok 1 - pl011: init sequence applied
 ok 2 - vector: 16 slots, VBAR_EL1 installed
@@ -553,6 +597,14 @@ ok 33 - smp published rule
 # KT-418 — PAN: EL1 không đọc được trang EL0 (`cortex-a72` = ARMv8.0 ⇒ pan_supported=0).
 # pan: va=0x70000000 pan_supported=0 (CPU khong co PAN — ARMv8.0) ok=1
 ok 34 - pan: el1 khong doc trang el0
+# umode: elf load src=image entry=0x71600000 bytes=8520 base=0x71600000 end=0x71603000 segs=2 pages=2 stack=0x7000d000+4096 neg_magic=2 neg_machine=20 neg_empty=1 ok=1
+# umode: exec eret entry=0x71600000 sp=0x7000e000 mode=EL0t tcb=4
+# elfprobe: EL0 up
+# elfprobe: clock ok
+# umode: exec entry=0x71600000 bytes=8520 segs=2 clock=348994992 ok=1
+# umode: exec probe pages=2 stack_top=0x7000e000 puts=2 clock1=348812992 clock2=348994992 exit=0 neg_magic=2 neg_machine=20 neg_empty=1
+ok 35 - umode: elf exec (DebugPutStr+Clock+Exit)
+# shell: invariants=1
 # viFastOs aarch64: boot ok
 # viFastOs aarch64: halt
 EOF
@@ -671,6 +723,11 @@ EOF
     sed 's/^ok 34 - pan: el1 khong doc trang el0$/ok 34 - pan: nhan-khac/' \
         "$good" >"$tmp/al.log" || true
     neg "TAP 34 sai nhãn (không phải 'pan: el1 khong doc trang el0')" "$tmp/al.log"
+
+    # **KT-432a** (`D2-296`) — thiếu dòng `# umode: exec entry=` (ELF U-mode không được nạp/chạy ở
+    # EL0): plan `1..35` + đủ 35 dòng `ok` vẫn còn, nên chỉ nhóm kiểm (5e) bắt được ⇒ phải ĐỎ.
+    grep -v -F '# umode: exec entry=' "$good" >"$tmp/am.log" || true
+    neg "thiếu '# umode: exec entry=' (pha ELF-probe không chạy)" "$tmp/am.log"
 
     # ---------------------------------------------------------------- KT-348b — ca kiểm có răng
     # (a) log THIẾU phải báo `không có log` **kèm lý do** (KT-348: 7 boot 814..823 chỉ báo

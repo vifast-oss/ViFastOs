@@ -465,5 +465,12 @@ pub extern "C" fn high_entry() -> ! {
         let _ = writeln!(console, "PANIC: k5: không nạp được chương trình U-mode");
         debug_halt(3)
     }
+    // **KT-432a** (`D2-296`, mốc 1) — nạp **một** ELF probe + stack **một trang** (cùng loader với
+    // K5) và chạy ba ca âm ELF ngay tại đây: `vifast-elf::parse` từ chối **trước** vòng map nên
+    // không tiêu frame nào. Lỗi ⇒ `PANIC` có tên + dừng, không chạy với chương trình nửa nạp.
+    if !crate::elfprobe::load(&mut vs, &mut console) {
+        let _ = writeln!(console, "PANIC: umode: không nạp được ELF probe (KT-432a)");
+        debug_halt(3)
+    }
     umode::run(&mut console, &mut vs, text_start)
 }
