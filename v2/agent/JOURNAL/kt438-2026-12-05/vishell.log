@@ -1,0 +1,39 @@
+# vishell: image=/Users/mps/dvchd/ViFastOs/target-task/slot-3/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 vishell.elf=24928 B u1b-demo.elf=33120 B
+ok 1 - kích thước ELF trong trần run (vishell=24928 ≤ 40960, u1b=33120 ≤ 40960)
+ok 2 - vishell: lên U-mode (# vishell: up impl=probe)
+ok 3 - vishell: nạp /vishell.vs qua FS U-mode (bytes>0)
+ok 4 - vishell: chạy hết kịch bản (exit code=0)
+ok 5 - kernel: nạp /vishell.elf TỪ ĐĨA FS (src=fs bytes=24928)
+ok 6 - kernel: exec nguyên tử (check=1)
+ok 7 - KT-436: netsrv gọi ns.register(net) — rig chưa cấp NS_EP ⇒ InvalidCapability có tên
+ok 8 - KT-436 ca âm: gpu/input/rng không chạy trong ảnh product-all ⇒ không có dòng ns.register
+ok 9 - boot 1: halt sạch (kernel thoát có kiểm soát)
+ok 10 - boot 1: không PANIC
+ok 11 - boot 1: không fault U-mode
+ok 12 - u1b: PAL lên (boot_abi=3, arch=riscv64)
+ok 13 - u1b: đọc đúng 8 ô BootCapLayout v3
+ok 14 - u1b: stdout/alloc/clock/thread đều chạy
+ok 15 - u1b: fs.vidl qua server thật mở/ghi/đọc khớp byte
+ok 16 - u1b: ca âm — server vắng ⇒ InvalidCapability (không treo)
+ok 17 - u1b: ca âm — buffer cap sai ⇒ InvalidCapability
+ok 18 - u1b: ca âm — fd quá bảng ⇒ Busy (16 fd)
+ok 19 - u1b: thread spawn TCB thật (Configure+Resume)
+ok 20 - u1b: TCB con có lượt chạy thật (proc_rt, dừng ở Exit code=42)
+ok 21 - u1b: thread join thu hồi TCB con + trả exit code
+ok 22 - u1b: ca âm — join hai lần ⇒ BadState có tên (không treo)
+ok 23 - u1b: allocator thật (Vec/String/Heap)
+ok 24 - u1b: alloc không rò — kế toán Frame trước/sau (cấp 3, trả 3)
+ok 25 - kernel: bundle cap cho ảnh exec (VSpace/IPC/buffer/TCB/SC) + ngân sách mappings
+ok 26 - u1b: clock::now khớp # shell: uptime ms= (shell=3080 demo=13010)
+ok 27 - u1b: hết chương trình (# u1b: done)
+ok 28 - kernel: nạp /u1b-demo.elf TỪ ĐĨA FS (bytes=33120)
+ok 29 - boot 2: không PANIC
+ok 30 - ca âm: run tệp thiếu ⇒ shell báo lỗi có tên (# shell: run …)
+ok 31 - ca âm: KHÔNG nạp được ảnh (không có '# product exec: path=/khong.elf')
+ok 32 - ca âm: không PANIC
+ok 33 - ca âm: vishell fail-closed khi thiếu kịch bản (# vishell: loi NotFound line=0)
+ok 34 - ca âm: mã thoát fail-closed của phiên (shell_exit=66)
+ok 35 - ca âm: KHÔNG có exit code=0 khi thiếu kịch bản
+ok 36 - ca âm: không PANIC
+# vishell: log=/tmp/vifast-kt424-vishell-20261205-213628-58416/main.log /tmp/vifast-kt424-vishell-20261205-213628-58416/u1b.log /tmp/vifast-kt424-vishell-20261205-213628-58416/missing.log /tmp/vifast-kt424-vishell-20261205-213628-58416/nous.log
+ok 37 - vishell.sh: vishell + u1b-demo chạy thật trên ảnh product-all (4 boot, ca âm)

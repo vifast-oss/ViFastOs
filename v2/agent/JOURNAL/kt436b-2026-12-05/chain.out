@@ -1,0 +1,10 @@
+== chain5 start 2026-12-05 22:57:04 JST ==
+== soak-e435 begin 22:57:04 ==
+== soak-e435 EXIT=0 end 23:01:24 ==
+== soak64-e435 begin 23:01:24 ==
+== soak64-e435 EXIT=0 end 23:15:42 ==
+== soak64a-e435 begin 23:15:42 ==
+== soak64a-e435 EXIT=0 end 23:23:39 ==
+== l1m-e435 begin 23:23:39 ==
+== l1m-e435 EXIT=0 end 23:26:23 ==
+== chain5 end 2026-12-05 23:26:23 JST ==

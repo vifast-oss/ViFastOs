@@ -41,8 +41,10 @@ TIMEOUT_DS=400
 # ảnh cũ còn giữ mapping. Đây là **số của phép đo**, không phải ngưỡng cần giữ: ca XANH dưới đây
 # dùng 20 trang (lớn hơn hẳn) để lỗi hồi quy (quay về 12) là đỏ ngay.
 OLD_CEILING_PAGES=12
-BIG_PAGES=20
-OVER_PAGES=30
+# **`KT-436b`** — namesrv nạp sớm (NIC) làm nền đo tăng 50 -> 54 ô sống; ảnh shell cũ 10 ô =>
+# trần thực = 64 - 54 + 10 = 20 ô cho cả ảnh mới (segment + stack + IPC). Giữ BIG vừa trần đó.
+BIG_PAGES=14
+OVER_PAGES=26
 CHECKS=0
 FAILS=0
 QEMU=""
