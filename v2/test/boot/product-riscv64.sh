@@ -186,6 +186,10 @@ check_log() { # $1 = log, $2 = nhóm (product|no-netsrv)
         "$([ -n "$loop_used" ] && [ "$loop_before" = "$loop_after" ] && echo 0 || echo 1)"
     pv_need "$log" "exec: shell in run trước khi thay ảnh" '^# shell: run path=/hello\.elf$'
     # **KT-347** — ELF nạp **từ FS**: kernel in `src=fs bytes=<n>` (n > 0) thay `include_bytes!`.
+    # **`KT-441`** (`D2-310`): trần tệp của `run` là kernel `MAX_ELF_BYTES = 63 KiB` (buffer
+    # `.bss`) + shell `MAX_RUN_BYTES = 64 KiB`; `/hello.elf` ở đây là ảnh nhỏ cố định, còn **đo
+    # ảnh > 40 KiB** (56 KiB thật chạy + 64 KiB bị `TooLarge` có tên) nằm ở `exec-budget.sh`
+    # (cùng ảnh sản phẩm — không nhân đôi boot ở runner này).
     pv_need "$log" "exec: ELF đọc từ FS (src=fs bytes>0)" '^# product exec: path=/hello\.elf src=fs bytes=[1-9][0-9]* '
     if [ "$group" = "product" ]; then
         # **`KT-421c`** (`D2-271` mục 3) — toàn bộ đường mạng nay là **driver + ngăn xếp +

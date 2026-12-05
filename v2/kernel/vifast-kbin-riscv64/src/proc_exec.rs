@@ -94,8 +94,8 @@ pub const EXEC_TCB_SLOT: usize = 42;
 /// `blk.vidl`, cấp vào root cnode lúc rig FS dựng) — đo `SlotOccupied` 7 ở lần chạy đầu.
 pub const EXEC_SC_SLOT: usize = 44;
 /// VA ảnh PAL map buffer dữ liệu: 512 KiB trên trang IPC buffer, **dưới** guard stack
-/// (`USER_STACK_GUARD_BOTTOM = 0x400f_f000`) nên không đè ảnh/stack (ảnh ≤ 40 KiB từ
-/// `0x4001_0000`).
+/// (`USER_STACK_GUARD_BOTTOM = 0x400f_f000`) nên không đè ảnh/stack (ảnh `exec` ≤ 63 KiB từ
+/// `0x4000_0000` ⇒ hết dưới `0x4001_0000`; đo `KT-441`: ảnh 56 KiB hết ở `0x4000_d000`).
 pub const DATA_FRAME_VA: u64 = 0x4008_0000;
 
 /// Bước đang chạy của [`bundle_exec_caps`] — bằng chứng khi bundle lỗi (0 = chưa vào).
@@ -202,13 +202,30 @@ const MAX_PATH: usize = 16;
 /// chứng biên ở `KT-347`/`ktest.sh`: `# init load … guard=0x400f7000`); buffer nằm trong
 /// `.bss` của kernel chứ **không** trên stack, xem đầu tệp. `Machine` đã ra `.corespace`
 /// NOLOAD nên `.data+.bss` còn rất nhiều headroom dưới trần 262.144 B (đo ở cổng ngân sách).
-pub const MAX_ELF_BYTES: usize = 40 * 1024;
+///
+/// **`KT-441`** (`D2-310`): nâng 40 KiB → **63 KiB** cho ảnh `exec` lớn hơn nữa. Vì sao 63 chứ
+/// không 64: **tránh đúng biên 64 KiB** (biên dễ bị làm tròn bởi đoạn/`align` và là ranh giới
+/// công bố); shell sản phẩm vẫn khai **ngưỡng công bố 64 KiB** (`shell::MAX_RUN_BYTES`) nên tệp
+/// trong `(63, 64] KiB` do **kernel** từ chối `TooLarge` (3) — đúng ca âm của `exec-budget.sh`
+/// (shell dừng ngay sau `EXEC_BEGIN`, không chuyển cả tệp vô ích). 63 KiB = 15,75 trang, vẫn
+/// dưới `MAX_INIT_PAGES = 32` và dưới trần mapping đo được (24 ô cho ảnh mới). Đo `budget.sh
+/// product` trước/sau: `.data+.bss` **85.064 B → 108.616 B** (trần 262.144 B, D2-72 Q5) —
+/// buffer tăng đúng 23 KiB, còn dư 153.528 B.
+pub const MAX_ELF_BYTES: usize = 63 * 1024;
 
 /// **KT-401** — bằng chứng biên ngay lúc biên dịch: `proc_exec` phải nạp được user ELF
 /// **lớn hơn 24 KiB** (yêu cầu D2-255); hạ giới hạn lại ⇒ lỗi biên dịch, không phải lỗi lúc chạy.
 const _: () = assert!(
     MAX_ELF_BYTES > 24 * 1024,
     "KT-401: MAX_ELF_BYTES phải > 24 KiB (đã mở biên ELF user riscv64)"
+);
+
+/// **`KT-441`** — bằng chứng **ngân sách/biên** ngay lúc biên dịch (D2-310): buffer phải **rộng
+/// hơn** mức cũ 40 KiB và **hẹp hơn** 64 KiB (mức 63 KiB đã đo `.data+.bss = 108.616 B`); đổi
+/// nhầm về 40 KiB (thu hẹp) hoặc đúng 64 KiB (chạm biên) là đỏ ngay ở `cargo build`.
+const _: () = assert!(
+    MAX_ELF_BYTES > 40 * 1024 && MAX_ELF_BYTES < 64 * 1024,
+    "KT-441: MAX_ELF_BYTES phải trong (40 KiB, 64 KiB) — 63 KiB là mức đã đo"
 );
 
 /// Buffer scratch đọc ELF từ FS — **tái dùng** (nhiều lượt `run` hỏng rồi thử lại).
@@ -264,6 +281,8 @@ pub struct Executed {
 }
 
 /// Mã lỗi `EXEC_REPLY` (ổn định — shell in số, product script kiểm `err=[0-9]+`).
+/// **`KT-441`**: `TooLarge` là **tệp > [`MAX_ELF_BYTES`]** (63 KiB) — shell vẫn gửi
+/// `EXEC_BEGIN` khi tệp ≤ ngưỡng công bố 64 KiB, nên ca `(63, 64] KiB` tới được nhánh này.
 const ERR_TOO_LARGE: u64 = 3;
 const ERR_NO_FS: u64 = 4;
 const ERR_READ: u64 = 6;
