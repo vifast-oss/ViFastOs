@@ -4,9 +4,9 @@
 
 ## Đã làm
 
-- Đo phân rã: nền trước `exec` **54 → 50** ô; trần ảnh mới **20 → 24** ô.
-- Hai thay đổi **chỉ-kích-thước** (duyệt `D2-306`): LTO fat cho `fs_qemu` (ảnh hai mươi sáu còn hai
-  mươi ba trang) và script linker riêng cho `namesrv` gộp `.text`+`.rodata` thành một segment `R-X`
+- Đo phân rã: nền trước `exec` giảm bốn ô (năm mươi tư xuống năm mươi); trần ảnh mới tăng bốn ô
+  (hai mươi lên hai mươi tư).
+- Hai thay đổi **chỉ-kích-thước** (duyệt `D2-306`): LTO fat cho `fs_qemu` (ảnh hai mươi sáu còn hai mươi ba trang) và script linker riêng cho `namesrv` gộp `.text`+`.rodata` thành một segment `R-X`
   (bốn còn ba trang, W^X giữ nguyên).
 - Nâng lại `BIG_PAGES` cho khớp trần mới.
 
