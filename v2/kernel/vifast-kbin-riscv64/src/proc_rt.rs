@@ -33,12 +33,9 @@ use vifast_core::{
 };
 use vifast_plat_common::{Platform, PlatformWriter};
 use vifast_plat_riscv64::obj as aobj;
-// **`KT-424`** — `TrapFrame`/`REG_SP` là kiểu/lệnh **luôn** dùng (`Task.tf` của procsrv + shell,
-// `tf.x[REG_SP]` lúc nạp ảnh) nên import **không** được gate theo feature. Trước `KT-424` nó bị
-// gate `any(product-fs, product-rng, product-input, product-gpu)` ⇒ **ba** tổ hợp ảnh
-// (`product-shell`, `product-net`, `product-exec`) **không biên dịch được**; `product-all` che mất
-// vì nó bật `product-fs`. Phát hiện khi quét ma trận feature của W10c; sửa bằng **một** import
-// vô điều kiện (không đổi ảnh nào đang build được — cùng một import).
+// **`KT-424`** — `TrapFrame`/`REG_SP` **luôn** dùng (`Task.tf`, `tf.x[REG_SP]` khi nạp ảnh):
+// import vô điều kiện; trước đó cổng feature thiếu làm ba tổ hợp ảnh (`product-shell`/`net`/
+// `exec`) không biên dịch được (W10c).
 use vifast_plat_riscv64::trap::{TrapFrame, REG_SP};
 use vifast_plat_riscv64::user::{self, LoadedInit, Stop};
 use vifast_plat_riscv64::{core_bridge, uart_console, Riscv64Virt};
@@ -109,14 +106,9 @@ const SLOT_GPU: usize = 2;
 #[cfg(feature = "product-gpu")]
 const GPU_BOOT_TURNS: usize = 32;
 
-/// **`KT-422c` — CHẶN KỸ THUẬT, `false`**: `fs_qemu` nạp được (12 trang stack, ảnh 68 KiB) nhưng
-/// **`Fs::mount` cần ~50 KiB stack** (`Fs` 13,4 KiB × 2-3 bản: `empty` → `mount` → ô trả về, cộng
-/// journal/superblock buffer), vượt trần 48 KiB mà loader cho phép (`MAX_INIT_PAGES = 32`; 13
-/// trang ⇒ `Obj(NotEnoughMemory)`). Hai đường sửa **không** nới ngưỡng, chưa làm trong task này:
-/// (a) `vifast-fs`: `mount_into(&mut ...)` không-copy — cần `MaybeUninit` (crate đang
-/// `forbid(unsafe_code)`); (b) shim U-mode: ô `static` an toàn cho `Fs` (thêm `unsafe` ngoài
-/// `plat-*` ⇒ trái ràng buộc). Bật lại khi một trong hai có; driver đã **chạy thật** (`# blk:`
-/// tới `q=8 flush=1` trước khi mount).
+/// **`KT-422c`** — `fs_qemu` **bật** (`true`): `Fs` nay ở `.bss` (`StaticSlot` + `initialize()`)
+/// nên stack 3 trang là đủ (bản cũ cần ~50 KiB cho `mount` và đã tạm chặn); driver chạy **thật**
+/// (`# blk:` tới `q=8 flush=1` trước khi mount).
 #[cfg(feature = "product-fs")]
 const FS_SRV_ENABLED: bool = true;
 
@@ -178,6 +170,14 @@ const T_VICTIM: usize = 2;
 const T_KERN: usize = 3;
 /// Số TCB kernel dựng.
 const N_TCB: usize = 4;
+
+/// **`KT-434`** — `sp` khởi đầu của **luồng con** do ảnh `exec` `Tcb.Resume` (ô TCB dự phòng của
+/// bundle): **1 KiB đáy** của trang stack **1 trang** mà `proc_exec::run` cấp
+/// (`exec_bytes_with_stack(…, 1)`), luồng chính giữ phần trên (khoảng cách đo được ở dòng
+/// evidence `parent_sp=`). Không nới hằng object/cap nào: TCB/SC là của bundle, stack đã map sẵn
+/// trong VSpace ảnh.
+#[cfg(feature = "product-exec")]
+const CHILD_STACK_TOP: u64 = user::USER_STACK_TOP - 0xC00;
 
 /// Cửa sổ RX mỗi vòng (tick 10 MHz): 2 ms — đủ để byte của một burst 16 B vào ring mà không làm
 /// shell chậm thấy được; số này là **thiết kế**, in kèm `const:` trong log (D2-102a).
@@ -246,8 +246,8 @@ struct Svc {
     ps_n: usize,
     kill_ok: bool,
     shell_exit_core: Option<u64>,
-    /// **KT-342** — số lần `exec` thành công trên ảnh sản phẩm (0 ở ảnh không `product-exec`).
-    /// Không gate theo feature: policy chặn IPC của ô shell đọc nó ở **mọi** ảnh (`KT-425`).
+    /// **KT-342** — số lần `exec` thành công (0 ở ảnh không `product-exec`); **không** gate
+    /// feature: policy chặn IPC của ô shell đọc nó ở mọi ảnh (`KT-425`).
     execs: u64,
 }
 
@@ -263,10 +263,8 @@ fn fail(platform: &Riscv64Virt, what: &str) -> ! {
     platform.halt(1)
 }
 
-/// Dựng cspace giống **nguyên** bố cục [`crate::proc_abi`]: 6 endpoint + cspace + 4 TCB + 4 SC.
-///
-/// Ngữ nghĩa lấy từ `proc_demo::build_rig` (KT-65) — chỉ khác số TCB (ảnh sản phẩm không nạp con
-/// nên không có TCB `child`); slot của procsrv/shell/victim/kern **không đổi**.
+/// Dựng cspace giống **nguyên** bố cục [`crate::proc_abi`]: 6 endpoint + cspace + 4 TCB + 4 SC
+/// (`proc_demo::build_rig` KT-65, chỉ khác ảnh sản phẩm không nạp con nên không có TCB `child`).
 fn build_rig(untyped: ObjId) -> Rig {
     core_bridge::with_machine(|m| {
         let root = m.add_cnode(64);
@@ -545,15 +543,12 @@ fn device_srv_open(
     }
 }
 
-/// **`KT-423j`** — nạp **một** server thiết bị U-mode vào ô `slot`, dựng cspace riêng của rig, chạy
-/// **bounded** tới `Exit`/`Halt`/`Fault` rồi `release()` toàn bộ VSpace/Frame.
+/// **`KT-423j`** — nạp **một** server thiết bị U-mode vào ô `slot`, chạy **bounded** tới
+/// `Exit`/`Halt`/`Fault` rồi `release()` toàn bộ VSpace/Frame.
 ///
-/// `release()` là **bắt buộc**, không phải tối ưu: VM chỉ có `MAX_MAPPINGS = 64` slot và một ảnh
-/// U-mode giữ vài chục slot sống — để nó sống tiếp thì `Tcb.Exec`/các tác vụ sau hết slot
-/// (`KT-421c`/`KT-422c` đã đo `# product exec: err=3`).
-///
-/// `arena`/`build` nhận tường minh để hàm này **không** biết gì về loại thiết bị: mỗi rig giữ
-/// quyết định cspace/arena của mình (`proc_rng`, `proc_input`, …), đây chỉ là **một** đường chạy.
+/// `release()` là **bắt buộc** (không phải tối ưu): VM chỉ có `MAX_MAPPINGS = 64` slot và một ảnh
+/// U-mode giữ vài chục slot — để sống tiếp thì `Tcb.Exec`/tác vụ sau hết slot (`err=3` đã đo).
+/// `arena`/`build` nhận tường minh để hàm này **không** biết loại thiết bị.
 #[cfg(any(
     feature = "product-rng",
     feature = "product-input",
@@ -649,11 +644,8 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         Ok(report) => report,
         Err(stage) => fail(platform, stage),
     };
-    // **`KT-429`** — stack `procsrv` **3 trang (12 KiB)** thay 8 (32 KiB): `procsrv` chỉ giữ
-    // bảng tiến trình + một lượt IPC `wait`/`kill`, sâu nhất là `MemSvc`-style reply; 8 trang
-    // chiếm **5 ô `MAX_MAPPINGS`** sống cả phiên (trần 64 là hằng cứng), ăn vào ngân sách
-    // `Tcb.Exec` của ảnh con. Đo sau khi hạ: `# product exec bundle: … mappings=` (KT-429) và
-    // `# proc: up` vẫn xanh; ảnh nào cần thêm stack thì **nâng ở đây**, không nới `MAX_MAPPINGS`.
+    // **`KT-429`** — stack `procsrv` **3 trang (12 KiB)**: nó chỉ giữ bảng tiến trình + một lượt
+    // IPC `wait`/`kill`; 8 trang chiếm 5 ô `MAX_MAPPINGS` sống cả phiên (trần 64 là hằng cứng).
     let procsrv = match user::load_init_slot_with_stack(PROCSRV_ELF, load_untyped, SLOT_PROCSRV, 3)
     {
         Ok(loaded) => loaded,
@@ -668,13 +660,9 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
             fail(platform, "load procsrv");
         }
     };
-    // **`KT-422c`** — shell **5 trang (20 KiB)** thay 8: nhường **3 slot mapping** cho `exec` con
-    // (ngân sách `MAX_MAPPINGS = 64` của VM đã dùng 59 với shell + fs U-mode).
-    // **`KT-423g`** — **3 trang (12 KiB)**: ảnh `/nvmesrv.elf` (driver + DMA, 8 trang segment)
-    // cần thêm 2 slot **trong lúc nạp** (`MAX_MAPPINGS` tính trước khi ảnh shell cũ được thu hồi);
-    // đo được `# product exec: err=3` khi shell còn 5 trang. Không nới `MAX_MAPPINGS`.
-    // **`KT-425`** — shell **2 trang**: nhường 1 slot mapping (`MAX_MAPPINGS = 64`) cho namesrv;
-    // shell chỉ chạy **trước** `exec` (con nhận stack 1 trang riêng). Không nới hằng nào.
+    // **`KT-422c`/`KT-423g`/`KT-425`** — shell **2 trang**: nhường slot mapping (trần
+    // `MAX_MAPPINGS = 64`) cho `exec` con + namesrv; shell chỉ chạy **trước** `exec`. Không nới
+    // hằng nào (`KT-423g` đo `# product exec: err=3` khi shell còn 5 trang).
     let shell = match user::load_init_slot_with_stack(SHELL_ELF, load_untyped, SLOT_SHELL, 2) {
         Ok(loaded) => loaded,
         Err(e) => {
@@ -743,20 +731,16 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     };
 
     let mut rig = build_rig(core_untyped);
-    // **`KT-423g`** (`D2-278`) — khung DMA **2 MiB** cho driver NVMe, cấp **trước** khi rig FS dựng
-    // (rig FS giữ 24 MiB ảnh và đã cạn cửa sổ `Untyped` RAM 8 MiB của nó). Nguồn: `load_untyped`
-    // (Untyped nạp ảnh, 24 MiB, mới dùng ~1 MiB) — `put_cap` vào ô 62 của cnode gốc để có
-    // `SlotRef` cho `retype` (API `Machine::retype` nhận `SlotRef`). Ô 62 **không** thuộc
-    // `BootCapLayout` nên ảnh U-mode **không** thấy thêm quyền nào (không nới khe `Untyped`).
-    // **`KT-423g`** (`D2-278`) — nhớ cap `Untyped` **nạp ảnh** (`load_untyped`, 24 MiB, mới dùng
-    // ~1 MiB) để rig cấp cho ảnh driver ở ô 36: ảnh tự `Retype(Frame, 2 MiB)` **qua ABI** (đường
-    // duy nhất hỗ trợ `Frame` — `Machine::retype` nội bộ trả `NotSupported` 18, đo `run25`), còn
-    // `Untyped` RAM của rig FS đã cạn (`NotEnoughMemory` 9, đo `run15`). Không nới khe Untyped.
+    // **`KT-423g`** (`D2-278`) — khung DMA **2 MiB** cho driver NVMe + nhớ cap `Untyped` **nạp
+    // ảnh** (24 MiB, mới dùng ~1 MiB) để rig cấp cho ảnh driver ở ô 36 (`Retype(Frame, 2 MiB)`
+    // **qua ABI** — `Machine::retype` nội bộ trả `NotSupported` 18; `Untyped` RAM của rig FS đã
+    // cạn: `NotEnoughMemory` 9). `put_cap` ô 62 (ngoài `BootCapLayout` ⇒ 0 quyền thêm); không nới
+    // khe `Untyped` nào.
     #[cfg(any(feature = "product-fs", feature = "product-exec"))]
     {
         crate::proc_nvme::remember_load_untyped(load_untyped);
-        // Khung **2 MiB** trên **RAM thật** (`add_boot_frame` — không đốt khe `Untyped` nào, cùng
-        // khuôn `proc_fs_srv` cho arena thiết bị). PA đã reserved trong `proc_nvme::DMA_FRAME_PA`.
+        // Khung **2 MiB** trên **RAM thật** (`add_boot_frame` — không đốt khe `Untyped` nào);
+        // PA đã reserved trong `proc_nvme::DMA_FRAME_PA`.
         if let Ok(frame) =
             core_bridge::with_machine(|m| m.add_boot_frame(crate::proc_nvme::DMA_FRAME_PA, 21))
         {
@@ -786,13 +770,10 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
             RX_WINDOW_TICKS, WATCHDOG_SECS, RX_PATH
         );
     }
-    // **`KT-423j`** — **cutover #3, phần còn nợ**: nối server thiết bị **U-mode** vào ảnh thật.
-    // Kernel chỉ **gán BAR** (`proc_<kind>::open`, firmware-less `rv`) rồi cấp **năm** cap boot
-    // (`proc_<kind>::build`); driver + virtqueue + evidence chạy **trong** U-mode. Runner
-    // `v2/test/boot/{rng,input}.sh` chấm dòng `# rng:`/`# input:` — trước `KT-423j` chỉ kiểm
-    // "driver đã rời kernel", tức **không** có bằng chứng runtime nào.
-    // **Không có thiết bị** ⇒ `# product <kind>: no device` + boot tiếp (`KT-342a`); có thiết bị mà
-    // gán BAR hỏng ⇒ `fail` có tên (fail-closed, không chạy nửa đường).
+    // **`KT-423j`** — server thiết bị **U-mode**: kernel chỉ **gán BAR** (`proc_<kind>::open`) +
+    // cấp **năm** cap boot (`proc_<kind>::build`); driver/virtqueue/evidence chạy trong U-mode,
+    // runner `v2/test/boot/{rng,input}.sh` chấm dòng `# rng:`/`# input:`. Không có thiết bị ⇒
+    // `# product <kind>: no device` + boot tiếp (`KT-342a`); gán BAR hỏng ⇒ `fail` có tên.
     #[cfg(feature = "product-rng")]
     let rng_present = device_srv_open(
         platform,
@@ -883,10 +864,9 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
 
     #[cfg(feature = "product-net")]
     let netsrv = if net_device {
-        // **`KT-421c`** — nguồn nhớ riêng của netsrv: `Untyped` RAM 8 MiB căn 2 MiB. Ảnh U-mode
-        // thật (~86 KiB text + stack 32 KiB) **không vừa** arena `U0` 96 KiB dùng chung cho
-        // procsrv/shell (đo được `Obj(NotEnoughMemory)`), nên nạp từ **chính** arena DMA của
-        // driver rồi đặt cap đó vào ô 36 — cùng một Untyped, không đốt thêm khe.
+        // **`KT-421c`** — nguồn nhớ riêng: `Untyped` RAM 8 MiB căn 2 MiB (ảnh ~86 KiB + stack
+        // 32 KiB **không vừa** arena `U0` 96 KiB dùng chung: `Obj(NotEnoughMemory)`), đặt cap
+        // vào ô 36 — cùng một Untyped, không đốt thêm khe.
         let net_ram = match core_bridge::with_machine(proc_netsrv::arena) {
             Ok(cap) => cap,
             Err(why) => fail(platform, why.reason()),
@@ -896,8 +876,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 if !loaded.check_ok || loaded.wx_pages != 0 || !loaded.high_half_unmapped {
                     fail(platform, "netsrv: ke hoach nap sai (W^X/cờ)");
                 }
-                // cspace riêng + 5 cap boot + TCB/SC. Ordinal sau probe: tổng 6 Untyped của máy
-                // (core + U0/U1 + U2 + probe ram/dev + net ram/dev) đúng trần `MAX_UNTYPEDS`.
+                // Cspace riêng + 5 cap boot + TCB/SC; tổng 6 Untyped của máy đúng trần.
                 let net_rig = core_bridge::with_machine(|m| {
                     proc_netsrv::build(
                         m,
@@ -918,10 +897,8 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                     );
                 }
                 // **`KT-421c`** — chạy netsrv **ngay** (bounded) tới `Exit` rồi **thu hồi**
-                // VSpace/Frame: VM chỉ có `MAX_MAPPINGS = 64` slot và ảnh 86 KiB giữ **32** slot
-                // sống. Để nó sống tới lúc shell `run /hello.elf` thì `Tcb.Exec` hết slot
-                // (`# product exec: err=3`) và probe PCI sau đó cũng `Obj(NotEnoughMemory)`.
-                // `release()` là API loader đã có (`KT-69`), cùng khuôn `probe.loaded.release()`.
+                // VSpace/Frame: ảnh 86 KiB giữ 32 slot `MAX_MAPPINGS`, để sống thì `Tcb.Exec`
+                // hết slot (`err=3` đã đo). `release()` là API loader (`KT-69`).
                 let mut task = Task::new(SLOT_NETSRV, loaded, TrapFrame::zeroed());
                 task.tf.x[REG_SP] = user::USER_STACK_TOP;
                 task.tf.sepc = task.loaded.entry;
@@ -964,19 +941,18 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         None
     };
 
-    // **`KT-420e`** (`D2-274` §2 Q3) — probe PCI: nạp `pci_probe.elf` vào ô [`SLOT_PCI`] rồi dựng
-    // **cspace riêng** (`proc_pci::build`: 5 cap ô `35..39` + TCB/SC). Chạy **trước** shell (một
-    // lượt bounded) để dòng `# pci:` nằm sớm trong log; fault/hỏng **không** chặn boot (probe là
-    // **chẩn đoán**, cùng chính sách `product-net: no device` của `KT-342a`) — nhưng mọi bước
-    // **cấp cap** hỏng thì `fail()` (fail-closed ở phần kernel, không im lặng).
-    // **`KT-421c`** — hai cap hạ tầng của netsrv (ô 36/39) để probe **dùng lại** khi có NIC:
-    // VM chỉ có 6 khe `Untyped` và boot đã dùng đủ. Không NIC ⇒ `None` (probe tự cấp).
+    // **`KT-420e`** (`D2-274` §2 Q3) — probe PCI: nạp `pci_probe.elf` (ô [`SLOT_PCI`]) + cspace
+    // riêng (`proc_pci::build`: 5 cap ô `35..39` + TCB/SC), chạy **trước** shell một lượt bounded
+    // để dòng `# pci:` nằm sớm trong log; fault/hỏng **không** chặn boot (probe là chẩn đoán,
+    // cùng chính sách `product-net: no device`) nhưng lỗi **cấp cap** thì `fail()`.
+    // **`KT-421c`** — hai cap hạ tầng của netsrv (ô 36/39) để probe **dùng lại** khi có NIC (VM
+    // chỉ có 6 khe `Untyped`, boot đã dùng đủ). Không NIC ⇒ `None` (probe tự cấp).
     #[cfg(all(feature = "product-net", not(feature = "mut-no-netsrv")))]
     let net_reuse = netsrv.as_ref().map(|(_, rig, _)| rig.cnode);
     #[cfg(not(all(feature = "product-net", not(feature = "mut-no-netsrv"))))]
     let net_reuse: Option<ObjId> = None;
-    // **`KT-422c`** — `Untyped` RAM 8 MiB của netsrv (fs + exec dùng lại; ảnh `product-fs` **không**
-    // `product-net` ⇒ `None`, đường `proc_fs_srv::arena`).
+    // **`KT-422c`** — `Untyped` RAM 8 MiB của netsrv (fs + exec dùng lại; ảnh `product-fs`
+    // **không** `product-net` ⇒ `None`, đường `proc_fs_srv::arena`).
     #[cfg(all(feature = "product-net", not(feature = "mut-no-netsrv")))]
     let net_ram = netsrv.as_ref().map(|(_, rig, _)| rig.ram);
     #[cfg(not(all(feature = "product-net", not(feature = "mut-no-netsrv"))))]
@@ -1024,11 +1000,9 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 }
             }
             // **Trả tài nguyên của probe** (VSpace + PageTable + Frame) **trước** khi shell chạy:
-            // `load_init_slot` cấp VSpace gốc từ Untyped `U1` (arena **4 KiB** = đúng **một**
-            // `PageTable`); không trả thì `Tcb.Exec` của shell (`run /hello.elf`) **không** cấp
-            // được PageTable gốc cho VSpace mới ⇒ `ExecError::Load` (đo được: `# product exec:
-            // err=3` ở lần boot đầu). `release` là API **đã có** của loader (`KT-69`), không mở
-            // đường mới.
+            // `load_init_slot` cấp VSpace gốc từ `U1` (arena 4 KiB = đúng một `PageTable`);
+            // không trả thì `Tcb.Exec` của shell `Load(Obj(NotEnoughMemory))` (đo `err=3` ở lần
+            // boot đầu). `release` là API đã có của loader (`KT-69`).
             probe.loaded.release();
             let mut w = PlatformWriter(platform);
             let _ = writeln!(
@@ -1055,34 +1029,28 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     let _ = &pci_probe;
 
     // **`KT-422c`** — nạp `fs_qemu.elf` (driver `virtio-blk` + `vifast-fs` U-mode) vào ô
-    // [`SLOT_FS`]. Chương trình **sống tới khi shell `Exit`** (vòng `NBRecv → handle → NBSend`
-    // thay `proc_fs::FsSvc` của kernel), nên nó được `turn` mỗi vòng chính — không `release()`
-    // như netsrv/probe.
-    // **`KT-422c`** — `Untyped` RAM 8 MiB của fs (netsrv's khi có NIC): dùng cho **cả** `exec` —
-    // `U2` chỉ có cửa sổ PA **128 KiB** và đã dùng 116 KiB (đo: `pa_used=118784`),
-    // `Tcb.Exec` con 8,5 KiB ⇒ `Load(Obj(NotEnoughMemory))`; cửa sổ PA 8 MiB của Untyped này còn.
+    // [`SLOT_FS`]: chương trình **sống tới khi shell `Exit`** (vòng `NBRecv → handle → NBSend`
+    // thay `proc_fs::FsSvc` của kernel) nên `turn` mỗi vòng chính — không `release()`.
+    // `Untyped` RAM 8 MiB của fs dùng cho **cả** `exec`: `U2` chỉ có cửa sổ PA 128 KiB đã dùng
+    // 116 KiB (`pa_used=118784`; con 8,5 KiB ⇒ `Load(Obj(NotEnoughMemory))`), cửa sổ 8 MiB còn.
     #[cfg(feature = "product-fs")]
     let mut fs_ram_cap: Option<vifast_core::CapId> = None;
     #[cfg(feature = "product-fs")]
     let mut fs_cnode: Option<vifast_core::ObjId> = None;
     #[cfg(feature = "product-fs")]
     let fs_srv = if fs_device {
-        // **`KT-422c`** — ảnh `product-all` đã dùng **6/6** khe `Untyped`; `fs_qemu` **dùng lại**
-        // đúng `Untyped` RAM 8 MiB của netsrv (cùng object, netsrv đã `release()` VSpace/Frame
-        // trước khối này). Ảnh **không** NIC dùng `proc_fs_srv::arena` (khe thứ 5) — nếu vùng đó
-        // cũng không cấp được thì **không PANIC**: báo `no device` rồi chạy tiếp (ca âm `no-net`
-        // của runner yêu cầu OS vẫn boot).
+        // **`KT-422c`** — ảnh `product-all` đã dùng **6/6** khe `Untyped`: `fs_qemu` **dùng lại**
+        // `Untyped` RAM 8 MiB của netsrv; ảnh **không** NIC dùng `proc_fs_srv::arena` (khe 5).
+        // Không cấp được vùng nào ⇒ **không PANIC**: `no device` rồi boot tiếp (ca âm `no-net`).
         let fs_ram_opt: Option<vifast_core::CapId> =
             net_ram.or_else(|| core_bridge::with_machine(proc_fs_srv::arena).ok());
         match fs_ram_opt {
             Some(fs_ram) => {
                 fs_ram_cap = Some(fs_ram);
-                // Stack **48 KiB** (12 trang, không phải 8): `Fs` (inode + bitmap + journal) **sống trên
-                // stack** cả đời server và `vifast_fs::mount` dùng thêm buffer; đo được 32 KiB **tràn**
-                // 4,3 KiB (`scause=0xf` tại `0x400f6f08`) ⇒ cấp dư, không nới ngưỡng nào.
-                // **`KT-422c`** — stack **4 trang (16 KiB)**: `Fs` nay ở `.bss` (StaticSlot + `initialize()`
-                // tại chỗ) nên chỉ cần buffer mount ~1 KiB; giữ **ngân sách mapping 64** cho `exec`
-                // (`shell 28 + fs 24 + con 12 = 64` — đo được `Load(Obj(NotEnoughMemory))` ở 8 trang).
+                // **`KT-422c`** — stack **3 trang**: `Fs` nay ở `.bss` (`StaticSlot` +
+                // `initialize()` tại chỗ) nên chỉ cần buffer mount ~1 KiB (bản cũ 12 trang vì
+                // `Fs` sống trên stack); giữ ngân sách mapping 64 cho `exec`
+                // (`shell 28 + fs 24 + con 12`, đo `Load(Obj(NotEnoughMemory))` ở 8 trang).
                 match user::load_init_slot_with_stack(FS_QEMU_ELF, fs_ram, SLOT_FS, 3) {
                     Ok(loaded) => {
                         if !loaded.check_ok || loaded.wx_pages != 0 || !loaded.high_half_unmapped {
@@ -1112,24 +1080,19 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                                 net_reuse,
                                 ipc_frame,
                             );
-                            // **`KT-423h`** — kênh `blk.vidl` giữa `fssrv` và `nvmesrv`
-                            // (`run /nvmesrv.elf`): 3 Endpoint + 1 Frame 4 KiB dùng chung, cấp
-                            // **một lần** lúc boot; `exec` giữ nguyên cnode gốc nên ảnh driver
-                            // thấy đúng ô 43/46/47/48. 0 dòng driver, 0 dòng FS trong kernel.
+                            // **`KT-423h`** — kênh `blk.vidl` giữa `fssrv` và `nvmesrv`: 3
+                            // Endpoint + 1 Frame 4 KiB dùng chung, cấp **một lần** lúc boot;
+                            // `exec` giữ cnode gốc nên ảnh driver thấy đúng ô 43/46/47/48.
                             let _ = crate::proc_nvme::publish(m, rig.root, srv.cnode);
                             srv
                         });
-                        // **`KT-423g`** (`D2-278`) — nhớ CNode của rig FS: nguồn **copy** 5 cap hạ tầng
-                        // cho ảnh `/nvmesrv.elf` khi shell `run` nó (`proc_nvme::lend`). Chính sách
-                        // nền tảng, 0 dòng driver.
+                        // **`KT-423g`** (`D2-278`) — nhớ CNode của rig FS: nguồn **copy** 5 cap
+                        // hạ tầng cho ảnh `/nvmesrv.elf` khi shell `run` nó (`proc_nvme::lend`).
                         crate::proc_nvme::remember_fs(srv.cnode);
                         fs_cnode = Some(srv.cnode);
-                        // **`KT-423g`** — khung **2 MiB** riêng cho arena DMA của driver NVMe,
-                        // retype từ `Untyped` **nạp ảnh** (`load_untyped`): `Untyped` RAM của rig
-                        // FS đã cạn (đo `NotEnoughMemory` 9 với `Retype(Frame, 2 MiB)`).
-                        // Không nới khe `Untyped` nào — đây vẫn là 1 `Untyped` đã có.
-                        // Ô `0` của cnode gốc **chính là** cap `Untyped` lõi (`build_rig` đặt ở đó;
-                        // `proc_fs_srv::build` cũng nhận `SlotRef::new(root, 0)` làm nguồn byte).
+                        // **`KT-423g`** — khung **2 MiB** cho arena DMA của driver NVMe, retype
+                        // từ `Untyped` **nạp ảnh** (ô 0 của cnode gốc — cap `Untyped` lõi;
+                        // `Untyped` RAM của rig FS đã cạn: `NotEnoughMemory` 9).
                         if let Ok(frame) = core_bridge::with_machine(|m| {
                             m.retype(
                                 SlotRef::new(rig.root, 0),
@@ -1181,11 +1144,9 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         None
     };
 
-    // **`KT-421c`** — nạp `netsrv_qemu.elf` (driver U-mode thật) vào ô [`SLOT_NETSRV`] **chỉ khi**
-    // có thiết bị mạng; cùng loader `vifast-elf` + W^X của shell/procsrv. Không NIC ⇒ không nạp
-    // (boot tiếp — `KT-342a`).
-    // **`KT-422c`** — `exec` nạp con bằng **cùng** `Untyped` 8 MiB với fs (khi FS U-mode bật):
-    // cửa sổ PA 8 MiB còn chỗ; `U2` (128 KiB cửa sổ PA) đã cạn. Không nới hằng số nào.
+    // **`KT-421c`** — nạp `netsrv_qemu.elf` vào ô [`SLOT_NETSRV`] **chỉ khi** có NIC (cùng
+    // loader + W^X của shell/procsrv; không NIC ⇒ boot tiếp `KT-342a`).
+    // **`KT-422c`** — `exec` nạp con bằng **cùng** `Untyped` 8 MiB với fs: `U2` (128 KiB) đã cạn.
     let mut exec_untyped = load_untyped;
     #[cfg(feature = "product-fs")]
     {
@@ -1229,6 +1190,12 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     let mut irqs = 0u64;
     let mut late_bytes = 0u32;
     let mut shell_code: Option<u64> = None;
+    // **`KT-434`** — trạng thái lượt chạy của TCB con (`true` ⇔ đã cấp lượt cho **đúng** lần
+    // `Tcb.Resume` hiện tại, chưa `Exit`). `child_tf` giữ trapframe của con giữa các lượt.
+    #[cfg(feature = "product-exec")]
+    let mut child_live = false;
+    #[cfg(feature = "product-exec")]
+    let mut child_tf = TrapFrame::zeroed();
     loop {
         // 1) Cửa sổ RX ở S-mode (ngắt thật), rồi đóng trước khi hạ U-mode — xem đầu tệp.
         let (irq, late) = rx_window(platform);
@@ -1256,10 +1223,9 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                         );
                     }
                 }
-                // **`KT-425`** — sau `exec`, ô shell chạy chương trình **người dùng** (`nvmesrv`,
-                // `vishell`, …): `Call`/`Recv` chặn là **bình thường**, vòng chính phải tiếp tục
-                // cho server khác nhận lượt rồi đánh thức lại (`turn` nạp `a0..a6` ở lượt sau).
-                // Shell **thật** (chưa `exec`) hay procsrv chặn thì vẫn là lỗi có tên.
+                // **`KT-425`** — sau `exec` ô shell chạy chương trình người dùng: `Call`/`Recv`
+                // chặn là **bình thường** (`turn` nạp `a0..a6` ở lượt sau); shell **thật** chưa
+                // `exec` hay procsrv chặn thì vẫn là lỗi có tên.
                 Some(Stop::Fault) => fail(platform, "u-mode fault trong pha shell"),
                 Some(Stop::Blocked(_)) | None if idx == T_SHELL && svc.execs > 0 => {}
                 Some(Stop::Halt { .. }) | Some(Stop::Blocked(_)) => {
@@ -1268,16 +1234,14 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 None => fail(platform, "khong chuyen duoc tcb sang Running"),
             }
             core_bridge::with_machine(|m| service(m, &mut rig, &mut svc));
-            // **KT-342**: `run <path>` của shell ⇒ kernel-mediated `exec` (D2-96). Thành công thì
-            // trapframe của ô shell đã trỏ ảnh mới; lỗi thì kernel trả `EXEC_REPLY` cho shell.
+            // **KT-342**: `run <path>` ⇒ kernel-mediated `exec` (D2-96); lỗi ⇒ `EXEC_REPLY`.
             #[cfg(feature = "product-exec")]
             if idx == T_SHELL {
                 let task = &mut tasks[T_SHELL];
                 // **`KT-422c`** — ELF đến từ **U-mode FS** qua `EXEC_DATA` (shell đọc `OP_CAT` rồi
                 // chuyển từng khối 24 B); kernel **không** còn đọc tệp (`vifast-fs` đã rời kernel).
-                // **`KT-417k` (`P0-1`, review đối kháng)** — hai bước **tách rời**: `poll` chỉ
-                // nhận/kiểm dạng/giải mã trong **một** vùng găng; `run` (đọc FS + `exec`) chạy
-                // **ngoài** khoá vì `exec` tự lấy khoá object layer/core (lồng khoá = deadlock).
+                // **`KT-417k` (`P0-1`)** — hai bước **tách rời**: `poll` chỉ nhận/kiểm dạng/giải mã
+                // trong **một** vùng găng; `run` (đọc FS + `exec`) chạy **ngoài** khoá (lồng = deadlock).
                 let poll = core_bridge::with_machine(|m| {
                     proc_exec::poll(m, &rig.exec, rig.tcb_obj[T_KERN], rig.ep_slot[3])
                 });
@@ -1332,10 +1296,9 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                             report.after.mappings,
                             report.check_ok as u8
                         );
-                        // **`KT-428`** (`D2-283`) + **`KT-429`** (`D2-286`) — bằng chứng bundle
-                        // cap của **mọi** ảnh `exec` (ô root + TCB/SC dự phòng) + ngân sách
-                        // `mappings` **sau** bundle (số đo, không suy đoán) — `MAX_MAPPINGS` là
-                        // trần cứng nên mỗi lần `exec` phải thấy số thật.
+                        // **`KT-428`/`KT-429`** — bundle cap của **mọi** ảnh `exec` (ô root +
+                        // TCB/SC dự phòng) + ngân sách `mappings` **sau** bundle (`MAX_MAPPINGS`
+                        // là trần cứng nên mỗi lần `exec` phải thấy số thật).
                         let counts = vifast_plat_riscv64::obj::layer().counts();
                         let mut w = PlatformWriter(platform);
                         let _ = writeln!(
@@ -1377,11 +1340,64 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 }
             }
         }
-        // **`KT-422c`** — một lượt `fs_qemu` U-mode: `NBRecv` request của shell → `Fs` → `NBSend`
-        // reply (một request một reply, cùng khuôn `MemSvc`/`LoopSvc` nhưng chạy ở U-mode). Server
-        // **sống** tới khi shell thoát; `Exit`/`Fault` bất thường chỉ ghi nhận + in ở dòng halt
-        // (runner thiếu `# fs:`/`# shell:` sẽ đỏ đúng lý do).
-        #[cfg(feature = "product-fs")]
+        // **`KT-434`** — **lượt chạy cho TCB con**: `proc_exec` cấp cặp `Tcb`+`SC` dự phòng (ô
+        // 42/44) cho ảnh `exec`; sau `Tcb.Resume` nó `Running` nhưng vòng chính chỉ `turn`
+        // procsrv/shell/fs/netsrv ⇒ luồng con của `u1b-demo` không có lượt nào và
+        // `thread::join` chờ mãi (`Deadlock`). **Một** lượt ngắn ở đây là đủ; 0 cap/0 mapping mới
+        // (TCB/SC của bundle, `sp` trong trang stack đã map — [`CHILD_STACK_TOP`]).
+        #[cfg(feature = "product-exec")]
+        if shell_code.is_none() && svc.execs > 0 {
+            let spare = core_bridge::with_machine(|m| {
+                m.cap_at(rig.root, proc_exec::EXEC_TCB_SLOT)
+                    .ok()
+                    .and_then(|cap| m.cap_obj(cap).ok())
+                    .and_then(|obj| m.tcb_state(obj).ok().map(|state| (obj, state)))
+            });
+            let run = match spare {
+                // Vừa `Tcb.Resume` (core đặt `Running{hart}`) — chạy **luôn**, không transition.
+                Some((tcb_obj, TcbState::Running { .. })) => Some(tcb_obj),
+                // Con đã `Yield` ở lượt trước (`Ready`): chuyển `Running` như `turn` của ảnh chính.
+                Some((tcb_obj, TcbState::Ready)) if child_live => core_bridge::with_machine(|m| {
+                    m.transition_tcb(tcb_obj, NonReadyTarget::Running { hart: 0 })
+                        .ok()
+                        .map(|()| tcb_obj)
+                }),
+                _ => None,
+            };
+            if let Some(tcb_obj) = run {
+                if !child_live {
+                    child_tf = TrapFrame::zeroed();
+                    child_tf.x[REG_SP] = CHILD_STACK_TOP;
+                    child_live = true;
+                }
+                user::set_active_slot(SLOT_SHELL);
+                user::bind_core_tcb(tcb_obj);
+                let stop = user::run_task(&tasks[T_SHELL].loaded, &mut child_tf);
+                child_tf = user::saved_tf();
+                if stop == Stop::Yield {
+                    core_bridge::with_machine(|m| {
+                        let _ = m.tcb_yield(tcb_obj);
+                    });
+                } else {
+                    // `Exit` (hoặc lỗi đã PANIC trong trap): lượt spawn này xong; `join` của ảnh
+                    // đọc cờ exit rồi thu hồi slot — **không** đụng cap TCB/SC của bundle.
+                    child_live = false;
+                    let mut w = PlatformWriter(platform);
+                    let _ = writeln!(
+                        w,
+                        "# product thread: tcb={} sp=0x{:x} parent_sp=0x{:x} stop={} code={}",
+                        tcb_obj,
+                        CHILD_STACK_TOP,
+                        tasks[T_SHELL].tf.x[REG_SP],
+                        stop_name(Some(stop)),
+                        stop_code(Some(stop))
+                    );
+                }
+            } else {
+                child_live = false;
+            }
+        }
+
         if let (Some(task), Some(tcb_obj)) = (fs_task.as_mut(), fs_tcb) {
             if !task.exited {
                 match turn(task, tcb_obj) {
@@ -1394,10 +1410,8 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         }
         #[cfg(feature = "product-fs")]
         ns.serve();
-        // **`KT-421c`** — một lượt `netsrv` U-mode: chương trình tự chạy DHCP → ping → phiên
-        // `socket.vidl` → vòng phục vụ hữu hạn rồi `Exit` (trong **một** lượt `turn`). Fault/halt
-        // bất thường **không** chặn boot (net là năng lực phụ như probe PCI); runner sẽ thiếu
-        // dòng `# net:` và đỏ đúng lý do.
+        // **`KT-421c`** — một lượt `netsrv` U-mode (DHCP → ping → `socket.vidl` → `Exit` trong
+        // **một** lượt `turn`); fault/halt chỉ ghi nhận (net là năng lực phụ như probe PCI).
         #[cfg(all(feature = "product-net", not(feature = "mut-no-netsrv")))]
         if let (Some(task), Some(net_rig)) = (net_task.as_mut(), net_rig.as_ref()) {
             if shell_code.is_none() && !task.exited {
@@ -1411,11 +1425,8 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         }
         if let Some(code) = shell_code {
             // Cho procsrv nhận `FAULT_EXIT` của shell và in `# proc: recv exit` trước khi tắt:
-            // core chỉ ghi `Tcb.last_fault` **sau** lượt `NBRecv` của procsrv (D2-25), nên cần
-            // một lượt để nhận fault + một lượt để nhận message chuyển tiếp.
-            // Cho procsrv hoàn tất giao thức: nhận fault `Exit` của shell rồi nhận message
-            // chuyển tiếp (`FAULT_EXIT`) — đúng thứ tự đo được: lượt 1 xếp hàng, lượt 2 mới
-            // thấy `last_fault` (log `kt77b-smoke3.log`), nên chạy tới khi `faults >= 1`.
+            // core chỉ ghi `Tcb.last_fault` **sau** lượt `NBRecv` (D2-25) — lượt 1 xếp hàng, lượt
+            // 2 mới thấy `last_fault` (log `kt77b-smoke3.log`), nên chạy tới `faults >= 1`.
             for _ in 0..6 {
                 if !tasks[T_PROCSRV].exited {
                     let task = &mut tasks[T_PROCSRV];

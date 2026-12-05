@@ -17,6 +17,8 @@
 //! # u1b: mutex kernel_lock=4 value=4
 //! # u1b: thread coop tasks=2 turns=2 waits=1 values=5,6 total=6
 //! # u1b: thread spawn ok tasks=1 slot=0 running=1
+//! # u1b: thread join ok tasks=1 value=42
+//! # u1b: thread join twice err=BadState ok=1
 //! # u1b: done
 //! ```
 //!
@@ -394,6 +396,10 @@ fn log_threads() {
     // **`KT-428`** (`D2-283`) — `thread::spawn` **thật**: cap `Tcb`/`SC`/`VSpace`/IPC-Frame do
     // bundle `proc_exec` cấp. Thiếu cap ⇒ `Missing(<tên>)` in đúng ô còn thiếu (không nới
     // `MAX_TCBS`); đủ ⇒ `Tcb.Configure` + `Tcb.Resume` chạy thật và state = `Running`.
+    //
+    // **`KT-434`** — rồi `join` **thật**: vòng `proc_rt` cấp một lượt cho TCB dự phòng của bundle
+    // khi nó `Running`, luồng con chạy tới `Exit`, `join` poll cờ exit rồi thu hồi slot. Ca âm
+    // **join hai lần** phải trả lỗi **có tên** (`BadState`), không treo, không trả giá trị cũ.
     let config = ThreadConfig {
         cspace: 20,
         vspace: CAP_SELF_VSPACE,
@@ -404,19 +410,38 @@ fn log_threads() {
     let mut threads = KernelThreads::new(System, config);
     if threads.register_tcb(0, CAP_THREAD_TCB).is_ok() {
         match threads.spawn(thread_entry) {
-            Ok(id) => println_u1b!(
-                "# u1b: thread spawn ok tasks=1 slot={} running={}",
-                id.index(),
-                (threads.state(id).ok() == Some(vifast_u1b_std::thread::ThreadState::Running))
-                    as u8
-            ),
+            Ok(id) => {
+                println_u1b!(
+                    "# u1b: thread spawn ok tasks=1 slot={} running={}",
+                    id.index(),
+                    (threads.state(id).ok() == Some(vifast_u1b_std::thread::ThreadState::Running))
+                        as u8
+                );
+                match threads.join(id) {
+                    Ok(value) => {
+                        println_u1b!("# u1b: thread join ok tasks=1 value={value}");
+                        match threads.join(id) {
+                            Err(ThreadError::BadState) => {
+                                println_u1b!("# u1b: thread join twice err=BadState ok=1")
+                            }
+                            Err(error) => {
+                                println_u1b!("# u1b: thread join twice err={} ok=0", error.name())
+                            }
+                            Ok(_) => println_u1b!("# u1b: thread join twice err=none ok=0"),
+                        }
+                    }
+                    Err(error) => {
+                        println_u1b!("# u1b: thread join err={} ok=0", error.name())
+                    }
+                }
+            }
             Err(ThreadError::Missing(what)) => {
                 println_u1b!("# u1b: thread spawn kernel=missing cap={}", what)
             }
             Err(ThreadError::Abi(code)) => {
                 println_u1b!("# u1b: thread spawn kernel=abi code={}", code)
             }
-            Err(_) => println_u1b!("# u1b: thread spawn kernel=err"),
+            Err(error) => println_u1b!("# u1b: thread spawn kernel=err name={}", error.name()),
         }
     } else {
         println_u1b!(
@@ -426,8 +451,21 @@ fn log_threads() {
     }
 }
 
-/// Điểm vào của luồng kernel mới (chưa được scheduler chạy — xem `KT-428` §giới hạn).
-fn thread_entry() {}
+/// Exit code mà luồng con trả qua `join` (hằng **có tên**, đối chiếu ở `vishell.sh`).
+const THREAD_CODE: u32 = 42;
+
+/// Điểm vào của luồng kernel mới — **chạy thật** từ `KT-434`: `proc_rt` cấp một lượt ngắn cho
+/// TCB dự phòng của bundle, `Tcb.Resume` đã nạp `sepc` = hàm này. Ghi exit code vào bảng chia sẻ
+/// của PAL rồi `Exit` (không quay lại) — `join` của cha đọc đúng giá trị đó.
+fn thread_entry() {
+    let mut sys = System;
+    let _ = vifast_u1b_std::thread::exit_current(
+        &mut sys,
+        vifast_u1b_std::thread::ThreadId::FIRST,
+        THREAD_CODE,
+    );
+    vifast_user_abi::exit(u64::from(THREAD_CODE));
+}
 
 /// Bit đánh dấu "đang giữ khoá" trong `TaskCtx::state` (31 bit thấp là payload).
 const HOLDING: u32 = 0x8000_0000;
