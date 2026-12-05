@@ -32,6 +32,22 @@
 //! `add_boot_frame` (cùng khuôn `proc_nvme`, không đốt khe `Untyped` nào — `MAX_UNTYPED_SLOTS`
 //! là bất biến, không nới).
 //!
+//! # `KT-435` — màn hình **terminal** (thêm vào, không thay bằng chứng cũ)
+//!
+//! Cùng chương trình này vẽ **hai** kiểu màn hình, chọn bằng một tín hiệu **tất định** đọc từ
+//! ECAM: có `virtio-input` (`0x1af4:0x1052|0x1012`, base class `0x09`) hay không.
+//!
+//! | Kịch bản QEMU | Màn hình | Runner |
+//! |---|---|---|
+//! | chỉ `-device virtio-gpu-pci` | **bốn vùng màu** (như `KT-423j-b`) | `gpu.sh` ca cũ — không hồi quy |
+//! | thêm `-device virtio-keyboard-pci` | **terminal** 80×24 (30 dòng mẫu, 6 dòng bị cuộn) | `gpu.sh` ca mới — `term_ppm.py` |
+//!
+//! Terminal dùng [`vifast_gpusrv::term::Term`] (lưới 8×8 + vòng scrollback 160 dòng) và **cùng**
+//! bảng font 8×8 của `vifast_virtio::gpu` (`D2-110A`). Bàn phím ở đây chỉ dùng làm **tín hiệu
+//! "máy này là terminal"** — driver bàn phím là `inputsrv`, rig `product-gpu` không có cap của
+//! leaf `virtio-input` (`D2-274` §2), nên probe **không** đọc phím (xem báo cáo `KT-435`: khâu
+//! "phím → pixel" cần một rig mở **cả hai** thiết bị — việc của kernel `build.rs`/`proc_input`).
+//!
 //! # `sha` là phép đo **thật**
 //!
 //! Sau khi tô, chương trình băm FNV-1a 64 toàn bộ framebuffer (1.228.800 B) và in hex. Nếu nội
@@ -53,8 +69,9 @@ extern crate vifast_virtio;
 use core::fmt::{self, Write};
 
 use vifast_gpusrv::dev::{self, Layout, Reserved};
+use vifast_gpusrv::term::{Term, COLS as TERM_COLS, ROWS as TERM_ROWS};
 use vifast_gpusrv::{
-    GpuSrv, SpinClock, DMA_FRAME_BYTES, FB_BYTES, FB_HEIGHT, FB_OFFSET, FB_WIDTH,
+    GpuSrv, SpinClock, DMA_FRAME_BYTES, FB_BYTES, FB_HEIGHT, FB_OFFSET, FB_STRIDE, FB_WIDTH,
 };
 use vifast_pcidrv::cap::BootCaps;
 use vifast_pcidrv::invoke::{Invoke, SysInvoke};
@@ -152,6 +169,18 @@ macro_rules! gpu_line {
 }
 use gpu_line;
 
+/// In **một** dòng `# term: …` (evidence của terminal đồ hoạ, `KT-435`) — cùng khuôn `gpu_line!`.
+macro_rules! term_line {
+    ($($arg:expr),* $(,)?) => {{
+        let mut line = Line::new();
+        let _ = write!(line, "# term: ");
+        let _ = write!(line, $($arg),*);
+        let _ = writeln!(line);
+        line.flush();
+    }};
+}
+use term_line;
+
 #[no_mangle]
 pub extern "C" fn _start() -> ! {
     entry(rt_main)
@@ -188,6 +217,56 @@ fn fill_quads(fb: &mut [u8]) {
     }
 }
 
+/// Màn hình terminal **mẫu** (`KT-435`): 30 dòng × 80 cột, chỉ ASCII 32..126 (tiếng Việt
+/// **không dấu** — bảng font 8×8 của `vifast_virtio::gpu` phủ đúng ASCII in được).
+///
+/// Sáu dòng đầu là "boot log" — chúng bị **cuộn khỏi** màn hình 24 dòng, nên phép kiểm PPM thấy
+/// **đúng** 24 dòng cuối và evidence in `scrolls=6`; đó là bằng chứng cuộn **thật** (không phải
+/// hằng số in ra).
+const SAMPLE_SCREEN: [&str; 30] = [
+    "# boot: vifast-os riscv64 -- 128 MiB RAM, smp 1",
+    "# boot: gpusrv U-mode: virtio-gpu 2D (controlq 16)",
+    "# boot: inputsrv U-mode: virtio-keyboard (eventq 8)",
+    "# boot: k3 shell: handoff",
+    "# term: scrollback 160 dong x 80 cot",
+    "# term: font ASCII 32..126, mot nguon vifast-virtio",
+    "# shell: ViFastOS terminal do hoa -- 80x24, glyph 8x8",
+    "# gpu: virtio-gpu 2D o U-mode, framebuffer 640x480",
+    "# term: tieng Viet khong dau, ASCII 32..126",
+    "",
+    "vifast> help",
+    "  ls      liet ke thu muc",
+    "  cat     in noi dung tep",
+    "  run     chay chuong trinh",
+    "  exit    thoat shell",
+    "",
+    "vifast> cat /etc/motd",
+    "  ViFastOS -- he dieu hanh hoc thuat.",
+    "  Moi ket luan phai co so do di kem.",
+    "",
+    "vifast> ls /dev",
+    "  gpu0  kbd0  uart0  rtc0",
+    "",
+    "vifast> echo \"xin chao tu terminal\"",
+    "  xin chao tu terminal",
+    "",
+    "vifast> grep -c '#' /proc/evidence",
+    "  12",
+    "",
+    "vifast>",
+];
+
+/// Ghi [`SAMPLE_SCREEN`] vào `term` (dòng cuối **không** có `\n` ⇒ con trỏ đứng ngay sau prompt).
+fn write_sample_screen(term: &mut Term) {
+    let last = SAMPLE_SCREEN.len() - 1;
+    for (index, line) in SAMPLE_SCREEN.iter().enumerate() {
+        let _ = term.puts(line);
+        if index < last {
+            term.putc(b'\n');
+        }
+    }
+}
+
 fn rt_main() {
     let caps = BootCaps::new(SELF_VSPACE, RAM_UNTYPED, IRQ_CTRL, PCI_ECAM, PCI_MMIO);
     let mut inv = SysInvoke;
@@ -196,7 +275,7 @@ fn rt_main() {
     let layout = Layout::new(ECAM_VA, BAR_VA, DMA_VA, SLOT_BAR_FRAME, 0);
 
     // (1) ECAM + tìm `0x1af4:0x1050|0x1010` (class hiển thị `0x03`) + đọc toàn bộ số đo PCI.
-    let (_ecam, found, report) = match dev::probe(&mut inv, &caps, &layout) {
+    let (ecam, found, report) = match dev::probe(&mut inv, &caps, &layout) {
         Ok(triple) => triple,
         Err(error) => {
             gpu_line!("no device stage=probe reason={}", error.name());
@@ -323,7 +402,6 @@ fn rt_main() {
         gpu_line!("fail stage=flush reason={} detail={}", error.name(), error.detail());
         vifast_user_abi::exit(0);
     }
-    let stats = gpu.stats();
     let pixels = (FB_WIDTH as u64) * (FB_HEIGHT as u64);
     gpu_line!("ready device=0x{:04x} vendor=0x{:04x} bar_pa=0x{:x} dma_pa=0x{:x} mode={}x{} fb={}x{} enabled={} warn={} entries={}",
         report.device,
@@ -339,6 +417,73 @@ fn rt_main() {
         entries
     );
     gpu_line!("create_2d ok scanout ok fill={} sha={:016x} ok=1", pixels, sha);
+
+    // (9) **`KT-435`** — terminal đồ hoạ: khi máy **có bàn phím** (`virtio-input` thấy qua ECAM —
+    // chỉ đọc config space, không claim) thì màn hình được vẽ thành **terminal** 80×24 thay vì
+    // bốn vùng màu. Đây là **tín hiệu kịch bản tất định**: `gpu.sh` ca cũ (chỉ `virtio-gpu-pci`)
+    // giữ nguyên bốn vùng màu — không hồi quy; ca mới thêm `-device virtio-keyboard-pci` để chấm
+    // ảnh chụp **chữ** (`term_ppm.py`). Không có bàn phím thì vẫn vẽ bốn vùng màu như cũ.
+    match dev::find_input(&ecam, vifast_pcidrv::SCAN) {
+        Some(kbd) => {
+            // Màn hình mẫu (30 dòng ⇒ 6 dòng bị cuộn khỏi lưới 24 dòng).
+            // `term::EMPTY` (const) — dựng **một** bản trên stack; `Term::new()` sinh thêm một
+            // giá trị tạm 12,8 KiB ⇒ tràn stack U-mode 32 KiB (đo được: `fault … NotMapped`).
+            let mut term = vifast_gpusrv::term::EMPTY;
+            write_sample_screen(&mut term);
+            let (ink, model, sha_term) = {
+                let screen = &mut dma.bytes()[FB_OFFSET..FB_OFFSET + FB_BYTES];
+                let ink =
+                    match term.render(screen, FB_WIDTH as usize, FB_HEIGHT as usize, FB_STRIDE) {
+                        Ok(ink) => ink,
+                        Err(error) => {
+                            term_line!("fail stage=render reason={:?} ok=0", error);
+                            vifast_user_abi::exit(0);
+                        }
+                    };
+                dma.sync_for_device(FB_OFFSET, FB_BYTES);
+                (
+                    ink,
+                    term.ink_pixels(),
+                    fnv1a(&dma.bytes()[FB_OFFSET..FB_OFFSET + FB_BYTES]),
+                )
+            };
+            // `TRANSFER_TO_HOST_2D` + `RESOURCE_FLUSH` lần hai — điểm ảnh **chữ** lên surface.
+            if let Err(error) =
+                gpu.flush(Rect::full(FB_WIDTH, FB_HEIGHT), &mut bus, &mut dma, &mut clock)
+            {
+                term_line!(
+                    "fail stage=flush reason={} detail={} ok=0",
+                    error.name(),
+                    error.detail()
+                );
+                vifast_user_abi::exit(0);
+            }
+            let stats = term.stats();
+            term_line!(
+                "screen cols={} rows={} lines={} scrollback={} capacity={} scrolls={} chars={} wraps={} ink={} model={} sha={:016x} kbd=0x{:04x} ok=1",
+                TERM_COLS,
+                TERM_ROWS,
+                term.total_lines(),
+                term.scrollback_kept(),
+                term.scrollback_capacity(),
+                stats.scrolls,
+                stats.chars,
+                stats.wraps,
+                ink,
+                model,
+                sha_term,
+                kbd.device
+            );
+            // Dòng lịch sử đã **bị cuộn khỏi** màn hình (đọc lại từ vòng) — bằng chứng scrollback
+            // không phải mảng rỗng: `back = ROWS` là dòng trên cùng của màn hình cũ.
+            if let Some(line) = term.line(TERM_ROWS) {
+                term_line!("scrollback back={} len={} ok=1", TERM_ROWS, line.len());
+            }
+        }
+        None => term_line!("skip reason=no-kbd"),
+    }
+
+    let stats = gpu.stats();
     gpu_line!(
         "stats commands={} errors={} timeouts={} ticks={}",
         stats.commands,

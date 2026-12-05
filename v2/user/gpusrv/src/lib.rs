@@ -52,12 +52,23 @@
 //! PPM `screendump` sống (`gpu.sh` + `gpu_ppm.py`), `term.vidl`/`namesrv`, nối ảnh QEMU và xoá
 //! `virtio_gpu.rs` khỏi kernel — **không** kiểm được trên host (không có `.ppm` trong repo;
 //! so sánh sống thuộc `KT-423f`).
+//!
+//! # `KT-435` — terminal đồ hoạ ([`term`])
+//!
+//! [`term::Term`] dựng **trên** driver này: cùng framebuffer, cùng bảng font 8×8 của
+//! `vifast_virtio::gpu` (một nguồn, `D2-110A`), thêm lưới 80×24, vòng scrollback 160 dòng và API
+//! `write`/`puts`. `gpu_qemu` vẽ màn hình mẫu rồi `gpu.sh` chấm **từng pixel** (ảnh chụp PPM) +
+//! **số pixel chữ** khớp với mô hình — xem `v2/test/boot/term_ppm.py`.
 
 #![no_std]
 #![forbid(unsafe_code)]
 #![allow(clippy::too_many_arguments)]
 
 pub mod dev;
+/// **`KT-435`** — terminal đồ hoạ trên framebuffer: lưới 8×8 ASCII 32..126, vòng scrollback
+/// 160 dòng × 80 cột, API `write`/`puts`. Không đổi ABI (`term.vidl` vẫn là hợp đồng `put`/`get`
+/// của `termsrv`; terminal này là **thêm một đường hiển thị** cạnh console UART).
+pub mod term;
 
 use vifast_virtio::blkdev::{Clock, DEFAULT_SPIN_LIMIT};
 use vifast_virtio::dma::DmaPool;

@@ -140,6 +140,18 @@ macro_rules! input_line {
 }
 use input_line;
 
+/// In **một** dòng `# term: …` (`KT-435` — nửa **input** của terminal: phím → byte `term.vidl`).
+macro_rules! term_line {
+    ($($arg:expr),* $(,)?) => {{
+        let mut line = Line::new();
+        let _ = write!(line, "# term: ");
+        let _ = write!(line, $($arg),*);
+        let _ = writeln!(line);
+        line.flush();
+    }};
+}
+use term_line;
+
 #[no_mangle]
 pub extern "C" fn _start() -> ! {
     entry(rt_main)
@@ -148,6 +160,15 @@ pub extern "C" fn _start() -> ! {
 /// `true` ⇔ sự kiện là **phím thật** (`EV_KEY`) chứ không phải `EV_SYN`/`EV_LED` của thiết bị.
 fn is_key(event: InputEvent) -> bool {
     event.event_type == EV_KEY
+}
+
+/// In byte ASCII dưới dạng `0x61` trong evidence `# term:` (không cần `format!` ở `no_std`).
+struct EchoByte(u8);
+
+impl fmt::Display for EchoByte {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "0x{:02x}", self.0)
+    }
 }
 
 fn rt_main() {
@@ -370,6 +391,39 @@ fn rt_main() {
             stats.errors,
             stats.key_downs
         ),
+    }
+    // **`KT-435`** — phím → **byte terminal** qua đúng hợp đồng `term.vidl` (`D2-262`): `TermIn`
+    // dịch sự kiện virtio-input thành byte rồi `term.get` trả `status | (len << 8)`. Đây là nửa
+    // **input** của terminal (nửa hiển thị là `gpusrv::term`, chấm bằng ảnh PPM trong `gpu.sh`):
+    // rig `product-input` **không** có cap `virtio-gpu`, nên khâu "phím → pixel" trong **một**
+    // tiến trình cần rig mở **cả hai** thiết bị — việc của `v2/kernel` (`build.rs`/`proc_input`),
+    // đã ghi trong báo cáo `KT-435`.
+    match key {
+        Some(event) => {
+            let mut terminal = vifast_inputsrv::term::TermIn::new();
+            let fed = terminal.feed(event);
+            let mut echo = [0u8; 8];
+            let status = terminal.get(echo.len(), &mut echo);
+            let bytes = usize::try_from((status >> 8) & 0x00FF_FFFF).unwrap_or(0).min(echo.len());
+            let text = core::str::from_utf8(&echo[..bytes]).unwrap_or("?");
+            let ascii = vifast_virtio::input::key_to_ascii(event.code, false);
+            term_line!(
+                "key {} code={} ascii={} echo={} fed={} get=0x{:x} bytes={} pending={} drops={} ok=1",
+                text,
+                event.code,
+                match ascii {
+                    Some(byte) => EchoByte(byte),
+                    None => EchoByte(0),
+                },
+                text,
+                fed,
+                status,
+                bytes,
+                terminal.pending(),
+                terminal.dropped()
+            );
+        }
+        None => term_line!("key none echo= reason=no-key ok=0"),
     }
     let _ = syscall7(SYS_YIELD, 0, 0, 0, 0, 0, 0);
     vifast_user_abi::exit(0);

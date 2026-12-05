@@ -16,6 +16,15 @@
 #     `# input: key a code=30 ascii=0x61 value=1 rounds=… events=1 … errors=0 …`, cộng
 #     `# input: ready` (đệm đã arm) và `# product input: u-mode rig … tcb=<n>` (kernel đã cấp cap).
 #
+# # `KT-435` — phím đi tiếp thành **byte terminal** (`# term: key …`)
+#
+# Cùng lần boot, `input_qemu` đẩy sự kiện `EV_KEY` vừa đọc qua `TermIn` (`vifast_inputsrv::term`)
+# rồi lấy lại **đúng** byte bằng `term.get` — hợp đồng `spec/protocols/term.vidl` (`put`/`get`,
+# `status | (len << 8)`), không đổi ABI. Bằng chứng là dòng `# term: key a code=30 ascii=0x61
+# echo=a fed=1 get=0x100 bytes=1 pending=0 drops=0 ok=1`: nó chỉ xuất hiện khi **phím thật** đã
+# thành byte của terminal. (Nửa **hiển thị** — byte → glyph trên framebuffer — chấm bằng ảnh PPM ở
+# `gpu.sh` ca `KT-435`; rig `product-input` không có cap `virtio-gpu` nên không tự vẽ được.)
+#
 # # Ca âm (bắt buộc): ảnh **vắng** `-device virtio-keyboard-pci`
 #
 # Cùng ảnh, bỏ `-device`: boot vẫn tới shell, kernel in `# product input: no device (chay tiep
@@ -49,6 +58,8 @@ EVIDENCE_RX='^# input: key a code=30 ascii=0x61 value=1 rounds=[0-9]+ events=[0-
 # Neo **ca âm**: dòng của kernel (`# product input: no device …`) **và** dòng U-mode
 # (`# input: no device …` khi chương trình chạy mà thiếu thiết bị) — cả hai là fallback **có tên**.
 EVIDENCE_RX_NEG='^# (product )?input: no device'
+#: Neo **`KT-435`**: phím `sendkey a` đã thành **byte terminal** qua `term.vidl` (`term.get`).
+TERM_EVIDENCE_RX='^# term: key a code=30 ascii=0x61 echo=a fed=1 get=0x[0-9a-f]+ bytes=1 pending=0 drops=0 ok=1$'
 LOGDIR="${KT423JB_LOGDIR:-${V2_RUN_TMP:-${TMPDIR:-/tmp}}/kt423jb-${KIND}}"
 IMAGE="${KT423JB_IMAGE:-${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}/$TARGET/release/vifast-kbin-riscv64}"
 SBI="${OPENSBI:-}"
@@ -187,7 +198,7 @@ append_boot() {
     if [ "${plan:-0}" -ge 1 ] && ! grep -qE '^not ok ' "$out" && ! grep -q 'PANIC' "$out"; then
         echo "# qemu boot=ok arch=$ARCH marker=1 log=$out" >>"$log"
     fi
-    grep -E '^# (input|product input):' "$out" >>"$log" 2>/dev/null || true
+    grep -E '^# (input|product input|term):' "$out" >>"$log" 2>/dev/null || true
 }
 
 # `evidence_floors <log>` — điều kiện **số** của phím thật: đúng một `ready`, đúng một phím,
@@ -219,6 +230,12 @@ evidence_floors() {
     }
     grep -qE '^# product input: srv_turns=[0-9]+ srv_stop=exit exit_code=0$' "$log" || {
         echo "# thiếu '# product input: … srv_stop=exit exit_code=0' (tiến trình không thoát sạch)"
+        bad=1
+    }
+    # **`KT-435`** — phím phải đi tiếp thành **byte terminal** (`term.vidl`), không dừng ở `EV_KEY`.
+    n="$(grep -cE -- "$TERM_EVIDENCE_RX" "$log" || true)"
+    [ "${n:-0}" -eq 1 ] || {
+        echo "# '# term: key a … echo=a … ok=1' xuất hiện ${n:-0} lần (đòi 1): phím chưa thành byte terminal"
         bad=1
     }
     return "$bad"
@@ -255,7 +272,7 @@ main() {
     : >"$neg_log"
     grep -E '^# guard' "$log" >>"$neg_log" 2>/dev/null || true
     grep -E '^# qemu boot=ok ' "$log" | tail -1 >>"$neg_log" 2>/dev/null || true
-    grep -E '^# (input|product input):' "$LOGDIR/boot-nodev.log" >>"$neg_log" 2>/dev/null || true
+    grep -E '^# (input|product input|term):' "$LOGDIR/boot-nodev.log" >>"$neg_log" 2>/dev/null || true
     if ! ds_negative_check "$neg_log" "$KIND" "$EVIDENCE_RX_NEG"; then
         bad=1
     fi
@@ -264,7 +281,7 @@ main() {
     : >"$pos_log"
     grep -E '^# guard' "$log" >>"$pos_log" 2>/dev/null || true
     grep -E '^# qemu boot=ok ' "$log" | head -1 >>"$pos_log" 2>/dev/null || true
-    grep -E '^# (input|product input):' "$LOGDIR/boot-dev.log" >>"$pos_log" 2>/dev/null || true
+    grep -E '^# (input|product input|term):' "$LOGDIR/boot-dev.log" >>"$pos_log" 2>/dev/null || true
     if ! ds_positive_check "$pos_log" "$KIND" "$EVIDENCE_RX"; then
         bad=1
     fi

@@ -24,9 +24,23 @@
 # thiết bị. `gpu-x86_64.sh` giữ ca âm độc lập của nó (ảnh x86_64 không GPU, chèn `# gpu:` giả ⇒
 # ĐỎ).
 #
+# # `KT-435` — ca **thứ ba**: màn hình **terminal đồ hoạ** (80×24, glyph 8×8)
+#
+# Cùng ảnh `product-gpu`, thêm `-device virtio-keyboard-pci`. Probe `gpu_qemu` thấy bàn phím qua
+# ECAM (chỉ **đọc** config space — rig `product-gpu` không có cap của leaf `virtio-input`) và vẽ
+# **màn hình terminal** (30 dòng mẫu ⇒ 6 dòng bị cuộn khỏi lưới 24 dòng) thay cho bốn vùng màu.
+# Runner chụp PPM **sau** dòng `# term: screen …` rồi `term_ppm.py` chấm:
+#
+#   * bảng màu đúng (nền `(0,0,0)` / chữ `(255,255,255)`, 0 pixel lạ);
+#   * **số pixel chữ** trên ảnh == `ink` của evidence == `model` (mô hình `Term::ink_pixels`) —
+#     ba nguồn độc lập phải khớp, nên ảnh chụp **không có chữ** không thể xanh;
+#   * cấu trúc chữ (≥ 8 hàng ký tự, ≥ 100 ô) + 0 pixel chữ ngoài vùng lưới.
+#
+# Ca cũ (chỉ `-device virtio-gpu-pci`) **giữ nguyên** bốn vùng màu + `gpu_ppm.py` — không hồi quy.
+#
 # Dùng:
-#   bash v2/test/boot/gpu.sh                  # guard + host test + screendump + 2 lần boot QEMU
-#   bash v2/test/boot/gpu.sh --red-selftest   # 16 ca log + 6 ca validator PPM (không QEMU)
+#   bash v2/test/boot/gpu.sh                  # guard + host test + screendump + 3 lần boot QEMU
+#   bash v2/test/boot/gpu.sh --red-selftest   # 16 ca log + 6 ca PPM + 10 ca terminal (không QEMU)
 #   bash v2/test/boot/gpu.sh --check-log <log> [positive|negative]
 #   KT423JB_SKIP_BUILD=1 bash v2/test/boot/gpu.sh     # dùng ảnh đã build
 set -u
@@ -50,6 +64,11 @@ IMAGE="${KT423JB_IMAGE:-${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}/$TARGET/rele
 SBI="${OPENSBI:-}"
 SOCK="${TMPDIR:-/tmp}/kt423jb-gpu-$$.sock"
 SHOT="$LOGDIR/shot.ppm"
+#: Neo evidence của **terminal** (`KT-435`) — mọi trường do mô hình terminal đo rồi render.
+TERM_EVIDENCE_RX='^# term: screen cols=80 rows=24 lines=[0-9]+ scrollback=[0-9]+ capacity=[0-9]+ scrolls=[0-9]+ chars=[0-9]+ wraps=[0-9]+ ink=[0-9]+ model=[0-9]+ sha=[0-9a-f]{16} kbd=0x[0-9a-f]{4} ok=1$'
+#: Socket/ảnh riêng của ca **terminal** (`KT-435`) — không dùng chung với ca bốn vùng màu.
+SOCK_TERM="${TMPDIR:-/tmp}/kt435-gpu-term-$$.sock"
+SHOT_TERM="$LOGDIR/term.ppm"
 PYTHON=""
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
@@ -190,14 +209,103 @@ boot_no_device() {
     return 0
 }
 
-# `append_boot <log> <out>` — nối marker + `boot=ok` + mọi dòng `# gpu:`/`# product gpu:`.
+# `boot_term <out>` — boot **có cả** `virtio-gpu-pci` **và** `virtio-keyboard-pci`: probe vẽ
+# **màn hình terminal** (tín hiệu kịch bản = có bàn phím, đọc qua ECAM). Chờ dòng `# term: screen`
+# (ảnh đã flush tới surface host) **rồi** mới `screendump` — không `sleep` mù.
+boot_term() {
+    local out="$1"
+    # shellcheck source=/dev/null
+    . "$HERE/qemu_guard.sh"
+    qg_init || die "qemu_guard: không khởi tạo được"
+    rm -f "$SOCK_TERM" "$SHOT_TERM" 2>/dev/null
+    # Chỉ **socket** là tệp tạm của harness; ảnh chụp `term.ppm` là **bằng chứng nghiệm thu**
+    # (`KT-435` — "dán log + ảnh"), nên giữ lại trong `$LOGDIR` cho người chấm.
+    qg_tmp "$SOCK_TERM"
+    qg_start "$out" 200 "$QEMU" -machine virt,aia=none,aclint=on -bios "$SBI" \
+        -kernel "$IMAGE" -nographic -cpu rv64 -m 128M -smp 1 -no-reboot \
+        -device virtio-gpu-pci -device virtio-keyboard-pci -display none \
+        -monitor "unix:$SOCK_TERM,server=on,wait=off" || {
+        echo "# QEMU không khởi động được — $out" >&2
+        return 1
+    }
+    local pid="$QG_LAST_PID" pg="$QG_LAST_PGID" i=0
+    while [ "$i" -lt 250 ] && kill -0 "$pid" 2>/dev/null; do
+        grep -aq '^# term: screen ' "$out" 2>/dev/null && break
+        sleep 0.1
+        i=$((i + 1))
+    done
+    local shot_ok=1
+    if ! grep -aq '^# term: screen ' "$out" 2>/dev/null; then
+        echo "# không thấy '# term: screen' sau $((i / 10)) s — bỏ screendump (log $out)" >&2
+        shot_ok=0
+    elif "$PYTHON" "$HERE/lib/screendump.py" "$SOCK_TERM" "$SHOT_TERM" "$LOGDIR/term-shot.json" \
+        >"$LOGDIR/term-screendump.log" 2>&1; then
+        :
+    else
+        echo "# screendump terminal FAIL (log $LOGDIR/term-screendump.log) — $out" >&2
+        shot_ok=0
+    fi
+    i=0
+    while [ "$i" -lt 150 ] && kill -0 "$pid" 2>/dev/null; do
+        grep -aq '^# product gpu: srv_turns=.* srv_stop=exit' "$out" 2>/dev/null && break
+        sleep 0.1
+        i=$((i + 1))
+    done
+    qg_kill_group "$pg"
+    wait "$pid" 2>/dev/null
+    return "$shot_ok"
+}
+
+# `term_check <term-log> <out>` — chấm ca **terminal**: đúng một dòng evidence khớp neo, có
+# `create_2d`/`stats errors=0`, và ảnh chụp PPM do `term_ppm.py` chấm theo **số đo của evidence**
+# (số pixel chữ phải khớp `ink`/`model`). Nối kết quả vào `term-log` dưới dạng `# term-ppm: …`.
+term_check() {
+    local log="$1" out="$2" rc=0 n
+    n="$(grep -cE -- "$TERM_EVIDENCE_RX" "$log" || true)"
+    [ "${n:-0}" -eq 1 ] || {
+        echo "# dòng '# term: screen …' khớp neo xuất hiện ${n:-0} lần (đòi 1)"
+        rc=1
+    }
+    if grep -qE '^# term: skip ' "$log"; then
+        echo "# ca terminal mà có '# term: skip' (probe không thấy bàn phím)"
+        rc=1
+    fi
+    grep -qE '^# gpu: create_2d ok scanout ok fill=307200 sha=[0-9a-f]{16} ok=1$' "$log" || {
+        echo "# thiếu '# gpu: create_2d ok scanout ok fill=307200 …' ở ca terminal"
+        rc=1
+    }
+    grep -qE '^# gpu: stats commands=[0-9]+ errors=0 timeouts=0 ' "$log" || {
+        echo "# ca terminal: thiếu '# gpu: stats … errors=0 timeouts=0'"
+        rc=1
+    }
+    if [ ! -f "$SHOT_TERM" ]; then
+        echo "# term-ppm: FAIL reason=no-shot" >>"$log"
+        echo "# không có ảnh chụp terminal $SHOT_TERM để chấm" >&2
+        return 1
+    fi
+    if "$PYTHON" "$HERE/term_ppm.py" "$SHOT_TERM" --evidence "$out" >"$LOGDIR/term-ppm.log" 2>&1; then
+        local checks ink
+        checks="$(sed -n 's/^# term_ppm: \([0-9][0-9]*\) kiểm.*/\1/p' "$LOGDIR/term-ppm.log" | tail -1)"
+        ink="$(sed -n 's/^# term: screen .* ink=\([0-9][0-9]*\) model=.*/\1/p' "$out" | tail -1)"
+        sed 's/^/# term-ppm: /' "$LOGDIR/term-ppm.log" >>"$log"
+        echo "# term-ppm: PASS checks=${checks:-0} ink=${ink:-0} shot=$SHOT_TERM" >>"$log"
+    else
+        sed 's/^/# term-ppm: /' "$LOGDIR/term-ppm.log" >>"$log"
+        echo "# term-ppm: FAIL" >>"$log"
+        echo "# term_ppm.py ĐỎ (log $LOGDIR/term-ppm.log)" >&2
+        rc=1
+    fi
+    return "$rc"
+}
+
+# `append_boot <log> <out>` — nối marker + `boot=ok` + mọi dòng `# gpu:`/`# product gpu:`/`# term:`.
 append_boot() {
     local log="$1" out="$2" plan
     plan="$(grep -cE -- "$MARKER" "$out" || true)"
     if [ "${plan:-0}" -ge 1 ] && ! grep -qE '^not ok ' "$out" && ! grep -q 'PANIC' "$out"; then
         echo "# qemu boot=ok arch=$ARCH marker=1 log=$out" >>"$log"
     fi
-    grep -E '^# (gpu|product gpu):' "$out" >>"$log" 2>/dev/null || true
+    grep -E '^# (gpu|product gpu|term):' "$out" >>"$log" 2>/dev/null || true
 }
 
 # `ppm_check <log>` — chấm **ảnh chụp** bằng `gpu_ppm.py` (toàn bộ pixel, không lấy mẫu); nối
@@ -284,6 +392,17 @@ main() {
     boot_no_device "$LOGDIR/boot-nodev.log"
     append_boot "$log" "$LOGDIR/boot-nodev.log"
 
+    echo "# boot 3/3: CÓ virtio-keyboard-pci ⇒ màn hình TERMINAL (KT-435)" >&2
+    boot_term "$LOGDIR/boot-term.log"
+    if [ -f "$LOGDIR/term-screendump.log" ] && grep -qE '^screendump ok ' "$LOGDIR/term-screendump.log"; then
+        sed -n 's/^screendump ok /# guard screendump_term=ok /p' "$LOGDIR/term-screendump.log" >>"$log"
+    else
+        echo "# guard screendump_term=fail" >>"$log"
+    fi
+    local term_log="$LOGDIR/kt435-term.log"
+    : >"$term_log"
+    append_boot "$term_log" "$LOGDIR/boot-term.log"
+
     local bad=0
     # Ca dương: 1 `boot=ok` của lần boot **có** GPU + dòng evidence + ảnh PPM đã chấm.
     local pos_log="$LOGDIR/kt423jb-gpu-dev.log"
@@ -307,9 +426,17 @@ main() {
     if ! ds_negative_check "$neg_log" "$KIND" "$EVIDENCE_RX_NEG"; then
         bad=1
     fi
-    if [ "$bad" -eq 0 ]; then
+    # Ca **terminal** (`KT-435`): log riêng + ảnh chụp riêng, chấm bằng `term_ppm.py`.
+    local term_ok=0
+    if term_check "$term_log" "$LOGDIR/boot-term.log"; then
+        term_ok=1
+    else
+        bad=1
+    fi
+    if [ "$bad" -eq 0 ] && [ "$term_ok" -eq 1 ]; then
         echo "ok 1 - gpu.sh: virtio-gpu vẽ ở U-mode (4 vùng màu đúng trên PPM) + ca âm vắng thiết bị"
-        echo "# log: $pos_log $neg_log"
+        echo "ok 2 - gpu.sh: terminal đồ hoạ 80×24 vẽ bằng glyph 8×8 (PPM có chữ, số pixel khớp mô hình)"
+        echo "# log: $pos_log $neg_log $term_log"
         return 0
     fi
     echo "not ok 1 - gpu.sh: bằng chứng U-mode/PPM ĐỎ (log $pos_log)" >&2
@@ -324,8 +451,13 @@ case "${1:-}" in
         if ! python3 "$HERE/gpu_ppm.py" --ppm-selftest; then
             local_rc=1
         fi
+        # `KT-435` — 1 ca dương + 9 ca âm của bộ chấm **terminal** (không QEMU).
+        if ! python3 "$HERE/term_ppm.py" --selftest >/dev/null 2>&1; then
+            echo "# term_ppm.py --selftest ĐỎ (ca terminal)" >&2
+            local_rc=1
+        fi
     else
-        echo "# không có python3 — bỏ 6 ca tự kiểm bộ so PPM" >&2
+        echo "# không có python3 — bỏ 6 ca tự kiểm bộ so PPM + 10 ca terminal" >&2
     fi
     exit "$local_rc"
     ;;
