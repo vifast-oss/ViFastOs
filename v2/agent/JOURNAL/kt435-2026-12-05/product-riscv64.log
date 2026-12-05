@@ -1,0 +1,80 @@
+# build ảnh sản phẩm hợp nhất (riscv64gc-unknown-none-elf, release, features=product-all)
+ok 1 - feature-graph: không crate nào bật 'ktest' (driver KHÔNG còn là điều kiện harness)
+ok 2 - budget: path=/Users/mps/dvchd/ViFastOs/v2/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 file=839816 arch=riscv64(e_machine=243) data+bss=85064 budget=262144 label_budget=65536 stack=65536 guard=4096 smp_stacks=0 bootpt=0 bootstacks=0 corespace=189744 user=0 trap_stack=16384 syscall_stack=32768 hart_stacks=831488 noload=1140016
+ok 3 - markers: 0 harness marker (4 mẫu) — D2-08
+ok 4 - exec: ELF U-mode KHÔNG nhúng trong ảnh (0 chuỗi của hello/rt)
+ok 5 - net: server host xác nhận accept + sent=13 + recv=15
+ok 6 - boot: image=product (kernel thật)
+ok 7 - boot: shell U-mode lên (cmds=…/ping/run)
+ok 8 - pci: ECAM map + GetAddress PA thật + quét NVMe (cap boot 38/39)
+ok 9 - fs: volume virtio-blk thật (server U-mode)
+ok 10 - fs: ls đọc thư mục gốc
+ok 11 - fs: write + fsync
+ok 12 - fs: cat đọc lại đúng byte
+ok 13 - fs: mkdir + xoá (thao tác lặp trả Exists 6)
+ok 14 - fs: mv đổi tên tệp
+ok 15 - fs: ln liên kết cứng
+ok 16 - fs: stat qua liên kết cứng (size=2)
+ok 17 - fs: rm tệp + thư mục rỗng
+ok 18 - fs: rm mục không có ⇒ NotFound 5
+ok 19 - fs: ln nguồn thiếu ⇒ NotFound 5
+ok 20 - fs: mv nguồn thiếu ⇒ NotFound 5
+ok 21 - fs: fsck sạch sau chuỗi thao tác
+ok 22 - meta: uname ViFastOs riscv64 bootinfo-v3
+ok 23 - meta: history in lệnh trước
+ok 24 - meta: !! chạy lại lệnh trước
+ok 25 - meta: !! chạy lại thật (echo K343 ≥ 2 lần)
+ok 26 - mem: free in <free>/<total> KiB (số đo thật)
+ok 27 - fs: df khớp vùng dữ liệu (6/8162 trên đĩa 4 MiB)
+ok 28 - fs: df 53/8162 khớp dòng evidence của kernel (cùng nguồn số)
+ok 29 - life: loop 6 LOOP OK (spawn/destroy TCB thật)
+ok 30 - life: loop không rò rỉ (used trước = sau = 55936)
+ok 31 - exec: shell in run trước khi thay ảnh
+ok 32 - exec: ELF đọc từ FS (src=fs bytes>0)
+ok 33 - net: kernel cấp rig U-mode (5 cap + vspace)
+ok 34 - net: U-mode tìm thấy virtio-net + MAC thật
+ok 35 - net: DHCP slirp thật (ip/gw/mask/dns/lease)
+ok 36 - net: ifconfig state=up
+ok 37 - net: ICMP ping gateway thật (echo của slirp)
+ok 38 - net: socket.vidl ICMP qua handle (5 method OK)
+ok 39 - net: TCP bắt tay thật tới host:45678 + hai chiều
+ok 40 - net: vòng phục vụ IPC Recv→handle→Send (served≥1)
+ok 41 - net: tổng kết driver U-mode
+ok 42 - net: netsrv U-mode thoát sạch (Exit 0)
+ok 43 - exec: bảng ảnh + exec nguyên tử
+ok 44 - exec: ảnh đích chạy thật (RUN OK)
+ok 45 - exec: dấu evidence của ảnh đích
+ok 46 - halt: shell_exit=0 (thoát sạch)
+ok 47 - halt: execs=1
+ok 48 - log: không PANIC
+ok 49 - log: không 'not ok'
+ok 50 - log: đúng một 'ok 1 - k3 boot'
+ok 51 - alias(runfs): shell nhận lệnh
+ok 52 - alias(runfs): kernel exec nguyên tử
+ok 53 - alias(runfs): ảnh đích chạy thật (RUN OK)
+ok 54 - alias(runfs): halt sạch
+ok 55 - alias(exec): shell nhận lệnh
+ok 56 - alias(exec): kernel exec nguyên tử
+ok 57 - alias(exec): ảnh đích chạy thật (RUN OK)
+ok 58 - alias(exec): halt sạch
+ok 59 - u1a: exec nạp u1a.elf từ FS (src=fs bytes>0)
+ok 60 - u1a: vifast-rt U-mode chạy, in arena
+ok 61 - u1a: Vec cấp phát qua arena
+ok 62 - u1a: String + format qua alloc
+ok 63 - u1a: heap used>0 (alloc thật, không hằng)
+ok 64 - u1a: heap src=frame frames=2
+ok 65 - u1a: halt sạch sau rt (shell_exit=0)
+ok 66 - u1a: không alloc fail
+ok 67 - u1a: không panic trong rt
+ok 68 - u1a: ELF thật 0 lệnh đặc quyền (D2-101)
+ok 69 - âm meta: history chưa có lệnh ⇒ last rỗng
+ok 70 - âm meta: !! chưa có lệnh ⇒ none
+ok 71 - âm exec: run đường dẫn lạ ⇒ err có mã
+ok 72 - âm exec: runfs đường dẫn lạ ⇒ err có mã
+ok 73 - âm exec: exec đường dẫn lạ ⇒ err có mã
+ok 74 - âm exec: shell còn sống, chạy ảnh tốt + halt
+ok 75 - âm nhóm: không PANIC
+
+# product-riscv64: checks=75 fails=0 image=/Users/mps/dvchd/ViFastOs/v2/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 log=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt342-product.61008/kt343-product.log
+REV-GATE: ACCEPT inputs=26eb3a263d57791a current_inputs=26eb3a263d57791a head_rev=cee08d70b3bb count=589 log=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt342-product.61008/kt343-product.log
+# product-riscv64: rev-gate ACCEPT (D2-125.3)
