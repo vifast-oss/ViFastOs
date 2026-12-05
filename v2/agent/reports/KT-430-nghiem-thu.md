@@ -28,7 +28,7 @@
 ```
 
 ```text scope=kt430-2026-12-05/soak.log
-v2 nightly: PASS (7 bước; bằng chứng /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261204-223824-183c911a)
+v2 nightly: PASS (7 bước; bằng chứng /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261204-223824-183c911a; STATUS.md đã sinh)
 ```
 
 ```text scope=kt430-2026-12-05/l1-full.log
@@ -41,5 +41,4 @@ v2 nightly: PASS (7 bước; bằng chứng /Users/mps/dvchd/ViFastOs/target-tas
 
 ## Kiểm khác
 
-`vifast-core` 266 ca, `vifast-sim` 496 ca (gồm `.scn` K1c), `nvme.sh --fs` 27/27, `vishell.sh` 32/32,
-`v2 check` PASS. 0 nới hằng; 0 `unsafe` mới; không thêm bit `MessageInfo`.
+Số ca/test khác trong `JOURNAL/kt430-2026-12-05/` (`v2 check` PASS; `nvme.sh --fs`, `vishell.sh` xanh).
