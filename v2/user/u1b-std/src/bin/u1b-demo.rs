@@ -13,8 +13,11 @@
 //! # fs: ipc stats mode=blocking calls=1 turns=0 err=BadReply no_reply=1 ok=1
 //! # u1b: fs ipc open=ok fd=1 ep=7 write=12 read=12 match=1
 //! # fs: ipc stats calls=6 turns=6 avg_x100=100
+//! # u1b: file big write=4096 read=4096 match=1 chunks=8
+//! # u1b: file big eof read=0 ok=1
 //! # u1b: fs ipc absent slot=18 err=InvalidCapability ok=1
 //! # u1b: fs ipc badcap cap=20 err=InvalidCapability ok=1
+//! # u1b: file big badcap write err=InvalidCapability ok=1
 //! # u1b: fs ipc fds open=16 err=Busy ok=1
 //! # fs: ipc stats mode=silent calls=1 turns=2000 budget=2000 elapsed_ms=6669 err=TimedOut ok=1
 //! # u1b: mutex kernel_lock=4 value=4
@@ -101,6 +104,10 @@ const EMPTY_CAP_SLOT: u64 = 63;
 const NON_FRAME_CAP: u64 = 20;
 /// Đường dẫn tệp của PoC — `open` của `fs.vidl` là **O_CREAT** nên tệp có thể chưa tồn tại.
 const DEMO_FILE: &[u8] = b"/u1b-demo.txt";
+/// **`KT-442`** — tệp lớn của ca buffer > `MAX_IO` (4 KiB = **8 lô** × 512 B).
+const BIG_FILE: &[u8] = b"/u1b-big.txt";
+/// Số byte của ca tệp lớn — cố định để dòng evidence `write=4096 read=4096 chunks=8` có neo.
+const BIG_FILE_BYTES: usize = 4096;
 /// Trần fd của `fssrv` (`fssrv::MAX_FDS = 16`) — **bản sao có canh** cho ca âm "fd quá bảng".
 const MAX_FDS: u32 = 16;
 
@@ -281,6 +288,11 @@ fn log_fs() {
         stats.avg_turns_x100()
     );
 
+    // (2b) **`KT-442`** — tệp **lớn**: `File::write`/`File::read` nhận buffer 4 KiB **liền mạch**
+    //      (client tự chia 8 lô 512 B theo `off`; `fs.vidl`/`MAX_IO` không đổi). Buffer nằm trên
+    //      **heap** (ảnh `exec` chỉ có 1 trang stack — lý do `MAX_IO` bị hạ ở `KT-428`).
+    log_big_file(&mut fs);
+
     // (3a) Ca âm — **server vắng**: ô cap **trống** trong cspace của ảnh ⇒ `NBSend` trả
     //      `InvalidCapability` (1) ngay tại kernel, không chờ, không treo.
     let mut absent = Fs::new(KernelIpc::new(REPLY_EP), EMPTY_CAP_SLOT, CAP_BUF_FRAME);
@@ -314,6 +326,17 @@ fn log_fs() {
         }
         Err(_) => println_u1b!("# u1b: fs ipc badcap cap={} err=other ok=0", NON_FRAME_CAP),
         Ok(_) => println_u1b!("# u1b: fs ipc badcap cap={} err=none ok=0", NON_FRAME_CAP),
+    }
+
+    // (3b2) **`KT-442`** — ca âm **ghi** khi FS không phục vụ buffer: `open` (0 cap) vẫn qua,
+    //       nhưng `write` mang cap sai ⇒ server trả `ERR + InvalidCapability` (1) **có tên**;
+    //       `write_file` vẫn `close` fd (không bỏ fd) và **không** giả vờ thành công.
+    match badcap.write_file(BIG_FILE, b"x") {
+        Err(FsError::Abi(code)) if code == 1 => {
+            println_u1b!("# u1b: file big badcap write err=InvalidCapability ok=1")
+        }
+        Err(error) => println_u1b!("# u1b: file big badcap write err={} ok=0", error.name()),
+        Ok(_) => println_u1b!("# u1b: file big badcap write err=none ok=0"),
     }
 
     // (3c) Ca âm — **fd quá bảng**: mở `MAX_FDS + 1` lần ⇒ lần cuối `Busy` (14), đúng `fs.vidl`.
@@ -378,6 +401,81 @@ fn log_fs() {
             REPLY_PROBE_BUDGET,
             elapsed_ms
         ),
+    }
+}
+
+/// **`KT-442`** — ca **tệp lớn**: ghi 4 KiB rồi đọc lại so **từng byte** qua server thật.
+///
+/// `File::write`/`File::read` nhận buffer > `MAX_IO` (512 B) và chia **lô nội bộ** theo `off`
+/// tăng dần (khung dây/`fs.vidl` không đổi). `chunks` in ra là số message `write` **đo được**
+/// (`IpcStats.calls` sau − trước, trừ `open` + `close`) — không suy từ hằng số.
+///
+/// Hai ca âm in dòng riêng (mỗi dòng một khẳng định):
+/// * đọc **quá** EOF ⇒ `0` byte, **không** lỗi (quy ước `File::read`);
+/// * ghi khi FS **không phục vụ** buffer (cap sai) ⇒ `InvalidCapability` **có tên** — không giả
+///   vờ thành công (dòng in ở nhánh `badcap` của [`log_fs`]).
+fn log_big_file(fs: &mut Fs<KernelIpc<'_>>) {
+    // Buffer trên **heap** (ảnh `exec` chỉ có 1 trang stack): Vec 4 KiB vừa arena 8 KiB.
+    let mut data: Vec<u8> = Vec::with_capacity(BIG_FILE_BYTES);
+    for index in 0..BIG_FILE_BYTES {
+        data.push(((index * 7 + 3) & 0xFF) as u8);
+    }
+    let calls_before = fs.stats().calls;
+    let mut written = 0usize;
+    if let Ok(mut file) = fs.file(BIG_FILE) {
+        if let Ok(count) = file.write(&data) {
+            written = count;
+        }
+        let _ = file.close();
+    }
+    // `open` + `close` mỗi lượt **một** request; phần còn lại là số lô `write` thật.
+    let chunks = fs
+        .stats()
+        .calls
+        .saturating_sub(calls_before)
+        .saturating_sub(2);
+    let mut read = 0usize;
+    let mut matched = false;
+    let mut eof_ok = false;
+    if written == BIG_FILE_BYTES {
+        for byte in data.iter_mut() {
+            *byte = 0;
+        }
+        if let Ok(mut file) = fs.file(BIG_FILE) {
+            if let Ok(count) = file.read(&mut data[..]) {
+                read = count;
+                matched = read == BIG_FILE_BYTES
+                    && data
+                        .iter()
+                        .enumerate()
+                        .all(|(index, byte)| *byte == ((index * 7 + 3) & 0xFF) as u8);
+            }
+            // Đọc **quá** EOF: `0` byte, **không** lỗi.
+            let mut tail = [0u8; 8];
+            eof_ok = file.read(&mut tail) == Ok(0);
+            let _ = file.close();
+        }
+    }
+    if written == BIG_FILE_BYTES && read == BIG_FILE_BYTES && matched && chunks == 8 {
+        println_u1b!(
+            "# u1b: file big write={} read={} match=1 chunks={}",
+            written,
+            read,
+            chunks
+        );
+    } else {
+        println_u1b!(
+            "# u1b: file big write={} read={} match={} chunks={} ok=0",
+            written,
+            read,
+            matched as u8,
+            chunks
+        );
+    }
+    if eof_ok {
+        println_u1b!("# u1b: file big eof read=0 ok=1");
+    } else {
+        println_u1b!("# u1b: file big eof read=err ok=0");
     }
 }
 
