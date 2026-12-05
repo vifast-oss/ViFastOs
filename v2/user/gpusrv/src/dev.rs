@@ -439,3 +439,57 @@ pub fn probe<I: Invoke>(
 pub const fn clock() -> SpinClock {
     SpinClock::new(0)
 }
+
+// ---------------------------------------------------------------------------------------------
+// KT-435 — **có bàn phím** ⇒ màn hình là terminal (không claim, chỉ đọc config space)
+// ---------------------------------------------------------------------------------------------
+
+/// Base class PCI **Input controller** (`0x09`) ở dạng 24 bit (`class << 16`).
+///
+/// Chỉ dùng **base class** (không ghim subclass) vì phép đo ở đây là *"máy này có thiết bị nhập
+/// liệu không"* để quyết định màn hình nào được vẽ; bộ lọc **chặt** (`class == 09:00:00`, đúng
+/// `virtio-keyboard-pci` của QEMU 11) là việc của **driver** sở hữu thiết bị —
+/// `vifast_inputsrv::INPUT_CLASS`. `gpusrv` **không** được phép claim/mở bàn phím: rig
+/// `product-gpu` chỉ có cap `pci_mmio` của leaf GPU (`D2-274` §2), và một tiến trình thứ hai mở
+/// cùng thiết bị là bất khả thi trên ảnh sản phẩm.
+pub const INPUT_CLASS_BASE: u32 = 0x0009_0000;
+
+/// Tìm **virtio-input** (`0x1af4:0x1052|0x1012`) trên ECAM — **chỉ đọc**, 0 invocation, 0 claim.
+///
+/// `KT-435` dùng nó làm **tín hiệu kịch bản** của probe `gpu_qemu`: render chuẩn của ảnh
+/// `product-gpu` là **bốn vùng màu** (`KT-423j-b`, `gpu.sh` ca cũ — không hồi quy); khi máy có
+/// bàn phím thì màn hình được vẽ thành **terminal** (màn hình mẫu + evidence `# term: …`) — đúng
+/// ngữ nghĩa "terminal là thứ để gõ vào". Tín hiệu này **tất định**: nó đọc config space của
+/// thiết bị QEMU (`-device virtio-keyboard-pci`), không phụ thuộc thời gian/đường đua.
+///
+/// Trả `None` khi vắng bàn phím ⇒ người gọi vẽ 4 vùng màu như cũ.
+pub fn find_input(ecam: &Ecam, scan: ScanRange) -> Option<Found> {
+    for device in [
+        vifast_virtio::input::VIRTIO_INPUT_KEYBOARD_MODERN_ONLY,
+        vifast_virtio::input::VIRTIO_INPUT_KEYBOARD,
+    ] {
+        let want = Match::Ids {
+            vendor: VENDOR_VIRTIO,
+            device,
+        };
+        let Some(bdf) = ecam.find_in(want, scan) else {
+            continue;
+        };
+        let (vendor, found_device, class_revision) = ecam.ids(bdf);
+        if !vifast_virtio::input::is_virtio_input(vendor, found_device) {
+            continue;
+        }
+        // `read32(0x08)` = revision | prog_if<<8 | subclass<<16 | class<<24 ⇒ `>> 8` = class 24 bit.
+        let class = class_revision >> 8;
+        if class & 0x00FF_0000 != INPUT_CLASS_BASE {
+            continue;
+        }
+        return Some(Found {
+            bdf,
+            vendor,
+            device: found_device,
+            class,
+        });
+    }
+    None
+}
