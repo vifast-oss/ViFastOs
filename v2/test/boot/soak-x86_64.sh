@@ -146,7 +146,7 @@ QEMU_MIN_MINOR=2
 TIMEOUT_DS=200 # 20 s/boot (D2-72 Q10), đơn vị 0,1 s
 P_NUM=5        # p = 0,5 % = 5/1000 — K5' chốt N = 600 (D2-149) ⇒ n ≥ 3/p = 600 (D2-24)
 P_DEN=1000
-TAP_TESTS=43   # **KT-421c** (D2-263) — khớp `1..45` của ảnh sau khi bỏ 5 TAP mạng
+TAP_TESTS=44   # **KT-432b** (`D2-296`) — 43 + 1: TAP **44** `umode: elf exec (DebugPutStr+Clock+Exit)`.
                # (`vifast-kbin-x86_64/src/main.rs::TAP_TESTS` = `45 + cfg!(feature = "gpu")` với
                # soak **không** bật `gpu` ⇒ 45) và `EXPECT_TESTS` của `run-x86_64.sh`; số này bị
                # `lib/tap-parity.sh` khoá chéo `soak==run==kbin` nên **không** phải nguồn thứ hai.
@@ -154,7 +154,9 @@ TAP_TESTS=43   # **KT-421c** (D2-263) — khớp `1..45` của ảnh sau khi b�
                # 47 ↔ 50 (`D2-263`). **KT-413** thêm 48/49 → **43/44** sau `KT-421c`
                # (`core smp 4 hart`, `core smp sleep migrate` — `smp_suite::run_x64`); **KT-418**
                # thêm 50 → **45** (`smep/smap: bat va ca am`, `sec_probe.rs`) + hai dòng bằng chứng
-               # `# smep/smap:` (kmain + sec_probe).
+               # `# smep/smap:` (kmain + sec_probe). **KT-432b** (`D2-296`) thêm **1** ca ELF probe
+               # CPL3 (TAP **44**) ⇒ **44**; `lib/tap-parity.sh` khoá chéo cùng `run.EXPECT_TESTS`
+               # và `main.rs::TAP_TESTS`.
 EXPECT_EXC=6   # KT-261: #BP, #UD, #PF, #GP, isr_unknown + #PF (P|W) của ca W^X
 EXPECT_PF_ADDR=0x700000000000
 MARKER="# viFastOs x86_64: boot ok"
@@ -696,7 +698,7 @@ selftest() {
     good="$tmp/good.log"
     cat >"$good" <<'EOF'
 TAP version 13
-1..43
+1..44
 # conf image: build=0123456789abcdef text=135168
 # viFastOs x86_64: long mode cr0=0x0000000080000011 cr4=0x0000000000000020 cr3=0x0000000000116000 efer=0x0000000000000d00 lma=1
 # viFastOs x86_64: boot eax=0x00000000 ebx=0x00001580 pvh_magic=0x336ec578 pvh_ok=1
@@ -846,6 +848,13 @@ ok 42 - core smp sleep migrate
 # smep/smap: cpuid_smep=0 cpuid_smap=0 smep=0 smap=0 cr4=0x0000000000000020 hardened=1
 # smep/smap: va=0x1000000000 cpuid_smep=0 cpuid_smap=0 smep=0 smap=0 smap_deferred=0 cr4=0x0000000000000020 smap_err=0x0 smap_cr2=0x0 smap_ok=1 smep_err=0x0 smep_cr2=0x0 smep_ok=1 hardened=1
 ok 43 - smep/smap: bat va ca am
+# KT-432b — TAP 44: ELF probe CPL3 (một ELF người dùng + ba syscall); dòng bằng chứng như ảnh in.
+# umode: elf load src=image entry=0x70400000 bytes=8528 base=0x70400000 end=0x70402000 segs=2 pages=2 stack=0x705ff000+4096 cr3=0x214000 frames=55/80 neg_magic=2 neg_machine=20 neg_empty=1 ok=1
+# umode: exec iretq entry=0x70400000 sp=0x70600000 cs=0x23 ss=0x1b rflags=0x202 cr3=0x214000 tcb=25
+# umode: exec exit code=0 nr=14
+# umode: exec entry=0x70400000 bytes=8528 segs=2 clock=26011000 ok=1
+# umode: exec probe cr3=0x214000 pages=2 stack_top=0x70600000 stack=0x705ff000+4096 syscalls=5 puts=2 clock1=25811000 clock2=26011000 exit=0 exit_seen=1 bad_entry=0 user_cs=1 tcb=25 state=Inactive neg_magic=2 neg_machine=20 neg_empty=1
+ok 44 - umode: elf exec (DebugPutStr+Clock+Exit)
 # viFastOs x86_64: boot ok
 # viFastOs x86_64: halt
 EOF

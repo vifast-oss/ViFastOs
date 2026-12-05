@@ -34,6 +34,11 @@ const PROGRAMS: &[Program<'_>] = &[
     // chung): trả lời `wait`/`kill` trên `ep::PROC`, báo `EV_KILL` cho kernel thi hành
     // `Tcb.Suspend`. Cách `shell` 2 MiB (`userload::USER_WINDOW_BASE..END`).
     Program::new("procsrv.rs", "procsrv.elf", 0).at(0x7020_0000),
+    // **KT-432b** (`D2-296`) — mốc 1 parity x86_64: **cùng nguồn** `v2/user/programs/elfprobe.rs`
+    // mà `KT-432a` dùng cho aarch64 (ba syscall `DebugPutStr`/`ClockRead`/`Exit`), biên dịch cho
+    // `x86_64-unknown-none`. Ảnh kiểm nhúng bằng `include_bytes!` trong `src/elfprobe.rs` (chưa
+    // có FS/đĩa — mốc 2 = `KT-432c`). Điểm vào cách `procsrv` 2 MiB như ba mốc trên.
+    Program::new("elfprobe.rs", "elfprobe.elf", 0).at(0x7040_0000),
 ];
 
 /// Mẫu linker script của arch này (phần khác nhau giữa 3 arch nằm gọn ở đây).

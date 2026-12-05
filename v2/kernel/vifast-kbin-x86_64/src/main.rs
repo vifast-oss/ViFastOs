@@ -146,6 +146,10 @@ mod coresmp; // KT-413: 4 hart vào `vifast-core` qua `SmpBridge` + bộ ca SMP 
 mod coretest; // KT-340c: `vifast-core::Machine` + IPC ring 3 qua `int 0x80` — TAP 38..43.
 #[cfg(feature = "ktest")]
 mod dispatch; // KT-413c: `Machine::dispatch(hart)` trên TCB thật (TAP 22..25).
+/// **KT-432b** (`D2-296`) — mốc 1 parity x86_64: nạp **một** ELF người dùng + chạy CPL3 với ba
+/// syscall (`DebugPutStr`/`ClockRead`/`Exit`), đối xứng `KT-432a` của aarch64 — TAP **44**.
+#[cfg(feature = "ktest")]
+mod elfprobe;
 #[cfg(feature = "ktest")]
 mod lock_report; // KT-336a: khoá MCS bọc IRQ (TAP 34).
 /// **`KT-420f`** — năm cap hạ tầng PCI (ô `35..39`) cho cspace shell: `self_vspace`,
@@ -192,7 +196,12 @@ pub const HALT_LINE: &str = "# viFastOs x86_64: halt";
 /// sections` (35) + `wx: text write faults` (36); **KT-341** thêm shell CPL3 (44/45) và
 /// **KT-341b** thêm `ps` (46) + `wait`/`kill` qua procsrv (47); **KT-413** thêm SMP của
 /// `vifast-core` (48/49) — tổng **49** (**50** khi bật `gpu`).
-pub const TAP_TESTS: usize = 43;
+///
+/// **KT-432b** (`D2-296`) thêm **một** ca: `umode: elf exec (DebugPutStr+Clock+Exit)` — TAP
+/// **44**, phát **sau** TAP 40 của pha shell (probe ELF nạp bằng `userload` rồi `iretq` xuống
+/// CPL3; xem [`elfprobe`]). `TAP_TESTS` = **44**; runner (`run-x86_64.sh`) và `hardening-max.sh`
+/// đếm cùng số này.
+pub const TAP_TESTS: usize = 44;
 
 /// `IA32_EFER` mà `_start` bật: `LME` (bit 8) | `NXE` (bit 11).
 ///

@@ -522,6 +522,12 @@ pub extern "C" fn syscall_dispatch(
     rip: u64,
     frame: u64,
 ) -> SyscallRet {
+    // **KT-432b** — pha **ELF probe** (mốc 1 parity x86_64, đối xứng `KT-432a`): ba syscall của
+    // chương trình vừa nạp từ ELF đi qua **cùng** `vifast_core::syscall::dispatch` (D2-79), chỉ
+    // khác đường định tuyến — cùng cửa `int 0x80`, **không** mở cửa thứ hai.
+    if crate::elfprobe::active() {
+        return crate::elfprobe::dispatch(nr, a0, a1, mi, mr0, mr1, mr2, mr3, cs, rip);
+    }
     // **KT-341** — pha shell (sau TAP 38..43) có dispatcher riêng nhưng **vẫn** một
     // `vifast_core::syscall::dispatch`/`Machine` (D2-79): định tuyến theo pha, không bảng thứ hai.
     if crate::shellpath::active() {
