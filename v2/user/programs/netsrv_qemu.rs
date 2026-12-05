@@ -306,6 +306,29 @@ fn register_net() {
     }
 }
 
+/// **`KT-436b`** — rút tên `net` khỏi `namesrv` **trước khi `Exit`**: dịch vụ chết thì tên phải
+/// chết theo — để lại thì `lookup("net")` trả một cap `Endpoint` **không còn người phục vụ** và
+/// `Call` của client sau đó **chặn**. Cùng khuôn evidence hai nhánh như [`register_net`].
+fn unregister_net() {
+    match NsClient::new(IpcNs).unregister(vifast_netsrv::ns::SERVICE_NAME) {
+        Ok(()) => ns_line!("unregister name=net ep={} ok=1", NET_SLOT_REQ),
+        Err(error) => {
+            let code = error.code().unwrap_or(0);
+            let label = match error {
+                NsError::BadName => "BadName",
+                NsError::BadReply => "BadReply",
+                _ => abi_error_name(code),
+            };
+            ns_line!(
+                "unregister name=net ep={} ok=0 err={}({})",
+                NET_SLOT_REQ,
+                label,
+                code
+            );
+        }
+    }
+}
+
 fn put_u64(mut value: u64) {
     let mut buf = [0u8; 20];
     let mut i = buf.len();
@@ -376,6 +399,13 @@ pub extern "C" fn _start() -> ! {
 fn rt_main() {
     let caps = BootCaps::new(SELF_VSPACE, RAM_UNTYPED, IRQ_CTRL, PCI_ECAM, PCI_MMIO);
     let mut inv = SysInvoke;
+
+    // **`KT-436b`** — receive window **trước mọi** lời `Call`: tầng IPC cài reply cap của
+    // `ns.register` vào **ô nhận** của người gọi, nên `Call` không có window hợp lệ trả
+    // `InvalidArgument (5)` **trước khi** message tới namesrv (đo được: namesrv không hề nhận
+    // request, dòng evidence của nó không xuất hiện). Bốn ô **khác nhau** và đều có cap
+    // (9/15/4/10) — cùng window mà vòng phục vụ `socket.vidl` dùng ở bước (7).
+    set_recv_window([NET_SLOT_REQ as u64, NET_SLOT_REPLY, 4, 10]);
 
     // (1) `Frame.GetAddress(38)` ⇒ PA **thật** của ECAM (0 hằng PA trong driver).
     let ecam_pa = match inv.invoke(u64::from(PCI_ECAM), GET_ADDRESS, [0; 4]) {
@@ -541,9 +571,7 @@ fn rt_main() {
     // (7) Vòng phục vụ `Recv → handle → Send` thật trên `socket.vidl` (bounded — `SERVE_TURNS`).
     //     Message đi qua **IPC thật** (`NBSend` vào hàng rồi `NBRecv`) để chứng minh vòng phục vụ
     //     dựng đúng, không phải gọi `handle` trực tiếp. Client ngoài (`vishell`) thuộc `KT-424b`.
-    // Receive window **hợp lệ** trong cspace riêng (4 ô khác nhau, đều có cap): kernel áp header
-    // IPC buffer trước mỗi lời gửi/nhận, và một window toàn 0 bị từ chối (`InvalidArgument 5`).
-    set_recv_window([NET_SLOT_REQ as u64, NET_SLOT_REPLY, 4, 10]);
+    // Receive window đã đặt **một lần** ở đầu `rt_main` (trước `ns.register`) — `KT-436b`.
     let (open_info, open_mr) = socket::encode_open(PROTO_ICMP, 0);
     let ipc_send_err = send_msg(NET_SLOT_REQ, open_info, open_mr);
     let mut ipc_recv_err = 0u64;
@@ -577,6 +605,10 @@ fn rt_main() {
         ipc_recv_err,
         server.live_sessions()
     );
+    // **`KT-436b`** — trả tên trước khi thoát (dịch vụ chết ⇒ tên chết): `unregister` đi qua
+    // **cùng** tầng IPC (`Call` + reply cap) như `register`; namesrv xoá cap đã giữ
+    // (`CNode.Delete`) và in `# ns: unregister name=net ok=1`.
+    unregister_net();
     net_line!("done mac_ok=1 dhcp_ok=1 ping_ok=1 socket_ok=1");
     vifast_user_abi::exit(0);
 }
