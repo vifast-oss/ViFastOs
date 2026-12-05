@@ -41,10 +41,14 @@ TIMEOUT_DS=400
 # ảnh cũ còn giữ mapping. Đây là **số của phép đo**, không phải ngưỡng cần giữ: ca XANH dưới đây
 # dùng 20 trang (lớn hơn hẳn) để lỗi hồi quy (quay về 12) là đỏ ngay.
 OLD_CEILING_PAGES=12
-# **`KT-436b`** — namesrv nạp sớm (NIC) làm nền đo tăng 50 -> 54 ô sống; ảnh shell cũ 10 ô =>
-# trần thực = 64 - 54 + 10 = 20 ô cho cả ảnh mới (segment + stack + IPC). Giữ BIG vừa trần đó.
-BIG_PAGES=14
-OVER_PAGES=26
+# **`KT-436b`** từng làm nền đo tăng 50 -> 54 ô sống (namesrv nạp sớm khi có NIC) => trần ảnh
+# `exec` 24 -> 20 ô, phải hạ BIG xuống 14. **`KT-440`** đòi lại đúng 4 ô bằng hai thay đổi
+# **chỉ-kích-thước** (không nới hằng nào): LTO fat cho `fs_qemu` (26 -> 23 trang, -3) + script
+# linker riêng gộp `.text`+`.rodata` của `namesrv` (4 -> 3 trang, -1). Đo lại: nền = **50** ô =>
+# trần thực = 64 - 50 + 10 = **24** ô cho cả ảnh mới (segment + stack 1 + IPC 1). Vì vậy BIG lại
+# 20 như trước `KT-436b`: 20 + hello 2 + stack 1 + IPC 1 = **24** = đúng trần đo được.
+BIG_PAGES=20
+OVER_PAGES=30
 CHECKS=0
 FAILS=0
 QEMU=""

@@ -11,9 +11,10 @@
 //! trên `v2/kernel v2/lib` **thiếu `v2/user`** trong khi `v2/user` nằm trong `VBREV_INPUT_ROOTS`
 //! của `build-rev.sh` (KT-346) ⇒ sửa `v2/user` làm `inputs` đổi mà ảnh vẫn khai `dirty=0`.
 //!
-//! Khác aarch64/x86_64, riscv64 liên kết **mọi** chương trình bằng **cùng** `init/init.ld`
-//! (`.stack` NOLOAD + `.stack_guard`, D2-72 Q5): kernel nạp ELF vào VSpace riêng nên không cần VA
-//! tuyệt đối tách rời ⇒ [`Link::Fixed`], không phải [`Link::Generated`].
+//! Khác aarch64/x86_64, riscv64 liên kết chương trình bằng **một** `init/init.ld` (`.stack`
+//! NOLOAD + `.stack_guard`, D2-72 Q5): kernel nạp ELF vào VSpace riêng nên không cần VA tuyệt đối
+//! tách rời ⇒ [`Link::Fixed`]. Ngoại lệ duy nhất (`KT-440`): `namesrv` dùng
+//! `init/init_namesrv.ld` gộp `.text`+`.rodata` một segment `R-X` (ảnh 4 -> 3 trang mapping).
 
 use std::path::Path;
 
@@ -157,6 +158,9 @@ const WATCH: &[&str] = &[
     "../../user/inputsrv/src/drv.rs",
     "../../user/inputsrv/src/term.rs",
     "init/init.ld",
+    // **`KT-440`** — linker script riêng của `namesrv_qemu.elf` (gộp `.text`+`.rodata`); sửa nó
+    // phải dựng lại artefact.
+    "init/init_namesrv.ld",
 ];
 
 /// Chương trình U-mode có nguồn trong `init/` của **ảnh này** (liên kết bằng `init/init.ld`).
@@ -566,6 +570,10 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
             "codegen-units=1",
             "-C",
             "panic=abort",
+            // **`KT-440`** — `embed-bitcode` ở **rlib** + `lto=fat` ở bước link (dưới) là điều
+            // kiện để LTO thật chạy: thiếu bitcode thì rustc bỏ LTO và ảnh phình lại.
+            "-C",
+            "embed-bitcode=yes",
         ];
         let rt_alloc_small: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();
         let virtio_u_small: Vec<&str> = virtio_u_cfgs.iter().chain(small.iter()).copied().collect();
@@ -635,15 +643,29 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
             ("vifast_rt", fs_libs[9].as_path()),
         ];
         let fs_sets: [&[(&str, &Path)]; 1] = [&fs_set];
-        let fs_small: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();
+        // **`KT-440`** — LTO fat cho `fs_qemu` (đo được 96.600 B → 84.312 B, **26 → 23 trang**
+        // ảnh) ⇒ nhả 3 ô `MAX_MAPPINGS` cho ảnh `exec`. Chỉ đổi **kích thước**, không đổi ngữ
+        // nghĩa; không nới hằng nào.
+        let fs_link = [
+            "-C",
+            "lto=fat",
+            "-C",
+            "opt-level=z",
+            "-C",
+            "codegen-units=1",
+            "-C",
+            "embed-bitcode=yes",
+        ];
+        let fs_small: Vec<&str> = rt_alloc.iter().chain(fs_link.iter()).copied().collect();
         let fs = [Program::new("fs_qemu.rs", "fs_qemu.elf", 0).with(&fs_small)];
         user::build(&spec(dir, &init_ld, &programs_dir, &fs_sets, &fs, &[]));
     }
     // **`KT-425`** (`D2-280`) — **`namesrv` U-mode**: tiến trình **độc lập** phục vụ
     // `spec/protocols/ns.vidl` (`register`/`lookup`/`unregister`). Kernel chỉ cấp cap
     // (`proc_namesrv`) + chuyển lượt; bảng tên/`handle` nằm ở `vifast-namesrv` (host test) +
-    // `namesrv_qemu.rs`. **Không** `rt_alloc` (chương trình không cấp phát) ⇒ ELF ~18 KiB, 4
-    // trang ảnh; LTO fat + `opt-level=z` giữ ngân sách `MAX_MAPPINGS = 64` của ảnh (`KT-425`).
+    // `namesrv_qemu.rs`. **Không** `rt_alloc` (chương trình không cấp phát) + **không** có
+    // `.data`/`.bss` ⇒ **`KT-440`** liên kết bằng `init/init_namesrv.ld` (gộp `.text`+`.rodata`
+    // một segment `R-X`): ELF 19.184 -> 16.304 B, **4 -> 3 trang** ảnh (`MAX_MAPPINGS = 64`).
     if cargo::feature("PRODUCT_FS") {
         let small = [
             "-C",
@@ -675,9 +697,13 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
         ];
         let namesrv_sets: [&[(&str, &Path)]; 1] = [&namesrv_set];
         let namesrv = [Program::new("namesrv_qemu.rs", "namesrv_qemu.elf", 0).with(&empty_small)];
+        // **`KT-440`** — script **riêng** [`init_namesrv.ld`]: ảnh không có `.data`/`.bss`, gộp
+        // `.text` + `.rodata` vào một segment `R-X` ⇒ **3 trang** thay vì 4 (mỗi trang một ô
+        // `MAX_MAPPINGS` của toàn ảnh). Không nới hằng; W^X giữ nguyên (segment **không ghi**).
+        let namesrv_ld = init_dir.join("init_namesrv.ld");
         user::build(&spec(
             dir,
-            &init_ld,
+            &namesrv_ld,
             &programs_dir,
             &namesrv_sets,
             &namesrv,
