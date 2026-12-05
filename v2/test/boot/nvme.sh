@@ -219,8 +219,9 @@ ARGS=(-machine virt,aia=none,aclint=on -bios "$SBI" -kernel "$IMAGE" -nographic
     -cpu rv64 -m 128M -smp "$SMP" -no-reboot
     # Đĩa FS (driver `virtio-blk` U-mode trong `fs_qemu`) — nguồn của `nvmesrv.elf`.
     -drive "file=$DISK,if=none,id=d0,format=raw" -device virtio-blk-pci,drive=d0
-    # NIC: `product-all` dùng lại `Untyped` 8 MiB của netsrv cho `fs_qemu` (thiếu NIC ⇒
-    # `# product fs: no device (khong du Untyped 8 MiB …)` — đo được ở lần chạy đầu của task).
+    # NIC: `product-all` dùng lại `Untyped` 8 MiB của netsrv cho `fs_qemu`; **`KT-439`** —
+    # không NIC thì arena FS chia sẻ với probe PCI qua cnode trung gian (vẫn 6/6 khe `Untyped`),
+    # nên ca này **có** NIC chỉ để giữ nguyên đường `netsrv` đã đo của `KT-421c`.
     -netdev user,id=n0 -device virtio-net-pci,netdev=n0
     # **`-device nvme`** — thiết bị **thật** của `KT-423g` (PCI class 01:08:02, BAR0 firmware-less).
     -drive "file=$NVMEDISK,if=none,id=nv0,format=raw" -device nvme,serial=vifast0,drive=nv0)

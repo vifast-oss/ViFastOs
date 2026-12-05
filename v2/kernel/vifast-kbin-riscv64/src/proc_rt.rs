@@ -72,9 +72,8 @@ use crate::{loop_svc, mem_svc};
 #[cfg(feature = "product-exec")]
 const SLOT_PCI: usize = 3;
 
-/// **`KT-422c`** — ô chương trình U-mode của `fs_qemu` (driver `virtio-blk` + `vifast-fs`).
-#[cfg(feature = "product-fs")]
-const SLOT_FS: usize = 4;
+// **`KT-439`** — ô `SLOT_FS` + `FS_QEMU_ELF` chuyển sang `proc_fs_srv` cùng khối nạp (trần R1
+// `1500` dòng của tệp này, `D2-301`).
 
 /// **`KT-423j`** — ô chương trình U-mode của `rng_qemu`. **Dùng lại ô 2** (`netsrv`) thay vì mở
 /// ô mới: `vifast_plat_riscv64::user::MAX_PROCS` là **6** và `product-all` đã dùng `0..4`; ảnh
@@ -122,11 +121,6 @@ const PCI_PROBE_TURNS: usize = 8;
 /// `init/shell_user.rs`); `CARGO_FEATURE_USER` bật ⇒ `build.rs` đã sinh hai tệp này.
 static PROCSRV_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/procsrv.elf"));
 static SHELL_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shell.elf"));
-/// **`KT-422c`** — FS server U-mode của ảnh sản phẩm (`product-fs`): **driver `virtio-blk`
-/// thật** + `vifast-fs` (crate `vifast-blksrv`/`vifast-fssrv`, `forbid(unsafe_code)`). Cnode
-/// riêng do [`proc_fs_srv::build`] dựng; không nạp ở ảnh không bật feature.
-#[cfg(feature = "product-fs")]
-static FS_QEMU_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fs_qemu.elf"));
 /// **`KT-423j`** — entropy server U-mode của ảnh sản phẩm (`product-rng`): **driver
 /// `virtio-rng` thật** + cổng chất lượng `rngdev` (crate `vifast-rngsrv`,
 /// `forbid(unsafe_code)`). Cnode riêng do [`proc_rng::build`] dựng.
@@ -942,6 +936,52 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     #[cfg(not(all(feature = "product-net", not(feature = "mut-no-netsrv"))))]
     let net_ram: Option<vifast_core::CapId> = None;
 
+    // **`KT-439`** (`D2-304`) — ảnh **không NIC** (`net_ram_early == None`: không có cả arena
+    // netsrv): `fs_qemu` không mượn được `Untyped` RAM 8 MiB nào, còn probe PCI (nạp **trước**)
+    // tự cấp hai khe 5/6 ⇒ khe thứ 7 cho FS **không tồn tại**: đo được `# product fs: no device
+    // (khong du Untyped 8 MiB khi anh khong NIC)` rồi shell treo tới watchdog 600 s.
+    //
+    // Cách sửa **không** nới `MAX_UNTYPEDS` (giữ **6**): cấp **một** arena RAM 8 MiB ngay
+    // **trước** probe rồi chia sẻ **đúng như đường có NIC** — một cnode trung gian giữ cap arena
+    // (ô 36) **và** `Untyped` Device của probe (ô 39); probe + `fs_qemu` đều `copy` từ đó. Tổng
+    // vẫn **6/6** khe: core + U0/U1 + U2 + arena RAM + device probe.
+    #[cfg(feature = "product-fs")]
+    let fs_ram_early: Option<Result<vifast_core::CapId, &'static str>> =
+        if net_ram_early.is_none() && fs_device {
+            Some(core_bridge::with_machine(proc_fs_srv::arena).map_err(|why| why.reason()))
+        } else {
+            None
+        };
+    #[cfg(not(feature = "product-fs"))]
+    let fs_ram_early: Option<Result<vifast_core::CapId, &'static str>> = None;
+    let _ = &fs_ram_early;
+
+    // Cnode **chia sẻ** của đường không NIC. `None` khi đã có netsrv (nguồn riêng) hoặc khi arena
+    // không dựng được (khối FS bên dưới in dòng **có tên** kèm `untypeds=…`).
+    #[cfg(all(feature = "product-fs", feature = "product-exec"))]
+    let pci_share: Option<ObjId> = match fs_ram_early.and_then(|result| result.ok()) {
+        Some(ram) => Some(core_bridge::with_machine(|m| {
+            let cnode = m.add_cnode(crate::proc_pci::PROBE_CNODE_SLOTS);
+            m.put_cap(cnode, proc_fs_srv::RAM_UNTYPED_SLOT, ram)
+                .expect("KT-439: cap arena chia se (o 36)");
+            // `Untyped` Device của probe — **cùng** vùng/cỡ mà `proc_pci::build` tự cấp, nhưng
+            // cấp ở đây để probe `copy` được từ cnode chia sẻ (đường có NIC copy từ netsrv).
+            let dev = m
+                .add_vm_untyped(
+                    crate::proc_pci::DEV_ARENA_BASE,
+                    crate::proc_pci::DEV_ARENA_BYTES,
+                    vifast_plat_riscv64::pci::PCI_MMIO_WINDOW_BASE,
+                )
+                .expect("KT-439: add_vm_untyped dev probe (khe 6)");
+            m.put_cap(cnode, crate::proc_abi::PCI_MMIO_SLOT, dev)
+                .expect("KT-439: cap dev probe (o 39)");
+            cnode
+        })),
+        None => None,
+    };
+    #[cfg(not(all(feature = "product-fs", feature = "product-exec")))]
+    let pci_share: Option<ObjId> = None;
+
     #[cfg(feature = "product-exec")]
     let pci_probe = match user::load_init_slot(PCI_PROBE_ELF, load_untyped, SLOT_PCI) {
         Ok(loaded) => {
@@ -949,12 +989,14 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 fail(platform, "pci probe: ke hoach nap sai (W^X/cờ)");
             }
             let pci = core_bridge::with_machine(|m| {
+                // **`KT-439`** — nguồn cap: netsrv (có NIC) **hoặc** cnode chia sẻ dựng ở trên
+                // (không NIC). `None` ⇒ probe tự cấp (ảnh chỉ có `product-exec`).
                 proc_pci::build(
                     m,
                     rig.root,
                     SlotRef::new(rig.root, 0),
                     loaded.vspace,
-                    net_reuse,
+                    net_reuse.or(pci_share),
                 )
             });
             {
@@ -1011,11 +1053,12 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     #[cfg(feature = "product-exec")]
     let _ = &pci_probe;
 
-    // **`KT-422c`** — nạp `fs_qemu.elf` (driver `virtio-blk` + `vifast-fs` U-mode) vào ô
-    // [`SLOT_FS`]: chương trình **sống tới khi shell `Exit`** (vòng `NBRecv → handle → NBSend`
-    // thay `proc_fs::FsSvc` của kernel) nên `turn` mỗi vòng chính — không `release()`.
-    // `Untyped` RAM 8 MiB của fs dùng cho **cả** `exec`: `U2` chỉ có cửa sổ PA 128 KiB đã dùng
-    // 116 KiB (`pa_used=118784`; con 8,5 KiB ⇒ `Load(Obj(NotEnoughMemory))`), cửa sổ 8 MiB còn.
+    // **`KT-422c`/`KT-439`** — nạp `fs_qemu.elf` (driver `virtio-blk` + `vifast-fs` U-mode) vào ô
+    // [`proc_fs_srv::SLOT_FS`]: chương trình **sống tới khi shell `Exit`** (vòng
+    // `NBRecv → handle → NBSend` thay `proc_fs::FsSvc` của kernel) nên `turn` mỗi vòng chính —
+    // không `release()`. `Untyped` RAM 8 MiB của fs dùng cho **cả** `exec`: `U2` chỉ có cửa sổ PA
+    // 128 KiB đã dùng 116 KiB (`pa_used=118784`; con 8,5 KiB ⇒ `Load(Obj(NotEnoughMemory))`),
+    // cửa sổ 8 MiB còn.
     #[cfg(feature = "product-fs")]
     let mut fs_ram_cap: Option<vifast_core::CapId> = None;
     #[cfg(feature = "product-fs")]
@@ -1023,105 +1066,57 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     #[cfg(feature = "product-fs")]
     let fs_srv = if fs_device {
         // **`KT-422c`** — ảnh `product-all` đã dùng **6/6** khe `Untyped`: `fs_qemu` **dùng lại**
-        // `Untyped` RAM 8 MiB của netsrv; ảnh **không** NIC dùng `proc_fs_srv::arena` (khe 5).
-        // Không cấp được vùng nào ⇒ **không PANIC**: `no device` rồi boot tiếp (ca âm `no-net`).
-        let fs_ram_opt: Option<vifast_core::CapId> =
-            net_ram.or_else(|| core_bridge::with_machine(proc_fs_srv::arena).ok());
+        // arena RAM 8 MiB — của netsrv khi **có** NIC (khe 5/6), của cnode chia sẻ dựng trước
+        // probe khi **không** NIC (`KT-439`). Không cấp được ⇒ **không PANIC**: in dòng **có
+        // tên** (`# product fs: no arena (reason=… untypeds=N max=M)`) rồi boot tiếp.
+        let fs_early_used = fs_ram_early.is_some();
+        let fs_ram_opt: Option<Result<vifast_core::CapId, &'static str>> = match net_ram {
+            Some(cap) => Some(Ok(cap)),
+            None => fs_ram_early,
+        };
+        let fs_reuse = net_reuse.or(pci_share);
         match fs_ram_opt {
-            Some(fs_ram) => {
+            Some(Ok(fs_ram)) => {
                 fs_ram_cap = Some(fs_ram);
-                // **`KT-422c`** — stack **3 trang**: `Fs` nay ở `.bss` (`StaticSlot` +
-                // `initialize()` tại chỗ) nên chỉ cần buffer mount ~1 KiB (bản cũ 12 trang vì
-                // `Fs` sống trên stack); giữ ngân sách mapping 64 cho `exec`
-                // (`shell 28 + fs 24 + con 12`, đo `Load(Obj(NotEnoughMemory))` ở 8 trang).
-                // **`KT-436b`** — **giữ 3 trang**: đã thử 2 trang và ĐO ĐƯỢC stack tràn
-                // (`scause=0xf stval=0x400fdec8` — ngay dưới guard của stack 2 trang) ngay
-                // trong `mount`; `Fs` ở `.bss` nhưng đường `mount/handle` cần hơn 8 KiB.
-                // Bù lại ô mapping bằng `procsrv` 1 trang (đo `vram` không đổi).
-                match user::load_init_slot_with_stack(FS_QEMU_ELF, fs_ram, SLOT_FS, 3) {
-                    Ok(loaded) => {
-                        if !loaded.check_ok || loaded.wx_pages != 0 || !loaded.high_half_unmapped {
-                            fail(platform, "fs_qemu: ke hoach nap sai (W^X/cờ)");
-                        }
-                        // **`KT-422c`** — trang IPC buffer của loader (VA `USER_IPC_BUFFER_VA`) để bind
-                        // vào TCB fs (`Recv` đọc header 60 word; thiếu ⇒ `Alignment` 5).
-                        let mut ipc_frame = None;
-                        for i in 0..crate::proc_fs_srv::FS_CNODE_SLOTS {
-                            if loaded.pages.va(i)
-                                == vifast_plat_riscv64::ipc_buffer::USER_IPC_BUFFER_VA
-                            {
-                                ipc_frame = Some(loaded.pages.cap(i));
-                                break;
-                            }
-                        }
-                        let Some(ipc_frame) = ipc_frame else {
-                            fail(platform, "fs_qemu: khong tim thay trang IPC buffer");
-                        };
-                        let srv = core_bridge::with_machine(|m| {
-                            let srv = proc_fs_srv::build(
-                                m,
-                                rig.root,
-                                SlotRef::new(rig.root, 0),
-                                loaded.vspace,
-                                fs_ram,
-                                net_reuse,
-                                ipc_frame,
-                            );
-                            // **`KT-423h`** — kênh `blk.vidl` giữa `fssrv` và `nvmesrv`: 3
-                            // Endpoint + 1 Frame 4 KiB dùng chung, cấp **một lần** lúc boot;
-                            // `exec` giữ cnode gốc nên ảnh driver thấy đúng ô 43/46/47/48.
-                            let _ = crate::proc_nvme::publish(m, rig.root, srv.cnode);
-                            srv
-                        });
-                        // **`KT-423g`** (`D2-278`) — nhớ CNode của rig FS: nguồn **copy** 5 cap
-                        // hạ tầng cho ảnh `/nvmesrv.elf` khi shell `run` nó (`proc_nvme::lend`).
-                        crate::proc_nvme::remember_fs(srv.cnode);
-                        fs_cnode = Some(srv.cnode);
-                        // **`KT-423g`** — khung **2 MiB** cho arena DMA của driver NVMe, retype
-                        // từ `Untyped` **nạp ảnh** (ô 0 của cnode gốc — cap `Untyped` lõi;
-                        // `Untyped` RAM của rig FS đã cạn: `NotEnoughMemory` 9).
-                        if let Ok(frame) = core_bridge::with_machine(|m| {
-                            m.retype(
-                                SlotRef::new(rig.root, 0),
-                                vifast_core::ObjType::Frame,
-                                21,
-                                0,
-                            )
-                        }) {
-                            crate::proc_nvme::remember_dma_frame(frame);
-                        }
-                        {
-                            let mut w = PlatformWriter(platform);
-                            let _ = writeln!(
+                if fs_early_used {
+                    // Bằng chứng **có tên** của đường không NIC: arena lấy từ nguồn chia sẻ và
+                    // số khe `Untyped` đang dùng trên trần — `MAX_UNTYPEDS` **không** đổi.
+                    let mut w = PlatformWriter(platform);
+                    let _ = writeln!(
                         w,
-                        "# product fs: u-mode rig ram_untyped=8MiB dev_pa=0x{:x} ecam=0x{:x} tcb={} mappings={}",
-                        proc_fs_srv::DEV_PA_BASE,
-                        vifast_plat_riscv64::pci::ECAM_BASE,
-                        srv.tcb_obj,
-                        vifast_plat_riscv64::obj::layer().counts().mappings
+                        "# product fs: arena shared={} untypeds={} max={}",
+                        if fs_reuse.is_some() { "probe" } else { "none" },
+                        vifast_plat_riscv64::obj::layer().counts().untypeds,
+                        vifast_core::vm::MAX_UNTYPEDS
                     );
-                        }
-                        let mut task = Task::new(SLOT_FS, loaded, TrapFrame::zeroed());
-                        task.prime();
+                }
+                match proc_fs_srv::boot(platform, rig.root, fs_ram, fs_reuse) {
+                    Some((task, srv)) => {
+                        fs_cnode = Some(srv.cnode);
                         Some((task, srv.tcb_obj))
                     }
-                    Err(error) => {
-                        let mut w = PlatformWriter(platform);
-                        let _ = writeln!(
-                            w,
-                            "# product load: fs_qemu that bai kind={} ({:?})",
-                            error.name(),
-                            error
-                        );
-                        None
-                    }
+                    None => None,
                 }
             }
-            None => {
+            Some(Err(reason)) => {
                 let mut w = PlatformWriter(platform);
                 let _ = writeln!(
                     w,
-                    "# product fs: no device (khong du Untyped 8 MiB khi anh khong NIC)"
+                    "# product fs: no arena (reason={} untypeds={} max={})",
+                    reason,
+                    vifast_plat_riscv64::obj::layer().counts().untypeds,
+                    vifast_core::vm::MAX_UNTYPEDS
+                );
+                None
+            }
+            None => {
+                // Không có nguồn arena để thử: **vẫn** in dòng có tên (không im lặng, không PANIC).
+                let mut w = PlatformWriter(platform);
+                let _ = writeln!(
+                    w,
+                    "# product fs: no arena (reason=no-arena-source untypeds={} max={})",
+                    vifast_plat_riscv64::obj::layer().counts().untypeds,
+                    vifast_core::vm::MAX_UNTYPEDS
                 );
                 None
             }
