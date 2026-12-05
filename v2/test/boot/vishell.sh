@@ -27,6 +27,11 @@
 # buffer cap sai ⇒ `InvalidCapability`, fd quá bảng ⇒ `Busy`) và bundle cap đã **tổng quát** cho
 # mọi ảnh `exec` (boot 1 `/vishell.elf` cũng có dòng `# product exec bundle:`).
 #
+# **`KT-434`** — boot 2 kiểm `thread::spawn` **và `join`** chạy thật: kernel cấp một lượt ngắn
+# cho TCB dự phòng của bundle (`# product thread: … stop=exit code=42`), `join` trả đúng exit
+# code của luồng con (`# u1b: thread join ok tasks=1 value=42`) và ca âm **join hai lần** trả
+# `BadState` **có tên** (không treo).
+#
 # # Bằng chứng TAP
 #
 # `1..N` + `ok n - <nhãn>`; exit 0 = xanh, 1 = đỏ, 2 = lỗi môi trường/thiếu công cụ.
@@ -287,6 +292,15 @@ run /u1b-demo.elf')"
         '^# u1b: fs ipc fds open=16 err=Busy ok=1$'
     check "u1b: thread spawn TCB thật (Configure+Resume)" "$log2" \
         '^# u1b: thread spawn ok tasks=1 slot=[0-9]+ running=1$'
+    # **`KT-434`** — `join` **thật**: kernel cấp lượt cho TCB dự phòng của bundle (dòng
+    # `# product thread:`), luồng con `Exit` với `THREAD_CODE=42`, `join` thu hồi slot và trả
+    # đúng exit code; ca âm join hai lần ⇒ `BadState` có tên (không treo, không trả giá trị cũ).
+    check "u1b: TCB con có lượt chạy thật (proc_rt, dừng ở Exit code=42)" "$log2" \
+        '^# product thread: tcb=[0-9]+ sp=0x[0-9a-f]+ parent_sp=0x[0-9a-f]+ stop=exit code=42$'
+    check "u1b: thread join thu hồi TCB con + trả exit code" "$log2" \
+        '^# u1b: thread join ok tasks=1 value=42$'
+    check "u1b: ca âm — join hai lần ⇒ BadState có tên (không treo)" "$log2" \
+        '^# u1b: thread join twice err=BadState ok=1$'
     check "u1b: allocator thật (Vec/String/Heap)" "$log2" \
         '^# u1b: alloc vec n=16 sum=376 string=11 heap used=[0-9]+/[0-9]+$'
     check "u1b: alloc không rò — kế toán Frame trước/sau (cấp 3, trả 3)" "$log2" \

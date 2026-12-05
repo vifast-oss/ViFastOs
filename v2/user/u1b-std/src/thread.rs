@@ -31,18 +31,34 @@
 //! ("nếu PAL buộc `unsafe` cho allocator: báo Lead trước" — cùng tinh thần). `Mutex<u32>` là đủ
 //! cho ứng dụng PoC (`Mutex<u32>` chia sẻ giữa 2 worker) và chứng minh **đường** lên `std`.
 //!
-//! # `KernelThreads` fail-closed trên ảnh hôm nay
+//! # `KernelThreads` trên ảnh hôm nay
 //!
 //! `Tcb.Configure` cần cap `Tcb` của luồng mới + cap `VSpace` + Frame IPC buffer của luồng mới.
 //! **`KT-428`** — [`KernelThreads::check_spawn_caps`] kiểm **trước khi gửi** và trả
 //! [`ThreadError::Missing`] nói **đúng** cap còn thiếu (`Tcb` → `cspace` → `vspace` → IPC-Frame)
-//! thay cho `NotSupported` chung. **`D2-283`** đã cấp đủ cap: rig `proc_exec::bundle_pal_caps`
-//! cho ảnh `exec` **VSpace** ô 35, **IPC buffer** ô 40 (bind `Tcb.Configure`), **Frame buffer**
-//! ô 41, **TCB** ô 42, **SC** ô 44 — nên trên ảnh sản phẩm `spawn` chạy **thật**
+//! thay cho `NotSupported` chung. **`D2-283`** đã cấp đủ cap: rig `proc_exec::bundle_exec_caps`
+//! cho ảnh `exec` **VSpace** ô 35, **IPC buffer** ô 50 (bind `Tcb.Configure`), **Frame buffer**
+//! ô 49, **TCB** ô 42, **SC** ô 44 — nên trên ảnh sản phẩm `spawn` chạy **thật**
 //! (`Tcb.Configure` + `Tcb.Resume`, đo QEMU: `# u1b: thread spawn ok tasks=1 running=1`).
-//! Giới hạn **có tên**: vòng `proc_rt` chỉ chạy procsrv/shell, nên TCB mới được `Resume` nhưng
-//! **chưa có lượt chạy** — [`KernelThreads::join`] vì thế fail-closed (`Deadlock`) nếu gọi.
-//! Không nới `MAX_TCBS`/`MAX_THREADS` ở đây.
+//!
+//! **`KT-434`** — [`KernelThreads::join`] chạy **thật**: vòng `proc_rt` cấp **một lượt ngắn**
+//! cho TCB dự phòng của bundle khi nó `Running` (sau `Tcb.Resume`), nên luồng con chạy được tới
+//! `Exit`; `join` **poll** cờ [`exit_done`] trong bảng chia sẻ (cùng VSpace) bằng `Yield`, rồi
+//! **thu hồi slot** và trả exit code. `MAX_TCBS`/`MAX_THREADS` **không nới**: một TCB dự phòng
+//! của bundle đủ cho `spawn → join` tuần tự, slot cấp lại được sau `join`.
+//!
+//! # `join` vì sao poll bằng `Yield` (không park `WaitAddr`)
+//!
+//! Hai lý do **đo được** trên thiết kế hiện tại:
+//!
+//! 1. `WaitAddr` của kernel so **bản ghi** `Machine::addr_words` chứ không đọc bộ nhớ user (mô
+//!    hình `KT-28`): cha park được (`expected = 0` khớp bản ghi rỗng), nhưng đường **resume**
+//!    sau `WakeAddr` chỉ nạp `a0..a6` khi TCB **đã nhận message IPC** (`apply_ipc_return`) — với
+//!    futex thì `a0` vẫn là tham số `addr` ⇒ client đọc sai kết quả. Sửa đường đó là việc của
+//!    `v2/kernel/vifast-plat-riscv64/**` (ngoài phạm vi `KT-434`).
+//! 2. `Yield` **rẻ hơn**: trả lượt về vòng `proc_rt`, đúng nơi TCB con được cấp lượt chạy ngắn
+//!    (`KT-434`); lượt sau `join` đọc lại bảng. Trần [`KernelThreads::set_budget`] lần `Yield`
+//!    ⇒ [`ThreadError::Deadlock`] **fail-closed**, không treo im lặng.
 
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
@@ -85,6 +101,22 @@ pub enum ThreadError {
     Deadlock,
     /// Kernel trả mã `[error]` (1..19).
     Abi(u64),
+}
+
+impl ThreadError {
+    /// Tên **ổn định** của lỗi cho log/evidence — không `{:?}` (Rust đổi định dạng Debug được,
+    /// log bằng chứng thì không). Mã ABI giữ nguyên ở [`ThreadError::Abi`].
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::NotSupported => "NotSupported",
+            Self::Missing(_) => "Missing",
+            Self::NoSpace => "NoSpace",
+            Self::BadState => "BadState",
+            Self::WouldBlock => "WouldBlock",
+            Self::Deadlock => "Deadlock",
+            Self::Abi(_) => "Abi",
+        }
+    }
 }
 
 /// Kết quả một lần chờ `WaitAddr`.
@@ -317,10 +349,18 @@ impl ThreadId {
     pub const fn index(self) -> usize {
         self.0 as usize
     }
+
+    /// **`KT-434`** — luồng **đầu tiên** của bảng tĩnh (`spawn` cấp slot 0 khi bảng trống).
+    /// Trampoline của luồng con là `fn()` **không mang tham số** (ABI `entry` của `Tcb.Configure`),
+    /// nên nó đọc hằng này để ghi đúng slot của mình.
+    pub const FIRST: ThreadId = ThreadId(0);
 }
 
 /// Bảng exit code chia sẻ giữa các luồng của **cùng** tiến trình (VA chung — thread cùng VSpace).
 static EXIT_CODES: [AtomicU64; MAX_THREADS] = [const { AtomicU64::new(0) }; MAX_THREADS];
+/// **`KT-434`** — `1` ⇔ luồng con đã ghi exit code **xong** (`Release`) trước `Exit`; `join`
+/// poll cờ này (`Acquire`) rồi đọc [`EXIT_CODES`]. `spawn` xoá cờ khi cấp lại slot.
+static EXIT_DONE: [AtomicU32; MAX_THREADS] = [const { AtomicU32::new(0) }; MAX_THREADS];
 /// Word join của từng slot — `addr` cho `WaitAddr`/`WakeAddr`.
 static JOIN_WORDS: [AtomicU32; MAX_THREADS] = [const { AtomicU32::new(0) }; MAX_THREADS];
 
@@ -332,15 +372,24 @@ pub fn join_word_addr(slot: usize) -> Option<u64> {
     Some((&JOIN_WORDS[slot] as *const AtomicU32) as usize as u64)
 }
 
-/// Luồng con gọi **một lần** ở cuối trampoline: ghi exit code + `WakeAddr(join_word)`.
+/// Trạng thái "luồng con đã exit" của slot (đọc `Acquire`) — `true` ⇔ [`exit_current`] đã chạy.
+pub fn exit_done(slot: usize) -> bool {
+    slot < MAX_THREADS && EXIT_DONE[slot].load(Ordering::Acquire) != 0
+}
+
+/// Luồng con gọi **một lần** ở cuối trampoline: ghi exit code + cờ [`EXIT_DONE`] + `WakeAddr`.
 ///
-/// Đây là nửa còn lại của [`KernelThreads::join`] (join chỉ `WaitAddr` rồi đọc bảng exit).
+/// Đây là nửa còn lại của [`KernelThreads::join`]: `join` poll cờ (`Acquire`) rồi đọc bảng exit;
+/// `WakeAddr` giữ nguyên hợp đồng futex cho caller nào park `WaitAddr` (join hiện tại **không**
+/// park — xem đầu tệp §"`join` vì sao poll bằng `Yield`").
 pub fn exit_current<S: Syscalls>(sys: &mut S, id: ThreadId, code: u32) -> Result<(), ThreadError> {
     let slot = id.index();
     if slot >= MAX_THREADS {
         return Err(ThreadError::BadState);
     }
     EXIT_CODES[slot].store(u64::from(code), Ordering::Release);
+    // `Release`: `join` (`Acquire`) thấy cờ là thấy **cả** exit code ở trên.
+    EXIT_DONE[slot].store(1, Ordering::Release);
     JOIN_WORDS[slot].store(0, Ordering::Release);
     let addr = join_word_addr(slot).ok_or(ThreadError::BadState)?;
     let reply = sys.wake_addr(addr, u32::MAX);
@@ -511,33 +560,40 @@ impl<S: Syscalls> KernelThreads<S> {
         }
         self.used[slot] = true;
         self.joined[slot] = false;
+        // **`KT-434`** — slot có thể đã dùng ở lần `spawn` trước (sau `join` thì `used` về
+        // `false`): xoá cờ/exit code cũ, nếu không `join` lần này đọc nhầm giá trị lần trước.
+        EXIT_DONE[slot].store(0, Ordering::Release);
+        EXIT_CODES[slot].store(0, Ordering::Release);
         Ok(ThreadId(slot as u32))
     }
 
-    /// `join`: `WaitAddr(join_word, 0)` tới khi luồng con `exit_current` đánh thức; trả exit code.
+    /// `join`: chờ luồng con ghi exit code ([`exit_done`], `Acquire`) rồi **thu hồi slot** và trả
+    /// exit code; slot đã join ⇒ [`ThreadError::BadState`] (ca âm join hai lần).
     ///
-    /// Kernel futex **không timeout** (D2-53 Q4), nên trần [`Self::set_budget`] chỉ áp cho trường
-    /// hợp `WaitAddr` trả `InvalidArgument` (giá trị "từ" khác `0` — ảnh hưởng kernel chưa so bộ
-    /// nhớ user): chạm trần ⇒ [`ThreadError::Deadlock`] **fail-closed**.
+    /// Mỗi lượt chờ là **một `Yield`** (không phải `WaitAddr` — xem đầu tệp): `Yield` trả lượt về
+    /// vòng `proc_rt`, nơi TCB con được cấp **một lượt ngắn** (`KT-434`) để chạy tới `Exit`; lượt
+    /// sau `join` đọc lại bảng. Chạm trần [`Self::set_budget`] lần `Yield` ⇒
+    /// [`ThreadError::Deadlock`] **fail-closed** (không treo im lặng).
+    ///
+    /// # Thứ tự "TCB con đã `Inactive`"
+    ///
+    /// Cha chỉ chạy lại **sau khi** lượt U-mode của con kết thúc — mà lượt đó kết thúc bằng
+    /// `Exit` (core chuyển TCB con `Inactive`). Vì vậy khi `join` trả về, TCB con đã `Inactive`:
+    /// slot cấp lại được cho `spawn` sau (CNode giữ cap TCB/SC của bundle, không cấp mới).
     pub fn join(&mut self, id: ThreadId) -> Result<u32, ThreadError> {
         let slot = id.index();
         if slot >= MAX_THREADS || !self.used[slot] {
             return Err(ThreadError::BadState);
         }
-        let addr = join_word_addr(slot).ok_or(ThreadError::BadState)?;
-        let mut spins = 0;
-        loop {
-            let reply = self.sys.wait_addr(addr, 0);
-            match reply[0] {
-                0 => break,
-                5 => {
-                    spins += 1;
-                    if spins >= self.budget {
-                        return Err(ThreadError::Deadlock);
-                    }
-                    let _ = self.sys.yield_now();
-                }
-                code => return Err(ThreadError::Abi(code)),
+        let mut yields = 0;
+        while !exit_done(slot) {
+            if yields >= self.budget {
+                return Err(ThreadError::Deadlock);
+            }
+            yields += 1;
+            let reply = self.sys.yield_now();
+            if reply[0] != 0 {
+                return Err(ThreadError::Abi(reply[0]));
             }
         }
         self.used[slot] = false;
@@ -758,6 +814,10 @@ impl<C, const N: usize> Coop<C, N> {
 mod tests {
     use super::*;
 
+    /// **`KT-434`** — khoá tuần tự cho các ca chạm bảng **toàn cục** [`EXIT_CODES`]/[`EXIT_DONE`]
+    /// của slot 0 (test harness chạy song song theo thread).
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// Kernel giả: futex đếm + invocation `Tcb.*` ghi lại; cho phép mô phỏng "luồng con thoát".
     #[derive(Default)]
     struct MockSys {
@@ -768,6 +828,9 @@ mod tests {
         /// `true` ⇒ `wait_addr` luôn trả `InvalidArgument` (mô phỏng kernel chưa so bộ nhớ user).
         wait_rejects: bool,
         yield_count: u32,
+        /// **`KT-434`** — `Some(code)` ⇒ lần `Yield` **kế tiếp** mô phỏng lượt chạy của luồng con:
+        /// ghi exit code + cờ [`EXIT_DONE`] của slot 0 rồi "con `Exit`" (một lần).
+        child_code: Option<u32>,
         /// **`KT-428`** — mã lỗi ABI giả cho `Tcb.Configure`/`Tcb.Resume` (`0` = thành công), dùng
         /// để kiểm client **giữ nguyên** mã kernel trả và **không** đánh dấu slot đang chạy.
         configure_err: u64,
@@ -803,6 +866,10 @@ mod tests {
 
         fn yield_now(&mut self) -> [u64; 7] {
             self.yield_count += 1;
+            if let Some(code) = self.child_code.take() {
+                EXIT_CODES[0].store(u64::from(code), Ordering::Release);
+                EXIT_DONE[0].store(1, Ordering::Release);
+            }
             [0, 0, 0, 0, 0, 0, 0]
         }
 
@@ -862,6 +929,7 @@ mod tests {
         let sys = MockSys::default();
         let mut futex = KernelFutex::new(sys);
         assert_eq!(futex.wait(0x1000, 0), Ok(WaitOutcome::Parked));
+        assert_eq!(futex.syscalls().waits, 1, "WaitAddr đã gọi kernel một lần");
         assert_eq!(futex.wake_addr(0x1000, 2), Ok(2));
         sys_mut(&mut futex).wait_rejects = true;
         assert_eq!(futex.wait(0x1000, 1), Ok(WaitOutcome::WouldBlock));
@@ -1019,6 +1087,7 @@ mod tests {
 
     #[test]
     fn kernel_threads_trang_thai_empty_ready_running_joined() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let config = ThreadConfig {
             cspace: 20,
             vspace: 35,
@@ -1052,6 +1121,7 @@ mod tests {
 
     #[test]
     fn kernel_threads_join_cho_wake_va_tra_exit_code() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let config = ThreadConfig {
             cspace: 20,
             vspace: 35,
@@ -1062,17 +1132,22 @@ mod tests {
         let mut threads = KernelThreads::new(MockSys::default(), config);
         threads.register_tcb(0, 10).expect("cap");
         let id = threads.spawn(worker_entry).expect("spawn");
-        // Mô phỏng luồng con thoát: ghi exit code + wake join word.
+        // Mô phỏng luồng con thoát trước khi cha join: cờ đã đặt ⇒ **không** cần Yield nào.
         let mut sys = MockSys::default();
         exit_current(&mut sys, id, 42).expect("exit");
+        assert!(exit_done(id.index()));
         assert_eq!(threads.join(id), Ok(42));
-        assert_eq!(threads.syscalls().waits, 1);
+        assert_eq!(threads.syscalls().yield_count, 0);
+        assert_eq!(threads.state(id), Ok(ThreadState::Joined));
         // Join lần hai: slot đã nhả ⇒ BadState.
         assert_eq!(threads.join(id), Err(ThreadError::BadState));
     }
 
+    /// **`KT-434`** — máy trạng thái **spawn → Running → con Exit → join** trên mock: cờ chưa đặt
+    /// ⇒ `join` `Yield` **một** lần; lượt đó mô phỏng con chạy xong (ghi bảng) ⇒ join trả đúng.
     #[test]
-    fn kernel_threads_join_cham_tran_thi_deadlock() {
+    fn kernel_threads_join_yield_mot_luot_roi_tra_exit_code() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let config = ThreadConfig {
             cspace: 20,
             vspace: 35,
@@ -1081,15 +1156,79 @@ mod tests {
             priority: 0,
         };
         let sys = MockSys {
-            wait_rejects: true,
+            child_code: Some(0x2A),
             ..MockSys::default()
         };
         let mut threads = KernelThreads::new(sys, config);
         threads.register_tcb(0, 10).expect("cap");
+        let id = threads.spawn(worker_entry).expect("spawn");
+        assert_eq!(threads.state(id), Ok(ThreadState::Running));
+        assert!(!exit_done(id.index()), "con chưa chạy ⇒ cờ chưa đặt");
+        assert_eq!(threads.join(id), Ok(0x2A));
+        assert_eq!(threads.syscalls().yield_count, 1, "đúng một lượt Yield");
+        assert_eq!(threads.state(id), Ok(ThreadState::Joined));
+        // Ca âm **có tên**: join hai lần trên cùng slot ⇒ BadState (không Deadlock, không treo).
+        assert_eq!(threads.join(id), Err(ThreadError::BadState));
+        assert_eq!(ThreadError::BadState.name(), "BadState");
+    }
+
+    /// **`KT-434`** — ca âm: slot **chưa spawn** (chưa cấp) ⇒ `BadState` ngay, không `Yield`.
+    #[test]
+    fn kernel_threads_join_slot_chua_spawn_tra_bad_state() {
+        let config = ThreadConfig {
+            cspace: 20,
+            vspace: 35,
+            ipc_frame: 12,
+            ipc_va: 0,
+            priority: 0,
+        };
+        let mut threads = KernelThreads::new(MockSys::default(), config);
+        assert_eq!(threads.join(ThreadId::FIRST), Err(ThreadError::BadState));
+        assert_eq!(threads.syscalls().yield_count, 0);
+    }
+
+    /// **`KT-434`** — `spawn` lại trên cùng slot **xoá** exit code/cờ của lần trước: join lần hai
+    /// phải chờ lượt chạy **mới** của con, không đọc nhầm giá trị cũ.
+    #[test]
+    fn kernel_threads_spawn_lai_xoa_exit_code_cu() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let config = ThreadConfig {
+            cspace: 20,
+            vspace: 35,
+            ipc_frame: 12,
+            ipc_va: 0,
+            priority: 0,
+        };
+        let mut threads = KernelThreads::new(MockSys::default(), config);
+        threads.register_tcb(0, 10).expect("cap");
+        let first = threads.spawn(worker_entry).expect("spawn 1");
+        exit_current(&mut MockSys::default(), first, 5).expect("exit 1");
+        assert_eq!(threads.join(first), Ok(5));
+        let second = threads.spawn(worker_entry).expect("spawn 2");
+        assert_eq!(second.index(), 0, "slot 0 cấp lại được");
+        assert!(!exit_done(0), "cờ của lần spawn trước đã bị xoá");
+        threads.syscalls_mut().child_code = Some(9);
+        assert_eq!(threads.join(second), Ok(9));
+    }
+
+    #[test]
+    fn kernel_threads_join_cham_tran_thi_deadlock() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let config = ThreadConfig {
+            cspace: 20,
+            vspace: 35,
+            ipc_frame: 12,
+            ipc_va: 0,
+            priority: 0,
+        };
+        // Con **không bao giờ** chạy (mock không mô phỏng lượt): join chạm trần ⇒ Deadlock có tên.
+        let mut threads = KernelThreads::new(MockSys::default(), config);
+        threads.register_tcb(0, 10).expect("cap");
         threads.set_budget(3);
         let id = threads.spawn(worker_entry).expect("spawn");
         assert_eq!(threads.join(id), Err(ThreadError::Deadlock));
-        assert_eq!(threads.syscalls().yield_count, 2);
+        assert_eq!(threads.syscalls().yield_count, 3);
+        assert_eq!(ThreadError::Deadlock.name(), "Deadlock");
     }
 
     #[test]
