@@ -48,9 +48,11 @@ use crate::proc_exec;
 #[cfg(feature = "product-fs")]
 use crate::proc_fs_srv;
 /// **`KT-423j-b`** — rig cap của driver `virtio-gpu` U-mode (`vifast-gpusrv`, `KT-423`).
-#[cfg(feature = "product-gpu")]
+/// **`KT-435b`** — ảnh gộp `product-gpu-input` dùng **cùng** mô-đun rig (thêm leaf BAR bàn phím).
+#[cfg(any(feature = "product-gpu", feature = "product-gpu-input"))]
 use crate::proc_gpu;
 /// **`KT-423j`** — rig cap của driver `virtio-keyboard` U-mode (`vifast-inputsrv`, `KT-423c`).
+/// Ảnh gộp gọi [`crate::proc_gpu::run_product`] (dùng `crate::proc_input::open_at` trực tiếp).
 #[cfg(feature = "product-input")]
 use crate::proc_input;
 #[cfg(feature = "product-net")]
@@ -425,12 +427,10 @@ fn service(m: &mut Machine, rig: &mut Rig, svc: &mut Svc) {
 /// `Stop::Blocked` **không** đánh dấu `exited`: đó là trạng thái bình thường của server U-mode
 /// đang `Recv` chờ request (KT-342), không phải kết thúc tác vụ.
 /// Tên [`Stop`] cho dòng evidence của probe PCI (`KT-420e`) — không in `{:?}` để log ổn định.
-#[cfg(any(
-    feature = "product-exec",
-    feature = "product-rng",
-    feature = "product-input",
-    feature = "product-gpu"
-))]
+// Hai hàm tên trạng thái dùng chung bởi `run_device_srv` + probe/exec của nhiều ảnh feature.
+// `KT-435b`: thay `#[cfg(any(...))]` (5 feature) bằng `allow(dead_code)` để ảnh **không** dùng
+// không cảnh báo mà tệp vẫn dưới trần R1 1.500 dòng; linker GC bỏ khi vắng người gọi.
+#[allow(dead_code)]
 fn stop_name(stop: Option<Stop>) -> &'static str {
     match stop {
         Some(Stop::Exit { .. }) => "exit",
@@ -443,12 +443,7 @@ fn stop_name(stop: Option<Stop>) -> &'static str {
 }
 
 /// Mã thoát/kết thúc của probe nếu có (`exit`/`halt`), ngược lại `0`.
-#[cfg(any(
-    feature = "product-exec",
-    feature = "product-rng",
-    feature = "product-input",
-    feature = "product-gpu"
-))]
+#[allow(dead_code)]
 fn stop_code(stop: Option<Stop>) -> u64 {
     match stop {
         Some(Stop::Exit { code }) | Some(Stop::Halt { code }) => code,
@@ -521,9 +516,10 @@ fn rx_window(platform: &Riscv64Virt) -> (u64, u32) {
 #[cfg(any(
     feature = "product-rng",
     feature = "product-input",
-    feature = "product-gpu"
+    feature = "product-gpu",
+    feature = "product-gpu-input"
 ))]
-fn device_srv_open(
+pub(crate) fn device_srv_open(
     platform: &Riscv64Virt,
     opened: Result<(), Option<&'static str>>,
     kind: &str,
@@ -552,10 +548,11 @@ fn device_srv_open(
 #[cfg(any(
     feature = "product-rng",
     feature = "product-input",
-    feature = "product-gpu"
+    feature = "product-gpu",
+    feature = "product-gpu-input"
 ))]
 #[allow(clippy::too_many_arguments)]
-fn run_device_srv<A, B>(
+pub(crate) fn run_device_srv<A, B>(
     platform: &Riscv64Virt,
     root: ObjId,
     kind: &str,
@@ -846,6 +843,10 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
             |m, root, us, vspace, ram| proc_gpu::build(m, root, us, vspace, ram).tcb_obj,
         );
     }
+    // **`KT-435b`** — **một** tiến trình U-mode mở **cả** hai thiết bị; chi tiết rig/cấp cap và
+    // hai lần `device_srv_open` nằm ở [`proc_gpu::run_product`] (giữ `proc_rt` dưới trần R1).
+    #[cfg(feature = "product-gpu-input")]
+    proc_gpu::run_product(platform, rig.root);
     // **`KT-422c`** — phần **duy nhất** còn ở kernel cho đĩa/FS: **gán BAR** cho `virtio-blk`
     // (firmware-less `rv`: chính sách **nền tảng**, không phải driver). Driver + `vifast-fs` +
     // giao thức FS chạy hoàn toàn ở `fs_qemu` U-mode; kernel chỉ cấp cap (`proc_fs_srv`) và
