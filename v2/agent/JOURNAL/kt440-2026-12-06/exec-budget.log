@@ -1,0 +1,26 @@
+# exec-budget: image=/Users/mps/dvchd/ViFastOs/v2/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 logdir=/tmp/vifast-kt433-20261206-011639-30850
+# exec-budget: hello.elf=2 trang; trần CŨ đo được=12 trang ảnh
+ok 1 - ảnh 22 trang (trần cũ 12) nạp được: exec OK + check=1
+ok 2 - ảnh lớn chạy tới nơi (in RUN OK + # hello: run ok)
+ok 3 - bundle cap cho ảnh lớn vẫn cấp đủ (ok=1 step=11)
+ok 4 - ca 1: không PANIC
+ok 5 - vượt trần: lỗi CÓ TÊN (err=9 name=NotEnoughMemory)
+ok 6 - vượt trần: KHÔNG nạp ảnh (không có '# product exec: path=/big.elf')
+ok 7 - vượt trần: không PANIC
+ok 8 - vượt trần: ảnh cũ NGUYÊN VẸN — shell trả lời uptime lần hai
+ok 9 - vượt trần: ngân sách mapping không đổi sau lượt hỏng (atomic)
+ok 10 - vượt trần: shell chạy tiếp sau lượt hỏng (2 dòng uptime sau khi trả lỗi)
+ok 11 - rollback: ảnh chạm guard stack bị từ chối có mã (# shell: run err=…)
+ok 12 - rollback: kernel KHÔNG nạp ảnh hỏng
+ok 13 - rollback: không PANIC
+ok 14 - rollback: map LẠI ảnh cũ — shell chạy tiếp (2 dòng uptime)
+ok 15 - ảnh payload thật 28 KiB + 8 trang .bss (15 trang > trần cũ) nạp + chạy được
+ok 16 - ca 4: không PANIC
+# exec-budget: log=/tmp/vifast-kt433-20261206-011639-30850/big.log /tmp/vifast-kt433-20261206-011639-30850/over.log /tmp/vifast-kt433-20261206-011639-30850/guard.log /tmp/vifast-kt433-20261206-011639-30850/payload.log
+# exec-budget: đo được (dòng kernel, không chép tay):
+#   # product exec: path=/big.elf src=fs bytes=12288 pid=1 tcb=11 old_entry=0x40004786 new_entry=0x40000000 old_vspace=14 new_vspace=173 freed_frames=10 new_pages=24 frames=55->69 objects=123->136 caps=123->137 mappings=50->63 check=1
+#   # product exec bundle: path=/big.elf vspace=35 ipc=50 buf=49 tcb=42 sc=44 buf_va=0x40080000 ok=1 err=0 step=11 mappings=63 objects=139 frames=70 caps=140
+#   # product exec: err=9 name=NotEnoughMemory mappings=50 frames=55 objects=123 caps=123 vspaces=4
+#   # product exec: path=/big.elf src=fs bytes=32768 pid=1 tcb=11 old_entry=0x40004786 new_entry=0x40000000 old_vspace=14 new_vspace=173 freed_frames=10 new_pages=17 frames=55->62 objects=123->129 caps=123->130 mappings=50->56 check=1
+#   # product exec bundle: path=/big.elf vspace=35 ipc=50 buf=49 tcb=42 sc=44 buf_va=0x40080000 ok=1 err=0 step=11 mappings=56 objects=132 frames=63 caps=133
+ok 17 - exec-budget.sh: ảnh exec lớn hơn trần cũ chạy, vượt trần báo NotEnoughMemory, rollback giữ ảnh cũ
