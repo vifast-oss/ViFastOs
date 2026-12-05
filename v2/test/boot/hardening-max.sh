@@ -221,7 +221,7 @@ check_hardening_a64() { # <log>
         esac
     done
     _need "$log" "thiếu 'ok 34 - pan: el1 khong doc trang el0'" '^ok 34 - pan: el1 khong doc trang el0$' || return 1
-    # (2) TAP 50/50 + marker đúng 1 lần + halt (không có TAP đỏ nào).
+    # (2) TAP 35/35 + marker đúng 1 lần + halt (không có TAP đỏ nào).
     tap="$(grep -c '^ok ' "$log")"
     notok="$(grep -c '^not ok' "$log")"
     marker="$(grep -c '^# viFastOs aarch64: boot ok$' "$log")"
@@ -230,8 +230,8 @@ check_hardening_a64() { # <log>
         _deny "có $notok TAP đỏ: $(grep -E '^not ok' "$log" | head -1)"
         return 1
     fi
-    if [ "$tap" -ne 34 ]; then
-        _deny "TAP xanh $tap != 34"
+    if [ "$tap" -ne 35 ]; then
+        _deny "TAP xanh $tap != 35"
         return 1
     fi
     if [ "$marker" -ne 1 ]; then
@@ -325,10 +325,11 @@ selftest() {
     good="$tmp/a64-good.log"
     {
         echo 'TAP version 13'
-        echo '1..34'
+        echo '1..35'
         echo '# pan: va=0x70000000 pan_supported=1 ec=0x25 far=0x70000000 elr=0x4008f898 fault_ok=1 pan_off_read=0x0000000000000000 no_fault=1 restored=1 ok=1'
         echo 'ok 34 - pan: el1 khong doc trang el0'
         for i in $(seq 1 33); do echo "ok $i - ca $i"; done
+        echo 'ok 35 - ca 35'
         echo '# viFastOs aarch64: boot ok'
         echo '# viFastOs aarch64: halt'
     } >"$good"
@@ -534,7 +535,7 @@ run_a64() {
     }
     boot_a64 "$LOGDIR/a64-max.log" "$A64_CPU" || return $?
     if check_hardening_a64 "$LOGDIR/a64-max.log"; then
-        echo "ok 3 - aarch64 -cpu $A64_CPU: PAN bật thật + data abort thật + 34/34 TAP + marker + halt"
+        echo "ok 3 - aarch64 -cpu $A64_CPU: PAN bật thật + data abort thật + 35/35 TAP + marker + halt"
     else
         echo "not ok 3 - aarch64 -cpu $A64_CPU: $fail_reason"
         rc=1
