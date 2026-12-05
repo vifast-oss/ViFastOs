@@ -1,0 +1,10 @@
+== chain6 start 2026-12-06 01:25:22 JST ==
+== soak-f6 begin 01:25:22 ==
+== soak-f6 EXIT=0 end 01:29:48 ==
+== soak64-f6 begin 01:29:48 ==
+== soak64-f6 EXIT=0 end 01:44:14 ==
+== soak64a-f6 begin 01:44:14 ==
+== soak64a-f6 EXIT=0 end 01:52:17 ==
+== l1m-f6 begin 01:52:17 ==
+== l1m-f6 EXIT=0 end 01:55:08 ==
+== chain6 end 2026-12-06 01:55:08 JST ==
