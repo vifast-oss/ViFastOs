@@ -20,45 +20,65 @@
 //! cửa sổ MMIO PCI (`PCI_DRIVER_LEAVES = 1` khi ảnh chỉ bật `product-shell`). PA nhãn = PA thật
 //! ⇒ `Frame.GetAddress` trả đúng RAM QEMU và DMA đi `IOVA = PA` (ảnh `rv` không IOMMU).
 
+#[cfg(feature = "product-input")]
 use vifast_core::{Machine, ObjId, ObjType, SlotRef};
-use vifast_plat_riscv64::pci::{self, PCI_MMIO_WINDOW_BASE};
+use vifast_plat_riscv64::pci;
+#[cfg(feature = "product-input")]
+use vifast_plat_riscv64::pci::PCI_MMIO_WINDOW_BASE;
 use vifast_plat_riscv64::pci::{PciError, VirtioKind};
 
+// **`KT-435b`** — ảnh gộp chỉ dùng [`open_at`]; các hằng cspace/TCB dưới đây thuộc rig một
+// thiết bị của `product-input` nên phải gate cùng feature (nếu không là `unused import`).
+#[cfg(feature = "product-input")]
 use crate::proc_abi::ep;
 
+#[cfg(feature = "product-input")]
 use crate::proc_abi::{SLOT_CSPACE, TCB_SLOT_SELF};
 
 /// Ô `SchedContext` của input trong cnode riêng.
+#[cfg(feature = "product-input")]
 pub const INPUT_SC_SLOT: usize = 30;
 /// Cỡ cnode của input: **64 ô** (đủ `0..42` cho cap boot + ô nháp `Retype`).
+#[cfg(feature = "product-input")]
 pub const INPUT_CNODE_SLOTS: usize = 64;
 
 /// Ô cap `VSpace` của chính input (`BootCapLayout.self_vspace`).
+#[cfg(feature = "product-input")]
 pub const SELF_VSPACE: usize = 35;
 /// Ô cap `Untyped` RAM 2 MiB (`BootCapLayout.ram_untyped`).
+#[cfg(feature = "product-input")]
 pub const RAM_UNTYPED_SLOT: usize = 36;
 /// Ô cap `IrqControl` (`BootCapLayout.irq_ctrl`).
+#[cfg(feature = "product-input")]
 pub const IRQ_CTRL_SLOT: usize = 37;
 /// Ô cap `Frame` 2 MiB ECAM (`BootCapLayout.pci_ecam`).
+#[cfg(feature = "product-input")]
 pub const PCI_ECAM_SLOT: usize = 38;
 /// Ô cap `Untyped` Device leaf BAR (`BootCapLayout.pci_mmio`).
+#[cfg(feature = "product-input")]
 pub const PCI_MMIO_SLOT: usize = 39;
 
 /// Arena **thật** của `ram_untyped` (2 MiB, căn 2 MiB) — ngoài mọi vùng của U2/netsrv/fs/rng.
+#[cfg(feature = "product-input")]
 pub const RAM_ARENA_BASE: u64 = 0x83C0_0000;
 /// Cỡ arena `ram_untyped`: **8 MiB** — khung DMA của driver là `Frame` **2 MiB** liên tục
 /// (`virtqueue`+`status` ring trong một trang, nhưng `Retype(Frame, 21)` là đơn vị cấp của
 /// `ram_untyped`), nên arena phải rộng hơn 2 MiB cộng phần ảnh/PageTable đã dùng.
+#[cfg(feature = "product-input")]
 pub const RAM_ARENA_BYTES: u32 = 8 * 1024 * 1024;
 /// Cửa sổ **PA** của `ram_untyped` — **sau** arena (arena cấp PageTable, cửa sổ PA cấp Frame);
 /// hai vùng phải **rời nhau** (bài học `KT-421c`: đặt trùng ⇒ `Obj(AlreadyMapped)`).
+#[cfg(feature = "product-input")]
 pub const RAM_PA_BASE: u64 = 0x8440_0000;
 
 /// Arena (byte thật) của `pci_mmio` — 4 KiB (Untyped **Device** chỉ cần **một** trang byte).
+#[cfg(feature = "product-input")]
 pub const DEV_ARENA_BASE: u64 = 0x83B0_0000;
 /// Cỡ arena `pci_mmio` (4 KiB).
+#[cfg(feature = "product-input")]
 pub const DEV_ARENA_BYTES: u32 = 4096;
 /// Cửa sổ **PA nhãn** của `pci_mmio` — leaf 0 cửa sổ MMIO PCI (nơi [`open`] gán BAR input).
+#[cfg(feature = "product-input")]
 pub const DEV_PA_BASE: u64 = PCI_MMIO_WINDOW_BASE;
 
 /// Lỗi mở bàn phím của ảnh sản phẩm: tách "không có thiết bị" khỏi "có thiết bị nhưng hỏng".
@@ -81,8 +101,23 @@ impl InputOpenError {
 }
 
 /// Gán BAR cho `virtio-keyboard` ở **S-mode** (firmware-less `rv`) — **không** mở driver.
+///
+/// `KT-435b` — ảnh gộp dùng [`open_at`] (leaf bàn phím riêng), không dùng hàm này; giữ nguyên
+/// đường của ảnh `product-input` một thiết bị.
+#[cfg(feature = "product-input")]
 pub fn open() -> Result<(), InputOpenError> {
-    match pci::init_for_at(VirtioKind::Input, DEV_PA_BASE) {
+    open_at(DEV_PA_BASE)
+}
+
+/// **`KT-435b`** — như [`open`] nhưng gán BAR tại **leaf chỉ định** của cửa sổ MMIO PCI.
+///
+/// Ảnh gộp `product-gpu-input` mở **hai** thiết bị trong **một** tiến trình: `virtio-gpu` giữ
+/// leaf 0 (`PCI_MMIO_WINDOW_BASE`) và `virtio-keyboard` được gán ở leaf **1**
+/// (`PCI_MMIO_WINDOW_BASE + PCI_MAP_LEAF_BYTES`) qua hàm này — hai BAR **rời nhau**, không đè lên
+/// BAR của GPU (bản `product-input` một thiết bị vẫn dùng [`DEV_PA_BASE`] = leaf 0 như cũ).
+/// Cùng chính sách nền tảng (firmware-less `rv`) và cùng kiểm chồng lấn của `pci_wire`.
+pub fn open_at(base: u64) -> Result<(), InputOpenError> {
+    match pci::init_for_at(VirtioKind::Input, base) {
         Ok(_) => Ok(()),
         Err(fail) if fail.error == PciError::NoDevice => Err(InputOpenError::NoDevice),
         Err(fail) => Err(InputOpenError::Device(fail.error.name())),
@@ -90,18 +125,21 @@ pub fn open() -> Result<(), InputOpenError> {
 }
 
 /// Kết quả dựng: TCB của input mà `proc_rt` cần để chạy lượt U-mode.
+#[cfg(feature = "product-input")]
 pub struct InputRig {
     /// Object TCB của `input_qemu` (để `turn`/`start_tcb`).
     pub tcb_obj: ObjId,
 }
 
 /// Tạo **nguồn nhớ** của input: `Untyped` RAM 2 MiB căn 2 MiB — `load_untyped` **và** arena DMA.
+#[cfg(feature = "product-input")]
 pub fn arena(m: &mut Machine) -> Result<vifast_core::CapId, InputOpenError> {
     m.add_vm_untyped(RAM_ARENA_BASE, RAM_ARENA_BYTES, RAM_PA_BASE)
         .map_err(|_| InputOpenError::Device("khong tao duoc ram_untyped input"))
 }
 
 /// Dựng cspace riêng của `input_qemu` + TCB/SC + năm cap boot `35..39`.
+#[cfg(feature = "product-input")]
 pub fn build(
     m: &mut Machine,
     root: ObjId,

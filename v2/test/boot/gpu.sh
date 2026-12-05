@@ -36,11 +36,23 @@
 #     ba nguồn độc lập phải khớp, nên ảnh chụp **không có chữ** không thể xanh;
 #   * cấu trúc chữ (≥ 8 hàng ký tự, ≥ 100 ô) + 0 pixel chữ ngoài vùng lưới.
 #
+# # `KT-435b` — ca **thứ tư**: "phím → pixel" trong **một** tiến trình
+#
+# Ba lần boot trên chứng minh hai **nửa** rời nhau (màn hình → pixel; và `input.sh` lo phím →
+# `term.vidl`). Ảnh **gộp** `product-gpu-input` cấp **một** cspace cho **một** chương trình
+# (`gpukey_qemu`): kernel gán BAR GPU ở leaf 0, BAR bàn phím ở leaf 1, cấp `Frame` 2 MiB DMA của
+# GPU + `Frame` 4 KiB DMA bàn phím. Chương trình vẽ terminal, arm phím, **echo** ký tự vừa gõ vào
+# cùng framebuffer rồi in `# term: key a … ink_before=… ink_after=… sha_before=… sha_after=… ok=1`.
+# Runner `sendkey a` qua monitor **trước** cửa sổ poll (như `input.sh`), chờ dòng key rồi chụp
+# PPM; `term_ppm.py --expect-key a --font v2/lib/vifast-virtio/src/gpu.rs --cell 23,7` kiểm
+# **từng bit** ô ký tự theo **nguồn font thật** + `ink_after − ink_before` == số pixel bật của
+# glyph. Ảnh gộp là **ảnh riêng** (`build_image_gi`) vì feature khác `product-gpu`.
+#
 # Ca cũ (chỉ `-device virtio-gpu-pci`) **giữ nguyên** bốn vùng màu + `gpu_ppm.py` — không hồi quy.
 #
 # Dùng:
-#   bash v2/test/boot/gpu.sh                  # guard + host test + screendump + 3 lần boot QEMU
-#   bash v2/test/boot/gpu.sh --red-selftest   # 16 ca log + 6 ca PPM + 10 ca terminal (không QEMU)
+#   bash v2/test/boot/gpu.sh                  # guard + host test + screendump + 4 lần boot QEMU
+#   bash v2/test/boot/gpu.sh --red-selftest   # 16 ca log + 6 ca PPM + 15 ca terminal/phím (không QEMU)
 #   bash v2/test/boot/gpu.sh --check-log <log> [positive|negative]
 #   KT423JB_SKIP_BUILD=1 bash v2/test/boot/gpu.sh     # dùng ảnh đã build
 set -u
@@ -69,6 +81,15 @@ TERM_EVIDENCE_RX='^# term: screen cols=80 rows=24 lines=[0-9]+ scrollback=[0-9]+
 #: Socket/ảnh riêng của ca **terminal** (`KT-435`) — không dùng chung với ca bốn vùng màu.
 SOCK_TERM="${TMPDIR:-/tmp}/kt435-gpu-term-$$.sock"
 SHOT_TERM="$LOGDIR/term.ppm"
+# --- **`KT-435b`** — ảnh gộp `product-gpu-input` (phím → pixel trong **một** tiến trình)
+FEATURES_GI=product-gpu-input
+#: Bản sao **bền** của ảnh `product-gpu` (build lần hai với feature khác sẽ ghi đè target dir).
+IMAGE_GI="${KT435B_IMAGE_GI:-$LOGDIR/product-gpu-input-image}"
+SOCK_KEY="${TMPDIR:-/tmp}/kt435b-gpukey-$$.sock"
+SHOT_KEY="$LOGDIR/gpukey.ppm"
+KBD_LOG="${KT435B_KBD_LOG:-$LOGDIR/kbd-gpukey.log}"
+#: Neo dòng nghiệm thu **phím → pixel** (`gpukey_qemu` in, sau khi đã flush framebuffer).
+TERM_KEY_EVIDENCE_RX='^# term: key a code=30 ascii=0x61 ink_before=[0-9]+ ink_after=[0-9]+ sha_before=[0-9a-f]{16} sha_after=[0-9a-f]{16} chars_before=[0-9]+ chars_after=[0-9]+ rounds=[0-9]+ events=[0-9]+ key_downs=1 errors=0 fed=1 get=0x[0-9a-f]+ bytes=1 ok=1$'
 PYTHON=""
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
@@ -298,6 +319,140 @@ term_check() {
     return "$rc"
 }
 
+# `build_image_gi` — ảnh **gộp** `--features product-gpu-input` (KT-435b), copy ra `$IMAGE_GI`.
+# Vì sao build lần hai: cùng crate ảnh nhưng **feature** khác chọn rig khác trong kernel; ảnh
+# `product-gpu` đã được copy ra `$IMAGE` (bền) trước lần build này nên ba lần boot đầu không đổi.
+build_image_gi() {
+    if [ "${KT423JB_SKIP_BUILD:-0}" = "1" ] && [ -f "$IMAGE_GI" ]; then
+        return 0
+    fi
+    echo "# build ảnh gộp riscv64 (--features $FEATURES_GI)" >&2
+    if ! (cd "$V2_ROOT/kernel" && cargo build --manifest-path "$V2_ROOT/kernel/Cargo.toml" -p vifast-kbin-riscv64 \
+        --target "$TARGET" --release --features "$FEATURES_GI" --offline >"$LOGDIR/build-gi.log" 2>&1); then
+        tail -25 "$LOGDIR/build-gi.log" >&2
+        die "build ảnh $FEATURES_GI FAIL"
+    fi
+    cp "${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}/$TARGET/release/vifast-kbin-riscv64" "$IMAGE_GI"
+}
+
+# `boot_term_key <out> <kbd_log>` — boot ảnh **gộp**: GPU + bàn phím trong **một** tiến trình.
+# `monitor-sendkey.py` mở monitor **trước** rồi chờ đúng `# input: ready` của khách để gửi
+# `sendkey a`; runner chờ dòng `# term: key …` (framebuffer đã flush) **rồi** mới `screendump`.
+boot_term_key() {
+    local out="$1" kbd_log="$2" kpid
+    # shellcheck source=/dev/null
+    . "$HERE/qemu_guard.sh"
+    qg_init || die "qemu_guard: không khởi tạo được"
+    rm -f "$SOCK_KEY" "$SHOT_KEY" "$kbd_log" 2>/dev/null
+    qg_tmp "$SOCK_KEY"
+    qg_start "$out" 300 "$QEMU" -machine virt,aia=none,aclint=on -bios "$SBI" \
+        -kernel "$IMAGE_GI" -nographic -cpu rv64 -m 128M -smp 1 -no-reboot \
+        -device virtio-gpu-pci -device virtio-keyboard-pci -display none \
+        -monitor "unix:$SOCK_KEY,server=on,wait=off" || {
+        echo "# QEMU không khởi động được — $out" >&2
+        return 1
+    }
+    local pid="$QG_LAST_PID" pg="$QG_LAST_PGID" i=0
+    # Bơm phím **song song** với lúc khách boot (không `sleep` mù): helper chờ `# input: ready`.
+    "$PYTHON" "$HERE/lib/monitor-sendkey.py" "$SOCK_KEY" "$out" 15000 "$kbd_log" 1 &
+    kpid=$!
+    while [ "$i" -lt 300 ] && kill -0 "$pid" 2>/dev/null; do
+        grep -aq '^# term: key ' "$out" 2>/dev/null && break
+        sleep 0.1
+        i=$((i + 1))
+    done
+    local shot_ok=1
+    if ! grep -aq '^# term: key ' "$out" 2>/dev/null; then
+        echo "# không thấy '# term: key' sau $((i / 10)) s — bỏ screendump (log $out)" >&2
+        shot_ok=0
+    elif "$PYTHON" "$HERE/lib/screendump.py" "$SOCK_KEY" "$SHOT_KEY" "$LOGDIR/gpukey-shot.json" \
+        >"$LOGDIR/gpukey-screendump.log" 2>&1; then
+        :
+    else
+        echo "# screendump gpukey FAIL (log $LOGDIR/gpukey-screendump.log) — $out" >&2
+        shot_ok=0
+    fi
+    i=0
+    while [ "$i" -lt 150 ] && kill -0 "$pid" 2>/dev/null; do
+        grep -aq '^# product gpu-input: srv_turns=.* srv_stop=exit' "$out" 2>/dev/null && break
+        sleep 0.1
+        i=$((i + 1))
+    done
+    qg_kill_group "$pg"
+    wait "$pid" 2>/dev/null
+    wait "$kpid" 2>/dev/null
+    return "$shot_ok"
+}
+
+# `term_key_check <log> <out> <shot>` — chấm ca **phím → pixel** (`KT-435b`): dòng nghiệm thu do
+# U-mode in, `sendkey` thật của runner, hai thiết bị trong **một** tiến trình, và ảnh PPM có
+# **đúng glyph** ở ô `(23,7)` do `term_ppm.py --expect-key` kiểm từ nguồn font (`FONT_8X8`).
+term_key_check() {
+    local log="$1" out="$2" shot="$3" rc=0 n before after
+    n="$(grep -cE -- "$TERM_KEY_EVIDENCE_RX" "$log" || true)"
+    [ "${n:-0}" -eq 1 ] || {
+        echo "# dòng '# term: key a … ok=1' khớp neo xuất hiện ${n:-0} lần (đòi 1)"
+        rc=1
+    }
+    n="$(grep -cE -- "$TERM_EVIDENCE_RX" "$log" || true)"
+    [ "${n:-0}" -eq 1 ] || {
+        echo "# dòng '# term: screen …' khớp neo xuất hiện ${n:-0} lần (đòi 1)"
+        rc=1
+    }
+    n="$(grep -cE '^# input: ready$' "$log" || true)"
+    [ "${n:-0}" -eq 1 ] || {
+        echo "# '# input: ready' xuất hiện ${n:-0} lần (đòi 1): bàn phím không arm"
+        rc=1
+    }
+    grep -qE '^# gpu: ready device=0x1050 ' "$log" || {
+        echo "# thiếu '# gpu: ready device=0x1050 …' (GPU không lên)"
+        rc=1
+    }
+    grep -qE '^# gpu: stats commands=[0-9]+ errors=0 timeouts=0 ' "$log" || {
+        echo "# thiếu '# gpu: stats … errors=0 timeouts=0' (có lệnh 2D lỗi)"
+        rc=1
+    }
+    grep -qE '^# product gpu: device=1$' "$log" || {
+        echo "# thiếu '# product gpu: device=1' (kernel không gán BAR GPU)"
+        rc=1
+    }
+    grep -qE '^# product input: device=1$' "$log" || {
+        echo "# thiếu '# product input: device=1' (kernel không gán BAR bàn phím)"
+        rc=1
+    }
+    grep -qE '^# product gpu-input: srv_turns=[0-9]+ srv_stop=exit exit_code=0$' "$log" || {
+        echo "# thiếu '# product gpu-input: … srv_stop=exit exit_code=0' (tiến trình không thoát sạch)"
+        rc=1
+    }
+    before="$(sed -n 's/^# term: key .* ink_before=\([0-9][0-9]*\) .*/\1/p' "$log" | tail -1)"
+    after="$(sed -n 's/^# term: key .* ink_after=\([0-9][0-9]*\) .*/\1/p' "$log" | tail -1)"
+    if [ -n "$before" ] && [ -n "$after" ] && [ "$after" -gt "$before" ]; then
+        echo "# phím làm đổi framebuffer: ink_before=$before ink_after=$after delta=$((after - before))" >>"$log"
+    else
+        echo "# ink_after=${after:-?} không lớn hơn ink_before=${before:-?} — không có pixel mới"
+        rc=1
+    fi
+    if [ ! -f "$shot" ]; then
+        echo "# gpukey-ppm: FAIL reason=no-shot" >>"$log"
+        echo "# không có ảnh chụp $shot để chấm" >&2
+        return 1
+    fi
+    if "$PYTHON" "$HERE/term_ppm.py" "$shot" --evidence "$out" --expect-key a \
+        --font "$V2_ROOT/lib/vifast-virtio/src/gpu.rs" --cell 23,7 \
+        >"$LOGDIR/gpukey-ppm.log" 2>&1; then
+        local checks
+        checks="$(sed -n 's/^# term_ppm: \([0-9][0-9]*\) kiểm.*/\1/p' "$LOGDIR/gpukey-ppm.log" | tail -1)"
+        sed 's/^/# gpukey-ppm: /' "$LOGDIR/gpukey-ppm.log" >>"$log"
+        echo "# gpukey-ppm: PASS checks=${checks:-0} ink_before=$before ink_after=$after shot=$shot" >>"$log"
+    else
+        sed 's/^/# gpukey-ppm: /' "$LOGDIR/gpukey-ppm.log" >>"$log"
+        echo "# gpukey-ppm: FAIL" >>"$log"
+        echo "# term_ppm.py --expect-key ĐỎ (log $LOGDIR/gpukey-ppm.log)" >&2
+        rc=1
+    fi
+    return "$rc"
+}
+
 # `append_boot <log> <out>` — nối marker + `boot=ok` + mọi dòng `# gpu:`/`# product gpu:`/`# term:`.
 append_boot() {
     local log="$1" out="$2" plan
@@ -305,7 +460,7 @@ append_boot() {
     if [ "${plan:-0}" -ge 1 ] && ! grep -qE '^not ok ' "$out" && ! grep -q 'PANIC' "$out"; then
         echo "# qemu boot=ok arch=$ARCH marker=1 log=$out" >>"$log"
     fi
-    grep -E '^# (gpu|product gpu|term):' "$out" >>"$log" 2>/dev/null || true
+    grep -E '^# (gpu|product gpu|term|input|product input|product gpu-input):' "$out" >>"$log" 2>/dev/null || true
 }
 
 # `ppm_check <log>` — chấm **ảnh chụp** bằng `gpu_ppm.py` (toàn bộ pixel, không lấy mẫu); nối
@@ -377,6 +532,10 @@ main() {
     guard_static "$log"
     build_image
     [ -f "$IMAGE" ] || die "không thấy ảnh $IMAGE"
+    # **`KT-435b`** — giữ **bản sao bền** của ảnh `product-gpu` trước khi build ảnh gộp (cùng
+    # `CARGO_TARGET_DIR`, build lần hai sẽ ghi đè tệp target).
+    cp "$IMAGE" "$LOGDIR/image-product-gpu.bin" || die "không sao được ảnh product-gpu"
+    IMAGE="$LOGDIR/image-product-gpu.bin"
 
     echo "# boot 1/2: CÓ -device virtio-gpu-pci + screendump" >&2
     boot_with_gpu "$LOGDIR/boot-dev.log"
@@ -433,10 +592,41 @@ main() {
     else
         bad=1
     fi
-    if [ "$bad" -eq 0 ] && [ "$term_ok" -eq 1 ]; then
+    # **`KT-435b`** — ca **thứ tư**: ảnh **gộp** GPU + bàn phím, chứng minh "phím → pixel" trong
+    # **một** tiến trình U-mode. `sendkey a` (monitor) → `EV_KEY` → echo vào terminal → flush →
+    # PPM có **đúng glyph** ở ô (23,7); dòng `# term: key … ink_before=… ink_after=… ok=1` do
+    # chính U-mode in.
+    echo "# boot 4/4: ảnh gộp product-gpu-input — phím → pixel trong MỘT tiến trình (KT-435b)" >&2
+    build_image_gi
+    [ -f "$IMAGE_GI" ] || die "không thấy ảnh gộp $IMAGE_GI"
+    boot_term_key "$LOGDIR/boot-gpukey.log" "$KBD_LOG"
+    local gpukey_ok=0 key_log="$LOGDIR/kt435b-gpukey.log"
+    : >"$key_log"
+    grep -E '^# guard' "$log" >>"$key_log" 2>/dev/null || true
+    local kbd_line
+    kbd_line="$(grep -E '^i=[0-9]+ ok ready_ms=[0-9]+ send_ms=[0-9]+$' "$KBD_LOG" 2>/dev/null | tail -1)"
+    if [ -n "$kbd_line" ]; then
+        echo "# guard sendkey=ok $(printf '%s' "$kbd_line" | sed 's/^i=[0-9]* ok //')" >>"$key_log"
+    else
+        echo "# guard sendkey=fail reason=$(tail -1 "$KBD_LOG" 2>/dev/null | sed 's/^i=[0-9]* fail reason=//')" >>"$key_log"
+    fi
+    grep -E '^# qemu boot=ok ' "$log" | head -1 >>"$key_log" 2>/dev/null || true
+    grep -E '^# (gpu|product gpu|term|input|product input|product gpu-input):' "$LOGDIR/boot-gpukey.log" >>"$key_log" 2>/dev/null || true
+    if [ -f "$LOGDIR/gpukey-screendump.log" ] && grep -qE '^screendump ok ' "$LOGDIR/gpukey-screendump.log"; then
+        sed -n 's/^screendump ok /# guard screendump_gpukey=ok /p' "$LOGDIR/gpukey-screendump.log" >>"$key_log"
+    else
+        echo "# guard screendump_gpukey=fail" >>"$key_log"
+    fi
+    if term_key_check "$key_log" "$LOGDIR/boot-gpukey.log" "$SHOT_KEY"; then
+        gpukey_ok=1
+    else
+        bad=1
+    fi
+    if [ "$bad" -eq 0 ] && [ "$term_ok" -eq 1 ] && [ "$gpukey_ok" -eq 1 ]; then
         echo "ok 1 - gpu.sh: virtio-gpu vẽ ở U-mode (4 vùng màu đúng trên PPM) + ca âm vắng thiết bị"
         echo "ok 2 - gpu.sh: terminal đồ hoạ 80×24 vẽ bằng glyph 8×8 (PPM có chữ, số pixel khớp mô hình)"
-        echo "# log: $pos_log $neg_log $term_log"
+        echo "ok 3 - gpu.sh: ảnh gộp product-gpu-input — phím 'a' thành pixel trong MỘT tiến trình (PPM đúng glyph ở ô 23,7)"
+        echo "# log: $pos_log $neg_log $term_log $key_log"
         return 0
     fi
     echo "not ok 1 - gpu.sh: bằng chứng U-mode/PPM ĐỎ (log $pos_log)" >&2
@@ -451,13 +641,14 @@ case "${1:-}" in
         if ! python3 "$HERE/gpu_ppm.py" --ppm-selftest; then
             local_rc=1
         fi
-        # `KT-435` — 1 ca dương + 9 ca âm của bộ chấm **terminal** (không QEMU).
+        # `KT-435`/`KT-435b` — ca dương + âm của bộ chấm **terminal** và **phím → pixel**
+        # (`term_ppm.py --selftest`, 15 ca; không QEMU).
         if ! python3 "$HERE/term_ppm.py" --selftest >/dev/null 2>&1; then
             echo "# term_ppm.py --selftest ĐỎ (ca terminal)" >&2
             local_rc=1
         fi
     else
-        echo "# không có python3 — bỏ 6 ca tự kiểm bộ so PPM + 10 ca terminal" >&2
+        echo "# không có python3 — bỏ 6 ca tự kiểm bộ so PPM + 15 ca terminal/phím" >&2
     fi
     exit "$local_rc"
     ;;

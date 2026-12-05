@@ -104,6 +104,15 @@ product-input = ["product-shell", "vifast-plat-riscv64/net"]
 # do `product-rng`/`product-input`: ảnh riêng (6/6 khe `Untyped`, cửa sổ MMIO 1 leaf), **không**
 # ghép với `product-all`. `net` chỉ bật `pci.rs` (ECAM + gán BAR) — driver net đã xoá (`KT-421c`).
 product-gpu = ["product-shell", "vifast-plat-riscv64/net"]
+# **`KT-435b`** — ảnh **sản phẩm gộp**: **một** tiến trình U-mode (`gpukey_qemu`) nhận **cả**
+# `virtio-gpu` **và** `virtio-keyboard`, nên chứng minh trọn chuỗi **"phím → pixel"** trong
+# **một** tiến trình (trước đây `product-input` chỉ chứng minh phím → `term.vidl`, `product-gpu`
+# chỉ chứng minh màn hình → pixel). Rig cấp **một** `Frame` DMA 2 MiB (như `product-gpu`) + **hai**
+# `Frame` 2 MiB cho **hai** leaf BAR (gpu ở leaf 0, bàn phím ở leaf 1 — kernel gán BAR đúng chỗ,
+# không đè) + `Frame` 4 KiB DMA của bàn phím retype từ `Untyped` RAM. Sáu khe `Untyped` của máy
+# **không đổi** (`add_boot_frame` không đốt khe nào; `MAX_MAPPINGS`/`MAX_TCBS`/`MAX_OBJECTS`
+# không nới). `net` chỉ bật `pci.rs` (ECAM + gán BAR) — driver net đã xoá (`KT-421c`).
+product-gpu-input = ["product-shell", "vifast-plat-riscv64/net"]
 # **KT-415** (D2-259 mục 6) — ảnh **bench**: pha đo tranh khoá Big Kernel Lock trên N hart
 # (`src/bench_bkl.rs`) in `# bench: kind=bkl …`. Chỉ `v2/tools/bench-bkl.sh` bật; ảnh sản phẩm
 # không feature giữ nguyên từng byte (D2-08/D2-109).

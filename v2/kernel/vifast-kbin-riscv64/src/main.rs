@@ -502,11 +502,14 @@ mod proc_namesrv;
 #[cfg(feature = "product-rng")]
 mod proc_rng;
 // **`KT-423j`** — rig cap của `inputsrv` U-mode (feature `product-input`), cùng chỗ khai báo.
-#[cfg(feature = "product-input")]
+// **`KT-435b`** — ảnh gộp `product-gpu-input` mở **cả** hai thiết bị trong **một** tiến trình ⇒
+// cùng mô-đun rig được dựng; `proc_gpu` là nơi đặt rig gộp (xem `build_gpu_input`).
+#[cfg(any(feature = "product-input", feature = "product-gpu-input"))]
 mod proc_input;
 // **`KT-423j-b`** — rig cap của `gpusrv` U-mode (feature `product-gpu`): cùng khuôn, khai báo
 // ở cuối tệp để ảnh không feature giữ nguyên từng dòng panic location.
-#[cfg(feature = "product-gpu")]
+// **`KT-435b`** — `product-gpu-input` dùng chính mô-đun này cho rig gộp (hai leaf BAR).
+#[cfg(any(feature = "product-gpu", feature = "product-gpu-input"))]
 mod proc_gpu;
 // **KT-415** — pha đo tranh khoá Big Kernel Lock (feature `bench-bkl`). Khai báo ở **cuối tệp**
 // như các mô-đun sản phẩm khác: ảnh không feature giữ nguyên từng dòng panic location.

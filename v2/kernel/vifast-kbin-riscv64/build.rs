@@ -144,6 +144,18 @@ const WATCH: &[&str] = &[
     "../../user/rngsrv/src/lib.rs",
     "../../user/rngsrv/src/dev.rs",
     "../../user/rngsrv/src/wire.rs",
+    // **`KT-435b`** — `gpukey_qemu.elf` (GPU + bàn phím trong **một** tiến trình U-mode): chương
+    // trình + hai crate dịch vụ mà nó link. Trước bản vá `gpusrv`/`inputsrv` **không** nằm trong
+    // danh sách theo dõi ⇒ sửa driver không dựng lại ELF (đã thành lỗi thật khi ảnh gộp link cả
+    // hai crate).
+    "../../user/programs/gpukey_qemu.rs",
+    "../../user/gpusrv/src/lib.rs",
+    "../../user/gpusrv/src/dev.rs",
+    "../../user/gpusrv/src/term.rs",
+    "../../user/inputsrv/src/lib.rs",
+    "../../user/inputsrv/src/dev.rs",
+    "../../user/inputsrv/src/drv.rs",
+    "../../user/inputsrv/src/term.rs",
     "init/init.ld",
 ];
 
@@ -996,6 +1008,126 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
         let gpu_small: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();
         let gpu = [Program::new("gpu_qemu.rs", "gpu_qemu.elf", 0).with(&gpu_small)];
         user::build(&spec(dir, &init_ld, &programs_dir, &gpu_sets, &gpu, &[]));
+    }
+    // **`KT-435b`** — **ảnh gộp**: `gpukey_qemu` mở **cả** `virtio-gpu` **và** `virtio-keyboard`
+    // trong **một** tiến trình U-mode (§ "Điều kiện" của task): kernel gán BAR GPU ở leaf 0,
+    // BAR bàn phím ở leaf 1 và cấp **một** cspace (xem `proc_gpu::build_gpu_input`); chương trình
+    // vẽ terminal rồi **echo** ký tự vừa gõ vào cùng framebuffer — chuỗi "phím → pixel" khép kín.
+    //
+    // # Vì sao lượt dựng này tách riêng (không gộp vào `product-gpu`/`product-input`)
+    //
+    // Ba ảnh kia là **một** thiết bị mỗi tiến trình (cửa sổ MMIO 1 leaf, `Frame` DMA 2 MiB);
+    // ảnh gộp cần **hai** crate dịch vụ (`gpusrv` + `inputsrv`) trong cùng ELF ⇒ bộ `rlib` là
+    // **hợp** của hai bộ, và bộ cờ vẫn đúng bộ đã đo (`rt_alloc`/`mmio`/`fake`, tối ưu kích thước).
+    if cargo::feature("PRODUCT_GPU_INPUT") {
+        let rt_alloc = [
+            "--cfg",
+            "rt_alloc",
+            "--check-cfg=cfg(rt_alloc)",
+            "--check-cfg=cfg(test)",
+        ];
+        let virtio_u_cfgs = [
+            "--cfg",
+            "rt_alloc",
+            "--check-cfg=cfg(rt_alloc)",
+            "--check-cfg=cfg(feature, values(\"fake\"))",
+            "--check-cfg=cfg(test)",
+        ];
+        let mmio_cfgs = [
+            "--cfg",
+            "rt_alloc",
+            "--cfg",
+            "feature=\"mmio\"",
+            "--check-cfg=cfg(rt_alloc)",
+            "--check-cfg=cfg(feature, values(\"mmio\"))",
+            "--check-cfg=cfg(test)",
+        ];
+        let small = [
+            "-C",
+            "opt-level=z",
+            "-C",
+            "codegen-units=1",
+            "-C",
+            "panic=abort",
+        ];
+        let rt_alloc_small: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();
+        let virtio_u_small: Vec<&str> = virtio_u_cfgs.iter().chain(small.iter()).copied().collect();
+        let mmio_small: Vec<&str> = mmio_cfgs.iter().chain(small.iter()).copied().collect();
+        let empty_small: Vec<&str> = small.to_vec();
+        let gi_libs = user::rlibs(
+            dir,
+            TARGET,
+            &[
+                Rlib::new("vifast_user_abi", "../../user/runtime/lib.rs", &[])
+                    .with(&rt_alloc_small),
+                Rlib::new("vifast_abi", "../../lib/vifast-abi/src/lib.rs", &[]).with(&empty_small),
+                Rlib::new("vifast_idl", "../../lib/vifast-idl/src/lib.rs", &[]).with(&empty_small),
+                Rlib::new("vifast_virtio", "../../lib/vifast-virtio/src/lib.rs", &[])
+                    .with(&empty_small),
+                Rlib::new(
+                    "vifast_virtio_u",
+                    "../../user/virtio-u/src/lib.rs",
+                    &[("vifast_user_abi", 0), ("vifast_virtio", 3)],
+                )
+                .with(&virtio_u_small),
+                Rlib::new(
+                    "vifast_pcidrv",
+                    "../../user/pcidrv/lib.rs",
+                    &[
+                        ("vifast_user_abi", 0),
+                        ("vifast_abi", 1),
+                        ("vifast_virtio", 3),
+                    ],
+                )
+                .with(&mmio_small),
+                Rlib::new(
+                    "vifast_inputsrv",
+                    "../../user/inputsrv/src/lib.rs",
+                    &[
+                        ("vifast_user_abi", 0),
+                        ("vifast_abi", 1),
+                        ("vifast_idl", 2),
+                        ("vifast_virtio", 3),
+                        ("vifast_virtio_u", 4),
+                        ("vifast_pcidrv", 5),
+                    ],
+                )
+                .with(&rt_alloc_small),
+                Rlib::new(
+                    "vifast_gpusrv",
+                    "../../user/gpusrv/src/lib.rs",
+                    &[
+                        ("vifast_user_abi", 0),
+                        ("vifast_abi", 1),
+                        ("vifast_virtio", 3),
+                        ("vifast_virtio_u", 4),
+                        ("vifast_pcidrv", 5),
+                    ],
+                )
+                .with(&rt_alloc_small),
+                Rlib::new(
+                    "vifast_rt",
+                    "../../user/rt/lib.rs",
+                    &[("vifast_user_abi", 0)],
+                )
+                .with(&rt_alloc_small),
+            ],
+        );
+        let gi_set = [
+            ("vifast_user_abi", gi_libs[0].as_path()),
+            ("vifast_abi", gi_libs[1].as_path()),
+            // `gpukey_qemu` dùng thẳng `vifast_virtio::{gpu::Rect, input::*}` — một nguồn với
+            // hai driver (bảng chuyển mã phím + hình học 2D), không chép hằng.
+            ("vifast_virtio", gi_libs[3].as_path()),
+            ("vifast_pcidrv", gi_libs[5].as_path()),
+            ("vifast_inputsrv", gi_libs[6].as_path()),
+            ("vifast_gpusrv", gi_libs[7].as_path()),
+            ("vifast_rt", gi_libs[8].as_path()),
+        ];
+        let gi_sets: [&[(&str, &Path)]; 1] = [&gi_set];
+        let gi_small: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();
+        let gi = [Program::new("gpukey_qemu.rs", "gpukey_qemu.elf", 0).with(&gi_small)];
+        user::build(&spec(dir, &init_ld, &programs_dir, &gi_sets, &gi, &[]));
     }
 
     // **`KT-424`** (`D2-274` R4, W10c) — **ứng dụng U-mode của ảnh sản phẩm**: `vishell.elf`
