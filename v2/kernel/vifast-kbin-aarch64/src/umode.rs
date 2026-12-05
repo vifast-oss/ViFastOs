@@ -445,7 +445,8 @@ fn handle_svc(slot: u64, esr: Esr, elr: u64, spsr: u64, frame: u64) -> u64 {
     // TCB của coretest (lượt 1 + pha core KT-338b). **KT-432a** — pha ELF-probe đứng **trước**:
     // nó dùng lại TCB pha core nhưng phải định tuyến `svc` của probe về đúng TCB ấy (đang
     // `Running` trong pha probe), không rơi về nhánh mặc định.
-    let Some(tcb) = crate::elfprobe::current()
+    let Some(tcb) = crate::ramdisk::current()
+        .or_else(crate::elfprobe::current)
         .or_else(crate::k5user::current)
         .or_else(crate::pshell::current)
         .or_else(crate::coretest::current_tcb)
@@ -494,6 +495,9 @@ fn handle_svc(slot: u64, esr: Esr, elr: u64, spsr: u64, frame: u64) -> u64 {
             // `DebugPutStr` và giữ **hai** giá trị `ClockRead` (không tin mã thoát của EL0).
             // Ngoài pha probe là no-op.
             crate::elfprobe::observe(nr, &result);
+            // **KT-432c** (`D2-309`, mốc 2a) — bằng chứng kernel-side của pha ramdisk (`hi`):
+            // đếm `DebugPutStr` + giữ **hai** giá trị `ClockRead`. Ngoài pha là no-op.
+            crate::ramdisk::observe(nr, &result);
             // Trả theo **đúng** `[calling.aarch64]`: `x0` = error, `x1` = value, `x2` =
             // `MessageInfo`, `x3..x6` = MR0..MR3.
             asm::frame_set(frame, FRAME_X0, result.error);
@@ -531,8 +535,17 @@ fn handle_svc(slot: u64, esr: Esr, elr: u64, spsr: u64, frame: u64) -> u64 {
                 return 1;
             }
             // **KT-432a** (`D2-296`, mốc 1) — `Exit` của ELF-probe: kernel tiếp quản tại
-            // `elfprobe::probe_done` (EL1h) để in bằng chứng + TAP 35 rồi kết thúc ảnh.
+            // `elfprobe::probe_done` (EL1h) để in bằng chứng + TAP 35 rồi **quay lại pshell**
+            // (mốc 2a, `KT-432c`).
             if let Some(entry) = crate::elfprobe::after_exit(code) {
+                asm::write_elr_el1(entry);
+                asm::write_spsr_el1(spsr_el1h());
+                return 1;
+            }
+            // **KT-432c** (`D2-309`, mốc 2a) — `Exit` của chương trình chạy bằng lệnh
+            // `run <tên>`: kernel tiếp quản tại `ramdisk::ramdisk_done` (EL1h) để in bằng chứng
+            // theo khuôn nghiệm thu + TAP 36 rồi chạy tiếp script của pshell.
+            if let Some(entry) = crate::ramdisk::after_exit(code) {
                 asm::write_elr_el1(entry);
                 asm::write_spsr_el1(spsr_el1h());
                 return 1;
@@ -572,6 +585,18 @@ fn handle_svc(slot: u64, esr: Esr, elr: u64, spsr: u64, frame: u64) -> u64 {
                 {
                     asm::write_elr_el1(entry);
                     asm::write_spsr_el1(spsr_el1h());
+                }
+                return 1;
+            }
+            // **KT-432c** (`D2-309`, mốc 2a) — pha ramdisk chỉ dùng ba syscall không `Yield`;
+            // nếu core vẫn trả `Switched` thì coi như `Return` (kernel là scheduler tuần tự) —
+            // cùng khuôn `k5user`/`pshell`, không có nhánh chết.
+            if crate::ramdisk::active() {
+                asm::frame_set(frame, FRAME_X0, 0);
+                asm::frame_set(frame, FRAME_X1, 0);
+                asm::frame_set(frame, FRAME_X2, 0);
+                for index in 0..4 {
+                    asm::frame_set(frame, FRAME_X3 + index, 0);
                 }
                 return 1;
             }

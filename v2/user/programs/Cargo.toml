@@ -48,6 +48,14 @@ path = "u1a.rs"
 name = "elfprobe"
 path = "elfprobe.rs"
 
+# **KT-432c** (`D2-309`, mốc 2a parity aarch64) — `hi.elf`: chương trình **thứ hai** của bảng
+# "ramdisk" trong ảnh aarch64 (`vifast-kbin-aarch64/src/ramdisk.rs`), chạy ở EL0 khi pshell gõ
+# `run hi`. Cùng `vifast-kbuild` biên dịch cho `aarch64-unknown-none`; không phải tệp của đường
+# sản phẩm (chỉ ảnh kiểm nhúng cả bảng).
+[[bin]]
+name = "hi"
+path = "hi.rs"
+
 # `--cfg` riêng của từng ảnh do `build.rs` cấp (`shell_fs`, `shell_net`, `shell_exec`,
 # `product_net`, `rt_alloc`, `mut_*`). Khai báo để `clippy -D warnings` không báo
 # `unexpected_cfgs`; bước `step_user_workspace` của `v2 check` bật đúng bộ cờ của **ảnh sản

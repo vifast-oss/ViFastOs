@@ -42,14 +42,17 @@
 # `ecam_block_ok=0` (ECAM map bằng lá 4 KiB thay block 2 MiB) đều phải ĐỎ; cộng **ca âm (x) của
 # KT-305** — log có `blocks_split=0` (unmap block **không** chia nhỏ) phải ĐỎ; cộng **ca âm (dd)
 # của KT-432a** — thiếu dòng `# umode: exec entry=` (ELF U-mode không được nạp/chạy ở EL0) phải
-# ĐỎ (**22 ca âm**). Nhờ vậy
+# ĐỎ; cộng **hai ca âm (ee)/(ff) của KT-432c** — thiếu dòng `# umode: ramdisk run name=nosuch
+# ok=0 err=NoSuchProgram` (ca âm tên lạ **không** còn mã lỗi có tên) và thiếu dòng
+# `# umode: ramdisk run name=hi …` (chương trình **thứ hai** không chạy) đều phải ĐỎ
+# (**24 ca âm**). Nhờ vậy
 # mỗi lần chạy runner vừa
 # chứng minh ảnh boot sạch, vừa chứng minh bộ kiểm **không phải dấu cao su** — không có đường
 # "PASS giả".
 #
 # Biến môi trường (dùng cho ca âm và cho đo lại):
 #   EXPECT_MARKER   dòng marker phải xuất hiện đúng 1 lần (mặc định `# viFastOs aarch64: boot ok`)
-#   EXPECT_TESTS    số ca TAP (mặc định 35 — KT-253 thêm 2 ca nửa cao/physmap, KT-254 thêm 2 ca
+#   EXPECT_TESTS    số ca TAP (mặc định 36 — KT-253 thêm 2 ca nửa cao/physmap, KT-254 thêm 2 ca
 #                   VSpace/fault, KT-259 thêm 3 ca SMP: hart 1 online, IPI 0->1, cả hai hart báo,
 #                   KT-262 thêm 3 ca TLBI/smp 4, KT-269 thêm 3 ca U-mode: EL0 vào được, `svc`
 #                   được xử lý, EL0 chạy tiếp sau `svc` rồi `Exit`, **KT-273 thêm 3 ca PCI/blk**:
@@ -204,7 +207,7 @@ IMAGE="$IMG_DIR/vifast-kbin-aarch64"
 # **KT-338c** (D2-08) — **hai** ảnh từ **một** crate, khác feature (cùng khuôn `run-x86_64.sh`
 # của KT-340a):
 #   - ảnh **sản phẩm** `$PRODUCT_IMAGE`: build **không** feature `ktest` ⇒ 0 harness marker;
-#   - ảnh **kiểm** `$KTEST_IMAGE`: build `--features ktest` ⇒ TAP 35 (giữ nguyên hợp đồng cũ).
+#   - ảnh **kiểm** `$KTEST_IMAGE`: build `--features ktest` ⇒ TAP 36 (KT-432c thêm ca ramdisk).
 # Runner build **cả hai**, giữ bản sao trong `$LOGDIR` để ảnh kiểm không đè ảnh sản phẩm; mọi
 # phép kiểm TAP bên dưới chạy trên ảnh kiểm (đúng nghĩa "ảnh test không nằm trong ảnh sản phẩm").
 # Dòng halt của ảnh **sản phẩm** (in sau marker, trước PSCI `SYSTEM_OFF`).
@@ -244,7 +247,11 @@ EXPECT_MARKER="${EXPECT_MARKER:-# viFastOs aarch64: boot ok}"
 # **KT-432a** (`D2-296`, mốc 1) — ảnh kiểm thêm **1 TAP** (35: `umode: elf exec
 # (DebugPutStr+Clock+Exit)` — một ELF U-mode nhúng được nạp vào VSpace user, chạy ở EL0, gọi ba
 # syscall; `src/elfprobe.rs`) ⇒ 34 → **35 TAP**. Số TAP **chỉ tăng**, không đổi số của TAP cũ.
-EXPECT_TESTS="${EXPECT_TESTS:-35}"
+# **KT-432c** (`D2-309`, mốc 2a) — ảnh kiểm thêm **1 TAP** (36: `umode: ramdisk run` — "ramdisk"
+# là bảng tĩnh `{tên, bytes}` **hai** chương trình trong ảnh (`src/ramdisk.rs`), lệnh
+# `run <tên>` của pshell chọn chương trình, chạy ở EL0 rồi **quay lại pshell**; kèm ca âm tên lạ
+# `err=NoSuchProgram`) ⇒ 35 → **36 TAP**. Số TAP **chỉ tăng**, không đổi số của TAP cũ.
+EXPECT_TESTS="${EXPECT_TESTS:-36}"
 # **KT-339** — feature của ảnh **kiểm**: mặc định `ktest`; đột biến đặt
 # `KTEST_FEATURES="ktest,mut-info-x1"` (hai đột biến bắt buộc của KT-339) để cùng một runner
 # chứng minh TAP mới **ĐỎ** — không cần script QEMU thứ hai (một đường boot duy nhất).
@@ -720,6 +727,121 @@ check_elfprobe() {
     n="$(grep -Fxc 'ok 35 - umode: elf exec (DebugPutStr+Clock+Exit)' "$log" || true)"
     if [ "${n:-0}" -ne 1 ]; then
         echo "# dòng 'ok 35 - umode: elf exec (DebugPutStr+Clock+Exit)' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
+    return "$bad"
+}
+
+# ------------------------------------------------------- kiểm pha ramdisk (KT-432c, mốc 2a)
+# **Bằng chứng kernel-side** của mốc 2a parity aarch64 (`D2-309`): "ramdisk" = bảng tĩnh
+# `{tên, bytes}` với **hai** chương trình trong ảnh (`vifast-kbin-aarch64/src/ramdisk.rs`), và
+# pshell (kernel-mode) có lệnh `run <tên>` chọn chương trình. Bằng chứng gồm bốn nhóm, mọi số
+# đọc từ log (không hard-code số đo):
+#
+#   `# umode: ramdisk table entries=2 names=hello,hi hello_bytes=… hi_bytes=… hello_pages=…
+#    hi_pages=… frames_used=… frames_total=… frames_left=… ok=1`
+#       bảng có **đúng hai** mục và **cả hai** đã được nạp thật (`bytes` > 0, `pages` > 0). Một
+#       chương trình thì "chọn theo tên" chỉ là đường duy nhất đổi nhãn — đúng thứ `KT-432c` đóng.
+#   `pshell> run hello` / `pshell> run hi`
+#       lệnh `run` **đi qua pshell** (echo trước khi thực thi): nếu ảnh tự chạy ELF mà không có
+#       vòng lệnh của shell thì hai dòng này không tồn tại.
+#   `# umode: ramdisk run name=nosuch ok=0 err=NoSuchProgram`
+#       ca âm **có tên**: tên không có trong bảng ⇒ lỗi **có mã**, **không** PANIC (dòng `PANIC`
+#       bị `check_log` chặn toàn cục). Đây là khác biệt giữa "từ chối có tên" và "halt".
+#   `# umode: ramdisk run name=hi bytes=… pages=… entry=0x… exit=0 puts=… clock1=… clock2=…
+#    tcb=Inactive frames_left=… ok=1`
+#       chương trình **thứ hai** chạy thật ở EL0: `exit=0`, `puts` ≥ 2 (kernel đếm từ kết quả
+#       `dispatch`, không tin lời EL0), `clock1` > 0 và `clock2` ≥ `clock1`, `tcb=Inactive` (kernel
+#       đọc `Machine`) — tức đã **quay lại pshell** sau `Exit`.
+#
+# TAP 36 vẫn có thể `ok` nếu ảnh tự khai — bốn nhóm dòng này (kernel đọc `dispatch`/`Machine`) là
+# thứ không được thiếu.
+check_ramdisk() {
+    local log="$1" bad=0 n line puts clock1 clock2
+    n="$(grep -cE '^# umode: ramdisk table ' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# umode: ramdisk table …' xuất hiện ${n:-0} lần, cần đúng 1 (KT-432c)"
+        bad=1
+    fi
+    line="$(grep -E '^# umode: ramdisk table ' "$log" || true)"
+    for want in "entries=2" "names=hello,hi" "ok=1"; do
+        case "$line" in
+            *"$want"*) ;;
+            *)
+                echo "# dòng '# umode: ramdisk table' không có '$want' (bảng phải có hai chương trình đã nạp)"
+                bad=1
+                ;;
+        esac
+    done
+    for want in 'hello_bytes=[1-9][0-9]*' 'hi_bytes=[1-9][0-9]*' \
+        'hello_pages=[1-9][0-9]*' 'hi_pages=[1-9][0-9]*'; do
+        printf '%s\n' "$line" | grep -qE " $want( |$)" || {
+            echo "# dòng '# umode: ramdisk table' thiếu '$want' (chương trình chưa nạp / bytes = 0)"
+            bad=1
+        }
+    done
+    # Lệnh `run` phải đi qua pshell: đúng một lần mỗi dòng echo của vòng lệnh.
+    for want in 'pshell> run hello' 'pshell> run nosuch' 'pshell> run hi'; do
+        n="$(grep -Fxc "$want" "$log" || true)"
+        if [ "${n:-0}" -ne 1 ]; then
+            echo "# dòng '$want' xuất hiện ${n:-0} lần, cần đúng 1 (lệnh run của pshell)"
+            bad=1
+        fi
+    done
+    # Ca âm **có tên** — không PANIC, có mã lỗi.
+    n="$(grep -cE '^# umode: ramdisk run name=nosuch ok=0 err=NoSuchProgram$' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# umode: ramdisk run name=nosuch ok=0 err=NoSuchProgram' xuất hiện ${n:-0} lần, cần đúng 1 (ca âm có tên)"
+        bad=1
+    fi
+    # Chương trình **thứ hai** (`hi`) chạy sạch ở EL0 — số đo kernel-side.
+    n="$(grep -cE '^# umode: ramdisk run name=hi bytes=[1-9][0-9]* pages=[1-9][0-9]* ' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# umode: ramdisk run name=hi bytes=… pages=…' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
+    line="$(grep -E '^# umode: ramdisk run name=hi ' "$log" || true)"
+    for want in "exit=0" "tcb=Inactive" "ok=1"; do
+        case "$line" in
+            *"$want"*) ;;
+            *)
+                echo "# dòng '# umode: ramdisk run name=hi' không có '$want'"
+                bad=1
+                ;;
+        esac
+    done
+    puts="$(printf '%s\n' "$line" | sed -n 's/.* puts=\([0-9][0-9]*\) .*/\1/p')"
+    clock1="$(printf '%s\n' "$line" | sed -n 's/.* clock1=\([0-9][0-9]*\) .*/\1/p')"
+    clock2="$(printf '%s\n' "$line" | sed -n 's/.* clock2=\([0-9][0-9]*\) .*/\1/p')"
+    if [ -z "$puts" ] || [ "$puts" -lt 2 ]; then
+        echo "# dòng '# umode: ramdisk run name=hi' có puts='${puts:-none}', cần ≥ 2 (DebugPutStr từ EL0)"
+        bad=1
+    fi
+    if [ -z "$clock1" ] || [ "$clock1" -eq 0 ]; then
+        echo "# dòng '# umode: ramdisk run name=hi' có clock1='${clock1:-none}', cần > 0 (ClockRead)"
+        bad=1
+    fi
+    if [ -z "$clock2" ] || [ -z "$clock1" ] || [ "$clock2" -lt "$clock1" ]; then
+        echo "# dòng '# umode: ramdisk run name=hi' có clock2='${clock2:-none}' < clock1='${clock1:-none}' (đồng hồ lùi)"
+        bad=1
+    fi
+    # Dòng tổng của vòng lệnh phải thấy **cả** một lần chạy thành công **và** một ca âm có tên.
+    line="$(grep -E '^# umode: ramdisk summary ' "$log" || true)"
+    n="$(grep -cE '^# umode: ramdisk summary ' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# umode: ramdisk summary …' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
+    for want in "neg=[1-9][0-9]*" "table=1" "chain=1"; do
+        printf '%s\n' "$line" | grep -qE " $want( |$)" || {
+            echo "# dòng '# umode: ramdisk summary' thiếu '$want'"
+            bad=1
+        }
+    done
+    # Nhãn TAP cuối phải **đích danh** (một `ok 36` cùng số nhưng nhãn khác ⇒ ĐỎ).
+    n="$(grep -Fxc 'ok 36 - umode: ramdisk run' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng 'ok 36 - umode: ramdisk run' xuất hiện ${n:-0} lần, cần đúng 1"
         bad=1
     fi
     return "$bad"
@@ -1369,6 +1491,7 @@ check_log() {
     check_tlbi "$log" || bad=1
     check_umode "$log" || bad=1
     check_elfprobe "$log" || bad=1
+    check_ramdisk "$log" || bad=1
     check_pci "$log" || bad=1
     check_wx "$log" || bad=1
     check_core "$log" || bad=1
@@ -1738,6 +1861,48 @@ selftest_negative() {
         fails=$((fails + 1))
     else
         echo "ok $n - ca âm (dd): thiếu dòng '# umode: exec entry=' ⇒ ĐỎ ($(head -1 "$tmp/dd.out"))"
+    fi
+
+    # (ee) **`KT-432c`** (`D2-309`, mốc 2a) — xoá dòng ca âm **có tên** của lệnh `run <tên>`:
+    # `check_log` vẫn thấy plan `1..36` + đủ 36 dòng `ok` (ảnh tự khai TAP 36), nhưng phép kiểm
+    # "tên lạ ⇒ `err=NoSuchProgram`, không PANIC" **không** còn bằng chứng ⇒ phải ĐỎ. Ca này
+    # chứng minh `check_ramdisk` không phải "dấu cao su" ở đúng nhóm ca âm của mốc 2a.
+    n=$((n + 1))
+    cases=$((cases + 1))
+    grep -vF '# umode: ramdisk run name=nosuch ok=0 err=NoSuchProgram' "$good" >"$tmp/ee.log" 2>/dev/null || true
+    ee_mut="$(grep -cE '^# umode: ramdisk run name=nosuch ' "$tmp/ee.log" || true)"
+    if [ "${ee_mut:-0}" -ne 0 ]; then
+        echo "not ok $n - ca âm (ee): KHÔNG xoá được dòng '# umode: ramdisk run name=nosuch …'"
+        fails=$((fails + 1))
+    elif check_log "$tmp/ee.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/ee.out" 2>&1; then
+        echo "not ok $n - ca âm (ee): thiếu ca âm có tên của ramdisk mà kiểm vẫn XANH"
+        fails=$((fails + 1))
+    elif ! grep -qF "NoSuchProgram" "$tmp/ee.out"; then
+        echo "not ok $n - ca âm (ee): ĐỎ nhưng KHÔNG phải lý do 'NoSuchProgram' ($(head -1 "$tmp/ee.out"))"
+        fails=$((fails + 1))
+    else
+        echo "ok $n - ca âm (ee): thiếu dòng ca âm 'NoSuchProgram' ⇒ ĐỎ ($(head -1 "$tmp/ee.out"))"
+    fi
+
+    # (ff) **`KT-432c`** — xoá dòng **kết quả** của chương trình thứ hai (`# umode: ramdisk run
+    # name=hi … exit=0 … ok=1`): TAP 36 vẫn `ok` theo lời ảnh, nhưng **không** còn bằng chứng
+    # kernel-side rằng `hi` đã chạy ở EL0 rồi thoát sạch ⇒ phải ĐỎ. Đây là ca âm đóng đúng lỗ
+    # "chương trình thứ hai không chạy mà TAP vẫn xanh".
+    n=$((n + 1))
+    cases=$((cases + 1))
+    grep -vE '^# umode: ramdisk run name=hi ' "$good" >"$tmp/ff.log" 2>/dev/null || true
+    ff_mut="$(grep -cE '^# umode: ramdisk run name=hi ' "$tmp/ff.log" || true)"
+    if [ "${ff_mut:-0}" -ne 0 ]; then
+        echo "not ok $n - ca âm (ff): KHÔNG xoá được dòng '# umode: ramdisk run name=hi …'"
+        fails=$((fails + 1))
+    elif check_log "$tmp/ff.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/ff.out" 2>&1; then
+        echo "not ok $n - ca âm (ff): thiếu bằng chứng chạy chương trình thứ hai mà kiểm vẫn XANH"
+        fails=$((fails + 1))
+    elif ! grep -qF "ramdisk run name=hi" "$tmp/ff.out"; then
+        echo "not ok $n - ca âm (ff): ĐỎ nhưng KHÔNG phải lý do 'ramdisk run name=hi' ($(head -1 "$tmp/ff.out"))"
+        fails=$((fails + 1))
+    else
+        echo "ok $n - ca âm (ff): thiếu dòng chạy 'hi' ⇒ ĐỎ ($(head -1 "$tmp/ff.out"))"
     fi
 
     NEG_CASES=$cases

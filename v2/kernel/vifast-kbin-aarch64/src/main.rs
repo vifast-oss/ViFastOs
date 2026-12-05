@@ -145,6 +145,14 @@ mod k5user;
 #[cfg(feature = "ktest")]
 mod elfprobe;
 
+/// **KT-432c** (`D2-309`, mốc 2a) — "ramdisk" tối thiểu trong ảnh aarch64: bảng `{tên, bytes}` với
+/// **hai** chương trình (`hello` = probe `KT-432a`, `hi` = `v2/user/programs/hi.rs`) + lệnh
+/// `run <tên>` của pshell (kernel-mode). Nạp cả hai ELF ở `high_entry` (nơi còn `&mut VSpace`),
+/// rồi lệnh `run` chọn chương trình theo tên và **quay lại pshell** sau `Exit` — TAP 36, cộng ca
+/// âm **có tên** (`run nosuch` ⇒ `err=NoSuchProgram`, không PANIC). Chỉ ảnh kiểm (D2-08).
+#[cfg(feature = "ktest")]
+mod ramdisk;
+
 /// **KT-412** (`D2-259` mục 6) — bộ ca **SMP dùng chung** (`vifast_ktest::smp_suite`, TAP 47..49)
 /// trên `Machine` thật của ảnh: `set_harts(n)` từ `BootInfo`, 4 hart preemptive, luật đọc
 /// `published` §4.16. Cùng **một** hàm mà ảnh `riscv64` gọi. Chỉ ảnh kiểm (D2-08).
@@ -421,8 +429,11 @@ pub(crate) fn vector_base() -> u64 {
 /// `vifast_ktest::smp_suite`).
 /// **KT-432a** (`D2-296`, mốc 1 parity aarch64): 34 → **35** — TAP cuối là
 /// `umode: elf exec (DebugPutStr+Clock+Exit)` (một ELF U-mode nạp từ `include_bytes!`, chạy ở
-/// EL0, ba syscall; see `elfprobe.rs`). Chỉ **tăng**, không đổi số của TAP cũ.
-pub const TAP_TESTS: usize = 35;
+/// EL0, ba syscall; see `elfprobe.rs`).
+/// **KT-432c** (`D2-309`, mốc 2a): 35 → **36** — TAP cuối là `umode: ramdisk run` (RAMDISK hai
+/// chương trình trong ảnh + lệnh `run <tên>` của pshell; lần chạy `hi` ở EL0, ca âm tên lạ có
+/// mã lỗi **có tên** không PANIC; see `ramdisk.rs`). Chỉ **tăng**, không đổi số của TAP cũ.
+pub const TAP_TESTS: usize = 36;
 
 /// In một dòng TAP `ok N - <tên>` / `not ok N - <tên>`; trả `ok`.
 ///

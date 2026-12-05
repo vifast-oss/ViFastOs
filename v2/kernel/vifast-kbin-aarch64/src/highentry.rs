@@ -472,5 +472,15 @@ pub extern "C" fn high_entry() -> ! {
         let _ = writeln!(console, "PANIC: umode: không nạp được ELF probe (KT-432a)");
         debug_halt(3)
     }
+    // **KT-432c** (`D2-309`, mốc 2a) — nạp **chương trình thứ hai** của bảng "ramdisk" (`hi`) +
+    // stack một trang. Đây là chỗ **duy nhất** còn `&mut VSpace`; lệnh `run <tên>` của pshell
+    // chạy sau đó chỉ đọc bảng đã đo rồi `eret` (xem `ramdisk.rs` §"vì sao nạp ở đây").
+    if !crate::ramdisk::load(&mut vs, &mut console) {
+        let _ = writeln!(
+            console,
+            "PANIC: ramdisk: không nạp được chương trình thứ hai (KT-432c)"
+        );
+        debug_halt(3)
+    }
     umode::run(&mut console, &mut vs, text_start)
 }
