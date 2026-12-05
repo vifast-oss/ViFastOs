@@ -1322,14 +1322,14 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                         );
                     }
                     proc_exec::Outcome::Failed(code) => {
-                        // Bằng chứng **có ích** (không phải debug tạm): ngân sách object/mapping
-                        // còn lại lúc `exec` hỏng — đây là nút thắt của ảnh `product-all`
-                        // (`shell + fs U-mode` giữ VSpace sống cả phiên).
+                        // Bằng chứng: ngân sách object/mapping còn lại lúc `exec` hỏng (nút thắt
+                        // ảnh `product-all`); **`KT-433`**: `name=` cho mã lỗi có tên.
                         let counts = vifast_plat_riscv64::obj::layer().counts();
                         let mut w = PlatformWriter(platform);
                         let _ = writeln!(
                             w,
-                            "# product exec: err={code} mappings={} frames={} objects={} caps={} vspaces={}",
+                            "# product exec: err={code} name={} mappings={} frames={} objects={} caps={} vspaces={}",
+                            proc_exec::err_name(code),
                             counts.mappings,
                             counts.frames,
                             counts.objects,
