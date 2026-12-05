@@ -1,0 +1,45 @@
+== arch riscv64 ==
+# repro-check: ảnh phát hành (không được đổi) sha256=6109273211632d624b71f61fbb2c2a6715e65e4e96434eebeaad7d4571923304
+# repro-check: ca âm A1-175 OK — target dir trong cây nguồn bị từ chối (không build)
+# repro-check: mode=normal arch=riscv64 head=4380bed1e34ab84763a3716b97035d16db8cf79a dirty_paths=0 files=762
+# repro-check: gốc ngắn = /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt79-repro.rJDnvFa9/repro-a
+# repro-check: gốc dài  = /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt79-repro.rJDnvFa9/repro-a-very-long-directory-name-for-absolute-path-embedding-0123456789
+# repro-check: ảnh phát hành KHÔNG đổi (sha256=6109273211632d624b71f61fbb2c2a6715e65e4e96434eebeaad7d4571923304)
+# repro-check: máy [Darwin arm64] | rustc 1.100.0 (0ef1bc386 2026-11-09) | toolchain=stable-aarch64-apple-darwin (default) 
+# repro-check: [1] /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt79-repro.rJDnvFa9/repro-a
+#              sha256=6420c0fc8da62845f4e8207d92e86c9f98cf54aff7f57dce77edcfa17fb3084f size=108920 build=f49f11932cbdfc27 text=73284
+# repro-check: [2] /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt79-repro.rJDnvFa9/repro-a-very-long-directory-name-for-absolute-path-embedding-0123456789
+#              sha256=6420c0fc8da62845f4e8207d92e86c9f98cf54aff7f57dce77edcfa17fb3084f size=108920 build=f49f11932cbdfc27 text=73284
+PASS: build tái lập byte — 2 đường dẫn tuyệt đối khác nhau, cùng sha256=6420c0fc8da62845f4e8207d92e86c9f98cf54aff7f57dce77edcfa17fb3084f size=108920 (build=f49f11932cbdfc27 text=73284)
+# OD-K6-3 cần thêm vế **2 máy**: chạy cùng lệnh này trên máy thứ hai rồi so sha256 (k6-repro.md §6)
+== arch riscv64 rc=0 ==
+== arch aarch64 ==
+# repro-check: ảnh phát hành (không được đổi) sha256=dca280c841cf4af9e024176aa5e5a065fe22bd02690c2b55996bc06952c601fb
+# repro-check: ca âm A1-175 OK — target dir trong cây nguồn bị từ chối (không build)
+# repro-check: mode=normal arch=aarch64 head=4380bed1e34ab84763a3716b97035d16db8cf79a dirty_paths=0 files=762
+# repro-check: gốc ngắn = /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt79-repro.SrJ6MfxE/repro-a
+# repro-check: gốc dài  = /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt79-repro.SrJ6MfxE/repro-a-very-long-directory-name-for-absolute-path-embedding-0123456789
+# repro-check: ảnh phát hành KHÔNG đổi (sha256=dca280c841cf4af9e024176aa5e5a065fe22bd02690c2b55996bc06952c601fb)
+# repro-check: máy [Darwin arm64] | rustc 1.100.0 (0ef1bc386 2026-11-09) | toolchain=stable-aarch64-apple-darwin (default) 
+# repro-check: [1] /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt79-repro.SrJ6MfxE/repro-a
+#              sha256=7c52ae89ade219e32a580dc974c4d31d045d09a303c5c5cc8384ed511069f9f0 size=99704 build=97a8d3d77cb27d71 text=17200
+# repro-check: [2] /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt79-repro.SrJ6MfxE/repro-a-very-long-directory-name-for-absolute-path-embedding-0123456789
+#              sha256=7c52ae89ade219e32a580dc974c4d31d045d09a303c5c5cc8384ed511069f9f0 size=99704 build=97a8d3d77cb27d71 text=17200
+PASS: build tái lập byte — 2 đường dẫn tuyệt đối khác nhau, cùng sha256=7c52ae89ade219e32a580dc974c4d31d045d09a303c5c5cc8384ed511069f9f0 size=99704 (build=97a8d3d77cb27d71 text=17200)
+# OD-K6-3 cần thêm vế **2 máy**: chạy cùng lệnh này trên máy thứ hai rồi so sha256 (k6-repro.md §6)
+== arch aarch64 rc=0 ==
+== arch x86_64 ==
+# repro-check: ảnh phát hành (không được đổi) sha256=83f86cdb1e9fbbebb96c6bdd6e7bc32ab2db377524fdaf56ae0dd9d504948972
+# repro-check: ca âm A1-175 OK — target dir trong cây nguồn bị từ chối (không build)
+# repro-check: mode=normal arch=x86_64 head=4380bed1e34ab84763a3716b97035d16db8cf79a dirty_paths=0 files=762
+# repro-check: gốc ngắn = /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt79-repro.YKH4EM88/repro-a
+# repro-check: gốc dài  = /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt79-repro.YKH4EM88/repro-a-very-long-directory-name-for-absolute-path-embedding-0123456789
+# repro-check: ảnh phát hành KHÔNG đổi (sha256=83f86cdb1e9fbbebb96c6bdd6e7bc32ab2db377524fdaf56ae0dd9d504948972)
+# repro-check: máy [Darwin arm64] | rustc 1.100.0 (0ef1bc386 2026-11-09) | toolchain=stable-aarch64-apple-darwin (default) 
+# repro-check: [1] /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt79-repro.YKH4EM88/repro-a
+#              sha256=70fcee3d86ae85274e48fce83105aed8069c5828e086b1e4b75136d1d9c7dab6 size=86880 build=19ebff67be6f2d1e text=69632
+# repro-check: [2] /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt79-repro.YKH4EM88/repro-a-very-long-directory-name-for-absolute-path-embedding-0123456789
+#              sha256=70fcee3d86ae85274e48fce83105aed8069c5828e086b1e4b75136d1d9c7dab6 size=86880 build=19ebff67be6f2d1e text=69632
+PASS: build tái lập byte — 2 đường dẫn tuyệt đối khác nhau, cùng sha256=70fcee3d86ae85274e48fce83105aed8069c5828e086b1e4b75136d1d9c7dab6 size=86880 (build=19ebff67be6f2d1e text=69632)
+# OD-K6-3 cần thêm vế **2 máy**: chạy cùng lệnh này trên máy thứ hai rồi so sha256 (k6-repro.md §6)
+== arch x86_64 rc=0 ==

@@ -1,0 +1,13 @@
+# repro-check: ảnh phát hành (không được đổi) sha256=6109273211632d624b71f61fbb2c2a6715e65e4e96434eebeaad7d4571923304
+# repro-check: ca âm A1-175 OK — target dir trong cây nguồn bị từ chối (không build)
+# repro-check: mode=negative arch=riscv64 head=4380bed1e34ab84763a3716b97035d16db8cf79a dirty_paths=0 files=762
+# repro-check: gốc ngắn = /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt79-repro.qqfrCKoZ/repro-a
+# repro-check: gốc dài  = /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt79-repro.qqfrCKoZ/repro-a-very-long-directory-name-for-absolute-path-embedding-0123456789
+# repro-check: ảnh phát hành KHÔNG đổi (sha256=6109273211632d624b71f61fbb2c2a6715e65e4e96434eebeaad7d4571923304)
+# repro-check: máy [Darwin arm64] | rustc 1.100.0 (0ef1bc386 2026-11-09) | toolchain=stable-aarch64-apple-darwin (default) 
+# repro-check: [1] /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt79-repro.qqfrCKoZ/repro-a
+#              sha256=c71010801e6a908fc9a308637c1f85d9b2afe878fa29411715317b802895f34a size=108920 build=a20c4bdb446a19a0 text=73284
+# repro-check: [2] /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt79-repro.qqfrCKoZ/repro-a-very-long-directory-name-for-absolute-path-embedding-0123456789
+#              sha256=0fa53036755bd2f39e0ed5b8e2fc8923ebc75a7188f3f68580c9d7c7e5038e95 size=108920 build=98fac43a79d697c5 text=73284
+RED: ca âm đạt — tắt --remap-path-prefix, hai đường dẫn cho sha KHÁC (c71010801e6a908fc9a308637c1f85d9b2afe878fa29411715317b802895f34a vs 0fa53036755bd2f39e0ed5b8e2fc8923ebc75a7188f3f68580c9d7c7e5038e95)
+# đây là kết quả MONG ĐỢI của '--negative'; lần chạy thường (không cờ) mới phải xanh
