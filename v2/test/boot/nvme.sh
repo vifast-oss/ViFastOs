@@ -348,8 +348,11 @@ else
     # lên thật (`# product ns: … namesrv=1`), phục vụ `ns.vidl`, và **bốn ca âm có tên** (bảng
     # nháp lúc khởi động — không đụng bảng thật).
     # -----------------------------------------------------------------------------------------
-    check "KT-425: namesrv là tiến trình U-mode độc lập (rig + lazy sau exec)" \
-        "$LOG" '^# product ns: u-mode rig ep=28 tcb=[0-9]+ mappings=[0-9]+ namesrv=1 lazy=1$'
+    # **`KT-436b`** — `NS_EP`+`Reply` dựng **lúc dựng rig ảnh** (`proc_namesrv::rig`) và ELF
+    # namesrv nạp **sớm** (trước `netsrv`) trên ảnh có NIC ⇒ `early=1` (đường không NIC giữ
+    # `early=0`, nạp trễ sau `exec`). Cùng dòng evidence, khác cờ.
+    check "KT-425/KT-436b: namesrv là tiến trình U-mode độc lập (rig + nạp sớm trước netsrv)" \
+        "$LOG" '^# product ns: u-mode rig ep=28 tcb=[0-9]+ mappings=[0-9]+ namesrv=1 early=1$'
     check "KT-425: namesrv lên + bố cục cap (ep=28, reply=29, window 13..16, cap_base=48)" \
         "$LOG" '^# ns: up ep=28 reply=29 window=13,14,15,16 cap_base=48 entries=8$'
     check "KT-425 ca âm: tra tên chưa đăng ký ⇒ SlotEmpty(8) có tên" \
@@ -362,14 +365,16 @@ else
         "$LOG" '^# ns: neg register name=k8 err=Busy\(14\) got=14 entries=8 failclosed=1$'
     check "KT-425: fssrv tra blk **trước** khi có ai đăng ký ⇒ namesrv trả SlotEmpty có tên" \
         "$LOG" '^# fs: ns lookup name=blk err=SlotEmpty failclosed=1$'
-    # **`KT-436`** — `netsrv` gọi `ns.register(name="net")` **một lần** ngay sau khi driver lên.
-    # Hôm nay rig `proc_netsrv` **chưa** cấp `NS_EP` (ô 28 — `KT-425` chỉ copy cho `fs`/`nvme`) và
-    # `namesrv` chỉ được nạp **sau `exec` đầu tiên** (trong khi `netsrv` chạy **trước** `exec` rồi
-    # `Exit`) ⇒ `Call(28)` trả `InvalidCapability (1)`. Phép kiểm neo **đúng** dòng evidence có tên
-    # thay vì bỏ qua im lặng: khi `KT-436b` (kernel) cấp cap, cùng lời gọi chuyển `ok=1 cap=ok` và
-    # kỳ vọng dưới đây **phải** đổi theo — chủ ý, để không hồi quy âm thầm.
-    check "KT-436: netsrv gọi ns.register(net) — rig chưa cấp NS_EP ⇒ InvalidCapability có tên" \
-        "$LOG" '^# ns: register name=net ep=9 ok=0 err=InvalidCapability\(1\) cap=none$'
+    # **`KT-436b`** — rig `proc_netsrv` **cấp** `NS_EP` (ô 28) và `namesrv` nạp **trước** netsrv
+    # ⇒ `ns.register(name="net")` đi qua `Call` thật và trả **cap thật** (`ok=1 cap=ok`).
+    # Hai dòng độc lập: (a) namesrv ghi nhận tên + giữ cap (`ep=48` = `CAP_BASE` của bảng),
+    # (b) netsrv nhận `u32 status = 0` của `register`.
+    check "KT-436b: namesrv nhận register(net) + giữ cap Endpoint (ep=48 = cap_base)" \
+        "$LOG" '^# ns: register name=net ep=48 ok=1 cap=ok$'
+    check "KT-436b: netsrv gọi ns.register(net) — có NS_EP ô 28 ⇒ ok=1 cap=ok" \
+        "$LOG" '^# ns: register name=net ep=9 ok=1 cap=ok$'
+    check "KT-436b: netsrv rút tên khi thoát — namesrv xoá cap đã giữ (CNode.Delete)" \
+        "$LOG" '^# ns: unregister name=net ok=1$'
     check_absent "KT-436 ca âm: gpu/input/rng không chạy trong ảnh product-all ⇒ không có dòng ns.register" \
         "$LOG" '^# ns: register name=(gpu|input|rng)'
     check "fssrv mount ok trên đĩa **NVMe** (# fs: mount ok medium=nvme)" \

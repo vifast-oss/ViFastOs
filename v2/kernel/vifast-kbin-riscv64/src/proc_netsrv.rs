@@ -30,12 +30,31 @@
 //! của driver rơi đúng leaf đó (`D2-99(f)`: driver không chọn offset, watermark tuần tự).
 
 use vifast_core::{Machine, ObjId, ObjType, SlotRef};
+use vifast_plat_common::PlatformWriter;
 use vifast_plat_riscv64::pci::{self, BAR_ASSIGN_BASE_NET};
 use vifast_plat_riscv64::pci::{PciError, VirtioKind};
+use vifast_plat_riscv64::trap::TrapFrame;
+use vifast_plat_riscv64::user::{self, Stop};
+use vifast_plat_riscv64::{core_bridge, Riscv64Virt};
 
-use crate::proc_abi::ep;
+use core::fmt::Write;
+
+use crate::proc_abi::SLOT_NETSRV;
 
 use crate::proc_abi::{SLOT_CSPACE, TCB_SLOT_SELF};
+
+/// **`KT-436b`** — ELF U-mode của netsrv (`build.rs` sinh cùng ảnh sản phẩm).
+///
+/// **`KT-421c`** — ảnh `netsrv_qemu.elf` phải **nhỏ** để vừa **64 slot mapping** của VM
+/// (`MAX_MAPPINGS`, bất biến `Machine`): ảnh ~86 KiB = 21 trang + 8 trang stack + IPC đẩy tổng
+/// mapping sống tới ~60, nên KHÔNG được sống đồng thời với `fs_qemu` (30) + shell (18) — xem
+/// `JOURNAL/kt436b-*` (đo được, không suy đoán). `-C opt-level=z` + `panic=abort` + `strip` chỉ
+/// ảnh hưởng **kích thước**, không đổi ngữ nghĩa.
+pub static NETSRV_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/netsrv_qemu.elf"));
+
+/// Số lượt U-mode tối đa chạy `netsrv` **ngay trong khối nạp** (`KT-421c`): đủ cho DHCP + ping +
+/// hai phiên `socket.vidl` + `SERVE_TURNS` vòng phục vụ rồi `Exit` (mỗi lượt là một `turn`).
+const NETSRV_BOOT_TURNS: usize = 64;
 
 // ---------------------------------------------------------------------------------------------
 // Ô cspace **riêng** của netsrv (không thuộc `proc_abi`: app thường không thấy cap nào ở đây)
@@ -157,12 +176,20 @@ pub fn arena(m: &mut Machine) -> Result<vifast_core::CapId, NetOpenError> {
 ///
 /// `root` là CNode gốc ảnh sản phẩm; `us` là cap `Untyped` core ở ô 0 (cùng nguồn byte với
 /// `proc_pci::build`); `vspace` là cap `VSpace` của chương trình do loader trả.
+///
+/// **`KT-436b`** — `ns_grant` ⇔ `namesrv` đã nạp xong (`proc_rt` gọi `proc_namesrv::rig` +
+/// `load_early` **trước** hàm này): copy `NS_EP` (cnode gốc ô 28) sang cnode netsrv ô 28 đúng
+/// khuôn `KT-425` đã copy cho `fs`/`nvme`, để `Call(28)` của `ns.register(name="net")` tới được
+/// server thật. `false` ⇔ không có namesrv ⇒ **không** copy: chương trình in
+/// `InvalidCapability` có tên (fail-closed, đúng hành vi trước `KT-436b`) — không bao giờ để một
+/// `Call` vào endpoint **không có người nhận** (sẽ chặn vô hạn).
 pub fn build(
     m: &mut Machine,
     root: ObjId,
     us: SlotRef,
     vspace: vifast_core::CapId,
     ram: vifast_core::CapId,
+    ns_grant: bool,
 ) -> NetRig {
     // 1) CNode riêng 64 ô — netsrv **không** dùng chung cspace với shell/procsrv (app thường
     //    `35..39` = `0xFFFF`, đúng `D2-274` §2 ca âm).
@@ -190,6 +217,18 @@ pub fn build(
         .expect("KT-421c: add_vm_untyped pci_mmio (khe 5, leaf BAR net)");
     m.put_cap(cnode, PCI_MMIO_SLOT, dev)
         .expect("KT-421c: cap pci_mmio");
+
+    // 2b) **`KT-436b`** — kênh `ns.vidl` (ô 28): copy `NS_EP` từ cnode gốc (đúng khuôn
+    //     `proc_namesrv::share_ns_ep` cho `fs`/`nvme`). Chỉ copy khi `namesrv` **đã** `Recv`
+    //     được (`ns_grant`); ngược lại không có cap nào ở ô 28 và chương trình in
+    //     `InvalidCapability` có tên — không để `Call` chặn vô hạn.
+    if ns_grant {
+        m.copy(
+            SlotRef::new(root, crate::proc_abi::NS_EP),
+            SlotRef::new(cnode, crate::proc_abi::NS_EP),
+        )
+        .expect("KT-436b: cap ns_ep netsrv");
+    }
 
     // 3) Hai endpoint nội ảnh: request (client `socket.vidl`) + reply. Không phải boot ABI
     //    (`R4` chỉ canh bản sao endpoint cũ; đây là cặp **mới** do chính server sở hữu).
@@ -246,4 +285,99 @@ pub fn build(
         dev,
         cnode,
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// **`KT-436b`** — nạp + chạy `netsrv` **một lượt bounded** trong khối nạp của ảnh
+// ---------------------------------------------------------------------------------------------
+
+/// Kết quả khối nạp `netsrv`: TCB (đã `Exit`, VSpace/Frame đã trả), rig cspace (sống tiếp để
+/// probe PCI dùng lại ô 36/39) và mã `Exit`/`Fault`.
+pub struct NetBoot {
+    /// Tác vụ đã chạy xong (giữ để in evidence halt: `ran=1`).
+    pub task: crate::proc_rt::Task,
+    /// Cspace/TCB của netsrv (nguồn cap ô 36/39 cho probe PCI).
+    pub rig: NetRig,
+    /// Mã thoát (`None` ⇔ hết `NETSRV_BOOT_TURNS` mà chưa `Exit`).
+    pub exit: Option<u64>,
+}
+
+/// **`KT-421c`**/**`KT-436b`** — nạp `netsrv_qemu.elf` vào ô [`SLOT_NETSRV`], chạy **bounded** tới
+/// `Exit`, rồi trả VSpace/Frame: ảnh 76 KiB giữ ~30 slot `MAX_MAPPINGS`, để sống thì `Tcb.Exec`
+/// của shell hết slot (`err=3` đã đo) và `fs_qemu` (30 mapping) không nạp được.
+///
+/// **`KT-436b`** — `serve_ns` được gọi mỗi khi `netsrv` chặn/`Yield`: lời `Call(NS_EP)` của
+/// `ns.register(name="net")` chặn tới khi `namesrv` `Recv` + trả lời, mà `namesrv` là một tác vụ
+/// **khác** — thiếu bước chuyển lượt này thì netsrv hết `NETSRV_BOOT_TURNS` trong `Blocked` và
+/// bị `release()` khi còn chờ reply (đo được: `# ns: register … ok=0`).
+///
+/// `None` ⇔ nạp hỏng: đã in dòng **có tên** (`# product load: netsrv …`); caller PANIC có tên.
+pub fn boot(
+    platform: &Riscv64Virt,
+    root: ObjId,
+    us: SlotRef,
+    ram: vifast_core::CapId,
+    ns_grant: bool,
+    serve_ns: &mut dyn FnMut(),
+) -> Option<NetBoot> {
+    let loaded = match user::load_init_slot(NETSRV_ELF, ram, SLOT_NETSRV) {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            let mut w = PlatformWriter(platform);
+            let _ = writeln!(
+                w,
+                "# product load: netsrv that bai kind={} ({:?})",
+                error.name(),
+                error
+            );
+            return None;
+        }
+    };
+    if !loaded.check_ok || loaded.wx_pages != 0 || !loaded.high_half_unmapped {
+        loaded.release();
+        crate::proc_rt::fail(platform, "netsrv: ke hoach nap sai (W^X/cờ)");
+    }
+    // Cspace riêng + 5 cap boot + TCB/SC (+ `NS_EP` ô 28 khi namesrv đã lên).
+    let net_rig = core_bridge::with_machine(|m| build(m, root, us, loaded.vspace, ram, ns_grant));
+    {
+        let mut w = PlatformWriter(platform);
+        let _ = writeln!(
+            w,
+            "# product net: u-mode rig ram_untyped=8MiB dev_pa=0x{:x} ecam=0x{:x} tcb={}",
+            DEV_PA_BASE,
+            vifast_plat_riscv64::pci::ECAM_BASE,
+            net_rig.tcb_obj
+        );
+    }
+    let mut task = crate::proc_rt::Task::new(SLOT_NETSRV, loaded, TrapFrame::zeroed());
+    task.prime();
+    user::enable_multitask(true);
+    let mut turns = 0usize;
+    let mut exit = None;
+    while turns < NETSRV_BOOT_TURNS {
+        turns += 1;
+        match crate::proc_rt::turn(&mut task, net_rig.tcb_obj) {
+            Some(Stop::Exit { code }) => {
+                exit = Some(code);
+                break;
+            }
+            Some(Stop::Fault) => {
+                exit = Some(u64::MAX);
+                break;
+            }
+            Some(Stop::Halt { .. }) => {
+                exit = Some(u64::MAX - 1);
+                break;
+            }
+            // `Call(NS_EP)` chặn ⇒ chuyển **một** lượt cho `namesrv` để reply về ngay trong
+            // cùng vòng nạp (xem đầu hàm).
+            Some(Stop::Yield) | Some(Stop::Blocked(_)) | None => serve_ns(),
+        }
+    }
+    task.release();
+    Some(NetBoot {
+        task,
+        rig: net_rig,
+        exit,
+    })
 }

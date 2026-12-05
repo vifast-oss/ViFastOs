@@ -264,12 +264,13 @@ main() {
         "^# product exec: path=/vishell\\.elf src=fs bytes=${vs_bytes} "
     check "kernel: exec nguyên tử (check=1)" "$log1" \
         '^# product exec: path=/vishell\.elf .*check=1$'
-    # **`KT-436`** — `netsrv` (dịch vụ `net`) gọi `ns.register` **một lần** khi driver lên; boot
-    # này có `-netdev` nên dòng evidence **phải** có mặt. Hôm nay rig `proc_netsrv` chưa cấp
-    # `NS_EP` (ô 28) ⇒ `InvalidCapability (1)` có tên (đo được, không im lặng); khi `KT-436b`
-    # (kernel) cấp cap, dòng chuyển `ok=1 cap=ok` và kỳ vọng này **phải** đổi theo — chủ ý.
-    check "KT-436: netsrv gọi ns.register(net) — rig chưa cấp NS_EP ⇒ InvalidCapability có tên" \
-        "$log1" '^# ns: register name=net ep=9 ok=0 err=InvalidCapability\(1\) cap=none$'
+    # **`KT-436b`** — `netsrv` (dịch vụ `net`) gọi `ns.register` **một lần** khi driver lên; boot
+    # này có `-netdev` nên dòng evidence **phải** có mặt **với cap thật**: rig `proc_netsrv` cấp
+    # `NS_EP` (ô 28) và `namesrv` nạp **trước** netsrv ⇒ `Call` qua tầng IPC thật trả `ok=1`.
+    check "KT-436b: netsrv gọi ns.register(net) — có NS_EP ô 28 ⇒ ok=1 cap=ok" \
+        "$log1" '^# ns: register name=net ep=9 ok=1 cap=ok$'
+    check "KT-436b: netsrv rút tên khi thoát (không để lại cap chết trong bảng)" \
+        "$log1" '^# ns: unregister name=net ok=1$'
     check_absent "KT-436 ca âm: gpu/input/rng không chạy trong ảnh product-all ⇒ không có dòng ns.register" \
         "$log1" '^# ns: register name=(gpu|input|rng)'
     check "boot 1: halt sạch (kernel thoát có kiểm soát)" "$log1" '^# product halt:'

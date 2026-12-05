@@ -27,6 +27,19 @@
 //! không nửa vời. Không có `NS_EP` (namesrv vắng) thì `nvmesrv`/`fs_qemu` **tự** in mã
 //! `InvalidCapability` có tên — không mount nửa đường (xem `v2/user/fssrv/src/ns.rs`).
 //!
+//! # **`KT-436b`** — `rig()` **tách khỏi** `load()`: `NS_EP` + `Reply` có **trước** `netsrv`
+//!
+//! `netsrv` là tiến trình **thứ ba** cần `NS_EP` — nhưng nó chạy **trước** `exec` (bring-up
+//! DHCP/ping trên ảnh sản phẩm), trong khi `load()` của namesrv chỉ chạy **sau** `exec` (ngân
+//! sách mapping). Vì vậy hai **object** của rig (`Endpoint` `NS_EP` ô 28 + `Reply`) được dựng
+//! **lúc dựng rig ảnh** — trước `proc_netsrv::build` — để rig `netsrv` copy được `NS_EP` (ô 28)
+//! như `KT-425` đã copy cho `fs`/`nvme`; ELF vẫn nạp bằng [`load`] **tách rời**.
+//!
+//! Điều kiện an toàn: `NS_EP` chỉ được **trao** cho client khi namesrv **đã** `Recv` được
+//! (`load` trả `Some`) — nếu ngược lại `Call` chặn vô hạn. Đường ảnh `product-all` nạp namesrv
+//! **trước** `netsrv` (cùng khối hình ảnh) nên bất biến đó giữ nguyên; mọi đường hỏng đều
+//! **xoá** `NS_EP` khỏi cnode gốc ([`drop_ns_ep`]) ⇒ giữ đúng fail-closed cũ.
+//!
 //! # `NS_REPLY_SLOT` và receive window
 //!
 //! `ns.vidl` trả lời bằng **reply cap** (spec: "`lookup` trả cap đó trong reply — tầng IPC cài
@@ -39,7 +52,6 @@
 use core::fmt::Write;
 use vifast_core::{CapId, Machine, ObjId, ObjType, SlotRef};
 
-use vifast_plat_common::Platform;
 use vifast_plat_riscv64::trap::{TrapFrame, REG_SP};
 use vifast_plat_riscv64::user::{load_init_slot_with_stack, LoadedInit, USER_STACK_TOP};
 
@@ -80,6 +92,55 @@ pub struct NamesrvRig {
     pub cnode: ObjId,
 }
 
+/// **`KT-436b`** — hai **object** của rig, dựng **lúc dựng rig ảnh** (trước `proc_netsrv::build`).
+///
+/// `ns_ep` **đã** nằm ở cnode gốc ô [`NS_EP`](crate::proc_abi::NS_EP) (client copy từ đó);
+/// `reply` còn **cầm** trong struct này chờ [`build`] đặt vào cnode namesrv ô [`NS_REPLY_SLOT`].
+/// Tách khỏi [`build`] để rig `netsrv` copy được `NS_EP` **trước** khi ELF namesrv được nạp.
+pub struct NsCaps {
+    /// Cap `Endpoint` `NS_EP` (đã `put_cap` vào cnode gốc ô 28).
+    pub ns_ep: CapId,
+    /// Cap `Reply` — nguồn reply cap của `ns.vidl` (`Send(NS_REPLY_SLOT, …)`).
+    pub reply: CapId,
+}
+
+/// **`KT-436b`** — dựng **hai object** của rig namesrv: `Endpoint` `NS_EP` (đặt ngay vào cnode
+/// gốc ô [`NS_EP`](crate::proc_abi::NS_EP)) + `Reply`.
+///
+/// Gọi **một lần** ngay sau `build_rig` (trước `proc_netsrv::build`); cnode/VSpace/TCB vẫn do
+/// [`build`] dựng **sau** khi nạp ELF — phần "ống" (endpoint) rẻ (0 mapping) nên tách được khỏi
+/// phần "nhớ" (6 mapping của ảnh namesrv).
+///
+/// `None` ⇔ `retype`/`put_cap` hỏng: caller in `# product ns: rig=0` và chạy tiếp **không**
+/// namesrv; rig `netsrv` khi đó **không** được cấp `NS_EP` (in `InvalidCapability` có tên).
+pub fn rig(m: &mut Machine, root: ObjId, us: SlotRef) -> Option<NsCaps> {
+    let ns_ep = m.retype(us, ObjType::Endpoint, 0, 0).ok()?;
+    m.put_cap(root, crate::proc_abi::NS_EP, ns_ep).ok()?;
+    let reply = m.retype(us, ObjType::Reply, 0, 0).ok()?;
+    Some(NsCaps { ns_ep, reply })
+}
+
+/// **`KT-436b`** — xoá `NS_EP` khỏi cnode gốc sau một bước dựng rig hỏng.
+///
+/// Giữ **đúng** hợp đồng cũ: endpoint **không có người nhận** thì *không* được tồn tại trong
+/// cspace của khách (`Call` sẽ chặn vô hạn — lý do `KT-425` tạo endpoint muộn). Xoá cap là đủ:
+/// object `Endpoint` chết theo cap cuối (chưa ai copy).
+fn drop_ns_ep(root: ObjId) {
+    let _ = core_bridge::with_machine(|m| m.delete(SlotRef::new(root, crate::proc_abi::NS_EP)));
+}
+
+/// **`KT-436b`** — copy `NS_EP` (cnode gốc ô 28) sang cnode của một client (`fs`/`nvmesrv`).
+///
+/// Chỉ gọi **sau** khi namesrv đã `Recv` được; trả `false` ⇔ copy hỏng (caller in dòng
+/// fail-closed). Dùng lại đúng khuôn `KT-425` (`m.copy` — cùng object, khác cspace).
+pub fn share_ns_ep(m: &mut Machine, root: ObjId, cnode: ObjId) -> bool {
+    m.copy(
+        SlotRef::new(root, crate::proc_abi::NS_EP),
+        SlotRef::new(cnode, crate::proc_abi::NS_EP),
+    )
+    .is_ok()
+}
+
 /// **`KT-425`** — vòng đời `namesrv` trong vòng chính của ảnh: nạp **một lần** ngay sau `exec`
 /// thành công đầu tiên (ngân sách `MAX_OBJECTS = 96`/`MAX_MAPPINGS = 64` là của **cả ảnh**; lúc
 /// `exec`, VSpace cũ của shell chưa thu hồi), rồi mỗi vòng đúng **một** lượt phục vụ.
@@ -106,6 +167,10 @@ impl Namesrv {
 
     /// Nạp `namesrv` **một lần** (gọi sau `exec` thành công; các lần sau là no-op). Lỗi nạp đã
     /// in dòng **có tên** trong [`load`]; ở đây chỉ giữ trạng thái "không có namesrv".
+    ///
+    /// **`KT-436b`** — đường **trễ** (ảnh không có NIC): rig `NS_EP`+`Reply` dựng tại đây rồi
+    /// nạp ngay, đúng hành vi trước `KT-436b`. Đường ảnh có NIC đã nạp sớm bằng
+    /// [`Namesrv::load_early`] ⇒ hàm này là no-op.
     pub fn after_exec(
         &mut self,
         root: ObjId,
@@ -113,10 +178,45 @@ impl Namesrv {
         fs_cnode: Option<ObjId>,
     ) {
         if self.task.is_none() {
-            if let Some((loaded, tf, tcb_obj)) = load(root, arena, fs_cnode) {
+            let caps = core_bridge::with_machine(|m| rig(m, root, SlotRef::new(root, 0)));
+            let Some(caps) = caps else {
+                let mut w = PlatformWriter(&vifast_plat_riscv64::Riscv64Virt);
+                let _ = writeln!(
+                    w,
+                    "# product ns: rig=0 failclos=1 (ns.vidl se tra loi co ten)"
+                );
+                return;
+            };
+            if let Some((loaded, tf, tcb_obj)) = load(root, arena, fs_cnode, &caps, false) {
                 self.task = Some(crate::proc_rt::Task::new(SLOT, loaded, tf));
                 self.tcb = Some(tcb_obj);
             }
+        }
+    }
+
+    /// **`KT-436b`** — nạp `namesrv` **sớm** (trước `proc_netsrv::build`), dùng rig đã dựng.
+    ///
+    /// `true` ⇔ server sống và `Recv` được trên `NS_EP` ⇒ caller **được** cấp `NS_EP` cho
+    /// `netsrv` (`proc_netsrv::build`). `false` ⇔ mọi bước hỏng đã in dòng **có tên** và
+    /// `NS_EP` đã bị xoá khỏi cnode gốc ([`drop_ns_ep`]) — `netsrv` in `InvalidCapability`.
+    pub fn load_early(
+        &mut self,
+        root: ObjId,
+        arena: Option<vifast_core::CapId>,
+        caps: &NsCaps,
+    ) -> bool {
+        if self.task.is_some() {
+            return true;
+        }
+        // Đường sớm **không** copy cho `fs` ở đây: cnode của `fs` chưa tồn tại (rig FS dựng sau
+        // rig netsrv); `proc_rt` copy bằng [`share_ns_ep`] ngay sau khối FS.
+        match load(root, arena, None, caps, true) {
+            Some((loaded, tf, tcb_obj)) => {
+                self.task = Some(crate::proc_rt::Task::new(SLOT, loaded, tf));
+                self.tcb = Some(tcb_obj);
+                true
+            }
+            None => false,
         }
     }
 
@@ -154,42 +254,39 @@ pub fn is_namesrv_path(path: &[u8]) -> bool {
     path.len() == NAMESRV_PATH.len() && path == NAMESRV_PATH
 }
 
-/// Dựng cspace riêng + TCB/SC + `NS_EP`/`Reply` cho namesrv.
+/// Dựng cspace riêng + TCB/SC cho namesrv từ rig đã có ([`NsCaps`]: `NS_EP` + `Reply`).
 ///
-/// * `root` — CNode gốc của ảnh (nơi `build_rig` đặt cap `ns_ep` ô 28);
+/// * `root` — CNode gốc của ảnh (`NS_EP` đã ở ô 28 do [`rig`]);
 /// * `us` — cap `Untyped` core (cùng nguồn byte với procsrv/shell — `build_rig`);
 /// * `vspace` — cap `VSpace` do loader trả cho `namesrv.elf`;
 /// * `ipc_frame` — cap `Frame` của trang IPC buffer loader đã map.
 ///
-/// `None` ⇔ thiếu `NS_EP` ở cnode gốc hoặc có bước cấp cap hỏng — **fail-closed**, caller in
-/// `# product ns: rig=0` rồi chạy tiếp không namesrv (dịch vụ khác sẽ in lỗi có tên).
+/// `None` ⇔ có bước cấp cap hỏng — **fail-closed**, caller in `# product ns: rig=0` rồi chạy
+/// tiếp không namesrv (dịch vụ khác sẽ in lỗi có tên).
 pub fn build(
     m: &mut Machine,
     root: ObjId,
     us: SlotRef,
     vspace: CapId,
     ipc_frame: CapId,
+    caps: &NsCaps,
 ) -> Option<NamesrvRig> {
     // (1) CNode riêng 64 ô + cspace self.
     let cnode = m.add_cnode(NSRV_CNODE_SLOTS);
     let self_cap = m.root_cap(cnode);
     m.put_cap(cnode, SLOT_CSPACE, self_cap).ok()?;
     m.put_cap(cnode, SELF_VSPACE, vspace).ok()?;
-    // (2) `NS_EP`: **tạo đúng một lần** ở đây (không phải lúc boot) rồi đặt vào cnode gốc
-    //     (ảnh `exec` thừa hưởng — `nvmesrv` thấy ô 28) và **copy** sang cnode namesrv. Tạo
-    //     muộn là **có chủ đích**: `Call` vào endpoint **không có người nhận** sẽ chặn người gọi
-    //     vô hạn, nên endpoint chỉ được tồn tại khi server đã sẵn sàng `Recv` (client đọc
-    //     `InvalidCapability` có tên trước đó — `fssrv::ns::NsError::NoService`).
-    let ns_ep = m.retype(us, ObjType::Endpoint, 0, 0).ok()?;
-    m.put_cap(root, crate::proc_abi::NS_EP, ns_ep).ok()?;
+    // (2) `NS_EP`: object đã dựng **lúc dựng rig ảnh** ([`rig`]) và đặt ở cnode gốc ô 28 (ảnh
+    //     `exec` thừa hưởng — `netsrv`/`nvmesrv` thấy ô 28); ở đây chỉ **copy** sang cnode
+    //     namesrv. Endpoint chỉ được trao cho client **sau** khi server `Recv` được — rig
+    //     netsrv copy đúng lúc đó (`proc_rt` gọi `rig` + `load_early` **trước** `proc_netsrv::build`).
     m.copy(
         SlotRef::new(root, crate::proc_abi::NS_EP),
         SlotRef::new(cnode, crate::proc_abi::NS_EP),
     )
     .ok()?;
     // (3) `Reply` cho reply cap của `ns.vidl` (`Send(NS_REPLY_SLOT, …)`).
-    let reply = m.retype(us, ObjType::Reply, 0, 0).ok()?;
-    m.put_cap(cnode, NS_REPLY_SLOT, reply).ok()?;
+    m.put_cap(cnode, NS_REPLY_SLOT, caps.reply).ok()?;
     // (4) TCB + SchedContext (cùng nguồn byte `us` với procsrv/shell/fs_qemu).
     let tcb_cap = m.retype(us, ObjType::Tcb, 0, 0).ok()?;
     m.put_cap(cnode, TCB_SLOT_SELF, tcb_cap).ok()?;
@@ -227,10 +324,13 @@ pub fn build(
 /// **`KT-425`** (`D2-280`) — nạp **`namesrv`** (tiến trình U-mode **thứ 6**, ô [`SLOT`])
 /// từ `Untyped` `arena` (`fs_ram` 8 MiB — `product-all` đã dùng **6/6** khe `Untyped`).
 ///
-/// Gọi **sau** `exec` thành công đầu tiên, không phải lúc boot: `MAX_OBJECTS = 96` object VM và
-/// `MAX_MAPPINGS = 64` là ngân sách của **cả ảnh**, mà lúc `exec` nạp ảnh con thì VSpace cũ của
-/// shell **chưa** được thu hồi (đo `Load(Obj(NotEnoughMemory))` khi namesrv chiếm 10 object
-/// trước `exec`). Nạp muộn ⇒ đỉnh nạp ảnh con giữ nguyên như trước `KT-425`.
+/// **`KT-436b`** — `load` **tách khỏi** [`rig`]: object `NS_EP`/`Reply` đã có (dựng lúc dựng rig
+/// ảnh); ở đây chỉ nạp ELF + dựng cnode/TCB. `early` chỉ đổi **dòng evidence** (`early=1` ⇔ nạp
+/// trước `netsrv`, `early=0` ⇔ nạp trễ sau `exec`).
+///
+/// Đường **trễ** vẫn cần thiết cho ảnh **không NIC** (`product-net` tắt): lúc `exec` nạp ảnh con
+/// thì VSpace cũ của shell **chưa** thu hồi nên nạp namesrv trước `exec` sẽ chạm trần
+/// `MAX_MAPPINGS = 64` (đo được ở `KT-425`: `Load(Obj(NotEnoughMemory))`).
 ///
 /// `None` ⇔ thiếu arena/lỗi nạp/lỗi cấp cap: in dòng **có tên** rồi chạy tiếp **không** namesrv
 /// (client in `InvalidCapability` có tên, không mount nửa đường).
@@ -239,6 +339,8 @@ pub fn load(
     root: vifast_core::ObjId,
     arena: Option<vifast_core::CapId>,
     fs_cnode: Option<vifast_core::ObjId>,
+    caps: &NsCaps,
+    early: bool,
 ) -> Option<(LoadedInit, TrapFrame, vifast_core::ObjId)> {
     let Some(arena) = arena else {
         let mut w = PlatformWriter(&vifast_plat_riscv64::Riscv64Virt);
@@ -246,6 +348,7 @@ pub fn load(
             w,
             "# product ns: rig=0 arena=none (chay tiep khong namesrv)"
         );
+        drop_ns_ep(root);
         return None;
     };
     let loaded = match load_init_slot_with_stack(NAMESRV_ELF, arena, SLOT, 1) {
@@ -258,6 +361,7 @@ pub fn load(
                 error.name(),
                 error
             );
+            drop_ns_ep(root);
             return None;
         }
     };
@@ -268,6 +372,7 @@ pub fn load(
             "# product ns: ke hoach nap sai (W^X/co) — khong chay namesrv"
         );
         loaded.release();
+        drop_ns_ep(root);
         return None;
     }
     let mut ipc = None;
@@ -284,10 +389,11 @@ pub fn load(
             "# product ns: thieu trang IPC buffer — khong chay namesrv"
         );
         loaded.release();
+        drop_ns_ep(root);
         return None;
     };
     let built = core_bridge::with_machine(|m| {
-        crate::proc_namesrv::build(m, root, SlotRef::new(root, 0), loaded.vspace, ipc)
+        crate::proc_namesrv::build(m, root, SlotRef::new(root, 0), loaded.vspace, ipc, caps)
     });
     let Some(built) = built else {
         let mut w = PlatformWriter(&vifast_plat_riscv64::Riscv64Virt);
@@ -296,34 +402,65 @@ pub fn load(
             "# product ns: rig=0 failclos=1 (ns.vidl se tra loi co ten)"
         );
         loaded.release();
+        drop_ns_ep(root);
         return None;
     };
     // **Copy** `NS_EP` sang cnode FS **bây giờ** (server đã `Recv` được) — trước đó `fs_qemu`
     // không có cap ⇒ `Call` trả `InvalidCapability` ngay, không chặn (không deadlock với shell).
+    // Đường **sớm** truyền `fs_cnode = None` (rig FS chưa dựng): `proc_rt` copy bằng
+    // [`share_ns_ep`] ngay sau khối FS.
     if let Some(cnode) = fs_cnode {
-        let shared = core_bridge::with_machine(|m| {
-            m.copy(
-                SlotRef::new(root, crate::proc_abi::NS_EP),
-                SlotRef::new(cnode, crate::proc_abi::NS_EP),
-            )
-            .is_ok()
-        });
+        let shared =
+            core_bridge::with_machine(|m| crate::proc_namesrv::share_ns_ep(m, root, cnode));
         if !shared {
             let mut w = PlatformWriter(&vifast_plat_riscv64::Riscv64Virt);
             let _ = writeln!(w, "# product ns: copy ns_ep cho fs that bai (fail-closed)");
+            loaded.release();
+            drop_ns_ep(root);
             return None;
         }
     }
     let mut w = PlatformWriter(&vifast_plat_riscv64::Riscv64Virt);
     let _ = writeln!(
         w,
-        "# product ns: u-mode rig ep={} tcb={} mappings={} namesrv=1 lazy=1",
+        "# product ns: u-mode rig ep={} tcb={} mappings={} namesrv=1 early={}",
         crate::proc_abi::NS_EP,
         built.tcb_obj,
-        vifast_plat_riscv64::obj::layer().counts().mappings
+        vifast_plat_riscv64::obj::layer().counts().mappings,
+        early as u8
     );
     let mut tf = TrapFrame::zeroed();
     tf.x[REG_SP] = USER_STACK_TOP;
     tf.sepc = loaded.entry;
     Some((loaded, tf, built.tcb_obj))
+}
+
+/// **`KT-436b`** — dựng rig + nạp `namesrv` **sớm** (trước `proc_netsrv::build`), dùng `arena`
+/// của netsrv (`product-all`: `Untyped` 8 MiB khe 6 — cùng nguồn với netsrv/fs/exec).
+///
+/// Trả `(state, true)` ⇔ server **sống** (`Recv` được trên `NS_EP`): `proc_rt` khi đó **được**
+/// cấp `NS_EP` cho netsrv. `arena = None` (ảnh **không NIC**) ⇒ `(rỗng, false)` và đường nạp
+/// **trễ** [`Namesrv::after_exec`] giữ nguyên hành vi trước `KT-436b`.
+#[cfg(feature = "product-fs")]
+pub fn early(
+    platform: &vifast_plat_riscv64::Riscv64Virt,
+    root: ObjId,
+    us: SlotRef,
+    arena: Option<vifast_core::CapId>,
+) -> (Namesrv, bool) {
+    let mut state = Namesrv::new();
+    let Some(arena) = arena else {
+        return (state, false);
+    };
+    let caps = core_bridge::with_machine(|m| rig(m, root, us));
+    let Some(caps) = caps else {
+        let mut w = PlatformWriter(platform);
+        let _ = writeln!(
+            w,
+            "# product ns: rig=0 failclos=1 (ns.vidl se tra loi co ten)"
+        );
+        return (state, false);
+    };
+    let ok = state.load_early(root, Some(arena), &caps);
+    (state, ok)
 }
