@@ -41,9 +41,15 @@
 //! `Retype(Frame, 21)` **đầu tiên** của driver rơi đúng leaf đó (`D2-99(f)`: driver không chọn
 //! offset, watermark tuần tự).
 
+use core::fmt::Write;
+
 use vifast_core::{Machine, ObjId, ObjType, SlotRef};
+use vifast_plat_common::PlatformWriter;
 use vifast_plat_riscv64::pci::{self, BAR_ASSIGN_BASE};
 use vifast_plat_riscv64::pci::{PciError, VirtioKind};
+use vifast_plat_riscv64::trap::TrapFrame;
+use vifast_plat_riscv64::user;
+use vifast_plat_riscv64::{core_bridge, Riscv64Virt};
 
 use crate::proc_abi::ep;
 
@@ -252,4 +258,106 @@ pub fn build(
     m.start_tcb(tcb_obj).expect("KT-422c: start fs_qemu");
 
     FsRig { tcb_obj, cnode }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Nạp + chạy-lượt-đầu của `fs_qemu` (chuyển từ `proc_rt` — trần R1 `1500` dòng, `D2-301`)
+// ---------------------------------------------------------------------------------------------
+
+/// Ô tác vụ của `fs_qemu` trong bảng TCB kernel dựng (trước đây ở `proc_rt`).
+pub const SLOT_FS: usize = 4;
+
+/// Chương trình `fs_qemu` do `build.rs` sinh (cùng `OUT_DIR` với `proc_rt`): nạp **từ tệp này**
+/// để cả logic nạp + logic arena nằm một chỗ, và `proc_rt` không vượt trần R1.
+static FS_QEMU_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fs_qemu.elf"));
+
+/// **`KT-422c`** — nạp `fs_qemu.elf` vào ô [`SLOT_FS`] từ `ram`, dựng cspace riêng, in dòng
+/// evidence `# product fs: …` và trả `(Task, FsRig)` để `proc_rt` chạy nó **mỗi vòng** chính
+/// (chương trình **sống tới khi shell `Exit`** nên **không** `release()` ở đây).
+///
+/// `ram` là `Untyped` RAM 8 MiB (nguồn byte cho **cả** ảnh lẫn `exec` con); `reuse` là cnode
+/// chứa **cùng** arena ở ô [`RAM_UNTYPED_SLOT`] — đường có NIC: netsrv; đường **không** NIC
+/// (`KT-439`): cnode chia sẻ dựng trước probe PCI — `None` ⇒ [`build`] đặt cap `ram` trực tiếp.
+pub(crate) fn boot(
+    platform: &Riscv64Virt,
+    root: ObjId,
+    ram: vifast_core::CapId,
+    reuse: Option<ObjId>,
+) -> Option<(crate::proc_rt::Task, FsRig)> {
+    // **`KT-422c`** — stack **3 trang**: `Fs` nay ở `.bss` (`StaticSlot` + `initialize()` tại chỗ)
+    // nên chỉ cần buffer mount ~1 KiB (bản cũ 12 trang vì `Fs` sống trên stack); giữ ngân sách
+    // mapping 64 cho `exec` (`shell 28 + fs 24 + con 12`, đo `Load(Obj(NotEnoughMemory))` ở 8
+    // trang). **`KT-436b`** — **giữ 3 trang**: đã thử 2 trang và ĐO ĐƯỢC stack tràn
+    // (`scause=0xf stval=0x400fdec8` — ngay dưới guard của stack 2 trang) ngay trong `mount`;
+    // `Fs` ở `.bss` nhưng đường `mount/handle` cần hơn 8 KiB. Bù lại ô mapping bằng `procsrv`
+    // 1 trang (đo `vram` không đổi).
+    let loaded = match user::load_init_slot_with_stack(FS_QEMU_ELF, ram, SLOT_FS, 3) {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            let mut w = PlatformWriter(platform);
+            let _ = writeln!(
+                w,
+                "# product load: fs_qemu that bai kind={} ({:?})",
+                error.name(),
+                error
+            );
+            return None;
+        }
+    };
+    if !loaded.check_ok || loaded.wx_pages != 0 || !loaded.high_half_unmapped {
+        crate::proc_rt::fail(platform, "fs_qemu: ke hoach nap sai (W^X/cờ)");
+    }
+    // **`KT-422c`** — trang IPC buffer của loader (VA `USER_IPC_BUFFER_VA`) để bind vào TCB fs
+    // (`Recv` đọc header 60 word; thiếu ⇒ `Alignment` 5).
+    let mut ipc_frame = None;
+    for i in 0..FS_CNODE_SLOTS {
+        if loaded.pages.va(i) == vifast_plat_riscv64::ipc_buffer::USER_IPC_BUFFER_VA {
+            ipc_frame = Some(loaded.pages.cap(i));
+            break;
+        }
+    }
+    let Some(ipc_frame) = ipc_frame else {
+        crate::proc_rt::fail(platform, "fs_qemu: khong tim thay trang IPC buffer");
+    };
+    let srv = core_bridge::with_machine(|m| {
+        let srv = build(
+            m,
+            root,
+            SlotRef::new(root, 0),
+            loaded.vspace,
+            ram,
+            reuse,
+            ipc_frame,
+        );
+        // **`KT-423h`** — kênh `blk.vidl` giữa `fssrv` và `nvmesrv`: 3 Endpoint + 1 Frame 4 KiB
+        // dùng chung, cấp **một lần** lúc boot; `exec` giữ cnode gốc nên ảnh driver thấy đúng ô
+        // 43/46/47/48.
+        let _ = crate::proc_nvme::publish(m, root, srv.cnode);
+        srv
+    });
+    // **`KT-423g`** (`D2-278`) — nhớ CNode của rig FS: nguồn **copy** 5 cap hạ tầng cho ảnh
+    // `/nvmesrv.elf` khi shell `run` nó (`proc_nvme::lend`).
+    crate::proc_nvme::remember_fs(srv.cnode);
+    // **`KT-423g`** — khung **2 MiB** cho arena DMA của driver NVMe, retype từ `Untyped` **nạp
+    // ảnh** (ô 0 của cnode gốc — cap `Untyped` lõi; `Untyped` RAM của rig FS đã cạn:
+    // `NotEnoughMemory` 9).
+    if let Ok(frame) = core_bridge::with_machine(|m| {
+        m.retype(SlotRef::new(root, 0), vifast_core::ObjType::Frame, 21, 0)
+    }) {
+        crate::proc_nvme::remember_dma_frame(frame);
+    }
+    {
+        let mut w = PlatformWriter(platform);
+        let _ = writeln!(
+            w,
+            "# product fs: u-mode rig ram_untyped=8MiB dev_pa=0x{:x} ecam=0x{:x} tcb={} mappings={}",
+            DEV_PA_BASE,
+            vifast_plat_riscv64::pci::ECAM_BASE,
+            srv.tcb_obj,
+            vifast_plat_riscv64::obj::layer().counts().mappings
+        );
+    }
+    let mut task = crate::proc_rt::Task::new(SLOT_FS, loaded, TrapFrame::zeroed());
+    task.prime();
+    Some((task, srv))
 }

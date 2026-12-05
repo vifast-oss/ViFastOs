@@ -29,8 +29,12 @@
 #        đỏ (đột biến (i)).
 #      - `--negative no-netsrv`: build `product-all,mut-no-netsrv` ⇒ boot lên nhưng `netsrv`
 #        U-mode **không được chạy** ⇒ thiếu toàn bộ evidence `# net:` (đột biến (ii)).
-#      - `--negative no-net`: **cùng** ảnh, KHÔNG có `-netdev` ⇒ kernel PANIC có tên
-#        (`pci net: khong tim thay thiet bi`), **không** tới `# product halt:`.
+#      - `--negative no-net`: **cùng** ảnh, KHÔNG có `-netdev` ⇒ đường mạng báo **có tên**
+#        (`# product net: no device`), **không** PANIC, netsrv không nạp (`device=0`) — `KT-342a`
+#        (`D2-249`); **`KT-439`** (`D2-304`): ảnh **không** NIC vẫn phải **có FS** — dòng
+#        `# product fs: arena shared=probe untypeds=N max=6` (hoặc dòng **có tên**
+#        `# product fs: no arena (reason=… untypeds=N max=6)` khi thật sự không cấp được), FS
+#        chạy thật (`ls` + `run /hello.elf` từ FS) và boot **kết thúc sớm**, không watchdog 600 s.
 #
 # Dùng:
 #   bash v2/test/boot/product-riscv64.sh [--image <ảnh>] [--features <danh-sách>]
@@ -766,13 +770,39 @@ boot_and_feed() { # $1 = log, $2 = 1 nếu bật netdev, $3 = lệnh exec cuối
 }
 
 # ---------------------------------------------------------------- ca âm: no-net (fail-closed)
+# **`KT-439`** (`D2-304`) — hợp đồng **mới**, thay hợp đồng `KT-342a` (`D2-249`):
+#
+#   Ảnh `product-all` **không** có NIC **vẫn phải có FS**. `proc_rt` cấp **một** arena RAM 8 MiB
+#   ngay trước probe PCI rồi chia sẻ qua một cnode trung gian (ô 36 = arena, ô 39 = `Untyped`
+#   Device của probe): probe và `fs_qemu` đều `copy` cap từ đó như đường có NIC copy từ netsrv ⇒
+#   vẫn đúng **6/6** khe `Untyped`, `MAX_UNTYPEDS` **không** nới.
+#
+# Bốn nhóm kỳ vọng, **tất cả có tên** (không có "timeout", không có watchdog 600 s):
+#   1. `# product net: no device` — không PANIC, netsrv không nạp (`u-mode_exit=-1 device=0`),
+#      không `# net: device`, không DHCP (`D2-249`);
+#   2. `# product fs: arena shared=probe untypeds=N max=6` — **bằng chứng có tên** của arena FS
+#      không NIC, kèm số khe `Untyped` đang dùng. Khi **thật sự** không cấp được, kernel in dòng
+#      **có tên** `# product fs: no arena (reason=… untypeds=N max=6)` và boot **tiếp** (shell vẫn
+#      lên, lệnh FS báo lỗi có tên) — dòng cũ `# product fs: no device (khong du Untyped 8 MiB
+#      khi anh khong NIC)` nay **cấm** vì nó chỉ là triệu chứng (không nói khe nào/bắt đầu từ đâu);
+#   3. FS **chạy thật** không cần NIC: `ls`/`run` phản hồi có mã lỗi, `run /hello.elf` nạp
+#      `src=fs bytes>0`, `RUN OK`, `# fs: medium=virtio-blk`, halt sạch `shell_exit=0`;
+#   4. **kết thúc sớm**: một boot **ngắn** (không chạy cả kịch bản 28 lệnh) — in `elapsed_s` và
+#      đỏ nếu ≥ 120 s (watchdog của kernel là 600 s; ca này không bao giờ được chạm tới).
 if [ "$NEG" = "no-net" ]; then
     log="$LOGDIR/kt342-no-net.log"
-    boot_and_feed "$log" 0 || true
-    # **KT-342a (D2-249)** — hợp đồng **đổi có văn bản**: không có NIC ⇒ OS **vẫn boot** và in
-    # `# product net: no device`; chỉ *có thiết bị mà hỏng* mới PANIC. Lý do: `guard_selftest.sh`
-    # ca clean-boot (boot ảnh sản phẩm **không** `-netdev`) đã **đỏ** vì PANIC ⇒ một OS không được
-    # chết khi máy không có card mạng.
+    no_net_t0="$(date +%s)"
+    # `full=neg` (không `1`): 5 lệnh âm ngắn + `run /hello.elf` ⇒ chứng minh FS **sống** (trả mã
+    # lỗi có tên) mà không phải chạy cả kịch bản dài; `with_net=0` ⇒ KHÔNG `-netdev`.
+    boot_and_feed "$log" 0 run neg || true
+    no_net_elapsed=$(( $(date +%s) - no_net_t0 ))
+    # --- (0) dòng cũ (triệu chứng) phải **biến mất** — nếu còn thì ca này đỏ vì lý do ĐÚNG TÊN.
+    if has "$log" 'khong du Untyped 8 MiB'; then
+        bad "no-net: còn dòng cũ 'khong du Untyped 8 MiB' (triệu chứng — phải thay bằng dòng có tên)"
+    else
+        good "no-net: đã bỏ dòng cũ 'khong du Untyped 8 MiB' (thay bằng dòng arena có tên)"
+    fi
+    # --- (1) đường mạng: có tên, không PANIC, netsrv không nạp.
     if has "$log" '^# product net: no device'; then
         good "no-net: báo 'no device' rõ ràng (chạy tiếp, không PANIC)"
     else
@@ -781,9 +811,56 @@ if [ "$NEG" = "no-net" ]; then
     if has "$log" '^PANIC'; then bad "no-net: vẫn PANIC (phải chỉ báo no device)"; else good "no-net: không PANIC"; fi
     if has "$log" '^# net: device'; then bad "no-net: vẫn có '# net: device' (ca âm không có răng)"; else good "no-net: không có '# net: device' (đúng: không NIC)"; fi
     if has "$log" '^# net: dhcp '; then bad "no-net: vẫn DHCP khi không có NIC"; else good "no-net: không DHCP (đúng: không NIC)"; fi
-    if has "$log" '^# product halt net: u-mode_exit=-1 device=0'; then good "no-net: netsrv không nạp (device=0)"; else bad "no-net: halt net phải u-mode_exit=-1 device=0"; fi
+    # --- (2) arena FS **có tên** (`KT-439`).
+    if has "$log" '^# product fs: arena shared=probe untypeds=[0-9]+ max=6$'; then
+        good "no-net: arena FS chia sẻ với probe, untypeds có tên (KT-439)"
+    else
+        if has "$log" '^# product fs: no arena \(reason=.+ untypeds=[0-9]+ max=6\)$'; then
+            bad "no-net: không cấp được arena FS — lý do có tên (reason=…) nhưng FS phải chạy được trên ảnh không NIC"
+        else
+            bad "no-net: thiếu dòng arena FS có tên ('# product fs: arena shared=probe untypeds=N max=6' hoặc '# product fs: no arena (reason=… untypeds=N max=6)')"
+        fi
+    fi
+    if has "$log" 'watchdog: shell khong thoat'; then
+        bad "no-net: vẫn watchdog 600 s (phải kết thúc sớm — không treo)"
+    else
+        good "no-net: không watchdog (boot tự kết thúc)"
+    fi
+    # --- (3) FS chạy **thật** không cần NIC (dòng `# fs:` do U-mode in + exec đọc ELF từ FS).
+    if has "$log" '^# fs: medium=virtio-blk '; then
+        good "no-net: volume virtio-blk thật (fs_qemu U-mode sống không NIC)"
+    else
+        bad "no-net: thiếu '# fs: medium=virtio-blk' (FS không lên khi không NIC)"
+    fi
+    if has "$log" '^# shell: run err=[0-9]+$'; then
+        good "no-net: FS phản hồi lệnh sai bằng mã có tên (run err=N)"
+    else
+        bad "no-net: FS không phản hồi 'run' bằng mã lỗi (thiếu '# shell: run err=N')"
+    fi
+    if has "$log" '^# product exec: path=/hello\.elf src=fs bytes=[1-9][0-9]* '; then
+        good "no-net: exec đọc ELF từ FS (src=fs bytes>0)"
+    else
+        bad "no-net: exec không đọc được ELF từ FS khi không NIC"
+    fi
+    if has "$log" '^RUN OK$'; then good "no-net: ảnh đích chạy thật (RUN OK)"; else bad "no-net: thiếu 'RUN OK'"; fi
+    if has "$log" '^# product halt: shell_exit=0 '; then
+        good "no-net: halt sạch (ảnh tự Exit 0)"
+    else
+        bad "no-net: không tới '# product halt: shell_exit=0' (boot không kết thúc sạch)"
+    fi
+    if has "$log" '^# product halt net: u-mode_exit=-1 device=0'; then
+        good "no-net: netsrv không nạp (device=0)"
+    else
+        bad "no-net: halt net phải u-mode_exit=-1 device=0"
+    fi
+    # --- (4) kết thúc **sớm**: watchdog kernel là 600 s, ca này phải xong dưới 120 s.
+    if [ "$no_net_elapsed" -lt 120 ]; then
+        good "no-net: kết thúc sớm (${no_net_elapsed}s < 120s, watchdog 600s không chạm)"
+    else
+        bad "no-net: quá chậm (${no_net_elapsed}s ≥ 120s — gần/qua watchdog 600s)"
+    fi
     echo
-    echo "# product-riscv64: negative=no-net checks=$CHECKS fails=$FAILS log=$log"
+    echo "# product-riscv64: negative=no-net checks=$CHECKS fails=$FAILS elapsed_s=$no_net_elapsed log=$log"
     [ "$FAILS" -eq 0 ] || exit 1
     exit 0
 fi
