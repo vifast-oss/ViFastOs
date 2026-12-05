@@ -57,16 +57,19 @@ const SYS_CLOCK_READ: u64 = vifast_abi::SYS_CLOCK_READ;
 /// `DebugPutStr` — nguồn sinh như trên.
 const SYS_DEBUG_PUT_STR: u64 = vifast_abi::SYS_DEBUG_PUT_STR;
 
-/// Chương trình probe do `build.rs` biên dịch (`Program::new("elfprobe.rs", "elfprobe.elf", …)`)
-/// rồi nhúng **tạm** vào ảnh kiểm. Mốc 1 chưa có FS/đĩa nên `include_bytes!` là nguồn duy nhất.
-static ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/elfprobe.elf"));
+/// Chương trình probe — **một** nguồn byte: bảng "ramdisk" của `KT-432c` (`crate::ramdisk`)
+/// giữ `include_bytes!` duy nhất cho cả hai chương trình. Mốc 1 chưa có FS/đĩa nên ảnh nhúng là
+/// nguồn duy nhất; mốc 2a (`KT-432c`) biến nó thành **mục `hello` của bảng** để lệnh
+/// `run <tên>` chọn được, thay vì hai bản sao byte trong ảnh.
+const ELF: &[u8] = crate::ramdisk::HELLO;
 
-/// VA **liên kết** của probe — trùng `Program::at(0x7160_0000)` trong `build.rs`. Kiểm đích danh
-/// để một thay đổi linker script không lặng lẽ đổi bằng chứng.
-const PROBE_BASE: u64 = 0x7160_0000;
+/// VA **liên kết** của probe — **một** nguồn với `Program::at(0x7160_0000)` trong `build.rs`
+/// (`crate::ramdisk::PROBE_VA`). Kiểm đích danh để một thay đổi linker script không lặng lẽ đổi
+/// bằng chứng.
+const PROBE_BASE: u64 = crate::ramdisk::PROBE_VA;
 /// Đỉnh stack U-mode của probe — **một** trang 4 KiB (`0x7000_D000..0x7000_E000`), khác mọi VA
 /// đã dùng (phase 1 `0x7000_1000`, IPC buffer `0x7000_2000`, K5 stack `0x7000_A000..C000`).
-const PROBE_STACK_TOP: u64 = 0x7000_E000;
+const PROBE_STACK_TOP: u64 = crate::ramdisk::PROBE_STACK_TOP;
 /// Số trang stack của probe — **một** (yêu cầu mốc 1).
 const STACK_PAGES: usize = 1;
 
@@ -166,6 +169,9 @@ pub fn load(vs: &mut VSpace<SharedBootMemory>, console: &mut Console) -> bool {
     }
 
     // ---- 2) ELF tốt: **cùng** loader với K5 (không có parser thứ hai, D2-26).
+    // Số frame **trước** lần nạp này — in `frames_added` (ELF + stack + bảng trang **thật**) để
+    // phép đo "mỗi lần nạp tiêu bao nhiêu trang" không phải suy từ hai log khác pha.
+    let frames_before = vs.mmu().low().memory().frames_used() as u64;
     let loaded = match userload::load_elf(vs, ELF, EM_AARCH64) {
         Ok(loaded) => loaded,
         Err(error) => {
@@ -210,9 +216,12 @@ pub fn load(vs: &mut VSpace<SharedBootMemory>, console: &mut Console) -> bool {
     BYTES.store(ELF.len() as u64, Ordering::Release);
     SEGS.store(loaded.segments as u64, Ordering::Release);
     PAGES.store(loaded.pages as u64, Ordering::Release);
+    // **KT-432c** (`D2-309`, mốc 2a) — ghi số đo vào **bảng ramdisk** (`hello` = mục 0): lệnh
+    // `run hello` đọc đúng các số này; không nạp lần hai, không có bản sao byte trong ảnh.
+    crate::ramdisk::record_hello(&loaded, stack_bytes);
     let _ = writeln!(
         console,
-        "# umode: elf load src=image entry=0x{:x} bytes={} base=0x{:x} end=0x{:x} segs={} pages={} stack=0x{:x}+{} neg_magic={} neg_machine={} neg_empty={} ok=1",
+        "# umode: elf load src=image entry=0x{:x} bytes={} base=0x{:x} end=0x{:x} segs={} pages={} stack=0x{:x}+{} frames_before={} frames_added={} frames_used={} neg_magic={} neg_machine={} neg_empty={} ok=1",
         loaded.entry,
         ELF.len(),
         loaded.base,
@@ -221,6 +230,9 @@ pub fn load(vs: &mut VSpace<SharedBootMemory>, console: &mut Console) -> bool {
         loaded.pages,
         stack_base,
         stack_bytes,
+        frames_before,
+        (vs.mmu().low().memory().frames_used() as u64).saturating_sub(frames_before),
+        vs.mmu().low().memory().frames_used(),
         neg_magic,
         neg_machine,
         neg_empty,
@@ -368,5 +380,9 @@ pub extern "C" fn probe_done() -> ! {
         ok,
     );
     let all = ALL_BEFORE.load(Ordering::Acquire) && passed;
-    crate::pshell::finish(&mut console, all)
+    // **KT-432c** (`D2-309`, mốc 2a) — TAP 35 xong thì **quay lại pshell** (không halt máy):
+    // vòng lệnh `run <tên>` của `ramdisk` chạy tiếp (`run nosuch` → `run hi`) rồi mới
+    // `finish`/halt. Nhờ vậy phép đo "chạy chương trình **theo tên**" có chỗ đứng trên cùng
+    // một TCB pha core mà không cần scheduler.
+    crate::ramdisk::continue_after_probe(&mut console, all)
 }

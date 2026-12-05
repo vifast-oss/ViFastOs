@@ -1027,15 +1027,18 @@ pub extern "C" fn done() -> ! {
             u8::from(ok),
         );
     }
-    // **KT-432a** (`D2-296`, mốc 1) — TAP 35: nạp **một** ELF U-mode (nhúng bằng `include_bytes!`)
-    // vào VSpace user rồi chạy ở EL0 với ba syscall (`DebugPutStr`/`ClockRead`/`Exit`).
+    // **KT-432a** (`D2-296`, mốc 1) + **KT-432c** (`D2-309`, mốc 2a) — TAP 35/36: pha **ramdisk**
+    // của pshell (kernel-mode). Vòng lệnh `run <tên>` (`src/ramdisk.rs`) chạy **tuần tự** ba lệnh
+    // trên bảng `{tên, bytes}` hai mục: `run hello` (probe `KT-432a` cũ — TAP 35), `run nosuch`
+    // (ca âm **có tên**: `err=NoSuchProgram`, không PANIC), `run hi` (chương trình **thứ hai** —
+    // TAP 36). Mỗi chương trình `eret` xuống EL0 và **quay lại pshell** tại điểm về EL1h sau
+    // `Exit`, nên đây là "chạy chương trình theo tên rồi trả quyền cho shell", không halt sớm.
     //
-    // `elfprobe::start` `eret` xuống EL0 và **không trả về**: đường `Exit` của probe quay về
-    // `elfprobe::probe_done` (EL1h), in bằng chứng + TAP 35 rồi gọi [`finish`] — nhờ vậy khối
-    // "bất biến + marker + halt" chỉ có **một** bản cho cả hai đường (ktest và sản phẩm-shell).
+    // Khối "bất biến + marker + halt" vẫn chỉ có **một** bản ([`finish`]): vòng lệnh ramdisk gọi
+    // nó khi hết script, sau khi TAP 36 đã phát.
     #[cfg(feature = "ktest")]
     {
-        crate::elfprobe::start(&mut console, all)
+        crate::ramdisk::pshell(&mut console, all)
     }
     #[cfg(not(feature = "ktest"))]
     {

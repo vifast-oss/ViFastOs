@@ -197,14 +197,16 @@ P_DEN=1000
 # hạ tầng chết: `NET_IN_IMAGE=0`. Khi aarch64 có dịch vụ net U-mode (task parity) ⇒ đặt lại 1 và
 # khôi phục nguyên vẹn 3 khẳng định (không nới ngưỡng, chỉ bật lại kiểm).
 NET_IN_IMAGE=0
-TAP_TESTS=35   # **KT-432a** (`D2-296`, mốc 1 parity aarch64) — 34 → **35**: TAP cuối
-               # `umode: elf exec (DebugPutStr+Clock+Exit)` (một ELF U-mode **nhúng**, nạp vào
-               # VSpace user rồi chạy ở EL0). Khớp `1..35` của ảnh (`vifast-kbin-aarch64/src/
-               # main.rs::TAP_TESTS`) và `EXPECT_TESTS` của `run-aarch64.sh`; số này bị
-               # `lib/tap-parity.sh` khoá chéo `soak==run==kbin` nên **không** phải nguồn thứ hai.
+TAP_TESTS=36   # **KT-432c** (`D2-309`, mốc 2a parity aarch64) — 35 → **36**: TAP cuối
+               # `umode: ramdisk run` (bảng tĩnh `{tên, bytes}` **hai** chương trình trong ảnh +
+               # lệnh `run <tên>` của pshell; ca âm tên lạ `err=NoSuchProgram`, không PANIC).
+               # Khớp `1..36` của ảnh (`vifast-kbin-aarch64/src/main.rs::TAP_TESTS`) và
+               # `EXPECT_TESTS` của `run-aarch64.sh`; số này bị `lib/tap-parity.sh` khoá chéo
+               # `soak==run==kbin` nên **không** phải nguồn thứ hai.
                # Lịch sử: **KT-412** thêm 3 TAP SMP dùng chung (`smp harts bootinfo`,
                # `smp 4 hart preemptive`, `smp published rule`) + dòng `# smp core:`; **KT-418**
-               # thêm `pan: el1 khong doc trang el0` + dòng `# pan:` ⇒ 34 (TAP 31..34).
+               # thêm `pan: el1 khong doc trang el0` + dòng `# pan:` ⇒ 34 (TAP 31..34);
+               # **KT-432a** thêm `umode: elf exec (DebugPutStr+Clock+Exit)` ⇒ 35 (TAP 35).
 # **KT-273** — hex 16 byte đầu của sector 0. Giá trị dưới đây là của chữ ký `VIFASTOS-KT273-S0`
 # (dùng cho `--selftest`, không có đĩa thật); đường chạy thật **ghi đè** bằng `od` trên đĩa tạm.
 WANT_SECTOR0_HEX=5649464153544f532d4b543237332d53
@@ -422,7 +424,8 @@ check_boot_log() {
         'ok 32 - smp 4 hart preemptive' \
         'ok 33 - smp published rule' \
         'ok 34 - pan: el1 khong doc trang el0' \
-        'ok 35 - umode: elf exec (DebugPutStr+Clock+Exit)'; do
+        'ok 35 - umode: elf exec (DebugPutStr+Clock+Exit)' \
+        'ok 36 - umode: ramdisk run'; do
         n="$(grep -Fxc "$line" "$log" || true)"
         [ "${n:-0}" -eq 1 ] || {
             echo "# dòng '$line' xuất hiện ${n:-0} lần, cần đúng 1"
@@ -486,6 +489,69 @@ check_boot_log() {
         bad=1
     }
 
+    # (5f) **KT-432c** (`D2-309`, mốc 2a parity aarch64) — pha **ramdisk** + lệnh `run <tên>`:
+    # bảng `{tên, bytes}` **hai** chương trình trong ảnh (`# umode: ramdisk table entries=2 …`),
+    # lệnh của pshell đi qua đúng vòng lệnh (`pshell> run …`), ca âm **có tên**
+    # (`# umode: ramdisk run name=nosuch ok=0 err=NoSuchProgram` — **không** PANIC), và chương
+    # trình **thứ hai** chạy ở EL0 (`# umode: ramdisk run name=hi … exit=0 … ok=1`). Ảnh mất pha
+    # này mà vẫn in đủ 36 dòng `ok` (in lặp ca cũ) ⇒ soak ĐỎ.
+    n="$(grep -cE '^# umode: ramdisk table ' "$log" || true)"
+    [ "${n:-0}" -eq 1 ] || {
+        echo "# dòng '# umode: ramdisk table …' xuất hiện ${n:-0} lần, cần đúng 1 (KT-432c)"
+        bad=1
+    }
+    for want in "entries=2" "names=hello,hi" "ok=1"; do
+        grep -E '^# umode: ramdisk table ' "$log" | grep -Fq "$want" || {
+            echo "# dòng '# umode: ramdisk table' không có '$want' (bảng phải có hai chương trình)"
+            bad=1
+        }
+    done
+    for want in 'hello_bytes=[1-9][0-9]*' 'hi_bytes=[1-9][0-9]*' \
+        'hello_pages=[1-9][0-9]*' 'hi_pages=[1-9][0-9]*'; do
+        grep -E '^# umode: ramdisk table ' "$log" | grep -qE " $want( |$)" || {
+            echo "# dòng '# umode: ramdisk table' thiếu '$want' (chương trình chưa nạp / bytes = 0)"
+            bad=1
+        }
+    done
+    for want in 'pshell> run hello' 'pshell> run nosuch' 'pshell> run hi'; do
+        n="$(grep -Fxc "$want" "$log" || true)"
+        [ "${n:-0}" -eq 1 ] || {
+            echo "# dòng '$want' xuất hiện ${n:-0} lần, cần đúng 1 (lệnh run của pshell)"
+            bad=1
+        }
+    done
+    n="$(grep -cE '^# umode: ramdisk run name=nosuch ok=0 err=NoSuchProgram$' "$log" || true)"
+    [ "${n:-0}" -eq 1 ] || {
+        echo "# dòng '# umode: ramdisk run name=nosuch ok=0 err=NoSuchProgram' xuất hiện ${n:-0} lần, cần đúng 1 (ca âm có tên)"
+        bad=1
+    }
+    n="$(grep -cE '^# umode: ramdisk run name=hi bytes=[1-9][0-9]* pages=[1-9][0-9]* ' "$log" || true)"
+    [ "${n:-0}" -eq 1 ] || {
+        echo "# dòng '# umode: ramdisk run name=hi bytes=… pages=…' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    }
+    for want in "exit=0" "tcb=Inactive" "ok=1"; do
+        grep -E '^# umode: ramdisk run name=hi ' "$log" | grep -Fq "$want" || {
+            echo "# dòng '# umode: ramdisk run name=hi' không có '$want'"
+            bad=1
+        }
+    done
+    hi_line="$(grep -E '^# umode: ramdisk run name=hi ' "$log" || true)"
+    hi_puts="$(printf '%s\n' "$hi_line" | sed -n 's/.* puts=\([0-9][0-9]*\) .*/\1/p')"
+    [ -n "$hi_puts" ] && [ "$hi_puts" -ge 2 ] || {
+        echo "# dòng '# umode: ramdisk run name=hi' có puts='${hi_puts:-none}', cần ≥ 2 (DebugPutStr từ EL0)"
+        bad=1
+    }
+    n="$(grep -cE '^# umode: ramdisk summary ' "$log" || true)"
+    [ "${n:-0}" -eq 1 ] || {
+        echo "# dòng '# umode: ramdisk summary …' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    }
+    grep -E '^# umode: ramdisk summary ' "$log" | grep -qE ' neg=[1-9][0-9]* ' || {
+        echo "# dòng '# umode: ramdisk summary' không có 'neg=<số>' (ca âm có tên chưa chạy)"
+        bad=1
+    }
+
     # (6) không PANIC nào (in cả dòng thụt đầu dòng — fail-closed).
     n="$(grep -cE '^[[:space:]]*PANIC' "$log" || true)"
     [ "${n:-0}" -eq 0 ] || {
@@ -514,7 +580,7 @@ selftest() {
     good="$tmp/good.log"
     cat >"$good" <<'EOF'
 TAP version 13
-1..35
+1..36
 # conf image: build=0123456789abcdef text=37044
 ok 1 - pl011: init sequence applied
 ok 2 - vector: 16 slots, VBAR_EL1 installed
@@ -597,13 +663,27 @@ ok 33 - smp published rule
 # KT-418 — PAN: EL1 không đọc được trang EL0 (`cortex-a72` = ARMv8.0 ⇒ pan_supported=0).
 # pan: va=0x70000000 pan_supported=0 (CPU khong co PAN — ARMv8.0) ok=1
 ok 34 - pan: el1 khong doc trang el0
-# umode: elf load src=image entry=0x71600000 bytes=8520 base=0x71600000 end=0x71603000 segs=2 pages=2 stack=0x7000d000+4096 neg_magic=2 neg_machine=20 neg_empty=1 ok=1
+# umode: ramdisk load name=hi entry=0x71800000 bytes=8504 base=0x71800000 end=0x71802000 segs=2 elf_pages=2 stack_pages=1 stack_top=0x7000f000 frames_before=64 frames_added=4 frames_used=68 frames_total=96 frames_left=28 ok=1
+# umode: ramdisk table entries=2 names=hello,hi hello_bytes=8520 hi_bytes=8504 hello_pages=3 hi_pages=3 frames_used=68 frames_total=96 frames_left=28 ranges_max=8 ok=1
+pshell> run hello
+# umode: ramdisk cmd=run name=hello entry=0x71600000 bytes=8520 pages=3 stack_top=0x7000e000 frames_left=28 ok=1
+# umode: elf load src=image entry=0x71600000 bytes=8520 base=0x71600000 end=0x71602000 segs=2 pages=2 stack=0x7000d000+4096 frames_before=60 frames_added=4 frames_used=64 neg_magic=2 neg_machine=20 neg_empty=1 ok=1
 # umode: exec eret entry=0x71600000 sp=0x7000e000 mode=EL0t tcb=4
 # elfprobe: EL0 up
 # elfprobe: clock ok
 # umode: exec entry=0x71600000 bytes=8520 segs=2 clock=348994992 ok=1
 # umode: exec probe pages=2 stack_top=0x7000e000 puts=2 clock1=348812992 clock2=348994992 exit=0 neg_magic=2 neg_machine=20 neg_empty=1
 ok 35 - umode: elf exec (DebugPutStr+Clock+Exit)
+pshell> run nosuch
+# umode: ramdisk run name=nosuch ok=0 err=NoSuchProgram
+pshell> run hi
+# umode: ramdisk cmd=run name=hi entry=0x71800000 bytes=8504 pages=3 stack_top=0x7000f000 frames_left=28 ok=1
+# umode: ramdisk exec name=hi entry=0x71800000 sp=0x7000f000 mode=EL0t tcb=4
+# hi: EL0 up
+# hi: clock ok
+# umode: ramdisk run name=hi bytes=8504 pages=3 entry=0x71800000 exit=0 puts=2 clock1=354000000 clock2=354100000 tcb=Inactive frames_left=28 ok=1
+# umode: ramdisk summary runs=1 neg=1 table=1 chain=1 frames_left=28
+ok 36 - umode: ramdisk run
 # shell: invariants=1
 # viFastOs aarch64: boot ok
 # viFastOs aarch64: halt
@@ -725,9 +805,19 @@ EOF
     neg "TAP 34 sai nhãn (không phải 'pan: el1 khong doc trang el0')" "$tmp/al.log"
 
     # **KT-432a** (`D2-296`) — thiếu dòng `# umode: exec entry=` (ELF U-mode không được nạp/chạy ở
-    # EL0): plan `1..35` + đủ 35 dòng `ok` vẫn còn, nên chỉ nhóm kiểm (5e) bắt được ⇒ phải ĐỎ.
+    # EL0): plan `1..36` + đủ 36 dòng `ok` vẫn còn, nên chỉ nhóm kiểm (5e) bắt được ⇒ phải ĐỎ.
     grep -v -F '# umode: exec entry=' "$good" >"$tmp/am.log" || true
     neg "thiếu '# umode: exec entry=' (pha ELF-probe không chạy)" "$tmp/am.log"
+
+    # **KT-432c** (`D2-309`, mốc 2a) — hai ca âm của pha **ramdisk**: (i) mất ca âm **có tên**
+    # (`err=NoSuchProgram`) — tức bộ đọc không còn chứng minh "tên lạ bị từ chối có mã, không
+    # PANIC"; (ii) mất dòng chạy chương trình **thứ hai** (`name=hi …`) — TAP 36 vẫn `ok` theo lời
+    # ảnh nhưng không có bằng chứng kernel-side. Cả hai phải ĐỎ.
+    grep -v -F '# umode: ramdisk run name=nosuch ok=0 err=NoSuchProgram' "$good" >"$tmp/an.log" || true
+    neg "thiếu ca âm có tên của ramdisk ('err=NoSuchProgram')" "$tmp/an.log"
+
+    grep -v -E '^# umode: ramdisk run name=hi ' "$good" >"$tmp/ao.log" || true
+    neg "thiếu dòng chạy chương trình thứ hai ('ramdisk run name=hi')" "$tmp/ao.log"
 
     # ---------------------------------------------------------------- KT-348b — ca kiểm có răng
     # (a) log THIẾU phải báo `không có log` **kèm lý do** (KT-348: 7 boot 814..823 chỉ báo

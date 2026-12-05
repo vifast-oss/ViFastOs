@@ -44,6 +44,11 @@ const PROGRAMS: &[Program<'_>] = &[
     // (`DebugPutStr`/`ClockRead`/`Exit`). Ảnh kiểm nhúng bằng `include_bytes!` (chưa có FS/đĩa);
     // mốc 2 (`KT-432c`) mới nạp từ dịch vụ tệp. Điểm vào cách `echo` 2 MiB như ba mốc trên.
     Program::new("elfprobe.rs", "elfprobe.elf", SET_SHIM).at(0x7160_0000),
+    // **KT-432c** (`D2-309`, mốc 2a) — chương trình **thứ hai** của "ramdisk" trong ảnh: bảng
+    // `{tên, bytes}` ở `src/ramdisk.rs` có hai mục (`hello` = probe trên, `hi` = ELF này) để
+    // lệnh `run <tên>` của pshell **chọn được** chương trình, không phải một đường duy nhất đổi
+    // nhãn. Điểm vào cách `elfprobe` 2 MiB (cùng quy ước ba mốc K5).
+    Program::new("hi.rs", "hi.elf", SET_SHIM).at(0x7180_0000),
 ];
 
 /// Mẫu linker script của arch này (phần khác nhau giữa 3 arch nằm gọn ở đây).

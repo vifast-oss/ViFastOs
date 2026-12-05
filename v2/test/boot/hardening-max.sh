@@ -223,7 +223,9 @@ check_hardening_a64() { # <log>
         esac
     done
     _need "$log" "thiếu 'ok 34 - pan: el1 khong doc trang el0'" '^ok 34 - pan: el1 khong doc trang el0$' || return 1
-    # (2) TAP 35/35 + marker đúng 1 lần + halt (không có TAP đỏ nào).
+    # (2) TAP 36/36 + marker đúng 1 lần + halt (không có TAP đỏ nào). **KT-432c** (`D2-309`,
+    # mốc 2a): ảnh ktest aarch64 thêm TAP 36 (`umode: ramdisk run`) ⇒ hợp đồng đếm là **36**,
+    # không còn 35 (đồng bộ với `run-aarch64.sh::EXPECT_TESTS` + `soak-aarch64.sh::TAP_TESTS`).
     tap="$(grep -c '^ok ' "$log")"
     notok="$(grep -c '^not ok' "$log")"
     marker="$(grep -c '^# viFastOs aarch64: boot ok$' "$log")"
@@ -232,8 +234,8 @@ check_hardening_a64() { # <log>
         _deny "có $notok TAP đỏ: $(grep -E '^not ok' "$log" | head -1)"
         return 1
     fi
-    if [ "$tap" -ne 35 ]; then
-        _deny "TAP xanh $tap != 35"
+    if [ "$tap" -ne 36 ]; then
+        _deny "TAP xanh $tap != 36"
         return 1
     fi
     if [ "$marker" -ne 1 ]; then
@@ -327,11 +329,12 @@ selftest() {
     good="$tmp/a64-good.log"
     {
         echo 'TAP version 13'
-        echo '1..35'
+        echo '1..36'
         echo '# pan: va=0x70000000 pan_supported=1 ec=0x25 far=0x70000000 elr=0x4008f898 fault_ok=1 pan_off_read=0x0000000000000000 no_fault=1 restored=1 ok=1'
         echo 'ok 34 - pan: el1 khong doc trang el0'
         for i in $(seq 1 33); do echo "ok $i - ca $i"; done
         echo 'ok 35 - ca 35'
+        echo 'ok 36 - ca 36'
         echo '# viFastOs aarch64: boot ok'
         echo '# viFastOs aarch64: halt'
     } >"$good"
@@ -537,7 +540,7 @@ run_a64() {
     }
     boot_a64 "$LOGDIR/a64-max.log" "$A64_CPU" || return $?
     if check_hardening_a64 "$LOGDIR/a64-max.log"; then
-        echo "ok 3 - aarch64 -cpu $A64_CPU: PAN bật thật + data abort thật + 35/35 TAP + marker + halt"
+        echo "ok 3 - aarch64 -cpu $A64_CPU: PAN bật thật + data abort thật + 36/36 TAP + marker + halt"
     else
         echo "not ok 3 - aarch64 -cpu $A64_CPU: $fail_reason"
         rc=1
