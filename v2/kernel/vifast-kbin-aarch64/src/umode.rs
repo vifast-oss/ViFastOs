@@ -442,8 +442,11 @@ fn handle_svc(slot: u64, esr: Esr, elr: u64, spsr: u64, frame: u64) -> u64 {
     };
 
     // **KT-339** — pha K5 đặt TCB hiện hành riêng (`procsrv`/`shell`/`echo`); ngoài K5 vẫn là
-    // TCB của coretest (lượt 1 + pha core KT-338b).
-    let Some(tcb) = crate::k5user::current()
+    // TCB của coretest (lượt 1 + pha core KT-338b). **KT-432a** — pha ELF-probe đứng **trước**:
+    // nó dùng lại TCB pha core nhưng phải định tuyến `svc` của probe về đúng TCB ấy (đang
+    // `Running` trong pha probe), không rơi về nhánh mặc định.
+    let Some(tcb) = crate::elfprobe::current()
+        .or_else(crate::k5user::current)
         .or_else(crate::pshell::current)
         .or_else(crate::coretest::current_tcb)
     else {
@@ -487,6 +490,10 @@ fn handle_svc(slot: u64, esr: Esr, elr: u64, spsr: u64, frame: u64) -> u64 {
             if core_phase {
                 crate::coretest::record_syscall(result.error, result.value);
             }
+            // **KT-432a** (`D2-296`, mốc 1) — bằng chứng kernel-side của pha ELF-probe: đếm
+            // `DebugPutStr` và giữ **hai** giá trị `ClockRead` (không tin mã thoát của EL0).
+            // Ngoài pha probe là no-op.
+            crate::elfprobe::observe(nr, &result);
             // Trả theo **đúng** `[calling.aarch64]`: `x0` = error, `x1` = value, `x2` =
             // `MessageInfo`, `x3..x6` = MR0..MR3.
             asm::frame_set(frame, FRAME_X0, result.error);
@@ -519,6 +526,13 @@ fn handle_svc(slot: u64, esr: Esr, elr: u64, spsr: u64, frame: u64) -> u64 {
                 return 1;
             }
             if let Some(entry) = crate::pshell::after_exit(code) {
+                asm::write_elr_el1(entry);
+                asm::write_spsr_el1(spsr_el1h());
+                return 1;
+            }
+            // **KT-432a** (`D2-296`, mốc 1) — `Exit` của ELF-probe: kernel tiếp quản tại
+            // `elfprobe::probe_done` (EL1h) để in bằng chứng + TAP 35 rồi kết thúc ảnh.
+            if let Some(entry) = crate::elfprobe::after_exit(code) {
                 asm::write_elr_el1(entry);
                 asm::write_spsr_el1(spsr_el1h());
                 return 1;

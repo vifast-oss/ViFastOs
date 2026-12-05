@@ -40,7 +40,9 @@
 # `# net: no dns` (cả hai lần thử timeout) và log có `attempts=3` (retransmit vô hạn) đều phải ĐỎ;
 # cộng **hai ca âm (v)/(w) của KT-302** — log có `buses=16` (quét thiếu bus) và log có
 # `ecam_block_ok=0` (ECAM map bằng lá 4 KiB thay block 2 MiB) đều phải ĐỎ; cộng **ca âm (x) của
-# KT-305** — log có `blocks_split=0` (unmap block **không** chia nhỏ) phải ĐỎ (**24 ca âm**). Nhờ vậy
+# KT-305** — log có `blocks_split=0` (unmap block **không** chia nhỏ) phải ĐỎ; cộng **ca âm (dd)
+# của KT-432a** — thiếu dòng `# umode: exec entry=` (ELF U-mode không được nạp/chạy ở EL0) phải
+# ĐỎ (**22 ca âm**). Nhờ vậy
 # mỗi lần chạy runner vừa
 # chứng minh ảnh boot sạch, vừa chứng minh bộ kiểm **không phải dấu cao su** — không có đường
 # "PASS giả".
@@ -239,7 +241,10 @@ EXPECT_MARKER="${EXPECT_MARKER:-# viFastOs aarch64: boot ok}"
 # `BootInfo` qua `Machine::set_harts(n)` + `PerHartState` mỗi hart · 4 hart preemptive qua timer,
 # 0 double-pick/0 starvation · luật đọc `published` §4.16 luật 3) ⇒ 46 → **49 TAP**. Cùng **một**
 # hàm `vifast_ktest::smp_suite::run` mà ảnh `riscv64` gọi (chỉ khác số TAP đầu).
-EXPECT_TESTS="${EXPECT_TESTS:-34}"
+# **KT-432a** (`D2-296`, mốc 1) — ảnh kiểm thêm **1 TAP** (35: `umode: elf exec
+# (DebugPutStr+Clock+Exit)` — một ELF U-mode nhúng được nạp vào VSpace user, chạy ở EL0, gọi ba
+# syscall; `src/elfprobe.rs`) ⇒ 34 → **35 TAP**. Số TAP **chỉ tăng**, không đổi số của TAP cũ.
+EXPECT_TESTS="${EXPECT_TESTS:-35}"
 # **KT-339** — feature của ảnh **kiểm**: mặc định `ktest`; đột biến đặt
 # `KTEST_FEATURES="ktest,mut-info-x1"` (hai đột biến bắt buộc của KT-339) để cùng một runner
 # chứng minh TAP mới **ĐỎ** — không cần script QEMU thứ hai (một đường boot duy nhất).
@@ -639,6 +644,84 @@ check_umode() {
         echo "# dòng '# umode: el0 ran svc=0 ret=<len>' không đúng (imm16 phải 0, ret > 0)"
         bad=1
     }
+    return "$bad"
+}
+
+# ------------------------------------------------------- kiểm pha ELF-probe (KT-432a, mốc 1)
+# **Bằng chứng kernel-side** của mốc 1 parity aarch64 (`D2-296`) — ba nhóm, **đúng một** dòng mỗi
+# nhóm, mọi số đọc từ log (không hard-code số đo):
+#
+#   `# umode: elf load src=image entry=0x71600000 … segs=… pages=… neg_magic=2 neg_machine=20 neg_empty=1`
+#       loader đã nạp ELF **thật** trong ảnh và **cả ba** ca âm bị `vifast-elf` từ chối với mã có
+#       tên (2/20/1). Thiếu ⇒ ELF không được nạp/không có ca âm ⇒ ĐỎ.
+#   `# umode: exec entry=0x71600000 bytes=… segs=… clock=… ok=1`
+#       dòng **đúng khuôn** yêu cầu của `KT-432a`: entry thật của ELF, số byte, số `PT_LOAD`, giá
+#       trị `ClockRead` **kernel** giữ, và `ok=1` chỉ khi mọi điều kiện đo được đúng.
+#   `# umode: exec probe … puts=… clock1=… clock2=… exit=0 neg_…`
+#       `DebugPutStr` ≥ 2 lần (kernel đếm từ kết quả `dispatch`), đồng hồ **đơn điệu** và khác 0,
+#       mã thoát 0.
+#
+# TAP 35 vẫn có thể `ok` nếu ảnh tự khai — ba dòng này (kernel đọc `dispatch`/`Machine`) là thứ
+# không được thiếu.
+check_elfprobe() {
+    local log="$1" bad=0 n line puts clock1 clock2
+    n="$(grep -cE '^# umode: elf load src=image entry=0x71600000 bytes=[0-9]+ ' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# umode: elf load src=image entry=0x71600000 …' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
+    line="$(grep -E '^# umode: elf load src=image entry=0x71600000 ' "$log" || true)"
+    for want in "neg_magic=2" "neg_machine=20" "neg_empty=1" "ok=1"; do
+        case "$line" in
+            *"$want"*) ;;
+            *)
+                echo "# dòng '# umode: elf load' không có '$want' (KT-432a: ca âm ELF phải bị từ chối đúng mã)"
+                bad=1
+                ;;
+        esac
+    done
+    n="$(grep -cE '^# umode: exec entry=0x71600000 bytes=[1-9][0-9]* segs=[1-9][0-9]* clock=[1-9][0-9]* ok=1$' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# umode: exec entry=0x71600000 bytes=… segs=… clock=… ok=1' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
+    line="$(grep -E '^# umode: exec probe ' "$log" || true)"
+    n="$(grep -cE '^# umode: exec probe ' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# umode: exec probe …' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
+    # `puts` (kernel đếm `DebugPutStr` trả `value == len`) phải ≥ 2; đồng hồ phải khác 0 và không lùi.
+    puts="$(printf '%s\n' "$line" | sed -n 's/.* puts=\([0-9][0-9]*\) .*/\1/p')"
+    clock1="$(printf '%s\n' "$line" | sed -n 's/.* clock1=\([0-9][0-9]*\) .*/\1/p')"
+    clock2="$(printf '%s\n' "$line" | sed -n 's/.* clock2=\([0-9][0-9]*\) .*/\1/p')"
+    if [ -z "$puts" ] || [ "$puts" -lt 2 ]; then
+        echo "# dòng '# umode: exec probe' có puts='${puts:-none}', cần ≥ 2 (DebugPutStr từ EL0)"
+        bad=1
+    fi
+    if [ -z "$clock1" ] || [ "$clock1" -eq 0 ]; then
+        echo "# dòng '# umode: exec probe' có clock1='${clock1:-none}', cần > 0 (ClockRead)"
+        bad=1
+    fi
+    if [ -z "$clock2" ] || [ -z "$clock1" ] || [ "$clock2" -lt "$clock1" ]; then
+        echo "# dòng '# umode: exec probe' có clock2='${clock2:-none}' < clock1='${clock1:-none}' (đồng hồ lùi)"
+        bad=1
+    fi
+    for want in "exit=0" "neg_magic=2" "neg_machine=20" "neg_empty=1"; do
+        case "$line" in
+            *"$want"*) ;;
+            *)
+                echo "# dòng '# umode: exec probe' không có '$want'"
+                bad=1
+                ;;
+        esac
+    done
+    # Nhãn TAP cuối phải **đích danh** (một `ok 35` cùng số nhưng nhãn khác ⇒ ĐỎ).
+    n="$(grep -Fxc 'ok 35 - umode: elf exec (DebugPutStr+Clock+Exit)' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng 'ok 35 - umode: elf exec (DebugPutStr+Clock+Exit)' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
     return "$bad"
 }
 
@@ -1228,8 +1311,8 @@ check_k5() {
 }
 
 # `check_log <log> <marker> <tests>`: 0 ⇔ log đạt TAP + marker + dòng `# smp:` + `# tlbi:` +
-# `# umode:` + `# pci:` + `# blk:` + `# net:` + `# core:` + hash ảnh. In lý do đỏ ra stdout.
-# `# umode:` + `# pci:` + `# blk:` + `# wx:` + `# dma:` + hash ảnh. In lý do đỏ ra stdout.
+# `# umode:` + `# umode: exec` (KT-432a) + `# pci:` + `# blk:` + `# net:` + `# core:` + hash ảnh.
+# In lý do đỏ ra stdout.
 check_log() {
     local log="$1" marker="$2" tests="$3" bad=0
     local okn notn mn i bln
@@ -1285,6 +1368,7 @@ check_log() {
     check_smp "$log" || bad=1
     check_tlbi "$log" || bad=1
     check_umode "$log" || bad=1
+    check_elfprobe "$log" || bad=1
     check_pci "$log" || bad=1
     check_wx "$log" || bad=1
     check_core "$log" || bad=1
@@ -1633,6 +1717,27 @@ selftest_negative() {
         fails=$((fails + 1))
     else
         echo "ok $n - ca âm (cc): leaf chọn sai slot MAIR ⇒ ĐỎ ($(head -1 "$tmp/cc.out"))"
+    fi
+
+    # (dd) **`KT-432a`** (`D2-296`) — thiếu dòng `# umode: exec entry=` của pha ELF-probe: TAP 35
+    # vẫn có thể `ok` nếu ảnh tự khai, nhưng **không** có chương trình ELF nào chạy ở EL0 ⇒ phải
+    # ĐỎ. Đây là ca âm chứng minh `check_elfprobe` không phải "dấu cao su" (plan + đủ 35 `ok` vẫn
+    # nguyên sau khi xoá dòng ⇒ chỉ nhóm kiểm mới bắt được).
+    n=$((n + 1))
+    cases=$((cases + 1))
+    grep -vF '# umode: exec entry=' "$good" >"$tmp/dd.log" 2>/dev/null || true
+    dd_mut="$(grep -cE '^# umode: exec entry=' "$tmp/dd.log" || true)"
+    if [ "${dd_mut:-0}" -ne 0 ]; then
+        echo "not ok $n - ca âm (dd): KHÔNG xoá được dòng '# umode: exec entry='"
+        fails=$((fails + 1))
+    elif check_log "$tmp/dd.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/dd.out" 2>&1; then
+        echo "not ok $n - ca âm (dd): thiếu dòng '# umode: exec entry=' mà kiểm vẫn XANH"
+        fails=$((fails + 1))
+    elif ! grep -qF "umode: exec" "$tmp/dd.out"; then
+        echo "not ok $n - ca âm (dd): ĐỎ nhưng KHÔNG phải lý do '# umode: exec' ($(head -1 "$tmp/dd.out"))"
+        fails=$((fails + 1))
+    else
+        echo "ok $n - ca âm (dd): thiếu dòng '# umode: exec entry=' ⇒ ĐỎ ($(head -1 "$tmp/dd.out"))"
     fi
 
     NEG_CASES=$cases

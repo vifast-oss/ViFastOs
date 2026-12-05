@@ -1027,6 +1027,28 @@ pub extern "C" fn done() -> ! {
             u8::from(ok),
         );
     }
+    // **KT-432a** (`D2-296`, mốc 1) — TAP 35: nạp **một** ELF U-mode (nhúng bằng `include_bytes!`)
+    // vào VSpace user rồi chạy ở EL0 với ba syscall (`DebugPutStr`/`ClockRead`/`Exit`).
+    //
+    // `elfprobe::start` `eret` xuống EL0 và **không trả về**: đường `Exit` của probe quay về
+    // `elfprobe::probe_done` (EL1h), in bằng chứng + TAP 35 rồi gọi [`finish`] — nhờ vậy khối
+    // "bất biến + marker + halt" chỉ có **một** bản cho cả hai đường (ktest và sản phẩm-shell).
+    #[cfg(feature = "ktest")]
+    {
+        crate::elfprobe::start(&mut console, all)
+    }
+    #[cfg(not(feature = "ktest"))]
+    {
+        finish(&mut console, all)
+    }
+}
+
+/// Kết thúc ảnh kiểm/sản phẩm-shell sau khi mọi pha xong: bất biến `Machine` + marker + halt.
+///
+/// Tách khỏi [`done`] để đường **ktest** gọi được từ điểm về EL1h của pha ELF-probe
+/// (`elfprobe::probe_done`, KT-432a) mà **không** có bản thứ hai của khối "invariants + marker +
+/// halt".
+pub fn finish(console: &mut Console, all: bool) -> ! {
     let invariants = core_bridge::with_machine(|m| {
         m.check_caps().is_ok()
             && m.check_all_bytes().is_ok()
@@ -1034,13 +1056,13 @@ pub extern "C" fn done() -> ! {
             && m.check_sched().is_ok()
             && m.check_reply_links().is_ok()
     });
-    let _ = writeln!(&mut console, "# shell: invariants={}", u8::from(invariants));
+    let _ = writeln!(console, "# shell: invariants={}", u8::from(invariants));
     if !all || !invariants {
         debug_halt(5)
     }
     // Marker **chỉ** khi mọi bất biến xanh (bất biến của ảnh: đỏ ⇒ không marker).
     let _ = console.write_str(BOOT_MARKER);
-    let _ = writeln!(&mut console, "# viFastOs aarch64: halt");
+    let _ = writeln!(console, "# viFastOs aarch64: halt");
     debug_halt(0)
 }
 
