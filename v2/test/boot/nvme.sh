@@ -362,6 +362,16 @@ else
         "$LOG" '^# ns: neg register name=k8 err=Busy\(14\) got=14 entries=8 failclosed=1$'
     check "KT-425: fssrv tra blk **trước** khi có ai đăng ký ⇒ namesrv trả SlotEmpty có tên" \
         "$LOG" '^# fs: ns lookup name=blk err=SlotEmpty failclosed=1$'
+    # **`KT-436`** — `netsrv` gọi `ns.register(name="net")` **một lần** ngay sau khi driver lên.
+    # Hôm nay rig `proc_netsrv` **chưa** cấp `NS_EP` (ô 28 — `KT-425` chỉ copy cho `fs`/`nvme`) và
+    # `namesrv` chỉ được nạp **sau `exec` đầu tiên** (trong khi `netsrv` chạy **trước** `exec` rồi
+    # `Exit`) ⇒ `Call(28)` trả `InvalidCapability (1)`. Phép kiểm neo **đúng** dòng evidence có tên
+    # thay vì bỏ qua im lặng: khi `KT-436b` (kernel) cấp cap, cùng lời gọi chuyển `ok=1 cap=ok` và
+    # kỳ vọng dưới đây **phải** đổi theo — chủ ý, để không hồi quy âm thầm.
+    check "KT-436: netsrv gọi ns.register(net) — rig chưa cấp NS_EP ⇒ InvalidCapability có tên" \
+        "$LOG" '^# ns: register name=net ep=9 ok=0 err=InvalidCapability\(1\) cap=none$'
+    check_absent "KT-436 ca âm: gpu/input/rng không chạy trong ảnh product-all ⇒ không có dòng ns.register" \
+        "$LOG" '^# ns: register name=(gpu|input|rng)'
     check "fssrv mount ok trên đĩa **NVMe** (# fs: mount ok medium=nvme)" \
         "$LOG" '^# fs: mount ok medium=nvme sectors=8192 formatted=1 used=[0-9]+ total=[0-9]+$'
     check "fssrv đọc tệp runner seed từ NVMe khớp **từng byte**" \

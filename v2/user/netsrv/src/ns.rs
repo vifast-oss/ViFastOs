@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **`KT-421b`** (`D2-275` Q3b) — **client `spec/protocols/ns.vidl`** của `netsrv`: đăng ký tên
-//! dịch vụ (mặc định `socket`) với **`vifast-namesrv`** qua cap **`ns_ep = 28`**.
+//! dịch vụ (mặc định `net`, `D2-279`) với **`vifast-namesrv`** qua cap **`ns_ep = 28`**.
 //!
 //! # Vì sao `ns_ep` lấy từ `vifast_abi`, không chép số
 //!
@@ -38,8 +38,13 @@ pub const NS_BOOT_SLOT: u16 = BOOT_CAPS.ns_ep;
 /// CPTR của cap namesrv trong CSpace của tiến trình (dạng `u64` cho lời gọi IPC).
 pub const NS_EP: u64 = NS_BOOT_SLOT as u64;
 
-/// Tên dịch vụ mà `netsrv` đăng ký với namesrv (đúng `spec/protocols/socket.vidl`).
-pub const SERVICE_NAME: &[u8] = b"socket";
+/// Tên dịch vụ mà `netsrv` đăng ký với namesrv.
+///
+/// **`KT-436`** — `net`, không phải `socket`: `D2-279` chốt danh sách tên **dịch vụ** đăng ký
+/// runtime `blk`/`rng`/`net`/`fs` (tên dịch vụ theo *thành phần*, không theo tên tệp `.vidl` mà
+/// nó phục vụ). `socket.vidl` vẫn là **hợp đồng dây** của dịch vụ — tên đăng ký không đổi giao
+/// thức, chỉ là khoá tra cứu trong bảng `namesrv`.
+pub const SERVICE_NAME: &[u8] = b"net";
 
 /// Số byte tối đa của một tên — trùng `bytes16` của `ns.vidl`.
 pub const NAME_MAX: usize = 16;
@@ -243,7 +248,7 @@ impl<T: NsTransport> NsClient<T> {
             .map(|_| ())
     }
 
-    /// `register` tên dịch vụ mặc định ([`SERVICE_NAME`] = `socket`) với cap `Endpoint` của server.
+    /// `register` tên dịch vụ mặc định ([`SERVICE_NAME`] = `net`) với cap `Endpoint` của server.
     pub fn register_self(&mut self, cap_slot: u32) -> Result<(), NsError> {
         self.register(SERVICE_NAME, cap_slot)
     }

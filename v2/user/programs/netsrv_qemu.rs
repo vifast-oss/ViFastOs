@@ -27,6 +27,21 @@
 //! | 37 | `IrqControl` (không dùng: poll — `D2-275` Q5 #2) |
 //! | 38 | `Frame` 2 MiB của ECAM |
 //! | 39 | `Untyped` **Device** phủ leaf BAR của nền tảng (nguồn `Retype(Frame, 21)`) |
+//! | **28** | `Endpoint` kênh **`ns.vidl`** — **chưa có** hôm nay (`KT-436b`, xem dưới) |
+//!
+//! # `KT-436` — đăng ký tên `net` với `namesrv` (đường dây sẵn, cap chưa được cấp)
+//!
+//! Chương trình gọi **đúng một** `ns.register(name="net")` qua [`vifast_netsrv::ns`] khi driver
+//! đã lên (sau dòng `# net: device …`): cap `Endpoint` của server (ô `9`) đi trong send window,
+//! `NS_EP` là ô `28` của `BootCapLayout` (`KT-420b`).
+//!
+//! **Đo được hôm nay**: rig `proc_netsrv::build` cấp cspace riêng với **năm** cap hạ tầng
+//! `35..39` nhưng **chưa** copy `NS_EP` vào ô `28` (`KT-425` chỉ copy cho `fs`/`nvme`), và
+//! `namesrv` chỉ được nạp **sau `exec` đầu tiên** trong khi `netsrv` chạy **trước** `exec` và
+//! `Exit` sau vòng phục vụ bounded ⇒ `Call(28)` trả `InvalidCapability (1)` **có tên**, in dòng
+//! `# ns: register name=net ep=9 ok=0 err=InvalidCapability(1) cap=none` — **không im lặng**,
+//! không treo. Khi `KT-436b` (kernel: cấp cap `NS_EP` + cho `netsrv` sống qua `exec`) xong, cùng
+//! lời gọi này in `ok=1 cap=ok` **không cần sửa** tệp này.
 //!
 //! # Chuỗi chạy (đúng `D2-275` Q5)
 //!
@@ -64,6 +79,7 @@ use core::fmt::{self, Write};
 use vifast_idl::socket;
 use vifast_net::addr::Ipv4Addr;
 use vifast_net::client::RetryBudget;
+use vifast_netsrv::ns::{NsClient, NsError, NsReply, NsTransport};
 use vifast_netsrv::{
     reply_status, reply_value, Netsrv, Placement, SocketServer, PROTO_ICMP, PROTO_TCP,
 };
@@ -74,7 +90,8 @@ use vifast_pcidrv::invoke::{
 use vifast_rt::{entry, BumpAlloc};
 use vifast_user_abi::mmio::MmioRegion;
 use vifast_user_abi::{
-    info_label, info_length, nb_recv, nb_send, put, set_recv_window, syscall7, SYS_YIELD,
+    info_label, info_length, nb_recv, nb_send, put, set_recv_window, set_send_caps, syscall7,
+    SYS_CALL, SYS_YIELD,
 };
 
 /// `#[global_allocator]` — `vifast-rt` (`--cfg rt_alloc`); phần `unsafe` của `GlobalAlloc` nằm ở
@@ -101,6 +118,15 @@ const PCI_MMIO: u16 = 39;
 const SLOT_BAR_FRAME: u64 = 40;
 const SLOT_DMA_FRAME: u64 = 41;
 const SLOT_IOS: u64 = 42;
+
+/// **`KT-424`** — hai ô endpoint **trong cnode riêng của `netsrv`** (không thuộc bố cục cspace
+/// chung `ns_layout`): kernel `proc_netsrv::build` cấp cap vào đúng 9/15, chương trình U-mode
+/// nhận cùng số. Đổi bố cục là đổi **cả hai** phía (`proc_netsrv::{NETSRV_SLOT_REQ,NETSRV_SLOT_REPLY}`).
+///
+/// **`KT-436`** — `NET_SLOT_REQ` cũng là cap `Endpoint` mà `ns.register(name="net")` trao cho
+/// `namesrv` (hằng ở **mức module** để [`register_net`] dùng được; trước đây khai trong `serve`).
+const NET_SLOT_REQ: u64 = 9;
+const NET_SLOT_REPLY: u64 = 15;
 
 /// VA (root index 1 của Sv39) **ngoài** mọi segment/stack/IPC buffer của loader.
 const ECAM_VA: u64 = 0x5000_0000;
@@ -190,6 +216,94 @@ macro_rules! net_line {
         let _ = writeln!(line);
         line.flush();
     }};
+}
+
+/// In một dòng evidence `# ns: …` (`KT-436`) — cùng khuôn một `put` với [`net_line!`] để dòng
+/// không bị `# sys:` chen giữa.
+macro_rules! ns_line {
+    ($($arg:expr),* $(,)?) => {{
+        let mut line = Line::new();
+        let _ = write!(line, "# ns: ");
+        let _ = write!(line, $($arg),*);
+        let _ = writeln!(line);
+        line.flush();
+    }};
+}
+
+// ---------------------------------------------------------------------------------------------
+// **`KT-436`** — client `ns.vidl` thật của ảnh sản phẩm: đăng ký tên `net`
+// ---------------------------------------------------------------------------------------------
+
+/// Transport `Call` thật tới **`namesrv`** trên ô [`vifast_netsrv::ns::NS_EP`] (`= 28`, đọc từ
+/// `spec/abi.toml [boot_caps]`). Cap `Endpoint` của server (ô [`NET_SLOT_REQ`]) đi trong **send
+/// window** của `MessageInfo`; `register` **không** mang cap trong reply (`ns.vidl`).
+///
+/// `Err(code)` = lỗi **tầng IPC** (mã ABI), không phải mã ngữ nghĩa của namesrv: `Call` trên ô
+/// không có cap trả `InvalidCapability (1)` **ngay**, không chặn (lý do `KT-436b`).
+struct IpcNs;
+
+impl NsTransport for IpcNs {
+    fn call(&mut self, ep: u64, info: u64, mr: [u64; 4], cap: Option<u32>) -> Result<NsReply, u32> {
+        match cap {
+            Some(slot) => {
+                set_send_caps(&[u64::from(slot)]);
+            }
+            None => {
+                set_send_caps(&[]);
+            }
+        }
+        let r = syscall7(SYS_CALL, ep, info, mr[0], mr[1], mr[2], mr[3]);
+        if r[0] != 0 {
+            return Err(r[0] as u32);
+        }
+        // `register` không có `reply cap` (`ns::reply_cap_count` chỉ trả 1 cho `lookup`).
+        Ok(NsReply {
+            info: r[2],
+            mr: [r[3], r[4], r[5], r[6]],
+            cap: None,
+        })
+    }
+}
+
+/// Tên ABI **có tên** cho mã lỗi (`D2-102`: in tên, không in số trần) — tập con mà `ns.vidl`
+/// dùng (`spec/abi.toml [error]`, cùng bảng `vifast_netsrv::ns::status` đã canh bằng host test).
+fn abi_error_name(code: u32) -> &'static str {
+    use vifast_netsrv::ns::status;
+    match code {
+        status::INVALID_CAPABILITY => "InvalidCapability",
+        status::INVALID_ARGUMENT => "InvalidArgument",
+        status::OCCUPIED => "SlotOccupied",
+        status::EMPTY => "SlotEmpty",
+        status::BUSY => "Busy",
+        status::TIMEOUT => "Timeout",
+        _ => "Transport",
+    }
+}
+
+/// **`KT-436`** — gọi **đúng một** `ns.register(name="net", cap=Endpoint ô 9)`.
+///
+/// In **một** dòng evidence ở cả hai nhánh (không im lặng): `ok=1 cap=ok` khi kernel đã cấp
+/// `NS_EP`; hôm nay `ok=0 err=InvalidCapability(1) cap=none` vì rig `proc_netsrv` chưa cấp ô 28
+/// (`KT-436b` — kernel, ngoài phạm vi user-space của task này).
+fn register_net() {
+    let cap_slot = NET_SLOT_REQ as u32;
+    match NsClient::new(IpcNs).register(vifast_netsrv::ns::SERVICE_NAME, cap_slot) {
+        Ok(()) => ns_line!("register name=net ep={} ok=1 cap=ok", NET_SLOT_REQ),
+        Err(error) => {
+            let code = error.code().unwrap_or(0);
+            let label = match error {
+                NsError::BadName => "BadName",
+                NsError::BadReply => "BadReply",
+                _ => abi_error_name(code),
+            };
+            ns_line!(
+                "register name=net ep={} ok=0 err={}({}) cap=none",
+                NET_SLOT_REQ,
+                label,
+                code
+            );
+        }
+    }
 }
 
 fn put_u64(mut value: u64) {
@@ -320,6 +434,12 @@ fn rt_main() {
         stats.errors
     );
 
+    // (3b) **`KT-436`** — đăng ký tên `net` với `namesrv` (`ns.vidl`), **một lần**, ngay khi
+    // driver đã lên. Dòng evidence in ở **cả hai** nhánh (hôm nay `InvalidCapability` có tên vì
+    // rig `proc_netsrv` chưa cấp `NS_EP` ô 28 — `KT-436b`); khi cap được cấp, cùng lời gọi này
+    // chuyển `ok=1 cap=ok` mà không sửa gì.
+    register_net();
+
     // (4) Ngăn xếp + server `socket.vidl`: DHCP thật của slirp.
     let mut server = SocketServer::new(nic);
     let lease = match server.bring_up(0x4b54_0000, DHCP_BUDGET) {
@@ -423,12 +543,6 @@ fn rt_main() {
     //     dựng đúng, không phải gọi `handle` trực tiếp. Client ngoài (`vishell`) thuộc `KT-424b`.
     // Receive window **hợp lệ** trong cspace riêng (4 ô khác nhau, đều có cap): kernel áp header
     // IPC buffer trước mỗi lời gửi/nhận, và một window toàn 0 bị từ chối (`InvalidArgument 5`).
-// **`KT-424`** — hai ô endpoint **trong cnode riêng của `netsrv`** (không thuộc bố cục cspace
-// chung `ns_layout`): kernel `proc_netsrv::build` cấp cap vào đúng 9/15, chương trình U-mode
-// nhận cùng số. Đổi bố cục là đổi **cả hai** phía (`proc_netsrv::{NETSRV_SLOT_REQ,NETSRV_SLOT_REPLY}`).
-const NET_SLOT_REQ: u64 = 9;
-const NET_SLOT_REPLY: u64 = 15;
-
     set_recv_window([NET_SLOT_REQ as u64, NET_SLOT_REPLY, 4, 10]);
     let (open_info, open_mr) = socket::encode_open(PROTO_ICMP, 0);
     let ipc_send_err = send_msg(NET_SLOT_REQ, open_info, open_mr);
