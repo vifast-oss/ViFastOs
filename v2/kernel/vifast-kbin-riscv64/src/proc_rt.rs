@@ -1398,6 +1398,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
             }
         }
 
+        #[cfg(feature = "product-fs")]
         if let (Some(task), Some(tcb_obj)) = (fs_task.as_mut(), fs_tcb) {
             if !task.exited {
                 match turn(task, tcb_obj) {
