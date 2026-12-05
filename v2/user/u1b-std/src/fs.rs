@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **`fs`** — PAL hệ thống tệp của U-mode: client **`fs.vidl`** (10 method) nói chuyện với
-//! `fssrv` qua IPC `Call` (0 syscall mới).
+//! `fssrv` qua IPC (0 syscall mới). **Mặc định bounded** (`NBSend` + vòng `NBRecv` có hạn);
+//! `KT-438` cài thêm chế độ `Call` chặn ([`IpcMode::Blocking`]) để **đo** và giữ làm đường dự
+//! phòng — xem [`KernelIpc`] §"Vì sao mặc định vẫn bounded".
 //!
 //! # Một nguồn bố cục dây: `vifast_idl::fs`
 //!
@@ -14,19 +16,19 @@
 //!
 //! `read`/`write`/`stat`/`readdir`/`rename` đi qua **cap buffer của người gọi** (`fs.vidl` §quy
 //! ước dây): server ghi/đọc trực tiếp vùng đã map. PAL nhận **CPTR** trong [`Fs::new`] và đặt nó
-//! vào send window trước mỗi `Call` qua [`Ipc`] — host test thay `Ipc` bằng mock nên kiểm được
+//! vào send window trước mỗi request qua [`Ipc`] — host test thay `Ipc` bằng mock nên kiểm được
 //! **cả** số cap trong `MessageInfo` lẫn byte trong buffer.
 //!
-//! # Chưa nối `fssrv` thật trong ảnh (nói thẳng)
+//! # Trạng thái nối server thật (`KT-429`, đo lại `KT-438`)
 //!
-//! `KT-422c` đã dựng `fssrv` (thư viện) nhưng `fs_qemu` vẫn phục vụ giao thức `OP_*` legacy, nên
-//! **chưa có endpoint `fs.vidl`** trong ảnh sản phẩm. Vì vậy ứng dụng PoC chạy client này trên
-//! [`mock::MockFs`] — mock dùng **cùng** stub dây, chứng minh encode/decode đúng; nối `fssrv` thật
-//! vào vòng IPC là việc của `KT-424` (Lead), không phải của crate này.
+//! `KT-429` đã nối client này với **server thật** `fs_qemu` trên đĩa (nhánh `fs.vidl` của
+//! `wire::handle`); host test vẫn dùng [`mock::MockFs`] vì cùng stub dây. `KT-438` đo `Call` chặn
+//! trên ảnh thật và giữ bounded mặc định — lý do **đo được** nằm ở [`KernelIpc`].
 
 use vifast_idl::fs as wire;
 use vifast_user_abi::{
-    info_caps, info_label, info_length, nb_recv, nb_send, set_send_caps, yield_now,
+    call as ipc_call, info_caps, info_label, info_length, nb_recv, nb_send, set_send_caps,
+    yield_now,
 };
 
 /// `status` = thành công (`fs.vidl`, bảng KT-77c).
@@ -59,8 +61,41 @@ pub enum FsError {
     NoService,
     /// Reply sai label/`length`/phương thức, hoặc `value` vượt `u32` — **không** nhận dữ liệu.
     BadReply,
+    /// **`KT-438`** — `Call` trả `Cancelled` (15): server nhận request nhưng **không** có reply
+    /// cap để trả (`Recv` của server chưa cài reply slot) — xem [`IpcMode::Blocking`]. Trên ảnh
+    /// đo được hôm nay, đường resume **không nạp** mã này (không có message) nên client thấy
+    /// `BadReply`/giá trị cũ trước; nhánh `BadState` là ánh xạ đúng khi kernel nạp `a0 = 15`.
+    BadState,
+    /// **`KT-438`** — hết [`REPLY_BUDGET`] vòng `NBRecv` mà không có reply: server **vắng** hoặc
+    /// **im**. Tên riêng của "timeout" (không đoán dữ liệu, không treo).
+    TimedOut,
     /// Đã [`File::close`]/[`Dir::close`] rồi — dùng lại handle là lỗi, không đoán fd.
     Closed,
+}
+
+impl FsError {
+    /// Tên **ổn định** cho log/bằng chứng (không dùng `{:?}` — Rust đổi định dạng Debug được).
+    /// Mã ABI giữ nguyên ở [`FsError::Abi`].
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Abi(_) => "Abi",
+            Self::BadPath => "BadPath",
+            Self::Invalid => "Invalid",
+            Self::NoService => "NoService",
+            Self::BadReply => "BadReply",
+            Self::BadState => "BadState",
+            Self::TimedOut => "TimedOut",
+            Self::Closed => "Closed",
+        }
+    }
+
+    /// Mã ABI kèm theo (chỉ có nghĩa với [`FsError::Abi`]).
+    pub const fn abi(self) -> u64 {
+        match self {
+            Self::Abi(code) => code,
+            _ => 0,
+        }
+    }
 }
 
 /// Reply thô của một `Call`: `MessageInfo` + 4 MR (đúng `[u64; 7]` của shim, đã bỏ `error/value`).
@@ -83,6 +118,46 @@ pub struct BufferCap<'a> {
     pub bytes: &'a mut [u8],
 }
 
+/// Chế độ IPC của client.
+///
+/// **`KT-438`** — `Blocking` (`Call` chặn) được **cài** nhưng **không** bật mặc định: nó đo được
+/// `Cancelled` (15) trên ảnh hôm nay vì server chưa có `Reply` cap (xem [`KernelIpc`] §"Vì sao
+/// mặc định vẫn bounded").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum IpcMode {
+    /// `NBSend` + vòng `NBRecv`/`Yield` có hạn — **mặc định** của ảnh (hợp đồng dây cũ, 0 đổi).
+    #[default]
+    Bounded,
+    /// `Call` chặn: client ngủ trong kernel tới khi server **nhận** request. Server phải `Recv`
+    /// **kèm reply slot** (`ObjType::Reply` trong CSpace) để có thể trả lời — ảnh hôm nay chưa
+    /// cấp ⇒ request **vẫn** được server thi hành nhưng **không** có reply: kernel đặt
+    /// `Cancelled` (15) cho người gửi (`deliver_queued`) mà không có message để
+    /// `apply_ipc_return` nạp, nên client đọc vùng nhận cũ/`a0` cũ (đo được: `BadReply`).
+    Blocking,
+}
+
+/// Số đo IPC của một client (đếm **trong** client, không syscall mới) — `KT-438`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct IpcStats {
+    /// Số request đã đốt (mỗi request đúng một `NBSend`/`Call`).
+    pub calls: u32,
+    /// Số vòng `NBRecv` + `Yield` của chế độ bounded (`Call` = 0). Đây là "turn" đo được.
+    pub turns: u32,
+}
+
+impl IpcStats {
+    /// Số đo rỗng (dùng trong `const fn`).
+    pub const ZERO: Self = Self { calls: 0, turns: 0 };
+
+    /// Số lượt chờ trung bình của **một** request, nhân 100 (`0` khi chưa có request).
+    pub const fn avg_turns_x100(self) -> u32 {
+        match self.turns.saturating_mul(100).checked_div(self.calls) {
+            Some(value) => value,
+            None => 0,
+        }
+    }
+}
+
 /// Kênh IPC của client — ảnh thật dùng [`KernelIpc`], host test/demo dùng [`mock::MockFs`].
 pub trait Ipc {
     /// `Call(target, info, mr)` kèm tuỳ chọn bàn giao **một** cap buffer trong send window.
@@ -93,28 +168,56 @@ pub trait Ipc {
         mr: [u64; 4],
         cap: Option<BufferCap<'_>>,
     ) -> Result<IpcReply, FsError>;
+
+    /// Số đo IPC của kênh (mặc định rỗng — mock host không đo).
+    fn stats(&self) -> IpcStats {
+        IpcStats::ZERO
+    }
 }
 
 /// `KError::Busy` (14) — `NBRecv` trên hàng rỗng: **chưa** có reply, thử lại (không phải lỗi).
 const NB_RECV_BUSY: u64 = 14;
+/// `KError::Cancelled` (15) — `Call` tới server dùng `NBRecv`: kernel **không** có reply cap để
+/// cài vào lượt nhận ⇒ người gọi bị đánh thức với mã này (đo được ở `KT-438`).
+const IPC_CANCELLED: u64 = 15;
 /// Ô endpoint **reply** của ảnh (`ep::REPLY_U64` = 4 — cùng object `fssrv` trả về). Không phải
 /// cửa ABI mới: `fs_qemu` (server) `NBSend` reply lên **đúng** endpoint shell đang dùng.
 pub const REPLY_EP: u64 = 4;
 /// Trần vòng `NBRecv` chờ reply (mỗi vòng một `Yield` — server có lượt để chạy). Hết hạn ⇒
-/// [`FsError::NoService`] **có tên**, **không treo**: đây là đường phát hiện "server vắng" của
-/// client (khi endpoint cap có mà không ai phục vụ).
+/// [`FsError::TimedOut`] **có tên**, **không treo**: đây là đường phát hiện "server vắng/im" của
+/// client (khi endpoint cap có mà không ai phục vụ). **Không** nới ở `KT-438`.
 pub const REPLY_BUDGET: u32 = 200_000;
 
 /// IPC thật của ảnh: `NBSend` request (đặt CPTR buffer vào send window) rồi `NBRecv` reply trên
 /// [`REPLY_EP`] **có hạn**; dữ liệu đi qua **vùng đã map** của buffer cap.
 ///
-/// # Vì sao **không** `Call`
+/// # Vì sao mặc định vẫn **bounded** (`KT-438`, đo được — không suy đoán)
 ///
-/// `fs_qemu` phải giữ vòng `NBRecv` **không chặn**: cùng một tiến trình vừa phục vụ endpoint FS
-/// vừa phải chờ `nvmesrv` đăng ký `ns.vidl` (mount NVMe theo yêu cầu — `nvme.sh --fs`), mà kernel
-/// chỉ có **một** endpoint chờ mỗi lần (`Recv` chặn cứng). `NBSend` + reply trên `ep::REPLY` là
-/// cùng hợp đồng dây, **0** syscall mới; đổi lại client phải **tự** có hạn chờ (xem
-/// [`REPLY_BUDGET`]) — nhờ vậy ca "server vắng" trả `NoService` thay vì treo.
+/// `KT-438` cài [`IpcMode::Blocking`] để đo `Call` chặn thật, và kết luận **chưa** bật mặc định
+/// vì **hai** lý do độc lập, mỗi lý do một phép đo:
+///
+/// 1. **Server chưa có `Reply` cap.** `Call` chặn của kernel chỉ trả lời được khi bên nhận
+///    `Recv` **kèm reply slot** đang giữ một object `Reply` (`vifast-core::core_ipc::recv` →
+///    `require_cap_type(…, ObjType::Reply)`); rig `proc_fs_srv` (kernel) chỉ **copy** endpoint
+///    `fs` (ô 7) và `ep::REPLY` (ô 4) — **không** `retype(ObjType::Reply)` như rig `proc_namesrv`.
+///    U-mode **không** tự tạo được `Reply`: `Untyped.Retype` chỉ cài `Frame`/`PageTable`/`VSpace`
+///    (`vifast-core::invoke`), `Reply` ⇒ `NotSupported` (18). Vì vậy `fs_qemu` **không thể** cài
+///    reply slot: kernel đánh `Cancelled` (15) cho người gửi nhưng **không** có message để
+///    `apply_ipc_return` nạp, nên client đọc vùng nhận cũ — đo được `BadReply` ở dòng
+///    `# fs: ipc stats mode=blocking` của `u1b-demo.elf` (request **vẫn** được server thi hành,
+///    không có reply).
+/// 2. **Lập lịch của vòng phục vụ.** `fs_qemu` chạy **một** vòng duy nhất vừa `NBRecv` vừa tra
+///    `ns.vidl` để mount NVMe (`nvme.sh --fs`: `nvmesrv` đăng ký `blk` **sau** khi shell `run`
+///    xong). `Recv` chặn cứng nghĩa là server **không còn lượt** để poll khi hàng rỗng (kernel
+///    không có `Recv` timeout; `Yield`/`WaitAddr` không tự đánh thức) ⇒ mount NVMe **không bao
+///    giờ** chạy trong luồng hiện tại. Đổi vòng phục vụ là thay đổi của kernel/rig (ngoài phạm vi
+///    `KT-438`).
+///
+/// Hướng khi kernel mở: rig `proc_fs_srv` cấp thêm **một** `Reply` cap (như `NS_REPLY_SLOT` của
+/// `proc_namesrv`) + `fs_qemu` `Recv(FS, REPLY_SLOT)`; để giữ được poll `ns.vidl`, kernel cần
+/// `Recv` có timeout/notification hoặc namesrv chủ động đánh thức server khi `blk` đăng ký. Khi
+/// đó bật [`IpcMode::Blocking`] là một dòng (`KernelIpc::new(REPLY_EP).with_mode(...)`) và số đo
+/// đã có sẵn trong [`IpcStats`].
 ///
 /// # Buffer cap: vùng đã map
 ///
@@ -123,20 +226,42 @@ pub const REPLY_BUDGET: u32 = 200_000;
 /// đã map qua [`Self::window`]: client chép **vào** cửa sổ trước khi gửi và chép **ra** sau reply
 /// — server đọc/ghi **cùng** byte vật lý, không copy qua dây. Không có cửa sổ (host test / chưa
 /// map) thì [`BufferCap::bytes`] là vùng giả của mock.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct KernelIpc<'w> {
     /// CPTR endpoint reply (mặc định [`REPLY_EP`] = 4).
     pub reply: u64,
     /// Cửa sổ đã map của buffer cap (`None` ⇔ chưa map / test host).
     pub window: Option<&'w mut [u8]>,
+    /// Chế độ IPC (mặc định bounded).
+    mode: IpcMode,
+    /// Ngân sách chờ reply của kênh — production luôn là [`REPLY_BUDGET`]; phép đo QEMU được
+    /// thu nhỏ **có khai báo** (`with_budget`) để không đốt hết thời gian boot.
+    budget: u32,
+    /// Số đo của kênh (đếm trong client).
+    stats: IpcStats,
+}
+
+impl Default for KernelIpc<'_> {
+    fn default() -> Self {
+        Self {
+            reply: 0,
+            window: None,
+            mode: IpcMode::Bounded,
+            budget: REPLY_BUDGET,
+            stats: IpcStats::ZERO,
+        }
+    }
 }
 
 impl<'w> KernelIpc<'w> {
-    /// IPC thật trên endpoint reply `reply` (không có cửa sổ map sẵn).
+    /// IPC thật trên endpoint reply `reply` (không có cửa sổ map sẵn), chế độ bounded.
     pub const fn new(reply: u64) -> Self {
         Self {
             reply,
             window: None,
+            mode: IpcMode::Bounded,
+            budget: REPLY_BUDGET,
+            stats: IpcStats::ZERO,
         }
     }
 
@@ -145,7 +270,38 @@ impl<'w> KernelIpc<'w> {
         Self {
             reply: REPLY_EP,
             window: Some(window),
+            mode: IpcMode::Bounded,
+            budget: REPLY_BUDGET,
+            stats: IpcStats::ZERO,
         }
+    }
+
+    /// Đổi chế độ IPC (bằng chứng/đo `KT-438`; mặc định vẫn bounded).
+    pub fn with_mode(self, mode: IpcMode) -> Self {
+        Self {
+            reply: self.reply,
+            window: self.window,
+            mode,
+            budget: self.budget,
+            stats: self.stats,
+        }
+    }
+
+    /// Thu nhỏ ngân sách chờ reply **chỉ cho phép đo** (production không dùng: mặc định luôn
+    /// [`REPLY_BUDGET`]; đây **không** phải cửa nới ngưỡng — ngân sách chỉ giảm).
+    pub fn with_budget(self, budget: u32) -> Self {
+        Self {
+            reply: self.reply,
+            window: self.window,
+            mode: self.mode,
+            budget,
+            stats: self.stats,
+        }
+    }
+
+    /// Số đo của kênh tại thời điểm gọi (số nguyên, không cấp phát).
+    pub const fn stats(&self) -> IpcStats {
+        self.stats
     }
 }
 
@@ -171,29 +327,46 @@ impl Ipc for KernelIpc<'_> {
             let n = buffer.bytes.len().min(window.len());
             window[..n].copy_from_slice(&buffer.bytes[..n]);
         }
-        // (3) `NBSend` — không chặn (server có thể đang chờ `ns.vidl`); hàng đầy ⇒ `Busy` có tên.
-        let sent = nb_send(target, info, mr);
-        if sent[0] != 0 {
-            return Err(FsError::Abi(sent[0]));
-        }
-        // (4) `NBRecv` reply **có hạn**: `Busy` ⇒ `Yield` cho server chạy rồi thử lại; hết hạn ⇒
-        //     `NoService` (ca "server vắng" — không treo, không đoán dữ liệu).
-        let mut budget = REPLY_BUDGET;
-        let reply = loop {
-            let reply = nb_recv(self.reply);
-            if reply[0] == 0 {
-                break reply;
+        // (3) Request — một `Call` chặn **hoặc** `NBSend` + vòng `NBRecv` có hạn.
+        self.stats.calls = self.stats.calls.saturating_add(1);
+        let reply = match self.mode {
+            IpcMode::Bounded => {
+                // `NBSend` — không chặn (server có thể đang poll `ns.vidl`); hàng đầy ⇒ `Busy`.
+                let sent = nb_send(target, info, mr);
+                if sent[0] != 0 {
+                    return Err(FsError::Abi(sent[0]));
+                }
+                // `NBRecv` có hạn: `Busy` ⇒ `Yield` cho server chạy rồi thử lại; hết hạn ⇒
+                // `TimedOut` (ca "server vắng/im" — không treo, không đoán dữ liệu).
+                let reply_ep = self.reply;
+                let mut turns = 0u32;
+                let outcome = wait_bounded_reply(
+                    || nb_recv(reply_ep),
+                    || {
+                        let _ = yield_now();
+                    },
+                    self.budget,
+                    &mut turns,
+                );
+                // Đếm **cả** khi cạn ngân sách (số đo đầy đủ, không mất vòng cuối).
+                self.stats.turns = self.stats.turns.saturating_add(turns);
+                outcome?
             }
-            if reply[0] != NB_RECV_BUSY {
-                return Err(FsError::Abi(reply[0]));
+            IpcMode::Blocking => {
+                // `Call` chặn: kernel giữ client tới khi server **nhận**. Ảnh hôm nay server dùng
+                // `NBRecv` (không reply cap) ⇒ `Cancelled` (15) **có tên**; mã khác giữ nguyên.
+                let reply = ipc_call(target, info, mr);
+                if reply[0] != 0 {
+                    return if reply[0] == IPC_CANCELLED {
+                        Err(FsError::BadState)
+                    } else {
+                        Err(FsError::Abi(reply[0]))
+                    };
+                }
+                reply
             }
-            budget -= 1;
-            if budget == 0 {
-                return Err(FsError::NoService);
-            }
-            yield_now();
         };
-        // (5) Chép kết quả **ra** slice của caller (server vừa ghi vào Frame).
+        // (4) Chép kết quả **ra** slice của caller (server vừa ghi vào Frame).
         if let (Some(window), Some(buffer)) = (self.window.as_deref(), cap.as_mut()) {
             let n = buffer.bytes.len().min(window.len());
             buffer.bytes[..n].copy_from_slice(&window[..n]);
@@ -202,6 +375,38 @@ impl Ipc for KernelIpc<'_> {
             info: reply[2],
             mr: [reply[3], reply[4], reply[5], reply[6]],
         })
+    }
+
+    fn stats(&self) -> IpcStats {
+        self.stats
+    }
+}
+
+/// Chờ **một** reply trong `budget` vòng `NBRecv`/`Yield` (tách khỏi syscall để host test đo
+/// đúng ngân sách — `KT-438`).
+///
+/// `*turns` = số vòng **Busy** đã chờ (0 nếu reply có sẵn) — cộng dồn vào số đo của kênh **kể cả
+/// khi cạn ngân sách**. `Busy` (14) ⇒ chưa có reply, nhường lượt rồi thử lại; `budget` vòng cạn
+/// ⇒ [`FsError::TimedOut`] **có tên**; lỗi khác ⇒ [`FsError::Abi`] giữ mã (không đoán reply).
+fn wait_bounded_reply(
+    mut recv: impl FnMut() -> [u64; 7],
+    mut yield_turn: impl FnMut(),
+    budget: u32,
+    turns: &mut u32,
+) -> Result<[u64; 7], FsError> {
+    loop {
+        let reply = recv();
+        if reply[0] == 0 {
+            return Ok(reply);
+        }
+        if reply[0] != NB_RECV_BUSY {
+            return Err(FsError::Abi(reply[0]));
+        }
+        *turns = turns.saturating_add(1);
+        if *turns >= budget {
+            return Err(FsError::TimedOut);
+        }
+        yield_turn();
     }
 }
 
@@ -235,6 +440,12 @@ impl<I: Ipc> Fs<I> {
     /// Kênh IPC (đọc số đo của mock trong test).
     pub const fn ipc(&self) -> &I {
         &self.ipc
+    }
+
+    /// **`KT-438`** — số đo IPC của client: `calls` (request) và `turns` (vòng chờ `NBRecv`).
+    /// Ảnh in thành dòng `# fs: ipc stats calls=… turns=…` (bằng chứng trước/sau).
+    pub fn stats(&self) -> IpcStats {
+        self.ipc.stats()
     }
 
     /// Gửi **một** request đã encode và giải reply thành `status | value<<8`.
@@ -1125,5 +1336,90 @@ mod tests {
         assert_eq!(fs.open(b"/x"), Err(FsError::NoService));
         assert_eq!(fs.file(b"/x").err(), Some(FsError::NoService));
         assert_eq!(fs.dir(b"/x").err(), Some(FsError::NoService));
+    }
+
+    // ------------------------------------------------- `KT-438`: ngân sách chờ + số đo IPC
+
+    #[test]
+    fn het_ngan_sach_cho_reply_tra_timed_out_co_ten() {
+        let mut receives = 0u32;
+        let mut yields = 0u32;
+        let mut turns = 0u32;
+        let result = wait_bounded_reply(
+            || {
+                receives += 1;
+                [u64::from(NB_RECV_BUSY), 0, 0, 0, 0, 0, 0]
+            },
+            || yields += 1,
+            3,
+            &mut turns,
+        );
+        // `TimedOut` **có tên** (không phải `NoService` của "server vắng") — fail-closed.
+        assert_eq!(result, Err(FsError::TimedOut));
+        assert_eq!(receives, 3, "đúng ngân sách 3 vòng Busy");
+        assert_eq!(yields, 2, "vòng cuối cùng cạn ngân sách ⇒ không Yield thêm");
+        assert_eq!(turns, 3, "cạn ngân sách **vẫn** giữ số vòng đã chờ");
+    }
+
+    #[test]
+    fn reply_co_san_khong_yield_va_dem_turns_0() {
+        let mut yields = 0u32;
+        let mut turns = 0u32;
+        let reply = wait_bounded_reply(
+            || [0, 0, 0xABC, 1, 2, 3, 4],
+            || yields += 1,
+            REPLY_BUDGET,
+            &mut turns,
+        )
+        .expect("reply co san");
+        assert_eq!(turns, 0);
+        assert_eq!(yields, 0);
+        assert_eq!(reply[2], 0xABC);
+        assert_eq!(reply[3..], [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn busy_roi_moi_co_reply_dem_dung_turns() {
+        let mut received = 0u32;
+        let mut yields = 0u32;
+        let mut turns = 0u32;
+        let reply = wait_bounded_reply(
+            || {
+                received += 1;
+                if received < 3 {
+                    [u64::from(NB_RECV_BUSY), 0, 0, 0, 0, 0, 0]
+                } else {
+                    [0, 0, 0xDEF, 0, 0, 0, 0]
+                }
+            },
+            || yields += 1,
+            REPLY_BUDGET,
+            &mut turns,
+        )
+        .expect("reply sau 2 Busy");
+        assert_eq!(turns, 2);
+        assert_eq!(yields, 2);
+        assert_eq!(reply[2], 0xDEF);
+    }
+
+    #[test]
+    fn loi_khac_busy_giu_ma_abi_khong_doan() {
+        let mut turns = 0u32;
+        let result = wait_bounded_reply(|| [5, 0, 0, 0, 0, 0, 0], || {}, 8, &mut turns);
+        assert_eq!(result, Err(FsError::Abi(5)));
+        assert_eq!(turns, 0);
+    }
+
+    #[test]
+    fn stats_mac_dinh_rong_va_trung_binh_turns_dung() {
+        let fs = client();
+        assert_eq!(fs.stats(), IpcStats::ZERO);
+        assert_eq!(IpcStats::ZERO.avg_turns_x100(), 0);
+        assert_eq!(IpcStats { calls: 6, turns: 7 }.avg_turns_x100(), 116);
+        // Tên lỗi ổn định cho log bằng chứng (không phụ thuộc `Debug` của Rust).
+        assert_eq!(FsError::TimedOut.name(), "TimedOut");
+        assert_eq!(FsError::BadState.name(), "BadState");
+        assert_eq!(FsError::Abi(15).name(), "Abi");
+        assert_eq!(FsError::Abi(15).abi(), 15);
     }
 }
