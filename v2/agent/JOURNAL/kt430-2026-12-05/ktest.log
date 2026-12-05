@@ -1,0 +1,99 @@
+# infra before: qemu_total=0 qemu_ppid1=0 qemu_own=0 qemu_foreign=0 qemu_foreign_allow=0 qemu_foreign_allowed=0 loadavg_1m=1.60 loadavg_5m=2.30 loadavg_15m=3.33 ncpu=12 boot_done=0 verdict=OK
+# runner KT-54: expected.txt = nguồn sự thật duy nhất; TAP 1..N liên tục; đúng 1 PANIC theo mẫu
+# qemu 11.1.3 (sàn 9.2, D2-72 Q2) — icount shift=6 (D2-74)
+# opensbi /opt/homebrew/share/qemu/opensbi-riscv64-generic-fw_dynamic.bin
+# expected[ktest]: plan=71 ok=71 ten-TAP=71
+# expected[ktest-guard]: plan=4 ok=4 ten-TAP=4
+# expected[ktest-user]: plan=29 ok=29 ten-TAP=29
+# expected[ktest-pager]: plan=1 ok=1 ten-TAP=1
+# expected[ktest-proc]: plan=10 ok=10 ten-TAP=10
+# expected[ktest-exec]: plan=10 ok=10 ten-TAP=10
+# expected[ktest-ipc]: plan=11 ok=11 ten-TAP=11
+# expected[ktest-irq]: plan=2 ok=2 ten-TAP=2
+# expected[ktest-iommu]: plan=4 ok=4 ten-TAP=4
+# smp-list: 1 — NBOOT=1 — timeout=20 s/boot — logdir=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//k3-ktest
+# build ảnh test ktest (riscv64gc-unknown-none-elf, release, --features ktest,suite-base)
+# build ảnh test ktest-guard (riscv64gc-unknown-none-elf, release, --features ktest,suite-guard)
+# build ảnh test ktest-user (riscv64gc-unknown-none-elf, release, --features ktest,suite-user)
+# build ảnh test ktest-pager (riscv64gc-unknown-none-elf, release, --features ktest,suite-pager)
+# build ảnh test ktest-proc (riscv64gc-unknown-none-elf, release, --features ktest,suite-proc)
+# build ảnh test ktest-exec (riscv64gc-unknown-none-elf, release, --features ktest,suite-exec)
+# build ảnh test ktest-ipc (riscv64gc-unknown-none-elf, release, --features ktest,suite-ipc)
+# build ảnh test ktest-irq (riscv64gc-unknown-none-elf, release, --features ktest,suite-irq)
+# build ảnh test ktest-iommu (riscv64gc-unknown-none-elf, release, --features ktest,suite-iommu)
+# image=ktest path=/Users/mps/dvchd/ViFastOs/v2/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-ktest-base file=721296 arch=riscv64(e_machine=243) data+bss=12632 budget=262144 label_budget=262144 stack=65536 guard=4096 smp_stacks=0 bootpt=0 bootstacks=0 corespace=189744 user=0 trap_stack=16384 syscall_stack=32768 hart_stacks=831488 noload=1140016
+# sections-seen: .text=233276 .rodata=70760 .data=1824 .bss=10808 .corespace=189744 .stack_guard=4096 .stack=65536 .trap_stack=16384 .syscall_stack=32768 .hart_stacks=831488 .riscv.attributes=116 
+# data+bss-sections: .data=1824 .bss=10808 
+# image=ktest-guard path=/Users/mps/dvchd/ViFastOs/v2/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-ktest-guard file=149680 arch=riscv64(e_machine=243) data+bss=13064 budget=262144 label_budget=262144 stack=65536 guard=4096 smp_stacks=0 bootpt=0 bootstacks=0 corespace=189744 user=0 trap_stack=16384 syscall_stack=32768 hart_stacks=831488 noload=1140016
+# sections-seen: .text=34432 .rodata=23736 .data=1176 .bss=11888 .corespace=189744 .stack_guard=4096 .stack=65536 .trap_stack=16384 .syscall_stack=32768 .hart_stacks=831488 .riscv.attributes=116 
+# data+bss-sections: .data=1176 .bss=11888 
+# image=ktest-user path=/Users/mps/dvchd/ViFastOs/v2/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-ktest-user file=656152 arch=riscv64(e_machine=243) data+bss=44080 budget=262144 label_budget=262144 stack=65536 guard=4096 smp_stacks=0 bootpt=0 bootstacks=0 corespace=189744 user=0 trap_stack=16384 syscall_stack=32768 hart_stacks=831488 noload=1140016
+# sections-seen: .text=194644 .rodata=126008 .data=1304 .bss=42776 .corespace=189744 .stack_guard=4096 .stack=65536 .trap_stack=16384 .syscall_stack=32768 .hart_stacks=831488 .riscv.attributes=116 
+# data+bss-sections: .data=1304 .bss=42776 
+# image=ktest-pager path=/Users/mps/dvchd/ViFastOs/v2/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-ktest-pager file=417152 arch=riscv64(e_machine=243) data+bss=43824 budget=262144 label_budget=262144 stack=65536 guard=4096 smp_stacks=0 bootpt=0 bootstacks=0 corespace=189744 user=0 trap_stack=16384 syscall_stack=32768 hart_stacks=831488 noload=1140016
+# sections-seen: .text=139794 .rodata=36312 .data=1304 .bss=42520 .corespace=189744 .stack_guard=4096 .stack=65536 .trap_stack=16384 .syscall_stack=32768 .hart_stacks=831488 .riscv.attributes=116 
+# data+bss-sections: .data=1304 .bss=42520 
+# image=ktest-proc path=/Users/mps/dvchd/ViFastOs/v2/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-ktest-proc file=577848 arch=riscv64(e_machine=243) data+bss=50112 budget=262144 label_budget=262144 stack=65536 guard=4096 smp_stacks=0 bootpt=0 bootstacks=0 corespace=189744 user=0 trap_stack=16384 syscall_stack=32768 hart_stacks=831488 noload=1140016
+# sections-seen: .text=159792 .rodata=115400 .data=1304 .bss=48808 .corespace=189744 .stack_guard=4096 .stack=65536 .trap_stack=16384 .syscall_stack=32768 .hart_stacks=831488 .riscv.attributes=116 
+# data+bss-sections: .data=1304 .bss=48808 
+# image=ktest-exec path=/Users/mps/dvchd/ViFastOs/v2/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-ktest-exec file=507528 arch=riscv64(e_machine=243) data+bss=43856 budget=262144 label_budget=262144 stack=65536 guard=4096 smp_stacks=0 bootpt=0 bootstacks=0 corespace=189744 user=0 trap_stack=16384 syscall_stack=32768 hart_stacks=831488 noload=1140016
+# sections-seen: .text=166584 .rodata=68184 .data=1304 .bss=42552 .corespace=189744 .stack_guard=4096 .stack=65536 .trap_stack=16384 .syscall_stack=32768 .hart_stacks=831488 .riscv.attributes=116 
+# data+bss-sections: .data=1304 .bss=42552 
+# image=ktest-ipc path=/Users/mps/dvchd/ViFastOs/v2/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-ktest-ipc file=545256 arch=riscv64(e_machine=243) data+bss=50120 budget=262144 label_budget=262144 stack=65536 guard=4096 smp_stacks=0 bootpt=0 bootstacks=0 corespace=189744 user=0 trap_stack=16384 syscall_stack=32768 hart_stacks=831488 noload=1140016
+# sections-seen: .text=167492 .rodata=72112 .data=1304 .bss=48816 .corespace=189744 .stack_guard=4096 .stack=65536 .trap_stack=16384 .syscall_stack=32768 .hart_stacks=831488 .riscv.attributes=116 
+# data+bss-sections: .data=1304 .bss=48816 
+# image=ktest-irq path=/Users/mps/dvchd/ViFastOs/v2/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-ktest-irq file=444872 arch=riscv64(e_machine=243) data+bss=14976 budget=262144 label_budget=262144 stack=65536 guard=4096 smp_stacks=0 bootpt=0 bootstacks=0 corespace=189744 user=0 trap_stack=16384 syscall_stack=32768 hart_stacks=831488 noload=1140016
+# sections-seen: .text=139582 .rodata=47232 .data=1288 .bss=13688 .corespace=189744 .stack_guard=4096 .stack=65536 .trap_stack=16384 .syscall_stack=32768 .hart_stacks=831488 .riscv.attributes=116 
+# data+bss-sections: .data=1288 .bss=13688 
+# image=ktest-iommu path=/Users/mps/dvchd/ViFastOs/v2/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-ktest-iommu file=192032 arch=riscv64(e_machine=243) data+bss=25528 budget=262144 label_budget=262144 stack=65536 guard=4096 smp_stacks=0 bootpt=0 bootstacks=0 corespace=189744 user=0 trap_stack=16384 syscall_stack=32768 hart_stacks=831488 noload=1140016
+# sections-seen: .text=48566 .rodata=20864 .data=1400 .bss=24128 .corespace=189744 .stack_guard=4096 .stack=65536 .trap_stack=16384 .syscall_stack=32768 .hart_stacks=831488 .riscv.attributes=116 
+# data+bss-sections: .data=1400 .bss=24128 
+# image=ktest ktest-strings=270
+# image=ktest-guard ktest-strings=9
+# image=ktest-user ktest-strings=102
+# image=ktest-pager ktest-strings=27
+# image=ktest-proc ktest-strings=50
+# image=ktest-exec ktest-strings=47
+# image=ktest-ipc ktest-strings=135
+# image=ktest-irq ktest-strings=33
+# image=ktest-iommu ktest-strings=25
+# rev-gate (KT-86): đòi rev=HEAD và dirty=0 — build ảnh sản phẩm để đọc dòng '# build:'
+REV-STATE: root=/Users/mps/dvchd/ViFastOs head_rev=c13e42ca5427 inputs=9d01650db364c0eb count=587 dirty=0 scope=[v2/kernel v2/lib v2/user v2/Cargo.toml v2/Cargo.lock v2/rust-toolchain.toml v2/tools/repro-build.sh v2/tools/rustc-canon.rs]
+# bootinfo: # bootinfo: v=1 arch=riscv64 source=dtb n_harts=1 boot_hart=0
+REV-GATE: ACCEPT inputs=9d01650db364c0eb current_inputs=9d01650db364c0eb head_rev=c13e42ca5427 count=587 log=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//k3-ktest/kt86-rev-gate.log
+ok - ktest smp=1 boot 1 (71 TAP, 3s) log /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//k3-ktest/ktest-smp1-1.log
+ok - ktest-guard smp=1 boot 1 (4 TAP, 0s) log /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//k3-ktest/ktest-guard-smp1-1.log
+ok - ktest-user smp=1 boot 1 (29 TAP, 1s) log /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//k3-ktest/ktest-user-smp1-1.log
+ok - ktest-pager smp=1 boot 1 (1 TAP, 0s) log /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//k3-ktest/ktest-pager-smp1-1.log
+ok - ktest-proc smp=1 boot 1 (10 TAP, 1s) log /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//k3-ktest/ktest-proc-smp1-1.log
+ok - ktest-exec smp=1 boot 1 (10 TAP, 1s) log /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//k3-ktest/ktest-exec-smp1-1.log
+ok - ktest-ipc smp=1 boot 1 (11 TAP, 1s) log /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//k3-ktest/ktest-ipc-smp1-1.log
+ok - ktest-irq smp=1 boot 1 (2 TAP, 1s) log /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//k3-ktest/ktest-irq-smp1-1.log
+ok - ktest-iommu smp=1 boot 1 (4 TAP, 1s) log /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//k3-ktest/ktest-iommu-smp1-1.log
+# infra after: qemu_total=0 qemu_ppid1=0 qemu_own=0 qemu_foreign=0 qemu_foreign_allow=0 qemu_foreign_allowed=0 loadavg_1m=2.02 loadavg_5m=2.20 loadavg_15m=3.12 ncpu=12 boot_done=10 verdict=OK
+# infra: invalid=0 isolation_bad=0 guard_log=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//k3-ktest/qemu-guard.log
+# guard_summary_log=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//k3-ktest/guard-summary.log
+# ================= BẢNG TỔNG KẾT (image × smp × boot) =================
+# image       smp  boot  TAP       kết quả log
+# ktest       1    1     71/71     PASS     /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//k3-ktest/ktest-smp1-1.log 
+# ktest-guard 1    1     4/4       PASS     /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//k3-ktest/ktest-guard-smp1-1.log 
+# ktest-user  1    1     29/29     PASS     /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//k3-ktest/ktest-user-smp1-1.log 
+# ktest-pager 1    1     1/1       PASS     /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//k3-ktest/ktest-pager-smp1-1.log 
+# ktest-proc  1    1     10/10     PASS     /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//k3-ktest/ktest-proc-smp1-1.log 
+# ktest-exec  1    1     10/10     PASS     /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//k3-ktest/ktest-exec-smp1-1.log 
+# ktest-ipc   1    1     11/11     PASS     /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//k3-ktest/ktest-ipc-smp1-1.log 
+# ktest-irq   1    1     2/2       PASS     /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//k3-ktest/ktest-irq-smp1-1.log 
+# ktest-iommu 1    1     4/4       PASS     /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//k3-ktest/ktest-iommu-smp1-1.log 
+# ------------------------- gộp theo (image, smp) -------------------------
+# ktest       smp=1  1/1 boot sạch (FAIL=0 TIMEOUT=0)
+# ktest-guard smp=1  1/1 boot sạch (FAIL=0 TIMEOUT=0)
+# ktest-user  smp=1  1/1 boot sạch (FAIL=0 TIMEOUT=0)
+# ktest-pager smp=1  1/1 boot sạch (FAIL=0 TIMEOUT=0)
+# ktest-proc  smp=1  1/1 boot sạch (FAIL=0 TIMEOUT=0)
+# ktest-exec  smp=1  1/1 boot sạch (FAIL=0 TIMEOUT=0)
+# ktest-ipc   smp=1  1/1 boot sạch (FAIL=0 TIMEOUT=0)
+# ktest-irq   smp=1  1/1 boot sạch (FAIL=0 TIMEOUT=0)
+# ktest-iommu smp=1  1/1 boot sạch (FAIL=0 TIMEOUT=0)
+# =======================================================================
+# KTEST: 9/9 boot sạch (smp=1, NBOOT=1, ảnh/boot=ktest ktest-guard ktest-user ktest-pager ktest-proc ktest-exec ktest-ipc ktest-irq ktest-iommu)
+# ktest.sh: PASS

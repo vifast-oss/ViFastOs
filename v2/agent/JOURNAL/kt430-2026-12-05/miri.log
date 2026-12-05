@@ -1,0 +1,8 @@
+# measure-lock: ĐÃ GIỮ khoá máy đo (pid=67073 host=mps nhãn="nightly --only-miri")
+== v2 nightly: phạm vi --only-miri ==
+   HEAD=183c911a dirty=1; bằng chứng: /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261204-234309-183c911a
+--- nightly 1: Miri (tập chọn KT-17/KT-23..KT-43, D2-47(a))
+--- nightly 1: PASS (7572s; log /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261204-234309-183c911a/step-1-miri.log)
+nightly-report: đã ghi `v2/agent/JOURNAL/nightly/nightly-20261204-234309-183c911a/summary.log` + `/Users/mps/dvchd/ViFastOs/v2/agent/reports/STATUS.md` (1 bước, kết quả PASS)
+v2 nightly: PASS (1 bước; bằng chứng /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261204-234309-183c911a; STATUS.md đã sinh)
+# measure-lock: đã nhả khoá (pid=67073)

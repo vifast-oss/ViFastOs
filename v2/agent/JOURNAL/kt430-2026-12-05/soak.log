@@ -1,0 +1,21 @@
+# measure-lock: ĐÃ GIỮ khoá máy đo (pid=7323 host=mps nhãn="nightly --soak (profile=mặc định (4 bước KT-348, trước KT-347b); N=1000/1000/600/600; runs=3)")
+== v2 nightly: phạm vi --soak (profile=mặc định (4 bước KT-348, trước KT-347b); N=1000/1000/600/600; runs=3) ==
+   HEAD=183c911a dirty=0; bằng chứng: /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261204-223824-183c911a
+   profile soak: mặc định (4 bước KT-348, trước KT-347b) — bước: soak-riscv64 soak-aarch64 soak-x86_64 soak-x86_64-max 
+--- nightly 1: Soak riscv64 ảnh sản phẩm (N=1000 × 3 luồng)
+--- nightly 1: PASS (258s; log /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261204-223824-183c911a/step-1-soak.log)
+--- nightly 2: Soak aarch64 ảnh sản phẩm (N=1000 × 3 luồng)
+--- nightly 2: PASS (436s; log /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261204-223824-183c911a/step-2-soak.log)
+--- nightly 3: Soak x86_64 ảnh sản phẩm (N=600 × 3 luồng)
+--- nightly 3: PASS (859s; log /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261204-223824-183c911a/step-3-soak.log)
+--- nightly 4: Soak x86_64 -cpu max ảnh sản phẩm (N=600 × 3 luồng)
+--- nightly 4: PASS (863s; log /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261204-223824-183c911a/step-4-soak.log)
+--- nightly 5: Ảnh sản phẩm aarch64 (boot thật + ca âm)
+--- nightly 5: PASS (12s; log /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261204-223824-183c911a/step-5-product.log)
+--- nightly 6: Ảnh sản phẩm x86_64 (boot thật + ca âm)
+--- nightly 6: PASS (13s; log /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261204-223824-183c911a/step-6-product.log)
+--- nightly 7: pmemsave-ring (ring đã pmemsave, ca âm)
+--- nightly 7: PASS (18s; log /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261204-223824-183c911a/step-7-product.log)
+nightly-report: đã ghi `v2/agent/JOURNAL/nightly/nightly-20261204-223824-183c911a/summary.log` + `/Users/mps/dvchd/ViFastOs/v2/agent/reports/STATUS.md` (7 bước, kết quả PASS)
+v2 nightly: PASS (7 bước; bằng chứng /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261204-223824-183c911a; STATUS.md đã sinh)
+# measure-lock: đã nhả khoá (pid=7323)
