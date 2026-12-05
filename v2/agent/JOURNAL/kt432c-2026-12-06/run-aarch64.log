@@ -1,0 +1,47 @@
+# qemu 11.1.3  objdump /Users/mps/.rustup/toolchains/stable-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/bin/llvm-objdump
+# target aarch64-unknown-none  image /Users/mps/dvchd/ViFastOs/target-task/slot-1/aarch64-unknown-none/release/vifast-kbin-aarch64
+# dựng DTB thật (-machine dumpdtb) rồi cắt totalsize cho -dtb
+# dtb: totalsize 1048576 -> 8642 (struct=7968 strings=610 rsvmap=16)
+# build ảnh SẢN PHẨM aarch64 (aarch64-unknown-none, release, KHÔNG feature)
+# product # image=aarch64-product path=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//k4-aarch64.31113/vifast-kbin-aarch64-product file=109960 arch=aarch64(e_machine=183) data+bss=4776 budget=262144 label_budget=65536 stack=0 guard=0 smp_stacks=557056 bootpt=0 bootstacks=0 corespace=8320 user=0 trap_stack=0 syscall_stack=0 hart_stacks=0 noload=557056
+# build ảnh SẢN PHẨM-SHELL aarch64 (aarch64-unknown-none, release, --features product-shell)
+# build ảnh KTEST aarch64 (aarch64-unknown-none, release, --features ktest)
+# ktest # image=aarch64-ktest path=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//k4-aarch64.31113/vifast-kbin-ktest-aarch64 file=496328 arch=aarch64(e_machine=183) data+bss=67564 budget=262144 label_budget=262144 stack=0 guard=0 smp_stacks=557056 bootpt=0 bootstacks=0 corespace=189744 user=0 trap_stack=0 syscall_stack=0 hart_stacks=0 noload=557056
+# BUILD_ID (D2-80) = build=1add1c2906ddd6d6 text=193056
+ok 1 - D2-08: ảnh sản phẩm 0 harness marker (ktest=85 ⇒ bộ quét có răng)
+ok 2 - sản phẩm: marker 1 lần + halt + 0 TAP + '# conf image' khớp ELF (D2-80)
+ok 3 - product-shell: # image=aarch64-product-shell path=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//k4-aarch64.31113/vifast-kbin-aarch64-product-shell file=329856 arch=aarch64(e_machine=183) data+bss=5744 budget=262144 label_budget=262144 stack=0 guard=0 smp_stacks=557056 bootpt=0 bootstacks=0 corespace=189744 user=0 trap_stack=0 syscall_stack=0 hart_stacks=0 noload=557056
+ok 4 - product-shell: help/echo/ps/exit qua PL011 + Machine trong ảnh + 0 TAP
+ok 5 - ca âm: ảnh tối giản bị từ chối (khong_co_shell)
+ok 6 - ca âm: log sản phẩm bị bộ kiểm TAP từ chối (không TAP nào)
+ok 7 - elf: .text tại 0x40080000, .text.vectors TEXT (không BSS), 16 stub đúng offset
+ok 8 - boot 1: TAP 36/36 + marker 1 lần + hash ảnh khớp ELF
+ok 9 - ca âm: log ktest bị bộ kiểm sản phẩm từ chối (có TAP)
+ok 10 - bootinfo: '# bootinfo: v=1 arch=aarch64 source=dtb n_harts=4 boot_hart=0' (DTB thật qua -dtb)
+ok 11 - ca âm (a): marker sai ⇒ ĐỎ (# marker '# viFastOs aarch64: boot BAD' xuất hiện 0 lần, cần đúng 1)
+ok 12 - ca âm (b): thiếu 'ok 3' ⇒ ĐỎ (# có 35 dòng 'ok', cần 36)
+ok 13 - ca âm (c): có 'not ok' ⇒ ĐỎ (# có 35 dòng 'ok', cần 36)
+ok 14 - ca âm (d): plan sai ⇒ ĐỎ (# thiếu plan '1..36')
+ok 15 - ca âm (e): log rỗng ⇒ ĐỎ (# thiếu dòng 'TAP version 13')
+ok 16 - ca âm (f): thiếu dòng hart 1 online ⇒ ĐỎ (# dòng '# smp: hart=1 online' xuất hiện 0 lần, cần đúng 1)
+ok 17 - ca âm (g): IPI in hai lần ⇒ ĐỎ (# dòng '# smp: ipi recv=1' xuất hiện 2 lần, cần đúng 1)
+ok 18 - ca âm (h): thiếu dòng '# tlbi:' ⇒ ĐỎ (# dòng '# tlbi: hart=1 read1=' xuất hiện 0 lần, cần đúng 1)
+ok 19 - ca âm (i): thiếu ack shootdown ⇒ ĐỎ (# dòng shootdown không có 'acks=3' (thiếu ack))
+ok 20 - ca âm (j): hash ảnh lệch ELF ⇒ ĐỎ (# image-build=ffffffffffffffff lệch ELF (1add1c2906ddd6d6))
+ok 21 - ca âm (k): thiếu dòng '# umode:' ⇒ ĐỎ (# dòng '# umode: el0 ran svc=<n> ret=<v>' xuất hiện 0 lần, cần đúng 1)
+ok 22 - ca âm (n): thiếu dòng '# wx:' ⇒ ĐỎ (# dòng '# wx: ' xuất hiện 0 lần, cần đúng 1)
+ok 23 - ca âm (v): buses=16 ⇒ ĐỎ (# dòng '# pci: ecam' không có 'buses=256' (KT-302: phải quét đủ 256 bus))
+ok 24 - ca âm (w): ecam_block_ok=0 ⇒ ĐỎ (# dòng '# pci: map' không có 'ecam_block_ok=1' (walk thấy block đúng PA))
+ok 25 - ca âm (x): blocks_split=0 ⇒ ĐỎ (# dòng '# pci: unmap' không có 'blocks_split=1' (KT-305))
+ok 26 - ca âm (y): thiếu dòng '# ipi: mailbox' ⇒ ĐỎ (# dòng '# ipi: mailbox …' xuất hiện 0 lần, cần đúng 1)
+ok 27 - ca âm (z): thiếu dòng '# core ipc:' ⇒ ĐỎ (# thiếu/bẩn dòng '# core ipc:' (ca (b): 8 MR, MR4..MR7 từ IPC buffer))
+ok 28 - ca âm (aa): thiếu dòng '# k5 echo:' ⇒ ĐỎ (# thiếu/bẩn dòng '# k5 echo:' (TAP 44: IPC buffer 8 MR, độ dài + nội dung))
+ok 29 - ca âm (ab): thiếu dòng '# irq: arch=aarch64' ⇒ ĐỎ (# thiếu dòng '# irq: arch=aarch64 …' (KT-419c: bằng chứng GIC SPI thật))
+ok 30 - ca âm (bb): DTB hỏng ⇒ '# bootinfo: fail-closed err=…' + halt (# bootinfo: fail-closed err=bad-offset)
+ok 31 - ca âm (cc): leaf chọn sai slot MAIR ⇒ ĐỎ (# thiếu/bẩn '# pci: mair … leaf_attr=0 mair_byte=0x00 … ok=1' (MAIR-device, KT-420f))
+ok 32 - ca âm (dd): thiếu dòng '# umode: exec entry=' ⇒ ĐỎ (# dòng '# umode: exec entry=0x71600000 bytes=… segs=… clock=… ok=1' xuất hiện 0 lần, cần đúng 1)
+ok 33 - ca âm (ee): thiếu dòng ca âm 'NoSuchProgram' ⇒ ĐỎ (# dòng '# umode: ramdisk run name=nosuch ok=0 err=NoSuchProgram' xuất hiện 0 lần, cần đúng 1 (ca âm có tên))
+ok 34 - ca âm (ff): thiếu dòng chạy 'hi' ⇒ ĐỎ (# dòng '# umode: ramdisk run name=hi bytes=… pages=…' xuất hiện 0 lần, cần đúng 1)
+# ca âm: 24/24 ĐỎ đúng như phải
+# 34/34 kiểm sạch (boot=1, tests=36)
+# infra: guard_log=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//k4-aarch64.31113/qemu-guard.log qemu_own=0
