@@ -10,10 +10,13 @@
 //! # u1b: clock ns=3969408000 ns2=3969408040 delta=40 uptime_ms=3969 mono=1
 //! # u1b: alloc vec n=16 sum=376 string=11 heap used=254/8192
 //! # u1b: alloc ledger pages=3 live=3 after=0 free=65536->65536 accounting=1
+//! # fs: ipc stats mode=blocking calls=1 turns=0 err=BadReply no_reply=1 ok=1
 //! # u1b: fs ipc open=ok fd=1 ep=7 write=12 read=12 match=1
+//! # fs: ipc stats calls=6 turns=6 avg_x100=100
 //! # u1b: fs ipc absent slot=18 err=InvalidCapability ok=1
 //! # u1b: fs ipc badcap cap=20 err=InvalidCapability ok=1
 //! # u1b: fs ipc fds open=16 err=Busy ok=1
+//! # fs: ipc stats mode=silent calls=1 turns=2000 budget=2000 elapsed_ms=6669 err=TimedOut ok=1
 //! # u1b: mutex kernel_lock=4 value=4
 //! # u1b: thread coop tasks=2 turns=2 waits=1 values=5,6 total=6
 //! # u1b: thread spawn ok tasks=1 slot=0 running=1
@@ -64,7 +67,7 @@ use alloc::vec::Vec;
 
 use vifast_u1b_std::alloc::probe_frame_ledger;
 use vifast_u1b_std::clock::ClockRead;
-use vifast_u1b_std::fs::{Fs, KernelIpc, REPLY_EP};
+use vifast_u1b_std::fs::{Fs, FsError, IpcMode, KernelIpc, REPLY_EP};
 use vifast_u1b_std::println_u1b;
 use vifast_u1b_std::thread::{
     Coop, CoopFutex, CoopStep, Futex, KernelFutex, KernelThreads, Mutex, System, TaskCtx,
@@ -100,6 +103,11 @@ const NON_FRAME_CAP: u64 = 20;
 const DEMO_FILE: &[u8] = b"/u1b-demo.txt";
 /// Trần fd của `fssrv` (`fssrv::MAX_FDS = 16`) — **bản sao có canh** cho ca âm "fd quá bảng".
 const MAX_FDS: u32 = 16;
+
+/// **`KT-438`** — ngân sách **thu nhỏ có khai báo** cho phép đo "server im" trên QEMU:
+/// production vẫn là `fs::REPLY_BUDGET = 200_000` (không đổi); 200k vòng `Yield` vượt thời gian
+/// boot của runner nên phép đo dùng 20k để chứng minh **cơ chế** cạn ngân sách ⇒ `TimedOut`.
+const REPLY_PROBE_BUDGET: u32 = 2_000;
 
 /// `#[global_allocator]` — `BumpAlloc` của `vifast-rt` (shim `unsafe` trong danh sách đóng).
 #[global_allocator]
@@ -192,13 +200,22 @@ fn rt_main() {
 /// 1. **map Frame buffer** của bundle (cap [`CAP_BUF_FRAME`]) vào VSpace của ảnh tại
 ///    [`DATA_FRAME_VA`] — `DmaRegion::map_from_cap` = `Frame.Map` + `Frame.GetAddress`, **một**
 ///    mapping (trần `MAX_MAPPINGS` là hằng cứng — đo ở dòng `# product exec bundle:`);
-/// 2. `open`/`write`/`close` rồi `open`/`read`/`close` trên `/u1b-demo.txt` **của đĩa thật**;
+/// 2. `open`/`write`/`close` rồi `open`/`read`/`close` trên `/u1b-demo.txt` **của đĩa thật**,
+///    in `# fs: ipc stats calls=… turns=…` (**`KT-438`**: số request + vòng chờ đã đo);
 /// 3. ba ca âm **có tên**, không treo: server vắng (ô cap trống), buffer cap sai (ô cap không
-///    phải `Frame`), fd quá bảng (`MAX_FDS + 1` lần `open`).
+///    phải `Frame`), fd quá bảng (`MAX_FDS + 1` lần `open`);
+/// 4. **`KT-438`** — hai phép đo IPC: `Call` chặn tới server thật (kết quả **đo được**: chưa
+///    dùng được vì server không có reply cap) và ca "server im" cạn `REPLY_BUDGET`
+///    ⇒ `TimedOut` **có tên** (không treo).
 ///
 /// `MockFs` (loopback) **đã bỏ khỏi ảnh QEMU**: nó chỉ còn là mock của host test, đúng kế hoạch
 /// trang của `KT-428`/`KT-429` (ảnh `exec` chỉ được ≈ 8 trang).
 fn log_fs() {
+    // (0) **`KT-438`** — đo `Call` chặn **trước** mọi request khác: vùng nhận IPC của TCB còn
+    //     trống nên phép đo tất định; reply thừa (server vẫn thi hành request rồi `NBSend`) được
+    //     vét sạch trước ca dương.
+    probe_blocking_call();
+
     // (1) Buffer cap → mapping **một** trang: đây là `Frame` của bundle, do ảnh tự map (bundle
     //     không thêm mapping nào). Lỗi ⇒ in lý do và bỏ phần IPC (không đoán dữ liệu).
     let mapped = vifast_rt::DmaRegion::map_from_cap(
@@ -254,12 +271,21 @@ fn log_fs() {
         read,
         matched as u8
     );
+    // **`KT-438`** — số đo IPC của đúng luồng `open+write+close, open+read+close` (6 request):
+    // `calls` = request, `turns` = vòng `NBRecv`/`Yield` đã chờ, `avg_x100` = turns/calls × 100.
+    let stats = fs.stats();
+    println_u1b!(
+        "# fs: ipc stats calls={} turns={} avg_x100={}",
+        stats.calls,
+        stats.turns,
+        stats.avg_turns_x100()
+    );
 
     // (3a) Ca âm — **server vắng**: ô cap **trống** trong cspace của ảnh ⇒ `NBSend` trả
     //      `InvalidCapability` (1) ngay tại kernel, không chờ, không treo.
     let mut absent = Fs::new(KernelIpc::new(REPLY_EP), EMPTY_CAP_SLOT, CAP_BUF_FRAME);
     let absent_err = match absent.open(DEMO_FILE) {
-        Err(vifast_u1b_std::fs::FsError::Abi(code)) if code == 1 => {
+        Err(FsError::Abi(code)) if code == 1 => {
             println_u1b!(
                 "# u1b: fs ipc absent slot={} err=InvalidCapability ok=1",
                 EMPTY_CAP_SLOT
@@ -280,7 +306,7 @@ fn log_fs() {
     //      được, trả `ERR + InvalidCapability` (1) — client nhận mã có tên, không nhận dữ liệu.
     let mut badcap = Fs::new(KernelIpc::new(REPLY_EP), FS_EP, NON_FRAME_CAP);
     match badcap.read(fd, 0, &mut [0u8; 8]) {
-        Err(vifast_u1b_std::fs::FsError::Abi(code)) if code == 1 => {
+        Err(FsError::Abi(code)) if code == 1 => {
             println_u1b!(
                 "# u1b: fs ipc badcap cap={} err=InvalidCapability ok=1",
                 NON_FRAME_CAP
@@ -297,7 +323,7 @@ fn log_fs() {
     while index <= MAX_FDS {
         match fs.open(DEMO_FILE) {
             Ok(_) => opened += 1,
-            Err(vifast_u1b_std::fs::FsError::Abi(code)) => last = code,
+            Err(FsError::Abi(code)) => last = code,
             Err(_) => last = u64::MAX,
         }
         index += 1;
@@ -306,6 +332,113 @@ fn log_fs() {
         println_u1b!("# u1b: fs ipc fds open={} err=Busy ok=1", opened);
     } else {
         println_u1b!("# u1b: fs ipc fds open={} err={} ok=0", opened, last);
+    }
+
+    // (4) **`KT-438`** — ca âm **có tên**: endpoint **hợp lệ** nhưng **không có ai phục vụ**
+    //     (`ep::REPLY` không có tiến trình `Recv`). Client gửi rồi chờ trên `ep::FS`; hết
+    //     `REPLY_BUDGET` vòng ⇒ `TimedOut` (không treo boot, không nhận dữ liệu giả).
+    //
+    //     Chạy **cuối** mục FS: request của ca này nằm lại hàng `ep::REPLY` (không ai đọc) nên
+    //     không được làm lệch các ca phía trên. Thời gian đo bằng `ClockRead` (syscall 11) để
+    //     biết chi phí thật của một vòng chờ trên QEMU.
+    let mut silent = Fs::new(
+        KernelIpc::new(FS_EP).with_budget(REPLY_PROBE_BUDGET),
+        REPLY_EP,
+        CAP_BUF_FRAME,
+    );
+    let start_ns = ClockRead::read_ns().unwrap_or(0);
+    let silent_outcome = silent.open(DEMO_FILE);
+    let elapsed_ms = ClockRead::read_ns()
+        .unwrap_or(start_ns)
+        .saturating_sub(start_ns)
+        / 1_000_000;
+    let silent_stats = silent.stats();
+    match silent_outcome {
+        Err(error) if error.name() == "TimedOut" => println_u1b!(
+            "# fs: ipc stats mode=silent calls={} turns={} budget={} elapsed_ms={} err={} ok=1",
+            silent_stats.calls,
+            silent_stats.turns,
+            REPLY_PROBE_BUDGET,
+            elapsed_ms,
+            error.name()
+        ),
+        Err(error) => println_u1b!(
+            "# fs: ipc stats mode=silent calls={} turns={} budget={} elapsed_ms={} err={}({}) ok=0",
+            silent_stats.calls,
+            silent_stats.turns,
+            REPLY_PROBE_BUDGET,
+            elapsed_ms,
+            error.name(),
+            error.abi()
+        ),
+        Ok(_) => println_u1b!(
+            "# fs: ipc stats mode=silent calls={} turns={} budget={} elapsed_ms={} err=none ok=0",
+            silent_stats.calls,
+            silent_stats.turns,
+            REPLY_PROBE_BUDGET,
+            elapsed_ms
+        ),
+    }
+}
+
+/// **`KT-438`** — một `Call` **chặn** thật tới `fs_qemu`, rồi vét reply thừa.
+///
+/// Ảnh hôm nay: `fs_qemu` phục vụ bằng `NBRecv` (không có `Reply` cap trong CSpace) ⇒ kernel
+/// **không** cài reply slot; người gọi `Call` được đánh thức mà **không** có message nào, nên
+/// `apply_ipc_return` không nạp gì và `a0` giữ nguyên tham số đầu (`target` = ô endpoint 7 —
+/// `SlotEmpty` 7). Số đo in ra thay vì suy đoán; request **vẫn** được server thi hành nên reply
+/// của nó phải được vét khỏi `ep::REPLY` trước ca dương.
+fn probe_blocking_call() {
+    let mut call_fs = Fs::new(
+        KernelIpc::new(REPLY_EP).with_mode(IpcMode::Blocking),
+        FS_EP,
+        CAP_BUF_FRAME,
+    );
+    // `read` fd=0: fd không hợp lệ ở server ⇒ dù server thi hành cũng **không** đổi trạng thái
+    // (không cấp fd, không ghi byte) — phép đo không phá ca dương.
+    let mut probe = [0u8; 8];
+    let outcome = call_fs.read(0, 0, &mut probe);
+    let stats = call_fs.stats();
+    match outcome {
+        Err(error) if error.abi() == 0 => println_u1b!(
+            "# fs: ipc stats mode=blocking calls={} turns={} err={} no_reply=1 ok=1",
+            stats.calls,
+            stats.turns,
+            error.name()
+        ),
+        Err(error) => println_u1b!(
+            "# fs: ipc stats mode=blocking calls={} turns={} err={}({}) no_reply=1 ok=1",
+            stats.calls,
+            stats.turns,
+            error.name(),
+            error.abi()
+        ),
+        Ok(_) => println_u1b!(
+            "# fs: ipc stats mode=blocking calls={} turns={} err=none stale=1 ok=0",
+            stats.calls,
+            stats.turns
+        ),
+    }
+    // Vét tối đa 4 reply (server chỉ trả một) — `Busy` (14) sau khi đã nhận ⇒ hết hàng.
+    let mut seen = 0u32;
+    let mut spins = 0u32;
+    loop {
+        let r = vifast_user_abi::nb_recv(REPLY_EP);
+        if r[0] == 0 {
+            seen += 1;
+            if seen >= 4 {
+                break;
+            }
+            continue;
+        }
+        if r[0] != 14 || seen > 0 {
+            break;
+        }
+        spins += 1;
+        if spins >= 20_000 {
+            break;
+        }
+        vifast_user_abi::yield_now();
     }
 }
 
