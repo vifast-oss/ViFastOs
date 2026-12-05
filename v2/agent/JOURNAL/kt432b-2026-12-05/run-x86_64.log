@@ -1,0 +1,63 @@
+# qemu 11.1.3  cpu qemu64  objdump /Users/mps/.rustup/toolchains/stable-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/bin/llvm-objdump
+# target x86_64-unknown-none  image /Users/mps/dvchd/ViFastOs/target-task/slot-1/x86_64-unknown-none/release/vifast-kbin-x86_64
+# build ảnh SẢN PHẨM TỐI GIẢN x86_64 (x86_64-unknown-none, release, không feature)
+# product # image=x86_64-product path=/tmp/kt432b/run2/vifast-kbin-x86_64-product file=95984 arch=x86_64(e_machine=62) data+bss=43424 budget=262144 label_budget=65536 stack=0 guard=0 smp_stacks=557056 bootpt=360448 bootstacks=20480 corespace=12288 user=133 trap_stack=0 syscall_stack=0 hart_stacks=0 noload=950272
+# build ảnh SẢN PHẨM-SHELL x86_64 (x86_64-unknown-none, release, --features product-shell)
+# product-shell # image=x86_64-product-shell path=/tmp/kt432b/run2/vifast-kbin-x86_64-product-shell file=253224 arch=x86_64(e_machine=62) data+bss=53568 budget=262144 label_budget=262144 stack=0 guard=0 smp_stacks=557056 bootpt=360448 bootstacks=20480 corespace=192512 user=133 trap_stack=0 syscall_stack=0 hart_stacks=0 noload=1130496
+# product-shell-marker # d2-08: image=x86_64-product-shell harness_markers=0 (23 tiền tố, 23 mẫu — ảnh sản phẩm 0 marker)
+# build ảnh KTEST x86_64 (x86_64-unknown-none, release, --features ktest)
+# ktest # image=x86_64-ktest path=/tmp/kt432b/run2/vifast-kbin-ktest-x86_64 file=364680 arch=x86_64(e_machine=62) data+bss=90784 budget=262144 label_budget=262144 stack=0 guard=0 smp_stacks=557056 bootpt=360448 bootstacks=20480 corespace=192512 user=516 trap_stack=0 syscall_stack=0 hart_stacks=0 noload=1130496
+ok 1 - D2-08: 2 ảnh sản phẩm 0 marker (product=0, product-shell=0, ktest=86 ⇒ bộ quét có răng)
+ok 2 - sản phẩm tối giản: marker+halt, 0 TAP, không core/shell/procsrv (D2-250)
+ok 3 - sản phẩm: mark 1 lần + halt + 0 TAP + '# conf image' khớp ELF (D2-80)
+ok 4 - ca âm: log sản phẩm bị bộ kiểm TAP từ chối (không TAP nào)
+ok 5 - elf: entry=_start, .text tại 0x100000, multiboot2 + PVH note đúng
+ok 6 - boot 1: TAP 44/44 + 6 dòng '# exc:' + marker 1 lần + halt sạch
+ok 7 - bootinfo: '# bootinfo: v=1 arch=x86_64 source=acpi n_harts=4 boot_hart=0' (MADT/FADT/MCFG thật)
+ok 8 - ca âm: log ktest bị bộ kiểm sản phẩm từ chối (có TAP)
+# build ảnh marker sai (--features wrong-marker) cho ca âm (b)
+# boot không bảng ACPI (ca âm cc) — -M q35,acpi=off
+# cảnh báo: boot không ACPI không tự thoát (pid=22923) — ca âm (cc) vẫn dùng log
+ok 1 - ca dương (0): log tốt XANH (đối chứng cho 37 ca âm)
+ok 1 - ca âm (a): marker sai ⇒ ĐỎ (# marker '# viFastOs x86_64: boot BAD' xuất hiện 0 lần, cần đúng 1)
+ok 1 - ca âm (b): ảnh marker sai ⇒ ĐỎ (# marker '# viFastOs x86_64: boot ok' xuất hiện 0 lần, cần đúng 1)
+ok 0 - ca âm (b2): no-wx ⇒ ĐỎ + '# wx: cr0_wp=0' (# có 39 dòng 'ok', cần 44)
+ok 1 - ca âm (c): mất marker ⇒ ĐỎ (# marker '# viFastOs x86_64: boot ok' xuất hiện 0 lần, cần đúng 1)
+ok 0 - ca âm (d): log rỗng ⇒ ĐỎ (# thiếu dòng 'TAP version 13')
+ok 1 - ca âm (e): marker 2 lần ⇒ ĐỎ (# marker '# viFastOs x86_64: boot ok' xuất hiện 2 lần, cần đúng 1)
+ok 1 - ca âm (f): mất dòng '# exc:' ⇒ ĐỎ (# có 0 dòng '# exc: vec=', cần 6)
+ok 1 - ca âm (g): sai vector ⇒ ĐỎ (# thiếu '# exc: vec=3 err=0x0 … cs=0x8' (int3))
+ok 1 - ca âm (h): mất dòng '# timer:' ⇒ ĐỎ (# thiếu '# timer: hz=… ticks=…' (timer))
+ok 1 - ca âm (i): mất dòng '# apic:' ⇒ ĐỎ (# thiếu '# apic: id=… version=0x… svr=0x…' (LAPIC))
+ok 1 - ca âm (j): thiếu dòng '# umode:' ⇒ ĐỎ (# dòng '# umode: ring3 ran nr=<n> ret=<v>' xuất hiện 0 lần, cần đúng 1)
+ok 1 - ca âm (l): mất dòng '# smp:' ⇒ ĐỎ (# thiếu '# smp: hart=1 online' (hart phụ 1 chưa vào long mode))
+ok 1 - ca âm (m): mất dòng '# smp: ipi recv=' ⇒ ĐỎ (# thiếu '# smp: ipi recv=1 intid=0x30' (IPI không tới hart 1))
+ok 1 - ca âm (n): mất dòng '# sched:' ⇒ ĐỎ (# dòng '# sched: cpl3 …' xuất hiện 0 lần, cần đúng 1)
+ok 1 - ca âm (p): mất bằng chứng wake ⇒ ĐỎ (# thiếu '# sched: wake … state=Ready' (TCB không thức lại))
+ok 1 - ca âm (q): TCB chưa chặn (state=Ready) ⇒ ĐỎ (# thiếu '# sched: block … state=BlockedOnNotification' (TCB không chặn thật))
+ok 1 - ca âm (r): bộ đếm giảm (last < first) ⇒ ĐỎ (# sched progress delta=-8 < 0 (bộ đếm giảm))
+ok 1 - ca âm (s): n=0 (hart chưa dispatch TCB nào) ⇒ ĐỎ (# thiếu '# sched: hart=0 picked=t<ObjId> n=<k>' (hart 0 không dispatch TCB thật))
+ok 1 - ca âm (t): chỉ BSP dispatch ⇒ ĐỎ (# core smp picks[1]=0 — hart 1 chưa dispatch tác vụ nào)
+ok 1 - ca âm (u): chỉ 2 hart dispatch ⇒ ĐỎ (# core smp picks[2]=0 — hart 2 chưa dispatch tác vụ nào)
+ok 1 - ca âm (v): double-pick (double=1) ⇒ ĐỎ (# thiếu '# core smp: harts=4 picks=[…] first=[…] distinct=… double=0 prio_ok=1 sleep_ok=1 … invariants_ok=1')
+ok 1 - ca âm (w): dòng '# com:' bị xen ký tự ⇒ ĐỎ (# dòng '# com: lock ok=1 contended=<n>' xuất hiện 0 lần, cần đúng 1)
+ok 1 - ca âm (x): priority sai (first=t0) ⇒ ĐỎ (# sched prio first=t0 khác TCB prio=3 của lượt dispatch đầu (t4))
+ok 1 - ca âm (y): sleep(0) không thức (wakes=3) ⇒ ĐỎ (# dòng '# sched: sleep wakes=4 viol=0 ticks=8' xuất hiện 0 lần, cần đúng 1 (sleep/wake, TAP 30))
+ok 1 - ca âm (z): ticks sai (ticks=48) ⇒ ĐỎ (# dòng '# sched: prio first=t… viol=0 ticks=8 preempts=3 picks=[1, 3, 3, 1]' xuất hiện 0 lần, cần đúng 1 (priority tĩnh, TAP 29))
+ok 1 - ca âm (dd): mất dòng '# lock: irq' ⇒ ĐỎ (# dòng '# lock: irq deferred=1 delivered=1 … if_inside=0 ok=1' xuất hiện 0 lần, cần đúng 1)
+ok 1 - ca âm (hh): mất dòng '# irq: arch=x86_64' ⇒ ĐỎ (# thiếu dòng '# irq: arch=x86_64 …' (KT-419c: bằng chứng IOAPIC/LAPIC thật))
+ok 1 - ca âm (ee): ngắt không bị hoãn (deferred=0) ⇒ ĐỎ (# dòng '# lock: irq deferred=1 delivered=1 … if_inside=0 ok=1' xuất hiện 0 lần, cần đúng 1)
+ok 2 - ca âm (ff): không có bảng ACPI ⇒ '# bootinfo: fail-closed err=missing-table:acpi-tables' + halt
+ok 1 - ca âm (gg): cs tự khai ở cửa nhanh (cs=0x23) ⇒ ĐỎ (# thiếu/không đúng '# syscall: ran nr=12 ret=<n> err=0 cs=0x0 rip=0x<hex> ac=0 user=1 gs=0x<gs_scratch>' (cửa nhanh: cs sentinel, user đo từ rip, GS.base tại cửa vào = gs_scratch))
+ok 1 - ca âm (hh): rip ngoài dải mã user (0x8) ⇒ ĐỎ (# # syscall: ran: rip=0x8 NGOÀI dải mã user [0x1000000000, 0x1000000000+0x516) — không chứng minh được đã vào từ CPL3)
+ok 1 - ca âm (ii): SYSRET selector sai (retcs=0x18) ⇒ ĐỎ (# thiếu/không đúng '# syscall: msr … star=0x0010000800000000 … retcs=0x23 retss=0x1b … gsbase=0x0 …' (pin STAR/SYSRET selector + GS user base — audit X6))
+ok 1 - ca âm (jj): GS.base cửa vào lệch gs_scratch (0xdeadbeef) ⇒ ĐỎ (# syscall: ran: gs=0xdeadbeef khác gs_scratch=0x1516b8 (cửa nhanh: GS.base sau swapgs phải là scratch của hart — audit X2))
+ok 1 - ca âm (kk): cs của int 0x80 sai (0x1b) ⇒ ĐỎ (# thiếu/không đúng '# umode: int80 nr=12 cs=0x23 rip=0x<hex> user=1' (cs do CPU đẩy, pin 0x23))
+ok 1 - ca âm (ll): rip của int 0x80 ngoài dải mã user ⇒ ĐỎ (# # umode: int80: rip=0x8 NGOÀI dải mã user [0x1000000000, 0x1000000000+0x516) — không chứng minh được đã vào từ CPL3)
+ok 1 - ca âm (mm): Switched từ int80 ⇒ ĐỎ (# thiếu/không đúng '# umode: switched via=syscall nr=<n> entry=0x<hex> gs=0x<hex>' (nhánh resume cửa nhanh chưa chạy — audit MAJOR-2))
+ok 1 - ca âm (nn): mất '# umode: exec' ⇒ ĐỎ (# dòng '# umode: exec entry=0x70400000 bytes=… segs=… clock=… ok=1' xuất hiện 0 lần, cần đúng 1)
+ok 1 - ca âm (oo): ELF sai e_machine ⇒ ĐỎ (# dòng '# umode: elf load' không có 'neg_machine=20' (KT-432b: ca âm ELF phải bị từ chối đúng mã))
+ok 2 - ca dương (KT-413c): picks=[2, 4, 1, 1] first=[t4, t4, t1, t3] ⇒ XANH
+# ca âm: 39/39 ĐỎ đúng như phải (+ 1 ca dương KT-413c)
+# 47/47 kiểm sạch (boot=1, tests=44, exc=6)
+# infra: cpu=qemu64 guard_log=/tmp/kt432b/run2/qemu-guard.log qemu_own=0
