@@ -32,12 +32,13 @@
 
 use core::sync::atomic::{AtomicUsize, Ordering};
 
+use vifast_core::vm::ObjError;
 use vifast_core::{CapId, KError, ObjType};
 use vifast_core::{Machine, ObjId, SlotRef};
 use vifast_plat_riscv64::exec::{self, ExecError, ExecReport};
 use vifast_plat_riscv64::static_slot::Scratch;
 use vifast_plat_riscv64::trap::{TrapFrame, REG_SP};
-use vifast_plat_riscv64::user::{LoadedInit, USER_STACK_TOP};
+use vifast_plat_riscv64::user::{LoadError, LoadedInit, USER_STACK_TOP};
 
 use crate::proc_abi::ep;
 
@@ -268,6 +269,24 @@ const ERR_NO_FS: u64 = 4;
 const ERR_READ: u64 = 6;
 const ERR_EMPTY: u64 = 7;
 const ERR_BAD_PATH: u64 = 8;
+/// **`KT-433`** — ảnh vượt **ngân sách mapping thật** của `Tcb.Exec` (hết ô `MAX_MAPPINGS`, hết
+/// bảng trang/Frame): trước đây rơi vào `ERR_TOO_LARGE` (3) nên **không phân biệt được** với
+/// "tệp lớn hơn trần `run`" — hai nguyên nhân khác nhau, hai cách xử lý khác nhau. Mã riêng để
+/// ca âm có **tên** (`names`: `NotEnoughMemory`) và để `# product exec: err=9` là bằng chứng đo.
+const ERR_NO_MEMORY: u64 = 9;
+
+/// Tên ổn định của mã lỗi `EXEC_REPLY` — **một** nguồn cho log/evidence (không đoán theo số).
+pub const fn err_name(code: u64) -> &'static str {
+    match code {
+        ERR_TOO_LARGE => "TooLarge",
+        ERR_NO_FS => "NoFs",
+        ERR_READ => "ReadError",
+        ERR_EMPTY => "EmptyImage",
+        ERR_BAD_PATH => "BadPath",
+        ERR_NO_MEMORY => "NotEnoughMemory",
+        _ => "Refused",
+    }
+}
 
 // ---------------------------------------------------------------------------------------------
 // **`KT-422c`** — ELF đi qua **IPC** từ U-mode FS (`EXEC_BEGIN` → `EXEC_DATA`* → `EXEC_END`).
@@ -479,8 +498,12 @@ pub fn run(
             })
         }
         Err(error) => {
+            // **`KT-433`** — `NotEnoughMemory` của loader (hết ô mapping / bảng trang / Frame)
+            // có mã **riêng** (9): ca âm "vượt trần thật" phải phân biệt được với "tệp quá lớn"
+            // (3) — hai nguyên nhân khác nhau. Mọi lỗi nạp khác giữ nguyên mã 3.
             let code = match error {
                 ExecError::NotFound => 2,
+                ExecError::Load(LoadError::Obj(ObjError::NotEnoughMemory)) => ERR_NO_MEMORY,
                 ExecError::Load(_) => ERR_TOO_LARGE,
             };
             reply_outside(tcb_k, reply, code)

@@ -31,10 +31,11 @@
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use vifast_core::vm::ObjCounts;
+use vifast_core::vm::{MapFlags, ObjCounts, ObjError};
 use vifast_core::{CapId, SlotRef};
+use vifast_pte::sv39::{PTE_EXEC, PTE_READ, PTE_USER, PTE_WRITE};
 
-use crate::init_pages::{release_with, LoadedInit};
+use crate::init_pages::{release_with, LoadedInit, MAX_INIT_PAGES};
 use crate::obj as aobj;
 use crate::user::{self, LoadError};
 
@@ -247,6 +248,97 @@ pub(crate) fn exec_bytes(
     exec_bytes_with_stack(bytes, cur, pid, untyped, tcb, user::USER_STACK_PAGES)
 }
 
+/// **`KT-433`** — ảnh **cũ** đã **gỡ mapping** nhưng **giữ Frame** để rollback.
+///
+/// `MAX_MAPPINGS` là ngân sách của **cả ảnh** (một bảng `VmTables`), không phải của một VSpace.
+/// Trước `KT-433`, `exec` nạp ảnh mới **trong khi** ảnh cũ còn giữ đủ mapping (để giữ hợp đồng
+/// "lỗi ⇒ ảnh cũ nguyên vẹn") ⇒ đỉnh cấp phát = `mappings(ảnh cũ) + mappings(ảnh mới)`; đo được
+/// trên ảnh `product-all`: `mappings=50` lúc `run` ⇒ ảnh mới chỉ còn **14** ô (12 trang ảnh +
+/// stack 1 + IPC 1). Nay thứ tự là: hoạch định (parse + đếm trang) → kiểm ngân sách → gỡ mapping
+/// ảnh cũ (**Frame vẫn sống**) → nạp ảnh mới → lỗi ⇒ **map lại** ảnh cũ rồi mới trả `Err`.
+///
+/// Cờ quyền của từng trang đọc lại từ **PTE thật** (`walk`) trước khi gỡ: [`InitPages`] chỉ giữ
+/// `(VA, cap Frame)`, và bịa cờ lúc rollback sẽ làm ảnh cũ chạy sai quyền (text mất `X`).
+///
+/// [`InitPages`]: crate::init_pages::InitPages
+struct Detached {
+    /// VSpace của ảnh cũ (**không** thu hồi — rollback map lại vào đây).
+    vspace: CapId,
+    /// `(VA, cap Frame, cờ quyền)` của từng trang ảnh cũ.
+    pages: [(u64, CapId, MapFlags); MAX_INIT_PAGES],
+    /// Số phần tử có nghĩa của [`Self::pages`].
+    count: usize,
+}
+
+/// Cờ quyền đọc từ bit thô của PTE leaf (Sv39 không có bit Device — ảnh `exec` không map MMIO).
+fn flags_of_raw(raw: u64) -> MapFlags {
+    MapFlags {
+        read: raw & PTE_READ != 0,
+        write: raw & PTE_WRITE != 0,
+        exec: raw & PTE_EXEC != 0,
+        user: raw & PTE_USER != 0,
+        device: false,
+    }
+}
+
+/// **`KT-433`** — gỡ **mọi** mapping của ảnh cũ (giữ Frame + VSpace) để nhả ô `MAX_MAPPINGS`.
+fn detach_old(layer: &aobj::ObjectLayer, cur: &LoadedInit) -> Detached {
+    let mut detached = Detached {
+        vspace: cur.vspace,
+        pages: [(0, 0, MapFlags::RW_NX_USER); MAX_INIT_PAGES],
+        count: 0,
+    };
+    let mut index = 0;
+    while index < cur.pages.len() {
+        let va = cur.pages.va(index);
+        // Đọc cờ **trước** khi gỡ: sau `unmap` PTE đã mất, không còn nguồn để rollback đúng quyền.
+        let flags = match layer.walk(cur.vspace, va) {
+            Ok(walk) if walk.valid && walk.leaf => flags_of_raw(walk.raw),
+            // PTE đi lại được (ảnh đang chạy) — `Err` chỉ xảy ra với VA chưa map; giữ cờ an toàn
+            // nhất (RW, **không** X) để rollback không bao giờ nới quyền thực thi.
+            _ => MapFlags::RW_NX_USER,
+        };
+        detached.pages[index] = (va, cur.pages.cap(index), flags);
+        let _ = layer.unmap(cur.vspace, va);
+        // Bảng flush chỉ 16 ô: xả ngay sau mỗi trang (cùng lý do `release_with`).
+        let _ = layer.drain_flushes(aobj::run_flush);
+        index += 1;
+    }
+    detached.count = cur.pages.len();
+    detached
+}
+
+/// **`KT-433`** — map **lại** ảnh cũ (rollback khi ảnh mới nạp hỏng): `true` ⇔ mọi trang về chỗ.
+fn reattach_old(layer: &aobj::ObjectLayer, detached: &Detached) -> bool {
+    let mut all = true;
+    let mut index = 0;
+    while index < detached.count {
+        let (va, cap, flags) = detached.pages[index];
+        if layer.map(detached.vspace, va, cap, flags).is_err() {
+            all = false;
+        }
+        let _ = layer.drain_flushes(aobj::run_flush);
+        index += 1;
+    }
+    all
+}
+
+/// **`KT-433`** — số ô `MAX_MAPPINGS` mà ảnh mới sẽ chiếm: **mỗi trang** (segment + stack + IPC
+/// buffer) một ô. Parse **không** cấp phát gì; lỗi hình dạng ELF trả **trước** khi chạm ảnh cũ
+/// (giữ nguyên đường "path/ELF sai ⇒ ảnh cũ nguyên vẹn" của `KT-74`).
+fn planned_mappings(bytes: &[u8], stack_pages: usize) -> Result<usize, LoadError> {
+    let image = vifast_elf::parse(bytes, user::EM_RISCV, user::USER_BASE, user::USER_TOP)
+        .map_err(LoadError::Elf)?;
+    let max_stack = (user::USER_STACK_BYTES / 4096) as usize;
+    let stack = stack_pages.clamp(1, max_stack);
+    let mut pages = 0usize;
+    for segment in image.segments() {
+        pages += segment.page_count();
+    }
+    // +1 = trang IPC buffer của loader (`KT-67b`).
+    Ok(pages + stack + 1)
+}
+
 /// **`KT-422c`** — như [`exec_bytes`] nhưng chọn **số trang stack** của ảnh mới.
 ///
 /// Ảnh `product-all` đã tiêu gần hết **ngân sách mapping 64** (shell + fs U-mode giữ VSpace sống
@@ -263,27 +355,51 @@ pub fn exec_bytes_with_stack(
     let before = counts();
     let old_vspace = cur.vspace;
     let old_entry = cur.entry;
-    // (2) Nạp ảnh mới (atomic: lỗi ⇒ ảnh cũ chưa bị chạm; loader đã trả mọi thứ nó cấp).
-    // **Nguyên tử (D3, reviewer KT-74)**: loader `reset()` bảng dải VA của ô này **trước** khi ảnh
-    // mới chắc nạp được; lỗi **muộn** (Ob/Physmap/Image) sẽ để ảnh cũ chạy với bảng dải rác nếu
-    // không khôi phục ⇒ chụp trước, trả lại đúng bảng cũ khi lỗi.
+    // (1) **`KT-433`** — hoạch định: parse + đếm trang **không** cấp gì. Ảnh hỏng vẫn rơi vào
+    //     `Load` **trước** khi ảnh cũ bị chạm (giữ nguyên hợp đồng `KT-74`).
+    let planned = planned_mappings(bytes, stack_pages).map_err(ExecError::Load)?;
+    // (2) **`KT-433`** — kiểm ngân sách mapping **trước** khi gỡ ảnh cũ: sau khi trả trang cũ,
+    //     còn `dư + trang_cũ` ô. Không đủ ⇒ `NotEnoughMemory` **có tên**, ảnh cũ **chưa** bị
+    //     chạm (không đi qua cửa sổ rollback).
+    let layer = aobj::layer();
+    let live = before.mappings;
+    let capacity = vifast_core::vm::MAX_MAPPINGS;
+    if planned > capacity.saturating_sub(live) + cur.pages.len() {
+        return Err(ExecError::Load(LoadError::Obj(ObjError::NotEnoughMemory)));
+    }
+    // (3) Nạp ảnh mới (atomic: lỗi ⇒ ảnh cũ **map lại** nguyên vẹn; loader đã trả mọi thứ nó
+    //     cấp). **Nguyên tử (D3, reviewer KT-74)**: loader `reset()` bảng dải VA của ô này
+    //     **trước** khi ảnh mới chắc nạp được; lỗi **muộn** (Ob/Physmap/Image) sẽ để ảnh cũ chạy
+    //     với bảng dải rác nếu không khôi phục ⇒ chụp trước, trả lại đúng bảng cũ khi lỗi.
     let saved_ranges = user::ranges_save();
+    // (3a) **`KT-433`** — nhả mapping ảnh cũ **trước** (Frame + VSpace còn sống):
+    //     đỉnh cấp phát không còn là tổng hai ảnh.
+    let detached = detach_old(&layer, cur);
     let fresh = match user::load_init_slot_with_stack(bytes, untyped, pid, stack_pages) {
         Ok(fresh) => fresh,
         Err(e) => {
+            // (3b) Rollback: map lại **đúng** VA + quyền của ảnh cũ rồi báo lỗi có tên.
+            let restored = reattach_old(&layer, &detached);
             user::ranges_restore(&saved_ranges);
+            if !restored {
+                // Ảnh cũ không về nguyên vẹn ⇒ **không** giả vờ thành công: trả `Obj` = lỗi
+                // cấu trúc có tên (caller in mã), để không ai chạy tiếp một tiến trình nửa ảnh.
+                return Err(ExecError::Load(LoadError::Obj(ObjError::Corrupt)));
+            }
             return Err(ExecError::Load(e));
         }
     };
-    // (3) TLS reset — `exec` tạo **ngữ cảnh mới**, TLS cũ không được rò sang ảnh mới. TCB core
+    // (4) TLS reset — `exec` tạo **ngữ cảnh mới**, TLS cũ không được rò sang ảnh mới. TCB core
     //     không có (ảnh không dựng core) thì bỏ qua: phần ảnh vẫn đúng, TLS coi như chưa đặt.
     //     **`KT-417k`**: một lượt khoá **riêng** (không lồng) — caller không còn giữ `&mut Machine`.
     let _ = crate::core_bridge::with_machine(|m| m.tcb_set_tls(tcb, 0));
-    // (4) Giải phóng ảnh cũ **sau khi** ảnh mới đã nạp xong (cùng `m` đang giữ — D2-83).
-    let freed_frames = release_with(aobj::layer(), cur.vspace, &cur.pages);
-    // (5) Hoán đổi.
+    // (5) Giải phóng ảnh cũ **sau khi** ảnh mới đã nạp xong (cùng `m` đang giữ — D2-83).
+    //     Trang đã gỡ mapping ở (3a) ⇒ `unmap` ở đây chỉ trả lỗi đã bỏ qua; `revoke` vẫn thu hồi
+    //     đúng Frame (nhờ vậy `freed_frames` giữ nguyên nghĩa "Frame thật sự trả lại").
+    let freed_frames = release_with(layer, cur.vspace, &cur.pages);
+    // (6) Hoán đổi.
     *cur = fresh;
-    // (6) Đo lại + tự kiểm object layer.
+    // (7) Đo lại + tự kiểm object layer.
     let after = counts();
     let check_ok = aobj::layer().check_objmem().is_ok();
     let execs = EXECS.fetch_add(1, Ordering::Relaxed) + 1;
