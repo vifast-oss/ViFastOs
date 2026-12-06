@@ -158,6 +158,10 @@ const WATCH: &[&str] = &[
     "../../user/inputsrv/src/drv.rs",
     "../../user/inputsrv/src/term.rs",
     "init/init.ld",
+    // **`KT-451`** — `iommu_user.elf` (ảnh `ktest-iommu-user`): chương trình + shim `_start` có
+    // tham số `a0`; sửa hai tệp này phải dựng lại artefact U-mode.
+    "init/iommu_user.rs",
+    "init/iommu_arg_entry.rs",
     // **`KT-440`** — linker script riêng của `namesrv_qemu.elf` (gộp `.text`+`.rodata`); sửa nó
     // phải dựng lại artefact.
     "init/init_namesrv.ld",
@@ -422,6 +426,39 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
         let irq_sets: [&[(&str, &Path)]; 1] = [&irq_set];
         let irq = [Program::new("irq_mmio.rs", "irq_mmio.elf", 0).with(&rt_alloc)];
         user::build(&spec(dir, &init_ld, &programs_dir, &irq_sets, &irq, &[]));
+    }
+    // **`KT-451`** (`D2-314` Đợt 3, đóng nợ `F4` PA (a) `D2-275` §2) — ảnh
+    // **`ktest-iommu-user`**: **một** chương trình U-mode `iommu_user.elf` gọi bốn syscall IOMMU
+    // (`IOSpace.Attach` → `Frame.MapIo` → `IOSpace.Flush` → `Frame.UnmapIo`) trên **cùng** driver
+    // `virtio-iommu` mà `ktest-iommu` chạm từ rig kernel. Rig truyền **BDF** của `virtio-rng` qua
+    // `a0` (`user::enter(loaded, bdf)`), nên shim `_start` nhận **một** tham số `u64`
+    // (`init/iommu_arg_entry.rs`, cùng khuôn `KT-419e`). Chỉ ảnh này bật ⇒ 11 ảnh cũ **không đổi
+    // một byte** `OUT_DIR` nào (`D2-109`/`D2-111`).
+    if cargo::feature("SUITE_IOMMU_USER") {
+        // Shim `_start(a0)` **kiêm** `#[panic_handler]` duy nhất của chương trình (crate
+        // `#![no_std]` cần đúng một handler — `D2-05`); nhờ vậy chương trình **không** kéo
+        // `vifast-rt`/`alloc`/`GlobalAlloc` (nó không cấp phát) — cùng khuôn `KT-419e` nhưng
+        // không cần `--cfg rt_alloc`.
+        let extra = user::rlibs(
+            dir,
+            TARGET,
+            &[
+                Rlib::new("vifast_user_abi", "../../user/runtime/lib.rs", &[]),
+                Rlib::new(
+                    "vifast_iommu_entry",
+                    "init/iommu_arg_entry.rs",
+                    &[("vifast_user_abi", 0)],
+                ),
+            ],
+        );
+        let iommu_set = [
+            ("vifast_user_abi", extra[0].as_path()),
+            ("vifast_abi", p(1)),
+            ("vifast_iommu_entry", extra[1].as_path()),
+        ];
+        let iommu_sets: [&[(&str, &Path)]; 1] = [&iommu_set];
+        let iommu = [Program::new("iommu_user.rs", "iommu_user.elf", 0)];
+        user::build(&spec(dir, &init_ld, init_dir, &iommu_sets, &iommu, &[]));
     }
     // **`KT-421c`** (`D2-271` mục 3) — **cutover Net**: `netsrv` chạy **driver thật ở U-mode**
     // trên ảnh sản phẩm. Chương trình `netsrv_qemu.elf` link `vifast-netsrv` (driver + ngăn xếp

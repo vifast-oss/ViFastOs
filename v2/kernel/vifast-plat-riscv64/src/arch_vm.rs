@@ -71,7 +71,21 @@ impl ArchVmOps for PhysmapMem {
     /// `'static` mà `SyscallEnv::iommu()` trả (`crate::iommu::backend()`). Chỉ ảnh bật feature
     /// `iommu` (`ktest-iommu`) mới có `Some`; mọi ảnh khác giữ mặc định `None` (hành vi cũ,
     /// 0 đổi byte).
-    #[cfg(feature = "iommu")]
+    ///
+    /// **`KT-451`** — ảnh bật **đồng thời** `user + iommu`: trong lúc một syscall U-mode đang
+    /// chạy, cửa này trả **sink hoãn** ([`crate::iommu_user::armed`] + [`crate::iommu_user::deferred`]) để sáu móc teardown
+    /// chỉ ghi nhận; hook phần cứng chạy ở `drain_deferred` **sau** khi BKL rơi. Ngoài lượt
+    /// syscall (rig/boot dựng đối tượng) vẫn là backend thật — hành vi y như trước `KT-451`.
+    #[cfg(all(feature = "iommu", feature = "user"))]
+    fn iommu(&mut self) -> Option<&mut dyn vifast_core::core_io::IommuOps> {
+        if crate::iommu_user::armed() {
+            Some(crate::iommu_user::deferred())
+        } else {
+            Some(crate::iommu::backend())
+        }
+    }
+
+    #[cfg(all(feature = "iommu", not(feature = "user")))]
     fn iommu(&mut self) -> Option<&mut dyn vifast_core::core_io::IommuOps> {
         Some(crate::iommu::backend())
     }

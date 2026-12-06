@@ -53,7 +53,18 @@ impl SyscallEnv for UserMemAccess {
     /// **`KT-419d`** (`D2-274` Q2) — cửa hook IOMMU của nền tảng cho `invoke_io`. Chỉ ảnh
     /// `ktest-iommu` bật feature `iommu`; ảnh khác giữ **mặc định `None`** ⇒ bốn chữ ký
     /// `KT-419b` vẫn fail-closed `NotSupported 18` (0 đổi hành vi/byte).
-    #[cfg(feature = "iommu")]
+    ///
+    /// **`KT-451`** — ảnh bật **đồng thời** `user + iommu`: bốn lời gọi `IOSpace.{Attach,Flush}`
+    /// / `Frame.{MapIo,UnmapIo}` do [`crate::iommu_user`] xử lý **trước** `abi::dispatch` theo
+    /// năm pha (hook **ngoài** BKL), nên cửa này **không** được trả backend: nếu một đường nào
+    /// lọt tới `invoke_io` thì phải **fail-closed** (`NotSupported` 18) chứ không lặng lẽ chạy
+    /// hook trong vùng găng (đúng nợ `F4` mà `KT-451` đóng).
+    #[cfg(all(feature = "iommu", feature = "user"))]
+    fn iommu(&mut self) -> Option<&mut dyn vifast_core::core_io::IommuOps> {
+        None
+    }
+
+    #[cfg(all(feature = "iommu", not(feature = "user")))]
     fn iommu(&mut self) -> Option<&mut dyn vifast_core::core_io::IommuOps> {
         Some(crate::iommu::backend())
     }

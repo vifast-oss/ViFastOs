@@ -80,18 +80,14 @@ pub mod init_pages;
 #[cfg(feature = "iommu")]
 pub mod iommu;
 
-// **`KT-419g` F4** (`review-w8i`, `D2-275` §2 PA (b)) — **fail-closed ở thời điểm biên dịch**:
-// đường syscall U-mode gọi `abi::dispatch` **trong** `core_bridge::with_machine`
-// (`src/user.rs:578`), nên hook IOMMU (`IommuOps::{map,unmap,attach,detach,flush}` + teardown)
-// sẽ chạy **trong** vùng găng `Machine` (ngắt tắt) — poll `used` tới 200 ms trong khoá là
-// stall/self-deadlock tiềm ẩn (rig `ktest-iommu` gọi hook **ngoài** khoá nên lỗi bị che). Chưa
-// ảnh nào cần **cả** U-mode **và** IOMMU; khi nào cần, phải tách pha
-// `prepare → unlock → hook → lock → commit` ở `src/user.rs` **trước** khi gỡ `compile_error!`.
+// **`KT-451`** (`D2-314` Đợt 3, đóng nợ `F4` PA (a) `D2-275` §2) — tổ hợp `user + iommu` **đã
+// mở**: `compile_error!` của `KT-419g` (PA (b)) được gỡ cùng lúc với việc tách pha
+// `prepare → unlock → hook → lock → commit` ở [`iommu_user`]. Mọi hook `IommuOps` (bốn syscall
+// `IOSpace.{Attach,Flush}` / `Frame.{MapIo,UnmapIo}` + **sáu** móc teardown `revoke`) chạy
+// **ngoài** `with_machine`; `UserMemAccess::iommu()` trả `None` (fail-closed) và
+// `ArchVmOps::iommu()` trả **sink hoãn** đã drain ngay sau khi guard của BKL rơi.
 #[cfg(all(feature = "user", feature = "iommu"))]
-compile_error!(
-    "KT-419g: tổ hợp user+iommu chưa hỗ trợ — hook IOMMU phải chạy ngoài with_machine; \
-     xem D2-275 F4"
-);
+pub mod iommu_user;
 /// KT-67b: đọc header IPC buffer của U-mode (chỉ ảnh có `user`; tách khỏi `user` cho R1).
 #[cfg(feature = "user")]
 pub mod ipc_buffer;
