@@ -14,7 +14,7 @@ Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đ�
 > Log máy (`.log`, `meta.txt`) và tên thư mục `nightly-YYYYMMDD-HHMMSS` giữ **UTC** nguyên bản (bằng chứng máy, không đổi).
 > Khung `D2-256`: Cao điểm 1 **10:00–13:00**, khe thấp điểm trưa **13:00–15:00**, Cao điểm 2 **15:00–19:00**,
 > thấp điểm chính **19:00–10:00 (+1)**, biên an toàn **09:50** & **14:50** JST; Cuối tuần = **0,5× toàn bộ** tới Thứ 2 **10:00 JST**.
-HEAD          : **`6d7c70e`** (`origin/main` + `D2-314`; đã merge `KT-443` `82892f6` + `KT-444` `06d3a1c` + `KT-445` `3ba351c` + báo cáo `6d7c70e`; ứng viên T2/soak gần nhất `dd8c5e80`/`13d5ce94`).
+HEAD          : **`63dd14ff`** (`origin/main` + `D2-314`; đã merge `KT-443` `82892f6` + `KT-444` `06d3a1c` + `KT-445` `3ba351c` + báo cáo `6d7c70e`; ứng viên T2/soak gần nhất `dd8c5e80`/`13d5ce94`).
 PUSH          : `origin/main` đồng bộ ngay sau commit `D2-314`.
 KẾ HOẠCH      : **GIAI ĐOẠN 4 (`D2-314`, 2026-12-06 — Hệ điều hành chạy thật, Đa nhân & Đa kiến trúc, `KT-446..KT-453`, 8 task ≤ 2,5 h, 100 % PRE-APPROVED, 0 chạm `spec/`, 0 nới `StaticStore`)**:
                 - **🎉 Đại tu Kiến trúc Chặng 0–3 (`KT-400..KT-424`): 80/80 DONE = 100 %** (`B1.1` `dep_edges=0 driver_files=0 kernel_service_files=2 stale=0`; `0 EP_*`; `R5 0 vi phạm`; `mutants 41/41`).
@@ -28,14 +28,22 @@ CỔNG          : **Chứng nhận nền trên `dd8c5e80`/`13d5ce94` (`D2-312`)*
                 Kiểm máy độc lập tại `6d7c70e` (`D2-314`): `B1.1 ratchet` `0/0/2/stale=0`, `check-boot-abi` `0 EP_*` / 498 tệp, `check-user-raw-bypass` `0 vi phạm` / 85 tệp, `mutants --lint` `41/60/60/0`, `verify-numbers` `ok=5 fail=0`, `vifast-agentctl lint --strict-state` **0 lỗi**.
 KIẾN TRÚC     : (1) **Kiến trúc 5 tầng & Lõi Kép**: DONE 100 % (`StaticStore` 181.424 B Mission; `UntypedStore` 621.696 B General sẵn sàng mở khoá lập lịch + ảnh sản phẩm ở `KT-448`/`KT-449`);
                 (2) **Chính sách cổng 4 mức (`D2-295`/`D2-314`)**: A (docs/agent), B (U-mode + T2 gộp lô), C (kernel ngoài core: T2 + L1-medium, không chạy thừa soak 3 arch), D (core/spec: gom lô 1 lần `T2 + mutants + L1-full + Miri` vào Cao điểm).
-TASK          : **455 task** — **DONE (444 task)** / **6 READY** / **5 BLOCKED** (**0 `REVIEW`, 0 chờ duyệt**).
-                **`READY` đúng DAG (6 task)**:
-                · **`KT-443` / `KT-444` / `KT-445`** *(đã merge `6d7c70e` — chờ 1 lượt T2 gộp §6.1 → Lead tự chốt `DONE`)*: a64 mốc 2b (TAP 37, resume shell U-mode), `bigfile` 4 KiB + `vishell cat` (56 ok), `bench_fs` 64 KiB (`128/128` lô, `132` lượt, `7 KiB/s` baseline).
+TASK          : **455 task** — **DONE (447 task)** / **3 READY** / **5 BLOCKED** (**0 `REVIEW`, 0 chờ duyệt**).
+                **`READY` đúng DAG (3 task — Đợt 1)**:
+                · **`KT-443`/`KT-444`/`KT-445` đã CHỐT `DONE` (`D2-315`)** sau T2 `84/84` + `l1-tier medium` + soak ba kiến trúc PASS, mutants `41/41`; mốc nền A/B `fs bench` cho `KT-447` đã ghi.
                 · **`KT-446`** *(P0, 1,5 h, `kbin-riscv64` — Đợt 1 Slot 1)*: xả R1 `proc_rt.rs` (`1.489 → < 900`), 0 đổi hành vi, 0 core.
                 · **`KT-448`** *(P0, 2,5 h, `vifast-core` — Đợt 1 Slot 2)*: `HartSched<N>` General (`StaticStore` 0 B tăng = `181.424 B`) + fail-closed `ObjId<255` + test TCB `ObjId > 256` + xả R1 `single_revoke.rs` (`1.496 → < 1.150`).
                 · **`KT-452`** *(P1, 2,5 h, `kbin-x86_64` — Đợt 1 Slot 3)*: parity `x86_64` mốc 2a — `ramdisk.rs` (2 ELF `hello`/`hi`) + `run <tên>` trên `shellpath` CPL3, TAP `44 → 45`, giữ SMEP+SMAP.
                 **`BLOCKED` thuần theo DAG (5 task — 100 % PRE-APPROVED `D2-314`)**: `KT-447` (`← 446, 438, 445`), `KT-450` (`← 448`), `KT-453` (`← 443, 452`), `KT-449` (`← 446, 447, 448, 450`), `KT-451` (`← 450`).
-ĐANG CHẠY    : **Bước 0**: Lead chạy 1 lượt `T2 84/84` + `l1-tier medium` trên `6d7c70e` chốt `DONE` cho `KT-443..445`; đồng thời mở ngay **3 slot Đợt 1 (`KT-446` ∥ `KT-448` ∥ `KT-452`, khung Cuối tuần 0,5× tới T2 10:00 JST)** → Đợt 2 (`KT-447` ∥ `KT-450` ∥ `KT-453`) → Cao điểm Thứ 2 (1 bộ Mức D phủ `KT-448 + KT-450`) → Đợt 3 (`KT-449` ∥ `KT-451`).
+ĐANG CHẠY    : **GIAI ĐOẠN 4 — ĐỢT 1 (3 slot): `KT-446` ∥ `KT-448` ∥ `KT-452`**
+                - Vừa chốt theo uỷ quyền `D2-314`: `KT-443` (aarch64 mốc 2b, TAP 37), `KT-444` (`bigfile` 4 KiB),
+                  `KT-445` (`bench_fs` 64 KiB, chunks `128/128`) = **DONE** (`D2-315`), sau T2 `84/84` +
+                  `l1-tier medium` + soak ba kiến trúc PASS, mutants `41/41`.
+                - Kho: **455 = 447 DONE + 3 READY (`KT-446`, `KT-448`, `KT-452`) + 5 BLOCKED** (DAG).
+                - Mốc nền A/B cho `KT-447`: `# fs bench: bytes=65536 chunks=128 ms=17373 thr_kb_s=7 ok=1` (132 lượt).
+                **Tiếp**: Đợt 1 ba slot; xong thì Đợt 2 (`KT-447` ∥ `KT-450` ∥ `KT-453`); Cao điểm Thứ 2 chạy
+                một lần bộ nặng Mức D cho `KT-448` + `KT-450`.
+
 MÁY (sim)     : `size_of::<Machine<StaticStore, TestObserver>>()` = **181.424 B** (`PARTS=32`, `vm_untypeds[6]=1488`, `irqs=288`, `io=816`, `scalars=311`, `padding=1`, dư **3.408 B** dưới trần KT-312 `184.832 B` / pin D2-84 `196.608 B`); `UntypedStore` **621.696 B** ≤ `655.360 B` (`KT-448` dự kiến ~634 KiB ≤ 640 KiB, `StaticStore` giữ nguyên **0 B tăng**).
 CHẠY NẶNG     : **Đã chứng nhận tại `dd8c5e80`/`13d5ce94` (`D2-312`)**: T2 `84/84`, soak 3 arch (`1000/600/1000`), `L1-medium`, `exec-budget 26/26`; `mutants 41/41` + `L1-full 400k` + `Miri 7568 s` tái dùng hợp lệ từ `11c14dae`. **Lượt nặng kế tiếp**: (i) T2 + `L1-medium` chốt `KT-443..445`; (ii) Cao điểm Thứ 2 (`10:00–13:00` & `15:00–19:00 JST`) — **1 bộ Mức D duy nhất** sau khi merge `KT-448` + `KT-450`.
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===
