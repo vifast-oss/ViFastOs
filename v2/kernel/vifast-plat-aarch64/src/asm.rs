@@ -789,15 +789,16 @@ mod imp {
 
     // ------------------------------------------------------------------ U-mode (KT-269)
 
-    /// Đọc một ô của **khung trap** do stub vector dựng (`x0..x18, x29, x30` — 21 ô).
+    /// Đọc một ô của **khung trap** do stub vector dựng (`x0..x18, x29, x30, x19..x28` — 31 ô).
     ///
-    /// `frame` là `sp` của stub sau `sub sp, sp, #176`; ô `index` nằm ở `frame + index*8`.
+    /// `frame` là `sp` của stub sau `sub sp, sp, #256`; ô `index` nằm ở `frame + index*8`.
     /// Dùng `read_volatile`: khung do asm ghi, compiler **không** được gộp/đoán giá trị.
     ///
     /// # An toàn (caller)
     ///
-    /// `frame` phải là khung 176 B còn sống trên stack kernel và `index < FRAME_SLOTS`; handler
-    /// của ảnh chỉ đọc ba ô cố định (`FRAME_X0`/`FRAME_X1`/`FRAME_X8`).
+    /// `frame` phải là khung 256 B còn sống trên stack kernel và `index < FRAME_SLOTS`; handler
+    /// của ảnh chỉ đọc các ô cố định (`FRAME_X0`/`FRAME_X1`/`FRAME_X8` cho syscall,
+    /// `FRAME_X0..=FRAME_X28` cho **một lần chuyển ngữ cảnh** — `KT-453`).
     pub fn frame_get(frame: u64, index: usize) -> u64 {
         // SAFETY: `frame` do stub vector truyền vào (khung 176 B trên stack kernel); `index` do
         // caller giữ < 21. `read_volatile` để không bị tối ưu thành đọc thanh ghi.
@@ -808,7 +809,7 @@ mod imp {
     ///
     /// # An toàn (caller)
     ///
-    /// Như [`frame_get`]: `frame` là khung 176 B còn sống, `index < FRAME_SLOTS`.
+    /// Như [`frame_get`]: `frame` là khung 256 B còn sống, `index < FRAME_SLOTS`.
     pub fn frame_set(frame: u64, index: usize, value: u64) {
         // SAFETY: như `frame_get` — cùng khung, cùng bất biến `index`.
         unsafe { core::ptr::write_volatile((frame as *mut u64).add(index), value) }
@@ -906,6 +907,83 @@ mod imp {
             )
         }
     }
+
+    /// Đọc `SP_EL0` — con trỏ stack **user** ở thời điểm hiện tại (kernel đang ở `SP_EL1`).
+    ///
+    /// **`KT-453`** — cần cho **chuyển ngữ cảnh thật**: khi một tiến trình EL0 bị chặn giữa một
+    /// `svc`, `SP_EL0` vẫn mang stack của **nó**; để sau này `eret` lại đúng chỗ, giá trị ấy phải
+    /// được lưu cùng khung trap (`ELR_EL1`/`SPSR_EL1` + `SP_EL0` = đủ bộ ba mà `eret` dùng).
+    pub fn read_sp_el0() -> u64 {
+        let value: u64;
+        // SAFETY: `mrs sp_el0` chỉ đọc thanh ghi; không truy cập bộ nhớ, không tác dụng phụ.
+        unsafe { asm!("mrs {}, sp_el0", out(reg) value, options(nostack, preserves_flags)) };
+        value
+    }
+
+    /// **`KT-453`** — `eret` về EL0 **phục hồi nguyên vẹn** trạng thái đã lưu: 31 ô của khung trap
+    /// (`x0..x18`, `x29`, `x30`, `x19..x28`) + `entry`/`sp`/`spsr` **không** trả về.
+    ///
+    /// # Vì sao cần một hàm asm riêng (không dùng [`frame_set`] + [`eret_to_el0`])
+    ///
+    /// `frame_set` ghi **bộ nhớ**; nó không nạp được **thanh ghi** trước `eret`. Đường phục hồi
+    /// một tiến trình đã chặn phải nạp đủ `x0..x30` từ vùng lưu rồi mới `eret` — đó đúng là việc
+    /// của đoạn asm này (bản sao **ngược** của `vec_common` trong `main.rs`).
+    ///
+    /// # Bố cục (khớp **nguyên văn** `main.rs::vec_common` và `umode::FRAME_*`)
+    ///
+    /// ```text
+    ///   slot  0..9  : x0,x1 x2,x3 x4,x5 x6,x7 x8,x9        (offset   0.. 72)
+    ///   slot 10..17 : x10,x11 x12,x13 x14,x15 x16,x17      (offset  80..136)
+    ///   slot 18..20 : x18,x29 x30                          (offset 144..160)
+    ///   slot 21..30 : x19,x20 x21,x22 x23,x24 x25,x26 x27,x28 (offset 168..240)
+    /// ```
+    ///
+    /// `x8`/`x9` được nạp **cuối** vì `x9` là con trỏ tới khung lưu (nạp nó trước là mất địa chỉ
+    /// gốc). `entry`/`sp`/`spsr` được cất vào `ELR_EL1`/`SP_EL0`/`SPSR_EL1` **trước** khi nạp
+    /// thanh ghi — ba thanh ghi hệ thống này không nằm trong khung.
+    ///
+    /// # An toàn (caller)
+    ///
+    /// `frame` phải là vùng 256 B còn sống, chứa **đúng** 31 ô theo bố cục trên; `entry` phải là
+    /// VA đã map `user` + exec trong bảng trang **đang hoạt động**, và `[sp - …, sp)` phải là stack
+    /// user đã map `user` + write. Sai thì fault từ EL0 và handler in `# umode: fault` rồi dừng —
+    /// không im lặng.
+    pub fn eret_restore(frame: u64, entry: u64, sp: u64, spsr: u64) -> ! {
+        // SAFETY: `eret` không trả về (`noreturn`); mọi bất biến của `frame`/`entry`/`sp` do
+        // caller bảo đảm (xem "An toàn (caller)"). `msr` ba thanh ghi hệ thống rồi `eret` là
+        // **đúng** chuỗi mà kiến trúc yêu cầu; `isb` ngay trước `eret` để đồng bộ ngữ cảnh.
+        unsafe {
+            asm!(
+                "msr elr_el1, {entry}",
+                "msr sp_el0, {sp}",
+                "msr spsr_el1, {spsr}",
+                "mov x9, {frame}",
+                "ldp x0, x1, [x9, #0]",
+                "ldp x2, x3, [x9, #16]",
+                "ldp x4, x5, [x9, #32]",
+                "ldp x6, x7, [x9, #48]",
+                "ldp x10, x11, [x9, #80]",
+                "ldp x12, x13, [x9, #96]",
+                "ldp x14, x15, [x9, #112]",
+                "ldp x16, x17, [x9, #128]",
+                "ldp x18, x29, [x9, #144]",
+                "ldr x30, [x9, #160]",
+                "ldp x19, x20, [x9, #168]",
+                "ldp x21, x22, [x9, #184]",
+                "ldp x23, x24, [x9, #200]",
+                "ldp x25, x26, [x9, #216]",
+                "ldp x27, x28, [x9, #232]",
+                "ldp x8, x9, [x9, #64]",
+                "isb",
+                "eret",
+                frame = in(reg) frame,
+                entry = in(reg) entry,
+                sp = in(reg) sp,
+                spsr = in(reg) spsr,
+                options(noreturn),
+            )
+        }
+    }
 }
 
 #[cfg(not(all(target_arch = "aarch64", target_os = "none")))]
@@ -926,6 +1004,14 @@ mod imp {
     /// Stub host của [`probe_read64`].
     pub fn probe_read64(_addr: u64) -> u64 {
         host_stub("probe_read64")
+    }
+    /// Stub host của [`read_sp_el0`].
+    pub fn read_sp_el0() -> u64 {
+        host_stub("mrs sp_el0")
+    }
+    /// Stub host của [`eret_restore`].
+    pub fn eret_restore(_frame: u64, _entry: u64, _sp: u64, _spsr: u64) -> ! {
+        host_stub("eret restore")
     }
     /// Stub host của `tlbi vmalle1`.
     pub fn tlbi_vmalle1() {

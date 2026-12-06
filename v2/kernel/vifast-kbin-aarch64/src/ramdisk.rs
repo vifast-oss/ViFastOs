@@ -89,6 +89,16 @@ pub const HI_VA: u64 = 0x7180_0000;
 /// `0x7000_A000..C000`, probe `0x7000_D000..E000`).
 pub const HI_STACK_TOP: u64 = 0x7000_F000;
 
+/// **`KT-453`** — ba dải user của pha ramdisk mà **sau** pha này **không ai dùng nữa**: ELF probe
+/// (`hello`), stack của probe, ELF `hi`. Bảng dải user chỉ có `MAX_USER_RANGES = 8` ô và đã dùng
+/// **8/8** sau mốc 2b, nên pha sau (IPC, mốc 2c) **tái dùng** ba ô này thay vì nới hằng
+/// (`userload::release_range` + `register_range`). Đây là **đề xuất đã thi hành** thay cho việc
+/// nới ngưỡng — đo được ở dòng `# umode: ramdisk summary … ranges_freed=… ranges_used=…`.
+///
+/// Thứ tự không quan trọng; giá trị là **đáy** dải đã đăng ký lúc nạp (`load_elf` đăng ký
+/// `[base, end)`; `map_user_stack` đăng ký `[top - bytes, top)`).
+pub const DEAD_RANGES: [u64; 3] = [PROBE_VA, PROBE_STACK_TOP - 0x1000, HI_VA];
+
 /// Chỉ số của `hello` trong [`ITEMS`] (probe của `KT-432a`).
 pub const HELLO_IDX: usize = 0;
 /// Chỉ số của `hi` trong [`ITEMS`] (chương trình thứ hai).
@@ -192,6 +202,9 @@ static RUN_N: AtomicU64 = AtomicU64::new(0);
 static RUN_OK: AtomicBool = AtomicBool::new(true);
 
 static PHASE: AtomicU32 = AtomicU32::new(Phase::Idle as u32);
+/// **`KT-453`** — số dải user **đã giải phóng** ở cuối pha (đọc bởi `ipc2c::prepare_ranges` để in
+/// chuỗi bằng chứng "không nới `MAX_USER_RANGES`" bằng **một** con số đo được).
+static RANGES_FREED: AtomicU64 = AtomicU64::new(0);
 static CUR_TCB: AtomicU32 = AtomicU32::new(NO_OBJ);
 static PUTS: AtomicU64 = AtomicU64::new(0);
 static CLOCK_N: AtomicU32 = AtomicU32::new(0);
@@ -234,6 +247,11 @@ pub fn lookup(name: &str) -> Result<usize, CmdError> {
     Err(CmdError::NoSuchProgram)
 }
 
+/// **`KT-453`** — số dải user của pha ramdisk **đã giải phóng** ở `finish_phase` (0 ⇔ chưa chạy).
+pub fn ranges_freed() -> u64 {
+    RANGES_FREED.load(Ordering::Acquire)
+}
+
 /// Ngân sách frame còn lại của arena (đọc từ `VSpace` **lúc nạp** — không đoán, không hard-code).
 pub fn frames_left() -> u64 {
     FRAMES_TOTAL
@@ -260,7 +278,7 @@ pub fn record_hello(loaded: &userload::Loaded, stack_bytes: u64) {
 /// và stack của `hi` **không** có ô nào. `hi` chỉ in chuỗi `.rodata` trong dải ELF đã đăng ký,
 /// nên hook đọc bộ nhớ user (`syscall_env::user_range_ok`) không cần dải stack này — đây là lựa
 /// chọn **có tên**, không phải bỏ sót.
-fn map_stack_unregistered(
+pub(crate) fn map_stack_unregistered(
     vs: &mut VSpace<SharedBootMemory>,
     top: u64,
     pages: usize,
@@ -429,14 +447,29 @@ pub fn enter_command(console: &mut Console, line: &'static str) {
 
 /// In **tổng** của pha ramdisk + phát TAP 36 đúng **một** lần; trả `ok` (kernel đọc).
 pub fn finish_phase(console: &mut Console) -> bool {
+    // **`KT-453`** — ba dải user của pha này **đã chết** (ba chương trình đều đã `Exit`): giải
+    // phóng để pha IPC **tái dùng** ô, **không** nới `MAX_USER_RANGES` (D2-72 cấm nới ngưỡng).
+    let used_before = userload::ranges_used();
+    let mut freed = 0u64;
+    let mut index = 0usize;
+    while index < DEAD_RANGES.len() {
+        if userload::release_range(DEAD_RANGES[index]) {
+            freed += 1;
+        }
+        index += 1;
+    }
+    let used_after = userload::ranges_used();
+    RANGES_FREED.store(freed, Ordering::Release);
     let _ = writeln!(
         console,
-        "# umode: ramdisk summary runs={} neg={} table={} chain={} frames_left={}",
+        "# umode: ramdisk summary runs={} neg={} table={} chain={} frames_left={} ranges_freed={freed} ranges_before={used_before} ranges_used={used_after} ranges_max={} ok_ranges={}",
         RUN_N.load(Ordering::Acquire),
         NEG_N.load(Ordering::Acquire),
         u8::from(table_ok()),
         u8::from(CHAIN.load(Ordering::Acquire)),
         frames_left(),
+        userload::MAX_USER_RANGES,
+        u8::from(freed == DEAD_RANGES.len() as u64),
     );
     let passed = tap(console, TAP_NO, "umode: ramdisk run", tap_ok());
     CHAIN.load(Ordering::Acquire) && passed

@@ -160,6 +160,14 @@ mod ramdisk;
 #[cfg(feature = "ktest")]
 mod sched2b;
 
+/// **`KT-453`** (`D2-314`, **mốc 2c**) — **hai tiến trình EL0 độc lập** (VSpace riêng + `ASID`
+/// riêng + CSpace riêng + TCB riêng) trao đổi IPC `Call`/`Recv`/`Reply` qua `Endpoint` của core,
+/// với **chuyển `TTBR0`/`ASID` thật** giữa hai bảng trang: TAP 38, cộng **hai** ca âm có tên
+/// (Call trên ô cap rỗng ⇒ `InvalidCapability`; Call tới `Endpoint` chưa bind ⇒ core **chặn** có
+/// tên `BlockedOnSend`, không PANIC). Chỉ ảnh kiểm (D2-08).
+#[cfg(feature = "ktest")]
+mod ipc2c;
+
 /// **KT-412** (`D2-259` mục 6) — bộ ca **SMP dùng chung** (`vifast_ktest::smp_suite`, TAP 47..49)
 /// trên `Machine` thật của ảnh: `set_harts(n)` từ `BootInfo`, 4 hart preemptive, luật đọc
 /// `published` §4.16. Cùng **một** hàm mà ảnh `riscv64` gọi. Chỉ ảnh kiểm (D2-08).
@@ -294,7 +302,7 @@ global_asm!(
 // offset trong section **chính là** offset từ `VBAR_EL1`. `{stride}` là hằng của crate arch
 // (`VECTOR_STRIDE`) ⇒ asm và `vifast_plat_aarch64::vector` không thể lệch nhau.
 //
-// Khung 176 B (16-aligned) giữ `x0..x18, x29, x30`; `x9` mang chỉ số ô do stub đặt trước khi
+// Khung 256 B (16-aligned) giữ `x0..x18, x29, x30` + `x19..x28` (`KT-453`); `x9` mang chỉ số ô do stub đặt trước khi
 // nhảy vào `vec_common`.
 global_asm!(
     // Tên input section **không** khớp `*(.text .text.*)` của linker script — nếu khớp, bảng bị
@@ -335,7 +343,13 @@ global_asm!(
     ".purgem VIFAST_VEC",
     // ---- stub chung: lưu khung, đọc thanh ghi nguyên nhân, gọi handler Rust
     "vec_common:",
-    "sub sp, sp, #176",
+    // **`KT-453`** — khung 176 B → **256 B**: thêm **10 ô** cho `x19..x28` (callee-saved của
+    // AAPCS). Vì sao: một lần **chuyển ngữ cảnh thật** giữa hai tiến trình EL0 phải giữ **đủ**
+    // trạng thái kiến trúc; handler Rust **bảo toàn** `x19..x28` trong lúc chạy nhưng khi kernel
+    // `eret` sang **tiến trình khác** thì nhóm ấy chỉ còn trong thanh ghi ⇒ nếu không lưu ở stub
+    // thì tiến trình bị chặn **mất trạng thái** (`asm::eret_restore` phục hồi từ 31 ô này).
+    // Bố cục cũ (ô 0..20) **không đổi** ⇒ mọi handler syscall hiện có giữ nguyên chỉ số.
+    "sub sp, sp, #256",
     "stp x0, x1, [sp, #0]",
     "stp x2, x3, [sp, #16]",
     "stp x4, x5, [sp, #32]",
@@ -347,12 +361,17 @@ global_asm!(
     "stp x16, x17, [sp, #128]",
     "stp x18, x29, [sp, #144]",
     "str x30, [sp, #160]",
+    "stp x19, x20, [sp, #168]",
+    "stp x21, x22, [sp, #184]",
+    "stp x23, x24, [sp, #200]",
+    "stp x25, x26, [sp, #216]",
+    "stp x27, x28, [sp, #232]",
     "mov x0, x9",
     "mrs x1, esr_el1",
     "mrs x2, far_el1",
     "mrs x3, elr_el1",
     "mrs x4, spsr_el1",
-    // **KT-269**: `x5` = con trỏ khung trap (sau `sub sp, sp, #176`) — handler U-mode đọc
+    // **KT-269**: `x5` = con trỏ khung trap (sau `sub sp, sp, #256`) — handler U-mode đọc
     // `x8` (số hiệu syscall) và ghi `x0`/`x1` (error/value) qua con trỏ này. `x5` đã được cất
     // ở `[sp, #32]` nên dùng lại thanh ghi là an toàn.
     "mov x5, sp",
@@ -370,7 +389,12 @@ global_asm!(
     "ldp x16, x17, [sp, #128]",
     "ldp x18, x29, [sp, #144]",
     "ldr x30, [sp, #160]",
-    "add sp, sp, #176",
+    "ldp x19, x20, [sp, #168]",
+    "ldp x21, x22, [sp, #184]",
+    "ldp x23, x24, [sp, #200]",
+    "ldp x25, x26, [sp, #216]",
+    "ldp x27, x28, [sp, #232]",
+    "add sp, sp, #256",
     // Khôi phục `x9` **gốc** (đã cất ở khung ngoài của stub) — xem `VIFAST_VEC`.
     "ldr x9, [sp], #16",
     "eret",
@@ -443,7 +467,11 @@ pub(crate) fn vector_base() -> u64 {
 /// **KT-443** (`D2-313`, mốc 2b): 36 → **37** — TAP cuối là `umode: shell resume after run`
 /// (TCB **riêng** cho tác vụ `run` + vòng lập lịch tối thiểu đưa shell **U-mode** chạy lại sau
 /// `run <tên>`; ca âm không cấp được TCB có mã `NotEnoughMemory`, không PANIC; see `sched2b.rs`).
-pub const TAP_TESTS: usize = 37;
+/// **`KT-453`** (`D2-314`, mốc 2c): 37 → **38** — TAP cuối là `umode: ipc two procs` (hai tiến
+/// trình EL0 **độc lập**: VSpace + `ASID` + CSpace + TCB riêng, chuyển `TTBR0`/`ASID` **thật**,
+/// `Call`/`Recv`/`Reply` qua `Endpoint` của core; xem `ipc2c.rs`). Số TAP **chỉ tăng**, không đổi
+/// số của TAP cũ.
+pub const TAP_TESTS: usize = 38;
 
 /// In một dòng TAP `ok N - <tên>` / `not ok N - <tên>`; trả `ok`.
 ///

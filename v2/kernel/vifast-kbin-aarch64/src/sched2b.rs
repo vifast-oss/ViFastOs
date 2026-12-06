@@ -389,19 +389,31 @@ pub fn schedule(console: &mut Console) -> ! {
             index += 1;
         }
         let Some(index) = picked else {
+            // **`KT-453`** (`D2-314`, mốc 2c) — pha **IPC** (TAP 38) chạy **sau** hai tác vụ của
+            // mốc 2a/2b và **trước** tổng kết: hai tiến trình EL0 độc lập (VSpace + `ASID` +
+            // CSpace + TCB riêng) trao đổi `Call`/`Recv`/`Reply`. `ipc2c::run` **không** trả về —
+            // khi pha xong nó phát TAP 38 rồi **gọi lại** chính hàm này; vòng sau thấy
+            // `ipc2c::finished()` nên đi tới tổng kết.
+            if !crate::ipc2c::finished() {
+                crate::ipc2c::run(console);
+            }
+            let tap38 = crate::ipc2c::ok();
             // Hết tác vụ: bất biến + marker + halt (một bản duy nhất: `pshell::finish`).
             let all = crate::ramdisk::chain_ok()
                 && TAP36_OK.load(Ordering::Acquire)
                 && SHELL_RESUME_OK.load(Ordering::Acquire)
-                && ready();
+                && ready()
+                && tap38;
             let _ = writeln!(
                 console,
-                "# sched: done tasks={TASKS} run={} shell={} chain={} tap36={} tap37={} ok={}",
+                "# sched: done tasks={TASKS} run={} shell={} chain={} tap36={} tap37={} ipc={} tap38={} ok={}",
                 TaskState::name(task_state(0)),
                 TaskState::name(task_state(1)),
                 u8::from(crate::ramdisk::chain_ok()),
                 u8::from(TAP36_OK.load(Ordering::Acquire)),
                 u8::from(SHELL_RESUME_OK.load(Ordering::Acquire)),
+                u8::from(crate::ipc2c::finished()),
+                u8::from(tap38),
                 u8::from(all),
             );
             crate::pshell::finish(console, all)

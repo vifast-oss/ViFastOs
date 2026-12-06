@@ -256,7 +256,14 @@ EXPECT_MARKER="${EXPECT_MARKER:-# viFastOs aarch64: boot ok}"
 # core_tcb`) + vòng lập lịch tối thiểu đưa shell **U-mode** chạy lại sau `run <tên>`; ca âm
 # **có tên**: `Retype` từ Untyped 256 B < TCB 512 B ⇒ `err=NotEnoughMemory`, không PANIC;
 # `src/sched2b.rs` + `pshell::resume_after_run`) ⇒ 36 → **37 TAP**. Số TAP **chỉ tăng**.
-EXPECT_TESTS="${EXPECT_TESTS:-37}"
+# **`KT-453`** (`D2-314`, mốc 2c) — ảnh kiểm thêm **1 TAP** (38: `umode: ipc two procs` — **hai
+# tiến trình EL0 độc lập** (VSpace + `ASID` + CSpace + TCB **riêng**; chuyển `TTBR0`/`ASID`
+# **thật** giữa **hai** bảng trang, cùng VA `0x71A0_0000` nhưng **khác PA**) trao đổi
+# `Call`/`Recv`/`Reply` qua `Endpoint` của core; ca âm **có tên**: (a) `Call` trên ô cap rỗng ⇒
+# `InvalidCapability` (mã 1), (b) `Call` tới `Endpoint` **chưa bind** ⇒ core **chặn**
+# `BlockedOnSend{call=1}`, không PANIC; `src/ipc2c.rs` + `v2/user/programs/ipc_{client,server}.rs`)
+# ⇒ 37 → **38 TAP**. Số TAP **chỉ tăng**, không đổi số của TAP cũ.
+EXPECT_TESTS="${EXPECT_TESTS:-38}"
 # **KT-339** — feature của ảnh **kiểm**: mặc định `ktest`; đột biến đặt
 # `KTEST_FEATURES="ktest,mut-info-x1"` (hai đột biến bắt buộc của KT-339) để cùng một runner
 # chứng minh TAP mới **ĐỎ** — không cần script QEMU thứ hai (một đường boot duy nhất).
@@ -950,6 +957,209 @@ check_sched2b() {
     return "$bad"
 }
 
+# ---------------------------------------------------------------- kiểm dòng `# umode: ipc` (KT-453)
+#
+# Mốc 2c (`D2-314`) không chỉ cần `ok 38`: **bảy** nhóm bằng chứng kernel-side phải có, đúng
+# **một** lần mỗi nhóm, mang **giá trị đo được** (không phải nhãn tự khai):
+#
+#   `# umode: ipc load … same_va=1 pa_a=… pa_b=… pa_diff=1 … ok=1`
+#       Hai ELF ở **cùng** VA `0x71A0_0000` nhưng **hai** bảng trang khác nhau ⇒ **hai** PA khác
+#       nhau. Nếu chỉ có một bảng trang thì `pa_diff=0` (dán nhãn) ⇒ ĐỎ.
+#   `# umode: ipc vs name=a|b asid=… root_low=… ttbr0=… ok=1` + `# umode: ipc vmap vs=b …`
+#       `TTBR0_EL1` **đọc từ phần cứng** (hai giá trị khác nhau, hai `ASID` khác nhau) và nửa thấp
+#       của bảng B dịch đúng các VA mà kernel chạm trong lúc `TTBR0` = B.
+#   `# umode: ipc frames … frames_added=… frames_left=… ok=1` + `# umode: ipc rig …`
+#       Chi phí frame **đo được** của bảng thứ hai + hai chương trình; rig (`Endpoint` + `Reply` +
+#       hai CSpace + hai TCB) có `caps_ok=1 distinct=1` — cap đọc **từ `Machine`**.
+#   `# umode: ipc ranges … released/freed… used=… max=8 ok=1`
+#       `MAX_USER_RANGES = 8` **không bị nới**: dải đã chết của pha ramdisk được **giải phóng**
+#       (3 ô) rồi ô trống **tái dùng** cho vùng VA chung ⇒ `used=6 max=8`.
+#   `# umode: ipc neg call … err=InvalidCapability code=1 named=1 panic=0`
+#       Ca âm #1 **có tên**: `Call` trên ô CSpace rỗng, kernel ghi mã lỗi thật, không PANIC.
+#   `# umode: ipc call unbound … state=BlockedOnSend call=1 … named=1 panic=0 ok=1`
+#       Ca âm #2 **có tên**: `Call` tới `Endpoint` **chưa ai Recv** ⇒ core **chặn** (không panic).
+#   `# umode: ipc switch i=… from=… to=… asid=… ttbr0=… diff=1 ok=1` + `# umode: ipc msg …`
+#       Từng lần **đổi bảng trang thật** (≥ 3) và hai chiều message `call`/`reply` có nhãn đúng.
+#   `# umode: ipc procs=2 … call=ok reply=<n> … ok=1`
+#       Dòng chính: `reply == req + 1` **và** `exit_a == reply` (hai nguồn độc lập: vùng nhận của
+#       client + `exit_code` của TCB) ⇒ giá trị quay về **đúng**, không phải hằng ghi đè.
+#   `ok 38 - umode: ipc two procs`
+#       nhãn TAP cuối **đích danh** (một `ok 38` cùng số nhưng nhãn khác ⇒ ĐỎ).
+check_ipc2c() {
+    local log="$1" bad=0 n line want
+    local asid_a asid_b ttbr0_a ttbr0_b switch_n req reply exit_a exit_b used freed puts_a puts_b
+    # ---- dòng chính
+    n="$(grep -cE '^# umode: ipc procs=2 ' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# umode: ipc procs=2 …' xuất hiện ${n:-0} lần, cần đúng 1 (KT-453)"
+        bad=1
+    fi
+    line="$(grep -E '^# umode: ipc procs=2 ' "$log" || true)"
+    for want in "procs=2" "ttbr0_diff=1" "pa_diff=1" "cs_distinct=1" "call=ok" "same_va=0x71a00000" \
+        "ranges_max=8" "ok=1"; do
+        case "$line" in
+            *"$want"*) ;;
+            *)
+                echo "# dòng '# umode: ipc procs=2' không có '$want' (hai tiến trình/VSpace thật)"
+                bad=1
+                ;;
+        esac
+    done
+    asid_a="$(printf '%s \n' "$line" | sed -n 's/.* asid_a=\([0-9][0-9]*\) .*/\1/p')"
+    asid_b="$(printf '%s \n' "$line" | sed -n 's/.* asid_b=\([0-9][0-9]*\) .*/\1/p')"
+    if [ -z "$asid_a" ] || [ -z "$asid_b" ] || [ "$asid_a" = "$asid_b" ]; then
+        echo "# '# umode: ipc procs=2' có asid_a='${asid_a:-none}' asid_b='${asid_b:-none}' — cần **hai ASID khác** nhau"
+        bad=1
+    fi
+    ttbr0_a="$(printf '%s \n' "$line" | sed -n 's/.* ttbr0_a=\(0x[0-9a-f][0-9a-f]*\) .*/\1/p')"
+    ttbr0_b="$(printf '%s \n' "$line" | sed -n 's/.* ttbr0_b=\(0x[0-9a-f][0-9a-f]*\) .*/\1/p')"
+    if [ -z "$ttbr0_a" ] || [ -z "$ttbr0_b" ] || [ "$ttbr0_a" = "$ttbr0_b" ]; then
+        echo "# '# umode: ipc procs=2' có ttbr0_a='${ttbr0_a:-none}' ttbr0_b='${ttbr0_b:-none}' — cần hai **bảng trang** khác nhau"
+        bad=1
+    fi
+    # `TTBR0[63:48]` = **ASID** (16 bit) — phải khớp `asid_a`/`asid_b` (đọc từ phần cứng, không tin nhãn).
+    local hw_asid_a hw_asid_b
+    # `TTBR0[63:48]` = ASID; `& 0xFFFF` để phép toán bash không bị bit 63 (dấu) làm sai.
+    hw_asid_a="$(( (ttbr0_a >> 48) & 0xFFFF ))"
+    hw_asid_b="$(( (ttbr0_b >> 48) & 0xFFFF ))"
+    if [ -n "$ttbr0_a" ] && [ -n "$asid_a" ] && [ "$hw_asid_a" -ne "$asid_a" ]; then
+        echo "# TTBR0 của a có ASID=$hw_asid_a nhưng asid_a=$asid_a (bảng trang chưa thật sự đổi ASID)"
+        bad=1
+    fi
+    if [ -n "$ttbr0_b" ] && [ -n "$asid_b" ] && [ "$hw_asid_b" -ne "$asid_b" ]; then
+        echo "# TTBR0 của b có ASID=$hw_asid_b nhưng asid_b=$asid_b (bảng trang chưa thật sự đổi ASID)"
+        bad=1
+    fi
+    switch_n="$(printf '%s \n' "$line" | sed -n 's/.* switch=\([0-9][0-9]*\) .*/\1/p')"
+    if [ -z "$switch_n" ] || [ "$switch_n" -lt 3 ]; then
+        echo "# '# umode: ipc procs=2' có switch='${switch_n:-none}', cần ≥ 3 (chuyển TTBR0/ASID thật)"
+        bad=1
+    fi
+    req="$(printf '%s \n' "$line" | sed -n 's/.* req=\([0-9][0-9]*\) .*/\1/p')"
+    reply="$(printf '%s \n' "$line" | sed -n 's/.* reply=\([0-9][0-9]*\) .*/\1/p')"
+    exit_a="$(printf '%s \n' "$line" | sed -n 's/.* exit_a=\([0-9][0-9]*\) .*/\1/p')"
+    exit_b="$(printf '%s \n' "$line" | sed -n 's/.* exit_b=\([0-9][0-9]*\) .*/\1/p')"
+    if [ -z "$req" ] || [ "$req" -eq 0 ]; then
+        echo "# '# umode: ipc procs=2' có req='${req:-none}', cần > 0 (MR0 của Call)"
+        bad=1
+    fi
+    if [ -z "$reply" ] || [ -z "$req" ] || [ "$reply" -ne $((req + 1)) ]; then
+        echo "# '# umode: ipc procs=2' có reply='${reply:-none}' — cần = req+1 (server tính, không phải hằng)"
+        bad=1
+    fi
+    if [ -z "$exit_a" ] || { [ -n "$reply" ] && [ "$exit_a" -ne "$reply" ]; }; then
+        echo "# '# umode: ipc procs=2' có exit_a='${exit_a:-none}' — cần = reply (mã thoát của client là giá trị nhận được)"
+        bad=1
+    fi
+    if [ -z "$exit_b" ] || [ "$exit_b" -ne 0 ]; then
+        echo "# '# umode: ipc procs=2' có exit_b='${exit_b:-none}', cần 0 (server thoát sạch)"
+        bad=1
+    fi
+    used="$(printf '%s \n' "$line" | sed -n 's/.* ranges_used=\([0-9][0-9]*\) .*/\1/p')"
+    freed="$(printf '%s \n' "$line" | sed -n 's/.* ranges_freed=\([0-9][0-9]*\) .*/\1/p')"
+    if [ -z "$freed" ] || [ "$freed" -lt 3 ]; then
+        echo "# '# umode: ipc procs=2' có ranges_freed='${freed:-none}', cần ≥ 3 (giải phóng dải đã chết, KHÔNG nới MAX_USER_RANGES)"
+        bad=1
+    fi
+    if [ -z "$used" ] || [ "$used" -gt 8 ]; then
+        echo "# '# umode: ipc procs=2' có ranges_used='${used:-none}', cần ≤ 8 (trần MAX_USER_RANGES)"
+        bad=1
+    fi
+    puts_a="$(printf '%s \n' "$line" | sed -n 's/.* puts_a=\([0-9][0-9]*\) .*/\1/p')"
+    puts_b="$(printf '%s \n' "$line" | sed -n 's/.* puts_b=\([0-9][0-9]*\) .*/\1/p')"
+    if [ -z "$puts_a" ] || [ "$puts_a" -lt 1 ] || [ -z "$puts_b" ] || [ "$puts_b" -lt 1 ]; then
+        echo "# '# umode: ipc procs=2' có puts_a='${puts_a:-none}' puts_b='${puts_b:-none}', cần ≥ 1 mỗi bên (DebugPutStr fail-closed của từng tiến trình)"
+        bad=1
+    fi
+    # ---- hai banner **nội dung**: mỗi tiến trình in từ `.rodata` của **chính** ELF nó (cùng VA,
+    #      khác PA ⇒ nội dung phải khác; nếu chỉ một bảng trang thì hai dòng giống nhau).
+    for want in '# ipc: client up' '# ipc: server up'; do
+        n="$(grep -Fxc "$want" "$log" || true)"
+        if [ "${n:-0}" -ne 1 ]; then
+            echo "# dòng '$want' xuất hiện ${n:-0} lần, cần đúng 1 (banner của **từng** tiến trình)"
+            bad=1
+        fi
+    done
+    # ---- ca âm #1 (có tên) và ca âm #2 (Endpoint chưa bind ⇒ chặn có tên)
+    n="$(grep -cE '^# umode: ipc neg call proc=a slot=6 err=InvalidCapability code=1 named=1 panic=0$' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng ca âm '# umode: ipc neg call … err=InvalidCapability code=1 … panic=0' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
+    n="$(grep -cE '^# umode: ipc call unbound .*state=BlockedOnSend call=1 mr0=[1-9][0-9]* named=1 panic=0 ok=1$' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng ca âm '# umode: ipc call unbound … state=BlockedOnSend call=1 … ok=1' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
+    # ---- message hai chiều (nhãn đúng) + từng lần chuyển bảng trang
+    n="$(grep -cE '^# umode: ipc msg dir=call from=a to=b label=448 len=1 mr0=[1-9][0-9]* label_ok=1 ok=1$' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# umode: ipc msg dir=call … label_ok=1' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
+    n="$(grep -cE '^# umode: ipc msg dir=reply from=b to=a label=449 len=1 mr0=[1-9][0-9]* ok=1$' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# umode: ipc msg dir=reply … ok=1' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
+    n="$(grep -cE '^# umode: ipc switch i=[1-9][0-9]* from=[ab] to=[ab] tcb=[0-9]+ asid=[12] ttbr0=0x[0-9a-f]+ diff=1 ok=1$' "$log" || true)"
+    if [ "${n:-0}" -lt 3 ]; then
+        echo "# dòng '# umode: ipc switch …' xuất hiện ${n:-0} lần, cần ≥ 3 (mỗi lần đổi TTBR0/ASID thật)"
+        bad=1
+    fi
+    # Hai chiều chuyển phải **đủ** (a→b và b→a) — nếu chỉ một chiều thì "hai tiến trình" là giả.
+    n="$(grep -cE '^# umode: ipc switch .* from=a to=b .*ttbr0=0x[0-9a-f]+ diff=1 ok=1$' "$log" || true)"
+    if [ "${n:-0}" -lt 1 ]; then
+        echo "# không có lần chuyển a→b nào (không đổi sang bảng trang của server)"
+        bad=1
+    fi
+    n="$(grep -cE '^# umode: ipc switch .* from=b to=a .*ttbr0=0x[0-9a-f]+ diff=1 ok=1$' "$log" || true)"
+    if [ "${n:-0}" -lt 1 ]; then
+        echo "# không có lần chuyển b→a nào (không quay lại bảng trang của client)"
+        bad=1
+    fi
+    # ---- dòng nạp/rig/dải/ánh xạ của VSpace B
+    n="$(grep -cE '^# umode: ipc load procs=2 .*same_va=1 .*pa_diff=1 .*' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# umode: ipc load … same_va=1 … pa_diff=1' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
+    for want in a b; do
+        n="$(grep -cE "^# umode: ipc vs name=$want asid=[0-9]+ root_low=0x[0-9a-f]+ ttbr0=0x[0-9a-f]+ entry=0x71a00000 .*ok=1\$" "$log" || true)"
+        if [ "${n:-0}" -ne 1 ]; then
+            echo "# dòng '# umode: ipc vs name=$want … entry=0x71a00000 … ok=1' xuất hiện ${n:-0} lần, cần đúng 1"
+            bad=1
+        fi
+    done
+    n="$(grep -cE '^# umode: ipc vmap vs=b va=0x[0-9a-f]+ pa=0x[0-9a-f]+ level=[0-9]+ ok=1$' "$log" || true)"
+    if [ "${n:-0}" -lt 5 ]; then
+        echo "# dòng '# umode: ipc vmap vs=b …' xuất hiện ${n:-0} lần, cần ≥ 5 (nửa thấp của bảng B dịch đúng)"
+        bad=1
+    fi
+    n="$(grep -cE '^# umode: ipc rig .*caps_ok=1 distinct=1 .*ok=1$' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# umode: ipc rig … caps_ok=1 distinct=1 … ok=1' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
+    n="$(grep -cE '^# umode: ipc ranges .*used=[0-9]+ max=8 ok=1$' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# umode: ipc ranges … max=8 ok=1' xuất hiện ${n:-0} lần, cần đúng 1 (không nới MAX_USER_RANGES)"
+        bad=1
+    fi
+    n="$(grep -cE '^# umode: ipc frames frames_before=[0-9]+ frames_added=[1-9][0-9]* .* ok=1$' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# umode: ipc frames … frames_added>0 … ok=1' xuất hiện ${n:-0} lần, cần đúng 1 (chi phí frame đo được)"
+        bad=1
+    fi
+    # ---- nhãn TAP cuối **đích danh**
+    n="$(grep -Fxc 'ok 38 - umode: ipc two procs' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng 'ok 38 - umode: ipc two procs' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
+    return "$bad"
+}
+
 # ---------------------------------------------------------------- kiểm dòng `# pci:` (KT-273)
 # Ba dòng **bằng chứng PCI** — đây là phần "ECAM map đúng + BAR gán rồi đọc lại" của KT-273:
 #
@@ -1596,6 +1806,7 @@ check_log() {
     check_elfprobe "$log" || bad=1
     check_ramdisk "$log" || bad=1
     check_sched2b "$log" || bad=1
+    check_ipc2c "$log" || bad=1
     check_pci "$log" || bad=1
     check_wx "$log" || bad=1
     check_core "$log" || bad=1
@@ -2048,6 +2259,43 @@ selftest_negative() {
         fails=$((fails + 1))
     else
         echo "ok $n - ca âm (hh): thiếu dòng ca âm cấp TCB ⇒ ĐỎ ($(head -1 "$tmp/hh.out"))"
+    fi
+
+    # (ii) **`KT-453`** — xoá dòng `# umode: ipc call unbound …` (ca âm "Endpoint **chưa bind**"):
+    # plan `1..38` + đủ 38 dòng `ok` vẫn còn (ảnh tự khai TAP 38), nhưng **không** còn bằng chứng
+    # rằng `Call` tới `Endpoint` chưa ai `Recv` bị core **chặn có tên** (`BlockedOnSend`) thay vì
+    # PANIC ⇒ `check_ipc2c` phải ĐỎ. Ca này chứng minh phép kiểm ca âm của mốc 2c **có răng**.
+    n=$((n + 1))
+    cases=$((cases + 1))
+    grep -vE '^# umode: ipc call unbound ' "$good" >"$tmp/ii.log" 2>/dev/null || true
+    if check_log "$tmp/ii.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/ii.out" 2>&1; then
+        echo "not ok $n - ca âm (ii): thiếu dòng '# umode: ipc call unbound …' mà kiểm vẫn XANH"
+        fails=$((fails + 1))
+    elif ! grep -qF "ipc call unbound" "$tmp/ii.out"; then
+        echo "not ok $n - ca âm (ii): ĐỎ nhưng KHÔNG phải lý do 'ipc call unbound' ($(head -1 "$tmp/ii.out"))"
+        fails=$((fails + 1))
+    else
+        echo "ok $n - ca âm (ii): thiếu bằng chứng 'Endpoint chưa bind ⇒ chặn có tên' ⇒ ĐỎ ($(head -1 "$tmp/ii.out"))"
+    fi
+
+    # (jj) **`KT-453`** — đột biến **quan trọng nhất** của mốc 2c: giữ **đủ** 38 TAP và mọi dòng
+    # bằng chứng, nhưng đổi `pa_diff=1` thành `pa_diff=0` (hai ELF **cùng** PA — tức chỉ có **một**
+    # bảng trang, "hai tiến trình" là dán nhãn). Kernel không thể tự khai điều này ở dòng TAP, nên
+    # `check_ipc2c` phải đọc **cùng VA → hai PA** ⇒ ĐỎ.
+    n=$((n + 1))
+    cases=$((cases + 1))
+    sed 's/ pa_diff=1 / pa_diff=0 /' "$good" >"$tmp/jj.log" 2>/dev/null || true
+    if ! grep -q ' pa_diff=0 ' "$tmp/jj.log"; then
+        echo "not ok $n - ca âm (jj): KHÔNG đột biến được 'pa_diff=1'"
+        fails=$((fails + 1))
+    elif check_log "$tmp/jj.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/jj.out" 2>&1; then
+        echo "not ok $n - ca âm (jj): cùng PA (một bảng trang) mà kiểm vẫn XANH"
+        fails=$((fails + 1))
+    elif ! grep -qF "pa_diff=1" "$tmp/jj.out"; then
+        echo "not ok $n - ca âm (jj): ĐỎ nhưng KHÔNG phải lý do 'pa_diff=1' ($(head -1 "$tmp/jj.out"))"
+        fails=$((fails + 1))
+    else
+        echo "ok $n - ca âm (jj): cùng VA ⇒ cùng PA (một bảng trang) ⇒ ĐỎ ($(head -1 "$tmp/jj.out"))"
     fi
 
     NEG_CASES=$cases

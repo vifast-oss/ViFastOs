@@ -869,8 +869,9 @@ const _: () = assert!(TCB_STATE_COUNT == 11);
 /// `TAP_TESTS` phải khớp số TAP mà ảnh phát ra (KT-338b: 35 + 6; KT-339: + 3 ca K5;
 /// **KT-412**: + 3 ca SMP dùng chung ⇒ 49; **KT-418**: + 1 ca `PAN` ⇒ 50;
 /// **KT-432a**: + 1 ca ELF-probe ⇒ **35**; **KT-432c** (mốc 2a): + 1 ca ramdisk ⇒ **36**;
-/// **KT-443** (mốc 2b): + 1 ca shell resume sau `run` ⇒ **37**).
-const _: () = assert!(TAP_TESTS == 37);
+/// **KT-443** (mốc 2b): + 1 ca shell resume sau `run` ⇒ **37**; **`KT-453`** (mốc 2c):
+/// + 1 ca hai tiến trình IPC ⇒ **38**).
+const _: () = assert!(TAP_TESTS == 38);
 /// Import thuộc về chữ ký `SyscallEnv`/`MessageInfo` — dùng để kiểm biên dịch (không chết).
 const _: fn(u32, u8) -> u64 = |label, len| match MessageInfo::new(label, 0, false, 0, len) {
     Ok(info) => info.pack(),

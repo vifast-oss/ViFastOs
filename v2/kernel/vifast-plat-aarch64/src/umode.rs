@@ -66,8 +66,47 @@ pub const FRAME_X6: usize = 6;
 /// Chỉ số ô `x8` trong khung trap (ô 8) — **số hiệu syscall** theo `[calling.aarch64]`.
 pub const FRAME_X8: usize = 8;
 
-/// Số ô của khung trap: `x0..x18` (19) + `x29` + `x30` = **21** ô × 8 B = 168 B trong khung 176 B.
-pub const FRAME_SLOTS: usize = 21;
+/// Chỉ số ô `x19` — ô **đầu** của nhóm **callee-saved** (`x19..x28`) mà **`KT-453`** thêm vào
+/// khung trap để **chuyển ngữ cảnh thật** giữa hai tiến trình EL0.
+///
+/// # Vì sao `KT-453` phải mở rộng khung (đo được, không phải sở thích)
+///
+/// Khung cũ (21 ô) chỉ giữ `x0..x18`, `x29`, `x30` — đúng những gì **handler syscall** cần đọc;
+/// `x19..x28` là **callee-saved** của AAPCS, nghĩa là handler Rust **bảo toàn** chúng trong lúc
+/// chạy nhưng **không** để lộ ra ngoài: khi kernel quyết định `eret` sang **tiến trình khác**,
+/// nhóm ấy đang nằm trong **thanh ghi** (hoặc trong khung riêng của handler) chứ không ở đâu đọc
+/// lại được ⇒ mất trạng thái của tiến trình vừa chặn. Vì vậy stub vector lưu thêm **10 ô**:
+/// khung 31 ô × 8 B = 248 B trong **256 B** (căn 16) — xem `main.rs::vec_common`.
+pub const FRAME_X19: usize = 21;
+/// Chỉ số ô `x20` (xem [`FRAME_X19`]).
+pub const FRAME_X20: usize = 22;
+/// Chỉ số ô `x21` (xem [`FRAME_X19`]).
+pub const FRAME_X21: usize = 23;
+/// Chỉ số ô `x22` (xem [`FRAME_X19`]).
+pub const FRAME_X22: usize = 24;
+/// Chỉ số ô `x23` (xem [`FRAME_X19`]).
+pub const FRAME_X23: usize = 25;
+/// Chỉ số ô `x24` (xem [`FRAME_X19`]).
+pub const FRAME_X24: usize = 26;
+/// Chỉ số ô `x25` (xem [`FRAME_X19`]).
+pub const FRAME_X25: usize = 27;
+/// Chỉ số ô `x26` (xem [`FRAME_X19`]).
+pub const FRAME_X26: usize = 28;
+/// Chỉ số ô `x27` (xem [`FRAME_X19`]).
+pub const FRAME_X27: usize = 29;
+/// Chỉ số ô `x28` — ô **cuối** của khung trap (`FRAME_SLOTS - 1`).
+pub const FRAME_X28: usize = 30;
+
+/// Số ô của khung trap: `x0..x18` (19) + `x29` + `x30` (2) + `x19..x28` (10) = **31** ô × 8 B.
+///
+/// **`KT-453`** — 21 → **31** (thêm `x19..x28`, xem [`FRAME_X19`]): khung trở thành **ảnh chụp
+/// đầy đủ** trạng thái kiến trúc mà một lần `eret` cần, nên [`crate::asm::eret_restore`] phục hồi
+/// được **nguyên vẹn** một tiến trình EL0 đã bị chặn ở giữa một `svc`.
+pub const FRAME_SLOTS: usize = 31;
+
+/// Số **byte** của khung trap (`FRAME_SLOTS` × 8 B = 248 B, cấp tròn 256 B) — khớp **nguyên văn**
+/// `sub sp, sp, #256` của `main.rs::vec_common` và toán tử `add sp, sp, #256` của đường về.
+pub const FRAME_BYTES: usize = 256;
 
 /// `ESR_EL1.ISS[15:0]` — imm16 của instruction `svc` (giá trị `svc #0` ⇒ `0`).
 pub const fn svc_imm(iss: u32) -> u16 {
