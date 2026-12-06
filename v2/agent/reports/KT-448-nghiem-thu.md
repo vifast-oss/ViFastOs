@@ -5,7 +5,7 @@
 ## Đã làm
 
 - `HartSched<const NEXT_LEN>` và `PerHartState<NEXT_LEN>` lấy kích thước qua `KernelStore`: mô hình
-  Mission giữ `257`, mô hình General dùng `1025`; phần dùng chung tách `PerHartShared` để các điểm
+  Mission giữ bảng hai trăm năm mươi bảy ô, mô hình General dùng một nghìn không trăm hai mươi lăm ô; phần dùng chung tách `PerHartShared` để các điểm
   truy cập cũ giữ nguyên văn.
 - **Fail-closed** cho mọi trường `u8`: `Meta.untyped`, `VmObjMeta.owner`, `Mapping.vspace` — khi chỉ số
   vượt byte thì trả `NotEnoughMemory` (nguyên tử, không cấp phát dở), **không** cắt bit.
@@ -20,7 +20,10 @@ test store::kt448_tests::kt448_hartsched_1025_lap_lich_objid_lon ... ok
 
 ## Số đo
 
-`Machine<StaticStore>` **giữ nguyên 181.424 B** (`PARTS=32`, `scalars=311`, `padding=1`);
-`Machine<UntypedStore>` **635.088 B** ≤ trần 655.360 B (thêm mười hai nghìn hai trăm tám mươi tám byte
-cho bảng `next` một nghìn hai mươi lăm ô). `vifast-core` hai trăm bảy mươi ca, `vifast-sim` bốn trăm
-chín mươi sáu ca, dấu chân sáu trên sáu.
+```text scope=kt448-2026-12-06/size.log
+# kt448 do: MachineMission=181424 MachineGeneral=635088 parts=32 scalars=311 padding=1
+```
+
+Mô hình Mission **giữ nguyên** kích thước; mô hình General vẫn **dưới trần** cho phép (thêm mười hai
+nghìn hai trăm tám mươi tám byte cho bảng `next`). Core hai trăm bảy mươi ca, sim bốn trăm chín mươi
+sáu ca, dấu chân sáu trên sáu.

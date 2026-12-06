@@ -24,4 +24,4 @@ ok 6 - boot 1: TAP 45/45 + 6 dòng '# exc:' + marker 1 lần + halt sạch
 
 `run-x86_64.sh` bốn mươi bảy trên bốn mươi bảy kiểm sạch (bốn mươi hai ca âm), `hardening-max` hai trên
 hai với SMEP+SMAP thật, `soak-x86_64 --selftest` bảy mươi bảy trên bảy mươi bảy (tap-parity aarch64
-ba mươi bảy, x86_64 bốn mươi lăm), `v2 check` PASS. Khung arena 55 → 59 trên 80 frame.
+ba mươi bảy, x86_64 bốn mươi lăm), `v2 check` PASS. Khung arena tăng thêm bốn frame (còn dư hai mươi mốt frame sau khi nạp hai chương trình).
