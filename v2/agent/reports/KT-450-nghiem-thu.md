@@ -19,7 +19,7 @@
 ```
 
 ```text scope=kt450-2026-12-06/product-boot.log
-# core: product addr=0x8021d000 bytes=181424 pin=196608 image_cap=262144
+# core: product addr=0x8021d000 bytes=181424 pin=196608 image_cap=262144 untyped=65536 retype=1 configure=1 suspend=1 resume=1 state_ready=1 objects=5 caps=4 caps_expected=4 used=0 check_caps=1 check_bytes=1 check_all_bytes=1 check_sched=1 footprint_ok=1
 ```
 
 ## Kết quả A/B (bốn hart, tám nghìn vòng mỗi hart)
@@ -30,14 +30,16 @@
 
 BKL giữ mức gần một triệu phần triệu như cũ; per-hart xuống **không** phần triệu, `overlap` và `in_cs`
 đều không, `done=mask`. Vòng việc là thật: `pub`, `trace`, `read` đủ tám nghìn, `drain` từ một nghìn
-năm trăm chín mươi bảy tới hai nghìn lẻ hai thông điệp liên hart, `mismatch=0`.
+năm trăm chín mươi bảy tới hai nghìn lẻ hai thông điệp liên hart, không có lệch khi đọc lại.
 
 ## Ghi chú cho Lead
 
-1. Ranh giới và khoá **đã dùng thật** bởi pha bench và đường hoà giải `Global → PerHart`; **chưa** nối
-   vào đường IPI nóng của sản phẩm (hộp thư `Tier2` trước task này chưa nơi nào dùng) — đó là bước `S3`
-   kế tiếp, không thuộc câu chữ phạm vi task.
-2. Ảnh sản phẩm **đổi byte có chủ đích** (thêm bảng khoá và bộ phát hiện vào `.data`/`.text`); trần
-   `data+bss` còn rất xa; `corespace` **không đổi** và `Machine` **không tăng một byte**.
-3. `v2 check` lúc đo **đỏ** vì báo cáo của đợt trước vi phạm luật số — đã sửa và `verify-numbers` xanh;
-   không liên quan mã của task này.
+Điểm cần Lead biết:
+
+- Ranh giới và khoá **đã dùng thật** bởi pha bench và đường hoà giải `Global → PerHart`; **chưa** nối vào
+  đường IPI nóng của sản phẩm (hộp thư `Tier2` trước task này chưa nơi nào dùng) — đó là bước `S3` kế
+  tiếp, không thuộc câu chữ phạm vi task.
+- Ảnh sản phẩm **đổi byte có chủ đích** (thêm bảng khoá và bộ phát hiện vào `.data`/`.text`); trần
+  `data+bss` còn rất xa; `corespace` **không đổi** và `Machine` **không tăng một byte**.
+- `v2 check` lúc đo **đỏ** vì báo cáo của đợt trước vi phạm luật số — đã sửa và `verify-numbers` xanh;
+  không liên quan mã của task này.
