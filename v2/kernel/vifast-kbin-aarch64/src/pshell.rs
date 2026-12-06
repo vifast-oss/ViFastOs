@@ -149,6 +149,9 @@ enum Phase {
     Procsrv = 1,
     Shell = 2,
     Done = 3,
+    /// **KT-443** (`D2-313`, mốc 2b): shell U-mode chạy lại **sau** pha ramdisk (`run <tên>`) trên
+    /// TCB của rig — pha thứ ba, cùng mã shell, script ring khác.
+    Resume = 4,
 }
 
 static PHASE: AtomicU32 = AtomicU32::new(Phase::Idle as u32);
@@ -183,7 +186,7 @@ static ALL_OK: AtomicBool = AtomicBool::new(true);
 pub fn active() -> bool {
     matches!(
         PHASE.load(Ordering::Acquire),
-        x if x == Phase::Procsrv as u32 || x == Phase::Shell as u32
+        x if x == Phase::Procsrv as u32 || x == Phase::Shell as u32 || x == Phase::Resume as u32
     )
 }
 
@@ -194,6 +197,140 @@ pub fn current() -> Option<ObjId> {
     }
     let tcb = CUR_TCB.load(Ordering::Acquire);
     (tcb != NO_OBJ).then_some(tcb)
+}
+
+/// TCB của `shell` trong rig `pshell` (`None` ⇔ rig chưa dựng) — **KT-443** dùng làm bằng chứng
+/// "shell chạy lại trên đúng TCB của nó", không phải TCB pha core.
+#[cfg(feature = "ktest")]
+pub fn shell_tcb() -> Option<ObjId> {
+    let tcb = TCB_SHELL.load(Ordering::Acquire);
+    (tcb != NO_OBJ).then_some(tcb)
+}
+
+/// Script của pha **resume** (mốc 2b, KT-443): shell U-mode phải chạy lại và **in** đúng hai
+/// dòng của nó — `# shell: echo …` (từ lệnh nội trú `echo`) rồi `# shell: exit code=0`.
+#[cfg(feature = "ktest")]
+const RESUME_SCRIPT: &[u8] = b"echo resume after run ok=1\nexit\n";
+
+/// Số lần pha resume đã vào EL0 — phải đúng **một** (TAP 37 đòi `enters=1`).
+#[cfg(feature = "ktest")]
+static RESUME_ENTERED: AtomicU64 = AtomicU64::new(0);
+
+/// Số đo pha **resume** do kernel đọc (`Machine` + bộ đếm `dispatch` + `k5cap`) — TAP 37 dùng,
+/// **không** tin lời U-mode (D2-102).
+#[cfg(feature = "ktest")]
+pub struct ResumeStats {
+    /// Mã `Exit` của shell.
+    pub exit: u64,
+    /// Số `DebugPutStr` **thành công** kernel đếm được.
+    pub puts: u64,
+    /// Số message `EV_ECHO` kernel rút được từ `ep::EVENTS`.
+    pub echo: u64,
+    /// Cờ transcript `k5cap` băm từ **chính** byte `DebugPutStr`.
+    pub transcript: u64,
+    /// Số lần pha resume đã `eret` xuống EL0.
+    pub entered: u64,
+    /// TCB shell của rig (`u32::MAX` ⇔ chưa dựng).
+    pub tcb: ObjId,
+    /// Trạng thái TCB shell đọc từ `Machine` **sau** `Exit`.
+    pub state: Option<TcbState>,
+}
+
+/// Số đo pha resume tại thời điểm gọi (kernel-side).
+#[cfg(feature = "ktest")]
+pub fn resume_stats() -> ResumeStats {
+    let tcb = TCB_SHELL.load(Ordering::Acquire);
+    let state = core_bridge::with_machine(|m: &mut Machine| {
+        if tcb == NO_OBJ {
+            None
+        } else {
+            m.tcb_state(tcb).ok()
+        }
+    });
+    ResumeStats {
+        exit: SHELL_EXIT.load(Ordering::Acquire),
+        puts: PUTS.load(Ordering::Acquire),
+        echo: EV_ECHO_N.load(Ordering::Acquire),
+        transcript: vifast_plat_aarch64::k5cap::flags(),
+        entered: RESUME_ENTERED.load(Ordering::Acquire),
+        tcb,
+        state,
+    }
+}
+
+/// **KT-443** (`D2-313`, mốc 2b) — đưa shell **U-mode** chạy lại **sau** `run <tên>`: nạp lại
+/// ring KT-69 bằng [`RESUME_SCRIPT`], zero IPC buffer, reset bộ đếm bằng chứng, `start_tcb` +
+/// `Running` lại **đúng** TCB shell của rig rồi `eret` xuống EL0 tại `shell.elf` entry.
+///
+/// Vì sao **không** nạp lại trang: ELF `shell.elf` + stack U-mode vẫn còn trong VSpace của ảnh
+/// (`k5user::load` map ở `high_entry`, không ai `unmap`); chỉ **ngữ cảnh CPU** mất sau `Exit`.
+/// Đây đúng khuôn pha shell thứ hai của `KT-339a` (`start` → `enter_shell`) — cùng mã shell,
+/// cùng TCB, cùng entry; khác duy nhất nguồn script.
+///
+/// Mọi lỗi rig **có tên**: in `# shell: resume enter ok=0 stage=… err=…` rồi
+/// [`crate::sched2b::shell_unavailable`] (đánh dấu xong + về vòng lặp) — **không** PANIC.
+#[cfg(feature = "ktest")]
+pub fn resume_after_run(console: &mut Console) -> ! {
+    let ring = RING_PA.load(Ordering::Acquire);
+    let entry = ENTRY_SHELL.load(Ordering::Acquire);
+    let buffer = BUFFER_PA.load(Ordering::Acquire);
+    let Some(shell) = shell_tcb() else {
+        let _ = writeln!(
+            console,
+            "# shell: resume enter ok=0 stage=tcb err=NoShellTcb"
+        );
+        crate::sched2b::shell_unavailable(console)
+    };
+    if ring == 0 || entry == 0 || buffer == 0 {
+        let _ = writeln!(
+            console,
+            "# shell: resume enter ok=0 stage=rig ring=0x{ring:x} entry=0x{entry:x} buffer=0x{buffer:x} err=NoRig"
+        );
+        crate::sched2b::shell_unavailable(console)
+    }
+    if userload::fill_ring(ring, RESUME_SCRIPT).is_err() {
+        let _ = writeln!(
+            console,
+            "# shell: resume enter ok=0 stage=ring err=RingNotReady"
+        );
+        crate::sched2b::shell_unavailable(console)
+    }
+    zero_pages(buffer, 0x1000);
+    // Bằng chứng của **pha này** phải của pha này: reset đếm + transcript trước khi `eret`.
+    PUTS.store(0, Ordering::Release);
+    EV_ECHO_N.store(0, Ordering::Release);
+    EV_HELP_N.store(0, Ordering::Release);
+    EV_PS_N.store(0, Ordering::Release);
+    PS_REPLIES.store(0, Ordering::Release);
+    PS_ENTRIES.store(0, Ordering::Release);
+    SHELL_EXIT.store(NO_U64, Ordering::Release);
+    YIELDS.store(0, Ordering::Release);
+    vifast_plat_aarch64::k5cap::reset();
+    // TCB shell đã `Inactive` sau `Exit` của pha shell ⇒ `start_tcb` + `Running` lại (cùng cửa
+    // trạng thái của `start_and_run`; không có đường thứ hai).
+    let started = core_bridge::with_machine(|m: &mut Machine| -> Result<(), KError> {
+        if matches!(m.tcb_state(shell)?, TcbState::Inactive) {
+            m.start_tcb(shell)?;
+        }
+        m.transition_tcb(shell, NonReadyTarget::Running { hart: 0 })
+    });
+    if started.is_err() {
+        let _ = writeln!(
+            console,
+            "# shell: resume enter ok=0 stage=tcb-start tcb={shell} err=IllegalOperation"
+        );
+        crate::sched2b::shell_unavailable(console)
+    }
+    RESUME_ENTERED.store(1, Ordering::Release);
+    PHASE.store(Phase::Resume as u32, Ordering::Release);
+    CUR_TCB.store(shell, Ordering::Release);
+    let _ = writeln!(
+        console,
+        "# shell: resume enter tcb={shell} entry=0x{entry:x} ring_pa=0x{ring:x} script={}B enters={} ok=1",
+        RESUME_SCRIPT.len(),
+        RESUME_ENTERED.load(Ordering::Acquire),
+    );
+    enter_el0(entry)
 }
 
 /// `Message` không cap từ `(label, MRs)` — biên `MessageInfo` do core kiểm.
@@ -906,6 +1043,13 @@ pub fn after_return(nr: u64, result: &SyscallReturn, console: &mut Console) -> O
             core_bridge::with_machine(service_shell);
             None
         }
+        // **KT-443** — `Yield` của shell trong pha resume: rút sự kiện (`EV_ECHO`) như pha shell;
+        // không có ngân sách riêng vì script chỉ hai dòng.
+        #[cfg(feature = "ktest")]
+        x if x == Phase::Resume as u32 => {
+            core_bridge::with_machine(service_shell);
+            None
+        }
         _ => None,
     }
 }
@@ -922,6 +1066,16 @@ pub fn after_exit(code: u64) -> Option<u64> {
             );
         });
         return Some(enter_shell as *const () as u64);
+    }
+    // **KT-443** (`D2-313`, mốc 2b) — `Exit` của shell **sau** `run <tên>`: rút nốt `EV_ECHO`
+    // (shell in `echo` rồi `exit`, có thể không có `Yield` ở giữa) rồi giao EL1h lại cho
+    // `sched2b::shell_resume_done` (in TAP 37 + về vòng lặp).
+    #[cfg(feature = "ktest")]
+    if phase == Phase::Resume as u32 {
+        core_bridge::with_machine(service_shell);
+        SHELL_EXIT.store(code, Ordering::Release);
+        PHASE.store(Phase::Done as u32, Ordering::Release);
+        return Some(crate::sched2b::shell_resume_done as *const () as u64);
     }
     if phase == Phase::Shell as u32 {
         // Rút **nốt** sự kiện shell vừa gửi trước `Exit` (EV_HELP/EV_ECHO/**EV_PS**): shell in

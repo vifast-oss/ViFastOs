@@ -251,7 +251,12 @@ EXPECT_MARKER="${EXPECT_MARKER:-# viFastOs aarch64: boot ok}"
 # là bảng tĩnh `{tên, bytes}` **hai** chương trình trong ảnh (`src/ramdisk.rs`), lệnh
 # `run <tên>` của pshell chọn chương trình, chạy ở EL0 rồi **quay lại pshell**; kèm ca âm tên lạ
 # `err=NoSuchProgram`) ⇒ 35 → **36 TAP**. Số TAP **chỉ tăng**, không đổi số của TAP cũ.
-EXPECT_TESTS="${EXPECT_TESTS:-36}"
+# **KT-443** (`D2-313`, mốc 2b) — ảnh kiểm thêm **1 TAP** (37: `umode: shell resume after run` —
+# TCB **riêng** cho tác vụ `run` (`Untyped.Retype` + `Tcb.Configure(cspace?)`, `run_tcb !=
+# core_tcb`) + vòng lập lịch tối thiểu đưa shell **U-mode** chạy lại sau `run <tên>`; ca âm
+# **có tên**: `Retype` từ Untyped 256 B < TCB 512 B ⇒ `err=NotEnoughMemory`, không PANIC;
+# `src/sched2b.rs` + `pshell::resume_after_run`) ⇒ 36 → **37 TAP**. Số TAP **chỉ tăng**.
+EXPECT_TESTS="${EXPECT_TESTS:-37}"
 # **KT-339** — feature của ảnh **kiểm**: mặc định `ktest`; đột biến đặt
 # `KTEST_FEATURES="ktest,mut-info-x1"` (hai đột biến bắt buộc của KT-339) để cùng một runner
 # chứng minh TAP mới **ĐỎ** — không cần script QEMU thứ hai (một đường boot duy nhất).
@@ -842,6 +847,104 @@ check_ramdisk() {
     n="$(grep -Fxc 'ok 36 - umode: ramdisk run' "$log" || true)"
     if [ "${n:-0}" -ne 1 ]; then
         echo "# dòng 'ok 36 - umode: ramdisk run' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
+    return "$bad"
+}
+
+# ---------------------------------------------------------------- kiểm dòng `# sched:` (KT-443)
+#
+# Mốc 2b (`D2-313`) không chỉ cần `ok 37`: bốn nhóm **bằng chứng kernel-side** phải có, đúng
+# **một** lần mỗi nhóm, và mang **giá trị đo được** (không phải nhãn tự khai):
+#
+#   `# umode: sched setup tasks=2 run_tcb=<n> core_tcb=<m> distinct=1 … ok=1`
+#       TCB của tác vụ `run` **khác** TCB pha core (`run_tcb != core_tcb`) — đúng yêu cầu "TCB
+#       riêng", không phải đổi nhãn trên cùng một TCB.
+#   `# umode: sched neg tcb arena=256 need=512 err=NotEnoughMemory code=9 named=1 panic=0`
+#       ca âm **có tên**: cấp TCB từ Untyped **thiếu byte** ⇒ core trả `NotEnoughMemory` (mã 9),
+#       kernel **đi tiếp** (không `PANIC`, không halt) — đúng khuôn "lỗi có tên, không PANIC".
+#   `# shell: resume enter … enters=1 ok=1` + `# shell: resume after run ok=1 …`
+#       shell U-mode **chạy lại** sau `run <tên>` (pha thứ ba của `shell.elf`): `Exit` sạch
+#       (`exit=0`, `state=Inactive`), `enters=1` (đúng **một** lần), `puts` kernel đếm ≥ 4,
+#       `echo` ≥ 1 — bằng chứng từ `dispatch` + `Machine`, không tin lời U-mode (D2-102).
+#   `ok 37 - umode: shell resume after run`
+#       nhãn TAP cuối **đích danh** (một `ok 37` cùng số nhưng nhãn khác ⇒ ĐỎ).
+check_sched2b() {
+    local log="$1" bad=0 n line run_tcb core_tcb puts echo_n
+    n="$(grep -cE '^# umode: sched setup ' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# umode: sched setup …' xuất hiện ${n:-0} lần, cần đúng 1 (KT-443)"
+        bad=1
+    fi
+    line="$(grep -E '^# umode: sched setup ' "$log" || true)"
+    for want in "tasks=2" "distinct=1" "ok=1"; do
+        case "$line" in
+            *"$want"*) ;;
+            *)
+                echo "# dòng '# umode: sched setup' không có '$want'"
+                bad=1
+                ;;
+        esac
+    done
+    run_tcb="$(printf '%s\n' "$line" | sed -n 's/.* run_tcb=\([0-9][0-9]*\) .*/\1/p')"
+    core_tcb="$(printf '%s\n' "$line" | sed -n 's/.* core_tcb=\([0-9][0-9]*\) .*/\1/p')"
+    if [ -z "$run_tcb" ] || [ -z "$core_tcb" ] || [ "$run_tcb" = "$core_tcb" ]; then
+        echo "# '# umode: sched setup' có run_tcb='${run_tcb:-none}' core_tcb='${core_tcb:-none}' — cần hai TCB **khác** nhau"
+        bad=1
+    fi
+    n="$(grep -cE '^# umode: sched neg tcb arena=256 need=512 err=NotEnoughMemory code=9 named=1 panic=0$' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng ca âm '# umode: sched neg tcb … err=NotEnoughMemory … panic=0' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
+    n="$(grep -cE '^# sched: pick task=run ' "$log" || true)"
+    if [ "${n:-0}" -lt 1 ]; then
+        echo "# dòng '# sched: pick task=run …' xuất hiện ${n:-0} lần, cần ≥ 1 (vòng lặp chọn tác vụ)"
+        bad=1
+    fi
+    n="$(grep -cE '^# sched: pick task=shell ' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# sched: pick task=shell …' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
+    n="$(grep -cE '^# shell: resume enter .* enters=1 ok=1$' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# shell: resume enter … enters=1 ok=1' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
+    n="$(grep -cE '^# shell: resume after run ' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# shell: resume after run …' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
+    line="$(grep -E '^# shell: resume after run ' "$log" || true)"
+    for want in "ok=1" "exit=0" "state=Inactive" "enters=1"; do
+        case "$line" in
+            *"$want"*) ;;
+            *)
+                echo "# dòng '# shell: resume after run' không có '$want'"
+                bad=1
+                ;;
+        esac
+    done
+    puts="$(printf '%s\n' "$line" | sed -n 's/.* puts=\([0-9][0-9]*\) .*/\1/p')"
+    echo_n="$(printf '%s\n' "$line" | sed -n 's/.* echo=\([0-9][0-9]*\) .*/\1/p')"
+    if [ -z "$puts" ] || [ "$puts" -lt 4 ]; then
+        echo "# dòng '# shell: resume after run' có puts='${puts:-none}', cần ≥ 4 (DebugPutStr từ shell)"
+        bad=1
+    fi
+    if [ -z "$echo_n" ] || [ "$echo_n" -lt 1 ]; then
+        echo "# dòng '# shell: resume after run' có echo='${echo_n:-none}', cần ≥ 1 (EV_ECHO kernel rút được)"
+        bad=1
+    fi
+    n="$(grep -Fxc 'ok 37 - umode: shell resume after run' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng 'ok 37 - umode: shell resume after run' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
+    n="$(grep -cE '^# sched: done .* ok=1$' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# sched: done … ok=1' xuất hiện ${n:-0} lần, cần đúng 1"
         bad=1
     fi
     return "$bad"
@@ -1492,6 +1595,7 @@ check_log() {
     check_umode "$log" || bad=1
     check_elfprobe "$log" || bad=1
     check_ramdisk "$log" || bad=1
+    check_sched2b "$log" || bad=1
     check_pci "$log" || bad=1
     check_wx "$log" || bad=1
     check_core "$log" || bad=1
@@ -1903,6 +2007,47 @@ selftest_negative() {
         fails=$((fails + 1))
     else
         echo "ok $n - ca âm (ff): thiếu dòng chạy 'hi' ⇒ ĐỎ ($(head -1 "$tmp/ff.out"))"
+    fi
+
+    # (gg) **`KT-443`** (`D2-313`, mốc 2b) — xoá dòng bằng chứng `# shell: resume after run …`:
+    # plan `1..37` + đủ 37 dòng `ok` vẫn còn (ảnh tự khai TAP 37), nhưng **không** còn số đo
+    # kernel-side rằng shell U-mode đã chạy lại ⇒ phải ĐỎ. Ca này chứng minh `check_sched2b`
+    # không phải "dấu cao su".
+    n=$((n + 1))
+    cases=$((cases + 1))
+    grep -vE '^# shell: resume after run ' "$good" >"$tmp/gg.log" 2>/dev/null || true
+    gg_mut="$(grep -cE '^# shell: resume after run ' "$tmp/gg.log" || true)"
+    if [ "${gg_mut:-0}" -ne 0 ]; then
+        echo "not ok $n - ca âm (gg): KHÔNG xoá được dòng '# shell: resume after run …'"
+        fails=$((fails + 1))
+    elif check_log "$tmp/gg.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/gg.out" 2>&1; then
+        echo "not ok $n - ca âm (gg): thiếu bằng chứng shell resume mà kiểm vẫn XANH"
+        fails=$((fails + 1))
+    elif ! grep -qF "resume after run" "$tmp/gg.out"; then
+        echo "not ok $n - ca âm (gg): ĐỎ nhưng KHÔNG phải lý do 'resume after run' ($(head -1 "$tmp/gg.out"))"
+        fails=$((fails + 1))
+    else
+        echo "ok $n - ca âm (gg): thiếu dòng resume shell ⇒ ĐỎ ($(head -1 "$tmp/gg.out"))"
+    fi
+
+    # (hh) **`KT-443`** — xoá dòng ca âm **có tên** của việc cấp TCB (`# umode: sched neg tcb …
+    # err=NotEnoughMemory …`): TAP 37 vẫn `ok` theo lời ảnh, nhưng **không** còn bằng chứng rằng
+    # đường cấp TCB thất bại **có tên** (không PANIC) ⇒ phải ĐỎ.
+    n=$((n + 1))
+    cases=$((cases + 1))
+    grep -vF '# umode: sched neg tcb ' "$good" >"$tmp/hh.log" 2>/dev/null || true
+    hh_mut="$(grep -cF '# umode: sched neg tcb ' "$tmp/hh.log" || true)"
+    if [ "${hh_mut:-0}" -ne 0 ]; then
+        echo "not ok $n - ca âm (hh): KHÔNG xoá được dòng '# umode: sched neg tcb …'"
+        fails=$((fails + 1))
+    elif check_log "$tmp/hh.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/hh.out" 2>&1; then
+        echo "not ok $n - ca âm (hh): thiếu ca âm cấp TCB có tên mà kiểm vẫn XANH"
+        fails=$((fails + 1))
+    elif ! grep -qF "sched neg tcb" "$tmp/hh.out"; then
+        echo "not ok $n - ca âm (hh): ĐỎ nhưng KHÔNG phải lý do 'sched neg tcb' ($(head -1 "$tmp/hh.out"))"
+        fails=$((fails + 1))
+    else
+        echo "ok $n - ca âm (hh): thiếu dòng ca âm cấp TCB ⇒ ĐỎ ($(head -1 "$tmp/hh.out"))"
     fi
 
     NEG_CASES=$cases

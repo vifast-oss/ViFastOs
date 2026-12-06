@@ -29,17 +29,20 @@
 //! Đây là **đo được** ở dòng `# umode: ramdisk table …` / `# umode: ramdisk load …`; giới hạn
 //! "nạp theo tên lúc chạy" thuộc mốc 2b (khi có `fs` + `exec` thay ảnh, tức có VSpace mới).
 //!
-//! # Lệnh `run <tên>`: quay lại pshell **được**, quay lại shell U-mode **không**
+//! # Lệnh `run <tên>`: mốc 2a (pshell) và mốc 2b (shell U-mode sống lại)
 //!
 //! Pha này chạy **sau** khi shell U-mode (`shell.elf`) đã `exit` — pshell (kernel-mode) mới là
-//! bên điều khiển. Chương trình ramdisk `Exit` ⇒ handler giao lại EL1h tại [`ramdisk_done`], nên
-//! **quay lại pshell** (đúng nghĩa "không halt cả máy"): script
-//! [`SCRIPT`] (`run hello` → `run nosuch` → `run hi`) chạy **tuần tự nhiều lệnh** trên cùng một
-//! TCB pha core (đã `Inactive` sau mỗi lần `Exit`), rồi mới `finish`/halt.
+//! bên điều khiển. Chương trình ramdisk `Exit` ⇒ handler giao lại EL1h tại [`ramdisk_done`] rồi
+//! **vào lại** vòng lập lịch của [`crate::sched2b`] (mốc 2b): script [`SCRIPT`]
+//! (`run hello` → `run nosuch` → `run hi`) chạy **tuần tự** trên **TCB riêng** của tác vụ `run`
+//! (đã `Inactive` sau mỗi lần `Exit`), sau đó TAP 36 phát ra và tác vụ `shell` được chọn.
 //!
-//! Quay lại **shell U-mode** thì **không**: shell đã `Exit` (TCB `Inactive`, VSpace không đổi
-//! được). Đó là giới hạn **có tên** của mốc 2a, không phải "coi như xong"; mốc 2b cần
-//! `proc_rt`/`exec` (tạo tiến trình, TCB mới, VSpace mới) — xem báo cáo cuối task.
+//! **Mốc 2a** (`KT-432c`) chỉ **quay lại pshell**: shell đã `Exit` nên không thể sống lại nếu chỉ
+//! dùng lại TCB pha core và không có vòng lập lịch. **Mốc 2b** (`KT-443`, `D2-313`) đóng đúng
+//! giới hạn đó bằng hai nửa: **TCB riêng** (`crate::sched2b::setup` — `Untyped.Retype` +
+//! `Tcb.Configure(cspace?)`, `run_tcb != core_tcb`) và **vòng lập lịch tối thiểu** chọn tác vụ
+//! `run` → `shell`; `pshell::resume_after_run` nạp lại ring rồi `eret` xuống đúng entry
+//! `shell.elf` **không nạp lại trang** (mọi trang ELF/stack vẫn còn trong VSpace của ảnh).
 //!
 //! # Ca âm **có tên**, không PANIC
 //!
@@ -53,7 +56,8 @@
 //! - Không nới `MAX_USER_RANGES = 8`: `hello` dùng 2 ô (ELF + stack), `hi` dùng **1** ô (ELF) —
 //!   stack của `hi` map **thẳng** bằng `vs.map_obj_with` (không `register_range`) vì chương trình
 //!   chỉ in chuỗi `.rodata` trong dải ELF đã đăng ký; tổng dùng đúng **8/8** ô.
-//! - TCB: **dùng lại** TCB pha core (`coretest::current_tcb`), không cấp TCB mới.
+//! - TCB: **mốc 2b** chạy tác vụ `run` trên **TCB riêng** (`crate::sched2b::run_tcb`); TCB pha
+//!   core **không** được mượn ở pha này (bằng chứng `run_tcb != core_tcb`).
 
 use core::fmt::Write;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -379,37 +383,63 @@ pub fn pshell(console: &mut Console, all_before: bool) -> ! {
         userload::MAX_USER_RANGES,
         u8::from(table),
     );
-    resume(console)
+    // **KT-443** (`D2-313`, mốc 2b) — cấp **TCB riêng** cho tác vụ `run` + chạy ca âm **có tên**
+    // (`Retype` từ Untyped 256 B ⇒ `NotEnoughMemory`, không PANIC) **trước** khi script chạy lệnh
+    // đầu. Không cấp được ⇒ in lỗi **có tên** rồi dừng đỏ (`finish(false)`), **không** chạy tiếp
+    // với TCB pha core (đó đúng là giới hạn của mốc 2a mà mốc 2b phải bỏ).
+    if !crate::sched2b::setup(console) {
+        let _ = writeln!(
+            console,
+            "# umode: sched fail stage=setup ok=0 — dừng đỏ (không chạy với TCB pha core)"
+        );
+        crate::pshell::finish(console, false)
+    }
+    crate::sched2b::schedule(console)
 }
 
-/// Điểm **về EL1h** sau `Exit` của probe `KT-432a`: ghi nhận TAP 35 đã xanh (`all`) rồi đi tiếp
-/// lệnh kế của script. Không có bản thứ hai của vòng lệnh ở đâu khác.
+/// Điểm **về EL1h** sau `Exit` của probe `KT-432a`: ghi nhận TAP 35 đã xanh (`all`) rồi **vào lại
+/// vòng lập lịch** (`sched2b`), nơi tác vụ `run` cấp lệnh kế của script.
 pub fn continue_after_probe(console: &mut Console, all: bool) -> ! {
     CHAIN.store(all, Ordering::Release);
-    resume(console)
+    crate::sched2b::schedule(console)
 }
 
-/// Chạy tiếp script từ lệnh kế; hết script ⇒ in **tổng** + TAP 36 rồi `finish`. **Không trả về.**
-pub fn resume(console: &mut Console) -> ! {
-    loop {
-        let index = NEXT_CMD.fetch_add(1, Ordering::AcqRel);
-        let Some(line) = SCRIPT.get(index) else {
-            let _ = writeln!(
-                console,
-                "# umode: ramdisk summary runs={} neg={} table={} chain={} frames_left={}",
-                RUN_N.load(Ordering::Acquire),
-                NEG_N.load(Ordering::Acquire),
-                u8::from(table_ok()),
-                u8::from(CHAIN.load(Ordering::Acquire)),
-                frames_left(),
-            );
-            let passed = tap(console, TAP_NO, "umode: ramdisk run", tap_ok());
-            let all = CHAIN.load(Ordering::Acquire) && passed;
-            crate::pshell::finish(console, all)
-        };
-        let _ = writeln!(console, "pshell> {line}");
-        execute(console, line);
-    }
+/// `true` ⇔ chuỗi bằng chứng **trước** pha ramdisk (TAP 1..35) xanh — điều kiện của TAP 36/37.
+pub fn chain_ok() -> bool {
+    CHAIN.load(Ordering::Acquire)
+}
+
+/// `true` ⇔ script [`SCRIPT`] đã cấp hết lệnh (không còn lệnh nào để chạy).
+pub fn script_exhausted() -> bool {
+    NEXT_CMD.load(Ordering::Acquire) >= SCRIPT.len()
+}
+
+/// Cấp **một** lệnh kế của script (`None` ⇔ hết) — mỗi lệnh chạy đúng một lần.
+pub fn next_command() -> Option<&'static str> {
+    let index = NEXT_CMD.fetch_add(1, Ordering::AcqRel);
+    SCRIPT.get(index).copied()
+}
+
+/// In echo `pshell> <lệnh>` rồi thực thi **một** lệnh; lệnh chạy được chương trình thì `eret`
+/// (không trả về), lệnh lỗi in mã **có tên** rồi trả về để vòng lặp cấp lệnh kế.
+pub fn enter_command(console: &mut Console, line: &'static str) {
+    let _ = writeln!(console, "pshell> {line}");
+    execute(console, line);
+}
+
+/// In **tổng** của pha ramdisk + phát TAP 36 đúng **một** lần; trả `ok` (kernel đọc).
+pub fn finish_phase(console: &mut Console) -> bool {
+    let _ = writeln!(
+        console,
+        "# umode: ramdisk summary runs={} neg={} table={} chain={} frames_left={}",
+        RUN_N.load(Ordering::Acquire),
+        NEG_N.load(Ordering::Acquire),
+        u8::from(table_ok()),
+        u8::from(CHAIN.load(Ordering::Acquire)),
+        frames_left(),
+    );
+    let passed = tap(console, TAP_NO, "umode: ramdisk run", tap_ok());
+    CHAIN.load(Ordering::Acquire) && passed
 }
 
 /// Một lệnh của pshell: `run <tên>` (không tham số khác). Lỗi ⇒ in `ok=0 err=<tên>` và **đi
@@ -452,7 +482,8 @@ fn print_error(console: &mut Console, name: &str, error: CmdError) {
 }
 
 /// Chọn được tên trong bảng ⇒ in dòng `cmd=run` **có số đo** rồi chạy đúng chương trình ấy.
-fn start_named(console: &mut Console, index: usize) -> ! {
+/// Trả về khi mục chưa nạp (lỗi **có tên**); chạy được chương trình thì `eret` (không trả về).
+fn start_named(console: &mut Console, index: usize) {
     let item = &ITEMS[index];
     let entry = ENTRY[index].load(Ordering::Acquire);
     let bytes = BYTES[index].load(Ordering::Acquire);
@@ -460,7 +491,7 @@ fn start_named(console: &mut Console, index: usize) -> ! {
         ELF_PAGES[index].load(Ordering::Acquire) + STACK_PAGES[index].load(Ordering::Acquire);
     if entry == 0 {
         print_error(console, item.name, CmdError::NotLoaded);
-        resume(console)
+        return;
     }
     let _ = writeln!(
         console,
@@ -473,7 +504,7 @@ fn start_named(console: &mut Console, index: usize) -> ! {
         frames_left(),
     );
     // `hello` là probe `KT-432a`: nó có module bằng chứng riêng (TAP 35) và điểm về
-    // `probe_done` → `continue_after_probe`. **Cùng** TCB pha core, **cùng** loader.
+    // `probe_done` → `continue_after_probe`. **Cùng** TCB riêng của tác vụ `run`, **cùng** loader.
     if index == HELLO_IDX {
         crate::elfprobe::start(console, CHAIN.load(Ordering::Acquire))
     }
@@ -515,12 +546,19 @@ fn tap_ok() -> bool {
 // ---------------------------------------------------------------------------------------------
 
 /// `eret` xuống EL0 tại `entry` của mục `index`, SP = `stack_top`. **Không trả về.**
-fn start(console: &mut Console, index: usize) -> ! {
+fn start(console: &mut Console, index: usize) {
     let item = &ITEMS[index];
     let entry = ENTRY[index].load(Ordering::Acquire);
-    let Some(tcb) = crate::coretest::current_tcb() else {
-        let _ = writeln!(console, "PANIC: ramdisk: khong co TCB pha core de tai dung");
-        debug_halt(3)
+    // **KT-443** (`D2-313`, mốc 2b) — tác vụ `run` chạy trên **TCB riêng** do `sched2b` cấp
+    // (`Untyped.Retype` + `Tcb.Configure(cspace?)`), **không** dùng lại TCB pha core. Thiếu TCB
+    // ⇒ lỗi **có tên** rồi để vòng lặp cấp lệnh kế (không PANIC, không mượn TCB khác).
+    let Some(tcb) = crate::sched2b::run_tcb() else {
+        let _ = writeln!(
+            console,
+            "# umode: ramdisk exec name={} ok=0 err=NoRunTcb",
+            item.name
+        );
+        return;
     };
     let started = core_bridge::with_machine(|m: &mut Machine| -> Result<(), KError> {
         if matches!(m.tcb_state(tcb)?, TcbState::Inactive) {
@@ -542,7 +580,7 @@ fn start(console: &mut Console, index: usize) -> ! {
     PHASE.store(Phase::Active as u32, Ordering::Release);
     let _ = writeln!(
         console,
-        "# umode: ramdisk exec name={} entry=0x{:x} sp=0x{:x} mode=EL0t tcb={tcb}",
+        "# umode: ramdisk exec name={} entry=0x{:x} sp=0x{:x} mode=EL0t tcb={tcb} tcb_source=run",
         item.name, entry, item.stack_top
     );
     // **KT-418** — một cửa của ngữ cảnh FPU: gắn + khôi phục đúng TCB (khe đã hợp lệ ở pha trước).
@@ -635,7 +673,7 @@ pub extern "C" fn ramdisk_done() -> ! {
         frames_left(),
         u8::from(ok),
     );
-    resume(&mut console)
+    crate::sched2b::schedule(&mut console)
 }
 
 /// Chỉ số mục đang chạy — để [`ramdisk_done`] đọc đúng mục (không đoán theo tên).

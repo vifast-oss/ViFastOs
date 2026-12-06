@@ -153,6 +153,13 @@ mod elfprobe;
 #[cfg(feature = "ktest")]
 mod ramdisk;
 
+/// **KT-443** (`D2-313`, **mốc 2b**) — TCB **riêng** cho tác vụ `run` (không dùng lại TCB pha
+/// core) + **vòng lập lịch tối thiểu** để shell **U-mode** sống lại sau `run <tên>`: TAP 37,
+/// cộng ca âm **có tên** (không cấp được TCB ⇒ `err=NotEnoughMemory`, không PANIC). Chỉ ảnh kiểm
+/// (D2-08).
+#[cfg(feature = "ktest")]
+mod sched2b;
+
 /// **KT-412** (`D2-259` mục 6) — bộ ca **SMP dùng chung** (`vifast_ktest::smp_suite`, TAP 47..49)
 /// trên `Machine` thật của ảnh: `set_harts(n)` từ `BootInfo`, 4 hart preemptive, luật đọc
 /// `published` §4.16. Cùng **một** hàm mà ảnh `riscv64` gọi. Chỉ ảnh kiểm (D2-08).
@@ -433,7 +440,10 @@ pub(crate) fn vector_base() -> u64 {
 /// **KT-432c** (`D2-309`, mốc 2a): 35 → **36** — TAP cuối là `umode: ramdisk run` (RAMDISK hai
 /// chương trình trong ảnh + lệnh `run <tên>` của pshell; lần chạy `hi` ở EL0, ca âm tên lạ có
 /// mã lỗi **có tên** không PANIC; see `ramdisk.rs`). Chỉ **tăng**, không đổi số của TAP cũ.
-pub const TAP_TESTS: usize = 36;
+/// **KT-443** (`D2-313`, mốc 2b): 36 → **37** — TAP cuối là `umode: shell resume after run`
+/// (TCB **riêng** cho tác vụ `run` + vòng lập lịch tối thiểu đưa shell **U-mode** chạy lại sau
+/// `run <tên>`; ca âm không cấp được TCB có mã `NotEnoughMemory`, không PANIC; see `sched2b.rs`).
+pub const TAP_TESTS: usize = 37;
 
 /// In một dòng TAP `ok N - <tên>` / `not ok N - <tên>`; trả `ok`.
 ///
