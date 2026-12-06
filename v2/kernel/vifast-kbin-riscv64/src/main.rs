@@ -515,3 +515,10 @@ mod proc_gpu;
 // như các mô-đun sản phẩm khác: ảnh không feature giữ nguyên từng dòng panic location.
 #[cfg(feature = "bench-bkl")]
 mod bench_bkl;
+
+// **`KT-446`** (`D2-314`, R1) — khối **khởi tạo / dựng rig thiết bị / arena** của runtime sản
+// phẩm, tách khỏi `proc_rt.rs` để cả hai tệp < 900 dòng (trần R1 là 1.500 dòng/tệp). Khai báo ở
+// **cuối tệp** như các mô-đun sản phẩm khác: ảnh không feature giữ nguyên từng dòng panic
+// location (cùng lý do `mod proc_fs` của KT-77c).
+#[cfg(feature = "product-shell")]
+mod proc_boot;
