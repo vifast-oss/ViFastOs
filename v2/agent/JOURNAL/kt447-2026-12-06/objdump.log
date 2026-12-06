@@ -1,0 +1,1 @@
+# objdump: elf=/tmp/kt447-bench-blocking/bench_fs.elf insns=3608 privileged=0 objdump=/Users/mps/.rustup/toolchains/stable-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/bin/llvm-objdump
