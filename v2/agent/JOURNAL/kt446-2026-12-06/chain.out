@@ -1,0 +1,18 @@
+== chain9 start 2026-12-06 13:14:31 JST ==
+== chk-i9 begin 13:14:31 ==
+== chk-i9 EXIT=0 end 13:15:59 ==
+== t2-i9 begin 13:15:59 ==
+== t2-i9 EXIT=0 end 13:33:05 ==
+== l1m-i9 begin 13:33:05 ==
+== l1m-i9 EXIT=0 end 13:35:54 ==
+== prod-i9 begin 13:35:54 ==
+== prod-i9 EXIT=0 end 13:37:04 ==
+== x64-i9 begin 13:37:04 ==
+== x64-i9 EXIT=0 end 13:40:28 ==
+== a64-i9 begin 13:40:28 ==
+== a64-i9 EXIT=0 end 13:41:32 ==
+== eb-i9 begin 13:41:32 ==
+== eb-i9 EXIT=0 end 13:44:11 ==
+== bench-i9 begin 13:44:11 ==
+== bench-i9 EXIT=0 end 13:45:14 ==
+== chain9 end 2026-12-06 13:45:14 JST ==

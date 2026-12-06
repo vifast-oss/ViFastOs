@@ -1,0 +1,53 @@
+# bench-fs: image=/Users/mps/dvchd/ViFastOs/v2/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 (04263a918cf9f019)
+# bench-fs: elf=/tmp/kt445-bench/bench_fs.elf bytes=18352 sha256=c43af088027880d0
+# bench-fs: qemu=QEMU emulator version 11.1.3 icount=shift=6 runs=3
+# bench-fs: logdir=/tmp/kt445-bench
+1..29
+ok 1 - run1: boot lên prompt shell> (U-mode)
+ok 2 - run1: nạp /bench_fs.elf TỪ ĐĨA FS (bytes=18352, exec nguyên tử)
+ok 3 - run1: ghi 64 KiB = 128 message write 512 B (ok=1)
+ok 4 - run1: đọc lại 64 KiB = 128 message read 512 B (ok=1)
+ok 5 - run1: byte đọc về khớp + stat=65536 (ok=1)
+ok 6 - run1: dòng neo 'bytes=65536 chunks=128 … ok=1' xuất hiện đúng 1 lần
+ok 7 - run1: không có 'not ok' trên log
+ok 8 - run1: không PANIC, không fault U-mode
+ok 9 - run1: host đọc lại /bench-fs.dat = 65536 B khớp **từng byte** (sha=c01572f984733164)
+ok 10 - run2: boot lên prompt shell> (U-mode)
+ok 11 - run2: nạp /bench_fs.elf TỪ ĐĨA FS (bytes=18352, exec nguyên tử)
+ok 12 - run2: ghi 64 KiB = 128 message write 512 B (ok=1)
+ok 13 - run2: đọc lại 64 KiB = 128 message read 512 B (ok=1)
+ok 14 - run2: byte đọc về khớp + stat=65536 (ok=1)
+ok 15 - run2: dòng neo 'bytes=65536 chunks=128 … ok=1' xuất hiện đúng 1 lần
+ok 16 - run2: không có 'not ok' trên log
+ok 17 - run2: không PANIC, không fault U-mode
+ok 18 - run2: host đọc lại /bench-fs.dat = 65536 B khớp **từng byte** (sha=c01572f984733164)
+ok 19 - run3: boot lên prompt shell> (U-mode)
+ok 20 - run3: nạp /bench_fs.elf TỪ ĐĨA FS (bytes=18352, exec nguyên tử)
+ok 21 - run3: ghi 64 KiB = 128 message write 512 B (ok=1)
+ok 22 - run3: đọc lại 64 KiB = 128 message read 512 B (ok=1)
+ok 23 - run3: byte đọc về khớp + stat=65536 (ok=1)
+ok 24 - run3: dòng neo 'bytes=65536 chunks=128 … ok=1' xuất hiện đúng 1 lần
+ok 25 - run3: không có 'not ok' trên log
+ok 26 - run3: không PANIC, không fault U-mode
+ok 27 - run3: host đọc lại /bench-fs.dat = 65536 B khớp **từng byte** (sha=c01572f984733164)
+ok 28 - tổng: 3/3 lần ok=1 + chunks 128/128 (dòng neo đầy đủ)
+ok 29 - tổng: bất biến chunks=128/128 qua cả 3 lần (đo từ IpcStats, không suy từ hằng)
+# bench-fs: ---- bảng 3 lần (min/median/max) ----
+# bench-fs: table metric=chunks_write n=3 min=128 median=128 max=128 spread_x100=0
+# bench-fs: table metric=chunks_read n=3 min=128 median=128 max=128 spread_x100=0
+# bench-fs: table metric=turns_write n=3 min=132 median=132 max=132 spread_x100=0
+# bench-fs: table metric=turns_read n=3 min=132 median=132 max=132 spread_x100=0
+# bench-fs: table metric=write_ms n=3 min=7206 median=7209 max=7216 spread_x100=13
+# bench-fs: table metric=read_ms n=3 min=5432 median=5432 max=5727 spread_x100=543
+# bench-fs: table metric=total_ms n=3 min=12638 median=12642 max=12943 spread_x100=241
+# bench-fs: table metric=write_thr_kb_s n=3 min=8 median=8 max=8 spread_x100=0
+# bench-fs: table metric=read_thr_kb_s n=3 min=11 median=11 max=11 spread_x100=0
+# bench-fs: table metric=total_thr_kb_s n=3 min=9 median=10 max=10 spread_x100=1000
+# bench-fs: ---- dòng neo 3 lần ----
+# bench-fs: run1 # fs bench: bytes=65536 chunks=128 ms=12943 thr_kb_s=9 ok=1
+# bench-fs: run2 # fs bench: bytes=65536 chunks=128 ms=12638 thr_kb_s=10 ok=1
+# bench-fs: run3 # fs bench: bytes=65536 chunks=128 ms=12642 thr_kb_s=10 ok=1
+# bench-fs: spread_ms write=13 read=543 total=241 (đơn vị %×100; thời gian KHÔNG phải số chính)
+# bench-fs: primary chunks_write=128/128 chunks_read=128/128 turns_write_median=132 turns_read_median=132
+# bench-fs: time_unstable=1 (1 = độ tản total > 2 % ⇒ chỉ dùng chunks/turns làm số chính)
+# bench-fs: XANH — 29/29, 3 lần chạy icount=shift=6, chunks=128/128, byte khớp (guest+host)
