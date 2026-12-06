@@ -19,8 +19,8 @@
 
 ## Kết quả đo
 
-Số **chính** là số lô và số lượt: **một trăm hai mươi tám** lô mỗi chiều, **một trăm ba mươi hai** lượt,
-**bất biến** qua cả chín phép đo (ba lần × hai chiều). Thời gian **không ổn định** (độ tản ba mươi sáu
+Số **chính** là số lô và số lượt: một trăm hai mươi tám lô mỗi chiều và một trăm ba mươi hai lượt,
+**bất biến** qua cả chín phép đo (ba lần, hai chiều). Thời gian **không ổn định** (độ tản ba mươi sáu
 phần trăm) do hậu tố I/O của host lọt vào đồng hồ ảo — runner tự đặt cờ `time_unstable`; không nới
 ngưỡng nào.
 

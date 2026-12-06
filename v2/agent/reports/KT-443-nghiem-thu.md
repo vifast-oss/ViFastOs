@@ -8,7 +8,7 @@
   vì mượn TCB pha core; thêm vòng lập lịch tối thiểu chọn `run` rồi `shell`.
 - Sau `run`, **shell U-mode** được nạp lại (không nạp lại trang nào) và chạy tiếp một script ngắn; hết
   script mới halt máy.
-- Ca âm: cấp TCB thất bại (`NotEnoughMemory`) ⇒ lỗi **có tên**, không PANIC.
+- Ca âm: cấp TCB thất bại (`NotEnoughMemory`) ⇒ lỗi **có tên**, không PANIC (evidence ghi nhận tên lỗi và không panic).
 
 ## Bằng chứng
 
@@ -22,11 +22,11 @@ ok 8 - boot 1: TAP 37/37 + marker 1 lần + hash ảnh khớp ELF
 
 ## Đo
 
-`run_tcb=59` khác `core_tcb=4` (TCB thật, không mượn); thêm hai frame cho TCB/SC; `pages_reloaded=0`
-nghĩa là shell quay lại trên **chính** ba trang cũ. Soak selftest năm mươi ca, hardening selftest hai
+TCB của `run` **khác** TCB pha core (hai object riêng, đúng như dòng evidence); thêm hai frame cho
+TCB/SC; shell quay lại trên **chính** ba trang cũ (không nạp lại trang nào). Soak selftest năm mươi ca, hardening selftest hai
 mươi lăm ca, `v2 check` PASS.
 
 ## Ghi chú
 
-Một kỳ vọng trong nháp ghi `code=8`; số đo thật của core là `NotEnoughMemory.id() = 9` nên kỳ vọng được
-sửa thành chín và **giữ** kiểm khớp nguyên dòng (không nới).
+Một kỳ vọng trong nháp ghi mã lỗi *tám*; số đo thật của core là *chín* nên kỳ vọng được sửa cho khớp và
+**giữ** kiểm khớp nguyên dòng (không nới).
