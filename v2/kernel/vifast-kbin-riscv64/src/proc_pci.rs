@@ -35,7 +35,7 @@
 //! — probe in `found=0`) và phần cap thật thuộc **`KT-420f`** (`D2-274` §2 Q5). Vì vậy tệp này
 //! chỉ được biên dịch trong `vifast-kbin-riscv64`.
 
-use vifast_core::{CapId, KError, Machine, ObjId, ObjType, SlotRef};
+use vifast_core::{CapId, KError, ObjId, ObjType, SlotRef};
 use vifast_plat_riscv64::pci::{ECAM_BASE, PCI_MMIO_WINDOW_BASE};
 
 use crate::proc_abi::ep;
@@ -101,7 +101,7 @@ impl PciRig {
 /// `root` là CNode gốc ảnh sản phẩm; `us` là cap `Untyped` core ở ô 0 của CNode gốc (cùng nguồn
 /// byte với `proc_netsrv::build`); `vspace` là cap `VSpace` của ảnh probe do loader trả.
 pub fn build(
-    m: &mut Machine,
+    m: &mut vifast_plat_riscv64::KernelMachine,
     root: ObjId,
     us: SlotRef,
     vspace: CapId,

@@ -418,7 +418,11 @@ pub trait SyscallEnv<S: KernelStore = StaticStore> {
 
 /// `slot` của con trỏ cap user trong **CSpace của TCB**; TCB chưa cấu hình cspace hoặc cap index
 /// quá lớn ⇒ `InvalidCapability` (1).
-fn cap_slot(m: &Machine, tcb: ObjId, cptr: u64) -> Result<SlotRef, KError> {
+fn cap_slot<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &Machine<S, O>,
+    tcb: ObjId,
+    cptr: u64,
+) -> Result<SlotRef, KError> {
     let cspace = m
         .tcb_info_obj(tcb)
         .map_err(|_| KError::InvalidCapability)?
@@ -436,7 +440,10 @@ fn cap_slot(m: &Machine, tcb: ObjId, cptr: u64) -> Result<SlotRef, KError> {
 
 /// Loại object của cap tại `slot` — invocation cần biết trước khi quyết định đường IPC hay
 /// invocation (syscall 0). Slot rỗng/cap chết ⇒ `InvalidCapability` (1) như `cap_slot`.
-fn cap_type_at(m: &Machine, slot: SlotRef) -> Result<ObjType, KError> {
+fn cap_type_at<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &Machine<S, O>,
+    slot: SlotRef,
+) -> Result<ObjType, KError> {
     let cap = m.cap_at(slot.cnode, slot.slot).map_err(|e| match e {
         KError::SlotEmpty => KError::InvalidCapability,
         other => other,
@@ -454,10 +461,10 @@ fn cap_type_at(m: &Machine, slot: SlotRef) -> Result<ObjType, KError> {
 /// (`Machine::tcb_set_recv_window` gọi trực tiếp từ rig); từ KT-67b nó **lấy từ header IPC
 /// buffer** (spec `abi.toml` dòng 58) qua hook arch. Header có magic ⇒ cả 4 CPTR phải là ô hợp
 /// lệ của CSpace caller (sai ⇒ lỗi, không im lặng).
-fn apply_ipc_header(
-    m: &mut Machine,
+fn apply_ipc_header<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     tcb: ObjId,
-    env: &mut impl SyscallEnv,
+    env: &mut impl SyscallEnv<S>,
 ) -> Result<Option<IpcHeader>, KError> {
     let Some(header) = env.ipc_header(tcb) else {
         return Ok(None);
@@ -478,7 +485,11 @@ fn apply_ipc_header(
 /// receiver đang chạy — D2-83: không đọc được bộ nhớ của TCB khác).
 ///
 /// `dst == 0` ⇒ `None` = "slot trống đầu tiên" (quét từ ô 1).
-fn apply_extra_caps(m: &mut Machine, tcb: ObjId, header: Option<IpcHeader>) {
+fn apply_extra_caps<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
+    tcb: ObjId,
+    header: Option<IpcHeader>,
+) {
     let dst = match header.map(|h| h.extra.dst) {
         Some(dst) if dst != 0 && dst <= u16::MAX as u64 => Some(dst as u16),
         _ => None,
@@ -496,8 +507,8 @@ fn apply_extra_caps(m: &mut Machine, tcb: ObjId, header: Option<IpcHeader>) {
 /// `InvalidArgument`), cap nguồn phải sống trong CSpace caller (rỗng/chết ⇒ `InvalidCapability`).
 /// Cap **không** được kiểm quyền `RIGHT_GRANT` ở đây — `plan_cap_transfer` xử lý **mềm** khi giao
 /// (D2-53 Q6).
-fn build_message(
-    m: &Machine,
+fn build_message<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &Machine<S, O>,
     tcb: ObjId,
     raw_info: u64,
     mrs: &[u64; WORDS_IN_REGISTERS],
@@ -588,12 +599,12 @@ fn build_message(
 
 /// [`apply_ipc_header`] rồi [`build_message`] — đường chuẩn của mọi syscall IPC **gửi** (0/1/2/
 /// 5/6/7) sau KT-67b.
-fn build_with_header(
-    m: &mut Machine,
+fn build_with_header<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     tcb: ObjId,
     raw_info: u64,
     mrs: &[u64; WORDS_IN_REGISTERS],
-    env: &mut impl SyscallEnv,
+    env: &mut impl SyscallEnv<S>,
 ) -> Result<Message, KError> {
     let header = apply_ipc_header(m, tcb, env)?;
     // KT-282: chỉ chạm **bộ nhớ user** khi message thật sự cần (`length > 4`) — message ≤ 4 MR
@@ -614,7 +625,10 @@ fn build_with_header(
 }
 
 /// `true` ⇔ cap tại `slot` là **Notification** (nhánh trả `word/badge`, không có `MessageInfo`).
-fn cap_is_notification(m: &Machine, slot: SlotRef) -> bool {
+fn cap_is_notification<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &Machine<S, O>,
+    slot: SlotRef,
+) -> bool {
     m.cap_at(slot.cnode, slot.slot)
         .ok()
         .and_then(|cap| m.cap_info(cap).ok())
@@ -625,7 +639,11 @@ fn cap_is_notification(m: &Machine, slot: SlotRef) -> bool {
 /// Payload Notification **vừa nhận** vào TCB (`word`/`badge`): Notification không có
 /// `MessageInfo` ⇒ `a1 = value = word`, `mr[0] = word`, `mr[1] = badge` (docs §11.2). `None` nếu
 /// TCB chưa nhận payload nào.
-fn notification_return(m: &mut Machine, tcb: ObjId, error: u64) -> Option<SyscallReturn> {
+fn notification_return<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
+    tcb: ObjId,
+    error: u64,
+) -> Option<SyscallReturn> {
     let value = m.take_tcb_notification(tcb).ok().flatten()?;
     let mut r = SyscallReturn::new(error, value.word);
     r.mr[0] = value.word;
@@ -634,12 +652,20 @@ fn notification_return(m: &mut Machine, tcb: ObjId, error: u64) -> Option<Syscal
 }
 
 /// `true` ⇔ TCB đang `Running` — syscall trả về user được.
-fn is_running(m: &Machine, tcb: ObjId) -> bool {
+fn is_running<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &Machine<S, O>,
+    tcb: ObjId,
+) -> bool {
     matches!(m.tcb_state(tcb), Ok(TcbState::Running { .. }))
 }
 
 /// Trả `info` + MR0..MR3 của message **vừa nhận** trong vùng nhận IPC của TCB.
-fn received(m: &Machine, tcb: ObjId, error: u64, value: u64) -> SyscallReturn {
+fn received<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &Machine<S, O>,
+    tcb: ObjId,
+    error: u64,
+    value: u64,
+) -> SyscallReturn {
     let Ok(area) = m.tcb_ipc_area(tcb) else {
         return SyscallReturn::new(error, value);
     };
@@ -657,7 +683,10 @@ fn received(m: &Machine, tcb: ObjId, error: u64, value: u64) -> SyscallReturn {
 /// Signal làm TCB về `Ready` — mô hình một-hart, nếu chính nó được chọn thì tiếp tục); ngược lại
 /// ⇒ [`SyscallOutcome::Switched`].
 /// Số MR của message **vừa nhận** (0 nếu vùng nhận chưa có `MessageInfo`).
-fn recv_len(m: &Machine, tcb: ObjId) -> u64 {
+fn recv_len<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &Machine<S, O>,
+    tcb: ObjId,
+) -> u64 {
     m.tcb_ipc_area(tcb)
         .ok()
         .and_then(|a| a.info)
@@ -665,7 +694,12 @@ fn recv_len(m: &Machine, tcb: ObjId) -> u64 {
         .unwrap_or(0)
 }
 
-fn after_ipc(m: &mut Machine, tcb: ObjId, hart: u16, r: SyscallReturn) -> SyscallOutcome {
+fn after_ipc<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
+    tcb: ObjId,
+    hart: u16,
+    r: SyscallReturn,
+) -> SyscallOutcome {
     if is_running(m, tcb) {
         return SyscallOutcome::Return(received(m, tcb, r.error, r.value));
     }
@@ -686,13 +720,13 @@ fn after_ipc(m: &mut Machine, tcb: ObjId, hart: u16, r: SyscallReturn) -> Syscal
 /// **KT-329** — đây **cũng là điểm an toàn duy nhất** của `Suspend(Defer)`: sau khi syscall
 /// hoàn tất (nhánh [`SyscallOutcome::Return`]) mà TCB mang cờ `Defer`, TCB bị treo như `Abort`
 /// và syscall trả [`SyscallOutcome::Switched`] (`Inactive`) thay vì về U-mode.
-pub fn dispatch(
-    m: &mut Machine,
+pub fn dispatch<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     tcb: ObjId,
     hart: u16,
     nr: u64,
     args: [u64; 6],
-    env: &mut impl SyscallEnv,
+    env: &mut impl SyscallEnv<S>,
 ) -> SyscallOutcome {
     let outcome = dispatch_inner(m, tcb, hart, nr, args, env);
     if matches!(&outcome, SyscallOutcome::Return(_)) && m.tcb_defer_safe_point(tcb) {
@@ -704,13 +738,13 @@ pub fn dispatch(
 }
 
 /// Thân [`dispatch`] **trước** điểm an toàn KT-329 — toàn bộ bảng 16 syscall giữ nguyên.
-fn dispatch_inner(
-    m: &mut Machine,
+fn dispatch_inner<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     tcb: ObjId,
     hart: u16,
     nr: u64,
     args: [u64; 6],
-    env: &mut impl SyscallEnv,
+    env: &mut impl SyscallEnv<S>,
 ) -> SyscallOutcome {
     // D2-79: số syscall là **chỉ số** vào bảng dispatch ⇒ ngoài 0..15 là `RangeError` 19.
     if nr >= SYSCALL_COUNT as u64 {
@@ -979,7 +1013,10 @@ fn dispatch_inner(
 }
 
 /// `true` ⇔ TCB có `cspace` (dùng cho chẩn đoán/TAP).
-pub fn tcb_has_cspace(m: &Machine, tcb: ObjId) -> bool {
+pub fn tcb_has_cspace<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &Machine<S, O>,
+    tcb: ObjId,
+) -> bool {
     m.tcb_info_obj(tcb)
         .map(|i| i.cspace.is_some())
         .unwrap_or(false)

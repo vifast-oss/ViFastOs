@@ -126,7 +126,12 @@ impl LoadedPages {
 
     /// Trả **mọi** Frame đã cấp về Untyped — gỡ mapping trước (bất biến "không thu hồi Frame đang
     /// map" của `revoke_cap_with_vm`). Best-effort: đây là đường lỗi, không ghi đè mã ABI.
-    fn rollback<A: ArchVmOps>(&self, m: &mut Machine, arch: &mut A, vspace: CapId) {
+    fn rollback<S: crate::store::KernelStore, O: crate::observer::CoreObserver, A: ArchVmOps>(
+        &self,
+        m: &mut Machine<S, O>,
+        arch: &mut A,
+        vspace: CapId,
+    ) {
         let mut i = self.len;
         while i > 0 {
             i -= 1;
@@ -155,14 +160,14 @@ struct Plan {
 
 /// `Tcb.Exec` — thân invocation (xem đầu tệp).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn exec(
-    m: &mut Machine,
+pub(crate) fn exec<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     tcb: ObjId,
     slot: SlotRef,
     c: CapInfo,
     args: [u64; 4],
     len: usize,
-    env: &mut impl SyscallEnv,
+    env: &mut impl SyscallEnv<S>,
 ) -> Result<(u64, u64), u64> {
     // ---- 1. Quyền trên **cap TCB đã gọi**: thiếu `RIGHT_WRITE` ⇒ 3 (cùng luật `configure`) ----
     if c.rights & RIGHT_WRITE == 0 {
@@ -283,8 +288,8 @@ fn vspace_slot(raw: u64) -> usize {
 /// Kiểm ELF **trước** khi cấp bất cứ Frame nào: đọc header + program header từ PA của `elf_frame`,
 /// parse (**W^X**, cửa sổ user, chồng lấn), rồi kiểm `ELF ≤ 1 << size_bits` + không chạm
 /// stack/guard + tổng số trang ≤ [`MAX_EXEC_PAGES`].
-fn plan<A: ArchVmOps>(
-    m: &Machine,
+fn plan<S: crate::store::KernelStore, O: crate::observer::CoreObserver, A: ArchVmOps>(
+    m: &Machine<S, O>,
     arch: &mut A,
     elf_obj: ObjId,
     layout: UserImageLayout,
@@ -357,8 +362,8 @@ fn plan<A: ArchVmOps>(
 
 /// Cấp Frame + ghi byte + map cho **mọi** trang của ảnh (IPC buffer, stack, segment). Lỗi giữa
 /// chừng ⇒ [`LoadedPages::rollback`] (không để Frame mồ côi).
-fn load<A: ArchVmOps>(
-    m: &mut Machine,
+fn load<S: crate::store::KernelStore, O: crate::observer::CoreObserver, A: ArchVmOps>(
+    m: &mut Machine<S, O>,
     arch: &mut A,
     vspace_obj: ObjId,
     vspace: CapId,
@@ -439,8 +444,8 @@ fn load<A: ArchVmOps>(
 ///
 /// `plan: None` ⇔ trang zero thuần (IPC buffer/stack) — không cần kiểm biên nguồn.
 #[allow(clippy::too_many_arguments)]
-fn map_page<A: ArchVmOps>(
-    m: &mut Machine,
+fn map_page<S: crate::store::KernelStore, O: crate::observer::CoreObserver, A: ArchVmOps>(
+    m: &mut Machine<S, O>,
     arch: &mut A,
     vspace_obj: ObjId,
     vspace: CapId,
@@ -556,8 +561,8 @@ fn read_pa<A: ArchVmOps>(arch: &mut A, pa: u64, out: &mut [u8]) -> Result<(), u6
 
 /// CPTR ⇒ `CapId` trong CSpace `cspace`, kiểm **loại** + quyền (cùng luật `cptr_cap` của
 /// `invoke_vm`: CPTR ngoài bảng ⇒ `InvalidCapability` 1, không phải `RangeError`).
-fn cptr_cap(
-    m: &Machine,
+fn cptr_cap<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &Machine<S, O>,
     cspace: ObjId,
     raw: u64,
     want: ObjType,

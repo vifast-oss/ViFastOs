@@ -208,6 +208,9 @@ fn main() {
     identity::build_identity(&dir, "vifast-kbin-riscv64");
     cargo::link_kernel(&dir, &[]);
     cargo::rerun_if_changed(WATCH);
+    // **`KT-449`** — `profile-general` đổi `--cfg` của `netsrv_qemu.elf` (nhánh daemon) ⇒ build
+    // script **phải** chạy lại khi feature lật, nếu không artefact cũ được nhúng (KT-76).
+    cargo::rerun_if_features(&["PROFILE_GENERAL"]);
 
     // Chỉ ảnh test/sản phẩm mới cần ELF user; ảnh tối giản (feature off) không sinh/không nhúng.
     if !cargo::feature("USER") || !cargo::target_is(TARGET) {
@@ -527,7 +530,17 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
             ("vifast_rt", net_libs[8].as_path()),
         ];
         let net_sets: [&[(&str, &Path)]; 1] = [&net_set];
-        let net_small: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();
+        let mut net_small: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();
+        // **`KT-449`** (`D2-314`) — ảnh `product-general`: `netsrv` **không** `unregister`, **không**
+        // `Exit` sau bring-up (phải sống đồng thời với `fs_qemu` để chứng minh mapping > 64).
+        // Cùng một nguồn `netsrv_qemu.rs`; khác **một** `--cfg` build-time, không đổi ABI.
+        if cargo::feature("PROFILE_GENERAL") {
+            net_small.extend_from_slice(&[
+                "--cfg",
+                "vifast_netsrv_daemon",
+                "--check-cfg=cfg(vifast_netsrv_daemon)",
+            ]);
+        }
         let net = [Program::new("netsrv_qemu.rs", "netsrv_qemu.elf", 0).with(&net_small)];
         user::build(&spec(dir, &init_ld, &programs_dir, &net_sets, &net, &[]));
     }

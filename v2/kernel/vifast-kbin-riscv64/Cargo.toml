@@ -71,6 +71,18 @@ product-net = ["product-shell", "vifast-plat-riscv64/net"]
 product-exec = ["product-shell", "vifast-plat-riscv64/exec"]
 # **KT-342** — ảnh sản phẩm **hợp nhất**: FS + `netsrv` + `exec` trên **một** boot (tiêu chí 3).
 product-all = ["product-fs", "product-net", "product-exec", "product-apps"]
+# **`KT-449`** (`D2-314`) — **profile `ViFastOs-General`** của ảnh: `core_bridge` đặt
+# `Machine<UntypedStore, NoopObserver>` trong NOLOAD `.corespace` (`GENERAL_MAX_MAPPINGS = 256`,
+# `GENERAL_MAX_UNTYPEDS = 16`, ≤ `GENERAL_MODEL_BUDGET = 655.360 B`). Ảnh **không** bật giữ nguyên
+# `StaticStore` **0 byte đổi**; Mission **không** nới `MAX_*`/`StaticStore` (181.424 B).
+profile-general = ["vifast-plat-riscv64/profile-general"]
+# **`KT-449`** — ảnh **sản phẩm General**: `product-all` + profile tổng quát ⇒ `namesrv` +
+# `netsrv` + `fs_qemu` + ảnh `exec` (`vishell`/`bigfile`) sống **đồng thời** tới halt. Trên
+# Mission, `netsrv` buộc phải `unregister`/`Exit` trước `fs_qemu` vì trần **64** mapping
+# (`D2-304`/`D2-314`); đây là ảnh chứng minh **đỉnh mapping > 64** với **0** nới hằng Mission.
+# `build.rs` truyền thêm `--cfg vifast_netsrv_daemon` cho `netsrv_qemu.elf` (không `unregister`,
+# không `Exit`) — chỉ ảnh này.
+product-general = ["product-all", "profile-general"]
 # **`KT-424`** (`D2-274` R4, W10c — "chốt đại tu") — **ứng dụng U-mode của ảnh sản phẩm**:
 # `vishell.elf` (shell + ViScript gọn, `KT-424b`) và `u1b-demo.elf` (PAL `sys::pal::vifast`,
 # `KT-424c`). Hai ELF này là **ảnh con `exec`** nạp từ đĩa FS U-mode (`run /vishell.elf`) nên:

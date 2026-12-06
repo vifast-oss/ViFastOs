@@ -33,7 +33,7 @@ use core::fmt::Write;
 
 use vifast_core::{CapId, TcbState};
 use vifast_core::{
-    FaultKind, Machine, Message, MessageInfo, NonReadyTarget, ObjId, ObjType, SlotRef, SuspendMode,
+    FaultKind, Message, MessageInfo, NonReadyTarget, ObjId, ObjType, SlotRef, SuspendMode,
 };
 use vifast_plat_common::{Platform, PlatformWriter};
 // **`KT-424`** — `TrapFrame`/`REG_SP` **luôn** dùng (`Task.tf`, `tf.x[REG_SP]` khi nạp ảnh):
@@ -253,7 +253,7 @@ pub(crate) fn build_rig(untyped: ObjId) -> Rig {
 
 /// Dịch vụ kernel giữa hai lượt U-mode — **cùng giao thức** với `proc_demo::service` (KT-65/KT-73),
 /// bỏ đúng phần harness: bơm script và đếm `captured_*`.
-fn service(m: &mut Machine, rig: &mut Rig, svc: &mut Svc) {
+fn service(m: &mut vifast_plat_riscv64::KernelMachine, rig: &mut Rig, svc: &mut Svc) {
     // 1) Sự kiện procsrv → kernel.
     while let Ok(Some(message)) = m.nb_recv(rig.tcb_obj[T_KERN], rig.ep_slot[5]) {
         svc.events += 1;
@@ -459,8 +459,8 @@ pub(crate) fn run_device_srv<A, B>(
     arena: A,
     build: B,
 ) where
-    A: Fn(&mut Machine) -> Result<CapId, &'static str>,
-    B: Fn(&mut Machine, ObjId, SlotRef, CapId, CapId) -> ObjId,
+    A: Fn(&mut vifast_plat_riscv64::KernelMachine) -> Result<CapId, &'static str>,
+    B: Fn(&mut vifast_plat_riscv64::KernelMachine, ObjId, SlotRef, CapId, CapId) -> ObjId,
 {
     let ram = match core_bridge::with_machine(|m| arena(m)) {
         Ok(cap) => cap,
@@ -555,6 +555,12 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         exec_untyped,
     } = crate::proc_boot::boot(platform, load_untyped, core_untyped);
     let mut svc = Svc::default();
+    // **`KT-449`** (`D2-314`) — **đỉnh mapping** của ảnh `product-general`: lấy mẫu **sau** khối
+    // nạp (đã có `netsrv` sống + `fs_qemu` + `namesrv` + shell/procsrv) rồi mỗi vòng chính. Trên
+    // Mission con số này **không thể** > 64 (bảng VM 64 ô ⇒ `NotEnoughMemory`); đây là phép **đo**
+    // trên ảnh thật, không phải lời khai.
+    #[cfg(feature = "profile-general")]
+    let mut mappings_peak = vifast_plat_riscv64::obj::layer().counts().mappings;
     let start = platform.now_ticks();
     let mut windows = 0u64;
     let mut irqs = 0u64;
@@ -794,6 +800,14 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 }
             }
         }
+        // **`KT-449`** — lấy mẫu đỉnh mapping **sau** mọi lượt dịch vụ của vòng này.
+        #[cfg(feature = "profile-general")]
+        {
+            let live = vifast_plat_riscv64::obj::layer().counts().mappings;
+            if live > mappings_peak {
+                mappings_peak = live;
+            }
+        }
         if let Some(code) = shell_code {
             // Cho procsrv nhận `FAULT_EXIT` của shell và in `# proc: recv exit` trước khi tắt:
             // core chỉ ghi `Tcb.last_fault` **sau** lượt `NBRecv` (D2-25) — lượt 1 xếp hàng, lượt
@@ -858,6 +872,29 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
             {
                 let mut w = PlatformWriter(platform);
                 let _ = writeln!(w, "# product halt exec: execs={}", svc.execs);
+            }
+            // **`KT-449`** (`D2-314`) — dòng bằng chứng **bắt buộc** của ảnh `product-general`:
+            // `bytes` = `size_of::<Machine<UntypedStore, NoopObserver>>()` thật trong
+            // `.corespace`; `mappings_peak` = **đo** (mẫu sau khối nạp + mỗi vòng chính);
+            // `untypeds` = số slot đang dùng. `ok=1` chỉ khi đỉnh **vượt trần Mission 64**,
+            // không vượt trần General, và `netsrv` **không** thoát (`net_exit = None`).
+            #[cfg(all(feature = "profile-general", feature = "product-net"))]
+            {
+                let counts = vifast_plat_riscv64::obj::layer().counts();
+                let bytes = vifast_plat_riscv64::core_bridge::CORE_STATIC_BYTES;
+                let mission_cap = vifast_core::vm::MAX_MAPPINGS;
+                let general_cap = vifast_core::store::GENERAL_MAX_MAPPINGS;
+                let ok = mappings_peak > mission_cap
+                    && mappings_peak <= general_cap
+                    && counts.untypeds <= vifast_core::store::GENERAL_MAX_UNTYPEDS
+                    && bytes == core::mem::size_of::<vifast_plat_riscv64::KernelMachine>()
+                    && net_exit.is_none();
+                let mut w = PlatformWriter(platform);
+                let _ = writeln!(
+                    w,
+                    "# general: model=machine_untyped bytes={} mappings_peak={} untypeds={} ok={}",
+                    bytes, mappings_peak, counts.untypeds, ok as u8
+                );
             }
             platform.halt(0)
         }

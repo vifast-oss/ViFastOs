@@ -60,7 +60,7 @@
 #![allow(dead_code)]
 
 use core::fmt::Write;
-use vifast_core::{CapId, Machine, ObjId, ObjType, SlotRef};
+use vifast_core::{CapId, ObjId, ObjType, SlotRef};
 
 use vifast_plat_riscv64::trap::{TrapFrame, REG_SP};
 use vifast_plat_riscv64::user::{load_init_slot_with_stack, LoadedInit, USER_STACK_TOP};
@@ -123,7 +123,7 @@ pub struct NsCaps {
 ///
 /// `None` ⇔ `retype`/`put_cap` hỏng: caller in `# product ns: rig=0` và chạy tiếp **không**
 /// namesrv; rig `netsrv` khi đó **không** được cấp `NS_EP` (in `InvalidCapability` có tên).
-pub fn rig(m: &mut Machine, root: ObjId, us: SlotRef) -> Option<NsCaps> {
+pub fn rig(m: &mut vifast_plat_riscv64::KernelMachine, root: ObjId, us: SlotRef) -> Option<NsCaps> {
     let ns_ep = m.retype(us, ObjType::Endpoint, 0, 0).ok()?;
     m.put_cap(root, crate::proc_abi::NS_EP, ns_ep).ok()?;
     let reply = m.retype(us, ObjType::Reply, 0, 0).ok()?;
@@ -143,7 +143,7 @@ fn drop_ns_ep(root: ObjId) {
 ///
 /// Chỉ gọi **sau** khi namesrv đã `Recv` được; trả `false` ⇔ copy hỏng (caller in dòng
 /// fail-closed). Dùng lại đúng khuôn `KT-425` (`m.copy` — cùng object, khác cspace).
-pub fn share_ns_ep(m: &mut Machine, root: ObjId, cnode: ObjId) -> bool {
+pub fn share_ns_ep(m: &mut vifast_plat_riscv64::KernelMachine, root: ObjId, cnode: ObjId) -> bool {
     m.copy(
         SlotRef::new(root, crate::proc_abi::NS_EP),
         SlotRef::new(cnode, crate::proc_abi::NS_EP),
@@ -274,7 +274,7 @@ pub fn is_namesrv_path(path: &[u8]) -> bool {
 /// `None` ⇔ có bước cấp cap hỏng — **fail-closed**, caller in `# product ns: rig=0` rồi chạy
 /// tiếp không namesrv (dịch vụ khác sẽ in lỗi có tên).
 pub fn build(
-    m: &mut Machine,
+    m: &mut vifast_plat_riscv64::KernelMachine,
     root: ObjId,
     us: SlotRef,
     vspace: CapId,

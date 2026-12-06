@@ -119,6 +119,7 @@ dependencies = [
 name = "vifast-programs"
 version = "0.1.0"
 dependencies = [
+ "vifast-idl",
  "vifast-ring",
  "vifast-rt",
  "vifast-u1b-std",

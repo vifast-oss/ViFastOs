@@ -23,6 +23,16 @@ vifast-virtio = { path = "../../lib/vifast-virtio" }
 # **`KT-444`** (`D2-313`) — ứng dụng mẫu `bigfile` dùng **client `fs.vidl` của `u1b-std`**
 # (`File::read`/`write` chia lô 512 B — `KT-442`) để ghi/đọc tệp 4 KiB trên đĩa thật.
 vifast-u1b-std = { path = "../u1b-std" }
+# **`KT-449`** (`D2-314`) — `bigfile` (nhánh `general-lookup` của ảnh `product-general`) là client
+# `ns.vidl`: mã hoá/giải mã **từ stub sinh của `spec/protocols/ns.vidl`** (`vifast-idl`), không
+# chép số method/length tay (D2-11/D2-102c). Crate nội bộ `no_std`, 0 dependency ngoài (D2-21).
+vifast-idl = { path = "../../lib/vifast-idl" }
+
+[features]
+# Mặc định **rỗng**: ảnh Mission (`vishell.sh`) dựng `bigfile.elf` **không** bật ⇒ 0 đổi byte.
+# **`KT-449`** — chỉ ảnh `product-general` dựng với cờ này: sau dòng evidence 4 KiB, chương trình
+# tra `ns.lookup(name="net")` rồi in `# ns: lookup name=net ok=1`.
+general-lookup = []
 
 [[bin]]
 name = "shell"

@@ -363,6 +363,12 @@ pub fn exec_bytes_with_stack(
     //     chạm (không đi qua cửa sổ rollback).
     let layer = aobj::layer();
     let live = before.mappings;
+    // **`KT-449`** — ngân sách mapping là của **bảng VM của profile** (`S::Vm`): Mission 64
+    // (`vm::MAX_MAPPINGS` cũ), General 256 (`GENERAL_MAX_MAPPINGS`). Cùng một định nghĩa với
+    // `KernelStore` của `core_bridge::KernelMachine` — không chép số thứ hai.
+    #[cfg(feature = "profile-general")]
+    let capacity = vifast_core::store::GENERAL_MAX_MAPPINGS;
+    #[cfg(not(feature = "profile-general"))]
     let capacity = vifast_core::vm::MAX_MAPPINGS;
     if planned > capacity.saturating_sub(live) + cur.pages.len() {
         return Err(ExecError::Load(LoadError::Obj(ObjError::NotEnoughMemory)));
