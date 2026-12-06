@@ -116,10 +116,12 @@ pub type KernelMachine = Machine;
 ///
 /// **`KT-449`** — model General (`UntypedStore`) có trần **riêng** đã định nghĩa ở core
 /// (`GENERAL_MODEL_BUDGET = 655.360 B`, `D2-314`); pin Mission giữ nguyên **196.608 B**.
-#[cfg(feature = "profile-general")]
-pub const CORE_PIN_BYTES: usize = vifast_core::store::GENERAL_MODEL_BUDGET;
+/// Mặc định (**Mission**) khai báo **trước** để bộ đọc `spec/kernel.toml` (chỉ hiểu biểu thức
+/// số) lấy đúng giá trị; bản `profile-general` chỉ đổi khi bật feature.
 #[cfg(not(feature = "profile-general"))]
 pub const CORE_PIN_BYTES: usize = 196_608;
+#[cfg(feature = "profile-general")]
+pub const CORE_PIN_BYTES: usize = vifast_core::store::GENERAL_MODEL_BUDGET;
 
 /// Trần **ảnh link** (QD §3.5 / D2-85a): `.data+.sdata+.bss+.sbss` ≤ **262.144 B** — ngưỡng
 /// **khác** pin trên, `budget.sh` đo trên ELF thật (không đọc lẫn).

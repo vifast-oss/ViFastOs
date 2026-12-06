@@ -69,7 +69,14 @@ use crate::mmu::TableMemory;
 /// ~22 frame). Trên ảnh 64 frame, đường PCI chết ngay sau TAP 20 với
 /// `PANIC: arena boot hết frame cho trang DMA (KT-338a)` — bằng chứng đo, không phải ước lượng.
 /// 96 = 64 + 32 frame (128 KiB RAM **ngoài** ảnh) để K5 + 4 trang DMA + dự phòng cùng sống.
-pub const BOOT_ARENA_FRAMES: usize = 96;
+///
+/// **`KT-453`/`KT-449` nâng 96 → 128** — lý do **đo được**, không phải ước lượng: mốc 2c (hai tiến
+/// trình EL0 + IPC) dùng 85 frame tính tới lúc nạp xong hai VSpace, rồi rig IPC xin thêm frame
+/// Untyped cho 2 TCB + Endpoint + Reply + cnode ⇒ bộ đếm chạm trần và TAP 38 đỏ với dòng
+/// `# umode: ipc setup fail stage=arena ok=0`. 128 = 96 + 32 frame (128 KiB RAM ngoài ảnh) đủ cho
+/// rig IPC và còn dư cho mốc sau (thêm tiến trình, chương trình thứ ba). `free_frame` hiện là
+/// **no-op** nên frame đã cấp không trả lại — nợ này vẫn mở.
+pub const BOOT_ARENA_FRAMES: usize = 128;
 
 /// Số entry một frame bảng trang (512 × 8 B = 4 KiB).
 pub const ENTRIES_PER_FRAME: usize = 512;
