@@ -1,0 +1,247 @@
+TAP version 13
+1..38
+# bootinfo: v=1 arch=aarch64 source=dtb n_harts=4 boot_hart=0
+# bootinfo: ram n=1 bytes=0x8000000
+# bootinfo: ram[0]=0x40000000+0x8000000
+# bootinfo: harts=0,1,2,3 timebase=none
+# bootinfo: plic=none gic=0x8000000 gic_cpu=0x80a0000 apic=none uart=pl011@0x9000000 ecam=0x4010000000
+# bootinfo: acpi=no pm1a=none
+# conf image: build=150120255b1db94a text=209424
+# build: algo=kt134-v5 inputs=fe792699576c0bb0 dirty=1
+ok 1 - pl011: init sequence applied
+# vector: base=0x400b3800 vbar=0x400b3800 slots=16 stride=0x80 align=0x800 aligned=1
+ok 2 - vector: 16 slots, VBAR_EL1 installed
+# brk: count=1 slot=4 kind=sync-cur-spx off=0x200 ec=0x3c il=1 elr=0x40080044 expect=0x40080044 match=1 spsr=0x600003c5 far=0x0
+# trap: other=0
+ok 3 - brk #0: ec=0x3c, elr matches instruction
+# mmu: arena=0x401a0000 frames=96 used=14 root_low=0x401a0000 root_high=0x401a1000 ttbr0=0x401a2000 ttbr1=0x401a9000 level=1
+# mmu: map kernel=0x40080000-0x401a0000 pages=280 boot_ram=0x401a0000-0x40200000 boot_ram_pages=96 uart=1 gic=32 probe_va=0x50000000 probe_pa=0x400dd000
+# mmu: high alias=0x40080000-0x401a0000 base=0xffffffc080000000 pages=280 physmap_base=0xffffffc000000000 pages_physmap=280
+# mmu: tcr=0x00000015b5193519 mair=0x000000000000ff00 sctlr=0x0000000000c50839
+# mmu: step 1/6 tcr begin
+# mmu: step 1/6 tcr ok
+# mmu: step 2/6 mair begin
+# mmu: step 2/6 mair ok
+# mmu: step 3/6 ttbr0 begin
+# mmu: step 3/6 ttbr0 ok
+# mmu: step 4/6 ttbr1 begin
+# mmu: step 4/6 ttbr1 ok
+# mmu: step 5/6 sctlr begin
+# mmu: step 5/6 sctlr ok
+# mmu: step 6/6 isb begin
+# mmu: step 6/6 isb ok
+# mmu: on=1 sctlr=0x0000000000c50839 m=1
+# mmu: marker before=0x5649464153540001 after=0x5649464153540001 same=1
+# mmu: probe va=0x50000000 read=0x4d4d550000000001 magic=0x4d4d550000000001 match=1
+# high: kmain va=0xffffffc08001902c pa=0x4009902c match=1 translated=0x40099000
+# high: entry va=0xffffffc0800170a4 pa=0x400970a4 translated=0x40097000 sp=0xffffffc0800a9000
+# physmap: probe pa=0x400dc000 va=0xffffffc0400dc000 magic=0x504859534d415001
+ok 4 - mmu: SCTLR_EL1.M=1 after ISB
+ok 5 - mmu: identity marker + non-identity probe VA
+# high: jump begin entry=0xffffffc0800170a4 sp=0xffffffc0800a9000
+# high: jump ok
+# high: va=0xffffffc0800170f0 pa=0x400970f0 match=1 expect_va=0xffffffc0800170a4 expect_pa=0x400970a4 translated=0x40097000 entry_ok=1 hw_pc=0x40097000 pc_ok=1 high=1
+# physmap: pa=0x400dc000 read=0x504859534d415001 match=1 va=0xffffffc0400dc000 expect=0x504859534d415001 base=0xffffffc000000000
+# high: vbar=0xffffffc080033800 high=0xffffffc080033800 match=1
+ok 6 - high: PC at high VA, translate matches PA
+ok 7 - physmap: read PA via physmap window
+# pci: map ecam_pa=0x4010000000 ecam_va=0x80000000 ecam_blocks=128 ecam_block_level=2 ecam_block_pa=0x4010000000 ecam_block_ok=1 bar_va=0x10000000 bar_pages=512 net_bar_va=0x10400000 net_bar_pages=512 frames_used=30
+# pci: unmap va=0x8fe01000 pa=0x401fe01000 unmap_pa=0x401fe01000 level=2 translate_ok=1 split=1 neighbor_ok=1 unmapped_ok=1 remap_ok=1 blocks_split=1
+# vspace: map va=0x60000000 pa=0x400de000 walk=0x400de000 match=1 pages_high=280 pages_physmap=280 pages_image=280 pages_boot_ram=96 pages_mmio=289
+# vspace: activate begin
+# vspace: activate ok
+# vspace: activate ttbr0=0x401b5000 ttbr1=0x401b0000 asid=1
+# vspace: active read=0x5653504143450001 magic=0x5653504143450001 match=1
+# pci: mair leaf_attr=0 mair_idx=0 mair_byte=0x00 mair_el1=0xff00 pa=0x4010000004 vendor=0x1b36 cmd_before=0x00 cmd_after=0x00 ok=1
+# pci: ecam pa=0x4010000000 va=0x80000000 host=1b36:0008 class=0x060000 rev=0x00 empty=0xffff functions=2 buses=256
+ok 8 - vspace: map Frame 4 KiB + walk + activate + read
+# vspace: unmap pa=0x400de000 walk=Err(NotMapped) match=1 tlbi_acks=0 tlbi_expected=0 tlbi_ok=1
+# fault: kind=Vm hart=0 va=0x60000000 access=Read reason=NotMapped esr=0x0000000096000006 far=0x60000000 elr=0xffffffc08001819c match=1
+ok 9 - vspace: read after unmap faults with FaultKind::Vm
+# smp: arena pa=0x40118000 alias=0xffffffc080098000 bytes=557056 expect=557056 layout=Ok(()) ok=1
+# gic: dist ctlr=0x00000052 typer=0x037a0008 lines=288 are_ns=1 grp1ns=1
+# gic: rd hart=0 typer=0x0000000001000001 aff=0x0 waker=0x00000000 asleep=0 sre=0x7 sgi=0
+# smp: boot regs tcr=0x00000015b5193519 mair=0x000000000000ff00 ttbr0=0x10000401b5000 ttbr1=0x401b0000 sctlr=0x0000000000c50839
+# smp: cpu_on begin hart=1 entry=0x400b4044 ctx=1 fn=0xc4000003
+# smp: hart=1 online
+# smp: hart=1 mpidr=0x0000000080000001 ctx=1 sp=0x40139dd0 slot=1 stack=0x4012a000-0x4013a000 vbar=0x400b3800 sctlr=0x0000000000c50839 gic_typer=0x0000000101000101 aff=0x1 waker=0x00000000 asleep=0 sre=0x7
+# smp: cpu_on hart=1 rc=0 (success) online=1 waited=191181 mpidr=0x0000000080000001 ctx=1 sp=0x40139dd0 slot=Some(1)
+# smp: cpu_on begin hart=2 entry=0x400b4044 ctx=2 fn=0xc4000003
+# smp: hart=2 online
+# smp: hart=2 mpidr=0x0000000080000002 ctx=2 sp=0x4014add0 slot=2 stack=0x4013b000-0x4014b000 vbar=0x400b3800 sctlr=0x0000000000c50839 gic_typer=0x0000000201000201 aff=0x2 waker=0x00000000 asleep=0 sre=0x7
+# smp: cpu_on hart=2 rc=0 (success) online=1 waited=121032 mpidr=0x0000000080000002 ctx=2 sp=0x4014add0 slot=Some(2)
+# smp: cpu_on begin hart=3 entry=0x400b4044 ctx=3 fn=0xc4000003
+# smp: hart=3 online
+# smp: hart=3 mpidr=0x0000000080000003 ctx=3 sp=0x4015bdd0 slot=3 stack=0x4014c000-0x4015c000 vbar=0x400b3800 sctlr=0x0000000000c50839 gic_typer=0x0000000301000311 aff=0x3 waker=0x00000000 asleep=0 sre=0x7
+# smp: cpu_on hart=3 rc=0 (success) online=1 waited=121399 mpidr=0x0000000080000003 ctx=3 sp=0x4015bdd0 slot=Some(3)
+# smp: hart1 mpidr=0x0000000080000001 ctx=1 sp=0x40139dd0 slot1=Some(1) hart0_sp_pa=0x40128c90 slot0=Some(0) online=0xf
+ok 10 - smp: hart 1 online
+# smp: ipi recv=1 intid=0
+# smp: ipi post=sent count=1 waited=23008 sgi=0 target=1
+# ipi: mailbox posted=1 coalesced=0 sent=1 drained=1 empty=0 sgi=0 target=1
+ok 11 - smp: ipi 0->1
+# smp: hart=1 alive
+# smp: report hart=1 sent=true done=1 waited=15279 alive=1
+# smp: hart=2 alive
+# smp: report hart=2 sent=true done=1 waited=13441 alive=1
+# smp: hart=3 alive
+# smp: report hart=3 sent=true done=1 waited=15389 alive=1
+# smp: hart=0 alive
+# smp: report hart0=1 alive=0xf online=0xf harts=4
+ok 12 - smp: all harts report
+# tlbi: remap va=0x60000000 pa=0x400de000 magic=0x5653504143450001
+# tlbi: hart=1 read1=0x5653504143450001 magic=0x5653504143450001 match=1 sent=true done=1
+# tlbi: shootdown va=0x60000000 targets=0xe expected=3 acks=3 waited=1 timeout=0 send_failed=0x0 ok=1
+# tlbi: hart=1 read2 fault=1 va=0x60000000 access=Read reason=NotMapped esr=0x0000000096000006 far=0x60000000 sent=true done=1 seen=0x3
+ok 13 - tlbi: hart 1 sees unmap
+ok 14 - tlbi: ack from all harts
+# smp: online mask=0xf alive=0xf expect=0xf harts=4 mpidr_ok=1 mpidr=0x80000000,0x80000001,0x80000002,0x80000003
+ok 15 - smp: 4 harts online
+# irq: arch=aarch64 gicd_ctlr=0x52 gicr_waker=0x0 spi=33 enabled=1 masked=1 unmasked=1 claimed=1 drains=1 msi_supported=0 ok=1
+# k5 load: procsrv=0x71000000+4p entry=0x7100000c base=0x71000000 segs=3 shell=0x71200000+3p entry=0x712000d8 segs=2 echo=0x71400000+3p entry=0x714000a4 segs=2 stack=0x7000a000+8192 ring_pa=0x401da000 ring_va=0x43000000 script=27B
+# umode: elf load src=image entry=0x71600000 bytes=8520 base=0x71600000 end=0x71602000 segs=2 pages=2 stack=0x7000d000+4096 frames_before=60 frames_added=4 frames_used=64 neg_magic=2 neg_machine=20 neg_empty=1 ok=1
+# umode: ramdisk load name=hi entry=0x71800000 bytes=8504 base=0x71800000 end=0x71802000 segs=2 elf_pages=2 stack_pages=1 stack_top=0x7000f000 frames_before=64 frames_added=4 frames_used=68 frames_total=96 frames_left=28 ok=1
+# umode: ipc vmap vs=b va=0x40080000 pa=0x40080000 level=3 ok=1
+# umode: ipc vmap vs=b va=0x400d7000 pa=0x400d7000 level=3 ok=1
+# umode: ipc vmap vs=b va=0x9000000 pa=0x9000000 level=2 ok=1
+# umode: ipc vmap vs=b va=0x8000000 pa=0x8000000 level=2 ok=1
+# umode: ipc vmap vs=b va=0x401a0000 pa=0x401a0000 level=3 ok=1
+# umode: ipc load procs=2 va=0x71a00000 same_va=1 pa_a=0x401ee000 pa_b=0x401ea000 pa_diff=1 elf_bytes_a=8496 elf_bytes_b=8496 pages_a=2 pages_b=2 stack_top=0x71a0d000
+# umode: ipc vs name=a asid=1 root_low=0x401b5000 ttbr0=0x10000401b5000 entry=0x71a00000 ok=1
+# umode: ipc vs name=b asid=2 root_low=0x401e6000 ttbr0=0x20000401e6000 entry=0x71a00000 high_root_unused=1 ok=1
+# umode: ipc frames frames_before=68 frames_added=14 frames_used=82 frames_total=96 frames_left=14 ok=1
+# umode: eret entry=0x70000000 sp=0x70002000 spsr=0x3c0 mode=EL0t code_va=0x70000000 code_pa=0x400b5000 code_bytes=292 stack_va=0x70001000 stack_pa=0x400da000
+ok 16 - umode: el0 entered
+el0 says hi
+ok 17 - umode: svc handled
+# umode: el0 ran svc=0 ret=12
+# umode: svc nr=12 imm=0 elr=0x70000010 ptr=0x70000028 len=12 printed=12 error=0 ret=12
+ok 18 - umode: returned to el0
+# umode: exit code=0 nr=14 imm=0
+# umode: done
+# wx: text=RX data=RW ok=1 text_bytes=356352 data_bytes=823296 guard_pages=8 guard_bytes=32768 text_va=0xffffffc0800315c4 data_va=0xffffffc080057000 text_perms=RX data_perms=RW fault_ec=0x25 fault_access=Write fault_va=0xffffffc0800315c4 fault_elr=0xffffffc080016994 low_fault_ec=0x25 low_fault_va=0x400b15c4 text_unchanged=1 data_rw=1 data_in_rw=1
+ok 19 - wx: text RX (write faults), data RW
+# core phase: eret entry=0x70000034 sp=0x70002000 mode=EL0t nr_syscalls=8
+# core switch: nr=0 state=0x0 — điểm an toàn, kernel tiếp quản
+# core resume: tcb=4 state_after_switch=0x0 entry=0x70000114 match=1
+# core: addr=0xffffffc080069000 size=181424 pin=196608 in_image=1 harts=4 objects=9 caps=9 healthy=1
+# core buffer: va=0x70002000 mr_offset=80 extra_offset=560 configure_offset=608 harts=4
+# core lock: acquired=17 contended=0 in_cs=0 overlap=0
+# core configure: priority_old=4 priority_now=9 err0=0 err_ro=3 err_vspace=14 err_entry=0 configure=2
+# core ipc: send_err=0 len=8 mr0=0x338b0000 mr3=0x338b0003 mr4=0x338b0004 mr7=0x338b0007 server=Ready
+# core suspend: switched=1 state=Inactive resume_entry=0x70000114 resume_ok=1 exit=0 deferred=1 resume_stat=1
+# core lock: irq_before=1 irq_inside=0 irq_after=1 acquired=15 overlap=0 in_cs=0 ok=1
+ok 20 - core: Machine linked in image, pin + invariants
+ok 21 - core: Tcb.Configure priority from EL0
+ok 22 - ipc: el0 send 8 MR -> endpoint recv (MR4..MR7 buffer)
+ok 23 - core: Configure rights=3, vspace=14 rollback (no panic)
+ok 24 - core: Tcb.Suspend(Defer) safe point + Resume entry
+ok 25 - lock: DAIF.I masked in critical section, restored after
+# pci: caps self_vspace=35 ram_untyped=36 irq_ctrl=37 ecam=38 mmio=39 vs_pa=0x401ae000 ecam_pa=0x4010000000 ecam_bits=21 ram_pa=0xc2000000 ram_bytes=16384 mmio_pa=0x10000000 dev_bytes=4096 caps_ok=5 ok=1
+# proc: up proto=wait/kill
+# proc: wait pid=66 code=65535
+# proc: kill pid=67 code=0
+# k5 proc: up=1 wait_pid=66 wait_code=65535 kill_pid=67 kill_code=0 reply_wait=1 reply_kill=1 yields=22 timeout=0 takeover=1 root=11 state=Inactive
+ok 26 - k5: procsrv serves 2 requests from EL0 (svc #0)
+# shell: up cmds=help/echo/ps/wait/kill/exit
+# shell: input=ring va=0x43000000
+shell>
+# shell: help cmds=6
+  help | echo <text> | ps | wait <pid> | kill <pid> | exit
+shell>
+# shell: echo same-source
+shell>
+# shell: exit code=0
+# k5 shell: exit=0 state=Inactive transcript=0xf puts=26 events_help=1 events_echo=1
+ok 27 - k5: shell prompt + help/echo + clean exit from EL0
+# echo: up
+# echo: read mr4=0xe100 write mr4=0xff0000e1ff
+# k5 echo: exit=0 state=Inactive len=8 reg0=0xe0a0 reg3=0xe0a3 buf0=0xff0000e1ff buf3=0xff0000e1fc got0=0xff0000e1ff got3=0xff0000e1fc prefill0=0xe100 mask=0xff000000ff
+ok 28 - k5: echo EL0 reads/writes IPC buffer (length + content)
+# k5 core: invariants=1
+# proc: up proto=wait/kill
+# proc: wait pid=16962 code=65535
+# shell proc: up=1 wait_pid=16962 wait_code=65535 reply_wait=1 yields=2 timeout=0 takeover=1 state=Inactive
+ok 29 - shell: procsrv serves WAIT from EL0 (product path)
+# shell: up cmds=help/echo/ps/wait/kill/exit
+# shell: input=ring va=0x43000000
+shell>
+# shell: help cmds=6
+  help | echo <text> | ps | wait <pid> | kill <pid> | exit
+shell>
+# shell: echo same-source
+shell>
+# shell: ps n=3
+  pid=36 state=Ready
+  pid=37 state=Inactive
+  pid=38 state=Ready
+shell>
+# shell: exit code=0
+# shell: exit code=0 state=Inactive transcript=0xf puts=42 help=1 echo=1 ps=1 replies=1 entries=3 yields=1
+ok 30 - shell: product path help/echo/ps/exit over PL011 (0 marker)
+# smp: boot_harts=4 model_harts=4 per_hart=1 idempotent=1 check_sched=1
+ok 31 - smp harts bootinfo
+# smp: harts=4 tcbs=8 ticks=8 double_pick=0 starved=0 sched_bad=0 published_bad=0 ran=4,4,4,4,4,4,4,4
+ok 32 - smp 4 hart preemptive
+# smp: published cross_read=1 owner_only=1 value_guard=1 range_guard=1
+ok 33 - smp published rule
+# smp core: taps=3 fails=0 boot_harts=4
+# pan: va=0x70000000 pan_supported=0 (CPU khong co PAN — ARMv8.0) ok=1
+ok 34 - pan: el1 khong doc trang el0
+# umode: ramdisk table entries=2 names=hello,hi hello_bytes=8520 hi_bytes=8504 hello_pages=3 hi_pages=3 frames_used=68 frames_total=96 frames_left=28 ranges_max=8 ok=1
+# umode: sched setup tasks=2 run_tcb=59 core_tcb=4 distinct=1 tcb=19 sc=8 frames_before=91 frames_after=93 frames_added=2 frames_total=96 map_calls=0 ttbr0=0x10000401b5000 asid=20480 ok=1
+# umode: sched neg tcb arena=256 need=512 err=NotEnoughMemory code=9 named=1 panic=0
+# sched: pick task=run tcb=59 state=Pending frames_left=3
+pshell> run hello
+# umode: ramdisk cmd=run name=hello entry=0x71600000 bytes=8520 pages=3 stack_top=0x7000e000 frames_left=28 ok=1
+# umode: exec eret entry=0x71600000 sp=0x7000e000 mode=EL0t tcb=59
+# elfprobe: EL0 up
+# elfprobe: clock ok
+# umode: exec entry=0x71600000 bytes=8520 segs=2 clock=337892992 ok=1
+# umode: exec probe pages=2 stack_top=0x7000e000 puts=2 clock1=337726000 clock2=337892992 exit=0 neg_magic=2 neg_machine=20 neg_empty=1
+ok 35 - umode: elf exec (DebugPutStr+Clock+Exit)
+# sched: pick task=run tcb=59 state=Pending frames_left=3
+pshell> run nosuch
+# umode: ramdisk run name=nosuch ok=0 err=NoSuchProgram
+# sched: pick task=run tcb=59 state=Pending frames_left=3
+pshell> run hi
+# umode: ramdisk cmd=run name=hi entry=0x71800000 bytes=8504 pages=3 stack_top=0x7000f000 frames_left=28 ok=1
+# umode: ramdisk exec name=hi entry=0x71800000 sp=0x7000f000 mode=EL0t tcb=59 tcb_source=run
+# hi: EL0 up
+# hi: clock ok
+# umode: ramdisk run name=hi bytes=8504 pages=3 entry=0x71800000 exit=0 puts=2 clock1=346206992 clock2=346296992 tcb=Inactive frames_left=28 ok=1
+# sched: pick task=run tcb=59 state=Pending frames_left=3
+# umode: ramdisk summary runs=1 neg=1 table=1 chain=1 frames_left=28 ranges_freed=3 ranges_before=8 ranges_used=5 ranges_max=8 ok_ranges=1
+ok 36 - umode: ramdisk run
+# sched: pick task=shell tcb=38 state=Pending frames_left=3
+# shell: resume enter tcb=38 entry=0x712000d8 ring_pa=0x401da000 script=32B enters=1 ok=1
+# shell: up cmds=help/echo/ps/wait/kill/exit
+# shell: input=ring va=0x43000000
+shell>
+# shell: echo resume after run ok=1
+shell>
+# shell: exit code=0
+# shell: resume after run ok=1 exit=0 puts=11 echo=1 state=Inactive enters=1 transcript=0xd tcb=38 tcb_used=1 sc_used=0 pages_reloaded=0 shell_pages_reused=3 frames_used=93 run_tcb=59 core_tcb=4
+ok 37 - umode: shell resume after run
+# umode: ipc ranges before=5 freed_ramdisk=3 freed_here=0 after=5 registered=1 span=0x3000 used=6 max=8 ok=1
+# umode: ipc rig ep=66 reply=67 tcb_a=64 tcb_b=65 cspace_a=68 cspace_b=69 cs_slots=8 ep_slot=1 reply_slot=2 neg_slot=6 caps_ok=1 distinct=1 rig_bytes=4096 ok=1
+# umode: ipc frames stage=setup frames_before=93 frames_added=1 frames_used=94 frames_total=96 frames_left=2
+# umode: ipc enter proc=a tcb=64 first=1 asid=1 ttbr0=0x10000401b5000 entry=0x71a00000 sp=0x71a0d000 mode=EL0t ok=1
+# ipc: client up
+# umode: ipc neg call proc=a slot=6 err=InvalidCapability code=1 named=1 panic=0
+# umode: ipc call unbound tcb=64 ep=66 state=BlockedOnSend call=1 mr0=42 named=1 panic=0 ok=1
+# umode: ipc switch i=1 from=a to=b tcb=65 asid=2 ttbr0=0x20000401e6000 diff=1 ok=1
+# umode: ipc enter proc=b tcb=65 first=1 asid=2 ttbr0=0x20000401e6000 entry=0x71a00000 sp=0x71a0d000 mode=EL0t ok=1
+# ipc: server up
+# umode: ipc msg dir=call from=a to=b label=448 len=1 mr0=42 label_ok=1 ok=1
+# umode: ipc switch i=2 from=b to=a tcb=64 asid=1 ttbr0=0x10000401b5000 diff=1 ok=1
+# umode: ipc msg dir=reply from=b to=a label=449 len=1 mr0=43 ok=1
+# umode: ipc exit proc=a tcb=64 code=43 state=Inactive done=1 ok=1
+# umode: ipc switch i=3 from=a to=b tcb=65 asid=2 ttbr0=0x20000401e6000 diff=1 ok=1
+# umode: ipc exit proc=b tcb=65 code=0 state=Inactive done=1 ok=1
+# umode: ipc procs=2 asid_a=1 asid_b=2 ttbr0_a=0x10000401b5000 ttbr0_b=0x20000401e6000 ttbr0_diff=1 same_va=0x71a00000 pa_a=0x401ee000 pa_b=0x401ea000 pa_diff=1 cs_a=68 cs_b=69 cs_distinct=1 tcb_a=64 tcb_b=65 neg=1 unbound=1 recv=1 puts_a=1 puts_b=1 ranges_freed=3 ranges_used=6 ranges_max=8 req=42 call=ok reply=43 exit_a=43 exit_b=0 switch=3 ok=1
+ok 38 - umode: ipc two procs
+# sched: done tasks=2 run=Done shell=Done chain=1 tap36=1 tap37=1 ipc=1 tap38=1 ok=1
+# shell: invariants=1
+# viFastOs aarch64: boot ok
+# viFastOs aarch64: halt
