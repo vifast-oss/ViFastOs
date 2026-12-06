@@ -1,0 +1,59 @@
+# vishell: image=/Users/mps/dvchd/ViFastOs/target-task/slot-1/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 vishell.elf=24928 B u1b-demo.elf=33120 B bigfile.elf=16736 B
+ok 1 - kích thước ELF trong trần run (vishell=24928, u1b=33120, bigfile=16736 ≤ 40960)
+ok 2 - vishell: lên U-mode (# vishell: up impl=probe)
+ok 3 - vishell: nạp /vishell.vs qua FS U-mode (bytes>0)
+ok 4 - vishell: chạy hết kịch bản (exit code=0)
+ok 5 - kernel: nạp /vishell.elf TỪ ĐĨA FS (src=fs bytes=24928)
+ok 6 - kernel: exec nguyên tử (check=1)
+ok 7 - KT-436b: netsrv gọi ns.register(net) — có NS_EP ô 28 ⇒ ok=1 cap=ok
+ok 8 - KT-436b: netsrv rút tên khi thoát (không để lại cap chết trong bảng)
+ok 9 - KT-436 ca âm: gpu/input/rng không chạy trong ảnh product-all ⇒ không có dòng ns.register
+ok 10 - boot 1: halt sạch (kernel thoát có kiểm soát)
+ok 11 - boot 1: không PANIC
+ok 12 - boot 1: không fault U-mode
+ok 13 - u1b: PAL lên (boot_abi=3, arch=riscv64)
+ok 14 - u1b: đọc đúng 8 ô BootCapLayout v3
+ok 15 - u1b: stdout/alloc/clock/thread đều chạy
+ok 16 - u1b: fs.vidl qua server thật mở/ghi/đọc khớp byte
+ok 17 - u1b: tệp 4 KiB ghi/đọc liền mạch (8 lô × 512 B, byte khớp)
+ok 18 - u1b: ca âm — đọc quá EOF ⇒ 0 byte, không lỗi
+ok 19 - u1b: ca âm — ghi khi buffer/FS không phục vụ ⇒ InvalidCapability có tên
+ok 20 - u1b: ca âm — server vắng ⇒ InvalidCapability (không treo)
+ok 21 - u1b: ca âm — buffer cap sai ⇒ InvalidCapability
+ok 22 - u1b: ca âm — fd quá bảng ⇒ Busy (16 fd)
+ok 23 - u1b: thread spawn TCB thật (Configure+Resume)
+ok 24 - u1b: TCB con có lượt chạy thật (proc_rt, dừng ở Exit code=42)
+ok 25 - u1b: thread join thu hồi TCB con + trả exit code
+ok 26 - u1b: ca âm — join hai lần ⇒ BadState có tên (không treo)
+ok 27 - u1b: allocator thật (Vec/String/Heap)
+ok 28 - u1b: alloc không rò — kế toán Frame trước/sau (cấp 3, trả 3)
+ok 29 - kernel: bundle cap cho ảnh exec (VSpace/IPC/buffer/TCB/SC) + ngân sách mappings
+ok 30 - u1b: clock::now khớp # shell: uptime ms= (shell=677 demo=7736)
+ok 31 - u1b: hết chương trình (# u1b: done)
+ok 32 - kernel: nạp /u1b-demo.elf TỪ ĐĨA FS (bytes=33120)
+ok 33 - boot 2: không PANIC
+ok 34 - bigfile: ghi 4 KiB (8 lô × 512 B) rồi đọc lại khớp từng byte
+ok 35 - kernel: nạp /bigfile.elf TỪ ĐĨA FS (src=fs bytes=16736)
+ok 36 - kernel: exec /bigfile.elf nguyên tử (check=1)
+ok 37 - bigfile: kernel halt sạch sau Exit
+ok 38 - boot 3: không PANIC
+ok 39 - bigfile: /big.txt trên đĩa 4096 B, SHA-256 khớp dòng evidence (host kiểm độc lập)
+ok 40 - vishell cat: đọc tệp 4 KiB > 512 B (cat ok bytes=4096)
+ok 41 - vishell cat: phiên kết thúc sạch (exit code=0)
+ok 42 - kernel: nạp /vishell.elf TỪ ĐĨA FS ở ca cat (bytes=24928)
+ok 43 - boot 4: không PANIC
+ok 44 - vishell cat: 4096 B in ra khớp TỪNG BYTE với /big.txt lấy từ đĩa
+ok 45 - ca âm: vishell cat tệp thiếu ⇒ loi NotFound có tên (line=1)
+ok 46 - ca âm: mã thoát fail-closed của phiên (shell_exit=66)
+ok 47 - ca âm: KHÔNG in 'cat ok bytes=' khi cat lỗi
+ok 48 - ca âm: không PANIC
+ok 49 - ca âm: run tệp thiếu ⇒ shell báo lỗi có tên (# shell: run …)
+ok 50 - ca âm: KHÔNG nạp được ảnh (không có '# product exec: path=/khong.elf')
+ok 51 - ca âm: không PANIC
+ok 52 - ca âm: vishell fail-closed khi thiếu kịch bản (# vishell: loi NotFound line=0)
+ok 53 - ca âm: mã thoát fail-closed của phiên (shell_exit=66)
+ok 54 - ca âm: KHÔNG có exit code=0 khi thiếu kịch bản
+ok 55 - ca âm: không PANIC
+# vishell: log=/tmp/vifast-kt424-vishell-20261206-122238-59381/main.log /tmp/vifast-kt424-vishell-20261206-122238-59381/u1b.log /tmp/vifast-kt424-vishell-20261206-122238-59381/bigfile.log /tmp/vifast-kt424-vishell-20261206-122238-59381/catbig.log /tmp/vifast-kt424-vishell-20261206-122238-59381/catmiss.log /tmp/vifast-kt424-vishell-20261206-122238-59381/missing.log /tmp/vifast-kt424-vishell-20261206-122238-59381/nous.log
+ok 56 - vishell.sh: vishell + u1b-demo + bigfile chạy thật trên ảnh product-all (7 boot, ca âm)
+VISHELL_EXIT=0
