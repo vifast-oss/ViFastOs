@@ -46,13 +46,48 @@
 //! khác của arch, và không đường nào lấy `core_bridge` trong handler ngắt ⇒ không có nghịch đảo
 //! thứ tự khoá. Mọi dòng log của caller in **sau** khi guard rơi (ngoài vùng găng).
 //!
+//! # Khoá **per-hart** cho đường cục bộ — `KT-450` (`D2-314`, `S3` p1)
+//!
+//! `bench-bkl` đo BKL bão hoà ở **~97,96 %** (`ratio_ppm ≈ 979.000`): mọi thao tác core, kể cả
+//! những thao tác **thuần cục bộ** của một hart, đều xếp hàng trên **một** khoá. `KT-450` tách
+//! ranh giới đó làm đôi:
+//!
+//! | Đường | Khoá | Thao tác | API |
+//! |---|---|---|---|
+//! | **cục bộ** | `PerHartLock[h]` **của hart h** | publish trường công bố; rút `Tier2` mailbox; ghi ring trace 32 B; đọc trạng thái cục bộ | [`with_local_hart`] |
+//! | **toàn cục** | `LOCKED` (BKL) | mọi thứ chạm sổ cái chung (sched/object/cap/IPC/VM/IRQ/IO) | [`with_machine`] |
+//! | **cả hai** (một chiều) | `LOCKED` → `PerHartLock[h]` | đường toàn cục **đọc** trạng thái cục bộ để hoà giải | [`with_machine_then_local`] |
+//!
+//! ## Luật thứ tự khoá `GlobalLock → PerHartLock[h]` — vì sao **0 deadlock**
+//!
+//! 1. **Chỉ một chiều**: cạnh duy nhất giữa hai lớp khoá là `LOCKED → PER_HART[h]`, cài đặt ở
+//!    **đúng một** chỗ ([`with_machine_then_local`]). **Mọi** điểm lấy khoá nằm trong **tệp
+//!    này** — hai static là `static` **riêng tư** của tệp, không tệp nào khác chạm được:
+//!    `LOCKED` ở [`with_machine`]/[`init`], `PER_HART[h]` ở [`with_local_hart`]/
+//!    [`with_machine_then_local`] (cộng khoá **đối chứng** riêng [`per_hart_teeth_probe`]).
+//! 2. **Per-hart là khoá lá**: guard của nó chỉ cho `&mut PerHartLocal`; closure không nhận được
+//!    `&mut Machine` ⇒ không có đường nào lấy `LOCKED` **sau** `PER_HART[h]` (và nếu ai đó gọi
+//!    `with_machine` lồng trong guard, [`with_machine`] **phát hiện tất định** qua `in_cs` của
+//!    khoá hart đó rồi panic có chẩn đoán — không treo im lặng; bộ đếm [`order_violations`]).
+//! 3. **Không lấy hai khoá per-hart cùng lúc**: mỗi hart chỉ đi qua khoá **của mình** trên đường
+//!    cục bộ; nhánh `Global → PerHart[h]` có `LOCKED` làm trọng tài nên không hai hart nào chờ
+//!    nhau theo vòng. Đồ thị khoá vì vậy là **DAG** (`Global` là gốc, `PerHart[h]` là lá rời
+//!    nhau) ⇒ không tồn tại chu trình ⇒ **không deadlock**.
+//! 4. **Chờ hữu hạn**: `PER_HART[h]` lấy bằng `lock_irqsave_bounded` (trần [`PER_HART_SPINS`]);
+//!    vượt trần ⇒ đếm [`per_hart_trips`] rồi panic có chẩn đoán (không bao giờ treo máy).
+//!
+//! Bằng chứng **đo được** nằm ở `bench-bkl.sh` chế độ `kind=perhart`: 4 hart QEMU, vòng việc
+//! **thật** (publish + rút Tier2 + trace ring + đọc cục bộ) trên khoá riêng ⇒ `overlap=0`,
+//! `in_cs=0`, `done=mask`, `ratio_ppm` từ `~979.000` (BKL) xuống **0** (< 5 %), `order=0`.
+//!
 //! `unsafe` ở đây thuộc danh sách đóng `kernel/vifast-plat-*` (D2-17): chỉ `static` + con trỏ tới
-//! chính nó, không asm/MMIO mới (phần CSR nằm ở [`crate::irq_lock`]).
+//! chính nó, không asm/MMIO mới (phần CSR nằm ở [`crate::irq_lock`]). Phần `KT-450` **không**
+//! thêm `unsafe` nào.
 
 use core::mem::MaybeUninit;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use vifast_core::{Footprint, Machine, ObjId};
+use vifast_core::{Footprint, Machine, ObjId, Published, TraceKind, TraceRing};
 use vifast_plat_common::Platform;
 
 use crate::irq_lock::{IrqMcsGuard, IrqMcsLock};
@@ -155,6 +190,256 @@ pub fn lock_ok() -> bool {
     LOCKED.ok()
 }
 
+// ---------------------------------------------------------------------------------------------
+// **KT-450** (`D2-314`, `S3` p1) — khoá **per-hart** cho đường **cục bộ**, tách khỏi BKL.
+//
+// Ranh giới + chứng minh 0 deadlock: xem mục "Khoá **per-hart** cho đường cục bộ" ở đầu tệp.
+// Tóm tắt cài đặt: `[IrqMcsLock<PerHartLocal>; MAX_HARTS]` — mỗi hart **một** khoá **riêng**
+// (MCS + lưu/tắt `sstatus.SIE`, cùng `IrqMcsLock` của KT-411/KT-336c), ba điểm vào
+// [`with_local_hart`] (chỉ khoá hart), [`with_machine_then_local`] (BKL **rồi** khoá hart) và
+// bộ phát hiện nghịch thứ tự trong [`with_machine`].
+// ---------------------------------------------------------------------------------------------
+
+/// Số hart của bảng khoá per-hart — **đúng** `MAX_HARTS = 8` của nền tảng (không nới).
+pub const PER_HART_MAX: usize = vifast_plat_common::smp::MAX_HARTS;
+
+/// Trần vòng quay khi chờ `PerHartLock[h]` — vùng găng cục bộ chỉ vài chục lệnh, trần này rộng
+/// hơn **nhiều bậc** so với thời gian giữ thật, nhưng **hữu hạn**: chờ quá ⇒ panic có chẩn đoán
+/// thay vì treo máy (`lock_irqsave_bounded`, cùng triết lý `irq_lock`).
+pub const PER_HART_SPINS: u32 = 1 << 24;
+
+/// Trạng thái **cục bộ của một hart** — chỉ với tới được khi giữ [`PerHartLock`] của hart đó.
+///
+/// Đây là bốn thao tác thuộc ranh giới **cục bộ** (`D2-314`): publish trường công bố, rút
+/// `Tier2` mailbox của chính hart, ghi ring trace 32 B, đọc trạng thái cục bộ. Không thao tác
+/// nào chạm sổ cái chung của [`Machine`] ⇒ **không** cần BKL.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PerHartLocal {
+    /// Trường **công bố** của hart này (`idle`, `cur_prio`) — hart sở hữu **ghi**, hart khác chỉ
+    /// **đọc** (luật 3 §4.16); đường đọc của hart khác đi qua [`with_machine_then_local`].
+    pub published: Published,
+    /// Số message `Tier2` **đã rút** khỏi ring của hart này (chỉ hart sở hữu rút — §4.10.3).
+    pub drained: u32,
+    /// Số lần ring `Tier2` của hart này **đầy** (cờ `OVERFLOW` ⇒ người nhận phải quét lại).
+    pub overflowed: u32,
+    /// Số bản ghi trace 32 B **đã ghi** cho hart này.
+    pub traced: u32,
+    /// Số lần **đọc** trạng thái cục bộ.
+    pub reads: u32,
+    /// Tổng kiểm tra các lần đọc — chứng minh giá trị đọc được **dùng** thật (không bị DCE).
+    pub checksum: u64,
+}
+
+impl PerHartLocal {
+    /// Trạng thái rỗng: hart **rảnh**, chưa rút/ghi gì.
+    pub const EMPTY: Self = Self {
+        published: Published {
+            idle: true,
+            cur_prio: 0,
+        },
+        drained: 0,
+        overflowed: 0,
+        traced: 0,
+        reads: 0,
+        checksum: 0,
+    };
+
+    /// **Publish cục bộ** — ghi `(idle, prio)` vào ô công bố **của hart này** (một người ghi).
+    pub fn publish_local(&mut self, idle: bool, prio: u8) {
+        self.published = Published {
+            idle,
+            cur_prio: prio,
+        };
+    }
+
+    /// **Rút `Tier2` mailbox** của hart `hart` — rút **toàn bộ** message đang chờ; trả số message.
+    ///
+    /// Ring là **MPSC** ([`vifast_sync::Mailbox`]): nhiều hart `post`, **chỉ** hart sở hữu `drain`
+    /// ⇒ không cần khoá cho phía gửi; phía rút được tuần tự hoá bởi `PerHartLock[hart]` (một
+    /// người rút).
+    pub fn drain_tier2(&mut self, hart: usize) -> usize {
+        let d = vifast_plat_common::ipi::TIER2_MAILBOXES
+            .get(hart)
+            .drain(|_msg| {});
+        self.drained = self
+            .drained
+            .wrapping_add(u32::try_from(d.messages).unwrap_or(u32::MAX));
+        if d.overflowed {
+            self.overflowed = self.overflowed.wrapping_add(1);
+        }
+        d.messages
+    }
+
+    /// **Ghi ring trace** 32 B cho hart `hart` (`D2-09`: luôn bật, không cờ tắt).
+    pub fn trace_local(&mut self, hart: usize, kind: TraceKind, tcb: u32, a: u64, b: u64) {
+        // Handle ZST: ring **thật** nằm ở `vifast_sync::kernel_ring::RING` (NOLOAD `.corespace`).
+        TraceRing::new().push(hart, now_ns(), kind, tcb, a, b);
+        self.traced = self.traced.wrapping_add(1);
+    }
+
+    /// **Đọc trạng thái cục bộ** — trả `published` **và** trộn giá trị vào [`Self::checksum`]
+    /// (một phép đọc không dùng sẽ bị DCE — tổng kiểm tra làm giá trị "thoát").
+    pub fn read_state(&mut self) -> Published {
+        self.reads = self.reads.wrapping_add(1);
+        let p = self.published;
+        self.checksum = self.checksum.rotate_left(7)
+            ^ ((self.reads as u64) << 8)
+            ^ u64::from(p.cur_prio)
+            ^ (u64::from(p.idle) << 63);
+        p
+    }
+}
+
+/// Khoá của **một hart**: `IrqMcsLock` (MCS + lưu/tắt `sstatus.SIE`) giữ `PerHartLocal` của nó.
+pub type PerHartLock = IrqMcsLock<PerHartLocal>;
+
+/// Bảng khoá **per-hart** (`D2-314`, `KT-450`): mỗi hart **một** khoá **riêng** cho đường cục bộ.
+///
+/// Không nằm trong [`Machine`] (layout `StaticStore` **không đổi**: `181.424 B`) và không nằm
+/// trong `.corespace`: đây là **khoá + trạng thái cục bộ của nền tảng**, cùng lớp với [`LOCKED`].
+///
+/// Statics tĩnh học `[IrqMcsLock<PerHartLocal>; 8]` dựng bằng `const {}` (repeat expression) —
+/// không cần `Copy`, không cần `unsafe`, không cấp phát.
+static PER_HART: [PerHartLock; PER_HART_MAX] =
+    [const { PerHartLock::new(PerHartLocal::EMPTY) }; PER_HART_MAX];
+
+/// Số lần phát hiện **nghịch thứ tự khoá** (`PerHartLock → GlobalLock`) — phải luôn `0`.
+static ORDER_VIOLATIONS: AtomicU32 = AtomicU32::new(0);
+
+/// Số lần chờ `PerHartLock[h]` vượt trần [`PER_HART_SPINS`] — phải luôn `0`.
+static PER_HART_TRIPS: AtomicU32 = AtomicU32::new(0);
+
+/// Khoá **đối chứng dương**: chứng minh `PerHartLock` **có răng** (từ chối `try_lock` khi đang
+/// giữ, bộ đếm `contended`/`acquired` đếm thật) — cùng khuôn `LOCKED` nhưng chỉ dùng cho phép thử.
+static PER_HART_PROBE: IrqMcsLock<()> = IrqMcsLock::new(());
+
+#[inline]
+fn hart_slot(hart: usize) -> usize {
+    // Hart ngoài dải ⇒ slot 0 (cùng quy ước `PerHartTier2::get`); `MAX_HARTS = 8` nên
+    // `-1` không thể tràn (`PER_HART_MAX >= 1`).
+    if hart < PER_HART_MAX {
+        hart
+    } else {
+        0
+    }
+}
+
+/// `true` ⇔ hart `hart` **đang giữ** `PerHartLock` của chính nó.
+///
+/// Dùng làm **đối chứng dương** cho bộ phát hiện nghịch thứ tự: gọi từ **trong** [`with_local_hart`]
+/// hàm này **phải** trả `true` (nếu không, bộ phát hiện là vô nghĩa); gọi khi **không** hart nào
+/// giữ khoá đó (ví dụ trước khi đo) **phải** trả `false`. Bản thân nó chỉ đọc `in_cs` của khoá —
+/// không lấy khoá.
+pub fn order_inversion_risk(hart: usize) -> bool {
+    PER_HART[hart_slot(hart)].in_cs() != 0
+}
+
+/// Số lần phát hiện nghịch thứ tự khoá (kỳ vọng `0` — xem [`order_inversion_risk`]).
+pub fn order_violations() -> u32 {
+    ORDER_VIOLATIONS.load(Ordering::Relaxed)
+}
+
+/// Số lần chờ `PerHartLock[h]` vượt trần (kỳ vọng `0`).
+pub fn per_hart_trips() -> u32 {
+    PER_HART_TRIPS.load(Ordering::Relaxed)
+}
+
+/// **Đường cục bộ** — chạy `f` với trạng thái cục bộ của `hart` **chỉ** dưới `PerHartLock[hart]`.
+///
+/// **Không** lấy BKL: đó là toàn bộ mục đích của `KT-450`. Closure **không** nhận `&mut Machine`
+/// ⇒ không có đường nào lấy `LOCKED` bên trong (nếu caller cố ý gọi [`with_machine`] lồng, bộ
+/// phát hiện ở đó panic có chẩn đoán).
+///
+/// Chờ bằng `lock_irqsave_bounded` ([`PER_HART_SPINS`]): hết trần ⇒ đếm [`per_hart_trips`] rồi
+/// panic — deadlock thành **đỏ có chẩn đoán**, không treo im lặng.
+pub fn with_local_hart<R>(hart: usize, f: impl FnOnce(&mut PerHartLocal) -> R) -> R {
+    let h = hart_slot(hart);
+    match PER_HART[h].lock_irqsave_bounded(PER_HART_SPINS) {
+        Some(mut guard) => f(&mut guard),
+        None => {
+            PER_HART_TRIPS.fetch_add(1, Ordering::Relaxed);
+            panic!("core_bridge: PerHartLock[{}] vuot tran cho", h)
+        }
+    }
+}
+
+/// **Đường toàn cục đọc trạng thái cục bộ** — lấy **BKL trước**, rồi `PerHartLock[hart]`.
+///
+/// Đây là **cạnh duy nhất** giữa hai lớp khoá, và nó đi đúng chiều `GlobalLock → PerHartLock[h]`
+/// (xem chứng minh ở đầu tệp). Closure nhận cả `&mut Machine` và `&mut PerHartLocal` để đường
+/// toàn cục **hoà giải** giá trị cục bộ (ví dụ ghi một bản ghi trace của `Machine`).
+pub fn with_machine_then_local<R>(
+    hart: usize,
+    f: impl FnOnce(&mut Machine, &mut PerHartLocal) -> R,
+) -> R {
+    let h = hart_slot(hart);
+    with_machine(|m| match PER_HART[h].lock_irqsave_bounded(PER_HART_SPINS) {
+        Some(mut guard) => f(m, &mut guard),
+        None => {
+            PER_HART_TRIPS.fetch_add(1, Ordering::Relaxed);
+            panic!(
+                "core_bridge: PerHartLock[{}] vuot tran cho (Global->PerHart)",
+                h
+            )
+        }
+    })
+}
+
+/// Số liệu **gộp** của bảng khoá per-hart.
+///
+/// `contended = 0` là **kết quả mong đợi** trên đường cục bộ: mỗi hart chỉ lấy khoá **của mình**.
+/// `in_cs = 0`/`overlap = 0` phải đúng **sau** khi mọi hart xong (đọc khi một guard còn sống sẽ
+/// thấy `in_cs > 0` — đó là lý do bench chỉ đọc sau `done == mask`).
+pub fn per_hart_stats() -> LockReport {
+    let mut r = LockReport {
+        acquired: 0,
+        contended: 0,
+        in_cs: 0,
+        overlap: 0,
+    };
+    let mut h = 0;
+    while h < PER_HART_MAX {
+        r.acquired = r.acquired.saturating_add(PER_HART[h].acquired());
+        r.contended = r.contended.saturating_add(PER_HART[h].contended());
+        r.in_cs = r.in_cs.saturating_add(PER_HART[h].in_cs());
+        r.overlap = r.overlap.saturating_add(PER_HART[h].overlap());
+        h += 1;
+    }
+    r
+}
+
+/// **Đối chứng dương cho "khoá có răng"** — trả `true` ⇔ cả ba điều sau đúng:
+///
+/// 1. đang giữ khoá thì `try_lock` bị **từ chối** (không phải khoá rỗng/không chặn);
+/// 2. bộ đếm `contended` của khoá **tăng thật** (bộ đếm không phải hằng 0 trang trí);
+/// 3. sau khi nhả, khoá lấy lại **được** (không bị kẹt).
+///
+/// Khoá dùng là [`PER_HART_PROBE`] (riêng) nên phép thử **không** làm bẩn bộ đếm của đường cục
+/// bộ đang đo.
+pub fn per_hart_teeth_probe() -> bool {
+    let guard = PER_HART_PROBE.lock_irqsave();
+    let refused = PER_HART_PROBE.try_lock_irqsave().is_none();
+    let counted = PER_HART_PROBE.contended() >= 1;
+    drop(guard);
+    let released = PER_HART_PROBE.try_lock_irqsave().is_some();
+    refused && counted && released
+}
+
+/// Gửi **một** message `Msg::Wake` vào ring `Tier2` của `target`.
+///
+/// Ring là **MPSC** (`vifast_sync::Mailbox`): nhiều hart **gửi**, **một** hart (chủ ring) rút —
+/// phía gửi không cần khoá. Trả `true` ⇔ message **vào** ring (`PostOutcome::Delivered`); ring
+/// đầy ⇒ `false` + cờ `OVERFLOW` bật (người nhận phải quét lại toàn phần — giao thức
+/// `HartTier2`).
+pub fn tier2_wake(target: usize, tcb: u32) -> bool {
+    let hart = u16::try_from(target).unwrap_or(0);
+    let msg = vifast_sync::Msg::Wake { hart, tcb };
+    let send = vifast_plat_common::ipi::TIER2_MAILBOXES
+        .get(target)
+        .send(msg);
+    send.outcome.delivered()
+}
+
 /// Địa chỉ của `Machine` — TAP dùng để chứng minh static nằm trong **vùng ảnh kernel**.
 pub fn machine_addr() -> u64 {
     core::ptr::addr_of!(MACHINE) as u64
@@ -215,6 +500,20 @@ impl CoreReport {
 /// `init()` chưa chạy thì `MACHINE` chưa được ghi — mọi caller trong repo luôn gọi [`init`] trước
 /// (ảnh sản phẩm và ảnh test đều `init` ngay sau object layer). Debug build có assert.
 pub fn with_machine<R>(f: impl FnOnce(&mut Machine) -> R) -> R {
+    // **`KT-450`** — **bộ phát hiện nghịch thứ tự khoá** (một phép đọc `tp` + một `load` relaxed;
+    // không RMW, không đường mới). Luật là `GlobalLock → PerHartLock[h]` **một chiều**: nếu hart
+    // này **đang giữ** `PerHartLock` của chính nó mà lại vào `with_machine` thì đó là cạnh
+    // **nghịch** — hart khác có thể đang giữ BKL và chờ đúng `PerHartLock[hart]` ⇒ **vòng khoá**
+    // ⇒ deadlock. Phát hiện **tất định** (không xác suất): `in_cs` của khoá hart này khác `0`.
+    // Ghi bộ đếm rồi panic **có chẩn đoán** — "deadlock thành đỏ có chẩn đoán, không treo im
+    // lặng" (cùng triết lý [`IrqMcsLock::lock_irqsave_bounded`]). Trên đường đúng (kể cả đường
+    // `Global → PerHart` của [`with_machine_then_local`]) `in_cs` của hart **này** là `0` tại
+    // đây, nên nhánh này không bao giờ chạy — bench `kind=perhart` in `order=0` làm bằng chứng.
+    let me = hart_slot(crate::smp::current_hart());
+    if PER_HART[me].in_cs() != 0 {
+        ORDER_VIOLATIONS.fetch_add(1, Ordering::Relaxed);
+        panic!("core_bridge: nghich thu tu khoa PerHart[{}] -> Global", me);
+    }
     // Guard giữ tới hết closure: tắt `sstatus.SIE` **trước** khi chờ khoá, nhả khoá **trước** khi
     // khôi phục `SIE` (thứ tự bắt buộc của `irq_lock`). `_guard` rơi ở cuối hàm ⇒ cả đường panic.
     let _guard: IrqMcsGuard<'_, ()> = LOCKED.lock_irqsave();
