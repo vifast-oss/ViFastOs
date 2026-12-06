@@ -39,12 +39,21 @@
 # đọc **quá** EOF ⇒ `0` byte không lỗi, và **ghi** khi FS không phục vụ buffer ⇒
 # `InvalidCapability` **có tên** (không giả vờ thành công).
 #
+# **`KT-444`** (`D2-313`) — **ứng dụng mẫu `bigfile`** (chương trình riêng của ảnh, dựng bằng cargo
+# với đúng bộ cờ LTO/`opt-level=z`) ghi `/big.txt` **4 KiB** từ U-mode bằng client `fs.vidl` của
+# `u1b-std`, đọc lại **so từng byte** và in
+# `# bigfile: write=4096 read=4096 match=1 chunks=8 sha=<hex> ok=1`. Runner lấy tệp **từ đĩa** bằng
+# `vifast-fsutil` và tự kiểm `shasum -a 256` ⇒ digest của khách được đối chiếu **độc lập**. Sau đó
+# **`cat /big.txt`** trong `vishell.elf` đọc lại > 512 B (từng lô 24 B của giao thức FS) và in
+# `# vishell: cat ok bytes=4096`; runner trích đúng 4096 B trong log UART rồi `cmp` với tệp trên
+# đĩa. Ca âm: `cat /khong.txt` ⇒ `# vishell: loi NotFound line=1` + `shell_exit=66`.
+#
 # # Bằng chứng TAP
 #
 # `1..N` + `ok n - <nhãn>`; exit 0 = xanh, 1 = đỏ, 2 = lỗi môi trường/thiếu công cụ.
 #
 # Dùng:
-#   bash v2/test/boot/vishell.sh                # build ảnh + ELF, 4 lần boot QEMU
+#   bash v2/test/boot/vishell.sh                # build ảnh + ELF (kèm bigfile), 7 lần boot QEMU
 #   bash v2/test/boot/vishell.sh --no-build     # dùng ảnh/ELF đã build
 #   KT424_IMAGE=<ảnh> KT424_LOGDIR=/tmp/kt424 bash v2/test/boot/vishell.sh
 set -u
@@ -63,6 +72,8 @@ TIMEOUT_DS=400
 QEMU=""
 SBI=""
 FSUTIL=""
+BIGFILE_ELF=""
+BIG_TXT=""
 
 die() {
     echo "vishell: $*" >&2
@@ -145,6 +156,36 @@ build_fsutil() {
     [ -x "$FSUTIL" ] || die "không thấy $FSUTIL"
 }
 
+# **`KT-444`** — dựng `bigfile.elf` bằng **cargo** (member `vifast-programs`), đúng bộ cờ kích
+# thước mà `build-demo.sh`/`build-probe.sh` dùng cho ảnh `exec`: linker script `init.ld` của
+# riscv64 (VA user `0x4000_0000`), `--cfg rt_alloc` cho shim/DMA, `opt-level=z` + LTO + `strip`.
+# Vì sao không dựa `build.rs` của kernel: danh sách ứng dụng nhúng nằm ở `v2/kernel/**` — ngoài
+# phạm vi `KT-444`; đây đúng đường **ELF từ FS** mà runner seed bằng `vifast-fsutil`.
+build_bigfile() {
+    BIGFILE_ELF="${KT444_BIGFILE_ELF:-$ELFS/bigfile.elf}"
+    if [ "$BUILD" = 0 ] && [ -f "$BIGFILE_ELF" ]; then return 0; fi
+    command -v cargo >/dev/null 2>&1 || die "không có cargo (cần build bigfile.elf)"
+    local lds="$V2_ROOT/kernel/vifast-kbin-riscv64/init/init.ld"
+    [ -f "$lds" ] || die "không thấy linker script $lds"
+    local td="${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}"
+    (
+        cd "$REPO" &&
+            CARGO_TARGET_DIR="$td" \
+                RUSTFLAGS="--cfg rt_alloc --check-cfg=cfg(rt_alloc) --check-cfg=cfg(test) -C link-arg=-T$lds -C strip=symbols ${RUSTFLAGS:-}" \
+                cargo build --manifest-path "$V2_ROOT/user/Cargo.toml" -p vifast-programs \
+                --bin bigfile --target "$TARGET" --release \
+                --config 'profile.release.panic="abort"' \
+                --config 'profile.release.opt-level="z"' \
+                --config 'profile.release.lto=true' \
+                --config 'profile.release.codegen-units=1' \
+                --config 'profile.release.debug=0'
+    ) >"$LOGDIR/bigfile-build.log" 2>&1 ||
+        die "build bigfile.elf FAIL (xem $LOGDIR/bigfile-build.log)"
+    mkdir -p "$(dirname "$BIGFILE_ELF")" || die "không tạo được thư mục cho $BIGFILE_ELF"
+    cp -f "$td/$TARGET/release/bigfile" "$BIGFILE_ELF" || die "không copy được bigfile.elf"
+    [ -f "$BIGFILE_ELF" ] || die "không thấy $BIGFILE_ELF sau build"
+}
+
 # Kịch bản ViScript của ca dương — đúng bộ lệnh đã đo ở `KT-424b` (echo/set/while/if/mkdir/
 # write/cat/ls/rm); chạy **một** lần để seed `/vishell.vs`.
 script_main() {
@@ -167,20 +208,55 @@ ls /vsdir
 VS
 }
 
-# `seed_disk <đĩa> <có-script: 0|1>` — seed ELF (và kịch bản) lên đĩa FS rồi đọc lại **từng
-# byte** trên host trước khi boot (không tin bước ghi).
+# **`KT-444`** — kịch bản `cat /big.txt`: tệp 4 KiB **do bigfile.elf ghi từ U-mode**, runner lấy
+# từ đĩa rồi seed lại vào ca này (chuỗi chứng cứ: khách ghi → host lấy → khách khác đọc).
+script_cat() {
+    cat <<'VS'
+cat /big.txt
+VS
+}
+
+# **`KT-444`** — ca âm: `cat` tệp **không tồn tại** ⇒ lỗi có tên, không in `cat ok bytes=`.
+script_cat_missing() {
+    cat <<'VS'
+cat /khong.txt
+VS
+}
+
+# `seed_disk <đĩa> <script: main|cat|catmiss|-> <bigfile: 0|1> <bigtxt: 0|1>` — seed ELF (và
+# kịch bản/tệp mẫu) lên đĩa FS rồi đọc lại **từng byte** trên host trước khi boot (không tin bước
+# ghi). `-` = không seed `/vishell.vs` (ca âm thiếu kịch bản); `bigtxt` = `/big.txt` do chính
+# `bigfile.elf` ghi ra ở boot trước, runner lấy từ đĩa rồi seed lại cho ca `cat`.
 seed_disk() {
-    local disk="$1" with_script="$2"
+    local disk="$1" script="$2" with_bigfile="$3" with_bigtxt="$4"
     rm -f "$disk"
     dd if=/dev/zero of="$disk" bs=1024 count=4096 >/dev/null 2>&1 || return 1
     "$FSUTIL" mkfs "$disk" >/dev/null || return 1
     "$FSUTIL" put-file "$disk" "/vishell.elf" "$ELFS/vishell.elf" || return 1
     "$FSUTIL" put-file "$disk" "/u1b-demo.elf" "$ELFS/u1b-demo.elf" || return 1
-    if [ "$with_script" = 1 ]; then
-        script_main >"$LOGDIR/vishell.vs"
+    if [ "$with_bigfile" = 1 ]; then
+        [ -f "$BIGFILE_ELF" ] || return 1
+        "$FSUTIL" put-file "$disk" "/bigfile.elf" "$BIGFILE_ELF" || return 1
+        "$FSUTIL" get "$disk" "/bigfile.elf" >"$LOGDIR/bigfile.elf.get" || return 1
+        cmp -s "$LOGDIR/bigfile.elf.get" "$BIGFILE_ELF" || return 1
+    fi
+    case "$script" in
+    main) script_main >"$LOGDIR/vishell.vs" ;;
+    cat) script_cat >"$LOGDIR/vishell.vs" ;;
+    catmiss) script_cat_missing >"$LOGDIR/vishell.vs" ;;
+    -) : ;;
+    *) return 1 ;;
+    esac
+    if [ "$script" != "-" ]; then
         "$FSUTIL" put-file "$disk" "/vishell.vs" "$LOGDIR/vishell.vs" || return 1
         "$FSUTIL" get "$disk" "/vishell.vs" >"$LOGDIR/vishell.vs.get" || return 1
         cmp -s "$LOGDIR/vishell.vs.get" "$LOGDIR/vishell.vs" || return 1
+    fi
+    if [ "$with_bigtxt" = 1 ]; then
+        [ -f "$BIG_TXT" ] || return 1
+        "$FSUTIL" put-file "$disk" "/big.txt" "$BIG_TXT" || return 1
+        "$FSUTIL" get "$disk" "/big.txt" >"$LOGDIR/big.txt.seed.get" || return 1
+        cmp -s "$LOGDIR/big.txt.seed.get" "$BIG_TXT" || return 1
     fi
     "$FSUTIL" get "$disk" "/vishell.elf" >"$LOGDIR/vishell.elf.get" || return 1
     cmp -s "$LOGDIR/vishell.elf.get" "$ELFS/vishell.elf" || return 1
@@ -188,15 +264,17 @@ seed_disk() {
     cmp -s "$LOGDIR/u1b.elf.get" "$ELFS/u1b-demo.elf" || return 1
 }
 
-# `boot_case <tên> <có-script: 0|1> <dòng lệnh shell>` — một boot sạch tới prompt `shell>`, gõ
-# đúng **một** dòng lệnh, chờ kernel halt (hoặc hết hạn), rồi `kill` **PID của mình**.
+# `boot_case <tên> <script: main|cat|catmiss|-> <bigfile: 0|1> <bigtxt: 0|1> <dòng lệnh shell>` —
+# một boot sạch tới prompt `shell>`, gõ đúng **một** dòng lệnh, chờ dòng kết thúc của phiên hoặc
+# kernel halt (hết hạn thì thôi), rồi `kill` **PID của mình**.
 boot_case() {
-    local name="$1" with_script="$2" cmd="$3"
+    local name="$1" script="$2" with_bigfile="$3" with_bigtxt="$4" cmd="$5"
     local disk="$LOGDIR/disk.$name.img"
     local log="$LOGDIR/$name.log"
     local fifo="$LOGDIR/fifo.$name.$$"
     local pid waited
-    seed_disk "$disk" "$with_script" || die "seed đĩa ($name) bằng vifast-fsutil FAIL"
+    seed_disk "$disk" "$script" "$with_bigfile" "$with_bigtxt" ||
+        die "seed đĩa ($name) bằng vifast-fsutil FAIL"
     mkfifo "$fifo" || die "không tạo được FIFO"
     : >"$log"
     (exec "$QEMU" -machine virt,aia=none,aclint=on -bios "$SBI" -kernel "$IMAGE" -nographic \
@@ -222,6 +300,7 @@ boot_case() {
             has "$log" '^# vishell: exit code=' && break
             has "$log" '^# vishell: loi ' && break
             has "$log" '^# u1b: done$' && break
+            has "$log" '^# bigfile: ' && break
             has "$log" '^# shell: run ' && break
             kill -0 "$pid" 2>/dev/null || break
             sleep 0.1
@@ -241,28 +320,44 @@ boot_case() {
     echo "$log"
 }
 
+# SHA-256 của một tệp trên host — nguồn kiểm **độc lập** cho digest mà `bigfile.elf` in ra.
+sha256_file() {
+    if command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$1" | awk '{print $1}'
+    elif command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
+    else
+        return 1
+    fi
+}
+
 main() {
     find_qemu
     build_image
     build_fsutil
+    build_bigfile
     [ -f "$ELFS/vishell.elf" ] || die "không thấy $ELFS/vishell.elf (bật feature product-apps rồi build release)"
     [ -f "$ELFS/u1b-demo.elf" ] || die "không thấy $ELFS/u1b-demo.elf"
-    local vs_bytes u1b_bytes
+    local vs_bytes u1b_bytes bf_bytes
+    # Tệp `/big.txt` **do bigfile.elf ghi** được runner lấy lại từ đĩa vào đây (boot 3) rồi seed
+    # vào đĩa của ca `cat` (boot 4) — chuỗi bằng chứng khép kín: khách ghi → host lấy → khách đọc.
+    BIG_TXT="$LOGDIR/big.txt.get"
     vs_bytes="$(wc -c <"$ELFS/vishell.elf" | tr -d ' ')"
     u1b_bytes="$(wc -c <"$ELFS/u1b-demo.elf" | tr -d ' ')"
-    echo "# vishell: image=$IMAGE vishell.elf=$vs_bytes B u1b-demo.elf=$u1b_bytes B"
-    # Trần **40 KiB** của `run` (`shell::MAX_RUN_BYTES`) + ngân sách `Tcb.Exec` (8 slot mapping
+    bf_bytes="$(wc -c <"$BIGFILE_ELF" | tr -d ' ')"
+    echo "# vishell: image=$IMAGE vishell.elf=$vs_bytes B u1b-demo.elf=$u1b_bytes B bigfile.elf=$bf_bytes B"
+    # Trần **40 KiB** của `run` (`shell::MAX_RUN_BYTES`) + ngân sách `Tcb.Exec` (ít slot mapping
     # còn lại, stack 1 trang): ELF lớn hơn 40 KiB bị shell từ chối **trước** khi boot.
     local limit=$((40 * 1024))
-    if [ "$vs_bytes" -le "$limit" ] && [ "$u1b_bytes" -le "$limit" ]; then
-        good "kích thước ELF trong trần run (vishell=$vs_bytes ≤ $limit, u1b=$u1b_bytes ≤ $limit)"
+    if [ "$vs_bytes" -le "$limit" ] && [ "$u1b_bytes" -le "$limit" ] && [ "$bf_bytes" -le "$limit" ]; then
+        good "kích thước ELF trong trần run (vishell=$vs_bytes, u1b=$u1b_bytes, bigfile=$bf_bytes ≤ $limit)"
     else
-        bad "ELF vượt trần run ($vs_bytes/$u1b_bytes > $limit)"
+        bad "ELF vượt trần run ($vs_bytes/$u1b_bytes/$bf_bytes > $limit)"
     fi
 
     # ---- boot 1: ca dương `vishell.elf` (đọc /vishell.vs qua FS U-mode) ----
     local log1
-    log1="$(boot_case main 1 'run /vishell.elf')"
+    log1="$(boot_case main main 0 0 'run /vishell.elf')"
     check "vishell: lên U-mode (# vishell: up impl=probe)" "$log1" '^# vishell: up impl=probe$'
     check "vishell: nạp /vishell.vs qua FS U-mode (bytes>0)" "$log1" \
         '^# vishell: script path=/vishell\.vs bytes=[1-9][0-9]*$'
@@ -288,7 +383,7 @@ main() {
     # **`KT-428`** — gõ `uptime` **trước** `run` để đối chiếu `clock::now` (syscall 11) với
     # `# shell: uptime ms=` của shell trong **cùng** một boot (hai dòng, cùng nguồn `ClockRead`).
     local log2
-    log2="$(boot_case u1b 0 'uptime
+    log2="$(boot_case u1b - 0 0 'uptime
 run /u1b-demo.elf')"
     check "u1b: PAL lên (boot_abi=3, arch=riscv64)" "$log2" '^# u1b: pal up boot_abi=3 arch=riscv64$'
     check "u1b: đọc đúng 8 ô BootCapLayout v3" "$log2" \
@@ -347,26 +442,90 @@ run /u1b-demo.elf')"
         "^# product exec: path=/u1b-demo\\.elf src=fs bytes=${u1b_bytes} "
     check_absent "boot 2: không PANIC" "$log2" '^PANIC'
 
-    # ---- boot 3: ca âm — `run` tệp KHÔNG có trên đĩa (fail-closed ở tầng shell) ----
+    # ---- boot 3: `KT-444` — ứng dụng mẫu `bigfile.elf`: `/big.txt` 4 KiB qua `fs.vidl` ----
     local log3
-    log3="$(boot_case missing 0 'run /khong.elf')"
-    check "ca âm: run tệp thiếu ⇒ shell báo lỗi có tên (# shell: run …)" "$log3" '^# shell: run '
-    check_absent "ca âm: KHÔNG nạp được ảnh (không có '# product exec: path=/khong.elf')" "$log3" \
-        '^# product exec: path=/khong\.elf '
-    check_absent "ca âm: không PANIC" "$log3" '^PANIC'
+    log3="$(boot_case bigfile - 1 0 'run /bigfile.elf')"
+    check "bigfile: ghi 4 KiB (8 lô × 512 B) rồi đọc lại khớp từng byte" "$log3" \
+        '^# bigfile: write=4096 read=4096 match=1 chunks=8 sha=[0-9a-f]{64} ok=1$'
+    check "kernel: nạp /bigfile.elf TỪ ĐĨA FS (src=fs bytes=$bf_bytes)" "$log3" \
+        "^# product exec: path=/bigfile\\.elf src=fs bytes=${bf_bytes} "
+    check "kernel: exec /bigfile.elf nguyên tử (check=1)" "$log3" \
+        '^# product exec: path=/bigfile\.elf .*check=1$'
+    check "bigfile: kernel halt sạch sau Exit" "$log3" '^# product halt:'
+    check_absent "boot 3: không PANIC" "$log3" '^PANIC'
+    # Tệp **do khách ghi** được lấy lại từ đĩa bằng `vifast-fsutil`; `sha256_file` (host) kiểm
+    # **độc lập** digest mà `bigfile.elf` in ra — không tin số tự khai.
+    local bf_sha host_sha bf_size
+    bf_sha="$(LC_ALL=C grep -a -oE '^# bigfile: write=4096 read=4096 match=1 chunks=8 sha=[0-9a-f]{64} ok=1$' "$log3" |
+        head -1 | sed -E 's/.*sha=([0-9a-f]{64}).*/\1/')"
+    "$FSUTIL" get "$LOGDIR/disk.bigfile.img" "/big.txt" >"$BIG_TXT" ||
+        die "get /big.txt từ đĩa bigfile FAIL"
+    bf_size="$(wc -c <"$BIG_TXT" | tr -d ' ')"
+    host_sha="$(sha256_file "$BIG_TXT" || true)"
+    if [ "$bf_size" = 4096 ] && [ -n "$bf_sha" ] && [ "$bf_sha" = "$host_sha" ]; then
+        good "bigfile: /big.txt trên đĩa 4096 B, SHA-256 khớp dòng evidence (host kiểm độc lập)"
+    else
+        bad "bigfile: /big.txt trên đĩa lệch (bytes=${bf_size:-?} guest_sha=${bf_sha:-?} host_sha=${host_sha:-?})"
+    fi
 
-    # ---- boot 4: ca âm — `vishell.elf` chạy khi THIẾU /vishell.vs (lỗi của chính chương trình) ----
+    # ---- boot 4: `KT-444` — `vishell` `cat /big.txt` > 512 B, đọc chính tệp bigfile đã ghi ----
     local log4
-    log4="$(boot_case nous 0 'run /vishell.elf')"
-    check "ca âm: vishell fail-closed khi thiếu kịch bản (# vishell: loi NotFound line=0)" "$log4" \
-        '^# vishell: loi NotFound line=[0-9]+$'
-    check "ca âm: mã thoát fail-closed của phiên (shell_exit=66)" "$log4" 'shell_exit=66'
-    check_absent "ca âm: KHÔNG có exit code=0 khi thiếu kịch bản" "$log4" '^# vishell: exit code=0$'
-    check_absent "ca âm: không PANIC" "$log4" '^PANIC'
+    log4="$(boot_case catbig cat 0 1 'run /vishell.elf')"
+    check "vishell cat: đọc tệp 4 KiB > 512 B (cat ok bytes=4096)" "$log4" \
+        '^# vishell: cat ok bytes=4096$'
+    check "vishell cat: phiên kết thúc sạch (exit code=0)" "$log4" '^# vishell: exit code=0$'
+    check "kernel: nạp /vishell.elf TỪ ĐĨA FS ở ca cat (bytes=$vs_bytes)" "$log4" \
+        "^# product exec: path=/vishell\\.elf src=fs bytes=${vs_bytes} "
+    check_absent "boot 4: không PANIC" "$log4" '^PANIC'
+    # Trích **đúng 4096 B** ngay trước dòng `# vishell: cat ok bytes=4096` trong log UART rồi so
+    # **từng byte** với `/big.txt` mà bigfile đã ghi (tệp host lấy từ đĩa ở boot 3).
+    local cat_off cat_start cat_bytes ok_cat
+    cat_off="$(LC_ALL=C grep -a -bo '# vishell: cat ok bytes=4096' "$log4" | head -1 | cut -d: -f1)"
+    ok_cat=0
+    cat_bytes=""
+    if [ -n "$cat_off" ] && [ "$cat_off" -ge 4097 ]; then
+        cat_start=$((cat_off - 4097))
+        tail -c "+$((cat_start + 1))" "$log4" | head -c 4096 >"$LOGDIR/cat.big.get" || true
+        cat_bytes="$(wc -c <"$LOGDIR/cat.big.get" | tr -d ' ')"
+        if [ "$cat_bytes" = 4096 ] && cmp -s "$LOGDIR/cat.big.get" "$BIG_TXT"; then
+            ok_cat=1
+        fi
+    fi
+    if [ "$ok_cat" = 1 ]; then
+        good "vishell cat: 4096 B in ra khớp TỪNG BYTE với /big.txt lấy từ đĩa"
+    else
+        bad "vishell cat: nội dung in ra lệch /big.txt (offset=${cat_off:-?} bytes=${cat_bytes:-?})"
+    fi
 
-    echo "# vishell: log=$log1 $log2 $log3 $log4"
+    # ---- boot 5: `KT-444` ca âm — `cat` tệp KHÔNG tồn tại: lỗi có tên, không in `cat ok` ----
+    local log5
+    log5="$(boot_case catmiss catmiss 0 0 'run /vishell.elf')"
+    check "ca âm: vishell cat tệp thiếu ⇒ loi NotFound có tên (line=1)" "$log5" \
+        '^# vishell: loi NotFound line=1$'
+    check "ca âm: mã thoát fail-closed của phiên (shell_exit=66)" "$log5" 'shell_exit=66'
+    check_absent "ca âm: KHÔNG in 'cat ok bytes=' khi cat lỗi" "$log5" '^# vishell: cat ok bytes='
+    check_absent "ca âm: không PANIC" "$log5" '^PANIC'
+
+    # ---- boot 6: ca âm — `run` tệp KHÔNG có trên đĩa (fail-closed ở tầng shell) ----
+    local log6
+    log6="$(boot_case missing - 0 0 'run /khong.elf')"
+    check "ca âm: run tệp thiếu ⇒ shell báo lỗi có tên (# shell: run …)" "$log6" '^# shell: run '
+    check_absent "ca âm: KHÔNG nạp được ảnh (không có '# product exec: path=/khong.elf')" "$log6" \
+        '^# product exec: path=/khong\.elf '
+    check_absent "ca âm: không PANIC" "$log6" '^PANIC'
+
+    # ---- boot 7: ca âm — `vishell.elf` chạy khi THIẾU /vishell.vs (lỗi của chính chương trình) ----
+    local log7
+    log7="$(boot_case nous - 0 0 'run /vishell.elf')"
+    check "ca âm: vishell fail-closed khi thiếu kịch bản (# vishell: loi NotFound line=0)" "$log7" \
+        '^# vishell: loi NotFound line=[0-9]+$'
+    check "ca âm: mã thoát fail-closed của phiên (shell_exit=66)" "$log7" 'shell_exit=66'
+    check_absent "ca âm: KHÔNG có exit code=0 khi thiếu kịch bản" "$log7" '^# vishell: exit code=0$'
+    check_absent "ca âm: không PANIC" "$log7" '^PANIC'
+
+    echo "# vishell: log=$log1 $log2 $log3 $log4 $log5 $log6 $log7"
     if [ "$FAILS" -eq 0 ]; then
-        echo "ok $((CHECKS + 1)) - vishell.sh: vishell + u1b-demo chạy thật trên ảnh product-all (4 boot, ca âm)"
+        echo "ok $((CHECKS + 1)) - vishell.sh: vishell + u1b-demo + bigfile chạy thật trên ảnh product-all (7 boot, ca âm)"
         return 0
     fi
     echo "not ok $((CHECKS + 1)) - vishell.sh: $FAILS/$((CHECKS + 1)) phép kiểm ĐỎ" >&2

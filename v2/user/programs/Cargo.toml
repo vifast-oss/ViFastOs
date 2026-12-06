@@ -20,6 +20,9 @@ vifast-urt = { path = "../runtime" }
 vifast-rt = { path = "../rt" }
 vifast-ring = { path = "../../lib/vifast-ring" }
 vifast-virtio = { path = "../../lib/vifast-virtio" }
+# **`KT-444`** (`D2-313`) — ứng dụng mẫu `bigfile` dùng **client `fs.vidl` của `u1b-std`**
+# (`File::read`/`write` chia lô 512 B — `KT-442`) để ghi/đọc tệp 4 KiB trên đĩa thật.
+vifast-u1b-std = { path = "../u1b-std" }
 
 [[bin]]
 name = "shell"
@@ -55,6 +58,18 @@ path = "elfprobe.rs"
 [[bin]]
 name = "hi"
 path = "hi.rs"
+
+# **`KT-444`** (`D2-313`) — `bigfile.elf`: tạo `/big.txt` **4 KiB** trên đĩa thật bằng client
+# `fs.vidl` của `u1b-std`, đọc lại **so từng byte**, in dòng evidence
+# `# bigfile: write=4096 read=4096 match=1 chunks=8 sha=<hex> ok=1`.
+#
+# Đây **không** phải chương trình của ảnh kernel (danh sách nhúng nằm ở `v2/kernel/**` — ngoài
+# phạm vi `KT-444`): runner `v2/test/boot/vishell.sh` dựng ELF này bằng cargo với đúng bộ cờ
+# LTO/`opt-level=z` + linker script `init/init.ld`, rồi seed lên đĩa bằng `vifast-fsutil` để
+# `run /bigfile.elf` nạp **từ FS** như `vishell.elf`/`u1b-demo.elf`.
+[[bin]]
+name = "bigfile"
+path = "bigfile.rs"
 
 # `--cfg` riêng của từng ảnh do `build.rs` cấp (`shell_fs`, `shell_net`, `shell_exec`,
 # `product_net`, `rt_alloc`, `mut_*`). Khai báo để `clippy -D warnings` không báo
