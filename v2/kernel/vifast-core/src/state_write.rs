@@ -30,6 +30,7 @@
 use crate::error::{KError, ObjId, ObjType};
 use crate::machine::Machine;
 use crate::observer::CoreObserver;
+use crate::perhart::HartStateOps;
 use crate::store::KernelStore;
 use crate::tcb::{FaultKind, SleepReason, TcbState};
 
@@ -205,7 +206,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             if self.tcb_data(tcb)?.home != hart {
                 return Err(KError::IllegalOperation);
             }
-            if let Some(cur) = self.harts[hart as usize].sched.current() {
+            if let Some(cur) = self.harts[hart as usize].sched_current() {
                 if cur != tcb {
                     self.preempt_current(cur)?;
                 }
@@ -258,7 +259,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         let TcbState::Running { hart } = state else {
             return Err(KError::IllegalOperation);
         };
-        if hart as usize >= self.n_harts || self.harts[hart as usize].sched.current() != Some(tcb) {
+        if hart as usize >= self.n_harts || self.harts[hart as usize].sched_current() != Some(tcb) {
             return Err(KError::IllegalOperation);
         }
         self.write_state(tcb, TcbState::Ready)
@@ -270,7 +271,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         let TcbState::Running { hart } = state else {
             return Err(KError::IllegalOperation);
         };
-        if hart as usize >= self.n_harts || self.harts[hart as usize].sched.current() != Some(tcb) {
+        if hart as usize >= self.n_harts || self.harts[hart as usize].sched_current() != Some(tcb) {
             return Err(KError::IllegalOperation);
         }
         self.write_state(tcb, TcbState::Ready)

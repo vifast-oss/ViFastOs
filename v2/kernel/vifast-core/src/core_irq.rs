@@ -322,7 +322,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 idx,
                 alive: true,
             },
-        );
+        )?;
         self.irqs.entries[usize::from(idx)] = IrqHandlerData {
             notification: 0,
             delivered: 0,
@@ -420,7 +420,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 idx,
                 alive: true,
             },
-        );
+        )?;
         self.irqs.entries[usize::from(idx)] = IrqHandlerData {
             notification: 0,
             delivered: 0,

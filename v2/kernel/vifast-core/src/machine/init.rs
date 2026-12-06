@@ -26,7 +26,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         let region = self.n_regions;
         self.regions[region] = Region::new(base, size);
         self.n_regions += 1;
-        self.push_meta(
+        self.push_meta_harness(
             ObjType::Untyped,
             None,
             0,
@@ -56,7 +56,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             .alloc(ObjType::cnode_bytes(slots), CNODE_BASE_BYTES)
             .expect("arena harness đã probe");
         self.slots.fill_zero(base, slots);
-        self.push_meta(
+        self.push_meta_harness(
             ObjType::CNode,
             None,
             0,
@@ -123,7 +123,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 .expect("vifast-core: hết MAX_NOTIFICATIONS (harness)"),
             _ => BodyRef::NONE,
         };
-        self.push_meta(ty, None, 0, 0, None, slots_meta, slot_base, slot_len, body)
+        self.push_meta_harness(ty, None, 0, 0, None, slots_meta, slot_base, slot_len, body)
     }
 
     /// Số **cap còn sống** trỏ tới object `obj` — điều kiện tiên quyết của `Revoke` an toàn

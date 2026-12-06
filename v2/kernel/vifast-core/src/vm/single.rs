@@ -110,7 +110,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             0,
             0,
             BodyRef::NONE,
-        );
+        )?;
         let obj_idx = (obj - 1) as usize;
         if !self
             .vm
@@ -215,7 +215,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 idx: crate::core_io::IO_SPACE_NONE,
                 alive: true,
             },
-        );
+        )?;
         let cap = self.push_cap(obj, ObjType::IOSpace, Some(src_cap), rights, None);
         Ok(cap)
     }
@@ -266,7 +266,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             0,
             0,
             BodyRef::NONE,
-        );
+        )?;
         let idx = (obj - 1) as usize;
         let cap = self.push_cap(obj, ObjType::Frame, Some(src_cap), rights, None);
         let mut a3 = VmObjMeta::EMPTY;
@@ -320,7 +320,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             0,
             0,
             BodyRef::NONE,
-        );
+        )?;
         let idx = (obj - 1) as usize;
         let cap = self.push_cap(obj, ObjType::PageTable, Some(src_cap), rights, None);
         let mut a3 = VmObjMeta::EMPTY;
@@ -383,7 +383,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             0,
             0,
             BodyRef::NONE,
-        );
+        )?;
         let root_idx = (root_obj - 1) as usize;
         let vs_obj = self.push_meta(
             ObjType::VSpace,
@@ -395,11 +395,13 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             0,
             0,
             BodyRef::NONE,
-        );
+        )?;
         let vs_slot = (vs_obj - 1) as usize;
         let cap = self.push_cap(vs_obj, ObjType::VSpace, Some(src_cap), rights, None);
         let mut root_a3 = VmObjMeta::EMPTY;
-        root_a3.owner = vs_slot as u8;
+        // **`KT-448`** — **không** `as u8`: pre-check `vs_idx >= VS_NONE` ở trên + `try_from` ⇒
+        // bỏ pre-check thì trả `NotEnoughMemory` có tên, không cắt bit thành VSpace khác.
+        root_a3.owner = u8::try_from(vs_slot).map_err(|_| KError::NotEnoughMemory)?;
         self.vm.vm_set_meta(root_idx, root_a3);
         let mut vs_a3 = VmObjMeta::EMPTY;
         vs_a3.root = root_idx as u16;
@@ -600,7 +602,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                     0,
                     0,
                     BodyRef::NONE,
-                );
+                )?;
                 let idx = (obj - 1) as usize;
                 let mut a3 = VmObjMeta::EMPTY;
                 a3.owner = vs_idx;

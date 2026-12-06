@@ -3,6 +3,7 @@
 //! `enforce_budget`, truy vấn `SchedContext`/ưu tiên hiệu dụng; port từ oracle.
 
 use super::*;
+use crate::perhart::HartStateOps;
 use crate::store::KernelStore;
 
 impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
@@ -26,7 +27,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
 
     fn tick_one(&mut self) -> Result<(), KError> {
         for h in 0..self.n_harts {
-            if let Some(cur) = self.harts[h].sched.current() {
+            if let Some(cur) = self.harts[h].sched_current() {
                 self.charge_tick(cur)?;
             }
         }

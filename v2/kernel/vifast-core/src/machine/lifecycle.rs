@@ -113,6 +113,14 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             }
         };
 
+        // **`KT-448`** — `Meta.untyped` là `Option<u8>` (giữ `Meta == 48 B`, KT-312): mô hình
+        // General có bảng object **1.024** nên **chỉ số object của Untyped nguồn** (`u_idx`) có
+        // thể vượt 255. Kiểm **trước** mọi thay đổi ⇒ `NotEnoughMemory` **nguyên tử** (0 object/
+        // 0 cap/0 byte bị đốt, không panic). `push_meta` giữ **cùng** điều kiện làm lớp chặn
+        // cuối cho mọi caller khác.
+        if u_idx > u8::MAX as usize {
+            return Err(KError::NotEnoughMemory);
+        }
         // Hạn mức bảng tĩnh (khác sim chỉ có hạn arena): kiểm **trước** mọi thay đổi để
         // `NotEnoughMemory` nguyên tử.
         let need_region = ty == ObjType::Untyped;
@@ -196,7 +204,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             slot_base,
             slot_len,
             body,
-        );
+        )?;
         Ok(self.push_cap(obj, ty, Some(src_cap), src_rights, None))
     }
 
@@ -747,6 +755,20 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
 
     // ------------------------------------------------------------- nội bộ
 
+    /// Thêm **một** dòng [`Meta`] vào sổ cái — **fail-closed** cho mọi trường kiểu hẹp.
+    ///
+    /// **`KT-448`** (`D2-314`) — hết bảng object hoặc chỉ số vượt miền trường `u8`/`u16` đều trả
+    /// **lỗi có tên** ([`KError::NotEnoughMemory`]/[`KError::RangeError`]) thay vì `assert!`
+    /// (panic) hoặc `as u8` (cắt im lặng = trỏ **sai** Untyped/arena).
+    ///
+    /// | Trường | Miền | Vượt miền ⇒ |
+    /// |---|---|---|
+    /// | `Meta.untyped` (`Option<u8>`) | chỉ số object `≤ 255` | `NotEnoughMemory` |
+    /// | `Meta.region` (`Option<u8>`) | `< MAX_UNTYPEDS` | `RangeError` |
+    /// | `Meta.slots_meta` (`Option<u16>`) | `≤ MAX_SLOT_WORDS` | `RangeError` |
+    ///
+    /// Đường **harness** ([`Self::add_untyped`]/[`Self::add_cnode`]/[`Self::add_kernel_object`])
+    /// giữ nguyên ngữ nghĩa cũ (lỗi init ⇒ panic) qua [`Self::push_meta_harness`].
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn push_meta(
         &mut self,
@@ -759,38 +781,35 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         slot_base: usize,
         slot_len: usize,
         body: BodyRef,
-    ) -> ObjId {
-        assert!(
-            self.n_objects < self.objects.len(),
-            "vifast-core: hết bảng object ({})",
-            self.objects.len()
-        );
-        // **KT-312** — thu hẹp kiểu **có chứng minh**: ba trường chỉ số chỉ nhận giá trị trong
-        // miền của bảng tương ứng (`untyped` = chỉ số **object** < `MAX_OBJECTS`; `region` =
-        // chỉ số arena < `MAX_UNTYPEDS`; `slots_meta` = số slot CNode ≤ `MAX_SLOT_WORDS`).
-        // `debug_assert` giữ bất biến này khi phát triển; bản release dùng `as` (không thể tràn
-        // vì mọi caller đã bị chặn bởi `MAX_OBJECTS`/`MAX_UNTYPEDS`/`HARNESS_SLOT_WORDS`).
-        let untyped = untyped.map(|u| {
-            // **KT-410** — `Meta.untyped` là `Option<u8>` (KT-312, giữ `Meta == 48 B`). Mô hình
-            // General có bảng object **1024** nên chỉ số object của Untyped có thể vượt `u8`;
-            // **fail-closed** thay vì cắt im lặng (cắt ⇒ trỏ Untyped **sai** ⇒ hỏng byte).
-            // Hệ quả: mô hình General phải tạo **Untyped trước** khi bảng object vượt 256 —
-            // đúng thứ tự boot (Untyped cấp từ `BootInfo` trước mọi object khác).
-            assert!(
-                u <= u8::MAX as usize,
-                "KT-410: chỉ số object Untyped {u} > 255 — mô hình General phải tạo Untyped \
-                 trước khi bảng object vượt 256 (Meta.untyped: u8, giữ Meta == 48 B)"
-            );
-            u as u8
-        });
-        let region = region.map(|r| {
-            debug_assert!(r < MAX_UNTYPEDS, "region {r} >= MAX_UNTYPEDS");
-            r as u8
-        });
-        let slots_meta = slots_meta.map(|n| {
-            debug_assert!(n <= MAX_SLOT_WORDS, "slots_meta {n} > MAX_SLOT_WORDS");
-            n as u16
-        });
+    ) -> Result<ObjId, KError> {
+        if self.n_objects >= self.objects.len() {
+            return Err(KError::NotEnoughMemory);
+        }
+        // **KT-312/KT-410** — thu hẹp kiểu **có kiểm**: mỗi trường chỉ nhận giá trị trong miền
+        // của bảng tương ứng. Trước KT-448 `untyped` là `assert!` (panic) còn `region`/
+        // `slots_meta` là `as` không kiểm ở release — nay cả ba **fail-closed** bằng mã lỗi có
+        // tên (`NotEnoughMemory` cho `untyped`: hết chỗ biểu diễn chỉ số trong `u8`).
+        let untyped = match untyped {
+            None => None,
+            Some(u) => match u8::try_from(u) {
+                Ok(v) => Some(v),
+                Err(_) => return Err(KError::NotEnoughMemory),
+            },
+        };
+        let region = match region {
+            None => None,
+            Some(r) => match u8::try_from(r) {
+                Ok(v) if usize::from(v) < MAX_UNTYPEDS => Some(v),
+                _ => return Err(KError::RangeError),
+            },
+        };
+        let slots_meta = match slots_meta {
+            None => None,
+            Some(n) => match u16::try_from(n) {
+                Ok(v) if usize::from(v) <= MAX_SLOT_WORDS => Some(v),
+                _ => return Err(KError::RangeError),
+            },
+        };
         self.objects[self.n_objects] = Meta {
             ty,
             alive: true,
@@ -804,7 +823,32 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             body,
         };
         self.n_objects += 1;
-        self.n_objects as ObjId
+        Ok(self.n_objects as ObjId)
+    }
+
+    /// **`KT-448`** — như [`Self::push_meta`] nhưng cho **đường harness** (`add_*`): lỗi cấp
+    /// object là **lỗi init** (sim panic khi arena kernel đầy) nên giữ nguyên `panic` với thông
+    /// điệp cũ. Ba lời gọi harness đều `untyped = None`, nên chỉ nhánh "hết bảng" là khả thi
+    /// trên thực tế.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn push_meta_harness(
+        &mut self,
+        ty: ObjType,
+        untyped: Option<usize>,
+        offset: usize,
+        len: usize,
+        region: Option<usize>,
+        slots_meta: Option<usize>,
+        slot_base: usize,
+        slot_len: usize,
+        body: BodyRef,
+    ) -> ObjId {
+        match self.push_meta(
+            ty, untyped, offset, len, region, slots_meta, slot_base, slot_len, body,
+        ) {
+            Ok(obj) => obj,
+            Err(_) => panic!("vifast-core: hết bảng object ({})", self.objects.len()),
+        }
     }
 
     pub(crate) fn push_cap(
