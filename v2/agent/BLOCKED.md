@@ -3,7 +3,16 @@
 Người ghi: **Agent 2** dòng OS (Agent 0 đồng bộ bảng phán quyết khi ban hành `D2-*`). Mỗi mục: task, lý do, chặn bởi ai/cái gì, cần gì để mở.
 Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi nhánh**, không thử lần ba.
 
-> **Cập nhật 2026-12-04 06:15 JST / 2026-12-03 21:15 UTC — CHẶNG 3 ĐÓNG (cutover #1/#2/#3 + `KT-424`): 6 đề xuất cần Agent 0 phán quyết**
+> **Cập nhật 2026-12-06 10:17 JST / 01:17 UTC (`D2-314`, Agent 0 chính thức) — PHÊ CHUẨN CÓ HIỆU ĐÍNH `D2-276..D2-313` TRÊN `6d7c70e`, UỶ QUYỀN CHỐT T2 `KT-443..445`, ĐÓNG `KT-436c`, MỞ GIAI ĐOẠN 4 (`KT-446..KT-453`, 8 TASK ≤ 2,5 H, 0 CHỜ DUYỆT!)**:
+> - **1. Phê chuẩn & hiệu đính chuỗi thay quyền (`6d7c70e`, cây sạch)**: xác nhận độc lập `B1.1` `0/0/2/stale=0`, `check-boot-abi` `0 EP_*` / 498 tệp, `R5 0 vi phạm` / 85 tệp, `mutants --lint 41/60/60/0`, `git diff 11c14dae..6d7c70e -- vifast-core spec/` = `0` dòng (tái dùng Miri/L1-full/mutants hợp lệ), và chính thức phê chuẩn `D2-290` (`RIGHT_GRANT` qua IPC).
+> - **2. `KT-443..445` & `KT-436c` & `D2-295`**: giữ `KT-443..445` `READY` chờ 1 lượt `T2 84/84` + `l1-tier medium` trên `6d7c70e` (§6.1) — **uỷ quyền Lead chốt thẳng `DONE`** sau T2; đóng **`KT-436c` (`DONE`, closed-by-decision, 0 mã)**; chuẩn hoá `KT-432c` = mốc 2a `aarch64`; hiệu đính `D2-295` thành **4 mức A/B/C/D** (ngừng chạy thừa soak 1000×3 mỗi batch nhỏ; gom core `KT-448 + KT-450` vào 1 bộ Mức D ở Cao điểm Thứ 2).
+> - **3. Giai đoạn 4 (`KT-446..KT-453`, 0 `spec/`, 0 nới `StaticStore` `181.424 B`) — 0 mục chờ duyệt**:
+>   - **Đợt 1 `READY` ngay (3 slot 0 % chồng tệp)**: **`KT-446`** (xả R1 `proc_rt.rs` `1.489→<900`) ∥ **`KT-448`** (Core `HartSched<N>` General + fail-closed `ObjId<255` + xả R1 `single_revoke.rs`) ∥ **`KT-452`** (`x86_64` mốc 2a ramdisk + `run <tên>` CPL3).
+>   - **Đợt 2 `BLOCKED` thuần DAG**: **`KT-447`** (`Reply` cap + bật `Call` chặn `fs.vidl` + A/B `bench-fs` vs `KT-445`) ∥ **`KT-450`** (**Ưu tiên #1 `S3` p1**: `PerHartLock` giảm tranh chấp 4 hart `< 5 %` đo A/B) ∥ **`KT-453`** (`aarch64` mốc 2c: 2 TCB/VSpace EL0 + IPC thật).
+>   - **Đợt 3 `BLOCKED` thuần DAG**: **`KT-449`** (`product-general` `Machine<UntypedStore>` chạy đồng thời `namesrv`+`netsrv`+`fs_qemu`+`vishell`+`bigfile`, giữ `Mission` 0 B đổi) ∥ **`KT-451`** (`F4` PA (a) tách pha `user.rs` + gỡ `compile_error!` `user+iommu`).
+> - **Tổng kho**: **455 task = 444 `DONE` + 6 `READY` + 5 `BLOCKED` thuần DAG** (`0 REVIEW`, `0` lỗi `vifast-agentctl lint`).
+
+> **Cập nhật 2026-12-04 06:15 JST / 2026-12-03 21:15 UTC — CHẶNG 3 ĐÓNG (cutover #1/#2/#3 + `KT-424`): 6 đề xuất cần Agent 0 phán quyết** *(ĐÃ CHỐT & PHÊ CHUẨN TẠI `D2-278..D2-314`)*
 > 1. **`D2-278` (kiến trúc, đã đo)**: `exec(path)`/`Tcb.Exec` **giữ CSpace của shell** ⇒ 5 ô `BootCapLayout 35..39`
 >    = `InvalidCapability` (đo: `missing=5`, fail-closed `exit=94`). Vì vậy driver U-mode cần **rig kernel cấp cap lúc boot**
 >    (`proc_net/fs_srv/nvme/rng/input/gpu` — mỗi rig ≤ 165 dòng, chỉ cấp cap + policy, **0 dòng logic driver**).
@@ -121,7 +130,7 @@ Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi n
 
 ## 1. Mục BLOCKED kỹ thuật đang mở
 
-**Không có chặn thiết kế hoặc chặn chờ duyệt** (toàn bộ 21 task `BLOCKED` trong `QUEUE.md` chỉ chờ phụ thuộc DAG: `KT-419g`, `KT-420e` [đang chạy], `KT-420g`, `KT-420f`, `KT-421`, `KT-421b`, `KT-421c`, `KT-422`, `KT-422b`, `KT-422c`, `KT-423`, `KT-423c`, `KT-423d`, `KT-423i`, `KT-423f`, `KT-423b`, `KT-423g`, `KT-423h`, `KT-424b`, `KT-424c`, `KT-424`).
+**Không có chặn thiết kế hoặc chặn chờ duyệt** (toàn bộ 5 task `BLOCKED` trong `QUEUE.md` chỉ chờ phụ thuộc DAG Giai đoạn 4 — 100 % PRE-APPROVED tại `D2-314`: `KT-447` [`← 446, 438, 445`], `KT-450` [`← 448`], `KT-453` [`← 443, 452`], `KT-449` [`← 446, 447, 448, 450`], `KT-451` [`← 450`]). `KT-436c` đã đóng bằng quyết định tại `D2-314`.
 
 ## 1b. Bảng phán quyết chính thức Agent 0 `D2-269`..`D2-275` (2026-12-02 — đóng 100 % mọi review & recon tới hết `KT-424`)
 
