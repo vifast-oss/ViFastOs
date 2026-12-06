@@ -68,6 +68,9 @@ use vifast_plat_riscv64_logic::trap::{
 pub mod arch_vm;
 pub mod bootinfo;
 pub mod core_bridge;
+/// **`KT-449`** — kiểu `Machine` theo profile của ảnh (Mission `StaticStore` / General
+/// `UntypedStore`), tái xuất để mô-đun sản phẩm dùng **một** tên.
+pub use core_bridge::KernelMachine;
 /// **KT-418** — ngữ cảnh FPU/SIMD **eager theo TCB** (`fs0..fs31` + `fcsr`, `sstatus.FS`): vùng
 /// lưu 272 B **ngoài** `TcbCore`, lưu khi phần cứng báo bẩn, khôi phục khi khe hợp lệ.
 pub mod fpu;
@@ -88,6 +91,15 @@ pub mod iommu;
 // `ArchVmOps::iommu()` trả **sink hoãn** đã drain ngay sau khi guard của BKL rơi.
 #[cfg(all(feature = "user", feature = "iommu"))]
 pub mod iommu_user;
+// **`KT-449`** (`D2-314`) — `profile-general` chọn **kiểu** của `static MACHINE`
+// (`Machine<UntypedStore, NoopObserver>`); ảnh `ktest` dựng bộ ca của Mission
+// (`Machine<StaticStore, TestObserver>`) và adapter `ktest_bridge` ký hợp đồng theo kiểu đó, nên
+// hai thứ **không** được bật cùng lúc. Fail-closed ở thời điểm biên dịch thay vì lệch kiểu mơ hồ.
+#[cfg(all(feature = "ktest", feature = "profile-general"))]
+compile_error!(
+    "KT-449: profile-general chỉ dùng cho ảnh product-general — ktest giữ model Mission \
+     (StaticStore); xem D2-314"
+);
 /// KT-67b: đọc header IPC buffer của U-mode (chỉ ảnh có `user`; tách khỏi `user` cho R1).
 #[cfg(feature = "user")]
 pub mod ipc_buffer;

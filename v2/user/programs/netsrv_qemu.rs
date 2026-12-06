@@ -309,6 +309,7 @@ fn register_net() {
 /// **`KT-436b`** — rút tên `net` khỏi `namesrv` **trước khi `Exit`**: dịch vụ chết thì tên phải
 /// chết theo — để lại thì `lookup("net")` trả một cap `Endpoint` **không còn người phục vụ** và
 /// `Call` của client sau đó **chặn**. Cùng khuôn evidence hai nhánh như [`register_net`].
+#[cfg(not(vifast_netsrv_daemon))]
 fn unregister_net() {
     match NsClient::new(IpcNs).unregister(vifast_netsrv::ns::SERVICE_NAME) {
         Ok(()) => ns_line!("unregister name=net ep={} ok=1", NET_SLOT_REQ),
@@ -605,12 +606,27 @@ fn rt_main() {
         ipc_recv_err,
         server.live_sessions()
     );
-    // **`KT-436b`** — trả tên trước khi thoát (dịch vụ chết ⇒ tên chết): `unregister` đi qua
-    // **cùng** tầng IPC (`Call` + reply cap) như `register`; namesrv xoá cap đã giữ
+    // **`KT-449`** (`D2-314`) — ảnh `product-general` (build `--cfg vifast_netsrv_daemon`): dịch vụ
+    // `net` phải **sống đồng thời** với `fs_qemu` + ảnh `exec` (`vishell`/`bigfile`) tới halt, nên
+    // **không** `unregister` và **không** `Exit` — vòng `Yield` trả lượt cho kernel để shell/FS
+    // tiếp tục chạy (0 chiếm CPU). Tên `net` vẫn nằm trong `namesrv` ⇒ `lookup(name="net")` sau
+    // đó trả cap `Endpoint` còn người phục vụ (không phải cap chết).
+    #[cfg(vifast_netsrv_daemon)]
+    {
+        net_line!("daemon=1 keepalive=1 unregister=0 (product-general)");
+        loop {
+            yield_cpu();
+        }
+    }
+    // **`KT-436b`** — ảnh Mission: trả tên trước khi thoát (dịch vụ chết ⇒ tên chết): `unregister`
+    // đi qua **cùng** tầng IPC (`Call` + reply cap) như `register`; namesrv xoá cap đã giữ
     // (`CNode.Delete`) và in `# ns: unregister name=net ok=1`.
-    unregister_net();
-    net_line!("done mac_ok=1 dhcp_ok=1 ping_ok=1 socket_ok=1");
-    vifast_user_abi::exit(0);
+    #[cfg(not(vifast_netsrv_daemon))]
+    {
+        unregister_net();
+        net_line!("done mac_ok=1 dhcp_ok=1 ping_ok=1 socket_ok=1");
+        vifast_user_abi::exit(0);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

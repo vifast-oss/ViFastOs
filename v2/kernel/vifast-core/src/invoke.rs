@@ -404,7 +404,11 @@ impl Invocation {
 }
 
 /// Đích cài cap của `Untyped.Retype`: slot **trong CSpace của caller**.
-fn install_slot(m: &Machine, tcb: ObjId, raw: u64) -> Result<(usize, ObjId), KError> {
+fn install_slot<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &Machine<S, O>,
+    tcb: ObjId,
+    raw: u64,
+) -> Result<(usize, ObjId), KError> {
     let cspace = m
         .tcb_info_obj(tcb)
         .map_err(|_| KError::InvalidCapability)?
@@ -440,13 +444,13 @@ pub fn map_flags(raw: u64) -> Result<u64, KError> {
 /// `call_msg` đã tách nhánh Endpoint; hàm này xử lý **invocation** và trả kết quả qua `a0/a1`.
 ///
 /// Lỗi trả **mã ABI** trực tiếp (`u64`) để `dispatch` không phải bọc thêm.
-pub fn dispatch(
-    m: &mut Machine,
+pub fn dispatch<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     tcb: ObjId,
     slot: SlotRef,
     raw_info: u64,
     mrs: &[u64; 4],
-    env: &mut impl SyscallEnv,
+    env: &mut impl SyscallEnv<S>,
 ) -> Result<(u64, u64), u64> {
     let info = MessageInfo::unpack(raw_info).map_err(|e| e.id() as u64)?;
     if info.caps() != 0 {
@@ -477,7 +481,7 @@ pub fn dispatch(
     }
     // **`KT-417j` (`D2-268` mục 2-3)** — nền tảng đã nối **động cơ VM trên một cây Cap/MDB**
     // (`SyscallEnv::arch_vm` trả `Some`): sáu phép VM (`Untyped.Retype`, `Frame.{Map,Unmap}`,
-    // `PageTable.{Map,Unmap}`, `CNode.Revoke`) chạy **thẳng** trên `&mut Machine` + `arch` —
+    // `PageTable.{Map,Unmap}`, `CNode.Revoke`) chạy **thẳng** trên `&mut Machine<S, O>` + `arch` —
     // không dựng object đại diện, không khoá `with_machine` lồng (D2-238).
     //
     // `None` (nền tảng **không** cấp `arch`: host test cũ, aarch64/x86_64) ⇒ `invoke_vm::dispatch`
@@ -575,8 +579,8 @@ pub fn dispatch(
 ///
 /// `SetTls` **không** đổi trạng thái TCB/scheduler: giá trị có hiệu lực ở lần vào U-mode kế
 /// tiếp, nên dùng được giữa hai bước của chuỗi `exec` (KT-74).
-fn set_tls(
-    m: &mut Machine,
+fn set_tls<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     slot: SlotRef,
     c: crate::error::CapInfo,
     args: [u64; 4],
@@ -629,14 +633,14 @@ fn set_tls(
 /// `RIGHT_WRITE`: thiếu ⇒ `InsufficientRights` **3**. Cap `Frame` sai loại/chết ⇒
 /// `WrongObjectType` **2** / `InvalidCapability` **1**. Trả `a1 = 0`; **không** đổi trạng thái
 /// TCB/scheduler (chỉ lưu cấu hình, như `Tcb.SetTls`).
-fn configure(
-    m: &mut Machine,
+fn configure<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     tcb: ObjId,
     slot: SlotRef,
     c: crate::error::CapInfo,
     args: [u64; 4],
     len: usize,
-    env: &mut impl SyscallEnv,
+    env: &mut impl SyscallEnv<S>,
 ) -> Result<(u64, u64), u64> {
     if c.rights & RIGHT_WRITE == 0 {
         bump(&DENIED);
@@ -787,14 +791,14 @@ fn configure(
 ///
 /// Trả `a1 = entry` (giá trị đã nạp vào `sepc`) để TAP/người đọc log đối chiếu được **cùng một
 /// số** với `TcbData.entry` — không có đường "trả 0 giả".
-fn resume(
-    m: &mut Machine,
+fn resume<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     tcb: ObjId,
     slot: SlotRef,
     c: crate::error::CapInfo,
     _args: [u64; 4],
     len: usize,
-    env: &mut impl SyscallEnv,
+    env: &mut impl SyscallEnv<S>,
 ) -> Result<(u64, u64), u64> {
     if c.rights & RIGHT_WRITE == 0 {
         bump(&DENIED);
@@ -848,8 +852,8 @@ fn resume(
 ///    (D2-25: chỉ `Configure`/`Resume` xoá).
 ///
 /// Trả `(a0, a1) = (0, 0)` — `[method_signature."Tcb.Suspend"].returns = []`.
-fn suspend(
-    m: &mut Machine,
+fn suspend<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     slot: SlotRef,
     c: crate::error::CapInfo,
     args: [u64; 4],
@@ -899,8 +903,8 @@ fn suspend(
 /// `RIGHT_WRITE` (D2-99(e)); thiếu ⇒ `InsufficientRights` **3**. Notification đã gắn TCB khác
 /// ⇒ `Busy` **14**; TCB đã gắn Notification khác ⇒ `IllegalOperation` **17** (model API
 /// [`Machine::tcb_bind_notification`]). Trả `a1 = 0`.
-fn bind_notification(
-    m: &mut Machine,
+fn bind_notification<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     tcb: ObjId,
     call_slot: SlotRef,
     c: crate::error::CapInfo,
@@ -947,8 +951,8 @@ fn bind_notification(
 ///
 /// **Arity chính xác 0** (D2-104): có MR ⇒ `InvalidArgument` **5**. Cap TCB phải có
 /// `RIGHT_WRITE`; thiếu ⇒ `InsufficientRights` **3**. Trả `a1 = 0`.
-fn unbind_notification(
-    m: &mut Machine,
+fn unbind_notification<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     call_slot: SlotRef,
     c: crate::error::CapInfo,
     len: usize,
@@ -1015,8 +1019,8 @@ fn rights_arg(raw: u64) -> Result<u8, u64> {
 /// mà cap trỏ tới) — cùng ngữ nghĩa `check_dst_in_cnode` của model.
 ///
 /// Trả `a1`: `Revoke` = số cap bị xoá; `Copy/Mint/Move/Delete` = 0.
-fn cnode(
-    m: &mut Machine,
+fn cnode<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     tcb: ObjId,
     c: crate::error::CapInfo,
     method: u32,

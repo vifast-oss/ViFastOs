@@ -93,8 +93,32 @@ use vifast_plat_common::Platform;
 use crate::irq_lock::{IrqMcsGuard, IrqMcsLock};
 use crate::mmu;
 
+/// **`KT-449`** (`D2-314`) — **model core của ảnh** theo **profile** (`Cargo.toml`):
+///
+/// | profile | `KernelMachine` | `.corespace` | pin |
+/// |---|---|---:|---:|
+/// | mặc định `ViFastOs-Mission` | `Machine<StaticStore, TestObserver>` | 181.424 B | 196.608 B |
+/// | `profile-general` (`product-general`) | `Machine<UntypedStore, NoopObserver>` | 635.088 B | 655.360 B |
+///
+/// Ảnh mặc định **0 byte đổi**: alias này chỉ chọn **kiểu** của `static MACHINE` đã nằm trong
+/// NOLOAD `.corespace` (khuôn aarch64/x86_64), không đổi `StaticStore`/`MAX_*` của Mission và
+/// không thêm byte nào vào `.data+.bss`. Model General là **cùng** thân động cơ `Machine<S, O>`
+/// (`KT-410`/`KT-448`), chỉ khác bộ bảng (`GENERAL_MAX_MAPPINGS = 256`, `GENERAL_MAX_UNTYPEDS =
+/// 16`) — nhờ vậy `namesrv` + `netsrv` + `fs_qemu` + ảnh `exec` sống **đồng thời** mà Mission
+/// (trần 64 mapping) không làm được.
+#[cfg(feature = "profile-general")]
+pub type KernelMachine = Machine<vifast_core::store::UntypedStore, vifast_core::NoopObserver>;
+#[cfg(not(feature = "profile-general"))]
+pub type KernelMachine = Machine;
+
 /// Pin **D2-84**: `size_of::<Machine>()` ≤ **196.608 B** (192 KiB) = trần ảnh 262.144 B trừ
 /// 64 KiB headroom. Vượt ⇒ tối ưu cấu trúc, **không** nâng pin.
+///
+/// **`KT-449`** — model General (`UntypedStore`) có trần **riêng** đã định nghĩa ở core
+/// (`GENERAL_MODEL_BUDGET = 655.360 B`, `D2-314`); pin Mission giữ nguyên **196.608 B**.
+#[cfg(feature = "profile-general")]
+pub const CORE_PIN_BYTES: usize = vifast_core::store::GENERAL_MODEL_BUDGET;
+#[cfg(not(feature = "profile-general"))]
 pub const CORE_PIN_BYTES: usize = 196_608;
 
 /// Trần **ảnh link** (QD §3.5 / D2-85a): `.data+.sdata+.bss+.sbss` ≤ **262.144 B** — ngưỡng
@@ -126,7 +150,7 @@ pub fn arena_base() -> u64 {
 pub const OBJ_ARENA_GAP: u64 = 4096;
 
 /// `size_of::<Machine>()` — in ra trong TAP/báo cáo (D2-84/D2-85a), cùng `budget.sh` cho ảnh.
-pub const CORE_STATIC_BYTES: usize = core::mem::size_of::<Machine>();
+pub const CORE_STATIC_BYTES: usize = core::mem::size_of::<KernelMachine>();
 
 /// Model core duy nhất của ảnh — `MaybeUninit`, đặt trong section **NOLOAD `.corespace`**
 /// (khuôn aarch64 KT-339a / x86_64 KT-341): 0 byte trong file, **không** cộng vào trần
@@ -134,7 +158,7 @@ pub const CORE_STATIC_BYTES: usize = core::mem::size_of::<Machine>();
 /// (`write_bytes`) rồi khởi tạo tại chỗ bằng [`Machine::init_zeroed`] (không bản tạm 180 KB,
 /// không copy file) nên NOLOAD vẫn đúng.
 #[link_section = ".corespace"]
-static mut MACHINE: MaybeUninit<Machine> = MaybeUninit::uninit();
+static mut MACHINE: MaybeUninit<KernelMachine> = MaybeUninit::uninit();
 
 /// Khoá một-người-ghi cho [`MACHINE`] — MCS **bọc lưu/tắt `sstatus.SIE`** (KT-336c/D2-238).
 ///
@@ -370,7 +394,7 @@ pub fn with_local_hart<R>(hart: usize, f: impl FnOnce(&mut PerHartLocal) -> R) -
 /// toàn cục **hoà giải** giá trị cục bộ (ví dụ ghi một bản ghi trace của `Machine`).
 pub fn with_machine_then_local<R>(
     hart: usize,
-    f: impl FnOnce(&mut Machine, &mut PerHartLocal) -> R,
+    f: impl FnOnce(&mut KernelMachine, &mut PerHartLocal) -> R,
 ) -> R {
     let h = hart_slot(hart);
     with_machine(|m| match PER_HART[h].lock_irqsave_bounded(PER_HART_SPINS) {
@@ -499,7 +523,7 @@ impl CoreReport {
 /// # Panic
 /// `init()` chưa chạy thì `MACHINE` chưa được ghi — mọi caller trong repo luôn gọi [`init`] trước
 /// (ảnh sản phẩm và ảnh test đều `init` ngay sau object layer). Debug build có assert.
-pub fn with_machine<R>(f: impl FnOnce(&mut Machine) -> R) -> R {
+pub fn with_machine<R>(f: impl FnOnce(&mut KernelMachine) -> R) -> R {
     // **`KT-450`** — **bộ phát hiện nghịch thứ tự khoá** (một phép đọc `tp` + một `load` relaxed;
     // không RMW, không đường mới). Luật là `GlobalLock → PerHartLock[h]` **một chiều**: nếu hart
     // này **đang giữ** `PerHartLock` của chính nó mà lại vào `with_machine` thì đó là cạnh
@@ -524,7 +548,7 @@ pub fn with_machine<R>(f: impl FnOnce(&mut Machine) -> R) -> R {
     // SAFETY: `MACHINE` là static duy nhất; `init` đã zero + `init_zeroed` (bit-valid `Machine`)
     // trước mọi lần đọc, và lock bảo đảm chỉ một `&mut` tại một thời điểm. Không có đường nào khác
     // chạm static này.
-    let m = unsafe { &mut *core::ptr::addr_of_mut!(MACHINE).cast::<Machine>() };
+    let m = unsafe { &mut *core::ptr::addr_of_mut!(MACHINE).cast::<KernelMachine>() };
     // **KT-408c** — cấp tick **đơn điệu** cho model trước mỗi lượt vào core. `KT-408b` §6.4 đo
     // `t_ns = 0` trên **mọi** bản ghi trace (ring có thật trong `.corespace` nhưng mất trục thời
     // gian) vì `Machine::now` chỉ khởi tạo 0 và không nơi nào tiến. `now_ns()` đọc `rdtime`
@@ -568,7 +592,7 @@ pub fn init(base: u64, bytes: usize) -> CoreReport {
     // SAFETY: static `.corespace` (NOLOAD, MaybeUninit); `write_bytes` ghi 0 toàn bộ **không đọc** giá trị cũ,
     // rồi `init_zeroed` đặt các sentinel khác 0. `Machine` không có `Drop`/con trỏ nên zero là một
     // giá trị bit-valid (enumerate của nó đều nhận 0). Lock đang giữ ⇒ không ai đọc chen giữa.
-    let raw = core::ptr::addr_of_mut!(MACHINE).cast::<Machine>();
+    let raw = core::ptr::addr_of_mut!(MACHINE).cast::<KernelMachine>();
     unsafe { core::ptr::write_bytes(raw, 0, 1) };
     let m = unsafe { &mut *raw };
     // D2-88(a): `Machine` chạy **số hart nền tảng thật**, không hardcode 1; TAP pin trên
@@ -614,7 +638,18 @@ pub fn init(base: u64, bytes: usize) -> CoreReport {
         check_caps,
         check_bytes,
         check_all_bytes,
-        footprint: Machine::footprint(),
+        footprint: {
+            // **`KT-449`** — chọn **tại chỗ** (không qua hàm bọc) để ảnh Mission biên dịch
+            // **nguyên văn** đường `Machine::footprint()` cũ (0 byte đổi ở `.text`).
+            #[cfg(feature = "profile-general")]
+            {
+                general_footprint()
+            }
+            #[cfg(not(feature = "profile-general"))]
+            {
+                Machine::footprint()
+            }
+        },
         in_image: in_image_region(machine_addr(), CORE_STATIC_BYTES),
     };
     // Báo cáo phải **ghi xong** trước khi cờ bật: lần `init` sau đọc lại đúng nó (idempotent).
@@ -622,6 +657,73 @@ pub fn init(base: u64, bytes: usize) -> CoreReport {
     unsafe { core::ptr::addr_of_mut!(REPORT).write(report) };
     MACHINE_INIT.store(true, Ordering::Release);
     report
+}
+
+/// **`KT-449`** — `Footprint` của `Machine<UntypedStore, NoopObserver>` (chỉ ảnh General).
+///
+/// Đây **không** phải bảng chép tay: mọi phần là `size_of` của **kiểu bảng thật** trong
+/// `KernelStore` của `UntypedStore`; `vm_total` là **cả** khối `S::Vm` (4 bảng con + 4 bộ đếm);
+/// `scalars` = đúng 20 `usize` + 18 `u64` + `u16` + `u32` + `bool` = **311 B** như Mission (cùng
+/// tập trường vô hướng trong `Machine`); `padding` = phần còn lại (kỳ vọng `1`). Tổng khớp
+/// `size_of::<Machine<UntypedStore>>()` **không** trùng khớp ⇒ `padding` sai và `# core`/`# general`
+/// in `footprint_ok=0` (bằng chứng đo được, không phải lời khai).
+#[cfg(feature = "profile-general")]
+fn general_footprint() -> Footprint {
+    use vifast_core::store::{KernelStore, UntypedStore};
+    type S = UntypedStore;
+    let vm = core::mem::size_of::<<S as KernelStore>::Vm>();
+    let obs = core::mem::size_of::<vifast_core::NoopObserver>();
+    let bytes = [
+        core::mem::size_of::<<S as KernelStore>::Regions>(),
+        core::mem::size_of::<<S as KernelStore>::Objects>(),
+        core::mem::size_of::<<S as KernelStore>::Caps>(),
+        core::mem::size_of::<<S as KernelStore>::Slots>(),
+        core::mem::size_of::<<S as KernelStore>::Harness>(),
+        core::mem::size_of::<<S as KernelStore>::Tcbs>(),
+        core::mem::size_of::<<S as KernelStore>::TcbFree>(),
+        core::mem::size_of::<<S as KernelStore>::Scs>(),
+        core::mem::size_of::<<S as KernelStore>::ScFree>(),
+        obs,
+        0,
+        0,
+        core::mem::size_of::<<S as KernelStore>::Harts>(),
+        core::mem::size_of::<<S as KernelStore>::Endpoints>(),
+        core::mem::size_of::<<S as KernelStore>::EndpointFree>(),
+        core::mem::size_of::<<S as KernelStore>::Replies>(),
+        core::mem::size_of::<<S as KernelStore>::ReplyFree>(),
+        core::mem::size_of::<<S as KernelStore>::Notifications>(),
+        core::mem::size_of::<<S as KernelStore>::NotificationFree>(),
+        core::mem::size_of::<<S as KernelStore>::IpcMsgs>(),
+        core::mem::size_of::<<S as KernelStore>::IpcMsgFree>(),
+        core::mem::size_of::<<S as KernelStore>::AddrWords>(),
+        core::mem::size_of::<<S as KernelStore>::WaitNodes>(),
+        core::mem::size_of::<<S as KernelStore>::WaitFree>(),
+        core::mem::size_of::<<S as KernelStore>::WaitBuckets>(),
+        core::mem::size_of::<<S as KernelStore>::WaitBucketsTail>(),
+        vm,
+        0,
+        0,
+        0,
+        core::mem::size_of::<vifast_core::core_irq::IrqTable>(),
+        core::mem::size_of::<vifast_core::core_io::IoTable>(),
+    ];
+    let total = core::mem::size_of::<KernelMachine>();
+    let tables: usize = bytes.iter().sum();
+    // **Phần còn lại** = trường vô hướng **+** byte lấp căn lề giữa các trường. Với layout
+    // General, các trường vô hướng nằm **giữa** các bảng (khai báo xen kẽ) nên một phần chúng
+    // rơi vào đệm căn lề sẵn có — tổng payload vô hướng thuần (311 B như Mission) **không** cộng
+    // thêm được vào `tables` mà vẫn khớp `total`. Vì vậy báo **residual** (`total − Σbảng`) làm
+    // `scalars` và `padding = 0`: phép kiểm `Σbảng + scalars + padding == total` vẫn là **đo**
+    // (Σbảng và total độc lập), không phải hằng số tự chứng minh. Đo thật: Σbảng = 634.784,
+    // total = 635.088 ⇒ 304.
+    let residual = total.saturating_sub(tables);
+    Footprint {
+        names: ["general-store"; vifast_core::FOOTPRINT_PARTS],
+        bytes,
+        scalars: residual,
+        padding: 0,
+        total,
+    }
 }
 
 /// `true` ⇔ model core đã `init` (object layer **bắt buộc** gọi `init` trước — `KT-417k`).

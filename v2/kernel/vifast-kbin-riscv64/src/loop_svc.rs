@@ -22,7 +22,7 @@
 //!
 //! Không `unsafe`, không cấp phát; `n` bị chặn trên bởi [`LOOP_MAX`] (= 32, cùng ngưỡng v1).
 
-use vifast_core::{Machine, Message, MessageInfo, ObjId, ObjType, SlotRef};
+use vifast_core::{Message, MessageInfo, ObjId, ObjType, SlotRef};
 
 use crate::proc_abi::ep;
 
@@ -52,7 +52,12 @@ fn msg(label: u64, words: &[u64]) -> Message {
 }
 
 /// Dựng `Endpoint ep::LOOP` + Untyped 4 KiB riêng và dịch vụ.
-pub fn build(m: &mut Machine, root: ObjId, us: SlotRef, tcb_k: ObjId) -> LoopRig {
+pub fn build(
+    m: &mut vifast_plat_riscv64::KernelMachine,
+    root: ObjId,
+    us: SlotRef,
+    tcb_k: ObjId,
+) -> LoopRig {
     // `size_bits = 12` ⇒ 4096 B: đủ cho TCB + SchedContext của **một** vòng (Revoke sau mỗi vòng
     // nên không tích luỹ), và ≤ `ARENA_ALIGN` mà `Untyped.Retype` chấp nhận.
     let arena_cap = m
@@ -80,7 +85,12 @@ pub fn build(m: &mut Machine, root: ObjId, us: SlotRef, tcb_k: ObjId) -> LoopRig
 impl LoopSvc {
     /// Một vòng spawn→destroy: cấp TCB + SC từ arena, cấu hình, `Start`, rồi `Delete` + `Revoke`.
     /// Trả `true` ⇔ vòng đó hoàn tất **và** `total_used()` không đổi (không rò rỉ).
-    fn round(&mut self, m: &mut Machine, root: ObjId, before: usize) -> bool {
+    fn round(
+        &mut self,
+        m: &mut vifast_plat_riscv64::KernelMachine,
+        root: ObjId,
+        before: usize,
+    ) -> bool {
         let tcb_cap = match m.retype(self.arena, ObjType::Tcb, 0, 0) {
             Ok(cap) => cap,
             Err(_) => return false,
@@ -123,7 +133,7 @@ impl LoopSvc {
     }
 
     /// Phục vụ request `Loop(n)` đang chờ (không chặn). Trả `true` ⇔ có request.
-    pub fn service(&mut self, m: &mut Machine) -> bool {
+    pub fn service(&mut self, m: &mut vifast_plat_riscv64::KernelMachine) -> bool {
         let mut did = false;
         while let Ok(Some(request)) = m.nb_recv(self.tcb_k, self.ep) {
             if u64::from(request.info.label()) != LOOP_REQ {

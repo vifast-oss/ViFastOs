@@ -43,7 +43,11 @@ pub(crate) fn user_range_mapped(va: u64, len: u64) -> bool {
     active_ranges().contains(va, len)
 }
 
-impl SyscallEnv for UserMemAccess {
+// **`KT-449`** (`D2-314`) — env syscall của U-mode **không** phụ thuộc bộ bảng: thân hàm đi qua
+// object layer (`mem_bridge`), `_vm` chỉ là bảng VM của profile (§ `SyscallEnv<S>`). Nhờ vậy cùng
+// một `UserMemAccess` phục vụ **cả** `Machine<StaticStore>` (Mission) **và**
+// `Machine<UntypedStore>` (General) — 0 nhánh `cfg`, 0 bản sao impl.
+impl<S: vifast_core::store::KernelStore> SyscallEnv<S> for UserMemAccess {
     /// **KT-314** — `Tcb.Resume`: giữ `entry` để `run_task` nạp `sepc` (D2-83: core không ghi CSR).
     fn tcb_resume(&mut self, tcb: ObjId, entry: u64) -> bool {
         crate::user_run::arm_resume_pc(tcb, entry);
@@ -195,7 +199,7 @@ impl SyscallEnv for UserMemAccess {
     fn invoke(
         &mut self,
         op: vifast_core::invoke::InvokeOp,
-        _vm: &mut CoreVm,
+        _vm: &mut <S as vifast_core::store::KernelStore>::Vm,
     ) -> Result<vifast_core::invoke::InvokeOutcome, u64> {
         // Trong syscall U-mode, `satp` vẫn trỏ **root user** (không có physmap — xem
         // `resolve_addr`): object layer chỉ chạm được sau khi khôi phục root kernel, rồi phải
@@ -205,7 +209,7 @@ impl SyscallEnv for UserMemAccess {
     }
 
     /// Rollback object vừa retype khi core không dựng nổi object đại diện (bảng cap đầy).
-    fn release_object(&mut self, key: u64, _vm: &mut CoreVm) {
+    fn release_object(&mut self, key: u64, _vm: &mut <S as vifast_core::store::KernelStore>::Vm) {
         let _ = with_kernel_root(|| crate::mem_bridge::release_key(key));
     }
 

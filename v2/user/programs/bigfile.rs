@@ -57,6 +57,9 @@ use vifast_u1b_std::fs::{Fs, FsError, KernelIpc};
 use vifast_user_abi::dma::{DmaBuf, DmaError, DmaRegion};
 use vifast_user_abi::static_slot::StaticSlot;
 use vifast_user_abi::{exit, init_ipc_buffer, put, set_recv_window};
+// **`KT-449`** — client `ns.vidl` của ảnh `product-general` (chỉ nhánh `general-lookup`).
+#[cfg(feature = "general-lookup")]
+use vifast_user_abi::{info_caps, info_label, info_length, syscall7, SYS_CALL};
 
 // ---------------------------------------------------------------------------------------------
 // Bố cục cap của ảnh `product-all` (bản sao **có canh** của `proc_exec`/`proc_abi`; runner kiểm
@@ -223,6 +226,44 @@ fn rt_main() {
     put_u64(ok as u64);
     put(b"\n");
     if !ok {
+        exit(EXIT_FAIL);
+    }
+    // **`KT-449`** (`D2-314`) — ảnh `product-general`: sau khi `vishell` (qua `run`) và `bigfile`
+    // đã chạy, **client** tra tên `net` trên `namesrv` (`ns.vidl`). Bằng chứng in ra **chính** dòng
+    // `# ns: lookup name=net ok=1` (người gọi xác nhận `status=OK` **và** reply mang cap); phía
+    // server in dòng `# ns: lookup name=net ep=… ok=1 cap=ok` của nó. Chỉ build `--features
+    // general-lookup` ⇒ ảnh Mission (`vishell.sh`) **0 đổi byte/hành vi**.
+    #[cfg(feature = "general-lookup")]
+    lookup_net();
+}
+
+/// **`KT-449`** — `lookup("net")` qua `ns.vidl` trên `NS_EP` (ô **28** của bố cục boot, ảnh
+/// `exec` thừa hưởng cspace của shell); in `# ns: lookup name=net ok=1` khi người **gọi** nhận
+/// `status=OK` (`ns.vidl` `status::OK = 0`) **và** `MessageInfo.caps = 1` (reply cap đã cài vào
+/// receive window — hợp đồng `KT-420`: `lookup` thành công **phải** mang cap). Mọi nhánh hỏng in
+/// dòng `ok=0` **có tên** rồi `Exit` khác 0 — không giả vờ thành công.
+#[cfg(feature = "general-lookup")]
+fn lookup_net() {
+    /// Ô `NS_EP` trong bố cục boot (`proc_abi::NS_EP`, canh bởi `check-boot-abi.py`).
+    const NS_EP: u64 = 28;
+    /// `ns.vidl` `status::OK` — mã **thành công** duy nhất (`spec/abi.toml [error]` `0`).
+    const NS_OK: u32 = 0;
+    let mut name = [0u8; 16];
+    name[..3].copy_from_slice(b"net");
+    let (info, mr) = vifast_idl::ns::encode_lookup(name, 3);
+    // Reply cap đi vào receive window (ô 15 — trống trong cspace ảnh `exec`, `KT-429`).
+    set_recv_window([15, 16, 17, 19]);
+    let r = syscall7(SYS_CALL, NS_EP, info, mr[0], mr[1], mr[2], mr[3]);
+    if r[0] != 0 {
+        put(b"# ns: lookup name=net err=ipc ok=0\n");
+        exit(EXIT_FAIL);
+    }
+    let reply = [r[3], r[4], r[5], r[6]];
+    let status = vifast_idl::ns::decode_lookup_reply(info_label(r[2]), info_length(r[2]), &reply);
+    if status == Some(NS_OK) && info_caps(r[2]) == 1 {
+        put(b"# ns: lookup name=net ok=1\n");
+    } else {
+        put(b"# ns: lookup name=net err=bad_reply ok=0\n");
         exit(EXIT_FAIL);
     }
 }

@@ -29,7 +29,7 @@
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use crate::proc_abi::ep;
-use vifast_core::{CapId, Machine, ObjId, ObjType, SlotRef};
+use vifast_core::{CapId, ObjId, ObjType, SlotRef};
 
 /// Ô cap `VSpace` của **chính** ảnh — `BootCapLayout.self_vspace`
 /// ([`crate::proc_abi::SELF_VSPACE`]).
@@ -130,7 +130,7 @@ pub fn remember_load_untyped(cap: CapId) {
 ///
 /// Fail-closed: bất kỳ bước nào hỏng ⇒ `false`; caller in `# product fs: … blk_ipc=0` và
 /// `nvmesrv`/`fssrv` không thấy endpoint (`ns.vidl` ⇒ `SlotEmpty` 8, mount dừng **có tên**).
-pub fn publish(m: &mut Machine, root: ObjId, fs: ObjId) -> bool {
+pub fn publish(m: &mut vifast_plat_riscv64::KernelMachine, root: ObjId, fs: ObjId) -> bool {
     let source = SlotRef::new(root, 0);
     // (1) Hai Endpoint: request/reply `blk.vidl` (`KT-425` bỏ kênh đăng ký tên 48 — `ns.vidl`
     //     đi qua `NS_EP` 28 của namesrv thật).
@@ -173,7 +173,7 @@ pub fn is_nvme_path(path: &[u8]) -> bool {
 /// `root` = cnode gốc (nơi `Tcb.Exec` để cap `VSpace` mới **đã** nằm ở `35`? Không: ảnh `exec`
 /// nhận `self_vspace` từ **caller**), `vspace` = CapId `VSpace` **mới** của ảnh vừa `exec`
 /// (`LoadedInit.vspace` sau `exec_bytes_with_stack` → `ExecReport.new_vspace`).
-pub fn lend(m: &mut Machine, root: ObjId, vspace: CapId) -> u32 {
+pub fn lend(m: &mut vifast_plat_riscv64::KernelMachine, root: ObjId, vspace: CapId) -> u32 {
     let fs = FS_CNODE.load(Ordering::Acquire);
     if fs == 0 {
         return 0;

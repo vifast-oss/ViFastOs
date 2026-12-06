@@ -34,7 +34,7 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 
 use vifast_core::vm::ObjError;
 use vifast_core::{CapId, KError, ObjType};
-use vifast_core::{Machine, ObjId, SlotRef};
+use vifast_core::{ObjId, SlotRef};
 use vifast_plat_riscv64::exec::{self, ExecError, ExecReport};
 use vifast_plat_riscv64::static_slot::Scratch;
 use vifast_plat_riscv64::trap::{TrapFrame, REG_SP};
@@ -106,7 +106,12 @@ pub static BUNDLE_STEP: core::sync::atomic::AtomicU8 = core::sync::atomic::Atomi
 /// `CNode.Delete` không finalise object (chỉ `Revoke`) — với ba object **của bundle** thì chúng
 /// được **tái dùng** trước khi tới đây (xem [`bundle_exec_caps`]), nên đường `delete` chỉ dùng
 /// cho cap **lạ** (không phải của bundle) hoặc khi object cũ đã chết theo ảnh trước.
-fn place_cap(m: &mut Machine, root: ObjId, slot: usize, cap: CapId) -> Result<(), KError> {
+fn place_cap(
+    m: &mut vifast_plat_riscv64::KernelMachine,
+    root: ObjId,
+    slot: usize,
+    cap: CapId,
+) -> Result<(), KError> {
     match m.put_cap(root, slot, cap) {
         Ok(()) => Ok(()),
         Err(KError::SlotOccupied) => {
@@ -123,7 +128,7 @@ fn place_cap(m: &mut Machine, root: ObjId, slot: usize, cap: CapId) -> Result<()
 /// `reuse_buf`/`reuse_spare` = ô đã có object **của bundle** từ lần `exec` trước (exec lặp):
 /// giữ nguyên object, không `Retype` lại ⇒ **không** rò object/byte `Untyped` (xem đầu khối).
 fn bundle_exec_caps(
-    m: &mut Machine,
+    m: &mut vifast_plat_riscv64::KernelMachine,
     root: ObjId,
     tcb: SlotRef,
     cur: &LoadedInit,
@@ -238,7 +243,7 @@ pub struct ExecRig {
 }
 
 /// Dựng endpoint `ep::EXEC` (16 slot dùng chung cspace sản phẩm).
-pub fn build(m: &mut Machine, root: ObjId, us: SlotRef) -> ExecRig {
+pub fn build(m: &mut vifast_plat_riscv64::KernelMachine, root: ObjId, us: SlotRef) -> ExecRig {
     let cap = m
         .retype(us, vifast_core::ObjType::Endpoint, 0, 0)
         .expect("KT-342: retype ep::EXEC");
@@ -349,7 +354,12 @@ pub enum Poll {
 ///
 /// Trả [`Poll::Run`] khi `EXEC_END` tới và ảnh đã đủ byte; **không** exec ở đây (exec tự lấy
 /// khoá object layer/core ⇒ lồng khoá = deadlock, `KT-417k`).
-pub fn poll(m: &mut Machine, rig: &ExecRig, tcb_k: ObjId, reply: SlotRef) -> Poll {
+pub fn poll(
+    m: &mut vifast_plat_riscv64::KernelMachine,
+    rig: &ExecRig,
+    tcb_k: ObjId,
+    reply: SlotRef,
+) -> Poll {
     let request = match m.nb_recv(tcb_k, rig.ep) {
         Ok(Some(request)) => request,
         Ok(None) | Err(_) => return Poll::Empty,
@@ -537,7 +547,12 @@ fn reply_outside(tcb_k: ObjId, reply: SlotRef, code: u64) -> Outcome {
 
 /// Trả `EXEC_REPLY(err)` cho shell trên endpoint reply của procsrv (`ep::REPLY`, slot 4) — shell
 /// đang `NBRecv` chờ trong `cmd_run`.
-fn reply_error(m: &mut Machine, tcb_k: ObjId, reply: SlotRef, code: u64) -> Outcome {
+fn reply_error(
+    m: &mut vifast_plat_riscv64::KernelMachine,
+    tcb_k: ObjId,
+    reply: SlotRef,
+    code: u64,
+) -> Outcome {
     let info = match vifast_core::MessageInfo::new(EXEC_REPLY as u32, 0, false, 0, 1) {
         Ok(info) => info,
         Err(_) => return Outcome::Error,

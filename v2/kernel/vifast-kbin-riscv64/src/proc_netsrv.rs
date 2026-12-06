@@ -29,7 +29,7 @@
 //! (leaf BAR mà [`vifast_plat_riscv64::pci::init_for`] vừa gán) ⇒ `Retype(Frame, 21)` **đầu tiên**
 //! của driver rơi đúng leaf đó (`D2-99(f)`: driver không chọn offset, watermark tuần tự).
 
-use vifast_core::{Machine, ObjId, ObjType, SlotRef};
+use vifast_core::{ObjId, ObjType, SlotRef};
 use vifast_plat_common::PlatformWriter;
 use vifast_plat_riscv64::pci::{self, BAR_ASSIGN_BASE_NET};
 use vifast_plat_riscv64::pci::{PciError, VirtioKind};
@@ -167,7 +167,9 @@ pub struct NetRig {
 /// không vừa arena `U0` 96 KiB (đo được: `load that bai kind=Obj(NotEnoughMemory)`). Sau khi nạp,
 /// **[`build`] đặt đúng cap này vào ô 36**, watermark còn lại là arena DMA của driver — cùng một
 /// `Untyped`, không đốt thêm khe (`MAX_UNTYPEDS` giữ nguyên).
-pub fn arena(m: &mut Machine) -> Result<vifast_core::CapId, NetOpenError> {
+pub fn arena(
+    m: &mut vifast_plat_riscv64::KernelMachine,
+) -> Result<vifast_core::CapId, NetOpenError> {
     m.add_vm_untyped(RAM_ARENA_BASE, RAM_ARENA_BYTES, RAM_PA_BASE)
         .map_err(|_| NetOpenError::Device("khong tao duoc ram_untyped netsrv"))
 }
@@ -184,7 +186,7 @@ pub fn arena(m: &mut Machine) -> Result<vifast_core::CapId, NetOpenError> {
 /// `InvalidCapability` có tên (fail-closed, đúng hành vi trước `KT-436b`) — không bao giờ để một
 /// `Call` vào endpoint **không có người nhận** (sẽ chặn vô hạn).
 pub fn build(
-    m: &mut Machine,
+    m: &mut vifast_plat_riscv64::KernelMachine,
     root: ObjId,
     us: SlotRef,
     vspace: vifast_core::CapId,
@@ -374,6 +376,11 @@ pub fn boot(
             Some(Stop::Yield) | Some(Stop::Blocked(_)) | None => serve_ns(),
         }
     }
+    // **`KT-449`** (`D2-314`) — ảnh `product-general`: `netsrv` là **daemon** (ELF dựng với
+    // `--cfg vifast_netsrv_daemon`: không `unregister`, không `Exit`). Trả VSpace/Frame của nó
+    // lúc này sẽ **xoá** chính dịch vụ cần chứng minh ⇒ giữ nguyên task (mỗi vòng chính một
+    // lượt `turn`, xem `proc_rt::run`) — đây là điều Mission (trần 64 mapping) **không** làm được.
+    #[cfg(not(feature = "profile-general"))]
     task.release();
     Some(NetBoot {
         task,

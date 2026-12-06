@@ -19,7 +19,7 @@
 //!
 //! Không `unsafe`, không cấp phát; mọi request đều có reply (không nhánh nào nuốt message).
 
-use vifast_core::{Machine, Message, MessageInfo, ObjId, ObjType, SlotRef};
+use vifast_core::{Message, MessageInfo, ObjId, ObjType, SlotRef};
 
 use crate::proc_abi::ep;
 
@@ -45,7 +45,12 @@ fn msg(label: u64, words: &[u64]) -> Message {
 
 /// Dựng `Endpoint ep::MEM` (ô 21) và dịch vụ. `tcb_k` = TCB kernel nhận request / gửi reply,
 /// `root` = CNode gốc của ảnh sản phẩm (kernel và shell dùng chung).
-pub fn build(m: &mut Machine, root: ObjId, us: SlotRef, tcb_k: ObjId) -> MemRig {
+pub fn build(
+    m: &mut vifast_plat_riscv64::KernelMachine,
+    root: ObjId,
+    us: SlotRef,
+    tcb_k: ObjId,
+) -> MemRig {
     let cap = m
         .retype(us, ObjType::Endpoint, 0, 0)
         .expect("KT-345b: retype ep::MEM");
@@ -62,7 +67,7 @@ pub fn build(m: &mut Machine, root: ObjId, us: SlotRef, tcb_k: ObjId) -> MemRig 
 impl MemSvc {
     /// `total` = tổng cỡ mọi Untyped còn sống của core; `free` = phần còn cấp được.
     /// `MEM_TOTAL` trả **cả hai** (`[total, free]`) ⇒ `free` chỉ cần **một** round trip.
-    fn measure(m: &Machine, op: u64) -> [u64; 2] {
+    fn measure(m: &vifast_plat_riscv64::KernelMachine, op: u64) -> [u64; 2] {
         let total: usize = (1..=m.object_count())
             .map(|id| m.untyped_size(id as ObjId))
             .sum();
@@ -74,7 +79,7 @@ impl MemSvc {
     }
 
     /// Phục vụ **mọi** request đang chờ (không chặn). Trả `true` ⇔ có ít nhất một request.
-    pub fn service(&mut self, m: &mut Machine) -> bool {
+    pub fn service(&mut self, m: &mut vifast_plat_riscv64::KernelMachine) -> bool {
         let mut did = false;
         while let Ok(Some(request)) = m.nb_recv(self.tcb_k, self.ep) {
             if u64::from(request.info.label()) != MEM_REQ {

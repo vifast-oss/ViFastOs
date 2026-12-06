@@ -40,6 +40,13 @@ net = []
 # ghi `BLOCKED` có số ở `docs/k6-exec.md` §7).
 exec = ["user"]
 
+# **`KT-449`** (`D2-314`) — **profile `ViFastOs-General`** của ảnh riscv64: `core_bridge` đặt
+# `Machine<UntypedStore, NoopObserver>` (`GENERAL_MAX_MAPPINGS = 256`, `GENERAL_MAX_UNTYPEDS = 16`,
+# ≤ `GENERAL_MODEL_BUDGET = 655.360 B`) vào **NOLOAD `.corespace`** thay `Machine<StaticStore>`.
+# Ảnh **không** bật feature giữ nguyên `StaticStore` **0 byte đổi** (D2-314); Mission **không** nới
+# `MAX_*`. Không kéo `ktest` (tổ hợp `ktest` + `profile-general` bị `compile_error!` ở `lib.rs`).
+profile-general = []
+
 # **`KT-419d`** (`D2-269` Q4 / `D2-271` mục 4) — **glue IOMMU** của riscv64: PCI ECAM + virtio-iommu
 # (`0x1af4:0x1057`) + `virtio-rng` sau IOMMU (`iommu_platform=on`) + `SyscallEnv::iommu()`.
 # Giữ mọi ảnh cũ **0 đổi byte** (chỉ ảnh `ktest-iommu` bật feature này). Không kéo `ktest`.

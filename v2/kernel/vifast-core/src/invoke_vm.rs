@@ -72,8 +72,8 @@ fn vm_abi_code(e: KError) -> u64 {
 /// `cap` là cap **đã được gọi** (đã `cap_at` + `cap_info` ở `dispatch`), `c` là ảnh chụp của nó;
 /// `args` đã cắt theo `length`.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn dispatch(
-    m: &mut Machine,
+pub(super) fn dispatch<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     tcb: ObjId,
     cap: CapId,
     c: crate::error::CapInfo,
@@ -94,7 +94,10 @@ pub(super) fn dispatch(
 }
 
 /// Kéo hết hàng flush qua `arch` (ngữ nghĩa `drain_flushes(aobj::run_flush)` của đường cũ).
-fn drain(m: &mut Machine, mut arch: &mut dyn ArchVmOps) {
+fn drain<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
+    mut arch: &mut dyn ArchVmOps,
+) {
     let _ = m.flush_pending(&mut arch);
 }
 
@@ -112,7 +115,10 @@ fn flags_of(raw: u64) -> Result<MapFlags, u64> {
 }
 
 /// CSpace của `tcb` — cùng luật `install_slot`/`aux_cap` của đường cũ.
-fn cspace_of(m: &Machine, tcb: ObjId) -> Result<ObjId, u64> {
+fn cspace_of<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &Machine<S, O>,
+    tcb: ObjId,
+) -> Result<ObjId, u64> {
     m.tcb_info_obj(tcb)
         .map_err(|_| KError::InvalidCapability.id() as u64)?
         .cspace
@@ -121,8 +127,8 @@ fn cspace_of(m: &Machine, tcb: ObjId) -> Result<ObjId, u64> {
 
 /// Cap phụ ở **CPTR** (`MR0`/`MR2`) ⇒ [`CapId`] — bản sao **cùng luật** của `aux_cap` đường cũ
 /// nhưng trả `CapId` (động cơ VM nhận cap, không nhận khoá object layer).
-fn cptr_cap(
-    m: &Machine,
+fn cptr_cap<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &Machine<S, O>,
     tcb: ObjId,
     raw: u64,
     want: ObjType,
@@ -151,8 +157,8 @@ fn cptr_cap(
 // Untyped.Retype (object VM) — cap nguồn `CapId` trong tay ⇒ `retype_vm_cap` (`vm/compat.rs`)
 // =============================================================================================
 
-fn retype(
-    m: &mut Machine,
+fn retype<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     tcb: ObjId,
     cap: CapId,
     c: crate::error::CapInfo,
@@ -206,8 +212,8 @@ fn retype(
 // Frame.{Map,Unmap}
 // =============================================================================================
 
-fn map(
-    m: &mut Machine,
+fn map<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     tcb: ObjId,
     cap: CapId,
     c: crate::error::CapInfo,
@@ -227,8 +233,8 @@ fn map(
     Ok((0, 0))
 }
 
-fn unmap(
-    m: &mut Machine,
+fn unmap<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     tcb: ObjId,
     cap: CapId,
     c: crate::error::CapInfo,
@@ -261,8 +267,8 @@ fn unmap(
 // PageTable.{Map,Unmap} — bảng lá do caller sở hữu (D2-262 nhóm 4)
 // =============================================================================================
 
-fn pt_map(
-    m: &mut Machine,
+fn pt_map<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     tcb: ObjId,
     cap: CapId,
     c: crate::error::CapInfo,
@@ -283,8 +289,8 @@ fn pt_map(
     Ok((0, 0))
 }
 
-fn pt_unmap(
-    m: &mut Machine,
+fn pt_unmap<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     tcb: ObjId,
     cap: CapId,
     c: crate::error::CapInfo,
@@ -307,8 +313,8 @@ fn pt_unmap(
 // CNode.Revoke — teardown VM **trước**, rồi `revoke_children` trên cùng cây (Bẫy #4)
 // =============================================================================================
 
-fn revoke(
-    m: &mut Machine,
+fn revoke<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     tcb: ObjId,
     c: crate::error::CapInfo,
     args: [u64; 4],
@@ -361,8 +367,8 @@ fn revoke(
 ///   `[method_signature."Frame.GetAddress"]` (spec đã chốt 4 mã).
 // `pub(crate)` (không phải `pub(super)`) chỉ để `kt420e_tests` gọi **thẳng** và kiểm các nhánh
 // mà `invoke::dispatch` không chạm tới (`WrongObjectType` 2 khi object sau cap không phải Frame).
-pub(crate) fn get_address(
-    m: &Machine,
+pub(crate) fn get_address<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &Machine<S, O>,
     cap: CapId,
     c: crate::error::CapInfo,
 ) -> Result<(u64, u64), u64> {

@@ -44,7 +44,7 @@
 
 use core::fmt::Write;
 
-use vifast_core::{Machine, ObjId, ObjType, SlotRef};
+use vifast_core::{ObjId, ObjType, SlotRef};
 use vifast_plat_common::PlatformWriter;
 use vifast_plat_riscv64::pci::{self, BAR_ASSIGN_BASE};
 use vifast_plat_riscv64::pci::{PciError, VirtioKind};
@@ -166,7 +166,9 @@ pub struct FsRig {
 ///
 /// Dùng làm `load_untyped` cho `load_init_slot` (ảnh ~120 KiB text/rodata) **và** arena DMA còn
 /// lại của driver (ô 36) — cùng một `Untyped`, không đốt thêm khe.
-pub fn arena(m: &mut Machine) -> Result<vifast_core::CapId, FsOpenError> {
+pub fn arena(
+    m: &mut vifast_plat_riscv64::KernelMachine,
+) -> Result<vifast_core::CapId, FsOpenError> {
     m.add_vm_untyped(RAM_ARENA_BASE, RAM_ARENA_BYTES, RAM_PA_BASE)
         .map_err(|_| FsOpenError::Device("khong tao duoc ram_untyped fs_qemu"))
 }
@@ -176,7 +178,7 @@ pub fn arena(m: &mut Machine) -> Result<vifast_core::CapId, FsOpenError> {
 /// `root` là CNode gốc ảnh sản phẩm; `us` là cap `Untyped` core ở ô 0 (cùng nguồn byte với
 /// `proc_netsrv::build`); `vspace` là cap `VSpace` của chương trình do loader trả.
 pub fn build(
-    m: &mut Machine,
+    m: &mut vifast_plat_riscv64::KernelMachine,
     root: ObjId,
     us: SlotRef,
     vspace: vifast_core::CapId,

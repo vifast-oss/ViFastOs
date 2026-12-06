@@ -153,7 +153,10 @@ fn io_kerror_code(e: KError, allowed: &[KError]) -> u64 {
 }
 
 /// CSpace của `tcb` — cùng luật `install_slot` của `invoke.rs`.
-fn cspace_of(m: &Machine, tcb: ObjId) -> Result<ObjId, u64> {
+fn cspace_of<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &Machine<S, O>,
+    tcb: ObjId,
+) -> Result<ObjId, u64> {
     m.tcb_info_obj(tcb)
         .map_err(|_| KError::InvalidCapability.id() as u64)?
         .cspace
@@ -162,7 +165,12 @@ fn cspace_of(m: &Machine, tcb: ObjId) -> Result<ObjId, u64> {
 
 /// Cap phụ ở **CPTR** ⇒ object, kiểm **loại** + `RIGHT_WRITE` (thiếu ⇒ 3) — cùng luật
 /// `invoke_irq::cptr_obj`.
-fn cptr_obj(m: &Machine, tcb: ObjId, raw: u64, want: ObjType) -> Result<ObjId, u64> {
+fn cptr_obj<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &Machine<S, O>,
+    tcb: ObjId,
+    raw: u64,
+    want: ObjType,
+) -> Result<ObjId, u64> {
     let cspace = cspace_of(m, tcb)?;
     let slot = usize::try_from(raw).map_err(|_| KError::InvalidCapability.id() as u64)?;
     let n_slots = m.cnode_slot_count(cspace).map_err(|e| e.id() as u64)?;
@@ -185,14 +193,14 @@ fn cptr_obj(m: &Machine, tcb: ObjId, raw: u64, want: ObjType) -> Result<ObjId, u
 
 /// Cửa vào nhánh IOMMU — `None` ⇔ `(ty, method)` **không** thuộc bốn method này để
 /// [`crate::invoke::dispatch`] đi tiếp (danh sách trắng hẹp).
-pub(super) fn dispatch(
-    m: &mut Machine,
+pub(super) fn dispatch<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     tcb: ObjId,
     c: crate::error::CapInfo,
     method: u32,
     args: [u64; 4],
     len: usize,
-    env: &mut impl SyscallEnv,
+    env: &mut impl SyscallEnv<S>,
 ) -> Option<Result<(u64, u64), u64>> {
     match (c.ty, method) {
         (ObjType::Frame, FRAME_MAPIO) => Some(map_io(m, tcb, c, args, len, env)),
@@ -210,20 +218,22 @@ pub(super) fn dispatch(
 /// (`plat-riscv64/src/user.rs:578`) nên hook chạy **trong** vùng găng — tổ hợp `user`+`iommu` bị
 /// `compile_error!` chặn ở `plat-riscv64/src/lib.rs`; tách pha `prepare→unlock→hook→lock→commit`
 /// là việc của vòng sau. Hook **không** được tự gọi `with_machine` lồng (không có `Machine`).
-fn require_iommu(env: &mut impl SyscallEnv) -> Result<&mut dyn IommuOps, u64> {
+fn require_iommu<S: crate::store::KernelStore>(
+    env: &mut impl SyscallEnv<S>,
+) -> Result<&mut dyn IommuOps, u64> {
     match env.iommu() {
         Some(iommu) => Ok(iommu),
         None => Err(KError::NotSupported.id() as u64),
     }
 }
 
-fn map_io(
-    m: &mut Machine,
+fn map_io<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     tcb: ObjId,
     c: crate::error::CapInfo,
     args: [u64; 4],
     len: usize,
-    env: &mut impl SyscallEnv,
+    env: &mut impl SyscallEnv<S>,
 ) -> Result<(u64, u64), u64> {
     // **Fail-closed trước mọi kiểm khác** (khuôn `IrqControl.GetMsi`): nền tảng không có IOMMU
     // thì không có PTE nào để lập trình — `NotSupported` 18, 0 thay đổi.
@@ -264,13 +274,13 @@ fn map_io(
     Ok((0, 0))
 }
 
-fn unmap_io(
-    m: &mut Machine,
+fn unmap_io<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     tcb: ObjId,
     c: crate::error::CapInfo,
     args: [u64; 4],
     len: usize,
-    env: &mut impl SyscallEnv,
+    env: &mut impl SyscallEnv<S>,
 ) -> Result<(u64, u64), u64> {
     let iommu = require_iommu(env)?;
     // `UnmapIo.errors` **không** có `InvalidArgument` ⇒ arity sai là `NotSupported` 18.
@@ -309,12 +319,12 @@ fn unmap_io(
     Ok((0, 0))
 }
 
-fn attach(
-    m: &mut Machine,
+fn attach<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     c: crate::error::CapInfo,
     args: [u64; 4],
     len: usize,
-    env: &mut impl SyscallEnv,
+    env: &mut impl SyscallEnv<S>,
 ) -> Result<(u64, u64), u64> {
     // Fail-closed **trước** mọi thay đổi: nền tảng không có IOMMU thì không có gì để gắn
     // (D2-274 Q2 — KHÔNG `Ok` giả). Hook `attach` **có** dùng (F2 của `KT-419g`): gửi `ATTACH`
@@ -372,12 +382,12 @@ fn attach(
     Ok((0, u64::from(domain)))
 }
 
-fn flush(
-    m: &mut Machine,
+fn flush<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     c: crate::error::CapInfo,
     args: [u64; 4],
     len: usize,
-    env: &mut impl SyscallEnv,
+    env: &mut impl SyscallEnv<S>,
 ) -> Result<(u64, u64), u64> {
     let iommu = require_iommu(env)?;
     if len != 0 && len != 2 {

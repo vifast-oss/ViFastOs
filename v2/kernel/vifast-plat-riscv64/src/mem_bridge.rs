@@ -206,7 +206,7 @@ pub fn budget(source: CapId) -> Option<FrameBudget> {
 /// **`KT-417k`** — `ObjId` của object **thật** sau `key` (danh tính, **chưa** cần cap) — thay
 /// hẳn cặp "object đại diện + khoá" của đường hai cây: object đã tồn tại trên **một** cây, chỉ
 /// cần tra danh tính rồi `root_cap(obj)` như cũ. `None` ⇔ key hỏng/cap chết/danh tính lệch.
-pub fn real_obj(m: &vifast_core::Machine, key: u64) -> Option<ObjId> {
+pub fn real_obj(m: &crate::core_bridge::KernelMachine, key: u64) -> Option<ObjId> {
     let (cap, want) = decode_key(key);
     if m.cap_key(cap).ok()? != want {
         return None;
@@ -214,7 +214,7 @@ pub fn real_obj(m: &vifast_core::Machine, key: u64) -> Option<ObjId> {
     m.cap_obj(cap).ok()
 }
 
-pub fn real_cap(m: &mut vifast_core::Machine, key: u64) -> Option<(CapId, ObjId)> {
+pub fn real_cap(m: &mut crate::core_bridge::KernelMachine, key: u64) -> Option<(CapId, ObjId)> {
     let (cap, want) = decode_key(key);
     if m.cap_key(cap).ok()? != want {
         return None;

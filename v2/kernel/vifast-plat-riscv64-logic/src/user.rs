@@ -419,13 +419,17 @@ pub enum SyscallAction {
 /// 2. ghi `put_calls`/`put_bytes` (12), `exits`/`exit_code` (14), `bad_calls` (nr > 15);
 /// 3. ghi `(a0, a1)` trả về;
 /// 4. đổi [`SyscallOutcome`] thành [`SyscallAction`].
-pub fn dispatch(
-    m: &mut vifast_core::Machine,
+// **`KT-449`** (`D2-314`) — đường syscall của U-mode dùng **chung** cho mọi profile của `Machine`
+// (`StaticStore` Mission / `UntypedStore` General): tham số hoá `S, O` thay vì đóng cứng kiểu
+// mặc định. Ảnh Mission gọi với `Machine<StaticStore>` ⇒ monomorphize **cùng** thân mã (0 đổi
+// ngữ nghĩa); ảnh `product-general` gọi với `Machine<UntypedStore, NoopObserver>`.
+pub fn dispatch<S: vifast_core::store::KernelStore, O: vifast_core::CoreObserver>(
+    m: &mut vifast_core::Machine<S, O>,
     tcb: vifast_core::ObjId,
     hart: u16,
     nr: u64,
     args: [u64; 6],
-    env: &mut impl vifast_core::syscall::SyscallEnv,
+    env: &mut impl vifast_core::syscall::SyscallEnv<S>,
     task: &UserTask,
 ) -> SyscallAction {
     task.record_syscall(nr);

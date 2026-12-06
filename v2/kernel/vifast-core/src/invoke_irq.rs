@@ -52,7 +52,10 @@ use crate::syscall::SyscallEnv;
 use super::{bump, IRQ_ACKED, IRQ_AFFINITY, IRQ_CLEARED, IRQ_GETLINE, IRQ_NOTIFIED};
 
 /// CSpace của `tcb` — cùng luật `install_slot` của `invoke.rs`.
-fn cspace_of(m: &Machine, tcb: ObjId) -> Result<ObjId, u64> {
+fn cspace_of<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &Machine<S, O>,
+    tcb: ObjId,
+) -> Result<ObjId, u64> {
     m.tcb_info_obj(tcb)
         .map_err(|_| KError::InvalidCapability.id() as u64)?
         .cspace
@@ -60,7 +63,12 @@ fn cspace_of(m: &Machine, tcb: ObjId) -> Result<ObjId, u64> {
 }
 
 /// Cap phụ ở **CPTR** (MR0) ⇒ object, kiểm **loại** + `RIGHT_WRITE` (thiếu ⇒ 3).
-fn cptr_obj(m: &Machine, tcb: ObjId, raw: u64, want: ObjType) -> Result<ObjId, u64> {
+fn cptr_obj<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &Machine<S, O>,
+    tcb: ObjId,
+    raw: u64,
+    want: ObjType,
+) -> Result<ObjId, u64> {
     let cspace = cspace_of(m, tcb)?;
     let slot = usize::try_from(raw).map_err(|_| KError::InvalidCapability.id() as u64)?;
     // Cửa sổ CPTR: slot ngoài bảng CSpace = **cap không hợp lệ** (1), không phải `RangeError` 19
@@ -85,14 +93,14 @@ fn cptr_obj(m: &Machine, tcb: ObjId, raw: u64, want: ObjType) -> Result<ObjId, u
 
 /// Cửa vào nhánh IRQ — `None` ⇔ `(ty, method)` **không** thuộc hai object IRQ để
 /// [`crate::invoke::dispatch`] đi tiếp (giữ danh sách trắng hẹp).
-pub(super) fn dispatch(
-    m: &mut Machine,
+pub(super) fn dispatch<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     tcb: ObjId,
     c: crate::error::CapInfo,
     method: u32,
     args: [u64; 4],
     len: usize,
-    env: &mut impl SyscallEnv,
+    env: &mut impl SyscallEnv<S>,
 ) -> Option<Result<(u64, u64), u64>> {
     match (c.ty, method) {
         (ObjType::IrqControl, IRQCONTROL_GETLINE) => Some(get_line(m, tcb, c, args, len, env)),
@@ -107,13 +115,13 @@ pub(super) fn dispatch(
     }
 }
 
-fn get_line(
-    m: &mut Machine,
+fn get_line<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     tcb: ObjId,
     c: crate::error::CapInfo,
     args: [u64; 4],
     len: usize,
-    env: &mut impl SyscallEnv,
+    env: &mut impl SyscallEnv<S>,
 ) -> Result<(u64, u64), u64> {
     if len != 1 {
         bump(&super::DENIED);
@@ -139,13 +147,13 @@ fn get_line(
     Ok((0, slot as u64))
 }
 
-fn set_notification(
-    m: &mut Machine,
+fn set_notification<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     tcb: ObjId,
     c: crate::error::CapInfo,
     args: [u64; 4],
     len: usize,
-    env: &mut impl SyscallEnv,
+    env: &mut impl SyscallEnv<S>,
 ) -> Result<(u64, u64), u64> {
     if len != 1 {
         bump(&super::DENIED);
@@ -173,11 +181,11 @@ fn set_notification(
     Ok((0, 0))
 }
 
-fn ack(
-    m: &mut Machine,
+fn ack<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     handler: ObjId,
     len: usize,
-    env: &mut impl SyscallEnv,
+    env: &mut impl SyscallEnv<S>,
 ) -> Result<(u64, u64), u64> {
     if len != 0 {
         bump(&super::DENIED);
@@ -205,11 +213,11 @@ fn ack(
     Ok((0, 0))
 }
 
-fn clear(
-    m: &mut Machine,
+fn clear<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     handler: ObjId,
     len: usize,
-    env: &mut impl SyscallEnv,
+    env: &mut impl SyscallEnv<S>,
 ) -> Result<(u64, u64), u64> {
     if len != 0 {
         bump(&super::DENIED);
@@ -228,8 +236,8 @@ fn clear(
     Ok((0, 0))
 }
 
-fn set_affinity(
-    m: &mut Machine,
+fn set_affinity<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     handler: ObjId,
     args: [u64; 4],
     len: usize,
@@ -262,13 +270,13 @@ fn getmsi_abi_code(code: u64) -> u64 {
 }
 
 /// `IrqControl.GetMsi` — xem đầu tệp (MR0 = BDF nén, MR1 = vector).
-fn get_msi(
-    m: &mut Machine,
+fn get_msi<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
     tcb: ObjId,
     c: crate::error::CapInfo,
     args: [u64; 4],
     len: usize,
-    env: &mut impl SyscallEnv,
+    env: &mut impl SyscallEnv<S>,
 ) -> Result<(u64, u64), u64> {
     if len != 2 {
         bump(&super::DENIED);
