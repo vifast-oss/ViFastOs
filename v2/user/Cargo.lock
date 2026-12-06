@@ -121,6 +121,7 @@ version = "0.1.0"
 dependencies = [
  "vifast-ring",
  "vifast-rt",
+ "vifast-u1b-std",
  "vifast-urt",
  "vifast-virtio",
 ]
