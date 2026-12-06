@@ -63,6 +63,12 @@ pub struct VmObjMeta {
     /// `Frame`: `size_bits` (12/21/30) — `PageTable`/`VSpace`: `0`.
     pub(crate) size_bits: u8,
     /// `PageTable` gắn VSpace: slot **VSpace** sở hữu (`VS_NONE` = bảng rời có cap).
+    ///
+    /// **`KT-448`** — trường `u8` **fail-closed**: miền biểu diễn là `0..=254` (`VS_NONE = 255`
+    /// là sentinel). Mọi chỗ ghi dùng `u8::try_from` + pre-check `slot < VS_NONE` và trả
+    /// [`crate::error::KError::NotEnoughMemory`] — **không** `as u8` (cắt bit ⇒ bảng lá bị gán
+    /// cho VSpace khác). `check_objmem` so **mở rộng** (`usize::from(owner)`), không hạ `i` về
+    /// `u8`.
     pub(crate) owner: u8,
 }
 
@@ -104,6 +110,11 @@ const _: () = assert!(
 #[derive(Clone, Copy)]
 pub(crate) struct Mapping {
     pub(crate) live: bool,
+    /// Slot **VSpace** của mapping (`0..=254`; `VS_NONE` không phải VSpace).
+    ///
+    /// **`KT-448`** — trường `u8` **fail-closed**: chỉ nhận giá trị từ
+    /// [`crate::Machine::vm_vspace_of_index`]/`vm_vspace_of_cap`, hai cửa này trả
+    /// [`crate::error::KError::RangeError`] khi `slot ≥ VS_NONE` ⇒ không bao giờ cắt bit.
     pub(crate) vspace: u8,
     pub(crate) frame: u16,
     pub(crate) va: u64,

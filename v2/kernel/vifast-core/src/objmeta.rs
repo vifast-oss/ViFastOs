@@ -72,9 +72,14 @@ pub struct Meta {
     pub(crate) alive: bool,
     /// Chỉ số **object** của Untyped chứa object (None với object harness cấp / Untyped gốc).
     ///
-    /// **KT-312** — kiểu hẹp `u8`: miền giá trị **chứng minh được** là `< MAX_OBJECTS = 256`
-    /// (chỉ số object `0..=255`, `push_meta` nhận `object_index()`). `Option<usize>` chiếm 16 B
-    /// (không niche) ⇒ `Meta` phình; `Option<u8>` = 2 B, **cùng** ngữ nghĩa `Some`/`None`.
+    /// **KT-312** — kiểu hẹp `u8` (chỉ số object `0..=255`) giữ `Meta == 48 B`; `Option<usize>`
+    /// chiếm 16 B (không niche) ⇒ `Meta` phình, `Option<u8>` = 2 B, **cùng** ngữ nghĩa.
+    ///
+    /// **`KT-448`** — **fail-closed**: mô hình General có bảng object **1.024** nên chỉ số object
+    /// của Untyped nguồn có thể vượt 255. [crate::Machine::push_meta] dùng `u8::try_from` (không
+    /// `as u8`) và trả [`crate::error::KError::NotEnoughMemory`]; [`crate::Machine::retype`] kiểm
+    /// **trước** mọi cấp phát để lỗi **nguyên tử** (0 object/0 cap/0 byte). Cắt bit sẽ trỏ **sai**
+    /// Untyped ⇒ hỏng byte của object khác.
     pub(crate) untyped: Option<u8>,
     /// Offset logic trong Untyped.
     pub(crate) offset: usize,

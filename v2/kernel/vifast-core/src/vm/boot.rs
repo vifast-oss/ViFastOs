@@ -129,7 +129,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             0,
             0,
             BodyRef::NONE,
-        );
+        )?;
         let idx = (obj - 1) as usize;
         let cap = self.push_cap(obj, ObjType::Frame, None, RIGHTS_ALL, None);
         let mut a3 = VmObjMeta::EMPTY;
@@ -198,13 +198,16 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             0,
             0,
             BodyRef::NONE,
-        );
+        )?;
         let root_idx = (root - 1) as usize;
-        let vs = self.push_meta(ObjType::VSpace, None, 0, 0, None, None, 0, 0, BodyRef::NONE);
+        let vs = self.push_meta(ObjType::VSpace, None, 0, 0, None, None, 0, 0, BodyRef::NONE)?;
         let vs_idx = (vs - 1) as usize;
         let cap = self.push_cap(vs, ObjType::VSpace, None, RIGHTS_ALL, None);
         let mut root_a3 = VmObjMeta::EMPTY;
-        root_a3.owner = vs_idx as u8;
+        // **`KT-448`** — **không** `as u8`: pre-check `vs_slot >= VS_NONE` ở trên đã bảo đảm miền,
+        // và `try_from` biến bất biến đó thành **kiểm máy** (bỏ pre-check ⇒ lỗi có tên, không cắt
+        // bit). `owner` là trường `u8` của bảng VM (sentinel `VS_NONE = 255`).
+        root_a3.owner = u8::try_from(vs_idx).map_err(|_| KError::NotEnoughMemory)?;
         self.vm.vm_set_meta(root_idx, root_a3);
         let mut vs_a3 = VmObjMeta::EMPTY;
         vs_a3.root = root_idx as u16;

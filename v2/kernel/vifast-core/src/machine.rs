@@ -24,6 +24,7 @@ use crate::captable::{CapChildren, CapTable};
 use crate::error::{CapId, CapInfo, KError, ObjId, ObjType, SlotRef};
 use crate::mdb::{push_id, sort_dedup};
 use crate::observer::{CoreObserver, TestObserver};
+use crate::perhart::HartStateOps;
 use crate::slotmem::{arena_slot_base, harness_slot_base};
 use crate::spec::{
     ARENA_ALIGN, CNODE_BASE_BYTES, DEFAULT_ALIGN_BYTES, FLAG_GUEST, RIGHTS_ALL, RIGHT_WRITE,

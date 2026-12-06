@@ -61,7 +61,7 @@ use crate::objstate::{
     AddrWord, EndpointData, NotificationData, QueuedMsg, ReplyData, WaitNode, MAX_ADDR_WORDS,
     MAX_WAIT_NODES, NODE_NONE, WAITADDR_BUCKETS,
 };
-use crate::perhart::PerHartState;
+use crate::perhart::{HartStateOps, PerHartShared, PerHartState};
 use crate::slotmem::{SlotMem, HARNESS_SLOT_WORDS};
 use crate::spec::SLOT_BYTES;
 use crate::tcbdata::{ScData, TcbData};
@@ -231,8 +231,20 @@ pub trait KernelStore: sealed::Sealed + Copy + Debug + Sized + 'static {
     type WaitBuckets: Copy + Debug + Deref<Target = [u16]> + DerefMut;
     /// `wait_buckets_tail[64]` — đuôi bucket băm.
     type WaitBucketsTail: Copy + Debug + Deref<Target = [u16]> + DerefMut;
-    /// `harts[8]` — [`PerHartState`] (sched/published/mail/tlb_pending/trace).
-    type Harts: Copy + Debug + Deref<Target = [PerHartState]> + DerefMut;
+    /// **`KT-448`** — số ô bảng `next` của [`crate::sched::HartSched`] ở mô hình này = `ObjId`
+    /// lớn nhất + 1 (`MAX_OBJECTS + 1 = 257` với Mission, `GENERAL_MAX_OBJECTS + 1 = 1.025` với
+    /// General). Đây là **nguồn sự thật duy nhất** cho cỡ [`Self::HartState`]; `Machine` dùng
+    /// hằng này để `sched_sync`/`check_sched` **fail-closed** (`NotEnoughMemory`) thay vì cắt
+    /// bit hoặc panic khi `ObjId` vượt miền.
+    const SCHED_NEXT: usize;
+    /// **`KT-448`** — phần tử của bảng hart = [`PerHartState`]`<SCHED_NEXT>` (Mission
+    /// `PerHartState<257>`, General `PerHartState<1025>`). `Machine<S>` chỉ chạm phần tử này
+    /// qua [`HartStateOps`] (sched) + `Deref` về [`crate::perhart::PerHartShared`]
+    /// (`published`/`mail`/`tlb_pending`/`trace`).
+    type HartState: Copy + Debug + HartStateOps + Deref<Target = PerHartShared> + DerefMut;
+    /// `harts[8]` — [`Self::HartState`] (sched/published/mail/tlb_pending/trace). Cỡ của
+    /// `sched.next` **đi qua đây** (`PerHartState<NEXT_LEN>`), không dùng hằng toàn cục.
+    type Harts: Copy + Debug + Deref<Target = [Self::HartState]> + DerefMut;
 
     /// Giá trị rỗng **const** của từng bảng (đường dựng `.bss` của kernel).
     const REGIONS_EMPTY: Self::Regions;
@@ -325,7 +337,11 @@ impl KernelStore for StaticStore {
     type WaitFree = Table<u16, MAX_WAIT_NODES>;
     type WaitBuckets = Table<u16, WAITADDR_BUCKETS>;
     type WaitBucketsTail = Table<u16, WAITADDR_BUCKETS>;
-    type Harts = Table<PerHartState, MAX_HARTS>;
+    // **`KT-448`** — `SCHED_NEXT`/`HartState` cùng một biểu thức (`MAX_OBJECTS + 1`): Mission giữ
+    // **0 B tăng** (`HartSched<257>` y hệt bản cũ), `size_of::<Machine<StaticStore>>()` = `181.424`.
+    const SCHED_NEXT: usize = MAX_OBJECTS + 1;
+    type HartState = PerHartState<{ MAX_OBJECTS + 1 }>;
+    type Harts = Table<PerHartState<{ MAX_OBJECTS + 1 }>, MAX_HARTS>;
 
     const REGIONS_EMPTY: Self::Regions = Table::new([Region::EMPTY; MAX_UNTYPEDS]);
     const OBJECTS_EMPTY: Self::Objects = Table::new([Meta::EMPTY; MAX_OBJECTS]);
@@ -358,7 +374,8 @@ impl KernelStore for StaticStore {
     const WAIT_BUCKETS_EMPTY: Self::WaitBuckets = Table::new([NODE_NONE; WAITADDR_BUCKETS]);
     const WAIT_BUCKETS_TAIL_EMPTY: Self::WaitBucketsTail =
         Table::new([NODE_NONE; WAITADDR_BUCKETS]);
-    const HARTS_EMPTY: Self::Harts = Table::new([PerHartState::new(); MAX_HARTS]);
+    const HARTS_EMPTY: Self::Harts =
+        Table::new([PerHartState::<{ MAX_OBJECTS + 1 }>::new(); MAX_HARTS]);
 }
 
 /// **Trait đóng** — không ai ngoài `vifast-core` cài [`KernelStore`] (mô hình thứ ba sẽ làm lệch
@@ -396,14 +413,16 @@ const _: () = assert!(
 /// (≈ 0,6 MiB) và được đặt **trong RAM Untyped** qua `physmap` bởi
 /// `vifast-plat-common::untyped_store` + `vifast-objmem` (không nằm trong `.bss` của ảnh).
 ///
-/// # Hệ quả đã biết (ghi rõ, không giấu)
+/// # Nợ "General chỉ lập lịch được 256 object" — **ĐÃ ĐÓNG ở `KT-448`** (`D2-314`)
 ///
-/// `HartSched::next` (`sched.rs`) vẫn là `[u16; MAX_OBJECTS + 1]` **nằm trong `Machine`** ⇒
-/// không nới được nếu không phá pin `size_of::<Machine<StaticStore>>() ≤ 184.832 B`. Vì vậy mô
-/// hình General **chỉ lập lịch được** TCB có `ObjId ≤ MAX_OBJECTS = 256`; `HartSched::contains`
-/// trả `false` (fail-closed) và `enqueue` `debug_assert` chặn. Tạo/`Revoke` TCB **không** đi qua
-/// `HartSched` nên tiêu chí `≥ 512 TCB` vẫn đo được. Việc tổng quát hoá `PerHartState` theo
-/// `S` thuộc `KT-412`/`KT-413` (tách `PerHartState` khỏi Global Store).
+/// `KT-410` ghi rõ: `HartSched::next` từng là `[u16; MAX_OBJECTS + 1]` cố định **nằm trong
+/// `Machine`** ⇒ mô hình General (1.024 object) lập lịch được đúng `ObjId ≤ 256`. `KT-448`
+/// **tham số hoá** `HartSched<NEXT_LEN>`/`PerHartState<NEXT_LEN>` và lấy cỡ **qua**
+/// [`KernelStore::Harts`]: Mission `next = MAX_OBJECTS + 1 = 257` (**0 B tăng**, pin
+/// `size_of::<Machine<StaticStore>>()` = `181.424 B` giữ nguyên), General
+/// `next = GENERAL_MAX_OBJECTS + 1 = 1.025` (`Machine<UntypedStore>` ≤ `655.360 B`). Mọi `ObjId`
+/// tới `S::SCHED_NEXT − 1` vào được ready queue; ngoài miền ⇒
+/// [`crate::error::KError::NotEnoughMemory`] (fail-closed, không cắt bit, không panic).
 pub const GENERAL_MAX_OBJECTS: usize = 1024;
 /// Số cap tối đa của mô hình General (Mission: `MAX_CAPS = 512`).
 pub const GENERAL_MAX_CAPS: usize = 1024;
@@ -489,7 +508,11 @@ impl KernelStore for UntypedStore {
     type WaitFree = Table<u16, GENERAL_MAX_WAIT_NODES>;
     type WaitBuckets = Table<u16, WAITADDR_BUCKETS>;
     type WaitBucketsTail = Table<u16, WAITADDR_BUCKETS>;
-    type Harts = Table<PerHartState, GENERAL_MAX_HARTS>;
+    // **`KT-448`** — mô hình General lập lịch được TCB `ObjId ≤ 1.024` (`next` = 1.025 ô), đúng
+    // biên bảng object General; `Machine<UntypedStore>` vẫn ≤ `655.360 B` (`D2-314`).
+    const SCHED_NEXT: usize = GENERAL_MAX_OBJECTS + 1;
+    type HartState = PerHartState<{ GENERAL_MAX_OBJECTS + 1 }>;
+    type Harts = Table<PerHartState<{ GENERAL_MAX_OBJECTS + 1 }>, GENERAL_MAX_HARTS>;
 
     const REGIONS_EMPTY: Self::Regions = Table::new([Region::EMPTY; GENERAL_MAX_UNTYPEDS]);
     const OBJECTS_EMPTY: Self::Objects = Table::new([Meta::EMPTY; GENERAL_MAX_OBJECTS]);
@@ -525,7 +548,8 @@ impl KernelStore for UntypedStore {
     const WAIT_BUCKETS_EMPTY: Self::WaitBuckets = Table::new([NODE_NONE; WAITADDR_BUCKETS]);
     const WAIT_BUCKETS_TAIL_EMPTY: Self::WaitBucketsTail =
         Table::new([NODE_NONE; WAITADDR_BUCKETS]);
-    const HARTS_EMPTY: Self::Harts = Table::new([PerHartState::new(); GENERAL_MAX_HARTS]);
+    const HARTS_EMPTY: Self::Harts =
+        Table::new([PerHartState::<{ GENERAL_MAX_OBJECTS + 1 }>::new(); GENERAL_MAX_HARTS]);
 }
 
 // **KT-410** — bằng chứng **0 B** của nhà cung cấp bảng General (const assert: chạy cả khi build
@@ -825,8 +849,12 @@ pub trait HeapBacking: Copy + Debug + Sized + 'static {
     type WaitBuckets: Copy + Debug + Deref<Target = [u16]> + DerefMut;
     /// `wait_buckets_tail`.
     type WaitBucketsTail: Copy + Debug + Deref<Target = [u16]> + DerefMut;
+    /// **`KT-448`** — số ô `HartSched::next` của backing (cùng nghĩa [`KernelStore::SCHED_NEXT`]).
+    const SCHED_NEXT: usize;
+    /// **`KT-448`** — phần tử bảng hart (cùng nghĩa [`KernelStore::HartState`]).
+    type HartState: Copy + Debug + HartStateOps + Deref<Target = PerHartShared> + DerefMut;
     /// `harts`.
-    type Harts: Copy + Debug + Deref<Target = [PerHartState]> + DerefMut;
+    type Harts: Copy + Debug + Deref<Target = [Self::HartState]> + DerefMut;
 
     /// Giá trị rỗng **const** của từng bảng (đường dựng `Machine::with_observer`).
     const REGIONS_EMPTY: Self::Regions;
@@ -929,6 +957,8 @@ impl<B: HeapBacking> KernelStore for SimHeapStore<B> {
     type WaitFree = B::WaitFree;
     type WaitBuckets = B::WaitBuckets;
     type WaitBucketsTail = B::WaitBucketsTail;
+    const SCHED_NEXT: usize = B::SCHED_NEXT;
+    type HartState = B::HartState;
     type Harts = B::Harts;
 
     const REGIONS_EMPTY: Self::Regions = B::REGIONS_EMPTY;
@@ -1003,7 +1033,9 @@ impl HeapBacking for TestHeapBacking {
     type WaitFree = Table<u16, GENERAL_MAX_WAIT_NODES>;
     type WaitBuckets = Table<u16, WAITADDR_BUCKETS>;
     type WaitBucketsTail = Table<u16, WAITADDR_BUCKETS>;
-    type Harts = Table<PerHartState, GENERAL_MAX_HARTS>;
+    const SCHED_NEXT: usize = GENERAL_MAX_OBJECTS + 1;
+    type HartState = PerHartState<{ GENERAL_MAX_OBJECTS + 1 }>;
+    type Harts = Table<PerHartState<{ GENERAL_MAX_OBJECTS + 1 }>, GENERAL_MAX_HARTS>;
 
     const REGIONS_EMPTY: Self::Regions = Table::new([Region::EMPTY; GENERAL_MAX_UNTYPEDS]);
     const OBJECTS_EMPTY: Self::Objects = Table::new([Meta::EMPTY; GENERAL_MAX_OBJECTS]);
@@ -1039,8 +1071,18 @@ impl HeapBacking for TestHeapBacking {
     const WAIT_BUCKETS_EMPTY: Self::WaitBuckets = Table::new([NODE_NONE; WAITADDR_BUCKETS]);
     const WAIT_BUCKETS_TAIL_EMPTY: Self::WaitBucketsTail =
         Table::new([NODE_NONE; WAITADDR_BUCKETS]);
-    const HARTS_EMPTY: Self::Harts = Table::new([PerHartState::new(); GENERAL_MAX_HARTS]);
+    const HARTS_EMPTY: Self::Harts =
+        Table::new([PerHartState::<{ GENERAL_MAX_OBJECTS + 1 }>::new(); GENERAL_MAX_HARTS]);
 }
+
+// **`KT-448`** (`D2-314`) — test host: `HartSched<NEXT_LEN>` theo `KernelStore` (lập lịch TCB
+// `ObjId > 256` trên `Machine<UntypedStore>`), fail-closed `u8` (`Meta.untyped` ≥ 256 ⇒
+// `NotEnoughMemory`) và số đo hai mô hình (`181.424 B` / ≤ `655.360 B`). Khai **trong** `store.rs`
+// (không phải `lib.rs`) để `check-api-boundary.py` (KT-241) vẫn chạy được trên worktree bẩn — nó
+// chèn probe vào `lib.rs` và fail-closed nếu tệp đó đã bẩn (cùng lý do `kt410_tests` ở trên).
+#[cfg(test)]
+#[path = "kt448_tests.rs"]
+mod kt448_tests;
 
 #[cfg(test)]
 mod kt410_heap_tests {

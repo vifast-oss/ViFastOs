@@ -8,7 +8,13 @@
 //!
 //! `pick` vẫn **O(1)** khi phần tử đầu hàng hợp lệ: tìm word bitmap cao nhất khác 0 rồi
 //! `leading_zeros` trên 64 bit (tối đa 4 bước), không quét 256 hàng. Danh sách liên kết đơn
-//! cố định `next: [u16; MAX_OBJECTS + 1]` thay `VecDeque` — mỗi TCB nằm tối đa một hàng.
+//! cố định `next: [u16; NEXT_LEN]` thay `VecDeque` — mỗi TCB nằm tối đa một hàng.
+//!
+//! **`KT-448`** — `NEXT_LEN` là **tham số hoá theo `KernelStore`** (`D2-314`): Mission giữ
+//! `MAX_OBJECTS + 1 = 257` (0 B tăng, `size_of::<Machine<StaticStore>>()` = `181.424 B`), mô
+//! hình General dùng `GENERAL_MAX_OBJECTS + 1 = 1.025` (lập lịch được TCB `ObjId > 256`). Kích
+//! thước **đi qua** `KernelStore::Harts` (`PerHartState<NEXT_LEN>`), không có mô hình thứ hai:
+//! `HartSched<1025>` chỉ lớn hơn `HartSched<257>` đúng `(1025 − 257) × 2 = 1.536 B`.
 //!
 //! Bất biến (kiểm bởi [`HartSched::check_local`] và `Machine::check_sched` sau **mỗi** op):
 //! `bitmap` ⇔ hàng khác rỗng; `len` khớp tổng; `idle ⇔ current == None`; `cur_prio` khớp TCB
@@ -37,7 +43,7 @@ pub struct Published {
 /// Hàng ưu tiên `p` là danh sách liên kết đơn: `head[p]` là TCB đầu (FIFO), `tail[p]` là TCB
 /// cuối; `next[tcb]` là TCB kế tiếp (0 = hết hàng). `len_at[p]` đếm phần tử mức `p`.
 #[derive(Debug, Clone, Copy)]
-pub struct HartSched {
+pub struct HartSched<const NEXT_LEN: usize = { MAX_OBJECTS + 1 }> {
     /// TCB đầu hàng của mức `p` (0 = rỗng).
     head: [u16; MAX_PRIORITY],
     /// TCB cuối hàng của mức `p` (0 = rỗng).
@@ -45,7 +51,11 @@ pub struct HartSched {
     /// Số TCB ở mức `p`.
     len_at: [u16; MAX_PRIORITY],
     /// Con trỏ kế tiếp trong hàng, chỉ số theo `ObjId` (0 = hết).
-    next: [u16; MAX_OBJECTS + 1],
+    ///
+    /// **`KT-448`** — `NEXT_LEN` phần tử thay hằng `MAX_OBJECTS + 1`: `ObjId` hợp lệ của mô
+    /// hình là `1..=NEXT_LEN − 1` (`ObjId` 0 = "hết hàng"). `contains` trả `false` cho `ObjId`
+    /// ngoài miền (**fail-closed**), `enqueue` `debug_assert` chặn — không ghi tràn.
+    next: [u16; NEXT_LEN],
     /// Bit thứ `p` ⇔ hàng mức `p` khác rỗng.
     bitmap: [u64; BITMAP_WORDS],
     /// Tổng số TCB trong 256 hàng (không tính `current`).
@@ -64,14 +74,14 @@ pub struct HartSched {
     cur_prio: u8,
 }
 
-impl HartSched {
+impl<const NEXT_LEN: usize> HartSched<NEXT_LEN> {
     /// Scheduler rỗng của một hart.
     pub const fn new() -> Self {
         Self {
             head: [0; MAX_PRIORITY],
             tail: [0; MAX_PRIORITY],
             len_at: [0; MAX_PRIORITY],
-            next: [0; MAX_OBJECTS + 1],
+            next: [0; NEXT_LEN],
             bitmap: [0; BITMAP_WORDS],
             len: 0,
             current: None,
@@ -80,13 +90,16 @@ impl HartSched {
         }
     }
 
+    /// Số ô của bảng `next` — `ObjId` lớn nhất của mô hình + 1 (**`KT-448`**).
+    pub const NEXT_SLOTS: usize = NEXT_LEN;
+
     /// Khởi tạo **tại chỗ** hàng đợi rỗng (KT-61: static `.bss` đã zero ⇒ đặt `idle = true`,
     /// phần còn lại đều là 0 như [`HartSched::new`]).
     pub(crate) fn reset(&mut self) {
         self.head = [0; MAX_PRIORITY];
         self.tail = [0; MAX_PRIORITY];
         self.len_at = [0; MAX_PRIORITY];
-        self.next = [0; MAX_OBJECTS + 1];
+        self.next = [0; NEXT_LEN];
         self.bitmap = [0; BITMAP_WORDS];
         self.len = 0;
         self.current = None;
@@ -173,7 +186,7 @@ impl HartSched {
 
     /// TCB có nằm trong ready queue của hart này không.
     pub fn contains(&self, tcb: ObjId) -> bool {
-        if tcb == 0 || tcb as usize > MAX_OBJECTS {
+        if tcb == 0 || tcb as usize >= NEXT_LEN {
             return false;
         }
         for p in 0..MAX_PRIORITY {
@@ -220,7 +233,7 @@ impl HartSched {
     /// Đưa `tcb` vào **cuối** hàng mức `prio` (cùng mức FIFO).
     pub(crate) fn enqueue(&mut self, tcb: ObjId, prio: u8) {
         let p = prio as usize;
-        debug_assert!(tcb != 0 && tcb as usize <= MAX_OBJECTS);
+        debug_assert!(tcb != 0 && (tcb as usize) < NEXT_LEN);
         self.next[tcb as usize] = 0;
         match self.tail[p] {
             0 => {
@@ -312,7 +325,7 @@ impl HartSched {
                 while cur != 0 {
                     dem += 1;
                     steps += 1;
-                    if steps > MAX_OBJECTS {
+                    if steps > NEXT_LEN {
                         return Err(CheckFailure::one("ready queue co vong", prio as u32));
                     }
                     cur = self.next[cur as usize];
@@ -347,7 +360,7 @@ impl HartSched {
     }
 }
 
-impl Default for HartSched {
+impl<const NEXT_LEN: usize> Default for HartSched<NEXT_LEN> {
     fn default() -> Self {
         Self::new()
     }
@@ -360,7 +373,7 @@ mod tests {
     /// Chèn/xoá/`pick` theo mức + FIFO; bitmap phủ đủ 256 mức.
     #[test]
     fn pick_va_fifo_cung_muc() {
-        let mut h = HartSched::new();
+        let mut h = HartSched::<{ MAX_OBJECTS + 1 }>::new();
         assert_eq!(h.pick(), None);
         h.enqueue(10, 0);
         h.enqueue(11, 255);
@@ -383,7 +396,7 @@ mod tests {
     /// `pick_where` bỏ qua phần tử bị loại, giữ thứ tự ưu tiên/FIFO.
     #[test]
     fn pick_where_bo_qua_phan_tu_bi_loai() {
-        let mut h = HartSched::new();
+        let mut h = HartSched::<{ MAX_OBJECTS + 1 }>::new();
         h.enqueue(1, 5);
         h.enqueue(2, 5);
         h.enqueue(3, 9);
@@ -399,7 +412,7 @@ mod tests {
     /// Đủ 256 mức: mỗi mức một TCB, bitmap/len_at/`last_at` đúng.
     #[test]
     fn bitmap_phu_du_256_muc() {
-        let mut h = HartSched::new();
+        let mut h = HartSched::<{ MAX_OBJECTS + 1 }>::new();
         for p in 0..MAX_PRIORITY {
             h.enqueue((p + 1) as ObjId, p as u8);
             assert_eq!(h.highest_priority(), Some(p as u8));

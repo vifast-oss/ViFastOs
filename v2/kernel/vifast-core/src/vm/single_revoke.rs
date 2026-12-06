@@ -11,6 +11,7 @@ use vifast_pte::{
     PTE_VALID, PTE_WRITE,
 };
 
+use super::leaf::LeafInstall;
 use super::single::frame_level;
 use crate::error::{CapId, KError, ObjId, ObjType};
 use crate::machine::{BodyRef, Machine};
@@ -19,26 +20,13 @@ use crate::spec::RIGHT_WRITE;
 use crate::store::KernelStore;
 use crate::vm::{
     ArchVmOps, MapFlags, VmObjMeta, VmTableOps, WalkInfo, CAP_NONE, OBJ_NONE, PAGE_TABLE_BYTES,
-    UNTYPED_PA_WINDOW, VS_NONE,
+    VS_NONE,
 };
 
-/// Phần **vừa đổi** của `install_leaf_table` — rollback đúng chỗ, không tháo bảng có sẵn.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum LeafInstall {
-    /// Bảng đã đứng sẵn ở mức lá từ trước lời gọi (không có gì để rollback).
-    Already,
-    /// Vừa nối entry của bảng mức 1 **có sẵn** trỏ tới bảng lá.
-    Linked,
-    /// Vừa cấp **bảng mức 1** mới (`slot` + `off` + `untyped`).
-    Created {
-        /// Slot object của bảng mức 1 vừa cấp (0-based).
-        slot: u16,
-        /// Offset block trong Untyped của VSpace.
-        off: u32,
-        /// Untyped đã cấp block.
-        untyped: u8,
-    },
-}
+// **`KT-448`** — `check_objmem` đã **dời** sang `vm/check_objmem.rs` và nhóm bảng lá
+// (`vm_missing_tables`/`vm_leaf_table_pa`/`vm_install_leaf_table`/`vm_rollback_leaf_table` +
+// `LeafInstall`) sang `vm/leaf.rs` để giữ **R1** (≤ 1.500 dòng/tệp); **0 đổi hành vi** — cùng
+// một `impl Machine<S, O>`, các hàm `pub(crate)`/`pub(super)` vẫn gọi được y nguyên từ tệp này.
 
 impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     // ======================================================== PageTable.{Map,Unmap} (KT-417d)
@@ -286,130 +274,6 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         self.revoke_vm_tree(arch, root)?;
         self.vm_kill_cap(root as u16);
         Ok(deleted)
-    }
-
-    /// Phần **VM** của `Revoke` cho cap gốc `root`: teardown `VSpace` → trả `PageTable`/`Frame` →
-    /// reset Untyped (arena + cửa sổ PA). Chạy **trước** `revoke_children` để còn đọc được
-    /// metadata (offset/root/asid) của object sắp chết; idempotent (gọi lại không double-free).
-    pub fn revoke_vm_tree(&mut self, arch: &mut impl ArchVmOps, root: CapId) -> Result<(), KError> {
-        let root_ty = self.cap(root)?.ty;
-        let root_obj = self.cap(root)?.obj;
-        let idx = self.object_index(root_obj)?;
-        // VSpace/Frame/PageTable đứng riêng (không phải Untyped): teardown đúng object ấy.
-        match root_ty {
-            ObjType::IOSpace => return self.io_teardown_vm_root(arch, root_obj),
-            ObjType::VSpace => {
-                if self.vmo_alive(idx) {
-                    let (vs_idx, _, asid) = self.vm_vspace_of_index(idx)?;
-                    if self.vm.vm_flushes() + 1 > self.vm.vm_flush_capacity() {
-                        return Err(KError::NotEnoughMemory);
-                    }
-                    self.vm_teardown_vspace(arch, vs_idx, asid)?;
-                    // Bảng lá do caller sở hữu (`PageTable` cap) chết cùng VSpace ⇒ cap của nó
-                    // phải chết theo: cap còn sống **không** bao giờ trỏ object chết.
-                    self.vm_kill_orphan_caps();
-                }
-                return Ok(());
-            }
-            ObjType::Frame => {
-                if self.vmo_alive(idx) {
-                    self.vm_free_frame(idx)?;
-                }
-                return Ok(());
-            }
-            ObjType::PageTable => {
-                if self.vmo_alive(idx) {
-                    self.vm_free_table(idx)?;
-                }
-                return Ok(());
-            }
-            ObjType::Untyped => {}
-            _ => return Ok(()),
-        }
-        let u_obj = idx;
-        let Some(u) = self.vm_untyped_index(u_obj) else {
-            return Ok(());
-        };
-        self.io_teardown_untyped(arch, u_obj)?;
-        // **Nguyên tử**: hàng flush phải đủ cho mọi VSpace trong cây.
-        let mut n_vs = 0usize;
-        let mut i = 0usize;
-        while i < self.n_objects {
-            if self.vmo_alive(i)
-                && self.objects[i].ty == ObjType::VSpace
-                && self.objects[i].untyped.map(usize::from) == Some(u_obj)
-            {
-                n_vs += 1;
-            }
-            i += 1;
-        }
-        if self.vm.vm_flushes() + n_vs > self.vm.vm_flush_capacity() {
-            return Err(KError::NotEnoughMemory);
-        }
-        // Frame của Untyped này còn mapping từ VSpace **khác** ⇒ từ chối trước mọi thay đổi.
-        let mut i = 0usize;
-        while i < self.n_objects {
-            if self.vmo_alive(i)
-                && self.objects[i].ty == ObjType::Frame
-                && self.objects[i].untyped.map(usize::from) == Some(u_obj)
-            {
-                let mut k = 0usize;
-                while k < self.vm.vm_mappings() {
-                    let Some(map) = self.vm.vm_mapping(k) else {
-                        break;
-                    };
-                    if map.live && map.frame as usize == i {
-                        let vs = map.vspace as usize;
-                        let same = self.vmo_alive(vs)
-                            && self.objects[vs].ty == ObjType::VSpace
-                            && self.objects[vs].untyped.map(usize::from) == Some(u_obj);
-                        if !same {
-                            return Err(KError::HasChildren);
-                        }
-                    }
-                    k += 1;
-                }
-            }
-            i += 1;
-        }
-        // VSpace trước (gỡ mapping + trả bảng con), rồi PageTable/Frame rời.
-        let mut i = 0usize;
-        while i < self.n_objects {
-            if self.vmo_alive(i)
-                && self.objects[i].ty == ObjType::VSpace
-                && self.objects[i].untyped.map(usize::from) == Some(u_obj)
-                && i < usize::from(VS_NONE)
-            {
-                let (vs_idx, _, asid) = self.vm_vspace_of_index(i)?;
-                self.vm_teardown_vspace(arch, vs_idx, asid)?;
-            }
-            i += 1;
-        }
-        let mut i = 0usize;
-        while i < self.n_objects {
-            if self.vmo_alive(i) && self.objects[i].untyped.map(usize::from) == Some(u_obj) {
-                match self.objects[i].ty {
-                    ObjType::PageTable => {
-                        if self.vm_a3(i).owner == VS_NONE {
-                            self.vm_free_table(i)?;
-                        }
-                    }
-                    ObjType::Frame if self.vm_a3(i).maps == 0 => {
-                        self.vm_free_frame(i)?;
-                    }
-                    _ => {}
-                }
-            }
-            i += 1;
-        }
-        // Reset Untyped: arena + cửa sổ PA + **Region** của Machine (Bẫy B).
-        self.vm.vm_untyped_reset(usize::from(u));
-        if let Some(r) = self.objects[u_obj].region {
-            self.regions[usize::from(r)].reset();
-        }
-        // **`KT-417k`** — mirror `Region.cursor` theo watermark vừa reset (một sổ byte).
-        self.vm_sync_region(usize::from(u));
-        Ok(())
     }
 
     pub(super) fn vm_teardown_vspace(
@@ -722,213 +586,6 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         Ok((pa, self.vm_a3(idx).size_bits))
     }
 
-    /// `check_objmem` trên **một** cây: byte arena/PA của từng Untyped, W^X toàn cục, mapping
-    /// khớp bảng, cap mồ côi, `VmObjMeta` của VSpace/root, và **Bẫy C** (`owner < VS_NONE`).
-    ///
-    /// Bộ nhớ phụ: **hằng** (0 mảng lớn trên stack — chạy được cả trên stack kernel 20 KiB).
-    pub fn check_objmem(&self) -> Result<(), KError> {
-        let mut i = 0usize;
-        while i < self.n_objects {
-            if !self.objects[i].alive {
-                i += 1;
-                continue;
-            }
-            let a3 = self.vm_a3(i);
-            match self.objects[i].ty {
-                ObjType::Frame => {
-                    if frame_level(a3.size_bits).is_none() {
-                        return Err(KError::RangeError);
-                    }
-                    let size = 1u64 << a3.size_bits;
-                    // **`KT-417i` (B4)** — Frame **boot** (`add_boot_frame`) không thuộc Untyped
-                    // nào: PA thật nằm ở `Meta.offset`, **không** kiểm cửa sổ 1 GiB (PA do
-                    // boot/arch sở hữu có thể nằm ngoài mọi cửa sổ Untyped).
-                    if let Some(u) = self.objects[i].untyped {
-                        if u64::from(a3.pa_off) + size > UNTYPED_PA_WINDOW {
-                            return Err(KError::Alignment);
-                        }
-                        if self.vm_untyped_index(u as usize).is_none() {
-                            return Err(KError::IllegalOperation);
-                        }
-                    }
-                    let Some(pa) = self.vm_frame_pa(i) else {
-                        return Err(KError::RangeError);
-                    };
-                    if pa & (size - 1) != 0 {
-                        return Err(KError::Alignment);
-                    }
-                    // Không chồng Frame sống khác (toàn cục, **cả** Frame boot) — O(n²), 0 mảng phụ.
-                    let mut j = i + 1;
-                    while j < self.n_objects {
-                        if self.objects[j].alive && self.objects[j].ty == ObjType::Frame {
-                            let Some(opa) = self.vm_frame_pa(j) else {
-                                return Err(KError::RangeError);
-                            };
-                            let osize = 1u64 << self.vm_a3(j).size_bits;
-                            if pa < opa + osize && opa < pa + size {
-                                return Err(KError::AlreadyMapped);
-                            }
-                        }
-                        j += 1;
-                    }
-                }
-                ObjType::PageTable => {
-                    // **Bẫy C** — `owner: u8` không bao giờ trùng sentinel `VS_NONE`.
-                    if a3.owner != VS_NONE
-                        && (!self.vmo_alive(usize::from(a3.owner))
-                            || self.objects[usize::from(a3.owner)].ty != ObjType::VSpace)
-                    {
-                        return Err(KError::IllegalOperation);
-                    }
-                    // **`KT-417i` (B4)** — root PageTable **boot** (`add_boot_vspace`): không có
-                    // Untyped (PA thật ở `Meta.offset`), nhưng **phải** thuộc một VSpace sống
-                    // (`owner != VS_NONE`, đã kiểm ở trên) — bảng rời **không** được là boot.
-                    let boot_root = self.objects[i].untyped.is_none();
-                    if self.objects[i].len != PAGE_TABLE_BYTES as usize
-                        || (boot_root && a3.owner == VS_NONE)
-                    {
-                        return Err(KError::RangeError);
-                    }
-                }
-                ObjType::VSpace => {
-                    if a3.root == OBJ_NONE || usize::from(a3.root) >= self.n_objects {
-                        return Err(KError::RangeError);
-                    }
-                    let root = usize::from(a3.root);
-                    if !self.vmo_alive(root) || self.objects[root].ty != ObjType::PageTable {
-                        return Err(KError::IllegalOperation);
-                    }
-                    if self.vm_a3(root).owner != i as u8 {
-                        return Err(KError::IllegalOperation);
-                    }
-                    if a3.asid == 0 {
-                        return Err(KError::RangeError);
-                    }
-                    let mut j = i + 1;
-                    while j < self.n_objects {
-                        if self.objects[j].alive
-                            && self.objects[j].ty == ObjType::VSpace
-                            && self.vm_a3(j).asid == a3.asid
-                        {
-                            return Err(KError::IllegalOperation);
-                        }
-                        j += 1;
-                    }
-                }
-                ObjType::Untyped => self.check_untyped_object(i)?,
-                _ => {}
-            }
-            // Cap trong A3 không bao giờ trỏ cap đã chết.
-            if a3.cap != CAP_NONE {
-                let cap = u32::from(a3.cap);
-                if cap == 0 || cap as usize > self.n_caps || !self.cap(cap)?.alive() {
-                    return Err(KError::InvalidCapability);
-                }
-            }
-            i += 1;
-        }
-        self.check_untyped_arenas()?;
-        // Mọi mapping sống: VSpace/Frame sống, cờ hợp lệ, W^X; đếm của Frame khớp mapping.
-        let mut k = 0usize;
-        while k < self.vm.vm_mappings() {
-            let Some(map) = self.vm.vm_mapping(k) else {
-                break;
-            };
-            if map.live {
-                let vs = usize::from(map.vspace);
-                if !self.vmo_alive(vs) || self.objects[vs].ty != ObjType::VSpace {
-                    return Err(KError::IllegalOperation);
-                }
-                if !map.flags.is_valid() || (map.flags.write && map.flags.exec) {
-                    return Err(KError::WxViolation);
-                }
-                let fr = map.frame as usize;
-                if !self.vmo_alive(fr) || self.objects[fr].ty != ObjType::Frame {
-                    return Err(KError::IllegalOperation);
-                }
-            }
-            k += 1;
-        }
-        let mut i = 0usize;
-        while i < self.n_objects {
-            if self.objects[i].alive && self.objects[i].ty == ObjType::Frame {
-                let a3 = self.vm_a3(i);
-                let mut maps = 0u16;
-                let mut w = 0u16;
-                let mut x = 0u16;
-                let mut d = 0u16;
-                let mut k = 0usize;
-                while k < self.vm.vm_mappings() {
-                    let Some(map) = self.vm.vm_mapping(k) else {
-                        break;
-                    };
-                    if map.live && map.frame as usize == i {
-                        maps = maps.saturating_add(1);
-                        if map.flags.write {
-                            w = w.saturating_add(1);
-                        }
-                        if map.flags.exec {
-                            x = x.saturating_add(1);
-                        }
-                        if map.flags.device {
-                            d = d.saturating_add(1);
-                        }
-                    }
-                    k += 1;
-                }
-                if a3.maps != maps || a3.mapped_w != w || a3.mapped_x != x || a3.mapped_device != d
-                {
-                    return Err(KError::IllegalOperation);
-                }
-                if a3.mapped_w > 0 && a3.mapped_x > 0 {
-                    return Err(KError::WxViolation);
-                }
-            }
-            i += 1;
-        }
-        // Byte arena: mọi object trong Untyped có `[offset, offset+len)` trong watermark.
-        let mut u = 0usize;
-        while u < self.vm.vm_untyped_count() {
-            let bump = self.vm.vm_untyped_bump(u);
-            if bump > self.vm.vm_untyped_capacity(u) || self.vm.vm_untyped_arena_base(u).is_none() {
-                return Err(KError::RangeError);
-            }
-            let uobj = usize::from(self.vm.vm_untyped_object(u));
-            if uobj >= self.n_objects || !self.objects[uobj].alive {
-                return Err(KError::IllegalOperation);
-            }
-            // **`KT-417k`** — **một sổ byte**: `Region.cursor` (sổ `check_bytes`) phải **bằng**
-            // watermark của bảng VM (sổ của chính hàm này) và cỡ arena phải trùng. Lệch nhau =
-            // trạng thái nửa vời (object được cấp mà sổ kia không tiến) ⇒ `RangeError` như mọi
-            // hỏng cấu trúc của hàm này. `add_vm_untyped` dựng hai sổ cùng cỡ; mọi cấp phát đi
-            // qua **một** allocator (`alloc_untyped_block`) nên đẳng thức này là bất biến thật.
-            let Some(region) = self.objects[uobj].region else {
-                return Err(KError::IllegalOperation);
-            };
-            if self.regions[usize::from(region)].capacity != self.vm.vm_untyped_capacity(u) as usize
-                || self.regions[usize::from(region)].cursor != bump as usize
-            {
-                return Err(KError::RangeError);
-            }
-            let mut i = 0usize;
-            while i < self.n_objects {
-                if self.vmo_alive(i) && self.objects[i].untyped.map(usize::from) == Some(uobj) {
-                    let end = self.objects[i]
-                        .offset
-                        .checked_add(self.objects[i].len)
-                        .ok_or(KError::RangeError)?;
-                    if end > bump as usize {
-                        return Err(KError::RangeError);
-                    }
-                }
-                i += 1;
-            }
-            u += 1;
-        }
-        // **`KT-419b`** — móc teardown #6: bất biến bảng IOVA đi cùng `check_objmem`.
-        self.check_ios().map_err(|_| KError::IllegalOperation)
-    }
-
     // ==================================================================== Helper nội bộ
 
     /// Cap `src` là Untyped cấp được object: `(object slot 0-based, u, region, capacity, rights)`.
@@ -961,7 +618,9 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         let mut u = 0usize;
         while u < self.vm.vm_untyped_count() {
             if usize::from(self.vm.vm_untyped_object(u)) == u_obj {
-                return Some(u as u8);
+                // **`KT-448`** — `try_from` (không `as u8`): `u` bị chặn bởi
+                // `vm_untyped_count() ≤ MAX_UNTYPEDS`, nhưng kiểm máy giữ bất biến đó.
+                return u8::try_from(u).ok();
             }
             u += 1;
         }
@@ -986,7 +645,10 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         }
         let root = usize::from(a3.root);
         let root_pa = self.vm_obj_pa(root);
-        Ok((vs_idx as u8, root_pa, a3.asid))
+        // **`KT-448`** — `try_from` thay `as u8` (pre-check `vs_idx >= VS_NONE` ở trên ⇒ luôn
+        // thành công; bỏ pre-check thì trả `RangeError`, không cắt bit).
+        let vs = u8::try_from(vs_idx).map_err(|_| KError::RangeError)?;
+        Ok((vs, root_pa, a3.asid))
     }
 
     pub(super) fn vm_vspace_of_cap(&self, cap: CapId) -> Result<(u8, u64, u16), KError> {
@@ -1232,44 +894,6 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         false
     }
 
-    /// Đi tới chỗ thiếu bảng: `(root_pa, số bảng phải cấp)` — chỉ đọc PTE qua `arch`.
-    pub(super) fn vm_missing_tables(
-        &self,
-        arch: &impl ArchVmOps,
-        root_pa: u64,
-        va: u64,
-        level: u8,
-    ) -> Result<(u64, usize), KError> {
-        let indices = walk_shape(va).indices();
-        let mut table = root_pa;
-        for lvl in (level as usize + 1..PTE_LEVELS).rev() {
-            let index = indices[PTE_LEVELS - 1 - lvl] as usize;
-            let raw = arch.pte_load(table, index).ok_or(KError::RangeError)?;
-            if raw & PTE_VALID == 0 {
-                return Ok((root_pa, lvl - level as usize));
-            }
-            if raw & (PTE_READ | PTE_WRITE | PTE_EXEC) != 0 {
-                return Err(KError::AlreadyMapped);
-            }
-            table = (raw >> PTE_PPN_SHIFT) << 12;
-        }
-        Ok((root_pa, 0))
-    }
-
-    /// PA của bảng trang **mức lá** (level 0) đi từ `root_pa` tại `va` — chuỗi phải đủ.
-    pub(super) fn vm_leaf_table_pa(&self, arch: &impl ArchVmOps, root_pa: u64, va: u64) -> u64 {
-        let indices = walk_shape(va).indices();
-        let mut table = root_pa;
-        for lvl in (1..PTE_LEVELS).rev() {
-            let index = indices[PTE_LEVELS - 1 - lvl] as usize;
-            let Some(raw) = arch.pte_load(table, index) else {
-                return 0;
-            };
-            table = (raw >> PTE_PPN_SHIFT) << 12;
-        }
-        table
-    }
-
     /// Cài bảng `pt_idx` làm bảng **mức lá** cho `va` (cấp bảng mức 1 nếu thiếu).
     pub(super) fn vm_install_leaf_table(
         &mut self,
@@ -1343,7 +967,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             0,
             0,
             BodyRef::NONE,
-        );
+        )?;
         let idx = (obj - 1) as usize;
         let mut a3 = VmObjMeta::EMPTY;
         a3.owner = vs_idx;
@@ -1364,51 +988,6 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             off,
             untyped: u,
         })
-    }
-
-    /// Tháo **đúng phần vừa đổi** ở [`Self::vm_install_leaf_table`] khi map hỏng.
-    pub(super) fn vm_rollback_leaf_table(
-        &mut self,
-        arch: &mut impl ArchVmOps,
-        vs_idx: u8,
-        root_pa: u64,
-        _va: u64,
-        pt_idx: usize,
-        installed: LeafInstall,
-    ) -> Result<(), KError> {
-        if installed == LeafInstall::Already {
-            return Ok(());
-        }
-        // **`KT-417l`** — `pt` có thể **đã** là bảng lá của mapping **khác** trong VSpace này (lần
-        // `Map` trước thành công). Khi đó **không** được xoá `owner`: `revoke(pt)` sẽ trả nhầm
-        // thành công trong lúc PTE còn trỏ vào bảng ⇒ PTE treo (mất `HasChildren`).
-        let pt_pa = self.vm_obj_pa(pt_idx);
-        let still_linked = self.vm_pt_has_live_mapping(arch, root_pa, pt_pa, vs_idx);
-        match installed {
-            LeafInstall::Linked => {
-                let indices = walk_shape(_va).indices();
-                let root_raw = arch
-                    .pte_load(root_pa, indices[0] as usize)
-                    .ok_or(KError::RangeError)?;
-                if root_raw & PTE_VALID != 0 {
-                    let l1 = (root_raw >> PTE_PPN_SHIFT) << 12;
-                    let _ = arch.pte_store(l1, indices[1] as usize, 0);
-                }
-            }
-            LeafInstall::Created { slot, off, untyped } => {
-                let indices = walk_shape(_va).indices();
-                let _ = arch.pte_store(root_pa, indices[0] as usize, 0);
-                self.vm_drop_object(usize::from(slot));
-                let _ = self.vm_free_block(untyped as usize, off, PAGE_TABLE_BYTES);
-            }
-            LeafInstall::Already => return Ok(()),
-        }
-        if !still_linked && self.vmo_alive(pt_idx) && self.vm_a3(pt_idx).owner == vs_idx {
-            let mut a3 = self.vm_a3(pt_idx);
-            a3.owner = VS_NONE;
-            self.vm.vm_set_meta(pt_idx, a3);
-        }
-        Ok(())
     }
 
     pub(super) fn vm_zero_block(

@@ -66,12 +66,19 @@ mod boot;
 /// **`KT-417k-c`** — hai luật **Untyped** của `check_objmem` (gốc/con + arena), tách để
 /// `single_revoke.rs` giữ trần R1 ≤ 1.500 dòng.
 mod check_untyped;
+// **`KT-448`** — `Machine::check_objmem` tách khỏi `vm/single_revoke.rs` (xả R1, 0 đổi hành vi).
+mod check_objmem;
 /// **`KT-417i`** (`D2-267` mục 2) — API **tương thích engine cũ** còn thiếu (`retype_vm_cap`,
 /// `revoke_cap_with_vm`, `protect`, thống kê/truy vấn, đọc-ghi PA, hàng flush) trên **một** cây
 /// Cap/MDB. Gộp từ `spike/kt417i-a`; chỉ **thêm**, engine cũ bên dưới vẫn nguyên tới `KT-417k`.
 mod compat;
+// **`KT-448`** — nhóm bảng lá (`vm_missing_tables`/`vm_leaf_table_pa`/`vm_install_leaf_table`/
+// `vm_rollback_leaf_table`) tách khỏi `vm/single_revoke.rs` (xả R1, 0 đổi hành vi).
+mod leaf;
+// **`KT-448`** — `Machine::revoke_vm_tree` tách khỏi `vm/single_revoke.rs` (xả R1, 0 đổi hành vi).
 /// **KT-417e** — định nghĩa **bảng rời** (`VmTables`/`VmObjMeta` A3) + view `VmView`.
 mod objects;
+mod revoke_tree;
 /// **KT-417h** — động cơ VM chạy trực tiếp trên **một** cây Cap/MDB của `Machine<S, O>`.
 mod single;
 mod single_revoke;

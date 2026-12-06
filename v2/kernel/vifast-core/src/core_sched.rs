@@ -11,6 +11,7 @@ use crate::error::{CheckFailure, KError, ObjId, ObjType};
 use crate::machine::{Machine, MAX_HARTS};
 use crate::mailbox::{HartMailbox, MailboxMsg};
 use crate::observer::CoreObserver;
+use crate::perhart::HartStateOps;
 use crate::sched::Published;
 use crate::store::KernelStore;
 use crate::store::GENERAL_MAX_OBJECTS;
@@ -68,8 +69,8 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         if self.current_hart != hart {
             return Err(KError::IllegalOperation);
         }
-        if idle != self.harts[hart as usize].sched.idle()
-            || prio != self.harts[hart as usize].sched.cur_prio()
+        if idle != self.harts[hart as usize].sched_idle()
+            || prio != self.harts[hart as usize].sched_cur_prio()
         {
             return Err(KError::IllegalOperation);
         }
@@ -94,8 +95,8 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     fn refresh_published(&mut self) {
         for h in 0..self.n_harts {
             self.harts[h].published = Published {
-                idle: self.harts[h].sched.idle(),
-                cur_prio: self.harts[h].sched.cur_prio(),
+                idle: self.harts[h].sched_idle(),
+                cur_prio: self.harts[h].sched_cur_prio(),
             };
         }
     }
@@ -111,32 +112,32 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
 
     /// Số TCB trong ready queue của `hart` (không tính `current`).
     pub fn ready_len(&self, hart: u16) -> usize {
-        self.harts[self.hart_index(hart)].sched.len()
+        self.harts[self.hart_index(hart)].sched_len()
     }
 
     /// Số TCB trong bucket mức `prio` của `hart`.
     pub fn ready_len_at(&self, hart: u16, prio: u8) -> usize {
-        self.harts[self.hart_index(hart)].sched.len_at(prio)
+        self.harts[self.hart_index(hart)].sched_len_at(prio)
     }
 
     /// TCB có nằm trong ready queue của `hart` không.
     pub fn ready_contains(&self, hart: u16, tcb: ObjId) -> bool {
-        self.harts[self.hart_index(hart)].sched.contains(tcb)
+        self.harts[self.hart_index(hart)].sched_contains(tcb)
     }
 
     /// TCB đang chạy của `hart` (`None` ⇔ hart rảnh).
     pub fn current(&self, hart: u16) -> Option<ObjId> {
-        self.harts[self.hart_index(hart)].sched.current()
+        self.harts[self.hart_index(hart)].sched_current()
     }
 
     /// Hart có rảnh không.
     pub fn sched_idle(&self, hart: u16) -> bool {
-        self.harts[self.hart_index(hart)].sched.idle()
+        self.harts[self.hart_index(hart)].sched_idle()
     }
 
     /// Mức ưu tiên của TCB đang chạy; `0` khi hart rảnh.
     pub fn sched_cur_prio(&self, hart: u16) -> u8 {
-        self.harts[self.hart_index(hart)].sched.cur_prio()
+        self.harts[self.hart_index(hart)].sched_cur_prio()
     }
 
     /// `pick()` O(1) của hart 0.
@@ -146,9 +147,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
 
     /// `pick()` của `hart`: mức cao nhất, cùng mức FIFO, chỉ TCB **có budget** (KT-20).
     pub fn sched_pick_on(&self, hart: u16) -> Option<ObjId> {
-        self.harts[self.hart_index(hart)]
-            .sched
-            .pick_where(|tcb| self.tcb_has_budget(tcb))
+        self.harts[self.hart_index(hart)].sched_pick_where(|tcb| self.tcb_has_budget(tcb))
     }
 
     /// Bật/tắt preempt **ép sau mỗi** public op (thiết kế §4.13). Mặc định tắt.
@@ -196,7 +195,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             return Err(KError::Busy);
         }
         let h = hart as usize;
-        if let Some(cur) = self.harts[h].sched.current() {
+        if let Some(cur) = self.harts[h].sched_current() {
             if !matches!(self.tcb_state(cur)?, TcbState::Running { .. }) {
                 return Err(KError::IllegalOperation);
             }
@@ -211,7 +210,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         let next = match self.sched_pick_on(hart) {
             Some(tcb) => tcb,
             None => {
-                self.harts[h].sched.clear_current();
+                self.harts[h].sched_clear_current();
                 return Ok(None);
             }
         };
@@ -238,8 +237,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             return Err(KError::InvalidArgument);
         }
         let cur = self.harts[hart as usize]
-            .sched
-            .current()
+            .sched_current()
             .ok_or(KError::IllegalOperation)?;
         // KT-27 (F3 reviewer-kt60): `BlockedOnNotification` phải ghi waiter trên object — bất
         // biến "waiter ⇔ TcbState"; kiểm **trước** khi gỡ hàng. Notification sai kiểu/chết
@@ -339,8 +337,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             return Err(KError::InvalidArgument);
         }
         let cur = self.harts[hart as usize]
-            .sched
-            .current()
+            .sched_current()
             .ok_or(KError::IllegalOperation)?;
         self.yield_to_ready(cur)?;
         let next = self.dispatch(hart)?;
@@ -359,15 +356,22 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     /// Đồng bộ **một** TCB với ready queue sau khi `state`/`suspended`/`priority`/`home`/
     /// `affinity` đổi. Idempotent: gỡ bản cũ rồi đặt chỗ mới theo state hiện tại.
     pub(crate) fn sched_sync(&mut self, tcb: ObjId) -> Result<(), KError> {
+        // **`KT-448`** — **fail-closed** cho `ObjId` ngoài miền bảng `next` của mô hình: trước
+        // bản vá, `HartSched::enqueue` ghi `next[tcb]` (index panic ở release) và `contains` cắt
+        // im lặng. `ObjId` lớn nhất là `S::SCHED_NEXT − 1` (Mission 256, General 1.024) nên
+        // đường sản phẩm **không** đổi; mã lỗi có tên thay vì panic.
+        if tcb == 0 || tcb as usize >= S::SCHED_NEXT {
+            return Err(KError::NotEnoughMemory);
+        }
         let info = self.tcb_data(tcb)?.snapshot();
         let prio = self.effective_priority(tcb)?;
         for h in 0..self.n_harts {
-            self.harts[h].sched.remove_at(tcb, prio);
+            self.harts[h].sched_remove_at(tcb, prio);
         }
         for h in 0..self.n_harts {
             let giu = matches!(info.state, TcbState::Running { hart } if hart as usize == h);
-            if !giu && self.harts[h].sched.current() == Some(tcb) {
-                self.harts[h].sched.clear_current();
+            if !giu && self.harts[h].sched_current() == Some(tcb) {
+                self.harts[h].sched_clear_current();
             }
         }
         match info.state {
@@ -376,19 +380,19 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 if h >= self.n_harts {
                     return Err(KError::InvalidArgument);
                 }
-                self.harts[h].sched.enqueue(tcb, prio);
+                self.harts[h].sched_enqueue(tcb, prio);
             }
             TcbState::Running { hart } => {
                 let h = hart as usize;
                 if h >= self.n_harts {
                     return Err(KError::InvalidArgument);
                 }
-                if let Some(cur) = self.harts[h].sched.current() {
+                if let Some(cur) = self.harts[h].sched_current() {
                     if cur != tcb {
                         return Err(KError::IllegalOperation);
                     }
                 }
-                self.harts[h].sched.set_current(tcb, prio);
+                self.harts[h].sched_set_current(tcb, prio);
             }
             _ => {}
         }
@@ -398,7 +402,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     /// Gỡ `tcb` khỏi **mọi** bucket của mọi hart (gọi trước khi sửa priority/home/affinity).
     pub(crate) fn sched_remove_all(&mut self, tcb: ObjId) {
         for h in 0..self.n_harts {
-            self.harts[h].sched.remove_all(tcb);
+            self.harts[h].sched_remove_all(tcb);
         }
     }
 
@@ -462,13 +466,13 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         }
         let mut nhan = [false; MAX_HARTS];
         for x in 0..n {
-            let Some(top) = self.harts[x].sched.highest_priority() else {
+            let Some(top) = self.harts[x].sched_highest_priority() else {
                 continue;
             };
-            if self.harts[x].sched.len_at(top) < 2 {
+            if self.harts[x].sched_len_at(top) < 2 {
                 continue;
             }
-            let Some(cand) = self.harts[x].sched.last_at(top) else {
+            let Some(cand) = self.harts[x].sched_last_at(top) else {
                 continue;
             };
             let Ok(info) = self.tcb_data(cand) else {
@@ -701,7 +705,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                     let Ok(eff) = self.effective_priority(tcb) else {
                         return;
                     };
-                    if eff > self.harts[hart as usize].sched.cur_prio()
+                    if eff > self.harts[hart as usize].sched_cur_prio()
                         && self.dispatch_step(hart).is_err()
                     {
                         debug_assert!(false, "Wake: preempt lỗi (bất biến scheduler vỡ)");
@@ -742,11 +746,14 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             return Err(CheckFailure::one("mo hinh khong co hart", 0));
         }
         // 255 = không nằm trong hàng; ngược lại là chỉ số hart.
+        // Biên `GENERAL_MAX_OBJECTS + 1` (1.025) giữ nguyên: độ dài mảng không nhận hằng liên
+        // kết của tham số kiểu (`constant expression depends on a generic parameter`), còn
+        // `S::SCHED_NEXT` được kiểm **runtime** trong `sched_sync` — vẫn fail-closed (`KT-448`).
         let mut hang_cua = [255u8; GENERAL_MAX_OBJECTS + 1];
         for h in 0..self.n_harts {
-            let hs = &self.harts[h].sched;
-            hs.check_local()?;
-            hs.for_each_queued(|prio, tcb| {
+            let hs = &self.harts[h];
+            hs.sched_check_local()?;
+            hs.sched_for_each_queued(|prio, tcb| {
                 if tcb == 0 || tcb as usize > self.objects.len() {
                     return Err(CheckFailure::two("TCB ngoai bang", tcb, 0));
                 }
@@ -786,7 +793,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 hang_cua[tcb as usize] = h as u8;
                 Ok(())
             })?;
-            match hs.current() {
+            match hs.sched_current() {
                 Some(cur) => {
                     if cur == 0 || cur as usize > self.objects.len() {
                         return Err(CheckFailure::one("current ngoai bang", cur));
@@ -810,19 +817,19 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                     let eff = self
                         .effective_priority(cur)
                         .map_err(|_| CheckFailure::two("current priority loi", cur, 0))?;
-                    if eff != hs.cur_prio() {
+                    if eff != hs.sched_cur_prio() {
                         return Err(CheckFailure::two(
                             "cur_prio lech priority hieu luc",
-                            hs.cur_prio() as u32,
+                            hs.sched_cur_prio() as u32,
                             eff as u32,
                         ));
                     }
-                    if hs.idle() {
+                    if hs.sched_idle() {
                         return Err(CheckFailure::two("hart co current nhung idle", h as u32, 0));
                     }
                 }
                 None => {
-                    if !hs.idle() {
+                    if !hs.sched_idle() {
                         return Err(CheckFailure::two(
                             "hart khong current nhung busy",
                             h as u32,
@@ -865,7 +872,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                     if self
                         .harts
                         .get(hart as usize)
-                        .and_then(|x| x.sched.current())
+                        .and_then(|x| x.sched_current())
                         != Some(obj)
                     {
                         return Err(CheckFailure::two(
