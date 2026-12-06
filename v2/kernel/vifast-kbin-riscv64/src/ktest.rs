@@ -110,6 +110,15 @@ mod ktest_irq_image;
 #[path = "ktest_iommu.rs"]
 mod ktest_iommu;
 
+// **`KT-451`** (`D2-314` Đợt 3, đóng nợ `F4` PA (a) `D2-275` §2) — ảnh `ktest-iommu-user`:
+// **U-mode thật** gọi `IOSpace.Attach` + `Frame.MapIo` + `IOSpace.Flush` + `Frame.UnmapIo` trên
+// `-device virtio-iommu-pci`; đây là ảnh **duy nhất** bật đồng thời `user` + `iommu` (trước
+// `KT-451` tổ hợp đó bị `compile_error!` chặn). Tách ảnh riêng cùng lý do `ktest-irq`: thêm
+// đường mới ⇒ ảnh riêng, 0 đổi byte `.text`/`.data` của 10 ảnh cũ (D2-109/D2-111).
+#[cfg(feature = "suite-iommu-user")]
+#[path = "ktest_iommu_user.rs"]
+mod ktest_iommu_user;
+
 #[cfg(feature = "suite-proc")]
 #[path = "ktest_proc.rs"]
 mod ktest_proc;
@@ -150,7 +159,8 @@ const _: () = {
         + cfg!(feature = "suite-ipc") as u8
         + cfg!(feature = "suite-pager") as u8
         + cfg!(feature = "suite-irq") as u8
-        + cfg!(feature = "suite-iommu") as u8;
+        + cfg!(feature = "suite-iommu") as u8
+        + cfg!(feature = "suite-iommu-user") as u8;
     assert!(n == 1, "phải bật đúng MỘT feature `suite-*`");
 };
 
@@ -193,6 +203,10 @@ pub extern "C" fn rust_main() -> ! {
     #[cfg(feature = "suite-iommu")]
     {
         ktest_iommu::run()
+    }
+    #[cfg(feature = "suite-iommu-user")]
+    {
+        ktest_iommu_user::run()
     }
     #[cfg(feature = "suite-proc")]
     {

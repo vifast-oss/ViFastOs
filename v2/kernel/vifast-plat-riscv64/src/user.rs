@@ -574,6 +574,26 @@ extern "C" fn syscall_on_private_stack() {
     // **`KT-417k`** — `&mut` của **ô duy nhất** `UserMemAccess` (giữ `KernelRootArchVm` cho
     // `SyscallEnv::arch_vm`); không tạo `&mut` thứ hai trên cùng `static`.
     let env = crate::user::mem::user_mem();
+    // **`KT-451`** (`D2-314`, đóng nợ `F4` PA (a) `D2-275` §2) — tổ hợp `user + iommu`:
+    //
+    // 1. bốn lời gọi `IOSpace.{Attach,Flush}` / `Frame.{MapIo,UnmapIo}` đi qua **năm pha** của
+    //    [`crate::iommu_user`] (prepare trong khoá ngắn → hook **ngoài** BKL → kiểm lại + commit);
+    // 2. mọi lời gọi khác chạy `abi::dispatch` **nguyên văn** trong **cửa sổ teardown**
+    //    ([`crate::iommu_user::with_teardown_window`]): sáu móc revoke lấy sink hoãn qua
+    //    `ArchVmOps::iommu()`, rồi `drain_deferred` chạy **ngay sau** khi guard của BKL rơi —
+    //    hook phần cứng không bao giờ chạy trong vùng găng. Trong cửa sổ, cửa đó tắt sink
+    //    **trước** drain nên `ArchVmOps::iommu()` lại trả backend thật cho rig/boot, còn hàng đợi
+    //    đã tách khỏi core nên drain không cần khoá của `Machine`.
+    #[cfg(all(feature = "user", feature = "iommu"))]
+    let action = match crate::iommu_user::try_dispatch(tcb, nr, args, &USER_TASK) {
+        Some(action) => action,
+        None => crate::iommu_user::with_teardown_window(|| {
+            crate::core_bridge::with_machine(|m| {
+                abi::dispatch(m, tcb, 0, nr, args, env, &USER_TASK)
+            })
+        }),
+    };
+    #[cfg(not(all(feature = "user", feature = "iommu")))]
     let action =
         crate::core_bridge::with_machine(|m| abi::dispatch(m, tcb, 0, nr, args, env, &USER_TASK));
     // SAFETY: một người ghi (hart hiện tại), chưa ai đọc cho tới khi quay lại stack cũ.

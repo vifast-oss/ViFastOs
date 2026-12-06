@@ -50,6 +50,13 @@ suite-irq = ["ktest", "user"]
 # thật, fault `REPORT_FAULT` bị chặn (`reason=UNMAPPED abi=NotMapped(11)`), ca core
 # `AlreadyMapped`. Giữ đúng **2 `[[bin]]`** (tiền lệ `KT-411b`/`D2-270`); 10 ảnh cũ 0 đổi byte.
 suite-iommu = ["ktest", "vifast-plat-riscv64/iommu"]
+# **`KT-451`** (`D2-314` Đợt 3, đóng nợ `F4` PA (a) `D2-275` §2) — ảnh `ktest-iommu-user`: **U-mode
+# thật** gọi bốn syscall IOMMU (`IOSpace.Attach` + `Frame.MapIo` + `IOSpace.Flush` +
+# `Frame.UnmapIo`) trên `-device virtio-iommu-pci`, qua năm pha `prepare → unlock → hook → lock →
+# commit` của `plat-riscv64/src/iommu_user.rs`. Ảnh riêng cùng lý do `ktest-irq`/`ktest-iommu`
+# (D2-109/D2-111): tổ hợp `user + iommu` trước đây bị `compile_error!` chặn nên chưa ảnh nào chạy
+# được; giữ đúng **2 `[[bin]]`**, các ảnh cũ **0 đổi byte**.
+suite-iommu-user = ["ktest", "user", "vifast-plat-riscv64/iommu"]
 # KT-53: ảnh test U-mode (kèm ktest) — tách để ảnh chính/guard không link module U-mode.
 user = ["vifast-plat-riscv64/user"]
 # **KT-77b** (OD-K6-2): ảnh **sản phẩm** có U-mode + procsrv + shell. Bật `user` (không `ktest`)
