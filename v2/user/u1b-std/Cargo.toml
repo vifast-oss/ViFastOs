@@ -42,6 +42,16 @@ name = "u1b-demo"
 path = "src/bin/u1b-demo.rs"
 required-features = ["demo"]
 
+# **`KT-445`** — bin **đo** thông lượng `fs.vidl` (64 KiB theo 128 lô 512 B, `-icount shift=6`).
+# Cần `vifast-rt` (entry/`#[panic_handler]`) nên cùng điều kiện `required-features = ["demo"]`:
+# `cargo build/clippy/test` mặc định (``v2 check``, host test) **không** kéo nó vào, đúng khuôn
+# `u1b-demo` (D2-274). Runner `v2/test/boot/bench-fs.sh` là đường build duy nhất của
+# `bench_fs.elf` (`--features demo --bin bench_fs` + linker script `init.ld`), 0 chạm kernel.
+[[bin]]
+name = "bench_fs"
+path = "src/bin/bench_fs.rs"
+required-features = ["demo"]
+
 [features]
 default = []
 # Ứng dụng PoC (`src/bin/u1b-demo.rs`) — bật `vifast-rt` (entry + panic handler + BumpAlloc).

@@ -1747,4 +1747,128 @@ mod tests {
         assert_eq!(FsError::Abi(15).name(), "Abi");
         assert_eq!(FsError::Abi(15).abi(), 15);
     }
+
+    // ------------------------------------------- `KT-445`: 64 KiB theo lô — đúng 128 message
+
+    /// Byte thứ `offset` của lô `chunk` — **cùng** mẫu tất định mà `bin/bench_fs.rs` dùng trên
+    /// QEMU (một công thức, hai phép kiểm: host + ảnh thật).
+    fn test_pattern(chunk: usize, offset: usize) -> u8 {
+        ((chunk * 7 + offset * 13 + 3) & 0xFF) as u8
+    }
+
+    /// IPC **đếm** message của buffer lớn: `write`/`read` trả `OK | 512<<8` và kiểm `off` tăng dần
+    /// theo lô + byte trên dây khớp mẫu. Không `window` (host test) ⇒ server giả ghi thẳng vào
+    /// [`BufferCap::bytes`] — cùng đường `MockFs` dùng.
+    #[derive(Default)]
+    struct ChunkIpc {
+        calls: u32,
+        writes: usize,
+        reads: usize,
+        bad_len: usize,
+        bad_off: usize,
+        bad_bytes: usize,
+    }
+
+    impl ChunkIpc {
+        fn reply(&self, method: u32, value: u32) -> IpcReply {
+            IpcReply {
+                info: wire::encode_info(method | wire::REPLY_BIT, 0, 1),
+                mr: [u64::from(value), 0, 0, 0],
+            }
+        }
+    }
+
+    impl Ipc for ChunkIpc {
+        fn call(
+            &mut self,
+            _target: u64,
+            info: u64,
+            mr: [u64; 4],
+            cap: Option<BufferCap<'_>>,
+        ) -> Result<IpcReply, FsError> {
+            self.calls = self.calls.saturating_add(1);
+            let method = info_label(info) & !wire::REPLY_BIT;
+            let Some(cap) = cap else {
+                return Ok(self.reply(method, ERR | (5 << 8)));
+            };
+            match method {
+                wire::METHOD_WRITE => {
+                    let index = self.writes;
+                    if mr[2] != MAX_IO as u64 || cap.bytes.len() != MAX_IO {
+                        self.bad_len += 1;
+                    }
+                    if mr[1] != (index * MAX_IO) as u64 {
+                        self.bad_off += 1;
+                    }
+                    for (offset, byte) in cap.bytes.iter().enumerate() {
+                        if *byte != test_pattern(index, offset) {
+                            self.bad_bytes += 1;
+                            break;
+                        }
+                    }
+                    self.writes += 1;
+                    Ok(self.reply(method, OK | ((MAX_IO as u32) << 8)))
+                }
+                wire::METHOD_READ => {
+                    let index = self.reads;
+                    if mr[2] != MAX_IO as u64 || cap.bytes.len() != MAX_IO {
+                        self.bad_len += 1;
+                    }
+                    if mr[1] != (index * MAX_IO) as u64 {
+                        self.bad_off += 1;
+                    }
+                    for (offset, byte) in cap.bytes.iter_mut().enumerate() {
+                        *byte = test_pattern(index, offset);
+                    }
+                    self.reads += 1;
+                    Ok(self.reply(method, OK | ((MAX_IO as u32) << 8)))
+                }
+                wire::METHOD_OPEN => Ok(self.reply(method, OK | (1 << 8))),
+                wire::METHOD_CLOSE | wire::METHOD_SYNC => Ok(self.reply(method, OK)),
+                _ => Ok(self.reply(method, ERR | (5 << 8))),
+            }
+        }
+    }
+
+    /// **`KT-445`** — ghi **64 KiB** qua client thật phát **đúng 128** message `write` 512 B,
+    /// `off` = 0/512/…/65024, nội dung trên dây khớp **từng byte** (số đếm từ chính `Ipc::call`,
+    /// không suy từ hằng của bench).
+    #[test]
+    fn ghi_64_kib_thanh_128_message_512_b() {
+        let mut fs = Fs::new(ChunkIpc::default(), 7, 21);
+        let mut data = [0u8; 64 * 1024];
+        for (index, byte) in data.iter_mut().enumerate() {
+            *byte = test_pattern(index / MAX_IO, index % MAX_IO);
+        }
+        assert_eq!(fs.write(1, 0, &data), Ok(64 * 1024), "ghi trọn 64 KiB");
+        let ipc = fs.ipc();
+        assert_eq!(ipc.writes, 128, "64 KiB ⇒ đúng 128 message write");
+        assert_eq!(ipc.calls, 128, "không có message thừa");
+        assert_eq!(ipc.bad_len, 0, "mỗi lô đúng 512 B");
+        assert_eq!(ipc.bad_off, 0, "off tăng dần theo lô");
+        assert_eq!(ipc.bad_bytes, 0, "byte trên dây khớp mẫu");
+    }
+
+    /// **`KT-445`** — đọc **64 KiB** phát **đúng 128** message `read` 512 B và nhận về khớp
+    /// **từng byte** (cùng mẫu của [`ghi_64_kib_thanh_128_message_512_b`]).
+    #[test]
+    fn doc_64_kib_thanh_128_message_512_b_khop_tung_byte() {
+        let mut fs = Fs::new(ChunkIpc::default(), 7, 21);
+        let mut buffer = [0u8; 64 * 1024];
+        assert_eq!(fs.read(1, 0, &mut buffer), Ok(64 * 1024), "đọc trọn 64 KiB");
+        {
+            let ipc = fs.ipc();
+            assert_eq!(ipc.reads, 128, "64 KiB ⇒ đúng 128 message read");
+            assert_eq!(ipc.calls, 128, "không có message thừa");
+            assert_eq!(ipc.bad_len, 0, "mỗi lô đúng 512 B");
+            assert_eq!(ipc.bad_off, 0, "off tăng dần theo lô");
+        }
+        for (index, byte) in buffer.iter().enumerate() {
+            assert_eq!(
+                *byte,
+                test_pattern(index / MAX_IO, index % MAX_IO),
+                "byte {index} lệch"
+            );
+        }
+    }
 }
