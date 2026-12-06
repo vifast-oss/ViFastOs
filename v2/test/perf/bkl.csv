@@ -9,3 +9,5 @@ bkl,db0a9cbc2bd5e37f,riscv64,bkl,none,4,8000,8002,7471,933641,797,0,1
 bkl,db0a9cbc2bd5e37f,riscv64,bkl-icount,shift=auto+align=off+sleep=off,4,8000,8002,0,0,878,0,1
 bkl,db0a9cbc2bd5e37f,riscv64,bkl,none,4,8000,8002,7440,929767,700,0,1
 bkl,5b5fbc51a0f5756f,riscv64,bkl,none,4,8000,8004,7841,979635,892,0,1
+bkl,b5fc8d9ce256c05d,riscv64,bkl,none,4,8000,8004,7896,986506,725,0,1
+perhart,b5fc8d9ce256c05d,riscv64,perhart,none,4,8000,8008,0,0,725,0,1
