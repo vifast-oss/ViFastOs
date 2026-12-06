@@ -137,6 +137,9 @@ static K5_ARENA_PA: AtomicU64 = AtomicU64::new(0);
 /// Điểm vào ba chương trình (VA tuyệt đối do `vifast-elf::parse` trả).
 static ENTRY_PROCSRV: AtomicU64 = AtomicU64::new(0);
 static ENTRY_SHELL: AtomicU64 = AtomicU64::new(0);
+/// **KT-443** — số trang ELF của `shell.elf` đo **lúc nạp** (`userload::load_elf`): pha resume
+/// (mốc 2b) chứng minh **0 trang** phải nạp lại = số trang đã nạp này.
+static SHELL_PAGES: AtomicU64 = AtomicU64::new(0);
 static ENTRY_ECHO: AtomicU64 = AtomicU64::new(0);
 
 // Bằng chứng của từng pha (kernel ghi, TAP đọc — không tin lời U-mode).
@@ -188,6 +191,11 @@ pub fn procsrv_entry() -> u64 {
 }
 
 /// **KT-339a** — điểm vào `shell` đã nạp (cùng nguồn, cùng trang với pha shell của KT-339).
+/// **KT-443** — số trang ELF của `shell.elf` đã nạp ở `high_entry` (`0` ⇔ chưa nạp).
+pub fn shell_pages() -> u64 {
+    SHELL_PAGES.load(Ordering::Acquire)
+}
+
 pub fn shell_entry() -> u64 {
     ENTRY_SHELL.load(Ordering::Acquire)
 }
@@ -274,6 +282,7 @@ pub fn load(vs: &mut VSpace<SharedBootMemory>, console: &mut Console) -> bool {
     };
     ENTRY_PROCSRV.store(procsrv.entry, Ordering::Release);
     ENTRY_SHELL.store(shell.entry, Ordering::Release);
+    SHELL_PAGES.store(shell.pages as u64, Ordering::Release);
     ENTRY_ECHO.store(echo.entry, Ordering::Release);
 
     // ---- 2) Stack U-mode dùng chung (mỗi pha chạy tuần tự, không có hai tác vụ cùng lúc).

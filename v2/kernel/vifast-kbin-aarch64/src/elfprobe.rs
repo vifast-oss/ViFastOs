@@ -19,13 +19,12 @@
 //!   — TAP chỉ xanh khi `clock1 != 0` và `clock2 >= clock1`.
 //! - **`Exit`**: mã thoát + trạng thái `TCB` (phải `Inactive`) đọc từ `Machine`.
 //!
-//! # TCB: **dùng lại** TCB pha core (mốc 1 **không** tạo tiến trình)
+//! # TCB: TCB **riêng** của tác vụ `run` (mốc 2b), không mượn TCB pha core
 //!
-//! Mốc 1 không có `exec` thay ảnh và không có process-create: nó chạy **một** tác vụ U-mode tại
-//! một thời điểm trên "kernel là scheduler tuần tự" (cùng mô hình KT-338b/KT-339). Vì vậy TCB của
-//! pha core (`coretest::current_tcb`, đã `Exit` ⇒ `Inactive`) được `start_tcb` + `Running` lại —
-//! **không** cấp TCB mới, **không** nới `MAX_TCBS`. Đây là giới hạn có tên của mốc 1, ghi ở
-//! `KT-432c`.
+//! Mốc 1 (`KT-432a`) dùng lại TCB pha core (`coretest::current_tcb`, đã `Exit` ⇒ `Inactive`) —
+//! giới hạn có tên ghi ở `KT-432c`. **Mốc 2b** (`KT-443`, `D2-313`) chạy probe này trên **TCB
+//! riêng** do `crate::sched2b::setup` cấp (`Untyped.Retype` + `Tcb.Configure(cspace?)`);
+//! `start_tcb` + `Running` lại trên TCB đó sau mỗi `Exit`, **không** nới `MAX_TCBS`.
 //!
 //! # Giới hạn đã biết (thẳng, không giấu)
 //!
@@ -255,8 +254,13 @@ pub fn start(console: &mut Console, all_before: bool) -> ! {
         let _ = writeln!(console, "PANIC: umode: probe chua nap (entry=0)");
         debug_halt(3)
     }
-    let Some(tcb) = crate::coretest::current_tcb() else {
-        let _ = writeln!(console, "PANIC: umode: khong co TCB pha core de tai dung");
+    // **KT-443** (`D2-313`, mốc 2b) — cả ba lệnh `run <tên>` (kể cả probe `hello`) chạy trên
+    // **TCB riêng** do `sched2b` cấp; TCB pha core không còn được mượn ở pha này.
+    let Some(tcb) = crate::sched2b::run_tcb() else {
+        let _ = writeln!(
+            console,
+            "PANIC: umode: khong co TCB rieng cua tac vu run (sched2b)"
+        );
         debug_halt(3)
     };
     let started = core_bridge::with_machine(|m: &mut Machine| -> Result<(), KError> {
