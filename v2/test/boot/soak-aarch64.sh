@@ -197,7 +197,16 @@ P_DEN=1000
 # hạ tầng chết: `NET_IN_IMAGE=0`. Khi aarch64 có dịch vụ net U-mode (task parity) ⇒ đặt lại 1 và
 # khôi phục nguyên vẹn 3 khẳng định (không nới ngưỡng, chỉ bật lại kiểm).
 NET_IN_IMAGE=0
-TAP_TESTS=37   # **KT-443** (`D2-313`, mốc 2b parity aarch64) — 36 → **37**: TAP cuối
+TAP_TESTS=38   # **`KT-453`** (`D2-314`, mốc **2c** parity aarch64) — 37 → **38**: TAP cuối
+               # `umode: ipc two procs` (**hai tiến trình EL0 độc lập**: VSpace + `ASID` +
+               # CSpace + TCB **riêng**, chuyển `TTBR0`/`ASID` **thật** giữa hai bảng trang;
+               # cùng VA `0x71A0_0000` nhưng **khác PA**; `Call`/`Recv`/`Reply` qua `Endpoint`
+               # của core; ca âm **có tên**: `Call` trên ô cap rỗng ⇒ `InvalidCapability` (1) và
+               # `Call` tới `Endpoint` chưa bind ⇒ `BlockedOnSend{call=1}`, không PANIC;
+               # `src/ipc2c.rs` + `v2/user/programs/ipc_{client,server}.rs`). Khớp `1..38` của ảnh
+               # (`vifast-kbin-aarch64/src/main.rs::TAP_TESTS`) và `EXPECT_TESTS` của
+               # `run-aarch64.sh`; `lib/tap-parity.sh` khoá chéo `soak==run==kbin`.
+               # **KT-443** (`D2-313`, mốc 2b parity aarch64) — 36 → **37**: TAP cuối
                # `umode: shell resume after run` (TCB **riêng** cho tác vụ `run` — `run_tcb !=
                # core_tcb` — + vòng lập lịch tối thiểu đưa shell **U-mode** chạy lại sau
                # `run <tên>`; ca âm **có tên**: `Untyped.Retype` từ 256 B ⇒ `NotEnoughMemory`,
@@ -637,6 +646,81 @@ check_boot_log() {
         bad=1
     }
 
+    # (5h) **`KT-453`** (`D2-314`, mốc **2c** parity aarch64) — **hai tiến trình EL0 độc lập**:
+    # VSpace + `ASID` + CSpace + TCB **riêng**, chuyển `TTBR0`/`ASID` **thật**, `Call`/`Recv`/
+    # `Reply` qua `Endpoint` của core. Soak giữ **cùng** bộ khẳng định cốt lõi của
+    # `run-aarch64.sh::check_ipc2c` trên **một** dòng chính (`pa_diff`/`ttbr0_diff`/`call`/`reply`
+    # = `req+1`/`exit_a` = `reply`) + hai ca âm **có tên** + `≥ 3` lần chuyển + banner **của từng**
+    # tiến trình (cùng VA, khác PA ⇒ nội dung khác). Bỏ dòng nào ⇒ soak ĐỎ.
+    n="$(grep -cE '^# umode: ipc procs=2 ' "$log" || true)"
+    [ "${n:-0}" -eq 1 ] || {
+        echo "# dòng '# umode: ipc procs=2 …' xuất hiện ${n:-0} lần, cần đúng 1 (KT-453)"
+        bad=1
+    }
+    ipc_line="$(grep -E '^# umode: ipc procs=2 ' "$log" || true)"
+    for want in "procs=2" "ttbr0_diff=1" "pa_diff=1" "cs_distinct=1" "call=ok" "ranges_max=8" "ok=1"; do
+        printf '%s\n' "$ipc_line" | grep -Fq "$want" || {
+            echo "# dòng '# umode: ipc procs=2' không có '$want'"
+            bad=1
+        }
+    done
+    ipc_asid_a="$(printf '%s \n' "$ipc_line" | sed -n 's/.* asid_a=\([0-9][0-9]*\) .*/\1/p')"
+    ipc_asid_b="$(printf '%s \n' "$ipc_line" | sed -n 's/.* asid_b=\([0-9][0-9]*\) .*/\1/p')"
+    [ -n "$ipc_asid_a" ] && [ -n "$ipc_asid_b" ] && [ "$ipc_asid_a" != "$ipc_asid_b" ] || {
+        echo "# '# umode: ipc procs=2' có asid_a='${ipc_asid_a:-none}' asid_b='${ipc_asid_b:-none}' — cần hai ASID khác nhau"
+        bad=1
+    }
+    ipc_ttbr0_a="$(printf '%s \n' "$ipc_line" | sed -n 's/.* ttbr0_a=\(0x[0-9a-f][0-9a-f]*\) .*/\1/p')"
+    ipc_ttbr0_b="$(printf '%s \n' "$ipc_line" | sed -n 's/.* ttbr0_b=\(0x[0-9a-f][0-9a-f]*\) .*/\1/p')"
+    [ -n "$ipc_ttbr0_a" ] && [ -n "$ipc_ttbr0_b" ] && [ "$ipc_ttbr0_a" != "$ipc_ttbr0_b" ] || {
+        echo "# '# umode: ipc procs=2' có ttbr0_a='${ipc_ttbr0_a:-none}' ttbr0_b='${ipc_ttbr0_b:-none}' — cần hai bảng trang khác nhau"
+        bad=1
+    }
+    ipc_req="$(printf '%s \n' "$ipc_line" | sed -n 's/.* req=\([0-9][0-9]*\) .*/\1/p')"
+    ipc_reply="$(printf '%s \n' "$ipc_line" | sed -n 's/.* reply=\([0-9][0-9]*\) .*/\1/p')"
+    ipc_exit_a="$(printf '%s \n' "$ipc_line" | sed -n 's/.* exit_a=\([0-9][0-9]*\) .*/\1/p')"
+    ipc_switch="$(printf '%s \n' "$ipc_line" | sed -n 's/.* switch=\([0-9][0-9]*\) .*/\1/p')"
+    [ -n "$ipc_req" ] && [ "$ipc_req" -gt 0 ] && [ -n "$ipc_reply" ] &&
+        [ "$ipc_reply" -eq $((ipc_req + 1)) ] || {
+        echo "# '# umode: ipc procs=2' có req='${ipc_req:-none}' reply='${ipc_reply:-none}' — cần reply = req+1"
+        bad=1
+    }
+    [ -n "$ipc_exit_a" ] && [ -n "$ipc_reply" ] && [ "$ipc_exit_a" -eq "$ipc_reply" ] || {
+        echo "# '# umode: ipc procs=2' có exit_a='${ipc_exit_a:-none}' — cần = reply (hai nguồn độc lập)"
+        bad=1
+    }
+    [ -n "$ipc_switch" ] && [ "$ipc_switch" -ge 3 ] || {
+        echo "# '# umode: ipc procs=2' có switch='${ipc_switch:-none}', cần ≥ 3 (đổi TTBR0/ASID thật)"
+        bad=1
+    }
+    n="$(grep -cE '^# umode: ipc neg call proc=a slot=6 err=InvalidCapability code=1 named=1 panic=0$' "$log" || true)"
+    [ "${n:-0}" -eq 1 ] || {
+        echo "# dòng ca âm '# umode: ipc neg call … err=InvalidCapability code=1 … panic=0' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    }
+    n="$(grep -cE '^# umode: ipc call unbound .*state=BlockedOnSend call=1 .* named=1 panic=0 ok=1$' "$log" || true)"
+    [ "${n:-0}" -eq 1 ] || {
+        echo "# dòng ca âm '# umode: ipc call unbound … state=BlockedOnSend call=1 … ok=1' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    }
+    n="$(grep -cE '^# umode: ipc switch .* diff=1 ok=1$' "$log" || true)"
+    [ "${n:-0}" -ge 3 ] || {
+        echo "# dòng '# umode: ipc switch …' xuất hiện ${n:-0} lần, cần ≥ 3"
+        bad=1
+    }
+    for want in '# ipc: client up' '# ipc: server up'; do
+        n="$(grep -Fxc "$want" "$log" || true)"
+        [ "${n:-0}" -eq 1 ] || {
+            echo "# dòng '$want' xuất hiện ${n:-0} lần, cần đúng 1 (banner của từng tiến trình)"
+            bad=1
+        }
+    done
+    n="$(grep -Fxc 'ok 38 - umode: ipc two procs' "$log" || true)"
+    [ "${n:-0}" -eq 1 ] || {
+        echo "# dòng 'ok 38 - umode: ipc two procs' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    }
+
     # (6) không PANIC nào (in cả dòng thụt đầu dòng — fail-closed).
     n="$(grep -cE '^[[:space:]]*PANIC' "$log" || true)"
     [ "${n:-0}" -eq 0 ] || {
@@ -665,7 +749,7 @@ selftest() {
     good="$tmp/good.log"
     cat >"$good" <<'EOF'
 TAP version 13
-1..37
+1..38
 # conf image: build=0123456789abcdef text=37044
 ok 1 - pl011: init sequence applied
 ok 2 - vector: 16 slots, VBAR_EL1 installed
@@ -776,7 +860,34 @@ ok 36 - umode: ramdisk run
 # shell: resume enter tcb=8 entry=0x712000d8 ring_pa=0x400d5000 script=30B enters=1 ok=1
 # shell: resume after run ok=1 exit=0 puts=6 echo=1 state=Inactive enters=1 transcript=0xd tcb=8 tcb_used=1 sc_used=0 pages_reloaded=0 shell_pages_reused=3 frames_used=27 run_tcb=9 core_tcb=4
 ok 37 - umode: shell resume after run
-# sched: done tasks=2 run=Done shell=Done chain=1 tap36=1 tap37=1 ok=1
+# umode: ipc vmap vs=b va=0x40080000 pa=0x40080000 level=3 ok=1
+# umode: ipc vmap vs=b va=0x9000000 pa=0x9000000 level=2 ok=1
+# umode: ipc vmap vs=b va=0x8000000 pa=0x8000000 level=2 ok=1
+# umode: ipc vmap vs=b va=0x401a0000 pa=0x401a0000 level=3 ok=1
+# umode: ipc vmap vs=b va=0x400d7000 pa=0x400d7000 level=3 ok=1
+# umode: ipc load procs=2 va=0x71a00000 same_va=1 pa_a=0x401ee000 pa_b=0x401ea000 pa_diff=1 elf_bytes_a=8496 elf_bytes_b=8496 pages_a=2 pages_b=2 stack_top=0x71a0d000
+# umode: ipc vs name=a asid=1 root_low=0x401b5000 ttbr0=0x10000401b5000 entry=0x71a00000 ok=1
+# umode: ipc vs name=b asid=2 root_low=0x401e6000 ttbr0=0x20000401e6000 entry=0x71a00000 high_root_unused=1 ok=1
+# umode: ipc frames frames_before=68 frames_added=14 frames_used=82 frames_total=96 frames_left=14 ok=1
+# umode: ipc ranges before=5 freed_ramdisk=3 freed_here=0 after=5 registered=1 span=0x3000 used=6 max=8 ok=1
+# umode: ipc rig ep=66 reply=67 tcb_a=64 tcb_b=65 cspace_a=68 cspace_b=69 cs_slots=8 ep_slot=1 reply_slot=2 neg_slot=6 caps_ok=1 distinct=1 rig_bytes=4096 ok=1
+# umode: ipc frames stage=setup frames_before=93 frames_added=1 frames_used=94 frames_total=96 frames_left=2
+# umode: ipc enter proc=a tcb=64 first=1 asid=1 ttbr0=0x10000401b5000 entry=0x71a00000 sp=0x71a0d000 mode=EL0t ok=1
+# ipc: client up
+# umode: ipc neg call proc=a slot=6 err=InvalidCapability code=1 named=1 panic=0
+# umode: ipc call unbound tcb=64 ep=66 state=BlockedOnSend call=1 mr0=42 named=1 panic=0 ok=1
+# umode: ipc switch i=1 from=a to=b tcb=65 asid=2 ttbr0=0x20000401e6000 diff=1 ok=1
+# umode: ipc enter proc=b tcb=65 first=1 asid=2 ttbr0=0x20000401e6000 entry=0x71a00000 sp=0x71a0d000 mode=EL0t ok=1
+# ipc: server up
+# umode: ipc msg dir=call from=a to=b label=448 len=1 mr0=42 label_ok=1 ok=1
+# umode: ipc switch i=2 from=b to=a tcb=64 asid=1 ttbr0=0x10000401b5000 diff=1 ok=1
+# umode: ipc msg dir=reply from=b to=a label=449 len=1 mr0=43 ok=1
+# umode: ipc exit proc=a tcb=64 code=43 state=Inactive done=1 ok=1
+# umode: ipc switch i=3 from=a to=b tcb=65 asid=2 ttbr0=0x20000401e6000 diff=1 ok=1
+# umode: ipc exit proc=b tcb=65 code=0 state=Inactive done=1 ok=1
+# umode: ipc procs=2 asid_a=1 asid_b=2 ttbr0_a=0x10000401b5000 ttbr0_b=0x20000401e6000 ttbr0_diff=1 same_va=0x71a00000 pa_a=0x401ee000 pa_b=0x401ea000 pa_diff=1 cs_a=68 cs_b=69 cs_distinct=1 tcb_a=64 tcb_b=65 neg=1 unbound=1 recv=1 puts_a=1 puts_b=1 ranges_freed=3 ranges_used=6 ranges_max=8 req=42 call=ok reply=43 exit_a=43 exit_b=0 switch=3 ok=1
+ok 38 - umode: ipc two procs
+# sched: done tasks=2 run=Done shell=Done chain=1 tap36=1 tap37=1 ipc=1 tap38=1 ok=1
 # shell: invariants=1
 # viFastOs aarch64: boot ok
 # viFastOs aarch64: halt
@@ -921,6 +1032,19 @@ EOF
 
     grep -v -F '# umode: sched neg tcb ' "$good" >"$tmp/aq.log" || true
     neg "thiếu dòng ca âm cấp TCB ('sched neg tcb')" "$tmp/aq.log"
+
+    # **`KT-453`** (`D2-314`, mốc 2c) — **ba** ca âm của pha IPC: (i) mất ca âm **có tên**
+    # `call unbound` (Call tới Endpoint chưa bind); (ii) đột biến `pa_diff=1` → `pa_diff=0` (hai
+    # ELF **cùng** PA ⇒ chỉ có **một** bảng trang, "hai tiến trình" là dán nhãn); (iii) mất dòng
+    # `# ipc: server up` (tiến trình thứ hai không in gì từ `.rodata` của **nó**). Cả ba phải ĐỎ.
+    grep -v -E '^# umode: ipc call unbound ' "$good" >"$tmp/ar.log" || true
+    neg "thiếu '# umode: ipc call unbound …' (Endpoint chưa bind)" "$tmp/ar.log"
+
+    sed 's/ pa_diff=1 / pa_diff=0 /' "$good" >"$tmp/as.log" || true
+    neg "pa_diff=0 (cùng VA ⇒ cùng PA: một bảng trang)" "$tmp/as.log"
+
+    grep -v -F '# ipc: server up' "$good" >"$tmp/at.log" || true
+    neg "thiếu '# ipc: server up' (tiến trình thứ hai không chạy trên bảng trang của nó)" "$tmp/at.log"
 
     # ---------------------------------------------------------------- KT-348b — ca kiểm có răng
     # (a) log THIẾU phải báo `không có log` **kèm lý do** (KT-348: 7 boot 814..823 chỉ báo

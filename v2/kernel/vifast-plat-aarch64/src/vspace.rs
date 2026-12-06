@@ -330,3 +330,38 @@ impl<M: TableMemory> crate::mmu::Mmu for VSpace<M> {
 
 /// `PageTable` của VSpace (chẩn đoán) — tránh import thừa ở ảnh.
 pub type VSpaceTable<M> = PageTable<Aarch64, M>;
+
+/// **`KT-453`** — chuyển **riêng nửa thấp**: `TTBR0_EL1 ← (root_low, asid)`, **giữ nguyên**
+/// `TTBR1_EL1` (nửa cao kernel dùng chung cho mọi tiến trình).
+///
+/// # Vì sao cần một cửa riêng (không dùng [`VSpace::activate`])
+///
+/// [`VSpace::activate`] ghi **cả hai** gốc vì nó phục vụ ảnh **một** address space (kernel + user
+/// trong cùng bảng). Khi ảnh có **hai** tiến trình EL0, mỗi tiến trình có **bảng nửa thấp riêng**
+/// còn nửa cao (kernel: alias ảnh + physmap + vector + stack) là **một** — đúng mô hình
+/// `TTBR1` = kernel toàn cục, `TTBR0` = tiến trình. Đổi cả `TTBR1` sang một bảng thứ hai là
+/// **sai** (bảng ấy không cần tồn tại) và đắt (mỗi VSpace phải map lại toàn ảnh kernel).
+///
+/// # Thứ tự bắt buộc (như [`VSpace::activate`], chỉ bỏ nhánh `TTBR1`)
+///
+/// ghi `TTBR0_EL1` → `ISB` (context sync) → `TLBI VMALLE1` (bỏ entry của bảng **trước**) →
+/// `DSB ISH` → `ISB`. Thiếu `TLBI` thì entry TLB của bảng cũ còn sống ⇒ đọc/ghi đi sai bảng —
+/// đúng lỗi mà `KT-453` phải loại bỏ khi hai tiến trình **dùng chung VA** nhưng khác PA.
+///
+/// `table_base` **không phải** `VSpace::root_low()` (bảng **gốc** của `PageTable`, mức 0): với
+/// `TCR_EL1.T0SZ = 25` walk bắt đầu ở **mức 1**, nên giá trị đúng là **bảng mức 1** —
+/// [`VSpace::ttbr0`] (hay [`VSpace::root_low`] sẽ trỏ lệch một mức, đo được ở `KT-453`: mọi truy
+/// cập nửa thấp sau khi chuyển sang bảng thứ hai đều fault).
+///
+/// Lỗi: `CorruptTable` nếu `table_base` không căn 4 KiB (không ghi gốc bảng rác vào `TTBR0`).
+pub fn activate_low(table_base: u64, asid: VSpaceId) -> Result<(), MapError> {
+    if table_base & 0xFFF != 0 {
+        return Err(MapError::CorruptTable);
+    }
+    asm::write_ttbr0_el1(Ttbr::new(table_base, asid).bits());
+    asm::isb();
+    tlb::vmalle1();
+    asm::dsb_ish();
+    asm::isb();
+    Ok(())
+}

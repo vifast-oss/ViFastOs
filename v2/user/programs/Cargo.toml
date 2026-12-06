@@ -73,6 +73,19 @@ path = "hi.rs"
 name = "bigfile"
 path = "bigfile.rs"
 
+# **`KT-453`** (`D2-314`, mốc **2c** parity aarch64) — **hai** tiến trình EL0 độc lập trao đổi IPC
+# qua `Endpoint` của core: `ipc_client.elf` (`Call` + ca âm "cap rỗng") và `ipc_server.elf`
+# (`Recv` + `Reply`). Cả hai được `v2/kernel/vifast-kbin-aarch64/build.rs` liên kết ở **cùng** một
+# VA (`0x71A0_0000`) cho **hai** VSpace khác nhau, nhúng bằng `include_bytes!` vào ảnh **kiểm**
+# aarch64 (chỉ ảnh kiểm — D2-08). Không phải chương trình của đường sản phẩm.
+[[bin]]
+name = "ipc_client"
+path = "ipc_client.rs"
+
+[[bin]]
+name = "ipc_server"
+path = "ipc_server.rs"
+
 # `--cfg` riêng của từng ảnh do `build.rs` cấp (`shell_fs`, `shell_net`, `shell_exec`,
 # `product_net`, `rt_alloc`, `mut_*`). Khai báo để `clippy -D warnings` không báo
 # `unexpected_cfgs`; bước `step_user_workspace` của `v2 check` bật đúng bộ cờ của **ảnh sản

@@ -23,7 +23,8 @@ use vifast_plat_aarch64::split_mmu::{half_of, Half};
 use vifast_plat_aarch64::sysreg::{Esr, ExceptionClass, SPSR_M_MASK};
 use vifast_plat_aarch64::umode::{
     is_el0, is_el1h, mode_name, spsr_el0, spsr_el1h, svc_imm, EL0_CODE_VA, EL0_STACK_BYTES,
-    EL0_STACK_TOP, EL0_STACK_VA, FRAME_SLOTS, FRAME_X0, FRAME_X1, FRAME_X8, SVC_IMM_MASK,
+    EL0_STACK_TOP, EL0_STACK_VA, FRAME_BYTES, FRAME_SLOTS, FRAME_X0, FRAME_X1, FRAME_X19,
+    FRAME_X28, FRAME_X8, SVC_IMM_MASK,
 };
 
 /// `SPSR_EL1` cho EL0: `M[3:0] = 0b0000` và `DAIF` mask đủ (`D|A|I|F` = bit 9..6 = `0x3C0`).
@@ -118,17 +119,29 @@ fn el0_vas_do_not_collide_with_earlier_probes() {
     );
 }
 
-/// Chỉ số ô khung trap khớp **tuyệt đối** thứ tự `stp` của stub vector (`x0..x18, x29, x30`).
+/// Chỉ số ô khung trap khớp **tuyệt đối** thứ tự `stp` của stub vector
+/// (`x0..x18, x29, x30` rồi `x19..x28` — `KT-453`).
 ///
 /// Stub lưu `x0` ở ô 0, `x1` ở ô 1, …, `x8` ở ô 8. Handler đọc số hiệu syscall ở `FRAME_X8`;
 /// lệch một ô là đọc nhầm thanh ghi — không lỗi biên dịch, chỉ sai âm thầm.
+///
+/// **`KT-453`** — 21 → **31** ô: khung phải chứa **đủ** trạng thái cho một lần chuyển ngữ cảnh
+/// thật giữa hai tiến trình EL0 (nhóm callee-saved `x19..x28` nằm ở ô 21..30), nếu thiếu thì
+/// `eret_restore` phục hồi sai và tiến trình bị chặn mất trạng thái — đúng ca mà TAP 38 đo.
 #[test]
 fn frame_slot_indices_match_vector_stub() {
     assert_eq!(FRAME_X0, 0);
     assert_eq!(FRAME_X1, 1);
     assert_eq!(FRAME_X8, 8);
-    assert_eq!(FRAME_SLOTS, 21, "x0..x18 (19) + x29 + x30 = 21 ô");
-    // 21 ô × 8 B = 168 B ≤ khung 176 B của stub (16 B dư cho `x9` gốc + căn 16).
-    assert!(FRAME_SLOTS * 8 <= 176);
+    assert_eq!(
+        FRAME_SLOTS, 31,
+        "x0..x18 (19) + x29 + x30 (2) + x19..x28 (10) = 31 ô"
+    );
+    // 31 ô × 8 B = 248 B ≤ khung 256 B của stub (8 B dư để căn 16 như `str x9, [sp, #-16]!`).
+    assert!(FRAME_SLOTS * 8 <= FRAME_BYTES);
+    assert_eq!(FRAME_BYTES, 256);
     assert!(FRAME_X8 < FRAME_SLOTS);
+    // Ô callee-saved nằm **sau** 21 ô cũ (bố cục cũ không đổi ⇒ handler syscall giữ nguyên).
+    assert_eq!(FRAME_X19, 21);
+    assert_eq!(FRAME_X28, FRAME_SLOTS - 1);
 }

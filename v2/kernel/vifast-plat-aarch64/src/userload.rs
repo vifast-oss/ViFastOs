@@ -24,7 +24,7 @@
 //!   dải **đã đăng ký**; loader đăng ký `[base, end)` của ảnh đã map để chuỗi `.rodata` in được,
 //!   nhưng vẫn **không** mở cả không gian địa chỉ (giữ tinh thần fail-closed của KT-338b).
 
-use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::mmu::TableMemory;
 use vifast_elf::ElfError;
@@ -47,10 +47,15 @@ pub const USER_WINDOW_END: u64 = 0x7800_0000;
 pub const MAX_USER_RANGES: usize = 8;
 
 /// Dải `[base, base+len)` đã map cho U-mode — nguồn sự thật cho hook đọc bộ nhớ user.
+///
+/// **`KT-453`** — ô `base == 0` = **trống**. Trước `KT-453` bảng cấp phát **tuyến tính**
+/// (`RANGE_COUNT` chỉ tăng) nên một dải đã chết vẫn giữ ô tới hết boot: ảnh `aarch64` đã dùng
+/// **8/8** ô ở mốc 2a/2b (3 ELF K5 + stack K5 + ring + ELF probe + stack probe + ELF `hi`), và
+/// tiến trình IPC thứ nhất cần thêm một ô. Cách sửa **không** phải nới `MAX_USER_RANGES` (D2-72
+/// cấm nới ngưỡng): dải của chương trình **đã thoát** được **giải phóng** ([`release_range`]) và
+/// ô trống được **tái dùng** ([`register_range`]) — xem `ipc2c::setup`.
 static RANGE_BASE: [AtomicU64; MAX_USER_RANGES] = [const { AtomicU64::new(0) }; MAX_USER_RANGES];
 static RANGE_LEN: [AtomicU64; MAX_USER_RANGES] = [const { AtomicU64::new(0) }; MAX_USER_RANGES];
-/// Số dải đã đăng ký (cấp phát tuyến tính, chỉ hart 0 lúc nạp).
-static RANGE_COUNT: AtomicU32 = AtomicU32::new(0);
 
 /// Lỗi nạp — ảnh in tên, **không** đoán.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,14 +143,14 @@ pub struct Loaded {
     pub pages: usize,
 }
 
-/// `true` ⇔ `[va, va+len)` nằm trọn trong **một** dải user đã đăng ký.
+/// `true` ⇔ `[va, va+len)` nằm trọn trong **một** dải user đã đăng ký (quét **toàn** bảng — ô
+/// trống bị bỏ qua, xem [`register_range`]/[`release_range`] của `KT-453`).
 pub fn registered_range_ok(va: u64, len: u64) -> bool {
-    let count = RANGE_COUNT.load(Ordering::Acquire) as usize;
     let Some(stop) = va.checked_add(len) else {
         return false;
     };
     let mut index = 0;
-    while index < count && index < MAX_USER_RANGES {
+    while index < MAX_USER_RANGES {
         let base = RANGE_BASE[index].load(Ordering::Acquire);
         let range_len = RANGE_LEN[index].load(Ordering::Acquire);
         if base != 0 && va >= base && stop <= base.saturating_add(range_len) {
@@ -156,16 +161,58 @@ pub fn registered_range_ok(va: u64, len: u64) -> bool {
     false
 }
 
-/// Đăng ký dải user `[base, base+len)` (gọi bởi loader/stack/ring). Trả `false` nếu bảng đầy.
+/// Đăng ký dải user `[base, base+len)` (gọi bởi loader/stack/ring) — cấp **ô trống đầu tiên**
+/// (tái dùng ô đã giải phóng, `KT-453`). Trả `false` ⇔ bảng đầy (không nới `MAX_USER_RANGES`).
 pub fn register_range(base: u64, len: u64) -> bool {
-    let index = RANGE_COUNT.load(Ordering::Acquire) as usize;
-    if index >= MAX_USER_RANGES {
+    if base == 0 {
         return false;
     }
-    RANGE_BASE[index].store(base, Ordering::Release);
-    RANGE_LEN[index].store(len, Ordering::Release);
-    RANGE_COUNT.store((index + 1) as u32, Ordering::Release);
-    true
+    let mut index = 0;
+    while index < MAX_USER_RANGES {
+        if RANGE_BASE[index].load(Ordering::Acquire) == 0 {
+            RANGE_BASE[index].store(base, Ordering::Release);
+            RANGE_LEN[index].store(len, Ordering::Release);
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+/// **`KT-453`** — giải phóng dải có **đúng** `base` (dải của chương trình **đã thoát**): ô trở
+/// về trống để [`register_range`] tái dùng. Trả `false` ⇔ không có dải nào bắt đầu ở `base`
+/// (gọi sai chỗ — caller in lỗi **có tên**, không im lặng).
+///
+/// Vì sao an toàn: hook đọc bộ nhớ user ([`registered_range_ok`]) là **fail-closed**; giải phóng
+/// một dải chỉ làm nó **chặt hơn** (con trỏ vào vùng ấy bị từ chối `NotMapped`). Không ai đọc
+/// lẫn nội dung của tiến trình khác qua đây.
+pub fn release_range(base: u64) -> bool {
+    if base == 0 {
+        return false;
+    }
+    let mut index = 0;
+    while index < MAX_USER_RANGES {
+        if RANGE_BASE[index].load(Ordering::Acquire) == base {
+            RANGE_BASE[index].store(0, Ordering::Release);
+            RANGE_LEN[index].store(0, Ordering::Release);
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+/// Số ô **đang dùng** của bảng dải user (số đo cho log — không phải hằng).
+pub fn ranges_used() -> usize {
+    let mut index = 0;
+    let mut used = 0;
+    while index < MAX_USER_RANGES {
+        if RANGE_BASE[index].load(Ordering::Acquire) != 0 {
+            used += 1;
+        }
+        index += 1;
+    }
+    used
 }
 
 /// Quyền của một segment theo cờ `vifast-elf` (W^X: không bao giờ `W|X`).
@@ -187,6 +234,36 @@ pub fn load_elf<M: TableMemory>(
     vs: &mut VSpace<M>,
     bytes: &[u8],
     machine: u16,
+) -> Result<Loaded, LoadError> {
+    load_inner(vs, bytes, machine, true)
+}
+
+/// **`KT-453`** — như [`load_elf`] nhưng **không** đăng ký dải user; caller đăng ký **sau**
+/// ([`register_range`]) khi biết chắc vùng VA ấy thuộc tiến trình nào.
+///
+/// # Vì sao cần (đo được, không phải tuỳ tiện)
+///
+/// Ảnh `aarch64` đã dùng **8/8** ô dải (`MAX_USER_RANGES`) sau mốc 2a/2b; hai chương trình IPC
+/// được nạp ở `high_entry` — **trước** khi pha ramdisk chạy xong, nên **chưa** giải phóng được dải
+/// của `hello`/`hi`. Nếu `load_elf` đăng ký lúc nạp thì ô thứ 9 **không** có (⇒ `TooManyRanges`).
+/// Hai chương trình IPC nằm ở **cùng một VA** (`ipc2c::IPC_VA`) trong **hai** VSpace khác nhau,
+/// nên chỉ cần **một** ô đăng ký sau khi dải cũ được giải phóng — vẫn là **một** bộ loader
+/// ([`load_inner`]), không có bản sao parser/mapper thứ hai (D2-26).
+pub fn load_elf_unregistered<M: TableMemory>(
+    vs: &mut VSpace<M>,
+    bytes: &[u8],
+    machine: u16,
+) -> Result<Loaded, LoadError> {
+    load_inner(vs, bytes, machine, false)
+}
+
+/// Lõi dùng chung của [`load_elf`]/[`load_elf_unregistered`]: `register` quyết định có đăng ký
+/// dải `[base, end)` hay không (`KT-453`).
+fn load_inner<M: TableMemory>(
+    vs: &mut VSpace<M>,
+    bytes: &[u8],
+    machine: u16,
+    register: bool,
 ) -> Result<Loaded, LoadError> {
     let image = vifast_elf::parse(bytes, machine, USER_WINDOW_BASE, USER_WINDOW_END)
         .map_err(LoadError::Elf)?;
@@ -239,7 +316,7 @@ pub fn load_elf<M: TableMemory>(
     if pages == 0 || base == u64::MAX || end <= base {
         return Err(LoadError::Elf(ElfError::NoSegments));
     }
-    if !register_range(base, end - base) {
+    if register && !register_range(base, end - base) {
         return Err(LoadError::TooManyRanges);
     }
     Ok(Loaded {
@@ -364,14 +441,63 @@ mod tests {
     /// Bảng dải **fail-closed**: đăng ký rồi kiểm đúng biên; dải chưa đăng ký phải `false`.
     #[test]
     fn dai_user_fail_closed() {
-        // Test host dùng bảng riêng của tiến trình test; `register_range` tuyến tính nên kiểm
-        // đúng dải vừa đăng ký và dải ngoài.
+        // Test host dùng bảng riêng của tiến trình test; `register_range` cấp ô trống đầu tiên
+        // nên kiểm đúng dải vừa đăng ký và dải ngoài.
         assert!(register_range(0x7100_0000, 0x4000));
         assert!(registered_range_ok(0x7100_0000, 16));
         assert!(registered_range_ok(0x7100_3FF0, 16));
         assert!(!registered_range_ok(0x7100_3FF8, 16));
         assert!(!registered_range_ok(0x7100_4000, 4));
         assert!(!registered_range_ok(0x70FF_FFF0, 16));
+    }
+
+    /// **`KT-453`** — giải phóng dải **đã chết** rồi **tái dùng ô**: bảng 8 ô đầy ⇒ `false`;
+    /// giải phóng đúng `base` ⇒ dải ấy **hết** hiệu lực (fail-closed) và ô trống cấp lại được.
+    ///
+    /// Đây là ngữ nghĩa mà pha IPC dựa vào để **không** nới `MAX_USER_RANGES`: dải của `hello`/
+    /// `hi` (đã thoát) được trả lại, chương trình IPC đăng ký **một** dải mới.
+    ///
+    /// Bảng dải là `static` dùng chung cho cả binary test ⇒ ca này **tự dọn dẹp** (trả bảng về
+    /// đúng `ranges_used()` ban đầu) nên không phụ thuộc thứ tự với ca `dai_user_fail_closed`;
+    /// L0 của cổng chạy `--test-threads=1`.
+    #[test]
+    fn dai_user_giai_phong_roi_tai_dung() {
+        let used0 = ranges_used();
+        let mut mine = [0u64; MAX_USER_RANGES];
+        let mut n = 0usize;
+        let mut base = 0x7300_0000u64;
+        while n < MAX_USER_RANGES && register_range(base, 0x1000) {
+            mine[n] = base;
+            n += 1;
+            base += 0x1_0000;
+        }
+        assert_eq!(used0 + n, MAX_USER_RANGES, "phải lấp đầy phần còn trống");
+        // Đầy ⇒ đăng ký thêm phải **từ chối** (không nới hằng).
+        assert!(!register_range(0x77F0_0000, 0x1000));
+        // Giải phóng dải **đầu** rồi tái dùng ô vừa trống.
+        let first = mine[0];
+        assert!(registered_range_ok(first, 8));
+        assert!(release_range(first));
+        assert!(!release_range(first), "giải phóng hai lần phải trả false");
+        assert!(
+            !registered_range_ok(first, 8),
+            "dải đã giải phóng phải fail-closed"
+        );
+        assert_eq!(ranges_used(), MAX_USER_RANGES - 1);
+        assert!(register_range(0x77F0_0000, 0x1000), "phải tái dùng ô trống");
+        assert!(registered_range_ok(0x77F0_0000, 8));
+        assert_eq!(ranges_used(), MAX_USER_RANGES);
+        // `register_range(0, …)` / `release_range(0)` là lỗi **có tên** (không chiếm ô).
+        assert!(!register_range(0, 0x1000));
+        assert!(!release_range(0));
+        // Dọn dẹp: giải phóng đúng những ô ca này đã cấp.
+        assert!(release_range(0x77F0_0000));
+        let mut index = 1;
+        while index < n {
+            assert!(release_range(mine[index]));
+            index += 1;
+        }
+        assert_eq!(ranges_used(), used0, "phải trả bảng về trạng thái ban đầu");
     }
 
     /// `perms_for` **không** bao giờ sinh W^X: exec ⇒ RX; write ⇒ RW; còn lại ⇒ RO.

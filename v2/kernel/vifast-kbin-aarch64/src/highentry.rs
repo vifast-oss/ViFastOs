@@ -482,5 +482,16 @@ pub extern "C" fn high_entry() -> ! {
         );
         debug_halt(3)
     }
+    // **`KT-453`** (`D2-314`, mốc 2c) — **VSpace thứ hai** + nạp **hai** chương trình IPC vào
+    // **hai** VSpace (cùng VA `0x71A0_0000`, khác PA): đây cũng là chỗ **duy nhất** còn
+    // `&mut VSpace` để dựng bảng trang thứ hai. Lỗi ⇒ `PANIC` có tên (không chạy với cấu hình
+    // nửa vời); pha chạy (TAP 38) nằm ở `ipc2c::run`, gọi từ `sched2b::schedule`.
+    if !crate::ipc2c::load(&mut vs, &mut console) {
+        let _ = writeln!(
+            console,
+            "PANIC: ipc: không dựng được VSpace thứ hai / nạp hai chương trình IPC (KT-453)"
+        );
+        debug_halt(3)
+    }
     umode::run(&mut console, &mut vs, text_start)
 }

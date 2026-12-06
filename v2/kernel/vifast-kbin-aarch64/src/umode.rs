@@ -445,7 +445,8 @@ fn handle_svc(slot: u64, esr: Esr, elr: u64, spsr: u64, frame: u64) -> u64 {
     // TCB của coretest (lượt 1 + pha core KT-338b). **KT-432a** — pha ELF-probe đứng **trước**:
     // nó dùng lại TCB pha core nhưng phải định tuyến `svc` của probe về đúng TCB ấy (đang
     // `Running` trong pha probe), không rơi về nhánh mặc định.
-    let Some(tcb) = crate::ramdisk::current()
+    let Some(tcb) = crate::ipc2c::current()
+        .or_else(crate::ramdisk::current)
         .or_else(crate::elfprobe::current)
         .or_else(crate::k5user::current)
         .or_else(crate::pshell::current)
@@ -498,6 +499,10 @@ fn handle_svc(slot: u64, esr: Esr, elr: u64, spsr: u64, frame: u64) -> u64 {
             // **KT-432c** (`D2-309`, mốc 2a) — bằng chứng kernel-side của pha ramdisk (`hi`):
             // đếm `DebugPutStr` + giữ **hai** giá trị `ClockRead`. Ngoài pha là no-op.
             crate::ramdisk::observe(nr, &result);
+            // **`KT-453`** (`D2-314`, mốc 2c) — bằng chứng kernel-side của pha IPC: đếm
+            // `DebugPutStr`/`Recv` theo **từng tiến trình** và giữ **mã có tên** của ca âm
+            // (`Call` trên ô cap rỗng ⇒ `InvalidCapability`). Ngoài pha là no-op.
+            crate::ipc2c::observe(nr, x0, &result);
             // Trả theo **đúng** `[calling.aarch64]`: `x0` = error, `x1` = value, `x2` =
             // `MessageInfo`, `x3..x6` = MR0..MR3.
             asm::frame_set(frame, FRAME_X0, result.error);
@@ -549,6 +554,12 @@ fn handle_svc(slot: u64, esr: Esr, elr: u64, spsr: u64, frame: u64) -> u64 {
                 asm::write_elr_el1(entry);
                 asm::write_spsr_el1(spsr_el1h());
                 return 1;
+            }
+            // **`KT-453`** (`D2-314`, mốc 2c) — `Exit` của một trong **hai** tiến trình IPC:
+            // khung `eret` về EL1h tại `ipc2c::switch_entry` (điểm an toàn) để chọn tiến trình kế
+            // hoặc in TAP 38. Ghi mã thoát **thật** vào `Machine`-side (`ipc2c::on_exit`).
+            if crate::ipc2c::active() {
+                return crate::ipc2c::on_exit(&mut console, tcb, code);
             }
             if core_phase {
                 crate::coretest::record_exit(code);
@@ -618,6 +629,12 @@ fn handle_svc(slot: u64, esr: Esr, elr: u64, spsr: u64, frame: u64) -> u64 {
                     asm::write_spsr_el1(spsr_el1h());
                 }
                 return 1;
+            }
+            // **`KT-453`** (`D2-314`, mốc 2c) — tiến trình IPC bị **chặn** (Call chưa ai Recv,
+            // hoặc Reply đánh thức bên kia): lưu **đủ** ngữ cảnh (31 ô + ELR/SPSR/SP_EL0) rồi về
+            // EL1h tại `ipc2c::switch_entry` để chuyển **TTBR0/ASID** sang tiến trình kế.
+            if crate::ipc2c::active() {
+                return crate::ipc2c::on_switched(&mut console, tcb, frame, elr, spsr, state);
             }
             if core_phase {
                 // **Điểm an toàn `Tcb.Suspend(Defer)`** (KT-329): TCB vừa bị treo ⇒ kernel

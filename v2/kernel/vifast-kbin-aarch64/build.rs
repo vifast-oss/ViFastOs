@@ -49,6 +49,14 @@ const PROGRAMS: &[Program<'_>] = &[
     // lệnh `run <tên>` của pshell **chọn được** chương trình, không phải một đường duy nhất đổi
     // nhãn. Điểm vào cách `elfprobe` 2 MiB (cùng quy ước ba mốc K5).
     Program::new("hi.rs", "hi.elf", SET_SHIM).at(0x7180_0000),
+    // **`KT-453`** (`D2-314`, mốc **2c**) — **hai** tiến trình EL0 độc lập của phép đo IPC:
+    // client (`Call`) và server (`Recv`/`Reply`). Cả hai liên kết ở **cùng một VA**
+    // (`0x71A0_0000`) **cố ý**: `ipc2c::load` nạp chúng vào **hai** VSpace khác nhau (hai bảng
+    // trang, hai `ASID`), nên cùng VA phải ứng với **hai** PA khác nhau — đó là số đo
+    // `pa_a != pa_b` trong dòng `# umode: ipc` (nếu chỉ có **một** bảng trang, hai tiến trình
+    // sẽ chạy **cùng** mã của nhau và TAP 38 không thể xanh đúng nghĩa).
+    Program::new("ipc_client.rs", "ipc_client.elf", SET_SHIM).at(0x71A0_0000),
+    Program::new("ipc_server.rs", "ipc_server.elf", SET_SHIM).at(0x71A0_0000),
 ];
 
 /// Mẫu linker script của arch này (phần khác nhau giữa 3 arch nằm gọn ở đây).
