@@ -29,7 +29,7 @@ ok 1 - iommu-user.sh: U-mode that goi IOSpace.Attach + Frame.MapIo + IOSpace.Flu
 ## Cổng
 
 `ktest-iommu` bốn trên bốn TAP không hồi quy (kèm bảy bằng chứng); `product-riscv64.sh` bảy mươi lăm
-trên bảy mươi lăm; `v2 check` PASS; `data+bss` của ảnh mới **35.104** ≤ trần **262.144**; bước
+trên bảy mươi lăm; `v2 check` PASS; `data+bss` của ảnh mới vẫn **dưới trần** (số đo trong `scope=` ở trên); bước
 `.corespace gate` xác nhận `StaticStore` giữ nguyên.
 
 ## Ghi chú cho Lead
