@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# **`KT-445`** (`D2-313`) — runner **ĐO** thông lượng client `fs.vidl` trên **ảnh sản phẩm**
+# **`KT-445`** (`D2-313`) → **`KT-447`** (`D2-314`) — runner **ĐO** thông lượng client `fs.vidl`
+# trên **ảnh sản phẩm**
 # `product-all`: ghi **64 KiB** rồi đọc lại **64 KiB** theo lô **512 B** (128 lô mỗi chiều), chạy
 # dưới QEMU **`-icount shift=6`** (cùng khung `D2-74` mà `ktest.sh` dùng) — **3 lần**, in bảng
 # **min/median/max** và kiểm bất biến.
@@ -32,7 +33,7 @@
 #
 # # Bằng chứng TAP
 #
-# `1..29` + `ok n - <nhãn>`; exit 0 = xanh, 1 = đỏ, 2 = lỗi môi trường/công cụ.
+# `1..32` (`RUNS × 10 + 2`) + `ok n - <nhãn>`; exit 0 = xanh, 1 = đỏ, 2 = lỗi môi trường/công cụ.
 #
 # Dùng:
 #   bash v2/test/boot/bench-fs.sh                    # build ảnh + ELF, 3 boot QEMU icount
@@ -57,7 +58,7 @@ RUNS=3
 ICOUNT="shift=6"
 READY_DS=1200   # 120 s tới `shell>` (đo thực tế ~0,2 s; dư cho máy bận)
 TIMEOUT_DS=1800 # 180 s cho phiên bench (đo thực tế ~2 s)
-CHECK_TOTAL=$((RUNS * 9 + 2))
+CHECK_TOTAL=$((RUNS * 10 + 2))
 BUILD=1
 CHECKS=0
 FAILS=0
@@ -419,7 +420,7 @@ main() {
         if ! boot_run "$i"; then
             echo "# bench-fs: run$i không chạy được (xem $LOGDIR/run$i.log)" >&2
         fi
-        # ---- 9 phép kiểm mỗi lần chạy (luôn phát đủ để TAP khớp) ----
+        # ---- 10 phép kiểm mỗi lần chạy (luôn phát đủ để TAP khớp) ----
         check "run$i: boot lên prompt shell> (U-mode)" "$RUN_LOG" '^shell>$'
         check "run$i: nạp /bench_fs.elf TỪ ĐĨA FS (bytes=$ELF_BYTES, exec nguyên tử)" "$RUN_LOG" \
             "^# product exec: path=/bench_fs\\.elf src=fs bytes=${ELF_BYTES} .*check=1$"
@@ -429,6 +430,10 @@ main() {
             '^# fs bench: read bytes=65536 chunks=128 turns=[0-9]+ turns_x100=[0-9]+ ns=[0-9]+ ms=[0-9]+ thr_kb_s=[0-9]+ ok=1$'
         check "run$i: byte đọc về khớp + stat=65536 (ok=1)" "$RUN_LOG" \
             '^# fs bench: verify bytes=65536 match=1 stat=65536 chunks_write=128 chunks_read=128 ok=1$'
+        # **`KT-447`** (`D2-314`) — bằng chứng `Call` chặn **thật**: `turns=0` ⇔ client **không**
+        # phải poll `ep::REPLY` (kernel giữ client, server `Send` trên reply cap ô 33).
+        check "run$i: fs.vidl chạy mode=blocking, 0 vòng poll (turns=0)" "$RUN_LOG" \
+            '^# fs: ipc stats mode=blocking calls=[0-9]+ turns=0 ok=1$'
         anchors="$(count_match "$RUN_LOG" '^# fs bench: bytes=65536 chunks=128 ms=[0-9]+ thr_kb_s=[0-9]+ ok=1$')"
         if [ "$anchors" = "1" ]; then
             good "run$i: dòng neo 'bytes=65536 chunks=128 … ok=1' xuất hiện đúng 1 lần"
@@ -528,6 +533,11 @@ main() {
     fi
     echo "# bench-fs: primary chunks_write=$distinct chunks_read=$distinct turns_write_median=$turns_w_median turns_read_median=$turns_r_median"
     echo "# bench-fs: time_unstable=$unstable (1 = độ tản total > 2 % ⇒ chỉ dùng chunks/turns làm số chính)"
+    # **`KT-447`** — A/B **in số đo thật** (không so ngưỡng): mốc nền `KT-445` là chế độ `bounded`
+    # (`turns` ≈ 132/chiều vì client phải `NBRecv` + `Yield`); nay là `blocking` (`Call` chặn) ⇒
+    # kỳ vọng `turns = 0`. Runner **không** đỏ nếu `turns` khác 0 — số đo nào in số đó (trung thực),
+    # phép kiểm `ok=1` ở trên mới là cửa.
+    echo "# bench-fs: ab baseline_kt445_mode=bounded baseline_kt445_turns=132 mode=blocking turns_write_median=$turns_w_median turns_read_median=$turns_r_median"
 
     if [ "$CHECKS" -ne "$CHECK_TOTAL" ]; then
         echo "# bench-fs: LỖI runner: phát $CHECKS phép kiểm, kế hoạch $CHECK_TOTAL" >&2

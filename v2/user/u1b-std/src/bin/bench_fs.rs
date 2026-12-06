@@ -4,9 +4,10 @@
 //! `-icount shift=6` (cùng khung `D2-74` mà `ktest.sh` dùng) để phép đo **tái lập được**:
 //!
 //! ```text
-//! # fs bench: plan bytes=65536 chunk=512 chunks=128 mode=bounded icount=1
+//! # fs bench: plan bytes=65536 chunk=512 chunks=128 mode=blocking icount=1
 //! # fs bench: write bytes=65536 chunks=128 turns=… ns=… ms=… thr_kb_s=… ok=1
 //! # fs bench: read bytes=65536 chunks=128 turns=… ns=… ms=… thr_kb_s=… ok=1
+//! # fs: ipc stats mode=blocking calls=… turns=0 ok=1
 //! # fs bench: verify bytes=65536 match=1 stat=65536 chunks_write=128 chunks_read=128 ok=1
 //! # fs bench: bytes=65536 chunks=128 ms=… thr_kb_s=… ok=1
 //! # fs bench: done
@@ -34,10 +35,12 @@
 //!
 //! # Chế độ IPC
 //!
-//! Đo **bounded** — chế độ production hiện tại ([`KernelIpc`] mặc định). `IpcMode::Blocking`
-//! không đo được I/O khối trên ảnh hôm nay vì rig `proc_fs_srv` **thiếu `Reply` cap** (đo ở
-//! `KT-438`/`D2-303`: `Call` trả `Cancelled`, không có reply) — ghi trong báo cáo `KT-445` thay
-//! vì bịa một số cho chế độ không chạy được.
+//! **`KT-447`** (`D2-314`) — mặc định nay là **`IpcMode::Blocking`** (`Call` chặn): rig
+//! `proc_fs_srv` cấp `Reply` cap ở ô 33 và `fs_qemu` `Recv` kèm reply slot, nên client **ngủ**
+//! trong kernel tới khi có reply ⇒ `turns = 0` (0 vòng `NBRecv`). Dòng
+//! `# fs: ipc stats mode=… calls=… turns=… ok=1` in **đúng** chế độ kênh (`KernelIpc::mode()`)
+//! và số vòng chờ đo được — đây là bằng chứng A/B với mốc `KT-445` (`mode=bounded`, `turns≈132`
+//! mỗi chiều vì client phải poll `ep::REPLY`).
 //!
 //! # Không `unsafe`, không `unwrap`
 //!
@@ -55,7 +58,7 @@ extern crate vifast_u1b_std;
 extern crate vifast_user_abi;
 
 use vifast_u1b_std::clock::ClockRead;
-use vifast_u1b_std::fs::{Fs, KernelIpc};
+use vifast_u1b_std::fs::{Fs, IpcMode, KernelIpc};
 use vifast_u1b_std::println_u1b;
 
 /// Ô endpoint FS của ảnh (`ns_layout::ROWS` slot 7) — bản sao **có canh** của `ep::FS`, cùng giá
@@ -180,11 +183,14 @@ fn chunk_matches(buf: &[u8; CHUNK_BYTES], chunk: usize) -> bool {
 }
 
 fn run() {
+    // **`KT-447`** — in **đúng** chế độ kênh sẽ dùng (không chép tay chuỗi): `KernelIpc` dựng ở
+    // dưới bằng `with_window` ⇒ chế độ = `IpcMode::default()`, nay là `blocking` (`Call` chặn).
     println_u1b!(
-        "# fs bench: plan bytes={} chunk={} chunks={} mode=bounded icount=1",
+        "# fs bench: plan bytes={} chunk={} chunks={} mode={} icount=1",
         BENCH_BYTES,
         CHUNK_BYTES,
-        CHUNKS
+        CHUNKS,
+        IpcMode::default().name()
     );
     // (0) Receive window: 4 CPTR khác nhau (kernel từ chối window toàn 0 — cùng hợp đồng
     //     `u1b-demo.rs`; 0 cửa ABI mới).
@@ -245,6 +251,19 @@ fn run() {
         read.ms(),
         read.thr_kb_s(),
         read.ok() as u8
+    );
+
+    // (3b) **`KT-447`** — số đo IPC **của cả phiên bench** (dòng bằng chứng nghiệm thu):
+    //      `mode` = chế độ kênh thật, `turns` = số vòng `NBRecv` đã chờ. `turns=0` ⇔ `Call`
+    //      chặn thật (kernel giữ client, server `Send` trên reply cap ô 33) — không poll.
+    let stats = fs.stats();
+    let ipc_ok = stats.turns == 0 && write.ok() && read.ok();
+    println_u1b!(
+        "# fs: ipc stats mode={} calls={} turns={} ok={}",
+        fs.ipc().mode().name(),
+        stats.calls,
+        stats.turns,
+        ipc_ok as u8
     );
 
     // (4) Một `stat` **sau** vòng đo (không tính vào chunks): server phải báo đúng 65.536 B.

@@ -10,7 +10,7 @@
 //! # u1b: clock ns=3969408000 ns2=3969408040 delta=40 uptime_ms=3969 mono=1
 //! # u1b: alloc vec n=16 sum=376 string=11 heap used=254/8192
 //! # u1b: alloc ledger pages=3 live=3 after=0 free=65536->65536 accounting=1
-//! # fs: ipc stats mode=blocking calls=1 turns=0 err=BadReply no_reply=1 ok=1
+//! # fs: ipc stats mode=blocking calls=1 turns=0 err=Abi(5) reply=1 ok=1
 //! # u1b: fs ipc open=ok fd=1 ep=7 write=12 read=12 match=1
 //! # fs: ipc stats calls=6 turns=6 avg_x100=100
 //! # u1b: file big write=4096 read=4096 match=1 chunks=8
@@ -19,7 +19,7 @@
 //! # u1b: fs ipc badcap cap=20 err=InvalidCapability ok=1
 //! # u1b: file big badcap write err=InvalidCapability ok=1
 //! # u1b: fs ipc fds open=16 err=Busy ok=1
-//! # fs: ipc stats mode=silent calls=1 turns=2000 budget=2000 elapsed_ms=6669 err=TimedOut ok=1
+//! # fs: ipc stats mode=silent calls=1 turns=200 budget=200 elapsed_ms=≈2000 err=TimedOut ok=1
 //! # u1b: mutex kernel_lock=4 value=4
 //! # u1b: thread coop tasks=2 turns=2 waits=1 values=5,6 total=6
 //! # u1b: thread spawn ok tasks=1 slot=0 running=1
@@ -113,8 +113,17 @@ const MAX_FDS: u32 = 16;
 
 /// **`KT-438`** — ngân sách **thu nhỏ có khai báo** cho phép đo "server im" trên QEMU:
 /// production vẫn là `fs::REPLY_BUDGET = 200_000` (không đổi); 200k vòng `Yield` vượt thời gian
-/// boot của runner nên phép đo dùng 20k để chứng minh **cơ chế** cạn ngân sách ⇒ `TimedOut`.
-const REPLY_PROBE_BUDGET: u32 = 2_000;
+/// boot của runner nên phép đo dùng một ngân sách nhỏ để chứng minh **cơ chế** cạn ngân sách ⇒
+/// `TimedOut`.
+///
+/// **`KT-447`** (`D2-314`) hạ **2000 → 200** vì **đo được** hệ quả của `Call` chặn: `fs_qemu` nay
+/// **ngủ** trong `Recv` khi rảnh (thay vì poll `NBRecv` + `Yield`) nên mỗi `Yield` của client
+/// **không còn TCB sẵn sàng** để đổi lượt ⇒ chờ trọn một tick 10 ms. Đo được: 2000 vòng =
+/// `elapsed_ms=20359` (20,4 s ảo; trước `KT-447` là 6669 ms vì server polling đổi lượt liên tục)
+/// ⇒ vượt cửa chờ của runner. 200 vòng ≈ 2 s ảo, vẫn **xa** mọi độ trễ server thật (0 vòng ở chế
+/// độ mặc định `blocking`) và vẫn chứng minh đúng cơ chế cạn ngân sách. Ngân sách **giảm**, không
+/// nới; `fs::REPLY_BUDGET` (production) không đổi.
+const REPLY_PROBE_BUDGET: u32 = 200;
 
 /// `#[global_allocator]` — `BumpAlloc` của `vifast-rt` (shim `unsafe` trong danh sách đóng).
 #[global_allocator]
@@ -364,8 +373,13 @@ fn log_fs() {
     //     Chạy **cuối** mục FS: request của ca này nằm lại hàng `ep::REPLY` (không ai đọc) nên
     //     không được làm lệch các ca phía trên. Thời gian đo bằng `ClockRead` (syscall 11) để
     //     biết chi phí thật của một vòng chờ trên QEMU.
+    // **`KT-447`** — ca âm này **phải** giữ đường `Bounded` (mặc định nay là `Blocking`): nó đo
+    // `TimedOut` sau `REPLY_PROBE_BUDGET` vòng `NBRecv`, tức đường duy nhất còn phát hiện được
+    // "server vắng/im" mà không treo. `Call` chặn ở đây sẽ **treo** (không ai `Recv` `ep::REPLY`).
     let mut silent = Fs::new(
-        KernelIpc::new(FS_EP).with_budget(REPLY_PROBE_BUDGET),
+        KernelIpc::new(FS_EP)
+            .with_mode(IpcMode::Bounded)
+            .with_budget(REPLY_PROBE_BUDGET),
         REPLY_EP,
         CAP_BUF_FRAME,
     );
@@ -479,13 +493,15 @@ fn log_big_file(fs: &mut Fs<KernelIpc<'_>>) {
     }
 }
 
-/// **`KT-438`** — một `Call` **chặn** thật tới `fs_qemu`, rồi vét reply thừa.
+/// **`KT-438`** → **`KT-447`** — một `Call` **chặn** thật tới `fs_qemu` và **kết quả reply**.
 ///
-/// Ảnh hôm nay: `fs_qemu` phục vụ bằng `NBRecv` (không có `Reply` cap trong CSpace) ⇒ kernel
-/// **không** cài reply slot; người gọi `Call` được đánh thức mà **không** có message nào, nên
-/// `apply_ipc_return` không nạp gì và `a0` giữ nguyên tham số đầu (`target` = ô endpoint 7 —
-/// `SlotEmpty` 7). Số đo in ra thay vì suy đoán; request **vẫn** được server thi hành nên reply
-/// của nó phải được vét khỏi `ep::REPLY` trước ca dương.
+/// `KT-438` đo ở đây `BadReply` (rig **thiếu** `Reply` cap ⇒ kernel `Cancelled` (15), client đọc
+/// vùng nhận cũ). `KT-447` cấp `Reply` cap ở rig `proc_fs_srv` (ô 33) và `fs_qemu` `Recv` kèm
+/// reply slot ⇒ `Call` nay **có** reply thật: `read` fd=0 bị server từ chối **có tên**
+/// (`fs.vidl` trả `ERR` + mã ABI), và số vòng chờ `turns` = **0** (không `NBRecv`/`Yield`).
+///
+/// Dòng in là **bằng chứng nghiệm thu**: `# fs: ipc stats mode=blocking … turns=0 … ok=1`.
+/// `Ok(_)` ⇒ ca âm (fd=0) **không** bị từ chối = server trả dữ liệu giả ⇒ `ok=0` (không đoán).
 fn probe_blocking_call() {
     let mut call_fs = Fs::new(
         KernelIpc::new(REPLY_EP).with_mode(IpcMode::Blocking),
@@ -497,46 +513,33 @@ fn probe_blocking_call() {
     let mut probe = [0u8; 8];
     let outcome = call_fs.read(0, 0, &mut probe);
     let stats = call_fs.stats();
+    let mode = call_fs.ipc().mode().name();
     match outcome {
-        Err(error) if error.abi() == 0 => println_u1b!(
-            "# fs: ipc stats mode=blocking calls={} turns={} err={} no_reply=1 ok=1",
-            stats.calls,
-            stats.turns,
-            error.name()
-        ),
-        Err(error) => println_u1b!(
-            "# fs: ipc stats mode=blocking calls={} turns={} err={}({}) no_reply=1 ok=1",
+        // Ca **đúng** của `KT-447`: reply về qua reply cap, mang mã ABI của fd sai.
+        Err(error) if error.abi() != 0 && stats.turns == 0 => println_u1b!(
+            "# fs: ipc stats mode={} calls={} turns={} err={}({}) reply=1 ok=1",
+            mode,
             stats.calls,
             stats.turns,
             error.name(),
             error.abi()
         ),
+        // Reply về nhưng **không** có mã ABI (label/length sai) ⇒ fail-closed, ghi số thật.
+        Err(error) => println_u1b!(
+            "# fs: ipc stats mode={} calls={} turns={} err={}({}) reply=1 ok=0",
+            mode,
+            stats.calls,
+            stats.turns,
+            error.name(),
+            error.abi()
+        ),
+        // Không lỗi ⇒ server trả **dữ liệu** cho fd=0: ca âm hỏng, không giả vờ xanh.
         Ok(_) => println_u1b!(
-            "# fs: ipc stats mode=blocking calls={} turns={} err=none stale=1 ok=0",
+            "# fs: ipc stats mode={} calls={} turns={} err=none stale=1 ok=0",
+            mode,
             stats.calls,
             stats.turns
         ),
-    }
-    // Vét tối đa 4 reply (server chỉ trả một) — `Busy` (14) sau khi đã nhận ⇒ hết hàng.
-    let mut seen = 0u32;
-    let mut spins = 0u32;
-    loop {
-        let r = vifast_user_abi::nb_recv(REPLY_EP);
-        if r[0] == 0 {
-            seen += 1;
-            if seen >= 4 {
-                break;
-            }
-            continue;
-        }
-        if r[0] != 14 || seen > 0 {
-            break;
-        }
-        spins += 1;
-        if spins >= 20_000 {
-            break;
-        }
-        vifast_user_abi::yield_now();
     }
 }
 

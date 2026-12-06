@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! **`fs`** — PAL hệ thống tệp của U-mode: client **`fs.vidl`** (10 method) nói chuyện với
-//! `fssrv` qua IPC (0 syscall mới). **Mặc định bounded** (`NBSend` + vòng `NBRecv` có hạn);
-//! `KT-438` cài thêm chế độ `Call` chặn ([`IpcMode::Blocking`]) để **đo** và giữ làm đường dự
-//! phòng — xem [`KernelIpc`] §"Vì sao mặc định vẫn bounded".
+//! `fssrv` qua IPC (0 syscall mới). **Mặc định `Call` chặn** ([`IpcMode::Blocking`], `KT-447`
+//! `D2-314`) vì rig `proc_fs_srv` đã cấp `Reply` cap; chế độ bounded (`NBSend` + vòng `NBRecv`
+//! có hạn) vẫn còn nguyên cho **host test** và cho ca âm `TimedOut` — xem [`KernelIpc`]
+//! §"Vì sao mặc định là `Blocking`".
 //!
 //! # Một nguồn bố cục dây: `vifast_idl::fs`
 //!
@@ -28,11 +29,13 @@
 //! `Err` ngay (không giả vờ thành công). `File::read`/`write` và `Fs::write_file` hưởng cùng
 //! đường này.
 //!
-//! # Trạng thái nối server thật (`KT-429`, đo lại `KT-438`)
+//! # Trạng thái nối server thật (`KT-429`, đo lại `KT-438`, bật `KT-447`)
 //!
 //! `KT-429` đã nối client này với **server thật** `fs_qemu` trên đĩa (nhánh `fs.vidl` của
 //! `wire::handle`); host test vẫn dùng [`mock::MockFs`] vì cùng stub dây. `KT-438` đo `Call` chặn
-//! trên ảnh thật và giữ bounded mặc định — lý do **đo được** nằm ở [`KernelIpc`].
+//! trên ảnh thật khi rig **thiếu** `Reply` cap (`BadReply`); `KT-447` cấp `Reply` cap ở rig
+//! (`proc_fs_srv::FS_REPLY_SLOT` = 33) và `fs_qemu` `Recv` kèm reply slot ⇒ `Call` chặn **chạy**,
+//! nên mặc định đổi sang `Blocking` (bounded giữ cho host test + ca âm `TimedOut`).
 
 use vifast_idl::fs as wire;
 use vifast_user_abi::{
@@ -71,9 +74,9 @@ pub enum FsError {
     /// Reply sai label/`length`/phương thức, hoặc `value` vượt `u32` — **không** nhận dữ liệu.
     BadReply,
     /// **`KT-438`** — `Call` trả `Cancelled` (15): server nhận request nhưng **không** có reply
-    /// cap để trả (`Recv` của server chưa cài reply slot) — xem [`IpcMode::Blocking`]. Trên ảnh
-    /// đo được hôm nay, đường resume **không nạp** mã này (không có message) nên client thấy
-    /// `BadReply`/giá trị cũ trước; nhánh `BadState` là ánh xạ đúng khi kernel nạp `a0 = 15`.
+    /// cap để trả (`Recv` của server **không** kèm reply slot) — xem [`IpcMode::Blocking`]. Từ
+    /// `KT-447` rig `proc_fs_srv` đã cấp `Reply` cap nên đường này **không** còn là mặc định trên
+    /// ảnh; nhánh `BadState` giữ nguyên để ánh xạ đúng nếu kernel nạp `a0 = 15`.
     BadState,
     /// **`KT-438`** — hết [`REPLY_BUDGET`] vòng `NBRecv` mà không có reply: server **vắng** hoặc
     /// **im**. Tên riêng của "timeout" (không đoán dữ liệu, không treo).
@@ -129,20 +132,34 @@ pub struct BufferCap<'a> {
 
 /// Chế độ IPC của client.
 ///
-/// **`KT-438`** — `Blocking` (`Call` chặn) được **cài** nhưng **không** bật mặc định: nó đo được
-/// `Cancelled` (15) trên ảnh hôm nay vì server chưa có `Reply` cap (xem [`KernelIpc`] §"Vì sao
-/// mặc định vẫn bounded").
+/// **`KT-447`** (`D2-314`) — **mặc định là [`IpcMode::Blocking`]** (`Call` chặn): rig
+/// `proc_fs_srv` nay cấp **một** object `Reply` (`FS_REPLY_SLOT` = 33) và `fs_qemu` `Recv` **kèm
+/// reply slot**, nên kernel cài reply cap cho người gọi và client **ngủ** tới khi có reply. Số đo
+/// trước đó (`KT-438`: rig thiếu cap ⇒ `Cancelled` 15 ⇒ client đọc vùng nhận cũ `BadReply`) là lý
+/// do `Blocking` từng **không** bật được — nay đã gỡ ở đúng chỗ (rig), không phải ở client.
+///
+/// [`IpcMode::Bounded`] **giữ nguyên** (không xoá): host test đo `wait_bounded_reply`/`TimedOut`
+/// dùng nó, và nó là đường dự phòng khi chạy trên ảnh **chưa** có `Reply` cap.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum IpcMode {
-    /// `NBSend` + vòng `NBRecv`/`Yield` có hạn — **mặc định** của ảnh (hợp đồng dây cũ, 0 đổi).
-    #[default]
+    /// `NBSend` + vòng `NBRecv`/`Yield` có hạn — đường **dự phòng** cho ảnh chưa cấp reply cap và
+    /// ca âm `TimedOut` (hợp đồng dây cũ, 0 đổi).
     Bounded,
-    /// `Call` chặn: client ngủ trong kernel tới khi server **nhận** request. Server phải `Recv`
-    /// **kèm reply slot** (`ObjType::Reply` trong CSpace) để có thể trả lời — ảnh hôm nay chưa
-    /// cấp ⇒ request **vẫn** được server thi hành nhưng **không** có reply: kernel đặt
-    /// `Cancelled` (15) cho người gửi (`deliver_queued`) mà không có message để
-    /// `apply_ipc_return` nạp, nên client đọc vùng nhận cũ/`a0` cũ (đo được: `BadReply`).
+    /// `Call` chặn — **mặc định** từ `KT-447`: client ngủ trong kernel tới khi server trả lời. Bên
+    /// nhận **phải** `Recv` kèm reply slot (`ObjType::Reply` trong CSpace): rig `proc_fs_srv` cấp
+    /// `Reply` ở ô `FS_REPLY_SLOT` = 33 và `fs_qemu` `Send` trên ô đó.
+    #[default]
     Blocking,
+}
+
+impl IpcMode {
+    /// Tên **ổn định** cho log bằng chứng (`# fs bench: plan … mode=…`, `# fs: ipc stats …`).
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Bounded => "bounded",
+            Self::Blocking => "blocking",
+        }
+    }
 }
 
 /// Số đo IPC của một client (đếm **trong** client, không syscall mới) — `KT-438`.
@@ -197,36 +214,32 @@ pub const REPLY_EP: u64 = 4;
 /// client (khi endpoint cap có mà không ai phục vụ). **Không** nới ở `KT-438`.
 pub const REPLY_BUDGET: u32 = 200_000;
 
-/// IPC thật của ảnh: `NBSend` request (đặt CPTR buffer vào send window) rồi `NBRecv` reply trên
-/// [`REPLY_EP`] **có hạn**; dữ liệu đi qua **vùng đã map** của buffer cap.
+/// IPC thật của ảnh. **Mặc định (`KT-447`): `Call` chặn** — client ngủ trong kernel tới khi
+/// server trả lời (server `Recv` **kèm reply slot**); `IpcStats.turns` = **0** vì không có vòng
+/// `NBRecv`/`Yield` nào. [`IpcMode::Bounded`] (`NBSend` + `NBRecv` có hạn) vẫn còn nguyên cho host
+/// test + ca âm `TimedOut`. Dữ liệu đi qua **vùng đã map** của buffer cap ở cả hai chế độ.
 ///
-/// # Vì sao mặc định vẫn **bounded** (`KT-438`, đo được — không suy đoán)
+/// # Vì sao mặc định là `Blocking` (`KT-447`, sau khi `KT-438` đo được hai chỗ chặn)
 ///
-/// `KT-438` cài [`IpcMode::Blocking`] để đo `Call` chặn thật, và kết luận **chưa** bật mặc định
-/// vì **hai** lý do độc lập, mỗi lý do một phép đo:
+/// `KT-438` cài [`IpcMode::Blocking`] để **đo** và kết luận **chưa** bật, vì:
 ///
-/// 1. **Server chưa có `Reply` cap.** `Call` chặn của kernel chỉ trả lời được khi bên nhận
-///    `Recv` **kèm reply slot** đang giữ một object `Reply` (`vifast-core::core_ipc::recv` →
-///    `require_cap_type(…, ObjType::Reply)`); rig `proc_fs_srv` (kernel) chỉ **copy** endpoint
-///    `fs` (ô 7) và `ep::REPLY` (ô 4) — **không** `retype(ObjType::Reply)` như rig `proc_namesrv`.
-///    U-mode **không** tự tạo được `Reply`: `Untyped.Retype` chỉ cài `Frame`/`PageTable`/`VSpace`
-///    (`vifast-core::invoke`), `Reply` ⇒ `NotSupported` (18). Vì vậy `fs_qemu` **không thể** cài
-///    reply slot: kernel đánh `Cancelled` (15) cho người gửi nhưng **không** có message để
-///    `apply_ipc_return` nạp, nên client đọc vùng nhận cũ — đo được `BadReply` ở dòng
-///    `# fs: ipc stats mode=blocking` của `u1b-demo.elf` (request **vẫn** được server thi hành,
-///    không có reply).
-/// 2. **Lập lịch của vòng phục vụ.** `fs_qemu` chạy **một** vòng duy nhất vừa `NBRecv` vừa tra
-///    `ns.vidl` để mount NVMe (`nvme.sh --fs`: `nvmesrv` đăng ký `blk` **sau** khi shell `run`
-///    xong). `Recv` chặn cứng nghĩa là server **không còn lượt** để poll khi hàng rỗng (kernel
-///    không có `Recv` timeout; `Yield`/`WaitAddr` không tự đánh thức) ⇒ mount NVMe **không bao
-///    giờ** chạy trong luồng hiện tại. Đổi vòng phục vụ là thay đổi của kernel/rig (ngoài phạm vi
-///    `KT-438`).
+/// 1. **Rig chưa có `Reply` cap.** `Call` chặn của kernel chỉ trả lời được khi bên nhận `Recv`
+///    **kèm reply slot** đang giữ một object `Reply` (`vifast-core::core_ipc::recv` →
+///    `require_cap_type(…, ObjType::Reply)`); rig `proc_fs_srv` chỉ **copy** endpoint `fs` (ô 7)
+///    và `ep::REPLY` (ô 4). U-mode **không** tự tạo được `Reply` (`Untyped.Retype` chỉ cài
+///    `Frame`/`PageTable`/`VSpace` ⇒ `NotSupported` 18) ⇒ đo được `BadReply` (client đọc vùng
+///    nhận cũ sau `Cancelled` 15).
+/// 2. **Vòng phục vụ phải poll `ns.vidl`.** `fs_qemu` vừa phục vụ vừa poll `ns.vidl` để mount NVMe
+///    (`nvmesrv` đăng ký `blk` **sau** khi shell `run` nó) — `Recv` chặn cứng sẽ không bao giờ
+///    chạy mount (kernel không có `Recv` timeout).
 ///
-/// Hướng khi kernel mở: rig `proc_fs_srv` cấp thêm **một** `Reply` cap (như `NS_REPLY_SLOT` của
-/// `proc_namesrv`) + `fs_qemu` `Recv(FS, REPLY_SLOT)`; để giữ được poll `ns.vidl`, kernel cần
-/// `Recv` có timeout/notification hoặc namesrv chủ động đánh thức server khi `blk` đăng ký. Khi
-/// đó bật [`IpcMode::Blocking`] là một dòng (`KernelIpc::new(REPLY_EP).with_mode(...)`) và số đo
-/// đã có sẵn trong [`IpcStats`].
+/// `KT-447` gỡ **đúng hai** chỗ đó ở phía server, không phải bằng cách nới ngưỡng:
+/// rig `proc_fs_srv` `retype(ObjType::Reply)` rồi đặt vào cnode fs ở ô 33 (khuôn
+/// `NS_REPLY_SLOT` = 29 của `proc_namesrv`), `fs_qemu` `Recv(ep::FS, 33)` + `Send(33)`, và vòng
+/// phục vụ **chỉ** poll `ns.vidl` khi ảnh **có** thiết bị NVMe (`# fs: nvme_present=1`) — không
+/// NVMe (`bench-fs`/`vishell`) thì `Recv` chặn ngay từ lượt đầu. Vì thế mặc định đổi sang
+/// [`IpcMode::Blocking`]; [`IpcMode::Bounded`] **không** bị xoá (host test `TimedOut` + đường dự
+/// phòng), và [`crate::fs::REPLY_BUDGET`] vẫn là trần của nó.
 ///
 /// # Buffer cap: vùng đã map
 ///
@@ -237,11 +250,11 @@ pub const REPLY_BUDGET: u32 = 200_000;
 /// map) thì [`BufferCap::bytes`] là vùng giả của mock.
 #[derive(Debug)]
 pub struct KernelIpc<'w> {
-    /// CPTR endpoint reply (mặc định [`REPLY_EP`] = 4).
+    /// CPTR endpoint reply (mặc định [`REPLY_EP`] = 4) — chỉ dùng ở chế độ bounded.
     pub reply: u64,
     /// Cửa sổ đã map của buffer cap (`None` ⇔ chưa map / test host).
     pub window: Option<&'w mut [u8]>,
-    /// Chế độ IPC (mặc định bounded).
+    /// Chế độ IPC (**mặc định `Blocking`** từ `KT-447`).
     mode: IpcMode,
     /// Ngân sách chờ reply của kênh — production luôn là [`REPLY_BUDGET`]; phép đo QEMU được
     /// thu nhỏ **có khai báo** (`with_budget`) để không đốt hết thời gian boot.
@@ -255,7 +268,7 @@ impl Default for KernelIpc<'_> {
         Self {
             reply: 0,
             window: None,
-            mode: IpcMode::Bounded,
+            mode: IpcMode::Blocking,
             budget: REPLY_BUDGET,
             stats: IpcStats::ZERO,
         }
@@ -263,12 +276,13 @@ impl Default for KernelIpc<'_> {
 }
 
 impl<'w> KernelIpc<'w> {
-    /// IPC thật trên endpoint reply `reply` (không có cửa sổ map sẵn), chế độ bounded.
+    /// IPC thật trên endpoint reply `reply` (không có cửa sổ map sẵn) — **mặc định `Blocking`**
+    /// (`KT-447`); đổi sang bounded bằng [`Self::with_mode`].
     pub const fn new(reply: u64) -> Self {
         Self {
             reply,
             window: None,
-            mode: IpcMode::Bounded,
+            mode: IpcMode::Blocking,
             budget: REPLY_BUDGET,
             stats: IpcStats::ZERO,
         }
@@ -279,13 +293,14 @@ impl<'w> KernelIpc<'w> {
         Self {
             reply: REPLY_EP,
             window: Some(window),
-            mode: IpcMode::Bounded,
+            mode: IpcMode::Blocking,
             budget: REPLY_BUDGET,
             stats: IpcStats::ZERO,
         }
     }
 
-    /// Đổi chế độ IPC (bằng chứng/đo `KT-438`; mặc định vẫn bounded).
+    /// Đổi chế độ IPC (mặc định **`Blocking`** từ `KT-447`; `Bounded` dùng cho host test +
+    /// ca âm `TimedOut` và cho ảnh chưa cấp `Reply` cap).
     pub fn with_mode(self, mode: IpcMode) -> Self {
         Self {
             reply: self.reply,
@@ -311,6 +326,12 @@ impl<'w> KernelIpc<'w> {
     /// Số đo của kênh tại thời điểm gọi (số nguyên, không cấp phát).
     pub const fn stats(&self) -> IpcStats {
         self.stats
+    }
+
+    /// Chế độ đang dùng — để log bằng chứng in **đúng** chế độ (`mode=bounded|blocking`)
+    /// thay vì chép tay một chuỗi có thể trôi khỏi mã.
+    pub const fn mode(&self) -> IpcMode {
+        self.mode
     }
 }
 
@@ -362,8 +383,11 @@ impl Ipc for KernelIpc<'_> {
                 outcome?
             }
             IpcMode::Blocking => {
-                // `Call` chặn: kernel giữ client tới khi server **nhận**. Ảnh hôm nay server dùng
-                // `NBRecv` (không reply cap) ⇒ `Cancelled` (15) **có tên**; mã khác giữ nguyên.
+                // **`KT-447`** — `Call` chặn: kernel giữ client tới khi server **trả lời**; server
+                // `Recv` kèm reply slot (ô 33 — rig `proc_fs_srv` cấp `Reply`) rồi `Send` trên ô
+                // đó, nên `turns` **không** tăng (không có vòng `NBRecv` nào). `Cancelled` (15)
+                // chỉ còn khi ảnh **thiếu** `Reply` cap (rig cũ) ⇒ `BadState` có tên; mã khác giữ
+                // nguyên mã ABI.
                 let reply = ipc_call(target, info, mr);
                 if reply[0] != 0 {
                     return if reply[0] == IPC_CANCELLED {
