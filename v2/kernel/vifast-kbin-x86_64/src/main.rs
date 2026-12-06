@@ -158,6 +158,11 @@ mod lock_report; // KT-336a: khoá MCS bọc IRQ (TAP 34).
 /// cửa sổ BAR firmware `0xFE00_0000..`, 12 MiB).
 #[cfg(any(feature = "ktest", feature = "shell"))]
 mod pci_caps;
+/// **KT-452** (`D2-314`) — mốc 2a parity x86_64: **ramdisk hai chương trình** trong ảnh
+/// (`hello` = probe `KT-432b`, `hi`) + lệnh `run <tên>` chạy CPL3 rồi **quay lại** chuỗi kiểm
+/// (ca âm tên lạ `err=NoSuchProgram`, không PANIC) — TAP **45**.
+#[cfg(feature = "ktest")]
+mod ramdisk;
 #[cfg(feature = "ktest")]
 mod sec_probe; // KT-418: SMEP/SMAP + ca âm phần cứng — TAP 50.
 /// **KT-341** — shell **sản phẩm dùng chung** (`vifast-plat-user/programs/shell.rs`) nạp ELF thật,
@@ -199,9 +204,14 @@ pub const HALT_LINE: &str = "# viFastOs x86_64: halt";
 ///
 /// **KT-432b** (`D2-296`) thêm **một** ca: `umode: elf exec (DebugPutStr+Clock+Exit)` — TAP
 /// **44**, phát **sau** TAP 40 của pha shell (probe ELF nạp bằng `userload` rồi `iretq` xuống
-/// CPL3; xem [`elfprobe`]). `TAP_TESTS` = **44**; runner (`run-x86_64.sh`) và `hardening-max.sh`
-/// đếm cùng số này.
-pub const TAP_TESTS: usize = 44;
+/// CPL3; xem [`elfprobe`]).
+///
+/// **KT-452** (`D2-314`) thêm **một** ca: `umode: ramdisk run` — TAP **45** (bảng tĩnh **hai**
+/// chương trình `{tên, bytes}` trong ảnh + lệnh `run <tên>` trên đường shell chạy CPL3 rồi
+/// **quay lại** chuỗi kiểm sau `Exit`; ca âm tên lạ `err=NoSuchProgram`; xem [`ramdisk`]).
+/// `TAP_TESTS` = **45**; runner (`run-x86_64.sh`) và `hardening-max.sh` đếm cùng số này
+/// (`lib/tap-parity.sh` khoá chéo `soak == run == kbin`).
+pub const TAP_TESTS: usize = 45;
 
 /// `IA32_EFER` mà `_start` bật: `LME` (bit 8) | `NXE` (bit 11).
 ///

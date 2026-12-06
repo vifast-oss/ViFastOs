@@ -1304,6 +1304,12 @@ fn finish(console: &mut Console, code: u64) -> ! {
         // marker + halt). Cùng chỗ móc với aarch64 (`pshell::finish` → `elfprobe::start`):
         // `coretest`/`dispatch`/`coresmp` đều **dựng lại** `Machine` nên TCB pha shell chỉ còn
         // sống tới đây.
+        //
+        // **KT-452** (`D2-314`, mốc 2a) — `elfprobe::done` **không** gọi thẳng `bootchain::run`
+        // nữa: nó trao quyền cho pha **ramdisk** (`crate::ramdisk::start` — lệnh `run <tên>` trên
+        // đường shell, script `run hello` → `run nosuch` → `run hi`), TAP 45, rồi pha đó mới trả
+        // chuỗi boot về `bootchain::run`. Tức `Exit` của chương trình ramdisk **không** halt cả
+        // máy — máy chạy tiếp PCI/SMP/TLB đúng như trước `KT-452`.
         crate::elfprobe::run(console, probe_tcb)
     }
     #[cfg(all(feature = "product-shell", not(feature = "ktest")))]

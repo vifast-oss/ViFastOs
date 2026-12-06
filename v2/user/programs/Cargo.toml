@@ -53,8 +53,10 @@ path = "elfprobe.rs"
 
 # **KT-432c** (`D2-309`, mốc 2a parity aarch64) — `hi.elf`: chương trình **thứ hai** của bảng
 # "ramdisk" trong ảnh aarch64 (`vifast-kbin-aarch64/src/ramdisk.rs`), chạy ở EL0 khi pshell gõ
-# `run hi`. Cùng `vifast-kbuild` biên dịch cho `aarch64-unknown-none`; không phải tệp của đường
-# sản phẩm (chỉ ảnh kiểm nhúng cả bảng).
+# `run hi`. **KT-452** (`D2-314`, mốc 2a parity x86_64) dùng **cùng** tệp cho bảng của
+# `vifast-kbin-x86_64/src/ramdisk.rs` (mục `hi`, chạy CPL3 khi đường shell gõ `run hi`). Cùng
+# `vifast-kbuild` biên dịch cho `aarch64-unknown-none`/`x86_64-unknown-none`; không phải tệp của
+# đường sản phẩm (chỉ ảnh kiểm nhúng cả bảng).
 [[bin]]
 name = "hi"
 path = "hi.rs"

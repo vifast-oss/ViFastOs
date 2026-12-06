@@ -2,6 +2,11 @@
 //! **KT-432c** (`D2-309`, mốc 2a parity aarch64) — `hi.elf`, chương trình **thứ hai** của
 //! "ramdisk" trong ảnh aarch64 (bảng `{tên, bytes}` ở `vifast-kbin-aarch64/src/ramdisk.rs`).
 //!
+//! **KT-452** (`D2-314`, mốc 2a parity x86_64) dùng **cùng** tệp này cho bảng của
+//! `vifast-kbin-x86_64/src/ramdisk.rs` (mục `hi`, chạy ở **CPL3** khi đường shell gõ `run hi`):
+//! ba syscall dưới đây là cùng một ABI (`DebugPutStr`/`ClockRead`/`Exit`) nên **không** cần bản
+//! sao mã nguồn cho từng kiến trúc — shim `vifast_user_abi` chọn backend.
+//!
 //! # Vì sao cần chương trình thứ hai
 //!
 //! `KT-432a` chứng minh **một** ELF (probe `elfprobe.elf`) nạp được từ ảnh và chạy ở EL0. Mốc 2a
