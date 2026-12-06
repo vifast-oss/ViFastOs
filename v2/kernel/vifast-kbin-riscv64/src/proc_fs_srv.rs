@@ -15,7 +15,8 @@
 //!    **nền tảng**, không phải driver) rồi trả `NoDevice` **sạch** khi không có đĩa (boot tiếp —
 //!    `KT-342a`);
 //! 2. [`build`] — dựng cspace riêng của `fs_qemu` với năm cap boot + TCB/SC + **hai cap copy**
-//!    endpoint (request/reply) của cspace gốc.
+//!    endpoint (request/reply) của cspace gốc + **một** `Reply` riêng ở [`FS_REPLY_SLOT`]
+//!    (`KT-447`: reply cap cho `Call` chặn; cùng khuôn `NS_REPLY_SLOT` của `proc_namesrv`).
 //!
 //! Mọi thứ khác (PCI ECAM/BAR, DMA, virtqueue, `vifast-fs`, giao thức `OP_*`/`FS_REQ`) chạy
 //! **trong** `fs_qemu` (`v2/user/programs/fs_qemu.rs`, `#![forbid(unsafe_code)]` ở các crate nó
@@ -63,6 +64,28 @@ use crate::proc_abi::{SLOT_CSPACE, TCB_SLOT_SELF};
 pub const FS_SC_SLOT: usize = 30;
 /// Cỡ cnode của fs_qemu: **64 ô** như cnode gốc (đủ `0..42` cho cap boot + ô nháp Retype).
 pub const FS_CNODE_SLOTS: usize = 64;
+
+/// **`KT-447`** (`D2-314`) — ô `Reply` **riêng** của `fs_qemu`: nơi kernel cài reply cap của
+/// **người gọi `Call`** ở mỗi lượt `Recv(FS, FS_REPLY_SLOT)` (cùng khuôn [`crate::proc_namesrv`]
+/// `NS_REPLY_SLOT` = 29).
+///
+/// Vì sao cần **object** `Reply` chứ không chỉ endpoint: `Call` chặn của kernel chỉ trả lời được
+/// khi bên nhận `Recv` **kèm reply slot** đang giữ một `Reply` (`core_ipc::recv` →
+/// `require_cap_type(…, ObjType::Reply)`); U-mode **không** `Retype` được `Reply`
+/// (`invoke::retype` chỉ cài `Frame`/`PageTable`/`VSpace` ⇒ `NotSupported` 18), nên kernel phải
+/// cấp — đúng lý do `proc_namesrv::rig` dựng `NS_REPLY_SLOT`.
+///
+/// Ô **33** trống trong bố cục cnode fs (đo từ **mã**, không đoán): `4` (`ep::REPLY`), `7`
+/// (`ep::FS`), `10` (TCB), `11/12` (ô dự phòng cap nhận), `13..16` (receive window), `20` (cspace
+/// self), `30` (SC), `35..39` (năm cap boot), `40` (Frame BAR), `41` (Frame DMA), `43` (Frame
+/// chia sẻ `blk.vidl`), `44` (`SLOT_BLK_CAP`), `45` (Frame IPC buffer), `46/47`
+/// (`ep::BLK_REQ`/`ep::BLK_REPLY`).
+///
+/// **Ô 41 là bẫy** (đo được, lượt chẩn đoán có in thêm `Debug`):
+/// `# fs: no device ecam_pa=0x30000000 err=Driver` / `dbg=Driver(NotSupported)` — `41` là
+/// `SLOT_DMA_FRAME` của driver, `Retype(Frame)` vào đó gặp cap `Reply` sẵn ⇒ hỏng. Chọn **ô trống
+/// thật** (33), không đụng ô đang dùng.
+pub const FS_REPLY_SLOT: usize = 33;
 
 /// Ô cap **Frame IPC buffer** (1 trang) trong cnode fs — kernel bind vào TCB để `Recv` đọc được
 /// header 60 word (`[calling.riscv64].ipc_buffer`); thiếu ⇒ `Recv` trả `Alignment` (5).
@@ -215,6 +238,18 @@ pub fn build(
         SlotRef::new(cnode, ep::REPLY),
     )
     .expect("KT-422c: copy ep::REPLY sang cnode fs_qemu");
+
+    // 3b) **`KT-447`** (`D2-314`) — **`Reply` cap** cho `Call` chặn: `fs_qemu` gọi
+    //     `Recv(ep::FS, FS_REPLY_SLOT)` rồi `Send(FS_REPLY_SLOT)` để trả lời người gọi (khuôn
+    //     `proc_namesrv::build` bước (3) `NS_REPLY_SLOT`). Object `Reply` là **core object** nên
+    //     `retype` hợp lệ ở đây; U-mode **không** tự `Retype(Reply)` được (`NotSupported` 18) —
+    //     thiếu cap này thì kernel đánh `Cancelled` (15) cho người gọi và **không** có reply
+    //     (đo được ở `KT-438`: client đọc vùng nhận cũ ⇒ `BadReply`).
+    let reply_obj = m
+        .retype(us, ObjType::Reply, 0, 0)
+        .expect("KT-447: retype reply fs_qemu");
+    m.put_cap(cnode, FS_REPLY_SLOT, reply_obj)
+        .expect("KT-447: cap reply fs_qemu");
 
     // 4) TCB + SchedContext của fs_qemu — cùng nguồn byte (`us`) với procsrv/shell/probe.
     let tcb_cap = m

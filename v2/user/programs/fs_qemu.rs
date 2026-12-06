@@ -54,6 +54,25 @@
 //! | 37 | `IrqControl` (không dùng: poll) |
 //! | 38 | `Frame` 2 MiB của ECAM |
 //! | 39 | `Untyped` **Device** (leaf BAR của `virtio-blk`) |
+//! | 33 | `Reply` — reply cap của **người gọi `Call`** (`KT-447`, `Send(33)` trả lời) |
+//!
+//! # **`KT-447`** (`D2-314`) — `Call` chặn thật: reply cap + hai chế độ vòng phục vụ
+//!
+//! `KT-438` đo được: rig `proc_fs_srv` **không** cấp `Reply` cap ⇒ `fs_qemu` không thể `Recv`
+//! kèm reply slot ⇒ kernel đánh `Cancelled` (15) cho người gọi `Call` và client đọc vùng nhận cũ
+//! (`BadReply`). Nay rig cấp **một** object `Reply` ở ô [`FS_REPLY_SLOT`] (33) — cùng khuôn
+//! `NS_REPLY_SLOT` (29) của `proc_namesrv` — nên vòng phục vụ có **hai** đường nhận:
+//!
+//! * **`Recv(FS, FS_REPLY_SLOT)`** (chặn): client `Call` ngủ trong kernel tới khi có reply;
+//!   server trả lời bằng `Send(FS_REPLY_SLOT, …)`. Đường này **không** poll (`turns = 0`) và là
+//!   mặc định của `u1b-std` từ `KT-447`.
+//! * **`NBRecv` + `Yield`** (đường `KT-423h`, giữ nguyên): **chỉ** dùng khi ảnh có **thiết bị
+//!   NVMe** và chưa mount xong (`# fs: nvme_present=1`) — lúc đó server phải còn lượt để poll
+//!   `ns.vidl` chờ `nvmesrv` đăng ký `blk` (kernel **không** có `Recv` timeout, nên `Recv` chặn
+//!   ở giai đoạn này sẽ không bao giờ chạy mount).
+//!
+//! Endpoint legacy `FS_REQ` (label `0x612` của shell) vẫn trả lời qua `ep::REPLY` (ô 4) —
+//! `vishell`/`nvme` không đổi byte nào; bất biến: `FS_REQ` ⇔ `NBSend`, `fs.vidl` ⇔ `Call`.
 #![no_std]
 #![no_main]
 // **Không** `forbid(unsafe_code)` Ở TỆP CHƯƠNG TRÌNH: `#[no_mangle]` cho `_start` là thuộc tính
@@ -92,7 +111,8 @@ use vifast_user_abi::mmio::MmioRegion;
 use vifast_user_abi::static_slot::StaticSlot;
 use vifast_user_abi::{
     info, info_caps, info_label, info_length, note_received, put, read_received_caps, set_recv_window,
-    set_send_caps, syscall7, yield_now, MAX_CAPS, SYS_CALL, SYS_NB_RECV, SYS_NB_SEND, SYS_YIELD,
+    set_send_caps, syscall7, yield_now, MAX_CAPS, SYS_CALL, SYS_NB_RECV, SYS_NB_SEND, SYS_RECV,
+    SYS_SEND, SYS_YIELD,
 };
 
 /// `#[global_allocator]` — `vifast-rt` (`--cfg rt_alloc`); phần `unsafe` của `GlobalAlloc` nằm ở
@@ -127,6 +147,17 @@ const SLOT_WINDOW_NVME0: u64 = 13;
 const SLOT_WINDOW_NVME1: u64 = 14;
 const SLOT_WINDOW_NVME2: u64 = 15;
 const SLOT_WINDOW_NVME3: u64 = 16;
+
+/// **`KT-447`** (`D2-314`) — ô `Reply` **riêng** của fs_qemu (`proc_fs_srv::FS_REPLY_SLOT` = 33):
+/// kernel cài reply cap của **người gọi `Call`** vào đây ở mỗi lượt `Recv(FS, FS_REPLY_SLOT)`, và
+/// server trả lời bằng `Send(FS_REPLY_SLOT, …)` — đường `Call` chặn **không** poll (`turns = 0`).
+///
+/// Ô này **không** phải receive window (`13..16`), **không** phải `40`/`41` (Frame BAR/DMA của
+/// driver), `45` (Frame IPC buffer), `44` (`SLOT_BLK_CAP`), `43` (Frame chia sẻ), `46/47`
+/// (`ep::BLK_REQ`/`ep::BLK_REPLY`). **Bài học đo được**: `41` là `SLOT_DMA_FRAME` — đặt `Reply`
+/// ở đó thì `Retype(Frame)` của driver gặp ô bận: ảnh in `# fs: no device … err=Driver` (lượt
+/// chẩn đoán mở thêm `Debug` cho ra `dbg=Driver(NotSupported)`), **0** dòng `# blk:`.
+const FS_REPLY_SLOT: u64 = 33;
 
 // ---------------------------------------------------------------------------------------------
 // **`KT-429`** (`D2-286`) — server `fs.vidl` của `fs_qemu`: nhận **buffer cap** của client
@@ -1107,6 +1138,21 @@ fn rt_main() {
         ev_line!("fs", "no device ecam_pa=0x{:x} ecam_err", ecam_pa);
         vifast_user_abi::exit(EXIT_MMIO);
     };
+    // **`KT-447`** (`D2-314`) — có **thiết bị NVMe** trên bus không? Đây là **điều kiện đo được**
+    // quyết định vòng phục vụ còn phải poll `ns.vidl` hay không:
+    //   * **có** NVMe ⇒ `nvmesrv` (ai đó `run`) đăng ký tên `blk` **sau** khi shell nạp nó, nên
+    //     server phải còn lượt để poll `ns.vidl` mỗi lượt (đường `NBRecv` + `Yield` của
+    //     `KT-423h`) — `Recv` chặn lúc này sẽ **không bao giờ** được đánh thức (kernel không có
+    //     timeout), tức mount NVMe không chạy;
+    //   * **không** NVMe (`bench-fs`/`vishell`: chỉ `virtio-blk`) ⇒ không bao giờ có tên `blk`
+    //     ⇒ `Recv(FS, FS_REPLY_SLOT)` chặn **ngay từ lượt đầu** (đường `Call` chặn, `turns = 0`).
+    // Quét **trước** khi gỡ mapping ECAM (`KT-429` trả lại ô `MAX_MAPPINGS` cho `exec`).
+    let nvme_present = ecam.find(vifast_pcidrv::Match::NVME).is_some();
+    ev_line!(
+        "fs",
+        "nvme_present={} (1 = con poll ns.vidl truoc khi mount, 0 = Recv chan)",
+        nvme_present as u8
+    );
 
     // (2b) `Frame.GetAddress(39)` ⇒ PA **thật** của BAR, rồi `Frame.Map` 2 MiB tại `BAR_VA`
     //      (ô 39 là **Frame** `add_boot_frame` — không cần `Untyped` Device, khe 6/6).
@@ -1266,6 +1312,7 @@ fn rt_main() {
     let mut announced = false;
     let mut recv_ok = false;
     let mut reply_ok = false;
+    let mut reply_err = false;
     let mut recv_err = 0u64;
     loop {
         // **`KT-425`** — tra `blk` với **namesrv thật**; có cap thì mount NVMe ngay (các lượt
@@ -1277,8 +1324,16 @@ fn rt_main() {
         // namesrv nạp (ngay sau `exec`, trước lượt đầu của nó và của `nvmesrv`) cho ca âm
         // `SlotEmpty` **tất định** — fssrv nhận lượt trước `nvmesrv` trong cùng vòng. Thấy
         // namesrv trả lời rồi thì giãn về mỗi 64 lượt (poll `SlotEmpty` = chờ `nvmesrv`).
-        lookup_ticks += 1;
-        if nvme_state == 0 && (!ns_probed || lookup_ticks % 64 == 1) {
+        // **`KT-447`** (`D2-314`) — `poll_ns` ⇔ ảnh **có** thiết bị NVMe **và** chưa mount xong:
+        // chỉ lúc đó vòng phục vụ mới phải giữ lượt để poll `ns.vidl` (đường `NBRecv` + `Yield`
+        // của `KT-423h`). Mọi trường hợp còn lại (không có NVMe — `bench-fs`/`vishell`; hoặc đã
+        // mount/đã hỏng) chuyển hẳn sang `Recv` **chặn** + reply slot ⇒ `Call` của client chặn
+        // thật, `IpcStats.turns = 0` (không poll).
+        let poll_ns = nvme_present && nvme_state == 0;
+        if poll_ns {
+            lookup_ticks += 1;
+        }
+        if poll_ns && (!ns_probed || lookup_ticks % 64 == 1) {
             match lookup_blk() {
                 Ok(cap) => {
                     ns_probed = true;
@@ -1315,13 +1370,29 @@ fn rt_main() {
                 }
             }
         }
-        // `NB_Recv` + `Yield`: `Busy` (14) = hàng rỗng (chưa có request), **không** phải lỗi.
-        // Lỗi khác `Busy` (vd 5 `InvalidArgument` của header/window) in **một lần** có tên.
-        let r = syscall7(SYS_NB_RECV, ep::FS_U64, 0, 0, 0, 0, 0);
+        // Nhận **một** message:
+        //   * `poll_ns` ⇒ `NB_Recv` + `Yield` (đường `KT-423h`: server còn lượt để poll `ns.vidl`);
+        //     `Busy` (14) = hàng rỗng (chưa có request), **không** phải lỗi.
+        //   * `!poll_ns` ⇒ `Recv` **CHẶN** kèm reply slot ô [`FS_REPLY_SLOT`]. Chỉ đường này
+        //     kernel mới cài reply cap của người gọi `Call` vào ô đó (`core_ipc::recv` →
+        //     `require_cap_type(…, ObjType::Reply)`), nên client `Call` **ngủ trong kernel** tới
+        //     khi có reply — không `NBRecv`/`Yield` ⇒ `IpcStats.turns = 0`.
+        let r = if poll_ns {
+            syscall7(SYS_NB_RECV, ep::FS_U64, 0, 0, 0, 0, 0)
+        } else {
+            syscall7(SYS_RECV, ep::FS_U64, FS_REPLY_SLOT, 0, 0, 0, 0)
+        };
         if r[0] != 0 {
+            // Lỗi khác `Busy` (vd 5 `InvalidArgument` của header/window) in **một lần** có tên;
+            // `Recv` chặn lỗi ⇒ nhường lượt rồi thử lại (không treo ảnh, không đoán message).
             if r[0] != NB_RECV_BUSY && recv_err == 0 {
                 recv_err = r[0];
-                ev_line!("fs", "recv err={} (chap nhan duoc: 5 = header/window)", r[0]);
+                ev_line!(
+                    "fs",
+                    "recv err={} chan={} (chap nhan duoc: 5 = header/window)",
+                    r[0],
+                    (!poll_ns) as u8
+                );
             }
             yield_now();
             continue;
@@ -1405,14 +1476,20 @@ fn rt_main() {
             let len = reply_len(&reply);
             (info(FS_REPLY as u32, 0, false, len), reply)
         };
-        // **`KT-422c`** — reply cũng **không chặn được** (IPC của kernel là `NB_*`): gửi lại có
-        // hạn + `Yield` cho tới khi client vào `NBRecv(ep::REPLY_U64)`; hết hạn thì đếm lỗi và bỏ
-        // reply (client in lỗi có tên — fail-closed, không treo).
-        let mut budget = REPLY_BUDGET;
-        loop {
+        // Trả lời **theo đúng đường của người gửi**:
+        //
+        // * **`fs.vidl`** (**`KT-447`**) — client dùng `Call` chặn ⇒ reply đi **reply cap** mà
+        //   kernel cài ở ô [`FS_REPLY_SLOT`] (`Send` trên `Reply` giao **thẳng** cho caller đang
+        //   `BlockedOnReply` rồi đánh thức nó). Không vòng poll, không `Yield`: ô 33 **luôn** giữ
+        //   object `Reply` nên không có "ô đích bận" như receive window.
+        // * **`FS_REQ`** (legacy của shell) — đường cũ, **giữ nguyên**: shell `NBSend` request rồi
+        //   `NBRecv(ep::REPLY_U64)`; server `NBSend` reply có hạn + `Yield` (IPC của ảnh không
+        //   chặn được đường này). Bất biến: `FS_REQ` chỉ đi bằng `NBSend` (`shell.rs`), `fs.vidl`
+        //   chỉ đi bằng `Call` (`u1b-std` mặc định `Blocking`) — trộn hai chiều là lỗi giao thức.
+        if is_vidl {
             let sent = syscall7(
-                SYS_NB_SEND,
-                ep::REPLY_U64,
+                SYS_SEND,
+                FS_REPLY_SLOT,
                 raw,
                 reply[0],
                 reply[1],
@@ -1424,28 +1501,67 @@ fn rt_main() {
                     reply_ok = true;
                     ev_line!(
                         "fs",
-                        "reply ok label=0x{:x} len={}",
+                        "reply ok label=0x{:x} len={} chan=1",
                         info_label(raw),
                         info_length(raw)
                     );
                 }
-                break;
-            }
-            budget -= 1;
-            if budget == 0 {
+            } else {
                 svc.errors = svc.errors.saturating_add(1);
-                break;
+                if !reply_err {
+                    reply_err = true;
+                    ev_line!(
+                        "fs",
+                        "reply chan err={} label=0x{:x}",
+                        sent[0],
+                        info_label(raw)
+                    );
+                }
             }
-            vifast_user_abi::yield_now();
+        } else {
+            // **`KT-422c`** — reply cũng **không chặn được** (IPC của kernel là `NB_*`): gửi lại
+            // có hạn + `Yield` cho tới khi client vào `NBRecv(ep::REPLY_U64)`; hết hạn thì đếm lỗi
+            // và bỏ reply (client in lỗi có tên — fail-closed, không treo).
+            let mut budget = REPLY_BUDGET;
+            loop {
+                let sent = syscall7(
+                    SYS_NB_SEND,
+                    ep::REPLY_U64,
+                    raw,
+                    reply[0],
+                    reply[1],
+                    reply[2],
+                    reply[3],
+                );
+                if sent[0] == 0 {
+                    if !reply_ok {
+                        reply_ok = true;
+                        ev_line!(
+                            "fs",
+                            "reply ok label=0x{:x} len={}",
+                            info_label(raw),
+                            info_length(raw)
+                        );
+                    }
+                    break;
+                }
+                budget -= 1;
+                if budget == 0 {
+                    svc.errors = svc.errors.saturating_add(1);
+                    break;
+                }
+                vifast_user_abi::yield_now();
+            }
         }
         if !announced {
             announced = true;
             ev_line!(
                 "fs",
-                "serve turns={} served={} errors={} fds=0 (vong NBRecv)",
+                "serve turns={} served={} errors={} fds=0 chan={}",
                 turns,
                 svc.served,
-                svc.errors
+                svc.errors,
+                if poll_ns { "nb" } else { "recv" }
             );
         }
     }
