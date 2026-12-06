@@ -522,6 +522,12 @@ pub extern "C" fn syscall_dispatch(
     rip: u64,
     frame: u64,
 ) -> SyscallRet {
+    // **KT-452** (`D2-314`, mốc 2a parity x86_64) — pha **ramdisk** (`run <tên>`, bảng **hai**
+    // chương trình): cùng một cửa `int 0x80`, cùng `vifast_core::syscall::dispatch`, chỉ khác
+    // đường định tuyến. Pha probe (`elfprobe`) đã `Exit` trước khi pha này bật.
+    if crate::ramdisk::active() {
+        return crate::ramdisk::dispatch(nr, a0, a1, mi, mr0, mr1, mr2, mr3, cs, rip);
+    }
     // **KT-432b** — pha **ELF probe** (mốc 1 parity x86_64, đối xứng `KT-432a`): ba syscall của
     // chương trình vừa nạp từ ELF đi qua **cùng** `vifast_core::syscall::dispatch` (D2-79), chỉ
     // khác đường định tuyến — cùng cửa `int 0x80`, **không** mở cửa thứ hai.

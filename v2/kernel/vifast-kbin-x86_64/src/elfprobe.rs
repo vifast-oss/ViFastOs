@@ -31,6 +31,14 @@
 //! **không** cấp TCB mới, **không** nới `MAX_TCBS`. Đây là giới hạn có tên của mốc 1, ghi ở
 //! `KT-432c`.
 //!
+//! # **KT-452** — mốc 2a nối tiếp pha này (`run <tên>`, bảng **hai** chương trình)
+//!
+//! Mốc 1 chạy **một** ELF và kết thúc bằng `bootchain::run`. Mốc 2a (`KT-452`) nối **giữa**
+//! `Exit`: [`load`] nạp thêm chương trình **thứ hai** của bảng ramdisk (`hi`, cùng `VSpace`) rồi
+//! [`done`] trao quyền cho [`crate::ramdisk::start`] — pha đó chạy script `run hello` → `run
+//! nosuch` → `run hi` (mỗi chương trình một lần `iretq`), in `# umode: ramdisk run …` và TAP 45,
+//! rồi mới trả chuỗi boot về `bootchain::run`. Bảng số đo + lệnh `run` ở `src/ramdisk.rs`.
+//!
 //! # Giới hạn đã biết (thẳng, không giấu)
 //!
 //! - ELF **nhúng** bằng `include_bytes!` — chưa đọc từ đĩa/ramdisk (mốc 2 = `KT-432c`).
@@ -66,14 +74,18 @@ const SYS_DEBUG_PUT_STR: u64 = vifast_abi::SYS_DEBUG_PUT_STR;
 
 /// Chương trình probe do `build.rs` biên dịch (`Program::new("elfprobe.rs", "elfprobe.elf", …)`)
 /// rồi nhúng **tạm** vào ảnh kiểm. Mốc 1 chưa có FS/đĩa nên `include_bytes!` là nguồn duy nhất.
-static ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/elfprobe.elf"));
+///
+/// **KT-452** — byte của probe nằm ở **một** chỗ: bảng ramdisk ([`crate::ramdisk::HELLO`]). Nhờ
+/// vậy `hello` vừa là mục `0` của `run <tên>`, vừa là ELF của pha probe, mà ảnh **không** có bản
+/// sao byte nào (cùng khuôn `KT-432c` của aarch64).
+const ELF: &[u8] = crate::ramdisk::HELLO;
 
 /// VA **liên kết** của probe — trùng `Program::at(0x7040_0000)` trong `build.rs`. Kiểm đích danh
 /// để một thay đổi linker script không lặng lẽ đổi bằng chứng.
-const PROBE_BASE: u64 = 0x7040_0000;
-/// Đỉnh stack CPL3 của probe — **một** trang 4 KiB (`0x7060_0000..0x705F_F000`), nằm trong
+const PROBE_BASE: u64 = crate::ramdisk::PROBE_VA;
+/// Đỉnh stack CPL3 của probe — **một** trang 4 KiB (`0x705F_F000..0x7060_0000`), nằm trong
 /// `userload::USER_WINDOW_BASE..USER_WINDOW_END` và **trên** mọi segment của probe.
-const PROBE_STACK_TOP: u64 = 0x7060_0000;
+const PROBE_STACK_TOP: u64 = crate::ramdisk::PROBE_STACK_TOP;
 /// Số trang stack của probe — **một** (yêu cầu mốc 1).
 const STACK_PAGES: usize = 1;
 /// Nhãn VSpace của probe (`VSpace::create` ghi nó vào log chẩn đoán, không phải danh tính).
@@ -151,14 +163,16 @@ extern "C" {
 // Chạy — gọi từ `shellpath::finish` (CPL0, sau TAP 40): nạp ELF rồi `iretq` xuống CPL3
 // ---------------------------------------------------------------------------------------------
 
-/// Chạy **toàn bộ** mốc 1: nạp ELF probe + stack một trang, in bằng chứng nạp, rồi `iretq` xuống
-/// CPL3. **Không trả về** — `Exit` của probe quay lại [`done`] (điểm về CPL0), rồi
-/// `bootchain::run` chạy nốt chuỗi boot rồi in marker + halt.
+/// Chạy **toàn bộ** mốc 1: nạp ELF probe + stack một trang (**và** chương trình thứ hai của
+/// ramdisk — `KT-452`), in bằng chứng nạp, rồi `iretq` xuống CPL3. **Không trả về** — `Exit` của
+/// probe quay lại [`done`] (điểm về CPL0), rồi pha **ramdisk** (`KT-452`) chạy `run <tên>` và
+/// cuối cùng `bootchain::run` chạy nốt chuỗi boot rồi in marker + halt.
 ///
 /// Gọi từ `shellpath::finish` — ngay sau TAP 40 và **trước** mọi pha dựng lại `Machine`
 /// (`dispatch`/`coresmp` gọi `core_bridge::init`): TCB mà pha shell để lại (`Inactive`) chỉ còn
-/// sống tới đó. VSpace của probe tiêu **7** frame arena, nên `BOOT_ARENA_FRAMES` đã nâng 64 → 80
-/// (đo được: chuỗi boot cũ dùng **64/64** frame; xem `bootpt.rs`).
+/// sống tới đó. VSpace của probe tiêu **7** frame arena (`hello` 2 ELF + 1 stack + 4 bảng trang);
+/// `hi` của `KT-452` tiêu thêm **4** (2 ELF + 1 stack + 1 bảng trang lá) nên `BOOT_ARENA_FRAMES`
+/// đã nâng 64 → 80 (đo được: chuỗi boot cũ dùng **64/64** frame; xem `bootpt.rs`).
 ///
 /// Mọi lỗi bố cục/nạp/TCB là `PANIC` **có tên** (fail-loud; không chạy tiếp với chương trình
 /// nửa nạp và không `halt` mù).
@@ -307,6 +321,14 @@ fn load(console: &mut Console) -> bool {
                 return false;
             }
         };
+    // ---- 4) **KT-452** (`D2-314`, mốc 2a) — chương trình **thứ hai** của ramdisk (`hi`) vào
+    // **cùng** `VSpace`: đây là nơi **duy nhất** còn `&mut VSpace`, nên bảng hai chương trình
+    // phải nạp xong **trước** lần `iretq` đầu tiên (pha `run <tên>` chỉ còn `CR3` + bảng số đo).
+    // `record_hello` ghi số đo của `hello` **từ chính lần nạp này** — không nạp lần hai.
+    crate::ramdisk::record_hello(&loaded, stack_bytes);
+    if !crate::ramdisk::load(&mut vs, &mut arena, console) {
+        return false;
+    }
     // Ảnh mới map xong: `activate` để đường `iretq` sau này chắc chắn dùng bảng vừa sửa.
     let boot_root = vs.boot_root();
     vs.activate();
@@ -412,7 +434,19 @@ fn done(console: &mut Console, code: u64) -> ! {
         "umode: elf exec (DebugPutStr+Clock+Exit)",
         ok,
     );
-    crate::bootchain::run(console)
+    // **KT-452** (`D2-314`, mốc 2a) — TAP 44 xanh ⇒ vào pha **ramdisk** (`run <tên>` trên đường
+    // shell). Hết script mới trả chuỗi boot về `bootchain::run`: `Exit` của chương trình ramdisk
+    // **không** halt cả máy (đúng yêu cầu "quay lại shellpath sau `Exit`").
+    let reuse = (tcb != NO_OBJ).then_some(tcb);
+    crate::ramdisk::start(console, reuse, ok)
+}
+
+/// `CR3` (PA bảng gốc) của `VSpace` probe.
+///
+/// **KT-452** — pha **ramdisk** nạp lại giá trị này để chạy hai chương trình trong bảng trên
+/// **cùng** bảng trang đã map (`run <tên>` không dựng `VSpace` thứ hai ⇒ không tiêu thêm frame).
+pub fn probe_root() -> u64 {
+    ROOT.load(Ordering::Acquire)
 }
 
 /// `true` ⇔ **mọi** điều kiện đo được của mốc 1 đúng (TAP 44 chỉ xanh khi hàm này `true`).

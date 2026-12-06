@@ -26,7 +26,9 @@
 #      KT-318 2 ca scheduler (priority tĩnh + sleep/wake) + **KT-326 1 ca DHCP** +
 #      **KT-328 2 ca mạng (ICMP + DNS)** + **KT-336a 1 ca khoá MCS bọc IRQ** = 34;
 #      **KT-421c** (`D2-271`) xoá **5** TAP mạng (`16/17`, `31..33`) ⇒ `1..50` → **45**: dải
-#      `18..30` dời **−2** (`16..28`), dải `34..50` dời **−5** (`29..45`));
+#      `18..30` dời **−2** (`16..28`), dải `34..50` dời **−5** (`29..45`)); **KT-432b**
+#      (`D2-296`) thêm TAP **44** ELF probe CPL3 ⇒ **44**; **KT-452** (`D2-314`) thêm TAP **45**
+#      `umode: ramdisk run` (bảng **hai** chương trình + `run <tên>`) ⇒ **45**);
 #   2. đúng 1 `# viFastOs x86_64: boot ok` (marker **nguyên văn**, in sau khi mọi TAP xanh);
 #   3. đúng 1 `# conf image: build=<16 hex> text=<len>`, build/text **khớp ELF** (D2-80);
 #   4. **KT-261** — đúng **6** dòng `# exc: vec=… err=… rip=… cs=0x8 rflags=…`: `#BP` 3/err 0,
@@ -146,9 +148,11 @@ QEMU_MIN_MINOR=2
 TIMEOUT_DS=200 # 20 s/boot (D2-72 Q10), đơn vị 0,1 s
 P_NUM=5        # p = 0,5 % = 5/1000 — K5' chốt N = 600 (D2-149) ⇒ n ≥ 3/p = 600 (D2-24)
 P_DEN=1000
-TAP_TESTS=44   # **KT-432b** (`D2-296`) — 43 + 1: TAP **44** `umode: elf exec (DebugPutStr+Clock+Exit)`.
-               # (`vifast-kbin-x86_64/src/main.rs::TAP_TESTS` = `45 + cfg!(feature = "gpu")` với
-               # soak **không** bật `gpu` ⇒ 45) và `EXPECT_TESTS` của `run-x86_64.sh`; số này bị
+TAP_TESTS=45   # **KT-452** (`D2-314`, mốc 2a parity x86_64) — 44 + 1: TAP **45**
+               # `umode: ramdisk run` (bảng tĩnh **hai** chương trình `{tên, bytes}` trong ảnh +
+               # lệnh `run <tên>` chạy CPL3 rồi **quay lại** chuỗi kiểm sau `Exit`; ca âm tên lạ
+               # `err=NoSuchProgram`). (`vifast-kbin-x86_64/src/main.rs::TAP_TESTS` = `45` với
+               # soak **không** bật `gpu`) và `EXPECT_TESTS` của `run-x86_64.sh`; số này bị
                # `lib/tap-parity.sh` khoá chéo `soak==run==kbin` nên **không** phải nguồn thứ hai.
                # Lịch sử: KT-341b dừng ở 47 (2 ca procsrv 46/47) suốt Peak 2 nên soak ĐỎ vì lệch
                # 47 ↔ 50 (`D2-263`). **KT-413** thêm 48/49 → **43/44** sau `KT-421c`
@@ -607,7 +611,7 @@ check_boot_log() {
 
     # **KT-341** — shell sản phẩm dùng chung: dòng tổng hợp do **kernel** in (không phải lời
     # shell) phải có đủ bằng chứng prompt/help/echo/exit + `user_cs=1` (thật sự từ CPL3). Bốn TAP
-    # 44/45 ở trên đã đòi đủ số dòng `ok`; dòng này chốt **nội dung** của phép đo.
+    # 37..40 ở trên đã đòi đủ số dòng `ok`; dòng này chốt **nội dung** của phép đo.
     n="$(grep -cE '^# shell: exit code=0 state=0 puts=[1-9][0-9]* bytes=[1-9][0-9]* hash=0x[0-9a-f]{16} prompt=1 help=1 echo=1 exit_line=1 .*user_cs=1 ' "$log" || true)"
     [ "${n:-0}" -eq 1 ] || {
         echo "# dòng '# shell: exit code=0 … prompt=1 help=1 echo=1 exit_line=1 … user_cs=1' xuất hiện ${n:-0} lần, cần đúng 1"
@@ -662,7 +666,9 @@ check_boot_log() {
     for line in \
         'ok 41 - core smp 4 hart' \
         'ok 42 - core smp sleep migrate' \
-        'ok 43 - smep/smap: bat va ca am'; do
+        'ok 43 - smep/smap: bat va ca am' \
+        'ok 44 - umode: elf exec (DebugPutStr+Clock+Exit)' \
+        'ok 45 - umode: ramdisk run'; do
         n="$(grep -Fxc "$line" "$log" || true)"
         [ "${n:-0}" -eq 1 ] || {
             echo "# dòng '$line' xuất hiện ${n:-0} lần, cần đúng 1"
@@ -679,6 +685,78 @@ check_boot_log() {
         echo "# dòng '# smep/smap: … hardened=1' đúng ${n_hard:-0}/${n_all:-0} dòng, cần 2/2 (kmain + sec_probe)"
         bad=1
     fi
+
+    # (11c) **KT-452** (`D2-314`, mốc 2a parity x86_64) — pha **ramdisk** + lệnh `run <tên>`:
+    # bảng `{tên, bytes}` **hai** chương trình trong ảnh (`# umode: ramdisk table entries=2 …`),
+    # lệnh của đường shell đi qua đúng vòng lệnh (`shellpath> run …`), ca âm **có tên**
+    # (`# umode: ramdisk run name=nosuch ok=0 err=NoSuchProgram` — **không** PANIC), và chương
+    # trình **thứ hai** chạy ở CPL3 (`# umode: ramdisk run name=hi … exit=0 … ok=1`). Ảnh mất pha
+    # này mà vẫn in đủ 45 dòng `ok` (in lặp ca cũ) ⇒ soak ĐỎ.
+    n="$(grep -cE '^# umode: ramdisk load name=hi entry=0x70800000 ' "$log" || true)"
+    [ "${n:-0}" -eq 1 ] || {
+        echo "# dòng '# umode: ramdisk load name=hi entry=0x70800000 …' xuất hiện ${n:-0} lần, cần đúng 1 (KT-452)"
+        bad=1
+    }
+    n="$(grep -cE '^# umode: ramdisk table ' "$log" || true)"
+    [ "${n:-0}" -eq 1 ] || {
+        echo "# dòng '# umode: ramdisk table …' xuất hiện ${n:-0} lần, cần đúng 1 (KT-452)"
+        bad=1
+    }
+    for want in "entries=2" "names=hello,hi" "ok=1"; do
+        grep -E '^# umode: ramdisk table ' "$log" | grep -Fq "$want" || {
+            echo "# dòng '# umode: ramdisk table' không có '$want' (bảng phải có hai chương trình)"
+            bad=1
+        }
+    done
+    for want in 'hello_bytes=[1-9][0-9]*' 'hi_bytes=[1-9][0-9]*' \
+        'hello_pages=[1-9][0-9]*' 'hi_pages=[1-9][0-9]*'; do
+        grep -E '^# umode: ramdisk table ' "$log" | grep -qE " $want( |$)" || {
+            echo "# dòng '# umode: ramdisk table' thiếu '$want' (chương trình chưa nạp / bytes = 0)"
+            bad=1
+        }
+    done
+    for want in 'shellpath> run hello' 'shellpath> run nosuch' 'shellpath> run hi'; do
+        n="$(grep -Fxc "$want" "$log" || true)"
+        [ "${n:-0}" -eq 1 ] || {
+            echo "# dòng '$want' xuất hiện ${n:-0} lần, cần đúng 1 (lệnh run của đường shell)"
+            bad=1
+        }
+    done
+    n="$(grep -cE '^# umode: ramdisk run name=nosuch ok=0 err=NoSuchProgram$' "$log" || true)"
+    [ "${n:-0}" -eq 1 ] || {
+        echo "# dòng '# umode: ramdisk run name=nosuch ok=0 err=NoSuchProgram' xuất hiện ${n:-0} lần, cần đúng 1 (ca âm có tên)"
+        bad=1
+    }
+    n="$(grep -cE '^# umode: ramdisk run name=hi bytes=[1-9][0-9]* pages=[1-9][0-9]* ' "$log" || true)"
+    [ "${n:-0}" -eq 1 ] || {
+        echo "# dòng '# umode: ramdisk run name=hi bytes=… pages=…' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    }
+    for want in "exit=0" "state=Inactive" "ok=1"; do
+        grep -E '^# umode: ramdisk run name=hi ' "$log" | grep -Fq "$want" || {
+            echo "# dòng '# umode: ramdisk run name=hi' không có '$want'"
+            bad=1
+        }
+    done
+    hi_line="$(grep -E '^# umode: ramdisk run name=hi ' "$log" || true)"
+    hi_puts="$(printf '%s\n' "$hi_line" | sed -n 's/.* puts=\([0-9][0-9]*\) .*/\1/p')"
+    [ -n "$hi_puts" ] && [ "$hi_puts" -ge 2 ] || {
+        echo "# dòng '# umode: ramdisk run name=hi' có puts='${hi_puts:-none}', cần ≥ 2 (DebugPutStr từ CPL3)"
+        bad=1
+    }
+    n="$(grep -cE '^# umode: ramdisk summary ' "$log" || true)"
+    [ "${n:-0}" -eq 1 ] || {
+        echo "# dòng '# umode: ramdisk summary …' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    }
+    grep -E '^# umode: ramdisk summary ' "$log" | grep -qE ' runs=[2-9][0-9]* ' || {
+        echo "# dòng '# umode: ramdisk summary' không có 'runs=<số>' (chưa chạy đủ hai chương trình)"
+        bad=1
+    }
+    grep -E '^# umode: ramdisk summary ' "$log" | grep -qE ' neg=[1-9][0-9]* ' || {
+        echo "# dòng '# umode: ramdisk summary' không có 'neg=<số>' (ca âm có tên chưa chạy)"
+        bad=1
+    }
 
     # (12) không PANIC nào (in cả dòng thụt đầu dòng — fail-closed).
     n="$(grep -cE '^[[:space:]]*PANIC' "$log" || true)"
@@ -698,7 +776,7 @@ selftest() {
     good="$tmp/good.log"
     cat >"$good" <<'EOF'
 TAP version 13
-1..44
+1..45
 # conf image: build=0123456789abcdef text=135168
 # viFastOs x86_64: long mode cr0=0x0000000080000011 cr4=0x0000000000000020 cr3=0x0000000000116000 efer=0x0000000000000d00 lma=1
 # viFastOs x86_64: boot eax=0x00000000 ebx=0x00001580 pvh_magic=0x336ec578 pvh_ok=1
@@ -855,6 +933,27 @@ ok 43 - smep/smap: bat va ca am
 # umode: exec entry=0x70400000 bytes=8528 segs=2 clock=26011000 ok=1
 # umode: exec probe cr3=0x214000 pages=2 stack_top=0x70600000 stack=0x705ff000+4096 syscalls=5 puts=2 clock1=25811000 clock2=26011000 exit=0 exit_seen=1 bad_entry=0 user_cs=1 tcb=25 state=Inactive neg_magic=2 neg_machine=20 neg_empty=1
 ok 44 - umode: elf exec (DebugPutStr+Clock+Exit)
+# KT-452 — TAP 45: ramdisk hai chương trình + lệnh `run <tên>` (quay lại chuỗi kiểm sau `Exit`).
+# umode: ramdisk load name=hi entry=0x70800000 bytes=8520 base=0x70800000 end=0x70802000 segs=2 elf_pages=2 stack_pages=1 stack_top=0x70810000 stack=0x7080f000+4096 frames_before=55 frames_added=4 frames_used=59 frames_total=80 frames_left=21 ok=1
+# umode: ramdisk table entries=2 names=hello,hi hello_bytes=8528 hi_bytes=8520 hello_pages=3 hi_pages=3 frames_used=59 frames_total=80 frames_left=21 ranges_max=8 ok=1
+shellpath> run hello
+# umode: ramdisk cmd=run name=hello entry=0x70400000 bytes=8528 pages=3 stack_top=0x70600000 frames_left=21 ok=1
+# umode: ramdisk exec name=hello entry=0x70400000 sp=0x70600000 cs=0x23 ss=0x1b rflags=0x202 cr3=0x216000 tcb=25
+# elfprobe: EL0 up
+# elfprobe: clock ok
+# umode: ramdisk exit name=hello code=0 nr=14
+# umode: ramdisk run name=hello bytes=8528 pages=3 entry=0x70400000 exit=0 puts=2 clock1=45552000 clock2=45609000 tcb=25 state=Inactive frames_left=21 ok=1
+shellpath> run nosuch
+# umode: ramdisk run name=nosuch ok=0 err=NoSuchProgram
+shellpath> run hi
+# umode: ramdisk cmd=run name=hi entry=0x70800000 bytes=8520 pages=3 stack_top=0x70810000 frames_left=21 ok=1
+# umode: ramdisk exec name=hi entry=0x70800000 sp=0x70810000 cs=0x23 ss=0x1b rflags=0x202 cr3=0x216000 tcb=25
+# hi: EL0 up
+# hi: clock ok
+# umode: ramdisk exit name=hi code=0 nr=14
+# umode: ramdisk run name=hi bytes=8520 pages=3 entry=0x70800000 exit=0 puts=2 clock1=51449000 clock2=51474000 tcb=25 state=Inactive frames_left=21 ok=1
+# umode: ramdisk summary runs=2 neg=1 table=1 chain=1 frames_left=21
+ok 45 - umode: ramdisk run
 # viFastOs x86_64: boot ok
 # viFastOs x86_64: halt
 EOF
@@ -1191,6 +1290,16 @@ EOF
     sed 's/^ok 42 - core smp sleep migrate$/ok 44 - core smp nhan-khac/' \
         "$good" >"$tmp/bd.log" || true
     neg "TAP 44 sai nhãn (không phải 'core smp sleep migrate')" "$tmp/bd.log"
+
+    # **KT-452** (`D2-314`, mốc 2a) — hai ca âm của pha **ramdisk**: (i) mất ca âm **có tên**
+    # (`err=NoSuchProgram`) — bộ đọc không còn chứng minh "tên lạ bị từ chối có mã, không PANIC";
+    # (ii) TAP 45 sai nhãn — số `ok` vẫn đủ 45 nhưng **nội dung** ca không còn là hợp đồng. Cả hai
+    # phải ĐỎ.
+    grep -v -F '# umode: ramdisk run name=nosuch ok=0 err=NoSuchProgram' "$good" >"$tmp/be.log" || true
+    neg "thiếu ca âm có tên của ramdisk ('err=NoSuchProgram')" "$tmp/be.log"
+
+    sed 's/^ok 45 - umode: ramdisk run$/ok 45 - umode: ramdisk nhan-khac/' "$good" >"$tmp/bf.log" || true
+    neg "TAP 45 sai nhãn (không phải 'umode: ramdisk run')" "$tmp/bf.log"
 
     # **KT-413c** — ca **dương** hồi quy cho schema nhiều hart **mới**: đổi `picks`/`first` (vẫn
     # đúng schema + bất biến `double=0`, mọi hart ≥ 1, `distinct >= 2`) **phải XANH**. Nếu ĐỎ thì
