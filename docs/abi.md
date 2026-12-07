@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 # ABI v2 — tài liệu sinh tự động
 
-SINH TỰ ĐỘNG bởi `v2/tools/vifast-gen` từ `spec/abi.toml` — **đừng sửa tay** (`gen-check` sẽ bắt).
+SINH TỰ ĐỘNG bởi `tools/vifast-gen` từ `spec/abi.toml` — **đừng sửa tay** (`gen-check` sẽ bắt).
 `status = 'APPROVED'` · `abi_version = 1`
 
 ## Syscall (0..15)

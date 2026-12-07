@@ -1,10 +1,30 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# KT-400 (D2-259) — cây mã v1 đã gỡ khỏi `main`; bản gốc bất biến ở tag `v1-archive`
-# (`ca2eaf5`). Repo **không còn workspace v1** (`crates/`).
-#
-# Workspace duy nhất của dòng OS là **`v2/Cargo.toml`**. Mọi lệnh cargo phải dùng
-# `--manifest-path v2/Cargo.toml` (hoặc chạy qua `./v2/bin/v2`); tệp này chỉ giữ một
-# workspace rỗng để `cargo <lệnh>` từ gốc repo vẫn hợp lệ và **không** quay lại quét v1.
+# Workspace của v2 — tách hẳn workspace v1 (crates/) đã đóng băng (D2-26).
 [workspace]
 resolver = "2"
-members = []
+exclude = ["kernel"]
+members = [
+    "lib/vifast-abi",
+    "lib/vifast-alloc",
+    "lib/vifast-objmem",
+    "lib/vifast-pte",
+    "lib/vifast-scenario",
+    "lib/vifast-sync",
+    "lib/vifast-traceformat",
+    "lib/vifast-elf",
+    "lib/vifast-fs",
+    "lib/vifast-idl",
+    "lib/vifast-ring",
+    "lib/vifast-vfs",
+    "lib/vifast-virtio",
+    "lib/vifast-fsutil",
+    "lib/vifast-net",
+    "tools/vifast-agentctl",
+    "sim/vifast-sim",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.100.0"
+license = "MIT OR Apache-2.0"

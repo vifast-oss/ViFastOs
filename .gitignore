@@ -13,7 +13,7 @@ target-task/
 # KT-331 / D2-230: **cấm** commit raw log soak `run-soak-*/boot-*.log` (chỉ commit tóm tắt:
 # summary.txt, build-inputs, sha256, mẫu log lỗi nếu đỏ). Dòng `run-*/` ngay dưới đã phủ mọi
 # thư mục `run-*`; dòng riêng này ghim đúng quy ước D2-230 để người đọc thấy chủ đích.
-v2/agent/JOURNAL/**/run-soak-*/boot-*.log
+agent/JOURNAL/**/run-soak-*/boot-*.log
 
 # D2-259 (chuẩn bị W1): tài nguyên nặng của máy đo — KHÔNG commit.
 # `review/video/` ~2,0 GB (1.504 tệp dựng video) và `review/work/` (snapshot/zip cục bộ) đang
@@ -24,22 +24,23 @@ out-b.log
 __tmp.json
 
 # KT-179: không commit ảnh đĩa / ảnh kernel / log từng boot vào JOURNAL
-v2/agent/JOURNAL/**/*.img
-v2/agent/JOURNAL/**/*.bin
-v2/agent/JOURNAL/**/run-*/
-v2/agent/JOURNAL/**/soak/
-v2/agent/JOURNAL/**/parity/
-v2/agent/JOURNAL/**/persist/
-v2/agent/JOURNAL/**/ktest-matrix/
+agent/JOURNAL/**/*.img
+agent/JOURNAL/**/*.bin
+agent/JOURNAL/**/run-*/
+agent/JOURNAL/**/soak/
+agent/JOURNAL/**/parity/
+agent/JOURNAL/**/persist/
+agent/JOURNAL/**/ktest-matrix/
 
 # **`KT-423f`/`KT-423j`** (2026-12-03) — tệp rác do thử nghiệm QEMU monitor/FIFO cục bộ sinh ra ở gốc repo.
 fifo
 fifo*
 mon.out
 *.mon.out
-v2/docs/.kt243-l6.*
-v2/agent/JOURNAL/.kt243-l6.*
-v2/kernel/target-rv/
-v2/kernel/target-rv2/
-v2/kernel/target-a64/
-v2/kernel/target-x64/
+docs/guides/.kt243-l6.*
+agent/JOURNAL/.kt243-l6.*
+# **KT-467** — mã OS ra gốc repo: target dir riêng của từng arch (KT-464) khai **theo mẫu**
+# để đúng ở mọi độ sâu (`kernel/target-rv/`, `target-a64/`, …).
+target-rv*/
+target-a64/
+target-x64/

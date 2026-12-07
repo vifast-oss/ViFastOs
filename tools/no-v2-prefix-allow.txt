@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# KT-466/KT-467 (D2-320 Đợt B) — khai báo **legacy/fixture** cho `check-no-v2-prefix.py`.
+#
+# Mỗi dòng 3 cột TAB:  <tệp tương đối cây mã>	<trần>	<lý do>
+#
+# `trần` là **số mục được khai báo tối đa** của tệp đó (ratchet): `hits` không tính các mục này,
+# nhưng lệch trần — kể cả **giảm** — là ĐỎ, buộc cập nhật tệp này cùng lúc với mã.
+#
+# **TRẠNG THÁI SAU `KT-467`: RỖNG (0 dòng khai báo).** Đây là đích của `D2-320`: sau khi `git mv`
+# `v2/*` ra gốc repo, **không** còn đường dẫn `v2/…` nào ở vị trí thực thi (62 hit của 16 tệp đã
+# được sửa path-only) và **không** còn hằng đường dẫn Python `"v2/…"` (698 mục đã về 0 — cổng đo
+# bằng `--strict-paths`, bước 93 của `vifast check`).
+#
+# Thêm lại một dòng ở đây = **mở lại nợ** path-only: chỉ làm khi có lý do thật + task được duyệt.

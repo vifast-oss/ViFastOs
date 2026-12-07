@@ -1,0 +1,784 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# `test/mutants.toml` — **danh sách đột biến** của vòng kiểm (KT-403, D2-259; thiết kế §9.9).
+#
+# Thay 43 **khai báo** feature `mut-*` ad-hoc (23 đột biến phân biệt, khai báo ở nhiều crate)
+# + `selfbreak` bằng MỘT manifest + lệnh `v2 mutants`.
+#
+# Cơ chế (`tools/mutants.py`):
+#   - `kind = "feature"`: trên **bản COPY** của cây (D2-113F: không bao giờ sửa cây thật)
+#     lật mọi `feature = "<id>"` → `all()` và `not(feature = "<id>")` → `any()`;
+#     phải có ≥ 1 điểm cfg, nếu không ⇒ `E_STALE` (đột biến đã chết, sửa manifest).
+#   - `kind = "script"`: chạy thẳng lệnh (self-test tự bảo vệ cây thật).
+#   - Đòi ĐỎ (trừ `expect = "pass"`) **và** marker khớp ⇒ `KILLED`; Đỏ mà marker sai
+#     ⇒ `E_WRONG-REASON`; XANH ⇒ `SURVIVED` (đột biến sống = lỗ hổng bộ kiểm).
+#
+# `kind = "build"`: đột biến do `build.rs` cấp `--cfg` (hoặc do **đồ thị feature** Cargo) ⇒ trên
+# bản sao công cụ áp `patches` (`file`/`find`/`replace`); `find` không khớp ⇒ `E_STALE`.
+#
+# **KT-403 r2 (D2-259)** — 43 khai báo feature `mut-*` ad-hoc trong 7 `Cargo.toml` đã **gỡ**;
+# manifest là **nguồn duy nhất**. `declarations = 43` = số khai báo đã thay thế (đóng băng tại
+# `67b4ee2a`); `--lint` đỏ nếu còn khai báo `mut-*` nào (`E_LEFTOVER`) hoặc `covered != 43`.
+# Mọi mục `wired = true` ⇒ `v2 mutants --all` không còn `E_UNWIRED`; `v2 nightly --all` chạy bước
+# `mutation` bằng chính `v2 mutants --all`.
+
+version = 1
+frozen_at = "2026-11-24"
+declarations = 60   # 43 khai báo `mut-*` ad-hoc **đã thay thế** (đóng băng tại `67b4ee2a`; nay = 0 trong cây)
+                    # + 3 đột biến **SMP 4 hart** mới của `KT-412` (2026-11-25, `mut-smp-*`)
+                    # + 3 đột biến **SMP tầng 2 / range shootdown** của `KT-415` (2026-11-26,
+                    #   `mut-tier2-*` + `mut-range-pages-one`)
+                    # + 3 đột biến **ring trace `.corespace`** của `KT-408`/`KT-408b` (2026-11-26,
+                    #   `mut-ring-*` — nợ §4 mục 4 của journal `kt408-kernelstore-ring.md`)
+                    # + 1 đột biến **`Machine::dispatch` trên TCB thật** của `KT-413c` (2026-11-26,
+                    #   `mut-dispatch-no-preempt` — D2-261)
+                    # + 2 đột biến **dispatch invocation `KT-417`** của `KT-417b` (2026-11-26, đóng
+                    #   `Q6` theo `D2-262` mục 4: `mut-cnode-mutate-rotate-noop`,
+                    #   `mut-notif-bind-unbind-noop`)
+                    # + 2 đột biến **bảng IOVA/teardown `KT-419b`** của `KT-419f` (2026-12-02,
+                    #   `mut-io-*`: `mut-io-attach-no-busy`, `mut-io-frame-free-gate`)
+                    # + 1 đột biến **fault event IOMMU** của `KT-419g` (2026-12-02,
+                    #   `mut-iommu-no-fault` — `record_fault` bỏ ghi nhận ⇒ TAP 3 `ktest-iommu` ĐỎ)
+                    # + **`KT-427`** (`D2-280`, 2026-12-04) — **2 mục TÁI NEO U-mode** thay 2 mục
+                    #   `KT-422c` đã xoá (`mut-df-round-up` → `user/fssrv` `statfs`;
+                    #   `mut-net-one-caller` → `user/netsrv` `open`): `kind = "build"` +
+                    #   `patches` mã nguồn U-mode, suite **host** mới; `covered` 58 → 60 (khớp
+                    #   `declarations` — 0 nới ngưỡng, 0 xoá mục nào khác).
+
+[[suite]]
+id = "selfbreak"
+command = "bash test/rules/selfbreak.sh"
+marker = "^# selfbreak: 5/5 ca phá ĐỎ"
+
+[[suite]]
+id = "ktest-aarch64"
+command = "bash test/boot/run-aarch64.sh 1"
+marker = "^not ok |^FAIL|không khớp"
+
+[[suite]]
+id = "ktest-x86_64"
+command = "bash test/boot/run-x86_64.sh 1"
+marker = "^not ok |^FAIL|không khớp"
+
+[[suite]]
+id = "ktest-riscv64"
+command = "bash test/boot/ktest.sh"
+marker = "^not ok |^FAIL|không khớp"
+
+# **`KT-419g`** (`D2-275` §2) — ảnh `ktest-iommu` (virtio-iommu + virtio-rng sau IOMMU + fault
+# `REPORT_FAULT`), **chỉ chạy được trên QEMU riscv64** (cần OpenSBI + `-device virtio-iommu-pci`):
+# suite này gọi runner ảnh kiểm như `ktest-riscv64`; marker của mục `mut-iommu-no-fault` chỉ đúng
+# hàng `ktest-iommu` để đỏ do hạ tầng/ảnh khác không bị tính là KILLED.
+[[suite]]
+id = "ktest-iommu"
+command = "bash test/boot/ktest.sh 1 1"
+marker = "^not ok - ktest-iommu |^not ok "
+
+[[suite]]
+id = "l1-host"
+command = "bash tools/l1-tier.sh --tier smoke"
+marker = "MISMATCH|^not ok "
+
+# **KT-403 r2** — hai đột biến `mut-drop-nb-no-waiter`/`mut-state-before-cap` sống trong **unit
+# test** của `kernel/vifast-core` (`nb_queue_tests.rs`, KT-342b). Suite này chạy trực tiếp các
+# ca đó: `l1-tier --tier smoke` KHÔNG thấy chúng (nó chạy `vifast-sim --test l1_k1c`, không chạy
+# unit test của crate core) — trước đây manifest ghi `l1-host` nên `--all` sẽ báo SURVIVED oan.
+[[suite]]
+id = "core-host"
+command = "cargo test --manifest-path kernel/Cargo.toml -p vifast-core --lib nb_queue"
+marker = "test result: FAILED|panicked at|^not ok "
+
+# **KT-408b** — suite host cho **ring trace `.corespace`**: bốn ca `kt408_*` của `KT-408`
+# (`store` phủ 23 bảng, byte-level bản ghi 32 B, `set_harts`, `Copy`/`Meta`). Chạy trực tiếp
+# test của crate (không QEMU) nên 3 đột biến `mut-ring-*` được chấm đúng chỗ; `marker` từng mục
+# chỉ đúng **tên ca** phải đỏ (đỏ do hạ tầng/compile không bị tính là KILLED).
+[[suite]]
+id = "core-ring-host"
+command = "cargo test --manifest-path kernel/Cargo.toml -p vifast-core --lib kt408"
+marker = "test result: FAILED|panicked at|^not ok "
+
+# **KT-415** — hai suite **host** cho tầng 2 (`HartTier2`) và range shootdown (`range_pages`).
+# Chạy trực tiếp test của crate (không QEMU) nên đột biến ở `vifast-plat-common`/`vifast-plat-aarch64`
+# được chấm đúng chỗ, không phụ thuộc boot.
+# **KT-417b (`D2-262` mục 4, đóng `Q6`)** — suite **host** cho dispatch invocation `KT-417`
+# (`CNode.{Mutate,Rotate}`, `Tcb.{Bind,Unbind}Notification`). Chạy đúng tệp ca `invoke417_tests`
+# của crate (không QEMU) nên hai đột biến `mut-cnode-mutate-rotate-noop`/`mut-notif-bind-unbind-noop`
+# bị chấm **đúng lý do** (panik của `assert_eq!` trong ca, không phải đỏ do hạ tầng).
+[[suite]]
+id = "core-invoke417-host"
+command = "cargo test --manifest-path kernel/Cargo.toml -p vifast-core --lib invoke417"
+marker = "test result: FAILED|panicked at|^not ok "
+
+# **`KT-419`** (`D2-269`) — ca âm bắt buộc #1 ở tầng **host**: `Ack` phải bật lại line
+# (`FakeEnv` ghi lại `irq_line_set`). Đột biến `mut-irq-no-ack` bỏ đúng lượt đó ⇒ ca
+# `irq419_tests::ack_moi_bat_lai_line` ĐỎ (không phải chỉ bộ đếm).
+[[suite]]
+id = "core-irq419-host"
+command = "cargo test --manifest-path kernel/Cargo.toml -p vifast-core --lib irq419"
+marker = "test result: FAILED|panicked at|^not ok "
+
+# **`KT-419f`** (`D2-274` mục 1) — suite **host** cho bảng IOVA 816 B (`core_io.rs`): chạy đúng
+# tệp ca `io419b` của crate (không QEMU, không ảnh) nên hai đột biến `mut-io-*` bị chấm **đúng ca**
+# (`attach_hai_lan_va_bdf_trung_busy`, `frame_free_gate_io_maps`), không phải đỏ do hạ tầng.
+[[suite]]
+id = "core-io419b-host"
+command = "cargo test --manifest-path kernel/Cargo.toml -p vifast-core --lib io419b"
+marker = "test result: FAILED|panicked at|^not ok "
+
+# **`KT-427`** (`D2-280`) — hai suite **host** cho **crate U-mode** (`user/`), thay suite
+# `product-riscv64` của 2 đột biến đã mất mã bám. Chạy trên **bản sao đã vá** của
+# `kind = "build"` (không QEMU) nên rẻ và chấm đúng ca của crate, không đỏ vì hạ tầng.
+# `RUSTFLAGS='--cfg rt_alloc'` là cờ **bắt buộc** của `vifast-urt`/`vifast-virtio-u` (thiếu ⇒
+# `compile_error!`), `RUST_MIN_STACK` lặp đúng `.cargo/config.toml` gốc (`_copy_tree` không copy
+# `.cargo/`); cả hai đã là cách `v2 check` / `steps_check.sh` chạy các crate này.
+[[suite]]
+id = "user-fssrv-host"
+command = "RUST_MIN_STACK=8388608 RUSTFLAGS='--cfg rt_alloc' cargo test --manifest-path user/Cargo.toml -p vifast-fssrv --test fs -- kt427_df_tong_block_khong_lam_tron_len"
+marker = "test result: FAILED|panicked at|^not ok "
+
+[[suite]]
+id = "user-netsrv-host"
+command = "RUST_MIN_STACK=8388608 RUSTFLAGS='--cfg rt_alloc' cargo test --manifest-path user/Cargo.toml -p vifast-netsrv --test e2e -- ca_19_socket_hai_caller_cung_luc"
+marker = "test result: FAILED|panicked at|^not ok "
+
+[[suite]]
+id = "plat-common-host"
+command = "cargo test --manifest-path kernel/Cargo.toml -p vifast-plat-common --test ipi_tier2"
+marker = "test result: FAILED|panicked at|^not ok "
+
+[[suite]]
+id = "plat-aarch64-host"
+command = "cargo test --manifest-path kernel/Cargo.toml -p vifast-plat-aarch64 --test vspace"
+marker = "test result: FAILED|panicked at|^not ok "
+
+[[suite]]
+id = "product-riscv64"
+command = "bash test/boot/product-riscv64.sh"
+marker = "^not ok |^FAIL|không khớp|không thấy vifast-fsutil"
+
+# **KT-403 r2** — ca âm đồ thị feature của chính runner (đột biến `mut-ktest-driver`): bản sao
+# được vá để khai báo lại nhãn cũ `net = ["ktest"]`; runner PHẢI xanh khi bắt được (expect=pass).
+[[suite]]
+id = "product-graph"
+command = "bash test/boot/product-riscv64.sh --negative feature-graph"
+marker = "^ok [0-9]+ - feature-graph: mut-ktest-driver bị bắt"
+
+# ── selfbreak: ca phá cho 5 luật máy K6 (KT-80) — phải PASS (`expect = "pass"`).
+[[mutant]]
+id = "selfbreak"
+title = "Ca phá 5 luật máy K6 (chạy trên bản copy, cây thật không đổi)"
+kind = "script"
+suite = "selfbreak"
+expect = "pass"
+wired = true
+why = "D2-113F: mỗi luật phải bắt được vi phạm của chính nó"
+
+[[mutant]]
+id = "mut-big-bss"
+title = "Đột biến `mut-big-bss`"
+kind = "feature"
+feature = "mut-big-bss"
+archs = ["aarch64"]
+crates = ["vifast-kbin-aarch64"]
+suite = "ktest-aarch64"
+expect = "red"
+wired = true
+# **KT-408c** — marker **riêng**: đỏ ĐÚNG lý do ngân sách (kiểm ngân sách bắt **trước** khi boot).
+# Marker chung của suite chỉ phủ `^not ok |^FAIL|không khớp` nên verdict cũ là `E_WRONG-REASON`
+# dù bộ kiểm có răng (`KT-403` §Phát hiện 2).
+marker = "budget-(aarch64|x86_64): .*VƯỢT"
+why = "bộ kiểm đã bắt được; manifest thay 43 khai báo feature ad-hoc (KT-403 r2)"
+
+[[mutant]]
+id = "mut-drop-nb-no-waiter"
+title = "Đột biến `mut-drop-nb-no-waiter`"
+kind = "feature"
+feature = "mut-drop-nb-no-waiter"
+archs = ["host"]
+crates = ["vifast-core"]
+suite = "core-host"
+expect = "red"
+wired = true
+why = "bộ kiểm đã bắt được; manifest thay 43 khai báo feature ad-hoc (KT-403 r2)"
+
+[[mutant]]
+id = "mut-harness-marker"
+title = "Đột biến `mut-harness-marker`"
+kind = "feature"
+feature = "mut-harness-marker"
+archs = ["aarch64"]
+crates = ["vifast-kbin-aarch64"]
+suite = "ktest-aarch64"
+expect = "red"
+wired = true
+why = "bộ kiểm đã bắt được; manifest thay 43 khai báo feature ad-hoc (KT-403 r2)"
+
+[[mutant]]
+id = "mut-info-r12"
+title = "Đột biến `mut-info-r12`"
+kind = "feature"
+feature = "mut-info-r12"
+archs = ["x86_64"]
+crates = ["vifast-kbin-x86_64"]
+suite = "ktest-x86_64"
+expect = "red"
+wired = true
+why = "bộ kiểm đã bắt được; manifest thay 43 khai báo feature ad-hoc (KT-403 r2)"
+
+[[mutant]]
+id = "mut-info-x1"
+title = "Đột biến `mut-info-x1`"
+kind = "build"
+feature = "mut-info-x1"
+archs = ["aarch64"]
+crates = ["vifast-kbin-aarch64"]
+patches = [
+    # **KT-408c** — `build.rs` đã đổi sang bảng `cargo::cfgs(&[("mut_info_x1", Some(...))])` từ
+    # KT-346 ⇒ `find` cũ (`if feature("MUT_INFO_X1") {`) không còn khớp (lint `E_STALE`). Ghim
+    # đúng điểm cfg hiện hành: bật cứng cfg của đột biến trong **bản sao**.
+    { file = "kernel/vifast-kbin-aarch64/build.rs", find = '("mut_info_x1", Some(cargo::feature("MUT_INFO_X1"))),', replace = '("mut_info_x1", Some(true)),' },
+]
+suite = "ktest-aarch64"
+# Đỏ đúng lý do = **TAP của khách** có `not ok` (đột biến đặt MessageInfo ở x1 ⇒ TAP 43/44 ĐỎ);
+# marker hẹp để đỏ do hạ tầng (thiếu ảnh, timeout) KHÔNG bị tính là KILLED.
+marker = "dòng 'not ok'"
+expect = "red"
+wired = true
+why = "build.rs cấp `--cfg mut_info_x1` cho shim U-mode; bản sao vá nhánh feature ⇒ TAP 43/44 ĐỎ"
+
+[[mutant]]
+id = "mut-ktest-driver"
+title = "Đột biến `mut-ktest-driver`"
+kind = "build"
+feature = "mut-ktest-driver"
+archs = ["riscv64"]
+evidence = "graph"
+crates = ["vifast-kbin-riscv64"]
+patches = [
+    { file = "kernel/vifast-kbin-riscv64/Cargo.toml", find = "[features]", replace = '''[features]
+mut-ktest-driver = ["vifast-plat-riscv64/ktest"]''' },
+]
+suite = "product-graph"
+expect = "pass"
+wired = true
+why = "đột biến ĐỒ THỊ feature: bản sao dựng lại nhãn cũ `net = [\"ktest\"]`; ca âm đồ thị của runner phải bắt"
+
+[[mutant]]
+id = "mut-leak-unlock"
+title = "Đột biến `mut-leak-unlock`"
+kind = "feature"
+feature = "mut-leak-unlock"
+archs = ["riscv64", "x86_64"]
+crates = ["vifast-kbin-riscv64", "vifast-kbin-x86_64", "vifast-plat-riscv64", "vifast-plat-x86_64"]
+suite = "ktest-riscv64"
+expect = "red"
+wired = true
+why = "bộ kiểm đã bắt được; manifest thay 43 khai báo feature ad-hoc (KT-403 r2)"
+
+[[mutant]]
+id = "mut-machine-bss"
+title = "Đột biến `mut-machine-bss`"
+kind = "feature"
+feature = "mut-machine-bss"
+archs = ["aarch64", "x86_64"]
+crates = ["vifast-kbin-aarch64", "vifast-kbin-x86_64", "vifast-plat-aarch64", "vifast-plat-x86_64"]
+suite = "ktest-aarch64"
+expect = "red"
+wired = true
+why = "bộ kiểm đã bắt được; manifest thay 43 khai báo feature ad-hoc (KT-403 r2)"
+
+[[mutant]]
+id = "mut-no-int80"
+title = "Đột biến `mut-no-int80`"
+kind = "feature"
+feature = "mut-no-int80"
+archs = ["x86_64"]
+crates = ["vifast-kbin-x86_64"]
+suite = "ktest-x86_64"
+expect = "red"
+wired = true
+why = "bộ kiểm đã bắt được; manifest thay 43 khai báo feature ad-hoc (KT-403 r2)"
+
+[[mutant]]
+id = "mut-no-ipi-invlpg"
+title = "Đột biến `mut-no-ipi-invlpg`"
+kind = "feature"
+feature = "mut-no-ipi-invlpg"
+archs = ["x86_64"]
+crates = ["vifast-kbin-x86_64", "vifast-plat-x86_64"]
+suite = "ktest-x86_64"
+expect = "red"
+wired = true
+why = "bộ kiểm đã bắt được; manifest thay 43 khai báo feature ad-hoc (KT-403 r2)"
+
+[[mutant]]
+id = "mut-no-irq"
+title = "Đột biến `mut-no-irq`"
+kind = "feature"
+feature = "mut-no-irq"
+archs = ["aarch64", "riscv64", "x86_64"]
+crates = ["vifast-kbin-aarch64", "vifast-kbin-riscv64", "vifast-kbin-x86_64", "vifast-plat-aarch64", "vifast-plat-riscv64", "vifast-plat-x86_64"]
+suite = "ktest-riscv64"
+expect = "red"
+wired = true
+why = "bộ kiểm đã bắt được; manifest thay 43 khai báo feature ad-hoc (KT-403 r2)"
+
+[[mutant]]
+id = "mut-no-irq-restore"
+title = "Đột biến `mut-no-irq-restore`"
+kind = "feature"
+feature = "mut-no-irq-restore"
+archs = ["aarch64", "x86_64"]
+crates = ["vifast-kbin-aarch64", "vifast-kbin-x86_64", "vifast-plat-aarch64", "vifast-plat-x86_64"]
+suite = "ktest-aarch64"
+expect = "red"
+wired = true
+why = "bộ kiểm đã bắt được; manifest thay 43 khai báo feature ad-hoc (KT-403 r2)"
+
+[[mutant]]
+id = "mut-no-lock"
+title = "Đột biến `mut-no-lock`"
+kind = "feature"
+feature = "mut-no-lock"
+archs = ["riscv64", "x86_64"]
+crates = ["vifast-kbin-riscv64", "vifast-kbin-x86_64", "vifast-plat-riscv64", "vifast-plat-x86_64"]
+suite = "ktest-riscv64"
+expect = "red"
+wired = true
+why = "bộ kiểm đã bắt được; manifest thay 43 khai báo feature ad-hoc (KT-403 r2)"
+
+[[mutant]]
+id = "mut-no-netsrv"
+title = "Đột biến `mut-no-netsrv`"
+kind = "feature"
+feature = "mut-no-netsrv"
+archs = ["riscv64"]
+crates = ["vifast-kbin-riscv64"]
+# **KT-408c** — suite **đúng**: hai điểm cfg trong `proc_rt.rs` đều nằm sau
+# `all(feature = "product-net", …)` ⇒ ảnh **ktest** (không bật `product-net`) không hề biên dịch
+# nhánh bị đột biến (đo được: `ktest-riscv64` rc=0 ⇒ SURVIVED oan). Ảnh **sản phẩm** mới chạy
+# `netsrv` U-mode và `product-riscv64.sh:437` đòi dòng `# netsrv: ping …`.
+suite = "product-riscv64"
+expect = "red"
+wired = true
+why = "bộ kiểm đã bắt được; manifest thay 43 khai báo feature ad-hoc (KT-403 r2)"
+
+[[mutant]]
+id = "mut-no-shootdown"
+title = "Đột biến `mut-no-shootdown`"
+kind = "feature"
+feature = "mut-no-shootdown"
+archs = ["x86_64"]
+crates = ["vifast-kbin-x86_64", "vifast-plat-x86_64"]
+suite = "ktest-x86_64"
+expect = "red"
+wired = true
+why = "bộ kiểm đã bắt được; manifest thay 43 khai báo feature ad-hoc (KT-403 r2)"
+
+[[mutant]]
+id = "mut-no-svc"
+title = "Đột biến `mut-no-svc`"
+kind = "feature"
+feature = "mut-no-svc"
+archs = ["aarch64"]
+crates = ["vifast-kbin-aarch64"]
+suite = "ktest-aarch64"
+expect = "red"
+wired = true
+why = "bộ kiểm đã bắt được; manifest thay 43 khai báo feature ad-hoc (KT-403 r2)"
+
+[[mutant]]
+id = "mut-no-wait-drain"
+title = "Đột biến `mut-no-wait-drain`"
+kind = "feature"
+feature = "mut-no-wait-drain"
+archs = ["x86_64"]
+crates = ["vifast-kbin-x86_64", "vifast-plat-x86_64"]
+suite = "ktest-x86_64"
+expect = "red"
+wired = true
+why = "bộ kiểm đã bắt được; manifest thay 43 khai báo feature ad-hoc (KT-403 r2)"
+
+[[mutant]]
+id = "mut-no-x0-out"
+title = "Đột biến `mut-no-x0-out`"
+kind = "build"
+feature = "mut-no-x0-out"
+archs = ["aarch64"]
+crates = ["vifast-kbin-aarch64"]
+patches = [
+    # **KT-408c** — cùng lớp trôi như `mut-info-x1`: ghim đúng dòng bảng `cargo::cfgs` hiện hành.
+    { file = "kernel/vifast-kbin-aarch64/build.rs", find = '("mut_no_x0_out", Some(cargo::feature("MUT_NO_X0_OUT"))),', replace = '("mut_no_x0_out", Some(true)),' },
+]
+suite = "ktest-aarch64"
+expect = "red"
+wired = true
+why = "build.rs cấp `--cfg mut_no_x0_out` cho shim U-mode; bản sao vá nhánh feature ⇒ TAP 42 ĐỎ"
+
+[[mutant]]
+id = "mut-pt-bss"
+title = "Đột biến `mut-pt-bss`"
+kind = "feature"
+feature = "mut-pt-bss"
+archs = ["x86_64"]
+crates = ["vifast-kbin-x86_64"]
+suite = "ktest-x86_64"
+expect = "red"
+wired = true
+# **KT-408c** — như `mut-big-bss`: marker riêng cho dòng `budget-*` (đỏ đúng ngân sách).
+marker = "budget-(aarch64|x86_64): .*VƯỢT"
+why = "bộ kiểm đã bắt được; manifest thay 43 khai báo feature ad-hoc (KT-403 r2)"
+
+[[mutant]]
+id = "mut-shared-peer"
+title = "Đột biến `mut-shared-peer`"
+kind = "feature"
+feature = "mut-shared-peer"
+archs = ["x86_64"]
+crates = ["vifast-kbin-x86_64"]
+suite = "ktest-x86_64"
+expect = "red"
+wired = true
+why = "bộ kiểm đã bắt được; manifest thay 43 khai báo feature ad-hoc (KT-403 r2)"
+
+[[mutant]]
+id = "mut-state-before-cap"
+title = "Đột biến `mut-state-before-cap`"
+kind = "feature"
+feature = "mut-state-before-cap"
+archs = ["host"]
+crates = ["vifast-core"]
+suite = "core-host"
+expect = "red"
+wired = true
+why = "bộ kiểm đã bắt được; manifest thay 43 khai báo feature ad-hoc (KT-403 r2)"
+
+# **KT-412** (`D2-259` mục 6) — ba đột biến của **SMP 4 hart** trên `riscv64`. Mỗi móc nằm ở
+# `vifast-core` (scheduler/`published`/`set_harts`) và bị bắt bởi **bộ ca SMP dùng chung**
+# (`vifast_ktest::smp_suite`, TAP 71..73 của ảnh `ktest`). Cả ba ĐỎ ở `-smp 1` nên suite
+# `ktest-riscv64` (mặc định `ktest.sh` = 1 hart) đủ để giết; không cần ma trận `-smp 4`.
+# **KT-413c** (`D2-261`) — đột biến của **scheduler core trên TCB thật** mà `x86_64` dùng qua
+# `Machine::dispatch(0)`: bỏ bước đưa `current` về `Ready` trước khi chọn. Bị bắt bởi kịch bản
+# dispatch của `run-x86_64.sh` (TAP 22..25) nên dùng suite `ktest-x86_64`.
+[[mutant]]
+id = "mut-dispatch-no-preempt"
+title = "Đột biến `mut-dispatch-no-preempt`"
+kind = "feature"
+feature = "mut-dispatch-no-preempt"
+archs = ["x86_64"]
+crates = ["vifast-core"]
+suite = "ktest-x86_64"
+expect = "red"
+wired = true
+why = "Bỏ `preempt_current` trong `dispatch_step` ⇒ TCB đang chạy vẫn `Running` khi TCB khác được chuyển sang `Running` ⇒ chuỗi lượt chọn sai: đo được `viol=2` ở lượt chọn thứ 2/3 ⇒ TAP 29 `sched: priority` ĐỎ, không marker (log KILLED 2026-11-26: `ok - mut-dispatch-no-preempt: KILLED (318.6 s)`)."
+
+[[mutant]]
+id = "mut-smp-set-harts-reset-all"
+title = "Đột biến `mut-smp-set-harts-reset-all`"
+kind = "feature"
+feature = "mut-smp-set-harts-reset-all"
+archs = ["riscv64"]
+crates = ["vifast-core"]
+suite = "ktest-riscv64"
+expect = "red"
+wired = true
+why = "`set_harts` reset **mọi** hart ⇒ gọi trên mô hình đang chạy xoá ready queue hart 0 ⇒ TCB Ready mồ côi ⇒ TAP `smp harts bootinfo` ĐỎ (`check_sched=0`). Đây đúng là lỗi KT-412 bắt được trên ảnh thật."
+
+[[mutant]]
+id = "mut-smp-no-refresh-published"
+title = "Đột biến `mut-smp-no-refresh-published`"
+kind = "feature"
+feature = "mut-smp-no-refresh-published"
+archs = ["riscv64"]
+crates = ["vifast-core"]
+suite = "ktest-riscv64"
+expect = "red"
+wired = true
+why = "Bỏ làm tươi `published` sau mỗi op ⇒ trường công bố (luật 3 §4.16) trôi khỏi `sched` ⇒ TAP `smp 4 hart preemptive` ĐỎ (`published_bad>0`)."
+
+[[mutant]]
+id = "mut-smp-publish-any-hart"
+title = "Đột biến `mut-smp-publish-any-hart`"
+kind = "feature"
+feature = "mut-smp-publish-any-hart"
+archs = ["riscv64"]
+crates = ["vifast-core"]
+suite = "ktest-riscv64"
+expect = "red"
+wired = true
+why = "Bỏ chốt 'chỉ hart sở hữu được công bố' ⇒ hart khác ghi được trường công bố ⇒ TAP `smp published rule` ĐỎ (`owner_only=0`)."
+
+# ── **KT-415** — ba đột biến của SMP tầng 2 + range shootdown (D2-259 mục 6).
+# Mỗi đột biến phá **một** tính chất khác nhau của "0 mất wake"/"range xả đủ trang"; cả ba phải
+# ĐỎ ở suite host tương ứng (không cần QEMU ⇒ chạy được trong `v2 mutants`).
+
+[[mutant]]
+id = "mut-tier2-ignore-overflow"
+title = "Đột biến `mut-tier2-ignore-overflow`"
+kind = "feature"
+feature = "mut-tier2-ignore-overflow"
+archs = ["host"]
+crates = ["vifast-plat-common"]
+suite = "plat-common-host"
+expect = "red"
+wired = true
+why = "Người nhận **bỏ qua** cờ `OVERFLOW` ⇒ message rơi khỏi ring không được cứu bằng full-rescan ⇒ **mất wake**; TAP `full_rescan_cuu_wake_bi_roi_tren_mo_hinh_scheduler` ĐỎ (`d.overflowed == false`)."
+
+[[mutant]]
+id = "mut-tier2-no-doorbell-on-overflow"
+title = "Đột biến `mut-tier2-no-doorbell-on-overflow`"
+kind = "feature"
+feature = "mut-tier2-no-doorbell-on-overflow"
+archs = ["host"]
+crates = ["vifast-plat-common"]
+suite = "plat-common-host"
+expect = "red"
+wired = true
+why = "Ring đầy ⇒ **không** rung chuông tầng 1 ⇒ hart đích không bị đánh thức cho message đã rơi ⇒ mất wake; TAP `send_luon_rung_chuong_ke_ca_khi_ring_day` ĐỎ (`posted + coalesced == 2` thay vì 3)."
+
+[[mutant]]
+id = "mut-range-pages-one"
+title = "Đột biến `mut-range-pages-one`"
+kind = "feature"
+feature = "mut-range-pages-one"
+archs = ["host"]
+crates = ["vifast-plat-aarch64"]
+suite = "plat-aarch64-host"
+expect = "red"
+wired = true
+why = "Range shootdown bị coi là **một** trang ⇒ chỉ trang đầu được `tlbi`, các trang sau còn ánh xạ cũ (đúng lỗi N5 theo range); TAP `range_pages_lam_tron_len_va_mot_trang_khi_len_bang_khong` ĐỎ (`range_pages(4*4096) == 1`)."
+
+# ── **KT-408b** — ba đột biến **ring trace 32 B trong `.corespace`** (`D2-09`/`D2-252`), nợ §4
+# mục 4 của journal `kt408-kernelstore-ring.md` (KT-408 mới chỉ có bằng chứng tay). Cả ba là bản
+# vá **mã nguồn** (`kind = "build"` + `patches`): kho ring ở `lib/vifast-sync` nên
+# `apply_feature` (chỉ quét `kernel/**/*.rs`) không lật được cfg. Mỗi mục phải đỏ **đúng ca**
+# trong suite `core-ring-host` ⇒ `marker` riêng = tên ca, không nhận đỏ vì lý do khác.
+
+[[mutant]]
+id = "mut-ring-store-empty"
+title = "Đột biến `mut-ring-store-empty`"
+kind = "build"
+feature = "mut-ring-store-empty"
+archs = ["host"]
+crates = ["vifast-core"]
+patches = [
+    { file = "kernel/vifast-core/src/store.rs", find = """fn deref(&self) -> &[T] {
+        &self.0
+    }""", replace = """fn deref(&self) -> &[T] {
+        &self.0[..0]
+    }""" },
+]
+suite = "core-ring-host"
+marker = "kt408_store_phu_100_phan_tram_bang"
+expect = "red"
+wired = true
+why = "`Table::deref` trả **slice rỗng** ⇒ `KernelStore`/`StaticStore` không phủ bảng nào (`regions` 0 thay vì `MAX_UNTYPEDS`) ⇒ ca `kt408_store_phu_100_phan_tram_bang` ĐỎ."
+
+[[mutant]]
+id = "mut-ring-kind-offset"
+title = "Đột biến `mut-ring-kind-offset`"
+kind = "build"
+feature = "mut-ring-kind-offset"
+archs = ["host"]
+crates = ["vifast-sync"]
+patches = [
+    { file = "lib/vifast-sync/src/kernel_ring.rs", find = "((kind as u64) << 16)", replace = "((kind as u64) << 24)" },
+]
+suite = "core-ring-host"
+marker = "kt408_ring_trace_32_b"
+expect = "red"
+wired = true
+why = "Ring ghi `kind` **sai offset** (`<<16` → `<<24`, `push` là điểm đầu tiên) ⇒ byte `kind@10` của bản ghi 32 B lệch `spec/abi.toml [trace]` ⇒ ca `kt408_ring_trace_32_b` ĐỎ."
+
+[[mutant]]
+id = "mut-ring-set-harts-n"
+title = "Đột biến `mut-ring-set-harts-n`"
+kind = "build"
+feature = "mut-ring-set-harts-n"
+archs = ["host"]
+crates = ["vifast-core"]
+patches = [
+    { file = "kernel/vifast-core/src/machine.rs", find = """let old = self.n_harts;
+        self.n_harts = harts as usize;""", replace = """let old = self.n_harts;
+        let _ = harts; // đột biến: KHÔNG cập nhật n_harts""" },
+]
+suite = "core-ring-host"
+marker = "kt408_set_harts"
+expect = "red"
+wired = true
+why = "`set_harts(4)` **không** cập nhật `n_harts` (ring không mở dải hart mới) ⇒ `n_harts()` vẫn 1 thay vì 4 ⇒ ca `kt408_set_harts` ĐỎ."
+
+
+# ── **KT-417b (`D2-262` mục 4, đóng `Q6`)** — hai đột biến `core-host` phủ dispatch invocation
+# `KT-417`: (i) `CNode.{Mutate,Rotate}` không thực hiện phép biến đổi/hoán vị; (ii)
+# `Tcb.{Bind,Unbind}Notification` không gắn/gỡ liên kết. Mỗi mục phải `KILLED` bởi
+# `invoke417_tests` (assert `rights`/`badge`/slot/`tcb_bound_notification` của chính ca) — nếu
+# chỉ kiểm **bộ đếm** `invoke::stats()` thì đột biến sẽ SURVIVED, nên `marker` bắt buộc là
+# panik/`test result: FAILED` của ca.
+[[mutant]]
+id = "mut-cnode-mutate-rotate-noop"
+title = "Đột biến `mut-cnode-mutate-rotate-noop`"
+kind = "feature"
+feature = "mut-cnode-mutate-rotate-noop"
+archs = ["host"]
+crates = ["vifast-core"]
+suite = "core-invoke417-host"
+marker = "test result: FAILED|panicked at|^not ok "
+expect = "red"
+wired = true
+why = "`invoke::cnode` bỏ hẳn `Machine::{mutate,rotate}` (vẫn đếm `mutated`/`rotated`) ⇒ quyền/badge **không** đổi tại chỗ và hai slot **không** hoán vị ⇒ `invoke417_tests::{mutate_doi_quyen_va_badge, mutate_kiem_quyen_va_arity, rotate_hoan_vi_hai_slot}` ĐỎ."
+
+[[mutant]]
+id = "mut-notif-bind-unbind-noop"
+title = "Đột biến `mut-notif-bind-unbind-noop`"
+kind = "feature"
+feature = "mut-notif-bind-unbind-noop"
+archs = ["host"]
+crates = ["vifast-core"]
+suite = "core-invoke417-host"
+marker = "test result: FAILED|panicked at|^not ok "
+expect = "red"
+wired = true
+why = "`invoke::{bind_notification,unbind_notification}` bỏ hẳn `Machine::{tcb_bind_notification,tcb_unbind_notification}` (vẫn đếm `bound`/`unbound`) ⇒ `tcb_bound_notification` **không** đổi ⇒ `invoke417_tests::{bind_unbind_notification, bind_busy_khi_notification_da_gan_tcb_khac, notification_chet_thi_go_lien_ket_tcb}` ĐỎ."
+
+# **`KT-419`** (`D2-269`, ca âm bắt buộc #1) — bỏ tác dụng của `IrqHandler.Ack`: line **không**
+# được bật lại sau khi kernel mask, nên ngắt không tái phát. Đột biến phải **KILLED** bởi
+# `irq419_tests::ack_moi_bat_lai_line` (assert `FakeEnv` nhận `irq_line_set(line, true)` **và**
+# trạng thái `enabled` của handler), không phải bởi bộ đếm `invoke::stats()`.
+[[mutant]]
+id = "mut-irq-no-ack"
+title = "Đột biến `mut-irq-no-ack`"
+kind = "feature"
+feature = "mut-irq-no-ack"
+archs = ["host"]
+crates = ["vifast-core"]
+suite = "core-irq419-host"
+marker = "test result: FAILED|panicked at|^not ok "
+expect = "red"
+wired = true
+why = "`invoke_irq::ack` bỏ lượt `SyscallEnv::irq_line_set(line, true)` (vẫn đếm `irq_acked`) ⇒ line ở nguyên trạng thái kernel đã mask sau `irq_deliver`, ngắt **không** tái phát. `irq419_tests::ack_moi_bat_lai_line` assert `FakeEnv` nhận `set(10,true)` + `enabled == true` sau `Ack` ⇒ ĐỎ. Trên ảnh thật (`ktest_irq.rs` TAP `irq ack moi tai phat`) cùng ngữ nghĩa: `delivered` đứng ở 1 thay vì 2."
+
+# **`KT-419c`** (`D2-269` Q3/Q4) — `IrqControl.GetMsi` quên **kiểm trùng vector** (bất biến "một
+# vector ↔ một handler sống"): `GetMsi` cùng vector cấp **hai** handler, `get_msi_trung_vector_busy`
+# (host, `irq419c_tests`) phải ĐỎ. Hai điểm cfg cùng một đột biến (core `irq_get_msi` + cửa
+# `invoke_irq::get_msi`) — cả hai đều là bất biến thật, không phải bản sao cho đẹp.
+[[mutant]]
+id = "mut-msi-no-busy"
+title = "Đột biến `mut-msi-no-busy`"
+kind = "feature"
+feature = "mut-msi-no-busy"
+archs = ["host"]
+crates = ["vifast-core"]
+suite = "core-irq419-host"
+marker = "test result: FAILED|panicked at|^not ok "
+expect = "red"
+wired = true
+why = "`invoke_irq::get_msi` + `Machine::irq_get_msi` bỏ kiểm `irq_line_handler(vector)` ⇒ handler thứ hai cùng vector được tạo. `irq419c_tests::get_msi_trung_vector_busy` assert lần hai trả `Busy` 14 ⇒ ĐỎ."
+
+# ── **`KT-419f`** (`D2-274` mục 1) — hai đột biến của **bảng IOVA 816 B** + teardown `KT-419b`
+# (`core_io.rs`). Móc `#[cfg(feature = "mut-io-*")]` do `KT-419b` đặt sẵn; suite host
+# `core-io419b-host` chấm đúng tệp ca `io419b`, nên verdict là KILLED **theo assert của ca**
+# (không phải đỏ biên dịch/hạ tầng).
+
+[[mutant]]
+id = "mut-io-attach-no-busy"
+title = "Đột biến `mut-io-attach-no-busy`"
+kind = "feature"
+feature = "mut-io-attach-no-busy"
+archs = ["host"]
+crates = ["vifast-core"]
+suite = "core-io419b-host"
+marker = "test result: FAILED|panicked at|^not ok "
+expect = "red"
+wired = true
+why = "`Machine::io_attach` bỏ **hẳn** kiểm 1:1 (`IOSpace` đã Attach + BDF đã thuộc space sống khác) ⇒ `Attach` lần hai cấp slot thứ hai thay vì `Busy` 14. `io419b_tests::attach_hai_lan_va_bdf_trung_busy` `expect_err(\"lần hai\")` + `assert_eq!(e, err(KError::Busy))` ⇒ ĐỎ."
+
+[[mutant]]
+id = "mut-io-frame-free-gate"
+title = "Đột biến `mut-io-frame-free-gate`"
+kind = "feature"
+feature = "mut-io-frame-free-gate"
+archs = ["host"]
+crates = ["vifast-core"]
+suite = "core-io419b-host"
+marker = "test result: FAILED|panicked at|^not ok "
+expect = "red"
+wired = true
+why = "`Machine::io_frame_free_gate` bỏ cổng `io_maps_of_frame_index(frame) != 0` ⇒ thu hồi `Frame` còn mapping IO (mất `HasChildren`, PA có thể bị cấp lại trong khi IOVA vẫn trỏ). `io419b_tests::frame_free_gate_io_maps` assert `revoke_cap_with_vm == Err(HasChildren)` + `drop_frame_obj == Err(HasChildren)` ⇒ ĐỎ."
+
+# ── **`KT-419g`** (`D2-275` §2, review W8i F2) — móc `#[cfg(feature = "mut-iommu-no-fault")]` đã
+# đặt sẵn trong `plat-riscv64/src/iommu.rs::record_fault` (KT-419d). Bật cfg ⇒ fault event
+# (`REPORT_FAULT`) **không** được ghi nhận ⇒ TAP 3 `iommu fault` của ảnh `ktest-iommu` không thể
+# xanh: `# iommu fault:` in `reason=NONE abi=NotMapped(0) faults=0` thay vì
+# `reason=UNMAPPED abi=NotMapped(11) canary_intact=1 faults>0` ⇒ runner ĐỎ đúng hàng
+# `not ok - ktest-iommu`. **Cần QEMU riscv64 + OpenSBI** (glue là MMIO/PCI, không có đường host).
+[[mutant]]
+id = "mut-iommu-no-fault"
+title = "Đột biến `mut-iommu-no-fault`"
+kind = "feature"
+feature = "mut-iommu-no-fault"
+archs = ["riscv64"]
+crates = ["vifast-plat-riscv64"]
+suite = "ktest-iommu"
+marker = "^not ok - ktest-iommu "
+expect = "red"
+wired = true
+why = "`record_fault` bỏ ghi nhận `REPORT_FAULT` ⇒ TAP 3 `iommu fault` của `ktest-iommu` không thấy fault (`faults=0`, `abi=0`) ⇒ runner `not ok - ktest-iommu` (thiếu evidence `# iommu fault: reason=UNMAPPED ... abi=NotMapped(11)`); cần QEMU riscv64."
+
+# ── **`KT-427`** (`D2-280`) — **TÁI NEO 2 đột biến U-mode** thay hai mục bị `KT-422c` xoá vì mã
+# bám đã rời kernel (`proc_fs.rs` của `fssrv`, `build.rs` net của `netsrv`):
+#   (i) `mut-df-round-up` — `FsServer::statfs` (dịch vụ `fs.vidl` phục vụ `df`) làm tròn **lên**
+#       tổng block của vùng DATA;
+#   (ii) `mut-net-one-caller` — `SocketServer::open` giả định server chỉ phục vụ **một** caller.
+# Cả hai là `kind = "build"` + `patches` **mã nguồn U-mode** (cùng khuôn `mut-ring-*` của
+# `KT-408b`): `apply_feature` chỉ lật cfg trong `kernel/**/*.rs`, và `user` cố ý **không**
+# khai feature `mut-*` trong Cargo (manifest là nguồn duy nhất). Suite **host** mới chấm đúng ca
+# của crate (không QEMU); `marker` = `test result: FAILED` / `panicked at` để đỏ do hạ tầng
+# không bị tính là KILLED.
+
+[[mutant]]
+id = "mut-df-round-up"
+title = "Đột biến `mut-df-round-up` (tái neo U-mode)"
+kind = "build"
+feature = "mut-df-round-up"
+archs = ["host"]
+crates = ["vifast-fssrv"]
+patches = [
+    { file = "user/fssrv/src/server.rs", find = """    pub fn statfs(&self) -> (u64, u64, u64) {
+        let (used, total) = self.fs.usage();
+        (u64::from(used), u64::from(total), BLOCK_SIZE as u64)
+    }""", replace = """    pub fn statfs(&self) -> (u64, u64, u64) {
+        let (used, total) = self.fs.usage();
+        // đột biến KT-427: làm tròn LÊN tổng block (lỗi `df` của `proc_fs` cũ, KT-345b).
+        let total = total.saturating_add(7) & !7;
+        (u64::from(used), u64::from(total), BLOCK_SIZE as u64)
+    }""" },
+]
+suite = "user-fssrv-host"
+marker = "test result: FAILED|panicked at|^not ok "
+expect = "red"
+wired = true
+why = "`FsServer::statfs` của `fssrv` (U-mode) làm tròn **lên** tổng block: đĩa 4 MiB = 8162 block → **8168** ⇒ `kt427_df_tong_block_khong_lam_tron_len` assert `total == 8162` ĐỎ; ảnh sản phẩm sẽ in `# shell: df 6/8168` trái `product-riscv64.sh:166` (ghim `6/8162`). Cùng ngữ nghĩa đột biến `proc_fs` cũ (KT-345b) nhưng bám mã U-mode hiện hành."
+
+[[mutant]]
+id = "mut-net-one-caller"
+title = "Đột biến `mut-net-one-caller` (tái neo U-mode)"
+kind = "build"
+feature = "mut-net-one-caller"
+archs = ["host"]
+crates = ["vifast-netsrv"]
+patches = [
+    { file = "user/netsrv/src/socket.rs", find = """        let Some(index) = self.sessions.iter().position(|slot| slot.is_none()) else {
+            return self.refuse(status::BUSY);
+        };""", replace = """        // đột biến KT-427: giả định server chỉ phục vụ MỘT caller — badge khác bị từ chối.
+        if self.sessions.iter().flatten().any(|slot| slot.client != client) {
+            return self.refuse(status::BUSY);
+        }
+        let Some(index) = self.sessions.iter().position(|slot| slot.is_none()) else {
+            return self.refuse(status::BUSY);
+        };""" },
+]
+suite = "user-netsrv-host"
+marker = "test result: FAILED|panicked at|^not ok "
+expect = "red"
+wired = true
+why = "`SocketServer::open` của `netsrv` (U-mode) giả định **một caller**: đã có phiên sống của badge khác ⇒ badge thứ hai bị `Busy` 14 ⇒ `ca_19_socket_hai_caller_cung_luc` ĐỎ (badge 8 không mở được phiên trong khi badge 7 còn sống). Tương đương ca đa caller U-mode cũ của KT-345b (`client=1` = 0 lần phục vụ khi `mut-net-one-caller` bật)."
