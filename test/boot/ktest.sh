@@ -969,7 +969,7 @@ check_trace() {
         # Tập `step` phải đúng **tập bước conformance** của tệp `.scn` (nguồn độc lập:
         # `check_scn.py --steps <scn>`), không trùng, không thiếu — không chỉ đếm dòng.
         got="$(sed -n "s/^# trace: $scn \([0-9][0-9]*\) .*/\1/p" "$log" | sort -n | tr '\n' ' ')"
-        want="$(cd "$V2_ROOT/.." && python3.12 test/scn/check_scn.py --steps "$scn" 2>/dev/null |
+        want="$(cd "$OS_ROOT" && python3.12 test/scn/check_scn.py --steps "$scn" 2>/dev/null |
             tr ' ' '\n' | sed '/^$/d' | sort -n | tr '\n' ' ')"
         if [ -z "$want" ]; then
             MISSING="$MISSING trace$scn-steps-tool"

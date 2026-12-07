@@ -161,7 +161,8 @@ $(v2_path test/boot/build-identity.sh)|vbrev_image_identity PHÁT HIỆN dạng 
 
 # Mẫu nhận dạng cũ: `# build: inputs=`, `# build: rev=`, `# build: [a-z]*=` nằm trong một lệnh grep.
 # Quét **mọi** tệp `.sh` dưới ``, trừ `agent/JOURNAL/` (log lịch sử, đọc-only) và chính tệp này.
-SCAN_HITS="$(cd "$REPO_ROOT" && grep -rn --include=*.sh -E "grep.*# build: (inputs=|rev=|\(inputs\|rev\)=|\[a-z\])"  2>/dev/null |
+SCAN_HITS="$(cd "$REPO_ROOT" && grep -rn --include=*.sh -E "grep.*# build: (inputs=|rev=|\(inputs\|rev\)=|\[a-z\])" . 2>/dev/null |
+    sed 's#^\./##' |
     grep -v '^agent/JOURNAL/' |
     grep -v '^test/boot/algo-strict.sh:' || true)"
 
