@@ -8,37 +8,32 @@ Khối dưới là **nguồn trạng thái hiện tại duy nhất**: lead và s
 Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đổi định dạng hai dòng mốc.
 
 ```
-=== KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-07 15:20 JST / 06:20 UTC (Agent 0 D2-320: mở Giai đoạn 4.5 "Tăng tốc Cổng 4× & Tái cấu trúc Repo Gọn Sạch v2/ → gốc" KT-462..KT-468 [7 task ≤ 2,5 h, 100 % PRE-APPROVED, 0 GitHub Actions, 0 nới ngưỡng]; Đợt A mở ngay 4 slot 0 % chồng tệp: KT-462 Miri 5× ∥ KT-463 mutants 5× ∥ KT-464 T2/T1 3× ∥ KT-465 dọn gốc & nén agent/ 53 MB → < 5 MB; Đợt B KT-466..468 đẩy v2/ ra gốc; rồi chạy Giai đoạn 5 KT-454..461 trên cây sạch & cổng nhanh 4×!) ===
+=== KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-07 15:35 JST / 06:35 UTC (Agent 0 D2-321: tái định hướng Giai đoạn 5 sang "CORE KERNEL MÔI TRƯỜNG THẬT TRƯỚC" KT-469..KT-475 + KT-454/455/456 [10 task xoá 7 đường tắt demo: tái chế slot 10k vòng, O(1) core, ipc_fastpath, Timer Preemption thật, Fault Isolation + Demand Paging, SMP U-mode 2–4 hart + TLB shootdown, Driver IRQ thật, DMA IOMMU thật, BootInfo/RAM động], dời parity a64/x64/UEFI sang Giai đoạn 6; giữ Giai đoạn 4.5 KT-462..468 chạy trước!) ===
 > **Quy ước giờ (Lead, 2026-12-01)**: mọi mốc trong `STATE.md`/`BLOCKED.md`/`JOURNAL/**` của Lead dùng **JST (UTC+9)**.
 > `QUEUE.md`/`DECISIONS.md` của Agent 0 vẫn ghi **UTC** (chủ sở hữu Agent 0) — đối chiếu **JST = UTC + 9**.
 > Log máy (`.log`, `meta.txt`) và tên thư mục `nightly-YYYYMMDD-HHMMSS` giữ **UTC** nguyên bản (bằng chứng máy, không đổi).
 > Khung `D2-256`: Cao điểm 1 **10:00–13:00**, khe thấp điểm trưa **13:00–15:00**, Cao điểm 2 **15:00–19:00**,
 > thấp điểm chính **19:00–10:00 (+1)**, biên an toàn **09:50** & **14:50** JST.
-HEAD          : **`162440d`** (`origin/main` + `D2-320`; Lead đã xong Bước 0: `198124a` sửa 2 hồi quy + `b704ddc` nối bước 91/92 vào T2 `86/86` + `162440d` báo cáo `KT-449` [lưu ý còn 29 lỗi Luật 1 `verify-numbers` ở `KT-449-nghiem-thu.md` cần sửa khi chốt Mức D]; ứng viên Mức D gần nhất `39b88b00`).
-PUSH          : `origin/main` đồng bộ ngay sau commit `D2-320`.
-KẾ HOẠCH      : **GIAI ĐOẠN 4.5 (`D2-320`, 2026-12-07 — Tăng tốc Cổng 4× & Đẩy toàn bộ `v2/` ra gốc repo, `KT-462..KT-468`, 7 task ≤ 2,5 h, 100 % PRE-APPROVED, 0 GitHub Actions, 0 nới ngưỡng) → GIAI ĐOẠN 5 (`KT-454..KT-461`)**:
-                - **🎉 Đại tu (`80/80`), Hậu-Đại-tu (`21/21`), Giai đoạn 4 (`6/8 DONE` + `2 đã xong T2 86/86 @b704ddc0` chờ Mức D chốt trong Cao điểm 2)**: Lead vá 29 lỗi Luật 1 trong `KT-449-nghiem-thu.md` + dán số đo Mức D → tự chốt `DONE` `KT-449`/`KT-451` (khép 8/8 Giai đoạn 4).
-                - **Giai đoạn 4.5 — Đợt A (MỞ `READY` NGAY `19:00 JST` — 4 slot song song 0 % chồng tệp, 0 đổi đường dẫn `v2/`)**:
-                  · **`KT-462`** (`2 h`, `steps_nightly.sh`): Miri pre-compile + pool `ncpu - 1` (`126 phút → ~20–25 phút` `[ƯL]`, 27/27 target).
-                  · **`KT-463`** (`2,5 h`, `mutants.py`): cắt `JOURNAL` 50 MB khỏi `_copy_tree` + `--jobs` 2 xô (`65 phút → ~10–15 phút` `[ƯL]`, 41/41 KILLED).
-                  · **`KT-464`** (`2,5 h`, `gate`/`selftest`/`soak`/`wake-depinfo`): gỡ `selftest.sh` `353 s`, tách target 3 arch, tăng tốc `soak --selftest`, cache băm §6.3 + `--no-cache`, thêm `v2 report-check <file>` (`T2 17 → ~5 phút` `[ƯL]`).
-                  · **`KT-465`** (`2 h`, gốc repo + `v2/agent/` + `vifast-agentctl`): dọn 15 tệp `.md` gốc + `review/` → `docs/archive/history/`, tag `archive/journal-pre-kt425` & nén `agent/` (`53 MB → < 5 MB` `[ƯL]`), tách `DECISIONS`/`QUEUE` cũ (0 cảnh báo legacy).
-                - **Giai đoạn 4.5 — Đợt B (tuần tự khi 0 nhánh tính năng mở)**: **`KT-466`** (`OS_ROOT` + `check-no-v2-prefix.py`) → **`KT-467`** (`git mv v2/* .` + root `Cargo.toml` + `./bin/vifast` + `spec/` path-only + 19 `[[legacy]]` path 0 đổi SHA + xoá `v2/`) → **`KT-468`** (kiểm toán sạch + đo A/B Mức D `--no-cache` + cập nhật tài liệu).
-                - **Giai đoạn 5 (`KT-454..KT-461`, mở tự động sau `KT-468`)**: Đợt 1 (`KT-455` ∥ `KT-457` ∥ `KT-459`) → Đợt 2 (`KT-454` ∥ `KT-458` ∥ `KT-461`) → Đợt 3 (`KT-456` ∥ `KT-460`) theo blueprint `D2-318`/`D2-319`.
-CỔNG          : **T2 gần nhất: `86/86 PASS` `@b704ddc0`** (đã nối bước 91 `product-general` 12/12 + bước 92 `iommu-user` 4/4 TAP!); **Mức D gần nhất: `39b88b00` (`D2-317`)**.
+HEAD          : **`549f3ca`** (`origin/main` + `D2-321`; code gần nhất `162440d`: Lead đã xong Bước 0 T2 `86/86` `@b704ddc0` [lưu ý sửa 29 lỗi Luật 1 `verify-numbers` ở `KT-449-nghiem-thu.md` khi chốt Mức D]; ứng viên Mức D gần nhất `39b88b00`).
+PUSH          : `origin/main` đồng bộ ngay sau commit `D2-321`.
+KẾ HOẠCH      : **3 TẦNG CHIẾN LƯỢC (`D2-320`/`D2-321`, 100 % PRE-APPROVED, 0 GitHub Actions, 0 nới ngưỡng)**:
+                - **🎉 Đại tu (`80/80`), Hậu-Đại-tu (`21/21`), Giai đoạn 4 (`6/8 DONE` + `2 đã xong T2 86/86 @b704ddc0` chờ Mức D chốt trong Cao điểm 2)**: Lead vá 29 lỗi Luật 1 ở `KT-449-nghiem-thu.md` + dán Mức D → tự chốt `DONE` `KT-449`/`KT-451`.
+                - **1️⃣ Giai đoạn 4.5 (`KT-462..KT-468`, CHẠY TRƯỚC — Đợt A mở `READY` ngay `19:00 JST` 4 slot `0 %` chồng)**: **`KT-462`** (Miri 5×) ∥ **`KT-463`** (`mutants` 5×) ∥ **`KT-464`** (T2/T1 3× + §6.3 cache + `v2 report-check`) ∥ **`KT-465`** (dọn 15 `.md` gốc + nén `agent/` `53 MB → < 5 MB`) → Đợt B **`KT-466` → `KT-467` (`git mv v2/* .` + `./bin/vifast`) → `KT-468`** (kiểm toán + Mức D A/B).
+                - **2️⃣ Giai đoạn 5 MỚI — CORE KERNEL MÔI TRƯỜNG THẬT (`KT-469..KT-475` + `KT-454`/`455`/`456`, 10 task xoá 7 bức tường demo!)**:
+                  · **Đợt 1 Core (gom 1 lượt Mức D tốc độ mới)**: **`KT-469`** (tái chế slot `objects[]`/`caps[]`, 10k vòng 0 cạn!) ∥ **`KT-455`** (`F1` `ipc_fastpath` `AtomicU32` 0 B) ∥ **`KT-470`** (xoá quét `O(N)` `set_now`/`unlink_tcb_queues`).
+                  · **Đợt 2 Core (Runtime thật)**: **`KT-471`** (Timer Preemption thật cho U-mode, chống `loop {}` treo OS!) ∥ **`KT-472`** (cách ly lỗi U-mode + demand paging `inject_fault` → `fault_ep`, 0 PANIC kernel!) ∥ **`KT-454`** (`S3` p2 IPI nóng không BKL).
+                  · **Đợt 3a Core**: **`KT-473`** (xoá `proc_rt::turn()` demo, SMP U-mode thật 2–4 hart + TLB shootdown IPI!) ∥ **`KT-474`** (driver/UART chạy theo ngắt thật `IrqHandler → Notification::Wait`, cắt > 90 % busy-poll!) ∥ **`KT-456`** (`Retype(IOSpace)` + DMA `virtio-iommu` thật trên `product-general`).
+                  · **Đợt 3b Chốt Core**: **`KT-475`** (`BootInfo`/DTB động + `General` cấp phát động từ RAM `-m 128M/256M/512M`) → Mức D chốt Core Production Ready!
+                - **3️⃣ Giai đoạn 6 — ĐA KIẾN TRÚC & PHẦN CỨNG (`KT-457..KT-461`, nối sau `KT-475`)**: `KT-457` (`a64` bitmap+R1) ∥ `KT-459` (`x64` 2b `sched2b.rs`) → `KT-458` (`a64` `namesrv` EL0) ∥ `KT-461` (UEFI 64-bit `e_entry` OVMF) → `KT-460` (`x64` 2c `ipc2c.rs`).
+CỔNG          : **T2 gần nhất: `86/86 PASS` `@b704ddc0`** (gồm bước 91 `product-general` + bước 92 `iommu-user`); **Mức D gần nhất: `39b88b00` (`D2-317`)**.
                 **⚠️ Lưu ý tại `162440d`**: `verify-numbers.py` báo **29 lỗi Luật 1** trong `v2/agent/reports/KT-449-nghiem-thu.md` — Lead sửa cùng lúc chốt Mức D `KT-449`/`KT-451`.
-KIẾN TRÚC     : (1) **Kiến trúc 5 tầng + Lõi Kép chạy thật trên QEMU**: `StaticStore` `181.424 B` (Mission) + `UntypedStore` `635.088 B` (General `product-general`, đỉnh `83 > 64` mapping);
-                (2) **Đích `D2-320`**: Mức D giảm `264 phút → ~60 phút` `[ƯL]` (4×), T2 `17 → ~5 phút` `[ƯL]`, repo phẳng tại gốc (`kernel/`, `user/`, `lib/`, `sim/`, `boot/`, `bin/vifast`, `agent/`, `test/`, `tools/`, `spec/`, `docs/`), `git ls-files v2/ == 0`, **0 GitHub Actions**.
-TASK          : **470 task** — **DONE (453 task)** / **6 READY** / **11 BLOCKED** (**0 `REVIEW`, 0 chờ duyệt**).
-                **`READY` đúng DAG (6 task)**:
-                · **`KT-449` / `KT-451`** *(đã xong T2 `86/86` `@b704ddc0` — Lead vá 29 lỗi `verify-numbers` ở `KT-449-nghiem-thu.md` + dán Mức D → tự chốt `DONE` khép 8/8 Giai đoạn 4)*.
-                · **`KT-462`** *(P0, 2 h, Đợt A Slot 1)*: Miri pre-compile + pool `ncpu - 1` (`126 phút → ~20–25 phút` `[ƯL]`).
-                · **`KT-463`** *(P0, 2,5 h, Đợt A Slot 2)*: `mutants.py` cắt `JOURNAL` 50 MB + `--jobs` 2 xô (`65 phút → ~10–15 phút` `[ƯL]`).
-                · **`KT-464`** *(P0, 2,5 h, Đợt A Slot 3)*: T2/T1 3× (`selftest.sh` log reuse, 3-arch target dirs, fast soak selftest, §6.3 hash cache + `--no-cache`, `v2 report-check`).
-                · **`KT-465`** *(P0, 2 h, Đợt A Slot 4)*: dọn 15 tệp `.md` gốc + `review/` → `docs/archive/history/`, tag `archive/journal-pre-kt425` & nén `agent/` (`53 MB → < 5 MB` `[ƯL]`).
-                **`BLOCKED` thuần DAG (11 task — 100 % PRE-APPROVED `D2-318`/`D2-319`/`D2-320`)**: Đợt B `KT-466` (`← 464, 465`), `KT-467` (`← 466`), `KT-468` (`← 467`) → Giai đoạn 5 `KT-455`, `KT-457`, `KT-459`, `KT-454`, `KT-458`, `KT-461`, `KT-456`, `KT-460`.
-ĐANG CHẠY    : **Cao điểm 2 Thứ 2 (`15:00–19:00 JST`)**: Lead chốt nốt Mức D `KT-449`/`KT-451` (+ vá 29 lỗi Luật 1 `KT-449-nghiem-thu.md`); **`19:00 JST+` (Thấp điểm 0,5×)**: mở ngay **4 slot Đợt A Giai đoạn 4.5 (`KT-462` ∥ `KT-463` ∥ `KT-464` ∥ `KT-465`)** → Đợt B (`KT-466` → `KT-467` → `KT-468`) → Giai đoạn 5 (`KT-454..KT-461`) với tốc độ cổng 4×!
+KIẾN TRÚC     : (1) **5 tầng + Lõi Kép**: `StaticStore` `181.424 B` (Mission) + `UntypedStore` `635.088 B` (General);
+                (2) **Đích `D2-320`/`D2-321`**: Cổng nhanh 4× + repo phẳng gốc (`v2/` = 0, **0 GitHub Actions**) → **Lõi kernel chạy thật 100 %** (tái chế slot 0 cạn, `O(1)`, fastpath, preemptive SMP đa nhân, cách ly lỗi không PANIC, driver IRQ thật, DMA IOMMU thật, RAM/DTB động) → đa kiến trúc `a64`/`x64`/UEFI.
+TASK          : **477 task** — **DONE (453 task)** / **6 READY** / **18 BLOCKED** (**0 `REVIEW`, 0 chờ duyệt**).
+                **`READY` đúng DAG (6 task)**: **`KT-449`**, **`KT-451`** (chốt Mức D GĐ 4) + **4 task Đợt A Giai đoạn 4.5**: **`KT-462`** (Miri 5×), **`KT-463`** (`mutants` 5×), **`KT-464`** (T2/T1 3× + `report-check`), **`KT-465`** (dọn gốc + nén `agent/`).
+                **`BLOCKED` thuần DAG (18 task — 100 % PRE-APPROVED)**: GĐ 4.5B `KT-466..468` → GĐ 5 Core thật `KT-469/455/470/471/472/454/473/474/456/475` → GĐ 6 Đa kiến trúc & HW `KT-457..461`.
+ĐANG CHẠY    : **Cao điểm 2 Thứ 2 (`15:00–19:00 JST`)**: Lead chốt nốt Mức D `KT-449`/`KT-451` (+ vá 29 lỗi Luật 1 `KT-449-nghiem-thu.md`); **`19:00 JST+`**: mở 4 slot Đợt A Giai đoạn 4.5 (`KT-462` ∥ `KT-463` ∥ `KT-464` ∥ `KT-465`) → Đợt B (`KT-466..468`) → Giai đoạn 5 Core thật (`KT-469..KT-475` + `KT-454..456`) → Giai đoạn 6 (`KT-457..461`).
 MÁY (sim)     : `size_of::<Machine<StaticStore, TestObserver>>()` = **181.424 B** (`PARTS=32`, `scalars=311`, `padding=1`, dư **3.408 B** dưới trần KT-312 `184.832 B` / pin D2-84 `196.608 B`); `Machine<UntypedStore, NoopObserver>` = **635.088 B** ≤ `655.360 B` (`GENERAL_MAX_MAPPINGS=256`, `GENERAL_MAX_UNTYPEDS=16`, `HartSched` `1025` ô).
-CHẠY NẶNG     : **Đã chứng nhận tại `39b88b00` (`D2-317`)** + **T2 `86/86 PASS` `@b704ddc0`**. **Lượt nặng kế tiếp**: Mức D khép `KT-449`/`KT-451` (Cao điểm 2 Thứ 2), sau đó Mức D `--no-cache` đo A/B tốc độ mới tại `KT-468`.
+CHẠY NẶNG     : **Đã chứng nhận tại `39b88b00` (`D2-317`)** + **T2 `86/86 PASS` `@b704ddc0`**. **Lượt nặng kế tiếp**: Mức D khép `KT-449`/`KT-451`, rồi Mức D `--no-cache` A/B tốc độ mới tại `KT-468`, rồi Mức D Đợt 1 Core (`KT-469`+`KT-455`+`KT-470`).
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===
 ```

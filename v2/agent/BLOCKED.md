@@ -3,6 +3,11 @@
 Người ghi: **Agent 2** dòng OS (Agent 0 đồng bộ bảng phán quyết khi ban hành `D2-*`). Mỗi mục: task, lý do, chặn bởi ai/cái gì, cần gì để mở.
 Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi nhánh**, không thử lần ba.
 
+> **Cập nhật 2026-12-07 15:35 JST / 06:35 UTC (`D2-321`, Agent 0 chính thức) — TÁI ĐỊNH HƯỚNG GIAI ĐOẠN 5 SANG "CORE KERNEL MÔI TRƯỜNG THẬT TRƯỚC" (`KT-469..KT-475` + `KT-454`/`455`/`456`, 10 TASK XOÁ SẠCH 7 ĐƯỜNG TẮT DEMO), DỜI PARITY `a64`/`x64`/UEFI SANG GIAI ĐOẠN 6 (`KT-457..KT-461`)**:
+> - **1. 7 bức tường demo trong lõi phát hiện tại `549f3ca`**: (1) `objects[]`/`caps[]` tăng đơn điệu không tái chế (`lifecycle.rs:785,862`); (2) không có Timer Preemption U-mode (`lib.rs:536`) & `product` chạy vòng quay tay demo 1 hart `proc_rt::turn()`; (3) U-mode fault làm PANIC cả OS (`user/trap.rs:190`); (4) driver U-mode busy-poll `SPIN_LIMIT` thay vì `IrqHandler` → `Notification::Wait`; (5) quét `O(N)` ở `set_now`/`unlink_tcb_queues`; (6) `UntypedStore` tĩnh 16 endpoints / 256 mappings & địa chỉ QEMU cứng; (7) thiếu TLB shootdown IPI thật khi U-mode SMP.
+> - **2. Lộ trình 3 tầng (100 % PRE-APPROVED, 0 chạm `spec/` ngoài cửa sổ path-only `KT-467`, 0 GitHub Actions)**: **GĐ 4.5 (`KT-462..468`, chạy trước)** → **GĐ 5 Core thật** (Đợt 1: `KT-469` tái chế slot 10k vòng ∥ `KT-455` fastpath ∥ `KT-470` `O(1)` → Đợt 2: `KT-471` Timer Preemption ∥ `KT-472` Fault Isolation + Demand Paging ∥ `KT-454` IPI nóng → Đợt 3a: `KT-473` SMP scheduler 2–4 hart + TLB shootdown ∥ `KT-474` driver IRQ thật ∥ `KT-456` DMA IOMMU thật → Đợt 3b: `KT-475` `BootInfo`/DTB + RAM động) → **GĐ 6 Đa kiến trúc & HW (`KT-457..461`)**.
+> - **Tổng kho**: **477 task = 453 `DONE` + 6 `READY` + 18 `BLOCKED` thuần DAG** (`0 REVIEW`, `0` chờ duyệt).
+
 > **Cập nhật 2026-12-07 15:20 JST / 06:20 UTC (`D2-320`, Agent 0 chính thức) — MỞ GIAI ĐOẠN 4.5 "TĂNG TỐC CỔNG 4× & TÁI CẤU TRÚC REPO GỌN SẠCH (`v2/` → GỐC, 0 GITHUB ACTIONS)" (`KT-462..KT-468`, 7 TASK ≤ 2,5 H, 100 % PRE-APPROVED, 0 CHỜ DUYỆT!)**:
 > - **1. 4 nút cổ chai đo được trên `162440d`**: Mức D = **264 phút** (Miri tuần tự 27 target = `126 phút`; `mutants` copy 50 MB `JOURNAL` × 41 + tuần tự = `65 phút`; T2 = `17 phút` do `selftest.sh` boot lại 9 ảnh QEMU `353 s` + 9 QEMU dồn vào `sau6` + tranh `.cargo-lock` 3 arch + `soak --selftest` `236 s` + `wake` `320 s`); gốc repo tồn 15 tệp `.md` lịch sử + `review/`, `v2/agent/` nặng 53 MB.
 > - **2. Đợt A mở `READY` ngay (4 slot song song 0 % chồng tệp, 0 đổi đường dẫn `v2/`)**: **`KT-462`** (Miri 5×) ∥ **`KT-463`** (`mutants` 5×) ∥ **`KT-464`** (T2/T1 3× + §6.3 cache + `v2 report-check`) ∥ **`KT-465`** (dọn 15 tệp `.md` gốc + nén `agent/` `53 MB → < 5 MB`).
@@ -145,7 +150,7 @@ Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi n
 
 ## 1. Mục BLOCKED kỹ thuật đang mở
 
-**Không có chặn thiết kế hoặc chặn chờ duyệt** (toàn bộ 11 task `BLOCKED` trong `QUEUE.md` chỉ chờ phụ thuộc DAG — 100 % PRE-APPROVED tại `D2-318`/`D2-319`/`D2-320`: Giai đoạn 4.5 Đợt B `KT-466` [`← 464, 465`], `KT-467` [`← 466`], `KT-468` [`← 467`] → Giai đoạn 5 `KT-455`, `KT-457`, `KT-459` [`← KT-468`], `KT-454`, `KT-458`, `KT-461`, `KT-456`, `KT-460`). Hai task cuối Giai đoạn 4 (`KT-449`, `KT-451`) đã qua T2 `86/86` (`@b704ddc0`) và nằm ở `READY` chờ Lead vá 29 lỗi Luật 1 ở `KT-449-nghiem-thu.md` + chốt Mức D (Lead đã được uỷ quyền tự chốt `DONE`).
+**Không có chặn thiết kế hoặc chặn chờ duyệt** (toàn bộ 18 task `BLOCKED` trong `QUEUE.md` chỉ chờ phụ thuộc DAG — 100 % PRE-APPROVED tại `D2-318`..`D2-321`: GĐ 4.5B `KT-466..468` → GĐ 5 Core thật `KT-469`, `KT-455`, `KT-470`, `KT-471`, `KT-472`, `KT-454`, `KT-473`, `KT-474`, `KT-456`, `KT-475` → GĐ 6 Đa kiến trúc & HW `KT-457`, `KT-459`, `KT-458`, `KT-461`, `KT-460`). Hai task cuối GĐ 4 (`KT-449`, `KT-451`) đã qua T2 `86/86` (`@b704ddc0`) và nằm ở `READY` chờ Lead vá 29 lỗi Luật 1 ở `KT-449-nghiem-thu.md` + chốt Mức D (Lead đã được uỷ quyền tự chốt `DONE`).
 
 ## 1b. Bảng phán quyết chính thức Agent 0 `D2-269`..`D2-275` (2026-12-02 — đóng 100 % mọi review & recon tới hết `KT-424`)
 
