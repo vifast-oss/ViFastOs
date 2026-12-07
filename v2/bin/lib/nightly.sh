@@ -169,8 +169,24 @@ nightly_manifest_key() { # <tệp> <khoá> <giá trị>
     printf '#key\t%s\t%s\n' "$2" "$3" >>"$1"
 }
 
+# **KT-464 (D2-320)** — **kế hoạch bị CẮT** là lỗi hạ tầng, không phải PASS. Vì sao có hàm này:
+# `nightly_run` đọc kế hoạch từ `tmpplan` bằng `while … done <"$tmpplan"`; nếu một lệnh con **ăn
+# stdin** (QEMU `-nographic`, `cargo test -- --nocapture`, `read` trong script) thì nó nuốt luôn các
+# dòng kế hoạch còn lại ⇒ vòng lặp dừng sớm mà **không bước nào đỏ** ⇒ nightly in PASS dù chỉ chạy
+# 3/10 bước (sự cố `nightly --all` 2026-12-07). Hai lớp chặn: (1) mọi lệnh con chạy `</dev/null`;
+# (2) đối chiếu số bước **đã chạy** với số dòng kế hoạch — lệch là ĐỎ (fail-closed).
+nightly_plan_complete() { # <số bước đã chạy> <số dòng kế hoạch>
+    local n="${1:-0}" nplan="${2:-0}"
+    if [ "$n" -ne "$nplan" ]; then
+        echo "--- nightly: LỖI (T-INFRA) — chỉ chạy $n/$nplan bước của kế hoạch: kế hoạch bị CẮT giữa đường" >&2
+        echo "    nguyên nhân đã biết: lệnh con đọc stdin (thiếu </dev/null) hoặc một làn/bước biến mất; KHÔNG tính là PASS" >&2
+        return 1
+    fi
+    return 0
+}
+
 nightly_run() {
-    local root run_id evid manifest tmpplan started ended result phase label kind est
+    local root run_id evid manifest tmpplan started ended result phase label kind est nplan
     local n=0 rc t0 t1 wall log head dirty summary out
     local seeds="$NIGHTLY_SEEDS" smp="$NIGHTLY_SMP" soak_n="$NIGHTLY_SOAK_N"
     V2_PY="$(find_python || true)"
@@ -219,12 +235,20 @@ nightly_run() {
             ;;
     esac
     result=PASS
+    # **KT-464** — số dòng kế hoạch **trước** khi chạy: dùng để phát hiện kế hoạch bị cắt (xem
+    # `nightly_plan_complete`). `awk` chứ không `wc -l` vì dòng cuối có thể thiếu `\n`.
+    nplan="$(awk 'END { print NR }' "$tmpplan" 2>/dev/null || echo 0)"
     while IFS="	" read -r phase label kind est cmd; do
         n=$((n + 1))
         log="$evid/step-$n-$phase.log"
         echo "--- nightly $n: $label"
         t0="$(date +%s)"
-        nightly_step_exec "$kind" "$evid" "$seeds" "$smp" "$soak_n" "$NIGHTLY_SOAK_RUNS" >"$log" 2>&1
+        # **KT-464 (D2-320)** — **`</dev/null` là bắt buộc**: stdin của vòng lặp là **phần còn lại
+        # của kế hoạch** (`done <"$tmpplan"`). Lệnh con nào đọc stdin — QEMU `-nographic` đọc UART,
+        # `cargo test -- --nocapture`, `mutants.py` đọc prompt — sẽ **nuốt** các dòng sau và kết
+        # thúc vòng lặp sớm (sự cố 2026-12-07: `nightly --all` chạy 3/10 bước rồi in PASS). Cùng
+        # lớp lỗi đã vá cho `lane_exec` (xem `lane.sh`).
+        nightly_step_exec "$kind" "$evid" "$seeds" "$smp" "$soak_n" "$NIGHTLY_SOAK_RUNS" </dev/null >"$log" 2>&1
         rc=$?
         t1="$(date +%s)"
         wall=$((t1 - t0))
@@ -240,6 +264,11 @@ nightly_run() {
             break
         fi
     done <"$tmpplan"
+    # **KT-464 (D2-320)** — **fail-closed**: chỉ PASS khi đã chạy **đủ** số dòng kế hoạch. Trước
+    # bản vá, kế hoạch bị cắt (lệnh con ăn stdin) vẫn in `v2 nightly: PASS (3 bước)` + exit 0.
+    if [ "$result" = "PASS" ] && ! nightly_plan_complete "$n" "$nplan"; then
+        result=FAIL
+    fi
     ended="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     nightly_manifest_key "$manifest" ended "$ended"
     nightly_manifest_key "$manifest" result "$result"
@@ -253,8 +282,13 @@ nightly_run() {
     cp "$manifest" "$NIGHTLY_JOURNAL/$run_id/manifest.tsv" 2>/dev/null || true
     rm -f "$tmpplan"
     if [ "$result" = "PASS" ]; then
-        echo "v2 nightly: PASS ($n bước; bằng chứng $evid; STATUS.md đã sinh)"
+        # **KT-464** — in **cả** `n/nplan`: bằng chứng "kế hoạch chạy đủ" nằm ngay dòng kết luận.
+        echo "v2 nightly: PASS ($n/$nplan bước; bằng chứng $evid; STATUS.md đã sinh)"
         return 0
+    fi
+    if [ "$n" -ne "$nplan" ]; then
+        echo "v2 nightly: FAIL (kế hoạch bị CẮT: $n/$nplan bước — không retry, D2-07; bằng chứng $evid)" >&2
+        return 1
     fi
     echo "v2 nightly: FAIL (bước $n đỏ — không retry, D2-07; bằng chứng $evid)" >&2
     return 1
@@ -390,6 +424,55 @@ nightly_selftest() {
         _kt_bad "dương: --dry-run không tạo thư mục bằng chứng"
     else
         _kt_ok "dương: --dry-run không tạo thư mục bằng chứng"
+    fi
+
+    # --- KT-464 (D2-320): **kế hoạch bị CẮT KHÔNG được là PASS** --------------------------
+    # Sự cố 2026-12-07: `nightly --all` chỉ chạy 3/10 bước rồi in PASS, vì vòng `while … done
+    # <"$tmpplan"` bị **lệnh con ăn stdin**. Ba ca dưới đây khoá lại cả hai lớp chặn:
+    #   (a) `nightly_run` với lệnh con **đọc stdin** vẫn phải chạy **đủ** 4/4 bước (nhờ `</dev/null`);
+    #   (b) phép đối chiếu số bước (fail-closed) trả ĐỎ khi thiếu bước + nói rõ "bị CẮT";
+    #   (c) phép đối chiếu **không** đỏ oan khi đủ bước.
+    mkdir -p "$tmp/kt464/fake/v2/agent/JOURNAL/nightly"
+    out="$(
+        (
+            nightly_plan_rows() {
+                printf 'p1\tbước 1\tfake\t1\tx\n'
+                printf 'p2\tbước 2\tfake\t1\tx\n'
+                printf 'p3\tbước 3\tfake\t1\tx\n'
+                printf 'p4\tbước 4\tfake\t1\tx\n'
+            }
+            # Lệnh con **đọc stdin** — đúng lớp lỗi đã làm kế hoạch bị cắt. Thiếu `</dev/null`
+            # trong `nightly_run` thì nó nuốt các dòng kế hoạch còn lại và vòng lặp dừng sớm.
+            nightly_step_exec() { read -r _nuot || true; return 0; }
+            NIGHTLY_MODE=l1
+            NIGHTLY_SEEDS=1000
+            NIGHTLY_SMP=1
+            # Repo **giả** dưới thư mục tạm: `nightly-report.py` đòi `summary` nằm dưới
+            # `<root>/v2/agent/JOURNAL/nightly/` và không được ghi vào repo thật trong selftest.
+            REPO_ROOT="$tmp/kt464/fake"
+            NIGHTLY_STATUS_MD="$tmp/kt464/STATUS.md"
+            NIGHTLY_JOURNAL="$tmp/kt464/fake/v2/agent/JOURNAL/nightly"
+            V2_NIGHTLY_EVID="$tmp/kt464/evid"
+            nightly_run
+        ) 2>&1
+    )"
+    rc=$?
+    if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q -- "--- nightly 4: PASS" &&
+        printf '%s' "$out" | grep -q "PASS (4/4 bước"; then
+        _kt_ok "KT-464: nightly_run chạy đủ 4/4 bước dù lệnh con đọc stdin (</dev/null)"
+    else
+        _kt_bad "KT-464: kế hoạch bị cắt khi lệnh con đọc stdin (rc=$rc): $(printf '%s' "$out" | grep -- '--- nightly' | tr '\n' '|')"
+    fi
+    if ! nightly_plan_complete 3 10 >"$tmp/kt464/cut.log" 2>&1 &&
+        grep -q "bị CẮT" "$tmp/kt464/cut.log"; then
+        _kt_ok "KT-464: đối chiếu bước — 3/10 bước ⇒ ĐỎ + nói rõ 'kế hoạch bị CẮT'"
+    else
+        _kt_bad "KT-464: 3/10 bước KHÔNG bị coi là ĐỎ (kế hoạch cắt vẫn PASS)"
+    fi
+    if nightly_plan_complete 4 4 >/dev/null 2>&1; then
+        _kt_ok "KT-464: đối chiếu bước — 4/4 bước ⇒ xanh (không đỏ oan)"
+    else
+        _kt_bad "KT-464: 4/4 bước lại bị coi là ĐỎ (đỏ oan)"
     fi
 
     # --- đọc/sinh trạng thái trên repo giả (không chạm repo thật) -------------------------
