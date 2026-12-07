@@ -22,7 +22,7 @@ kernel/vifast-kbuild/src/identity.rs	12	[L] KT-467 sửa 12 literal đường d�
 test/mutants.toml	8	[L] manifest đột biến trỏ tệp nguồn bằng đường dẫn gốc repo — KT-467 đổi path-only, giữ nguyên 41 mutant
 test/boot/lib/tap-parity.sh	7	[F] bảng fixture đối chiếu TAP giữa runner và tệp nguồn của chính nó — KT-467 cập nhật cùng bảng
 test/boot/build-rev.sh	6	[L] mẫu include/exclude của build-input (băm nguồn) — đổi path-only ở KT-467, KHÔNG đổi nội dung băm
-tools/mutants.py	5	[F] lệnh oracle của `--selftest` trên cây giả trong tmp — không chạy trên cây thật
+tools/mutants.py	7	[F] lệnh oracle của `--selftest` trên cây giả trong tmp + danh sách `COPY_SKIP_REL` (KT-463) — `KT-467` dọn khi đổi bố cục
 test/rules/counters.toml	4	[L] bảng bằng chứng `scope=` trỏ log trong `agent/` — KT-467 đổi path-only
 test/rules/criteria.toml	4	[L] bảng bằng chứng tiêu chí trỏ log trong `agent/` — KT-467 đổi path-only
 test/rules/selfbreak.sh	4	[F] `git add` trên **bản sao** repo trong tmp (copy_repo) — đường dẫn giả lập bố cục hiện tại
