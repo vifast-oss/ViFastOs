@@ -33,7 +33,10 @@
 set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
-V2_ROOT="$(cd "$HERE/../.." && pwd)"
+# shellcheck source=../../bin/lib/os-root.sh
+. "$HERE/../../bin/lib/os-root.sh"
+os_root_init "$HERE"
+V2_ROOT="$OS_SRC"
 
 MODE="check"
 OUTDIR=""

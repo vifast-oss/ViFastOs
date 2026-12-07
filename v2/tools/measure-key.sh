@@ -30,8 +30,11 @@
 set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-V2_ROOT="$(cd "$HERE/.." && pwd)"
-REPO_ROOT="$(cd "$V2_ROOT/.." && pwd)"
+# shellcheck source=../bin/lib/os-root.sh
+. "$HERE/../bin/lib/os-root.sh"
+os_root_init "$HERE"
+V2_ROOT="$OS_SRC"
+REPO_ROOT="$OS_ROOT"
 export V2_ROOT REPO_ROOT
 
 # Nguồn sự thật của `build-inputs`/`dirty` (KT-89/D2-127/KT-134). `set -u` ở trên đã bật; tệp chỉ
@@ -228,7 +231,7 @@ mk_selftest() {
     fi
 
     # (2) `??` ở **cả 6 gốc đường build** ⇒ TỪ CHỐI (đủ mặt — chống bỏ sót một gốc).
-    for d in v2/bin v2/test v2/tools v2/kernel v2/sim v2/user; do
+    for d in "$(v2_path bin)" "$(v2_path test)" "$(v2_path tools)" "$(v2_path kernel)" "$(v2_path sim)" "$(v2_path user)"; do
         printf 'lạ\n' >"$fix/$d/untracked-moi.sh"
         if bash "$HERE/measure-key.sh" --check "$fix" >"$tmp/c2.log" 2>&1; then
             _mk_bad "?? trong $d KHÔNG bị từ chối (lỗ hổng F12)"

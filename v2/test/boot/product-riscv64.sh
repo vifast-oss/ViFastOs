@@ -47,8 +47,11 @@
 set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-V2_ROOT="$(cd "$HERE/../.." && pwd)"
-REPO_ROOT="$(cd "$V2_ROOT/.." && pwd)"
+# shellcheck source=../../bin/lib/os-root.sh
+. "$HERE/../../bin/lib/os-root.sh"
+os_root_init "$HERE"
+V2_ROOT="$OS_SRC"
+REPO_ROOT="$OS_ROOT"
 # shellcheck source=/dev/null
 . "$HERE/lib/env.sh"
 MANIFEST="$V2_ROOT/kernel/Cargo.toml"
@@ -1036,7 +1039,7 @@ echo "# product-riscv64: checks=$CHECKS fails=$FAILS image=$IMAGE log=$log"
 # **KT-86/D2-125.3** — cổng danh tính bản dựng: log phải có `# build:` khớp HEAD + dirty=0 và ảnh
 # phải chứa đúng chuỗi danh tính. Chạy **sau** các phép kiểm để log chẩn đoán vẫn in, nhưng
 # exit = 3 (TỪ CHỐI ĐO) ⇒ **không** lần chạy nào trên cây bẩn được tính là bằng chứng.
-if vbrev_gate "$log" "v2/kernel/vifast-kbin-riscv64" "$IMAGE"; then
+if vbrev_gate "$log" "$(v2_path kernel/vifast-kbin-riscv64)" "$IMAGE"; then
     echo "# product-riscv64: rev-gate ACCEPT (D2-125.3)"
 else
     echo "# product-riscv64: TỪ CHỐI ĐO (KT-86/D2-125.3) — log/ảnh không chứng minh nguồn gốc" >&2

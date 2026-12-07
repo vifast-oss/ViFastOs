@@ -237,20 +237,20 @@ step_abi() {
     step_py "$V2_ROOT/test/abi/check_abi.py" --file "$REPO_ROOT/spec/abi.toml" &&
         step_py "$V2_ROOT/test/abi/check_abi.py" --selftest
 }
-step_golden() { (cd "$REPO_ROOT" && step_py v2/test/trace/gen_golden.py --check); }
-step_scn() { (cd "$REPO_ROOT" && step_py v2/test/scn/check_scn.py); }
-step_scn_fixtures() { (cd "$REPO_ROOT" && PYTHON="$V2_PY" bash v2/test/scn/run_fixtures.sh); }
-step_report() { (cd "$REPO_ROOT" && step_py v2/test/report/check_report.py --all); }
-step_report_fixtures() { (cd "$REPO_ROOT" && PYTHON="$V2_PY" bash v2/test/report/run_fixtures.sh); }
+step_golden() { (cd "$REPO_ROOT" && step_py "$(v2_path test/trace/gen_golden.py)" --check); }
+step_scn() { (cd "$REPO_ROOT" && step_py "$(v2_path test/scn/check_scn.py)"); }
+step_scn_fixtures() { (cd "$REPO_ROOT" && PYTHON="$V2_PY" bash "$(v2_path test/scn/run_fixtures.sh)"); }
+step_report() { (cd "$REPO_ROOT" && step_py "$(v2_path test/report/check_report.py)" --all); }
+step_report_fixtures() { (cd "$REPO_ROOT" && PYTHON="$V2_PY" bash "$(v2_path test/report/run_fixtures.sh)"); }
 step_abi_reserved() {
     step_py "$V2_ROOT/test/abi/check_reserved.py" --file "$REPO_ROOT/spec/abi.toml" &&
         step_py "$V2_ROOT/test/abi/check_reserved.py" --selftest
 }
-step_abi_fixtures() { (cd "$REPO_ROOT" && PYTHON="$V2_PY" bash v2/test/abi/run_fixtures.sh); }
-step_gen() { (cd "$REPO_ROOT" && ./v2/bin/vifast-gen --check); }
-step_gen_fixtures() { (cd "$REPO_ROOT" && bash v2/test/gen/run_fixtures.sh); }
-step_idl() { (cd "$REPO_ROOT" && ./v2/bin/vifast-idl --check); }
-step_idl_fixtures() { (cd "$REPO_ROOT" && bash v2/test/gen/run_idl_fixtures.sh); }
+step_abi_fixtures() { (cd "$REPO_ROOT" && PYTHON="$V2_PY" bash "$(v2_path test/abi/run_fixtures.sh)"); }
+step_gen() { (cd "$REPO_ROOT" && "./$(v2_path bin/vifast-gen)" --check); }
+step_gen_fixtures() { (cd "$REPO_ROOT" && bash "$(v2_path test/gen/run_fixtures.sh)"); }
+step_idl() { (cd "$REPO_ROOT" && "./$(v2_path bin/vifast-idl)" --check); }
+step_idl_fixtures() { (cd "$REPO_ROOT" && bash "$(v2_path test/gen/run_idl_fixtures.sh)"); }
 # **KT-345a (D2-242 nhóm 1)** — `spec/kernel.toml` ↔ mã, đối chiếu **theo tên hằng** (không phụ
 # thuộc số dòng). Chạy **cả `--selftest`** ngay tại bước này: `check-selftest-wiring.py` (KT-134)
 # đòi mọi script tự kiểm phải có **lời gọi thật** kèm cờ trong `v2/bin/v2`; chỉ gọi kiểm thường
@@ -261,6 +261,18 @@ step_kernel() {
         step_py "$V2_ROOT/test/kernel/check_kernel.py" --selftest
 }
 step_build() { "$CARGO" build --manifest-path "$MANIFEST" --workspace; }
+
+# **KT-466 (D2-320 Đợt B bước 1)** — máy kiểm **không còn đường dẫn cứng bắt đầu bằng `v2/`** ở
+# vị trí thực thi (`bash v2/…`, `--manifest-path v2/…`, literal Rust/TOML trong ảnh). Vì sao phải
+# có bước trong cổng: `KT-467` `git mv v2/* .` sẽ làm mọi đường dẫn đó trỏ vào hư không; không có
+# bước này thì một dòng `v2/` lọt vào sau `KT-466` chỉ hiện ra khi cổng QEMU đỏ khó hiểu. Cả
+# `--selftest` (8 ca âm/dương, không cần cây thật) lẫn quét cây thật chạy **ngay tại bước** để
+# `check-selftest-wiring.py` (KT-134) thấy lời gọi thật (tránh `E_ORPHAN`).
+# Làn E (chỉ đọc). `paths=` là **kiểm kê** cho `KT-467`, in ra stderr, **không** chặn cổng.
+step_no_v2_prefix() {
+    step_py "$V2_ROOT/tools/check-no-v2-prefix.py" --selftest &&
+        step_py "$V2_ROOT/tools/check-no-v2-prefix.py" --root "$V2_ROOT"
+}
 
 # KT-80 / OD-K6-5 — 5 luật máy; logic nằm ở `v2/tools/verify-numbers.py` (một công cụ dùng
 # chung, không copy-paste 4 verifier cũ). `--law`/`--self-test`/`--root` chuyển tiếp nguyên văn.

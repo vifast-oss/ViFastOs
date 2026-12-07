@@ -52,7 +52,10 @@
 set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-V2_ROOT="$(cd "$HERE/.." && pwd)"
+# shellcheck source=../bin/lib/os-root.sh
+. "$HERE/../bin/lib/os-root.sh"
+os_root_init "$HERE"
+V2_ROOT="$OS_SRC"
 BOOT_LIB="$V2_ROOT/test/boot/lib/env.sh"
 CSV="${V2_BKL_CSV:-$V2_ROOT/test/perf/bkl.csv}"
 CSV_HEADER="measure,build_id,arch,mode,icount,harts,ops,acquired,contended,ratio_ppm,wall_ms,qemu_rc,ok"

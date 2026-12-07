@@ -103,7 +103,10 @@
 set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-V2_ROOT="$(cd "$HERE/../.." && pwd)"
+# shellcheck source=../../bin/lib/os-root.sh
+. "$HERE/../../bin/lib/os-root.sh"
+os_root_init "$HERE"
+V2_ROOT="$OS_SRC"
 # **KT-333d (D2-248 mục 2b)** — LOGDIR (và SOCK ngắn) dùng chung `v2/test/boot/lib/env.sh`
 # (KT-333c đã làm logdir theo phiên inline ở 6 runner; nay gom một chỗ, không lặp code).
 . "$HERE/lib/env.sh"
@@ -120,7 +123,7 @@ V2_ROOT="$(cd "$HERE/../.." && pwd)"
 # ⇒ lệch TAP bị bắt trong ~0,3 s thay vì đốt 600 boot như Peak 2 (`becc1756`).
 # shellcheck source=/dev/null
 . "$HERE/lib/tap-parity.sh"
-REPO_ROOT="$(cd "$V2_ROOT/.." && pwd)"
+REPO_ROOT="$OS_ROOT"
 MANIFEST="$V2_ROOT/kernel/Cargo.toml"
 DIGEST="$V2_ROOT/test/conformance/image_digest.py"
 TARGET="x86_64-unknown-none"
@@ -1607,7 +1610,7 @@ echo "# image=product bytes=$IMG_BYTES sha256=$IMG_SHA"
 echo "# BUILD_ID (D2-80) = build=$WANT_BUILD text=$WANT_TEXT"
 if [ "$GIT_DIRTY" != "0" ] && [ "$GIT_DIRTY" != "unknown" ]; then
     PATCH_SHA="$(
-        git -C "$REPO_ROOT" diff -- v2/kernel 2>/dev/null | shasum -a 256 | awk '{print $1}'
+        git -C "$REPO_ROOT" diff -- "$(v2_path kernel)" 2>/dev/null | shasum -a 256 | awk '{print $1}'
     )"
     echo "# git dirty: v2/kernel có $GIT_DIRTY tệp khác HEAD; sha256 patch=$PATCH_SHA"
 fi

@@ -129,8 +129,11 @@ LC_ALL=C
 export LC_ALL
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-V2_ROOT="$(cd "$HERE/../.." && pwd)"
-REPO_ROOT="$(cd "$V2_ROOT/.." && pwd)"
+# shellcheck source=../../bin/lib/os-root.sh
+. "$HERE/../../bin/lib/os-root.sh"
+os_root_init "$HERE"
+V2_ROOT="$OS_SRC"
+REPO_ROOT="$OS_ROOT"
 # **KT-112** (review chéo): `LOGDIR` cố định ⇒ hai lượt chạy **song song** dùng chung log, và một
 # lượt có thể đọc PASS từ log của lượt kia (đã dựng lại được). Nay mỗi lượt một thư mục riêng;
 # `SHELL_EDGE_LOGDIR` vẫn cho phép chỉ định (khi đó người dùng tự chịu trách nhiệm không chạy song song).

@@ -17,7 +17,10 @@
 set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-V2_ROOT="$(cd "$HERE/../.." && pwd)"
+# shellcheck source=../../bin/lib/os-root.sh
+. "$HERE/../../bin/lib/os-root.sh"
+os_root_init "$HERE"
+V2_ROOT="$OS_SRC"
 LOGDIR="${KT55_LOGDIR:-${V2_RUN_TMP:-${TMPDIR:-/tmp}}/k3-kt55}"
 SMP=2
 MODE=compare
@@ -70,7 +73,7 @@ echo "# sim trace: ${n_sim} dòng → $SIM_TRACE"
 
 # 1b) kiểm **chiều sim** bằng máy kiểm `.scn` (định dạng + tập bước chiếu + giá trị quan sát).
 PY_BIN="${PYTHON:-python3.12}"
-if ! (cd "$V2_ROOT/.." && "$PY_BIN" v2/test/scn/check_scn.py --trace "$SIM_TRACE"); then
+if ! (cd "$V2_ROOT/.." && "$PY_BIN" "$(v2_path test/scn/check_scn.py)" --trace "$SIM_TRACE"); then
     echo "not ok - check_scn --trace FAIL (chiều sim)"
     exit 1
 fi
