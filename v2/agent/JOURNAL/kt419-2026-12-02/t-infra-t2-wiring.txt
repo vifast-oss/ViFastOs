@@ -1,7 +1,0 @@
-# T-INFRA — T2 lần wiring 03:49:01–04:02:30 JST (log /tmp/t2-main-wiring.log)
-Bước FAIL duy nhất: `--- ca âm git-guard song song (R5)`.
-Lý do: bất biến "số worktree KHÔNG đổi (4 → 5)" — trong lúc T2 chạy, 2 sub-agent vá
-(`task/kt419-fix` tại /private/tmp/vifast-wt/1 và `task/kt420d-fix` tại /private/tmp/vifast-wt/2-fix)
-tạo worktree mới. Không phải lỗi mã: 83/84 bước khác xanh, kể cả bước product mới nối
-(pv_need `heap src=frame frames=2`, objdump ELF thật, `cargo test -p vifast-urt`).
-Xử lý: chạy lại T2 **sau** khi hai nhánh vá merge xong (không ai tạo worktree trong lúc đo).

@@ -1,3 +1,0 @@
-start 01:54:56 JST
-EXIT=0
-end 02:07:31 JST

@@ -1,3 +1,0 @@
-# image=product path=/Users/mps/dvchd/ViFastOs/target-task/slot-2/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 file=832448 arch=riscv64(e_machine=243) data+bss=108616 budget=262144 label_budget=65536 stack=65536 guard=4096 smp_stacks=0 bootpt=0 bootstacks=0 corespace=189744 user=0 trap_stack=16384 syscall_stack=32768 hart_stacks=831488 noload=1140016
-# sections-seen: .text=191906 .rodata=291568 .data=1368 .bss=107248 .corespace=189744 .stack_guard=4096 .stack=65536 .trap_stack=16384 .syscall_stack=32768 .hart_stacks=831488 .riscv.attributes=116 
-# data+bss-sections: .data=1368 .bss=107248 

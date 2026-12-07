@@ -1,2 +1,0 @@
-# product exec bundle: path=/vishell.elf vspace=35 ipc=50 buf=49 tcb=42 sc=44 buf_va=0x40080000 ok=1 err=0 step=11 mappings=46 objects=114 frames=53 caps=116
-# product exec bundle: path=/u1b-demo.elf vspace=35 ipc=50 buf=49 tcb=42 sc=44 buf_va=0x40080000 ok=1 err=0 step=11 mappings=48 objects=116 frames=55 caps=118

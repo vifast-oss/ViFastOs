@@ -14,7 +14,7 @@ Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đ�
 > Log máy (`.log`, `meta.txt`) và tên thư mục `nightly-YYYYMMDD-HHMMSS` giữ **UTC** nguyên bản (bằng chứng máy, không đổi).
 > Khung `D2-256`: Cao điểm 1 **10:00–13:00**, khe thấp điểm trưa **13:00–15:00**, Cao điểm 2 **15:00–19:00**,
 > thấp điểm chính **19:00–10:00 (+1)**, biên an toàn **09:50** & **14:50** JST.
-HEAD          : **`4d694480`** (main local: D2-320 + D2-321 từ `origin/main` + hợp nhất `KT-455`/`KT-457`/`KT-459`; commit chốt `KT-449`/`KT-451` đứng sau — push ở bước kế).
+HEAD          : **`d04e3e12`** (base của `KT-465`: `main` local chứa D2-320 + D2-321 từ `origin/main` và commit chốt `KT-449`/`KT-451`; công việc `KT-465` đang **stage**, chờ Lead commit).
 PUSH          : Lead push ngay sau commit chốt `KT-449`/`KT-451` (đồng bộ `origin/main`).
 KẾ HOẠCH      : **3 TẦNG CHIẾN LƯỢC (`D2-320`/`D2-321`, 100 % PRE-APPROVED, 0 GitHub Actions, 0 nới ngưỡng)**:
                 - **🎉 Đại tu (`80/80`), Hậu-Đại-tu (`21/21`), Giai đoạn 4 (`6/8 DONE` + `2 đã xong T2 86/86 @b704ddc0` chờ Mức D chốt trong Cao điểm 2)**: Lead vá 29 lỗi Luật 1 ở `KT-449-nghiem-thu.md` + dán Mức D → tự chốt `DONE` `KT-449`/`KT-451`.
@@ -32,7 +32,7 @@ KIẾN TRÚC     : (1) **5 tầng + Lõi Kép**: `StaticStore` `181.424 B` (Miss
 TASK          : **477 task** — **DONE (455 task)** / **4 READY** / **18 BLOCKED** (**0 `REVIEW`, 0 chờ duyệt**); `KT-449`/`KT-451` vừa chốt `DONE` (Giai đoạn 4 = **8/8**).
                 **`READY` đúng DAG (6 task)**: **`KT-449`**, **`KT-451`** (chốt Mức D GĐ 4) + **4 task Đợt A Giai đoạn 4.5**: **`KT-462`** (Miri 5×), **`KT-463`** (`mutants` 5×), **`KT-464`** (T2/T1 3× + `report-check`), **`KT-465`** (dọn gốc + nén `agent/`).
                 **`BLOCKED` thuần DAG (18 task — 100 % PRE-APPROVED)**: GĐ 4.5B `KT-466..468` → GĐ 5 Core thật `KT-469/455/470/471/472/454/473/474/456/475` → GĐ 6 Đa kiến trúc & HW `KT-457..461`.
-ĐANG CHẠY    : **Thấp điểm chính (`19:00 JST`+)**: mở 4 slot Đợt A Giai đoạn 4.5 — `KT-462` (Miri song song) ∥ `KT-463` (`mutants` lọc copy + `--jobs`) ∥ `KT-464` (T2 nhanh: truyền log cho `selftest.sh`, cân làn QEMU, cache selftest, sửa lỗi vòng `while read` ăn stdin của `nightly_run`) ∥ `KT-465` (dọn gốc + nén `agent/`).
+ĐANG CHẠY    : **Thấp điểm chính (`19:00 JST`+)**: mở 4 slot Đợt A Giai đoạn 4.5 — `KT-462` (Miri song song) ∥ `KT-463` (`mutants` lọc copy + `--jobs`) ∥ `KT-464` (T2 nhanh: truyền log cho `selftest.sh`, cân làn QEMU, cache selftest, sửa lỗi vòng `while read` ăn stdin của `nightly_run`) ∥ `KT-465` (dọn gốc + nén `agent/`). **KT-465 xong phần việc: 15 tệp gốc + `review/` đã vào `docs/archive/history/`, `JOURNAL/` 50 MB → 6,8 MB, tag `archive/journal-pre-kt425`; toàn bộ thay đổi đã stage, chờ Lead commit + cập nhật `STATE`.**
 MÁY (sim)     : `size_of::<Machine<StaticStore, TestObserver>>()` = **181.424 B** (`PARTS=32`, `scalars=311`, `padding=1`, dư **3.408 B** dưới trần KT-312 `184.832 B` / pin D2-84 `196.608 B`); `Machine<UntypedStore, NoopObserver>` = **635.088 B** ≤ `655.360 B` (`GENERAL_MAX_MAPPINGS=256`, `GENERAL_MAX_UNTYPEDS=16`, `HartSched` `1025` ô).
 CHẠY NẶNG     : Đã chứng nhận `KT-449`/`KT-451` tại `68067e63`/`371992eb` (`D2-318`/`D2-321`); **lượt nặng kế tiếp** = Mức D `--no-cache` A/B sau khi `KT-462..465` xong (đo tốc độ cổng mới), rồi Mức D gộp Đợt 1 Core `KT-469`/`KT-455`/`KT-470`.
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===

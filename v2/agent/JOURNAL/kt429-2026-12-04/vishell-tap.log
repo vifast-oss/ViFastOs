@@ -1,7 +1,0 @@
-ok 10 - u1b: PAL lên (boot_abi=3, arch=riscv64)
-ok 13 - u1b: fs.vidl qua server thật mở/ghi/đọc khớp byte
-ok 14 - u1b: ca âm — server vắng ⇒ InvalidCapability (không treo)
-ok 15 - u1b: ca âm — buffer cap sai ⇒ InvalidCapability
-ok 16 - u1b: ca âm — fd quá bảng ⇒ Busy (16 fd)
-ok 20 - kernel: bundle cap cho ảnh exec (VSpace/IPC/buffer/TCB/SC) + ngân sách mappings
-ok 32 - vishell.sh: vishell + u1b-demo chạy thật trên ảnh product-all (4 boot, ca âm)

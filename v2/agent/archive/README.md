@@ -69,3 +69,14 @@ Bản sao lưu **byte-identical** đã được kiểm: `git archive <tag> | tar
 
 Xem `v2/agent/archive/reports/README.md` — 20 tệp (19 phiếu/báo cáo `.md` + 1 tổng hợp `.txt`) do
 `KT-333e` chuyển từ gốc repo, tên tệp **giữ nguyên**, liên kết markdown đã sửa tiền tố.
+
+## 5. `KT-465` (2026-12-07) — tách lịch sử `DECISIONS`/`QUEUE` + nén `JOURNAL/`
+
+| Mục | Ở đâu | Nguồn |
+|---|---|---|
+| `D-01..D2-199` (tách khỏi `DECISIONS.md`) | `archive/DECISIONS-pre-D2-200.md` | `KT-465`, tag `archive/journal-pre-kt425` |
+| `APPROVED`/`CẬP NHẬT` cũ (tách khỏi `QUEUE.md`) | `archive/QUEUE-history.md` | `KT-465` |
+| Bản ghi chính sách nén `JOURNAL/` (1.009 tệp đã xoá khỏi cây, giữ trong tag) | `archive/JOURNAL-pruned-kt465.md` | `KT-465` |
+
+Tag `archive/journal-pre-kt425` (commit `d04e3e12`) giữ **toàn bộ** trạng thái trước khi dọn:
+`git checkout archive/journal-pre-kt425 -- v2/agent/JOURNAL/` (hoặc `-- <đường-dẫn-cụ-thể>`).

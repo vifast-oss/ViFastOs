@@ -1,5 +1,0 @@
-# nightly run=nightly-20261204-234309-183c911a head=183c911a dirty=1
-# flags=--only-miri
-# started=2026-12-04T23:43:09Z ended=2026-12-05T01:49:21Z
-# step=miri rc=0 wall_ms=7572000 label=Miri (tập chọn KT-17/KT-23..KT-43, D2-47(a)) log=step-1-miri.log
-# result=PASS

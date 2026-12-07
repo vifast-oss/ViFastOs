@@ -1,8 +1,0 @@
-# build ảnh bench (riscv64gc-unknown-none-elf, release, features=bench-bkl — hai chế độ bkl + perhart)
-# bench-bkl: arch=riscv64 smp=4 mode=both icount=none (số ĐO, không phải smoke)
-# bench-bkl telemetry: bkl kind=bkl harts=4 ops=8000 acquired=8004 contended=7896 in_cs=0 overlap=0 ratio_ppm=986506 done=0xf mask=0xf|perhart kind=perhart harts=4 ops=8000 acquired=8008 contended=0 in_cs=0 overlap=0 ratio_ppm=0 done=0xf mask=0xf pub=8000 drain=1522 trace=8000 read=8000 mismatch=0 flush=4 ctl=1 order=0 trips=0 octl=1
-# bench-bkl: bkl OK — harts=4 ops=8000 acquired=8004 contended=7896 ratio_ppm=986506
-# bench-bkl: perhart OK — harts=4 ops=8000 acquired=8008 contended=0 ratio_ppm=0 drain=1522 ctl=1 octl=1 order=0
-# bench-bkl: build_id=b5fc8d9ce256c05d wall_ms=725 qemu_rc=0 ok=1
-# bench-bkl: history=/Users/mps/dvchd/ViFastOs/v2/test/perf/bkl.csv (nhãn measure=bkl|perhart)
-# bench-bkl: PASS — nhãn=both
