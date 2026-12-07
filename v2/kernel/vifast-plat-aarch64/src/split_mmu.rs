@@ -195,6 +195,15 @@ pub fn map_physmap<M: TableMemory>(
 /// hai của walk/map/unmap (đó là điều D2-199 muốn tránh). VA không canonical ⇒
 /// [`MapError::NotCanonical`] ở **mọi** thao tác, không panic.
 ///
+/// # `high` có thể **không tồn tại** (KT-457)
+///
+/// Ảnh một address space (kernel + user chung một bảng) cần **cả hai** nửa. Tiến trình EL0 chỉ
+/// dùng nửa thấp (kernel nửa cao là **một** bảng toàn cục — xem `VSpace::activate_low`) thì bảng
+/// nửa cao của nó **không cần tồn tại**: `VSpace::create_low_only` dựng `SplitMmu` với
+/// `high = None`, tiết kiệm **một** frame gốc nửa cao mỗi tiến trình. Mọi thao tác trên VA nửa
+/// cao khi `high = None` trả lỗi **có tên** (`CorruptTable` khi map, `NotMapped` khi đọc/bỏ) —
+/// không panic, không bịa địa chỉ.
+///
 /// # `root()` trả gốc **nửa thấp**
 ///
 /// Trait [`Mmu`] chỉ có **một** `root()`; với hai gốc, `root()` trả gốc `TTBR0` (nửa thấp) và
@@ -202,7 +211,7 @@ pub fn map_physmap<M: TableMemory>(
 /// tả đủ hai-gốc — ghi rõ thay vì đổi trait (D2-199).
 pub struct SplitMmu<M: TableMemory> {
     low: PageTable<Aarch64, M>,
-    high: PageTable<Aarch64, M>,
+    high: Option<PageTable<Aarch64, M>>,
 }
 
 impl<M: TableMemory> SplitMmu<M> {
@@ -211,7 +220,19 @@ impl<M: TableMemory> SplitMmu<M> {
     pub fn new(low_memory: M, high_memory: M) -> Result<Self, MapError> {
         Ok(Self {
             low: PageTable::new(low_memory)?,
-            high: PageTable::new(high_memory)?,
+            high: Some(PageTable::new(high_memory)?),
+        })
+    }
+
+    /// Dựng **một** bảng trang nửa thấp (`TTBR0_EL1`), **không** cấp bảng nửa cao (KT-457).
+    ///
+    /// Dùng cho tiến trình EL0 nửa thấp: nửa cao là bảng kernel toàn cục dùng chung, nên frame gốc
+    /// `ttbr1` của riêng tiến trình là **phí** (đo ở KT-453: 1 frame/tiến trình). Bảng nửa thấp
+    /// giữ nguyên khuôn `PageTable::new` (cấp gốc + zero) — chỉ bỏ đúng nhánh nửa cao.
+    pub fn new_low_only(low_memory: M) -> Result<Self, MapError> {
+        Ok(Self {
+            low: PageTable::new(low_memory)?,
+            high: None,
         })
     }
 
@@ -220,9 +241,9 @@ impl<M: TableMemory> SplitMmu<M> {
         &self.low
     }
 
-    /// Bảng nửa cao (`TTBR1_EL1`).
-    pub const fn high(&self) -> &PageTable<Aarch64, M> {
-        &self.high
+    /// Bảng nửa cao (`TTBR1_EL1`) — `None` với [`Self::new_low_only`].
+    pub const fn high(&self) -> Option<&PageTable<Aarch64, M>> {
+        self.high.as_ref()
     }
 
     /// Bảng nửa thấp (ghi) — dùng cho chẩn đoán/đường đặc biệt.
@@ -230,19 +251,26 @@ impl<M: TableMemory> SplitMmu<M> {
         &mut self.low
     }
 
-    /// Bảng nửa cao (ghi) — dùng cho chẩn đoán/đường đặc biệt.
-    pub(crate) fn high_mut(&mut self) -> &mut PageTable<Aarch64, M> {
-        &mut self.high
+    /// Bảng nửa cao (ghi) — `None` với [`Self::new_low_only`].
+    ///
+    /// Caller **phải** xử lý `None` (thường ⇒ `MapError::CorruptTable`): không có bảng nửa cao thì
+    /// không có chỗ để map, và im lặng bỏ qua sẽ làm kernel/ảnh thiếu trang.
+    pub(crate) fn high_mut(&mut self) -> Option<&mut PageTable<Aarch64, M>> {
+        self.high.as_mut()
     }
 
     /// **`split_mmu_destroy`** (KT-415) — giải phóng **toàn bộ** cây của **cả hai** nửa và trả
-    /// lại hai nguồn frame (để caller kiểm `alloc == free`).
+    /// lại hai nguồn frame (để caller kiểm `alloc == free`). Với bảng nửa thấp đơn (KT-457), phần
+    /// tử thứ hai là `None`.
     ///
     /// Gọi thẳng [`PageTable::destroy`] của walker dùng chung (`vifast-pte`) — **không** có bản
     /// sao thứ hai của logic giải phóng cây (D2-199).
-    pub fn destroy(self) -> Result<(M, M), MapError> {
+    pub fn destroy(self) -> Result<(M, Option<M>), MapError> {
         let low = self.low.destroy()?;
-        let high = self.high.destroy()?;
+        let high = match self.high {
+            Some(table) => Some(table.destroy()?),
+            None => None,
+        };
         Ok((low, high))
     }
 
@@ -251,9 +279,9 @@ impl<M: TableMemory> SplitMmu<M> {
         self.low.root()
     }
 
-    /// PA gốc bảng **nửa cao**.
-    pub const fn root_high(&self) -> u64 {
-        self.high.root()
+    /// PA gốc bảng **nửa cao**; `None` với [`Self::new_low_only`].
+    pub fn root_high(&self) -> Option<u64> {
+        self.high.as_ref().map(PageTable::root)
     }
 
     /// PA bảng **mức 1** mà `TTBR0_EL1` phải trỏ tới (walk bắt đầu ở mức 1 với `T0SZ = 25`).
@@ -261,9 +289,11 @@ impl<M: TableMemory> SplitMmu<M> {
         crate::boot_mmu::level1_base(&self.low, 0)
     }
 
-    /// PA bảng **mức 1** mà `TTBR1_EL1` phải trỏ tới (cùng mức bắt đầu, `T1SZ = 25`).
+    /// PA bảng **mức 1** mà `TTBR1_EL1` phải trỏ tới (cùng mức bắt đầu, `T1SZ = 25`); `None` khi
+    /// VSpace không có nửa cao (KT-457) hoặc bảng nửa cao chưa map gì.
     pub fn ttbr1_base(&self) -> Option<u64> {
-        crate::boot_mmu::level1_base(&self.high, HIGH_HALF_BASE)
+        let high = self.high.as_ref()?;
+        crate::boot_mmu::level1_base(high, HIGH_HALF_BASE)
     }
 
     /// Map 4 KiB `va → pa` với thuộc tính mặc định (Normal, Inner shareable), định tuyến theo VA.
@@ -282,7 +312,10 @@ impl<M: TableMemory> SplitMmu<M> {
     ) -> Result<(), MapError> {
         match half_of(va) {
             Some(Half::Low) => self.low.map_with(va, pa, perms, attr, share),
-            Some(Half::High) => self.high.map_with(va, pa, perms, attr, share),
+            Some(Half::High) => self
+                .high_mut()
+                .ok_or(MapError::CorruptTable)?
+                .map_with(va, pa, perms, attr, share),
             None => Err(MapError::NotCanonical),
         }
     }
@@ -303,7 +336,10 @@ impl<M: TableMemory> SplitMmu<M> {
     ) -> Result<(), MapError> {
         match half_of(va) {
             Some(Half::Low) => self.low.map_block(va, pa, level, perms, attr, share),
-            Some(Half::High) => self.high.map_block(va, pa, level, perms, attr, share),
+            Some(Half::High) => self
+                .high_mut()
+                .ok_or(MapError::CorruptTable)?
+                .map_block(va, pa, level, perms, attr, share),
             None => Err(MapError::NotCanonical),
         }
     }
@@ -312,7 +348,7 @@ impl<M: TableMemory> SplitMmu<M> {
     pub fn unmap(&mut self, va: u64) -> Result<u64, MapError> {
         match half_of(va) {
             Some(Half::Low) => self.low.unmap(va),
-            Some(Half::High) => self.high.unmap(va),
+            Some(Half::High) => self.high_mut().ok_or(MapError::NotMapped)?.unmap(va),
             None => Err(MapError::NotCanonical),
         }
     }
@@ -321,7 +357,7 @@ impl<M: TableMemory> SplitMmu<M> {
     pub fn translate(&self, va: u64) -> Result<Translation, MapError> {
         match half_of(va) {
             Some(Half::Low) => self.low.translate(va),
-            Some(Half::High) => self.high.translate(va),
+            Some(Half::High) => self.high.as_ref().ok_or(MapError::NotMapped)?.translate(va),
             None => Err(MapError::NotCanonical),
         }
     }
@@ -330,12 +366,17 @@ impl<M: TableMemory> SplitMmu<M> {
     pub fn walk(&self, va: u64) -> Walk {
         match half_of(va) {
             Some(Half::Low) => self.low.walk(va),
-            Some(Half::High) => self.high.walk(va),
+            Some(Half::High) => match self.high.as_ref() {
+                Some(high) => high.walk(va),
+                None => Walk::empty(),
+            },
             None => Walk::empty(),
         }
     }
 
     /// Map cửa sổ physmap `[start_pa, end_pa)` vào bảng **nửa cao**; trả số trang.
+    ///
+    /// VSpace nửa thấp đơn (KT-457) **không** có bảng nửa cao ⇒ `CorruptTable` (không bịa địa chỉ).
     pub fn map_physmap(
         &mut self,
         start_pa: u64,
@@ -343,10 +384,13 @@ impl<M: TableMemory> SplitMmu<M> {
         perms: Perms,
         attr: MemAttr,
     ) -> Result<usize, MapError> {
-        map_physmap(&mut self.high, start_pa, end_pa, perms, attr)
+        let high = self.high_mut().ok_or(MapError::CorruptTable)?;
+        map_physmap(high, start_pa, end_pa, perms, attr)
     }
 
     /// Map alias nửa cao của `[start_pa, end_pa)` vào bảng **nửa cao**; trả số trang.
+    ///
+    /// VSpace nửa thấp đơn (KT-457) **không** có bảng nửa cao ⇒ `CorruptTable`.
     pub fn map_high_alias(
         &mut self,
         start_pa: u64,
@@ -355,7 +399,8 @@ impl<M: TableMemory> SplitMmu<M> {
         perms: Perms,
         attr: MemAttr,
     ) -> Result<usize, MapError> {
-        map_high_alias(&mut self.high, start_pa, end_pa, high_base, perms, attr)
+        let high = self.high_mut().ok_or(MapError::CorruptTable)?;
+        map_high_alias(high, start_pa, end_pa, high_base, perms, attr)
     }
 }
 

@@ -75,6 +75,21 @@ impl<M: TableMemory> VSpace<M> {
         })
     }
 
+    /// **`vspace_create_low_only`** (KT-457) — dựng VSpace **chỉ nửa thấp** trên **một** nguồn
+    /// frame: bảng nửa cao (`TTBR1`) **không** được cấp.
+    ///
+    /// Dùng cho tiến trình EL0 bình thường: kernel nửa cao là **một** bảng toàn cục
+    /// (`VSpace::activate_low` giữ nguyên `TTBR1` khi chuyển tiến trình), nên mỗi tiến trình
+    /// không cần gốc `ttbr1` riêng — trước KT-457 `VSpace::create` cấp nó rồi **không dùng** (1
+    /// frame phí/tiến trình, đo ở KT-453). Hành vi nửa thấp **giống hệt** `create`; mọi thao tác
+    /// nửa cao trên VSpace loại này trả lỗi **có tên** (`CorruptTable`/`NotMapped`), không panic.
+    pub fn create_low_only(id: VSpaceId, low_memory: M) -> Result<Self, MapError> {
+        Ok(Self {
+            id,
+            mmu: SplitMmu::new_low_only(low_memory)?,
+        })
+    }
+
     /// Nhãn ASID của VSpace.
     pub const fn id(&self) -> VSpaceId {
         self.id
@@ -95,8 +110,8 @@ impl<M: TableMemory> VSpace<M> {
         self.mmu.root_low()
     }
 
-    /// PA gốc bảng **nửa cao** (`TTBR1`).
-    pub const fn root_high(&self) -> u64 {
+    /// PA gốc bảng **nửa cao** (`TTBR1`); `None` với VSpace nửa thấp đơn (KT-457).
+    pub fn root_high(&self) -> Option<u64> {
         self.mmu.root_high()
     }
 
@@ -181,7 +196,7 @@ impl<M: TableMemory> VSpace<M> {
     /// (`alloc == free` kiểm được bằng bộ đếm của `TableMemory`). **Không** đụng TLB — caller phải
     /// xả TLB **trước** khi gọi (hoặc dùng [`Self::free_range`] cho từng vùng) nếu hart khác còn
     /// chạy cây này; xem [`Self::activate`] cho thứ tự đổi gốc bảng trang.
-    pub fn destroy(self) -> Result<(M, M), MapError> {
+    pub fn destroy(self) -> Result<(M, Option<M>), MapError> {
         self.mmu.destroy()
     }
 
@@ -245,14 +260,8 @@ impl<M: TableMemory> VSpace<M> {
         perms: Perms,
         attr: MemAttr,
     ) -> Result<usize, MapError> {
-        map_high_alias(
-            self.mmu.high_mut(),
-            start_pa,
-            end_pa,
-            high_base,
-            perms,
-            attr,
-        )
+        let high = self.mmu.high_mut().ok_or(MapError::CorruptTable)?;
+        map_high_alias(high, start_pa, end_pa, high_base, perms, attr)
     }
 
     /// Map cửa sổ **physmap** `[start_pa, end_pa)` vào bảng nửa cao của VSpace.
@@ -263,7 +272,8 @@ impl<M: TableMemory> VSpace<M> {
         perms: Perms,
         attr: MemAttr,
     ) -> Result<usize, MapError> {
-        map_physmap(self.mmu.high_mut(), start_pa, end_pa, perms, attr)
+        let high = self.mmu.high_mut().ok_or(MapError::CorruptTable)?;
+        map_physmap(high, start_pa, end_pa, perms, attr)
     }
 
     /// PA bảng **mức 1** cho `TTBR0_EL1` (`None` nếu VSpace chưa map gì ở nửa thấp).

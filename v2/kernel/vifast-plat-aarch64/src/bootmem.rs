@@ -38,17 +38,35 @@
 //! vẫn sạch tuyệt đối; riêng frame DMA (cấp thủ công qua [`alloc_boot_frame`]) được
 //! [`crate::asm`] zero **tại chỗ** trước khi giao cho driver.
 //!
-//! # `free_frame` là no-op
+//! # Free-list thật (KT-457) — bitmap 128 bit, lock-free, fail-closed
 //!
-//! Arena boot **không** thu hồi frame: bước 3 chỉ map (không unmap), và `PageTable::destroy`
-//! không được gọi trên bảng của kernel. Ghi rõ ở đây để người đọc không tưởng đó là rò rỉ ngầm —
-//! `frames_used()` cho biết đã tiêu bao nhiêu.
+//! Trước KT-457 `free_frame` là **no-op**: `PageTable::unmap` (bảng rỗng bị thu hồi) và
+//! `PageTable::destroy` gọi `free_frame` nhưng frame **không** về nguồn ⇒ mốc 2c tiêu gần hết
+//! arena. Từ KT-457:
+//!
+//! - mỗi frame một bit; `alloc_frame` **giữ nguyên thứ tự bump** của ảnh trước KT-457 (nhiều chỗ
+//!   xin **N frame liền nhau** rồi dùng cả cụm như một arena — `k5user`/`pshell`/`pci_caps`), chỉ
+//!   **quay vòng** tái dùng bit đã thu hồi khi bump chạm trần — nhờ vậy hành vi cấp phát của ảnh
+//!   **không đổi**;
+//! - `free_frame` xoá bit bằng CAS; `frames_used()` = **số bit đang bật** (số frame **đang sống**,
+//!   không phải con trỏ bump) nên frame đã thu hồi **không còn bị tính** và tái cấp phát được;
+//! - PA **lệch trang**, **ngoài arena**, hoặc **double-free** trả [`FreeFrameError`] **có tên** và
+//!   **không đổi** bitmap (fail-closed: frame đang sống không bao giờ bị cấp lần hai).
+//!
+//! Bitmap của đường sản phẩm là `static FREE_BITMAP: [AtomicU64; 2]` — **16 B** `.bss`, phủ đúng
+//! [`BOOT_ARENA_FRAMES`] = 128 frame; hai handle của [`shared_boot_memory`] dùng **chung** bitmap
+//! nên frame do handle nửa thấp cấp có thể được handle nửa cao thu hồi (và ngược lại).
+//! [`BootMemory`] (nguồn của test host, không dùng trong ảnh) giữ bitmap **riêng cùng kích thước**
+//! để hai test chạy song song không tranh bit của nhau.
+
+// KT-457: tệp này chỉ dùng atomics + API an toàn — `forbid` để không ai lách bằng `unsafe`.
+#![forbid(unsafe_code)]
 
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use crate::mmu::TableMemory;
 
-/// Số frame 4 KiB của arena bảng trang boot: **96** (384 KiB).
+/// Số frame 4 KiB của arena bảng trang boot: **128** (512 KiB).
 ///
 /// Đo được trên ảnh KT-249: identity map kernel + UART + GIC + trang probe dùng **8** frame
 /// (gốc mức 0, mức 1, hai bảng mức 2, ba bảng mức 3, một bảng mức 3 cho trang probe) ⇒ 32 là
@@ -74,8 +92,10 @@ use crate::mmu::TableMemory;
 /// trình EL0 + IPC) dùng 85 frame tính tới lúc nạp xong hai VSpace, rồi rig IPC xin thêm frame
 /// Untyped cho 2 TCB + Endpoint + Reply + cnode ⇒ bộ đếm chạm trần và TAP 38 đỏ với dòng
 /// `# umode: ipc setup fail stage=arena ok=0`. 128 = 96 + 32 frame (128 KiB RAM ngoài ảnh) đủ cho
-/// rig IPC và còn dư cho mốc sau (thêm tiến trình, chương trình thứ ba). `free_frame` hiện là
-/// **no-op** nên frame đã cấp không trả lại — nợ này vẫn mở.
+/// rig IPC và còn dư cho mốc sau (thêm tiến trình, chương trình thứ ba).
+///
+/// **`KT-457`**: 128 frame = **đúng** sức chứa của bitmap [`BOOT_BITMAP_WORDS`] × 64 bit, và
+/// `free_frame` đã là free-list thật (không còn no-op) nên frame thu hồi được tái cấp phát.
 pub const BOOT_ARENA_FRAMES: usize = 128;
 
 /// Số entry một frame bảng trang (512 × 8 B = 4 KiB).
@@ -93,6 +113,170 @@ pub const BOOT_RAM_BYTES: usize = BOOT_ARENA_WORDS * 8;
 /// Trước KT-338a bốn trang này là `static` 4 × 4 KiB trong `.bss` (`asm::DmaPage*`).
 pub const BOOT_DMA_FRAMES: usize = 4;
 
+/// Số từ 64 bit của **bitmap free-list**: 2 từ = 128 bit, phủ **đúng** [`BOOT_ARENA_FRAMES`].
+///
+/// Đây là toàn bộ trạng thái cấp phát động của arena sản phẩm — **16 B** `.bss` (không phải
+/// `[bool; 128]` 128 B): một bit = một frame, bật = **đang sống**. Hai từ là đủ cho 128 frame nên
+/// mỗi lần cấp/thu hồi chỉ cần **một** CAS trên **một** từ (không có khoá, không cấp phát).
+pub const BOOT_BITMAP_WORDS: usize = 2;
+
+/// Bất biến lúc biên dịch: bitmap 2 từ **phải** phủ hết arena (đổi một hằng mà quên hằng kia ⇒
+/// lỗi biên dịch, không phải panic lúc boot).
+const _: () = assert!(BOOT_ARENA_FRAMES <= BOOT_BITMAP_WORDS * 64);
+
+/// Lỗi **có tên** của một lần `free_frame` không hợp lệ (KT-457) — trả về thay vì panic, và
+/// **không đổi** bitmap (fail-closed).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FreeFrameError {
+    /// PA không căn 4 KiB — không phải đáy một frame.
+    Misaligned,
+    /// PA ngoài `[base, base + frames × 4 KiB)` (hoặc arena chưa được công bố).
+    OutOfRange,
+    /// Bit đã là 0: frame **đang tự do** — thu hồi lần hai sẽ cấp trùng nếu vẫn xoá bit.
+    DoubleFree,
+}
+
+impl FreeFrameError {
+    /// Tên ổn định cho log/ca âm (không phụ thuộc `Debug`).
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Misaligned => "Misaligned",
+            Self::OutOfRange => "OutOfRange",
+            Self::DoubleFree => "DoubleFree",
+        }
+    }
+}
+
+/// Bitmap free-list của **arena sản phẩm** (16 B `.bss`) — dùng chung cho mọi
+/// [`SharedBootMemory`] và [`alloc_boot_frame`].
+static FREE_BITMAP: [AtomicU64; BOOT_BITMAP_WORDS] =
+    [const { AtomicU64::new(0) }; BOOT_BITMAP_WORDS];
+
+/// `pa` → chỉ số frame trong `[base, base + frames × 4 KiB)`; lỗi **có tên** nếu lệch trang hoặc
+/// ngoài dải.
+fn frame_index(pa: u64, base: u64, frames: usize) -> Result<usize, FreeFrameError> {
+    if pa & 0xFFF != 0 {
+        return Err(FreeFrameError::Misaligned);
+    }
+    if pa < base {
+        return Err(FreeFrameError::OutOfRange);
+    }
+    let frame = ((pa - base) / 0x1000) as usize;
+    if frame >= frames {
+        return Err(FreeFrameError::OutOfRange);
+    }
+    Ok(frame)
+}
+
+/// Con trỏ bump **chia sẻ** (KT-253, giữ nguyên từ trước KT-457) — **thứ tự cấp** frame của ảnh.
+///
+/// Vì sao vẫn cần dù đã có free-list: nhiều chỗ xin **N frame liền nhau** rồi dùng cả cụm như
+/// **một** arena (`k5user` 4 frame, `pshell` 4 frame, `pci_caps` 4+1 frame). Free-list thuần
+/// "cấp bit thấp nhất" sẽ trả một **lỗ hổng** nằm dưới con trỏ bump (do `unmap` thu hồi bảng
+/// trang) xen giữa cụm ⇒ cụm **không liền** và `add_untyped(base, N×4 KiB)` ghi đè frame của
+/// người khác. Vì vậy:
+///
+/// 1. cấp phát đi theo **bump** trước (đúng thứ tự của ảnh trước KT-457 — 0 đổi hành vi);
+/// 2. chỉ khi bump **chạm trần** mới quay vòng và tái dùng các frame đã thu hồi (thấp nhất trước).
+static SHARED_NEXT: AtomicUsize = AtomicUsize::new(0);
+
+/// CAS **một** bit 0→1; `false` nếu bit đã bật (frame đang sống) hoặc CAS thua rồi thấy bit bật.
+///
+/// Lock-free: CAS `weak` thua thì đọc lại **chính** từ ấy và thử tiếp — không khoá, không cấp phát.
+fn try_claim_bit(map: &[AtomicU64], frame: usize) -> bool {
+    let word = &map[frame / 64];
+    let mask = 1u64 << (frame % 64);
+    let mut current = word.load(Ordering::Acquire);
+    loop {
+        if current & mask != 0 {
+            return false;
+        }
+        match word.compare_exchange_weak(
+            current,
+            current | mask,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => return true,
+            Err(observed) => current = observed,
+        }
+    }
+}
+
+/// Quét bit tự do **thấp nhất** — chỉ dùng sau khi bump chạm trần (tái dùng frame đã thu hồi).
+fn scan_free_frame(map: &[AtomicU64], frames: usize) -> Option<usize> {
+    let mut frame = 0usize;
+    while frame < frames {
+        if try_claim_bit(map, frame) {
+            return Some(frame);
+        }
+        frame += 1;
+    }
+    None
+}
+
+/// Cấp frame: **bump trước** (giữ thứ tự cấp của ảnh), quay vòng khi bump chạm trần.
+///
+/// `next` là con trỏ bump chia sẻ; bit tại `hint` phải tự do trước khi quay vòng (mọi frame dưới
+/// trần chưa từng bị thu hồi theo thứ tự khác), nên đường bump **không** tái dùng lỗ hổng — đúng
+/// điều kiện để các cụm N frame liền nhau vẫn liền.
+fn claim_free_frame(map: &[AtomicU64], frames: usize, next: &AtomicUsize) -> Option<usize> {
+    loop {
+        let hint = next.load(Ordering::Acquire);
+        if hint >= frames {
+            break; // bump đã chạm trần ⇒ quay vòng
+        }
+        if try_claim_bit(map, hint) {
+            // Chỉ tiến con trỏ khi vẫn ở đúng `hint` cũ; hai hart cùng cấp thì cả hai vẫn tiến,
+            // chỉ có thể **lùi** hint chứ không cấp trùng frame (bit đã CAS).
+            let _ = next.compare_exchange(hint, hint + 1, Ordering::AcqRel, Ordering::Acquire);
+            return Some(hint);
+        }
+        // Ai đó đã lấy frame này (chỉ xảy ra sau khi quay vòng) ⇒ tiến hint rồi thử lại.
+        let _ = next.compare_exchange(hint, hint + 1, Ordering::AcqRel, Ordering::Acquire);
+    }
+    scan_free_frame(map, frames)
+}
+
+/// Thu hồi frame: CAS bit 1→0. Bit đã 0 ⇒ [`FreeFrameError::DoubleFree`], **không** ghi gì.
+fn release_frame(map: &[AtomicU64], frame: usize) -> Result<(), FreeFrameError> {
+    let word = &map[frame / 64];
+    let mask = 1u64 << (frame % 64);
+    let mut current = word.load(Ordering::Acquire);
+    loop {
+        if current & mask == 0 {
+            return Err(FreeFrameError::DoubleFree);
+        }
+        match word.compare_exchange_weak(
+            current,
+            current & !mask,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => return Ok(()),
+            Err(observed) => current = observed,
+        }
+    }
+}
+
+/// Số frame **đang sống** = số bit đang bật trong `frames` bit đầu của `map`.
+///
+/// `frames` không nhất thiết là bội của 64 (test dùng 32 frame), nên từ cuối được **mặt nạ** để
+/// bit ngoài dải không bị đếm.
+fn frames_in_use(map: &[AtomicU64], frames: usize) -> usize {
+    let mut used = 0usize;
+    let mut index = 0usize;
+    while index < map.len() {
+        let mut bits = map[index].load(Ordering::Acquire);
+        if index == frames / 64 && !frames.is_multiple_of(64) {
+            bits &= (1u64 << (frames % 64)) - 1;
+        }
+        used += bits.count_ones() as usize;
+        index += 1;
+    }
+    used
+}
+
 /// PA 4 KiB của arena — công bố **một lần** ở `mmu_bringup` bằng [`publish_arena`].
 ///
 /// `0` nghĩa là "chưa công bố"; [`alloc_boot_frame`] từ chối cấp trong trạng thái đó thay vì trả
@@ -107,8 +291,12 @@ static ARENA_BASE: AtomicU64 = AtomicU64::new(0);
 pub struct BootMemory {
     words: &'static [AtomicU64],
     base: u64,
-    next: usize,
     frames: usize,
+    /// Con trỏ bump **riêng** (giữ thứ tự cấp của `PageTable::new`/`map`).
+    next: usize,
+    /// Bitmap **riêng** của handle này (cùng cỡ bitmap sản phẩm): hai `BootMemory` dựng trên hai
+    /// arena khác nhau (test host chạy song song) không tranh bit của nhau.
+    free: [AtomicU64; BOOT_BITMAP_WORDS],
 }
 
 impl BootMemory {
@@ -118,11 +306,17 @@ impl BootMemory {
     /// `FRAME_BASE` căn sẵn.
     pub fn new(words: &'static [AtomicU64], base: u64) -> Self {
         let frames = words.len() / ENTRIES_PER_FRAME;
+        assert!(
+            frames <= BOOT_BITMAP_WORDS * 64,
+            "BootMemory: {frames} frame vượt sức chứa bitmap {} bit",
+            BOOT_BITMAP_WORDS * 64
+        );
         Self {
             words,
             base,
-            next: 0,
             frames,
+            next: 0,
+            free: [const { AtomicU64::new(0) }; BOOT_BITMAP_WORDS],
         }
     }
 
@@ -131,19 +325,28 @@ impl BootMemory {
         self.base
     }
 
-    /// Số frame **đã cấp** (bằng chứng "tiêu bao nhiêu frame" cho log boot).
+    /// Số frame **đang sống** (bằng chứng "tiêu bao nhiêu frame" cho log boot) — đọc từ bitmap
+    /// nên frame đã `free_frame` **không** còn bị tính.
     pub fn frames_used(&self) -> usize {
-        self.next
+        frames_in_use(&self.free, self.frames)
     }
 
     /// Tổng số frame của arena.
-    pub fn frames_total(&self) -> usize {
+    pub const fn frames_total(&self) -> usize {
         self.frames
     }
 
     /// PA của frame thứ `frame` (không kiểm biên — dùng nội bộ sau khi đã kiểm).
     const fn frame_pa(&self, frame: usize) -> u64 {
         self.base + (frame as u64) * 4096
+    }
+
+    /// Thu hồi frame **có kiểm** (KT-457): trả lỗi **có tên** thay vì panic, bitmap không đổi khi
+    /// lỗi. `TableMemory::free_frame` (hợp đồng cũ, không có kênh lỗi) gọi hàm này và **nuốt**
+    /// lỗi — nhưng vì lỗi không đổi bitmap nên hành vi vẫn fail-closed.
+    pub fn try_free_frame(&self, pa: u64) -> Result<(), FreeFrameError> {
+        let frame = frame_index(pa, self.base, self.frames)?;
+        release_frame(&self.free, frame)
     }
 
     /// `pa` → chỉ số từ đầu arena; `None` nếu ngoài arena hoặc không căn 4 KiB.
@@ -162,16 +365,25 @@ impl BootMemory {
 
 impl TableMemory for BootMemory {
     fn alloc_frame(&mut self) -> Option<u64> {
-        if self.next >= self.frames {
-            return None;
-        }
-        let pa = self.frame_pa(self.next);
-        self.next += 1;
-        Some(pa)
+        // Bump trước (thứ tự cấp của ảnh); quay vòng sau khi chạm trần.
+        let frame = if self.next < self.frames && try_claim_bit(&self.free, self.next) {
+            let frame = self.next;
+            self.next += 1;
+            frame
+        } else {
+            let frame = scan_free_frame(&self.free, self.frames)?;
+            if frame >= self.next {
+                self.next = frame + 1;
+            }
+            frame
+        };
+        Some(self.frame_pa(frame))
     }
 
-    /// No-op **có chủ đích**: arena boot không thu hồi (xem tài liệu đầu tệp).
-    fn free_frame(&mut self, _pa: u64) {}
+    /// Free-list thật (KT-457) — frame về nguồn ngay; lỗi **không** panic ở hợp đồng cũ.
+    fn free_frame(&mut self, pa: u64) {
+        let _ = self.try_free_frame(pa);
+    }
 
     fn read_entry(&self, pa: u64, index: usize) -> Option<u64> {
         self.word_index(pa, index)
@@ -221,10 +433,10 @@ pub const fn boot_ram_bytes() -> usize {
 /// Cấp **một** frame 4 KiB từ arena cho **vùng DMA động** (KT-338a) — `None` khi chưa công bố
 /// arena hoặc đã cạn.
 ///
-/// Vì sao dùng `fetch_add`: đây là đường cấp phát **duy nhất** có thể chạy sau khi các hart phụ
-/// đã online (driver virtio chạy ở `el0_done`), nên bộ đếm phải nguyên tử; `SharedBootMemory`
-/// vẫn dùng `load`/`store` vì nó chỉ chạy trên hart 0 lúc dựng bảng trang. Hai đường **nối tiếp**
-/// nhau trên cùng bộ đếm nên không frame nào bị cấp hai lần.
+/// Đây là đường cấp phát có thể chạy **sau** khi các hart phụ đã online (driver virtio chạy ở
+/// `el0_done`), nên từ KT-457 nó dùng **cùng** bitmap CAS với [`SharedBootMemory`] thay vì con
+/// trỏ bump `fetch_add`: hai đường cấp (bảng trang + DMA) không thể trùng frame, và frame đã thu
+/// hồi được cấp lại.
 ///
 /// Caller **phải** zero frame trước khi dùng (`asm::dma_page_*` làm việc đó) — vùng RAM sau ảnh
 /// không được `_start` zero hộ.
@@ -233,46 +445,68 @@ pub fn alloc_boot_frame() -> Option<u64> {
     if base == 0 {
         return None;
     }
-    let n = SHARED_NEXT.fetch_add(1, Ordering::Relaxed);
-    if n >= BOOT_ARENA_FRAMES {
-        return None;
+    // **KT-457** — cấp từ **cùng** free-list bitmap với [`SharedBootMemory`] (một arena, một
+    // nguồn sự thật). Trước KT-457 đây là `fetch_add` trên con trỏ bump; nay là CAS trên bit nên
+    // frame đã thu hồi được **tái cấp phát**, và hai đường cấp không thể trùng frame.
+    let frame = claim_free_frame(&FREE_BITMAP, BOOT_ARENA_FRAMES, &SHARED_NEXT)?;
+    Some(base + (frame as u64) * 0x1000)
+}
+
+/// Thu hồi **một** frame đã cấp bởi [`alloc_boot_frame`] (KT-457) — đối xứng của hàm trên.
+///
+/// Lỗi **có tên** ([`FreeFrameError`]) và **không đổi** bitmap: PA ngoài arena/lệch trang, hoặc
+/// frame đã tự do (double-free). Đây là cửa để test host và đường giải phóng của rig kiểm
+/// `alloc == free`; ảnh sản phẩm đi qua `PageTable::destroy`/`TableMemory::free_frame`.
+pub fn free_boot_frame(pa: u64) -> Result<(), FreeFrameError> {
+    let base = arena_base();
+    if base == 0 {
+        return Err(FreeFrameError::OutOfRange);
     }
-    Some(base + (n as u64) * 0x1000)
+    let frame = frame_index(pa, base, BOOT_ARENA_FRAMES)?;
+    release_frame(&FREE_BITMAP, frame)
 }
 
 // =====================================================================================
 // KT-253 (B3.4) — arena **chia sẻ** cho hai bảng trang (nửa thấp + nửa cao)
 // =====================================================================================
 
-/// Con trỏ bump **chia sẻ** giữa hai bảng trang của ảnh (một arena, một bộ đếm).
+/// Nguồn frame **chia sẻ**: hai handle cùng trỏ một arena + **một** bitmap free-list.
 ///
-/// Vì sao cần: [`crate::split_mmu::SplitMmu`] giữ **hai** `PageTable` (một cho `TTBR0_EL1`, một
-/// cho `TTBR1_EL1`). Nếu mỗi bảng có bộ đếm riêng thì cả hai bắt đầu từ frame 0 và **ghi đè**
-/// lên nhau — bảng trang hỏng ngay sau frame đầu. Một bộ đếm `static` chia sẻ giải quyết đúng
-/// vấn đề, không cần `unsafe`, không cần allocator.
-static SHARED_NEXT: AtomicUsize = AtomicUsize::new(0);
-
-/// Nguồn frame **chia sẻ**: hai handle cùng trỏ một arena + một con trỏ bump.
-///
-/// Khác [`BootMemory`] ở đúng một điểm: `next` là `&'static AtomicUsize` (chia sẻ) thay vì
-/// `usize` (riêng). Mọi thứ còn lại — `TableMemory`, `free_frame` no-op, kiểm biên — giữ nguyên
-/// ngữ nghĩa.
+/// Khác [`BootMemory`] ở đúng một điểm: bitmap là `&'static [AtomicU64; BOOT_BITMAP_WORDS]` được
+/// chia sẻ (đường sản phẩm: `FREE_BITMAP`) thay vì mảng riêng trong handle. Nhờ vậy frame do
+/// bảng nửa thấp cấp có thể được bảng nửa cao thu hồi (và ngược lại) mà **không** cần khoá, không
+/// cần `unsafe`; mọi thứ còn lại — `TableMemory`, kiểm biên — giữ nguyên ngữ nghĩa.
 pub struct SharedBootMemory {
     words: &'static [AtomicU64],
     base: u64,
     frames: usize,
+    /// Con trỏ bump **chia sẻ** với handle còn lại và với [`alloc_boot_frame`]
+    /// ([`SHARED_NEXT`]) — xem lý do ở [`claim_free_frame`].
     next: &'static AtomicUsize,
+    free: &'static [AtomicU64; BOOT_BITMAP_WORDS],
 }
 
 impl SharedBootMemory {
     /// Dựng handle trên `words` (bội số của [`ENTRIES_PER_FRAME`]) ở PA `base`, dùng chung
-    /// `next` với handle còn lại.
-    pub fn new(words: &'static [AtomicU64], base: u64, next: &'static AtomicUsize) -> Self {
+    /// `free` với handle còn lại (đường sản phẩm: [`FREE_BITMAP`]).
+    pub fn new(
+        words: &'static [AtomicU64],
+        base: u64,
+        next: &'static AtomicUsize,
+        free: &'static [AtomicU64; BOOT_BITMAP_WORDS],
+    ) -> Self {
+        let frames = words.len() / ENTRIES_PER_FRAME;
+        assert!(
+            frames <= BOOT_BITMAP_WORDS * 64,
+            "SharedBootMemory: {frames} frame vượt sức chứa bitmap {} bit",
+            BOOT_BITMAP_WORDS * 64
+        );
         Self {
             words,
             base,
-            frames: words.len() / ENTRIES_PER_FRAME,
+            frames,
             next,
+            free,
         }
     }
 
@@ -281,14 +515,22 @@ impl SharedBootMemory {
         self.base
     }
 
-    /// Số frame **đã cấp** trên toàn arena (cả hai bảng) — bằng chứng "tiêu bao nhiêu frame".
+    /// Số frame **đang sống** trên toàn arena (cả hai bảng) — bằng chứng "tiêu bao nhiêu frame".
     pub fn frames_used(&self) -> usize {
-        self.next.load(Ordering::Relaxed)
+        frames_in_use(self.free, self.frames)
     }
 
     /// Tổng số frame của arena.
     pub const fn frames_total(&self) -> usize {
         self.frames
+    }
+
+    /// Thu hồi frame **có kiểm** (KT-457) — lỗi **có tên**, bitmap không đổi khi lỗi. Hợp đồng
+    /// `TableMemory::free_frame` (không có kênh lỗi) gọi hàm này và nuốt lỗi, nhưng vì lỗi
+    /// không đổi bitmap nên vẫn fail-closed.
+    pub fn try_free_frame(&self, pa: u64) -> Result<(), FreeFrameError> {
+        let frame = frame_index(pa, self.base, self.frames)?;
+        release_frame(self.free, frame)
     }
 
     /// `pa` → chỉ số từ đầu arena; `None` nếu ngoài arena hoặc không căn 4 KiB.
@@ -306,17 +548,14 @@ impl SharedBootMemory {
 
 impl TableMemory for SharedBootMemory {
     fn alloc_frame(&mut self) -> Option<u64> {
-        // Boot một hart ⇒ `load`/`store` đủ; không có tranh chấp nào để `fetch_add` phải lo.
-        let n = self.next.load(Ordering::Relaxed);
-        if n >= self.frames {
-            return None;
-        }
-        self.next.store(n + 1, Ordering::Relaxed);
-        Some(self.base + (n as u64) * 4096)
+        let frame = claim_free_frame(self.free, self.frames, self.next)?;
+        Some(self.base + (frame as u64) * 4096)
     }
 
-    /// No-op **có chủ đích** như [`BootMemory`]: arena boot không thu hồi frame.
-    fn free_frame(&mut self, _pa: u64) {}
+    /// Free-list thật (KT-457) — frame về nguồn ngay; lỗi **không** panic ở hợp đồng cũ.
+    fn free_frame(&mut self, pa: u64) {
+        let _ = self.try_free_frame(pa);
+    }
 
     fn read_entry(&self, pa: u64, index: usize) -> Option<u64> {
         self.word_index(pa, index)
@@ -351,8 +590,9 @@ impl TableMemory for SharedBootMemory {
 /// thấp) và **sau** `VSpace::activate` (`VSpace` map identity vùng RAM boot) — không cần alias
 /// nửa cao riêng cho arena.
 ///
-/// Gọi **một lần** trong `kmain` (bộ đếm `SHARED_NEXT` là `static`, gọi lần hai sẽ cấp tiếp từ
-/// chỗ cũ chứ không reset — vẫn an toàn, chỉ tốn frame).
+/// **KT-457**: hai handle dùng chung [`FREE_BITMAP`] nên cấp/thu hồi frame **xuyên handle** đúng.
+/// Gọi **một lần** trong `kmain`; gọi lần hai vẫn an toàn (cùng bitmap, cùng arena) và **không**
+/// còn "cấp tiếp từ chỗ cũ" kiểu bump — bit nào đang sống thì không bị cấp lại.
 pub fn shared_boot_memory() -> (SharedBootMemory, SharedBootMemory) {
     let base = arena_base();
     shared_boot_memory_at(crate::asm::arena_words(base), base)
@@ -361,12 +601,13 @@ pub fn shared_boot_memory() -> (SharedBootMemory, SharedBootMemory) {
 /// Như [`shared_boot_memory`] nhưng **chỉ định** lát `words` và PA arena.
 ///
 /// Tách ra để test host dựng arena trên `Vec`/`Box` (không cần RAM thật) và để ảnh truyền **cùng**
-/// PA đã công bố. `words.len()` phải là bội của [`ENTRIES_PER_FRAME`].
+/// PA đã công bố. `words.len()` phải là bội của [`ENTRIES_PER_FRAME`] và không vượt sức chứa
+/// bitmap (128 frame).
 pub fn shared_boot_memory_at(
     words: &'static [AtomicU64],
     base: u64,
 ) -> (SharedBootMemory, SharedBootMemory) {
-    let low = SharedBootMemory::new(words, base, &SHARED_NEXT);
-    let high = SharedBootMemory::new(words, base, &SHARED_NEXT);
+    let low = SharedBootMemory::new(words, base, &SHARED_NEXT, &FREE_BITMAP);
+    let high = SharedBootMemory::new(words, base, &SHARED_NEXT, &FREE_BITMAP);
     (low, high)
 }

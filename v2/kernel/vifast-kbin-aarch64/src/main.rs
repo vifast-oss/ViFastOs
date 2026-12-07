@@ -168,6 +168,12 @@ mod sched2b;
 #[cfg(feature = "ktest")]
 mod ipc2c;
 
+/// **`KT-457`** — tách pha **nạp + dựng rig** của mốc 2c khỏi `ipc2c.rs` (R1: tệp < 1.500 dòng;
+/// sau tách mỗi tệp < 900): `VSpace B` nửa thấp (`create_low_only`), nạp hai ELF, dải user, rig
+/// `Endpoint`/`Reply`/2 CSpace/2 TCB. Hành vi giữ nguyên 100 % — chỉ đổi chỗ khai báo.
+#[cfg(feature = "ktest")]
+mod ipc2c_setup;
+
 /// **KT-412** (`D2-259` mục 6) — bộ ca **SMP dùng chung** (`vifast_ktest::smp_suite`, TAP 47..49)
 /// trên `Machine` thật của ảnh: `set_harts(n)` từ `BootInfo`, 4 hart preemptive, luật đọc
 /// `published` §4.16. Cùng **một** hàm mà ảnh `riscv64` gọi. Chỉ ảnh kiểm (D2-08).
