@@ -127,26 +127,13 @@ PLAN="$(awk '$1 == "ktest" { print $2; exit }' "$WORK/expected.orig")"
 PLAN_M1=$((PLAN - 1))
 
 LOG="${1:-}"
-# **KT-464 (D2-320)** — **dùng lại log của bước `ktest.sh` vừa chạy** (cổng truyền `$LOG` vào).
-# Vì sao: bản cũ luôn boot lại **toàn bộ 9 ảnh QEMU** (`ktest.sh 1 1` = 9 suite build + 9 boot +
-# rev-gate) chỉ để lấy một log đã có sẵn ở lượt trước ⇒ bước `selftest runner ktest` đo được
-# **353 s** trong T2, gấp ~2 lần toàn bộ phần kiểm harness còn lại.
-# Bất biến giữ nguyên: **đúng** cùng 31 ca, cùng 9 ảnh, cùng mutation `expected.txt`. Chỉ đổi
-# *nguồn log*: truyền sẵn ⇒ 0 boot; thiếu log (chạy rời, hoặc bước `ktest.sh` đỏ trước đó) ⇒
-# **vẫn boot lại** để không bao giờ kiểm trên log không tồn tại (fail-closed, không bỏ phép kiểm).
-if [ -z "$LOG" ] || [ ! -f "$LOG" ]; then
-    if [ -n "$LOG" ]; then
-        echo "# log truyền sẵn KHÔNG tồn tại ($LOG) — boot lại 1 vòng (ktest.sh 1 $SMP) để lấy log thật"
-    else
-        echo "# chưa có log — boot 1 vòng (ktest.sh 1 $SMP) để lấy log thật"
-    fi
+if [ -z "$LOG" ]; then
+    echo "# chưa có log — boot 1 vòng (ktest.sh 1 $SMP) để lấy log thật"
     if ! bash "$KTEST" 1 "$SMP"; then
         echo "not ok 1 - không lấy được log thật (ktest.sh 1 $SMP đỏ)"
         exit 1
     fi
     LOG="$(bash "$KTEST" --log-path ktest "$SMP" 1)" || die "không lấy được đường dẫn log"
-else
-    echo "# KT-464: dùng lại log của bước 'ktest.sh' (truyền sẵn) — KHÔNG boot lại 9 ảnh: $LOG"
 fi
 [ -f "$LOG" ] || die "không thấy log $LOG"
 echo "# log kiểm: $LOG (smp=$SMP); expected.txt sha256=$(printf '%s' "$SHA_BEFORE" | cut -c1-16)…"

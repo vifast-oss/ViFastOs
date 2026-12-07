@@ -4,25 +4,6 @@
 # selftest runner/QEMU/persist/git-guard, QEMU smoke T1) + `l0_test_parallel` (KT-242 P1).
 # Thân hàm **nguyên văn** bản cũ trong `v2/bin/v2`.
 # --- `gate --fast` ---
-# **KT-464 (D2-320 mục 3)** — **`CARGO_TARGET_DIR` riêng theo đường build** để các làn QEMU
-# **không** tranh `.cargo-lock` của `v2/kernel/target`. Vì sao: cargo giữ khoá **độc quyền** trên
-# `$CARGO_TARGET_DIR/.cargo-lock` suốt lúc build, nên ba làn `sau2`/`sau5`/`sau6` (riscv64,
-# aarch64, x86_64) trước đây **xếp hàng** dù là ba kiến trúc khác nhau — đo được làn `sau6` = 664 s
-# cho 9 bước QEMU, gần đúng **tổng** thời gian build của cả 9 bước (chúng nối tiếp nhau).
-#   target-rv  — riscv64 ảnh kiểm (`ktest.sh`, matrix 9 ảnh, `guard_selftest`), làn `sau2`
-#   target-rv2 — riscv64 ảnh sản phẩm (`input`/`gpu`/`product-*`/`vishell`/`iommu`), làn `sau7`.
-#                Tách khỏi `target-rv` **không** phải vì arch (cùng riscv64) mà vì **hai làn chạy
-#                song song**: chung một target dir thì `.cargo-lock` lại nối chúng thành tuần tự.
-#   target-a64 — aarch64 (`run-aarch64.sh`), làn `sau5`
-#   target-x64 — x86_64 (`run-x86_64.sh`, `gpu-x86_64.sh`, `hardening-max.sh`), làn `sau6`
-# Bất biến: cùng lệnh, cùng bộ feature, cùng ảnh, cùng phép kiểm. Chỉ đổi **thư mục build**;
-# `CARGO_TARGET_DIR` đi vào tên tệp ảnh nên `# build:`/`badge` vẫn đọc theo đường cũ (P20: sha ảnh
-# phụ thuộc thư mục build — danh tính bền là dòng `# build:`, không đổi).
-KT464_RV="${KT464_RV:-$V2_ROOT/kernel/target-rv}"
-KT464_RV2="${KT464_RV2:-$V2_ROOT/kernel/target-rv2}"
-KT464_A64="${KT464_A64:-$V2_ROOT/kernel/target-a64}"
-KT464_X64="${KT464_X64:-$V2_ROOT/kernel/target-x64}"
-
 step_l0() { l0_test_parallel; }
 step_l0_kernel() {
     # D2-253/D2-262: `v2/Cargo.toml` đặt `exclude = ["kernel"]` nên `-p vifast-core` và
@@ -61,89 +42,75 @@ step_l1() {
     echo "--- L1: FAIL"
     return 1
 }
-# **KT-464 (D2-320 mục 1)** — **hai bước tách đôi** thay vì một bước 353 s:
-#   68 `step_ktest_matrix` — boot **thật** đúng 9 ảnh test (`ktest.sh 1 1`: 9 suite build + 9 boot
-#      + rev-gate) và **để lại log** dưới `$V2_RUN_TMP/k3-ktest/`. Đây là phép kiểm sản phẩm
-#      (9 ảnh vẫn build + boot được) — **không** bị bỏ, chỉ **tách** khỏi phần kiểm harness.
-#   44 `step_selftest_ktest` — 31 ca mutation trên **log của bước 68** (truyền `$LOG` vào
-#      `selftest.sh "$LOG" 1`): **0 boot**, đo được < 10 s thay vì ~350 s.
-# Nếu log chưa có (chạy rời `selftest.sh`, hoặc bước 68 đỏ trước đó) thì `selftest.sh` **tự boot
-# lại** — không bao giờ kiểm trên log không tồn tại (fail-closed, xem `selftest.sh` §KT-464).
-step_ktest_matrix() { CARGO_TARGET_DIR="$KT464_RV" bash "$V2_ROOT/test/boot/ktest.sh" 1 1; }
-step_selftest_ktest() {
-    local log
-    log="$(CARGO_TARGET_DIR="$KT464_RV" bash "$V2_ROOT/test/boot/ktest.sh" --log-path ktest 1 1 2>/dev/null || true)"
-    [ -n "$log" ] || log=""
-    bash "$V2_ROOT/test/boot/selftest.sh" "$log" 1
-}
-step_guard() { CARGO_TARGET_DIR="$KT464_RV" bash "$V2_ROOT/test/boot/guard_selftest.sh"; }
-step_pre_measure() { v2_cache_run "pre-measure-selftest" bash "$V2_ROOT/tools/pre-measure.sh" --selftest; }
-step_pin_artifact() { v2_cache_run "pin-artifact-selftest" bash "$V2_ROOT/tools/pin-artifact.sh" --selftest; }
-step_algo_strict() { v2_cache_run "algo-strict" bash "$V2_ROOT/test/boot/algo-strict.sh"; }
+step_selftest_ktest() { bash "$V2_ROOT/test/boot/selftest.sh"; }
+step_guard() { bash "$V2_ROOT/test/boot/guard_selftest.sh"; }
+step_pre_measure() { bash "$V2_ROOT/tools/pre-measure.sh" --selftest; }
+step_pin_artifact() { bash "$V2_ROOT/tools/pin-artifact.sh" --selftest; }
+step_algo_strict() { bash "$V2_ROOT/test/boot/algo-strict.sh"; }
 step_persist_red() { bash "$V2_ROOT/test/boot/persist-umode.sh" --red-selftest; }
 # **`KT-423j`** — validator của runner `rng.sh` (entropy U-mode) có răng: 1 ca dương + 15 ca âm,
 # **0 QEMU** (~1,4 s) ⇒ chạy ở **cả T1 và T2**; cần cổng gọi để `check-selftest-wiring` không báo mồ côi.
-step_rng_red() { v2_cache_run "rng-red-selftest" bash "$V2_ROOT/test/boot/rng.sh" --red-selftest; }
+step_rng_red() { bash "$V2_ROOT/test/boot/rng.sh" --red-selftest; }
 # **`KT-424`** — `vishell` + `u1b-demo` trong ảnh `product-all` (4 boot thật, TAP 23/23, ~2 phút).
-step_vishell_run() { CARGO_TARGET_DIR="$KT464_RV2" bash "$V2_ROOT/test/boot/vishell.sh"; }
+step_vishell_run() { bash "$V2_ROOT/test/boot/vishell.sh"; }
 # **KT-245** (D2-196): tự kiểm validator của runner virtio-net — chứng minh bộ kiểm **không
 # rỗng** (5 đột biến log tốt + ca âm "PASS giả" đều phải bị từ chối). Không QEMU, không sửa cây.
 # **KT-250** (D2-195): runner QEMU aarch64 — build ảnh `vifast-kbin-aarch64`, boot, TAP 5 ca,
 # 5 ca âm (marker sai/thiếu ok/not ok/plan sai/log rỗng). ~10 s; chạy ở **cả T1 và T2**.
-step_aarch64() { CARGO_TARGET_DIR="$KT464_A64" bash "$V2_ROOT/test/boot/run-aarch64.sh"; }
+step_aarch64() { bash "$V2_ROOT/test/boot/run-aarch64.sh"; }
 # **KT-246** (D2-196): runner virtio-net **đầy đủ** — ca dương (DHCP+ARP+ping) + 2 ca âm, 3 boot
 # QEMU (~40 s) ⇒ chỉ T2 (thêm vào `V2_T2_ONLY_STEPS`).
 # **KT-257** (D2-201): runner QEMU x86_64 — build ảnh `vifast-kbin-x86_64`, boot long mode, marker,
 # 5 ca âm. ~10 s; chạy ở **cả T1 và T2**.
-step_x86_64() { CARGO_TARGET_DIR="$KT464_X64" bash "$V2_ROOT/test/boot/run-x86_64.sh"; }
+step_x86_64() { bash "$V2_ROOT/test/boot/run-x86_64.sh"; }
 # **KT-255** (D2-200): runner virtio-input — QEMU + monitor `sendkey`, 5 TAP + ca âm (~4 s) ⇒ T2.
-step_input_run() { CARGO_TARGET_DIR="$KT464_RV2" bash "$V2_ROOT/test/boot/input.sh"; }
+step_input_run() { bash "$V2_ROOT/test/boot/input.sh"; }
 # **KT-256** (D2-200): kiểm máy "ảnh sản phẩm **không** có `--cfg test`" — build thật (~40 s) ⇒ T2.
 step_no_cfg_test() { python3 "$V2_ROOT/tools/check-no-cfg-test.py"; }
 # Tự kiểm **validator** (không build, không QEMU) — KT-134 đòi mọi script có cờ tự kiểm phải có
 # cổng gọi; hai bước dưới đây là bản rẻ của KT-255/KT-256, chạy ở **cả T1 và T2**.
-step_input_red() { v2_cache_run "input-red-selftest" bash "$V2_ROOT/test/boot/input.sh" --red-selftest; }
-step_no_cfg_test_red() { v2_cache_run "cfg-test-red-selftest" python3 "$V2_ROOT/tools/check-no-cfg-test.py" --selftest; }
+step_input_red() { bash "$V2_ROOT/test/boot/input.sh" --red-selftest; }
+step_no_cfg_test_red() { python3 "$V2_ROOT/tools/check-no-cfg-test.py" --selftest; }
 # **G2 (audit test 2026-11-28)** — hai leg QEMU `-cpu max` (`x86_64` SMEP/SMAP + 2 ca âm thật,
 # `aarch64` PAN + data abort thật). Trước bước này, nơi **duy nhất** pin `cs=0x23/ss=0x1b` và kiểm
 # hardening thật là script **mồ côi**; nay là bước 87 của T2 (làn `sau6`, T1 bỏ).
-step_hardening_max() { CARGO_TARGET_DIR="$KT464_X64" bash "$V2_ROOT/test/boot/hardening-max.sh"; }
+step_hardening_max() { bash "$V2_ROOT/test/boot/hardening-max.sh"; }
 # **G1 (KT-408f/D2-264)** — ảnh sản phẩm hợp nhất riscv64 (`product-all`: FS + netsrv U-mode + exec)
 # boot thật + 3 ca âm. Runner đọc uỷ quyền khoá máy đo do `do_gate_fast` export.
-step_product_riscv64() { CARGO_TARGET_DIR="$KT464_RV2" bash "$V2_ROOT/test/boot/product-riscv64.sh"; }
+step_product_riscv64() { bash "$V2_ROOT/test/boot/product-riscv64.sh"; }
 # **KT-449 / `D2-318` + `D2-319`** — ảnh `product-general` (`Machine<UntypedStore>`) chạy
 # đồng thời `namesrv` + `netsrv` + `fs_qemu` + `vishell` + `bigfile` trên QEMU riscv64 (~40 s),
 # kèm hai ca âm (không NIC, sai thứ tự) chạy trong cùng runner. Khoá chống hồi quy vĩnh viễn.
-step_product_general() { CARGO_TARGET_DIR="$KT464_RV2" bash "$V2_ROOT/test/boot/product-general.sh"; }
+step_product_general() { bash "$V2_ROOT/test/boot/product-general.sh"; }
 # **KT-451 / `D2-318`** — hook IOMMU (bốn syscall `IOSpace.*`/`Frame.*Io`) do **U-mode thật** gọi
 # trên QEMU `-device virtio-iommu-pci` (~25 s) + ca âm DMA `canary_intact=1`.
-step_iommu_user() { CARGO_TARGET_DIR="$KT464_RV2" bash "$V2_ROOT/test/boot/iommu-user.sh"; }
+step_iommu_user() { bash "$V2_ROOT/test/boot/iommu-user.sh"; }
 # **KT-263**: runner virtio-gpu — QEMU + `screendump` PPM + kiểm điểm ảnh (~6 s) ⇒ T2.
-step_gpu_run() { CARGO_TARGET_DIR="$KT464_RV2" bash "$V2_ROOT/test/boot/gpu.sh"; }
+step_gpu_run() { bash "$V2_ROOT/test/boot/gpu.sh"; }
 # **KT-333c (D2-243 mục 3b)** — `gpu-x86_64.sh` vào T2 **kèm ca âm "không GPU"**: ảnh build
 # không feature `gpu` nhưng QEMU vẫn có `-device virtio-gpu-pci` ⇒ bộ kiểm phải ĐỎ (không PASS giả).
 # Đo được **21 s** cho ca dương (fresh worktree, 2026-11-22) + ~10 s ca âm ⇒ dưới trần 60 s.
-step_gpu_x86_64() { CARGO_TARGET_DIR="$KT464_X64" KT337_NEGATIVE=1 bash "$V2_ROOT/test/boot/gpu-x86_64.sh"; }
-step_gpu_red() { v2_cache_run "gpu-red-selftest" bash "$V2_ROOT/test/boot/gpu.sh" --red-selftest; }
+step_gpu_x86_64() { KT337_NEGATIVE=1 bash "$V2_ROOT/test/boot/gpu-x86_64.sh"; }
+step_gpu_red() { bash "$V2_ROOT/test/boot/gpu.sh" --red-selftest; }
 # **KT-265**: tự kiểm bộ đo aarch64 (không build, không QEMU) — soak 1.000 và budget chỉ chạy
 # `--selftest` ở cổng; soak thật là bước bàn giao riêng (`soak-aarch64.sh 1000 3`).
-step_a64_soak_selfcheck() { v2_cache_run "a64-soak-selftest" bash "$V2_ROOT/test/boot/soak-aarch64.sh" --selftest; }
-step_a64_budget() { v2_cache_run "a64-budget-selftest" bash "$V2_ROOT/test/boot/budget-aarch64.sh" --selftest; }
+step_a64_soak_selfcheck() { bash "$V2_ROOT/test/boot/soak-aarch64.sh" --selftest; }
+step_a64_budget() { bash "$V2_ROOT/test/boot/budget-aarch64.sh" --selftest; }
 # **KT-340a** (D2-236): tự kiểm bộ đo ngân sách **x86_64** (e_machine=62, `.smp_stacks` riêng,
 # ca âm 300 KiB `.bss` + ca âm arch) — thuần bash, không build, không QEMU.
-step_x64_budget() { v2_cache_run "x64-budget-selftest" bash "$V2_ROOT/test/boot/budget-x86_64.sh" --selftest; }
+step_x64_budget() { bash "$V2_ROOT/test/boot/budget-x86_64.sh" --selftest; }
 # **KT-267 (c)**: lớp dep-info thấy mã chỉ tồn tại dưới feature của ảnh sản phẩm (`product-fs`).
 # Tốn thêm ~20 s ấm ⇒ chỉ T2.
-step_wake_depinfo_product_fs() { v2_cache_run "wake-depinfo-product-fs" python3 "$V2_ROOT/tools/check-wake-depinfo.py" --product-fs; }
+step_wake_depinfo_product_fs() { python3 "$V2_ROOT/tools/check-wake-depinfo.py" --product-fs; }
 # **KT-293/296**: selftest của `soak-x86_64.sh` (thuần bash, ~0,3 s) — nối vào cổng để **xoá**
 # miễn trừ tạm thời trong `check-selftest-wiring.py`.
-step_x64_soak_selfcheck() { v2_cache_run "x64-soak-selftest" bash "$V2_ROOT/test/boot/soak-x86_64.sh" --selftest; }
+step_x64_soak_selfcheck() { bash "$V2_ROOT/test/boot/soak-x86_64.sh" --selftest; }
 step_persist_crash() { bash "$V2_ROOT/test/boot/persist-umode.sh" --crash; }
-step_selfbreak() { v2_cache_run "selfbreak-5-luat-k6" bash "$V2_ROOT/test/rules/selfbreak.sh"; }
-step_neg1() { v2_cache_run "git-guard-neg-test" bash "$V2_ROOT/tools/git-guard/neg-test.sh"; }
-step_neg2() { v2_cache_run "git-guard-neg-test-parallel" bash "$V2_ROOT/tools/git-guard/neg-test.sh" --selftest-parallel; }
-step_neg3() { v2_cache_run "git-guard-neg-test-kt85b" bash "$V2_ROOT/tools/git-guard/neg-test-kt85b.sh"; }
-step_qemu_smoke() { CARGO_TARGET_DIR="$KT464_RV" bash "$V2_ROOT/test/boot/ktest.sh" 1 1; }
+step_selfbreak() { bash "$V2_ROOT/test/rules/selfbreak.sh"; }
+step_neg1() { bash "$V2_ROOT/tools/git-guard/neg-test.sh"; }
+step_neg2() { bash "$V2_ROOT/tools/git-guard/neg-test.sh" --selftest-parallel; }
+step_neg3() { bash "$V2_ROOT/tools/git-guard/neg-test-kt85b.sh"; }
+step_qemu_smoke() { bash "$V2_ROOT/test/boot/ktest.sh" 1 1; }
 
 # **KT-242 (P1)** — chạy **song song** các binary test của L0 thay vì để cargo chạy lần lượt.
 #
