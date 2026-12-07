@@ -1,9 +1,0 @@
-# `KT-422` T1 lần 1 — `T-INFRA` (22:16:21–22:24:59 JST, nhánh `task/kt422` @`17a72e2a`)
-
-Bước **`QEMU x86_64 (K5' bước 1)`** FAIL (82 s) ngay sau dòng `# build ảnh marker sai (--features wrong-marker) cho ca âm (b)`,
-không in lỗi biên dịch. **Không phải lỗi mã**: dựng lại y hệt trong cùng worktree
-(`cargo build -p vifast-kbin-x86_64 --target x86_64-unknown-none --release --features wrong-marker`) ⇒ **rc=0, 0 error**.
-
-Nguyên nhân: 4 worktree đang chạy song song (420f/421/422/423) + 3 QEMU của chính T1 ⇒ quá tải, bước build/QEMU vượt
-ngưỡng. Phân loại `T-INFRA` theo `AGENTS.md` §4.5 (ghi log, chạy lại **1 lần** để phân loại khi máy rảnh).
-Chạy lại sau khi `KT-420f` xong (tránh chồng QEMU).
