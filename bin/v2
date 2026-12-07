@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# `KT-467` (`D2-320`) — **wrapper tương thích**: tên lệnh chính của dòng OS nay là
+# `bin/vifast`; `bin/v2` giữ lại để script/tài liệu/job cũ (`./bin/vifast …`) không gãy.
+# Không chứa logic: `exec` sang `bin/vifast` với **nguyên** tham số và mã thoát.
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec "$HERE/vifast" "$@"

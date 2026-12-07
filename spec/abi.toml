@@ -533,10 +533,10 @@ fields = ["hart"]
 
 # D2-25 + **D2-56a/KT-56**: `FaultKind` ĐẦY ĐỦ (mở `spec/abi.toml` **một lần** — D2-72 Q1).
 # `Exit` đi đường Send **không Reply** (D2-25); `Vm`/`UnknownSyscall`/`UserException` đi Call +
-# Reply tới `fault_ep` (procsrv K3.5). Đây là **cùng** enum mô hình K2 (`v2/sim/vifast-sim/src/
+# Reply tới `fault_ep` (procsrv K3.5). Đây là **cùng** enum mô hình K2 (`sim/vifast-sim/src/
 # tcb.rs`), chỉ khác `vspace` là **nhãn u64** (ASID/ObjId) thay vì kiểu nội bộ của từng backend.
 #
-# Bảng trap phần cứng → `FaultKind` (K3, `v2/docs/k3-riscv64.md` §19):
+# Bảng trap phần cứng → `FaultKind` (K3, `docs/guides/k3-riscv64.md` §19):
 #   scause 12/13/15 (page fault)      → `Vm`; `access` = Execute/Read/Write theo scause,
 #                                        `va` = `stval`, `reason` từ PTE: invalid ⇒ `NotMapped`,
 #                                        U/S sai hoặc thiếu quyền ⇒ `Permission`,
@@ -575,7 +575,7 @@ fields = ["ip: u64", "kind: u64"]
 # Vì sao **một** profile: bố cục **độc lập ảnh** — ảnh nào không có thiết bị PCI thì kernel cấp
 # `0xFFFF` (sentinel vắng) ở ô đó, U-mode tự fail-closed. `a64`/`x64` cấp `0xFFFF` **toàn bộ** ô
 # `35..39` ở `KT-420e` (cap thật thuộc `KT-420f`); 17 `EP_*` vẫn **rời** bố cục boot theo PA (a)
-# Ratchet Sunset — ở `proc_abi.rs` làm bảng nội bộ kernel, canh bởi `v2/tools/check-boot-abi.py`
+# Ratchet Sunset — ở `proc_abi.rs` làm bảng nội bộ kernel, canh bởi `tools/check-boot-abi.py`
 # (`len(EP_NAMES) ≤ 17`).
 #
 # **Tripwire**: cần thêm một cap thứ 9 lúc boot ⇒ đó là `boot_abi` **3 → 4**, không nhét trường
@@ -590,14 +590,14 @@ source = "review/agent0/GOI-ABI-KIEN-TRUC.md#text:Phần B.2"
 note = "`BootCapLayout` v3 (`KT-420e`, `D2-274`): `self_tcb` + `self_cspace` + `ns_ep` + `self_vspace` + `ram_untyped` + `irq_ctrl` + `pci_ecam` + `pci_mmio` (8 × u16 = 16 B, align 2). Ảnh/nền tảng không có cap nào trong 5 cap mới ⇒ ô đó = `0xFFFF` (sentinel vắng); 17 `EP_*` vẫn ngoài bố cục boot (Ratchet Sunset ở check-boot-abi.py)."
 
 [boot_caps.self]
-self_tcb = { value = 10, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#TCB_SLOT_SELF" }
-self_cspace = { value = 20, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#SLOT_CSPACE" }
-ns_ep = { value = 28, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#NS_EP" }
-self_vspace = { value = 35, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#SELF_VSPACE" }
-ram_untyped = { value = 36, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#RAM_UNTYPED_SLOT" }
-irq_ctrl = { value = 37, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#IRQ_CTRL_SLOT" }
-pci_ecam = { value = 38, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#PCI_ECAM_SLOT" }
-pci_mmio = { value = 39, source = "v2/kernel/vifast-kbin-riscv64/src/proc_abi.rs#PCI_MMIO_SLOT" }
+self_tcb = { value = 10, source = "kernel/vifast-kbin-riscv64/src/proc_abi.rs#TCB_SLOT_SELF" }
+self_cspace = { value = 20, source = "kernel/vifast-kbin-riscv64/src/proc_abi.rs#SLOT_CSPACE" }
+ns_ep = { value = 28, source = "kernel/vifast-kbin-riscv64/src/proc_abi.rs#NS_EP" }
+self_vspace = { value = 35, source = "kernel/vifast-kbin-riscv64/src/proc_abi.rs#SELF_VSPACE" }
+ram_untyped = { value = 36, source = "kernel/vifast-kbin-riscv64/src/proc_abi.rs#RAM_UNTYPED_SLOT" }
+irq_ctrl = { value = 37, source = "kernel/vifast-kbin-riscv64/src/proc_abi.rs#IRQ_CTRL_SLOT" }
+pci_ecam = { value = 38, source = "kernel/vifast-kbin-riscv64/src/proc_abi.rs#PCI_ECAM_SLOT" }
+pci_mmio = { value = 39, source = "kernel/vifast-kbin-riscv64/src/proc_abi.rs#PCI_MMIO_SLOT" }
 
 # ---------------------------------------------------------------------------
 # Traceformat (D2-38/D2-40): bản ghi 32 B dùng chung sim/QEMU.

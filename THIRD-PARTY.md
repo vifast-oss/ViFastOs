@@ -1,10 +1,10 @@
-<!-- SINH TỰ ĐỘNG bởi `v2/tools/check-licenses.py` từ `cargo metadata` — KHÔNG SỬA TAY. -->
+<!-- SINH TỰ ĐỘNG bởi `tools/check-licenses.py` từ `cargo metadata` — KHÔNG SỬA TAY. -->
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 
 # Third-party — ViFastOs v2
 
-Tệp này do máy sinh (`./v2/bin/v2 licenses --generate`); `./v2/bin/v2 check` đỏ nếu lệch.
-Nguồn: `cargo metadata --locked` của workspace `v2/Cargo.toml`; allowlist: `deny.toml`
+Tệp này do máy sinh (`./bin/vifast licenses --generate`); `./bin/vifast check` đỏ nếu lệch.
+Nguồn: `cargo metadata --locked` của workspace `Cargo.toml`; allowlist: `deny.toml`
 (QD §9.3, D2-21). Không tạo `NOTICE` (D2-21).
 
 | Gói | Phiên bản | Giấy phép | Nguồn |
