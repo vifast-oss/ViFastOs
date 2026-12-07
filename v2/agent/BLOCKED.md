@@ -3,6 +3,12 @@
 Người ghi: **Agent 2** dòng OS (Agent 0 đồng bộ bảng phán quyết khi ban hành `D2-*`). Mỗi mục: task, lý do, chặn bởi ai/cái gì, cần gì để mở.
 Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi nhánh**, không thử lần ba.
 
+> **Cập nhật 2026-12-07 15:20 JST / 06:20 UTC (`D2-320`, Agent 0 chính thức) — MỞ GIAI ĐOẠN 4.5 "TĂNG TỐC CỔNG 4× & TÁI CẤU TRÚC REPO GỌN SẠCH (`v2/` → GỐC, 0 GITHUB ACTIONS)" (`KT-462..KT-468`, 7 TASK ≤ 2,5 H, 100 % PRE-APPROVED, 0 CHỜ DUYỆT!)**:
+> - **1. 4 nút cổ chai đo được trên `162440d`**: Mức D = **264 phút** (Miri tuần tự 27 target = `126 phút`; `mutants` copy 50 MB `JOURNAL` × 41 + tuần tự = `65 phút`; T2 = `17 phút` do `selftest.sh` boot lại 9 ảnh QEMU `353 s` + 9 QEMU dồn vào `sau6` + tranh `.cargo-lock` 3 arch + `soak --selftest` `236 s` + `wake` `320 s`); gốc repo tồn 15 tệp `.md` lịch sử + `review/`, `v2/agent/` nặng 53 MB.
+> - **2. Đợt A mở `READY` ngay (4 slot song song 0 % chồng tệp, 0 đổi đường dẫn `v2/`)**: **`KT-462`** (Miri 5×) ∥ **`KT-463`** (`mutants` 5×) ∥ **`KT-464`** (T2/T1 3× + §6.3 cache + `v2 report-check`) ∥ **`KT-465`** (dọn 15 tệp `.md` gốc + nén `agent/` `53 MB → < 5 MB`).
+> - **3. Đợt B (`BLOCKED` thuần DAG — đẩy toàn bộ `v2/` ra gốc repo)**: **`KT-466`** (`OS_ROOT` + `check-no-v2-prefix`) → **`KT-467`** (`git mv v2/* .` + root `Cargo.toml` + `./bin/vifast` + 1 cửa sổ `spec/` path-only 0 đổi ABI + 19 `[[legacy]]` path 0 đổi SHA + xoá `v2/`) → **`KT-468`** (kiểm toán + đo A/B Mức D `--no-cache` + cập nhật tài liệu) → tự động mở khoá Giai đoạn 5 (`KT-454..KT-461`).
+> - **Tổng kho**: **470 task = 453 `DONE` + 6 `READY` + 11 `BLOCKED` thuần DAG** (`0 REVIEW`, `0` lỗi `vifast-agentctl lint`, **0 GitHub Actions `D2-241`**).
+
 > **Cập nhật 2026-12-06 21:43 JST / 12:43 UTC (`D2-318`, Agent 0 chính thức) — PHÊ CHUẨN `D2-315..D2-317`, UỶ QUYỀN CHỐT MỨC D `KT-449`/`KT-451` KHÉP 100 % GIAI ĐOẠN 4, NỐI CỔNG `product-general`/`iommu-user`, MỞ GIAI ĐOẠN 5 (`KT-454..KT-461`, 8 TASK ≤ 2,5 H, 0 CHỜ DUYỆT!)**:
 > - **1. Phê chuẩn Giai đoạn 4 (`a504db0`, cây sạch)**: xác nhận độc lập `B1.1` `0/0/2/stale=0`, `check-boot-abi` `0 EP_*` / 511 tệp, `R5 0 vi phạm` / 85 tệp, `mutants --lint 41/60/60/0`, `verify-numbers ok=5 fail=0`. Phê chuẩn chính thức `D2-315..D2-317` (6/8 `DONE`, Mức D `39b88b00`).
 > - **2. Khép Giai đoạn 4 (`KT-449`, `KT-451`)**: `KT-449` chạm 6 tệp `vifast-core` ⇒ giữ `READY` chờ `reports/KT-449-nghiem-thu.md` + 1 bộ Mức D hợp nhất cùng `KT-455` ở Cao điểm Thứ 2 (`10:00–13:00` / `15:00–19:00 JST`), **uỷ quyền Lead chốt thẳng `DONE`** sau Mức D! Chỉ thị Lead (`D2-253`) nối `iommu-user.sh` + `product-general.sh` vào `v2/bin/lib/steps_gate.sh`.
@@ -139,7 +145,7 @@ Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi n
 
 ## 1. Mục BLOCKED kỹ thuật đang mở
 
-**Không có chặn thiết kế hoặc chặn chờ duyệt** (toàn bộ 5 task `BLOCKED` trong `QUEUE.md` chỉ chờ phụ thuộc DAG Giai đoạn 5 — 100 % PRE-APPROVED tại `D2-318`: `KT-454` [`← KT-450, KT-455`], `KT-458` [`← KT-457, KT-459`], `KT-461` [`← KT-459`], `KT-456` [`← KT-449, KT-451, KT-454`], `KT-460` [`← KT-459, KT-458`]). Hai task cuối Giai đoạn 4 (`KT-449`, `KT-451`) đã merge ở `a504db0` và nằm ở `READY` chờ `JOURNAL/kt449-*` + `reports/KT-449-nghiem-thu.md` cùng 1 bộ Mức D hợp nhất Cao điểm Thứ 2 (Lead đã được uỷ quyền tự chốt `DONE`).
+**Không có chặn thiết kế hoặc chặn chờ duyệt** (toàn bộ 11 task `BLOCKED` trong `QUEUE.md` chỉ chờ phụ thuộc DAG — 100 % PRE-APPROVED tại `D2-318`/`D2-319`/`D2-320`: Giai đoạn 4.5 Đợt B `KT-466` [`← 464, 465`], `KT-467` [`← 466`], `KT-468` [`← 467`] → Giai đoạn 5 `KT-455`, `KT-457`, `KT-459` [`← KT-468`], `KT-454`, `KT-458`, `KT-461`, `KT-456`, `KT-460`). Hai task cuối Giai đoạn 4 (`KT-449`, `KT-451`) đã qua T2 `86/86` (`@b704ddc0`) và nằm ở `READY` chờ Lead vá 29 lỗi Luật 1 ở `KT-449-nghiem-thu.md` + chốt Mức D (Lead đã được uỷ quyền tự chốt `DONE`).
 
 ## 1b. Bảng phán quyết chính thức Agent 0 `D2-269`..`D2-275` (2026-12-02 — đóng 100 % mọi review & recon tới hết `KT-424`)
 
