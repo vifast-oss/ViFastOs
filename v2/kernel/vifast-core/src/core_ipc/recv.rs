@@ -193,14 +193,19 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         msg: Message,
         recv_reply: Option<SlotRef>,
     ) -> Result<(), KError> {
-        let _ = self.require_type(reply, ObjType::Reply)?;
-        let _ = self.require_type(ep, ObjType::Endpoint)?;
+        let reply_obj = self.require_type(reply, ObjType::Reply)?;
+        let ep_obj = self.require_type(ep, ObjType::Endpoint)?;
         if let Some(r) = recv_reply {
             let rep = self.require_type(r, ObjType::Reply)?;
             let dang = self.require_type(reply, ObjType::Reply)?;
             if rep != dang && self.reply_caller(rep)?.is_some() {
                 return Err(KError::Busy);
             }
+        }
+        // **`KT-455`** — cổng fastpath `ReplyRecv` (`core_ipc/fastpath.rs`): trượt ⇒
+        // `FASTPATH_FALLBACKS` +1 rồi rơi **nguyên văn** về `reply_with` + `recv` bên dưới.
+        if let Some(done) = self.try_reply_recv_fastpath(tcb, reply_obj, ep_obj, msg, recv_reply) {
+            return done;
         }
         self.reply_with(tcb, reply, Some(msg))?;
         self.recv(tcb, ep, recv_reply)
