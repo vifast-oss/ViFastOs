@@ -360,11 +360,14 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     }
 }
 
+pub(crate) mod fastpath;
 mod queue;
 mod recv;
 mod reply;
 mod send;
 
+// **`KT-455`** — bộ đếm fastpath `Call`/`ReplyRecv` (`static`, **0 B** trong `Machine`).
+pub use fastpath::ipc_fastpath_stats;
 pub use queue::{MsgIds, QueuedIter, SendItems};
 
 /// `IpcArea` của message gần nhất — bí danh tiện cho parity.

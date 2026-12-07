@@ -200,11 +200,19 @@ mod kt420e_tests;
 #[cfg(test)]
 mod kt417g_tests;
 
+// **`KT-455`** (`F1`, `D2-318`/`D2-319`) — test host cho **fastpath IPC** (`core_ipc/fastpath.rs`):
+// tương đương trạng thái với slowpath (so **toàn bộ** ảnh `Debug` của `Machine`), từng điều kiện
+// biên rơi về slowpath, và pin `size_of::<Machine>()` = `181424 B` (bộ đếm là `static`, 0 B).
+#[cfg(test)]
+mod kt455_tests;
+
 pub use arena::Region;
 pub use captable::{CapChildren, CapTable};
 pub use check_ipc::TcbIds;
 pub use core_ipc::NotificationValue;
-pub use core_ipc::{EndpointInfo, MsgIds, QueuedIter, QueuedView, SendItems, TcbIpcArea};
+pub use core_ipc::{
+    ipc_fastpath_stats, EndpointInfo, MsgIds, QueuedIter, QueuedView, SendItems, TcbIpcArea,
+};
 pub use core_sched::MailItems;
 pub use core_sync::Waiters;
 pub use error::{CapId, CapInfo, CheckFailure, KError, ObjId, ObjType, SlotRef};

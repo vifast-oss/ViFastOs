@@ -16,6 +16,11 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             return Err(KError::IllegalOperation);
         }
         self.reset_ipc_error(tcb)?;
+        // **`KT-455`** — cổng fastpath `Call` (`core_ipc/fastpath.rs`): trượt ⇒
+        // `FASTPATH_FALLBACKS` +1 rồi rơi **nguyên văn** xuống slowpath bên dưới; trúng ⇒ xong.
+        if let Some(done) = self.try_call_fastpath(tcb, ep_obj, msg) {
+            return done;
+        }
         let (has_waiter, reply_cap) = self.endpoint_recv_slot(ep_obj)?;
         let reply_obj = match reply_cap {
             Some(cap) => Some(self.require_cap_type(cap, ObjType::Reply)?),
