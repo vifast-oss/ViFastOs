@@ -1,0 +1,24 @@
+#key	run_id	nightly-20261207-181147-9219a8bb
+#key	head	9219a8bb
+#key	dirty	0
+#key	flags	--soak (profile=mặc định (4 bước KT-348, trước KT-347b); N=1000/1000/600/600; runs=3)
+#key	soak_n_riscv64	1000
+#key	soak_n_aarch64	1000
+#key	soak_n_x86_64	600
+#key	soak_n_x86_64_max	600
+#key	soak_n_riscv64_product_shell	1000
+#key	soak_n_riscv64_virtio_blk	1000
+#key	soak_runs	3
+#key	soak_profile	mặc định (4 bước KT-348, trước KT-347b)
+#key	soak_kinds	soak-riscv64,soak-aarch64,soak-x86_64,soak-x86_64-max,
+#key	soak_full	1
+#key	started	2026-12-07T18:11:47Z
+#step	1	soak	Soak riscv64 ảnh sản phẩm (N=1000 × 3 luồng)	0	227000	step-1-soak.log
+#step	2	soak	Soak aarch64 ảnh sản phẩm (N=1000 × 3 luồng)	0	641000	step-2-soak.log
+#step	3	soak	Soak x86_64 ảnh sản phẩm (N=600 × 3 luồng)	0	807000	step-3-soak.log
+#step	4	soak	Soak x86_64 -cpu max ảnh sản phẩm (N=600 × 3 luồng)	0	848000	step-4-soak.log
+#step	5	product	Ảnh sản phẩm aarch64 (boot thật + ca âm)	0	14000	step-5-product.log
+#step	6	product	Ảnh sản phẩm x86_64 (boot thật + ca âm)	0	13000	step-6-product.log
+#step	7	product	pmemsave-ring (ring đã pmemsave, ca âm)	0	16000	step-7-product.log
+#key	ended	2026-12-07T18:54:33Z
+#key	result	PASS
