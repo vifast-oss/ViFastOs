@@ -81,19 +81,21 @@
 use core::fmt::Write;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
-use vifast_core::{KError, Machine, NonReadyTarget, ObjId, ObjType, SlotRef, TcbState};
-use vifast_plat_aarch64::bootmem::SharedBootMemory;
-use vifast_plat_aarch64::format::{MemAttr, Perms};
-use vifast_plat_aarch64::resources::{GIC, UART0};
+use vifast_core::{KError, Machine, NonReadyTarget, ObjId, TcbState};
 use vifast_plat_aarch64::sysreg::{TTBR_ASID_MASK, TTBR_ASID_SHIFT, TTBR_BADDR_MASK};
 use vifast_plat_aarch64::umode::{
     spsr_el0, spsr_el1h, FRAME_SLOTS, FRAME_X0, FRAME_X1, FRAME_X2, FRAME_X3,
 };
 use vifast_plat_aarch64::userload;
-use vifast_plat_aarch64::vspace::{activate_low, VSpace, VSpaceId};
-use vifast_plat_aarch64::{asm, bootmem, core_bridge, debug_halt, syscall_env};
+use vifast_plat_aarch64::vspace::{activate_low, VSpaceId};
+use vifast_plat_aarch64::{asm, core_bridge, debug_halt};
 
+use crate::ipc2c_setup::{proc_of, setup, state_name, state_of, PROC_NAMES};
 use crate::{tap, Console};
+
+// **`KT-457`** — pha **nạp + dựng rig** nằm ở `ipc2c_setup` (tách để mỗi tệp < 900 dòng, R1);
+// đường dẫn công khai `ipc2c::load`/`ipc2c::active`/… giữ nguyên nhờ re-export dưới đây.
+pub use crate::ipc2c_setup::{active, current, finished, load, ok};
 
 /// Số TAP của mốc 2c — TAP **cuối** của ảnh kiểm (`main.rs::TAP_TESTS`).
 pub const TAP_NO: usize = 38;
@@ -102,70 +104,70 @@ pub const TAP_NO: usize = 38;
 /// cùng một VA" ở đầu tệp. Trùng `Program::at(0x71A0_0000)` trong `build.rs`.
 pub const IPC_VA: u64 = 0x71A0_0000;
 /// Đỉnh stack U-mode của **mỗi** tiến trình (một trang, mọc xuống) — cùng VA ở **hai** VSpace.
-const IPC_STACK_TOP: u64 = 0x71A0_D000;
+pub(crate) const IPC_STACK_TOP: u64 = 0x71A0_D000;
 /// Số trang stack mỗi tiến trình (một trang 4 KiB — đủ cho chương trình tối giản).
-const IPC_STACK_PAGES: usize = 1;
+pub(crate) const IPC_STACK_PAGES: usize = 1;
 /// `e_machine` của AArch64 — cùng hằng với `ramdisk::EM_AARCH64` (một giá trị, hai nơi dùng).
-const EM_AARCH64: u16 = crate::ramdisk::EM_AARCH64;
+pub(crate) const EM_AARCH64: u16 = crate::ramdisk::EM_AARCH64;
 
 /// `ASID` của VSpace **thứ hai** (server) — `1` là của ảnh (`bootmmu::VSPACE_ID`).
-const ASID_B: VSpaceId = 2;
+pub(crate) const ASID_B: VSpaceId = 2;
 
 /// Cửa sổ 2 MiB của **GIC** (GICD `0x0800_0000` + GICC `0x0801_0000` + GICR `0x080A_0000`): map
 /// **một block mức 2** thay vì 4 bảng mức 3 ⇒ tiết kiệm frame (arena chỉ còn 17 frame).
-const GIC_BLOCK_VA: u64 = 0x0800_0000;
+pub(crate) const GIC_BLOCK_VA: u64 = 0x0800_0000;
 /// Cửa sổ 2 MiB của **PL011** (`0x0900_0000`) — kernel in log khi `TTBR0` là bảng của server.
-const UART_BLOCK_VA: u64 = 0x0900_0000;
+pub(crate) const UART_BLOCK_VA: u64 = 0x0900_0000;
 /// `level` của block descriptor 2 MiB (AArch64: mức 2 với granule 4 KiB).
-const BLOCK_LEVEL: usize = 2;
+pub(crate) const BLOCK_LEVEL: usize = 2;
 /// Đo **được** (không phải hằng kiến trúc): hai cửa sổ trên phải thật sự là 2 MiB và căn 2 MiB.
-const BLOCK_BYTES: u64 = 0x20_0000;
+pub(crate) const BLOCK_BYTES: u64 = 0x20_0000;
 
 /// Kích thước Untyped của rig (một frame 4 KiB): 2 TCB (2×512) + Endpoint 64 + Reply 64 +
 /// root cnode 16 ô (64 + 16×48 = 832) + 2 cnode 8 ô (2×(64 + 8×48) = 896) = **2.880 B** < 4.096.
-const RIG_BYTES: usize = 0x1000;
+pub(crate) const RIG_BYTES: usize = 0x1000;
 
 /// Ô của **root cnode** của rig (16 ô).
-const RIG_UNTYPED: usize = 0;
+pub(crate) const RIG_UNTYPED: usize = 0;
 /// Ô cap `Tcb` của client trong rig.
-const RIG_TCB_A: usize = 1;
+pub(crate) const RIG_TCB_A: usize = 1;
 /// Ô cap `Tcb` của server trong rig.
-const RIG_TCB_B: usize = 2;
+pub(crate) const RIG_TCB_B: usize = 2;
 /// Ô cap `Endpoint` dùng chung trong rig.
-const RIG_EP: usize = 3;
+pub(crate) const RIG_EP: usize = 3;
 /// Ô cap `Reply` trong rig.
-const RIG_REPLY: usize = 4;
+pub(crate) const RIG_REPLY: usize = 4;
 /// Ô cap `CNode` của client (tham số `cspace?` của `Tcb.Configure`).
-const RIG_CSPACE_A: usize = 5;
+pub(crate) const RIG_CSPACE_A: usize = 5;
 /// Ô cap `CNode` của server (tham số `cspace?`).
-const RIG_CSPACE_B: usize = 6;
+pub(crate) const RIG_CSPACE_B: usize = 6;
 /// Số ô của root cnode của rig.
-const RIG_SLOTS: usize = 16;
+pub(crate) const RIG_SLOTS: usize = 16;
 
 /// Số ô CSpace **riêng** của mỗi tiến trình (8 ô — `cnode_c`/`cnode_s`).
-const CS_SLOTS: usize = 8;
+pub(crate) const CS_SLOTS: usize = 8;
 /// Ô 0 = cap `CNode` của **chính** CSpace (`[cspace].slot0 = CS_SELF` của `spec/abi.toml`).
-const CS_SELF: usize = 0;
+pub(crate) const CS_SELF: usize = 0;
 /// Ô 1 = cap `Endpoint` dùng chung (client `Call`, server `Recv`).
-const CS_EP: usize = 1;
+pub(crate) const CS_EP: usize = 1;
 /// Ô 2 = cap `Reply` — **chỉ** server có (bên nhận cấp, QD §3.2).
-const CS_REPLY: usize = 2;
+pub(crate) const CS_REPLY: usize = 2;
 /// Ô 6 = **cố ý để rỗng** — ca âm "Call không có cap" của client.
-const CS_EMPTY: usize = 6;
+pub(crate) const CS_EMPTY: usize = 6;
 
 /// Ưu tiên của hai TCB — cùng mức để ready-queue FIFO (không phải "ai cũng ưu tiên cao").
-const PROC_PRIORITY: u8 = 10;
+pub(crate) const PROC_PRIORITY: u8 = 10;
 /// `u8::MAX` = trần ưu tiên của core (tham số `max_priority` của `Tcb.SetPriority`).
-const PROC_MAX_PRIORITY: u8 = u8::MAX;
+pub(crate) const PROC_MAX_PRIORITY: u8 = u8::MAX;
 
 /// `u32::MAX` = "chưa có".
-const NO_OBJ: u32 = u32::MAX;
+pub(crate) const NO_OBJ: u32 = u32::MAX;
 /// Chỉ số tiến trình: **a** = client (VSpace ảnh), **b** = server (VSpace mới).
-const CLIENT: usize = 0;
+pub(crate) const CLIENT: usize = 0;
 /// Chỉ số tiến trình: server.
-const SERVER: usize = 1;
+pub(crate) const SERVER: usize = 1;
 /// Số tiến trình của phép đo.
-const PROCS: usize = 2;
+pub(crate) const PROCS: usize = 2;
 /// "Chưa tiến trình nào chạy" (`LAST_PROC`).
 const NO_PROC: u32 = 2;
 
@@ -176,71 +178,71 @@ const LABEL_CALL: u32 = 0x1C0;
 const LABEL_REPLY: u32 = 0x1C1;
 
 /// Pha của mốc 2c (`u8` để in log).
-const PHASE_IDLE: u32 = 0;
+pub(crate) const PHASE_IDLE: u32 = 0;
 /// Đang chạy hai tiến trình.
-const PHASE_ACTIVE: u32 = 1;
+pub(crate) const PHASE_ACTIVE: u32 = 1;
 /// Đã in TAP 38 và quay lại vòng lập lịch.
-const PHASE_DONE: u32 = 2;
+pub(crate) const PHASE_DONE: u32 = 2;
 
 /// ELF của **client** (bên gọi) — sinh bởi `build.rs` từ `v2/user/programs/ipc_client.rs`.
-const CLIENT_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ipc_client.elf"));
+pub(crate) const CLIENT_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ipc_client.elf"));
 /// ELF của **server** (bên nhận) — cùng VA liên kết, **hai** VSpace.
-const SERVER_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ipc_server.elf"));
+pub(crate) const SERVER_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ipc_server.elf"));
 
 // ---------------------------------------------------------------------------------------------
 // Trạng thái (kernel giữ; mọi kết luận đọc từ đây + từ `Machine`, không tin lời U-mode)
 // ---------------------------------------------------------------------------------------------
 
 /// Pha hiện tại.
-static PHASE: AtomicU32 = AtomicU32::new(PHASE_IDLE);
+pub(crate) static PHASE: AtomicU32 = AtomicU32::new(PHASE_IDLE);
 /// `true` ⇔ [`load`] (dựng VSpace B + nạp hai ELF) đã xong.
-static LOAD_OK: AtomicBool = AtomicBool::new(false);
+pub(crate) static LOAD_OK: AtomicBool = AtomicBool::new(false);
 /// `true` ⇔ [`setup`] (rig + dải user) đã xong.
-static SETUP_OK: AtomicBool = AtomicBool::new(false);
+pub(crate) static SETUP_OK: AtomicBool = AtomicBool::new(false);
 /// `true` ⇔ TAP 38 xanh.
-static OK: AtomicBool = AtomicBool::new(false);
+pub(crate) static OK: AtomicBool = AtomicBool::new(false);
 /// TCB của hai tiến trình (`NO_OBJ` = chưa cấp).
-static TCB: [AtomicU32; PROCS] = [const { AtomicU32::new(NO_OBJ) }; PROCS];
+pub(crate) static TCB: [AtomicU32; PROCS] = [const { AtomicU32::new(NO_OBJ) }; PROCS];
 /// CSpace (cnode) **riêng** của hai tiến trình.
-static CSPACE: [AtomicU32; PROCS] = [const { AtomicU32::new(NO_OBJ) }; PROCS];
+pub(crate) static CSPACE: [AtomicU32; PROCS] = [const { AtomicU32::new(NO_OBJ) }; PROCS];
 /// `Endpoint` dùng chung + `Reply` của server (id object, để in bằng chứng).
-static EP: AtomicU32 = AtomicU32::new(NO_OBJ);
+pub(crate) static EP: AtomicU32 = AtomicU32::new(NO_OBJ);
 /// `Reply` object (server cấp).
-static REPLY: AtomicU32 = AtomicU32::new(NO_OBJ);
+pub(crate) static REPLY: AtomicU32 = AtomicU32::new(NO_OBJ);
 
 // ---- VSpace: gốc bảng + ASID + số đo **đọc từ phần cứng** (`TTBR0_EL1`)
 /// Gốc bảng nửa thấp của VSpace **a** (ảnh).
-static ROOT_A: AtomicU64 = AtomicU64::new(0);
+pub(crate) static ROOT_A: AtomicU64 = AtomicU64::new(0);
 /// Gốc bảng nửa thấp của VSpace **b** (server) — dựng ở [`load`].
-static ROOT_B: AtomicU64 = AtomicU64::new(0);
+pub(crate) static ROOT_B: AtomicU64 = AtomicU64::new(0);
 /// `ASID` của VSpace **a** (đọc từ `VSpace::id` lúc nạp — không chép hằng của ảnh).
-static ASID_A: AtomicU64 = AtomicU64::new(0);
+pub(crate) static ASID_A: AtomicU64 = AtomicU64::new(0);
 /// Giá trị `TTBR0_EL1` **thật** sau lần chuyển gần nhất sang **a**.
-static TTBR0_A: AtomicU64 = AtomicU64::new(0);
+pub(crate) static TTBR0_A: AtomicU64 = AtomicU64::new(0);
 /// Giá trị `TTBR0_EL1` **thật** sau lần chuyển gần nhất sang **b**.
-static TTBR0_B: AtomicU64 = AtomicU64::new(0);
+pub(crate) static TTBR0_B: AtomicU64 = AtomicU64::new(0);
 /// `entry` của hai ELF (VA tuyệt đối, đo từ loader).
-static ENTRY: [AtomicU64; PROCS] = [const { AtomicU64::new(0) }; PROCS];
+pub(crate) static ENTRY: [AtomicU64; PROCS] = [const { AtomicU64::new(0) }; PROCS];
 /// Đỉnh stack U-mode của hai tiến trình.
-static STACK_TOP: [AtomicU64; PROCS] = [const { AtomicU64::new(0) }; PROCS];
+pub(crate) static STACK_TOP: [AtomicU64; PROCS] = [const { AtomicU64::new(0) }; PROCS];
 /// Số trang ELF đã map (đo từ loader; stack là hằng 1 trang).
-static ELF_PAGES: [AtomicU64; PROCS] = [const { AtomicU64::new(0) }; PROCS];
+pub(crate) static ELF_PAGES: [AtomicU64; PROCS] = [const { AtomicU64::new(0) }; PROCS];
 /// Số byte ELF nhúng (đo từ `include_bytes!`).
-static ELF_BYTES: [AtomicU64; PROCS] = [const { AtomicU64::new(0) }; PROCS];
+pub(crate) static ELF_BYTES: [AtomicU64; PROCS] = [const { AtomicU64::new(0) }; PROCS];
 /// PA của **cùng** `IPC_VA` trên **hai** bảng (bằng chứng "hai VSpace", không phải hai nhãn).
-static PA_AT_VA: [AtomicU64; PROCS] = [const { AtomicU64::new(0) }; PROCS];
+pub(crate) static PA_AT_VA: [AtomicU64; PROCS] = [const { AtomicU64::new(0) }; PROCS];
 
 // ---- Số đo frame của arena (trước/sau khi dựng VSpace B + nạp hai ELF)
-static FRAMES_BEFORE: AtomicU64 = AtomicU64::new(0);
+pub(crate) static FRAMES_BEFORE: AtomicU64 = AtomicU64::new(0);
 /// Số frame **đang dùng** sau [`load`].
-static FRAMES_AFTER_LOAD: AtomicU64 = AtomicU64::new(0);
+pub(crate) static FRAMES_AFTER_LOAD: AtomicU64 = AtomicU64::new(0);
 /// Số frame **đang dùng** ngay **trước** [`setup`] (các pha K5/ramdisk chạy giữa `load` và
 /// `setup` nên hiệu `after_load → after_setup` **không** phải chi phí của pha IPC).
-static FRAMES_BEFORE_SETUP: AtomicU64 = AtomicU64::new(0);
+pub(crate) static FRAMES_BEFORE_SETUP: AtomicU64 = AtomicU64::new(0);
 /// Số frame **đang dùng** sau [`setup`].
-static FRAMES_AFTER_SETUP: AtomicU64 = AtomicU64::new(0);
+pub(crate) static FRAMES_AFTER_SETUP: AtomicU64 = AtomicU64::new(0);
 /// Tổng số frame của arena boot.
-static FRAMES_TOTAL: AtomicU64 = AtomicU64::new(0);
+pub(crate) static FRAMES_TOTAL: AtomicU64 = AtomicU64::new(0);
 
 // ---- Ngữ cảnh đã lưu: khung trap 31 ô + ba thanh ghi mà `eret` dùng (`ELR`/`SPSR`/`SP_EL0`)
 /// Khung trap của mỗi tiến trình (31 ô × 8 B) — **đúng** bố cục `main.rs::vec_common`.
@@ -258,7 +260,7 @@ static SAVED: [AtomicBool; PROCS] = [const { AtomicBool::new(false) }; PROCS];
 /// vùng nhận (không có `SyscallReturn` cho đường chặn).
 static BLOCKED: [AtomicBool; PROCS] = [const { AtomicBool::new(false) }; PROCS];
 /// Tiến trình đang được `eret` xuống (`NO_PROC` = chưa vào tiến trình nào).
-static CURRENT: AtomicU32 = AtomicU32::new(NO_PROC);
+pub(crate) static CURRENT: AtomicU32 = AtomicU32::new(NO_PROC);
 /// Tiến trình đã chạy **gần nhất** (để biết một lần `eret` có phải **chuyển** không).
 static LAST_PROC: AtomicU32 = AtomicU32::new(NO_PROC);
 
@@ -288,642 +290,7 @@ static EXIT_CODE: [AtomicU64; PROCS] = [const { AtomicU64::new(0) }; PROCS];
 /// `true` ⇔ tiến trình đã `Exit` (không chọn lại nó nữa).
 static DONE: [AtomicBool; PROCS] = [const { AtomicBool::new(false) }; PROCS];
 /// Số dải user **đã giải phóng** của pha ramdisk (bằng chứng "không nới `MAX_USER_RANGES`").
-static RANGES_FREED: AtomicU64 = AtomicU64::new(0);
-
-// ---------------------------------------------------------------------------------------------
-// Cửa đọc trạng thái (dùng từ các module khác)
-// ---------------------------------------------------------------------------------------------
-
-/// `true` ⇔ pha IPC đang chạy (handler `svc` phải định tuyến về [`current`]).
-pub fn active() -> bool {
-    PHASE.load(Ordering::Acquire) == PHASE_ACTIVE
-}
-
-/// `true` ⇔ pha IPC **đã xong** (đã phát TAP 38, đã quay lại vòng lập lịch).
-pub fn finished() -> bool {
-    PHASE.load(Ordering::Acquire) == PHASE_DONE
-}
-
-/// `true` ⇔ TAP 38 xanh.
-pub fn ok() -> bool {
-    OK.load(Ordering::Acquire)
-}
-
-/// TCB của tiến trình đang `eret` xuống (`None` ⇔ ngoài pha) — dùng cho định tuyến `svc`.
-pub fn current() -> Option<ObjId> {
-    if !active() {
-        return None;
-    }
-    let index = CURRENT.load(Ordering::Acquire) as usize;
-    if index >= PROCS {
-        return None;
-    }
-    let tcb = TCB[index].load(Ordering::Acquire);
-    (tcb != NO_OBJ).then_some(tcb)
-}
-
-/// Chỉ số tiến trình của TCB (`None` ⇔ TCB không thuộc phép đo này).
-fn proc_of(tcb: ObjId) -> Option<usize> {
-    let mut index = 0;
-    while index < PROCS {
-        if TCB[index].load(Ordering::Acquire) == tcb {
-            return Some(index);
-        }
-        index += 1;
-    }
-    None
-}
-
-/// Tên ổn định của tiến trình cho log (`a` = client, `b` = server).
-const PROC_NAMES: [&str; PROCS] = ["a", "b"];
-
-/// Tên trạng thái `TcbState` cho log — **cùng bộ chữ** với `ramdisk`/`sched2b`.
-fn state_name(state: Option<TcbState>) -> &'static str {
-    match state {
-        Some(TcbState::Inactive) => "Inactive",
-        Some(TcbState::Ready) => "Ready",
-        Some(TcbState::Running { .. }) => "Running",
-        Some(TcbState::BlockedOnSend { .. }) => "BlockedOnSend",
-        Some(TcbState::BlockedOnRecv { .. }) => "BlockedOnRecv",
-        Some(TcbState::BlockedOnReply { .. }) => "BlockedOnReply",
-        Some(TcbState::BlockedOnNotification { .. }) => "BlockedOnNotification",
-        Some(TcbState::BlockedOnAddress { .. }) => "BlockedOnAddress",
-        Some(TcbState::Sleeping { .. }) => "Sleeping",
-        Some(TcbState::Stopping) => "Stopping",
-        Some(TcbState::Dead) => "Dead",
-        None => "none",
-    }
-}
-
-/// Trạng thái TCB của tiến trình `index` (đọc `Machine`).
-fn state_of(index: usize) -> Option<TcbState> {
-    let tcb = TCB[index].load(Ordering::Acquire);
-    if tcb == NO_OBJ {
-        return None;
-    }
-    core_bridge::with_machine(|m: &mut Machine| m.tcb_state(tcb).ok())
-}
-
-/// Số frame **đang dùng** / tổng của arena boot (đọc sống từ bộ đếm chia sẻ).
-fn arena_frames() -> (u64, u64) {
-    let (low, _high) = bootmem::shared_boot_memory();
-    (low.frames_used() as u64, low.frames_total() as u64)
-}
-
-// ---------------------------------------------------------------------------------------------
-// Nạp — `high_entry` gọi khi **còn** `&mut VSpace`
-// ---------------------------------------------------------------------------------------------
-
-/// Map `pages` trang stack U-mode tại `top` (mọc xuống) **không** đăng ký dải — cùng khuôn
-/// `ramdisk::map_stack_unregistered` (một bản duy nhất: hàm ấy được `pub(crate)` cho phép dùng).
-fn map_stack(vs: &mut VSpace<SharedBootMemory>, top: u64) -> Result<u64, ()> {
-    crate::ramdisk::map_stack_unregistered(vs, top, IPC_STACK_PAGES)
-}
-
-/// Dựng **VSpace thứ hai** (`ASID = 2`) + nạp **hai** chương trình IPC vào **hai** VSpace.
-///
-/// Gọi **một lần** từ `high_entry` (nơi duy nhất còn `&mut VSpace`) **sau** `ramdisk::load`. Trả
-/// `false` ⇔ lỗi **có tên** — caller in `PANIC` rồi dừng (không chạy với nửa cấu hình).
-///
-/// # Vì sao B **không** map nửa cao (`TTBR1`)
-///
-/// Kernel chạy ở nửa cao và **chỉ** `TTBR0` đổi theo tiến trình: `TTBR1` (alias ảnh + physmap +
-/// vector + stack) là **một** cho cả máy. Vì vậy `VSpace B` chỉ cần nửa thấp; bảng nửa cao của nó
-/// (do `VSpace::create` cấp) **không dùng tới** — 1 frame, đã đo và ghi trong log.
-///
-/// Nửa thấp của B phải map **đúng** những gì kernel chạm **trong lúc** `TTBR0` là bảng của B:
-///
-/// | vùng | vì sao |
-/// |---|---|
-/// | ảnh kernel (identity, W^X) | `core::fmt` dereference **vtable** ở `.rodata` — địa chỉ **nửa thấp** tuyệt đối (cùng lý do `highentry` phải map ảnh identity cho VSpace ảnh) |
-/// | arena boot (identity) | `bootmem`/`asm::zero_boot_ram` ghi PA khi cấp frame cho rig |
-/// | GIC (2 MiB block) | `irq::drain()` đọc `GICD_*`/`GICR_*` trên **mỗi** `svc` |
-/// | PL011 (2 MiB block) | `writeln!` ghi UART — kernel in log **trong lúc** `TTBR0` = B |
-pub fn load(vs: &mut VSpace<SharedBootMemory>, console: &mut Console) -> bool {
-    let (used_before, total) = arena_frames();
-    FRAMES_BEFORE.store(used_before, Ordering::Release);
-    FRAMES_TOTAL.store(total, Ordering::Release);
-    // ---- Số đo của VSpace **ảnh** (a): gốc bảng + ASID + `TTBR0_EL1` **thật** đang hoạt động.
-    // PA **bảng mức 1** mà `TTBR0_EL1` phải trỏ tới — `VSpace::ttbr0()` (KHÔNG phải `root_low()`,
-    // gốc mức 0: với `T0SZ = 25` walk bắt đầu ở mức 1; đo được ở lượt chạy đầu của `KT-453`:
-    // ghi gốc mức 0 ⇒ mọi truy cập nửa thấp sau khi chuyển bảng đều fault).
-    let Some(root_a) = vs.ttbr0() else {
-        let _ = writeln!(
-            console,
-            "PANIC: ipc: VSpace ảnh chưa có bảng mức 1 cho TTBR0 (root_low=0x{:x})",
-            vs.root_low()
-        );
-        return false;
-    };
-    ROOT_A.store(root_a, Ordering::Release);
-    ASID_A.store(u64::from(vs.id()), Ordering::Release);
-    TTBR0_A.store(asm::read_ttbr0_el1(), Ordering::Release);
-
-    // ---- VSpace **thứ hai** (b): cùng arena, `ASID = 2`.
-    let (low_memory, high_memory) = bootmem::shared_boot_memory();
-    let mut vs_b = match VSpace::create(ASID_B, low_memory, high_memory) {
-        Ok(vs) => vs,
-        Err(error) => {
-            let _ = writeln!(
-                console,
-                "PANIC: ipc: VSpace::create(asid={ASID_B}) lỗi {error:?}"
-            );
-            return false;
-        }
-    };
-
-    // ---- 1) Nửa thấp của B: ảnh kernel (W^X) + arena boot, qua **cùng** định nghĩa bố cục ảnh
-    //      mà VSpace ảnh dùng (`wxprobe::layout` + `wx::map_vspace_low`).
-    let layout = crate::wxprobe::layout();
-    if let Err(error) = vifast_plat_aarch64::wx::map_vspace_low(&mut vs_b, &layout) {
-        let _ = writeln!(
-            console,
-            "PANIC: ipc: map ảnh kernel identity vào VSpace B lỗi {error:?}"
-        );
-        return false;
-    }
-    let _pages_boot_ram = crate::bootram::map_vspace(&mut vs_b, console, bootmem::arena_base());
-
-    // ---- 2) MMIO kernel **chạm trong lúc** `TTBR0` = B: GIC + PL011, mỗi cái **một** block 2 MiB
-    //      (block mức 2 ⇒ 0 bảng mức 3; arena chỉ còn 17 frame).
-    if GIC_BLOCK_VA % BLOCK_BYTES != 0 || UART_BLOCK_VA % BLOCK_BYTES != 0 {
-        let _ = writeln!(
-            console,
-            "PANIC: ipc: cửa sổ MMIO không căn {BLOCK_BYTES} (gic=0x{GIC_BLOCK_VA:x} uart=0x{UART_BLOCK_VA:x})"
-        );
-        return false;
-    }
-    if let Err(error) = vs_b.map_block(
-        GIC_BLOCK_VA,
-        GIC.base,
-        BLOCK_LEVEL,
-        Perms::KERNEL_RW,
-        MemAttr::Device,
-    ) {
-        let _ = writeln!(
-            console,
-            "PANIC: ipc: map block GIC 0x{GIC_BLOCK_VA:x} lỗi {error:?}"
-        );
-        return false;
-    }
-    if let Err(error) = vs_b.map_block(
-        UART_BLOCK_VA,
-        UART0.base,
-        BLOCK_LEVEL,
-        Perms::KERNEL_RW,
-        MemAttr::Device,
-    ) {
-        let _ = writeln!(
-            console,
-            "PANIC: ipc: map block PL011 0x{UART_BLOCK_VA:x} lỗi {error:?}"
-        );
-        return false;
-    }
-
-    let Some(root_b) = vs_b.ttbr0() else {
-        let _ = writeln!(
-            console,
-            "PANIC: ipc: VSpace B chưa có bảng mức 1 cho TTBR0 (root_low=0x{:x})",
-            vs_b.root_low()
-        );
-        return false;
-    };
-    ROOT_B.store(root_b, Ordering::Release);
-
-    // ---- 3) **Server** vào B, **client** vào A — cùng `IPC_VA`, **hai** bảng trang.
-    //      `load_elf_unregistered`: dải user đăng ký **sau** (pha này chưa giải phóng được dải của
-    //      pha ramdisk — xem `ipc2c::setup` + `userload::release_range`).
-    let server = match userload::load_elf_unregistered(&mut vs_b, SERVER_ELF, EM_AARCH64) {
-        Ok(loaded) => loaded,
-        Err(error) => {
-            let _ = writeln!(
-                console,
-                "# umode: ipc load fail vs=b stage=elf err={} elf={}",
-                error.name(),
-                error.elf_code()
-            );
-            return false;
-        }
-    };
-    let server_stack = match map_stack(&mut vs_b, IPC_STACK_TOP) {
-        Ok(bytes) => bytes,
-        Err(()) => {
-            let _ = writeln!(console, "# umode: ipc load fail vs=b stage=stack");
-            return false;
-        }
-    };
-    let client = match userload::load_elf_unregistered(vs, CLIENT_ELF, EM_AARCH64) {
-        Ok(loaded) => loaded,
-        Err(error) => {
-            let _ = writeln!(
-                console,
-                "# umode: ipc load fail vs=a stage=elf err={} elf={}",
-                error.name(),
-                error.elf_code()
-            );
-            return false;
-        }
-    };
-    let client_stack = match map_stack(vs, IPC_STACK_TOP) {
-        Ok(bytes) => bytes,
-        Err(()) => {
-            let _ = writeln!(console, "# umode: ipc load fail vs=a stage=stack");
-            return false;
-        }
-    };
-
-    // ---- 4) Cùng **một entry**? Không: mỗi ELF có entry riêng nhưng **phải** nằm trong `IPC_VA`.
-    if client.entry != IPC_VA || server.entry != IPC_VA {
-        let _ = writeln!(
-            console,
-            "PANIC: ipc: entry lệch VA chung (client=0x{:x} server=0x{:x} cần 0x{IPC_VA:x})",
-            client.entry, server.entry
-        );
-        return false;
-    }
-    ENTRY[CLIENT].store(client.entry, Ordering::Release);
-    ENTRY[SERVER].store(server.entry, Ordering::Release);
-    STACK_TOP[CLIENT].store(IPC_STACK_TOP, Ordering::Release);
-    STACK_TOP[SERVER].store(IPC_STACK_TOP, Ordering::Release);
-    ELF_PAGES[CLIENT].store(client.pages as u64, Ordering::Release);
-    ELF_PAGES[SERVER].store(server.pages as u64, Ordering::Release);
-    ELF_BYTES[CLIENT].store(CLIENT_ELF.len() as u64, Ordering::Release);
-    ELF_BYTES[SERVER].store(SERVER_ELF.len() as u64, Ordering::Release);
-
-    // ---- 5) Bằng chứng **cấu trúc**: cùng VA trên **hai** bảng phải ra **hai** PA khác nhau.
-    let pa_a = match vs.walk(IPC_VA) {
-        Ok(translation) => translation.pa,
-        Err(error) => {
-            let _ = writeln!(console, "PANIC: ipc: walk VSpace a lỗi {error:?}");
-            return false;
-        }
-    };
-    let pa_b = match vs_b.walk(IPC_VA) {
-        Ok(translation) => translation.pa,
-        Err(error) => {
-            let _ = writeln!(console, "PANIC: ipc: walk VSpace b lỗi {error:?}");
-            return false;
-        }
-    };
-    PA_AT_VA[CLIENT].store(pa_a, Ordering::Release);
-    PA_AT_VA[SERVER].store(pa_b, Ordering::Release);
-
-    // ---- 6) **Chuyển `TTBR0` thật** sang B rồi **trả lại** A, đọc lại **từ phần cứng** ở cả hai
-    //      chiều. Đây là cùng một cửa mà pha chạy dùng ([`switch_ttbr0`]) nên "đổi bảng trang" ở
-    //      pha nạp **không** phải đường thứ hai. Không in gì giữa hai lần chuyển (mọi `writeln!`
-    //      cần MMIO + vtable — đã map, nhưng giữ đường này tối thiểu).
-    // Kiểm **trước khi chuyển**: những VA nửa thấp mà kernel **chạm trong lúc** `TTBR0` = B phải
-    // được map trong bảng B (walk trên bảng **thật**, không đoán).
-    let mut walk_bad = 0u64;
-    for va in [
-        layout.text_start,
-        layout.data_start,
-        UART_BLOCK_VA,
-        GIC_BLOCK_VA,
-        bootmem::arena_base(),
-    ] {
-        match vs_b.walk(va) {
-            Ok(translation) => {
-                // Bằng chứng **đo được**: VA nửa thấp ấy dịch đúng PA qua **bảng của B**, ở mức 3
-                // (4 KiB) hay mức 2 (block 2 MiB của MMIO).
-                let _ = writeln!(
-                    console,
-                    "# umode: ipc vmap vs=b va=0x{va:x} pa=0x{:x} level={} ok=1",
-                    translation.pa, translation.level
-                );
-            }
-            Err(error) => {
-                walk_bad = 1;
-                let _ = writeln!(
-                    console,
-                    "# umode: ipc vmap vs=b va=0x{va:x} err={error:?} ok=0"
-                );
-            }
-        }
-    }
-    let ttbr0_b = match switch_ttbr0_raw(ASID_B) {
-        Ok(value) => value,
-        Err(error) => {
-            let _ = writeln!(
-                console,
-                "PANIC: ipc: activate_low(B) lỗi {error:?} (root=0x{:x})",
-                ROOT_B.load(Ordering::Acquire)
-            );
-            return false;
-        }
-    };
-    let ttbr0_back = match switch_ttbr0_raw(ASID_A.load(Ordering::Acquire) as VSpaceId) {
-        Ok(value) => value,
-        Err(error) => {
-            let _ = writeln!(console, "PANIC: ipc: activate_low(A) lỗi {error:?}");
-            return false;
-        }
-    };
-    TTBR0_B.store(ttbr0_b, Ordering::Release);
-    TTBR0_A.store(ttbr0_back, Ordering::Release);
-
-    let (used_after, _total) = arena_frames();
-    FRAMES_AFTER_LOAD.store(used_after, Ordering::Release);
-    let some_entry_bad = client.entry == 0 || server.entry == 0;
-    // `map_stack` trả **số byte** đã map (không phải đáy) — cùng khuôn `ramdisk::load`.
-    let want_stack_bytes = (IPC_STACK_PAGES as u64) * 0x1000;
-    let stack_bad = client_stack != want_stack_bytes || server_stack != want_stack_bytes;
-    let distinct_roots = ROOT_A.load(Ordering::Acquire) != ROOT_B.load(Ordering::Acquire);
-    let ok = !some_entry_bad
-        && !stack_bad
-        && pairs_distinct(ttbr0_b, ttbr0_back)
-        && distinct_roots
-        && pa_a != pa_b;
-    LOAD_OK.store(ok, Ordering::Release);
-    let _ = writeln!(
-        console,
-        "# umode: ipc load procs={PROCS} va=0x{IPC_VA:x} same_va=1 pa_a=0x{pa_a:x} pa_b=0x{pa_b:x} pa_diff={} elf_bytes_a={} elf_bytes_b={} pages_a={} pages_b={} stack_top=0x{IPC_STACK_TOP:x}",
-        u8::from(pa_a != pa_b),
-        ELF_BYTES[CLIENT].load(Ordering::Acquire),
-        ELF_BYTES[SERVER].load(Ordering::Acquire),
-        ELF_PAGES[CLIENT].load(Ordering::Acquire),
-        ELF_PAGES[SERVER].load(Ordering::Acquire),
-    );
-    let _ = writeln!(
-        console,
-        "# umode: ipc vs name=a asid={} root_low=0x{:x} ttbr0=0x{:x} entry=0x{:x} ok={}",
-        ASID_A.load(Ordering::Acquire),
-        ROOT_A.load(Ordering::Acquire),
-        TTBR0_A.load(Ordering::Acquire),
-        ENTRY[CLIENT].load(Ordering::Acquire),
-        u8::from(distinct_roots),
-    );
-    let _ = writeln!(
-        console,
-        "# umode: ipc vs name=b asid={ASID_B} root_low=0x{:x} ttbr0=0x{ttbr0_b:x} entry=0x{:x} high_root_unused=1 ok={}",
-        ROOT_B.load(Ordering::Acquire),
-        ENTRY[SERVER].load(Ordering::Acquire),
-        u8::from(pairs_distinct(ttbr0_b, ttbr0_back)),
-    );
-    let _ = writeln!(
-        console,
-        "# umode: ipc frames frames_before={used_before} frames_added={} frames_used={used_after} frames_total={total} frames_left={} ok={}",
-        used_after.saturating_sub(used_before),
-        total.saturating_sub(used_after),
-        u8::from(ok),
-    );
-    ok
-}
-
-/// `true` ⇔ hai giá trị `TTBR0` **khác nhau** (khác bảng gốc **hoặc** khác `ASID`).
-fn pairs_distinct(left: u64, right: u64) -> bool {
-    left != right
-}
-
-/// Chuyển `TTBR0` sang `asid` (gốc bảng lấy từ static) rồi đọc lại **từ phần cứng**; trả giá trị
-/// vừa ghi vào `TTBR0_EL1` (`Err` ⇔ gốc bảng chưa có).
-///
-/// Dùng ở [`load`] khi chưa biết chắc `ASID`: caller truyền `asid`, hàm tự chọn gốc bảng tương
-/// ứng (`ASID_B` ⇒ B, còn lại ⇒ A).
-fn switch_ttbr0_raw(asid: VSpaceId) -> Result<u64, vifast_plat_aarch64::mmu::MapError> {
-    let root = if asid == ASID_B {
-        ROOT_B.load(Ordering::Acquire)
-    } else {
-        ROOT_A.load(Ordering::Acquire)
-    };
-    activate_low(root, asid)?;
-    Ok(asm::read_ttbr0_el1())
-}
-
-// ---------------------------------------------------------------------------------------------
-// Rig: `Endpoint` + `Reply` + **hai** CSpace riêng + **hai** TCB riêng (một Untyped 4 KiB)
-// ---------------------------------------------------------------------------------------------
-
-/// Dựng rig của phép đo trên `Machine` thật — trả `(ep, reply, tcb_a, tcb_b, cnode_a, cnode_b)`.
-///
-/// # Vì sao **một** Untyped cho cả rig
-///
-/// `MAX_UNTYPEDS` không được nới: một arena 4 KiB đủ cho **2 TCB** (2×512 B) + `Endpoint` 64 B +
-/// `Reply` 64 B + root cnode 16 ô (832 B) + 2 cnode con 8 ô (2×448 B) = **2.880 B** — đo được,
-/// in ở dòng `# umode: ipc rig …`. `Retype`/`Copy`/`Configure` là **đúng** API công khai của core
-/// (không có đường tắt riêng của ảnh).
-fn build_rig(rig_pa: u64) -> Result<[ObjId; 6], KError> {
-    core_bridge::with_machine(|m: &mut Machine| -> Result<[ObjId; 6], KError> {
-        let untyped = m.add_untyped(rig_pa, RIG_BYTES);
-        let root = m.add_cnode(RIG_SLOTS);
-        let untyped_cap = m.root_cap(untyped);
-        m.put_cap(root, RIG_UNTYPED, untyped_cap)?;
-        let us = SlotRef::new(root, RIG_UNTYPED);
-        // ---- 2 TCB + Endpoint + Reply, mỗi object một `Retype` trên **cùng** Untyped.
-        let tcb_a_cap = m.retype(us, ObjType::Tcb, 0, 0)?;
-        m.put_cap(root, RIG_TCB_A, tcb_a_cap)?;
-        let tcb_b_cap = m.retype(us, ObjType::Tcb, 0, 0)?;
-        m.put_cap(root, RIG_TCB_B, tcb_b_cap)?;
-        let ep_cap = m.retype(us, ObjType::Endpoint, 0, 0)?;
-        m.put_cap(root, RIG_EP, ep_cap)?;
-        let reply_cap = m.retype(us, ObjType::Reply, 0, 0)?;
-        m.put_cap(root, RIG_REPLY, reply_cap)?;
-        // ---- **Hai** CSpace riêng, mỗi cái 8 ô: EP dùng chung ở ô 1, Reply ở ô 2 (chỉ server),
-        //      ô 0 = cap `CNode` của **chính** nó (`[cspace].slot0 = CS_SELF`).
-        let cnode_a = m.add_cnode(CS_SLOTS);
-        let cnode_b = m.add_cnode(CS_SLOTS);
-        let self_a = m.root_cap(cnode_a);
-        m.put_cap(cnode_a, CS_SELF, self_a)?;
-        let self_b = m.root_cap(cnode_b);
-        m.put_cap(cnode_b, CS_SELF, self_b)?;
-        m.copy(SlotRef::new(root, RIG_EP), SlotRef::new(cnode_a, CS_EP))?;
-        m.copy(SlotRef::new(root, RIG_EP), SlotRef::new(cnode_b, CS_EP))?;
-        m.copy(
-            SlotRef::new(root, RIG_REPLY),
-            SlotRef::new(cnode_b, CS_REPLY),
-        )?;
-        // ---- `Tcb.Configure(cspace?)`: mỗi TCB trỏ tới **cnode của chính nó** (không mượn CSpace
-        //      của TCB khác, không mượn CSpace pha core).
-        let cspace_cap_a = m.root_cap(cnode_a);
-        m.put_cap(root, RIG_CSPACE_A, cspace_cap_a)?;
-        let cspace_cap_b = m.root_cap(cnode_b);
-        m.put_cap(root, RIG_CSPACE_B, cspace_cap_b)?;
-        m.tcb_configure(
-            SlotRef::new(root, RIG_TCB_A),
-            Some(SlotRef::new(root, RIG_CSPACE_A)),
-        )?;
-        m.tcb_configure(
-            SlotRef::new(root, RIG_TCB_B),
-            Some(SlotRef::new(root, RIG_CSPACE_B)),
-        )?;
-        m.tcb_set_priority(
-            SlotRef::new(root, RIG_TCB_A),
-            PROC_PRIORITY,
-            PROC_MAX_PRIORITY,
-        )?;
-        m.tcb_set_priority(
-            SlotRef::new(root, RIG_TCB_B),
-            PROC_PRIORITY,
-            PROC_MAX_PRIORITY,
-        )?;
-        let tcb_a = m.cap_obj(tcb_a_cap)?;
-        let tcb_b = m.cap_obj(tcb_b_cap)?;
-        let ep = m.cap_obj(ep_cap)?;
-        let reply = m.cap_obj(reply_cap)?;
-        Ok([ep, reply, tcb_a, tcb_b, cnode_a, cnode_b])
-    })
-}
-
-/// `true` ⇔ CSpace của client có **đúng** cap `Endpoint` ở ô 1 (và ô 6 **rỗng** — ca âm), CSpace
-/// của server có cap `Reply` ở ô 2 — đọc **từ `Machine`**, không phải từ lời khai của chương trình.
-fn caps_ok() -> bool {
-    let cnode_a = CSPACE[CLIENT].load(Ordering::Acquire);
-    let cnode_b = CSPACE[SERVER].load(Ordering::Acquire);
-    if cnode_a == NO_OBJ || cnode_b == NO_OBJ || cnode_a == cnode_b {
-        return false;
-    }
-    core_bridge::with_machine(|m: &mut Machine| -> bool {
-        let ep_cap_a = m.cap_at(cnode_a, CS_EP).ok();
-        let ep_cap_b = m.cap_at(cnode_b, CS_EP).ok();
-        let reply_cap_b = m.cap_at(cnode_b, CS_REPLY).ok();
-        let empty_slot = m.cap_at(cnode_a, CS_EMPTY).is_err();
-        let ep_type_ok = |cap: Option<u32>| match cap {
-            Some(cap) => m
-                .cap_info(cap)
-                .map(|info| info.alive && info.ty == ObjType::Endpoint)
-                .unwrap_or(false),
-            None => false,
-        };
-        let reply_type_ok = match reply_cap_b {
-            Some(cap) => m
-                .cap_info(cap)
-                .map(|info| info.alive && info.ty == ObjType::Reply)
-                .unwrap_or(false),
-            None => false,
-        };
-        ep_type_ok(ep_cap_a) && ep_type_ok(ep_cap_b) && reply_type_ok && empty_slot
-    })
-}
-
-// ---------------------------------------------------------------------------------------------
-// Chuẩn bị pha (arena rig + dải user) — gọi từ `run`, **sau** `sched2b` chọn hết tác vụ cũ
-// ---------------------------------------------------------------------------------------------
-
-/// Giải phóng dải user **đã chết** của pha ramdisk và đăng ký **một** dải cho vùng VA chung của
-/// hai chương trình IPC.
-///
-/// # Vì sao (đo được, không phải tuỳ tiện)
-///
-/// Ảnh đã dùng **8/8** ô `MAX_USER_RANGES` sau mốc 2a/2b. Hai chương trình IPC ở **cùng** một VA
-/// (`IPC_VA`) nên **một** dải phủ cả hai. Dải của `hello` (ELF + stack) và `hi` (ELF) **đã chết**
-/// ngay sau pha ramdisk — trả lại bằng `userload::release_range` rồi `register_range` **tái dùng**
-/// ô trống. **Không** nới `MAX_USER_RANGES` (`max=8` giữ nguyên, in ở dòng `# umode: ipc ranges`).
-fn prepare_ranges(console: &mut Console) -> bool {
-    let before = userload::ranges_used();
-    let freed_by_ramdisk = crate::ramdisk::ranges_freed();
-    // Giải phóng **lại** là no-op idempotent (nếu pha ramdisk đã làm) — đếm số dải **chính** pha
-    // này trả lại để log không mơ hồ.
-    let mut released_here = 0u64;
-    let mut index = 0usize;
-    while index < crate::ramdisk::DEAD_RANGES.len() {
-        if userload::release_range(crate::ramdisk::DEAD_RANGES[index]) {
-            released_here += 1;
-        }
-        index += 1;
-    }
-    let freed_total = freed_by_ramdisk + released_here;
-    RANGES_FREED.store(freed_total, Ordering::Release);
-    let after = userload::ranges_used();
-    // Một dải cho **cả hai** chương trình (cùng VA) — cần `pages` của ELF lớn hơn + 1 trang stack.
-    let elf_pages = ELF_PAGES[CLIENT]
-        .load(Ordering::Acquire)
-        .max(ELF_PAGES[SERVER].load(Ordering::Acquire));
-    let span = (elf_pages + IPC_STACK_PAGES as u64) * 0x1000;
-    let registered = userload::register_range(IPC_VA, span);
-    let used = userload::ranges_used();
-    // **Không** nới `MAX_USER_RANGES` (8): ba dải đã chết **đã được trả lại** (đo ở
-    // `ramdisk::finish_phase` + ở đây), rồi **một** dải mới được đăng ký ⇒ `used <= max`.
-    let ok = freed_total >= crate::ramdisk::DEAD_RANGES.len() as u64
-        && after == before
-        && registered
-        && used <= userload::MAX_USER_RANGES;
-    let _ = writeln!(
-        console,
-        "# umode: ipc ranges before={before} freed_ramdisk={freed_by_ramdisk} freed_here={released_here} after={after} registered={} span=0x{span:x} used={used} max={} ok={}",
-        u8::from(registered),
-        userload::MAX_USER_RANGES,
-        u8::from(ok),
-    );
-    ok
-}
-
-/// Chuẩn bị pha: cấp arena cho rig, dựng object, dọn dải user. Trả `false` ⇔ lỗi **có tên**.
-pub fn setup(console: &mut Console) -> bool {
-    let (used_before_setup, _total) = arena_frames();
-    FRAMES_BEFORE_SETUP.store(used_before_setup, Ordering::Release);
-    if !LOAD_OK.load(Ordering::Acquire) {
-        let _ = writeln!(console, "# umode: ipc setup fail stage=load ok=0");
-        return false;
-    }
-    // ---- 0) Pha này **không** dùng trang IPC buffer: xoá đăng ký **toàn cục** của pha trước
-    //      (K5/shell) để `Recv` không đọc window cũ của tiến trình khác — message ≤ 4 MR nên
-    //      không cần header (KT-67b/KT-282 khẳng định: `length > 4` mới cần).
-    syscall_env::set_ipc_buffer_va(None);
-    // ---- 1) Dải user: giải phóng dải chết + tái dùng ô cho vùng VA chung.
-    if !prepare_ranges(console) {
-        return false;
-    }
-    // ---- 2) Một frame 4 KiB làm Untyped cho **toàn bộ** rig (2 TCB + Endpoint + Reply + cnode).
-    let Some(rig_pa) = bootmem::alloc_boot_frame() else {
-        let _ = writeln!(console, "# umode: ipc setup fail stage=arena ok=0");
-        return false;
-    };
-    asm::zero_boot_ram(rig_pa, RIG_BYTES);
-    // ---- 3) Rig trên `Machine` thật.
-    let rig = match build_rig(rig_pa) {
-        Ok(rig) => rig,
-        Err(error) => {
-            let _ = writeln!(
-                console,
-                "# umode: ipc setup fail stage=rig err={} code={}",
-                error.name(),
-                error.id()
-            );
-            return false;
-        }
-    };
-    let [ep, reply, tcb_a, tcb_b, cnode_a, cnode_b] = rig;
-    EP.store(ep, Ordering::Release);
-    REPLY.store(reply, Ordering::Release);
-    TCB[CLIENT].store(tcb_a, Ordering::Release);
-    TCB[SERVER].store(tcb_b, Ordering::Release);
-    CSPACE[CLIENT].store(cnode_a, Ordering::Release);
-    CSPACE[SERVER].store(cnode_b, Ordering::Release);
-    // ---- 4) Hai TCB `Inactive → Ready` (chưa `Running`: kernel chọn lúc `run`/`switch_entry`).
-    let started = core_bridge::with_machine(|m: &mut Machine| -> Result<(), KError> {
-        m.start_tcb(tcb_a)?;
-        m.start_tcb(tcb_b)
-    });
-    if let Err(error) = started {
-        let _ = writeln!(
-            console,
-            "# umode: ipc setup fail stage=start err={} code={}",
-            error.name(),
-            error.id()
-        );
-        return false;
-    }
-    let (used_after, total) = arena_frames();
-    FRAMES_AFTER_SETUP.store(used_after, Ordering::Release);
-    let caps = caps_ok();
-    let distinct_cs = cnode_a != cnode_b && tcb_a != tcb_b && cnode_a != tcb_b && cnode_b != tcb_a;
-    // ---- 5) Dòng bằng chứng của rig: **hai** CSpace + **hai** TCB + quan hệ cap (đọc từ core).
-    let _ = writeln!(
-        console,
-        "# umode: ipc rig ep={ep} reply={reply} tcb_a={tcb_a} tcb_b={tcb_b} cspace_a={cnode_a} cspace_b={cnode_b} cs_slots={CS_SLOTS} ep_slot={CS_EP} reply_slot={CS_REPLY} neg_slot={CS_EMPTY} caps_ok={} distinct=1 rig_bytes={RIG_BYTES} ok={}",
-        u8::from(caps),
-        u8::from(caps && distinct_cs),
-    );
-    let _ = writeln!(
-        console,
-        "# umode: ipc frames stage=setup frames_before={used_before_setup} frames_added={} frames_used={used_after} frames_total={total} frames_left={}",
-        used_after.saturating_sub(used_before_setup),
-        total.saturating_sub(used_after),
-    );
-    let ok = caps && distinct_cs;
-    SETUP_OK.store(ok, Ordering::Release);
-    ok
-}
+pub(crate) static RANGES_FREED: AtomicU64 = AtomicU64::new(0);
 
 // ---------------------------------------------------------------------------------------------
 // Vòng chạy: `run` (vào tiến trình đầu) → `on_switched`/`on_exit` (về kernel) → `switch_entry`
@@ -1386,24 +753,23 @@ pub fn observe(nr: u64, arg0: u64, result: &vifast_core::syscall::SyscallReturn)
                 }
             }
         }
-        vifast_abi::SYS_CALL => {
-            if result.error != 0 {
-                // Ca âm #1: `Call` trên ô **rỗng** ⇒ lỗi **có tên** (không PANIC).
-                NEG_N.fetch_add(1, Ordering::AcqRel);
-                NEG_CODE.store(result.error, Ordering::Release);
-                let code = result.error;
-                let name = if code == u64::from(KError::InvalidCapability.id()) {
-                    "InvalidCapability"
-                } else {
-                    "Other"
-                };
-                let mut console = Console;
-                let _ = writeln!(
-                    console,
-                    "# umode: ipc neg call proc={} slot={arg0} err={name} code={code} named=1 panic=0",
-                    PROC_NAMES[index],
-                );
-            }
+        // Ca âm #1: `Call` trên ô **rỗng** ⇒ lỗi **có tên** (không PANIC). `error == 0` rơi
+        // xuống nhánh `_` — cùng hành vi, chỉ gộp điều kiện vào guard (clippy `collapsible_match`).
+        vifast_abi::SYS_CALL if result.error != 0 => {
+            NEG_N.fetch_add(1, Ordering::AcqRel);
+            NEG_CODE.store(result.error, Ordering::Release);
+            let code = result.error;
+            let name = if code == u64::from(KError::InvalidCapability.id()) {
+                "InvalidCapability"
+            } else {
+                "Other"
+            };
+            let mut console = Console;
+            let _ = writeln!(
+                console,
+                "# umode: ipc neg call proc={} slot={arg0} err={name} code={code} named=1 panic=0",
+                PROC_NAMES[index],
+            );
         }
         _ => {}
     }
@@ -1454,7 +820,10 @@ fn evaluate() -> bool {
 /// In dòng bằng chứng **chính** (`# umode: ipc procs=2 … ok=…`) + TAP 38 rồi quay lại vòng lập
 /// lịch của `sched2b`. **Không** trả về.
 fn finish(console: &mut Console) -> ! {
-    let ok = evaluate();
+    // **`KT-457`** — đo tái cấp phát **sau** pha `run` (3 vòng alloc → free trên arena thật): đây
+    // là bằng chứng QEMU rằng `free_frame` đã là free-list thật, không còn no-op của KT-453.
+    let recycle_ok = crate::ipc2c_setup::probe_reallocation(console);
+    let ok = evaluate() && recycle_ok;
     let asid_a = ASID_A.load(Ordering::Acquire);
     let asid_b = u64::from(ASID_B);
     let ttbr0_a = TTBR0_A.load(Ordering::Acquire);

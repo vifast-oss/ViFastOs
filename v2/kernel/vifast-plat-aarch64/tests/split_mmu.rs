@@ -148,7 +148,7 @@ fn low_va_routes_to_low_table() {
         "VA nửa thấp phải nằm trong bảng TTBR0"
     );
     assert_eq!(
-        mmu.high().translate(LOW_VA),
+        mmu.high().expect("nửa cao").translate(LOW_VA),
         Err(MapError::NotMapped),
         "VA nửa thấp KHÔNG được xuất hiện ở bảng TTBR1"
     );
@@ -161,7 +161,7 @@ fn high_va_routes_to_high_table() {
     mmu.map(HIGH_VA, 0x4009_0000, Perms::KERNEL_RW)
         .expect("map high");
     assert!(
-        mmu.high().translate(HIGH_VA).is_ok(),
+        mmu.high().expect("nửa cao").translate(HIGH_VA).is_ok(),
         "VA nửa cao phải nằm trong bảng TTBR1"
     );
     assert_eq!(
@@ -291,7 +291,10 @@ fn physmap_lives_in_high_table() {
     mmu.map_physmap(0x4000_0000, 0x4000_1000, Perms::KERNEL_RW, MemAttr::Normal)
         .expect("map physmap");
     let va = physmap_va(0x4000_0000);
-    assert!(mmu.high().translate(va).is_ok(), "physmap ở bảng nửa cao");
+    assert!(
+        mmu.high().expect("nửa cao").translate(va).is_ok(),
+        "physmap ở bảng nửa cao"
+    );
     assert_eq!(mmu.low().translate(va), Err(MapError::NotMapped));
 }
 
@@ -370,7 +373,7 @@ fn duplicate_map_is_already_mapped() {
 fn roots_are_separate_and_ttbr_bases_are_level1() {
     let mut mmu = empty();
     assert_eq!(mmu.root(), mmu.low().root(), "root() = gốc nửa thấp");
-    assert_ne!(mmu.root_high(), mmu.root(), "hai gốc phải khác nhau");
+    assert_ne!(mmu.root_high(), Some(mmu.root()), "hai gốc phải khác nhau");
     assert_eq!(mmu.ttbr0_base(), None, "bảng rỗng chưa có mức 1");
     assert_eq!(mmu.ttbr1_base(), None, "bảng rỗng chưa có mức 1");
 
@@ -380,7 +383,11 @@ fn roots_are_separate_and_ttbr_bases_are_level1() {
     let ttbr0 = mmu.ttbr0_base().expect("TTBR0 có bảng mức 1");
     let ttbr1 = mmu.ttbr1_base().expect("TTBR1 có bảng mức 1");
     assert_ne!(ttbr0, mmu.root(), "TTBR0 = bảng mức 1, KHÔNG phải gốc");
-    assert_ne!(ttbr1, mmu.root_high(), "TTBR1 = bảng mức 1, KHÔNG phải gốc");
+    assert_ne!(
+        Some(ttbr1),
+        mmu.root_high(),
+        "TTBR1 = bảng mức 1, KHÔNG phải gốc"
+    );
     assert_ne!(ttbr0, ttbr1, "hai nửa dùng hai bảng mức 1 riêng");
     assert_eq!(ttbr0 & 0xFFF, 0, "BADDR căn 4 KiB");
     assert_eq!(ttbr1 & 0xFFF, 0, "BADDR căn 4 KiB");
@@ -398,7 +405,10 @@ fn walk_routes_by_half() {
     let low = mmu.walk(LOW_VA);
     assert_eq!(low.step(0).expect("bước 0").table, mmu.root());
     let high = mmu.walk(HIGH_VA);
-    assert_eq!(high.step(0).expect("bước 0").table, mmu.root_high());
+    assert_eq!(
+        high.step(0).expect("bước 0").table,
+        mmu.root_high().expect("gốc nửa cao")
+    );
     // VA không canonical ⇒ walk rỗng (không đoán nửa).
     assert_eq!(mmu.walk(0x0000_0080_0000_0000).len, 0);
 }
@@ -429,7 +439,10 @@ fn high_alias_maps_image_at_high_base() {
         let t = mmu.translate(va).expect("alias dịch được");
         assert_eq!(t.pa, pa, "alias nửa cao ⇒ đúng PA");
         assert_eq!(t.perms, Perms::KERNEL_RWX);
-        assert!(mmu.high().translate(va).is_ok(), "alias ở bảng nửa cao");
+        assert!(
+            mmu.high().expect("nửa cao").translate(va).is_ok(),
+            "alias ở bảng nửa cao"
+        );
         assert_eq!(mmu.low().translate(va), Err(MapError::NotMapped));
     }
     // `start_pa` lệch trang ⇒ `Unaligned` (không map lệch âm thầm).

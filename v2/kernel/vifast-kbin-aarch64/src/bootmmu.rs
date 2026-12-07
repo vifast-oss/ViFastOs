@@ -306,7 +306,7 @@ pub(crate) fn mmu_bringup(console: &mut Console) -> MmuOutcome {
         "# mmu: arena=0x{arena_base:x} frames={frames_total} used={} root_low=0x{:x} root_high=0x{:x} ttbr0=0x{ttbr0:x} ttbr1=0x{ttbr1:x} level=1",
         mmu.low().memory().frames_used(),
         mmu.root_low(),
-        mmu.root_high(),
+        mmu.root_high().unwrap_or(0),
     );
     let _ = writeln!(
         console,

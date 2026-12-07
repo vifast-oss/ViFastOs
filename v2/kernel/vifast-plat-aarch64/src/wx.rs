@@ -263,8 +263,9 @@ pub fn map_high<M: TableMemory>(
     )?;
     pages += map_rw_ranges(
         &mut |start, end| {
+            let high = mmu.high_mut().ok_or(MapError::CorruptTable)?;
             map_high_alias_from(
-                mmu.high_mut(),
+                high,
                 start,
                 end,
                 layout.text_start,
@@ -287,13 +288,8 @@ pub fn map_phys<M: TableMemory>(
     let mut pages = mmu.map_physmap(rx.start, rx.end, Perms::KERNEL_RX, MemAttr::Normal)?;
     pages += map_rw_ranges(
         &mut |start, end| {
-            map_physmap(
-                mmu.high_mut(),
-                start,
-                end,
-                Perms::KERNEL_RW,
-                MemAttr::Normal,
-            )
+            let high = mmu.high_mut().ok_or(MapError::CorruptTable)?;
+            map_physmap(high, start, end, Perms::KERNEL_RW, MemAttr::Normal)
         },
         layout,
     )?;
@@ -329,8 +325,9 @@ pub fn map_vspace_high<M: TableMemory>(
     )?;
     pages += map_rw_ranges(
         &mut |start, end| {
+            let high = vs.mmu_mut().high_mut().ok_or(MapError::CorruptTable)?;
             map_high_alias_from(
-                vs.mmu_mut().high_mut(),
+                high,
                 start,
                 end,
                 layout.text_start,

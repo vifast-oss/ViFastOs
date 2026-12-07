@@ -142,12 +142,77 @@ fn create_has_two_roots_and_no_ttbr() {
     let vs = empty();
     assert_eq!(vs.id(), ASID);
     assert_ne!(vs.root_low(), 0);
-    assert_ne!(vs.root_high(), 0);
-    assert_ne!(vs.root_low(), vs.root_high(), "hai gốc riêng");
+    assert!(vs.root_high().is_some(), "create cấp gốc nửa cao");
+    assert_ne!(
+        vs.root_low(),
+        vs.root_high().expect("gốc nửa cao"),
+        "hai gốc riêng"
+    );
     assert_eq!(vs.ttbr0(), None, "bảng rỗng chưa có mức 1");
     assert_eq!(vs.ttbr1(), None, "bảng rỗng chưa có mức 1");
     assert_eq!(vs.ttbr0_value(), None);
     assert_eq!(vs.ttbr1_value(), None);
+}
+
+// ---------------------------------------------------------------- create_low_only (KT-457)
+
+/// **`KT-457`** — `create_low_only` cấp **đúng một** gốc (nửa thấp): trước KT-457 mỗi tiến trình
+/// EL0 chỉ dùng nửa thấp vẫn bị cấp thêm gốc `ttbr1` **không dùng** (1 frame phí). Ca này đo
+/// **số frame thật** qua bộ đếm của nguồn test, không tin lời khai:
+///
+/// - `create_low_only` cấp **1** frame, `root_high`/`ttbr1`/`ttbr1_value` đều `None`;
+/// - map nửa thấp vẫn chạy đúng (cùng đường `PageTable` như `create`);
+/// - thao tác nửa cao fail-closed **có tên** (`CorruptTable`) — không panic, không bịa địa chỉ;
+/// - `destroy` trả `(low, None)` và giải phóng **đúng** số frame đã cấp (`alloc == free`).
+#[test]
+fn create_low_only_skips_high_root_and_fails_closed() {
+    let words = Rc::new((0..FRAMES * 512).map(|_| AtomicU64::new(0)).collect());
+    let next = Rc::new(Cell::new(0usize));
+    let freed = Rc::new(Cell::new(0usize));
+    let memory = SharedTestMemory {
+        words,
+        base: FRAME_BASE,
+        frames: FRAMES,
+        next: Rc::clone(&next),
+        freed: Rc::clone(&freed),
+    };
+    let before = next.get();
+    let mut vs = VSpace::create_low_only(ASID, memory).expect("tạo VSpace nửa thấp");
+    assert_eq!(
+        next.get() - before,
+        1,
+        "chỉ cấp gốc nửa thấp: 1 frame (không có gốc ttbr1)"
+    );
+    assert_eq!(vs.root_high(), None, "không có gốc nửa cao");
+    assert_eq!(vs.ttbr1(), None);
+    assert_eq!(vs.ttbr1_value(), None);
+    vs.map_obj(
+        USER_VA,
+        Frame::new(USER_FRAME_PA).expect("Frame căn 4 KiB"),
+        Perms::USER_RW,
+    )
+    .expect("map nửa thấp vẫn chạy");
+    assert_eq!(vs.walk(USER_VA).expect("dịch").pa, USER_FRAME_PA);
+
+    // Nửa cao không tồn tại ⇒ lỗi **có tên**, không panic/không map lặng lẽ.
+    assert_eq!(
+        vs.map_kernel_high(
+            0x4000_0000,
+            0x4000_1000,
+            KERNEL_HIGH_BASE,
+            Perms::KERNEL_RW,
+            MemAttr::Normal,
+        ),
+        Err(MapError::CorruptTable)
+    );
+    assert_eq!(
+        vs.map_physmap(0x4000_0000, 0x4000_1000, Perms::KERNEL_RW, MemAttr::Normal),
+        Err(MapError::CorruptTable)
+    );
+
+    let (_, high) = vs.destroy().expect("destroy");
+    assert!(high.is_none(), "destroy trả None cho nửa cao");
+    assert_eq!(freed.get(), next.get(), "alloc == free sau destroy");
 }
 
 // ---------------------------------------------------------------- map_obj + walk
@@ -273,7 +338,11 @@ fn ttbr_values_are_level1_and_ttbr_encoded() {
     let ttbr0 = vs.ttbr0().expect("TTBR0 có bảng mức 1");
     let ttbr1 = vs.ttbr1().expect("TTBR1 có bảng mức 1");
     assert_ne!(ttbr0, vs.root_low(), "TTBR0 = bảng mức 1, KHÔNG phải gốc");
-    assert_ne!(ttbr1, vs.root_high(), "TTBR1 = bảng mức 1, KHÔNG phải gốc");
+    assert_ne!(
+        Some(ttbr1),
+        vs.root_high(),
+        "TTBR1 = bảng mức 1, KHÔNG phải gốc"
+    );
     assert_ne!(ttbr0, ttbr1, "hai nửa hai bảng mức 1 riêng");
     assert_eq!(ttbr0 & 0xFFF, 0, "BADDR căn 4 KiB");
     assert_eq!(ttbr1 & 0xFFF, 0, "BADDR căn 4 KiB");
