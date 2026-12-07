@@ -39,7 +39,7 @@
 //! `elfprobe::run` (TAP 44), rồi `elfprobe::done` gọi [`start`] — **đó** là "đường shell" mà mốc
 //! 2a nói tới. Vòng lệnh [`SCRIPT`] (`run hello` → `run nosuch` → `run hi`) chạy **tuần tự**:
 //! mỗi `Exit` của chương trình CPL3 vào [`dispatch`] ⇒ in bằng chứng `# umode: ramdisk run …` rồi
-//! [`advance`] cấp lệnh kế. Hết script ⇒ TAP 45 rồi **trả chuỗi boot** về
+//! [`step`] cấp lệnh kế. Hết script ⇒ TAP 45 rồi **trả chuỗi boot** về
 //! [`crate::bootchain::run`] (PCI/SMP/TLB + core-SMP + marker + halt) — máy **không** halt ở đây,
 //! đúng yêu cầu "quay lại shellpath sau `Exit`".
 //!
@@ -55,8 +55,10 @@
 //!   `MAX_USER_RANGES = 8` chỉ bị tiêu `4` ô (ELF + stack của mỗi chương trình).
 //! - **0 byte ELF trùng** trong ảnh: `hello` lấy **cùng** `include_bytes!` với probe
 //!   ([`HELLO`] là nguồn duy nhất — `elfprobe::ELF` trỏ vào đây, không nhúng lần hai).
-//! - TCB: **dùng lại** TCB của pha shell (`KT-432b` đã `start_tcb` rồi `Exit` ⇒ `Inactive`) —
-//!   **không** cấp TCB mới, **không** nới `MAX_TCBS` (cùng giới hạn có tên của `KT-432b`).
+//! - **`KT-459`** (`D2-318`, mốc 2b) — TCB: tác vụ `run` chạy trên **TCB + CSpace riêng** do
+//!   `sched2b::setup` cấp (`Untyped.Retype` + `Tcb.Configure(cspace?)`), **không** mượn TCB pha
+//!   probe/shell (bằng chứng `run_tcb != core_tcb`); **không** nới `MAX_TCBS`. TAP 45 giữ nguyên,
+//!   mốc 2b chỉ thêm TAP 46 (`sched2b`) sau khi shell resume CPL3.
 
 use core::fmt::Write;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -391,14 +393,21 @@ pub fn start(console: &mut Console, tcb: Option<ObjId>, chain: bool) -> ! {
         );
         asm::halt(3)
     };
+    // **KT-459** (`D2-318`, mốc 2b) — cấp **TCB + CSpace riêng** cho tác vụ `run` + chạy ca âm
+    // `NotEnoughMemory` **trước** lệnh đầu; `core_tcb` = TCB mà mốc 2a mượn (pha probe), chỉ để
+    // chứng minh `run_tcb != core_tcb`. Không cấp được ⇒ in lỗi **có tên** rồi dừng đỏ bằng thiếu
+    // TAP 46 (không chạy tiếp với TCB pha core — đúng giới hạn mốc 2a mà mốc 2b phải bỏ).
+    // Gọi **trước** `write_cr3(probe)` để `sched2b` chốt `CR3` gốc của ảnh (khôi phục sau mỗi pha).
+    if !crate::sched2b::setup(console, Some(tcb)) {
+        let _ = writeln!(console, "# umode: ramdisk fail stage=sched2b err=NoRunTcb");
+    }
     // Bảng trang của probe vẫn còn nguyên: nạp lại `CR3` là **đủ** để chạy tiếp hai chương trình
     // trong bảng (cùng cửa sổ user mà `elfprobe::load` đã map). Không dựng `VSpace` thứ hai ⇒
     // không tiêu thêm frame bảng trang nào.
     asm::write_cr3(root);
     tss::set_rsp0(0, core::ptr::addr_of!(__syscall_stack_top) as u64);
     syscall_env::set_ipc_buffer_va(None);
-    CUR_TCB.store(tcb, Ordering::Release);
-    advance(console)
+    crate::sched2b::schedule(console)
 }
 
 /// Cấp **một** lệnh kế của script (`None` ⇔ hết) — mỗi lệnh chạy đúng một lần.
@@ -412,14 +421,31 @@ pub fn chain_ok() -> bool {
     CHAIN.load(Ordering::Acquire)
 }
 
-/// Vòng lệnh: cấp lệnh kế và thực thi; hết script ⇒ [`finish`]. **Không trả về** khi chạy được
-/// chương trình (đi CPL3) hoặc khi chốt TAP.
-fn advance(console: &mut Console) -> ! {
-    loop {
-        match next_command() {
-            Some(line) => execute(console, line),
-            None => finish(console),
+/// `true` ⇔ script [`SCRIPT`] đã cấp hết lệnh (không còn lệnh nào để chạy).
+pub fn script_exhausted() -> bool {
+    NEXT_CMD.load(Ordering::Acquire) >= SCRIPT.len()
+}
+
+/// Một **bước** của vòng lập lịch `sched2b` (tác vụ `run`) — `Continue` ⇔ lệnh vừa rồi lỗi **có
+/// tên** (đi tiếp); `Finished(ok)` ⇔ script hết, tổng + TAP 45 đã in (`ok` = kết luận TAP 45).
+pub enum Step {
+    /// Lệnh lỗi **có tên** đã in; cấp lệnh kế.
+    Continue,
+    /// Hết script; `ok` = [`tap_ok`] (TAP 45 đã phát trong [`finish_phase`]).
+    Finished(bool),
+}
+
+/// Một bước của tác vụ `run`: cấp lệnh kế và thực thi; hết script ⇒ [`finish_phase`].
+///
+/// Chạy được chương trình thì `iretq` xuống CPL3 (**không trả về**) và quay lại qua [`done`];
+/// lệnh lỗi **có tên** trả `Continue`; hết script trả `Finished`.
+pub fn step(console: &mut Console) -> Step {
+    match next_command() {
+        Some(line) => {
+            execute(console, line);
+            Step::Continue
         }
+        None => Step::Finished(finish_phase(console)),
     }
 }
 
@@ -490,20 +516,20 @@ fn start_named(console: &mut Console, index: usize) {
 
 /// `iretq` xuống CPL3 tại `entry` của mục `index`, `RSP = stack_top`. **Không trả về.**
 ///
-/// TCB của pha shell (`Inactive` sau mỗi `Exit`) được `start_tcb` + `Running` lại — **không** cấp
-/// TCB mới, **không** nới `MAX_TCBS` (cùng giới hạn có tên của `KT-432b`).
+/// **`KT-459`** (`D2-318`, mốc 2b) — tác vụ `run` chạy trên **TCB riêng** do `sched2b` cấp
+/// (`Untyped.Retype` + `Tcb.Configure(cspace?)`), **không** mượn TCB pha probe/shell. Thiếu TCB
+/// ⇒ lỗi **có tên** rồi để vòng lặp cấp lệnh kế (không PANIC, không mượn TCB khác).
 fn enter(console: &mut Console, index: usize) {
     let item = &ITEMS[index];
     let entry = ENTRY[index].load(Ordering::Acquire);
-    let tcb = CUR_TCB.load(Ordering::Acquire);
-    if tcb == NO_OBJ {
+    let Some(tcb) = crate::sched2b::run_tcb() else {
         let _ = writeln!(
             console,
-            "PANIC: ramdisk: khong co TCB cho name={} (pha shell chua chay)",
+            "# umode: ramdisk exec name={} ok=0 err=NoRunTcb",
             item.name
         );
-        asm::halt(3)
-    }
+        return;
+    };
     let (state_before, started) = core_bridge::with_machine(
         |m: &mut Machine| -> (Option<TcbState>, Result<(), KError>) {
             let before = m.tcb_state(tcb).ok();
@@ -531,6 +557,7 @@ fn enter(console: &mut Console, index: usize) {
     CLOCK1.store(0, Ordering::Release);
     CLOCK2.store(0, Ordering::Release);
     EXIT_CODE.store(NO_U64, Ordering::Release);
+    CUR_TCB.store(tcb, Ordering::Release);
     CURRENT_INDEX.store(index, Ordering::Release);
     PHASE.store(Phase::Active as u32, Ordering::Release);
     // **KT-418** — một cửa của ngữ cảnh FPU: gắn + khôi phục đúng TCB (khe đã hợp lệ ở pha trước).
@@ -547,9 +574,9 @@ fn enter(console: &mut Console, index: usize) {
     asm::enter_user(entry, item.stack_top, USER_RFLAGS)
 }
 
-/// In **tổng** của pha ramdisk + phát TAP 45 đúng **một** lần rồi trả chuỗi boot về
-/// [`crate::bootchain::run`]. **Không trả về.**
-fn finish(console: &mut Console) -> ! {
+/// In **tổng** của pha ramdisk + phát TAP 45 đúng **một** lần; **không** tự chạy `bootchain` —
+/// `sched2b::schedule` còn tác vụ `shell` (resume CPL3) trước khi trả chuỗi boot.
+fn finish_phase(console: &mut Console) -> bool {
     // Trả `CR3` về cây gốc của ảnh **trước** khi chạm PCI/SMP (cùng bài học `KT-340b`).
     let boot_root = BOOT_ROOT.load(Ordering::Acquire);
     if boot_root != 0 {
@@ -564,8 +591,9 @@ fn finish(console: &mut Console) -> ! {
         u8::from(chain_ok()),
         frames_left(),
     );
-    crate::check(console, TAP_NO, "umode: ramdisk run", tap_ok());
-    crate::bootchain::run(console)
+    let ok = tap_ok();
+    crate::check(console, TAP_NO, "umode: ramdisk run", ok);
+    ok
 }
 
 /// `true` ⇔ **mọi** mục của bảng đã nạp với số đo hợp lệ (TAP 45 chỉ xanh khi hàm này `true`).
@@ -664,7 +692,9 @@ fn done(console: &mut Console, code: u64) -> ! {
         frames_left(),
         u8::from(ok),
     );
-    advance(console)
+    // **KT-459** — `Exit` của chương trình quay lại **vòng lập lịch** (`sched2b`), nơi tác vụ
+    // `run` cấp lệnh kế; hết script thì tác vụ `shell` resume CPL3 rồi mới trả chuỗi boot.
+    crate::sched2b::schedule(console)
 }
 
 // ---------------------------------------------------------------------------------------------

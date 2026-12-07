@@ -163,6 +163,11 @@ mod pci_caps;
 /// (ca âm tên lạ `err=NoSuchProgram`, không PANIC) — TAP **45**.
 #[cfg(feature = "ktest")]
 mod ramdisk;
+/// **KT-459** (`D2-318`) — mốc 2b parity `x86_64`: **TCB + CSpace riêng** cho `run <tên>` + vòng
+/// lập lịch tối thiểu để shell **CPL3** sống lại **không nạp lại trang** (`pages_reloaded=0`) —
+/// TAP **46**.
+#[cfg(feature = "ktest")]
+mod sched2b;
 #[cfg(feature = "ktest")]
 mod sec_probe; // KT-418: SMEP/SMAP + ca âm phần cứng — TAP 50.
 /// **KT-341** — shell **sản phẩm dùng chung** (`vifast-plat-user/programs/shell.rs`) nạp ELF thật,
@@ -209,9 +214,13 @@ pub const HALT_LINE: &str = "# viFastOs x86_64: halt";
 /// **KT-452** (`D2-314`) thêm **một** ca: `umode: ramdisk run` — TAP **45** (bảng tĩnh **hai**
 /// chương trình `{tên, bytes}` trong ảnh + lệnh `run <tên>` trên đường shell chạy CPL3 rồi
 /// **quay lại** chuỗi kiểm sau `Exit`; ca âm tên lạ `err=NoSuchProgram`; xem [`ramdisk`]).
-/// `TAP_TESTS` = **45**; runner (`run-x86_64.sh`) và `hardening-max.sh` đếm cùng số này
+///
+/// **KT-459** (`D2-318`) thêm **một** ca: `umode: run2b tcb + shell resume` — TAP **46** (TCB +
+/// CSpace **riêng** cho `run <tên>` + vòng lập lịch [`sched2b`] để shell **CPL3** sống lại
+/// **không nạp lại trang**, `pages_reloaded=0`; ca âm hết bộ nhớ `NotEnoughMemory` có tên).
+/// `TAP_TESTS` = **46**; runner (`run-x86_64.sh`) và `hardening-max.sh` đếm cùng số này
 /// (`lib/tap-parity.sh` khoá chéo `soak == run == kbin`).
-pub const TAP_TESTS: usize = 45;
+pub const TAP_TESTS: usize = 46;
 
 /// `IA32_EFER` mà `_start` bật: `LME` (bit 8) | `NXE` (bit 11).
 ///

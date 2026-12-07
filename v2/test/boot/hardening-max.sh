@@ -16,8 +16,8 @@
 #
 # | Leg | Kiểm |
 # |---|---|
-# | `x86_64 -cpu max` | `SMEP`+`SMAP` bật thật (`cpuid_*=1`, `cr4` bit 20/21), **ca âm thật** `smap_err=0x1`/`smap_cr2`, `smep_err=0x11`/`smep_cr2`, `hardened=1`, `ok 43`; `#PF` cô lập `VSpace` khớp hook (`# vspace: cross fault` + `ok 12`); phủ **preempt ring-3** (`# sched: cpl3 preempted≥1 resumed=1 cs=<đúng cs ring 3>`); **boot hoàn tất** TAP 45/45 + marker + halt |
-# | `x86_64 -cpu max,-smap` | đối chứng: cả ảnh chạy **hết** dưới `SMEP` (TAP 45/45 + marker + halt) ⇒ chứng minh leg `-cpu max` chỉ còn phụ thuộc `SMAP` (không có lỗi che dưới nhãn "hardening") |
+# | `x86_64 -cpu max` | `SMEP`+`SMAP` bật thật (`cpuid_*=1`, `cr4` bit 20/21), **ca âm thật** `smap_err=0x1`/`smap_cr2`, `smep_err=0x11`/`smep_cr2`, `hardened=1`, `ok 43`; `#PF` cô lập `VSpace` khớp hook (`# vspace: cross fault` + `ok 12`); phủ **preempt ring-3** (`# sched: cpl3 preempted≥1 resumed=1 cs=<đúng cs ring 3>`); **boot hoàn tất** TAP 46/46 + marker + halt |
+# | `x86_64 -cpu max,-smap` | đối chứng: cả ảnh chạy **hết** dưới `SMEP` (TAP 46/46 + marker + halt) ⇒ chứng minh leg `-cpu max` chỉ còn phụ thuộc `SMAP` (không có lỗi che dưới nhãn "hardening") |
 # | `aarch64 -cpu max` | `PAN` bật thật + **ca âm data abort thật** (`# pan: pan_supported=1 … fault_ok=1 no_fault=1 restored=1 ok=1`), `ok 37` + `ok 38` (IPC hai tiến trình), **không** dòng `# trap:` nào, TAP 38/38 + marker + halt |
 #
 # # **KT-418d** — nợ `SMAP` đã ĐÓNG, miễn trừ đã XOÁ (mặc định bắt buộc)
@@ -29,7 +29,7 @@
 # nên nay:
 #
 # - **mặc định** `HARDENING_REQUIRE_FULL=1`: leg `x86_64 -cpu max` **phải** chạy hết
-#   **45/45 TAP + marker + halt** dưới **đồng thời** `SMEP` & `SMAP`; thiếu một dòng là **ĐỎ**;
+#   **46/46 TAP + marker + halt** dưới **đồng thời** `SMEP` & `SMAP`; thiếu một dòng là **ĐỎ**;
 # - **không còn dòng `# known-blocker:`** và **không** còn nhánh "vẫn PASS hợp đồng hardening";
 # - `HARDENING_REQUIRE_FULL=0` **không** nới được phép kiểm (fail-closed: in cảnh báo rồi vẫn ĐỎ)
 #   — giữ biến chỉ để nhận diện cấu hình cũ, không phải đường tắt.
@@ -166,6 +166,15 @@ check_hardening_x64() { # <log> [require_full=1] [smap_required=1]
     _need "$log" "thiếu 'ok 45 - umode: ramdisk run' (KT-452)" '^ok 45 - umode: ramdisk run$' || return 1
     _need "$log" "thiếu '# umode: ramdisk run name=nosuch ok=0 err=NoSuchProgram' (KT-452)" \
         '^# umode: ramdisk run name=nosuch ok=0 err=NoSuchProgram$' || return 1
+    # **KT-459** (`D2-318`, mốc 2b) — boot dưới SMEP+SMAP phải đi hết **TCB/CSpace riêng** +
+    # **shell CPL3 resume** (TAP 46), và dòng tổng `# run2b: done` phải chứng minh
+    # `run_tcb != core_tcb` + `pages_reloaded=0`. Thiếu một dòng ⇒ mốc 2b vắng mặt mà vẫn xanh.
+    _need "$log" "thiếu 'ok 46 - umode: run2b tcb + shell resume' (KT-459)" \
+        '^ok 46 - umode: run2b tcb \+ shell resume$' || return 1
+    _need "$log" "thiếu '# run2b: done … distinct=1 … pages_reloaded=0 ok=1' (KT-459)" \
+        '^# run2b: done .* distinct=1 .* enters=1 pages_reloaded=0 .* ok=1$' || return 1
+    _need "$log" "thiếu '# run2b: neg tcb … err=NotEnoughMemory … panic=0' (KT-459)" \
+        '^# run2b: neg tcb arena=256 need=512 err=NotEnoughMemory code=9 named=1 panic=0$' || return 1
     # (3) KT-418c: `#PF` cô lập `VSpace` **khớp hook** (đây là lỗ `-cpu max` đã vá).
     _need "$log" "thiếu '# vspace: cross fault … user=1' (hook cô lập VSpace không khớp ⇒ lỗi KT-418b)" \
         '^# vspace: cross fault vec=14 err=0x6 cr2=0x[0-9a-f]+ cs=0x[0-9a-f]+ rip=0x[0-9a-f]+ user=1$' || return 1
@@ -186,13 +195,14 @@ check_hardening_x64() { # <log> [require_full=1] [smap_required=1]
     marker="$(grep -c '^# viFastOs x86_64: boot ok$' "$log")"
     halt="$(grep -c '^# viFastOs x86_64: halt$' "$log")"
     # **KT-432b** (`D2-296`) — ảnh ktest thêm TAP **44** (`umode: elf exec`, mốc 1 parity x86_64).
-    # **KT-452** (`D2-314`) thêm TAP **45** (`umode: ramdisk run`, mốc 2a) ⇒ hợp đồng đếm của ảnh
-    # x86_64 là **45** (`lib/tap-parity.sh` khoá chéo `soak == run == kbin`).
-    if [ "$tap" -ne 45 ] || [ "$marker" -ne 1 ] || [ "$halt" -ne 1 ]; then
+    # **KT-452** (`D2-314`) thêm TAP **45** (`umode: ramdisk run`, mốc 2a); **KT-459** (`D2-318`)
+    # thêm TAP **46** (`umode: run2b tcb + shell resume`, mốc 2b) ⇒ hợp đồng đếm của ảnh x86_64 là
+    # **46** (`lib/tap-parity.sh` khoá chéo `soak == run == kbin`).
+    if [ "$tap" -ne 46 ] || [ "$marker" -ne 1 ] || [ "$halt" -ne 1 ]; then
         if [ "$require_full" != "1" ]; then
             echo "# hardening-max: HARDENING_REQUIRE_FULL=$require_full bị BỎ QUA — từ KT-418d boot chưa hoàn tất luôn ĐỎ (nợ SMAP đã đóng)" >&2
         fi
-        _deny "boot chưa hoàn tất (ok=$tap/45 marker=$marker halt=$halt) — KT-418d: phải đủ 45/45 TAP + marker + halt dưới SMEP+SMAP"
+        _deny "boot chưa hoàn tất (ok=$tap/46 marker=$marker halt=$halt) — KT-418d: phải đủ 46/46 TAP + marker + halt dưới SMEP+SMAP"
         return 1
     fi
     return 0
@@ -271,12 +281,12 @@ selftest() {
     _ok() { ca=$((ca + 1)); echo "ok $ca - $1"; }
     _bad() { ca=$((ca + 1)); fails=$((fails + 1)); echo "not ok $ca - $1"; }
 
-    # ---- log x86_64 "tốt" (đủ mọi mẫu mà check_hardening_x64 đòi), **45** dòng `ok`
-    # (KT-432b: TAP 44; KT-452: TAP 45 + ca âm có tên của ramdisk).
+    # ---- log x86_64 "tốt" (đủ mọi mẫu mà check_hardening_x64 đòi), **46** dòng `ok`
+    # (KT-432b: TAP 44; KT-452: TAP 45 + ca âm của ramdisk; KT-459: TAP 46 + `# run2b:`).
     good="$tmp/x64-good.log"
     {
         echo 'TAP version 13'
-        echo '1..45'
+        echo '1..46'
         # **KT-417c** — GDT thứ tự `planned`: user **code** = entry 4 ⇒ `cs = 0x23`, user data =
         # entry 3 ⇒ `ss = 0x1b` (trước KT-417c là `0x1b`/`0x23`).
         echo '# umode: iretq entry=0x100000000f sp=0x1000002000 rflags=0x202 cs=0x23 ss=0x1b code_va=0x1000000000'
@@ -288,8 +298,14 @@ selftest() {
         # **KT-452** — pha ramdisk dưới SMEP+SMAP: TAP 45 + ca âm **có tên** (không PANIC).
         echo '# umode: ramdisk run name=nosuch ok=0 err=NoSuchProgram'
         echo 'ok 45 - umode: ramdisk run'
-        for i in $(seq 1 45); do
-            case $i in 12 | 43 | 45) continue ;; esac
+        # **KT-459** — mốc 2b dưới SMEP+SMAP: TCB/CSpace riêng + shell CPL3 resume + ca âm hết bộ nhớ.
+        echo '# run2b: setup tasks=2 run_tcb=63 core_tcb=25 distinct=1 cs_slots=8 tcb=5 sc=5 frames_before=59 frames_after=61 frames_added=2 frames_total=80 cr3=0x1a2000 map_calls=0 ok=1'
+        echo '# run2b: neg tcb arena=256 need=512 err=NotEnoughMemory code=9 named=1 panic=0'
+        echo '# shell: resume after run ok=1 exit=0 puts=6 bytes=210 hash=0x0123456789abcdef prompt=1 exit_line=1 state=Inactive enters=1 tcb=25 shell_pages_reused=5 pages_reloaded=0 frames_used=61 run_tcb=63 core_tcb=25'
+        echo '# run2b: done tasks=2 run_tcb=63 core_tcb=25 distinct=1 shell_tcb=25 enters=1 pages_reloaded=0 frames_used=61 frames_total=80 ok=1'
+        echo 'ok 46 - umode: run2b tcb + shell resume'
+        for i in $(seq 1 46); do
+            case $i in 12 | 43 | 45 | 46) continue ;; esac
             echo "ok $i - ca $i"
         done
         echo '# viFastOs x86_64: boot ok'
@@ -340,6 +356,8 @@ selftest() {
     mk 'cpl3-cs-lech' 's/preempted=1 resumed=1 cs=0x23/preempted=1 resumed=1 cs=0x1b/'
     mk 'marker-2-lan' 's/^# viFastOs x86_64: halt$/# viFastOs x86_64: boot ok\n# viFastOs x86_64: halt/'
     mk 'thieu-halt' '/^# viFastOs x86_64: halt/d'
+    # **KT-459** — mất dòng tổng `# run2b: done` ⇒ mốc 2b không còn bằng chứng dù đủ 46 dòng `ok`.
+    mk 'thieu-run2b-done' '/^# run2b: done /d'
 
     # ---- aarch64: log tốt + ca âm.
     good="$tmp/a64-good.log"
@@ -531,7 +549,7 @@ run_x64() {
     boot_x64 "$LOGDIR/x64-max.log" "$X64_CPU" || return 2
     # **KT-418d** — `$REQUIRE_FULL` mặc định `1`; đặt `0` **không** nới (check fail-closed).
     if check_hardening_x64 "$LOGDIR/x64-max.log" "$REQUIRE_FULL"; then
-        echo "ok 1 - x86_64 -cpu $X64_CPU: SMEP/SMAP bật thật + 2 ca âm thật + cross fault + preempt CPL3 + 45/45 TAP + marker + halt"
+        echo "ok 1 - x86_64 -cpu $X64_CPU: SMEP/SMAP bật thật + 2 ca âm thật + cross fault + preempt CPL3 + 46/46 TAP + marker + halt"
     else
         echo "not ok 1 - x86_64 -cpu $X64_CPU: $fail_reason"
         rc=1
@@ -540,7 +558,7 @@ run_x64() {
     # không còn lỗi nào khác ngoài 4 điểm `SMAP` đã vá ở `KT-418d`).
     boot_x64 "$LOGDIR/x64-nosmap.log" "$X64_CPU,-smap" || return 2
     if check_hardening_x64 "$LOGDIR/x64-nosmap.log" 1 0; then
-        echo "ok 2 - x86_64 -cpu $X64_CPU,-smap: cả ảnh chạy hết 45/45 TAP + marker + halt (đối chứng SMAP)"
+        echo "ok 2 - x86_64 -cpu $X64_CPU,-smap: cả ảnh chạy hết 46/46 TAP + marker + halt (đối chứng SMAP)"
     else
         echo "not ok 2 - x86_64 -cpu $X64_CPU,-smap: $fail_reason"
         rc=1

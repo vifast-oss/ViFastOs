@@ -103,7 +103,7 @@
 #
 # Biến môi trường (dùng cho ca âm và cho đo lại):
 #   EXPECT_MARKER   dòng marker phải xuất hiện đúng 1 lần (mặc định `# viFastOs x86_64: boot ok`)
-#   EXPECT_TESTS    số ca TAP (mặc định **45** — KT-261: 7 ca exception; KT-266: 4 ca APIC/timer;
+#   EXPECT_TESTS    số ca TAP (mặc định **46** — KT-261: 7 ca exception; KT-266: 4 ca APIC/timer;
 #                   KT-270: 3 ca U-mode; KT-274: 3 ca PCI/net; KT-278: 4 ca SMP; KT-286: 2 ca
 #                   preemption; KT-304: 1 ca tác vụ ring 3; KT-310/KT-315: 1 ca nhiều hart;
 #                   KT-288: 2 ca virtio-blk; KT-316: 1 ca khoá COM1; KT-318: 2 ca scheduler
@@ -120,8 +120,12 @@
 #                   **KT-452** (`D2-314`, mốc 2a parity x86_64): thêm **1** ca — `umode: ramdisk
 #                   run` = TAP **45** (bảng tĩnh **hai** chương trình `{tên, bytes}` trong ảnh +
 #                   lệnh `run <tên>` chạy CPL3 rồi **quay lại** chuỗi kiểm sau `Exit`; ca âm tên
-#                   lạ `err=NoSuchProgram`; xem `check_ramdisk`), **44 + 1 = 45**. Số TAP **chỉ
-#                   tăng**, không đổi số của TAP cũ.
+#                   lạ `err=NoSuchProgram`; xem `check_ramdisk`), **44 + 1 = 45**.
+#                   **KT-459** (`D2-318`, mốc 2b parity x86_64): thêm **1** ca — `umode: run2b tcb +
+#                   shell resume` = TAP **46** (TCB + CSpace **riêng** cho `run <tên>`,
+#                   `run_tcb != core_tcb`; shell **CPL3** sống lại sau `Exit` với
+#                   `pages_reloaded=0`; ca âm hết bộ nhớ `NotEnoughMemory` có tên; xem
+#                   `check_run2b`), **45 + 1 = 46**. Số TAP **chỉ tăng**, không đổi số của TAP cũ.
 #   EXPECT_EXC      số dòng `# exc: vec=` (mặc định 6 — 5 exception có chủ đích + `#PF` của ca W^X)
 #   EXPECT_PF_ADDR  `cr2` của ca `#PF` (mặc định 0x700000000000)
 #   EXPECT_TEXT_VMA VMA của `.text` (mặc định 0x100000)
@@ -188,9 +192,13 @@ EXPECT_TEXT_VMA="${EXPECT_TEXT_VMA:-0x100000}"
 # KT-261: TAP + dòng `# exc:` là **hợp đồng** giữa ảnh và runner.
 # **KT-452** (`D2-314`, mốc 2a parity x86_64) — 44 → **45**: TAP cuối `umode: ramdisk run` (bảng
 # **hai** chương trình trong ảnh + lệnh `run <tên>` chạy CPL3, quay lại chuỗi kiểm sau `Exit`; ca
-# âm tên lạ `err=NoSuchProgram`). Khớp `kbin-x86_64/src/main.rs::TAP_TESTS` và
-# `soak-x86_64.sh::TAP_TESTS` — `lib/tap-parity.sh` khoá chéo `soak == run == kbin`.
-EXPECT_TESTS="${EXPECT_TESTS:-45}"
+# âm tên lạ `err=NoSuchProgram`).
+# **KT-459** (`D2-318`, mốc 2b parity x86_64) — 45 → **46**: TAP `umode: run2b tcb + shell resume`
+# (TCB + CSpace **riêng** cho `run <tên>`, `run_tcb != core_tcb`; shell **CPL3** sống lại sau
+# `Exit` với `pages_reloaded=0`; ca âm hết bộ nhớ `NotEnoughMemory` có tên). Khớp
+# `kbin-x86_64/src/main.rs::TAP_TESTS` và `soak-x86_64.sh::TAP_TESTS` — `lib/tap-parity.sh` khoá
+# chéo `soak == run == kbin`.
+EXPECT_TESTS="${EXPECT_TESTS:-46}"
 EXPECT_EXC="${EXPECT_EXC:-6}"
 EXPECT_PF_ADDR="${EXPECT_PF_ADDR:-0x700000000000}"
 HALT_LINE="# viFastOs x86_64: halt"
@@ -714,6 +722,101 @@ check_ramdisk() {
     return "$bad"
 }
 
+# ---------------------------------- kiểm mốc 2b: TCB riêng + shell resume (KT-459, `D2-318`)
+# **Bằng chứng kernel-side** (mọi số đọc từ log, không hard-code số đo):
+#
+#   `# run2b: setup tasks=2 run_tcb=<id> core_tcb=<id> distinct=1 cs_slots=8 … map_calls=0 … ok=1`
+#       TCB **riêng** của tác vụ `run` được cấp bằng `Untyped.Retype` + `Tcb.Configure(cspace?)`
+#       trên **CSpace riêng** (`cs_slots=8`, `map_calls=0` — không dựng `VSpace` thứ hai) và
+#       `distinct=1` ⇔ `run_tcb != core_tcb` (không mượn TCB pha core/probe).
+#   `# run2b: neg tcb arena=256 need=512 err=NotEnoughMemory code=9 named=1 panic=0`
+#       ca âm **có tên**: Untyped nhỏ hơn TCB ⇒ `NotEnoughMemory` (mã 9) của core, **không** PANIC.
+#   `# umode: ramdisk run name=hi … tcb=<id> …` với `tcb` **bằng** `run_tcb` của dòng setup
+#       chương trình thật chạy trên TCB riêng — không chỉ "đã cấp một TCB rồi bỏ đó".
+#   `# shell: resume after run ok=1 … prompt=1 exit_line=1 state=Inactive enters=1 … pages_reloaded=0 …`
+#       shell **CPL3** sống lại sau `Exit` của `run`: kernel đếm byte `DebugPutStr` thấy prompt +
+#       dòng exit, **0** trang nạp lại (không gọi `userload`, không cấp frame).
+#   `# run2b: done … run_tcb=<id> core_tcb=<id> distinct=1 enters=1 pages_reloaded=0 ok=1`
+#       dòng tổng **ổn định** cho runner/checker đọc; `ok=1` đòi **mọi** điều kiện trên.
+#   `ok 46 - umode: run2b tcb + shell resume`
+#       nhãn TAP **đích danh** (một `ok 46` cùng số nhưng nhãn khác ⇒ ĐỎ).
+check_run2b() {
+    local log="$1" bad=0 line n run_tcb core_tcb hi_tcb
+    n="$(grep -cE '^# run2b: setup ' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# run2b: setup …' xuất hiện ${n:-0} lần, cần đúng 1 (KT-459)"
+        bad=1
+    fi
+    line="$(grep -E '^# run2b: setup ' "$log" || true)"
+    for want in "tasks=2" "cs_slots=8" "distinct=1" "map_calls=0" "ok=1"; do
+        case "$line" in
+            *"$want"*) ;;
+            *)
+                echo "# dòng '# run2b: setup' không có '$want'"
+                bad=1
+                ;;
+        esac
+    done
+    run_tcb="$(printf '%s\n' "$line" | sed -n 's/.* run_tcb=\([0-9][0-9]*\) .*/\1/p')"
+    core_tcb="$(printf '%s\n' "$line" | sed -n 's/.* core_tcb=\([0-9][0-9]*\) .*/\1/p')"
+    if [ -z "$run_tcb" ] || [ -z "$core_tcb" ] || [ "$run_tcb" = "$core_tcb" ]; then
+        echo "# run_tcb='${run_tcb:-none}' phải khác core_tcb='${core_tcb:-none}' (KT-459: không mượn TCB pha core)"
+        bad=1
+    fi
+    # Ca âm **có tên** — `NotEnoughMemory` của core, không PANIC (dòng `PANIC` bị `check_log` chặn).
+    n="$(grep -cE '^# run2b: neg tcb arena=256 need=512 err=NotEnoughMemory code=9 named=1 panic=0$' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# run2b: neg tcb … err=NotEnoughMemory … named=1 panic=0' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
+    # Chương trình **thật** của `run <tên>` phải chạy trên **đúng** TCB riêng ấy.
+    hi_tcb="$(grep -E '^# umode: ramdisk run name=hi ' "$log" | sed -n 's/.* tcb=\([0-9][0-9]*\) .*/\1/p')"
+    if [ -z "$hi_tcb" ] || [ -z "$run_tcb" ] || [ "$hi_tcb" != "$run_tcb" ]; then
+        echo "# tcb của 'run hi' ('${hi_tcb:-none}') phải bằng run_tcb='${run_tcb:-none}' (chạy trên TCB riêng)"
+        bad=1
+    fi
+    # Pha **resume** của shell: prompt + dòng exit do kernel đếm, 0 trang nạp lại.
+    n="$(grep -cE '^# shell: resume after run ' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# shell: resume after run …' xuất hiện ${n:-0} lần, cần đúng 1 (KT-459)"
+        bad=1
+    fi
+    line="$(grep -E '^# shell: resume after run ' "$log" || true)"
+    for want in "ok=1" "exit=0" "prompt=1" "exit_line=1" "state=Inactive" "enters=1" "pages_reloaded=0"; do
+        case "$line" in
+            *"$want"*) ;;
+            *)
+                echo "# dòng '# shell: resume after run' không có '$want'"
+                bad=1
+                ;;
+        esac
+    done
+    # Dòng tổng **ổn định** — `run_tcb`/`core_tcb`/`pages_reloaded`/`ok` cho runner đọc.
+    n="$(grep -cE '^# run2b: done ' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# run2b: done …' xuất hiện ${n:-0} lần, cần đúng 1 (KT-459)"
+        bad=1
+    fi
+    line="$(grep -E '^# run2b: done ' "$log" || true)"
+    for want in "run_tcb=${run_tcb:-<id>}" "core_tcb=${core_tcb:-<id>}" "distinct=1" \
+        "enters=1" "pages_reloaded=0" "ok=1"; do
+        case "$line" in
+            *"$want"*) ;;
+            *)
+                echo "# dòng '# run2b: done' không có '$want'"
+                bad=1
+                ;;
+        esac
+    done
+    # Nhãn TAP cuối phải **đích danh**.
+    n="$(grep -Fxc 'ok 46 - umode: run2b tcb + shell resume' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng 'ok 46 - umode: run2b tcb + shell resume' xuất hiện ${n:-0} lần, cần đúng 1 (KT-459)"
+        bad=1
+    fi
+    return "$bad"
+}
+
 # ------------------------------------------------- kiểm `# syscall:` / `# sched: cpl3` (KT-417c)
 # **Trích selector ring 3 mà ảnh CÔNG BỐ** từ `# umode: iretq` (selector mà `iretq` **thật** dùng).
 user_cs_from_umode() { # <log> → "0x23" (nguyên token, giữ tiền tố 0x)
@@ -1194,6 +1297,8 @@ check_log() {
     check_elfprobe "$log" || bad=1
     # ---- **KT-452** (`D2-314`): ramdisk **hai** chương trình + lệnh `run <tên>` + TAP 45.
     check_ramdisk "$log" || bad=1
+    # ---- **KT-459** (`D2-318`): TCB/CSpace riêng cho `run <tên>` + shell CPL3 resume + TAP 46.
+    check_run2b "$log" || bad=1
     # ---- **KT-417c**: đường thứ hai `syscall`/`sysret` + phủ preempt khi **đang** ở CPL3.
     check_syscall "$log" || bad=1
     check_cpl3 "$log" || bad=1

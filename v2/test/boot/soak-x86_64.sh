@@ -19,7 +19,7 @@
 #   - D2-08: ảnh sản phẩm KHÔNG chứa chuỗi `ktest` (kiểm trước khi soak, như `run.sh`).
 #
 # Bất biến của MỖI boot (fail-closed, không nới):
-#   1. đúng 1 `TAP version 13`; đúng 1 `1..45`; đúng **45** dòng `ok N - `, đủ số 1..45,
+#   1. đúng 1 `TAP version 13`; đúng 1 `1..46`; đúng **46** dòng `ok N - `, đủ số 1..46,
 #      **không** dòng `not ok` nào (KT-261 7 ca exception + KT-266 4 ca APIC/timer + KT-270 3 ca
 #      U-mode + KT-274 3 ca PCI/net + KT-278 4 ca SMP + KT-286 2 ca preemption + KT-304 1 ca tác
 #      vụ ring 3 + KT-310 1 ca **nhiều hart** + KT-288 2 ca virtio-blk + KT-316 1 ca khoá COM1 +
@@ -28,7 +28,9 @@
 #      **KT-421c** (`D2-271`) xoá **5** TAP mạng (`16/17`, `31..33`) ⇒ `1..50` → **45**: dải
 #      `18..30` dời **−2** (`16..28`), dải `34..50` dời **−5** (`29..45`)); **KT-432b**
 #      (`D2-296`) thêm TAP **44** ELF probe CPL3 ⇒ **44**; **KT-452** (`D2-314`) thêm TAP **45**
-#      `umode: ramdisk run` (bảng **hai** chương trình + `run <tên>`) ⇒ **45**);
+#      `umode: ramdisk run` (bảng **hai** chương trình + `run <tên>`) ⇒ **45**; **KT-459**
+#      (`D2-318`) thêm TAP **46** `umode: run2b tcb + shell resume` (TCB/CSpace riêng + shell CPL3
+#      sống lại, `pages_reloaded=0`) ⇒ **46**);
 #   2. đúng 1 `# viFastOs x86_64: boot ok` (marker **nguyên văn**, in sau khi mọi TAP xanh);
 #   3. đúng 1 `# conf image: build=<16 hex> text=<len>`, build/text **khớp ELF** (D2-80);
 #   4. **KT-261** — đúng **6** dòng `# exc: vec=… err=… rip=… cs=0x8 rflags=…`: `#BP` 3/err 0,
@@ -148,10 +150,11 @@ QEMU_MIN_MINOR=2
 TIMEOUT_DS=200 # 20 s/boot (D2-72 Q10), đơn vị 0,1 s
 P_NUM=5        # p = 0,5 % = 5/1000 — K5' chốt N = 600 (D2-149) ⇒ n ≥ 3/p = 600 (D2-24)
 P_DEN=1000
-TAP_TESTS=45   # **KT-452** (`D2-314`, mốc 2a parity x86_64) — 44 + 1: TAP **45**
+TAP_TESTS=46   # **KT-452** (`D2-314`, mốc 2a parity x86_64) — 44 + 1: TAP **45**
                # `umode: ramdisk run` (bảng tĩnh **hai** chương trình `{tên, bytes}` trong ảnh +
                # lệnh `run <tên>` chạy CPL3 rồi **quay lại** chuỗi kiểm sau `Exit`; ca âm tên lạ
-               # `err=NoSuchProgram`). (`vifast-kbin-x86_64/src/main.rs::TAP_TESTS` = `45` với
+               # `err=NoSuchProgram`). **KT-459** (`D2-318`) thêm TAP **46** (`umode: run2b tcb +
+               # shell resume`, mốc 2b) ⇒ 46. (`vifast-kbin-x86_64/src/main.rs::TAP_TESTS` = `46` với
                # soak **không** bật `gpu`) và `EXPECT_TESTS` của `run-x86_64.sh`; số này bị
                # `lib/tap-parity.sh` khoá chéo `soak==run==kbin` nên **không** phải nguồn thứ hai.
                # Lịch sử: KT-341b dừng ở 47 (2 ca procsrv 46/47) suốt Peak 2 nên soak ĐỎ vì lệch
@@ -659,16 +662,17 @@ check_boot_log() {
         bad=1
     }
 
-    # (11b) **KT-408e** (D2-263) — TAP 43..45 + bằng chứng **SMEP/SMAP** (`KT-413`/`KT-418`):
+    # (11b) **KT-408e** (D2-263) — TAP 43..46 + bằng chứng **SMEP/SMAP** (`KT-413`/`KT-418`):
     # kiểm **đích danh** nhãn từng ca, không chỉ dựa phép đếm `ok` ở (1) — ảnh in lặp ca cũ vẫn
-    # đủ 45 dòng `ok` nhưng rơi mất pha bốn hart / SMEP-SMAP thì phải ĐỎ. Tên ca lấy **nguyên văn**
+    # đủ 46 dòng `ok` nhưng rơi mất pha bốn hart / SMEP-SMAP / mốc 2b thì phải ĐỎ. Tên ca lấy **nguyên văn**
     # từ `run-x86_64.sh::check_core_smp` và `sec_probe.rs` (một hợp đồng, không hai bản).
     for line in \
         'ok 41 - core smp 4 hart' \
         'ok 42 - core smp sleep migrate' \
         'ok 43 - smep/smap: bat va ca am' \
         'ok 44 - umode: elf exec (DebugPutStr+Clock+Exit)' \
-        'ok 45 - umode: ramdisk run'; do
+        'ok 45 - umode: ramdisk run' \
+        'ok 46 - umode: run2b tcb + shell resume'; do
         n="$(grep -Fxc "$line" "$log" || true)"
         [ "${n:-0}" -eq 1 ] || {
             echo "# dòng '$line' xuất hiện ${n:-0} lần, cần đúng 1"
@@ -691,7 +695,7 @@ check_boot_log() {
     # lệnh của đường shell đi qua đúng vòng lệnh (`shellpath> run …`), ca âm **có tên**
     # (`# umode: ramdisk run name=nosuch ok=0 err=NoSuchProgram` — **không** PANIC), và chương
     # trình **thứ hai** chạy ở CPL3 (`# umode: ramdisk run name=hi … exit=0 … ok=1`). Ảnh mất pha
-    # này mà vẫn in đủ 45 dòng `ok` (in lặp ca cũ) ⇒ soak ĐỎ.
+    # này mà vẫn in đủ 46 dòng `ok` (in lặp ca cũ) ⇒ soak ĐỎ.
     n="$(grep -cE '^# umode: ramdisk load name=hi entry=0x70800000 ' "$log" || true)"
     [ "${n:-0}" -eq 1 ] || {
         echo "# dòng '# umode: ramdisk load name=hi entry=0x70800000 …' xuất hiện ${n:-0} lần, cần đúng 1 (KT-452)"
@@ -776,7 +780,7 @@ selftest() {
     good="$tmp/good.log"
     cat >"$good" <<'EOF'
 TAP version 13
-1..45
+1..46
 # conf image: build=0123456789abcdef text=135168
 # viFastOs x86_64: long mode cr0=0x0000000080000011 cr4=0x0000000000000020 cr3=0x0000000000116000 efer=0x0000000000000d00 lma=1
 # viFastOs x86_64: boot eax=0x00000000 ebx=0x00001580 pvh_magic=0x336ec578 pvh_ok=1
@@ -954,6 +958,16 @@ shellpath> run hi
 # umode: ramdisk run name=hi bytes=8520 pages=3 entry=0x70800000 exit=0 puts=2 clock1=51449000 clock2=51474000 tcb=25 state=Inactive frames_left=21 ok=1
 # umode: ramdisk summary runs=2 neg=1 table=1 chain=1 frames_left=21
 ok 45 - umode: ramdisk run
+# KT-459 — TAP 46: TCB/CSpace riêng cho `run <tên>` + shell CPL3 sống lại (không nạp lại trang).
+# run2b: setup tasks=2 run_tcb=63 core_tcb=25 distinct=1 cs_slots=8 tcb=5 sc=5 frames_before=59 frames_after=61 frames_added=2 frames_total=80 cr3=0x1a2000 map_calls=0 ok=1
+# run2b: neg tcb arena=256 need=512 err=NotEnoughMemory code=9 named=1 panic=0
+# sched: pick task=run tcb=63 state=Pending frames_left=19
+# sched: pick task=shell tcb=25 state=Pending frames_left=19
+# run2b: shell enter tcb=25 entry=0x700000d0 stack_top=0x70010000 ring_pa=0x1f0000 script=32B enters=1 pages_reloaded=0 cr3=0x1ed000 ok=1
+# shell: resume after run ok=1 exit=0 puts=6 bytes=210 hash=0x0123456789abcdef prompt=1 exit_line=1 state=Inactive enters=1 tcb=25 shell_pages_reused=5 pages_reloaded=0 frames_used=61 run_tcb=63 core_tcb=25
+# sched: done tasks=2 run=Done shell=Done chain=1 tap45=1 tap46_ready=1 distinct=1 enters=1 pages_reloaded=0 ok=1
+# run2b: done tasks=2 run_tcb=63 core_tcb=25 distinct=1 shell_tcb=25 enters=1 pages_reloaded=0 frames_used=61 frames_total=80 ok=1
+ok 46 - umode: run2b tcb + shell resume
 # viFastOs x86_64: boot ok
 # viFastOs x86_64: halt
 EOF
@@ -1279,7 +1293,7 @@ EOF
     neg "thiếu dòng '# timer: lapic-window ' (D2-257)" "$tmp/ba.log"
 
     # **KT-408e** (D2-263) — ba ca âm cho TAP 43..45 + SMEP/SMAP (`KT-413`/`KT-418`). Chỉ đếm số
-    # dòng `ok` là **không đủ**: ảnh in lặp ca cũ vẫn đủ 45 dòng. Mất bằng chứng SMEP/SMAP, hoặc
+    # dòng `ok` là **không đủ**: ảnh in lặp ca cũ vẫn đủ 46 dòng. Mất bằng chứng SMEP/SMAP, hoặc
     # `hardened=0` ("CPU có mà chưa bật"), hoặc sai nhãn TAP 44 ⇒ soak phải ĐỎ.
     grep -v -F '# smep/smap: ' "$good" >"$tmp/bb.log" || true
     neg "thiếu dòng '# smep/smap: ' (không có bằng chứng SMEP/SMAP)" "$tmp/bb.log"
@@ -1293,13 +1307,17 @@ EOF
 
     # **KT-452** (`D2-314`, mốc 2a) — hai ca âm của pha **ramdisk**: (i) mất ca âm **có tên**
     # (`err=NoSuchProgram`) — bộ đọc không còn chứng minh "tên lạ bị từ chối có mã, không PANIC";
-    # (ii) TAP 45 sai nhãn — số `ok` vẫn đủ 45 nhưng **nội dung** ca không còn là hợp đồng. Cả hai
-    # phải ĐỎ.
+    # (ii) TAP 45 sai nhãn — số `ok` vẫn đủ 46 nhưng **nội dung** ca không còn là hợp đồng. Cả hai
+    # phải ĐỎ. **KT-459** thêm nhánh (iii): TAP 46 sai nhãn — mốc 2b vắng mặt mà số `ok` vẫn đủ.
     grep -v -F '# umode: ramdisk run name=nosuch ok=0 err=NoSuchProgram' "$good" >"$tmp/be.log" || true
     neg "thiếu ca âm có tên của ramdisk ('err=NoSuchProgram')" "$tmp/be.log"
 
     sed 's/^ok 45 - umode: ramdisk run$/ok 45 - umode: ramdisk nhan-khac/' "$good" >"$tmp/bf.log" || true
     neg "TAP 45 sai nhãn (không phải 'umode: ramdisk run')" "$tmp/bf.log"
+
+    sed 's/^ok 46 - umode: run2b tcb + shell resume$/ok 46 - umode: run2b nhan-khac/' \
+        "$good" >"$tmp/bg.log" || true
+    neg "TAP 46 sai nhãn (không phải 'umode: run2b tcb + shell resume')" "$tmp/bg.log"
 
     # **KT-413c** — ca **dương** hồi quy cho schema nhiều hart **mới**: đổi `picks`/`first` (vẫn
     # đúng schema + bất biến `double=0`, mọi hart ≥ 1, `distinct >= 2`) **phải XANH**. Nếu ĐỎ thì

@@ -749,6 +749,19 @@ fn prepare_and_run(console: &mut Console, fresh: bool) -> ! {
         asm::halt(3)
     }
 
+    #[cfg(feature = "ktest")] // KT-459: hồ sơ đo được lúc nạp — resume **không** nạp lại trang.
+    crate::sched2b::record_shell_elf(
+        loaded_shell.entry,
+        SHELL_STACK_TOP,
+        SHELL_STACK_PAGES as u64,
+        loaded_shell.base,
+        loaded_shell.end,
+        loaded_shell.pages as u64,
+    );
+    #[cfg(feature = "ktest")]
+    crate::sched2b::record_shell_rig(ring_pa, userload::RING_VA, buf_shell, IPC_BUF_VA);
+    #[cfg(feature = "ktest")]
+    crate::sched2b::record_shell_task(shell_root, rig.shell_tcb);
     TCB_OBJ[T_SHELL].store(rig.shell_tcb, Ordering::Release);
     TCB_OBJ[T_PROCSRV].store(rig.procsrv_tcb, Ordering::Release);
     TASK_ROOT[T_SHELL].store(shell_root, Ordering::Release);
@@ -874,6 +887,25 @@ pub fn start_product(console: &mut Console) -> ! {
 /// (TAP 44..47) rồi trả chuỗi boot về `net::run`.
 pub fn start_ktest(console: &mut Console) -> ! {
     prepare_and_run(console, false)
+}
+
+/// **`KT-459`** — mở lại pha shell cho `sched2b`: cờ pha + bộ đếm về 0; `false` ⇔ rig chưa dựng.
+#[cfg(feature = "ktest")]
+pub fn resume_begin() -> bool {
+    if TCB_OBJ[T_SHELL].load(Ordering::Acquire) == NO_TCB
+        || TASK_ROOT[T_SHELL].load(Ordering::Acquire) == 0
+    {
+        return false;
+    }
+    for counter in [&SYSCALLS, &YIELDS, &SWITCHES, &PS_REPLIES] {
+        counter.store(0, Ordering::Release);
+    }
+    SAW_USER_CS.store(false, Ordering::Release);
+    KILL_OK.store(false, Ordering::Release);
+    EXIT_CODE.store(NO_U64, Ordering::Release);
+    CUR.store(T_SHELL as u32, Ordering::Release);
+    ACTIVE.store(true, Ordering::Release);
+    true
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1165,6 +1197,11 @@ pub extern "C" fn dispatch(
                 // shell vẫn tiếp tục và TAP 46/47 sẽ ĐỎ vì thiếu reply thật.
                 EXITED[cur].store(true, Ordering::Release);
                 return hand_back_to_shell(&mut console, cur, frame);
+            }
+            // **KT-459** — `Exit` của pha **resume** trả về `sched2b` (TAP 46), không chạy lại probe.
+            #[cfg(feature = "ktest")]
+            if crate::sched2b::resume_active() {
+                crate::sched2b::shell_resume_done(&mut console, code)
             }
             finish(&mut console, code)
         }
