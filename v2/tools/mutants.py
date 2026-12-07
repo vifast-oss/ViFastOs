@@ -1336,7 +1336,13 @@ def main(argv):
     ap.add_argument(
         "--jobs",
         type=int,
-        default=max(1, (os.cpu_count() or 2) - 1),
+        # **KT-463 sửa hồi quy lần 2 (2026-12-08 02:15)** — chạy song song (kể cả 1 slot QEMU +
+        # 2 slot host) làm 23/41 đột biến bị chấm `SURVIVED` oan: mọi suite QEMU bind cứng
+        # `127.0.0.1:45678` và các suite host dùng chung `V2_RUN_TMP`/khoá máy đo ⇒ suite chạy
+        # chồng có thể thoát 0 sớm. Chạy **đơn** (jobs=1) thì 5/5 mục từng sống đều `KILLED`.
+        # Vì vậy mặc định **1** (an toàn); `--jobs N` chỉ dùng sau khi suite bind cổng riêng
+        # theo slot (việc riêng, không nới ngưỡng).
+        default=1,
         help="số slot chạy song song (mặc định: ncpu-1; QEMU tối đa 3 slot theo AGENTS §9)",
     )
     ap.add_argument("--keep", action="store_true", help="giữ bản sao/log sau khi chạy")
