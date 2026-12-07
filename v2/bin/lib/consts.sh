@@ -20,7 +20,7 @@ V2_T2_ONLY_STEPS="selftest runner ktest (KT-54)|selftest qemu guard (KT-78)|self
 # Thêm/bớt bước là việc **có chủ ý** ⇒ phải cập nhật đúng hằng số dưới đây; lệch ⇒ cổng ĐỎ ngay
 # trước khi chạy bước nào (fail-closed, không tốn thời gian).
 CHECK_STEPS_EXPECTED=51        # `check` (id 1..40 + 72 KT-331 + 73/74/75 KT-333b + 78 KT-333c + 80/81 B3 + 82 run-common KT-407 + 83 workspace v2/user KT-404 + 84 clippy kernel KT-409 + 85 khớp boot ABI KT-404d; KT-333e gộp 20+22 ⇒ −1)
-GATE_FAST_EXTRA_EXPECTED=33    # `gate --fast` thêm 33 bước (KT-423j: +1 validator rng id 89; KT-424: +1 QEMU vishell id 90) — **KT-421c** gỡ 2 làn net (id 55/57) ⇒ 50+31=81 nay 84-2=82 ⇒ 33→31 (id 41..64, 66, 67, 69, 71, 76, 77, 79) ⇒ 50 + 31 = 81 (KT-333e gộp bước wake; KT-407 thêm B3; KT-404 thêm bước 83; KT-409 thêm bước 84; KT-404d thêm bước 85)
+GATE_FAST_EXTRA_EXPECTED=35    # `gate --fast` thêm 35 bước (KT-449: +1 product-general id 91; KT-451: +1 iommu-user id 92) (KT-423j: +1 validator rng id 89; KT-424: +1 QEMU vishell id 90) — **KT-421c** gỡ 2 làn net (id 55/57) ⇒ 50+31=81 nay 84-2=82 ⇒ 33→31 (id 41..64, 66, 67, 69, 71, 76, 77, 79) ⇒ 50 + 31 = 81 (KT-333e gộp bước wake; KT-407 thêm B3; KT-404 thêm bước 83; KT-409 thêm bước 84; KT-404d thêm bước 85)
 T2_ONLY_STEPS_EXPECTED=16      # số bước T1 bỏ (khớp `V2_T2_ONLY_STEPS`) — **KT-421c** gỡ 1 bước QEMU virtio-net
 L0_TESTS_MIN=1097              # **KT-00 (2026-11-27)** — sàn số test L0 đã chạy (đo trên `4f6acb02`:
                                # 110 binary / 1.097 test). Audit test: hiện xoá/bỏ test vẫn xanh vì L0

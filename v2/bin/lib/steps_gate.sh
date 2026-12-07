@@ -78,6 +78,13 @@ step_hardening_max() { bash "$V2_ROOT/test/boot/hardening-max.sh"; }
 # **G1 (KT-408f/D2-264)** — ảnh sản phẩm hợp nhất riscv64 (`product-all`: FS + netsrv U-mode + exec)
 # boot thật + 3 ca âm. Runner đọc uỷ quyền khoá máy đo do `do_gate_fast` export.
 step_product_riscv64() { bash "$V2_ROOT/test/boot/product-riscv64.sh"; }
+# **KT-449 / `D2-318` + `D2-319`** — ảnh `product-general` (`Machine<UntypedStore>`) chạy
+# đồng thời `namesrv` + `netsrv` + `fs_qemu` + `vishell` + `bigfile` trên QEMU riscv64 (~40 s),
+# kèm hai ca âm (không NIC, sai thứ tự) chạy trong cùng runner. Khoá chống hồi quy vĩnh viễn.
+step_product_general() { bash "$V2_ROOT/test/boot/product-general.sh"; }
+# **KT-451 / `D2-318`** — hook IOMMU (bốn syscall `IOSpace.*`/`Frame.*Io`) do **U-mode thật** gọi
+# trên QEMU `-device virtio-iommu-pci` (~25 s) + ca âm DMA `canary_intact=1`.
+step_iommu_user() { bash "$V2_ROOT/test/boot/iommu-user.sh"; }
 # **KT-263**: runner virtio-gpu — QEMU + `screendump` PPM + kiểm điểm ảnh (~6 s) ⇒ T2.
 step_gpu_run() { bash "$V2_ROOT/test/boot/gpu.sh"; }
 # **KT-333c (D2-243 mục 3b)** — `gpu-x86_64.sh` vào T2 **kèm ca âm "không GPU"**: ảnh build

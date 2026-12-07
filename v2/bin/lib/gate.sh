@@ -178,6 +178,11 @@ do_gate_fast() {
     # **G1 (KT-408f/D2-264)** — boot ảnh sản phẩm hợp nhất riscv64 (`product-all` + 3 ca âm) trong
     # T2; 3 runner còn lại (aarch64/x86_64/pmemsave) vào `nightly --soak` (bước phase `product`).
     lane_step sau6 88 "QEMU product-all riscv64 (KT-408f/G1)" step_product_riscv64
+    # **KT-449/KT-451 (`D2-318`, `D2-319`)** — khoá chống hồi quy hai ảnh mới: `product-general`
+    # (nhiều dịch vụ sống đồng thời) và `iommu-user` (hook IOMMU do U-mode gọi thật). Cùng làn
+    # `sau6` vì đều mở QEMU; tuần tự sau `product-all` để không vượt trần 3 QEMU (AGENTS §9).
+    lane_step sau6 91 "QEMU product-general nhiều dịch vụ (KT-449)" step_product_general
+    lane_step sau6 92 "QEMU IOMMU U-mode thật (KT-451)" step_iommu_user
     lane_step C 64 "selftest validator gpu (KT-263)" step_gpu_red
     lane_step B 66 "selftest soak aarch64 (KT-265)" step_a64_soak_selfcheck
     lane_step D 67 "selftest budget aarch64 (KT-265)" step_a64_budget
