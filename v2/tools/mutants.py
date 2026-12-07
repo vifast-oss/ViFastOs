@@ -735,9 +735,20 @@ def _plan_slots(selected, jobs, ncpu=None):
     q_slots = 0
     q_bins = []
     if qemu_mutants:
-        planned = min(
-            QEMU_MAX_PARALLEL, max(1, ncpu // 4), max(1, jobs - 1), len(qemu_mutants)
-        )
+        # **KT-463 sửa hồi quy (2026-12-07 23:15)** — mọi suite QEMU của manifest đều bind
+        # `127.0.0.1:45678` (xem `run-*.sh`): chạy >1 slot QEMU song song làm kẻ thua **thoát 0
+        # sớm** ⇒ 21/41 đột biến bị chấm `SURVIVED` oan (đã tái hiện: chạy đơn thì `KILLED`).
+        # Vì vậy mặc định **1 slot QEMU**; muốn thử song song phải bật `V2_MUT_QEMU_SLOTS`
+        # và chỉ sau khi runner bind cổng riêng theo slot (chưa làm — ngoài phạm vi `KT-463`).
+        _ov = os.environ.get("V2_MUT_QEMU_SLOTS", "").strip()
+        if _ov:
+            try:
+                _ovn = int(_ov)
+            except ValueError:
+                _ovn = 1
+            planned = max(1, min(QEMU_MAX_PARALLEL, _ovn, len(qemu_mutants)))
+        else:
+            planned = 1
         # Nhóm dùng chung cổng 45678 là **đơn vị không chia** (đặt ở slot 1, `product` cuối);
         # các đột biến QEMU còn lại xếp vào slot có **tổng trọng số thời gian** nhỏ nhất
         # (`QEMU_COST_S`): `ktest-x86_64` nặng gấp ~5 lần `ktest-aarch64`, chia đều theo **số mục**
