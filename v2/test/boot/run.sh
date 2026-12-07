@@ -14,7 +14,10 @@
 set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-V2_ROOT="$(cd "$HERE/../.." && pwd)"
+# shellcheck source=../../bin/lib/os-root.sh
+. "$HERE/../../bin/lib/os-root.sh"
+os_root_init "$HERE"
+V2_ROOT="$OS_SRC"
 MANIFEST="$V2_ROOT/kernel/Cargo.toml"
 BUDGET="$HERE/budget.sh"
 # KT-86 (D2-125.3): cổng danh tính bản dựng — nguồn sự thật duy nhất cho rev/dirty.

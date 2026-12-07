@@ -573,8 +573,11 @@ lane_selftest() {
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     case "${1:-}" in
         --selftest)
-            V2_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-            REPO_ROOT="$(cd "$V2_ROOT/.." && pwd)"
+            # **KT-466** — chạy trực tiếp: tự suy gốc bằng **một** chỗ (`bin/lib/os-root.sh`).
+            . "$(dirname "${BASH_SOURCE[0]}")/os-root.sh"
+            os_root_init "$(dirname "${BASH_SOURCE[0]}")"
+            V2_ROOT="$OS_SRC"
+            REPO_ROOT="$OS_ROOT"
             MANIFEST="$V2_ROOT/Cargo.toml"
             export V2_ROOT REPO_ROOT MANIFEST
             # shellcheck source=/dev/null

@@ -69,6 +69,10 @@ bash v2/tools/l1-tier.sh --selftest                 # 27 ca, không chạy sim
 ```
 
 Lệnh nằm ở `v2/bin/v2`; có thể `export PATH="$PWD/v2/bin:$PATH"` để gõ `v2 …`.
+Gốc repo suy **một chỗ** ở `v2/bin/lib/os-root.sh` (`OS_ROOT` = gốc repo, `OS_SRC` = cây mã,
+`v2_path <rel>` đổi tiền tố `v2/`; override bằng env `OS_ROOT`) — `KT-466`/`D2-320`.
+Checker `python3.12 v2/tools/check-no-v2-prefix.py` (bước 93 của `v2 check`) chặn đường dẫn cứng
+`v2/` ở vị trí thực thi; legacy có lý do khai trong `v2/tools/no-v2-prefix-allow.txt`.
 
 `gate --fast` chạy các làn song song cho checker **chỉ đọc**; bước QEMU/persist/git-guard và bước
 **sửa cây** giữ **độc quyền** ở làn `sau`. Log từng bước phát lại theo số thứ tự cố định nên log

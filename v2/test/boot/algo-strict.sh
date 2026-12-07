@@ -35,8 +35,11 @@ LC_ALL=C
 export LC_ALL
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-V2_ROOT="$(cd "$HERE/../.." && pwd)"
-REPO_ROOT="$(cd "$V2_ROOT/.." && pwd)"
+# shellcheck source=../../bin/lib/os-root.sh
+. "$HERE/../../bin/lib/os-root.sh"
+os_root_init "$HERE"
+V2_ROOT="$OS_SRC"
+REPO_ROOT="$OS_ROOT"
 
 die() {
     echo "algo-strict: $*" >&2
@@ -152,9 +155,9 @@ esac
 echo "# --- B. cấu trúc: quét toàn bộ v2/ tìm chỗ còn nhận dạng cũ ---"
 
 # Danh sách **được phép** — mỗi dòng `<đường-dẫn-tương-đối-với-repo>|<lý do>`.
-ALLOWED="v2/tools/status.sh|hiển thị ảnh lịch sử (Agent 0 §A4 cho phép)
-v2/tools/pin-artifact.sh|ghim ảnh lịch sử (Agent 0 §A4 cho phép)
-v2/test/boot/build-identity.sh|vbrev_image_identity PHÁT HIỆN dạng cũ để TỪ CHỐI, không nhận"
+ALLOWED="$(v2_path tools/status.sh)|hiển thị ảnh lịch sử (Agent 0 §A4 cho phép)
+$(v2_path tools/pin-artifact.sh)|ghim ảnh lịch sử (Agent 0 §A4 cho phép)
+$(v2_path test/boot/build-identity.sh)|vbrev_image_identity PHÁT HIỆN dạng cũ để TỪ CHỐI, không nhận"
 
 # Mẫu nhận dạng cũ: `# build: inputs=`, `# build: rev=`, `# build: [a-z]*=` nằm trong một lệnh grep.
 # Quét **mọi** tệp `.sh` dưới `v2/`, trừ `v2/agent/JOURNAL/` (log lịch sử, đọc-only) và chính tệp này.
@@ -190,7 +193,7 @@ else
 fi
 
 # (e) ba script đường đo **không** được nằm trong danh sách được phép
-for f in v2/test/boot/shell-edge.sh v2/test/boot/soak.sh v2/tools/pre-measure.sh v2/tools/repro-build.sh; do
+for f in "$(v2_path test/boot/shell-edge.sh)" "$(v2_path test/boot/soak.sh)" "$(v2_path tools/pre-measure.sh)" "$(v2_path tools/repro-build.sh)"; do
     if printf '%s\n' "$ALLOWED_FILES" | grep -qxF "$f"; then
         bad "e:$f" "$f nằm trong danh sách được phép nhận dạng cũ — đường đo KHÔNG được phép"
     else

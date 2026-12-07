@@ -98,7 +98,7 @@ nightly_plan_rows() {
             printf 'miri\tMiri (tập chọn KT-17/KT-23..KT-43, D2-47(a))\tmiri\t3600\tcargo +nightly miri test --manifest-path v2/Cargo.toml <tập chọn>\n'
             ;;
         l1)
-            l1cmd="VIFAST_SEEDS=$nseeds VIFAST_SMP=$nsmp cargo test --manifest-path v2/Cargo.toml -p vifast-sim driver_smp -- --nocapture"
+            l1cmd="VIFAST_SEEDS=$nseeds VIFAST_SMP=$nsmp cargo test --manifest-path $(v2_path Cargo.toml) -p vifast-sim driver_smp -- --nocapture"
             if [ "$nseeds" -ge 100000 ]; then
                 printf 'l1\tL1-full (hợp đồng K6: %s seed × smp %s = %s)\tl1-tier-full\t900\tbash v2/tools/l1-tier.sh --tier full --logdir <bằng-chứng>/l1\n' \
                     "$nseeds" "$nsmp" "$((nseeds * $(printf '%s' "$nsmp" | tr ',' '\n' | grep -c .)))"
@@ -385,7 +385,7 @@ nightly_selftest() {
     # **KT-333d (D2-248 mục 2f)** — `-cpu max` là kịch bản riêng của nightly (KHÔNG vào T2),
     # in rõ env `V2_X64_CPU=max` + N đầy 600 × 3 (KT-323 đã có biến này trong soak-x86_64.sh).
     _kt_plan "kế hoạch --soak: thêm soak-x86_64-max (V2_X64_CPU=max, 600 × 3)" 0 "có" \
-        "V2_X64_CPU=max bash v2/test/boot/soak-x86_64.sh 600 3" --soak --dry-run
+        "V2_X64_CPU=max bash $(v2_path test/boot/soak-x86_64.sh) 600 3" --soak --dry-run
     _kt_plan "kế hoạch --soak --n 5 --runs 1: N ghi rõ + cảnh báo KHÔNG phải bằng chứng" 0 "có" \
         "KHÔNG phải bằng chứng nghiệm thu" --soak --n 5 --runs 1 --dry-run
     _kt_plan "âm: --soak --n abc bị từ chối (exit 2)" 2 "-" "" --soak --n abc --dry-run
@@ -394,11 +394,11 @@ nightly_selftest() {
         "chưa có bằng chứng soak" --soak --status
     # **KT-347b** — `--profile` (product-shell | soak-x86_64-max | virtio-blk | all) + `--smoke`.
     _kt_plan "KT-347b: --profile product-shell = 3 arch ảnh sản phẩm có shell (riscv64 --features)" 0 "có" \
-        "bash v2/test/boot/soak.sh --features product-shell 1000 3" --soak --profile product-shell --dry-run
+        "bash $(v2_path test/boot/soak.sh) --features product-shell 1000 3" --soak --profile product-shell --dry-run
     _kt_plan "KT-347b: --profile virtio-blk = soak đĩa thật (--features product-shell,product-fs --disk)" 0 "có" \
         "--features product-shell,product-fs --disk 1000 3" --soak --profile virtio-blk --dry-run
     _kt_plan "KT-347b: --profile soak-x86_64-max = đúng nhánh -cpu max" 0 "có" \
-        "V2_X64_CPU=max bash v2/test/boot/soak-x86_64.sh 600 3" --soak --profile soak-x86_64-max --dry-run
+        "V2_X64_CPU=max bash $(v2_path test/boot/soak-x86_64.sh) 600 3" --soak --profile soak-x86_64-max --dry-run
     _kt_plan "KT-347b: --profile all = gộp 5 bước (có đĩa thật + product-shell)" 0 "có" \
         "soak-riscv64-virtio-blk" --soak --profile all --dry-run
     _kt_plan "KT-347b: --smoke = --n 1 --runs 1 (in cú pháp smoke thật)" 0 "có" \

@@ -318,6 +318,15 @@ def tim_loi_goi(
     `can_co=False` ⇒ chỉ cần gọi tên (script tự kiểm độc lập, không cờ).
     Dòng chú thích bị loại bằng `bo_chu_thich` — đó là điều kiện "không phải chỉ nhắc".
     """
+    # **KT-466 (D2-320 Đợt B)** — lời gọi trong cổng nay đi qua helper **`v2_path <rel>`**
+    # (`v2/bin/lib/os-root.sh`) để `KT-467` `git mv v2/* .` không phải sửa từng dòng: cổng ghi
+    # `bash "$(v2_path test/abi/run_fixtures.sh)"`. Nhận **cả** dạng literal cũ (`v2/test/...`) lẫn
+    # dạng helper với **đúng** đường dẫn tương đối (không nới: vẫn khớp đủ đường dẫn, chỉ khác cách
+    # viết). Nhờ vậy 4 tệp trùng tên `run_fixtures.sh` vẫn được nhận đúng tệp, không nhận lẫn.
+    rel_khong_tien_to = rel[len("v2/"):] if rel.startswith("v2/") else rel
+    re_v2_path = re.compile(
+        r"v2_path\s+[\"'`]?" + re.escape(rel_khong_tien_to) + r"(?![A-Za-z0-9_.-])"
+    )
     hits: List[Tuple[Path, int, str]] = []
     for gate in tep_cong(root):
         for i, line in enumerate(doc_tep(gate).splitlines(), 1):
@@ -326,7 +335,7 @@ def tim_loi_goi(
                 continue
             if can_co and not FLAG_RE.search(code):
                 continue
-            if rel in code or (cho_basename and co_ten(code, ten)):
+            if rel in code or re_v2_path.search(code) or (cho_basename and co_ten(code, ten)):
                 hits.append((gate, i, line.strip()))
     return hits
 

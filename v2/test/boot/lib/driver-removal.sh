@@ -41,7 +41,7 @@ dr_kernel_refs() {
     local pattern="$1"
     # Chỉ đếm **mã**: bỏ dòng chú thích (`//`, `///`, `//!`) — báo cáo/RFC hay nhắc tên driver đã
     # xoá, và những dòng đó **không** phải là tham chiếu biên dịch. `grep` thật trên nội dung.
-    (cd "$DR_ROOT" && grep -rn -E "$pattern" v2/kernel --include='*.rs' 2>/dev/null || true) |
+    (cd "$DR_ROOT" && grep -rn -E "$pattern" "$(v2_path kernel)" --include='*.rs' 2>/dev/null || true) |
         awk '{ line=$0; sub(/^[^:]*:[0-9]+:/, "", line); sub(/^[ \t]+/, "", line);
                if (line ~ /^\/\// ) next; print }' | wc -l | tr -d ' '
 }
@@ -58,9 +58,9 @@ dr_guard_log() {
     local out="$1" arch="$2" kind="$3" crate="$4" triple="$5"
     local crate_dir
     case "$crate" in
-        vifast-gpusrv) crate_dir="v2/user/gpusrv" ;;
-        vifast-inputsrv) crate_dir="v2/user/inputsrv" ;;
-        vifast-rngsrv) crate_dir="v2/user/rngsrv" ;;
+        vifast-gpusrv) crate_dir="$(v2_path user/gpusrv)" ;;
+        vifast-inputsrv) crate_dir="$(v2_path user/inputsrv)" ;;
+        vifast-rngsrv) crate_dir="$(v2_path user/rngsrv)" ;;
         *)
             echo "# guard: crate U-mode lạ '$crate' (fail-closed)" >"$out"
             return 1

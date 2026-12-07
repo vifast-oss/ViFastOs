@@ -45,8 +45,11 @@ LC_ALL=C
 export LC_ALL
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-V2_ROOT="$(cd "$HERE/../.." && pwd)"
-REPO_ROOT="$(cd "$V2_ROOT/.." && pwd)"
+# shellcheck source=../../bin/lib/os-root.sh
+. "$HERE/../../bin/lib/os-root.sh"
+os_root_init "$HERE"
+V2_ROOT="$OS_SRC"
+REPO_ROOT="$OS_ROOT"
 
 # KT-145: cổng danh tính ảnh (tự nạp `build-rev.sh`).
 # shellcheck source=/dev/null

@@ -39,7 +39,10 @@ LC_ALL=C
 export LC_ALL
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-V2_ROOT="$(cd "$HERE/.." && pwd)"
+# shellcheck source=../bin/lib/os-root.sh
+. "$HERE/../bin/lib/os-root.sh"
+os_root_init "$HERE"
+V2_ROOT="$OS_SRC"
 DEFAULT_REPO="$(cd "$V2_ROOT/.." && pwd)"
 REPO="${V2_WT_REPO:-$DEFAULT_REPO}"
 BASE="${V2_WT_BASE:-/tmp/vifast-wt}"
@@ -133,7 +136,7 @@ wt_acquire() { # <slot> <nhánh> [base]
         '' | *[!0-9]*) wt_err "không đọc được dung lượng trống của $BASE — vẫn kiểm các điều kiện khác" ;;
         *)
             if [ "$free_kb" -lt "$min_kb" ]; then
-                wt_die "đĩa trống $((free_kb / 1024 / 1024)) GiB < ${MIN_FREE_GIB} GiB tại $BASE — TỪ CHỐI cấp slot (D2-248). Dọn: bash v2/tools/wt.sh prune"
+                wt_die "đĩa trống $((free_kb / 1024 / 1024)) GiB < ${MIN_FREE_GIB} GiB tại $BASE — TỪ CHỐI cấp slot (D2-248). Dọn: bash $0 prune"
             fi
             ;;
     esac
@@ -141,7 +144,7 @@ wt_acquire() { # <slot> <nhánh> [base]
     # Slot đang bận?
     if [ -e "$dir" ]; then
         if wt_git worktree list --porcelain 2>/dev/null | grep -qxF "worktree $dir"; then
-            wt_die "slot $n đang bận ($dir) — release trước: bash v2/tools/wt.sh release $n"
+            wt_die "slot $n đang bận ($dir) — release trước: bash $0 release $n"
         fi
         wt_die "slot $n có thư mục lạ không phải worktree: $dir — kiểm tay rồi xoá (không tự xoá)"
     fi

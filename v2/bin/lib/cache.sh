@@ -45,8 +45,9 @@ v2_cache_tree_hash() {
         printf '%s' "$V2_CACHE_TREE_HASH"
         return 0
     fi
-    h="$( { git -C "$REPO_ROOT" ls-files -z -- v2/bin v2/test v2/tools 2>/dev/null
-             git -C "$REPO_ROOT" ls-files -z -o --exclude-standard -- v2/bin v2/test v2/tools 2>/dev/null
+    # **KT-466** — pathspec suy từ `v2_path` (một chỗ đổi tiền tố) thay vì literal `v2/...`.
+    h="$( { git -C "$REPO_ROOT" ls-files -z -- "$(v2_path bin)" "$(v2_path test)" "$(v2_path tools)" 2>/dev/null
+             git -C "$REPO_ROOT" ls-files -z -o --exclude-standard -- "$(v2_path bin)" "$(v2_path test)" "$(v2_path tools)" 2>/dev/null
            } | xargs -0 shasum -a 256 2>/dev/null | LC_ALL=C sort | v2_cache_sha - )"
     if [ -z "$h" ]; then
         return 1

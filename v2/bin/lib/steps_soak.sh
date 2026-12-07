@@ -111,9 +111,9 @@ nightly_plan_soak_row() { # <kind> <nhãn arch> <est đầy (s)> [tiền-tố-en
     kargs="$(nightly_soak_kind_args "$kind")"
     est=$(((base * n * runs) / (full * 3)))
     [ "$est" -lt 1 ] && est=1
-    cmd="${envp}bash v2/test/boot/$script ${kargs}${kargs:+ }$n $runs"
+    cmd="${envp}bash $(v2_path "test/boot/$script") ${kargs}${kargs:+ }$n $runs"
     if [ "$n" -lt "$full" ]; then
-        cmd="${envp}bash v2/test/boot/$script ${kargs}${kargs:+ }--smoke $n $runs"
+        cmd="${envp}bash $(v2_path "test/boot/$script") ${kargs}${kargs:+ }--smoke $n $runs"
         smoke="; SMOKE — không phải bằng chứng nghiệm thu"
     fi
     printf 'soak\tSoak %s ảnh sản phẩm (N=%s × %s luồng%s)\t%s\t%s\t%s\n' \

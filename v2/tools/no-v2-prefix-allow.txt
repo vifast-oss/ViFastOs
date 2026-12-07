@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# KT-466 (D2-320 Đợt B) — khai báo **legacy/fixture** cho `check-no-v2-prefix.py`.
+#
+# Mỗi dòng 3 cột TAB:  <tệp tương đối cây mã>	<trần>	<lý do>
+#
+# `trần` là **số mục được khai báo tối đa** của tệp đó (ratchet): `hits` không tính các mục này,
+# nhưng lệch trần — kể cả **giảm** — là ĐỎ, buộc cập nhật tệp này cùng lúc với mã. Nhờ vậy:
+#   * không thể **thêm** đường dẫn `v2/` mới vào tệp đã khai báo mà vẫn xanh;
+#   * `KT-467` dọn xong thì phải hạ trần (không có trần chết).
+#
+# **Mục tiêu `KT-467`/`KT-468`: tệp này rỗng (0 dòng khai báo)** — mọi mục dưới đây là đường dẫn
+# sẽ đổi khi `git mv v2/* .`. Danh sách này **chính là** danh sách việc path-only của `KT-467`
+# (D2-320 mục 2b: `spec/{abi,kernel}.toml` + 19 mục `[[legacy]]` + 10 dòng `identity.rs` + tools/test).
+#
+# Nhóm lý do:
+#   [L] bảng đường dẫn / dữ liệu chính sách — `KT-467` sửa path-only (0 đổi ngữ nghĩa).
+#   [F] fixture / cây giả trong thư mục tạm, hoặc bảng fixture của máy kiểm — đổi cùng lúc với
+#       người gọi, không phải đường dẫn sản phẩm.
+#   [H] hook git cài vào `.git/hooks` — không `source` được `bin/lib/os-root.sh`; chuỗi tài liệu
+#       cập nhật ở `KT-467`/`KT-468`.
+kernel/vifast-kbuild/src/identity.rs	12	[L] KT-467 sửa 12 literal đường dẫn (D2-320 mục 2b: "10 dòng identity.rs") — danh tính build, phải khớp bố cục mới
+test/mutants.toml	8	[L] manifest đột biến trỏ tệp nguồn bằng đường dẫn gốc repo — KT-467 đổi path-only, giữ nguyên 41 mutant
+test/boot/lib/tap-parity.sh	7	[F] bảng fixture đối chiếu TAP giữa runner và tệp nguồn của chính nó — KT-467 cập nhật cùng bảng
+test/boot/build-rev.sh	6	[L] mẫu include/exclude của build-input (băm nguồn) — đổi path-only ở KT-467, KHÔNG đổi nội dung băm
+tools/mutants.py	5	[F] lệnh oracle của `--selftest` trên cây giả trong tmp — không chạy trên cây thật
+test/rules/counters.toml	4	[L] bảng bằng chứng `scope=` trỏ log trong `agent/` — KT-467 đổi path-only
+test/rules/criteria.toml	4	[L] bảng bằng chứng tiêu chí trỏ log trong `agent/` — KT-467 đổi path-only
+test/rules/selfbreak.sh	4	[F] `git add` trên **bản sao** repo trong tmp (copy_repo) — đường dẫn giả lập bố cục hiện tại
+test/rules/numbers-policy.toml	2	[L] 19 mục `[[legacy]]` — KT-467 đổi path-only, giữ nguyên 100 % 19 mã SHA-256
+test/baseline/b1.1-ratchet.toml	2	[L] trần B1.1 trỏ tệp nguồn kernel — KT-467 đổi path-only
+tools/vifast-agentctl/src/lib.rs	2	[L] đường dẫn `agent/QUEUE.md` để đọc trạng thái task — KT-467 đổi path-only
+tools/git-guard/commit-msg	1	[H] chuỗi tài liệu trỏ `docs/guides/k6-git-guard.md` — hook cài ngoài cây
+tools/git-guard/pre-commit	1	[H] chuỗi tài liệu trỏ `docs/guides/k6-git-guard.md` — hook cài ngoài cây
+tools/git-guard/pre-push	1	[H] chuỗi tài liệu trỏ `docs/guides/k6-git-guard.md` — hook cài ngoài cây
+tools/git-guard/reference-transaction	1	[H] chuỗi tài liệu trỏ `docs/guides/k6-git-guard.md` — hook cài ngoài cây

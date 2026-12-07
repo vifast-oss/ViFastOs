@@ -21,8 +21,14 @@
 # (crates/, 25 crate đã đóng băng ở tag v1-archive).
 set -u
 
-V2_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-REPO_ROOT="$(cd "$V2_ROOT/.." && pwd)"
+# **KT-466 (D2-320 Đợt B)** — **một** chỗ suy gốc (`v2/bin/lib/os-root.sh`): `OS_ROOT` = gốc repo,
+# `OS_SRC` = cây mã (nay `$OS_ROOT/v2`, sau `KT-467` = `$OS_ROOT`). Không đổi giá trị `V2_ROOT`/
+# `REPO_ROOT` cũ ⇒ mọi script/hook đọc hai biến này vẫn thấy y như trước.
+# shellcheck source=lib/os-root.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/os-root.sh"
+os_root_init "$(dirname "${BASH_SOURCE[0]}")"
+V2_ROOT="$OS_SRC"
+REPO_ROOT="$OS_ROOT"
 MANIFEST="$V2_ROOT/Cargo.toml"
 export V2_ROOT REPO_ROOT MANIFEST
 

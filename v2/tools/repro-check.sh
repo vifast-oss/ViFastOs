@@ -18,7 +18,10 @@
 set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$HERE/../.." && pwd -P)"
+# shellcheck source=../../bin/lib/os-root.sh
+. "$HERE/../../bin/lib/os-root.sh"
+os_root_init "$HERE"
+REPO_ROOT="$OS_ROOT"
 BUILD="$HERE/repro-build.sh"
 MODE="normal"
 # **KT-346** — arch của ảnh sản phẩm canonical cần chứng minh tái lập byte (mặc định riscv64).
@@ -101,9 +104,11 @@ copy_tree() {
         # ảnh sản phẩm không cần các script đó). **KT-346**: `v2/user` là nguồn userland sản phẩm
         # (build.rs của cả ba kbin đọc nó) nên **phải** có trong bản sao; `v2/rust-toolchain.toml`
         # là tệp ghim toolchain của dòng OS (nằm trong `VBREV_INPUT_FILES`).
+        # **KT-466** — đường dẫn sao chép suy từ `v2_path` (một chỗ đổi tiền tố, KT-467 không sửa).
         tar -cf - --exclude target --exclude '*/target' "$@" \
-            v2/Cargo.toml v2/Cargo.lock v2/rust-toolchain.toml v2/kernel v2/lib v2/user \
-            v2/tools v2/test/conformance
+            "$(v2_path Cargo.toml)" "$(v2_path Cargo.lock)" "$(v2_path rust-toolchain.toml)" \
+            "$(v2_path kernel)" "$(v2_path lib)" "$(v2_path user)" \
+            "$(v2_path tools)" "$(v2_path test/conformance)"
     ) | (
         cd "$dst" || exit 1
         tar -xf -
