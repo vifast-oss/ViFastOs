@@ -11,8 +11,8 @@ không có manifest, không có lệnh chạy: mỗi lần dùng là sửa tay `
 
 Cơ chế (không bao giờ sửa cây thật — D2-113F)
 --------------------------------------------
-- `kind = "feature"`: chép **bản sao** của cây (`v2/`, `spec/`, `docs/`, `Cargo.toml`) vào
-  `mktemp -d`, rồi lật cfg của **đúng một** đột biến:
+- `kind = "feature"`: chép **bản sao** của cây (`v2/`, `spec/`, `Cargo.toml`) vào `mktemp -d`,
+  rồi lật cfg của **đúng một** đột biến:
       `not(feature = "X")` → `any()`        (nhánh gốc tắt)
       `feature = "X"`     → `all()`          (nhánh đột biến bật)
   Phải có ≥ 1 điểm cfg, nếu không ⇒ `E_STALE` (đột biến đã chết vì mã đổi — sửa manifest).
@@ -43,12 +43,31 @@ Phân loại kết quả
 `--selftest` dựng một cây mini trong `/tmp` và chứng minh **cả 5** kết luận trên (đỏ-trước cho
 chính công cụ): mỗi ca có kỳ vọng riêng, sai kỳ vọng ⇒ exit 1.
 
+Tăng tốc KT-463 (D2-320 §2 — **0 đổi lệnh test, 0 nới ngưỡng**)
+--------------------------------------------------------------
+1. **Bản sao gọn**: bỏ `v2/agent/JOURNAL` (49 MB / 1.366 tệp), `v2/agent/archive`,
+   `v2/agent/reports`, `v2/docs` và `docs/` gốc khỏi `_copy_tree` (trước đây chép + `git add`
+   55 MB × 41 lượt ≈ 2,1 GB). Các thư mục đó **không phải đầu vào build/test** (chính
+   `build-rev.sh` TRỪ `v2/agent/**`, `v2/docs/**` khỏi dấu vân tay; `selfbreak` là `kind=script`
+   nên chạy trên **cây thật**, không phải bản sao). `v2/agent/*.md` còn lại vẫn được chép.
+2. **`--jobs N`** (mặc định `ncpu - 1`): chạy **2 xô** song song — `host-test` và `cần-QEMU`
+   (QEMU ≤ **3** slot, `AGENTS.md` §9). Mỗi slot giữ `CARGO_TARGET_DIR` **riêng, ấm** ở
+   `<repo>/target-task/mut-slot-<n>` (dùng lại giữa các đột biến ⇒ phụ thuộc ngoài + build script
+   không phải biên dịch lại; crate của bản sao vẫn rebuild vì đường dẫn đổi), đồng thời
+   đặt `CARGO_BUILD_JOBS` để tổng số luồng biên dịch không đè phép đo QEMU (`qg_infra` đòi
+   `loadavg_1m ≤ ncpu`). **Không** đổi lệnh test của suite nào.
+3. **Thứ tự in ổn định**: kết quả được gom theo **thứ tự manifest** rồi in (không phụ thuộc
+   thread nào xong trước).
+4. **PATH**: mọi lệnh con nhận `$HOME/.cargo/bin` ở đầu `PATH` nếu có (sự cố `rc=127` khi
+   `cargo` không có trong PATH của phiên chạy).
+
 Chạy
 ----
     python3 v2/tools/mutants.py --root <REPO> --list
     python3 v2/tools/mutants.py --root <REPO> --lint
-    python3 v2/tools/mutants.py --root <REPO> mut-no-irq
-    python3 v2/tools/mutants.py --root <REPO> --all
+    python3 v2/tools/mutants.py --root <REPO> --all [--jobs N]
+    python3 v2/tools/mutants.py --root <REPO> --jobs 4 selfbreak mut-drop-nb-no-waiter
+    python3 v2/tools/mutants.py --root <REPO> mut-no-irq [--jobs 1]
     python3 v2/tools/mutants.py --selftest
 
 Exit: 0 = KILLED (hoặc lint/selftest xanh); 1 = SURVIVED / sai lý do / lint đỏ;
@@ -58,6 +77,8 @@ Exit: 0 = KILLED (hoặc lint/selftest xanh); 1 = SURVIVED / sai lý do / lint �
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import os
 import re
@@ -65,6 +86,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 MANIFEST_REL = "v2/test/mutants.toml"
@@ -72,8 +94,68 @@ CFG_FEATURE = 'feature = "%s"'
 CFG_NOT = 'not(feature = "%s")'
 KINDS = ("feature", "script", "build")
 EXPECTS = ("red", "pass")
-COPY_ENTRIES = ("v2", "spec", "docs")
+# **KT-463** — bản sao chỉ cần **đầu vào build/test**: `v2/` + `spec/` + tệp gốc. `docs/` gốc
+# không tham gia build (và `v2/docs` nằm trong danh sách cắt dưới đây). Giữ đúng thứ tự cũ của
+# `Cargo.toml` v.v. để `# build:`/`rev-gate` trong bản sao không đổi.
+COPY_ENTRIES = ("v2", "spec")
 COPY_FILES = ("Cargo.toml", "rust-toolchain.toml", "AGENTS.md")
+# **KT-463** — đường dẫn (so với gốc repo) của các cây con **nặng mà suite không đọc**:
+#   * `v2/agent/JOURNAL` (~49 MB, 1.366 tệp) — nhật ký; `build-rev.sh` còn TRỪ hẳn khỏi dấu vân tay.
+#   * `v2/agent/archive`, `v2/agent/reports` — lưu trữ/báo cáo, không phải đầu vào biên dịch.
+#   * `v2/docs` — tài liệu; `build-rev.sh` TRỪ `v2/docs/**` khỏi build-inputs.
+# `v2/agent/*.md` còn lại (STATE/BLOCKED/DECISIONS/QUEUE) vẫn chép: rẻ và giữ bản sao giống cũ.
+COPY_SKIP_REL = frozenset(
+    (
+        "v2/agent/JOURNAL",
+        "v2/agent/archive",
+        "v2/agent/reports",
+        "v2/docs",
+    )
+)
+# **KT-463** — suite **mở QEMU**: chỉ những suite này chiếm slot xô QEMU (trần 3, `AGENTS.md` §9).
+# `product-graph` KHÔNG có trong danh sách: nó chạy `product-riscv64.sh --negative feature-graph`,
+# đường đó chỉ kiểm đồ thị feature rồi `exit` **trước** khi mở QEMU (runner ghi rõ trong mã), nên
+# xếp vào xô host. Thêm suite mới mở QEMU ⇒ phải thêm id vào đây (đột biến `product-graph` là ca
+# hồi quy cho việc phân xô đúng).
+QEMU_SUITES = frozenset(
+    (
+        "ktest-aarch64",
+        "ktest-x86_64",
+        "ktest-riscv64",
+        "ktest-iommu",
+        "product-riscv64",
+    )
+)
+QEMU_MAX_PARALLEL = 3  # AGENTS.md §9 — tối đa 3 QEMU song song
+# **KT-463** — **nhóm dùng chung tài nguyên host**: `run-aarch64.sh` và `product-riscv64.sh` cùng
+# dựng TCP server trên `127.0.0.1:45678` (cổng là hằng số **hai phía**, không đổi được — xem
+# `v2/test/boot/lib/env.sh`). `run-x86_64.sh`/`ktest.sh` KHÔNG dùng cổng này. ⇒ mọi đột biến của
+# nhóm phải nằm **cùng một slot** (tuần tự, `product` sau mọi `aarch64`) để hai runner không tranh
+# cổng: `run-aarch64.sh` có chờ cổng, nhưng `product-riscv64.sh` **bind là fail** — va chạm sinh
+# thêm `not ok` trong một lượt vốn đã ĐỎ, tức có thể che một đột biến sống (KILLED giả). Các
+# suite còn lại được **chia đều theo tải** sang mọi slot (một suite-một-làn làm lệch tải thật).
+QEMU_PORT_SHARED = ("ktest-aarch64", "product-riscv64")
+# **KT-463** — trọng số **thời gian tương đối** của từng suite QEMU để chia slot cân bằng
+# (đo trong T0 cùng task, `[ƯL]`; đơn vị giây, chỉ dùng để **xếp lịch** — không ảnh hưởng verdict,
+# không phải số đo nghiệm thu). Suite lạ mặc định `DEFAULT` = chậm như x86 để an toàn đường găng.
+QEMU_COST_S = {
+    "ktest-x86_64": 260,
+    "ktest-iommu": 180,
+    "ktest-riscv64": 90,
+    "ktest-aarch64": 50,
+    "product-riscv64": 26,
+}
+QEMU_COST_DEFAULT = 260
+
+
+def _qemu_cost(mutant):
+    return QEMU_COST_S.get(mutant.get("suite"), QEMU_COST_DEFAULT)
+
+
+# **KT-463** — `cargo` nằm ngoài PATH mặc định của phiên chạy (đo được: `cargo --version` =
+# `command not found`). Mọi lệnh con nhận thư mục này ở đầu PATH nếu nó tồn tại.
+CARGO_BIN_DIR = os.path.join(os.path.expanduser("~"), ".cargo", "bin")
+
 
 
 class ManifestError(Exception):
@@ -283,14 +365,36 @@ KT407_TARGET_LINKS = (
 )
 
 
-def _copy_tree(root, dest):
-    """Bản sao **đủ để harness chạy**: `v2/`, `spec/`, `docs/` + tệp gốc. Bỏ `target/`."""
+def _copy_tree(root, dest, target_dir=None):
+    """Bản sao **đủ để harness chạy**: `v2/`, `spec/`, tệp gốc. Bỏ `target/`, `.git`.
+
+    **KT-463** — bỏ thêm các cây con nặng **không phải đầu vào build/test** (`COPY_SKIP_REL`:
+    `v2/agent/JOURNAL`, `v2/agent/archive`, `v2/agent/reports`, `v2/docs`; `docs/` gốc không còn
+    trong `COPY_ENTRIES`). Nhờ vậy mỗi bản sao còn ~20 MB thay vì ~75 MB, và `git add -A` của
+    `_git_snapshot` không còn quét 1.800 tệp nhật ký × 41 lượt.
+
+    `target_dir` (KT-463) = `CARGO_TARGET_DIR` **của slot** đang chạy; `None` ⇒ như cũ (đọc biến
+    môi trường) để `--selftest` và lời gọi cũ giữ nguyên hành vi.
+    """
     os.makedirs(dest, exist_ok=True)
-    ignore = shutil.ignore_patterns("target", ".git")
+    root_abs = os.path.abspath(root)
+
+    def _ignore(dirpath, names):
+        rel = os.path.relpath(dirpath, root_abs).replace(os.sep, "/")
+        drop = set()
+        for name in names:
+            if name in ("target", ".git"):
+                drop.add(name)
+                continue
+            child = name if rel == "." else rel + "/" + name
+            if child in COPY_SKIP_REL:
+                drop.add(name)
+        return drop
+
     for name in COPY_ENTRIES:
         src = os.path.join(root, name)
         if os.path.isdir(src):
-            shutil.copytree(src, os.path.join(dest, name), ignore=ignore, symlinks=False)
+            shutil.copytree(src, os.path.join(dest, name), ignore=_ignore, symlinks=False)
     for name in COPY_FILES:
         src = os.path.join(root, name)
         if os.path.isfile(src):
@@ -299,7 +403,7 @@ def _copy_tree(root, dest):
     # `vifast-fsutil` ở `<repo>/v2/target/release/` (đường dẫn **cứng**). Khi các slot dùng
     # `CARGO_TARGET_DIR` dùng chung, bản sao không có hai đường dẫn đó ⇒ ĐỎ **giả** vì hạ tầng.
     # Cách tránh đã ghi trong KT-403: trỏ **bản sao** về target dir thật (không sửa cây thật).
-    tgt = os.environ.get("CARGO_TARGET_DIR")
+    tgt = target_dir or os.environ.get("CARGO_TARGET_DIR")
     if tgt and os.path.isdir(tgt):
         for rel in KT407_TARGET_LINKS:
             path = os.path.join(dest, rel)
@@ -473,8 +577,21 @@ def _as_text(chunk):
     return chunk
 
 
-def _run_command(cmd, cwd, timeout):
+def _child_env(extra_env=None):
+    """Môi trường cho **mọi** lệnh suite (giữ nguyên bất biến cũ, thêm PATH của `cargo`).
+
+    **KT-463** — `cargo` không có trong PATH mặc định của phiên chạy (`/opt/homebrew/bin:…`);
+    trước đây suite `cargo test …` chết `rc=127` và bị chấm `E_WRONG-REASON`/`SURVIVED` oan. Luôn
+    chèn `$HOME/.cargo/bin` (nếu tồn tại) vào **đầu** PATH — giống `ktest.sh` đã làm. Không đổi
+    bất kỳ lệnh test nào, chỉ đổi môi trường tìm binary.
+    """
     env = dict(os.environ)
+    if extra_env:
+        env.update({k: str(v) for k, v in extra_env.items() if v is not None})
+    path = env.get("PATH") or os.defpath
+    if os.path.isdir(CARGO_BIN_DIR) and CARGO_BIN_DIR not in path.split(os.pathsep):
+        path = CARGO_BIN_DIR + os.pathsep + path
+    env["PATH"] = path
     env["GIT_OPTIONAL_LOCKS"] = "0"  # git chỉ đọc (build-rev.sh) — không ghi .git
     env.pop("VIFAST_ROLE", None)  # không bao giờ đóng giả lead
     # **KT-403 r2** — chạy trong `v2 nightly`: cha **đã giữ** khoá máy đo và uỷ quyền
@@ -482,6 +599,16 @@ def _run_command(cmd, cwd, timeout):
     # nên chỉ hiểu cờ `off`; nightly chạy tuần tự từng bước nên không có phép đo nào chồng nhau.
     if env.get("V2_MEASURE_LOCK_DELEGATED_BY"):
         env["V2_MEASURE_LOCK"] = "off"
+    return env
+
+
+def _cargo_path():
+    """Đường dẫn `cargo` theo **đúng** PATH mà lệnh con sẽ nhận (rỗng nếu không có)."""
+    return shutil.which("cargo", path=_child_env()["PATH"])
+
+
+def _run_command(cmd, cwd, timeout, extra_env=None):
+    env = _child_env(extra_env)
     t0 = time.time()
     try:
         proc = subprocess.run(
@@ -500,8 +627,14 @@ def _run_command(cmd, cwd, timeout):
         return 124, out, time.time() - t0
 
 
-def run_mutant(root, mutant, suites, args):
-    """Trả `(verdict, rc, marker_ok, detail, elapsed)`."""
+def run_mutant(root, mutant, suites, args, target_dir=None, extra_env=None):
+    """Trả `(verdict, rc, marker_ok, detail, elapsed)`.
+
+    **KT-463** — `target_dir`/`extra_env` là **của slot** đang chạy: bản sao được trỏ về
+    `CARGO_TARGET_DIR` ấm của slot (`target-task/mut-slot-N`) và suite nhận thêm
+    `CARGO_TARGET_DIR`/`CARGO_BUILD_JOBS`/`V2_INFRA_FOREIGN_ALLOW` của slot. `None`/rỗng ⇒ hành
+    vi cũ (dùng cho `--selftest` và lời gọi một đột biến không qua lịch slot).
+    """
     mid = mutant["id"]
     if not mutant.get("wired"):
         return "E_UNWIRED", None, False, mutant.get("why", ""), 0.0
@@ -514,7 +647,9 @@ def run_mutant(root, mutant, suites, args):
     kind = mutant["kind"]
     if kind in ("feature", "build"):
         copy_root = os.path.join(args.scratch, "mut-" + re.sub(r"[^A-Za-z0-9_-]", "_", mid))
-        _copy_tree(root, copy_root)
+        if target_dir:
+            os.makedirs(target_dir, exist_ok=True)
+        _copy_tree(root, copy_root, target_dir)
         if kind == "feature":
             sites = apply_feature(copy_root, mutant["feature"])
             if sites == 0:
@@ -540,7 +675,7 @@ def run_mutant(root, mutant, suites, args):
     else:
         cwd = root
         detail = "cwd=repo (script tự bảo vệ cây thật)"
-    rc, out, elapsed = _run_command(cmd, cwd, args.timeout)
+    rc, out, elapsed = _run_command(cmd, cwd, args.timeout, extra_env)
     marker_ok = re.search(marker, out, re.MULTILINE) is not None
     if mutant["expect"] == "pass":
         verdict = "KILLED" if (rc == 0 and marker_ok) else ("E_WRONG-REASON" if rc == 0 else "SURVIVED")
@@ -555,6 +690,195 @@ def run_mutant(root, mutant, suites, args):
         fh.write(out)
     detail += " rc=%d marker=%s log=%s" % (rc, "ok" if marker_ok else "KHONG", log)
     return verdict, rc, marker_ok, detail, elapsed
+
+
+# --------------------------------------------------------------------------- lịch chạy song song (KT-463)
+
+
+def _is_qemu(mutant):
+    """Đột biến có cần **mở QEMU** không (phân xô theo `suite`, xem `QEMU_SUITES`)."""
+    return mutant.get("suite") in QEMU_SUITES
+
+
+def _plan_slots(selected, jobs, ncpu=None):
+    """Chia việc thành slot song song — **2 xô**: `host-test` / `cần-QEMU` (KT-463).
+
+    Trả `(slots, meta)`, trong đó `slots = [(slot_index, [mutant, ...]), ...]` và `meta` gồm số
+    slot từng xô + `CARGO_BUILD_JOBS` từng xô.
+
+    Bất biến:
+      * `--jobs 1` (hoặc 1 đột biến) ⇒ **đúng 1 slot, đúng thứ tự manifest** (hành vi cũ).
+      * QEMU ≤ `min(QEMU_MAX_PARALLEL, ncpu // 4)` — `AGENTS.md` §9 (≤ 3 QEMU song song). QEMU
+        cần ≥ 2 nhân/slot mới đáng chạy song song (mỗi QEMU 1 nhân + build 1 nhân).
+      * **Nhóm `QEMU_PORT_SHARED` không bị chia giữa hai slot** (hai runner cùng dựng TCP server
+        `127.0.0.1:45678`; va chạm sinh `not ok` trong lượt vốn đã ĐỎ ⇒ nguy cơ KILLED giả).
+        Trong slot đó `product-riscv64` chạy **sau** mọi `ktest-aarch64`.
+      * Host **không** tranh CPU với phép đo QEMU: khi có xô QEMU, số slot host ≤ `ncpu // 6` và
+        `CARGO_BUILD_JOBS` của host = nửa của QEMU. `qg_infra` của `ktest.sh`/`product-riscv64.sh`
+        đòi `loadavg_1m ≤ ncpu` (D2-116) — vượt ngưỡng là phép đo **KHÔNG HỢP LỆ**, đột biến bị
+        chấm `E_WRONG-REASON` oan.
+      * Khi **không** chọn đột biến QEMU nào (vd chạy 3 mục host), host được dùng `--jobs` slot.
+    """
+    ncpu = ncpu or (os.cpu_count() or 2)
+    if jobs <= 1 or len(selected) <= 1:
+        # Một slot: **không** siết luồng biên dịch (đúng như trước KT-463, cargo tự chọn -j);
+        # siết ở đây chỉ làm chậm mà không bảo vệ phép đo nào (chỉ 1 QEMU).
+        loose = max(1, ncpu - 1)
+        return [(1, list(selected))], {
+            "qemu_slots": 0,
+            "host_slots": 1,
+            "qemu_jobs": loose,
+            "host_jobs": loose,
+        }
+    qemu_mutants = [m for m in selected if _is_qemu(m)]
+    host_mutants = [m for m in selected if not _is_qemu(m)]
+    q_slots = 0
+    q_bins = []
+    if qemu_mutants:
+        planned = min(
+            QEMU_MAX_PARALLEL, max(1, ncpu // 4), max(1, jobs - 1), len(qemu_mutants)
+        )
+        # Nhóm dùng chung cổng 45678 là **đơn vị không chia** (đặt ở slot 1, `product` cuối);
+        # các đột biến QEMU còn lại xếp vào slot có **tổng trọng số thời gian** nhỏ nhất
+        # (`QEMU_COST_S`): `ktest-x86_64` nặng gấp ~5 lần `ktest-aarch64`, chia đều theo **số mục**
+        # sẽ để một slot ôm toàn x86 và thành đường găng. Tie-break theo chỉ số slot (ổn định).
+        bins = [[] for _ in range(planned)]
+        loads = [0] * planned
+        port = [m for m in qemu_mutants if m.get("suite") in QEMU_PORT_SHARED]
+        rest = [m for m in qemu_mutants if m.get("suite") not in QEMU_PORT_SHARED]
+        if port:
+            port = [m for m in port if m.get("suite") != "product-riscv64"] + [
+                m for m in port if m.get("suite") == "product-riscv64"
+            ]
+            bins[0].extend(port)
+            loads[0] = sum(_qemu_cost(m) for m in port)
+        # **LPT** (largest-processing-time first): xếp mục **nặng nhất trước** vào slot nhẹ nhất
+        # — với ràng buộc nhóm cổng ở slot 1, đây là cách cân bằng sát tối ưu mà vẫn tất định.
+        for _pos, mutant in sorted(enumerate(rest), key=lambda p: (-_qemu_cost(p[1]), p[0])):
+            index = min(range(planned), key=lambda i: (loads[i], i))
+            bins[index].append(mutant)
+            loads[index] += _qemu_cost(mutant)
+        q_bins = [slot for slot in bins if slot]
+        q_slots = len(q_bins)  # nhóm ít hơn `planned` ⇒ bớt slot rỗng
+    h_slots = 0
+    q_jobs = h_jobs = 1
+    # Ngân sách luồng biên dịch: chừa 2 nhân cho QEMU + tiến trình harness, chia đều.
+    # Mỗi slot QEMU ≤ ncpu/4 luồng build (3 slot ⇒ ≤ 6 luồng): tổng load khi cả 3 slot cùng
+    # build vẫn dưới `ncpu` — điều kiện để `qg_infra` không chấm phép đo KHÔNG HỢP LỆ.
+    if host_mutants:
+        if q_slots == 0:
+            h_slots = min(max(1, jobs), len(host_mutants))
+            h_jobs = max(1, ncpu // max(1, h_slots))
+        else:
+            h_slots = min(max(1, jobs - q_slots), max(1, ncpu // 6), len(host_mutants))
+            base_jobs = max(1, (ncpu - 2) // max(1, q_slots + h_slots))
+            q_jobs = max(1, min(base_jobs, max(1, (ncpu - 2) // 4)))
+            h_jobs = max(1, base_jobs // 2)
+    elif q_slots:
+        base_jobs = max(1, (ncpu - 2) // q_slots)
+        q_jobs = max(1, min(base_jobs, max(1, (ncpu - 2) // 4)))
+    slots = []
+    for index, mutants in enumerate(q_bins, 1):
+        slots.append((index, mutants))
+    if h_slots:
+        start = len(slots)
+        for i in range(h_slots):
+            slots.append((start + i + 1, []))
+        for pos, mutant in enumerate(host_mutants):
+            slots[start + pos % h_slots][1].append(mutant)
+    slots = [slot for slot in slots if slot[1]]
+    return slots, {
+        "qemu_slots": q_slots,
+        "host_slots": h_slots,
+        "qemu_jobs": q_jobs,
+        "host_jobs": h_jobs,
+    }
+
+
+
+def _slot_target(root, index, target_base=None):
+    """`CARGO_TARGET_DIR` **ấm** của slot: `<repo>/target-task/mut-slot-<n>` (KT-463)."""
+    base = target_base or os.path.join(root, "target-task")
+    return os.path.join(base, "mut-slot-%d" % index)
+
+
+def _slot_env(index, meta):
+    """Môi trường riêng của slot: `CARGO_BUILD_JOBS` + ngân sách QEMU lạ cho `qg_infra`."""
+    if index <= meta["qemu_slots"]:
+        env = {"CARGO_BUILD_JOBS": str(meta["qemu_jobs"])}
+        if meta["qemu_slots"] > 1:
+            try:
+                current = int(os.environ.get("V2_INFRA_FOREIGN_ALLOW") or 0)
+            except ValueError:
+                current = 0
+            # Cổng T1/T2 đặt 2 cho 3 làn QEMU (`gate.sh`); ở đây là các slot QEMU anh em.
+            env["V2_INFRA_FOREIGN_ALLOW"] = str(max(current, meta["qemu_slots"] - 1))
+        return env
+    return {"CARGO_BUILD_JOBS": str(meta["host_jobs"])}
+
+
+def _run_parallel(root, selected, suites, args, jobs=1, target_base=None):
+    """Chạy `selected` trên các slot song song, **in kết quả đúng thứ tự manifest**.
+
+    Mỗi slot giữ `CARGO_TARGET_DIR` riêng (ấm giữa các đột biến của slot). Kết quả được gom theo
+    id rồi in khi **tiền tố đã xong** — log ổn định/so sánh được giữa hai lượt chạy, không phụ
+    thuộc thread nào xong trước (KT-463).
+
+    Trả `(results, meta, slot_count)`; `results[id] = (verdict, rc, marker_ok, detail, elapsed)`.
+    """
+    slots, meta = _plan_slots(selected, jobs)
+    results = {}
+    errors = []
+    lock = threading.Lock()
+    next_index = [0]
+
+    def _emit_locked():
+        while next_index[0] < len(selected):
+            mutant = selected[next_index[0]]
+            item = results.get(mutant["id"])
+            if item is None:
+                return
+            verdict, _rc, _mk, detail, elapsed = item
+            print(
+                "%s - %s: %s (%.1f s) %s"
+                % (
+                    "ok" if verdict == "KILLED" else "not ok",
+                    mutant["id"],
+                    verdict,
+                    elapsed,
+                    detail,
+                ),
+                flush=True,
+            )
+            next_index[0] += 1
+
+    def _worker(index, mutants, slot_env):
+        target = _slot_target(root, index, target_base)
+        for mutant in mutants:
+            try:
+                item = run_mutant(root, mutant, suites, args, target, slot_env)
+            except BaseException as exc:  # noqa: BLE001 — dội lỗi ra main sau khi join
+                with lock:
+                    errors.append(exc)
+                return
+            with lock:
+                results[mutant["id"]] = item
+                _emit_locked()
+
+    threads = []
+    for index, mutants in slots:
+        thread = threading.Thread(
+            target=_worker,
+            args=(index, mutants, _slot_env(index, meta)),
+            name="mut-slot-%d" % index,
+        )
+        thread.start()
+        threads.append(thread)
+    for thread in threads:
+        thread.join()
+    if errors:
+        raise errors[0]
+    return results, meta, len(slots)
 
 
 # --------------------------------------------------------------------------- selftest
@@ -584,6 +908,10 @@ exit 0
 ORACLE_GREEN = "#!/usr/bin/env bash\necho 'ok 1 - demo'\nexit 0\n"
 
 ORACLE_WRONG = "#!/usr/bin/env bash\necho 'lỗi hạ tầng khác'\nexit 1\n"
+
+# **KT-463** — oracle cho ca "thứ tự in song song": tham số là số giây ngủ, dùng để **ép** thứ tự
+# hoàn thành lệch thứ tự manifest (ca `_selftest_parallel_order`).
+MINI_SLEEP = "#!/usr/bin/env bash\nsleep \"${1:-0}\"\necho 'ok 1 - ngu demo'\nexit 0\n"
 
 # `kind = "build"`: đột biến nằm sau `--cfg` do `build.rs` cấp ⇒ oracle đọc **bản sao** của
 # `build.rs` và chỉ ĐỎ khi bản vá đã bật nhánh đột biến (`if true {`).
@@ -725,12 +1053,27 @@ def _mini_tree(base):
         fh.write('[package]\nname = "vifast-plat-demo"\nversion = "0.1.0"\n')
     for name, body in (("oracle-red.sh", ORACLE_RED), ("oracle-green.sh", ORACLE_GREEN),
                        ("oracle-wrong.sh", ORACLE_WRONG),
-                       ("oracle-build.sh", ORACLE_BUILD)):
+                       ("oracle-build.sh", ORACLE_BUILD),
+                       ("sleep.sh", MINI_SLEEP)):
         path = os.path.join(base, "v2", "test", "oracle", name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(body)
         os.chmod(path, 0o755)
+    # **KT-463** — cây con **nặng** phải bị `_copy_tree` loại, còn `v2/agent/*.md` + tệp build/test
+    # phải được giữ. `docs/` gốc không còn trong `COPY_ENTRIES` (ca `_selftest_copy_guard` kiểm).
+    for rel, body in (
+        ("v2/agent/JOURNAL/kt99.log", "nhat-ky\n"),
+        ("v2/agent/archive/cu.md", "luu-tru\n"),
+        ("v2/agent/reports/r.md", "bao-cao\n"),
+        ("v2/agent/STATE.md", "trang-thai\n"),
+        ("v2/docs/k6-machine-rules.md", "luat\n"),
+        ("docs/v2/ViFastOS-v2-thiet-ke.md", "thiet-ke\n"),
+    ):
+        path = os.path.join(base, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(body)
 
 
 def _hash_tree(root):
@@ -750,6 +1093,113 @@ class _Args:
     def __init__(self, scratch, timeout):
         self.scratch = scratch
         self.timeout = timeout
+
+
+def _selftest_copy_guard(mini, base):
+    """**KT-463** — bản sao **không** chứa cây nặng, **có** tệp build/test + `v2/agent/*.md`.
+
+    Đây là đỏ-trước cho rủi ro lớn nhất của việc cắt bản sao: cắt quá tay ⇒ suite thiếu đầu vào.
+    """
+    out = os.path.join(base, "copy-check")
+    _copy_tree(mini, out)
+    bad = []
+    for rel in ("v2/agent/JOURNAL", "v2/agent/archive", "v2/agent/reports", "v2/docs", "docs"):
+        if os.path.lexists(os.path.join(out, rel)):
+            bad.append("còn %s" % rel)
+    for rel in (
+        "v2/agent/STATE.md",
+        "v2/kernel/vifast-plat-demo/src/lib.rs",
+        "v2/kernel/vifast-plat-demo/build.rs",
+        "v2/test/oracle/oracle-red.sh",
+        "v2/test/oracle/sleep.sh",
+    ):
+        if not os.path.isfile(os.path.join(out, rel)):
+            bad.append("thiếu %s" % rel)
+    return (not bad, "; ".join(bad) or "bỏ 5 cây nặng, giữ tệp build/test")
+
+
+def _selftest_parallel_order(mini, base):
+    """**KT-463** — kết quả in **đúng thứ tự manifest** dù thread hoàn thành lệch thứ tự."""
+    suites = {
+        "cham": {"id": "cham", "command": "bash v2/test/oracle/sleep.sh 0.5",
+                 "marker": "^ok 1"},
+        "nhanh": {"id": "nhanh", "command": "bash v2/test/oracle/sleep.sh 0",
+                  "marker": "^ok 1"},
+    }
+    chosen = [
+        {"id": "ngu-cham", "kind": "script", "suite": "cham", "expect": "pass", "wired": True},
+        {"id": "ngu-nhanh-1", "kind": "script", "suite": "nhanh", "expect": "pass", "wired": True},
+        {"id": "ngu-nhanh-2", "kind": "script", "suite": "nhanh", "expect": "pass", "wired": True},
+        {"id": "ngu-nhanh-3", "kind": "script", "suite": "nhanh", "expect": "pass", "wired": True},
+    ]
+    scratch = os.path.join(base, "order-scratch")
+    os.makedirs(scratch)
+    case_args = _Args(scratch, 30)
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        results, meta, slot_count = _run_parallel(
+            mini, chosen, suites, case_args, jobs=3, target_base=os.path.join(base, "slots")
+        )
+    printed = []
+    for line in buf.getvalue().splitlines():
+        if line.startswith(("ok ", "not ok ")):
+            printed.append(line.split(" - ", 1)[1].split(":", 1)[0])
+    want = [m["id"] for m in chosen]
+    verdicts = [results.get(m["id"], ("?",))[0] for m in chosen]
+    ok = printed == want and all(v == "KILLED" for v in verdicts)
+    return ok, "in=%r muốn=%r slots=%d qemu=%d host=%d" % (
+        printed, want, slot_count, meta["qemu_slots"], meta["host_slots"])
+
+
+def _selftest_buckets():
+    """**KT-463** — phân xô QEMU đúng, trần ≤ 3 slot, nhóm cổng 45678 **không** bị chia."""
+    cases = (
+        ("ktest-riscv64", True),
+        ("ktest-iommu", True),
+        ("product-riscv64", True),
+        ("product-graph", False),
+        ("core-host", False),
+        ("selfbreak", False),
+    )
+    bad = [sid for sid, want in cases if _is_qemu({"suite": sid}) != want]
+    fake = [{"id": "q%d" % i, "suite": "ktest-riscv64", "wired": True} for i in range(10)]
+    slots, meta = _plan_slots(fake, 64, ncpu=64)
+    if meta["qemu_slots"] > QEMU_MAX_PARALLEL:
+        bad.append("qemu_slots=%d>%d" % (meta["qemu_slots"], QEMU_MAX_PARALLEL))
+    if any(len(slot[1]) == 0 for slot in slots):
+        bad.append("slot rỗng")
+    # Kịch bản giống `--all`: 7 aarch64 + 1 product (cùng cổng 45678) + 8 x86 + 7 riscv/iommu.
+    # Nhóm cổng phải nằm trọn một slot, nếu không hai runner cùng bind 127.0.0.1:45678 ⇒
+    # `mut-no-netsrv` đỏ oan (E_WRONG-REASON) — đúng lỗi mà ca này chặn hồi quy.
+    fake2 = []
+    for suite, count in (
+        ("ktest-aarch64", 7),
+        ("product-riscv64", 1),
+        ("ktest-x86_64", 8),
+        ("ktest-riscv64", 6),
+        ("ktest-iommu", 1),
+    ):
+        for i in range(count):
+            fake2.append({"id": "%s-%d" % (suite, i), "suite": suite, "wired": True})
+    slots2, meta2 = _plan_slots(fake2, 64, ncpu=64)
+    port_slots = set()
+    for index, mutants in slots2:
+        for mutant in mutants:
+            if mutant["suite"] in QEMU_PORT_SHARED:
+                port_slots.add(index)
+    if len(port_slots) != 1:
+        bad.append("nhóm cổng 45678 chia %d slot: %r" % (len(port_slots), sorted(port_slots)))
+    if meta2["qemu_slots"] > QEMU_MAX_PARALLEL:
+        bad.append("qemu_slots2=%d>%d" % (meta2["qemu_slots"], QEMU_MAX_PARALLEL))
+    # Cân bằng theo **trọng số thời gian**: lệch > 1,5× trung bình ⇒ một slot ôm toàn suite nặng
+    # (đúng lỗi chia-đều-theo-số-mục mà `QEMU_COST_S` sửa).
+    loads = {index: sum(_qemu_cost(m) for m in mutants) for index, mutants in slots2}
+    if loads:
+        mean = sum(loads.values()) / float(len(loads))
+        if max(loads.values()) > mean * 1.5:
+            bad.append("lệch tải %r (trung bình %.0f)" % (sorted(loads.values()), mean))
+    return (not bad, "sai=%r qemu_slots=%d/%d tải=%r"
+            % (bad, meta["qemu_slots"], meta2["qemu_slots"], sorted(loads.values())))
 
 
 def run_selftest(root, args):
@@ -794,7 +1244,26 @@ def run_selftest(root, args):
         ),
         ("lệnh xanh: cả hai vế đều str", "printf 'XANH\\n'", 10.0, 0, "XANH"),
     ]
-    total = len(cases) + len(run_cases) + 1
+    # **KT-463** — ba ca đỏ-trước cho tăng tốc: cắt bản sao đúng phạm vi, thứ tự in song song ổn
+    # định, phân xô QEMU ≤ 3. Ca "cây thật không bị sửa" ở cuối chạy **sau** các ca này.
+    extra_cases = [
+        (
+            "bản sao: loại JOURNAL/archive/reports/v2-docs/docs, giữ tệp build/test",
+            _selftest_copy_guard,
+            (mini, base),
+        ),
+        (
+            "lịch song song: in đúng thứ tự manifest dù thread xong lệch",
+            _selftest_parallel_order,
+            (mini, base),
+        ),
+        (
+            "phân xô: QEMU ≤ %d slot, product-graph là host" % QEMU_MAX_PARALLEL,
+            _selftest_buckets,
+            (),
+        ),
+    ]
+    total = len(cases) + len(run_cases) + len(extra_cases) + 1
     fail = 0
     print("== mutants — SELFTEST (cây mini %s) ==" % mini)
     for i, (mid, want, label) in enumerate(cases, 1):
@@ -817,6 +1286,13 @@ def run_selftest(root, args):
         )
         if not ok:
             print("#    chi tiết: out=%r" % (out,))
+            fail += 1
+    first_extra = len(cases) + len(run_cases) + 1
+    for i, (label, fn, fn_args) in enumerate(extra_cases, first_extra):
+        ok, detail = fn(*fn_args)
+        print("%s %d - %s => %s" % ("ok" if ok else "not ok", i, label, "ĐÚNG" if ok else "SAI"))
+        if not ok:
+            print("#    chi tiết: %s" % detail)
             fail += 1
     after = _hash_tree(mini)
     ok = before == after
@@ -846,9 +1322,20 @@ def main(argv):
     ap.add_argument("--dry-run", action="store_true", help="in việc sẽ làm, không thực thi")
     ap.add_argument("--selftest", action="store_true", help="đỏ-trước cho chính công cụ")
     ap.add_argument("--timeout", type=float, default=1800.0, help="timeout mỗi đột biến (giây)")
+    ap.add_argument(
+        "--jobs",
+        type=int,
+        default=max(1, (os.cpu_count() or 2) - 1),
+        help="số slot chạy song song (mặc định: ncpu-1; QEMU tối đa 3 slot theo AGENTS §9)",
+    )
     ap.add_argument("--keep", action="store_true", help="giữ bản sao/log sau khi chạy")
     ap.add_argument("--verbose", action="store_true", help="in cả log đường dẫn")
-    ap.add_argument("name", nargs="?", default=None, help="id đột biến cần chạy")
+    ap.add_argument(
+        "name",
+        nargs="*",
+        default=[],
+        help="id đột biến cần chạy (có thể nhiều id; mặc định: không chọn)",
+    )
     args = ap.parse_args(argv)
 
     if args.root is None:
@@ -890,27 +1377,73 @@ def main(argv):
         print("mutants: cần `--list`, `--lint`, `--all`, `--selftest` hoặc <id>", file=sys.stderr)
         return 2
 
-    selected = data["mutant"] if args.all else [m for m in data["mutant"] if m["id"] == args.name]
+    # **KT-463** — chọn được **nhiều id** trong một lượt (vẫn in theo thứ tự manifest): cần cho
+    # T0 chạy một tập đại diện 3–4 đột biến qua lịch song song mà không phải chạy `--all`.
+    if args.all:
+        selected = data["mutant"]
+    else:
+        wanted = set(args.name)
+        selected = [m for m in data["mutant"] if m["id"] in wanted]
+        missing = sorted(wanted - {m["id"] for m in selected})
+        if missing:
+            print("mutants: id lạ %r" % (missing,), file=sys.stderr)
+            return 2
     if not selected:
-        print("mutants: id lạ %r" % args.name, file=sys.stderr)
+        print("mutants: không chọn đột biến nào", file=sys.stderr)
         return 2
     unwired = [m["id"] for m in selected if not m.get("wired")]
+    if args.jobs < 1:
+        print("mutants: --jobs phải ≥ 1 (nhận %r)" % (args.jobs,), file=sys.stderr)
+        return 2
     if args.dry_run:
+        slots, meta = _plan_slots(selected, args.jobs)
         for m in selected:
             print(
-                "# dry-run %s: kind=%s suite=%s expect=%s wired=%s"
-                % (m["id"], m.get("kind"), m.get("suite"), m.get("expect"), m.get("wired"))
+                "# dry-run %s: kind=%s suite=%s expect=%s wired=%s xo=%s"
+                % (
+                    m["id"],
+                    m.get("kind"),
+                    m.get("suite"),
+                    m.get("expect"),
+                    m.get("wired"),
+                    "qemu" if _is_qemu(m) else "host",
+                )
             )
-        print("# dry-run: %d đột biến, %d chưa nối" % (len(selected), len(unwired)))
+        print(
+            "# dry-run: %d đột biến, %d chưa nối — jobs=%d slots=%d qemu=%d host=%d"
+            % (
+                len(selected),
+                len(unwired),
+                args.jobs,
+                len(slots),
+                meta["qemu_slots"],
+                meta["host_slots"],
+            )
+        )
         return 3 if unwired else 0
+
+    # **KT-463** — chỉ chặn khi lệnh cần `cargo` mà PATH không có nó (lỗi `rc=127` trước đây bị
+    # chấm như đỏ của bộ kiểm). `selfbreak` (thuần bash/python) vẫn chạy được trên máy không Rust.
+    if any("cargo" in suites[m["suite"]]["command"] or "v2/test/boot/" in suites[m["suite"]]["command"]
+           for m in selected) and _cargo_path() is None:
+        print(
+            "mutants: KHÔNG thấy `cargo` trong PATH (đã thử %s) — không chạy để tránh rc=127 "
+            "bị chấm oan" % CARGO_BIN_DIR,
+            file=sys.stderr,
+        )
+        return 2
 
     scratch = tempfile.mkdtemp(prefix="kt403-mutants-", dir="/tmp")
     args.scratch = scratch
-    rc_total = 0
-    killed = survived = wrong = stale = 0
+    t_start = time.time()
     try:
+        results, meta, slot_count = _run_parallel(
+            args.root, selected, suites, args, args.jobs
+        )
+        rc_total = 0
+        killed = survived = wrong = stale = 0
         for m in selected:
-            verdict, _rc, _mk, detail, elapsed = run_mutant(args.root, m, suites, args)
+            verdict = results[m["id"]][0]
             if verdict == "KILLED":
                 killed += 1
             elif verdict == "SURVIVED":
@@ -924,13 +1457,28 @@ def main(argv):
                 rc_total = 2
             elif verdict == "E_UNWIRED":
                 rc_total = 3
-            print(
-                "%s - %s: %s (%.1f s) %s"
-                % ("ok" if verdict == "KILLED" else "not ok", m["id"], verdict, elapsed, detail)
-            )
+        wall = time.time() - t_start
         print(
-            "# mutants: chạy=%d killed=%d survived=%d wrong-reason=%d stale=%d chưa-nối=%d"
-            % (len(selected), killed, survived, wrong, stale, len(unwired))
+            "# mutants: jobs=%d qemu-slots=%d host-slots=%d chạy=%d killed=%d survived=%d"
+            " wrong-reason=%d stale=%d chưa-nối=%d wall=%.1f s"
+            % (
+                args.jobs,
+                meta["qemu_slots"],
+                meta["host_slots"],
+                len(selected),
+                killed,
+                survived,
+                wrong,
+                stale,
+                len(unwired),
+                wall,
+            ),
+            flush=True,
+        )
+        print(
+            "# target: slots=%s (CARGO_TARGET_DIR ấm; xoá: rm -rf target-task/mut-slot-*)"
+            % os.path.join(args.root, "target-task", "mut-slot-*"),
+            flush=True,
         )
     finally:
         if args.keep:
