@@ -1,0 +1,9 @@
+# T2 gate --fast trên b704ddc0 (86 bước) — trích từ log cổng
+ok - ktest-iommu smp=1 boot 1 (4 TAP, 1s) log /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//v2run.63kZCd/k3-ktest/ktest-iommu-smp1-1.log
+# ktest-iommu 1    1     4/4       PASS     /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//v2run.63kZCd/k3-ktest/ktest-iommu-smp1-1.log 
+--- QEMU product-general nhiều dịch vụ (KT-449)
+# product-general: checks=12 fails=0 logdir=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//v2run.63kZCd/kt449-product-general.63512
+--- QEMU product-general nhiều dịch vụ (KT-449): OK
+# step-time QEMU product-general nhiều dịch vụ (KT-449) 54170 ms
+# gate-steps registered=86 ran=86 skipped=0 failed=0
+v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)

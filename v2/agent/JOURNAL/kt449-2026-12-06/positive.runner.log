@@ -1,0 +1,13 @@
+ok 1 - boot: 'ok 1 - k3 boot'
+ok 2 - boot: không PANIC
+ok 3 - fs: mount ok (dòng 133)
+ok 4 - vishell: chạy kịch bản (dòng 142)
+ok 5 - bigfile: 4 KiB ok=1 (dòng 158)
+ok 6 - ns: lookup name=net ok=1 (dòng 161)
+ok 7 - general: mappings_peak=83 > 64 (trần Mission)
+ok 8 - general: bytes=635088
+ok 9 - general: ok=1
+ok 10 - netsrv: không thoát (u-mode_exit=-1)
+ok 11 - netsrv: daemon, không unregister
+ok 12 - budget: .corespace=643408 ≥ 635088 B (Machine<UntypedStore> NOLOAD)
+# product-general: checks=12 fails=0 logdir=/Users/mps/dvchd/ViFastOs/v2/agent/JOURNAL/kt449-2026-12-06

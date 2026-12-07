@@ -1,0 +1,73 @@
+   Compiling vifast-kbin-riscv64 v0.1.0 (/Users/mps/dvchd/ViFastOs/v2/kernel/vifast-kbin-riscv64)
+   Compiling vifast-plat-riscv64 v0.1.0 (/Users/mps/dvchd/ViFastOs/v2/kernel/vifast-plat-riscv64)
+warning: function `ranges_save` is never used
+   --> vifast-plat-riscv64/src/user.rs:282:15
+    |
+282 | pub(crate) fn ranges_save() -> UserRanges {
+    |               ^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `ranges_restore` is never used
+   --> vifast-plat-riscv64/src/user.rs:289:15
+    |
+289 | pub(crate) fn ranges_restore(saved: &UserRanges) {
+    |               ^^^^^^^^^^^^^^
+
+warning: function `enter_loaded` is never used
+   --> vifast-plat-riscv64/src/user.rs:296:15
+    |
+296 | pub(crate) fn enter_loaded(loaded: &LoadedInit, tf: &mut TrapFrame) {
+    |               ^^^^^^^^^^^^
+
+warning: static `USER_KERNEL_CTX` is never used
+   --> vifast-plat-riscv64/src/user.rs:610:12
+    |
+610 |     static USER_KERNEL_CTX: [u64; 16];
+    |            ^^^^^^^^^^^^^^^
+
+warning: type alias `CoreVm` is never used
+  --> vifast-plat-riscv64/src/user/mem.rs:38:6
+   |
+38 | type CoreVm = <vifast_core::StaticStore as vifast_core::KernelStore>::Vm;
+   |      ^^^^^^
+
+warning: method `snapshot_into` is never used
+  --> vifast-plat-riscv64/src/user_ranges.rs:38:19
+   |
+22 | impl UserRanges {
+   | --------------- method in this implementation
+...
+38 |     pub(crate) fn snapshot_into(&self, dst: &UserRanges) {
+   |                   ^^^^^^^^^^^^^
+
+warning: `vifast-plat-riscv64` (lib) generated 6 warnings
+warning: vifast-kbin-riscv64@0.1.0: KT-89 build identity algo=kt134-v5 inputs=7ea73c1f8660bfb7 dirty=0 rev=198124ad6afe
+warning: vifast-kbin-riscv64@0.1.0: KT-404 init.elf 12648 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 child.elf 36576 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 inv.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 memsrv.elf 8560 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 client.elf 8560 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 capa_server.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 capa_client.elf 8568 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ring_server.elf 12640 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ring_client.elf 12720 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 con_client.elf 8928 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_a.elf 8520 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_b.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_c.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_d.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_server.elf 13936 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_a.elf 8528 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_b.elf 8528 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_c.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_d.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ipc_client.elf 18584 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ipc_server.elf 9040 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netcli.elf 9000 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netsrv.elf 9008 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 fpu.elf 6016 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 procsrv.elf 12640 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 shell.elf 13776 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 iommu_user.elf 14488 B
+    Finished `release` profile [optimized] target(s) in 18.70s
