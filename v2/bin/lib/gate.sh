@@ -88,6 +88,21 @@ v2_preflight_t2() {
 
 do_gate_fast() {
     local fails
+    # **KT-464 (D2-320 mục 5, AGENTS §6.3)** — **tái dùng bằng chứng** cho selftest harness THUẦN:
+    # T1 (`gate --dev`) **bật** (vòng lặp phát triển: `bin/test/tools` không đổi ⇒ dùng lại bằng
+    # chứng, in `REUSED (hash=…)`); T2 (`gate --fast`) **tắt** — T2 là **bằng chứng nghiệm thu**
+    # trên ứng viên tích hợp, phải chạy **mọi** bước (không tái dùng bất kỳ kết quả cũ). Tắt ở cả
+    # hai tầng bằng `v2 gate --fast --no-cache` (bắt buộc cho bàn giao). Lý do chọn "bật T1/tắt
+    # T2": T1 không phải phép đo và không thay tiêu chí nghiệm thu (AGENTS §6.1); đổi lại T1 nhanh
+    # ~2–3 phút. Ở T2, 21 bước selftest harness chỉ chiếm ~120 s trong làn nền — bật cache ở T2 sẽ
+    # **giảm giá trị bằng chứng** mà gần như không giảm wall-clock, nên tắt là lựa chọn đúng.
+    if [ "${V2_TIER:-t2}" = "t1" ]; then
+        V2_CACHE_ENABLE="${V2_CACHE_ENABLE:-1}"
+    else
+        V2_CACHE_ENABLE="${V2_CACHE_ENABLE:-0}"
+    fi
+    export V2_CACHE_ENABLE
+    v2_cache_begin
     # **F7 (audit hạ tầng 2026-11-28)** — cổng có thể chạy tới **3 QEMU song song** ở các làn đuôi
     # (`sau5` + `sau6`, AGENTS §9), nên guard của làn này thấy QEMU của làn kia là "lạ". Cho phép
     # tối đa 3 (mặc định ngoài cổng là 1, tức đo độc quyền) — **không** tha QEMU mồ côi `ppid=1`,
@@ -128,10 +143,12 @@ do_gate_fast() {
     #           chậm ⇒ kill rơi sau pha 7 ⇒ `records=13` đỏ oan. Vì vậy 49/50 **không** chạy cạnh
     #           QEMU nào khác (đây là lý do vẫn giữ một pha tuần tự ngắn); 49 trước 50 vì cùng
     #           `$V2_RUN_TMP/kt75-persist`.
-    #   sau2  — `44 selftest runner ktest` + `45 selftest qemu guard`: **cùng một ảnh sản phẩm**
-    #           `vifast-kbin-riscv64` do 44 dựng ở rev-gate, nên 45 phải **sau** 44 ⇒ cùng làn.
-    #           44 sửa `v2/test/boot/expected.txt` (~1 s, trả lại + sha256) — không bước nào ở
-    #           làn đuôi khác đọc tệp đó (đã `grep` mọi runner QEMU: chỉ `ktest.sh`/`selftest.sh`).
+    #   sau2  — **KT-464**: `68 matrix 9 ảnh test` → `44 selftest runner ktest` → `45 qemu guard`
+    #           → `56 aarch64`. 44 **dùng lại log** do 68 sinh (0 boot) và 45 đọc ảnh
+    #           `vifast-kbin-ktest-base` do 68 dựng ⇒ bắt buộc **sau** 68, cùng làn. 44 sửa
+    #           `v2/test/boot/expected.txt` (~1 s, trả lại + sha256) — không bước nào ở làn đuôi
+    #           khác đọc tệp đó (đã `grep` mọi runner QEMU: chỉ `ktest.sh`/`selftest.sh`). 56 được
+    #           xếp vào làn này (thay vì làn riêng `sau5`) để giữ đúng **trần 3 làn QEMU** §9.
     #   sau3  — `51 selfbreak`: **chỉ đọc**: băm `v2/bin/v2`, `v2/tools/verify-numbers.py`,
     #           `v2/docs/k6-machine-rules.md`, `v2/test/rules/**` trước/sau + dựng bản copy bằng
     #           `git ls-files`/`git show` (đọc index/HEAD worktree chính). Không bước nào ở làn
@@ -139,50 +156,64 @@ do_gate_fast() {
     #           **worktree tạm** — `neg-test.sh:25`) ⇒ chạy song song an toàn.
     #   sau4  — ba ca âm git-guard (52,53,54): chỉ dùng `git worktree add` + nhánh tạm + bare repo
     #           trong `mktemp`; cùng làn để không hai tiến trình cùng sửa worktree/branch của repo.
-    #   sau5  — QEMU aarch64 (56) + virtio-net (57): **cùng bind `127.0.0.1:45678`** (server TCP
-    #           của runner) ⇒ bắt buộc tuần tự trong **một** làn; 56 trước 57 như cũ.
-    #   sau6  — QEMU x86_64 (59) + virtio-input (60) + virtio-gpu (63): mỗi bước ghi
-    #           `$V2_RUN_TMP`/`kernel/target` riêng, không bind cổng host; cargo tự khoá
-    #           `kernel/target` nên build xen kẽ **không** đua tệp.
+    #   sau5  — **KT-464: đã bỏ** làn này. Bản cũ chỉ chứa `56 aarch64` + `57 virtio-net`
+    #           (`57` đã gỡ ở KT-421c); `56` nay nằm ở `sau2` (xem trên) để tổng số làn QEMU vẫn
+    #           là **3** (sau2, sau6, sau7) — trần AGENTS §9.
+    #   sau6  — QEMU x86_64 (`target-x64`): `59` → `79` → `87`. Ba bước **cùng một target dir**
+    #           nên build của bước sau dùng lại phần đã build của bước trước (không đua `.cargo-lock`
+    #           với làn riscv64 nào).
+    #   sau7  — QEMU riscv64 ảnh **sản phẩm** (`target-rv2`): `60` → `63` → `88` → `90` → `91` →
+    #           `92`. Trước KT-464 sáu bước này nằm nối tiếp ở `sau6` cùng bốn bước x86_64.
     #
-    # QEMU đồng thời tối đa = 3 (sau2, sau5, sau6) — đúng trần AGENTS §9; selfbreak/git-guard
+    # QEMU đồng thời tối đa = 3 (sau2, sau6, sau7) — đúng trần AGENTS §9; selfbreak/git-guard
     # không chạy QEMU.
     lane_step main 41 "L0 test" step_l0
     lane_step main 42 "L0 kernel workspace (KT-148)" step_l0_kernel
     lane_step main 43 "L1 (sim 1.000 seed)" step_l1
+    # **KT-464 (D2-320 mục 1+3)** — **ba làn QEMU** (tôn trọng trần §9: ≤ 3 QEMU **đồng thời**):
+    #   sau2 — riscv64 ảnh kiểm, `CARGO_TARGET_DIR=kernel/target-rv`:
+    #          68 matrix 9 ảnh (`ktest.sh 1 1`, T2-only) → 44 selftest runner **dùng lại log của 68**
+    #          (0 boot, < 10 s) → 45 guard (cùng ảnh `vifast-kbin-ktest-base` do 68 dựng ⇒ phải sau 68)
+    #          → 56 aarch64 (`target-a64`, khác dir nên không đua `.cargo-lock` với làn này).
+    #   sau6 — x86_64 (`target-x64`): 59 → 79 → 87 (87 dựng cả x64 lẫn a64 trong dir của nó).
+    #   sau7 — riscv64 ảnh sản phẩm (`target-rv2`, tách khỏi `target-rv` vì **hai làn chạy song
+    #          song**: chung dir thì `.cargo-lock` nối chúng thành tuần tự, đúng nút cổ chai cũ):
+    #          60 input → 63 gpu → 88 product-all → 90 vishell → 91 product-general → 92 iommu.
+    # Trước KT-464: **9 bước QEMU nối tiếp** trong một làn `sau6` (~664 s) + 44 tự boot 9 ảnh
+    # (~353 s). Sau: ba làn ~290–390 s, chạy **song song**.
+    lane_step sau2 68 "QEMU matrix 9 ảnh test (KT-464: boot thật, lưu log)" step_ktest_matrix
     lane_step sau2 44 "selftest runner ktest (KT-54)" step_selftest_ktest
     lane_step sau2 45 "selftest qemu guard (KT-78)" step_guard
+    lane_step sau2 56 "QEMU aarch64 (K4' bước 3)" step_aarch64
     lane_step main 46 "selftest pre-measure (KT-95)" step_pre_measure
     lane_step main 47 "selftest pin-artifact (KT-84)" step_pin_artifact
     lane_step main 48 "algo= nghiêm ngặt ở đường đo (KT-145)" step_algo_strict
     lane_step sau 49 "selftest persist đỏ-trước (KT-75)" step_persist_red
     lane_step sau 50 "cắt điện giữa lúc ghi (KT-136)" step_persist_crash
     lane_step B 89 "selftest validator rng (KT-423j)" step_rng_red
-    lane_step sau6 90 "QEMU vishell + u1b-demo (KT-424)" step_vishell_run
+    lane_step sau7 90 "QEMU vishell + u1b-demo (KT-424)" step_vishell_run
     lane_step sau3 51 "selfbreak 5 luật K6 (KT-80)" step_selfbreak
     lane_step sau4 52 "ca âm git-guard (KT-85)" step_neg1
     lane_step sau4 53 "ca âm git-guard song song (R5)" step_neg2
     lane_step sau4 54 "ca âm git-guard b (KT-85b)" step_neg3
-    lane_step sau5 56 "QEMU aarch64 (K4' bước 3)" step_aarch64
     lane_step main 58 "kiểm máy --cfg test (KT-256)" step_no_cfg_test
     lane_step sau6 59 "QEMU x86_64 (K5' bước 1)" step_x86_64
-    lane_step sau6 60 "QEMU virtio-input (KT-255)" step_input_run
+    lane_step sau7 60 "QEMU virtio-input (KT-255)" step_input_run
     lane_step B 61 "selftest validator input (KT-255)" step_input_red
     lane_step B 62 "selftest validator cfg-test (KT-256)" step_no_cfg_test_red
-    lane_step sau6 63 "QEMU virtio-gpu (KT-263)" step_gpu_run
-    # **KT-333c** — id **79**, làn **sau6** (xem chú thích làn: bước **mở QEMU + ghi
-    # `kernel/target`** không được nằm ở làn nền chỉ-đọc; đo được 21 s nên vào T2, và T1 bỏ qua).
+    lane_step sau7 63 "QEMU virtio-gpu (KT-263)" step_gpu_run
+    # **KT-333c** — id **79**, làn **sau6** (bước **mở QEMU + ghi `kernel/target-x64`** không được
+    # nằm ở làn nền chỉ-đọc; đo được 21 s nên vào T2, và T1 bỏ qua).
     lane_step sau6 79 "QEMU virtio-gpu x86_64 + ca âm không GPU (KT-337/KT-333c)" step_gpu_x86_64
     # **G2 (audit test)** — hardening `-cpu max` thật (x86_64 SMEP/SMAP + aarch64 PAN), ~60 s.
     lane_step sau6 87 "QEMU hardening -cpu max (KT-418c/G2)" step_hardening_max
     # **G1 (KT-408f/D2-264)** — boot ảnh sản phẩm hợp nhất riscv64 (`product-all` + 3 ca âm) trong
     # T2; 3 runner còn lại (aarch64/x86_64/pmemsave) vào `nightly --soak` (bước phase `product`).
-    lane_step sau6 88 "QEMU product-all riscv64 (KT-408f/G1)" step_product_riscv64
+    lane_step sau7 88 "QEMU product-all riscv64 (KT-408f/G1)" step_product_riscv64
     # **KT-449/KT-451 (`D2-318`, `D2-319`)** — khoá chống hồi quy hai ảnh mới: `product-general`
-    # (nhiều dịch vụ sống đồng thời) và `iommu-user` (hook IOMMU do U-mode gọi thật). Cùng làn
-    # `sau6` vì đều mở QEMU; tuần tự sau `product-all` để không vượt trần 3 QEMU (AGENTS §9).
-    lane_step sau6 91 "QEMU product-general nhiều dịch vụ (KT-449)" step_product_general
-    lane_step sau6 92 "QEMU IOMMU U-mode thật (KT-451)" step_iommu_user
+    # (nhiều dịch vụ sống đồng thời) và `iommu-user` (hook IOMMU do U-mode gọi thật).
+    lane_step sau7 91 "QEMU product-general nhiều dịch vụ (KT-449)" step_product_general
+    lane_step sau7 92 "QEMU IOMMU U-mode thật (KT-451)" step_iommu_user
     lane_step C 64 "selftest validator gpu (KT-263)" step_gpu_red
     lane_step B 66 "selftest soak aarch64 (KT-265)" step_a64_soak_selfcheck
     lane_step D 67 "selftest budget aarch64 (KT-265)" step_a64_budget

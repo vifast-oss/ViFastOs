@@ -904,14 +904,56 @@ EOF
     fi
 
     # Mỗi ca âm: biến đổi log tốt rồi đòi bộ đọc **ĐỎ**.
-    neg() { # $1 = tên ca, $2 = tệp log đã biến đổi
-        cases=$((cases + 1))
-        if check_boot_log "$2" "$wb" "$wt" >"$tmp/n.out" 2>&1; then
-            echo "not ok $cases - ca âm ($1): bộ đọc vẫn XANH"
-            fails=$((fails + 1))
-        else
-            echo "ok $cases - ca âm ($1) ⇒ ĐỎ ($(head -1 "$tmp/n.out"))"
-        fi
+    #
+    # **KT-464 (D2-320 mục 4)** — **drain song song** (cùng khuôn `soak-x86_64.sh`): mỗi ca âm gọi
+    # `check_boot_log` = hàng trăm lệnh `grep`/`sed`; các ca **độc lập** (mỗi ca một bản sao log,
+    # bộ đọc chỉ đọc) nên chạy song song `V2_SOAK_SELFTEST_JOBS` (mặc định 8). **Cùng số ca, cùng
+    # bất biến, cùng thông điệp**; chỉ đổi thứ tự thực thi. Kết quả in theo đúng số ca.
+    NEG_DIR="$tmp/neg"
+    NEG_LIST="$NEG_DIR/list"
+    mkdir -p "$NEG_DIR" || die "không tạo được $NEG_DIR"
+    : >"$NEG_LIST"
+    neg() { # $1 = tên ca, $2 = tệp log đã biến đổi — **đăng ký** ca, chạy sau (`drain_neg`)
+        local i
+        i=$((cases + 1))
+        cases=$i
+        cp "$2" "$NEG_DIR/$i.log" 2>/dev/null || : >"$NEG_DIR/$i.log"
+        printf '%s\n' "$1" >"$NEG_DIR/$i.name"
+        printf '%s\n' "$i" >>"$NEG_LIST"
+    }
+    drain_neg() {
+        local jobs="${V2_SOAK_SELFTEST_JOBS:-8}" i rc name
+        [ -s "$NEG_LIST" ] || return 0
+        cat >"$NEG_DIR/run.sh" <<'SH'
+#!/bin/sh
+# $1 = thư mục ca, $2 = self (script), $3 = số ca, $4 = want_build, $5 = want_text
+d="$1"
+self="$2"
+i="$3"
+rc=0
+bash "$self" --selftest-one "$d/$i.log" "$4" "$5" >"$d/$i.out" 2>&1 || rc=$?
+printf '%s\n' "$rc" >"$d/$i.rc"
+SH
+        SOAK_SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/soak-aarch64.sh"
+        while IFS= read -r i; do
+            printf '%s\t%s\t%s\n' "$i" "$wb" "$wt"
+        done <"$NEG_LIST" |
+            xargs -P "$jobs" -n 3 sh "$NEG_DIR/run.sh" "$NEG_DIR" "$SOAK_SELF" 2>/dev/null ||
+            echo "# soak-aarch64 --selftest: cảnh báo — xargs trả mã khác 0 (kiểm từng .rc bên dưới)" >&2
+        for i in $(LC_ALL=C sort -n "$NEG_LIST"); do
+            name="$(cat "$NEG_DIR/$i.name" 2>/dev/null || echo '?')"
+            rc="$(cat "$NEG_DIR/$i.rc" 2>/dev/null || echo 99)"
+            case "$rc" in '' | *[!0-9]*) rc=99 ;; esac
+            if [ "$rc" -eq 0 ]; then
+                echo "not ok $i - ca âm ($name): bộ đọc vẫn XANH"
+                fails=$((fails + 1))
+            elif [ "$rc" -eq 99 ]; then
+                echo "not ok $i - ca âm ($name): KHÔNG chạy được (thiếu .rc — tiến trình con chết)"
+                fails=$((fails + 1))
+            else
+                echo "ok $i - ca âm ($name) ⇒ ĐỎ ($(head -1 "$NEG_DIR/$i.out" 2>/dev/null))"
+            fi
+        done
     }
 
     grep -v -x -F 'TAP version 13' "$good" >"$tmp/a.log" || true
@@ -1218,6 +1260,9 @@ PY
         rm -rf "$kdir" 2>/dev/null || true
     fi
 
+    # **KT-464** — chạy hết các ca âm đã đăng ký (song song) trước phần SSOT bên dưới.
+    drain_neg
+
     # ---------------------------------------------------------------- KT-408e — SSOT soak==run==kbin
     # (D2-263) Khẳng định `soak.TAP_TESTS == run.EXPECT_TESTS == kbin.TAP_TESTS` cho **cả**
     # aarch64 lẫn x86_64 trên **mã thật** (`lib/tap-parity.sh`), kèm 11 ca (1 dương + 10 âm) trên
@@ -1246,6 +1291,15 @@ if [ "${1:-}" = "--print-sock" ]; then
     v2_env_sock "$_d" mon-1.sock
     rm -rf "$_d" 2>/dev/null || true
     exit 0
+fi
+# **KT-464** — chế độ **con** của `--selftest` (drain song song): một ca âm trên log chuẩn bị sẵn.
+if [ "${1:-}" = "--selftest-one" ]; then
+    [ $# -ge 4 ] || {
+        echo "soak-aarch64.sh --selftest-one: cần <log> <want_build> <want_text>" >&2
+        exit 2
+    }
+    check_boot_log "$2" "$3" "$4"
+    exit $?
 fi
 if [ "${1:-}" = "--selftest" ]; then
     SELFTEST=1

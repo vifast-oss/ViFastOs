@@ -45,6 +45,7 @@ agent: `v2/docs/k6-check-scope.md`.
 Dùng:
     python3.12 v2/tools/verify-numbers.py                 # cả 5 luật (dùng trong cổng)
     python3.12 v2/tools/verify-numbers.py --law 1         # một luật
+    python3.12 v2/tools/verify-numbers.py --law 1 --only v2/agent/reports/KT-464.md   # 1 tệp (< 0,5 s)
     python3.12 v2/tools/verify-numbers.py --staged-only   # chẩn đoán: chỉ tệp đã có trong index
     python3.12 v2/tools/verify-numbers.py --self-test     # = luật 8
     python3.12 v2/tools/verify-numbers.py --root <repo>   # kiểm bản copy (không bao giờ ghi)
@@ -1486,6 +1487,12 @@ def main(argv=None):
     ap.add_argument("--staged-only", action="store_true",
                     help="chẩn đoán: chỉ quét tệp đã có trong index (bỏ untracked) — cổng mặc "
                          "định QUÉT cả tệp chưa commit; tương đương V2_CHECK_UNTRACKED=false")
+    ap.add_argument("--only", action="append", default=[], metavar="PATH",
+                    help="**KT-464** — chỉ kiểm tài liệu đích này (đường dẫn tương đối gốc repo "
+                         "hoặc tuyệt đối; lặp lại được). Chỉ dùng với --law 1; bất biến của luật "
+                         "1 (khối scope=, trích nguyên văn, [[legacy]] sha256, mã lỗi) **không** "
+                         "đổi — chỉ **thu hẹp tập tài liệu đích**. Tệp không thuộc tập đích ⇒ "
+                         "E1_NOT_TARGET (exit 2), không im lặng bỏ qua.")
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args(argv)
     root = os.path.abspath(args.root)
@@ -1505,6 +1512,29 @@ def main(argv=None):
     except ConfigError as exc:
         print(f"not ok - luat 0: E0_CONFIG {exc}")
         return 2
+    # **KT-464 (D2-320 mục 5)** — `--only <file>`: thu hẹp **tập tài liệu đích** xuống đúng tệp
+    # được nêu (vòng lặp agent < 0,5 s thay vì ~1,5 s cho 57 tài liệu). Không đổi luật: cùng
+    # `parse_doc`, cùng khối `scope=`, cùng `[[legacy]]` sha256, cùng mã lỗi. Fail-closed: tệp
+    # **không** thuộc tập đích (sai đường dẫn, hoặc glob không phủ) ⇒ `E1_NOT_TARGET` + exit 2 —
+    # không được "không kiểm gì mà xanh". `--only` chỉ có nghĩa với luật 1 (các luật 2/3/7/8 liên
+    # quan chéo nhiều tệp) ⇒ dùng với luật khác là lỗi dùng.
+    if args.only:
+        if laws != [1]:
+            print("not ok - luat 0: E0_CONFIG --only chỉ dùng với --law 1 (các luật khác kiểm chéo "
+                  "nhiều tệp nên thu hẹp tập sẽ làm sai nghĩa)")
+            return 2
+        wanted = []
+        for item in args.only:
+            rel = relpath(root, item if os.path.isabs(item) else os.path.join(root, item))
+            if rel not in ctx["docs"]:
+                print(f"not ok - luat 1: E1_NOT_TARGET {rel} không thuộc tập tài liệu đích "
+                      f"(v2/agent/reports/*.md, v2/docs/k6-*.md) hoặc không tồn tại")
+                return 2
+            if rel not in wanted:
+                wanted.append(rel)
+        ctx["docs"] = [d for d in ctx["docs"] if d in wanted]
+        print(f"# note - --only: thu hẹp tập tài liệu đích còn {len(ctx['docs'])}: "
+              f"{', '.join(ctx['docs'])}")
     counts = {"tracked": 0, "staged": 0, "untracked": 0, "no-git": 0}
     for rel in ctx["docs"]:
         counts[file_status(ctx, rel)] += 1

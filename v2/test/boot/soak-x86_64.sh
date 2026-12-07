@@ -219,14 +219,19 @@ check_boot_log() {
         echo "# có ${n:-0} dòng 'not ok'"
         bad=1
     }
-    i=1
-    while [ "$i" -le "$TAP_TESTS" ]; do
-        grep -q "^ok $i - " "$log" || {
-            echo "# thiếu 'ok $i - ...'"
-            bad=1
+    # **KT-464** — một lượt `awk` thay cho **46 lượt `grep`** (46 tiến trình/bản ghi): cùng bất
+    # biến "đủ `ok 1..N`, mỗi số đúng một dòng mẫu", cùng thông điệp; chỉ khác là không spawn 46
+    # lần cho mỗi ca. Đây là hàm dùng **cả** cho soak thật lẫn `--selftest` (một bộ đọc duy nhất).
+    i="$(awk -v n="$TAP_TESTS" '
+        index($0, "ok ") == 1 {
+            l = $0; sub(/^ok /, "", l); sub(/ - .*$/, "", l)
+            if (l ~ /^[0-9]+$/) seen[l + 0] = 1
         }
-        i=$((i + 1))
-    done
+        END { for (k = 1; k <= n; k++) if (!(k in seen)) { print k; exit } }' "$log")"
+    if [ -n "$i" ]; then
+        echo "# thiếu 'ok $i - ...'"
+        bad=1
+    fi
 
     # (2) marker **nguyên văn**, đúng **một** lần (0 = ảnh không báo boot; 2 = in lặp).
     n="$(grep -Fxc "$MARKER" "$log" || true)"
@@ -774,8 +779,14 @@ check_boot_log() {
 # ------------------------------------------------------------------ --selftest (không QEMU)
 # Log **tổng hợp** đúng khuôn ảnh in ra (chỉ các dòng bộ đọc dùng tới). Ca dương phải XANH; mỗi ca
 # âm phải ĐỎ. Nếu một ca âm lại XANH thì bộ đọc là "dấu cao su" và soak đang PASS giả.
+# **KT-464** — mili-giây (macOS **không** có `date +%N`); perl là phụ thuộc sẵn có của `qemu_guard`.
+_selftest_now_ms() { perl -MTime::HiRes=time -e 'printf "%d", time * 1000' 2>/dev/null || echo 0; }
+
 selftest() {
-    local tmp fails=0 cases=0 pos=1 good tp_from=0
+    local tmp fails=0 cases=0 pos=1 good tp_from=0 _t0
+    _t0="$(_selftest_now_ms)"
+    local _t_mut _t_drain
+    _t_mut="$(_selftest_now_ms)"
     tmp="$(mktemp -d "${TMPDIR:-/tmp}/soak-x64-selftest.XXXXXX")" || die "không tạo được thư mục tạm"
     good="$tmp/good.log"
     cat >"$good" <<'EOF'
@@ -1005,14 +1016,64 @@ EOF
     fi
 
     # Mỗi ca âm: biến đổi log tốt rồi đòi bộ đọc **ĐỎ**.
-    neg() { # $1 = tên ca, $2 = tệp log đã biến đổi
-        cases=$((cases + 1))
-        if check_boot_log "$2" "$wb" "$wt" >"$tmp/n.out" 2>&1; then
-            echo "not ok $cases - ca âm ($1): bộ đọc vẫn XANH"
-            fails=$((fails + 1))
-        else
-            echo "ok $cases - ca âm ($1) ⇒ ĐỎ ($(head -1 "$tmp/n.out"))"
-        fi
+    #
+    # **KT-464 (D2-320 mục 4)** — **drain song song**. Vì sao: mỗi ca âm gọi `check_boot_log` =
+    # gần 200 lệnh `grep`/`sed` (46 dòng `ok`, mọi bất biến, mọi dòng `# exc:`…); 78 ca × ~200
+    # tiến trình ⇒ đo được **90 s** wall nhưng chỉ ~28 s CPU, phần lớn là **fork/exec** trên 1
+    # nhân. Cả 78 ca là **độc lập** (mỗi ca một bản sao log riêng, `check_boot_log` chỉ đọc) nên
+    # chạy song song `V2_SOAK_SELFTEST_JOBS` (mặc định 8) là **cùng 78 ca, cùng bất biến, cùng
+    # thông điệp**, chỉ đổi thứ tự thực thi. Kết quả in **theo đúng số ca** như cũ.
+    NEG_DIR="$tmp/neg"
+    NEG_LIST="$NEG_DIR/list"
+    mkdir -p "$NEG_DIR" || die "không tạo được $NEG_DIR"
+    : >"$NEG_LIST"
+    neg() { # $1 = tên ca, $2 = tệp log đã biến đổi — **đăng ký** ca, chạy sau (drain_neg)
+        local i
+        i=$((cases + 1))
+        cases=$i
+        # Chép log ngay: cùng một `$tmp/xx.log` có thể bị ca sau **ghi đè** (vòng `for mut`), nên
+        # ca đã đăng ký phải có **bản riêng** — nếu không, thứ tự chạy song song sẽ đổi nghĩa ca.
+        cp "$2" "$NEG_DIR/$i.log" 2>/dev/null || : >"$NEG_DIR/$i.log"
+        printf '%s\n' "$1" >"$NEG_DIR/$i.name"
+        printf '%s\n' "$i" >>"$NEG_LIST"
+    }
+    # `drain_neg` — chạy các ca đã đăng ký song song, in kết quả **theo số ca** (không theo thứ tự
+    # hoàn thành). Mỗi tiến trình con là `bash soak-x86_64.sh --selftest-one <log> …` ⇒ **cùng**
+    # `check_boot_log` của tệp này (không có bộ đọc thứ hai để lệch).
+    drain_neg() {
+        local jobs="${V2_SOAK_SELFTEST_JOBS:-8}" i rc name
+        [ -s "$NEG_LIST" ] || return 0
+        cat >"$NEG_DIR/run.sh" <<'SH'
+#!/bin/sh
+# $1 = thư mục ca, $2 = self (script), $3 = số ca, $4 = want_build, $5 = want_text
+# (xargs nối ba trường `<số ca> <wb> <wt>` vào **sau** hai tham số cố định này.)
+d="$1"
+self="$2"
+i="$3"
+rc=0
+bash "$self" --selftest-one "$d/$i.log" "$4" "$5" >"$d/$i.out" 2>&1 || rc=$?
+printf '%s\n' "$rc" >"$d/$i.rc"
+SH
+        SOAK_SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/soak-x86_64.sh"
+        while IFS= read -r i; do
+            printf '%s\t%s\t%s\n' "$i" "$wb" "$wt"
+        done <"$NEG_LIST" |
+            xargs -P "$jobs" -n 3 sh "$NEG_DIR/run.sh" "$NEG_DIR" "$SOAK_SELF" 2>/dev/null ||
+            echo "# soak-x86_64 --selftest: cảnh báo — xargs trả mã khác 0 (kiểm từng .rc bên dưới)" >&2
+        for i in $(LC_ALL=C sort -n "$NEG_LIST"); do
+            name="$(cat "$NEG_DIR/$i.name" 2>/dev/null || echo '?')"
+            rc="$(cat "$NEG_DIR/$i.rc" 2>/dev/null || echo 99)"
+            case "$rc" in '' | *[!0-9]*) rc=99 ;; esac
+            if [ "$rc" -eq 0 ]; then
+                echo "not ok $i - ca âm ($name): bộ đọc vẫn XANH"
+                fails=$((fails + 1))
+            elif [ "$rc" -eq 99 ]; then
+                echo "not ok $i - ca âm ($name): KHÔNG chạy được (thiếu .rc — tiến trình con chết)"
+                fails=$((fails + 1))
+            else
+                echo "ok $i - ca âm ($name) ⇒ ĐỎ ($(head -1 "$NEG_DIR/$i.out" 2>/dev/null))"
+            fi
+        done
     }
 
     grep -v -x -F 'TAP version 13' "$good" >"$tmp/a.log" || true
@@ -1319,6 +1380,13 @@ EOF
         "$good" >"$tmp/bg.log" || true
     neg "TAP 46 sai nhãn (không phải 'umode: run2b tcb + shell resume')" "$tmp/bg.log"
 
+    # mốc **trước** drain: đã đo xong phần biến đổi log (tuần tự).
+    _t_mut="$(( $(_selftest_now_ms) - _t_mut ))"
+    # **KT-464** — chạy **hết** các ca âm đã đăng ký (song song) **trước** khi in ca dương bên
+    # dưới, để thứ tự dòng `ok/not ok` vẫn tăng đúng như bản tuần tự.
+    drain_neg
+    _t_drain="$(( $(_selftest_now_ms) - _t0 - _t_mut ))"
+
     # **KT-413c** — ca **dương** hồi quy cho schema nhiều hart **mới**: đổi `picks`/`first` (vẫn
     # đúng schema + bất biến `double=0`, mọi hart ≥ 1, `distinct >= 2`) **phải XANH**. Nếu ĐỎ thì
     # bộ đọc đang bám **giá trị cụ thể** thay vì bất biến — đúng lớp lỗi KT-313 đã sửa. Đếm riêng
@@ -1346,6 +1414,9 @@ EOF
 
     rm -rf "$tmp" 2>/dev/null || true
     echo "# soak-x86_64 --selftest: $((cases - fails))/$cases ca đúng như phải"
+    # **KT-464** — tự báo thời gian từng chặng (đơn vị 0,1 ms khi có `%N`): đủ để biết chặng nào
+    # còn đắt mà không cần profiler riêng (bài học: 90 s cũ nằm ở **fork/exec** của ca âm).
+    echo "# soak-x86_64 --selftest: thời gian — biến đổi log ${_t_mut} ms, ca âm (drain song song) ${_t_drain} ms, tổng $(( $(_selftest_now_ms) - _t0 )) ms"
     [ "$fails" -eq 0 ] || return 1
     echo "# soak-x86_64 --selftest: PASS"
     return 0
@@ -1355,6 +1426,17 @@ EOF
 if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
     usage
     exit 0
+fi
+# **KT-464 (D2-320 mục 4)** — chế độ **con** của `--selftest` (drain song song): chạy **đúng một**
+# ca âm trên log đã chuẩn bị sẵn. Không QEMU/không build; gọi **cùng** `check_boot_log` của tệp
+# này ⇒ không có bộ đọc thứ hai. Exit 0 = XANH (ca âm hỏng); khác 0 = ĐỎ (đúng như ca âm đòi).
+if [ "${1:-}" = "--selftest-one" ]; then
+    [ $# -ge 4 ] || {
+        echo "soak-x86_64.sh --selftest-one: cần <log> <want_build> <want_text>" >&2
+        exit 2
+    }
+    check_boot_log "$2" "$3" "$4"
+    exit $?
 fi
 if [ "${1:-}" = "--selftest" ]; then
     SELFTEST=1
