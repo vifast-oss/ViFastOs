@@ -14,7 +14,7 @@ Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đ�
 > Log máy (`.log`, `meta.txt`) và tên thư mục `nightly-YYYYMMDD-HHMMSS` giữ **UTC** nguyên bản (bằng chứng máy, không đổi).
 > Khung `D2-256`: Cao điểm 1 **10:00–13:00**, khe thấp điểm trưa **13:00–15:00**, Cao điểm 2 **15:00–19:00**,
 > thấp điểm chính **19:00–10:00 (+1)**, biên an toàn **09:50** & **14:50** JST.
-HEAD          : **`d04e3e12`** (base của `KT-465`: `main` local chứa D2-320 + D2-321 từ `origin/main` và commit chốt `KT-449`/`KT-451`; công việc `KT-465` đang **stage**, chờ Lead commit).
+HEAD          : **`5f46af3c`** (main local: D2-320+D2-321 + KT-462 Miri song song + KT-463 mutants song song + KT-464 tăng tốc cổng (một phần) + KT-465 dọn repo + KT-466 OS_ROOT; sắp T2 rồi A/B Mức D).
 PUSH          : Lead push ngay sau commit chốt `KT-449`/`KT-451` (đồng bộ `origin/main`).
 KẾ HOẠCH      : **3 TẦNG CHIẾN LƯỢC (`D2-320`/`D2-321`, 100 % PRE-APPROVED, 0 GitHub Actions, 0 nới ngưỡng)**:
                 - **🎉 Đại tu (`80/80`), Hậu-Đại-tu (`21/21`), Giai đoạn 4 (`6/8 DONE` + `2 đã xong T2 86/86 @b704ddc0` chờ Mức D chốt trong Cao điểm 2)**: Lead vá 29 lỗi Luật 1 ở `KT-449-nghiem-thu.md` + dán Mức D → tự chốt `DONE` `KT-449`/`KT-451`.
