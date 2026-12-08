@@ -7,12 +7,12 @@
 - nguồn số đo: khối `scope=` bên dưới, trích nguyên văn từ log tóm tắt của chính lần chạy
   (`agent/JOURNAL/nightly/<run-id>/summary.log`); commit log cùng tệp này.
 
-```text scope=nightly/nightly-20261208-171158-f1a67992/summary.log
-# nightly run=nightly-20261208-171158-f1a67992 head=f1a67992 dirty=0
+```text scope=nightly/nightly-20261208-204844-c9635015/summary.log
+# nightly run=nightly-20261208-204844-c9635015 head=c9635015 dirty=0
 # flags=--core (Mức D-Core: L1-full + Miri + đột biến --jobs 1; KHÔNG soak/ảnh sản phẩm — D2-322)
-# started=2026-12-08T17:11:58Z ended=2026-12-08T18:54:29Z
-# step=l1 rc=0 wall_ms=1284000 label=L1-full (hợp đồng K6: 100.000 seed × smp 1,2,4,8 = 400.000) log=step-1-l1.log
-# step=miri rc=0 wall_ms=1797000 label=Miri (tập chọn KT-17/KT-23..KT-43, D2-47(a)) log=step-2-miri.log
-# step=mutation rc=1 wall_ms=3070000 label=Đột biến (`v2 mutants --all --jobs 1`: 41 mục = selfbreak + 40 đột biến / 60 khai báo đã thay thế, §9.9) log=step-3-mutation.log
+# started=2026-12-08T20:48:44Z ended=2026-12-08T22:32:53Z
+# step=l1 rc=0 wall_ms=1434000 label=L1-full (hợp đồng K6: 100.000 seed × smp 1,2,4,8 = 400.000) log=step-1-l1.log
+# step=miri rc=0 wall_ms=1785000 label=Miri (tập chọn KT-17/KT-23..KT-43, D2-47(a)) log=step-2-miri.log
+# step=mutation rc=1 wall_ms=3030000 label=Đột biến (`v2 mutants --all --jobs 1`: 41 mục = selfbreak + 40 đột biến / 60 khai báo đã thay thế, §9.9) log=step-3-mutation.log
 # result=FAIL
 ```
