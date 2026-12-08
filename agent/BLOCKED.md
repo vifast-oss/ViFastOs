@@ -226,3 +226,18 @@ Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi n
 ### 3. Ghi chú `D2` cần Agent 0 ban hành
 - `D2-276` (đề nghị): `ktest` rv dồn số TAP 76→71 và `ktest-pager` 9→1 (bỏ pha FS `KT-71`/`KT-77c` cùng `vifast-vfs`) — đổi **hợp đồng đếm TAP** của 2 ảnh ktest; `expected.txt` + `manifest_*` + `evidence_for` đã theo.
 - `D2-277` (đề nghị): `persist.sh` cũ **xoá**, thay bằng `persist-umode.sh` (2 chế độ `--red-selftest` 16 ca + `--crash` 15/15); bước cổng `sau 49/50` đã trỏ runner mới.
+
+## KT-473 (một phần) — cần Agent 0 mở `KT-473a` (2026-12-09 00:15 JST)
+
+**Đạt**: Tường #7 (TLB shootdown IPI thật) — `tlb::flush_arch` + broadcast + `ack_mask`;
+`-smp 2`: `shootdowns=37 targets=37 acks=37 timeouts=0`; `-smp 4`: `acks=111`; `-smp 1`: 0 IPI;
+`product-general` 12/12 ở cả 3 cấu hình, `core 298` + `sim 79` test xanh, `check` 52/52.
+
+**Chưa đạt DoD chính**: `u_harts = 1` (U-mode vẫn chỉ hart boot), `preempt switch = 0`,
+`proc_rt::turn()` + `spare_tcb_turn` còn. Lý do: trạng thái U-mode đang là **static/asm toàn cục**
+(`user::ACTIVE_SLOT/CORE_TCB/STOP_*`, `tf_store::SAVED_TF`, `preempt::REG/FRAMES`, `USER_KERNEL_CTX`)
+⇒ cần per-hart hoá ~8 tệp + asm, kèm workload đốt budget để `switch>=1`. Ngoài ngân sách 2,5 h.
+
+**Đề nghị**: mở **`KT-473a`** = per-hart U-mode state + vòng `pick(hart) → enter_user → trap/syscall/timer/IPI → dispatch`
++ kịch bản `spin`/thread-demo trong `vishell` để chứng minh `u_harts>=2`, `switch>=1`;
+giữ phần TLB shootdown đã xong (không cần làm lại).
