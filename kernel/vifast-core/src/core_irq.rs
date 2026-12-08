@@ -304,7 +304,8 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             return Err(KError::Busy);
         }
         let idx = self.irqs.pop_free().ok_or(KError::Busy)?;
-        if self.n_objects >= self.objects.len() || self.n_caps >= self.caps.len() {
+        // **`KT-469`** — ô chết tái chế được vẫn cấp được (free-list ngầm trong ô chết).
+        if !self.object_slot_available() || !self.cap_slot_available() {
             self.irqs.push_free(idx);
             return Err(KError::Busy);
         }
@@ -402,7 +403,8 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             return Err(KError::Busy);
         }
         let idx = self.irqs.pop_free().ok_or(KError::Busy)?;
-        if self.n_objects >= self.objects.len() || self.n_caps >= self.caps.len() {
+        // **`KT-469`** — ô chết tái chế được vẫn cấp được (free-list ngầm trong ô chết).
+        if !self.object_slot_available() || !self.cap_slot_available() {
             self.irqs.push_free(idx);
             return Err(KError::Busy);
         }

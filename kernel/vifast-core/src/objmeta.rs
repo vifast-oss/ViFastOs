@@ -101,6 +101,19 @@ pub struct Meta {
     pub(crate) slot_base: usize,
     /// Body TCB/SchedContext (KT-59); `NONE` với loại chưa port body.
     pub(crate) body: BodyRef,
+    /// **`KT-469`** (`D2-321` Tường #1) — **thế hệ** của ô object: `0` lần cấp đầu tiên, `+1`
+    /// **mỗi lần** ô được cấp lại sau `Delete`/`Revoke`/`finalise`.
+    ///
+    /// Ô chết **tự nó** là mắt xích free-list (`alive == false` + `gen`), nên **không** cần
+    /// mảng/counters free-list riêng ⇒ `Meta` vẫn **48 B** (trường `u16` lấp đúng 2 B đệm sẵn
+    /// có của bố cục 46 B + căn 8). `generation` là **khoá chống ABA**: [`Cap::obj_gen`] ghi
+    /// thế hệ của object lúc cap được tạo; ô tái chế ⇒ thế hệ đổi ⇒ cap cũ **không** thể trỏ
+    /// nhầm object mới **cùng kiểu** ([`crate::Machine::cap`] từ chối).
+    ///
+    /// Ô có `gen == u16::MAX` **không bao giờ** được cấp lại ⇒ thế hệ **không bao giờ** tràn
+    /// (0 ABA **theo cấu trúc**, không phải "xác suất thấp"); bảng cạn vĩnh viễn chỉ sau
+    /// `65.535 × MAX_OBJECTS` lần cấp.
+    pub(crate) gen: u16,
 }
 
 impl Meta {
@@ -115,6 +128,7 @@ impl Meta {
         slot_len: 0,
         slot_base: 0,
         body: BodyRef::NONE,
+        gen: 0,
     };
 }
 
@@ -153,6 +167,16 @@ pub struct Cap {
     pub(crate) rights: u8,
     /// Bit cờ: [`CAP_ALIVE`] / [`CAP_HAS_BADGE`].
     pub(crate) flags: u8,
+    /// **`KT-469`** — thế hệ của **ô cap** (tăng mỗi lần ô được cấp lại), cùng khuôn
+    /// [`Meta::gen`]. Lấp 2 B đệm sẵn có ⇒ `Cap` vẫn **32 B**.
+    pub(crate) gen: u16,
+    /// **`KT-469`** — **ảnh chụp** thế hệ của object mà cap trỏ ([`Meta::gen`] tại lúc tạo cap).
+    ///
+    /// Bất biến: cap **sống** ⇒ `objects[obj].gen == obj_gen`. Ô object bị tái chế ⇒ thế hệ
+    /// object đổi ⇒ cap cũ (nếu vì lỗi còn "sống") **không** trỏ nhầm object mới: [`Machine::cap`]
+    /// trả `InvalidCapability`, `check_caps` báo `"cap tro object the he cu"` — đây là **0 ABA**
+    /// ở biên capability (biên duy nhất mà tham chiếu object đi ra ngoài sổ cái).
+    pub(crate) obj_gen: u16,
 }
 
 /// `slot_idx: u16` chỉ đúng khi mọi chỉ số slot vừa 16 bit — `MAX_SLOT_WORDS` là chặn trên
@@ -169,6 +193,8 @@ impl Cap {
         ty: ObjType::Untyped,
         rights: 0,
         flags: 0,
+        gen: 0,
+        obj_gen: 0,
     };
 
     /// Còn sống? (bit [`CAP_ALIVE`])

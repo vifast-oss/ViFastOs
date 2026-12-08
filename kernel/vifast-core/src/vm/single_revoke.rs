@@ -941,7 +941,8 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         let Some(u) = self.vm_untyped_index(usize::from(u_obj)) else {
             return Err(KError::RangeError);
         };
-        if self.n_objects >= self.objects.len() {
+        // **`KT-469`** — ô object chết tái chế được vẫn cấp được.
+        if !self.object_slot_available() {
             return Err(KError::NotEnoughMemory);
         }
         let off = self

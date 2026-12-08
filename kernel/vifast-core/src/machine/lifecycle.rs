@@ -124,8 +124,10 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         // Hạn mức bảng tĩnh (khác sim chỉ có hạn arena): kiểm **trước** mọi thay đổi để
         // `NotEnoughMemory` nguyên tử.
         let need_region = ty == ObjType::Untyped;
-        if self.n_objects >= self.objects.len()
-            || self.n_caps >= self.caps.len()
+        // **`KT-469`** — "còn cấp được" thay vì "watermark còn chỗ": bảng **đầy** nhưng còn ô
+        // chết tái chế được thì vẫn cấp được (nếu không, tái chế vô nghĩa trên đường nóng nhất).
+        if !self.object_slot_available()
+            || !self.cap_slot_available()
             || (need_region && self.n_regions >= self.regions.len())
             || (ty == ObjType::Tcb && !self.tcb_body_available())
             || (ty == ObjType::SchedContext && !self.sc_body_available())
@@ -782,9 +784,9 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         slot_len: usize,
         body: BodyRef,
     ) -> Result<ObjId, KError> {
-        if self.n_objects >= self.objects.len() {
-            return Err(KError::NotEnoughMemory);
-        }
+        // **`KT-469`** — kiểm **miền giá trị** (thuần, không đụng bảng) **trước** khi cấp ô:
+        // nhờ vậy lỗi vẫn **nguyên tử** (0 object/0 cap/0 byte) như trước, kể cả khi ô được
+        // tái chế (cấp ô đã tăng `generation`).
         // **KT-312/KT-410** — thu hẹp kiểu **có kiểm**: mỗi trường chỉ nhận giá trị trong miền
         // của bảng tương ứng. Trước KT-448 `untyped` là `assert!` (panic) còn `region`/
         // `slots_meta` là `as` không kiểm ở release — nay cả ba **fail-closed** bằng mã lỗi có
@@ -810,7 +812,11 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 _ => return Err(KError::RangeError),
             },
         };
-        self.objects[self.n_objects] = Meta {
+        // **`KT-469`** — cấp **ô** (watermark hoặc ô chết thấp nhất trong free-list ngầm) rồi ghi
+        // đè `Meta`; `generation` của ô đã được `alloc_object_slot` tăng nếu là ô tái chế.
+        let idx = self.alloc_object_slot()?;
+        let gen = self.objects[idx].gen;
+        self.objects[idx] = Meta {
             ty,
             alive: true,
             untyped,
@@ -821,9 +827,117 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             slot_len,
             slot_base,
             body,
+            gen,
         };
-        self.n_objects += 1;
-        Ok(self.n_objects as ObjId)
+        Ok((idx as ObjId) + 1)
+    }
+
+    /// **`KT-469`** (`D2-321` Tường #1) — **cấp một ô** của bảng `objects[]`.
+    ///
+    /// Chính sách **tái chế nhu cầu** (xem [`crate::kt469_tests`]): watermark còn chỗ ⇒ dùng ô
+    /// mới (`generation = 0`); bảng **đầy** ⇒ lấy ô **chết** thấp nhất từ **free-list ngầm**
+    /// (`alive == false` là mắt xích, **không** cần mảng/counters riêng ⇒ `Machine` **0 B** thêm)
+    /// và **tăng `generation`**. Hết ô chết (hoặc mọi ô chết đã chạm `u16::MAX` — **chốt** để
+    /// thế hệ không bao giờ tràn) ⇒ `NotEnoughMemory` như trước.
+    fn alloc_object_slot(&mut self) -> Result<usize, KError> {
+        if self.n_objects < self.objects.len() {
+            let idx = self.n_objects;
+            self.n_objects += 1;
+            return Ok(idx);
+        }
+        let Some(idx) = self.object_slot_chet() else {
+            return Err(KError::NotEnoughMemory);
+        };
+        // Ô chết: thế hệ +1 **ngay tại đây** — mọi cap cũ trỏ ô này mang `obj_gen` cũ nên
+        // [`Self::cap`] từ chối (0 ABA), kể cả khi object mới **cùng kiểu**.
+        self.objects[idx].gen = self.objects[idx].gen.saturating_add(1);
+        self.objects[idx].alive = false;
+        // **`KT-469`** — **xoá A3** của ô trước khi cấp lại: bảng VM (`VmObjMeta`) là sổ **song
+        // song** theo chỉ số ô; `revoke_children` (đường `CNode.Revoke` của lõi) **không** ghi đè
+        // A3 của object VM đã chết (chỉ đường `revoke_with_vm` làm), nên nếu ô được tái chế cho
+        // một object lõi thì A3 cũ sẽ dính sang object **mới** ⇒ `check_objmem` đỏ. Xoá ở **một**
+        // cửa cấp ô là bất biến "A3 chỉ thuộc object đang ở ô".
+        self.vm.vm_set_meta(idx, crate::vm::VmObjMeta::EMPTY);
+        Ok(idx)
+    }
+
+    /// Ô object **chết** thấp nhất còn tái chế được — mắt xích free-list ngầm.
+    ///
+    /// Ô có `gen == u16::MAX` **không** được cấp lại (chốt cấu trúc: thế hệ không bao giờ tràn,
+    /// nên một `ObjId` cũ **không thể** trùng thế hệ với object mới ⇒ 0 ABA **theo cấu trúc**).
+    fn object_slot_chet(&self) -> Option<usize> {
+        (0..self.n_objects).find(|&i| !self.objects[i].alive && self.objects[i].gen < u16::MAX)
+    }
+
+    /// Ô cap **chết** thấp nhất còn tái chế được. Ô chết **còn giữ slot CNode** là trạng thái
+    /// bất biến vỡ (`check_caps` báo "cap chet con giu slot") ⇒ **không** tái chế (fail-closed:
+    /// rò chậm còn hơn alias âm thầm).
+    fn cap_slot_chet(&self) -> Option<usize> {
+        (0..self.n_caps).find(|&i| {
+            !self.caps[i].alive() && self.caps[i].slot().is_none() && self.caps[i].gen < u16::MAX
+        })
+    }
+
+    /// **`KT-469`** — cấp được **ít nhất một** ô object ngay bây giờ? (kiểm trước **rẻ**: chỉ
+    /// quét ô chết khi bảng đã đầy).
+    pub(crate) fn object_slot_available(&self) -> bool {
+        self.n_objects < self.objects.len() || self.object_slot_chet().is_some()
+    }
+
+    /// **`KT-469`** — cấp được **ít nhất một** ô cap ngay bây giờ?
+    pub(crate) fn cap_slot_available(&self) -> bool {
+        self.n_caps < self.caps.len() || self.cap_slot_chet().is_some()
+    }
+
+    /// **`KT-469`** — còn cấp được `need` ô object (watermark + ô chết tái chế được)?
+    pub(crate) fn object_slots_available(&self, need: usize) -> bool {
+        let con_lai = self.objects.len().saturating_sub(self.n_objects);
+        if con_lai >= need {
+            return true;
+        }
+        let thieu = need - con_lai;
+        let chet = (0..self.n_objects)
+            .filter(|&i| !self.objects[i].alive && self.objects[i].gen < u16::MAX)
+            .take(thieu)
+            .count();
+        chet == thieu
+    }
+
+    /// **`KT-469`** — còn cấp được `need` ô cap?
+    pub(crate) fn cap_slots_available(&self, need: usize) -> bool {
+        let con_lai = self.caps.len().saturating_sub(self.n_caps);
+        if con_lai >= need {
+            return true;
+        }
+        let thieu = need - con_lai;
+        let chet = (0..self.n_caps)
+            .filter(|&i| {
+                !self.caps[i].alive()
+                    && self.caps[i].slot().is_none()
+                    && self.caps[i].gen < u16::MAX
+            })
+            .take(thieu)
+            .count();
+        chet == thieu
+    }
+
+    /// **`KT-469`** — ô thứ `k` (0-based) mà [`Self::alloc_object_slot`] **sẽ** cấp (dùng cho
+    /// đường cần **dự đoán ô** trước khi cấp: VSpace phải biết `owner: u8` của mình trước).
+    pub(crate) fn object_slot_thu_k(&self, k: usize) -> Option<usize> {
+        let con_lai = self.objects.len().saturating_sub(self.n_objects);
+        if k < con_lai {
+            return Some(self.n_objects + k);
+        }
+        let mut can = k - con_lai;
+        for i in 0..self.n_objects {
+            if !self.objects[i].alive && self.objects[i].gen < u16::MAX {
+                if can == 0 {
+                    return Some(i);
+                }
+                can -= 1;
+            }
+        }
+        None
     }
 
     /// **`KT-448`** — như [`Self::push_meta`] nhưng cho **đường harness** (`add_*`): lỗi cấp
@@ -859,11 +973,20 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         rights: u8,
         badge: Option<u64>,
     ) -> CapId {
-        assert!(
-            self.n_caps < self.caps.len(),
-            "vifast-core: hết bảng cap ({})",
-            self.caps.len()
-        );
+        // **`KT-469`** — cấp ô cap: watermark, hoặc ô chết thấp nhất khi bảng đầy (free-list
+        // ngầm; `generation` +1 khi tái chế). Hết ô ⇒ panic như trước (lỗi init/lập trình, mọi
+        // caller đã kiểm sức chứa trước).
+        let idx = if self.n_caps < self.caps.len() {
+            let i = self.n_caps;
+            self.n_caps += 1;
+            i
+        } else {
+            let Some(i) = self.cap_slot_chet() else {
+                panic!("vifast-core: hết bảng cap ({})", self.caps.len());
+            };
+            self.caps[i].gen = self.caps[i].gen.saturating_add(1);
+            i
+        };
         // **KT-417b** — `Cap` 32 B: dựng từ `EMPTY` rồi ghi qua API ngữ nghĩa (một nguồn sự thật
         // cho `Some`/`None` của MDB/slot/badge).
         let mut c = Cap::EMPTY;
@@ -873,9 +996,16 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         c.set_parent(parent);
         c.set_badge(badge);
         c.set_alive(true);
-        self.caps[self.n_caps] = c;
-        self.n_caps += 1;
-        self.n_caps as CapId
+        // **`KT-469`** — thế hệ ô cap + **ảnh chụp** thế hệ object để `cap()`/`check_caps`
+        // chặn ABA (cap cũ **không** trỏ nhầm object mới **cùng kiểu** ở ô đã tái chế).
+        c.gen = self.caps[idx].gen;
+        c.obj_gen = self
+            .objects
+            .get(obj as usize - 1)
+            .map(|m| m.gen)
+            .unwrap_or(0);
+        self.caps[idx] = c;
+        (idx as CapId) + 1
     }
 
     fn tcb_body_available(&self) -> bool {
@@ -1034,6 +1164,18 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         if self.n_notification_free < self.notification_free.len() {
             self.notification_free[self.n_notification_free] = idx;
             self.n_notification_free += 1;
+        }
+    }
+
+    /// **`KT-469`** — **hook test-only**: hồi sinh một cap đã chết (mô phỏng **đúng** lỗi mà
+    /// `generation` sinh ra để chặn: một cap lẽ ra phải chết nhưng còn cờ `alive`).
+    ///
+    /// Dùng ở [`crate::kt469_tests::kt469_generation_chan_aba`] để chứng minh `Cap::obj_gen`
+    /// **thật sự** chặn ABA — không chỉ dựa vào việc "cap đã chết thì `alive == false`".
+    #[cfg(test)]
+    pub(crate) fn kt469_gia_lap_cap_song(&mut self, cap: CapId) {
+        if let Some(c) = self.caps.get_mut(cap as usize - 1) {
+            c.set_alive(true);
         }
     }
 

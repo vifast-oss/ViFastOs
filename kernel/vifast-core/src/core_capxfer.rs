@@ -62,7 +62,8 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         // **F1 (reviewer-kt63)** — bảng cap **đầy** thì lỗi **nguyên tử** `NotEnoughMemory`
         // **trước** `admit`/pop/take-waiter: `push_cap` không được panic giữa message.
         // (`derive` cũng cần kiểm tương tự — ghi nợ, không thuộc đường IPC này.)
-        if self.n_caps + plan.installed() > self.caps.len() {
+        // **`KT-469`** — "còn cấp được" (ô chết tái chế được) thay vì watermark còn chỗ.
+        if !self.cap_slots_available(plan.installed()) {
             return Err(KError::NotEnoughMemory);
         }
         // **F2 (reviewer-kt63)** — ô đích phải thuộc CNode **còn sống** + slot hợp lệ: window
