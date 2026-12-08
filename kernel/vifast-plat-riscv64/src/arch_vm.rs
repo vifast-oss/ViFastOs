@@ -49,11 +49,23 @@ impl ArchVmOps for PhysmapMem {
 
     /// Thi hành **một** yêu cầu xả TLB bằng `sfence.vma` thật (KT-51 §14.2) — cùng mã mà
     /// `obj::run_flush` dùng cho đường `drain_flushes` cũ.
+    ///
+    /// **`KT-473`** (`D2-321`, Tường #7) — không còn chỉ `sfence` **hart gọi**: mỗi yêu cầu đi qua
+    /// [`crate::tlb::flush_arch`], tức (khi runtime sản phẩm đã `arm_remote`) flush cục bộ **+**
+    /// `post(TlbFlush)` cho mọi hart online khác + chờ ack (`tlb_shootdown_acks`). Chưa bật (ảnh
+    /// kiểm, `-smp 1`) ⇒ đúng hành vi cũ: chỉ `sfence` cục bộ, 0 IPI, 0 chờ.
     fn flush(&mut self, req: FlushRequest) {
+        use crate::tlb::FlushScope;
         match req {
-            FlushRequest::Page { asid, va } => crate::tlb::sfence_page(asid, va),
-            FlushRequest::Asid { asid } => crate::tlb::sfence_asid(asid),
-            FlushRequest::All => crate::tlb::sfence_all(),
+            FlushRequest::Page { asid, va } => {
+                let _ = crate::tlb::flush_arch(asid, FlushScope::Page { va });
+            }
+            FlushRequest::Asid { asid } => {
+                let _ = crate::tlb::flush_arch(asid, FlushScope::Asid);
+            }
+            FlushRequest::All => {
+                let _ = crate::tlb::flush_arch(crate::tlb::asid(), FlushScope::All);
+            }
         }
     }
 

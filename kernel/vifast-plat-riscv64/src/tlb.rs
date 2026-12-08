@@ -445,7 +445,14 @@ pub(crate) fn handle_kinds(kinds: KindSet) -> bool {
         return false;
     };
     let request = TlbFlushRequest { seq, asid, scope };
-    if request.asid != mmu::current_satp_asid() {
+    // **`KT-473`** (`D2-321`, Tường #7) — **chỉ** ASID của lease **kernel** mới được *adopt* (hart
+    // nhận phải cùng thế hệ ASID với người gửi: rollover cấp ASID mới). Yêu cầu cho ASID **user**
+    // (`ArchVmOps::flush` của `Frame.Map`/`Unmap`/`Protect`/teardown VSpace) **không** được đổi
+    // `satp`: `set_satp_asid` giữ PPN root hiện tại, nên đổi ASID sang của VSpace user sẽ làm hart
+    // đang ở kernel chạy cặp `(root kernel, ASID user)` — sai danh tính VSpace và làm hỏng TLB
+    // của chính hart đó. `sfence.vma va, asid` **không** đòi ASID đang nạp (privileged spec), nên
+    // flush vẫn đúng: chỉ cần xả entry mang thẻ ASID trong yêu cầu.
+    if request.asid == self::asid() && request.asid != mmu::current_satp_asid() {
         // Không panic nếu ghi hụt: flush vẫn chạy theo ASID trong yêu cầu, bộ đếm ghi lỗi.
         if !mmu::set_satp_asid(request.asid) {
             TLB_STATS.get(hart).record_error();
@@ -584,6 +591,198 @@ pub fn shootdown(scope: FlushScope, timeout_ticks: u64) -> ShootdownOutcome {
     LAST_COMPLETED.store(completed as u64, Ordering::SeqCst);
     LAST_WAIT.store(waited, Ordering::SeqCst);
     LAST_ROUNDS.store(rounds, Ordering::SeqCst);
+    IN_FLIGHT.store(false, Ordering::Release);
+    if completed {
+        ShootdownOutcome::Completed
+    } else {
+        ShootdownOutcome::TimedOut
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// **`KT-473`** (`D2-321`, Tường #7) — shootdown **phát cho mọi hart online** từ
+// [`ArchVmOps::flush`](vifast_core::vm::ArchVmOps::flush)
+// ---------------------------------------------------------------------------------------------
+//
+// # Vì sao broadcast, không theo dõi ASID từng hart
+//
+// `ArchVmOps::flush` nhận **mọi** phạm vi của động cơ VM (`Page`/`Asid`/`All`) cho **mọi** ASID
+// (VSpace user trong `Frame.Map`/`Unmap`/`Protect` + teardown `exec`, ASID kernel khi rollover).
+// Trước `KT-473`, hàm chỉ `sfence.vma` **hart gọi** ⇒ trên `-smp 2/4` hart khác vẫn còn entry cũ
+// (`tlb_shootdown_acks = 0`, đo được). Nay mỗi yêu cầu flush đi qua đây:
+//
+// 1. flush **cục bộ** (không đổi ngữ nghĩa cũ khi 1 hart / chưa `arm_remote`);
+// 2. `post(TlbFlush)` cho **mọi hart online khác** kèm slot `{seq, asid, scope, va, len}` (cơ chế
+//    `KT-51`, đã có `handle_kinds` phía nhận);
+// 3. chờ `ack_mask ⊇ (đích ∪ hart gọi)` với deadline `rdtime` — **không treo**; hết hạn đếm
+//    `timeouts` và trả [`ShootdownOutcome::TimedOut`].
+//
+// Hart đích **không** nạp ASID đó vẫn flush vô hại (`sfence.vma va, asid` chỉ xả entry mang thẻ
+// ASID, privileged spec: ASID không cần đang nạp) — nhờ vậy không phải theo dõi `satp.ASID` từng
+// hart. Đây là chọn lựa **an toàn hơn** (không bỏ sót hart từng nạp ASID rồi rời đi) đổi lấy một
+// IPI thừa mỗi flush; `D2-68` vẫn cấm self-target: hart gọi `ack` ngầm sau flush cục bộ.
+//
+// # Vì sao `TimedOut` không phải mất an toàn
+//
+// Người nhận có thể đang chờ BKL với `SIE = 0` (không nhận trap ngay). Hết deadline, hart gọi
+// vẫn **đã** flush cục bộ; mọi đường vào U-mode sau đó (`aobj::switch_root`) đều `sfence.vma`
+// toàn bộ TLB của hart đó trước `sret`, nên entry cũ không sống được sang lượt U-mode kế. Vì vậy
+// `TimedOut` được **đếm và in** (không nuốt), không phải "coi như xong".
+
+/// Deadline chờ ack của một shootdown từ [`flush_arch`] (timebase 10 MHz → 20 ms) — đủ rộng cho
+/// hart đang trong một lượt syscall ngắn, vẫn không treo khi hart kia chờ BKL với `SIE = 0`.
+pub const FLUSH_SHOOTDOWN_TIMEOUT_TICKS: u64 = vifast_plat_riscv64_logic::timer::TIMEBASE_HZ / 50;
+
+/// `true` ⇔ đường flush **phát IPI + chờ ack** đã bật ([`arm_remote`]).
+///
+/// Mặc định `false` để ảnh kiểm (`ktest`) giữ **nguyên** ngữ nghĩa flush cục bộ (0 đổi byte hành
+/// vi, 0 thêm chờ); runtime sản phẩm bật khi `-smp > 1` (`proc_rt`).
+static REMOTE_ARMED: AtomicBool = AtomicBool::new(false);
+/// Số shootdown đã phát từ [`flush_arch`].
+static FLUSH_SHOOTDOWNS: AtomicU64 = AtomicU64::new(0);
+/// Số ack **thật** đã nhận (bit hart đích trong `ack_mask` của mỗi shootdown).
+static FLUSH_ACKS: AtomicU64 = AtomicU64::new(0);
+/// Số đích đã post (bằng chứng IPI phát ra thật, không chỉ "có hart online").
+static FLUSH_TARGETS: AtomicU64 = AtomicU64::new(0);
+/// Số shootdown hết deadline trước khi đủ ack.
+static FLUSH_TIMEOUTS: AtomicU64 = AtomicU64::new(0);
+/// Số lần gặp `Busy` (một shootdown khác đang chạy) — flush cục bộ vẫn đã chạy.
+static FLUSH_BUSY: AtomicU64 = AtomicU64::new(0);
+
+/// Bằng chứng đường flush liên hart — dòng `# tlb:` của ảnh sản phẩm (không phải TAP).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FlushShootdownEvidence {
+    /// Đã `arm_remote(true)` chưa.
+    pub armed: bool,
+    /// Số shootdown đã phát.
+    pub shootdowns: u64,
+    /// Số đích đã post IPI.
+    pub targets: u64,
+    /// Số ack thật nhận được (**`tlb_shootdown_acks`** của tiêu chí `KT-473`).
+    pub acks: u64,
+    /// Số lần hết deadline.
+    pub timeouts: u64,
+    /// Số lần `Busy`.
+    pub busy: u64,
+}
+
+/// Bật/tắt đường flush liên hart — runtime sản phẩm gọi **một lần** trước vòng chạy.
+pub fn arm_remote(on: bool) {
+    REMOTE_ARMED.store(on, Ordering::Release);
+}
+
+/// Đã bật đường flush liên hart chưa.
+pub fn remote_armed() -> bool {
+    REMOTE_ARMED.load(Ordering::Acquire)
+}
+
+/// Bằng chứng shootdown của đường flush (đọc **một lần**, không giữ khoá).
+pub fn flush_evidence() -> FlushShootdownEvidence {
+    FlushShootdownEvidence {
+        armed: remote_armed(),
+        shootdowns: FLUSH_SHOOTDOWNS.load(Ordering::Acquire),
+        targets: FLUSH_TARGETS.load(Ordering::Acquire),
+        acks: FLUSH_ACKS.load(Ordering::Acquire),
+        timeouts: FLUSH_TIMEOUTS.load(Ordering::Acquire),
+        busy: FLUSH_BUSY.load(Ordering::Acquire),
+    }
+}
+
+/// **`KT-473`** — thi hành **một** yêu cầu xả TLB của động cơ VM: cục bộ + (khi
+/// [`arm_remote`]) shootdown IPI tới mọi hart online khác và chờ ack.
+///
+/// Chưa bật ⇒ **đúng** hành vi trước `KT-473` (`sfence` cục bộ), nên ảnh kiểm/`-smp 1` 0 đổi.
+pub fn flush_arch(asid: u16, scope: FlushScope) -> ShootdownOutcome {
+    if !remote_armed() {
+        flush_scope(scope, asid);
+        record_local_flush(scope);
+        return ShootdownOutcome::Completed;
+    }
+    shootdown_broadcast(asid, scope, FLUSH_SHOOTDOWN_TIMEOUT_TICKS)
+}
+
+/// Shootdown một `(asid, scope)` tới **mọi hart online khác** rồi chờ ack (deadline `rdtime`).
+///
+/// Trả [`ShootdownOutcome::Completed`] ⇔ đủ ack; [`ShootdownOutcome::TimedOut`] ⇔ hết deadline
+/// (đã đếm + đã flush cục bộ); [`ShootdownOutcome::Busy`] ⇔ shootdown khác đang chạy (flush cục bộ
+/// vẫn đã chạy, đếm `busy`). Không panic, không treo.
+pub fn shootdown_broadcast(asid: u16, scope: FlushScope, timeout_ticks: u64) -> ShootdownOutcome {
+    let me = current_hart();
+    let targets_mask = if me < MAX_HARTS {
+        crate::smp::online_mask() & !hart_bit(me)
+    } else {
+        0
+    };
+    // Một hart / chưa có hart khác online ⇒ chỉ flush cục bộ (0 IPI, 0 chờ).
+    if targets_mask == 0 {
+        flush_scope(scope, asid);
+        record_local_flush(scope);
+        return ShootdownOutcome::Completed;
+    }
+    if IN_FLIGHT
+        .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+        .is_err()
+    {
+        // Không chồng shootdown (khoá cục bộ của đường VM): phần của hart này vẫn phải xả.
+        flush_scope(scope, asid);
+        record_local_flush(scope);
+        FLUSH_BUSY.fetch_add(1, Ordering::Relaxed);
+        return ShootdownOutcome::Busy;
+    }
+    let seq = SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    let counters = TLB_STATS.get(me);
+    let start = timer::now_ticks();
+    // 1) Hart gọi flush **trước** (page table của chính nó vừa đổi) + ack ngầm (D2-68).
+    flush_scope(scope, asid);
+    counters.record_flush(scope);
+    ACKED[me].store(seq, Ordering::SeqCst);
+    counters.record_implicit();
+    // 2) Post `TlbFlush` cho mọi hart online khác; slot mang `(asid, scope)` — người nhận
+    //    `handle_kinds` flush đúng thẻ ASID, **không** adopt `satp` khi ASID không phải lease kernel.
+    let mut hart = 0usize;
+    let mut posted = 0u64;
+    while hart < MAX_HARTS {
+        if targets_mask & hart_bit(hart) != 0 {
+            match post_request(hart, seq, asid, scope) {
+                ipi::PostOutcome::Remote => {
+                    counters.record_sent();
+                    posted += 1;
+                }
+                // Kind đã chờ sẵn (coalesce): slot giữ seq mới nhất, người nhận vẫn ack seq này.
+                ipi::PostOutcome::Coalesced => posted += 1,
+                ipi::PostOutcome::Invalid | ipi::PostOutcome::Local => counters.record_error(),
+            }
+        }
+        hart += 1;
+    }
+    // 3) Chờ đủ ack — drain mỗi bước (không phụ thuộc hart kia tự chạy), deadline `rdtime`.
+    let expected = targets_mask | hart_bit(me);
+    let deadline = start.saturating_add(timeout_ticks);
+    let acked;
+    let mut completed = false;
+    loop {
+        let _ = ipi::drain_current();
+        let mask = ack_mask(seq);
+        if ack_complete(mask, expected) {
+            acked = mask;
+            completed = true;
+            break;
+        }
+        if timer::now_ticks() >= deadline {
+            acked = mask;
+            break;
+        }
+        core::hint::spin_loop();
+    }
+    // 4) Bộ đếm bằng chứng: chỉ đếm ack của **hart đích** (`expected` trừ hart gọi).
+    let acked_targets = (acked & targets_mask).count_ones() as u64;
+    FLUSH_ACKS.fetch_add(acked_targets, Ordering::Relaxed);
+    FLUSH_TARGETS.fetch_add(posted, Ordering::Relaxed);
+    FLUSH_SHOOTDOWNS.fetch_add(1, Ordering::Relaxed);
+    if !completed {
+        FLUSH_TIMEOUTS.fetch_add(1, Ordering::Relaxed);
+        counters.record_timeout();
+    }
     IN_FLIGHT.store(false, Ordering::Release);
     if completed {
         ShootdownOutcome::Completed

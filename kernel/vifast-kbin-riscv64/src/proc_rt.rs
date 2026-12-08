@@ -589,6 +589,11 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     // **U-mode** (khung U-mode giữ `SPIE = 1`), S-mode kernel không bị cắt giữa op (`D2-49(h)`).
     user::enable_multitask(true);
     user::preempt::arm(true);
+    // **`KT-473`** (`D2-321`, Tường #7) — nối **TLB shootdown IPI ack** vào `ArchVmOps::flush`:
+    // từ đây mỗi yêu cầu xả TLB của động cơ VM (map/unmap/protect + teardown `exec`) flush cục bộ
+    // **rồi** post `TlbFlush` cho mọi hart online khác và chờ ack (`# tlb:` in ở cuối). Chỉ bật
+    // khi có ≥ 2 hart online — `-smp 1` giữ nguyên đường cũ (0 IPI, 0 chờ, 0 đổi byte hành vi).
+    vifast_plat_riscv64::tlb::arm_remote(vifast_plat_riscv64::smp::online_count() > 1);
     let _timer_arm = vifast_plat_riscv64::timer::init();
     vifast_plat_riscv64::plic::disable_external();
     let mut windows = 0u64;
@@ -876,6 +881,24 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                     user::preempt::preempt_u_switch(),
                     user::preempt::preempt_u_return(),
                     user::preempt::preempt_u_refuse()
+                );
+            }
+            // **`KT-473`** (`D2-321`, Tường #7) — bằng chứng **đo được** của TLB shootdown liên hart
+            // thật: `shootdowns` > 0 ⇔ đường `ArchVmOps::flush` đã phát IPI; `tlb_shootdown_acks`
+            // > 0 ⇔ hart khác đã `sfence` + ack. In cả khi 0 để runner phân biệt "không có ca" với
+            // "ca chạy mà không ack".
+            {
+                let ev = vifast_plat_riscv64::tlb::flush_evidence();
+                let mut w = PlatformWriter(platform);
+                let _ = writeln!(
+                    w,
+                    "# tlb: remote={} shootdowns={} targets={} tlb_shootdown_acks={} timeouts={} busy={}",
+                    ev.armed as u8,
+                    ev.shootdowns,
+                    ev.targets,
+                    ev.acks,
+                    ev.timeouts,
+                    ev.busy
                 );
             }
             // Cho procsrv nhận `FAULT_EXIT` của shell và in `# proc: recv exit` trước khi tắt:
