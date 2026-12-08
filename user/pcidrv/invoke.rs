@@ -10,10 +10,7 @@
 //! Cap được gọi = **số ô CPTR** (`u64`) như `MR0` của `Frame.Map`/`Untyped.Retype`: kernel đọc
 //! CPTR theo cspace của caller, không cần con trỏ cap.
 
-use vifast_abi::{
-    FRAME_GETADDRESS, FRAME_MAP, FRAME_MAPIO, FRAME_UNMAPIO, IOSPACE_ATTACH, IRQCONTROL_GETMSI,
-    UNTYPED_RETYPE,
-};
+use vifast_abi::{FRAME_GETADDRESS, FRAME_MAP, IOSPACE_ATTACH, IRQCONTROL_GETMSI, UNTYPED_RETYPE};
 use vifast_user_abi::call;
 
 use crate::error::DriverError;
@@ -70,12 +67,6 @@ pub const GET_ADDRESS: u32 = FRAME_GETADDRESS;
 pub const MAP: u32 = FRAME_MAP;
 /// `IOSpace.Attach` — method 1 của object `IOSpace` (`KT-419b`).
 pub const ATTACH: u32 = IOSPACE_ATTACH;
-/// **`KT-456`** — `Frame.MapIo` — method 3 của object `Frame` (map Frame vào bảng IOVA; MR0 =
-/// cap `IOSpace`, MR1 = `iova`, MR2 = cờ). Id **sinh từ `spec/abi.toml`** (`D2-11`).
-pub const MAPIO: u32 = FRAME_MAPIO;
-/// **`KT-456`** — `Frame.UnmapIo` — method 4 của object `Frame` (MR0 = cap `IOSpace`, MR1 =
-/// `iova`); dùng cho ca âm của phép kiểm bảo vệ DMA.
-pub const UNMAPIO: u32 = FRAME_UNMAPIO;
 /// `IrqControl.GetMsi` — method 1 của object `IrqControl` (`KT-419c`; `line()` chuẩn bị đường này).
 pub const GET_MSI: u32 = IRQCONTROL_GETMSI;
 

@@ -32,8 +32,8 @@
 use crate::cap::BootCaps;
 use crate::error::DriverError;
 use crate::invoke::{
-    map_err, Invoke, ATTACH, GET_ADDRESS, GET_MSI, MAP, MAPIO, MAP_DEVICE, MAP_READ, MAP_USER,
-    MAP_WRITE, RETYPE, SIZE_BITS_2M, UNMAPIO,
+    map_err, Invoke, ATTACH, GET_ADDRESS, GET_MSI, MAP, MAP_DEVICE, MAP_READ, MAP_USER, MAP_WRITE,
+    RETYPE, SIZE_BITS_2M,
 };
 use crate::scan::Bdf;
 
@@ -158,42 +158,6 @@ pub fn attach<I: Invoke>(
         .invoke(ios, ATTACH, [bdf.encode(), 0, 0, 0])
         .map_err(map_err)?;
     Ok(domain)
-}
-
-/// **`KT-456`** — cờ `Frame.MapIo`: `R | W` (cùng bit với `Frame.Map`; **không** `U`/`Device` —
-/// bảng IOVA không phải PTE của VSpace).
-pub const IO_RW: u64 = MAP_READ | MAP_WRITE;
-
-/// **`KT-456`** — `Frame.MapIo(frame, ios_slot, iova, flags)`: map **cả** khung `Frame` vào bảng
-/// IOVA của `IOSpace` ở ô `ios_slot` tại `iova`. `iova` do **caller** chọn và phải căn
-/// `1 << size_bits` của Frame (4 KiB cho arena DMA của driver) — driver chọn IOVA **khác PA**
-/// khi IOMMU có mặt (DMA qua dịch địa chỉ thật).
-///
-/// MR0 = cap `IOSpace` (phải có `RIGHT_WRITE`), MR1 = `iova`, MR2 = `flags` — đúng
-/// `[method_signature."Frame.MapIo"]` của `spec/abi.toml`.
-pub fn map_io<I: Invoke>(
-    inv: &mut I,
-    ios_slot: u64,
-    frame_slot: u64,
-    iova: u64,
-    flags: u64,
-) -> Result<(), DriverError> {
-    inv.invoke(frame_slot, MAPIO, [ios_slot, iova, flags, 0])
-        .map(|_| ())
-        .map_err(map_err)
-}
-
-/// **`KT-456`** — `Frame.UnmapIo(frame, ios_slot, iova)`: gỡ mapping tại `iova` của **đúng**
-/// `frame` (sai chủ ⇒ `InvalidCapability` 1). MR0 = cap `IOSpace`, MR1 = `iova`.
-pub fn unmap_io<I: Invoke>(
-    inv: &mut I,
-    ios_slot: u64,
-    frame_slot: u64,
-    iova: u64,
-) -> Result<(), DriverError> {
-    inv.invoke(frame_slot, UNMAPIO, [ios_slot, iova, 0, 0])
-        .map(|_| ())
-        .map_err(map_err)
 }
 
 /// `line` — `IrqControl.GetMsi(bdf, vector)`; trả ô cap `IrqHandler` do kernel cấp (`a1`).

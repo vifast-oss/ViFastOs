@@ -89,16 +89,7 @@ profile-general = ["vifast-plat-riscv64/profile-general"]
 # (`D2-304`/`D2-314`); đây là ảnh chứng minh **đỉnh mapping > 64** với **0** nới hằng Mission.
 # `build.rs` truyền thêm `--cfg vifast_netsrv_daemon` cho `netsrv_qemu.elf` (không `unregister`,
 # không `Exit`) — chỉ ảnh này.
-# **`KT-456`** (`D2-321` Đợt 3a) — feature **của ảnh** cho glue IOMMU của nền tảng: bật
-# `vifast-plat-riscv64/iommu` (driver `virtio-iommu` + `iommu_user` cho bốn syscall `IOSpace.*`/
-# `Frame.*Io` từ U-mode). Cần một feature **của crate này** (không chỉ feature của dep) để
-# `proc_boot` gọi được `iommu::init()` bằng `#[cfg(feature = "iommu")]` — `cfg(feature=…)` luôn
-# xét feature của **crate đang biên dịch**.
-iommu = ["vifast-plat-riscv64/iommu"]
-# **`KT-456`** (`D2-321` Đợt 3a) — ảnh General **bảo vệ DMA** bằng `virtio-iommu-pci` thật (D2-319
-# ưu tiên **một** ảnh `product-general` duy nhất). Vắng `-device virtio-iommu-pci` ⇒
-# `iommu::init` trả `NoDevice`, driver giữ `IOVA = PA` (đường cũ, 0 PANIC).
-product-general = ["product-all", "profile-general", "iommu"]
+product-general = ["product-all", "profile-general"]
 # **`KT-472`** (`D2-321` Tường #3) — ảnh sản phẩm **cách ly lỗi U-mode + demand paging thật**:
 # runtime [`crate::proc_pager`] nạp **ba** tác vụ U-mode (`pager_demand`/`pager_kill`/`pager_live`)
 # trong một boot, **không** PANIC khi tác vụ lỗi:

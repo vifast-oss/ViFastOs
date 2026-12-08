@@ -34,38 +34,15 @@ pub const F_FLUSH: u32 = 9;
 /// Mask của [`F_FLUSH`] trong 32 bit feature thấp (`0x200`).
 pub const FLUSH_MASK: u32 = 1 << F_FLUSH;
 
-/// **`KT-456`** — `VIRTIO_F_ACCESS_PLATFORM` = **feature bit 33** (§2.4.2, tên cũ
-/// `VIRTIO_F_IOMMU_PLATFORM`): thiết bị nằm **sau** một IOMMU ⇒ mọi địa chỉ trong ring là
-/// **IOVA** phải dịch, không phải PA.
-pub const F_ACCESS_PLATFORM: u32 = 33;
-/// Mask của [`F_ACCESS_PLATFORM`] trong 64 bit feature (`1 << 33`).
-pub const ACCESS_PLATFORM_MASK: u64 = 1u64 << F_ACCESS_PLATFORM;
-
 /// Bộ feature driver **chọn** từ `device_features`: luôn `VIRTIO_F_VERSION_1` (bit 32; init đã
 /// kiểm thiết bị có) + `VIRTIO_BLK_F_FLUSH` **nếu** thiết bị có.
 ///
 /// Vì sao hàm thuần ở đây: đàm phán feature là quyết định (không phải MMIO) ⇒ test host được, và
 /// nó là **một** chỗ duy nhất để "driver gửi FLUSH" và "driver đã đàm phán FLUSH" không lệch nhau.
 pub const fn negotiated_features(device_features: u64) -> u64 {
-    negotiated_features_with_platform(device_features, false)
-}
-
-/// **`KT-456`** — như [`negotiated_features`] nhưng **nhận** `VIRTIO_F_ACCESS_PLATFORM` (bit 33)
-/// khi thiết bị chào **và** driver thật sự dùng bảng IOVA (`accept_platform = true`).
-///
-/// QEMU **từ chối `FEATURES_OK`** khi thiết bị nằm sau `virtio-iommu` mà driver không nhận bit
-/// này (đo được ở `KT-456`: `stage=features_ok`) — đúng §2.4.2: driver không nhận
-/// `ACCESS_PLATFORM` thì không được chạm thiết bị đứng sau IOMMU.
-///
-/// `accept_platform = false` (ảnh không có IOMMU, `Mission`) ⇒ **không bao giờ** nhận bit: driver
-/// dùng PA thật, nhận bit sẽ khiến thiết bị dịch một PA như IOVA ⇒ sai địa chỉ.
-pub const fn negotiated_features_with_platform(device_features: u64, accept_platform: bool) -> u64 {
     let mut features = 1u64 << 32;
     if device_features & FLUSH_MASK as u64 != 0 {
         features |= FLUSH_MASK as u64;
-    }
-    if accept_platform && device_features & ACCESS_PLATFORM_MASK != 0 {
-        features |= ACCESS_PLATFORM_MASK;
     }
     features
 }

@@ -390,41 +390,6 @@ fn flush_phai_dam_phan_feature() {
     );
 }
 
-/// **`KT-456`** — `VIRTIO_F_ACCESS_PLATFORM` (bit 33) **chỉ** được nhận khi driver khai có bảng
-/// IOVA (`accept_platform = true`) **và** thiết bị chào bit đó; mọi trường hợp khác giữ nguyên
-/// đường PA của ảnh Mission.
-#[test]
-fn access_platform_chi_nhan_khi_driver_co_bang_iova() {
-    use vifast_virtio::blk::{
-        negotiated_features_with_platform, ACCESS_PLATFORM_MASK, F_ACCESS_PLATFORM,
-    };
-    assert_eq!(F_ACCESS_PLATFORM, 33, "bit 33 của Virtio 1.0 §2.4.2");
-    assert_eq!(ACCESS_PLATFORM_MASK, 1u64 << 33);
-    let device = (1u64 << 32) | FLUSH_MASK as u64 | ACCESS_PLATFORM_MASK;
-    // Có bảng IOVA ⇒ nhận đủ ba bit (QEMU đòi khi thiết bị nằm sau `virtio-iommu`).
-    assert_eq!(
-        negotiated_features_with_platform(device, true),
-        device,
-        "IOMMU thật ⇒ nhận ACCESS_PLATFORM + VERSION_1 + FLUSH"
-    );
-    // Không có bảng IOVA ⇒ **không** nhận bit 33 (PA thật, nhận sẽ dịch sai địa chỉ).
-    assert_eq!(
-        negotiated_features_with_platform(device, false),
-        device & !ACCESS_PLATFORM_MASK
-    );
-    // Thiết bị không chào bit 33 ⇒ cờ `accept_platform` không thêm gì.
-    let no_platform = (1u64 << 32) | FLUSH_MASK as u64;
-    assert_eq!(
-        negotiated_features_with_platform(no_platform, true),
-        no_platform
-    );
-    // `negotiated_features` cũ **nguyên văn** đường Mission (không bao giờ bit 33).
-    assert_eq!(
-        vifast_virtio::blk::negotiated_features(device) & ACCESS_PLATFORM_MASK,
-        0
-    );
-}
-
 #[test]
 fn chong_lan_bar_bi_bat() {
     // CAO-2: gán BAR mà không kiểm chồng lấn = đè im lặng. Hàm thuần phải bắt được.

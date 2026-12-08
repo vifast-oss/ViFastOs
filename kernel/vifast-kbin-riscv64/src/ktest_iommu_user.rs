@@ -179,11 +179,10 @@ fn build_rig(m: &mut Machine, core_untyped: ObjId, vspace: CapId) -> Rig {
         .expect("KT-451: priority");
     let tcb = m.cap_obj(tcb_cap).expect("KT-451: obj TCB");
     m.start_tcb(tcb).expect("KT-451: TCB Ready");
-    // **`IOSpace`** — rig tạo rồi `put_cap` sang CSpace chương trình. **`KT-456`** đã mở
-    // `Untyped.Retype(IOSpace)` cho **đường syscall** (`invoke::retype_target` +
-    // `invoke::type_id`), nên ảnh `ktest-iommu-user` **vẫn giữ** đường rig này (không đổi
-    // chương trình/TAP của `KT-451`); bằng chứng U-mode tự `Retype(IOSpace)` nằm ở ảnh sản phẩm
-    // `product-general` (`user/pcidrv::claim::attach` + `test/boot/product-general.sh`).
+    // **`IOSpace`** — rig tạo rồi `put_cap` sang CSpace chương trình: `Untyped.Retype` của U-mode
+    // **chỉ** cho `Frame`/`PageTable`/`VSpace` (`invoke::retype_target`, quyết định của core —
+    // `KT-451` không sửa core). Bốn syscall mà `KT-451` phải chứng minh (`Attach`/`MapIo`/
+    // `Flush`/`UnmapIo`) vẫn do **chính U-mode** gọi.
     let mut arch = vifast_plat_riscv64::arch_vm::KernelRootArchVm::new();
     let ios = m
         .retype_vm(

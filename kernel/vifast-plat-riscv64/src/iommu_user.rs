@@ -79,9 +79,7 @@ use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use vifast_core::core_io::{IoFlushPlan, IoMapPlan, IoUnmapPlan, IommuOps, IO_BDF_NONE};
 use vifast_core::invoke::{FRAME_MAPIO, FRAME_UNMAPIO, IOSPACE_ATTACH, IOSPACE_FLUSH};
 use vifast_core::ipc::MessageInfo;
-use vifast_core::observer::CoreObserver;
 use vifast_core::spec::{RIGHT_WRITE, SYS_CALL};
-use vifast_core::store::KernelStore;
 use vifast_core::trace::TraceKind;
 use vifast_core::{CapInfo, KError, Machine, ObjId, ObjType};
 use vifast_plat_common::PlatformWriter;
@@ -507,17 +505,13 @@ enum Prepared {
 }
 
 /// CSpace của `tcb` (`None` ⇔ TCB chưa cấu hình cspace).
-fn cspace_of<S: KernelStore, O: CoreObserver>(m: &Machine<S, O>, tcb: ObjId) -> Option<ObjId> {
+fn cspace_of(m: &Machine, tcb: ObjId) -> Option<ObjId> {
     m.tcb_info_obj(tcb).ok().and_then(|info| info.cspace)
 }
 
 /// Cap được gọi ở `cptr` — `None` ⇔ đường của core phải trả lỗi: fall-through giữ **nguyên văn**
 /// chẩn đoán/`errors` của core (không đoán mã).
-fn called_cap<S: KernelStore, O: CoreObserver>(
-    m: &Machine<S, O>,
-    tcb: ObjId,
-    cptr: u64,
-) -> Option<CapInfo> {
+fn called_cap(m: &Machine, tcb: ObjId, cptr: u64) -> Option<CapInfo> {
     let cspace = cspace_of(m, tcb)?;
     let slot = usize::try_from(cptr).ok()?;
     if slot >= m.cnode_slot_count(cspace).ok()? {
@@ -533,12 +527,7 @@ fn called_cap<S: KernelStore, O: CoreObserver>(
 
 /// Cap phụ có `RIGHT_WRITE` ở `raw` (cùng luật `invoke_io::cptr_obj`) — lỗi trả **mã ABI thô**,
 /// caller chiếu theo `errors` của chữ ký đang chạy.
-fn aux_obj<S: KernelStore, O: CoreObserver>(
-    m: &Machine<S, O>,
-    tcb: ObjId,
-    raw: u64,
-    want: ObjType,
-) -> Result<ObjId, u64> {
+fn aux_obj(m: &Machine, tcb: ObjId, raw: u64, want: ObjType) -> Result<ObjId, u64> {
     let cspace = cspace_of(m, tcb).ok_or(u64::from(KError::InvalidCapability.id()))?;
     let slot = usize::try_from(raw).map_err(|_| u64::from(KError::InvalidCapability.id()))?;
     if slot >= m.cnode_slot_count(cspace).map_err(|e| u64::from(e.id()))? {
@@ -562,8 +551,8 @@ fn aux_obj<S: KernelStore, O: CoreObserver>(
 /// 0 thay đổi trạng thái, 0 hook. Chạy **trong** `with_machine` (khoá ngắn).
 ///
 /// `len`/`method` là `MessageInfo` đã giải mã; `mrs` = `MR0..MR3`, `c.obj` = cap được gọi.
-fn prepare_call<S: KernelStore, O: CoreObserver>(
-    m: &mut Machine<S, O>,
+fn prepare_call(
+    m: &mut Machine,
     tcb: ObjId,
     c: &CapInfo,
     mrs: &[u64; 4],

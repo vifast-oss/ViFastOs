@@ -186,12 +186,7 @@ fn object_id(name: &str) -> Option<u64> {
         .map(|(_, id)| u64::from(*id))
 }
 
-/// Loại object **được phép** retype qua invocation — bốn loại VM của object layer.
-///
-/// **`KT-456`** (`D2-321` Đợt 3a) — mở `IOSpace`: `KT-419b` đã cài động cơ `retype_vm_ios`
-/// (`vm/single.rs`) và đường rig kernel; đường **syscall** vẫn thiếu đúng dòng dưới đây nên
-/// U-mode nhận `NotSupported` 18. Không đổi `spec/` (id `IOSpace` đã là `core` từ `D2-274`),
-/// không nới `StaticStore` (object **không** tiêu byte arena — `retype_vm_ios`).
+/// Loại object **được phép** retype qua invocation (đợt 1) — ba loại VM của object layer.
 fn retype_target(raw: u64) -> Option<ObjType> {
     if Some(raw) == object_id("Frame") {
         Some(ObjType::Frame)
@@ -199,8 +194,6 @@ fn retype_target(raw: u64) -> Option<ObjType> {
         Some(ObjType::PageTable)
     } else if Some(raw) == object_id("VSpace") {
         Some(ObjType::VSpace)
-    } else if Some(raw) == object_id("IOSpace") {
-        Some(ObjType::IOSpace)
     } else {
         None
     }
@@ -1234,28 +1227,18 @@ pub const IOSPACE_ATTACH: u32 = vifast_abi::IOSPACE_ATTACH;
 /// `IOSpace.Flush` — method 0 của object 14.
 pub const IOSPACE_FLUSH: u32 = vifast_abi::IOSPACE_FLUSH;
 
-/// `true` ⇔ `ty` là loại VM mà invocation Retype được phép tạo.
-///
-/// **`KT-456`** — thêm `IOSpace` cùng lúc với [`retype_target`] (hai bảng phải **một nguồn**:
-/// lệch nhau thì chẩn đoán/harness nói sai về thứ syscall cấp được).
+/// `true` ⇔ `ty` là loại VM mà invocation Retype được phép tạo (đợt 1).
 pub const fn retype_supported(ty: ObjType) -> bool {
-    matches!(
-        ty,
-        ObjType::Frame | ObjType::PageTable | ObjType::VSpace | ObjType::IOSpace
-    )
+    matches!(ty, ObjType::Frame | ObjType::PageTable | ObjType::VSpace)
 }
 
 /// Chuyển `ObjType` → id `[object]` (chỉ loại VM; dùng cho chẩn đoán).
-///
-/// **`KT-456`** — thêm `IOSpace` (id 14) để chẩn đoán/harness đọc được **cùng** id mà
-/// [`retype_target`] chấp nhận.
 pub fn type_id(ty: ObjType) -> Option<u64> {
     match ty {
         ObjType::Untyped => object_id("Untyped"),
         ObjType::Frame => object_id("Frame"),
         ObjType::PageTable => object_id("PageTable"),
         ObjType::VSpace => object_id("VSpace"),
-        ObjType::IOSpace => object_id("IOSpace"),
         _ => None,
     }
 }

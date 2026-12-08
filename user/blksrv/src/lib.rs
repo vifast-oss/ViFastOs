@@ -63,7 +63,6 @@
 
 use vifast_abi::CORE_OBJECTS;
 use vifast_pcidrv::cap::BootCaps;
-use vifast_pcidrv::claim::{map_io, unmap_io, IO_RW};
 use vifast_pcidrv::error::DriverError;
 use vifast_pcidrv::invoke::{Invoke, RETYPE, SIZE_BITS_2M, SIZE_BITS_4K};
 use vifast_pcidrv::scan::Bdf;
@@ -71,7 +70,7 @@ use vifast_pcidrv::{attach, claim, Claimed, Ecam};
 use vifast_user_abi::dma::{DmaBuf as Token, DmaError, DmaRegion};
 use vifast_user_abi::mmio::{MmioError, MmioRegion};
 use vifast_virtio::blk::BlkError;
-use vifast_virtio::blkdev::{Blk, BlkReport, Clock, Stats, Transport, DATA_OFF, QUEUE_SIZE};
+use vifast_virtio::blkdev::{Blk, BlkReport, Clock, Stats, Transport, QUEUE_SIZE};
 // `blkdev::Clock` và `blk::*`: hằng số/kiểu **một nguồn** với kernel (`D2-110A`).
 use vifast_virtio::dma::DmaPool;
 use vifast_virtio::mmio::MmioBus;
@@ -92,14 +91,6 @@ pub const SPIN_LIMIT: u64 = 1 << 20;
 
 /// Cỡ tối thiểu của arena DMA driver xin (`DmaPool::alloc(4096, 4096)` ở dòng đầu `Blk::init`).
 pub const DMA_BYTES: usize = 4096;
-
-/// **`KT-456`** — sector dùng cho ca âm/đối chứng dương của bảo vệ DMA (sector 0 luôn có mặt
-/// khi thiết bị khai dung lượng > 0; request **đọc**, không ghi đĩa).
-pub const PROBE_LBA: u32 = 0;
-
-/// **`KT-456`** — canary ghi vào **đệm dữ liệu** DMA trước ca âm; giá trị khác mọi byte của
-/// superblock (`VF04`/0x00) để "nguyên vẹn" là phép đo chứ không phải trùng hợp.
-pub const DMA_CANARY: u8 = 0xa5;
 
 /// Lớp chức năng PCI của `virtio-blk` (Mass Storage / SCSI controller) — PCI Code and ID
 /// Assignment Spec. Thiết bị `(vendor, device)` đúng mà **class** khác ⇒ không phải virtio-blk.
@@ -210,12 +201,8 @@ pub struct OpenPlan {
     /// Ô CPTR đích giữ cap `Frame` của arena DMA.
     pub dma_slot: u64,
     /// Ô CPTR đích cho `IOSpace` (chỉ dùng khi caller muốn thử `Attach`); `None` ⇒ bỏ qua
-    /// `Attach` và dùng thẳng `IOVA = PA` (đường của ảnh không có IOMMU, `D2-275` Q5).
+    /// `Attach` và dùng thẳng `IOVA = PA` (đường của ảnh sản phẩm, `D2-275` Q5).
     pub ios_slot: Option<u64>,
-    /// **`KT-456`** — IOVA map arena DMA khi **có** IOMMU thật (`ios_slot` + `Attach` thành
-    /// công). `None` ⇒ không có kế hoạch IOVA: driver **fail-closed** (`InvalidPlan`) nếu
-    /// `Attach` lại thành công, thay vì lặng lẽ DMA bằng PA khi thiết bị đã nằm sau IOMMU.
-    pub dma_iova: Option<u64>,
 }
 
 impl OpenPlan {
@@ -227,22 +214,12 @@ impl OpenPlan {
             dma_va,
             dma_slot,
             ios_slot: None,
-            dma_iova: None,
         }
     }
 
     /// Bật phép thử `IOSpace.Attach` ở ô `slot` (ca âm `NotSupported 18` của `KT-422c`).
     pub const fn with_ios(mut self, slot: u64) -> Self {
         self.ios_slot = Some(slot);
-        self
-    }
-
-    /// **`KT-456`** — bật **bảo vệ DMA**: khi `Attach` thành công, arena DMA được map ở `iova`
-    /// (caller chọn, `iova & 0xfff == 0` và `iova != pa` — driver kiểm lại) qua `Frame.MapIo`,
-    /// rồi chạy ca âm canary + đối chứng dương. Vắng IOMMU (`NotSupported 18`) ⇒ `IOVA = PA`
-    /// như cũ (`dma_iova` không dùng tới).
-    pub const fn with_iova(mut self, iova: u64) -> Self {
-        self.dma_iova = Some(iova);
         self
     }
 }
@@ -332,23 +309,8 @@ impl BlkDriver {
         bus: &mut B,
         dma: &mut D,
     ) -> Result<Self, BlksrvError> {
-        Self::bring_up_platform(transport, bus, dma, false)
-    }
-
-    /// **`KT-456`** — [`Self::bring_up`] với khai báo **bảng IOVA** (`accept_platform`): khi
-    /// `true`, driver nhận `VIRTIO_F_ACCESS_PLATFORM` (bit 33) nếu thiết bị chào — bắt buộc với
-    /// thiết bị nằm sau `virtio-iommu` (QEMU từ chối `FEATURES_OK` nếu thiếu; đo ở `KT-456`) và
-    /// mọi địa chỉ ring là **IOVA** (arena đã `Frame.MapIo`, xem [`IommuProof`]).
-    fn bring_up_platform<B: MmioBus, D: DmaPool>(
-        transport: &Transport,
-        bus: &mut B,
-        dma: &mut D,
-        accept_platform: bool,
-    ) -> Result<Self, BlksrvError> {
         let blk = Blk::new();
-        let report = blk
-            .init_with_platform(bus, transport, dma, accept_platform)
-            .map_err(BlksrvError::Stage)?;
+        let report = blk.init(bus, transport, dma).map_err(BlksrvError::Stage)?;
         Ok(Self {
             blk,
             transport: *transport,
@@ -474,41 +436,6 @@ pub struct Blksrv {
     mmio_faults: u32,
     /// Truy cập DMA bị `DmaArena` từ chối, cộng dồn qua mọi thao tác — **phải 0**.
     dma_faults: u32,
-    /// PA **thật** của arena DMA (`Frame.GetAddress`/`map_from_cap`) — luôn là PA, kể cả khi
-    /// thiết bị thấy IOVA khác (`KT-456`).
-    dma_pa: u64,
-    /// Địa chỉ **thiết bị** của arena DMA: `= dma_pa` khi vắng IOMMU, `= iova` khi có.
-    device_base: u64,
-    /// **`KT-456`** — bằng chứng bảo vệ DMA (`Some` ⇔ `IOSpace` do U-mode cấp + `Attach` +
-    /// `MapIo(iova ≠ pa)` + ca âm canary + đối chứng dương đã chạy).
-    iommu: Option<IommuProof>,
-}
-
-/// **`KT-456`** (`D2-321` Đợt 3a Slot 3) — bằng chứng **bảo vệ DMA thật** bằng
-/// `virtio-iommu` của một driver U-mode:
-///
-/// * `domain` — `domain` core cấp cho `IOSpace` (chỉ chẩn đoán; quyền uỷ thác luôn là cap
-///   `IOSpace`, `D2-274`);
-/// * `iova`/`pa` — **khác nhau** (điều kiện của `KT-456`: DMA đi qua **dịch địa chỉ** thật, không
-///   phải trùng PA);
-/// * `blocked`/`canary_intact` — ca âm: gỡ mapping ⇒ request **không** hoàn tất và **không** byte
-///   nào trong đệm dữ liệu bị ghi (thiết bị bị IOMMU chặn);
-/// * `positive` — đối chứng dương: map lại **cùng** IOVA ⇒ **cùng** request đọc **thành công**
-///   (phép chặn ở trên là do mapping, không phải thiết bị/queue chết).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct IommuProof {
-    /// `domain` của `IOSpace` do core cấp.
-    pub domain: u64,
-    /// IOVA mà arena DMA được map vào.
-    pub iova: u64,
-    /// PA thật của arena DMA.
-    pub pa: u64,
-    /// Request trong ca âm **không** hoàn tất (thiết bị không DMA được).
-    pub blocked: bool,
-    /// Canary trong đệm dữ liệu còn **nguyên vẹn** sau ca âm.
-    pub canary_intact: bool,
-    /// Đối chứng dương sau khi map lại IOVA + reset queue.
-    pub positive: bool,
 }
 
 impl Blksrv {
@@ -537,11 +464,11 @@ impl Blksrv {
         plan: &OpenPlan,
     ) -> Result<Self, BlksrvError> {
         // (0)..(4) giống hệt [`Self::new_mapped`] — tách để hai đường không lệch nhau.
-        let (bdf, report, iommu_domain) = Self::prepare(caps, ecam, inv, plan)?;
+        let (bdf, report) = Self::prepare(caps, ecam, inv, plan)?;
         // (5) BAR: Frame 2 MiB từ Untyped **Device**, PA thật từ `Frame.GetAddress`.
         let claimed = claim(inv, caps, bdf, plan.bar_va, plan.bar_slot, SIZE_BITS_2M)
             .map_err(BlksrvError::Driver)?;
-        Self::finish(caps, inv, plan, &report, &claimed, iommu_domain)
+        Self::finish(caps, inv, plan, &report, &claimed)
     }
 
     /// **`KT-422c`** — như [`Self::new`] nhưng **BAR đã map sẵn** từ cap `Frame` 2 MiB (ô
@@ -558,26 +485,23 @@ impl Blksrv {
         plan: &OpenPlan,
         bar_pa: u64,
     ) -> Result<Self, BlksrvError> {
-        let (_bdf, report, iommu_domain) = Self::prepare(caps, ecam, inv, plan)?;
+        let (_bdf, report) = Self::prepare(caps, ecam, inv, plan)?;
         let claimed = Claimed {
             pa: bar_pa,
             va: plan.bar_va,
             frame_slot: plan.bar_slot,
             size_bits: SIZE_BITS_2M,
         };
-        Self::finish(caps, inv, plan, &report, &claimed, iommu_domain)
+        Self::finish(caps, inv, plan, &report, &claimed)
     }
 
     /// Bước (0)..(4) dùng chung: kiểm kế hoạch/cap, tìm thiết bị, đo cấu hình, IOMMU tuỳ chọn.
-    ///
-    /// Trả thêm `Option<domain>`: `Some` ⇔ **có** IOMMU thật (`Attach` thành công) — bước (7b)
-    /// **buộc** phải `MapIo` ở `iova != pa` rồi mới cho DMA.
     fn prepare<I: Invoke>(
         caps: &BootCaps,
         ecam: &Ecam,
         inv: &mut I,
         plan: &OpenPlan,
-    ) -> Result<(Bdf, PciReport, Option<u64>), BlksrvError> {
+    ) -> Result<(Bdf, PciReport), BlksrvError> {
         // (0) Kế hoạch phải **không** tự chồng ô: hai cap ghi cùng một ô là lỗi lập trình của
         //     caller (driver không tự chọn ô — `D2-274` §2), phát hiện **trước** mọi invocation.
         if plan.bar_slot == plan.dma_slot
@@ -593,13 +517,11 @@ impl Blksrv {
         let bdf = locate(ecam)?;
         let report = probe(ecam, bdf)?;
         // (4) IOMMU **tuỳ chọn** — hỏi **trước** khi tiêu tài nguyên: vắng (`NotSupported 18`)
-        //     là đường bình thường ⇒ `IOVA = PA`; có IOMMU ⇒ bước (7b) **buộc** `MapIo`
-        //     (`iova != pa`), không DMA bằng PA khi thiết bị đã nằm sau IOMMU (`KT-456`).
-        let iommu_domain = match plan.ios_slot {
-            Some(slot) => accept_attach(attach(inv, caps, bdf, slot))?,
-            None => None,
-        };
-        Ok((bdf, report, iommu_domain))
+        //     là đường bình thường ⇒ `IOVA = PA`; có mà chưa `MapIo` ⇒ fail-closed ngay.
+        if let Some(slot) = plan.ios_slot {
+            pa_only(attach(inv, caps, bdf, slot))?;
+        }
+        Ok((bdf, report))
     }
 
     /// Bước (5)..(8) dùng chung sau khi đã có `Claimed` (từ `claim` **hoặc** từ Frame đã map).
@@ -609,7 +531,6 @@ impl Blksrv {
         plan: &OpenPlan,
         report: &PciReport,
         claimed: &Claimed,
-        iommu_domain: Option<u64>,
     ) -> Result<Self, BlksrvError> {
         // (6) BAR phải nằm trong khung 2 MiB đã claim — sai ⇒ không đoán VA.
         let (bar_va, bar_pa) = bar_window(claimed, report.bar_base, report.bar_size)?;
@@ -625,51 +546,11 @@ impl Blksrv {
             DMA_BYTES,
         )
         .map_err(BlksrvError::Dma)?;
-        // (7b) **`KT-456`** — IOMMU thật: `Frame.MapIo` arena DMA ở **IOVA khác PA** *trước* khi
-        //      lập trình thiết bị, rồi mọi địa chỉ thiết bị thấy (`queue_desc`/`driver`/`device`,
-        //      `req_pa`, `data_pa`, `status_pa`) là IOVA — DMA đi qua **dịch địa chỉ** của
-        //      `virtio-iommu`, không phải trùng PA.
-        let mut device_base = dma_pa;
-        let mut mapped: Option<(u64, u64, u64, u64)> = None;
-        if let Some(domain) = iommu_domain {
-            let ios_slot = plan.ios_slot.ok_or(BlksrvError::InvalidPlan)?;
-            let iova = plan.dma_iova.ok_or(BlksrvError::InvalidPlan)?;
-            if iova & ((1u64 << SIZE_BITS_4K) - 1) != 0 || iova == dma_pa {
-                return Err(BlksrvError::InvalidPlan);
-            }
-            map_io(inv, ios_slot, frame, iova, IO_RW).map_err(BlksrvError::Driver)?;
-            device_base = iova;
-            mapped = Some((domain, ios_slot, frame, iova));
-        }
-        let token = Token::new(region, 0, DMA_BYTES, device_base).map_err(BlksrvError::Dma)?;
+        let token = Token::new(region, 0, DMA_BYTES, dma_pa).map_err(BlksrvError::Dma)?;
         // (8) Adapter dựng `BarWindow`/`DmaArena` đã kiểm BAR/capability (một chỗ, `D2-110A`).
         let (transport, mut window, mut arena) =
             vifast_virtio_u::open(report, &bar, token).map_err(BlksrvError::Open)?;
-        // **`KT-456`** — có IOMMU ⇒ thiết bị nằm sau `virtio-iommu`: nhận
-        // `VIRTIO_F_ACCESS_PLATFORM` (bit 33) và mọi địa chỉ ring là IOVA (`device_base`).
-        let mut driver = BlkDriver::bring_up_platform(
-            &transport,
-            &mut window,
-            &mut arena,
-            iommu_domain.is_some(),
-        )?;
-        // (9) **`KT-456`** — ca âm canary + đối chứng dương của **bảo vệ DMA** (0 đổi khi vắng
-        //     IOMMU: `iommu_domain` = `None` ⇒ bỏ toàn bộ khối).
-        let iommu = match mapped {
-            Some((domain, ios_slot, frame, iova)) => Some(dma_protection_probe(
-                inv,
-                &mut driver,
-                &transport,
-                &mut window,
-                &mut arena,
-                ios_slot,
-                frame,
-                iova,
-                domain,
-                dma_pa,
-            )?),
-            None => None,
-        };
+        let driver = BlkDriver::bring_up(&transport, &mut window, &mut arena)?;
         Ok(Self {
             bar,
             bar_pa,
@@ -677,9 +558,6 @@ impl Blksrv {
             driver,
             mmio_faults: 0,
             dma_faults: 0,
-            dma_pa,
-            device_base,
-            iommu,
         })
     }
 
@@ -764,27 +642,10 @@ impl Blksrv {
 
     /// `true` ⇔ địa chỉ thiết bị dùng cho DMA là **PA** (ảnh không có IOMMU — `D2-275` Q5).
     ///
-    /// **`KT-456`** — có IOMMU thật (`iommu()` = `Some`) thì `false`: mọi địa chỉ thiết bị là
-    /// IOVA của arena đã `Frame.MapIo`, **không** phải PA.
+    /// KT-422 chỉ hỗ trợ chế độ này; `Attach` thành công bị từ chối ở [`Blksrv::new`]
+    /// ([`BlksrvError::IommuPresent`]) thay vì DMA qua bảng IOVA chưa dựng.
     pub const fn iova_pa(&self) -> bool {
-        self.iommu.is_none()
-    }
-
-    /// **`KT-456`** — PA **thật** của arena DMA (`Frame.GetAddress`/`map_from_cap`): khi có IOMMU
-    /// con số này **khác** [`Self::device_base`] (đó là toàn bộ bằng chứng `iova != pa`).
-    pub const fn dma_pa(&self) -> u64 {
-        self.dma_pa
-    }
-
-    /// **`KT-456`** — địa chỉ **thiết bị** của arena DMA (`= dma_pa` khi vắng IOMMU, `= iova`
-    /// khi `IOSpace`/`Attach`/`MapIo` đã chạy).
-    pub const fn device_base(&self) -> u64 {
-        self.device_base
-    }
-
-    /// **`KT-456`** — bằng chứng bảo vệ DMA (`None` ⇔ ảnh không có IOMMU: `IOVA = PA`).
-    pub const fn iommu(&self) -> Option<IommuProof> {
-        self.iommu
+        true
     }
 
     /// Cỡ BAR đã claim (byte).
@@ -954,85 +815,6 @@ pub fn bar_window(
         .checked_add(offset)
         .ok_or(BlksrvError::BarOutsideWindow)?;
     Ok((bar_va, bar_base))
-}
-
-/// **`KT-456`** — quyết định chế độ DMA từ kết quả `IOSpace.Attach`:
-///
-/// * `Err(NotSupported 18)` — nền tảng/ảnh **không** có IOMMU ⇒ `Ok(None)`: `IOVA = PA` là
-///   đường **bình thường** (`D2-275` Q5), 0 đổi hành vi so với trước `KT-456`;
-/// * `Ok(domain)` — có IOMMU thật ⇒ `Ok(Some(domain))`: bước (7b) **buộc** `Frame.MapIo` ở
-///   `iova != pa` trước khi DMA (fail-closed nếu caller không đưa `dma_iova`);
-/// * lỗi khác — giữ **nguyên** mã ABI (không gộp thành 18).
-///
-/// Hàm **thuần** (không chạm phần cứng) nên host test đo được cả ba nhánh 0 syscall.
-pub fn accept_attach(attached: Result<u64, DriverError>) -> Result<Option<u64>, BlksrvError> {
-    match attached {
-        Ok(domain) => Ok(Some(domain)),
-        Err(DriverError::NotSupported) => Ok(None),
-        Err(error) => Err(BlksrvError::Driver(error)),
-    }
-}
-
-/// **`KT-456`** — ca âm **canary** + đối chứng dương của bảo vệ DMA trên arena đã map IOVA:
-///
-/// 1. ghi [`DMA_CANARY`] vào **đệm dữ liệu** (offset [`DATA_OFF`] — chỗ thiết bị ghi khi
-///    `VIRTIO_BLK_T_IN`);
-/// 2. `Frame.UnmapIo(iova)` — gỡ **cả** khung khỏi bảng IOVA (hook IOMMU UNMAP thật);
-/// 3. phát **một** request đọc: thiết bị **không** DMA được (IOMMU chặn) ⇒ request không hoàn
-///    tất (`Timeout`) hoặc hoàn tất mà **không** ghi byte nào;
-/// 4. canary còn **nguyên vẹn** ⇒ bằng chứng `canary_intact`;
-/// 5. `Frame.MapIo(iova)` lại + **reset thiết bị + init lại queue** (`Blk::init` zero trang DMA
-///    và đàm phán lại) — không để `avail`/`used` lệch vì request dang dở ở bước 3;
-/// 6. **đối chứng dương**: cùng request, cùng IOVA, lần này **thành công** — chứng minh phép
-///    chặn ở bước 3 là do **mapping**, không phải thiết bị/queue chết.
-#[allow(clippy::too_many_arguments)]
-fn dma_protection_probe<I: Invoke>(
-    inv: &mut I,
-    driver: &mut BlkDriver,
-    transport: &Transport,
-    window: &mut BarWindow<'_>,
-    arena: &mut DmaArena,
-    ios_slot: u64,
-    frame: u64,
-    iova: u64,
-    domain: u64,
-    dma_pa: u64,
-) -> Result<IommuProof, BlksrvError> {
-    let data = DATA_OFF;
-    let end = data + SECTOR_BYTES;
-    if end > arena.capacity() {
-        return Err(BlksrvError::InvalidPlan);
-    }
-    // (1) Canary vào đệm dữ liệu (CPU ghi qua VA — không phải DMA).
-    arena.bytes()[data..end].fill(DMA_CANARY);
-    // (2) Gỡ mapping IOVA — hook UNMAP của `virtio-iommu`.
-    unmap_io(inv, ios_slot, frame, iova).map_err(BlksrvError::Driver)?;
-    // (3) Request trong lúc IOVA đã gỡ: thiết bị **không** chạm được trang DMA.
-    let mut out = [0u8; SECTOR_BYTES];
-    let blocked = driver
-        .read_sector(window, arena, PROBE_LBA, &mut out)
-        .is_err();
-    // (4) Canary còn nguyên ⇔ không byte nào bị thiết bị ghi.
-    let canary_intact = arena.bytes()[data..end].iter().all(|b| *b == DMA_CANARY);
-    // (5a) Map lại **cùng** IOVA.
-    map_io(inv, ios_slot, frame, iova, IO_RW).map_err(BlksrvError::Driver)?;
-    // (5b) Reset thiết bị + init lại queue trên **cùng** trang DMA (`arena.reset()` cho bump
-    //      allocator cấp lại đúng offset 0 ⇒ cùng IOVA, `Blk::init` zero + đàm phán lại).
-    arena.reset();
-    *driver = BlkDriver::bring_up_platform(transport, window, arena, true)?;
-    // (6) Đối chứng dương — cùng request, cùng IOVA.
-    let mut out2 = [0u8; SECTOR_BYTES];
-    let positive = driver
-        .read_sector(window, arena, PROBE_LBA, &mut out2)
-        .is_ok();
-    Ok(IommuProof {
-        domain,
-        iova,
-        pa: dma_pa,
-        blocked,
-        canary_intact,
-        positive,
-    })
 }
 
 /// Quyết định chế độ IOVA từ kết quả `IOSpace.Attach` (`D2-275` Q5, ca âm `18`).

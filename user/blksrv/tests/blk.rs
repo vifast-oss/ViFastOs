@@ -22,8 +22,8 @@
 
 use vifast_abi::CORE_OBJECTS;
 use vifast_blksrv::{
-    accept_attach, bar_window, check_report, enable_bus_master, locate, pa_only, retype_frame,
-    BlkDriver, BlksrvError, DMA_BYTES,
+    bar_window, check_report, enable_bus_master, locate, pa_only, retype_frame, BlkDriver,
+    BlksrvError, DMA_BYTES,
 };
 use vifast_pcidrv::error::DriverError;
 use vifast_pcidrv::invoke::Invoke;
@@ -477,31 +477,8 @@ fn bar_window_chi_nhan_bar_nam_trong_khung_claim_2m() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 10) `IOSpace.Attach` — vắng IOMMU ⇒ `IOVA = PA`; có IOMMU ⇒ **bắt buộc** `MapIo(iova ≠ pa)`
+// 10) `IOSpace.Attach` — vắng IOMMU ⇒ `IOVA = PA`; có IOMMU ⇒ fail-closed
 // ---------------------------------------------------------------------------------------------
-
-/// **`KT-456`** — quyết định chế độ DMA (`accept_attach`): vắng IOMMU ⇒ `None` (`IOVA = PA`,
-/// đường cũ nguyên vẹn); có IOMMU ⇒ `Some(domain)` (buộc `Frame.MapIo`); lỗi khác giữ mã ABI.
-#[test]
-fn accept_attach_quyet_dinh_che_do_dma() {
-    assert_eq!(accept_attach(Err(DriverError::NotSupported)), Ok(None));
-    assert_eq!(
-        accept_attach(Ok(0)),
-        Ok(Some(0)),
-        "domain 0 của IOSpace đầu tiên"
-    );
-    assert_eq!(accept_attach(Ok(3)), Ok(Some(3)));
-    assert_eq!(
-        accept_attach(Err(DriverError::InvalidArgument)),
-        Err(BlksrvError::Driver(DriverError::InvalidArgument)),
-        "lỗi khác 18 giữ nguyên mã ABI"
-    );
-    assert_eq!(
-        accept_attach(Err(DriverError::AlreadyMapped)),
-        Err(BlksrvError::Driver(DriverError::AlreadyMapped)),
-        "lỗi khác 18 (ở đây 10) không được nuốt thành IOVA = PA"
-    );
-}
 
 #[test]
 fn iommu_vang_thi_iova_la_pa_con_co_iommu_thi_fail_closed() {

@@ -506,24 +506,6 @@ fn map_mmio(builder: &mut PageTableBuilder<'_>) -> Result<(), MapError> {
             1,
             PteFlags::device_rw(),
         )?;
-        // **`KT-456`** (`D2-321`) — leaf **1** chứa BAR `virtio-iommu` (`iommu::IOMMU_BAR_BASE`,
-        // `0x4021_0000`), **rời** leaf 0 của `virtio-blk` (khung 2 MiB mà `fs_qemu` claim và map
-        // `Device RW U` — xem lý do ở `iommu::IOMMU_BAR_BASE`). Ảnh `net`/`vcon`/`input`/`gpu`
-        // đã map leaf 1 cho **liền dải** (`PCI_DRIVER_LEAVES`), nên chỉ ảnh `iommu` **không** bật
-        // một trong bốn feature đó mới cần map thêm (map trùng leaf ⇒ `AlreadyMapped`).
-        #[cfg(all(
-            feature = "iommu",
-            not(feature = "vcon"),
-            not(feature = "net"),
-            not(feature = "input"),
-            not(feature = "gpu")
-        ))]
-        builder.map(
-            crate::pci::BAR_ASSIGN_BASE_CONSOLE,
-            crate::pci::BAR_ASSIGN_BASE_CONSOLE,
-            1,
-            PteFlags::device_rw(),
-        )?;
         // KT-73: trang 2 MiB **thứ hai** của cửa sổ PCIe — BAR console gán ở `0x4020_0000`
         // (blk ở `0x4000_0000`), nên chỉ ảnh console cần leaf này.
         #[cfg(feature = "vcon")]
