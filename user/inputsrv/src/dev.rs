@@ -448,3 +448,16 @@ pub fn probe<I: Invoke>(
 pub const fn clock() -> crate::SpinClock {
     crate::SpinClock::new(0)
 }
+
+/// **`KT-474`** — line PLIC của **PCI INTx** trên QEMU `virt` (bus 0) từ `(dev, pin)`.
+///
+/// Bảng `interrupt-map` của DTB (`/soc/pci@30000000`) swizzle pin A..D theo device:
+/// `IRQ = 32 + (dev + pin - 1) % 4` (dev 0 pin A ⇒ 32 … dev 3 pin D ⇒ 34). `pin == 0` (thiết bị
+/// không dùng INTx), `pin > 4`, `dev > 31` ⇒ `None` — fail-closed, **không đoán** line (một line
+/// ma vẫn `GetLine` được trên PLIC và driver sẽ chờ vô vọng).
+pub const fn intx_line(dev: u8, pin: u8) -> Option<u16> {
+    if pin == 0 || pin > 4 || dev > 31 {
+        return None;
+    }
+    Some(32 + ((dev as u16 + pin as u16 - 1) % 4))
+}

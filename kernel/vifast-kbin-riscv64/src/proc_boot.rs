@@ -53,15 +53,19 @@ use crate::proc_pci;
 /// **`KT-423j`** — rig cap của driver `virtio-rng` U-mode (`vifast-rngsrv`, `KT-423d`).
 #[cfg(feature = "product-rng")]
 use crate::proc_rng;
-use crate::proc_rt::{
-    build_rig, fail, Task, RX_WINDOW_TICKS, T_KERN, T_PROCSRV, T_SHELL, T_VICTIM, WATCHDOG_SECS,
-};
 #[cfg(any(
     feature = "product-rng",
     feature = "product-input",
     feature = "product-gpu"
 ))]
-use crate::proc_rt::{device_srv_open, run_device_srv};
+use crate::proc_rt::device_srv_open;
+use crate::proc_rt::{
+    build_rig, fail, Task, RX_WINDOW_TICKS, T_KERN, T_PROCSRV, T_SHELL, T_VICTIM, WATCHDOG_SECS,
+};
+// **`KT-474`** — `run_device_srv` chỉ còn dùng cho ảnh rng/gpu (ảnh `product-input` chuyển sang
+// `proc_irq::run_device_srv_irq`); gọi qua đường đầy đủ để ảnh một-thiết-bị không `unused`.
+#[allow(unused_imports)]
+use crate::proc_rt::run_device_srv;
 #[cfg(feature = "product-exec")]
 use crate::proc_rt::{stop_code, stop_name, turn};
 
@@ -375,7 +379,10 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
     );
     #[cfg(feature = "product-input")]
     if input_present {
-        run_device_srv(
+        // **`KT-474`** (`D2-321` Tường #4) — runner **chờ ngắt thật**: driver `input_qemu` nhận
+        // PCI INTx của `virtio-keyboard` qua `IrqHandler.SetNotification` → `Notification`, kernel
+        // chỉ giữ **cửa sổ ngắt** S-mode trong lúc driver chặn (tệp mới, 0 % chồng `proc_rt.rs`).
+        crate::proc_irq::run_device_srv_irq(
             platform,
             rig.root,
             "input",

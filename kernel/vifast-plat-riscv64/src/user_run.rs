@@ -32,24 +32,40 @@ use crate::user;
 /// MessageInfo` đã đóng gói, `a3..a6 = MR0..MR3`. Trả `false` ⇔ TCB chưa nhận message nào (không
 /// ghi gì vào trapframe).
 pub fn apply_ipc_return(tf: &mut TrapFrame, tcb: ObjId) -> bool {
-    let Some(area) = crate::core_bridge::with_machine(|m| m.tcb_ipc_area(tcb).ok()) else {
-        return false;
-    };
-    let Some(info) = area.info else {
-        return false;
-    };
-    tf.set_arg(0, 0);
-    tf.set_arg(1, u64::from(info.length()));
-    tf.set_arg(2, info.pack());
-    for index in 0..4 {
-        tf.set_arg(3 + index, area.mr(index).unwrap_or(0));
+    let area = crate::core_bridge::with_machine(|m| m.tcb_ipc_area(tcb).ok());
+    if let Some(area) = area {
+        if let Some(info) = area.info {
+            tf.set_arg(0, 0);
+            tf.set_arg(1, u64::from(info.length()));
+            tf.set_arg(2, info.pack());
+            for index in 0..4 {
+                tf.set_arg(3 + index, area.mr(index).unwrap_or(0));
+            }
+            // **KT-282** — MR4..MR63 của message vừa nhận phải ghi vào **IPC buffer** của tác vụ
+            // (VA đã bind bằng `Tcb.Configure` tham số `ipc_buffer?`). Ở đây `satp` = **root
+            // kernel** (hàm này chạy sau `enter_loaded`), nên **không** ghi trực tiếp được: đặt cờ
+            // để `enter_loaded` ghi ngay sau khi chuyển sang root user (một lần, đúng lúc). Message
+            // ≤ 4 MR ⇒ không chạm gì.
+            crate::ipc_buffer::request_write(tcb);
+            return true;
+        }
     }
-    // **KT-282** — MR4..MR63 của message vừa nhận phải ghi vào **IPC buffer** của tác vụ (VA đã
-    // bind bằng `Tcb.Configure` tham số `ipc_buffer?`). Ở đây `satp` = **root kernel** (hàm này
-    // chạy sau `enter_loaded`), nên **không** ghi trực tiếp được: đặt cờ để `enter_loaded` ghi
-    // ngay sau khi chuyển sang root user (một lần, đúng lúc). Message ≤ 4 MR ⇒ không chạm gì.
-    crate::ipc_buffer::request_write(tcb);
-    true
+    // **`KT-474`** — thức dậy từ **`Notification`** (`Recv`/`Wait` trên Notification, `D2-269`):
+    // payload `(word, badge)` nằm ở `tcb.notif` ([`vifast_core::Machine::take_tcb_notification`]),
+    // **không** ở vùng nhận IPC (vùng đó có thể còn message Endpoint cũ). Trước bản vá, nhánh này
+    // trả `false` ⇒ driver U-mode nhận ngắt thức dậy với `a1` = **rác của trapframe** và không có
+    // cách nào biết ngắt nào vừa tới. Bố cục trả về đúng đường không-chặn
+    // (`syscall::notification_return`): `a1 = word`, `MR0 = word`, `MR1 = badge`, `info = 0`.
+    let notif = crate::core_bridge::with_machine(|m| m.take_tcb_notification(tcb).ok().flatten());
+    if let Some(value) = notif {
+        tf.set_arg(0, 0);
+        tf.set_arg(1, value.word);
+        tf.set_arg(2, 0);
+        tf.set_arg(3, value.word);
+        tf.set_arg(4, value.badge);
+        return true;
+    }
+    false
 }
 
 /// Vì sao một lượt [`run_task`] trả về S-mode.

@@ -61,6 +61,7 @@
 // `vifast-inputsrv` (`#![forbid(unsafe_code)]`).
 
 extern crate alloc;
+extern crate vifast_abi;
 extern crate vifast_inputsrv;
 extern crate vifast_pcidrv;
 extern crate vifast_rt;
@@ -74,8 +75,9 @@ use vifast_inputsrv::{InputSrv, Poll, SpinClock};
 use vifast_pcidrv::cap::BootCaps;
 use vifast_pcidrv::invoke::{Invoke, SysInvoke, RETYPE, SIZE_BITS_4K};
 use vifast_rt::{entry, BumpAlloc};
-use vifast_user_abi::syscall7;
+use vifast_user_abi::{recv, syscall7, REPLY_NONE};
 use vifast_virtio::input::{InputEvent, EV_KEY, EV_SYN};
+use vifast_virtio::mmio::MmioBus;
 
 /// `#[global_allocator]` — `vifast-rt` (`--cfg rt_alloc`); `unsafe` của `GlobalAlloc` nằm ở shim
 /// (`v2/user/runtime/lib.rs`, allowlist `D2-17`), **không** ở tệp này.
@@ -97,6 +99,63 @@ const PCI_MMIO: u16 = 39;
 const SLOT_BAR_FRAME: u64 = 40;
 const SLOT_DMA_FRAME: u64 = 41;
 const SLOT_IOS: u64 = 42;
+/// **`KT-474`** — ô cap `Notification` **do kernel rig cấp** (`proc_input::NTFN_SLOT`): kênh
+/// **duy nhất** `IrqHandler` báo ngắt tới driver (`IrqHandler.SetNotification` rồi `Recv`).
+const NTFN_SLOT: u64 = 43;
+/// Byte `Interrupt Pin` của config space PCI (PCI Local Bus 3.0 §6.2.2): `1..=4` = INTx A..D.
+const CFG_INTERRUPT_PIN: u8 = 0x3D;
+/// Trần số ngắt xử lý trước khi bỏ — thiết bị bắn liên tục **không** giữ tiến trình vô hạn.
+const IRQ_MAX: u32 = 64;
+
+/// **`KT-474`** — kết quả **bind** line ngắt thật của bàn phím (`IrqControl.GetLine` +
+/// `IrqHandler.SetNotification`). Lỗi **có tên** từng bước: ca âm của đường ngắt là "không bind
+/// được thì fail-closed" — không bao giờ im lặng chờ.
+enum BindIrq {
+    /// Bind xong: line PLIC, pin INTx của config space, ô cap handler (để `Ack` = unmask).
+    Bound { line: u16, pin: u8, handler: u64 },
+    /// Không bind được: `stage` = bước hỏng, `code` = mã/giá trị chẩn đoán (ABI hoặc pin).
+    Failed { stage: &'static str, code: u64 },
+}
+
+/// Bind ngắt của `virtio-keyboard` (`KT-474`): đọc `Interrupt Pin` từ **config space thật**, đổi
+/// sang line PLIC theo `interrupt-map` của QEMU `virt` ([`dev::intx_line`]), rồi `GetLine` +
+/// `SetNotification`. Kernel bật line ở PLIC **trong cùng invocation** `SetNotification`
+/// (`KT-419-fix`: hook phần cứng trước, commit core sau) — bind không tự bật nguồn dữ liệu.
+fn bind_irq(
+    inv: &mut SysInvoke,
+    ecam: &vifast_pcidrv::Ecam,
+    bdf: vifast_pcidrv::scan::Bdf,
+) -> BindIrq {
+    use vifast_abi::{IRQCONTROL_GETLINE, IRQHANDLER_SETNOTIFICATION};
+    use vifast_virtio::pci::PciCfg;
+    let pin = ecam.cfg(bdf).read8(CFG_INTERRUPT_PIN) & 0x07;
+    let Some(line) = dev::intx_line(bdf.dev, pin) else {
+        return BindIrq::Failed {
+            stage: "interrupt_pin",
+            code: u64::from(pin),
+        };
+    };
+    let handler = match inv.invoke(
+        u64::from(IRQ_CTRL),
+        IRQCONTROL_GETLINE,
+        [u64::from(line), 0, 0, 0],
+    ) {
+        Ok((_, slot)) => slot,
+        Err(code) => {
+            return BindIrq::Failed {
+                stage: "get_line",
+                code,
+            }
+        }
+    };
+    match inv.invoke(handler, IRQHANDLER_SETNOTIFICATION, [NTFN_SLOT, 0, 0, 0]) {
+        Ok(_) => BindIrq::Bound { line, pin, handler },
+        Err(code) => BindIrq::Failed {
+            stage: "set_notification",
+            code,
+        },
+    }
+}
 
 /// VA (root index 1 của Sv39) **ngoài** mọi segment/stack/IPC buffer của loader.
 const ECAM_VA: u64 = 0x5000_0000;
@@ -351,27 +410,104 @@ fn rt_main() {
         }
     );
 
-    // (5) Poll **có trần** cho tới khi có `EV_KEY` thật; giữa các lượt `Yield` để kernel chạy.
+    // (5) **`KT-474`** — đường **ngắt thật**: bind line PCI INTx của bàn phím rồi chặn trên
+    // `Notification` (`Recv` = `Notification.Wait`). Kernel chỉ mở **cửa sổ ngắt** S-mode trong
+    // lúc driver chặn (`proc_irq.rs`); driver **không** poll thiết bị để chờ dữ liệu.
+    //
+    // Thứ tự xử lý **bắt buộc** (ack/re-arm an toàn, PLIC level-triggered):
+    //   đọc ISR (xoá nguồn INTx, QEMU `virtio_pci_isr_read` gọi `pci_irq_deassert`) →
+    //   vét ring → **`IrqHandler.Ack`** (kernel mới bật lại line PLIC).
+    // Ack trước khi đọc ISR ⇒ nguồn còn mức cao ⇒ PLIC báo lại ngay (bão ngắt).
     let mut clock = SpinClock::new(POLL_SPINS);
     let mut key: Option<InputEvent> = None;
     let mut rounds = 0usize;
-    while rounds < POLL_ROUNDS && key.is_none() {
-        rounds += 1;
-        loop {
-            match srv.poll_bounded(&mut bus, &mut dma, &mut clock) {
-                Poll::Event(event) => {
-                    if is_key(event) {
-                        key = Some(event);
-                        break;
-                    }
-                    // `EV_SYN`/`EV_REL` không phải phím — đếm rồi đọc tiếp (không bỏ lượt).
-                    let _ = EV_SYN;
+    let mut irq_count = 0u32;
+    let mut isr_hits = 0u32;
+    let mut acks = 0u32;
+    let mut word = 0u64;
+    let mut badge = 0u64;
+    let mut irq_bound = false;
+    match bind_irq(&mut inv, &ecam, found.bdf) {
+        BindIrq::Bound { line, pin, handler } => {
+            irq_bound = true;
+            while irq_count < IRQ_MAX && key.is_none() {
+                // `Notification.Wait` thật: TCB chặn (`BlockedOnNotification`) tới khi kernel
+                // `irq_deliver` → `notification_signal`; payload `(word, badge)` do core giao.
+                let r = recv(NTFN_SLOT, REPLY_NONE);
+                if r[0] != 0 {
+                    input_line!("irq none stage=recv abi={}", r[0]);
+                    break;
                 }
-                Poll::NoInput => break,
+                irq_count += 1;
+                if irq_count == 1 {
+                    word = r[1];
+                    badge = r[4];
+                }
+                // **Đọc ISR trước** — 1 byte, xoá nguồn INTx (không đọc = bão ngắt khi Ack).
+                let isr = bus.read8(srv.isr_addr());
+                if isr != 0 {
+                    isr_hits += 1;
+                }
+                // Vét ring **không chờ** (ngắt đã báo có dữ liệu): `poll` một lượt/sự kiện.
+                while key.is_none() {
+                    match srv.poll(&mut bus, &mut dma) {
+                        Poll::Event(event) => {
+                            if is_key(event) {
+                                key = Some(event);
+                            }
+                        }
+                        Poll::NoInput => break,
+                    }
+                }
+                // **Ack = unmask**: chỉ sau khi ISR đã xoá ⇒ line không tự bắn lại.
+                if inv.invoke(handler, vifast_abi::IRQHANDLER_ACK, [0; 4]).is_ok() {
+                    acks += 1;
+                }
             }
+            rounds = 1;
+            let lost = irq_count.saturating_sub(isr_hits);
+            let handled = u8::from(key.is_some() && acks > 0);
+            input_line!(
+                "irq line={} pin={} irq_count={} isr_hits={} handled={} lost={} acks={} word=0x{:x} badge=0x{:x} events={} errors={}",
+                line,
+                pin,
+                irq_count,
+                isr_hits,
+                handled,
+                lost,
+                acks,
+                word,
+                badge,
+                srv.stats().events,
+                srv.stats().errors
+            );
         }
-        if key.is_none() {
-            let _ = syscall7(SYS_YIELD, 0, 0, 0, 0, 0, 0);
+        BindIrq::Failed { stage, code } => {
+            // Ca âm **fail-closed**: không có đường ngắt ⇒ in lý do có tên rồi rơi về poll có
+            // trần (dữ liệu vẫn đọc được ⇒ không "mất" gì; không bao giờ chờ vô vọng).
+            input_line!("irq none stage={} code={}", stage, code);
+        }
+    }
+    if !irq_bound {
+        // (5b) Đường **cũ** (poll có trần) — giữ cho ca âm `input-no-irq`/thiết bị không INTx.
+        while rounds < POLL_ROUNDS && key.is_none() {
+            rounds += 1;
+            loop {
+                match srv.poll_bounded(&mut bus, &mut dma, &mut clock) {
+                    Poll::Event(event) => {
+                        if is_key(event) {
+                            key = Some(event);
+                            break;
+                        }
+                        // `EV_SYN`/`EV_REL` không phải phím — đếm rồi đọc tiếp (không bỏ lượt).
+                        let _ = EV_SYN;
+                    }
+                    Poll::NoInput => break,
+                }
+            }
+            if key.is_none() {
+                let _ = syscall7(SYS_YIELD, 0, 0, 0, 0, 0, 0);
+            }
         }
     }
     let stats = srv.stats();

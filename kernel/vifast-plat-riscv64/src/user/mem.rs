@@ -188,6 +188,28 @@ impl<S: vifast_core::store::KernelStore> SyscallEnv<S> for UserMemAccess {
         crate::smp::hart_count() as u64
     }
 
+    /// **`KT-474`** (`D2-321` Tường #4) — **line IRQ của nền tảng** cho `IrqControl.GetLine`.
+    ///
+    /// Trước bản vá, ảnh sản phẩm dùng **mặc định** `0` của trait ⇒ `GetLine` fail-closed
+    /// `NotSupported 18` **kể cả** khi core/PLIC đã sẵn sàng (đo thật: `# input: irq none
+    /// stage=get_line code=18`). Đây là mắt xích cuối của "driver U-mode nhận ngắt thật": core đã
+    /// có `IrqControl`/`IrqHandler` từ `KT-419`, PLIC đã có line thật, chỉ nền tảng chưa khai.
+    fn irq_line_count(&mut self) -> u16 {
+        crate::irq::line_count()
+    }
+
+    /// **`KT-474`** — bật/tắt line ở PLIC qua cùng cầu nối `irq::set_line` mà ảnh `ktest-irq`
+    /// dùng (`KT-419`): `set_line` đặt **priority 1** trước enable (PLIC cổ điển không claim
+    /// nguồn priority 0 — xem `KT-474` trong `plic::set_priority`). Hook chạy trong vùng
+    /// `with_machine` của invoke: chỉ MMIO, **không** lấy khoá nào (D2-238).
+    fn irq_line_set(&mut self, line: u16, enabled: bool) -> Result<(), u64> {
+        if crate::irq::set_line(line, enabled) {
+            Ok(())
+        } else {
+            Err(vifast_core::KError::IllegalOperation.id() as u64)
+        }
+    }
+
     /// **Invocation** (KT-67a, D2-97): core đã kiểm cap/quyền/loại; object layer thi hành
     /// (`Frame`/`PageTable`/`VSpace` — D2-83). Lỗi trả **mã ABI** đúng nguồn (object layer hoặc
     /// core), không bọc mã mới.
