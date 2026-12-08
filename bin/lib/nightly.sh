@@ -87,7 +87,7 @@ nightly_usage() {
                                tự kiểm lập kế hoạch + đọc trạng thái (>= 12 ca âm/dương;
                                KHÔNG chạy sim).
 
-  Env: V2_MUT_JOBS=<n> (mặc định 11) = số slot của bước đột biến; V2_MUT_JOBS=1 chạy tuần tự
+  Env: V2_MUT_JOBS=<n> (mặc định 1 = tuần tự, an toàn) = số slot của bước đột biến; >1 chỉ dùng khi điều tra
        (lối thoát điều tra — không đổi phép kiểm nào).
 EOF
 }
@@ -612,7 +612,12 @@ nightly_parse() {
     NIGHTLY_SMOKE=0
     NIGHTLY_SOAK_RUNS_SET=0
     # **KT-476** — bước đột biến chạy `--jobs` (`V2_MUT_JOBS`, mặc định 11). Sai kiểu ⇒ từ chối.
-    NIGHTLY_MUT_JOBS="${V2_MUT_JOBS:-11}"
+    # **KT-476 sửa hồi quy (2026-12-08 17:52)** — mặc định **1** (tuần tự): trong ngữ cảnh
+    # `nightly`, bước đột biến chạy song song (`--jobs 11`) vẫn cho `SURVIVED` oan (22/41, đã
+    # tái hiện 2 lần trên cùng cây; chạy độc lập cùng tham số lại 41/41) — chưa tìm ra khác
+    # biệt môi trường, nên **không** dùng song song để chốt. `V2_MUT_JOBS=<n>` vẫn bật được
+    # khi điều tra; verdict chỉ được lấy từ lượt tuần tự cho tới khi tìm ra gốc.
+    NIGHTLY_MUT_JOBS="${V2_MUT_JOBS:-1}"
     local legacy_seeds="" legacy_smp="" next
     while [ $# -gt 0 ]; do
         case "$1" in
