@@ -2,10 +2,16 @@
 //! `Machine` — model core K3b: Untyped + CNode + MDB + capability (KT-58) **và** TCB +
 //! transition + scheduler + hộp thư (KT-59).
 //!
-//! Port **nguyên ngữ nghĩa** từ `v2/sim/vifast-sim/src/kobj.rs` (oracle): cùng id tuần tự
-//! không tái dùng, cùng thứ tự cấp phát, cùng mã lỗi, cùng bất biến `check_caps`/`check_bytes`/
-//! `check_sched`/`check_mailboxes`. Khác biệt **duy nhất** so với sim (ghi trong
-//! `docs/k3b-core.md`):
+//! Port **nguyên ngữ nghĩa** từ `sim/vifast-sim/src/kobj.rs` (oracle): cùng thứ tự cấp phát,
+//! cùng mã lỗi, cùng bất biến `check_caps`/`check_bytes`/`check_sched`/`check_mailboxes`.
+//!
+//! **`KT-469`** (`D2-321` Tường #1) — **tái chế slot thật**: `objects[]`/`caps[]` (và các bảng
+//! body `tcbs`/`scs`/`endpoints`/`replies`/`notifications` vốn đã có free-list) **không** còn
+//! tăng đơn điệu tới chết. Ô chết vào free-list **ngay** khi `Delete`/`Revoke`/`finalise`;
+//! `generation` +1 **mỗi lần cấp lại** và được kiểm ở [`Machine::cap`]/`check_caps` (0 ABA).
+//! Ô chỉ được **tiêu thụ** khi bảng **đầy** (tái chế nhu cầu) — đúng lý do `D2-270` từng bác
+//! tái chế eager: giữ nguyên **id quan sát được** của mọi kịch bản chưa cạn bảng, tức là giữ
+//! 100 % parity sim↔core. Khác biệt **duy nhất** so với sim (ghi trong `docs/k3b-core.md`):
 //!
 //! 1. Bảng tĩnh `.bss` thay `Vec` (không `alloc`); đầy bảng ⇒ `NotEnoughMemory` (harness
 //!    `add_*` panic như sim khi arena kernel đầy).
@@ -32,9 +38,18 @@ use crate::spec::{
 use crate::store::{KernelStore, StaticStore};
 use crate::tcbdata::{ScData, TcbData};
 
-/// Số object tối đa trong bảng tĩnh (id **không tái dùng**, kể cả object đã chết).
+/// Số object tối đa trong bảng tĩnh.
+///
+/// **`KT-469`** (`D2-321` Tường #1) — `ObjId` vẫn là **chỉ số ô 1-based** (`ô + 1`) như
+/// `D2-267` B2/B3, nhưng ô **đã chết được tái chế** khi bảng **đầy** (free-list ngầm + thế hệ,
+/// xem [`crate::objmeta::Meta::gen`]): chính sách **tái chế nhu cầu** giữ nguyên 100 % dãy id
+/// quan sát được của mọi kịch bản chưa cạn bảng (⇒ parity `vifast-sim` 400k seed không đổi),
+/// còn workload dài hạn thì **không** chết vì cạn 256 ô nữa.
 pub const MAX_OBJECTS: usize = 256;
-/// Số cap tối đa trong bảng tĩnh (id **không tái dùng**, kể cả cap đã chết).
+/// Số cap tối đa trong bảng tĩnh.
+///
+/// **`KT-469`** — cùng chính sách với [`MAX_OBJECTS`]: `CapId` = ô 1-based, ô chết được tái
+/// chế khi bảng đầy; [`crate::objmeta::Cap::gen`] tăng mỗi lần cấp lại.
 pub const MAX_CAPS: usize = 512;
 /// Số Untyped tối đa (mỗi Untyped một arena).
 pub const MAX_UNTYPEDS: usize = 16;
@@ -64,6 +79,12 @@ pub const MAX_HARTS: usize = 8;
 /// `finalise_tcb` ghi **một** dòng cho mỗi TCB **đang sống** khi finalise; body tái dùng nên một
 /// `Machine` có thể finalise nhiều lượt TCB (tối đa bằng số object id từng cấp — `MAX_OBJECTS`).
 /// Đầy ⇒ [`Machine::finalise_tcb`] trả `NotEnoughMemory` (không cắt im lặng, không panic).
+///
+/// **`KT-469`** — **chỉ quan sát viên test** (`TestObserver`): nhật ký này là dữ liệu oracle,
+/// ảnh sản phẩm dùng `NoopObserver` (0 B, `finalise_is_full()` luôn `false`) nên tái chế slot
+/// **không** làm nghẽn đường finalise của sản phẩm. Với `TestObserver`, một lượt chạy đủ dài
+/// (nhiều hơn `MAX_FINALISE` lượt finalise TCB — nay **không** còn bị chặn bởi số object id)
+/// vẫn chạm biên và `finalise_tcb` trả `NotEnoughMemory` **nguyên tử** như trước.
 pub const MAX_FINALISE: usize = MAX_OBJECTS;
 
 // **KT-312** — `BodyRef`/`Meta`/`Cap`/`FinaliseEntry` + mã body chuyển sang

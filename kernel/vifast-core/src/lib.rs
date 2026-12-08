@@ -206,6 +206,14 @@ mod kt417g_tests;
 #[cfg(test)]
 mod kt455_tests;
 
+// **`KT-469`** (`D2-321` Đợt 1 Core, Tường #1) — test host cho **tái chế slot thật**
+// (`objects[]`/`caps[]` + `endpoints`/`replies`/`notifications`/`sched_contexts`): stress
+// **10.000 vòng** tạo/`Revoke`/`Delete`/tái tạo trên `StaticStore` đạt **0 `NotEnoughMemory`,
+// 0 rò slot, 0 rò body**, `generation` **+1 mỗi lần cấp lại** và **chặn ABA**; pin
+// `size_of::<Machine>()` = `181424 B` (free-list ngầm trong ô chết, **0 B** thêm).
+#[cfg(test)]
+mod kt469_tests;
+
 pub use arena::Region;
 pub use captable::{CapChildren, CapTable};
 pub use check_ipc::TcbIds;

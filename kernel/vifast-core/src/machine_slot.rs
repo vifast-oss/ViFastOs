@@ -63,11 +63,29 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         Ok(&self.objects[self.object_index(obj)?])
     }
 
+    /// Cap theo `CapId` (1-based). **`KT-469`** — thêm **kiểm thế hệ**: cap **sống** phải mang
+    /// `obj_gen` **đúng** thế hệ hiện tại của ô object. Ô object bị `Delete`/`Revoke`/`finalise`
+    /// rồi **tái chế** ⇒ thế hệ đổi ⇒ cap cũ (nếu vì lỗi còn cờ `alive`) bị từ chối
+    /// `InvalidCapability` thay vì **âm thầm** đọc object mới **cùng kiểu** — đây là **0 ABA** ở
+    /// biên capability (biên duy nhất đưa tham chiếu object ra ngoài sổ cái).
+    ///
+    /// Không đổi ngữ nghĩa cũ: cap sống trỏ object **còn sống** luôn có `obj_gen == Meta.gen`
+    /// (thế hệ chỉ tăng khi ô được cấp lại, tức object cũ đã chết).
     pub(crate) fn cap(&self, cap: CapId) -> Result<&Cap, KError> {
         if cap == 0 || cap as usize > self.n_caps {
             return Err(KError::InvalidCapability);
         }
-        Ok(&self.caps[cap as usize - 1])
+        let c = &self.caps[cap as usize - 1];
+        if c.alive() {
+            let obj = c.obj;
+            if obj == 0 || obj as usize > self.n_objects {
+                return Err(KError::InvalidCapability);
+            }
+            if self.objects[obj as usize - 1].gen != c.obj_gen {
+                return Err(KError::InvalidCapability);
+            }
+        }
+        Ok(c)
     }
 
     pub(crate) fn cnode_slot(&self, cnode: ObjId, slot: usize) -> Result<Option<CapId>, KError> {

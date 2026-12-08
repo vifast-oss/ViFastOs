@@ -88,8 +88,8 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         }
         // Khe Untyped/arena/object/cap phải còn **trước** mọi thay đổi.
         if self.n_regions >= self.regions.len()
-            || self.n_objects >= self.objects.len()
-            || self.n_caps >= self.caps.len()
+            || !self.object_slot_available()
+            || !self.cap_slot_available()
         {
             return Err(KError::NotEnoughMemory);
         }
@@ -198,7 +198,8 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         if size_bits != 0 {
             return Err(KError::InvalidArgument);
         }
-        if self.n_objects >= self.objects.len() || self.n_caps >= self.caps.len() {
+        // **`KT-469`** — ô chết tái chế được vẫn cấp được (free-list ngầm).
+        if !self.object_slot_available() || !self.cap_slot_available() {
             return Err(KError::NotEnoughMemory);
         }
         let obj = self.push_meta(
@@ -239,7 +240,8 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         if size > UNTYPED_PA_WINDOW {
             return Err(KError::InvalidArgument);
         }
-        if self.n_objects >= self.objects.len() || self.n_caps >= self.caps.len() {
+        // **`KT-469`** — ô chết tái chế được vẫn cấp được (free-list ngầm).
+        if !self.object_slot_available() || !self.cap_slot_available() {
             return Err(KError::NotEnoughMemory);
         }
         let _ = (region, capacity);
@@ -293,7 +295,8 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         if size_bits != 0 && size_bits != PAGE_SIZE_BITS[0] as u32 {
             return Err(KError::InvalidArgument);
         }
-        if self.n_objects >= self.objects.len() || self.n_caps >= self.caps.len() {
+        // **`KT-469`** — ô chết tái chế được vẫn cấp được (free-list ngầm).
+        if !self.object_slot_available() || !self.cap_slot_available() {
             return Err(KError::NotEnoughMemory);
         }
         let off = self
@@ -346,15 +349,17 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             return Err(KError::InvalidArgument);
         }
         // Root PT (nội bộ) + VSpace = **hai** object slot; một cap.
-        if self.n_objects + 2 > self.objects.len() {
+        //
+        // **`KT-469`** — bảng đầy nhưng còn ô chết thì **vẫn** cấp được: dự đoán **đúng hai ô**
+        // mà free-list ngầm sẽ cấp (`object_slot_thu_k`) thay vì giả định `n_objects + 1`.
+        let Some(vs_idx) = self.object_slot_thu_k(1) else {
             return Err(KError::NotEnoughMemory);
-        }
-        if self.n_caps >= self.caps.len() {
+        };
+        if !self.cap_slot_available() {
             return Err(KError::NotEnoughMemory);
         }
         // **Bẫy C** — `VmObjMeta.owner: u8` dùng `VS_NONE = 255`; khe 255 **không** bao giờ là
         // VSpace (fail-closed, không để sentinel trùng chỉ số thật).
-        let vs_idx = self.n_objects + 1;
         if vs_idx >= usize::from(VS_NONE) {
             return Err(KError::NotEnoughMemory);
         }
@@ -471,7 +476,8 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         }
         let (_, missing) = self.vm_missing_tables(arch, root_pa, va, level)?;
         // **Nguyên tử**: đủ slot object/cap/mapping/flush **trước** khi cấp block.
-        if self.n_objects + missing > self.objects.len() {
+        // **`KT-469`** — ô chết tái chế được vẫn cấp được.
+        if !self.object_slots_available(missing) {
             return Err(KError::NotEnoughMemory);
         }
         let map_slot = self.vm_free_mapping()?;

@@ -35,6 +35,13 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             if m.ty != c.ty {
                 return Err(CheckFailure::two("cap kieu lech object", cap, c.obj));
             }
+            // **`KT-469`** — **ABA**: cap phải mang đúng **thế hệ** của object. Nếu ô object đã
+            // được tái chế (thế hệ +1) mà cap còn sống thì cap đó trỏ **nhầm** object mới —
+            // thường **cùng kiểu** nên phép kiểm `m.ty != c.ty` ở trên **không** bắt được.
+            // Đây là bất biến do `generation` mới phát hiện được (0 ABA).
+            if m.gen != c.obj_gen {
+                return Err(CheckFailure::two("cap tro object the he cu", cap, c.obj));
+            }
         }
         // 2) quan hệ cha–con + không chu trình.
         for i in 0..n_caps {
