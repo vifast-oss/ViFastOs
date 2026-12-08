@@ -479,9 +479,12 @@ run_hang() { # $1=tag $2=mode(old|guard) $3=tds
     # đổi giữa hai lần đếm — xem `qemu_pids`).
     left_new=""
     for _ in $(seq 1 40); do
-        left_new="$(qemu_pids | awk -v b="$before_pids" \
-            'BEGIN { n = split(b, a, " "); for (i = 1; i <= n; i++) keep[a[i]] = 1 }
-             !($1 in keep) { print }')"
+        # **KT-78 sửa hồi quy (2026-12-09 02:00)** — chỉ đếm QEMU **của ca này** (cmdline chứa
+        # `$dir/hang.bin`, đường dẫn riêng từng tag). Trước đây đếm **mọi** pid QEMU mới xuất
+        # hiện giữa hai lần đếm ⇒ làn QEMU song song của cổng bị chấm oan `còn QEMU mới`.
+        left_new="$(qemu_pids | while read -r p; do
+            ps -o command= -p "$p" 2>/dev/null | grep -qF "$dir/hang.bin" && echo "$p"
+        done)"
         [ -z "$left_new" ] && break
         sleep 0.025
     done
