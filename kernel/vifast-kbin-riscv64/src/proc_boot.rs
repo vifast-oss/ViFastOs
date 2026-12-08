@@ -64,7 +64,15 @@ use crate::proc_rt::{
 };
 // **`KT-474`** — `run_device_srv` chỉ còn dùng cho ảnh rng/gpu (ảnh `product-input` chuyển sang
 // `proc_irq::run_device_srv_irq`); gọi qua đường đầy đủ để ảnh một-thiết-bị không `unused`.
-#[allow(unused_imports)]
+// **Sửa hồi quy T2 (2026-12-09 01:30)**: hàm trong `proc_rt` có `#[cfg(any(product-rng,
+// product-input, product-gpu, product-gpu-input))]` ⇒ import trần làm ảnh `product-all`
+// (không bật các feature đó) lỗi `E0432 unresolved import`. Gate import **đúng** cùng điều kiện.
+#[cfg(any(
+    feature = "product-rng",
+    feature = "product-input",
+    feature = "product-gpu",
+    feature = "product-gpu-input"
+))]
 use crate::proc_rt::run_device_srv;
 #[cfg(feature = "product-exec")]
 use crate::proc_rt::{stop_code, stop_name, turn};
