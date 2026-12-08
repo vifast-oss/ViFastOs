@@ -420,6 +420,26 @@ def _slot_signature(root):
     return "|".join((os.path.realpath(root), ",".join(COPY_ENTRIES), head))
 
 
+
+def _freshen_copy(copy_root):
+    """Đặt mtime **hiện tại** cho mọi tệp của bản sao (sau khi áp đột biến).
+
+    Vì sao cần (`KT-476`/`KT-468`, 2026-12-08): `copytree` giữ nguyên mtime của nguồn; khi
+    `CARGO_TARGET_DIR` ấm đã có hiện vật **mới hơn** mtime nguồn, `cargo` coi gói là "còn mới"
+    và **không rebuild** ⇒ đột biến không vào ảnh ⇒ `SURVIVED` oan (đã gặp 2 lần: 22/41 và
+    22/41; chạy đơn với target nguội thì `KILLED`). Đặt mtime = now cho **mọi** tệp bảo đảm
+    mọi so sánh mtime của cargo đều thấy nguồn mới hơn hiện vật cũ — không phụ thuộc thứ tự
+    slot/độ ấm. Rẻ: bản sao ~20 MB.
+    """
+    now = time.time()
+    for dirpath, _dirnames, filenames in os.walk(copy_root):
+        for name in filenames:
+            path = os.path.join(dirpath, name)
+            try:
+                os.utime(path, (now, now))
+            except OSError:
+                pass
+
 def _ensure_slot_target(target_dir, root):
     """Bảo đảm `target_dir` thuộc **đúng** bố cục/commit hiện tại; lệch ⇒ dọn sạch (fail-closed)."""
     want = _slot_signature(root)
@@ -723,6 +743,7 @@ def run_mutant(root, mutant, suites, args, target_dir=None, extra_env=None):
         if target_dir:
             _ensure_slot_target(target_dir, root)
         _copy_tree(root, copy_root, target_dir)
+        _freshen_copy(copy_root)
         if kind == "feature":
             sites = apply_feature(copy_root, mutant["feature"])
             if sites == 0:
