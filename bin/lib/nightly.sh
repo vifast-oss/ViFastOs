@@ -30,6 +30,15 @@
 
 NIGHTLY_STATUS_MD="$V2_ROOT/agent/reports/STATUS.md"
 NIGHTLY_JOURNAL="$V2_ROOT/agent/JOURNAL/nightly"
+# **KT-476 (D2-322)** — **Mức D-Core** (`nightly --core`): đúng 3 bước `L1-full + Miri + mutants`,
+# **KHÔNG** chạy Soak 4 profile (42 phút) — soak chỉ bắt buộc ở 3 mốc chốt `KT-468`/`KT-475`/
+# `KT-460` (`D2-314`/`D2-322`). Tách tầng chỉ đổi **tập bước**, không đổi seed/ngưỡng/bất biến nào.
+#
+# **KT-476** — bước đột biến nay chạy **song song** (`--jobs`, mặc định 11 = mọi slot hợp lệ):
+# mỗi slot có `V2_RUN_TMP` + `CARGO_TARGET_DIR` + symlink target riêng (`tools/mutants.py`,
+# `_slot_env`) nên 41/41 KILLED vẫn đúng; `V2_MUT_JOBS=1` là lối thoát về tuần tự khi cần điều tra
+# (không phải nới ngưỡng — chỉ chọn cách xếp lịch).
+NIGHTLY_MUT_JOBS=11
 # **KT-333c (D2-243 mục 3c)** — `--soak` chạy **cả ba** arch với **N đầy** (D2-239: riscv64 1000,
 # aarch64 1000, x86_64 600) và `--runs` luồng (1..3). `--n N` là **ghi rõ** khi cần chạy smoke để
 # chứng minh đường chạy; hạ N **không** âm thầm (kế hoạch in N thật + cảnh báo "không phải bằng
@@ -50,6 +59,11 @@ nightly_usage() {
                                L1-full hợp đồng K6 (100.000 seed × smp 1,2,4,8 = 400k) + Miri
                                + đột biến + soak 3 arch. CHẠY HÀNG GIỜ — không tự chạy khi
                                thiếu cờ; xem trước bằng --dry-run.
+  ./bin/vifast nightly --core
+                               **Mức D-Core** (D2-322): đúng 3 bước L1-full (400k) + Miri
+                               (28/28) + đột biến (41/41). KHÔNG chạy soak 4 profile (42 phút)
+                               và KHÔNG chạy 3 ảnh sản phẩm — dùng cho batch lõi giữa chặng;
+                               soak chỉ bắt buộc ở 3 mốc chốt (D2-314/D2-322).
   ./bin/vifast nightly --l1 <seed> [--smp a,b,c]
                                L1 đúng số seed (D2-53 Q13): < 10.000 ⇒ smp 1 (smoke);
                                >= 10.000 ⇒ smp 1,2,4,8; >= 100.000 dùng l1-tier --tier full.
@@ -72,6 +86,9 @@ nightly_usage() {
   ./bin/vifast nightly --selftest
                                tự kiểm lập kế hoạch + đọc trạng thái (>= 12 ca âm/dương;
                                KHÔNG chạy sim).
+
+  Env: V2_MUT_JOBS=<n> (mặc định 11) = số slot của bước đột biến; V2_MUT_JOBS=1 chạy tuần tự
+       (lối thoát điều tra — không đổi phép kiểm nào).
 EOF
 }
 
@@ -86,9 +103,17 @@ nightly_plan_rows() {
             # **KT-403 r2 (D2-259)** — bước `mutation` nay chạy **`v2 mutants --all`**: manifest
             # `test/mutants.toml` thay 43 khai báo feature ad-hoc (selfbreak là mục đầu tiên
             # trong manifest nên vẫn được chạy; không còn nhánh chạy riêng `selfbreak.sh`).
-            printf 'mutation\tĐột biến (`v2 mutants --all`: 24 mục = selfbreak + 23 đột biến / 43 khai báo đã thay thế, §9.9)\tmutants\t5400\tpython3.12 tools/mutants.py --root . --all\n'
+            printf 'mutation\tĐột biến (`v2 mutants --all --jobs %s`: 41 mục = selfbreak + 40 đột biến / 60 khai báo đã thay thế, §9.9)\tmutants\t1500\tpython3.12 tools/mutants.py --root . --all --jobs %s\n' \
+                "$NIGHTLY_MUT_JOBS" "$NIGHTLY_MUT_JOBS"
             nightly_plan_soak_rows
             nightly_plan_product_rows
+            ;;
+        # **KT-476 (D2-322)** — Mức D-Core: đúng 3 bước, KHÔNG soak, KHÔNG 3 ảnh sản phẩm.
+        core)
+            printf 'l1\tL1-full (hợp đồng K6: 100.000 seed × smp 1,2,4,8 = 400.000)\tl1-tier-full\t900\tbash tools/l1-tier.sh --tier full --logdir <bằng-chứng>/l1\n'
+            printf 'miri\tMiri (tập chọn KT-17/KT-23..KT-43, D2-47(a))\tmiri\t3600\tcargo +nightly miri test --manifest-path Cargo.toml <tập chọn>\n'
+            printf 'mutation\tĐột biến (`v2 mutants --all --jobs %s`: 41 mục = selfbreak + 40 đột biến / 60 khai báo đã thay thế, §9.9)\tmutants\t1500\tpython3.12 tools/mutants.py --root . --all --jobs %s\n' \
+                "$NIGHTLY_MUT_JOBS" "$NIGHTLY_MUT_JOBS"
             ;;
         soak)
             nightly_plan_soak_rows
@@ -123,6 +148,7 @@ nightly_plan_scope() {
     prof="$(nightly_soak_profile_label)"
     case "$NIGHTLY_MODE" in
         all) printf '%s' "--all (L1-full + Miri + đột biến + soak; N=$(nightly_soak_n soak-riscv64)/$(nightly_soak_n soak-aarch64)/$(nightly_soak_n soak-x86_64)/$(nightly_soak_n soak-x86_64-max); runs=$NIGHTLY_SOAK_RUNS; profile=$prof)" ;;
+        core) printf '%s' "--core (Mức D-Core: L1-full + Miri + đột biến --jobs $NIGHTLY_MUT_JOBS; KHÔNG soak/ảnh sản phẩm — D2-322)" ;;
         soak) printf '%s' "--soak (profile=$prof; N=$(nightly_soak_n soak-riscv64)/$(nightly_soak_n soak-aarch64)/$(nightly_soak_n soak-x86_64)/$(nightly_soak_n soak-x86_64-max); runs=$NIGHTLY_SOAK_RUNS)" ;;
         only-miri) printf '%s' '--only-miri' ;;
         l1) printf '%s' "--l1 $NIGHTLY_SEEDS (smp $NIGHTLY_SMP)" ;;
@@ -157,7 +183,7 @@ nightly_print_plan() {
         printf '        $ %s\n' "$cmd"
     done <"$tmpplan"
     echo "   tổng [ƯL]: $n bước ~ $((total / 60)) phút $((total % 60)) giây (máy rảnh; không phải cam kết)"
-    echo "   không có mặc định chạy: phải nêu --all/--l1/--only-miri/--soak (AGENTS.md §6)."
+    echo "   không có mặc định chạy: phải nêu --all/--core/--l1/--only-miri/--soak (AGENTS.md §6)."
     echo "   bước thật + log: $(nightly_evid_root)/<run-id>/; STATUS.md do máy sinh (QD Q12)."
     rm -f "$tmpplan"
     return 0
@@ -419,6 +445,40 @@ nightly_selftest() {
     else
         _kt_bad "KT-347b: profile soak-x86_64-max chạy nhầm bước khác"
     fi
+    # **KT-476 (D2-322)** — Mức D-Core: **đúng 3 bước** `L1-full + Miri + mutants`, không soak,
+    # không 3 ảnh sản phẩm. Đếm bước bằng dòng `        $ <lệnh>` của `nightly_print_plan`.
+    out="$("$V2_ROOT/bin/vifast" nightly --core --dry-run 2>&1)"; rc=$?
+    nsteps="$(printf '%s\n' "$out" | grep -c '^        \$ ')"
+    if [ "$rc" -eq 0 ] && [ "$nsteps" -eq 3 ] &&
+        printf '%s' "$out" | grep -Fq "l1-tier.sh --tier full" &&
+        printf '%s' "$out" | grep -Fq "cargo +nightly miri test" &&
+        printf '%s' "$out" | grep -Fq "mutants.py --root . --all --jobs" &&
+        ! printf '%s' "$out" | grep -Fq "soak.sh 1000 3" &&
+        ! printf '%s' "$out" | grep -Fq "product-aarch64.sh"; then
+        _kt_ok "KT-476: --core --dry-run đúng 3 bước (L1-full + Miri + mutants; KHÔNG soak/ảnh sản phẩm)"
+    else
+        _kt_bad "KT-476: --core --dry-run sai kế hoạch (rc=$rc, $nsteps bước)"
+    fi
+    # `--all` vẫn **đủ 10 bước** (không bị tách tầng làm mất soak/ảnh sản phẩm).
+    out="$("$V2_ROOT/bin/vifast" nightly --all --dry-run 2>&1)"
+    if [ "$(printf '%s\n' "$out" | grep -c '^        \$ ')" -eq 10 ]; then
+        _kt_ok "KT-476: --all vẫn đủ 10 bước (L1-full + Miri + đột biến + 4 soak + 3 ảnh)"
+    else
+        _kt_bad "KT-476: --all mất bước (kế hoạch không còn 10 bước)"
+    fi
+    _kt_plan "âm: --core đi với --soak bị từ chối (chỉ một phạm vi)" 2 "có" "chỉ một phạm vi" \
+        --core --soak --dry-run
+    _kt_plan "âm: --core đi với --n bị từ chối (--n chỉ dùng với --soak)" 2 "có" \
+        "--n chỉ dùng với --soak" --core --n 5 --dry-run
+    _kt_plan "âm: --core đi với --profile bị từ chối" 2 "có" "chỉ dùng với --soak" \
+        --core --profile all --dry-run
+    V2_MUT_JOBS=abc "$V2_ROOT/bin/vifast" nightly --core --dry-run >"$tmp/mutjobs.log" 2>&1
+    rc=$?
+    if [ "$rc" -eq 2 ] && grep -q "V2_MUT_JOBS='abc'" "$tmp/mutjobs.log"; then
+        _kt_ok "âm: V2_MUT_JOBS không phải số ⇒ từ chối (exit 2, in giá trị)"
+    else
+        _kt_bad "âm: V2_MUT_JOBS không phải số KHÔNG bị từ chối (rc=$rc)"
+    fi
     # không được tạo bằng chứng khi chỉ --dry-run
     if ls -1d "$tmp"/evid-* >/dev/null 2>&1; then
         _kt_bad "dương: --dry-run không tạo thư mục bằng chứng"
@@ -551,12 +611,20 @@ nightly_parse() {
     NIGHTLY_PROFILE=""
     NIGHTLY_SMOKE=0
     NIGHTLY_SOAK_RUNS_SET=0
+    # **KT-476** — bước đột biến chạy `--jobs` (`V2_MUT_JOBS`, mặc định 11). Sai kiểu ⇒ từ chối.
+    NIGHTLY_MUT_JOBS="${V2_MUT_JOBS:-11}"
     local legacy_seeds="" legacy_smp="" next
     while [ $# -gt 0 ]; do
         case "$1" in
             --all)
                 [ -z "$NIGHTLY_MODE" ] || { echo "v2 nightly: chỉ một phạm vi (đã có --$NIGHTLY_MODE)" >&2; return 2; }
                 NIGHTLY_MODE=all
+                shift
+                ;;
+            # **KT-476 (D2-322)** — Mức D-Core: `L1-full + Miri + mutants`, KHÔNG soak.
+            --core)
+                [ -z "$NIGHTLY_MODE" ] || { echo "v2 nightly: chỉ một phạm vi (đã có --$NIGHTLY_MODE)" >&2; return 2; }
+                NIGHTLY_MODE=core
                 shift
                 ;;
             --l1)
@@ -729,6 +797,15 @@ nightly_parse() {
         NIGHTLY_SOAK_N=1
         NIGHTLY_SOAK_RUNS=1
     fi
+    # **KT-476** — số slot của bước đột biến: số dương; sai ⇒ từ chối (không âm thầm về 1).
+    case "$NIGHTLY_MUT_JOBS" in
+        '' | *[!0-9]*)
+            echo "v2 nightly: V2_MUT_JOBS='$NIGHTLY_MUT_JOBS' không phải số dương (bước đột biến)" >&2
+            return 2
+            ;;
+    esac
+    [ "$NIGHTLY_MUT_JOBS" -ge 1 ] ||
+        { echo "v2 nightly: V2_MUT_JOBS=$NIGHTLY_MUT_JOBS phải ≥ 1" >&2; return 2; }
     if [ "$NIGHTLY_MODE" = "status" ] && [ "$NIGHTLY_DRY" -eq 1 ]; then
         echo "v2 nightly: --status chỉ đọc, không đi với --dry-run" >&2
         return 2

@@ -1,0 +1,19 @@
+TAP version 13
+1..5
+    (kỳ vọng XANH nhưng exit=1)
+    # verify-numbers: root=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T/kt80-selfbreak.ATQdT5/case-1 docs=77 tracked=0 staged=0 untracked=0 scan=index-only (chẩn đoán) legacy=19 laws=1
+    # note - luat 1: loại khỏi tài liệu đích [agent/reports/A1-decision-log.md] chủ Agent 1: sổ quyết định sống (append mỗi quyết định), không phải báo cáo số đo; số đo trong sổ thuộc verifier của task tương ứng
+    not ok - luat 1: agent/reports/STATUS.md:10: E1_SCOPE_MISSING [no-git] `nightly/nightly-KT476-fake/summary.log`: không thấy log [nightly/nightly-KT476-fake/summary.log] trong repo
+    not ok - luat 1: 1 lỗi (docs_checked=58 pre_existing=0 excluded=1)
+    # verify-numbers: ok=0 fail=1 wall_ms=111 law_wall_ms={1:81}
+not ok 1 - luat 1: số dạng key=value ở prose ⇒ ĐỎ (E1_NUMBER_ASSIGNED)
+    đối chứng dương: luật 2 XANH khi log commit trước
+ok 2 - luat 2: báo cáo commit trước log ⇒ ĐỎ (E2_ORDER)
+    đối chứng dương: luật 3 XANH trên bản copy
+ok 3 - luat 3: bộ đếm proven=false nằm trong khối ok ⇒ ĐỎ (E3_UNPROVEN_IN_OK)
+    đối chứng dương: luật 7 XANH trên bản copy
+ok 4 - luat 7: bản trích bỏ một cột ⇒ ĐỎ (E7_COLUMN_MISMATCH)
+    đối chứng dương: self-test XANH trên verifier nguyên bản
+ok 5 - luat 8: verifier bị làm yếu ⇒ self-test ĐỎ (E8_CASE_GREEN)
+ok - md5 cây thật KHÔNG đổi trước/sau (45dcf2de1f8e917e2b5422d1c3fa433ed3a83bee8eb5efcc58433138e2c8289f)
+# selfbreak: 1 lỗi / 5 ca

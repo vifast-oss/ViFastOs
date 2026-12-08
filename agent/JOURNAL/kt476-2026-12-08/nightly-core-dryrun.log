@@ -1,0 +1,13 @@
+== v2 nightly --dry-run — KẾ HOẠCH (KHÔNG chạy) ==
+   HEAD=189504e2 dirty=1
+   phạm vi: --core (Mức D-Core: L1-full + Miri + đột biến --jobs 11; KHÔNG soak/ảnh sản phẩm — D2-322)
+   #  pha       bước (và lệnh thật)                                           [ƯL]
+   1  l1        L1-full (hợp đồng K6: 100.000 seed × smp 1,2,4,8 = 400.000) 900s
+        $ bash tools/l1-tier.sh --tier full --logdir <bằng-chứng>/l1
+   2  miri      Miri (tập chọn KT-17/KT-23..KT-43, D2-47(a))           3600s
+        $ cargo +nightly miri test --manifest-path Cargo.toml <tập chọn>
+   3  mutation  Đột biến (`v2 mutants --all --jobs 11`: 41 mục = selfbreak + 40 đột biến / 60 khai báo đã thay thế, §9.9) 1500s
+        $ python3.12 tools/mutants.py --root . --all --jobs 11
+   tổng [ƯL]: 3 bước ~ 100 phút 0 giây (máy rảnh; không phải cam kết)
+   không có mặc định chạy: phải nêu --all/--core/--l1/--only-miri/--soak (AGENTS.md §6).
+   bước thật + log: /private/tmp/vifast-wt/4/target-task/nightly/<run-id>/; STATUS.md do máy sinh (QD Q12).

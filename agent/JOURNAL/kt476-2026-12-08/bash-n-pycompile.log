@@ -1,0 +1,5 @@
+bash -n OK   test/rules/selfbreak.sh
+bash -n OK   bin/lib/nightly.sh
+bash -n OK   bin/lib/steps_soak.sh
+bash -n OK   bin/lib/steps_nightly.sh
+py_compile OK tools/mutants.py

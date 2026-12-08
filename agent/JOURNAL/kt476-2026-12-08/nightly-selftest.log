@@ -1,0 +1,43 @@
+ok 1 - kế hoạch --all: 10 bước, đủ L1-full + Miri + đột biến + soak 3 arch + x64-max + 3 ảnh sản phẩm
+ok 2 - G1: --soak có 3 bước ảnh sản phẩm (aarch64, x86_64, pmemsave-ring)
+ok 3 - G1: --soak có đủ product-x86_64 + pmemsave-ring trong kế hoạch
+ok 4 - kế hoạch --l1 1000: driver smp 1
+ok 5 - kế hoạch --l1 100000: l1-tier --tier full (hợp đồng K6)
+ok 6 - âm: --l1 0 bị từ chối (exit 2)
+ok 7 - âm: --l1 abc bị từ chối (exit 2)
+ok 8 - âm: cờ lạ bị từ chối (exit 2)
+ok 9 - dương: --dry-run trần = kế hoạch --all (vẫn không chạy)
+ok 10 - kế hoạch --soak: N đầy 3 arch (riscv64=1000, aarch64=1000, x86_64=600 × 3 luồng)
+ok 11 - kế hoạch --soak: thêm soak-x86_64-max (V2_X64_CPU=max, 600 × 3)
+ok 12 - kế hoạch --soak --n 5 --runs 1: N ghi rõ + cảnh báo KHÔNG phải bằng chứng
+ok 13 - âm: --soak --n abc bị từ chối (exit 2)
+ok 14 - âm: --soak --runs 0 bị từ chối (exit 2)
+ok 15 - dương: --soak --status khi chưa có bằng chứng ⇒ exit 0 + nói rõ
+ok 16 - KT-347b: --profile product-shell = 3 arch ảnh sản phẩm có shell (riscv64 --features)
+ok 17 - KT-347b: --profile virtio-blk = soak đĩa thật (--features product-shell,product-fs --disk)
+ok 18 - KT-347b: --profile soak-x86_64-max = đúng nhánh -cpu max
+ok 19 - KT-347b: --profile all = gộp 5 bước (có đĩa thật + product-shell)
+ok 20 - KT-347b: --smoke = --n 1 --runs 1 (in cú pháp smoke thật)
+ok 21 - âm: --profile tên lạ bị từ chối (exit 2, in tên)
+ok 22 - âm: --profile chỉ dùng với --soak/--all
+ok 23 - âm: --smoke chỉ dùng với --soak/--all
+ok 24 - âm: --smoke không đi với --n (hai nguồn N)
+ok 25 - KT-347b: profile soak-x86_64-max chỉ chạy đúng 1 bước (không kéo arch khác)
+ok 26 - KT-476: --core --dry-run đúng 3 bước (L1-full + Miri + mutants; KHÔNG soak/ảnh sản phẩm)
+ok 27 - KT-476: --all vẫn đủ 10 bước (L1-full + Miri + đột biến + 4 soak + 3 ảnh)
+ok 28 - âm: --core đi với --soak bị từ chối (chỉ một phạm vi)
+ok 29 - âm: --core đi với --n bị từ chối (--n chỉ dùng với --soak)
+ok 30 - âm: --core đi với --profile bị từ chối
+ok 31 - âm: V2_MUT_JOBS không phải số ⇒ từ chối (exit 2, in giá trị)
+ok 32 - dương: --dry-run không tạo thư mục bằng chứng
+ok 33 - KT-464: nightly_run chạy đủ 4/4 bước dù lệnh con đọc stdin (</dev/null)
+ok 34 - KT-464: đối chiếu bước — 3/10 bước ⇒ ĐỎ + nói rõ 'kế hoạch bị CẮT'
+ok 35 - KT-464: đối chiếu bước — 4/4 bước ⇒ xanh (không đỏ oan)
+ok 36 - dương: STATUS.md tất định (2 lần render cùng byte)
+ok 37 - dương: khối scope= trích nguyên văn + prose không có số đo
+ok 38 - dương: --status đọc PASS, không chạy lại
+ok 39 - âm: log tóm tắt lệch ⇒ STATUS_NOT_VERBATIM
+ok 40 - âm: STATUS.md hỏng ⇒ STATUS_MALFORMED
+ok 41 - dương: chưa có bằng chứng ⇒ exit 0 + nói rõ
+
+v2 nightly --selftest: PASS (41/41)
