@@ -372,20 +372,23 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     ///    làm `check_budget` đỏ (`refill <= now`) dù không có lỗi nào — `refill` là mốc tuyệt đối
     ///    sinh từ `now` lúc `Configure`.
     ///
+    /// **`KT-470`** — duyệt **`0..n_scs`** (số body `SchedContext` đã cấp; Mission ≤ 32,
+    /// General ≤ 64), **không** duyệt `0..n_objects` (256/1.024): chi phí không tăng theo số
+    /// object. `n_scs` là **high-water** của bảng body (chỉ tăng khi cấp mới); body đã trả
+    /// free-list vẫn giữ `ScData` cũ nhưng **không quan sát được** — `sc_data`/`check_budget`
+    /// chỉ đọc body của object **sống**, và `alloc_sc_body` đặt lại `ScData::EMPTY` khi cấp
+    /// lại — nên `refill_due` trên body chết là no-op về mặt ngữ nghĩa. Bằng chứng
+    /// `O(1)`: `kt470_tests::kt470_set_now_khong_tang_theo_n_objects`.
+    ///
     /// Trả tick hiện hành **sau** khi cập nhật.
     pub fn set_now(&mut self, now: u64) -> u64 {
         if now <= self.now {
             return self.now;
         }
         self.now = now;
-        for i in 0..self.n_objects {
-            if !self.objects[i].alive || self.objects[i].ty != ObjType::SchedContext {
-                continue;
-            }
-            let obj = (i as u32) + 1;
-            if let Ok(sc) = self.sc_data_mut(obj) {
-                let _ = sc.budget.refill_due(now);
-            }
+        for i in 0..self.n_scs {
+            kt470_set_now_step();
+            let _ = self.scs[i].budget.refill_due(now);
         }
         now
     }
@@ -469,5 +472,49 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     }
 }
 
+// **`KT-470`** — **số đo tất định** cho đường nóng `set_now`: đếm số body `SchedContext`
+// (`0..n_scs`) mà vòng nạp lại chạm. `#[cfg(test)]` ⇒ **0 B / 0 nhánh** trong ảnh sản phẩm (cùng khuôn
+// `fastpath_off()` của `KT-455`); ở bản sản phẩm hàm là **rỗng, inline**. Ca
+// `kt470_tests::kt470_set_now_khong_tang_theo_n_objects` so bộ đếm khi `n_objects` 4 → 512.
+#[cfg(test)]
+pub(crate) static KT470_SET_NOW_STEPS: core::sync::atomic::AtomicU32 =
+    core::sync::atomic::AtomicU32::new(0);
+
+#[cfg(test)]
+#[inline]
+fn kt470_set_now_step() {
+    KT470_SET_NOW_STEPS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(not(test))]
+#[inline]
+fn kt470_set_now_step() {}
+
+/// **`KT-470`** — như [`KT470_SET_NOW_STEPS`] nhưng cho `unlink_tcb_queues()`: đếm **ô bảng**
+/// (`endpoints[i].recv`, từng message trong hàng gửi, `replies[i].caller`, `notifications[i].waiter`,
+/// từng nút WaitAddr) mà hàm chạm. Ca
+/// `kt470_tests::kt470_unlink_khong_tang_theo_n_endpoints` chứng minh số ô chạm **không tăng**
+/// theo `n_endpoints`/`n_replies`/`n_notifications`.
+#[cfg(test)]
+pub(crate) static KT470_UNLINK_STEPS: core::sync::atomic::AtomicU32 =
+    core::sync::atomic::AtomicU32::new(0);
+
+#[cfg(test)]
+#[inline]
+pub(crate) fn kt470_unlink_step() {
+    KT470_UNLINK_STEPS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(not(test))]
+#[inline]
+pub(crate) fn kt470_unlink_step() {}
+
 mod init;
 mod lifecycle;
+
+// **`KT-470`** — test host của hai đường nóng core (`set_now` + `unlink_tcb_queues`) và probe
+// telemetry fastpath. Khai báo bằng `#[path]` để **không** phải chạm `lib.rs`: `#[path]` giải
+// theo thư mục của tệp này (`kernel/vifast-core/src/`) ⇒ `src/kt470_tests.rs`.
+#[cfg(test)]
+#[path = "kt470_tests.rs"]
+mod kt470_tests;
