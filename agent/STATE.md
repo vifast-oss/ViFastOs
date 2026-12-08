@@ -14,7 +14,7 @@ Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đ�
 > Log máy (`.log`, `meta.txt`) và tên thư mục `nightly-YYYYMMDD-HHMMSS` giữ **UTC** nguyên bản (bằng chứng máy, không đổi).
 > Khung `D2-256`: Cao điểm 1 **10:00–13:00**, khe thấp điểm trưa **13:00–15:00**, Cao điểm 2 **15:00–19:00**,
 > thấp điểm chính **19:00–10:00 (+1)**, biên an toàn **09:50** & **14:50** JST.
-HEAD          : **`79420a03`** (bố cục gốc phẳng; `KT-468` DONE — khép Giai đoạn 4.5 7/7).
+HEAD          : **`189504e2`** (bố cục gốc phẳng; GĐ 4.5 7/7 DONE; GĐ 5 Đợt 1 đang chạy `KT-469` ∥ `KT-470` ∥ `KT-476`).
 PUSH          : đồng bộ `origin/main` (tag `archive/journal-pre-kt425` đã push).
 KẾ HOẠCH      : **CHẶNG ĐƯỜNG HIỆN TẠI (`D2-321`/`D2-322`, 100 % PRE-APPROVED, 0 GitHub Actions, 0 nới ngưỡng)**:
                 - **🎉 ĐÃ KHÉP 100 %**: Đại tu Chặng 0–3 (`80/80 DONE`), Hậu-Đại-tu (`21/21 DONE`), **Giai đoạn 4 (`8/8 DONE` — `KT-449`/`KT-451` Mức D đầy đủ `@68067e63`)**, cùng **3 task Đợt 1 cũ (`KT-455` fastpath, `KT-457` a64 bitmap+R1, `KT-459` x64 mốc 2b `sched2b.rs`) ĐÃ `DONE` (`D2-322`)**!
