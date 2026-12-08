@@ -18,7 +18,7 @@ set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CRATE="$(cd "$HERE/.." && pwd)"
-REPO="$(cd "$CRATE/../../.." && pwd)"
+REPO="$(cd "$CRATE/../.." && pwd)"  # KT-467: bố cục phẳng (trước là `../../..` khi mã nằm trong `v2/`)
 DETECT="$REPO/user/rt/tests/objdump-no-privileged.sh"
 TARGET="riscv64gc-unknown-none-elf"
 TARGET_DIR="${CARGO_TARGET_DIR:-$CRATE/target}"
