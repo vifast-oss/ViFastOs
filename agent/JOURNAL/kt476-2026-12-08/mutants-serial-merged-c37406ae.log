@@ -1,0 +1,45 @@
+ok - selfbreak: KILLED (22.0 s) cwd=repo (script tự bảo vệ cây thật) rc=0 marker=ok log=/tmp/kt403-mutants-4uoarwfo/selfbreak.log
+ok - mut-big-bss: KILLED (3.8 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-big-bss sites=2 git=HEAD rc=1 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-big-bss.log
+ok - mut-drop-nb-no-waiter: KILLED (5.2 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-drop-nb-no-waiter sites=1 git=HEAD rc=101 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-drop-nb-no-waiter.log
+ok - mut-harness-marker: KILLED (40.4 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-harness-marker sites=1 git=HEAD rc=1 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-harness-marker.log
+ok - mut-info-r12: KILLED (270.8 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-info-r12 sites=2 git=HEAD rc=1 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-info-r12.log
+ok - mut-info-x1: KILLED (69.2 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-info-x1 patches=1 git=HEAD rc=1 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-info-x1.log
+ok - mut-ktest-driver: KILLED (0.1 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-ktest-driver patches=1 git=HEAD rc=0 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-ktest-driver.log
+ok - mut-leak-unlock: KILLED (132.9 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-leak-unlock sites=11 git=HEAD rc=1 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-leak-unlock.log
+ok - mut-machine-bss: KILLED (68.1 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-machine-bss sites=3 git=HEAD rc=1 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-machine-bss.log
+ok - mut-no-int80: KILLED (278.4 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-no-int80 sites=1 git=HEAD rc=1 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-no-int80.log
+ok - mut-no-ipi-invlpg: KILLED (285.3 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-no-ipi-invlpg sites=1 git=HEAD rc=1 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-no-ipi-invlpg.log
+ok - mut-no-irq: KILLED (146.5 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-no-irq sites=3 git=HEAD rc=1 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-no-irq.log
+ok - mut-no-irq-restore: KILLED (63.9 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-no-irq-restore sites=2 git=HEAD rc=1 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-no-irq-restore.log
+ok - mut-no-lock: KILLED (146.6 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-no-lock sites=13 git=HEAD rc=1 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-no-lock.log
+ok - mut-no-netsrv: KILLED (41.1 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-no-netsrv sites=5 git=HEAD rc=1 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-no-netsrv.log
+ok - mut-no-shootdown: KILLED (283.8 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-no-shootdown sites=1 git=HEAD rc=1 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-no-shootdown.log
+ok - mut-no-svc: KILLED (66.8 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-no-svc sites=1 git=HEAD rc=1 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-no-svc.log
+ok - mut-no-wait-drain: KILLED (283.6 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-no-wait-drain sites=1 git=HEAD rc=1 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-no-wait-drain.log
+ok - mut-no-x0-out: KILLED (71.0 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-no-x0-out patches=1 git=HEAD rc=1 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-no-x0-out.log
+ok - mut-pt-bss: KILLED (3.6 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-pt-bss sites=8 git=HEAD rc=1 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-pt-bss.log
+ok - mut-shared-peer: KILLED (265.2 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-shared-peer sites=1 git=HEAD rc=1 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-shared-peer.log
+ok - mut-state-before-cap: KILLED (5.3 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-state-before-cap sites=1 git=HEAD rc=101 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-state-before-cap.log
+ok - mut-dispatch-no-preempt: KILLED (273.6 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-dispatch-no-preempt sites=1 git=HEAD rc=1 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-dispatch-no-preempt.log
+ok - mut-smp-set-harts-reset-all: KILLED (145.1 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-smp-set-harts-reset-all sites=2 git=HEAD rc=1 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-smp-set-harts-reset-all.log
+ok - mut-smp-no-refresh-published: KILLED (145.4 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-smp-no-refresh-published sites=2 git=HEAD rc=1 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-smp-no-refresh-published.log
+ok - mut-smp-publish-any-hart: KILLED (144.5 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-smp-publish-any-hart sites=1 git=HEAD rc=1 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-smp-publish-any-hart.log
+ok - mut-tier2-ignore-overflow: KILLED (3.1 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-tier2-ignore-overflow sites=2 git=HEAD rc=101 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-tier2-ignore-overflow.log
+ok - mut-tier2-no-doorbell-on-overflow: KILLED (3.0 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-tier2-no-doorbell-on-overflow sites=1 git=HEAD rc=101 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-tier2-no-doorbell-on-overflow.log
+ok - mut-range-pages-one: KILLED (3.5 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-range-pages-one sites=2 git=HEAD rc=101 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-range-pages-one.log
+ok - mut-ring-store-empty: KILLED (5.5 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-ring-store-empty patches=1 git=HEAD rc=101 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-ring-store-empty.log
+ok - mut-ring-kind-offset: KILLED (6.1 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-ring-kind-offset patches=1 git=HEAD rc=101 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-ring-kind-offset.log
+ok - mut-ring-set-harts-n: KILLED (5.1 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-ring-set-harts-n patches=1 git=HEAD rc=101 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-ring-set-harts-n.log
+ok - mut-cnode-mutate-rotate-noop: KILLED (5.4 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-cnode-mutate-rotate-noop sites=4 git=HEAD rc=101 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-cnode-mutate-rotate-noop.log
+ok - mut-notif-bind-unbind-noop: KILLED (5.6 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-notif-bind-unbind-noop sites=4 git=HEAD rc=101 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-notif-bind-unbind-noop.log
+ok - mut-irq-no-ack: KILLED (5.7 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-irq-no-ack sites=2 git=HEAD rc=101 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-irq-no-ack.log
+ok - mut-msi-no-busy: KILLED (5.2 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-msi-no-busy sites=2 git=HEAD rc=101 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-msi-no-busy.log
+ok - mut-io-attach-no-busy: KILLED (5.7 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-io-attach-no-busy sites=4 git=HEAD rc=101 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-io-attach-no-busy.log
+ok - mut-io-frame-free-gate: KILLED (5.7 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-io-frame-free-gate sites=2 git=HEAD rc=101 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-io-frame-free-gate.log
+ok - mut-iommu-no-fault: KILLED (74.8 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-iommu-no-fault sites=3 git=HEAD rc=1 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-iommu-no-fault.log
+ok - mut-df-round-up: KILLED (2.4 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-df-round-up patches=1 git=HEAD rc=101 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-df-round-up.log
+ok - mut-net-one-caller: KILLED (2.7 s) copy=/tmp/kt403-mutants-4uoarwfo/mut-mut-net-one-caller patches=1 git=HEAD rc=101 marker=ok log=/tmp/kt403-mutants-4uoarwfo/mut-net-one-caller.log
+# mutants: jobs=1 qemu-slots=0 host-slots=1 chạy=41 killed=41 survived=0 wrong-reason=0 stale=0 chưa-nối=0 wall=3463.6 s
+# target: slots=/Users/mps/dvchd/ViFastOs/target-task/mut-slot-* (CARGO_TARGET_DIR ấm; xoá: rm -rf target-task/mut-slot-*)
+# slot-iso: V2_RUN_TMP=/tmp/kt403-mutants-4uoarwfo/slot-<n>-tmp CARGO_TARGET_DIR=/Users/mps/dvchd/ViFastOs/target-task/mut-slot-<n> links=target,kernel/target,user/target qemu<=3
+SERIAL_RC=0
