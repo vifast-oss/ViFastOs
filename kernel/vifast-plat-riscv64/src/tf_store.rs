@@ -16,6 +16,11 @@ pub(crate) fn save(tf: &TrapFrame) {
     unsafe {
         core::ptr::write(core::ptr::addr_of_mut!(SAVED_TF), *tf);
     }
+    // **`KT-471`** — khe preemption của tác vụ đang chạy phải trỏ **cùng** frame này: sau `Yield`
+    // (hoặc chặn) scheduler giữ `task.tf = saved_tf()`; nếu handler timer `dispatch` chọn lại tác
+    // vụ đó thì `sret` phải vào `sepc` **sau** điểm dừng, không phải `sepc` lúc nạp ảnh.
+    #[cfg(feature = "user")]
+    crate::user::preempt::mirror(crate::user::active_slot(), tf);
 }
 
 /// Bản sao trapframe của tác vụ vừa dừng.

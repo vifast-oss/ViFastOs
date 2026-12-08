@@ -186,7 +186,10 @@ fn bundle_exec_caps(
         BUNDLE_STEP.store(7, core::sync::atomic::Ordering::Relaxed);
         m.tcb_configure(sched_tcb, Some(SlotRef::new(root, SLOT_CSPACE)))?;
         BUNDLE_STEP.store(8, core::sync::atomic::Ordering::Relaxed);
-        m.sched_control_configure(SlotRef::new(root, ep::CTL), sched_sc, 1_000, 10_000)?;
+        // **`KT-471`** (`D2-321`) — budget **đếm theo tick ngắt timer** (không phải ns thô):
+        // `8` tick × 10 ms = 80 ms CPU mỗi chu kỳ 1 s ⇒ tác vụ `loop {}` của **ảnh `exec`** bị cắt
+        // lượt thật; `budget ≤ period` và `1` tick/lần giữ `tick_hart` không phụ thuộc wall clock.
+        m.sched_control_configure(SlotRef::new(root, ep::CTL), sched_sc, 8, 1_000_000_000)?;
         BUNDLE_STEP.store(9, core::sync::atomic::Ordering::Relaxed);
         m.set_sched_params(sched_tcb, Some(sched_sc))?;
         BUNDLE_STEP.store(10, core::sync::atomic::Ordering::Relaxed);

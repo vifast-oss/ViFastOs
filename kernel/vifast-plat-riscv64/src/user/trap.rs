@@ -308,7 +308,7 @@ pub(crate) fn read_sstatus() -> u64 {
 ///
 /// Ghi CSR `sstatus.SPP=1` (vì asm resume của `trap_entry` **không** ghi `sstatus` — P2a KT-45),
 /// xoá SPIE/SIE/SUM; đặt `sepc`/`sp` kernel để asm resume `sret` về S-mode.
-fn exit_to_kernel(tf: &mut TrapFrame) {
+pub(crate) fn exit_to_kernel(tf: &mut TrapFrame) {
     tf.sstatus = (tf.sstatus | SSTATUS_SPP) & !(SSTATUS_SPIE | SSTATUS_SIE | SSTATUS_SUM);
     let resume: unsafe extern "C" fn() = user_exit_resume;
     tf.sepc = resume as usize as u64;

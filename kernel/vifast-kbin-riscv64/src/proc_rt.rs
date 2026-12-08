@@ -222,7 +222,11 @@ pub(crate) fn build_rig(untyped: ObjId) -> Rig {
                 m.tcb_set_fault_ep(tcb[i], ep_slot[0])
                     .expect("KT-77b: fault_ep");
             }
-            m.sched_control_configure(ctl, sc[i], 1_000, 10_000)
+            // **`KT-471`** (`D2-321`, Tường #2a) — budget **đếm theo tick ngắt timer** (10 ms/tick):
+            // `8` tick = 80 ms CPU mỗi chu kỳ 1 s. Tác vụ `loop {}` cạn lượt ⇒ ngắt timer
+            // `preempt_current` + `dispatch`; tác vụ bình thường (shell/procsrv chặn IPC) không
+            // bao giờ chạm biên. `budget ≤ period` giữ nguyên bất biến `check_budget`.
+            m.sched_control_configure(ctl, sc[i], 8, 1_000_000_000)
                 .expect("KT-77b: SC");
             m.set_sched_params(tcb[i], Some(sc[i]))
                 .expect("KT-77b: sched params");
@@ -333,6 +337,8 @@ pub(crate) fn stop_name(stop: Option<Stop>) -> &'static str {
         Some(Stop::Blocked(_)) => "blocked",
         Some(Stop::Halt { .. }) => "halt",
         Some(Stop::Fault) => "fault",
+        // **`KT-471`** — bị cắt lượt vì cạn budget (không phải lỗi/kết thúc).
+        Some(Stop::Preempt) => "preempt",
         None => "none",
     }
 }
@@ -380,6 +386,9 @@ pub(crate) fn turn(task: &mut Task, tcb_obj: ObjId) -> Option<Stop> {
             });
         }
         Stop::Blocked(_) => task.blocked = true,
+        // **`KT-471`** — bị cắt lượt: trapframe đã ở `saved_tf` (gán ngay trên), TCB `Ready`
+        // trong core ⇒ **không** `exited`, lượt sau chạy tiếp từ đúng `sepc`.
+        Stop::Preempt => {}
         _ => task.exited = true,
     }
     Some(stop)
@@ -498,6 +507,17 @@ pub(crate) fn run_device_srv<A, B>(
     let mut task = Task::new(slot, loaded, TrapFrame::zeroed());
     task.prime();
     user::enable_multitask(true);
+    // **`KT-471`** (`D2-321`, Tường #2a) — bật ngắt timer preemption **cho U-mode**: trapframe
+    // `sret` giữ `sstatus.SIE = 1` (nguồn external vẫn đóng ngoài cửa sổ RX) ⇒ một tác vụ
+    // `loop {}` **không** giữ được CPU quá budget `SchedContext` của nó.
+    user::preempt::arm(true);
+    // **`KT-471`** — ảnh sản phẩm **tắt** timer sau bằng chứng boot (`main.rs`: deadline
+    // `u64::MAX` + `disable_timer`). Scheduler U-mode cần nguồn timer **thật** trở lại:
+    // `timer::init` arm deadline đầu `now + TICK_TICKS` + `sie.STIE`; sau đó đóng cổng **S-mode**
+    // (`sstatus.SIE`, `sie.SEIE`) để ngắt timer chỉ chen được vào **U-mode** (khung U-mode giữ
+    // `SPIE = 1`) — S-mode kernel không bị cắt giữa op, đúng `D2-49(h)`.
+    let _timer_arm = vifast_plat_riscv64::timer::init();
+    vifast_plat_riscv64::plic::disable_external();
     let mut turns = 0usize;
     let mut stop = None;
     while turns < max_turns {
@@ -562,6 +582,15 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     #[cfg(feature = "profile-general")]
     let mut mappings_peak = vifast_plat_riscv64::obj::layer().counts().mappings;
     let start = platform.now_ticks();
+    // **`KT-471`** (`D2-321`, Tường #2a) — bật **ngắt Timer Preemption thật cho U-mode** ở vòng
+    // chạy chính (không phải helper thiết bị): (1) `enable_multitask` để `Yield` là điểm nhường;
+    // (2) `timer::init` arm lại nguồn timer mà `main.rs` đã tắt sau bằng chứng boot; (3)
+    // `disable_external` đóng cổng S-mode (`sstatus.SIE`/`sie.SEIE`) — chỉ timer chen được vào
+    // **U-mode** (khung U-mode giữ `SPIE = 1`), S-mode kernel không bị cắt giữa op (`D2-49(h)`).
+    user::enable_multitask(true);
+    user::preempt::arm(true);
+    let _timer_arm = vifast_plat_riscv64::timer::init();
+    vifast_plat_riscv64::plic::disable_external();
     let mut windows = 0u64;
     let mut irqs = 0u64;
     let mut late_bytes = 0u32;
@@ -603,6 +632,9 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 // chặn là **bình thường** (`turn` nạp `a0..a6` ở lượt sau); shell **thật** chưa
                 // `exec` hay procsrv chặn thì vẫn là lỗi có tên.
                 Some(Stop::Fault) => fail(platform, "u-mode fault trong pha shell"),
+                // **`KT-471`** — shell bị **cắt lượt** (cạn budget): bình thường, vòng sau chạy
+                // tiếp; đây là nhánh chứng minh tiến trình `loop {}` không treo được OS.
+                Some(Stop::Preempt) => {}
                 Some(Stop::Blocked(_)) | None if idx == T_SHELL && svc.execs > 0 => {}
                 Some(Stop::Halt { .. }) | Some(Stop::Blocked(_)) => {
                     fail(platform, "tac vu dung ngoai y muon")
@@ -750,7 +782,30 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 user::bind_core_tcb(tcb_obj);
                 let stop = user::run_task(&tasks[T_SHELL].loaded, &mut child_tf);
                 child_tf = user::saved_tf();
-                if stop == Stop::Yield {
+                // **`KT-471`** — ngắt timer có thể **đổi ngữ cảnh ngay trong trap**: lượt
+                // `run_task` này có thể kết thúc vì **tác vụ khác** (vd `shell` được `dispatch`
+                // chọn sau khi TCB con bị cắt lượt). Ghi sổ **đúng TCB đã dừng** thay vì đoán
+                // theo lượt gọi — nếu không, `Exit` của shell bị hiểu thành của TCB con.
+                let stopped = user::stop_tcb();
+                if stopped != Some(tcb_obj) {
+                    child_live = false;
+                    match stop {
+                        Stop::Exit { code } => {
+                            let mut w = PlatformWriter(platform);
+                            let _ = writeln!(
+                                w,
+                                "# product preempt: tcb={} stopped={} stop={} code={}",
+                                tcb_obj,
+                                stopped.map(|tcb| tcb as i64).unwrap_or(-1),
+                                stop_name(Some(stop)),
+                                code
+                            );
+                            shell_code = Some(code);
+                        }
+                        Stop::Fault => fail(platform, "u-mode fault trong pha shell (preempt)"),
+                        _ => {}
+                    }
+                } else if stop == Stop::Yield {
                     core_bridge::with_machine(|m| {
                         let _ = m.tcb_yield(tcb_obj);
                     });
@@ -781,7 +836,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                     Some(Stop::Exit { code }) => fs_exit = Some(code),
                     Some(Stop::Fault) => fs_exit = Some(u64::MAX),
                     Some(Stop::Halt { .. }) => fs_exit = Some(u64::MAX - 1),
-                    Some(Stop::Yield) | Some(Stop::Blocked(_)) | None => {}
+                    Some(Stop::Yield) | Some(Stop::Blocked(_)) | Some(Stop::Preempt) | None => {}
                 }
             }
         }
@@ -796,7 +851,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                     Some(Stop::Exit { code }) => net_exit = Some(code),
                     Some(Stop::Fault) => net_exit = Some(u64::MAX),
                     Some(Stop::Halt { .. }) => net_exit = Some(u64::MAX - 1),
-                    Some(Stop::Yield) | Some(Stop::Blocked(_)) | None => {}
+                    Some(Stop::Yield) | Some(Stop::Blocked(_)) | Some(Stop::Preempt) | None => {}
                 }
             }
         }
@@ -809,6 +864,20 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
             }
         }
         if let Some(code) = shell_code {
+            // **`KT-471`** (`D2-321`, Tường #2a) — bằng chứng **đo được** của ngắt timer preemption
+            // thật (in cả khi 0 để runner phân biệt "không có ca" với "ca chạy mà không cắt").
+            {
+                let mut w = PlatformWriter(platform);
+                let _ = writeln!(
+                    w,
+                    "# preempt: u_timer={} preempt_u_count={} switch={} ret={} refuse={}",
+                    user::preempt::u_timer_count(),
+                    user::preempt::preempt_u_count(),
+                    user::preempt::preempt_u_switch(),
+                    user::preempt::preempt_u_return(),
+                    user::preempt::preempt_u_refuse()
+                );
+            }
             // Cho procsrv nhận `FAULT_EXIT` của shell và in `# proc: recv exit` trước khi tắt:
             // core chỉ ghi `Tcb.last_fault` **sau** lượt `NBRecv` (D2-25) — lượt 1 xếp hàng, lượt
             // 2 mới thấy `last_fault` (log `kt77b-smoke3.log`), nên chạy tới `faults >= 1`.

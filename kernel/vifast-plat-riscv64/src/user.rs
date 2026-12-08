@@ -246,6 +246,10 @@ static MULTITASK: AtomicU32 = AtomicU32::new(0);
 static STOP_KIND: AtomicU32 = AtomicU32::new(0);
 /// Mã thoát của `Stop::Exit`/`Stop::Halt`.
 static STOP_CODE: AtomicU64 = AtomicU64::new(0);
+/// **`KT-471`** — TCB của tác vụ **đã dừng** lượt chạy này (`u32::MAX` = chưa có): khi preemption
+/// đổi ngữ cảnh trong trap, lượt `run_task` của tác vụ A có thể kết thúc vì tác vụ B `Exit` ⇒
+/// scheduler phải ghi sổ **đúng** TCB đã dừng, không đoán theo lượt gọi.
+static STOP_TCB: AtomicU32 = AtomicU32::new(u32::MAX);
 
 /// Bật/tắt ngữ nghĩa đa nhiệm của runtime U-mode.
 pub fn enable_multitask(on: bool) {
@@ -255,7 +259,19 @@ pub fn enable_multitask(on: bool) {
 /// Ghi loại/mã dừng của lượt chạy hiện tại — `on_u_exception` gọi **trước** khi trả về S-mode.
 pub(crate) fn stop(kind: u32, code: u64) {
     STOP_CODE.store(code, Ordering::Relaxed);
+    STOP_TCB.store(CORE_TCB.load(Ordering::Acquire), Ordering::Release);
     STOP_KIND.store(kind, Ordering::Release);
+}
+
+/// **`KT-471`** — TCB của lượt dừng gần nhất (`None` ⇔ chưa có). Scheduler so với TCB mà nó
+/// vừa cấp lượt để biết lượt chạy kết thúc ở **tác vụ nào** (preemption có thể đổi ngữ cảnh).
+pub fn stop_tcb() -> Option<ObjId> {
+    let value = STOP_TCB.load(Ordering::Acquire);
+    if value == u32::MAX {
+        None
+    } else {
+        Some(value)
+    }
 }
 
 /// Loại dừng lần gần nhất (số nguyên thô — `crate::user_run` dịch thành `Stop`).
@@ -311,6 +327,15 @@ pub(crate) fn enter_loaded_with_root(
     USER_FAULT_RECOVER.store(0, Ordering::Relaxed);
     let current = read_sstatus();
     tf.sstatus = current & !(SSTATUS_SPP | SSTATUS_SPIE | SSTATUS_SIE | SSTATUS_SUM);
+    // **`KT-471`** (`D2-321`) — khi scheduler **bật** preemption ([`preempt::arm`]), giữ
+    // `sstatus.SIE = 1` cho lượt U-mode: ngắt **timer S-mode** chen được vào U-mode (nguồn external
+    // `sie.SEIE` vẫn **tắt** ngoài cửa sổ RX, nên chỉ timer — đúng một nguồn). Ảnh không bật ⇒
+    // giữ nguyên `SIE = 0` (hợp đồng KT-45/KT-53, 0 đổi hành vi).
+    // **Cẩn thận `sret`**: `sret` đặt `SIE ← SPIE` (và `SPP ← 0`), nên ghi `SIE = 1` trong frame
+    // là **vô hiệu** — phải đặt **`SPIE = 1`** để sau `sret` U-mode chạy với `sstatus.SIE = 1`.
+    if crate::user::preempt::armed() {
+        tf.sstatus |= SSTATUS_SPIE;
+    }
     USER_TASK.begin_run(tf.sstatus & SSTATUS_SPP != 0);
     USER_TASK.record_enter_sstatus(tf.sstatus);
     // KT-74: `tp` của lượt resume **luôn** lấy từ core (SetTls/exec) — không giữ giá trị cũ
@@ -329,6 +354,11 @@ pub(crate) fn enter_loaded_with_root(
                                         // TCB này trước `sret` (khe chưa hợp lệ ⇒ `FS = Initial`, trạng thái mới). Đặt **sau**
                                         // `switch_root` để mọi đường vào U-mode (kể cả `vspace?` của KT-320) đi qua đúng một lần.
     crate::fpu::restore_current();
+    // **`KT-471`** — khe này sắp có trapframe hợp lệ trong `preempt::FRAMES` (handler timer có
+    // thể lưu/khôi phục nó giữa hai lượt U-mode).
+    if let Some(tcb) = core_tcb() {
+        crate::user::preempt::seed(active_slot(), tcb, tf);
+    }
     unsafe { user_enter(tf as *const TrapFrame) };
     // **KT-418** — tác vụ vừa dừng: lưu `f0..f31`+`fcsr` vào khe của TCB **nếu** phần cứng báo
     // bẩn (`sstatus.FS = Dirty`); sạch ⇒ bỏ lưu (theo dõi bẩn miễn phí bằng phần cứng).
@@ -428,12 +458,24 @@ pub use vifast_elf::ElfError as ElfParseError;
 
 pub mod load;
 pub mod mem;
+pub mod preempt;
 pub mod trap;
 
 pub(crate) use load::write_page;
 pub use load::{load_init, load_init_slot, load_init_slot_with_stack, LoadError, USER_STACK_PAGES};
 pub(crate) use mem::user_range_mapped;
+/// **`KT-471`** — đường về S-mode **giữa lượt U-mode** (không phải `Exit`) dùng chung với
+/// preemption timer: handler timer gọi `exit_to_kernel` để trả CPU về scheduler.
+pub(crate) use trap::exit_to_kernel;
 pub use trap::on_u_exception;
+
+/// **`KT-471`** — mã dừng "bị cắt lượt vì cạn budget" (`crate::user_run::Stop::Preempt`).
+pub const STOP_PREEMPT: u32 = 6;
+
+/// Khe tác vụ U-mode đang chạy (`ACTIVE_SLOT`) — `preempt::mark_seeded` dùng trước `user_enter`.
+pub(crate) fn active_slot() -> usize {
+    ACTIVE_SLOT.load(Ordering::Relaxed) as usize
+}
 pub(crate) use trap::read_sstatus;
 
 /// Hạ `sret` xuống U-mode tại `entry` với `sp = USER_STACK_TOP`; trả về **chỉ khi** `init` gọi

@@ -373,7 +373,9 @@ pub fn boot(
             }
             // `Call(NS_EP)` chặn ⇒ chuyển **một** lượt cho `namesrv` để reply về ngay trong
             // cùng vòng nạp (xem đầu hàm).
-            Some(Stop::Yield) | Some(Stop::Blocked(_)) | None => serve_ns(),
+            // **`KT-471`** — bị cắt lượt vì cạn budget: không phải lỗi; phục vụ `namesrv` như
+            // lượt nhường CPU rồi cấp lượt lại.
+            Some(Stop::Yield) | Some(Stop::Blocked(_)) | Some(Stop::Preempt) | None => serve_ns(),
         }
     }
     // **`KT-449`** (`D2-314`) — ảnh `product-general`: `netsrv` là **daemon** (ELF dựng với
