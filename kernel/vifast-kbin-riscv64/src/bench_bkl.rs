@@ -54,13 +54,32 @@
 //! Chờ hart khác xong có **trần** vòng quay; hết trần thì vẫn in số đo (kèm `done=` để biết hart
 //! nào chưa xong) — bench **không** được biến thành deadlock. Khoá per-hart cũng có trần
 //! (`PER_HART_SPINS`) và đếm `trips` thay vì treo.
+//!
+//! # **`KT-454`** — pha thứ ba `kind=ipi`: `Tier2` drain trong **đường IPI thật** (đỏ-trước)
+//!
+//! Hai pha trên đo khoá nhưng **không** chứng minh đường ngắt nóng thật rút `Tier2`. Pha thứ ba
+//! (chạy **sau** pha per-hart, giữ nguyên thứ tự/số đo hai pha cũ) làm đúng việc đó trên QEMU:
+//!
+//! 1. mỗi hart bật `sie.SSIE` + `sstatus.SIE` rồi quay chờ (`IPI_RELEASE`), **không** giữ khoá;
+//! 2. BSP gieo [`IPI_TIER2_POSTS`] message vào ring `Tier2` **từng** hart rồi bắn IPI **thật**
+//!    (SBI IPI cho hart khác; `send_ipi_raw` cho chính BSP — self-target của [`ipi::post`] là
+//!    đường local, không trap);
+//! 3. trap `on_ipi_interrupt` phải rút ring dưới `PerHartLock[h]` — BSP chờ ring **rỗng** trên
+//!    mọi hart, rồi cho hart rời vòng chờ và đọc `PerHartLocal.drained` (delta), `pending`,
+//!    `lock_stats().acquired` (**BKL**, phải **không** đổi) và `per_hart_stats()`;
+//! 4. in dòng riêng `# bench: kind=ipi … ok=1` (telemetry `tools/telemetry.py` đọc theo tên
+//!    trường). Trước khi nối `with_local_hart(h, |l| l.drain_tier2(h))` vào đường nóng, ring còn
+//!    message ⇒ `pending>0, drained=0, ok=0` ⇒ `tools/bench-bkl.sh` **đỏ** — không phải xanh giả.
 
 use core::fmt::Write;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use vifast_core::trace::TCB_NONE;
 use vifast_core::TraceKind;
+use vifast_plat_common::ipi::{IpiKind, TIER2_MAILBOXES};
+use vifast_plat_common::smp::MAX_HARTS;
 use vifast_plat_common::{Platform, PlatformWriter};
+use vifast_plat_riscv64::ipi::{self, PostOutcome};
 use vifast_plat_riscv64::{core_bridge, smp};
 
 /// Số vòng mỗi hart — đủ để 4 hart chồng nhau thật mà vẫn xong trong vài giây.
@@ -105,6 +124,44 @@ static LOCAL_READ: AtomicU64 = AtomicU64::new(0);
 static LOCAL_MISMATCH: AtomicU64 = AtomicU64::new(0);
 /// Số lần đường **toàn cục** hoà giải trạng thái cục bộ (`Global → PerHart`, mọi hart).
 static LOCAL_FLUSH: AtomicU64 = AtomicU64::new(0);
+
+// ---------------------------------------------------------------------------------------------
+// **`KT-454`** — pha `kind=ipi`: `Tier2` drain trong đường IPI **thật** (mỗi hart một ring).
+// ---------------------------------------------------------------------------------------------
+
+/// Số message `Tier2` BSP gieo cho **mỗi** hart trước khi bắn IPI (ring `Tier2` 8 slot ⇒ 2 luôn
+/// `Delivered` ở mọi cấu hình `-smp 1..8`).
+pub const IPI_TIER2_POSTS: u64 = 2;
+
+/// Trần vòng quay của pha IPI (không treo): hết trần vẫn in số đo và `ok=0`.
+const IPI_WAIT_LIMIT: u64 = 50_000_000;
+
+/// Bitmask hart đã bật cổng IPI và sẵn sàng nhận trap.
+static IPI_READY: AtomicU32 = AtomicU32::new(0);
+/// Bitmask BSP cho phép hart rời vòng chờ (sau khi đã đo xong ring rỗng).
+static IPI_RELEASE: AtomicU32 = AtomicU32::new(0);
+/// Bitmask hart đã rời vòng chờ (đã tắt `sstatus.SIE`).
+static IPI_ACK: AtomicU32 = AtomicU32::new(0);
+/// Số message `Tier2` đã gieo (mọi hart).
+static IPI_POSTED: AtomicU64 = AtomicU64::new(0);
+/// Số message `Tier2` được **đường IPI** rút (tổng delta `PerHartLocal.drained`).
+static IPI_DRAINED: AtomicU64 = AtomicU64::new(0);
+/// Số message còn trong ring sau khi chờ (phải `0`).
+static IPI_PENDING: AtomicU64 = AtomicU64::new(0);
+/// Delta `acquired` của **BKL** trong pha IPI (phải `0`: đường nóng không cướp BKL).
+static IPI_BKL: AtomicU64 = AtomicU64::new(0);
+/// Delta `acquired` của bảng khoá per-hart (phải `> 0`: handler đi qua `PerHartLock[h]`).
+static IPI_PH: AtomicU64 = AtomicU64::new(0);
+/// Nghịch thứ tự khoá phát hiện trong pha (phải `0`).
+static IPI_ORDER: AtomicU64 = AtomicU64::new(0);
+/// Chạm trần chờ `PerHartLock` trong pha (phải `0`).
+static IPI_TRIPS: AtomicU64 = AtomicU64::new(0);
+/// Chồng lấn vùng găng per-hart trong pha (phải `0`).
+static IPI_OVERLAP: AtomicU64 = AtomicU64::new(0);
+/// Số người còn trong vùng găng per-hart khi đọc (phải `0`).
+static IPI_IN_CS: AtomicU64 = AtomicU64::new(0);
+/// Số hart đã ACK rời vòng chờ (phải bằng `mask`).
+static IPI_HARTS_OK: AtomicU64 = AtomicU64::new(0);
 
 /// Vòng việc của **một** hart: `OPS` lần vào vùng găng của Big Kernel Lock.
 ///
@@ -183,7 +240,8 @@ fn work_local(hart: usize, mask: u32) {
 }
 
 /// Entry hart **thứ cấp** trong pha bench: chờ `START`, chạy vòng việc BKL, báo `DONE`; rồi chờ
-/// `LOCAL_START`, chạy vòng việc **cục bộ** (`KT-450`), báo `LOCAL_DONE`, rồi park.
+/// `LOCAL_START`, chạy vòng việc **cục bộ** (`KT-450`), báo `LOCAL_DONE`; rồi tham gia pha
+/// **IPI** (`KT-454`): bật cổng IPI, quay tới `IPI_RELEASE`, ACK, park.
 ///
 /// Trả `!` — hart thứ cấp không bao giờ quay lại đường boot sản phẩm.
 pub fn secondary(hart: usize) -> ! {
@@ -199,6 +257,17 @@ pub fn secondary(hart: usize) -> ! {
     }
     work_local(hart, LOCAL_MASK.load(Ordering::Acquire));
     LOCAL_DONE.fetch_or(bit, Ordering::Release);
+    // **`KT-454`** — pha IPI: bật cổng `sie.SSIE` + `sstatus.SIE` rồi quay **không giữ khoá** để
+    // trap `on_ipi_interrupt` rút `Tier2` khi BSP bắn IPI **thật**. BSP chỉ cho rời vòng chờ sau
+    // khi đã thấy ring rỗng trên mọi hart (`IPI_RELEASE`), rồi mới đọc số liệu.
+    if ipi::enable_ipi() {
+        IPI_READY.fetch_or(bit, Ordering::Release);
+    }
+    while IPI_RELEASE.load(Ordering::Acquire) & bit == 0 {
+        core::hint::spin_loop();
+    }
+    ipi::set_global_irq(false);
+    IPI_ACK.fetch_or(bit, Ordering::Release);
     loop {
         core::hint::spin_loop();
     }
@@ -372,12 +441,198 @@ fn run_perhart_phase<P: Platform>(plat: &P, harts: usize) -> bool {
         && trips == 0
 }
 
-/// Chạy **cả hai** pha đo trên `harts` hart **online** (BKL trước, per-hart sau — cùng một boot);
-/// trả `true` ⇔ **cả hai** pha xanh.
+/// **`KT-454`** — pha `kind=ipi`: BSP gieo `Tier2` cho **từng** hart rồi bắn IPI **thật**; trap
+/// `on_ipi_interrupt` phải rút ring dưới `PerHartLock[h]` **không** cướp BKL.
+///
+/// In `# bench: kind=ipi …` và trả `true` ⇔ ring rỗng trên mọi hart (`pending=0`), `drained` đúng
+/// số message đã gieo, **BKL không tăng** (`bkl=0`), PerHartLock có đi qua (`ph>0`),
+/// `overlap=0`, `in_cs=0`, `order=0`, `trips=0`, mọi hart ACK.
+///
+/// Trần vòng quay ở **mọi** vòng chờ (không treo): hết trần vẫn in số đo thật + `ok=0`.
+fn run_ipi_path_phase<P: Platform>(plat: &P, mask: u32, boot: usize) -> bool {
+    let boot_bit = 1u32 << (boot & 31);
+    let want = mask & !boot_bit;
+    let harts = u64::from(mask.count_ones());
+    // BSP bật cổng IPI **của mình** trước (để nhận `send_ipi_raw` self-IPI thật).
+    let bsp_ipi = ipi::enable_ipi();
+    let mut spins = 0u64;
+    while IPI_READY.load(Ordering::Acquire) & want != want {
+        spins += 1;
+        if spins >= IPI_WAIT_LIMIT {
+            break;
+        }
+        core::hint::spin_loop();
+    }
+    let ready_ok = IPI_READY.load(Ordering::Acquire) & want == want;
+
+    // Mốc **trước** mọi lần lấy khoá của phép đo (đọc `drained` cũng lấy `PerHartLock[h]`).
+    let bkl_before = core_bridge::lock_stats().acquired;
+    let ph_before = core_bridge::per_hart_stats().acquired;
+    // Xả ring `Tier2` còn sót của pha per-hart (hart 0 nhận message của hart 2/3 sau lượt xả cuối
+    // của chính nó) ⇒ phép đo IPI bắt đầu từ ring **rỗng**, `posted` tất định `IPI_TIER2_POSTS ×
+    // harts` và `drained` so được đúng bằng. Lượt xả này là **của phép đo**, không phải đường nóng.
+    let mut h = 0usize;
+    while h < MAX_HARTS {
+        if mask & (1u32 << (h & 31)) != 0 {
+            let _ = core_bridge::with_local_hart(h, |local| local.drain_tier2(h));
+        }
+        h += 1;
+    }
+    let mut drained_before = [0u32; MAX_HARTS];
+    h = 0;
+    while h < MAX_HARTS {
+        if mask & (1u32 << (h & 31)) != 0 {
+            drained_before[h] = core_bridge::with_local_hart(h, |local| local.drained);
+        }
+        h += 1;
+    }
+
+    // Gieo message `Tier2` **trước** khi bắn IPI (chuông tầng 2 của mỗi hart là của `HartTier2`;
+    // message nằm trong ring tới khi handler rút).
+    let mut posted = 0u64;
+    h = 0;
+    while h < MAX_HARTS {
+        if mask & (1u32 << (h & 31)) != 0 {
+            for i in 0..IPI_TIER2_POSTS {
+                if core_bridge::tier2_wake(h, u32::try_from(i).unwrap_or(0)) {
+                    posted += 1;
+                }
+            }
+        }
+        h += 1;
+    }
+
+    // Bắn IPI **thật**: hart khác qua hộp thư + SBI; BSP tự gửi qua `send_ipi_raw` (self-target của
+    // `post` là đường local, **không** trap nên không chứng minh được đường nóng).
+    let mut sent = true;
+    h = 0;
+    while h < MAX_HARTS {
+        if mask & (1u32 << (h & 31)) != 0 {
+            if h == boot {
+                sent &= ipi::send_ipi_raw(1u64 << boot) == 0;
+            } else {
+                sent &= ipi::post(h, IpiKind::Wake) == PostOutcome::Remote;
+            }
+        }
+        h += 1;
+    }
+
+    // Chờ **đường nóng** rút hết ring trên mọi hart (có trần). Không tự drain ở đây — nếu tự drain
+    // thì phép đo chỉ chứng minh BSP biết rút, không chứng minh `on_ipi_interrupt` đã rút.
+    let mut drained_wait = false;
+    spins = 0;
+    loop {
+        let mut pending = 0usize;
+        h = 0;
+        while h < MAX_HARTS {
+            if mask & (1u32 << (h & 31)) != 0 {
+                pending += TIER2_MAILBOXES.get(h).ring().pending();
+            }
+            h += 1;
+        }
+        if pending == 0 {
+            drained_wait = true;
+            break;
+        }
+        spins += 1;
+        if spins >= IPI_WAIT_LIMIT {
+            break;
+        }
+        core::hint::spin_loop();
+    }
+
+    // Đã đo xong: cho hart rời vòng chờ, chờ ACK (đã tắt `SIE`, không còn ai trong vùng găng).
+    // BSP tắt `SIE` + tự ACK **trước** khi chờ (nếu không, `-smp 1` sẽ chờ chính mình tới trần).
+    IPI_RELEASE.fetch_or(mask, Ordering::Release);
+    ipi::set_global_irq(false);
+    IPI_ACK.fetch_or(boot_bit, Ordering::Release);
+    spins = 0;
+    while IPI_ACK.load(Ordering::Acquire) & mask != mask {
+        spins += 1;
+        if spins >= IPI_WAIT_LIMIT {
+            break;
+        }
+        core::hint::spin_loop();
+    }
+    let acked = IPI_ACK.load(Ordering::Acquire) & mask;
+
+    // Số **thật** đọc sau khi mọi hart ngoài vùng găng. `drained` là delta trên đường nóng.
+    let mut drained = 0u64;
+    let mut pending = 0usize;
+    h = 0;
+    while h < MAX_HARTS {
+        if mask & (1u32 << (h & 31)) != 0 {
+            let after = core_bridge::with_local_hart(h, |local| local.drained);
+            drained += u64::from(after.saturating_sub(drained_before[h]));
+            pending += TIER2_MAILBOXES.get(h).ring().pending();
+        }
+        h += 1;
+    }
+    let stats = core_bridge::per_hart_stats();
+    let bkl = u64::from(
+        core_bridge::lock_stats()
+            .acquired
+            .saturating_sub(bkl_before),
+    );
+    let ph = u64::from(stats.acquired.saturating_sub(ph_before));
+    let order = u64::from(core_bridge::order_violations());
+    let trips = u64::from(core_bridge::per_hart_trips());
+    let harts_ok = u64::from(acked.count_ones());
+    let ok = bsp_ipi
+        && ready_ok
+        && sent
+        && drained_wait
+        && posted == IPI_TIER2_POSTS * harts
+        && drained >= posted
+        && pending == 0
+        && bkl == 0
+        && ph >= harts
+        && order == 0
+        && trips == 0
+        && stats.overlap == 0
+        && stats.in_cs == 0
+        && acked == mask;
+
+    IPI_POSTED.store(posted, Ordering::SeqCst);
+    IPI_DRAINED.store(drained, Ordering::SeqCst);
+    IPI_PENDING.store(pending as u64, Ordering::SeqCst);
+    IPI_BKL.store(bkl, Ordering::SeqCst);
+    IPI_PH.store(ph, Ordering::SeqCst);
+    IPI_ORDER.store(order, Ordering::SeqCst);
+    IPI_TRIPS.store(trips, Ordering::SeqCst);
+    IPI_OVERLAP.store(u64::from(stats.overlap), Ordering::SeqCst);
+    IPI_IN_CS.store(u64::from(stats.in_cs), Ordering::SeqCst);
+    IPI_HARTS_OK.store(harts_ok, Ordering::SeqCst);
+
+    let mut w = PlatformWriter(plat);
+    let _ = writeln!(
+        w,
+        "# bench: kind=ipi harts={} posted={} drained={} pending={} bkl={} ph={} order={} trips={} overlap={} in_cs={} harts_ok={} ok={}",
+        mask.count_ones(),
+        posted,
+        drained,
+        pending,
+        bkl,
+        ph,
+        order,
+        trips,
+        stats.overlap,
+        stats.in_cs,
+        harts_ok,
+        u8::from(ok)
+    );
+    ok
+}
+
+/// Chạy **ba** pha đo trên `harts` hart **online** (BKL → per-hart → IPI, cùng một boot); trả
+/// `true` ⇔ **cả ba** pha xanh.
 ///
 /// `harts` bị kẹp theo `smp::online_mask()` — không bịa hart chưa online (số đo sẽ sai).
 pub fn run<P: Platform>(plat: &P, harts: usize) -> bool {
     let bkl_ok = run_bkl_phase(plat, harts);
     let perhart_ok = run_perhart_phase(plat, harts);
-    bkl_ok && perhart_ok
+    // **`KT-454`** — pha IPI **sau** pha per-hart: thứ tự/số đo hai pha cũ không đổi.
+    let mask = measure_mask(harts);
+    let ipi_ok = run_ipi_path_phase(plat, mask, smp::boot_hart());
+    bkl_ok && perhart_ok && ipi_ok
 }
