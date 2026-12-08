@@ -33,7 +33,18 @@
 #
 # # Bằng chứng TAP
 #
-# `1..32` (`RUNS × 10 + 2`) + `ok n - <nhãn>`; exit 0 = xanh, 1 = đỏ, 2 = lỗi môi trường/công cụ.
+# **`KT-470`** (`D2-321`/`D2-322`) — runner in **telemetry fastpath** của lõi trước khi đo:
+# ba dòng `fastpath_call=…` / `fastpath_reply_recv=…` / `fastpath_fallback=…` lấy từ
+# `vifast_core::ipc_fastpath_stats()` (bộ đếm `static AtomicU32` của `KT-455`, **0 B** trong
+# `Machine`). Vì bộ đếm nằm trong **ảnh kernel** và không có dòng log sản phẩm nào đọc nó (phạm
+# vi `KT-470` không chạm `kernel/**`), runner đọc bằng **probe host** chạy đúng crate
+# `vifast-core`: `cargo test -p vifast-core --lib kt470_fastpath_probe` — probe dựng một
+# `Call` + `ReplyRecv` thật trên `Machine` rồi in dòng `# ipc fastpath: …`. Hai phép kiểm TAP:
+# (1) **có** dòng bằng chứng, (2) `fastpath_call > 0` — đường `Call` nhanh **thật sự** được dùng
+# (chính test probe đã `assert!` `fastpath_reply_recv > 0`, nên runner chỉ cần cửa `call`).
+# `fastpath_fallback` in ra để đối chiếu, **không** đặt trần.
+#
+# `1..34` (`RUNS × 10 + 2 + 2`) + `ok n - <nhãn>`; exit 0 = xanh, 1 = đỏ, 2 = lỗi môi trường/công cụ.
 #
 # Dùng:
 #   bash test/boot/bench-fs.sh                    # build ảnh + ELF, 3 boot QEMU icount
@@ -61,7 +72,7 @@ RUNS=3
 ICOUNT="shift=6"
 READY_DS=1200   # 120 s tới `shell>` (đo thực tế ~0,2 s; dư cho máy bận)
 TIMEOUT_DS=1800 # 180 s cho phiên bench (đo thực tế ~2 s)
-CHECK_TOTAL=$((RUNS * 10 + 2))
+CHECK_TOTAL=$((RUNS * 10 + 2 + 2))
 BUILD=1
 CHECKS=0
 FAILS=0
@@ -71,6 +82,10 @@ ELF_BYTES=0
 FSUTIL=""
 QEMU=""
 SBI=""
+FP_LINE=""
+FP_CALL=""
+FP_REPLY_RECV=""
+FP_FALLBACK=""
 
 die() {
     echo "bench-fs: $*" >&2
@@ -226,6 +241,25 @@ build_fsutil() {
     ( cd "$V2_ROOT" && CARGO_TARGET_DIR="$TARGET_DIR" cargo build --release -p vifast-fsutil ) \
         >"$LOGDIR/fsutil-build.log" 2>&1 || die "build vifast-fsutil FAIL (xem $LOGDIR/fsutil-build.log)"
     [ -x "$FSUTIL" ] || die "không thấy $FSUTIL"
+}
+
+# **`KT-470`** — probe telemetry fastpath: chạy **host test** của đúng crate `vifast-core`
+# (`kt470_fastpath_probe`) và bắt dòng `# ipc fastpath: call=… reply_recv=… fallback=…`.
+# Không QEMU, tất định; `fastpath_call > 0` là cửa TAP (xem header).
+probe_fastpath() {
+    command -v cargo >/dev/null 2>&1 || die "không có cargo (cần probe ipc_fastpath_stats)"
+    (
+        cd "$V2_ROOT/kernel" &&
+            CARGO_TARGET_DIR="$TARGET_DIR" \
+                cargo test -p vifast-core --lib kt470_fastpath_probe -- --nocapture --test-threads=1
+    ) >"$LOGDIR/fastpath-probe.log" 2>&1 || die "probe fastpath FAIL (xem $LOGDIR/fastpath-probe.log)"
+    FP_LINE="$(LC_ALL=C grep -a -E '# ipc fastpath: call=[0-9]+ reply_recv=[0-9]+ fallback=[0-9]+' "$LOGDIR/fastpath-probe.log" 2>/dev/null | tail -n 1)"
+    [ -n "$FP_LINE" ] || die "probe fastpath không in dòng '# ipc fastpath: …' (xem $LOGDIR/fastpath-probe.log)"
+    FP_CALL="$(field "$FP_LINE" call)"
+    FP_REPLY_RECV="$(field "$FP_LINE" reply_recv)"
+    FP_FALLBACK="$(field "$FP_LINE" fallback)"
+    [ -n "$FP_CALL" ] && [ -n "$FP_REPLY_RECV" ] && [ -n "$FP_FALLBACK" ] ||
+        die "probe fastpath thiếu trường call/reply_recv/fallback: '$FP_LINE'"
 }
 
 # Đĩa FS 4 MiB mới + seed `bench_fs.elf`, rồi **đọc lại từng byte** trên host trước khi boot.
@@ -394,6 +428,7 @@ main() {
     build_image
     build_elf
     build_fsutil
+    probe_fastpath
     ELF_BYTES="$(wc -c <"$ELF" | tr -d ' ')"
     [ "$ELF_BYTES" -le $((64 * 1024)) ] ||
         die "ELF $ELF_BYTES B vượt trần run (65536 B, KT-441) — strip hỏng?"
@@ -402,7 +437,25 @@ main() {
     echo "# bench-fs: elf=$ELF bytes=$ELF_BYTES sha256=$(sha256_of "$ELF" | cut -c1-16)"
     echo "# bench-fs: qemu=$("$QEMU" --version | head -n 1) icount=$ICOUNT runs=$RUNS"
     echo "# bench-fs: logdir=$LOGDIR"
+    # **`KT-470`** — 3 dòng telemetry fastpath (`ipc_fastpath_stats()` của lõi).
+    echo "# bench-fs: fastpath_call=${FP_CALL:-?}"
+    echo "# bench-fs: fastpath_reply_recv=${FP_REPLY_RECV:-?}"
+    echo "# bench-fs: fastpath_fallback=${FP_FALLBACK:-?}"
+    [ -z "$FP_LINE" ] || echo "# bench-fs: $FP_LINE"
     echo "1..$CHECK_TOTAL"
+    if [ -n "$FP_LINE" ]; then
+        good "fastpath: có dòng bằng chứng từ ipc_fastpath_stats() (call=${FP_CALL:-?} reply_recv=${FP_REPLY_RECV:-?} fallback=${FP_FALLBACK:-?})"
+    else
+        bad "fastpath: thiếu dòng bằng chứng từ ipc_fastpath_stats() (xem $LOGDIR/fastpath-probe.log)"
+    fi
+    case "${FP_CALL:-0}" in
+    '' | *[!0-9]*) bad "fastpath: fastpath_call='${FP_CALL:-}' không phải số" ;;
+    *) if [ "$FP_CALL" -gt 0 ]; then
+        good "fastpath: fastpath_call=$FP_CALL > 0 (Call đi đường nhanh thật)"
+    else
+        bad "fastpath: fastpath_call=$FP_CALL (cần > 0 — fastpath không được dùng)"
+    fi ;;
+    esac
 
     local -a chunks_w=()
     local -a chunks_r=()

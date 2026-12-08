@@ -196,62 +196,67 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     /// "gỡ mọi message" và làm **mất** message `NBSend` đã `Ok` (đỏ-trước ở
     /// `nb_queue_tests::nb_send_song_sot_qua_suspend_cua_sender` /
     /// `..._qua_block_cua_sender`). Nay **một** cửa: không còn biến thể "gỡ tất".
+    ///
+    /// **`KT-470`** — hiện thực **`O(1)` theo bảng** (không quét `n_endpoints`/`n_replies`/
+    /// `n_notifications`): mỗi `TcbState` chờ mang đúng object giữ hàng của nó, và bất biến
+    /// §4.4 được `check_ipc`/`check_reply_links`/`check_notifications` canh sau mọi op.
     pub(crate) fn unlink_tcb_queues(&mut self, tcb: ObjId) -> usize {
         let mut removed = 0usize;
         let mut msg_dropped = 0usize;
-        for i in 0..self.n_endpoints {
-            if let Some((w, _)) = self.endpoints[i].recv {
-                if w == tcb {
-                    self.endpoints[i].recv = None;
-                    removed += 1;
-                }
-            }
-            let mut keep = [0u16; ENDPOINT_QUEUE_CAP];
-            let mut slots = [0u16; ENDPOINT_QUEUE_CAP];
-            let mut ns = 0usize;
-            for mi in self.endpoints[i].send.iter(&self.ipc_msgs) {
-                slots[ns] = mi;
-                ns += 1;
-            }
-            let mut nk = 0usize;
-            for &mi in &slots[..ns] {
-                let q = self.ipc_msgs[mi as usize];
-                // **KT-342b/KT-401**: chỉ message **chặn** mới là hàng chờ của TCB gửi; message
-                // `NBSend` đã trả `Ok` ở lại hàng của người nhận.
-                if q.sender == tcb && q.blocking {
-                    if q.msg.is_some() {
-                        msg_dropped += 1;
+        // **`KT-470`** — **trỏ `O(1)` theo [`TcbState`]**, không quét toàn bảng: `check_ipc` /
+        // `check_reply_links` / `check_notifications` (chạy sau **mọi** public op qua
+        // `sched_after_op`) chốt bất biến "TCB nằm trong hàng của X ⇔ trạng thái mang X", nên
+        // trạng thái hiện tại chỉ đúng **một** ô bảng cho mỗi loại hàng. Bản quét đầy đủ trước
+        // KT-470 đi qua `0..n_endpoints` + `0..n_replies` + `0..n_notifications` (Mission
+        // 16+32+16; đo `KT470_UNLINK_STEPS`: 79 ô/lần) — bản này chạm **1** ô cho
+        // `BlockedOnRecv`/`BlockedOnReply`/`BlockedOnNotification` và 1 ô + hàng (≤ 8) cho
+        // `BlockedOnSend`. Tương đương bản cũ được chốt bằng
+        // `kt470_tests::kt470_unlink_tuong_duong_ban_cu` (so **toàn bộ** ảnh `Debug`).
+        let state = self.tcb_state(tcb);
+        match state {
+            Ok(TcbState::BlockedOnRecv { ep, .. }) => {
+                if let Ok(i) = self.endpoint_body_idx(ep) {
+                    crate::machine::kt470_unlink_step();
+                    if matches!(self.endpoints[i].recv, Some((w, _)) if w == tcb) {
+                        self.endpoints[i].recv = None;
+                        removed += 1;
                     }
-                    self.free_ipc_msg(mi);
-                } else {
-                    keep[nk] = mi;
-                    nk += 1;
                 }
             }
-            if nk != self.endpoints[i].send.len() {
-                self.endpoints[i].send.kept(&keep[..nk], &mut self.ipc_msgs);
-                removed += 1;
+            Ok(TcbState::BlockedOnSend { ep, .. }) => {
+                if let Ok(i) = self.endpoint_body_idx(ep) {
+                    crate::machine::kt470_unlink_step();
+                    removed += self.unlink_endpoint_send_of(i, tcb, &mut msg_dropped);
+                }
             }
-        }
-        for i in 0..self.n_replies {
-            if self.replies[i].caller == Some(tcb) {
-                self.replies[i].caller = None;
-                removed += 1;
+            Ok(TcbState::BlockedOnReply { reply }) => {
+                if let Ok(i) = self.reply_body_idx(reply) {
+                    crate::machine::kt470_unlink_step();
+                    if self.replies[i].caller == Some(tcb) {
+                        self.replies[i].caller = None;
+                        removed += 1;
+                    }
+                }
             }
-        }
-        for i in 0..self.n_notifications {
-            if self.notifications[i].waiter == Some(tcb) {
-                self.notifications[i].waiter = None;
-                removed += 1;
+            Ok(TcbState::BlockedOnNotification { ntfn }) => {
+                if let Ok(i) = self.notification_body_idx(ntfn) {
+                    crate::machine::kt470_unlink_step();
+                    if self.notifications[i].waiter == Some(tcb) {
+                        self.notifications[i].waiter = None;
+                        removed += 1;
+                    }
+                }
             }
+            _ => {}
         }
-        // WaitAddr: gỡ theo **đúng bucket** suy từ trạng thái TCB.
-        if let Ok(TcbState::BlockedOnAddress { frame, offset }) = self.tcb_state(tcb) {
+        // WaitAddr: gỡ theo **đúng bucket** suy từ trạng thái TCB (đã `O(1)` từ trước).
+        if let Ok(TcbState::BlockedOnAddress { frame, offset }) = state {
             let b = crate::objstate::waitaddr_bucket(frame, offset);
             let mut keep = [0u16; crate::store::GENERAL_MAX_WAIT_NODES];
             let mut nk = 0usize;
             let mut cur = self.wait_buckets[b];
             while cur != NODE_NONE {
+                crate::machine::kt470_unlink_step();
                 let node = self.wait_nodes[cur as usize];
                 if node.alive && node.tcb == tcb {
                     self.free_wait_node(cur);
@@ -277,6 +282,72 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         }
         self.ipc_dropped += msg_dropped as u64;
         removed
+    }
+
+    /// **`KT-470`** — gỡ message **chặn** của `tcb` khỏi **một** hàng gửi Endpoint (chỉ số body
+    /// `i`): giữ nguyên luật `KT-342b`/`KT-401` (message `NBSend` đã trả `Ok` ở lại hàng người
+    /// nhận) và thứ tự `free_ipc_msg` như bản quét cũ. Trả `1` nếu hàng bị rút ngắn.
+    fn unlink_endpoint_send_of(&mut self, i: usize, tcb: ObjId, msg_dropped: &mut usize) -> usize {
+        let mut keep = [0u16; ENDPOINT_QUEUE_CAP];
+        let mut slots = [0u16; ENDPOINT_QUEUE_CAP];
+        let mut ns = 0usize;
+        for mi in self.endpoints[i].send.iter(&self.ipc_msgs) {
+            slots[ns] = mi;
+            ns += 1;
+        }
+        let mut nk = 0usize;
+        for &mi in &slots[..ns] {
+            crate::machine::kt470_unlink_step();
+            let q = self.ipc_msgs[mi as usize];
+            // **KT-342b/KT-401**: chỉ message **chặn** mới là hàng chờ của TCB gửi; message
+            // `NBSend` đã trả `Ok` ở lại hàng của người nhận.
+            if q.sender == tcb && q.blocking {
+                if q.msg.is_some() {
+                    *msg_dropped += 1;
+                }
+                self.free_ipc_msg(mi);
+            } else {
+                keep[nk] = mi;
+                nk += 1;
+            }
+        }
+        if nk != self.endpoints[i].send.len() {
+            self.endpoints[i].send.kept(&keep[..nk], &mut self.ipc_msgs);
+            1
+        } else {
+            0
+        }
+    }
+
+    /// **`KT-470`** — chỉ số **body** của `obj` nếu sống, đúng `ty` và body sống đúng `kind`
+    /// (cùng điều kiện [`Machine::endpoint_data`]/[`Machine::reply_data`]).
+    ///
+    /// Dùng chỉ số này để truy cập `self.endpoints[i]`/`self.ipc_msgs` **tách trường** như bản
+    /// quét cũ — mượn `&mut EndpointData` qua `endpoint_data_mut` sẽ khoá cả `self`.
+    fn body_index_of(&self, obj: ObjId, ty: ObjType, kind: u8) -> Result<usize, KError> {
+        let idx = self.object_index(obj)?;
+        let m = &self.objects[idx];
+        if m.alive && m.ty == ty && m.body.alive && m.body.kind == kind {
+            Ok(m.body.idx as usize)
+        } else {
+            Err(KError::InvalidCapability)
+        }
+    }
+
+    fn endpoint_body_idx(&self, ep: ObjId) -> Result<usize, KError> {
+        self.body_index_of(ep, ObjType::Endpoint, crate::machine::BODY_ENDPOINT)
+    }
+
+    fn reply_body_idx(&self, reply: ObjId) -> Result<usize, KError> {
+        self.body_index_of(reply, ObjType::Reply, crate::machine::BODY_REPLY)
+    }
+
+    fn notification_body_idx(&self, ntfn: ObjId) -> Result<usize, KError> {
+        self.body_index_of(
+            ntfn,
+            ObjType::Notification,
+            crate::machine::BODY_NOTIFICATION,
+        )
     }
 
     // ---------------------------------------------------------------- donation KT-21
