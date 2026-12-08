@@ -364,6 +364,43 @@ KT407_TARGET_LINKS = (
 )
 
 
+
+def _slot_signature(root):
+    """Dấu hiệu **bố cục + commit** của cây nguồn — để slot `CARGO_TARGET_DIR` ấm không tái dùng
+    hiện vật của bố cục cũ.
+
+    Vì sao cần (`KT-468`, 2026-12-08): sau `KT-467` (`v2/*` → gốc), thư mục ấm
+    `target-task/mut-slot-*` do lượt trước (bố cục `v2/…`) để lại khiến `cargo` coi một số gói là
+    "còn mới" ⇒ 22/41 đột biến bị chấm `SURVIVED` oan (chạy đơn cùng đột biến: `KILLED`; xoá
+    `target-task/mut-slot-*`: `KILLED`). Dấu hiệu đổi ⇒ **xoá** thư mục ấm trước khi dùng.
+    """
+    head = "unknown"
+    try:
+        head = subprocess.check_output(
+            ["git", "-C", root, "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL
+        ).strip()
+    except Exception:  # noqa: BLE001 — không có git thì dấu hiệu vẫn tất định theo bố cục
+        pass
+    return "|".join((os.path.realpath(root), ",".join(COPY_ENTRIES), head))
+
+
+def _ensure_slot_target(target_dir, root):
+    """Bảo đảm `target_dir` thuộc **đúng** bố cục/commit hiện tại; lệch ⇒ dọn sạch (fail-closed)."""
+    want = _slot_signature(root)
+    stamp = os.path.join(target_dir, ".vifast-slot-layout")
+    if os.path.isdir(target_dir):
+        got = ""
+        try:
+            with open(stamp, "r", encoding="utf-8") as fh:
+                got = fh.read().strip()
+        except OSError:
+            got = ""
+        if got != want:
+            shutil.rmtree(target_dir, ignore_errors=True)
+    os.makedirs(target_dir, exist_ok=True)
+    with open(stamp, "w", encoding="utf-8") as fh:
+        fh.write(want + "\n")
+
 def _copy_tree(root, dest, target_dir=None):
     """Bản sao **đủ để harness chạy**: ``, `spec/`, tệp gốc. Bỏ `target/`, `.git`.
 
@@ -647,7 +684,7 @@ def run_mutant(root, mutant, suites, args, target_dir=None, extra_env=None):
     if kind in ("feature", "build"):
         copy_root = os.path.join(args.scratch, "mut-" + re.sub(r"[^A-Za-z0-9_-]", "_", mid))
         if target_dir:
-            os.makedirs(target_dir, exist_ok=True)
+            _ensure_slot_target(target_dir, root)
         _copy_tree(root, copy_root, target_dir)
         if kind == "feature":
             sites = apply_feature(copy_root, mutant["feature"])

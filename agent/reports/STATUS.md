@@ -1,22 +1,18 @@
-<!-- SINH TỰ ĐỘNG bởi `./v2/bin/v2 nightly` — KHÔNG SỬA TAY (QD Q12). -->
+<!-- SINH TỰ ĐỘNG bởi `./bin/vifast nightly` — KHÔNG SỬA TAY (QD Q12). -->
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 
 # Trạng thái nightly — ViFastOs v2
 
-- kết quả: PASS
+- kết quả: FAIL
 - nguồn số đo: khối `scope=` bên dưới, trích nguyên văn từ log tóm tắt của chính lần chạy
-  (`v2/agent/JOURNAL/nightly/<run-id>/summary.log`); commit log cùng tệp này.
+  (`agent/JOURNAL/nightly/<run-id>/summary.log`); commit log cùng tệp này.
 
-```text scope=nightly/nightly-20261207-181147-9219a8bb/summary.log
-# nightly run=nightly-20261207-181147-9219a8bb head=9219a8bb dirty=0
-# flags=--soak (profile=mặc định (4 bước KT-348, trước KT-347b); N=1000/1000/600/600; runs=3)
-# started=2026-12-07T18:11:47Z ended=2026-12-07T18:54:33Z
-# step=soak rc=0 wall_ms=227000 label=Soak riscv64 ảnh sản phẩm (N=1000 × 3 luồng) log=step-1-soak.log
-# step=soak rc=0 wall_ms=641000 label=Soak aarch64 ảnh sản phẩm (N=1000 × 3 luồng) log=step-2-soak.log
-# step=soak rc=0 wall_ms=807000 label=Soak x86_64 ảnh sản phẩm (N=600 × 3 luồng) log=step-3-soak.log
-# step=soak rc=0 wall_ms=848000 label=Soak x86_64 -cpu max ảnh sản phẩm (N=600 × 3 luồng) log=step-4-soak.log
-# step=product rc=0 wall_ms=14000 label=Ảnh sản phẩm aarch64 (boot thật + ca âm) log=step-5-product.log
-# step=product rc=0 wall_ms=13000 label=Ảnh sản phẩm x86_64 (boot thật + ca âm) log=step-6-product.log
-# step=product rc=0 wall_ms=16000 label=pmemsave-ring (ring đã pmemsave, ca âm) log=step-7-product.log
-# result=PASS
+```text scope=nightly/nightly-20261208-004255-a17d31ba/summary.log
+# nightly run=nightly-20261208-004255-a17d31ba head=a17d31ba dirty=0
+# flags=--all (L1-full + Miri + đột biến + soak; N=1000/1000/600/600; runs=3; profile=mặc định (4 bước KT-348, trước KT-347b))
+# started=2026-12-08T00:42:55Z ended=2026-12-08T02:29:33Z
+# step=l1 rc=0 wall_ms=1436000 label=L1-full (hợp đồng K6: 100.000 seed × smp 1,2,4,8 = 400.000) log=step-1-l1.log
+# step=miri rc=0 wall_ms=1769000 label=Miri (tập chọn KT-17/KT-23..KT-43, D2-47(a)) log=step-2-miri.log
+# step=mutation rc=1 wall_ms=3193000 label=Đột biến (`v2 mutants --all`: 24 mục = selfbreak + 23 đột biến / 43 khai báo đã thay thế, §9.9) log=step-3-mutation.log
+# result=FAIL
 ```
