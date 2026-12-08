@@ -32,8 +32,8 @@
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::blk::{
-    build_request, decode_config, flush_negotiated, negotiated_features, status_to_result,
-    BlkError, BLK_CONFIG_BYTES, T_FLUSH, T_IN, T_OUT,
+    build_request, decode_config, flush_negotiated, negotiated_features_with_platform,
+    status_to_result, BlkError, BLK_CONFIG_BYTES, T_FLUSH, T_IN, T_OUT,
 };
 pub use crate::dma::{DmaBuf, DmaPool};
 use crate::features::{
@@ -365,6 +365,19 @@ impl Blk {
         cfg: &Transport,
         dma: &mut D,
     ) -> Result<BlkReport, &'static str> {
+        self.init_with_platform(bus, cfg, dma, false)
+    }
+
+    /// **`KT-456`** — như [`Self::init`] nhưng khai với thiết bị rằng driver **có** bảng IOVA
+    /// (`accept_platform = true` ⇒ nhận `VIRTIO_F_ACCESS_PLATFORM` khi thiết bị chào, dùng cho
+    /// ảnh có `virtio-iommu` thật). `false` giữ **nguyên** đường PA của ảnh Mission.
+    pub fn init_with_platform<B: MmioBus, D: DmaPool>(
+        &self,
+        bus: &mut B,
+        cfg: &Transport,
+        dma: &mut D,
+        accept_platform: bool,
+    ) -> Result<BlkReport, &'static str> {
         let layout = VqLayout::new(QUEUE_SIZE).ok_or("layout")?;
         if layout.total_bytes() > DMA_PAGE_BYTES {
             return Err("layout");
@@ -403,7 +416,10 @@ impl Blk {
         }
         // ---- 4) đàm phán: VERSION_1 bắt buộc + `VIRTIO_BLK_F_FLUSH` **nếu** thiết bị có (CAO-1:
         // gửi `T_FLUSH` mà không đàm phán là vi phạm spec §5.2.3). Quyết định nằm ở hàm thuần.
-        let wanted = negotiated_features(device_features);
+        // **`KT-456`** — nhận `VIRTIO_F_ACCESS_PLATFORM` **chỉ** khi driver thật sự dùng bảng
+        // IOVA (`accept_platform`); QEMU từ chối `FEATURES_OK` khi thiết bị sau IOMMU mà driver
+        // không nhận bit này (đo được: `stage=features_ok` trước khi sửa).
+        let wanted = negotiated_features_with_platform(device_features, accept_platform);
         if wanted & (1u64 << F_VERSION_1) == 0 {
             return Err("version1");
         }

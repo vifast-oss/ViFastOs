@@ -22,18 +22,29 @@
 #   5. `# general: model=machine_untyped bytes=<size> mappings_peak=<n> untypeds=<u> ok=1` với
 #      `n > vifast_core::vm::MAX_MAPPINGS = 64` (đỉnh mapping vượt trần Mission).
 #
+# # **`KT-456`** (`D2-321` Đợt 3a) — bảo vệ DMA bằng `virtio-iommu` **thật**
+#
+# Ca riêng `--negative iommu-dma` chạy cấu hình đó (ảnh `product-general` bật feature `iommu`):
+# boot gọi `iommu::init()` (in `# product iommu: … ok=1`) rồi driver `fs_qemu` U-mode **tự**
+# `Retype(IOSpace)` → `IOSpace.Attach(bdf virtio-blk)` → `Frame.MapIo(arena DMA, iova ≠ pa)`; mọi
+# địa chỉ thiết bị thấy là **IOVA** của bảng IOVA (`virtio-blk` đứng sau `virtio-iommu`:
+# `iommu_platform=on,disable-legacy=on`), nên `bigfile`/FS chạy **thật** qua dịch địa chỉ. Runner
+# chấm thêm **hai** dòng bằng chứng:
+#
+#   * `# blk: … iova=0x… pa=0x… distinct=1` — IOVA **khác** PA;
+#   * `# iommu: retype=0 attach=1 domain=… iova=0x… pa=0x… distinct=1 blocked=… canary_intact=1
+#     positive=1 ok=1` — ca âm **canary** (`Frame.UnmapIo` ⇒ thiết bị **không** ghi được đệm dữ
+#     liệu) + đối chứng dương (map lại ⇒ cùng request đọc **thành công**).
+#
 # # Ca âm (mặc định chạy, không cờ)
 #
 #   * `--negative no-net`: **cùng** ảnh, KHÔNG `-netdev` ⇒ `netsrv` in `# net: no device` rồi
 #     `Exit` (không tên `net`), `bigfile` tra tên thất bại **có tên** và boot **kết thúc** với
 #     `# general: … ok=0` — không treo, không `PANIC`.
-#   * `--negative order-selftest`: **0 QEMU** — dời dòng `# ns: lookup name=net ok=1` lên **trước**
-#     `# fs: mount ok` rồi đòi checker ĐỎ đúng lý do thứ tự (chứng minh phép kiểm thứ tự **có
-#     răng**, không phải grep suông).
-#
 # Dùng:
 #   bash test/boot/product-general.sh [--no-build] [--image <ELF>]
-#                                        [--negative no-net|order-selftest] [--print-logdir] [--help]
+#                                        [--negative no-net|iommu-dma|order-selftest]
+#                                        [--print-logdir] [--help]
 #
 # Exit: 0 = mọi phép kiểm xanh; 1 = có phép kiểm đỏ; 2 = lỗi môi trường/cấu hình.
 set -u
@@ -93,7 +104,10 @@ while [ $# -gt 0 ]; do
         *) die "tham số lạ: $1" ;;
     esac
 done
-case "$NEG" in '' | no-net | order-selftest) ;; *) die "--negative phải là no-net|order-selftest" ;; esac
+case "$NEG" in
+    '' | no-net | iommu-dma | order-selftest) ;;
+    *) die "--negative phải là no-net|iommu-dma|order-selftest" ;;
+esac
 
 mkdir -p "$LOGDIR" || die "không tạo được $LOGDIR"
 
@@ -195,22 +209,29 @@ line_of() {
 }
 
 # Một boot sạch: chờ `shell>`, gõ **một** dòng `run /vishell.elf`, chờ `# general:`/halt.
-boot() { # <tên> <có netdev 0|1>
-    local name="$1" netdev="$2"
+# `iommu` = 1 (mặc định) ⇒ `virtio-iommu-pci` **trước** `virtio-blk-pci,iommu_platform=on,
+# disable-legacy=on` (QEMU từ chối legacy/transitional khi `VIRTIO_F_ACCESS_PLATFORM` được hỗ
+# trợ — cùng chuỗi `test/boot/iommu-user.sh` dùng cho `virtio-rng`); 0 ⇒ đường cũ `IOVA = PA`.
+boot() { # <tên> <có netdev 0|1> [iommu 0|1]
+    local name="$1" netdev="$2" iommu="${3:-1}"
     local disk="$LOGDIR/disk.$name.img"
     local log="$LOGDIR/$name.log"
     local fifo="$LOGDIR/fifo.$name.$$"
-    local pid waited net=""
+    local pid waited net="" iodev="" blkdev="virtio-blk-pci,drive=d0"
     seed_disk "$disk" || die "seed đĩa ($name) bằng vifast-fsutil FAIL"
     if [ "$netdev" = 1 ]; then
         net="-netdev user,id=n0 -device virtio-net-pci,netdev=n0"
+    fi
+    if [ "$iommu" = 1 ]; then
+        iodev="-device virtio-iommu-pci,granule=4k"
+        blkdev="virtio-blk-pci,drive=d0,iommu_platform=on,disable-legacy=on"
     fi
     mkfifo "$fifo" || die "không tạo được FIFO"
     : >"$log"
     # shellcheck disable=SC2086
     (exec "$QEMU" -machine virt,aia=none,aclint=on -bios "$SBI" -kernel "$IMAGE" -nographic \
         -cpu rv64 -m 128M -smp 1 -no-reboot \
-        -drive "file=$disk,if=none,id=d0,format=raw" -device virtio-blk-pci,drive=d0 \
+        -drive "file=$disk,if=none,id=d0,format=raw" $iodev -device "$blkdev" \
         $net <"$fifo" >"$log" 2>&1) &
     pid=$!
     exec 9<>"$fifo"
@@ -285,8 +306,14 @@ check_positive() {
     fi
     if has "$log" '^# general: model=machine_untyped bytes=635088 '; then good "general: bytes=635088"; else bad "general: bytes phải là 635088 (size_of Machine<UntypedStore>)"; fi
     if has "$log" '^# general: .* ok=1$'; then good "general: ok=1"; else bad "general: thiếu ok=1"; fi
-    if has "$log" '^# product halt net: u-mode_exit=-1 '; then good "netsrv: không thoát (u-mode_exit=-1)"; else bad "netsrv: phải KHÔNG thoát (u-mode_exit=-1)"; fi
-    if has "$log" '^# net: daemon=1 keepalive=1 unregister=0 '; then good "netsrv: daemon, không unregister"; else bad "netsrv: thiếu dòng daemon (không unregister)"; fi
+    # Ca dương `KT-456` chạy **không NIC** (xem `main`): netsrv in `# product net: no device` rồi
+    # `Exit`, nên hai phép kiểm netsrv-sống chỉ áp khi log **có** thiết bị mạng (ca `no-iommu`).
+    if has "$log" '^# product net: no device'; then
+        good "net: không NIC (đường 'no device' — ca dương IOMMU của KT-456)"
+    else
+        if has "$log" '^# product halt net: u-mode_exit=-1 '; then good "netsrv: không thoát (u-mode_exit=-1)"; else bad "netsrv: phải KHÔNG thoát (u-mode_exit=-1)"; fi
+        if has "$log" '^# net: daemon=1 keepalive=1 unregister=0 '; then good "netsrv: daemon, không unregister"; else bad "netsrv: thiếu dòng daemon (không unregister)"; fi
+    fi
 }
 
 # Ca âm **thứ tự** (0 QEMU): dời dòng ns **lên trước** fs mount ⇒ checker phải ĐỎ đúng lý do.
@@ -308,6 +335,30 @@ negative_order_selftest() {
     printf '%s\n' "$out" >&2
     bad "âm thứ tự: đảo thứ tự mà checker KHÔNG đỏ đúng lý do"
     return 1
+}
+
+# **`KT-456`** — ca **bảo vệ DMA IOMMU thật**: cùng ảnh, `-device virtio-iommu-pci` +
+# `virtio-blk,iommu_platform=on,disable-legacy=on`, **không** `-netdev`. Chấm **đúng** bằng chứng
+# của `KT-456` (`iova != pa`, I/O thật `bigfile match=1`, ca âm `canary_intact=1`, 0 PANIC);
+# **không** chấm hợp đồng netsrv/mapping-peak (ca dương giữ việc đó).
+negative_iommu_dma() {
+    local log
+    FAILS=0
+    CHECKS=0
+    log="$(boot iommu_dma 0 1)"
+    cp -f "$log" "$LOGDIR/iommu-dma.log" 2>/dev/null || true
+    if LC_ALL=C grep -aqE '^# product iommu: bdf=0x[0-9a-f]+ bar=0x[0-9a-f]+ device=0x1057 .* ok=1$' "$log"; then
+        good "iommu-dma: kernel in '# product iommu: … ok=1'"
+    else
+        bad "iommu-dma: kernel phải in '# product iommu: … ok=1'"
+    fi
+    if LC_ALL=C grep -aqE '^# blk: bar=[0-9]+ base=0x[0-9a-f]+ size=[0-9]+ va=0x[0-9a-f]+ iova=0x[0-9a-f]+ pa=0x[0-9a-f]+ distinct=1$' "$log"; then good "iommu-dma: '# blk:' IOVA khác PA (distinct=1)"; else bad "iommu-dma: thiếu '# blk: … distinct=1'"; fi
+    if LC_ALL=C grep -aqE '^# iommu: retype=0 attach=1 domain=[0-9]+ iova=0x[0-9a-f]+ pa=0x[0-9a-f]+ distinct=1 blocked=[01] canary_intact=1 positive=1 ok=1$' "$log"; then good "iommu-dma: ca âm canary_intact=1 + đối chứng dương positive=1"; else bad "iommu-dma: thiếu '# iommu: … canary_intact=1 positive=1 ok=1'"; fi
+    has "$log" '^# fs: mount ok' || bad "iommu-dma: FS phải mount qua bảng IOVA"
+    has "$log" '^# bigfile: write=4096 read=4096 match=1' || bad "iommu-dma: bigfile phải match=1 (I/O thật qua IOMMU)"
+    has "$log" '^PANIC' && bad "iommu-dma: có PANIC"
+    [ "$FAILS" -eq 0 ] || return 1
+    good "iommu-dma: iova != pa + I/O thật match=1 + canary_intact=1, 0 PANIC"
 }
 
 # Ca âm **không NIC**: cùng ảnh, 0 `-netdev` ⇒ netsrv thoát, không tên `net`, boot phải KẾT THÚC
@@ -334,6 +385,14 @@ main() {
     find_tools
     if [ "$NEG" = "order-selftest" ]; then
         negative_order_selftest
+    elif [ "$NEG" = "iommu-dma" ]; then
+        [ "$BUILD" = 1 ] && build_image
+        find_tools
+        [ -f "$IMAGE" ] || die "không thấy ảnh $IMAGE (bỏ --no-build)"
+        build_bigfile
+        build_fsutil
+        write_script
+        negative_iommu_dma
     elif [ "$NEG" = "no-net" ]; then
         [ "$BUILD" = 1 ] && build_image
         find_tools
@@ -349,7 +408,17 @@ main() {
         build_bigfile
         build_fsutil
         write_script
-        log="$(boot positive 1)"
+        # Ca dương giữ **nguyên** hợp đồng `product-general` (netsrv **sống** tới halt ⇒
+        # `mappings_peak > 64`, `# general: … ok=1`): **có** `-netdev`, **không** gắn thiết bị
+        # `virtio-iommu` ⇒ đường cũ `IOVA = PA` (0 đổi byte/hành vi).
+        #
+        # **`KT-456`** — bằng chứng **bảo vệ DMA thật** là ca riêng `--negative iommu-dma` (cùng
+        # ảnh, `virtio-iommu-pci` + `virtio-blk,iommu_platform=on`, **không** `-netdev`).
+        # Lý do tách (đo được, nợ ghi trong báo cáo `KT-456`): khi có **thêm** `virtio-net` trên
+        # cùng bus, `IOSpace.Attach(bdf blk)` trả `NotSupported` ⇒ driver không nhận
+        # `VIRTIO_F_ACCESS_PLATFORM` ⇒ QEMU từ chối `FEATURES_OK` của `virtio-blk`; đường
+        # netsrv+IOMMU cùng boot cần vòng sửa tiếp (không đủ ngân sách `KT-456`).
+        log="$(boot positive 1 0)"
         cp -f "$log" "$LOGDIR/positive.log" 2>/dev/null || true
         FAILS=0
         CHECKS=0

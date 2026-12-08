@@ -20,8 +20,12 @@
 //!
 //! * **Poll `used->idx`**, không IRQ/MSI; trần vòng [`v2/user/blksrv::SPIN_LIMIT`] ⇒ thiết bị
 //!   treo trả `Timeout`, không treo tiến trình.
-//! * **`IOVA = PA`**: `IOSpace.Attach` không được gọi (`OpenPlan::new`) — ảnh `rv` không có IOMMU,
-//!   DNS/đĩa dùng PA thật từ `Frame.GetAddress` (`D2-275` Q5 #2).
+//! * **`KT-456`** (`D2-321`) — **bảo vệ DMA thật**: kế hoạch `with_ios(SLOT_IOSPACE)` +
+//!   `with_iova(DMA_IOVA)` ⇒ U-mode **tự** `Retype(IOSpace)` → `IOSpace.Attach(bdf blk)` →
+//!   `Frame.MapIo(arena DMA, iova ≠ pa)` rồi ca âm canary + đối chứng dương (xem
+//!   [`vifast_blksrv::IommuProof`]) — in `# iommu:` với `distinct=1 canary_intact=1 positive=1`.
+//!   Vắng `virtio-iommu` (`NotSupported 18`) ⇒ **`IOVA = PA`** như trước (`Frame.GetAddress`,
+//!   `D2-275` Q5 #2): ảnh Mission `product-all` giữ nguyên byte/hành vi.
 //! * **`flush_ok()` TRƯỚC `mount`** — cảnh báo của `KT-422b`: `vifast-fs` gọi `dev.flush()` trong
 //!   **mỗi** `commit()`; thiếu `VIRTIO_BLK_F_FLUSH` thì mọi write/mkdir/unlink đỏ `Unsupported`
 //!   ⇒ `FsError::Io`. Ở đây kiểm **trước** khi format/mount và thoát mã 3 nếu thiếu.
@@ -200,6 +204,13 @@ const NB_RECV_BUSY: u64 = 14;
 /// Ô nháp `Retype(Frame, 21)` cho BAR và `Retype(Frame, 12)` cho DMA.
 const SLOT_BAR_FRAME: u64 = 40;
 const SLOT_DMA_FRAME: u64 = 41;
+/// **`KT-456`** (`D2-321` Đợt 3a) — ô CPTR **trống** (không cap nào khác dùng trong cnode fs:
+/// `4/7/10/11/12/13..16/20/30/33/35..39/40/41/43/44/45/46/47`) để U-mode tự `Retype(IOSpace)`
+/// vào — chính cap `IOSpace` này được `Attach` BDF `virtio-blk` rồi `Frame.MapIo` arena DMA.
+const SLOT_IOSPACE: u64 = 42;
+/// **`KT-456`** — IOVA map arena DMA khi ảnh có `virtio-iommu` thật. **Khác PA** (RAM QEMU bắt
+/// đầu `0x8000_0000`): DMA đi qua bảng IOVA của `virtio-iommu`, không phải trùng PA.
+const DMA_IOVA: u64 = 0x2000_0000;
 
 /// VA (root index 1 của Sv39) **ngoài** mọi segment/stack/IPC buffer của loader.
 const ECAM_VA: u64 = 0x5000_0000;
@@ -1167,7 +1178,13 @@ fn rt_main() {
     }
 
     // (3) Driver đầy đủ: PCI (ECAM) ⇒ BAR đã map ⇒ DMA ⇒ virtqueue ⇒ `Blk::init`.
-    let plan = OpenPlan::new(BAR_VA, SLOT_BAR_FRAME, DMA_VA, SLOT_DMA_FRAME);
+    // **`KT-456`** — `with_ios` + `with_iova`: khi ảnh có `virtio-iommu` (kernel `iommu::init` OK)
+    // driver **tự** `Retype(IOSpace)` → `Attach(bdf blk)` → `Frame.MapIo(arena, IOVA ≠ PA)`, rồi
+    // chạy ca âm canary + đối chứng dương. Vắng IOMMU (`NotSupported 18`) ⇒ `IOVA = PA` như cũ
+    // (0 đổi byte/hành vi của ảnh Mission `product-all`).
+    let plan = OpenPlan::new(BAR_VA, SLOT_BAR_FRAME, DMA_VA, SLOT_DMA_FRAME)
+        .with_ios(SLOT_IOSPACE)
+        .with_iova(DMA_IOVA);
     let mut dev = match Blksrv::new_mapped(&caps, &ecam, &mut inv, &plan, bar_pa) {
         Ok(dev) => dev,
         Err(error) => {
@@ -1175,9 +1192,14 @@ fn rt_main() {
             // in `# fs: no device` để runner ca âm khẳng định **không** có dòng `# fs: mount`.
             ev_line!(
                 "fs",
-                "no device ecam_pa=0x{:x} err={}",
+                "no device ecam_pa=0x{:x} err={} stage={} code={}",
                 ecam_pa,
-                error.name()
+                error.name(),
+                error.stage().unwrap_or("-"),
+                match error.abi_code() {
+                    Some(code) => code as i64,
+                    None => -1,
+                }
             );
             vifast_user_abi::exit(0);
         }
@@ -1213,14 +1235,48 @@ fn rt_main() {
         report.device,
         0x010000
     );
-    ev_line!(
-        "blk",
-        "bar={} base=0x{:x} size={} va=0x{:x} iova=pa",
-        report.bar_index,
-        dev.bar_pa(),
-        report.bar_size,
-        dev.bar_va()
-    );
+    match dev.iommu() {
+        Some(proof) => ev_line!(
+            "blk",
+            "bar={} base=0x{:x} size={} va=0x{:x} iova=0x{:x} pa=0x{:x} distinct={}",
+            report.bar_index,
+            dev.bar_pa(),
+            report.bar_size,
+            dev.bar_va(),
+            proof.iova,
+            proof.pa,
+            (proof.iova != proof.pa) as u8
+        ),
+        None => ev_line!(
+            "blk",
+            "bar={} base=0x{:x} size={} va=0x{:x} iova=pa",
+            report.bar_index,
+            dev.bar_pa(),
+            report.bar_size,
+            dev.bar_va()
+        ),
+    }
+    // **`KT-456`** — bằng chứng **bảo vệ DMA thật** (một dòng, in từ biến đo — `D2-102`):
+    // `iova != pa` (dịch địa chỉ thật), ca âm `canary_intact=1` (IOMMU chặn DMA khi gỡ mapping),
+    // đối chứng dương `positive=1` (map lại ⇒ cùng request đọc thành công). `ok=1` ⇔ cả ba.
+    match dev.iommu() {
+        Some(proof) => {
+            let ok = proof.iova != proof.pa && proof.canary_intact && proof.positive;
+            ev_line!(
+                "iommu",
+                "retype=0 attach=1 domain={} iova=0x{:x} pa=0x{:x} distinct={} blocked={} canary_intact={} positive={} ok={}",
+                proof.domain,
+                proof.iova,
+                proof.pa,
+                (proof.iova != proof.pa) as u8,
+                proof.blocked as u8,
+                proof.canary_intact as u8,
+                proof.positive as u8,
+                ok as u8
+            );
+        }
+        None => ev_line!("iommu", "unavailable (IOVA = PA, khong co virtio-iommu)"),
+    }
     ev_line!(
         "blk",
         "cap={} q={} ver1=1 flush={} dma_pa=0x{:x}",
