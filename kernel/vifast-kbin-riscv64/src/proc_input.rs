@@ -51,6 +51,12 @@ pub const RAM_UNTYPED_SLOT: usize = 36;
 /// Ô cap `IrqControl` (`BootCapLayout.irq_ctrl`).
 #[cfg(feature = "product-input")]
 pub const IRQ_CTRL_SLOT: usize = 37;
+/// **`KT-474`** — ô cap `Notification` rig cấp cho driver: kênh **duy nhất** để `IrqHandler`
+/// báo ngắt tới U-mode (`IrqHandler.SetNotification` rồi `Recv`). Chọn ô **sau** ba ô nháp
+/// `Retype` của chương trình (`40..=42`, `input_qemu.rs`) để `IrqControl.GetLine` (cấp handler
+/// vào ô trống **đầu tiên**) không đè lên ô nháp nào; ô 43 vì thế luôn bận, handler rơi vào 44.
+#[cfg(feature = "product-input")]
+pub const NTFN_SLOT: usize = 43;
 /// Ô cap `Frame` 2 MiB ECAM (`BootCapLayout.pci_ecam`).
 #[cfg(feature = "product-input")]
 pub const PCI_ECAM_SLOT: usize = 38;
@@ -159,6 +165,18 @@ pub fn build(
     let irq_cap = m.root_cap(irq_obj);
     m.put_cap(cnode, IRQ_CTRL_SLOT, irq_cap)
         .expect("KT-423j: cap irq_ctrl");
+    // **`KT-474`** — `Notification` **duy nhất** của handler ngắt thiết bị. Kernel sở hữu nguồn
+    // cap (U-mode **không** `Retype` được `Notification` qua invocation — `retype_target` chỉ mở
+    // Frame/PageTable/VSpace), nên rig phải cấp; driver bind 1:1 bằng `IrqHandler.SetNotification`
+    // rồi chặn trên `Recv(ntfn)` (0 syscall `spec/` mới). Ca âm (`input-no-irq`): **không** cấp.
+    #[cfg(not(feature = "input-no-irq"))]
+    {
+        let ntfn = m
+            .retype(us, ObjType::Notification, 0, 0)
+            .expect("KT-474: retype notification input");
+        m.put_cap(cnode, NTFN_SLOT, ntfn)
+            .expect("KT-474: cap notification input");
+    }
     let ecam = m
         .add_boot_frame(pci::ECAM_BASE, 21)
         .expect("KT-423j: add_boot_frame ECAM 2 MiB");

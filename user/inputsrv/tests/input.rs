@@ -1312,3 +1312,31 @@ fn chuoi_pci_va_attach_tuy_chon() {
     );
     assert!(invoke.calls.is_empty());
 }
+
+/// **`KT-474`** — line PLIC của PCI INTx trên QEMU `virt` (bus 0): bảng `interrupt-map` của DTB
+/// swizzle `pin A..D` theo device: `IRQ = 32 + (dev + pin - 1) % 4`. Hàm phải **thuần** (0 đọc
+/// thiết bị) để ca này chạy trên host.
+///
+/// # Vì sao ca này tồn tại (đỏ-trước)
+///
+/// Nếu driver tính sai line, `IrqControl.GetLine` vẫn **thành công** trên line không có nguồn
+/// (PLIC không báo lỗi) ⇒ driver chờ Notification vô vọng, ảnh QEMU treo tới watchdog. Đó là
+/// lỗi im lặng tệ nhất của đường ngắt; bảng dưới đây chốt **từng** cặp (dev, pin) của QEMU
+/// `virt` (0x20..0x23) thay vì tin công thức viết tay.
+#[test]
+fn kt474_intx_line_theo_dtb_qemu_virt() {
+    // DTB `interrupt-map` của `/soc/pci@30000000` (dev 0..3, pin 1..4).
+    assert_eq!(dev::intx_line(0, 1), Some(32));
+    assert_eq!(dev::intx_line(0, 2), Some(33));
+    assert_eq!(dev::intx_line(0, 3), Some(34));
+    assert_eq!(dev::intx_line(0, 4), Some(35));
+    assert_eq!(dev::intx_line(1, 1), Some(33));
+    assert_eq!(dev::intx_line(1, 4), Some(32));
+    assert_eq!(dev::intx_line(2, 2), Some(35));
+    assert_eq!(dev::intx_line(3, 1), Some(35));
+    assert_eq!(dev::intx_line(3, 4), Some(34));
+    // Ca âm: không dùng INTx (pin 0) / pin ngoài 1..=4 / dev ngoài 0..=31 ⇒ `None`.
+    assert_eq!(dev::intx_line(0, 0), None);
+    assert_eq!(dev::intx_line(0, 5), None);
+    assert_eq!(dev::intx_line(32, 1), None);
+}

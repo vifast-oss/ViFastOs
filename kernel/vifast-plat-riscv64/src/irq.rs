@@ -94,6 +94,11 @@ pub fn is_registered(line: u32) -> bool {
 
 /// Bật/tắt line ở PLIC (không đổi bitmap "có handler" — handler vẫn sở hữu line khi masked).
 /// `true` ⇔ đọc lại thấy trạng thái mong muốn.
+///
+/// **`KT-474`** — khi **bật**, đặt `priority = 1` trước enable bit: PLIC cổ điển **không claim**
+/// nguồn priority `0`, mà [`crate::plic::probe_ndev`] đã để mọi nguồn (trừ UART) ở `0`. Thiếu
+/// bước này, line PCI INTx được "bật" nhưng **không bao giờ** tới ⇒ driver chờ vô vọng mà không
+/// có lỗi nào báo (im lặng). Priority đã `1` (UART) ⇒ ghi lại cùng giá trị, idempotent.
 pub fn set_line(line: u16, enabled: bool) -> bool {
     let irq = u32::from(line);
     if irq == 0 || irq > u32::from(IRQ_LINE_COUNT) {
@@ -103,6 +108,7 @@ pub fn set_line(line: u16, enabled: bool) -> bool {
     let bit = 1u32 << (irq % 32);
     if enabled {
         REGISTERED[w].fetch_or(bit, Ordering::Relaxed);
+        let _ = crate::plic::set_priority(irq, 1);
         crate::plic::enable_irq(irq)
     } else {
         crate::plic::disable_irq(irq)

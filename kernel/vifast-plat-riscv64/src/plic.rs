@@ -245,6 +245,16 @@ pub fn enable_irq(irq: u32) -> bool {
     let word = plic_read(offset);
     plic_write(offset, word | enable_bit(irq));
     fence();
+    // **`KT-474`** — QEMU `sifive_plic_write`: nhánh **enable** chỉ gán `enable[]` mà **không**
+    // gọi `sifive_plic_update`, nên đường `SEIP` của CPU **không** đổi; nhánh **priority**
+    // (và threshold/claim) mới cập nhật. Nếu thiết bị kéo INTx **trước** khi line được bật
+    // (đúng thứ tự thật của `KT-474`: `sendkey` tới trong lúc driver còn bring-up ⇒ `pending`=1
+    // khi `enable`=0), thì `pending`/`enable`/`priority` sau đó đều đúng mà `SEIP` vẫn kẹt 0 ⇒
+    // **không bao giờ** có trap. Ghi lại **priority** sau enable (cùng giá trị, idempotent) để
+    // gateway cập nhật `SEIP` — đo thật: `woke=0 claimed=0` trước bản vá, `woke=2 delivered=2`
+    // sau. Cũng nâng priority 0 → 1 vì PLIC **không claim** nguồn priority 0.
+    let priority = plic_read(priority_offset(irq)).max(PLIC_UART_PRIORITY);
+    let _ = set_priority(irq, priority);
     plic_read(offset) & enable_bit(irq) != 0
 }
 
@@ -258,6 +268,22 @@ pub fn disable_irq(irq: u32) -> bool {
     plic_write(offset, word & !enable_bit(irq));
     fence();
     plic_read(offset) & enable_bit(irq) == 0
+}
+
+/// **`KT-474`** — đặt `priority[irq] = priority` và **đọc lại**; `true` ⇔ đọc lại đúng giá trị.
+///
+/// Vì sao cần: [`probe_ndev`] để **mọi** nguồn ở priority `0` (ghi 1 → đọc → ghi 0), và PLIC cổ
+/// điển **không bao giờ claim** nguồn priority `0` (threshold `0`). Trước `KT-474` chỉ
+/// [`init`] đặt priority cho `UART0_IRQ`; một line PCI INTx (`KT-474`: 32..=35 trên QEMU `virt`)
+/// được `enable_irq` mà priority còn `0` thì **không có ngắt nào tới** dù enable bit đúng — im
+/// lặng, không lỗi. Hàm này là chỗ duy nhất đặt priority cho line không phải UART.
+pub fn set_priority(irq: u32, priority: u32) -> bool {
+    if irq == 0 || irq > PLIC_MAX_SOURCES {
+        return false;
+    }
+    plic_write(priority_offset(irq), priority);
+    fence();
+    plic_read(priority_offset(irq)) == priority
 }
 
 /// `true` ⇔ bit enable của `irq` trong context S-mode hart hiện tại đang bật (đọc register).

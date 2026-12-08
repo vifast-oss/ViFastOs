@@ -129,6 +129,11 @@ product-rng = ["product-shell", "vifast-plat-riscv64/net"]
 # chạy hoàn toàn ở U-mode, hai virtqueue `event`/`status`). Cùng lý do `product-rng`: ảnh riêng
 # (6/6 khe `Untyped`, cửa sổ MMIO 1 leaf) — **không** ghép với `product-all`.
 product-input = ["product-shell", "vifast-plat-riscv64/net"]
+# **`KT-474`** (`D2-321` Tường #4) — **ca âm** của đường ngắt thật: rig `proc_input` **cố ý
+# không** cấp cap `Notification` cho driver ⇒ CPTR ô 43 rỗng, `IrqHandler.SetNotification` trả
+# `SlotEmpty 8` (đo thật), PLIC line **chưa** enable, 0 ngắt bị "nuốt" (fail-closed); driver in lý
+# do có tên rồi rơi về poll có trần. Chỉ dùng để dựng **ảnh ca âm**; ảnh sản phẩm không bật.
+input-no-irq = []
 # **`KT-423j-b`** — ảnh **sản phẩm** có **GPU U-mode** (`gpu_qemu`: driver `virtio-gpu` 2D chạy
 # hoàn toàn ở U-mode — `CREATE_2D`/`ATTACH_BACKING`/`SET_SCANOUT`/`TRANSFER_TO_HOST_2D`). Cùng lý
 # do `product-rng`/`product-input`: ảnh riêng (6/6 khe `Untyped`, cửa sổ MMIO 1 leaf), **không**
