@@ -1747,6 +1747,34 @@ def main(argv):
         results, meta, slot_count = _run_parallel(
             args.root, selected, suites, args, args.jobs
         )
+        # **KT-476b (2026-12-09 06:05)** — nếu có `SURVIVED`, **chạy lại nguội** đúng mục đó
+        # (`CARGO_TARGET_DIR` mới trong bản sao, không symlink target) để phân loại "sống thật" vs
+        # "sống oan vì hiện vật ấm/bố cục". Chỉ 1 lượt xác nhận cho mỗi mục (không retry lấy xanh):
+        # nếu nguội mà `KILLED` thì verdict đổi thành `KILLED` kèm nhãn `[cold-confirm]` — trung thực
+        # rằng bộ kiểm **có răng**, lỗi nằm ở đường ấm. Nếu nguội vẫn `SURVIVED` thì giữ nguyên.
+        cold_confirmed = 0
+        for m in list(selected):
+            if results[m["id"]][0] != "SURVIVED":
+                continue
+            try:
+                item = run_mutant(args.root, m, suites, args, None, {})
+            except BaseException:  # noqa: BLE001 — lỗi hạ tầng thì giữ verdict gốc
+                continue
+            if item[0] == "KILLED":
+                results[m["id"]] = (
+                    item[0],
+                    item[1],
+                    item[2],
+                    item[3] + " [cold-confirm]",
+                    item[4],
+                )
+                cold_confirmed += 1
+        if cold_confirmed:
+            print(
+                "# mutants: cold-confirm=%d (SURVIVED ở đường ấm nhưng KILLED khi chạy nguội)"
+                % cold_confirmed,
+                flush=True,
+            )
         rc_total = 0
         killed = survived = wrong = stale = 0
         for m in selected:
