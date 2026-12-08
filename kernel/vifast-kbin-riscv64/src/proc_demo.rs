@@ -687,6 +687,8 @@ pub fn run(
             Stop::Blocked(_) | Stop::Halt { .. } => {
                 tasks[tcb_index].exited = true;
             }
+            // KT-471 — ảnh demo không bật timer U-mode nên nhánh này không xảy ra.
+            Stop::Preempt => {}
         }
         if tasks[T_PROCSRV].started {
             demo.procsrv_started =

@@ -332,6 +332,9 @@ fn run_pair(rig: &Rig, server: &user::LoadedInit, client: &user::LoadedInit) -> 
             task.tf = user::saved_tf();
             match stop {
                 Stop::Yield => core_bridge::with_machine(|m| task_ready(m, task.tcb)),
+                // **KT-471** — ảnh ktest không bật timer nên nhánh này không xảy ra; xử như
+                // `Yield` (trả TCB về Ready) để `match` đủ nhánh, 0 đổi hành vi test.
+                Stop::Preempt => core_bridge::with_machine(|m| task_ready(m, task.tcb)),
                 Stop::Exit { code } => {
                     task.exited = true;
                     task.code = code;

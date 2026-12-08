@@ -204,6 +204,8 @@ pub fn fpu_phase(
             task.tf = user::saved_tf();
             match stop {
                 Stop::Yield => core_bridge::with_machine(|m| task_ready(m, task.tcb)),
+                // KT-471 — ảnh ktest không bật timer; xử như Yield để match đủ nhánh.
+                Stop::Preempt => core_bridge::with_machine(|m| task_ready(m, task.tcb)),
                 Stop::Exit { code } => {
                     task.exited = true;
                     task.code = code;

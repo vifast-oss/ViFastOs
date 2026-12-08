@@ -299,6 +299,8 @@ fn turn(task: &mut Task, tcb: ObjId) -> Option<Stop> {
             });
         }
         Stop::Blocked(_) | Stop::Fault => {}
+        // KT-471 — pager không bật timer U-mode nên nhánh này không xảy ra.
+        Stop::Preempt => {}
     }
     Some(stop)
 }

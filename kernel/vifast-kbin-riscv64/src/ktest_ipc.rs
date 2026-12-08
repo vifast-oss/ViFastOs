@@ -1416,6 +1416,7 @@ fn stop_name(stop: Option<Stop>) -> &'static str {
         Some(Stop::Blocked(_)) => "Blocked",
         Some(Stop::Halt { .. }) => "Halt",
         Some(Stop::Fault) => "Fault",
+        Some(Stop::Preempt) => "Preempt",
         None => "None",
     }
 }
