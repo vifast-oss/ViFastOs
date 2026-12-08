@@ -241,3 +241,17 @@ Quy tắc 2.5: kẹt **hai lần** cùng một ý ⇒ ghi vào đây, **đổi n
 **Đề nghị**: mở **`KT-473a`** = per-hart U-mode state + vòng `pick(hart) → enter_user → trap/syscall/timer/IPI → dispatch`
 + kịch bản `spin`/thread-demo trong `vishell` để chứng minh `u_harts>=2`, `switch>=1`;
 giữ phần TLB shootdown đã xong (không cần làm lại).
+
+## KT-456 — cần `KT-456b` trước khi hợp nhất lại (2026-12-09 04:55 JST)
+
+**Đã xong trên nhánh `task/kt456-gd5` (`0c0764f0`)**: `retype_target` mở `IOSpace` (+ test 3 ca),
+`IOMMU_BAR_BASE` dời sang leaf 1, `blksrv` đi IOVA≠PA, ca `--negative iommu-dma` chứng minh
+`iova=0x20000000 ≠ pa=0x82c1c000 distinct=1`, `canary_intact=1`, `product-riscv64 75/75`.
+
+**Phải revert khỏi main**: dời BAR + đổi ngữ nghĩa IOVA làm **rig `ktest-iommu`** gãy
+(`dma len=0 wrote=0`, `canary_intact=0`, `fail_closed=18`) ⇒ T2 đỏ dây chuyền 7 bước.
+Merge đã revert (`225283b8`); branch giữ nguyên.
+
+**Đề nghị**: mở **`KT-456b`** = cập nhật rig `ktest-iommu` + `mmu::map_mmio` leaf 1 + ca âm,
+rồi hợp nhất lại branch; đồng thời ghi nợ `T-INFRA` "virtio-net + blk cùng bus ⇒ FEATURES_OK bị xoá"
+(hiện tách ca `--negative iommu-dma`).

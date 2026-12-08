@@ -14,7 +14,7 @@ Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đ�
 > Log máy (`.log`, `meta.txt`) và tên thư mục `nightly-YYYYMMDD-HHMMSS` giữ **UTC** nguyên bản (bằng chứng máy, không đổi).
 > Khung `D2-256`: Cao điểm 1 **10:00–13:00**, khe thấp điểm trưa **13:00–15:00**, Cao điểm 2 **15:00–19:00**,
 > thấp điểm chính **19:00–10:00 (+1)**, biên an toàn **09:50** & **14:50** JST.
-HEAD          : **`58a55d87`** (GĐ 4.5 7/7 · GĐ 5 Đợt 1 3/3 · Đợt 2 3/3 DONE).
+HEAD          : **`f1a67992`** (GĐ 4.5 7/7 · GĐ 5 Đợt 1 3/3 · Đợt 2 3/3 · Đợt 3a: `KT-474` DONE, `KT-473` một phần, `KT-456` revert-chờ `KT-456b`).
 PUSH          : đồng bộ `origin/main` (tag `archive/journal-pre-kt425` đã push).
 KẾ HOẠCH      : **CHẶNG ĐƯỜNG HIỆN TẠI (`D2-321`/`D2-322`, 100 % PRE-APPROVED, 0 GitHub Actions, 0 nới ngưỡng)**:
                 - **🎉 ĐÃ KHÉP 100 %**: Đại tu Chặng 0–3 (`80/80 DONE`), Hậu-Đại-tu (`21/21 DONE`), **Giai đoạn 4 (`8/8 DONE` — `KT-449`/`KT-451` Mức D đầy đủ `@68067e63`)**, cùng **3 task Đợt 1 cũ (`KT-455` fastpath, `KT-457` a64 bitmap+R1, `KT-459` x64 mốc 2b `sched2b.rs`) ĐÃ `DONE` (`D2-322`)**!
@@ -25,12 +25,12 @@ KẾ HOẠCH      : **CHẶNG ĐƯỜNG HIỆN TẠI (`D2-321`/`D2-322`, 100 % P
                   · **Đợt 3a (3 slot `0 %` chồng tệp)**: **`KT-473`** (xoá `proc_rt::turn()` demo, SMP U-mode thật 2–4 hart + TLB shootdown IPI!) ∥ **`KT-474`** (driver/UART chạy theo ngắt thật `IrqHandler → Notification::Wait`, cắt > 90 % busy-poll!) ∥ **`KT-456`** (`Retype(IOSpace)` + DMA `virtio-iommu` thật trên `product-general`).
                   · **Đợt 3b Chốt Core**: **`KT-475`** (`BootInfo`/DTB động + `General` cấp phát động theo RAM `-m 128M/256M/512M`) → **Mức D đầy đủ (`nightly --all` + T2)** chốt Core Production Ready!
                 - **3️⃣ Giai đoạn 6 — ĐA KIẾN TRÚC & PHẦN CỨNG (CHỈ CÒN 3 TASK, nối sau `KT-475`)**: **`KT-458`** (`a64` `namesrv` EL0) ∥ **`KT-461`** (UEFI 64-bit Long Mode `e_entry` OVMF) → **`KT-460`** (`x64` 2c `ipc2c.rs` + Mức D đầy đủ).
-CỔNG          : **GĐ 5 Đợt 2 PASS**: T2 **87/87** `@58a55d87`; Mức D-Core — L1-full **1.422 s**, Miri **1.795 s**, đột biến **41/41** 4.260 s (lượt độc lập; trong `nightly` còn false-green — `T-INFRA`, nợ `KT-476b`); `check` 52/52; `verify-numbers ok=5`.
+CỔNG          : **T2 87/87 `@f1a67992`**; Mức D-Core Đợt 3a — L1 **1.284 s**, Miri **1.797 s**, đột biến **41/41** 3.491 s (đo độc lập; `nightly` vẫn false-green — nợ `KT-476b`); `check` 52/52; `verify-numbers ok=5`.
 KIẾN TRÚC     : (1) **5 tầng + Lõi Kép + Bố cục gốc phẳng**: `StaticStore` `181.424 B` (Mission) + `UntypedStore` `635.088 B` (General), `v2/` = 0 tệp, **0 GitHub Actions**;
                 (2) **Đích `D2-321`/`D2-322`**: Mức D-Core nhanh (`~65–75 phút` sau `KT-476`) + **Lõi kernel chạy thật 100 %** (tái chế slot 0 cạn, `O(1)`, fastpath đã có, preemptive SMP đa nhân, cách ly lỗi không PANIC, driver IRQ thật, DMA IOMMU thật, RAM/DTB động) → hoàn thiện nốt 3 task đa kiến trúc `a64`/`x64`/UEFI.
-TASK          : **478 task** — **DONE (471 task)** / **0 READY** / **7 BLOCKED** (**0 `REVIEW`**); GĐ 5 Đợt 2 xong (`KT-471`/`KT-472`/`KT-454`).
-ĐANG CHẠY    : **Giai đoạn 5 Đợt 3a** (dự kiến) — `KT-473` (SMP thật + TLB shootdown) ∥ `KT-474` (Driver IRQ thật) ∥ `KT-456` (DMA IOMMU).
+TASK          : **478 task** — **DONE (472 task)** / **2 READY (`KT-473`, `KT-456`)** / **4 BLOCKED** (**0 `REVIEW`**).
+ĐANG CHẠY    : Chờ Agent 0 mở **`KT-473a`** (U-mode state per-hart) và **`KT-456b`** (rig `ktest-iommu` + `mmu` leaf 1); nợ P1 **`KT-476b`** (false-green của `nightly`).
 MÁY (sim)     : `size_of::<Machine<StaticStore, TestObserver>>()` = **181.424 B** (`PARTS=32`, `scalars=311`, `padding=1`, dư **3.408 B** dưới trần KT-312 `184.832 B` / pin D2-84 `196.608 B`); `Machine<UntypedStore, NoopObserver>` = **635.088 B** ≤ `655.360 B` (`GENERAL_MAX_MAPPINGS=256`, `GENERAL_MAX_UNTYPEDS=16`, `HartSched` `1025` ô).
-CHẠY NẶNG     : Đợt 2 chốt bằng Mức D-Core (mutants đo độc lập vì `nightly` false-green — nợ `KT-476b`).
+CHẠY NẶNG     : Đợt 3a chốt bằng T2 + Mức D-Core (mutants đo độc lập). **Không** chốt `nightly --core` khi bước đột biến còn false-green.
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===
 ```
