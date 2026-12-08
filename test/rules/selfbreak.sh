@@ -29,7 +29,8 @@ done
 }
 
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/kt80-selfbreak.XXXXXX")" || exit 2
-trap 'rm -rf "$SCRATCH"' EXIT
+PROBE="$ROOT/agent/reports/kt476-index-probe.md"
+trap 'rm -rf "$SCRATCH"; rm -f "$PROBE"' EXIT
 
 # shasum **các tệp thuộc KT-80** (bộ kiểm + registry + tài liệu luật): đây là "cây thật" mà
 # self-break có thể làm hỏng. KHÔNG băm cả `docs`/`agent/reports`: các task song song đang
@@ -58,45 +59,88 @@ declare -a RESULTS=()
 
 # copy_repo <đích>: bản copy tối thiểu nhưng **đủ** cho cả 5 luật (docs, reports, JOURNAL, tools,
 # test/rules + hai nguồn đọc-only của luật 7).
+#
+# **KT-476 (D2-322)** — bản copy lấy **nội dung trong INDEX** (`git ls-files -s` + `git cat-file
+# --batch`), không lấy bản nháp trong working tree. Vì sao: `./bin/vifast nightly` **ghi lại**
+# `agent/reports/STATUS.md` (tracked, dirty) và ghi `agent/JOURNAL/nightly/<run-id>/summary.log`
+# (**untracked**). Trước bản vá, `copy_repo` chép STATUS.md từ working tree nhưng **bỏ** summary
+# chưa commit (nó không có trong `git ls-files`) ⇒ luật 1 đỏ `E1_SCOPE_MISSING` ⇒ `selfbreak`
+# ĐỎ giữa bước `mutation` của `nightly` (`T-INFRA` 3 lần ở `KT-468`). Lấy nguyên index thì bản copy
+# là **một ảnh nhất quán** của trạng thái đã `git add`/commit: hoặc STATUS.md + log cùng có, hoặc
+# cùng không có. **Fail-closed**: nếu chính index không nhất quán (STATUS.md trỏ log không có
+# trong index) thì luật 1 vẫn ĐỎ — đúng luật, không nới.
 copy_repo() {
     local dst="$1"
     mkdir -p "$dst"
-    # Chỉ chép tệp **đã có trong index** — đúng tập tài liệu đích mà verifier kiểm, và không
-    # chép bản nháp chưa `git add` của task song song (D2-105a).
     "$PY" - "$ROOT" "$dst" <<'PYEOF'
 import os
-import shutil
 import subprocess
 import sys
 
 root, dst = sys.argv[1], sys.argv[2]
-paths = subprocess.run(
-    ["git", "-C", root, "ls-files", "-z", "agent", "docs", "test", "tools"],
-    capture_output=True, check=True,
-).stdout.split(b"\0")
-paths += [b"docs/v1/KNOWN-ISSUES.md", b"docs/v2/ViFastOs-v2-thiet-ke.md"]
-# Tệp ghim sha trong [[legacy]] lấy **bản HEAD** (đã duyệt). Tệp đang được task khác sửa trong
-# working tree là bản nháp — không chép, để phép thử không phụ thuộc bản nháp của task khác
-# (D2-105b: xác minh bằng HEAD). Mục [[excluded]] không phải tài liệu đích: bỏ.
+
+
+def git(*argv, **kw):
+    return subprocess.run(["git", "-C", root, *argv], capture_output=True, check=True, **kw)
+
+
+# (1) Danh sách tệp + **mode** trong INDEX (stage 0). `git ls-files -s` là nguồn duy nhất: tệp
+#     chưa `git add` **không** vào bản copy (đúng tập tài liệu đích mà verifier kiểm, D2-105a).
+raw = git("ls-files", "-s", "-z", "agent", "docs", "test", "tools").stdout
+entries = {}
+for rec in raw.split(b"\0"):
+    if not rec:
+        continue
+    meta, rel = rec.split(b"\t", 1)
+    mode, _oid, stage = meta.split(b" ")
+    if stage != b"0":  # mục xung đột của merge chưa xong — không phải trạng thái hợp lệ để kiểm
+        continue
+    entries[rel.decode()] = int(mode, 8)
+# Hai nguồn đọc-only của luật 7 (nằm ngoài tập trên ở bản cũ, giữ nguyên hành vi).
+for rel in ("docs/v1/KNOWN-ISSUES.md", "docs/v2/ViFastOs-v2-thiet-ke.md"):
+    entries.setdefault(rel, 0o100644)
+
+# (2) `[[legacy]]` ghim sha ⇒ lấy **bản HEAD** (đã duyệt); `[[excluded]]` không phải tài liệu đích.
 import tomllib
+
 policy = tomllib.load(open(os.path.join(root, "test/rules/numbers-policy.toml"), "rb"))
 pinned = {e["path"] for e in policy.get("legacy", [])}
 excluded = {e["path"] for e in policy.get("excluded", [])}
-for raw in paths:
-    rel = raw.decode()
-    if not rel or rel in excluded:
-        continue
+wanted = {rel: mode for rel, mode in entries.items() if rel not in excluded}
+
+# (3) Đọc nội dung **index** trong MỘT tiến trình. `:path` là ref của `git cat-file --batch`
+#     (blob trong index, kể cả khi working tree đã bị sửa mà chưa stage).
+bodies = {}
+batch = [rel for rel in sorted(wanted) if rel not in pinned]
+if batch:
+    out = git("cat-file", "--batch", input="".join(":%s\n" % r for r in batch).encode()).stdout
+    pos = 0
+    for rel in batch:
+        nl = out.find(b"\n", pos)
+        if nl < 0:
+            raise SystemExit("selfbreak: git cat-file trả thiếu header cho %s" % rel)
+        header = out[pos:nl].split(b" ")
+        pos = nl + 1
+        if len(header) < 3:  # ":path missing"/"ambiguous" — index hỏng ⇒ dừng, không đoán
+            raise SystemExit("selfbreak: index không có blob cho %s (%r)" % (rel, header))
+        size = int(header[2])
+        bodies[rel] = out[pos:pos + size]
+        pos += size + 1  # bỏ newline phân cách của --batch
+for rel in sorted(wanted):
+    if rel in pinned:  # bản HEAD đã duyệt, không phụ thuộc bản nháp đang sửa (D2-105b)
+        bodies[rel] = git("show", "HEAD:%s" % rel).stdout
+
+# (4) Ghi ra đích, giữ exec bit của mode index.
+for rel, mode in sorted(wanted.items()):
+    body = bodies.get(rel)
+    if body is None:
+        raise SystemExit("selfbreak: thiếu nội dung index cho %s" % rel)
     target = os.path.join(dst, rel)
-    if rel in pinned:
-        blob = subprocess.run(["git", "-C", root, "show", f"HEAD:{rel}"],
-                              capture_output=True, check=True).stdout
-        os.makedirs(os.path.dirname(target), exist_ok=True)
-        open(target, "wb").write(blob)
-        continue
-    if not os.path.isfile(os.path.join(root, rel)):
-        continue
     os.makedirs(os.path.dirname(target), exist_ok=True)
-    shutil.copy2(os.path.join(root, rel), target)
+    with open(target, "wb") as fh:
+        fh.write(body)
+    if mode & 0o111:
+        os.chmod(target, 0o755)
 PYEOF
 }
 
@@ -274,6 +318,39 @@ PYEOF
 
 echo "TAP version 13"
 echo "1..5"
+# **KT-476** — canh **chính cơ chế copy**: bản copy phải lấy **index**, không lấy working tree.
+# Có răng (hai vế): (i) tệp **chưa `git add`** không được xuất hiện trong bản copy; (ii) nội dung
+# một tệp tracked trong bản copy phải bằng `git show :<đường-dẫn>`, không phải bản đang sửa dở.
+# Không tính vào TAP `1..5` (5 ca luật giữ nguyên); đỏ ở đây ⇒ exit 1.
+copy_check() {
+    local dst="$SCRATCH/copy-check" bad=""
+    printf 'chi-thuoc-working-tree\n' >"$PROBE"
+    copy_repo "$dst"
+    rm -f "$PROBE"
+    if [ -e "$dst/agent/reports/kt476-index-probe.md" ]; then
+        bad="tệp chưa 'git add' bị chép vào bản copy"
+    fi
+    "$PY" - "$ROOT" "$dst" <<'PYEOF' || bad="${bad:+$bad; }agent/STATE.md trong bản copy KHÁC index"
+import subprocess
+import sys
+
+root, dst = sys.argv[1], sys.argv[2]
+want = subprocess.run(["git", "-C", root, "show", ":agent/STATE.md"],
+                      capture_output=True, check=True).stdout
+with open(dst + "/agent/STATE.md", "rb") as fh:
+    got = fh.read()
+sys.exit(0 if want == got else 1)
+PYEOF
+    if [ -n "$bad" ]; then
+        echo "not ok - bản copy lấy INDEX: $bad" >&2
+        return 1
+    fi
+    echo "# selfbreak: bản copy lấy INDEX (0 tệp working-tree-only, 0 bản nháp chưa add)"
+    return 0
+}
+if ! copy_check; then
+    fail=$((fail + 1))
+fi
 check_case "luat 1: số dạng key=value ở prose ⇒ ĐỎ (E1_NUMBER_ASSIGNED)" case_law1
 check_case "luat 2: báo cáo commit trước log ⇒ ĐỎ (E2_ORDER)" case_law2
 check_case "luat 3: bộ đếm proven=false nằm trong khối ok ⇒ ĐỎ (E3_UNPROVEN_IN_OK)" case_law3

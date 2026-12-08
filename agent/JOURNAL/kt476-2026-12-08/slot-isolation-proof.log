@@ -1,0 +1,34 @@
+# KT-476 — bằng chứng cô lập tài nguyên theo slot (trích từ log từng đột biến của lượt --keep)
+# nguồn: /tmp/kt403-mutants-o2ivfpkh (lượt 2, 2026-12-08T05:07:52Z..05:26:59Z)
+
+## 1) ktest.sh LOGDIR riêng theo slot (trước bản vá: mọi slot = $TMPDIR/k3-ktest)
+logdir=/tmp/kt403-mutants-o2ivfpkh/slot-1-tmp/k3-ktest
+logdir=/tmp/kt403-mutants-o2ivfpkh/slot-2-tmp/k3-ktest
+logdir=/tmp/kt403-mutants-o2ivfpkh/slot-3-tmp/k3-ktest
+
+## 2) Đếm tham chiếu thư mục tạm của từng slot trong 41 log
+  63 /tmp/kt403-mutants-o2ivfpkh/slot-1-tmp
+  78 /tmp/kt403-mutants-o2ivfpkh/slot-2-tmp
+  81 /tmp/kt403-mutants-o2ivfpkh/slot-3-tmp
+
+## 3) Mọi dòng hạ tầng của ktest.sh (7 mục × before+after) — loadavg_1m, qemu_foreign, verdict
+# infra after: qemu_total=0 qemu_ppid1=0 qemu_own=0 qemu_foreign=0 qemu_foreign_allow=2 qemu_foreign_allowed=2 loadavg_1m=2.95 loadavg_5m=4.14 loadavg_15m=5.53 ncpu=12 boot_done=10 verdict=OK
+# infra after: qemu_total=0 qemu_ppid1=0 qemu_own=0 qemu_foreign=0 qemu_foreign_allow=2 qemu_foreign_allowed=2 loadavg_1m=3.40 loadavg_5m=4.98 loadavg_15m=6.03 ncpu=12 boot_done=10 verdict=OK
+# infra after: qemu_total=0 qemu_ppid1=0 qemu_own=0 qemu_foreign=0 qemu_foreign_allow=2 qemu_foreign_allowed=2 loadavg_1m=4.90 loadavg_5m=5.45 loadavg_15m=6.25 ncpu=12 boot_done=10 verdict=OK
+# infra after: qemu_total=0 qemu_ppid1=0 qemu_own=0 qemu_foreign=0 qemu_foreign_allow=2 qemu_foreign_allowed=2 loadavg_1m=7.78 loadavg_5m=5.89 loadavg_15m=6.48 ncpu=12 boot_done=10 verdict=OK
+# infra after: qemu_total=1 qemu_ppid1=0 qemu_own=0 qemu_foreign=1 qemu_foreign_allow=2 qemu_foreign_allowed=2 loadavg_1m=4.07 loadavg_5m=5.24 loadavg_15m=6.40 ncpu=12 boot_done=10 verdict=OK
+# infra after: qemu_total=1 qemu_ppid1=0 qemu_own=0 qemu_foreign=1 qemu_foreign_allow=2 qemu_foreign_allowed=2 loadavg_1m=8.45 loadavg_5m=6.60 loadavg_15m=7.07 ncpu=12 boot_done=10 verdict=OK
+# infra after: qemu_total=2 qemu_ppid1=0 qemu_own=0 qemu_foreign=2 qemu_foreign_allow=2 qemu_foreign_allowed=2 loadavg_1m=4.77 loadavg_5m=5.87 loadavg_15m=6.75 ncpu=12 boot_done=10 verdict=OK
+# infra before: qemu_total=0 qemu_ppid1=0 qemu_own=0 qemu_foreign=0 qemu_foreign_allow=2 qemu_foreign_allowed=2 loadavg_1m=3.40 loadavg_5m=4.98 loadavg_15m=6.03 ncpu=12 boot_done=0 verdict=OK
+# infra before: qemu_total=0 qemu_ppid1=0 qemu_own=0 qemu_foreign=0 qemu_foreign_allow=2 qemu_foreign_allowed=2 loadavg_1m=5.96 loadavg_5m=5.39 loadavg_15m=6.33 ncpu=12 boot_done=0 verdict=OK
+# infra before: qemu_total=0 qemu_ppid1=0 qemu_own=0 qemu_foreign=0 qemu_foreign_allow=2 qemu_foreign_allowed=2 loadavg_1m=7.78 loadavg_5m=5.89 loadavg_15m=6.48 ncpu=12 boot_done=0 verdict=OK
+# infra before: qemu_total=1 qemu_ppid1=0 qemu_own=0 qemu_foreign=1 qemu_foreign_allow=2 qemu_foreign_allowed=2 loadavg_1m=4.07 loadavg_5m=5.26 loadavg_15m=6.42 ncpu=12 boot_done=0 verdict=OK
+# infra before: qemu_total=1 qemu_ppid1=0 qemu_own=0 qemu_foreign=1 qemu_foreign_allow=2 qemu_foreign_allowed=2 loadavg_1m=6.12 loadavg_5m=5.56 loadavg_15m=6.77 ncpu=12 boot_done=0 verdict=OK
+# infra before: qemu_total=1 qemu_ppid1=0 qemu_own=0 qemu_foreign=1 qemu_foreign_allow=2 qemu_foreign_allowed=2 loadavg_1m=8.17 loadavg_5m=6.57 loadavg_15m=7.06 ncpu=12 boot_done=0 verdict=OK
+# infra before: qemu_total=2 qemu_ppid1=0 qemu_own=0 qemu_foreign=2 qemu_foreign_allow=2 qemu_foreign_allowed=2 loadavg_1m=4.54 loadavg_5m=5.80 loadavg_15m=6.72 ncpu=12 boot_done=0 verdict=OK
+
+## 4) Kết luận máy
+invalid_lines=0
+infra_ok=14 / infra_total=14
+qemu_max=3 (AGENTS.md §9: ≤ 3)
+load_max=11.06 (ngưỡng qg_infra: ≤ ncpu=12)

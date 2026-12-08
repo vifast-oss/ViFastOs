@@ -183,12 +183,15 @@ nightly_step_exec() { # <kiểu> <logdir> <seeds> <smp> <soak N|rỗng> <soak ru
         mutants)
             # **KT-403 r2 (D2-259)** — `v2 mutants --all` theo manifest; mỗi đột biến chạy trên
             # **bản sao** (D2-113F) và phân loại KILLED/SURVIVED/E_*. `find_python` fail-closed.
+            # **KT-476 (D2-322)** — `--jobs` (mặc định 11) chạy các slot song song; mỗi slot có
+            # `V2_RUN_TMP`/`CARGO_TARGET_DIR`/symlink target riêng (`mutants.py::_slot_env`) nên
+            # không còn `SURVIVED` oan (đo thật: 41/41, xem `JOURNAL` của `KT-476`).
             local py
             py="$(find_python)" || {
                 echo "# nightly: cần python ≥3.11 có tomllib cho v2 mutants" >&2
                 return 2
             }
-            "$py" "$V2_ROOT/tools/mutants.py" --root "$REPO_ROOT" --all
+            "$py" "$V2_ROOT/tools/mutants.py" --root "$REPO_ROOT" --all --jobs "$NIGHTLY_MUT_JOBS"
             ;;
         soak-riscv64) nightly_soak_step "$V2_ROOT/test/boot/soak.sh" soak-riscv64 "$2/soak-riscv64" "$nsoak" "$nruns" ;;
         soak-riscv64-product-shell)

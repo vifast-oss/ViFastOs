@@ -1,0 +1,20 @@
+== mutants — SELFTEST (cây mini /tmp/kt403-mutants-8hcjtd2s/mini) ==
+ok 1 - đột biến bị bắt (đỏ + marker): verdict=KILLED (muốn KILLED) => ĐÚNG
+ok 2 - 0 điểm cfg ⇒ E_STALE: verdict=E_STALE (muốn E_STALE) => ĐÚNG
+ok 3 - lệnh XANH ⇒ SURVIVED (lỗ hổng bộ kiểm): verdict=SURVIVED (muốn SURVIVED) => ĐÚNG
+ok 4 - đỏ vì lý do khác ⇒ E_WRONG-REASON: verdict=E_WRONG-REASON (muốn E_WRONG-REASON) => ĐÚNG
+ok 5 - kind=build: patch `--cfg` trên bản sao bị bắt: verdict=KILLED (muốn KILLED) => ĐÚNG
+ok 6 - kind=build: `find` không khớp ⇒ E_STALE: verdict=E_STALE (muốn E_STALE) => ĐÚNG
+ok 7 - script expect=pass, marker khớp ⇒ KILLED: verdict=KILLED (muốn KILLED) => ĐÚNG
+ok 8 - wired=false ⇒ E_UNWIRED: verdict=E_UNWIRED (muốn E_UNWIRED) => ĐÚNG
+ok 9 - timeout: stdout rỗng, stderr bytes: rc=124 (muốn 124) có 'LOI-TIMEOUT' => ĐÚNG
+ok 10 - timeout: stdout bytes, stderr rỗng: rc=124 (muốn 124) có 'LOI-STDOUT' => ĐÚNG
+ok 11 - lệnh xanh: cả hai vế đều str: rc=0 (muốn 0) có 'XANH' => ĐÚNG
+ok 12 - bản sao: loại JOURNAL/archive/reports/v2-docs/docs, giữ tệp build/test => ĐÚNG
+ok 13 - lịch song song: in đúng thứ tự manifest dù thread xong lệch => ĐÚNG
+ok 14 - phân xô: QEMU ≤ 3 slot, product-graph là host => ĐÚNG
+ok 15 - KT-476 đỏ-trước: V2_RUN_TMP dùng chung ⇒ hai slot ghi đè log của nhau => ĐÚNG
+ok 16 - KT-476 xanh-sau: V2_RUN_TMP + CARGO_TARGET_DIR riêng ⇒ cả hai slot sạch => ĐÚNG
+ok 17 - KT-476: mỗi slot có V2_RUN_TMP/CARGO_TARGET_DIR riêng + đủ 3 symlink target => ĐÚNG
+ok 18 - cây thật (mini) không bị sửa bởi phép chạy => ĐÚNG
+== SELFTEST mutants: OK — 18/18 ca (đỏ-trước cho chính công cụ) ==

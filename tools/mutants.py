@@ -50,8 +50,8 @@ Tăng tốc KT-463 (D2-320 §2 — **0 đổi lệnh test, 0 nới ngưỡng**)
    55 MB × 41 lượt ≈ 2,1 GB). Các thư mục đó **không phải đầu vào build/test** (chính
    `build-rev.sh` TRỪ `agent/**`, `docs/guides/**` khỏi dấu vân tay; `selfbreak` là `kind=script`
    nên chạy trên **cây thật**, không phải bản sao). `agent/*.md` còn lại vẫn được chép.
-2. **`--jobs N`** (mặc định `ncpu - 1`): chạy **2 xô** song song — `host-test` và `cần-QEMU`
-   (QEMU ≤ **3** slot, `AGENTS.md` §9). Mỗi slot giữ `CARGO_TARGET_DIR` **riêng, ấm** ở
+2. **`--jobs N`**: chạy **2 xô** song song — `host-test` và `cần-QEMU` (QEMU ≤ **3** slot,
+   `AGENTS.md` §9). Mỗi slot giữ `CARGO_TARGET_DIR` **riêng, ấm** ở
    `<repo>/target-task/mut-slot-<n>` (dùng lại giữa các đột biến ⇒ phụ thuộc ngoài + build script
    không phải biên dịch lại; crate của bản sao vẫn rebuild vì đường dẫn đổi), đồng thời
    đặt `CARGO_BUILD_JOBS` để tổng số luồng biên dịch không đè phép đo QEMU (`qg_infra` đòi
@@ -60,6 +60,30 @@ Tăng tốc KT-463 (D2-320 §2 — **0 đổi lệnh test, 0 nới ngưỡng**)
    thread nào xong trước).
 4. **PATH**: mọi lệnh con nhận `$HOME/.cargo/bin` ở đầu `PATH` nếu có (sự cố `rc=127` khi
    `cargo` không có trong PATH của phiên chạy).
+
+Cô lập tài nguyên theo slot — KT-476 (D2-322) — **0 đổi lệnh test, 0 nới ngưỡng**
+-------------------------------------------------------------------------------
+`--jobs N` từng bị rút về **1** (KT-463) vì 23/41 đột biến bị chấm `SURVIVED` oan khi chạy song
+song. Nguyên nhân **không** phải "mọi suite QEMU bind `127.0.0.1:45678`" (chỉ `run-aarch64.sh` +
+`product-riscv64.sh` dùng cổng đó — đã kiểm bằng mã), mà là **tài nguyên host dùng chung**:
+
+  * `test/boot/ktest.sh` đặt `LOGDIR=${V2_RUN_TMP:-$TMPDIR}/k3-ktest` — **một** thư mục cho mọi
+    suite `ktest-*`; hai slot chạy `ktest.sh` cùng lúc thì `rm -f qemu-guard.log`, ghi đè
+    `ktest-smp1-<i>.log` và `--check-log` của slot kia ⇒ đỏ/XANH sai lý do. (Ba runner còn lại
+    dùng `v2_env_logdir` có `.<pid>` nên vốn đã riêng.)
+  * `_slot_env` **không** xuất `CARGO_TARGET_DIR`: con chỉ dựa vào symlink `kernel/target` trong
+    bản sao, và `user/` là **workspace độc lập** (KT-404) nên target mặc định của nó là
+    `user/target` — không có symlink ⇒ build vào bản sao/đường khác.
+  * `KT407_TARGET_LINKS` thiếu đúng đường `user/target`.
+
+Vì vậy mỗi slot nay có **ba** tài nguyên riêng, dựng cạnh scratch của lượt chạy:
+`V2_RUN_TMP=<scratch>/slot-<n>-tmp`, `CARGO_TARGET_DIR=<repo>/target-task/mut-slot-<n>` và
+`KT407_TARGET_LINKS` = `target`/`kernel/target`/`user/target` (cả ba trỏ về target của slot).
+Nhóm dùng chung cổng `45678` (`ktest-aarch64` + `product-riscv64`) vẫn **một slot** (bất biến của
+KT-463, ca `_selftest_buckets` canh), còn `ktest-x86_64` ‖ `ktest-riscv64`/`ktest-iommu` chạy
+song song (≤ 3 QEMU). Đỏ-trước cho chính bất biến này: `_selftest_slot_isolation` chạy **hai slot
+thật** trên một oracle mô phỏng `ktest.sh` (0 QEMU): `V2_RUN_TMP` dùng chung ⇒ một slot ghi đè log
+của slot kia ⇒ ĐỎ; cô lập ⇒ cả hai XANH.
 
 Chạy
 ----
@@ -135,16 +159,20 @@ QEMU_MAX_PARALLEL = 3  # AGENTS.md §9 — tối đa 3 QEMU song song
 # suite còn lại được **chia đều theo tải** sang mọi slot (một suite-một-làn làm lệch tải thật).
 QEMU_PORT_SHARED = ("ktest-aarch64", "product-riscv64")
 # **KT-463** — trọng số **thời gian tương đối** của từng suite QEMU để chia slot cân bằng
-# (đo trong T0 cùng task, `[ƯL]`; đơn vị giây, chỉ dùng để **xếp lịch** — không ảnh hưởng verdict,
-# không phải số đo nghiệm thu). Suite lạ mặc định `DEFAULT` = chậm như x86 để an toàn đường găng.
+# (đơn vị giây, **đo thật** — không phải số đo nghiệm thu). Nguồn: `KT-468` chạy **tuần tự** trên
+# cây sạch, `agent/JOURNAL/kt468-2026-12-08/mutation-serial.log`; giá trị = tổng thời gian của
+# suite chia số mục (`ktest-x86_64` 1.979 s/8 = 247; `ktest-riscv64` 877 s/6 = 146;
+# `ktest-iommu` 86; `ktest-aarch64` 425 s/7 = 61; `product-riscv64` 42). **KT-476** hiệu chỉnh
+# lại theo số đo này: bảng cũ (260/180/90/50/26) đánh giá thấp `ktest-riscv64` ~1,6× nên xếp lệch
+# tải. Chỉ dùng để **xếp lịch** — không ảnh hưởng verdict. Suite lạ mặc định `QEMU_COST_DEFAULT`.
 QEMU_COST_S = {
-    "ktest-x86_64": 260,
-    "ktest-iommu": 180,
-    "ktest-riscv64": 90,
-    "ktest-aarch64": 50,
-    "product-riscv64": 26,
+    "ktest-x86_64": 247,
+    "ktest-riscv64": 146,
+    "ktest-iommu": 86,
+    "ktest-aarch64": 61,
+    "product-riscv64": 42,
 }
-QEMU_COST_DEFAULT = 260
+QEMU_COST_DEFAULT = 247
 
 
 def _qemu_cost(mutant):
@@ -358,9 +386,17 @@ def lint(root, data):
 # --------------------------------------------------------------------------- chạy một đột biến
 
 
+# **KT-407/nợ KT-467** — runner boot tìm ảnh ở `<repo>/kernel/target/...` và ảnh sản phẩm tìm
+# `vifast-fsutil` ở `<repo>/target/release/` (đường dẫn **cứng**, xem `product-riscv64.sh:60`).
+# Bản sao của slot **không** có ba thư mục đó ⇒ phải trỏ chúng về `CARGO_TARGET_DIR` của slot
+# (không sửa cây thật). **KT-476** thêm `user/target`: `user/` là **workspace Cargo độc lập**
+# (KT-404) nên `cargo test --manifest-path user/Cargo.toml` mặc định ghi vào `user/target`, không
+# phải `target/` gốc — thiếu đường này thì hai suite `user-*-host` build vào bản sao (chậm) hoặc
+# lẫn giữa các slot.
 KT407_TARGET_LINKS = (
-    os.path.join("kernel", "target"),
     os.path.join("target"),
+    os.path.join("kernel", "target"),
+    os.path.join("user", "target"),
 )
 
 
@@ -435,10 +471,11 @@ def _copy_tree(root, dest, target_dir=None):
         src = os.path.join(root, name)
         if os.path.isfile(src):
             shutil.copy2(src, os.path.join(dest, name))
-    # **Nợ KT-407** — runner boot tìm ảnh ở `<repo>/kernel/target/...` và ảnh sản phẩm tìm
-    # `vifast-fsutil` ở `<repo>/target/release/` (đường dẫn **cứng**). Khi các slot dùng
-    # `CARGO_TARGET_DIR` dùng chung, bản sao không có hai đường dẫn đó ⇒ ĐỎ **giả** vì hạ tầng.
-    # Cách tránh đã ghi trong KT-403: trỏ **bản sao** về target dir thật (không sửa cây thật).
+    # **Nợ KT-407** — runner boot tìm ảnh ở `<repo>/kernel/target/...`, ảnh sản phẩm tìm
+    # `vifast-fsutil` ở `<repo>/target/release/`, và workspace `user/` ghi vào `user/target`
+    # (đường dẫn **cứng**). Khi slot dùng `CARGO_TARGET_DIR` riêng, bản sao không có ba đường đó
+    # ⇒ ĐỎ **giả** vì hạ tầng. Cách tránh đã ghi trong KT-403: trỏ **bản sao** về target dir của
+    # slot (không sửa cây thật). **KT-476** thêm `user/target` (xem `KT407_TARGET_LINKS`).
     tgt = target_dir or os.environ.get("CARGO_TARGET_DIR")
     if tgt and os.path.isdir(tgt):
         for rel in KT407_TARGET_LINKS:
@@ -771,20 +808,25 @@ def _plan_slots(selected, jobs, ncpu=None):
     q_slots = 0
     q_bins = []
     if qemu_mutants:
-        # **KT-463 sửa hồi quy (2026-12-07 23:15)** — mọi suite QEMU của manifest đều bind
-        # `127.0.0.1:45678` (xem `run-*.sh`): chạy >1 slot QEMU song song làm kẻ thua **thoát 0
-        # sớm** ⇒ 21/41 đột biến bị chấm `SURVIVED` oan (đã tái hiện: chạy đơn thì `KILLED`).
-        # Vì vậy mặc định **1 slot QEMU**; muốn thử song song phải bật `V2_MUT_QEMU_SLOTS`
-        # và chỉ sau khi runner bind cổng riêng theo slot (chưa làm — ngoài phạm vi `KT-463`).
+        # **KT-476 (D2-322)** — mở lại QEMU song song sau khi cô lập tài nguyên theo slot.
+        # Lịch sử: KT-463 phải rút về **1 slot** vì 23/41 đột biến bị chấm `SURVIVED` oan. Nguyên
+        # nhân thật (kiểm lại bằng mã, không suy đoán) **không** phải "mọi suite bind cổng 45678":
+        # chỉ `run-aarch64.sh` + `product-riscv64.sh` bind `127.0.0.1:45678` (nhóm
+        # `QEMU_PORT_SHARED`, vẫn giữ **một** slot bên dưới). Cái làm hỏng là **logdir dùng chung**
+        # của `ktest.sh` (`/tmp/k3-ktest`) + `CARGO_TARGET_DIR` không xuất theo slot — cả hai nay
+        # đã cô lập (`_slot_env`). Trần vẫn là `QEMU_MAX_PARALLEL` (§9 ≤ 3 QEMU) và mỗi slot QEMU
+        # cần ≥ 4 nhân máy để build không đè phép đo (`qg_infra`: `loadavg_1m ≤ ncpu`).
+        # `V2_MUT_QEMU_SLOTS=<n>` chỉ được **hạ** (giữ lối thoát về 1 khi máy bận/điều tra).
+        cap = max(1, min(QEMU_MAX_PARALLEL, len(qemu_mutants), ncpu // 4))
         _ov = os.environ.get("V2_MUT_QEMU_SLOTS", "").strip()
         if _ov:
             try:
                 _ovn = int(_ov)
             except ValueError:
                 _ovn = 1
-            planned = max(1, min(QEMU_MAX_PARALLEL, _ovn, len(qemu_mutants)))
+            planned = max(1, min(cap, _ovn))
         else:
-            planned = 1
+            planned = cap
         # Nhóm dùng chung cổng 45678 là **đơn vị không chia** (đặt ở slot 1, `product` cuối);
         # các đột biến QEMU còn lại xếp vào slot có **tổng trọng số thời gian** nhỏ nhất
         # (`QEMU_COST_S`): `ktest-x86_64` nặng gấp ~5 lần `ktest-aarch64`, chia đều theo **số mục**
@@ -849,8 +891,31 @@ def _slot_target(root, index, target_base=None):
     return os.path.join(base, "mut-slot-%d" % index)
 
 
-def _slot_env(index, meta):
-    """Môi trường riêng của slot: `CARGO_BUILD_JOBS` + ngân sách QEMU lạ cho `qg_infra`."""
+def _slot_run_tmp(scratch, index):
+    """Thư mục tạm **riêng của slot** — `V2_RUN_TMP` (KT-476).
+
+    Vì sao cần: `test/boot/ktest.sh` đặt `LOGDIR=${V2_RUN_TMP:-$TMPDIR}/k3-ktest` — **một** tên cố
+    định cho mọi suite `ktest-*` (hai suite = `ktest-riscv64` và `ktest-iommu`). Không có
+    `V2_RUN_TMP` riêng thì hai slot chạy `ktest.sh` cùng lúc ghi đè `qemu-guard.log` (mỗi lượt
+    `rm -f` lúc khởi động), `ktest-smp1-<i>.log`, `guard-summary.log` của nhau ⇒ suite ĐỎ/XANH sai
+    lý do (chính là lớp lỗi làm 23/41 mục `SURVIVED` oan ở KT-463). Đặt dưới `scratch` của lượt
+    chạy ⇒ tự dọn cùng scratch, không để rác trong `/tmp` và **không** đụng `/tmp/k3-ktest` của
+    lời gọi chạy tay khác.
+    """
+    return os.path.join(scratch, "slot-%d-tmp" % index)
+
+
+def _slot_env(root, index, meta, target_base=None, scratch=None, isolate=True):
+    """Môi trường **riêng của slot**: `CARGO_BUILD_JOBS` + `V2_RUN_TMP` + `CARGO_TARGET_DIR`.
+
+    Trả `(target_dir, env)`; `target_dir` là `CARGO_TARGET_DIR` ấm của slot (`_ensure_slot_target`
+    + symlink `KT407_TARGET_LINKS` trong bản sao dùng cùng giá trị).
+
+    **KT-476 (D2-322)** — `isolate=False` chỉ dùng cho **đỏ-trước** của `--selftest`: nó tái hiện
+    đúng hành vi **trước** bản vá (không `V2_RUN_TMP`, không `CARGO_TARGET_DIR`) để ca
+    `_selftest_slot_isolation` chứng minh xung đột có thật. Đường chạy thật luôn `isolate=True`.
+    """
+    target = _slot_target(root, index, target_base)
     if index <= meta["qemu_slots"]:
         env = {"CARGO_BUILD_JOBS": str(meta["qemu_jobs"])}
         if meta["qemu_slots"] > 1:
@@ -860,16 +925,22 @@ def _slot_env(index, meta):
                 current = 0
             # Cổng T1/T2 đặt 2 cho 3 làn QEMU (`gate.sh`); ở đây là các slot QEMU anh em.
             env["V2_INFRA_FOREIGN_ALLOW"] = str(max(current, meta["qemu_slots"] - 1))
-        return env
-    return {"CARGO_BUILD_JOBS": str(meta["host_jobs"])}
+    else:
+        env = {"CARGO_BUILD_JOBS": str(meta["host_jobs"])}
+    if isolate and scratch:
+        tmp = _slot_run_tmp(scratch, index)
+        os.makedirs(tmp, exist_ok=True)
+        env["V2_RUN_TMP"] = tmp
+        env["CARGO_TARGET_DIR"] = target
+    return target, env
 
 
-def _run_parallel(root, selected, suites, args, jobs=1, target_base=None):
+def _run_parallel(root, selected, suites, args, jobs=1, target_base=None, isolate=True):
     """Chạy `selected` trên các slot song song, **in kết quả đúng thứ tự manifest**.
 
-    Mỗi slot giữ `CARGO_TARGET_DIR` riêng (ấm giữa các đột biến của slot). Kết quả được gom theo
-    id rồi in khi **tiền tố đã xong** — log ổn định/so sánh được giữa hai lượt chạy, không phụ
-    thuộc thread nào xong trước (KT-463).
+    Mỗi slot giữ `CARGO_TARGET_DIR` + `V2_RUN_TMP` riêng (ấm/riêng giữa các đột biến của slot).
+    Kết quả được gom theo id rồi in khi **tiền tố đã xong** — log ổn định/so sánh được giữa hai
+    lượt chạy, không phụ thuộc thread nào xong trước (KT-463); tài nguyên tách theo slot (KT-476).
 
     Trả `(results, meta, slot_count)`; `results[id] = (verdict, rc, marker_ok, detail, elapsed)`.
     """
@@ -899,8 +970,7 @@ def _run_parallel(root, selected, suites, args, jobs=1, target_base=None):
             )
             next_index[0] += 1
 
-    def _worker(index, mutants, slot_env):
-        target = _slot_target(root, index, target_base)
+    def _worker(index, mutants, target, slot_env):
         for mutant in mutants:
             try:
                 item = run_mutant(root, mutant, suites, args, target, slot_env)
@@ -914,9 +984,12 @@ def _run_parallel(root, selected, suites, args, jobs=1, target_base=None):
 
     threads = []
     for index, mutants in slots:
+        target, slot_env = _slot_env(
+            root, index, meta, target_base, getattr(args, "scratch", None), isolate
+        )
         thread = threading.Thread(
             target=_worker,
-            args=(index, mutants, _slot_env(index, meta)),
+            args=(index, mutants, target, slot_env),
             name="mut-slot-%d" % index,
         )
         thread.start()
@@ -959,6 +1032,36 @@ ORACLE_WRONG = "#!/usr/bin/env bash\necho 'lỗi hạ tầng khác'\nexit 1\n"
 # **KT-463** — oracle cho ca "thứ tự in song song": tham số là số giây ngủ, dùng để **ép** thứ tự
 # hoàn thành lệch thứ tự manifest (ca `_selftest_parallel_order`).
 MINI_SLEEP = "#!/usr/bin/env bash\nsleep \"${1:-0}\"\necho 'ok 1 - ngu demo'\nexit 0\n"
+
+# **KT-476 (D2-322)** — oracle mô phỏng **đúng** đường hỏng của `test/boot/ktest.sh`: logdir
+# `= ${V2_RUN_TMP:-<base toàn cục>}/k3-ktest` (một tên **cố định**, không pid) và một tên log cố
+# định. Hai slot chạy đồng thời: nếu base **dùng chung** thì bên ghi sau đè log của bên trước ⇒
+# bên trước đọc lại thấy nội dung lạ ⇒ ĐỎ (đúng lớp lỗi làm 23/41 mục `SURVIVED` oan ở KT-463).
+# `KT476_SHARED` + `KT476_RENDEZVOUS` do ca `--selftest` cấp: rendezvous bảo đảm **cả hai** slot đã
+# vào tới chỗ ghi trước khi bên nào đọc lại (0 phụ thuộc thời điểm thread khởi động, 0 QEMU).
+MINI_SHARED_TMP = """\
+#!/usr/bin/env bash
+set -u
+id="${1:?thiếu id}"
+rv="${KT476_RENDEZVOUS:?thiếu KT476_RENDEZVOUS}"
+shared="${KT476_SHARED:?thiếu KT476_SHARED}"
+d="${V2_RUN_TMP:-$shared}/k3-ktest"
+mkdir -p "$rv" "$d" 2>/dev/null || true
+: >"$rv/$id" 2>/dev/null || true
+i=0
+while [ "$(ls -1 "$rv" 2>/dev/null | wc -l | tr -d ' ')" -lt 2 ] && [ "$i" -lt 500 ]; do
+    sleep 0.01
+    i=$((i + 1))
+done
+printf '%s\\n' "$id" >"$d/ktest-smp1-1.log"
+sleep 0.1
+if [ "$(cat "$d/ktest-smp1-1.log" 2>/dev/null)" = "$id" ]; then
+    echo "ok 1 - log của slot nguyên vẹn"
+    exit 0
+fi
+echo "not ok 1 - log bị slot khác ghi đè"
+exit 1
+"""
 
 # `kind = "build"`: đột biến nằm sau `--cfg` do `build.rs` cấp ⇒ oracle đọc **bản sao** của
 # `build.rs` và chỉ ĐỎ khi bản vá đã bật nhánh đột biến (`if true {`).
@@ -1101,7 +1204,8 @@ def _mini_tree(base):
     for name, body in (("oracle-red.sh", ORACLE_RED), ("oracle-green.sh", ORACLE_GREEN),
                        ("oracle-wrong.sh", ORACLE_WRONG),
                        ("oracle-build.sh", ORACLE_BUILD),
-                       ("sleep.sh", MINI_SLEEP)):
+                       ("sleep.sh", MINI_SLEEP),
+                       ("shared-tmp.sh", MINI_SHARED_TMP)):
         path = os.path.join(base, "test", "oracle", name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as fh:
@@ -1198,6 +1302,112 @@ def _selftest_parallel_order(mini, base):
         printed, want, slot_count, meta["qemu_slots"], meta["host_slots"])
 
 
+def _chay_hai_slot_ktest(mini, base, nhan, isolate):
+    """Chạy **hai slot thật** trên oracle mô phỏng `ktest.sh`; trả `(verdicts, meta, output)`.
+
+    `isolate=False` tái hiện hành vi **trước** KT-476 (không `V2_RUN_TMP`/`CARGO_TARGET_DIR` theo
+    slot) ⇒ hai slot dùng chung `${KT476_SHARED}/k3-ktest`; `isolate=True` là đường chạy thật.
+    """
+    scratch = os.path.join(base, "iso-" + nhan)
+    os.makedirs(scratch)
+    shared = os.path.join(scratch, "shared-toan-cuc")  # thay cho `$TMPDIR/k3-ktest` toàn cục
+    rv = os.path.join(scratch, "rendezvous")
+    os.makedirs(shared)
+    suites = {
+        "iso-a": {"id": "iso-a", "command": "bash test/oracle/shared-tmp.sh iso-a",
+                  "marker": "^ok 1"},
+        "iso-b": {"id": "iso-b", "command": "bash test/oracle/shared-tmp.sh iso-b",
+                  "marker": "^ok 1"},
+    }
+    chosen = [
+        {"id": "tmp-a", "kind": "script", "suite": "iso-a", "expect": "pass", "wired": True},
+        {"id": "tmp-b", "kind": "script", "suite": "iso-b", "expect": "pass", "wired": True},
+    ]
+    case_args = _Args(scratch, 60)
+    saved = {k: os.environ.get(k) for k in ("KT476_SHARED", "KT476_RENDEZVOUS")}
+    os.environ["KT476_SHARED"] = shared
+    os.environ["KT476_RENDEZVOUS"] = rv
+    try:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            results, meta, slot_count = _run_parallel(
+                mini,
+                chosen,
+                suites,
+                case_args,
+                jobs=3,
+                target_base=os.path.join(scratch, "slots"),
+                isolate=isolate,
+            )
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+    verdicts = [results.get(m["id"], ("?",))[0] for m in chosen]
+    return verdicts, meta, slot_count, buf.getvalue()
+
+
+def _selftest_slot_isolation(mini, base):
+    """**KT-476 — ĐỎ-TRƯỚC**: `V2_RUN_TMP` **dùng chung** ⇒ hai slot `ktest` ghi đè log của nhau.
+
+    Đây là tái hiện **hành vi cũ** (0 QEMU): một slot đọc lại log của mình sau khi slot kia đã ghi
+    ⇒ ĐỎ sai lý do ⇒ mục `expect = "pass"` bị chấm `SURVIVED` oan. Ca này **phải** thấy xung đột;
+    nếu nó xanh (không xung đột) thì phép cô lập chưa có gì để chứng minh ⇒ ca ĐỎ.
+    """
+    verdicts, meta, slot_count, _out = _chay_hai_slot_ktest(mini, base, "chung", isolate=False)
+    ok = verdicts.count("KILLED") == 1 and "SURVIVED" in verdicts
+    return ok, "V2_RUN_TMP dùng chung ⇒ verdicts=%r (muốn 1 KILLED + 1 SURVIVED; slots=%d qemu=%d)" % (
+        verdicts, slot_count, meta["qemu_slots"])
+
+
+def _selftest_slot_isolated(mini, base):
+    """**KT-476 — XANH-SAU**: `V2_RUN_TMP` + `CARGO_TARGET_DIR` riêng từng slot ⇒ cả hai slot xanh."""
+    verdicts, meta, slot_count, _out = _chay_hai_slot_ktest(mini, base, "rieng", isolate=True)
+    ok = all(v == "KILLED" for v in verdicts) and slot_count == 2
+    return ok, "slot riêng ⇒ verdicts=%r (muốn 2 KILLED; slots=%d qemu=%d)" % (
+        verdicts, slot_count, meta["qemu_slots"])
+
+
+def _selftest_slot_paths(mini, base):
+    """**KT-476** — `_slot_env`/`KT407_TARGET_LINKS`: ba tài nguyên riêng + đủ 3 symlink target."""
+    meta = {"qemu_slots": 2, "host_slots": 1, "qemu_jobs": 2, "host_jobs": 1}
+    scratch = os.path.join(base, "paths")
+    os.makedirs(scratch)
+    slots_base = os.path.join(scratch, "slots")
+    t1, e1 = _slot_env(mini, 1, meta, slots_base, scratch)
+    t2, e2 = _slot_env(mini, 2, meta, slots_base, scratch)
+    bad = []
+    want_links = {os.path.join("target"), os.path.join("kernel", "target"),
+                  os.path.join("user", "target")}
+    if set(KT407_TARGET_LINKS) != want_links:
+        bad.append("KT407_TARGET_LINKS=%r" % (KT407_TARGET_LINKS,))
+    if not e1.get("V2_RUN_TMP") or e1.get("V2_RUN_TMP") == e2.get("V2_RUN_TMP"):
+        bad.append("V2_RUN_TMP trùng/rỗng: %r vs %r" % (e1.get("V2_RUN_TMP"), e2.get("V2_RUN_TMP")))
+    if e1.get("V2_RUN_TMP") != _slot_run_tmp(scratch, 1):
+        bad.append("V2_RUN_TMP slot 1 sai: %r" % (e1.get("V2_RUN_TMP"),))
+    if not os.path.isdir(e1.get("V2_RUN_TMP") or ""):
+        bad.append("V2_RUN_TMP slot 1 không được tạo")
+    if e1.get("CARGO_TARGET_DIR") != t1 or e2.get("CARGO_TARGET_DIR") != t2 or t1 == t2:
+        bad.append("CARGO_TARGET_DIR không riêng theo slot: %r/%r" % (t1, t2))
+    # Hành vi **trước** bản vá (đỏ-trước ở mức API): `isolate=False` không đặt hai biến này.
+    _, e3 = _slot_env(mini, 1, meta, slots_base, scratch, isolate=False)
+    if "V2_RUN_TMP" in e3 or "CARGO_TARGET_DIR" in e3:
+        bad.append("isolate=False vẫn đặt biến cô lập: %r" % (e3,))
+    # Bản sao phải có đủ 3 symlink trỏ về target của slot (nợ KT-407 + `user/` workspace riêng).
+    _ensure_slot_target(t1, mini)
+    out = os.path.join(scratch, "copy")
+    _copy_tree(mini, out, t1)
+    for rel in KT407_TARGET_LINKS:
+        path = os.path.join(out, rel)
+        if not os.path.islink(path):
+            bad.append("thiếu symlink %s" % rel)
+        elif os.path.realpath(path) != os.path.realpath(t1):
+            bad.append("%s trỏ sai: %r" % (rel, os.path.realpath(path)))
+    return (not bad, "; ".join(bad) or "3 tài nguyên riêng + 3 symlink đúng")
+
+
 def _selftest_buckets():
     """**KT-463** — phân xô QEMU đúng, trần ≤ 3 slot, nhóm cổng 45678 **không** bị chia."""
     cases = (
@@ -1238,6 +1448,14 @@ def _selftest_buckets():
         bad.append("nhóm cổng 45678 chia %d slot: %r" % (len(port_slots), sorted(port_slots)))
     if meta2["qemu_slots"] > QEMU_MAX_PARALLEL:
         bad.append("qemu_slots2=%d>%d" % (meta2["qemu_slots"], QEMU_MAX_PARALLEL))
+    # **KT-476** — phải **thật sự** song song: 1 slot QEMU nghĩa là mọi mục riscv/iommu+aarch64
+    # xếp hàng sau 8 mục x86 (đo được: 33 phút) — đúng trạng thái trước bản vá. Và `ktest-x86_64`
+    # phải trải trên ≥ 2 slot (nếu không thì "song song" chỉ là chia host).
+    if meta2["qemu_slots"] < 2:
+        bad.append("qemu_slots2=%d<2 (chưa bật song song)" % meta2["qemu_slots"])
+    x86_slots = {i for i, ms in slots2 for m in ms if m["suite"] == "ktest-x86_64"}
+    if len(x86_slots) < 2:
+        bad.append("ktest-x86_64 chỉ ở %r slot" % (sorted(x86_slots),))
     # Cân bằng theo **trọng số thời gian**: lệch > 1,5× trung bình ⇒ một slot ôm toàn suite nặng
     # (đúng lỗi chia-đều-theo-số-mục mà `QEMU_COST_S` sửa).
     loads = {index: sum(_qemu_cost(m) for m in mutants) for index, mutants in slots2}
@@ -1309,6 +1527,22 @@ def run_selftest(root, args):
             _selftest_buckets,
             (),
         ),
+        # **KT-476 (D2-322)** — đỏ-trước cho cô lập tài nguyên theo slot (0 QEMU, 2 slot thật).
+        (
+            "KT-476 đỏ-trước: V2_RUN_TMP dùng chung ⇒ hai slot ghi đè log của nhau",
+            _selftest_slot_isolation,
+            (mini, base),
+        ),
+        (
+            "KT-476 xanh-sau: V2_RUN_TMP + CARGO_TARGET_DIR riêng ⇒ cả hai slot sạch",
+            _selftest_slot_isolated,
+            (mini, base),
+        ),
+        (
+            "KT-476: mỗi slot có V2_RUN_TMP/CARGO_TARGET_DIR riêng + đủ 3 symlink target",
+            _selftest_slot_paths,
+            (mini, base),
+        ),
     ]
     total = len(cases) + len(run_cases) + len(extra_cases) + 1
     fail = 0
@@ -1372,14 +1606,13 @@ def main(argv):
     ap.add_argument(
         "--jobs",
         type=int,
-        # **KT-463 sửa hồi quy lần 2 (2026-12-08 02:15)** — chạy song song (kể cả 1 slot QEMU +
-        # 2 slot host) làm 23/41 đột biến bị chấm `SURVIVED` oan: mọi suite QEMU bind cứng
-        # `127.0.0.1:45678` và các suite host dùng chung `V2_RUN_TMP`/khoá máy đo ⇒ suite chạy
-        # chồng có thể thoát 0 sớm. Chạy **đơn** (jobs=1) thì 5/5 mục từng sống đều `KILLED`.
-        # Vì vậy mặc định **1** (an toàn); `--jobs N` chỉ dùng sau khi suite bind cổng riêng
-        # theo slot (việc riêng, không nới ngưỡng).
+        # **KT-476 (D2-322)** — mặc định vẫn **1** (an toàn, hành vi cũ, log so sánh được với mọi
+        # bằng chứng trước đây). `--jobs N` (N > 1) nay **an toàn** vì mỗi slot có `V2_RUN_TMP` +
+        # `CARGO_TARGET_DIR` + `KT407_TARGET_LINKS` riêng (`_slot_env`), nhóm dùng chung cổng
+        # `45678` vẫn một slot và trần QEMU là 3 (`AGENTS.md` §9). Bằng chứng: `--jobs 11` cho
+        # 41/41 KILLED (ca `_selftest_slot_isolation` canh bất biến này).
         default=1,
-        help="số slot chạy song song (mặc định: ncpu-1; QEMU tối đa 3 slot theo AGENTS §9)",
+        help="số slot chạy song song (mặc định 1 = tuần tự; QEMU tối đa 3 slot theo AGENTS §9)",
     )
     ap.add_argument("--keep", action="store_true", help="giữ bản sao/log sau khi chạy")
     ap.add_argument("--verbose", action="store_true", help="in cả log đường dẫn")
@@ -1531,6 +1764,14 @@ def main(argv):
         print(
             "# target: slots=%s (CARGO_TARGET_DIR ấm; xoá: rm -rf target-task/mut-slot-*)"
             % os.path.join(args.root, "target-task", "mut-slot-*"),
+            flush=True,
+        )
+        # **KT-476** — dòng bằng chứng cho biết **tài nguyên nào đã tách theo slot** (để đọc log là
+        # biết lượt chạy có cô lập hay không, không phải suy đoán).
+        print(
+            "# slot-iso: V2_RUN_TMP=%s/slot-<n>-tmp CARGO_TARGET_DIR=%s/mut-slot-<n>"
+            " links=target,kernel/target,user/target qemu<=%d"
+            % (scratch, os.path.join(args.root, "target-task"), QEMU_MAX_PARALLEL),
             flush=True,
         )
     finally:
