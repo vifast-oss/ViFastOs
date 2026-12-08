@@ -21,6 +21,12 @@
 #      mailbox, ghi ring trace 32 B, đọc lại trạng thái), in `# bench: kind=perhart …` kèm bộ đếm
 #      việc thật (`pub`/`drain`/`trace`/`read`/`mismatch`) và hai đối chứng dương (`ctl` khoá có
 #      răng, `octl` bộ phát hiện nghịch thứ tự khoá phân biệt được trong/ngoài vùng găng).
+#   3. **`kind=ipi`** (**`KT-454`**) — `Tier2` drain trong **đường IPI thật**: mỗi hart bật
+#      `sie.SSIE` + `sstatus.SIE` rồi quay không giữ khoá; BSP gieo `Tier2` cho từng hart rồi bắn
+#      IPI **thật** (SBI; self-IPI cho BSP); trap `on_ipi_interrupt` rút ring dưới `PerHartLock[h]`
+#      **không** cướp BKL. In `# bench: kind=ipi … posted/drained/pending/bkl/ph/order/trips/
+#      overlap/in_cs/harts_ok ok=`. Trước khi nối đường nóng, ring còn message ⇒ `pending>0`,
+#      `drained=0`, `ok=0` ⇒ runner **đỏ** (đỏ-trước của `KT-454`).
 #
 # Tỷ lệ chờ = `contended / acquired`, in dạng **phần triệu** (`ratio_ppm`). Hart đơn lẻ ⇒ 0; càng
 # nhiều hart cùng vào vùng găng ⇒ càng cao. Đây là **đại lượng** làm tiêu chuẩn kích hoạt khoá
@@ -28,7 +34,10 @@
 #
 # **Ngưỡng của `kind=perhart`**: `ratio_ppm < 50000` (< 5 %) + `overlap=0` + `in_cs=0` +
 # `done=mask` + `mismatch=0` + `ctl=1` + `octl=1` + `order=0` + `trips=0`. Ngưỡng của `kind=bkl`
-# **giữ nguyên** KT-415 (chỉ kiểm số đo hợp lệ, không đặt trần mới).
+# **giữ nguyên** KT-415 (chỉ kiểm số đo hợp lệ, không đặt trần mới). **`KT-454`** thêm ngưỡng
+# `kind=ipi`: `drained ≥ posted > 0`, `pending=0`, `bkl=0` (**BKL không tăng** — đường nóng không
+# cướp BKL), `ph>0` (có đi qua `PerHartLock`), `overlap=0`, `in_cs=0`, `order=0`, `trips=0`,
+# `harts_ok=harts`, `ok=1`.
 #
 # Dùng:
 #   bash tools/bench-bkl.sh [--smp N] [--mode both|bkl|perhart] [--csv <tệp>] [--no-build]
@@ -268,9 +277,9 @@ for raw in open(sys.argv[1]):
         rows[kind] = d
 keys = ("kind", "harts", "ops", "acquired", "contended", "in_cs", "overlap", "ratio_ppm", "done",
         "mask", "pub", "drain", "trace", "read", "mismatch", "flush", "ctl", "order", "trips",
-        "octl")
+        "octl", "posted", "drained", "pending", "bkl", "ph", "harts_ok", "ok")
 out = []
-for kind in ("bkl", "perhart"):
+for kind in ("bkl", "perhart", "ipi"):
     if kind in rows:
         d = rows[kind]
         out.append(" ".join([kind] + [f"{k}={d[k]}" for k in keys if k in d]))
@@ -360,6 +369,46 @@ if want perhart; then
     [ "$PORDER" = "0" ] || { echo "not ok - perhart order='$PORDER' (cần 0: 0 nghịch thứ tự khoá)" >&2; ok=0; }
     [ "$PTRIPS" = "0" ] || { echo "not ok - perhart trips='$PTRIPS' (cần 0: không lần nào vượt trần chờ)" >&2; ok=0; }
     [ "$ok" -eq 1 ] && echo "# bench-bkl: perhart OK — harts=${PHARTS:-?} ops=${POPS:-?} acquired=${PACQ:-?} contended=${PCON:-?} ratio_ppm=${PRATIO:-?} drain=${PDRAIN:-?} ctl=${PCTL:-?} octl=${POCTL:-?} order=${PORDER:-?}"
+fi
+
+# ------------------------------------------- chế độ `kind=ipi` (KT-454, S3 p2 — đường nóng thật)
+# Chạy cùng lượt với `perhart` (cùng boot): đường ngắt `on_ipi_interrupt` phải rút `Tier2` dưới
+# `PerHartLock[h]` mà **không** cướp BKL. Trước khi nối: `pending>0 drained=0 bkl=0 ok=0` ⇒ đỏ.
+if want perhart; then
+    IKIND="$(get ipi kind)"
+    IHARTS="$(get ipi harts)"
+    IPOSTED="$(get ipi posted)"
+    IDRAINED="$(get ipi drained)"
+    IPENDING="$(get ipi pending)"
+    IBKL="$(get ipi bkl)"
+    IPH="$(get ipi ph)"
+    IORDER="$(get ipi order)"
+    ITRIPS="$(get ipi trips)"
+    IOVL="$(get ipi overlap)"
+    IINCS="$(get ipi in_cs)"
+    IHARTS_OK="$(get ipi harts_ok)"
+    IOK="$(get ipi ok)"
+
+    [ "$IKIND" = "ipi" ] || { echo "not ok - kind='$IKIND' (cần dòng # bench: kind=ipi)" >&2; ok=0; }
+    [ -n "$IHARTS" ] && [ "$IHARTS" -ge 1 ] 2>/dev/null || { echo "not ok - ipi harts='$IHARTS'" >&2; ok=0; }
+    # Đỏ-trước của KT-454: không có đường nóng rút ⇒ không có message nào được drain.
+    [ -n "$IPOSTED" ] && [ "$IPOSTED" -gt 0 ] 2>/dev/null || { echo "not ok - ipi posted='$IPOSTED' (cần > 0)" >&2; ok=0; }
+    [ -n "$IDRAINED" ] && [ "$IDRAINED" -gt 0 ] 2>/dev/null || { echo "not ok - ipi drained='$IDRAINED' (cần > 0: đường IPI phải rút Tier2)" >&2; ok=0; }
+    if [ -n "$IDRAINED" ] && [ -n "$IPOSTED" ] && [ "$IDRAINED" -lt "$IPOSTED" ] 2>/dev/null; then
+        echo "not ok - ipi drained=$IDRAINED < posted=$IPOSTED (mất message Tier2)" >&2
+        ok=0
+    fi
+    [ "$IPENDING" = "0" ] || { echo "not ok - ipi pending='$IPENDING' (cần 0: ring phải được rút hết)" >&2; ok=0; }
+    # **Không cướp BKL**: `bkl` là delta `lock_stats().acquired` của BKL quanh đúng cửa sổ IPI.
+    [ "$IBKL" = "0" ] || { echo "not ok - ipi bkl='$IBKL' (cần 0: đường nóng không cướp BKL)" >&2; ok=0; }
+    [ -n "$IPH" ] && [ "$IPH" -gt 0 ] 2>/dev/null || { echo "not ok - ipi ph='$IPH' (cần > 0: phải đi qua PerHartLock)" >&2; ok=0; }
+    [ "$IOVL" = "0" ] || { echo "not ok - ipi overlap='$IOVL' (cần 0)" >&2; ok=0; }
+    [ "$IINCS" = "0" ] || { echo "not ok - ipi in_cs='$IINCS' (cần 0)" >&2; ok=0; }
+    [ "$IORDER" = "0" ] || { echo "not ok - ipi order='$IORDER' (cần 0: 0 nghịch thứ tự khoá)" >&2; ok=0; }
+    [ "$ITRIPS" = "0" ] || { echo "not ok - ipi trips='$ITRIPS' (cần 0: không vượt trần chờ)" >&2; ok=0; }
+    [ -n "$IHARTS_OK" ] && [ "$IHARTS" = "$IHARTS_OK" ] 2>/dev/null || { echo "not ok - ipi harts_ok='$IHARTS_OK' ≠ harts='$IHARTS'" >&2; ok=0; }
+    [ "$IOK" = "1" ] || { echo "not ok - ipi ok='$IOK' (cần 1)" >&2; ok=0; }
+    [ "$ok" -eq 1 ] && echo "# bench-bkl: ipi OK — harts=${IHARTS:-?} posted=${IPOSTED:-?} drained=${IDRAINED:-?} bkl=${IBKL:-?} ph=${IPH:-?} order=${IORDER:-?} trips=${ITRIPS:-?}"
 fi
 
 mkdir -p "$(dirname "$CSV")" || die "không tạo được $(dirname "$CSV")"

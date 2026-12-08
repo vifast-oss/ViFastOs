@@ -25,6 +25,14 @@
 //! - **Drain cả khi đang chờ** (D2-68): [`wait_drain`] bọc
 //!   [`vifast_plat_common::ipi::wait_with_drain`] — mỗi bước `drain_current()` (drain hộp thư +
 //!   xoá `sip.SSIP`) rồi mới kiểm predicate; hết `timeout_ticks` thì trả `false`, **không treo**.
+//! - **`Tier2` drain trên đường nóng** (**`KT-454`**, `D2-318`/`D2-321`): [`drain_hart_current`]
+//!   rút **cả** ring `Tier2` của hart đang chạy dưới `PerHartLock[hart]`
+//!   (`with_local_hart(hart, |l| l.drain_tier2(hart))`) — **không** lấy Big Kernel Lock. Đây là
+//!   đường dùng chung của [`on_ipi_interrupt`] (trap thật) và [`drain_current`] (vòng chờ /
+//!   `park_forever`) nên **`lib.rs` 0 dòng đổi**. `PerHartLock` là khoá lá: `GlobalLock →
+//!   PerHartLock[h]` một chiều (xem `core_bridge.rs`), nên 0 deadlock (`order=0`, `trips=0`).
+//!   Bằng chứng: `# ipi tier2:` của ảnh `ktest` (`-smp 1/2/4`, `tier2_drained>0`, `bkl_delta=0`)
+//!   + pha `# bench: kind=ipi` của `tools/bench-bkl.sh`.
 //!
 //! **Không** thuộc KT-50: ASID, `sfence.vma`, shootdown ack đầy đủ (KT-51) — [`Kind::TlbFlush`]
 //! chỉ là **khung** kind + drain; preemption/scheduler đa hart (K3b). Xem `v2/docs/k3-riscv64.md`
@@ -246,13 +254,41 @@ fn log_offline(target: usize) {
     });
 }
 
+/// **`KT-454`** (`D2-318`/`D2-321`) — rút `Tier2` mailbox của hart đang chạy dưới
+/// `PerHartLock[hart]` — **không** lấy BKL.
+///
+/// `Tier2` là hộp thư **hai tầng** (`vifast_plat_common::ipi::HartTier2`): ring payload MPSC +
+/// chuông `IpiMailbox` riêng; người gửi chỉ `post` (không khoá), **một** người rút là hart sở hữu
+/// ring — đúng ranh giới "cục bộ" của `D2-314`, nên khoá đúng là `PerHartLock[hart]` (khoá **lá**),
+/// không phải Big Kernel Lock. Trước `KT-454`, `drain_hart_current` chỉ rút hộp thư **tầng 1**
+/// (`IPI_MAILBOXES`) ⇒ message `Tier2` (`core_bridge::tier2_wake`, scheduler/wakeup tương lai) chỉ
+/// được rút khi code chủ động gọi `with_local_hart(...drain_tier2...)`, không bao giờ được rút bởi
+/// **đường ngắt nóng thật**.
+///
+/// Hàm này chạy **trong trap handler** (`SIE = 0`, phần cứng đã xoá) và trong vòng chờ
+/// (`wait_drain`) — `IrqMcsLock` lưu `sstatus.SIE` rồi khôi phục **đúng** giá trị đã lưu, nên
+/// không bật ngắt giữa handler (cùng cơ chế đã chứng minh ở `KT-336c`, không phải `P2a` mới).
+/// Không có đường nào lấy `LOCKED` sau `PER_HART[h]` ⇒ giữ luật `GlobalLock → PerHartLock[h]`
+/// (`order=0`, `trips=0`); xem chứng minh 0 deadlock ở đầu `core_bridge.rs`.
+fn drain_tier2_current() -> usize {
+    let hart = current_hart();
+    crate::core_bridge::with_local_hart(hart, |local| local.drain_tier2(hart))
+}
+
 /// Xoá `sip.SSIP` rồi `swap` toàn bộ kind của hộp thư **hart đang chạy**, ghi `delivered` +
 /// `kinds`. Kind nằm trong hộp thư (không phải trong SSIP) nên xoá SSIP trước không làm mất kind.
+///
+/// **`KT-454`** — sau tầng 1, rút **luôn** ring `Tier2` của hart này dưới `PerHartLock[hart]`
+/// (không BKL); đây là đường dùng chung của [`on_ipi_interrupt`] (trap thật) và [`drain_current`]
+/// (vòng chờ), nên cả hai đường đều có `Tier2` drain mà `lib.rs` **0 dòng đổi**.
 fn drain_hart_current() -> KindSet {
     let hart = current_hart();
     clear_ipi_current();
     let kinds = IPI_MAILBOXES.get(hart).drain();
     IPI_STATS.get(hart).record_drain(kinds);
+    // **`KT-454`** — tầng 2 dưới khoá per-hart; closure chỉ nhận `&mut PerHartLocal` nên không có
+    // đường lấy BKL bên trong (và `with_machine` panic có chẩn đoán nếu ai cố lấy ngược chiều).
+    let _ = drain_tier2_current();
     // KT-51: mọi đường drain (trap handler, vòng chờ khoá, `park_forever`) đều **xử lý yêu cầu
     // `TlbFlush`** nếu có — kind `TlbFlush` chỉ là "đánh thức", phạm vi flush nằm ở slot yêu cầu
     // của hart (`crate::tlb`). Nếu không xử lý ở đây, hart park hoặc đang chờ khoá sẽ bỏ yêu cầu và

@@ -17,6 +17,23 @@
 //! `# ipi coalesce:`, `# ipi distinct:`) — `ktest.sh` grep đúng các dòng đó; tài liệu không chép
 //! số tay (QD §9 Q12). Xem `v2/docs/k3-riscv64.md` §13.
 //!
+//! # **`KT-454`** — `Tier2` drain trong đường IPI **thật** (evidence bắt buộc, **không** thêm TAP)
+//!
+//! Ca **đỏ-trước** cho việc nối `with_local_hart(h, |l| l.drain_tier2(h))` vào
+//! `ipi::on_ipi_interrupt`/`drain_current`: ngay **trước** cụm 100 IPI của TAP 20, BSP gieo
+//! [`TIER2_TEST_POSTS`] message vào ring `Tier2` của hart đích; mỗi IPI đi qua
+//! `trap_dispatch → ipi::on_ipi_interrupt` **phải** rút ring đó dưới `PerHartLock[hart]` (**không**
+//! BKL). Sau cụm, BSP đo trên đường thật:
+//!
+//! 1. ring rỗng (`pending=0`) — chỉ `drain` mới lấy message ra, nên đây là bằng chứng rút **thật**;
+//! 2. `PerHartLocal.drained` tăng đúng số message đã gieo (`drained>0`);
+//! 3. `lock_stats().acquired` của **BKL** không đổi (`bkl_delta=0` — đường nóng không cướp BKL);
+//! 4. `per_hart_stats()` tăng (`ph_delta>0` — đã đi qua `PerHartLock`), `overlap=0`, `in_cs=0`;
+//! 5. `order_violations=0`, `per_hart_trips=0` — luật `GlobalLock → PerHartLock[h]` giữ nguyên.
+//!
+//! Trước khi nối, ring vẫn còn message ⇒ `pending>0, drained=0, ok=0` ⇒ `ktest.sh` **đỏ** ở
+//! evidence bắt buộc `^# ipi tier2:` (không thêm/bớt TAP nên số hiệu 1..71 giữ nguyên).
+//!
 //! **Không** thuộc KT-50: ASID/`sfence.vma`/shootdown ack đầy đủ (KT-51), object layer (KT-52),
 //! U-mode (KT-53), preemption/scheduler đa hart. Ở `-smp 4` chỉ **một** peer (hart online nhỏ
 //! nhất khác BSP) làm phép đo chéo — đúng phạm vi "100 IPI 2 hart"; các hart còn lại tham gia
@@ -25,9 +42,10 @@
 use core::fmt::Write;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use vifast_plat_common::ipi::{IpiKind, IPI_MAILBOXES, IPI_STATS};
+use vifast_plat_common::ipi::{IpiKind, IPI_MAILBOXES, IPI_STATS, TIER2_MAILBOXES};
 use vifast_plat_common::smp::{mask_count, HartMask, MAX_HARTS};
 use vifast_plat_common::{Platform, PlatformWriter};
+use vifast_plat_riscv64::core_bridge;
 use vifast_plat_riscv64::ipi::{self, PostOutcome};
 use vifast_plat_riscv64::plic::PLIC_STATS;
 use vifast_plat_riscv64::smp;
@@ -72,6 +90,12 @@ const IPI_DRAIN_TIMEOUT: u64 = vifast_plat_riscv64::timer::TIMEBASE_HZ / 10;
 /// Timeout của phép đo "chờ predicate không bao giờ đúng" (50 ms) — phải **hết** rồi đi tiếp.
 const IPI_TIMEOUT_PROBE: u64 = vifast_plat_riscv64::timer::TIMEBASE_HZ / 20;
 
+/// **`KT-454`** — số message `Tier2` gieo vào ring của hart đích **trước** cụm IPI (ring `Tier2`
+/// có 8 slot nên 3 message luôn `Delivered`, không chạm `OVERFLOW`).
+const TIER2_TEST_POSTS: u64 = 3;
+/// **`KT-454`** — trần chờ đường IPI rút hết ring (50 ms; hết trần ⇒ `pending>0` ⇒ đỏ, không treo).
+const TIER2_DRAIN_TIMEOUT: u64 = vifast_plat_riscv64::timer::TIMEBASE_HZ / 20;
+
 // ---------------------------------------------------------------------------------------------
 // Kết quả từng hart (AP ghi, BSP đọc sau barrier)
 // ---------------------------------------------------------------------------------------------
@@ -110,6 +134,101 @@ static TRAP_WAIT_TICKS: AtomicU64 = AtomicU64::new(0);
 static TIMEOUT_ENDED: AtomicU64 = AtomicU64::new(0);
 static TIMEOUT_WAIT: AtomicU64 = AtomicU64::new(0);
 static TIMEOUT_DRAINS: AtomicU64 = AtomicU64::new(0);
+
+// **`KT-454`** — kết quả ca "`Tier2` drain trong đường IPI thật" (BSP đo, in ở `# ipi tier2:`).
+static TIER2_TARGET: AtomicU64 = AtomicU64::new(0);
+static TIER2_POSTED: AtomicU64 = AtomicU64::new(0);
+static TIER2_DRAINED: AtomicU64 = AtomicU64::new(0);
+static TIER2_PENDING: AtomicU64 = AtomicU64::new(0);
+static TIER2_ORDER: AtomicU64 = AtomicU64::new(0);
+static TIER2_TRIPS: AtomicU64 = AtomicU64::new(0);
+static TIER2_OVERLAP: AtomicU64 = AtomicU64::new(0);
+static TIER2_IN_CS: AtomicU64 = AtomicU64::new(0);
+static TIER2_BKL: AtomicU64 = AtomicU64::new(0);
+static TIER2_PH: AtomicU64 = AtomicU64::new(0);
+static TIER2_OK: AtomicU64 = AtomicU64::new(0);
+
+/// **`KT-454`** — mốc đầu ca: gieo message `Tier2` **trước** cụm IPI, chụp mốc BKL/per-hart.
+#[derive(Clone, Copy)]
+struct Tier2Probe {
+    /// Hart đích của ring `Tier2` (peer, hoặc chính BSP ở `-smp 1`).
+    target: usize,
+    /// Số message **vào** ring (phải bằng [`TIER2_TEST_POSTS`]).
+    posted: u64,
+    /// `PerHartLocal.drained` của đích **trước** cụm IPI.
+    drained_before: u32,
+    /// `lock_stats().acquired` (BKL) **trước** cụm IPI — mốc chứng minh không cướp BKL.
+    bkl_before: u32,
+    /// `per_hart_stats().acquired` **trước** cụm IPI.
+    ph_before: u32,
+}
+
+/// Gieo [`TIER2_TEST_POSTS`] message `Msg::Wake` vào ring `Tier2` của `target` và chụp mốc.
+///
+/// Đọc `drained`/mốc **trước** khi gieo: phép đọc `drained` cũng lấy `PerHartLock[target]` nên mốc
+/// `ph_before` phải nằm trước nó (nếu không, chính phép đo làm bẩn delta). Không panic khi ring
+/// đầy — caller so `posted` và bằng chứng đỏ nói đúng chuyện đã xảy ra.
+fn tier2_probe_begin(target: usize) -> Tier2Probe {
+    let bkl_before = core_bridge::lock_stats().acquired;
+    let ph_before = core_bridge::per_hart_stats().acquired;
+    let drained_before = core_bridge::with_local_hart(target, |local| local.drained);
+    let mut posted = 0u64;
+    for i in 0..TIER2_TEST_POSTS {
+        if core_bridge::tier2_wake(target, u32::try_from(i).unwrap_or(0)) {
+            posted += 1;
+        }
+    }
+    Tier2Probe {
+        target,
+        posted,
+        drained_before,
+        bkl_before,
+        ph_before,
+    }
+}
+
+/// Đo kết quả **sau** cụm IPI: chờ đường nóng rút hết ring (có trần), rồi kiểm bốn bất biến của
+/// `KT-454` (ring rỗng, `drained` tăng, BKL không tăng, `PerHartLock` sạch) — lưu static để in.
+fn tier2_probe_end(probe: Tier2Probe) {
+    // Chỉ `drain` mới lấy message ra khỏi ring ⇒ `pending == 0` là bằng chứng **đường IPI** đã
+    // rút. `in_cs == 0` để phép đọc số liệu không rơi vào giữa vùng găng của handler.
+    let _ = spin_until(TIER2_DRAIN_TIMEOUT, || {
+        TIER2_MAILBOXES.get(probe.target).ring().pending() == 0
+            && core_bridge::per_hart_stats().in_cs == 0
+    });
+    let pending = TIER2_MAILBOXES.get(probe.target).ring().pending() as u64;
+    let drained_after = core_bridge::with_local_hart(probe.target, |local| local.drained);
+    let drained = u64::from(drained_after.saturating_sub(probe.drained_before));
+    let stats = core_bridge::per_hart_stats();
+    let bkl_delta = u64::from(
+        core_bridge::lock_stats()
+            .acquired
+            .saturating_sub(probe.bkl_before),
+    );
+    let ph_delta = u64::from(stats.acquired.saturating_sub(probe.ph_before));
+    let order = u64::from(core_bridge::order_violations());
+    let trips = u64::from(core_bridge::per_hart_trips());
+    let ok = probe.posted == TIER2_TEST_POSTS
+        && drained >= probe.posted
+        && pending == 0
+        && bkl_delta == 0
+        && ph_delta >= 1
+        && order == 0
+        && trips == 0
+        && stats.overlap == 0
+        && stats.in_cs == 0;
+    TIER2_TARGET.store(probe.target as u64, Ordering::SeqCst);
+    TIER2_POSTED.store(probe.posted, Ordering::SeqCst);
+    TIER2_DRAINED.store(drained, Ordering::SeqCst);
+    TIER2_PENDING.store(pending, Ordering::SeqCst);
+    TIER2_ORDER.store(order, Ordering::SeqCst);
+    TIER2_TRIPS.store(trips, Ordering::SeqCst);
+    TIER2_OVERLAP.store(u64::from(stats.overlap), Ordering::SeqCst);
+    TIER2_IN_CS.store(u64::from(stats.in_cs), Ordering::SeqCst);
+    TIER2_BKL.store(bkl_delta, Ordering::SeqCst);
+    TIER2_PH.store(ph_delta, Ordering::SeqCst);
+    TIER2_OK.store(ok as u64, Ordering::SeqCst);
+}
 
 fn now_ticks() -> u64 {
     PLATFORM.now_ticks()
@@ -164,6 +283,9 @@ fn bsp_simple_round(round: u64, online: u64) -> (u64, bool) {
 /// BSP: gửi `IPI_TARGET` IPI tới `peer`, **tuần tự** (đợi delivery trước khi gửi tiếp để không
 /// coalesce nhầm) với kind luân phiên `TlbFlush/VmKick/Wake` ⇒ per-kind `34/33/33`.
 fn bsp_trap_phase(peer: usize) {
+    // **`KT-454`** — gieo `Tier2` **trước** cụm 100 IPI: mỗi trap phải mang theo `drain` ring (nếu
+    // đường nóng chưa nối, ring còn message và evidence `# ipi tier2:` đỏ).
+    let tier2 = tier2_probe_begin(peer);
     let phase_start = now_ticks();
     let before_sent = IPI_STATS.get(PLATFORM.hart_id()).snapshot().sent;
     let before_peer = IPI_STATS.get(peer).snapshot();
@@ -208,12 +330,17 @@ fn bsp_trap_phase(peer: usize) {
         slot.store(after_peer.kinds[kind.index()], Ordering::SeqCst);
     }
     TRAP_WAIT_TICKS.store(now_ticks().wrapping_sub(phase_start), Ordering::SeqCst);
+    // Đo **sau** 100 delivery: đường nóng đã có 100 lượt `on_ipi_interrupt` để rút ring.
+    tier2_probe_end(tier2);
 }
 
 /// BSP ở `-smp 1`: 100 IPI **tự gửi** qua SBI (`send_ipi_raw`) — đo đúng đường SBI IPI + trap
 /// `scause=(1<<63)|1` + drain khi **không có** hart đích. Log ghi `mode=self-ipi`, không giả 2 hart.
 fn bsp_self_ipi_phase() {
     let hart = PLATFORM.hart_id();
+    // **`KT-454`** — không có hart đích để chéo: gieo `Tier2` cho **chính BSP** rồi tự gửi IPI
+    // thật qua SBI; trap `on_ipi_interrupt` phải rút ring dưới `PerHartLock[boot]`.
+    let tier2 = tier2_probe_begin(hart);
     let before = IPI_STATS.get(hart).snapshot();
     let mut ok = true;
     for index in 0..IPI_TARGET {
@@ -239,6 +366,8 @@ fn bsp_self_ipi_phase() {
     for (slot, kind) in TRAP_KINDS.iter().zip(IpiKind::ALL) {
         slot.store(after.kinds[kind.index()], Ordering::SeqCst);
     }
+    // **`KT-454`** — 100 trap tự gửi là 100 lượt đường nóng; đo `Tier2` sau cùng.
+    tier2_probe_end(tier2);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -745,6 +874,32 @@ pub fn ipi_phase() -> usize {
     } else {
         PLATFORM.put_str("not ok 24 - ipi khong nham timer/external: lan ngat khac loai\n");
         fails += 1;
+    }
+
+    // --- **`KT-454`**: `Tier2` drain trong đường IPI thật — evidence **bắt buộc** của `ktest.sh`
+    // (`^# ipi tier2: … ok=1$`). Không thêm TAP để giữ nguyên số hiệu 1..71; trước khi nối
+    // `on_ipi_interrupt → with_local_hart(h, |l| l.drain_tier2(h))` dòng này in `drained=0
+    // pending>0 ok=0` ⇒ log đỏ ở evidence, không phải "xanh im lặng".
+    {
+        let mode = if peer.is_some() { "cross" } else { "self" };
+        let mut w = PlatformWriter(&PLATFORM);
+        let _ = writeln!(
+            w,
+            "# ipi tier2: mode={} harts={} target={} posted={} drained={} pending={} order={} trips={} overlap={} in_cs={} bkl_delta={} ph_delta={} ok={}",
+            mode,
+            n,
+            TIER2_TARGET.load(Ordering::SeqCst),
+            TIER2_POSTED.load(Ordering::SeqCst),
+            TIER2_DRAINED.load(Ordering::SeqCst),
+            TIER2_PENDING.load(Ordering::SeqCst),
+            TIER2_ORDER.load(Ordering::SeqCst),
+            TIER2_TRIPS.load(Ordering::SeqCst),
+            TIER2_OVERLAP.load(Ordering::SeqCst),
+            TIER2_IN_CS.load(Ordering::SeqCst),
+            TIER2_BKL.load(Ordering::SeqCst),
+            TIER2_PH.load(Ordering::SeqCst),
+            TIER2_OK.load(Ordering::SeqCst)
+        );
     }
 
     fails

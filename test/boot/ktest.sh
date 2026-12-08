@@ -470,6 +470,11 @@ manifest_for() {
 # ------------------------------------------------------ bằng chứng `# …` bắt buộc
 
 # `evidence_for <ảnh> <smp> [hart-boot]`: mỗi dòng là một regex `grep -E` **bắt buộc** phải khớp.
+#
+# **`KT-454`**: dòng `^# ipi tier2:` là **ca đỏ-trước** (không thêm TAP nên số hiệu 1..71 giữ
+# nguyên): kernel in `posted/drained/pending/order/trips/overlap/in_cs/bkl_delta/ph_delta/ok`; trước
+# khi nối `Tier2` drain vào `ipi::on_ipi_interrupt`/`drain_current`, `drained=0 pending=3 ok=0` ⇒
+# regex dưới **không khớp** ⇒ log đỏ. Dòng này nằm trong khối `ktest` nên áp cho **mọi** `-smp`.
 evidence_for() {
     local label="$1" smp="$2" hart="${3:-}" mask tlb_removed tlb_sent ipi_del ipi_drain ipi_coal tlb_mode tlb_peer
     mask="$(printf '%x' $(((1 << smp) - 1)))"
@@ -535,6 +540,7 @@ evidence_for() {
 ^# ipi self: ok=0x__MASK__ local=[1-9][0-9]* sent_delta=0 traps_delta=0 kinds_tlb=[1-9][0-9]*$
 ^# ipi coalesce: __IPI_COALESCE__$
 ^# ipi distinct: ipi_traps=100 interrupts_delta=100 timer_delta=0 plic_delta=0 last_scause=0x8000000000000001 last_code=1 decode_ok=1 ok=1$
+^# ipi tier2: mode=(cross|self) harts=__SMP__ target=[0-9]+ posted=3 drained=[1-9][0-9]* pending=0 order=0 trips=0 overlap=0 in_cs=0 bkl_delta=0 ph_delta=[1-9][0-9]* ok=1$
 ^# tlb init: asid=0 generation=0 rollover=0 satp=0x[0-9a-f]+ satp_asid=0 active_on=0x(1|2|4|8) free=255 issued=1$
 ^# tlb: harts=__SMP__ boot=[0-9]+ peer=-?[0-9]+ mode=__TLB_MODE__ rounds=100 asid_bits=8 asid_count=256$
 ^# tlb probe: va=0x80800000 pa_a=0x80800000 pa_b=0x80a00000 probe2_va=0x80a00000 pa_c=0x80c00000 pa_d=0x80e00000 leaf_a=1 leaf_b=1 nx=1$
