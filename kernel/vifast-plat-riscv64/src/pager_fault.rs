@@ -9,6 +9,10 @@
 
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
+// **`KT-472`** — cầu nối `FaultKind` ABI → core (`to_core`): cả ba kiểu dưới đây là của
+// `vifast-plat-common` (nguồn phân loại trap), không phải của core.
+use vifast_plat_common::fault::{FaultAccess, FaultKind, VmFaultReason};
+
 /// `1` ⇔ pha **pager** (KT-70): fault VM U-mode trả về scheduler thay vì PANIC.
 static PAGER_FAULTS: AtomicU32 = AtomicU32::new(0);
 /// Số fault VM đã giao cho pager (một chiều).
@@ -69,4 +73,41 @@ pub(crate) fn record(va: u64, asid: u64, access: u32, reason: u32) {
     PAGER_FAULT_ASID.store(asid, Ordering::Release);
     PAGER_FAULT_ACCESS.store(access, Ordering::Release);
     PAGER_FAULT_REASON.store(reason, Ordering::Release);
+}
+
+// ---------------------------------------------------------------------------------------------
+// **`KT-472`** (`D2-321` Tường #3) — cầu nối `FaultKind` **ABI → core** để fault U-mode đi đúng
+// đường `Machine::inject_fault` → `fault_ep` (thay vì PANIC cả máy).
+// ---------------------------------------------------------------------------------------------
+
+/// Ánh xạ [`FaultKind`] của **ABI** (`classify_trap`, `vspace` là **nhãn ASID** `u64`) sang
+/// `FaultKind` **của core** (`vspace: ObjId` — danh tính VSpace thật của tác vụ lỗi).
+///
+/// Viết **tường minh từng biến thể**: thêm biến thể ABI mà quên ánh xạ ở đây thì **không biên
+/// dịch** (fail-closed), không rơi âm thầm vào một nhánh mặc định.
+///
+/// `vspace` (obj của VSpace) do caller lấy từ **cap của tác vụ lỗi** — không suy từ nhãn ASID.
+pub fn to_core(kind: FaultKind, vspace: vifast_core::ObjId) -> vifast_core::FaultKind {
+    use vifast_core::{FaultAccess as CoreAccess, VmFaultReason as CoreReason};
+    match kind {
+        FaultKind::Exit { code } => vifast_core::FaultKind::Exit { code },
+        FaultKind::Vm {
+            va, access, reason, ..
+        } => vifast_core::FaultKind::Vm {
+            vspace,
+            va,
+            access: match access {
+                FaultAccess::Read => CoreAccess::Read,
+                FaultAccess::Write => CoreAccess::Write,
+                FaultAccess::Execute => CoreAccess::Execute,
+            },
+            reason: match reason {
+                VmFaultReason::NotMapped => CoreReason::NotMapped,
+                VmFaultReason::Permission => CoreReason::Permission,
+                VmFaultReason::Wx => CoreReason::Wx,
+            },
+        },
+        FaultKind::UnknownSyscall { nr } => vifast_core::FaultKind::UnknownSyscall { nr },
+        FaultKind::UserException { ip, kind } => vifast_core::FaultKind::UserException { ip, kind },
+    }
 }

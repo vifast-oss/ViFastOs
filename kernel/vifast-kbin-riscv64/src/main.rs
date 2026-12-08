@@ -425,12 +425,21 @@ pub extern "C" fn rust_main() -> ! {
     // **KT-77b**: ảnh `product-shell` giao máy cho runtime U-mode (procsrv + shell) và
     // **không** halt sau boot — shell sống để nhận kịch bản từ serial. Ca âm của tiêu chí 3
     // là build **không** feature này: đường dưới giữ **nguyên** byte (`# k3 halt` + halt(0)).
-    #[cfg(feature = "product-shell")]
+    //
+    // **`KT-472`** (`D2-321` Tường #3) — ảnh `product-pager` giao máy cho runtime kernel-pager
+    // (`proc_pager`: demand page fault + cách ly lỗi U-mode). Hai ảnh **loại trừ nhau** (cfg
+    // `not(product-pager)` ở nhánh shell) để ảnh không feature/ảnh shell giữ **nguyên byte**.
+    #[cfg(feature = "product-pager")]
+    {
+        PLATFORM.put_str("# k3 shell: handoff product-pager=1\n");
+        proc_pager::run(&PLATFORM, obj.untyped0, core.untyped);
+    }
+    #[cfg(all(feature = "product-shell", not(feature = "product-pager")))]
     {
         PLATFORM.put_str("# k3 shell: handoff product-shell=1\n");
         proc_rt::run(&PLATFORM, obj.untyped0, core.untyped);
     }
-    #[cfg(not(feature = "product-shell"))]
+    #[cfg(not(any(feature = "product-shell", feature = "product-pager")))]
     {
         PLATFORM.put_str("# k3 halt\n");
         PLATFORM.halt(0)
@@ -522,3 +531,9 @@ mod bench_bkl;
 // location (cùng lý do `mod proc_fs` của KT-77c).
 #[cfg(feature = "product-shell")]
 mod proc_boot;
+// **`KT-472`** (`D2-321` Tường #3) — runtime kernel-pager của ảnh sản phẩm `product-pager`
+// (demand page fault + cách ly lỗi U-mode qua `Machine::inject_fault` → `fault_ep`). Khai báo ở
+// **cuối tệp** như các mô-đun sản phẩm khác: ảnh không feature giữ nguyên từng dòng panic
+// location (cùng lý do `mod proc_fs` của KT-77c).
+#[cfg(feature = "product-pager")]
+mod proc_pager;

@@ -13,8 +13,11 @@ use core::fmt::Write;
 ///
 /// - `ecall` ⇒ dispatch ABI; `Return` ghi `a0/a1` + `sepc += 4`; `Exit` chuyển trapframe về
 ///   S-mode (`user_exit_resume`), **không** quay lại U-mode; `Halt` log + SRST.
-/// - Fault ⇒ ghi `USER_TASK`/`TRAP_STATS`, in `# u-mode fault:` rồi `PANIC: u-mode fault …` +
-///   `DebugHalt(1)` — không treo, không resume.
+/// - Fault ⇒ ghi `USER_TASK`/`TRAP_STATS`, in `# u-mode fault:`. **`KT-472`** (`D2-321` Tường
+///   #3): khi runtime đã cài chính sách fault ([`pager_faults`]) thì **không** PANIC nữa — giữ
+///   trapframe rồi `Stop::Fault` để runtime `inject_fault` → `fault_ep` (pager map+reply hoặc
+///   kết liễu đúng tác vụ). Chỉ ảnh **không** cài chính sách mới còn `PANIC: u-mode fault …` +
+///   `DebugHalt(1)` (ca âm của ảnh test, D2-08/D2-109).
 pub fn on_u_exception(tf: &mut TrapFrame, exc: &Exception) {
     crate::user_tls::restore_kernel_tp();
     let saved = *tf;
@@ -222,6 +225,13 @@ pub fn on_u_exception(tf: &mut TrapFrame, exc: &Exception) {
     }
     // KT-70: pha pager — fault VM **không fatal**: giữ trapframe (sepc = instruction lỗi), trả
     // scheduler; pager map trang xong thì `run_task` chạy lại instruction lỗi.
+    //
+    // **`KT-472`** (`D2-321` Tường #3) — **gỡ chính sách PANIC toàn hệ thống** khỏi đường sản
+    // phẩm: khi runtime đã cài chính sách fault ([`pager_faults`] — `set_pager_faults(true)` của
+    // `kbin-riscv64/src/proc_pager.rs`), **mọi** fault U-mode (VM **và** `UserException`) giữ
+    // trapframe rồi trả scheduler (`Stop::Fault`); runtime gọi `Machine::inject_fault` →
+    // `fault_ep` và pager quyết định: `Frame.Map` + `Reply` để chạy lại đúng instruction, hoặc
+    // kết liễu **đúng** tác vụ lỗi. Kernel **không** dừng theo app.
     if pager_faults() {
         if let Some((asid, va, access, reason)) = kind.and_then(|kind| kind.vm()) {
             crate::pager_fault::record(va, asid, access.code() as u32, reason.code() as u32);
@@ -235,13 +245,28 @@ pub fn on_u_exception(tf: &mut TrapFrame, exc: &Exception) {
                 reason.name(),
                 saved.sepc
             );
-            save_tf(tf);
-            stop(5, 0);
-            crate::TRAP_STATS.record_exception(&saved, exc.kind, true);
-            exit_to_kernel(tf);
-            return;
         }
+        {
+            // Dòng **mới** (không đổi định dạng dòng `# u-mode fault:` ở trên — regex của
+            // `test/boot/ktest.sh` và ca `recover=1` phụ thuộc nguyên văn dòng đó).
+            let mut w = PlatformWriter(&Riscv64Virt);
+            let _ = writeln!(
+                w,
+                "# u-mode fault route: to=core policy=pager faultkind={} sepc=0x{:x}",
+                if kind.is_some() { "some" } else { "none" },
+                saved.sepc
+            );
+        }
+        save_tf(tf);
+        stop(5, 0);
+        crate::TRAP_STATS.record_exception(&saved, exc.kind, true);
+        exit_to_kernel(tf);
+        return;
     }
+    // Ảnh **không** cài chính sách fault ⇒ giữ nguyên **chính sách fatal của ảnh test** (ảnh
+    // `ktest-proc` TAP 10 đòi đúng dòng `PANIC: u-mode fault …`; `test/boot/ktest.sh` không được
+    // nới — D2-08/D2-109). Đường **sản phẩm** không bao giờ tới đây (runtime bật pager ở trên).
+    //
     // **KT-411 (vá hồi quy KT-409b)**: module `trap` đã dời khỏi `vifast-plat-common` sang
     // `vifast-plat-riscv64-logic` ở `a2532a67`; tham chiếu cũ còn sót ⇒ `--features user` **không
     // biên dịch được** trên base `e495365f` (6/14 ảnh ktest). Sửa đúng đường dẫn, 0 đổi ngữ nghĩa.

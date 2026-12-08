@@ -90,6 +90,17 @@ profile-general = ["vifast-plat-riscv64/profile-general"]
 # `build.rs` truyền thêm `--cfg vifast_netsrv_daemon` cho `netsrv_qemu.elf` (không `unregister`,
 # không `Exit`) — chỉ ảnh này.
 product-general = ["product-all", "profile-general"]
+# **`KT-472`** (`D2-321` Tường #3) — ảnh sản phẩm **cách ly lỗi U-mode + demand paging thật**:
+# runtime [`crate::proc_pager`] nạp **ba** tác vụ U-mode (`pager_demand`/`pager_kill`/`pager_live`)
+# trong một boot, **không** PANIC khi tác vụ lỗi:
+#   * (a) demand page fault: VA chưa map ⇒ `on_u_exception` → `Machine::inject_fault` → `fault_ep`
+#     → pager `Frame.Map` + `Reply` → instruction lỗi **chạy lại** (`demand_fault_resumed=1`);
+#   * (b) crash isolation: đọc `NULL` ⇒ **chỉ** tác vụ đó bị kết liễu (`fault_killed=1`), kernel +
+#     tác vụ khác sống tiếp (deterministic, không cần shell);
+#   * ảnh **không** PANIC ở mọi đường (runner `test/boot/product-fault.sh` chấm 0 dòng `PANIC:`).
+# Chỉ cần feature `user` (U-mode + syscall + `run_task`); **không** kéo `product-shell`/ktest nào
+# nên ảnh không chứa harness (D2-08). Giữ **đúng hai `[[bin]]`** của crate (sản phẩm + ktest).
+product-pager = ["user"]
 # **`KT-424`** (`D2-274` R4, W10c — "chốt đại tu") — **ứng dụng U-mode của ảnh sản phẩm**:
 # `vishell.elf` (shell + ViScript gọn, `KT-424b`) và `u1b-demo.elf` (PAL `sys::pal::vifast`,
 # `KT-424c`). Hai ELF này là **ảnh con `exec`** nạp từ đĩa FS U-mode (`run /vishell.elf`) nên:

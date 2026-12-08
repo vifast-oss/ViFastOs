@@ -76,7 +76,9 @@ pub enum Stop {
 ///
 /// **KT-314** — chuyển từ `user.rs` sang đây để `user.rs` giữ trần R1 1.500 dòng (cùng lý do tệp
 /// này được tách khỏi `user` ở KT-74/KT-280); hành vi **không** đổi.
-pub(crate) fn tcb_state_name(state: TcbState) -> &'static str {
+/// **`KT-472`** — `pub` (không chỉ `pub(crate)`): pager của ảnh sản phẩm
+/// (`kbin-riscv64/src/proc_pager.rs`) in trạng thái TCB từ **cùng** một nguồn tên.
+pub fn tcb_state_name(state: TcbState) -> &'static str {
     match state {
         TcbState::Inactive => "Inactive",
         TcbState::Ready => "Ready",

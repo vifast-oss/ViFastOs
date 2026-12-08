@@ -50,6 +50,10 @@ const WATCH: &[&str] = &[
     "../../user/programs/shell_fs.rs",
     "init/inv_user.S",
     "init/pager_common.rs",
+    // **KT-472** — ba chương trình U-mode của ảnh sản phẩm `product-pager` (sửa ⇒ dựng lại ELF).
+    "init/pager_demand_user.rs",
+    "init/pager_kill_user.rs",
+    "init/pager_live_user.rs",
     "init/pager_client_common.rs",
     "init/pager_client_cd_common.rs",
     "init/fpu_user.S",
@@ -203,6 +207,12 @@ const INIT_PROGRAMS: &[Program<'_>] = &[
     Program::new("netsrv_user.rs", "netsrv.elf", SET_SHIM),
     // KT-418: nạp `f0..f31` mẫu riêng, `Yield` 8 lần, kiểm lại **toàn bộ** 32 thanh ghi.
     Program::new("fpu_user.rs", "fpu.elf", SET_SHIM),
+    // **KT-472** (`D2-321` Tường #3) — ba chương trình của ảnh sản phẩm `product-pager`:
+    // demand page fault thật (a), đọc NULL bị kết liễu (b), và tác vụ sống sót sau ca kill.
+    // Chỉ shim ABI (không ring/IDL/FS): chúng chỉ chạm bộ nhớ của chính mình + `Yield`/`Exit`.
+    Program::new("pager_demand_user.rs", "pager_demand.elf", SET_SHIM),
+    Program::new("pager_kill_user.rs", "pager_kill.elf", SET_SHIM),
+    Program::new("pager_live_user.rs", "pager_live.elf", SET_SHIM),
 ];
 
 fn main() {
