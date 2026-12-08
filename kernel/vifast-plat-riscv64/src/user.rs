@@ -32,8 +32,12 @@
 //!
 //! Root VSpace của user được chép 512 entry root kernel (test-only, KT-52) để kernel sống khi
 //! `satp` trỏ root user; các leaf kernel giữ `U=0`, nên U-mode đọc `0x8020_0000` ⇒ **load page
-//! fault** `scause=13` + `stval=0x8020_0000` (không phải đọc được). Fault U-mode là **fatal**:
-//! log `# u-mode fault:` rồi `PANIC: u-mode fault …` + `DebugHalt(1)` (SBI SRST), không treo.
+//! fault** `scause=13` + `stval=0x8020_0000` (không phải đọc được). Fault U-mode đi **đúng**
+//! đường ABI: **`KT-472`** (`D2-321` Tường #3) — khi runtime cài chính sách fault
+//! ([`pager_fault::set_pager_faults`]) thì trap giữ trapframe + `Stop::Fault` để pager
+//! `Frame.Map`+`Reply` (chạy lại instruction) hoặc kết liễu **đúng** tác vụ; **không** PANIC cả
+//! máy. Ảnh **không** cài chính sách giữ chính sách fatal của ảnh test: log `# u-mode fault:`
+//! rồi `PANIC: u-mode fault …` + `DebugHalt(1)` (SBI SRST) — xem `user/trap.rs`.
 //!
 //! Mọi `unsafe` ở tệp này thuộc danh sách đóng `kernel/vifast-plat-*` (D2-17): asm
 //! `sret`/`sstatus`/`SUM`, đọc bộ nhớ user và ghi frame qua physmap.
@@ -429,6 +433,15 @@ pub use vifast_elf::ElfError as ElfParseError;
 pub mod load;
 pub mod mem;
 pub mod trap;
+
+/// **`KT-472`** (`D2-321` Tường #3) — ghi một trang 4 KiB vào **PA của Frame** (pager kernel nạp
+/// nội dung trang demand **trước** `Frame.Map`). Một nguồn với đường nạp ELF (`load::write_page`,
+/// cùng kiểm `physmap_alias` + zero-fill) — không mở đường ghi PA thứ hai.
+///
+/// Trả `false` khi `pa` ngoài RAM đã map (fail-closed, caller in lỗi có tên).
+pub fn write_frame_page(pa: u64, data: &[u8]) -> bool {
+    load::write_page(pa, data)
+}
 
 pub(crate) use load::write_page;
 pub use load::{load_init, load_init_slot, load_init_slot_with_stack, LoadError, USER_STACK_PAGES};
