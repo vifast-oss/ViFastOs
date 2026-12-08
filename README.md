@@ -8,7 +8,7 @@
 
 > **Đọc 30 giây.** ViFastOs là "lõi" quản lý CPU, bộ nhớ và quyền truy cập. Lõi cố tình giữ **thật ít việc**; file system, driver, shell… chạy như chương trình bình thường bên ngoài. v1 đã làm được điều đó nhưng lõi còn "phình" và có 6 lỗi thiết kế gốc. v2 giữ nguyên triết lý, làm lại cho đúng: **16 syscall thay vì 58**, object cấp từ Untyped, lập lịch có ngân sách (MCS), kiểm thử bằng mô phỏng tất định.
 >
-> **Hiện tại:** v2 **chạy chung 1 lõi `vifast-core` (`0 unsafe`) trên cả ba kiến trúc** (`riscv64`, `aarch64`, `x86_64`) trên QEMU. Dự án hiện tập trung 100 % vào **Chương trình Đại tu & Phát triển Kiến trúc (`KT-400..KT-424`, `D2-259`)** — bỏ mọi áp lực phát hành để làm sạch tận gốc kiến trúc microkernel (1 cây Capability/MDB duy nhất, đẩy sạch driver & dịch vụ ra User Space, Lõi Kép `KernelStore`, workspace Cargo thật cho `v2/user/`). Xem [`KE-HOACH-KIEN-TRUC.md`](KE-HOACH-KIEN-TRUC.md) và [`v2/agent/STATE.md`](v2/agent/STATE.md).
+> **Hiện tại:** v2 **chạy chung 1 lõi `vifast-core` (`0 unsafe`) trên cả ba kiến trúc** (`riscv64`, `aarch64`, `x86_64`) trên QEMU. Dự án hiện tập trung 100 % vào **Chương trình Đại tu & Phát triển Kiến trúc (`KT-400..KT-424`, `D2-259`)** — bỏ mọi áp lực phát hành để làm sạch tận gốc kiến trúc microkernel (1 cây Capability/MDB duy nhất, đẩy sạch driver & dịch vụ ra User Space, Lõi Kép `KernelStore`, workspace Cargo thật cho `user/`). Xem [`KE-HOACH-KIEN-TRUC.md`](KE-HOACH-KIEN-TRUC.md) và [`agent/STATE.md`](agent/STATE.md).
 
 ---
 
@@ -74,7 +74,7 @@ Chi tiết đầy đủ ở [`docs/v2/ViFastOs-v2-thiet-ke.md`](docs/v2/ViFastOs
 | | **v1** | **v2** |
 |---|---|---|
 | Vai trò | Đã đóng băng, dùng làm tham chiếu | Đang phát triển |
-| Vị trí | tag `v1-archive` (`ca2eaf5`) | `v2/` |
+| Vị trí | tag `v1-archive` (`ca2eaf5`) | gốc repo (`bin/`, `kernel/`, …) |
 | Triết lý | Microkernel | Microkernel + capability |
 | Syscall | 58 | **16** (dải 0–15; 14 = `Exit`, 15 = `DebugGetInfo`) |
 | Mã lỗi | 22 | **19** |
@@ -94,8 +94,8 @@ v2 chia lộ trình thành các mốc, **không đặt deadline ngày** — mỗ
 
 | Mốc | Việc chính | Sản phẩm nhìn thấy được |
 |---|---|---|
-| **K0** | Bản vẽ, xưởng, thước đo | `spec/abi.toml`, workspace `v2/`, lệnh `v2/bin/v2` |
-| **K0.5** | Boot riscv64 trên QEMU | `v2/kernel/`, `v2/boot/` |
+| **K0** | Bản vẽ, xưởng, thước đo | `spec/abi.toml`, workspace ở gốc repo, lệnh `bin/vifast` |
+| **K0.5** | Boot riscv64 trên QEMU | `kernel/`, `boot/` |
 | **K1a** | Sim + object cơ bản | CNode/MDB, Untyped |
 | **K1b** | Luồng, lập lịch, ngân sách | TCB, scheduler, MCS |
 | **K1c** | Gửi tin, trả lời, exit | IPC, Reply, Notification, Exit |
@@ -105,30 +105,32 @@ v2 chia lộ trình thành các mốc, **không đặt deadline ngày** — mỗ
 | **K6** | Ngang v1 (mức người dùng) | shell + FS trên ảnh sản phẩm, parity v1 |
 | **K7** | Đóng lỗi gốc v1 | ca tái hiện đỏ-trước + xanh cho N1/N2/N3/N7 |
 
-**Hôm nay:** Toàn bộ kế hoạch phát hành cũ đã huỷ bỏ (`D2-259`). Dòng OS đang triển khai **Chương trình Đại tu Kiến trúc (`KT-400..KT-424`)** tại [`KE-HOACH-KIEN-TRUC.md`](KE-HOACH-KIEN-TRUC.md): dọn sạch kho & workspace `v2/user/`, dựng Lõi Kép `KernelStore` + `CoreObserver` + `PerHartState`, hợp nhất 1 cây Capability/MDB duy nhất, SMP 4 hart 3 arch với `vifast-ktest` chung, và tách toàn bộ driver/dịch vụ ra User Space.
+**Hôm nay:** Toàn bộ kế hoạch phát hành cũ đã huỷ bỏ (`D2-259`). Dòng OS đang triển khai **Chương trình Đại tu Kiến trúc (`KT-400..KT-424`)** tại [`KE-HOACH-KIEN-TRUC.md`](KE-HOACH-KIEN-TRUC.md): dọn sạch kho & workspace `user/`, dựng Lõi Kép `KernelStore` + `CoreObserver` + `PerHartState`, hợp nhất 1 cây Capability/MDB duy nhất, SMP 4 hart 3 arch với `vifast-ktest` chung, và tách toàn bộ driver/dịch vụ ra User Space.
 
-Theo dõi tiến độ thật ở [`v2/agent/STATE.md`](v2/agent/STATE.md) và danh sách việc [`v2/agent/QUEUE.md`](v2/agent/QUEUE.md).
+Theo dõi tiến độ thật ở [`agent/STATE.md`](agent/STATE.md) và danh sách việc [`agent/QUEUE.md`](agent/QUEUE.md).
 
 ---
 
 ## 5. Cấu trúc repo
 
 ```
-v2/            workspace duy nhất — v2, đang phát triển
-  bin/         lệnh cổng `v2` + `vifast-gen`/`vifast-idl`
-  kernel/      `vifast-core` + platform (riscv64/aarch64/x86_64) + ảnh sản phẩm/ktest
-  lib/         thư viện no_std dùng chung (abi, fs, net, pte, sync, virtio…)
-  sim/         mô phỏng tất định (`vifast-sim`)
-  test/        boot/parity/scn/abi/rules/conformance + runner QEMU
-  docs/        tài liệu kỹ thuật K1..K6
-  agent/       QUEUE · STATE · BLOCKED · DECISIONS · JOURNAL · archive
+bin/           lệnh cổng `vifast` (wrapper tương thích `bin/v2`) + `vifast-gen`/`vifast-idl`
+kernel/        `vifast-core` + platform (riscv64/aarch64/x86_64) + ảnh sản phẩm/ktest
+lib/           thư viện no_std dùng chung (abi, fs, net, pte, sync, virtio…)
+sim/           mô phỏng tất định (`vifast-sim`)
+boot/          khởi động 3 kiến trúc (OpenSBI/UEFI)
+test/          boot/parity/scn/abi/rules/conformance + runner QEMU
+tools/         checker, đo đạc, mutants, git-guard
+agent/         QUEUE · STATE · BLOCKED · DECISIONS · JOURNAL · archive
+Cargo.toml     workspace duy nhất của dòng OS (bố cục phẳng từ `KT-467`)
 spec/          nguồn sự thật ABI (`abi.toml`, `v1-parity.toml`) — chỉ task được giao mới sửa
 docs/v1/       tài liệu, báo cáo, sổ lỗi của v1 (đọc-only)
 docs/v2/       thiết kế v2 + prompt vận hành Agent 2
+docs/guides/   tài liệu kỹ thuật K1..K6 (chuyển từ `v2/docs/`)
 review/        RFC đang mở (`agent0/GOI-ABI-V1_1.md`) — lịch sử ở tag `docs-bundles-archive`
 ```
 
-**Quy tắc vàng:** v1 đã lưu trữ bất biến ở tag `v1-archive` (`ca2eaf5`) — **không** nằm trên `main` nữa. Mọi thay đổi đi vào `v2/` (và `spec/` khi task được giao). Không sửa `docs/v1/`. Dòng **ViScript đã tách sang repo riêng** — xem [`VISCRIPT.md`](VISCRIPT.md).
+**Quy tắc vàng:** v1 đã lưu trữ bất biến ở tag `v1-archive` (`ca2eaf5`) — **không** nằm trên `main` nữa. Mọi thay đổi đi vào cây OS ở gốc repo (và `spec/` khi task được giao). Không sửa `docs/v1/`. Dòng **ViScript đã tách sang repo riêng** — xem [`VISCRIPT.md`](VISCRIPT.md).
 
 ---
 
@@ -154,20 +156,20 @@ v1 có bộ test host + case âm riêng và boot được cả ba kiến trúc, 
 
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"
-./v2/bin/v2 check          # fmt + clippy + luật + checker (không chạy QEMU)
-./v2/bin/v2 gate --dev     # T1: kiểm tích hợp nhanh — KHÔNG phải full gate
-./v2/bin/v2 gate --fast    # T2: cổng đầy đủ trên ứng viên tích hợp
-./v2/bin/v2 status         # HEAD, dấu vân tay build-inputs, ảnh mới nhất
+./bin/vifast check          # fmt + clippy + luật + checker (không chạy QEMU)
+./bin/vifast gate --dev     # T1: kiểm tích hợp nhanh — KHÔNG phải full gate
+./bin/vifast gate --fast    # T2: cổng đầy đủ trên ứng viên tích hợp
+./bin/vifast status         # HEAD, dấu vân tay build-inputs, ảnh mới nhất
 ```
 
-`v2 nightly` (L1 full, mutation, Miri, soak) đã có từ Chu kỳ 2 (`KT-333b`): `--all`, `--l1 <seed>`,
+`vifast nightly` (L1 full, mutation, Miri, soak) đã có từ Chu kỳ 2 (`KT-333b`): `--all`, `--l1 <seed>`,
 `--only-miri`, `--soak`, `--status`, `--dry-run`, `--selftest`. Đừng dùng lệnh của v1 để đánh giá v2.
 
 **Không dùng GitHub Actions** (D2-241): repo **không** có `.github/workflows/**` và sẽ không bao
 giờ có. Mọi cổng chạy **trên máy** — `check`, `gate --dev` (T1), `gate --fast` (T2), `nightly` — vì
 cổng có bước QEMU nhiều phút và ngưỡng thời gian chỉ đúng trên máy đo; CI ngoài sẽ sinh bằng
 chứng **không hợp lệ** nhưng vẫn xanh. Chạy định kỳ thì dùng script + bộ hẹn giờ trên máy
-(`v2/test/boot/*.sh`, `v2/tools/l1-tier.sh`, `v2/bin/v2 nightly`).
+(`test/boot/*.sh`, `tools/l1-tier.sh`, `bin/vifast nightly`).
 
 ---
 
@@ -181,7 +183,7 @@ chứng **không hợp lệ** nhưng vẫn xanh. Chạy định kỳ thì dùng 
 | **Agent 1** | Soát, vá tài liệu, giữ tính nhất quán |
 | **Agent 2** | Thi công: viết code, test, chạy cổng, commit |
 
-Mọi tiến độ nằm trong [`v2/agent/`](v2/agent/):
+Mọi tiến độ nằm trong [`agent/`](agent/):
 
 - `QUEUE.md` — việc cần làm, mỗi task ≤3 giờ, có tiêu chí xong.
 - `STATE.md` — đang ở task nào, bước mấy, commit nào.
@@ -204,9 +206,9 @@ Quy trình đầy đủ: [`docs/v2/AGENT2-PROMPT.md`](docs/v2/AGENT2-PROMPT.md).
 | Hiểu thiết kế v2 đầy đủ | [`docs/v2/ViFastOs-v2-thiet-ke.md`](docs/v2/ViFastOs-v2-thiet-ke.md) |
 | Biết vì sao viết lại, chốt gì | [`docs/QUYET-DINH-sau-review.md`](docs/QUYET-DINH-sau-review.md) |
 | Xem lỗi v1 và ca kiểm tương ứng | [`docs/v1/KNOWN-ISSUES.md`](docs/v1/KNOWN-ISSUES.md) |
-| Theo dõi tiến độ | [`v2/agent/STATE.md`](v2/agent/STATE.md), [`v2/agent/QUEUE.md`](v2/agent/QUEUE.md) |
-| Hiểu ViFastOs từ đầu (bản cho sinh viên) | [`v2/docs/guides/GIAI-THICH-VIFASTOS-CHO-SINH-VIEN.md`](v2/docs/guides/GIAI-THICH-VIFASTOS-CHO-SINH-VIEN.md) |
-| Xem kế hoạch/báo cáo cuối tuần đã lưu trữ | [`v2/agent/archive/reports/`](v2/agent/archive/reports/) |
+| Theo dõi tiến độ | [`agent/STATE.md`](agent/STATE.md), [`agent/QUEUE.md`](agent/QUEUE.md) |
+| Hiểu ViFastOs từ đầu (bản cho sinh viên) | [`docs/guides/GIAI-THICH-VIFASTOS-CHO-SINH-VIEN.md`](docs/guides/GIAI-THICH-VIFASTOS-CHO-SINH-VIEN.md) |
+| Xem kế hoạch/báo cáo cuối tuần đã lưu trữ | [`agent/archive/reports/`](agent/archive/reports/) |
 | Hiểu ViScript (repo riêng) | [`VISCRIPT.md`](VISCRIPT.md) |
 | Đọc báo cáo v1 (lịch sử) | [`docs/v1/README.md`](docs/v1/README.md) |
 
