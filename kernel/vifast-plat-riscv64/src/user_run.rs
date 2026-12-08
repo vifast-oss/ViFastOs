@@ -66,6 +66,10 @@ pub enum Stop {
     /// Tác vụ U-mode **fault VM** trong pha pager (KT-70): trapframe giữ `sepc` để **chạy lại**
     /// instruction sau khi pager map trang; chi tiết qua `crate::user::pager_fault`.
     Fault,
+    /// **`KT-471`** (`D2-321`) — tác vụ bị **cắt lượt thật** vì cạn budget `SchedContext` ngắt
+    /// timer (`preempt_u_count`): trapframe đã lưu ở [`crate::user::saved_tf`], TCB đã `Ready`
+    /// trong core. Scheduler S-mode cấp lượt lại ở vòng sau — **không** phải `Exit`/`Fault`.
+    Preempt,
 }
 
 /// Tên trạng thái TCB ổn định cho log/TAP (không in `{:?}` có số hart).
@@ -96,6 +100,8 @@ fn decode(kind: u32, code: u64) -> Stop {
         3 => Stop::Blocked(TcbState::Inactive),
         4 => Stop::Halt { code },
         5 => Stop::Fault,
+        // **`KT-471`** — bị cắt lượt vì cạn budget (không phải lỗi, không phải kết thúc).
+        6 => Stop::Preempt,
         _ => Stop::Blocked(TcbState::Inactive),
     }
 }
@@ -396,6 +402,16 @@ pub fn run_task(loaded: &LoadedInit, tf: &mut TrapFrame) -> Stop {
         // VSpace đó (`Frame.Map` vào VSpace mới ngoài phạm vi KT-320).
         VspaceChoice::Refuse => return Stop::Blocked(TcbState::Inactive),
     };
+    // **`KT-471`** — đăng ký khe U-mode (slot/tcb/root/asid) **trước** `sret`: handler timer cần
+    // root `satp` của TCB kế để đổi ngữ cảnh ngay trong trap. `root/asid` là **cùng** giá trị
+    // `enter_loaded_with_root` sẽ dùng (VSpace của TCB nếu có, ngược lại root ảnh đã nạp).
+    if let Some(tcb) = user::core_tcb() {
+        let (root_pa, asid) = match root {
+            Some(pair) => pair,
+            None => (loaded.root, loaded.asid),
+        };
+        crate::user::preempt::register(user::active_slot(), tcb, root_pa, asid);
+    }
     user::enter_loaded_with_root(loaded, tf, root);
     decode(user::stop_kind(), user::stop_code())
 }

@@ -18,6 +18,37 @@ use crate::store::GENERAL_MAX_OBJECTS;
 use crate::tcb::TcbState;
 use crate::NonReadyTarget;
 
+/// **`KT-471`** — kết quả một tick ngắt timer cho **một** hart (xem [`Machine::tick_hart`]).
+///
+/// Đây là **ngữ nghĩa model** (`[TK]`), không phải ABI: nền tảng dịch nó thành hành động
+/// (giữ trapframe / đổi `satp` + trapframe sang TCB kế / trả CPU về scheduler S-mode).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TickOutcome {
+    /// Hart không có TCB `Running` — không trừ budget của ai.
+    Idle,
+    /// TCB đang chạy **không** có `SchedContext` (hoặc chưa `Configure`) — `D2-50`: không SC
+    /// **không phải** "không giới hạn", nhưng cũng không có budget để trừ.
+    NoSched,
+    /// Đã trừ tick và **còn** budget ⇒ TCB đang chạy tiếp tục.
+    Charged,
+    /// Budget **cạn** sau lượt trừ ⇒ đã `preempt_current` + `dispatch` (xem `next`).
+    Preempted,
+}
+
+/// **`KT-471`** — báo cáo một tick: `preempted`/`next` chỉ có nghĩa khi
+/// [`TickOutcome::Preempted`]; `remaining` là budget **còn lại** sau lượt trừ.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TickReport {
+    /// Kết luận của tick.
+    pub outcome: TickOutcome,
+    /// TCB vừa bị cắt lượt (đã về `Ready`).
+    pub preempted: Option<ObjId>,
+    /// TCB được `dispatch` chọn làm lượt kế (`None` ⇔ không ai có budget ngay lúc này).
+    pub next: Option<ObjId>,
+    /// Budget còn lại của SC **sau** lượt trừ (`0` khi vừa cạn).
+    pub remaining: u64,
+}
+
 impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     // ------------------------------------------------------------- scheduler (KT-19/29)
 
@@ -158,6 +189,84 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     /// Preempt ép có bật không.
     pub fn preempt_every_step(&self) -> bool {
         self.preempt_every_step
+    }
+
+    /// **`KT-471`** (`D2-321` Đợt 2, Tường #2a) — **một tick ngắt timer của một hart**: trừ
+    /// budget `SchedContext` của TCB đang `Running{hart}`; cạn budget ⇒ `preempt_current` rồi
+    /// `dispatch(hart)` chọn TCB kế.
+    ///
+    /// # Vì sao là API của **core**, không phải của nền tảng
+    ///
+    /// `D2-83` (core sở hữu trạng thái, arch chỉ ghi CSR) và `D2-49(h)` (tick ảo của model):
+    /// quyết định "ai chạy tiếp" là ngữ nghĩa scheduler, phải nằm **một chỗ** trong `Machine` để
+    /// `vifast-sim` (oracle) và riscv64 dùng **cùng** luật. Nền tảng chỉ gọi hàm này từ handler
+    /// `Event::Timer` khi trap đến từ U-mode rồi dịch [`TickReport`] thành hành động
+    /// (giữ trapframe hay đổi sang TCB kế).
+    ///
+    /// # Ngữ nghĩa
+    ///
+    /// 1. Hart rảnh (không có `current`) ⇒ [`TickOutcome::Idle`], **không** trừ ai.
+    /// 2. TCB đang chạy **không** có `SchedContext` (hoặc SC chưa `Configure`) ⇒
+    ///    [`TickOutcome::NoSched`] — `D2-50`: không SC **không phải** "không giới hạn"; theo đúng
+    ///    luật `pick`, TCB đó **không được** chạy tiếp sau khi bị cắt, nhưng hàm **không** tự
+    ///    preempt (không có budget để nói "đã tiêu") — nền tảng giữ nguyên lượt chạy.
+    /// 3. Còn budget sau lượt trừ ⇒ [`TickOutcome::Charged`] + `remaining`.
+    /// 4. Vừa cạn ⇒ [`TickOutcome::Preempted`] + `preempted = Some(cur)` + `next` do `dispatch`
+    ///    chọn (chỉ TCB **có budget**, `KT-20`). `next == None` ⇔ không ai chạy được ngay (hart
+    ///    rảnh sau lượt preempt) — nền tảng phải trả CPU về scheduler S-mode, không được `sret`
+    ///    vào TCB đã cạn budget.
+    ///
+    /// `ticks = 0` là no-op đọc trạng thái (dùng cho TAP/evidence); `ticks > 0` trừ tối đa `ticks`
+    /// tick, dừng ngay ở biên budget (`ScBudget::charge` bão hoà, không tràn).
+    pub fn tick_hart(&mut self, hart: u16, ticks: u64) -> Result<TickReport, KError> {
+        if hart as usize >= self.n_harts {
+            return Err(KError::InvalidArgument);
+        }
+        let Some(cur) = self.harts[hart as usize].sched_current() else {
+            return Ok(TickReport {
+                outcome: TickOutcome::Idle,
+                preempted: None,
+                next: None,
+                remaining: 0,
+            });
+        };
+        let Some(sc) = self.tcb_data(cur)?.sched_context else {
+            return Ok(TickReport {
+                outcome: TickOutcome::NoSched,
+                preempted: None,
+                next: None,
+                remaining: 0,
+            });
+        };
+        let remaining = {
+            let budget = &mut self.sc_data_mut(sc)?.budget;
+            let mut left = ticks;
+            while left > 0 {
+                if !budget.charge() {
+                    break;
+                }
+                left -= 1;
+            }
+            budget.remaining()
+        };
+        if remaining > 0 {
+            return Ok(TickReport {
+                outcome: TickOutcome::Charged,
+                preempted: None,
+                next: None,
+                remaining,
+            });
+        }
+        // **Cạn budget**: `dispatch` tự `preempt_current(cur)` (cửa 2 của `state_write`) rồi chọn
+        // TCB mức cao nhất **có budget**. `Busy` (TLB chưa flush) là lỗi thật của nền tảng — trả
+        // nguyên, không nuốt.
+        let next = self.dispatch(hart)?;
+        Ok(TickReport {
+            outcome: TickOutcome::Preempted,
+            preempted: Some(cur),
+            next,
+            remaining,
+        })
     }
 
     /// `dispatch(hart)`: `Running → Ready` (enqueue cuối hàng) rồi chọn TCB mức cao nhất.

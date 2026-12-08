@@ -531,6 +531,15 @@ pub extern "C" fn trap_dispatch(tf: &mut TrapFrame) {
             let sample = timer::on_timer_interrupt(saved.sstatus, handler_sstatus);
             timer::set_timer_deadline(sample.map(|s| s.next_deadline).unwrap_or(u64::MAX));
             TRAP_STATS.record_interrupt(&saved, INTERRUPT_SUPERVISOR_TIMER);
+            // **`KT-471`** (`D2-321`, Tường #2a) — ngắt timer **từ U-mode**: trừ budget
+            // `SchedContext` của TCB đang chạy (`Machine::tick_hart`); cạn budget ⇒
+            // `preempt_current` + `dispatch` rồi **đổi trapframe/`satp`** sang TCB kế (hoặc trả CPU
+            // về scheduler S-mode khi không ai chạy được). Trap từ S-mode **không** đi đường này:
+            // kernel không bị cắt lượt giữa một op (D2-49(h) — tick ảo, không preempt S-mode).
+            #[cfg(feature = "user")]
+            if !saved.from_supervisor() {
+                user::preempt::on_timer_u(tf);
+            }
         }
         // KT-48: ngắt **external** (mã 9) = PLIC — đường duy nhất không fatal. Handler claim
         // của context `2*hart+1`, xử lý UART0 (claim → IIR → re-arm/ tắt sau N → complete) hoặc

@@ -214,6 +214,13 @@ mod kt455_tests;
 #[cfg(test)]
 mod kt469_tests;
 
+/// **`KT-471`** (`D2-321` Đợt 2 Core, Tường #2a) — test host cho **tick ngắt timer thật**
+/// ([`Machine::tick_hart`]): trừ budget `SchedContext` của TCB đang `Running`, cạn ⇒
+/// `preempt_current` + `dispatch` chọn TCB kế; **đỏ-trước**: bản chưa có preemption làm TCB
+/// `loop {}` giữ `Running` và TCB khác `Ready` bị **đói CPU vĩnh viễn**.
+#[cfg(test)]
+mod kt471_tests;
+
 pub use arena::Region;
 pub use captable::{CapChildren, CapTable};
 pub use check_ipc::TcbIds;
@@ -221,7 +228,7 @@ pub use core_ipc::NotificationValue;
 pub use core_ipc::{
     ipc_fastpath_stats, EndpointInfo, MsgIds, QueuedIter, QueuedView, SendItems, TcbIpcArea,
 };
-pub use core_sched::MailItems;
+pub use core_sched::{MailItems, TickOutcome, TickReport};
 pub use core_sync::Waiters;
 pub use error::{CapId, CapInfo, CheckFailure, KError, ObjId, ObjType, SlotRef};
 pub use footprint::{Footprint, FOOTPRINT_PARTS};

@@ -208,6 +208,10 @@ fn rt_main() {
     // (5) `thread`: `Mutex` trên `WaitAddr`/`WakeAddr` thật + 2 task hợp tác + spawn kernel
     //     fail-closed (ảnh chỉ cấp 3 cap self).
     log_threads();
+    // **`KT-471`** (`D2-321`, Tường #2a) — luồng U-mode `loop {}` **vô hạn, 0 syscall**: chứng
+    // minh ngắt timer cắt lượt **thật** rồi OS vẫn sống (trước `KT-471` dòng `spin alive` không
+    // bao giờ in và ảnh bị watchdog `PANIC`).
+    log_spin();
     println_u1b!("# u1b: done");
 }
 
@@ -682,6 +686,50 @@ fn log_threads() {
             "# u1b: thread spawn kernel=missing cap=cap Tcb slot {} (bundle proc_exec)",
             CAP_THREAD_TCB
         );
+    }
+}
+
+/// **`KT-471`** — `spin` thread: `loop {}` **vô hạn, 0 syscall** (không `Exit`, không `Yield`,
+/// không `Recv`) — đúng mẫu tấn công "một tiến trình treo cứng cả OS" mà ngắt timer preemption
+/// phải chặn. Không có `unsafe`, không đọc/ghi bộ nhớ: chỉ `spin_loop`.
+fn spin_entry() {
+    loop {
+        core::hint::spin_loop();
+    }
+}
+
+/// **`KT-471`** — spawn luồng `spin` trên **cùng** TCB dự phòng của bundle `proc_exec` (sau khi
+/// luồng `KT-434` đã `join` xong), in bằng chứng rồi **nhường CPU**: luồng `loop {}` chạy trước,
+/// nên dòng `spin alive` chỉ xuất hiện nếu ngắt timer **cắt lượt thật**.
+fn log_spin() {
+    let config = ThreadConfig {
+        cspace: 20,
+        vspace: CAP_SELF_VSPACE,
+        ipc_frame: CAP_BUF_FRAME,
+        ipc_va: DATA_FRAME_VA,
+        priority: 0,
+    };
+    // Phiên `KernelThreads` **mới**: cùng cap TCB dự phòng, trạng thái khe sạch (luồng trước đã
+    // `join`) — không đụng bảng của phiên `KT-434`.
+    let mut threads = KernelThreads::new(System, config);
+    if threads.register_tcb(0, CAP_THREAD_TCB).is_err() {
+        println_u1b!("# u1b: spin spawn kernel=missing cap=cap Tcb");
+        return;
+    }
+    match threads.spawn(spin_entry) {
+        Ok(_) => {
+            println_u1b!("# u1b: spin spawn ok loop=1 syscalls=0");
+            let mut sys = System;
+            let _ = vifast_u1b_std::thread::Syscalls::yield_now(&mut sys);
+            println_u1b!("# u1b: spin alive ok");
+        }
+        Err(ThreadError::Missing(what)) => {
+            println_u1b!("# u1b: spin spawn kernel=missing cap={}", what)
+        }
+        Err(ThreadError::Abi(code)) => {
+            println_u1b!("# u1b: spin spawn kernel=abi code={}", code)
+        }
+        Err(error) => println_u1b!("# u1b: spin spawn kernel=err name={}", error.name()),
     }
 }
 
