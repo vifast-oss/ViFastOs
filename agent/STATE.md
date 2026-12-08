@@ -14,7 +14,7 @@ Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đ�
 > Log máy (`.log`, `meta.txt`) và tên thư mục `nightly-YYYYMMDD-HHMMSS` giữ **UTC** nguyên bản (bằng chứng máy, không đổi).
 > Khung `D2-256`: Cao điểm 1 **10:00–13:00**, khe thấp điểm trưa **13:00–15:00**, Cao điểm 2 **15:00–19:00**,
 > thấp điểm chính **19:00–10:00 (+1)**, biên an toàn **09:50** & **14:50** JST.
-HEAD          : **`a17d31b`** (bố cục gốc phẳng hoàn tất sau `KT-467`; `git ls-files v2/` = **0**; `./bin/vifast` + wrapper `./bin/v2`).
+HEAD          : **`79420a03`** (bố cục gốc phẳng; `KT-468` DONE — khép Giai đoạn 4.5 7/7).
 PUSH          : đồng bộ `origin/main` (tag `archive/journal-pre-kt425` đã push).
 KẾ HOẠCH      : **CHẶNG ĐƯỜNG HIỆN TẠI (`D2-321`/`D2-322`, 100 % PRE-APPROVED, 0 GitHub Actions, 0 nới ngưỡng)**:
                 - **🎉 ĐÃ KHÉP 100 %**: Đại tu Chặng 0–3 (`80/80 DONE`), Hậu-Đại-tu (`21/21 DONE`), **Giai đoạn 4 (`8/8 DONE` — `KT-449`/`KT-451` Mức D đầy đủ `@68067e63`)**, cùng **3 task Đợt 1 cũ (`KT-455` fastpath, `KT-457` a64 bitmap+R1, `KT-459` x64 mốc 2b `sched2b.rs`) ĐÃ `DONE` (`D2-322`)**!
@@ -25,12 +25,12 @@ KẾ HOẠCH      : **CHẶNG ĐƯỜNG HIỆN TẠI (`D2-321`/`D2-322`, 100 % P
                   · **Đợt 3a (3 slot `0 %` chồng tệp)**: **`KT-473`** (xoá `proc_rt::turn()` demo, SMP U-mode thật 2–4 hart + TLB shootdown IPI!) ∥ **`KT-474`** (driver/UART chạy theo ngắt thật `IrqHandler → Notification::Wait`, cắt > 90 % busy-poll!) ∥ **`KT-456`** (`Retype(IOSpace)` + DMA `virtio-iommu` thật trên `product-general`).
                   · **Đợt 3b Chốt Core**: **`KT-475`** (`BootInfo`/DTB động + `General` cấp phát động theo RAM `-m 128M/256M/512M`) → **Mức D đầy đủ (`nightly --all` + T2)** chốt Core Production Ready!
                 - **3️⃣ Giai đoạn 6 — ĐA KIẾN TRÚC & PHẦN CỨNG (CHỈ CÒN 3 TASK, nối sau `KT-475`)**: **`KT-458`** (`a64` `namesrv` EL0) ∥ **`KT-461`** (UEFI 64-bit Long Mode `e_entry` OVMF) → **`KT-460`** (`x64` 2c `ipc2c.rs` + Mức D đầy đủ).
-CỔNG          : **T2 `87/87 PASS @ea43a1ff`** (980 s, bố cục gốc phẳng); độc lập tại `a17d31b`: `B1.1 0/0/2/stale=0`, `check-boot-abi 0 EP_* / 516 tệp`, `R5 0 vi phạm / 85 tệp`, `mutants --lint 41/60/60/0`, `check-no-v2-prefix files=968 hits=0`, `verify-numbers ok=5 fail=0`, `git ls-files v2/ == 0`. Bằng chứng ảnh/soak cũ mất hiệu lực do `VBREV_ALGO kt134-v6` → chạy mới ở `KT-468`.
+CỔNG          : **Mức D đầy đủ trên `VBREV kt134-v6` PASS**: L1-full 1.436 s, Miri 1.769 s (28/28), đột biến **41/41** 3.514 s, soak 4 profile + 3 ảnh PASS; **T2 87/87 `@ea43a1ff`**; `check` 52/52; `verify-numbers ok=5`; lint 0 lỗi.
 KIẾN TRÚC     : (1) **5 tầng + Lõi Kép + Bố cục gốc phẳng**: `StaticStore` `181.424 B` (Mission) + `UntypedStore` `635.088 B` (General), `v2/` = 0 tệp, **0 GitHub Actions**;
                 (2) **Đích `D2-321`/`D2-322`**: Mức D-Core nhanh (`~65–75 phút` sau `KT-476`) + **Lõi kernel chạy thật 100 %** (tái chế slot 0 cạn, `O(1)`, fastpath đã có, preemptive SMP đa nhân, cách ly lỗi không PANIC, driver IRQ thật, DMA IOMMU thật, RAM/DTB động) → hoàn thiện nốt 3 task đa kiến trúc `a64`/`x64`/UEFI.
-TASK          : **478 task** — **DONE (464 task)** / **1 READY (`KT-468`)** / **13 BLOCKED thuần DAG** (**0 `REVIEW`**, **0 lỗi `agentctl lint --strict-state`**).
-ĐANG CHẠY    : `KT-468` — đã xong kiểm toán gốc (`JOURNAL/kt468-kiem-toan-goc.md`) + báo cáo A/B (`reports/KT-468-do-luong-cong.md`); chờ chạy **Mức D đầy đủ (`./bin/vifast nightly --all` + T2)** trong **Cao điểm 1 Thứ 3 (`10:00–13:00 JST`)** trên `VBREV_ALGO kt134-v6` + cập nhật `README.md` → chốt `DONE`.
+TASK          : **478 task** — **DONE (465 task)** / **0 READY** / **13 BLOCKED** (**0 `REVIEW`**); Giai đoạn 4 = 8/8, Giai đoạn 4.5 = **7/7** DONE.
+ĐANG CHẠY    : **Giai đoạn 5 Đợt 1** — mở `KT-469` ∥ `KT-470` ∥ `KT-476` (3 slot worktree, 0 chồng tệp).
 MÁY (sim)     : `size_of::<Machine<StaticStore, TestObserver>>()` = **181.424 B** (`PARTS=32`, `scalars=311`, `padding=1`, dư **3.408 B** dưới trần KT-312 `184.832 B` / pin D2-84 `196.608 B`); `Machine<UntypedStore, NoopObserver>` = **635.088 B** ≤ `655.360 B` (`GENERAL_MAX_MAPPINGS=256`, `GENERAL_MAX_UNTYPEDS=16`, `HartSched` `1025` ô).
-CHẠY NẶNG     : **Mức D đầy đủ** (có Soak 4 profile N đầy) hẹn **10:00 JST (`01:00 UTC`)** cho `KT-468` (lập nền `VBREV_ALGO kt134-v6`); từ Đợt 1 Core (`15:00 JST`) dùng **Mức D-Core** (`--core`, bỏ 42m soak theo `D2-314`; chỉ chạy lại Soak 4 profile ở mốc `KT-475` và `KT-460`).
+CHẠY NẶNG     : Mức D đầy đủ đã xong trên `VBREV kt134-v6`; từ nay batch lõi dùng Mức D-Core (`nightly --core` + T2), Mức D đầy đủ chỉ ở `KT-475`/`KT-460` (`D2-322`).
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===
 ```
