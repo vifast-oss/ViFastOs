@@ -397,6 +397,32 @@ check_positive() {
         good "netsrv: net_irq_wakes=$net_wakes > 0"
     fi
     has "$log" '^# net: irq_stats .*ack_err=0 ' && good "netsrv: 0 lỗi Ack" || bad "netsrv: ack_err phải 0"
+    # **`KT-474d`** (`D2-335`) — **pre-check `used->idx` trước khi arm cửa sổ ngắt**: request đã
+    # hoàn tất (TX của virtio-net xong đồng bộ trong lần ghi notify; RX đã nằm trong `used` với
+    # `ISR` đã bị lần `Ack` trước xoá) **không** được chặn trên `Notification`; pha nạp vì thế
+    # **0** lần thức bằng `deadline_signal`. Số đo A/B nguyên văn (cùng runner, cùng máy):
+    # trước vá `waits=12 irq_timeouts=6 precheck=0`, `# product net irq: windows=12 got=6
+    # deadlines=6`; sau vá `waits=5 irq_timeouts=0 precheck=7`, `windows=5 got=5 deadlines=0`
+    # (log: `agent/JOURNAL/kt474d-impl.md`).
+    local net_pre
+    net_pre="$(LC_ALL=C sed -n 's/^# net: irq_stats .*precheck=\([0-9][0-9]*\).*$/\1/p' "$log" | head -1)"
+    if [ -z "$net_pre" ]; then
+        bad "netsrv: không đọc được precheck (KT-474d)"
+    elif [ "$net_pre" -le 0 ]; then
+        bad "netsrv: precheck=$net_pre phải > 0 (used->idx pre-check trước khi arm)"
+    else
+        good "netsrv: precheck=$net_pre > 0 (request hoàn tất trước khi arm — KT-474d)"
+    fi
+    if has "$log" '^# product net irq: windows=[0-9][0-9]* got=[0-9][0-9]* deadlines=0 '; then
+        good "netsrv: 0 lần thức bằng deadline ở pha nạp (KT-474d)"
+    else
+        bad "netsrv: pha nạp phải 0 deadline (KT-474d — pre-check used->idx)"
+    fi
+    # **`KT-474d`** — bỏ arm **không** được đổi đường dữ liệu: DHCP/ping/TCP của `netsrv` vẫn
+    # in đúng bằng chứng byte như trước vá (A/B trong `agent/JOURNAL/kt474d-impl.md`).
+    has "$log" '^# net: dhcp ip=10\.0\.2\.15 ' && good "netsrv: DHCP vẫn cấp lease 10.0.2.15" || bad "netsrv: DHCP phải in ip=10.0.2.15"
+    has "$log" '^# net: ping 10\.0\.2\.2 ok n=1 sent=1 ' && good "netsrv: ping slirp vẫn đúng (n=1 sent=1)" || bad "netsrv: ping phải ok n=1 sent=1"
+    has "$log" '^# net: tcp connect 10\.0\.2\.2:45678 state=closed .* send=15 ' && good "netsrv: TCP vẫn gửi đủ 15 byte" || bad "netsrv: TCP phải gửi 15 byte"
     local uart_wakes
     uart_wakes="$(LC_ALL=C sed -n 's/^# uart: .*notify_wakes=\([0-9][0-9]*\).*$/\1/p' "$log" | head -1)"
     if [ -z "$uart_wakes" ]; then

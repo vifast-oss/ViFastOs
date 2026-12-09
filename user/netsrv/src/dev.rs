@@ -507,6 +507,11 @@ pub struct SysClock {
     wakes: u32,
     /// **`KT-474c`** — số lần `Notification.Wait` thức bởi **deadline timer notification**.
     timeouts: u32,
+    /// **`KT-474d`** (`D2-335`) — số lần đã **arm** nhưng request **hoàn tất trước** lần đọc
+    /// đồng hồ đầu ⇒ không chờ: pre-check `used->idx` của engine đã trả kết quả ngay (không mở
+    /// cửa sổ ngắt, không thể cạn hạn `deadline_signal`). Đếm ở [`Self::disarm`] khi cờ arm còn
+    /// nguyên — đây là phép **đo** A/B của `KT-474d` (trước: 0; sau: > 0).
+    prechecks: u32,
 }
 
 impl SysClock {
@@ -519,6 +524,7 @@ impl SysClock {
             woke: false,
             wakes: 0,
             timeouts: 0,
+            prechecks: 0,
         }
     }
 
@@ -557,8 +563,15 @@ impl SysClock {
 
     /// **`KT-474c`** — bỏ mốc arm chưa tiêu (request thoát sớm: frame sai/`NotReady` trước lần
     /// `now()` đầu) — tránh lần đọc đồng hồ **kế tiếp** chặn oan trên `Notification`.
+    ///
+    /// **`KT-474d`** — nếu cờ còn nguyên khi kết thúc request nghĩa là engine **đã** pre-check
+    /// `used->idx` thấy request hoàn tất và trả ngay: đếm vào [`Self::irq_prechecks`] (bằng chứng
+    /// "không arm khi request đã xong").
     pub fn disarm(&mut self) {
-        self.armed = false;
+        if self.armed {
+            self.armed = false;
+            self.prechecks = self.prechecks.saturating_add(1);
+        }
     }
 
     /// Số lần thức bởi ngắt thật.
@@ -569,6 +582,12 @@ impl SysClock {
     /// Số lần thức bởi deadline của kernel (phải 0 ở đường I/O bình thường).
     pub const fn irq_timeouts(&self) -> u32 {
         self.timeouts
+    }
+
+    /// **`KT-474d`** — số request đã **hoàn tất trước khi arm** (engine pre-check `used->idx`
+    /// ⇒ không gọi `now()` ⇒ không chờ, không mở cửa sổ ngắt). `0` trên ảnh không bind ngắt.
+    pub const fn irq_prechecks(&self) -> u32 {
+        self.prechecks
     }
 }
 
@@ -973,6 +992,12 @@ impl Netsrv {
         self.clock.irq_timeouts()
     }
 
+    /// **`KT-474d`** — số request đã hoàn tất **trước** khi arm (`used->idx` pre-check của
+    /// engine) ⇒ không chờ/không sinh cửa sổ ngắt. Bằng chứng A/B của `KT-474d`.
+    pub const fn irq_prechecks(&self) -> u32 {
+        self.clock.irq_prechecks()
+    }
+
     /// Số `Ack` (unmask) thành công.
     pub const fn irq_acks(&self) -> u32 {
         self.irq_acks
@@ -1113,6 +1138,34 @@ mod tests {
         );
         assert_eq!(NetsrvError::Startup("reset").name(), "Startup");
         assert_eq!(NetsrvError::Startup("reset").detail(), "reset");
+    }
+
+    /// **`KT-474d`** (`D2-335`) — bộ đếm pre-check: chỉ đếm lần **arm còn nguyên** khi request
+    /// kết thúc (engine đã thấy `used->idx` hoàn tất ⇒ không chờ); ảnh **không** bind ngắt
+    /// (`wait = None`) không bao giờ arm nên `precheck = 0` (đường `net-no-irq`).
+    #[test]
+    fn kt474d_precheck_dem_arm_chua_tieu() {
+        let mut bound = SysClock::new();
+        bound.set_irq_wait(|| true);
+        bound.arm();
+        assert!(bound.has_irq());
+        bound.disarm();
+        assert_eq!(
+            bound.irq_prechecks(),
+            1,
+            "request xong trước lần now() ⇒ arm bị bỏ ⇒ +1 (không chờ, không cửa sổ)"
+        );
+        assert_eq!(bound.irq_wakes(), 0, "pre-check không phải ngắt thật");
+        assert_eq!(bound.irq_timeouts(), 0, "pre-check không phải deadline");
+
+        let mut poll_only = SysClock::new();
+        poll_only.arm();
+        poll_only.disarm();
+        assert_eq!(
+            poll_only.irq_prechecks(),
+            0,
+            "không bind ngắt ⇒ không arm ⇒ không đếm (ca âm net-no-irq)"
+        );
     }
 
     /// Mã lỗi ABI chỉ có khi lỗi đến từ invocation — lấy từ spec, không chép số.
