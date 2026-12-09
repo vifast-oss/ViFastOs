@@ -8,7 +8,9 @@
 #     hộp thư IPI, cộng **KT-338b** — TAP **36..41** (`vifast-core::Machine` + IPC từ EL0 qua
 #     `svc #0`) và ca âm **(z)** "thiếu dòng `# core ipc:`", cộng **KT-339** — TAP **42..44**
 #     (`procsrv`/`shell`/`echo` **cùng nguồn Rust** chạy EL0 trên aarch64, IPC buffer 8 MR) và
-#     ca âm **(aa)** "thiếu dòng `# k5 echo:`" ⇒ **44 TAP**, **27 ca âm**.
+#     ca âm **(aa)** "thiếu dòng `# k5 echo:`" ⇒ **44 TAP**, **27 ca âm**. **`KT-458`** (mốc 3
+#     parity aarch64) thêm TAP **39** (`namesrv` U-mode thật) + **2 ca âm** (nhãn TAP 39 sai;
+#     cap client mất `RIGHT_GRANT`) ⇒ **39 TAP**, **29 ca âm**.
 # Cộng **hộp thư IPI bitmask dùng chung** (D2-244 tầng 1): dòng `# ipi: mailbox posted=… coalesced=…
 # sent=… drained=… empty=0 sgi=0 target=1` là bằng chứng **máy kiểm** rằng SGI của aarch64 đã đi
 # qua `vifast_plat_common::ipi::IpiMailbox` (thay vì chỉ đếm IPI).
@@ -266,7 +268,11 @@ EXPECT_MARKER="${EXPECT_MARKER:-# viFastOs aarch64: boot ok}"
 # `InvalidCapability` (mã 1), (b) `Call` tới `Endpoint` **chưa bind** ⇒ core **chặn**
 # `BlockedOnSend{call=1}`, không PANIC; `src/ipc2c.rs` + `user/programs/ipc_{client,server}.rs`)
 # ⇒ 37 → **38 TAP**. Số TAP **chỉ tăng**, không đổi số của TAP cũ.
-EXPECT_TESTS="${EXPECT_TESTS:-38}"
+# **`KT-458`** (`D2-318`/`D2-321`/`D2-323`, mốc 3 parity aarch64): 38 → **39** — TAP cuối là
+# `ns: register lookup cap + ipc`: `namesrv` U-mode **thật** (`user/namesrv/lib.rs` +
+# `user/programs/namesrv_qemu.rs`, **0 dòng sửa**) chạy EL0 trên aarch64; `ns.register` →
+# `ns.lookup` trả cap `Endpoint` thật có `RIGHT_GRANT` → client `Call` tới server thật.
+EXPECT_TESTS="${EXPECT_TESTS:-39}"
 # **KT-339** — feature của ảnh **kiểm**: mặc định `ktest`; đột biến đặt
 # `KTEST_FEATURES="ktest,mut-info-x1"` (hai đột biến bắt buộc của KT-339) để cùng một runner
 # chứng minh TAP mới **ĐỎ** — không cần script QEMU thứ hai (một đường boot duy nhất).
@@ -1163,6 +1169,76 @@ check_ipc2c() {
     return "$bad"
 }
 
+# ---------------------------------------------------------------- kiểm dòng `# ns:` (KT-458)
+#
+# Mốc 3 parity aarch64 (`D2-318`/`D2-321`/`D2-323`) không chỉ cần `ok 39`: bằng chứng
+# **kernel-side** phải có (cut-and-paste từ `Machine`, không tin lời U-mode):
+#
+#   `# ns: load procs=3 … namesrv=0x…+…p server=… client=… ok=1`
+#       ba ELF được **nạp thật** bằng loader chung (cùng nguồn `user/namesrv/` +
+#       `user/programs/namesrv_qemu.rs` — **0 dòng sửa**).
+#   `# ns: rig … caps_ok=1 distinct=1 … ok=1`
+#       rig có `NS_EP` + `Endpoint` dịch vụ + hai `Reply` + ba TCB + ba CSpace **riêng**.
+#   `# ns: ranges … used=8 max=8 ok=1`
+#       `MAX_USER_RANGES` **không bị nới**: dải `ipc2c` đã chết được trả lại, ba dải mới tái dùng.
+#   `# ns: register name=srv ep=48 ok=1 cap=ok` + `# ns: lookup name=srv ep=48 ok=1 cap=ok`
+#       chính `namesrv_qemu.rs` in ra sau khi dịch vụ giữ cap (`CNode.Move` 13→48) và trả cap.
+#   `# ns: umode procs=3 … register=1 lookup=1 cap_ns=1 cap_cli=1 grant_ns=1 grant_cli=1
+#      same_obj=1 ipc_call=1 ipc_mr=42 client_exit=43 server_exit=0 … ok=1`
+#       dòng chính: cap `cn_ns[48]` và cap trong **window client** cùng `ObjId`, `ty=Endpoint`,
+#       `alive`, `rights & RIGHT_GRANT`; `Call` của client trên **chính cap vừa nhận** có
+#       `endpoint_last_mr = 42`; client thoát bằng `42+1` **và** server thoát 0 — hai nguồn độc
+#       lập cho cùng một vòng `Call`/`Recv`/`Reply`.
+#   `ok 39 - ns: register lookup cap + ipc`
+#       nhãn TAP cuối **đích danh** (cùng số nhưng nhãn khác ⇒ ĐỎ).
+check_ns3() {
+    local log="$1" bad=0 n line want
+    n="$(grep -cE '^# ns: load procs=3 .*namesrv=0x[0-9a-f]+[+][0-9]+p server=0x[0-9a-f]+[+][0-9]+p client=0x[0-9a-f]+[+][0-9]+p .*ok=1$' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# ns: load procs=3 … ok=1' xuất hiện ${n:-0} lần, cần đúng 1 (KT-458)"
+        bad=1
+    fi
+    n="$(grep -cE '^# ns: rig procs=3 .*caps_ok=1 distinct=1 .*ok=1$' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# ns: rig procs=3 … caps_ok=1 distinct=1 … ok=1' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
+    n="$(grep -cE '^# ns: ranges .*used=8 max=8 ok=1$' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# ns: ranges … used=8 max=8 ok=1' xuất hiện ${n:-0} lần, cần đúng 1 (không nới MAX_USER_RANGES)"
+        bad=1
+    fi
+    for want in '# ns: register name=srv ep=48 ok=1 cap=ok' '# ns: lookup name=srv ep=48 ok=1 cap=ok'; do
+        n="$(grep -Fxc "$want" "$log" || true)"
+        if [ "${n:-0}" -ne 1 ]; then
+            echo "# dòng '$want' xuất hiện ${n:-0} lần, cần đúng 1 (dịch vụ giữ/trả cap thật)"
+            bad=1
+        fi
+    done
+    n="$(grep -cE '^# ns: umode procs=3 ' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# ns: umode procs=3 …' xuất hiện ${n:-0} lần, cần đúng 1 (KT-458)"
+        bad=1
+    fi
+    line="$(grep -E '^# ns: umode procs=3 ' "$log" || true)"
+    for want in "register=1" "lookup=1" "cap_ns=1" "cap_cli=1" "grant_ns=1" "grant_cli=1" \
+        "same_obj=1" "ipc_call=1" "ipc_mr=42" "client_exit=43" "server_exit=0" "ok=1"; do
+        case "$line" in
+            *"$want"*) ;;
+            *)
+                echo "# dòng '# ns: umode' không có '$want'"
+                bad=1
+                ;;
+        esac
+    done
+    n="$(grep -Fxc 'ok 39 - ns: register lookup cap + ipc' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng 'ok 39 - ns: register lookup cap + ipc' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
+    return "$bad"
+}
+
 # ---------------------------------------------------------------- kiểm dòng `# pci:` (KT-273)
 # Ba dòng **bằng chứng PCI** — đây là phần "ECAM map đúng + BAR gán rồi đọc lại" của KT-273:
 #
@@ -1810,6 +1886,7 @@ check_log() {
     check_ramdisk "$log" || bad=1
     check_sched2b "$log" || bad=1
     check_ipc2c "$log" || bad=1
+    check_ns3 "$log" || bad=1
     check_pci "$log" || bad=1
     check_wx "$log" || bad=1
     check_core "$log" || bad=1
@@ -2299,6 +2376,44 @@ selftest_negative() {
         fails=$((fails + 1))
     else
         echo "ok $n - ca âm (jj): cùng VA ⇒ cùng PA (một bảng trang) ⇒ ĐỎ ($(head -1 "$tmp/jj.out"))"
+    fi
+
+    # (kk) **`KT-458`** — xoá dòng `ok 39 - ns: register lookup cap + ipc`: plan `1..39` +
+    # **đủ** 39 dòng `ok` (thay bằng một ca khác) và mọi dòng `# ns:` cũ vẫn còn, nhưng nhãn TAP
+    # cuối **đích danh** vắng ⇒ `check_ns3` phải ĐỎ. Ca này chứng minh TAP 39 **có răng**.
+    n=$((n + 1))
+    cases=$((cases + 1))
+    sed 's/^ok 39 - ns: register lookup cap + ipc$/ok 39 - ca 39/' "$good" >"$tmp/kk.log" 2>/dev/null || true
+    if ! grep -q '^ok 39 - ca 39$' "$tmp/kk.log"; then
+        echo "not ok $n - ca âm (kk): KHÔNG đột biến được nhãn TAP 39"
+        fails=$((fails + 1))
+    elif check_log "$tmp/kk.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/kk.out" 2>&1; then
+        echo "not ok $n - ca âm (kk): nhãn TAP 39 sai mà kiểm vẫn XANH"
+        fails=$((fails + 1))
+    elif ! grep -qF "ok 39 - ns: register lookup cap + ipc" "$tmp/kk.out"; then
+        echo "not ok $n - ca âm (kk): ĐỎ nhưng KHÔNG phải lý do nhãn TAP 39 ($(head -1 "$tmp/kk.out"))"
+        fails=$((fails + 1))
+    else
+        echo "ok $n - ca âm (kk): nhãn TAP 39 sai ⇒ ĐỎ ($(head -1 "$tmp/kk.out"))"
+    fi
+
+    # (ll) **`KT-458`** — đổi `grant_cli=1` thành `grant_cli=0`: cap client nhận vẫn là
+    # `Endpoint` cùng `ObjId`, nhưng **mất `RIGHT_GRANT`** ⇒ `check_ns3` phải ĐỎ. Đây là bằng
+    # chứng `RIGHT_GRANT` **được đo** (không phải nhãn tự khai của U-mode).
+    n=$((n + 1))
+    cases=$((cases + 1))
+    sed 's/ grant_cli=1 / grant_cli=0 /' "$good" >"$tmp/ll.log" 2>/dev/null || true
+    if ! grep -q ' grant_cli=0 ' "$tmp/ll.log"; then
+        echo "not ok $n - ca âm (ll): KHÔNG đột biến được 'grant_cli=1'"
+        fails=$((fails + 1))
+    elif check_log "$tmp/ll.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/ll.out" 2>&1; then
+        echo "not ok $n - ca âm (ll): mất RIGHT_GRANT mà kiểm vẫn XANH"
+        fails=$((fails + 1))
+    elif ! grep -qF "grant_cli=1" "$tmp/ll.out"; then
+        echo "not ok $n - ca âm (ll): ĐỎ nhưng KHÔNG phải lý do 'grant_cli=1' ($(head -1 "$tmp/ll.out"))"
+        fails=$((fails + 1))
+    else
+        echo "ok $n - ca âm (ll): cap client mất RIGHT_GRANT ⇒ ĐỎ ($(head -1 "$tmp/ll.out"))"
     fi
 
     NEG_CASES=$cases

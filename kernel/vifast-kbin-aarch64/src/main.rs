@@ -173,6 +173,12 @@ mod ipc2c;
 /// `Endpoint`/`Reply`/2 CSpace/2 TCB. Hành vi giữ nguyên 100 % — chỉ đổi chỗ khai báo.
 #[cfg(feature = "ktest")]
 mod ipc2c_setup;
+/// **`KT-458`** (`D2-318`/`D2-321`/`D2-323`) — pha **`namesrv` U-mode thật** trên aarch64 (TAP 39):
+/// ba tiến trình EL0 (dịch vụ + server + client) dùng chung nguồn `user/namesrv/` +
+/// `user/programs/namesrv_qemu.rs` (**0 dòng sửa**); `register` → `lookup` trả cap `Endpoint`
+/// thật có `RIGHT_GRANT` → client `Call` tới server thật. Xem `ns3.rs`.
+#[cfg(feature = "ktest")]
+mod ns3;
 
 /// **KT-412** (`D2-259` mục 6) — bộ ca **SMP dùng chung** (`vifast_ktest::smp_suite`, TAP 47..49)
 /// trên `Machine` thật của ảnh: `set_harts(n)` từ `BootInfo`, 4 hart preemptive, luật đọc
@@ -477,7 +483,11 @@ pub(crate) fn vector_base() -> u64 {
 /// trình EL0 **độc lập**: VSpace + `ASID` + CSpace + TCB riêng, chuyển `TTBR0`/`ASID` **thật**,
 /// `Call`/`Recv`/`Reply` qua `Endpoint` của core; xem `ipc2c.rs`). Số TAP **chỉ tăng**, không đổi
 /// số của TAP cũ.
-pub const TAP_TESTS: usize = 38;
+/// **`KT-458`** (`D2-318`/`D2-321`/`D2-323`, mốc 3 parity aarch64): 38 → **39** — TAP cuối là
+/// `ns: register lookup cap + ipc` (`namesrv` U-mode **thật** + `register`→`lookup` trả cap
+/// `Endpoint` có `RIGHT_GRANT` + client `Call` tới server thật; xem `ns3.rs`). Số TAP **chỉ
+/// tăng**, không đổi số của TAP cũ.
+pub const TAP_TESTS: usize = 39;
 
 /// In một dòng TAP `ok N - <tên>` / `not ok N - <tên>`; trả `ok`.
 ///

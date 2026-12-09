@@ -200,7 +200,14 @@ P_DEN=1000
 # hạ tầng chết: `NET_IN_IMAGE=0`. Khi aarch64 có dịch vụ net U-mode (task parity) ⇒ đặt lại 1 và
 # khôi phục nguyên vẹn 3 khẳng định (không nới ngưỡng, chỉ bật lại kiểm).
 NET_IN_IMAGE=0
-TAP_TESTS=38   # **`KT-453`** (`D2-314`, mốc **2c** parity aarch64) — 37 → **38**: TAP cuối
+TAP_TESTS=39   # **`KT-458`** (`D2-318`/`D2-321`/`D2-323`, mốc 3 parity aarch64) — 38 → **39**:
+               # TAP cuối `ns: register lookup cap + ipc` (`namesrv` U-mode **thật** — cùng
+               # `user/namesrv/lib.rs` + `user/programs/namesrv_qemu.rs`, **0 dòng sửa** —
+               # `ns.register` → `ns.lookup` trả cap `Endpoint` thật có `RIGHT_GRANT` → client
+               # `Call` tới server thật; `src/ns3.rs`). Khớp `1..39` của ảnh
+               # (`vifast-kbin-aarch64/src/main.rs::TAP_TESTS`) và `EXPECT_TESTS` của
+               # `run-aarch64.sh`; `lib/tap-parity.sh` khoá chéo `soak==run==kbin`.
+# **`KT-453`** (`D2-314`, mốc **2c** parity aarch64) — 37 → **38**: TAP cuối
                # `umode: ipc two procs` (**hai tiến trình EL0 độc lập**: VSpace + `ASID` +
                # CSpace + TCB **riêng**, chuyển `TTBR0`/`ASID` **thật** giữa hai bảng trang;
                # cùng VA `0x71A0_0000` nhưng **khác PA**; `Call`/`Recv`/`Reply` qua `Endpoint`
@@ -724,6 +731,37 @@ check_boot_log() {
         bad=1
     }
 
+    # **`KT-458`** (mốc 3 parity aarch64) — `namesrv` U-mode thật: `register`→`lookup`→IPC.
+    n="$(grep -cE '^# ns: umode procs=3 ' "$log" || true)"
+    [ "${n:-0}" -eq 1 ] || {
+        echo "# dòng '# ns: umode procs=3 …' xuất hiện ${n:-0} lần, cần đúng 1 (KT-458)"
+        bad=1
+    }
+    line="$(grep -E '^# ns: umode procs=3 ' "$log" || true)"
+    for want in "register=1" "lookup=1" "cap_ns=1" "cap_cli=1" "grant_ns=1" "grant_cli=1" \
+        "same_obj=1" "ipc_call=1" "ipc_mr=42" "client_exit=43" "server_exit=0" "ok=1"; do
+        case "$line" in
+            *"$want"*) ;;
+            *)
+                echo "# dòng '# ns: umode' không có '$want'"
+                bad=1
+                ;;
+        esac
+    done
+    n="$(grep -Fxc 'ok 39 - ns: register lookup cap + ipc' "$log" || true)"
+    [ "${n:-0}" -eq 1 ] || {
+        echo "# dòng 'ok 39 - ns: register lookup cap + ipc' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    }
+
+    # **`KT-458`** — hai ca âm: thiếu dòng `ok 39` (hợp đồng TAP mới có răng) và mất
+    # `grant_cli=1` (cap nhận mất `RIGHT_GRANT` ⇒ dòng bằng chứng của mốc 3 phải ĐỎ).
+    grep -v -x -F 'ok 39 - ns: register lookup cap + ipc' "$good" >"$tmp/n39.log" || true
+    neg "thiếu 'ok 39 - ns: register lookup cap + ipc'" "$tmp/n39.log"
+
+    sed 's/ grant_cli=1 / grant_cli=0 /' "$good" >"$tmp/g39.log" || true
+    neg "cap client mất RIGHT_GRANT (grant_cli=0)" "$tmp/g39.log"
+
     # (6) không PANIC nào (in cả dòng thụt đầu dòng — fail-closed).
     n="$(grep -cE '^[[:space:]]*PANIC' "$log" || true)"
     [ "${n:-0}" -eq 0 ] || {
@@ -752,7 +790,7 @@ selftest() {
     good="$tmp/good.log"
     cat >"$good" <<'EOF'
 TAP version 13
-1..38
+1..39
 # conf image: build=0123456789abcdef text=37044
 ok 1 - pl011: init sequence applied
 ok 2 - vector: 16 slots, VBAR_EL1 installed
@@ -890,7 +928,14 @@ ok 37 - umode: shell resume after run
 # umode: ipc exit proc=b tcb=65 code=0 state=Inactive done=1 ok=1
 # umode: ipc procs=2 asid_a=1 asid_b=2 ttbr0_a=0x10000401b5000 ttbr0_b=0x20000401e6000 ttbr0_diff=1 same_va=0x71a00000 pa_a=0x401ee000 pa_b=0x401ea000 pa_diff=1 cs_a=68 cs_b=69 cs_distinct=1 tcb_a=64 tcb_b=65 neg=1 unbound=1 recv=1 puts_a=1 puts_b=1 ranges_freed=3 ranges_used=6 ranges_max=8 req=42 call=ok reply=43 exit_a=43 exit_b=0 switch=3 ok=1
 ok 38 - umode: ipc two procs
-# sched: done tasks=2 run=Done shell=Done chain=1 tap36=1 tap37=1 ipc=1 tap38=1 ok=1
+# ns: load procs=3 namesrv=0x71e01694+6p server=0x71c00000+2p client=0x72200000+2p stack=1p each ok=1
+# ns: rig procs=3 ep_ns=72 ep_srv=73 reply_ns=74 reply_srv=75 tcb_ns=79 tcb_srv=80 tcb_cli=81 cs_ns=76 cs_srv=77 cs_cli=78 cs_slots=56/32 ns_ep_slot=28 srv_ep_slot=2 ipc_va=0x70002000 caps_ok=1 distinct=1 rig_bytes=8192 frames=110->112/128 ok=1
+# ns: ranges before=6 freed_ipc=1 registered=3 used=8 max=8 ok=1
+# ns: register name=srv ep=48 ok=1 cap=ok
+# ns: lookup name=srv ep=48 ok=1 cap=ok
+# ns: umode procs=3 ep_ns=72 ep_srv=73 cs_ns=76 cs_srv=77 cs_cli=78 ns_recv=2 register=1 lookup=1 cap_ns=1 cap_cli=1 grant_ns=1 grant_cli=1 same_obj=1 ipc_call=1 ipc_mr=42 client_exit=43 server_exit=0 switch=11 ranges_freed=1 ranges_used=8 ranges_max=8 frames=112/128 ok=1
+ok 39 - ns: register lookup cap + ipc
+# sched: done tasks=2 run=Done shell=Done chain=1 tap36=1 tap37=1 ipc=1 tap38=1 ns=1 tap39=1 ok=1
 # shell: invariants=1
 # viFastOs aarch64: boot ok
 # viFastOs aarch64: halt

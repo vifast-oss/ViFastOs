@@ -572,6 +572,36 @@ fn enter_or_restore(index: usize, first: bool, console: &mut Console) -> ! {
     restore(index, console)
 }
 
+/// **`KT-458`** — đưa `TTBR0`/`ASID` về VSpace **ảnh** (dùng cho pha `namesrv` chạy **sau**
+/// pha IPC): pha 2c kết thúc với `TTBR0` = bảng B của server, nên pha sau phải chuyển lại và
+/// **đọc lại từ phần cứng** để chứng minh bảng đang hoạt động đúng là bảng ảnh.
+pub(crate) fn activate_image(console: &mut Console) -> bool {
+    let root = ROOT_A.load(Ordering::Acquire);
+    let asid = ASID_A.load(Ordering::Acquire) as VSpaceId;
+    if root == 0 {
+        let _ = writeln!(console, "# ns: ttbr0-image fail root=0 (ipc2c chưa nạp)");
+        return false;
+    }
+    if let Err(error) = activate_low(root, asid) {
+        let _ = writeln!(
+            console,
+            "# ns: ttbr0-image fail err={error:?} root=0x{root:x}"
+        );
+        return false;
+    }
+    let raw = asm::read_ttbr0_el1();
+    let baddr = raw & TTBR_BADDR_MASK;
+    let read_asid = ((raw & TTBR_ASID_MASK) >> TTBR_ASID_SHIFT) as VSpaceId;
+    TTBR0_A.store(raw, Ordering::Release);
+    let ok = baddr == root && read_asid == asid;
+    let _ = writeln!(
+        console,
+        "# ns: ttbr0-image root=0x{root:x} asid={asid} ttbr0=0x{raw:x} asid_read={read_asid} ok={}",
+        u8::from(ok),
+    );
+    ok
+}
+
 /// Chọn tiến trình kế: ưu tiên TCB **`Running`** (core đã chọn sẵn), rồi **`Ready`**, rồi
 /// **`Inactive` chưa xong** (chưa chạy lần nào). Cả hai đều không chạy được ⇒ in trạng thái **có
 /// tên** rồi trả `None` (đỏ, không treo im lặng).
