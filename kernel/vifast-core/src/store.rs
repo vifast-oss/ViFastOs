@@ -72,6 +72,15 @@ use crate::vm::{
     VmObjMeta, VmTableOps, VmTables, MAX_FLUSHES as VM_MAX_FLUSHES,
     MAX_MAPPINGS as VM_MAX_MAPPINGS, MAX_UNTYPEDS as VM_MAX_UNTYPEDS,
 };
+// **`KT-475b`** (`D2-329`) — M3': hai kiểu bảng có **cửa sổ runtime** cho mô hình General
+// (`CappedTable`/`CappedVm`, xem `store_caps.rs`); Mission giữ `Table`/`VmTables` hằng.
+//
+// Khai module con bằng `#[path]` **tại đây** (không phải `lib.rs`) để `KT-475b` không chạm
+// `lib.rs` — checker API-boundary (KT-241) fail-closed khi `lib.rs` bẩn, và Agent 2 **không**
+// được commit (A1-177/A1-180: Lead giữ quyền commit).
+#[path = "store_caps.rs"]
+pub mod store_caps;
+use self::store_caps::{CappedTable, CappedVm};
 
 /// **Bảng tĩnh** `[T; N]` có ngữ nghĩa **slice** — kiểu bảng của [`StaticStore`].
 ///
@@ -296,6 +305,19 @@ pub trait KernelStore: sealed::Sealed + Copy + Debug + Sized + 'static {
     const WAIT_BUCKETS_TAIL_EMPTY: Self::WaitBucketsTail;
     /// Xem [`Self::REGIONS_EMPTY`].
     const HARTS_EMPTY: Self::Harts;
+
+    /// **`KT-475b`** (`D2-329`, M3') — đặt **biên bảng Endpoint đang dùng thật** (suy từ RAM
+    /// khả dụng lúc boot) vào **cửa sổ runtime** của bảng Endpoint + free-list.
+    ///
+    /// Mặc định là **no-op**: Mission giữ biên hằng `MAX_ENDPOINTS`; chỉ `UntypedStore` (General)
+    /// thu cửa sổ về `endpoints_cap` mà `plat` tính bằng [`general_caps_for_ram`]. Không panic,
+    /// không cấp phát — `CappedTable::set_len` kẹp ở trần vật lý.
+    fn set_endpoint_cap(
+        _endpoints: &mut Self::Endpoints,
+        _free: &mut Self::EndpointFree,
+        _slots: usize,
+    ) {
+    }
 }
 
 /// **`ViFastOs-Mission`** — bảng tĩnh `.bss` với biên `MAX_*` của [`crate::machine`] (KT-408).
@@ -404,14 +426,18 @@ const _: () = assert!(
 
 /// Bộ biên bảng của mô hình **General** (`ViFastOs-General`) — `D2-259` mục 5.
 ///
-/// # Vì sao là **hằng biên** chứ không phải bảng cấp phát động
+/// # Vì sao là **trần hằng** + **cửa sổ runtime** (M3', `KT-475b`/`D2-329`)
 ///
 /// `Machine<S, O>` **không** giữ trường `store: S` (xem đầu tệp): `S` chỉ chọn **kiểu** bảng, và
 /// mọi bảng là trường của `Machine`. Vì vậy bảng của `S` phải dựng được bằng **`const`**
 /// (`S::*_EMPTY`) — tức là `Table<T, N>` với `N` biết lúc biên dịch. `UntypedStore` vì thế dùng
-/// **bộ biên General** rộng hơn `MAX_*` của Mission; `Machine<UntypedStore>` **lớn hơn** nhiều
-/// (≈ 0,6 MiB) và được đặt **trong RAM Untyped** qua `physmap` bởi
+/// **bộ trần General** rộng hơn `MAX_*` của Mission; `Machine<UntypedStore>` **lớn hơn** nhiều
+/// (≈ 0,72 MiB) và được đặt **trong RAM Untyped** qua `physmap` bởi
 /// `vifast-plat-common::untyped_store` + `vifast-objmem` (không nằm trong `.bss` của ảnh).
+///
+/// **`KT-475b`** — trần `N`/`MAP` là **vật lý** (phải vừa cửa sổ NOLOAD 2 MiB); **biên đang
+/// dùng thật** (`endpoints_cap`/`mappings_cap`) do [`general_caps_for_ram`] **suy từ RAM khả dụng**
+/// lúc boot và được ghi vào cửa sổ runtime của [`CappedTable`]/[`CappedVm`] (M3' thay M3).
 ///
 /// # Nợ "General chỉ lập lịch được 256 object" — **ĐÃ ĐÓNG ở `KT-448`** (`D2-314`)
 ///
@@ -420,15 +446,56 @@ const _: () = assert!(
 /// **tham số hoá** `HartSched<NEXT_LEN>`/`PerHartState<NEXT_LEN>` và lấy cỡ **qua**
 /// [`KernelStore::Harts`]: Mission `next = MAX_OBJECTS + 1 = 257` (**0 B tăng**, pin
 /// `size_of::<Machine<StaticStore>>()` = `181.424 B` giữ nguyên), General
-/// `next = GENERAL_MAX_OBJECTS + 1 = 1.025` (`Machine<UntypedStore>` ≤ `655.360 B`). Mọi `ObjId`
+/// `next = GENERAL_MAX_OBJECTS + 1 = 1.025` (`Machine<UntypedStore>` ≤ `GENERAL_MODEL_BUDGET`, M3'). Mọi `ObjId`
 /// tới `S::SCHED_NEXT − 1` vào được ready queue; ngoài miền ⇒
 /// [`crate::error::KError::NotEnoughMemory`] (fail-closed, không cắt bit, không panic).
 pub const GENERAL_MAX_OBJECTS: usize = 1024;
 /// Số cap tối đa của mô hình General (Mission: `MAX_CAPS = 512`).
 pub const GENERAL_MAX_CAPS: usize = 1024;
-/// Số mapping VSpace→Frame đồng thời của bảng VM mô hình General (Mission:
-/// [`crate::vm::MAX_MAPPINGS`] = 64) — `KT-417f`.
-pub const GENERAL_MAX_MAPPINGS: usize = 256;
+/// **M3'** — trần **vật lý** số mapping VSpace→Frame của bảng VM mô hình General (Mission:
+/// [`crate::vm::MAX_MAPPINGS`] = 64). Trần suy từ cấu hình RAM lớn nhất trong DoD `KT-475b`
+/// (`-m 512M`, xem [`GENERAL_MODEL_MAX_RAM_BYTES`]/[`GENERAL_MAPPING_RAM_BYTES`]); **biên đang
+/// dùng thật** nhỏ hơn hoặc bằng, do [`general_caps_for_ram`] suy từ RAM DTB lúc boot.
+pub const GENERAL_MAX_MAPPINGS: usize = 4096;
+/// **M3'** (`KT-475b`/`D2-329`) — RAM lớn nhất trong ba cấu hình DoD (`-m 128M/256M/512M`);
+/// trần bảng General được suy **từ chính cấu hình này**, không phải hằng chọn tay.
+pub const GENERAL_MODEL_MAX_RAM_BYTES: u64 = 512 << 20;
+/// **M3'** — một body Endpoint cho mỗi **4 MiB** RAM khả dụng (128M→32, 256M→64, 512M→128).
+pub const GENERAL_ENDPOINT_RAM_BYTES: u64 = 4 << 20;
+/// **M3'** — một ô mapping cho mỗi **128 KiB** RAM khả dụng (128M→1.024, 256M→2.048,
+/// 512M→4.096). M3 cũ (256) chỉ còn là **sàn** fail-open cho RAM nhỏ.
+pub const GENERAL_MAPPING_RAM_BYTES: u64 = 128 << 10;
+/// Sàn **biên đang dùng** khi RAM khả dụng nhỏ bất thường (giữ nguyên biên M3 cũ, không co về 0).
+pub const GENERAL_MIN_ENDPOINTS: usize = MAX_ENDPOINTS;
+/// Sàn mapping — đúng biên M3 cũ (`KT-417f`), fail-open với RAM nhỏ.
+pub const GENERAL_MIN_MAPPINGS: usize = 256;
+
+/// **M3'** (`KT-475b`/`D2-329`) — biên bảng General **suy từ RAM khả dụng thật**:
+/// `(endpoints_cap, mappings_cap)` = `(RAM / 4 MiB, RAM / 128 KiB)` kẹp vào
+/// `[sàn M3 cũ, trần vật lý]`. Hàm **thuần, `const`** — `vifast-plat-*` gọi nó với `ram_bytes()`
+/// từ DTB của lần boot (`platcfg`) rồi ghi vào cửa sổ runtime (`Machine::set_table_caps`).
+///
+/// Không đọc thời gian, không đọc MMIO: **một** công thức cho cả ảnh General lẫn test host.
+pub const fn general_caps_for_ram(usable_bytes: u64) -> (usize, usize) {
+    let e = (usable_bytes / GENERAL_ENDPOINT_RAM_BYTES) as usize;
+    let m = (usable_bytes / GENERAL_MAPPING_RAM_BYTES) as usize;
+    let e = if e < GENERAL_MIN_ENDPOINTS {
+        GENERAL_MIN_ENDPOINTS
+    } else if e > GENERAL_MAX_ENDPOINTS {
+        GENERAL_MAX_ENDPOINTS
+    } else {
+        e
+    };
+    let m = if m < GENERAL_MIN_MAPPINGS {
+        GENERAL_MIN_MAPPINGS
+    } else if m > GENERAL_MAX_MAPPINGS {
+        GENERAL_MAX_MAPPINGS
+    } else {
+        m
+    };
+    (e, m)
+}
+
 /// Số yêu cầu flush đang chờ của bảng VM mô hình General (Mission:
 /// [`crate::vm::MAX_FLUSHES`] = 16) — `KT-417f`.
 pub const GENERAL_MAX_FLUSHES: usize = 32;
@@ -440,8 +507,10 @@ pub const GENERAL_MAX_UNTYPEDS: usize = MAX_UNTYPEDS;
 pub const GENERAL_MAX_TCBS: usize = 512;
 /// Số body SchedContext tối đa của mô hình General (Mission: `MAX_SCHED_CONTEXTS = 32`).
 pub const GENERAL_MAX_SCHED_CONTEXTS: usize = 64;
-/// Số body Endpoint tối đa của mô hình General (Mission: `MAX_ENDPOINTS = 16`).
-pub const GENERAL_MAX_ENDPOINTS: usize = 16;
+/// **M3'** — trần **vật lý** số body Endpoint của mô hình General (Mission:
+/// `MAX_ENDPOINTS = 16`). Như [`GENERAL_MAX_MAPPINGS`]: **biên đang dùng thật** do
+/// [`general_caps_for_ram`] suy từ RAM khả dụng lúc boot.
+pub const GENERAL_MAX_ENDPOINTS: usize = 128;
 /// Số body Reply tối đa của mô hình General (Mission: `MAX_REPLIES = 32`).
 pub const GENERAL_MAX_REPLIES: usize = 32;
 /// Số body Notification tối đa của mô hình General (Mission: `MAX_NOTIFICATIONS = 16`).
@@ -483,7 +552,10 @@ impl KernelStore for UntypedStore {
     type Regions = Table<Region, GENERAL_MAX_UNTYPEDS>;
     type Objects = Table<Meta, GENERAL_MAX_OBJECTS>;
     type Caps = Table<Cap, GENERAL_MAX_CAPS>;
-    type Vm = VmTables<
+    // **`KT-475b`** (M3') — bảng VM General có **biên mapping runtime** (`CappedVm`): trần vật lý
+    // `4.096`, biên đang dùng suy từ RAM thật (`general_caps_for_ram`) rồi ghi bằng
+    // `Machine::set_table_caps`.
+    type Vm = CappedVm<
         GENERAL_MAX_MAPPINGS,
         GENERAL_MAX_FLUSHES,
         GENERAL_MAX_UNTYPEDS,
@@ -495,8 +567,10 @@ impl KernelStore for UntypedStore {
     type TcbFree = Table<u16, GENERAL_MAX_TCBS>;
     type Scs = Table<ScData, GENERAL_MAX_SCHED_CONTEXTS>;
     type ScFree = Table<u16, GENERAL_MAX_SCHED_CONTEXTS>;
-    type Endpoints = Table<EndpointData, GENERAL_MAX_ENDPOINTS>;
-    type EndpointFree = Table<u16, GENERAL_MAX_ENDPOINTS>;
+    // **`KT-475b`** (M3') — bảng Endpoint General có **cửa sổ runtime** (`CappedTable`): trần vật
+    // lý `128`, biên đang dùng suy từ RAM thật; free-list dùng **cùng** biên.
+    type Endpoints = CappedTable<EndpointData, GENERAL_MAX_ENDPOINTS>;
+    type EndpointFree = CappedTable<u16, GENERAL_MAX_ENDPOINTS>;
     type Replies = Table<ReplyData, GENERAL_MAX_REPLIES>;
     type ReplyFree = Table<u16, GENERAL_MAX_REPLIES>;
     type Notifications = Table<NotificationData, GENERAL_MAX_NOTIFICATIONS>;
@@ -509,7 +583,7 @@ impl KernelStore for UntypedStore {
     type WaitBuckets = Table<u16, WAITADDR_BUCKETS>;
     type WaitBucketsTail = Table<u16, WAITADDR_BUCKETS>;
     // **`KT-448`** — mô hình General lập lịch được TCB `ObjId ≤ 1.024` (`next` = 1.025 ô), đúng
-    // biên bảng object General; `Machine<UntypedStore>` vẫn ≤ `655.360 B` (`D2-314`).
+    // biên bảng object General; `Machine<UntypedStore>` vẫn trong `GENERAL_MODEL_BUDGET` (M3').
     const SCHED_NEXT: usize = GENERAL_MAX_OBJECTS + 1;
     type HartState = PerHartState<{ GENERAL_MAX_OBJECTS + 1 }>;
     type Harts = Table<PerHartState<{ GENERAL_MAX_OBJECTS + 1 }>, GENERAL_MAX_HARTS>;
@@ -517,7 +591,7 @@ impl KernelStore for UntypedStore {
     const REGIONS_EMPTY: Self::Regions = Table::new([Region::EMPTY; GENERAL_MAX_UNTYPEDS]);
     const OBJECTS_EMPTY: Self::Objects = Table::new([Meta::EMPTY; GENERAL_MAX_OBJECTS]);
     const CAPS_EMPTY: Self::Caps = Table::new([Cap::EMPTY; GENERAL_MAX_CAPS]);
-    const VM_EMPTY: Self::Vm = VmTables::EMPTY;
+    const VM_EMPTY: Self::Vm = CappedVm::EMPTY;
     const SLOTS_EMPTY: Self::Slots = SlotMem::EMPTY;
     const HARNESS_EMPTY: Self::Harness = Region::new(0, HARNESS_SLOT_WORDS * SLOT_BYTES);
     const TCBS_EMPTY: Self::Tcbs = Table::new([TcbData::EMPTY; GENERAL_MAX_TCBS]);
@@ -525,8 +599,8 @@ impl KernelStore for UntypedStore {
     const SCS_EMPTY: Self::Scs = Table::new([ScData::EMPTY; GENERAL_MAX_SCHED_CONTEXTS]);
     const SC_FREE_EMPTY: Self::ScFree = Table::new([0; GENERAL_MAX_SCHED_CONTEXTS]);
     const ENDPOINTS_EMPTY: Self::Endpoints =
-        Table::new([EndpointData::EMPTY; GENERAL_MAX_ENDPOINTS]);
-    const ENDPOINT_FREE_EMPTY: Self::EndpointFree = Table::new([0; GENERAL_MAX_ENDPOINTS]);
+        CappedTable::full([EndpointData::EMPTY; GENERAL_MAX_ENDPOINTS]);
+    const ENDPOINT_FREE_EMPTY: Self::EndpointFree = CappedTable::full([0; GENERAL_MAX_ENDPOINTS]);
     const REPLIES_EMPTY: Self::Replies = Table::new([ReplyData::EMPTY; GENERAL_MAX_REPLIES]);
     const REPLY_FREE_EMPTY: Self::ReplyFree = Table::new([0; GENERAL_MAX_REPLIES]);
     const NOTIFICATIONS_EMPTY: Self::Notifications = Table::new(
@@ -550,6 +624,17 @@ impl KernelStore for UntypedStore {
         Table::new([NODE_NONE; WAITADDR_BUCKETS]);
     const HARTS_EMPTY: Self::Harts =
         Table::new([PerHartState::<{ GENERAL_MAX_OBJECTS + 1 }>::new(); GENERAL_MAX_HARTS]);
+
+    /// **M3'** (`KT-475b`/`D2-329`) — thu cửa sổ Endpoint + free-list về **biên suy từ RAM**;
+    /// `CappedTable::set_len` kẹp ở trần `GENERAL_MAX_ENDPOINTS` (không phình bảng).
+    fn set_endpoint_cap(
+        endpoints: &mut Self::Endpoints,
+        free: &mut Self::EndpointFree,
+        slots: usize,
+    ) {
+        endpoints.set_len(slots);
+        free.set_len(slots);
+    }
 }
 
 // **KT-410** — bằng chứng **0 B** của nhà cung cấp bảng General (const assert: chạy cả khi build
@@ -764,8 +849,8 @@ mod kt410_tests {
             crate::store::GENERAL_MAX_CAPS,
             crate::store::GENERAL_MAX_OBJECTS,
         );
-        // **M3** — trần bảng VM (const assert ở cuối `store.rs` là chốt cứng; đây là ca đo
-        // **thành số** cho journal: Mission ≤ 12.288 B, General ≤ 32 KiB).
+        // **M3/M3'** — trần bảng VM (const assert ở cuối `store.rs` là chốt cứng; đây là ca đo
+        // **thành số** cho journal: Mission ≤ 12.288 B, General ≤ 128 KiB).
         assert!(
             size_of::<<StaticStore as crate::store::KernelStore>::Vm>()
                 <= crate::store::STATIC_VM_BUDGET,
@@ -774,7 +859,7 @@ mod kt410_tests {
         assert!(
             size_of::<<UntypedStore as crate::store::KernelStore>::Vm>()
                 <= crate::store::GENERAL_VM_BUDGET,
-            "M3: UntypedStore::Vm vượt 32 KiB"
+            "M3': UntypedStore::Vm vượt 128 KiB (D2-329)"
         );
     }
 }
@@ -1008,7 +1093,10 @@ impl HeapBacking for TestHeapBacking {
     type Regions = Table<Region, GENERAL_MAX_UNTYPEDS>;
     type Objects = Table<Meta, GENERAL_MAX_OBJECTS>;
     type Caps = Table<Cap, GENERAL_MAX_CAPS>;
-    type Vm = VmTables<
+    // **`KT-475b`** (M3') — bảng VM General có **biên mapping runtime** (`CappedVm`): trần vật lý
+    // `4.096`, biên đang dùng suy từ RAM thật (`general_caps_for_ram`) rồi ghi bằng
+    // `Machine::set_table_caps`.
+    type Vm = CappedVm<
         GENERAL_MAX_MAPPINGS,
         GENERAL_MAX_FLUSHES,
         GENERAL_MAX_UNTYPEDS,
@@ -1020,8 +1108,10 @@ impl HeapBacking for TestHeapBacking {
     type TcbFree = Table<u16, GENERAL_MAX_TCBS>;
     type Scs = Table<ScData, GENERAL_MAX_SCHED_CONTEXTS>;
     type ScFree = Table<u16, GENERAL_MAX_SCHED_CONTEXTS>;
-    type Endpoints = Table<EndpointData, GENERAL_MAX_ENDPOINTS>;
-    type EndpointFree = Table<u16, GENERAL_MAX_ENDPOINTS>;
+    // **`KT-475b`** (M3') — bảng Endpoint General có **cửa sổ runtime** (`CappedTable`): trần vật
+    // lý `128`, biên đang dùng suy từ RAM thật; free-list dùng **cùng** biên.
+    type Endpoints = CappedTable<EndpointData, GENERAL_MAX_ENDPOINTS>;
+    type EndpointFree = CappedTable<u16, GENERAL_MAX_ENDPOINTS>;
     type Replies = Table<ReplyData, GENERAL_MAX_REPLIES>;
     type ReplyFree = Table<u16, GENERAL_MAX_REPLIES>;
     type Notifications = Table<NotificationData, GENERAL_MAX_NOTIFICATIONS>;
@@ -1040,7 +1130,7 @@ impl HeapBacking for TestHeapBacking {
     const REGIONS_EMPTY: Self::Regions = Table::new([Region::EMPTY; GENERAL_MAX_UNTYPEDS]);
     const OBJECTS_EMPTY: Self::Objects = Table::new([Meta::EMPTY; GENERAL_MAX_OBJECTS]);
     const CAPS_EMPTY: Self::Caps = Table::new([Cap::EMPTY; GENERAL_MAX_CAPS]);
-    const VM_EMPTY: Self::Vm = VmTables::EMPTY;
+    const VM_EMPTY: Self::Vm = CappedVm::EMPTY;
     const SLOTS_EMPTY: Self::Slots = SlotMem::EMPTY;
     const HARNESS_EMPTY: Self::Harness = Region::new(0, HARNESS_SLOT_WORDS * SLOT_BYTES);
     const TCBS_EMPTY: Self::Tcbs = Table::new([TcbData::EMPTY; GENERAL_MAX_TCBS]);
@@ -1048,8 +1138,8 @@ impl HeapBacking for TestHeapBacking {
     const SCS_EMPTY: Self::Scs = Table::new([ScData::EMPTY; GENERAL_MAX_SCHED_CONTEXTS]);
     const SC_FREE_EMPTY: Self::ScFree = Table::new([0; GENERAL_MAX_SCHED_CONTEXTS]);
     const ENDPOINTS_EMPTY: Self::Endpoints =
-        Table::new([EndpointData::EMPTY; GENERAL_MAX_ENDPOINTS]);
-    const ENDPOINT_FREE_EMPTY: Self::EndpointFree = Table::new([0; GENERAL_MAX_ENDPOINTS]);
+        CappedTable::full([EndpointData::EMPTY; GENERAL_MAX_ENDPOINTS]);
+    const ENDPOINT_FREE_EMPTY: Self::EndpointFree = CappedTable::full([0; GENERAL_MAX_ENDPOINTS]);
     const REPLIES_EMPTY: Self::Replies = Table::new([ReplyData::EMPTY; GENERAL_MAX_REPLIES]);
     const REPLY_FREE_EMPTY: Self::ReplyFree = Table::new([0; GENERAL_MAX_REPLIES]);
     const NOTIFICATIONS_EMPTY: Self::Notifications = Table::new(
@@ -1077,7 +1167,7 @@ impl HeapBacking for TestHeapBacking {
 
 // **`KT-448`** (`D2-314`) — test host: `HartSched<NEXT_LEN>` theo `KernelStore` (lập lịch TCB
 // `ObjId > 256` trên `Machine<UntypedStore>`), fail-closed `u8` (`Meta.untyped` ≥ 256 ⇒
-// `NotEnoughMemory`) và số đo hai mô hình (`181.424 B` / ≤ `655.360 B`). Khai **trong** `store.rs`
+// `NotEnoughMemory`) và số đo hai mô hình (`181.424 B` / ≤ `GENERAL_MODEL_BUDGET`). Khai **trong** `store.rs`
 // (không phải `lib.rs`) để `check-api-boundary.py` (KT-241) vẫn chạy được trên worktree bẩn — nó
 // chèn probe vào `lib.rs` và fail-closed nếu tệp đó đã bẩn (cùng lý do `kt410_tests` ở trên).
 #[cfg(test)]
@@ -1223,7 +1313,7 @@ mod kt410_heap_tests {
 //    5.120 B ⇒ cấm quay lại A1 (96 phần tử) hay nhân bản 6 trường của `Meta` (48 B);
 // 2. `StaticStore::Vm` ≤ **12.288 B** — đúng phần thu hồi từ `KT-417b` (`Cap` 56→32 B:
 //    24 B × 512 cap), nên bảng VM **vừa trọn** trong 12 KiB đã trả lại (`D2-262` Q2(c));
-// 3. `UntypedStore::Vm` ≤ **32 KiB** — mô hình General **không** nằm trong ảnh (`.data+.bss`
+// 3. `UntypedStore::Vm` ≤ **128 KiB** (M3') — mô hình General **không** nằm trong ảnh (`.data+.bss`
 //    ≤ `KERNEL_STATIC_BUDGET` 262.144 B), nó được cắt từ RAM usable (`untyped_store.rs`) nên
 //    trần tương ứng là phong bì của **chính mô hình** đó. Trước `KT-417f` **không** có hằng trần
 //    nào cho General (đã rà `store.rs`/`untyped_store.rs`), vì vậy trần được **chốt tường minh**
@@ -1231,16 +1321,20 @@ mod kt410_heap_tests {
 /// Trần byte bảng VM của mô hình **Mission** (`M3`, `KT-417f`): 12.288 B = 24 B × 512 cap — đúng
 /// phần `KT-417b` thu hồi từ `Cap` 56→32 B.
 pub const STATIC_VM_BUDGET: usize = 12_288;
-/// Trần byte bảng VM của mô hình **General** (`M3`, `KT-417f`): **32 KiB**. Chốt từ đại số A3
-/// (`NT` 1.024 × 20 B + `MAP` 256 × 24 B + `FLUSH` 32 × 16 B + `UNT` 16 × `Untyped` + 4 bộ đếm
-/// 8 B ≈ 27,5 KiB) — headroom ≈ 4,5 KiB, không phải số đo mềm.
-pub const GENERAL_VM_BUDGET: usize = 32 * 1024;
-/// Trần **tổng** mô hình General (`M3`, `KT-417f`): **640 KiB**. `Machine<UntypedStore>` là mô
-/// hình **RAM** (`untyped_store.rs` cắt arena từ RAM usable; ảnh không mang nó) nên
-/// `KERNEL_STATIC_BUDGET` (262.144 B, `.data+.bss` của ảnh) **không** áp dụng trực tiếp; trần
-/// tương ứng là phong bì "≈ 0,6 MiB" đã ghi ở [`crate::store`]/`untyped_store.rs`, làm tròn lên
-/// 640 KiB.
-pub const GENERAL_MODEL_BUDGET: usize = 640 * 1024;
+/// **M3'** — trần byte bảng VM của mô hình **General** (`KT-475b`/`D2-329`): **128 KiB**. Suy từ
+/// trần vật lý `MAP` 4.096 (`GENERAL_MAX_MAPPINGS`): `NT` 1.024 × 20 B + `MAP` 4.096 × 24 B +
+/// `FLUSH` 32 × 16 B + `UNT` 16 × `Untyped` + 4 bộ đếm 8 B ≈ 118,2 KiB ⇒ làm tròn lên 128 KiB
+/// (headroom ≈ 9,8 KiB). **M3 cũ** (32 KiB, `KT-417f`) chỉ còn đúng cho biên 256 mapping; thay
+/// bằng M3' là **quyết định `D2-329`**, kèm đo lại ở `cargo test` + `-m 128/256/512M`.
+pub const GENERAL_VM_BUDGET: usize = 128 * 1024;
+/// **M3'** — trần **tổng** mô hình General (`KT-475b`/`D2-329`): **768 KiB**. `Machine<UntypedStore>`
+/// là mô hình **RAM** (`untyped_store.rs` cắt arena từ RAM usable; ảnh không mang nó) nên
+/// `KERNEL_STATIC_BUDGET` (262.144 B, `.data+.bss` của ảnh) **không** áp dụng trực tiếp. Trần vật
+/// lý là cửa sổ NOLOAD 2 MiB còn lại sau vùng per-hart (`HART_AREA_BYTES = 0xE8000`), arena bảng
+/// trang (64 KiB), arena object layer (96 KiB) và khe 4 KiB ⇒ **913.408 B** (`0xDF000`, suy từ
+/// linker layout, không phải hằng chọn tay). 768 KiB ≤ 913.408 B − 126 KiB headroom; số **đo
+/// thật** của mô hình in ở `# kt448`/`# general` và được pin trong `test/boot/product-general.sh`.
+pub const GENERAL_MODEL_BUDGET: usize = 768 * 1024;
 
 // (1) **A3** — bảng metadata VM riêng hẹp **20 B**; 256 object ⇒ 5.120 B.
 const _: () = assert!(
@@ -1260,12 +1354,12 @@ const _: () = assert!(
 // (3) **General** — bảng VM + tổng mô hình trong phong bì đã chốt.
 const _: () = assert!(
     core::mem::size_of::<<UntypedStore as KernelStore>::Vm>() <= GENERAL_VM_BUDGET,
-    "M3: UntypedStore::Vm > 32 KiB — bảng VM General vượt trần đã chốt"
+    "M3': UntypedStore::Vm > 128 KiB — bảng VM General vượt trần đã chốt (D2-329)"
 );
 const _: () = assert!(
     core::mem::size_of::<crate::machine::Machine<UntypedStore, crate::observer::NoopObserver>>()
         <= GENERAL_MODEL_BUDGET,
-    "M3: Machine<UntypedStore> > 640 KiB — mô hình General vượt phong bì (untyped_store)"
+    "M3': Machine<UntypedStore> > 768 KiB — mô hình General vượt phong bì RAM (D2-329)"
 );
 // (4) **Biên hằng** — `NT` là số **object** của từng mô hình (cấm 96 của `[limits.plat]` đã xoá),
 // và bảng VM Mission lấy đúng hằng của động cơ (một nguồn). Nếu ai đổi `MAX_*`/`GENERAL_MAX_*`,
@@ -1274,13 +1368,46 @@ const _: () = assert!(
     VM_MAX_MAPPINGS == 64 && VM_MAX_FLUSHES == 16 && VM_MAX_UNTYPEDS == 6,
     "M3: biên bảng VM Mission phải là 64/16/6 (KT-417f + KT-419b/D2-274: 4→6 cho W9)"
 );
+// =============================================================================================
+// **M3'** (`KT-475b`/`D2-329`) — biên bảng General **suy từ RAM khả dụng thật**
+// =============================================================================================
+//
+// M3 cũ (`KT-417f`) khoá cứng `GENERAL_MAX_MAPPINGS == 256` / `GENERAL_MAX_ENDPOINTS == 16` và
+// coi đó là biên **đang dùng**; vì vậy `-m 128/256/512M` không thể vượt `16/256` dù RAM còn
+// trống. M3' **thay** bằng ba vế kiểm được **tại biên dịch**:
+//
+// 1. **Trần là vật lý, suy từ RAM lớn nhất của DoD** (`-m 512M`): `GENERAL_MAX_*` **phải bằng**
+//    `general_caps_for_ram(512 MiB)` — đổi trần mà không đổi công thức RAM ⇒ đỏ biên dịch;
+// 2. **Ba cấu hình DoD** (`128/256/512 MiB`) đều `>` biên M3 cũ (`MAX_ENDPOINTS`/`MIN_MAPPINGS`)
+//    và **tăng nghiêm ngặt** theo RAM; cấu hình 512M chạm đúng trần ở (1);
+// 3. **Phong bì** — `UntypedStore::Vm` ≤ `GENERAL_VM_BUDGET` và `Machine<UntypedStore>` ≤
+//    `GENERAL_MODEL_BUDGET` **đã đo** (vế (3) ở trên); sàn `GENERAL_MIN_*` fail-open cho RAM nhỏ.
+//
+// Không vế nào là "nới ngưỡng để cho xanh": mọi số suy từ `GENERAL_*_RAM_BYTES` (công thức) hoặc
+// từ linker layout (cửa sổ 2 MiB), và được **đo lại** bằng QEMU thật ở `-m 128/256/512M`.
 const _: () = assert!(
-    GENERAL_MAX_MAPPINGS == 256
-        && GENERAL_MAX_FLUSHES == 32
-        && GENERAL_MAX_UNTYPEDS == 16
-        && GENERAL_MAX_OBJECTS == 1_024,
-    "M3: biên bảng VM General phải là 256/32/16/1.024 (KT-417f)"
+    GENERAL_MAX_ENDPOINTS == (GENERAL_MODEL_MAX_RAM_BYTES / GENERAL_ENDPOINT_RAM_BYTES) as usize,
+    "M3': trần endpoints phải bằng RAM lớn nhất DoD / 4 MiB (D2-329)"
 );
+const _: () = assert!(
+    GENERAL_MAX_MAPPINGS == (GENERAL_MODEL_MAX_RAM_BYTES / GENERAL_MAPPING_RAM_BYTES) as usize,
+    "M3': trần mappings phải bằng RAM lớn nhất DoD / 128 KiB (D2-329)"
+);
+const _: () = assert!(
+    GENERAL_MIN_ENDPOINTS == MAX_ENDPOINTS && GENERAL_MIN_MAPPINGS == 256,
+    "M3': sàn General phải đúng biên M3 cũ 16/256 (fail-open cho RAM nhỏ)"
+);
+const _: () = {
+    let (e128, m128) = general_caps_for_ram(128 << 20);
+    let (e256, m256) = general_caps_for_ram(256 << 20);
+    let (e512, m512) = general_caps_for_ram(512 << 20);
+    assert!(e128 > MAX_ENDPOINTS && m128 > GENERAL_MIN_MAPPINGS);
+    assert!(e256 > e128 && m256 > m128);
+    assert!(e512 > e256 && m512 > m256);
+    assert!(e512 == GENERAL_MAX_ENDPOINTS && m512 == GENERAL_MAX_MAPPINGS);
+    let (e0, m0) = general_caps_for_ram(1 << 20);
+    assert!(e0 == GENERAL_MIN_ENDPOINTS && m0 == GENERAL_MIN_MAPPINGS);
+};
 
 /// **`KT-417f`** — `Debug` cho bảng VM: [`KernelStore::Vm`] bắt buộc `Copy + Debug` vì
 /// [`crate::Machine`] `derive(Debug, Clone, Copy)` (một `Machine` giữ **một** `S::Vm`).
