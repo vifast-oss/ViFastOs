@@ -1331,8 +1331,8 @@ pub const GENERAL_VM_BUDGET: usize = 128 * 1024;
 /// là mô hình **RAM** (`untyped_store.rs` cắt arena từ RAM usable; ảnh không mang nó) nên
 /// `KERNEL_STATIC_BUDGET` (262.144 B, `.data+.bss` của ảnh) **không** áp dụng trực tiếp. Trần vật
 /// lý là cửa sổ NOLOAD 2 MiB còn lại sau vùng per-hart (`HART_AREA_BYTES = 0xE8000`), arena bảng
-/// trang (64 KiB), arena object layer (96 KiB) và khe 4 KiB ⇒ **913.408 B** (`0xDF000`, suy từ
-/// linker layout, không phải hằng chọn tay). 768 KiB ≤ 913.408 B − 126 KiB headroom; số **đo
+/// trang (64 KiB), arena object layer (96 KiB) và khe 4 KiB ⇒ **978.944 B** (`0xEF000`, suy từ
+/// linker layout, không phải hằng chọn tay). 768 KiB ≤ 978.944 B − 126 KiB headroom; số **đo
 /// thật** của mô hình in ở `# kt448`/`# general` và được pin trong `test/boot/product-general.sh`.
 pub const GENERAL_MODEL_BUDGET: usize = 768 * 1024;
 

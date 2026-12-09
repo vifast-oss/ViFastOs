@@ -8,7 +8,7 @@
 #     hộp thư IPI, cộng **KT-338b** — TAP **36..41** (`vifast-core::Machine` + IPC từ EL0 qua
 #     `svc #0`) và ca âm **(z)** "thiếu dòng `# core ipc:`", cộng **KT-339** — TAP **42..44**
 #     (`procsrv`/`shell`/`echo` **cùng nguồn Rust** chạy EL0 trên aarch64, IPC buffer 8 MR) và
-#     ca âm **(aa)** "thiếu dòng `# k5 echo:`" ⇒ **44 TAP**, **27 ca âm**. **`KT-458`** (mốc 3
+#     ca âm **(aa)** "thiếu dòng `# k5 echo:`" ⇒ TAP 36..44 (9 test), 27 ca âm. **`KT-458`** (mốc 3
 #     parity aarch64) thêm TAP **39** (`namesrv` U-mode thật) + **2 ca âm** (nhãn TAP 39 sai;
 #     cap client mất `RIGHT_GRANT`) ⇒ **39 TAP**, **29 ca âm**.
 # Cộng **hộp thư IPI bitmask dùng chung** (D2-244 tầng 1): dòng `# ipi: mailbox posted=… coalesced=…

@@ -236,7 +236,10 @@ pub fn parse(file: &[u8]) -> Result<Image, ElfError> {
         let end = p_filesz
             .checked_add(p_offset)
             .ok_or(ElfError::SegmentOutOfFile)?;
-        if p_filesz != 0 && (off >= file.len() || end > file.len() as u64) {
+        // **`KT-677` (P2-2)** — kiểm biên **kể cả** `p_filesz == 0` (nếu không, `dst.add(p_offset)`
+        // với `p_offset` ngoài biên là UB theo tiền điều kiện `ptr::add`, dù copy dài 0).
+        // `p_filesz == 0` cho phép `p_offset == file.len()` (segment BSS thuần).
+        if off > file.len() || end > file.len() as u64 {
             return Err(ElfError::SegmentOutOfFile);
         }
         segments[n] = Segment {
@@ -263,7 +266,17 @@ pub fn parse(file: &[u8]) -> Result<Image, ElfError> {
     }
     let mut k = 1usize;
     while k < n {
-        if segments[k].paddr < segments[k - 1].end().div_ceil(PAGE_BYTES) * PAGE_BYTES {
+        // **`KT-677` (P2-1)** — làm tròn lên **có kiểm tràn**: `end().div_ceil(PAGE)*PAGE` tràn
+        // `u64` ở release (overflow-checks tắt) ⇒ wrap 0 ⇒ hai segment chồng lấn lọt qua.
+        let prev_end = segments[k - 1]
+            .paddr
+            .checked_add(segments[k - 1].memsz)
+            .ok_or(ElfError::BadSegment)?;
+        let rounded = prev_end
+            .checked_add(PAGE_BYTES - 1)
+            .map(|v| v / PAGE_BYTES * PAGE_BYTES)
+            .ok_or(ElfError::BadSegment)?;
+        if segments[k].paddr < rounded {
             return Err(ElfError::SegmentOverlap);
         }
         k += 1;
