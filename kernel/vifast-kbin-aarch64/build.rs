@@ -30,6 +30,8 @@ const TARGET: &str = "aarch64-unknown-none";
 /// Nhóm `--extern`: chỉ shim ABI, hoặc shim + ring + codec `conchan` (shell đọc ring UART).
 const SET_SHIM: Set = 0;
 const SET_SHELL: Set = 1;
+/// **`KT-458`** — shim + stub `ns.vidl` (`vifast_idl`) + lõi `vifast-namesrv` (dịch vụ thật).
+const SET_NS: Set = 2;
 
 /// Điểm vào liên kết của **từng** chương trình U-mode (VA tuyệt đối, `ET_EXEC`).
 ///
@@ -57,6 +59,13 @@ const PROGRAMS: &[Program<'_>] = &[
     // sẽ chạy **cùng** mã của nhau và TAP 38 không thể xanh đúng nghĩa).
     Program::new("ipc_client.rs", "ipc_client.elf", SET_SHIM).at(0x71A0_0000),
     Program::new("ipc_server.rs", "ipc_server.elf", SET_SHIM).at(0x71A0_0000),
+    // **`KT-458`** (`D2-318`/`D2-321`/`D2-323`, mốc 3 parity aarch64) — **`namesrv` U-mode thật**:
+    // `namesrv_qemu.rs` + lõi `vifast-namesrv` (**0 dòng sửa**, cùng nguồn riscv64) chạy ở EL0
+    // trên aarch64, cộng hai tiến trình của phép đo `register`→`lookup`→IPC. Ba mốc cách nhau
+    // 2 MiB như quy ước K5; không đè 0x71A0_0000 (cặp IPC của `KT-453`).
+    Program::new("namesrv_qemu.rs", "namesrv_qemu.elf", SET_NS).at(0x71E0_0000),
+    Program::new("ns_server.rs", "ns_server.elf", SET_NS).at(0x71C0_0000),
+    Program::new("ns_client.rs", "ns_client.elf", SET_NS).at(0x7220_0000),
 ];
 
 /// Mẫu linker script của arch này (phần khác nhau giữa 3 arch nằm gọn ở đây).
@@ -116,6 +125,14 @@ fn build_user_programs(dir: &Path) {
             Rlib::new("vifast_user_abi", "../../user/runtime/lib.rs", &[]).with(&cfgs),
             Rlib::new("vifast_ring", "../../lib/vifast-ring/src/lib.rs", &[]),
             Rlib::new("vifast_virtio", "../../lib/vifast-virtio/src/lib.rs", &[]),
+            // **`KT-458`** — stub typed `ns.vidl` + lõi dịch vụ `vifast-namesrv` cho
+            // `namesrv_qemu.elf` (cùng hai nguồn với riscv64; 0 dòng sửa).
+            Rlib::new("vifast_idl", "../../lib/vifast-idl/src/lib.rs", &[]),
+            Rlib::new(
+                "vifast_namesrv",
+                "../../user/namesrv/lib.rs",
+                &[("vifast_idl", 3)],
+            ),
         ],
     );
     let p = |i: usize| libs[i].as_path();
@@ -125,7 +142,12 @@ fn build_user_programs(dir: &Path) {
         ("vifast_ring", p(1)),
         ("vifast_virtio", p(2)),
     ];
-    let sets: [&[(&str, &Path)]; 2] = [&shim_set, &shell_set];
+    let ns_set = [
+        ("vifast_user_abi", p(0)),
+        ("vifast_idl", p(3)),
+        ("vifast_namesrv", p(4)),
+    ];
+    let sets: [&[(&str, &Path)]; 3] = [&shim_set, &shell_set, &ns_set];
 
     // ---- 3) từng chương trình U-mode, mỗi chương trình một linker script sinh trong OUT_DIR.
     user::build(&Build {
@@ -148,6 +170,12 @@ fn build_user_programs(dir: &Path) {
     cargo::rerun_if_changed(&[
         "../../lib/vifast-ring/src/lib.rs",
         "../../lib/vifast-virtio/src/lib.rs",
+        // **`KT-458`** — ba nguồn của pha `namesrv` (dịch vụ + hai tiến trình của phép đo).
+        "../../lib/vifast-idl/src/lib.rs",
+        "../../user/namesrv/lib.rs",
+        "../../user/programs/namesrv_qemu.rs",
+        "../../user/programs/ns_server.rs",
+        "../../user/programs/ns_client.rs",
         "build.rs",
     ]);
 }

@@ -493,5 +493,16 @@ pub extern "C" fn high_entry() -> ! {
         );
         debug_halt(3)
     }
+    // **`KT-458`** (`D2-318`/`D2-321`/`D2-323`, mốc 3) — nạp **ba** ELF của pha `namesrv`
+    // (dịch vụ + server + client) + stack một trang mỗi tiến trình vào **VSpace ảnh**; đây là
+    // chỗ **duy nhất** còn `&mut VSpace` (sau `eret` không còn). Pha chạy (TAP 39) ở
+    // `ns3::run`, gọi từ `sched2b::schedule` **sau** TAP 38.
+    if !crate::ns3::load(&mut vs, &mut console) {
+        let _ = writeln!(
+            console,
+            "PANIC: ns: không nạp được ba chương trình namesrv/server/client (KT-458)"
+        );
+        debug_halt(3)
+    }
     umode::run(&mut console, &mut vs, text_start)
 }

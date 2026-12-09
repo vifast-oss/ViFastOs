@@ -398,15 +398,24 @@ pub fn schedule(console: &mut Console) -> ! {
                 crate::ipc2c::run(console);
             }
             let tap38 = crate::ipc2c::ok();
+            // **`KT-458`** (`D2-318`/`D2-321`/`D2-323`, mốc 3) — pha **`namesrv` U-mode thật**:
+            // ba tiến trình EL0 (dịch vụ + server + client) `register`→`lookup`→IPC thật, **sau**
+            // TAP 38 và **trước** tổng kết. `ns3::run` không trả về; khi pha xong nó phát TAP 39
+            // rồi gọi lại chính vòng này — vòng sau thấy `ns3::finished()` nên đi tới tổng kết.
+            if !crate::ns3::finished() {
+                crate::ns3::run(console);
+            }
+            let tap39 = crate::ns3::ok();
             // Hết tác vụ: bất biến + marker + halt (một bản duy nhất: `pshell::finish`).
             let all = crate::ramdisk::chain_ok()
                 && TAP36_OK.load(Ordering::Acquire)
                 && SHELL_RESUME_OK.load(Ordering::Acquire)
                 && ready()
-                && tap38;
+                && tap38
+                && tap39;
             let _ = writeln!(
                 console,
-                "# sched: done tasks={TASKS} run={} shell={} chain={} tap36={} tap37={} ipc={} tap38={} ok={}",
+                "# sched: done tasks={TASKS} run={} shell={} chain={} tap36={} tap37={} ipc={} tap38={} ns={} tap39={} ok={}",
                 TaskState::name(task_state(0)),
                 TaskState::name(task_state(1)),
                 u8::from(crate::ramdisk::chain_ok()),
@@ -414,6 +423,8 @@ pub fn schedule(console: &mut Console) -> ! {
                 u8::from(SHELL_RESUME_OK.load(Ordering::Acquire)),
                 u8::from(crate::ipc2c::finished()),
                 u8::from(tap38),
+                u8::from(crate::ns3::finished()),
+                u8::from(tap39),
                 u8::from(all),
             );
             crate::pshell::finish(console, all)

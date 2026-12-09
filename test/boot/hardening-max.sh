@@ -18,7 +18,7 @@
 # |---|---|
 # | `x86_64 -cpu max` | `SMEP`+`SMAP` bật thật (`cpuid_*=1`, `cr4` bit 20/21), **ca âm thật** `smap_err=0x1`/`smap_cr2`, `smep_err=0x11`/`smep_cr2`, `hardened=1`, `ok 43`; `#PF` cô lập `VSpace` khớp hook (`# vspace: cross fault` + `ok 12`); phủ **preempt ring-3** (`# sched: cpl3 preempted≥1 resumed=1 cs=<đúng cs ring 3>`); **boot hoàn tất** TAP 46/46 + marker + halt |
 # | `x86_64 -cpu max,-smap` | đối chứng: cả ảnh chạy **hết** dưới `SMEP` (TAP 46/46 + marker + halt) ⇒ chứng minh leg `-cpu max` chỉ còn phụ thuộc `SMAP` (không có lỗi che dưới nhãn "hardening") |
-# | `aarch64 -cpu max` | `PAN` bật thật + **ca âm data abort thật** (`# pan: pan_supported=1 … fault_ok=1 no_fault=1 restored=1 ok=1`), `ok 37` + `ok 38` (IPC hai tiến trình), **không** dòng `# trap:` nào, TAP 38/38 + marker + halt |
+# | `aarch64 -cpu max` | `PAN` bật thật + **ca âm data abort thật** (`# pan: pan_supported=1 … fault_ok=1 no_fault=1 restored=1 ok=1`), `ok 37` + `ok 38` (IPC hai tiến trình) + `ok 39` (`namesrv` U-mode thật), **không** dòng `# trap:` nào, TAP 39/39 + marker + halt |
 #
 # # **KT-418d** — nợ `SMAP` đã ĐÓNG, miễn trừ đã XOÁ (mặc định bắt buộc)
 #
@@ -244,11 +244,12 @@ check_hardening_a64() { # <log>
         esac
     done
     _need "$log" "thiếu 'ok 34 - pan: el1 khong doc trang el0'" '^ok 34 - pan: el1 khong doc trang el0$' || return 1
-    # (2) TAP **38**/38 + marker đúng 1 lần + halt (không có TAP đỏ nào). **KT-432c** (`D2-309`,
+    # (2) TAP **39**/39 + marker đúng 1 lần + halt (không có TAP đỏ nào). **KT-432c** (`D2-309`,
     # mốc 2a): ảnh ktest aarch64 thêm TAP 36 (`umode: ramdisk run`) ⇒ 35 → **36**. **KT-443**
     # (`D2-313`, mốc 2b): thêm TAP 37 (`umode: shell resume after run`) ⇒ **37**. **`KT-453`**
     # (`D2-314`, mốc **2c**): thêm TAP 38 (`umode: ipc two procs` — hai tiến trình EL0 **độc lập**
-    # với VSpace/`ASID`/CSpace/TCB riêng, chuyển `TTBR0` **thật**) ⇒ hợp đồng đếm là **38**
+    # với VSpace/`ASID`/CSpace/TCB riêng, chuyển `TTBR0` **thật**); **`KT-458`** (mốc **3**):
+    # thêm TAP 39 (`ns: register lookup cap + ipc` — `namesrv` U-mode **thật**) ⇒ hợp đồng đếm là **39**
     # (đồng bộ với `run-aarch64.sh::EXPECT_TESTS` + `soak-aarch64.sh::TAP_TESTS`, khoá chéo bởi
     # `lib/tap-parity.sh`).
     tap="$(grep -c '^ok ' "$log")"
@@ -259,8 +260,8 @@ check_hardening_a64() { # <log>
         _deny "có $notok TAP đỏ: $(grep -E '^not ok' "$log" | head -1)"
         return 1
     fi
-    if [ "$tap" -ne 38 ]; then
-        _deny "TAP xanh $tap != 38"
+    if [ "$tap" -ne 39 ]; then
+        _deny "TAP xanh $tap != 39"
         return 1
     fi
     if [ "$marker" -ne 1 ]; then
@@ -366,7 +367,7 @@ selftest() {
     good="$tmp/a64-good.log"
     {
         echo 'TAP version 13'
-        echo '1..38'
+        echo '1..39'
         echo '# pan: va=0x70000000 pan_supported=1 ec=0x25 far=0x70000000 elr=0x4008f898 fault_ok=1 pan_off_read=0x0000000000000000 no_fault=1 restored=1 ok=1'
         echo 'ok 34 - pan: el1 khong doc trang el0'
         for i in $(seq 1 33); do echo "ok $i - ca $i"; done
@@ -374,6 +375,7 @@ selftest() {
         echo 'ok 36 - ca 36'
         echo 'ok 37 - ca 37'
         echo 'ok 38 - ca 38'
+        echo 'ok 39 - ca 39'
         echo '# viFastOs aarch64: boot ok'
         echo '# viFastOs aarch64: halt'
     } >"$good"
@@ -395,9 +397,11 @@ selftest() {
     mk64 'co-trap' 's/^# viFastOs aarch64: halt$/# trap: slot=4 off=0x200 ec=0x00 il=1 far=0x1 elr=0x2 spsr=0x3c5\n# viFastOs aarch64: halt/'
     mk64 'thieu-ok-34' '/^ok 34 - pan/d'
     mk64 'tap-do' 's/^ok 33 - ca 33$/not ok 33 - ca 33/'
-    # **`KT-453`** — ca âm mới: ảnh phát **37** TAP (thiếu `ok 38`) ⇒ contract 38 phải ĐỎ. Giữ ca
-    # này để "nâng 37 → 38" không thể quên: nếu fixture/ảnh lệch một ca, selftest bắt ngay.
+    # **`KT-453`** — ca âm: ảnh phát **37** TAP (thiếu `ok 38`) ⇒ contract 39 phải ĐỎ.
+    # **`KT-458`** — ca âm mới: ảnh phát **38** TAP (thiếu `ok 39`, mốc `namesrv`) ⇒ ĐỎ; giữ cả
+    # hai để "nâng 38 → 39" không thể quên contract của mốc trước.
     mk64 'thieu-ok-38' '/^ok 38 - ca 38/d'
+    mk64 'thieu-ok-39' '/^ok 39 - ca 39/d'
     mk64 'thieu-marker' '/^# viFastOs aarch64: boot ok/d'
 
     echo "# hardening-max --selftest: $((ca - fails))/$ca ca đúng như phải"
@@ -582,7 +586,7 @@ run_a64() {
     }
     boot_a64 "$LOGDIR/a64-max.log" "$A64_CPU" || return $?
     if check_hardening_a64 "$LOGDIR/a64-max.log"; then
-        echo "ok 3 - aarch64 -cpu $A64_CPU: PAN bật thật + data abort thật + 38/38 TAP + marker + halt"
+        echo "ok 3 - aarch64 -cpu $A64_CPU: PAN bật thật + data abort thật + 39/39 TAP + marker + halt"
     else
         echo "not ok 3 - aarch64 -cpu $A64_CPU: $fail_reason"
         rc=1

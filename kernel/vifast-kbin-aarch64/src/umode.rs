@@ -446,6 +446,7 @@ fn handle_svc(slot: u64, esr: Esr, elr: u64, spsr: u64, frame: u64) -> u64 {
     // nó dùng lại TCB pha core nhưng phải định tuyến `svc` của probe về đúng TCB ấy (đang
     // `Running` trong pha probe), không rơi về nhánh mặc định.
     let Some(tcb) = crate::ipc2c::current()
+        .or_else(crate::ns3::current)
         .or_else(crate::ramdisk::current)
         .or_else(crate::elfprobe::current)
         .or_else(crate::k5user::current)
@@ -503,6 +504,9 @@ fn handle_svc(slot: u64, esr: Esr, elr: u64, spsr: u64, frame: u64) -> u64 {
             // `DebugPutStr`/`Recv` theo **từng tiến trình** và giữ **mã có tên** của ca âm
             // (`Call` trên ô cap rỗng ⇒ `InvalidCapability`). Ngoài pha là no-op.
             crate::ipc2c::observe(nr, x0, &result);
+            // **`KT-458`** — bằng chứng kernel-side của pha `namesrv`: label của message mà dịch
+            // vụ vừa nhận (chỉ `Recv` **thành công** của `namesrv`). Ngoài pha là no-op.
+            crate::ns3::observe(nr, &result);
             // Trả theo **đúng** `[calling.aarch64]`: `x0` = error, `x1` = value, `x2` =
             // `MessageInfo`, `x3..x6` = MR0..MR3.
             asm::frame_set(frame, FRAME_X0, result.error);
@@ -560,6 +564,11 @@ fn handle_svc(slot: u64, esr: Esr, elr: u64, spsr: u64, frame: u64) -> u64 {
             // hoặc in TAP 38. Ghi mã thoát **thật** vào `Machine`-side (`ipc2c::on_exit`).
             if crate::ipc2c::active() {
                 return crate::ipc2c::on_exit(&mut console, tcb, code);
+            }
+            // **`KT-458`** — `Exit` của một trong **ba** tiến trình `namesrv`: khung `eret` về
+            // EL1h tại `ns3::switch_entry` để chọn tiến trình kế / phát TAP 39.
+            if crate::ns3::active() {
+                return crate::ns3::on_exit(&mut console, tcb, code);
             }
             if core_phase {
                 crate::coretest::record_exit(code);
@@ -635,6 +644,11 @@ fn handle_svc(slot: u64, esr: Esr, elr: u64, spsr: u64, frame: u64) -> u64 {
             // EL1h tại `ipc2c::switch_entry` để chuyển **TTBR0/ASID** sang tiến trình kế.
             if crate::ipc2c::active() {
                 return crate::ipc2c::on_switched(&mut console, tcb, frame, elr, spsr, state);
+            }
+            // **`KT-458`** — tiến trình `namesrv`/server/client bị **chặn** (Call/Recv/Reply):
+            // lưu đủ ngữ cảnh rồi về EL1h tại `ns3::switch_entry` để chọn tiến trình kế.
+            if crate::ns3::active() {
+                return crate::ns3::on_switched(&mut console, tcb, frame, elr, spsr, state);
             }
             if core_phase {
                 // **Điểm an toàn `Tcb.Suspend(Defer)`** (KT-329): TCB vừa bị treo ⇒ kernel
