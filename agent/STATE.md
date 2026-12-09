@@ -14,7 +14,7 @@ Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đ�
 > Log máy (`.log`, `meta.txt`) và tên thư mục `nightly-YYYYMMDD-HHMMSS` giữ **UTC** nguyên bản (bằng chứng máy, không đổi).
 > Khung `D2-256`: Cao điểm 1 **10:00–13:00**, khe thấp điểm trưa **13:00–15:00**, Cao điểm 2 **15:00–19:00**,
 > thấp điểm chính **19:00–10:00 (+1)**, biên an toàn **09:50** & **14:50** JST.
-HEAD          : **`8fa5a702`** (cây nghiệm thu GĐ 5+6: `3314dc70`) — đang chạy nhánh `KT-460` (slot 1, x86_64 CR3+IPC) và `KT-475b` (slot 2, M3′ bảng động); **chỉ hợp nhất `KT-460`/`KT-475b` sau Mức D 10:00**.
+HEAD          : **`2ff8c227`** — GĐ 6: `KT-460` (x86_64 CR3+IPC) **DONE**; `KT-475b` revert chờ `KT-475c` (spec max_endpoints 16→128, `D2-331`); T2 **88/88**.
 PUSH          : đồng bộ `origin/main` (tag `archive/journal-pre-kt425` đã push).
 KẾ HOẠCH      : **8 TASK CUỐI TOÀN LỘ TRÌNH (`D2-323`, 100 % PRE-APPROVED, 0 GitHub Actions, 0 nới ngưỡng, uỷ quyền Lead tự chốt `DONE`)**:
                 - **🎉 ĐÃ KHÉP 100 %**: Đại tu (`80/80`), Hậu-Đại-tu (`21/21`), GĐ 4 (`8/8`), **GĐ 4.5 (`7/7` — `v2/` = 0, Miri 4,1×, Mức D đầy đủ `VBREV kt134-v6` PASS)**, GĐ 5 Đợt 1 (`KT-455`/`469`/`470`/`476`), Đợt 2 (`KT-471`/`472`/`454`), Đợt 3a (`KT-474` IRQ thật + `KT-473` p1 TLB shootdown IPI `-smp 2/4`).
@@ -28,7 +28,7 @@ KẾ HOẠCH      : **8 TASK CUỐI TOÀN LỘ TRÌNH (`D2-323`, 100 % PRE-APPRO
 CỔNG          : **T2 PASS 88/88 `@a930e142`** (bước mới id 94); QEMU cây sạch: ktest 9/9, product-riscv64 75/75, product-smp 36/36, product-general (dương + 3 ca âm), persist-umode 9/9, nvme 21/21, vishell 56 kiểm. **Mức D đầy đủ chạy 10:00**.
 KIẾN TRÚC     : (1) **5 tầng + Lõi Kép + Bố cục gốc phẳng**: `StaticStore` `181.424 B` (Mission) + `UntypedStore` `635.088 B` (General), `v2/` = 0 tệp, **0 GitHub Actions**;
                 (2) **Đích `D2-323`**: vá gốc `OS_ROOT` đưa Mức D-Core về `~70 phút` + hoàn tất 4 mảnh Core cuối (`KT-473a`, `KT-456`, `KT-475`, `KT-474b`) đạt **100 % Production Core Ready** → khép 3 task GĐ 6.
-TASK          : **484 task** — **DONE (482 task)** / **2 READY (KT-460, KT-475b)** / **0 BLOCKED**; **0 REVIEW**.
+TASK          : **485 task** — **DONE (483 task)** / **1 READY (KT-475c)** / **1 BLOCKED (KT-475b ← KT-475c)**; **0 REVIEW**.
 ĐANG CHẠY    : Chờ **Mức D đầy đủ 10:00** chứng nhận GĐ 5+6 phần đầu; sau đó `KT-475b` (đã có `D2-329`).
 MÁY (sim)     : `size_of::<Machine<StaticStore, TestObserver>>()` = **181.424 B** (`PARTS=32`, `scalars=311`, `padding=1`, dư **3.408 B** dưới trần KT-312 `184.832 B` / pin D2-84 `196.608 B`); `Machine<UntypedStore, NoopObserver>` = **635.088 B** ≤ `655.360 B` (`GENERAL_MAX_MAPPINGS=256`, `GENERAL_MAX_UNTYPEDS=16`, `HartSched` `1025` ô).
 CHẠY NẶNG     : **Mức D-Core** tốc độ mới (`./bin/vifast nightly --core` + T2, ~70 phút sau `KT-476b`) hẹn **Cao điểm 2 Thứ 4 (`15:00–19:00 JST`)** chốt Đợt 3c (`STATUS.md` xanh `PASS`); **Mức D đầy đủ** (`--all` có Soak 4 profile) chạy ở mốc chốt Core (`KT-475`+`KT-474b`) và chốt GĐ 6 (`KT-460`).

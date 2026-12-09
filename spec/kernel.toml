@@ -55,7 +55,7 @@ max_objects = { value = 1024, source = "kernel/vifast-core/src/store.rs#GENERAL_
 max_caps = { value = 1024, source = "kernel/vifast-core/src/store.rs#GENERAL_MAX_CAPS" }
 max_tcbs = { value = 512, source = "kernel/vifast-core/src/store.rs#GENERAL_MAX_TCBS" }
 max_sched_contexts = { value = 64, source = "kernel/vifast-core/src/store.rs#GENERAL_MAX_SCHED_CONTEXTS" }
-max_endpoints = { value = 16, source = "kernel/vifast-core/src/store.rs#GENERAL_MAX_ENDPOINTS" }
+max_endpoints = { value = 128, source = "kernel/vifast-core/src/store.rs#GENERAL_MAX_ENDPOINTS" }
 max_replies = { value = 32, source = "kernel/vifast-core/src/store.rs#GENERAL_MAX_REPLIES" }
 max_notifications = { value = 16, source = "kernel/vifast-core/src/store.rs#GENERAL_MAX_NOTIFICATIONS" }
 max_queued_messages = { value = 24, source = "kernel/vifast-core/src/store.rs#GENERAL_MAX_QUEUED_MESSAGES" }

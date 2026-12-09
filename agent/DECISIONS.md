@@ -908,3 +908,10 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
   4. **Bằng chứng cổng trên cây hợp nhất**: **T2 88/88**; `boot/uefi-x86_64/run.sh --all-cases` rc=0; `run-aarch64` 40/40; `product-general` 17/17 + `--negative net-no-irq` 8/8. Hạ tầng: `gate` đã **fail-closed đúng** khi đĩa trống < 5 GiB (D2-248) — đã dọn ~10 GiB cache tái tạo được.
   5. **Tổng kho sau `D2-330`**: **484 task = 482 `DONE` + 1 `READY` (`KT-475b`) + 1 `BLOCKED` (`KT-460` ← `KT-458`)**.
   6. **Next**: 10:00 JST — **`nightly --all`** (Mức D đầy đủ) trên cây này để chốt GĐ 5+6 phần đầu; sau đó `KT-475b` (theo `D2-329`) và `KT-460` (x86_64 CPL3 CR3 + IPC).
+
+- **D2-331** **Agent 0 — Chốt `KT-460` (`DONE`); mở `KT-475c` (task spec riêng) và cho phép sửa ĐÚNG MỘT khoá spec để M3' hợp lệ** (2026-12-10 01:05 JST):
+  1. **`KT-460` `DONE`** (`a6312799`, hợp nhất `a0ee1171`; T2 88/88 `@2ff8c227`): x86_64 mốc 2c — 2 tiến trình CPL3 **đổi CR3 thật** (`cr3_diff=1 switches=3`), cùng VA khác PA (`pa_diff=1`), IPC `Call/Recv/Reply` + cap `Endpoint` thật, ca âm `InvalidCapability` + `#PF`; `run-x86_64 47/47` + ca âm 44/44, `tap-parity 47`, hardening 3/3; tách `ipc2c_load.rs` để giữ R1 ≤1.500 dòng.
+  2. **Sự cố `KT-475b` và cách xử lý**: merge đầu tiên (`8aa6dd4f`) làm T2 đỏ `E_CONST_LECH` (`profiles.general.max_endpoints: spec=16 ≠ code=128`) — **revert** (`163653bd`) để `main` xanh trở lại. Đây là **lỗi quy trình của Lead** (đã biết `spec/` chỉ được sửa bởi task nêu tên, nhưng vẫn merge) — ghi rõ, không che.
+  3. **Mở `KT-475c`** (`READY`, Agent 0 thi hành): cập nhật **duy nhất** `[profiles.general].max_endpoints` 16 → **128** trong `spec/kernel.toml`, kèm căn cứ đo của `KT-475b` (`-m 128M=32`, `256M=64`, `512M=128`; clamp [16,128]). **Không** đổi khoá spec nào khác; `max_mappings` không có khoá spec.
+  4. **`KT-475b`** chuyển `BLOCKED ← KT-475c`; sau `KT-475c` xong thì **reapply nhánh** `da04e2b5` rồi T2 + Mức D.
+  5. **Tổng kho sau `D2-331`**: **485 task = 483 `DONE` + 1 `READY` (`KT-475c`) + 1 `BLOCKED` (`KT-475b`)**.
