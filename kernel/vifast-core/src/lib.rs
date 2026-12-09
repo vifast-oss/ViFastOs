@@ -185,6 +185,12 @@ mod irq419c_tests;
 #[path = "io419b_tests.rs"]
 mod io419b_tests;
 
+/// **`KT-456`** (`D2-321`) — test host cho **`Untyped.Retype(IOSpace)` từ U-mode**: đường syscall
+/// `invoke::dispatch` → `invoke_vm::retype` → `retype_target` phải cấp `IOSpace` thật (không
+/// `NotSupported` 18), `size_bits != 0` ⇒ `InvalidArgument` 5 nguyên tử, và loại ngoài danh sách
+/// trắng VM (`Tcb`) vẫn bị từ chối. Chỉ khi `cargo test`.
+#[cfg(test)]
+mod invoke456_tests;
 /// **KT-417d** — hợp đồng dispatch `PageTable.{Map,Unmap}` (chuyển khoá + quyền + cờ).
 #[cfg(test)]
 mod ptmap_tests;

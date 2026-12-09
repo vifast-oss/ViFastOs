@@ -61,7 +61,7 @@ use vifast_plat_common::pci_wire::{
 };
 use vifast_plat_common::Platform;
 
-use crate::pci::{Ecam, PCI_MMIO_WINDOW_BASE};
+use crate::pci::{Ecam, PCI_MAP_LEAF_BYTES, PCI_MMIO_WINDOW_BASE};
 
 // ---------------------------------------------------------------------------------------------
 // Bit `device_status` của VirtIO 1.2 §2.7.1 — **hằng spec**, khai cục bộ để crate arch không
@@ -115,8 +115,20 @@ const REQ_BUF_OFF: usize = 0x200;
 const REQ_TAIL_OFF: usize = 0x280;
 /// Offset các đệm event trong trang event.
 const EVT_BUF_OFF: usize = 0x200;
-/// Base gán BAR của virtio-iommu trong cửa sổ MMIO PCIe (leaf 0 đã map identity).
-const IOMMU_BAR_BASE: u64 = PCI_MMIO_WINDOW_BASE + 0x1_0000;
+/// Base gán BAR của virtio-iommu trong cửa sổ MMIO PCIe.
+///
+/// **`KT-456`** (`D2-321`) — dời khỏi **leaf 0** (`BAR_ASSIGN_BASE` của `virtio-blk`): leaf 0 là
+/// khung **2 MiB** mà driver `fs_qemu` U-mode `claim` nguyên khối và map `Device RW U` vào VSpace
+/// của nó, nên đặt BAR của IOMMU trong leaf 0 cho U-mode một cửa ghi thẳng vào thiết bị bảo vệ
+/// DMA (đúng thứ `KT-456` đang bảo vệ) — và BAR `Blk`/`IOMMU` cùng leaf cũng làm
+/// `mmu_range_conflict` phải dựa vào kích cỡ BAR đo được thay vì rời hẳn.
+///
+/// Leaf **1** (`BAR_ASSIGN_BASE_CONSOLE = PCI_MMIO_WINDOW_BASE + 2 MiB`) là leaf đã map identity
+/// cho **mọi** ảnh có `iommu` (đoạn `map_mmio`: ảnh `net`/`vcon` map leaf 1 cho liền dải; ảnh
+/// `iommu` thuần map thêm trong khối `iommu`), không có driver sản phẩm nào claim leaf này, và
+/// offset `+0x1_0000` nằm ngoài BAR `virtio-console` (≤ 16 KiB ở đầu leaf). Không đụng
+/// `BAR_ASSIGN_BASE*` nào của `pci.rs` (`Blk`/`Console`/`Net`/`Input`/`Gpu`/`Rng`).
+const IOMMU_BAR_BASE: u64 = PCI_MMIO_WINDOW_BASE + PCI_MAP_LEAF_BYTES + 0x1_0000;
 /// Base gán BAR của thiết bị DMA sau IOMMU (`virtio-rng`) — cùng leaf 0.
 const RNG_BAR_BASE: u64 = PCI_MMIO_WINDOW_BASE + 0x2_0000;
 /// IOVA của trang ring `virtio-rng` (ngoài dải RAM/PCI, không đụng gì khác).
@@ -460,6 +472,33 @@ fn enable_command(cfg: &mut Ecam) -> bool {
         == COMMAND_MEMORY | COMMAND_BUS_MASTER
 }
 
+/// `true` ⇔ `[assign, assign + size)` nằm gọn trong **leaf 0 hoặc leaf 1** (2 MiB mỗi leaf) của
+/// cửa sổ MMIO PCIe đã identity-map (`mmu::map_mmio`).
+///
+/// **Vì sao hai leaf, không chỉ leaf 1** (`KT-456b`, `D2-323`): BAR `virtio-iommu` dời sang leaf 1
+/// ([`IOMMU_BAR_BASE`]) để `fs_qemu` (claim leaf 0) không ghi thẳng vào thiết bị bảo vệ DMA;
+/// nhưng `virtio-rng` đứng **sau** IOMMU vẫn gán BAR trong leaf 0 ([`RNG_BAR_BASE`]). Cửa sổ đã
+/// map của ảnh `iommu` là leaf 0 ∪ leaf 1, nên `probe_virtio` phải nhận **cả hai**; bản đầu
+/// (`KT-456`/`0c0764f0`) chỉ nhận leaf 1 nên `rng_init` fail-closed `Bar` **trước mọi MMIO** ⇒
+/// `ktest-iommu` đỏ (len=0, canary_intact=0). Ngoài hai leaf ⇒ `false` (fail-closed).
+///
+/// Biên kiểm bằng `checked_add`: `assign`/`size` đọc từ ECAM là dữ liệu thiết bị, phép cộng tràn
+/// không được phép "wrap" thành `true`.
+const fn bar_in_mapped_leaf(assign: u64, size: u64) -> bool {
+    let rel = match assign.checked_sub(PCI_MMIO_WINDOW_BASE) {
+        Some(rel) => rel,
+        None => return false,
+    };
+    if rel / PCI_MAP_LEAF_BYTES >= 2 {
+        return false;
+    }
+    let offset = rel % PCI_MAP_LEAF_BYTES;
+    match offset.checked_add(size) {
+        Some(end) => end <= PCI_MAP_LEAF_BYTES,
+        None => false,
+    }
+}
+
 /// Probe + gán BAR + đọc capability của một thiết bị virtio; `Err(IommuError::Bar)` fail-closed.
 fn probe_virtio(cfg: &mut Ecam, assign: u64) -> Result<(u64, VirtioCaps), IommuError> {
     let (index, kind, size) = choose_bar(cfg).ok_or(IommuError::Bar)?;
@@ -470,7 +509,10 @@ fn probe_virtio(cfg: &mut Ecam, assign: u64) -> Result<(u64, VirtioCaps), IommuE
     if !caps_fit(&caps, size) {
         return Err(IommuError::Bar);
     }
-    if assign < PCI_MMIO_WINDOW_BASE || assign + size > PCI_MMIO_WINDOW_BASE + (2 << 20) {
+    // **`KT-456b`** — BAR phải nằm gọn trong leaf 0 **hoặc** leaf 1 của cửa sổ MMIO PCIe đã map
+    // (xem [`bar_in_mapped_leaf`]); ngoài hai leaf ⇒ fail-closed `Bar`, không ghi BAR ra ngoài
+    // vùng đã map.
+    if !bar_in_mapped_leaf(assign, size) {
         return Err(IommuError::Bar);
     }
     if !assign_bar(cfg, index, kind, assign) || !enable_command(cfg) {
@@ -1375,9 +1417,40 @@ mod tests {
         assert!(RNG_IOVA_RING + 0x1000 <= RNG_IOVA_DATA);
         assert_eq!(RNG_IOVA_RING & 0xfff, 0);
         assert_eq!(RNG_IOVA_DATA & 0xfff, 0);
+        // **`KT-456`** — BAR IOMMU **rời** leaf 0 (`virtio-blk`) và nằm trong leaf 1 đã map.
         assert_ne!(IOMMU_BAR_BASE, RNG_BAR_BASE);
-        assert!(IOMMU_BAR_BASE >= PCI_MMIO_WINDOW_BASE);
+        assert_ne!(IOMMU_BAR_BASE, crate::pci::BAR_ASSIGN_BASE);
+        assert!(IOMMU_BAR_BASE >= PCI_MMIO_WINDOW_BASE + crate::pci::PCI_MAP_LEAF_BYTES);
+        assert!(
+            IOMMU_BAR_BASE + 0x10000 <= PCI_MMIO_WINDOW_BASE + 2 * crate::pci::PCI_MAP_LEAF_BYTES
+        );
+        // Bất biến BAR `Blk`: leaf 0 — IOMMU **không** được rơi vào đó.
+        assert!(IOMMU_BAR_BASE - PCI_MMIO_WINDOW_BASE >= crate::pci::PCI_MAP_LEAF_BYTES);
         assert!(RNG_BAR_BASE - PCI_MMIO_WINDOW_BASE < 2 << 20);
+    }
+
+    /// **`KT-456b`** (`D2-323`) — ca host cho cửa sổ leaf của `probe_virtio`: leaf 0 **hoặc**
+    /// leaf 1 của `PCI_MMIO_WINDOW_BASE`, không vượt biên 2 MiB của chính leaf đó.
+    ///
+    /// Ca đầu là **ca đỏ-trước** của lỗi ở `0c0764f0`: `rng_init` gán BAR `virtio-rng` ở leaf 0
+    /// (`RNG_BAR_BASE = 0x4002_0000`), bản `probe_virtio` chỉ-nhận-leaf-1 trả `Err(Bar)` **trước
+    /// mọi MMIO** ⇒ `ktest-iommu` đỏ (`len=0 wrote=0 canary_intact=0`).
+    #[test]
+    fn bar_in_mapped_leaf_cases() {
+        // 0x4002_0000 / 0x4000 → true: BAR `virtio-rng` (leaf 0) — ca đỏ-trước của lỗi này.
+        assert!(bar_in_mapped_leaf(0x4002_0000, 0x4000));
+        assert_eq!(RNG_BAR_BASE, 0x4002_0000);
+        // 0x4021_0000 / 0x4000 → true: BAR `virtio-iommu` (leaf 1).
+        assert!(bar_in_mapped_leaf(0x4021_0000, 0x4000));
+        assert_eq!(IOMMU_BAR_BASE, 0x4021_0000);
+        // 0x4000_0000 / 0x1000 → true: đầu cửa sổ (leaf 0).
+        assert!(bar_in_mapped_leaf(0x4000_0000, 0x1000));
+        // 0x403f_f000 / 0x2000 → false: vượt **biên** leaf 1 (kết thúc 0x4040_1000).
+        assert!(!bar_in_mapped_leaf(0x403f_f000, 0x2000));
+        // 0x4040_0000 / 0x1000 → false: leaf 2 — ngoài cửa sổ đã map.
+        assert!(!bar_in_mapped_leaf(0x4040_0000, 0x1000));
+        // 0x3fff_f000 / 0x1000 → false: trước cửa sổ.
+        assert!(!bar_in_mapped_leaf(0x3fff_f000, 0x1000));
     }
 
     #[test]

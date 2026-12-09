@@ -482,9 +482,9 @@ fn map_mmio(builder: &mut PageTableBuilder<'_>) -> Result<(), MapError> {
         1,
         PteFlags::device_rw(),
     )?;
-    // KT-72 (chỉ ảnh test): PCIe ECAM 2 MiB (bus 0/1) + 2 MiB đầu cửa sổ MMIO PCIe nơi driver
-    // gán BAR modern của virtio-blk. Cả hai là Device RW NX; ảnh sản phẩm **không** map (không
-    // đổi `.text`/mapping của soak).
+    // KT-72 (chỉ ảnh test): PCIe ECAM 2 MiB (bus 0/1) + các leaf đã map của cửa sổ MMIO PCIe
+    // nơi driver gán BAR modern. Cả hai là Device RW NX; ảnh sản phẩm **không** map (không đổi
+    // `.text`/mapping của soak).
     #[cfg(any(
         feature = "fs",
         feature = "vcon",
@@ -500,94 +500,25 @@ fn map_mmio(builder: &mut PageTableBuilder<'_>) -> Result<(), MapError> {
             1,
             PteFlags::device_rw(),
         )?;
-        builder.map(
-            crate::pci::PCI_MMIO_WINDOW_BASE,
-            crate::pci::PCI_MMIO_WINDOW_BASE,
-            1,
-            PteFlags::device_rw(),
-        )?;
-        // KT-73: trang 2 MiB **thứ hai** của cửa sổ PCIe — BAR console gán ở `0x4020_0000`
-        // (blk ở `0x4000_0000`), nên chỉ ảnh console cần leaf này.
-        #[cfg(feature = "vcon")]
-        builder.map(
-            crate::pci::BAR_ASSIGN_BASE_CONSOLE,
-            crate::pci::BAR_ASSIGN_BASE_CONSOLE,
-            1,
-            PteFlags::device_rw(),
-        )?;
-        // KT-245: leaf **thứ ba** của cửa sổ PCIe — BAR net gán ở `0x4040_0000`. Cửa sổ phải liền
-        // một dải (`PCI_DRIVER_LEAVES`) vì `pci::mmu_range_conflict` kiểm bằng một khoảng duy nhất;
-        // leaf 1 (console) map luôn cho liền dải dù ảnh net không dùng.
-        #[cfg(feature = "net")]
-        {
-            builder.map(
-                crate::pci::BAR_ASSIGN_BASE_CONSOLE,
-                crate::pci::BAR_ASSIGN_BASE_CONSOLE,
-                1,
-                PteFlags::device_rw(),
-            )?;
-            builder.map(
-                crate::pci::BAR_ASSIGN_BASE_NET,
-                crate::pci::BAR_ASSIGN_BASE_NET,
-                1,
-                PteFlags::device_rw(),
-            )?;
-        }
-        // KT-255: leaf **thứ tư** của cửa sổ PCIe — BAR input gán ở `0x4060_0000`. Cùng lý do
-        // KT-245: cửa sổ phải **liền một dải** (`PCI_DRIVER_LEAVES` = 4) vì
-        // `pci::mmu_range_conflict` kiểm bằng một khoảng duy nhất; leaf 1/2 map luôn cho liền dải
-        // dù ảnh input không dùng.
-        #[cfg(feature = "input")]
-        {
-            builder.map(
-                crate::pci::BAR_ASSIGN_BASE_CONSOLE,
-                crate::pci::BAR_ASSIGN_BASE_CONSOLE,
-                1,
-                PteFlags::device_rw(),
-            )?;
-            builder.map(
-                crate::pci::BAR_ASSIGN_BASE_NET,
-                crate::pci::BAR_ASSIGN_BASE_NET,
-                1,
-                PteFlags::device_rw(),
-            )?;
-            builder.map(
-                crate::pci::BAR_ASSIGN_BASE_INPUT,
-                crate::pci::BAR_ASSIGN_BASE_INPUT,
-                1,
-                PteFlags::device_rw(),
-            )?;
-        }
-        // KT-263: leaf **thứ năm** của cửa sổ PCIe — BAR gpu gán ở `0x4080_0000`. Cùng lý do
-        // KT-245/255: cửa sổ phải **liền một dải** (`PCI_DRIVER_LEAVES` = 5) vì
-        // `pci::mmu_range_conflict` kiểm bằng một khoảng duy nhất; leaf 1..4 map luôn cho liền dải
-        // dù ảnh gpu không dùng.
-        #[cfg(feature = "gpu")]
-        {
-            builder.map(
-                crate::pci::BAR_ASSIGN_BASE_CONSOLE,
-                crate::pci::BAR_ASSIGN_BASE_CONSOLE,
-                1,
-                PteFlags::device_rw(),
-            )?;
-            builder.map(
-                crate::pci::BAR_ASSIGN_BASE_NET,
-                crate::pci::BAR_ASSIGN_BASE_NET,
-                1,
-                PteFlags::device_rw(),
-            )?;
-            builder.map(
-                crate::pci::BAR_ASSIGN_BASE_INPUT,
-                crate::pci::BAR_ASSIGN_BASE_INPUT,
-                1,
-                PteFlags::device_rw(),
-            )?;
-            builder.map(
-                crate::pci::BAR_ASSIGN_BASE_GPU,
-                crate::pci::BAR_ASSIGN_BASE_GPU,
-                1,
-                PteFlags::device_rw(),
-            )?;
+        // **`KT-456b`** (`D2-323`) — cửa sổ BAR PCIe là **một dải liền** từ
+        // `PCI_MMIO_WINDOW_BASE`: `leaves = max(PCI_DRIVER_LEAVES, 2 nếu ảnh có "iommu")`, rồi
+        // map từng leaf 2 MiB một lần. Ảnh `iommu` cần **hai** leaf (leaf 0 = BAR
+        // `virtio-blk`/`virtio-rng`; leaf 1 = BAR `virtio-iommu` — xem `iommu::IOMMU_BAR_BASE`);
+        // các ảnh khác giữ đúng số leaf đã đo (fs 1; vcon 2; net 3; input 4; gpu 5) nên tập leaf
+        // sinh ra **trùng khít** bảng cũ.
+        //
+        // **Một vòng** thay khối `#[cfg]` lồng nhau: map trùng leaf ⇒ `AlreadyMapped` ⇒
+        // `mmu::init` gọi `fail()` (PANIC lúc boot) — vòng lặp tự bảo đảm mỗi leaf map đúng một
+        // lần cho mọi tổ hợp feature (ảnh `product-general` bật `net` + `iommu`: leaf 1 map một
+        // lần, **không** có nhánh `#[cfg(feature = "iommu")]` vô điều kiện).
+        let leaves = if cfg!(feature = "iommu") {
+            crate::pci::PCI_DRIVER_LEAVES.max(2)
+        } else {
+            crate::pci::PCI_DRIVER_LEAVES
+        };
+        for leaf in 0..leaves {
+            let base = crate::pci::PCI_MMIO_WINDOW_BASE + leaf * crate::pci::PCI_MAP_LEAF_BYTES;
+            builder.map(base, base, 1, PteFlags::device_rw())?;
         }
     }
     Ok(())

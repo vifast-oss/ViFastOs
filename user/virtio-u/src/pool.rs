@@ -108,6 +108,15 @@ impl DmaArena {
         self.inner.used()
     }
 
+    /// **`KT-456`** — xoá toàn bộ cấp phát của bump allocator (giữ token + `base` IOVA).
+    ///
+    /// Dùng cho **init lại** driver sau ca âm bảo vệ DMA: `Blk::init` xin lại đúng trang 4 KiB
+    /// (offset 0) trên **cùng** vùng IOVA đã map lại — queue sạch, không để `avail`/`used` lệch
+    /// vì request dang dở. Không đụng token/VA/mapping nào.
+    pub fn reset(&mut self) {
+        self.inner.reset();
+    }
+
     /// Tổng số truy cập DMA bị từ chối từ lúc dựng — **phải bằng 0** trong evidence W9.
     pub fn faults(&self) -> u32 {
         self.faults.get()
