@@ -35,7 +35,7 @@
 //! | Mô hình | `S::Harts` | `NEXT_LEN` | `size_of::<Machine>()` |
 //! |---|---|---|---|
 //! | `ViFastOs-Mission` ([`crate::store::StaticStore`]) | `Table<PerHartState<257>, 8>` | `MAX_OBJECTS + 1 = 257` | `181.424 B` (0 B tăng) |
-//! | `ViFastOs-General` ([`crate::store::UntypedStore`]) | `Table<PerHartState<1025>, 8>` | `GENERAL_MAX_OBJECTS + 1 = 1.025` | ≤ `GENERAL_MODEL_BUDGET` (M3') |
+//! | `ViFastOs-General` ([`crate::store::UntypedStore`]) | `Table<PerHartState<1025>, 8>` | `GENERAL_MAX_OBJECTS + 1 = 1.025` | ≤ `655.360 B` |
 //!
 //! Vì `Machine<S>` giữ **kiểu liên kết** `S::Harts`, thân mã của `Machine` không nhìn thấy
 //! `NEXT_LEN` (nó bị **opaque** sau `S::HartState`). Hai thứ cần thiết được đưa ra qua trait

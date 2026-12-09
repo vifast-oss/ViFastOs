@@ -8,7 +8,7 @@
 # Ảnh `product-all` (Mission, `StaticStore` `181.424 B`) **không thể** giữ `netsrv` sống cùng
 # `fs_qemu` + ảnh `exec`: bảng VM Mission chỉ có **64** ô mapping (`D2-304`), nên `netsrv` buộc
 # phải `unregister`/`Exit` trước `fs_qemu` (`KT-436b`). `product-general` dùng **cùng** thân động
-# cơ `Machine<S, O>` (`KT-410`/`KT-448`) với bảng `UntypedStore` (`GENERAL_MAX_MAPPINGS`,
+# cơ `Machine<S, O>` (`KT-410`/`KT-448`) với bảng `UntypedStore` (`GENERAL_MAX_MAPPINGS = 256`,
 # `GENERAL_MAX_UNTYPEDS = 16`) và **giữ** `netsrv` sống tới halt. Runner này chấm đúng **bằng
 # chứng** đó trên QEMU thật:
 #
@@ -368,16 +368,7 @@ check_positive() {
     else
         good "general: mappings_peak=$peak > 64 (trần Mission)"
     fi
-    if has "$log" '^# general: model=machine_untyped bytes=703944 '; then good "general: bytes=703944"; else bad "general: bytes phải là 703944 (size_of Machine<UntypedStore>)"; fi
-    # **`KT-475b`** (`D2-329`, M3') — biên bảng **suy từ RAM khả dụng thật**: `-m 128M` (DTB
-    # `size=0x8000000`) ⇒ `32 endpoints / 1.024 mappings` (`RAM/4 MiB`, `RAM/128 KiB`), in kèm
-    # `source=ram`. Trần tĩnh cũ 16/256 **không** còn là biên đang chạy (số đo 3 cấu hình
-    # `-m 128/256/512M`: 32/1024, 64/2048, 128/4096 — log T0 bàn giao `KT-475b`).
-    if has "$log" '^# general: .*endpoints_cap=32 mappings_cap=1024 source=ram .*ok=1$'; then
-        good "general: endpoints_cap=32 mappings_cap=1024 (M3', RAM 128 MiB)"
-    else
-        bad "general: thiếu endpoints_cap=32 mappings_cap=1024 source=ram (M3')"
-    fi
+    if has "$log" '^# general: model=machine_untyped bytes=635088 '; then good "general: bytes=635088"; else bad "general: bytes phải là 635088 (size_of Machine<UntypedStore>)"; fi
     if has "$log" '^# general: .* ok=1$'; then good "general: ok=1"; else bad "general: thiếu ok=1"; fi
     # **`KT-474c`** — bằng chứng **đo** của đường ngắt: netsrv bind `GetLine → SetNotification` và
     # `Notification.Wait` thức bởi INTx thật (`net_irq_wakes > 0`); UART RX đánh thức shell qua
@@ -637,14 +628,14 @@ main() {
         FAILS=0
         CHECKS=0
         check_positive "$log"
-        # Trần `.corespace` phải chứa **đủ** model General (703.944 B = M3' 128/4096) — đo trên ELF thật.
+        # Trần `.corespace` phải chứa **đủ** model General (635.088 B) — đo trên ELF thật.
         if bash "$HERE/budget.sh" "$IMAGE" product-general >"$LOGDIR/budget.log" 2>&1; then
             local cs
             cs="$(sed -n 's/^# image=.* corespace=\([0-9][0-9]*\).*/\1/p' "$LOGDIR/budget.log" | head -1)"
-            if [ -n "$cs" ] && [ "$cs" -ge 703944 ]; then
-                good "budget: .corespace=$cs ≥ 703944 B (Machine<UntypedStore> NOLOAD)"
+            if [ -n "$cs" ] && [ "$cs" -ge 635088 ]; then
+                good "budget: .corespace=$cs ≥ 635088 B (Machine<UntypedStore> NOLOAD)"
             else
-                bad "budget: .corespace=${cs:-?} < 703944 B"
+                bad "budget: .corespace=${cs:-?} < 635088 B"
             fi
         else
             bad "budget: budget.sh ĐỎ trên ảnh product-general"

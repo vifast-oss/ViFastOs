@@ -6,7 +6,7 @@
 //! | 1 | [`kt448_hartsched_1025_lap_lich_objid_lon`] | `HartSched<1.025>` (mô hình General) `enqueue`/`pick`/`contains`/`remove`/`check_local` với `ObjId > 256`; `HartSched<257>` (Mission) **fail-closed** (`contains` = `false`) |
 //! | 2 | [`kt448_lap_lich_tcb_objid_lon_hon_256_general`] | `Machine<UntypedStore>`: 2 TCB có `ObjId > 256` (261, 262) — `Ready`/`enqueue`/`pick`/`dispatch`/`check_sched` xanh, `dispatch` chọn đúng mức ưu tiên |
 //! | 3 | [`kt448_fail_closed_untyped_vuot_u8_tra_not_enough_memory`] | `Meta.untyped: Option<u8>`: Untyped có chỉ số object ≥ 256 ⇒ `Retype` trả [`KError::NotEnoughMemory`], **không panic**, **nguyên tử** (0 object/0 byte) |
-//! | 4 | [`kt448_do_hai_mo_hinh_va_bang_chung_kich_thuoc`] | `size_of::<Machine<StaticStore>>()` = **181.424 B**, `size_of::<Machine<UntypedStore>>()` ≤ **`GENERAL_MODEL_BUDGET`** (M3' `D2-329`), `FOOTPRINT_PARTS = 32`, `scalars = 311`, `padding = 1`, `HartSched<1025> − HartSched<257> = 1.536 B` |
+//! | 4 | [`kt448_do_hai_mo_hinh_va_bang_chung_kich_thuoc`] | `size_of::<Machine<StaticStore>>()` = **181.424 B**, `size_of::<Machine<UntypedStore>>()` ≤ **655.360 B**, `FOOTPRINT_PARTS = 32`, `scalars = 311`, `padding = 1`, `HartSched<1025> − HartSched<257> = 1.536 B` |
 //!
 //! # Vì sao cần (nợ `KT-410` đã ghi rõ)
 //!
@@ -241,7 +241,7 @@ fn kt448_fail_closed_untyped_vuot_u8_tra_not_enough_memory() {
         .expect("ca 3 không được panic");
 }
 
-/// **Ca 4** — **bằng chứng số đo** cho nghiệm thu (`D2-314`; General tái neo theo M3' `D2-329`): kích thước hai mô hình, kích thước
+/// **Ca 4** — **bằng chứng số đo** cho nghiệm thu (`D2-314`): kích thước hai mô hình, kích thước
 /// `PerHartState`, và phân bố dấu chân của Mission **không đổi** (`181.424 B`, `PARTS = 32`,
 /// `scalars = 311`, `padding = 1`).
 #[test]
@@ -275,7 +275,7 @@ fn kt448_do_hai_mo_hinh_va_bang_chung_kich_thuoc() {
     assert_eq!(FOOTPRINT_PARTS, 32, "PARTS = 32 (KT-419b)");
     assert_eq!(f.scalars, 311, "scalars = 311 (KT-417f)");
     assert_eq!(f.padding, 1, "padding = 1 (KT-419b)");
-    // 2. General trong phong bì M3' (`D2-329`) — `GENERAL_MODEL_BUDGET` đã đo lại, không nới để xanh.
+    // 2. General trong phong bì `D2-314` ≤ 655.360 B.
     assert!(
         general <= GENERAL_MODEL_BUDGET,
         "Machine<UntypedStore> = {general} > {GENERAL_MODEL_BUDGET} (D2-314)"
