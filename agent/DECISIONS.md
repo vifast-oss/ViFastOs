@@ -957,3 +957,9 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
   4. **Bằng chứng cây hợp nhất `@76e3a145`**: **T2 88/88**; `product-general` **23/23**; `product-riscv64` **75/75** (ACCEPT); `ktest 1 1` **9/9**.
   5. **Tổng kho**: **489 task = 489 `DONE`** — đóng lần hai sau đợt phát triển chủ động theo chỉ đạo "đừng đợi Cao điểm".
   6. **Next**: **10:00 JST `nightly --all`** (Mức D đầy đủ) trên `76e3a145`.
+
+- **D2-338** **Agent 0 — Mở 2 nhánh xử lý nợ audit/harness ngay (không đợi Cao điểm), song song với việc giữ cây `76e3a145` cho Mức D 10:00** (2026-12-10 07:20 JST):
+  1. **`KT-678`** (P2, nợ audit `KT-677`): (a) `ns3.rs` — 3 nhánh lỗi rò **2 frame boot**, `free_boot_frame` có sẵn nhưng **0 lần dùng** ⇒ gọi đúng + ca âm `frames_before==frames_after`; (b) `ipc2c.rs` — thay `slot=6` (hằng) bằng **ô thật** bị từ chối và `cr3_diff` bằng **so hai CR3 thực** thay `root != 0`; ca âm tương ứng. DoD: `run-aarch64` 40/40, `run-x86_64` 47/47, `tap-parity`, `hardening-max` 3/3.
+  2. **`KT-679`** (45 phút, nợ harness): `product-riscv64.sh` hardcode `target/release/vifast-fsutil` (lệch `CARGO_TARGET_DIR` — chính là lỗi đã gặp khi chạy `KT-475b`/`KT-476c`) ⇒ dùng biến thư mục đích như `product-general.sh` + ca âm; **không** đổi kỳ vọng/ngưỡng.
+  3. **Nguyên tắc**: `main` = `76e3a145` vẫn là ứng viên Mức D; chỉ hợp nhất 2 nhánh nếu **T2 88/88 + bằng chứng cây sạch trước 09:40**; nếu trễ thì Mức D chạy trên `76e3a145` và 2 nhánh hợp nhất sau, chạy lại Mức D ở Cao điểm 2 (`15:00–19:00`).
+  4. **Tổng kho**: **491 task = 489 `DONE` + 2 `READY`**.
