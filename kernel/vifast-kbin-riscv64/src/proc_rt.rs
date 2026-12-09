@@ -599,6 +599,12 @@ fn wait_device_irq(platform: &Riscv64Virt, tcbs: &[ObjId], stats: &mut DeviceIrq
     true
 }
 
+/// **`KT-474b`** — mã thoát của phiên khi **pager kết liễu** ứng dụng `exec` lỗi U-mode
+/// (`128 + 11` = `SIGSEGV` theo quy ước `sh`); runner ca `--negative pager` neo hằng này trong
+/// dòng `# pager: … halt_exit=` và `# product halt: shell_exit=`.
+#[cfg(feature = "profile-general")]
+pub(crate) const PAGER_FAULT_EXIT: u64 = 139;
+
 /// Chạy shell sản phẩm tới khi shell `Exit` (rồi `halt(0)`) hoặc một bước hỏng (PANIC + halt(1)).
 pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> ! {
     // **`KT-446`** (`D2-314`) — khối khởi tạo/rig/arena ở [`crate::proc_boot::boot`]; tên cục bộ
@@ -653,6 +659,13 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     vifast_plat_riscv64::tlb::arm_remote(vifast_plat_riscv64::smp::online_count() > 1);
     let _timer_arm = vifast_plat_riscv64::timer::init();
     vifast_plat_riscv64::plic::disable_external();
+    // **`KT-474b`** (`D2-323` Đợt 3b) — **pager của kernel cho ảnh `product-general`**: bật chính
+    // sách fault của `KT-472` (`set_pager_faults`) để fault U-mode **không** PANIC cả máy mà giữ
+    // trapframe + trả `Stop::Fault` cho vòng chạy chính; nhánh `Stop::Fault` bên dưới kết liễu
+    // **đúng** TCB lỗi (`# pager: fault_killed=1 kernel_alive=1`). Chỉ ảnh General: ảnh khác giữ
+    // nguyên chính sách fatal cũ (ảnh test `ktest-proc`/`product-all` không đổi byte).
+    #[cfg(feature = "profile-general")]
+    user::set_pager_faults(true);
     let mut windows = 0u64;
     let mut irqs = 0u64;
     let mut late_bytes = 0u32;
@@ -721,7 +734,47 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 // **`KT-425`** — sau `exec` ô shell chạy chương trình người dùng: `Call`/`Recv`
                 // chặn là **bình thường** (`turn` nạp `a0..a6` ở lượt sau); shell **thật** chưa
                 // `exec` hay procsrv chặn thì vẫn là lỗi có tên.
-                Some(Stop::Fault) => fail(platform, "u-mode fault trong pha shell"),
+                // **`KT-474b`** (`D2-323` Đợt 3b) — **cách ly lỗi ứng dụng** (khuôn ca `KT-472`
+                // `Action::Killed`): ảnh `exec` chạy trong **TCB shell**, nên fault U-mode của ứng
+                // dụng từng `fail()` = PANIC **cả kernel**. Nay `execs > 0` ⇒ kết liễu **đúng** TCB
+                // lỗi (`transition_tcb → Inactive`), in `# pager: fault_killed=1 kernel_alive=1`,
+                // rồi kết thúc phiên **sạch** (kernel + netsrv/fs sống tới halt, 0 PANIC). Fault
+                // của **chính shell** trước mọi `exec` giữ nguyên đường PANIC cũ (đổi hành vi đó
+                // là việc của một task khác — không nới ở đây).
+                Some(Stop::Fault) => {
+                    #[cfg(feature = "profile-general")]
+                    if svc.execs > 0 {
+                        let tcb = rig.tcb_obj[idx];
+                        let killed = core_bridge::with_machine(|m| {
+                            m.transition_tcb(tcb, NonReadyTarget::Inactive).is_ok()
+                        });
+                        {
+                            let counts = vifast_plat_riscv64::obj::layer().counts();
+                            let mut w = PlatformWriter(platform);
+                            let _ = writeln!(
+                                w,
+                                "# pager: fault_killed={} kernel_alive=1 slot={} tcb={} execs={} objects={} caps={} mappings={} halt_exit={}",
+                                killed as u8,
+                                idx,
+                                tcb,
+                                svc.execs,
+                                counts.objects,
+                                counts.caps,
+                                counts.mappings,
+                                PAGER_FAULT_EXIT
+                            );
+                        }
+                        if !killed {
+                            fail(
+                                platform,
+                                "pager: khong ket lieu duoc TCB loi (fault_ep/trang thai)",
+                            );
+                        }
+                        shell_code = Some(PAGER_FAULT_EXIT);
+                        continue;
+                    }
+                    fail(platform, "u-mode fault trong pha shell")
+                }
                 // **`KT-471`** — shell bị **cắt lượt** (cạn budget): bình thường, vòng sau chạy
                 // tiếp; đây là nhánh chứng minh tiến trình `loop {}` không treo được OS.
                 Some(Stop::Preempt) => {}

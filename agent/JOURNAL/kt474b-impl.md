@@ -15,7 +15,9 @@ Nhánh `task/kt474b-gd5`, base `6a2f6cd5` (sau `KT-473b`). Worktree `/private/tm
 | `kernel/.../proc_rt.rs` | `DeviceIrqStats` + `wait_device_irq` (mở cửa sổ **chỉ khi** TCB `fs_qemu`/`netsrv` đang `BlockedOnNotification`), gọi ở đầu vòng chạy chính; evidence `# irq drivers: windows=… irq_wakes=… deadlines=…` |
 | `kernel/.../proc_netsrv.rs` | `NETSRV_NTFN_SLOT = 43` + cấp `Notification` (rig đã sẵn; **chưa** nối driver `netsrv_qemu` — §5) |
 | `kernel/.../Cargo.toml` | feature ca âm `blk-no-irq`, `net-no-irq` |
-| `kernel/.../build.rs` | `--cfg blk_irq` cho `fs_qemu.elf` **chỉ** khi `PROFILE_GENERAL` |
+| `kernel/.../build.rs` | `--cfg blk_irq` cho `fs_qemu.elf` **chỉ** khi `PROFILE_GENERAL`; xuất `pager_kill.elf` ra `user-elfs/` để runner seed lên đĩa (chỉ ảnh General) |
+| `kernel/.../proc_rt.rs` (vòng 2) | **pager cho `product-general`**: `user::set_pager_faults(true)` (chỉ `profile-general`) + nhánh `Stop::Fault` **kết liễu đúng TCB** (`transition_tcb → Inactive`, khuôn `KT-472`) khi đã có `exec`, in `# pager: fault_killed=1 kernel_alive=1 … halt_exit=139`, kết thúc phiên **sạch**; fault của shell trước mọi `exec` giữ nguyên PANIC cũ |
+| `test/boot/product-general.sh` (vòng 2) | thêm **hai ca**, không đụng ca cũ: `--negative pager` (seed `/pager_kill.elf`, kịch bản tối thiểu `run /pager_kill.elf`, 5 anchor) và `--negative blk-no-irq` (ảnh `,blk-no-irq`, 6 anchor); `seed_disk` thêm `pager_kill.elf` **khi có** |
 
 Bất biến giữ nguyên: `NTFN` đặt ở ô **48** cho rig FS vì `43..47` đã kín (`43` Frame chia sẻ
 `blk.vidl`, `44` `SLOT_BLK_CAP`, `45` IPC frame, `46/47` `ep::BLK_REQ/REPLY`) và ba ô nháp
@@ -55,6 +57,28 @@ Cả hai nhánh: `# product-general: checks=12 fails=0`, 0 `PANIC`, mount + vish
   kernel (`windows=5254`) ⇒ **nhiều lượt vòng hơn**, không phải ít hơn. Lợi ích của bản vá này là
   *kiến trúc* (driver không quay vòng chờ thiết bị) **không** phải tốc độ trên QEMU.
 
+## 2b. Số đo **pager** (`KT-472` áp cho `product-general`, DoD #3)
+
+`bash test/boot/product-general.sh --negative pager` — **5/5** kiểm xanh (`/tmp/kt474b-t0/pager3/`):
+```
+# pager: fault kind=Vm va=0x0 asid=0 access=Read reason=NotMapped sepc=0x40000062
+# pager: fault_killed=1 kernel_alive=1 slot=1 tcb=43 execs=2 objects=162 caps=160 mappings=78 halt_exit=139
+# product halt: shell_exit=139 fault_seen=0 events=1 … rx_windows=5277 rx_irqs=1 rx_bytes=17 …
+# product halt net: u-mode_exit=-1 device=1 ran=1
+# product halt fs: u-mode_exit=-1 device=1 ran=1
+# general: model=machine_untyped bytes=635088 mappings_peak=85 untypeds=6 ok=1
+```
+0 `PANIC`, `netsrv`/`fs`/`namesrv` **sống** sau ca kill, phiên kết thúc bằng `# product halt:`.
+Ứng dụng lỗi là `pager_kill.elf` (`KT-472`, đọc `NULL`) chạy bằng **đường `exec` thật** từ đĩa FS.
+
+Cùng lúc: ca dương **12/12**, `--negative iommu-dma` **4/4** (ca `KT-456` nguyên vẹn),
+`--negative blk-no-irq` **6/6** (`/tmp/kt474b-t0/noirq/`):
+```
+# blk: irq none stage=set_notification code=8 mode=poll
+# irq drivers: windows=0 irq_wakes=0 deadlines=0 handlers=1 line=33 delivered=0 acked=0 enabled=0
+# fs: mount ok …  /  # bigfile: write=4096 read=4096 match=1 … ok=1
+```
+
 ## 3. T0 / cổng
 
 | Phép kiểm | Kết quả |
@@ -81,20 +105,23 @@ theo feature; sau đó `vishell.sh` 56/56.
 
 ## 5. CHƯA LÀM (báo rõ để Lead chia việc)
 
-1. **`netsrv` IRQ**: rig đã cấp `NETSRV_NTFN_SLOT = 43` + feature ca âm `net-no-irq`, nhưng
-   `netsrv_qemu.rs` **chưa** bind line/`Notification` — vẫn là vòng `SysClock` + poll `used->idx`.
-   Cần: hook `IrqWait` trong `user/netsrv` (`SysClock` hoặc `Netsrv::poll`), `bind` line INTx của
-   `virtio-net`, `Ack` sau ISR, và đo lại (`irq_wakes` cho driver thứ 2).
-2. **UART RX bằng `Notification`**: hiện UART **đã** là ngắt thật nhưng ở **S-mode**
-   (`uart_console::on_rx_irq` + `rx_window`), shell vẫn đọc ring + `Yield`. Chưa có đường
-   `IrqControl.GetLine(10)` (line 10 thuộc kernel, không qua core `IrqHandler`) ⇒ cần thiết kế
-   "kernel signal Notification cho shell khi có byte" (đã có `deadline_signal` làm khuôn).
-3. **Nối `proc_pager.rs` vào `product-general`** (`fault_killed=1`, `kernel_alive=1`): **chưa**
-   động tới. Cần app U-mode crash + đường `Stop::Fault` → `transition_tcb(Inactive)` thay `fail()`
-   (hiện `proc_rt::run` vẫn `fail` = PANIC khi con fault) + anchor runner.
-4. **Anchor cổng cho ca âm `blk-no-irq`**: ảnh đã có feature + đã đo tay bằng `--image`, nhưng
-   **chưa** thêm nhánh vào `test/boot/product-general.sh` (sợ chạm ca `--negative iommu-dma`);
-   đề nghị thêm `--negative blk-no-irq` (dựng ảnh riêng `,blk-no-irq`, chỉ chạy 1 boot).
+1. **`netsrv` IRQ** — **nợ kỹ thuật, có điểm chặn cụ thể**: rig `proc_netsrv::build` **đã** cấp
+   `NETSRV_NTFN_SLOT = 43` (và feature ca âm `net-no-irq` đã khai), nhưng `netsrv_qemu.rs`
+   **chưa** bind. Điểm chặn thật, không phải thiếu thời gian lập kế hoạch: `user/netsrv` chờ
+   completion bằng `SysClock` (`Clock::now` ns qua syscall `ClockRead`) **dùng chung cho TX và
+   RX**, không có mốc "một request bắt đầu" như `Blk::submit` (`deadline()` gọi **một** lần ngay
+   sau `notify`). Muốn chờ ngắt đúng chỗ phải thêm vào `vifast-netsrv` một mốc **đầu request**
+   (`Netsrv::send`/`poll` reset cờ) rồi mới `wait()` — tức sửa API crate + giữ 20 ca host của nó
+   xanh; đó là việc ≥ 60 phút, **không** nhét vào 25 phút còn lại mà không có nguy cơ làm đỏ
+   `product-general`/`product-all`. Hướng vá đã rõ: `IrqWait` (khuôn `vifast_blksrv`) +
+   `bind_net_irq` (khuôn `bind_blk_irq`, line INTx của BDF NIC) + `read_isr` của `netdev` +
+   `--cfg net_irq` chỉ `profile-general`.
+2. **UART RX bằng `Notification`** — nợ: line 10 **thuộc kernel** (`uart_console::on_rx_irq`,
+   không qua core `IrqHandler`), nên `IrqControl.GetLine(10)` sẽ trả `Busy`; đường đúng là
+   kernel `notification_signal(ntfn_của_shell)` khi `on_rx_irq` đẩy byte (đã có
+   `proc_irq::deadline_signal` làm khuôn cho phía kernel) + shell `recv(NTFN)` thay `ring.recv`
+   + `Yield`. Chưa làm: cần cấp `Notification` cho rig shell **và** đổi vòng đọc của `shell.rs`
+   (dùng chung với ảnh Mission ⇒ phải gate `--cfg`), ước ≥ 60 phút.
 
 ## 6. Rủi ro
 
