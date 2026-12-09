@@ -155,12 +155,14 @@ id = "product-riscv64"
 command = "bash test/boot/product-riscv64.sh"
 marker = "^not ok |^FAIL|không khớp|không thấy vifast-fsutil"
 
-# **KT-403 r2** — ca âm đồ thị feature của chính runner (đột biến `mut-ktest-driver`): bản sao
-# được vá để khai báo lại nhãn cũ `net = ["ktest"]`; runner PHẢI xanh khi bắt được (expect=pass).
+# **KT-403 r2 / KT-679b** — ca âm đồ thị feature của chính runner: runner **tự** bật `ktest`
+# **thật** bằng feature **tồn tại** (`--features vifast-plat-riscv64/ktest`), không còn dựa vào
+# feature `mut-*` đã bị bỏ; PHẢI xanh khi **bắt đúng** và thông điệp **nêu crate/feature**. Đột
+# biến `mut-ktest-driver` nay vá **chính cổng** trên bản sao (làm nó mù) ⇒ suite PHẢI **đỏ**.
 [[suite]]
 id = "product-graph"
 command = "bash test/boot/product-riscv64.sh --negative feature-graph"
-marker = "^ok [0-9]+ - feature-graph: mut-ktest-driver bị bắt"
+marker = '^ok [0-9]+ - feature-graph: ktest bị bắt — vifast-plat-riscv64 feature "ktest"'
 
 # ── selfbreak: ca phá cho 5 luật máy K6 (KT-80) — phải PASS (`expect = "pass"`).
 [[mutant]]
@@ -247,20 +249,27 @@ why = "build.rs cấp `--cfg mut_info_x1` cho shim U-mode; bản sao vá nhánh 
 
 [[mutant]]
 id = "mut-ktest-driver"
-title = "Đột biến `mut-ktest-driver`"
+title = "Đột biến `mut-ktest-driver` (làm mù cổng đồ thị feature)"
 kind = "build"
 feature = "mut-ktest-driver"
 archs = ["riscv64"]
 evidence = "graph"
 crates = ["vifast-kbin-riscv64"]
+# **KT-679b** — ca âm `--negative feature-graph` nay **tự** bật `ktest` thật (feature
+# `vifast-plat-riscv64/ktest`), nên đột biến phải nhắm **cổng**: bản sao bị vá để
+# `feature_graph_guard` trả 0 (mù) ⇒ suite PHẢI đỏ đúng lý do "cargo tree SẠCH dù đã bật ktest
+# thật". Trước KT-679b đột biến vá `Cargo.toml` thêm feature `mut-ktest-driver` (đã bị bỏ theo
+# KT-403 r2) nên **không** tác động gì tới suite ⇒ KILLED giả.
 patches = [
-    { file = "kernel/vifast-kbin-riscv64/Cargo.toml", find = "[features]", replace = '''[features]
-mut-ktest-driver = ["vifast-plat-riscv64/ktest"]''' },
+    { file = "test/boot/product-riscv64.sh", find = '''        FG_REASON="$(printf '%s\n' "$out" | grep -m1 -o 'vifast-plat-riscv64 feature "ktest".*')"
+        return 1''', replace = '''        FG_REASON=""
+        return 0''' },
 ]
 suite = "product-graph"
-expect = "pass"
+expect = "red"
+marker = "^not ok [0-9]+ - ca âm feature-graph"
 wired = true
-why = "đột biến ĐỒ THỊ feature: bản sao dựng lại nhãn cũ `net = [\"ktest\"]`; ca âm đồ thị của runner phải bắt"
+why = "đột biến **cổng** đồ thị: bản sao làm `feature_graph_guard` mù ⇒ ca âm của runner phải đỏ đúng lý do (không xanh nhờ lỗi cargo)"
 
 [[mutant]]
 id = "mut-leak-unlock"
