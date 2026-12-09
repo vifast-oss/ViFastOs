@@ -934,3 +934,10 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
   2. **T-INFRA (không phải mã)**: bước 4 `soak-x86_64 -cpu max` bị đánh `KHÔNG HỢP LỆ` vì `loadavg_1m=13.54 > ncpu=12` (bước 1–3 cùng lượt: loadavg 3,19–5,73; 600/600 boot đều `ok`, `qemu_foreign=0`). **Chạy lại đúng bước đó khi máy rảnh** (`loadavg 1,96` trước): **PASS 0/600 lỗi** ⇒ kết luận **spike tải tạm thời**, không phải hồi quy; không nới ngưỡng, không đổi `N`.
   3. **Bài học**: script soak có 2 vùng (probe + selftest); ca âm selftest **không** được chèn vào hàm probe — selftest phải chạy **trước** khi tin một lượt soak (đã làm: `--selftest` 55/55 trước khi chạy `nightly --soak`).
   4. **Next**: **10:00 JST `nightly --all`** (10 bước, gồm 4 bước soak + soak đĩa thật) = **Mức D đầy đủ** trên cây `6681fb65`.
+
+- **D2-335** **Agent 0 — Không đợi Cao điểm: mở 3 nhánh phát triển + 1 audit độc lập ngay trong khe thấp điểm** (2026-12-10 05:55 JST, theo chỉ đạo trực tiếp của người điều phối "đừng đợi tới giờ cao điểm"):
+  1. **`KT-476c`** (P1): parse `ranges` node PCI trong DTB → MMIO32/64 **thật** thay hằng dự phòng (`platcfg.rs:98` đang cảnh báo `source=const`), ca âm DTB thiếu `ranges` fail-closed.
+  2. **`KT-474d`** (P2): giảm `deadline` wakes của `netsrv` (nợ đo `KT-474c`: 6/12 request thức bằng deadline) bằng pre-check `used->idx` trước khi arm cửa sổ ngắt.
+  3. **`KT-469b`** (P2, nợ đã hoãn từ `KT-469`): `CapId` ABA theo **ô cap** — bắt buộc **ca đỏ-trước** tái hiện; giữ `Machine<StaticStore>` **181.424 B**; nếu chứng minh bất khả thi thì phải kèm lập luận + test bảo vệ.
+  4. **`KT-677`** (audit, 0 sửa mã): review độc lập diff `5068ca50..HEAD` (GĐ 5+6) tìm lỗi thật (unsafe biên, race SMP/IPI, rò rỉ frame/cap, test tự chứng, ngưỡng bị nới, bằng chứng không tái lập); xuất `agent/JOURNAL/audit-gd5-gd6.md` phân loại P0/P1/P2 kèm `tệp:dòng` + cách tái hiện.
+  5. **Ràng buộc**: `main` vẫn là cây nghiệm thu cho **`nightly --all` 10:00** — **chỉ hợp nhất** nhánh nào có **T2 88/88** + bằng chứng trên cây sạch **trước 09:20**; nhánh chưa xong giữ nguyên, hợp nhất sau Mức D. Tổng kho: **489 task = 485 `DONE` + 4 `READY`**.
