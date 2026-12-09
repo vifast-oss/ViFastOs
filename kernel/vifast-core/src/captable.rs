@@ -2,7 +2,7 @@
 //! Iterator bảng cap/con của cap — thay `Vec` của sim (KT-58), tách khỏi `machine.rs` để giữ
 //! giới hạn dòng mỗi tệp (QD §3.15).
 
-use crate::error::{CapId, CapInfo};
+use crate::error::{cap_new, CapId, CapInfo};
 use crate::machine::Cap;
 
 /// Iterator bảng cap (thay `Vec<CapInfo>` của sim).
@@ -23,7 +23,7 @@ impl Iterator for CapTable<'_> {
         self.idx += 1;
         let c = &self.caps[i];
         Some(CapInfo {
-            cap: (i as u32) + 1,
+            cap: cap_new(i + 1, c.gen),
             obj: c.obj,
             ty: c.ty,
             parent: c.parent(),
@@ -52,7 +52,7 @@ impl Iterator for CapChildren<'_> {
             self.idx += 1;
             let c = &self.caps[i];
             if c.alive() && c.parent() == Some(self.parent) {
-                return Some((i as u32) + 1);
+                return Some(cap_new(i + 1, c.gen));
             }
         }
         None

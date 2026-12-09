@@ -164,7 +164,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             return Err(KError::SlotOccupied);
         }
         self.cnode_set_slot(cnode, slot, Some(cap))?;
-        if let Some(c) = self.caps.get_mut(cap as usize - 1) {
+        if let Some(c) = self.caps.get_mut(cap_idx(cap).saturating_sub(1)) {
             c.set_slot(Some(SlotRef::new(cnode, slot)));
         }
         Ok(())

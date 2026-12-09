@@ -7,7 +7,7 @@
 //!
 //! Model-only `[TK]`, không phải ABI. Message **không** copy object — chỉ cap tham chiếu.
 
-use crate::error::{KError, ObjId, SlotRef};
+use crate::error::{cap_idx, KError, ObjId, SlotRef};
 use crate::ipc::{
     plan_cap_transfer, transfer, CapPlan, CapSnapshot, Message, MAX_CAPS as IPC_MAX_CAPS,
     MAX_EXTRA_CAPS,
@@ -99,13 +99,9 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         let mut installed = 0u8;
         for &(idx, dst) in plan.install() {
             let snap = snaps[idx as usize];
-            let alive = snap.cap > 0
-                && self
-                    .caps
-                    .get(snap.cap as usize - 1)
-                    .map(|c| c.alive())
-                    .unwrap_or(false);
-            if !alive {
+            // **`KT-469b`** — danh tính cap nguồn = (chỉ số ô **+** thế hệ ô): ô đã tái chế ⇒
+            // `live_cap` trả `None` ⇒ **không** cài cap (không tạo MDB cha trỏ cap **mới**).
+            if self.live_cap(snap.cap).is_none() {
                 self.cap_transfer_failed += 1;
                 continue;
             }
@@ -114,7 +110,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             let rights = snap.rights;
             let cap = self.push_cap(snap.obj, snap.ty, Some(snap.cap), rights, snap.badge);
             self.cnode_set_slot(dst.cnode, dst.slot, Some(cap))?;
-            self.caps[cap as usize - 1].set_slot(Some(dst));
+            self.caps[cap_idx(cap) - 1].set_slot(Some(dst));
             installed += 1;
         }
         self.cap_transfer_failed += plan.skipped() as u64;
@@ -215,13 +211,8 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         let mut installed = 0u8;
         for (index, &slot) in slots.iter().enumerate().take(n) {
             let snap = msg.extra_snaps[index];
-            let alive = snap.cap > 0
-                && self
-                    .caps
-                    .get(snap.cap as usize - 1)
-                    .map(|c| c.alive())
-                    .unwrap_or(false);
-            if !alive {
+            // **`KT-469b`** — như `deliver_caps`: danh tính = (chỉ số ô **+** thế hệ ô).
+            if self.live_cap(snap.cap).is_none() {
                 self.cap_transfer_failed += 1;
                 continue;
             }
@@ -230,7 +221,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             let rights = snap.rights;
             let cap = self.push_cap(snap.obj, snap.ty, Some(snap.cap), rights, snap.badge);
             self.cnode_set_slot(cspace, slot, Some(cap))?;
-            self.caps[cap as usize - 1].set_slot(Some(SlotRef::new(cspace, slot)));
+            self.caps[cap_idx(cap) - 1].set_slot(Some(SlotRef::new(cspace, slot)));
             installed += 1;
         }
         self.extra_caps_sent += n as u64;

@@ -27,7 +27,7 @@
 
 use crate::arena::Region;
 use crate::captable::{CapChildren, CapTable};
-use crate::error::{CapId, CapInfo, KError, ObjId, ObjType, SlotRef};
+use crate::error::{cap_idx, cap_new, CapId, CapInfo, KError, ObjId, ObjType, SlotRef};
 use crate::mdb::{push_id, sort_dedup};
 use crate::observer::{CoreObserver, TestObserver};
 use crate::perhart::HartStateOps;
@@ -547,3 +547,11 @@ mod lifecycle;
 #[cfg(test)]
 #[path = "kt470_tests.rs"]
 mod kt470_tests;
+
+// **`KT-469b`** (`D2-335` mục 3, nợ P2 của `KT-469`) — test host **đỏ-trước** cho **`CapId` ABA
+// theo ô cap**: ô cap tái chế sau `delete`/`revoke` phải làm `CapId` **cũ** bị từ chối
+// `InvalidCapability` (fail-closed), không được trúng cap mới; pin `CapId` **không đổi** khi
+// chưa tái chế (parity `D2-267` B2/B3) + bất biến `check_caps` "slot chứa cap thế hệ cũ".
+#[cfg(test)]
+#[path = "kt469b_tests.rs"]
+mod kt469b_tests;

@@ -311,7 +311,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         };
         let c = self
             .caps
-            .get_mut(cap as usize - 1)
+            .get_mut(cap_idx(cap).saturating_sub(1))
             .ok_or(KError::InvalidCapability)?;
         c.rights = rights;
         c.set_badge(badge);
@@ -341,12 +341,12 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         self.cnode_set_slot(a.cnode, a.slot, cb)?;
         self.cnode_set_slot(b.cnode, b.slot, ca)?;
         if let Some(cap) = ca {
-            if let Some(c) = self.caps.get_mut(cap as usize - 1) {
+            if let Some(c) = self.caps.get_mut(cap_idx(cap).saturating_sub(1)) {
                 c.set_slot(Some(b));
             }
         }
         if let Some(cap) = cb {
-            if let Some(c) = self.caps.get_mut(cap as usize - 1) {
+            if let Some(c) = self.caps.get_mut(cap_idx(cap).saturating_sub(1)) {
                 c.set_slot(Some(a));
             }
         }
@@ -369,7 +369,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         }
         let new_cap = self.push_cap(obj, ty, Some(src_cap), rights, badge);
         self.cnode_set_slot(dst.cnode, dst.slot, Some(new_cap))?;
-        self.caps[new_cap as usize - 1].set_slot(Some(dst));
+        self.caps[cap_idx(new_cap) - 1].set_slot(Some(dst));
         Ok(new_cap)
     }
 
@@ -390,7 +390,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         }
         self.clear_slot_of(cap);
         self.cnode_set_slot(dst.cnode, dst.slot, Some(cap))?;
-        if let Some(c) = self.caps.get_mut(cap as usize - 1) {
+        if let Some(c) = self.caps.get_mut(cap_idx(cap).saturating_sub(1)) {
             c.set_slot(Some(dst));
         }
         Ok(())
@@ -410,24 +410,14 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             let c = self.cap(cap)?;
             (c.ty, c.obj)
         };
-        let mut new_parent = self.cap(cap)?.parent();
-        while let Some(p) = new_parent {
-            if p != 0 && (p as usize) <= self.n_caps && self.caps[p as usize - 1].alive() {
-                break;
-            }
-            new_parent = if p != 0 && (p as usize) <= self.n_caps {
-                self.caps[p as usize - 1].parent()
-            } else {
-                None
-            };
-        }
+        let new_parent = self.nearest_live_ancestor(self.cap(cap)?.parent());
         for c in &mut self.caps[..self.n_caps] {
             if c.alive() && c.parent() == Some(cap) {
                 c.set_parent(new_parent);
             }
         }
         self.clear_slot_of(cap);
-        if let Some(c) = self.caps.get_mut(cap as usize - 1) {
+        if let Some(c) = self.caps.get_mut(cap_idx(cap).saturating_sub(1)) {
             c.set_alive(false);
             c.set_parent(None);
         }
@@ -484,23 +474,13 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         if !c.alive() || c.slot().is_some() {
             return Err(KError::IllegalOperation);
         }
-        let mut new_parent = c.parent();
-        while let Some(p) = new_parent {
-            if p != 0 && (p as usize) <= self.n_caps && self.caps[p as usize - 1].alive() {
-                break;
-            }
-            new_parent = if p != 0 && (p as usize) <= self.n_caps {
-                self.caps[p as usize - 1].parent()
-            } else {
-                None
-            };
-        }
+        let new_parent = self.nearest_live_ancestor(c.parent());
         for other in &mut self.caps[..self.n_caps] {
             if other.alive() && other.parent() == Some(cap) {
                 other.set_parent(new_parent);
             }
         }
-        if let Some(entry) = self.caps.get_mut(cap as usize - 1) {
+        if let Some(entry) = self.caps.get_mut(cap_idx(cap).saturating_sub(1)) {
             entry.set_alive(false);
             entry.set_parent(None);
         }
@@ -565,21 +545,23 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         }
         let mut doomed = [0u32; GENERAL_MAX_CAPS];
         let mut nd = 0usize;
-        for i in 1..=self.n_caps as CapId {
-            if !self.caps[i as usize - 1].alive() || i == root {
+        for idx in 1..=self.n_caps {
+            let cap = cap_new(idx, self.caps[idx - 1].gen);
+            if !self.caps[idx - 1].alive() || cap == root {
                 continue;
             }
-            let mut parent = self.caps[i as usize - 1].parent();
+            let mut parent = self.caps[idx - 1].parent();
             let mut steps = 0usize;
             while let Some(p) = parent {
                 if p == root {
-                    push_id(&mut doomed, &mut nd, i);
+                    push_id(&mut doomed, &mut nd, cap);
                     break;
                 }
-                if p == 0 || p as usize > self.n_caps {
+                let pidx = cap_idx(p);
+                if pidx == 0 || pidx > self.n_caps {
                     break;
                 }
-                parent = self.caps[p as usize - 1].parent();
+                parent = self.caps[pidx - 1].parent();
                 steps += 1;
                 if steps > self.n_caps {
                     break;
@@ -704,11 +686,9 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 self.vm_sync_region(usize::from(u));
             }
             // Cap còn sống trỏ object vừa chết cũng phải chết (không cap nào trỏ object chết).
-            for i in 1..=self.n_caps as CapId {
-                if self.caps[i as usize - 1].alive()
-                    && dead[..ndead].contains(&self.caps[i as usize - 1].obj)
-                {
-                    push_id(&mut doomed, &mut nd, i);
+            for idx in 1..=self.n_caps {
+                if self.caps[idx - 1].alive() && dead[..ndead].contains(&self.caps[idx - 1].obj) {
+                    push_id(&mut doomed, &mut nd, cap_new(idx, self.caps[idx - 1].gen));
                 }
             }
         }
@@ -723,7 +703,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         let mut irq_objs = [0u32; crate::machine::MAX_IRQ_HANDLERS];
         let mut n_irq = 0usize;
         for &cap in &doomed[..nd] {
-            let c = self.caps[cap as usize - 1];
+            let c = self.caps[cap_idx(cap) - 1];
             if c.alive() && c.ty == ObjType::Reply && !reply_objs[..n_reply].contains(&c.obj) {
                 reply_objs[n_reply] = c.obj;
                 n_reply += 1;
@@ -739,9 +719,9 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         }
         let mut deleted = 0;
         for &cap in &doomed[..nd] {
-            if self.caps[cap as usize - 1].alive() {
+            if self.caps[cap_idx(cap) - 1].alive() {
                 self.clear_slot_of(cap);
-                self.caps[cap as usize - 1].set_alive(false);
+                self.caps[cap_idx(cap) - 1].set_alive(false);
                 deleted += 1;
             }
         }
@@ -1005,7 +985,30 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             .map(|m| m.gen)
             .unwrap_or(0);
         self.caps[idx] = c;
-        (idx as CapId) + 1
+        // **`KT-469b`** — `CapId` mang **thế hệ ô cap** (bit 16..) + chỉ số 1-based (11 bit thấp);
+        // ô chưa tái chế (`gen == 0`) ⇒ giá trị **đúng** bằng chỉ số 1-based cũ.
+        cap_new(idx + 1, self.caps[idx].gen)
+    }
+
+    /// **`KT-469b`** — **tổ tiên sống gần nhất** của cap cha `parent` (MDB kiểu seL4): trả `Some`
+    /// khi cap đó **còn sống**; đi lên cạnh cha khi nó đã chết; `None` khi hết chuỗi hoặc gặp
+    /// `CapId` ngoài dải (fail-closed — không đoán).
+    ///
+    /// Tách khỏi `delete`/`drop_root_cap` (cùng một vòng `while` trước đây) để **một** chỗ duy
+    /// nhất biết cách đọc `CapId` (chỉ số ô + thế hệ) khi đi cây MDB.
+    fn nearest_live_ancestor(&self, mut parent: Option<CapId>) -> Option<CapId> {
+        while let Some(p) = parent {
+            let pidx = cap_idx(p);
+            if pidx == 0 || pidx > self.n_caps {
+                return None;
+            }
+            let c = &self.caps[pidx - 1];
+            if c.alive() {
+                return Some(p);
+            }
+            parent = c.parent();
+        }
+        None
     }
 
     fn tcb_body_available(&self) -> bool {
@@ -1174,7 +1177,10 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     /// **thật sự** chặn ABA — không chỉ dựa vào việc "cap đã chết thì `alive == false`".
     #[cfg(test)]
     pub(crate) fn kt469_gia_lap_cap_song(&mut self, cap: CapId) {
-        if let Some(c) = self.caps.get_mut(cap as usize - 1) {
+        let Some(i) = crate::error::cap_slot0(cap) else {
+            return;
+        };
+        if let Some(c) = self.caps.get_mut(i) {
             c.set_alive(true);
         }
     }

@@ -65,7 +65,7 @@ use super::{
     ArchVmOps, FlushRequest, FrameBudget, MapFlags, ObjCounts, UntypedStats, VmMapping, VmTableOps,
     OBJ_NONE, PAGE_TABLE_BYTES, VS_NONE,
 };
-use crate::error::{CapId, KError, ObjId, ObjType};
+use crate::error::{cap_new, CapId, KError, ObjId, ObjType};
 use crate::machine::Machine;
 use crate::observer::CoreObserver;
 use crate::store::KernelStore;
@@ -186,16 +186,16 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         // `ObjId` là chỉ số **1-based** (`push_meta`: `idx = obj - 1`).
         let obj: ObjId = (u_idx + 1) as ObjId;
         let mut index = 1usize;
-        while index <= self.caps.len() {
-            let cap = index as CapId;
-            if let Ok(c) = self.cap(cap) {
-                if c.alive()
-                    && c.obj == obj
-                    && c.ty == ObjType::Untyped
-                    && c.rights & crate::spec::RIGHT_WRITE != 0
-                {
-                    return Ok(cap);
-                }
+        while index <= self.n_caps {
+            // **`KT-469b`** — danh tính đầy đủ = (chỉ số ô, thế hệ ô): quét thẳng bảng, không
+            // dựng `CapId` chỉ có chỉ số (sẽ bị `cap()` từ chối ở ô đã tái chế).
+            let c = &self.caps[index - 1];
+            if c.alive()
+                && c.obj == obj
+                && c.ty == ObjType::Untyped
+                && c.rights & crate::spec::RIGHT_WRITE != 0
+            {
+                return Ok(cap_new(index, c.gen));
             }
             index += 1;
         }
@@ -376,7 +376,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         } else {
             let d = self.revoke_children(cap, &mut *arch)?;
             self.revoke_vm_tree(arch, cap)?;
-            self.vm_kill_cap(cap as u16);
+            self.vm_kill_cap(cap);
             d
         };
         // Bất biến `check_caps`: không cap nào trỏ object **đã chết**. Cap khác (nếu có) trỏ cùng

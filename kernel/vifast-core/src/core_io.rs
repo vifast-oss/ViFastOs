@@ -956,7 +956,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             ObjType::Frame | ObjType::PageTable | ObjType::VSpace | ObjType::IOSpace
         ) && (obj == 0 || !self.vmo_alive(obj as usize - 1))
         {
-            self.vm_kill_cap((cap_idx + 1) as u16);
+            self.vm_kill_cap(crate::error::cap_new(cap_idx + 1, self.caps[cap_idx].gen));
         }
     }
 

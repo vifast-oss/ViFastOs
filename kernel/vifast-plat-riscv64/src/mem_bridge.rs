@@ -35,8 +35,9 @@ use vifast_core::{CapId as CoreCap, KError, ObjId, ObjType, RIGHT_WRITE};
 use crate::core_bridge;
 use crate::obj as aobj;
 
-/// Mask phần thấp của `key` (chỉ số cap object layer).
-const KEY_CAP_MASK: u64 = 0xFFFF;
+/// Mask phần thấp của `key` — **`CapId` đầy đủ** (32 bit: chỉ số ô 11 bit + thế hệ ô 16 bit,
+/// xem `vifast_core::error::CAP_GEN_SHIFT`; `KT-469b`).
+const KEY_CAP_MASK: u64 = 0xFFFF_FFFF;
 
 /// Lỗi của cầu nối: lỗi object layer hoặc lỗi core (giữ nguyên nguồn, không bọc mã mới).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,14 +94,19 @@ pub struct FrameGrant {
     pub size_bits: u8,
 }
 
-/// Ghép `key` từ danh tính object layer: `object_id` (không tái dùng) ở cao, chỉ số cap ở thấp.
+/// Ghép `key` từ danh tính object layer: `object_id` (không tái dùng) ở **cao 32 bit**,
+/// `CapId` **đầy đủ** (chỉ số ô **+** thế hệ ô — `KT-469b`) ở **thấp 32 bit**.
+///
+/// **Vì sao đổi từ 16 sang 32 bit** (`KT-469b`): `CapId` không còn là chỉ số 16 bit nữa — nó mang
+/// thế hệ ô ở bit 16..31, nên bố cục `(obj << 16) | cap` cũ sẽ **trộn** thế hệ ô vào trường
+/// `object_id` và làm mọi khoá hỏng sau lần tái chế ô cap đầu tiên. `u64` đủ chỗ cho cả hai.
 pub const fn make_key(cap: CapId, object_id: u32) -> u64 {
-    (object_id as u64) << 16 | cap as u64
+    (object_id as u64) << 32 | cap as u64
 }
 
 /// Tách `key` thành `(cap, object_id)` — dùng để phát hiện cap đã chết/tái dùng chỉ số.
 pub const fn decode_key(key: u64) -> (CapId, u32) {
-    ((key & KEY_CAP_MASK) as CapId, (key >> 16) as u32)
+    ((key & KEY_CAP_MASK) as CapId, (key >> 32) as u32)
 }
 
 /// **Quyết định + thi hành** một yêu cầu cấp Frame (bước **kernel-mediated** — D2-96; `memsrv`

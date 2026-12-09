@@ -48,7 +48,13 @@ pub struct VmObjMeta {
     pub(crate) pa_off: u32,
     /// `VSpace`: slot object của **root** PageTable (object nội bộ, không cap).
     pub(crate) root: u16,
-    /// Handle cap trỏ object này (`CAP_NONE` với object nội bộ: root/bảng trung gian).
+    /// **Chỉ số ô cap** (1-based, 11 bit) của handle trỏ object này — **không** phải `CapId`
+    /// đầy đủ (`CAP_NONE` với object nội bộ: root/bảng trung gian).
+    ///
+    /// **`KT-469b`** — `CapId` mang thêm **thế hệ ô** (bit 16..31) nên không vừa `u16`; trường này
+    /// giữ **chỉ số**, và [`crate::Machine::vm_primary_cap`]/[`crate::Machine::a3_cap`] dựng lại
+    /// `CapId` từ (chỉ số, thế hệ **hiện tại**) + kiểm **danh tính object** ⇒ ô bị tái chế cho cap
+    /// **khác** thì `None` (fail-closed) thay vì trả danh tính cap mới.
     pub(crate) cap: u16,
     /// `Frame`: số mapping sống đang trỏ Frame (mọi VSpace).
     pub(crate) maps: u16,

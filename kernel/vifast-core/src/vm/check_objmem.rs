@@ -121,8 +121,10 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             }
             // Cap trong A3 không bao giờ trỏ cap đã chết.
             if a3.cap != CAP_NONE {
-                let cap = u32::from(a3.cap);
-                if cap == 0 || cap as usize > self.n_caps || !self.cap(cap)?.alive() {
+                // **`KT-469b`** — `A3.cap` là **chỉ số ô**: phải nằm trong dải, đang sống, và
+                // (khi dựng lại `CapId`) trỏ đúng object đang soát.
+                let obj_id = (i as u32) + 1;
+                if self.a3_cap(obj_id, a3.cap).is_none() {
                     return Err(KError::InvalidCapability);
                 }
             }

@@ -4,7 +4,7 @@
 //! trùng tại chỗ (`no_std`, không cấp phát) — port nguyên `collect_subtree`/
 //! `collect_untyped_tree` của sim (`v2/sim/vifast-sim/src/kobj.rs`, oracle).
 
-use crate::error::{CapId, ObjId, ObjType};
+use crate::error::{cap_idx, cap_new, CapId, ObjId, ObjType};
 use crate::machine::Machine;
 use crate::observer::CoreObserver;
 use crate::store::KernelStore;
@@ -18,21 +18,24 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         out: &mut [CapId; GENERAL_MAX_CAPS],
         n: &mut usize,
     ) {
-        for i in 1..=self.n_caps as CapId {
-            if !self.caps[i as usize - 1].alive() {
+        for i in 1..=self.n_caps {
+            if !self.caps[i - 1].alive() {
                 continue;
             }
-            let mut cur = Some(i);
+            let cap = cap_new(i, self.caps[i - 1].gen);
+            // Bắt đầu từ **chính** cap (như bản cũ `cur = Some(i)`) — `root` nằm trong tập kết quả.
+            let mut cur = Some(cap);
             let mut steps = 0usize;
             while let Some(p) = cur {
                 if p == root {
-                    push_id(out, n, i);
+                    push_id(out, n, cap);
                     break;
                 }
-                if p == 0 || p as usize > self.n_caps {
+                let pidx = cap_idx(p);
+                if pidx == 0 || pidx > self.n_caps {
                     break;
                 }
-                cur = self.caps[p as usize - 1].parent();
+                cur = self.caps[pidx - 1].parent();
                 steps += 1;
                 if steps > self.n_caps {
                     break;
@@ -77,7 +80,7 @@ pub(crate) fn sort_dedup(out: &mut [CapId; GENERAL_MAX_CAPS], n: &mut usize) {
     for i in 1..*n {
         let x = out[i];
         let mut j = i;
-        while j > 0 && out[j - 1] > x {
+        while j > 0 && cap_idx(out[j - 1]) > cap_idx(x) {
             out[j] = out[j - 1];
             j -= 1;
         }
@@ -85,7 +88,7 @@ pub(crate) fn sort_dedup(out: &mut [CapId; GENERAL_MAX_CAPS], n: &mut usize) {
     }
     let mut w = 0usize;
     for r in 0..*n {
-        if w == 0 || out[w - 1] != out[r] {
+        if w == 0 || cap_idx(out[w - 1]) != cap_idx(out[r]) {
             out[w] = out[r];
             w += 1;
         }

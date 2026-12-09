@@ -13,7 +13,7 @@ use vifast_pte::{
 
 use super::leaf::LeafInstall;
 use super::single::frame_level;
-use crate::error::{CapId, KError, ObjId, ObjType};
+use crate::error::{cap_idx, cap_new, CapId, KError, ObjId, ObjType};
 use crate::machine::{BodyRef, Machine};
 use crate::observer::CoreObserver;
 use crate::spec::RIGHT_WRITE;
@@ -272,7 +272,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         }
         let deleted = self.revoke_children(root, &mut *arch)?;
         self.revoke_vm_tree(arch, root)?;
-        self.vm_kill_cap(root as u16);
+        self.vm_kill_cap(root);
         Ok(deleted)
     }
 
@@ -518,7 +518,9 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             return;
         }
         let mut a3 = self.vm_a3(idx);
-        if a3.cap != CAP_NONE && u32::from(a3.cap) == cap {
+        // **`KT-469b`** — `A3.cap` là **chỉ số ô** (10 bit, `General` dùng 1.024 ô ⇒ `u16` đủ);
+        // so với `cap` (có cả thế hệ) nên phải so phần **chỉ số**.
+        if a3.cap != CAP_NONE && u32::from(a3.cap) == cap_idx(cap) as u32 {
             a3.cap = CAP_NONE;
             self.vm.vm_set_meta(idx, a3);
         }
@@ -544,7 +546,24 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         if a3.cap == CAP_NONE {
             return None;
         }
-        Some(u32::from(a3.cap))
+        // **`KT-469b`** — `A3.cap` chỉ là **chỉ số ô**: dựng lại `CapId` đầy đủ từ thế hệ **hiện
+        // tại** của ô, và chỉ nhận khi cap đó còn sống **và** trỏ đúng `obj` — nếu ô đã bị tái
+        // chế cho cap **khác** thì `None` (fail-closed), không trả danh tính của cap mới.
+        self.a3_cap(obj, a3.cap)
+    }
+
+    /// **`KT-469b`** — `CapId` đầy đủ cho **chỉ số ô** `slot` (1-based) của `A3.cap`: chỉ trả
+    /// `Some` khi ô đó đang sống **và** trỏ đúng object `obj`; ngược lại `None`.
+    pub(crate) fn a3_cap(&self, obj: ObjId, slot: u16) -> Option<CapId> {
+        let idx = usize::from(slot);
+        if idx == 0 || idx > self.n_caps {
+            return None;
+        }
+        let c = &self.caps[idx - 1];
+        if !c.alive() || c.obj != obj {
+            return None;
+        }
+        Some(cap_new(idx, c.gen))
     }
 
     /// Cap "chính" (A3) **còn sống** của Frame `obj` — `KT-417k`: `mem_bridge::resolve` dùng để
@@ -555,7 +574,8 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         if a3.cap == CAP_NONE {
             return Err(KError::InvalidCapability);
         }
-        let cap = u32::from(a3.cap);
+        // **`KT-469b`** — dựng lại `CapId` từ (chỉ số ô, thế hệ hiện tại) + kiểm danh tính object.
+        let cap = self.a3_cap(obj, a3.cap).ok_or(KError::InvalidCapability)?;
         if !self.cap(cap)?.alive() {
             return Err(KError::InvalidCapability);
         }
@@ -734,14 +754,18 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         }
     }
 
-    /// Giết cap `cap` (1-based) — nửa còn lại của "cap không trỏ object chết".
-    pub(crate) fn vm_kill_cap(&mut self, cap: u16) {
-        let capid = u32::from(cap);
-        if capid == 0 || capid as usize > self.n_caps {
+    /// Giết cap `cap` (danh tính **đầy đủ**: chỉ số ô + thế hệ, xem [`CapId`]) — nửa còn lại của
+    /// "cap không trỏ object chết".
+    ///
+    /// **`KT-469b`** — nhận `CapId` (không phải chỉ số `u16`): `CapId` lấy từ bảng cap phải mang
+    /// đúng thế hệ ô, và `clear_slot_of`/`cap_idx` đọc **cùng** một danh tính.
+    pub(crate) fn vm_kill_cap(&mut self, cap: CapId) {
+        let idx = cap_idx(cap);
+        if idx == 0 || idx > self.n_caps {
             return;
         }
-        self.clear_slot_of(capid);
-        let rec = &mut self.caps[capid as usize - 1];
+        self.clear_slot_of(cap);
+        let rec = &mut self.caps[idx - 1];
         rec.set_alive(false);
         rec.obj = 0;
     }
