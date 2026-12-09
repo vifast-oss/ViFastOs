@@ -68,6 +68,10 @@ pub fn detect(dtb_pa: u64) -> Result<BootInfo, BootInfoError> {
     let info = parse_fdt(bytes, BootArch::Riscv64)?;
     // **KT-412** — ghi số hart **thật** để `core_bridge::init` gọi `Machine::set_harts(n)`.
     BOOT_HARTS.store(u32::from(info.n_harts), Ordering::Release);
+    // **`KT-475`** — đây là điểm **duy nhất** biến `BootInfo` thành cấu hình chạy: RAM base/size,
+    // UART, PLIC, ECAM. `mmu::init` (ngay sau lời gọi này) và mọi driver đọc `platcfg`, nên hằng
+    // số QEMU chỉ còn là **dự phòng có cảnh báo**.
+    let _ = crate::platcfg::set_from_bootinfo(&info);
     Ok(info)
 }
 
@@ -90,15 +94,63 @@ fn translate_pa(dtb_pa: u64) -> Result<u64, BootInfoError> {
 
 /// In `# bootinfo:` từ kết quả [`detect`] (hoặc dòng `fail-closed` **có tên** khi bảng hỏng).
 ///
+/// **`KT-475`** — thêm **một** dòng compact theo nguồn chạy:
+///
+/// ```text
+/// # bootinfo: source=dtb ram=0x80000000 size=0x8000000 uart=0x10000000 plic=0xc000000 pci=0x30000000
+/// ```
+///
+/// cùng các dòng `# bootinfo: fallback node=… value=0x… source=const` cho **từng** node DTB thiếu
+/// (giá trị đang dùng là hằng dự phòng — fail-closed, không đoán; xem [`crate::platcfg`]).
+///
 /// Trả `true` ⇔ `BootInfo` hợp lệ. Trả `false` ⇒ **caller phải halt** (fail-closed, D2-259):
 /// không có giá trị mặc định nào được dùng thay bảng hỏng.
 pub fn write_log<W: core::fmt::Write>(info: &Result<BootInfo, BootInfoError>, w: &mut W) -> bool {
-    match info {
-        Ok(info) => info.write_log(w).is_ok(),
-        Err(e) => {
-            let _ =
-                core::fmt::Write::write_fmt(w, format_args!("# bootinfo: fail-closed err={e}\n"));
-            false
+    let Ok(info) = info else {
+        let e = info_err(info);
+        let _ = core::fmt::Write::write_fmt(w, format_args!("# bootinfo: fail-closed err={e}\n"));
+        return false;
+    };
+    if info.write_log(w).is_err() {
+        return false;
+    }
+    let cfg = crate::platcfg::source_name();
+    let _ = core::fmt::Write::write_fmt(
+        w,
+        format_args!(
+            "# bootinfo: source={} ram=0x{:x} size=0x{:x} uart=0x{:x} plic=0x{:x} pci=0x{:x}\n",
+            cfg,
+            crate::platcfg::ram_base(),
+            crate::platcfg::ram_bytes(),
+            crate::platcfg::uart_base(),
+            crate::platcfg::plic_base(),
+            crate::platcfg::ecam_base(),
+        ),
+    );
+    let mask = crate::platcfg::fallback_mask();
+    for node in crate::platcfg::fallback_nodes(mask) {
+        if node.is_empty() {
+            continue;
         }
+        let value = match node {
+            "memory" => crate::platcfg::ram_base(),
+            "uart" => crate::platcfg::uart_base(),
+            "plic" => crate::platcfg::plic_base(),
+            "pcie-ecam" => crate::platcfg::ecam_base(),
+            _ => crate::platcfg::pci_mmio_base(),
+        };
+        let _ = core::fmt::Write::write_fmt(
+            w,
+            format_args!("# bootinfo: fallback node={node} value=0x{value:x} source=const\n"),
+        );
+    }
+    true
+}
+
+/// Lỗi của một `Result` đã chắc chắn `Err` — tách ra để không `unwrap` (không `panic`).
+fn info_err(r: &Result<BootInfo, BootInfoError>) -> BootInfoError {
+    match r {
+        Ok(_) => BootInfoError::BadStructure { what: "bootinfo" },
+        Err(e) => *e,
     }
 }

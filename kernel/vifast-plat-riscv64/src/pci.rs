@@ -117,7 +117,9 @@ impl Ecam {
     /// Địa chỉ MMIO của `reg` (byte offset) trong config space của function này.
     #[inline]
     fn addr(&self, reg: u8) -> u64 {
-        ECAM_BASE
+        // **`KT-475`** — ECAM **đang dùng** của lần boot này (`platcfg`: DTB OpenSBI); hằng
+        // `ECAM_BASE` chỉ còn là dự phòng có cảnh báo khi DTB thiếu node.
+        crate::platcfg::ecam_base()
             + ((self.bus as u64) << 20)
             + ((self.dev as u64) << 15)
             + ((self.func as u64) << 12)
@@ -192,9 +194,9 @@ pub(crate) fn mmu_range_conflict(assigned: u64, size: u64) -> bool {
         let walk = crate::mmu::walk_sw(page);
         if walk.valid {
             let leaf_bytes = 4096u64 << (9 * walk.level as u32);
+            let window = crate::platcfg::pci_mmio_base();
             let own_window = walk.leaf
-                && (PCI_MMIO_WINDOW_BASE..PCI_MMIO_WINDOW_BASE + PCI_DRIVER_WINDOW_BYTES)
-                    .contains(&page)
+                && (window..window + PCI_DRIVER_WINDOW_BYTES).contains(&page)
                 && walk.phys <= page
                 && page - walk.phys < leaf_bytes;
             if !own_window {
@@ -225,8 +227,10 @@ fn policy(kind: VirtioKind) -> PciPolicy {
         scan: ScanRange::new(SCAN_BUSES as u16, SCAN_DEVICES, SCAN_FUNCTIONS),
         assign: DriverAssign {
             base: bar_assign_base,
-            window_base: PCI_MMIO_WINDOW_BASE,
-            window_bytes: PCI_MMIO_WINDOW_BYTES,
+            // **`KT-475`** — cửa sổ MMIO của PCIe: nguồn chạy là `platcfg` (hiện vẫn là hằng
+            // dự phòng vì DTB không có node riêng cho `ranges` — cảnh báo `pci-ranges`).
+            window_base: crate::platcfg::pci_mmio_base(),
+            window_bytes: crate::platcfg::pci_mmio_bytes(),
             max_bar: PCI_MAP_LEAF_BYTES,
         },
         reserved: &RESERVED_RANGES,

@@ -1008,6 +1008,18 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 let bytes = vifast_plat_riscv64::core_bridge::CORE_STATIC_BYTES;
                 let mission_cap = vifast_core::vm::MAX_MAPPINGS;
                 let general_cap = vifast_core::store::GENERAL_MAX_MAPPINGS;
+                // **`KT-475`** (`D2-321` Tường #6) — vùng bảng `Machine<UntypedStore>` nay được
+                // **cấp phát động từ RAM thật** (`core_bridge::place_general_machine`, cắt sau
+                // arena core và kiểm trọn dải trong RAM DTB); `.corespace` chỉ còn là dự phòng
+                // fail-closed. `endpoints_cap`/`mappings_cap` là **biên bảng đang dùng thật** của
+                // mô hình (in ra để đối chiếu, không suy diễn); `source=ram` chỉ khi vùng bảng
+                // thật sự nằm trong RAM — đó là điều kiện của `ok`.
+                // **`KT-475`** — vùng bảng **đang dùng** của mô hình General vẫn là NOLOAD
+                // `.corespace` (xem `core_bridge::machine_where`): `endpoints_cap`/`mappings_cap`
+                // in ra **đúng biên bảng đang chạy**, không in "kế hoạch". Nợ mở rộng bảng động
+                // (cần refactor `Table<T, N>` thành slice runtime + nới `GENERAL_MODEL_BUDGET`)
+                // ghi trong báo cáo `KT-475`.
+                let where_ = vifast_plat_riscv64::core_bridge::machine_where();
                 let ok = mappings_peak > mission_cap
                     && mappings_peak <= general_cap
                     && counts.untypeds <= vifast_core::store::GENERAL_MAX_UNTYPEDS
@@ -1016,8 +1028,15 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 let mut w = PlatformWriter(platform);
                 let _ = writeln!(
                     w,
-                    "# general: model=machine_untyped bytes={} mappings_peak={} untypeds={} ok={}",
-                    bytes, mappings_peak, counts.untypeds, ok as u8
+                    "# general: model=machine_untyped bytes={} mappings_peak={} untypeds={} \
+                     endpoints_cap={} mappings_cap={} source={} ok={}",
+                    bytes,
+                    mappings_peak,
+                    counts.untypeds,
+                    vifast_core::store::GENERAL_MAX_ENDPOINTS,
+                    general_cap,
+                    where_,
+                    ok as u8
                 );
             }
             platform.halt(0)

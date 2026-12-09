@@ -85,7 +85,7 @@
 //! thêm `unsafe` nào.
 
 use core::mem::MaybeUninit;
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use vifast_core::{Footprint, Machine, ObjId, Published, TraceKind, TraceRing};
 use vifast_plat_common::Platform;
@@ -161,6 +161,66 @@ pub const CORE_STATIC_BYTES: usize = core::mem::size_of::<KernelMachine>();
 /// không copy file) nên NOLOAD vẫn đúng.
 #[link_section = ".corespace"]
 static mut MACHINE: MaybeUninit<KernelMachine> = MaybeUninit::uninit();
+
+/// **`KT-475`** (`D2-321` Tường #6) — VA của vùng bảng **cấp phát động từ RAM thật** khi ảnh ở
+/// `profile-general` (cắt lúc boot ngay sau arena core, mapping đã dựng trong `mmu::map_kernel`).
+/// `0` ⇔ đang dùng `.corespace` (Mission luôn `0` — pin `181.424 B`/`.corespace` không đổi).
+static MACHINE_RAM_VA: AtomicU64 = AtomicU64::new(0);
+
+/// **`KT-475`** — **nơi** đặt vùng bảng của lần boot này: `"ram"` ⇔ dải động từ RAM thật đã được
+/// `mmu::map_kernel` map (identity + nửa cao) và `mmu::is_general_machine_region` xác nhận;
+/// `"corespace"` ⇔ NOLOAD của ảnh (Mission, hoặc General khi cửa sổ 2 MiB không đủ chỗ —
+/// fail-closed về `.corespace` và vẫn boot được).
+pub fn machine_where() -> &'static str {
+    if MACHINE_RAM_VA.load(Ordering::Acquire) != 0 {
+        "ram"
+    } else {
+        "corespace"
+    }
+}
+
+/// Con trỏ tới `Machine` **đang dùng** (vùng động trong RAM, hoặc `.corespace`).
+fn machine_raw() -> *mut KernelMachine {
+    let va = MACHINE_RAM_VA.load(Ordering::Acquire);
+    if va != 0 {
+        va as *mut KernelMachine
+    } else {
+        core::ptr::addr_of_mut!(MACHINE).cast::<KernelMachine>()
+    }
+}
+
+/// **`KT-475`** — cắt vùng bảng `Machine<UntypedStore>` **từ RAM thật** (chỉ `profile-general`).
+///
+/// Vùng = [`mmu::general_machine_range`] (ngay sau arena core, trong cửa sổ NOLOAD 2 MiB, đã được
+/// `mmu::init` map identity + nửa cao RW NX **trước** lời gọi này). Điều kiện nhận: dải nằm trọn
+/// trong RAM mà DTB khai, **dưới** 4 MiB dành cho firmware (DTB/OpenSBI ở cuối RAM), và 4 KiB đầu
+/// cuối đã map RW (đọc `walk_sw`) — sai ⇒ `.corespace` (fail-closed).
+///
+/// Bất biến an toàn: một người dùng (`with_machine` giữ `LOCKED`), zero toàn vùng trước
+/// `init_zeroed`; vùng không chồng ảnh/arena (nằm sau arena nhãn core).
+#[cfg(feature = "profile-general")]
+fn place_general_machine() -> *mut KernelMachine {
+    let fallback = core::ptr::addr_of_mut!(MACHINE).cast::<KernelMachine>();
+    let Some((base, end)) = mmu::general_machine_range() else {
+        MACHINE_RAM_VA.store(0, Ordering::Release);
+        return fallback;
+    };
+    let limit = crate::platcfg::ram_end().saturating_sub(4 << 20);
+    let mapped = mmu::walk_sw(base).valid && mmu::walk_sw(end - 1).valid;
+    if end <= limit && crate::platcfg::ram_contains(base) && mapped {
+        MACHINE_RAM_VA.store(base, Ordering::Release);
+        base as *mut KernelMachine
+    } else {
+        MACHINE_RAM_VA.store(0, Ordering::Release);
+        fallback
+    }
+}
+
+/// Ảnh Mission: vùng bảng giữ nguyên **NOLOAD `.corespace`** — pin `181.424 B` là bất biến.
+#[cfg(not(feature = "profile-general"))]
+fn place_general_machine() -> *mut KernelMachine {
+    core::ptr::addr_of_mut!(MACHINE).cast::<KernelMachine>()
+}
 
 /// Khoá một-người-ghi cho [`MACHINE`] — MCS **bọc lưu/tắt `sstatus.SIE`** (KT-336c/D2-238).
 ///
@@ -468,7 +528,8 @@ pub fn tier2_wake(target: usize, tcb: u32) -> bool {
 
 /// Địa chỉ của `Machine` — TAP dùng để chứng minh static nằm trong **vùng ảnh kernel**.
 pub fn machine_addr() -> u64 {
-    core::ptr::addr_of!(MACHINE) as u64
+    // **`KT-475`** — địa chỉ **đang dùng** (vùng RAM động ở `profile-general`, `.corespace` ở Mission).
+    machine_raw() as u64
 }
 
 /// `size_of::<Machine>()` (byte tĩnh model chiếm trong `.bss`).
@@ -507,13 +568,22 @@ pub struct CoreReport {
     pub footprint: Footprint,
     /// `true` ⇔ static nằm trong `[KERNEL_PHYS_BASE, guard_start)` (vùng ảnh, không phải arena).
     pub in_image: bool,
+    /// **`KT-475`** — `true` ⇔ vùng bảng **đúng bằng** dải động đã cắt lúc boot
+    /// ([`mmu::is_general_machine_region`]) và nằm trong RAM DTB (`profile-general`). Mission:
+    /// luôn `false` (model ở `.corespace` ⇒ `in_image`).
+    pub in_ram: bool,
 }
 
 impl CoreReport {
-    /// `true` ⇔ mọi bất biến tầng 1 xanh + pin D2-84 + static trong ảnh.
+    /// `true` ⇔ mọi bất biến tầng 1 xanh + pin D2-84 + vùng bảng ở **nơi hợp lệ**.
+    ///
+    /// **`KT-475`** — "nơi hợp lệ" = trong **ảnh** (`.corespace`) **hoặc** **đúng** dải RAM động
+    /// mà `mmu::init` đã map và `mmu::is_general_machine_region` xác nhận (không phải cờ tự khai:
+    /// địa chỉ phải trùng dải đã cắt, dải nằm trong RAM DTB). Không nới điều kiện nào khác; ảnh
+    /// Mission (`in_ram = false`) giữ nguyên 100 % ngữ nghĩa cũ.
     pub fn healthy(&self) -> bool {
         self.static_bytes <= self.pin
-            && self.in_image
+            && (self.in_image || self.in_ram)
             && self.check_caps
             && self.check_bytes
             && self.check_all_bytes
@@ -550,7 +620,7 @@ pub fn with_machine<R>(f: impl FnOnce(&mut KernelMachine) -> R) -> R {
     // SAFETY: `MACHINE` là static duy nhất; `init` đã zero + `init_zeroed` (bit-valid `Machine`)
     // trước mọi lần đọc, và lock bảo đảm chỉ một `&mut` tại một thời điểm. Không có đường nào khác
     // chạm static này.
-    let m = unsafe { &mut *core::ptr::addr_of_mut!(MACHINE).cast::<KernelMachine>() };
+    let m = unsafe { &mut *machine_raw() };
     // **KT-408c** — cấp tick **đơn điệu** cho model trước mỗi lượt vào core. `KT-408b` §6.4 đo
     // `t_ns = 0` trên **mọi** bản ghi trace (ring có thật trong `.corespace` nhưng mất trục thời
     // gian) vì `Machine::now` chỉ khởi tạo 0 và không nơi nào tiến. `now_ns()` đọc `rdtime`
@@ -594,7 +664,11 @@ pub fn init(base: u64, bytes: usize) -> CoreReport {
     // SAFETY: static `.corespace` (NOLOAD, MaybeUninit); `write_bytes` ghi 0 toàn bộ **không đọc** giá trị cũ,
     // rồi `init_zeroed` đặt các sentinel khác 0. `Machine` không có `Drop`/con trỏ nên zero là một
     // giá trị bit-valid (enumerate của nó đều nhận 0). Lock đang giữ ⇒ không ai đọc chen giữa.
-    let raw = core::ptr::addr_of_mut!(MACHINE).cast::<KernelMachine>();
+    // **`KT-475`** — chọn **nơi** đặt vùng bảng: `profile-general` cắt **động từ RAM thật**
+    // ([`place_general_machine`]); Mission giữ nguyên NOLOAD `.corespace`.
+    let raw = place_general_machine();
+    // SAFETY: vùng đã kiểm nằm trọn trong RAM đã map RW (hoặc `.corespace`); `write_bytes` ghi 0
+    // **không đọc** giá trị cũ, rồi `init_zeroed` đặt sentinel khác 0. Lock đang giữ.
     unsafe { core::ptr::write_bytes(raw, 0, 1) };
     let m = unsafe { &mut *raw };
     // D2-88(a): `Machine` chạy **số hart nền tảng thật**, không hardcode 1; TAP pin trên
@@ -653,6 +727,8 @@ pub fn init(base: u64, bytes: usize) -> CoreReport {
             }
         },
         in_image: in_image_region(machine_addr(), CORE_STATIC_BYTES),
+        in_ram: MACHINE_RAM_VA.load(Ordering::Acquire) != 0
+            && mmu::is_general_machine_region(machine_addr(), CORE_STATIC_BYTES),
     };
     // Báo cáo phải **ghi xong** trước khi cờ bật: lần `init` sau đọc lại đúng nó (idempotent).
     // SAFETY: một người ghi (đang giữ `LOCKED`), cờ `Release` chặn mọi lần đọc chen giữa.
@@ -755,6 +831,7 @@ static mut REPORT: CoreReport = CoreReport {
         total: 0,
     },
     in_image: false,
+    in_ram: false,
 };
 
 /// `true` ⇔ `[addr, addr+bytes)` nằm trong **vùng ảnh kernel** `[KERNEL_PHYS_BASE, guard_start)`

@@ -72,12 +72,17 @@ pub const RX_TIMEOUT_TICKS: u64 = vifast_plat_riscv64_logic::timer::TIMEBASE_HZ;
 #[inline]
 fn uart_read(offset: usize) -> u8 {
     // SAFETY: `UART0_BASE + offset` nằm trong trang UART Device đã map (KT-46); offset < 8.
-    unsafe { core::ptr::read_volatile((crate::UART0_BASE + offset) as *const u8) }
+    unsafe { core::ptr::read_volatile((crate::platcfg::uart_base() + offset as u64) as *const u8) }
 }
 #[inline]
 fn uart_write(offset: usize, value: u8) {
     // SAFETY: như `uart_read`; ghi thanh ghi thiết bị đã map.
-    unsafe { core::ptr::write_volatile((crate::UART0_BASE + offset) as *mut u8, value) };
+    unsafe {
+        core::ptr::write_volatile(
+            (crate::platcfg::uart_base() + offset as u64) as *mut u8,
+            value,
+        )
+    };
 }
 #[inline]
 fn fence() {
