@@ -915,3 +915,10 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
   3. **Mở `KT-475c`** (`READY`, Agent 0 thi hành): cập nhật **duy nhất** `[profiles.general].max_endpoints` 16 → **128** trong `spec/kernel.toml`, kèm căn cứ đo của `KT-475b` (`-m 128M=32`, `256M=64`, `512M=128`; clamp [16,128]). **Không** đổi khoá spec nào khác; `max_mappings` không có khoá spec.
   4. **`KT-475b`** chuyển `BLOCKED ← KT-475c`; sau `KT-475c` xong thì **reapply nhánh** `da04e2b5` rồi T2 + Mức D.
   5. **Tổng kho sau `D2-331`**: **485 task = 483 `DONE` + 1 `READY` (`KT-475c`) + 1 `BLOCKED` (`KT-475b`)**.
+
+- **D2-332** **Agent 0 — TOÀN BỘ QUEUE `DONE` (485/485): chốt `KT-475b`/`KT-475c`, Giai đoạn 5 (Core thật) + Giai đoạn 6 (đa kiến trúc) hoàn tất** (2026-12-10 01:30 JST):
+  1. **`KT-475b` `DONE`** (`0b9fc81a`, reapply sau `KT-475c`): M3 → **M3'** — biên bảng `General` **suy từ RAM thật** (`store_caps.rs`, 0 `unsafe`): `-m 128M` **32/1024**, `256M` **64/2048**, `512M` **128/4096**; `bytes=703944`, `.corespace=712264`; **`Machine<StaticStore>` 181.424 B không đổi** (Mission 0 đổi byte).
+  2. **`KT-475c` `DONE`**: spec `[profiles.general].max_endpoints` 16 → 128 (một khoá duy nhất, có căn cứ đo) — sửa đúng quy trình sau khi Lead merge sớm làm T2 đỏ `E_CONST_LECH`; bài học ghi lại trong `D2-331`.
+  3. **Bằng chứng cổng trên cây cuối `@0b9fc81a`**: **T2 88/88**; `product-general` **18/18**; `product-riscv64` **75/75** (rev-gate **ACCEPT**); `run-x86_64` **47/47**; `run-aarch64` **40/40**; `boot/uefi-x86_64/run.sh --all-cases` xanh.
+  4. **Tổng kho**: **485 task = 485 `DONE`**, 0 READY/BLOCKED/REVIEW — lần đầu **toàn bộ QUEUE đóng**.
+  5. **Mức D**: `nightly --core` chạy đêm nay trên cây này; **10:00 JST** `nightly --soak`, ghép theo `AGENTS §6.3` = **Mức D đầy đủ**.
