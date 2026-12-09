@@ -3,16 +3,17 @@
 
 # Trạng thái nightly — ViFastOs v2
 
-- kết quả: PASS
+- kết quả: FAIL
 - nguồn số đo: khối `scope=` bên dưới, trích nguyên văn từ log tóm tắt của chính lần chạy
   (`agent/JOURNAL/nightly/<run-id>/summary.log`); commit log cùng tệp này.
 
-```text scope=nightly/nightly-20261209-163008-977b9495/summary.log
-# nightly run=nightly-20261209-163008-977b9495 head=977b9495 dirty=0
-# flags=--core (Mức D-Core: L1-full + Miri + đột biến --jobs 1; KHÔNG soak/ảnh sản phẩm — D2-322)
-# started=2026-12-09T16:30:08Z ended=2026-12-09T18:21:05Z
-# step=l1 rc=0 wall_ms=1418000 label=L1-full (hợp đồng K6: 100.000 seed × smp 1,2,4,8 = 400.000) log=step-1-l1.log
-# step=miri rc=0 wall_ms=1803000 label=Miri (tập chọn KT-17/KT-23..KT-43, D2-47(a)) log=step-2-miri.log
-# step=mutation rc=0 wall_ms=3434000 label=Đột biến (`v2 mutants --all --jobs 1`: 41 mục = selfbreak + 40 đột biến / 60 khai báo đã thay thế, §9.9) log=step-3-mutation.log
-# result=PASS
+```text scope=nightly/nightly-20261209-184034-0550b032/summary.log
+# nightly run=nightly-20261209-184034-0550b032 head=0550b032 dirty=1
+# flags=--soak (profile=mặc định (4 bước KT-348, trước KT-347b); N=1000/1000/600/600; runs=3)
+# started=2026-12-09T18:40:34Z ended=2026-12-09T19:23:07Z
+# step=soak rc=0 wall_ms=210000 label=Soak riscv64 ảnh sản phẩm (N=1000 × 3 luồng) log=step-1-soak.log
+# step=soak rc=0 wall_ms=661000 label=Soak aarch64 ảnh sản phẩm (N=1000 × 3 luồng) log=step-2-soak.log
+# step=soak rc=0 wall_ms=817000 label=Soak x86_64 ảnh sản phẩm (N=600 × 3 luồng) log=step-3-soak.log
+# step=soak rc=4 wall_ms=865000 label=Soak x86_64 -cpu max ảnh sản phẩm (N=600 × 3 luồng) log=step-4-soak.log
+# result=FAIL
 ```
