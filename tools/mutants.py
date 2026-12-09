@@ -687,6 +687,14 @@ def _child_env(extra_env=None):
     env["PATH"] = path
     env["GIT_OPTIONAL_LOCKS"] = "0"  # git chỉ đọc (build-rev.sh) — không ghi .git
     env.pop("VIFAST_ROLE", None)  # không bao giờ đóng giả lead
+    # **KT-476b (D2-323, 2026-12-09)** — KHÔNG kế thừa **biến đường dẫn gốc** của repo thật:
+    # `OS_ROOT`/`OS_SRC` (`bin/lib/os-root.sh`) và `V2_ROOT`/`REPO_ROOT` (`bin/vifast`). Khi
+    # `mutants.py` chạy dưới `./bin/vifast nightly`, các biến này trỏ về **cây chưa đột biến** ⇒
+    # suite trong bản sao build/đọc ảnh ở cây thật ⇒ 22/41 `SURVIVED` oan (đo 2026-12-09: chạy
+    # độc lập 41/41, trong nightly 22/41, cô lập môi trường 41/41). Bản sao phải **tự suy** gốc
+    # từ vị trí tệp của nó, không tin biến môi trường của cha.
+    for _k in ("OS_ROOT", "OS_SRC", "V2_ROOT", "REPO_ROOT"):
+        env.pop(_k, None)
     # **KT-403 r2** — chạy trong `v2 nightly`: cha **đã giữ** khoá máy đo và uỷ quyền
     # (`V2_MEASURE_LOCK_DELEGATED_BY`). Runner chỉ-đọc (`product-riscv64.sh`) không thấy uỷ quyền
     # nên chỉ hiểu cờ `off`; nightly chạy tuần tự từng bước nên không có phép đo nào chồng nhau.
@@ -1532,7 +1540,31 @@ def run_selftest(root, args):
     ]
     # **KT-463** — ba ca đỏ-trước cho tăng tốc: cắt bản sao đúng phạm vi, thứ tự in song song ổn
     # định, phân xô QEMU ≤ 3. Ca "cây thật không bị sửa" ở cuối chạy **sau** các ca này.
+    def _selftest_child_env_strip(*_a):
+        """**KT-476b** — đỏ-trước: đặt 4 biến gốc sai rồi kiểm `_child_env` phải **bỏ** chúng."""
+        keys = ("OS_ROOT", "OS_SRC", "V2_ROOT", "REPO_ROOT")
+        saved = {k: os.environ.get(k) for k in keys}
+        for k in keys:
+            os.environ[k] = "/cay-khac-khong-ton-tai"
+        try:
+            env = _child_env()
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        leaked = [k for k in keys if k in env]
+        if leaked:
+            return False, "biến gốc lọt vào môi trường con: %r" % (leaked,)
+        return True, "0/4 biến gốc lọt (OS_ROOT/OS_SRC/V2_ROOT/REPO_ROOT đã bị bỏ)"
+
     extra_cases = [
+        (
+            "môi trường con: KHÔNG kế thừa OS_ROOT/OS_SRC/V2_ROOT/REPO_ROOT của cây thật",
+            _selftest_child_env_strip,
+            (),
+        ),
         (
             "bản sao: loại JOURNAL/archive/reports/v2-docs/docs, giữ tệp build/test",
             _selftest_copy_guard,

@@ -191,17 +191,10 @@ nightly_step_exec() { # <kiểu> <logdir> <seeds> <smp> <soak N|rỗng> <soak ru
                 echo "# nightly: cần python ≥3.11 có tomllib cho v2 mutants" >&2
                 return 2
             }
-            # **KT-476b (2026-12-09 08:50)** — nghi phạm còn lại: **môi trường kế thừa** của
-            # tiến trình `nightly` (khoá uỷ quyền + biến của runner) làm đường build trong bản sao
-            # không dựng lại ảnh ⇒ 22/41 `SURVIVED` oan, dù cùng lệnh/cùng cây chạy ngoài shell
-            # thường luôn 41/41. Chạy bước này trong **môi trường sạch tối thiểu** (whitelist) để
-            # loại biến lạ; giữ `V2_MEASURE_LOCK_DELEGATED_BY` vì QEMU suite cần thấy uỷ quyền.
-            # Đây là **thu hẹp môi trường**, không nới ngưỡng/không bỏ bước.
-            env -i \
-                PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" \
-                LANG="${LANG:-C}" LC_ALL="${LC_ALL:-}" USER="${USER:-}" SHELL="${SHELL:-/bin/sh}" \
-                V2_MEASURE_LOCK_DELEGATED_BY="${V2_MEASURE_LOCK_DELEGATED_BY:-}" \
-                "$py" "$V2_ROOT/tools/mutants.py" --root "$REPO_ROOT" --all --jobs "$NIGHTLY_MUT_JOBS"
+            # **KT-476b (D2-323)** — bản vá gốc nằm ở `tools/mutants.py::_child_env` (bỏ
+            # `OS_ROOT/OS_SRC/V2_ROOT/REPO_ROOT` khỏi môi trường con). Lượt 08:50 dùng `env -i`
+            # để khoanh vùng; nay **bỏ lớp che** để kiểm đúng bản vá gốc **và chạy lại song song** (`--jobs`).
+            "$py" "$V2_ROOT/tools/mutants.py" --root "$REPO_ROOT" --all --jobs "$NIGHTLY_MUT_JOBS"
             ;;
         soak-riscv64) nightly_soak_step "$V2_ROOT/test/boot/soak.sh" soak-riscv64 "$2/soak-riscv64" "$nsoak" "$nruns" ;;
         soak-riscv64-product-shell)
