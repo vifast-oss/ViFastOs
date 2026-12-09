@@ -1,0 +1,27 @@
+#key	run_id	nightly-20261209-010342-ddf0c87e
+#key	head	ddf0c87e
+#key	dirty	0
+#key	flags	--all (L1-full + Miri + đột biến + soak; N=1000/1000/600/600; runs=3; profile=mặc định (4 bước KT-348, trước KT-347b))
+#key	soak_n_riscv64	1000
+#key	soak_n_aarch64	1000
+#key	soak_n_x86_64	600
+#key	soak_n_x86_64_max	600
+#key	soak_n_riscv64_product_shell	1000
+#key	soak_n_riscv64_virtio_blk	1000
+#key	soak_runs	3
+#key	soak_profile	mặc định (4 bước KT-348, trước KT-347b)
+#key	soak_kinds	soak-riscv64,soak-aarch64,soak-x86_64,soak-x86_64-max,
+#key	soak_full	1
+#key	started	2026-12-09T01:03:42Z
+#step	1	l1	L1-full (hợp đồng K6: 100.000 seed × smp 1,2,4,8 = 400.000)	0	1284000	step-1-l1.log
+#step	2	miri	Miri (tập chọn KT-17/KT-23..KT-43, D2-47(a))	0	1806000	step-2-miri.log
+#step	3	mutation	Đột biến (`v2 mutants --all --jobs 1`: 41 mục = selfbreak + 40 đột biến / 60 khai báo đã thay thế, §9.9)	0	3490000	step-3-mutation.log
+#step	4	soak	Soak riscv64 ảnh sản phẩm (N=1000 × 3 luồng)	0	163000	step-4-soak.log
+#step	5	soak	Soak aarch64 ảnh sản phẩm (N=1000 × 3 luồng)	0	600000	step-5-soak.log
+#step	6	soak	Soak x86_64 ảnh sản phẩm (N=600 × 3 luồng)	0	820000	step-6-soak.log
+#step	7	soak	Soak x86_64 -cpu max ảnh sản phẩm (N=600 × 3 luồng)	0	719000	step-7-soak.log
+#step	8	product	Ảnh sản phẩm aarch64 (boot thật + ca âm)	0	15000	step-8-product.log
+#step	9	product	Ảnh sản phẩm x86_64 (boot thật + ca âm)	0	12000	step-9-product.log
+#step	10	product	pmemsave-ring (ring đã pmemsave, ca âm)	0	18000	step-10-product.log
+#key	ended	2026-12-09T03:32:29Z
+#key	result	PASS
