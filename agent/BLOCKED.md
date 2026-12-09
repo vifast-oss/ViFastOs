@@ -265,7 +265,7 @@ Merge đã revert (`225283b8`); branch giữ nguyên.
 rồi hợp nhất lại branch; đồng thời ghi nợ `T-INFRA` "virtio-net + blk cùng bus ⇒ FEATURES_OK bị xoá"
 (hiện tách ca `--negative iommu-dma`).
 
-## KT-473a — đề nghị tách `KT-473b`/`KT-473c` (Lead recon, 2026-12-09 14:35 JST)
+## KT-473a — ĐÃ TÁCH thành `KT-473b`/`KT-473c` theo `D2-324` (2026-12-09 14:57 JST)
 
 Thiết kế đọc-mã (`kt473a-design`, HEAD `cac87a50`) ước lượng **13 tệp, ~+470/−125 dòng mã + ~230 dòng
 runner** ⇒ ~5 h, vượt ngân sách 3 h/task ⇒ đề nghị Agent 0 tách:
@@ -284,7 +284,7 @@ runner** ⇒ ~5 h, vượt ngân sách 3 h/task ⇒ đề nghị Agent 0 tách:
 cả 4 ⇒ `T_KERN`/`T_VICTIM` vĩnh viễn Ready+budget, `slot_of(next)=None` ⇒ `switch_to` trả `false`
 ⇒ `refuse=1` đúng như `KT-471` đo. Vì vậy `switch>=1` **không thể** đạt chỉ bằng per-hart hoá.
 
-## KT-476b — ĐÃ VÁ (2026-12-09)
+## KT-476b — ĐÃ VÁ + ĐÃ CHỐT `DONE` theo `D2-324` (2026-12-09)
 
 - Bản gốc `cac87a50`: `_child_env` bỏ `OS_ROOT/OS_SRC/V2_ROOT/REPO_ROOT`; ca đỏ-trước selftest
   **19/19**; `nightly --core` **PASS 3/3 `@1704a3a6`** (mutants 41/41 3.463 s). Bản `env -i` trước đó
