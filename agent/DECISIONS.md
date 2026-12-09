@@ -890,3 +890,21 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
   4. **Hạ tầng**: sửa xung đột `proc_rt.rs` bằng giữ cả hai khối (không bỏ bên nào), tách `DeviceIrqStats`/`wait_device_irq` sang `proc_irq.rs` để xử lý **R1 1538>1500**, và **vá trùng id `lane_step 93`** (bước check 93 đã tồn tại) → `product-smp` id **94**; `gate` đã fail-closed đúng theo `D2-235(5)`.
   5. **Tổng kho sau `D2-328`**: **484 task = 479 `DONE` + 0 `READY` + 5 `BLOCKED` thuần DAG (`KT-458`, `KT-461`, `KT-460`, `KT-474c`, `KT-475b`)**.
   6. **Next**: 10:00 JST chạy **`nightly --all`** (Mức D đầy đủ) trên cây này để chốt GĐ 5; xong mở **Giai đoạn 6** (`KT-458` ∥ `KT-461` → `KT-460`).
+
+- **D2-329** **Agent 0 — Uỷ quyền `KT-475b`: thay biên bảng tĩnh bằng biên SUY TỪ RAM THẬT (M3 → M3'), kèm 4 bất biến không được hy sinh** (2026-12-09 13:50 UTC / 22:50 JST):
+  1. **Bối cảnh**: `KT-475` đã đạt phần DTB/RAM (`source=ram`), nhưng `endpoints_cap > 16` / `mappings_cap > 256` bị chặn bởi **M3** (`store.rs`: `GENERAL_MAX_MAPPINGS == 256 && …`) + `Table<T, N>` biên biên dịch + pin `# general: bytes=635088`.
+  2. **Quyết định**: cho phép `KT-475b` **thay** M3 bằng **M3'** — biên bảng **suy từ RAM thật** (`endpoints_cap`, `mappings_cap` tính từ dung lượng RAM khả dụng, không phải hằng chọn tay), miễn **4 bất biến**:
+     - (a) `size_of::<Machine<StaticStore>>() == 181_424` **giữ nguyên** (Mission không đổi byte);
+     - (b) tổng bộ nhớ bảng động **≤ RAM khả dụng thật** và **không** cấp phát quá `GENERAL_MODEL_BUDGET` cũ trừ khi có phép đo ở `-m 128/256/512M` chứng minh an toàn;
+     - (c) mọi phép đo **đo lại**, không chép số cũ; pin harness chỉ được cập nhật **kèm bằng chứng đo**, không cập nhật để "cho xanh";
+     - (d) **0 `spec/`**, 0 dependency, 0 `unsafe` mới ngoài danh sách đóng; sau hợp nhất phải **T2 88/88** + **Mức D đầy đủ**.
+  3. **Cấm**: nới `GENERAL_MODEL_BUDGET`/`bytes=635088`/pin harness **chỉ để** vượt chốt; xoá assert M3 mà **không** thay bằng M3' có kiểm chứng; đổi `Machine<StaticStore>`.
+  4. **Điều kiện thi hành**: chỉ bắt đầu **sau** khi GĐ 5 được **Mức D đầy đủ** chứng nhận (10:00 JST) — tránh làm bẩn cây nghiệm thu.
+
+- **D2-330** **Agent 0 — Chốt `KT-458`, `KT-461`, `KT-474c` = `DONE`; Giai đoạn 6 mở màn đạt cả 2 mốc (aarch64 U-mode + UEFI long mode)** (2026-12-09 14:15 UTC / 23:15 JST):
+  1. **`KT-458` `DONE`**: `namesrv` U-mode thật EL0 trên `aarch64` (`ok 39 - ns: register lookup cap + ipc`), **0 dòng sửa** hai tệp nguồn theo đúng DoD "biên dịch nguyên bản"; `run-aarch64` 40/40 (39 tests, 30 ca âm), soak selftest 53/53, hardening 39/39, `tap-parity aarch64=39 x86_64=46`.
+  2. **`KT-461` `DONE`**: UEFI x86_64 **Long Mode thật** trên OVMF (handoff `UefiHandoffV1` trang reserved + `ExitBootServices` + nhảy `sysv64 e_entry`); ca dương rc=35 + **ca âm `bad-checksum` rc=69 fail-closed** + 8 ca âm bảng nhớ; `run-x86_64` legacy 47/47 không hồi quy; `linker.ld` legacy 0 đổi.
+  3. **`KT-474c` `DONE`**: `net_irq_wakes` **0→6**, `uart_notify_wakes` **0→1**, ca âm `net-no-irq` fail-closed; **vá 4 lỗi gốc** (dev=0 hardcode → sai line PLIC; `apply_ipc_return` mất badge khi thức ngắt; `Stop::Blocked` của shell bị coi là lỗi; cửa sổ ngắt pha nạp vượt `smp::ONLINE_TIMEOUT` ⇒ dời `smp::release()` trước khối nạp). Nợ đo: 6/12 request net thức bằng deadline thay IRQ (vẫn đúng, ghi nợ "pre-check `used->idx`").
+  4. **Bằng chứng cổng trên cây hợp nhất**: **T2 88/88**; `boot/uefi-x86_64/run.sh --all-cases` rc=0; `run-aarch64` 40/40; `product-general` 17/17 + `--negative net-no-irq` 8/8. Hạ tầng: `gate` đã **fail-closed đúng** khi đĩa trống < 5 GiB (D2-248) — đã dọn ~10 GiB cache tái tạo được.
+  5. **Tổng kho sau `D2-330`**: **484 task = 482 `DONE` + 1 `READY` (`KT-475b`) + 1 `BLOCKED` (`KT-460` ← `KT-458`)**.
+  6. **Next**: 10:00 JST — **`nightly --all`** (Mức D đầy đủ) trên cây này để chốt GĐ 5+6 phần đầu; sau đó `KT-475b` (theo `D2-329`) và `KT-460` (x86_64 CPL3 CR3 + IPC).
