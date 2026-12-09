@@ -1056,10 +1056,10 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 // **`KT-471`** — shell bị **cắt lượt** (cạn budget): bình thường, vòng sau chạy
                 // tiếp; đây là nhánh chứng minh tiến trình `loop {}` không treo được OS.
                 Some(Stop::Preempt) => {}
-                // **`KT-474c`**/**`KT-677` (P1-2)** — shell chờ UART bằng `Notification` là nghỉ
-                // bình thường (General; Mission chỉ sau `exec`); trạng thái chặn khác ⇒ `fail`.
-                Some(Stop::Blocked(TcbState::BlockedOnNotification { .. }))
-                    if idx == T_SHELL && (svc.execs > 0 || cfg!(feature = "profile-general")) => {}
+                // **`KT-474c`**/**`KT-677` (P1-2)** — shell nghỉ hợp lệ: `Notification`/`Reply`.
+                Some(Stop::Blocked(
+                    TcbState::BlockedOnNotification { .. } | TcbState::BlockedOnReply { .. },
+                )) if idx == T_SHELL && (svc.execs > 0 || cfg!(feature = "profile-general")) => {}
                 Some(Stop::Halt { .. }) | Some(Stop::Blocked(_)) => {
                     fail(platform, "tac vu dung ngoai y muon")
                 }
