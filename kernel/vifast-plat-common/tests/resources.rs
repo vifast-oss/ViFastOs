@@ -8,8 +8,8 @@
 //!    bắt. Thiếu vế này thì một `first_overlap` luôn trả `None` cũng qua được vế 1.
 
 use vifast_plat_common::resources::{
-    first_invalid, first_overlap, overlaps, Region, CLINT, PCI_ECAM, PCI_MMIO32, PLIC, REGIONS,
-    TEST_PAGE, UART0,
+    first_invalid, first_overlap, overlaps, Region, CLINT, PCI_ECAM, PCI_MMIO32, PCI_MMIO64, PLIC,
+    REGIONS, TEST_PAGE, UART0,
 };
 
 #[test]
@@ -42,7 +42,9 @@ fn bang_that_moi_vung_hop_le() {
 fn bang_that_du_vung_bat_buoc() {
     // Bảng phải chứa **đủ** các vùng mà kernel map/đọc trực tiếp; thiếu một vùng là hằng số ấy
     // quay lại làm nguồn thứ hai.
-    for want in [UART0, PLIC, CLINT, TEST_PAGE, PCI_ECAM, PCI_MMIO32] {
+    for want in [
+        UART0, PLIC, CLINT, TEST_PAGE, PCI_ECAM, PCI_MMIO32, PCI_MMIO64,
+    ] {
         assert!(
             REGIONS
                 .iter()

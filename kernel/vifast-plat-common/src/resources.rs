@@ -79,9 +79,21 @@ pub const PCI_MMIO32: Region = Region {
     base: 0x4000_0000,
     size: 0x4000_0000,
 };
+/// **`KT-476c`** — cửa sổ MMIO 64-bit của PCIe (entry `0b11` trong `ranges` của node PCI).
+///
+/// Giá trị **dự phòng** đo từ DTB QEMU `virt` 11.1.3 (`-M virt,dumpdtb`, `-m 128M`): parent
+/// address = size = `0x4_0000_0000`. Nguồn chạy là `ranges` (`platcfg`); hằng này chỉ dùng khi
+/// DTB thiếu/hỏng `ranges` — **kèm cảnh báo**, không đoán.
+pub const PCI_MMIO64: Region = Region {
+    name: "pci-mmio64",
+    base: 0x4_0000_0000,
+    size: 0x4_0000_0000,
+};
 
 /// **Một nguồn** cho mọi vùng MMIO nền tảng. Thêm vùng mới ⇒ thêm ở đây, không khai hằng rời.
-pub const REGIONS: &[Region] = &[UART0, PLIC, CLINT, TEST_PAGE, PCI_ECAM, PCI_MMIO32];
+pub const REGIONS: &[Region] = &[
+    UART0, PLIC, CLINT, TEST_PAGE, PCI_ECAM, PCI_MMIO32, PCI_MMIO64,
+];
 
 /// `true` ⇔ hai vùng **chồng lấn** (giao khác rỗng). Khoảng rỗng/kích thước 0 ⇒ không chồng.
 pub const fn overlaps(a: Region, b: Region) -> bool {

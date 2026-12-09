@@ -227,8 +227,9 @@ fn policy(kind: VirtioKind) -> PciPolicy {
         scan: ScanRange::new(SCAN_BUSES as u16, SCAN_DEVICES, SCAN_FUNCTIONS),
         assign: DriverAssign {
             base: bar_assign_base,
-            // **`KT-475`** — cửa sổ MMIO của PCIe: nguồn chạy là `platcfg` (hiện vẫn là hằng
-            // dự phòng vì DTB không có node riêng cho `ranges` — cảnh báo `pci-ranges`).
+            // **`KT-475`/`KT-476c`** — cửa sổ MMIO của PCIe: nguồn chạy là `platcfg` (đọc từ
+            // `ranges` của node PCI; hằng dự phòng + cảnh báo khi DTB thiếu/hỏng). Leaf BAR cố
+            // định ở đầu cửa sổ nên phải nằm trong cửa sổ — `discover` kiểm và fail-closed.
             window_base: crate::platcfg::pci_mmio_base(),
             window_bytes: crate::platcfg::pci_mmio_bytes(),
             max_bar: PCI_MAP_LEAF_BYTES,
