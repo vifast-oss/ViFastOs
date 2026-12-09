@@ -883,6 +883,38 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                     user::preempt::preempt_u_refuse()
                 );
             }
+            // **`KT-473b`** (`D2-324` Đợt 3c) — probe SMP của U-mode: `u_harts` = số hart **thật sự**
+            // đã `sret` xuống U-mode (bitmask `USER_TASK` của hart), `next` = TCB `dispatch` chọn ở
+            // lần cắt lượt gần nhất (`-1` ⇔ chưa cắt lượt lần nào). Đo đỏ-trước trên `-smp 2`:
+            // `u_harts=1 switch=0 refuse=1` — chỉ tiêu `u_harts>=2 switch>=1 refuse=0` là của
+            // **`KT-473c`** (per-hart hoá + priority; `KT-473b` không chạm `switch`).
+            {
+                let next = user::preempt::last_next().map_or(-1i64, |tcb| i64::from(tcb));
+                let mut w = PlatformWriter(platform);
+                let _ = writeln!(
+                    w,
+                    "# smp: u_harts={} switch={} u_timer={} preempt={} ret={} refuse={} next={}",
+                    user::u_hart_count(),
+                    user::preempt::preempt_u_switch(),
+                    user::preempt::u_timer_count(),
+                    user::preempt::preempt_u_count(),
+                    user::preempt::preempt_u_return(),
+                    user::preempt::preempt_u_refuse(),
+                    next
+                );
+            }
+            // **`KT-473b`** — `# perhart: base=… stride=… bytes=…` của vùng NOLOAD `.perhart`
+            // (địa chỉ linker thật). `bytes>0` ⇔ per-hart static đã nằm trong `.perhart` (`.bss`
+            // **không** phình); `stride` = bước `USER_KERNEL_CTX` mà asm dùng (`slli t1, tp, 7`).
+            {
+                let (base, bytes) = user::perhart_range();
+                let mut w = PlatformWriter(platform);
+                let _ = writeln!(
+                    w,
+                    "# perhart: base=0x{base:x} stride={} bytes={bytes}",
+                    user::PERHART_CTX_STRIDE
+                );
+            }
             // **`KT-473`** (`D2-321`, Tường #7) — bằng chứng **đo được** của TLB shootdown liên hart
             // thật: `shootdowns` > 0 ⇔ đường `ArchVmOps::flush` đã phát IPI; `tlb_shootdown_acks`
             // > 0 ⇔ hart khác đã `sfence` + ack. In cả khi 0 để runner phân biệt "không có ca" với

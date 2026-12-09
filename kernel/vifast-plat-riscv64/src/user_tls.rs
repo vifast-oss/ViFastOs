@@ -11,6 +11,7 @@
 use core::arch::asm;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
+use vifast_plat_common::smp::MAX_HARTS;
 use vifast_plat_riscv64_logic::trap::{
     TrapFrame, REG_A0, REG_SP, REG_TP, SSTATUS_SIE, SSTATUS_SPIE, SSTATUS_SPP,
 };
@@ -18,7 +19,8 @@ use vifast_plat_riscv64_logic::trap::{
 // Ngữ cảnh kernel do asm `user_enter` (trong `crate::user`) ghi; tệp này chỉ **đọc** phần tử `tp`
 // (offset 24 = phần tử thứ ba) để khôi phục hart id trong handler U-mode.
 extern "C" {
-    static USER_KERNEL_CTX: [u64; 16];
+    /// **`KT-473b`** — ngữ cảnh kernel **theo hart** (`.perhart`, `MAX_HARTS` khe × 128 B).
+    static USER_KERNEL_CTX: [[u64; 16]; MAX_HARTS];
 }
 
 use crate::init_pages::LoadedInit;
@@ -60,11 +62,37 @@ pub fn tls_trap_count() -> u32 {
 /// `sret` về U-mode tự khôi phục `x4` từ frame (`ld x4, …` của `trap_entry`) nên **không** rò
 /// hart id sang user. Sau `Exit`, `user_exit_resume` cũng nạp lại `tp` từ ctx.
 pub(crate) fn restore_kernel_tp() {
+    // **`KT-473b`** — `USER_KERNEL_CTX` nay là **theo hart**: khe chọn bằng `tp` **hiện tại**, mà
+    // `trap_dispatch` đã đặt `tp` = hart id kernel (`set_kernel_tp`) **trước** khi gọi bất kỳ
+    // handler nào ⇒ hàm này là **idempotent** (đọc lại đúng hart id đã đặt). Không bao giờ index
+    // bằng `tp` của user (giá trị TLS, có thể rất lớn) — đó là lý do S3 suy hart từ `sp` trước.
+    let hart = crate::smp::hart_index();
     // SAFETY: `USER_KERNEL_CTX` do asm `user_enter` ghi **trước** mọi trap U-mode (chỉ vào đây
-    // khi đã ở U-mode), phần tử 3 = `tp` kernel; `mv tp` chỉ đổi GPR, không phải lệnh đặc quyền.
+    // khi đã ở U-mode), phần tử 3 = `tp` kernel của hart đó; `mv tp` chỉ đổi GPR, không phải lệnh
+    // đặc quyền.
     unsafe {
-        let tp = USER_KERNEL_CTX[3];
+        let tp = USER_KERNEL_CTX[hart][3];
         asm!("mv tp, {}", in(reg) tp, options(nomem, nostack, preserves_flags));
+    }
+}
+
+/// **`KT-473b`** (`D2-324`) — đặt `tp` (hart id **kernel**) ngay khi trap từ U-mode, khi `tp` còn
+/// là **TLS của user**.
+///
+/// # Vì sao phải là **mọi** loại trap, không chỉ `ecall`
+///
+/// `sret` xuống U-mode nạp **toàn bộ** GPR từ trapframe (kể cả `x4`), nên trong U-mode `tp` là TLS
+/// của tiến trình. Mọi handler đọc `hart_id()` (= `tp`) sẽ thấy rác: `ecall` đã được vá bởi
+/// `restore_kernel_tp` (KT-74), nhưng **timer preemption** (`preempt::on_timer_u`) và **IPI/PLIC**
+/// (`plic::on_external_interrupt`, `ipi::on_ipi_interrupt` — claim context `2*hart+1`) cũng đọc
+/// `tp` trên đường trap từ U-mode. Một cửa duy nhất ở `trap_dispatch` vá **tất cả**.
+///
+/// `hart` do caller **suy ra** từ `sp` của trapframe (`mmu::trap_owner`), không đoán.
+pub(crate) fn set_kernel_tp(hart: usize) {
+    let hart = hart.min(MAX_HARTS - 1);
+    // SAFETY: `mv tp` chỉ đổi GPR `x4`, không phải lệnh đặc quyền, không chạm bộ nhớ.
+    unsafe {
+        asm!("mv tp, {}", in(reg) hart, options(nomem, nostack, preserves_flags));
     }
 }
 

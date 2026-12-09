@@ -448,11 +448,14 @@ pub(crate) fn is_kernel_addr(addr: u64) -> bool {
 
 /// `sp` kernel đã lưu lúc vào U-mode (dùng làm `sp` tạm trước khi `user_exit_resume` nạp lại).
 pub(crate) fn kernel_ctx_sp() -> u64 {
-    // SAFETY: `USER_KERNEL_CTX` do asm định nghĩa trong `.bss`; chỉ đọc phần tử `sp`. Một hart ở
-    // KT-53 nên không có ghi đồng thời.
-    unsafe { USER_KERNEL_CTX[1] }
+    // **`KT-473b`** — `USER_KERNEL_CTX` là **theo hart** (`.perhart`): chọn khe của hart đang chạy
+    // (`tp` đã là hart id kernel ở mọi cửa vào — xem `smp::hart_index`), rồi đọc phần tử `sp`.
+    // SAFETY: asm `user_enter` định nghĩa symbol; chỉ đọc phần tử `sp` của khe hart này sau khi
+    // `user_enter` đã ghi (cùng hart, cùng luồng trap).
+    unsafe { USER_KERNEL_CTX[crate::smp::hart_index()][1] }
 }
 
 extern "C" {
-    static USER_KERNEL_CTX: [u64; 16];
+    /// **`KT-473b`** — ngữ cảnh kernel **theo hart** (`.perhart`, `MAX_HARTS` khe × 128 B).
+    static USER_KERNEL_CTX: [[u64; 16]; vifast_plat_common::smp::MAX_HARTS];
 }

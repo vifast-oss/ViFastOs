@@ -199,6 +199,19 @@ pub fn current_hart() -> usize {
     Riscv64Virt.hart_id()
 }
 
+/// **`KT-473b`** — chỉ số khe per-hart của hart đang chạy, đã kẹp `MAX_HARTS - 1`.
+///
+/// **Một nguồn** cho mọi `static [..; MAX_HARTS]` trong `.perhart` (`ACTIVE_SLOT`, `CORE_TCB`,
+/// `STOP_*`, `SAVED_TF`, `fpu::CURRENT_TCB`, `preempt::{REG,FRAMES}`, `USER_KERNEL_CTX`) — clamp
+/// đặt ở **một** chỗ nên không khe nào ghi ra ngoài mảng khi `tp` hỏng.
+///
+/// **Bất biến**: hàm này chỉ đúng khi `tp` **là hart id của kernel**. Trap từ U-mode phải
+/// `user_tls::set_kernel_tp(hart)` **trước** mọi truy cập per-hart (`trap_dispatch` làm việc đó
+/// ngay ở đầu, suy hart từ `sp` của frame — xem `mmu::trap_owner`). Trong S-mode, `tp` luôn đúng.
+pub fn hart_index() -> usize {
+    current_hart().min(MAX_HARTS - 1)
+}
+
 /// Hart **boot** (hart chạy `rust_main`) — [`init`] ghi lại từ `current_hart()`, không hardcode 0
 /// (OpenSBI có thể chọn boot hart khác 0 khi `-smp 4`, đã đo ở KT-49). Hart thứ cấp dùng giá trị
 /// này để biết BSP là ai trong pha IPI (KT-50).

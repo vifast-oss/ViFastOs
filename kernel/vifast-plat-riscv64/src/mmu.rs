@@ -51,7 +51,7 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use vifast_plat_common::smp::{
     guard_offset as smp_guard_offset, stack_bottom_offset, stack_top_offset, syscall_bottom_offset,
     syscall_top_offset, trap_bottom_offset, trap_top_offset, HART_AREA_BYTES, HART_GUARD_BYTES,
-    HART_STRIDE, MAX_HARTS,
+    HART_STRIDE, HART_TRAP_STACK_BYTES, HART_TRAP_STACK_OFFSET, MAX_HARTS,
 };
 #[cfg(feature = "ktest")]
 #[cfg(feature = "ktest")]
@@ -138,6 +138,9 @@ pub const PROBE2_PA_D: u64 = 0x80e0_0000;
 
 // Linker symbols (`linker.ld`). Chỉ lấy **địa chỉ**, không đọc nội dung.
 extern "C" {
+    /// **`KT-473b`** — vùng NOLOAD `.perhart` (trạng thái per-hart của U-mode) trong `linker.ld`.
+    static __perhart_start: u8;
+    static __perhart_end: u8;
     static __hart_area_base: u8;
     static __kernel_end: u8;
     static __stack_guard_start: u8;
@@ -281,6 +284,15 @@ impl PteMemory for PhysMemory {
 /// Panic (qua `PanicHandler`) nếu arena không đủ, mapping sai, hoặc `satp` đọc lại khác — không
 /// bao giờ bật MMU với bảng dở.
 pub fn init() -> MmuReport {
+    // **`KT-473b`** — zero `.perhart` **trước** mọi thứ khác (kể cả trước khi kiểm bố cục): mọi
+    // static per-hart của U-mode nằm ở đó và NOLOAD không bảo đảm 0. Zero **xong** phải đặt lại
+    // các sentinel **khác 0** (`u32::MAX` = "chưa gắn", `Reg::EMPTY`) — NOLOAD không mang
+    // initializer từ file nên nếu chỉ zero thì `core_tcb()`/`stop_tcb()` trả TCB 0 và
+    // `preempt::khe_for` từ chối mọi đăng ký.
+    zero_perhart();
+    #[cfg(feature = "user")]
+    crate::user::init_perhart();
+    crate::fpu::init_perhart();
     let layout = Layout::detect();
     // Linker đặt guard/stack/trap/arena sang 2 MiB kế tiếp (`ALIGN(2M)`): miền kernel image
     // `[0x8020_0000, 0x8040_0000)` map được bằng đúng một leaf 2 MiB, còn guard page ở vùng
@@ -663,6 +675,37 @@ pub fn trap_stack_range() -> (u64, u64) {
     trap_stack_range_of(0)
 }
 
+/// **`KT-473b`** — `(base, bytes)` của vùng NOLOAD `.perhart` (địa chỉ **linker thật**).
+///
+/// `bytes = 0` ⇔ section rỗng (cây chưa có static per-hart): bằng chứng `# perhart:`.
+pub fn perhart_range() -> (u64, u64) {
+    // SAFETY: chỉ lấy **địa chỉ** symbol linker, không dereference (cùng khuôn `sym`).
+    let start = unsafe { sym(&__perhart_start) };
+    let end = unsafe { sym(&__perhart_end) };
+    (start, end.saturating_sub(start))
+}
+
+/// **`KT-473b`** — zero **tường minh** vùng `.perhart` (NOLOAD **không** tự zero: RAM QEMU chỉ
+/// tình cờ 0).
+///
+/// # Vì sao bắt buộc
+///
+/// Rác trong `preempt::REG[hart].seeded` ⇒ handler timer tin khe có trapframe hợp lệ ⇒ `sret` vào
+/// `sepc`/`sp` rác ⇒ PANIC khó chẩn đoán. Rác trong `USER_KERNEL_CTX[hart]` ⇒ `user_exit_resume`
+/// trả về kernel stack rác. Zero **một lần** trên BSP trong [`init`] (trước `smp::init` ⇒ hart thứ
+/// cấp adopt `satp` nhìn cùng vùng đã zero; cùng khuôn `_start` zero `.bss`).
+pub fn zero_perhart() {
+    let (start, bytes) = perhart_range();
+    if bytes == 0 {
+        return;
+    }
+    // SAFETY: `[start, start+bytes)` là section `.perhart` do linker đặt trong leaf 2 MiB image
+    // (identity RWX) ⇒ ghi được; chưa static nào được đọc trước lời gọi này (`mmu::init`).
+    unsafe {
+        core::ptr::write_bytes(start as *mut u8, 0, bytes as usize);
+    }
+}
+
 /// Base vùng NOLOAD per-hart (`__hart_area_base`, linker thật).
 pub fn hart_area_base() -> u64 {
     // SAFETY: chỉ lấy địa chỉ symbol linker, không dereference.
@@ -719,6 +762,34 @@ pub fn guard_owner(pa: u64) -> Option<usize> {
     }
     let offset = pa - base;
     if offset % HART_STRIDE < HART_GUARD_BYTES {
+        Some((offset / HART_STRIDE) as usize)
+    } else {
+        None
+    }
+}
+
+/// **`KT-473b`** (`D2-324`) — hart **sở hữu** `.trap_stack` chứa `frame` (`None` ⇔ `frame` không
+/// nằm trong trap stack của hart nào).
+///
+/// # Vì sao suy từ `sp`/frame, không từ `tp`
+///
+/// `sret` xuống U-mode nạp **cả** `x4` (`tp`) từ trapframe ⇒ trong U-mode `tp` là **TLS của user**,
+/// **không** phải hart id (`KT-74`). `trap_entry` đổi `sp` sang **trap stack của hart đang trap**
+/// rồi cấp phát trapframe ngay trong vùng đó, nên địa chỉ frame là **bằng chứng phần cứng** duy
+/// nhất về hart — mirror [`guard_owner`] (cùng `HART_STRIDE`/`HART_AREA_BYTES`, chia hằng ⇒
+/// `mulhi` thay vì phép chia).
+///
+/// **Fail-closed**: `None` ⇒ caller **không** đoán hart 0 (`trap_dispatch` in `# trap: hart=none`
+/// + halt) — đoán sai sẽ ghi `.perhart` của hart khác và hỏng cả hai.
+pub fn trap_owner(frame: u64) -> Option<usize> {
+    let base = hart_area_base();
+    if frame < base || frame >= base + HART_AREA_BYTES {
+        return None;
+    }
+    let offset = frame - base;
+    let in_record = offset % HART_STRIDE;
+    if (HART_TRAP_STACK_OFFSET..HART_TRAP_STACK_OFFSET + HART_TRAP_STACK_BYTES).contains(&in_record)
+    {
         Some((offset / HART_STRIDE) as usize)
     } else {
         None

@@ -58,8 +58,8 @@ use vifast_elf::ElfError;
 use vifast_plat_common::fault::{self, FaultKind, PteFacts, TrapFacts, FAULT_STATS};
 use vifast_plat_common::smp::MAX_HARTS;
 use vifast_plat_riscv64_logic::trap::{
-    tf_reg_offset, Exception, ExceptionKind, TrapFrame, REG_A0, REG_A7, REG_SP, SSTATUS_SIE,
-    SSTATUS_SPIE, SSTATUS_SPP, TF_SEPC_OFFSET, TF_SSTATUS_OFFSET,
+    tf_reg_offset, Exception, ExceptionKind, TrapFrame, REG_A0, REG_A7, REG_SP, REG_TP,
+    SSTATUS_SIE, SSTATUS_SPIE, SSTATUS_SPP, TF_SEPC_OFFSET, TF_SSTATUS_OFFSET,
 };
 // **`KT-417j`** — `resolve_addr`/`classify_u_fault` đọc `(root, asid)` **trực tiếp** từ CSR
 // `satp` rồi walk PTE bằng `walk_with` (Bẫy #3 của `D2-268`: 0 khoá `Machine`, 0 self-deadlock).
@@ -126,8 +126,65 @@ static USER_FAULT_RECOVER: AtomicU32 = AtomicU32::new(0);
 static RANGE_SLOTS: [UserRanges; MAX_PROCS] = [const { UserRanges::new() }; MAX_PROCS];
 /// Ô bảng dải mà `load_init_slot` kế tiếp ghi vào.
 static LOAD_SLOT: AtomicU32 = AtomicU32::new(0);
-/// Ô bảng dải/console capture của tác vụ **đang chạy**.
-static ACTIVE_SLOT: AtomicU32 = AtomicU32::new(0);
+
+// ---------------------------------------------------------------------------------------------
+// **`KT-473b`** (`D2-324` Đợt 3c) — bằng chứng SMP của U-mode: hart nào **thật sự** đã `sret`.
+// ---------------------------------------------------------------------------------------------
+
+/// Bit `h` ⇔ hart `h` đã vào U-mode ít nhất một lần (`enter_loaded_with_root`/`enter_with`).
+///
+/// Vì sao cần: trước `KT-473c` chỉ hart 0 chạy `proc_rt::turn()` nên `-smp 2/4` vẫn chỉ có **một**
+/// hart xuống U-mode. Probe này là phép đo **đỏ-trước** của `KT-473b` (`u_harts=1`) và là chỉ tiêu
+/// `u_harts>=2` của `KT-473c` — tách khỏi `smp::ONLINE` (hart online chưa chắc đã chạy U-mode).
+static U_HARTS: AtomicU64 = AtomicU64::new(0);
+
+/// Ghi hart **đang chạy** vào [`U_HARTS`] — gọi ở **mọi** cửa vào U-mode (một nguồn bằng chứng).
+fn mark_u_hart() {
+    let hart = crate::smp::hart_index();
+    let _ = U_HARTS.fetch_or(1u64 << hart, Ordering::Release);
+}
+
+/// Số hart đã vào U-mode (`popcount` của [`U_HARTS`]) — `# smp: u_harts=`.
+pub fn u_hart_count() -> u32 {
+    U_HARTS.load(Ordering::Acquire).count_ones()
+}
+
+/// Bitmask hart đã vào U-mode (TAP/log đọc khi cần biết **hart nào**, không chỉ số lượng).
+pub fn u_hart_mask() -> u64 {
+    U_HARTS.load(Ordering::Acquire)
+}
+
+/// Bước byte của `USER_KERNEL_CTX` per-hart — asm `user_enter`/`user_exit_resume` dùng
+/// `slli t1, tp, 7` (×128 = 16 word × 8 B); hằng này chỉ để **in** (`# perhart: stride=`) và để
+/// test đối chiếu, asm vẫn hardcode phép dịch vì `const` operand không dùng được trong `la`.
+pub const PERHART_CTX_STRIDE: u64 = 128;
+
+/// `[base, bytes)` của vùng NOLOAD `.perhart` — **một nguồn** ở [`crate::mmu::perhart_range`] (nơi
+/// `mmu::init` zero section này lúc boot); đây chỉ là bí danh cho ảnh/log.
+pub use crate::mmu::perhart_range;
+
+/// **`KT-473b`** — đặt **giá trị khởi tạo thật** cho các static per-hart của module này **sau**
+/// khi `mmu::init` zero `.perhart` (NOLOAD không mang initializer từ file).
+///
+/// Vì sao không thể chỉ "zero": ba sentinel dưới đây **khác 0** — `u32::MAX` = "chưa gắn". Zero
+/// trắng sẽ biến chúng thành `Some(0)` (TCB 0 **là** ObjId hợp lệ) ⇒ `core_tcb()`/`stop_tcb()` trả
+/// TCB 0 trước khi có ai gắn, `preempt::REG` coi mọi khe là "của TCB 0" ⇒ fail-closed của
+/// `khe_for` từ chối **mọi** đăng ký. Gọi **một lần** trên BSP trong [`crate::mmu::init`].
+pub(crate) fn init_perhart() {
+    for hart in 0..MAX_HARTS {
+        ACTIVE_SLOT[hart].store(0, Ordering::Relaxed);
+        STOP_KIND[hart].store(0, Ordering::Relaxed);
+        STOP_CODE[hart].store(0, Ordering::Relaxed);
+        STOP_TCB[hart].store(u32::MAX, Ordering::Relaxed);
+        CORE_TCB[hart].store(u32::MAX, Ordering::Relaxed);
+    }
+    preempt::init_perhart();
+}
+
+/// Ô bảng dải/console capture của tác vụ **đang chạy** — **mỗi hart một bản** (`KT-473b`):
+/// hai hart chạy hai tác vụ khác ô thì `ACTIVE_SLOT` toàn cục sẽ trỏ ô của hart kia.
+#[link_section = ".perhart"]
+static ACTIVE_SLOT: [AtomicU32; MAX_HARTS] = [const { AtomicU32::new(0) }; MAX_HARTS];
 
 fn slot_index(slot: usize) -> usize {
     if slot < MAX_PROCS {
@@ -144,11 +201,11 @@ pub(crate) fn set_load_slot(slot: usize) {
 
 /// Chọn ô bảng dải (và console capture) của tác vụ sắp chạy.
 pub fn set_active_slot(slot: usize) {
-    ACTIVE_SLOT.store(slot_index(slot) as u32, Ordering::Relaxed);
+    ACTIVE_SLOT[crate::smp::hart_index()].store(slot_index(slot) as u32, Ordering::Relaxed);
 }
 
 fn active_ranges() -> &'static UserRanges {
-    &RANGE_SLOTS[ACTIVE_SLOT.load(Ordering::Relaxed) as usize]
+    &RANGE_SLOTS[active_slot()]
 }
 
 pub(crate) fn loading_ranges() -> &'static UserRanges {
@@ -185,7 +242,7 @@ fn capture_byte(byte: u8) {
     if CAP_ON.load(Ordering::Relaxed) == 0 {
         return;
     }
-    let slot = ACTIVE_SLOT.load(Ordering::Relaxed) as usize;
+    let slot = active_slot();
     let len = CAP_LEN[slot].load(Ordering::Relaxed) as usize;
     if len >= CAP_BYTES {
         return;
@@ -247,13 +304,19 @@ pub fn captured_prefix(slot: usize, out: &mut [u8]) -> usize {
 /// nguyên KT-53/62: `Yield` đi vào core như mọi syscall, `Switched` là lỗi nặng (PANIC).
 static MULTITASK: AtomicU32 = AtomicU32::new(0);
 /// Loại [`crate::user_run::Stop`] lần gần nhất (0 = chưa có) — `on_u_exception` ghi.
-static STOP_KIND: AtomicU32 = AtomicU32::new(0);
+///
+/// `KT-473b`: **mỗi hart một bản** — lượt dừng của tác vụ trên hart A không được ghi đè bởi hart B
+/// (scheduler đọc ngay sau `enter_loaded_with_root` trên **cùng** hart nên chỉ cần cùng khe).
+#[link_section = ".perhart"]
+static STOP_KIND: [AtomicU32; MAX_HARTS] = [const { AtomicU32::new(0) }; MAX_HARTS];
 /// Mã thoát của `Stop::Exit`/`Stop::Halt`.
-static STOP_CODE: AtomicU64 = AtomicU64::new(0);
+#[link_section = ".perhart"]
+static STOP_CODE: [AtomicU64; MAX_HARTS] = [const { AtomicU64::new(0) }; MAX_HARTS];
 /// **`KT-471`** — TCB của tác vụ **đã dừng** lượt chạy này (`u32::MAX` = chưa có): khi preemption
 /// đổi ngữ cảnh trong trap, lượt `run_task` của tác vụ A có thể kết thúc vì tác vụ B `Exit` ⇒
 /// scheduler phải ghi sổ **đúng** TCB đã dừng, không đoán theo lượt gọi.
-static STOP_TCB: AtomicU32 = AtomicU32::new(u32::MAX);
+#[link_section = ".perhart"]
+static STOP_TCB: [AtomicU32; MAX_HARTS] = [const { AtomicU32::new(u32::MAX) }; MAX_HARTS];
 
 /// Bật/tắt ngữ nghĩa đa nhiệm của runtime U-mode.
 pub fn enable_multitask(on: bool) {
@@ -262,15 +325,16 @@ pub fn enable_multitask(on: bool) {
 
 /// Ghi loại/mã dừng của lượt chạy hiện tại — `on_u_exception` gọi **trước** khi trả về S-mode.
 pub(crate) fn stop(kind: u32, code: u64) {
-    STOP_CODE.store(code, Ordering::Relaxed);
-    STOP_TCB.store(CORE_TCB.load(Ordering::Acquire), Ordering::Release);
-    STOP_KIND.store(kind, Ordering::Release);
+    let hart = crate::smp::hart_index();
+    STOP_CODE[hart].store(code, Ordering::Relaxed);
+    STOP_TCB[hart].store(CORE_TCB[hart].load(Ordering::Acquire), Ordering::Release);
+    STOP_KIND[hart].store(kind, Ordering::Release);
 }
 
 /// **`KT-471`** — TCB của lượt dừng gần nhất (`None` ⇔ chưa có). Scheduler so với TCB mà nó
 /// vừa cấp lượt để biết lượt chạy kết thúc ở **tác vụ nào** (preemption có thể đổi ngữ cảnh).
 pub fn stop_tcb() -> Option<ObjId> {
-    let value = STOP_TCB.load(Ordering::Acquire);
+    let value = STOP_TCB[crate::smp::hart_index()].load(Ordering::Acquire);
     if value == u32::MAX {
         None
     } else {
@@ -280,12 +344,12 @@ pub fn stop_tcb() -> Option<ObjId> {
 
 /// Loại dừng lần gần nhất (số nguyên thô — `crate::user_run` dịch thành `Stop`).
 pub(crate) fn stop_kind() -> u32 {
-    STOP_KIND.load(Ordering::Acquire)
+    STOP_KIND[crate::smp::hart_index()].load(Ordering::Acquire)
 }
 
 /// Mã thoát lần gần nhất.
 pub(crate) fn stop_code() -> u64 {
-    STOP_CODE.load(Ordering::Relaxed)
+    STOP_CODE[crate::smp::hart_index()].load(Ordering::Relaxed)
 }
 
 use crate::tf_store::save as save_tf;
@@ -326,6 +390,8 @@ pub(crate) fn enter_loaded_with_root(
     root: Option<(u64, u16)>,
 ) {
     let (root_pa, asid) = root.unwrap_or((loaded.root, loaded.asid));
+    // **`KT-473b`** — bằng chứng: hart này **thật sự** đã `sret` xuống U-mode (`# smp: u_harts=`).
+    mark_u_hart();
     LAST_VSPACE.store(loaded.vspace, Ordering::Relaxed);
     LAST_ASID.store(u64::from(asid), Ordering::Relaxed);
     USER_FAULT_RECOVER.store(0, Ordering::Relaxed);
@@ -345,7 +411,7 @@ pub(crate) fn enter_loaded_with_root(
     // KT-74: `tp` của lượt resume **luôn** lấy từ core (SetTls/exec) — không giữ giá trị cũ
     // trong trapframe của lần chạy trước.
     crate::user_tls::apply_tls(tf);
-    STOP_KIND.store(0, Ordering::Release);
+    STOP_KIND[crate::smp::hart_index()].store(0, Ordering::Release);
     if !aobj::switch_root(root_pa, asid) {
         let _ = aobj::restore_kernel_root();
         stop(3, 0);
@@ -377,11 +443,14 @@ pub static USER_TASK: UserTask = UserTask::new();
 /// TCB **core** của `init` (KT-62) — `ecall` từ U-mode dispatch vào `Machine` thật của ảnh.
 /// `u32::MAX` = chưa gắn (ảnh không dựng core ⇒ handler coi là lỗi nội bộ và halt, không "đường
 /// tạm" nào được dựng lại).
-static CORE_TCB: AtomicU32 = AtomicU32::new(u32::MAX);
+/// `KT-473b`: **mỗi hart một bản** — hart A đang chạy TCB `x` không được làm hart B tưởng nó cũng
+/// đang chạy `x` (`core_tcb()` là nguồn danh tính cho `fpu`/`preempt`/`user_tls::apply_tls`).
+#[link_section = ".perhart"]
+static CORE_TCB: [AtomicU32; MAX_HARTS] = [const { AtomicU32::new(u32::MAX) }; MAX_HARTS];
 
 /// Gắn TCB core cho tác vụ U-mode của ảnh này (KT-62) — gọi **trước** [`enter`].
 pub fn bind_core_tcb(tcb: ObjId) {
-    CORE_TCB.store(tcb, Ordering::Release);
+    CORE_TCB[crate::smp::hart_index()].store(tcb, Ordering::Release);
     // **KT-418** — cùng một nguồn "TCB đang chạy" cho ngữ cảnh FPU/SIMD (module `fpu` biên dịch
     // được cả ở ảnh **không** bật feature `user`, nên nó giữ con trỏ riêng thay vì đọc `CORE_TCB`).
     crate::fpu::bind_current(tcb);
@@ -433,7 +502,7 @@ pub fn sys_val(nr: usize) -> u64 {
 
 /// TCB core đã gắn (KT-62).
 pub fn core_tcb() -> Option<ObjId> {
-    let value = CORE_TCB.load(Ordering::Acquire);
+    let value = CORE_TCB[crate::smp::hart_index()].load(Ordering::Acquire);
     if value == u32::MAX {
         None
     } else {
@@ -487,7 +556,7 @@ pub const STOP_PREEMPT: u32 = 6;
 
 /// Khe tác vụ U-mode đang chạy (`ACTIVE_SLOT`) — `preempt::mark_seeded` dùng trước `user_enter`.
 pub(crate) fn active_slot() -> usize {
-    ACTIVE_SLOT.load(Ordering::Relaxed) as usize
+    ACTIVE_SLOT[crate::smp::hart_index()].load(Ordering::Relaxed) as usize
 }
 pub(crate) use trap::read_sstatus;
 
@@ -512,6 +581,8 @@ fn enter_with(
     mode: u64,
     expect_fault: bool,
 ) -> Result<UserSnapshot, LoadError> {
+    // **`KT-473b`** — cùng một nguồn bằng chứng với `enter_loaded_with_root` (đường ảnh test).
+    mark_u_hart();
     LAST_VSPACE.store(loaded.vspace, Ordering::Relaxed);
     LAST_ASID.store(u64::from(loaded.asid), Ordering::Relaxed);
     USER_FAULT_RECOVER.store(u32::from(expect_fault), Ordering::Relaxed);
@@ -662,7 +733,8 @@ extern "C" fn syscall_on_private_stack() {
 
 // Ngữ cảnh kernel (ra/sp/gp/tp/s0..s11) được `user_enter` lưu và `user_exit_resume` khôi phục.
 extern "C" {
-    static USER_KERNEL_CTX: [u64; 16];
+    /// **`KT-473b`** — ngữ cảnh kernel **theo hart** (`MAX_HARTS` khe × 128 B, `.perhart`).
+    static USER_KERNEL_CTX: [[u64; 16]; MAX_HARTS];
     /// Hạ `sret` xuống U-mode theo trapframe tại `a0`; chỉ quay lại qua [`user_exit_resume`].
     fn user_enter(frame: *const TrapFrame);
     /// Đường về S-mode sau `Exit`: khôi phục ngữ cảnh kernel rồi `ret` về caller Rust.
@@ -672,11 +744,15 @@ extern "C" {
 // Trapframe x0..x31 + sepc/sstatus/scause/stval (288 B) — asm nạp `sepc/sstatus` và 31 thanh ghi
 // (x2 = sp CUỐI CÙNG qua `ld sp, {x2}(a0)`), phần còn lại của frame không bị asm đọc.
 global_asm!(
-    ".section .bss",
+    // **`KT-473b`** — `USER_KERNEL_CTX` là ngữ cảnh kernel **của từng hart** (ra/sp/gp/tp/s0..s11,
+    // 128 B = 16 word): hai hart cùng `sret` xuống U-mode thì một bản toàn cục sẽ đè ngữ cảnh của
+    // hart kia ⇒ `user_exit_resume` “về” sai kernel stack. Nằm trong `.perhart` (NOLOAD) nên
+    // **không** cộng trần `.data+.bss` (D2-72 Q5) và **không** tự zero (`_start` zero tường minh).
+    ".section .perhart",
     ".balign 8",
     ".globl USER_KERNEL_CTX",
     "USER_KERNEL_CTX:",
-    ".space 128",
+    ".space {ctx_space}", // 128 B × MAX_HARTS
     // ------------------------------------------------------------------ vào U-mode
     ".section .text",
     ".balign 4",
@@ -685,6 +761,8 @@ global_asm!(
     // a0 = &TrapFrame. Lưu ngữ cảnh kernel (ra/sp/gp/tp/s0..s11) vào ctx tĩnh trước khi đụng
     // bất cứ thanh ghi callee-saved nào.
     "la t0, USER_KERNEL_CTX",
+    "slli t1, tp, 7", // ctx của **hart này** = base + tp*128 (`PERHART_CTX_STRIDE`)
+    "add t0, t0, t1",
     "sd ra, 0(t0)",
     "sd sp, 8(t0)",
     "sd gp, 16(t0)",
@@ -745,7 +823,11 @@ global_asm!(
     "user_exit_resume:",
     // `sscratch` vẫn là đỉnh trap stack per-hart (trap_entry vừa đặt lại); khôi phục ngữ cảnh
     // kernel rồi `ret` về caller Rust của `user_enter` (a0/ra không cần đúng ABI cho caller).
+    // **`KT-473b`** — ctx **của hart này**: `tp` lúc vào đây đã là hart id kernel (`trap_dispatch`
+    // → `user_tls::set_kernel_tp`), nên `slli t1, tp, 7` chọn đúng khe 128 B.
     "la t0, USER_KERNEL_CTX",
+    "slli t1, tp, 7",
+    "add t0, t0, t1",
     "ld ra, 0(t0)",
     "ld gp, 16(t0)",
     "ld tp, 24(t0)",
@@ -763,6 +845,7 @@ global_asm!(
     "ld s11, 120(t0)",
     "ld sp, 8(t0)",
     "ret",
+    ctx_space = const PERHART_CTX_STRIDE as usize * MAX_HARTS,
     sstatus = const TF_SSTATUS_OFFSET,
     sepc = const TF_SEPC_OFFSET,
     x1 = const tf_reg_offset(1),

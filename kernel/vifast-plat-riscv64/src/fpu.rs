@@ -38,6 +38,7 @@ use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use vifast_plat_common::fpu::{FpuArea, FpuTracker, FPU_SLOTS};
+use vifast_plat_common::smp::MAX_HARTS;
 
 /// Vị trí bit `sstatus.FS` (privileged spec: `FS[14:13]`).
 pub const SSTATUS_FS_SHIFT: u64 = 13;
@@ -72,16 +73,29 @@ static TRACKER: FpuTracker<FPU_SLOTS> = FpuTracker::new();
 /// feature `user` (ảnh `ktest-guard` chỉ có `ktest`) — `user` là feature của crate, không phải
 /// hằng số của arch. `user::bind_core_tcb` gọi [`bind_current`] nên đường U-mode vẫn đúng một
 /// nguồn.
-static CURRENT_TCB: AtomicU32 = AtomicU32::new(u32::MAX);
+///
+/// **`KT-473b`** (`D2-324`) — **mỗi hart một bản** (static thứ 7 của đợt này): `restore_current`/
+/// `save_current` chạy trên hart đang chạy; một bản toàn cục khiến hart A lưu/khôi phục FPU cho
+/// TCB của hart B. Nằm trong `.perhart` (NOLOAD) nên **không** cộng trần `.data+.bss`.
+#[link_section = ".perhart"]
+static CURRENT_TCB: [AtomicU32; MAX_HARTS] = [const { AtomicU32::new(u32::MAX) }; MAX_HARTS];
+
+/// **`KT-473b`** — đặt lại `CURRENT_TCB = u32::MAX` cho **mọi** hart sau khi `mmu::init` zero
+/// `.perhart` (NOLOAD không mang initializer; zero trắng = "TCB 0 đang chạy" — sai).
+pub fn init_perhart() {
+    for slot in CURRENT_TCB.iter() {
+        slot.store(u32::MAX, Ordering::Relaxed);
+    }
+}
 
 /// Gắn TCB đang chạy (gọi từ `user::bind_core_tcb`).
 pub fn bind_current(tcb: u32) {
-    CURRENT_TCB.store(tcb, Ordering::Release);
+    CURRENT_TCB[crate::smp::hart_index()].store(tcb, Ordering::Release);
 }
 
 /// TCB đang chạy (`None` = chưa gắn).
 pub fn current_tcb() -> Option<u32> {
-    let value = CURRENT_TCB.load(Ordering::Acquire);
+    let value = CURRENT_TCB[crate::smp::hart_index()].load(Ordering::Acquire);
     if value == u32::MAX {
         None
     } else {

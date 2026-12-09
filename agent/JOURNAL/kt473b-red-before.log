@@ -1,0 +1,23 @@
+# KT-473b — ĐO ĐỎ-TRƯỚC (S1 probe, 0 đổi hành vi) — 2026-12-09, worktree slot 1, base 761a2535
+# Ảnh: product-general (cargo build -p vifast-kbin-riscv64 --features product-general)
+# Lệnh: qemu-system-riscv64 -machine virt,aia=none,aclint=on -cpu rv64 -m 128M -smp {2,4} -no-reboot
+#       (cùng thiết bị như test/boot/product-general.sh ca dương; script đó hardcode -smp 1)
+# Kỳ vọng brief: u_harts=1, switch=0, refuse=1. ĐO ĐƯỢC: refuse=0 (preempt=0 — budget chưa cạn
+#   trên ảnh sản phẩm; 'refuse=1' của recon KT-471 là rig ktest 4 TCB priority 5, không phải ảnh này).
+
+## /tmp/kt473b-logs/red-before-smp2.log
+# smp: boot=0 harts=2 present=0x3 online=0x3 started=0x2 absent=0xfc timeout=0 dtb=0x87e00000 dtb_magic=1 base=0x80400000 stride=0x1d000
+ok 1 - k3 boot
+# preempt: u_timer=440 preempt_u_count=0 switch=0 ret=0 refuse=0
+# smp: u_harts=1 switch=0 u_timer=440 preempt=0 ret=0 refuse=0 next=-1
+# perhart: base=0x80342180 stride=128 bytes=0
+# general: model=machine_untyped bytes=635088 mappings_peak=84 untypeds=6 ok=1
+
+## /tmp/kt473b-logs/red-before-smp4.log
+# smp: boot=0 harts=4 present=0xf online=0xf started=0xe absent=0xf0 timeout=0 dtb=0x87e00000 dtb_magic=1 base=0x80400000 stride=0x1d000
+ok 1 - k3 boot
+# preempt: u_timer=472 preempt_u_count=0 switch=0 ret=0 refuse=0
+# smp: u_harts=1 switch=0 u_timer=472 preempt=0 ret=0 refuse=0 next=-1
+# perhart: base=0x80342180 stride=128 bytes=0
+# general: model=machine_untyped bytes=635088 mappings_peak=84 untypeds=6 ok=1
+

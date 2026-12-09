@@ -54,6 +54,10 @@
 use core::arch::{asm, global_asm};
 use core::fmt::Write;
 use core::sync::atomic::{AtomicBool, Ordering};
+// **`KT-473b`** — `AtomicU64` chỉ dùng cho bằng chứng `# trap: hart=` (đường U-mode) ⇒ import
+// theo feature để build **không** `user` (clippy host-testable, `-D warnings`) không báo thừa.
+#[cfg(feature = "user")]
+use core::sync::atomic::AtomicU64;
 
 use vifast_plat_common::{Platform, PlatformWriter};
 use vifast_plat_riscv64_logic::trap::{
@@ -448,11 +452,22 @@ pub fn read_trap_vector() -> usize {
 pub extern "C" fn trap_dispatch(tf: &mut TrapFrame) {
     // KT-49: mỗi hart ghi trapframe gần nhất vào slot **của mình**; TAP `per-hart stack/guard`
     // kiểm frame nằm trong `.trap_stack` của chính hart đã trap (chứng minh `sscratch` per-hart).
-    // KT-53: trap từ U-mode có `tp = 0` (không lộ hart id/kernel pointer cho user); handler U-mode
-    // không dùng PerHart nào nên **không** ghi `note_trap_frame` (hart_id đọc `tp` sẽ là 0).
+    //
+    // **`KT-473b`** (`D2-324`) — **một cửa suy hart** cho **mọi** loại trap:
+    // * trap từ S-mode: `tp` đã là hart id kernel ⇒ dùng `hart_id()` như trước;
+    // * trap từ U-mode: `tp` là **TLS của user** (`sret` nạp cả `x4`) ⇒ suy hart từ **`sp` của
+    //   trapframe** ([`mmu::trap_owner`], mirror `guard_owner`) rồi `user_tls::set_kernel_tp(hart)`
+    //   **trước** mọi handler — vá luôn IPI/PLIC đang đọc `tp` của user, không chỉ `ecall`.
+    //   Không suy được ⇒ fail-closed (`# trap: hart=none` + halt), **không** đoán hart 0.
+    let frame = tf as *const TrapFrame as usize;
     if tf.from_supervisor() {
         let hart = Riscv64Virt.hart_id();
-        smp::note_trap_frame(hart, tf as *const TrapFrame as usize);
+        smp::note_trap_frame(hart, frame);
+    }
+    #[cfg(feature = "user")]
+    if !tf.from_supervisor() {
+        let hart = adopt_u_trap_hart(tf);
+        smp::note_trap_frame(hart, frame);
     }
     let saved = *tf;
     match decode_trap(&saved) {
@@ -567,6 +582,78 @@ pub extern "C" fn trap_dispatch(tf: &mut TrapFrame) {
             report_interrupt(&Riscv64Virt, code, &saved)
         }
     }
+}
+
+/// **`KT-473b`** — số nhóm trap dùng cho bằng chứng `# trap: hart=` (in **một lần** mỗi nhóm mỗi
+/// hart; bit = `nhóm * MAX_HARTS + hart`, tổng 6×8 = 48 ≤ 64 bit).
+#[cfg(feature = "user")]
+const U_TRAP_CLASSES: u64 = 6;
+
+/// **`KT-473b`** — bit `(nhóm trap) * MAX_HARTS + hart` đã in `# trap: hart=…`.
+#[cfg(feature = "user")]
+static TRAP_HART_SEEN: AtomicU64 = AtomicU64::new(0);
+
+/// Nhóm trap của `scause` (chỉ để **in** bằng chứng, không đổi ngữ nghĩa):
+/// 0 `ecall` U · 1 timer · 2 external (PLIC/UART) · 3 IPI · 4 exception khác · 5 ngắt lạ.
+#[cfg(feature = "user")]
+fn u_trap_class(scause: u64) -> u64 {
+    const INTERRUPT_BIT: u64 = 1 << 63;
+    if scause & INTERRUPT_BIT == 0 {
+        if scause == 8 {
+            0
+        } else {
+            4
+        }
+    } else {
+        match scause & 0xff {
+            INTERRUPT_SUPERVISOR_TIMER => 1,
+            INTERRUPT_SUPERVISOR_EXTERNAL => 2,
+            INTERRUPT_SUPERVISOR_SOFTWARE => 3,
+            _ => 5,
+        }
+    }
+}
+
+/// **`KT-473b`** — suy hart của trap **từ U-mode** bằng `sp` của trapframe, đặt `tp` về hart id
+/// kernel, và in `# trap: hart=<n>` **một lần** mỗi `(nhóm trap, hart)`.
+///
+/// Gọi **trước** mọi nhánh xử lý: từ đây `Riscv64Virt.hart_id()`, `smp::hart_index()` và mọi
+/// static `.perhart` đọc đúng khe của hart đã trap.
+///
+/// **Fail-closed**: frame ngoài `.trap_stack` per-hart ⇒ in `# trap: hart=none` + PANIC + halt.
+#[cfg(feature = "user")]
+fn adopt_u_trap_hart(tf: &TrapFrame) -> usize {
+    let frame = tf as *const TrapFrame as u64;
+    let Some(hart) = mmu::trap_owner(frame) else {
+        report_hart_underivable(frame)
+    };
+    crate::user_tls::set_kernel_tp(hart);
+    let class = u_trap_class(tf.scause);
+    debug_assert!(class < U_TRAP_CLASSES);
+    let bit = 1u64 << (class * vifast_plat_common::smp::MAX_HARTS as u64 + hart as u64);
+    if TRAP_HART_SEEN.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
+        let mut w = PlatformWriter(&Riscv64Virt);
+        let _ = writeln!(
+            w,
+            "# trap: hart={hart} class={class} scause=0x{:x} frame=0x{frame:x} src=u-mode",
+            tf.scause
+        );
+    }
+    hart
+}
+
+/// **`KT-473b`** — trap từ U-mode mà `sp` của frame **không** nằm trong `.trap_stack` của hart
+/// nào ⇒ không suy được hart. Fail-closed: in `# trap: hart=none` rồi PANIC + halt — **không**
+/// đoán hart 0 (một hart khác có thể đang giữ `tp`/khe `.perhart` của nó, ghi nhầm còn tệ hơn
+/// dừng có chẩn đoán).
+#[cfg(feature = "user")]
+fn report_hart_underivable(frame: u64) -> ! {
+    {
+        let mut w = PlatformWriter(&Riscv64Virt);
+        let _ = writeln!(w, "# trap: hart=none frame=0x{frame:x}");
+    }
+    Riscv64Virt.put_str("PANIC: trap tu U-mode: khong suy duoc hart tu sp frame\n");
+    Riscv64Virt.halt(1)
 }
 
 /// Cỡ instruction tại `pc` (2 hoặc 4 byte) — chỉ gọi với exception **fetch được** instruction
