@@ -142,6 +142,13 @@ const EXEC_EARLY_BUDGET: u32 = 8;
 
 /// VA ring UART → shell (kernel map; khớp `vifast_plat_riscv64::uart_console::VA_CON_RING`).
 const VA_CON_RING: u64 = 0x4300_0000;
+/// **`KT-474c`** (`D2-327`) — ô cap `Notification` do rig shell cấp (`proc_abi::SHELL_NTFN_SLOT`,
+/// chỉ ảnh `profile-general`): kernel `notification_signal` khi UART RX đẩy byte vào ring.
+#[cfg(shell_uart_ntfn)]
+const NTFN_SLOT: u64 = 44;
+/// `Recv` trên `Notification` không kèm cap `Reply` (`vifast_user_abi::REPLY_NONE`).
+#[cfg(shell_uart_ntfn)]
+const REPLY_NONE: u64 = u64::MAX;
 /// Cỡ dòng tối đa shell nhận — **KT-77c** nâng 32 → 64 để `write <path> <text>` của FS vừa một
 /// dòng (đường dẫn ≤ 24 B + payload; `MAX_PATH` của kernel là 48 B, shell gửi từng khối 24 B).
 #[cfg(shell_fs)]
@@ -895,7 +902,16 @@ pub extern "C" fn _start() -> ! {
                     }
                 }
             }
-            Err(ERR_EMPTY) => yield_cpu(),
+            // **`KT-474c`** — ảnh General: chờ **ngắt UART thật** qua `Notification` (kernel phát
+            // tín hiệu **ngoài** handler khi đẩy byte); ảnh khác giữ `Yield` (0 đổi byte).
+            Err(ERR_EMPTY) => {
+                #[cfg(shell_uart_ntfn)]
+                {
+                    let _ = vifast_user_abi::recv(NTFN_SLOT, REPLY_NONE);
+                }
+                #[cfg(not(shell_uart_ntfn))]
+                yield_cpu();
+            }
             Err(_) => {
                 put(b"# shell: ring loi\n");
                 exit(92)

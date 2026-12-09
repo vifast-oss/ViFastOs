@@ -371,6 +371,11 @@ pub fn boot(
     user::enable_multitask(true);
     let mut turns = 0usize;
     let mut exit = None;
+    // **`KT-474c`** — số đo cửa sổ ngắt của pha nạp (in ở dòng `# product net irq:` cuối pha).
+    let mut irq_windows = 0u64;
+    let mut irq_got = 0u64;
+    let mut irq_state_after = 0u64;
+    let irq_claims_before = vifast_plat_riscv64::plic::stats().snapshot().claims;
     while turns < NETSRV_BOOT_TURNS {
         turns += 1;
         match crate::proc_rt::turn(&mut task, net_rig.tcb_obj) {
@@ -390,8 +395,51 @@ pub fn boot(
             // cùng vòng nạp (xem đầu hàm).
             // **`KT-471`** — bị cắt lượt vì cạn budget: không phải lỗi; phục vụ `namesrv` như
             // lượt nhường CPU rồi cấp lượt lại.
-            Some(Stop::Yield) | Some(Stop::Blocked(_)) | Some(Stop::Preempt) | None => serve_ns(),
+            Some(Stop::Yield) | Some(Stop::Blocked(_)) | Some(Stop::Preempt) | None => {
+                // **`KT-474c`** (`D2-327`) — `netsrv` chờ DMA/ngắt bằng `Notification` **ngay
+                // trong pha nạp** (DHCP/ping/socket): mở cửa sổ external như `wait_device_irq`
+                // của vòng chạy chính, rồi nhường namesrv. Thiếu bước này thì `Recv` chặn của
+                // driver không có ai giao ngắt ⇒ treo tới watchdog (cửa sổ không lấy khoá host,
+                // `D2-238`). Cạn hạn ⇒ deadline signal để driver rơi về poll có trần.
+                #[cfg(feature = "profile-general")]
+                if let Some(ntfn) = crate::proc_irq::notification_of(net_rig.tcb_obj) {
+                    irq_windows += 1;
+                    let (_gate, got) =
+                        crate::proc_irq::any_window(platform, crate::proc_irq::IRQ_WINDOW_TICKS);
+                    if got {
+                        irq_got += 1;
+                        // 1 BlockedOnNotification · 2 Ready · 3 khác · 4 lỗi — phân biệt
+                        // "signal không đánh thức" với "đánh thức nhưng payload mất".
+                        irq_state_after =
+                            core_bridge::with_machine(|m| match m.tcb_state(net_rig.tcb_obj) {
+                                Ok(vifast_core::TcbState::BlockedOnNotification { .. }) => 1,
+                                Ok(vifast_core::TcbState::Ready) => 2,
+                                Ok(_) => 3,
+                                Err(_) => 4,
+                            });
+                    } else {
+                        let _ = crate::proc_irq::deadline_signal(ntfn);
+                    }
+                }
+                serve_ns()
+            }
         }
+    }
+    // **`KT-474c`** — bằng chứng cửa sổ ngắt pha nạp: `claims_delta > 0` ⇔ PLIC đã claim (có
+    // ngắt thật tới CPU); `got=0` ⇔ claim không được giao cho core (đăng ký/notify lệch).
+    #[cfg(feature = "profile-general")]
+    {
+        let pl = vifast_plat_riscv64::plic::stats().snapshot();
+        let mut w = PlatformWriter(platform);
+        let _ = writeln!(
+            w,
+            "# product net irq: windows={} got={} claims_delta={} last_irq={} state_after={}",
+            irq_windows,
+            irq_got,
+            pl.claims.saturating_sub(irq_claims_before),
+            pl.last_irq,
+            irq_state_after
+        );
     }
     // **`KT-449`** (`D2-314`) — ảnh `product-general`: `netsrv` là **daemon** (ELF dựng với
     // `--cfg vifast_netsrv_daemon`: không `unregister`, không `Exit`). Trả VSpace/Frame của nó

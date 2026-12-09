@@ -106,6 +106,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
     "cfg(shell_fs)",
     "cfg(shell_net)",
     "cfg(shell_exec)",
+    "cfg(shell_uart_ntfn)",
     "cfg(product_net)",
     "cfg(mut_info_x1)",
     "cfg(mut_no_x0_out)",
