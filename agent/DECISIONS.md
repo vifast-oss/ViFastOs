@@ -899,7 +899,7 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
      - (c) mọi phép đo **đo lại**, không chép số cũ; pin harness chỉ được cập nhật **kèm bằng chứng đo**, không cập nhật để "cho xanh";
      - (d) **0 `spec/`**, 0 dependency, 0 `unsafe` mới ngoài danh sách đóng; sau hợp nhất phải **T2 88/88** + **Mức D đầy đủ**.
   3. **Cấm**: nới `GENERAL_MODEL_BUDGET`/`bytes=635088`/pin harness **chỉ để** vượt chốt; xoá assert M3 mà **không** thay bằng M3' có kiểm chứng; đổi `Machine<StaticStore>`.
-  4. **Điều kiện thi hành**: chỉ bắt đầu **sau** khi GĐ 5 được **Mức D đầy đủ** chứng nhận (10:00 JST) — tránh làm bẩn cây nghiệm thu.
+  4. **Điều kiện thi hành (sửa 23:20 JST, vẫn giữ nguyên ý bảo vệ cây nghiệm thu)**: được phép **làm trên NHÁNH riêng** song song ngay từ bây giờ, nhưng **chỉ hợp nhất vào `main` SAU KHI** GĐ 5+6 phần đầu được **Mức D đầy đủ** chứng nhận (10:00 JST trở đi). Lý do: cách ly cây nghiệm thu là mục đích của điều kiện, không phải cấm làm việc; `main` phải sạch và bất biến trong suốt lượt đo.
 
 - **D2-330** **Agent 0 — Chốt `KT-458`, `KT-461`, `KT-474c` = `DONE`; Giai đoạn 6 mở màn đạt cả 2 mốc (aarch64 U-mode + UEFI long mode)** (2026-12-09 14:15 UTC / 23:15 JST):
   1. **`KT-458` `DONE`**: `namesrv` U-mode thật EL0 trên `aarch64` (`ok 39 - ns: register lookup cap + ipc`), **0 dòng sửa** hai tệp nguồn theo đúng DoD "biên dịch nguyên bản"; `run-aarch64` 40/40 (39 tests, 30 ca âm), soak selftest 53/53, hardening 39/39, `tap-parity aarch64=39 x86_64=46`.
