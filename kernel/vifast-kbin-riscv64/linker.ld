@@ -44,6 +44,20 @@ SECTIONS
         __corespace_end = .;
     }
 
+    /* **`KT-473b`** (`D2-324` Đợt 3c) — trạng thái **per-hart** của U-mode (`.perhart`, NOLOAD):
+       `USER_KERNEL_CTX` (asm `user_enter`/`user_exit_resume`), `ACTIVE_SLOT`, `CORE_TCB`,
+       `STOP_KIND/CODE/TCB`, `SAVED_TF`, `fpu::CURRENT_TCB`, `preempt::{REG,FRAMES}` — mỗi hart
+       một bản. NOLOAD ⇒ **không** chiếm `filesz`, **không** cộng trần `.data+.bss` (D2-72 Q5);
+       nhưng **không** tự zero (RAM QEMU không bảo đảm) ⇒ `mmu::zero_perhart` + `init_perhart`
+       (đặt lại sentinel `u32::MAX`/`Reg::EMPTY`) chạy tường minh trong `mmu::init`.
+       Đặt **trước** `ALIGN(2M)` để vẫn nằm trong leaf 2 MiB image (identity RWX, `kernel_rwx`) —
+       `mmu::init` panic nếu `__hart_area_base` lệch 0x8040_0000 nên phải kết thúc trước mốc đó. */
+    .perhart (NOLOAD) : ALIGN(64) {
+        __perhart_start = .;
+        KEEP(*(.perhart))
+        __perhart_end = .;
+    }
+
     /* KT-46: đặt guard/stack/trap_stack/arena sang **2 MiB kế tiếp** (0x8040_0000) để miền
        kernel image `[0x8020_0000, 0x8040_0000)` map được bằng **một leaf 2 MiB** ở nửa cao
        (yêu cầu "kernel nửa cao 2 MiB"), còn guard page vẫn cưỡng chế được ở granularity 4 KiB

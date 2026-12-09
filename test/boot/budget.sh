@@ -62,7 +62,11 @@ HART_STACKS="$(printf '%s\n' "$SIZES" | awk '$1==".hart_stacks" {s+=$2} END {pri
 # **KT-401** — `Machine` trong `.corespace` NOLOAD: báo **riêng** (như aarch64/x86_64), không cộng
 # trần `.data+.bss`; NOLOAD của riscv64 nay gồm cả `.corespace`.
 CORESPACE="$(printf '%s\n' "$SIZES" | awk '$1==".corespace" {s+=$2} END {print s+0}')"
-NOLOAD_HART=$((STACK + GUARD + TRAP_STACK + SYSCALL_STACK + HART_STACKS + CORESPACE))
+# **`KT-473b`** (`D2-324`) — `.perhart` (NOLOAD) giữ trạng thái per-hart của U-mode; báo **riêng**
+# như `.corespace`: KHÔNG cộng trần `.data+.bss` (D2-72 Q5), nhưng phải **thấy** để Δ`.bss` = 0
+# (static quên `link_section` sẽ rơi vào `.bss` và bị cổng trần/Δ bắt).
+PERHART="$(printf '%s\n' "$SIZES" | awk '$1==".perhart" {s+=$2} END {print s+0}')"
+NOLOAD_HART=$((STACK + GUARD + TRAP_STACK + SYSCALL_STACK + HART_STACKS + CORESPACE + PERHART))
 IMG_BYTES="$(wc -c <"$IMAGE" | tr -d ' ')"
 
 # **KT-347b** — cùng **một** định dạng kết quả cho 3 arch (`budget-common.sh`); trường riêng của
@@ -70,6 +74,7 @@ IMG_BYTES="$(wc -c <"$IMAGE" | tr -d ' ')"
 budget_common_print_line riscv64 "$budget_common_EM_RISCV" "$LABEL" "$IMAGE" "$MB" "$NOLOAD_HART" \
     "$STACK" "$GUARD" 0 0 0 "$CORESPACE" 0 "$TRAP_STACK" "$SYSCALL_STACK" "$HART_STACKS"
 echo "# sections-seen: $(printf '%s\n' "$SIZES" | budget_common_list_seen)"
+echo "# perhart: bytes=$PERHART"
 echo "# data+bss-sections: $(printf '%s\n' "$SIZES" | budget_common_list_data_bss)"
 if [ "$MB" -gt "$BUDGET_BYTES" ]; then
     echo "budget: VƯỢT $MB > $BUDGET_BYTES byte — D2-72 Q5 cấm nới trần (cắt mảng tĩnh sang arena/RAM boot)" >&2

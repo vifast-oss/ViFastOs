@@ -45,7 +45,10 @@ use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use vifast_core::{ObjId, TickOutcome};
 use vifast_plat_riscv64_logic::trap::TrapFrame;
 
+use vifast_plat_common::smp::MAX_HARTS;
 use vifast_plat_common::Platform;
+
+use crate::smp::hart_index;
 
 use crate::user::aobj;
 use crate::{core_bridge, fpu, user, Riscv64Virt};
@@ -79,15 +82,22 @@ impl Reg {
     };
 }
 
-/// Khe đăng ký — ghi bởi `run_task` (một hart), đọc bởi handler timer.
-static REG: [Reg; SLOTS] = [const { Reg::EMPTY }; SLOTS];
+/// Khe đăng ký — ghi bởi `run_task`, đọc bởi handler timer.
+///
+/// **`KT-473b`** (`D2-324`) — **mỗi hart một bảng**: `sret` xuống U-mode trên hart A không được ghi
+/// khe của hart B (handler timer của B sẽ `sret` vào frame/`satp` của tác vụ A). Nằm trong
+/// `.perhart` (NOLOAD) nên **không** cộng trần `.data+.bss` (D2-72 Q5).
+#[link_section = ".perhart"]
+static REG: [[Reg; SLOTS]; MAX_HARTS] = [const { [const { Reg::EMPTY }; SLOTS] }; MAX_HARTS];
 
 /// Trapframe đã lưu của từng khe (`288 B` × 6 = `1.728 B` `.bss`).
 ///
 /// `static mut` + `addr_of_mut!` (cùng khuôn [`crate::tf_store::save`]): một hart chạy U-mode
 /// (`KT-53`/`KT-473` sẽ mở SMP ở task sau), handler timer chạy với `SIE = 0` nên không có
 /// người ghi đồng thời; không tạo tham chiếu `&mut` tĩnh nào (rare `static_mut_refs`).
-static mut FRAMES: [TrapFrame; SLOTS] = [const { TrapFrame::zeroed() }; SLOTS];
+#[used]
+#[link_section = ".perhart"]
+static mut FRAMES: [[TrapFrame; SLOTS]; MAX_HARTS] = [[TrapFrame::zeroed(); SLOTS]; MAX_HARTS];
 
 // ---------------------------------------------------------------------------------------------
 // Bộ đếm bằng chứng (in ra ở dòng `# preempt:` của ảnh sản phẩm / TAP của ảnh test)
@@ -127,6 +137,39 @@ static U_RETURN: AtomicU64 = AtomicU64::new(0);
 /// Số lần cắt lượt nhưng TCB kế **chưa** từng chạy U-mode (fail-closed: trả CPU về S-mode).
 static U_REFUSE: AtomicU64 = AtomicU64::new(0);
 
+/// **`KT-473b`** — TCB mà `dispatch` chọn ở lần cắt lượt gần nhất (`u32::MAX` ⇔ chưa có lần nào).
+///
+/// Bằng chứng `# smp: … next=<tcb|-1>` của probe `KT-473b`: `next != -1` ⇔ core đã chọn được TCB
+/// kế; `next = cur` (không đổi) là dấu hiệu `dispatch` trả lại chính tác vụ vừa cạn budget. Chỉ để
+/// **đo** — không nhánh nào trong `on_timer_u` đọc lại giá trị này.
+static LAST_NEXT: AtomicU32 = AtomicU32::new(NO_TCB);
+
+/// **`KT-473b`** — đặt lại **giá trị khởi tạo thật** của bảng khe per-hart sau khi
+/// `mmu::init` zero `.perhart` (NOLOAD không mang initializer). `Reg::EMPTY.tcb = NO_TCB`
+/// (`u32::MAX`) **khác 0** ⇒ zero trắng sẽ khiến mọi khe trông như "của TCB 0" và
+/// [`khe_for`] fail-closed **mọi** đăng ký.
+pub(crate) fn init_perhart() {
+    for hart in 0..MAX_HARTS {
+        for slot in 0..SLOTS {
+            REG[hart][slot].tcb.store(NO_TCB, Ordering::Relaxed);
+            REG[hart][slot].active.store(0, Ordering::Relaxed);
+            REG[hart][slot].root.store(0, Ordering::Relaxed);
+            REG[hart][slot].asid.store(0, Ordering::Relaxed);
+            REG[hart][slot].seeded.store(0, Ordering::Relaxed);
+        }
+    }
+}
+
+/// TCB được chọn ở lần cắt lượt gần nhất (`None` ⇔ chưa có lần cắt lượt nào).
+pub fn last_next() -> Option<ObjId> {
+    let value = LAST_NEXT.load(Ordering::Acquire);
+    if value == NO_TCB {
+        None
+    } else {
+        Some(value)
+    }
+}
+
 /// Số ngắt timer từ U-mode (bằng chứng handler chạy trên đường U-mode thật).
 pub fn u_timer_count() -> u64 {
     U_TIMER.load(Ordering::Relaxed)
@@ -159,13 +202,16 @@ pub fn preempt_u_refuse() -> u64 {
 /// Đăng ký `(slot, tcb, root, asid)` trước khi hạ U-mode — `run_task` gọi **mỗi** lượt để khe
 /// luôn trỏ đúng ảnh đang chạy (sau `exec`, slot của shell mang root MỚI).
 pub(crate) fn register(slot: usize, tcb: ObjId, root: u64, asid: u16) {
-    let Some(khe) = khe_for(slot, tcb) else {
+    let hart = hart_index();
+    let Some(khe) = khe_for(hart, slot, tcb) else {
         return;
     };
-    REG[khe].root.store(root, Ordering::Release);
-    REG[khe].asid.store(u32::from(asid), Ordering::Release);
-    REG[khe].active.store(slot as u32, Ordering::Release);
-    REG[khe].tcb.store(tcb, Ordering::Release);
+    REG[hart][khe].root.store(root, Ordering::Release);
+    REG[hart][khe]
+        .asid
+        .store(u32::from(asid), Ordering::Release);
+    REG[hart][khe].active.store(slot as u32, Ordering::Release);
+    REG[hart][khe].tcb.store(tcb, Ordering::Release);
 }
 
 /// Chọn khe giữ trapframe cho `(ô, tcb)`:
@@ -174,17 +220,17 @@ pub(crate) fn register(slot: usize, tcb: ObjId, root: u64, asid: u16) {
 /// 3. khe **dự phòng** `MAX_PROCS..SLOTS` cho TCB **dùng chung ô** với tác vụ khác (luồng
 ///    `thread::spawn` chạy trong ô của shell) — nhờ vậy `switch_to` phân biệt được hai TCB;
 /// 4. `None` ⇒ **fail-closed**: không ghi đè khe của TCB khác (bảng tràn ⇒ không preempt).
-fn khe_for(slot: usize, tcb: ObjId) -> Option<usize> {
+fn khe_for(hart: usize, slot: usize, tcb: ObjId) -> Option<usize> {
     if slot >= crate::user::MAX_PROCS {
         return None;
     }
-    if slot_tcb(slot).is_none() || slot_tcb(slot) == Some(tcb) {
+    if slot_tcb(hart, slot).is_none() || slot_tcb(hart, slot) == Some(tcb) {
         return Some(slot);
     }
-    if let Some(khe) = slot_of(tcb) {
+    if let Some(khe) = slot_of(hart, tcb) {
         return Some(khe);
     }
-    (crate::user::MAX_PROCS..SLOTS).find(|khe| slot_tcb(*khe).is_none())
+    (crate::user::MAX_PROCS..SLOTS).find(|khe| slot_tcb(hart, *khe).is_none())
 }
 
 /// Đồng bộ khe với trapframe **sắp chạy** (trước `sret`) — gọi ở [`crate::user::enter_loaded_with_root`].
@@ -194,11 +240,12 @@ fn khe_for(slot: usize, tcb: ObjId) -> Option<usize> {
 /// `sret` vào `sepc` cũ (chạy lại từ đầu) — sai ngữ nghĩa. Khe luôn phải bằng frame **đang/sắp**
 /// chạy.
 pub(crate) fn seed(slot: usize, tcb: ObjId, tf: &TrapFrame) {
-    let Some(khe) = khe_for(slot, tcb) else {
+    let hart = hart_index();
+    let Some(khe) = khe_for(hart, slot, tcb) else {
         return;
     };
-    store(khe, tf);
-    REG[khe].seeded.store(1, Ordering::Release);
+    store(hart, khe, tf);
+    REG[hart][khe].seeded.store(1, Ordering::Release);
 }
 
 /// Đồng bộ khe với trapframe **vừa dừng** — [`crate::tf_store::save`] gọi: bản sao mà scheduler
@@ -207,14 +254,15 @@ pub(crate) fn mirror(slot: usize, tf: &TrapFrame) {
     let Some(tcb) = crate::user::core_tcb() else {
         return;
     };
-    if let Some(khe) = khe_for(slot, tcb) {
-        store(khe, tf);
+    let hart = hart_index();
+    if let Some(khe) = khe_for(hart, slot, tcb) {
+        store(hart, khe, tf);
     }
 }
 
 /// `tcb` của khe (`None` ⇔ khe rỗng).
-fn slot_tcb(slot: usize) -> Option<ObjId> {
-    let tcb = REG[slot].tcb.load(Ordering::Acquire);
+fn slot_tcb(hart: usize, slot: usize) -> Option<ObjId> {
+    let tcb = REG[hart][slot].tcb.load(Ordering::Acquire);
     if tcb == NO_TCB {
         None
     } else {
@@ -223,29 +271,37 @@ fn slot_tcb(slot: usize) -> Option<ObjId> {
 }
 
 /// Khe đang giữ `tcb` (`None` ⇔ chưa đăng ký).
-fn slot_of(tcb: ObjId) -> Option<usize> {
-    (0..SLOTS).find(|slot| slot_tcb(*slot) == Some(tcb))
+fn slot_of(hart: usize, tcb: ObjId) -> Option<usize> {
+    (0..SLOTS).find(|slot| slot_tcb(hart, *slot) == Some(tcb))
 }
 
 /// Lưu trapframe `tf` vào khe `slot` (`slot` đã kiểm `< SLOTS`).
-fn store(slot: usize, tf: &TrapFrame) {
-    debug_assert!(slot < SLOTS);
-    // SAFETY: một hart, handler timer chạy với `SIE = 0`; `slot < SLOTS` nên con trỏ nằm trong
-    // `FRAMES`; `addr_of_mut!` không tạo tham chiếu `&mut` tĩnh (rare `static_mut_refs`).
+fn store(hart: usize, slot: usize, tf: &TrapFrame) {
+    debug_assert!(slot < SLOTS && hart < MAX_HARTS);
+    // SAFETY: handler timer của **hart này** chạy với `SIE = 0` (không lồng); `slot < SLOTS`,
+    // `hart < MAX_HARTS` nên con trỏ nằm trong `FRAMES`; `addr_of_mut!` không tạo tham chiếu
+    // `&mut` tĩnh (rare `static_mut_refs`).
     unsafe {
-        ptr::write(ptr::addr_of_mut!(FRAMES).cast::<TrapFrame>().add(slot), *tf);
+        ptr::write(
+            ptr::addr_of_mut!(FRAMES)
+                .cast::<TrapFrame>()
+                .add(hart * SLOTS + slot),
+            *tf,
+        );
     }
 }
 
 /// Bản sao trapframe đã lưu của khe `slot` (`None` ⇔ khe chưa từng chạy U-mode).
-fn load(slot: usize) -> Option<TrapFrame> {
-    if REG[slot].seeded.load(Ordering::Acquire) == 0 {
+fn load(hart: usize, slot: usize) -> Option<TrapFrame> {
+    if REG[hart][slot].seeded.load(Ordering::Acquire) == 0 {
         return None;
     }
-    // SAFETY: như `store` — chỉ đọc khung đã ghi trong cùng một luồng trap.
+    // SAFETY: như `store` — chỉ đọc khung đã ghi trong cùng một luồng trap của hart này.
     unsafe {
         Some(ptr::read(
-            ptr::addr_of!(FRAMES).cast::<TrapFrame>().add(slot),
+            ptr::addr_of!(FRAMES)
+                .cast::<TrapFrame>()
+                .add(hart * SLOTS + slot),
         ))
     }
 }
@@ -268,10 +324,10 @@ pub(crate) fn on_timer_u(tf: &mut TrapFrame) {
     // Trap từ U-mode: `tp` còn là TLS của user (hart 0 ghi `tp = 0`) — trả `tp` về kernel trước
     // khi đọc `hart_id()`/gọi core (cùng khuôn `trap::on_u_exception`).
     crate::user_tls::restore_kernel_tp();
-    let hart = Riscv64Virt.hart_id() as u16;
+    let hart = Riscv64Virt.hart_id().min(MAX_HARTS - 1);
     // **Core quyết định** (D2-83): trừ budget + preempt + dispatch. `Err` (hart sai, TLB chưa
     // flush, …) ⇒ giữ nguyên lượt chạy: ngắt timer **không** được phép làm hỏng trap đang chạy.
-    let Ok(report) = core_bridge::with_machine(|m| m.tick_hart(hart, 1)) else {
+    let Ok(report) = core_bridge::with_machine(|m| m.tick_hart(hart as u16, 1)) else {
         return;
     };
     if report.outcome != TickOutcome::Preempted {
@@ -281,13 +337,18 @@ pub(crate) fn on_timer_u(tf: &mut TrapFrame) {
     let Some(cur) = report.preempted else {
         return;
     };
+    // **`KT-473b`** — bằng chứng `# smp: … next=<tcb|-1>`: core trả TCB kế nào (hoặc `None`).
+    LAST_NEXT.store(report.next.unwrap_or(NO_TCB), Ordering::Release);
+    // **`KT-473b`** — bảng khe **của hart này** (`hart` suy từ `tp` đã được `trap_dispatch` đặt
+    // lại thành hart id kernel ngay khi trap từ U-mode).
+    let khe_hart = hart;
     // 1) Giữ trapframe của tác vụ vừa bị cắt lượt vào khe của nó.
-    if let Some(slot) = slot_of(cur) {
-        store(slot, tf);
+    if let Some(slot) = slot_of(khe_hart, cur) {
+        store(khe_hart, slot, tf);
     }
     // 2) Có TCB kế **đã từng** chạy U-mode ⇒ đổi thật trapframe + `satp` + TCB gắn syscall.
     if let Some(next) = report.next {
-        if switch_to(next, tf) {
+        if switch_to(khe_hart, next, tf) {
             U_SWITCH.fetch_add(1, Ordering::Relaxed);
             return;
         }
@@ -310,15 +371,15 @@ pub(crate) fn on_timer_u(tf: &mut TrapFrame) {
 
 /// **Đổi ngữ cảnh thật** sang TCB `next` ngay trong trap: trapframe + `satp` + khe + TCB gắn
 /// syscall + `tp` (TLS) + FPU. Trả `false` ⇔ TCB đó chưa từng chạy U-mode (fail-closed).
-fn switch_to(next: ObjId, tf: &mut TrapFrame) -> bool {
-    let Some(slot) = slot_of(next) else {
+fn switch_to(hart: usize, next: ObjId, tf: &mut TrapFrame) -> bool {
+    let Some(slot) = slot_of(hart, next) else {
         return false;
     };
-    let Some(frame) = load(slot) else {
+    let Some(frame) = load(hart, slot) else {
         return false;
     };
-    let root = REG[slot].root.load(Ordering::Acquire);
-    let asid = REG[slot].asid.load(Ordering::Acquire) as u16;
+    let root = REG[hart][slot].root.load(Ordering::Acquire);
+    let asid = REG[hart][slot].asid.load(Ordering::Acquire) as u16;
     // FPU của tác vụ **bị cắt** phải lưu **trước** khi đổi danh tính TCB đang chạy (khe FPU khoá
     // theo TCB — `KT-418`).
     fpu::save_current();
@@ -327,7 +388,7 @@ fn switch_to(next: ObjId, tf: &mut TrapFrame) -> bool {
         return false;
     }
     // Ô **thật** của TCB kế (hai TCB có thể dùng chung ô — xem [`khe_for`]).
-    user::set_active_slot(REG[slot].active.load(Ordering::Acquire) as usize);
+    user::set_active_slot(REG[hart][slot].active.load(Ordering::Acquire) as usize);
     user::bind_core_tcb(next);
     *tf = frame;
     user::apply_tls(tf);

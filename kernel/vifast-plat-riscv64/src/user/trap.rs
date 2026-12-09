@@ -338,6 +338,14 @@ pub(crate) fn exit_to_kernel(tf: &mut TrapFrame) {
     let resume: unsafe extern "C" fn() = user_exit_resume;
     tf.sepc = resume as usize as u64;
     tf.x[REG_SP] = kernel_ctx_sp();
+    // **`KT-473b`** (`D2-324`) — **bắt buộc**: `trap_entry` khôi phục **mọi** GPR từ frame trước
+    // `sret`, kể cả `x4`/`tp`. Đường về S-mode này chạy `user_exit_resume`, mà asm của nó đọc
+    // `USER_KERNEL_CTX[tp]` (`slli t1, tp, 7`) ⇒ `tp` **phải** là hart id **của kernel**, không
+    // phải TLS của user đang nằm trong frame. Thiếu dòng này, `tp` = TLS user (thường 0) ⇒ đọc khe
+    // của hart 0 ⇒ `ra/sp/tp = 0` ⇒ `ret` về 0 ⇒ `PANIC: InstructionPageFault sepc=0x0` (đo được:
+    // chỉ hỏng khi hart boot ≠ 0). `run_task`/`exec_frame` nạp lại TLS bằng `apply_tls` trước lượt
+    // vào U-mode kế nên ghi đè `x4` ở đây **không** mất TLS của tác vụ.
+    tf.x[REG_TP] = crate::smp::hart_index() as u64;
     // SAFETY: chỉ sửa bit CSR `sstatus`; SIE đang 0 trong trap handler nên sret chưa bật ngắt.
     unsafe {
         asm!(
