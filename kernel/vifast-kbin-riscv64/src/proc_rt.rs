@@ -1459,20 +1459,20 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 let counts = vifast_plat_riscv64::obj::layer().counts();
                 let bytes = vifast_plat_riscv64::core_bridge::CORE_STATIC_BYTES;
                 let mission_cap = vifast_core::vm::MAX_MAPPINGS;
-                let general_cap = vifast_core::store::GENERAL_MAX_MAPPINGS;
+                let (endpoints_cap, general_cap) = vifast_plat_riscv64::core_bridge::table_caps();
                 // **`KT-475`** (`D2-321` Tường #6) — vùng bảng `Machine<UntypedStore>` nay được
                 // **cấp phát động từ RAM thật** (`core_bridge::place_general_machine`, cắt sau
                 // arena core và kiểm trọn dải trong RAM DTB); `.corespace` chỉ còn là dự phòng
                 // fail-closed. `endpoints_cap`/`mappings_cap` là **biên bảng đang dùng thật** của
                 // mô hình (in ra để đối chiếu, không suy diễn); `source=ram` chỉ khi vùng bảng
                 // thật sự nằm trong RAM — đó là điều kiện của `ok`.
-                // **`KT-475`** — vùng bảng **đang dùng** của mô hình General vẫn là NOLOAD
-                // `.corespace` (xem `core_bridge::machine_where`): `endpoints_cap`/`mappings_cap`
-                // in ra **đúng biên bảng đang chạy**, không in "kế hoạch". Nợ mở rộng bảng động
-                // (cần refactor `Table<T, N>` thành slice runtime + nới `GENERAL_MODEL_BUDGET`)
-                // ghi trong báo cáo `KT-475`.
-                let where_ = vifast_plat_riscv64::core_bridge::machine_where();
-                let ok = mappings_peak > mission_cap
+                // **`KT-475b`** (`D2-329`) — M3': `endpoints_cap`/`mappings_cap` là **biên bảng
+                // đang dùng thật** (`Machine::set_table_caps` ghi cửa sổ `CappedTable`/
+                // `CappedVm` từ `general_caps_for_ram(ram_bytes)`), không phải hằng trần; `ok`
+                // đòi chúng **vượt** biên M3 cũ (`MAX_ENDPOINTS`/`MAX_MAPPINGS`) nên `-m 128M`
+                // cũng không thể xanh bằng biên tĩnh cũ.
+                let ok = endpoints_cap > vifast_core::MAX_ENDPOINTS
+                    && mappings_peak > mission_cap
                     && mappings_peak <= general_cap
                     && counts.untypeds <= vifast_core::store::GENERAL_MAX_UNTYPEDS
                     && bytes == core::mem::size_of::<vifast_plat_riscv64::KernelMachine>()
@@ -1485,9 +1485,9 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                     bytes,
                     mappings_peak,
                     counts.untypeds,
-                    vifast_core::store::GENERAL_MAX_ENDPOINTS,
+                    endpoints_cap,
                     general_cap,
-                    where_,
+                    vifast_plat_riscv64::core_bridge::machine_where(),
                     ok as u8
                 );
             }

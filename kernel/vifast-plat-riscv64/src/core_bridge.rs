@@ -98,7 +98,7 @@ use crate::mmu;
 /// | profile | `KernelMachine` | `.corespace` | pin |
 /// |---|---|---:|---:|
 /// | mặc định `ViFastOs-Mission` | `Machine<StaticStore, TestObserver>` | 181.424 B | 196.608 B |
-/// | `profile-general` (`product-general`) | `Machine<UntypedStore, NoopObserver>` | 635.088 B | 655.360 B |
+/// | `profile-general` (`product-general`) | `Machine<UntypedStore, NoopObserver>` | 703.944 B | 786.432 B |
 ///
 /// Ảnh mặc định **0 byte đổi**: alias này chỉ chọn **kiểu** của `static MACHINE` đã nằm trong
 /// NOLOAD `.corespace` (khuôn aarch64/x86_64), không đổi `StaticStore`/`MAX_*` của Mission và
@@ -115,7 +115,7 @@ pub type KernelMachine = Machine;
 /// 64 KiB headroom. Vượt ⇒ tối ưu cấu trúc, **không** nâng pin.
 ///
 /// **`KT-449`** — model General (`UntypedStore`) có trần **riêng** đã định nghĩa ở core
-/// (`GENERAL_MODEL_BUDGET = 655.360 B`, `D2-314`); pin Mission giữ nguyên **196.608 B**.
+/// (`GENERAL_MODEL_BUDGET` của M3', `D2-329`); pin Mission giữ nguyên **196.608 B**.
 /// Mặc định (**Mission**) khai báo **trước** để bộ đọc `spec/kernel.toml` (chỉ hiểu biểu thức
 /// số) lấy đúng giá trị; bản `profile-general` chỉ đổi khi bật feature.
 #[cfg(not(feature = "profile-general"))]
@@ -177,6 +177,14 @@ pub fn machine_where() -> &'static str {
     } else {
         "corespace"
     }
+}
+
+/// **`KT-475b`** (`D2-329`, M3') — `(endpoints_cap, mappings_cap)` — **biên bảng đang dùng thật**
+/// của `Machine`, đã suy từ RAM khả dụng (DTB) lúc [`init`] và kẹp vào trần vật lý.
+///
+/// Đây là nguồn **duy nhất** cho dòng `# general:`/TAP: in biên đang chạy, không in hằng trần.
+pub fn table_caps() -> (usize, usize) {
+    with_machine(|m| (m.endpoints_cap(), m.mappings_cap()))
 }
 
 /// Con trỏ tới `Machine` **đang dùng** (vùng động trong RAM, hoặc `.corespace`).
@@ -708,6 +716,15 @@ pub fn init(base: u64, bytes: usize) -> CoreReport {
     let harts = crate::bootinfo::boot_harts().unwrap_or_else(crate::smp::hart_count);
     let harts = harts.clamp(1, vifast_core::MAX_HARTS);
     m.init_zeroed(1);
+    // **`KT-475b`** (`D2-329`) — **M3'**: biên bảng General **suy từ RAM khả dụng thật** của lần
+    // boot này (`platcfg` đọc DTB), không phải hằng chọn tay. Mission đi nhánh mặc định (no-op):
+    // `Table`/`VmTables` của `StaticStore` giữ biên hằng, pin `181.424 B` không đổi.
+    #[cfg(feature = "profile-general")]
+    {
+        let (endpoints_cap, mappings_cap) =
+            vifast_core::store::general_caps_for_ram(crate::platcfg::ram_bytes());
+        let _ = m.set_table_caps(endpoints_cap, mappings_cap);
+    }
     m.set_harts(u16::try_from(harts).unwrap_or(1));
     // **`KT-417k` (`D2-268` mục 2)** — Untyped của core cũng là Untyped **VM**
     // (`add_vm_untyped`), không phải `add_untyped`: `check_objmem` đòi **mọi** Untyped phải liên
@@ -819,8 +836,8 @@ fn general_footprint() -> Footprint {
     // rơi vào đệm căn lề sẵn có — tổng payload vô hướng thuần (311 B như Mission) **không** cộng
     // thêm được vào `tables` mà vẫn khớp `total`. Vì vậy báo **residual** (`total − Σbảng`) làm
     // `scalars` và `padding = 0`: phép kiểm `Σbảng + scalars + padding == total` vẫn là **đo**
-    // (Σbảng và total độc lập), không phải hằng số tự chứng minh. Đo thật: Σbảng = 634.784,
-    // total = 635.088 ⇒ 304.
+    // (Σbảng và total độc lập), không phải hằng số tự chứng minh. Đo thật trên `product-general`
+    // (`-m 128M`): total = 703.944 B; `# core: product … footprint_ok=1` xác nhận tổng khớp.
     let residual = total.saturating_sub(tables);
     Footprint {
         names: ["general-store"; vifast_core::FOOTPRINT_PARTS],

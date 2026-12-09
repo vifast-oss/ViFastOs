@@ -36,7 +36,9 @@ use crate::spec::{
     ARENA_ALIGN, CNODE_BASE_BYTES, DEFAULT_ALIGN_BYTES, FLAG_GUEST, RIGHTS_ALL, RIGHT_WRITE,
 };
 use crate::store::{KernelStore, StaticStore};
+// **`KT-475b`** (`D2-329`, M3') — `vm_mappings()`/`vm_set_mapping_cap()` của bảng VM runtime.
 use crate::tcbdata::{ScData, TcbData};
+use crate::vm::VmTableOps;
 
 /// Số object tối đa trong bảng tĩnh.
 ///
@@ -469,6 +471,33 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         // **KT-408** — `.corespace` là NOLOAD nên loader **không** zero kho ring; zero tường minh
         // một lần lúc boot (ring trace luôn bật, `D2-09`).
         crate::trace::reset_all();
+    }
+
+    /// **`KT-475b`** (`D2-329`, M3') — **biên bảng Endpoint đang dùng thật**: `MAX_ENDPOINTS`
+    /// (Mission) hoặc `endpoints_cap` suy từ RAM khả dụng (General, xem [`crate::store::UntypedStore`]).
+    ///
+    /// Đây là **cửa đọc duy nhất** mà `# general:` dùng để in bằng chứng — không đọc hằng trần
+    /// (trần là biên vật lý, không phải biên đang chạy).
+    pub fn endpoints_cap(&self) -> usize {
+        self.endpoints.len()
+    }
+
+    /// **`KT-475b`** (`D2-329`, M3') — **biên mapping đang dùng thật** của bảng VM: `MAX_MAPPINGS`
+    /// (Mission) hoặc `mappings_cap` suy từ RAM khả dụng (General).
+    pub fn mappings_cap(&self) -> usize {
+        self.vm.vm_mappings()
+    }
+
+    /// **`KT-475b`** (`D2-329`, M3') — ghi **biên bảng runtime** (endpoints, mappings) đã suy từ
+    /// RAM khả dụng; trả `(endpoints_cap, mappings_cap)` **thật sự dùng được** sau khi kẹp trần.
+    ///
+    /// Mission (`StaticStore`): **no-op** — `Table`/`VmTables` của Mission giữ biên hằng, pin
+    /// `size_of::<Machine<StaticStore>>() = 181.424 B` **không** đổi. General (`UntypedStore`):
+    /// thu cửa sổ `CappedTable`/`CappedVm`; **thuần** (không cấp phát, không `unsafe`).
+    pub fn set_table_caps(&mut self, endpoints_cap: usize, mappings_cap: usize) -> (usize, usize) {
+        S::set_endpoint_cap(&mut self.endpoints, &mut self.endpoint_free, endpoints_cap);
+        self.vm.vm_set_mapping_cap(mappings_cap);
+        (self.endpoints_cap(), self.mappings_cap())
     }
 }
 
