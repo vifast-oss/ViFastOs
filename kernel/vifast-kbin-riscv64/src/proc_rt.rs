@@ -30,12 +30,16 @@
 #![allow(clippy::too_many_arguments)]
 
 use core::fmt::Write;
+use core::sync::atomic::{AtomicU32, Ordering};
 
 use vifast_core::{CapId, TcbState};
 use vifast_core::{
     FaultKind, Message, MessageInfo, NonReadyTarget, ObjId, ObjType, SlotRef, SuspendMode,
 };
 use vifast_plat_common::{Platform, PlatformWriter};
+// **`KT-473c`** — khoá chuyển `Task` của `procsrv` sang hart phụ (`vifast-sync`, không `unsafe`
+// trong crate ảnh — D2-17).
+use vifast_sync::McsLock;
 // **`KT-424`** — `TrapFrame`/`REG_SP` **luôn** dùng (`Task.tf`, `tf.x[REG_SP]` khi nạp ảnh):
 // import vô điều kiện; trước đó cổng feature thiếu làm ba tổ hợp ảnh (`product-shell`/`net`/
 // `exec`) không biên dịch được (W10c).
@@ -63,6 +67,41 @@ pub(crate) const T_KERN: usize = 3;
 /// Số TCB kernel dựng.
 const N_TCB: usize = 4;
 
+/// **`KT-473c`** (`D2-324`) — hart **khác hart boot** đầu tiên đang online: nơi `procsrv` chạy
+/// trên `-smp 2/4` để hai hart cùng `sret` xuống U-mode (`u_harts >= 2`). `None` ⇔ chỉ một hart
+/// online (đường `-smp 1`, hoặc bring-up thiếu hart — khi đó giữ hành vi một-hart cũ).
+pub(crate) fn ap_hart() -> Option<usize> {
+    let mask =
+        vifast_plat_riscv64::smp::online_mask() & !(1u64 << vifast_plat_riscv64::smp::boot_hart());
+    if mask == 0 {
+        None
+    } else {
+        Some(mask.trailing_zeros() as usize)
+    }
+}
+
+/// **`KT-473c`** — hart cho `procsrv` của ảnh **`product-smp`** (hart AP khi `-smp 2/4`).
+/// Ảnh khác **luôn** `None` ⇒ mọi home = hart boot, 0 đổi hành vi/byte của đường cũ.
+pub(crate) fn procsrv_ap_hart() -> Option<usize> {
+    if cfg!(feature = "product-smp") && !cfg!(feature = "smp-single-hart") {
+        ap_hart()
+    } else {
+        None
+    }
+}
+
+/// **`KT-473c`** — `Task` + object TCB của `procsrv` khi nó chạy trên hart phụ.
+///
+/// Vì sao `static` + khoá: `proc_boot::boot` dựng `Task` trên stack của BSP (`proc_rt::run`);
+/// hart phụ phải chạy **đúng** `Task` đó (cùng `loaded`/`tf`). Chỉ **một** hart dùng khoá này
+/// (`run_hart` của hart `procsrv`), BSP không chạm nữa (vòng BSP bỏ `procsrv` khi nó ở AP) ⇒
+/// khoá không tương tranh, mục đích là chuyển quyền sở hữu an toàn (`Send`).
+static PROCSRV_RT: McsLock<Option<(Task, ObjId)>> = McsLock::new(None);
+
+/// **`KT-473c`** — runtime đã dựng xong (`Boot` đã vào static, timer/TLB đã arm): hart phụ chờ
+/// cờ này rồi mới `dispatch` (trước đó chỉ `park`/drain IPI).
+static RT_READY: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
 /// **`KT-434`** — `sp` khởi đầu của **luồng con** do ảnh `exec` `Tcb.Resume` (ô TCB dự phòng của
 /// bundle): **1 KiB đáy** của trang stack **1 trang** mà `proc_exec::run` cấp
 /// (`exec_bytes_with_stack(…, 1)`), luồng chính giữ phần trên (khoảng cách đo được ở dòng
@@ -80,6 +119,11 @@ pub(crate) const RX_WINDOW_TICKS: u64 = 20_000;
 pub(crate) const WATCHDOG_SECS: u64 = 600;
 
 /// Một tác vụ U-mode do runtime này chạy.
+///
+/// `Copy` (`KT-473c`): `Task` của `procsrv` được **chuyển** sang static cho hart phụ
+/// ([`PROCSRV_RT`]) — mọi trường đều là dữ liệu thuần (`LoadedInit`/`TrapFrame` đã `Copy`); bản
+/// sao còn lại trong `tasks` chỉ được đánh dấu `exited`, **không** `release()` hai lần.
+#[derive(Clone, Copy)]
 pub(crate) struct Task {
     slot: usize,
     pub(crate) loaded: LoadedInit,
@@ -197,6 +241,28 @@ pub(crate) fn build_rig(untyped: ObjId) -> Rig {
         m.put_cap(root, ep::CTL, ctl_cap).expect("KT-77b: cap ctl");
         let ctl = SlotRef::new(root, ep::CTL);
         let cspace = SlotRef::new(root, SLOT_CSPACE);
+        // **`KT-473c`** (`D2-324`) — home/affinity **trước** `start_tcb`: `TcbCore::EMPTY` có
+        // `home = 0`/`affinity = 1`, nên gọi `start_tcb` trước thì TCB đã `Ready` và nằm trong
+        // hàng hart 0; `tcb_set_home` sau đó chỉ hoạt động khi `Ready` (gỡ + xếp lại) nhưng
+        // `Running{hart}` cấm đổi home (`KT-29`) ⇒ sai thứ tự là `IllegalOperation` **im lặng**
+        // ở chỗ `expect` không bắt. Đặt **affinity (mask online) rồi home (hart boot/AP)** trước
+        // khi `start_tcb`.
+        //
+        // Ưu tiên khi `-smp 2/4` (chỉ ảnh `product-smp`): `procsrv` chạy trên hart **khác hart
+        // boot** (`procsrv_ap_hart`), shell/`fs`/`namesrv`/`netsrv` giữ hart boot — hai hart cùng
+        // `sret` xuống U-mode là chỉ tiêu `u_harts >= 2`. `-smp 1`/ảnh khác: mọi home = hart boot
+        // (hành vi cũ, 0 đổi byte).
+        let boot_hart = vifast_plat_riscv64::smp::boot_hart();
+        let online = vifast_plat_riscv64::smp::online_mask();
+        // Mask **tạm** cho lần `tcb_set_affinity` đầu: `TcbCore::EMPTY` có `home = 0`, mà
+        // `tcb_set_affinity` đòi mask chứa **home hiện tại** ⇒ mask đầu phải chứa cả hart boot
+        // (0) lẫn hart đích. Sau `tcb_set_home` mới thu hẹp còn đúng một hart.
+        let all_online = if online != 0 {
+            online
+        } else {
+            1u64 << boot_hart
+        };
+        let procsrv_hart = procsrv_ap_hart().unwrap_or(boot_hart);
         let mut tcb = [SlotRef::new(root, 0); N_TCB];
         let mut tcb_obj = [0u32; N_TCB];
         let mut sc = [SlotRef::new(root, 0); N_TCB];
@@ -222,6 +288,25 @@ pub(crate) fn build_rig(untyped: ObjId) -> Rig {
                 m.tcb_set_fault_ep(tcb[i], ep_slot[0])
                     .expect("KT-77b: fault_ep");
             }
+            // **`KT-473c`** — thứ tự **bắt buộc**: `affinity` trước, `home` sau, `start_tcb` cuối.
+            //
+            // `affinity` = **đúng một hart** (hart home): `dispatch` của hart phụ chạy
+            // `push_step` (cân tải của model) và sẽ **di trú** TCB `Ready` cuối hàng sang hart
+            // đang `idle` khác nếu `affinity` cho phép. Trên ảnh này chỉ hart boot và hart AP có
+            // vòng lập lịch (hart 2/3 của `-smp 4` chỉ drain IPI), nên di trú sẽ đổi `home`
+            // trong khi vòng BSP vẫn `turn` bằng `Running{hart boot}` ⇒ `IllegalOperation` im
+            // lặng. Vì vậy mask **một bit** — vẫn thoả `affinity & home != 0`.
+            let home = if i == T_PROCSRV {
+                procsrv_hart
+            } else {
+                boot_hart
+            };
+            m.tcb_set_affinity(tcb[i], all_online)
+                .expect("KT-473c: affinity (tam, chua home cu)");
+            m.tcb_set_home(tcb[i], home as u16).expect("KT-473c: home");
+            // Thu hẹp sau khi `home` đã đúng (mask chứa `home` mới) — chặn `push_step` di trú.
+            m.tcb_set_affinity(tcb[i], 1u64 << home)
+                .expect("KT-473c: affinity (thu hep)");
             // **`KT-471`** (`D2-321`, Tường #2a) — budget **đếm theo tick ngắt timer** (10 ms/tick):
             // `8` tick = 80 ms CPU mỗi chu kỳ 1 s. Tác vụ `loop {}` cạn lượt ⇒ ngắt timer
             // `preempt_current` + `dispatch`; tác vụ bình thường (shell/procsrv chặn IPC) không
@@ -231,7 +316,18 @@ pub(crate) fn build_rig(untyped: ObjId) -> Rig {
             m.set_sched_params(tcb[i], Some(sc[i]))
                 .expect("KT-77b: sched params");
             m.tcb_set_priority(tcb[i], 5, 10).expect("KT-77b: priority");
-            m.start_tcb(tcb_obj[i]).expect("KT-77b: Ready");
+            // **`KT-473c`** — ảnh `product-smp`: **không** `start_tcb` cho `T_VICTIM`/`T_KERN`.
+            // Lý do: chúng là TCB "giữ chỗ" **không có ảnh U-mode**; `Ready` vĩnh viễn + budget
+            // đầy ⇒ `dispatch` chọn chúng khi shell bị cắt lượt, `preempt::switch_to` không có
+            // khe đăng ký ⇒ `refuse++` (đúng lỗi `refuse=1` của recon `KT-471`). Ảnh khác giữ
+            // nguyên hành vi cũ (start cả 4 — `ps`/`kill` của ảnh sản phẩm cũ vẫn thấy chúng).
+            #[cfg(feature = "product-smp")]
+            let should_start = i == T_PROCSRV || i == T_SHELL;
+            #[cfg(not(feature = "product-smp"))]
+            let should_start = true;
+            if should_start {
+                m.start_tcb(tcb_obj[i]).expect("KT-77b: Ready");
+            }
         }
         #[cfg(feature = "product-exec")]
         let exec = proc_exec::build(m, root, us);
@@ -352,6 +448,51 @@ pub(crate) fn stop_code(stop: Option<Stop>) -> u64 {
     }
 }
 
+/// **`KT-473c`** — ghim `home`/`affinity` của TCB về **một** hart khi TCB còn `Ready`.
+///
+/// Vì sao cần: các module phụ (`fs_qemu`, `netsrv`, `namesrv`, probe, device srv) dựng TCB với
+/// `home = 0` mặc định và `start_tcb` **trước** khi ai gọi `turn()`; nếu hart boot ≠ 0 (`-smp 4`,
+/// OpenSBI có thể chọn 1/2/3), vòng BSP `turn()` trên hart thật sẽ `IllegalOperation`
+/// (`home != hart`), còn `dispatch` của hart AP có thể nhặt TCB đó trước và để nó `Running` trên
+/// hart sai. Hàm này tìm **self-cap** `TCB_SLOT_SELF` trong cspace của TCB (mọi server phụ đều
+/// đặt cap này), rồi `affinity` tạm (mask online, chứa home cũ 0) → `home = target` → thu hẹp
+/// `affinity` còn một hart. Trả `false` ⇔ không tìm được self-cap/TCB không `Ready` (ảnh ktest
+/// dựng TCB bằng cspace gốc) — caller giữ hành vi cũ.
+pub(crate) fn pin_tcb_home(
+    m: &mut vifast_plat_riscv64::KernelMachine,
+    tcb_obj: ObjId,
+    target: usize,
+) -> bool {
+    let Ok(info) = m.tcb_info_obj(tcb_obj) else {
+        return false;
+    };
+    if info.home as usize == target {
+        return true;
+    }
+    if info.state != TcbState::Ready {
+        return false;
+    }
+    let Some(cspace) = info.cspace else {
+        return false;
+    };
+    let self_slot = SlotRef::new(cspace, crate::proc_abi::TCB_SLOT_SELF);
+    let Ok(self_cap) = m.cap_at(cspace, crate::proc_abi::TCB_SLOT_SELF) else {
+        return false;
+    };
+    if m.cap_obj(self_cap).ok() != Some(tcb_obj) {
+        return false;
+    }
+    let online = vifast_plat_riscv64::smp::online_mask();
+    let mask = if online != 0 { online } else { 1u64 << target };
+    if m.tcb_set_affinity(self_slot, mask).is_err()
+        || m.tcb_set_home(self_slot, target as u16).is_err()
+    {
+        return false;
+    }
+    let _ = m.tcb_set_affinity(self_slot, 1u64 << target);
+    true
+}
+
 pub(crate) fn turn(task: &mut Task, tcb_obj: ObjId) -> Option<Stop> {
     // **`KT-425`** — đường **đánh thức IPC chặn**: TCB `BlockedOn*` (Call/Recv chờ message,
     // hoặc chờ Reply) chỉ chạy lại **sau khi** core chuyển nó `Ready` (message/reply tới).
@@ -365,8 +506,32 @@ pub(crate) fn turn(task: &mut Task, tcb_obj: ObjId) -> Option<Stop> {
     }
     user::set_active_slot(task.slot);
     user::bind_core_tcb(tcb_obj);
+    // **`KT-473c`** — `Running{hart}` phải là **hart đang chạy** (bất biến `home == hart` của
+    // `KT-29`) **và** `home` của TCB phải nằm trên hart đó. Trước `KT-473c` mã cứng `hart: 0`:
+    // đúng khi hart boot = 0, nhưng OpenSBI có thể chọn hart boot 1/2/3 trên `-smp 4` (đo ở
+    // `KT-473b`) — khi đó `turn()` chạy vật lý trên hart 2 mà model ghi `Running{0}`. Các module
+    // phụ (`fs_qemu`/`netsrv`/`namesrv`/probe/device srv) dựng TCB với `home` mặc định **0**,
+    // nên chỉ đổi `hart` thành `hart_index()` sẽ làm `transition_tcb` trả `IllegalOperation`
+    // (đo được: `-smp 4` boot=2 ⇒ `probe_stop=none`, `fs khong san sang`).
+    //
+    // Vì vậy: nếu `home` lệch hart đang chạy **và** tìm được self-cap của TCB (ô
+    // `TCB_SLOT_SELF` của cspace riêng), **ghim** `home` về hart này trước khi chuyển trạng
+    // thái: affinity tạm (mask online — chứa cả home cũ 0 lẫn hart mới) → `home = hart` → thu
+    // hẹp affinity còn một hart (chặn `push_step` di trú). Không tìm được self-cap (ảnh ktest
+    // dựng TCB bằng cspace gốc) ⇒ giữ nguyên `home` cũ, tức **đúng hành vi trước `KT-473c`**
+    // (`Running{0}`) — 0 đổi ngữ nghĩa đường ktest.
+    let hart = vifast_plat_riscv64::smp::hart_index();
+    let target = core_bridge::with_machine(|m| {
+        if pin_tcb_home(m, tcb_obj, hart) {
+            hart as u16
+        } else {
+            // Fallback = hành vi **trước `KT-473c`**: model ghi `Running{home}` (home mặc định 0)
+            // cho TCB không tìm được self-cap — đường ktest muốn y hệt cũ.
+            m.tcb_info_obj(tcb_obj).map(|i| i.home).unwrap_or(0)
+        }
+    });
     let entered = core_bridge::with_machine(|m| {
-        m.transition_tcb(tcb_obj, NonReadyTarget::Running { hart: 0 })
+        m.transition_tcb(tcb_obj, NonReadyTarget::Running { hart: target })
             .is_ok()
     });
     if !entered {
@@ -542,6 +707,135 @@ pub(crate) fn run_device_srv<A, B>(
     );
 }
 
+/// **`KT-473c`** (`D2-324`) — hart **thứ cấp** chờ bao lâu mỗi lượt khi không có TCB để chạy
+/// (timebase tick): 1 ms — đủ ngắn để không trễ hạn watchdog, đủ dài để không quay BKL liên tục.
+const IDLE_WAIT_TICKS: u64 = vifast_plat_riscv64::timer::TIMEBASE_HZ / 1_000;
+
+/// **`KT-473c`** (`D2-324`) — vòng chạy U-mode của hart **thứ cấp** (gọi từ
+/// `rust_secondary_main` thay `park_forever`).
+///
+/// # Việc của nó
+///
+/// 1. Chờ BSP phát `smp::release()` (runtime `Boot`/rig/timer/TLB đã dựng xong) và [`RT_READY`].
+/// 2. Arm nguồn ngắt **của hart này**: `timer::init` (SBI TIME) + `sie.STIE`, đóng external,
+///    `sie.SSIE` (TLB shootdown vào được U-mode — brief §6).
+/// 3. Nếu là hart **giữ `procsrv`** (`procsrv_ap_hart()`, tức `-smp 2/4` của ảnh `product-smp`):
+///    lập lịch bằng **`Machine::dispatch(hart)`** — core tự `preempt_current` + chọn TCB có
+///    budget + `Running{hart}`; chạy **`user::run_task`** với `Task` của `procsrv`; áp
+///    `apply_ipc_return` khi nó vừa được đánh thức; ghi lại `tf`/`blocked` sau lượt.
+/// 4. Hart **không** giữ tác vụ (vd `-smp 4`: hart 2/3): chỉ `ipi::drain_current()` — vẫn online,
+///    vẫn ack `TlbFlush` của hart khác, nhưng không tranh BKL (không làm chậm đường đo).
+///
+/// # Vì sao không dùng `turn()` ở đây
+///
+/// `turn()` chuyển `Running{hart:0}` cứng và chạy **đúng** `Task` truyền vào — không phải
+/// "hart tự chọn TCB". Trên hart phụ, đường đúng là `dispatch(hart)` của **core** (một nguồn
+/// quyết định lập lịch), rồi mới `run_task`. `turn()` giữ cho BSP/ktest/pager (đường một-hart).
+pub fn run_hart(platform: &Riscv64Virt, hart: usize) -> ! {
+    // **`KT-473c`** — chờ `release` **có drain IPI**: BSP có thể phát `TlbFlush` trong lúc boot
+    // (kernel vspace `active_on` đã gồm hart này sau `secondary_setup`); chờ spin thuần với
+    // `SIE = 0` thì không ack ⇒ `timeouts > 0` oan (đo được 1/6 lần boot `-smp 4`). `enable_ipi`
+    // chỉ bật `sie.SSIE`; trap chỉ đến khi `SIE = 1`, nên vòng dưới **chủ động** `drain_current`.
+    vifast_plat_riscv64::ipi::enable_ipi();
+    let wait_start = vifast_plat_riscv64::timer::now_ticks();
+    while !vifast_plat_riscv64::smp::released() {
+        let _ = vifast_plat_riscv64::ipi::drain_current();
+        if vifast_plat_riscv64::timer::now_ticks().wrapping_sub(wait_start)
+            > vifast_plat_riscv64::smp::ONLINE_TIMEOUT_TICKS
+        {
+            break;
+        }
+        core::hint::spin_loop();
+    }
+    if !vifast_plat_riscv64::smp::wait_release(0) {
+        // BSP chưa phát pha (ảnh không dùng runtime này / bring-up hỏng) — park như cũ.
+        vifast_plat_riscv64::park_forever()
+    }
+    while RT_READY.load(Ordering::Acquire) == 0 {
+        let _ = vifast_plat_riscv64::ipi::drain_current();
+        core::hint::spin_loop();
+    }
+    // Ngữ nghĩa đa nhiệm + timer preemption + nguồn ngắt **per hart** (xem đầu hàm).
+    user::enable_multitask(true);
+    user::preempt::arm(true);
+    let _timer_arm = vifast_plat_riscv64::timer::init();
+    vifast_plat_riscv64::plic::disable_external();
+    let _ = vifast_plat_riscv64::ipi::enable_ipi();
+    if procsrv_ap_hart() != Some(hart) {
+        // Không có tác vụ U-mode nào home ở hart này: online + ack TLB, 0 BKL.
+        loop {
+            let _ = vifast_plat_riscv64::ipi::drain_current();
+            core::hint::spin_loop();
+        }
+    }
+    loop {
+        let mut slot = PROCSRV_RT.lock();
+        let Some((task, tcb_obj)) = slot.as_mut() else {
+            drop(slot);
+            let _ = vifast_plat_riscv64::ipi::wait_drain(IDLE_WAIT_TICKS, || false);
+            continue;
+        };
+        // **Core quyết định** (D2-83): áp `Wake` cross-hart rồi `dispatch(hart)`. `Busy` (TLB
+        // chưa flush) cũng đi đường chờ-drain như "chưa có việc" — không phải lỗi.
+        let picked = core_bridge::with_machine(|m| {
+            let _ = m.process_mail(hart as u16);
+            m.dispatch(hart as u16)
+        });
+        if let Ok(Some(other)) = picked {
+            if other != *tcb_obj {
+                // **`KT-473c`** — `dispatch` của hart này nhặt một TCB **không** thuộc hart (vd
+                // `fs_qemu`/`namesrv` còn `Ready` với `home = 0` lúc `smp::release`): trả nó về
+                // `Ready` (nếu để `Running` thì vòng BSP `turn()` thấy "không Ready" và tác vụ
+                // đứng im — đo được ở `-smp 4` boot=2: `probe_stop=none`, `fs khong san sang`),
+                // rồi ghim `home` về **hart boot** để vòng BSP nhận lại. Không chạy hộ: `Task`
+                // của nó không thuộc hart này.
+                core_bridge::with_machine(|m| {
+                    let _ = m.tcb_yield(other);
+                    let _ = pin_tcb_home(m, other, vifast_plat_riscv64::smp::boot_hart());
+                });
+                drop(slot);
+                continue;
+            }
+        }
+        if !matches!(picked, Ok(Some(tcb)) if tcb == *tcb_obj) {
+            drop(slot);
+            let _ = vifast_plat_riscv64::ipi::wait_drain(IDLE_WAIT_TICKS, || false);
+            continue;
+        }
+        // Từ đây TCB đã `Running{hart}` (dispatch chuyển). Cùng thân `turn()`: ô bảng dải, TCB
+        // danh tính cho syscall/FPU, nửa sau hợp đồng resume IPC, rồi hạ U-mode.
+        user::set_active_slot(task.slot);
+        user::bind_core_tcb(*tcb_obj);
+        if task.blocked {
+            task.blocked = false;
+            let _ = user::apply_ipc_return(&mut task.tf, *tcb_obj);
+        }
+        let stop = user::run_task(&task.loaded, &mut task.tf);
+        // **`KT-471`** — ngắt timer có thể đổi ngữ cảnh **ngay trong trap**: lượt này có thể kết
+        // thúc vì tác vụ khác; chỉ ghi sổ khi TCB đã dừng **đúng** là `procsrv`.
+        let stopped = user::stop_tcb();
+        task.tf = user::saved_tf();
+        if stopped != Some(*tcb_obj) {
+            continue;
+        }
+        match stop {
+            Stop::Yield => {
+                core_bridge::with_machine(|m| {
+                    let _ = m.tcb_yield(*tcb_obj);
+                });
+            }
+            // Server U-mode đang `Recv` chờ request — trạng thái bình thường, không phải lỗi.
+            Stop::Blocked(_) => task.blocked = true,
+            // Cạn budget (timer preemption đã đưa TCB về `Ready`): lượt sau chạy tiếp.
+            Stop::Preempt => {}
+            Stop::Exit { .. } | Stop::Halt { .. } | Stop::Fault => {
+                drop(slot);
+                fail(platform, "procsrv (hart phu) dung bat thuong");
+            }
+        }
+    }
+}
+
 /// Chạy shell sản phẩm tới khi shell `Exit` (rồi `halt(0)`) hoặc một bước hỏng (PANIC + halt(1)).
 pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> ! {
     // **`KT-446`** (`D2-314`) — khối khởi tạo/rig/arena ở [`crate::proc_boot::boot`]; tên cục bộ
@@ -575,6 +869,10 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         exec_untyped,
     } = crate::proc_boot::boot(platform, load_untyped, core_untyped);
     let mut svc = Svc::default();
+    // **`KT-473c`** — `procsrv` có chạy trên hart **khác hart boot** không (`-smp 2/4`, ảnh
+    // `product-smp`). Quyết định **một lần** ở đây: `build_rig` đã đặt đúng `home`, vòng BSP bỏ
+    // lượt `turn(procsrv)` khi nó ở AP, và `run_hart` của AP sở hữu `Task` qua [`PROCSRV_RT`].
+    let procsrv_on_ap = procsrv_ap_hart().is_some();
     // **`KT-449`** (`D2-314`) — **đỉnh mapping** của ảnh `product-general`: lấy mẫu **sau** khối
     // nạp (đã có `netsrv` sống + `fs_qemu` + `namesrv` + shell/procsrv) rồi mỗi vòng chính. Trên
     // Mission con số này **không thể** > 64 (bảng VM 64 ô ⇒ `NotEnoughMemory`); đây là phép **đo**
@@ -596,6 +894,20 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     vifast_plat_riscv64::tlb::arm_remote(vifast_plat_riscv64::smp::online_count() > 1);
     let _timer_arm = vifast_plat_riscv64::timer::init();
     vifast_plat_riscv64::plic::disable_external();
+    // **`KT-473c`** — `sie.SSIE = 1`: TLB shootdown từ hart khác phải vào được **cả khi đang ở
+    // U-mode** (`sstatus.SIE` của khung U-mode bật bằng `SPIE` — `KT-471`) **và** khi đang chờ
+    // BKL ở S-mode. Thiếu `SSIE`, IPI nằm chờ tới lúc hart về S-mode ⇒ `# tlb: timeouts>0`
+    // (brief §6). Gọi trên **mỗi** hart (BSP ở đây, AP trong [`run_hart`]).
+    let _ = vifast_plat_riscv64::ipi::enable_ipi();
+    // **`KT-473c`** — chuyển `Task` của `procsrv` sang static cho hart phụ rồi phát `release()`;
+    // `run_hart` chờ [`RT_READY`] nên `Boot`/rig/timer đã sẵn sàng trước `dispatch` đầu tiên.
+    if procsrv_on_ap {
+        let task = tasks[T_PROCSRV];
+        *PROCSRV_RT.lock() = Some((task, rig.tcb_obj[T_PROCSRV]));
+        tasks[T_PROCSRV].exited = true;
+    }
+    RT_READY.store(1, Ordering::Release);
+    vifast_plat_riscv64::smp::release();
     let mut windows = 0u64;
     let mut irqs = 0u64;
     let mut late_bytes = 0u32;
@@ -612,9 +924,20 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         windows += 1;
         irqs += irq;
         late_bytes += late;
+        // **`KT-473c`** — áp `Wake` mà hart khác đã post vào hộp thư của hart boot (cross-hart
+        // wake là **post-only** theo luật 3 của core): không áp thì TCB bị đánh thức trên một
+        // hart khác sẽ nằm `BlockedOn*` mãi. Đường một hart trước đây không cần bước này.
+        core_bridge::with_machine(|m| {
+            let _ = m.process_mail(vifast_plat_riscv64::smp::boot_hart() as u16);
+        });
         // 2) Mỗi vòng đúng một lượt procsrv + một lượt shell (round-robin, không scheduler core).
+        // **`KT-473c`** — `procsrv` ở hart phụ thì BSP không `turn` nó (nó `Running{hart}` của AP;
+        // `turn` dùng `transition_tcb(Running{boot})` sẽ `IllegalOperation`).
         for idx in [T_PROCSRV, T_SHELL] {
             if idx == T_SHELL && shell_code.is_some() {
+                continue;
+            }
+            if idx == T_PROCSRV && procsrv_on_ap {
                 continue;
             }
             let task = &mut tasks[idx];
@@ -771,9 +1094,15 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 Some((tcb_obj, TcbState::Running { .. })) => Some(tcb_obj),
                 // Con đã `Yield` ở lượt trước (`Ready`): chuyển `Running` như `turn` của ảnh chính.
                 Some((tcb_obj, TcbState::Ready)) if child_live => core_bridge::with_machine(|m| {
-                    m.transition_tcb(tcb_obj, NonReadyTarget::Running { hart: 0 })
-                        .ok()
-                        .map(|()| tcb_obj)
+                    // **`KT-473c`** — cùng nguồn hart với `turn()` (hart đang chạy, không hằng 0).
+                    m.transition_tcb(
+                        tcb_obj,
+                        NonReadyTarget::Running {
+                            hart: vifast_plat_riscv64::smp::hart_index() as u16,
+                        },
+                    )
+                    .ok()
+                    .map(|()| tcb_obj)
                 }),
                 _ => None,
             };
@@ -937,6 +1266,9 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
             // core chỉ ghi `Tcb.last_fault` **sau** lượt `NBRecv` (D2-25) — lượt 1 xếp hàng, lượt
             // 2 mới thấy `last_fault` (log `kt77b-smoke3.log`), nên chạy tới `faults >= 1`.
             for _ in 0..6 {
+                if procsrv_on_ap {
+                    break;
+                }
                 if !tasks[T_PROCSRV].exited {
                     let task = &mut tasks[T_PROCSRV];
                     let _ = turn(task, rig.tcb_obj[T_PROCSRV]);

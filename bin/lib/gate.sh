@@ -183,6 +183,11 @@ do_gate_fast() {
     # `sau6` vì đều mở QEMU; tuần tự sau `product-all` để không vượt trần 3 QEMU (AGENTS §9).
     lane_step sau6 91 "QEMU product-general nhiều dịch vụ (KT-449)" step_product_general
     lane_step sau6 92 "QEMU IOMMU U-mode thật (KT-451)" step_iommu_user
+    # **`KT-473c`** (`D2-324`) — khoá chống hồi quy bộ lập lịch **SMP thật**: `-smp 1/2/4` trên
+    # ảnh `product-smp` (`u_harts>=2`, `switch>=1`, `refuse=0`, `# tlb: acks>0 timeouts=0`) +
+    # ca âm `single-hart` phải đỏ ở `u_harts>=2`. Cùng làn `sau6` (mở QEMU), đăng ký **cuối**
+    # để nếu runner kết thúc bằng ảnh ca âm thì không bước nào sau còn dùng ảnh đó.
+    lane_step sau6 93 "QEMU product-smp (KT-473c)" step_product_smp
     lane_step C 64 "selftest validator gpu (KT-263)" step_gpu_red
     lane_step B 66 "selftest soak aarch64 (KT-265)" step_a64_soak_selfcheck
     lane_step D 67 "selftest budget aarch64 (KT-265)" step_a64_budget

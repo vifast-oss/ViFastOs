@@ -622,16 +622,21 @@ fn enter_with(
 #[repr(C)]
 struct SavedSp([u64; 2]);
 
-/// Hart đang chạy dispatch — asm đọc lại giá trị này ở cả hai phía `call`.
-static mut STACK_HART: usize = 0;
 /// `sp`/`ra` kernel lưu tạm **theo hart** trong lúc chạy dispatch trên stack riêng.
 static mut SYSCALL_SAVED_SP: [SavedSp; MAX_HARTS] = [const { SavedSp([0; 2]) }; MAX_HARTS];
-/// Tham số/`tcb` của lượt dispatch đang chạy trên stack riêng (một hart, không lồng nhau).
-static mut SYSCALL_TCB: u32 = 0;
-static mut SYSCALL_NR: u64 = 0;
-static mut SYSCALL_ARGS: [u64; 6] = [0; 6];
+/// Tham số/`tcb` + kết quả của lượt dispatch **theo hart** (`KT-473c`).
+///
+/// Vì sao per-hart: từ `KT-473c` **hai hart cùng chạy U-mode** (`-smp 2/4`), nên hai lời `ecall`
+/// có thể được dispatch **đồng thời** trên hai hart. Bốn static toàn cục (chỉ `SYSCALL_SAVED_SP`
+/// đã per-hart ở `KT-473b`) sẽ đè tham số của nhau: hart A đọc `args` của hart B, hoặc ghi kết
+/// quả `SyscallAction` đè lên kết quả của B. Mỗi khe là `MAX_HARTS` phần tử; hart lấy chỉ số từ
+/// `smp::hart_index()` (đúng ở S-mode, trap handler đã đặt `tp` = hart id kernel — `KT-473b`).
+static mut SYSCALL_TCB: [u32; MAX_HARTS] = [0; MAX_HARTS];
+static mut SYSCALL_NR: [u64; MAX_HARTS] = [0; MAX_HARTS];
+static mut SYSCALL_ARGS: [[u64; 6]; MAX_HARTS] = [[0; 6]; MAX_HARTS];
 /// Kết quả dispatch (kiểu `Copy`).
-static mut SYSCALL_ACTION: MaybeUninit<SyscallAction> = MaybeUninit::uninit();
+static mut SYSCALL_ACTION: [MaybeUninit<SyscallAction>; MAX_HARTS] =
+    [const { MaybeUninit::uninit() }; MAX_HARTS];
 
 /// Dispatch một syscall U-mode trên **stack riêng của hart hiện tại** (xem
 /// [`crate::user_stack::init_syscall_stacks`]). Sau khi về, kiểm canary đáy block ngay (tràn ⇒
@@ -645,21 +650,33 @@ fn dispatch_on_private_stack(tcb: ObjId, nr: u64, args: [u64; 6]) -> SyscallActi
         vifast_plat_common::Platform::put_str(&Riscv64Virt, "PANIC: syscall stack chua cap\n");
         crate::debug_halt(1)
     }
-    // SAFETY: ghi tham số + hart vào static trước khi đổi stack; một hart, không lồng nhau.
+    // SAFETY: ghi tham số **của hart này** vào khe `hart` trước khi đổi stack; một hart, không
+    // lồng nhau (khe là `[_; MAX_HARTS]`, hart khác ghi khe khác).
     unsafe {
-        core::ptr::write(core::ptr::addr_of_mut!(SYSCALL_TCB), tcb);
-        core::ptr::write(core::ptr::addr_of_mut!(SYSCALL_NR), nr);
-        core::ptr::write(core::ptr::addr_of_mut!(SYSCALL_ARGS), args);
-        core::ptr::write(core::ptr::addr_of_mut!(STACK_HART), hart);
+        core::ptr::write(
+            core::ptr::addr_of_mut!(SYSCALL_TCB).cast::<u32>().add(hart),
+            tcb,
+        );
+        core::ptr::write(
+            core::ptr::addr_of_mut!(SYSCALL_NR).cast::<u64>().add(hart),
+            nr,
+        );
+        core::ptr::write(
+            core::ptr::addr_of_mut!(SYSCALL_ARGS)
+                .cast::<[u64; 6]>()
+                .add(hart),
+            args,
+        );
     }
     // SAFETY: đổi `sp` sang block **của hart này** (16 B aligned, NOLOAD identity), lưu `sp`/`ra`
     // vào `SYSCALL_SAVED_SP[hart]`, `call` hàm Rust (giữ callee-saved theo ABI), rồi khôi phục
-    // `ra`/`sp`. Chỉ dùng `t0/t1` (caller-saved, đọc lại `STACK_HART` sau `call` — không giữ giá
-    // trị trong thanh ghi qua lời gọi); `clobber_abi("C")` khai báo đúng các thanh ghi bị clobber.
+    // `ra`/`sp`. Chỉ số hart đọc từ **`tp`** (hart id kernel ở mọi cửa vào S-mode — `KT-473b`);
+    // `tp` là thanh ghi callee-saved của psABI nên giữ nguyên qua `call` (không dùng khe global
+    // `STACK_HART` nữa: hai hart đồng thời sẽ đè nhau). Chỉ dùng `t0/t1`; `clobber_abi("C")`
+    // khai báo đúng các thanh ghi bị clobber.
     unsafe {
         asm!(
-            "la t0, {hart}",
-            "ld t0, 0(t0)",
+            "mv t0, tp",
             "slli t0, t0, 4",
             "la t1, {saved}",
             "add t0, t0, t1",
@@ -667,14 +684,12 @@ fn dispatch_on_private_stack(tcb: ObjId, nr: u64, args: [u64; 6]) -> SyscallActi
             "sd ra, 8(t0)",
             "mv sp, {top}",
             "call {f}",
-            "la t0, {hart}",
-            "ld t0, 0(t0)",
+            "mv t0, tp",
             "slli t0, t0, 4",
             "la t1, {saved}",
             "add t0, t0, t1",
             "ld ra, 8(t0)",
             "ld sp, 0(t0)",
-            hart = sym STACK_HART,
             saved = sym SYSCALL_SAVED_SP,
             top = in(reg) top,
             f = sym syscall_on_private_stack,
@@ -682,19 +697,31 @@ fn dispatch_on_private_stack(tcb: ObjId, nr: u64, args: [u64; 6]) -> SyscallActi
             options(nostack),
         );
         crate::user_stack::check_stack_canary(hart);
-        (*core::ptr::addr_of!(SYSCALL_ACTION)).assume_init()
+        core::ptr::read(
+            core::ptr::addr_of!(SYSCALL_ACTION)
+                .cast::<MaybeUninit<SyscallAction>>()
+                .add(hart),
+        )
+        .assume_init()
     }
 }
 
 /// Chạy trên stack riêng: gọi đúng façade [`abi::dispatch`] như trước.
 extern "C" fn syscall_on_private_stack() {
-    // SAFETY: các static chỉ được ghi trước khi chuyển stack và đọc trong cùng lượt, một hart;
-    // dùng `ptr::read`/`ptr::write` để **không** tạo tham chiếu tới `static mut` (Rust 2024).
+    // Khe tham số **của hart này** (`tp` = hart id kernel trong S-mode — `KT-473b`/`KT-473c`).
+    let hart = crate::smp::hart_index();
+    // SAFETY: các static per-hart chỉ được ghi trước khi chuyển stack và đọc trong cùng lượt,
+    // mỗi hart một khe; dùng `ptr::read`/`ptr::write` để **không** tạo tham chiếu tới `static mut`
+    // (Rust 2024).
     let (tcb, nr, args) = unsafe {
         (
-            core::ptr::read(core::ptr::addr_of!(SYSCALL_TCB)),
-            core::ptr::read(core::ptr::addr_of!(SYSCALL_NR)),
-            core::ptr::read(core::ptr::addr_of!(SYSCALL_ARGS)),
+            core::ptr::read(core::ptr::addr_of!(SYSCALL_TCB).cast::<u32>().add(hart)),
+            core::ptr::read(core::ptr::addr_of!(SYSCALL_NR).cast::<u64>().add(hart)),
+            core::ptr::read(
+                core::ptr::addr_of!(SYSCALL_ARGS)
+                    .cast::<[u64; 6]>()
+                    .add(hart),
+            ),
         )
     };
     // **`KT-417k`** — `&mut` của **ô duy nhất** `UserMemAccess` (giữ `KernelRootArchVm` cho
@@ -722,10 +749,13 @@ extern "C" fn syscall_on_private_stack() {
     #[cfg(not(all(feature = "user", feature = "iommu")))]
     let action =
         crate::core_bridge::with_machine(|m| abi::dispatch(m, tcb, 0, nr, args, env, &USER_TASK));
-    // SAFETY: một người ghi (hart hiện tại), chưa ai đọc cho tới khi quay lại stack cũ.
+    // SAFETY: một người ghi cho khe `hart` (hart hiện tại), chưa ai đọc cho tới khi quay lại stack
+    // cũ; khe `[_; MAX_HARTS]` nên hart khác ghi khe khác (`KT-473c`).
     unsafe {
         core::ptr::write(
-            core::ptr::addr_of_mut!(SYSCALL_ACTION),
+            core::ptr::addr_of_mut!(SYSCALL_ACTION)
+                .cast::<MaybeUninit<SyscallAction>>()
+                .add(hart),
             MaybeUninit::new(action),
         );
     }

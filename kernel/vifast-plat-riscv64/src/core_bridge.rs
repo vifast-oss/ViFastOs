@@ -542,7 +542,20 @@ pub fn with_machine<R>(f: impl FnOnce(&mut KernelMachine) -> R) -> R {
     }
     // Guard giữ tới hết closure: tắt `sstatus.SIE` **trước** khi chờ khoá, nhả khoá **trước** khi
     // khôi phục `SIE` (thứ tự bắt buộc của `irq_lock`). `_guard` rơi ở cuối hàm ⇒ cả đường panic.
-    let _guard: IrqMcsGuard<'_, ()> = LOCKED.lock_irqsave();
+    //
+    // **`KT-473c`** (`D2-324`) — **drain IPI khi chờ BKL**: từ khi hart phụ chạy U-mode, một hart
+    // có thể giữ BKL trong lúc `ArchVmOps::flush` phát `TlbFlush` rồi chờ ack của hart này. Nếu
+    // hart này đứng chờ BKL với `SIE = 0` (khoá `irq_lock` tắt ngắt) thì **không bao giờ** nhận
+    // trap IPI ⇒ shooter `timeouts++` oan. Vì vậy thay `lock_irqsave` (chờ vô hạn, không drain)
+    // bằng vòng `lock_irqsave_bounded` + `ipi::drain_current()` giữa các lượt — không giữ BKL khi
+    // drain nên không thể đệ quy; `drain_current` chỉ chạm mailbox per-hart + `TlbFlush` (0 BKL).
+    // Đường không tương tranh (`-smp 1`/BKL rảnh) lấy khoá ngay ở lượt đầu ⇒ y như cũ.
+    let _guard: IrqMcsGuard<'_, ()> = loop {
+        if let Some(guard) = LOCKED.lock_irqsave_bounded(BKL_WAIT_SPINS) {
+            break guard;
+        }
+        let _ = crate::ipi::drain_current();
+    };
     debug_assert!(
         MACHINE_INIT.load(Ordering::Acquire),
         "core_bridge: with_machine trước init"
@@ -558,8 +571,22 @@ pub fn with_machine<R>(f: impl FnOnce(&mut KernelMachine) -> R) -> R {
     // `SchedContext` nên `check_budget` vẫn xanh. `D2-49(h)`: đây là **tick ảo của model** cấp
     // nguồn từ nền tảng — không wall clock, không dùng timer HW để preempt/budget.
     m.set_now(now_ns());
+    // **`KT-473c`** — `Machine::current_hart` phải là hart **thật** đang gọi. Trước bản vá chỉ
+    // test đặt trường này; sản phẩm để **0** ⇒ trên hart boot ≠ 0, `wake`/`wake_from` coi mọi TCB
+    // `home != 0` là "chéo hart" và post **lặp** gói đánh thức vào hộp thư `home` (hộp đầy ⇒
+    // `Busy` ⇒ người gửi `NBSend` thử lại ⇒ **gửi trùng request**, reply lệch nhịp — đo được
+    // `# shell: stat path=/u1b-demo.elf kind=0 size=13`: nhận reply của request trước; và
+    // `tlb_flush` gán caller sai hart). Cùng một hart thì local như cũ; khác hart giữ post-only.
+    let hart = crate::smp::hart_index();
+    if hart < usize::from(m.hart_count()) {
+        let _ = m.set_current_hart(hart as u16);
+    }
     f(m)
 }
+
+/// **`KT-473c`** — số vòng `try_lock` BKL mỗi lượt trước khi drain IPI rồi thử lại (chờ BKL
+/// hữu hạn từng bước, **không** treo trong khi TLB shootdown của hart khác chờ ack của ta).
+const BKL_WAIT_SPINS: u32 = 1_000;
 
 /// **KT-408c** — đồng hồ **đơn điệu** của nền tảng quy đổi **ns**: `rdtime` (timebase 10 MHz,
 /// `timer::now_ticks`) ⇒ `Platform::now_ns` của [`Riscv64Virt`](crate::Riscv64Virt) (×100 chính

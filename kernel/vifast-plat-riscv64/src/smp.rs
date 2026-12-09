@@ -406,9 +406,16 @@ pub fn secondary_setup(opaque: usize) -> bool {
 /// Hart thứ cấp chờ BSP phát pha SMP (`PHASE_RELEASED`) — trả `true` nếu kịp, `false` nếu timeout
 /// (khi đó caller ghi lỗi rồi park; **không** treo cả máy).
 pub fn wait_release(timeout_ticks: u64) -> bool {
-    spin_until(timeout_ticks, || {
-        PHASE.load(Ordering::SeqCst) != PHASE_PARKED
-    })
+    spin_until(timeout_ticks, released)
+}
+
+/// **`KT-473c`** — pha SMP đã qua `PHASE_PARKED` (BSP đã [`release`] hoặc sắp `done`).
+///
+/// Hart thứ cấp ảnh `product-shell` dùng hàm này để **chờ có drain IPI**: nếu chờ `release` bằng
+/// spin thuần (`SIE = 0`, không ack), một `TlbFlush` BSP phát trong lúc boot sẽ hết hạn ack
+/// (`timeouts > 0`) dù hart chỉ đang đợi — đo được 1/6 lần boot `-smp 4`.
+pub fn released() -> bool {
+    PHASE.load(Ordering::SeqCst) != PHASE_PARKED
 }
 
 /// BSP phát pha SMP: mọi hart thứ cấp ra khỏi park.

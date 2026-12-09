@@ -85,6 +85,12 @@ step_product_general() { bash "$V2_ROOT/test/boot/product-general.sh"; }
 # **KT-451 / `D2-318`** — hook IOMMU (bốn syscall `IOSpace.*`/`Frame.*Io`) do **U-mode thật** gọi
 # trên QEMU `-device virtio-iommu-pci` (~25 s) + ca âm DMA `canary_intact=1`.
 step_iommu_user() { bash "$V2_ROOT/test/boot/iommu-user.sh"; }
+# **`KT-473c`** (`D2-324` Đợt 3c Slot 2b) — ảnh **`product-smp`**: bộ lập lịch SMP thật
+# (`-smp 1/2/4`, per-hart `.perhart` của `KT-473b` + hart phụ vào `run_hart`). Chỉ tiêu:
+# `-smp 2/4` có `u_harts>=2`, `switch>=1`, `refuse=0`, `# tlb: acks>0 timeouts=0`, halt sạch,
+# 0 PANIC; `-smp 1` giữ `u_harts=1`; ca âm `--negative single-hart` **phải ĐỎ** ở `u_harts>=2`.
+# 3 boot dương + 1 boot ca âm (tuần tự, 1 QEMU/lúc) ⇒ T2.
+step_product_smp() { bash "$V2_ROOT/test/boot/product-smp.sh" --negative single-hart; }
 # **KT-263**: runner virtio-gpu — QEMU + `screendump` PPM + kiểm điểm ảnh (~6 s) ⇒ T2.
 step_gpu_run() { bash "$V2_ROOT/test/boot/gpu.sh"; }
 # **KT-333c (D2-243 mục 3b)** — `gpu-x86_64.sh` vào T2 **kèm ca âm "không GPU"**: ảnh build

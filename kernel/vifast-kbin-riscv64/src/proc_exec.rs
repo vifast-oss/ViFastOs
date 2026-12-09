@@ -185,6 +185,23 @@ fn bundle_exec_caps(
         let sched_sc = SlotRef::new(root, EXEC_SC_SLOT);
         BUNDLE_STEP.store(7, core::sync::atomic::Ordering::Relaxed);
         m.tcb_configure(sched_tcb, Some(SlotRef::new(root, SLOT_CSPACE)))?;
+        // **`KT-473c`** — **thứ tự bắt buộc** trước `start_tcb`: `affinity` (mask online) rồi
+        // `home` = hart **đang chạy** (`Tcb.Resume` của shell sẽ truyền `Running{hart}` của
+        // caller — `KT-29` đòi `home == hart`; OpenSBI có thể chọn hart boot ≠ 0). Trước
+        // `KT-473c` TCB dự phòng giữ `home = 0` ⇒ `Resume` từ hart ≠ 0 trả `IllegalOperation`
+        // và `thread::spawn` hỏng im lặng (`# u1b: thread spawn kernel=err`).
+        let spare_hart = vifast_plat_riscv64::smp::hart_index();
+        let spare_online = vifast_plat_riscv64::smp::online_mask();
+        let spare_affinity = if spare_online != 0 {
+            spare_online
+        } else {
+            1u64 << spare_hart
+        };
+        m.tcb_set_affinity(sched_tcb, spare_affinity)?;
+        m.tcb_set_home(sched_tcb, spare_hart as u16)?;
+        // Thu hẹp còn đúng hart này (mask chứa `home` mới) — chặn `push_step` di trú TCB con
+        // sang hart không có vòng lập lịch (`KT-473c`).
+        m.tcb_set_affinity(sched_tcb, 1u64 << spare_hart)?;
         BUNDLE_STEP.store(8, core::sync::atomic::Ordering::Relaxed);
         // **`KT-471`** (`D2-321`) — budget **đếm theo tick ngắt timer** (không phải ns thô):
         // `8` tick × 10 ms = 80 ms CPU mỗi chu kỳ 1 s ⇒ tác vụ `loop {}` của **ảnh `exec`** bị cắt

@@ -99,6 +99,18 @@ iommu = ["vifast-plat-riscv64/iommu"]
 # ưu tiên **một** ảnh `product-general` duy nhất). Vắng `-device virtio-iommu-pci` ⇒
 # `iommu::init` trả `NoDevice`, driver giữ `IOVA = PA` (đường cũ, 0 PANIC).
 product-general = ["product-all", "profile-general", "iommu"]
+# **`KT-473c`** (`D2-324` Đợt 3c) — ảnh **SMP thật**: cùng thân `product-all` (FS + `netsrv` +
+# `exec` + `product-apps` để chạy `/u1b-demo.elf`) trên profile **General** (`Machine<UntypedStore>`,
+# nhiều mapping hơn Mission) nhưng **không** cần `virtio-iommu` của `product-general`. Trên ảnh
+# này `build_rig` đặt `procsrv` ở hart **khác hart boot** (affinity = mask online) ⇒ `-smp 2/4`
+# có **hai hart cùng `sret` xuống U-mode** (`u_harts >= 2`), và **không** `start_tcb`
+# `T_VICTIM`/`T_KERN` (hai TCB không có ảnh U-mode, `Ready` vĩnh viễn ⇒ `refuse++` khi bị
+#  `dispatch` chọn — bài học recon `KT-471`). Runner: `test/boot/product-smp.sh`.
+product-smp = ["product-all", "profile-general"]
+# **`KT-473c`** — **ca âm** của runner `product-smp.sh`: ép `procsrv` về hart boot ⇒ chỉ một hart
+# xuống U-mode ⇒ runner **phải ĐỎ** ở phép kiểm `u_harts >= 2`. Chỉ dùng để dựng ảnh ca âm;
+# ảnh sản phẩm không bật.
+smp-single-hart = []
 # **`KT-472`** (`D2-321` Tường #3) — ảnh sản phẩm **cách ly lỗi U-mode + demand paging thật**:
 # runtime [`crate::proc_pager`] nạp **ba** tác vụ U-mode (`pager_demand`/`pager_kill`/`pager_live`)
 # trong một boot, **không** PANIC khi tác vụ lỗi:
@@ -217,6 +229,9 @@ vifast-scenario = { path = "../../lib/vifast-scenario" }
 # driver đĩa chạy ở `v2/user/fssrv`/`v2/user/blksrv` (dep U-mode của `fs_qemu.elf`), không còn
 # dòng FS nào trong kernel. Host test của hai crate lib vẫn xanh (`cargo test -p vifast-fs`).
 vifast-traceformat = { path = "../../lib/vifast-traceformat", default-features = false }
+# **`KT-473c`** — khoá chuyển `Task` của `procsrv` sang hart phụ (crate nội bộ đã có trong
+# workspace; `unsafe` nằm trong `vifast-sync`, ngoài danh sách đóng của crate ảnh — D2-17).
+vifast-sync = { path = "../../lib/vifast-sync" }
 # KT-69: IDL stub sinh từ `.vidl` (method id/label/encode-decode) + ring 1P/1C trên Frame chia sẻ.
 # Cả hai `no_std`, không phụ thuộc crate ngoài (D2-21).
 vifast-idl = { path = "../../lib/vifast-idl" }
