@@ -10,9 +10,10 @@
 //!    và không đọc ngoài biên.
 
 use vifast_plat_common::bootinfo::{
-    parse_acpi, parse_e820, parse_fadt, parse_fdt, parse_madt, parse_mcfg, BootArch, BootInfo,
-    BootInfoError, BootSource, UartKind, BOOTINFO_VERSION, E820_ENTRY_BYTES, FDT_MAGIC,
-    MAX_USABLE_RAM, PVH_MEMMAP_ENTRY_BYTES, X86_COM1_BASE,
+    parse_acpi, parse_e820, parse_fadt, parse_fdt, parse_fdt_pci, parse_madt, parse_mcfg, BootArch,
+    BootInfo, BootInfoError, BootSource, PciRangesError, PciRangesStatus, PciWindow, UartKind,
+    BOOTINFO_VERSION, E820_ENTRY_BYTES, FDT_MAGIC, MAX_USABLE_RAM, PVH_MEMMAP_ENTRY_BYTES,
+    X86_COM1_BASE,
 };
 
 // =====================================================================================
@@ -887,4 +888,279 @@ impl core::fmt::Write for LogString<'_> {
         self.0.push_str(s);
         Ok(())
     }
+}
+
+// =====================================================================================
+// **`KT-476c`** — `ranges` của node PCI: MMIO32/MMIO64 thật (bus → CPU), fail-closed
+// =====================================================================================
+
+/// Nối các cell big-endian thành giá trị `ranges` (mỗi phần tử = một cell 32-bit).
+fn cells(v: &[u32]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(v.len() * 4);
+    for c in v {
+        out.extend_from_slice(&c.to_be_bytes());
+    }
+    out
+}
+
+/// Một entry `ranges` PCI: space + bus (3 cell), CPU (2 cell), size (2 cell) — đúng 7 cell của
+/// QEMU `virt` (`#address-cells = <3>`, cha `#address-cells = <2>`, `#size-cells = <2>`).
+fn pci_range(space: u32, bus: u64, cpu: u64, size: u64) -> Vec<u32> {
+    vec![
+        space,
+        (bus >> 32) as u32,
+        bus as u32,
+        (cpu >> 32) as u32,
+        cpu as u32,
+        (size >> 32) as u32,
+        size as u32,
+    ]
+}
+
+/// DTB hình QEMU `virt` riscv64 có node PCI dưới `/soc`. `ranges` đặt **trước**
+/// `#address-cells`/`#size-cells` như DTB QEMU 11 thật — parser không được giả định thứ tự
+/// thuộc tính.
+fn dtb_riscv_pci(ranges: Option<&[u32]>, pci_addr_cells: u32, pci_size_cells: u32) -> Vec<u8> {
+    let mut b = FdtBuilder::new();
+    b.begin("");
+    b.prop_u32("#address-cells", 2);
+    b.prop_u32("#size-cells", 2);
+    b.prop("compatible", b"riscv-virtio\0");
+    b.begin("memory@80000000");
+    b.prop("device_type", b"memory\0");
+    b.prop("reg", &reg2(0x8000_0000, 0x0800_0000));
+    b.end();
+    b.begin("cpus");
+    b.prop_u32("#address-cells", 1);
+    b.prop_u32("#size-cells", 0);
+    b.prop_u32("timebase-frequency", 10_000_000);
+    b.begin("cpu@0");
+    b.prop("reg", &reg1(0));
+    b.prop("status", b"okay\0");
+    b.end();
+    b.end();
+    b.begin("soc");
+    b.prop_u32("#address-cells", 2);
+    b.prop_u32("#size-cells", 2);
+    b.prop("ranges", &[]);
+    b.begin("plic@c000000");
+    b.prop("compatible", b"riscv,plic0\0");
+    b.prop("reg", &reg2(0x0c00_0000, 0x0400_0000));
+    b.end();
+    b.begin("serial@10000000");
+    b.prop("compatible", b"ns16550a\0");
+    b.prop("reg", &reg2(0x1000_0000, 0x100));
+    b.end();
+    b.begin("pci@30000000");
+    if let Some(r) = ranges {
+        b.prop("ranges", &cells(r));
+    }
+    b.prop_u32("#address-cells", pci_addr_cells);
+    b.prop_u32("#size-cells", pci_size_cells);
+    b.prop("compatible", b"pci-host-ecam-generic\0");
+    b.prop("reg", &reg2(0x3000_0000, 0x1000_0000));
+    b.end();
+    b.end();
+    b.begin("chosen");
+    b.prop("stdout-path", b"/soc/serial@10000000\0");
+    b.end();
+    b.end();
+    b.finish(0)
+}
+
+fn pci_ranges_of(dtb: &[u8]) -> vifast_plat_common::bootinfo::PciRanges {
+    let (_info, pci) = parse_fdt_pci(dtb, BootArch::Riscv64).expect("DTB phải parse được");
+    pci
+}
+
+#[test]
+fn pci_ranges_doc_mmio32_va_mmio64_that() {
+    // 3 entry đúng DTB QEMU 11.1.3 (`-M virt,dumpdtb`, `-m 128M`): PIO + MMIO32 + MMIO64.
+    let mut r = Vec::new();
+    r.extend(pci_range(0x0100_0000, 0x0, 0x0300_0000, 0x1_0000));
+    r.extend(pci_range(
+        0x0200_0000,
+        0x4000_0000,
+        0x4000_0000,
+        0x4000_0000,
+    ));
+    r.extend(pci_range(
+        0x0300_0000,
+        0x4_0000_0000,
+        0x4_0000_0000,
+        0x4_0000_0000,
+    ));
+    let dtb = dtb_riscv_pci(Some(&r), 3, 2);
+    let (info, pci) = parse_fdt_pci(&dtb, BootArch::Riscv64).expect("parse được");
+    assert_eq!(info.pcie_ecam, Some(0x3000_0000));
+    assert_eq!(pci.status, PciRangesStatus::Parsed);
+    assert_eq!(
+        pci.mmio32,
+        Some(PciWindow {
+            bus: 0x4000_0000,
+            cpu: 0x4000_0000,
+            size: 0x4000_0000,
+        })
+    );
+    assert_eq!(
+        pci.mmio64,
+        Some(PciWindow {
+            bus: 0x4_0000_0000,
+            cpu: 0x4_0000_0000,
+            size: 0x4_0000_0000,
+        })
+    );
+}
+
+#[test]
+fn pci_ranges_bus_address_khac_cpu_address() {
+    // Cửa sổ PCI bus ≠ địa chỉ CPU: giá trị dùng phải là **parent** (CPU), không phải bus.
+    let r = pci_range(0x0200_0000, 0x2000_0000, 0x5000_0000, 0x1000_0000);
+    let dtb = dtb_riscv_pci(Some(&r), 3, 2);
+    let pci = pci_ranges_of(&dtb);
+    assert_eq!(pci.status, PciRangesStatus::Parsed);
+    assert_eq!(
+        pci.mmio32,
+        Some(PciWindow {
+            bus: 0x2000_0000,
+            cpu: 0x5000_0000,
+            size: 0x1000_0000,
+        })
+    );
+    assert_eq!(pci.mmio64, None, "không có entry 64-bit");
+}
+
+#[test]
+fn pci_ranges_chi_pio_khong_co_mmio() {
+    let r = pci_range(0x0100_0000, 0x0, 0x0300_0000, 0x1_0000);
+    let dtb = dtb_riscv_pci(Some(&r), 3, 2);
+    let pci = pci_ranges_of(&dtb);
+    assert_eq!(pci.status, PciRangesStatus::Parsed);
+    assert_eq!(pci.mmio32, None);
+    assert_eq!(pci.mmio64, None);
+}
+
+#[test]
+fn pci_ranges_thieu_thuoc_tinh_khong_doan() {
+    let dtb = dtb_riscv_pci(None, 3, 2);
+    let pci = pci_ranges_of(&dtb);
+    assert_eq!(pci.status, PciRangesStatus::NoRanges);
+    assert_eq!(pci.mmio32, None);
+    assert_eq!(pci.mmio64, None);
+}
+
+#[test]
+fn pci_ranges_hong_do_dai_khong_doan() {
+    // 6 cell không chia hết cho 7 ⇒ `ranges` hỏng: không đoán cửa sổ nào.
+    let r = [0x0200_0000u32, 0, 0x4000_0000, 0, 0x4000_0000, 0];
+    let dtb = dtb_riscv_pci(Some(&r), 3, 2);
+    let pci = pci_ranges_of(&dtb);
+    assert_eq!(pci.status, PciRangesStatus::Invalid(PciRangesError::Length));
+    assert_eq!(pci.mmio32, None);
+    assert_eq!(pci.mmio64, None);
+}
+
+#[test]
+fn pci_ranges_tran_dia_chi_khong_doan() {
+    let r = pci_range(0x0200_0000, 0x4000_0000, 0xffff_ffff_ffff_f000, 0x2000);
+    let dtb = dtb_riscv_pci(Some(&r), 3, 2);
+    let pci = pci_ranges_of(&dtb);
+    assert_eq!(
+        pci.status,
+        PciRangesStatus::Invalid(PciRangesError::Overflow)
+    );
+    assert_eq!(pci.mmio32, None);
+}
+
+#[test]
+fn pci_ranges_kich_thuoc_0_khong_doan() {
+    let r = pci_range(0x0200_0000, 0x4000_0000, 0x4000_0000, 0);
+    let dtb = dtb_riscv_pci(Some(&r), 3, 2);
+    let pci = pci_ranges_of(&dtb);
+    assert_eq!(pci.status, PciRangesStatus::Invalid(PciRangesError::Zero));
+    assert_eq!(pci.mmio32, None);
+}
+
+#[test]
+fn pci_ranges_trung_cua_so_khong_doan() {
+    let mut r = pci_range(0x0200_0000, 0x4000_0000, 0x4000_0000, 0x4000_0000);
+    r.extend(pci_range(
+        0x0200_0000,
+        0x8000_0000,
+        0x8000_0000,
+        0x4000_0000,
+    ));
+    let dtb = dtb_riscv_pci(Some(&r), 3, 2);
+    let pci = pci_ranges_of(&dtb);
+    assert_eq!(
+        pci.status,
+        PciRangesStatus::Invalid(PciRangesError::Duplicate)
+    );
+    assert_eq!(pci.mmio32, None);
+}
+
+#[test]
+fn pci_ranges_qua_nhieu_entry_khong_doan() {
+    let mut r = Vec::new();
+    for i in 0..9u64 {
+        r.extend(pci_range(
+            0x0200_0000,
+            0x4000_0000 + i * 0x1000_0000,
+            0x4000_0000 + i * 0x1000_0000,
+            0x1000_0000,
+        ));
+    }
+    let dtb = dtb_riscv_pci(Some(&r), 3, 2);
+    let pci = pci_ranges_of(&dtb);
+    assert_eq!(pci.status, PciRangesStatus::Invalid(PciRangesError::Count));
+    assert_eq!(pci.mmio32, None);
+}
+
+#[test]
+fn pci_ranges_qua_lon_khong_doan() {
+    let mut r = Vec::new();
+    for i in 0..10u64 {
+        r.extend(pci_range(
+            0x0200_0000,
+            0x4000_0000 + i * 0x1000_0000,
+            0x4000_0000 + i * 0x1000_0000,
+            0x1000_0000,
+        ));
+    }
+    let dtb = dtb_riscv_pci(Some(&r), 3, 2);
+    let pci = pci_ranges_of(&dtb);
+    assert_eq!(pci.status, PciRangesStatus::Invalid(PciRangesError::TooBig));
+    assert_eq!(pci.mmio32, None);
+}
+
+#[test]
+fn pci_ranges_sai_address_cells_khong_doan() {
+    // PCI cần 3 cell địa chỉ con (space/bus/offset); 2 cell ⇒ không đọc được space code.
+    let r = [0x0200_0000u32, 0, 0x4000_0000, 0, 0x4000_0000, 0, 0];
+    let dtb = dtb_riscv_pci(Some(&r), 2, 2);
+    let pci = pci_ranges_of(&dtb);
+    assert_eq!(pci.status, PciRangesStatus::Invalid(PciRangesError::Cells));
+    assert_eq!(pci.mmio32, None);
+}
+
+#[test]
+fn parse_fdt_thuong_van_bo_qua_ranges() {
+    // API cũ (`parse_fdt`) giữ nguyên hành vi: `ranges` không làm hỏng `BootInfo`.
+    let mut r = Vec::new();
+    r.extend(pci_range(
+        0x0200_0000,
+        0x4000_0000,
+        0x4000_0000,
+        0x4000_0000,
+    ));
+    r.extend(pci_range(
+        0x0300_0000,
+        0x4_0000_0000,
+        0x4_0000_0000,
+        0x4_0000_0000,
+    ));
+    let dtb = dtb_riscv_pci(Some(&r), 3, 2);
+    let info = parse_fdt(&dtb, BootArch::Riscv64).expect("DTB có ranges vẫn parse được");
+    assert_eq!(info.pcie_ecam, Some(0x3000_0000));
+    assert_eq!(info.n_harts, 1);
 }

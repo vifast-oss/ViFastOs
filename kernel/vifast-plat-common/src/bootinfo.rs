@@ -8,37 +8,35 @@
 //! mặc định nhưng **không có cách nào biết** firmware có đưa cấu hình khác hay không — và một
 //! hằng sai cho ra MMIO đọc/ghi sai mà không có lỗi biên dịch nào.
 //!
-//! Tệp này định nghĩa **một** kiểu [`BootInfo`] có phiên bản ([`BOOTINFO_VERSION`]) + hai bộ
-//! parser **thuần dữ liệu** (không asm, không MMIO, không `unsafe` — crate này
-//! `#![forbid(unsafe_code)]`):
+//! Tệp này định nghĩa **một** kiểu [`BootInfo`] có phiên bản + hai bộ parser **thuần dữ liệu**
+//! (không asm, không MMIO, không `unsafe` — crate này `#![forbid(unsafe_code)]`):
 //!
 //! - [`parse_fdt`] — FDT/DTB (QEMU `virt` riscv64/aarch64): `/memory`, `/cpus`, PLIC, GIC, UART,
 //!   `pci-host-ecam-generic`, `timebase-frequency`;
+//! - [`parse_fdt_pci`] — như trên, kèm **`ranges`** của node PCI (**`KT-476c`**): MMIO32/MMIO64
+//!   thật (bus → CPU); thiếu/hỏng `ranges` ⇒ [`PciRanges`] rỗng **có lý do** (không đoán);
 //! - [`parse_acpi`] — ACPI (x86_64): `MADT` (hart thật + LAPIC), `FADT` (checksum/PM1a), `MCFG`
 //!   (PCIe ECAM) + E820 (RAM usable).
 //!
-//! Phần **chạm bộ nhớ/MMIO** (đọc DTB ở PA, đọc `fw_cfg`) nằm ở crate arch tương ứng
-//! (`vifast-plat-{riscv64,aarch64,x86_64}::bootinfo`) — nơi duy nhất có `unsafe`, đúng D2-17.
+//! Phần **chạm bộ nhớ/MMIO** (đọc DTB ở PA, `fw_cfg`) nằm ở crate arch — nơi duy nhất có `unsafe`.
 //!
 //! # Nguồn thứ ba: `BootSource::Uefi` (D2-260)
 //!
-//! Boot stub UEFI (`v2/boot/uefi-x86_64`) chụp `GetMemoryMap` ngay trước `ExitBootServices` và
-//! bàn giao **bảng nhớ thật** — không phải ACPI, cũng không phải DTB. Vì vậy [`BootSource`] có
-//! thêm `Uefi` (`name() => "uefi"`) và [`BootInfo::validate`] **fail-closed theo nguồn**: `Uefi`
-//! chỉ đòi `n_ram > 0` + mọi vùng RAM hợp lệ (ACPI/DTB chưa parse ở bước stub), còn `Dtb`/`Acpi`
-//! giữ nguyên 100 % điều kiện nghiêm ngặt. [`BOOTINFO_VERSION`] **giữ nguyên 1**: thêm một biến
-//! thể enum không đổi ngữ nghĩa trường nào của struct.
+//! Boot stub UEFI chụp `GetMemoryMap` trước `ExitBootServices` và bàn giao **bảng nhớ thật**
+//! (không phải ACPI/DTB) ⇒ [`BootSource::Uefi`] + [`BootInfo::validate`] **fail-closed theo
+//! nguồn**: `Uefi` chỉ đòi RAM; `Dtb`/`Acpi` giữ nguyên điều kiện nghiêm ngặt.
 //!
 //! # Fail-closed có tên
 //!
-//! Mọi lỗi là một biến thể **có tên** của [`BootInfoError`]; [`BootInfoError::name`] trả mã chữ
-//! ổn định (không phải số trần) để log/runner đối chiếu được. Parser **không panic** và **không
-//! đọc ngoài biên**: mọi phép đọc đi qua [`slice`]/[`be32`]/[`le32`] đều kiểm độ dài trước.
-//! Bảng hỏng ⇒ `Err`, không có giá trị mặc định nào được dùng thay (đó là "fail-closed").
+//! Mọi lỗi là biến thể **có tên** của [`BootInfoError`] (`name()` trả mã chữ ổn định). Parser
+//! **không panic**, **không đọc ngoài biên**; bảng hỏng ⇒ `Err`, không có giá trị mặc định thay.
 
 use core::fmt;
 
+use crate::pci_ranges::{PciRangesAccumulator, RANGES_MAX};
 use crate::smp::MAX_HARTS;
+
+pub use crate::pci_ranges::{PciRanges, PciRangesError, PciRangesStatus, PciWindow};
 
 /// Phiên bản `BootInfo` (v1) — tăng khi đổi **ngữ nghĩa** trường, không chỉ thêm trường.
 pub const BOOTINFO_VERSION: u16 = 1;
@@ -410,6 +408,7 @@ fn write_opt<W: fmt::Write>(w: &mut W, name: &str, value: Option<u64>) -> fmt::R
     }
 }
 
+// ---------------------------------------------------------------------------------------------
 /// Lỗi **có tên** của `BootInfo` — `name()` trả mã chữ ổn định cho log/runner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BootInfoError {
@@ -569,6 +568,11 @@ struct Pending {
     dtype_len: usize,
     status_disabled: bool,
     timebase: Option<u32>,
+    /// **`KT-476c`** — bytes thô của `ranges`; parse lúc `finish_node` (hình học cell có thể
+    /// đứng sau `ranges` — thứ tự thuộc tính trong DTB là tuỳ ý).
+    ranges: [u8; RANGES_MAX],
+    ranges_len: usize,
+    ranges_overflow: bool,
 }
 
 impl Pending {
@@ -585,6 +589,9 @@ impl Pending {
             dtype_len: 0,
             status_disabled: false,
             timebase: None,
+            ranges: [0; RANGES_MAX],
+            ranges_len: 0,
+            ranges_overflow: false,
         }
     }
 
@@ -798,6 +805,8 @@ struct Walk {
     chosen_len: usize,
     uart: [UartCand; 4],
     n_uart: usize,
+    /// **`KT-476c`** — cửa sổ PCI đọc từ `ranges` của node `pci-host-ecam-generic`.
+    pci: PciRangesAccumulator,
 }
 
 impl Walk {
@@ -810,6 +819,7 @@ impl Walk {
             chosen_len: 0,
             uart: [UartCand::EMPTY; 4],
             n_uart: 0,
+            pci: PciRangesAccumulator::default(),
         }
     }
 
@@ -837,7 +847,12 @@ impl Walk {
         self.n_uart += 1;
     }
 
-    fn finish_node(&mut self, p: &Pending, parent_cells: CellSpec) -> Result<(), BootInfoError> {
+    fn finish_node(
+        &mut self,
+        p: &Pending,
+        own_cells: CellSpec,
+        parent_cells: CellSpec,
+    ) -> Result<(), BootInfoError> {
         match p.kind {
             NodeKind::Root => {}
             NodeKind::Cpus => {
@@ -887,10 +902,18 @@ impl Walk {
                         self.info.gic_cpu = Some(base);
                     }
                 }
-                if p.compat_has("pci-host-ecam-generic") {
+                if p.compat_has("pci-host-ecam-generic") && !p.status_disabled {
+                    // **`KT-476c`** — `reg` (ECAM) và `ranges` (MMIO) của **cùng** node PCI.
                     if let Some(base) = reg_first(reg, parent_cells)? {
                         self.info.pcie_ecam = Some(base);
                     }
+                    self.pci.commit(
+                        &p.ranges[..p.ranges_len],
+                        p.ranges_overflow,
+                        own_cells.addr,
+                        own_cells.size,
+                        parent_cells.addr,
+                    );
                 }
                 if p.compat_has("ns16550a") || p.compat_has("ns16550") {
                     if let Some(base) = reg_first(reg, parent_cells)? {
@@ -984,13 +1007,23 @@ fn apply_prop(
         }
         "timebase-frequency" => p.timebase = Some(be32(value, 0)?),
         "stdout-path" | "linux,stdout-path" => walk.set_stdout(value),
+        // **`KT-476c`** — lưu thô: `#address-cells`/`#size-cells` có thể đứng **sau** `ranges`
+        // (DTB QEMU 11 thật xếp `ranges` trước), nên chỉ parse lúc `finish_node` khi hình học
+        // cell của node đã chốt.
+        "ranges" => {
+            let n = value.len().min(RANGES_MAX);
+            p.ranges[..n].copy_from_slice(&value[..n]);
+            p.ranges_len = n;
+            p.ranges_overflow = value.len() > RANGES_MAX;
+        }
         _ => {}
     }
     Ok(())
 }
 
-/// Duyệt cây FDT một lượt, điền [`BootInfo`]. Mọi offset/token đều kiểm biên trước khi đọc.
-fn walk_fdt(fdt: &Fdt<'_>, arch: BootArch) -> Result<BootInfo, BootInfoError> {
+/// Duyệt cây FDT một lượt, điền [`BootInfo`] + cửa sổ PCI (`ranges`). Mọi offset/token đều kiểm
+/// biên trước khi đọc.
+fn walk_fdt(fdt: &Fdt<'_>, arch: BootArch) -> Result<(BootInfo, PciRanges), BootInfoError> {
     let mut walk = Walk::new(arch, fdt.boot_cpuid);
     let mut cells = [DEFAULT_CELLS; FDT_MAX_DEPTH + 1];
     let mut kinds = [NodeKind::Other; FDT_MAX_DEPTH + 1];
@@ -1020,12 +1053,13 @@ fn walk_fdt(fdt: &Fdt<'_>, arch: BootArch) -> Result<BootInfo, BootInfoError> {
                     started = true;
                 } else {
                     if let Some(parent) = pending.take() {
+                        let own_cells = cells[depth];
                         let parent_cells = if depth == 0 {
                             DEFAULT_CELLS
                         } else {
                             cells[depth - 1]
                         };
-                        walk.finish_node(&parent, parent_cells)?;
+                        walk.finish_node(&parent, own_cells, parent_cells)?;
                         finalized[depth] = true;
                     }
                     depth += 1;
@@ -1066,13 +1100,14 @@ fn walk_fdt(fdt: &Fdt<'_>, arch: BootArch) -> Result<BootInfo, BootInfoError> {
                 pending = Some(p);
             }
             FDT_END_NODE => {
+                let own_cells = cells[depth];
                 let parent_cells = if depth == 0 {
                     DEFAULT_CELLS
                 } else {
                     cells[depth - 1]
                 };
                 if let Some(p) = pending.take() {
-                    walk.finish_node(&p, parent_cells)?;
+                    walk.finish_node(&p, own_cells, parent_cells)?;
                 } else if finalized[depth] {
                     finalized[depth] = false;
                 } else {
@@ -1097,7 +1132,7 @@ fn walk_fdt(fdt: &Fdt<'_>, arch: BootArch) -> Result<BootInfo, BootInfoError> {
         }
     }
     walk.choose_uart()?;
-    Ok(walk.info)
+    Ok((walk.info, walk.pci.ranges))
 }
 
 /// Parse FDT/DTB thành [`BootInfo`] cho `arch` — **không** panic, **không** đọc ngoài biên.
@@ -1105,13 +1140,24 @@ fn walk_fdt(fdt: &Fdt<'_>, arch: BootArch) -> Result<BootInfo, BootInfoError> {
 /// Trả lỗi có tên khi: magic sai, `totalsize` vượt dữ liệu, offset/khối tràn, token lạ, chuỗi
 /// không kết thúc, thiếu `/memory`/`/cpus`, thiếu PLIC/GIC/UART/ECAM theo arch.
 pub fn parse_fdt(data: &[u8], arch: BootArch) -> Result<BootInfo, BootInfoError> {
+    Ok(parse_fdt_with_pci(data, arch)?.0)
+}
+
+/// **`KT-476c`** — như [`parse_fdt`] nhưng trả **thêm** [`PciRanges`] của node`pci-host-ecam-generic`. `ranges` thiếu/hỏng **không** làm hỏng `BootInfo`: cửa sổ tương ứng
+/// là `None` + trạng thái **có lý do** để caller in cảnh báo và dùng hằng dự phòng (fail-closed,
+/// khác "bảng hỏng ⇒ dừng boot").
+pub fn parse_fdt_pci(data: &[u8], arch: BootArch) -> Result<(BootInfo, PciRanges), BootInfoError> {
+    parse_fdt_with_pci(data, arch)
+}
+
+fn parse_fdt_with_pci(data: &[u8], arch: BootArch) -> Result<(BootInfo, PciRanges), BootInfoError> {
     if arch == BootArch::X86_64 {
         return Err(BootInfoError::BadStructure { what: "fdt-on-x86" });
     }
     let fdt = Fdt::parse(data)?;
-    let info = walk_fdt(&fdt, arch)?;
+    let (info, pci) = walk_fdt(&fdt, arch)?;
     info.validate()?;
-    Ok(info)
+    Ok((info, pci))
 }
 
 // ---------------------------------------------------------------------------------------------

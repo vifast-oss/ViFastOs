@@ -13,18 +13,20 @@
 //!
 //! 1. [`set_from_bootinfo`] ghi **nguồn** (DTB) + giá trị đọc được **trước** `mmu::init` (lúc
 //!    `satp` còn tắt) và trả **bitmask node thiếu** để ảnh in cảnh báo.
-//! 2. Mọi accessor (`ram_base`, `uart_base`, `plic_base`, `ecam_base`, `pci_mmio_base`) trả giá
-//!    trị **DTB** khi có, ngược lại **hằng số dự phòng** [`vifast_plat_common::resources`] —
-//!    fail-closed: không đoán, không suy diễn, và node thiếu **luôn** để lại bit cảnh báo.
-//! 3. PCIe `MMIO32` không có node riêng trong DTB (nó nằm trong `ranges` của node PCI); bản này
-//!    **chưa** parse `ranges` nên `MMIO32` **luôn** là hằng dự phòng + cảnh báo [`FB_PCI_MMIO`]
-//!    (nợ đã ghi trong báo cáo `KT-475`, không giả làm "đọc được").
+//! 2. Mọi accessor (`ram_base`, `uart_base`, `plic_base`, `ecam_base`, `pci_mmio_base`,
+//!    `pci_mmio64_base`) trả giá trị **DTB** khi có, ngược lại **hằng số dự phòng**
+//!    [`vifast_plat_common::resources`] — fail-closed: không đoán, không suy diễn, và node thiếu
+//!    **luôn** để lại bit cảnh báo.
+//! 3. PCIe `MMIO32`/`MMIO64` không có node riêng trong DTB (chúng nằm trong `ranges` của node
+//!    PCI) — **`KT-476c`** parse `ranges` ([`vifast_plat_common::bootinfo::PciRanges`]) và đặt cả
+//!    hai cửa sổ **trước** `mmu::init`; `ranges` thiếu/hỏng ⇒ cửa sổ tương ứng dùng hằng dự phòng
+//!    + cảnh báo [`FB_PCI_MMIO`], **không đoán**.
 //! 4. `# bootinfo:` in `source=dtb` khi `detect` thành công; cảnh báo in **tên node** + giá trị
 //!    đang dùng, không in số trần không nguồn (D2-102).
 
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use vifast_plat_common::bootinfo::BootInfo;
+use vifast_plat_common::bootinfo::{BootInfo, PciRanges, PciRangesError, PciRangesStatus};
 use vifast_plat_common::resources;
 
 /// Chưa đặt (ảnh chưa parse DTB) — mọi accessor trả hằng dự phòng.
@@ -43,7 +45,7 @@ pub const FB_UART: u32 = 1 << 1;
 pub const FB_PLIC: u32 = 1 << 2;
 /// Bit cảnh báo: PCIe ECAM không đọc được từ DTB.
 pub const FB_ECAM: u32 = 1 << 3;
-/// Bit cảnh báo: PCIe `MMIO32` (nằm trong `ranges`, chưa parse) ⇒ hằng dự phòng.
+/// Bit cảnh báo: PCIe `ranges` thiếu/hỏng (`MMIO32` hoặc `MMIO64` đang dùng hằng dự phòng).
 pub const FB_PCI_MMIO: u32 = 1 << 4;
 
 /// RAM base **dự phòng** (QEMU `virt` `-m 128M`) — chỉ dùng khi DTB không có `/memory`.
@@ -60,6 +62,31 @@ static PLIC_BASE: AtomicU64 = AtomicU64::new(0);
 static ECAM_BASE: AtomicU64 = AtomicU64::new(0);
 static PCI_MMIO_BASE: AtomicU64 = AtomicU64::new(0);
 static PCI_MMIO_BYTES: AtomicU64 = AtomicU64::new(0);
+static PCI_MMIO64_BASE: AtomicU64 = AtomicU64::new(0);
+static PCI_MMIO64_BYTES: AtomicU64 = AtomicU64::new(0);
+
+// **`KT-476c`** — trạng thái `ranges` của node PCI, mã hoá thành số để không cần `unsafe`/`static
+// mut`: bit 0 = cửa sổ 32 đang dùng hằng dự phòng, bit 1 = cửa sổ 64 đang dùng hằng dự phòng.
+static PCI_FB: AtomicU32 = AtomicU32::new(0b11);
+/// Trạng thái parse (`PCI_ST_*`).
+static PCI_STATUS: AtomicU32 = AtomicU32::new(0);
+/// Lý do hỏng (`PCI_REASON_*`).
+static PCI_REASON: AtomicU32 = AtomicU32::new(0);
+
+const PCI_ST_NO_NODE: u32 = 1;
+const PCI_ST_NO_RANGES: u32 = 2;
+const PCI_ST_PARSED: u32 = 3;
+const PCI_ST_INVALID: u32 = 4;
+
+const PCI_REASON_NONE: u32 = 0;
+const PCI_REASON_CELLS: u32 = 1;
+const PCI_REASON_LENGTH: u32 = 2;
+const PCI_REASON_COUNT: u32 = 3;
+const PCI_REASON_ZERO: u32 = 4;
+const PCI_REASON_OVERFLOW: u32 = 5;
+const PCI_REASON_DUPLICATE: u32 = 6;
+const PCI_REASON_TOO_BIG: u32 = 7;
+const PCI_REASON_MULTI: u32 = 8;
 
 /// Ghi cấu hình nền tảng từ `BootInfo` đã parse; trả **bitmask node thiếu** ([`FB_*`]).
 ///
@@ -95,16 +122,80 @@ pub fn set_from_bootinfo(info: &BootInfo) -> u32 {
         Some(base) => ECAM_BASE.store(base, Ordering::Release),
         None => fb |= FB_ECAM,
     }
-    // `MMIO32` nằm trong `ranges` của node PCI — **chưa** parse (nợ `KT-475`) ⇒ luôn cảnh báo.
+    // **`KT-476c`** — PCIe `MMIO32`/`MMIO64` nằm trong `ranges` của node PCI, do
+    // [`set_pci_ranges`] đặt **ngay sau** lời gọi này. Ở đây đặt **dự phòng + cảnh báo** để
+    // fail-closed nếu ai quên gọi `set_pci_ranges` (không bao giờ mặc định "đọc được").
     fb |= FB_PCI_MMIO;
     PCI_MMIO_BASE.store(resources::PCI_MMIO32.base, Ordering::Release);
     PCI_MMIO_BYTES.store(resources::PCI_MMIO32.size, Ordering::Release);
+    PCI_MMIO64_BASE.store(resources::PCI_MMIO64.base, Ordering::Release);
+    PCI_MMIO64_BYTES.store(resources::PCI_MMIO64.size, Ordering::Release);
     FALLBACK.store(fb, Ordering::Release);
-    // Nguồn của **năm giá trị in trong dòng `# bootinfo: source=…`** là DTB khi parser thành công:
-    // RAM/UART/PLIC/ECAM đều đọc từ cây; riêng PCIe `MMIO32` không có node riêng (`ranges`) nên
-    // nó có cảnh báo **riêng** ([`FB_PCI_MMIO`]) — không làm sai nguồn của dòng compact.
+    // Nguồn của **năm giá trị in trong dòng compact `# bootinfo: source=…`** là DTB khi parser
+    // thành công: RAM/UART/PLIC/ECAM đọc từ cây. PCIe `ranges` (MMIO32/64) có **dòng riêng** và
+    // cảnh báo riêng ([`FB_PCI_MMIO`]) nên không làm sai nguồn của dòng compact.
     SOURCE.store(SRC_DTB, Ordering::Release);
     fb
+}
+
+/// **`KT-476c`** — đặt cửa sổ PCIe từ `ranges` của node PCI; gọi **ngay sau**
+/// [`set_from_bootinfo`] và **trước** `mmu::init` (BAR driver đọc giá trị này).
+///
+/// Cửa sổ nào có giá trị DTB hợp lệ ⇒ dùng giá trị ấy và **xoá** cảnh báo tương ứng; `None` ⇒
+/// giữ hằng dự phòng + bật cảnh báo [`FB_PCI_MMIO`]. Không nhánh nào suy ra giá trị: `ranges`
+/// thiếu/hỏng chỉ làm cảnh báo mạnh hơn, đúng "fail-closed, không đoán".
+pub fn set_pci_ranges(ranges: &PciRanges) {
+    let mut fb = 0u32;
+    match ranges.mmio32 {
+        Some(w) if w.size > 0 && w.cpu.checked_add(w.size).is_some() => {
+            PCI_MMIO_BASE.store(w.cpu, Ordering::Release);
+            PCI_MMIO_BYTES.store(w.size, Ordering::Release);
+        }
+        _ => {
+            fb |= 1;
+            PCI_MMIO_BASE.store(resources::PCI_MMIO32.base, Ordering::Release);
+            PCI_MMIO_BYTES.store(resources::PCI_MMIO32.size, Ordering::Release);
+        }
+    }
+    match ranges.mmio64 {
+        Some(w) if w.size > 0 && w.cpu.checked_add(w.size).is_some() => {
+            PCI_MMIO64_BASE.store(w.cpu, Ordering::Release);
+            PCI_MMIO64_BYTES.store(w.size, Ordering::Release);
+        }
+        _ => {
+            fb |= 2;
+            PCI_MMIO64_BASE.store(resources::PCI_MMIO64.base, Ordering::Release);
+            PCI_MMIO64_BYTES.store(resources::PCI_MMIO64.size, Ordering::Release);
+        }
+    }
+    PCI_FB.store(fb, Ordering::Release);
+    let (status, reason) = match ranges.status {
+        PciRangesStatus::NoPciNode => (PCI_ST_NO_NODE, PCI_REASON_NONE),
+        PciRangesStatus::NoRanges => (PCI_ST_NO_RANGES, PCI_REASON_NONE),
+        PciRangesStatus::Parsed => (PCI_ST_PARSED, PCI_REASON_NONE),
+        PciRangesStatus::Invalid(e) => (PCI_ST_INVALID, reason_code(e)),
+    };
+    PCI_STATUS.store(status, Ordering::Release);
+    PCI_REASON.store(reason, Ordering::Release);
+    let mut mask = FALLBACK.load(Ordering::Acquire) & !FB_PCI_MMIO;
+    if fb != 0 {
+        mask |= FB_PCI_MMIO;
+    }
+    FALLBACK.store(mask, Ordering::Release);
+}
+
+/// Mã lý do hỏng của `ranges` (khớp [`PciRangesError::name`]).
+const fn reason_code(e: PciRangesError) -> u32 {
+    match e {
+        PciRangesError::Cells => PCI_REASON_CELLS,
+        PciRangesError::Length => PCI_REASON_LENGTH,
+        PciRangesError::Count => PCI_REASON_COUNT,
+        PciRangesError::Zero => PCI_REASON_ZERO,
+        PciRangesError::Overflow => PCI_REASON_OVERFLOW,
+        PciRangesError::Duplicate => PCI_REASON_DUPLICATE,
+        PciRangesError::TooBig => PCI_REASON_TOO_BIG,
+        PciRangesError::Multi => PCI_REASON_MULTI,
+    }
 }
 
 /// Nguồn cấu hình đang dùng ([`SRC_UNSET`]/[`SRC_DTB`]/[`SRC_CONST`]).
@@ -166,7 +257,7 @@ pub fn ecam_base() -> u64 {
     cell(&ECAM_BASE, resources::PCI_ECAM.base)
 }
 
-/// Base cửa sổ MMIO 32-bit của PCIe (hiện là hằng dự phòng + cảnh báo — xem đầu tệp).
+/// Base cửa sổ MMIO 32-bit của PCIe (`ranges` của node PCI; hằng dự phòng khi thiếu/hỏng).
 pub fn pci_mmio_base() -> u64 {
     cell(&PCI_MMIO_BASE, resources::PCI_MMIO32.base)
 }
@@ -174,6 +265,62 @@ pub fn pci_mmio_base() -> u64 {
 /// Cỡ cửa sổ MMIO 32-bit của PCIe.
 pub fn pci_mmio_bytes() -> u64 {
     cell(&PCI_MMIO_BYTES, resources::PCI_MMIO32.size)
+}
+
+/// **`KT-476c`** — base cửa sổ MMIO 64-bit của PCIe (`ranges`, entry space code `0b11`).
+pub fn pci_mmio64_base() -> u64 {
+    cell(&PCI_MMIO64_BASE, resources::PCI_MMIO64.base)
+}
+
+/// Cỡ cửa sổ MMIO 64-bit của PCIe.
+pub fn pci_mmio64_bytes() -> u64 {
+    cell(&PCI_MMIO64_BYTES, resources::PCI_MMIO64.size)
+}
+
+/// Nguồn của **hai** cửa sổ PCI: `dtb` ⇔ cả hai đọc từ `ranges`; `const` ⇔ ít nhất một cửa sổ
+/// đang dùng hằng dự phòng (in ở dòng `# bootinfo: pci_mmio32=… pci_mmio64=… source=…`).
+pub fn pci_source_name() -> &'static str {
+    if PCI_FB.load(Ordering::Acquire) == 0 {
+        "dtb"
+    } else {
+        "const"
+    }
+}
+
+/// `true` ⇔ cửa sổ MMIO 32-bit đọc từ DTB (không phải hằng dự phòng).
+pub fn pci_mmio32_from_dtb() -> bool {
+    PCI_FB.load(Ordering::Acquire) & 1 == 0
+}
+
+/// `true` ⇔ cửa sổ MMIO 64-bit đọc từ DTB (không phải hằng dự phòng).
+pub fn pci_mmio64_from_dtb() -> bool {
+    PCI_FB.load(Ordering::Acquire) & 2 == 0
+}
+
+/// Tên trạng thái parse `ranges` (`no-node`/`no-ranges`/`parsed`/`invalid`).
+pub fn pci_status_name() -> &'static str {
+    match PCI_STATUS.load(Ordering::Acquire) {
+        PCI_ST_NO_NODE => "no-node",
+        PCI_ST_NO_RANGES => "no-ranges",
+        PCI_ST_PARSED => "parsed",
+        PCI_ST_INVALID => "invalid",
+        _ => "unset",
+    }
+}
+
+/// Mã lý do `ranges` hỏng (`ranges-length`, …); `""` khi không hỏng/không áp dụng.
+pub fn pci_reason_name() -> &'static str {
+    match PCI_REASON.load(Ordering::Acquire) {
+        PCI_REASON_CELLS => "ranges-cells",
+        PCI_REASON_LENGTH => "ranges-length",
+        PCI_REASON_COUNT => "ranges-count",
+        PCI_REASON_ZERO => "ranges-zero",
+        PCI_REASON_OVERFLOW => "ranges-overflow",
+        PCI_REASON_DUPLICATE => "ranges-duplicate",
+        PCI_REASON_TOO_BIG => "ranges-too-big",
+        PCI_REASON_MULTI => "pci-multi",
+        _ => "",
+    }
 }
 
 /// `true` ⇔ `pa` thuộc RAM thật đã đặt (dùng cho kiểm biên trước khi tạo alias physmap).
