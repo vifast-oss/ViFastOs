@@ -1057,7 +1057,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 // tiếp; đây là nhánh chứng minh tiến trình `loop {}` không treo được OS.
                 Some(Stop::Preempt) => {}
                 // **`KT-677` (P1-2)** — shell chặn ở bất kỳ khoá chờ nào là nghỉ; `None` vẫn lỗi.
-                Some(Stop::Blocked(_)) | None
+                Some(Stop::Blocked(_))
                     if idx == T_SHELL && (svc.execs > 0 || cfg!(feature = "profile-general")) => {}
                 Some(Stop::Halt { .. }) | Some(Stop::Blocked(_)) => {
                     fail(platform, "tac vu dung ngoai y muon")
