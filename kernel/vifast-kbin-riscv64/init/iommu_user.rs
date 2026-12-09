@@ -18,8 +18,8 @@
 //! |---|---|---|
 //! | 0 | `Untyped` **RAM** (16 KiB) — nguồn `Retype(Frame, 12)` | `RIGHTS_ALL` |
 //! | 1 | **trống** — đích `Retype(Frame, 12)` (chương trình tự tạo `Frame` của nó) | — |
-//! | 2 | `IOSpace` — rig kernel tạo (`Untyped.Retype` từ U-mode **chỉ** cho `Frame`/`PageTable`/
-//!   `VSpace`, `vifast-core::invoke::retype_target`; quyết định của core, **không** đổi ở đây) | `RIGHTS_ALL` |
+//! | 2 | `IOSpace` — rig kernel tạo (ảnh này **giữ** đường `KT-451`; `KT-456` đã mở
+//!   `Untyped.Retype(IOSpace)` cho U-mode ở ảnh sản phẩm `product-general`) | `RIGHTS_ALL` |
 //!
 //! `a0` của `_start` = **BDF nén** của `virtio-rng` (thiết bị DMA sau IOMMU) — rig quét ECAM
 //! (`iommu::find_rng_bdf`) rồi truyền qua `user::enter(loaded, bdf)`. Chương trình **không** tự

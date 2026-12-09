@@ -446,6 +446,35 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
             }
             Err(why) => fail(platform, why.reason()),
         };
+    // **`KT-456`** (`D2-321` Đợt 3a) — **khởi tạo virtio-iommu** **sau** khi xong mọi `pci::init_for` (BAR): driver
+    // `fs_qemu` U-mode sẽ tự `Retype(IOSpace)` → `IOSpace.Attach(bdf blk)` → `Frame.MapIo(iova ≠
+    // pa)` (năm pha của `plat-riscv64::iommu_user`), nên bảng IOVA của thiết bị phải sẵn sàng
+    // **trước** lượt U-mode đầu tiên. Vắng `-device virtio-iommu-pci` là **đường bình thường**:
+    // in `ok=0` rồi chạy tiếp, driver giữ `IOVA = PA` (0 hành vi đổi so với trước `KT-456`).
+    #[cfg(feature = "iommu")]
+    {
+        let mut w = PlatformWriter(platform);
+        match vifast_plat_riscv64::iommu::init() {
+            Ok(report) => {
+                let _ = writeln!(
+                    w,
+                    "# product iommu: bdf=0x{:x} bar=0x{:x} device=0x{:x} granule=0x{:x} status=0x{:x} ok=1",
+                    report.iommu_bdf,
+                    report.iommu_bar,
+                    report.iommu_device,
+                    report.page_size_mask,
+                    report.status
+                );
+            }
+            Err(error) => {
+                let _ = writeln!(
+                    w,
+                    "# product iommu: no device err={} ok=0 (DMA khong duoc bao ve, IOVA = PA)",
+                    error.name()
+                );
+            }
+        }
+    }
 
     // **`KT-421c`** — nguồn nhớ **riêng** của netsrv: `Untyped` RAM 8 MiB căn 2 MiB (ảnh ~76 KiB
     // + stack 32 KiB **không vừa** arena `U0` 96 KiB dùng chung: `Obj(NotEnoughMemory)`), đặt cap
