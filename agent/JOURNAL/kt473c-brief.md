@@ -26,3 +26,10 @@ Nguồn: recon `kt473a-design` §4–§5 + `D2-324`. Ngân sách **2,5 h**.
 
 ## Bàn giao
 stage (hook chặn commit) + báo T0 nguyên văn, số liệu `u_harts/switch/refuse` ở 3 cấu hình, log runner, rủi ro.
+
+## BỔ SUNG (từ `KT-473b`, 2026-12-09 19:10) — bắt buộc xử lý trong `KT-473c`
+- **`SYSCALL_TCB/NR/ARGS/ACTION` vẫn là scratch TOÀN CỤC** (chỉ `SYSCALL_SAVED_SP` đã per-hart ở `KT-473b`).
+  Hai hart cùng dispatch sẽ đè nhau ⇒ **phải per-hart hoá** (hoặc cấm dispatch song song bằng cách chỉ để hart chạy U-mode luân phiên — nhưng DoD cần `u_harts>=2` nên phải per-hart).
+- **`RANGE_SLOTS`** (bảng dải VA 6 ô) vẫn **chung** ⇒ tác vụ song song cần ô khác nhau hoặc bảng per-hart.
+- `# trap: hart=` đã đúng trên `-smp 4` kể cả hart boot 1/2/3 (đã chứng minh ở b), nên `pick_and_run(hart)` có thể tin `tp`/frame.
+- `.perhart` = 23.520 B; đừng khai lại section; `init_perhart` sentinel đã có (giữ nguyên).
