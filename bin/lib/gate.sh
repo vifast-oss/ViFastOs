@@ -187,7 +187,7 @@ do_gate_fast() {
     # ảnh `product-smp` (`u_harts>=2`, `switch>=1`, `refuse=0`, `# tlb: acks>0 timeouts=0`) +
     # ca âm `single-hart` phải đỏ ở `u_harts>=2`. Cùng làn `sau6` (mở QEMU), đăng ký **cuối**
     # để nếu runner kết thúc bằng ảnh ca âm thì không bước nào sau còn dùng ảnh đó.
-    lane_step sau6 93 "QEMU product-smp (KT-473c)" step_product_smp
+    lane_step sau6 94 "QEMU product-smp (KT-473c)" step_product_smp
     lane_step C 64 "selftest validator gpu (KT-263)" step_gpu_red
     lane_step B 66 "selftest soak aarch64 (KT-265)" step_a64_soak_selfcheck
     lane_step D 67 "selftest budget aarch64 (KT-265)" step_a64_budget
