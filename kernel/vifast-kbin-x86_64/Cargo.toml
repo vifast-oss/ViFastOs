@@ -25,7 +25,22 @@ description = "Ảnh boot x86_64 K5' bước 1 (KT-257): multiboot2 + PVH note +
 name = "vifast-kbin-x86_64"
 path = "src/main.rs"
 
+# **KT-461** — bin **riêng** cho đường UEFI: `main.rs` giữ nguyên 100 % đường `-kernel`
+# (Multiboot2/PVH + `_start` 32-bit); bin này là ảnh ELF64 `ET_EXEC` liên kết ở `0x0040_0000`
+# (`linker-uefi.ld`) với entry `_uefi_entry` — **cấm** nhảy `_start` 32-bit sau `ExitBootServices`.
+[[bin]]
+name = "vifast-kbin-x86_64-uefi"
+path = "src/uefi_main.rs"
+required-features = ["uefi-entry"]
+test = false
+bench = false
+
 [features]
+# **KT-461** (`D2-318`/`D2-321`/`D2-323`) — ảnh **kernel UEFI 64-bit Long Mode** nạp bởi
+# `boot/uefi-x86_64` (`EM_X86_64`, `linker-uefi.ld` base `0x0040_0000`, entry `_uefi_entry` qua
+# `sysv64` với `rdi = handoff_pa`). Feature này bật bin riêng `vifast-kbin-x86_64-uefi` và đổi
+# build script sang linker script UEFI; ảnh sản phẩm/ktest của đường `-kernel` **không đổi**.
+uefi-entry = ["dep:vifast-plat-common"]
 # **KT-403 r2 (D2-259)** — mọi đột biến `mut-*` do `v2/test/mutants.toml` điều khiển:
 # công cụ lật cfg trên **bản sao** của cây; **KHÔNG** khai báo feature `mut-*` ở đây nữa.
 # **KT-340a** (D2-08): bật harness/TAP cho **ảnh kiểm** `vifast-kbin-ktest-x86_64`. Ảnh sản phẩm

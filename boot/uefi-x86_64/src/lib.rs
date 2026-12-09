@@ -39,7 +39,12 @@ pub mod bootinfo;
 
 pub mod console;
 pub mod efi;
+/// **KT-461** — parser ELF64 thuần (host-testable) cho ảnh kernel nạp từ ESP.
+pub mod elf;
 pub mod handoff;
+/// **KT-461** — nạp `\EFI\VIFAST\KERNEL.ELF` bằng `EFI_SIMPLE_FILE_SYSTEM_PROTOCOL` rồi cấp
+/// trang đúng `p_paddr` + chép `PT_LOAD`.
+pub mod loader;
 pub mod memmap;
 
 /// Dựng **`BootInfo` v1 nguồn `Uefi`** (D2-260) từ bảng nhớ đã kiểm — dùng chung cho ảnh `.efi`

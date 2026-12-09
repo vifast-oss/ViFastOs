@@ -112,7 +112,7 @@ pub fn inb(port: u16) -> u8 {
 
 /// Ghi một dword ra cổng I/O 32-bit (`out dx, eax`) — **KT-274**: `CONFIG_ADDRESS` `0xCF8`.
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
-pub(crate) fn outl(port: u16, value: u32) {
+pub fn outl(port: u16, value: u32) {
     // SAFETY: `out` chỉ ghi cổng I/O; `nomem`/`nostack` đúng vì không đụng bộ nhớ/stack.
     unsafe {
         asm!(

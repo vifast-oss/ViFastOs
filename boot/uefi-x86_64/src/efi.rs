@@ -18,6 +18,154 @@ pub const EFI_SUCCESS: EfiStatus = 0;
 pub const EFI_BUFFER_TOO_SMALL: EfiStatus = 0x8000_0000_0000_0005;
 /// `EFI_INVALID_PARAMETER` = `EFIERR(2)` — `ExitBootServices` trả mã này khi `MapKey` cũ.
 pub const EFI_INVALID_PARAMETER: EfiStatus = 0x8000_0000_0000_0002;
+/// `EFI_NOT_FOUND` = `EFIERR(14)` — không có protocol/địa chỉ yêu cầu (`AllocateAddress`).
+pub const EFI_NOT_FOUND: EfiStatus = 0x8000_0000_0000_000e;
+/// `EFI_OUT_OF_RESOURCES` = `EFIERR(9)` — hết RAM cho `AllocatePages`.
+pub const EFI_OUT_OF_RESOURCES: EfiStatus = 0x8000_0000_0000_0009;
+/// `EFI_DEVICE_ERROR` = `EFIERR(7)` — lỗi thiết bị/đọc đĩa.
+pub const EFI_DEVICE_ERROR: EfiStatus = 0x8000_0000_0000_0007;
+
+// ---------------------------------------------------------------------------------------------
+// **KT-461** — phân bổ trang + protocol nạp kernel từ ESP
+// ---------------------------------------------------------------------------------------------
+
+/// `EFI_ALLOCATE_TYPE` — `AllocateAnyPages` (firmware chọn địa chỉ).
+pub const ALLOCATE_ANY_PAGES: u32 = 0;
+/// `EFI_ALLOCATE_TYPE` — `AllocateAddress` (ta chỉ định địa chỉ; kernel liên kết tuyệt đối).
+pub const ALLOCATE_ADDRESS: u32 = 2;
+
+/// `EFI_MEMORY_TYPE` — `EfiReservedMemoryType`: trang bàn giao phải sống sót qua
+/// `ExitBootServices` (không nằm trong vùng loader được nhả).
+pub const EFI_RESERVED_MEMORY_TYPE: u32 = 0;
+/// `EFI_MEMORY_TYPE` — `EfiLoaderCode`: trang mã kernel đã nạp (thực thi được sau EBS, và
+/// không bị firmware coi là dữ liệu NX).
+pub const EFI_LOADER_CODE: u32 = 1;
+/// `EFI_MEMORY_TYPE` — `EfiConventionalMemory` (RAM tự do; dùng để đối chiếu bảng nhớ).
+pub const EFI_CONVENTIONAL_MEMORY: u32 = 7;
+
+/// `EFI_LOADED_IMAGE_PROTOCOL` GUID `5B1B31A1-9562-11d2-8E3F-00A0C969723B` — `ImageHandle` của
+/// ảnh `.efi`, cho ta `DeviceHandle` của ESP.
+pub const LOADED_IMAGE_PROTOCOL_GUID: [u8; 16] = [
+    0xa1, 0x31, 0x1b, 0x5b, 0x62, 0x95, 0xd2, 0x11, 0x8e, 0x3f, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b,
+];
+/// `EFI_SIMPLE_FILE_SYSTEM_PROTOCOL` GUID `964E5B22-6459-11d2-8E39-00A0C969723B` — protocol mở
+/// volume của ESP.
+pub const SIMPLE_FILE_SYSTEM_PROTOCOL_GUID: [u8; 16] = [
+    0x22, 0x5b, 0x4e, 0x96, 0x59, 0x64, 0xd2, 0x11, 0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b,
+];
+/// `EFI_FILE_INFO` GUID `09576E92-6D3F-11d2-8E39-00A0C969723B` — `EFI_FILE_PROTOCOL::GetInfo`.
+pub const FILE_INFO_GUID: [u8; 16] = [
+    0x92, 0x6e, 0x57, 0x09, 0x3f, 0x6d, 0xd2, 0x11, 0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b,
+];
+
+/// `EFI_FILE_MODE_READ` — chế độ mở tệp chỉ đọc.
+pub const EFI_FILE_MODE_READ: u64 = 0x0000_0000_0000_0001;
+
+/// `EFI_LOADED_IMAGE_PROTOCOL` (UEFI 2.10 §9.2) — chỉ cần `DeviceHandle`; các trường còn lại
+/// giữ đúng offset để struct không lệch ABI (test host khoá `offset_of`).
+#[repr(C)]
+pub struct LoadedImageProtocol {
+    /// Phiên bản protocol (`0x1000` với UEFI 2.x).
+    pub revision: u32,
+    /// Đệm ABI (giữ `ParentHandle` căn 8).
+    pub _pad0: u32,
+    /// `EFI_HANDLE` của ảnh cha (0 với ảnh do BDS nạp).
+    pub parent_handle: usize,
+    /// `EFI_SYSTEM_TABLE`.
+    pub system_table: *mut c_void,
+    /// `EFI_HANDLE` thiết bị chứa ảnh — chính là handle có `SimpleFileSystem` của ESP.
+    pub device_handle: usize,
+    /// `EFI_DEVICE_PATH_PROTOCOL` của ảnh.
+    pub file_path: *mut c_void,
+    /// Dành riêng (0).
+    pub reserved: usize,
+    /// Kích thước `LoadOptions` (byte).
+    pub load_options_size: u32,
+    /// Đệm ABI.
+    pub _pad1: u32,
+    /// `LoadOptions` (có thể null).
+    pub load_options: *mut c_void,
+    /// Địa chỉ nạp ảnh `.efi`.
+    pub image_base: *mut c_void,
+    /// Kích thước ảnh `.efi`.
+    pub image_size: u64,
+    /// `EFI_MEMORY_TYPE` của mã ảnh.
+    pub image_code_type: u32,
+    /// Đệm ABI.
+    pub _pad2: u32,
+    /// `EFI_MEMORY_TYPE` của dữ liệu ảnh.
+    pub image_data_type: u32,
+    /// Đệm ABI.
+    pub _pad3: u32,
+    /// `Unload` (không dùng).
+    pub unload: usize,
+}
+
+/// `EFI_SIMPLE_FILE_SYSTEM_PROTOCOL` (UEFI 2.10 §13.4) — chỉ `OpenVolume`.
+#[repr(C)]
+pub struct SimpleFileSystemProtocol {
+    /// Phiên bản protocol (`0x10000`).
+    pub revision: u32,
+    /// Đệm ABI (con trỏ căn 8).
+    pub _pad0: u32,
+    /// `OpenVolume(This, &Root)` — mở volume gốc của ESP.
+    pub open_volume:
+        extern "efiapi" fn(*mut SimpleFileSystemProtocol, *mut *mut FileProtocol) -> EfiStatus,
+}
+
+/// `EFI_FILE_PROTOCOL` (UEFI 2.10 §13.5) — các hàm ta dùng: `Open`/`Close`/`Read`/`GetInfo`.
+///
+/// Struct chỉ khai tới `Flush` (phần `OpenEx`/`ReadEx` của UEFI 2.10 ở sau, không dùng) — mọi
+/// offset phía trước giữ nguyên đặc tả.
+#[repr(C)]
+pub struct FileProtocol {
+    /// Phiên bản protocol (`0x10000`).
+    pub revision: u64,
+    /// `Open(This, &NewHandle, FileName, OpenMode, Attributes)`.
+    pub open: extern "efiapi" fn(
+        *mut FileProtocol,
+        *mut *mut FileProtocol,
+        *const u16,
+        u64,
+        u64,
+    ) -> EfiStatus,
+    /// `Close(This)`.
+    pub close: extern "efiapi" fn(*mut FileProtocol) -> EfiStatus,
+    /// `Delete` (không dùng).
+    pub delete: usize,
+    /// `Read(This, &BufferSize, Buffer)`.
+    pub read: extern "efiapi" fn(*mut FileProtocol, *mut usize, *mut c_void) -> EfiStatus,
+    /// `Write` (không dùng).
+    pub write: usize,
+    /// `GetPosition` (không dùng).
+    pub get_position: usize,
+    /// `SetPosition` (không dùng).
+    pub set_position: usize,
+    /// `GetInfo(This, InformationType, &BufferSize, Buffer)`.
+    pub get_info: extern "efiapi" fn(
+        *mut FileProtocol,
+        *const [u8; 16],
+        *mut usize,
+        *mut c_void,
+    ) -> EfiStatus,
+    /// `SetInfo` (không dùng).
+    pub set_info: usize,
+    /// `Flush` (không dùng).
+    pub flush: usize,
+}
+
+/// Phần đầu `EFI_FILE_INFO` (UEFI 2.10 §13.5.9) — chỉ cần `FileSize`; buffer `GetInfo` phải đủ
+/// lớn cho cả `FileName`, nên ta dùng đệm 1 KiB và chỉ đọc hai trường đầu.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FileInfoHeader {
+    /// `sizeof(EFI_FILE_INFO)` + tên tệp (firmware điền).
+    pub size: u64,
+    /// Kích thước tệp (byte).
+    pub file_size: u64,
+    /// Kích thước vật lý trên đĩa (byte).
+    pub physical_size: u64,
+}
 
 /// `EFI_TABLE_HEADER` (24 byte).
 #[repr(C)]
@@ -142,8 +290,8 @@ pub struct BootServices {
     pub raise_tpl: usize,
     /// RestoreTPL.
     pub restore_tpl: usize,
-    /// AllocatePages.
-    pub allocate_pages: usize,
+    /// `AllocatePages(Type, MemoryType, Pages, &Memory)` — **KT-461** nạp `PT_LOAD`.
+    pub allocate_pages: extern "efiapi" fn(u32, u32, usize, *mut u64) -> EfiStatus,
     /// FreePages.
     pub free_pages: usize,
     /// `GetMemoryMap(MapSize, Map, MapKey, DescriptorSize, DescriptorVersion)`.
@@ -176,8 +324,8 @@ pub struct BootServices {
     pub reinstall_protocol_interface: usize,
     /// UninstallProtocolInterface.
     pub uninstall_protocol_interface: usize,
-    /// HandleProtocol.
-    pub handle_protocol: usize,
+    /// `HandleProtocol(Handle, Protocol, &Interface)` — **KT-461** lấy `LoadedImage`/`SimpleFS`.
+    pub handle_protocol: extern "efiapi" fn(usize, *const [u8; 16], *mut *mut c_void) -> EfiStatus,
     /// Reserved (ABI).
     pub reserved: usize,
     /// RegisterProtocolNotify.
