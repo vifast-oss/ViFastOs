@@ -754,14 +754,6 @@ check_boot_log() {
         bad=1
     }
 
-    # **`KT-458`** — hai ca âm: thiếu dòng `ok 39` (hợp đồng TAP mới có răng) và mất
-    # `grant_cli=1` (cap nhận mất `RIGHT_GRANT` ⇒ dòng bằng chứng của mốc 3 phải ĐỎ).
-    grep -v -x -F 'ok 39 - ns: register lookup cap + ipc' "$good" >"$tmp/n39.log" || true
-    neg "thiếu 'ok 39 - ns: register lookup cap + ipc'" "$tmp/n39.log"
-
-    sed 's/ grant_cli=1 / grant_cli=0 /' "$good" >"$tmp/g39.log" || true
-    neg "cap client mất RIGHT_GRANT (grant_cli=0)" "$tmp/g39.log"
-
     # (6) không PANIC nào (in cả dòng thụt đầu dòng — fail-closed).
     n="$(grep -cE '^[[:space:]]*PANIC' "$log" || true)"
     [ "${n:-0}" -eq 0 ] || {
@@ -1045,6 +1037,14 @@ SH
 
     sed 's/acks=3 /acks=2 /' "$good" >"$tmp/m.log" || true
     neg "shootdown thiếu ack (acks=2)" "$tmp/m.log"
+
+    # **`KT-458`** — hai ca âm: thiếu dòng `ok 39` (hợp đồng TAP mới có răng) và mất
+    # `grant_cli=1` (cap nhận mất `RIGHT_GRANT` ⇒ dòng bằng chứng của mốc 3 phải ĐỎ).
+    grep -v -x -F 'ok 39 - ns: register lookup cap + ipc' "$good" >"$tmp/n39.log" || true
+    neg "thiếu 'ok 39 - ns: register lookup cap + ipc'" "$tmp/n39.log"
+
+    sed 's/ grant_cli=1 / grant_cli=0 /' "$good" >"$tmp/g39.log" || true
+    neg "cap client mất RIGHT_GRANT (grant_cli=0)" "$tmp/g39.log"
 
     # **KT-269** — ba ca âm cho bất biến U-mode (chỉ **thêm** kiểm, không bỏ kiểm cũ).
     grep -v -F '# umode: el0 ran ' "$good" >"$tmp/n.log" || true
