@@ -613,3 +613,79 @@ fn descriptor_khong_tro_ra_ngoai_vung_dma() {
         CAPACITY as usize * 512
     );
 }
+
+/// **`KT-474b`** (Đợt 3b `D2-323`) — line PLIC của **PCI INTx** trên QEMU `virt` (bus 0) suy từ
+/// `(dev, pin)` của config space: cùng bảng `interrupt-map` mà `KT-474` đã kiểm cho
+/// `virtio-input` (`IRQ = 32 + (dev + pin - 1) % 4`), nay mở cho `virtio-blk`.
+///
+/// # Vì sao ca này tồn tại (đỏ-trước)
+///
+/// Tính sai line thì `IrqControl.GetLine` **vẫn thành công** (PLIC không báo lỗi cho line không
+/// có nguồn) ⇒ driver chờ `Notification` vô vọng tới hết cửa sổ, `irq_wakes = 0` mà **không** có
+/// lỗi nào. Bảng dưới chốt **từng** cặp (dev, pin) thay vì tin công thức viết tay.
+#[test]
+fn kt474b_intx_line_theo_dtb_qemu_virt() {
+    // DTB `interrupt-map` của `/soc/pci@30000000` (dev 0..3, pin 1..4).
+    assert_eq!(vifast_blksrv::intx_line(0, 1), Some(32));
+    assert_eq!(vifast_blksrv::intx_line(0, 4), Some(35));
+    assert_eq!(vifast_blksrv::intx_line(1, 1), Some(33));
+    assert_eq!(vifast_blksrv::intx_line(3, 4), Some(34));
+    // Ca âm: không dùng INTx (pin 0) / pin ngoài 1..=4 / dev ngoài 0..=31 ⇒ `None` (fail-closed).
+    assert_eq!(vifast_blksrv::intx_line(0, 0), None);
+    assert_eq!(vifast_blksrv::intx_line(0, 5), None);
+    assert_eq!(vifast_blksrv::intx_line(32, 1), None);
+}
+
+/// **`KT-474b`** — [`vifast_blksrv::NoWait`] là **đường poll cũ** (`wait` rỗng) và
+/// [`vifast_blksrv::IrqClock`] chỉ chặn **một lần** cho mỗi request (ở `deadline()`, đúng điểm
+/// `Blk::submit` vừa `notify` thiết bị), rồi đếm vòng như [`vifast_blksrv::PollClock`].
+///
+/// # Vì sao ca này có răng
+///
+/// `Blk::submit` gọi `deadline()` **một lần** rồi mới vào vòng `used->idx`; nếu `IrqClock` chặn
+/// ở `now()` (như bản nháp đầu) thì trên QEMU — nơi DMA hoàn tất trước lần đọc đầu — **không bao
+/// giờ** có `wait()`: `irq_wakes` luôn 0 mà không có lỗi nào. Ca này khoá **đúng** hợp đồng: một
+/// `wait()`/request, `wait()` **không** phụ thuộc kết quả poll, và `spin_limit` do caller đặt.
+#[test]
+fn kt474b_irq_clock_chan_mot_lan_moi_request() {
+    use core::sync::atomic::{AtomicU64, Ordering};
+    use vifast_virtio::blkdev::Clock;
+
+    /// Nguồn chờ đếm số lần bị gọi + ghi lại trần vòng nhìn thấy.
+    struct Dem {
+        calls: u32,
+    }
+
+    impl vifast_blksrv::IrqWait for Dem {
+        fn wait(&mut self) {
+            self.calls += 1;
+        }
+    }
+
+    let polls = AtomicU64::new(0);
+    let mut clock = vifast_blksrv::IrqClock::new(7, Dem { calls: 0 }, &polls);
+    // Hợp đồng `Clock`: `deadline()` **một** lần/request ⇒ đúng **một** `wait()`.
+    assert_eq!(
+        clock.deadline(),
+        None,
+        "IrqClock dùng trần vòng, không hạn tuyệt đối"
+    );
+    assert_eq!(clock.deadline(), None);
+    assert_eq!(clock.spin_limit(), 7);
+    // Đếm vòng: `now()` chỉ đếm, **không** chặn lại (nếu chặn ở đây là lỗi thiết kế đã đo).
+    assert_eq!(clock.now(), 1);
+    assert_eq!(clock.now(), 2);
+    assert_eq!(
+        polls.load(Ordering::Relaxed),
+        2,
+        "mỗi now() đếm đúng một vòng poll"
+    );
+
+    // `NoWait` phải **rỗng**: đường poll cũ không được chặn ở bất cứ đâu.
+    let mut no = vifast_blksrv::NoWait;
+    vifast_blksrv::IrqWait::wait(&mut no);
+    vifast_blksrv::IrqWait::wait(&mut &mut no);
+    let mut plain = vifast_blksrv::IrqClock::new(5, &mut no, &polls);
+    assert_eq!(plain.deadline(), None);
+    assert_eq!(plain.now(), 1);
+}

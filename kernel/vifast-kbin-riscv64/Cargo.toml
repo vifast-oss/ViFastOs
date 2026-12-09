@@ -143,6 +143,13 @@ product-input = ["product-shell", "vifast-plat-riscv64/net"]
 # `SlotEmpty 8` (đo thật), PLIC line **chưa** enable, 0 ngắt bị "nuốt" (fail-closed); driver in lý
 # do có tên rồi rơi về poll có trần. Chỉ dùng để dựng **ảnh ca âm**; ảnh sản phẩm không bật.
 input-no-irq = []
+# **`KT-474b`** (`D2-323` Đợt 3b) — **ca âm** của đường ngắt khối: rig `proc_fs_srv` **không** cấp
+# cap `Notification` ô 43 ⇒ `IrqHandler.SetNotification` trả `SlotEmpty 8`, PLIC line **chưa**
+# enable, driver in lý do có tên rồi rơi về poll có trần (không nuốt ngắt, không treo). Chỉ dùng
+# để dựng ảnh ca âm.
+blk-no-irq = []
+# **`KT-474b`** — **ca âm** của đường ngắt mạng: như `blk-no-irq` cho `proc_netsrv`/`netsrv_qemu`.
+net-no-irq = []
 # **`KT-423j-b`** — ảnh **sản phẩm** có **GPU U-mode** (`gpu_qemu`: driver `virtio-gpu` 2D chạy
 # hoàn toàn ở U-mode — `CREATE_2D`/`ATTACH_BACKING`/`SET_SCANOUT`/`TRANSFER_TO_HOST_2D`). Cùng lý
 # do `product-rng`/`product-input`: ảnh riêng (6/6 khe `Untyped`, cửa sổ MMIO 1 leaf), **không**

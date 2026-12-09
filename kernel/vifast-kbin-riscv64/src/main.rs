@@ -518,7 +518,15 @@ mod proc_input;
 // **`KT-474`** (`D2-321` Tường #4) — runner **chờ ngắt thật** cho driver U-mode của ảnh
 // `product-input` (cửa sổ ngắt S-mode khi driver chặn trên `Notification`). Tệp **mới** để
 // `0 %` chồng `proc_rt.rs` (`KT-473` đang thay vòng `turn()`).
-#[cfg(feature = "product-input")]
+//
+// **`KT-474b`** (Đợt 3b, `D2-323`) — mở rộng cho **ảnh nhiều driver** (`product-fs`/`product-net`):
+// cùng cửa sổ ngắt, nhưng mở khi **bất kỳ** TCB nào (`fs_qemu` = `virtio-blk`, `netsrv` =
+// `virtio-net`) đang `BlockedOnNotification` — xem `proc_rt::wait_device_irq`.
+#[cfg(any(
+    feature = "product-input",
+    feature = "product-fs",
+    feature = "product-net"
+))]
 mod proc_irq;
 // **`KT-423j-b`** — rig cap của `gpusrv` U-mode (feature `product-gpu`): cùng khuôn, khai báo
 // ở cuối tệp để ảnh không feature giữ nguyên từng dòng panic location.

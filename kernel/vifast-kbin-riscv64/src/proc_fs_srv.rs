@@ -91,6 +91,15 @@ pub const FS_REPLY_SLOT: usize = 33;
 /// header 60 word (`[calling.riscv64].ipc_buffer`); thiếu ⇒ `Recv` trả `Alignment` (5).
 const SLOT_IPC_FRAME: usize = 45;
 
+/// **`KT-474b`** — ô cap `Notification` của đường ngắt `virtio-blk` (do **rig** cấp; U-mode
+/// **không** `Retype` được `Notification` qua invocation). Chọn **48** vì cnode fs đã kín `43..47`
+/// (`43` Frame chia sẻ `blk.vidl`, `44` `SLOT_BLK_CAP`, `45` Frame IPC buffer, `46/47`
+/// `ep::BLK_REQ`/`ep::BLK_REPLY` — xem [`FS_REPLY_SLOT`]) và ba ô nháp `Retype` `40..=42` của
+/// chương trình phải giữ **trống** để `IrqControl.GetLine` (cấp handler vào ô trống **đầu tiên**)
+/// không đè lên chúng — cùng ràng buộc `KT-474` đã ghim cho `product-input`.
+#[allow(dead_code)] // ảnh không `profile-general` không dùng ô này (giữ hằng để một nguồn)
+pub const FS_NTFN_SLOT: usize = 48;
+
 /// Ô cap `VSpace` của chính fs_qemu (`BootCapLayout.self_vspace`).
 pub const SELF_VSPACE: usize = 35;
 /// Ô cap `Untyped` RAM 8 MiB (`BootCapLayout.ram_untyped`).
@@ -216,6 +225,21 @@ pub fn build(
     let irq_cap = m.root_cap(irq_obj);
     m.put_cap(cnode, IRQ_CTRL_SLOT, irq_cap)
         .expect("KT-422c: cap irq_ctrl");
+    // **`KT-474b`** (Đợt 3b `D2-323`) — `Notification` **duy nhất** của đường ngắt `virtio-blk`:
+    // driver bind 1:1 bằng `IrqHandler.SetNotification` rồi `Notification.Wait`; kernel giao ngắt
+    // của line PCI INTx vào đúng object này. Ô **43** — sau ba ô nháp `Retype` của chương trình
+    // (`40..=42`, `fs_qemu.rs`) để `IrqControl.GetLine` (cấp handler vào ô trống **đầu tiên**)
+    // không đè lên ô nháp nào; cùng ràng buộc ô nháp mà `KT-474` đã ghim cho `product-input`.
+    // **`KT-474b`** — chỉ ảnh `product-general` (`profile-general`) cấp: ảnh Mission
+    // `product-all` giữ nguyên số object/cap và hành vi poll cũ (không đổi byte ảnh đang xanh).
+    #[cfg(all(feature = "profile-general", not(feature = "blk-no-irq")))]
+    {
+        let ntfn = m
+            .retype(us, ObjType::Notification, 0, 0)
+            .expect("KT-474b: retype notification fs_qemu");
+        m.put_cap(cnode, FS_NTFN_SLOT, ntfn)
+            .expect("KT-474b: cap notification fs_qemu");
+    }
     let ecam = m
         .add_boot_frame(pci::ECAM_BASE, 21)
         .expect("KT-422c: add_boot_frame ECAM 2 MiB");

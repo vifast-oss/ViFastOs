@@ -255,21 +255,32 @@ impl OpenPlan {
 ///
 /// `deadline()` trả `None` ⇒ `blkdev` đếm vòng theo [`Clock::spin_limit`] (không cần syscall
 /// đồng hồ, không phụ thuộc tốc độ máy): thiết bị treo ⇒ `Timeout` sau [`SPIN_LIMIT`] vòng.
-struct PollClock {
+struct PollClock<'a> {
     /// Số vòng đã trôi (chỉ tăng, bão hoà).
     ticks: u64,
     /// Trần vòng của request.
     limit: u64,
+    /// **`KT-474b`** — bộ đếm **vòng poll thật** của driver (một nguồn cho phép đo A/B
+    /// `spin` trước/sau khi có ngắt): `now()` chỉ được gọi khi `used->idx` **chưa** đổi, nên đếm
+    /// ở đây đúng bằng số vòng quay vô ích của request.
+    polls: &'a core::sync::atomic::AtomicU64,
 }
 
-impl PollClock {
-    const fn new(limit: u64) -> Self {
-        Self { ticks: 0, limit }
+impl<'a> PollClock<'a> {
+    const fn new(limit: u64, polls: &'a core::sync::atomic::AtomicU64) -> Self {
+        Self {
+            ticks: 0,
+            limit,
+            polls,
+        }
     }
 }
 
-impl Clock for PollClock {
+impl Clock for PollClock<'_> {
     fn now(&mut self) -> u64 {
+        self.polls
+            .fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        TOTAL_POLLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         self.ticks = self.ticks.saturating_add(1);
         self.ticks
     }
@@ -283,10 +294,134 @@ impl Clock for PollClock {
     }
 }
 
-impl Default for PollClock {
+impl Default for PollClock<'_> {
     fn default() -> Self {
-        Self::new(SPIN_LIMIT)
+        static POLLS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+        Self::new(SPIN_LIMIT, &POLLS)
     }
+}
+
+/// **`KT-474b`** (Đợt 3b, `D2-323`) — **nguồn chờ** của một request khi ảnh có **ngắt thật**.
+///
+/// Trước `KT-474b` mọi request **quay vòng** `used->idx` tới [`SPIN_LIMIT`] vòng (busy-poll): đúng
+/// nhưng đốt CPU và **không** dùng được đường ngắt mà `IrqControl`/`IrqHandler` đã cấp từ `KT-419`.
+/// Nay `Blk::submit` vẫn giữ trần vòng (fail-closed, `Timeout` hữu hạn), nhưng lần `now()` **đầu**
+/// của mỗi request **chặn** trên [`IrqWait`] — kernel giao ngắt của line PCI INTx vào
+/// `Notification` của driver, driver chạy lại và thấy `used->idx` đã tăng (1–2 vòng thay vì hàng
+/// nghìn).
+///
+/// `#![forbid(unsafe_code)]`: trait thuần, impl do chương trình (được gọi syscall) cung cấp —
+/// crate này **không** biết `Notification`/PLIC, đúng khuôn tách của [`Clock`].
+pub trait IrqWait {
+    /// Chặn tới khi thiết bị báo **một** ngắt (hoặc nền tảng hết hạn cửa sổ và đánh thức).
+    fn wait(&mut self);
+}
+
+/// Không chờ — đường poll cũ (`0` syscall); dùng cho ảnh **không** có ngắt và cho host test.
+pub struct NoWait;
+
+impl IrqWait for NoWait {
+    fn wait(&mut self) {}
+}
+
+impl<W: IrqWait + ?Sized> IrqWait for &mut W {
+    fn wait(&mut self) {
+        (**self).wait();
+    }
+}
+
+/// Đồng hồ của đường **ngắt thật**: lần `now()` **đầu** của mỗi request chặn trên [`IrqWait`],
+/// sau đó đếm vòng y như [`PollClock`] — trần [`SPIN_LIMIT`] **giữ nguyên** nên thiết bị treo vẫn
+/// trả `Timeout` chứ không treo tiến trình.
+pub struct IrqClock<'a, W: IrqWait> {
+    /// Số vòng đã trôi của request hiện tại.
+    ticks: u64,
+    /// Đã chặn trên ngắt của request này chưa (`deadline()` gọi **một** lần/request).
+    waited: bool,
+    /// Trần vòng (cùng nghĩa [`PollClock`]).
+    limit: u64,
+    /// Nguồn chờ (Notification của driver).
+    wait: W,
+    /// **`KT-474b`** — bộ đếm vòng poll (đo A/B với [`PollClock`]).
+    polls: &'a core::sync::atomic::AtomicU64,
+}
+
+impl<'a, W: IrqWait> IrqClock<'a, W> {
+    /// Đồng hồ mới quanh `wait`, trần `limit` vòng.
+    pub const fn new(limit: u64, wait: W, polls: &'a core::sync::atomic::AtomicU64) -> Self {
+        Self {
+            ticks: 0,
+            waited: false,
+            limit,
+            wait,
+            polls,
+        }
+    }
+}
+
+impl<W: IrqWait> Clock for IrqClock<'_, W> {
+    fn now(&mut self) -> u64 {
+        self.polls
+            .fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        TOTAL_POLLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        self.ticks = self.ticks.saturating_add(1);
+        self.ticks
+    }
+
+    /// **`KT-474b`** — điểm chặn **đúng chỗ**: `Blk::submit` gọi `deadline()` **một lần** ngay
+    /// sau khi đã đẩy request lên queue + `notify` thiết bị, **trước** vòng poll — đó mới là lúc
+    /// driver phải chờ ngắt (chờ sau khi đã quay vòng là đo sai: QEMU hoàn tất DMA rất nhanh nên
+    /// `used->idx` thường đã đổi ngay lần đọc đầu). Trả `None` ⇒ trần vòng [`SPIN_LIMIT`] vẫn áp
+    /// dụng **sau** khi thức (fail-closed như cũ).
+    fn deadline(&mut self) -> Option<u64> {
+        if !self.waited {
+            self.waited = true;
+            self.wait.wait();
+        }
+        None
+    }
+
+    fn spin_limit(&self) -> u64 {
+        self.limit
+    }
+}
+
+/// **`KT-474b`** — byte `Interrupt Pin` (`0x3D`) của **config space thật** cho `bdf`: `1..=4` =
+/// INTx A..D, `0` = thiết bị không dùng INTx (`PCI Local Bus 3.0` §6.2.2).
+///
+/// Vì sao phải đi qua crate này: trait `PciCfg` là của `vifast-virtio` — chương trình U-mode
+/// (`fs_qemu`) **không** link crate đó (danh sách `--extern` của `build.rs`), nên cửa đọc config
+/// space được mở ở đây thay vì chép trait/hằng số sang chương trình.
+pub fn interrupt_pin(ecam: &Ecam, bdf: Bdf) -> u8 {
+    use vifast_virtio::pci::PciCfg;
+    /// `Interrupt Pin` trong cấu hình PCI.
+    const CFG_INTERRUPT_PIN: u8 = 0x3D;
+    ecam.cfg(bdf).read8(CFG_INTERRUPT_PIN) & 0x07
+}
+
+/// **`KT-474b`** — **tổng** số vòng poll `used->idx` của **mọi** request từ lúc nạp ảnh.
+///
+/// Một biến `static` (không `unsafe`, chỉ `AtomicU64`) để **chương trình** in được phép đo A/B mà
+/// không cần giữ `&Blksrv` (nó bị chuyển vào `Fs`): đường poll cũ tăng hàng nghìn/request, đường
+/// ngắt thật gần như đứng yên.
+static TOTAL_POLLS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// Số vòng poll `used->idx` **tích luỹ** từ lúc nạp ảnh (xem [`TOTAL_POLLS`]).
+pub fn total_polls() -> u64 {
+    TOTAL_POLLS.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// **`KT-474b`** — line PLIC của **PCI INTx** trên QEMU `virt` (bus 0) từ `(dev, pin)`.
+///
+/// Cùng bảng `interrupt-map` mà `KT-474` đã kiểm cho `virtio-input`
+/// (`/soc/pci@30000000`): swizzle pin A..D theo device ⇒ `IRQ = 32 + (dev + pin - 1) % 4`.
+/// `pin == 0` (không dùng INTx), `pin > 4`, `dev > 31` ⇒ `None` — fail-closed, **không đoán**
+/// line (một line ma vẫn `GetLine` được trên PLIC và driver sẽ chờ vô vọng).
+pub const fn intx_line(dev: u8, pin: u8) -> Option<u16> {
+    if pin == 0 || pin > 4 || dev > 31 {
+        return None;
+    }
+    Some(32 + ((dev as u16 + pin as u16 - 1) % 4))
 }
 
 /// Tầng **giao thức** của driver: bọc [`vifast_virtio::blkdev::Blk`] và **không** giữ tài nguyên
@@ -307,6 +442,8 @@ pub struct BlkDriver {
     report: BlkReport,
     /// Trần vòng poll của từng request.
     spin_limit: u64,
+    /// **`KT-474b`** — tổng **vòng poll** đã tiêu cho mọi request (đo A/B: ngắt thật ⇒ về ~0).
+    polls: core::sync::atomic::AtomicU64,
 }
 
 impl BlkDriver {
@@ -354,6 +491,7 @@ impl BlkDriver {
             transport: *transport,
             report,
             spin_limit: SPIN_LIMIT,
+            polls: core::sync::atomic::AtomicU64::new(0),
         })
     }
 
@@ -393,6 +531,12 @@ impl BlkDriver {
         self.transport
     }
 
+    /// **`KT-474b`** — tổng số **vòng poll** `used->idx` đã tiêu từ lúc init (phép đo A/B: đường
+    /// poll cũ tăng theo hàng nghìn/request; đường ngắt thật gần như đứng yên).
+    pub fn polls(&self) -> u64 {
+        self.polls.load(core::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Đọc **một** sector 512 B; `lba` ngoài dung lượng ⇒ [`BlkError::OutOfRange`] **trước** khi
     /// phát request (không để thiết bị treo vì yêu cầu vô lý).
     pub fn read_sector<B: MmioBus, D: DmaPool>(
@@ -402,7 +546,7 @@ impl BlkDriver {
         lba: u32,
         out: &mut [u8; SECTOR_BYTES],
     ) -> Result<(), BlksrvError> {
-        let mut clock = PollClock::new(self.spin_limit);
+        let mut clock = PollClock::new(self.spin_limit, &self.polls);
         self.blk
             .read_sector(bus, dma, &mut clock, lba, out)
             .map_err(BlksrvError::Device)
@@ -416,7 +560,7 @@ impl BlkDriver {
         lba: u32,
         data: &[u8; SECTOR_BYTES],
     ) -> Result<(), BlksrvError> {
-        let mut clock = PollClock::new(self.spin_limit);
+        let mut clock = PollClock::new(self.spin_limit, &self.polls);
         self.blk
             .write_sector(bus, dma, &mut clock, lba, data)
             .map_err(BlksrvError::Device)
@@ -429,7 +573,52 @@ impl BlkDriver {
         bus: &mut B,
         dma: &mut D,
     ) -> Result<(), BlksrvError> {
-        let mut clock = PollClock::new(self.spin_limit);
+        let mut clock = PollClock::new(self.spin_limit, &self.polls);
+        self.blk
+            .flush(bus, dma, &mut clock)
+            .map_err(BlksrvError::Device)
+    }
+
+    /// **`KT-474b`** — [`Self::read_sector`] trên đồng hồ **ngắt thật** ([`IrqClock`]): lần poll
+    /// đầu của request chặn trên `wait` thay vì quay vòng. Trần vòng **không đổi**
+    /// ([`SPIN_LIMIT`]) nên thiết bị treo vẫn `Timeout`.
+    pub fn read_sector_wait<B: MmioBus, D: DmaPool, W: IrqWait>(
+        &self,
+        bus: &mut B,
+        dma: &mut D,
+        wait: &mut W,
+        lba: u32,
+        out: &mut [u8; SECTOR_BYTES],
+    ) -> Result<(), BlksrvError> {
+        let mut clock = IrqClock::new(self.spin_limit, wait, &self.polls);
+        self.blk
+            .read_sector(bus, dma, &mut clock, lba, out)
+            .map_err(BlksrvError::Device)
+    }
+
+    /// **`KT-474b`** — [`Self::write_sector`] trên đồng hồ ngắt thật.
+    pub fn write_sector_wait<B: MmioBus, D: DmaPool, W: IrqWait>(
+        &self,
+        bus: &mut B,
+        dma: &mut D,
+        wait: &mut W,
+        lba: u32,
+        data: &[u8; SECTOR_BYTES],
+    ) -> Result<(), BlksrvError> {
+        let mut clock = IrqClock::new(self.spin_limit, wait, &self.polls);
+        self.blk
+            .write_sector(bus, dma, &mut clock, lba, data)
+            .map_err(BlksrvError::Device)
+    }
+
+    /// **`KT-474b`** — [`Self::flush`] trên đồng hồ ngắt thật.
+    pub fn flush_wait<B: MmioBus, D: DmaPool, W: IrqWait>(
+        &self,
+        bus: &mut B,
+        dma: &mut D,
+        wait: &mut W,
+    ) -> Result<(), BlksrvError> {
+        let mut clock = IrqClock::new(self.spin_limit, wait, &self.polls);
         self.blk
             .flush(bus, dma, &mut clock)
             .map_err(BlksrvError::Device)
@@ -720,6 +909,56 @@ impl Blksrv {
         result
     }
 
+    /// **`KT-474b`** — [`Self::read_sector`] trên đường **ngắt thật** ([`IrqWait`]).
+    pub fn read_sector_wait<W: IrqWait>(
+        &mut self,
+        wait: &mut W,
+        lba: u32,
+        out: &mut [u8; SECTOR_BYTES],
+    ) -> Result<(), BlksrvError> {
+        let mut window = BarWindow::new(&self.bar, self.bar_pa);
+        let result = self
+            .driver
+            .read_sector_wait(&mut window, &mut self.arena, wait, lba, out);
+        self.collect_faults(window.take_faults(), self.arena.take_faults());
+        result
+    }
+
+    /// **`KT-474b`** — [`Self::write_sector`] trên đường **ngắt thật**.
+    pub fn write_sector_wait<W: IrqWait>(
+        &mut self,
+        wait: &mut W,
+        lba: u32,
+        data: &[u8; SECTOR_BYTES],
+    ) -> Result<(), BlksrvError> {
+        let mut window = BarWindow::new(&self.bar, self.bar_pa);
+        let result = self
+            .driver
+            .write_sector_wait(&mut window, &mut self.arena, wait, lba, data);
+        self.collect_faults(window.take_faults(), self.arena.take_faults());
+        result
+    }
+
+    /// **`KT-474b`** — [`Self::flush`] trên đường **ngắt thật**.
+    pub fn flush_wait<W: IrqWait>(&mut self, wait: &mut W) -> Result<(), BlksrvError> {
+        let mut window = BarWindow::new(&self.bar, self.bar_pa);
+        let result = self.driver.flush_wait(&mut window, &mut self.arena, wait);
+        self.collect_faults(window.take_faults(), self.arena.take_faults());
+        result
+    }
+
+    /// **`KT-474b`** — đọc (và do đó **xoá**) thanh `ISR` của thiết bị: `virtio-pci` legacy
+    /// `ISR_STATUS` là nguồn mức của INTx — phải đọc **sau** khi completion đã về và **trước**
+    /// `IrqHandler.Ack` (unmask), đúng thứ tự `KT-474` đã kiểm cho `virtio-input`. Ack trước khi
+    /// đọc ISR ⇒ line level còn cao ⇒ PLIC báo lại ngay (bão ngắt).
+    pub fn read_isr(&mut self) -> u8 {
+        let window = BarWindow::new(&self.bar, self.bar_pa);
+        let isr = self.driver.transport().isr;
+        let byte = window.read8(isr);
+        window.take_faults();
+        byte
+    }
+
     /// Cộng dồn bộ đếm lỗi của cửa sổ BAR + arena DMA vào bộ đếm **của driver** (evidence
     /// `mmio_faults=0 dma_faults=0` phủ **mọi** thao tác, không chỉ thao tác cuối).
     fn collect_faults(&mut self, mmio: u32, dma: u32) {
@@ -745,6 +984,11 @@ impl Blksrv {
     /// Bộ đếm giao thức.
     pub fn stats(&self) -> Stats {
         self.driver.stats()
+    }
+
+    /// **`KT-474b`** — tổng số vòng poll `used->idx` (xem [`BlkDriver::polls`]).
+    pub fn polls(&self) -> u64 {
+        self.driver.polls()
     }
 
     /// Số đo init.
