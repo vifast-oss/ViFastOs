@@ -72,6 +72,13 @@ pub const TCB_SLOT_SELF: usize = 10;
 /// dành), không đụng slot nào khác.
 pub const NS_EP: usize = 28;
 
+/// **`KT-474c`** (`D2-327`, nối tiếp `KT-474b`) — ô cap `Notification` của **shell** trong cspace
+/// gốc (`proc_rt::build_rig` cấp, chỉ ảnh `profile-general`): kernel `notification_signal` khi
+/// UART RX đẩy byte vào ring, shell `Recv` chờ **ngắt thật** thay vì `ring.recv` + `Yield`.
+/// Ô **44** — sau ô nháp `40..=42` của driver và `NETSRV_NTFN_SLOT = 43` (cnode **riêng** của
+/// netsrv, không đụng cspace này); `35..39` là 5 cap hạ tầng `BootCapLayout` v3.
+pub const SHELL_NTFN_SLOT: usize = 44;
+
 // ---------------------------------------------------------------------------------------------
 // **`KT-420e`** (`D2-274` §2) — **năm** cap hạ tầng nối tiếp `ns_ep` trong `BootCapLayout` **v3**
 // (`boot_abi = 3`), đúng thứ tự `gen.py` `BOOT_CAPS_SELF_ORDER` ⇒ ô `35..39` liên tiếp, 0 đè lên

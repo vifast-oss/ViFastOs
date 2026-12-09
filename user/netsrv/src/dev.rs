@@ -48,7 +48,7 @@ use vifast_pcidrv::cap::BootCaps;
 use vifast_pcidrv::claim::{attach, claim, Claimed};
 use vifast_pcidrv::ecam::{Ecam, EcamCfg};
 use vifast_pcidrv::error::DriverError;
-use vifast_pcidrv::invoke::{Invoke, RETYPE, SIZE_BITS_2M, SIZE_BITS_4K};
+use vifast_pcidrv::invoke::{Invoke, SysInvoke, RETYPE, SIZE_BITS_2M, SIZE_BITS_4K};
 use vifast_pcidrv::scan::{find, Bdf, Match};
 use vifast_user_abi::dma::{DmaBuf, DmaRegion};
 use vifast_user_abi::mmio::MmioRegion;
@@ -455,6 +455,39 @@ pub fn accept_attach<I: Invoke>(
 // Đồng hồ
 // ---------------------------------------------------------------------------------------------
 
+/// **`KT-474c`** (`D2-327`) — nguồn chờ **một request**: chương trình U-mode cài bằng
+/// `Notification.Wait` (`recv(NTFN_SLOT)`). Trả `true` ⇔ thức bởi **ngắt thật** (`badge ≠ 0`),
+/// `false` ⇔ **deadline timer notification** của kernel (`badge = 0`, `proc_irq::deadline_signal`)
+/// — driver khi đó rơi về poll có trần, không treo.
+pub type IrqWait = fn() -> bool;
+
+/// **`KT-474c`** — line PLIC đã bind cho PCI INTx của `virtio-net` + ô cap `IrqHandler`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NetIrq {
+    /// Line PLIC (theo `interrupt-map` của QEMU `virt`, bus 0).
+    pub line: u16,
+    /// Byte `Interrupt Pin` của config space (`1..=4` = INTx A..D).
+    pub pin: u8,
+    /// Ô cap `IrqHandler` do `IrqControl.GetLine` cấp (`Ack` gọi trên nó).
+    pub handler: u64,
+}
+
+/// Byte `Interrupt Pin` của config space PCI (PCI Local Bus 3.0 §6.2.2): `1..=4` = INTx A..D.
+pub const CFG_INTERRUPT_PIN: u8 = 0x3D;
+
+/// **`KT-474c`** — line PLIC của **PCI INTx** trên QEMU `virt` (bus 0) từ `(dev, pin)`.
+///
+/// Cùng bảng `interrupt-map` mà `KT-474` đã kiểm cho `virtio-input` và `KT-474b` cho
+/// `virtio-blk`: swizzle pin A..D theo device ⇒ `IRQ = 32 + (dev + pin - 1) % 4`.
+/// `pin == 0` (không dùng INTx), `pin > 4`, `dev > 31` ⇒ `None` — fail-closed, **không đoán**
+/// line (một line ma vẫn `GetLine` được trên PLIC và driver sẽ chờ vô vọng).
+pub const fn intx_line(dev: u8, pin: u8) -> Option<u16> {
+    if pin == 0 || pin > 4 || dev > 31 {
+        return None;
+    }
+    Some(32 + ((dev as u16 + pin as u16 - 1) % 4))
+}
+
 /// Đồng hồ **đơn điệu** của nền tảng qua syscall `ClockRead` (11, ns — `D2-88(b)`, **không** mở ABI).
 ///
 /// Khi syscall hỏng (chưa có nền tảng cấp), đồng hồ **bước** 1 ms mỗi lần đọc thay vì đứng yên:
@@ -464,22 +497,96 @@ pub fn accept_attach<I: Invoke>(
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SysClock {
     fallback: u64,
+    /// **`KT-474c`** — mốc "một request bắt đầu" đã arm chưa tiêu (xem [`Self::arm`]).
+    armed: bool,
+    /// **`KT-474c`** — nguồn chờ của request khi ảnh có **ngắt thật**; `None` = poll cũ.
+    wait: Option<IrqWait>,
+    /// **`KT-474c`** — lần chờ gần nhất thức bởi **ngắt thật** (badge ≠ 0), không phải deadline.
+    woke: bool,
+    /// **`KT-474c`** — số lần `Notification.Wait` thức bởi ngắt thật.
+    wakes: u32,
+    /// **`KT-474c`** — số lần `Notification.Wait` thức bởi **deadline timer notification**.
+    timeouts: u32,
 }
 
 impl SysClock {
     /// Đồng hồ mới (chưa đọc lần nào).
     pub const fn new() -> Self {
-        Self { fallback: 0 }
+        Self {
+            fallback: 0,
+            armed: false,
+            wait: None,
+            woke: false,
+            wakes: 0,
+            timeouts: 0,
+        }
     }
 
     /// Số lần đã dùng nhánh dự phòng (evidence: phải 0 khi nền tảng có `ClockRead`).
     pub const fn fallbacks(&self) -> u64 {
         self.fallback
     }
+
+    /// **`KT-474c`** — cài nguồn chờ (chỉ sau khi `IrqHandler.SetNotification` thành công).
+    ///
+    /// `wait` trả `true` ⇔ được đánh thức bởi **ngắt thật** (`badge ≠ 0`); `false` ⇔ kernel gửi
+    /// **deadline timer notification** (`badge = 0`, `proc_irq::deadline_signal`) — driver rơi về
+    /// poll có trần thay vì treo vĩnh viễn.
+    pub fn set_irq_wait(&mut self, wait: IrqWait) {
+        self.wait = Some(wait);
+    }
+
+    /// `true` ⇔ đã cài nguồn chờ (`IrqHandler` đã bind).
+    pub const fn has_irq(&self) -> bool {
+        self.wait.is_some()
+    }
+
+    /// **`KT-474c`** — **mốc một request bắt đầu**: lần [`Clock::now`] kế tiếp chặn trên
+    /// [`IrqWait`]. Driver gọi đúng **một lần** ở đầu mỗi request, trước khi engine đẩy
+    /// frame/đọc `used->idx` — cùng chỗ `blksrv::IrqClock::deadline` (khuôn `KT-474b`).
+    pub fn arm(&mut self) {
+        if self.wait.is_some() {
+            self.armed = true;
+        }
+    }
+
+    /// **`KT-474c`** — lần chờ gần nhất có ngắt thật không (tự xoá cờ).
+    pub fn take_woke(&mut self) -> bool {
+        core::mem::take(&mut self.woke)
+    }
+
+    /// **`KT-474c`** — bỏ mốc arm chưa tiêu (request thoát sớm: frame sai/`NotReady` trước lần
+    /// `now()` đầu) — tránh lần đọc đồng hồ **kế tiếp** chặn oan trên `Notification`.
+    pub fn disarm(&mut self) {
+        self.armed = false;
+    }
+
+    /// Số lần thức bởi ngắt thật.
+    pub const fn irq_wakes(&self) -> u32 {
+        self.wakes
+    }
+
+    /// Số lần thức bởi deadline của kernel (phải 0 ở đường I/O bình thường).
+    pub const fn irq_timeouts(&self) -> u32 {
+        self.timeouts
+    }
 }
 
 impl Clock for SysClock {
     fn now(&mut self) -> u64 {
+        // **`KT-474c`** — mốc "một request bắt đầu": `netdev` gọi `now()` **đúng một lần** ngay
+        // sau khi đẩy request (TX) hoặc trước vòng chờ (RX), nên đây là điểm chặn đúng chỗ.
+        if self.armed {
+            self.armed = false;
+            if let Some(wait) = self.wait {
+                if wait() {
+                    self.wakes = self.wakes.saturating_add(1);
+                    self.woke = true;
+                } else {
+                    self.timeouts = self.timeouts.saturating_add(1);
+                }
+            }
+        }
         let out = vifast_user_abi::syscall7(SYS_CLOCK_READ, 0, 0, 0, 0, 0, 0);
         if out[0] == 0 && out[1] != 0 {
             return out[1];
@@ -565,6 +672,19 @@ pub struct Netsrv {
     mmio_faults: u32,
     /// Tổng số truy cập DMA bị từ chối (phải 0).
     dma_faults: u32,
+    /// **`KT-474c`** — device number PCI **thật** của NIC (`PciReport` của `probe_assigned`
+    /// hardcode `dev = 0` nên **không** lấy từ `Transport`; `bdf` do `find_net` trả).
+    pci_dev: u8,
+    /// **`KT-474c`** — `Interrupt Pin` đọc từ config space lúc `new` (0 = không dùng INTx).
+    pin: u8,
+    /// **`KT-474c`** — line/handler đã bind (`None` = đường poll cũ).
+    irq: Option<NetIrq>,
+    /// **`KT-474c`** — số `Ack` (unmask) thành công.
+    irq_acks: u32,
+    /// **`KT-474c`** — số lần đọc ISR thấy bit nguồn (thiết bị báo thật).
+    irq_isr_hits: u32,
+    /// **`KT-474c`** — mã lỗi **đầu tiên** của `IrqHandler.Ack` (0 = chưa lỗi).
+    irq_ack_err: u32,
 }
 
 impl Netsrv {
@@ -595,8 +715,13 @@ impl Netsrv {
         let ecam = Ecam::new(*ecam).map_err(NetsrvError::Abi)?;
         let mut link = EcamLink { ecam: &ecam };
         let bdf = find_net(&mut link, vifast_pcidrv::SCAN)?;
+        // **`KT-474c`** — `dev` thật của BDF cho `interrupt-map` (xem `pci_dev`).
+        let pci_dev = bdf.dev;
         // (2) Danh tính + capability **trước** khi tiêu một Frame Device 2 MiB.
         let window = read_window(&ecam.cfg(bdf), bdf)?;
+        // **`KT-474c`** — `Interrupt Pin` (0x3D) đọc **một lần** từ config space thật: bind line
+        // sau `new` không cần Ecam nữa (cùng khuôn `blksrv::interrupt_pin` của `KT-474b`).
+        let pin = ecam.cfg(bdf).read8(CFG_INTERRUPT_PIN) & 0x07;
         // (3) BAR: Frame Device 2 MiB kế tiếp của watermark `pci_mmio`.
         let claimed = claim(
             inv,
@@ -643,6 +768,12 @@ impl Netsrv {
             report: net_report,
             mmio_faults,
             dma_faults,
+            pci_dev,
+            pin,
+            irq: None,
+            irq_acks: 0,
+            irq_isr_hits: 0,
+            irq_ack_err: 0,
         })
     }
 
@@ -651,6 +782,9 @@ impl Netsrv {
         // Cửa sổ mượn **đúng** trường `bar` (không mượn cả `self`) để `&mut self.dma`/
         // `&mut self.clock` vẫn rời nhau ở cùng lời gọi.
         let mut bus = BarWindow::new(&self.bar, self.bar_pa);
+        // **`KT-474c`** — **mốc "một request bắt đầu"**: lần `clock.now()` đầu của engine (đúng
+        // sau khi đẩy descriptor + notify) chặn trên `Notification` thay vì quay vòng `used->idx`.
+        self.clock.arm();
         let result = send(
             &self.net,
             &mut bus,
@@ -661,6 +795,7 @@ impl Netsrv {
         );
         self.mmio_faults = self.mmio_faults.saturating_add(bus.take_faults());
         self.dma_faults = self.dma_faults.saturating_add(self.dma.take_faults());
+        self.finish_irq();
         result
     }
 
@@ -669,6 +804,11 @@ impl Netsrv {
         // Cửa sổ mượn **đúng** trường `bar` (không mượn cả `self`) để `&mut self.dma`/
         // `&mut self.clock` vẫn rời nhau ở cùng lời gọi.
         let mut bus = BarWindow::new(&self.bar, self.bar_pa);
+        // **`KT-474c`** — mốc request bắt đầu: chờ **một** ngắt trước vòng poll `used->idx`.
+        // `timeout == 0` là poll **không chờ** (`recv_frame`) ⇒ không arm.
+        if timeout > 0 {
+            self.clock.arm();
+        }
         let result = recv_wait(
             &self.net,
             &mut bus,
@@ -679,6 +819,7 @@ impl Netsrv {
         );
         self.mmio_faults = self.mmio_faults.saturating_add(bus.take_faults());
         self.dma_faults = self.dma_faults.saturating_add(self.dma.take_faults());
+        self.finish_irq();
         result
     }
 
@@ -737,6 +878,114 @@ impl Netsrv {
     /// Số lần [`SysClock`] phải dùng nhánh dự phòng (evidence: **phải 0** khi có `ClockRead`).
     pub fn clock_fallbacks(&self) -> u64 {
         self.clock.fallbacks()
+    }
+
+    /// **`KT-474c`** (`D2-327`) — bind **ngắt thật** cho `virtio-net`: `IrqControl.GetLine` →
+    /// `IrqHandler.SetNotification` (khuôn `blksrv` của `KT-474b`; `GetLine`/`SetNotification` mở
+    /// line ở PLIC **trong cùng invocation**, `KT-419-fix`).
+    ///
+    /// Thành công ⇒ cài `wait` làm nguồn chờ của mọi request ([`SysClock::set_irq_wait`]) — mỗi
+    /// request chặn **một** lần trên `Notification` thay vì quay `used->idx`. Hỏng ⇒ trả
+    /// `(chặng, mã)` **có tên**; caller in fail-closed và **giữ poll** (line chưa enable nên
+    /// không nuốt ngắt).
+    pub fn bind_irq<I: Invoke>(
+        &mut self,
+        inv: &mut I,
+        irq_ctrl: u64,
+        ntfn_slot: u64,
+        wait: IrqWait,
+    ) -> Result<NetIrq, (&'static str, u64)> {
+        let Some(line) = intx_line(self.pci_dev, self.pin) else {
+            return Err(("interrupt_pin", u64::from(self.pin)));
+        };
+        let handler = match inv.invoke(
+            irq_ctrl,
+            vifast_abi::IRQCONTROL_GETLINE,
+            [u64::from(line), 0, 0, 0],
+        ) {
+            Ok((_, slot)) => slot,
+            Err(code) => return Err(("get_line", code)),
+        };
+        match inv.invoke(
+            handler,
+            vifast_abi::IRQHANDLER_SETNOTIFICATION,
+            [ntfn_slot, 0, 0, 0],
+        ) {
+            Ok(_) => {}
+            Err(code) => return Err(("set_notification", code)),
+        }
+        let irq = NetIrq {
+            line,
+            pin: self.pin,
+            handler,
+        };
+        self.irq = Some(irq);
+        self.clock.set_irq_wait(wait);
+        Ok(irq)
+    }
+
+    /// **`KT-474c`** — kết thúc một request **có ngắt thật**: đọc (xoá) `ISR` của thiết bị **rồi**
+    /// `Ack` (unmask). Thứ tự **bắt buộc** với PLIC level-triggered: `Ack` trước khi đọc ISR ⇒
+    /// nguồn INTx còn mức cao ⇒ PLIC báo lại ngay (bão ngắt — bài học `KT-474`/`KT-474b`).
+    ///
+    /// Không làm gì khi request thức bởi **deadline** (không có ngắt nào bị mask để `Ack`) hoặc
+    /// khi chưa bind.
+    fn finish_irq(&mut self) {
+        self.clock.disarm();
+        let Some(irq) = self.irq else {
+            return;
+        };
+        if !self.clock.take_woke() {
+            return;
+        }
+        let (isr, faults) = {
+            let bus = BarWindow::new(&self.bar, self.bar_pa);
+            let byte = bus.read8(self.net.isr_addr());
+            (byte, bus.take_faults())
+        };
+        self.mmio_faults = self.mmio_faults.saturating_add(faults);
+        if isr != 0 {
+            self.irq_isr_hits = self.irq_isr_hits.saturating_add(1);
+        }
+        let mut inv = SysInvoke;
+        match inv.invoke(irq.handler, vifast_abi::IRQHANDLER_ACK, [0; 4]) {
+            Ok(_) => self.irq_acks = self.irq_acks.saturating_add(1),
+            Err(code) => {
+                if self.irq_ack_err == 0 {
+                    self.irq_ack_err = code as u32;
+                }
+            }
+        }
+    }
+
+    /// Line/handler INTx đã bind (`None` = đường poll).
+    pub const fn irq(&self) -> Option<NetIrq> {
+        self.irq
+    }
+
+    /// Số lần `Notification.Wait` thức bởi **ngắt thật** (`> 0` ⇔ đường ngắt sống).
+    pub const fn irq_wakes(&self) -> u32 {
+        self.clock.irq_wakes()
+    }
+
+    /// Số lần `Notification.Wait` thức bởi **deadline timer notification** của kernel.
+    pub const fn irq_timeouts(&self) -> u32 {
+        self.clock.irq_timeouts()
+    }
+
+    /// Số `Ack` (unmask) thành công.
+    pub const fn irq_acks(&self) -> u32 {
+        self.irq_acks
+    }
+
+    /// Số lần đọc `ISR` thấy bit nguồn (thiết bị báo thật).
+    pub const fn irq_isr_hits(&self) -> u32 {
+        self.irq_isr_hits
+    }
+
+    /// Mã lỗi **đầu tiên** của `IrqHandler.Ack` (0 = chưa lỗi lần nào).
+    pub const fn irq_ack_err(&self) -> u32 {
+        self.irq_ack_err
     }
 
     /// Đồng hồ của driver (syscall `ClockRead`, cùng đơn vị ns) — `KT-421b` cần nó cho ngăn xếp

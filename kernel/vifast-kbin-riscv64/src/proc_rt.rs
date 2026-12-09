@@ -329,6 +329,10 @@ pub(crate) fn build_rig(untyped: ObjId) -> Rig {
                 m.start_tcb(tcb_obj[i]).expect("KT-77b: Ready");
             }
         }
+        // **`KT-474c`** (`D2-327`) — shell chờ **UART RX thật** bằng `Notification` (chỉ ảnh
+        // `profile-general`; Mission không cấp ⇒ shell Mission 0 đổi byte).
+        #[cfg(feature = "profile-general")]
+        crate::proc_irq::grant_shell_notification(m, root, us, tcb_obj[T_SHELL]);
         #[cfg(feature = "product-exec")]
         let exec = proc_exec::build(m, root, us);
         // **KT-345b** — hai dịch vụ của kernel cho `free`/`loop`, cùng cspace gốc.
@@ -844,6 +848,8 @@ pub(crate) const PAGER_FAULT_EXIT: u64 = 139;
 
 /// Chạy shell sản phẩm tới khi shell `Exit` (rồi `halt(0)`) hoặc một bước hỏng (PANIC + halt(1)).
 pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> ! {
+    // **`KT-474c`** — `release` trước khối nạp (cửa sổ ngắt boot > `ONLINE_TIMEOUT_TICKS`); hart phụ chờ `RT_READY`.
+    vifast_plat_riscv64::smp::release();
     // **`KT-446`** (`D2-314`) — khối khởi tạo/rig/arena ở [`crate::proc_boot::boot`]; tên cục bộ
     // dưới đây **giữ nguyên** bản gốc để vòng chạy 0 đổi hành vi (thứ tự in/khởi tạo không đổi).
     #[allow(unused_variables)]
@@ -927,6 +933,9 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     // **`KT-474b`** — bộ đếm cửa sổ ngắt thiết bị (`irq_wakes` của `fs_qemu`/`netsrv`).
     #[cfg(any(feature = "product-fs", feature = "product-net"))]
     let mut dev_irq = crate::proc_irq::DeviceIrqStats::default();
+    // **`KT-474c`** — bộ đếm UART RX → `Notification` của shell (ảnh General).
+    #[cfg(feature = "profile-general")]
+    let mut uart_notify = crate::proc_irq::UartNotifyStats::default();
     let mut shell_code: Option<u64> = None;
     // **`KT-434`** — trạng thái lượt chạy của TCB con (`true` ⇔ đã cấp lượt cho **đúng** lần
     // `Tcb.Resume` hiện tại, chưa `Exit`). `child_tf` giữ trapframe của con giữa các lượt.
@@ -965,6 +974,9 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         windows += 1;
         irqs += irq;
         late_bytes += late;
+        // **`KT-474c`** — byte vừa vào ring ⇒ phát `Notification` cho shell **ngoài** handler ngắt.
+        #[cfg(feature = "profile-general")]
+        crate::proc_irq::signal_shell_uart(tasks[T_SHELL].exited, &mut uart_notify);
         // **`KT-473c`** — áp `Wake` mà hart khác đã post vào hộp thư của hart boot (cross-hart
         // wake là **post-only** theo luật 3 của core): không áp thì TCB bị đánh thức trên một
         // hart khác sẽ nằm `BlockedOn*` mãi. Đường một hart trước đây không cần bước này.
@@ -1044,7 +1056,10 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 // **`KT-471`** — shell bị **cắt lượt** (cạn budget): bình thường, vòng sau chạy
                 // tiếp; đây là nhánh chứng minh tiến trình `loop {}` không treo được OS.
                 Some(Stop::Preempt) => {}
-                Some(Stop::Blocked(_)) | None if idx == T_SHELL && svc.execs > 0 => {}
+                // **`KT-474c`** — shell chờ UART bằng `Notification` là trạng thái nghỉ **bình
+                // thường** (ảnh General); Mission giữ nguyên (chỉ chấp nhận sau `exec`).
+                Some(Stop::Blocked(_)) | None
+                    if idx == T_SHELL && (svc.execs > 0 || cfg!(feature = "profile-general")) => {}
                 Some(Stop::Halt { .. }) | Some(Stop::Blocked(_)) => {
                     fail(platform, "tac vu dung ngoai y muon")
                 }
@@ -1412,6 +1427,10 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                     u8::from(row.enabled)
                 );
             }
+            // **`KT-474c`** — bằng chứng `# uart:` (notify_wakes > 0 ⇔ shell được đánh thức
+            // bằng `Notification` của ngắt RX, không phải `Yield`).
+            #[cfg(feature = "profile-general")]
+            crate::proc_irq::print_uart_notify(platform, &uart_notify);
             #[cfg(feature = "product-fs")]
             {
                 let mut w = PlatformWriter(platform);

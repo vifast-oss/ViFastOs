@@ -32,7 +32,7 @@
 
 use core::fmt::Write;
 
-use vifast_core::{CapId, ObjId, SlotRef, TcbState};
+use vifast_core::{CapId, ObjId, ObjType, SlotRef, TcbState};
 use vifast_plat_common::{Platform, PlatformWriter};
 use vifast_plat_riscv64::trap::TrapFrame;
 use vifast_plat_riscv64::user::{self, Stop};
@@ -312,6 +312,157 @@ pub(crate) struct DeviceIrqStats {
     pub wakes: u64,
     /// Số lần cạn hạn (đã `Signal(badge=0)` cho waiter).
     pub deadlines: u64,
+}
+
+/// **`KT-474c`** — bằng chứng **UART RX qua `Notification`** (ảnh `profile-general`).
+///
+/// `signals` = số lần kernel phát `notification_signal` cho shell sau khi `uart_console` đẩy
+/// ≥ 1 byte vào ring; `wakes` = số lần **đúng** một shell đang `BlockedOnNotification` được
+/// đánh thức (bằng chứng ngắt thật, không phải "signal rơi vào khoảng trống"); `pending` = số lần
+/// byte tới khi shell **chưa** chặn (word để sẵn, `Recv` kế tiếp trả ngay).
+#[cfg(feature = "profile-general")]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct UartNotifyStats {
+    /// Số lần `notification_signal` thành công.
+    pub signals: u64,
+    /// Số lần đánh thức **đúng** TCB shell đang chờ.
+    pub wakes: u64,
+    /// Số lần ghi word sẵn (shell chưa chặn tại lúc byte tới).
+    pub pending: u64,
+    /// Số lần `notification_signal` trả lỗi (phải 0).
+    pub errors: u64,
+}
+
+/// **`KT-474c`** — rig `proc_rt::build_rig` cấp cap `Notification` ô 44 cho shell + ghi nhớ cặp
+/// `(Notification, Tcb)` để vòng chạy chính phát tín hiệu **ngoài** handler ngắt.
+#[cfg(feature = "profile-general")]
+pub(crate) fn grant_shell_notification(
+    m: &mut vifast_plat_riscv64::KernelMachine,
+    root: ObjId,
+    us: SlotRef,
+    tcb_shell: ObjId,
+) {
+    let ntfn = m
+        .retype(us, ObjType::Notification, 0, 0)
+        .expect("KT-474c: retype ntfn shell");
+    m.put_cap(root, crate::proc_abi::SHELL_NTFN_SLOT, ntfn)
+        .expect("KT-474c: cap ntfn shell");
+    set_shell_notification(m.cap_obj(ntfn).expect("KT-474c: obj ntfn shell"), tcb_shell);
+}
+
+/// **`KT-474c`** — `ObjId` Notification của shell (`u32::MAX` = ảnh không cấp).
+#[cfg(feature = "profile-general")]
+static SHELL_NTFN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(u32::MAX);
+/// **`KT-474c`** — `ObjId` TCB shell (để phân biệt "đang chờ" với "word để sẵn").
+#[cfg(feature = "profile-general")]
+static SHELL_TCB: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(u32::MAX);
+/// **`KT-474c`** — mốc `uart_console::rx_epoch()` đã xử lý (không phát lặp một mốc).
+#[cfg(feature = "profile-general")]
+static UART_EPOCH_SEEN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// **`KT-474c`** — ghi nhớ cặp `(Notification, Tcb)` của shell do `proc_rt::build_rig` cấp.
+///
+/// Vì sao kernel **không** phát tín hiệu trong handler UART: handler `plic` chạy trong trap
+/// (`irq::drain` mới được `with_machine` sau đó — `D2-238`), nên `on_rx_irq` chỉ **đẩy byte +
+/// tăng mốc**; vòng chạy chính gọi [`signal_shell_uart`] **ngoài** handler, đúng lúc không giữ
+/// `IrqMcsLock`.
+#[cfg(feature = "profile-general")]
+pub(crate) fn set_shell_notification(ntfn: ObjId, tcb: ObjId) {
+    SHELL_NTFN.store(ntfn, core::sync::atomic::Ordering::SeqCst);
+    SHELL_TCB.store(tcb, core::sync::atomic::Ordering::SeqCst);
+}
+
+/// **`KT-474c`** — phát `notification_signal` cho shell nếu `uart_console` vừa đẩy byte **mới**
+/// (`rx_epoch` đổi). Gọi từ vòng chạy chính, **ngoài** handler ngắt (xem
+/// [`set_shell_notification`]).
+///
+/// `badge = 1` (khác 0 — `0` dành cho deadline timer notification của `KT-474b`).
+#[cfg(feature = "profile-general")]
+pub(crate) fn signal_shell_uart(exited: bool, stats: &mut UartNotifyStats) {
+    let raw = SHELL_NTFN.load(core::sync::atomic::Ordering::SeqCst);
+    if raw == u32::MAX || exited {
+        return;
+    }
+    let ntfn = raw as ObjId;
+    let epoch = vifast_plat_riscv64::uart_console::rx_epoch();
+    if epoch == UART_EPOCH_SEEN.load(core::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    UART_EPOCH_SEEN.store(epoch, core::sync::atomic::Ordering::SeqCst);
+    let tcb = SHELL_TCB.load(core::sync::atomic::Ordering::SeqCst) as ObjId;
+    let outcome = core_bridge::with_machine(|m| {
+        let waiting = matches!(
+            m.tcb_state(tcb),
+            Ok(TcbState::BlockedOnNotification { ntfn: waiter }) if waiter == ntfn
+        );
+        match m.notification_signal(ntfn, 1) {
+            Ok(()) => Some(waiting),
+            Err(_) => None,
+        }
+    });
+    match outcome {
+        Some(true) => {
+            stats.signals += 1;
+            stats.wakes += 1;
+        }
+        Some(false) => {
+            stats.signals += 1;
+            stats.pending += 1;
+        }
+        None => stats.errors += 1,
+    }
+}
+
+/// **`KT-474c`** — in dòng bằng chứng `# uart:` (chỉ ảnh `profile-general`). Tách khỏi
+/// `proc_rt.rs` (R1 ≤ 1.500 dòng) và in **cả khi 0** để runner phân biệt "không có ca" với
+/// "ca chạy mà không đánh thức".
+#[cfg(feature = "profile-general")]
+pub(crate) fn print_uart_notify(platform: &Riscv64Virt, stats: &UartNotifyStats) {
+    let epoch = vifast_plat_riscv64::uart_console::rx_epoch();
+    let mut w = PlatformWriter(platform);
+    let _ = writeln!(
+        w,
+        "# uart: rx_epoch={} notifications={} notify_wakes={} notify_pending={} notify_err={}",
+        epoch, stats.signals, stats.wakes, stats.pending, stats.errors
+    );
+    // **`KT-474c`** — bằng chứng từng `IrqHandler` (line/delivered/acked/enable ở **core** và
+    // **PLIC** đọc lại): phân biệt "PLIC chưa bật" với "PLIC bật nhưng thiết bị không kéo INTx".
+    let mut rows = [(0u16, 0u32, 0u32, false); IRQ_SLOTS];
+    let n = core_bridge::with_machine(|m| {
+        let mut n = 0usize;
+        for idx in 0..IRQ_SLOTS {
+            let Some(obj) = m.irq_handler_object(idx) else {
+                continue;
+            };
+            let Ok(state) = m.irq_handler_state(obj) else {
+                continue;
+            };
+            if n < rows.len() {
+                rows[n] = (state.line, state.delivered, state.acked, state.enabled);
+                n += 1;
+            }
+        }
+        n
+    });
+    let pl = plic::stats().snapshot();
+    let mut w = PlatformWriter(platform);
+    let _ = write!(
+        w,
+        "# irq rows: n={} plic_traps={} plic_claims={} plic_unexpected={} plic_last={}",
+        n, pl.traps, pl.claims, pl.unexpected, pl.last_irq
+    );
+    for (line, delivered, acked, enabled) in rows[..n.min(rows.len())].iter() {
+        let _ = write!(
+            w,
+            " | line={} delivered={} acked={} core_en={} plic_en={}",
+            line,
+            delivered,
+            acked,
+            u8::from(*enabled),
+            u8::from(irq::line_enabled(*line))
+        );
+    }
+    let _ = writeln!(w);
 }
 
 /// **`KT-474b`** — mở **một** cửa sổ ngắt external ở S-mode khi có driver U-mode đang chặn trên

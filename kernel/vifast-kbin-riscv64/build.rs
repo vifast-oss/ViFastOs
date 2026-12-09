@@ -322,6 +322,10 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
     let shell_args = cargo::cfgs(&[
         ("shell_fs", Some(cargo::feature("PRODUCT_FS"))),
         ("shell_exec", Some(cargo::feature("PRODUCT_EXEC"))),
+        // **`KT-474c`** (`D2-327`) — shell chờ UART RX bằng `Notification` (kernel phát
+        // `notification_signal` ngoài handler). Chỉ ảnh `profile-general` cấp cap ô 44 ⇒ ảnh
+        // Mission (`product-all`) dựng **không** cfg này: shell.elf của Mission **0 đổi byte**.
+        ("shell_uart_ntfn", Some(cargo::feature("PROFILE_GENERAL"))),
     ]);
     let shell_args: Vec<&str> = shell_args.iter().map(String::as_str).collect();
     let shared = [

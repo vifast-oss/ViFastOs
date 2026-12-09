@@ -32,6 +32,21 @@ use crate::user;
 /// MessageInfo` đã đóng gói, `a3..a6 = MR0..MR3`. Trả `false` ⇔ TCB chưa nhận message nào (không
 /// ghi gì vào trapframe).
 pub fn apply_ipc_return(tf: &mut TrapFrame, tcb: ObjId) -> bool {
+    // **`KT-474c`** (`D2-327`) — **Notification trước, IPC area sau**: payload `(word, badge)` chỉ
+    // có ở `tcb.notif` khi TCB vừa được đánh thức **bởi ngắt**. Vùng nhận IPC có thể còn
+    // `info`/MR **cũ** của message Endpoint trước đó (đo thật: `netsrv` gọi `ns.register` rồi chờ
+    // ngắt ⇒ `area.info` còn stale ⇒ nhánh Endpoint nuốt mất badge, driver thấy `(0,0)` và rơi về
+    // poll). Đọc `notif` trước không đổi đường Endpoint: `tcb.notif` chỉ `Some` sau
+    // `notification_signal` giao cho **chính** TCB này (`deliver_notification`).
+    let notif = crate::core_bridge::with_machine(|m| m.take_tcb_notification(tcb).ok().flatten());
+    if let Some(value) = notif {
+        tf.set_arg(0, 0);
+        tf.set_arg(1, value.word);
+        tf.set_arg(2, 0);
+        tf.set_arg(3, value.word);
+        tf.set_arg(4, value.badge);
+        return true;
+    }
     let area = crate::core_bridge::with_machine(|m| m.tcb_ipc_area(tcb).ok());
     if let Some(area) = area {
         if let Some(info) = area.info {
@@ -49,21 +64,6 @@ pub fn apply_ipc_return(tf: &mut TrapFrame, tcb: ObjId) -> bool {
             crate::ipc_buffer::request_write(tcb);
             return true;
         }
-    }
-    // **`KT-474`** — thức dậy từ **`Notification`** (`Recv`/`Wait` trên Notification, `D2-269`):
-    // payload `(word, badge)` nằm ở `tcb.notif` ([`vifast_core::Machine::take_tcb_notification`]),
-    // **không** ở vùng nhận IPC (vùng đó có thể còn message Endpoint cũ). Trước bản vá, nhánh này
-    // trả `false` ⇒ driver U-mode nhận ngắt thức dậy với `a1` = **rác của trapframe** và không có
-    // cách nào biết ngắt nào vừa tới. Bố cục trả về đúng đường không-chặn
-    // (`syscall::notification_return`): `a1 = word`, `MR0 = word`, `MR1 = badge`, `info = 0`.
-    let notif = crate::core_bridge::with_machine(|m| m.take_tcb_notification(tcb).ok().flatten());
-    if let Some(value) = notif {
-        tf.set_arg(0, 0);
-        tf.set_arg(1, value.word);
-        tf.set_arg(2, 0);
-        tf.set_arg(3, value.word);
-        tf.set_arg(4, value.badge);
-        return true;
     }
     false
 }

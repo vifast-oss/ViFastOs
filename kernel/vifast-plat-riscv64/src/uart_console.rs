@@ -105,6 +105,10 @@ static CHUNKS: AtomicU64 = AtomicU64::new(0);
 static INJECTED: AtomicU64 = AtomicU64::new(0);
 static TIMEOUTS: AtomicU64 = AtomicU64::new(0);
 static LAST_IRQ_BYTES: AtomicU64 = AtomicU64::new(0);
+/// **`KT-474c`** — số **lần đẩy byte** vào ring từ lúc boot (`push()` có byte thật). Vòng chạy
+/// chính so mốc này để biết "vừa có byte" rồi `notification_signal` cho shell — tín hiệu phải
+/// phát **ngoài** handler ngắt (handler không được lấy `core_bridge`, `D2-238`).
+static RX_EPOCH: AtomicU64 = AtomicU64::new(0);
 
 /// Ảnh chụp bộ đếm — in nguyên khối (D2-102: in từ biến đo, không chép số).
 #[derive(Clone, Copy, Debug, Default)]
@@ -301,6 +305,12 @@ pub fn ring_pa() -> u64 {
     state().pa
 }
 
+/// **`KT-474c`** — mốc "vừa đẩy byte vào ring" (tăng mỗi lần [`push`] có byte thật). Vòng chạy
+/// chính so mốc này để phát `notification_signal` cho shell **ngoài** handler ngắt.
+pub fn rx_epoch() -> u64 {
+    RX_EPOCH.load(Ordering::SeqCst)
+}
+
 // ---------------------------------------------------------------- producer
 /// Đẩy `bytes` vào ring theo slot [`CHUNK_BYTES`]; trả `(slot_ok, byte_ok)`.
 ///
@@ -331,6 +341,11 @@ fn push(bytes: &[u8]) -> (usize, usize) {
             }
         }
         index = end;
+    }
+    if bytes_ok > 0 {
+        // **`KT-474c`** — mốc "vừa có byte vào ring": vòng chạy chính đọc mốc này **ngoài**
+        // handler rồi `notification_signal` cho shell (handler ngắt không lấy `core_bridge`).
+        RX_EPOCH.fetch_add(1, Ordering::SeqCst);
     }
     (sent, bytes_ok)
 }

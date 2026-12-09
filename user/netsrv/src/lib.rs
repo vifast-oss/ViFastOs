@@ -76,9 +76,10 @@ pub mod socket;
 pub mod stack;
 
 pub use dev::{
-    accept_attach, bar_region, find_net, init, own_token, read_window, recv, recv_wait, send,
-    NetWindow, Netsrv, NetsrvError, NetsrvEvidence, Placement, SysClock, ARENA_BYTES,
-    MAX_BAR_BYTES, NET_CLASS, NET_QUEUE_SIZE, RX_TIMEOUT_NS, TX_TIMEOUT_NS,
+    accept_attach, bar_region, find_net, init, intx_line, own_token, read_window, recv, recv_wait,
+    send, IrqWait, NetIrq, NetWindow, Netsrv, NetsrvError, NetsrvEvidence, Placement, SysClock,
+    ARENA_BYTES, CFG_INTERRUPT_PIN, MAX_BAR_BYTES, NET_CLASS, NET_QUEUE_SIZE, RX_TIMEOUT_NS,
+    TX_TIMEOUT_NS,
 };
 pub use ns::{NsClient, NsError, NsReply, NsTransport, NS_BOOT_SLOT, NS_EP, SERVICE_NAME};
 pub use socket::{

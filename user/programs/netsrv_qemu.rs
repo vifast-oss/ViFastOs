@@ -128,6 +128,15 @@ const SLOT_IOS: u64 = 42;
 const NET_SLOT_REQ: u64 = 9;
 const NET_SLOT_REPLY: u64 = 15;
 
+/// **`KT-474c`** (`D2-327`) — ô cap `Notification` của đường ngắt `virtio-net` (rig
+/// `proc_netsrv::build` cấp; ô **43** sau ba ô nháp `Retype` `40..=42`). Chỉ ảnh
+/// `product-general` (`--cfg vifast_netsrv_daemon`) bind — ảnh Mission giữ poll cũ.
+#[cfg(vifast_netsrv_daemon)]
+const NTFN_SLOT: u64 = 43;
+/// `Recv` trên `Notification` **không** kèm cap `Reply` (`vifast_user_abi::REPLY_NONE`).
+#[cfg(vifast_netsrv_daemon)]
+const REPLY_NONE: u64 = u64::MAX;
+
 /// VA (root index 1 của Sv39) **ngoài** mọi segment/stack/IPC buffer của loader.
 const ECAM_VA: u64 = 0x5000_0000;
 /// VA căn 2 MiB của BAR (một Frame Device 2 MiB).
@@ -392,6 +401,30 @@ fn yield_cpu() {
     let _ = syscall7(SYS_YIELD, 0, 0, 0, 0, 0, 0);
 }
 
+/// **`KT-474c`** — nguồn chờ **một request** của driver: `Notification.Wait` (`Recv` ô 43).
+///
+/// Trả `true` ⇔ thức bởi **ngắt thật** (`badge ≠ 0`); `false` ⇔ kernel gửi **deadline timer
+/// notification** (`badge = 0`) khi cửa sổ cạn hạn — driver rơi về poll có trần, không treo.
+#[cfg(vifast_netsrv_daemon)]
+fn wait_net_irq() -> bool {
+    let r = vifast_user_abi::recv(NTFN_SLOT, REPLY_NONE);
+    // **`KT-474c`** — số đo chẩn đoán của lần chờ gần nhất (in ở `# net: irq_stats`).
+    WAIT_CALLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    WAIT_ERR.store(r[0], core::sync::atomic::Ordering::Relaxed);
+    WAIT_MR0.store(r[3], core::sync::atomic::Ordering::Relaxed);
+    WAIT_MR1.store(r[4], core::sync::atomic::Ordering::Relaxed);
+    r[0] == 0 && r[4] != 0
+}
+
+#[cfg(vifast_netsrv_daemon)]
+static WAIT_CALLS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[cfg(vifast_netsrv_daemon)]
+static WAIT_ERR: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+#[cfg(vifast_netsrv_daemon)]
+static WAIT_MR0: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+#[cfg(vifast_netsrv_daemon)]
+static WAIT_MR1: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
 #[no_mangle]
 pub extern "C" fn _start() -> ! {
     entry(rt_main)
@@ -445,6 +478,31 @@ fn rt_main() {
             // `# net: no device` để runner ca âm khẳng định **không** có dòng DHCP nào.
             net_line!("no device ecam_pa=0x{:x} err={:?}", ecam_pa, error);
             vifast_user_abi::exit(0);
+        }
+    };
+    // **`KT-474c`** — bind **ngắt thật** `GetLine → SetNotification` (khuôn `blksrv` `KT-474b`):
+    // mọi request chặn **một** lần trên `Notification` thay vì quay `used->idx`. Hỏng ⇒ in
+    // fail-closed **có tên** rồi giữ poll (line chưa enable ⇒ không nuốt ngắt).
+    #[cfg(vifast_netsrv_daemon)]
+    let mut nic = nic;
+    #[cfg(vifast_netsrv_daemon)]
+    let bound_irq = match nic.bind_irq(&mut inv, u64::from(IRQ_CTRL), NTFN_SLOT, wait_net_irq) {
+        Ok(irq) => {
+            net_line!(
+                "irq line={} pin={} handler={} bound=1 mode=notification",
+                irq.line,
+                irq.pin,
+                irq.handler
+            );
+            Some(irq)
+        }
+        Err((stage, code)) => {
+            net_line!(
+                "irq none stage={} code={} mode=poll bound=0",
+                stage,
+                code
+            );
+            None
         }
     };
     let mac = nic.mac();
@@ -567,6 +625,25 @@ fn rt_main() {
     }
     if tcp.4 != 0 {
         net_line!("tcp close_err={} (peer FIN: phien da dong)", tcp.4);
+    }
+    // **`KT-474c`** — bằng chứng **đo** của đường ngắt (in **cả khi 0**): `irq_wakes > 0` ⇔ mọi
+    // request DHCP/ping/socket thật sự được đánh thức bởi INTx (không phải vòng poll).
+    #[cfg(vifast_netsrv_daemon)]
+    {
+        let pump = server.stack().pump();
+        net_line!(
+            "irq_stats bound={} irq_wakes={} irq_timeouts={} acks={} isr_hits={} ack_err={} waits={} last_err={} last_mr0=0x{:x} last_mr1=0x{:x}",
+            u8::from(bound_irq.is_some()),
+            pump.irq_wakes(),
+            pump.irq_timeouts(),
+            pump.irq_acks(),
+            pump.irq_isr_hits(),
+            pump.irq_ack_err(),
+            WAIT_CALLS.load(core::sync::atomic::Ordering::Relaxed),
+            WAIT_ERR.load(core::sync::atomic::Ordering::Relaxed),
+            WAIT_MR0.load(core::sync::atomic::Ordering::Relaxed),
+            WAIT_MR1.load(core::sync::atomic::Ordering::Relaxed)
+        );
     }
 
     // (7) Vòng phục vụ `Recv → handle → Send` thật trên `socket.vidl` (bounded — `SERVE_TURNS`).

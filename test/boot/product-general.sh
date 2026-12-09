@@ -43,7 +43,7 @@
 #     `# general: … ok=0` — không treo, không `PANIC`.
 # Dùng:
 #   bash test/boot/product-general.sh [--no-build] [--image <ELF>]
-#                                        [--negative no-net|iommu-dma|order-selftest|pager|blk-no-irq]
+#                                        [--negative no-net|iommu-dma|order-selftest|pager|blk-no-irq|net-no-irq]
 #                                        [--print-logdir] [--help]
 #
 # Exit: 0 = mọi phép kiểm xanh; 1 = có phép kiểm đỏ; 2 = lỗi môi trường/cấu hình.
@@ -105,8 +105,8 @@ while [ $# -gt 0 ]; do
     esac
 done
 case "$NEG" in
-    '' | no-net | iommu-dma | order-selftest | pager | blk-no-irq) ;;
-    *) die "--negative phải là no-net|iommu-dma|order-selftest|pager|blk-no-irq" ;;
+    '' | no-net | iommu-dma | order-selftest | pager | blk-no-irq | net-no-irq) ;;
+    *) die "--negative phải là no-net|iommu-dma|order-selftest|pager|blk-no-irq|net-no-irq" ;;
 esac
 
 mkdir -p "$LOGDIR" || die "không tạo được $LOGDIR"
@@ -153,6 +153,27 @@ build_image_blk_no_irq() {
             --features product-general,blk-no-irq ) >"$LOGDIR/image-build-blk-no-irq.log" 2>&1 ||
         die "build ảnh product-general,blk-no-irq FAIL (xem $LOGDIR/image-build-blk-no-irq.log)"
     cp -f "$TD/$TARGET/release/vifast-kbin-riscv64" "$image" || die "không copy được ảnh blk-no-irq"
+    printf '%s\n' "$image"
+}
+
+# **`KT-474c`** (`D2-327`) — ảnh ca âm **`net-no-irq`**: cùng ảnh `product-general` **cộng**
+# feature `net-no-irq` ⇒ rig `proc_netsrv` **không** cấp cap `Notification` ô 43. Driver mạng
+# `IrqHandler.SetNotification` trả `SlotEmpty 8` ⇒ **fail-closed**: KHÔNG bật line, KHÔNG nuốt
+# ngắt, DHCP/ping/socket vẫn chạy bằng poll có trần (`TX/RX_TIMEOUT_NS`), 0 PANIC.
+#
+# Ghi chú vận hành (cùng `blk-no-irq`): bước này dựng lại ảnh bằng **bộ feature khác** ⇒ lần chạy
+# ca dương kế tiếp phải **bỏ** `--no-build`; bản sao ảnh ca âm nằm trong `$LOGDIR/`.
+build_image_net_no_irq() {
+    local image="$LOGDIR/vifast-kbin-riscv64-net-no-irq"
+    if [ "$BUILD" = 0 ] && [ -f "$image" ]; then
+        printf '%s\n' "$image"
+        return 0
+    fi
+    ( cd "$V2_ROOT/kernel" &&
+        CARGO_TARGET_DIR="$TD" cargo build -p vifast-kbin-riscv64 --target "$TARGET" --release \
+            --features product-general,net-no-irq ) >"$LOGDIR/image-build-net-no-irq.log" 2>&1 ||
+        die "build ảnh product-general,net-no-irq FAIL (xem $LOGDIR/image-build-net-no-irq.log)"
+    cp -f "$TD/$TARGET/release/vifast-kbin-riscv64" "$image" || die "không copy được ảnh net-no-irq"
     printf '%s\n' "$image"
 }
 
@@ -349,6 +370,34 @@ check_positive() {
     fi
     if has "$log" '^# general: model=machine_untyped bytes=635088 '; then good "general: bytes=635088"; else bad "general: bytes phải là 635088 (size_of Machine<UntypedStore>)"; fi
     if has "$log" '^# general: .* ok=1$'; then good "general: ok=1"; else bad "general: thiếu ok=1"; fi
+    # **`KT-474c`** — bằng chứng **đo** của đường ngắt: netsrv bind `GetLine → SetNotification` và
+    # `Notification.Wait` thức bởi INTx thật (`net_irq_wakes > 0`); UART RX đánh thức shell qua
+    # `Notification` (`uart_notify_wakes > 0`).
+    if has "$log" '^# net: irq line=[0-9][0-9]* pin=[1-4] handler=[0-9][0-9]* bound=1 mode=notification$'; then
+        good "netsrv: bind ngắt thật (GetLine → SetNotification)"
+    else
+        bad "netsrv: thiếu '# net: irq line=… pin=… bound=1 mode=notification'"
+    fi
+    local net_wakes
+    net_wakes="$(LC_ALL=C sed -n 's/^# net: irq_stats .*irq_wakes=\([0-9][0-9]*\).*$/\1/p' "$log" | head -1)"
+    if [ -z "$net_wakes" ]; then
+        bad "netsrv: không đọc được net_irq_wakes"
+    elif [ "$net_wakes" -le 0 ]; then
+        bad "netsrv: net_irq_wakes=$net_wakes phải > 0 (ngắt thật)"
+    else
+        good "netsrv: net_irq_wakes=$net_wakes > 0"
+    fi
+    has "$log" '^# net: irq_stats .*ack_err=0 ' && good "netsrv: 0 lỗi Ack" || bad "netsrv: ack_err phải 0"
+    local uart_wakes
+    uart_wakes="$(LC_ALL=C sed -n 's/^# uart: .*notify_wakes=\([0-9][0-9]*\).*$/\1/p' "$log" | head -1)"
+    if [ -z "$uart_wakes" ]; then
+        bad "uart: không đọc được uart_notify_wakes"
+    elif [ "$uart_wakes" -le 0 ]; then
+        bad "uart: uart_notify_wakes=$uart_wakes phải > 0 (Notification đánh thức shell)"
+    else
+        good "uart: uart_notify_wakes=$uart_wakes > 0"
+    fi
+    has "$log" '^# uart: .*notify_err=0$' && good "uart: 0 lỗi notification_signal" || bad "uart: notify_err phải 0"
     # Ca dương `KT-456` chạy **không NIC** (xem `main`): netsrv in `# product net: no device` rồi
     # `Exit`, nên hai phép kiểm netsrv-sống chỉ áp khi log **có** thiết bị mạng (ca `no-iommu`).
     if has "$log" '^# product net: no device'; then
@@ -481,6 +530,40 @@ negative_blk_no_irq() {
     good "blk-no-irq: ca âm fail-closed xanh (0 ngắt, 0 nuốt, poll dự phòng vẫn đọc được)"
 }
 
+# **`KT-474c`** — ca âm **`net-no-irq`** (đường "không bind được ⇒ không bật line"): ảnh **cùng**
+# cây, **cùng** driver mạng, chỉ thiếu cap `Notification` ô 43. Driver phải in fail-closed **có
+# tên**, kernel 0 cửa sổ ngắt cho nó, DHCP/ping/socket **vẫn chạy bằng poll** (đọc đúng byte),
+# 0 PANIC.
+negative_net_no_irq() {
+    local log image saved
+    FAILS=0
+    CHECKS=0
+    image="$(build_image_net_no_irq)"
+    [ -f "$image" ] || die "không thấy ảnh ca âm $image"
+    VS_PAGER_ONLY= saved="$IMAGE" IMAGE="$image"
+    log="$(IMAGE="$image" boot netnoirq 1 0)"
+    IMAGE="$saved"
+    if has "$log" '^# net: irq none stage=set_notification code=8 mode=poll bound=0$'; then
+        good "net-no-irq: fail-closed '# net: irq none stage=set_notification code=8 mode=poll'"
+    else
+        bad "net-no-irq: thiếu dòng fail-closed của driver mạng"
+    fi
+    has "$log" '^# net: irq_stats bound=0 irq_wakes=0 irq_timeouts=0 acks=0 isr_hits=0 ack_err=0 ' \
+        && good "net-no-irq: 0 ngắt, 0 Ack (line chưa enable — không nuốt ngắt)" \
+        || bad "net-no-irq: phải in irq_stats bound=0 … irq_wakes=0 acks=0"
+    has "$log" '^# net: dhcp ip=10\.0\.2\.15 ' && good "net-no-irq: DHCP vẫn lên bằng poll" \
+        || bad "net-no-irq: DHCP phải chạy được bằng poll"
+    has "$log" '^# net: ping 10\.0\.2\.2 ok ' && good "net-no-irq: ping vẫn đúng bằng poll" \
+        || bad "net-no-irq: ping phải chạy được bằng poll"
+    has "$log" '^# net: tcp connect 10\.0\.2\.2:45678 state=closed ' && good "net-no-irq: TCP vẫn chạy bằng poll" \
+        || bad "net-no-irq: TCP session phải chạy được bằng poll"
+    has "$log" '^PANIC' && bad "net-no-irq: có PANIC" || good "net-no-irq: không PANIC"
+    has "$log" '^# general: ' || bad "net-no-irq: thiếu dòng '# general:'"
+    has "$log" '^# fs: mount ok ' && good "net-no-irq: FS vẫn mount" || bad "net-no-irq: FS phải mount"
+    [ "$FAILS" -eq 0 ] || return 1
+    good "net-no-irq: ca âm fail-closed xanh (0 ngắt, 0 nuốt, poll dự phòng vẫn đúng byte)"
+}
+
 main() {
     find_tools
     if [ "$NEG" = "order-selftest" ]; then
@@ -500,6 +583,13 @@ main() {
         build_fsutil
         write_script
         negative_blk_no_irq
+    elif [ "$NEG" = "net-no-irq" ]; then
+        [ "$BUILD" = 1 ] && write_script
+        find_tools
+        build_bigfile
+        build_fsutil
+        write_script
+        negative_net_no_irq
     elif [ "$NEG" = "pager" ]; then
         [ "$BUILD" = 1 ] && build_image
         find_tools
