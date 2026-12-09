@@ -8,8 +8,9 @@
 //!    `ipc2c_server.elf` (`0x7010_0000`) nhưng nạp vào **hai** `VSpace`/`CR3` khác nhau, nên
 //!    banner là bằng chứng **nội dung** còn `pa_diff`/`cr3_diff` của kernel là bằng chứng
 //!    **cấu trúc**.
-//! 2. **Ca âm có tên**: `Call` trên ô CSpace **rỗng** (ô 6) ⇒ core trả `InvalidCapability` (1),
-//!    chương trình **đi tiếp** — không PANIC.
+//! 2. **Ca âm có tên**: `Call` trên **hai** ô CSpace **rỗng** (ô 6 và ô 7) ⇒ core trả
+//!    `InvalidCapability` (1), chương trình **đi tiếp** — không PANIC. Hai ô khác nhau chứng minh
+//!    kernel in **ô thật** từ `arg0`, không phải hằng (`KT-678`).
 //! 3. **`Call` thật + truyền cap**: gửi `REQ` kèm **cap `Endpoint` thật** (ô 1, có `RIGHT_GRANT`
 //!    kế thừa từ cap gốc `RIGHTS_ALL` của `Machine`) qua **IPC buffer** (header magic + receive
 //!    window + send caps). Server nhận cap trong receive window — kernel đối chiếu từ `Machine`.
@@ -27,7 +28,8 @@
 //! | 1 | `Endpoint` dùng chung | `Call` + **nguồn cap truyền** |
 //! | 2 | `Reply` (chỉ server) | `Send` = Reply |
 //! | 4..7 | receive window (rỗng) | đích cap nhận |
-//! | 6 | **rỗng** | ca âm `InvalidCapability` |
+//! | 6 | **rỗng** | ca âm `InvalidCapability` (ô thứ nhất) |
+//! | 7 | **rỗng** | ca âm `InvalidCapability` (ô thứ hai — `KT-678`) |
 
 #![no_std]
 #![no_main]
@@ -44,6 +46,9 @@ const SLOT_EP: u64 = 1;
 const WINDOW: [u64; 4] = [4, 5, 6, 7];
 /// Ô CSpace **cố ý để rỗng** — ca âm `InvalidCapability`.
 const SLOT_EMPTY: u64 = 6;
+/// Ô CSpace **cố ý để rỗng** thứ **hai** (`KT-678`) — ca âm thứ hai chứng minh kernel in **ô
+/// thật** lấy từ `arg0` của `Call` (hai dòng log phải mang hai số khác nhau 6/7, không phải hằng).
+const SLOT_EMPTY_B: u64 = 7;
 /// `label` của message `Call` (kernel ghi lại để đối chiếu).
 const LABEL_CALL: u32 = 0x1C0;
 /// Giá trị gửi đi trong MR0; server trả `REQ + 1` nên giá trị quay về **không** phải hằng client.
@@ -75,6 +80,13 @@ pub extern "C" fn _start() -> ! {
     // ---- 3) Ca âm **có tên**: `Call` trên ô rỗng ⇒ `InvalidCapability` (1), không PANIC.
     let negative = call(SLOT_EMPTY, info(LABEL_CALL, 0, false, 1), [REQ, 0, 0, 0]);
     if negative[0] == 0 {
+        exit(EXIT_NEG_NOT_REJECTED)
+    }
+    // ---- 3b) **`KT-678`** — ca âm thứ hai trên **ô rỗng khác** (ô 7): kernel ghi **ô thật** từ
+    // `arg0`; nếu kernel in hằng `CS_EMPTY` thì hai dòng `# ipc2c: neg cap` sẽ **cùng số** và bộ
+    // kiểm (đòi hai số khác nhau + khớp hằng của chương trình) ĐỎ.
+    let negative_b = call(SLOT_EMPTY_B, info(LABEL_CALL, 0, false, 1), [REQ, 0, 0, 0]);
+    if negative_b[0] == 0 {
         exit(EXIT_NEG_NOT_REJECTED)
     }
 

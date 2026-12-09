@@ -1198,9 +1198,24 @@ check_ns3() {
         echo "# dòng '# ns: load procs=3 … ok=1' xuất hiện ${n:-0} lần, cần đúng 1 (KT-458)"
         bad=1
     fi
-    n="$(grep -cE '^# ns: rig procs=3 .*caps_ok=1 distinct=1 .*ok=1$' "$log" || true)"
+    n="$(grep -cE '^# ns: rig procs=3 .*caps_ok=1 distinct=1 .*released=0 neg_leak=1 .*ok=1$' "$log" || true)"
     if [ "${n:-0}" -ne 1 ]; then
-        echo "# dòng '# ns: rig procs=3 … caps_ok=1 distinct=1 … ok=1' xuất hiện ${n:-0} lần, cần đúng 1"
+        echo "# dòng '# ns: rig procs=3 … caps_ok=1 distinct=1 … released=0 neg_leak=1 … ok=1' xuất hiện ${n:-0} lần, cần đúng 1"
+        bad=1
+    fi
+    # **`KT-678`** — ca âm **rò frame**: đường giải phóng của ba nhánh lỗi phải trả **đủ 2** frame.
+    # Đòi đúng một dòng `ok=1`, `released=1`, và `frames_before == frames_after` — hai số **thật**
+    # đọc từ bitmap arena, không phải hằng. Lệch ⇒ nhánh lỗi quên trả frame ⇒ ĐỎ.
+    n="$(grep -cE '^# ns: neg leak branches=3 frames_before=[0-9]+ frames_after=[0-9]+ frames_total=[0-9]+ released=1 ok=1$' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# ns: neg leak … released=1 ok=1' xuất hiện ${n:-0} lần, cần đúng 1 (KT-678)"
+        bad=1
+    fi
+    line="$(grep -E '^# ns: neg leak ' "$log" || true)"
+    leak_before="$(printf '%s\n' "$line" | sed -n 's/.* frames_before=\([0-9][0-9]*\) .*/\1/p')"
+    leak_after="$(printf '%s\n' "$line" | sed -n 's/.* frames_after=\([0-9][0-9]*\) .*/\1/p')"
+    if [ -z "$leak_before" ] || [ -z "$leak_after" ] || [ "$leak_before" != "$leak_after" ]; then
+        echo "# KT-678: ca âm rò frame có frames_before='${leak_before:-none}' frames_after='${leak_after:-none}' (phải bằng nhau)"
         bad=1
     fi
     n="$(grep -cE '^# ns: ranges .*used=8 max=8 ok=1$' "$log" || true)"
@@ -1222,7 +1237,7 @@ check_ns3() {
     fi
     line="$(grep -E '^# ns: umode procs=3 ' "$log" || true)"
     for want in "register=1" "lookup=1" "cap_ns=1" "cap_cli=1" "grant_ns=1" "grant_cli=1" \
-        "same_obj=1" "ipc_call=1" "ipc_mr=42" "client_exit=43" "server_exit=0" "ok=1"; do
+        "same_obj=1" "ipc_call=1" "ipc_mr=42" "client_exit=43" "server_exit=0" "neg_leak=1" "ok=1"; do
         case "$line" in
             *"$want"*) ;;
             *)
@@ -2397,23 +2412,54 @@ selftest_negative() {
         echo "ok $n - ca âm (kk): nhãn TAP 39 sai ⇒ ĐỎ ($(head -1 "$tmp/kk.out"))"
     fi
 
-    # (ll) **`KT-458`** — đổi `grant_cli=1` thành `grant_cli=0`: cap client nhận vẫn là
-    # `Endpoint` cùng `ObjId`, nhưng **mất `RIGHT_GRANT`** ⇒ `check_ns3` phải ĐỎ. Đây là bằng
-    # chứng `RIGHT_GRANT` **được đo** (không phải nhãn tự khai của U-mode).
+    # (ll) **`KT-458` + `KT-678`** — **cùng ca**, hai đột biến của nhóm bằng chứng `ns3`:
+    #   (i) `grant_cli=1` → `0`: cap client vẫn cùng `ObjId` nhưng **mất `RIGHT_GRANT`**;
+    #   (ii) `frames_after` của dòng ca âm rò frame lệch `frames_before` (số frame **thật**):
+    #        nhánh lỗi quên trả frame.
+    # `check_ns3` phải ĐỎ ở **cả hai** — chứng minh `RIGHT_GRANT` và phép đo rò frame là điều
+    # kiện đo, không phải dòng trang trí. Vẫn **một** ca đếm (`cases`) để tổng 40/40 không đổi.
     n=$((n + 1))
     cases=$((cases + 1))
+    ll_bad=0
     sed 's/ grant_cli=1 / grant_cli=0 /' "$good" >"$tmp/ll.log" 2>/dev/null || true
     if ! grep -q ' grant_cli=0 ' "$tmp/ll.log"; then
         echo "not ok $n - ca âm (ll): KHÔNG đột biến được 'grant_cli=1'"
-        fails=$((fails + 1))
+        ll_bad=1
     elif check_log "$tmp/ll.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/ll.out" 2>&1; then
         echo "not ok $n - ca âm (ll): mất RIGHT_GRANT mà kiểm vẫn XANH"
-        fails=$((fails + 1))
+        ll_bad=1
     elif ! grep -qF "grant_cli=1" "$tmp/ll.out"; then
         echo "not ok $n - ca âm (ll): ĐỎ nhưng KHÔNG phải lý do 'grant_cli=1' ($(head -1 "$tmp/ll.out"))"
-        fails=$((fails + 1))
+        ll_bad=1
+    fi
+    ll_before="$(sed -n 's/^# ns: neg leak .* frames_before=\([0-9][0-9]*\) .*/\1/p' "$good" | head -1)"
+    ll_after="$(sed -n 's/^# ns: neg leak .* frames_after=\([0-9][0-9]*\) .*/\1/p' "$good" | head -1)"
+    if [ "$ll_bad" -eq 0 ]; then
+        if [ -z "$ll_before" ] || [ -z "$ll_after" ]; then
+            echo "not ok $n - ca âm (ll): log tốt thiếu '# ns: neg leak' có frames_before/frames_after"
+            ll_bad=1
+        else
+            ll_wrong=$((ll_after + 1))
+            awk -v a="$ll_after" -v b="$ll_wrong" \
+                '/^# ns: neg leak /{gsub("frames_after=" a " ", "frames_after=" b " ")} {print}' \
+                "$good" >"$tmp/ll2.log" 2>/dev/null || true
+            ll_mut="$(grep -c "frames_after=$ll_wrong " "$tmp/ll2.log" || true)"
+            if [ "${ll_mut:-0}" -ne 1 ]; then
+                echo "not ok $n - ca âm (ll): KHÔNG đột biến được frames_after=$ll_after → $ll_wrong"
+                ll_bad=1
+            elif check_log "$tmp/ll2.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/ll2.out" 2>&1; then
+                echo "not ok $n - ca âm (ll): frames_after lệch frames_before mà kiểm vẫn XANH"
+                ll_bad=1
+            elif ! grep -qF "frames_before=" "$tmp/ll2.out"; then
+                echo "not ok $n - ca âm (ll): ĐỎ nhưng KHÔNG phải lý do 'frames_before' ($(head -1 "$tmp/ll2.out"))"
+                ll_bad=1
+            fi
+        fi
+    fi
+    if [ "$ll_bad" -eq 0 ]; then
+        echo "ok $n - ca âm (ll): nhóm ns3 (RIGHT_GRANT + rò frame) ⇒ ĐỎ cả hai đột biến"
     else
-        echo "ok $n - ca âm (ll): cap client mất RIGHT_GRANT ⇒ ĐỎ ($(head -1 "$tmp/ll.out"))"
+        fails=$((fails + 1))
     fi
 
     NEG_CASES=$cases
