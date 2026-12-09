@@ -632,7 +632,7 @@ fn rt_main() {
     {
         let pump = server.stack().pump();
         net_line!(
-            "irq_stats bound={} irq_wakes={} irq_timeouts={} acks={} isr_hits={} ack_err={} waits={} last_err={} last_mr0=0x{:x} last_mr1=0x{:x}",
+            "irq_stats bound={} irq_wakes={} irq_timeouts={} acks={} isr_hits={} ack_err={} waits={} last_err={} last_mr0=0x{:x} last_mr1=0x{:x} precheck={}",
             u8::from(bound_irq.is_some()),
             pump.irq_wakes(),
             pump.irq_timeouts(),
@@ -642,7 +642,8 @@ fn rt_main() {
             WAIT_CALLS.load(core::sync::atomic::Ordering::Relaxed),
             WAIT_ERR.load(core::sync::atomic::Ordering::Relaxed),
             WAIT_MR0.load(core::sync::atomic::Ordering::Relaxed),
-            WAIT_MR1.load(core::sync::atomic::Ordering::Relaxed)
+            WAIT_MR1.load(core::sync::atomic::Ordering::Relaxed),
+            pump.irq_prechecks()
         );
     }
 

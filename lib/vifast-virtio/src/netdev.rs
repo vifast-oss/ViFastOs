@@ -651,7 +651,13 @@ impl Net {
         // ---- poll used của `tx` (một chiều)
         let layout = VqLayout::new(size).ok_or(NetError::NotReady)?;
         let used_idx_off = dma_off + TX_RING_OFF + layout.used_idx_off;
-        let deadline = clock.now().wrapping_add(timeout);
+        // **`KT-474d`** (`D2-335`) — **pre-check `used->idx` trước khi arm cửa sổ ngắt**: `tx`
+        // của virtio-net hoàn tất **đồng bộ** ngay trong lần ghi cửa notify (QEMU xử lý MMIO
+        // write ngay), nên tới đây thiết bị **đã** đẩy `used`; arm `Notification` cho một request
+        // đã xong chỉ tốn trọn một cửa sổ (đo `KT-474c`: 6/12 request thức bằng `deadline_signal`).
+        // Vì vậy `deadline` được tính **lười** ở lần đầu *thật sự* còn phải chờ: request đã hoàn
+        // tất thì **không** gọi `clock.now()` (không arm, không chặn) — driver đếm `precheck`.
+        let mut deadline: Option<u64> = None;
         loop {
             let idx = dma.read_u16(used_idx_off);
             let last = self.tx_last_used.load(Ordering::Relaxed) as u16;
@@ -676,7 +682,9 @@ impl Net {
                     .fetch_add(frame.len() as u64, Ordering::Relaxed);
                 return Ok(());
             }
-            if past_deadline(clock.now(), deadline) {
+            let now = clock.now();
+            let at = *deadline.get_or_insert(now.wrapping_add(timeout));
+            if past_deadline(now, at) {
                 self.timeouts.fetch_add(1, Ordering::Relaxed);
                 self.errors.fetch_add(1, Ordering::Relaxed);
                 return Err(NetError::Timeout);
@@ -718,7 +726,13 @@ impl Net {
         let dma_off = self.dma_off.load(Ordering::Relaxed) as usize;
         let layout = VqLayout::new(size)?;
         let used_idx_off = dma_off + RX_RING_OFF + layout.used_idx_off;
-        let deadline = clock.now().wrapping_add(timeout);
+        // **`KT-474d`** (`D2-335`) — cùng pre-check `used->idx` như `send_frame`: frame **đã**
+        // nằm trong `used` (thiết bị hoàn tất trong cửa sổ trước, `ISR` đã bị lần `Ack` trước
+        // xoá ⇒ không còn ngắt nào để chờ) phải được trả **ngay**, không arm `Notification` rồi
+        // cạn hạn 2 s (đo `KT-474c`: `irq_timeouts=6/12`, `rtt_ms` của ping phình đúng một cửa
+        // sổ). `deadline` chỉ tính ở lần đầu thật sự còn phải chờ ⇒ (a) request xong không arm,
+        // (b) vòng chờ chỉ mở cửa sổ khi còn chờ thật.
+        let mut deadline: Option<u64> = None;
         loop {
             let idx = dma.read_u16(used_idx_off);
             let last = self.rx_last_used.load(Ordering::Relaxed) as u16;
@@ -763,7 +777,9 @@ impl Net {
                 let _ = self.arm_rx(bus, dma);
                 return Some(frame);
             }
-            if past_deadline(clock.now(), deadline) {
+            let now = clock.now();
+            let at = *deadline.get_or_insert(now.wrapping_add(timeout));
+            if past_deadline(now, at) {
                 return None;
             }
             core::hint::spin_loop();

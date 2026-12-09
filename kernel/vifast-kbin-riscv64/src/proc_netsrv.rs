@@ -374,6 +374,9 @@ pub fn boot(
     // **`KT-474c`** — số đo cửa sổ ngắt của pha nạp (in ở dòng `# product net irq:` cuối pha).
     let mut irq_windows = 0u64;
     let mut irq_got = 0u64;
+    // **`KT-474d`** (`D2-335`) — số cửa sổ **cạn hạn** (không ngắt nào ⇒ `deadline_signal`):
+    // phép đo trực tiếp "netsrv thức bằng deadline thay vì IRQ" của nợ `KT-474c` (6/12).
+    let mut irq_deadlines = 0u64;
     let mut irq_state_after = 0u64;
     let irq_claims_before = vifast_plat_riscv64::plic::stats().snapshot().claims;
     while turns < NETSRV_BOOT_TURNS {
@@ -417,8 +420,8 @@ pub fn boot(
                                 Ok(_) => 3,
                                 Err(_) => 4,
                             });
-                    } else {
-                        let _ = crate::proc_irq::deadline_signal(ntfn);
+                    } else if crate::proc_irq::deadline_signal(ntfn) {
+                        irq_deadlines += 1;
                     }
                 }
                 serve_ns()
@@ -433,9 +436,10 @@ pub fn boot(
         let mut w = PlatformWriter(platform);
         let _ = writeln!(
             w,
-            "# product net irq: windows={} got={} claims_delta={} last_irq={} state_after={}",
+            "# product net irq: windows={} got={} deadlines={} claims_delta={} last_irq={} state_after={}",
             irq_windows,
             irq_got,
+            irq_deadlines,
             pl.claims.saturating_sub(irq_claims_before),
             pl.last_irq,
             irq_state_after
