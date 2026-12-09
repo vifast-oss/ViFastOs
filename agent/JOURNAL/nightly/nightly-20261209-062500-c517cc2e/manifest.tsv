@@ -1,0 +1,10 @@
+#key	run_id	nightly-20261209-062500-c517cc2e
+#key	head	c517cc2e
+#key	dirty	0
+#key	flags	--core (Mức D-Core: L1-full + Miri + đột biến --jobs 11; KHÔNG soak/ảnh sản phẩm — D2-322)
+#key	started	2026-12-09T06:25:00Z
+#step	1	l1	L1-full (hợp đồng K6: 100.000 seed × smp 1,2,4,8 = 400.000)	0	1364000	step-1-l1.log
+#step	2	miri	Miri (tập chọn KT-17/KT-23..KT-43, D2-47(a))	0	1813000	step-2-miri.log
+#step	3	mutation	Đột biến (`v2 mutants --all --jobs 11`: 41 mục = selfbreak + 40 đột biến / 60 khai báo đã thay thế, §9.9)	0	1058000	step-3-mutation.log
+#key	ended	2026-12-09T07:35:35Z
+#key	result	PASS
