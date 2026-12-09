@@ -339,6 +339,23 @@ pub(crate) fn on_timer_u(tf: &mut TrapFrame) {
     };
     // **`KT-473b`** — bằng chứng `# smp: … next=<tcb|-1>`: core trả TCB kế nào (hoặc `None`).
     LAST_NEXT.store(report.next.unwrap_or(NO_TCB), Ordering::Release);
+    // **`KT-473c`** — mô hình có thể lệch tác vụ **đang chạy vật lý** ngay sau `Tcb.Resume`:
+    // core đặt TCB con `Running{hart}` và đẩy **caller** về `Ready` (chính sách của model), trong
+    // khi caller vẫn đang chạy U-mode tới `Yield`/`Blocked`. Nếu ngắt timer rơi đúng cửa sổ đó,
+    // `tick_hart` trừ budget + preempt **TCB con**, còn `tf` là của **caller**; `switch_to(next)`
+    // khi đó có thể nạp trapframe **cũ** của caller ⇒ chạy lại một syscall **không idempotent**
+    // (đo được: `NBSend` FS gửi trùng request ⇒ reply lệch một nhịp ⇒ `# shell: run err=7` trên
+    // `-smp 4` boot hart ≠ 0). Fail-closed: `cur` ≠ TCB vật lý (`CORE_TCB[hart]`) ⇒ **không**
+    // đổi frame; trả CPU về scheduler S-mode (`Stop::Preempt`) với `task.tf` = trapframe **hiện
+    // tại** vừa lưu — vòng `turn()` cấp lại lượt, model hội tụ (`KT-473c`).
+    if let Some(phys) = user::core_tcb() {
+        if phys != cur {
+            crate::tf_store::save(tf);
+            user::stop(user::STOP_PREEMPT, 0);
+            user::exit_to_kernel(tf);
+            return;
+        }
+    }
     // **`KT-473b`** — bảng khe **của hart này** (`hart` suy từ `tp` đã được `trap_dispatch` đặt
     // lại thành hart id kernel ngay khi trap từ U-mode).
     let khe_hart = hart;

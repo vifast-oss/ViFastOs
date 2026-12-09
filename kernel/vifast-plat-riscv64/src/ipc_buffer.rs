@@ -194,11 +194,17 @@ pub(crate) fn apply_received(tcb: vifast_core::ObjId) -> bool {
 /// (`u32::MAX` = không có). Vì sao cần: `apply_ipc_return` chạy **sau** khi `enter_loaded` đã trả
 /// `satp` về **root kernel** ⇒ không chạm được VA user; `enter_loaded` là chỗ **duy nhất** chuyển
 /// sang root user trước `sret`.
-static PENDING_IPC_BUFFER: AtomicU32 = AtomicU32::new(u32::MAX);
+///
+/// **`KT-473c`** — **mỗi hart một bản**: hai hart cùng hạ U-mode thì một ô toàn cục sẽ để hart A
+/// "tiêu" cờ của hart B (`flush_pending` của A ghi buffer của B dưới `satp` của A → ghi sai địa
+/// chỉ/không ghi), và B mất MR4..MR63. Cùng lý do `SYSCALL_*` được per-hart hoá.
+static PENDING_IPC_BUFFER: [AtomicU32; vifast_plat_common::smp::MAX_HARTS] =
+    [const { AtomicU32::new(u32::MAX) }; vifast_plat_common::smp::MAX_HARTS];
 
-/// **KT-282** — đánh dấu TCB `tcb` cần ghi MR4..MR63 vào IPC buffer ở lần vào U-mode kế tiếp.
+/// **KT-282** — đánh dấu TCB `tcb` cần ghi MR4..MR63 vào IPC buffer ở lần vào U-mode kế tiếp
+/// (khe **của hart đang chạy**).
 pub(crate) fn request_write(tcb: vifast_core::ObjId) {
-    PENDING_IPC_BUFFER.store(tcb, Ordering::Release);
+    PENDING_IPC_BUFFER[crate::smp::hart_index()].store(tcb, Ordering::Release);
 }
 
 /// **KT-282** — ghi MR4..MR63 của message vừa nhận vào IPC buffer **ngay** — chỉ gọi khi `satp`
@@ -210,7 +216,7 @@ pub(crate) fn apply_received_now(tcb: vifast_core::ObjId) {
 /// **KT-282** — tiêu cờ [`request_write`] rồi ghi buffer; gọi từ `enter_loaded` **sau**
 /// `switch_root` (lúc đó `satp` = root user).
 pub(crate) fn flush_pending() {
-    let pending = PENDING_IPC_BUFFER.swap(u32::MAX, Ordering::AcqRel);
+    let pending = PENDING_IPC_BUFFER[crate::smp::hart_index()].swap(u32::MAX, Ordering::AcqRel);
     if pending != u32::MAX {
         let _ = apply_received(pending);
     }

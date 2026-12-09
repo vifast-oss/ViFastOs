@@ -446,8 +446,12 @@ pub extern "C" fn rust_main() -> ! {
     }
 }
 
-/// Entry hart **thứ cấp** của ảnh sản phẩm (KT-49): adopt `satp`/`stvec` của BSP, báo online, rồi
-/// park (SMP chưa có việc cho AP ở ảnh sản phẩm; IPI/scheduler là KT-50/K3b).
+/// Entry hart **thứ cấp** của ảnh sản phẩm (KT-49): adopt `satp`/`stvec` của BSP, báo online.
+///
+/// **`KT-473c`** (`D2-324`) — ảnh có runtime shell (`product-shell`, trừ `product-pager`): hart
+/// thứ cấp vào **vòng lập lịch** [`proc_rt::run_hart`] thay `park_forever` (chờ `smp::release`
+/// của BSP rồi tự arm timer/IPI **của hart mình**). Các ảnh còn lại (pager/bench/không shell)
+/// giữ nguyên `park_forever` — 0 đổi hành vi/byte.
 #[no_mangle]
 pub extern "C" fn rust_secondary_main(_hart: usize, opaque: usize) -> ! {
     let _ = smp::secondary_setup(opaque);
@@ -457,7 +461,18 @@ pub extern "C" fn rust_secondary_main(_hart: usize, opaque: usize) -> ! {
     {
         bench_bkl::secondary(_hart)
     }
-    #[cfg(not(feature = "bench-bkl"))]
+    #[cfg(all(
+        not(feature = "bench-bkl"),
+        feature = "product-shell",
+        not(feature = "product-pager")
+    ))]
+    {
+        proc_rt::run_hart(&PLATFORM, _hart)
+    }
+    #[cfg(all(
+        not(feature = "bench-bkl"),
+        not(all(feature = "product-shell", not(feature = "product-pager")))
+    ))]
     {
         vifast_plat_riscv64::park_forever()
     }
