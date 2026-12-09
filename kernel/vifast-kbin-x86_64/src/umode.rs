@@ -522,6 +522,12 @@ pub extern "C" fn syscall_dispatch(
     rip: u64,
     frame: u64,
 ) -> SyscallRet {
+    // **KT-460** (`D2-318`) — pha **ipc2c** (mốc 2c): hai tiến trình CPL3 trên hai `VSpace`/`CR3`
+    // với IPC `Call`/`Recv`/`Reply`; `Exit`/`Switched` được xử lý trong `ipc2c::dispatch` (đổi
+    // ngữ cảnh + `CR3`), không quay lại nhánh `coretest`/`shellpath`.
+    if crate::ipc2c::active() {
+        return crate::ipc2c::dispatch(nr, a0, a1, mi, mr0, mr1, mr2, mr3, cs, rip, frame);
+    }
     // **KT-452** (`D2-314`, mốc 2a parity x86_64) — pha **ramdisk** (`run <tên>`, bảng **hai**
     // chương trình): cùng một cửa `int 0x80`, cùng `vifast_core::syscall::dispatch`, chỉ khác
     // đường định tuyến. Pha probe (`elfprobe`) đã `Exit` trước khi pha này bật.

@@ -103,7 +103,7 @@
 #
 # Biến môi trường (dùng cho ca âm và cho đo lại):
 #   EXPECT_MARKER   dòng marker phải xuất hiện đúng 1 lần (mặc định `# viFastOs x86_64: boot ok`)
-#   EXPECT_TESTS    số ca TAP (mặc định **46** — KT-261: 7 ca exception; KT-266: 4 ca APIC/timer;
+#   EXPECT_TESTS    số ca TAP (mặc định **47** — KT-261: 7 ca exception; KT-266: 4 ca APIC/timer;
 #                   KT-270: 3 ca U-mode; KT-274: 3 ca PCI/net; KT-278: 4 ca SMP; KT-286: 2 ca
 #                   preemption; KT-304: 1 ca tác vụ ring 3; KT-310/KT-315: 1 ca nhiều hart;
 #                   KT-288: 2 ca virtio-blk; KT-316: 1 ca khoá COM1; KT-318: 2 ca scheduler
@@ -125,7 +125,13 @@
 #                   shell resume` = TAP **46** (TCB + CSpace **riêng** cho `run <tên>`,
 #                   `run_tcb != core_tcb`; shell **CPL3** sống lại sau `Exit` với
 #                   `pages_reloaded=0`; ca âm hết bộ nhớ `NotEnoughMemory` có tên; xem
-#                   `check_run2b`), **45 + 1 = 46**. Số TAP **chỉ tăng**, không đổi số của TAP cũ.
+#                   `check_run2b`), **45 + 1 = 46**.
+#                   **KT-460** (`D2-318`, mốc 2c parity x86_64): thêm **1** ca — `umode: ipc2c 2
+#                   procs cr3 + call/recv/reply` = TAP **47** (hai tiến trình CPL3 trên **hai**
+#                   `VSpace`/`CR3`, **cùng VA nhưng PA khác**, `CR3` đổi thật **≥ 3** lần, IPC
+#                   `Call`/`Recv`/`Reply` + cap `Endpoint` thật truyền qua IPC; ca âm đọc chéo
+#                   VA **chưa map** ⇒ `#PF` fail-closed; xem `check_ipc2c`), **46 + 1 = 47**.
+#                   Số TAP **chỉ tăng**, không đổi số của TAP cũ.
 #   EXPECT_EXC      số dòng `# exc: vec=` (mặc định 6 — 5 exception có chủ đích + `#PF` của ca W^X)
 #   EXPECT_PF_ADDR  `cr2` của ca `#PF` (mặc định 0x700000000000)
 #   EXPECT_TEXT_VMA VMA của `.text` (mặc định 0x100000)
@@ -201,7 +207,12 @@ EXPECT_TEXT_VMA="${EXPECT_TEXT_VMA:-0x100000}"
 # `Exit` với `pages_reloaded=0`; ca âm hết bộ nhớ `NotEnoughMemory` có tên). Khớp
 # `kbin-x86_64/src/main.rs::TAP_TESTS` và `soak-x86_64.sh::TAP_TESTS` — `lib/tap-parity.sh` khoá
 # chéo `soak == run == kbin`.
-EXPECT_TESTS="${EXPECT_TESTS:-46}"
+# **KT-460** (`D2-318`, mốc 2c parity x86_64) — 46 → **47**: TAP `umode: ipc2c 2 procs cr3 +
+# call/recv/reply` (hai tiến trình CPL3 trên **hai** `VSpace`/`CR3`, cùng VA `0x7010_0000` nhưng
+# PA khác; `CR3` đổi thật ≥ 3 lần có đọc lại thanh ghi; `Call`/`Recv`/`Reply` + cap `Endpoint`
+# thật truyền qua IPC buffer; ca âm đọc chéo `0x701F_D000` — VA chỉ map ở `VSpace` A ⇒ `#PF` thật
+# fail-closed). Khớp `kbin-x86_64/src/main.rs::TAP_TESTS` và `soak-x86_64.sh::TAP_TESTS`.
+EXPECT_TESTS="${EXPECT_TESTS:-47}"
 EXPECT_EXC="${EXPECT_EXC:-6}"
 EXPECT_PF_ADDR="${EXPECT_PF_ADDR:-0x700000000000}"
 HALT_LINE="# viFastOs x86_64: halt"
@@ -863,6 +874,168 @@ check_run2b() {
     return "$bad"
 }
 
+# ------------------------------------------- kiểm mốc 2c `umode: ipc2c` (KT-460 / D2-318)
+# Hợp đồng TAP 47 — **tất cả** đọc từ dòng kernel in (dữ liệu CPL3 không được tin):
+#
+# 1. `# ipc2c: prepare proc=a|b` + `# ipc2c: prepare maps` — hai `CR3` khác nhau cho **cùng** VA
+#    `0x7010_0000`, `same_va_ok=1`, `cr3_diff=1`, `frames_from_arena=0` (frame **tái dùng** của
+#    shell/procsrv đã chết — arena không còn frame: đo được 61/80 sau mốc 2b).
+# 2. `# ipc2c: maps … pa_a=<A> pa_b=<B> pa_diff=1 … cross_in_b=0` — **cùng VA, PA khác**, và
+#    `0x701F_D000` **chỉ** map ở `VSpace` A (điều kiện của ca âm đọc chéo).
+# 3. `# ipc2c: switch i=… cr3=<x> cr3_read=<x> cr3_diff=1 ok=1` — **≥ 3** lần đổi tiến trình, mỗi
+#    lần đọc lại `CR3` từ phần cứng **bằng** giá trị vừa ghi (đổi `CR3` thật, không phải kể).
+# 4. `# ipc2c: msg dir=call … mr0=42` + `dir=reply … mr0=43` + `cap_xfer=1` — IPC `Call`/`Recv`/
+#    `Reply` thật + cap `Endpoint` **thật** truyền qua receive window (ô 4 của CSpace B).
+# 5. Ca âm **có tên**: `neg cap … err=InvalidCapability code=1 named=1 panic=0` (ô CSpace rỗng);
+#    `neg cross va=0x701fd000 err=0x4 cs=0x23 … fault=1 canary_intact=1` (`#PF` thật rồi resume).
+# 6. `# ipc2c: done … frames_before=<x> frames_after=<x> ok=1` — **0** frame arena thêm vào,
+#    `exit_a=43`, `exit_b=0`, `switches=3`, `cr3_read_ok=1`, `smep_smap_kept=1`(`CR4` không đổi).
+# 7. `ok 47 - umode: ipc2c 2 procs cr3 + call/recv/reply` — nhãn **đích danh**.
+check_ipc2c() {
+    local log="$1" bad=0 line n i cr3 cr3_read switches pa_a pa_b
+    for proc in a b; do
+        n="$(grep -cE "^# ipc2c: prepare proc=${proc} " "$log" || true)"
+        if [ "${n:-0}" -ne 1 ]; then
+            echo "# dòng '# ipc2c: prepare proc=${proc} …' xuất hiện ${n:-0} lần, cần đúng 1 (KT-460)"
+            bad=1
+        fi
+    done
+    line="$(grep -E '^# ipc2c: prepare maps ' "$log" || true)"
+    for want in "same_va=0x70100000" "same_va_ok=1" "cr3_diff=1" "frames_from_arena=0" \
+        "frames_ok=1" "ok=1"; do
+        case "$line" in
+            *"$want"*) ;;
+            *)
+                echo "# dòng '# ipc2c: prepare maps' không có '$want'"
+                bad=1
+                ;;
+        esac
+    done
+    # `# ipc2c: maps` (sau khi đặt lá bảng trang) — PA **đo lại** trên hai cây, phải khác nhau.
+    line="$(grep -E '^# ipc2c: maps ' "$log" || true)"
+    for want in "same_va=0x70100000" "same_va_ok=1" "pa_diff=1" "cr3_diff=1" \
+        "cross_va=0x701fd000" "cross_in_b=0" "frame_src=reuse"; do
+        case "$line" in
+            *"$want"*) ;;
+            *)
+                echo "# dòng '# ipc2c: maps' không có '$want'"
+                bad=1
+                ;;
+        esac
+    done
+    pa_a="$(printf '%s\n' "$line" | sed -n 's/.* pa_a=\(0x[0-9a-f]*\) .*/\1/p')"
+    pa_b="$(printf '%s\n' "$line" | sed -n 's/.* pa_b=\(0x[0-9a-f]*\) .*/\1/p')"
+    if [ -z "$pa_a" ] || [ -z "$pa_b" ] || [ "$pa_a" = "$pa_b" ]; then
+        echo "# pa_a='${pa_a:-none}' phải khác pa_b='${pa_b:-none}' (cùng VA 0x7010_0000, khác PA)"
+        bad=1
+    fi
+    # `# ipc2c: switch` — ≥ 3 lần, mỗi lần `cr3_read` **bằng** `cr3` vừa ghi.
+    switches="$(grep -cE '^# ipc2c: switch i=' "$log" || true)"
+    if [ "${switches:-0}" -lt 3 ]; then
+        echo "# chỉ có ${switches:-0} dòng '# ipc2c: switch' (cần ≥ 3 lần đổi CR3 thật)"
+        bad=1
+    fi
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        cr3="$(printf '%s\n' "$line" | sed -n 's/.* cr3=\(0x[0-9a-f]*\) .*/\1/p')"
+        cr3_read="$(printf '%s\n' "$line" | sed -n 's/.* cr3_read=\(0x[0-9a-f]*\) .*/\1/p')"
+        case "$line" in
+            *"cr3_diff=1"*"ok=1"*) ;;
+            *)
+                echo "# dòng '# ipc2c: switch' thiếu 'cr3_diff=1 … ok=1': $line"
+                bad=1
+                ;;
+        esac
+        if [ -z "$cr3" ] || [ "$cr3" != "$cr3_read" ]; then
+            echo "# CR3 ghi '$cr3' nhưng đọc lại '$cr3_read' — không chứng minh đổi CR3 thật"
+            bad=1
+        fi
+    done <<EOF
+$(grep -E '^# ipc2c: switch i=' "$log" || true)
+EOF
+    # Hai message + cap truyền qua IPC.
+    line="$(grep -E '^# ipc2c: msg dir=call ' "$log" || true)"
+    for want in "label=448" "mr0=42" "named=1" "ok=1"; do
+        case "$line" in
+            *"$want"*) ;;
+            *)
+                echo "# dòng '# ipc2c: msg dir=call' không có '$want'"
+                bad=1
+                ;;
+        esac
+    done
+    line="$(grep -E '^# ipc2c: msg dir=reply ' "$log" || true)"
+    for want in "label=449" "mr0=43" "resolved=1" "ok=1"; do
+        case "$line" in
+            *"$want"*) ;;
+            *)
+                echo "# dòng '# ipc2c: msg dir=reply' không có '$want'"
+                bad=1
+                ;;
+        esac
+    done
+    # Ca âm (1) ô CSpace rỗng — lỗi **có tên** của core, không PANIC.
+    line="$(grep -E '^# ipc2c: neg cap ' "$log" || true)"
+    for want in "err=InvalidCapability" "code=1" "named=1" "panic=0" "ok=1"; do
+        case "$line" in
+            *"$want"*) ;;
+            *)
+                echo "# dòng '# ipc2c: neg cap' không có '$want'"
+                bad=1
+                ;;
+        esac
+    done
+    # Ca âm (2) đọc chéo VA **chưa map** — `#PF` thật, đúng CR2/CS, resume sạch, canary nguyên.
+    line="$(grep -E '^# ipc2c: neg cross ' "$log" || true)"
+    for want in "va=0x701fd000" "err=0x4" "cs=0x23" "fault=1" "canary_intact=1" "ok=1"; do
+        case "$line" in
+            *"$want"*) ;;
+            *)
+                echo "# dòng '# ipc2c: neg cross' không có '$want'"
+                bad=1
+                ;;
+        esac
+    done
+    # Hai tiến trình **đều** Exit đúng mã.
+    n="$(grep -cE '^# ipc2c: exit proc=a .* code=43 state=Inactive' "$log" || true)"
+    [ "${n:-0}" -eq 1 ] || {
+        echo "# dòng '# ipc2c: exit proc=a … code=43 … state=Inactive' xuất hiện ${n:-0} lần"
+        bad=1
+    }
+    n="$(grep -cE '^# ipc2c: exit proc=b .* code=0 state=Inactive' "$log" || true)"
+    [ "${n:-0}" -eq 1 ] || {
+        echo "# dòng '# ipc2c: exit proc=b … code=0 … state=Inactive' xuất hiện ${n:-0} lần"
+        bad=1
+    }
+    # Dòng tổng: bất biến cuối + **0** frame arena thêm vào.
+    line="$(grep -E '^# ipc2c: done ' "$log" || true)"
+    for want in "pa_diff=1" "cr3_diff=1" "switches=3" "cr3_read_ok=1" "cap_xfer=1" \
+        "ipc_call=1" "ipc_reply=1" "reply_mr0=43" "exit_a=43" "exit_b=0" "neg_cap=1" \
+        "neg_cross=1" "smep_smap_kept=1" "ok=1"; do
+        case "$line" in
+            *"$want"*) ;;
+            *)
+                echo "# dòng '# ipc2c: done' không có '$want'"
+                bad=1
+                ;;
+        esac
+    done
+    local frames_before frames_after
+    frames_before="$(printf '%s\n' "$line" | sed -n 's/.* frames_before=\([0-9][0-9]*\) .*/\1/p')"
+    frames_after="$(printf '%s\n' "$line" | sed -n 's/.* frames_after=\([0-9][0-9]*\) .*/\1/p')"
+    if [ -z "$frames_before" ] || [ "$frames_before" != "$frames_after" ]; then
+        echo "# mốc 2c thêm frame arena: frames_before='${frames_before:-none}' frames_after='${frames_after:-none}' (phải bằng nhau)"
+        bad=1
+    fi
+    # Nhãn TAP **đích danh**.
+    n="$(grep -Fxc 'ok 47 - umode: ipc2c 2 procs cr3 + call/recv/reply' "$log" || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng 'ok 47 - umode: ipc2c 2 procs cr3 + call/recv/reply' xuất hiện ${n:-0} lần, cần đúng 1 (KT-460)"
+        bad=1
+    fi
+    return "$bad"
+}
+
 # ------------------------------------------------- kiểm `# syscall:` / `# sched: cpl3` (KT-417c)
 # **Trích selector ring 3 mà ảnh CÔNG BỐ** từ `# umode: iretq` (selector mà `iretq` **thật** dùng).
 user_cs_from_umode() { # <log> → "0x23" (nguyên token, giữ tiền tố 0x)
@@ -1345,6 +1518,9 @@ check_log() {
     check_ramdisk "$log" || bad=1
     # ---- **KT-459** (`D2-318`): TCB/CSpace riêng cho `run <tên>` + shell CPL3 resume + TAP 46.
     check_run2b "$log" || bad=1
+    # **KT-460** (`D2-318`, mốc 2c) — TAP 47: hai tiến trình CPL3 trên hai `CR3`, cùng VA/khác PA,
+    # IPC `Call`/`Recv`/`Reply` + cap `Endpoint` thật, ca âm `#PF` đọc chéo fail-closed.
+    check_ipc2c "$log" || bad=1
     # ---- **KT-417c**: đường thứ hai `syscall`/`sysret` + phủ preempt khi **đang** ở CPL3.
     check_syscall "$log" || bad=1
     check_cpl3 "$log" || bad=1
@@ -2264,6 +2440,47 @@ selftest_negative() {
         fails=$((fails + 1))
     else
         echo "ok $n - ca âm (rr): mất 'ramdisk run name=hi' ⇒ ĐỎ ($(head -1 "$tmp/rr.out"))"
+    fi
+
+    # (ss) **KT-460** — mất bằng chứng ca âm **đọc chéo** (`# ipc2c: neg cross …`): dòng TAP 47 vẫn
+    # `ok` theo lời ảnh nhưng kernel **không** chứng minh `#PF` thật tại `0x701F_D000` + resume sạch
+    # ⇒ phải ĐỎ. Ca này đóng đúng giới hạn "resume mù": không có `neg cross` thì không ai biết
+    # fault ấy có thật hay kernel chỉ bỏ qua.
+    n=$((n + 1))
+    cases=$((cases + 1))
+    grep -v -E '^# ipc2c: neg cross ' "$good" >"$tmp/ss.log" 2>/dev/null || true
+    ss_mut="$(grep -cE '^# ipc2c: neg cross ' "$tmp/ss.log" || true)"
+    if [ "${ss_mut:-0}" -ne 0 ]; then
+        echo "not ok $n - ca âm (ss): KHÔNG xoá được dòng '# ipc2c: neg cross …'"
+        fails=$((fails + 1))
+    elif check_log "$tmp/ss.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/ss.out" 2>&1; then
+        echo "not ok $n - ca âm (ss): mất dòng 'neg cross' mà kiểm vẫn XANH"
+        fails=$((fails + 1))
+    elif ! grep -qF "neg cross" "$tmp/ss.out"; then
+        echo "not ok $n - ca âm (ss): ĐỎ nhưng KHÔNG phải lý do 'neg cross'"
+        fails=$((fails + 1))
+    else
+        echo "ok $n - ca âm (ss): mất 'neg cross' ⇒ ĐỎ ($(head -1 "$tmp/ss.out"))"
+    fi
+
+    # (tt) **KT-460** — đổi **nhãn** TAP 47 (số vẫn 47): kiểm phải bám **nhãn đích danh**, không chỉ
+    # đếm số dòng `ok 47`.
+    n=$((n + 1))
+    cases=$((cases + 1))
+    sed 's/^ok 47 - umode: ipc2c 2 procs cr3 + call\/recv\/reply$/ok 47 - umode: ipc2c 2 procs cr3 + call\/recv\/reply MUTATED/' \
+        "$good" >"$tmp/tt.log" 2>/dev/null || true
+    tt_mut="$(grep -cF 'reply MUTATED' "$tmp/tt.log" || true)"
+    if [ "${tt_mut:-0}" -ne 1 ]; then
+        echo "not ok $n - ca âm (tt): KHÔNG sửa được nhãn TAP 47"
+        fails=$((fails + 1))
+    elif check_log "$tmp/tt.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/tt.out" 2>&1; then
+        echo "not ok $n - ca âm (tt): TAP 47 sai nhãn mà kiểm vẫn XANH"
+        fails=$((fails + 1))
+    elif ! grep -qF "ok 47 - umode: ipc2c 2 procs cr3 + call/recv/reply" "$tmp/tt.out"; then
+        echo "not ok $n - ca âm (tt): ĐỎ nhưng KHÔNG phải lý do nhãn TAP 47"
+        fails=$((fails + 1))
+    else
+        echo "ok $n - ca âm (tt): TAP 47 sai nhãn ⇒ ĐỎ ($(head -1 "$tmp/tt.out"))"
     fi
 
     # **KT-413c** — ca **dương** hồi quy cho schema nhiều hart **mới**: đổi `picks`/`first` trên
