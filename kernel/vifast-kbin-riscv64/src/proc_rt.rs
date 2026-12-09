@@ -1056,14 +1056,13 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 // **`KT-471`** — shell bị **cắt lượt** (cạn budget): bình thường, vòng sau chạy
                 // tiếp; đây là nhánh chứng minh tiến trình `loop {}` không treo được OS.
                 Some(Stop::Preempt) => {}
-                // **`KT-677` (P1-2)** — shell chặn ở bất kỳ khoá chờ nào là nghỉ; `None` vẫn lỗi.
-                Some(Stop::Blocked(_))
+                // **`KT-677` (P1-2)** — với shell, `Blocked` (mọi khoá chờ) và `None` (chưa chạy
+                // được lượt này) đều là nghỉ hợp lệ; ngoài shell cả hai rơi vào `fail` có tên.
+                Some(Stop::Blocked(_)) | None
                     if idx == T_SHELL && (svc.execs > 0 || cfg!(feature = "profile-general")) => {}
-                Some(Stop::Halt { .. }) | Some(Stop::Blocked(_)) => {
+                Some(Stop::Halt { .. }) | Some(Stop::Blocked(_)) | None => {
                     fail(platform, "tac vu dung ngoai y muon")
                 }
-                None => fail(platform, "khong chuyen duoc tcb sang Running"),
-                None => fail(platform, "khong chuyen duoc tcb sang Running"),
             }
             core_bridge::with_machine(|m| service(m, &mut rig, &mut svc));
             // **KT-342**: `run <path>` ⇒ kernel-mediated `exec` (D2-96); lỗi ⇒ `EXEC_REPLY`.
