@@ -11,8 +11,61 @@ use crate::spec::{
 
 /// Danh tính object — chỉ số 1-based, **không tái dùng** (giống `Vec<Meta>` của sim).
 pub type ObjId = u32;
-/// Danh tính cap — chỉ số 1-based, **không tái dùng** (giống `Vec<Cap>` của sim).
+/// Danh tính cap — **chỉ số ô 1-based + thế hệ ô** (`KT-469b`, `D2-335` mục 3).
+///
+/// Bố cục `u32`: `thế hệ (16 bit cao) | chỉ số ô 1-based (11 bit thấp, phủ `GENERAL_MAX_CAPS` = 1.024)`.
+///
+/// - **Chỉ số ô** giữ nguyên định danh 1-based của `D2-267` B2/B3: `CapId` = `1..=MAX_CAPS`
+///   khi ô chưa bao giờ được tái chế ⇒ **giá trị quan sát được không đổi** (parity sim, TAP,
+///   `CapInfo.cap`) — xem [`cap_new`].
+/// - **Thế hệ ô** ([`crate::objmeta::Cap::gen`]) là **khoá chống ABA theo ô cap**: `CapId`
+///   của một cap **đã chết** mà ô của nó được tái chế cho cap **khác** mang thế hệ **khác**
+///   (ô chỉ được cấp lại khi `gen += 1`, và ô `gen == u16::MAX` **không bao giờ** được cấp
+///   lại) ⇒ [`crate::Machine::cap`] từ chối `InvalidCapability` **fail-closed**, không thể
+///   "trúng" cap mới.
+/// - `0` là sentinel "không có cap" (chỉ số ô `0`, thế hệ `0`) — dùng cho slot trống/MDB gốc.
 pub type CapId = u32;
+
+/// Số bit **chỉ số ô** trong [`CapId`].
+///
+/// Mission có `MAX_CAPS = 512` (1-based ⇒ 10 bit), nhưng mô hình **General** (`KT-475b`) có
+/// `GENERAL_MAX_CAPS = 1.024` ⇒ 1-based tới **1.024** cần **11 bit**. Lấy 11 cho **cả hai**
+/// (miền rộng nhất), để `CapId` của General **không** cắt bit (cắt bit là alias ô cap = ABA).
+pub const CAP_IDX_BITS: u32 = 11;
+/// Mặt nạ **chỉ số ô** của [`CapId`].
+pub const CAP_IDX_MASK: u32 = (1 << CAP_IDX_BITS) - 1;
+/// Độ dịch của **thế hệ ô** trong [`CapId`] (16 bit cao).
+pub const CAP_GEN_SHIFT: u32 = 16;
+
+/// Chỉ số ô 1-based của [`CapId`] (`0` = không có cap).
+#[inline]
+pub const fn cap_idx(cap: CapId) -> usize {
+    (cap & CAP_IDX_MASK) as usize
+}
+
+/// Thế hệ ô của [`CapId`] (`0` với `CapId` chỉ có chỉ số — trạng thái ô chưa tái chế).
+#[inline]
+pub const fn cap_gen_of(cap: CapId) -> u16 {
+    (cap >> CAP_GEN_SHIFT) as u16
+}
+
+/// Chỉ số **0-based** của ô cap trong bảng (`None` khi `CapId == 0` — sentinel "không có cap").
+///
+/// Dùng cho `self.caps.get_mut(..)`: `saturating_sub(1)` của `0` là `0` sẽ **chạm ô 0** (một cap
+/// thật) — fail-closed phải là `None`, không phải "ô đầu tiên".
+#[inline]
+pub const fn cap_slot0(cap: CapId) -> Option<usize> {
+    cap_idx(cap).checked_sub(1)
+}
+
+/// Dựng [`CapId`] từ **chỉ số ô 1-based** + **thế hệ ô** ([`crate::objmeta::Cap::gen`]).
+///
+/// `idx == 0` ⇒ `0` (sentinel). Với ô chưa tái chế (`gen == 0`) giá trị trả về **đúng** bằng
+/// chỉ số 1-based cũ ⇒ 0 đổi giá trị quan sát được của mọi kịch bản chưa cạn bảng cap.
+#[inline]
+pub const fn cap_new(idx: usize, gen: u16) -> CapId {
+    ((gen as u32) << CAP_GEN_SHIFT) | ((idx as u32) & CAP_IDX_MASK)
+}
 
 /// Vị trí slot cap: `(cnode, slot)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

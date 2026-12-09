@@ -169,6 +169,11 @@ pub struct Cap {
     pub(crate) flags: u8,
     /// **`KT-469`** — thế hệ của **ô cap** (tăng mỗi lần ô được cấp lại), cùng khuôn
     /// [`Meta::gen`]. Lấp 2 B đệm sẵn có ⇒ `Cap` vẫn **32 B**.
+    ///
+    /// **`KT-469b`** — trường này **được thi hành**: [`CapId`] mang thế hệ ô ở bit 16..31
+    /// ([`crate::error::cap_new`]) và [`crate::Machine::cap`]/[`crate::Machine::live_cap`] từ chối
+    /// `CapId` có thế hệ lệch. `check_caps` cũng đỏ khi một **word slot** còn giữ `CapId` thế hệ
+    /// cũ (`"slot chua cap the he cu"`) ⇒ ô tái chế **không** thể làm `CapId` cũ trúng cap mới.
     pub(crate) gen: u16,
     /// **`KT-469`** — **ảnh chụp** thế hệ của object mà cap trỏ ([`Meta::gen`] tại lúc tạo cap).
     ///
@@ -182,6 +187,15 @@ pub struct Cap {
 /// `slot_idx: u16` chỉ đúng khi mọi chỉ số slot vừa 16 bit — `MAX_SLOT_WORDS` là chặn trên
 /// **duy nhất** của chỉ số slot trong `Machine` (`retype`/`put_cap` kiểm trước khi ghi).
 const _: () = assert!(crate::machine::MAX_SLOT_WORDS <= u16::MAX as usize);
+
+/// **`KT-469b`** — biểu diễn `CapId` chỉ đúng khi **chỉ số ô 1-based của CẢ HAI mô hình**
+/// (`MAX_CAPS` Mission, `GENERAL_MAX_CAPS` General) vừa `CAP_IDX_BITS` và không đè lên trường
+/// **thế hệ ô** (bit 16..31). Kiểm ở `const`: nới bảng cap mà quên nới `CAP_IDX_BITS` là **lỗi
+/// biên dịch**, không phải cắt bit im lặng (= alias ô cap = ABA).
+const _: () = assert!(crate::machine::MAX_CAPS <= crate::error::CAP_IDX_MASK as usize);
+const _: () = assert!(crate::store::GENERAL_MAX_CAPS <= crate::error::CAP_IDX_MASK as usize);
+const _: () = assert!(crate::error::CAP_GEN_SHIFT >= crate::error::CAP_IDX_BITS);
+const _: () = assert!(crate::error::CAP_GEN_SHIFT + 16 <= u32::BITS);
 
 impl Cap {
     pub(crate) const EMPTY: Self = Self {

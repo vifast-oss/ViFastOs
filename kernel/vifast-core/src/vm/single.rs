@@ -40,7 +40,7 @@ use vifast_pte::{
     PTE_VALID, PTE_WRITE,
 };
 
-use crate::error::{CapId, KError, ObjType, SlotRef};
+use crate::error::{cap_idx, CapId, KError, ObjType, SlotRef};
 use crate::machine::{BodyRef, Machine};
 use crate::observer::CoreObserver;
 use crate::spec::RIGHTS_ALL;
@@ -274,7 +274,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         let mut a3 = VmObjMeta::EMPTY;
         a3.pa_off = off;
         a3.size_bits = size_bits as u8;
-        a3.cap = cap as u16;
+        a3.cap = cap_idx(cap) as u16;
         a3.owner = VS_NONE;
         self.vm.vm_set_meta(idx, a3);
         Ok(cap)
@@ -327,7 +327,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         let idx = (obj - 1) as usize;
         let cap = self.push_cap(obj, ObjType::PageTable, Some(src_cap), rights, None);
         let mut a3 = VmObjMeta::EMPTY;
-        a3.cap = cap as u16;
+        a3.cap = cap_idx(cap) as u16;
         a3.owner = VS_NONE;
         self.vm.vm_set_meta(idx, a3);
         Ok(cap)
@@ -411,7 +411,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         let mut vs_a3 = VmObjMeta::EMPTY;
         vs_a3.root = root_idx as u16;
         vs_a3.asid = asid;
-        vs_a3.cap = cap as u16;
+        vs_a3.cap = cap_idx(cap) as u16;
         vs_a3.owner = VS_NONE;
         self.vm.vm_set_meta(vs_slot, vs_a3);
         Ok(cap)

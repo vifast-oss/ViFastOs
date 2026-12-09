@@ -6,7 +6,7 @@
 //! đối xứng, cap nói nằm ở slot thì slot phải trỏ lại. `check_bytes` giữ bất biến
 //! `đã cấp + byte đệm + còn trống == cỡ Untyped`, không chồng lấn, không vượt watermark.
 
-use crate::error::{CheckFailure, ObjId, ObjType, SlotRef};
+use crate::error::{cap_gen_of, cap_idx, cap_new, CheckFailure, ObjId, ObjType, SlotRef};
 use crate::machine::Machine;
 use crate::observer::CoreObserver;
 use crate::store::KernelStore;
@@ -17,7 +17,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         let n_caps = self.n_caps;
         // 1) cap ↔ object.
         for i in 0..n_caps {
-            let cap = (i as u32) + 1;
+            let cap = cap_new(i + 1, self.caps[i].gen);
             let c = &self.caps[i];
             if !c.alive() {
                 if c.slot().is_some() {
@@ -45,28 +45,28 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         }
         // 2) quan hệ cha–con + không chu trình.
         for i in 0..n_caps {
-            let cap = (i as u32) + 1;
+            let cap = cap_new(i + 1, self.caps[i].gen);
             let c = &self.caps[i];
             if !c.alive() {
                 continue;
             }
             let Some(p) = c.parent() else { continue };
-            if p == 0 || p as usize > n_caps {
+            if cap_idx(p) == 0 || cap_idx(p) > n_caps {
                 return Err(CheckFailure::one("cap co cha ngoai dai", cap));
             }
-            if !self.caps[p as usize - 1].alive() {
+            if !self.caps[cap_idx(p) - 1].alive() {
                 return Err(CheckFailure::two("cap mo coi: cha da chet", cap, p));
             }
             let mut cur = Some(p);
             let mut steps = 0usize;
             while let Some(x) = cur {
-                if x == 0 || x as usize > n_caps {
+                if cap_idx(x) == 0 || cap_idx(x) > n_caps {
                     return Err(CheckFailure::two("chuoi cha co id ngoai dai", cap, x));
                 }
                 if x == cap {
                     return Err(CheckFailure::one("cap co chu trinh cha", cap));
                 }
-                cur = self.caps[x as usize - 1].parent();
+                cur = self.caps[cap_idx(x) - 1].parent();
                 steps += 1;
                 if steps > n_caps {
                     return Err(CheckFailure::one("chuoi cha dai bat thuong", cap));
@@ -89,12 +89,19 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                     Ok(None) => continue,
                     Err(_) => return Err(CheckFailure::one("CNode doc slot loi", cnode)),
                 };
-                if cap == 0 || cap as usize > n_caps {
+                if cap_idx(cap) == 0 || cap_idx(cap) > n_caps {
                     return Err(CheckFailure::two("slot co cap ngoai dai", cnode, cap));
                 }
-                let c = &self.caps[cap as usize - 1];
+                let c = &self.caps[cap_idx(cap) - 1];
                 if !c.alive() {
                     return Err(CheckFailure::two("slot chua cap chet", cnode, cap));
+                }
+                // **`KT-469b`** — **ABA theo ô cap**: từ trong slot, `CapId` phải mang **đúng**
+                // thế hệ hiện tại của ô. Word còn thế hệ cũ (ô đã bị tái chế cho cap khác) là
+                // trạng thái ABA ⇒ **đỏ** (bất biến này trước `KT-469b` không tồn tại vì `CapId`
+                // không có thế hệ).
+                if cap_gen_of(cap) != c.gen {
+                    return Err(CheckFailure::two("slot chua cap the he cu", cnode, cap));
                 }
                 if c.slot() != Some(SlotRef::new(cnode, slot)) {
                     return Err(CheckFailure::two("slot tro cap khong doi xung", cnode, cap));
@@ -109,7 +116,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         let mut in_slots = 0usize;
         let mut handles = 0usize;
         for i in 0..n_caps {
-            let cap = (i as u32) + 1;
+            let cap = cap_new(i + 1, self.caps[i].gen);
             let c = &self.caps[i];
             if !c.alive() {
                 continue;

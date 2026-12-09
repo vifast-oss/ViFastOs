@@ -48,16 +48,25 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     /// vẫn chờ nhưng coi như **không cấp Reply** ⇒ `Call` tới đi nhánh Q7(b) (message vẫn giao
     /// + caller `Cancelled`) thay vì lỗi cứng `InvalidCapability`.
     pub(crate) fn clear_dead_reply_in_waiters(&mut self) {
+        let n_caps = self.n_caps;
+        let caps = &self.caps;
+        // **`KT-469b`** — Reply cap "còn sống" phải **đúng danh tính** (chỉ số ô **+** thế hệ ô):
+        // ô đã tái chế cho cap khác ⇒ coi như **không cấp Reply** (waiter không giữ cap của
+        // người khác). Đọc thẳng `caps` (không qua `&self`) để không xung đột mượn với
+        // `&mut self.endpoints` bên dưới.
+        let con_song = |cap: crate::error::CapId| -> bool {
+            let idx = crate::error::cap_idx(cap);
+            if idx == 0 || idx > n_caps {
+                return false;
+            }
+            let c = &caps[idx - 1];
+            c.alive() && crate::error::cap_gen_of(cap) == c.gen
+        };
         for e in &mut self.endpoints[..self.n_endpoints] {
             let Some((tcb, Some(cap))) = e.recv else {
                 continue;
             };
-            let alive = self
-                .caps
-                .get(cap as usize - 1)
-                .map(|c| c.alive())
-                .unwrap_or(false);
-            if !alive {
+            if !con_song(cap) {
                 e.recv = Some((tcb, None));
             }
         }
