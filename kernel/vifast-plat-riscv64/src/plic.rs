@@ -34,7 +34,7 @@ pub use vifast_plat_riscv64_logic::plic::*;
 use vifast_plat_riscv64_logic::trap::SSTATUS_SIE;
 
 use crate::timer::{read_sie, read_sstatus};
-use crate::{Riscv64Virt, PLIC_BASE, UART0_BASE, UART0_IRQ};
+use crate::{Riscv64Virt, UART0_IRQ};
 
 /// `sie.SEIE` — supervisor **external** interrupt enable (bit 9). Nguồn PLIC.
 pub const SIE_SEIE: u64 = 1 << 9;
@@ -53,28 +53,33 @@ pub const UART_IIR_THRE: u32 = 0x02;
 fn plic_read(offset: u64) -> u32 {
     // SAFETY: `PLIC_BASE + offset` nằm trong hai cửa sổ 2 MiB Device RW NX đã map ở KT-48
     // (`mmu::map_mmio`); offset do các hàm const của `plat-common::plic` sinh.
-    unsafe { core::ptr::read_volatile((PLIC_BASE as u64 + offset) as *const u32) }
+    unsafe { core::ptr::read_volatile((crate::platcfg::plic_base() + offset) as *const u32) }
 }
 
 /// Ghi 32-bit MMIO trong cửa sổ PLIC.
 #[inline]
 fn plic_write(offset: u64, value: u32) {
     // SAFETY: như `plic_read`; chỉ ghi trong cửa sổ PLIC đã map.
-    unsafe { core::ptr::write_volatile((PLIC_BASE as u64 + offset) as *mut u32, value) };
+    unsafe { core::ptr::write_volatile((crate::platcfg::plic_base() + offset) as *mut u32, value) };
 }
 
 /// Đọc thanh ghi 8-bit của UART0 (`UART0_BASE` map 4 KiB Device từ KT-46).
 #[inline]
 fn uart_read(offset: usize) -> u8 {
     // SAFETY: `UART0_BASE + offset` nằm trong trang UART Device đã map; offset < 8.
-    unsafe { core::ptr::read_volatile((UART0_BASE + offset) as *const u8) }
+    unsafe { core::ptr::read_volatile((crate::platcfg::uart_base() + offset as u64) as *const u8) }
 }
 
 /// Ghi thanh ghi 8-bit của UART0.
 #[inline]
 fn uart_write(offset: usize, value: u8) {
     // SAFETY: như `uart_read`; chỉ ghi trong trang UART.
-    unsafe { core::ptr::write_volatile((UART0_BASE + offset) as *mut u8, value) };
+    unsafe {
+        core::ptr::write_volatile(
+            (crate::platcfg::uart_base() + offset as u64) as *mut u8,
+            value,
+        )
+    };
 }
 
 /// Hàng rào bộ nhớ cho MMIO: bảo đảm thứ tự các ghi/đọc thiết bị trước khi phụ thuộc vào nhau
@@ -103,7 +108,7 @@ pub fn stats() -> &'static vifast_plat_riscv64_logic::plic::PlicStats {
 /// Báo cáo PLIC của lần boot — mọi trường là giá trị **đọc lại** từ register.
 #[derive(Clone, Copy, Debug)]
 pub struct PlicReport {
-    /// `PLIC_BASE` (dữ kiện nền tảng, D2-72 Q7).
+    /// Base PLIC **đang dùng** (`platcfg`: DTB; hằng dự phòng có cảnh báo — `KT-475`).
     pub base: u64,
     /// Hart đang chạy.
     pub hart: usize,
@@ -199,7 +204,7 @@ pub fn init() -> PlicReport {
     plic_write(priority_offset(UART0_IRQ), PLIC_UART_PRIORITY);
     let priority_uart = plic_read(priority_offset(UART0_IRQ));
 
-    let enable_address = PLIC_BASE as u64 + enable_offset(context, UART0_IRQ);
+    let enable_address = crate::platcfg::plic_base() + enable_offset(context, UART0_IRQ);
     let enable_word = plic_read(enable_offset(context, UART0_IRQ));
     plic_write(
         enable_offset(context, UART0_IRQ),
@@ -209,12 +214,12 @@ pub fn init() -> PlicReport {
     let enable_ctx = plic_read(enable_offset(context, UART0_IRQ)) & enable_bit(UART0_IRQ) != 0;
     let enable_mmode =
         plic_read(enable_offset(machine_context, UART0_IRQ)) & enable_bit(UART0_IRQ) != 0;
-    let context_address = PLIC_BASE as u64 + claim_offset(context);
+    let context_address = crate::platcfg::plic_base() + claim_offset(context);
     // Claim đọc lúc chưa bật nguồn: phải 0 (không "nuốt" ngắt nào) — bằng chứng TAP.
     let claim_idle = plic_read(claim_offset(context));
 
     PlicReport {
-        base: PLIC_BASE as u64,
+        base: crate::platcfg::plic_base(),
         hart,
         context,
         machine_context,
@@ -226,10 +231,13 @@ pub fn init() -> PlicReport {
         claim_idle,
         enable_address,
         context_address,
-        low_window: (PLIC_BASE as u64, PLIC_BASE as u64 + PLIC_LOW_WINDOW_BYTES),
+        low_window: (
+            crate::platcfg::plic_base(),
+            crate::platcfg::plic_base() + PLIC_LOW_WINDOW_BYTES,
+        ),
         high_window: (
-            PLIC_BASE as u64 + PLIC_LOW_WINDOW_BYTES,
-            PLIC_BASE as u64 + PLIC_LOW_WINDOW_BYTES + PLIC_HIGH_WINDOW_BYTES,
+            crate::platcfg::plic_base() + PLIC_LOW_WINDOW_BYTES,
+            crate::platcfg::plic_base() + PLIC_LOW_WINDOW_BYTES + PLIC_HIGH_WINDOW_BYTES,
         ),
     }
 }
@@ -503,6 +511,6 @@ pub fn init_hart() -> PlicHartReport {
         enable_off,
         enabled_mmode,
         claim_idle,
-        enable_address: PLIC_BASE as u64 + enable_offset(context, UART0_IRQ),
+        enable_address: crate::platcfg::plic_base() + enable_offset(context, UART0_IRQ),
     }
 }

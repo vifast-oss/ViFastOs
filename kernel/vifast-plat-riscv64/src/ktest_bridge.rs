@@ -118,7 +118,7 @@ impl CoreBridge for Riscv64Virt {
     }
 
     fn ram_window(&self) -> (u64, u64) {
-        (crate::mmu::RAM_PHYS_BASE, crate::mmu::RAM_BYTES)
+        (crate::platcfg::ram_base(), crate::platcfg::ram_bytes())
     }
 
     fn obj_alloc_frame(&self, m: &mut Machine) -> Option<FrameLabel> {

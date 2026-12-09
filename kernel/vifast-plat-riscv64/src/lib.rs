@@ -134,6 +134,9 @@ pub mod pager_fault;
 /// **`KT-419d`** — glue IOMMU dùng lại đúng đường ECAM/BAR/cap này (feature `iommu`).
 #[cfg(any(feature = "fs", feature = "net", feature = "iommu"))]
 pub mod pci;
+/// **`KT-475`** (`D2-321` Tường #6) — cấu hình nền tảng (RAM/UART/PLIC/PCIe) đọc từ **DTB** lúc
+/// boot, thay hằng số QEMU `virt`; hằng số chỉ còn là **dự phòng có cảnh báo** khi DTB thiếu node.
+pub mod platcfg;
 pub mod plic;
 /// KT-56: probe trap **thật** cho `FaultKind` (chỉ ảnh test — `#[cfg(feature = "ktest")]`).
 #[cfg(feature = "ktest")]

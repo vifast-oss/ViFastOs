@@ -29,7 +29,7 @@
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use crate::core_bridge;
-use crate::{UART0_BASE, UART0_IRQ};
+use crate::UART0_IRQ;
 
 /// **Line tối đa hợp lệ** (PLIC cổ điển: nguồn `1..=1023`; `0` = "không có nguồn") — trả cho
 /// [`SyscallEnv::irq_line_count`](vifast_core::syscall::SyscallEnv::irq_line_count). `GetLine(0)`
@@ -187,12 +187,17 @@ const IER_RX: u8 = 0x01;
 fn uart_read(offset: usize) -> u8 {
     // SAFETY: `UART0_BASE + offset` nằm trong trang UART 4 KiB đã map Device RW ở `mmu::map_mmio`
     // (KT-46); `offset < 8`.
-    unsafe { core::ptr::read_volatile((UART0_BASE + offset) as *const u8) }
+    unsafe { core::ptr::read_volatile((crate::platcfg::uart_base() + offset as u64) as *const u8) }
 }
 
 fn uart_write(offset: usize, value: u8) {
     // SAFETY: như `uart_read`; chỉ ghi trong trang UART.
-    unsafe { core::ptr::write_volatile((UART0_BASE + offset) as *mut u8, value) };
+    unsafe {
+        core::ptr::write_volatile(
+            (crate::platcfg::uart_base() + offset as u64) as *mut u8,
+            value,
+        )
+    };
 }
 
 /// Bật loopback + ngắt RX: ghi THR ⇒ nguồn RX lên mức cao ⇒ PLIC line `UART0_IRQ` pending **thật**.

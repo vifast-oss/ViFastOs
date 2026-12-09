@@ -65,9 +65,9 @@ use vifast_pte::sv39::{
     PteFlags, PteMemory, Walk, PAGE_BYTES,
 };
 
+use crate::PLIC_BASE;
 #[cfg(feature = "ktest")]
 use crate::{instruction_len, Riscv64Virt};
-use crate::{PLIC_BASE, UART0_BASE};
 
 /// Nơi kernel được link/nạp (`linker.ld`, D2-72 Q7) — base của identity mapping.
 pub const KERNEL_PHYS_BASE: u64 = 0x8020_0000;
@@ -76,10 +76,12 @@ pub const KERNEL_PHYS_BASE: u64 = 0x8020_0000;
 pub const KERNEL_HIGH_BASE: u64 = 0xFFFF_FFC0_4000_0000;
 /// Base **physmap**: VA = `PHYSMAP_BASE + PA` (RAM `0x8000_0000..0x8800_0000`), NX.
 pub const PHYSMAP_BASE: u64 = 0xFFFF_FFC0_0000_0000;
-/// RAM vật lý của QEMU `virt` (`-m 128M`).
-pub const RAM_PHYS_BASE: u64 = 0x8000_0000;
-/// Cỡ RAM được physmap (`-m 128M`, D2-72 Q2).
-pub const RAM_BYTES: u64 = 128 << 20;
+/// RAM vật lý **dự phòng** của QEMU `virt` (`-m 128M`) — nguồn chạy là [`crate::platcfg`]
+/// (`KT-475`: đọc từ DTB, in `# bootinfo: ram=… size=…`). Hằng này chỉ còn cho `const` của
+/// ảnh kiểm (probe) và đường dự phòng khi DTB thiếu `/memory`.
+pub const RAM_PHYS_BASE: u64 = crate::platcfg::DEFAULT_RAM_BASE;
+/// Cỡ RAM **dự phòng** (`-m 128M`, D2-72 Q2) — xem [`RAM_PHYS_BASE`].
+pub const RAM_BYTES: u64 = crate::platcfg::DEFAULT_RAM_BYTES;
 /// Cỡ arena page table sau `__kernel_end` (đủ ~10 bảng 4 KiB + dư).
 pub const ARENA_BYTES: usize = 64 * 1024;
 /// KT-51: hình Sv39 của `PROBE_VA` mà [`remap_probe`] dùng (tính tay, không thêm dependency).
@@ -404,13 +406,16 @@ fn fail(error: MapError) -> ! {
 }
 
 /// VA lấy mẫu PTE trước/sau khi bật `satp`.
+///
+/// **`KT-475`** — lấy **giá trị đang dùng** của lần boot này ([`crate::platcfg`], đọc từ DTB),
+/// không phải hằng QEMU: mẫu PTE phải trùng đúng VA mà `map_physmap`/`map_mmio` vừa map.
 fn sample_vas(layout: &Layout) -> [u64; WALK_SAMPLES] {
     [
         KERNEL_PHYS_BASE,
         KERNEL_HIGH_BASE,
-        PHYSMAP_BASE + RAM_PHYS_BASE,
-        UART0_BASE as u64,
-        PLIC_BASE as u64,
+        PHYSMAP_BASE + crate::platcfg::ram_base(),
+        crate::platcfg::uart_base(),
+        crate::platcfg::plic_base(),
         layout.stack_start,
         layout.trap_stack_start,
         layout.arena_start,
@@ -467,6 +472,20 @@ fn map_kernel(builder: &mut PageTableBuilder<'_>, layout: &Layout) -> Result<(),
         }
         va += PAGE_BYTES;
     }
+    // **`KT-475`** — vùng bảng **động** của model General (nếu ảnh bật `profile-general`): map
+    // identity + nửa cao bằng leaf 4 KiB **RW NX**, cùng cửa sổ NOLOAD 2 MiB ⇒ dùng chung bảng
+    // cấp 1 đã có (0 bảng thêm), và root user `copy_kernel_low_root` chép entry gốc nên alias
+    // này **có** trong root user (không page-fault khi chạm `Machine` dưới `satp` user).
+    if let Some((base, end)) = general_machine_range() {
+        let mut pa = base;
+        while pa < end {
+            let flags = PteFlags::kernel_rw_nx();
+            builder.map(pa, pa, 0, flags)?;
+            let high = KERNEL_HIGH_BASE + (pa - KERNEL_PHYS_BASE);
+            builder.map(high, pa, 0, flags)?;
+            pa += PAGE_BYTES;
+        }
+    }
     Ok(())
 }
 
@@ -476,24 +495,14 @@ fn map_kernel(builder: &mut PageTableBuilder<'_>, layout: &Layout) -> Result<(),
 /// ACLINT cho S-mode — đo được `load access fault` ở `0x0200_0004`, xem `v2/docs/k3-riscv64.md`
 /// §13.4).
 fn map_mmio(builder: &mut PageTableBuilder<'_>) -> Result<(), MapError> {
-    builder.map(
-        UART0_BASE as u64,
-        UART0_BASE as u64,
-        0,
-        PteFlags::device_rw(),
-    )?;
-    builder.map(
-        PLIC_WINDOW_LOW_BASE,
-        PLIC_WINDOW_LOW_BASE,
-        1,
-        PteFlags::device_rw(),
-    )?;
-    builder.map(
-        PLIC_WINDOW_HIGH_BASE,
-        PLIC_WINDOW_HIGH_BASE,
-        1,
-        PteFlags::device_rw(),
-    )?;
+    // **`KT-475`** — địa chỉ **đang dùng** của lần boot này (`platcfg`: DTB, hằng chỉ là dự
+    // phòng có cảnh báo). Cùng nguồn với `plic.rs`/`irq.rs`/`uart_console.rs`/`pci.rs`.
+    let uart = crate::platcfg::uart_base();
+    let plic_low = crate::platcfg::plic_base();
+    let plic_high = plic_low + PLIC_LOW_WINDOW_BYTES;
+    builder.map(uart, uart, 0, PteFlags::device_rw())?;
+    builder.map(plic_low, plic_low, 1, PteFlags::device_rw())?;
+    builder.map(plic_high, plic_high, 1, PteFlags::device_rw())?;
     // KT-72 (chỉ ảnh test): PCIe ECAM 2 MiB (bus 0/1) + các leaf đã map của cửa sổ MMIO PCIe
     // nơi driver gán BAR modern. Cả hai là Device RW NX; ảnh sản phẩm **không** map (không đổi
     // `.text`/mapping của soak).
@@ -506,12 +515,9 @@ fn map_mmio(builder: &mut PageTableBuilder<'_>) -> Result<(), MapError> {
         feature = "iommu"
     ))]
     {
-        builder.map(
-            crate::pci::ECAM_BASE,
-            crate::pci::ECAM_BASE,
-            1,
-            PteFlags::device_rw(),
-        )?;
+        // **`KT-475`** — ECAM/MMIO đọc từ DTB (`platcfg`); hằng chỉ còn là dự phòng cảnh báo.
+        let ecam = crate::platcfg::ecam_base();
+        builder.map(ecam, ecam, 1, PteFlags::device_rw())?;
         // **`KT-456b`** (`D2-323`) — cửa sổ BAR PCIe là **một dải liền** từ
         // `PCI_MMIO_WINDOW_BASE`: `leaves = max(PCI_DRIVER_LEAVES, 2 nếu ảnh có "iommu")`, rồi
         // map từng leaf 2 MiB một lần. Ảnh `iommu` cần **hai** leaf (leaf 0 = BAR
@@ -528,22 +534,26 @@ fn map_mmio(builder: &mut PageTableBuilder<'_>) -> Result<(), MapError> {
         } else {
             crate::pci::PCI_DRIVER_LEAVES
         };
+        let window = crate::platcfg::pci_mmio_base();
         for leaf in 0..leaves {
-            let base = crate::pci::PCI_MMIO_WINDOW_BASE + leaf * crate::pci::PCI_MAP_LEAF_BYTES;
+            let base = window + leaf * crate::pci::PCI_MAP_LEAF_BYTES;
             builder.map(base, base, 1, PteFlags::device_rw())?;
         }
     }
     Ok(())
 }
 
-/// Physmap RAM `0x8000_0000..0x8800_0000` bằng leaf 2 MiB, **NX**.
+/// Physmap **RAM thật của lần boot này** ([`crate::platcfg::ram_base`]..`+ram_bytes`, đọc từ
+/// DTB; `-m 128M/256M/512M` đều đúng) bằng leaf 2 MiB, **NX**.
 ///
 /// Chunk 2 MiB chứa guard page được tách thành 4 KiB và **khoét** guard ⇒ guard cũng NONE qua
 /// physmap (không có cửa sau đọc/ghi trang bảo vệ).
 fn map_physmap(builder: &mut PageTableBuilder<'_>, layout: &Layout) -> Result<(), MapError> {
     let guard_chunk = layout.guard_start & !(LARGE_2M - 1);
-    let mut pa = RAM_PHYS_BASE;
-    while pa < RAM_PHYS_BASE + RAM_BYTES {
+    let ram_base = crate::platcfg::ram_base();
+    let ram_end = crate::platcfg::ram_end();
+    let mut pa = ram_base;
+    while pa < ram_end {
         if pa == guard_chunk {
             let mut page = pa;
             while page < pa + LARGE_2M {
@@ -812,6 +822,45 @@ pub fn arena_range() -> (u64, u64) {
     (layout.arena_start, layout.arena_end)
 }
 
+/// **`KT-475`** (`D2-321` Tường #6) — dải PA **của vùng bảng `Machine<UntypedStore>` cấp phát
+/// động** khi ảnh ở `profile-general`: ngay sau arena nhãn của core, **trong cùng cửa sổ NOLOAD
+/// 2 MiB** của ảnh (nên mapping identity + nửa cao đã có chỗ cho nó, xem [`map_kernel`]).
+///
+/// Trả `None` cho ảnh Mission: vùng bảng của Mission là `static` NOLOAD `.corespace` (pin
+/// `181.424 B`/`.corespace` — `KT-475` **không** đổi một byte).
+#[cfg(feature = "profile-general")]
+pub fn general_machine_range() -> Option<(u64, u64)> {
+    let align = core::mem::align_of::<crate::core_bridge::KernelMachine>() as u64;
+    let start = crate::obj::arena_base()
+        .saturating_add(u64::from(crate::obj::OBJ_ARENA_BYTES))
+        .saturating_add(crate::core_bridge::OBJ_ARENA_GAP)
+        .saturating_add(crate::core_bridge::CORE_ARENA_BYTES as u64);
+    let base = (start + align - 1) & !(align - 1);
+    let end = base.checked_add(crate::core_bridge::CORE_STATIC_BYTES as u64)?;
+    // Phải nằm trong **đúng** cửa sổ NOLOAD 2 MiB kế image: ngoài ra thì mapping identity/root
+    // user không phủ, `Machine` sẽ page-fault dưới `satp` user.
+    let layout = Layout::detect();
+    if base < layout.arena_end || end > layout.guard_start + LARGE_2M {
+        return None;
+    }
+    Some((base, end))
+}
+
+/// Ảnh Mission: vùng bảng nằm trong `.corespace`, không cấp phát động (`None`).
+#[cfg(not(feature = "profile-general"))]
+pub fn general_machine_range() -> Option<(u64, u64)> {
+    None
+}
+
+/// **`KT-475`** — `true` ⇔ `[addr, addr+bytes)` **đúng bằng** vùng bảng động đã cắt lúc boot (dùng
+/// cho `CoreReport::healthy` thay điều kiện "trong ảnh" khi model General cấp phát động).
+pub fn is_general_machine_region(addr: u64, bytes: usize) -> bool {
+    match general_machine_range() {
+        Some((base, end)) => addr == base && end == base.saturating_add(bytes as u64),
+        None => false,
+    }
+}
+
 /// VA nửa cao của một PA thuộc kernel/arena, nếu có.
 pub fn high_alias(pa: u64) -> Option<u64> {
     let layout = Layout::detect();
@@ -823,8 +872,10 @@ pub fn high_alias(pa: u64) -> Option<u64> {
 }
 
 /// VA physmap của một PA thuộc RAM, nếu có.
+///
+/// **`KT-475`** — biên theo **RAM thật** ([`crate::platcfg`], DTB), không theo hằng 128 MiB.
 pub fn physmap_alias(pa: u64) -> Option<u64> {
-    if (RAM_PHYS_BASE..RAM_PHYS_BASE + RAM_BYTES).contains(&pa) {
+    if crate::platcfg::ram_contains(pa) {
         Some(PHYSMAP_BASE + pa)
     } else {
         None
