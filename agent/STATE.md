@@ -14,7 +14,7 @@ Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đ�
 > Log máy (`.log`, `meta.txt`) và tên thư mục `nightly-YYYYMMDD-HHMMSS` giữ **UTC** nguyên bản (bằng chứng máy, không đổi).
 > Khung `D2-256`: Cao điểm 1 **10:00–13:00**, khe thấp điểm trưa **13:00–15:00**, Cao điểm 2 **15:00–19:00**,
 > thấp điểm chính **19:00–10:00 (+1)**, biên an toàn **09:50** & **14:50** JST.
-HEAD          : **`1bf4f38c`** — GĐ 6 phần đầu: `KT-461` (UEFI x86_64 long mode), `KT-458` (namesrv U-mode aarch64 TAP 39), `KT-474c` (netsrv IRQ + UART notification) **DONE**; T2 **88/88**.
+HEAD          : **`8fa5a702`** (cây nghiệm thu GĐ 5+6: `3314dc70`) — đang chạy nhánh `KT-460` (slot 1, x86_64 CR3+IPC) và `KT-475b` (slot 2, M3′ bảng động); **chỉ hợp nhất `KT-460`/`KT-475b` sau Mức D 10:00**.
 PUSH          : đồng bộ `origin/main` (tag `archive/journal-pre-kt425` đã push).
 KẾ HOẠCH      : **8 TASK CUỐI TOÀN LỘ TRÌNH (`D2-323`, 100 % PRE-APPROVED, 0 GitHub Actions, 0 nới ngưỡng, uỷ quyền Lead tự chốt `DONE`)**:
                 - **🎉 ĐÃ KHÉP 100 %**: Đại tu (`80/80`), Hậu-Đại-tu (`21/21`), GĐ 4 (`8/8`), **GĐ 4.5 (`7/7` — `v2/` = 0, Miri 4,1×, Mức D đầy đủ `VBREV kt134-v6` PASS)**, GĐ 5 Đợt 1 (`KT-455`/`469`/`470`/`476`), Đợt 2 (`KT-471`/`472`/`454`), Đợt 3a (`KT-474` IRQ thật + `KT-473` p1 TLB shootdown IPI `-smp 2/4`).
