@@ -386,8 +386,10 @@ def lint(root, data):
 # --------------------------------------------------------------------------- chạy một đột biến
 
 
-# **KT-407/nợ KT-467** — runner boot tìm ảnh ở `<repo>/kernel/target/...` và ảnh sản phẩm tìm
-# `vifast-fsutil` ở `<repo>/target/release/` (đường dẫn **cứng**, xem `product-riscv64.sh:60`).
+# **KT-407/nợ KT-467** — runner boot tìm ảnh ở `<repo>/kernel/target/...` và **nhiều** runner còn
+# dùng đường cứng `<repo>/target/release/vifast-fsutil` (vd. nhánh dự phòng của `product-smp.sh`);
+# `product-riscv64.sh` đã **bỏ** hardcode từ **KT-679** (nay suy `$TD` từ `CARGO_TARGET_DIR` như
+# `product-general.sh`, đường kiểm == đường dựng).
 # Bản sao của slot **không** có ba thư mục đó ⇒ phải trỏ chúng về `CARGO_TARGET_DIR` của slot
 # (không sửa cây thật). **KT-476** thêm `user/target`: `user/` là **workspace Cargo độc lập**
 # (KT-404) nên `cargo test --manifest-path user/Cargo.toml` mặc định ghi vào `user/target`, không

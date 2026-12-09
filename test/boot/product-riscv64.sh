@@ -25,8 +25,11 @@
 #      kịch bản qua UART **từ ngoài** (FIFO), chờ **evidence của khách** giữa các lệnh (không
 #      `sleep` mù). Mọi dòng evidence phải xuất hiện **đúng** mẫu; thiếu bất kỳ dòng nào ⇒ đỏ.
 #   5. **Ca âm** (chạy mặc định, không cờ):
-#      - `--negative feature-graph`: build `product-all,mut-ktest-driver` ⇒ cổng đồ thị **phải**
-#        đỏ (đột biến (i)).
+#      - `--negative feature-graph`: bật `ktest` **thật** trên crate arch qua feature **tồn tại**
+#        `vifast-plat-riscv64/ktest` (dòng `--features`) ⇒ cổng đồ thị **phải đỏ** và **nêu crate/
+#        feature** (đột biến (i)). **`KT-679b`**: `cargo tree` lỗi (vd. feature không tồn tại) ⇒
+#        **đỏ là LỖI CẤU HÌNH KIỂM**, **không** được tính là "bắt được ktest" — trước đây ca âm
+#        dùng `mut-ktest-driver` (feature đã bị bỏ theo `KT-403` r2) nên xanh **nhờ lý do sai**.
 #      - `--negative no-netsrv`: build `product-all,mut-no-netsrv` ⇒ boot lên nhưng `netsrv`
 #        U-mode **không được chạy** ⇒ thiếu toàn bộ evidence `# net:` (đột biến (ii)).
 #      - `--negative no-net`: **cùng** ảnh, KHÔNG có `-netdev` ⇒ đường mạng báo **có tên**
@@ -36,10 +39,20 @@
 #        `# product fs: no arena (reason=… untypeds=N max=6)` khi thật sự không cấp được), FS
 #        chạy thật (`ls` + `run /hello.elf` từ FS) và boot **kết thúc sớm**, không watchdog 600 s.
 #
+# # **KT-679** — nguồn `vifast-fsutil` **không** hardcode `target/release`
+#
+# Runner dùng **cùng biến thư mục đích** như `product-general.sh`/`bench-fs.sh`/`nvme.sh`/
+# `persist-umode.sh`: `TD="${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}"`, `FSUTIL_BIN="$TD/release/
+# vifast-fsutil"`. Mọi bản dựng ở đây ghi `CARGO_TARGET_DIR="$TD"` ⇒ **đường kiểm == đường dựng**,
+# không có chuyện dựng ngầm ở thư mục khác rồi kiểm ở `target/release`. Trước đây hardcode
+# `<repo>/target/release` nên chạy với `CARGO_TARGET_DIR` khác sẽ `rc=2 "không thấy …
+# /vifast-fsutil"` (đã gặp ở `KT-475b`/`KT-476c`). Thiếu tệp ⇒ `die` nêu **đường dẫn tuyệt đối**
+# (fail-closed, fail-to-name); `--no-build` tắt mọi bản dựng để ca âm tái lập được.
+#
 # Dùng:
 #   bash test/boot/product-riscv64.sh [--image <ảnh>] [--features <danh-sách>]
 #                                        [--negative feature-graph|no-netsrv|no-net]
-#                                        [--smp N] [--print-logdir] [--help]
+#                                        [--smp N] [--no-build] [--print-logdir] [--help]
 #
 # Exit: 0 = mọi phép kiểm/đúng ca âm; 1 = có phép kiểm đỏ; 2 = lỗi cấu hình/môi trường;
 #       3 = TỪ CHỐI ĐO (máy đo đang giữ khoá — G1; hoặc KT-86/D2-125.3: log/ảnh không chứng minh
@@ -57,7 +70,11 @@ REPO_ROOT="$OS_ROOT"
 MANIFEST="$V2_ROOT/kernel/Cargo.toml"
 BUDGET="$HERE/budget.sh"
 # **KT-347** — seed ELF vào đĩa FS **trước** khi boot (exec đọc ELF từ FS, không nhúng).
-FSUTIL_BIN="$V2_ROOT/target/release/vifast-fsutil"
+# **KT-679** — thư mục đích **dùng chung** với mọi runner khác (một biến `$TD`, cùng nguồn
+# `CARGO_TARGET_DIR`): không hardcode `target/release` nữa. Đường dẫn `FSUTIL_BIN` suy **từ** `$TD`
+# và mọi bản dựng ghi `CARGO_TARGET_DIR="$TD"` ⇒ kiểm/dựng không thể lệch nhau.
+TD="${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}"
+FSUTIL_BIN="$TD/release/vifast-fsutil"
 # KT-86 (D2-125.3): cổng danh tính bản dựng — một nguồn sự thật cho rev/dirty.
 # shellcheck source=/dev/null
 . "$HERE/build-rev.sh"
@@ -65,13 +82,17 @@ FSUTIL_BIN="$V2_ROOT/target/release/vifast-fsutil"
 # shellcheck source=/dev/null
 . "$HERE/lib/log-check.sh"
 TARGET="riscv64gc-unknown-none-elf"
-IMG_DIR="${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}/$TARGET/release"
+# **KT-679** — ảnh + ELF cũng suy từ **cùng** `$TD` (trước đây đã đúng nhưng viết lại biểu thức
+# riêng ⇒ một nguồn duy nhất cho "thư mục đích", không thể lệch `FSUTIL_BIN`).
+IMG_DIR="$TD/$TARGET/release"
 # **KT-347** — ELF do `build.rs` xuất ra đường dẫn xác định để seed vào đĩa FS.
 USER_ELFS="$IMG_DIR/user-elfs"
 IMAGE=""
 FEATURES="product-all"
 SMP=1
 NEG=""
+# **KT-679** — `--no-build`: không dựng ảnh/`vifast-fsutil` (ca âm "thiếu tệp" tái lập được).
+BUILD=1
 # **KT-406** — `--scenario common`: kịch bản chung 3 arch (help/echo KT406/ps/exit) thay kịch bản
 # FS/net/exec đầy đủ. Mặc định `full` = hành vi cũ (không đổi bất kỳ phép kiểm nào).
 SCENARIO="full"
@@ -93,13 +114,58 @@ good() {
     echo "ok $CHECKS - $*"
 }
 
+# **KT-679b** — phân loại **thuần** (không chạy cargo) cho ca `feature-graph`: đặt **trước** cả
+# `red_selftest()` và đường chạy thật để hai bên dùng **một** định nghĩa (trước đây ca âm xanh
+# nhờ lý do sai vì mọi mã thoát != 0 đều bị tính là "bắt được ktest"). Chỉ "caught" khi rc=1
+# **và** lý do nêu đúng crate/feature; mọi trường hợp khác (cargo lỗi, lý do lạ) là "config-error".
+fg_case_verdict() { # $1 = rc của guard, $2 = FG_REASON ⇒ in caught | clean | config-error
+    case "${1:-}" in
+        0) printf 'clean\n' ;;
+        1)
+            case "${2:-}" in
+                *'vifast-plat-riscv64 feature "ktest"'*) printf 'caught\n' ;;
+                *) printf 'config-error\n' ;;
+            esac
+            ;;
+        *) printf 'config-error\n' ;;
+    esac
+}
+# **KT-679b** — dòng kết luận **thuần**: $1 = positive|negative, $2 = rc, $3 = lý do.
+# In "ok <thông điệp>" | "bad <thông điệp>" — nơi gọi chỉ đếm good/bad.
+fg_case_line() {
+    local dir="${1:-}" rc="${2:-}" reason="${3:-}"
+    case "$(fg_case_verdict "$rc" "$reason")" in
+        clean)
+            case "$dir" in
+                negative) printf 'bad ca âm feature-graph: cargo tree SẠCH dù đã bật ktest thật (đột biến không có răng)\n' ;;
+                *) printf "ok feature-graph: không crate nào bật 'ktest' (driver KHÔNG còn là điều kiện harness)\n" ;;
+            esac
+            ;;
+        caught)
+            case "$dir" in
+                negative) printf 'ok feature-graph: ktest bị bắt — %s\n' "$reason" ;;
+                *) printf 'bad feature-graph: đồ thị ảnh sản phẩm bật ktest — %s\n' "$reason" ;;
+            esac
+            ;;
+        *)
+            case "$dir" in
+                negative) printf 'bad ca âm feature-graph: LỖI CẤU HÌNH KIỂM (cargo tree rc=%s: %s) — KHÔNG tính là bắt ktest\n' "$rc" "$reason" ;;
+                *) printf 'bad feature-graph: LỖI CẤU HÌNH KIỂM (cargo tree rc=%s: %s)\n' "$rc" "$reason" ;;
+            esac
+            ;;
+    esac
+}
+
 usage() {
     cat <<'EOF'
 Dùng: bash test/boot/product-riscv64.sh [--image <ảnh>] [--features <ds>]
                                            [--negative feature-graph|no-netsrv|no-net]
                                            [--scenario full|common]
-                                           [--smp N] [--red-selftest] [--print-logdir] [--help]
+                                           [--smp N] [--no-build] [--red-selftest]
+                                           [--print-logdir] [--help]
 
+  --no-build      không dựng ảnh/`vifast-fsutil`; thiếu tệp ở `$TD` ⇒ **từ chối** (exit 2, nêu
+                  đường dẫn tuyệt đối) — dùng để tái lập ca âm "thiếu tệp".
   --red-selftest  0 QEMU/0 build: validator chạy trên fixture log TỐT (phải xanh) và log HỎNG
                   (phải đỏ **đúng lý do**) — khuôn `hardening-max.sh`.
 EOF
@@ -112,6 +178,7 @@ while [ $# -gt 0 ]; do
         --negative) NEG="${2:-}"; shift 2 ;;
         --smp) SMP="${2:-}"; shift 2 ;;
         --scenario) SCENARIO="${2:-}"; shift 2 ;;
+        --no-build) BUILD=0; shift ;;
         --red-selftest) RED_SELFTEST=1; shift ;;
         --print-logdir) echo "$LOGDIR"; exit 0 ;;
         -h | --help) usage; exit 0 ;;
@@ -489,6 +556,60 @@ LOG
     else
         _bad "âm (neg-none): ĐỎ nhưng lý do SAI: $PV_REASON"
     fi
+
+    # **KT-679b** — ca feature-graph **có răng**, chứng minh **cả hai chiều** bằng cùng hàm phân
+    # loại mà đường chạy thật dùng: (i) cargo tree lỗi (feature không tồn tại) ⇒ **ĐỎ "LỖI CẤU
+    # HÌNH KIỂM"**, tuyệt đối **không** được tính là "bắt được ktest" (đây là lỗi cũ: xanh-sai);
+    # (ii) chỉ khi đồ thị **thật sự** có `vifast-plat-riscv64 feature "ktest"` mới là "bắt được"
+    # (ĐỎ đúng, thông điệp **nêu crate/feature**). Đường chạy thật chứng minh lại end-to-end ở
+    # `--negative feature-graph` (cargo thật) và `FG_MUT_FEATURES=…` cho nhánh lỗi cấu hình.
+    local fg_v fg_l
+    fg_v="$(fg_case_verdict 101 "error: the package 'vifast-kbin-riscv64' does not contain this feature: mut-ktest-driver")"
+    if [ "$fg_v" = "config-error" ]; then
+        _ok "feature-graph: cargo tree lỗi (feature không tồn tại) ⇒ 'config-error' (ĐỎ, KHÔNG tính bắt ktest)"
+    else
+        _bad "feature-graph: cargo tree lỗi phải 'config-error', được '$fg_v'"
+    fi
+    fg_v="$(fg_case_verdict 1 '├── vifast-plat-riscv64 feature "ktest" (command-line)')"
+    if [ "$fg_v" = "caught" ]; then
+        _ok "feature-graph: rc=1 + lý do nêu crate/feature ⇒ 'caught' (đột biến có răng)"
+    else
+        _bad "feature-graph: rc=1 + lý do đúng phải 'caught', được '$fg_v'"
+    fi
+    fg_v="$(fg_case_verdict 1 'boom')"
+    if [ "$fg_v" = "config-error" ]; then
+        _ok "feature-graph: rc=1 nhưng lý do KHÔNG nêu crate/feature ⇒ 'config-error' (không nhận nhầm)"
+    else
+        _bad "feature-graph: rc=1 lý do lạ phải 'config-error', được '$fg_v'"
+    fi
+    fg_v="$(fg_case_verdict 0 '')"
+    if [ "$fg_v" = "clean" ]; then
+        _ok "feature-graph: rc=0 ⇒ 'clean'"
+    else
+        _bad "feature-graph: rc=0 phải 'clean', được '$fg_v'"
+    fi
+    fg_l="$(fg_case_line negative 101 "error: the package 'vifast-kbin-riscv64' does not contain this feature: mut-ktest-driver")"
+    case "$fg_l" in
+        bad*'LỖI CẤU HÌNH KIỂM'*'does not contain this feature'*)
+            _ok "ca âm feature-graph (trước là xanh-sai): cargo lỗi ⇒ ĐỎ đúng 'LỖI CẤU HÌNH KIỂM'" ;;
+        *) _bad "ca âm feature-graph: cargo lỗi phải ĐỎ 'LỖI CẤU HÌNH KIỂM', được [$fg_l]" ;;
+    esac
+    fg_l="$(fg_case_line negative 1 'vifast-plat-riscv64 feature "ktest" (command-line)')"
+    case "$fg_l" in
+        ok*'vifast-plat-riscv64 feature "ktest"'*)
+            _ok "ca âm feature-graph: đồ thị bật ktest thật ⇒ XANH kèm tên crate/feature (bắt đúng)" ;;
+        *) _bad "ca âm feature-graph: ktest thật phải XANH kèm crate/feature, được [$fg_l]" ;;
+    esac
+    fg_l="$(fg_case_line positive 0 '')"
+    case "$fg_l" in
+        ok*) _ok "dương feature-graph: đồ thị sạch ⇒ XANH" ;;
+        *) _bad "dương feature-graph: đồ thị sạch phải XANH, được [$fg_l]" ;;
+    esac
+    fg_l="$(fg_case_line positive 1 'vifast-plat-riscv64 feature "ktest" (command-line)')"
+    case "$fg_l" in
+        bad*'bật ktest'*) _ok "dương feature-graph: ảnh sản phẩm bật ktest ⇒ ĐỎ" ;;
+        *) _bad "dương feature-graph: ảnh sản phẩm bật ktest phải ĐỎ, được [$fg_l]" ;;
+    esac
     ALIAS_LOG=""
     RT_LOG=""
     NEG_LOG=""
@@ -511,34 +632,53 @@ CHECKS=0
 FAILS=0
 
 # ---------------------------------------------------------------- 1) build + cổng đồ thị feature
-feature_graph_guard() { # $1 = danh sách feature
-    local out
+# **KT-679b** — cổng đồ thị feature **có răng**, ba trạng thái **tách bạch**:
+#   0 = đồ thị sạch (không crate nào bật `ktest`); 1 = **thật sự thấy** `vifast-plat-riscv64
+#   feature "ktest"` trong đồ thị; 2 = **lỗi cấu hình kiểm** (cargo tree lỗi — vd. feature không
+#   tồn tại). Trước KT-679b mọi mã thoát != 0 đều rơi vào nhánh "bị bắt" ⇒ ca âm `feature-graph`
+#   dùng `mut-ktest-driver` (feature **đã bị bỏ** theo KT-403 r2) **xanh nhờ lý do sai**: cargo báo
+#   "does not contain this feature" mà cổng vẫn khoe "bắt được ktest". Nay (2) là **ĐỎ** với thông
+#   điệp "LỖI CẤU HÌNH KIỂM", và (1) **chỉ** được nhận khi lý do nêu đúng crate/feature.
+FG_REASON=""
+feature_graph_guard() { # $1 = danh sách feature; 0 = sạch, 1 = bật ktest, 2 = lỗi cấu hình kiểm
+    local out rc
     # **Vì sao `-i vifast-plat-riscv64`**: `cargo tree -e features` (chiều xuôi) chỉ in cạnh
     # feature khi nó **dẫn tới** một phụ thuộc; feature `ktest = []` của crate arch không dẫn tới
     # đâu nên **vắng** ở chiều xuôi (đo được: cùng lệnh, cùng manifest). Chiều **ngược** in đúng
     # `vifast-plat-riscv64 feature "ktest"` khi ảnh sản phẩm (hoặc bin test) bật nó.
     out="$(cargo tree --manifest-path "$MANIFEST" -p vifast-kbin-riscv64 --target "$TARGET" \
-        --features "$1" -e features -i vifast-plat-riscv64 2>&1)" || {
-        echo "$out" >&2
+        --features "$1" -e features -i vifast-plat-riscv64 2>&1)"
+    rc=$?
+    FG_REASON=""
+    if [ "$rc" -ne 0 ]; then
+        FG_REASON="$(printf '%s\n' "$out" | grep -m1 -E '^error' || true)"
+        [ -n "$FG_REASON" ] || FG_REASON="cargo tree rc=$rc"
+        printf '%s\n' "$out" >&2
         return 2
-    }
+    fi
     if printf '%s\n' "$out" | grep -q 'vifast-plat-riscv64 feature "ktest"'; then
-        echo "# product-riscv64: ĐỒ THỊ FEATURE bật harness 'ktest' trên crate arch" >&2
-        printf '%s\n' "$out" | grep 'feature "ktest"' | head -3 >&2
+        FG_REASON="$(printf '%s\n' "$out" | grep -m1 -o 'vifast-plat-riscv64 feature "ktest".*')"
         return 1
     fi
     return 0
 }
 
 if [ "$NEG" = "feature-graph" ]; then
-    # **Đột biến (i)**: tái lập nhãn cũ `net = ["ktest"]` ⇒ cổng đồ thị PHẢI đỏ.
-    if feature_graph_guard "$FEATURES,mut-ktest-driver"; then
-        bad "feature-graph: đồ thị product-all,mut-ktest-driver KHÔNG chứa ktest (đột biến không có răng)"
-    else
-        good "feature-graph: mut-ktest-driver bị bắt (ktest trong đồ thị feature) — đỏ đúng lý do"
-    fi
+    # **Đột biến (i)** — **KT-679b**: bật `ktest` **thật** bằng feature **tồn tại** của crate arch
+    # (`vifast-plat-riscv64/ktest`, cú pháp `package/feature` của workspace). `FG_MUT_FEATURES` là
+    # **chốt kiểm** (mặc định đúng ca âm): đặt nó thành feature **không tồn tại** để tái lập
+    # end-to-end nhánh "lỗi cấu hình kiểm" (trước KT-679b nhánh đó bị tính nhầm là "bắt được").
+    fg_mut="${FG_MUT_FEATURES:-$FEATURES,vifast-plat-riscv64/ktest}"
+    feature_graph_guard "$fg_mut"
+    fg_rc=$?
+    fg_line="$(fg_case_line negative "$fg_rc" "$FG_REASON")"
+    case "$fg_line" in
+        ok\ *) good "${fg_line#ok }" ;;
+        bad\ *) bad "${fg_line#bad }" ;;
+        *) die "feature-graph: kết luận lạ: $fg_line" ;;
+    esac
     echo
-    echo "# product-riscv64: negative=feature-graph checks=$CHECKS fails=$FAILS"
+    echo "# product-riscv64: negative=feature-graph checks=$CHECKS fails=$FAILS mut=$fg_mut"
     [ "$FAILS" -eq 0 ] || exit 1
     exit 0
 fi
@@ -559,21 +699,30 @@ if measure_lock_is_held; then
 fi
 
 if [ -z "$IMAGE" ]; then
-    echo "# build ảnh sản phẩm hợp nhất ($TARGET, release, features=$FEATURES)"
-    if ! cargo build --manifest-path "$MANIFEST" -p vifast-kbin-riscv64 --bin vifast-kbin-riscv64 \
-        --target "$TARGET" --release --features "$FEATURES" >"$LOGDIR/kt342-build.log" 2>&1; then
-        tail -20 "$LOGDIR/kt342-build.log" >&2
-        die "build ảnh sản phẩm FAIL (xem $LOGDIR/kt342-build.log)"
+    if [ "$BUILD" = 1 ]; then
+        echo "# build ảnh sản phẩm hợp nhất ($TARGET, release, features=$FEATURES, CARGO_TARGET_DIR=$TD)"
+        if ! cargo build --manifest-path "$MANIFEST" -p vifast-kbin-riscv64 --bin vifast-kbin-riscv64 \
+            --target "$TARGET" --release --features "$FEATURES" >"$LOGDIR/kt342-build.log" 2>&1; then
+            tail -20 "$LOGDIR/kt342-build.log" >&2
+            die "build ảnh sản phẩm FAIL (xem $LOGDIR/kt342-build.log)"
+        fi
     fi
     IMAGE="$IMG_DIR/vifast-kbin-riscv64"
 fi
-[ -x "$IMAGE" ] || die "không thấy ảnh $IMAGE"
+# **KT-679** — nêu **đường dẫn tuyệt đối** khi thiếu ảnh (fail-closed có tên), không dựng ngầm.
+[ -x "$IMAGE" ] ||
+    die "không thấy ảnh $IMAGE (TD=$TD; bỏ --no-build nếu ảnh đã có)"
 
-if feature_graph_guard "$FEATURES"; then
-    good "feature-graph: không crate nào bật 'ktest' (driver KHÔNG còn là điều kiện harness)"
-else
-    bad "feature-graph: đồ thị feature bật 'ktest' trên ảnh sản phẩm"
-fi
+# **KT-679b** — dùng chung kết luận thuần với ca âm: cargo lỗi ⇒ ĐỎ "LỖI CẤU HÌNH KIỂM"
+# (không bao giờ xanh oan khi cargo không trả được đồ thị).
+feature_graph_guard "$FEATURES"
+fg_rc=$?
+fg_line="$(fg_case_line positive "$fg_rc" "$FG_REASON")"
+case "$fg_line" in
+    ok\ *) good "${fg_line#ok }" ;;
+    bad\ *) bad "${fg_line#bad }" ;;
+    *) die "feature-graph: kết luận lạ: $fg_line" ;;
+esac
 
 # ---------------------------------------------------------------- 2) budget + D2-08
 if bash "$BUDGET" "$IMAGE" product >"$LOGDIR/kt342-budget.log" 2>&1; then
@@ -612,9 +761,17 @@ fi
 # mà kernel mount (cùng định dạng ⇒ không có hai nguồn sự thật).
 build_fsutil() {
     if [ -x "$FSUTIL_BIN" ]; then return 0; fi
-    ( cd "$V2_ROOT" && cargo build --release -p vifast-fsutil ) >"$LOGDIR/kt347-fsutil-build.log" 2>&1 ||
-        die "build vifast-fsutil FAIL (xem $LOGDIR/kt347-fsutil-build.log)"
-    [ -x "$FSUTIL_BIN" ] || die "không thấy $FSUTIL_BIN sau build"
+    # **KT-679** — thiếu tệp ⇒ **từ chối có tên** (không dựng ngầm ở `--no-build`), và mọi bản
+    # dựng ghi **đúng** `CARGO_TARGET_DIR="$TD"` (cùng thư mục với `$FSUTIL_BIN`).
+    if [ "$BUILD" = 0 ]; then
+        die "không thấy vifast-fsutil tại $FSUTIL_BIN (--no-build: không tự build; TD=$TD)"
+    fi
+    echo "# build vifast-fsutil (host, CARGO_TARGET_DIR=$TD)"
+    ( cd "$V2_ROOT" && CARGO_TARGET_DIR="$TD" cargo build --release -p vifast-fsutil ) \
+        >"$LOGDIR/kt347-fsutil-build.log" 2>&1 ||
+        die "build vifast-fsutil FAIL (TD=$TD; xem $LOGDIR/kt347-fsutil-build.log)"
+    [ -x "$FSUTIL_BIN" ] ||
+        die "không thấy vifast-fsutil tại $FSUTIL_BIN sau build (TD=$TD)"
 }
 
 # **KT-347** — format đĩa + seed `/hello.elf` + `/u1a.elf`, rồi **đọc lại** và so byte.
