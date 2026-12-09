@@ -36,10 +36,20 @@
 #        `# product fs: no arena (reason=… untypeds=N max=6)` khi thật sự không cấp được), FS
 #        chạy thật (`ls` + `run /hello.elf` từ FS) và boot **kết thúc sớm**, không watchdog 600 s.
 #
+# # **KT-679** — nguồn `vifast-fsutil` **không** hardcode `target/release`
+#
+# Runner dùng **cùng biến thư mục đích** như `product-general.sh`/`bench-fs.sh`/`nvme.sh`/
+# `persist-umode.sh`: `TD="${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}"`, `FSUTIL_BIN="$TD/release/
+# vifast-fsutil"`. Mọi bản dựng ở đây ghi `CARGO_TARGET_DIR="$TD"` ⇒ **đường kiểm == đường dựng**,
+# không có chuyện dựng ngầm ở thư mục khác rồi kiểm ở `target/release`. Trước đây hardcode
+# `<repo>/target/release` nên chạy với `CARGO_TARGET_DIR` khác sẽ `rc=2 "không thấy …
+# /vifast-fsutil"` (đã gặp ở `KT-475b`/`KT-476c`). Thiếu tệp ⇒ `die` nêu **đường dẫn tuyệt đối**
+# (fail-closed, fail-to-name); `--no-build` tắt mọi bản dựng để ca âm tái lập được.
+#
 # Dùng:
 #   bash test/boot/product-riscv64.sh [--image <ảnh>] [--features <danh-sách>]
 #                                        [--negative feature-graph|no-netsrv|no-net]
-#                                        [--smp N] [--print-logdir] [--help]
+#                                        [--smp N] [--no-build] [--print-logdir] [--help]
 #
 # Exit: 0 = mọi phép kiểm/đúng ca âm; 1 = có phép kiểm đỏ; 2 = lỗi cấu hình/môi trường;
 #       3 = TỪ CHỐI ĐO (máy đo đang giữ khoá — G1; hoặc KT-86/D2-125.3: log/ảnh không chứng minh
@@ -57,7 +67,11 @@ REPO_ROOT="$OS_ROOT"
 MANIFEST="$V2_ROOT/kernel/Cargo.toml"
 BUDGET="$HERE/budget.sh"
 # **KT-347** — seed ELF vào đĩa FS **trước** khi boot (exec đọc ELF từ FS, không nhúng).
-FSUTIL_BIN="$V2_ROOT/target/release/vifast-fsutil"
+# **KT-679** — thư mục đích **dùng chung** với mọi runner khác (một biến `$TD`, cùng nguồn
+# `CARGO_TARGET_DIR`): không hardcode `target/release` nữa. Đường dẫn `FSUTIL_BIN` suy **từ** `$TD`
+# và mọi bản dựng ghi `CARGO_TARGET_DIR="$TD"` ⇒ kiểm/dựng không thể lệch nhau.
+TD="${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}"
+FSUTIL_BIN="$TD/release/vifast-fsutil"
 # KT-86 (D2-125.3): cổng danh tính bản dựng — một nguồn sự thật cho rev/dirty.
 # shellcheck source=/dev/null
 . "$HERE/build-rev.sh"
@@ -65,13 +79,17 @@ FSUTIL_BIN="$V2_ROOT/target/release/vifast-fsutil"
 # shellcheck source=/dev/null
 . "$HERE/lib/log-check.sh"
 TARGET="riscv64gc-unknown-none-elf"
-IMG_DIR="${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}/$TARGET/release"
+# **KT-679** — ảnh + ELF cũng suy từ **cùng** `$TD` (trước đây đã đúng nhưng viết lại biểu thức
+# riêng ⇒ một nguồn duy nhất cho "thư mục đích", không thể lệch `FSUTIL_BIN`).
+IMG_DIR="$TD/$TARGET/release"
 # **KT-347** — ELF do `build.rs` xuất ra đường dẫn xác định để seed vào đĩa FS.
 USER_ELFS="$IMG_DIR/user-elfs"
 IMAGE=""
 FEATURES="product-all"
 SMP=1
 NEG=""
+# **KT-679** — `--no-build`: không dựng ảnh/`vifast-fsutil` (ca âm "thiếu tệp" tái lập được).
+BUILD=1
 # **KT-406** — `--scenario common`: kịch bản chung 3 arch (help/echo KT406/ps/exit) thay kịch bản
 # FS/net/exec đầy đủ. Mặc định `full` = hành vi cũ (không đổi bất kỳ phép kiểm nào).
 SCENARIO="full"
@@ -98,8 +116,11 @@ usage() {
 Dùng: bash test/boot/product-riscv64.sh [--image <ảnh>] [--features <ds>]
                                            [--negative feature-graph|no-netsrv|no-net]
                                            [--scenario full|common]
-                                           [--smp N] [--red-selftest] [--print-logdir] [--help]
+                                           [--smp N] [--no-build] [--red-selftest]
+                                           [--print-logdir] [--help]
 
+  --no-build      không dựng ảnh/`vifast-fsutil`; thiếu tệp ở `$TD` ⇒ **từ chối** (exit 2, nêu
+                  đường dẫn tuyệt đối) — dùng để tái lập ca âm "thiếu tệp".
   --red-selftest  0 QEMU/0 build: validator chạy trên fixture log TỐT (phải xanh) và log HỎNG
                   (phải đỏ **đúng lý do**) — khuôn `hardening-max.sh`.
 EOF
@@ -112,6 +133,7 @@ while [ $# -gt 0 ]; do
         --negative) NEG="${2:-}"; shift 2 ;;
         --smp) SMP="${2:-}"; shift 2 ;;
         --scenario) SCENARIO="${2:-}"; shift 2 ;;
+        --no-build) BUILD=0; shift ;;
         --red-selftest) RED_SELFTEST=1; shift ;;
         --print-logdir) echo "$LOGDIR"; exit 0 ;;
         -h | --help) usage; exit 0 ;;
@@ -559,15 +581,19 @@ if measure_lock_is_held; then
 fi
 
 if [ -z "$IMAGE" ]; then
-    echo "# build ảnh sản phẩm hợp nhất ($TARGET, release, features=$FEATURES)"
-    if ! cargo build --manifest-path "$MANIFEST" -p vifast-kbin-riscv64 --bin vifast-kbin-riscv64 \
-        --target "$TARGET" --release --features "$FEATURES" >"$LOGDIR/kt342-build.log" 2>&1; then
-        tail -20 "$LOGDIR/kt342-build.log" >&2
-        die "build ảnh sản phẩm FAIL (xem $LOGDIR/kt342-build.log)"
+    if [ "$BUILD" = 1 ]; then
+        echo "# build ảnh sản phẩm hợp nhất ($TARGET, release, features=$FEATURES, CARGO_TARGET_DIR=$TD)"
+        if ! cargo build --manifest-path "$MANIFEST" -p vifast-kbin-riscv64 --bin vifast-kbin-riscv64 \
+            --target "$TARGET" --release --features "$FEATURES" >"$LOGDIR/kt342-build.log" 2>&1; then
+            tail -20 "$LOGDIR/kt342-build.log" >&2
+            die "build ảnh sản phẩm FAIL (xem $LOGDIR/kt342-build.log)"
+        fi
     fi
     IMAGE="$IMG_DIR/vifast-kbin-riscv64"
 fi
-[ -x "$IMAGE" ] || die "không thấy ảnh $IMAGE"
+# **KT-679** — nêu **đường dẫn tuyệt đối** khi thiếu ảnh (fail-closed có tên), không dựng ngầm.
+[ -x "$IMAGE" ] ||
+    die "không thấy ảnh $IMAGE (TD=$TD; bỏ --no-build nếu ảnh đã có)"
 
 if feature_graph_guard "$FEATURES"; then
     good "feature-graph: không crate nào bật 'ktest' (driver KHÔNG còn là điều kiện harness)"
@@ -612,9 +638,17 @@ fi
 # mà kernel mount (cùng định dạng ⇒ không có hai nguồn sự thật).
 build_fsutil() {
     if [ -x "$FSUTIL_BIN" ]; then return 0; fi
-    ( cd "$V2_ROOT" && cargo build --release -p vifast-fsutil ) >"$LOGDIR/kt347-fsutil-build.log" 2>&1 ||
-        die "build vifast-fsutil FAIL (xem $LOGDIR/kt347-fsutil-build.log)"
-    [ -x "$FSUTIL_BIN" ] || die "không thấy $FSUTIL_BIN sau build"
+    # **KT-679** — thiếu tệp ⇒ **từ chối có tên** (không dựng ngầm ở `--no-build`), và mọi bản
+    # dựng ghi **đúng** `CARGO_TARGET_DIR="$TD"` (cùng thư mục với `$FSUTIL_BIN`).
+    if [ "$BUILD" = 0 ]; then
+        die "không thấy vifast-fsutil tại $FSUTIL_BIN (--no-build: không tự build; TD=$TD)"
+    fi
+    echo "# build vifast-fsutil (host, CARGO_TARGET_DIR=$TD)"
+    ( cd "$V2_ROOT" && CARGO_TARGET_DIR="$TD" cargo build --release -p vifast-fsutil ) \
+        >"$LOGDIR/kt347-fsutil-build.log" 2>&1 ||
+        die "build vifast-fsutil FAIL (TD=$TD; xem $LOGDIR/kt347-fsutil-build.log)"
+    [ -x "$FSUTIL_BIN" ] ||
+        die "không thấy vifast-fsutil tại $FSUTIL_BIN sau build (TD=$TD)"
 }
 
 # **KT-347** — format đĩa + seed `/hello.elf` + `/u1a.elf`, rồi **đọc lại** và so byte.
