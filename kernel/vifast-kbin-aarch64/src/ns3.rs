@@ -294,6 +294,9 @@ static FRAMES_BEFORE: AtomicU64 = AtomicU64::new(0);
 static FRAMES_TOTAL: AtomicU64 = AtomicU64::new(0);
 /// Số frame arena **đang dùng** sau [`setup`].
 static FRAMES_AFTER: AtomicU64 = AtomicU64::new(0);
+/// `true` ⇔ **ca âm** `KT-678` ([`probe_error_release`]) chứng minh đường giải phóng của nhánh
+/// lỗi trả frame về đúng mốc (`frames_before == frames_after`) — TAP 39 phụ thuộc cờ này.
+static NEG_LEAK_OK: AtomicBool = AtomicBool::new(false);
 
 // ---------------------------------------------------------------------------------------------
 // Cửa đọc trạng thái (dùng từ `umode.rs`/`sched2b.rs`)
@@ -694,6 +697,68 @@ fn prepare_ranges(console: &mut Console) -> bool {
     ok
 }
 
+/// **`KT-678`** — thu hồi **đúng hai** frame rig (`low`,`high`) về arena boot.
+///
+/// Đây là **một** đường giải phóng duy nhất cho **cả ba** nhánh lỗi của [`setup`] (vùng không
+/// liền, `build_rig` lỗi, cap/distinct sai). Trước KT-678 cả ba nhánh trả `false` mà **không**
+/// trả frame — arena rò **2 frame** mỗi lần, dù `free_boot_frame` đã có sẵn (0 lần dùng).
+///
+/// Lỗi giải phóng (double-free/ngoài arena) được in **có tên** và làm nhánh trả `false` — không
+/// nuốt lỗi. `free_boot_frame` **không** giải phóng frame đang bị `Machine` tham chiếu nếu
+/// `build_rig` đã chạy: object của core nằm trong `StaticStore`, vùng Untyped chỉ là **sổ** cấp
+/// phát; dừng pha (TAP 39 đỏ) nên không ai `Retype` tiếp từ vùng ấy.
+fn release_rig_frames(console: &mut Console, low: u64, high: u64) -> bool {
+    let low_ok = bootmem::free_boot_frame(low).is_ok();
+    let high_ok = bootmem::free_boot_frame(high).is_ok();
+    if !low_ok || !high_ok {
+        let _ = writeln!(
+            console,
+            "# ns: setup fail stage=release low=0x{low:x} low_ok={} high=0x{high:x} high_ok={}",
+            u8::from(low_ok),
+            u8::from(high_ok),
+        );
+    }
+    low_ok && high_ok
+}
+
+/// **`KT-678` — ca âm**: cấp **hai** frame như [`setup`] rồi đi **đúng đường giải phóng của nhánh
+/// lỗi** ([`release_rig_frames`]) và đòi `frames_before == frames_after`.
+///
+/// In số frame **thật** đọc từ bitmap arena (không phải hằng): một nhánh lỗi quên trả frame ⇒
+/// `frames_after > frames_before`, dòng `ok=0` và TAP 39 **đỏ**. Bản thân phép đo **không** phá
+/// rig đang dựng (không được tiêm lỗi thật vào pha), nó chứng minh **hàm giải phóng dùng chung**
+/// của ba nhánh — cùng khuôn `probe_reallocation` của `KT-457` (`ipc2c_setup`).
+fn probe_error_release(console: &mut Console) -> bool {
+    let (before, total) = arena_frames();
+    let Some(low) = bootmem::alloc_boot_frame() else {
+        let _ = writeln!(console, "# ns: neg leak fail stage=alloc-low ok=0");
+        return false;
+    };
+    let Some(high) = bootmem::alloc_boot_frame() else {
+        // Nhánh "cấp `high` lỗi": `low` đã sống ⇒ trả **một** frame, cùng bài học.
+        let released = bootmem::free_boot_frame(low).is_ok();
+        let (after, _) = arena_frames();
+        let ok = released && after == before;
+        let _ = writeln!(
+            console,
+            "# ns: neg leak fail stage=alloc-high released={} frames_before={before} frames_after={after} ok={}",
+            u8::from(released),
+            u8::from(ok),
+        );
+        return ok;
+    };
+    let released = release_rig_frames(console, low, high);
+    let (after, total_after) = arena_frames();
+    let ok = released && after == before && total_after == total;
+    let _ = writeln!(
+        console,
+        "# ns: neg leak branches=3 frames_before={before} frames_after={after} frames_total={total} released={} ok={}",
+        u8::from(released),
+        u8::from(ok),
+    );
+    ok
+}
+
 /// Chuẩn bị pha: dải user, một Untyped 8 KiB (hai frame liền nhau), rig trên `Machine` thật.
 fn setup(console: &mut Console) -> bool {
     let (used_before, total) = arena_frames();
@@ -706,19 +771,38 @@ fn setup(console: &mut Console) -> bool {
     if !prepare_ranges(console) {
         return false;
     }
+    // ---- **`KT-678`** — ca âm: chứng minh đường giải phóng của nhánh lỗi trả **đủ 2** frame.
+    // Chạy **trước** khi cấp cặp frame của rig; phép đo net-zero nên không đổi `frames_before`.
+    let neg_leak = probe_error_release(console);
+    NEG_LEAK_OK.store(neg_leak, Ordering::Release);
+    if !neg_leak {
+        let _ = writeln!(console, "# ns: setup fail stage=neg-leak ok=0");
+        return false;
+    }
     // ---- Untyped 8 KiB: hai frame **liền nhau** (fail-closed nếu free-list không liền).
     let Some(low) = bootmem::alloc_boot_frame() else {
         let _ = writeln!(console, "# ns: setup fail stage=arena low ok=0");
         return false;
     };
     let Some(high) = bootmem::alloc_boot_frame() else {
-        let _ = writeln!(console, "# ns: setup fail stage=arena high ok=0");
+        // **`KT-678`** — nhánh lỗi **1 frame**: `low` đã cấp ⇒ phải trả lại trước khi bỏ pha.
+        let released = bootmem::free_boot_frame(low).is_ok();
+        let (used_after, _) = arena_frames();
+        let _ = writeln!(
+            console,
+            "# ns: setup fail stage=arena high low=0x{low:x} released={} frames_before={used_before} frames_after={used_after} ok=0",
+            u8::from(released),
+        );
         return false;
     };
     if high != low + 0x1000 {
+        // **`KT-678`** — nhánh lỗi **2 frame** (a): vùng không liền ⇒ trả cả hai.
+        let released = release_rig_frames(console, low, high);
+        let (used_after, _) = arena_frames();
         let _ = writeln!(
             console,
-            "# ns: setup fail stage=arena contiguous low=0x{low:x} high=0x{high:x}"
+            "# ns: setup fail stage=arena contiguous low=0x{low:x} high=0x{high:x} released={} frames_before={used_before} frames_after={used_after} ok=0",
+            u8::from(released),
         );
         return false;
     }
@@ -726,11 +810,15 @@ fn setup(console: &mut Console) -> bool {
     let rig = match build_rig(low) {
         Ok(rig) => rig,
         Err(error) => {
+            // **`KT-678`** — nhánh lỗi **2 frame** (b): `build_rig` hỏng ⇒ trả cả hai.
+            let released = release_rig_frames(console, low, high);
+            let (used_after, _) = arena_frames();
             let _ = writeln!(
                 console,
-                "# ns: setup fail stage=rig err={} code={}",
+                "# ns: setup fail stage=rig err={} code={} released={} frames_before={used_before} frames_after={used_after} ok=0",
                 error.name(),
-                error.id()
+                error.id(),
+                u8::from(released),
             );
             return false;
         }
@@ -753,11 +841,18 @@ fn setup(console: &mut Console) -> bool {
         && rig.cnode[0] != rig.cnode[1]
         && rig.cnode[1] != rig.cnode[2]
         && rig.ep_ns != rig.ep_srv;
+    let ok = caps && distinct;
+    // **`KT-678`** — nhánh lỗi **2 frame** (c): rig dựng xong nhưng bằng chứng cap/distinct sai ⇒
+    // trả cả hai frame trước khi bỏ pha (TAP 39 sẽ đỏ vì `ok=0`, không được rò thêm 2 frame).
+    let mut released = false;
+    if !ok {
+        released = release_rig_frames(console, low, high);
+    }
     let (used_after, _total) = arena_frames();
     FRAMES_AFTER.store(used_after, Ordering::Release);
     let _ = writeln!(
         console,
-        "# ns: rig procs={PROCS} ep_ns={} ep_srv={} reply_ns={} reply_srv={} tcb_ns={} tcb_srv={} tcb_cli={} cs_ns={} cs_srv={} cs_cli={} cs_slots={NS_CNODE_SLOTS}/{PROC_CNODE_SLOTS} ns_ep_slot={NS_SLOT_EP} srv_ep_slot={SRV_SLOT_EP} ipc_va=0x{IPC_BUF_VA:x} caps_ok={} distinct={} rig_bytes={RIG_BYTES} frames={used_before}->{used_after}/{total} ok={}",
+        "# ns: rig procs={PROCS} ep_ns={} ep_srv={} reply_ns={} reply_srv={} tcb_ns={} tcb_srv={} tcb_cli={} cs_ns={} cs_srv={} cs_cli={} cs_slots={NS_CNODE_SLOTS}/{PROC_CNODE_SLOTS} ns_ep_slot={NS_SLOT_EP} srv_ep_slot={SRV_SLOT_EP} ipc_va=0x{IPC_BUF_VA:x} caps_ok={} distinct={} rig_bytes={RIG_BYTES} frames={used_before}->{used_after}/{total} released={} neg_leak={} ok={}",
         rig.ep_ns,
         rig.ep_srv,
         rig.reply_ns,
@@ -770,9 +865,10 @@ fn setup(console: &mut Console) -> bool {
         rig.cnode[CLI],
         u8::from(caps),
         u8::from(distinct),
-        u8::from(caps && distinct),
+        u8::from(released),
+        u8::from(NEG_LEAK_OK.load(Ordering::Acquire)),
+        u8::from(ok),
     );
-    let ok = caps && distinct;
     SETUP_OK.store(ok, Ordering::Release);
     ok
 }
@@ -1135,6 +1231,7 @@ fn finish(console: &mut Console) -> ! {
     let server_exit = EXIT_CODE[SRV].load(Ordering::Acquire);
     let ns_recv = NS_RECV.load(Ordering::Acquire);
     let exit_ok = client_exit == REQ + 1 && server_exit == 0;
+    let neg_leak = NEG_LEAK_OK.load(Ordering::Acquire);
     let ok = register
         && lookup
         && call
@@ -1142,11 +1239,12 @@ fn finish(console: &mut Console) -> ! {
         && ns_cap_ok
         && cli_cap_ok
         && grant_ok
-        && exit_ok;
+        && exit_ok
+        && neg_leak;
     let (used, total) = arena_frames();
     let _ = writeln!(
         console,
-        "# ns: umode procs={PROCS} ep_ns={} ep_srv={} cs_ns={} cs_srv={} cs_cli={} ns_recv={ns_recv} register={} lookup={} cap_ns={} cap_cli={} grant_ns={} grant_cli={} same_obj={} ipc_call={} ipc_mr={srv_mr} client_exit={client_exit} server_exit={server_exit} switch={} ranges_freed={} ranges_used={} ranges_max={} frames={used}/{total} ok={}",
+        "# ns: umode procs={PROCS} ep_ns={} ep_srv={} cs_ns={} cs_srv={} cs_cli={} ns_recv={ns_recv} register={} lookup={} cap_ns={} cap_cli={} grant_ns={} grant_cli={} same_obj={} ipc_call={} ipc_mr={srv_mr} client_exit={client_exit} server_exit={server_exit} switch={} ranges_freed={} ranges_used={} ranges_max={} neg_leak={} frames={used}/{total} ok={}",
         NS_ENDPOINT.load(Ordering::Acquire),
         SERVICE_ENDPOINT.load(Ordering::Acquire),
         CSPACE[NS].load(Ordering::Acquire),
@@ -1164,6 +1262,7 @@ fn finish(console: &mut Console) -> ! {
         RANGES_FREED.load(Ordering::Acquire),
         RANGES_USED.load(Ordering::Acquire),
         userload::MAX_USER_RANGES,
+        u8::from(neg_leak),
         u8::from(ok),
     );
     let passed = tap(console, TAP_NO, "ns: register lookup cap + ipc", ok);

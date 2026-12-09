@@ -41,6 +41,7 @@
 //!   run      switch CR3 → A; enter_user (lần đầu)
 //!   client   put banner; dựng IPC buffer (magic + window + send cap);
 //!            Call(ô 6 rỗng) ⇒ InvalidCapability 1 (ca âm có tên, không PANIC);
+//!            Call(ô 7 rỗng) ⇒ InvalidCapability 1 (ô **thật** thứ hai — KT-678);
 //!            Call(ep, caps=1) ⇒ chưa ai Recv ⇒ core chặn (BlockedOnSend) ⇒ Switched
 //!   switch   save(a) → pick b (Ready) → CR3 B → restore(b) → iretq
 //!   server   put banner; Recv(ep, reply) ⇒ nhận message + cap Endpoint vào ô window 4;
@@ -54,8 +55,9 @@
 //!
 //! # Ca âm **có tên**, không PANIC (hai ca, hai tầng)
 //!
-//! 1. **CPL3**: client `Call` trên ô CSpace **rỗng** (ô 6) ⇒ core trả `InvalidCapability` (mã 1);
-//!    kernel ghi lại mã **có tên** ([`dispatch`]) rồi chương trình **đi tiếp** — không PANIC.
+//! 1. **CPL3**: client `Call` trên **hai** ô CSpace **rỗng** (ô 6 và ô 7) ⇒ core trả
+//!    `InvalidCapability` (mã 1); kernel ghi lại mã **có tên** ([`dispatch`]) cùng **ô thật** lấy
+//!    từ `arg0` (KT-678: không in hằng `CS_EMPTY`) rồi chương trình **đi tiếp** — không PANIC.
 //! 2. **`#PF` thật**: server đọc `CROSS_VA` — VA **chỉ** map trong `VSpace` của client ⇒ fault
 //!    thật (`P=0`, `U=1`). [`on_user_fault`] chỉ chấp nhận khi **đúng** `CR2`, **đúng** `cs`
 //!    (`USER_CS`), **đúng** tiến trình đang chạy, và điểm resume đọc từ **PA** của trang IPC
@@ -175,6 +177,10 @@ const CS_REPLY: usize = 2;
 const CS_WINDOW: [usize; 4] = [4, 5, 6, 7];
 /// Ô CSpace **cố ý để rỗng** — ca âm `InvalidCapability` của client.
 const CS_EMPTY: usize = 6;
+/// Ô CSpace **cố ý để rỗng** thứ **hai** — ca âm thứ hai (`KT-678`) chứng minh kernel in **ô
+/// thật** lấy từ `arg0` của `Call`: nếu in hằng thì hai dòng log sẽ cùng số, và bộ kiểm đòi hai
+/// số **khác nhau** + khớp hằng của chương trình (`ipc2c_client.rs`).
+const CS_EMPTY_B: usize = 7;
 /// Số ô CSpace (không nới hằng nào của core).
 const CS_SLOTS: usize = 8;
 
@@ -279,6 +285,17 @@ static SAVED: [AtomicBool; PROCS] = [const { AtomicBool::new(false) }; PROCS];
 /// Ca âm `Call` trên ô rỗng: đúng mã `InvalidCapability`, không PANIC.
 static NEG_CAP_OK: AtomicBool = AtomicBool::new(false);
 static NEG_CAP_CODE: AtomicU64 = AtomicU64::new(NO_U64);
+/// **`KT-678`** — số ô CSpace **thật** mà client gọi và core trả `InvalidCapability` (ô lấy từ
+/// `arg0` của `SYS_CALL`, **không** phải hằng `CS_EMPTY` của kernel).
+static NEG_CAP_COUNT: AtomicU64 = AtomicU64::new(0);
+/// Hai ô **thật** bị từ chối, theo thứ tự client gọi (ô 6 rồi ô 7 trong `ipc2c_client.rs`).
+static NEG_CAP_SLOT: [AtomicU64; 2] = [const { AtomicU64::new(NO_U64) }; 2];
+/// `true` ⇔ **mọi** ô trên đọc lại từ `Machine` là **thật sự rỗng** trong CSpace của client.
+static NEG_CAP_EMPTY_OK: AtomicBool = AtomicBool::new(true);
+/// `true` ⇔ **mọi** lần đổi `CR3` đều so **hai** giá trị đọc từ phần cứng (trước/sau `mov cr3`)
+/// và giá trị sau **khớp** gốc định ghi — TAP 47 phụ thuộc cờ này. Trước KT-678 dòng `switch`
+/// in `cr3_diff = root != 0` (luôn `1`, không so gì) — bằng chứng yếu.
+static CR3_SWITCH_OK: AtomicBool = AtomicBool::new(true);
 
 /// Ca âm đọc chéo: `#PF` tại đúng `CROSS_VA`, đúng tiến trình, resume sạch.
 static CROSS_HITS: AtomicU64 = AtomicU64::new(0);
@@ -628,7 +645,8 @@ fn caps_ok(ep: ObjId, reply: ObjId) -> bool {
         let ep_cap_a = m.cap_at(cnode_a, CS_EP).ok();
         let ep_cap_b = m.cap_at(cnode_b, CS_EP).ok();
         let reply_cap_b = m.cap_at(cnode_b, CS_REPLY).ok();
-        let empty_slot = m.cap_at(cnode_a, CS_EMPTY).is_err();
+        let empty_slot =
+            m.cap_at(cnode_a, CS_EMPTY).is_err() && m.cap_at(cnode_a, CS_EMPTY_B).is_err();
         let ep_ok = |cap: Option<u32>| match cap {
             Some(cap) => m
                 .cap_info(cap)
@@ -802,7 +820,7 @@ pub fn run(console: &mut Console) -> ! {
     RIG_OK.store(rig_ok, Ordering::Release);
     let _ = writeln!(
         console,
-        "# ipc2c: rig ep={ep} reply={reply} tcb_a={tcb_a} tcb_b={tcb_b} cspace_a={cnode_a} cspace_b={cnode_b} cs_slots={CS_SLOTS} window={CS_WINDOW:?} neg_slot={CS_EMPTY} cs_distinct={} roots_distinct={} tcbs_live={} rig_bytes={RIG_BYTES} ok={}",
+        "# ipc2c: rig ep={ep} reply={reply} tcb_a={tcb_a} tcb_b={tcb_b} cspace_a={cnode_a} cspace_b={cnode_b} cs_slots={CS_SLOTS} window={CS_WINDOW:?} neg_slots={CS_EMPTY},{CS_EMPTY_B} cs_distinct={} roots_distinct={} tcbs_live={} rig_bytes={RIG_BYTES} ok={}",
         u8::from(cs_distinct),
         u8::from(roots_distinct),
         TCB_COUNT.load(Ordering::Acquire),
@@ -1015,7 +1033,23 @@ fn switch_to(
     if previous != next as u32 {
         SWITCHES.fetch_add(1, Ordering::AcqRel);
     }
+    // **`KT-678`** — đổi `CR3` **thật** rồi so **hai giá trị đọc từ phần cứng**: `cr3_a` = bảng
+    // của tiến trình vừa chạy (phải đúng `ROOT[cur]`), `cr3_b` = bảng **sau** `mov cr3` (phải
+    // đúng gốc `root`). `cr3_diff` chỉ `1` khi **cả hai** điều kiện đúng — trước KT-678 dòng log
+    // in `cr3_diff = root != 0` nên luôn `1`, không so gì.
+    let cr3_a = asm::read_cr3() & !0xFFF;
     write_cr3_checked(root);
+    let cr3_b = asm::read_cr3() & !0xFFF;
+    let cr3_prev = ROOT[cur].load(Ordering::Acquire);
+    let cr3_diff = cr3_a != cr3_b && cr3_b == root && cr3_a == cr3_prev;
+    if !cr3_diff {
+        CR3_SWITCH_OK.store(false, Ordering::Release);
+        let _ = writeln!(
+            console,
+            "# ipc2c: cr3 fail cur={} from=0x{cr3_a:x} to=0x{cr3_b:x} want=0x{root:x} prev=0x{cr3_prev:x} ok=0",
+            PROC_NAMES[cur],
+        );
+    }
     // FPU: lưu của `cur`, khôi phục của `next` (eager — x86_64 không có bit bẩn).
     asm::fpu::save_current();
     asm::fpu::bind_current(TCB[next].load(Ordering::Acquire));
@@ -1031,7 +1065,7 @@ fn switch_to(
     let index = SWITCHES.load(Ordering::Acquire);
     let _ = writeln!(
         console,
-        "# ipc2c: switch i={index} from={} to={} tcb={} cr3=0x{root:x} cr3_read=0x{:x} cr3_diff={} ok=1",
+        "# ipc2c: switch i={index} from={} to={} tcb={} cr3_a=0x{cr3_a:x} cr3=0x{root:x} cr3_b=0x{cr3_b:x} cr3_read=0x{cr3_b:x} cr3_diff={} ok=1",
         if previous == NO_OBJ {
             "-"
         } else {
@@ -1039,8 +1073,7 @@ fn switch_to(
         },
         PROC_NAMES[next],
         TCB[next].load(Ordering::Acquire),
-        asm::read_cr3() & !0xFFF,
-        u8::from(root != 0),
+        u8::from(cr3_diff),
     );
     SyscallRet {
         error: ctx_get(next, W_RAX),
@@ -1103,12 +1136,28 @@ pub extern "C" fn dispatch(
         vifast_core::syscall::SyscallOutcome::Return(result) => {
             // Ca âm **có tên** #1: `Call` trên ô rỗng ⇒ `InvalidCapability` (1).
             if nr == vifast_abi::SYS_CALL && cur == CLIENT && result.error != 0 {
+                // **`KT-678`** — ô **thật** bị từ chối lấy từ `arg0` của syscall (`a0` = cap slot),
+                // không phải hằng `CS_EMPTY`. `slot_empty` đọc lại từ `Machine` (CSpace client)
+                // nên dòng log không thể tự khai một ô có cap.
+                let slot = args[0];
                 NEG_CAP_CODE.store(result.error, Ordering::Release);
                 if result.error == u64::from(KError::InvalidCapability.id()) {
                     NEG_CAP_OK.store(true, Ordering::Release);
+                    let cnode_a = CSPACE[CLIENT].load(Ordering::Acquire);
+                    let empty = core_bridge::with_machine(|m: &mut Machine| -> bool {
+                        (slot as usize) < CS_SLOTS && m.cap_at(cnode_a, slot as usize).is_err()
+                    });
+                    if !empty {
+                        NEG_CAP_EMPTY_OK.store(false, Ordering::Release);
+                    }
+                    let seen = NEG_CAP_COUNT.fetch_add(1, Ordering::AcqRel);
+                    if seen < NEG_CAP_SLOT.len() as u64 {
+                        NEG_CAP_SLOT[seen as usize].store(slot, Ordering::Release);
+                    }
                     let _ = writeln!(
                         console,
-                        "# ipc2c: neg cap slot={CS_EMPTY} err={} code={} named=1 panic=0 ok=1",
+                        "# ipc2c: neg cap slot={slot} cspace={cnode_a} slot_empty={} err={} code={} named=1 panic=0 ok=1",
+                        u8::from(empty),
                         KError::InvalidCapability.name(),
                         result.error,
                     );
@@ -1319,7 +1368,10 @@ fn finish(console: &mut Console) -> ! {
 
     let root_a = ROOT[CLIENT].load(Ordering::Acquire);
     let root_b = ROOT[SERVER].load(Ordering::Acquire);
-    let cr3_diff = root_a != root_b && root_a != 0 && root_b != 0;
+    // **`KT-678`** — bằng chứng `cr3_diff` nay đọc từ **các lần đổi CR3 thật** (`CR3_SWITCH_OK`:
+    // mỗi lần `mov cr3`, so `cr3_a`/`cr3_b` đọc từ phần cứng + khớp gốc), không phải `root != 0`.
+    let cr3_switch_ok = CR3_SWITCH_OK.load(Ordering::Acquire);
+    let cr3_diff = cr3_switch_ok && root_a != root_b;
     let switches = SWITCHES.load(Ordering::Acquire);
     let cr3_read_ok = CR3_READ_OK.load(Ordering::Acquire);
     let pa_a = LOAD_PA_A.load(Ordering::Acquire);
@@ -1329,7 +1381,16 @@ fn finish(console: &mut Console) -> ! {
     let exit_b = EXIT_CODE[SERVER].load(Ordering::Acquire);
     let done_a = DONE[CLIENT].load(Ordering::Acquire);
     let done_b = DONE[SERVER].load(Ordering::Acquire);
-    let neg_cap = NEG_CAP_OK.load(Ordering::Acquire);
+    // **`KT-678`** — hai ô **thật** bị từ chối (đọc từ `arg0` của `Call`), khác nhau, trong
+    // `[0, CS_SLOTS)`, và **cả hai** đọc lại từ `Machine` là rỗng (`NEG_CAP_EMPTY_OK`).
+    let neg_slot_a = NEG_CAP_SLOT[0].load(Ordering::Acquire);
+    let neg_slot_b = NEG_CAP_SLOT[1].load(Ordering::Acquire);
+    let neg_cap_slots_ok = NEG_CAP_COUNT.load(Ordering::Acquire) == 2
+        && neg_slot_a != neg_slot_b
+        && (neg_slot_a as usize) < CS_SLOTS
+        && (neg_slot_b as usize) < CS_SLOTS
+        && NEG_CAP_EMPTY_OK.load(Ordering::Acquire);
+    let neg_cap = NEG_CAP_OK.load(Ordering::Acquire) && neg_cap_slots_ok;
     let neg_cross = CROSS_OK.load(Ordering::Acquire)
         && CROSS_HITS.load(Ordering::Acquire) == 1
         && CROSS_CR2.load(Ordering::Acquire) == CROSS_VA
@@ -1360,7 +1421,7 @@ fn finish(console: &mut Console) -> ! {
         && tcb_count >= 2;
     let _ = writeln!(
         console,
-        "# ipc2c: done procs={PROCS} tcb_a={} tcb_b={} cspace_a={} cspace_b={} cs_distinct={} ep={ep} reply={reply} same_va=0x{IPC_VA:x} pa_a=0x{pa_a:x} pa_b=0x{pa_b:x} pa_diff={} cr3_a=0x{root_a:x} cr3_b=0x{root_b:x} cr3_diff={} switches={switches} switch_min=3 cr3_read_ok={} cap_ep=1 cap_xfer={} ipc_call={} ipc_reply={} reply_mr0={reply_mr0} exit_a={exit_a} exit_b={exit_b} neg_cap={} neg_cap_code={} neg_cross={} cross_cr2=0x{:x} cross_cs=0x{:x} cross_hits={} canary_intact={} tcbs_live={tcb_count} cr4_before=0x{cr4_before:x} cr4_after=0x{cr4_after:x} smep_smap_kept={} frames_before={} frames_after={} frames_total={} ok={}",
+        "# ipc2c: done procs={PROCS} tcb_a={} tcb_b={} cspace_a={} cspace_b={} cs_distinct={} ep={ep} reply={reply} same_va=0x{IPC_VA:x} pa_a=0x{pa_a:x} pa_b=0x{pa_b:x} pa_diff={} cr3_a=0x{root_a:x} cr3_b=0x{root_b:x} cr3_diff={} switches={switches} switch_min=3 cr3_read_ok={} cap_ep=1 cap_xfer={} ipc_call={} ipc_reply={} reply_mr0={reply_mr0} exit_a={exit_a} exit_b={exit_b} neg_cap={} neg_cap_code={} neg_cap_slots={neg_slot_a},{neg_slot_b} cr3_switch_ok={} neg_cross={} cross_cr2=0x{:x} cross_cs=0x{:x} cross_hits={} canary_intact={} tcbs_live={tcb_count} cr4_before=0x{cr4_before:x} cr4_after=0x{cr4_after:x} smep_smap_kept={} frames_before={} frames_after={} frames_total={} ok={}",
         TCB[CLIENT].load(Ordering::Acquire),
         TCB[SERVER].load(Ordering::Acquire),
         CSPACE[CLIENT].load(Ordering::Acquire),
@@ -1374,6 +1435,7 @@ fn finish(console: &mut Console) -> ! {
         u8::from(reply_ok),
         u8::from(neg_cap),
         NEG_CAP_CODE.load(Ordering::Acquire),
+        u8::from(cr3_switch_ok),
         u8::from(neg_cross),
         CROSS_CR2.load(Ordering::Acquire),
         CROSS_CS.load(Ordering::Acquire),

@@ -892,7 +892,10 @@ check_run2b() {
 #    `exit_a=43`, `exit_b=0`, `switches=3`, `cr3_read_ok=1`, `smep_smap_kept=1`(`CR4` không đổi).
 # 7. `ok 47 - umode: ipc2c 2 procs cr3 + call/recv/reply` — nhãn **đích danh**.
 check_ipc2c() {
-    local log="$1" bad=0 line n i cr3 cr3_read switches pa_a pa_b
+    local log="$1" bad=0 line n i cr3 cr3_read cr3_a cr3_b switches pa_a pa_b cs_slots
+    # Số ô CSpace của ảnh — đọc từ dòng `# ipc2c: rig … cs_slots=N`, không hard-code.
+    cs_slots="$(grep -E '^# ipc2c: rig ' "$log" | sed -n 's/.* cs_slots=\([0-9][0-9]*\) .*/\1/p' | head -1)"
+    [ -n "$cs_slots" ] || cs_slots=0
     for proc in a b; do
         n="$(grep -cE "^# ipc2c: prepare proc=${proc} " "$log" || true)"
         if [ "${n:-0}" -ne 1 ]; then
@@ -939,6 +942,12 @@ check_ipc2c() {
         [ -n "$line" ] || continue
         cr3="$(printf '%s\n' "$line" | sed -n 's/.* cr3=\(0x[0-9a-f]*\) .*/\1/p')"
         cr3_read="$(printf '%s\n' "$line" | sed -n 's/.* cr3_read=\(0x[0-9a-f]*\) .*/\1/p')"
+        # **`KT-678`** — `cr3_diff` phải là **so hai giá trị CR3 thật** đọc từ phần cứng: `cr3_a`
+        # (trước `mov cr3`, bảng của tiến trình vừa chạy) và `cr3_b` (sau đó). Đòi `cr3_a !=
+        # cr3_b`, `cr3_b == cr3` (khớp gốc định ghi) — thiếu một điều là ĐỎ. Trước KT-678 dòng
+        # này in `cr3_diff = root != 0` (luôn 1) và runner chỉ đọc `cr3`/`cr3_read`.
+        cr3_a="$(printf '%s\n' "$line" | sed -n 's/.* cr3_a=\(0x[0-9a-f]*\) .*/\1/p')"
+        cr3_b="$(printf '%s\n' "$line" | sed -n 's/.* cr3_b=\(0x[0-9a-f]*\) .*/\1/p')"
         case "$line" in
             *"cr3_diff=1"*"ok=1"*) ;;
             *)
@@ -948,6 +957,10 @@ check_ipc2c() {
         esac
         if [ -z "$cr3" ] || [ "$cr3" != "$cr3_read" ]; then
             echo "# CR3 ghi '$cr3' nhưng đọc lại '$cr3_read' — không chứng minh đổi CR3 thật"
+            bad=1
+        fi
+        if [ -z "$cr3_a" ] || [ -z "$cr3_b" ] || [ "$cr3_a" = "$cr3_b" ] || [ "$cr3_b" != "$cr3" ]; then
+            echo "# KT-678: switch thiếu hai CR3 thực hoặc cr3_a==cr3_b/cr3_b!=cr3 (a='${cr3_a:-none}' b='${cr3_b:-none}' cr3='${cr3:-none}')"
             bad=1
         fi
     done <<EOF
@@ -974,17 +987,60 @@ EOF
                 ;;
         esac
     done
-    # Ca âm (1) ô CSpace rỗng — lỗi **có tên** của core, không PANIC.
-    line="$(grep -E '^# ipc2c: neg cap ' "$log" || true)"
-    for want in "err=InvalidCapability" "code=1" "named=1" "panic=0" "ok=1"; do
-        case "$line" in
-            *"$want"*) ;;
-            *)
-                echo "# dòng '# ipc2c: neg cap' không có '$want'"
-                bad=1
-                ;;
-        esac
-    done
+    # Ca âm (1) **hai** ô CSpace rỗng — lỗi **có tên** của core, không PANIC. **`KT-678`**: ô in
+    # ra phải là **ô thật** lấy từ `arg0` của `Call` (hai ô khác nhau 6/7, khớp hằng khai trong
+    # `user/programs/ipc2c_client.rs`), không phải hằng của kernel — nếu kernel in `CS_EMPTY` cho
+    # cả hai lần thì hai số **trùng** và phép kiểm dưới đây ĐỎ.
+    neg_lines="$(grep -E '^# ipc2c: neg cap ' "$log" || true)"
+    neg_n="$(grep -c '^# ipc2c: neg cap ' "$log" || true)"
+    if [ "${neg_n:-0}" -ne 2 ]; then
+        echo "# có ${neg_n:-0} dòng '# ipc2c: neg cap' (cần đúng 2: ô 6 và ô 7 — KT-678)"
+        bad=1
+    fi
+    neg_i=0
+    neg_slots=""
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        neg_i=$((neg_i + 1))
+        for want in "slot_empty=1" "err=InvalidCapability" "code=1" "named=1" "panic=0" "ok=1"; do
+            case "$line" in
+                *"$want"*) ;;
+                *)
+                    echo "# dòng '# ipc2c: neg cap' không có '$want': $line"
+                    bad=1
+                    ;;
+            esac
+        done
+        slot="$(printf '%s\n' "$line" | sed -n 's/.* slot=\([0-9][0-9]*\) .*/\1/p')"
+        if [ -z "$slot" ] || [ "$slot" -ge "$cs_slots" ]; then
+            echo "# ô bị từ chối '${slot:-none}' ngoài CSpace [0,$cs_slots) hoặc thiếu (KT-678)"
+            bad=1
+        fi
+        neg_slots="$neg_slots $slot"
+    done <<EOF
+$neg_lines
+EOF
+    # Hằng của chương trình: đọc **từ nguồn** (không hard-code 6/7 trong runner).
+    CLIENT_SRC="$V2_ROOT/user/programs/ipc2c_client.rs"
+    src_slots="$(sed -nE 's/^const SLOT_EMPTY(_B)?: u64 = ([0-9]+);$/\2/p' "$CLIENT_SRC" 2>/dev/null | tr '\n' ' ' | sed 's/ *$//')"
+    if [ ! -f "$CLIENT_SRC" ] || [ -z "$src_slots" ]; then
+        echo "# không đọc được SLOT_EMPTY/SLOT_EMPTY_B từ '$CLIENT_SRC' (KT-678, fail-closed)"
+        bad=1
+    else
+        want_slots="$(printf '%s ' $src_slots | sed 's/ *$//')"
+        got_slots="$(printf '%s' "$neg_slots" | sed 's/^ *//;s/ *$//')"
+        if [ "$got_slots" != "$want_slots" ]; then
+            echo "# KT-678 neg cap: ô bị từ chối thật [${got_slots:-none}] != hằng chương trình [${want_slots:-none}]"
+            bad=1
+        fi
+    fi
+    # Dòng tổng phải khai cùng hai ô ấy.
+    line="$(grep -E '^# ipc2c: done ' "$log" || true)"
+    neg_done="$(printf '%s\n' "$line" | sed -n 's/.* neg_cap_slots=\([0-9][0-9]*,[0-9][0-9]*\) .*/\1/p')"
+    if [ -z "$neg_done" ] || [ "$neg_done" != "$(printf '%s' "$neg_slots" | sed 's/^ *//;s/ /,/g')" ]; then
+        echo "# KT-678: 'neg_cap_slots' trong '# ipc2c: done' ('${neg_done:-none}') != hai ô đã từ chối ('$(printf '%s' "$neg_slots" | sed 's/^ *//;s/ /,/g')')"
+        bad=1
+    fi
     # Ca âm (2) đọc chéo VA **chưa map** — `#PF` thật, đúng CR2/CS, resume sạch, canary nguyên.
     line="$(grep -E '^# ipc2c: neg cross ' "$log" || true)"
     for want in "va=0x701fd000" "err=0x4" "cs=0x23" "fault=1" "canary_intact=1" "ok=1"; do
@@ -2442,45 +2498,102 @@ selftest_negative() {
         echo "ok $n - ca âm (rr): mất 'ramdisk run name=hi' ⇒ ĐỎ ($(head -1 "$tmp/rr.out"))"
     fi
 
-    # (ss) **KT-460** — mất bằng chứng ca âm **đọc chéo** (`# ipc2c: neg cross …`): dòng TAP 47 vẫn
-    # `ok` theo lời ảnh nhưng kernel **không** chứng minh `#PF` thật tại `0x701F_D000` + resume sạch
-    # ⇒ phải ĐỎ. Ca này đóng đúng giới hạn "resume mù": không có `neg cross` thì không ai biết
-    # fault ấy có thật hay kernel chỉ bỏ qua.
+    # (ss) **`KT-460` + `KT-678`** — **cùng ca**, hai đột biến của nhóm ca âm `ipc2c`:
+    #   (i) xoá dòng `# ipc2c: neg cross …` (mất bằng chứng `#PF` cô lập + resume sạch);
+    #   (ii) đổi **ô thật** của ca âm cap (`slot=6` → `slot=1`): ô 1 **có** cap `Endpoint` nên
+    #        không phải ô rỗng; bộ kiểm đối chiếu ô log với hằng `SLOT_EMPTY` của chương trình
+    #        (`user/programs/ipc2c_client.rs`) nên phải ĐỎ — chứng minh `slot` không phải hằng.
+    # Vẫn **một** ca đếm để tổng 44/44 không đổi.
     n=$((n + 1))
     cases=$((cases + 1))
+    ss_bad=0
     grep -v -E '^# ipc2c: neg cross ' "$good" >"$tmp/ss.log" 2>/dev/null || true
     ss_mut="$(grep -cE '^# ipc2c: neg cross ' "$tmp/ss.log" || true)"
     if [ "${ss_mut:-0}" -ne 0 ]; then
         echo "not ok $n - ca âm (ss): KHÔNG xoá được dòng '# ipc2c: neg cross …'"
-        fails=$((fails + 1))
+        ss_bad=1
     elif check_log "$tmp/ss.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/ss.out" 2>&1; then
         echo "not ok $n - ca âm (ss): mất dòng 'neg cross' mà kiểm vẫn XANH"
-        fails=$((fails + 1))
+        ss_bad=1
     elif ! grep -qF "neg cross" "$tmp/ss.out"; then
         echo "not ok $n - ca âm (ss): ĐỎ nhưng KHÔNG phải lý do 'neg cross'"
-        fails=$((fails + 1))
+        ss_bad=1
+    fi
+    ss_slot="$(grep -E '^# ipc2c: neg cap ' "$good" | head -1 | sed -n 's/.* slot=\([0-9][0-9]*\) .*/\1/p')"
+    if [ "$ss_bad" -eq 0 ]; then
+        if [ -z "$ss_slot" ]; then
+            echo "not ok $n - ca âm (ss): log tốt thiếu dòng '# ipc2c: neg cap … slot=<ô>'"
+            ss_bad=1
+        else
+            awk -v s="$ss_slot" '/^# ipc2c: neg cap /{sub("slot=" s " ", "slot=1 ")} {print}' \
+                "$good" >"$tmp/ss2.log" 2>/dev/null || true
+            ss2_mut="$(grep -cE '^# ipc2c: neg cap slot=1 ' "$tmp/ss2.log" || true)"
+            if [ "${ss2_mut:-0}" -ne 1 ]; then
+                echo "not ok $n - ca âm (ss): KHÔNG đổi được ô ca âm cap ($ss_slot → 1)"
+                ss_bad=1
+            elif check_log "$tmp/ss2.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/ss2.out" 2>&1; then
+                echo "not ok $n - ca âm (ss): ô cap giả (1 thay vì $ss_slot) mà kiểm vẫn XANH"
+                ss_bad=1
+            elif ! grep -qF "neg cap" "$tmp/ss2.out"; then
+                echo "not ok $n - ca âm (ss): ĐỎ nhưng KHÔNG phải lý do 'neg cap'"
+                ss_bad=1
+            fi
+        fi
+    fi
+    if [ "$ss_bad" -eq 0 ]; then
+        echo "ok $n - ca âm (ss): mất 'neg cross' hoặc ô cap giả ⇒ ĐỎ cả hai đột biến"
     else
-        echo "ok $n - ca âm (ss): mất 'neg cross' ⇒ ĐỎ ($(head -1 "$tmp/ss.out"))"
+        fails=$((fails + 1))
     fi
 
-    # (tt) **KT-460** — đổi **nhãn** TAP 47 (số vẫn 47): kiểm phải bám **nhãn đích danh**, không chỉ
-    # đếm số dòng `ok 47`.
+    # (tt) **`KT-460` + `KT-678`** — **cùng ca**, hai đột biến của bằng chứng `CR3`/nhãn TAP 47:
+    #   (i) đổi **nhãn** TAP 47 (số vẫn 47) — kiểm phải bám nhãn **đích danh**;
+    #   (ii) đổi `cr3_a` của một lần switch **bằng** `cr3_b` (hai giá trị CR3 "thật" trùng nhau):
+    #        bộ kiểm đòi `cr3_a != cr3_b` + `cr3_b == cr3` ⇒ phải ĐỎ. Đây là ca âm chứng minh
+    #        `cr3_diff=1` được **đo** từ hai lần đọc phần cứng, không phải `root != 0`.
     n=$((n + 1))
     cases=$((cases + 1))
+    tt_bad=0
     sed 's/^ok 47 - umode: ipc2c 2 procs cr3 + call\/recv\/reply$/ok 47 - umode: ipc2c 2 procs cr3 + call\/recv\/reply MUTATED/' \
         "$good" >"$tmp/tt.log" 2>/dev/null || true
     tt_mut="$(grep -cF 'reply MUTATED' "$tmp/tt.log" || true)"
     if [ "${tt_mut:-0}" -ne 1 ]; then
         echo "not ok $n - ca âm (tt): KHÔNG sửa được nhãn TAP 47"
-        fails=$((fails + 1))
+        tt_bad=1
     elif check_log "$tmp/tt.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/tt.out" 2>&1; then
         echo "not ok $n - ca âm (tt): TAP 47 sai nhãn mà kiểm vẫn XANH"
-        fails=$((fails + 1))
+        tt_bad=1
     elif ! grep -qF "ok 47 - umode: ipc2c 2 procs cr3 + call/recv/reply" "$tmp/tt.out"; then
         echo "not ok $n - ca âm (tt): ĐỎ nhưng KHÔNG phải lý do nhãn TAP 47"
-        fails=$((fails + 1))
+        tt_bad=1
+    fi
+    tt_line="$(grep -E '^# ipc2c: switch i=' "$good" | head -1)"
+    tt_a="$(printf '%s\n' "$tt_line" | sed -n 's/.* cr3_a=\(0x[0-9a-f]*\) .*/\1/p')"
+    tt_b="$(printf '%s\n' "$tt_line" | sed -n 's/.* cr3_b=\(0x[0-9a-f]*\) .*/\1/p')"
+    if [ "$tt_bad" -eq 0 ]; then
+        if [ -z "$tt_a" ] || [ -z "$tt_b" ]; then
+            echo "not ok $n - ca âm (tt): log tốt thiếu 'cr3_a'/'cr3_b' trên dòng switch"
+            tt_bad=1
+        else
+            awk -v a="$tt_a" -v b="$tt_b" '/^# ipc2c: switch /{sub("cr3_a=" a " ", "cr3_a=" b " ")} {print}' \
+                "$good" >"$tmp/tt2.log" 2>/dev/null || true
+            tt2_mut="$(grep -c " cr3_a=$tt_b .* cr3_b=$tt_b " "$tmp/tt2.log" || true)"
+            if [ "${tt2_mut:-0}" -lt 1 ]; then
+                echo "not ok $n - ca âm (tt): KHÔNG đổi được cr3_a $tt_a → $tt_b"
+                tt_bad=1
+            elif check_log "$tmp/tt2.log" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/tt2.out" 2>&1; then
+                echo "not ok $n - ca âm (tt): cr3_a == cr3_b mà kiểm vẫn XANH"
+                tt_bad=1
+            elif ! grep -qF "cr3_a" "$tmp/tt2.out"; then
+                echo "not ok $n - ca âm (tt): ĐỎ nhưng KHÔNG phải lý do 'cr3_a'"
+                tt_bad=1
+            fi
+        fi
+    fi
+    if [ "$tt_bad" -eq 0 ]; then
+        echo "ok $n - ca âm (tt): nhãn TAP 47 sai hoặc cr3_a==cr3_b ⇒ ĐỎ cả hai đột biến"
     else
-        echo "ok $n - ca âm (tt): TAP 47 sai nhãn ⇒ ĐỎ ($(head -1 "$tmp/tt.out"))"
+        fails=$((fails + 1))
     fi
 
     # **KT-413c** — ca **dương** hồi quy cho schema nhiều hart **mới**: đổi `picks`/`first` trên
