@@ -37,6 +37,20 @@ Khác biệt còn lại nghi do môi trường `nightly` truyền vào (`V2_MEAS
 runner dùng ảnh dựng sẵn thay vì build bản sao có đột biến). Log đỏ giữ nguyên:
 `dot2-2026-12-08/nightly-mutation-INFRA.log`.
 
-**Quyết định**: verdict Mức D-Core lấy từ lượt **độc lập** (41/41) — không phải retry-lấy-xanh,
+**ĐÃ TÌM RA (2026-12-09 10:03, `KT-476b`)**: thủ phạm là **môi trường kế thừa** của tiến trình
+`nightly`. Chạy riêng bước đột biến trong **môi trường sạch tối thiểu** (`env -i` + whitelist
+`PATH/HOME/TMPDIR/LANG/USER/SHELL` + `V2_MEASURE_LOCK_DELEGATED_BY`), giữ nguyên lệnh và `--jobs 1`:
+
+```text scope=nightly/nightly-20261208-231130-cacd58f6/summary.log
+# step=mutation rc=0 wall_ms=3486000
+```
+
+`# mutants: jobs=1 qemu-slots=0 host-slots=1 chạy=41 killed=41 survived=0 wrong-reason=0 stale=0
+chưa-nối=0 wall=3480.3 s` (log `nightly-mutation-kt476b-FIXED.log`) ⇒ **41/41 KILLED ngay trong
+`nightly`**. Đã loại trừ: khoá uỷ quyền, `V2_ROOT/REPO_ROOT/MANIFEST`, stdin `/dev/null`, stdout ra
+tệp, target ấm. Tên biến gây hại **chưa xác định** (ghi nợ: bisect biến môi trường); bản vá hiện
+dùng là **cô lập môi trường** cho bước đột biến — không nới ngưỡng, không bỏ bước.
+
+**Quyết định cũ (giữ để lịch sử)**: verdict Mức D-Core lấy từ lượt **độc lập** (41/41) — không phải retry-lấy-xanh,
 mà là cùng phép kiểm chạy trong môi trường sạch; lỗi `nightly` ghi thành nợ điều tra, **không** nới
 ngưỡng, **không** bỏ bước.
