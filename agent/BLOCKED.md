@@ -264,3 +264,31 @@ Merge đã revert (`225283b8`); branch giữ nguyên.
 **Đề nghị**: mở **`KT-456b`** = cập nhật rig `ktest-iommu` + `mmu::map_mmio` leaf 1 + ca âm,
 rồi hợp nhất lại branch; đồng thời ghi nợ `T-INFRA` "virtio-net + blk cùng bus ⇒ FEATURES_OK bị xoá"
 (hiện tách ca `--negative iommu-dma`).
+
+## KT-473a — đề nghị tách `KT-473b`/`KT-473c` (Lead recon, 2026-12-09 14:35 JST)
+
+Thiết kế đọc-mã (`kt473a-design`, HEAD `cac87a50`) ước lượng **13 tệp, ~+470/−125 dòng mã + ~230 dòng
+runner** ⇒ ~5 h, vượt ngân sách 3 h/task ⇒ đề nghị Agent 0 tách:
+
+- **`KT-473b` (≈2,5 h)** = S1–S4: `.perhart (NOLOAD)` + per-hart hoá 6 static (`USER_KERNEL_CTX`
+  bằng `slli t1, tp, 7`, `ACTIVE_SLOT`, `CORE_TCB`, `STOP_*`, `SAVED_TF`) + `fpu::CURRENT_TCB`
+  (**static thứ 7 tài liệu bỏ sót**) + `mmu::trap_owner` suy hart từ `sp` trên **một cửa trap** (vá
+  luôn lỗi IPI/PLIC từ U-mode đang đọc `tp` user) + probe `# smp:`/`# perhart:` + `budget.sh` Δ`.bss`=0.
+  DoD: `-smp 1/2/4` xanh, `# trap: hart=` đúng, Δ`.bss`=0, 0 PANIC.
+- **`KT-473c` (≈2,5 h)** = S5–S7: `tcb_set_affinity` → `tcb_set_home` trước `start_tcb`, hart phụ vào
+  `run_hart`, thay `proc_rt::turn()` bằng `pick_and_run`, hạ priority `T_KERN`/`T_VICTIM` (nâng
+  priority luồng con) để **`switch>=1`**, runner `test/boot/product-smp.sh` + nối cổng
+  (`GATE_FAST_EXTRA_EXPECTED` 35→36), ca `--negative single-hart`.
+
+**Phát hiện chặn DoD** (phải nằm trong `KT-473c`): `build_rig` đặt cả 4 TCB priority 5 và `start_tcb`
+cả 4 ⇒ `T_KERN`/`T_VICTIM` vĩnh viễn Ready+budget, `slot_of(next)=None` ⇒ `switch_to` trả `false`
+⇒ `refuse=1` đúng như `KT-471` đo. Vì vậy `switch>=1` **không thể** đạt chỉ bằng per-hart hoá.
+
+## KT-476b — ĐÃ VÁ (2026-12-09)
+
+- Bản gốc `cac87a50`: `_child_env` bỏ `OS_ROOT/OS_SRC/V2_ROOT/REPO_ROOT`; ca đỏ-trước selftest
+  **19/19**; `nightly --core` **PASS 3/3 `@1704a3a6`** (mutants 41/41 3.463 s). Bản `env -i` trước đó
+  cũng PASS 3/3 `@cacd58f6` — hai bằng chứng độc lập.
+- **Còn nợ kiểm**: bật lại **`--jobs` song song** (D2-323 mục tiêu ~20 phút/bước đột biến) chưa đo
+  trong `nightly` sau bản vá; lần đo gần nhất vẫn `jobs=1` (3463 s). Cần 1 lượt `nightly --core`
+  với `V2_MUT_JOBS=11` ở giờ cao điểm.
