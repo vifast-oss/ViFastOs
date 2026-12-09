@@ -31,7 +31,11 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=VIFAST_UEFI_FAULT");
     println!("cargo:rerun-if-env-changed=VIFAST_UEFI_NAIVE");
+    // **KT-461** — ca âm của **kernel**: lật một bit checksum của bản ghi bàn giao ngay trước khi
+    // nhảy `e_entry` (kernel phải fail-closed `bad-checksum`). Chỉ harness; ảnh sản phẩm không bật.
+    println!("cargo:rerun-if-env-changed=VIFAST_UEFI_CORRUPT_HANDOFF");
     println!("cargo:rustc-check-cfg=cfg(uefi_naive)");
+    println!("cargo:rustc-check-cfg=cfg(uefi_corrupt_handoff)");
 
     let fault = env::var("VIFAST_UEFI_FAULT").unwrap_or_default();
     if !FAULTS.contains(&fault.as_str()) {
@@ -46,5 +50,12 @@ fn main() {
         println!("cargo:rustc-cfg=uefi_naive");
     } else if !naive.is_empty() && naive != "0" {
         panic!("VIFAST_UEFI_NAIVE='{naive}' không hợp lệ (chỉ nhận 0/1)");
+    }
+
+    let corrupt = env::var("VIFAST_UEFI_CORRUPT_HANDOFF").unwrap_or_default();
+    if corrupt == "1" {
+        println!("cargo:rustc-cfg=uefi_corrupt_handoff");
+    } else if !corrupt.is_empty() && corrupt != "0" {
+        panic!("VIFAST_UEFI_CORRUPT_HANDOFF='{corrupt}' không hợp lệ (chỉ nhận 0/1)");
     }
 }

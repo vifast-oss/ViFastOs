@@ -164,6 +164,21 @@ pub unsafe fn debugcon_str(s: &str) {
     }
 }
 
+/// **KT-461** — in **một** dòng định dạng ra cổng debug QEMU (sau `ExitBootServices`, khi
+/// `ConOut` đã chết). Dùng cho dòng `# uefi: jump …` ngay trước khi nhảy `e_entry`.
+///
+/// # Safety
+/// Như [`debugcon_str`].
+pub unsafe fn debugcon_line(args: core::fmt::Arguments<'_>) {
+    let mut lb = LineBuf::new();
+    let _ = lb.write_fmt(args);
+    // SAFETY: chỉ ghi cổng I/O (điều kiện của `debugcon_str`).
+    unsafe {
+        debugcon_str(core::str::from_utf8_unchecked(lb.as_bytes()));
+        debugcon_str("\n");
+    }
+}
+
 /// Ghi một byte ra cổng debug QEMU `0xE9` (`isa-debugcon`).
 ///
 /// # Safety
@@ -233,6 +248,9 @@ pub const EXIT_OK: u32 = 0x10;
 pub const EXIT_FAIL_MAP: u32 = 0x20;
 /// Mã thoát QEMU cho **fail-closed `ExitBootServices`** (⇒ rc 67).
 pub const EXIT_FAIL_EBS: u32 = 0x21;
+/// **KT-461** — mã thoát QEMU cho **fail-closed nạp kernel** (⇒ rc 71): không mở được
+/// `KERNEL.ELF`, ELF hỏng/không khớp, hoặc `AllocatePages` sai địa chỉ.
+pub const EXIT_FAIL_LOAD: u32 = 0x23;
 
 /// `EFI_SUCCESS` có phải thành công không (dùng chung với `efi`).
 pub const fn is_ok(status: EfiStatus) -> bool {

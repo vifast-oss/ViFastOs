@@ -1,19 +1,30 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# KT-414 — build + chạy lặp lại được boot stub UEFI x86_64 dưới OVMF (QEMU).
+# KT-414 + **KT-461** — build + chạy lặp lại được boot stub UEFI x86_64 dưới OVMF (QEMU).
+#
+# **KT-461** nối bước nhảy kernel thật: ca xanh nạp `\EFI\VIFAST\KERNEL.ELF` (`EM_X86_64`,
+# liên kết `0x0040_0000`), đặt `UefiHandoffV1` trên trang **reserved**, `ExitBootServices`, rồi
+# nhảy **sysv64** vào `e_entry` (`rdi = handoff_pa`). Kernel in
+# `# uefi kernel: source=uefi n_ram=… rsdp=0x… ok=1` rồi thoát QEMU. Ca âm mới
+# (`--corrupt-handoff`) lật 1 bit checksum **sau** verify của stub ⇒ kernel phải fail-closed
+# `bad-checksum`.
 #
 # Cách dùng:
-#   bash run.sh --all-cases       # TẤT CẢ ca: xanh + 8 ca âm + chứng minh đỏ-trước (naive)
-#   bash run.sh --positive        # chỉ ca xanh
-#   bash run.sh --fault <tên>     # một ca âm (desc-size|desc-version|map-size|map-empty|
-#                                 #              bad-type|bad-page|bad-attr|no-usable)
+#   bash run.sh --all-cases       # TẤT CẢ ca: 2 xanh (kernel + corrupt) + 8 ca âm bảng nhớ +
+#                                 # chứng minh đỏ-trước (naive)
+#   bash run.sh --positive        # ca xanh: nạp kernel + nhảy e_entry thật
+#   bash run.sh --corrupt-handoff # ca âm checksum: kernel fail-closed bad-checksum
+#   bash run.sh --fault <tên>     # một ca âm bảng nhớ (desc-size|desc-version|map-size|
+#                                 #              map-empty|bad-type|bad-page|bad-attr|no-usable)
 #   bash run.sh --naive-fault <tên>  # bản "trước khi vá" + tiêm lỗi ⇒ phải VẪN xanh (đỏ-trước)
 #
 # Đầu ra: `logs/<tag>/{serial.log,debug.log,qemu.out,rc,vars.fd}` + rc của script.
-# Log serial chứa cả ANSI của UEFI Shell; các dòng bằng chứng bắt đầu bằng `# uefi:` / `# bootinfo:`.
+# Log serial chứa cả ANSI của UEFI Shell; các dòng bằng chứng bắt đầu bằng `# uefi:` / `# bootinfo:`
+# (bằng chứng của **kernel** sau khi nhảy nằm trên COM1 nên cũng vào `serial.log`).
 #
 # Mã thoát QEMU (`-device isa-debug-exit`, iobase mặc định 0x501): rc = (val<<1)|1
-#   33 = 0x10 xanh (ExitBootServices OK) · 65 = 0x20 fail-closed bảng nhớ · 67 = 0x21 EBS lỗi.
+#   33 = 0x10 xanh đường cũ (chỉ ExitBootServices) · 65 = 0x20 fail-closed bảng nhớ ·
+#   67 = 0x21 EBS lỗi · **35 = 0x11 kernel UEFI xanh** · **69 = 0x22 kernel fail-closed**.
 #   rc=124 = watchdog của script (KHÔNG phải kết quả đo hợp lệ).
 #
 # Yêu cầu môi trường: có `qemu-system-x86_64` + OVMF của Homebrew; KHÔNG cần mạng.
@@ -35,6 +46,12 @@ VARS_FD="${VIFAST_UEFI_VARS_FD:-/opt/homebrew/share/qemu/edk2-i386-vars.fd}"
 TDIR_ROOT="${CARGO_TARGET_DIR:-$HERE/target}"
 ESP="$TDIR_ROOT/esp"
 LOGS="$HERE/logs"
+# **KT-461** — ảnh kernel UEFI (`linker-uefi.ld`, base 0x0040_0000) + đường dẫn trên ESP.
+KERNEL_MANIFEST="$HERE/../../kernel/Cargo.toml"
+KERNEL_TARGET="x86_64-unknown-none"
+KERNEL_ELF="$TDIR_ROOT/kernel/$KERNEL_TARGET/release/vifast-kbin-x86_64-uefi"
+KERNEL_BUILT=0
+KERNEL_ESP_PATH="EFI/VIFAST/KERNEL.ELF"
 
 # Tên lỗi tiêm → mã lỗi **có tên** mà app phải in (khớp `src/memmap.rs`).
 # (bash 3.2 của macOS không có mảng kết hợp, nên dùng hàm `case`.)
@@ -68,6 +85,17 @@ need_env() {
     [ -r "$VARS_FD" ] || die "thiếu firmware OVMF vars: $VARS_FD — TỪ CHỐI ĐO (không PASS)"
     [ -n "$(fault_err "${1:-}")" ] || [ -z "${1:-}" ] || die "fault lạ: $1"
     need_target
+    need_kernel_target
+}
+
+# **KT-461** — fail-closed nếu toolchain ghim không có rust-std cho `x86_64-unknown-none`
+# (ảnh kernel UEFI). Không build từ mạng.
+need_kernel_target() {
+    local sysroot
+    sysroot="$(rustc +"$TOOLCHAIN" --print sysroot 2>/dev/null)" ||
+        die "không có toolchain '$TOOLCHAIN' — TỪ CHỐI ĐO (không PASS)"
+    [ -d "$sysroot/lib/rustlib/$KERNEL_TARGET/lib" ] ||
+        die "toolchain $TOOLCHAIN thiếu rust-std cho $KERNEL_TARGET — TỪ CHỐI ĐO"
 }
 
 # Fail-closed nếu toolchain ghim **không** có rust-std cho target UEFI x86_64: build lỗi mạng hay
@@ -80,13 +108,29 @@ need_target() {
         die "toolchain $TOOLCHAIN thiếu rust-std cho $TRIPLE — chạy 'rustup target add $TRIPLE --toolchain $TOOLCHAIN' trên máy đo (KHÔNG cài mạng trong task); TỪ CHỐI ĐO"
 }
 
-# build <tag> <fault> <naive 0|1> — dựng ảnh .efi + dựng ESP (VVFAT) cho lần chạy kế tiếp.
+# **KT-461** — build ảnh kernel UEFI **một lần** (ảnh dùng chung cho mọi ca; ca âm bảng nhớ
+# không nạp kernel nên không cần). Đường `-kernel`/`linker.ld` không bị chạm.
+build_kernel() {
+    [ "$KERNEL_BUILT" = 1 ] && return 0
+    local log="$TDIR_ROOT/build-kernel.log"
+    mkdir -p "$TDIR_ROOT"
+    echo "--- build kernel UEFI ($KERNEL_TARGET, linker-uefi.ld)"
+    RUSTUP_TOOLCHAIN="$TOOLCHAIN" CARGO_TARGET_DIR="$TDIR_ROOT/kernel" \
+        "$CARGO_BIN" build --release --target "$KERNEL_TARGET" \
+        --manifest-path "$KERNEL_MANIFEST" -p vifast-kbin-x86_64 \
+        --bin vifast-kbin-x86_64-uefi --features uefi-entry >"$log" 2>&1 ||
+        { tail -20 "$log" >&2; die "build kernel UEFI"; }
+    [ -f "$KERNEL_ELF" ] || die "build kernel: không thấy $KERNEL_ELF"
+    KERNEL_BUILT=1
+}
+
+# build <tag> <fault> <naive 0|1> <corrupt 0|1> — dựng ảnh .efi + ESP (VVFAT) cho lần chạy kế.
 build() {
-    local tag="$1" fault="$2" naive="$3" tdir="$TDIR_ROOT/selftest/$tag"
+    local tag="$1" fault="$2" naive="$3" corrupt="$4" tdir="$TDIR_ROOT/selftest/$tag"
     local log="$TDIR_ROOT/build-$tag.log"
-    mkdir -p "$TDIR_ROOT" "$ESP/EFI/BOOT"
-    echo "--- build $tag (fault='$fault' naive=$naive)"
-    VIFAST_UEFI_FAULT="$fault" VIFAST_UEFI_NAIVE="$naive" \
+    mkdir -p "$TDIR_ROOT" "$ESP/EFI/BOOT" "$ESP/EFI/VIFAST"
+    echo "--- build $tag (fault='$fault' naive=$naive corrupt=$corrupt)"
+    VIFAST_UEFI_FAULT="$fault" VIFAST_UEFI_NAIVE="$naive" VIFAST_UEFI_CORRUPT_HANDOFF="$corrupt" \
         RUSTUP_TOOLCHAIN="$TOOLCHAIN" CARGO_TARGET_DIR="$tdir" \
         "$CARGO_BIN" build --release --target "$TRIPLE" --features uefi-image \
         --manifest-path "$HERE/Cargo.toml" >"$log" 2>&1 ||
@@ -94,6 +138,10 @@ build() {
     local efi="$tdir/$TRIPLE/release/vifast-boot-x86_64.efi"
     [ -f "$efi" ] || die "build $tag: không thấy $efi"
     cp -f "$efi" "$ESP/EFI/BOOT/BOOTX64.EFI"
+    # **KT-461** — chỉ ca có nạp kernel mới cần tệp này; ca âm bảng nhớ thoát **trước** bước nạp.
+    if [ -f "$KERNEL_ELF" ]; then
+        cp -f "$KERNEL_ELF" "$ESP/$KERNEL_ESP_PATH"
+    fi
     # OVMF (edk2-x86_64-code.fd của QEMU 11) KHÔNG tự boot removable media ở đây: BDS vào
     # `EFI Internal Shell`. Shell tự chạy `startup.nsh` ở FS0 (VVFAT của ta) ⇒ chạy app.
     printf '\\EFI\\BOOT\\BOOTX64.EFI\r\n' >"$ESP/startup.nsh"
@@ -160,19 +208,48 @@ expect() {
 
 case_positive() {
     local tag=positive rc
-    build "$tag" "" 0
+    build_kernel
+    build "$tag" "" 0 0
     rc="$(run_case "$tag")"
-    expect "$tag" 33 \
-        '# uefi: memmap=ok count=[0-9]+ desc_size=[0-9]+ desc_version=1' \
-        '# uefi: cfgtable n=[0-9]+ rsdp_pa=0x[0-9a-f]+ dtb_pa=0x[0-9a-f]+' \
+    # rc 35 = 0x11: **kernel** in bằng chứng rồi thoát QEMU (stub đã nhảy `e_entry` thật).
+    expect "$tag" 35 \
+        '# uefi: elf path=\\EFI\\VIFAST\\KERNEL.ELF machine=x86_64 entry=0x400000 segments=[0-9]+ load_pa=0x400000 span=0x[0-9a-f]+' \
+        '# uefi: handoff page pa=0x[0-9a-f]+ pages=1 type=reserved' \
         '# bootinfo: v=1 arch=x86_64 source=uefi n_harts=1 boot_hart=0' \
-        '# bootinfo: ram n=[0-9]+ bytes=0x' \
-        '# uefi: handoff verify=ok checksum=ok' \
-        '# uefi: handoff reserved pa=0x[0-9a-f]+ bytes=352 pages=[0-9]+ invariant=kernel-must-reserve-or-copy' \
-        '# uefi: exitbootservices=attempt' \
+        '# uefi: handoff reserved pa=0x[0-9a-f]+ bytes=352 pages=1 invariant=kernel-must-reserve-or-copy' \
+        '# uefi: exitbootservices=attempt try=0 previous_key=0x[0-9a-f]+' \
+        '# uefi kernel: entry=sysv64 handoff_pa=0x[0-9a-f]+ .* pg=1 lme=1 long=1' \
+        '# uefi kernel: source=uefi n_ram=[0-9]+ rsdp=0x[0-9a-f]+ ok=1' \
+        '# uefi kernel: bootinfo arch=x86_64 source=uefi n_harts=1 boot_hart=0' \
         || return 1
+    # Sau `ExitBootServices`: bằng chứng trên **cổng debug QEMU** (ConOut đã chết).
     dbg_has "$tag" '# uefi: after-ebs=ok' || { echo "FAIL $tag: debugcon thiếu after-ebs=ok" >&2; return 1; }
-    echo "PASS $tag (rc=$rc): memmap=ok, handoff verify=ok, ExitBootServices OK, after-ebs=ok"
+    dbg_has "$tag" '# uefi: jump entry=0x400000 handoff_pa=0x[0-9a-f]+ abi=sysv64 mode=long64' ||
+        { echo "FAIL $tag: debugcon thiếu dòng jump sysv64" >&2; return 1; }
+    # Không được quay lại nhánh cũ (chỉ EBS rồi thoát 0x10) — rc đã là 35, nhưng kiểm thêm log.
+    has_not "$tag" '# uefi kernel: fail-closed' ||
+        { echo "FAIL $tag: kernel fail-closed trên ca xanh" >&2; return 1; }
+    echo "PASS $tag (rc=$rc): nạp KERNEL.ELF (EM_X86_64), handoff trang reserved, EBS, nhảy sysv64 e_entry, kernel Long Mode ok=1"
+}
+
+# **KT-461 ca âm** — stub lật 1 bit checksum **sau** verify rồi vẫn nhảy; kernel phải fail-closed
+# `bad-checksum` (không được chạy tiếp với bản ghi hỏng).
+case_corrupt() {
+    local tag=neg-corrupt-checksum rc
+    build_kernel
+    build "$tag" "" 0 1
+    rc="$(run_case "$tag")"
+    # rc 69 = 0x22: kernel từ chối bản ghi.
+    expect "$tag" 69 \
+        '# uefi: handoff verify=ok checksum=ok' \
+        '# uefi: handoff corrupt=1 \(ca am: lat 1 bit checksum sau verify\)' \
+        '# uefi kernel: fail-closed err=bad-checksum ok=0' \
+        || return 1
+    has_not "$tag" '# uefi kernel: source=uefi .* ok=1' ||
+        { echo "FAIL $tag: kernel vẫn nhận bản ghi checksum hỏng" >&2; return 1; }
+    dbg_has "$tag" '# uefi: jump entry=0x400000 handoff_pa=0x[0-9a-f]+ abi=sysv64 mode=long64' ||
+        { echo "FAIL $tag: stub không nhảy (ca âm phải kiểm kernel, không phải stub)" >&2; return 1; }
+    echo "PASS $tag (rc=$rc): kernel fail-closed bad-checksum ok=0 (không chạy với bản ghi hỏng)"
 }
 
 case_fault() { # <fault> [naive]
@@ -180,7 +257,7 @@ case_fault() { # <fault> [naive]
     if [ "$naive" = 1 ]; then tag="naive-$fault"; else tag="neg-$fault"; fi
     err="$(fault_err "$fault")"
     [ -n "$err" ] || die "fault lạ: $fault"
-    build "$tag" "$fault" "$naive"
+    build "$tag" "$fault" "$naive" 0
     rc="$(run_case "$tag")"
     if [ "$naive" = 1 ]; then
         # ĐỎ-TRƯỚC: bản chưa vá (bỏ kiểm) **vẫn xanh** dù bảng nhớ hỏng ⇒ phép kiểm ca âm có
@@ -205,6 +282,7 @@ case_fault() { # <fault> [naive]
 run_all_cases() {
     local fail=0 f
     case_positive || fail=1
+    case_corrupt || fail=1
     for f in $FAULTS; do
         case_fault "$f" 0 || fail=1
     done
@@ -217,7 +295,7 @@ run_all_cases() {
         echo "SELFTEST: ĐỎ" >&2
         return 1
     fi
-    echo "SELFTEST: XANH (1 xanh + 8 âm + 3 đỏ-trước)"
+    echo "SELFTEST: XANH (1 xanh kernel + 1 âm checksum kernel + 8 âm bảng nhớ + 3 đỏ-trước)"
     return 0
 }
 
@@ -236,6 +314,9 @@ main() {
             ;;
         --positive)
             case_positive
+            ;;
+        --corrupt-handoff)
+            case_corrupt
             ;;
         --fault)
             [ $# -eq 2 ] || die "--fault cần đúng một tên: $FAULTS"

@@ -62,8 +62,23 @@ fn main() {
     // **KT-346** — danh tính bản dựng (dòng `# build:`) cho ảnh sản phẩm arch này; cùng khuôn
     // `vifast-kbin-riscv64/build.rs` (KT-86/D2-125.3) — đóng nợ P20 "chỉ riscv64 có danh tính".
     identity::build_identity(&dir, "vifast-kbin-x86_64");
-    // `-no-pie` là cờ của **ảnh kernel** (không dùng `-T`/link script user ở đây).
-    cargo::link_kernel(&dir, &["-no-pie"]);
+    // Feature đổi **linker script** ⇒ build script phải chạy lại khi bật/tắt (nếu không cargo
+    // dùng lại flag cũ và ảnh UEFI bị liên kết ở `0x0010_0000` — sai im lặng).
+    cargo::rerun_if_features(&["UEFI_ENTRY"]);
+    // **KT-461** — ảnh UEFI dùng linker script **riêng** (`linker-uefi.ld`, base `0x0040_0000`)
+    // và entry `_uefi_entry`; đường `-kernel` (Multiboot2/PVH) giữ nguyên 100 % `linker.ld`.
+    // Script chọn theo **feature** vì mỗi bin chỉ được liên kết một lần với đúng script của nó
+    // (`run.sh` build `--bin vifast-kbin-x86_64-uefi --features uefi-entry`).
+    if cargo::feature("UEFI_ENTRY") {
+        println!("cargo:rustc-link-arg=-T{dir}/linker-uefi.ld");
+        println!("cargo:rustc-link-arg=--gc-sections");
+        // `-no-pie`: ELF `ET_EXEC` tuyệt đối — boot stub nạp **đúng** `p_paddr`.
+        println!("cargo:rustc-link-arg=-no-pie");
+        println!("cargo:rerun-if-changed=linker-uefi.ld");
+    } else {
+        // `-no-pie` là cờ của **ảnh kernel** (không dùng `-T`/link script user ở đây).
+        cargo::link_kernel(&dir, &["-no-pie"]);
+    }
     build_user_programs(Path::new(&dir));
 }
 

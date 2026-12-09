@@ -3,45 +3,60 @@
 //! `ExitBootServices`, kiểm **fail-closed có tên**, dựng **`BootInfo` v1 nguồn `Uefi`** (D2-260)
 //! + bản ghi bàn giao `UefiHandoffV1`, in bằng chứng `# uefi:`/`# bootinfo:` ra `ConOut`.
 //!
-//! Sau đó thoát dịch vụ boot và báo QEMU thoát bằng `isa-debug-exit`.
+//! **KT-461** — nhánh **nhảy kernel thật**: nạp `\EFI\VIFAST\KERNEL.ELF` từ ESP
+//! (`EFI_SIMPLE_FILE_SYSTEM_PROTOCOL`), kiểm ELF64 `EM_X86_64` (`ET_EXEC`, `PT_LOAD` identity),
+//! `AllocatePages` **đúng `p_paddr`** + chép segment, đặt `UefiHandoffV1` trên một trang
+//! **`EfiReservedMemoryType`** (sống qua `ExitBootServices`), rồi sau EBS nhảy **`sysv64`** vào
+//! `e_entry` với `rdi = handoff_pa` — **cấm** nhảy `_start` 32-bit (sau EBS CPU đã ở Long Mode,
+//! ảnh `linker.ld` cũ là 32-bit Multiboot/PVH). Đường cũ (KT-414: chỉ EBS rồi `qemu_exit`) vẫn
+//! giữ cho các ca âm bảng nhớ và ca `naive` (không nạp kernel).
 //!
 //! Thứ tự cố định (không đổi để log so sánh được giữa các lần chạy):
 //!
-//! 1. `# uefi: app=…` + firmware + chế độ build (naive/fault);
-//! 2. `GetMemoryMap` (hỏi cỡ → đọc vào đệm 64 KiB tĩnh);
-//! 3. tiêm lỗi nếu `VIFAST_UEFI_FAULT` (chỉ harness) → **kiểm** (`memmap::validate`);
-//! 4. `# uefi: memmap=ok …` + `# uefi: cfgtable …` (RSDP/DTB từ `EFI_CONFIGURATION_TABLE`);
-//! 5. dựng `BootInfo` v1 `source=uefi` + `validate()` **fail-closed theo nguồn** rồi in
+//! 1. `# uefi: app=…` + firmware + chế độ build (naive/fault/corrupt);
+//! 2. **KT-461** (chỉ ảnh sản phẩm): nạp `KERNEL.ELF` từ ESP + cấp trang kernel + cấp **một
+//!    trang reserved** cho bản ghi bàn giao;
+//! 3. `GetMemoryMap` (hỏi cỡ → đọc vào đệm 64 KiB tĩnh);
+//! 4. tiêm lỗi nếu `VIFAST_UEFI_FAULT` (chỉ harness) → **kiểm** (`memmap::validate`);
+//! 5. `# uefi: memmap=ok …` + `# uefi: cfgtable …` (RSDP/DTB từ `EFI_CONFIGURATION_TABLE`);
+//! 6. dựng `BootInfo` v1 `source=uefi` + `validate()` **fail-closed theo nguồn** rồi in
 //!    `# bootinfo:` **nguyên văn** bằng `BootInfo::write_log` của kernel;
-//! 6. dựng + `verify` bản ghi bàn giao (`rsdp_pa`/`dtb_pa`), in địa chỉ/kích thước/checksum +
-//!    **bất biến trang bàn giao** (reserved/copy khi nhảy `e_entry`);
-//! 7. `GetMemoryMap` làm mới `MapKey` → `ExitBootServices` (thử lại khi `EFI_INVALID_PARAMETER`);
-//! 8. sau khi thoát: `# uefi: after-ebs=ok` qua **cổng debug QEMU** (ConOut đã chết) → thoát
-//!    QEMU mã `0x10` (rc 33).
+//! 7. dựng + `verify` bản ghi bàn giao, **chép vào trang reserved** (`pa` in ra), in địa
+//!    chỉ/kích thước/checksum + **bất biến trang bàn giao**;
+//! 8. `GetMemoryMap` làm mới `MapKey` → `ExitBootServices` (thử lại khi `EFI_INVALID_PARAMETER`);
+//! 9. sau khi thoát: `# uefi: after-ebs=ok` qua **cổng debug QEMU** (ConOut đã chết); nếu có
+//!    kernel thì in `# uefi: jump entry=… handoff_pa=…` rồi nhảy **`sysv64`** vào `e_entry`
+//!    (`rdi = handoff_pa`); nếu không thì thoát QEMU mã `0x10` (rc 33).
 //!
-//! Đường lỗi: in `# uefi: fail-closed err=<mã> code=<mã thoát>` rồi thoát QEMU mã `0x20/0x21`
-//! (rc 65/67) — **không** gọi `ExitBootServices` khi bảng nhớ hỏng **hoặc** `BootInfo` không
-//! dựng được (ví dụ bảng nhớ hợp lệ nhưng không còn vùng RAM usable nào).
+//! Đường lỗi: in `# uefi: fail-closed err=<mã> code=<mã thoát>` rồi thoát QEMU mã `0x20/0x21/0x23`
+//! (rc 65/67/71) — **không** gọi `ExitBootServices` khi bảng nhớ hỏng **hoặc** `BootInfo` không
+//! dựng được (ví dụ bảng nhớ hợp lệ nhưng không còn vùng RAM usable nào) **hoặc** không nạp được
+//! kernel.
 
 #![no_std]
 #![no_main]
 
 use vifast_boot_uefi::bootinfo::BootInfo;
 use vifast_boot_uefi::console::{
-    debugcon_str, line, qemu_exit, ConOutWriter, EXIT_FAIL_MAP, EXIT_OK,
+    debugcon_line, debugcon_str, line, qemu_exit, ConOutWriter, EXIT_FAIL_LOAD, EXIT_FAIL_MAP,
+    EXIT_OK,
 };
 use vifast_boot_uefi::efi::{
     find_config_table, BootServices, MemoryDescriptor, SimpleTextOutput, SystemTable,
-    ACPI_10_TABLE_GUID, ACPI_20_TABLE_GUID, DTB_TABLE_GUID, EFI_BUFFER_TOO_SMALL,
-    EFI_INVALID_PARAMETER, EFI_SUCCESS,
+    ACPI_10_TABLE_GUID, ACPI_20_TABLE_GUID, ALLOCATE_ANY_PAGES, DTB_TABLE_GUID,
+    EFI_BUFFER_TOO_SMALL, EFI_INVALID_PARAMETER, EFI_RESERVED_MEMORY_TYPE, EFI_SUCCESS,
 };
 use vifast_boot_uefi::handoff::{UefiHandoffV1, HANDOFF_EMPTY, HANDOFF_RESERVED_INVARIANT};
+use vifast_boot_uefi::loader;
 use vifast_boot_uefi::memmap::{self, MapInfo, MemMapStats, UefiError};
 
 /// Tên lỗi tiêm lúc build (`""` = ảnh sản phẩm). Xem `build.rs`.
 const FAULT: &str = env!("VIFAST_UEFI_FAULT");
 /// Tái hiện hành vi **trước khi vá** (bỏ kiểm bảng nhớ) — chỉ dùng để chứng minh ca âm đỏ.
 const NAIVE: bool = cfg!(uefi_naive);
+/// **KT-461** — ca âm của **kernel**: lật một bit checksum **sau** khi stub đã verify, trước khi
+/// nhảy. Chỉ dùng cho harness; kernel phải fail-closed `bad-checksum`.
+const CORRUPT: bool = cfg!(uefi_corrupt_handoff);
 
 /// Đệm bảng nhớ (tĩnh, không cấp phát): OVMF ~100 mô tả × 48 B ≈ 5 KiB; 64 KiB là dư.
 const MAP_CAP: usize = 64 * 1024;
@@ -178,6 +193,7 @@ fn install_handoff(
     st: &MemMapStats,
     rsdp_pa: u64,
     dtb_pa: u64,
+    pa: u64,
 ) {
     let mut rec = UefiHandoffV1::build(st, info, rsdp_pa, dtb_pa);
     rec.seal();
@@ -185,11 +201,10 @@ fn install_handoff(
         Ok(()) => {}
         Err(e) => fail(out, UefiError::MapBadRegion, Some(e)),
     }
-    // SAFETY: ghi vào `static` của ảnh; không ai đọc đồng thời (single-thread boot).
-    let ptr = core::ptr::addr_of_mut!(HANDOFF);
-    // SAFETY: `ptr` hợp lệ, `rec` là bản ghi đã seal.
-    unsafe { ptr.write(rec) };
-    let pa = ptr as usize as u64;
+    // `pa` là trang reserved (khi nạp kernel) hoặc `static` của ảnh (đường cũ); cả hai ghi được
+    // `size_bytes` byte. Không ai đọc đồng thời (single-thread boot).
+    // SAFETY: `pa` trỏ tới >= `size_bytes` byte ghi được.
+    unsafe { (pa as *mut UefiHandoffV1).write(rec) };
     ulog!(
         out,
         "# uefi: handoff magic=0x{:016x} version={} va=0x{:x} size={} n_ram={} rsdp_pa=0x{:x} dtb_pa=0x{:x} checksum=0x{:08x}",
@@ -203,8 +218,8 @@ fn install_handoff(
         rec.checksum
     );
     ulog!(out, "# uefi: handoff verify=ok checksum=ok");
-    // **Bất biến trang bàn giao** (D2-260): ảnh `.efi` nằm trong `EfiLoaderCode/Data` — sau
-    // `ExitBootServices` vùng đó được nhả. Kernel **phải** giữ `[pa, pa + size_bytes)` reserved
+    // **Bất biến trang bàn giao** (D2-260): bản ghi nằm trên trang `reserved` (khi nạp kernel)
+    // hoặc trong `static` của ảnh `.efi`. Kernel **phải** giữ `[pa, pa + size_bytes)` reserved
     // hoặc chép bản ghi ra trang riêng **trước** khi cấp phát RAM. In ra để runner đối chiếu.
     ulog!(
         out,
@@ -214,6 +229,132 @@ fn install_handoff(
         rec.reserved_pages(pa),
         HANDOFF_RESERVED_INVARIANT
     );
+    if CORRUPT {
+        // **Ca âm KT-461** — lật đúng **một bit** của trường `checksum` **sau** `verify()` của
+        // stub, trước khi nhảy. Stub không tự phát hiện (đây là lỗi cố ý của harness); **kernel**
+        // phải fail-closed `bad-checksum` thay vì nhận bản ghi hỏng.
+        let off = core::mem::offset_of!(UefiHandoffV1, checksum);
+        // SAFETY: `pa` trỏ tới >= `size_bytes` byte; offset checksum nằm trong bản ghi.
+        unsafe {
+            let cell = (pa as *mut u8).add(off).cast::<u32>();
+            let bad = core::ptr::read_unaligned(cell) ^ 1;
+            core::ptr::write_unaligned(cell, bad);
+        }
+        ulog!(
+            out,
+            "# uefi: handoff corrupt=1 (ca am: lat 1 bit checksum sau verify)"
+        );
+    }
+}
+
+/// **KT-461** — cấp **một trang `EfiReservedMemoryType`** cho bản ghi bàn giao.
+///
+/// Vì sao reserved chứ không phải `static` của ảnh `.efi`: ảnh nằm trong `EfiLoaderCode/Data`,
+/// sau `ExitBootServices` vùng đó được nhả cho kernel ⇒ bản ghi có thể bị ghi đè **trước** lần
+/// đọc đầu tiên của kernel. Trang reserved sống sót và hiện trong bảng nhớ bàn giao.
+fn alloc_handoff_page(out: *mut SimpleTextOutput, bs: *mut BootServices) -> u64 {
+    let mut addr: u64 = 0;
+    // SAFETY: `bs` hợp lệ trước EBS; `addr` là ô nhớ cục bộ.
+    let status = unsafe {
+        ((*bs).allocate_pages)(ALLOCATE_ANY_PAGES, EFI_RESERVED_MEMORY_TYPE, 1, &mut addr)
+    };
+    if status != EFI_SUCCESS || addr == 0 || addr % 4096 != 0 {
+        fail_named(out, "handoff-page", EXIT_FAIL_LOAD);
+    }
+    ulog!(
+        out,
+        "# uefi: handoff page pa=0x{:x} pages=1 type=reserved",
+        addr
+    );
+    addr
+}
+
+/// **KT-461** — nạp kernel từ ESP và in bằng chứng `# uefi: elf …`; lỗi ⇒ fail-closed.
+fn load_kernel(
+    out: *mut SimpleTextOutput,
+    bs: *mut BootServices,
+    image: usize,
+) -> vifast_boot_uefi::elf::Image {
+    // SAFETY: `bs` còn hiệu lực (trước EBS); `image` do firmware truyền.
+    let img = match unsafe { loader::load(bs, image) } {
+        Ok(img) => img,
+        Err(e) => fail_named(out, e.name(), EXIT_FAIL_LOAD),
+    };
+    ulog!(
+        out,
+        "# uefi: elf path={} machine=x86_64 entry=0x{:x} segments={} load_pa=0x{:x} span=0x{:x}",
+        loader::KERNEL_PATH_ASCII,
+        img.entry,
+        img.n_segments,
+        img.load_pa,
+        img.span_bytes
+    );
+    let mut i = 0usize;
+    while i < img.n_segments {
+        let seg = img.segments[i];
+        ulog!(
+            out,
+            "# uefi: elf seg[{}] paddr=0x{:x} filesz={} memsz={} alloc=loader-code",
+            i,
+            seg.paddr,
+            seg.filesz,
+            seg.memsz
+        );
+        i += 1;
+    }
+    img
+}
+
+/// **KT-461** — đường lỗi **nạp kernel** (mã riêng, không đụng `UefiError` của bảng nhớ).
+fn fail_named(out: *mut SimpleTextOutput, name: &str, code: u32) -> ! {
+    ulog!(
+        out,
+        "# uefi: fail-closed err={} detail=- code=0x{:x}",
+        name,
+        code
+    );
+    ulog!(
+        out,
+        "# uefi: kernel=FAIL err={} exitbootservices=not-called",
+        name
+    );
+    ulog!(
+        out,
+        "# uefi: exit=0x{:x} (QEMU isa-debug-exit ⇒ rc {})",
+        code,
+        code * 2 + 1
+    );
+    // SAFETY: cổng debug QEMU vẫn sống; sau đó thoát QEMU (không trả về).
+    unsafe {
+        debugcon_str("# uefi: fail-closed\n");
+        qemu_exit(code)
+    }
+}
+
+/// **KT-461** — nhảy **`sysv64`** vào `e_entry` của kernel với `rdi = handoff_pa`.
+///
+/// Sau `ExitBootServices` CPU vẫn ở **Long Mode** với bảng trang identity của firmware; kernel
+/// đã được cấp trang đúng `p_paddr` nên `e_entry` gọi được ngay. **Cấm** nhảy `_start` 32-bit
+/// của ảnh Multiboot/PVH cũ: nó giả định protected mode + paging TẮT.
+///
+/// # Safety
+/// Chỉ gọi **một lần**, sau `ExitBootServices` thành công, với `entry` lấy từ ELF đã kiểm. Không
+/// trả về.
+#[cfg(target_arch = "x86_64")]
+unsafe fn jump_to_kernel(entry: u64, handoff_pa: u64) -> ! {
+    // SAFETY: `entry` là `e_entry` đã kiểm; `rdi` là tham số SysV duy nhất của kernel; `cli` cắt
+    // ngắt firmware; `jmp` không trả về.
+    unsafe {
+        core::arch::asm!(
+            "cli",
+            "cld",
+            "mov rdi, {pa}",
+            "jmp rax",
+            pa = in(reg) handoff_pa,
+            in("rax") entry,
+            options(noreturn)
+        );
+    }
 }
 
 /// Đường lỗi duy nhất: in lý do **có tên** + thoát QEMU mã lỗi (KHÔNG gọi `ExitBootServices`).
@@ -266,6 +407,18 @@ fn main_impl(image: usize, st: *mut SystemTable) -> ! {
         u8::from(NAIVE),
         if FAULT.is_empty() { "none" } else { FAULT }
     );
+
+    // (1b) **KT-461** — nạp kernel từ ESP + cấp **một trang reserved** cho bản ghi bàn giao
+    //      **trước** `GetMemoryMap` cuối cùng, để mọi vùng đã cấp (kernel + handoff) đều có mặt
+    //      trong bảng nhớ bàn giao. Các ca âm bảng nhớ / `naive` **không** nạp kernel (đường cũ
+    //      giữ nguyên từng bước).
+    let mut kernel: Option<vifast_boot_uefi::elf::Image> = None;
+    let mut handoff_page: Option<u64> = None;
+    if FAULT.is_empty() && !NAIVE {
+        let img = load_kernel(out, bs, image);
+        handoff_page = Some(alloc_handoff_page(out, bs));
+        kernel = Some(img);
+    }
 
     // (2) Chụp bảng nhớ.
     let mut info = match get_memory_map(bs, MAP_CAP) {
@@ -363,7 +516,13 @@ fn main_impl(image: usize, st: *mut SystemTable) -> ! {
                 },
             ),
         }
-        install_handoff(out, &info, &s, rsdp_pa, dtb_pa);
+        // Bản ghi nằm trên trang `reserved` khi nạp kernel (sống qua EBS) — đường cũ (không nạp
+        // kernel) giữ `static` của ảnh như KT-414.
+        let pa = match handoff_page {
+            Some(pa) => pa,
+            None => core::ptr::addr_of_mut!(HANDOFF) as usize as u64,
+        };
+        install_handoff(out, &info, &s, rsdp_pa, dtb_pa, pa);
     }
 
     // (6) Làm mới MapKey rồi ExitBootServices; lặp khi key cũ.
@@ -413,11 +572,23 @@ fn main_impl(image: usize, st: *mut SystemTable) -> ! {
     }
 
     // (7) Đã thoát dịch vụ boot: ConOut chết, chỉ còn cổng debug QEMU.
-    // SAFETY: cổng debug QEMU; qemu_exit không trả về.
+    // SAFETY: cổng debug QEMU; nhánh nhảy kernel không trả về; `qemu_exit` không trả về.
     unsafe {
         debugcon_str("# uefi: exitbootservices=ok\n");
         debugcon_str("# uefi: after-ebs=ok\n");
-        qemu_exit(EXIT_OK)
+        match (kernel, handoff_page) {
+            (Some(img), Some(pa)) => {
+                debugcon_line(core::format_args!(
+                    "# uefi: jump entry=0x{:x} handoff_pa=0x{:x} abi=sysv64 mode=long64",
+                    img.entry,
+                    pa
+                ));
+                // **KT-461 DoD**: nhảy `e_entry` 64-bit (SysV: `rdi = handoff_pa`), KHÔNG nhảy
+                // `_start` 32-bit của ảnh Multiboot/PVH.
+                jump_to_kernel(img.entry, pa)
+            }
+            _ => qemu_exit(EXIT_OK),
+        }
     }
 }
 

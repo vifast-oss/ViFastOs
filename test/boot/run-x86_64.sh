@@ -247,10 +247,17 @@ die() {
 mkdir -p "$LOGDIR" 2>/dev/null || true
 
 # =============================================================================================
-# **KT-414** — đường boot **thứ ba**: firmware **UEFI** (OVMF) + boot stub `boot/uefi-x86_64`.
+# **KT-414** + **KT-461** — đường boot **thứ ba**: firmware **UEFI** (OVMF) + boot stub
+# `boot/uefi-x86_64`.
 #
 # `--firmware uefi` **KHÔNG** đổi đường `-kernel` (mặc định giữ nguyên từng byte): nó chạy bộ ca
-# của boot stub UEFI (1 ca xanh + 8 ca âm + 3 đỏ-trước) rồi kiểm thêm trên log **thật** của QEMU:
+# của boot stub UEFI (1 ca xanh kernel + 1 ca âm checksum + 8 ca âm bảng nhớ + 3 đỏ-trước) rồi
+# kiểm thêm trên log **thật** của QEMU:
+#   - **KT-461**: stub nạp `\EFI\VIFAST\KERNEL.ELF` (`EM_X86_64`, entry `0x400000`), đặt
+#     `UefiHandoffV1` trên trang **reserved**, `ExitBootServices`, rồi nhảy **sysv64** `e_entry`
+#     (`rdi = handoff_pa`); kernel in `# uefi kernel: … pg=1 lme=1 long=1` +
+#     `# uefi kernel: source=uefi n_ram=… rsdp=0x… ok=1` và thoát QEMU rc 35;
+#   - ca âm checksum hỏng **sau** verify của stub ⇒ kernel fail-closed `bad-checksum` (rc 69);
 #   - `# bootinfo: v=1 arch=x86_64 source=uefi …` — `BootSource::Uefi` của kernel (D2-260), in
 #     **nguyên văn** bằng `BootInfo::write_log` (không phải chuỗi chép ở boot stub);
 #   - `rsdp_pa`/`dtb_pa` trong bản ghi bàn giao + **bất biến reserved/copy** trang bàn giao;
@@ -272,12 +279,48 @@ run_firmware_uefi() {
         echo "not ok 1 - firmware uefi: selftest ĐỎ (xem $log)"
         return 1
     fi
-    echo "ok 1 - firmware uefi: 1 xanh + 8 âm + 3 đỏ-trước (log $log)"
+    echo "ok 1 - firmware uefi: 1 xanh kernel + 1 âm checksum kernel + 8 âm bảng nhớ + 3 đỏ-trước (log $log)"
     # Bằng chứng `BootSource::Uefi` (D2-260) trên log **thật** của ca xanh.
     pos="$ulog/positive/serial.log"
     if [ ! -f "$pos" ]; then
         echo "not ok 2 - firmware uefi: không có log ca xanh ($pos)"
         return 1
+    fi
+    # **KT-461** — ca xanh phải **nạp kernel thật** rồi nhảy `e_entry` `sysv64`, không chỉ EBS.
+    grep -qE '^# uefi: elf path=\\EFI\\VIFAST\\KERNEL.ELF machine=x86_64 entry=0x400000 segments=[0-9]+ load_pa=0x400000' "$pos" || {
+        echo "not ok 2 - firmware uefi: thiếu bằng chứng nạp KERNEL.ELF (EM_X86_64, entry 0x400000)"
+        bad=1
+    }
+    grep -qE '^# uefi: handoff page pa=0x[0-9a-f]+ pages=1 type=reserved' "$pos" || {
+        echo "not ok 2 - firmware uefi: thiếu trang reserved cho handoff"
+        bad=1
+    }
+    grep -qE '^# uefi kernel: entry=sysv64 handoff_pa=0x[0-9a-f]+ .* pg=1 lme=1 long=1' "$pos" || {
+        echo "not ok 2 - firmware uefi: kernel không chứng minh Long Mode + entry sysv64"
+        bad=1
+    }
+    grep -qE '^# uefi kernel: source=uefi n_ram=[0-9]+ rsdp=0x[0-9a-f]+ ok=1' "$pos" || {
+        echo "not ok 2 - firmware uefi: kernel thiếu dòng '# uefi kernel: source=uefi … ok=1'"
+        bad=1
+    }
+    if ! grep -qaE '^# uefi: jump entry=0x400000 handoff_pa=0x[0-9a-f]+ abi=sysv64 mode=long64' "$ulog/positive/debug.log" 2>/dev/null; then
+        echo "not ok 2 - firmware uefi: debugcon thiếu dòng jump sysv64 vào e_entry"
+        bad=1
+    fi
+    # **KT-461 ca âm** — checksum hỏng **sau** verify của stub ⇒ kernel fail-closed, không ok=1.
+    cor="$ulog/neg-corrupt-checksum/serial.log"
+    if [ ! -f "$cor" ]; then
+        echo "not ok 3 - firmware uefi: không có log ca âm checksum ($cor)"
+        bad=1
+    else
+        grep -qE '^# uefi kernel: fail-closed err=bad-checksum ok=0' "$cor" || {
+            echo "not ok 3 - firmware uefi: kernel vẫn nhận bản ghi checksum hỏng"
+            bad=1
+        }
+        if grep -qE '^# uefi kernel: source=uefi .* ok=1' "$cor"; then
+            echo "not ok 3 - firmware uefi: ca âm checksum lại in ok=1"
+            bad=1
+        fi
     fi
     # Log serial QEMU kết thúc dòng bằng CRLF ⇒ **không** neo `$` (sẽ trượt vì `\r`).
     grep -qE '^# bootinfo: v=1 arch=x86_64 source=uefi n_harts=1 boot_hart=0' "$pos" || {
@@ -308,7 +351,7 @@ run_firmware_uefi() {
         fi
     fi
     [ "$bad" -eq 0 ] || return 1
-    echo "ok 2 - firmware uefi: '# bootinfo: … source=uefi' + rsdp_pa/dtb_pa + reserved/copy + ca âm fail-closed"
+    echo "ok 2 - firmware uefi: KT-461 nạp kernel + jump sysv64 + Long Mode ok=1 + ca âm bad-checksum; '# bootinfo: … source=uefi' + reserved/copy + ca âm bảng nhớ fail-closed"
     return 0
 }
 

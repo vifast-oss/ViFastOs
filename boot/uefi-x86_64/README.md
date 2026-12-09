@@ -215,18 +215,37 @@ kernel. Vì vậy trước khi nhảy `e_entry`, bên nhận **phải** hoặc:
 `pa` là con trỏ bản ghi loader truyền (x86_64: `rdi`; aarch64: `x0`), `size_bytes` là trường
 trong bản ghi, `UefiHandoffV1::reserved_pages(pa)` tính số trang 4 KiB cần giữ. Stub in bất biến
 này ở dòng `# uefi: handoff reserved pa=0x… bytes=352 pages=1 invariant=kernel-must-reserve-or-copy`
-(đo được: `pa=0xde1f000`, 1 trang) để runner đối chiếu. **KT-414 chưa nhảy `e_entry`** (kernel
-chưa mở API nhận bản ghi) — bất biến được ghi ở đây + trong `handoff.rs` để lần nối dây không bỏ
-sót.
+để runner đối chiếu.
 
-### 4.2 Việc còn lại (không thuộc KT-414)
+**KT-461 đã chọn (b) — và làm đúng ngay từ đầu:** bản ghi được chép vào **một trang
+`EfiReservedMemoryType`** (`AllocatePages(AllocateAnyPages, EfiReservedMemoryType, 1, …)`) trước
+`ExitBootServices`; trang đó hiện trong bảng nhớ bàn giao là `EfiReservedMemoryType` nên sống
+sót, và `pa` chính là trang reserved ấy (in ở `# uefi: handoff page pa=0x… pages=1 type=reserved`).
+Nhờ vậy kernel chỉ cần đọc `[pa, pa + 352)` — không phải giữ vùng `EfiLoaderData` của ảnh `.efi`.
 
-1. **Nhảy `e_entry`**: nạp ELF kernel từ ESP (parse `PT_LOAD`, cấp `AllocatePages`, `memcpy`),
-   truyền con trỏ bản ghi ở `rdi`, rồi `jmp` — kèm bất biến §4.1. Đây là phần **chưa** làm.
-2. **Parse ACPI** (`RSDP` → `MADT`/`FADT`/`MCFG`) để điền `apic`/`uart`/`pcie_ecam` **sau** khi
-   kernel có bảng nhớ; `rsdp_pa` đã có sẵn trong bản ghi nên không phải dò.
-3. **aarch64** (`aarch64-unknown-uefi` + AAVMF + `-semihosting`/`PSCI SYSTEM_OFF`): tách sang
-   **KT-414b** (target rust-std chưa cài trên máy này; không cài mạng trong task).
+### 4.2 KT-461 — nhảy `e_entry` 64-bit Long Mode (đã nối)
+
+1. **Nạp ELF**: `src/loader.rs` mở `\EFI\VIFAST\KERNEL.ELF` bằng
+   `EFI_SIMPLE_FILE_SYSTEM_PROTOCOL` (`LoadedImage → DeviceHandle → OpenVolume → Open → GetInfo →
+   Read`), parse bằng `src/elf.rs` (**`ET_EXEC`**, **`EM_X86_64`**, `p_paddr == p_vaddr`, không
+   `PT_DYNAMIC`/`PT_INTERP`), rồi `AllocatePages(AllocateAddress, EfiLoaderCode)` **đúng
+   `p_paddr`** + zero `p_memsz` + chép `p_filesz`.
+2. **Nhảy**: sau `ExitBootServices`, stub in `# uefi: jump entry=… handoff_pa=… abi=sysv64
+   mode=long64` ra cổng debug QEMU rồi `jmp` vào `e_entry` với `rdi = handoff_pa` — **cấm** nhảy
+   `_start` 32-bit của ảnh Multiboot/PVH (sau EBS CPU đã ở Long Mode).
+3. **Phía kernel**: `kernel/vifast-kbin-x86_64` có feature `uefi-entry` + bin
+   `vifast-kbin-x86_64-uefi` (`linker-uefi.ld`, base `0x0040_0000`) + `src/uefi_entry.rs` (entry
+   `_uefi_entry` 64-bit, stack riêng trong `.bss`). Kernel đọc/kiểm `UefiHandoffV1` qua
+   `vifast-plat-x86_64::uefi_handoff` (**fail-closed có tên**, kể cả `bad-checksum`), dựng
+   `BootInfo` nguồn `Uefi` + `validate()`, in `# uefi kernel: source=uefi n_ram=… rsdp=0x… ok=1`
+   + bằng chứng Long Mode (`pg=1 lme=1 long=1`), rồi thoát QEMU rc 35.
+4. **Ca âm harness**: `run.sh --corrupt-handoff` build app với `VIFAST_UEFI_CORRUPT_HANDOFF=1`
+   (lật 1 bit `checksum` **sau** `verify()` của stub) ⇒ kernel phải in
+   `# uefi kernel: fail-closed err=bad-checksum ok=0` và thoát rc 69 — chứng minh phép kiểm
+   checksum phía kernel **có răng**, không phải stub tự khen.
+5. **Việc còn lại (ngoài KT-461)**: **parse ACPI** (`RSDP` → `MADT`/`FADT`/`MCFG`) để điền
+   `apic`/`uart`/`pcie_ecam` sau khi kernel có bảng nhớ (hiện kernel chỉ chứng minh Long Mode +
+   handoff); **aarch64 UEFI** đã tách sang `KT-414b` (boot stub riêng).
 
 ## 5. Tầng kiểm của task
 

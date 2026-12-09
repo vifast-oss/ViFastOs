@@ -106,6 +106,8 @@ pub mod syscall_env;
 pub mod syscall_fast;
 pub mod timebase;
 pub mod tss;
+/// **KT-461** — phía kernel đọc bản ghi bàn giao UEFI `UefiHandoffV1` (trang `reserved`, `rdi`).
+pub mod uefi_handoff;
 pub mod umode;
 /// **KT-341** — loader ELF U-mode (nạp `shell`/`procsrv` dùng chung nguồn Rust).
 #[cfg(feature = "core")]
