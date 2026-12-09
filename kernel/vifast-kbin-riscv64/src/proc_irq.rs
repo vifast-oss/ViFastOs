@@ -44,6 +44,7 @@ use crate::proc_rt::{fail, stop_code, stop_name, turn, Task};
 /// hạn ⇒ thoát có tên, **không** nới ngưỡng nào của driver.
 pub(crate) const IRQ_WINDOW_TICKS: u64 = 20_000_000;
 /// Số cửa sổ tối đa một lượt chạy driver (trần cứng cùng `max_turns` bên dưới).
+#[allow(dead_code)] // chỉ dùng cho ảnh `product-input` (KT-474); product-fs không cần
 pub(crate) const MAX_WINDOWS: usize = 6;
 /// Số ô `IrqTable` của core: `MAX_IRQ_HANDLERS = 16` (`KT-419`, ghim bởi `irq_table_dung_288_byte`).
 const IRQ_SLOTS: usize = 16;
@@ -109,6 +110,41 @@ fn wait_window(platform: &Riscv64Virt, budget_ticks: u64) -> (bool, bool) {
     (gate, got)
 }
 
+/// **`KT-474b`** — như [`wait_window`] nhưng **mở cửa sổ cho mọi line đã đăng ký** (không chỉ
+/// line của một driver): dùng ở vòng chạy chính của ảnh có nhiều driver U-mode (`fs_qemu` +
+/// `netsrv`), nơi kernel **không** biết trước ngắt nào sẽ tới.
+///
+/// Cùng hợp đồng an toàn với [`wait_window`] (`D2-238`): **không** chạm `with_machine` trong vòng
+/// ⇒ `irq::drain` chen vào không self-deadlock `IrqMcsLock`.
+pub(crate) fn any_window(platform: &Riscv64Virt, budget_ticks: u64) -> (bool, bool) {
+    wait_window(platform, budget_ticks)
+}
+
+/// `Some(ntfn)` ⇔ TCB đang chặn trên **`Notification`** (driver đang chờ ngắt thiết bị).
+///
+/// **`KT-474b`** — dùng ở vòng chạy chính: chỉ những TCB *chặn trên Notification* mới chứng minh
+/// driver đã bind `IrqHandler.SetNotification` và đang chờ **ngắt thật**; TCB chặn trên `Recv`
+/// endpoint là server rảnh (không được mở cửa sổ dài cho nó).
+pub(crate) fn notification_of(tcb_obj: ObjId) -> Option<ObjId> {
+    core_bridge::with_machine(|m| match m.tcb_state(tcb_obj) {
+        Ok(TcbState::BlockedOnNotification { ntfn }) => Some(ntfn),
+        _ => None,
+    })
+}
+
+/// **`KT-474b`** — **deadline timer notification**: cạn cửa sổ mà **không** có ngắt nào được giao
+/// ⇒ đánh thức waiter bằng `Signal(badge = 0)`.
+///
+/// Vì sao bắt buộc: `Notification.Wait` (syscall `Recv`) **không** có thời gian chờ trong ABI, nên
+/// một ngắt bị mất (thiết bị không bao giờ báo, line bị mask) sẽ treo **vĩnh viễn** driver — đúng
+/// kiểu hỏng mà `D2-53` Q11 cấm. `badge = 0` là mốc **không thể** trùng ngắt thật: `irq_deliver`
+/// luôn giao `badge = 1 << line` (line ≥ 1 ⇒ badge ≠ 0).
+///
+/// `true` ⇔ vẫn còn TCB chặn trên đúng `ntfn` đó (đã đánh thức).
+pub(crate) fn deadline_signal(ntfn: ObjId) -> bool {
+    core_bridge::with_machine(|m| m.notification_signal(ntfn, 0).is_ok())
+}
+
 /// `true` ⇔ TCB đang chặn trên **`Notification`** (đúng trạng thái `Recv(ntfn)` của driver).
 fn blocked_on_notification(tcb_obj: ObjId) -> bool {
     core_bridge::with_machine(|m| {
@@ -122,6 +158,7 @@ fn blocked_on_notification(tcb_obj: ObjId) -> bool {
 /// Như `proc_rt::run_device_srv` nhưng **giữ cửa sổ ngắt** khi driver U-mode chặn trên
 /// `Notification` — đường nhận ngắt thật của `KT-474` (PLIC INTx → `irq::drain` →
 /// `Machine::irq_deliver` → `notification_signal` → driver chạy lại).
+#[allow(dead_code)] // ảnh `product-fs`/`product-net` dùng `any_window` thay runner riêng
 pub(crate) fn run_device_srv_irq<A, B>(
     platform: &Riscv64Virt,
     root: ObjId,

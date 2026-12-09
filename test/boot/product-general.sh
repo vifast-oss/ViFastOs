@@ -43,7 +43,7 @@
 #     `# general: … ok=0` — không treo, không `PANIC`.
 # Dùng:
 #   bash test/boot/product-general.sh [--no-build] [--image <ELF>]
-#                                        [--negative no-net|iommu-dma|order-selftest]
+#                                        [--negative no-net|iommu-dma|order-selftest|pager|blk-no-irq]
 #                                        [--print-logdir] [--help]
 #
 # Exit: 0 = mọi phép kiểm xanh; 1 = có phép kiểm đỏ; 2 = lỗi môi trường/cấu hình.
@@ -105,8 +105,8 @@ while [ $# -gt 0 ]; do
     esac
 done
 case "$NEG" in
-    '' | no-net | iommu-dma | order-selftest) ;;
-    *) die "--negative phải là no-net|iommu-dma|order-selftest" ;;
+    '' | no-net | iommu-dma | order-selftest | pager | blk-no-irq) ;;
+    *) die "--negative phải là no-net|iommu-dma|order-selftest|pager|blk-no-irq" ;;
 esac
 
 mkdir -p "$LOGDIR" || die "không tạo được $LOGDIR"
@@ -132,6 +132,28 @@ build_image() {
         cargo build -p vifast-kbin-riscv64 --target "$TARGET" --release \
             --features product-general ) >"$LOGDIR/image-build.log" 2>&1 ||
         die "build ảnh product-general FAIL (xem $LOGDIR/image-build.log)"
+}
+
+# **`KT-474b`** (`D2-323` Đợt 3b) — ảnh ca âm **`blk-no-irq`**: cùng ảnh `product-general` **cộng**
+# feature `blk-no-irq` ⇒ rig `proc_fs_srv` **không** cấp cap `Notification` ô 48. Driver khối
+# `IrqHandler.SetNotification` trả `SlotEmpty 8` ⇒ **fail-closed**: KHÔNG bật line, KHÔNG nuốt
+# ngắt, vẫn đọc được bằng poll có trần (`SPIN_LIMIT`), 0 PANIC.
+#
+# Ghi chú vận hành: bước này dựng lại `target/<triple>/release/vifast-kbin-riscv64` bằng **bộ
+# feature khác** ⇒ lần chạy ca dương kế tiếp phải **bỏ** `--no-build` (nếu không sẽ dùng nhầm ảnh
+# ca âm). Bản sao của ảnh ca âm để trong `$LOGDIR/`.
+build_image_blk_no_irq() {
+    local image="$LOGDIR/vifast-kbin-riscv64-blk-no-irq"
+    if [ "$BUILD" = 0 ] && [ -f "$image" ]; then
+        printf '%s\n' "$image"
+        return 0
+    fi
+    ( cd "$V2_ROOT/kernel" &&
+        CARGO_TARGET_DIR="$TD" cargo build -p vifast-kbin-riscv64 --target "$TARGET" --release \
+            --features product-general,blk-no-irq ) >"$LOGDIR/image-build-blk-no-irq.log" 2>&1 ||
+        die "build ảnh product-general,blk-no-irq FAIL (xem $LOGDIR/image-build-blk-no-irq.log)"
+    cp -f "$TD/$TARGET/release/vifast-kbin-riscv64" "$image" || die "không copy được ảnh blk-no-irq"
+    printf '%s\n' "$image"
 }
 
 # `bigfile.elf` **bản General**: feature `general-lookup` (client `ns.vidl` sau dòng 4 KiB).
@@ -166,6 +188,16 @@ build_fsutil() {
 # nhờ vậy **một** boot chạy được `vishell` rồi ảnh `exec` `bigfile` (exec **thay** ảnh, nên đây là
 # đường duy nhất để cả hai chạy trong cùng boot).
 write_script() {
+    # **`KT-474b`** — ca `--negative pager`: kịch bản **tối thiểu** kết thúc bằng `run
+    # /pager_kill.elf`. Không dùng chung kịch bản ca dương vì `exec` **thay** ảnh shell ⇒ mọi
+    # dòng sau `run` không bao giờ chạy (đo được: `execs=2`, dòng cuối bị bỏ).
+    if [ -n "${VS_PAGER_ONLY:-}" ]; then
+        cat >"$LOGDIR/vishell.vs" <<'VS'
+echo xin chao
+run /pager_kill.elf
+VS
+        return 0
+    fi
     cat >"$LOGDIR/vishell.vs" <<'VS'
 echo xin chao
 set n 0
@@ -184,6 +216,12 @@ rm /vsdir/a.txt
 ls /vsdir
 run /bigfile.elf
 VS
+    # **`KT-474b`** (`D2-323` Đợt 3b) — ca `--negative pager`: thêm **một** dòng cuối để ứng dụng
+    # `pager_kill.elf` (đọc `NULL`) chạy **sau** bigfile — `exec` **thay** ảnh nên đây là đường
+    # duy nhất chạy được cả hai trong một boot. 0 đổi byte kịch bản của ca dương/ca âm khác.
+    if [ -n "${VS_EXTRA:-}" ]; then
+        printf '%s\n' "$VS_EXTRA" >>"$LOGDIR/vishell.vs"
+    fi
 }
 
 seed_disk() {
@@ -194,6 +232,11 @@ seed_disk() {
     "$FSUTIL" put-file "$disk" /vishell.elf "$ELFS/vishell.elf" || return 1
     "$FSUTIL" put-file "$disk" /vishell.vs "$LOGDIR/vishell.vs" || return 1
     "$FSUTIL" put-file "$disk" /bigfile.elf "$BIG_ELF" || return 1
+    # **`KT-474b`** — ứng dụng ca pager (`KT-472`): chỉ seed khi build đã xuất ra `user-elfs/`
+    # (ảnh `profile-general`); các ảnh khác không có tệp này ⇒ 0 đổi đĩa của ca cũ.
+    if [ -f "$ELFS/pager_kill.elf" ]; then
+        "$FSUTIL" put-file "$disk" /pager_kill.elf "$ELFS/pager_kill.elf" || return 1
+    fi
     # Đọc lại **từng byte** trên host trước khi boot (không tin bước ghi).
     "$FSUTIL" get "$disk" /bigfile.elf >"$LOGDIR/bigfile.elf.get" || return 1
     cmp -s "$LOGDIR/bigfile.elf.get" "$BIG_ELF" || return 1
@@ -381,6 +424,63 @@ negative_no_net() {
     good "âm không NIC: boot kết thúc sạch, ok=0, không treo"
 }
 
+# **`KT-474b`** (`D2-323` Đợt 3b) — ca **pager**: ứng dụng U-mode **lỗi thật** (đọc `NULL`) phải bị
+# **kết liễu đúng TCB** (`fault_killed=1`) và kernel + dịch vụ **sống tiếp** (`kernel_alive=1`),
+# phiên kết thúc **sạch** (`# product halt:`), **0 PANIC** — đúng tiêu chí `KT-472` áp cho ảnh
+# `product-general` (`KT-474b` DoD #3).
+negative_pager() {
+    local log
+    FAILS=0
+    CHECKS=0
+    [ -f "$ELFS/pager_kill.elf" ] || die "không thấy $ELFS/pager_kill.elf (cần ảnh profile-general)"
+    VS_PAGER_ONLY=1 write_script
+    log="$(boot pager 1 0)"
+    if has "$log" '^# pager: fault_killed=1 kernel_alive=1 '; then
+        good "pager: fault_killed=1 kernel_alive=1"
+    else
+        bad "pager: thiếu '# pager: fault_killed=1 kernel_alive=1'"
+    fi
+    if has "$log" '^PANIC'; then bad "pager: có PANIC (kernel phải sống)"; else good "pager: không PANIC"; fi
+    if has "$log" '^# product halt: '; then good "pager: phiên kết thúc sạch (# product halt)"; else bad "pager: thiếu '# product halt:' (treo?)"; fi
+    has "$log" '^# product halt: shell_exit=139 ' || bad "pager: shell_exit phải là 139 (PAGER_FAULT_EXIT)"
+    has "$log" '^# product halt net: u-mode_exit=-1 ' && good "pager: netsrv vẫn sống sau ca kill" || bad "pager: netsrv phải còn sống (u-mode_exit=-1)"
+    has "$log" '^# fs: mount ok ' || bad "pager: FS phải đã mount trước ca lỗi"
+    has "$log" '^# general: ' || bad "pager: thiếu dòng '# general:'"
+    [ "$FAILS" -eq 0 ] || return 1
+    good "pager: app U-mode lỗi bị kết liễu, kernel sống, 0 PANIC"
+}
+
+# **`KT-474b`** — ca âm **`blk-no-irq`** (đường "không bind được ⇒ không bật line"): ảnh **cùng**
+# cây, **cùng** driver, chỉ thiếu cap `Notification`. Đây là **nhánh A** của phép đo A/B của DoD
+# (nhánh B = ca dương, có `# blk: irq line=33 … irq_wakes=13`); số đo của cả hai in nguyên văn
+# trong `$LOGDIR`.
+negative_blk_no_irq() {
+    local log image saved
+    FAILS=0
+    CHECKS=0
+    image="$(build_image_blk_no_irq)"
+    [ -f "$image" ] || die "không thấy ảnh ca âm $image"
+    VS_PAGER_ONLY= saved="$IMAGE" IMAGE="$image"
+    log="$(IMAGE="$image" boot blknoirq 1 0)"
+    IMAGE="$saved"
+    if has "$log" '^# blk: irq none stage=set_notification code=8 mode=poll$'; then
+        good "blk-no-irq: fail-closed '# blk: irq none stage=set_notification code=8 mode=poll'"
+    else
+        bad "blk-no-irq: thiếu dòng fail-closed của driver khối"
+    fi
+    if has "$log" '^# irq drivers: windows=0 irq_wakes=0 .*delivered=0 acked=0 enabled=0$'; then
+        good "blk-no-irq: 0 cửa sổ ngắt, 0 ngắt bị 'nuốt' (delivered=0 acked=0 enabled=0)"
+    else
+        bad "blk-no-irq: kernel phải in windows=0 … delivered=0 acked=0 enabled=0"
+    fi
+    has "$log" '^# fs: mount ok ' && good "blk-no-irq: FS vẫn mount (poll dự phòng đọc được)" || bad "blk-no-irq: FS phải mount bằng poll"
+    has "$log" '^# bigfile: write=4096 read=4096 match=1 .* ok=1$' && good "blk-no-irq: I/O thật qua poll vẫn đúng từng byte" || bad "blk-no-irq: thiếu bằng chứng I/O 4 KiB"
+    has "$log" '^PANIC' && bad "blk-no-irq: có PANIC" || good "blk-no-irq: không PANIC"
+    has "$log" '^# general: ' || bad "blk-no-irq: thiếu dòng '# general:'"
+    [ "$FAILS" -eq 0 ] || return 1
+    good "blk-no-irq: ca âm fail-closed xanh (0 ngắt, 0 nuốt, poll dự phòng vẫn đọc được)"
+}
+
 main() {
     find_tools
     if [ "$NEG" = "order-selftest" ]; then
@@ -393,6 +493,21 @@ main() {
         build_fsutil
         write_script
         negative_iommu_dma
+    elif [ "$NEG" = "blk-no-irq" ]; then
+        [ "$BUILD" = 1 ] && write_script
+        find_tools
+        build_bigfile
+        build_fsutil
+        write_script
+        negative_blk_no_irq
+    elif [ "$NEG" = "pager" ]; then
+        [ "$BUILD" = 1 ] && build_image
+        find_tools
+        [ -f "$IMAGE" ] || die "không thấy ảnh $IMAGE (bỏ --no-build)"
+        build_bigfile
+        build_fsutil
+        write_script
+        negative_pager
     elif [ "$NEG" = "no-net" ]; then
         [ "$BUILD" = 1 ] && build_image
         find_tools

@@ -303,6 +303,13 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
 
     // 1) chương trình U-mode trong `init/` của ảnh này.
     user::build(&spec(dir, &init_ld, init_dir, &sets, INIT_PROGRAMS, &[]));
+    // **`KT-474b`** (`D2-323` Đợt 3b) — **ca pager của ảnh `product-general`**: ứng dụng U-mode
+    // `pager_kill.elf` (`KT-472`, đọc `NULL` ⇒ fault) được seed lên **đĩa FS** để shell U-mode
+    // `run /pager_kill.elf` — đúng đường `exec` thật. Chỉ ảnh General xuất ra `user-elfs/` (đường
+    // xác định cho runner host, `KT-347`); các ảnh khác không đổi một byte `user-elfs/`.
+    if cargo::feature("PROFILE_GENERAL") {
+        compile::export_user_elf("pager_kill.elf");
+    }
 
     // 2) `procsrv` + `shell` — **cùng nguồn** `v2/user/programs/` với aarch64 (D2-233 mục 3).
     // **`KT-421c`** — nhánh `cfg!(feature = "product-net")` (chết: `cfg!` của build script không
@@ -717,7 +724,13 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
             "embed-bitcode=yes",
         ];
         let fs_small: Vec<&str> = rt_alloc.iter().chain(fs_link.iter()).copied().collect();
-        let fs = [Program::new("fs_qemu.rs", "fs_qemu.elf", 0).with(&fs_small)];
+        // **`KT-474b`** (Đợt 3b `D2-323`) — **đường ngắt khối** chỉ bật ở ảnh `product-general`
+        // (`PROFILE_GENERAL`): ảnh Mission `product-all` giữ **nguyên byte** hành vi cũ (poll),
+        // đúng luật không đổi ngữ nghĩa ảnh đang xanh vì một tính năng của ảnh khác.
+        let blk_irq_args = cargo::cfgs(&[("blk_irq", Some(cargo::feature("PROFILE_GENERAL")))]);
+        let mut fs_args: Vec<&str> = fs_small.clone();
+        fs_args.extend(blk_irq_args.iter().map(String::as_str));
+        let fs = [Program::new("fs_qemu.rs", "fs_qemu.elf", 0).with(&fs_args)];
         user::build(&spec(dir, &init_ld, &programs_dir, &fs_sets, &fs, &[]));
     }
     // **`KT-425`** (`D2-280`) — **`namesrv` U-mode**: tiến trình **độc lập** phục vụ

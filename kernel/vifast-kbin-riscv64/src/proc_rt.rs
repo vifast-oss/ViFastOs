@@ -836,6 +836,69 @@ pub fn run_hart(platform: &Riscv64Virt, hart: usize) -> ! {
     }
 }
 
+/// **`KT-474b`** (Đợt 3b, `D2-323`) — bộ đếm **cửa sổ ngắt thiết bị** của vòng chạy chính.
+///
+/// Đây là phép **đo** A/B của đường ngắt thật: `windows` = số lần kernel mở cửa sổ vì một driver
+/// U-mode đang chặn trên `Notification`; `wakes` = số cửa sổ **thật sự** giao được ≥ 1 ngắt
+/// (`irq_wakes`); `deadlines` = số lần cửa sổ cạn hạn mà **không** có ngắt ⇒ đánh thức waiter
+/// bằng `Signal(badge = 0)` (deadline timer notification, xem
+/// [`crate::proc_irq::deadline_signal`]).
+#[cfg(any(feature = "product-fs", feature = "product-net"))]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct DeviceIrqStats {
+    /// Số cửa sổ đã mở.
+    pub windows: u64,
+    /// Số cửa sổ giao được ít nhất một ngắt.
+    pub wakes: u64,
+    /// Số lần cạn hạn (đã `Signal(badge=0)` cho waiter).
+    pub deadlines: u64,
+}
+
+/// **`KT-474b`** — mở **một** cửa sổ ngắt external ở S-mode khi có driver U-mode đang chặn trên
+/// `Notification` (tức `IrqHandler.SetNotification` đã bind và request đã đẩy lên thiết bị).
+///
+/// Trả `true` ⇔ đã mở cửa sổ (có ít nhất một TCB chặn trên Notification). Chỉ những TCB **chặn
+/// trên Notification** mới tính: server đang `Recv` endpoint (rảnh) **không** được mở cửa sổ —
+/// làm vậy mỗi vòng chạy sẽ đốt trọn `IRQ_WINDOW_TICKS` và boot chậm vô ích.
+#[cfg(any(feature = "product-fs", feature = "product-net"))]
+fn wait_device_irq(platform: &Riscv64Virt, tcbs: &[ObjId], stats: &mut DeviceIrqStats) -> bool {
+    let mut blocked = [None::<ObjId>; 4];
+    let mut n = 0usize;
+    for &tcb in tcbs {
+        if n == blocked.len() {
+            break;
+        }
+        if let Some(ntfn) = crate::proc_irq::notification_of(tcb) {
+            blocked[n] = Some(ntfn);
+            n += 1;
+        }
+    }
+    if n == 0 {
+        return false;
+    }
+    stats.windows += 1;
+    let (_gate, got) = crate::proc_irq::any_window(platform, crate::proc_irq::IRQ_WINDOW_TICKS);
+    if got {
+        stats.wakes += 1;
+    } else {
+        // **Deadline timer notification**: `Notification.Wait` không có timeout trong ABI, nên
+        // không đánh thức thì driver treo vĩnh viễn khi mất ngắt. `badge = 0` (không thể trùng
+        // ngắt thật — `irq_deliver` giao `1 << line`, line ≥ 1).
+        for ntfn in blocked.iter().flatten() {
+            if crate::proc_irq::deadline_signal(*ntfn) {
+                stats.deadlines += 1;
+            }
+        }
+    }
+    true
+}
+
+/// **`KT-474b`** — mã thoát của phiên khi **pager kết liễu** ứng dụng `exec` lỗi U-mode
+/// (`128 + 11` = `SIGSEGV` theo quy ước `sh`); runner ca `--negative pager` neo hằng này trong
+/// dòng `# pager: … halt_exit=` và `# product halt: shell_exit=`.
+#[cfg(feature = "profile-general")]
+pub(crate) const PAGER_FAULT_EXIT: u64 = 139;
+
 /// Chạy shell sản phẩm tới khi shell `Exit` (rồi `halt(0)`) hoặc một bước hỏng (PANIC + halt(1)).
 pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> ! {
     // **`KT-446`** (`D2-314`) — khối khởi tạo/rig/arena ở [`crate::proc_boot::boot`]; tên cục bộ
@@ -908,9 +971,19 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     }
     RT_READY.store(1, Ordering::Release);
     vifast_plat_riscv64::smp::release();
+    // **`KT-474b`** (`D2-323` Đợt 3b) — **pager của kernel cho ảnh `product-general`**: bật chính
+    // sách fault của `KT-472` (`set_pager_faults`) để fault U-mode **không** PANIC cả máy mà giữ
+    // trapframe + trả `Stop::Fault` cho vòng chạy chính; nhánh `Stop::Fault` bên dưới kết liễu
+    // **đúng** TCB lỗi (`# pager: fault_killed=1 kernel_alive=1`). Chỉ ảnh General: ảnh khác giữ
+    // nguyên chính sách fatal cũ (ảnh test `ktest-proc`/`product-all` không đổi byte).
+    #[cfg(feature = "profile-general")]
+    user::set_pager_faults(true);
     let mut windows = 0u64;
     let mut irqs = 0u64;
     let mut late_bytes = 0u32;
+    // **`KT-474b`** — bộ đếm cửa sổ ngắt thiết bị (`irq_wakes` của `fs_qemu`/`netsrv`).
+    #[cfg(any(feature = "product-fs", feature = "product-net"))]
+    let mut dev_irq = DeviceIrqStats::default();
     let mut shell_code: Option<u64> = None;
     // **`KT-434`** — trạng thái lượt chạy của TCB con (`true` ⇔ đã cấp lượt cho **đúng** lần
     // `Tcb.Resume` hiện tại, chưa `Exit`). `child_tf` giữ trapframe của con giữa các lượt.
@@ -919,6 +992,31 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     #[cfg(feature = "product-exec")]
     let mut child_tf = TrapFrame::zeroed();
     loop {
+        // **`KT-474b`** (Đợt 3b) — **cửa sổ ngắt thiết bị**: `fs_qemu`/`netsrv` bind line PCI INTx
+        // qua `IrqHandler.SetNotification` rồi `Notification.Wait`; kernel **chỉ** mở cửa sổ
+        // external khi một trong hai TCB đang chặn trên Notification (driver đang chờ DMA thật).
+        // Không có TCB nào chặn ⇒ 0 cửa sổ, 0 đổi hành vi đường cũ (`D2-238`: hook MMIO trong
+        // cửa sổ, không lấy khoá host).
+        #[cfg(any(feature = "product-fs", feature = "product-net"))]
+        {
+            let mut wait_tcbs = [u32::MAX as ObjId; 2];
+            let mut wait_n = 0usize;
+            #[cfg(feature = "product-fs")]
+            if let Some(tcb) = fs_tcb {
+                if wait_n < wait_tcbs.len() {
+                    wait_tcbs[wait_n] = tcb;
+                    wait_n += 1;
+                }
+            }
+            #[cfg(all(feature = "product-net", not(feature = "mut-no-netsrv")))]
+            if let Some(net_rig) = net_rig.as_ref() {
+                if net_task.as_ref().is_some_and(|task| !task.exited) && wait_n < wait_tcbs.len() {
+                    wait_tcbs[wait_n] = net_rig.tcb_obj;
+                    wait_n += 1;
+                }
+            }
+            let _ = wait_device_irq(platform, &wait_tcbs[..wait_n], &mut dev_irq);
+        }
         // 1) Cửa sổ RX ở S-mode (ngắt thật), rồi đóng trước khi hạ U-mode — xem đầu tệp.
         let (irq, late) = rx_window(platform);
         windows += 1;
@@ -959,7 +1057,47 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 // **`KT-425`** — sau `exec` ô shell chạy chương trình người dùng: `Call`/`Recv`
                 // chặn là **bình thường** (`turn` nạp `a0..a6` ở lượt sau); shell **thật** chưa
                 // `exec` hay procsrv chặn thì vẫn là lỗi có tên.
-                Some(Stop::Fault) => fail(platform, "u-mode fault trong pha shell"),
+                // **`KT-474b`** (`D2-323` Đợt 3b) — **cách ly lỗi ứng dụng** (khuôn ca `KT-472`
+                // `Action::Killed`): ảnh `exec` chạy trong **TCB shell**, nên fault U-mode của ứng
+                // dụng từng `fail()` = PANIC **cả kernel**. Nay `execs > 0` ⇒ kết liễu **đúng** TCB
+                // lỗi (`transition_tcb → Inactive`), in `# pager: fault_killed=1 kernel_alive=1`,
+                // rồi kết thúc phiên **sạch** (kernel + netsrv/fs sống tới halt, 0 PANIC). Fault
+                // của **chính shell** trước mọi `exec` giữ nguyên đường PANIC cũ (đổi hành vi đó
+                // là việc của một task khác — không nới ở đây).
+                Some(Stop::Fault) => {
+                    #[cfg(feature = "profile-general")]
+                    if svc.execs > 0 {
+                        let tcb = rig.tcb_obj[idx];
+                        let killed = core_bridge::with_machine(|m| {
+                            m.transition_tcb(tcb, NonReadyTarget::Inactive).is_ok()
+                        });
+                        {
+                            let counts = vifast_plat_riscv64::obj::layer().counts();
+                            let mut w = PlatformWriter(platform);
+                            let _ = writeln!(
+                                w,
+                                "# pager: fault_killed={} kernel_alive=1 slot={} tcb={} execs={} objects={} caps={} mappings={} halt_exit={}",
+                                killed as u8,
+                                idx,
+                                tcb,
+                                svc.execs,
+                                counts.objects,
+                                counts.caps,
+                                counts.mappings,
+                                PAGER_FAULT_EXIT
+                            );
+                        }
+                        if !killed {
+                            fail(
+                                platform,
+                                "pager: khong ket lieu duoc TCB loi (fault_ep/trang thai)",
+                            );
+                        }
+                        shell_code = Some(PAGER_FAULT_EXIT);
+                        continue;
+                    }
+                    fail(platform, "u-mode fault trong pha shell")
+                }
                 // **`KT-471`** — shell bị **cắt lượt** (cạn budget): bình thường, vòng sau chạy
                 // tiếp; đây là nhánh chứng minh tiến trình `loop {}` không treo được OS.
                 Some(Stop::Preempt) => {}
@@ -1309,6 +1447,26 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                     net_exit.map(|code| code as i64).unwrap_or(-1),
                     net_device as u8,
                     net_task.is_some() as u8
+                );
+            }
+            #[cfg(any(feature = "product-fs", feature = "product-net"))]
+            {
+                let mut w = PlatformWriter(platform);
+                // **`KT-474b`** — bằng chứng **đo** của đường ngắt thật ở vòng chạy chính:
+                // `irq_wakes` > 0 ⇔ có driver U-mode được đánh thức **bởi ngắt thật** (không
+                // phải bằng vòng poll); `driver_irq` = số `IrqHandler` còn sống (bind thành công).
+                let (handlers, row) = crate::proc_irq::first_handler();
+                let _ = writeln!(
+                    w,
+                    "# irq drivers: windows={} irq_wakes={} deadlines={} handlers={} line={} delivered={} acked={} enabled={}",
+                    dev_irq.windows,
+                    dev_irq.wakes,
+                    dev_irq.deadlines,
+                    handlers,
+                    row.line,
+                    row.delivered,
+                    row.acked,
+                    u8::from(row.enabled)
                 );
             }
             #[cfg(feature = "product-fs")]

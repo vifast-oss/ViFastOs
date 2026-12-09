@@ -77,6 +77,9 @@ pub const SELF_VSPACE: usize = 35;
 pub const RAM_UNTYPED_SLOT: usize = 36;
 /// Ô cap `IrqControl` (`BootCapLayout.irq_ctrl`).
 pub const IRQ_CTRL_SLOT: usize = 37;
+/// **`KT-474b`** — ô cap `Notification` của đường ngắt `virtio-net` (rig cấp; ô **43** sau ba ô
+/// nháp `Retype` `40..=42` — xem `FS_NTFN_SLOT` của `proc_fs_srv`).
+pub const NETSRV_NTFN_SLOT: usize = 43;
 /// Ô cap `Frame` 2 MiB ECAM (`BootCapLayout.pci_ecam`).
 pub const PCI_ECAM_SLOT: usize = 38;
 /// Ô cap `Untyped` Device leaf BAR (`BootCapLayout.pci_mmio`).
@@ -209,6 +212,18 @@ pub fn build(
     let irq_cap = m.root_cap(irq_obj);
     m.put_cap(cnode, IRQ_CTRL_SLOT, irq_cap)
         .expect("KT-421c: cap irq_ctrl");
+    // **`KT-474b`** (Đợt 3b `D2-323`) — `Notification` **duy nhất** của đường ngắt `virtio-net`:
+    // `IrqHandler.SetNotification` bind 1:1 rồi `Notification.Wait` thay cho vòng `Yield`/poll
+    // `used->idx`. Ô **43** — sau ô nháp `40..=42` mà chương trình `netsrv_qemu` dùng cho
+    // `Retype` (cùng ràng buộc `KT-474`). Ca âm `net-no-irq`: **không** cấp (fail-closed).
+    #[cfg(not(feature = "net-no-irq"))]
+    {
+        let ntfn = m
+            .retype(us, ObjType::Notification, 0, 0)
+            .expect("KT-474b: retype notification netsrv");
+        m.put_cap(cnode, NETSRV_NTFN_SLOT, ntfn)
+            .expect("KT-474b: cap notification netsrv");
+    }
     let ecam = m
         .add_boot_frame(pci::ECAM_BASE, 21)
         .expect("KT-421c: add_boot_frame ECAM 2 MiB");

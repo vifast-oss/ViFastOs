@@ -114,9 +114,9 @@ use vifast_rt::{entry, BumpAlloc};
 use vifast_user_abi::mmio::MmioRegion;
 use vifast_user_abi::static_slot::StaticSlot;
 use vifast_user_abi::{
-    info, info_caps, info_label, info_length, note_received, put, read_received_caps, set_recv_window,
-    set_send_caps, syscall7, yield_now, MAX_CAPS, SYS_CALL, SYS_NB_RECV, SYS_NB_SEND, SYS_RECV,
-    SYS_SEND, SYS_YIELD,
+    info, info_caps, info_label, info_length, note_received, put, read_received_caps, recv,
+    set_recv_window, set_send_caps, syscall7, yield_now, MAX_CAPS, SYS_CALL, SYS_NB_RECV,
+    SYS_NB_SEND, SYS_RECV, SYS_SEND, SYS_YIELD,
 };
 
 /// `#[global_allocator]` — `vifast-rt` (`--cfg rt_alloc`); phần `unsafe` của `GlobalAlloc` nằm ở
@@ -211,6 +211,120 @@ const SLOT_IOSPACE: u64 = 42;
 /// **`KT-456`** — IOVA map arena DMA khi ảnh có `virtio-iommu` thật. **Khác PA** (RAM QEMU bắt
 /// đầu `0x8000_0000`): DMA đi qua bảng IOVA của `virtio-iommu`, không phải trùng PA.
 const DMA_IOVA: u64 = 0x2000_0000;
+
+/// **`KT-474b`** (Đợt 3b `D2-323`) — ô cap `Notification` **do rig** `proc_fs_srv` cấp
+/// (`FS_NTFN_SLOT`): kênh **duy nhất** `IrqHandler` báo ngắt `virtio-blk` tới driver. Ca âm
+/// `blk-no-irq` **không** cấp ⇒ `SetNotification` trả `SlotEmpty 8` (fail-closed, rơi về poll).
+#[allow(dead_code)]
+const NTFN_SLOT: u64 = 48;
+/// Byte `Interrupt Pin` của config space PCI (PCI Local Bus 3.0 §6.2.2): `1..=4` = INTx A..D.
+#[allow(dead_code)]
+const CFG_INTERRUPT_PIN: u8 = 0x3D;
+/// Trần số ngắt xử lý trước khi bỏ (thiết bị bắn liên tục **không** giữ tiến trình vô hạn).
+const IRQ_MAX: u32 = 4096;
+
+/// **`KT-474b`** — **nguồn chờ** của một request `virtio-blk` khi ảnh có **ngắt thật**: cài
+/// [`vifast_blksrv::IrqWait`] bằng `Notification.Wait` (`recv(NTFN_SLOT)`).
+///
+/// `wakes` > 0 ⇔ driver **thật sự** được đánh thức bởi ngắt; `timeouts` > 0 ⇔ kernel đã gửi
+/// **deadline timer notification** (`badge = 0`) khi hết cửa sổ mà mất ngắt — driver khi đó rơi về
+/// poll có trần (không treo).
+/// **`KT-474b`** — bộ đếm **đo được** của đường ngắt khối (in ở dòng `# blk: irq_wakes=…`):
+/// `WAKE` = số lần `Notification.Wait` thức dậy bởi **ngắt thật** (`badge != 0`); `TIMEOUTS` = số
+/// lần kernel gửi **deadline timer notification** (`badge = 0`); `ACKS` = số `Ack` (unmask);
+/// `ISR_HITS` = số lần đọc `ISR` thấy bit nguồn (thiết bị báo thật).
+#[allow(dead_code)]
+static WAKE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[allow(dead_code)]
+static TIMEOUTS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[allow(dead_code)]
+static ACKS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[allow(dead_code)]
+static ISR_HITS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// **`KT-474b`** — mã lỗi **đầu tiên** của `IrqHandler.Ack` (0 = chưa lỗi lần nào). Có mặt để ca
+/// hỏng in được **mã ABI** thay vì "ack=0" câm.
+#[allow(dead_code)]
+static ACK_ERR: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+
+#[allow(dead_code)] // ảnh không `--cfg blk_irq` không dùng (Mission giữ đường poll)
+struct BlkWake {
+    /// **`KT-474b`** — tay nắm invocation (`Ack` = unmask line sau khi đã đọc ISR).
+    inv: SysInvoke,
+    /// Ô cap `IrqHandler` do `GetLine` cấp (`Ack`/`Clear` gọi trên nó).
+    handler: u64,
+}
+
+#[allow(dead_code)] // xem `BlkWake`
+impl vifast_blksrv::IrqWait for BlkWake {
+    fn wait(&mut self) {
+        // `Notification.Wait` thật: TCB chặn (`BlockedOnNotification`) tới khi kernel
+        // `irq_deliver` → `notification_signal`; payload `(word, badge)` do core giao.
+        let r = recv(NTFN_SLOT, REPLY_NONE);
+        if r[0] != 0 || r[4] == 0 {
+            // `badge = 0` **không thể** là ngắt thật (`irq_deliver` giao `1 << line`, line ≥ 1):
+            // đây là **deadline timer notification** của kernel (`proc_irq::deadline_signal`) —
+            // driver rơi về poll có trần thay vì treo.
+            TIMEOUTS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            return;
+        }
+        WAKE.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// **`KT-474b`** — bind line ngắt của `virtio-blk`: đọc `Interrupt Pin` từ config space thật,
+/// đổi sang line PLIC theo `interrupt-map` của QEMU `virt` ([`vifast_blksrv::intx_line`]), rồi
+/// `IrqControl.GetLine` + `IrqHandler.SetNotification` ([`NTFN_SLOT`]).
+///
+/// Kernel bật line ở PLIC **trong cùng invocation** `SetNotification` (`KT-419-fix`) — bind
+/// **không** tự bật nguồn dữ liệu. Lỗi **có tên** từng bước: ca âm "không bind được ⇒ không bật
+/// line, không nuốt ngắt, vẫn đọc được bằng poll".
+#[allow(dead_code)] // xem `BlkWake`
+fn bind_blk_irq(
+    inv: &mut SysInvoke,
+    dev: u8,
+    pin: u8,
+) -> Result<(u16, u8, u64), (&'static str, u64)> {
+    use vifast_abi::{IRQCONTROL_GETLINE, IRQHANDLER_SETNOTIFICATION};
+    let Some(line) = vifast_blksrv::intx_line(dev, pin) else {
+        return Err(("interrupt_pin", u64::from(pin)));
+    };
+    let handler = match inv.invoke(
+        u64::from(IRQ_CTRL),
+        IRQCONTROL_GETLINE,
+        [u64::from(line), 0, 0, 0],
+    ) {
+        Ok((_, slot)) => slot,
+        Err(code) => return Err(("get_line", code)),
+    };
+    match inv.invoke(handler, IRQHANDLER_SETNOTIFICATION, [NTFN_SLOT, 0, 0, 0]) {
+        Ok(_) => Ok((line, pin, handler)),
+        Err(code) => Err(("set_notification", code)),
+    }
+}
+
+#[allow(dead_code)] // xem `BlkWake`
+impl BlkWake {
+    /// **`KT-474b`** — kết thúc một thao tác: đọc (xoá) `ISR` của thiết bị **rồi** `Ack` (unmask).
+    ///
+    /// Thứ tự **bắt buộc** với PLIC level-triggered: `Ack` trước khi đọc ISR ⇒ nguồn INTx còn mức
+    /// cao ⇒ PLIC báo lại ngay (bão ngắt) — đúng bài học `KT-474` của `virtio-input`.
+    fn finish(&mut self, dev: &mut Blksrv) {
+        if dev.read_isr() != 0 {
+            ISR_HITS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        }
+        match self.inv.invoke(self.handler, vifast_abi::IRQHANDLER_ACK, [0; 4]) {
+            Ok(_) => {
+                ACKS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            }
+            Err(code) => {
+                if ACK_ERR.load(core::sync::atomic::Ordering::Relaxed) == 0 {
+                    ACK_ERR.store(code as u32, core::sync::atomic::Ordering::Relaxed);
+                }
+            }
+        }
+    }
+}
 
 /// VA (root index 1 của Sv39) **ngoài** mọi segment/stack/IPC buffer của loader.
 const ECAM_VA: u64 = 0x5000_0000;
@@ -363,6 +477,10 @@ fn yield_cpu() {
 /// `blk.vidl` trên [`Blksrv`]: đúng 4 thao tác của [`SectorDevice`] (`capacity/read/write/flush`).
 struct BlkVol {
     dev: Blksrv,
+    /// **`KT-474b`** — `Some` ⇔ đã bind ngắt `virtio-blk`: mỗi thao tác **chặn** trên
+    /// `Notification` thay vì quay vòng `used->idx`, rồi đọc ISR + `Ack` (unmask). `None` ⇒
+    /// **đường poll cũ** (`[SPIN_LIMIT]` vòng) — ca âm `blk-no-irq` và thiết bị không INTx.
+    irq_wait: Option<BlkWake>,
 }
 
 impl SectorDevice for BlkVol {
@@ -371,15 +489,36 @@ impl SectorDevice for BlkVol {
     }
 
     fn read_sector(&mut self, lba: u32, out: &mut [u8; SECTOR_BYTES]) -> Result<(), DiskError> {
-        self.dev.read_sector(lba, out).map_err(|_| DiskError::Io)
+        match self.irq_wait.as_mut() {
+            Some(irq_wait) => {
+                let r = self.dev.read_sector_wait(irq_wait, lba, out);
+                irq_wait.finish(&mut self.dev);
+                r.map_err(|_| DiskError::Io)
+            }
+            None => self.dev.read_sector(lba, out).map_err(|_| DiskError::Io),
+        }
     }
 
     fn write_sector(&mut self, lba: u32, data: &[u8; SECTOR_BYTES]) -> Result<(), DiskError> {
-        self.dev.write_sector(lba, data).map_err(|_| DiskError::Io)
+        match self.irq_wait.as_mut() {
+            Some(irq_wait) => {
+                let r = self.dev.write_sector_wait(irq_wait, lba, data);
+                irq_wait.finish(&mut self.dev);
+                r.map_err(|_| DiskError::Io)
+            }
+            None => self.dev.write_sector(lba, data).map_err(|_| DiskError::Io),
+        }
     }
 
     fn flush(&mut self) -> Result<(), DiskError> {
-        self.dev.flush().map_err(|_| DiskError::Io)
+        match self.irq_wait.as_mut() {
+            Some(irq_wait) => {
+                let r = self.dev.flush_wait(irq_wait);
+                irq_wait.finish(&mut self.dev);
+                r.map_err(|_| DiskError::Io)
+            }
+            None => self.dev.flush().map_err(|_| DiskError::Io),
+        }
     }
 }
 
@@ -1204,6 +1343,16 @@ fn rt_main() {
             vifast_user_abi::exit(0);
         }
     };
+    // **`KT-474b`** — đọc `Interrupt Pin` của **config space thật** NGAY (ECAM sắp bị gỡ): line
+    // PLIC của INTx phải suy từ đây, không đoán hằng (`KT-474` đã kiểm bảng swizzle QEMU `virt`).
+    let report = dev.report();
+    #[cfg(blk_irq)]
+    let irq_pin = match vifast_pcidrv::scan::Bdf::new(report.bus, report.dev, report.func) {
+        Some(bdf) => vifast_blksrv::interrupt_pin(&ecam, bdf),
+        // Không dựng được BDF (bus/dev/func sai) ⇒ `0` = "không dùng INTx" ⇒ bind **thất bại có
+        // tên** ở `bind_blk_irq` (`interrupt_pin`) rồi rơi về poll — fail-closed, không đoán line.
+        None => 0,
+    };
     // (3b) **`KT-429`** — **gỡ mapping ECAM**: 2 MiB ECAM chỉ dùng để **quét PCI một lần** ở trên
     //      (`Blksrv::new_mapped` đã lấy xong BDF/BAR); giữ mapping này ăn **một ô
     //      `MAX_MAPPINGS` toàn máy** suốt phiên, mà trần 64 là hằng cứng — `Tcb.Exec` của ảnh
@@ -1218,7 +1367,6 @@ fn rt_main() {
         0,
         0,
     );
-    let report = dev.report();
     let sectors = dev.capacity_sectors();
     ev_line!(
         "blk",
@@ -1296,7 +1444,39 @@ fn rt_main() {
 
     // (5) Volume: format nếu superblock chưa hợp lệ (boot đầu), rồi mount. `SectorDisk` của
     //     `vifast-fssrv` là cầu `SectorDevice` → `BlockDev` (một nguồn với host test).
-    let mut disk = SectorDisk::new(BlkVol { dev });
+    // **`KT-474b`** (Đợt 3b `D2-323`) — **đường ngắt thật** của `virtio-blk`: `GetLine` →
+    // `SetNotification` → mỗi request `Notification.Wait` (thay poll `used->idx`). Bind **trước**
+    // mount ⇒ mọi thao tác FS (kể cả `flush()` trong mỗi `commit()`) đi qua ngắt. Ca âm
+    // `blk-no-irq`/thiết bị không INTx ⇒ `# blk: irq none …` rồi **poll có trần** (fail-closed:
+    // không bật line, không nuốt ngắt, vẫn đọc được).
+    #[cfg(blk_irq)]
+    let irq_wait = match bind_blk_irq(&mut inv, report.dev, irq_pin) {
+        Ok((line, pin, handler)) => {
+            ev_line!(
+                "blk",
+                "irq line={} pin={} handler={} bound=1 mode=notification",
+                line,
+                pin,
+                handler
+            );
+            Some(BlkWake {
+                inv: SysInvoke,
+                handler,
+            })
+        }
+        Err((stage, code)) => {
+            ev_line!("blk", "irq none stage={} code={} mode=poll", stage, code);
+            None
+        }
+    };
+    /// **`KT-474b`** — ảnh không bật `--cfg blk_irq` (Mission `product-all`) **không** bind ngắt:
+    /// giữ nguyên đường poll cũ từng byte (`D2-323`: tính năng của ảnh khác không đổi ảnh xanh).
+    #[cfg(not(blk_irq))]
+    let irq_wait: Option<BlkWake> = None;
+    let mut disk = SectorDisk::new(BlkVol {
+        dev,
+        irq_wait,
+    });
     // Superblock của FS v3/v4 nằm ở **block 1** (`VF04` magic — `ktest_vblk` cũ đọc `lba1_magic`).
     let mut probe = [0u8; vifast_fs::BLOCK_SIZE];
     let formatted = match vifast_fs::BlockDev::read(&mut disk, 1, &mut probe) {
@@ -1328,6 +1508,20 @@ fn rt_main() {
         formatted as u8,
         used,
         total
+    );
+    // **`KT-474b`** — phép đo **A/B** của đường ngắt khối, in ngay sau mount (mọi thao tác I/O của
+    // mount đã đi qua đường này): `irq_wakes` > 0 ⇔ driver được đánh thức **bởi ngắt thật**;
+    // `polls` = số vòng quay `used->idx` vô ích (đường poll cũ: hàng nghìn; đường ngắt: ~0).
+    #[cfg(blk_irq)]
+    ev_line!(
+        "blk",
+        "irq_wakes={} irq_timeouts={} acks={} isr_hits={} polls={} ack_err={}",
+        WAKE.load(core::sync::atomic::Ordering::Relaxed),
+        TIMEOUTS.load(core::sync::atomic::Ordering::Relaxed),
+        ACKS.load(core::sync::atomic::Ordering::Relaxed),
+        ISR_HITS.load(core::sync::atomic::Ordering::Relaxed),
+        vifast_blksrv::total_polls(),
+        ACK_ERR.load(core::sync::atomic::Ordering::Relaxed)
     );
     ev_line!(
         "fs",
