@@ -14,7 +14,7 @@ Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đ�
 > Log máy (`.log`, `meta.txt`) và tên thư mục `nightly-YYYYMMDD-HHMMSS` giữ **UTC** nguyên bản (bằng chứng máy, không đổi).
 > Khung `D2-256`: Cao điểm 1 **10:00–13:00**, khe thấp điểm trưa **13:00–15:00**, Cao điểm 2 **15:00–19:00**,
 > thấp điểm chính **19:00–10:00 (+1)**, biên an toàn **09:50** & **14:50** JST.
-HEAD          : **`0b9fc81a`** — **TOÀN BỘ QUEUE DONE** (485/485): GĐ 5 Core thật + GĐ 6 (`KT-458` aarch64, `KT-461` UEFI, `KT-460` x86_64 CR3+IPC) + `KT-475b` M3′. T2 **88/88**.
+HEAD          : **`977b9495`** — **QUEUE 485/485 DONE**; Mức D-Core PASS (`@977b9495`): L1-full 1418 s, Miri 1803 s, mutants 41/41 3434 s; chờ 10:00 chạy `nightly --all`.
 PUSH          : đồng bộ `origin/main` (tag `archive/journal-pre-kt425` đã push).
 KẾ HOẠCH      : **8 TASK CUỐI TOÀN LỘ TRÌNH (`D2-323`, 100 % PRE-APPROVED, 0 GitHub Actions, 0 nới ngưỡng, uỷ quyền Lead tự chốt `DONE`)**:
                 - **🎉 ĐÃ KHÉP 100 %**: Đại tu (`80/80`), Hậu-Đại-tu (`21/21`), GĐ 4 (`8/8`), **GĐ 4.5 (`7/7` — `v2/` = 0, Miri 4,1×, Mức D đầy đủ `VBREV kt134-v6` PASS)**, GĐ 5 Đợt 1 (`KT-455`/`469`/`470`/`476`), Đợt 2 (`KT-471`/`472`/`454`), Đợt 3a (`KT-474` IRQ thật + `KT-473` p1 TLB shootdown IPI `-smp 2/4`).
@@ -25,11 +25,11 @@ KẾ HOẠCH      : **8 TASK CUỐI TOÀN LỘ TRÌNH (`D2-323`, 100 % PRE-APPRO
                 - **2️⃣ GĐ 5 Đợt 3b Chốt Core (`19:00 JST+`, 2 slot `0 %` chồng tệp → 1 lượt Mức D đầy đủ `nightly --all`)**:
                   · **`KT-475`** (`BootInfo`/DTB động + `General` cấp phát động từ RAM `-m 128M/256M/512M`, giữ `StaticStore == 181.424 B`) ∥ **`KT-474b`** (mở rộng IRQ thật `Notification::Wait` sang `blksrv`/`netsrv` + UART RX cắt > 90 % busy-poll + nối `proc_pager.rs` vào `product-general`).
                 - **3️⃣ GĐ 6 Đa kiến trúc & Phần cứng (3 task cuối, nối tự động sau `KT-475` + `KT-474b`)**: **`KT-458`** (`a64` `namesrv` EL0) ∥ **`KT-461`** (UEFI 64-bit Long Mode `e_entry` OVMF) → **`KT-460`** (`x64` 2c `ipc2c.rs` + Mức D đầy đủ).
-CỔNG          : **T2 88/88 `@0b9fc81a`**; `product-general` 18/18, `product-riscv64` 75/75 (rev-gate ACCEPT), `run-x86_64` 47/47, `run-aarch64` 40/40, UEFI `--all-cases` xanh; **Mức D**: `nightly --core` đêm nay + `nightly --soak` 10:00.
+CỔNG          : **T2 88/88 `@0b9fc81a`**; **Mức D-Core PASS `@977b9495`** (L1-full 1418 s, Miri 1803 s, mutants 41/41 3434 s, RC=0); `product-general` 18/18, `product-riscv64` 75/75 ACCEPT, `run-x86_64` 47/47, `run-aarch64` 40/40, UEFI xanh; **10:00 JST: `nightly --all`** = Mức D đầy đủ.
 KIẾN TRÚC     : (1) **5 tầng + Lõi Kép + Bố cục gốc phẳng**: `StaticStore` `181.424 B` (Mission) + `UntypedStore` `635.088 B` (General), `v2/` = 0 tệp, **0 GitHub Actions**;
                 (2) **Đích `D2-323`**: vá gốc `OS_ROOT` đưa Mức D-Core về `~70 phút` + hoàn tất 4 mảnh Core cuối (`KT-473a`, `KT-456`, `KT-475`, `KT-474b`) đạt **100 % Production Core Ready** → khép 3 task GĐ 6.
 TASK          : **485 task** — **DONE (485 task)** / **0 READY** / **0 BLOCKED**; **0 REVIEW**.
-ĐANG CHẠY    : Mức D-Core (`nightly --core`) trên cây cuối; 10:00 JST chạy `nightly --soak` ghép Mức D đầy đủ.
+ĐANG CHẠY    : Chờ 10:00 JST chạy `nightly --all` (Mức D đầy đủ) trên cây `977b9495` — QUEUE đã đóng 485/485.
 MÁY (sim)     : `size_of::<Machine<StaticStore, TestObserver>>()` = **181.424 B** (`PARTS=32`, `scalars=311`, `padding=1`, dư **3.408 B** dưới trần KT-312 `184.832 B` / pin D2-84 `196.608 B`); `Machine<UntypedStore, NoopObserver>` = **635.088 B** ≤ `655.360 B` (`GENERAL_MAX_MAPPINGS=256`, `GENERAL_MAX_UNTYPEDS=16`, `HartSched` `1025` ô).
 CHẠY NẶNG     : **Mức D-Core** tốc độ mới (`./bin/vifast nightly --core` + T2, ~70 phút sau `KT-476b`) hẹn **Cao điểm 2 Thứ 4 (`15:00–19:00 JST`)** chốt Đợt 3c (`STATUS.md` xanh `PASS`); **Mức D đầy đủ** (`--all` có Soak 4 profile) chạy ở mốc chốt Core (`KT-475`+`KT-474b`) và chốt GĐ 6 (`KT-460`).
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===

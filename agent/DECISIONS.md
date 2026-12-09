@@ -922,3 +922,9 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
   3. **Bằng chứng cổng trên cây cuối `@0b9fc81a`**: **T2 88/88**; `product-general` **18/18**; `product-riscv64` **75/75** (rev-gate **ACCEPT**); `run-x86_64` **47/47**; `run-aarch64` **40/40**; `boot/uefi-x86_64/run.sh --all-cases` xanh.
   4. **Tổng kho**: **485 task = 485 `DONE`**, 0 READY/BLOCKED/REVIEW — lần đầu **toàn bộ QUEUE đóng**.
   5. **Mức D**: `nightly --core` chạy đêm nay trên cây này; **10:00 JST** `nightly --soak`, ghép theo `AGENTS §6.3` = **Mức D đầy đủ**.
+
+- **D2-333** **Agent 0 — Mức D-Core PASS trên cây cuối; QUEUE đóng 485/485; chờ 10:00 chạy `nightly --all` (Mức D đầy đủ)** (2026-12-10 03:30 JST):
+  1. **`nightly --core` PASS** (`RC=0`, `HEAD=977b9495 dirty=0`, thư mục bằng chứng `target-task/nightly/nightly-20261209-163008-977b9495/`): **L1-full 1418 s** (400.000 seed × smp 1/2/4/8), **Miri 1803 s**, **đột biến 3434 s — 41/41 KILLED** (`--jobs 1`); tổng ≈ 6655 s.
+  2. **Toàn bộ QUEUE `DONE`**: 485 task, 0 READY/BLOCKED/REVIEW — Giai đoạn 5 (Core thật: SMP, IOMMU, IRQ thật, BootInfo/DTB, M3′) và Giai đoạn 6 (aarch64 namesrv EL0, UEFI x86_64 long mode, x86_64 CR3+IPC) hoàn tất.
+  3. **Bằng chứng cổng trên cây `@0b9fc81a`/`@977b9495`** (docs-only sau `0b9fc81a`): T2 **88/88**; `product-general` **18/18**; `product-riscv64` **75/75** (ACCEPT); `run-x86_64` **47/47**; `run-aarch64` **40/40**; UEFI `--all-cases` xanh.
+  4. **Next**: **10:00 JST** chạy **`nightly --all`** (L1-full + Miri + mutants + soak 3 arch) = **Mức D đầy đủ** duy nhất trên cây này; nếu PASS thì GĐ 5+6 được chứng nhận nghiệm thu.
