@@ -46,6 +46,13 @@ const PROGRAMS: &[Program<'_>] = &[
     // **4 MiB** (`0x7040_0000` → `0x7080_0000`): đủ chỗ cho cả segment mọc thêm của probe lẫn
     // stack một trang của `hi` (`0x7080_F000..0x7081_0000`), tất cả trong cùng cửa sổ user.
     Program::new("hi.rs", "hi.elf", 0).at(0x7080_0000),
+    // **KT-460** (`D2-318`, mốc **2c** parity x86_64) — **hai** tiến trình CPL3 độc lập nạp vào
+    // **hai** `VSpace`/`CR3` nhưng liên kết ở **cùng** một VA (`0x7010_0000`) — đây chính là
+    // phép đo "cùng VA, khác PA". Vùng chọn `0x7010_0000` (trong `USER_WINDOW_BASE..END`,
+    // `0x7000_0000..0x7800_0000`) cùng cụm 2 MiB với IPC buffer `0x7000_9000` của shim ⇒ mỗi
+    // `VSpace` chỉ cần **một** PT cho cả chương trình, stack và buffer (tiết kiệm frame arena).
+    Program::new("ipc2c_client.rs", "ipc2c_client.elf", 0).at(0x7010_0000),
+    Program::new("ipc2c_server.rs", "ipc2c_server.elf", 0).at(0x7010_0000),
 ];
 
 /// Mẫu linker script của arch này (phần khác nhau giữa 3 arch nằm gọn ở đây).

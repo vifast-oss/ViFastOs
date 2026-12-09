@@ -365,6 +365,13 @@ pub extern "C" fn exc_dispatch(
     // Nhánh này **không** in `# exc:` (giữ nguyên bất biến đếm `# exc:` của runner) và **không**
     // resume mù: `CR2`/`cs` phải khớp đúng kỳ vọng, lệch ⇒ `halt` có chẩn đoán.
     if vec == VEC_PF {
+        // **KT-460** — `#PF` **có hợp đồng** của pha ipc2c (mốc 2c): server đọc `CROSS_VA` —
+        // VA **chỉ** map trong `VSpace` của client ⇒ fault thật (`P=0`, `U=1`). Hook kiểm
+        // `CR2`/`cs`/tiến trình + điểm resume đọc từ **PA** của IPC buffer; `None` ⇒ rơi xuống
+        // nhánh chung (`# exc:` + halt) — **không** resume mù.
+        if let Some(resume) = crate::ipc2c::on_user_fault(asm::read_cr2(), err, rip, cs) {
+            return FrameReturn::resume(resume);
+        }
         let expect_cr2 = EXPECT_CR2.load(Ordering::Relaxed);
         if expect_cr2 != 0 {
             let now_cr2 = asm::read_cr2();

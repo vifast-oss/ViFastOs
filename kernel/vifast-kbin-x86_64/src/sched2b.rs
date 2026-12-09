@@ -755,7 +755,10 @@ fn finish(console: &mut Console) -> ! {
         u8::from(all),
     );
     crate::check(console, TAP_NO, "umode: run2b tcb + shell resume", all);
-    crate::bootchain::run(console)
+    // **KT-460** (`D2-318`, mốc 2c) — sau TAP 46 của mốc 2b, chạy pha **hai tiến trình CPL3**
+    // (`ipc2c.rs`: `CR3` thật + IPC `Call`/`Recv`/`Reply` + cap `Endpoint` truyền qua IPC); pha
+    // ấy phát TAP 47 rồi **mới** trả chuỗi boot về `bootchain::run` — máy không halt ở đây.
+    crate::ipc2c::run(console)
 }
 
 const _: () = assert!(RUN_ARENA_BYTES >= OBJ_TCB_BYTES);

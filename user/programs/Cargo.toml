@@ -96,6 +96,19 @@ path = "ipc_client.rs"
 name = "ipc_server"
 path = "ipc_server.rs"
 
+# **`KT-460`** (`D2-318`, mốc **2c** parity `x86_64`) — hai tiến trình CPL3 độc lập trao đổi
+# `Call`/`Recv`/`Reply` trên **hai** `VSpace`/`CR3` (cùng VA, PA khác), truyền **cap `Endpoint`
+# thật** qua IPC buffer và có ca âm **đọc chéo VA chưa map** ⇒ `#PF` fail-closed. Chỉ
+# `kernel/vifast-kbin-x86_64/build.rs` liên kết hai tệp này (cùng VA `0x7010_0000`); aarch64 giữ
+# `ipc_client`/`ipc_server` của `KT-453` — **không** đổi hành vi arch khác.
+[[bin]]
+name = "ipc2c_client"
+path = "ipc2c_client.rs"
+
+[[bin]]
+name = "ipc2c_server"
+path = "ipc2c_server.rs"
+
 # `--cfg` riêng của từng ảnh do `build.rs` cấp (`shell_fs`, `shell_net`, `shell_exec`,
 # `product_net`, `rt_alloc`, `mut_*`). Khai báo để `clippy -D warnings` không báo
 # `unexpected_cfgs`; bước `step_user_workspace` của `v2 check` bật đúng bộ cờ của **ảnh sản

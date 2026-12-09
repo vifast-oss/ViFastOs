@@ -712,7 +712,8 @@ fn prepare_and_run(console: &mut Console, fresh: bool) -> ! {
         SHELL_STACK_TOP,
         buf_shell,
     );
-    let (vs_proc, loaded_proc) = load_task(
+    #[allow(unused_mut)] // `ktest`: `ipc2c::prepare` map thêm vào `VSpace` này (mốc 2c).
+    let (mut vs_proc, loaded_proc) = load_task(
         console,
         &mut arena,
         PROCSRV_ELF,
@@ -722,6 +723,29 @@ fn prepare_and_run(console: &mut Console, fresh: bool) -> ! {
     );
     let shell_root = vs_shell.root();
     let proc_root = vs_proc.root();
+
+    // **`KT-460`** (`D2-318`, mốc **2c**) — nạp **cùng VA** `0x7010_0000` hai chương trình ipc2c
+    // vào **hai** `VSpace` **đã có** của pha shell (mỗi bên đã có PT 2 MiB cho vùng
+    // `0x7000_0000` nhờ ELF+buffer của chính nó) + trang riêng `CROSS_VA` chỉ ở shell. Nhờ vậy
+    // pha cuối chỉ tốn **frame dữ liệu** (5), **0** frame bảng trang — ngân sách arena còn
+    // `coresmp` 4 + `dispatch` 4 + `tlbshoot` 1. Chỉ ảnh **kiểm** mới có mô-đun `ipc2c`.
+    #[cfg(feature = "ktest")]
+    {
+        let prepared = crate::ipc2c::prepare(
+            console,
+            &mut vs_shell,
+            &mut vs_proc,
+            loaded_shell,
+            loaded_proc,
+            SHELL_STACK_TOP,
+            PROCSRV_STACK_TOP,
+            buf_shell,
+            buf_procsrv,
+        );
+        if !prepared {
+            let _ = writeln!(console, "# ipc2c: prepare fail stage=shellpath ok=0");
+        }
+    }
 
     // ---- 2) Ring KT-69 cho shell. Script có **pid thật** của `victim` ⇒ dựng rig trước.
     let untyped = {

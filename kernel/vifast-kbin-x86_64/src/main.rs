@@ -151,6 +151,10 @@ mod dispatch; // KT-413c: `Machine::dispatch(hart)` trên TCB thật (TAP 22..25
 #[cfg(feature = "ktest")]
 mod elfprobe;
 #[cfg(feature = "ktest")]
+mod ipc2c; // KT-460: mốc 2c — 2 tiến trình CPL3, CR3 thật + IPC Call/Recv/Reply — TAP 47.
+#[cfg(feature = "ktest")]
+mod ipc2c_load; // KT-460: tái dùng frame shell/procsrv + ghi lá bảng trang (tách để tệp chính ≤ R1).
+#[cfg(feature = "ktest")]
 mod lock_report; // KT-336a: khoá MCS bọc IRQ (TAP 34).
 /// **`KT-420f`** — năm cap hạ tầng PCI (ô `35..39`) cho cspace shell: `self_vspace`,
 /// `ram_untyped` (arena thật 16 KiB, cửa sổ PA căn 2 MiB), `irq_ctrl`, `pci_ecam` (**gốc đọc từ
@@ -218,9 +222,13 @@ pub const HALT_LINE: &str = "# viFastOs x86_64: halt";
 /// **KT-459** (`D2-318`) thêm **một** ca: `umode: run2b tcb + shell resume` — TAP **46** (TCB +
 /// CSpace **riêng** cho `run <tên>` + vòng lập lịch [`sched2b`] để shell **CPL3** sống lại
 /// **không nạp lại trang**, `pages_reloaded=0`; ca âm hết bộ nhớ `NotEnoughMemory` có tên).
-/// `TAP_TESTS` = **46**; runner (`run-x86_64.sh`) và `hardening-max.sh` đếm cùng số này
+/// **KT-460** (`D2-318`) thêm **một** ca: `umode: ipc2c 2 procs cr3 + call/recv/reply` — TAP
+/// **47** (hai tiến trình CPL3 trên **hai** `VSpace`/`CR3`, cùng VA nhưng PA khác, IPC
+/// `Call`/`Recv`/`Reply` + cap `Endpoint` thật truyền qua IPC + ca âm đọc chéo `#PF`
+/// fail-closed; xem [`ipc2c`]).
+/// `TAP_TESTS` = **47**; runner (`run-x86_64.sh`) và `hardening-max.sh` đếm cùng số này
 /// (`lib/tap-parity.sh` khoá chéo `soak == run == kbin`).
-pub const TAP_TESTS: usize = 46;
+pub const TAP_TESTS: usize = 47;
 
 /// `IA32_EFER` mà `_start` bật: `LME` (bit 8) | `NXE` (bit 11).
 ///

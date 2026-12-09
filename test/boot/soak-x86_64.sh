@@ -19,7 +19,7 @@
 #   - D2-08: ảnh sản phẩm KHÔNG chứa chuỗi `ktest` (kiểm trước khi soak, như `run.sh`).
 #
 # Bất biến của MỖI boot (fail-closed, không nới):
-#   1. đúng 1 `TAP version 13`; đúng 1 `1..46`; đúng **46** dòng `ok N - `, đủ số 1..46,
+#   1. đúng 1 `TAP version 13`; đúng 1 `1..47`; đúng **47** dòng `ok N - `, đủ số 1..47,
 #      **không** dòng `not ok` nào (KT-261 7 ca exception + KT-266 4 ca APIC/timer + KT-270 3 ca
 #      U-mode + KT-274 3 ca PCI/net + KT-278 4 ca SMP + KT-286 2 ca preemption + KT-304 1 ca tác
 #      vụ ring 3 + KT-310 1 ca **nhiều hart** + KT-288 2 ca virtio-blk + KT-316 1 ca khoá COM1 +
@@ -30,7 +30,10 @@
 #      (`D2-296`) thêm TAP **44** ELF probe CPL3 ⇒ **44**; **KT-452** (`D2-314`) thêm TAP **45**
 #      `umode: ramdisk run` (bảng **hai** chương trình + `run <tên>`) ⇒ **45**; **KT-459**
 #      (`D2-318`) thêm TAP **46** `umode: run2b tcb + shell resume` (TCB/CSpace riêng + shell CPL3
-#      sống lại, `pages_reloaded=0`) ⇒ **46**);
+#      sống lại, `pages_reloaded=0`); **KT-460** (`D2-318`, mốc 2c) thêm TAP **47**
+#      `umode: ipc2c 2 procs cr3 + call/recv/reply` (hai tiến trình CPL3 trên hai `CR3`, cùng VA
+#      `0x7010_0000` khác PA, IPC `Call`/`Recv`/`Reply` + cap `Endpoint` thật, ca âm `#PF` đọc chéo
+#      fail-closed, **0** frame arena thêm) ⇒ **47**);
 #   2. đúng 1 `# viFastOs x86_64: boot ok` (marker **nguyên văn**, in sau khi mọi TAP xanh);
 #   3. đúng 1 `# conf image: build=<16 hex> text=<len>`, build/text **khớp ELF** (D2-80);
 #   4. **KT-261** — đúng **6** dòng `# exc: vec=… err=… rip=… cs=0x8 rflags=…`: `#BP` 3/err 0,
@@ -153,11 +156,13 @@ QEMU_MIN_MINOR=2
 TIMEOUT_DS=200 # 20 s/boot (D2-72 Q10), đơn vị 0,1 s
 P_NUM=5        # p = 0,5 % = 5/1000 — K5' chốt N = 600 (D2-149) ⇒ n ≥ 3/p = 600 (D2-24)
 P_DEN=1000
-TAP_TESTS=46   # **KT-452** (`D2-314`, mốc 2a parity x86_64) — 44 + 1: TAP **45**
+TAP_TESTS=47   # **KT-452** (`D2-314`, mốc 2a parity x86_64) — 44 + 1: TAP **45**
                # `umode: ramdisk run` (bảng tĩnh **hai** chương trình `{tên, bytes}` trong ảnh +
                # lệnh `run <tên>` chạy CPL3 rồi **quay lại** chuỗi kiểm sau `Exit`; ca âm tên lạ
                # `err=NoSuchProgram`). **KT-459** (`D2-318`) thêm TAP **46** (`umode: run2b tcb +
-               # shell resume`, mốc 2b) ⇒ 46. (`vifast-kbin-x86_64/src/main.rs::TAP_TESTS` = `46` với
+               # shell resume`, mốc 2b). **KT-460** (`D2-318`, mốc 2c) thêm TAP **47** (`umode:
+               # ipc2c 2 procs cr3 + call/recv/reply`) ⇒ 47.
+               # (`vifast-kbin-x86_64/src/main.rs::TAP_TESTS` = `47` với
                # soak **không** bật `gpu`) và `EXPECT_TESTS` của `run-x86_64.sh`; số này bị
                # `lib/tap-parity.sh` khoá chéo `soak==run==kbin` nên **không** phải nguồn thứ hai.
                # Lịch sử: KT-341b dừng ở 47 (2 ca procsrv 46/47) suốt Peak 2 nên soak ĐỎ vì lệch
@@ -680,7 +685,8 @@ check_boot_log() {
         'ok 43 - smep/smap: bat va ca am' \
         'ok 44 - umode: elf exec (DebugPutStr+Clock+Exit)' \
         'ok 45 - umode: ramdisk run' \
-        'ok 46 - umode: run2b tcb + shell resume'; do
+        'ok 46 - umode: run2b tcb + shell resume' \
+        'ok 47 - umode: ipc2c 2 procs cr3 + call/recv/reply'; do
         n="$(grep -Fxc "$line" "$log" || true)"
         [ "${n:-0}" -eq 1 ] || {
             echo "# dòng '$line' xuất hiện ${n:-0} lần, cần đúng 1"
@@ -794,7 +800,7 @@ selftest() {
     good="$tmp/good.log"
     cat >"$good" <<'EOF'
 TAP version 13
-1..46
+1..47
 # conf image: build=0123456789abcdef text=135168
 # viFastOs x86_64: long mode cr0=0x0000000080000011 cr4=0x0000000000000020 cr3=0x0000000000116000 efer=0x0000000000000d00 lma=1
 # viFastOs x86_64: boot eax=0x00000000 ebx=0x00001580 pvh_magic=0x336ec578 pvh_ok=1
@@ -982,6 +988,7 @@ ok 45 - umode: ramdisk run
 # sched: done tasks=2 run=Done shell=Done chain=1 tap45=1 tap46_ready=1 distinct=1 enters=1 pages_reloaded=0 ok=1
 # run2b: done tasks=2 run_tcb=63 core_tcb=25 distinct=1 shell_tcb=25 enters=1 pages_reloaded=0 frames_used=61 frames_total=80 ok=1
 ok 46 - umode: run2b tcb + shell resume
+ok 47 - umode: ipc2c 2 procs cr3 + call/recv/reply
 # viFastOs x86_64: boot ok
 # viFastOs x86_64: halt
 EOF
@@ -1021,7 +1028,7 @@ EOF
     # Mỗi ca âm: biến đổi log tốt rồi đòi bộ đọc **ĐỎ**.
     #
     # **KT-464 (D2-320 mục 4)** — **drain song song**. Vì sao: mỗi ca âm gọi `check_boot_log` =
-    # gần 200 lệnh `grep`/`sed` (46 dòng `ok`, mọi bất biến, mọi dòng `# exc:`…); 78 ca × ~200
+    # gần 200 lệnh `grep`/`sed` (47 dòng `ok`, mọi bất biến, mọi dòng `# exc:`…); 78 ca × ~200
     # tiến trình ⇒ đo được **90 s** wall nhưng chỉ ~28 s CPU, phần lớn là **fork/exec** trên 1
     # nhân. Cả 78 ca là **độc lập** (mỗi ca một bản sao log riêng, `check_boot_log` chỉ đọc) nên
     # chạy song song `V2_SOAK_SELFTEST_JOBS` (mặc định 8) là **cùng 78 ca, cùng bất biến, cùng
@@ -1357,7 +1364,7 @@ SH
     neg "thiếu dòng '# timer: lapic-window ' (D2-257)" "$tmp/ba.log"
 
     # **KT-408e** (D2-263) — ba ca âm cho TAP 43..45 + SMEP/SMAP (`KT-413`/`KT-418`). Chỉ đếm số
-    # dòng `ok` là **không đủ**: ảnh in lặp ca cũ vẫn đủ 46 dòng. Mất bằng chứng SMEP/SMAP, hoặc
+    # dòng `ok` là **không đủ**: ảnh in lặp ca cũ vẫn đủ 47 dòng. Mất bằng chứng SMEP/SMAP, hoặc
     # `hardened=0` ("CPU có mà chưa bật"), hoặc sai nhãn TAP 44 ⇒ soak phải ĐỎ.
     grep -v -F '# smep/smap: ' "$good" >"$tmp/bb.log" || true
     neg "thiếu dòng '# smep/smap: ' (không có bằng chứng SMEP/SMAP)" "$tmp/bb.log"
@@ -1382,6 +1389,10 @@ SH
     sed 's/^ok 46 - umode: run2b tcb + shell resume$/ok 46 - umode: run2b nhan-khac/' \
         "$good" >"$tmp/bg.log" || true
     neg "TAP 46 sai nhãn (không phải 'umode: run2b tcb + shell resume')" "$tmp/bg.log"
+
+    sed 's/^ok 47 - umode: ipc2c 2 procs cr3 + call\/recv\/reply$/ok 47 - umode: ipc2c nhan-khac/' \
+        "$good" >"$tmp/bh.log" || true
+    neg "TAP 47 sai nhãn (không phải 'umode: ipc2c 2 procs cr3 + call/recv/reply')" "$tmp/bh.log"
 
     # mốc **trước** drain: đã đo xong phần biến đổi log (tuần tự).
     _t_mut="$(( $(_selftest_now_ms) - _t_mut ))"
