@@ -391,6 +391,12 @@ pub trait VmTableOps: Copy + Debug + Sized + 'static {
 
     /// Số slot mapping.
     fn vm_mappings(&self) -> usize;
+    /// **`KT-475b`** (`D2-329`, M3') — đặt **biên mapping đang dùng thật** (suy từ RAM khả dụng
+    /// lúc boot) mà không đổi trần `MAP` của kiểu. Mặc định là **no-op**: bảng hằng của Mission
+    /// (`VmTables`) giữ nguyên biên `MAP`; chỉ `CappedVm` của mô hình General thu cửa sổ.
+    fn vm_set_mapping_cap(&mut self, slots: usize) {
+        let _ = slots;
+    }
     /// Mapping thứ `i` (`None` ngoài biên).
     fn vm_mapping(&self, i: usize) -> Option<VmMapping>;
     /// Ghi mapping thứ `i`.

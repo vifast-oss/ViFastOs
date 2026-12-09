@@ -41,8 +41,9 @@ net = []
 exec = ["user"]
 
 # **`KT-449`** (`D2-314`) — **profile `ViFastOs-General`** của ảnh riscv64: `core_bridge` đặt
-# `Machine<UntypedStore, NoopObserver>` (`GENERAL_MAX_MAPPINGS = 256`, `GENERAL_MAX_UNTYPEDS = 16`,
-# ≤ `GENERAL_MODEL_BUDGET = 655.360 B`) vào **NOLOAD `.corespace`** thay `Machine<StaticStore>`.
+# `Machine<UntypedStore, NoopObserver>` (M3': biên bảng **suy từ RAM** — trần `4.096 mappings`,
+# `128 endpoints`; ≤ `GENERAL_MODEL_BUDGET = 786.432 B`) vào **NOLOAD `.corespace`** thay
+# `Machine<StaticStore>`.
 # Ảnh **không** bật feature giữ nguyên `StaticStore` **0 byte đổi** (D2-314); Mission **không** nới
 # `MAX_*`. Không kéo `ktest` (tổ hợp `ktest` + `profile-general` bị `compile_error!` ở `lib.rs`).
 profile-general = []
