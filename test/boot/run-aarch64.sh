@@ -4,13 +4,42 @@
 #   - **sản phẩm** (build **không** feature): `strings` phải **0 harness marker** (danh sách
 #     `PRODUCT_HARNESS_MARKERS`), boot tới marker + halt + `# conf image:` khớp ELF, và log sản
 #     phẩm **phải bị** bộ kiểm TAP từ chối (nếu không, "bộ kiểm sản phẩm" là dấu cao su);
-#   - **ktest** (`--features ktest`): giữ **nguyên** TAP 35 + 24 ca âm cũ, cộng ca âm **(y)** của
-#     hộp thư IPI, cộng **KT-338b** — TAP **36..41** (`vifast-core::Machine` + IPC từ EL0 qua
-#     `svc #0`) và ca âm **(z)** "thiếu dòng `# core ipc:`", cộng **KT-339** — TAP **42..44**
-#     (`procsrv`/`shell`/`echo` **cùng nguồn Rust** chạy EL0 trên aarch64, IPC buffer 8 MR) và
-#     ca âm **(aa)** "thiếu dòng `# k5 echo:`" ⇒ TAP 36..44 (9 test), 27 ca âm. **`KT-458`** (mốc 3
-#     parity aarch64) thêm TAP **39** (`namesrv` U-mode thật) + **2 ca âm** (nhãn TAP 39 sai;
-#     cap client mất `RIGHT_GRANT`) ⇒ **39 TAP**, **29 ca âm**.
+#   - **ktest** (`--features ktest`): tổng **39 TAP** (`TAP_TESTS` trong `main.rs`, khoá bằng
+#     `assert!(TAP_TESTS == 39)` ở `coretest.rs`; `EXPECT_TESTS` mặc định 39 ở dưới). Danh sách
+#     đúng 1..39 theo thứ tự phát thật (`ok N - …` của ảnh; đối chiếu fixture `1..39` trong
+#     `soak-aarch64.sh --selftest`):
+#       1 `pl011: init sequence applied` · 2 `vector: 16 slots, VBAR_EL1 installed` ·
+#       3 `brk #0: ec=0x3c, elr matches instruction` · 4 `mmu: SCTLR_EL1.M=1 after ISB` ·
+#       5 `mmu: identity marker + non-identity probe VA` (**KT-249**)
+#       6 `high: PC at high VA, translate matches PA` · 7 `physmap: read PA via physmap
+#       window` (**KT-253**) · 8 `vspace: map Frame 4 KiB + walk + activate + read` ·
+#       9 `vspace: read after unmap faults with FaultKind::Vm` (**KT-254**)
+#       10 `smp: hart 1 online` · 11 `smp: ipi 0->1` · 12 `smp: all harts report` (**KT-259**)
+#       13 `tlbi: hart 1 sees unmap` · 14 `tlbi: ack from all harts` · 15 `smp: 4 harts
+#       online` (**KT-262**) · 16 `umode: el0 entered` · 17 `umode: svc handled` ·
+#       18 `umode: returned to el0` (**KT-269**)
+#       19 `wx: text RX (write faults), data RW` (**KT-277**; mốc xoá ca DMA cũ: **KT-423f**)
+#       20 `core: Machine linked in image, pin + invariants` · 21 `core: Tcb.Configure
+#       priority from EL0` · 22 `ipc: el0 send 8 MR -> endpoint recv (MR4..MR7 buffer)` ·
+#       23 `core: Configure rights=3, vspace=14 rollback (no panic)` ·
+#       24 `core: Tcb.Suspend(Defer) safe point + Resume entry` ·
+#       25 `lock: DAIF.I masked in critical section, restored after` (**KT-338b**)
+#       26 `k5: procsrv serves 2 requests from EL0 (svc #0)` ·
+#       27 `k5: shell prompt + help/echo + clean exit from EL0` ·
+#       28 `k5: echo EL0 reads/writes IPC buffer (length + content)` (**KT-339**)
+#       29 `shell: procsrv serves WAIT from EL0 (product path)` ·
+#       30 `shell: product path help/echo/ps/exit over PL011 (0 marker)` (**KT-339a**)
+#       31 `smp harts bootinfo` · 32 `smp 4 hart preemptive` · 33 `smp published rule`
+#       (**KT-412**, bộ ca SMP dùng chung) · 34 `pan: el1 khong doc trang el0` (**KT-418**)
+#       35 `umode: elf exec (DebugPutStr+Clock+Exit)` (**KT-432a**) ·
+#       36 `umode: ramdisk run` (**KT-432c**) · 37 `umode: shell resume after run` (**KT-443**) ·
+#       38 `umode: ipc two procs` (**KT-453**) · 39 `ns: register lookup cap + ipc` (**KT-458**)
+#     Số TAP **chỉ tăng**, không đổi số của TAP cũ (xem khối chú thích `EXPECT_TESTS` ở dưới;
+#     các mốc 35..39 ghi ở đó) — **ngoại lệ lịch sử đánh số lại**: `KT-421c`/`KT-423f` xoá các
+#     ca virtio cũ trong kernel (kèm ca DMA cũ từng là TAP 23, `wxprobe.rs`), nên các số hiệu cũ
+#     như `36..44`/`47..49` không còn áp dụng cho ảnh hiện tại 1..39. **30 ca âm** (đếm bằng số
+#     lần `cases` tăng trong `selftest_negative`), gồm ca âm **(y)** hộp thư IPI, **(z)**=KT-338b
+#     "thiếu dòng `# core ipc:`" và **(aa)**=KT-339 "thiếu dòng `# k5 echo:`".
 # Cộng **hộp thư IPI bitmask dùng chung** (D2-244 tầng 1): dòng `# ipi: mailbox posted=… coalesced=…
 # sent=… drained=… empty=0 sgi=0 target=1` là bằng chứng **máy kiểm** rằng SGI của aarch64 đã đi
 # qua `vifast_plat_common::ipi::IpiMailbox` (thay vì chỉ đếm IPI).
@@ -47,34 +76,24 @@
 # ĐỎ; cộng **hai ca âm (ee)/(ff) của KT-432c** — thiếu dòng `# umode: ramdisk run name=nosuch
 # ok=0 err=NoSuchProgram` (ca âm tên lạ **không** còn mã lỗi có tên) và thiếu dòng
 # `# umode: ramdisk run name=hi …` (chương trình **thứ hai** không chạy) đều phải ĐỎ
-# (**24 ca âm**). Nhờ vậy
+# (mốc **24 ca âm** tại KT-305; tổng hiện tại **30 ca âm** — đếm `cases` trong
+# `selftest_negative`). Nhờ vậy
 # mỗi lần chạy runner vừa
 # chứng minh ảnh boot sạch, vừa chứng minh bộ kiểm **không phải dấu cao su** — không có đường
 # "PASS giả".
 #
 # Biến môi trường (dùng cho ca âm và cho đo lại):
 #   EXPECT_MARKER   dòng marker phải xuất hiện đúng 1 lần (mặc định `# viFastOs aarch64: boot ok`)
-#   EXPECT_TESTS    số ca TAP (mặc định 36 — KT-253 thêm 2 ca nửa cao/physmap, KT-254 thêm 2 ca
-#                   VSpace/fault, KT-259 thêm 3 ca SMP: hart 1 online, IPI 0->1, cả hai hart báo,
-#                   KT-262 thêm 3 ca TLBI/smp 4, KT-269 thêm 3 ca U-mode: EL0 vào được, `svc`
-#                   được xử lý, EL0 chạy tiếp sau `svc` rồi `Exit`, **KT-273 thêm 3 ca PCI/blk**:
-#                   `pci: ecam`, `pci: virtio-blk found`, `blk: sector0`, **KT-275 thêm 4 ca
-#                   mạng**: `net: device`, `net: dhcp`, `net: arp`, `net: ping`, **KT-277 thêm 2
-#                   ca**: `wx: text RX (write faults), data RW`, `dma: cache maintenance
-#                   before/after DMA`, **KT-279 thêm 3 ca GPU**, **KT-283 thêm 2 ca bàn phím**,
-#                   **KT-289 thêm 3 ca TCP/DNS**: `net: tcp connect`, `net: tcp data`, `net: dns`)
+#   EXPECT_TESTS    số ca TAP (**mặc định 39** — xem danh sách TAP 1..39 ở đầu tệp; các mốc cũ
+#                   36/23 ở đây đã lỗi thời và bị thay bằng danh sách đó)
 # cộng **hai ca âm của KT-277** — thiếu dòng `# wx:` (W^X) và thiếu dòng `# dma:` (cache
 # maintenance) đều phải ĐỎ (14 ca âm). Nhờ vậy mỗi lần chạy runner vừa chứng minh ảnh boot sạch,
 # vừa chứng minh bộ kiểm **không phải dấu cao su** — không có đường "PASS giả".
 #
 # Biến môi trường (dùng cho ca âm và cho đo lại):
 #   EXPECT_MARKER   dòng marker phải xuất hiện đúng 1 lần (mặc định `# viFastOs aarch64: boot ok`)
-#   EXPECT_TESTS    số ca TAP (mặc định 23 — KT-253 thêm 2 ca nửa cao/physmap, KT-254 thêm 2 ca
-#                   VSpace/fault, KT-259 thêm 3 ca SMP: hart 1 online, IPI 0->1, cả hai hart báo,
-#                   KT-262 thêm 3 ca TLBI/smp 4, KT-269 thêm 3 ca U-mode: EL0 vào được, `svc`
-#                   được xử lý, EL0 chạy tiếp sau `svc` rồi `Exit`, **KT-273 thêm 3 ca PCI/blk**:
-#                   `pci: ecam`, `pci: virtio-blk found`, `blk: sector0`, **KT-277 thêm 2 ca**:
-#                   `wx: text RX (write faults), data RW`, `dma: cache maintenance before/after DMA`)
+#   EXPECT_TESTS    số ca TAP (**mặc định 39** — một bản sao cũ ghi 23 đã bị xoá; nguồn đúng là
+#                   `EXPECT_TESTS="${EXPECT_TESTS:-39}"` ở dưới + danh sách TAP ở đầu tệp)
 #   EXPECT_TEXT_VMA VMA của `.text` (mặc định 0x40080000)
 #   KT_LOGDIR       thư mục log (mọi runner); KT250_LOGDIR riêng tệp này.
 #                   Mặc định: $V2_RUN_TMP (nếu có) hoặc $TMPDIR/k4-aarch64.<pid>
@@ -175,7 +194,8 @@
 # Cộng **hai ca âm** cho hai dòng `# net: tcp`/`# net: dns` (thiếu dòng ⇒ ĐỎ) — **19 ca âm**;
 # **KT-294** thêm **hai** ca âm nữa (cả hai lần thử timeout; `attempts=3`) — **21 ca âm**;
 # **KT-302** thêm **hai** ca âm nữa (`buses=16`; `ecam_block_ok=0`) — **23 ca âm**;
-# **KT-305** thêm **một** ca âm nữa (`blocks_split=0`) — **24 ca âm**.
+# **KT-305** thêm **một** ca âm nữa (`blocks_split=0`) — **24 ca âm** (mốc KT-305;
+# tổng hiện tại **30 ca âm**).
 #
 # **KT-302**: ECAM 256 MiB map bằng **block descriptor 2 MiB ở mức 2** (128 block trong **một**
 # bảng mức 2 ⇒ 2 frame) thay vì 128 bảng mức 3 (129 frame — vượt arena 44 frame + trần I7).
@@ -212,7 +232,8 @@ IMAGE="$IMG_DIR/vifast-kbin-aarch64"
 # **KT-338c** (D2-08) — **hai** ảnh từ **một** crate, khác feature (cùng khuôn `run-x86_64.sh`
 # của KT-340a):
 #   - ảnh **sản phẩm** `$PRODUCT_IMAGE`: build **không** feature `ktest` ⇒ 0 harness marker;
-#   - ảnh **kiểm** `$KTEST_IMAGE`: build `--features ktest` ⇒ TAP 36 (KT-432c thêm ca ramdisk).
+#   - ảnh **kiểm** `$KTEST_IMAGE`: build `--features ktest` ⇒ 39 TAP (ca 36 `umode: ramdisk run`
+#     do KT-432c thêm; tổng hiện tại vẫn là 39 — `TAP_TESTS`/`EXPECT_TESTS`).
 # Runner build **cả hai**, giữ bản sao trong `$LOGDIR` để ảnh kiểm không đè ảnh sản phẩm; mọi
 # phép kiểm TAP bên dưới chạy trên ảnh kiểm (đúng nghĩa "ảnh test không nằm trong ảnh sản phẩm").
 # Dòng halt của ảnh **sản phẩm** (in sau marker, trước PSCI `SYSTEM_OFF`).
@@ -245,10 +266,11 @@ if [ "${1:-}" = "--print-logdir" ]; then
     exit 0
 fi
 EXPECT_MARKER="${EXPECT_MARKER:-# viFastOs aarch64: boot ok}"
-# **KT-412** (`D2-259` mục 6) — ảnh kiểm thêm **3 TAP SMP dùng chung** (47..49: số hart từ
-# `BootInfo` qua `Machine::set_harts(n)` + `PerHartState` mỗi hart · 4 hart preemptive qua timer,
-# 0 double-pick/0 starvation · luật đọc `published` §4.16 luật 3) ⇒ 46 → **49 TAP**. Cùng **một**
-# hàm `vifast_ktest::smp_suite::run` mà ảnh `riscv64` gọi (chỉ khác số TAP đầu).
+# **KT-412** (`D2-259` mục 6) — ảnh kiểm thêm **3 TAP SMP dùng chung** (31..33 trên ảnh này: số
+# hart từ `BootInfo` qua `Machine::set_harts(n)` + `PerHartState` mỗi hart · 4 hart preemptive
+# qua timer, 0 double-pick/0 starvation · luật đọc `published` §4.16 luật 3). Cùng **một** hàm
+# `vifast_ktest::smp_suite::run` mà ảnh `riscv64` gọi (chỉ khác số TAP đầu; ở đó bộ ca này nằm
+# ở cuối — các số cuối ảnh đó **không** áp dụng cho ảnh aarch64).
 # **KT-432a** (`D2-296`, mốc 1) — ảnh kiểm thêm **1 TAP** (35: `umode: elf exec
 # (DebugPutStr+Clock+Exit)` — một ELF U-mode nhúng được nạp vào VSpace user, chạy ở EL0, gọi ba
 # syscall; `src/elfprobe.rs`) ⇒ 34 → **35 TAP**. Số TAP **chỉ tăng**, không đổi số của TAP cũ.
@@ -775,8 +797,8 @@ check_elfprobe() {
 #       `dispatch`, không tin lời EL0), `clock1` > 0 và `clock2` ≥ `clock1`, `tcb=Inactive` (kernel
 #       đọc `Machine`) — tức đã **quay lại pshell** sau `Exit`.
 #
-# TAP 36 vẫn có thể `ok` nếu ảnh tự khai — bốn nhóm dòng này (kernel đọc `dispatch`/`Machine`) là
-# thứ không được thiếu.
+# Ca ramdisk (TAP 36 trong danh sách 1..39) vẫn có thể `ok` nếu ảnh tự khai — bốn nhóm dòng này
+# (kernel đọc `dispatch`/`Machine`) là thứ không được thiếu.
 check_ramdisk() {
     local log="$1" bad=0 n line puts clock1 clock2
     n="$(grep -cE '^# umode: ramdisk table ' "$log" || true)"
@@ -1741,7 +1763,7 @@ check_wx() {
 
 # ---------------------------------------------------------------- kiểm TAP của một log
 # ---------------------------------------------------------------- kiểm dòng `# core:` (KT-338b)
-# Bốn nhóm bằng chứng **máy kiểm** của pha core (ngoài 6 TAP 36..41):
+# Bốn nhóm bằng chứng **máy kiểm** của pha core (ngoài 6 TAP 20..25 của KT-338b):
 #
 #   `# core: addr=0x… size=<n> pin=196608 in_image=1 harts=<1..4> objects=<n> caps=<n> healthy=1`
 #       `size` (từ `size_of::<Machine>()`) phải ≤ pin D2-84 **và** `in_image=1` — static trong
@@ -1754,7 +1776,7 @@ check_wx() {
 #   `# core suspend: switched=1 state=Inactive resume_entry=0x… resume_ok=1 exit=0 deferred=1`
 #       ca (d): `Suspend(Defer)` treo ở **điểm an toàn**, `Resume` giao đúng điểm vào, EL0 thoát 0.
 #   `# core lock: … irq_before=1 irq_inside=0 irq_after=1 acquired=<n> overlap=0 in_cs=0 ok=1`
-#       TAP 41: `DAIF.I` tắt trong vùng găng và **khôi phục** sau khi nhả.
+#       TAP 25: `DAIF.I` tắt trong vùng găng và **khôi phục** sau khi nhả.
 check_core() {
     local log="$1" bad=0 n line size pin
     line="$(grep -E '^# core: addr=0x[0-9a-f]+ size=[0-9]+ pin=[0-9]+ in_image=1 harts=[0-9]+ objects=[0-9]+ caps=[0-9]+ healthy=1$' "$log" || true)"
@@ -1792,27 +1814,27 @@ check_core() {
         bad=1
     }
     grep -qE '^# core lock: irq_before=1 irq_inside=0 irq_after=1 acquired=[1-9][0-9]* overlap=0 in_cs=0 ok=1$' "$log" || {
-        echo "# thiếu/bẩn dòng '# core lock:' (TAP 41: DAIF.I tắt trong vùng găng, khôi phục sau)"
+        echo "# thiếu/bẩn dòng '# core lock:' (TAP 25: DAIF.I tắt trong vùng găng, khôi phục sau)"
         bad=1
     }
     return "$bad"
 }
 
 # ---------------------------------------------------------------- kiểm dòng `# k5` (KT-339)
-# Bốn nhóm bằng chứng **máy kiểm** của K3.5 trên aarch64 (ngoài 3 TAP 42..44):
+# Bốn nhóm bằng chứng **máy kiểm** của K3.5 trên aarch64 (ngoài 3 TAP 26..28 của KT-339):
 #
 #   `# k5 load: procsrv=0x71000000+4p entry=0x… shell=0x71200000+3p … echo=0x71400000+3p …`
 #       ba ELF **cùng nguồn** Rust được nạp vào VSpace thật; VA liên kết đúng ba mốc (2 MiB apart).
 #   `# k5 proc: up=1 wait_pid=42 wait_code=65535 kill_pid=43 kill_code=0 reply_wait=1 reply_kill=1
 #       yields=<n> timeout=0 takeover=1 … state=Inactive`
-#       TAP 42: procsrv phục vụ **hai** yêu cầu; mã trả lời `wait` là `0xFFFF` (chưa ai exit) do
+#       TAP 26: procsrv phục vụ **hai** yêu cầu; mã trả lời `wait` là `0xFFFF` (chưa ai exit) do
 #       **kernel** đọc từ message, không phải chuỗi chương trình in.
 #   `# k5 shell: exit=0 state=Inactive transcript=0xf puts=<n> events_help=<n> events_echo=<n>`
-#       TAP 43: shell in prompt + `help`/`echo` (qua ring KT-69 kernel bơm) rồi `Exit(0)`;
+#       TAP 27: shell in prompt + `help`/`echo` (qua ring KT-69 kernel bơm) rồi `Exit(0)`;
 #       `transcript` = bốn mốc `shell>`, `# shell: help cmds=`, `# shell: echo `, `# shell: exit
 #       code=` do **kernel** băm từ đúng các lần `DebugPutStr` (không tin lời U-mode).
 #   `# k5 echo: exit=0 state=Inactive len=8 reg0=0xe0a0 reg3=0xe0a3 buf0=0x… prefill0=0xe100 …`
-#       TAP 44: echo đọc MR4..MR7 từ IPC buffer, ghi lại theo mask, gửi message 8 MR; kernel đọc
+#       TAP 28: echo đọc MR4..MR7 từ IPC buffer, ghi lại theo mask, gửi message 8 MR; kernel đọc
 #       lại **từ buffer của TCB nhận** + đọc thẳng trang — độ dài + nội dung phải khớp.
 check_k5() {
     local log="$1" bad=0
@@ -1821,15 +1843,15 @@ check_k5() {
         bad=1
     }
     grep -qE '^# k5 proc: up=1 wait_pid=66 wait_code=65535 kill_pid=67 kill_code=0 reply_wait=1 reply_kill=1 yields=[1-9][0-9]* timeout=0 takeover=1 root=[0-9]+ state=Inactive$' "$log" || {
-        echo "# thiếu/bẩn dòng '# k5 proc:' (TAP 42: 2 yêu cầu, 2 trả lời)"
+        echo "# thiếu/bẩn dòng '# k5 proc:' (TAP 26: 2 yêu cầu, 2 trả lời)"
         bad=1
     }
     grep -qE '^# k5 shell: exit=0 state=Inactive transcript=0xf puts=[1-9][0-9]* events_help=[0-9]+ events_echo=[0-9]+$' "$log" || {
-        echo "# thiếu/bẩn dòng '# k5 shell:' (TAP 43: prompt + help/echo + exit 0, transcript=0xf)"
+        echo "# thiếu/bẩn dòng '# k5 shell:' (TAP 27: prompt + help/echo + exit 0, transcript=0xf)"
         bad=1
     }
     grep -qE '^# k5 echo: exit=0 state=Inactive len=8 reg0=0xe0a0 reg3=0xe0a3 buf0=0xff0000e1ff buf3=0xff0000e1fc got0=0xff0000e1ff got3=0xff0000e1fc prefill0=0xe100 mask=0xff000000ff$' "$log" || {
-        echo "# thiếu/bẩn dòng '# k5 echo:' (TAP 44: IPC buffer 8 MR, độ dài + nội dung)"
+        echo "# thiếu/bẩn dòng '# k5 echo:' (TAP 28: IPC buffer 8 MR, độ dài + nội dung)"
         bad=1
     }
     grep -qx '# k5 core: invariants=1' "$log" || {
@@ -2175,7 +2197,7 @@ selftest_negative() {
     fi
 
     # (z) **KT-338b** — thiếu dòng `# core ipc:` của pha core (IPC từ EL0 không chạy, hoặc ảnh
-    # không in bằng chứng): 6 TAP 36..41 có thể vẫn `ok` nếu chỉ tin chương trình EL0 ⇒ phải ĐỎ.
+    # không in bằng chứng): 6 TAP 20..25 có thể vẫn `ok` nếu chỉ tin chương trình EL0 ⇒ phải ĐỎ.
     n=$((n + 1))
     cases=$((cases + 1))
     grep -vF '# core ipc: send_err=' "$good" >"$tmp/z.log" 2>/dev/null || true
@@ -2186,7 +2208,7 @@ selftest_negative() {
         echo "ok $n - ca âm (z): thiếu dòng '# core ipc:' ⇒ ĐỎ ($(head -1 "$tmp/z.out"))"
     fi
 
-    # (aa) **KT-339** — thiếu dòng `# k5 echo:` của pha K3.5: TAP 42..44 vẫn có thể `ok` nếu chỉ
+    # (aa) **KT-339** — thiếu dòng `# k5 echo:` của pha K3.5: TAP 26..28 vẫn có thể `ok` nếu chỉ
     # tin lời chương trình; bằng chứng IPC buffer của kernel là chỗ **không** được thiếu.
     n=$((n + 1))
     cases=$((cases + 1))
@@ -2199,7 +2221,7 @@ selftest_negative() {
     fi
 
     # (ab) **KT-419c** — thiếu dòng `# irq:` (cầu nối GIC SPI không chạy hoặc ảnh không in bằng
-    # chứng): TAP 36..41 vẫn `ok` nếu chỉ tin lời EL0 ⇒ phải ĐỎ ở đây. Bằng chứng, **không** TAP.
+    # chứng): TAP 20..25 vẫn `ok` nếu chỉ tin lời EL0 ⇒ phải ĐỎ ở đây. Bằng chứng, **không** TAP.
     n=$((n + 1))
     cases=$((cases + 1))
     grep -vF '# irq: arch=aarch64 ' "$good" >"$tmp/ab.log" 2>/dev/null || true
@@ -2274,7 +2296,8 @@ selftest_negative() {
     fi
 
     # (ee) **`KT-432c`** (`D2-309`, mốc 2a) — xoá dòng ca âm **có tên** của lệnh `run <tên>`:
-    # `check_log` vẫn thấy plan `1..36` + đủ 36 dòng `ok` (ảnh tự khai TAP 36), nhưng phép kiểm
+    # `check_log` vẫn thấy plan `1..39` + đủ 39 dòng `ok` (kể cả ca ramdisk TAP 36 tự khai),
+    # nhưng phép kiểm
     # "tên lạ ⇒ `err=NoSuchProgram`, không PANIC" **không** còn bằng chứng ⇒ phải ĐỎ. Ca này
     # chứng minh `check_ramdisk` không phải "dấu cao su" ở đúng nhóm ca âm của mốc 2a.
     n=$((n + 1))
@@ -2295,7 +2318,8 @@ selftest_negative() {
     fi
 
     # (ff) **`KT-432c`** — xoá dòng **kết quả** của chương trình thứ hai (`# umode: ramdisk run
-    # name=hi … exit=0 … ok=1`): TAP 36 vẫn `ok` theo lời ảnh, nhưng **không** còn bằng chứng
+    # name=hi … exit=0 … ok=1`): ca ramdisk (TAP 36) vẫn `ok` theo lời ảnh, nhưng **không** còn
+    # bằng chứng
     # kernel-side rằng `hi` đã chạy ở EL0 rồi thoát sạch ⇒ phải ĐỎ. Đây là ca âm đóng đúng lỗ
     # "chương trình thứ hai không chạy mà TAP vẫn xanh".
     n=$((n + 1))
