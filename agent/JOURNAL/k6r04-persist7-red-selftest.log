@@ -1,0 +1,33 @@
+ok 1 - selftest: bộ bằng chứng 'tốt' dựng tay ⇒ XANH
+ok 2 - selftest: transcript TAP 'tốt' ⇒ XANH
+ok 3 - selftest: đột biến 'xoa_mount_a' bị từ chối đúng lý do
+ok 4 - selftest: đột biến 'cat_bytes_sai' bị từ chối đúng lý do
+ok 5 - selftest: đột biến 'cat_first_hellx' bị từ chối đúng lý do
+ok 6 - selftest: đột biến 'xoa_host_get' bị từ chối đúng lý do
+ok 7 - selftest: đột biến 'xoa_host_fsck' bị từ chối đúng lý do
+ok 8 - selftest: đột biến 'payload_hellx' bị từ chối đúng lý do
+ok 9 - selftest: đột biến 'sync_loi' bị từ chối đúng lý do
+ok 10 - selftest: đột biến 'panic_b' bị từ chối đúng lý do
+ok 11 - selftest: đột biến 'xoa_cat_b' bị từ chối đúng lý do
+ok 12 - selftest: đột biến 'xoa_mount_b' bị từ chối đúng lý do
+ok 13 - selftest: đột biến 'fsck_ban' bị từ chối đúng lý do
+ok 14 - selftest: đột biến TAP 'thieu_tap_cuoi' bị từ chối đúng lý do
+ok 15 - selftest: đột biến TAP 'xoa_ok_9' bị từ chối đúng lý do
+ok 16 - selftest: đột biến TAP 'them_not_ok' bị từ chối đúng lý do
+ok 17 - selftest: bộ bằng chứng 'bảy pha' dựng tay ⇒ XANH
+ok 18 - selftest: 'bảy pha' đúng 63 phép kiểm (TAP_TESTS chốt)
+ok 19 - selftest: đột biến 'bảy pha/thieu_log_b3' bị từ chối đúng lý do
+ok 20 - selftest: đột biến 'bảy pha/thieu_host_b1' bị từ chối đúng lý do
+ok 21 - selftest: đột biến 'bảy pha/host_fsck_loi_b4' bị từ chối đúng lý do
+ok 22 - selftest: đột biến 'bảy pha/doc_sai_b5' bị từ chối đúng lý do
+ok 23 - selftest: đột biến 'bảy pha/get_sai_b5' bị từ chối đúng lý do
+ok 24 - selftest: đột biến 'bảy pha/cat_thieu_b6' bị từ chối đúng lý do
+ok 25 - selftest: đột biến 'bảy pha/rename_get_sai_b6' bị từ chối đúng lý do
+ok 26 - selftest: đột biến 'bảy pha/mat_du_lieu_cu_b7' bị từ chối đúng lý do
+ok 27 - selftest: đột biến 'bảy pha/action_thieu_b2' bị từ chối đúng lý do
+ok 28 - selftest: đột biến 'bảy pha/panic_b4' bị từ chối đúng lý do
+ok 29 - selftest: đột biến 'bảy pha/negative_co_mat_b8' bị từ chối đúng lý do
+ok 30 - selftest: đột biến 'bảy pha/summary_pid_trung' bị từ chối đúng lý do
+
+# persist-umode --red-selftest: 30 kiểm, 0 lỗi
+exit=0
