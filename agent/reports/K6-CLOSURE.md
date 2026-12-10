@@ -1,6 +1,6 @@
 # K6 — VĂN BẢN ĐÓNG (chính thức)
 
-> CẢNH BÁO (2026-12-10): chứng nhận gắn ảnh `a0287e4b`/cây `f4d1dd5f`, KHÔNG có hiệu lực trên HEAD; xem `K6-EVIDENCE-CURRENT.md`.
+> CẢNH BÁO (2026-12-10): chứng nhận gắn ảnh `a0287e4b`/cây `f4d1dd5f`, KHÔNG có hiệu lực trên HEAD; xem `../JOURNAL/K6-EVIDENCE-CURRENT.md`.
 
 **Quyết định**: Agent 0, ngày 2026-11-18 — **Q1 = (B)**, **Q2 = (A)**.
 **Trạng thái**: **K6 ĐẠT**, gắn với ảnh phát hành `a0287e4b…`.

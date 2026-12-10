@@ -421,7 +421,7 @@ step_nightly_evidence() {
         step_py "$V2_ROOT/tools/check-nightly-evidence.py" --root "$REPO_ROOT"
 }
 
-# **`K6R-03` (`KT-693`)** — bảng bằng chứng K6 **trên cây hiện tại** (22 dòng: 6 tiêu chí +
+# **`K6R-03` (`KT-693`)** — bảng bằng chứng K6 **trên cây hiện tại** (`agent/JOURNAL/K6-EVIDENCE-CURRENT.md`): 6 tiêu chí +
 # C1..C8 + S1 + N1..N7) phải đủ mã, trạng thái hợp lệ và **mọi** `path:dòng` trỏ tới tệp có thật.
 # Chạy cả `--selftest` ngay tại bước (check-selftest-wiring đòi lời gọi thật). 0 QEMU, chỉ đọc;
 # fail-closed nếu ai xoá dòng/xoá tệp bằng chứng hoặc ghi trạng thái lạ. Làn E.

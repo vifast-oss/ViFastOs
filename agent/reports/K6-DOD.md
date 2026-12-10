@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 # K6-DOD — cổng K6: "tương đương v1" theo danh sách đo được + soak + L1 `seeds_total` bốn trăm nghìn
 
-> CẢNH BÁO (2026-12-10): chứng nhận gắn ảnh `a0287e4b`/cây `f4d1dd5f`, KHÔNG có hiệu lực trên HEAD; xem `K6-EVIDENCE-CURRENT.md`.
+> CẢNH BÁO (2026-12-10): chứng nhận gắn ảnh `a0287e4b`/cây `f4d1dd5f`, KHÔNG có hiệu lực trên HEAD; xem `../JOURNAL/K6-EVIDENCE-CURRENT.md`.
 
 ## Cập nhật 2026-11-21 (KT-251) — đo lại **S1** trên ảnh sản phẩm
 

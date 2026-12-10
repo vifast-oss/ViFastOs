@@ -7,7 +7,7 @@ Vì sao có tệp này
 Chứng chỉ K6 (`agent/reports/K6-CLOSURE.md`) gắn ảnh `a0287e4b…` / cây `f4d1dd5f` (2026-11-18).
 Từ đó tới HEAD đã hơn một nghìn sáu trăm commit (Đại tu kiến trúc + GĐ 4.5/5/6), nên mọi tuyên bố
 "K6 đạt" phải kèm cây/ảnh — và không được tái dùng bằng chứng cũ cho HEAD (`AGENTS.md` §6.3).
-`agent/reports/K6-EVIDENCE-CURRENT.md` là bảng tái neo: 6 tiêu chí cổng OD-K6-2, 8 hạng mục C1..C8,
+`agent/JOURNAL/K6-EVIDENCE-CURRENT.md` là bảng tái neo: 6 tiêu chí cổng OD-K6-2, 8 hạng mục C1..C8,
 dòng S1 và 7 lỗi v1 N1..N7, mỗi dòng có trạng thái + `đường/dẫn:tệp:dòng` **có thật trên cây**.
 
 Tệp này kiểm đúng ba thứ (không kiểm lại phép đo)
@@ -48,7 +48,7 @@ from pathlib import Path
 
 # --------------------------------------------------------------------------- hằng số
 
-DOC_REL = "agent/reports/K6-EVIDENCE-CURRENT.md"
+DOC_REL = "agent/JOURNAL/K6-EVIDENCE-CURRENT.md"
 
 GATE_CODES = [f"G{i}" for i in range(1, 7)]
 C_CODES = [f"C{i}" for i in range(1, 9)]
