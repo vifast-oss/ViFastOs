@@ -99,6 +99,9 @@ do_check() {
     # thực thi; bước chạy thêm `--strict-paths` (KT-467). Làn E (chỉ đọc, không ghi `target/`, không QEMU). Id **93** (ngoài dải 1..40 và
     # dải `gate --fast` 41..92) nên phải đếm riêng ở cuối `do_check` như bước 72.
     lane_step E 93 "không còn tiền tố v2/ trong mã thực thi (KT-466/KT-467, --strict-paths)" step_no_v2_prefix
+    # **`K6R-01`/`KT-692` (`D2-343`)** — bằng chứng nightly phải nằm **trong repo** và khớp
+    # `summary.log`/`manifest.tsv`; fail-closed khi thiếu step/rc/log/run-id lệch. Làn E (chỉ đọc).
+    lane_step E 95 "bằng chứng nightly trong repo (K6R-01, fail-closed)" step_nightly_evidence
     # **KT-333a** — chốt số bước `check` (fail-closed): bỏ/thêm một dòng `lane_step` mà không cập
     # nhật `CHECK_STEPS_EXPECTED` ⇒ ĐỎ ngay, không chạy bước nào (AGENTS §6.1, D2-235(5)).
     if [ "$(lane_count)" -ne "$CHECK_STEPS_EXPECTED" ]; then

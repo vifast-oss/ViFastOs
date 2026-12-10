@@ -129,18 +129,6 @@ NGOAI_LE: Tuple[Tuple[str, str], ...] = (
     # trừ **tạm thời**: phải **xoá** hai mục này khi lead nối chúng vào `gate --fast`/`gate --dev`
     # (để lại sẽ sinh `W_EXEMPT_UNUSED`). Không phải nới luật: `--selftest` vẫn chạy được bằng
     # tay và đã được chạy trong bằng chứng của task (`kt265-aarch64-soak.md` §3).
-    #
-    # **K6R-01 (2026-12-10)** — `tools/check-nightly-evidence.py` (máy kiểm bằng chứng nightly đã
-    # commit, 18 ca tự kiểm, 0 QEMU, chỉ đọc): task K6R-01 **bị cấm** sửa `bin/lib/steps_check.sh`
-    # (task khác đang giữ tệp lúc chạy song song) ⇒ **lead nối** bước 95 ở bước tích hợp
-    # (`docs`/wiring in trong `agent/reports/K6R-01-nightly-evidence.md`). Miễn trừ **tạm thời**:
-    # phải **xoá** mục này khi lead nối bước 95 (để lại sẽ sinh `W_EXEMPT_UNUSED`). Không phải nới
-    # luật: `--selftest` vẫn chạy được bằng tay và đã chạy trong bằng chứng của task.
-    (
-        "tools/check-nightly-evidence.py",
-        "K6R-01: bị cấm sửa bin/lib/steps_check.sh (task khác giữ tệp) — lead nối bước 95; "
-        "XOÁ mục này khi nối (W_EXEMPT_UNUSED)",
-    ),
 )
 
 # Script tự kiểm **độc lập** (không có cờ): nhận theo tên tệp. Mục này CHỈ BÁO CÁO — không tính

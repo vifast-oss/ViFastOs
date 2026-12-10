@@ -347,3 +347,15 @@ check_k6_rules() {
     fi
     "$py" "$V2_ROOT/tools/verify-numbers.py" --root "$REPO_ROOT" "$@"
 }
+
+# **`K6R-01`/`KT-692` (`D2-343`)** — bằng chứng nightly **đã commit** trong repo: mỗi lượt dưới
+# `agent/JOURNAL/nightly/<run-id>/` phải có `summary.log` (`# result=PASS`), `manifest.tsv` khớp,
+# và **đủ 10** `step-*.log` không rỗng; `rc≠0` trong summary ⇒ ĐỎ. Chạy **cả** `--selftest`
+# (18 ca, chốt `SELFTEST_CASES_EXPECTED`) ngay tại bước — `check-selftest-wiring.py` (KT-134) đòi
+# lời gọi thật kèm cờ, nếu chỉ gọi kiểm thường sẽ `E_ORPHAN`. Lý do tồn tại: lượt `nightly --all`
+# 10/10 từng chỉ nằm trong `target-task/` (gitignored) — cùng lớp lỗi bằng chứng P1-1 của
+# `KT-677`; luật là "log máy phải ở trong repo, fail-closed khi thiếu". Làn E (chỉ đọc, 0 QEMU).
+step_nightly_evidence() {
+    step_py "$V2_ROOT/tools/check-nightly-evidence.py" --selftest &&
+        step_py "$V2_ROOT/tools/check-nightly-evidence.py" --root "$REPO_ROOT"
+}
