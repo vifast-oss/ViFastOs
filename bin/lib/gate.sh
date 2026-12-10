@@ -22,21 +22,21 @@ do_gate_dev() {
     # **KT-250** — id **70** (không phải 58): xem lịch sử — trùng id thì `lane_done` coi bước này
     # đã chạy và **bỏ qua im lặng** QEMU smoke. **KT-333a** kiểm trùng id + số bước tự động.
     lane_step sau 70 "QEMU smoke (T1: 7 ảnh × 1 boot)" step_qemu_smoke
-    # **KT-333a** — T1 đăng ký toàn bộ bước của T2 + bước 70 (QEMU smoke); đúng 14 bước bị bỏ
-    # theo `V2_T2_ONLY_STEPS` (in rõ `BỎ QUA` + `# gate-steps … skipped=14`, không bỏ âm thầm).
+    # **KT-333a** — T1 đăng ký toàn bộ bước của T2 + bước 70 (QEMU smoke); đúng 18 bước bị bỏ
+    # theo `V2_T2_ONLY_STEPS` (in rõ `BỎ QUA` + `# gate-steps … skipped=18`, không bỏ âm thầm).
     if [ "$(lane_count)" -ne $((CHECK_STEPS_EXPECTED + GATE_FAST_EXTRA_EXPECTED + 1)) ]; then
         echo "--- LỖI: gate --dev đăng ký $(lane_count) bước, kỳ vọng $((CHECK_STEPS_EXPECTED + GATE_FAST_EXTRA_EXPECTED + 1))" >&2
         return 1
     fi
     lane_run || return 1
-    # **KT-00 (2026-11-27)** — audit test: T1 "bỏ đúng 14 bước" chưa có máy kiểm (hằng
+    # **KT-00 (2026-11-27)** — audit test: T1 "bỏ đúng 18 bước" chưa có máy kiểm (hằng
     # `T2_ONLY_STEPS_EXPECTED` khai mà không dùng). Đếm tệp `.skip` thật ⇒ lệch là ĐỎ.
     nskip_t1="$(find "$LANE_DIR" -maxdepth 1 -name '*.skip' 2>/dev/null | wc -l | tr -d ' ')"
     if [ "$nskip_t1" -ne "$T2_ONLY_STEPS_EXPECTED" ]; then
         echo "--- LỖI: T1 bỏ $nskip_t1 bước, kỳ vọng $T2_ONLY_STEPS_EXPECTED (D2-256 fail-closed)" >&2
         return 1
     fi
-    # Trần id **76** = bước cuối của `gate --fast` (KT-340a) + bước 72 của `check` (KT-331).
+    # Trần id **98** = bước cuối của `gate --fast` (KT-698) + bước 72 của `check` (KT-331).
     # Bản cũ ghi 70 nên **bỏ sót** bước 71 khi đếm — nay đếm đủ, không nới ngưỡng nào.
     [ "$(lane_fails 999)" -eq 0 ] || return 1
     return 0
@@ -123,11 +123,12 @@ do_gate_fast() {
     #           algo-strict/`--cfg test`): tuần tự, KHÔNG đặt cạnh bước khác (D2-116/D2-141: L0 có
     #           binary nhạy thời gian; bước đo bị nhiễu dưới tải).
     #   sau   — **tuần tự, chạy một mình** (shell chính, trước các làn song song):
-    #           `49 selftest persist đỏ-trước` → `50 cắt điện giữa lúc ghi`. 50 là bước **nhạy
-    #           tải** (D2-151): dòng `verify pha 6` vừa in thì phải `kill` group **ngay**, host
-    #           chậm ⇒ kill rơi sau pha 7 ⇒ `records=13` đỏ oan. Vì vậy 49/50 **không** chạy cạnh
-    #           QEMU nào khác (đây là lý do vẫn giữ một pha tuần tự ngắn); 49 trước 50 vì cùng
-    #           `$V2_RUN_TMP/kt75-persist`.
+    #           `49 selftest persist đỏ-trước` → `50 cắt điện giữa lúc ghi` → `98 persist bảy
+    #           pha`. 50 là bước **nhạy tải** (D2-151): dòng `verify pha 6` vừa in thì phải
+    #           `kill` group **ngay**, host chậm ⇒ kill rơi sau pha 7 ⇒ `records=13` đỏ oan.
+    #           98 mở **tám** QEMU nối tiếp và tự build ảnh `product-all` vào `kernel/target`
+    #           dùng chung với các làn đuôi khác ⇒ cũng phải độc quyền (KT-698). Vì vậy 49/50/98
+    #           **không** chạy cạnh QEMU nào khác; 49 trước 50 vì cùng `$V2_RUN_TMP/kt75-persist`.
     #   sau2  — `44 selftest runner ktest` + `45 selftest qemu guard`: **cùng một ảnh sản phẩm**
     #           `vifast-kbin-riscv64` do 44 dựng ở rev-gate, nên 45 phải **sau** 44 ⇒ cùng làn.
     #           44 sửa `test/boot/expected.txt` (~1 s, trả lại + sha256) — không bước nào ở
@@ -157,6 +158,13 @@ do_gate_fast() {
     lane_step main 48 "algo= nghiêm ngặt ở đường đo (KT-145)" step_algo_strict
     lane_step sau 49 "selftest persist đỏ-trước (KT-75)" step_persist_red
     lane_step sau 50 "cắt điện giữa lúc ghi (KT-136)" step_persist_crash
+    # **KT-698** — persist **bảy pha** (`K6R-04`, tiêu chí `C8`, runner của KT-696) thành **bước
+    # T2 thường trực**: tám boot QEMU trên một ảnh đĩa + kiểm host độc lập (`vifast-fsutil get`
+    # từng byte + fsck) — trước đây chỉ là bằng chứng rời. Làn `sau` (tuần tự, một mình) vì
+    # runner tự build ảnh `product-all` vào `kernel/target` dùng chung và mở QEMU. T1 **bỏ** (tên
+    # trong `V2_T2_ONLY_STEPS` ⇒ `T2_ONLY_STEPS_EXPECTED` 17→18); runner đã có mã thoát riêng
+    # (thiếu QEMU/cargo ⇒ mã 2) — **không** retry, **không** bỏ qua khi thiếu QEMU.
+    lane_step sau 98 "persist bảy pha (K6R-04, C8)" step_persist_phases
     lane_step B 89 "selftest validator rng (KT-423j)" step_rng_red
     lane_step sau6 90 "QEMU vishell + u1b-demo (KT-424)" step_vishell_run
     lane_step sau3 51 "selfbreak 5 luật K6 (KT-80)" step_selfbreak
@@ -195,10 +203,9 @@ do_gate_fast() {
     lane_step D 77 "spec/kernel.toml ↔ mã (D2-242 nhóm 1)" step_kernel
     lane_step C 69 "wake dep-info --product-fs (KT-267)" step_wake_depinfo_product_fs
     lane_step D 71 "selftest soak x86_64 (KT-293)" step_x64_soak_selfcheck
-    # **KT-333a / KT-345a / KT-333c / KT-407 / KT-409 / KT-404d** — chốt tổng số bước T2 =
-    # `CHECK_STEPS_EXPECTED` (50: `check`, gồm 80/81/82 B3 + run-common, 83/84 workspace, 85 boot
-    # ABI) + 31 (`gate --fast`) = 81. Bỏ một dòng `lane_step` (hoặc trùng id) ⇒ ĐỎ ngay trước khi
-    # chạy bước nào.
+    # **KT-333a / KT-345a / KT-333c / KT-407 / KT-409 / KT-404d / KT-698** — chốt tổng số bước
+    # T2 = `CHECK_STEPS_EXPECTED` (`check`: 55 bước) + `GATE_FAST_EXTRA_EXPECTED` (`gate --fast`
+    # thêm 37) = **92**. Bỏ một dòng `lane_step` (hoặc trùng id) ⇒ ĐỎ ngay trước khi chạy bước nào.
     if [ "$(lane_count)" -ne $((CHECK_STEPS_EXPECTED + GATE_FAST_EXTRA_EXPECTED)) ]; then
         echo "--- LỖI: gate --fast đăng ký $(lane_count) bước, kỳ vọng $((CHECK_STEPS_EXPECTED + GATE_FAST_EXTRA_EXPECTED)) — cập nhật GATE_FAST_EXTRA_EXPECTED nếu thêm/bớt bước có chủ ý" >&2
         return 1

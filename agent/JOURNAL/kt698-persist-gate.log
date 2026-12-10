@@ -1,0 +1,71 @@
+TAP version 13
+ok 1 - pha 1 (boot 1): mount FS U-mode ok
+ok 2 - pha 1 (boot 1): không PANIC
+ok 3 - pha 1 (boot 1): fsck trong khách sạch
+ok 4 - pha 1 (boot 1): thao tác ghi/sửa pha 1 hoàn tất
+ok 5 - pha 1: host fsck sạch sau boot 1
+ok 6 - pha 1: dữ liệu mới/đã sửa thấy đúng trên đĩa (host get)
+ok 7 - pha 2 (boot 2): mount FS U-mode ok
+ok 8 - pha 2 (boot 2): không PANIC
+ok 9 - pha 2 (boot 2): fsck trong khách sạch
+ok 10 - pha 2 (boot 2): đọc lại dữ liệu pha 1 đúng (bytes + 8 byte đầu)
+ok 11 - pha 2 (boot 2): thao tác ghi/sửa pha 2 hoàn tất
+ok 12 - pha 2: host fsck sạch sau boot 2
+ok 13 - pha 2: dữ liệu cũ còn nguyên trên đĩa (host get)
+ok 14 - pha 2: dữ liệu mới/đã sửa thấy đúng trên đĩa (host get)
+ok 15 - pha 3 (boot 3): mount FS U-mode ok
+ok 16 - pha 3 (boot 3): không PANIC
+ok 17 - pha 3 (boot 3): fsck trong khách sạch
+ok 18 - pha 3 (boot 3): đọc lại dữ liệu pha 2 đúng (bytes + 8 byte đầu)
+ok 19 - pha 3 (boot 3): thao tác ghi/sửa pha 3 hoàn tất
+ok 20 - pha 3: host fsck sạch sau boot 3
+ok 21 - pha 3: dữ liệu cũ còn nguyên trên đĩa (host get)
+ok 22 - pha 3: dữ liệu mới/đã sửa thấy đúng trên đĩa (host get)
+ok 23 - pha 4 (boot 4): mount FS U-mode ok
+ok 24 - pha 4 (boot 4): không PANIC
+ok 25 - pha 4 (boot 4): fsck trong khách sạch
+ok 26 - pha 4 (boot 4): đọc lại dữ liệu pha 3 đúng (bytes + 8 byte đầu)
+ok 27 - pha 4 (boot 4): thao tác ghi/sửa pha 4 hoàn tất
+ok 28 - pha 4: host fsck sạch sau boot 4
+ok 29 - pha 4: dữ liệu cũ còn nguyên trên đĩa (host get)
+ok 30 - pha 4: dữ liệu mới/đã sửa thấy đúng trên đĩa (host get)
+ok 31 - pha 5 (boot 5): mount FS U-mode ok
+ok 32 - pha 5 (boot 5): không PANIC
+ok 33 - pha 5 (boot 5): fsck trong khách sạch
+ok 34 - pha 5 (boot 5): đọc lại dữ liệu pha 4 đúng (bytes + 8 byte đầu)
+ok 35 - pha 5 (boot 5): thao tác ghi/sửa pha 5 hoàn tất
+ok 36 - pha 5: host fsck sạch sau boot 5
+ok 37 - pha 5: dữ liệu cũ còn nguyên trên đĩa (host get)
+ok 38 - pha 5: dữ liệu mới/đã sửa thấy đúng trên đĩa (host get)
+ok 39 - pha 6 (boot 6): mount FS U-mode ok
+ok 40 - pha 6 (boot 6): không PANIC
+ok 41 - pha 6 (boot 6): fsck trong khách sạch
+ok 42 - pha 6 (boot 6): đọc lại dữ liệu pha 5 đúng (bytes + 8 byte đầu)
+ok 43 - pha 6 (boot 6): thao tác ghi/sửa pha 6 hoàn tất
+ok 44 - pha 6: host fsck sạch sau boot 6
+ok 45 - pha 6: dữ liệu cũ còn nguyên trên đĩa (host get)
+ok 46 - pha 6: rename — tên mới thấy đúng, tên cũ vắng (host)
+ok 47 - pha 7 (boot 7): mount FS U-mode ok
+ok 48 - pha 7 (boot 7): không PANIC
+ok 49 - pha 7 (boot 7): fsck trong khách sạch
+ok 50 - pha 7 (boot 7): đọc lại dữ liệu pha 6 đúng (bytes + 8 byte đầu)
+ok 51 - pha 7 (boot 7): thao tác ghi/sửa pha 7 hoàn tất
+ok 52 - pha 7: host fsck sạch sau boot 7
+ok 53 - pha 7: dữ liệu cũ còn nguyên trên đĩa (host get)
+ok 54 - pha 7: xoá rồi tạo lại cùng tên — nội dung mới đúng (host)
+ok 55 - pha 8 (boot 8): mount FS U-mode ok
+ok 56 - pha 8 (boot 8): không PANIC
+ok 57 - pha 8 (boot 8): fsck trong khách sạch
+ok 58 - pha 8 (boot 8): đọc lại toàn bộ dữ liệu cuối đúng (bytes + 8 byte đầu)
+ok 59 - pha âm (boot 8): tệp CHƯA TỪNG ghi /p4-never.txt vắng trong khách
+ok 60 - pha 8: host fsck sạch sau boot 8
+ok 61 - pha 8: toàn bộ dữ liệu cuối còn nguyên trên đĩa (host get)
+ok 62 - pha âm: tên đã rename và tên chưa từng ghi đều vắng trên đĩa (host)
+ok 63 - đủ bảy pha + tám boot, tám PID QEMU khác nhau
+1..63
+
+# persist-umode --phases 7: checks=63 fails=0 boots=8 pids=8 distinct=8
+# persist-umode --phases 7: logdir=agent/JOURNAL/kt698-persist-gate/phases
+real 49.22
+user 39.43
+sys 6.59
