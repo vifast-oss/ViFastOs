@@ -102,6 +102,9 @@ do_check() {
     # **`K6R-01`/`KT-692` (`D2-343`)** — bằng chứng nightly phải nằm **trong repo** và khớp
     # `summary.log`/`manifest.tsv`; fail-closed khi thiếu step/rc/log/run-id lệch. Làn E (chỉ đọc).
     lane_step E 95 "bằng chứng nightly trong repo (K6R-01, fail-closed)" step_nightly_evidence
+    # **`K6R-03`/`KT-693` (`D2-344`)** — bảng bằng chứng K6 trên cây hiện tại phải đủ 22 mã + path
+    # có thật; fail-closed khi thiếu/xoá dòng. Làn E (chỉ đọc, 0 QEMU).
+    lane_step E 96 "bằng chứng K6 hiện tại (K6R-03, fail-closed)" step_k6_evidence
     # **KT-333a** — chốt số bước `check` (fail-closed): bỏ/thêm một dòng `lane_step` mà không cập
     # nhật `CHECK_STEPS_EXPECTED` ⇒ ĐỎ ngay, không chạy bước nào (AGENTS §6.1, D2-235(5)).
     if [ "$(lane_count)" -ne "$CHECK_STEPS_EXPECTED" ]; then

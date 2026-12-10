@@ -129,16 +129,6 @@ NGOAI_LE: Tuple[Tuple[str, str], ...] = (
     # trừ **tạm thời**: phải **xoá** hai mục này khi lead nối chúng vào `gate --fast`/`gate --dev`
     # (để lại sẽ sinh `W_EXEMPT_UNUSED`). Không phải nới luật: `--selftest` vẫn chạy được bằng
     # tay và đã được chạy trong bằng chứng của task (`kt265-aarch64-soak.md` §3).
-    #
-    # **K6R-03 (2026-12-10)** — `tools/check-k6-evidence.py` (12 ca `--selftest`): task bị cấm
-    # sửa `bin/lib/steps_check.sh` (KT-685 đang giữ) nên **chưa nối cổng**; lead nối bước `check`
-    # id 96 theo `agent/reports/K6R-03-k6-evidence.md` §Wiring. Miễn trừ **tạm thời** — xoá ngay
-    # khi nối (để lại sẽ sinh `W_EXEMPT_UNUSED`). Không nới phép đo nào: checker chỉ đọc bảng
-    # bằng chứng, không chạy QEMU/cargo.
-    (
-        "tools/check-k6-evidence.py",
-        "K6R-03: chưa nối cổng (KT-685 giữ bin/lib/steps_check.sh); lead nối bước 96 rồi xoá miễn trừ",
-    ),
 )
 
 # Script tự kiểm **độc lập** (không có cờ): nhận theo tên tệp. Mục này CHỈ BÁO CÁO — không tính
