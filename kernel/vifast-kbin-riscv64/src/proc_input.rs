@@ -23,7 +23,10 @@
 #[cfg(feature = "product-input")]
 use vifast_core::{Machine, ObjId, ObjType, SlotRef};
 use vifast_plat_riscv64::pci;
-#[cfg(feature = "product-input")]
+// **`KT-682`** — ảnh gộp `product-gpu-input` gọi [`open_at`] trực tiếp (hai thiết bị trong một
+// tiến trình) mà **không** bật `product-input`; gate theo `any(...)` để import không bị
+// `unused import` ở biến thể chỉ-gộp lẫn không bị thiếu tên ở biến thể gộp.
+#[cfg(any(feature = "product-input", feature = "product-gpu-input"))]
 use vifast_plat_riscv64::pci::{PciError, VirtioKind};
 
 // **`KT-435b`** — ảnh gộp chỉ dùng [`open_at`]; các hằng cspace/TCB dưới đây thuộc rig một
