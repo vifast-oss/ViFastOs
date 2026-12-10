@@ -164,7 +164,7 @@ do_gate_fast() {
     # runner tự build ảnh `product-all` vào `kernel/target` dùng chung và mở QEMU. T1 **bỏ** (tên
     # trong `V2_T2_ONLY_STEPS` ⇒ `T2_ONLY_STEPS_EXPECTED` 17→18); runner đã có mã thoát riêng
     # (thiếu QEMU/cargo ⇒ mã 2) — **không** retry, **không** bỏ qua khi thiếu QEMU.
-    lane_step sau 98 "persist bảy pha (K6R-04, C8)" step_persist_phases
+    lane_step sau 100 "persist bảy pha (K6R-04, C8)" step_persist_phases
     lane_step B 89 "selftest validator rng (KT-423j)" step_rng_red
     lane_step sau6 90 "QEMU vishell + u1b-demo (KT-424)" step_vishell_run
     lane_step sau3 51 "selfbreak 5 luật K6 (KT-80)" step_selfbreak
