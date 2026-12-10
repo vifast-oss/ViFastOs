@@ -70,7 +70,12 @@ pub mod irq;
 /// deadlock trên khoá của chính hart (bẫy D2-238).
 pub mod irq_lock;
 /// **KT-339** — transcript kernel-side của pha shell (chỉ ảnh `ktest`; xem [`k5cap`]).
-#[cfg(feature = "ktest")]
+///
+/// **`KT-685`** — gate thêm `core`: `observe_hash` chỉ được `syscall_env` (bản thân nó
+/// `#[cfg(feature = "core")]`) gọi, nên tổ hợp `ktest` **không** `core` (không phải build nào của
+/// runner — `vifast-kbin-aarch64/ktest` luôn bật cả hai, đo bằng grep) rơi vào `dead_code` khi
+/// clippy lint `--lib --features ktest`. Gate đúng phụ thuộc ⇒ biến thể thật vẫn giữ nguyên mã.
+#[cfg(all(feature = "ktest", feature = "core"))]
 pub mod k5cap;
 pub mod mmu;
 /// **KT-273** (K4' bước 3): PCIe **ECAM** trên QEMU `virt` aarch64 — quét bus/device/function,

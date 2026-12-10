@@ -156,10 +156,43 @@ step_clippy_kernel() {
         --exclude vifast-kbin-aarch64 \
         --exclude vifast-kbin-x86_64 \
         --all-targets -- -D warnings || return 1
-    local t
+    local t spec crate feats
     for t in riscv64gc-unknown-none-elf:riscv64 aarch64-unknown-none:aarch64 x86_64-unknown-none:x86_64; do
         "$CARGO" clippy --manifest-path "$V2_ROOT/kernel/Cargo.toml" \
             --target "${t%%:*}" -p "vifast-plat-${t##*:}" --lib -- -D warnings || return 1
+    done
+    # **`KT-685`** — lượt `--lib` ở trên chỉ lint **feature mặc định** của 3 crate arch. Ảnh thật
+    # bật nhãn feature của plat (`vifast-plat-riscv64/user`, `/fs`, `/net`, `/exec`, `/iommu`,
+    # `/profile-general`, `/ktest`; aarch64 `/core`, `/ktest`; x86_64 `/core`) và **mỗi nhãn mở
+    # thêm module** ⇒ warning riêng của nhãn chỉ lộ khi lint đúng nhãn. Đo (2026-12-10, base
+    # `671d47fe`): `--features iommu` **4** lỗi `-D warnings` (3 `dead_code` + 1
+    # `clippy::needless_match`), `--features user` **14**, `--features exec` **11**, aarch64
+    # `--features ktest` **4** — tất cả đã vá trong `KT-685` (không thêm `#[allow]` nào).
+    #
+    # Vì sao `ktest` và `profile-general` **không** đứng chung một dòng: `plat-riscv64/src/lib.rs`
+    # có `#[cfg(all(feature = "ktest", feature = "profile-general"))] compile_error!` (`KT-449`:
+    # profile General dựng `Machine<UntypedStore>` còn ảnh kiểm giữ `Machine<StaticStore>`) ⇒ tổ hợp
+    # đó **không biên dịch được**, không phải biến thể bỏ sót.
+    #
+    # `--lib` giữ nguyên lý do ở §(2) trên (test của crate bare-metal cần `std`).
+    for spec in \
+        "vifast-plat-riscv64 riscv64gc-unknown-none-elf ktest" \
+        "vifast-plat-riscv64 riscv64gc-unknown-none-elf user" \
+        "vifast-plat-riscv64 riscv64gc-unknown-none-elf fs" \
+        "vifast-plat-riscv64 riscv64gc-unknown-none-elf net" \
+        "vifast-plat-riscv64 riscv64gc-unknown-none-elf exec" \
+        "vifast-plat-riscv64 riscv64gc-unknown-none-elf iommu" \
+        "vifast-plat-riscv64 riscv64gc-unknown-none-elf profile-general" \
+        "vifast-plat-aarch64 aarch64-unknown-none core" \
+        "vifast-plat-aarch64 aarch64-unknown-none ktest" \
+        "vifast-plat-x86_64 x86_64-unknown-none core"; do
+        # shellcheck disable=SC2086 # spec là danh sách từ có chủ đích (crate target feats)
+        set -- $spec
+        crate=$1
+        t=$2
+        feats=$3
+        "$CARGO" clippy --manifest-path "$V2_ROOT/kernel/Cargo.toml" \
+            -p "$crate" --target "$t" --lib --features "$feats" -- -D warnings || return 1
     done
     # **KT-680 (D2-340)** — 3 crate **ảnh** (`vifast-kbin-*`) vào `-D warnings` trên target
     # thật, `--no-deps`. Trước KT-680 cả ba bị `--exclude` khỏi mọi `-D warnings` (host
@@ -167,12 +200,26 @@ step_clippy_kernel() {
     # (audit KT-677, `proc_rt.rs`).
     #
     # Tổ hợp dưới đây = **mọi** `--features` mà các runner `test/boot/run-*`/`product-*`/
-    # `soak-*` build cho từng crate (đối chiếu 2026-12-10, xem bảng trong
-    # `agent/reports/KT-680-clippy-kbin.md`), không phải "đại diện": thiếu một biến thể là
-    # bỏ sót warning riêng của nó (đo: x86_64 mặc định 56 lỗi, ktest 28; riscv64
-    # `product-shell` 11). 10 suite `suite-*` của riscv64: chỉ `suite-base` vào cổng (rẻ,
-    # phủ bin kiểm mặc định); 9 suite còn lại + biến thể plat-feature là nợ đã ghi trong
-    # report (KT-703 sẽ phủ) — KHÔNG tuyên bố đã phủ.
+    # `soak-*`/`ktest*` + `tools/bench-bkl.sh` build cho từng crate, không phải "đại diện":
+    # thiếu một biến thể là bỏ sót warning riêng của nó (đo: x86_64 mặc định 56 lỗi, ktest 28;
+    # riscv64 `product-shell` 11).
+    #
+    # **`KT-685` — phủ đủ 26 tổ hợp riscv64 (11 cũ + 15 mới)**. Recon 2026-12-10 (base
+    # `671d47fe`) bằng `grep` trên `test/boot/*.sh` + `tools/bench-bkl.sh`: nguồn build thật của
+    # `vifast-kbin-riscv64` là `ktest.sh` (9 suite: `base/guard/user/pager/proc/exec/ipc/irq/
+    # iommu`) + `suite-iommu-user` từ `iommu-user.sh`, `product-{riscv64,general,smp,fault}.sh`,
+    # `rng.sh`, `input.sh`, `gpu.sh` (2 biến thể), `vishell.sh`/`nvme.sh`/`persist-umode.sh`/
+    # `exec-budget.sh`/`bench-fs.sh` (đều `product-all`), và `bench-bkl.sh` (`bench-bkl`). Từ nay
+    # **9 suite `suite-*` còn lại** (`guard/user/pager/proc/exec/ipc/irq/iommu/iommu-user`),
+    # **`product-rng`/`product-input`/`product-gpu`/`product-gpu-input`**, **`bench-bkl`** và biến
+    # thể **ca âm** `product-smp,smp-single-hart` (`product-smp.sh:303`) đều vào cổng — nợ "9 suite
+    # + plat-feature" mà `KT-680` để lại đã đóng, không còn "đại diện".
+    #
+    # Không `--release`: runner build `--release` (`lto`/`codegen-units=1`) nhưng **tập lint không
+    # phụ thuộc profile**; build release cho 35 lượt kbin + 13 lượt plat sẽ nhân đôi thời gian
+    # `check` mà 0 warning mới (đo ở `KT-685`: cùng lỗi ở cả hai profile).
+    # Nợ ghi rõ: nếu cần chứng minh lint trên đúng artefact phát hành, chạy một lượt `--release`
+    # riêng (cost ~ +1 lượt build cả workspace) — không đưa vào cổng T1/T2.
     #
     # **`KT-684` — ĐÍNH CHÍNH cơ chế `-A unused_crate_dependencies` của KT-680**: cờ đó là cờ
     # **rustc** (lint `unused_crate_dependencies`), còn cảnh báo đang xuất hiện trong log là lint
@@ -185,7 +232,6 @@ step_clippy_kernel() {
     # tham chiếu (`vifast-abi`) và **optional hoá** dep chỉ dùng trong suite (`vifast-scenario` ⇒
     # `suite-base`, `vifast-idl` ⇒ `suite-user`). Từ đây lượt kbin giữ `-D warnings` **thuần**,
     # không còn cờ `-A` nào (fail-closed, không nới ngưỡng).
-    local spec crate feats
     for spec in \
         "vifast-kbin-riscv64 riscv64gc-unknown-none-elf -" \
         "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-shell" \
@@ -195,9 +241,24 @@ step_clippy_kernel() {
         "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-general,blk-no-irq" \
         "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-general,net-no-irq" \
         "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-smp" \
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-smp,smp-single-hart" \
         "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-exec" \
         "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-pager" \
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-rng" \
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-input" \
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-gpu" \
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-gpu-input" \
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf bench-bkl" \
         "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-base" \
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-guard" \
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-user" \
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-pager" \
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-proc" \
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-exec" \
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-ipc" \
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-irq" \
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-iommu" \
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-iommu-user" \
         "vifast-kbin-aarch64 aarch64-unknown-none -" \
         "vifast-kbin-aarch64 aarch64-unknown-none ktest" \
         "vifast-kbin-aarch64 aarch64-unknown-none product-shell" \

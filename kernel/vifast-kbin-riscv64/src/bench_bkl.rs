@@ -277,12 +277,12 @@ pub fn secondary(hart: usize) -> ! {
 fn measure_mask(harts: usize) -> u32 {
     let online = smp::online_mask() as u32;
     let want = harts.clamp(1, vifast_plat_common::smp::MAX_HARTS);
-    let mask = if want >= 32 {
+    let head = if want >= 32 {
         u32::MAX
     } else {
         (1u32 << want) - 1
-    } & online;
-    mask
+    };
+    head & online
 }
 
 /// Chạy pha **BKL** (**KT-415**, giữ nguyên hình dạng/số trường/ngưỡng); in

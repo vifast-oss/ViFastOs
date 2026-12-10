@@ -29,11 +29,6 @@ use vifast_plat_riscv64::pci;
 #[cfg(any(feature = "product-input", feature = "product-gpu-input"))]
 use vifast_plat_riscv64::pci::{PciError, VirtioKind};
 
-// **`KT-435b`** — ảnh gộp chỉ dùng [`open_at`]; các hằng cspace/TCB dưới đây thuộc rig một
-// thiết bị của `product-input` nên phải gate cùng feature (nếu không là `unused import`).
-#[cfg(feature = "product-input")]
-use crate::proc_abi::ep;
-
 #[cfg(feature = "product-input")]
 use crate::proc_abi::{SLOT_CSPACE, TCB_SLOT_SELF};
 

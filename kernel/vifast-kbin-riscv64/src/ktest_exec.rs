@@ -1031,12 +1031,12 @@ pub fn run() -> ! {
     });
     // Segment `W+X`: bản sao ảnh A với `p_flags |= PF_W` của `PT_LOAD` đầu ⇒ 4 (`WxViolation`).
     write_pa_bytes(elf_pa, ELF_A);
-    let phoff = u64::from(u64::from_le_bytes([
+    let phoff = u64::from_le_bytes([
         ELF_A[32], ELF_A[33], ELF_A[34], ELF_A[35], ELF_A[36], ELF_A[37], ELF_A[38], ELF_A[39],
-    ])) as usize;
+    ]) as usize;
     let mut wx = [0u8; 4];
-    let mut mem = vifast_plat_riscv64::obj::PhysmapMem;
-    if let Some(word) = vifast_core::vm::PhysMem::read_u64(&mut mem, elf_pa + phoff as u64 + 4) {
+    let mem = vifast_plat_riscv64::obj::PhysmapMem;
+    if let Some(word) = vifast_core::vm::PhysMem::read_u64(&mem, elf_pa + phoff as u64 + 4) {
         wx = word.to_le_bytes()[..4].try_into().unwrap_or([0u8; 4]);
     }
     let flags = u32::from_le_bytes(wx) | 2; // PF_W
@@ -1123,7 +1123,7 @@ pub fn run() -> ! {
             vifast_plat_riscv64::mem_bridge::pending_entry_arg(rig.tcb),
         )
     });
-    let mut tf = user::exec_frame(&loaded);
+    let tf = user::exec_frame(&loaded);
     let a0_first = tf.x[vifast_plat_riscv64::trap::REG_A0];
     let mut tf2 = user::exec_frame(&loaded);
     let a0_second = tf2.x[vifast_plat_riscv64::trap::REG_A0];

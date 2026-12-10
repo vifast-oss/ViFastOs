@@ -30,8 +30,6 @@ use vifast_core::{Machine, ObjId, ObjType, SlotRef};
 use vifast_plat_riscv64::pci::{self};
 use vifast_plat_riscv64::pci::{PciError, VirtioKind};
 
-use crate::proc_abi::ep;
-
 use crate::proc_abi::{SLOT_CSPACE, TCB_SLOT_SELF};
 
 /// Ô `SchedContext` của rng trong cnode riêng.

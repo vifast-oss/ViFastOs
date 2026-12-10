@@ -118,6 +118,10 @@ fn wait_window(platform: &Riscv64Virt, budget_ticks: u64) -> (bool, bool) {
 ///
 /// Cùng hợp đồng an toàn với [`wait_window`] (`D2-238`): **không** chạm `with_machine` trong vòng
 /// ⇒ `irq::drain` chen vào không self-deadlock `IrqMcsLock`.
+// **`KT-685`** — ba helper dưới đây chỉ được `wait_device_irq` (cùng tệp) + `proc_netsrv` gọi,
+// tức ảnh `product-fs`/`product-net`; gate **đúng cùng điều kiện** để
+// lượt lint `--features product-input` (mod `proc_irq` cũng bật cho ảnh đó) hết `dead_code`.
+#[cfg(any(feature = "product-fs", feature = "product-net"))]
 pub(crate) fn any_window(platform: &Riscv64Virt, budget_ticks: u64) -> (bool, bool) {
     wait_window(platform, budget_ticks)
 }
@@ -127,6 +131,7 @@ pub(crate) fn any_window(platform: &Riscv64Virt, budget_ticks: u64) -> (bool, bo
 /// **`KT-474b`** — dùng ở vòng chạy chính: chỉ những TCB *chặn trên Notification* mới chứng minh
 /// driver đã bind `IrqHandler.SetNotification` và đang chờ **ngắt thật**; TCB chặn trên `Recv`
 /// endpoint là server rảnh (không được mở cửa sổ dài cho nó).
+#[cfg(any(feature = "product-fs", feature = "product-net"))]
 pub(crate) fn notification_of(tcb_obj: ObjId) -> Option<ObjId> {
     core_bridge::with_machine(|m| match m.tcb_state(tcb_obj) {
         Ok(TcbState::BlockedOnNotification { ntfn }) => Some(ntfn),
@@ -143,6 +148,7 @@ pub(crate) fn notification_of(tcb_obj: ObjId) -> Option<ObjId> {
 /// luôn giao `badge = 1 << line` (line ≥ 1 ⇒ badge ≠ 0).
 ///
 /// `true` ⇔ vẫn còn TCB chặn trên đúng `ntfn` đó (đã đánh thức).
+#[cfg(any(feature = "product-fs", feature = "product-net"))]
 pub(crate) fn deadline_signal(ntfn: ObjId) -> bool {
     core_bridge::with_machine(|m| m.notification_signal(ntfn, 0).is_ok())
 }

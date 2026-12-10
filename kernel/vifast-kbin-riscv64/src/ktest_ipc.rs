@@ -105,12 +105,12 @@
 //!    `BlockedOnSend` ⇒ 17 (bảng 11×11 **cho** `BlockedOnSend → Inactive` ⇒ chỉ kiểm trạng thái
 //!    chặn được), thiếu `RIGHT_WRITE` ⇒ 3.
 //! 10. `ipc: tcb configure vspace clear + hai tcb` — **KT-325**: (a) `vspace?` với CPTR **rỗng**
-//!    (`0`) = **xoá** ⇒ `TcbData.vspace = 0` ("dùng VSpace của ảnh đã nạp") — đường **quay lui**
-//!    mà KT-320 chưa có; TCB đó chạy thật **sau** khi xoá ⇒ `vspace_applied` của nó `None`
-//!    (arch **không** áp VSpace cũ nữa); (b) **hai TCB — hai VSpace khác nhau** ⇒
-//!    `vspace_applied(t1)` và `vspace_applied(t2)` **khác nhau** (bản ghi **theo TCB**, không đè
-//!    lên nhau — nợ §9.4 của KT-320 đã đóng). TCB thứ hai có root khác ảnh đã nạp ⇒ arch
-//!    **từ chối** vào U-mode (fail-closed) nhưng bản ghi của nó vẫn là VSpace **B**.
+//!     (`0`) = **xoá** ⇒ `TcbData.vspace = 0` ("dùng VSpace của ảnh đã nạp") — đường **quay lui**
+//!     mà KT-320 chưa có; TCB đó chạy thật **sau** khi xoá ⇒ `vspace_applied` của nó `None`
+//!     (arch **không** áp VSpace cũ nữa); (b) **hai TCB — hai VSpace khác nhau** ⇒
+//!     `vspace_applied(t1)` và `vspace_applied(t2)` **khác nhau** (bản ghi **theo TCB**, không đè
+//!     lên nhau — nợ §9.4 của KT-320 đã đóng). TCB thứ hai có root khác ảnh đã nạp ⇒ arch
+//!     **từ chối** vào U-mode (fail-closed) nhưng bản ghi của nó vẫn là VSpace **B**.
 //!
 //! **Ca âm** (trong cùng boot, chương trình client tự kiểm): `Call` trên ô rỗng ⇒ 1
 //! (`InvalidCapability`); `Call` trên cap `Reply` (không phải Endpoint) ⇒ 18 (`NotSupported`);
@@ -138,7 +138,7 @@ use vifast_plat_riscv64::{read_trap_vector, trap_vector, Riscv64Virt};
 /// (≤ 1.500 dòng). Cùng nội dung, chỉ dời chỗ.
 #[path = "ktest_ipc_rig.rs"]
 mod rig;
-use rig::{area_of, build_rig, run_turn, set_running, state_of, Rig};
+use rig::{area_of, build_rig, run_turn, state_of};
 
 static PLATFORM: Riscv64Virt = Riscv64Virt;
 
@@ -164,8 +164,6 @@ const CS_FRAME_GRANT: usize = 5;
 const CS_FRAME_NO_GRANT: usize = 6;
 /// **KT-309** — slot đích **trống** trong cspace server (server khai `dst` = ô này).
 const CS_SRV_DST: usize = 5;
-/// **KT-309** — slot đích **bận** trong cspace server (ô 1 = cap `Endpoint`) — ca âm (iii).
-const CS_SRV_DST_BUSY: usize = 1;
 /// **KT-309** — slot server **copy** cap nhận được sang (chứng minh cap dùng được thật).
 const CS_SRV_COPY: usize = 6;
 /// **KT-311** — slot trong cspace **client** giữ cap `CNode` của **CSpace thứ hai**
@@ -608,12 +606,12 @@ pub fn run() -> ! {
     // ở kernel **ngay sau** pha đó (trước các ca âm cũ của lượt 9).
     let inv_before2 = vifast_core::invoke::stats();
     let applied3 = user::apply_ipc_return(&mut tf_c, rig.tcb_c);
-    let stop8 = if applied3 {
-        run_turn(&client, &mut tf_c, rig.tcb_c, SLOT_CLIENT)
-    } else {
-        None
-    };
-    let state_c8 = state_of(rig.tcb_c);
+    if applied3 {
+        // **`KT-685`** — `run_turn` **phải** chạy (đẩy client qua lượt U-mode của pha resume); hai
+        // binding cũ `stop8`/`state_c8` không nơi nào đọc nên bị clippy `-D warnings`
+        // (`unused_variables`) lượt `--features ktest,suite-ipc` bắt — bỏ binding, giữ lời gọi.
+        let _ = run_turn(&client, &mut tf_c, rig.tcb_c, SLOT_CLIENT);
+    }
     let inv_after2 = vifast_core::invoke::stats();
     let cfg2_calls = inv_after2.configure.saturating_sub(inv_before2.configure);
     let cfg2_denied = inv_after2.denied.saturating_sub(inv_before2.denied);

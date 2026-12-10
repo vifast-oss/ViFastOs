@@ -73,13 +73,19 @@ struct Reg {
 }
 
 impl Reg {
-    const EMPTY: Self = Self {
-        tcb: AtomicU32::new(NO_TCB),
-        active: AtomicU32::new(0),
-        root: AtomicU64::new(0),
-        asid: AtomicU32::new(0),
-        seeded: AtomicU32::new(0),
-    };
+    /// **`KT-685`** — `const EMPTY` đổi thành `const fn empty()`: hằng `Self` chứa `Atomic*` bị
+    /// clippy `declare_interior_mutable_const` (lượt lint `--features user` của
+    /// `vifast-plat-riscv64`), còn hàm `const fn` thì không — giá trị khởi tạo **y nguyên**
+    /// (`tcb = NO_TCB`, 4 ô còn lại = 0), vẫn dùng được trong `[const { … }; N]`.
+    const fn empty() -> Self {
+        Self {
+            tcb: AtomicU32::new(NO_TCB),
+            active: AtomicU32::new(0),
+            root: AtomicU64::new(0),
+            asid: AtomicU32::new(0),
+            seeded: AtomicU32::new(0),
+        }
+    }
 }
 
 /// Khe đăng ký — ghi bởi `run_task`, đọc bởi handler timer.
@@ -88,7 +94,7 @@ impl Reg {
 /// khe của hart B (handler timer của B sẽ `sret` vào frame/`satp` của tác vụ A). Nằm trong
 /// `.perhart` (NOLOAD) nên **không** cộng trần `.data+.bss` (D2-72 Q5).
 #[link_section = ".perhart"]
-static REG: [[Reg; SLOTS]; MAX_HARTS] = [const { [const { Reg::EMPTY }; SLOTS] }; MAX_HARTS];
+static REG: [[Reg; SLOTS]; MAX_HARTS] = [const { [const { Reg::empty() }; SLOTS] }; MAX_HARTS];
 
 /// Trapframe đã lưu của từng khe (`288 B` × 6 = `1.728 B` `.bss`).
 ///
@@ -145,17 +151,19 @@ static U_REFUSE: AtomicU64 = AtomicU64::new(0);
 static LAST_NEXT: AtomicU32 = AtomicU32::new(NO_TCB);
 
 /// **`KT-473b`** — đặt lại **giá trị khởi tạo thật** của bảng khe per-hart sau khi
-/// `mmu::init` zero `.perhart` (NOLOAD không mang initializer). `Reg::EMPTY.tcb = NO_TCB`
+/// `mmu::init` zero `.perhart` (NOLOAD không mang initializer). `Reg::empty().tcb = NO_TCB`
 /// (`u32::MAX`) **khác 0** ⇒ zero trắng sẽ khiến mọi khe trông như "của TCB 0" và
 /// [`khe_for`] fail-closed **mọi** đăng ký.
 pub(crate) fn init_perhart() {
-    for hart in 0..MAX_HARTS {
-        for slot in 0..SLOTS {
-            REG[hart][slot].tcb.store(NO_TCB, Ordering::Relaxed);
-            REG[hart][slot].active.store(0, Ordering::Relaxed);
-            REG[hart][slot].root.store(0, Ordering::Relaxed);
-            REG[hart][slot].asid.store(0, Ordering::Relaxed);
-            REG[hart][slot].seeded.store(0, Ordering::Relaxed);
+    // **`KT-685`** — duyệt theo **phần tử** thay vì chỉ số (`clippy::needless_range_loop` ở lượt
+    // lint `--features user`: hai biến vòng chỉ dùng để chấm `REG`); cùng thứ tự hart → khe.
+    for regs in REG.iter() {
+        for reg in regs.iter() {
+            reg.tcb.store(NO_TCB, Ordering::Relaxed);
+            reg.active.store(0, Ordering::Relaxed);
+            reg.root.store(0, Ordering::Relaxed);
+            reg.asid.store(0, Ordering::Relaxed);
+            reg.seeded.store(0, Ordering::Relaxed);
         }
     }
 }

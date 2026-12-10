@@ -1,0 +1,26 @@
+# KT-685 — tóm tắt số đo (nguồn cho agent/reports/KT-685-clippy-matrix.md)
+# base=671d47fe branch=task/kt685-clippy-matrix worktree=/private/tmp/vifast-wt/1
+# CARGO_TARGET_DIR=/Users/mps/dvchd/ViFastOs/target-task/slot-1 (của slot 1, không dùng chung)
+# máy đo: 2 agent khác chạy nhẹ trong lúc đo (theo dặn của Lead)
+# ---- phủ sóng (đối chiếu grep runner, xem agent/JOURNAL/kt685-matrix.md §1)
+# kt685: luot_clippy=49 combos_kbin_riscv64=26 combos_plat_feature=13
+# kt685: combos_kbin_aarch64=4 combos_kbin_x86_64=5 combos_plat_default=3
+# ---- kết quả (log nguyên văn: step-clippy-kernel.log)
+# kt685: step exit=0 error_lines=0
+# ---- thời gian: tổng giây cargo in ra theo nhóm + wall của cả bước (một lượt chạy lại)
+# kt685: sum host=0.09 plat=24.34 riscv64=418.16 aarch64=22.70 x86_64=19.63
+# kt685: sum_all_s=484.92 step_wall_s=493.86
+# kt685: sum_old20_s=306.78 sum_new25_s=161.78
+# ---- log riêng từng tổ hợp trước khi vá (probe 1, `grep -c '^error'` — gồm cả dòng tổng kết
+#      "could not compile", đúng nguyên trạng log lúc đo; log tạm ngoài repo đã bị lượt xanh ghi đè)
+# kt685: before plat-riscv64/ktest=0 fs=0 net=0 profile-general=0
+# kt685: before plat-riscv64/user=15 exec=12 iommu=5
+# kt685: before plat-aarch64/core=0 ktest=5 plat-x86_64/core=0
+# kt685: before kbin suite-guard=0 suite-user=0 suite-pager=0 suite-proc=0 suite-irq=0
+# kt685: before kbin suite-iommu=0 suite-iommu-user=0 product-gpu=0 product-smp,smp-single-hart=0
+# kt685: before kbin suite-exec=4 suite-ipc=11 product-rng=2 product-input=7
+# kt685: before kbin product-gpu-input=2 bench-bkl=2
+# ---- sau khi vá: mọi lượt trong ma trận rc=0, 0 dòng ^error (log step-clippy-kernel.log)
+# ---- `./bin/vifast check` (T1) trên cây cuối
+# kt685: check_run1=FAIL rules_R1_iommu_1512_dong check_run2=PASS
+# kt685: check step_kernel_s=376.73 check_total_s=422.33
