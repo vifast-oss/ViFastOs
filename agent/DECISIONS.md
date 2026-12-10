@@ -1048,3 +1048,24 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
      tuyên bố "K6 ĐẠT trên HEAD" khi chưa có bằng chứng.
   5. **Sổ sách**: QUEUE đóng `KT-680..683` = `DONE`; `KT-684/687/692` thêm hàng `DONE` sau T2.
      Thống kê kho cập nhật theo `agentctl report`; `STATE` ghi `HEAD` = commit T2 cuối.
+- **D2-344** **Agent 0 — Batch 2: phủ đủ ma trận clippy, siết MMIO64 (hết panic), tái neo bằng chứng K6; T2 PASS 90/90** (2026-12-11 01:25 JST):
+  1. **`KT-685`** (`a5b78cc5`): `step_clippy_kernel` phủ **35** tổ hợp kbin (26 riscv64 + 4 aarch64 +
+     5 x86_64) + **13** lượt plat `--lib`; không `-A`, không `--release`, không `#[allow]` mới;
+     vá **55** warning do tổ hợp mới lộ ra (`iommu.rs` dead-code → `cfg(test)`, unused import plat
+     theo feature, helper `proc_irq` gate `any(fs,net)` đúng hai nơi gọi). `check` PASS **422,70 s**;
+     ma trận mới nặng thêm ≈162 s (đo trong journal) — chấp nhận, hướng giảm là target dir song song.
+  2. **`KT-691`** (`34770646`): `validate_mmio64_window_sized` (cỡ ≥ `min_leaves×leaf_bytes`, cỡ bội
+     leaf) + `pci::mmio64_min_leaves()` **một nguồn** cho map và validator; `mmu::map_mmio` **bỏ 6**
+     chỗ panic/expect → in `# mmu: mmio64 skip reason=<tên>`, **không map leaf nào**; BAR64
+     fail-closed `assign64-nowindow` (đúng `D2-343`). 22 test `pci_mmio64_window`, 146 test
+     plat-common. Nợ `KT-694` (`init_for_at`/`bar_assign_base` chưa nhận `BarKind`).
+  3. **`KT-693` (K6R-03)** (`58b84a24`+`97a4eb86`): bảng **22 dòng** (`G1..G6`, `C1..C8`, `S1`,
+     `N1..N7`) có trạng thái thật + `path:dòng`; kết luận **K6 KHÔNG ĐẠT trên HEAD** (không tuyên bố
+     ngược); banner cảnh báo ở `K6-CLOSURE`/`K6-DOD`; `tools/check-k6-evidence.py` fail-closed
+     (`--selftest` 12/12) đã nối **bước 96** (`CHECK_STEPS_EXPECTED` **54**). Bảng chi tiết nằm ở
+     `agent/JOURNAL/K6-EVIDENCE-CURRENT.md` để tuân luật số; report chỉ nêu kết luận.
+  4. **T2 trên cây hợp nhất**: **PASS 90/90 bước**, wall **1437,7 s**, RC=0, `@97a4eb86`, cây sạch
+     (log `/tmp/t2-run5.log`). Lượt T2 đầu (`2f139d15`) đỏ **đúng** ở luật số của 3 report mới (168
+     dòng `E1_`), đã sửa bằng cách chuyển bảng sang JOURNAL + gọn report — **không** nới luật.
+  5. **Batch kế**: `KT-690` (ma trận kiểm máy-đọc), `K6R-05` (23 marker riscv64), `KT-689` (artifact
+     pin); sau đó `K6R-04` (persist bảy pha). Bàn giao trước `09:50 JST` ngày 2026-12-11.
