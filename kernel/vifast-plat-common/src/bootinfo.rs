@@ -32,12 +32,10 @@
 //! **không panic**, **không đọc ngoài biên**; bảng hỏng ⇒ `Err`, không có giá trị mặc định thay.
 
 use core::fmt;
-
-use crate::pci_ranges::{PciRangesAccumulator, RANGES_MAX};
-use crate::smp::MAX_HARTS;
-
-pub use crate::pci_ranges::{PciRanges, PciRangesError, PciRangesStatus, PciWindow};
-
+#[rustfmt::skip]
+pub use crate::pci_ranges::{validate_mmio64_window, Mmio64WindowError, PciRanges, PciRangesError, PciRangesStatus, PciWindow};
+#[rustfmt::skip]
+use crate::{pci_ranges::{PciRangesAccumulator, RANGES_MAX}, smp::MAX_HARTS};
 /// Phiên bản `BootInfo` (v1) — tăng khi đổi **ngữ nghĩa** trường, không chỉ thêm trường.
 pub const BOOTINFO_VERSION: u16 = 1;
 

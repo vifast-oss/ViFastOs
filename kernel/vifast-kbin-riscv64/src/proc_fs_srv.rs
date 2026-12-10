@@ -46,7 +46,7 @@ use core::fmt::Write;
 
 use vifast_core::{ObjId, ObjType, SlotRef};
 use vifast_plat_common::PlatformWriter;
-use vifast_plat_riscv64::pci::{self, BAR_ASSIGN_BASE};
+use vifast_plat_riscv64::pci::{self};
 use vifast_plat_riscv64::pci::{PciError, VirtioKind};
 use vifast_plat_riscv64::trap::TrapFrame;
 use vifast_plat_riscv64::user;
@@ -136,8 +136,12 @@ pub const DEV_ARENA_BASE: u64 = 0x8230_0000;
 /// Cỡ arena `pci_mmio` (4 KiB — `Untyped` cần **một** trang byte; `Frame` chỉ tiêu cửa sổ PA nhãn).
 #[cfg(feature = "ktest")]
 pub const DEV_ARENA_BYTES: u32 = 4096;
-/// Cửa sổ **PA nhãn** của `pci_mmio` — đúng leaf BAR mà `pci::init_for(VirtioKind::Blk)` gán.
-pub const DEV_PA_BASE: u64 = BAR_ASSIGN_BASE;
+/// **KT-682** — cửa sổ **PA nhãn** của `pci_mmio` (đọc runtime): đúng leaf BAR mà
+/// `pci::init_for(VirtioKind::Blk)` gán — cửa sổ **MMIO64 từ DTB** khi dùng được,
+/// không còn hằng `BAR_ASSIGN_BASE` biên dịch.
+pub fn dev_pa_base() -> u64 {
+    pci::runtime_bar_base(VirtioKind::Blk)
+}
 
 /// Lỗi mở đĩa của ảnh sản phẩm — tách "không có thiết bị" khỏi "có thiết bị nhưng hỏng".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -256,7 +260,7 @@ pub fn build(
     // hằng bố cục — không nới). Chương trình tự `Frame.Map` ô 39 (cùng cơ chế ô 38 ECAM), rồi
     // `Blksrv::new_mapped` dùng PA thật từ `Frame.GetAddress` — 0 khe mới.
     let bar = m
-        .add_boot_frame(DEV_PA_BASE, 21)
+        .add_boot_frame(dev_pa_base(), 21)
         .expect("KT-422c: add_boot_frame BAR blk 2 MiB");
     m.put_cap(cnode, PCI_MMIO_SLOT, bar)
         .expect("KT-422c: cap pci_mmio (Frame BAR)");
@@ -418,7 +422,7 @@ pub(crate) fn boot(
         let _ = writeln!(
             w,
             "# product fs: u-mode rig ram_untyped=8MiB dev_pa=0x{:x} ecam=0x{:x} tcb={} mappings={}",
-            DEV_PA_BASE,
+            dev_pa_base(),
             vifast_plat_riscv64::pci::ECAM_BASE,
             srv.tcb_obj,
             vifast_plat_riscv64::obj::layer().counts().mappings

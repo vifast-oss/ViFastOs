@@ -36,7 +36,7 @@
 //! chỉ được biên dịch trong `vifast-kbin-riscv64`.
 
 use vifast_core::{CapId, KError, ObjId, ObjType, SlotRef};
-use vifast_plat_riscv64::pci::{ECAM_BASE, PCI_MMIO_WINDOW_BASE};
+use vifast_plat_riscv64::pci::{VirtioKind, ECAM_BASE};
 
 use crate::proc_abi::{
     IRQ_CTRL_SLOT, PCI_ECAM_SLOT, PCI_MMIO_SLOT, RAM_UNTYPED_SLOT, SELF_VSPACE, SLOT_CSPACE,
@@ -158,7 +158,11 @@ pub fn build(
         }
         None => {
             let dev = m
-                .add_vm_untyped(DEV_ARENA_BASE, DEV_ARENA_BYTES, PCI_MMIO_WINDOW_BASE)
+                .add_vm_untyped(
+                    DEV_ARENA_BASE,
+                    DEV_ARENA_BYTES,
+                    vifast_plat_riscv64::pci::runtime_bar_base(VirtioKind::Blk),
+                )
                 .expect("KT-420e: add_vm_untyped pci_mmio (khe 5)");
             m.put_cap(cnode, PCI_MMIO_SLOT, dev)
                 .expect("KT-420e: cap pci_mmio");

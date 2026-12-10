@@ -289,9 +289,16 @@ fn policy(kind: VirtioKind) -> PciPolicy {
         kind,
         scan: ScanRange::new(SCAN_BUSES, SCAN_DEVICES, SCAN_FUNCTIONS),
         assign: DriverAssign {
-            base: bar_assign_base,
+            // **KT-682 P1-2** — callback nhận cả loại BAR đã đo; aarch64 giữ
+            // nguyên hành vi trước KT-682 (mọi BAR vào cửa sổ MMIO32 đã map)
+            // ⇒ không hồi quy: BAR64 của aarch64 vẫn được gán như cũ. Cấp
+            // cửa sổ MMIO64 runtime thật cho aarch64 là nợ **KT-690** (platcfg
+            // aarch64 chưa tồn tại) — ghi rõ, không âm thầm đổi hành vi.
+            base: |kind, _bar_kind| bar_assign_base(kind),
             window_base: PCI_MMIO_WINDOW_BASE,
             window_bytes: PCI_MMIO_WINDOW_BYTES,
+            window64_base: PCI_MMIO_WINDOW_BASE,
+            window64_bytes: PCI_MMIO_WINDOW_BYTES,
             max_bar: BAR_ASSIGN_BYTES,
         },
         reserved: &RESERVED_RANGES,

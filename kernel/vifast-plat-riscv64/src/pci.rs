@@ -47,7 +47,40 @@ const _: () = assert!(ECAM_MAP_BYTES <= vifast_plat_common::resources::PCI_ECAM.
 const _: () = assert!(PCI_MMIO_WINDOW_BYTES == vifast_plat_common::resources::PCI_MMIO32.size);
 const _: () = assert!(PCI_MMIO_WINDOW_BASE == vifast_plat_common::resources::PCI_MMIO32.base);
 
-/// BAR của virtio-blk ở leaf đầu cửa sổ PCIe.
+/// **`KT-682`** — **chỉ số leaf** của từng thiết bị trong cửa sổ của nó (BAR
+/// 64-bit ở MMIO64, BAR 32-bit ở MMIO32 — xem [`bar_assign_base`]).
+pub const fn bar_leaf_index(kind: VirtioKind) -> u64 {
+    match kind {
+        VirtioKind::Blk => 0,
+        VirtioKind::Console => 1,
+        VirtioKind::Net => 2,
+        VirtioKind::Input => 3,
+        VirtioKind::Gpu => 4,
+        VirtioKind::Rng => 5,
+    }
+}
+
+/// **`KT-682`** — base cửa sổ MMIO64 runtime **dùng cho gán BAR** (0 ⇔ không
+/// dùng được ⇒ `discover` fail-closed `assign64-nowindow`).
+pub fn pci_mmio64_window_base() -> u64 {
+    if crate::platcfg::pci_mmio64_window_ok() {
+        crate::platcfg::pci_mmio64_base()
+    } else {
+        0
+    }
+}
+
+/// **`KT-682`** — cỡ cửa sổ MMIO64 runtime dùng cho gán BAR (0 ⇔ không dùng được).
+pub fn pci_mmio64_window_bytes() -> u64 {
+    if crate::platcfg::pci_mmio64_window_ok() {
+        crate::platcfg::pci_mmio64_bytes()
+    } else {
+        0
+    }
+}
+
+/// BAR của virtio-blk ở leaf đầu cửa sổ PCIe — **hằng biên dịch cũ, chỉ còn là
+/// nhãn PA dự phòng**; đường gán thật đọc [`bar_assign_base`] (runtime).
 pub const BAR_ASSIGN_BASE: u64 = PCI_MMIO_WINDOW_BASE;
 /// BAR của virtio-console (leaf kế).
 pub const BAR_ASSIGN_BASE_CONSOLE: u64 = PCI_MMIO_WINDOW_BASE + PCI_MAP_LEAF_BYTES;
@@ -195,11 +228,20 @@ pub(crate) fn mmu_range_conflict(assigned: u64, size: u64) -> bool {
         if walk.valid {
             let leaf_bytes = 4096u64 << (9 * walk.level as u32);
             let window = crate::platcfg::pci_mmio_base();
-            let own_window = walk.leaf
+            let own32 = walk.leaf
                 && (window..window + PCI_DRIVER_WINDOW_BYTES).contains(&page)
                 && walk.phys <= page
                 && page - walk.phys < leaf_bytes;
-            if !own_window {
+            // **KT-682** — leaf identity của chính cửa sổ MMIO64 runtime cũng là
+            // "của mình": BAR64 gán trong cửa sổ đã map không tính xung đột.
+            let own64 = walk.leaf && {
+                let w64 = pci_mmio64_window_base();
+                w64 != 0
+                    && (w64..w64.saturating_add(pci_mmio64_window_bytes())).contains(&page)
+                    && walk.phys <= page
+                    && page - walk.phys < leaf_bytes
+            };
+            if !own32 && !own64 {
                 return true;
             }
         }
@@ -209,15 +251,42 @@ pub(crate) fn mmu_range_conflict(assigned: u64, size: u64) -> bool {
 }
 
 /// Địa chỉ gán BAR cho từng loại thiết bị (mỗi loại một leaf 2 MiB).
-pub const fn bar_assign_base(kind: VirtioKind) -> u64 {
-    match kind {
-        VirtioKind::Blk => BAR_ASSIGN_BASE,
-        VirtioKind::Console => BAR_ASSIGN_BASE_CONSOLE,
-        VirtioKind::Net => BAR_ASSIGN_BASE_NET,
-        VirtioKind::Input => BAR_ASSIGN_BASE_INPUT,
-        VirtioKind::Gpu => BAR_ASSIGN_BASE_GPU,
-        VirtioKind::Rng => BAR_ASSIGN_BASE_RNG,
+///
+/// **`KT-682` P1-1** — hàm cũ mù `BarKind` nay luôn tính trên **cửa sổ MMIO32
+/// runtime** (đúng cho BAR 32-bit); đường gán thật của `discover` dùng
+/// [`assign_base_default`] nhận cả loại BAR đã đo: BAR32 → MMIO32 runtime,
+/// BAR64 → MMIO64 runtime từ DTB.
+pub fn bar_assign_base(kind: VirtioKind) -> u64 {
+    bar_assign_base_for(crate::platcfg::pci_mmio_base(), kind)
+}
+
+/// **`KT-682`** — địa chỉ gán BAR trong `window_base` tại leaf của `kind`
+/// (`checked_add`; tràn ⇒ bão hoà ở trần — `discover` vẫn kiểm nằm-trọn trong
+/// cửa sổ bằng `checked_add` và sẽ fail-closed `assign-overflow`).
+pub fn bar_assign_base_for(window_base: u64, kind: VirtioKind) -> u64 {
+    window_base.saturating_add(bar_leaf_index(kind).saturating_mul(PCI_MAP_LEAF_BYTES))
+}
+
+/// **`KT-682` P1-1** — `assign.base`: chọn cửa sổ theo **loại BAR đã đo**:
+/// `Memory64` → MMIO64 runtime từ DTB, `Memory32` → MMIO32 runtime. Khi
+/// MMIO64 không dùng được mà BAR là 64-bit, base vẫn trỏ MMIO64 (hằng dự
+/// phòng của platcfg) nhưng `discover` fail-closed `assign64-nowindow` trước
+/// khi ghi (vì `window64_bytes == 0` trong chính sách) — không ghi BAR sai
+/// cửa sổ, không từ chối oan BAR32.
+fn assign_base_default(kind: VirtioKind, bar_kind: BarKind) -> u64 {
+    match bar_kind {
+        BarKind::Memory64 => bar_assign_base_for(pci_mmio64_window_base(), kind),
+        _ => bar_assign_base_for(crate::platcfg::pci_mmio_base(), kind),
     }
+}
+
+/// **`KT-682`** — PA nhãn runtime của một thiết bị: đúng địa chỉ mà
+/// `discover` sẽ gán BAR của `kind` theo loại BAR của thiết bị đó trong
+/// thực tế (virtio hiện đại = `Memory64` ⇒ MMIO64 runtime khi dùng được).
+/// Mọi rig sản phẩm (fs/net/rng/input/gpu/probe) đọc PA nhãn qua đây thay
+/// hằng cũ `BAR_ASSIGN_BASE*` / `PCI_MMIO_WINDOW_BASE`.
+pub fn runtime_bar_base(kind: VirtioKind) -> u64 {
+    assign_base_default(kind, BarKind::Memory64)
 }
 
 /// Chính sách PCI của riscv64: quét 2 bus, driver tự gán BAR, kiểm leaf page table.
@@ -226,16 +295,62 @@ fn policy(kind: VirtioKind) -> PciPolicy {
         kind,
         scan: ScanRange::new(SCAN_BUSES as u16, SCAN_DEVICES, SCAN_FUNCTIONS),
         assign: DriverAssign {
-            base: bar_assign_base,
-            // **`KT-475`/`KT-476c`** — cửa sổ MMIO của PCIe: nguồn chạy là `platcfg` (đọc từ
-            // `ranges` của node PCI; hằng dự phòng + cảnh báo khi DTB thiếu/hỏng). Leaf BAR cố
-            // định ở đầu cửa sổ nên phải nằm trong cửa sổ — `discover` kiểm và fail-closed.
+            base: assign_base_default,
+            // **`KT-475`/`KT-476c`/`KT-682`** — cửa sổ MMIO của PCIe: nguồn chạy
+            // là `platcfg` (đọc từ `ranges` của node PCI; hằng dự phòng + cảnh
+            // báo khi DTB thiếu/hỏng). BAR `Memory32` → cửa sổ 32-bit runtime;
+            // BAR `Memory64` (virtio hiện đại) → cửa sổ **64-bit runtime** của
+            // chính sách này — `discover` chọn cửa sổ theo loại BAR đã đo và
+            // kiểm nằm-trọn bằng `checked_add` (fail-closed có tên).
             window_base: crate::platcfg::pci_mmio_base(),
             window_bytes: crate::platcfg::pci_mmio_bytes(),
+            window64_base: pci_mmio64_window_base(),
+            window64_bytes: pci_mmio64_window_bytes(),
             max_bar: PCI_MAP_LEAF_BYTES,
         },
         reserved: &RESERVED_RANGES,
         extra_conflict: Some(mmu_range_conflict),
+    }
+}
+
+/// **`KT-682`** — in dòng chứng minh tại **điểm tiêu thụ thật** (ngay sau khi
+/// `discover` ghi BAR thành công, hoặc ngay trước khi trả lỗi): cửa sổ 64-bit
+/// đang dùng + nguồn của nó. Không in ở bootinfo nữa (đó là nơi KT-476c in
+/// chơi); dòng này chỉ chạy khi thật sự có thiết bị được gán/kiểm BAR64.
+fn log_mmio64_consumption(report: &Result<PciReport, PciFail>) {
+    use core::fmt::Write as _;
+    let mut w = vifast_plat_common::PlatformWriter(&crate::Riscv64Virt);
+    let source = if crate::platcfg::pci_mmio64_from_dtb() {
+        "dtb"
+    } else {
+        "const"
+    };
+    let win = pci_mmio64_window_base();
+    let win_bytes = pci_mmio64_window_bytes();
+    match report {
+        Ok(r) => {
+            let _ = writeln!(
+                w,
+                "# pci: mmio64=0x{:x} source={} size=0x{:x} bar=0x{:x} kind={} status=assigned",
+                win,
+                source,
+                win_bytes,
+                r.bar_assigned,
+                bar_kind_name(r.bar_kind)
+            );
+        }
+        Err(f) => {
+            let stage = f.stage;
+            let _ = writeln!(
+                w,
+                "# pci: mmio64=0x{:x} source={} size=0x{:x} status=fail-closed err={} stage={}",
+                win,
+                source,
+                win_bytes,
+                f.error.name(),
+                stage
+            );
+        }
     }
 }
 
@@ -246,7 +361,9 @@ pub fn init() -> Result<PciReport, PciFail> {
 
 /// Quét bus/device cho **loại thiết bị** `kind`, gán BAR và đọc capability.
 pub fn init_for(kind: VirtioKind) -> Result<PciReport, PciFail> {
-    discover(&mut EcamBus, &policy(kind))
+    let out = discover(&mut EcamBus, &policy(kind));
+    log_mmio64_consumption(&out);
+    out
 }
 
 /// **`KT-422c`** — gán BAR tại **leaf chỉ định** thay vì `bar_assign_base(kind)`.
@@ -260,7 +377,9 @@ pub fn init_for_at(kind: VirtioKind, base: u64) -> Result<PciReport, PciFail> {
     ASSIGN_AT.store(base, Ordering::Relaxed);
     let mut policy = policy(kind);
     policy.assign.base = assign_at_base;
-    discover(&mut EcamBus, &policy)
+    let out = discover(&mut EcamBus, &policy);
+    log_mmio64_consumption(&out);
+    out
 }
 
 /// Leaf BAR ghi đè cho [`init_for_at`] — **một** giá trị, đặt rồi dùng ngay trong cùng lời gọi
@@ -268,6 +387,6 @@ pub fn init_for_at(kind: VirtioKind, base: u64) -> Result<PciReport, PciFail> {
 static ASSIGN_AT: AtomicU64 = AtomicU64::new(0);
 
 /// `assign.base` là **fn pointer** (không bắt biến) nên giá trị đi qua static ở trên.
-fn assign_at_base(_kind: VirtioKind) -> u64 {
+fn assign_at_base(_kind: VirtioKind, _bar_kind: BarKind) -> u64 {
     ASSIGN_AT.load(Ordering::Relaxed)
 }

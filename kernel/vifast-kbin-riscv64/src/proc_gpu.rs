@@ -18,7 +18,7 @@
 //! arena/PA/DMA nằm ngoài mọi vùng của ảnh (netsrv/fs/rng/input) nên **không** đè nhau.
 
 use vifast_core::{Machine, ObjId, ObjType, SlotRef};
-use vifast_plat_riscv64::pci::{self, PCI_MMIO_WINDOW_BASE};
+use vifast_plat_riscv64::pci::{self};
 use vifast_plat_riscv64::pci::{PciError, VirtioKind};
 
 use crate::proc_abi::ep;
@@ -68,8 +68,10 @@ pub const DEV_ARENA_BASE: u64 = 0x84F0_0000;
 /// Cỡ arena `pci_mmio` (4 KiB).
 #[cfg(feature = "product-gpu")]
 pub const DEV_ARENA_BYTES: u32 = 4096;
-/// Cửa sổ **PA nhãn** của `pci_mmio` (leaf 0).
-pub const DEV_PA_BASE: u64 = PCI_MMIO_WINDOW_BASE;
+/// **KT-682** — PA nhãn runtime của `pci_mmio` (leaf 0 cửa sổ đang dùng cho BAR).
+pub fn dev_pa_base() -> u64 {
+    pci::runtime_bar_base(VirtioKind::Gpu)
+}
 
 /// Lỗi mở GPU: tách "không có thiết bị" khỏi "có thiết bị nhưng hỏng".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,7 +93,7 @@ impl GpuOpenError {
 
 /// Gán BAR cho `virtio-gpu` ở **S-mode** — **không** mở driver.
 pub fn open() -> Result<(), GpuOpenError> {
-    match pci::init_for_at(VirtioKind::Gpu, DEV_PA_BASE) {
+    match pci::init_for_at(VirtioKind::Gpu, dev_pa_base()) {
         Ok(_) => Ok(()),
         Err(fail) if fail.error == PciError::NoDevice => Err(GpuOpenError::NoDevice),
         Err(fail) => Err(GpuOpenError::Device(fail.error.name())),
@@ -125,7 +127,7 @@ pub fn build(
     let irq_cap = m.root_cap(irq_obj);
     let ecam = m.add_boot_frame(pci::ECAM_BASE, 21).expect("cap ecam");
     let dev = m
-        .add_vm_untyped(DEV_ARENA_BASE, DEV_ARENA_BYTES, DEV_PA_BASE)
+        .add_vm_untyped(DEV_ARENA_BASE, DEV_ARENA_BYTES, dev_pa_base())
         .expect("cap pci_mmio");
     let dma = m.add_boot_frame(DMA_FRAME_PA, 21).expect("cap dma"); // không đốt khe `Untyped`
     for (slot, cap) in [
@@ -180,7 +182,9 @@ pub const INPUT_BAR_FRAME_SLOT: usize = 40;
 /// **`KT-435b`** — leaf **1** của cửa sổ MMIO PCI (nơi [`crate::proc_input::open_at`] gán BAR
 /// bàn phím trong ảnh gộp). Leaf 0 giữ `virtio-gpu` ([`DEV_PA_BASE`]).
 #[cfg(feature = "product-gpu-input")]
-pub const INPUT_BAR_LEAF_BASE: u64 = PCI_MMIO_WINDOW_BASE + pci::PCI_MAP_LEAF_BYTES;
+pub fn input_bar_leaf_base() -> u64 {
+    pci::runtime_bar_base(VirtioKind::Input)
+}
 
 /// **`KT-435b`** — kết quả dựng rig gộp: TCB của tiến trình U-mode duy nhất.
 #[cfg(feature = "product-gpu-input")]
@@ -239,13 +243,13 @@ pub fn build_gpu_input(
         .expect("KT-435b: cap pci_ecam");
     // Leaf 0: BAR GPU đã gán bởi `proc_gpu::open` (xem `proc_rt`).
     let gpu_bar = m
-        .add_boot_frame(DEV_PA_BASE, 21)
+        .add_boot_frame(dev_pa_base(), 21)
         .expect("KT-435b: add_boot_frame BAR gpu (leaf 0)");
     m.put_cap(cnode, PCI_MMIO_SLOT, gpu_bar)
         .expect("KT-435b: cap pci_mmio (BAR gpu)");
     // Leaf 1: BAR bàn phím đã gán bởi `proc_input::open_at(INPUT_BAR_LEAF_BASE)`.
     let input_bar = m
-        .add_boot_frame(INPUT_BAR_LEAF_BASE, 21)
+        .add_boot_frame(input_bar_leaf_base(), 21)
         .expect("KT-435b: add_boot_frame BAR bàn phím (leaf 1)");
     m.put_cap(cnode, INPUT_BAR_FRAME_SLOT, input_bar)
         .expect("KT-435b: cap BAR bàn phím (ô 40)");
@@ -320,7 +324,7 @@ pub(crate) fn run_product(platform: &Riscv64Virt, root: ObjId) {
     );
     let input_present = crate::proc_rt::device_srv_open(
         platform,
-        crate::proc_input::open_at(INPUT_BAR_LEAF_BASE).map_err(|error| match error {
+        crate::proc_input::open_at(input_bar_leaf_base()).map_err(|error| match error {
             crate::proc_input::InputOpenError::NoDevice => None,
             other => Some(other.reason()),
         }),
@@ -333,7 +337,7 @@ pub(crate) fn run_product(platform: &Riscv64Virt, root: ObjId) {
             "gpu-input",
             SLOT_GPU_INPUT,
             GPU_INPUT_BOOT_TURNS,
-            DEV_PA_BASE,
+            dev_pa_base(),
             RAM_ARENA_BYTES,
             GPUKEY_QEMU_ELF,
             |m| arena(m).map_err(|e| e.reason()),

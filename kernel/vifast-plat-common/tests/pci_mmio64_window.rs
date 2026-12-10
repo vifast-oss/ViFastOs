@@ -1,0 +1,550 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Test **host** cho logic chọn cửa sổ MMIO theo loại BAR (**KT-682**, D2-340).
+//!
+//! ```text
+//! cargo test -p vifast-plat-common --test pci_mmio64_window
+//! ```
+//!
+//! Các ca tối thiểu (brief KT-682): BAR64 → MMIO64 runtime, BAR32 → MMIO32
+//! runtime, tràn địa chỉ (`checked_add`), chồng lấn bị từ chối, thiếu/hỏng
+//! `ranges` ở DTB ⇒ cửa sổ 64-bit rỗng (fallback hằng kèm cảnh báo
+//! `source=const` ở tầng bootinfo), cộng với `validate_mmio64_window` (tràn /
+//! cỡ 0 / lệch căn 2 MiB / chồng RAM / chồng MMIO32).
+//!
+//! Phần **map page table thật** (`mmu::map_mmio` riscv64) và **ghi BAR lên
+//! ECAM thật** không viết được ở host (cần Sv39/QEMU) — chúng chỉ là lớp mỏng
+//! gọi đúng các hàm thuần đã chốt ở đây; ca âm DTB trên phần cứng thuộc phần
+//! QEMU chưa chạy của KT-682 (Lead chạy sau khi nightly nhả khoá).
+
+use vifast_plat_common::bootinfo::{
+    parse_fdt_pci, validate_mmio64_window, BootArch, Mmio64WindowError, PciRangesStatus,
+};
+use vifast_plat_common::pci_wire::{
+    checked_bar_end, discover, select_window, BarKind, DriverAssign, PciBus, PciCfg, PciPolicy,
+    ScanRange, VirtioKind, CAP_ID_VENDOR, CFG_BAR0, CFG_CAP_PTR, CFG_STATUS, CFG_VENDOR_ID,
+    STATUS_CAP_LIST, VENDOR_VIRTIO, VIRTIO_BLK_MODERN,
+};
+
+const MMIO32: (u64, u64) = (0x4000_0000, 0x4000_0000);
+const MMIO64: (u64, u64) = (0x4_0000_0000, 0x4_0000_0000);
+const RAM: [(u64, u64); 1] = [(0x8000_0000, 0x8000_0000)];
+
+#[test]
+fn bar64_chon_cua_so_mmio64_runtime() {
+    // BAR Memory64 (virtio hiện đại, BAR4) phải rơi vào cửa sổ MMIO64 runtime
+    // từ DTB — không phải cửa sổ 32-bit.
+    let (base, bytes) = select_window(BarKind::Memory64, MMIO32, MMIO64);
+    assert_eq!(base, 0x4_0000_0000);
+    assert_eq!(bytes, 0x4_0000_0000);
+    // Gán ở leaf đầu cửa sổ 64-bit nằm trọn trong cửa sổ.
+    let end = checked_bar_end(base, 0x4000).expect("khong tran");
+    assert!(end <= base + bytes);
+}
+
+#[test]
+fn bar32_chon_cua_so_mmio32_runtime() {
+    let (base, bytes) = select_window(BarKind::Memory32, MMIO32, MMIO64);
+    assert_eq!(base, 0x4000_0000);
+    assert_eq!(bytes, 0x4000_0000);
+}
+
+/// Fake PCI config space cho ca `discover` (KT-682 P1-4): mô phỏng quy tắc
+/// BAR của QEMU (ghi toàn 1 ⇒ mask cỡ; ghi địa chỉ ⇒ lưu địa chỉ).
+struct FakeCfg {
+    bytes: [u8; 256],
+    bar_mask: [u32; 6],
+    bar_writes: u32,
+}
+
+impl FakeCfg {
+    fn new() -> Self {
+        FakeCfg {
+            bytes: [0u8; 256],
+            bar_mask: [0u32; 6],
+            bar_writes: 0,
+        }
+    }
+    fn set16(&mut self, off: u8, value: u16) {
+        let i = off as usize;
+        self.bytes[i..i + 2].copy_from_slice(&value.to_le_bytes());
+    }
+    fn set32(&mut self, off: u8, value: u32) {
+        let i = off as usize;
+        self.bytes[i..i + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    fn set8(&mut self, off: u8, value: u8) {
+        self.bytes[off as usize] = value;
+    }
+    fn cap(&mut self, at: u8, cfg_type: u8, bar: u8, offset: u32, length: u32, next: u8) {
+        self.set8(at, CAP_ID_VENDOR);
+        self.set8(at + 1, next);
+        self.set8(at + 2, 16);
+        self.set8(at + 3, cfg_type);
+        self.set8(at + 4, bar);
+        self.set32(at + 8, offset);
+        self.set32(at + 12, length);
+    }
+    /// virtio-blk với **một** BAR memory tại `index` (loại/kích cỡ theo mask)
+    /// + capability list đầy đủ trỏ vào BAR đó. BAR I/O legacy (index 0) giữ
+    ///   nguyên như `virtio_blk_cfg` của `tests/pci_wire.rs`.
+    fn blk_with_bar(index: u8, low_mask: u32, high_mask: u32) -> Self {
+        let mut c = FakeCfg::new();
+        c.set16(CFG_VENDOR_ID, VENDOR_VIRTIO);
+        c.set16(0x02, VIRTIO_BLK_MODERN);
+        c.set16(CFG_STATUS, STATUS_CAP_LIST);
+        c.set8(CFG_CAP_PTR, 0x40);
+        c.bar_mask = [0xffff_ff01, 0, 0, 0, 0, 0];
+        c.bar_mask[index as usize] = low_mask;
+        if index + 1 < 6 {
+            c.bar_mask[(index + 1) as usize] = high_mask;
+        }
+        c.set32(CFG_BAR0, 0x1);
+        let off = CFG_BAR0 + index * 4;
+        // Thuộc tính cố định: memory64 = giá trị 4 / memory32 = giá trị 0 ở 4 bit thấp.
+        let attr = low_mask & 0xf;
+        c.set32(off, attr);
+        c.cap(0x40, 1, index, 0x0000, 0x1000, 0x60);
+        c.cap(0x60, 2, index, 0x3000, 0x1000, 0x80);
+        c.set8(0x62, 20);
+        c.set32(0x70, 4);
+        c.cap(0x80, 4, index, 0x2000, 0x1000, 0xa0);
+        c.cap(0xa0, 3, index, 0x1000, 0x1000, 0);
+        c
+    }
+}
+
+impl PciCfg for FakeCfg {
+    fn read8(&self, off: u8) -> u8 {
+        self.bytes[off as usize]
+    }
+    fn read16(&self, off: u8) -> u16 {
+        let i = off as usize;
+        u16::from_le_bytes([self.bytes[i], self.bytes[i + 1]])
+    }
+    fn read32(&self, off: u8) -> u32 {
+        let i = off as usize;
+        u32::from_le_bytes([
+            self.bytes[i],
+            self.bytes[i + 1],
+            self.bytes[i + 2],
+            self.bytes[i + 3],
+        ])
+    }
+    fn write32(&mut self, off: u8, value: u32) {
+        // Chỉ ghi vào BAR (0x10..0x28) mới đếm; ghi mask probe
+        // (`0xffff_ffff`) không tính là "ghi BAR gán".
+        let in_bar = (CFG_BAR0..CFG_BAR0 + 4 * 6).contains(&off);
+        if in_bar && value == 0xffff_ffff {
+            let index = ((off - CFG_BAR0) / 4) as usize;
+            let attr = self.bar_mask[index] & 0xf;
+            self.set32(off, (self.bar_mask[index] & !0xf) | attr);
+            return;
+        }
+        if in_bar {
+            self.bar_writes += 1;
+        }
+        self.set32(off, value);
+    }
+}
+
+/// Bus ảo một function blk duy nhất (bus/dev/func 0/0/0).
+struct FakeBus {
+    cfg: FakeCfg,
+}
+
+impl PciBus for FakeBus {
+    type Cfg<'a> = &'a mut FakeCfg;
+    fn cfg(&mut self, _bus: u8, _dev: u8, _func: u8) -> Self::Cfg<'_> {
+        &mut self.cfg
+    }
+}
+
+/// Chính sách kiểu riscv64 qua callback nhận `BarKind` (KT-682 P1-1):
+/// BAR64 → MMIO64 runtime, BAR32 → MMIO32 runtime.
+fn policy_for(window64_bytes: u64) -> PciPolicy {
+    PciPolicy {
+        kind: VirtioKind::Blk,
+        scan: ScanRange::new(1, 1, 1),
+        assign: DriverAssign {
+            base: |_kind, bar_kind| match bar_kind {
+                BarKind::Memory64 => MMIO64.0,
+                _ => MMIO32.0,
+            },
+            window_base: MMIO32.0,
+            window_bytes: MMIO32.1,
+            window64_base: MMIO64.0,
+            window64_bytes,
+            max_bar: 2 << 20,
+        },
+        reserved: &[],
+        extra_conflict: None,
+    }
+}
+
+#[test]
+fn discover_bar_io_fail_closed_assign_io_khong_ghi() {
+    // Chỉ có BAR I/O (mask 0xffff_ff01 cỡ 0x100 tại index 1): `choose_bar`
+    // chỉ chọn BAR memory ⇒ không còn BAR nào hợp lệ ở tầng này; ca `assign-io`
+    // thật sự của `discover` cần BAR memory được chọn nhưng kind là Io — không
+    // xảy ra qua `choose_bar` hiện tại. Ở đây chốt phần chạm được: thiết bị
+    // chỉ-I/O ⇒ `BarUnassigned/chosen` và **không ghi** BAR nào.
+    let mut bus = FakeBus {
+        cfg: FakeCfg::blk_with_bar(1, 0xffff_ff01, 0),
+    };
+    // Xóa BAR memory: attr I/O ⇒ choose_bar bỏ qua ⇒ chosen None.
+    let out = discover(&mut bus, &policy_for(MMIO64.1));
+    let fail = out.expect_err("chỉ BAR I/O ⇒ phải fail-closed");
+    assert_eq!(fail.stage, "chosen");
+    // `probe_bar` ghi mask rồi **khôi phục** giá trị cũ là hành vi hợp lệ
+    // (không phải ghi gán); bằng chứng fail-closed nằm ở chỗ BAR không bao
+    // giờ nhận địa chỉ cửa sổ: giá trị đọc lại vẫn là thuộc tính ban đầu.
+    assert_eq!(
+        bus.cfg.read32(CFG_BAR0 + 4),
+        0x1,
+        "BAR I/O không bị ghi đè địa chỉ"
+    );
+}
+
+#[test]
+fn discover_bar64_mmio64_rong_fail_closed_assign64_nowindow() {
+    // Ca âm bắt buộc KT-682: BAR64 hợp lệ nhưng cửa sổ 64 rỗng (DTB thiếu
+    // ranges) ⇒ stage `assign64-nowindow`, không ghi BAR.
+    let mut bus = FakeBus {
+        cfg: FakeCfg::blk_with_bar(4, 0xffff_c00c, 0xffff_ffff),
+    };
+    let out = discover(&mut bus, &policy_for(0));
+    let fail = out.expect_err("MMIO64 rỗng ⇒ BAR64 phải fail-closed");
+    assert_eq!(fail.stage, "assign64-nowindow");
+    // BAR4 vẫn giữ thuộc tính ban đầu (mask của nó là `0xc`: prefetch64 —
+    // giá trị đọc lại sau probe-khôi-phục), không nhận địa chỉ MMIO64 hằng.
+    assert_eq!(bus.cfg.read32(CFG_BAR0 + 16) & 0xf, 0xc);
+}
+
+#[test]
+fn discover_bar32_vao_mmio32_du_mmio64_kha_dung() {
+    // **KT-682 P1-1**: BAR32 (mask cỡ 0x4000, attr memory32) + MMIO64 khả
+    // dụng ⇒ phải gán đúng MMIO32 (không `assign-outside` oan).
+    let mut bus = FakeBus {
+        cfg: FakeCfg::blk_with_bar(1, 0xffff_c000, 0),
+    };
+    let out = discover(&mut bus, &policy_for(MMIO64.1)).expect("BAR32 vào MMIO32 phải thành công");
+    assert_eq!(out.bar_kind, BarKind::Memory32);
+    assert_eq!(out.bar_assigned, MMIO32.0);
+    assert!(bus.cfg.bar_writes >= 1, "BAR phải được ghi thật");
+}
+
+#[test]
+fn discover_bar64_vao_mmio64_runtime() {
+    // BAR64 hiện đại (BAR4, cỡ 0x4000) + MMIO64 khả dụng ⇒ gán vào MMIO64.
+    let mut bus = FakeBus {
+        cfg: FakeCfg::blk_with_bar(4, 0xffff_c00c, 0xffff_ffff),
+    };
+    let out = discover(&mut bus, &policy_for(MMIO64.1)).expect("BAR64 vào MMIO64 phải thành công");
+    assert_eq!(out.bar_kind, BarKind::Memory64);
+    assert_eq!(out.bar_assigned, MMIO64.0);
+}
+
+#[test]
+fn tran_dia_chi_bi_checked_add_chan() {
+    // Base sát trần địa chỉ + size ⇒ tràn ⇒ None (fail-closed, không wrap).
+    assert_eq!(checked_bar_end(u64::MAX - 0xfff, 0x2000), None);
+    assert_eq!(checked_bar_end(0x4_0000_0000, 0x4000), Some(0x4_0000_4000));
+}
+
+#[test]
+fn validate_mmio64_hop_le() {
+    // Cửa sổ DTB QEMU virt đúng hình: căn 2 MiB, không chồng RAM/MMIO32.
+    assert_eq!(
+        validate_mmio64_window(MMIO64.0, MMIO64.1, &RAM, Some(MMIO32)),
+        Ok(())
+    );
+}
+
+#[test]
+fn validate_mmio64_tran_va_zero_va_lech_can() {
+    assert_eq!(
+        validate_mmio64_window(u64::MAX - 0x1f_ffff, 0x20_0000, &RAM, Some(MMIO32)),
+        Err(Mmio64WindowError::Overflow)
+    );
+    assert_eq!(
+        validate_mmio64_window(MMIO64.0, 0, &RAM, Some(MMIO32)),
+        Err(Mmio64WindowError::Zero)
+    );
+    // Base lệch căn 2 MiB ⇒ không map bằng leaf 2 MiB được.
+    assert_eq!(
+        validate_mmio64_window(MMIO64.0 + 0x1000, MMIO64.1, &RAM, Some(MMIO32)),
+        Err(Mmio64WindowError::Unaligned)
+    );
+}
+
+#[test]
+fn validate_mmio64_chong_ram_va_mmio32_bi_tu_choi() {
+    // Chồng RAM usable [0x8000_0000, +128 MiB).
+    assert_eq!(
+        validate_mmio64_window(0x8000_0000, 0x20_0000, &RAM, Some(MMIO32)),
+        Err(Mmio64WindowError::OverlapsRam)
+    );
+    // Chồng cửa sổ MMIO32 [0x4000_0000, +1 GiB).
+    assert_eq!(
+        validate_mmio64_window(0x6000_0000, 0x20_0000, &RAM, Some(MMIO32)),
+        Err(Mmio64WindowError::OverlapsMmio32)
+    );
+    // Kề biên (end == bên kia bắt đầu) KHÔNG tính chồng lấn — kiểm với
+    // mmio32=None vì cửa sổ MMIO32 thật (1 GiB) kết thúc đúng tại gốc RAM.
+    assert_eq!(
+        validate_mmio64_window(0x8000_0000 - 0x20_0000, 0x20_0000, &RAM, None),
+        Ok(())
+    );
+}
+
+/// Chính sách gán kiểu riscv64 sau KT-682: BAR64 chỉ qua cửa sổ 64-bit.
+fn policy_like(window64_bytes: u64) -> DriverAssign {
+    DriverAssign {
+        base: |kind, bar_kind| match bar_kind {
+            BarKind::Memory64 => MMIO64.0,
+            _ => match kind {
+                VirtioKind::Blk => MMIO32.0,
+                _ => MMIO32.0,
+            },
+        },
+        window_base: MMIO32.0,
+        window_bytes: MMIO32.1,
+        window64_base: MMIO64.0,
+        window64_bytes,
+        max_bar: 2 << 20,
+    }
+}
+
+#[test]
+fn chinh_sach_bar64_thieu_ranges_la_cua_so_rong() {
+    // Ca âm của KT-682 ở tầng thuần: DTB thiếu/hỏng `ranges` ⇒ platform đặt
+    // `window64_bytes == 0` (nguồn hằng dự phòng + cảnh báo `source=const` ở
+    // bootinfo) ⇒ BAR64 fail-closed `assign64-nowindow` trong `discover`.
+    // Hàm thuần ở đây chốt điều kiện kích hoạt của nhánh đó.
+    let empty = policy_like(0);
+    let (base, bytes) = select_window(
+        BarKind::Memory64,
+        (empty.window_base, empty.window_bytes),
+        (empty.window64_base, empty.window64_bytes),
+    );
+    assert_eq!(bytes, 0, "cửa sổ 64 rỗng ⇔ discover trả assign64-nowindow");
+    assert_eq!(base, MMIO64.0);
+    let full = policy_like(MMIO64.1);
+    let (_, bytes) = select_window(
+        BarKind::Memory64,
+        (full.window_base, full.window_bytes),
+        (full.window64_base, full.window64_bytes),
+    );
+    assert_eq!(bytes, MMIO64.1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Ca âm DTB qua parser thật (dùng lại khuôn dựng DTB của `tests/bootinfo.rs` tối thiểu)
+// ---------------------------------------------------------------------------------------------
+
+/// Dựng DTB riscv64 tối thiểu có node PCI (đủ PLIC/UART/ECAM để `validate` qua),
+/// với `ranges` tuỳ chọn — chép khuôn tối thiểu của `bootinfo::tests`.
+fn dtb_with_ranges(ranges: Option<&[u32]>) -> Vec<u8> {
+    // FDT builder tối giản (big-endian, 4-byte aligned) — tự chứa trong test này
+    // để không phụ thuộc thứ tự khai báo của module test khác.
+    struct B {
+        s: Vec<u8>,
+        strs: Vec<u8>,
+        offs: Vec<(String, u32)>,
+    }
+    impl B {
+        fn new() -> Self {
+            B {
+                s: Vec::new(),
+                strs: Vec::new(),
+                offs: Vec::new(),
+            }
+        }
+        fn w32(&mut self, v: u32) {
+            self.s.extend(v.to_be_bytes());
+        }
+        fn begin(&mut self, name: &str) {
+            self.w32(1);
+            self.s.extend(name.as_bytes());
+            self.s.push(0);
+            while !self.s.len().is_multiple_of(4) {
+                self.s.push(0);
+            }
+        }
+        fn end(&mut self) {
+            self.w32(2);
+        }
+        fn str_off(&mut self, name: &str) -> u32 {
+            if let Some((_, o)) = self.offs.iter().find(|(n, _)| n == name) {
+                return *o;
+            }
+            let o = self.strs.len() as u32;
+            self.strs.extend(name.as_bytes());
+            self.strs.push(0);
+            self.offs.push((name.to_string(), o));
+            o
+        }
+        fn prop(&mut self, name: &str, value: &[u8]) {
+            let off = self.str_off(name);
+            self.w32(3);
+            self.w32(value.len() as u32);
+            self.w32(off);
+            self.s.extend(value);
+            while !self.s.len().is_multiple_of(4) {
+                self.s.push(0);
+            }
+        }
+        fn prop_u32(&mut self, name: &str, v: u32) {
+            self.prop(name, &v.to_be_bytes());
+        }
+        fn prop_cells(&mut self, name: &str, cells: &[u32]) {
+            let mut v = Vec::new();
+            for c in cells {
+                v.extend(c.to_be_bytes());
+            }
+            self.prop(name, &v);
+        }
+        fn finish(mut self, boot_cpuid: u32) -> Vec<u8> {
+            self.w32(9);
+            let off_struct = 56u32;
+            let off_strings = off_struct + self.s.len() as u32;
+            let size_strings = self.strs.len() as u32;
+            let size_struct = self.s.len() as u32;
+            let total = off_strings + size_strings;
+            let mut out = Vec::new();
+            for v in [
+                0xd00d_feed,
+                total,
+                off_struct,
+                off_strings,
+                40,
+                17,
+                16,
+                boot_cpuid,
+                size_strings,
+                size_struct,
+            ] {
+                out.extend(v.to_be_bytes());
+            }
+            out.extend([0u8; 16]); // rsvmap terminator (đủ cho kiểm >=16)
+            assert_eq!(out.len(), off_struct as usize);
+            out.extend(&self.s);
+            out.extend(&self.strs);
+            out
+        }
+    }
+
+    fn reg2(base: u64, size: u64) -> Vec<u8> {
+        let mut v = Vec::new();
+        v.extend(((base >> 32) as u32).to_be_bytes());
+        v.extend((base as u32).to_be_bytes());
+        v.extend(((size >> 32) as u32).to_be_bytes());
+        v.extend((size as u32).to_be_bytes());
+        v
+    }
+
+    let mut b = B::new();
+    b.begin("");
+    b.prop_u32("#address-cells", 2);
+    b.prop_u32("#size-cells", 2);
+    b.begin("cpus");
+    b.prop_u32("#address-cells", 1);
+    b.prop_u32("#size-cells", 0);
+    b.prop_u32("timebase-frequency", 10_000_000);
+    b.begin("cpu@0");
+    b.prop("reg", &0u32.to_be_bytes());
+    b.end();
+    b.end();
+    b.begin("memory@80000000");
+    b.prop("device_type", b"memory\0");
+    b.prop("reg", &reg2(0x8000_0000, 0x8000_0000));
+    b.end();
+    b.begin("soc");
+    b.prop_u32("#address-cells", 2);
+    b.prop_u32("#size-cells", 2);
+    b.begin("plic@c000000");
+    b.prop("compatible", b"riscv,plic0\0");
+    b.prop("reg", &reg2(0x0c00_0000, 0x0400_0000));
+    b.end();
+    b.begin("serial@10000000");
+    b.prop("compatible", b"ns16550a\0");
+    b.prop("reg", &reg2(0x1000_0000, 0x100));
+    b.end();
+    b.begin("pci@30000000");
+    if let Some(r) = ranges {
+        b.prop_cells("ranges", r);
+    }
+    b.prop_u32("#address-cells", 3);
+    b.prop_u32("#size-cells", 2);
+    b.prop("compatible", b"pci-host-ecam-generic\0");
+    b.prop("reg", &reg2(0x3000_0000, 0x1000_0000));
+    b.end();
+    b.end();
+    b.begin("chosen");
+    b.prop("stdout-path", b"/soc/serial@10000000\0");
+    b.end();
+    b.end();
+    b.finish(0)
+}
+
+/// Một entry `ranges` PCI 7 cell: space code ở cell 0.
+fn pci_range(space: u32, bus: u64, cpu: u64, size: u64) -> Vec<u32> {
+    vec![
+        space << 24,
+        (bus >> 32) as u32,
+        bus as u32,
+        (cpu >> 32) as u32,
+        cpu as u32,
+        (size >> 32) as u32,
+        size as u32,
+    ]
+}
+
+#[test]
+fn dtb_thieu_ranges_mmio64_la_none() {
+    // Ca âm nền của KT-682: không có `ranges` ⇒ `mmio64 == None` + trạng thái
+    // `NoRanges`; tầng platform khi đó KHÔNG được map/gán cửa sổ 64 (nguồn
+    // bootinfo in `source=const`) — `validate_mmio64_window` với size 0 ⇒ Zero.
+    let dtb = dtb_with_ranges(None);
+    let (_info, pci) = parse_fdt_pci(&dtb, BootArch::Riscv64).expect("DTB tối thiểu parse được");
+    assert_eq!(pci.status, PciRangesStatus::NoRanges);
+    assert_eq!(pci.mmio64, None);
+    assert_eq!(
+        validate_mmio64_window(0x4_0000_0000, 0, &RAM, Some(MMIO32)),
+        Err(Mmio64WindowError::Zero)
+    );
+}
+
+#[test]
+fn dtb_ranges_hong_mmio64_la_none() {
+    // `ranges` hỏng độ dài (6 cell, không chia hết cho 7) ⇒ Invalid, không đoán.
+    let bad = [0x0300_0000u32, 0, 0, 4, 0, 0];
+    let dtb = dtb_with_ranges(Some(&bad));
+    let (_info, pci) = parse_fdt_pci(&dtb, BootArch::Riscv64).expect("parse được, ranges hỏng");
+    assert!(matches!(pci.status, PciRangesStatus::Invalid(_)));
+    assert_eq!(pci.mmio64, None);
+}
+
+#[test]
+fn dtb_ranges_day_du_mmio64_vao_validate_ok() {
+    // DTB đầy đủ 3 entry như QEMU virt ⇒ cửa sổ 64 qua `validate_mmio64_window`.
+    let mut r = pci_range(0x01, 0, 0x0300_0000, 0x1_0000);
+    r.extend(pci_range(0x02, 0x4000_0000, 0x4000_0000, 0x4000_0000));
+    r.extend(pci_range(0x03, 0x4_0000_0000, 0x4_0000_0000, 0x4_0000_0000));
+    let dtb = dtb_with_ranges(Some(&r));
+    let (_info, pci) = parse_fdt_pci(&dtb, BootArch::Riscv64).expect("parse được");
+    assert_eq!(pci.status, PciRangesStatus::Parsed);
+    let w = pci.mmio64.expect("có cửa sổ 64");
+    assert_eq!(
+        validate_mmio64_window(
+            w.cpu,
+            w.size,
+            &RAM,
+            pci.mmio32.map(|w32| (w32.cpu, w32.size))
+        ),
+        Ok(())
+    );
+    // Và nó chính là cửa sổ mà `select_window` chọn cho BAR64.
+    let (base, bytes) = select_window(BarKind::Memory64, MMIO32, (w.cpu, w.size));
+    assert_eq!((base, bytes), (0x4_0000_0000, 0x4_0000_0000));
+}
