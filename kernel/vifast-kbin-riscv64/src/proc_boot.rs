@@ -201,6 +201,8 @@ pub(crate) struct Boot {
     pub(crate) ns: crate::proc_namesrv::Namesrv,
     #[cfg(feature = "product-fs")]
     pub(crate) fs_device: bool,
+    /// **`KT-680`** — cap nạp con cho `product-exec` (rig exec đọc qua `proc_rt::run`).
+    #[cfg(feature = "product-exec")]
     pub(crate) exec_untyped: CapId,
 }
 
@@ -505,7 +507,7 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
     let (mut ns, ns_up) =
         crate::proc_namesrv::early(platform, rig.root, SlotRef::new(rig.root, 0), net_ram_early);
     #[cfg(not(feature = "product-fs"))]
-    let ns_up = false;
+    let _ns_up = false;
     // Một lượt `namesrv` cho khối nạp netsrv (reply của `Call(NS_EP)` phải về trong cùng vòng).
     #[cfg(feature = "product-fs")]
     let mut serve_ns = || ns.serve();
@@ -541,12 +543,14 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
     #[cfg(all(feature = "product-net", not(feature = "mut-no-netsrv")))]
     let net_reuse = netsrv.as_ref().map(|boot| boot.rig.cnode);
     #[cfg(not(all(feature = "product-net", not(feature = "mut-no-netsrv"))))]
+    #[allow(unused_variables)]
     let net_reuse: Option<ObjId> = None;
     // **`KT-422c`** — `Untyped` RAM 8 MiB của netsrv (fs + exec dùng lại; ảnh `product-fs`
     // **không** `product-net` ⇒ `None`, đường `proc_fs_srv::arena`).
     #[cfg(all(feature = "product-net", not(feature = "mut-no-netsrv")))]
     let net_ram = netsrv.as_ref().map(|boot| boot.rig.ram);
     #[cfg(not(all(feature = "product-net", not(feature = "mut-no-netsrv"))))]
+    #[allow(unused_variables)]
     let net_ram: Option<vifast_core::CapId> = None;
 
     // **`KT-439`** (`D2-304`) — ảnh **không NIC** (`net_ram_early == None`: không có cả arena
@@ -572,8 +576,8 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
     // Cnode **chia sẻ** của đường không NIC. `None` khi đã có netsrv (nguồn riêng) hoặc khi arena
     // không dựng được (khối FS bên dưới in dòng **có tên** kèm `untypeds=…`).
     #[cfg(all(feature = "product-fs", feature = "product-exec"))]
-    let pci_share: Option<ObjId> = match fs_ram_early.and_then(|result| result.ok()) {
-        Some(ram) => Some(core_bridge::with_machine(|m| {
+    let pci_share: Option<ObjId> = fs_ram_early.and_then(|result| result.ok()).map(|ram| {
+        core_bridge::with_machine(|m| {
             let cnode = m.add_cnode(crate::proc_pci::PROBE_CNODE_SLOTS);
             m.put_cap(cnode, proc_fs_srv::RAM_UNTYPED_SLOT, ram)
                 .expect("KT-439: cap arena chia se (o 36)");
@@ -589,10 +593,10 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
             m.put_cap(cnode, crate::proc_abi::PCI_MMIO_SLOT, dev)
                 .expect("KT-439: cap dev probe (o 39)");
             cnode
-        })),
-        None => None,
-    };
+        })
+    });
     #[cfg(not(all(feature = "product-fs", feature = "product-exec")))]
+    #[allow(unused_variables)]
     let pci_share: Option<ObjId> = None;
 
     #[cfg(feature = "product-exec")]
@@ -756,16 +760,18 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
     }
 
     // **`KT-422c`** — `exec` nạp con bằng **cùng** `Untyped` 8 MiB với fs: `U2` (128 KiB) đã cạn.
-    let mut exec_untyped = load_untyped;
-    #[cfg(feature = "product-fs")]
-    {
-        if let Some(cap) = fs_ram_cap {
-            exec_untyped = cap;
+    #[cfg(feature = "product-exec")]
+    let exec_untyped = {
+        #[cfg(feature = "product-fs")]
+        {
+            match fs_ram_cap {
+                Some(cap) => cap,
+                None => load_untyped,
+            }
         }
-    }
-    #[allow(unused_variables)]
-    let exec_untyped = exec_untyped;
-
+        #[cfg(not(feature = "product-fs"))]
+        load_untyped
+    };
     let mut tasks = [
         Task::new(SLOT_PROCSRV, procsrv, TrapFrame::zeroed()),
         Task::new(SLOT_SHELL, shell, TrapFrame::zeroed()),
@@ -813,6 +819,7 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
         ns,
         #[cfg(feature = "product-fs")]
         fs_device,
+        #[cfg(feature = "product-exec")]
         exec_untyped,
     }
 }

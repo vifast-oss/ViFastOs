@@ -83,21 +83,28 @@
 #![no_std]
 #![no_main]
 
-use core::arch::global_asm;
 use core::fmt::Write;
+#[cfg(feature = "ktest")]
 use core::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(feature = "ktest")]
 use vifast_plat_x86_64::apic;
 use vifast_plat_x86_64::asm;
+#[cfg(feature = "ktest")]
 use vifast_plat_x86_64::boot;
-use vifast_plat_x86_64::control::{
-    CR0_PE, CR0_PG, CR4_PAE, EFER_LME, EFER_NXE, MSR_IA32_APIC_BASE,
-};
+#[cfg(feature = "ktest")]
+use vifast_plat_x86_64::control::{CR0_PE, CR0_PG, CR4_PAE, MSR_IA32_APIC_BASE};
+use vifast_plat_x86_64::control::{EFER_LME, EFER_NXE};
+#[cfg(feature = "ktest")]
 use vifast_plat_x86_64::exc;
+#[cfg(feature = "ktest")]
 use vifast_plat_x86_64::gdt;
+#[cfg(feature = "ktest")]
 use vifast_plat_x86_64::idt;
 use vifast_plat_x86_64::serial;
+#[cfg(feature = "ktest")]
 use vifast_plat_x86_64::timebase::PitClock;
+#[cfg(feature = "ktest")]
 use vifast_plat_x86_64::tss;
 
 /// **KT-340b** — tám bảng trang boot + arena bảng trang động ra **ngoài `.bss`** (section NOLOAD
@@ -118,8 +125,7 @@ mod trap;
 pub(crate) use trap::{
     cpl3_arm, cpl3_armed_but_no_tick, cpl3_preempt_pending, cpl3_report, exc_arm, exc_arm_user_pf,
     exc_caught, exc_reset, ist1_top, user_pf_armed, vspace_fault_seen, vspace_ok,
-    vspace_set_probe_ok, EXC_COUNT, EXC_CR2, EXC_CS, EXC_ERR, EXC_RFLAGS, EXC_RIP, EXC_VEC, VEC_BP,
-    VEC_GP, VEC_PF, VEC_UD,
+    vspace_set_probe_ok, EXC_COUNT, EXC_CR2, EXC_ERR, EXC_VEC, VEC_BP, VEC_GP, VEC_PF, VEC_UD,
 };
 
 /// **KT-316** — Console COM1 + khoá **một dòng** (`write_fmt` giữ khoá suốt dòng). Tách tệp
@@ -134,7 +140,9 @@ mod comirq;
 /// build `--features ktest`.
 mod product;
 
-pub(crate) use com::{com_guard, com_report, Console};
+#[cfg(feature = "ktest")]
+pub(crate) use com::com_report;
+pub(crate) use com::Console;
 
 // **KT-340a** (D2-08): các mô-đun **chỉ** phục vụ pha kiểm bị `cfg` gỡ khỏi ảnh sản phẩm (mô tả
 // đầy đủ nằm trong từng tệp — R1 nhờ tách tệp, xem `v2/docs/k5-x86_64-boot.md`).
@@ -233,7 +241,13 @@ pub const TAP_TESTS: usize = 47;
 /// `IA32_EFER` mà `_start` bật: `LME` (bit 8) | `NXE` (bit 11).
 ///
 /// `NXE` cần cho **NX** của trang stack ring 3 (KT-270): không bật thì bit 63 của entry bảng
-/// trang là reserved và mọi truy cập sinh `#PF` với `RSVD = 1`.
+/// trang là reserved và mọi truy cập sinh `#PF` với `RSVD = 1`. Hằng này hiện **không** còn
+/// chỗ dùng trong Rust (bản sao ở [`bootasm`] dùng cùng công thức cho `global_asm!`, vì
+/// `global_asm!` không đọc được hằng của module khác lúc macro expand) — giữ lại làm tài liệu
+/// giá trị (link kiểm `main.rs` ↔ `bootasm.rs`) dưới `#[allow(dead_code)]` hẹp kèm lý do
+/// (**KT-680**).
+const _: () = assert!((EFER_LME | EFER_NXE) as u32 == 0x900);
+#[allow(dead_code)]
 pub(crate) const EFER_LME_NXE: u32 = (EFER_LME | EFER_NXE) as u32;
 
 /// Địa chỉ **canonical** nhưng **chưa map** dùng cho ca `#PF`: `0x0000_7000_0000_0000`.
@@ -282,597 +296,620 @@ fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
 }
 
 // ---------------------------------------------------------------------------------------------
-// TAP
-// ---------------------------------------------------------------------------------------------
-
-/// In một dòng TAP `ok N - <tên>` / `not ok N - <tên>`; trả `ok`.
-///
-/// TAP 13 (Test Anything Protocol): dòng `ok`/`not ok` phải bắt đầu dòng, số hiệu liên tục, và
-/// runner (`run-x86_64.sh`) đòi **đủ** `1..N` dòng `ok`, **0** dòng `not ok`, và coi mọi
-/// `not ok`/`PANIC` là đỏ.
-fn tap(console: &mut Console, n: usize, name: &str, ok: bool) -> bool {
-    let _ = writeln!(console, "{} {n} - {name}", if ok { "ok" } else { "not ok" });
-    ok
-}
-
-/// Phát TAP `n`; **halt ngay** nếu đỏ (fail-fast: một ca sai thì các ca sau không còn nghĩa).
-pub(crate) fn check(console: &mut Console, n: usize, name: &str, ok: bool) {
-    if !tap(console, n, name, ok) {
-        let _ = writeln!(console, "# TAP {n} FAIL — dừng (không in marker)");
-        asm::halt(3)
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// APIC + timer — KT-266 (K5' bước 3)
-// ---------------------------------------------------------------------------------------------
-
-/// Địa chỉ MMIO của LAPIC, đọc từ `IA32_APIC_BASE` lúc khởi tạo — handler `EOI` dùng lại.
-pub(crate) static LAPIC_BASE: AtomicU64 = AtomicU64::new(0);
-/// Số tick timer đã nhận (handler tăng) — nguồn tick là PIT kênh 0 qua IOAPIC → LAPIC.
-pub(crate) static TICK_COUNT: AtomicU64 = AtomicU64::new(0);
-/// Số lần ghi `EOI` (handler tăng **sau** khi ghi EOI thành công).
-pub(crate) static EOI_COUNT: AtomicU64 = AtomicU64::new(0);
-/// Số ngắt **spurious** đã nhận — không `EOI` (SDM Vol 3A §10.9).
-pub(crate) static SPURIOUS_COUNT: AtomicU64 = AtomicU64::new(0);
-
-/// **KT-413** (nợ `N-3`) — số lần **watchdog LAPIC** (vector `0x32`) đã đánh thức `hlt`.
-///
-/// Handler của vector riêng **chỉ** tăng bộ đếm này rồi `EOI`: nó **không** đụng `TICK_COUNT`
-/// (nếu đụng, một ngắt watchdog sẽ giả một tick và phép đo `hz`/`ticks_ok` mất nghĩa).
-pub(crate) static WATCHDOG_WAKES: AtomicU64 = AtomicU64::new(0);
-
-/// Số chia LAPIC timer: **1** (mã `0b1011`).
-const TIMER_DIVIDE: u32 = 1;
-/// Giá trị đếm đầu tiên của LAPIC timer — 1 ms danh định (mô hình QEMU: 1 count/ns).
-///
-/// **Không** dùng làm nguồn tick: QEMU TCG giao ngắt LAPIC timer không đều (đo được chu kỳ
-/// 2,8–38,5 ms cho chu kỳ danh định 100 µs). Ảnh cấu hình đủ ba thanh ghi + **kiểm counter
-/// đổi giá trị** (bằng chứng timer chạy, KT-297) rồi mask `LVT`; nguồn tick là **PIT** (xem
-/// [`timer_init`]).
-const TIMER_INITIAL_COUNT: u32 = 1_000_000;
-
-/// **KT-413** (nợ `N-3`) — `INITIAL_COUNT` của **watchdog LAPIC** (vector `0x32`).
-///
-/// Cùng bộ chia `TIMER_DIVIDE = 1` với timer thường, nên chu kỳ watchdog **xấp xỉ** chu kỳ
-/// timer đã cấu hình (bus LAPIC không được đặc tả ⇒ không hardcode `Hz`). Giá trị **không** cần
-/// chính xác: watchdog chỉ là **nguồn đánh thức** cho `hlt`; cửa sổ đo vẫn do **bộ đếm PIT**
-/// quyết định (đọc cổng I/O, không phụ thuộc IRQ0).
-const WATCHDOG_INITIAL_COUNT: u32 = 1_000_000;
-
-/// **KT-413** — số lần watchdog phải đánh thức **trước khi** kết luận "bộ đếm PIT chết".
-///
-/// Chỉ dùng khi `clock.counts() == 0` (PIT **không** đếm): lúc ấy cửa sổ PIT không bao giờ đóng
-/// và trần `HZ_WINDOW_SPIN_BOUND` sẽ rất chậm. Có watchdog, trần này biến "treo vĩnh viễn" thành
-/// "thoát sau `WATCHDOG_MAX_WAKES` lần đánh thức" ⇒ boot **luôn** thoát, TAP 10 đỏ có chẩn đoán.
-const WATCHDOG_MAX_WAKES: u64 = 64;
-
-/// Số chia PIT cho **100 Hz**: 1_193_182 / 100 = 11_931,82 ⇒ 11_932 (sai số 0,0015 %).
-const PIT_DIVISOR_100HZ: u16 = 11_932;
-/// Tần số tick danh định của PIT (Hz) — **tính** từ hằng số PIT, làm tròn, không hardcode.
-const PIT_TICK_HZ: u32 =
-    (apic::PIT_FREQUENCY_HZ + PIT_DIVISOR_100HZ as u32 / 2) / PIT_DIVISOR_100HZ as u32;
-/// Chân IOAPIC của IRQ0 (PIT) trên PC: **pin 2** (IRQ0 → pin 2, IRQ1 → pin 1, IRQ2 → pin 0).
-const IOAPIC_PIT_PIN: u32 = 2;
-/// Trần vòng chờ **counter LAPIC đổi giá trị** — timer hỏng thì cắt (ĐỎ) thay vì treo.
-///
-/// Mỗi vòng là một lần đọc MMIO (~1 µs); counter QEMU đổi mỗi ns nên timer chạy đổi ngay vòng
-/// đầu. 100_000 vòng ≈ 0,1 s là dư cho timer chết (đột biến `no-lapic-timer`).
-const LAPIC_RUNS_SPIN_BOUND: u32 = 100_000;
-/// Số count PIT kênh 2 của cửa sổ đo `hz` — **500 ms** (1.193.182 × 0,5 = 596.591 count).
-///
-/// # Vì sao cửa sổ **cố định** thay vì "chờ ba mốc tick" (KT-297)
-///
-/// KT-293 đo `hz` trên **hai** khoảng tick (mỗi khoảng 1 tick): dưới TCG QEMU giao tick không
-/// đều (đo được 9..55 ms cho chu kỳ danh định 10 ms) ⇒ `hz` trải 0..24.350 và 2/600 boot ra
-/// `window_pit=0` (mốc tick đã chờ sẵn ⇒ vòng chờ thoát trước lần đọc PIT đầu). Cửa sổ **cố
-/// định 500 ms** đo trên ~20 tick ⇒ `hz` là trung bình, không phụ thuộc một mốc tick đơn lẻ;
-/// cửa sổ luôn có ảnh PIT (đọc mốc trước khi chờ) nên không thể ra 0.
-const HZ_WINDOW_COUNTS: u32 = 596_591;
-/// Trần vòng poll cửa sổ đo — PIT hỏng thì cắt (ĐỎ) thay vì treo.
-///
-/// Mỗi vòng ~2 µs (3 cổng I/O) ⇒ 500 ms cần ~250.000 vòng; 500.000 là dư ~2×. Với `hlt` mỗi
-/// vòng ~20 ms (một tick) nên trần này chỉ cắt khi `hlt` trả về ngay (ngắt spurious liên tục).
-const HZ_WINDOW_SPIN_BOUND: u32 = 500_000;
-
-/// Đọc thanh ghi LAPIC (MMIO 32-bit) theo offset.
-pub(crate) fn lapic_read(offset: u32) -> u32 {
-    asm::read_u32(LAPIC_BASE.load(Ordering::Relaxed) + offset as u64)
-}
-
-/// Ghi thanh ghi LAPIC (MMIO 32-bit) theo offset.
-pub(crate) fn lapic_write(offset: u32, value: u32) {
-    asm::write_u32(LAPIC_BASE.load(Ordering::Relaxed) + offset as u64, value);
-}
-
-/// Địa chỉ MMIO LAPIC mà BSP đã dùng — **KT-276**: hart phụ đọc lại từ `IA32_APIC_BASE` của nó
-/// (cùng giá trị) và boot block công bố giá trị này.
-pub(crate) fn lapic_base() -> u64 {
-    LAPIC_BASE.load(Ordering::Relaxed)
-}
-
-/// `LAPIC_ID` của hart **đang chạy** — đọc MMIO nên mỗi hart thấy ID của chính nó.
-pub(crate) fn lapic_id() -> u8 {
-    apic::lapic_id(lapic_read(apic::LAPIC_ID))
-}
-
-/// Ghi `EOI` — báo LAPIC đã xử lý xong ngắt hiện tại (SDM §10.6.1).
-pub(crate) fn lapic_eoi() {
-    lapic_write(apic::LAPIC_EOI, 0);
-}
-
-/// Đọc thanh ghi IOAPIC qua cặp `IOREGSEL`/`IOWIN`.
-fn ioapic_read(reg: u32) -> u32 {
-    asm::write_u32(apic::IOAPIC_DEFAULT_BASE + apic::IOAPIC_REGSEL as u64, reg);
-    asm::read_u32(apic::IOAPIC_DEFAULT_BASE + apic::IOAPIC_WIN as u64)
-}
-
-/// Ghi thanh ghi IOAPIC qua cặp `IOREGSEL`/`IOWIN`.
-fn ioapic_write(reg: u32, value: u32) {
-    asm::write_u32(apic::IOAPIC_DEFAULT_BASE + apic::IOAPIC_REGSEL as u64, reg);
-    asm::write_u32(apic::IOAPIC_DEFAULT_BASE + apic::IOAPIC_WIN as u64, value);
-}
-
-/// Nạp PIT kênh 0 **mode 2** (rate generator — tự nạp lại) với `divisor`.
-fn pit_program_mode2(divisor: u16) {
-    asm::outb(apic::PIT_CH0_CMD, apic::PIT_CMD_CH0_MODE2_LOHI);
-    asm::outb(apic::PIT_CH0_DATA, divisor as u8);
-    asm::outb(apic::PIT_CH0_DATA, (divisor >> 8) as u8);
-}
-
-/// Đọc counter PIT kênh 0 bằng lệnh **latch** (hai lần đọc LSB/MSB là một ảnh ổn định).
-fn pit_latch_read() -> u16 {
-    asm::outb(apic::PIT_CH0_CMD, apic::PIT_CMD_LATCH_CH0);
-    let lo = asm::inb(apic::PIT_CH0_DATA) as u16;
-    let hi = asm::inb(apic::PIT_CH0_DATA) as u16;
-    (hi << 8) | lo
-}
-
-/// Nạp PIT **kênh 2** mode 2 (rate generator) với `divisor` — **đồng hồ đo** độc lập kênh 0.
-///
-/// Kênh 2 là timer của loa: phải bật **gate** (cổng `0x61` bit 0) thì counter mới chạy, và giữ
-/// bit dữ liệu loa = 0 để không phát âm. Dùng divisor `0xFFFF` (chu kỳ 54,9 ms) — lớn hơn nhiều
-/// so với khoảng cách giữa hai lần đọc (~10 ms), nên `pit_elapsed_ticks` không bị mất vòng.
-fn pit2_program_mode2(divisor: u16) {
-    let p61 = asm::inb(apic::PIT_SPEAKER_PORT);
-    asm::outb(
-        apic::PIT_SPEAKER_PORT,
-        (p61 & !apic::PIT_SPEAKER_DATA) | apic::PIT_SPEAKER_GATE2,
-    );
-    asm::outb(apic::PIT_CH0_CMD, apic::PIT_CMD_CH2_MODE2_LOHI);
-    asm::outb(apic::PIT_CH2_DATA, divisor as u8);
-    asm::outb(apic::PIT_CH2_DATA, (divisor >> 8) as u8);
-}
-
-/// Đọc counter PIT **kênh 2** bằng lệnh latch.
-///
-/// **KT-274**: `pub(crate)` — đồng hồ của bước PCI/net ([`net`]) dùng lại chính counter này
-/// (mode 2 divisor `0xFFFF` đã được [`measure_timer`] lập trình, không phát ngắt).
-pub(crate) fn pit2_latch_read() -> u16 {
-    asm::outb(apic::PIT_CH0_CMD, apic::PIT_CMD_LATCH_CH2);
-    let lo = asm::inb(apic::PIT_CH2_DATA) as u16;
-    let hi = asm::inb(apic::PIT_CH2_DATA) as u16;
-    (hi << 8) | lo
-}
-
-/// Kết quả khởi tạo LAPIC — bằng chứng in ra log + dùng cho TAP.
-struct LapicInfo {
-    /// `IA32_APIC_BASE` đọc lại sau khi bật (bit 11 = enable).
-    base_msr: u64,
-    /// Địa chỉ MMIO đã dùng.
-    base: u64,
-    /// `LAPIC_ID` thô.
-    id_raw: u32,
-    /// `LAPIC_VERSION` thô.
-    version_raw: u32,
-    /// `SVR` đọc lại sau khi ghi.
-    svr: u32,
-}
-
-/// Khởi tạo LAPIC: che 8259 PIC, đọc `IA32_APIC_BASE`, bật APIC toàn cục nếu cần, đọc
-/// ID/version, bật `SVR`, đặt `TPR = 0` (nhận mọi ưu tiên), mask `LINT0`/`LINT1`.
+/// **KT-680** — toàn bộ miền TAP/APIC/timer này chỉ tồn tại trong ảnh `ktest` (khối
+/// `kmain` kiểm cũng `#[cfg(feature = "ktest")]`). Trước KT-680, ảnh sản phẩm biên dịch
+/// chúng thành mã chết (56 `dead_code`): đúng lỗ hổng phủ lint mà KT-677 phát hiện.
+/// `#[cfg]` hoá tường minh thay vì `#[allow(dead_code)]` lan — đúng khuôn D2-08 của các
+/// mô-đun kiểm (`trap`, `smp`, …). Hàng rào: khối nằm **trước** `BUILD_LINE` để `kmain`
+/// dùng `crate::BUILD_LINE` không đổi; `pub(crate)` giữ nguyên mọi đường tới từ mô-đun kiểm.
+/// **KT-680** — tái-export các tên miền kiểm về crate root để mọi mô-đun kiểm
+/// (`crate::check`, `crate::lapic_*`, `crate::TICK_COUNT`, …) giữ nguyên đường tới;
+/// chỉ ảnh `ktest` mới có các tên này.
 #[cfg(feature = "ktest")]
-fn lapic_init() -> LapicInfo {
-    // 0. Che **8259 PIC** trước mọi thứ: trên PC, PIC nối vào `LAPIC.LINT0` (virtual wire) và
-    //    BIOS đặt vector IRQ0 = `0x08` — **trùng `#DF`**. Không che thì ngắt PIT (IRQ0) được giao
-    //    thẳng cho CPU với vector 8 và ảnh chết trong `#DF` ngay sau `sti` (đo được ở lần chạy
-    //    đầu KT-266: `# exc: vec=8 err=0x100479 rip=0x8 cs=0x203`).
-    asm::outb(apic::PIC1_DATA, apic::PIC_MASK_ALL);
-    asm::outb(apic::PIC2_DATA, apic::PIC_MASK_ALL);
+pub(crate) use ktest_region::{
+    check, ioapic_init, lapic_base, lapic_eoi, lapic_id, lapic_init, lapic_read, lapic_write,
+    mask_pit_irq, measure_timer, pit2_latch_read, timer_init, EOI_COUNT, PIT_DIVISOR_100HZ,
+    PIT_TICK_HZ, SPURIOUS_COUNT, TICK_COUNT, WATCHDOG_WAKES,
+};
 
-    // 1. `IA32_APIC_BASE`: base ở bit 12..51, bit 11 = enable toàn cục.
-    let mut msr = asm::read_msr(MSR_IA32_APIC_BASE);
-    if msr & apic::APIC_BASE_ENABLE == 0 {
-        msr |= apic::APIC_BASE_ENABLE;
-        asm::write_msr(MSR_IA32_APIC_BASE, msr);
+#[cfg(feature = "ktest")]
+pub(crate) mod ktest_region {
+    use super::*;
+
+    // TAP
+    // ---------------------------------------------------------------------------------------------
+
+    /// In một dòng TAP `ok N - <tên>` / `not ok N - <tên>`; trả `ok`.
+    ///
+    /// TAP 13 (Test Anything Protocol): dòng `ok`/`not ok` phải bắt đầu dòng, số hiệu liên tục, và
+    /// runner (`run-x86_64.sh`) đòi **đủ** `1..N` dòng `ok`, **0** dòng `not ok`, và coi mọi
+    /// `not ok`/`PANIC` là đỏ.
+    fn tap(console: &mut Console, n: usize, name: &str, ok: bool) -> bool {
+        let _ = writeln!(console, "{} {n} - {name}", if ok { "ok" } else { "not ok" });
+        ok
     }
-    let base = msr & apic::APIC_BASE_ADDR_MASK;
-    LAPIC_BASE.store(base, Ordering::Relaxed);
 
-    // 2. Đọc ID/version **trước** khi bật SVR — nếu MMIO không map/không có APIC, đây là chỗ
-    //    fault hoặc đọc ra 0/0xFFFFFFFF và TAP sẽ đỏ.
-    let id_raw = lapic_read(apic::LAPIC_ID);
-    let version_raw = lapic_read(apic::LAPIC_VERSION);
-    // **KT-276**: chốt `LAPIC_ID` của BSP **trước** khi bật ngắt — handler timer dùng nó để tách
-    // tick của BSP khỏi tick đánh thức của hart phụ.
-    smp::set_bsp_lapic_id(apic::lapic_id(id_raw));
-
-    // 3. Bật APIC bằng phần mềm: `SVR = vector spurious | APIC_ENABLE`.
-    lapic_write(apic::LAPIC_SVR, apic::svr_value(exc::VEC_SPURIOUS));
-    // 4. `TPR = 0` — không che ưu tiên nào (mọi ngắt đều được nhận).
-    lapic_write(apic::LAPIC_TPR, 0);
-    // 4b. Mask `LINT0`/`LINT1` — chặn nốt đường virtual wire của PIC và NMI ngoài; nguồn ngắt
-    //     duy nhất còn lại là IOAPIC (đã mask toàn bộ, sau đó mở đúng IRQ0 cho PIT).
-    lapic_write(apic::LAPIC_LVT_LINT0, apic::LVT_MASKED);
-    lapic_write(apic::LAPIC_LVT_LINT1, apic::LVT_MASKED);
-    // 5. Đọc lại SVR — bằng chứng ghi **thật**, không chỉ "đã gọi".
-    let svr = lapic_read(apic::LAPIC_SVR);
-
-    LapicInfo {
-        base_msr: asm::read_msr(MSR_IA32_APIC_BASE),
-        base,
-        id_raw,
-        version_raw,
-        svr,
+    /// Phát TAP `n`; **halt ngay** nếu đỏ (fail-fast: một ca sai thì các ca sau không còn nghĩa).
+    pub(crate) fn check(console: &mut Console, n: usize, name: &str, ok: bool) {
+        if !tap(console, n, name, ok) {
+            let _ = writeln!(console, "# TAP {n} FAIL — dừng (không in marker)");
+            asm::halt(3)
+        }
     }
-}
 
-/// Kết quả khởi tạo IOAPIC.
-struct IoapicInfo {
-    /// `IOAPICID` thô.
-    id_raw: u32,
-    /// `IOAPICVER` thô.
-    version_raw: u32,
-    /// Số redirection entry (`IOAPICVER` + 1).
-    entries: u32,
-    /// `true` ⇔ **mọi** entry đọc lại đều có bit mask.
-    all_masked: bool,
-}
+    // ---------------------------------------------------------------------------------------------
+    // APIC + timer — KT-266 (K5' bước 3)
+    // ---------------------------------------------------------------------------------------------
 
-/// Khởi tạo IOAPIC: đọc `IOAPICID`/`IOAPICVER`, rồi **mask toàn bộ** redirection entry.
-///
-/// Bước này **chưa** cần ngoại vi: mục tiêu là chứng minh có IOAPIC thật (đọc được ID/version)
-/// và che hết nguồn ngắt ngoài. [`timer_init`] sau đó mở **đúng một** entry (IRQ0/PIT) làm nguồn
-/// tick — đó là lựa chọn dự phòng của KT-266, ghi rõ trong tài liệu.
-///
-/// **KT-348a (D2-257)** — mask **kèm** xoá `Destination` (word cao): bản cũ chỉ ghi word thấp nên
-/// `Destination` giữ nguyên giá trị firmware. [`timer_init`] sau đó **mở mask trước khi** đặt
-/// `Destination` ⇒ có cửa sổ vector 32 **không mask** với đích **cũ/rác** ⇒ ngắt timer có thể đi
-/// sai đích hoặc không tới BSP. Xoá ở đây làm trạng thái "mask + dest=0" **tường minh**.
-fn ioapic_init() -> IoapicInfo {
-    let id_raw = ioapic_read(apic::IOAPIC_ID_REG);
-    let version_raw = ioapic_read(apic::IOAPIC_VER_REG);
-    let entries = apic::ioapic_redirection_count(version_raw);
-    let mut all_masked = true;
-    let mut pin = 0u32;
-    while pin < entries {
-        if let Some(reg) = apic::ioapic_redtbl_reg(pin) {
-            let low = ioapic_read(reg);
-            ioapic_write(reg, apic::ioapic_redir_low_masked(low));
-            // Thứ tự **an toàn**: mask (word thấp) **trước**, rồi mới xoá Destination (word cao) —
-            // trong lúc entry còn mask thì không ngắt nào đi ra ngoài.
-            ioapic_write(reg + 1, 0);
-            // Đọc lại: mask phải **thật sự** nằm trong thanh ghi.
-            if !apic::ioapic_redir_is_masked(ioapic_read(reg)) {
-                all_masked = false;
+    /// Địa chỉ MMIO của LAPIC, đọc từ `IA32_APIC_BASE` lúc khởi tạo — handler `EOI` dùng lại.
+    pub(crate) static LAPIC_BASE: AtomicU64 = AtomicU64::new(0);
+    /// Số tick timer đã nhận (handler tăng) — nguồn tick là PIT kênh 0 qua IOAPIC → LAPIC.
+    pub(crate) static TICK_COUNT: AtomicU64 = AtomicU64::new(0);
+    /// Số lần ghi `EOI` (handler tăng **sau** khi ghi EOI thành công).
+    pub(crate) static EOI_COUNT: AtomicU64 = AtomicU64::new(0);
+    /// Số ngắt **spurious** đã nhận — không `EOI` (SDM Vol 3A §10.9).
+    pub(crate) static SPURIOUS_COUNT: AtomicU64 = AtomicU64::new(0);
+
+    /// **KT-413** (nợ `N-3`) — số lần **watchdog LAPIC** (vector `0x32`) đã đánh thức `hlt`.
+    ///
+    /// Handler của vector riêng **chỉ** tăng bộ đếm này rồi `EOI`: nó **không** đụng `TICK_COUNT`
+    /// (nếu đụng, một ngắt watchdog sẽ giả một tick và phép đo `hz`/`ticks_ok` mất nghĩa).
+    pub(crate) static WATCHDOG_WAKES: AtomicU64 = AtomicU64::new(0);
+
+    /// Số chia LAPIC timer: **1** (mã `0b1011`).
+    pub(crate) const TIMER_DIVIDE: u32 = 1;
+    /// Giá trị đếm đầu tiên của LAPIC timer — 1 ms danh định (mô hình QEMU: 1 count/ns).
+    ///
+    /// **Không** dùng làm nguồn tick: QEMU TCG giao ngắt LAPIC timer không đều (đo được chu kỳ
+    /// 2,8–38,5 ms cho chu kỳ danh định 100 µs). Ảnh cấu hình đủ ba thanh ghi + **kiểm counter
+    /// đổi giá trị** (bằng chứng timer chạy, KT-297) rồi mask `LVT`; nguồn tick là **PIT** (xem
+    /// [`timer_init`]).
+    pub(crate) const TIMER_INITIAL_COUNT: u32 = 1_000_000;
+
+    /// **KT-413** (nợ `N-3`) — `INITIAL_COUNT` của **watchdog LAPIC** (vector `0x32`).
+    ///
+    /// Cùng bộ chia `TIMER_DIVIDE = 1` với timer thường, nên chu kỳ watchdog **xấp xỉ** chu kỳ
+    /// timer đã cấu hình (bus LAPIC không được đặc tả ⇒ không hardcode `Hz`). Giá trị **không** cần
+    /// chính xác: watchdog chỉ là **nguồn đánh thức** cho `hlt`; cửa sổ đo vẫn do **bộ đếm PIT**
+    /// quyết định (đọc cổng I/O, không phụ thuộc IRQ0).
+    pub(crate) const WATCHDOG_INITIAL_COUNT: u32 = 1_000_000;
+
+    /// **KT-413** — số lần watchdog phải đánh thức **trước khi** kết luận "bộ đếm PIT chết".
+    ///
+    /// Chỉ dùng khi `clock.counts() == 0` (PIT **không** đếm): lúc ấy cửa sổ PIT không bao giờ đóng
+    /// và trần `HZ_WINDOW_SPIN_BOUND` sẽ rất chậm. Có watchdog, trần này biến "treo vĩnh viễn" thành
+    /// "thoát sau `WATCHDOG_MAX_WAKES` lần đánh thức" ⇒ boot **luôn** thoát, TAP 10 đỏ có chẩn đoán.
+    pub(crate) const WATCHDOG_MAX_WAKES: u64 = 64;
+
+    /// Số chia PIT cho **100 Hz**: 1_193_182 / 100 = 11_931,82 ⇒ 11_932 (sai số 0,0015 %).
+    pub(crate) const PIT_DIVISOR_100HZ: u16 = 11_932;
+    /// Tần số tick danh định của PIT (Hz) — **tính** từ hằng số PIT, làm tròn, không hardcode.
+    pub(crate) const PIT_TICK_HZ: u32 =
+        (apic::PIT_FREQUENCY_HZ + PIT_DIVISOR_100HZ as u32 / 2) / PIT_DIVISOR_100HZ as u32;
+    /// Chân IOAPIC của IRQ0 (PIT) trên PC: **pin 2** (IRQ0 → pin 2, IRQ1 → pin 1, IRQ2 → pin 0).
+    pub(crate) const IOAPIC_PIT_PIN: u32 = 2;
+    /// Trần vòng chờ **counter LAPIC đổi giá trị** — timer hỏng thì cắt (ĐỎ) thay vì treo.
+    ///
+    /// Mỗi vòng là một lần đọc MMIO (~1 µs); counter QEMU đổi mỗi ns nên timer chạy đổi ngay vòng
+    /// đầu. 100_000 vòng ≈ 0,1 s là dư cho timer chết (đột biến `no-lapic-timer`).
+    pub(crate) const LAPIC_RUNS_SPIN_BOUND: u32 = 100_000;
+    /// Số count PIT kênh 2 của cửa sổ đo `hz` — **500 ms** (1.193.182 × 0,5 = 596.591 count).
+    ///
+    /// # Vì sao cửa sổ **cố định** thay vì "chờ ba mốc tick" (KT-297)
+    ///
+    /// KT-293 đo `hz` trên **hai** khoảng tick (mỗi khoảng 1 tick): dưới TCG QEMU giao tick không
+    /// đều (đo được 9..55 ms cho chu kỳ danh định 10 ms) ⇒ `hz` trải 0..24.350 và 2/600 boot ra
+    /// `window_pit=0` (mốc tick đã chờ sẵn ⇒ vòng chờ thoát trước lần đọc PIT đầu). Cửa sổ **cố
+    /// định 500 ms** đo trên ~20 tick ⇒ `hz` là trung bình, không phụ thuộc một mốc tick đơn lẻ;
+    /// cửa sổ luôn có ảnh PIT (đọc mốc trước khi chờ) nên không thể ra 0.
+    pub(crate) const HZ_WINDOW_COUNTS: u32 = 596_591;
+    /// Trần vòng poll cửa sổ đo — PIT hỏng thì cắt (ĐỎ) thay vì treo.
+    ///
+    /// Mỗi vòng ~2 µs (3 cổng I/O) ⇒ 500 ms cần ~250.000 vòng; 500.000 là dư ~2×. Với `hlt` mỗi
+    /// vòng ~20 ms (một tick) nên trần này chỉ cắt khi `hlt` trả về ngay (ngắt spurious liên tục).
+    const HZ_WINDOW_SPIN_BOUND: u32 = 500_000;
+
+    /// Đọc thanh ghi LAPIC (MMIO 32-bit) theo offset.
+    pub(crate) fn lapic_read(offset: u32) -> u32 {
+        asm::read_u32(LAPIC_BASE.load(Ordering::Relaxed) + offset as u64)
+    }
+
+    /// Ghi thanh ghi LAPIC (MMIO 32-bit) theo offset.
+    pub(crate) fn lapic_write(offset: u32, value: u32) {
+        asm::write_u32(LAPIC_BASE.load(Ordering::Relaxed) + offset as u64, value);
+    }
+
+    /// Địa chỉ MMIO LAPIC mà BSP đã dùng — **KT-276**: hart phụ đọc lại từ `IA32_APIC_BASE` của nó
+    /// (cùng giá trị) và boot block công bố giá trị này.
+    pub(crate) fn lapic_base() -> u64 {
+        LAPIC_BASE.load(Ordering::Relaxed)
+    }
+
+    /// `LAPIC_ID` của hart **đang chạy** — đọc MMIO nên mỗi hart thấy ID của chính nó.
+    pub(crate) fn lapic_id() -> u8 {
+        apic::lapic_id(lapic_read(apic::LAPIC_ID))
+    }
+
+    /// Ghi `EOI` — báo LAPIC đã xử lý xong ngắt hiện tại (SDM §10.6.1).
+    pub(crate) fn lapic_eoi() {
+        lapic_write(apic::LAPIC_EOI, 0);
+    }
+
+    /// Đọc thanh ghi IOAPIC qua cặp `IOREGSEL`/`IOWIN`.
+    fn ioapic_read(reg: u32) -> u32 {
+        asm::write_u32(apic::IOAPIC_DEFAULT_BASE + apic::IOAPIC_REGSEL as u64, reg);
+        asm::read_u32(apic::IOAPIC_DEFAULT_BASE + apic::IOAPIC_WIN as u64)
+    }
+
+    /// Ghi thanh ghi IOAPIC qua cặp `IOREGSEL`/`IOWIN`.
+    fn ioapic_write(reg: u32, value: u32) {
+        asm::write_u32(apic::IOAPIC_DEFAULT_BASE + apic::IOAPIC_REGSEL as u64, reg);
+        asm::write_u32(apic::IOAPIC_DEFAULT_BASE + apic::IOAPIC_WIN as u64, value);
+    }
+
+    /// Nạp PIT kênh 0 **mode 2** (rate generator — tự nạp lại) với `divisor`.
+    fn pit_program_mode2(divisor: u16) {
+        asm::outb(apic::PIT_CH0_CMD, apic::PIT_CMD_CH0_MODE2_LOHI);
+        asm::outb(apic::PIT_CH0_DATA, divisor as u8);
+        asm::outb(apic::PIT_CH0_DATA, (divisor >> 8) as u8);
+    }
+
+    /// Đọc counter PIT kênh 0 bằng lệnh **latch** (hai lần đọc LSB/MSB là một ảnh ổn định).
+    fn pit_latch_read() -> u16 {
+        asm::outb(apic::PIT_CH0_CMD, apic::PIT_CMD_LATCH_CH0);
+        let lo = asm::inb(apic::PIT_CH0_DATA) as u16;
+        let hi = asm::inb(apic::PIT_CH0_DATA) as u16;
+        (hi << 8) | lo
+    }
+
+    /// Nạp PIT **kênh 2** mode 2 (rate generator) với `divisor` — **đồng hồ đo** độc lập kênh 0.
+    ///
+    /// Kênh 2 là timer của loa: phải bật **gate** (cổng `0x61` bit 0) thì counter mới chạy, và giữ
+    /// bit dữ liệu loa = 0 để không phát âm. Dùng divisor `0xFFFF` (chu kỳ 54,9 ms) — lớn hơn nhiều
+    /// so với khoảng cách giữa hai lần đọc (~10 ms), nên `pit_elapsed_ticks` không bị mất vòng.
+    fn pit2_program_mode2(divisor: u16) {
+        let p61 = asm::inb(apic::PIT_SPEAKER_PORT);
+        asm::outb(
+            apic::PIT_SPEAKER_PORT,
+            (p61 & !apic::PIT_SPEAKER_DATA) | apic::PIT_SPEAKER_GATE2,
+        );
+        asm::outb(apic::PIT_CH0_CMD, apic::PIT_CMD_CH2_MODE2_LOHI);
+        asm::outb(apic::PIT_CH2_DATA, divisor as u8);
+        asm::outb(apic::PIT_CH2_DATA, (divisor >> 8) as u8);
+    }
+
+    /// Đọc counter PIT **kênh 2** bằng lệnh latch.
+    ///
+    /// **KT-274**: `pub(crate)` — đồng hồ của bước PCI/net ([`net`]) dùng lại chính counter này
+    /// (mode 2 divisor `0xFFFF` đã được [`measure_timer`] lập trình, không phát ngắt).
+    pub(crate) fn pit2_latch_read() -> u16 {
+        asm::outb(apic::PIT_CH0_CMD, apic::PIT_CMD_LATCH_CH2);
+        let lo = asm::inb(apic::PIT_CH2_DATA) as u16;
+        let hi = asm::inb(apic::PIT_CH2_DATA) as u16;
+        (hi << 8) | lo
+    }
+
+    /// Kết quả khởi tạo LAPIC — bằng chứng in ra log + dùng cho TAP.
+    pub(crate) struct LapicInfo {
+        /// `IA32_APIC_BASE` đọc lại sau khi bật (bit 11 = enable).
+        pub(crate) base_msr: u64,
+        /// Địa chỉ MMIO đã dùng.
+        pub(crate) base: u64,
+        /// `LAPIC_ID` thô.
+        pub(crate) id_raw: u32,
+        /// `LAPIC_VERSION` thô.
+        pub(crate) version_raw: u32,
+        /// `SVR` đọc lại sau khi ghi.
+        pub(crate) svr: u32,
+    }
+
+    /// Khởi tạo LAPIC: che 8259 PIC, đọc `IA32_APIC_BASE`, bật APIC toàn cục nếu cần, đọc
+    /// ID/version, bật `SVR`, đặt `TPR = 0` (nhận mọi ưu tiên), mask `LINT0`/`LINT1`.
+    #[cfg(feature = "ktest")]
+    pub(crate) fn lapic_init() -> LapicInfo {
+        // 0. Che **8259 PIC** trước mọi thứ: trên PC, PIC nối vào `LAPIC.LINT0` (virtual wire) và
+        //    BIOS đặt vector IRQ0 = `0x08` — **trùng `#DF`**. Không che thì ngắt PIT (IRQ0) được giao
+        //    thẳng cho CPU với vector 8 và ảnh chết trong `#DF` ngay sau `sti` (đo được ở lần chạy
+        //    đầu KT-266: `# exc: vec=8 err=0x100479 rip=0x8 cs=0x203`).
+        asm::outb(apic::PIC1_DATA, apic::PIC_MASK_ALL);
+        asm::outb(apic::PIC2_DATA, apic::PIC_MASK_ALL);
+
+        // 1. `IA32_APIC_BASE`: base ở bit 12..51, bit 11 = enable toàn cục.
+        let mut msr = asm::read_msr(MSR_IA32_APIC_BASE);
+        if msr & apic::APIC_BASE_ENABLE == 0 {
+            msr |= apic::APIC_BASE_ENABLE;
+            asm::write_msr(MSR_IA32_APIC_BASE, msr);
+        }
+        let base = msr & apic::APIC_BASE_ADDR_MASK;
+        LAPIC_BASE.store(base, Ordering::Relaxed);
+
+        // 2. Đọc ID/version **trước** khi bật SVR — nếu MMIO không map/không có APIC, đây là chỗ
+        //    fault hoặc đọc ra 0/0xFFFFFFFF và TAP sẽ đỏ.
+        let id_raw = lapic_read(apic::LAPIC_ID);
+        let version_raw = lapic_read(apic::LAPIC_VERSION);
+        // **KT-276**: chốt `LAPIC_ID` của BSP **trước** khi bật ngắt — handler timer dùng nó để tách
+        // tick của BSP khỏi tick đánh thức của hart phụ.
+        smp::set_bsp_lapic_id(apic::lapic_id(id_raw));
+
+        // 3. Bật APIC bằng phần mềm: `SVR = vector spurious | APIC_ENABLE`.
+        lapic_write(apic::LAPIC_SVR, apic::svr_value(exc::VEC_SPURIOUS));
+        // 4. `TPR = 0` — không che ưu tiên nào (mọi ngắt đều được nhận).
+        lapic_write(apic::LAPIC_TPR, 0);
+        // 4b. Mask `LINT0`/`LINT1` — chặn nốt đường virtual wire của PIC và NMI ngoài; nguồn ngắt
+        //     duy nhất còn lại là IOAPIC (đã mask toàn bộ, sau đó mở đúng IRQ0 cho PIT).
+        lapic_write(apic::LAPIC_LVT_LINT0, apic::LVT_MASKED);
+        lapic_write(apic::LAPIC_LVT_LINT1, apic::LVT_MASKED);
+        // 5. Đọc lại SVR — bằng chứng ghi **thật**, không chỉ "đã gọi".
+        let svr = lapic_read(apic::LAPIC_SVR);
+
+        LapicInfo {
+            base_msr: asm::read_msr(MSR_IA32_APIC_BASE),
+            base,
+            id_raw,
+            version_raw,
+            svr,
+        }
+    }
+
+    /// Kết quả khởi tạo IOAPIC.
+    pub(crate) struct IoapicInfo {
+        /// `IOAPICID` thô.
+        pub(crate) id_raw: u32,
+        /// `IOAPICVER` thô.
+        pub(crate) version_raw: u32,
+        /// Số redirection entry (`IOAPICVER` + 1).
+        pub(crate) entries: u32,
+        /// `true` ⇔ **mọi** entry đọc lại đều có bit mask.
+        pub(crate) all_masked: bool,
+    }
+
+    /// Khởi tạo IOAPIC: đọc `IOAPICID`/`IOAPICVER`, rồi **mask toàn bộ** redirection entry.
+    ///
+    /// Bước này **chưa** cần ngoại vi: mục tiêu là chứng minh có IOAPIC thật (đọc được ID/version)
+    /// và che hết nguồn ngắt ngoài. [`timer_init`] sau đó mở **đúng một** entry (IRQ0/PIT) làm nguồn
+    /// tick — đó là lựa chọn dự phòng của KT-266, ghi rõ trong tài liệu.
+    ///
+    /// **KT-348a (D2-257)** — mask **kèm** xoá `Destination` (word cao): bản cũ chỉ ghi word thấp nên
+    /// `Destination` giữ nguyên giá trị firmware. [`timer_init`] sau đó **mở mask trước khi** đặt
+    /// `Destination` ⇒ có cửa sổ vector 32 **không mask** với đích **cũ/rác** ⇒ ngắt timer có thể đi
+    /// sai đích hoặc không tới BSP. Xoá ở đây làm trạng thái "mask + dest=0" **tường minh**.
+    pub(crate) fn ioapic_init() -> IoapicInfo {
+        let id_raw = ioapic_read(apic::IOAPIC_ID_REG);
+        let version_raw = ioapic_read(apic::IOAPIC_VER_REG);
+        let entries = apic::ioapic_redirection_count(version_raw);
+        let mut all_masked = true;
+        let mut pin = 0u32;
+        while pin < entries {
+            if let Some(reg) = apic::ioapic_redtbl_reg(pin) {
+                let low = ioapic_read(reg);
+                ioapic_write(reg, apic::ioapic_redir_low_masked(low));
+                // Thứ tự **an toàn**: mask (word thấp) **trước**, rồi mới xoá Destination (word cao) —
+                // trong lúc entry còn mask thì không ngắt nào đi ra ngoài.
+                ioapic_write(reg + 1, 0);
+                // Đọc lại: mask phải **thật sự** nằm trong thanh ghi.
+                if !apic::ioapic_redir_is_masked(ioapic_read(reg)) {
+                    all_masked = false;
+                }
+            }
+            pin += 1;
+        }
+        IoapicInfo {
+            id_raw,
+            version_raw,
+            entries,
+            all_masked,
+        }
+    }
+
+    /// Kết quả khởi tạo timer.
+    pub(crate) struct TimerInit {
+        /// `LAPIC_TIMER_CURRENT_COUNT` lần đọc thứ nhất.
+        pub(crate) lapic_count0: u32,
+        /// `LAPIC_TIMER_CURRENT_COUNT` lần đọc thứ hai (sau vài vòng).
+        pub(crate) lapic_count1: u32,
+        /// `true` ⇔ current count **giảm** ⇒ LAPIC timer chạy thật.
+        pub(crate) lapic_timer_runs: bool,
+        /// **KT-348a (D2-257)** — `true` ⇔ trong cửa sổ probe counter, `LVT_TIMER` **đã mask**
+        /// (không phát ngắt trên vector 32 khi đang đo). Đọc lại từ thanh ghi, không tin hằng số.
+        pub(crate) lvt_probe_masked: bool,
+        /// **KT-348a** — `true` ⇔ **trước khi mở mask** redirection IRQ0, entry đã mask (thứ tự an
+        /// toàn: đổi `Destination` trong lúc mask, rồi mới mở mask).
+        pub(crate) ioapic_masked_before: bool,
+        /// **KT-348a** — `true` ⇔ `Destination` của redirection IRQ0 **= BSP LAPIC ID** đọc từ thanh
+        /// ghi (không phải hằng `0` giả định).
+        pub(crate) ioapic_dest_ok: bool,
+        /// `true` ⇔ redirection IRQ0 của IOAPIC trỏ vector 32, **không** mask, `Destination` = BSP
+        /// LAPIC ID (đọc từ thanh ghi — KT-348a bỏ giả định "dest luôn là 0").
+        pub(crate) ioapic_route_ok: bool,
+        /// Counter PIT đọc ngay sau khi nạp mode 2 (phải ≈ divisor).
+        pub(crate) pit_counter0: u16,
+        /// Counter PIT sau vài vòng (phải **giảm**).
+        pub(crate) pit_counter1: u16,
+    }
+
+    /// Khởi tạo timer: cấu hình + kiểm LAPIC timer, rồi dùng **PIT** làm nguồn tick.
+    ///
+    /// # Vì sao nguồn tick là PIT (D2-204, KT-266)
+    ///
+    /// Đo trên QEMU 11.1.3 TCG: LAPIC timer đặt `initial_count = 100_000`, chia 1 (chu kỳ danh định
+    /// 100 µs theo mô hình QEMU `(count+1) ns`) nhưng **khoảng cách giữa hai ngắt đo được** là
+    /// 2,8–38,5 ms và đổi giữa các lần boot — QEMU chỉ xử lý timer ở ranh giới vòng lặp chính, không
+    /// theo từng chu kỳ. Vì vậy ảnh dùng **PIT kênh 0 mode 2** (1,193182 MHz, chia 11_932 ⇒ 100 Hz)
+    /// làm nguồn tick, còn LAPIC **nhận** ngắt qua IOAPIC (redirection IRQ0 → vector 32) và ghi
+    /// `EOI`. LAPIC timer vẫn được cấu hình đủ ba thanh ghi và **kiểm counter đổi giá trị** — bằng
+    /// chứng nó chạy — rồi mask để không tranh nguồn tick.
+    pub(crate) fn timer_init() -> TimerInit {
+        // ---- 1. LAPIC timer: đủ ba thanh ghi (divide, LVT, initial count) + kiểm **periodic** chạy.
+        //
+        // **KT-348a (D2-257)** — `LVT_TIMER` **mask ngay từ đầu** trong cửa sổ probe. Bản cũ arm
+        // LVT *không mask* rồi mới mask sau khi đo counter ⇒ trên **cùng vector 32** (vector tick
+        // PIT) một ngắt probe có thể chen vào cửa sổ đo, và nếu LVT bắn trước `sti` thì bit IRR còn
+        // treo tới lần `sti` đầu tiên. Mask **không** dừng bộ đếm (SDM 3A §10.5.4) ⇒ phép kiểm
+        // "timer chạy" (counter đổi giá trị) **giữ nguyên giá trị**; chỉ chặn đường phát ngắt.
+        let divide_code = apic::timer_divide_code(TIMER_DIVIDE).unwrap_or(apic::TIMER_DIVIDE_BY_1);
+        lapic_write(apic::LAPIC_TIMER_DIVIDE, divide_code);
+        lapic_write(
+            apic::LAPIC_LVT_TIMER,
+            apic::lvt_timer_value(exc::VEC_TIMER, true) | apic::LVT_MASKED,
+        );
+        // **Đột biến (i)** (`--features no-lapic-timer`): **không** nạp `INITIAL_COUNT` ⇒ counter
+        // đứng yên ở 0 ⇒ `runs=0` **thật** (ĐỎ ở TAP 10). Chỉ dùng để chứng minh bộ kiểm có răng.
+        if !cfg!(feature = "no-lapic-timer") {
+            lapic_write(apic::LAPIC_TIMER_INITIAL_COUNT, TIMER_INITIAL_COUNT);
+        }
+        // **Bất biến runtime** (KT-348a): trong **suốt** cửa sổ probe, LVT phải **masked**. Đọc lại
+        // từ thanh ghi (không tin hằng số) — trên mã cũ giá trị này là `false` ⇒ một dòng `# timer:`
+        // mới + TAP 10 đỏ, tức bộ kiểm **có răng** với chính lỗi này.
+        let lvt_probe_masked = apic::lvt_is_masked(lapic_read(apic::LAPIC_LVT_TIMER));
+        let lapic_count0 = lapic_read(apic::LAPIC_TIMER_CURRENT_COUNT);
+        // Chờ counter **đổi giá trị** — **không** đòi giảm: `LVT_TIMER` là periodic nên counter
+        // quay vòng và `count1 > count0` là hợp lệ (KT-293: 4/600 boot `runs=0` giả). Xem
+        // [`apic::lapic_timer_runs`].
+        let mut lapic_count1 = lapic_count0;
+        let mut spins = 0u32;
+        while spins < LAPIC_RUNS_SPIN_BOUND {
+            core::hint::spin_loop();
+            spins += 1;
+            lapic_count1 = lapic_read(apic::LAPIC_TIMER_CURRENT_COUNT);
+            if lapic_count1 != lapic_count0 {
+                break;
             }
         }
-        pin += 1;
-    }
-    IoapicInfo {
-        id_raw,
-        version_raw,
-        entries,
-        all_masked,
-    }
-}
+        let lapic_timer_runs =
+            apic::lapic_timer_runs(lapic_count0, lapic_count1, TIMER_INITIAL_COUNT);
+        // Mask `LVT`: nguồn tick là PIT, LAPIC timer **không** được phát ngắt.
+        lapic_write(
+            apic::LAPIC_LVT_TIMER,
+            apic::lvt_timer_value(exc::VEC_TIMER, true) | apic::LVT_MASKED,
+        );
 
-/// Kết quả khởi tạo timer.
-struct TimerInit {
-    /// `LAPIC_TIMER_CURRENT_COUNT` lần đọc thứ nhất.
-    lapic_count0: u32,
-    /// `LAPIC_TIMER_CURRENT_COUNT` lần đọc thứ hai (sau vài vòng).
-    lapic_count1: u32,
-    /// `true` ⇔ current count **giảm** ⇒ LAPIC timer chạy thật.
-    lapic_timer_runs: bool,
-    /// **KT-348a (D2-257)** — `true` ⇔ trong cửa sổ probe counter, `LVT_TIMER` **đã mask**
-    /// (không phát ngắt trên vector 32 khi đang đo). Đọc lại từ thanh ghi, không tin hằng số.
-    lvt_probe_masked: bool,
-    /// **KT-348a** — `true` ⇔ **trước khi mở mask** redirection IRQ0, entry đã mask (thứ tự an
-    /// toàn: đổi `Destination` trong lúc mask, rồi mới mở mask).
-    ioapic_masked_before: bool,
-    /// **KT-348a** — `true` ⇔ `Destination` của redirection IRQ0 **= BSP LAPIC ID** đọc từ thanh
-    /// ghi (không phải hằng `0` giả định).
-    ioapic_dest_ok: bool,
-    /// `true` ⇔ redirection IRQ0 của IOAPIC trỏ vector 32, **không** mask, `Destination` = BSP
-    /// LAPIC ID (đọc từ thanh ghi — KT-348a bỏ giả định "dest luôn là 0").
-    ioapic_route_ok: bool,
-    /// Counter PIT đọc ngay sau khi nạp mode 2 (phải ≈ divisor).
-    pit_counter0: u16,
-    /// Counter PIT sau vài vòng (phải **giảm**).
-    pit_counter1: u16,
-}
+        // ---- 2. PIT kênh 0 mode 2 — 100 Hz.
+        //
+        // **Đột biến (ii)** (`--features wrong-hz`): nạp divisor **nhỏ hơn 10×** ⇒ nguồn tick
+        // 1.000 Hz danh định ⇒ `div_ok=0` (counter đọc lại ≈ 1.125, ngoài dải) ⇒ TAP 10 ĐỎ. Chỉ
+        // dùng để chứng minh bộ kiểm có răng. (Đột biến **chậm** hơn cũng bị bắt: counter > divisor.)
+        let pit_divisor = if cfg!(feature = "wrong-hz") {
+            PIT_DIVISOR_100HZ / 10
+        } else {
+            PIT_DIVISOR_100HZ
+        };
+        // Đọc lại counter ngay sau khi nạp. Nếu lần đọc bị trễ (host deschedule), nạp lại và đọc
+        // lại — lấy giá trị **lớn nhất** (gần divisor nhất), tối đa 4 lần. KT-297 soak 600 bắt
+        // 1/600 boot đọc trễ ~7 ms (counter 3.628 thay vì ~11.900) ⇒ false ĐỎ nếu không retry.
+        let mut pit_counter0 = 0u16;
+        let mut tries = 0u32;
+        while tries < 4 {
+            pit_program_mode2(pit_divisor);
+            let c = pit_latch_read();
+            if c > pit_counter0 {
+                pit_counter0 = c;
+            }
+            if apic::pit_divisor_ok(pit_counter0, PIT_DIVISOR_100HZ) {
+                break;
+            }
+            tries += 1;
+        }
+        let mut pit_spins = 0u32;
+        while pit_spins < 2000 {
+            core::hint::spin_loop();
+            pit_spins += 1;
+        }
+        let pit_counter1 = pit_latch_read();
 
-/// Khởi tạo timer: cấu hình + kiểm LAPIC timer, rồi dùng **PIT** làm nguồn tick.
-///
-/// # Vì sao nguồn tick là PIT (D2-204, KT-266)
-///
-/// Đo trên QEMU 11.1.3 TCG: LAPIC timer đặt `initial_count = 100_000`, chia 1 (chu kỳ danh định
-/// 100 µs theo mô hình QEMU `(count+1) ns`) nhưng **khoảng cách giữa hai ngắt đo được** là
-/// 2,8–38,5 ms và đổi giữa các lần boot — QEMU chỉ xử lý timer ở ranh giới vòng lặp chính, không
-/// theo từng chu kỳ. Vì vậy ảnh dùng **PIT kênh 0 mode 2** (1,193182 MHz, chia 11_932 ⇒ 100 Hz)
-/// làm nguồn tick, còn LAPIC **nhận** ngắt qua IOAPIC (redirection IRQ0 → vector 32) và ghi
-/// `EOI`. LAPIC timer vẫn được cấu hình đủ ba thanh ghi và **kiểm counter đổi giá trị** — bằng
-/// chứng nó chạy — rồi mask để không tranh nguồn tick.
-fn timer_init() -> TimerInit {
-    // ---- 1. LAPIC timer: đủ ba thanh ghi (divide, LVT, initial count) + kiểm **periodic** chạy.
-    //
-    // **KT-348a (D2-257)** — `LVT_TIMER` **mask ngay từ đầu** trong cửa sổ probe. Bản cũ arm
-    // LVT *không mask* rồi mới mask sau khi đo counter ⇒ trên **cùng vector 32** (vector tick
-    // PIT) một ngắt probe có thể chen vào cửa sổ đo, và nếu LVT bắn trước `sti` thì bit IRR còn
-    // treo tới lần `sti` đầu tiên. Mask **không** dừng bộ đếm (SDM 3A §10.5.4) ⇒ phép kiểm
-    // "timer chạy" (counter đổi giá trị) **giữ nguyên giá trị**; chỉ chặn đường phát ngắt.
-    let divide_code = apic::timer_divide_code(TIMER_DIVIDE).unwrap_or(apic::TIMER_DIVIDE_BY_1);
-    lapic_write(apic::LAPIC_TIMER_DIVIDE, divide_code);
-    lapic_write(
-        apic::LAPIC_LVT_TIMER,
-        apic::lvt_timer_value(exc::VEC_TIMER, true) | apic::LVT_MASKED,
-    );
-    // **Đột biến (i)** (`--features no-lapic-timer`): **không** nạp `INITIAL_COUNT` ⇒ counter
-    // đứng yên ở 0 ⇒ `runs=0` **thật** (ĐỎ ở TAP 10). Chỉ dùng để chứng minh bộ kiểm có răng.
-    if !cfg!(feature = "no-lapic-timer") {
-        lapic_write(apic::LAPIC_TIMER_INITIAL_COUNT, TIMER_INITIAL_COUNT);
-    }
-    // **Bất biến runtime** (KT-348a): trong **suốt** cửa sổ probe, LVT phải **masked**. Đọc lại
-    // từ thanh ghi (không tin hằng số) — trên mã cũ giá trị này là `false` ⇒ một dòng `# timer:`
-    // mới + TAP 10 đỏ, tức bộ kiểm **có răng** với chính lỗi này.
-    let lvt_probe_masked = apic::lvt_is_masked(lapic_read(apic::LAPIC_LVT_TIMER));
-    let lapic_count0 = lapic_read(apic::LAPIC_TIMER_CURRENT_COUNT);
-    // Chờ counter **đổi giá trị** — **không** đòi giảm: `LVT_TIMER` là periodic nên counter
-    // quay vòng và `count1 > count0` là hợp lệ (KT-293: 4/600 boot `runs=0` giả). Xem
-    // [`apic::lapic_timer_runs`].
-    let mut lapic_count1 = lapic_count0;
-    let mut spins = 0u32;
-    while spins < LAPIC_RUNS_SPIN_BOUND {
-        core::hint::spin_loop();
-        spins += 1;
-        lapic_count1 = lapic_read(apic::LAPIC_TIMER_CURRENT_COUNT);
-        if lapic_count1 != lapic_count0 {
-            break;
+        // ---- 3. IOAPIC: mở **đúng một** redirection (IRQ0/PIT) → vector 32, dest = **BSP LAPIC ID**.
+        //
+        // **KT-348a (D2-257)** — **thứ tự là bất biến**: ghi `Destination` (word cao) **trước**, rồi
+        // mới ghi word thấp (mở mask). Bản cũ ghi word thấp (mở mask) trước ⇒ giữa hai lệnh ghi có
+        // cửa sổ vector 32 **không mask** với `Destination` **cũ/rác** (firmware) ⇒ ngắt PIT có thể
+        // đi sai đích hoặc không tới BSP. Đích lấy từ **thanh ghi** `LAPIC_ID` của hart đang chạy
+        // (BSP) — **không** dùng `smp::` (mô-đun đó gắn `feature = "ktest"`, còn `timer_init` được
+        // biên dịch cho **cả** ảnh sản phẩm).
+        let bsp_dest = apic::lapic_id(lapic_read(apic::LAPIC_ID)) as u32;
+        let mut ioapic_route_ok = false;
+        let mut ioapic_masked_before = false;
+        let mut ioapic_dest_ok = false;
+        if let Some(reg) = apic::ioapic_redtbl_reg(IOAPIC_PIT_PIN) {
+            // Tiền điều kiện **đo được**: entry còn mask trước khi ta đổi `Destination`.
+            ioapic_masked_before = apic::ioapic_redir_is_masked(ioapic_read(reg));
+            ioapic_write(reg + 1, bsp_dest);
+            ioapic_write(reg, exc::VEC_TIMER as u32);
+            let low = ioapic_read(reg);
+            let high = ioapic_read(reg + 1);
+            ioapic_dest_ok = high == bsp_dest;
+            ioapic_route_ok = (low & 0xFF) == exc::VEC_TIMER as u32
+                && !apic::ioapic_redir_is_masked(low)
+                && ioapic_dest_ok;
+        }
+
+        TimerInit {
+            lapic_count0,
+            lapic_count1,
+            lapic_timer_runs,
+            lvt_probe_masked,
+            ioapic_masked_before,
+            ioapic_dest_ok,
+            ioapic_route_ok,
+            pit_counter0,
+            pit_counter1,
         }
     }
-    let lapic_timer_runs = apic::lapic_timer_runs(lapic_count0, lapic_count1, TIMER_INITIAL_COUNT);
-    // Mask `LVT`: nguồn tick là PIT, LAPIC timer **không** được phát ngắt.
-    lapic_write(
-        apic::LAPIC_LVT_TIMER,
-        apic::lvt_timer_value(exc::VEC_TIMER, true) | apic::LVT_MASKED,
-    );
 
-    // ---- 2. PIT kênh 0 mode 2 — 100 Hz.
-    //
-    // **Đột biến (ii)** (`--features wrong-hz`): nạp divisor **nhỏ hơn 10×** ⇒ nguồn tick
-    // 1.000 Hz danh định ⇒ `div_ok=0` (counter đọc lại ≈ 1.125, ngoài dải) ⇒ TAP 10 ĐỎ. Chỉ
-    // dùng để chứng minh bộ kiểm có răng. (Đột biến **chậm** hơn cũng bị bắt: counter > divisor.)
-    let pit_divisor = if cfg!(feature = "wrong-hz") {
-        PIT_DIVISOR_100HZ / 10
-    } else {
-        PIT_DIVISOR_100HZ
-    };
-    // Đọc lại counter ngay sau khi nạp. Nếu lần đọc bị trễ (host deschedule), nạp lại và đọc
-    // lại — lấy giá trị **lớn nhất** (gần divisor nhất), tối đa 4 lần. KT-297 soak 600 bắt
-    // 1/600 boot đọc trễ ~7 ms (counter 3.628 thay vì ~11.900) ⇒ false ĐỎ nếu không retry.
-    let mut pit_counter0 = 0u16;
-    let mut tries = 0u32;
-    while tries < 4 {
-        pit_program_mode2(pit_divisor);
-        let c = pit_latch_read();
-        if c > pit_counter0 {
-            pit_counter0 = c;
+    /// Kết quả đo timer.
+    pub(crate) struct TimerInfo {
+        /// Tần số tick **đo được** (Hz) trên cửa sổ cố định — không phải tần số danh định.
+        pub(crate) hz: u32,
+        /// `TICK_COUNT` tại cuối cửa sổ đo (tổng số tick đã nhận từ đầu boot).
+        pub(crate) ticks: u64,
+        /// `true` ⇔ cửa sổ đo **đủ dài**, tick **tăng**, và `hz` trong khoảng hợp lệ.
+        pub(crate) ticks_ok: bool,
+        /// Cửa sổ đo **đo được** (count PIT kênh 2) — bằng chứng nhịp.
+        pub(crate) period_pit: u32,
+        /// **KT-413** (nợ `N-3`) — số lần **watchdog LAPIC** đã đánh thức `hlt` trong cửa sổ đo.
+        pub(crate) watchdog_wakes: u64,
+        /// Watchdog đã **arm** được (LVT ghi lại đúng vector `0x32`, không mask).
+        pub(crate) watchdog_armed: bool,
+        /// Watchdog đã **mask lại** sau cửa sổ đo (nguồn tick vẫn là PIT, không phải LAPIC timer).
+        pub(crate) watchdog_masked_after: bool,
+        /// `true` ⇔ bộ đếm PIT **không** đếm (cửa sổ không bao giờ đóng) — watchdog đã cắt vòng.
+        pub(crate) pit_dead: bool,
+    }
+
+    /// Đo timer: cửa sổ **cố định 500 ms** bằng PIT kênh 2 + `hz` **đo** + đối chiếu `EOI` với tick.
+    ///
+    /// # Vì sao cửa sổ cố định, không "chờ ba mốc tick" (KT-297)
+    ///
+    /// KT-293 đo `hz` trên **hai** khoảng tick (mỗi khoảng 1 tick). Dưới TCG, QEMU giao tick không
+    /// đều (đo được 9..55 ms cho chu kỳ danh định 10 ms) nên `hz` trải **0..24.350**; 2/600 boot ra
+    /// `window_pit=0` vì mốc tick đã chờ sẵn (vòng chờ thoát trước lần đọc PIT đầu), và một số boot
+    /// `ticks_ok=false` vì một mốc nhảy quá `MAX_TICK_DELTA`. Cửa sổ **cố định 500 ms**:
+    ///
+    /// - đo trên ~20 tick ⇒ `hz` là **trung bình**, không phụ thuộc một mốc tick đơn lẻ;
+    /// - đọc mốc PIT **trước** khi đọc tick ⇒ cửa sổ luôn có ảnh PIT, không thể `window_pit=0`;
+    /// - `ticks_ok` chỉ đòi tick **tăng** trong cửa sổ (không đòi từng mốc cách nhau ≤ 1.000 tick
+    ///   — dưới TCG host bận, một mốc có thể nhảy xa; đó là **jitter của QEMU**, không phải timer
+    ///   hỏng), **và** `hz` giao được nằm trong [`apic::HZ_MIN`]..=[`apic::HZ_MAX`].
+    ///
+    /// # Vì sao vẫn cần kiểm divisor PIT (KT-297)
+    ///
+    /// Dưới TCG, tốc độ tick **giao được** bị chặn trên bởi độ trễ đánh thức `hlt` (~20 ms) nên
+    /// `hz` **bão hoà** ~30..55 Hz cho cả nguồn 100 Hz lẫn 1.000 Hz. Vì vậy TAP 10 còn đòi
+    /// [`apic::pit_divisor_ok`] — đọc lại counter PIT ngay sau khi nạp mode 2 — để bắt nguồn tick
+    /// **sai divisor** (đột biến `wrong-hz`). Đây là **kiểm đúng đắn**, không phải nới ngưỡng.
+    ///
+    /// Số tick **tuyệt đối** không phải hợp đồng; `hz` là số **đo**, không hardcode.
+    pub(crate) fn measure_timer() -> TimerInfo {
+        // ---- 1. Cửa sổ cố định 500 ms: PIT kênh 2 mode 2 divisor 0xFFFF, cộng dồn qua mỗi lần
+        //         counter nạp lại (`PitClock` xử lý bọc — cùng bộ đếm `net`/`blk`/`smp` dùng).
+        pit2_program_mode2(apic::PIT_MAX_DIVISOR);
+        let mut clock = PitClock::new();
+        clock.reset(pit2_latch_read());
+        let t0 = TICK_COUNT.load(Ordering::Relaxed);
+        // ---- **KT-413** (nợ `N-3`): arm **watchdog LAPIC** trên vector **riêng** `0x32` **trước**
+        // vòng `hlt`. Vì sao cần: `hlt` chỉ thức khi **có** ngắt; nếu mất IRQ0 (IOAPIC mask sai, PIT
+        // hỏng, redirection đứt) thì **không** ngắt nào tới ⇒ `hlt` ngủ **vĩnh viễn** ⇒ boot treo im
+        // lặng. `KT-348a` đo được đúng lớp ấy và để lại nợ `N-3`.
+        //
+        // Watchdog **không** phải nguồn tick: nó chỉ **đánh thức** `hlt`; cửa sổ đo vẫn do **bộ đếm
+        // PIT** quyết định (đọc cổng I/O, **không** phụ thuộc IRQ0) ⇒ phép đo `hz` giữ nguyên nghĩa.
+        let watchdog_armed = watchdog_arm();
+        let wakes0 = WATCHDOG_WAKES.load(Ordering::Relaxed);
+        let mut t1;
+        let mut spins = 0u32;
+        let mut pit_dead = false;
+        loop {
+            clock.update(pit2_latch_read());
+            t1 = TICK_COUNT.load(Ordering::Relaxed);
+            if clock.counts() >= HZ_WINDOW_COUNTS as u64 || spins >= HZ_WINDOW_SPIN_BOUND {
+                break;
+            }
+            spins += 1;
+            // `hlt` **bắt buộc**: vòng busy-wait (kể cả đọc PIT thưa) giữ BQL của QEMU, làm callback
+            // PIT của main loop trễ ⇒ đo được 1..7 tick/1 s thay vì ~40. `hlt` nhường vCPU, QEMU
+            // phục vụ timer rồi đánh thức bằng chính ngắt tick.
+            asm::hlt();
+            // **KT-413** — trần **hữu hạn** cho trường hợp bộ đếm PIT **chết** (cửa sổ không bao giờ
+            // đóng): watchdog đã đánh thức `WATCHDOG_MAX_WAKES` lần mà PIT vẫn 0 count ⇒ thoát với
+            // `pit_dead=1` (TAP 10 đỏ **có chẩn đoán**), không treo. Bình thường `clock.counts()`
+            // tăng ngay từ vòng đầu nên nhánh này **không** chạy.
+            let wakes = WATCHDOG_WAKES
+                .load(Ordering::Relaxed)
+                .saturating_sub(wakes0);
+            if wakes >= WATCHDOG_MAX_WAKES && clock.counts() == 0 {
+                pit_dead = true;
+                break;
+            }
         }
-        if apic::pit_divisor_ok(pit_counter0, PIT_DIVISOR_100HZ) {
-            break;
-        }
-        tries += 1;
-    }
-    let mut pit_spins = 0u32;
-    while pit_spins < 2000 {
-        core::hint::spin_loop();
-        pit_spins += 1;
-    }
-    let pit_counter1 = pit_latch_read();
-
-    // ---- 3. IOAPIC: mở **đúng một** redirection (IRQ0/PIT) → vector 32, dest = **BSP LAPIC ID**.
-    //
-    // **KT-348a (D2-257)** — **thứ tự là bất biến**: ghi `Destination` (word cao) **trước**, rồi
-    // mới ghi word thấp (mở mask). Bản cũ ghi word thấp (mở mask) trước ⇒ giữa hai lệnh ghi có
-    // cửa sổ vector 32 **không mask** với `Destination` **cũ/rác** (firmware) ⇒ ngắt PIT có thể
-    // đi sai đích hoặc không tới BSP. Đích lấy từ **thanh ghi** `LAPIC_ID` của hart đang chạy
-    // (BSP) — **không** dùng `smp::` (mô-đun đó gắn `feature = "ktest"`, còn `timer_init` được
-    // biên dịch cho **cả** ảnh sản phẩm).
-    let bsp_dest = apic::lapic_id(lapic_read(apic::LAPIC_ID)) as u32;
-    let mut ioapic_route_ok = false;
-    let mut ioapic_masked_before = false;
-    let mut ioapic_dest_ok = false;
-    if let Some(reg) = apic::ioapic_redtbl_reg(IOAPIC_PIT_PIN) {
-        // Tiền điều kiện **đo được**: entry còn mask trước khi ta đổi `Destination`.
-        ioapic_masked_before = apic::ioapic_redir_is_masked(ioapic_read(reg));
-        ioapic_write(reg + 1, bsp_dest);
-        ioapic_write(reg, exc::VEC_TIMER as u32);
-        let low = ioapic_read(reg);
-        let high = ioapic_read(reg + 1);
-        ioapic_dest_ok = high == bsp_dest;
-        ioapic_route_ok = (low & 0xFF) == exc::VEC_TIMER as u32
-            && !apic::ioapic_redir_is_masked(low)
-            && ioapic_dest_ok;
-    }
-
-    TimerInit {
-        lapic_count0,
-        lapic_count1,
-        lapic_timer_runs,
-        lvt_probe_masked,
-        ioapic_masked_before,
-        ioapic_dest_ok,
-        ioapic_route_ok,
-        pit_counter0,
-        pit_counter1,
-    }
-}
-
-/// Kết quả đo timer.
-struct TimerInfo {
-    /// Tần số tick **đo được** (Hz) trên cửa sổ cố định — không phải tần số danh định.
-    hz: u32,
-    /// `TICK_COUNT` tại cuối cửa sổ đo (tổng số tick đã nhận từ đầu boot).
-    ticks: u64,
-    /// `true` ⇔ cửa sổ đo **đủ dài**, tick **tăng**, và `hz` trong khoảng hợp lệ.
-    ticks_ok: bool,
-    /// Cửa sổ đo **đo được** (count PIT kênh 2) — bằng chứng nhịp.
-    period_pit: u32,
-    /// **KT-413** (nợ `N-3`) — số lần **watchdog LAPIC** đã đánh thức `hlt` trong cửa sổ đo.
-    watchdog_wakes: u64,
-    /// Watchdog đã **arm** được (LVT ghi lại đúng vector `0x32`, không mask).
-    watchdog_armed: bool,
-    /// Watchdog đã **mask lại** sau cửa sổ đo (nguồn tick vẫn là PIT, không phải LAPIC timer).
-    watchdog_masked_after: bool,
-    /// `true` ⇔ bộ đếm PIT **không** đếm (cửa sổ không bao giờ đóng) — watchdog đã cắt vòng.
-    pit_dead: bool,
-}
-
-/// Đo timer: cửa sổ **cố định 500 ms** bằng PIT kênh 2 + `hz` **đo** + đối chiếu `EOI` với tick.
-///
-/// # Vì sao cửa sổ cố định, không "chờ ba mốc tick" (KT-297)
-///
-/// KT-293 đo `hz` trên **hai** khoảng tick (mỗi khoảng 1 tick). Dưới TCG, QEMU giao tick không
-/// đều (đo được 9..55 ms cho chu kỳ danh định 10 ms) nên `hz` trải **0..24.350**; 2/600 boot ra
-/// `window_pit=0` vì mốc tick đã chờ sẵn (vòng chờ thoát trước lần đọc PIT đầu), và một số boot
-/// `ticks_ok=false` vì một mốc nhảy quá `MAX_TICK_DELTA`. Cửa sổ **cố định 500 ms**:
-///
-/// - đo trên ~20 tick ⇒ `hz` là **trung bình**, không phụ thuộc một mốc tick đơn lẻ;
-/// - đọc mốc PIT **trước** khi đọc tick ⇒ cửa sổ luôn có ảnh PIT, không thể `window_pit=0`;
-/// - `ticks_ok` chỉ đòi tick **tăng** trong cửa sổ (không đòi từng mốc cách nhau ≤ 1.000 tick
-///   — dưới TCG host bận, một mốc có thể nhảy xa; đó là **jitter của QEMU**, không phải timer
-///   hỏng), **và** `hz` giao được nằm trong [`apic::HZ_MIN`]..=[`apic::HZ_MAX`].
-///
-/// # Vì sao vẫn cần kiểm divisor PIT (KT-297)
-///
-/// Dưới TCG, tốc độ tick **giao được** bị chặn trên bởi độ trễ đánh thức `hlt` (~20 ms) nên
-/// `hz` **bão hoà** ~30..55 Hz cho cả nguồn 100 Hz lẫn 1.000 Hz. Vì vậy TAP 10 còn đòi
-/// [`apic::pit_divisor_ok`] — đọc lại counter PIT ngay sau khi nạp mode 2 — để bắt nguồn tick
-/// **sai divisor** (đột biến `wrong-hz`). Đây là **kiểm đúng đắn**, không phải nới ngưỡng.
-///
-/// Số tick **tuyệt đối** không phải hợp đồng; `hz` là số **đo**, không hardcode.
-fn measure_timer() -> TimerInfo {
-    // ---- 1. Cửa sổ cố định 500 ms: PIT kênh 2 mode 2 divisor 0xFFFF, cộng dồn qua mỗi lần
-    //         counter nạp lại (`PitClock` xử lý bọc — cùng bộ đếm `net`/`blk`/`smp` dùng).
-    pit2_program_mode2(apic::PIT_MAX_DIVISOR);
-    let mut clock = PitClock::new();
-    clock.reset(pit2_latch_read());
-    let t0 = TICK_COUNT.load(Ordering::Relaxed);
-    // ---- **KT-413** (nợ `N-3`): arm **watchdog LAPIC** trên vector **riêng** `0x32` **trước**
-    // vòng `hlt`. Vì sao cần: `hlt` chỉ thức khi **có** ngắt; nếu mất IRQ0 (IOAPIC mask sai, PIT
-    // hỏng, redirection đứt) thì **không** ngắt nào tới ⇒ `hlt` ngủ **vĩnh viễn** ⇒ boot treo im
-    // lặng. `KT-348a` đo được đúng lớp ấy và để lại nợ `N-3`.
-    //
-    // Watchdog **không** phải nguồn tick: nó chỉ **đánh thức** `hlt`; cửa sổ đo vẫn do **bộ đếm
-    // PIT** quyết định (đọc cổng I/O, **không** phụ thuộc IRQ0) ⇒ phép đo `hz` giữ nguyên nghĩa.
-    let watchdog_armed = watchdog_arm();
-    let wakes0 = WATCHDOG_WAKES.load(Ordering::Relaxed);
-    let mut t1;
-    let mut spins = 0u32;
-    let mut pit_dead = false;
-    loop {
-        clock.update(pit2_latch_read());
-        t1 = TICK_COUNT.load(Ordering::Relaxed);
-        if clock.counts() >= HZ_WINDOW_COUNTS as u64 || spins >= HZ_WINDOW_SPIN_BOUND {
-            break;
-        }
-        spins += 1;
-        // `hlt` **bắt buộc**: vòng busy-wait (kể cả đọc PIT thưa) giữ BQL của QEMU, làm callback
-        // PIT của main loop trễ ⇒ đo được 1..7 tick/1 s thay vì ~40. `hlt` nhường vCPU, QEMU
-        // phục vụ timer rồi đánh thức bằng chính ngắt tick.
-        asm::hlt();
-        // **KT-413** — trần **hữu hạn** cho trường hợp bộ đếm PIT **chết** (cửa sổ không bao giờ
-        // đóng): watchdog đã đánh thức `WATCHDOG_MAX_WAKES` lần mà PIT vẫn 0 count ⇒ thoát với
-        // `pit_dead=1` (TAP 10 đỏ **có chẩn đoán**), không treo. Bình thường `clock.counts()`
-        // tăng ngay từ vòng đầu nên nhánh này **không** chạy.
-        let wakes = WATCHDOG_WAKES
+        // Mask lại **ngay**: nguồn tick của ảnh là PIT, watchdog chỉ tồn tại trong cửa sổ đo.
+        let watchdog_masked_after = watchdog_disarm();
+        let watchdog_wakes = WATCHDOG_WAKES
             .load(Ordering::Relaxed)
             .saturating_sub(wakes0);
-        if wakes >= WATCHDOG_MAX_WAKES && clock.counts() == 0 {
-            pit_dead = true;
-            break;
+        let window = clock.counts().min(u32::MAX as u64) as u32;
+        let tick_delta = t1.saturating_sub(t0).min(u32::MAX as u64) as u32;
+        let hz = apic::hz_from_pit(tick_delta, window);
+        // `ticks_ok`: cửa sổ **đủ dài** + tick **tăng** + `hz` giao được trong khoảng hợp lệ. Cửa sổ
+        // bị trần cắt (PIT hỏng) ⇒ `window < HZ_WINDOW_COUNTS` ⇒ ĐỎ; timer không tick ⇒
+        // `tick_delta=0` ⇒ ĐỎ; nguồn tick quá chậm/vô lý ⇒ `hz_ok=false` ⇒ ĐỎ. Nguồn tick **sai
+        // divisor** do `pit_divisor_ok` bắt ở TAP 10 (xem đầu hàm).
+        //
+        // **KT-413** — thêm hai điều kiện **đo được**: watchdog phải **arm** được và phải **mask lại**
+        // sau cửa sổ (nếu không, LAPIC timer thành nguồn ngắt thứ hai suốt boot). `pit_dead` ⇒ ĐỎ.
+        let ticks_ok = !pit_dead
+            && window >= HZ_WINDOW_COUNTS
+            && tick_delta >= 1
+            && apic::hz_ok(hz)
+            && watchdog_armed
+            && watchdog_masked_after;
+
+        TimerInfo {
+            hz,
+            ticks: t1,
+            ticks_ok,
+            period_pit: window,
+            watchdog_wakes,
+            watchdog_armed,
+            watchdog_masked_after,
+            pit_dead,
         }
     }
-    // Mask lại **ngay**: nguồn tick của ảnh là PIT, watchdog chỉ tồn tại trong cửa sổ đo.
-    let watchdog_masked_after = watchdog_disarm();
-    let watchdog_wakes = WATCHDOG_WAKES
-        .load(Ordering::Relaxed)
-        .saturating_sub(wakes0);
-    let window = clock.counts().min(u32::MAX as u64) as u32;
-    let tick_delta = t1.saturating_sub(t0).min(u32::MAX as u64) as u32;
-    let hz = apic::hz_from_pit(tick_delta, window);
-    // `ticks_ok`: cửa sổ **đủ dài** + tick **tăng** + `hz` giao được trong khoảng hợp lệ. Cửa sổ
-    // bị trần cắt (PIT hỏng) ⇒ `window < HZ_WINDOW_COUNTS` ⇒ ĐỎ; timer không tick ⇒
-    // `tick_delta=0` ⇒ ĐỎ; nguồn tick quá chậm/vô lý ⇒ `hz_ok=false` ⇒ ĐỎ. Nguồn tick **sai
-    // divisor** do `pit_divisor_ok` bắt ở TAP 10 (xem đầu hàm).
-    //
-    // **KT-413** — thêm hai điều kiện **đo được**: watchdog phải **arm** được và phải **mask lại**
-    // sau cửa sổ (nếu không, LAPIC timer thành nguồn ngắt thứ hai suốt boot). `pit_dead` ⇒ ĐỎ.
-    let ticks_ok = !pit_dead
-        && window >= HZ_WINDOW_COUNTS
-        && tick_delta >= 1
-        && apic::hz_ok(hz)
-        && watchdog_armed
-        && watchdog_masked_after;
 
-    TimerInfo {
-        hz,
-        ticks: t1,
-        ticks_ok,
-        period_pit: window,
-        watchdog_wakes,
-        watchdog_armed,
-        watchdog_masked_after,
-        pit_dead,
+    /// **KT-413** (nợ `N-3`) — arm **watchdog LAPIC** trên vector riêng [`exc::VEC_WATCHDOG`].
+    ///
+    /// Trả `true` ⇔ **đọc lại** `LVT_TIMER` thấy đúng vector watchdog và **không** mask (đo từ thanh
+    /// ghi, không tin hằng số — cùng khuôn `lvt_probe_masked` của `KT-348a`).
+    fn watchdog_arm() -> bool {
+        lapic_write(apic::LAPIC_TIMER_DIVIDE, apic::TIMER_DIVIDE_BY_1);
+        lapic_write(
+            apic::LAPIC_LVT_TIMER,
+            apic::lvt_timer_value(exc::VEC_WATCHDOG, true),
+        );
+        lapic_write(apic::LAPIC_TIMER_INITIAL_COUNT, WATCHDOG_INITIAL_COUNT);
+        let raw = lapic_read(apic::LAPIC_LVT_TIMER);
+        apic::lvt_vector(raw) == exc::VEC_WATCHDOG && !apic::lvt_is_masked(raw)
+    }
+
+    /// **KT-413** — mask redirection IRQ0 của IOAPIC (ca âm `--features no-pit-irq`).
+    ///
+    /// Ghi **word thấp** với bit mask (`KT-348a` đã chốt thứ tự: `Destination` đã đúng từ
+    /// `timer_init`, nên chỉ cần bật mask). Sau lời gọi này **không** ngắt PIT nào tới BSP ⇒
+    /// `TICK_COUNT` đứng yên ⇒ `measure_timer` chỉ thoát được nhờ **watchdog LAPIC**.
+    pub(crate) fn mask_pit_irq() {
+        if let Some(reg) = apic::ioapic_redtbl_reg(IOAPIC_PIT_PIN) {
+            let low = ioapic_read(reg);
+            ioapic_write(reg, low | apic::IOAPIC_REDIR_MASKED);
+        }
+    }
+
+    /// **KT-413** — mask lại `LVT_TIMER` sau cửa sổ đo; trả `true` ⇔ **đọc lại** thấy đã mask.
+    fn watchdog_disarm() -> bool {
+        lapic_write(
+            apic::LAPIC_LVT_TIMER,
+            apic::lvt_timer_value(exc::VEC_WATCHDOG, true) | apic::LVT_MASKED,
+        );
+        apic::lvt_is_masked(lapic_read(apic::LAPIC_LVT_TIMER))
     }
 }
 
-/// **KT-413** (nợ `N-3`) — arm **watchdog LAPIC** trên vector riêng [`exc::VEC_WATCHDOG`].
-///
-/// Trả `true` ⇔ **đọc lại** `LVT_TIMER` thấy đúng vector watchdog và **không** mask (đo từ thanh
-/// ghi, không tin hằng số — cùng khuôn `lvt_probe_masked` của `KT-348a`).
-fn watchdog_arm() -> bool {
-    lapic_write(apic::LAPIC_TIMER_DIVIDE, apic::TIMER_DIVIDE_BY_1);
-    lapic_write(
-        apic::LAPIC_LVT_TIMER,
-        apic::lvt_timer_value(exc::VEC_WATCHDOG, true),
-    );
-    lapic_write(apic::LAPIC_TIMER_INITIAL_COUNT, WATCHDOG_INITIAL_COUNT);
-    let raw = lapic_read(apic::LAPIC_LVT_TIMER);
-    apic::lvt_vector(raw) == exc::VEC_WATCHDOG && !apic::lvt_is_masked(raw)
-}
-
-/// **KT-413** — mask redirection IRQ0 của IOAPIC (ca âm `--features no-pit-irq`).
-///
-/// Ghi **word thấp** với bit mask (`KT-348a` đã chốt thứ tự: `Destination` đã đúng từ
-/// `timer_init`, nên chỉ cần bật mask). Sau lời gọi này **không** ngắt PIT nào tới BSP ⇒
-/// `TICK_COUNT` đứng yên ⇒ `measure_timer` chỉ thoát được nhờ **watchdog LAPIC**.
-fn mask_pit_irq() {
-    if let Some(reg) = apic::ioapic_redtbl_reg(IOAPIC_PIT_PIN) {
-        let low = ioapic_read(reg);
-        ioapic_write(reg, low | apic::IOAPIC_REDIR_MASKED);
-    }
-}
-
-/// **KT-413** — mask lại `LVT_TIMER` sau cửa sổ đo; trả `true` ⇔ **đọc lại** thấy đã mask.
-fn watchdog_disarm() -> bool {
-    lapic_write(
-        apic::LAPIC_LVT_TIMER,
-        apic::lvt_timer_value(exc::VEC_WATCHDOG, true) | apic::LVT_MASKED,
-    );
-    apic::lvt_is_masked(lapic_read(apic::LAPIC_LVT_TIMER))
-}
 /// **KT-346** (D2-252) — danh tính bản dựng của **ảnh sản phẩm**, in ngay sau `# conf image:`
 /// để đóng nợ P20: trước KT-346 chỉ `riscv64` có dòng này, nên `repro-build.sh`/`repro-check.sh`
 /// không chạy được cho hai arch còn lại. Giá trị do `build.rs` đặt qua `cargo:rustc-env` (tính

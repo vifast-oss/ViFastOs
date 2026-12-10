@@ -48,7 +48,7 @@ use vifast_plat_x86_64::bootmem::BootArena;
 use vifast_plat_x86_64::core_bridge;
 use vifast_plat_x86_64::format::Perms;
 use vifast_plat_x86_64::mmu::TableMemory;
-use vifast_plat_x86_64::syscall_env::{self, X86_64Env};
+use vifast_plat_x86_64::syscall_env::X86_64Env;
 use vifast_plat_x86_64::syscall_fast::SYSCALL_FAST_VEC;
 use vifast_plat_x86_64::tss;
 use vifast_plat_x86_64::umode::{
@@ -420,8 +420,8 @@ pub fn run(console: &mut Console) -> ! {
     vifast_plat_x86_64::syscall_fast::init(0, syscall_stack_top);
     {
         let (efer, star, fmask, gs, gs_base) = vifast_plat_x86_64::syscall_fast::readback();
-        let ret_cs = ((star >> 48) & 0xFFFF) as u16 + 16 | vifast_plat_x86_64::gdt::RPL_USER;
-        let ret_ss = ((star >> 48) & 0xFFFF) as u16 + 8 | vifast_plat_x86_64::gdt::RPL_USER;
+        let ret_cs = (((star >> 48) & 0xFFFF) as u16 + 16) | vifast_plat_x86_64::gdt::RPL_USER;
+        let ret_ss = (((star >> 48) & 0xFFFF) as u16 + 8) | vifast_plat_x86_64::gdt::RPL_USER;
         let _ = writeln!(
             console,
             "# syscall: msr efer=0x{efer:x} sce={} nxe={} star=0x{star:016x} fmask=0x{fmask:x} ac_mask={} retcs=0x{ret_cs:x} retss=0x{ret_ss:x} gs_scratch=0x{gs:x} gsbase=0x{gs_base:x} kstack=0x{kstack:x}",

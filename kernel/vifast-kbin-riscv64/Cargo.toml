@@ -75,7 +75,7 @@ product-fs = ["product-shell", "vifast-plat-riscv64/fs"]
 product-net = ["product-shell", "vifast-plat-riscv64/net"]
 # **KT-342** — ảnh **sản phẩm** có `run <path>`: exec kernel-mediated (D2-96) với bảng ảnh nhúng
 # (`/hello.elf`); giữ pid/cspace, giải phóng VSpace cũ (cơ chế KT-74).
-product-exec = ["product-shell", "vifast-plat-riscv64/exec"]
+product-exec = ["product-shell", "vifast-plat-riscv64/exec", "vifast-plat-riscv64/net"]
 # **KT-342** — ảnh sản phẩm **hợp nhất**: FS + `netsrv` + `exec` trên **một** boot (tiêu chí 3).
 product-all = ["product-fs", "product-net", "product-exec", "product-apps"]
 # **`KT-449`** (`D2-314`) — **profile `ViFastOs-General`** của ảnh: `core_bridge` đặt

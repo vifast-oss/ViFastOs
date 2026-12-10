@@ -38,8 +38,6 @@
 use vifast_core::{CapId, KError, ObjId, ObjType, SlotRef};
 use vifast_plat_riscv64::pci::{ECAM_BASE, PCI_MMIO_WINDOW_BASE};
 
-use crate::proc_abi::ep;
-
 use crate::proc_abi::{
     IRQ_CTRL_SLOT, PCI_ECAM_SLOT, PCI_MMIO_SLOT, RAM_UNTYPED_SLOT, SELF_VSPACE, SLOT_CSPACE,
     TCB_SLOT_SELF,
@@ -80,7 +78,9 @@ pub const DEV_ARENA_BYTES: u32 = 4096;
 
 /// Kết quả dựng: cap/CNode của probe + **số đo** ca âm "app thường".
 pub struct PciRig {
-    /// Cap TCB của probe (ô 10 của cspace riêng) — kernel giữ `SlotRef` để chạy lượt U-mode.
+    /// Cap TCB của probe (ô 10 của cspace riêng) — chỉ **ảnh kiểm** giữ/đọc (đường sản phẩm
+    /// tự tạo TCB probe qua `build` rồi không giữ `SlotRef` nữa). `#[cfg]` tường minh (**KT-680**).
+    #[cfg(feature = "ktest")]
     pub tcb: SlotRef,
     /// Object TCB của probe (để `turn`/`start_tcb`).
     pub tcb_obj: ObjId,
@@ -209,6 +209,7 @@ pub fn build(
     }
 
     PciRig {
+        #[cfg(feature = "ktest")]
         tcb,
         tcb_obj,
         shell_slots_empty,

@@ -514,7 +514,7 @@ pub fn dispatch(
     let mut console = Console;
     vifast_plat_x86_64::irq::drain();
     SYSCALLS.fetch_add(1, Ordering::AcqRel);
-    if cs != u64::from(USER_CS) || rip < PROBE_BASE || rip >= PROBE_STACK_TOP {
+    if cs != u64::from(USER_CS) || !(PROBE_BASE..PROBE_STACK_TOP).contains(&rip) {
         BAD_ENTRY.fetch_add(1, Ordering::AcqRel);
         let _ = writeln!(
             console,
@@ -577,20 +577,14 @@ pub fn dispatch(
 /// Ghi bằng chứng của một syscall **trong pha probe** — đếm của kernel, không phải lời khai CPL3.
 fn observe(nr: u64, result: &SyscallReturn) {
     match nr {
-        SYS_DEBUG_PUT_STR => {
-            if result.error == 0 {
-                PUTS.fetch_add(1, Ordering::Relaxed);
-            }
+        SYS_DEBUG_PUT_STR if result.error == 0 => {
+            PUTS.fetch_add(1, Ordering::Relaxed);
         }
-        SYS_CLOCK_READ => {
-            if result.error == 0 {
-                match CLOCK_N.fetch_add(1, Ordering::AcqRel) {
-                    0 => CLOCK1.store(result.value, Ordering::Release),
-                    1 => CLOCK2.store(result.value, Ordering::Release),
-                    _ => {}
-                }
-            }
-        }
+        SYS_CLOCK_READ if result.error == 0 => match CLOCK_N.fetch_add(1, Ordering::AcqRel) {
+            0 => CLOCK1.store(result.value, Ordering::Release),
+            1 => CLOCK2.store(result.value, Ordering::Release),
+            _ => {}
+        },
         _ => {}
     }
 }

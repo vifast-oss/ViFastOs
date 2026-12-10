@@ -1,0 +1,424 @@
+===== cargo clippy -p vifast-kbin-riscv64 --target riscv64gc-unknown-none-elf -- -D warnings =====
+    Blocking waiting for file lock on build directory
+   Compiling vifast-kbin-riscv64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-kbin-riscv64)
+warning: vifast-kbin-riscv64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=f9d4b248b7e1d3ee dirty=0 rev=295bdc8b59c0
+error: the loop variable `i` is only used to index `fp.bytes`
+   --> vifast-kbin-riscv64/src/main.rs:184:14
+    |
+184 |     for i in 0..vifast_core::FOOTPRINT_PARTS {
+    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+note: for this index operation
+   --> vifast-kbin-riscv64/src/main.rs:185:19
+    |
+185 |         fp_sum += fp.bytes[i];
+    |                   ^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_range_loop
+    = note: `-D clippy::needless-range-loop` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::needless_range_loop)]`
+help: consider using an iterator
+    |
+184 -     for i in 0..vifast_core::FOOTPRINT_PARTS {
+184 +     for <item> in fp.bytes.iter().take(vifast_core::FOOTPRINT_PARTS) {
+    |
+
+warning: vifast-kbin-riscv64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=f9d4b248b7e1d3ee dirty=0 rev=295bdc8b59c0
+error: could not compile `vifast-kbin-riscv64` (bin "vifast-kbin-riscv64") due to 1 previous error
+warning: unused dependency `vifast-idl`
+   --> vifast-kbin-riscv64/Cargo.toml:244:1
+    |
+244 | vifast-idl = { path = "../../lib/vifast-idl" }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `vifast-idl`
+warning: unused dependency `vifast-scenario`
+   --> vifast-kbin-riscv64/Cargo.toml:234:1
+    |
+234 | vifast-scenario = { path = "../../lib/vifast-scenario" }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+help: consider removing the dependency on `vifast-scenario`
+warning: `vifast-kbin-riscv64` (manifest) generated 2 warnings
+EXIT_CODE=101 crate=vifast-kbin-riscv64 target=riscv64gc-unknown-none-elf
+===== cargo clippy -p vifast-kbin-aarch64 --target aarch64-unknown-none -- -D warnings =====
+    Blocking waiting for file lock on build directory
+   Compiling vifast-kbin-aarch64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-kbin-aarch64)
+warning: vifast-kbin-aarch64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=f9d4b248b7e1d3ee dirty=0 rev=295bdc8b59c0
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 11.55s
+EXIT_CODE=0 crate=vifast-kbin-aarch64 target=aarch64-unknown-none
+===== cargo clippy -p vifast-kbin-x86_64 --target x86_64-unknown-none -- -D warnings =====
+    Blocking waiting for file lock on build directory
+   Compiling vifast-kbin-x86_64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-kbin-x86_64)
+warning: vifast-kbin-x86_64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=f9d4b248b7e1d3ee dirty=0 rev=295bdc8b59c0
+error: unused import: `core::arch::global_asm`
+  --> vifast-kbin-x86_64/src/main.rs:86:5
+   |
+86 | use core::arch::global_asm;
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `-D unused-imports` implied by `-D warnings`
+   = help: to override `-D warnings` add `#[allow(unused_imports)]`
+
+error: unused import: `vifast_plat_x86_64::boot`
+  --> vifast-kbin-x86_64/src/main.rs:92:5
+   |
+92 | use vifast_plat_x86_64::boot;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: unused imports: `CR0_PE`, `CR0_PG`, `CR4_PAE`, and `MSR_IA32_APIC_BASE`
+  --> vifast-kbin-x86_64/src/main.rs:94:5
+   |
+94 |     CR0_PE, CR0_PG, CR4_PAE, EFER_LME, EFER_NXE, MSR_IA32_APIC_BASE,
+   |     ^^^^^^  ^^^^^^  ^^^^^^^                      ^^^^^^^^^^^^^^^^^^
+
+error: unused import: `vifast_plat_x86_64::gdt`
+  --> vifast-kbin-x86_64/src/main.rs:97:5
+   |
+97 | use vifast_plat_x86_64::gdt;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+
+error: unused import: `vifast_plat_x86_64::idt`
+  --> vifast-kbin-x86_64/src/main.rs:98:5
+   |
+98 | use vifast_plat_x86_64::idt;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+
+error: unused import: `vifast_plat_x86_64::tss`
+   --> vifast-kbin-x86_64/src/main.rs:101:5
+    |
+101 | use vifast_plat_x86_64::tss;
+    |     ^^^^^^^^^^^^^^^^^^^^^^^
+
+error: unused doc comment
+   --> vifast-kbin-x86_64/src/product.rs:233:1
+    |
+233 | / /// **KT-340a** — trang `.trampoline` **rỗng** cho ảnh sản phẩm.
+234 | | ///
+235 | | /// `linker.ld` có `ASSERT(__trampoline_end - __trampoline_start == 0x1000)` (KT-276: trang SIPI
+236 | | /// đúng một trang, 64 KiB-aligned). Ảnh sản phẩm **không** biên dịch `smp.rs` (D2-08) nên không
+237 | | /// còn khối `global_asm!` sinh trang ấy; giữ **một** trang `hlt` để bất biến bố cục của linker
+238 | | /// vẫn đúng — **không** phải mã trampoline thật (không có `INIT`/`SIPI` trong ảnh sản phẩm).
+    | |_--------------------------------------------------------------------------------------------^
+    |   |
+    |   rustdoc does not generate documentation for macro invocations
+    |
+    = help: to document an item produced by a macro, the macro must produce the documentation as part of its expansion
+    = note: `-D unused-doc-comments` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(unused_doc_comments)]`
+
+error: unused imports: `com_guard` and `com_report`
+   --> vifast-kbin-x86_64/src/main.rs:137:22
+    |
+137 | pub(crate) use com::{com_guard, com_report, Console};
+    |                      ^^^^^^^^^  ^^^^^^^^^^
+
+error: constant `EFER_LME_NXE` is never used
+   --> vifast-kbin-x86_64/src/main.rs:237:18
+    |
+237 | pub(crate) const EFER_LME_NXE: u32 = (EFER_LME | EFER_NXE) as u32;
+    |                  ^^^^^^^^^^^^
+    |
+    = note: `-D dead-code` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[expect(dead_code)]` or `#[allow(dead_code)]`
+
+error: function `tap` is never used
+   --> vifast-kbin-x86_64/src/main.rs:293:4
+    |
+293 | fn tap(console: &mut Console, n: usize, name: &str, ok: bool) -> bool {
+    |    ^^^
+
+error: function `check` is never used
+   --> vifast-kbin-x86_64/src/main.rs:299:15
+    |
+299 | pub(crate) fn check(console: &mut Console, n: usize, name: &str, ok: bool) {
+    |               ^^^^^
+
+error: static `LAPIC_BASE` is never used
+   --> vifast-kbin-x86_64/src/main.rs:311:19
+    |
+311 | pub(crate) static LAPIC_BASE: AtomicU64 = AtomicU64::new(0);
+    |                   ^^^^^^^^^^
+
+error: static `TICK_COUNT` is never used
+   --> vifast-kbin-x86_64/src/main.rs:313:19
+    |
+313 | pub(crate) static TICK_COUNT: AtomicU64 = AtomicU64::new(0);
+    |                   ^^^^^^^^^^
+
+error: static `EOI_COUNT` is never used
+   --> vifast-kbin-x86_64/src/main.rs:315:19
+    |
+315 | pub(crate) static EOI_COUNT: AtomicU64 = AtomicU64::new(0);
+    |                   ^^^^^^^^^
+
+error: static `SPURIOUS_COUNT` is never used
+   --> vifast-kbin-x86_64/src/main.rs:317:19
+    |
+317 | pub(crate) static SPURIOUS_COUNT: AtomicU64 = AtomicU64::new(0);
+    |                   ^^^^^^^^^^^^^^
+
+error: static `WATCHDOG_WAKES` is never used
+   --> vifast-kbin-x86_64/src/main.rs:323:19
+    |
+323 | pub(crate) static WATCHDOG_WAKES: AtomicU64 = AtomicU64::new(0);
+    |                   ^^^^^^^^^^^^^^
+
+error: constant `TIMER_DIVIDE` is never used
+   --> vifast-kbin-x86_64/src/main.rs:326:7
+    |
+326 | const TIMER_DIVIDE: u32 = 1;
+    |       ^^^^^^^^^^^^
+
+error: constant `TIMER_INITIAL_COUNT` is never used
+   --> vifast-kbin-x86_64/src/main.rs:333:7
+    |
+333 | const TIMER_INITIAL_COUNT: u32 = 1_000_000;
+    |       ^^^^^^^^^^^^^^^^^^^
+
+error: constant `WATCHDOG_INITIAL_COUNT` is never used
+   --> vifast-kbin-x86_64/src/main.rs:341:7
+    |
+341 | const WATCHDOG_INITIAL_COUNT: u32 = 1_000_000;
+    |       ^^^^^^^^^^^^^^^^^^^^^^
+
+error: constant `WATCHDOG_MAX_WAKES` is never used
+   --> vifast-kbin-x86_64/src/main.rs:348:7
+    |
+348 | const WATCHDOG_MAX_WAKES: u64 = 64;
+    |       ^^^^^^^^^^^^^^^^^^
+
+error: constant `PIT_DIVISOR_100HZ` is never used
+   --> vifast-kbin-x86_64/src/main.rs:351:7
+    |
+351 | const PIT_DIVISOR_100HZ: u16 = 11_932;
+    |       ^^^^^^^^^^^^^^^^^
+
+error: constant `PIT_TICK_HZ` is never used
+   --> vifast-kbin-x86_64/src/main.rs:353:7
+    |
+353 | const PIT_TICK_HZ: u32 =
+    |       ^^^^^^^^^^^
+
+error: constant `IOAPIC_PIT_PIN` is never used
+   --> vifast-kbin-x86_64/src/main.rs:356:7
+    |
+356 | const IOAPIC_PIT_PIN: u32 = 2;
+    |       ^^^^^^^^^^^^^^
+
+error: constant `LAPIC_RUNS_SPIN_BOUND` is never used
+   --> vifast-kbin-x86_64/src/main.rs:361:7
+    |
+361 | const LAPIC_RUNS_SPIN_BOUND: u32 = 100_000;
+    |       ^^^^^^^^^^^^^^^^^^^^^
+
+error: constant `HZ_WINDOW_COUNTS` is never used
+   --> vifast-kbin-x86_64/src/main.rs:371:7
+    |
+371 | const HZ_WINDOW_COUNTS: u32 = 596_591;
+    |       ^^^^^^^^^^^^^^^^
+
+error: constant `HZ_WINDOW_SPIN_BOUND` is never used
+   --> vifast-kbin-x86_64/src/main.rs:376:7
+    |
+376 | const HZ_WINDOW_SPIN_BOUND: u32 = 500_000;
+    |       ^^^^^^^^^^^^^^^^^^^^
+
+error: function `lapic_read` is never used
+   --> vifast-kbin-x86_64/src/main.rs:379:15
+    |
+379 | pub(crate) fn lapic_read(offset: u32) -> u32 {
+    |               ^^^^^^^^^^
+
+error: function `lapic_write` is never used
+   --> vifast-kbin-x86_64/src/main.rs:384:15
+    |
+384 | pub(crate) fn lapic_write(offset: u32, value: u32) {
+    |               ^^^^^^^^^^^
+
+error: function `lapic_base` is never used
+   --> vifast-kbin-x86_64/src/main.rs:390:15
+    |
+390 | pub(crate) fn lapic_base() -> u64 {
+    |               ^^^^^^^^^^
+
+error: function `lapic_id` is never used
+   --> vifast-kbin-x86_64/src/main.rs:395:15
+    |
+395 | pub(crate) fn lapic_id() -> u8 {
+    |               ^^^^^^^^
+
+error: function `lapic_eoi` is never used
+   --> vifast-kbin-x86_64/src/main.rs:400:15
+    |
+400 | pub(crate) fn lapic_eoi() {
+    |               ^^^^^^^^^
+
+error: function `ioapic_read` is never used
+   --> vifast-kbin-x86_64/src/main.rs:405:4
+    |
+405 | fn ioapic_read(reg: u32) -> u32 {
+    |    ^^^^^^^^^^^
+
+error: function `ioapic_write` is never used
+   --> vifast-kbin-x86_64/src/main.rs:411:4
+    |
+411 | fn ioapic_write(reg: u32, value: u32) {
+    |    ^^^^^^^^^^^^
+
+error: function `pit_program_mode2` is never used
+   --> vifast-kbin-x86_64/src/main.rs:417:4
+    |
+417 | fn pit_program_mode2(divisor: u16) {
+    |    ^^^^^^^^^^^^^^^^^
+
+error: function `pit_latch_read` is never used
+   --> vifast-kbin-x86_64/src/main.rs:424:4
+    |
+424 | fn pit_latch_read() -> u16 {
+    |    ^^^^^^^^^^^^^^
+
+error: function `pit2_program_mode2` is never used
+   --> vifast-kbin-x86_64/src/main.rs:436:4
+    |
+436 | fn pit2_program_mode2(divisor: u16) {
+    |    ^^^^^^^^^^^^^^^^^^
+
+error: function `pit2_latch_read` is never used
+   --> vifast-kbin-x86_64/src/main.rs:451:15
+    |
+451 | pub(crate) fn pit2_latch_read() -> u16 {
+    |               ^^^^^^^^^^^^^^^
+
+error: struct `LapicInfo` is never constructed
+   --> vifast-kbin-x86_64/src/main.rs:459:8
+    |
+459 | struct LapicInfo {
+    |        ^^^^^^^^^
+
+error: struct `IoapicInfo` is never constructed
+   --> vifast-kbin-x86_64/src/main.rs:521:8
+    |
+521 | struct IoapicInfo {
+    |        ^^^^^^^^^^
+
+error: function `ioapic_init` is never used
+   --> vifast-kbin-x86_64/src/main.rs:542:4
+    |
+542 | fn ioapic_init() -> IoapicInfo {
+    |    ^^^^^^^^^^^
+
+error: struct `TimerInit` is never constructed
+   --> vifast-kbin-x86_64/src/main.rs:571:8
+    |
+571 | struct TimerInit {
+    |        ^^^^^^^^^
+
+error: function `timer_init` is never used
+   --> vifast-kbin-x86_64/src/main.rs:607:4
+    |
+607 | fn timer_init() -> TimerInit {
+    |    ^^^^^^^^^^
+
+error: struct `TimerInfo` is never constructed
+   --> vifast-kbin-x86_64/src/main.rs:723:8
+    |
+723 | struct TimerInfo {
+    |        ^^^^^^^^^
+
+error: function `measure_timer` is never used
+   --> vifast-kbin-x86_64/src/main.rs:765:4
+    |
+765 | fn measure_timer() -> TimerInfo {
+    |    ^^^^^^^^^^^^^
+
+error: function `watchdog_arm` is never used
+   --> vifast-kbin-x86_64/src/main.rs:845:4
+    |
+845 | fn watchdog_arm() -> bool {
+    |    ^^^^^^^^^^^^
+
+error: function `mask_pit_irq` is never used
+   --> vifast-kbin-x86_64/src/main.rs:861:4
+    |
+861 | fn mask_pit_irq() {
+    |    ^^^^^^^^^^^^
+
+error: function `watchdog_disarm` is never used
+   --> vifast-kbin-x86_64/src/main.rs:869:4
+    |
+869 | fn watchdog_disarm() -> bool {
+    |    ^^^^^^^^^^^^^^^
+
+error: static `ARENA_NEXT` is never used
+   --> vifast-kbin-x86_64/src/bootpt.rs:147:8
+    |
+147 | static ARENA_NEXT: AtomicU64 = AtomicU64::new(0);
+    |        ^^^^^^^^^^
+
+error: function `arena_base` is never used
+   --> vifast-kbin-x86_64/src/bootpt.rs:153:8
+    |
+153 | pub fn arena_base() -> u64 {
+    |        ^^^^^^^^^^
+
+error: function `arena_frames` is never used
+   --> vifast-kbin-x86_64/src/bootpt.rs:158:14
+    |
+158 | pub const fn arena_frames() -> usize {
+    |              ^^^^^^^^^^^^
+
+error: function `arena_next` is never used
+   --> vifast-kbin-x86_64/src/bootpt.rs:164:8
+    |
+164 | pub fn arena_next() -> &'static AtomicU64 {
+    |        ^^^^^^^^^^
+
+error: function `arena_used` is never used
+   --> vifast-kbin-x86_64/src/bootpt.rs:169:8
+    |
+169 | pub fn arena_used() -> usize {
+    |        ^^^^^^^^^^
+
+error: function `com_report` is never used
+  --> vifast-kbin-x86_64/src/com.rs:87:15
+   |
+87 | pub(crate) fn com_report(console: &mut Console, tap: usize) {
+   |               ^^^^^^^^^^
+
+error: function `wx_report` is never used
+   --> vifast-kbin-x86_64/src/product.rs:282:15
+    |
+282 | pub(crate) fn wx_report() -> WxReport {
+    |               ^^^^^^^^^
+
+error: named constant with interior mutability
+  --> vifast-kbin-x86_64/src/bootpt.rs:79:15
+   |
+79 |     pub const ZERO: Self = Self([const { AtomicU64::new(0) }; ENTRIES_PER_FRAME]);
+   |               ^^^^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#declare_interior_mutable_const
+   = note: `-D clippy::declare-interior-mutable-const` implied by `-D warnings`
+   = help: to override `-D warnings` add `#[allow(clippy::declare_interior_mutable_const)]`
+
+error: named constant with interior mutability
+  --> vifast-kbin-x86_64/src/bootpt.rs:88:15
+   |
+88 |     pub const ZERO: Self =
+   |               ^^^^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#declare_interior_mutable_const
+
+warning: vifast-kbin-x86_64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=f9d4b248b7e1d3ee dirty=0 rev=295bdc8b59c0
+error: could not compile `vifast-kbin-x86_64` (bin "vifast-kbin-x86_64") due to 56 previous errors
+warning: unused dependency `vifast-ring`
+   --> vifast-kbin-x86_64/Cargo.toml:248:1
+    |
+248 | vifast-ring = { path = "../../lib/vifast-ring" }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `vifast-ring`
+warning: `vifast-kbin-x86_64` (manifest) generated 1 warning
+EXIT_CODE=101 crate=vifast-kbin-x86_64 target=x86_64-unknown-none

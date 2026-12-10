@@ -105,8 +105,7 @@ pub const SHARED_FRAME_BITS: u8 = 12;
 /// **`KT-425`** — kênh `ns.vidl` **tạm** (ô 48) của `KT-423h` **đã bỏ**: `nvmesrv` đăng ký `blk`
 /// với **`namesrv` thật** trên `NS_EP` (ô 28, `proc_namesrv`), `fssrv` `lookup` cùng endpoint.
 /// Không còn endpoint/ô nào riêng cho đăng ký tên trong rig này.
-
-/// Ghi nhớ cnode của rig FS (`proc_rt` gọi ngay sau `proc_fs_srv::build`).
+// Ghi nhớ cnode của rig FS (`proc_rt` gọi ngay sau `proc_fs_srv::build`).
 pub fn remember_fs(cnode: ObjId) {
     FS_CNODE.store(cnode, Ordering::Release);
 }

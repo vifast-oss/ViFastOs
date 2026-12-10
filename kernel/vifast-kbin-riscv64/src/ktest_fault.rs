@@ -157,7 +157,7 @@ fn print_u64(mut value: u64) {
 /// Dựng VSpace + Frame 4 KiB từ Untyped boot (`aobj::init()` idempotent).
 fn rig() -> Option<(CapId, CapId, CapId)> {
     let report = aobj::init();
-    let mut m = aobj::layer();
+    let m = aobj::layer();
     let vs0 = m.retype(report.untyped0, ObjKind::VSpace, 0).ok()?;
     let vs1 = m.retype(report.untyped0, ObjKind::VSpace, 0).ok()?;
     let fr = m.retype(report.untyped0, ObjKind::Frame, 12).ok()?;

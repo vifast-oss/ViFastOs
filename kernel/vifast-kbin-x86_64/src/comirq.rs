@@ -100,6 +100,7 @@ pub fn stats() -> Stats {
 }
 
 /// PA ring đã gắn (`0` = chưa).
+#[cfg(feature = "ktest")]
 pub fn ring_pa() -> u64 {
     RING_PA.load(Ordering::SeqCst)
 }
@@ -300,7 +301,7 @@ fn drain() -> u32 {
     while total < serial::RX_DRAIN_LIMIT && com_in(serial::REG_LSR) & serial::LSR_DR != 0 {
         slot[(total as usize) % CHUNK_BYTES] = com_in(serial::REG_DATA);
         total += 1;
-        if total as usize % CHUNK_BYTES == 0 {
+        if (total as usize).is_multiple_of(CHUNK_BYTES) {
             let count = CHUNK_BYTES;
             let (_, ok) = push(&slot[..count]);
             BYTES.fetch_add(ok as u64, Ordering::SeqCst);
@@ -355,5 +356,5 @@ pub fn ring_stats() -> (u64, u64, u64, u64) {
 
 /// Hình học ring (hằng codec) — dùng cho dòng evidence `slots=`/`slot=`.
 pub const fn geometry() -> (u32, u32) {
-    (CHANNEL_SLOTS as u32, SLOT_BYTES as u32)
+    (CHANNEL_SLOTS, SLOT_BYTES)
 }

@@ -462,9 +462,12 @@ pub(crate) fn vector_base() -> u64 {
 /// sau `svc` rồi `Exit`) + **3 ca của KT-273** (`pci: ecam`, `pci: virtio-blk found`,
 /// `blk: sector0`) + **4 ca của KT-275** (`net: device`, `net: dhcp`, `net: arp`, `net: ping`)
 /// + **2 ca của KT-277** (`wx: text RX (write faults), data RW`,
-/// `dma: cache maintenance before/after DMA`) + **3 ca của KT-279** (`gpu: device`, `gpu: draw`,
-/// `gpu: console`) + **2 ca của KT-283** (`input: device`, `input: key`) + **3 ca của KT-289**
-/// (`net: tcp connect`, `net: tcp data`, `net: dns`).
+///   `dma: cache maintenance before/after DMA`) + **3 ca của KT-279** (`gpu: device`, `gpu: draw`,
+///   `gpu: console`) + **2 ca của KT-283** (`input: device`, `input: key`) + **3 ca của KT-289**
+///   (`net: tcp connect`, `net: tcp data`, `net: dns`).
+///
+/// **KT-680** — dòng đặt tên ở đây là **hằng product** (`TAP_TESTS` không `cfg`); hằng kiểm riêng
+/// ở dưới giữ nguyên.
 #[cfg(feature = "ktest")]
 /// Số TAP của ảnh **kiểm** — phải khớp `EXPECT_TESTS` của `run-aarch64.sh` và số dòng `ok` thật.
 ///

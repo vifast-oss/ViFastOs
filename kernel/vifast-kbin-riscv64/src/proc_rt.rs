@@ -30,7 +30,7 @@
 #![allow(clippy::too_many_arguments)]
 
 use core::fmt::Write;
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::Ordering;
 
 use vifast_core::{CapId, TcbState};
 use vifast_core::{
@@ -145,23 +145,20 @@ impl Task {
             blocked: false,
         }
     }
-
-    /// **`KT-436b`** — đặt `sp` user + entry từ ảnh đã nạp (`proc_netsrv::boot` dùng; ba chỗ
-    /// dựng `Task` trong tệp này đều cần đúng hai dòng).
+    /// **`KT-436b`** — đặt `sp` + entry (`proc_netsrv::boot`).
     pub(crate) fn prime(&mut self) {
         self.tf.x[REG_SP] = user::USER_STACK_TOP;
         self.tf.sepc = self.loaded.entry;
     }
 
-    /// **`KT-436b`** — trả VSpace/Frame của ảnh (`KT-69`: sau khi tác vụ đã `Exit`/`Fault`).
+    #[cfg(all(feature = "product-net", not(feature = "profile-general")))]
     pub(crate) fn release(&mut self) {
         self.loaded.release();
     }
 }
 
-/// Cap/slot kernel dựng cho procsrv/shell — bố cục slot lấy từ [`crate::proc_abi`].
+/// Cap/slot kernel dựng cho procsrv/shell — bố cục slot lấy từ [`crate::proc_abi`] (**KT-420e**).
 pub(crate) struct Rig {
-    /// **`KT-420e`** — CNode gốc của ảnh (ô 0 = cap `Untyped` core; probe PCI dùng cùng nguồn byte).
     pub(crate) root: ObjId,
     tcb: [SlotRef; N_TCB],
     pub(crate) tcb_obj: [ObjId; N_TCB],
@@ -374,13 +371,11 @@ fn service(m: &mut vifast_plat_riscv64::KernelMachine, rig: &mut Rig, svc: &mut 
     }
     // 2) Fault `Exit` procsrv vừa `NBRecv` — core đã ghi `last_fault` + `Inactive` (D2-25);
     //    kernel đọc rồi chuyển tiếp một message vào fault_ep (cầu nối arch, nợ ABI).
-    if let Ok(Some((pid, kind))) = m.take_last_fault(rig.tcb_obj[T_PROCSRV]) {
-        if let FaultKind::Exit { code } = kind {
-            let words = [u64::from(pid), code, 0, 0];
-            let _ = m.nb_send(rig.tcb_obj[T_KERN], rig.ep_slot[0], msg(FAULT_EXIT, &words));
-            if pid == rig.tcb_obj[T_SHELL] {
-                svc.shell_exit_core = Some(code);
-            }
+    if let Ok(Some((pid, FaultKind::Exit { code }))) = m.take_last_fault(rig.tcb_obj[T_PROCSRV]) {
+        let words = [u64::from(pid), code, 0, 0];
+        let _ = m.nb_send(rig.tcb_obj[T_KERN], rig.ep_slot[0], msg(FAULT_EXIT, &words));
+        if pid == rig.tcb_obj[T_SHELL] {
+            svc.shell_exit_core = Some(code);
         }
     }
     // 3) `ps`: shell gửi `PS_REQ`, kernel đọc trạng thái TCB **từ `Machine`** rồi trả message —
@@ -878,8 +873,10 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         mut ns,
         #[cfg(feature = "product-fs")]
         fs_device,
+        #[cfg(feature = "product-exec")]
         exec_untyped,
     } = crate::proc_boot::boot(platform, load_untyped, core_untyped);
+    let _ = rig.root;
     let mut svc = Svc::default();
     // **`KT-473c`** — `procsrv` có chạy trên hart **khác hart boot** không (`-smp 2/4`, ảnh
     // `product-smp`). Quyết định **một lần** ở đây: `build_rig` đã đặt đúng `home`, vòng BSP bỏ
@@ -1079,7 +1076,6 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 let outcome = match poll {
                     proc_exec::Poll::Empty => proc_exec::Outcome::Empty,
                     proc_exec::Poll::Replied(code) => proc_exec::Outcome::Failed(code),
-                    proc_exec::Poll::Error => proc_exec::Outcome::Error,
                     proc_exec::Poll::Run { bytes } => proc_exec::run(
                         bytes,
                         &mut task.loaded,
@@ -1313,7 +1309,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
             // `u_harts=1 switch=0 refuse=1` — chỉ tiêu `u_harts>=2 switch>=1 refuse=0` là của
             // **`KT-473c`** (per-hart hoá + priority; `KT-473b` không chạm `switch`).
             {
-                let next = user::preempt::last_next().map_or(-1i64, |tcb| i64::from(tcb));
+                let next = user::preempt::last_next().map_or(-1i64, i64::from);
                 let mut w = PlatformWriter(platform);
                 let _ = writeln!(
                     w,

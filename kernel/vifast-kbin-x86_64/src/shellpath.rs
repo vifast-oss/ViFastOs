@@ -64,7 +64,9 @@ use vifast_plat_x86_64::umode::{
 use vifast_plat_x86_64::userload;
 use vifast_plat_x86_64::vspace::VSpace;
 
-use crate::{pci_caps, Console};
+#[cfg(feature = "ktest")]
+use crate::pci_caps;
+use crate::Console;
 use vifast_plat_common::ns_layout::ep;
 
 // ---------------------------------------------------------------------------------------------
@@ -366,6 +368,7 @@ fn make_ring(console: &mut Console, arena: &mut BootArena, script: &[u8]) -> u64
 }
 
 /// Ghi `s` vào `buf` tại `len` (không tràn) — dựng script có `pid` động.
+#[cfg(any(feature = "script-input", feature = "ktest"))]
 fn push_bytes(buf: &mut [u8], len: &mut usize, s: &[u8]) {
     for byte in s {
         if *len < buf.len() {
@@ -376,6 +379,7 @@ fn push_bytes(buf: &mut [u8], len: &mut usize, s: &[u8]) {
 }
 
 /// Ghi số thập phân của `value` vào `buf` tại `len`.
+#[cfg(any(feature = "script-input", feature = "ktest"))]
 fn push_u64(buf: &mut [u8], len: &mut usize, value: u64) {
     let mut digits = [0u8; 20];
     let mut count = 0usize;
@@ -400,6 +404,7 @@ fn push_u64(buf: &mut [u8], len: &mut usize, value: u64) {
 /// Script kernel bơm vào ring KT-69 (**nợ KT-73** giữ nguyên: kernel bơm, chưa có UART RX thật):
 /// prompt + hai lệnh nội trú + **`ps`/`wait`/`kill`** (KT-341b) + `exit` sạch. `pid` là `ObjId`
 /// thật của TCB `victim` (đọc từ `Machine` **sau** khi dựng rig — không đoán số).
+#[cfg(any(feature = "script-input", feature = "ktest"))]
 fn build_script(buf: &mut [u8; 128], victim: u64) -> usize {
     let mut len = 0usize;
     push_bytes(buf, &mut len, b"help\necho same-source\nps\nwait ");
@@ -424,6 +429,7 @@ struct Rig {
     kernel_root: ObjId,
     /// **`KT-420f`** — số đo 5 cap thiết bị PCI đã cấp cho cspace shell (ô `35..39`). `None` trên
     /// ảnh **sản phẩm** (D2-08: ảnh sản phẩm **0** marker `# pci:` — cap PCI chỉ cấp ở ảnh kiểm).
+    #[cfg(feature = "ktest")]
     caps: Option<pci_caps::CapsEvidence>,
 }
 
@@ -570,15 +576,13 @@ fn build_rig(
             }
             Some(pci_caps::build(m, sroot, shell_root_pa, 1)?)
         };
-        #[cfg(not(feature = "ktest"))]
-        let caps = None;
-
         Ok(Rig {
             shell_tcb,
             procsrv_tcb,
             kernel_tcb,
             victim,
             kernel_root: kroot,
+            #[cfg(feature = "ktest")]
             caps,
         })
     });
@@ -903,12 +907,14 @@ fn prepare_and_run(console: &mut Console, fresh: bool) -> ! {
 
 /// Ảnh **sản phẩm** (`--features product-shell`): `Machine` mới + shell/procsrv thật, rồi marker
 /// + halt.
+#[cfg(all(feature = "product-shell", not(feature = "ktest")))]
 pub fn start_product(console: &mut Console) -> ! {
     prepare_and_run(console, true)
 }
 
 /// Ảnh **kiểm** (`--features ktest`): dùng lại `Machine` của KT-340c, chạy shell + procsrv
 /// (TAP 44..47) rồi trả chuỗi boot về `net::run`.
+#[cfg(feature = "ktest")]
 pub fn start_ktest(console: &mut Console) -> ! {
     prepare_and_run(console, false)
 }

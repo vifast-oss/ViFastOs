@@ -34,13 +34,19 @@
 //! bị cấm chạm `vifast-core` ⇒ bằng chứng ở đây là **cấp cap thật + kiểm ngược**, không phải e2e
 //! `Frame.Map(device=true)`. Điều đó được báo cáo, không giấu.
 
+#[cfg(feature = "ktest")]
 use core::fmt::Write;
 
+#[cfg(feature = "ktest")]
 use vifast_core::spec::RIGHTS_ALL;
+#[cfg(feature = "ktest")]
 use vifast_core::{KError, Machine, ObjId, ObjType};
+#[cfg(feature = "ktest")]
 use vifast_plat_x86_64::boot;
+#[cfg(feature = "ktest")]
 use vifast_plat_x86_64::pci::{self, AccessKind};
 
+#[cfg(feature = "ktest")]
 use crate::Console;
 
 // ---------------------------------------------------------------------------------------------
@@ -48,20 +54,27 @@ use crate::Console;
 // ---------------------------------------------------------------------------------------------
 
 /// Ô cap `VSpace` của chính tác vụ (`BootCapLayout.self_vspace`).
+#[cfg(feature = "ktest")]
 pub const SELF_VSPACE: usize = 35;
 /// Ô cap `Untyped` RAM độc lập (`BootCapLayout.ram_untyped`).
+#[cfg(feature = "ktest")]
 pub const RAM_UNTYPED_SLOT: usize = 36;
 /// Ô cap `IrqControl` (`BootCapLayout.irq_ctrl`).
+#[cfg(feature = "ktest")]
 pub const IRQ_CTRL_SLOT: usize = 37;
 /// Ô cap `Frame` 2 MiB ECAM (`BootCapLayout.pci_ecam`) — **rỗng** khi không có `MCFG`.
+#[cfg(feature = "ktest")]
 pub const PCI_ECAM_SLOT: usize = 38;
 /// Ô cap `Untyped` Device phủ cửa sổ BAR firmware (`BootCapLayout.pci_mmio`).
+#[cfg(feature = "ktest")]
 pub const PCI_MMIO_SLOT: usize = 39;
 
 /// Sentinel "vắng" của ô cap boot (`0xFFFF`) — in ra ở dòng bằng chứng cho ô 38 khi `-M pc`.
+#[cfg(feature = "ktest")]
 pub const BOOT_CAP_NONE: u16 = 0xFFFF;
 
 /// Cỡ **leaf** ECAM: 2 MiB (`add_boot_frame(…, 21)`).
+#[cfg(feature = "ktest")]
 pub const ECAM_FRAME_BITS: u8 = 21;
 /// Byte arena **thật** của `ram_untyped` — 16 KiB (`D2-275` Q5: `arena_bytes ≥ 16 KiB`).
 pub const RAM_ARENA_BYTES: u32 = 16 * 1024;
@@ -73,14 +86,18 @@ pub const DEV_ARENA_BYTES: u32 = 4 * 1024;
 pub const RAM_PA_BASE: u64 = 0x1_4000_0000;
 
 /// PA **RAM thật** của arena `ram_untyped` — 32 MiB, **trong** identity map 1 GiB của ảnh
-/// (`boot::MMIO_MAP_*`/PDPT[0]) và **trên** vùng ảnh + boot arena (arena boot đo được ở ~2,7 MiB
-/// + 256 KiB). Vì sao **không** lấy từ `BootArena`: arena ảnh chỉ có 64 frame; cấp thêm 5 frame
-/// cho 2 Untyped làm `tlb: map tlb1` hết frame (`OutOfFrames`, đo được ở lượt chạy đầu). Ở đây
+/// (`boot::MMIO_MAP_*`/PDPT[0]) và **trên** vùng ảnh + boot arena (arena boot đo được ở
+/// ~2,7 MiB + 256 KiB).
+///
+/// Vì sao **không** lấy từ `BootArena`: arena ảnh chỉ có 64 frame; cấp thêm 5 frame cho 2
+/// Untyped làm `tlb: map tlb1` hết frame (`OutOfFrames`, đo được ở lượt chạy đầu). Ở đây
 /// **không** object nào được retype từ 2 Untyped (x64 chưa có `ArchVmOps` — xem đầu tệp), nên
 /// vùng được **giữ chỗ tĩnh** và ghi rõ: khi port động cơ VM, arena phải chuyển sang bộ cấp phát
 /// thật của ảnh.
+#[cfg(feature = "ktest")]
 pub const RAM_ARENA_PA: u64 = 0x0200_0000;
 /// PA **RAM thật** của arena `pci_mmio` — ngay sau arena RAM (4 KiB).
+#[cfg(feature = "ktest")]
 pub const DEV_ARENA_PA: u64 = RAM_ARENA_PA + RAM_ARENA_BYTES as u64;
 
 /// Gốc cửa sổ MMIO **32-bit** mà firmware cấp BAR (PCI hole) — Untyped Device phủ từ đây.
@@ -95,8 +112,8 @@ pub const PCI_MMIO_PA_BASE: u64 = 0xFE00_0000;
 pub const FW_BAR_SPAN_BYTES: u64 = 12 << 20;
 
 // Bất biến **lúc biên dịch** — cửa sổ nhãn PA không chồng nhau (1 GiB mỗi Untyped) và căn 2 MiB.
-const _: () = assert!(RAM_ARENA_BYTES as usize % 0x1000 == 0);
-const _: () = assert!(DEV_ARENA_BYTES as usize % 0x1000 == 0);
+const _: () = assert!((RAM_ARENA_BYTES as usize).is_multiple_of(0x1000));
+const _: () = assert!((DEV_ARENA_BYTES as usize).is_multiple_of(0x1000));
 const _: () = assert!(RAM_PA_BASE.is_multiple_of(2 << 20));
 const _: () = assert!(RAM_PA_BASE >= PCI_MMIO_PA_BASE + (1u64 << 30));
 const _: () = assert!(PCI_MMIO_PA_BASE.is_multiple_of(2 << 20));
@@ -107,6 +124,11 @@ const _: () = assert!(FW_BAR_SPAN_BYTES <= (1u64 << 30));
 // ---------------------------------------------------------------------------------------------
 
 /// Ảnh chụp 5 ô cap + đường truy cập PCI mà ảnh **thật sự** dùng.
+///
+/// **KT-680** — chỉ ảnh `ktest` mới *xây* bằng chứng này (`build`/`measure`); ảnh sản phẩm
+/// không cấp cap PCI (D2-08). Struct được `#[cfg]` hoá cùng các hàm xây của nó thay vì
+/// `#[allow(dead_code)]`.
+#[cfg(feature = "ktest")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CapsEvidence {
     /// Đường truy cập PCI (`"ecam"` / `"legacy"`) — đo bằng `pci::access_runtime`.
@@ -131,6 +153,7 @@ pub struct CapsEvidence {
     pub caps_ok: usize,
 }
 
+#[cfg(feature = "ktest")]
 impl CapsEvidence {
     /// `true` ⇔ hợp đồng **theo đúng đường truy cập**:
     ///
@@ -138,6 +161,7 @@ impl CapsEvidence {
     /// - không `MCFG` (`-M pc`): đủ 4 cap kia, ô 38 **rỗng** (fail-closed) — không có Frame giả.
     ///
     /// Kèm các số đo arena/cửa sổ PA/PA VSpace phải khớp nguồn cấp.
+    #[cfg(feature = "ktest")]
     pub fn ok(&self) -> bool {
         let ecam_ok = if self.mcfg {
             self.caps_ok == 5
@@ -164,6 +188,7 @@ impl CapsEvidence {
 ///
 /// Ô 38 chỉ được cấp khi `pci::access_runtime()` trả `Ecam` **và** cửa sổ ECAM nằm trong vùng
 /// MMIO đã map — ngược lại ô **rỗng** (fail-closed, ca `-M pc`).
+#[cfg(feature = "ktest")]
 pub fn build(
     m: &mut Machine,
     root: ObjId,
@@ -206,6 +231,7 @@ pub fn build(
 }
 
 /// Đọc lại 5 ô `35..39` của `root` — **không** cấp gì; ô 38 rỗng là **hợp lệ** (ca `-M pc`).
+#[cfg(feature = "ktest")]
 pub fn measure(m: &Machine, root: ObjId) -> Result<CapsEvidence, KError> {
     let mut ok = 0usize;
     let mut ev = CapsEvidence {
@@ -293,6 +319,7 @@ pub fn announce(console: &mut Console, ev: &CapsEvidence) {
 }
 
 /// Ca âm **của chính rig**: số ô trong `35..39` còn **rỗng** trước khi `build` (phải `5`).
+#[cfg(feature = "ktest")]
 pub fn slots_empty(m: &Machine, root: ObjId) -> usize {
     let mut empty = 0usize;
     for slot in [

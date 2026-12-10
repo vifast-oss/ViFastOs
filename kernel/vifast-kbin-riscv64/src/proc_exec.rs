@@ -361,8 +361,8 @@ pub enum Poll {
     Empty,
     /// Yêu cầu sai dạng/không phục vụ được: lỗi **đã** trả cho shell.
     Replied(u64),
-    /// Lỗi IPC nội bộ (không trả lời được).
-    Error,
+    /// **KT-680** — biến thể `Error` cũ đã xoá: `poll` chưa bao giờ tạo nó (mọi lỗi IPC
+    /// thành `Empty`/`Replied`); `Outcome::Error` của `run()` vẫn tồn tại cho đường exec thật.
     /// Ảnh đã đủ byte: cần `run` **ngoài** khoá.
     Run {
         /// Số byte ELF trong buffer scratch.
@@ -404,9 +404,9 @@ pub fn poll(
             if path_len == 0 || path_len > MAX_PATH || path_len > 16 {
                 return Poll::Replied(code_or_zero(reply_error(m, tcb_k, reply, ERR_BAD_PATH)));
             }
-            let mut path = STREAM_PATH.borrow_mut();
-            for index in 0..path_len {
-                path[index] = if index < 7 {
+            let path = STREAM_PATH.borrow_mut();
+            for (index, slot) in path.iter_mut().enumerate().take(path_len) {
+                *slot = if index < 7 {
                     (mr1 >> (index * 8)) as u8
                 } else {
                     (mr2 >> ((index - 7) * 8)) as u8
@@ -424,12 +424,10 @@ pub fn poll(
                 STREAM_ERR.store(1, Ordering::Release);
                 return Poll::Empty;
             }
-            let mut buf = ELF_BUF.borrow_mut();
-            let mut index = 0usize;
-            while index < count {
+            let buf = ELF_BUF.borrow_mut();
+            for (index, slot) in buf.iter_mut().skip(len).take(count).enumerate() {
                 let word = words.get(1 + index / 8).copied().unwrap_or(0);
-                buf[len + index] = (word >> ((index % 8) * 8)) as u8;
-                index += 1;
+                *slot = (word >> ((index % 8) * 8)) as u8;
             }
             STREAM_LEN.store(len + count, Ordering::Release);
             Poll::Empty
@@ -470,6 +468,7 @@ pub fn run(
     reply: SlotRef,
     root: ObjId,
 ) -> Outcome {
+    #[cfg(feature = "product-fs")]
     let path_len = STREAM_PATH_LEN.load(Ordering::Acquire);
     // **`KT-425`** (`D2-280`) — **policy đường dẫn `/namesrv.elf`**: namesrv là **dịch vụ boot**
     // (một `NS_EP` duy nhất). Chạy nó **lần hai** bằng `run` sẽ chia message `register`/`lookup`

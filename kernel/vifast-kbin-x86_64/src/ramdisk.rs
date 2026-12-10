@@ -797,20 +797,14 @@ pub fn dispatch(
 /// CPL3. Ngoài pha này không được gọi (dispatch chỉ chạy khi [`active`]).
 fn observe(nr: u64, result: &SyscallReturn) {
     match nr {
-        SYS_DEBUG_PUT_STR => {
-            if result.error == 0 {
-                PUTS.fetch_add(1, Ordering::Relaxed);
-            }
+        SYS_DEBUG_PUT_STR if result.error == 0 => {
+            PUTS.fetch_add(1, Ordering::Relaxed);
         }
-        SYS_CLOCK_READ => {
-            if result.error == 0 {
-                match CLOCK_N.fetch_add(1, Ordering::AcqRel) {
-                    0 => CLOCK1.store(result.value, Ordering::Release),
-                    1 => CLOCK2.store(result.value, Ordering::Release),
-                    _ => {}
-                }
-            }
-        }
+        SYS_CLOCK_READ if result.error == 0 => match CLOCK_N.fetch_add(1, Ordering::AcqRel) {
+            0 => CLOCK1.store(result.value, Ordering::Release),
+            1 => CLOCK2.store(result.value, Ordering::Release),
+            _ => {}
+        },
         _ => {}
     }
 }

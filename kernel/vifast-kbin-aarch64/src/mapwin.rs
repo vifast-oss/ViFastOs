@@ -59,9 +59,9 @@ pub fn map_window_blocks_into<M: TableMemory>(
 ) -> Result<usize, MapError> {
     const BLOCK_BYTES: u64 = 2 << 20;
     if bytes == 0
-        || bytes % BLOCK_BYTES != 0
-        || va_base % BLOCK_BYTES != 0
-        || pa_base % BLOCK_BYTES != 0
+        || !bytes.is_multiple_of(BLOCK_BYTES)
+        || !va_base.is_multiple_of(BLOCK_BYTES)
+        || !pa_base.is_multiple_of(BLOCK_BYTES)
     {
         return Err(MapError::Unaligned);
     }
