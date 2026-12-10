@@ -33,7 +33,7 @@
 
 use core::fmt;
 #[rustfmt::skip]
-pub use crate::pci_ranges::{validate_mmio64_window, Mmio64WindowError, PciRanges, PciRangesError, PciRangesStatus, PciWindow};
+pub use crate::pci_ranges::{validate_mmio64_window, validate_mmio64_window_sized, Mmio64WindowError, PciRanges, PciRangesError, PciRangesStatus, PciWindow};
 #[rustfmt::skip]
 use crate::{pci_ranges::{PciRangesAccumulator, RANGES_MAX}, smp::MAX_HARTS};
 /// Phiên bản `BootInfo` (v1) — tăng khi đổi **ngữ nghĩa** trường, không chỉ thêm trường.

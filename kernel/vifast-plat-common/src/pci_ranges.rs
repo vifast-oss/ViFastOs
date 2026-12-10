@@ -21,6 +21,8 @@
 //! - **KT-682**: trước khi map cửa sổ MMIO64 runtime, caller gọi
 //!   [`validate_mmio64_window`] (tràn / cỡ 0 / lệch căn 2 MiB / chồng RAM / chồng
 //!   MMIO32 ⇒ [`Mmio64WindowError`] có tên, **không map một phần**).
+//! - **KT-691**: caller có leaf dùng [`validate_mmio64_window_sized`] (thêm cỡ ≥ `min_leaves ×
+//!   leaf_bytes` và cỡ bội `leaf_bytes`); hằng leaf do **arch** truyền, `plat-common` không biết.
 
 // **`KT-476c`** — `ranges` của node PCI: MMIO32/MMIO64 thật (bus → CPU), fail-closed
 // ---------------------------------------------------------------------------------------------
@@ -143,8 +145,14 @@ pub enum Mmio64WindowError {
     Overflow,
     /// Cỡ cửa sổ 0 (DTB thiếu/hỏng `ranges` ⇒ nguồn là hằng dự phòng).
     Zero,
-    /// Base chưa căn 2 MiB (leaf Sv39 2 MiB ở riscv64).
+    /// Base chưa căn leaf (2 MiB với leaf lớn Sv39 ở riscv64).
     Unaligned,
+    /// **`KT-691`** — cửa sổ **nhỏ hơn** `min_leaves × leaf_bytes`: không map đủ leaf mà driver
+    /// cần (BAR ghi ra vùng chưa map là lỗi im lặng — từ chối trước khi map).
+    TooSmall,
+    /// **`KT-691`** — cỡ cửa sổ **không phải bội** của `leaf_bytes`: leaf cuối vượt cửa sổ, chỉ
+    /// map được một phần.
+    SizeUnaligned,
     /// Chồng lấn RAM usable.
     OverlapsRam,
     /// Chồng lấn cửa sổ MMIO32.
@@ -152,33 +160,72 @@ pub enum Mmio64WindowError {
 }
 
 impl Mmio64WindowError {
-    /// Mã chữ ổn định (in trong dòng `# pci: mmio64 …` / panic khi map).
+    /// Mã chữ ổn định (in trong dòng `# mmu: mmio64 skip reason=…` / `# pci: mmio64 …`).
     pub const fn name(self) -> &'static str {
         match self {
             Mmio64WindowError::Overflow => "mmio64-overflow",
             Mmio64WindowError::Zero => "mmio64-zero",
             Mmio64WindowError::Unaligned => "mmio64-unaligned",
+            Mmio64WindowError::TooSmall => "mmio64-too-small",
+            Mmio64WindowError::SizeUnaligned => "mmio64-size-unaligned",
             Mmio64WindowError::OverlapsRam => "mmio64-overlaps-ram",
             Mmio64WindowError::OverlapsMmio32 => "mmio64-overlaps-mmio32",
         }
     }
 }
 
-/// Kiểm cửa sổ MMIO64 `[base, base+size)` trước khi map: không tràn, cỡ > 0,
-/// căn 2 MiB, không chồng RAM, không chồng MMIO32. Trả `Err` **có tên** — caller
-/// (riscv64 `mmu::map_mmio`) panic có tên, tuyệt đối không map một phần.
+/// Kiểm **hình học** cửa sổ MMIO64 `[base, base+size)` trước khi map: không tràn, cỡ > 0, căn
+/// leaf 2 MiB, không chồng RAM, không chồng MMIO32 (API `KT-682`, hành vi giữ nguyên).
+///
+/// **Không** kiểm "cỡ đủ leaf" — `plat-common` **không** biết hằng leaf của arch. Caller cần
+/// điều đó dùng [`validate_mmio64_window_sized`] (`KT-691`).
 pub fn validate_mmio64_window(
     base: u64,
     size: u64,
     ram: &[(u64, u64)],
     mmio32: Option<(u64, u64)>,
 ) -> Result<(), Mmio64WindowError> {
+    validate_mmio64_window_sized(base, size, ram, mmio32, 0, 0)
+}
+
+/// **`KT-691`** — như [`validate_mmio64_window`] **cộng** kiểm cỡ theo **leaf của caller**:
+/// `size` phải là **bội** của `leaf_bytes` và `>= min_leaves × leaf_bytes`.
+///
+/// `leaf_bytes == 0` ⇔ caller không có khái niệm leaf (giữ đúng hành vi `KT-682`: chỉ căn
+/// 2 MiB); `min_leaves` chỉ được xét khi `leaf_bytes > 0`. Nhờ vậy `plat-common` **không** phải
+/// biết hằng leaf của riscv64/aarch64 — caller arch truyền `leaf_bytes` + `min_leaves` của nó.
+///
+/// Thứ tự kiểm: cỡ 0 → tràn `checked_add` → lệch căn → **thiếu leaf** → **cỡ lệch leaf** →
+/// chồng RAM → chồng MMIO32 (thiếu leaf đứng trước lệch cỡ: cửa sổ 4 KiB vừa không phải bội
+/// của leaf vừa thiếu leaf, lý do "quá nhỏ" mới là nguyên nhân gốc).
+pub fn validate_mmio64_window_sized(
+    base: u64,
+    size: u64,
+    ram: &[(u64, u64)],
+    mmio32: Option<(u64, u64)>,
+    leaf_bytes: u64,
+    min_leaves: u64,
+) -> Result<(), Mmio64WindowError> {
     if size == 0 {
         return Err(Mmio64WindowError::Zero);
     }
     let end = base.checked_add(size).ok_or(Mmio64WindowError::Overflow)?;
-    if base & ((1u64 << 21) - 1) != 0 {
+    // `leaf_bytes == 0` ⇒ giữ căn leaf lớn 2 MiB của `KT-682` (hằng Sv39, không phải tham số
+    // arch); caller truyền leaf thật ⇒ căn theo leaf thật.
+    let leaf = if leaf_bytes == 0 { 2 << 20 } else { leaf_bytes };
+    if !base.is_multiple_of(leaf) {
         return Err(Mmio64WindowError::Unaligned);
+    }
+    if leaf_bytes > 0 {
+        let need = min_leaves
+            .checked_mul(leaf_bytes)
+            .ok_or(Mmio64WindowError::TooSmall)?;
+        if size < need {
+            return Err(Mmio64WindowError::TooSmall);
+        }
+        if !size.is_multiple_of(leaf_bytes) {
+            return Err(Mmio64WindowError::SizeUnaligned);
+        }
     }
     for &(rbase, rsize) in ram {
         if rsize == 0 {

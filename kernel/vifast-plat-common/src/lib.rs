@@ -75,6 +75,8 @@ pub mod bootinfo;
 /// **`KT-476c`** — parser thuần `ranges` của node PCI (re-export qua `bootinfo`);
 /// **`KT-682`** — thêm [`pci_ranges::validate_mmio64_window`] (chọn/map cửa sổ
 /// MMIO64 runtime: tràn/chồng-lấn fail-closed có tên), dùng từ `bootinfo`.
+/// **`KT-691`** — thêm [`pci_ranges::validate_mmio64_window_sized`] (cỡ ≥ `min_leaves ×
+/// leaf_bytes`, cỡ bội `leaf_bytes`; hằng leaf do arch truyền).
 pub mod pci_ranges;
 // **`KT-423i`** (`D2-274` R1 PA (a)) — codec kênh byte console 24 B/slot trên ring KT-69. Đây
 // **không phải** VirtIO, nên dời từ `vifast-virtio` về crate an toàn dùng chung; phần chạm phần

@@ -11,13 +11,18 @@
 //! `source=const` ở tầng bootinfo), cộng với `validate_mmio64_window` (tràn /
 //! cỡ 0 / lệch căn 2 MiB / chồng RAM / chồng MMIO32).
 //!
+//! **`KT-691`** — thêm `validate_mmio64_window_sized` (cỡ ≥ `min_leaves × leaf_bytes`,
+//! cỡ bội `leaf_bytes`): cửa sổ nhỏ hơn một leaf / lệch căn leaf / thiếu leaf ⇒ `Err` có
+//! tên thay vì để `mmu::map_mmio` panic lúc boot; cửa sổ đủ leaf vẫn PASS.
+//!
 //! Phần **map page table thật** (`mmu::map_mmio` riscv64) và **ghi BAR lên
 //! ECAM thật** không viết được ở host (cần Sv39/QEMU) — chúng chỉ là lớp mỏng
 //! gọi đúng các hàm thuần đã chốt ở đây; ca âm DTB trên phần cứng thuộc phần
 //! QEMU chưa chạy của KT-682 (Lead chạy sau khi nightly nhả khoá).
 
 use vifast_plat_common::bootinfo::{
-    parse_fdt_pci, validate_mmio64_window, BootArch, Mmio64WindowError, PciRangesStatus,
+    parse_fdt_pci, validate_mmio64_window, validate_mmio64_window_sized, BootArch,
+    Mmio64WindowError, PciRangesStatus,
 };
 use vifast_plat_common::pci_wire::{
     checked_bar_end, discover, select_window, BarKind, DriverAssign, PciBus, PciCfg, PciPolicy,
@@ -547,4 +552,131 @@ fn dtb_ranges_day_du_mmio64_vao_validate_ok() {
     // Và nó chính là cửa sổ mà `select_window` chọn cho BAR64.
     let (base, bytes) = select_window(BarKind::Memory64, MMIO32, (w.cpu, w.size));
     assert_eq!((base, bytes), (0x4_0000_0000, 0x4_0000_0000));
+    // **`KT-691`** — cửa sổ **thật** của DTB QEMU virt (16 GiB, căn 2 MiB) đủ cho ảnh `net`
+    // (6 leaf) ⇒ validator siết cỡ **không** từ chối oan cửa sổ đang chạy trên QEMU.
+    assert_eq!(
+        validate_mmio64_window_sized(
+            w.cpu,
+            w.size,
+            &RAM,
+            pci.mmio32.map(|w32| (w32.cpu, w32.size)),
+            LEAF,
+            LEAVES_NET
+        ),
+        Ok(())
+    );
+}
+
+// **`KT-691`** — cửa sổ phải đủ leaf (nợ audit P2-9 sau KT-682). `leaf_bytes` là hằng của
+// **arch** (riscv64: leaf lớn Sv39 2 MiB) — `plat-common` không biết nó, test truyền vào.
+// ---------------------------------------------------------------------------------------------
+
+/// Cỡ leaf lớn Sv39 của riscv64 (giá trị **caller** truyền; plat-common không có hằng này).
+const LEAF: u64 = 2 << 20;
+/// Số leaf mà ảnh `net` cần (`virtio-rng` ở leaf 5 ⇒ 6 leaf — KT-682 P1-3b).
+const LEAVES_NET: u64 = 6;
+
+#[test]
+fn validate_mmio64_sized_nho_hon_mot_leaf_bi_tu_choi() {
+    // Cửa sổ 1 MiB: nhỏ hơn **một** leaf 2 MiB ⇒ TooSmall (trước KT-691 "hợp lệ" rồi
+    // `mmu::map_mmio` panic lúc boot).
+    assert_eq!(
+        validate_mmio64_window_sized(MMIO64.0, 1 << 20, &RAM, Some(MMIO32), LEAF, 1),
+        Err(Mmio64WindowError::TooSmall)
+    );
+}
+
+#[test]
+fn validate_mmio64_sized_size_lech_can_leaf_bi_tu_choi() {
+    // 3 MiB: đủ 1 leaf nhưng leaf thứ hai chỉ nằm một nửa trong cửa sổ ⇒ SizeUnaligned
+    // (map một phần = BAR ghi ra vùng chưa map).
+    assert_eq!(
+        validate_mmio64_window_sized(MMIO64.0, 3 << 20, &RAM, Some(MMIO32), LEAF, 1),
+        Err(Mmio64WindowError::SizeUnaligned)
+    );
+    // Đối chứng dương: 2 leaf đúng cỡ ⇒ PASS.
+    assert_eq!(
+        validate_mmio64_window_sized(MMIO64.0, 2 * LEAF, &RAM, Some(MMIO32), LEAF, 2),
+        Ok(())
+    );
+}
+
+#[test]
+fn validate_mmio64_sized_thieu_leaf_bi_tu_choi() {
+    // Ảnh `net` cần 6 leaf nhưng DTB cho 4 MiB = 2 leaf ⇒ TooSmall (fail-closed có tên,
+    // không panic, không map 2 leaf rồi bỏ dở).
+    assert_eq!(
+        validate_mmio64_window_sized(MMIO64.0, 4 * LEAF, &RAM, Some(MMIO32), LEAF, LEAVES_NET),
+        Err(Mmio64WindowError::TooSmall)
+    );
+    // Đúng 6 leaf ⇒ PASS (biên dưới của yêu cầu, không dư).
+    assert_eq!(
+        validate_mmio64_window_sized(MMIO64.0, 6 * LEAF, &RAM, Some(MMIO32), LEAF, LEAVES_NET),
+        Ok(())
+    );
+}
+
+#[test]
+fn validate_mmio64_sized_tran_va_lech_can_leaf() {
+    // `base + size` tràn địa chỉ 64-bit ⇒ Overflow (kiểm `checked_add`, không wrap).
+    assert_eq!(
+        validate_mmio64_window_sized(u64::MAX - 0x1f_ffff, LEAF, &RAM, Some(MMIO32), LEAF, 1),
+        Err(Mmio64WindowError::Overflow)
+    );
+    // Base lệch căn leaf ⇒ Unaligned (leaf 2 MiB không phủ được).
+    assert_eq!(
+        validate_mmio64_window_sized(MMIO64.0 + 0x1000, MMIO64.1, &RAM, Some(MMIO32), LEAF, 1),
+        Err(Mmio64WindowError::Unaligned)
+    );
+}
+
+#[test]
+fn validate_mmio64_sized_du_leaf_van_pass() {
+    // Cửa sổ DTB QEMU virt: 16 GiB, căn leaf, đủ cho 6 leaf ⇒ PASS (không siết oan ảnh thật).
+    assert_eq!(
+        validate_mmio64_window_sized(MMIO64.0, MMIO64.1, &RAM, Some(MMIO32), LEAF, LEAVES_NET),
+        Ok(())
+    );
+}
+
+#[test]
+fn validate_mmio64_khong_leaf_giu_hanh_vi_cu() {
+    // `leaf_bytes == 0` ⇔ caller không có khái niệm leaf ⇒ **giữ đúng hành vi KT-682**:
+    // cửa sổ 3 MiB vẫn Ok; truyền leaf thật thì bị từ chối `mmio64-size-unaligned`.
+    assert_eq!(
+        validate_mmio64_window(MMIO64.0, 3 << 20, &RAM, Some(MMIO32)),
+        Ok(())
+    );
+    assert_eq!(
+        validate_mmio64_window_sized(MMIO64.0, 3 << 20, &RAM, Some(MMIO32), LEAF, 1),
+        Err(Mmio64WindowError::SizeUnaligned)
+    );
+}
+
+#[test]
+fn mmio64_error_name_on_dinh_cho_dong_evidence() {
+    // Mã chữ in ở `# mmu: mmio64 skip reason=…` / `# pci: mmio64 … err=…` — đổi là đổi
+    // evidence của runner, nên chốt ở đây.
+    assert_eq!(Mmio64WindowError::TooSmall.name(), "mmio64-too-small");
+    assert_eq!(
+        Mmio64WindowError::SizeUnaligned.name(),
+        "mmio64-size-unaligned"
+    );
+}
+
+#[test]
+fn cua_so_64_nho_hon_leaf_fail_closed_assign64_nowindow() {
+    // **`KT-691`** — nối tầng thuần: cửa sổ DTB thiếu leaf ⇒ validator từ chối ⇒ platform
+    // đặt `window64_bytes = 0` (nhánh `pci_mmio64_window_ok() == false`) ⇒ `discover`
+    // fail-closed đúng stage `assign64-nowindow`, không ghi BAR64 vào đâu.
+    let window_ok =
+        validate_mmio64_window_sized(MMIO64.0, 4 * LEAF, &RAM, Some(MMIO32), LEAF, LEAVES_NET)
+            .is_ok();
+    assert!(!window_ok, "cửa sổ 4 MiB không đủ cho 6 leaf");
+    let mut bus = FakeBus {
+        cfg: FakeCfg::blk_with_bar(4, 0xffff_c00c, 0xffff_ffff),
+    };
+    let out = discover(&mut bus, &policy_for(if window_ok { MMIO64.1 } else { 0 }));
+    let fail = out.expect_err("cửa sổ 64 thiếu leaf ⇒ BAR64 phải fail-closed");
+    assert_eq!(fail.stage, "assign64-nowindow");
 }
