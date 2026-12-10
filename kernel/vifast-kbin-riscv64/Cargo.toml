@@ -25,9 +25,12 @@ ktest = ["vifast-plat-riscv64/ktest", "dep:vifast-ktest"]
 # có. Mỗi lần build bật **đúng một** `suite-*` (dispatcher `src/ktest.rs` kiểm bằng `const _`).
 # Bộ feature của từng suite **giữ nguyên** như ảnh riêng trước đây ⇒ `.text`/`.data+.bss`/TAP của
 # ảnh không đổi (D2-109/D2-111).
-suite-base = ["ktest"]
+# **`KT-684`** — `dep:` bật đúng dep **optional** mà suite này dùng (`ktest_conf.rs` ⇒
+# `vifast-scenario`); feature `dep:` **không** lan sang ảnh sản phẩm.
+suite-base = ["ktest", "dep:vifast-scenario"]
 suite-guard = ["ktest"]
-suite-user = ["ktest", "user"]
+# **`KT-684`** — `ktest_ring.rs` là module duy nhất dùng `vifast-idl` (đã `optional = true`).
+suite-user = ["ktest", "user", "dep:vifast-idl"]
 suite-proc = ["ktest", "user"]
 # **`KT-422c`** — `suite-vblk`/`suite-persist`/feature `vblk` **đã xoá** cùng driver
 # `virtio-blk` + `vifast-fs` của kernel (đĩa/FS chuyển hẳn sang `fs_qemu` U-mode).
@@ -231,7 +234,10 @@ vifast-plat-riscv64 = { path = "../vifast-plat-riscv64" }
 vifast-core = { path = "../vifast-core" }
 # KT-55: IR conformance (đọc 5 `.scn` bằng `include_str!`) + dòng trace chuẩn hoá dùng chung
 # với sim. Cả hai `no_std`, không cấp phát, không dependency ngoài (D2-21).
-vifast-scenario = { path = "../../lib/vifast-scenario" }
+# **`KT-684`** — `optional = true`: chỉ `src/ktest_conf.rs` (module `#[cfg(feature = "suite-base")]`
+# của bin `vifast-kbin-ktest`) dùng crate này ⇒ bật bằng `dep:vifast-scenario` trong `suite-base`,
+# mọi ảnh sản phẩm/`product-*` **không** kéo vào (Cargo lint `cargo::unused_dependencies` sạch).
+vifast-scenario = { path = "../../lib/vifast-scenario", optional = true }
 # **`KT-422c`** — `vifast-fs`/`vifast-vfs` **đã gỡ** khỏi crate ảnh: FS (journal/tx/fsck) +
 # driver đĩa chạy ở `v2/user/fssrv`/`v2/user/blksrv` (dep U-mode của `fs_qemu.elf`), không còn
 # dòng FS nào trong kernel. Host test của hai crate lib vẫn xanh (`cargo test -p vifast-fs`).
@@ -241,9 +247,14 @@ vifast-traceformat = { path = "../../lib/vifast-traceformat", default-features =
 vifast-sync = { path = "../../lib/vifast-sync" }
 # KT-69: IDL stub sinh từ `.vidl` (method id/label/encode-decode) + ring 1P/1C trên Frame chia sẻ.
 # Cả hai `no_std`, không phụ thuộc crate ngoài (D2-21).
-vifast-idl = { path = "../../lib/vifast-idl" }
+# **`KT-684`** — `optional = true`: chỉ `src/ktest_ring.rs` (module `#[cfg(feature = "suite-user")]`)
+# dùng ⇒ bật bằng `dep:vifast-idl` trong `suite-user`.
+vifast-idl = { path = "../../lib/vifast-idl", optional = true }
+# **`KT-684`** — **giữ** (không optional): `src/ktest_ring.rs` dùng thật (`suite-user`); đính chính
+# `KT-680` §4 (báo cáo đó liệt kê dòng này là "dep thừa" — sai). Xem `agent/reports/KT-684-dep-optional.md`.
 vifast-ring = { path = "../../lib/vifast-ring" }
-vifast-abi = { path = "../../lib/vifast-abi" }
+# **`KT-684`** — **đã xoá** `vifast-abi = { path = "../../lib/vifast-abi" }`: 0 tham chiếu trong
+# `src/` (U-mode link `vifast_abi` bằng `Rlib` riêng do `build.rs:272` khai, không qua manifest).
 # **`KT-423f`** — **không còn** dependency `crate driver (v2/lib/)` của *kernel*: ba driver cuối đã xoá.
 # U-mode (`gpusrv`/`inputsrv`/`rngsrv`/`netsrv`/`fssrv`) vẫn link `crate driver (v2/lib/)` qua Rlib riêng
 # của `build.rs` (`--extern` cho ELF U-mode, không phải dependency của ảnh kernel).
