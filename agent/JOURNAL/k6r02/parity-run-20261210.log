@@ -1,0 +1,46 @@
+start=16:56:54
+# run.sh: task=KT-77a mode=transcript image=ktest-proc smp=1 negative=none
+# run.sh: toml=/Users/mps/dvchd/ViFastOs/spec/v1-parity.toml
+# run.sh: image=/Users/mps/dvchd/ViFastOs/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-ktest-proc qemu=/opt/homebrew/bin/qemu-system-riscv64 opensbi=/opt/homebrew/share/qemu/opensbi-riscv64-generic-fw_dynamic.bin
+# run.sh: guard=/Users/mps/dvchd/ViFastOs/test/boot/qemu_guard.sh (khong sua) boot_timeout=20s send_delay_ms=50
+# parity: image_path=/Users/mps/dvchd/ViFastOs/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-ktest-proc image_sha256=ac4f079fcf3d048df20ad35d0ac0cf4c717571255af222872715703815af46b2 image_bytes=650248
+# parity: artifacts_bin=artifacts/ac4f079fcf3d048df20ad35d0ac0cf4c717571255af222872715703815af46b2.bin co=0 (dong bang artifacts/<sha>.bin thuoc KT-84)
+# infra before: qemu_total=0 qemu_ppid1=0 qemu_own=0 qemu_foreign=0 qemu_foreign_allow=0 qemu_foreign_allowed=0 loadavg_1m=2.03 loadavg_5m=3.56 loadavg_15m=3.67 ncpu=12 boot_done=0 verdict=OK
+# parity: spec_total=28 spec_active=28 deferred=0 extra=0 total=28 (nguon: /Users/mps/dvchd/ViFastOs/spec/v1-parity.toml)
+# parity: mode=transcript input=kernel-script const:proc_demo.rs:270 (khong do duong serial ngoai)
+# parity: qemu_rc=0 log=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt77a-parity/kt77a-qemu-transcript-ktest-proc-smp1.log
+ok 1 - help
+ok 2 - echo
+ok 3 - ps
+ok 4 - kill
+not ok 5 - cd: expect khong khop (# shell: cd /)
+not ok 6 - pwd: expect khong khop (# shell: pwd /)
+not ok 7 - time: expect khong khop (^# shell: time ns=[0-9]+$)
+not ok 8 - ls: expect khong khop (^# shell: ls n=[0-9]+ path=/)
+not ok 9 - cat: expect khong khop (^# shell: cat ok bytes=7 first=hello77$)
+not ok 10 - mkdir: expect khong khop (^# shell: mkdir path=/parity ok$)
+not ok 11 - rm: expect khong khop (^# shell: rm path=/p\.txt ok$)
+not ok 12 - mv: expect khong khop (^# shell: mv /a\.txt -> /b\.txt ok$)
+not ok 13 - ln: expect khong khop (^# shell: ln /a\.txt -> /b\.txt ok$)
+not ok 14 - stat: expect khong khop (^# shell: stat path=/README kind=[0-9]+ size=[0-9]+ ino=[0-9]+$)
+not ok 15 - sync: expect khong khop (^# shell: sync ok$)
+not ok 16 - truncate: expect khong khop (^# shell: truncate path=/README size=4$)
+not ok 17 - fsck: expect khong khop (^# shell: fsck ok$)
+not ok 18 - free: expect khong khop (^# shell: free [0-9]+/[0-9]+ KiB$)
+not ok 19 - df: expect khong khop (^# shell: df 6/66 block$)
+not ok 20 - uptime: expect khong khop (^# shell: uptime ms=[0-9]+$)
+not ok 21 - uname: expect khong khop (^# shell: uname ViFastOs riscv64 bootinfo-v3$)
+not ok 22 - run: expect khong khop (^# shell: run path=/hello\.elf$)
+not ok 23 - runfs: expect khong khop (^# shell: runfs path=/hello\.elf$)
+not ok 24 - exec: expect khong khop (^# shell: exec path=/hello\.elf$)
+not ok 25 - jobs: expect khong khop (^# shell: jobs ready=[0-9]+ running=[0-9]+ blocked=[0-9]+ other=[0-9]+$)
+not ok 26 - loop: expect khong khop (^# shell: loop n=6 LOOP OK used=[0-9]+/[0-9]+$)
+not ok 27 - history: expect khong khop (^# shell: history last=echo K343$)
+not ok 28 - !!: expect khong khop (^# shell: !! echo K343$)
+# parity: total=28 ok=4 deferred=0 active=28 spec_total=28 extra=0 (active_da_chay=28)
+# parity: not_ok=24 timeout=0 khong_co_shell=0 qemu_rc=0
+# infra after: qemu_total=0 qemu_ppid1=0 qemu_own=0 qemu_foreign=0 qemu_foreign_allow=0 qemu_foreign_allowed=0 loadavg_1m=2.03 loadavg_5m=3.56 loadavg_15m=3.67 ncpu=12 boot_done=1 verdict=OK
+# parity: qemu_con_sot_total=0 qemu_cua_script=0
+# parity: KET_LUAN=not_ok (exit 3)
+PARITY_RC=3
+end=16:56:55
