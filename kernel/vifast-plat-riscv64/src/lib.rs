@@ -86,6 +86,10 @@ pub mod init_pages;
 /// (feature `iommu`); ảnh khác **0 đổi byte** (`D2-109`/`D2-111`).
 #[cfg(feature = "iommu")]
 pub mod iommu;
+/// **`KT-682` P0-1** — hàm thuần chọn base BAR theo loại đã đo (tách khỏi
+/// [`iommu`] để giữ trần R1; cùng điều kiện feature với `iommu`).
+#[cfg(feature = "iommu")]
+pub mod iommu_bar;
 
 // **`KT-451`** (`D2-314` Đợt 3, đóng nợ `F4` PA (a) `D2-275` §2) — tổ hợp `user + iommu` **đã
 // mở**: `compile_error!` của `KT-419g` (PA (b)) được gỡ cùng lúc với việc tách pha

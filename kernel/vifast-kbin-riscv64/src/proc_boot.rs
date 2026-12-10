@@ -369,7 +369,7 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
             "rng",
             SLOT_RNG,
             RNG_BOOT_TURNS,
-            proc_rng::DEV_PA_BASE,
+            proc_rng::dev_pa_base(),
             proc_rng::RAM_ARENA_BYTES,
             RNG_QEMU_ELF,
             |m| proc_rng::arena(m).map_err(|e| e.reason()),
@@ -396,7 +396,7 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
             "input",
             SLOT_INPUT,
             INPUT_BOOT_TURNS,
-            proc_input::DEV_PA_BASE,
+            proc_input::dev_pa_base(),
             proc_input::RAM_ARENA_BYTES,
             INPUT_QEMU_ELF,
             |m| proc_input::arena(m).map_err(|e| e.reason()),
@@ -420,7 +420,7 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
             "gpu",
             SLOT_GPU,
             GPU_BOOT_TURNS,
-            proc_gpu::DEV_PA_BASE,
+            proc_gpu::dev_pa_base(),
             proc_gpu::RAM_ARENA_BYTES,
             GPU_QEMU_ELF,
             |m| proc_gpu::arena(m).map_err(|e| e.reason()),
@@ -583,7 +583,9 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
                 .add_vm_untyped(
                     crate::proc_pci::DEV_ARENA_BASE,
                     crate::proc_pci::DEV_ARENA_BYTES,
-                    vifast_plat_riscv64::pci::PCI_MMIO_WINDOW_BASE,
+                    vifast_plat_riscv64::pci::runtime_bar_base(
+                        vifast_plat_riscv64::pci::VirtioKind::Blk,
+                    ),
                 )
                 .expect("KT-439: add_vm_untyped dev probe (khe 6)");
             m.put_cap(cnode, crate::proc_abi::PCI_MMIO_SLOT, dev)
@@ -618,7 +620,7 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
                     w,
                     "# product pci: ecam=0x{:x} mmio=0x{:x} ram_untyped=1 pci_mmio=1 irq_ctrl=1 self_vspace=1 shell_slots_empty={} shell_fail_closed={}",
                     vifast_plat_riscv64::pci::ECAM_BASE,
-                    vifast_plat_riscv64::pci::PCI_MMIO_WINDOW_BASE,
+                    vifast_plat_riscv64::pci::runtime_bar_base(vifast_plat_riscv64::pci::VirtioKind::Blk),
                     pci.shell_slots_empty,
                     pci.shell_fail_closed() as u8
                 );

@@ -153,6 +153,21 @@ pub trait PciCfg {
     }
 }
 
+impl<T: PciCfg + ?Sized> PciCfg for &mut T {
+    fn read8(&self, off: u8) -> u8 {
+        (**self).read8(off)
+    }
+    fn read16(&self, off: u8) -> u16 {
+        (**self).read16(off)
+    }
+    fn read32(&self, off: u8) -> u32 {
+        (**self).read32(off)
+    }
+    fn write32(&mut self, off: u8, value: u32) {
+        (**self).write32(off, value)
+    }
+}
+
 /// Loại BAR theo bit thuộc tính đọc lại từ mask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BarKind {
@@ -578,15 +593,64 @@ pub trait PciBus {
     }
 }
 
+/// **KT-682 (D2-340)** — chọn cửa sổ MMIO theo **loại BAR** đo được từ PCI config:
+///
+/// - BAR `Memory64` (virtio hiện đại) → cửa sổ **MMIO64** runtime đọc từ DTB
+///   (`platcfg::pci_mmio64_*`); cửa sổ này rỗng (`window64_bytes == 0`, tức DTB
+///   thiếu/hỏng `ranges` ⇒ nguồn rơi về hằng dự phòng) ⇒ **fail-closed có tên**
+///   `assign64-nowindow`, tuyệt đối không ép BAR 64-bit xuống cửa sổ 32-bit.
+/// - BAR `Memory32` → cửa sổ **MMIO32** runtime (`platcfg::pci_mmio_*`).
+/// - BAR I/O / cửa sổ rỗng / `base + size` tràn hoặc không nằm trọn trong cửa
+///   sổ đã chọn (`checked_add`) ⇒ lỗi có tên, không ghi BAR.
+///
+/// Logic thuần này nằm ở [`select_window`] (host-test được); platform chỉ cung
+/// cấp các cửa sổ runtime qua [`DriverAssign`]. Điểm áp: `discover` kiểm ngay
+/// trước khi ghi BAR; `vifast-plat-riscv64::pci::init_for*` + `mmu::map_mmio`
+/// là điểm tiêu thụ thật (gán + map + in dòng
+/// `# pci: mmio64=0x… source=dtb|const`).
+pub const ASSIGN64_LEAF_BYTES: u64 = 2 << 20;
+
+/// Chọn cửa sổ cho BAR theo loại — trả một trong hai cửa sổ của chính sách.
+///
+/// Chỉ là phép chọn; kiểm tràn/nằm-trọn diễn ra ở `discover` bằng
+/// `checked_add` (xem [`checked_bar_end`]).
+pub const fn select_window(
+    kind: BarKind,
+    window32: (u64, u64),
+    window64: (u64, u64),
+) -> (u64, u64) {
+    match kind {
+        BarKind::Memory64 => window64,
+        _ => window32,
+    }
+}
+
+/// `base + size` có tràn không — `None` ⇔ tràn 64-bit (fail-closed, không wrap).
+pub const fn checked_bar_end(base: u64, size: u64) -> Option<u64> {
+    base.checked_add(size)
+}
+
 /// Chính sách gán BAR khi **driver tự gán** (riscv64, aarch64).
 #[derive(Clone, Copy, Debug)]
 pub struct DriverAssign {
-    /// Địa chỉ gán cho từng loại thiết bị (mỗi loại một leaf).
-    pub base: fn(VirtioKind) -> u64,
+    /// Địa chỉ gán cho từng loại thiết bị (mỗi loại một leaf), **theo loại BAR
+    /// đã đo** (**KT-682** P1-1): callback nhận cả [`BarKind`] để BAR32 luôn
+    /// rơi vào cửa sổ MMIO32 và BAR64 vào MMIO64 — một callback mù `BarKind`
+    /// sẽ từ chối oan BAR32 khi MMIO64 khả dụng (`assign-outside`).
+    pub base: fn(VirtioKind, BarKind) -> u64,
     /// Base cửa sổ MMIO 32-bit đã map.
     pub window_base: u64,
     /// Cỡ cửa sổ MMIO 32-bit.
     pub window_bytes: u64,
+    /// Base cửa sổ MMIO 64-bit (**KT-682**: BAR `Memory64` gán vào đây).
+    ///
+    /// `0` + `window64_bytes == 0` ⇔ cửa sổ 64-bit không khả dụng (DTB thiếu/hỏng
+    /// `ranges` ở riscv64) ⇒ BAR 64-bit fail-closed `assign64-nowindow`. aarch64
+    /// chưa tiêu thụ MMIO64 nên để 0 (BAR64 của aarch64 vẫn fail-closed có tên
+    /// thay vì âm thầm ép vào cửa sổ 32-bit như trước KT-682).
+    pub window64_base: u64,
+    /// Cỡ cửa sổ MMIO 64-bit khả dụng (0 ⇔ không khả dụng).
+    pub window64_bytes: u64,
     /// Cỡ BAR lớn nhất chấp nhận.
     pub max_bar: u64,
 }
@@ -835,11 +899,34 @@ pub fn discover<B: PciBus>(link: &mut B, policy: &PciPolicy) -> Result<PciReport
         caps,
     ) = facts;
     let cap_ranges_ok = caps_fit(&caps, bar_size);
-    let assigned = (policy.assign.base)(policy.kind);
-    if assigned < policy.assign.window_base
-        || assigned + bar_size > policy.assign.window_base + policy.assign.window_bytes
-    {
-        return Err(PciFail::at(PciError::BarUnassigned, "assign"));
+    let assigned = (policy.assign.base)(policy.kind, bar_kind);
+    // **KT-682** — BAR I/O không có cửa sổ MMIO nào chứa được: fail-closed có tên,
+    // không ép vào cửa sổ 32-bit như cách cũ.
+    if bar_kind == BarKind::Io {
+        return Err(PciFail::at(PciError::BarUnassigned, "assign-io"));
+    }
+    // **KT-682** — chọn cửa sổ theo loại BAR: `Memory64` → MMIO64 runtime,
+    // `Memory32` → MMIO32 runtime. Cửa sổ 64-bit rỗng (DTB thiếu/hỏng `ranges`,
+    // nguồn là hằng dự phòng) ⇒ fail-closed `assign64-nowindow`; không ghi BAR 64-bit
+    // vào hằng biên dịch hay cửa sổ 32-bit.
+    let (win_base, win_bytes) = select_window(
+        bar_kind,
+        (policy.assign.window_base, policy.assign.window_bytes),
+        (policy.assign.window64_base, policy.assign.window64_bytes),
+    );
+    if bar_kind == BarKind::Memory64 && win_bytes == 0 {
+        return Err(PciFail::at(PciError::BarUnassigned, "assign64-nowindow"));
+    }
+    let win_end = match win_base.checked_add(win_bytes) {
+        Some(end) => end,
+        None => return Err(PciFail::at(PciError::BarUnassigned, "assign-overflow")),
+    };
+    let assigned_end = match checked_bar_end(assigned, bar_size) {
+        Some(end) => end,
+        None => return Err(PciFail::at(PciError::BarUnassigned, "assign-overflow")),
+    };
+    if assigned < win_base || assigned_end > win_end {
+        return Err(PciFail::at(PciError::BarUnassigned, "assign-outside"));
     }
     // CAO-2 (D2-110C): kiểm chồng lấn **trước** khi ghi BAR; chồng lấn ⇒ fail-closed.
     let other_bars = conflict_with_other_bars(

@@ -18,6 +18,9 @@
 //!   (không phải đoán — đó là không gian địa chỉ khác).
 //! - Mọi bất định (hình học cell, độ dài, tràn `parent + size`, trùng cửa sổ, quá trần) trả
 //!   [`PciRangesError`] **có tên**; caller in cảnh báo và dùng hằng dự phòng, **không đoán**.
+//! - **KT-682**: trước khi map cửa sổ MMIO64 runtime, caller gọi
+//!   [`validate_mmio64_window`] (tràn / cỡ 0 / lệch căn 2 MiB / chồng RAM / chồng
+//!   MMIO32 ⇒ [`Mmio64WindowError`] có tên, **không map một phần**).
 
 // **`KT-476c`** — `ranges` của node PCI: MMIO32/MMIO64 thật (bus → CPU), fail-closed
 // ---------------------------------------------------------------------------------------------
@@ -128,6 +131,75 @@ impl Default for PciRanges {
     fn default() -> Self {
         PciRanges::empty(PciRangesStatus::NoPciNode)
     }
+}
+
+// **KT-682** — kiểm cửa sổ MMIO64 runtime trước khi map/gán BAR (tràn/chồng lấn)
+// ---------------------------------------------------------------------------------------------
+
+/// Lý do cửa sổ MMIO64 runtime **không map/gán được** — mã chữ ổn định, fail-closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mmio64WindowError {
+    /// `base + size` tràn địa chỉ 64-bit.
+    Overflow,
+    /// Cỡ cửa sổ 0 (DTB thiếu/hỏng `ranges` ⇒ nguồn là hằng dự phòng).
+    Zero,
+    /// Base chưa căn 2 MiB (leaf Sv39 2 MiB ở riscv64).
+    Unaligned,
+    /// Chồng lấn RAM usable.
+    OverlapsRam,
+    /// Chồng lấn cửa sổ MMIO32.
+    OverlapsMmio32,
+}
+
+impl Mmio64WindowError {
+    /// Mã chữ ổn định (in trong dòng `# pci: mmio64 …` / panic khi map).
+    pub const fn name(self) -> &'static str {
+        match self {
+            Mmio64WindowError::Overflow => "mmio64-overflow",
+            Mmio64WindowError::Zero => "mmio64-zero",
+            Mmio64WindowError::Unaligned => "mmio64-unaligned",
+            Mmio64WindowError::OverlapsRam => "mmio64-overlaps-ram",
+            Mmio64WindowError::OverlapsMmio32 => "mmio64-overlaps-mmio32",
+        }
+    }
+}
+
+/// Kiểm cửa sổ MMIO64 `[base, base+size)` trước khi map: không tràn, cỡ > 0,
+/// căn 2 MiB, không chồng RAM, không chồng MMIO32. Trả `Err` **có tên** — caller
+/// (riscv64 `mmu::map_mmio`) panic có tên, tuyệt đối không map một phần.
+pub fn validate_mmio64_window(
+    base: u64,
+    size: u64,
+    ram: &[(u64, u64)],
+    mmio32: Option<(u64, u64)>,
+) -> Result<(), Mmio64WindowError> {
+    if size == 0 {
+        return Err(Mmio64WindowError::Zero);
+    }
+    let end = base.checked_add(size).ok_or(Mmio64WindowError::Overflow)?;
+    if base & ((1u64 << 21) - 1) != 0 {
+        return Err(Mmio64WindowError::Unaligned);
+    }
+    for &(rbase, rsize) in ram {
+        if rsize == 0 {
+            continue;
+        }
+        let rend = rbase
+            .checked_add(rsize)
+            .ok_or(Mmio64WindowError::Overflow)?;
+        if base < rend && rbase < end {
+            return Err(Mmio64WindowError::OverlapsRam);
+        }
+    }
+    if let Some((b32, s32)) = mmio32 {
+        if s32 > 0 {
+            let e32 = b32.checked_add(s32).ok_or(Mmio64WindowError::Overflow)?;
+            if base < e32 && b32 < end {
+                return Err(Mmio64WindowError::OverlapsMmio32);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Đọc một cell big-endian có kiểm biên — lỗi là "không đọc được" (**không** panic).

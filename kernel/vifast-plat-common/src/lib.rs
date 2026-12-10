@@ -72,8 +72,10 @@
 #![forbid(unsafe_code)]
 
 pub mod bootinfo;
-/// **`KT-476c`** — parser thuần `ranges` của node PCI (re-export qua `bootinfo`).
-mod pci_ranges;
+/// **`KT-476c`** — parser thuần `ranges` của node PCI (re-export qua `bootinfo`);
+/// **`KT-682`** — thêm [`pci_ranges::validate_mmio64_window`] (chọn/map cửa sổ
+/// MMIO64 runtime: tràn/chồng-lấn fail-closed có tên), dùng từ `bootinfo`.
+pub mod pci_ranges;
 // **`KT-423i`** (`D2-274` R1 PA (a)) — codec kênh byte console 24 B/slot trên ring KT-69. Đây
 // **không phải** VirtIO, nên dời từ `vifast-virtio` về crate an toàn dùng chung; phần chạm phần
 // cứng (UART RX/TX, ring) vẫn ở `vifast-plat-{riscv64,aarch64,x86_64}` / ảnh.

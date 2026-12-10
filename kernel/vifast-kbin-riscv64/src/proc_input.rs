@@ -24,7 +24,6 @@
 use vifast_core::{Machine, ObjId, ObjType, SlotRef};
 use vifast_plat_riscv64::pci;
 #[cfg(feature = "product-input")]
-use vifast_plat_riscv64::pci::PCI_MMIO_WINDOW_BASE;
 use vifast_plat_riscv64::pci::{PciError, VirtioKind};
 
 // **`KT-435b`** — ảnh gộp chỉ dùng [`open_at`]; các hằng cspace/TCB dưới đây thuộc rig một
@@ -83,9 +82,11 @@ pub const DEV_ARENA_BASE: u64 = 0x83B0_0000;
 /// Cỡ arena `pci_mmio` (4 KiB).
 #[cfg(feature = "product-input")]
 pub const DEV_ARENA_BYTES: u32 = 4096;
-/// Cửa sổ **PA nhãn** của `pci_mmio` — leaf 0 cửa sổ MMIO PCI (nơi [`open`] gán BAR input).
+/// **KT-682** — PA nhãn runtime của `pci_mmio` (nơi [`open`] gán BAR input).
 #[cfg(feature = "product-input")]
-pub const DEV_PA_BASE: u64 = PCI_MMIO_WINDOW_BASE;
+pub fn dev_pa_base() -> u64 {
+    vifast_plat_riscv64::pci::runtime_bar_base(vifast_plat_riscv64::pci::VirtioKind::Input)
+}
 
 /// Lỗi mở bàn phím của ảnh sản phẩm: tách "không có thiết bị" khỏi "có thiết bị nhưng hỏng".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,7 +113,7 @@ impl InputOpenError {
 /// đường của ảnh `product-input` một thiết bị.
 #[cfg(feature = "product-input")]
 pub fn open() -> Result<(), InputOpenError> {
-    open_at(DEV_PA_BASE)
+    open_at(dev_pa_base())
 }
 
 /// **`KT-435b`** — như [`open`] nhưng gán BAR tại **leaf chỉ định** của cửa sổ MMIO PCI.
@@ -183,7 +184,7 @@ pub fn build(
     m.put_cap(cnode, PCI_ECAM_SLOT, ecam)
         .expect("KT-423j: cap pci_ecam");
     let dev = m
-        .add_vm_untyped(DEV_ARENA_BASE, DEV_ARENA_BYTES, DEV_PA_BASE)
+        .add_vm_untyped(DEV_ARENA_BASE, DEV_ARENA_BYTES, dev_pa_base())
         .expect("KT-423j: add_vm_untyped pci_mmio (leaf 0)");
     m.put_cap(cnode, PCI_MMIO_SLOT, dev)
         .expect("KT-423j: cap pci_mmio");

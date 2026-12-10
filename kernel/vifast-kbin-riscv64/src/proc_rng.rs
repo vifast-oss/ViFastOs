@@ -27,7 +27,7 @@
 //! fs `0x8230_0000..0x8340_0000`) nên bật `product-rng` chung ảnh với chúng không đè nhau.
 
 use vifast_core::{Machine, ObjId, ObjType, SlotRef};
-use vifast_plat_riscv64::pci::{self, PCI_MMIO_WINDOW_BASE};
+use vifast_plat_riscv64::pci::{self};
 use vifast_plat_riscv64::pci::{PciError, VirtioKind};
 
 use crate::proc_abi::ep;
@@ -63,8 +63,11 @@ pub const RAM_PA_BASE: u64 = 0x8380_0000;
 pub const DEV_ARENA_BASE: u64 = 0x8330_0000;
 /// Cỡ arena `pci_mmio` (4 KiB).
 pub const DEV_ARENA_BYTES: u32 = 4096;
-/// Cửa sổ **PA nhãn** của `pci_mmio` — leaf 0 cửa sổ MMIO PCI (nơi [`open`] gán BAR rng).
-pub const DEV_PA_BASE: u64 = PCI_MMIO_WINDOW_BASE;
+/// **KT-682** — PA nhãn runtime của `pci_mmio` (nơi [`open`] gán BAR rng):
+/// leaf 0 của cửa sổ MMIO64 runtime khi dùng được.
+pub fn dev_pa_base() -> u64 {
+    pci::runtime_bar_base(VirtioKind::Rng)
+}
 
 /// Lỗi mở rng của ảnh sản phẩm: tách "không có thiết bị" khỏi "có thiết bị nhưng hỏng".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,7 +90,7 @@ impl RngOpenError {
 
 /// Gán BAR cho `virtio-rng` ở **S-mode** (firmware-less `rv`) — **không** mở driver.
 pub fn open() -> Result<(), RngOpenError> {
-    match pci::init_for_at(VirtioKind::Rng, DEV_PA_BASE) {
+    match pci::init_for_at(VirtioKind::Rng, dev_pa_base()) {
         Ok(_) => Ok(()),
         Err(fail) if fail.error == PciError::NoDevice => Err(RngOpenError::NoDevice),
         Err(fail) => Err(RngOpenError::Device(fail.error.name())),
@@ -133,7 +136,7 @@ pub fn build(
     m.put_cap(cnode, PCI_ECAM_SLOT, ecam)
         .expect("KT-423j: cap pci_ecam");
     let dev = m
-        .add_vm_untyped(DEV_ARENA_BASE, DEV_ARENA_BYTES, DEV_PA_BASE)
+        .add_vm_untyped(DEV_ARENA_BASE, DEV_ARENA_BYTES, dev_pa_base())
         .expect("KT-423j: add_vm_untyped pci_mmio (leaf 0)");
     m.put_cap(cnode, PCI_MMIO_SLOT, dev)
         .expect("KT-423j: cap pci_mmio");

@@ -539,6 +539,61 @@ fn map_mmio(builder: &mut PageTableBuilder<'_>) -> Result<(), MapError> {
             let base = window + leaf * crate::pci::PCI_MAP_LEAF_BYTES;
             builder.map(base, base, 1, PteFlags::device_rw())?;
         }
+        // **`KT-682` (D2-340)** — map **cửa sổ MMIO64 runtime** (giá trị DTB
+        // `ranges` qua `platcfg`, không phải hằng `PCI_MMIO64`): BAR `Memory64`
+        // của virtio hiện đại được gán vào đây (`pci_wire::select_window`).
+        //
+        // Kiểm trước khi map (fail-closed có tên, không map một phần):
+        // `validate_mmio64_window` — `checked_add` không tràn, cỡ > 0, căn
+        // 2 MiB, không chồng RAM, không chồng cửa sổ MMIO32. Nguồn là hằng dự
+        // phòng (`source=const`, DTB thiếu/hỏng `ranges`) ⇒ **không map** —
+        // mọi gán BAR64 sẽ fail-closed `assign64-nowindow` ở `discover`.
+        // Số leaf map cho cửa sổ **MMIO64** (**KT-682 P1-3b** — đối chiếu ma
+        // trận feature thật bằng `cargo tree -e features`):
+        // `product-rng` bật plat `net` (+ `user`), **không** có feature plat
+        // `rng` riêng ⇒ `PCI_DRIVER_LEAVES = 3` (net) trong khi rng gán BAR
+        // ở leaf 5 (`bar_leaf_index(Rng) = 5`; trước KT-682 ảnh rng vẫn chạy
+        // vì BAR nằm ở cửa sổ 32-bit leaf 0 qua đường `init_for_at` cũ với
+        // PA nhãn hằng — xem `proc_rng`). Nay BAR64 của rng nằm ở leaf 5 của
+        // MMIO64 ⇒ phải map tối thiểu 6 leaf cho cửa sổ 64-bit ở **mọi** ảnh
+        // có `net` (gồm cả `product-rng`/`product-general`), nếu không BAR
+        // ghi ra vùng chưa map. Ảnh không `net` giữ `leaves` cũ.
+        let leaves64 = if cfg!(feature = "net") {
+            leaves.max(crate::pci::bar_leaf_index(crate::pci::VirtioKind::Rng) + 1)
+        } else {
+            leaves
+        };
+        if crate::platcfg::pci_mmio64_from_dtb() {
+            let reason = crate::platcfg::pci_mmio64_block_reason();
+            if !reason.is_empty() {
+                panic!("mmu: mmio64 runtime khong map duoc: {reason}");
+            }
+            let base64 = crate::platcfg::pci_mmio64_base();
+            let bytes64 = crate::platcfg::pci_mmio64_bytes();
+            let end64 = match base64.checked_add(bytes64) {
+                Some(end) => end,
+                None => panic!("mmu: mmio64 overflow"),
+            };
+            for leaf in 0..leaves64 {
+                let off = leaf
+                    .checked_mul(crate::pci::PCI_MAP_LEAF_BYTES)
+                    .expect("mmu: mmio64 leaf off overflow");
+                let base = match base64.checked_add(off) {
+                    Some(b) => b,
+                    None => panic!("mmu: mmio64 leaf overflow"),
+                };
+                // **KT-682 P1-3a** — leaf phải nằm **trọn** trong cửa sổ:
+                // `base + LEAF` tồn tại (không tràn) **và** `<= end64`.
+                let leaf_end = match base.checked_add(crate::pci::PCI_MAP_LEAF_BYTES) {
+                    Some(e) => e,
+                    None => panic!("mmu: mmio64 leaf overflow"),
+                };
+                if leaf_end > end64 {
+                    panic!("mmu: mmio64 leaf ngoai cua so");
+                }
+                builder.map(base, base, 1, PteFlags::device_rw())?;
+            }
+        }
     }
     Ok(())
 }

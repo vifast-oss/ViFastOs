@@ -131,6 +131,7 @@ const EVT_BUF_OFF: usize = 0x200;
 const IOMMU_BAR_BASE: u64 = PCI_MMIO_WINDOW_BASE + PCI_MAP_LEAF_BYTES + 0x1_0000;
 /// Base gán BAR của thiết bị DMA sau IOMMU (`virtio-rng`) — cùng leaf 0.
 const RNG_BAR_BASE: u64 = PCI_MMIO_WINDOW_BASE + 0x2_0000;
+
 /// IOVA của trang ring `virtio-rng` (ngoài dải RAM/PCI, không đụng gì khác).
 pub const RNG_IOVA_RING: u64 = 0x1000_0000;
 /// IOVA của trang đệm DMA `virtio-rng`.
@@ -472,20 +473,18 @@ fn enable_command(cfg: &mut Ecam) -> bool {
         == COMMAND_MEMORY | COMMAND_BUS_MASTER
 }
 
-/// `true` ⇔ `[assign, assign + size)` nằm gọn trong **leaf 0 hoặc leaf 1** (2 MiB mỗi leaf) của
-/// cửa sổ MMIO PCIe đã identity-map (`mmu::map_mmio`).
-///
-/// **Vì sao hai leaf, không chỉ leaf 1** (`KT-456b`, `D2-323`): BAR `virtio-iommu` dời sang leaf 1
-/// ([`IOMMU_BAR_BASE`]) để `fs_qemu` (claim leaf 0) không ghi thẳng vào thiết bị bảo vệ DMA;
-/// nhưng `virtio-rng` đứng **sau** IOMMU vẫn gán BAR trong leaf 0 ([`RNG_BAR_BASE`]). Cửa sổ đã
-/// map của ảnh `iommu` là leaf 0 ∪ leaf 1, nên `probe_virtio` phải nhận **cả hai**; bản đầu
-/// (`KT-456`/`0c0764f0`) chỉ nhận leaf 1 nên `rng_init` fail-closed `Bar` **trước mọi MMIO** ⇒
-/// `ktest-iommu` đỏ (len=0, canary_intact=0). Ngoài hai leaf ⇒ `false` (fail-closed).
-///
-/// Biên kiểm bằng `checked_add`: `assign`/`size` đọc từ ECAM là dữ liệu thiết bị, phép cộng tràn
-/// không được phép "wrap" thành `true`.
+/// `true` ⇔ `[assign, assign+size)` nằm gọn trong leaf 0 **hoặc** leaf 1 của cửa sổ đã map.
+/// Vì sao hai leaf (`KT-456b`): IOMMU ở leaf 1 (xa leaf 0 của `fs_qemu`), rng ở leaf 0 —
+/// bản đầu chỉ-nhận-leaf-1 làm `ktest-iommu` đỏ (`0c0764f0`). Ngoài hai leaf ⇒ `false`.
+/// Biên bằng `checked_add`: cộng tràn không được "wrap" thành `true`.
 const fn bar_in_mapped_leaf(assign: u64, size: u64) -> bool {
-    let rel = match assign.checked_sub(PCI_MMIO_WINDOW_BASE) {
+    bar_in_window_leaf(assign, size, PCI_MMIO_WINDOW_BASE)
+}
+
+/// **`KT-682`** — cùng phép kiểm nhưng theo **cửa sổ runtime** truyền vào
+/// (MMIO64 từ DTB ở đường thật; hằng `PCI_MMIO_WINDOW_BASE` ở test host cũ).
+const fn bar_in_window_leaf(assign: u64, size: u64, window_base: u64) -> bool {
+    let rel = match assign.checked_sub(window_base) {
         Some(rel) => rel,
         None => return false,
     };
@@ -499,9 +498,40 @@ const fn bar_in_mapped_leaf(assign: u64, size: u64) -> bool {
     }
 }
 
+/// **`KT-682` P0-1** — `true` ⇔ BAR nằm gọn trong leaf 0/1 của **cửa sổ theo
+/// loại BAR** (MMIO64 cho `Memory64`, MMIO32 cho `Memory32`); I/O ⇒ `false`.
+fn bar_in_mapped_window_rt(kind: BarKind, assign: u64, size: u64) -> bool {
+    let (win_base, win_bytes) = match kind {
+        BarKind::Memory64 => (
+            crate::pci::pci_mmio64_window_base(),
+            crate::pci::pci_mmio64_window_bytes(),
+        ),
+        BarKind::Memory32 => (
+            crate::platcfg::pci_mmio_base(),
+            crate::platcfg::pci_mmio_bytes(),
+        ),
+        BarKind::Io => return false,
+    };
+    if win_base == 0 || win_bytes == 0 {
+        return false;
+    }
+    bar_in_window_leaf(assign, size, win_base)
+        && crate::iommu_bar::bar_fits_window(assign, size, win_base, win_bytes)
+}
+
 /// Probe + gán BAR + đọc capability của một thiết bị virtio; `Err(IommuError::Bar)` fail-closed.
-fn probe_virtio(cfg: &mut Ecam, assign: u64) -> Result<(u64, VirtioCaps), IommuError> {
+///
+/// **`KT-682` P0-1** — base chọn **theo loại BAR đã đo** (`pick_base`): 64→MMIO64
+/// runtime, 32→MMIO32 runtime, `Io` ⇒ `Err(Bar)` **trước khi ghi**; `assigned+size`
+/// phải trọn cửa sổ đã chọn bằng `checked_add` — không cắt cụt im lặng.
+fn probe_virtio(
+    cfg: &mut Ecam,
+    pick_base: fn(BarKind) -> Option<u64>,
+) -> Result<(u64, VirtioCaps), IommuError> {
     let (index, kind, size) = choose_bar(cfg).ok_or(IommuError::Bar)?;
+    if kind == BarKind::Io {
+        return Err(IommuError::Bar);
+    }
     if size < 0x1000 {
         return Err(IommuError::Bar);
     }
@@ -509,10 +539,10 @@ fn probe_virtio(cfg: &mut Ecam, assign: u64) -> Result<(u64, VirtioCaps), IommuE
     if !caps_fit(&caps, size) {
         return Err(IommuError::Bar);
     }
-    // **`KT-456b`** — BAR phải nằm gọn trong leaf 0 **hoặc** leaf 1 của cửa sổ MMIO PCIe đã map
-    // (xem [`bar_in_mapped_leaf`]); ngoài hai leaf ⇒ fail-closed `Bar`, không ghi BAR ra ngoài
-    // vùng đã map.
-    if !bar_in_mapped_leaf(assign, size) {
+    let assign = pick_base(kind).ok_or(IommuError::Bar)?;
+    // **`KT-456b`/`KT-682`** — BAR phải nằm gọn trong leaf 0/1 đã map **và** trọn
+    // trong cửa sổ theo loại BAR; ngoài ⇒ fail-closed `Bar` (không ghi BAR).
+    if !bar_in_mapped_window_rt(kind, assign, size) {
         return Err(IommuError::Bar);
     }
     if !assign_bar(cfg, index, kind, assign) || !enable_command(cfg) {
@@ -599,7 +629,7 @@ pub fn init() -> Result<IommuReport, IommuError> {
     let mut cfg =
         find_device(VIRTIO_PCI_VENDOR, VIRTIO_IOMMU_PCI_DEVICE).ok_or(IommuError::NoDevice)?;
     let bdf = u16::from(cfg.bus) << 8 | u16::from(cfg.dev) << 3 | u16::from(cfg.func);
-    let (bar, caps) = probe_virtio(&mut cfg, IOMMU_BAR_BASE)?;
+    let (bar, caps) = probe_virtio(&mut cfg, crate::iommu_bar::iommu_bar_base_rt)?;
     let common = bar + u64::from(caps.common.offset);
     let notify = bar + u64::from(caps.notify.offset);
     let device_cfg = bar + u64::from(caps.device.offset);
@@ -1247,7 +1277,8 @@ pub fn rng_init(iova_ring: u64, iova_data: u64, domain: u32) -> Result<u16, RngE
         .or_else(|| find_device(VIRTIO_PCI_VENDOR, 0x1044))
         .ok_or(RngError::NoDevice)?;
     let bdf = u16::from(cfg.bus) << 8 | u16::from(cfg.dev) << 3 | u16::from(cfg.func);
-    let (bar, caps) = probe_virtio(&mut cfg, RNG_BAR_BASE).map_err(|_| RngError::Bar)?;
+    let (bar, caps) =
+        probe_virtio(&mut cfg, crate::iommu_bar::rng_bar_base_rt).map_err(|_| RngError::Bar)?;
     let common = bar + u64::from(caps.common.offset);
     let notify = bar + u64::from(caps.notify.offset);
     let _device_cfg = bar + u64::from(caps.device.offset);

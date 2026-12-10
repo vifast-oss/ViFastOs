@@ -297,6 +297,44 @@ pub fn pci_mmio64_from_dtb() -> bool {
     PCI_FB.load(Ordering::Acquire) & 2 == 0
 }
 
+/// **`KT-682`** — cửa sổ MMIO64 **dùng được để map/gán BAR**: chỉ khi đọc từ DTB
+/// (`source=dtb`) và qua [`validate_mmio64_window`] (tràn / căn 2 MiB / không
+/// chồng RAM / không chồng MMIO32). Thiếu/hỏng `ranges` ⇒ `false` (nguồn hằng
+/// dự phòng kèm cảnh báo `source=const`) ⇒ mọi gán BAR 64-bit fail-closed có
+/// tên ở `pci_wire::discover` (`assign64-nowindow`), không map im lặng.
+pub fn pci_mmio64_window_ok() -> bool {
+    if !pci_mmio64_from_dtb() {
+        return false;
+    }
+    let ram = [(ram_base(), ram_bytes())];
+    let mmio32 = Some((pci_mmio_base(), pci_mmio_bytes()));
+    vifast_plat_common::bootinfo::validate_mmio64_window(
+        pci_mmio64_base(),
+        pci_mmio64_bytes(),
+        &ram,
+        mmio32,
+    )
+    .is_ok()
+}
+
+/// **`KT-682`** — mã lý do cửa sổ MMIO64 không dùng được (`""` ⇔ dùng được);
+/// dùng cho dòng chứng minh tại điểm map/gán thật và cho panic có tên ở MMU.
+pub fn pci_mmio64_block_reason() -> &'static str {
+    if !pci_mmio64_from_dtb() {
+        return "mmio64-source-const";
+    }
+    let ram = [(ram_base(), ram_bytes())];
+    match vifast_plat_common::bootinfo::validate_mmio64_window(
+        pci_mmio64_base(),
+        pci_mmio64_bytes(),
+        &ram,
+        Some((pci_mmio_base(), pci_mmio_bytes())),
+    ) {
+        Ok(()) => "",
+        Err(e) => e.name(),
+    }
+}
+
 /// Tên trạng thái parse `ranges` (`no-node`/`no-ranges`/`parsed`/`invalid`).
 pub fn pci_status_name() -> &'static str {
     match PCI_STATUS.load(Ordering::Acquire) {

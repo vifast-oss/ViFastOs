@@ -31,7 +31,7 @@
 
 use vifast_core::{ObjId, ObjType, SlotRef};
 use vifast_plat_common::PlatformWriter;
-use vifast_plat_riscv64::pci::{self, BAR_ASSIGN_BASE_NET};
+use vifast_plat_riscv64::pci::{self};
 use vifast_plat_riscv64::pci::{PciError, VirtioKind};
 use vifast_plat_riscv64::trap::TrapFrame;
 use vifast_plat_riscv64::user::{self, Stop};
@@ -108,8 +108,10 @@ pub const RAM_PA_BASE: u64 = 0x81C0_0000;
 pub const DEV_ARENA_BASE: u64 = 0x8130_0000;
 /// Cỡ arena `pci_mmio` (4 KiB — `Untyped` cần **một** trang byte; `Frame` chỉ tiêu cửa sổ PA nhãn).
 pub const DEV_ARENA_BYTES: u32 = 4096;
-/// Cửa sổ **PA nhãn** của `pci_mmio` — đúng leaf BAR mà `pci::init_for(VirtioKind::Net)` gán.
-pub const DEV_PA_BASE: u64 = BAR_ASSIGN_BASE_NET;
+/// **KT-682** — PA nhãn runtime của `pci_mmio` (đúng leaf BAR `init_for(Net)` gán).
+pub fn dev_pa_base() -> u64 {
+    pci::runtime_bar_base(VirtioKind::Net)
+}
 
 /// Lỗi mở mạng của ảnh sản phẩm — tách "không có thiết bị" khỏi "có thiết bị nhưng hỏng".
 ///
@@ -230,7 +232,7 @@ pub fn build(
     m.put_cap(cnode, PCI_ECAM_SLOT, ecam)
         .expect("KT-421c: cap pci_ecam");
     let dev = m
-        .add_vm_untyped(DEV_ARENA_BASE, DEV_ARENA_BYTES, DEV_PA_BASE)
+        .add_vm_untyped(DEV_ARENA_BASE, DEV_ARENA_BYTES, dev_pa_base())
         .expect("KT-421c: add_vm_untyped pci_mmio (khe 5, leaf BAR net)");
     m.put_cap(cnode, PCI_MMIO_SLOT, dev)
         .expect("KT-421c: cap pci_mmio");
@@ -361,7 +363,7 @@ pub fn boot(
         let _ = writeln!(
             w,
             "# product net: u-mode rig ram_untyped=8MiB dev_pa=0x{:x} ecam=0x{:x} tcb={}",
-            DEV_PA_BASE,
+            dev_pa_base(),
             vifast_plat_riscv64::pci::ECAM_BASE,
             net_rig.tcb_obj
         );
