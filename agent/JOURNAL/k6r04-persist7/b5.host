@@ -1,0 +1,4 @@
+# host: boot=5 get path=/p1.txt rc=0 bytes=20 value=alpha-one-append-two want=alpha-one-append-two match=1
+# host: boot=5 get path=/p2.txt rc=0 bytes=5 value=bravo want=bravo match=1
+# host: boot=5 get path=/p3.txt rc=0 bytes=11 value=delta-three want=delta-three match=1
+# host: boot=5 fsck rc=0 clean=1 bytes=0
