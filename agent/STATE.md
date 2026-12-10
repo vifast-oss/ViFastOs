@@ -8,28 +8,28 @@ Khối dưới là **nguồn trạng thái hiện tại duy nhất**: lead và s
 Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đổi định dạng hai dòng mốc.
 
 ```
-=== KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-11 01:35 JST / 16:35 UTC (Agent 0 D2-344: batch 2 PASS — KT-685/691/693; T2 90/90 @97a4eb86; mở batch KT-690/K6R-05/KT-689) ===
+=== KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-11 02:25 JST / 17:25 UTC (Agent 0 D2-345: batch 3 PASS — KT-690/696; KT-695 BLOCKED vì G6 đỏ thật; T2 91/91 @3bd25f44; mở batch 4 KT-688/KT-689) ===
 > **Quy ước giờ (Lead, 2026-12-01)**: mọi mốc trong `STATE.md`/`BLOCKED.md`/`JOURNAL/**` của Lead dùng **JST (UTC+9)**.
 > `QUEUE.md`/`DECISIONS.md` của Agent 0 vẫn ghi **UTC**; đối chiếu **JST = UTC + 9**. Log máy giữ **UTC**.
-HEAD          : **`97a4eb86`** — **T2 PASS 90/90 bước, wall 1437,7 s, RC=0** (`@97a4eb86`, log `/tmp/t2-run5.log`); QUEUE **501/501 `DONE`**.
+HEAD          : **`3bd25f44`** — **T2 PASS 91/91 bước, wall 1433,1 s, RC=0** (`@3bd25f44`, log `/tmp/t2-run7.log`); QUEUE **505** (503 DONE, 1 BLOCKED `KT-695`, 1 READY `KT-697`).
 PUSH          : `origin/main` đồng bộ sau commit sổ này.
-KẾ HOẠCH      : Batch 2 xong: **`KT-685`** (35 tổ hợp kbin + 13 plat, vá 55 warning), **`KT-691`** (siết MMIO64, hết panic),
-                **`KT-693`**=K6R-03 (bảng bằng chứng K6 22 mã + checker, bước 96). Kế: **`KT-690`** (ma trận kiểm máy-đọc),
-                **`K6R-05`** (23 marker riscv64), **`KT-689`** (artifact pin) → hợp nhất + T2; rồi **`K6R-04`** (persist bảy pha);
-                `KT-694` (BarKind) để sau. Bàn giao trước **09:50 JST 2026-12-11**.
-CỔNG          : **T2 PASS 90/90 `@97a4eb86`**; **Mức D-Core PASS 3/3 `@b1d23b55`** (L1-full 1419 s + Miri 1794 s +
-                mutants 3417 s, 41/41 KILLED). `ktest 9/9` boot sạch, `product-riscv64` 76/76, `ktest-iommu` 4/4,
-                `run-aarch64` 40/40, `run-x86_64` 47/47, K6 rules `ok=5 fail=0`.
-KIẾN TRÚC     : (1) **5 tầng + Lõi Kép + Bố cục gốc phẳng**: `StaticStore` **181.424 B** (Mission) + `UntypedStore`;
-                `v2/` = 0 tệp, **0 GitHub Actions**. (2) **`D2-342`** ma trận kiểm theo phạm vi. (3) **`D2-343`** đính chính
-                phong bì General **913.408 B/124 KiB**, dep thừa thật `vifast-abi`, `-A` vô hiệu với lint Cargo.
-                (4) **`D2-344`** batch 2: clippy phủ đủ, MMIO64 fail-closed có tên (hết panic), K6 **KHÔNG ĐẠT trên HEAD**
-                có máy kiểm; bảng chi tiết ở `agent/JOURNAL/K6-EVIDENCE-CURRENT.md`.
-TASK          : **501 task** — **DONE (501 task)** / **0 READY** / **0 BLOCKED** / **0 REVIEW**.
-ĐANG CHẠY    : không slot dev nào (batch kế mở sau commit sổ); máy đo **nhả khoá** sau T2.
-MÁY (sim)     : `Machine<StaticStore, TestObserver>` **181.424 B** (dư **3.408 B** dưới trần `KT-312`); `Machine<UntypedStore>`
-                **703.944 B**, trần **768 KiB**, headroom **126.976 B = 124 KiB**; `vifast-core` **310 test** PASS.
-CHẠY NẶNG     : đã chạy **Mức D-Core** trên `@b1d23b55`; lượt soak mới bị dừng theo yêu cầu người dùng (không tính bằng chứng).
-                Trong thấp điểm còn lại: T2 các batch + (nếu kịp) **Mức D-Core** trên cây chốt trước 09:50 JST; không soak lại cùng fingerprint.
+KẾ HOẠCH      : Batch 3 xong: **`KT-690`** (scope-matrix máy-đọc, bước 97), **`KT-696`**=K6R-04 (persist bảy pha, chưa nối T2).
+                **`KT-695`**=K6R-05 **BLOCKED**: quét thật 23 marker trên ảnh riscv64 **ĐỎ 9/23** (ELF U-mode nhúng + chẩn đoán kernel),
+                **không** nới định nghĩa; **`KT-697`** (APPROVED) mở để tách mã kiểm thử/ELF chẩn đoán khỏi ảnh.
+                Batch 4: **`KT-688`** (baseline parity có máy kiểm), **`KT-689`** (máy kiểm danh tính `# build:`/P20) → T2.
+                Sau đó: **Mức D-Core** trên cây chốt + **soak 4 profile** (nếu kịp), rồi bàn giao trước **09:50 JST**.
+CỔNG          : **T2 PASS 91/91 `@3bd25f44`**; **Mức D-Core PASS 3/3 `@b1d23b55`** (L1-full 1419 s + Miri 1794 s + mutants 3417 s,
+                41/41 KILLED) — **chưa phủ** mã `KT-685/691` (fingerprint đổi), sẽ chạy lại trên cây chốt.
+                `ktest 9/9` boot sạch, `product-riscv64` 76/76, `ktest-iommu` 4/4, `run-aarch64` 40/40, `run-x86_64` 47/47.
+KIẾN TRÚC     : (1) **5 tầng + Lõi Kép + bố cục phẳng**; `StaticStore` **181.424 B** (dư **3.408 B**), `UntypedStore` **703.944 B**,
+                headroom **126.976 B = 124 KiB**; `v2/` = 0 tệp, 0 GitHub Actions. (2) `D2-342` ma trận kiểm theo phạm vi.
+                (3) `D2-343` đính chính phong bì/dep/`-A`. (4) `D2-344` batch 2 (clippy đủ, MMIO64 hết panic, K6 bảng bằng chứng).
+                (5) `D2-345` batch 3: scope-matrix máy-đọc, persist bảy pha, **G6 KHÔNG** vì ảnh chứa harness thật.
+TASK          : **505 task** — **DONE (503 task)** / **1 BLOCKED** / **1 READY** / **0 REVIEW**.
+ĐANG CHẠY    : không slot dev (batch 4 mở sau commit sổ); máy đo nhả khoá sau T2.
+MÁY (sim)     : `Machine<StaticStore, TestObserver>` **181.424 B**; `Machine<UntypedStore>` **703.944 B** ≤ **768 KiB**;
+                `vifast-core` **310 test** PASS.
+CHẠY NẶNG     : đã có Mức D-Core `@b1d23b55`; **cần chạy lại** trên cây chốt (mã kernel đổi từ KT-691), rồi **soak 4 profile**
+                cho ảnh mới; không chạy lại cùng fingerprint chỉ để tăng số lần PASS.
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===
 ```

@@ -1069,3 +1069,23 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
      dòng `E1_`), đã sửa bằng cách chuyển bảng sang JOURNAL + gọn report — **không** nới luật.
   5. **Batch kế**: `KT-690` (ma trận kiểm máy-đọc), `K6R-05` (23 marker riscv64), `KT-689` (artifact
      pin); sau đó `K6R-04` (persist bảy pha). Bàn giao trước `09:50 JST` ngày 2026-12-11.
+- **D2-345** **Agent 0 — Batch 3: ma trận kiểm máy-đọc, persist bảy pha; K6R-05 phát hiện G6 đỏ (không nới định nghĩa); T2 PASS 91/91** (2026-12-11 02:20 JST):
+  1. **`KT-690`** (`bcfc3d22`): `bin/lib/scope-matrix.sh` hiện thực **9 hàng** của `D2-342`
+     (`--list` TSV, `--scope`, `--selftest` 11 ca) + `docs/guides/scope-matrix.md`; nối **bước 97**
+     (`CHECK_STEPS_EXPECTED` **55**). Đây là bản máy-đọc của ma trận, **không** thay T2.
+  2. **`KT-696` (K6R-04)** (`73359aed`): `persist-umode.sh` thêm chế độ **bảy pha** (8 boot QEMU,
+     kiểm host `vifast-fsutil get` + fsck độc lập sau mỗi boot); chạy thật **PASS toàn bộ TAP**;
+     mặc định (không cờ) **không hồi quy**; `--red-selftest` từ chối 12 đột biến. **Chưa** nối
+     `--phases` vào T1/T2 (ngân sách cổng) — nợ có tên, không giấu.
+  3. **`KT-695` (K6R-05)** (**BLOCKED**): runner riscv64 nay dùng **một nguồn** 23 tiền tố D2-08
+     (thay vì 4) + ca âm; quét thật trên ảnh sản phẩm **ĐỎ 9/23** — tiền tố harness từ **ELF U-mode
+     nhúng** (`TAP version`, `ok …`) và **chẩn đoán kernel** (`# smp:`, `# pci:`, `# mmu:`…);
+     aarch64 sạch. Runner **không** được hợp nhất (sẽ làm T2 đỏ); bằng chứng giữ trong
+     `agent/JOURNAL/k6r05-*`. **Quyết định**: giữ nguyên 23 tiền tố, **không** nới định nghĩa để
+     xanh; `G6` = **KHÔNG**; mở **`KT-697`** (đã APPROVED) để tách mã kiểm thử/ELF chẩn đoán khỏi
+     ảnh sản phẩm hoặc định nghĩa lớp quét đúng ý định D2-08, kèm ca chứng minh.
+  4. **T2 trên cây hợp nhất**: **PASS 91/91 bước**, wall **1433,1 s**, RC=0, `@3bd25f44`, cây sạch
+     (log `/tmp/t2-run7.log`). Hai lượt T2 trước đỏ **đúng** ở luật số (report mới có số ngoài khối
+     `scope=`) — sửa bằng chuyển số sang JOURNAL/gọn report, **không** nới luật.
+  5. **Batch 4** (sau sổ này): `KT-688` (baseline parity có máy kiểm), `KT-689` (máy kiểm danh tính
+     `# build:`/P20); `KT-697` để sau khi có thiết kế tách ELF. Bàn giao trước **09:50 JST**.
