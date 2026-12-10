@@ -1,0 +1,22 @@
+# soak-aarch64 KT-265 — 2026-12-10T21:11:17Z
+# qemu 11.1.3 (sàn 9.2, D2-72 Q2)
+# cấu hình: -M virt,gic-version=3 -cpu cortex-a72 -m 128M -nographic -smp 4 -no-reboot; KHÔNG icount (D2-74 c)
+# N=1000 lanes=3 timeout=20s/boot; p=3/1000 (0,3 %) ⇒ n ≥ 3/p = 1000 (D2-24)
+# git HEAD=44900a2d7aaf7057c5a6908a189569e5203f3773 dirty-kernel-paths=0
+# infra before: qemu_total=0 qemu_ppid1=0 qemu_own=0 qemu_foreign=0 qemu_foreign_allow=0 qemu_foreign_allowed=0 loadavg_1m=6.12 loadavg_5m=4.20 loadavg_15m=3.57 ncpu=12 boot_done=0 verdict=OK
+# measure-lock: dùng khoá của tiến trình cha pid=60873 (uỷ quyền qua V2_MEASURE_LOCK_DELEGATED_BY) — nhãn="nightly --all (L1-full + Miri + đột biến + soak; N=1000/1000/600/600; runs=3; profile=mặc định (4 bước KT-348, trước KT-347b))"
+# build ảnh SẢN PHẨM aarch64 (aarch64-unknown-none, release, KHÔNG feature)
+# image=aarch64-product path=/Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261210-191831-44900a2d/soak-aarch64/vifast-kbin-aarch64-product file=110104 arch=aarch64(e_machine=183) data+bss=4776 budget=262144 label_budget=65536 stack=0 guard=0 smp_stacks=557056 bootpt=0 bootstacks=0 corespace=8320 user=0 trap_stack=0 syscall_stack=0 hart_stacks=0 noload=557056
+# sections-seen: .text=18068 .text.vectors=2116 .el0=0 .rodata=3280 .data=4776 .bss=0 .corespace=8320 .smp_stacks=557056 
+# data+bss-sections: .data=4776 .bss=0 
+# build ảnh KTEST aarch64 (aarch64-unknown-none, release, --features ktest)
+# image=aarch64-ktest path=/Users/mps/dvchd/ViFastOs/kernel/target/aarch64-unknown-none/release/vifast-kbin-aarch64 file=626656 arch=aarch64(e_machine=183) data+bss=67756 budget=262144 label_budget=262144 stack=0 guard=0 smp_stacks=557056 bootpt=0 bootstacks=0 corespace=189744 user=0 trap_stack=0 syscall_stack=0 hart_stacks=0 noload=557056
+# sections-seen: .text=232720 .text.vectors=2184 .el0=292 .rodata=180168 .data=5756 .bss=62000 .corespace=189744 .smp_stacks=557056 
+# data+bss-sections: .data=5756 .bss=62000 
+# image=product ktest-strings=0
+# image=product bytes=626656 sha256=f7ca3e39c6b510eea6945babaabec23405dcc0e75357cccf3d98ea315148c6f4
+# BUILD_ID (D2-80) = build=749f7e75828aadcf text=232720
+# dns server: local=0.0.0.0:53 answer=192.0.2.123 ttl=3600 mutation=none dylib=/Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261210-191831-44900a2d/soak-aarch64/kt406-dns-interpose.dylib kind=dylib var=DYLD_INSERT_LIBRARIES
+# log: /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261210-191831-44900a2d/soak-aarch64/run-20261211-061128-24020/boot-<i>.log (mỗi boot một tệp; kết quả: /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261210-191831-44900a2d/soak-aarch64/run-20261211-061128-24020/results.txt)
+# probe (D2-80): boot MỘT lần để đọc dòng '# conf image:' + chấm mọi bất biến của một boot sạch
+# soak-aarch64.sh: TỪ CHỐI ĐO — probe boot không thoát/chưa chạy sạch (rc=126, pid=24677, log=/Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261210-191831-44900a2d/soak-aarch64/kt265-probe.log)
