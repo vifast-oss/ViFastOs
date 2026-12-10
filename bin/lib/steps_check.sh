@@ -427,3 +427,13 @@ step_nightly_evidence() {
 # fail-closed nếu ai xoá dòng/xoá tệp bằng chứng hoặc ghi trạng thái lạ. Làn E.
 step_k6_evidence() { step_py "$V2_ROOT/tools/check-k6-evidence.py" --selftest &&
     step_py "$V2_ROOT/tools/check-k6-evidence.py" --root "$REPO_ROOT"; }
+
+# **`KT-690` (`D2-342`)** — ma trận kiểm theo phạm vi (`bin/lib/scope-matrix.sh`) là **nguồn**
+# máy đọc được của `D2-342`: đúng chín hàng, lệnh không rỗng, binary tham chiếu có thật. Bước này
+# chạy `--selftest` (11 ca, 0 QEMU/0 cargo — không chạy lệnh nặng) rồi `--list` để phát hiện bảng
+# hỏng/thay đổi âm thầm. Không thêm miễn trừ `E_ORPHAN`: `check-selftest-wiring.py` đòi lời gọi
+# thật trong cổng. Làn E (chỉ đọc).
+step_scope_matrix() {
+    bash "$V2_ROOT/bin/lib/scope-matrix.sh" --selftest || return 1
+    bash "$V2_ROOT/bin/lib/scope-matrix.sh" --list >/dev/null
+}

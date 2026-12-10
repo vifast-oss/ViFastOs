@@ -105,6 +105,10 @@ do_check() {
     # **`K6R-03`/`KT-693` (`D2-344`)** — bảng bằng chứng K6 trên cây hiện tại phải đủ 22 mã + path
     # có thật; fail-closed khi thiếu/xoá dòng. Làn E (chỉ đọc, 0 QEMU).
     lane_step E 96 "bằng chứng K6 hiện tại (K6R-03, fail-closed)" step_k6_evidence
+    # **`KT-690` (`D2-342`)** — ma trận kiểm theo phạm vi máy đọc được (`bin/lib/scope-matrix.sh`):
+    # chín hàng của `D2-342`, lệnh không rỗng, binary tham chiếu có thật, API `--scope` lạ ⇒ exit 2.
+    # Làn E (chỉ đọc; `--selftest` không chạy cargo/QEMU/test).
+    lane_step E 97 "ma trận kiểm theo phạm vi (KT-690, D2-342)" step_scope_matrix
     # **KT-333a** — chốt số bước `check` (fail-closed): bỏ/thêm một dòng `lane_step` mà không cập
     # nhật `CHECK_STEPS_EXPECTED` ⇒ ĐỎ ngay, không chạy bước nào (AGENTS §6.1, D2-235(5)).
     if [ "$(lane_count)" -ne "$CHECK_STEPS_EXPECTED" ]; then
@@ -115,8 +119,12 @@ do_check() {
     # Bước 72 là **bước của `check`** nhưng mang id sau dải 1..40 (dải này đã đầy, id 41..71
     # thuộc `gate --fast`). Không nới `max` lên 72: như trên, việc đó sẽ kéo bước 51 vào lượt
     # đếm của `check`. Đếm riêng bằng `lane_failed`.
+    #
+    # **KT-690** — bổ sung **95/96** vào tổng đếm: hai bước này được nối ở KT-692/KT-693 nhưng
+    # thiếu trong dòng cộng, nên chúng đỏ mà `check` vẫn PASS. Đây là **siết** đếm (fail-closed),
+    # không đổi phép kiểm nào; thêm **97** cùng lúc.
     fails="$(lane_fails 40)"
-    fails=$((fails + $(lane_failed 72) + $(lane_failed 73) + $(lane_failed 74) + $(lane_failed 75) + $(lane_failed 78) + $(lane_failed 80) + $(lane_failed 81) + $(lane_failed 82) + $(lane_failed 83) + $(lane_failed 84) + $(lane_failed 85) + $(lane_failed 86) + $(lane_failed 93)))
+    fails=$((fails + $(lane_failed 72) + $(lane_failed 73) + $(lane_failed 74) + $(lane_failed 75) + $(lane_failed 78) + $(lane_failed 80) + $(lane_failed 81) + $(lane_failed 82) + $(lane_failed 83) + $(lane_failed 84) + $(lane_failed 85) + $(lane_failed 86) + $(lane_failed 93) + $(lane_failed 95) + $(lane_failed 96) + $(lane_failed 97)))
     if [ "$fails" -ne 0 ]; then
         echo "v2 check: $fails bước FAIL" >&2
         return 1
