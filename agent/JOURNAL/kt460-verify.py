@@ -42,6 +42,7 @@ Mã kết thúc: 0 = mọi khẳng định xanh; 1 = có khẳng định đỏ;
 """
 
 import contextlib
+import hashlib
 import io
 import re
 import sys
@@ -319,6 +320,42 @@ MUTATIONS = [
 ]
 
 
+FENCE_OPEN = b"```text scope="
+
+
+def integrity_errors(raw):
+    """Kiểm ``sha256=``/``lines=`` ở header so với khối fence (byte-for-byte).
+
+    Trả list mã lỗi (rỗng ⇔ khớp). Không có header ⇒ coi là log rời, bỏ qua ([]).
+    """
+    lines = raw.split(b"\n")
+    sha = n = None
+    for ln in lines[:80]:
+        if ln.startswith(b"sha256="):
+            sha = ln[len(b"sha256="):].decode("ascii", "replace").strip()
+        elif ln.startswith(b"lines="):
+            try:
+                n = int(ln[len(b"lines="):])
+            except ValueError:
+                n = None
+    if sha is None and n is None:
+        return []
+    start = None
+    for i, ln in enumerate(lines):
+        if ln.startswith(FENCE_OPEN):
+            start = i + 1
+            continue
+        if start is not None and ln == b"```":
+            block = b"\n".join(lines[start:i]) + b"\n"
+            errs = []
+            if sha is None or hashlib.sha256(block).hexdigest() != sha:
+                errs.append("header sha256")
+            if n is None or (i - start) != n:
+                errs.append("header lines")
+            return errs
+    return ["fence"]
+
+
 def _run_capture(lines, source_name):
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
@@ -340,6 +377,29 @@ def self_test():
         reason_ok = f"FAIL {expect}" in out
         print(f"# mutation {label} rc={rc} reason_ok={reason_ok}")
         ok = ok and rc == 1 and reason_ok
+    # integrity: sha256/lines ở header phải khớp khối fence (KT-683 vá P1-2/P2-10).
+    def _ev(sha_hex, nlines, body):
+        return (b"head=" + b"0" * 40 + b"\nsha256=" + sha_hex.encode()
+                + b"\nlines=" + str(nlines).encode() + b"\n\n```text scope=x\n"
+                + body + b"```\n")
+
+    body = ("\n".join(SYNTHETIC) + "\n").encode()
+    good = _ev(hashlib.sha256(body).hexdigest(), len(SYNTHETIC), body)
+    bad_sha = _ev("0" * 64, len(SYNTHETIC), body)
+    bad_lines = _ev(hashlib.sha256(body).hexdigest(), len(SYNTHETIC) + 1, body)
+    bad_body = _ev(hashlib.sha256(body).hexdigest(), len(SYNTHETIC),
+                   body.replace(b"frames_before=61", b"frames_before=62", 1))
+    for label, raw, expect_err in (
+        ("integrity-intact", good, []),
+        ("integrity-sha", bad_sha, ["header sha256"]),
+        ("integrity-lines", bad_lines, ["header lines"]),
+        ("integrity-body", bad_body, ["header sha256"]),
+    ):
+        got = integrity_errors(raw)
+        good_case = got == expect_err
+        ok = ok and good_case
+        print(f"# self-test {label}: errors={got} expect={expect_err} "
+              f"-> {'OK' if good_case else 'FAIL'}")
     print(f"# kt460-verify --self-test summary {'PASS' if ok else 'FAIL'}")
     return 0 if ok else 1
 
@@ -352,11 +412,17 @@ def main(argv):
         return 2
     path = argv[1]
     try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            lines = fh.read().splitlines()
+        raw = open(path, "rb").read()
+        lines = raw.decode("utf-8", "replace").splitlines()
     except OSError as exc:
         print(f"kt460-verify: cannot read {path}: {exc}", file=sys.stderr)
         return 2
+    errs = integrity_errors(raw)
+    if errs:
+        for e in errs:
+            print(f"FAIL {e}")
+        print(f"# kt460-verify: summary FAIL integrity={','.join(errs)}")
+        return 1
     return verify_lines(lines, path)
 
 

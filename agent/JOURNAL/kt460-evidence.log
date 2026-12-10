@@ -1,20 +1,21 @@
-# KT-683 (D2-340, nợ bằng chứng audit P2-8) — bằng chứng boot ipc2c x86_64, đo lại trên cây KT-678.
-HEAD=295bdc8b59c03b6712f1042a4028dd7472f8c3e2
-dirty=0 (tracked) — # build: algo=kt134-v6 inputs=f9d4b248b7e1d3ee dirty=0
-Lệnh: CARGO_TARGET_DIR=/Users/mps/dvchd/ViFastOs/target-task/slot-4 KT257_LOGDIR=<worktree>/.kt683-logdir bash test/boot/run-x86_64.sh
-Mốc: 2026-12-10 12:12:23 JST boot start — 12:16:04 JST runner end (rc=0, 47/47; nguồn .kt683-logdir/boot-1.log sha256 a8accbf1e1c50085da478efcab507ee7eaf216185e083024046855d51868fbff, 292 dòng)
-Khoá: NIGHTLY_RC=0 (nightly --all 10/10 PASS, nhả 12:12 JST) — QEMU mở tuần tự 1 tiến trình sau khi khoá nhả.
-Kiểm độc lập: python3.12 agent/JOURNAL/kt460-verify.py <tệp này> → rc=0 (38 PASS, xem mục 3).
+# KT-683 (D2-340) — bằng chứng boot ipc2c x86_64, đo lại trên cây hợp nhất (KT-680..683 + 2 vá hồi quy).
+head=b99e6fb10e2fa8ad1d121f5488dde57674794372
+dirty=0 (tracked) — # build: algo=kt134-v6 inputs=fdbf356216bc3c8c dirty=0
+sha256=c25b0f0cfbf9a85f61628330bc61f6351bb7d8327b84c3d735bae02bba72b548
+lines=292
+Lệnh: KT257_LOGDIR=/tmp/kt683-log bash test/boot/run-x86_64.sh
+Mốc: 2026-12-10 14:12:43 +0900 → 14:16:29 +0900 (rc=0; 47/47)
+Nguồn: /tmp/kt683-log/boot-1.log — bản sao **nguyên byte** trong fence dưới; sha256/lines ở trên là của chính khối fence.
+Kiểm độc lập: python3.12 agent/JOURNAL/kt460-verify.py <tệp này> → kiểm sha256/lines + 38 khẳng định nội dung.
 
-## 1. Log boot nguyên văn (.kt683-logdir/boot-1.log, sha256 a8accbf1…, chưa sửa 1 ký tự)
+## 1. Log boot nguyên văn
 
 ```text scope=agent/JOURNAL/kt460-evidence.log
 c[?7l[2J[0mSeaBIOS (version rel-1.17.0-0-gb52ca86e094d-prebuilt.qemu.org)
 
 
 iPXE (http://ipxe.org) 00:02.0 CA00 PCI2.10 PnP PMM+06FD1AF0+06F31AF0 CA00
-Press Ctrl-B to configure iPXE (PCI 00:02.0)...
-                                                                               
+Press Ctrl-B to configure iPXE (PCI 00:02.0)...                                                                               
 
 
 Booting from ROM..
@@ -27,8 +28,8 @@ TAP version 13
 # bootinfo: harts=0,1,2,3 timebase=none
 # bootinfo: plic=none gic=none gic_cpu=none apic=0xfee00000 uart=ns16550@0x3f8 ecam=0xb0000000
 # bootinfo: acpi=yes pm1a=0x604
-# conf image: build=7b25c25a8fc08595 text=266240
-# build: algo=kt134-v6 inputs=f9d4b248b7e1d3ee dirty=0
+# conf image: build=9642498efc03fe3b text=266240
+# build: algo=kt134-v6 inputs=fdbf356216bc3c8c dirty=0
 # viFastOs x86_64: long mode cr0=0x0000000080010011 cr4=0x0000000000000020 cr3=0x0000000000253000 efer=0x0000000000000d00 lma=1
 # viFastOs x86_64: boot eax=0x00000000 ebx=0x00001580 pvh_magic=0x336ec578 pvh_ok=1
 # smep/smap: cpuid_smep=0 cpuid_smap=0 smep=0 smap=0 cr4=0x0000000000000020 hardened=1
@@ -54,12 +55,12 @@ ok 7 - exc: unknown
 ok 8 - apic: lapic id
 # apic: ioapic id=0 ver=0x20 entries=24
 ok 9 - apic: ioapic
-# timer: lapic count0=985000 count1=972000 runs=1 ioapic_route=1 div_ok=1 nominal_hz=100 pit=0x2e88->0x2cfe
+# timer: lapic count0=958000 count1=925000 runs=1 ioapic_route=1 div_ok=1 nominal_hz=100 pit=0x2e7d->0x29ce
 # timer: lapic-window lvt_masked=1 masked_before_unmask=1 dest_bsp=1 order=dest_first
-# timer: hz=43 ticks=22 window_pit=607924
-# timer: watchdog vector=0x32 armed=1 wakes=27 masked_after=1 pit_dead=0 ok=1
+# timer: hz=35 ticks=18 window_pit=611221
+# timer: watchdog vector=0x32 armed=1 wakes=19 masked_after=1 pit_dead=0 ok=1
 ok 10 - timer: ticks
-# timer: eoi=22 ticks=22 spurious=0
+# timer: eoi=18 ticks=18 spurious=0
 ok 11 - timer: eoi
 # viFastOs x86_64: exc count=5 last_vec=254
 # irq: arch=x86_64 lapic_id=0 svr=0x1ff ioapic_entries=24 vector=0x24 redir_ok=1 line_ok=1 masked=1 unmasked=1 claimed=1 drains=1 msi_supported=1 msi_probe=18 ok=1
@@ -145,8 +146,8 @@ ok 40 - shell: wait + kill via procsrv ep::PROC, victim suspended by kernel
 # elfprobe: EL0 up
 # elfprobe: clock ok
 # umode: exec exit code=0 nr=14
-# umode: exec entry=0x70400000 bytes=8528 segs=2 clock=23665000 ok=1
-# umode: exec probe cr3=0x22e000 pages=2 stack_top=0x70600000 stack=0x705ff000+4096 syscalls=5 puts=2 clock1=23602000 clock2=23665000 exit=0 exit_seen=1 bad_entry=0 user_cs=1 tcb=25 state=Inactive neg_magic=2 neg_machine=20 neg_empty=1
+# umode: exec entry=0x70400000 bytes=8528 segs=2 clock=30279000 ok=1
+# umode: exec probe cr3=0x22e000 pages=2 stack_top=0x70600000 stack=0x705ff000+4096 syscalls=5 puts=2 clock1=30095000 clock2=30279000 exit=0 exit_seen=1 bad_entry=0 user_cs=1 tcb=25 state=Inactive neg_magic=2 neg_machine=20 neg_empty=1
 ok 44 - umode: elf exec (DebugPutStr+Clock+Exit)
 # umode: ramdisk table entries=2 names=hello,hi hello_bytes=8528 hi_bytes=8520 hello_pages=3 hi_pages=3 frames_used=59 frames_total=80 frames_left=21 ranges_max=8 ok=1
 # run2b: setup tasks=2 run_tcb=37 core_tcb=25 distinct=1 cs_slots=8 tcb=8 sc=2 frames_before=59 frames_after=61 frames_added=2 frames_total=80 cr3=0x253000 map_calls=0 ok=1
@@ -158,7 +159,7 @@ shellpath> run hello
 # elfprobe: EL0 up
 # elfprobe: clock ok
 # umode: ramdisk exit name=hello code=0 nr=14
-# umode: ramdisk run name=hello bytes=8528 pages=3 entry=0x70400000 exit=0 puts=2 clock1=29018000 clock2=29039000 tcb=37 state=Inactive frames_left=21 ok=1
+# umode: ramdisk run name=hello bytes=8528 pages=3 entry=0x70400000 exit=0 puts=2 clock1=44932000 clock2=44988000 tcb=37 state=Inactive frames_left=21 ok=1
 # sched: pick task=run tcb=37 state=Pending frames_left=19
 shellpath> run nosuch
 # umode: ramdisk run name=nosuch ok=0 err=NoSuchProgram
@@ -169,7 +170,7 @@ shellpath> run hi
 # hi: EL0 up
 # hi: clock ok
 # umode: ramdisk exit name=hi code=0 nr=14
-# umode: ramdisk run name=hi bytes=8520 pages=3 entry=0x70800000 exit=0 puts=2 clock1=31467000 clock2=31477000 tcb=37 state=Inactive frames_left=21 ok=1
+# umode: ramdisk run name=hi bytes=8520 pages=3 entry=0x70800000 exit=0 puts=2 clock1=51919000 clock2=51943000 tcb=37 state=Inactive frames_left=21 ok=1
 # sched: pick task=run tcb=37 state=Pending frames_left=19
 # umode: ramdisk summary runs=2 neg=1 table=1 chain=1 frames_left=21
 ok 45 - umode: ramdisk run
@@ -216,38 +217,38 @@ ok 47 - umode: ipc2c 2 procs cr3 + call/recv/reply
 ok 15 - pci: ecam
 # smp: arena pa=0x176000 bytes=557056 expect=557056 layout=Ok(()) ok=1
 # smp: trampoline base=0x8000 bytes=4096 src=0x140000 magic=0x00000000534d5032 ok=1
-# smp: boot block pml4=0x253000 stack=0x198000 hart=1 entry=0x124c8c idt=0x16bd60/0xfff cr0=0x80010013 cr4=0x620 efer=0x900 lapic=0xfee00000 bsp_id=0 dest=1
+# smp: boot block pml4=0x253000 stack=0x198000 hart=1 entry=0x124078 idt=0x16bd60/0xfff cr0=0x80010013 cr4=0x620 efer=0x900 lapic=0xfee00000 bsp_id=0 dest=1
 # smp: icr init dest=1 low=0xc500 high=0x01000000 sipi vector=0x08 low=0x0608
 # smp: hart=1 online
 # smp: hart=1 lapic id=1 base=0xfee00000 svr=0x1ff tpr=0 sp=0x197eb0 slot=1 stack=0x188000-0x198000
 # smp: hart=1 tss base=0x16d180 tr=0x28 type=0x8b ist1=0x258000 rsp0=0x198000
-# smp: cpu_on hart=1 online=1 waited_us=2047 lapic_id=1 sp=0x197eb0 slot=Some(1) init_ok=1 sipi_ok=1/1
+# smp: cpu_on hart=1 online=1 waited_us=6041 lapic_id=1 sp=0x197eb0 slot=Some(1) init_ok=1 sipi_ok=1/1
 # smp: icr init dest=2 low=0xc500 high=0x02000000 sipi vector=0x08 low=0x0608
 # smp: hart=2 online
 # smp: hart=2 lapic id=2 base=0xfee00000 svr=0x1ff tpr=0 sp=0x1a8eb0 slot=2 stack=0x199000-0x1a9000
 # smp: hart=2 tss base=0x16d1e8 tr=0x28 type=0x8b ist1=0x259000 rsp0=0x1a9000
-# smp: cpu_on hart=2 online=1 waited_us=621 lapic_id=2 sp=0x1a8eb0 slot=Some(2) init_ok=1 sipi_ok=1/1
+# smp: cpu_on hart=2 online=1 waited_us=1886 lapic_id=2 sp=0x1a8eb0 slot=Some(2) init_ok=1 sipi_ok=1/1
 # smp: icr init dest=3 low=0xc500 high=0x03000000 sipi vector=0x08 low=0x0608
 # smp: hart=3 online
 # smp: hart=3 lapic id=3 base=0xfee00000 svr=0x1ff tpr=0 sp=0x1b9eb0 slot=3 stack=0x1aa000-0x1ba000
 # smp: hart=3 tss base=0x16d250 tr=0x28 type=0x8b ist1=0x25a000 rsp0=0x1ba000
-# smp: cpu_on hart=3 online=1 waited_us=681 lapic_id=3 sp=0x1b9eb0 slot=Some(3) init_ok=1 sipi_ok=1/1
+# smp: cpu_on hart=3 online=1 waited_us=2311 lapic_id=3 sp=0x1b9eb0 slot=Some(3) init_ok=1 sipi_ok=1/1
 # smp: online mask=0xf expect=0xf harts=4 booted=3 slots=[Some(0), Some(1), Some(2), Some(3)]
 ok 16 - smp: 4 harts online
 # smp: tss bases=[0x16d118, 0x16d180, 0x16d1e8, 0x16d250] ist1=[0x257000, 0x258000, 0x259000, 0x25a000] distinct=Ok(()) ist1_distinct=Ok(()) tr=0x28 type=0x8b ok=1
 ok 17 - smp: tss per-hart
 # smp: ipi send dest=1 vector=0x30 low=0x4030 high=0x01000000
 # smp: ipi recv=1 intid=0x30
-# smp: ipi sent=1 count=1 waited_us=199 ok=1
+# smp: ipi sent=1 count=1 waited_us=642 ok=1
 ok 18 - smp: ipi delivered
 # smp: hart=1 alive
-# smp: report hart=1 done=1 waited_us=7381 alive=1
+# smp: report hart=1 done=1 waited_us=11315 alive=1
 # smp: hart=2 alive
-# smp: report hart=2 done=1 waited_us=55609 alive=1
+# smp: report hart=2 done=1 waited_us=52278 alive=1
 # smp: hart=3 alive
-# smp: report hart=3 done=1 waited_us=29536 alive=1
+# smp: report hart=3 done=1 waited_us=41056 alive=1
 # smp: hart=0 alive
-# smp: online mask=0xf alive=0xf expect=0xf harts=4 ap_ticks=11 waited_online_us=3349 waited_alive_us=92526
+# smp: online mask=0xf alive=0xf expect=0xf harts=4 ap_ticks=9 waited_online_us=10238 waited_alive_us=104649
 ok 19 - smp: all harts report
 # sched: tcb=t4 hart=0 prio=3 state=Running n=1
 # sched: tcb=t4 hart=0 prio=3 state=Running n=2
@@ -303,604 +304,3 @@ ok 42 - core smp sleep migrate
 # viFastOs x86_64: boot ok
 # viFastOs x86_64: halt
 ```
-
-## 2. Mutation-test script (log tổng hợp, KHÔNG phải bằng chứng QEMU)
-
-# 47/47 kiểm sạch (boot=1, tests=47, exc=6)
-```text scope=agent/JOURNAL/kt460-evidence.log
-# kt460-verify --self-test (synthetic lines, NOT QEMU evidence)
-## synthetic intact -> expect PASS rc=0
-# kt460-verify: source=<synthetic-intact>
-# found done=1 neg_cap=2 switch=3 ok47=1 cr3_fail=0 not_ok=0
-# done fields: # ipc2c: done procs=2 tcb_a=47 tcb_b=48 cspace_a=46 cspace_b=57 cs_distinct=1 ep=49 reply=50 same_va=0x70100000 pa_a=0x215000 pa_b=0x21e000 pa_diff=1 cr3_a=0x214000 cr3_b=0x21d000 cr3_diff=1 switches=3 switch_min=3 cr3_read_ok=1 cap_ep=1 cap_xfer=1 ipc_call=1 ipc_reply=1 reply_mr0=43 exit_a=43 exit_b=0 neg_cap=1 neg_cap_code=1 neg_cap_slots=6,7 cr3_switch_ok=1 neg_cross=1 cross_cr2=0x701fd000 cross_cs=0x23 cross_hits=1 canary_intact=1 tcbs_live=2 cr4_before=0x100e0 cr4_after=0x100e0 smep_smap_kept=1 frames_before=61 frames_after=61 frames_total=128 ok=1
-PASS cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS pa_diff=1 (pa_a=0x215000 pa_b=0x21e000 pa_diff=1)
-PASS frames_before == frames_after (frames_before=61 frames_after=61)
-PASS cap_xfer=1 (cap_xfer=1)
-PASS neg cap exactly 2 (count=2)
-PASS slot_empty=1 (neg #1 slot=6) (slot_empty=1)
-PASS slot_empty=1 (neg #2 slot=7) (slot_empty=1)
-PASS neg_cap_slots match neg lines (done=6,7 lines=6,7)
-PASS neg_cap=1 (neg_cap=1)
-PASS neg slots distinct (slots=['6', '7'])
-PASS switch lines >= 3 (count=3)
-PASS done switches == switch lines (switches=3 lines=3)
-PASS switch #1 cr3_read == cr3_b (cr3_read=0x21d000 cr3_b=0x21d000)
-PASS switch #1 cr3 == cr3_b (cr3=0x21d000 cr3_b=0x21d000)
-PASS switch #1 cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS switch #1 cr3_b in done roots (switch=(0x214000,0x21d000) done=(0x214000,0x21d000))
-PASS switch #1 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #1 i sequential (i=1 expect=1)
-PASS switch #2 cr3_read == cr3_b (cr3_read=0x214000 cr3_b=0x214000)
-PASS switch #2 cr3 == cr3_b (cr3=0x214000 cr3_b=0x214000)
-PASS switch #2 cr3_a != cr3_b (cr3_a=0x21d000 cr3_b=0x214000)
-PASS switch #2 cr3_b in done roots (switch=(0x21d000,0x214000) done=(0x214000,0x21d000))
-PASS switch #2 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #2 i sequential (i=2 expect=2)
-PASS switch #3 cr3_read == cr3_b (cr3_read=0x21d000 cr3_b=0x21d000)
-PASS switch #3 cr3 == cr3_b (cr3=0x21d000 cr3_b=0x21d000)
-PASS switch #3 cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS switch #3 cr3_b in done roots (switch=(0x214000,0x21d000) done=(0x214000,0x21d000))
-PASS switch #3 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #3 i sequential (i=3 expect=3)
-PASS done ok=1 (ok=1)
-PASS done cr3_diff=1 (cr3_diff=1)
-PASS done switches>=3 (switches=3)
-PASS done cr3_switch_ok=1 (cr3_switch_ok=1)
-PASS done cr3_read_ok=1 (cr3_read_ok=1)
-PASS no cr3 fail line (count=0)
-PASS ok 47 exactly once (count=1)
-PASS no 'not ok' line (count=0)
-# kt460-verify: summary PASS (all assertions hold)
-# self-test intact rc=0
-## mutation cr3_a: done cr3_a=0x214000 -> 0x21d000 (=cr3_b) -> expect FAIL rc=1 reason 'cr3_a != cr3_b'
-# kt460-verify: source=<synthetic-mutated-cr3_a>
-# found done=1 neg_cap=2 switch=3 ok47=1 cr3_fail=0 not_ok=0
-# done fields: # ipc2c: done procs=2 tcb_a=47 tcb_b=48 cspace_a=46 cspace_b=57 cs_distinct=1 ep=49 reply=50 same_va=0x70100000 pa_a=0x215000 pa_b=0x21e000 pa_diff=1 cr3_a=0x21d000 cr3_b=0x21d000 cr3_diff=1 switches=3 switch_min=3 cr3_read_ok=1 cap_ep=1 cap_xfer=1 ipc_call=1 ipc_reply=1 reply_mr0=43 exit_a=43 exit_b=0 neg_cap=1 neg_cap_code=1 neg_cap_slots=6,7 cr3_switch_ok=1 neg_cross=1 cross_cr2=0x701fd000 cross_cs=0x23 cross_hits=1 canary_intact=1 tcbs_live=2 cr4_before=0x100e0 cr4_after=0x100e0 smep_smap_kept=1 frames_before=61 frames_after=61 frames_total=128 ok=1
-FAIL cr3_a != cr3_b (cr3_a=0x21d000 cr3_b=0x21d000)
-PASS pa_diff=1 (pa_a=0x215000 pa_b=0x21e000 pa_diff=1)
-PASS frames_before == frames_after (frames_before=61 frames_after=61)
-PASS cap_xfer=1 (cap_xfer=1)
-PASS neg cap exactly 2 (count=2)
-PASS slot_empty=1 (neg #1 slot=6) (slot_empty=1)
-PASS slot_empty=1 (neg #2 slot=7) (slot_empty=1)
-PASS neg_cap_slots match neg lines (done=6,7 lines=6,7)
-PASS neg_cap=1 (neg_cap=1)
-PASS neg slots distinct (slots=['6', '7'])
-PASS switch lines >= 3 (count=3)
-PASS done switches == switch lines (switches=3 lines=3)
-PASS switch #1 cr3_read == cr3_b (cr3_read=0x21d000 cr3_b=0x21d000)
-PASS switch #1 cr3 == cr3_b (cr3=0x21d000 cr3_b=0x21d000)
-PASS switch #1 cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-FAIL switch #1 cr3_b in done roots (switch=(0x214000,0x21d000) done=(0x21d000,0x21d000))
-PASS switch #1 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #1 i sequential (i=1 expect=1)
-PASS switch #2 cr3_read == cr3_b (cr3_read=0x214000 cr3_b=0x214000)
-PASS switch #2 cr3 == cr3_b (cr3=0x214000 cr3_b=0x214000)
-PASS switch #2 cr3_a != cr3_b (cr3_a=0x21d000 cr3_b=0x214000)
-FAIL switch #2 cr3_b in done roots (switch=(0x21d000,0x214000) done=(0x21d000,0x21d000))
-PASS switch #2 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #2 i sequential (i=2 expect=2)
-PASS switch #3 cr3_read == cr3_b (cr3_read=0x21d000 cr3_b=0x21d000)
-PASS switch #3 cr3 == cr3_b (cr3=0x21d000 cr3_b=0x21d000)
-PASS switch #3 cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-FAIL switch #3 cr3_b in done roots (switch=(0x214000,0x21d000) done=(0x21d000,0x21d000))
-PASS switch #3 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #3 i sequential (i=3 expect=3)
-PASS done ok=1 (ok=1)
-PASS done cr3_diff=1 (cr3_diff=1)
-PASS done switches>=3 (switches=3)
-PASS done cr3_switch_ok=1 (cr3_switch_ok=1)
-PASS done cr3_read_ok=1 (cr3_read_ok=1)
-PASS no cr3 fail line (count=0)
-PASS ok 47 exactly once (count=1)
-PASS no 'not ok' line (count=0)
-# kt460-verify: summary FAIL failures=4: cr3_a != cr3_b, switch #1 cr3_b in done roots, switch #2 cr3_b in done roots, switch #3 cr3_b in done roots
-# mutation cr3_a rc=1 reason_ok=True
-## mutation cr3_b: done cr3_b=0x21d000 -> 0x214000 (=cr3_a) -> expect FAIL rc=1 reason 'cr3_a != cr3_b'
-# kt460-verify: source=<synthetic-mutated-cr3_b>
-# found done=1 neg_cap=2 switch=3 ok47=1 cr3_fail=0 not_ok=0
-# done fields: # ipc2c: done procs=2 tcb_a=47 tcb_b=48 cspace_a=46 cspace_b=57 cs_distinct=1 ep=49 reply=50 same_va=0x70100000 pa_a=0x215000 pa_b=0x21e000 pa_diff=1 cr3_a=0x214000 cr3_b=0x214000 cr3_diff=1 switches=3 switch_min=3 cr3_read_ok=1 cap_ep=1 cap_xfer=1 ipc_call=1 ipc_reply=1 reply_mr0=43 exit_a=43 exit_b=0 neg_cap=1 neg_cap_code=1 neg_cap_slots=6,7 cr3_switch_ok=1 neg_cross=1 cross_cr2=0x701fd000 cross_cs=0x23 cross_hits=1 canary_intact=1 tcbs_live=2 cr4_before=0x100e0 cr4_after=0x100e0 smep_smap_kept=1 frames_before=61 frames_after=61 frames_total=128 ok=1
-FAIL cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x214000)
-PASS pa_diff=1 (pa_a=0x215000 pa_b=0x21e000 pa_diff=1)
-PASS frames_before == frames_after (frames_before=61 frames_after=61)
-PASS cap_xfer=1 (cap_xfer=1)
-PASS neg cap exactly 2 (count=2)
-PASS slot_empty=1 (neg #1 slot=6) (slot_empty=1)
-PASS slot_empty=1 (neg #2 slot=7) (slot_empty=1)
-PASS neg_cap_slots match neg lines (done=6,7 lines=6,7)
-PASS neg_cap=1 (neg_cap=1)
-PASS neg slots distinct (slots=['6', '7'])
-PASS switch lines >= 3 (count=3)
-PASS done switches == switch lines (switches=3 lines=3)
-PASS switch #1 cr3_read == cr3_b (cr3_read=0x21d000 cr3_b=0x21d000)
-PASS switch #1 cr3 == cr3_b (cr3=0x21d000 cr3_b=0x21d000)
-PASS switch #1 cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-FAIL switch #1 cr3_b in done roots (switch=(0x214000,0x21d000) done=(0x214000,0x214000))
-PASS switch #1 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #1 i sequential (i=1 expect=1)
-PASS switch #2 cr3_read == cr3_b (cr3_read=0x214000 cr3_b=0x214000)
-PASS switch #2 cr3 == cr3_b (cr3=0x214000 cr3_b=0x214000)
-PASS switch #2 cr3_a != cr3_b (cr3_a=0x21d000 cr3_b=0x214000)
-FAIL switch #2 cr3_b in done roots (switch=(0x21d000,0x214000) done=(0x214000,0x214000))
-PASS switch #2 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #2 i sequential (i=2 expect=2)
-PASS switch #3 cr3_read == cr3_b (cr3_read=0x21d000 cr3_b=0x21d000)
-PASS switch #3 cr3 == cr3_b (cr3=0x21d000 cr3_b=0x21d000)
-PASS switch #3 cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-FAIL switch #3 cr3_b in done roots (switch=(0x214000,0x21d000) done=(0x214000,0x214000))
-PASS switch #3 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #3 i sequential (i=3 expect=3)
-PASS done ok=1 (ok=1)
-PASS done cr3_diff=1 (cr3_diff=1)
-PASS done switches>=3 (switches=3)
-PASS done cr3_switch_ok=1 (cr3_switch_ok=1)
-PASS done cr3_read_ok=1 (cr3_read_ok=1)
-PASS no cr3 fail line (count=0)
-PASS ok 47 exactly once (count=1)
-PASS no 'not ok' line (count=0)
-# kt460-verify: summary FAIL failures=4: cr3_a != cr3_b, switch #1 cr3_b in done roots, switch #2 cr3_b in done roots, switch #3 cr3_b in done roots
-# mutation cr3_b rc=1 reason_ok=True
-## mutation cr3_read: switch#1 cr3_read=0x21d000 -> 0x214000 (!=cr3_b) -> expect FAIL rc=1 reason 'switch #1 cr3_read == cr3_b'
-# kt460-verify: source=<synthetic-mutated-cr3_read>
-# found done=1 neg_cap=2 switch=3 ok47=1 cr3_fail=0 not_ok=0
-# done fields: # ipc2c: done procs=2 tcb_a=47 tcb_b=48 cspace_a=46 cspace_b=57 cs_distinct=1 ep=49 reply=50 same_va=0x70100000 pa_a=0x215000 pa_b=0x21e000 pa_diff=1 cr3_a=0x214000 cr3_b=0x21d000 cr3_diff=1 switches=3 switch_min=3 cr3_read_ok=1 cap_ep=1 cap_xfer=1 ipc_call=1 ipc_reply=1 reply_mr0=43 exit_a=43 exit_b=0 neg_cap=1 neg_cap_code=1 neg_cap_slots=6,7 cr3_switch_ok=1 neg_cross=1 cross_cr2=0x701fd000 cross_cs=0x23 cross_hits=1 canary_intact=1 tcbs_live=2 cr4_before=0x100e0 cr4_after=0x100e0 smep_smap_kept=1 frames_before=61 frames_after=61 frames_total=128 ok=1
-PASS cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS pa_diff=1 (pa_a=0x215000 pa_b=0x21e000 pa_diff=1)
-PASS frames_before == frames_after (frames_before=61 frames_after=61)
-PASS cap_xfer=1 (cap_xfer=1)
-PASS neg cap exactly 2 (count=2)
-PASS slot_empty=1 (neg #1 slot=6) (slot_empty=1)
-PASS slot_empty=1 (neg #2 slot=7) (slot_empty=1)
-PASS neg_cap_slots match neg lines (done=6,7 lines=6,7)
-PASS neg_cap=1 (neg_cap=1)
-PASS neg slots distinct (slots=['6', '7'])
-PASS switch lines >= 3 (count=3)
-PASS done switches == switch lines (switches=3 lines=3)
-FAIL switch #1 cr3_read == cr3_b (cr3_read=0x214000 cr3_b=0x21d000)
-PASS switch #1 cr3 == cr3_b (cr3=0x21d000 cr3_b=0x21d000)
-PASS switch #1 cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS switch #1 cr3_b in done roots (switch=(0x214000,0x21d000) done=(0x214000,0x21d000))
-PASS switch #1 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #1 i sequential (i=1 expect=1)
-PASS switch #2 cr3_read == cr3_b (cr3_read=0x214000 cr3_b=0x214000)
-PASS switch #2 cr3 == cr3_b (cr3=0x214000 cr3_b=0x214000)
-PASS switch #2 cr3_a != cr3_b (cr3_a=0x21d000 cr3_b=0x214000)
-PASS switch #2 cr3_b in done roots (switch=(0x21d000,0x214000) done=(0x214000,0x21d000))
-PASS switch #2 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #2 i sequential (i=2 expect=2)
-PASS switch #3 cr3_read == cr3_b (cr3_read=0x21d000 cr3_b=0x21d000)
-PASS switch #3 cr3 == cr3_b (cr3=0x21d000 cr3_b=0x21d000)
-PASS switch #3 cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS switch #3 cr3_b in done roots (switch=(0x214000,0x21d000) done=(0x214000,0x21d000))
-PASS switch #3 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #3 i sequential (i=3 expect=3)
-PASS done ok=1 (ok=1)
-PASS done cr3_diff=1 (cr3_diff=1)
-PASS done switches>=3 (switches=3)
-PASS done cr3_switch_ok=1 (cr3_switch_ok=1)
-PASS done cr3_read_ok=1 (cr3_read_ok=1)
-PASS no cr3 fail line (count=0)
-PASS ok 47 exactly once (count=1)
-PASS no 'not ok' line (count=0)
-# kt460-verify: summary FAIL failures=1: switch #1 cr3_read == cr3_b
-# mutation cr3_read rc=1 reason_ok=True
-## mutation pa_a: done pa_a=0x215000 -> 0x21e000 (=pa_b) -> expect FAIL rc=1 reason 'pa_diff=1'
-# kt460-verify: source=<synthetic-mutated-pa_a>
-# found done=1 neg_cap=2 switch=3 ok47=1 cr3_fail=0 not_ok=0
-# done fields: # ipc2c: done procs=2 tcb_a=47 tcb_b=48 cspace_a=46 cspace_b=57 cs_distinct=1 ep=49 reply=50 same_va=0x70100000 pa_a=0x21e000 pa_b=0x21e000 pa_diff=1 cr3_a=0x214000 cr3_b=0x21d000 cr3_diff=1 switches=3 switch_min=3 cr3_read_ok=1 cap_ep=1 cap_xfer=1 ipc_call=1 ipc_reply=1 reply_mr0=43 exit_a=43 exit_b=0 neg_cap=1 neg_cap_code=1 neg_cap_slots=6,7 cr3_switch_ok=1 neg_cross=1 cross_cr2=0x701fd000 cross_cs=0x23 cross_hits=1 canary_intact=1 tcbs_live=2 cr4_before=0x100e0 cr4_after=0x100e0 smep_smap_kept=1 frames_before=61 frames_after=61 frames_total=128 ok=1
-PASS cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-FAIL pa_diff=1 (pa_a=0x21e000 pa_b=0x21e000 pa_diff=1)
-PASS frames_before == frames_after (frames_before=61 frames_after=61)
-PASS cap_xfer=1 (cap_xfer=1)
-PASS neg cap exactly 2 (count=2)
-PASS slot_empty=1 (neg #1 slot=6) (slot_empty=1)
-PASS slot_empty=1 (neg #2 slot=7) (slot_empty=1)
-PASS neg_cap_slots match neg lines (done=6,7 lines=6,7)
-PASS neg_cap=1 (neg_cap=1)
-PASS neg slots distinct (slots=['6', '7'])
-PASS switch lines >= 3 (count=3)
-PASS done switches == switch lines (switches=3 lines=3)
-PASS switch #1 cr3_read == cr3_b (cr3_read=0x21d000 cr3_b=0x21d000)
-PASS switch #1 cr3 == cr3_b (cr3=0x21d000 cr3_b=0x21d000)
-PASS switch #1 cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS switch #1 cr3_b in done roots (switch=(0x214000,0x21d000) done=(0x214000,0x21d000))
-PASS switch #1 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #1 i sequential (i=1 expect=1)
-PASS switch #2 cr3_read == cr3_b (cr3_read=0x214000 cr3_b=0x214000)
-PASS switch #2 cr3 == cr3_b (cr3=0x214000 cr3_b=0x214000)
-PASS switch #2 cr3_a != cr3_b (cr3_a=0x21d000 cr3_b=0x214000)
-PASS switch #2 cr3_b in done roots (switch=(0x21d000,0x214000) done=(0x214000,0x21d000))
-PASS switch #2 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #2 i sequential (i=2 expect=2)
-PASS switch #3 cr3_read == cr3_b (cr3_read=0x21d000 cr3_b=0x21d000)
-PASS switch #3 cr3 == cr3_b (cr3=0x21d000 cr3_b=0x21d000)
-PASS switch #3 cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS switch #3 cr3_b in done roots (switch=(0x214000,0x21d000) done=(0x214000,0x21d000))
-PASS switch #3 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #3 i sequential (i=3 expect=3)
-PASS done ok=1 (ok=1)
-PASS done cr3_diff=1 (cr3_diff=1)
-PASS done switches>=3 (switches=3)
-PASS done cr3_switch_ok=1 (cr3_switch_ok=1)
-PASS done cr3_read_ok=1 (cr3_read_ok=1)
-PASS no cr3 fail line (count=0)
-PASS ok 47 exactly once (count=1)
-PASS no 'not ok' line (count=0)
-# kt460-verify: summary FAIL failures=1: pa_diff=1
-# mutation pa_a rc=1 reason_ok=True
-## mutation pa_b: done pa_b=0x21e000 -> 0x215000 (=pa_a) -> expect FAIL rc=1 reason 'pa_diff=1'
-# kt460-verify: source=<synthetic-mutated-pa_b>
-# found done=1 neg_cap=2 switch=3 ok47=1 cr3_fail=0 not_ok=0
-# done fields: # ipc2c: done procs=2 tcb_a=47 tcb_b=48 cspace_a=46 cspace_b=57 cs_distinct=1 ep=49 reply=50 same_va=0x70100000 pa_a=0x215000 pa_b=0x215000 pa_diff=1 cr3_a=0x214000 cr3_b=0x21d000 cr3_diff=1 switches=3 switch_min=3 cr3_read_ok=1 cap_ep=1 cap_xfer=1 ipc_call=1 ipc_reply=1 reply_mr0=43 exit_a=43 exit_b=0 neg_cap=1 neg_cap_code=1 neg_cap_slots=6,7 cr3_switch_ok=1 neg_cross=1 cross_cr2=0x701fd000 cross_cs=0x23 cross_hits=1 canary_intact=1 tcbs_live=2 cr4_before=0x100e0 cr4_after=0x100e0 smep_smap_kept=1 frames_before=61 frames_after=61 frames_total=128 ok=1
-PASS cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-FAIL pa_diff=1 (pa_a=0x215000 pa_b=0x215000 pa_diff=1)
-PASS frames_before == frames_after (frames_before=61 frames_after=61)
-PASS cap_xfer=1 (cap_xfer=1)
-PASS neg cap exactly 2 (count=2)
-PASS slot_empty=1 (neg #1 slot=6) (slot_empty=1)
-PASS slot_empty=1 (neg #2 slot=7) (slot_empty=1)
-PASS neg_cap_slots match neg lines (done=6,7 lines=6,7)
-PASS neg_cap=1 (neg_cap=1)
-PASS neg slots distinct (slots=['6', '7'])
-PASS switch lines >= 3 (count=3)
-PASS done switches == switch lines (switches=3 lines=3)
-PASS switch #1 cr3_read == cr3_b (cr3_read=0x21d000 cr3_b=0x21d000)
-PASS switch #1 cr3 == cr3_b (cr3=0x21d000 cr3_b=0x21d000)
-PASS switch #1 cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS switch #1 cr3_b in done roots (switch=(0x214000,0x21d000) done=(0x214000,0x21d000))
-PASS switch #1 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #1 i sequential (i=1 expect=1)
-PASS switch #2 cr3_read == cr3_b (cr3_read=0x214000 cr3_b=0x214000)
-PASS switch #2 cr3 == cr3_b (cr3=0x214000 cr3_b=0x214000)
-PASS switch #2 cr3_a != cr3_b (cr3_a=0x21d000 cr3_b=0x214000)
-PASS switch #2 cr3_b in done roots (switch=(0x21d000,0x214000) done=(0x214000,0x21d000))
-PASS switch #2 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #2 i sequential (i=2 expect=2)
-PASS switch #3 cr3_read == cr3_b (cr3_read=0x21d000 cr3_b=0x21d000)
-PASS switch #3 cr3 == cr3_b (cr3=0x21d000 cr3_b=0x21d000)
-PASS switch #3 cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS switch #3 cr3_b in done roots (switch=(0x214000,0x21d000) done=(0x214000,0x21d000))
-PASS switch #3 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #3 i sequential (i=3 expect=3)
-PASS done ok=1 (ok=1)
-PASS done cr3_diff=1 (cr3_diff=1)
-PASS done switches>=3 (switches=3)
-PASS done cr3_switch_ok=1 (cr3_switch_ok=1)
-PASS done cr3_read_ok=1 (cr3_read_ok=1)
-PASS no cr3 fail line (count=0)
-PASS ok 47 exactly once (count=1)
-PASS no 'not ok' line (count=0)
-# kt460-verify: summary FAIL failures=1: pa_diff=1
-# mutation pa_b rc=1 reason_ok=True
-## mutation frames_before: done frames_before=61 -> 62 (!=frames_after) -> expect FAIL rc=1 reason 'frames_before == frames_after'
-# kt460-verify: source=<synthetic-mutated-frames_before>
-# found done=1 neg_cap=2 switch=3 ok47=1 cr3_fail=0 not_ok=0
-# done fields: # ipc2c: done procs=2 tcb_a=47 tcb_b=48 cspace_a=46 cspace_b=57 cs_distinct=1 ep=49 reply=50 same_va=0x70100000 pa_a=0x215000 pa_b=0x21e000 pa_diff=1 cr3_a=0x214000 cr3_b=0x21d000 cr3_diff=1 switches=3 switch_min=3 cr3_read_ok=1 cap_ep=1 cap_xfer=1 ipc_call=1 ipc_reply=1 reply_mr0=43 exit_a=43 exit_b=0 neg_cap=1 neg_cap_code=1 neg_cap_slots=6,7 cr3_switch_ok=1 neg_cross=1 cross_cr2=0x701fd000 cross_cs=0x23 cross_hits=1 canary_intact=1 tcbs_live=2 cr4_before=0x100e0 cr4_after=0x100e0 smep_smap_kept=1 frames_before=62 frames_after=61 frames_total=128 ok=1
-PASS cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS pa_diff=1 (pa_a=0x215000 pa_b=0x21e000 pa_diff=1)
-FAIL frames_before == frames_after (frames_before=62 frames_after=61)
-PASS cap_xfer=1 (cap_xfer=1)
-PASS neg cap exactly 2 (count=2)
-PASS slot_empty=1 (neg #1 slot=6) (slot_empty=1)
-PASS slot_empty=1 (neg #2 slot=7) (slot_empty=1)
-PASS neg_cap_slots match neg lines (done=6,7 lines=6,7)
-PASS neg_cap=1 (neg_cap=1)
-PASS neg slots distinct (slots=['6', '7'])
-PASS switch lines >= 3 (count=3)
-PASS done switches == switch lines (switches=3 lines=3)
-PASS switch #1 cr3_read == cr3_b (cr3_read=0x21d000 cr3_b=0x21d000)
-PASS switch #1 cr3 == cr3_b (cr3=0x21d000 cr3_b=0x21d000)
-PASS switch #1 cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS switch #1 cr3_b in done roots (switch=(0x214000,0x21d000) done=(0x214000,0x21d000))
-PASS switch #1 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #1 i sequential (i=1 expect=1)
-PASS switch #2 cr3_read == cr3_b (cr3_read=0x214000 cr3_b=0x214000)
-PASS switch #2 cr3 == cr3_b (cr3=0x214000 cr3_b=0x214000)
-PASS switch #2 cr3_a != cr3_b (cr3_a=0x21d000 cr3_b=0x214000)
-PASS switch #2 cr3_b in done roots (switch=(0x21d000,0x214000) done=(0x214000,0x21d000))
-PASS switch #2 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #2 i sequential (i=2 expect=2)
-PASS switch #3 cr3_read == cr3_b (cr3_read=0x21d000 cr3_b=0x21d000)
-PASS switch #3 cr3 == cr3_b (cr3=0x21d000 cr3_b=0x21d000)
-PASS switch #3 cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS switch #3 cr3_b in done roots (switch=(0x214000,0x21d000) done=(0x214000,0x21d000))
-PASS switch #3 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #3 i sequential (i=3 expect=3)
-PASS done ok=1 (ok=1)
-PASS done cr3_diff=1 (cr3_diff=1)
-PASS done switches>=3 (switches=3)
-PASS done cr3_switch_ok=1 (cr3_switch_ok=1)
-PASS done cr3_read_ok=1 (cr3_read_ok=1)
-PASS no cr3 fail line (count=0)
-PASS ok 47 exactly once (count=1)
-PASS no 'not ok' line (count=0)
-# kt460-verify: summary FAIL failures=1: frames_before == frames_after
-# mutation frames_before rc=1 reason_ok=True
-## mutation frames_after: done frames_after=61 -> 60 (!=frames_before) -> expect FAIL rc=1 reason 'frames_before == frames_after'
-# kt460-verify: source=<synthetic-mutated-frames_after>
-# found done=1 neg_cap=2 switch=3 ok47=1 cr3_fail=0 not_ok=0
-# done fields: # ipc2c: done procs=2 tcb_a=47 tcb_b=48 cspace_a=46 cspace_b=57 cs_distinct=1 ep=49 reply=50 same_va=0x70100000 pa_a=0x215000 pa_b=0x21e000 pa_diff=1 cr3_a=0x214000 cr3_b=0x21d000 cr3_diff=1 switches=3 switch_min=3 cr3_read_ok=1 cap_ep=1 cap_xfer=1 ipc_call=1 ipc_reply=1 reply_mr0=43 exit_a=43 exit_b=0 neg_cap=1 neg_cap_code=1 neg_cap_slots=6,7 cr3_switch_ok=1 neg_cross=1 cross_cr2=0x701fd000 cross_cs=0x23 cross_hits=1 canary_intact=1 tcbs_live=2 cr4_before=0x100e0 cr4_after=0x100e0 smep_smap_kept=1 frames_before=61 frames_after=60 frames_total=128 ok=1
-PASS cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS pa_diff=1 (pa_a=0x215000 pa_b=0x21e000 pa_diff=1)
-FAIL frames_before == frames_after (frames_before=61 frames_after=60)
-PASS cap_xfer=1 (cap_xfer=1)
-PASS neg cap exactly 2 (count=2)
-PASS slot_empty=1 (neg #1 slot=6) (slot_empty=1)
-PASS slot_empty=1 (neg #2 slot=7) (slot_empty=1)
-PASS neg_cap_slots match neg lines (done=6,7 lines=6,7)
-PASS neg_cap=1 (neg_cap=1)
-PASS neg slots distinct (slots=['6', '7'])
-PASS switch lines >= 3 (count=3)
-PASS done switches == switch lines (switches=3 lines=3)
-PASS switch #1 cr3_read == cr3_b (cr3_read=0x21d000 cr3_b=0x21d000)
-PASS switch #1 cr3 == cr3_b (cr3=0x21d000 cr3_b=0x21d000)
-PASS switch #1 cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS switch #1 cr3_b in done roots (switch=(0x214000,0x21d000) done=(0x214000,0x21d000))
-PASS switch #1 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #1 i sequential (i=1 expect=1)
-PASS switch #2 cr3_read == cr3_b (cr3_read=0x214000 cr3_b=0x214000)
-PASS switch #2 cr3 == cr3_b (cr3=0x214000 cr3_b=0x214000)
-PASS switch #2 cr3_a != cr3_b (cr3_a=0x21d000 cr3_b=0x214000)
-PASS switch #2 cr3_b in done roots (switch=(0x21d000,0x214000) done=(0x214000,0x21d000))
-PASS switch #2 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #2 i sequential (i=2 expect=2)
-PASS switch #3 cr3_read == cr3_b (cr3_read=0x21d000 cr3_b=0x21d000)
-PASS switch #3 cr3 == cr3_b (cr3=0x21d000 cr3_b=0x21d000)
-PASS switch #3 cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS switch #3 cr3_b in done roots (switch=(0x214000,0x21d000) done=(0x214000,0x21d000))
-PASS switch #3 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #3 i sequential (i=3 expect=3)
-PASS done ok=1 (ok=1)
-PASS done cr3_diff=1 (cr3_diff=1)
-PASS done switches>=3 (switches=3)
-PASS done cr3_switch_ok=1 (cr3_switch_ok=1)
-PASS done cr3_read_ok=1 (cr3_read_ok=1)
-PASS no cr3 fail line (count=0)
-PASS ok 47 exactly once (count=1)
-PASS no 'not ok' line (count=0)
-# kt460-verify: summary FAIL failures=1: frames_before == frames_after
-# mutation frames_after rc=1 reason_ok=True
-## mutation cap_xfer: done cap_xfer=1 -> 0 -> expect FAIL rc=1 reason 'cap_xfer=1'
-# kt460-verify: source=<synthetic-mutated-cap_xfer>
-# found done=1 neg_cap=2 switch=3 ok47=1 cr3_fail=0 not_ok=0
-# done fields: # ipc2c: done procs=2 tcb_a=47 tcb_b=48 cspace_a=46 cspace_b=57 cs_distinct=1 ep=49 reply=50 same_va=0x70100000 pa_a=0x215000 pa_b=0x21e000 pa_diff=1 cr3_a=0x214000 cr3_b=0x21d000 cr3_diff=1 switches=3 switch_min=3 cr3_read_ok=1 cap_ep=1 cap_xfer=0 ipc_call=1 ipc_reply=1 reply_mr0=43 exit_a=43 exit_b=0 neg_cap=1 neg_cap_code=1 neg_cap_slots=6,7 cr3_switch_ok=1 neg_cross=1 cross_cr2=0x701fd000 cross_cs=0x23 cross_hits=1 canary_intact=1 tcbs_live=2 cr4_before=0x100e0 cr4_after=0x100e0 smep_smap_kept=1 frames_before=61 frames_after=61 frames_total=128 ok=1
-PASS cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS pa_diff=1 (pa_a=0x215000 pa_b=0x21e000 pa_diff=1)
-PASS frames_before == frames_after (frames_before=61 frames_after=61)
-FAIL cap_xfer=1 (cap_xfer=0)
-PASS neg cap exactly 2 (count=2)
-PASS slot_empty=1 (neg #1 slot=6) (slot_empty=1)
-PASS slot_empty=1 (neg #2 slot=7) (slot_empty=1)
-PASS neg_cap_slots match neg lines (done=6,7 lines=6,7)
-PASS neg_cap=1 (neg_cap=1)
-PASS neg slots distinct (slots=['6', '7'])
-PASS switch lines >= 3 (count=3)
-PASS done switches == switch lines (switches=3 lines=3)
-PASS switch #1 cr3_read == cr3_b (cr3_read=0x21d000 cr3_b=0x21d000)
-PASS switch #1 cr3 == cr3_b (cr3=0x21d000 cr3_b=0x21d000)
-PASS switch #1 cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS switch #1 cr3_b in done roots (switch=(0x214000,0x21d000) done=(0x214000,0x21d000))
-PASS switch #1 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #1 i sequential (i=1 expect=1)
-PASS switch #2 cr3_read == cr3_b (cr3_read=0x214000 cr3_b=0x214000)
-PASS switch #2 cr3 == cr3_b (cr3=0x214000 cr3_b=0x214000)
-PASS switch #2 cr3_a != cr3_b (cr3_a=0x21d000 cr3_b=0x214000)
-PASS switch #2 cr3_b in done roots (switch=(0x21d000,0x214000) done=(0x214000,0x21d000))
-PASS switch #2 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #2 i sequential (i=2 expect=2)
-PASS switch #3 cr3_read == cr3_b (cr3_read=0x21d000 cr3_b=0x21d000)
-PASS switch #3 cr3 == cr3_b (cr3=0x21d000 cr3_b=0x21d000)
-PASS switch #3 cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS switch #3 cr3_b in done roots (switch=(0x214000,0x21d000) done=(0x214000,0x21d000))
-PASS switch #3 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #3 i sequential (i=3 expect=3)
-PASS done ok=1 (ok=1)
-PASS done cr3_diff=1 (cr3_diff=1)
-PASS done switches>=3 (switches=3)
-PASS done cr3_switch_ok=1 (cr3_switch_ok=1)
-PASS done cr3_read_ok=1 (cr3_read_ok=1)
-PASS no cr3 fail line (count=0)
-PASS ok 47 exactly once (count=1)
-PASS no 'not ok' line (count=0)
-# kt460-verify: summary FAIL failures=1: cap_xfer=1
-# mutation cap_xfer rc=1 reason_ok=True
-## mutation slot_empty: neg#1 slot_empty=1 -> 0 -> expect FAIL rc=1 reason 'slot_empty=1'
-# kt460-verify: source=<synthetic-mutated-slot_empty>
-# found done=1 neg_cap=2 switch=3 ok47=1 cr3_fail=0 not_ok=0
-# done fields: # ipc2c: done procs=2 tcb_a=47 tcb_b=48 cspace_a=46 cspace_b=57 cs_distinct=1 ep=49 reply=50 same_va=0x70100000 pa_a=0x215000 pa_b=0x21e000 pa_diff=1 cr3_a=0x214000 cr3_b=0x21d000 cr3_diff=1 switches=3 switch_min=3 cr3_read_ok=1 cap_ep=1 cap_xfer=1 ipc_call=1 ipc_reply=1 reply_mr0=43 exit_a=43 exit_b=0 neg_cap=1 neg_cap_code=1 neg_cap_slots=6,7 cr3_switch_ok=1 neg_cross=1 cross_cr2=0x701fd000 cross_cs=0x23 cross_hits=1 canary_intact=1 tcbs_live=2 cr4_before=0x100e0 cr4_after=0x100e0 smep_smap_kept=1 frames_before=61 frames_after=61 frames_total=128 ok=1
-PASS cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS pa_diff=1 (pa_a=0x215000 pa_b=0x21e000 pa_diff=1)
-PASS frames_before == frames_after (frames_before=61 frames_after=61)
-PASS cap_xfer=1 (cap_xfer=1)
-PASS neg cap exactly 2 (count=2)
-FAIL slot_empty=1 (neg #1 slot=6) (slot_empty=0)
-PASS slot_empty=1 (neg #2 slot=7) (slot_empty=1)
-PASS neg_cap_slots match neg lines (done=6,7 lines=6,7)
-PASS neg_cap=1 (neg_cap=1)
-PASS neg slots distinct (slots=['6', '7'])
-PASS switch lines >= 3 (count=3)
-PASS done switches == switch lines (switches=3 lines=3)
-PASS switch #1 cr3_read == cr3_b (cr3_read=0x21d000 cr3_b=0x21d000)
-PASS switch #1 cr3 == cr3_b (cr3=0x21d000 cr3_b=0x21d000)
-PASS switch #1 cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS switch #1 cr3_b in done roots (switch=(0x214000,0x21d000) done=(0x214000,0x21d000))
-PASS switch #1 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #1 i sequential (i=1 expect=1)
-PASS switch #2 cr3_read == cr3_b (cr3_read=0x214000 cr3_b=0x214000)
-PASS switch #2 cr3 == cr3_b (cr3=0x214000 cr3_b=0x214000)
-PASS switch #2 cr3_a != cr3_b (cr3_a=0x21d000 cr3_b=0x214000)
-PASS switch #2 cr3_b in done roots (switch=(0x21d000,0x214000) done=(0x214000,0x21d000))
-PASS switch #2 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #2 i sequential (i=2 expect=2)
-PASS switch #3 cr3_read == cr3_b (cr3_read=0x21d000 cr3_b=0x21d000)
-PASS switch #3 cr3 == cr3_b (cr3=0x21d000 cr3_b=0x21d000)
-PASS switch #3 cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS switch #3 cr3_b in done roots (switch=(0x214000,0x21d000) done=(0x214000,0x21d000))
-PASS switch #3 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #3 i sequential (i=3 expect=3)
-PASS done ok=1 (ok=1)
-PASS done cr3_diff=1 (cr3_diff=1)
-PASS done switches>=3 (switches=3)
-PASS done cr3_switch_ok=1 (cr3_switch_ok=1)
-PASS done cr3_read_ok=1 (cr3_read_ok=1)
-PASS no cr3 fail line (count=0)
-PASS ok 47 exactly once (count=1)
-PASS no 'not ok' line (count=0)
-# kt460-verify: summary FAIL failures=1: slot_empty=1 (neg #1 slot=6)
-# mutation slot_empty rc=1 reason_ok=True
-## mutation neg_cap_slots: done neg_cap_slots=6,7 -> 7,6 (đảo thứ tự) -> expect FAIL rc=1 reason 'neg_cap_slots match neg lines'
-# kt460-verify: source=<synthetic-mutated-neg_cap_slots>
-# found done=1 neg_cap=2 switch=3 ok47=1 cr3_fail=0 not_ok=0
-# done fields: # ipc2c: done procs=2 tcb_a=47 tcb_b=48 cspace_a=46 cspace_b=57 cs_distinct=1 ep=49 reply=50 same_va=0x70100000 pa_a=0x215000 pa_b=0x21e000 pa_diff=1 cr3_a=0x214000 cr3_b=0x21d000 cr3_diff=1 switches=3 switch_min=3 cr3_read_ok=1 cap_ep=1 cap_xfer=1 ipc_call=1 ipc_reply=1 reply_mr0=43 exit_a=43 exit_b=0 neg_cap=1 neg_cap_code=1 neg_cap_slots=7,6 cr3_switch_ok=1 neg_cross=1 cross_cr2=0x701fd000 cross_cs=0x23 cross_hits=1 canary_intact=1 tcbs_live=2 cr4_before=0x100e0 cr4_after=0x100e0 smep_smap_kept=1 frames_before=61 frames_after=61 frames_total=128 ok=1
-PASS cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS pa_diff=1 (pa_a=0x215000 pa_b=0x21e000 pa_diff=1)
-PASS frames_before == frames_after (frames_before=61 frames_after=61)
-PASS cap_xfer=1 (cap_xfer=1)
-PASS neg cap exactly 2 (count=2)
-PASS slot_empty=1 (neg #1 slot=6) (slot_empty=1)
-PASS slot_empty=1 (neg #2 slot=7) (slot_empty=1)
-FAIL neg_cap_slots match neg lines (done=7,6 lines=6,7)
-PASS neg_cap=1 (neg_cap=1)
-PASS neg slots distinct (slots=['6', '7'])
-PASS switch lines >= 3 (count=3)
-PASS done switches == switch lines (switches=3 lines=3)
-PASS switch #1 cr3_read == cr3_b (cr3_read=0x21d000 cr3_b=0x21d000)
-PASS switch #1 cr3 == cr3_b (cr3=0x21d000 cr3_b=0x21d000)
-PASS switch #1 cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS switch #1 cr3_b in done roots (switch=(0x214000,0x21d000) done=(0x214000,0x21d000))
-PASS switch #1 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #1 i sequential (i=1 expect=1)
-PASS switch #2 cr3_read == cr3_b (cr3_read=0x214000 cr3_b=0x214000)
-PASS switch #2 cr3 == cr3_b (cr3=0x214000 cr3_b=0x214000)
-PASS switch #2 cr3_a != cr3_b (cr3_a=0x21d000 cr3_b=0x214000)
-PASS switch #2 cr3_b in done roots (switch=(0x21d000,0x214000) done=(0x214000,0x21d000))
-PASS switch #2 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #2 i sequential (i=2 expect=2)
-PASS switch #3 cr3_read == cr3_b (cr3_read=0x21d000 cr3_b=0x21d000)
-PASS switch #3 cr3 == cr3_b (cr3=0x21d000 cr3_b=0x21d000)
-PASS switch #3 cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS switch #3 cr3_b in done roots (switch=(0x214000,0x21d000) done=(0x214000,0x21d000))
-PASS switch #3 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #3 i sequential (i=3 expect=3)
-PASS done ok=1 (ok=1)
-PASS done cr3_diff=1 (cr3_diff=1)
-PASS done switches>=3 (switches=3)
-PASS done cr3_switch_ok=1 (cr3_switch_ok=1)
-PASS done cr3_read_ok=1 (cr3_read_ok=1)
-PASS no cr3 fail line (count=0)
-PASS ok 47 exactly once (count=1)
-PASS no 'not ok' line (count=0)
-# kt460-verify: summary FAIL failures=1: neg_cap_slots match neg lines
-# mutation neg_cap_slots rc=1 reason_ok=True
-## mutation switches: done switches=3 -> 99 (!=3 dòng switch thật) -> expect FAIL rc=1 reason 'done switches == switch lines'
-# kt460-verify: source=<synthetic-mutated-switches>
-# found done=1 neg_cap=2 switch=3 ok47=1 cr3_fail=0 not_ok=0
-# done fields: # ipc2c: done procs=2 tcb_a=47 tcb_b=48 cspace_a=46 cspace_b=57 cs_distinct=1 ep=49 reply=50 same_va=0x70100000 pa_a=0x215000 pa_b=0x21e000 pa_diff=1 cr3_a=0x214000 cr3_b=0x21d000 cr3_diff=1 switches=99 switch_min=3 cr3_read_ok=1 cap_ep=1 cap_xfer=1 ipc_call=1 ipc_reply=1 reply_mr0=43 exit_a=43 exit_b=0 neg_cap=1 neg_cap_code=1 neg_cap_slots=6,7 cr3_switch_ok=1 neg_cross=1 cross_cr2=0x701fd000 cross_cs=0x23 cross_hits=1 canary_intact=1 tcbs_live=2 cr4_before=0x100e0 cr4_after=0x100e0 smep_smap_kept=1 frames_before=61 frames_after=61 frames_total=128 ok=1
-PASS cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS pa_diff=1 (pa_a=0x215000 pa_b=0x21e000 pa_diff=1)
-PASS frames_before == frames_after (frames_before=61 frames_after=61)
-PASS cap_xfer=1 (cap_xfer=1)
-PASS neg cap exactly 2 (count=2)
-PASS slot_empty=1 (neg #1 slot=6) (slot_empty=1)
-PASS slot_empty=1 (neg #2 slot=7) (slot_empty=1)
-PASS neg_cap_slots match neg lines (done=6,7 lines=6,7)
-PASS neg_cap=1 (neg_cap=1)
-PASS neg slots distinct (slots=['6', '7'])
-PASS switch lines >= 3 (count=3)
-FAIL done switches == switch lines (switches=99 lines=3)
-PASS switch #1 cr3_read == cr3_b (cr3_read=0x21d000 cr3_b=0x21d000)
-PASS switch #1 cr3 == cr3_b (cr3=0x21d000 cr3_b=0x21d000)
-PASS switch #1 cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS switch #1 cr3_b in done roots (switch=(0x214000,0x21d000) done=(0x214000,0x21d000))
-PASS switch #1 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #1 i sequential (i=1 expect=1)
-PASS switch #2 cr3_read == cr3_b (cr3_read=0x214000 cr3_b=0x214000)
-PASS switch #2 cr3 == cr3_b (cr3=0x214000 cr3_b=0x214000)
-PASS switch #2 cr3_a != cr3_b (cr3_a=0x21d000 cr3_b=0x214000)
-PASS switch #2 cr3_b in done roots (switch=(0x21d000,0x214000) done=(0x214000,0x21d000))
-PASS switch #2 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #2 i sequential (i=2 expect=2)
-PASS switch #3 cr3_read == cr3_b (cr3_read=0x21d000 cr3_b=0x21d000)
-PASS switch #3 cr3 == cr3_b (cr3=0x21d000 cr3_b=0x21d000)
-PASS switch #3 cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS switch #3 cr3_b in done roots (switch=(0x214000,0x21d000) done=(0x214000,0x21d000))
-PASS switch #3 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #3 i sequential (i=3 expect=3)
-PASS done ok=1 (ok=1)
-PASS done cr3_diff=1 (cr3_diff=1)
-PASS done switches>=3 (switches=99)
-PASS done cr3_switch_ok=1 (cr3_switch_ok=1)
-PASS done cr3_read_ok=1 (cr3_read_ok=1)
-PASS no cr3 fail line (count=0)
-PASS ok 47 exactly once (count=1)
-PASS no 'not ok' line (count=0)
-# kt460-verify: summary FAIL failures=1: done switches == switch lines
-# mutation switches rc=1 reason_ok=True
-# kt460-verify --self-test summary PASS
-```
-
-## 3. Script kiểm trên log thật (rc=0)
-
-```text scope=agent/JOURNAL/kt460-evidence.log
-# kt460-verify: source=agent/JOURNAL/kt460-evidence.log
-# found done=1 neg_cap=2 switch=3 ok47=1 cr3_fail=0 not_ok=0
-# done fields: # ipc2c: done procs=2 tcb_a=42 tcb_b=43 cspace_a=46 cspace_b=47 cs_distinct=1 ep=44 reply=45 same_va=0x70100000 pa_a=0x216000 pa_b=0x21f000 pa_diff=1 cr3_a=0x214000 cr3_b=0x21d000 cr3_diff=1 switches=3 switch_min=3 cr3_read_ok=1 cap_ep=1 cap_xfer=1 ipc_call=1 ipc_reply=1 reply_mr0=43 exit_a=43 exit_b=0 neg_cap=1 neg_cap_code=1 neg_cap_slots=6,7 cr3_switch_ok=1 neg_cross=1 cross_cr2=0x701fd000 cross_cs=0x23 cross_hits=1 canary_intact=1 tcbs_live=11 cr4_before=0x620 cr4_after=0x620 smep_smap_kept=1 frames_before=61 frames_after=61 frames_total=80 ok=1
-PASS cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS pa_diff=1 (pa_a=0x216000 pa_b=0x21f000 pa_diff=1)
-PASS frames_before == frames_after (frames_before=61 frames_after=61)
-PASS cap_xfer=1 (cap_xfer=1)
-PASS neg cap exactly 2 (count=2)
-PASS slot_empty=1 (neg #1 slot=6) (slot_empty=1)
-PASS slot_empty=1 (neg #2 slot=7) (slot_empty=1)
-PASS neg_cap_slots match neg lines (done=6,7 lines=6,7)
-PASS neg_cap=1 (neg_cap=1)
-PASS neg slots distinct (slots=['6', '7'])
-PASS switch lines >= 3 (count=3)
-PASS done switches == switch lines (switches=3 lines=3)
-PASS switch #1 cr3_read == cr3_b (cr3_read=0x21d000 cr3_b=0x21d000)
-PASS switch #1 cr3 == cr3_b (cr3=0x21d000 cr3_b=0x21d000)
-PASS switch #1 cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS switch #1 cr3_b in done roots (switch=(0x214000,0x21d000) done=(0x214000,0x21d000))
-PASS switch #1 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #1 i sequential (i=1 expect=1)
-PASS switch #2 cr3_read == cr3_b (cr3_read=0x214000 cr3_b=0x214000)
-PASS switch #2 cr3 == cr3_b (cr3=0x214000 cr3_b=0x214000)
-PASS switch #2 cr3_a != cr3_b (cr3_a=0x21d000 cr3_b=0x214000)
-PASS switch #2 cr3_b in done roots (switch=(0x21d000,0x214000) done=(0x214000,0x21d000))
-PASS switch #2 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #2 i sequential (i=2 expect=2)
-PASS switch #3 cr3_read == cr3_b (cr3_read=0x21d000 cr3_b=0x21d000)
-PASS switch #3 cr3 == cr3_b (cr3=0x21d000 cr3_b=0x21d000)
-PASS switch #3 cr3_a != cr3_b (cr3_a=0x214000 cr3_b=0x21d000)
-PASS switch #3 cr3_b in done roots (switch=(0x214000,0x21d000) done=(0x214000,0x21d000))
-PASS switch #3 cr3_diff=1 ok=1 (cr3_diff=1 ok=1)
-PASS switch #3 i sequential (i=3 expect=3)
-PASS done ok=1 (ok=1)
-PASS done cr3_diff=1 (cr3_diff=1)
-PASS done switches>=3 (switches=3)
-PASS done cr3_switch_ok=1 (cr3_switch_ok=1)
-PASS done cr3_read_ok=1 (cr3_read_ok=1)
-PASS no cr3 fail line (count=0)
-PASS ok 47 exactly once (count=1)
-PASS no 'not ok' line (count=0)
-# kt460-verify: summary PASS (all assertions hold)
-```
-
-## 4. tap-parity
-
-```text scope=agent/JOURNAL/kt460-evidence.log
-# tap-parity: soak==run==kbin (aarch64=39 x86_64=47)
-tap_parity_check rc=0
-```
-
-## 5. Đối chiếu số cũ (commit a6312799, KT-460 gốc) vs số mới (KT-678)
-
-- cr3_a: cũ 0x213000 → mới 0x214000 (KHÁC +0x1000 — nhờ bố cục ảnh sau KT-678)
-- cr3_b: cũ 0x21c000 → mới 0x21d000 (KHÁC +0x1000) — vẫn cr3_a != cr3_b [TK]
-- pa_a: cũ 0x215000 → mới 0x216000 (KHÁC); pa_b: cũ 0x21e000 → mới 0x21f000 (KHÁC); pa_diff=1 cả hai lượt
-- frames_before/after: cũ 61/61 → mới 61/61 (BẰNG); frames_total: cũ không ghi trong commit message (field đã có sẵn ở a6312799, 2 lần in) → mới 80
-- cap_xfer=1, slot_empty=1 (cả 2 ô 6,7): BẰNG — KT-678 in ô thật 6,7 + neg_cap_slots=6,7 (a6312799 in hằng slot)
-- switch/neg cap/done: xem mục 1 nguyên văn; switches=3 cả hai lượt.
-- Field chỉ có sau KT-678 (a6312799 không có): neg_cap_slots (done), cr3_switch_ok (done), cr3_a/cr3_b đọc từ phần cứng trên dòng switch (a6312799 dòng switch chỉ có cr3/cr3_read, không có cr3_a/cr3_b). cr3_read_ok đã có từ a6312799 → mới =1.
-- Chạy tap-parity theo lệnh brief KT-683 (`bash -c '. test/boot/lib/tap-parity.sh; tap_parity_check'`) → rc=0 (mục 4). Không có `tools/tap-parity.sh` trong cây (đã kiểm `ls tools/`: không tồn tại) nên không dùng đường đó.
