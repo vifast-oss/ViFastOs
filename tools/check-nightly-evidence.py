@@ -80,7 +80,7 @@ JOURNAL_REL = os.path.join("agent", "JOURNAL", "nightly")
 LEGACY_STEPLOG_CUTOFF = "2026-12-10T00:00:00Z"
 
 # Số ca tự kiểm — chốt fail-closed: thêm/bớt ca mà không sửa hằng ⇒ ĐỎ.
-SELFTEST_CASES_EXPECTED = 18
+SELFTEST_CASES_EXPECTED = 20
 
 # Thư mục rác **có tên** được bỏ qua (in tên ra, không im lặng). Chỉ những tên hạ tầng này;
 # mọi thư mục khác dưới `agent/JOURNAL/nightly/` đều phải là một lượt hợp lệ.
@@ -93,6 +93,14 @@ RE_TIME = re.compile(r"^# started=(\S+) ended=(\S+)$")
 RE_STEP = re.compile(r"^# step=(\S+) rc=(-?[0-9]+) wall_ms=([0-9]+) label=(.*) log=(\S+)$")
 RE_RESULT = re.compile(r"^# result=(PASS|FAIL)$")
 RE_FLAGS = re.compile(r"^# flags=(.*)$")
+# **KT-689 / K6R-04** — dòng **danh tính build** do `tools/nightly-report.py` phát (nợ P20). Dòng
+# này **tuỳ chọn**: mọi summary cũ (trước K6R-04) vẫn PASS y như trước. Ở đây chỉ cần nhận ra nó
+# là dòng hợp khuôn, **không** dòng lạ; việc phán xét danh tính (đúng/sai/`unknown`) thuộc
+# `tools/check-build-identity.py` (bước 99) — một luật, một chủ.
+RE_BUILD = re.compile(
+    r"^# build: algo=[0-9A-Za-z._-]+ inputs=(?:[0-9a-f]{16}|unknown) dirty=[01]"
+    r"(?: [A-Za-z_][A-Za-z0-9_]*=\S+)*$"
+)
 RE_STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
 MANIFEST_STEP_COLS = 7
@@ -147,6 +155,7 @@ def parse_summary(text: str) -> dict:
         "flags": None,
         "steps": [],
         "results": [],
+        "build": [],
     }
     for lineno, line in enumerate(text.splitlines(), 1):
         if not line:
@@ -187,6 +196,15 @@ def parse_summary(text: str) -> dict:
         m = RE_RESULT.match(line)
         if m:
             info["results"].append(m.group(1))
+            continue
+        m = RE_BUILD.match(line)
+        if m:
+            # Đúng **một** dòng danh tính; hai dòng (hoặc dòng sai khuôn) vẫn là `dòng lạ` ⇒
+            # `E_SUMMARY_SHAPE`, không im lặng bỏ qua.
+            if info["build"]:
+                info["bad_lines"].append((lineno, line))
+            else:
+                info["build"].append(line)
             continue
         info["bad_lines"].append((lineno, line))
     return info
@@ -580,6 +598,7 @@ def _write_run(
     log_blank: tuple[int, ...] = (),
     run_id: str | None = None,
     omit_result: bool = False,
+    build_line: str | None = None,
 ) -> Path:
     """Dựng một thư mục lượt trong fixture (tự kiểm) — **chỉ** dùng thư mục tạm."""
     d = journal / name
@@ -594,6 +613,8 @@ def _write_run(
         lines.append(
             f"# step={phase} rc={rc} wall_ms={1000 * i} label=mục thứ {i} của fixture log={log}"
         )
+    if build_line is not None:
+        lines.append(build_line)
     if not omit_result:
         lines.append(f"# result={result}")
     (d / "summary.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -823,6 +844,32 @@ def selftest() -> int:
         )
         rep = scan(j)
         record("(r) log chỉ toàn khoảng trắng ⇒ E_LOG_BLANK", rep.codes() == ["E_LOG_BLANK"], str(rep.codes()))
+
+        # (s) **K6R-04/KT-689** — summary MỚI có dòng `# build:` hợp khuôn ⇒ vẫn PASS (dòng này là
+        # phần bổ sung, không phá khuôn cũ) và lượt vẫn được tính là đủ bằng chứng.
+        j = base / "s" / "nightly"
+        j.mkdir(parents=True)
+        _write_run(
+            j, "nightly-20261210-001254-295bdc8b", phases=ten, rcs=[0] * 10, result="PASS",
+            started=post, build_line="# build: algo=kt134-v6 inputs=8e8542e83795ec09 dirty=0",
+        )
+        rep = scan(j)
+        record(
+            "(s) summary mới có `# build:` hợp khuôn ⇒ PASS",
+            rep.ok and rep.passed == 1,
+            f"{rep.codes()} {rep.msgs()}",
+        )
+
+        # (t) dòng `# build:` **sai khuôn** (inputs không phải 16 hex/không phải `unknown`) ⇒ ĐỎ
+        # `E_SUMMARY_SHAPE`: bước này không phán xét giá trị, nhưng không nhận dòng rác.
+        j = base / "t" / "nightly"
+        j.mkdir(parents=True)
+        _write_run(
+            j, "nightly-20261210-001254-295bdc8b", phases=ten, rcs=[0] * 10, result="PASS",
+            started=post, build_line="# build: algo=kt134-v6 inputs=nope dirty=0",
+        )
+        rep = scan(j)
+        record("(t) `# build:` sai khuôn ⇒ E_SUMMARY_SHAPE", rep.codes() == ["E_SUMMARY_SHAPE"], str(rep.codes()))
 
     if cases != SELFTEST_CASES_EXPECTED:
         print(

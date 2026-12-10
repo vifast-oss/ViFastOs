@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# KT-689 — allowlist cho `tools/check-build-identity.py`.
+#
+# MỖI DÒNG:  <đường-dẫn-chính-xác-tính-từ-gốc-repo>	<lý do>
+#
+# Chỉ dùng cho **bằng chứng lịch sử đã biết**, KHÔNG theo pattern: ký tự `*?[` trong
+# cột đường dẫn ⇒ ĐỎ `E_ALLOW_PATTERN`; mục không dùng tới chỉ cảnh báo (in ra).
+#
+# **Vì sao có 13 mục:** 12 `summary.log` `# result=PASS` + `agent/reports/STATUS.md` là
+# bằng chứng **đã commit trước** cổng này. Runner sinh chúng (`tools/nightly-report.py`)
+# chưa phát dòng `# build: algo=… inputs=… dirty=…` — nợ **K6R-04**. Thêm danh tính vào
+# tệp lịch sử bằng tay = làm giả bằng chứng, nên miễn trừ **có tên** ở đây thay vì sửa log.
+# Lượt nightly MỚI **không** có mục ở đây ⇒ ĐỎ `E_BUILD_MISSING` cho tới khi K6R-04 xong.
+#
+agent/JOURNAL/nightly/nightly-20261207-060733-68067e63/summary.log	bằng chứng lịch sử trước KT-689; nightly-report.py chưa phát dòng `# build:` (nợ K6R-04)
+agent/JOURNAL/nightly/nightly-20261207-092246-371992eb/summary.log	bằng chứng lịch sử trước KT-689; nightly-report.py chưa phát dòng `# build:` (nợ K6R-04)
+agent/JOURNAL/nightly/nightly-20261207-181147-9219a8bb/summary.log	bằng chứng lịch sử trước KT-689; nightly-report.py chưa phát dòng `# build:` (nợ K6R-04)
+agent/JOURNAL/nightly/nightly-20261208-034027-2967c6e3/summary.log	bằng chứng lịch sử trước KT-689; nightly-report.py chưa phát dòng `# build:` (nợ K6R-04)
+agent/JOURNAL/nightly/nightly-20261208-231130-cacd58f6/summary.log	bằng chứng lịch sử trước KT-689; nightly-report.py chưa phát dòng `# build:` (nợ K6R-04)
+agent/JOURNAL/nightly/nightly-20261209-010342-ddf0c87e/summary.log	bằng chứng lịch sử trước KT-689; nightly-report.py chưa phát dòng `# build:` (nợ K6R-04)
+agent/JOURNAL/nightly/nightly-20261209-033343-1704a3a6/summary.log	bằng chứng lịch sử trước KT-689; nightly-report.py chưa phát dòng `# build:` (nợ K6R-04)
+agent/JOURNAL/nightly/nightly-20261209-062500-c517cc2e/summary.log	bằng chứng lịch sử trước KT-689; nightly-report.py chưa phát dòng `# build:` (nợ K6R-04)
+agent/JOURNAL/nightly/nightly-20261209-073550-f30b5731/summary.log	bằng chứng lịch sử trước KT-689; nightly-report.py chưa phát dòng `# build:` (nợ K6R-04)
+agent/JOURNAL/nightly/nightly-20261209-163008-977b9495/summary.log	bằng chứng lịch sử trước KT-689; nightly-report.py chưa phát dòng `# build:` (nợ K6R-04)
+agent/JOURNAL/nightly/nightly-20261210-001254-295bdc8b/summary.log	bằng chứng lịch sử trước KT-689; nightly-report.py chưa phát dòng `# build:` (nợ K6R-04)
+agent/JOURNAL/nightly/nightly-20261210-060519-b1d23b55/summary.log	bằng chứng lịch sử trước KT-689; nightly-report.py chưa phát dòng `# build:` (nợ K6R-04)
+agent/reports/STATUS.md	bằng chứng lịch sử trước KT-689; nightly-report.py chưa phát dòng `# build:` (nợ K6R-04)

@@ -33,6 +33,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import subprocess
 import sys
 
 FENCE = re.compile(r"^```text[ \t]+scope=(\S+)[ \t]*$")
@@ -79,8 +80,69 @@ def load_manifest(path: str) -> dict:
     return {"meta": meta, "steps": steps}
 
 
-def summary_text(m: dict) -> str:
+# **KT-689 (nợ P20)** — danh tính bền của phép đo. `sha256` ảnh **phụ thuộc thư mục build**
+# (cùng `build-inputs` vẫn ra sha khác giữa hai thư mục), nên bằng chứng phải mang dòng
+# `# build: algo=… inputs=… dirty=…` — đúng thứ `tools/check-build-identity.py` (bước 99 của
+# `vifast check`) kiểm. Giá trị **không** tính lại ở Python: lấy nguyên từ định nghĩa dấu vân tay
+# duy nhất `test/boot/build-rev.sh` (tệp ấy nằm trong build-inputs; sửa nó = đổi fingerprint mọi
+# ảnh, nên tuyệt đối không sửa). Không tính được ⇒ ghi `inputs=unknown` + `dirty=` thật (fail-
+# closed: máy kiểm có mã riêng `E_BUILD_INPUTS_UNKNOWN`, không im lặng nhận bằng chứng).
+BUILD_FALLBACK = ("unknown", "unknown", "1")
+
+def build_identity(root: str | None) -> tuple[str, str, str]:
+    """Trả (algo, inputs, dirty) từ `build-rev.sh`; không tính được ⇒ `BUILD_FALLBACK`."""
+    root = os.path.abspath(root or os.getcwd())
+    script = os.path.join(root, "test", "boot", "build-rev.sh")
+    if not os.path.isfile(script):
+        return BUILD_FALLBACK
+    # Chạy trong **subshell bash riêng**: `vbrev_prepare_build` export env cho `build.rs`, nên chỉ
+    # đọc env ấy trong đúng tiến trình đã gọi nó. `>/dev/null` vì lý do của nó đi vào log nightly
+    # ở chỗ khác; ở đây chỉ cần ba giá trị.
+    sh = (
+        'set -u\n'
+        '. "$1" >/dev/null 2>&1 || exit 3\n'
+        'vbrev_prepare_build "$2" nightly 1 >/dev/null 2>&1 || exit 4\n'
+        'printf "%s\\t%s\\t%s\\n" "${VBREV_ALGO:-unknown}" '
+        '"${VIFAST_BUILD_INPUTS:-unknown}" "${VIFAST_BUILD_DIRTY:-1}"\n'
+    )
+    try:
+        proc = subprocess.run(
+            ["bash", "-c", sh, "bash", script, root],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=600,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return BUILD_FALLBACK
+    if proc.returncode != 0:
+        return BUILD_FALLBACK
+    rows = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+    if not rows:
+        return BUILD_FALLBACK
+    parts = rows[-1].split("\t")
+    if len(parts) != 3:
+        return BUILD_FALLBACK
+    algo, inputs, dirty = (p.strip() for p in parts)
+    if not re.fullmatch(r"[0-9A-Za-z._-]+", algo):
+        algo = "unknown"
+    # `unknown` là giá trị **hợp lệ để ghi** (nói thật là không tính được), nhưng máy kiểm sẽ ĐỎ
+    # bằng mã riêng. Mọi dạng khác không phải 16 hex thường cũng quy về `unknown`, không đoán.
+    if inputs != "unknown" and not re.fullmatch(r"[0-9a-f]{16}", inputs):
+        inputs = "unknown"
+    if dirty not in ("0", "1"):
+        dirty = "1"
+    return algo, inputs, dirty
+
+def build_line(build: tuple[str, str, str]) -> str:
+    algo, inputs, dirty = build
+    return f"# build: algo={algo} inputs={inputs} dirty={dirty}"
+
+def summary_text(m: dict, build: tuple[str, str, str] | None = None) -> str:
     meta = m["meta"]
+    if build is None:
+        build = BUILD_FALLBACK
     lines = [
         f"# nightly run={meta['run_id']} head={meta['head']} dirty={meta['dirty']}",
         f"# flags={meta['flags']}",
@@ -89,11 +151,13 @@ def summary_text(m: dict) -> str:
     for s in m["steps"]:
         lines.append(f"# step={s['phase']} rc={s['rc']} wall_ms={s['wall_ms']} "
                      f"label={s['label']} log={s['log']}")
+    # Danh tính đứng **ngay trước** `# result=` (dòng cuối cùng vẫn là kết quả).
+    lines.append(build_line(build))
     lines.append(f"# result={meta['result']}")
     return "\n".join(lines) + "\n"
 
 
-def status_text(m: dict) -> str:
+def status_text(m: dict, build: tuple[str, str, str] | None = None) -> str:
     meta = m["meta"]
     result = meta["result"]
     return "\n".join([
@@ -107,7 +171,7 @@ def status_text(m: dict) -> str:
         "  (`agent/JOURNAL/nightly/<run-id>/summary.log`); commit log cùng tệp này.",
         "",
         f"```text scope=nightly/{meta['run_id']}/summary.log",
-        summary_text(m).rstrip("\n"),
+        summary_text(m, build).rstrip("\n"),
         "```",
         "",
     ])
@@ -165,11 +229,15 @@ def cmd_render(args) -> int:
         return _fail("STATUS_MALFORMED",
                      f"summary `{summary}` phải nằm dưới `{journal}/nightly/` (để `scope=` hợp lệ)")
     os.makedirs(os.path.dirname(summary), exist_ok=True)
+    # Tính danh tính **một lần** cho cả `summary.log` và khối `scope=` của `STATUS.md` — hai nơi
+    # phải trích **nguyên văn** giống nhau (`verify` đối chiếu từng dòng).
+    build = build_identity(root)
     with open(summary, "w", encoding="utf-8") as fh:
-        fh.write(summary_text(m))
+        fh.write(summary_text(m, build))
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as fh:
-        fh.write(status_text(m))
+        fh.write(status_text(m, build))
+    print(f"{build_line(build)}")
     print(f"nightly-report: đã ghi `{os.path.relpath(summary, root)}` + `{args.out}` "
           f"({len(m['steps'])} bước, kết quả {m['meta']['result']})")
     return 0
