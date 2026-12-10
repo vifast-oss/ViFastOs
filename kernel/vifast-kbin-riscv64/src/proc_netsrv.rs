@@ -78,7 +78,9 @@ pub const RAM_UNTYPED_SLOT: usize = 36;
 /// Ô cap `IrqControl` (`BootCapLayout.irq_ctrl`).
 pub const IRQ_CTRL_SLOT: usize = 37;
 /// **`KT-474b`** — ô cap `Notification` của đường ngắt `virtio-net` (rig cấp; ô **43** sau ba ô
-/// nháp `Retype` `40..=42` — xem `FS_NTFN_SLOT` của `proc_fs_srv`).
+/// nháp `Retype` `40..=42` — xem `FS_NTFN_SLOT` của `proc_fs_srv`). Không cấp dưới
+/// `net-no-irq` (ca âm KT-474b) nên hằng được `#[cfg]` cùng chỗ dùng (**KT-680**).
+#[cfg(not(feature = "net-no-irq"))]
 pub const NETSRV_NTFN_SLOT: usize = 43;
 /// Ô cap `Frame` 2 MiB ECAM (`BootCapLayout.pci_ecam`).
 pub const PCI_ECAM_SLOT: usize = 38;
@@ -156,7 +158,9 @@ pub struct NetRig {
     /// (core + U0/U1 + U2 + net ram/dev). Probe không chạm `ram_untyped`/`pci_mmio` khi
     /// `found=0`, nên dùng lại là đúng nghĩa "một nguồn nhớ, hai cspace".
     pub ram: vifast_core::CapId,
-    /// Cap `Untyped` **Device** (ô 39) có PA nhãn = [`DEV_PA_BASE`] — cũng dùng lại cho probe.
+    /// Cap `Untyped` **Device** (ô 39) có PA nhãn = [`DEV_PA_BASE`] — chỉ **ảnh kiểm** đọc
+    /// (probe PCI dùng lại); ảnh sản phẩm cấp cap rồi không giữ nữa. `#[cfg]` tường minh (**KT-680**).
+    #[cfg(feature = "ktest")]
     pub dev: vifast_core::CapId,
     /// CNode riêng của netsrv — nguồn **copy** cap ô 36/39 cho probe (`CNode.Copy`, cùng object,
     /// khác cspace; `put_cap` không nhận cap đã nằm trong slot nên phải `copy`).
@@ -299,6 +303,7 @@ pub fn build(
     NetRig {
         tcb_obj,
         ram,
+        #[cfg(feature = "ktest")]
         dev,
         cnode,
     }
@@ -372,12 +377,20 @@ pub fn boot(
     let mut turns = 0usize;
     let mut exit = None;
     // **`KT-474c`** — số đo cửa sổ ngắt của pha nạp (in ở dòng `# product net irq:` cuối pha).
+    // **KT-680** — cả bốn bộ đếm + snapshot `claims_before` chỉ tồn tại dưới `profile-general`
+    // (chỗ đọc duy nhất); các biến thể khác khai báo chúng là mã chết. `#[cfg]` hoá tường
+    // minh cùng chỗ dùng, thay vì `#[allow(unused)]` lan.
+    #[cfg(feature = "profile-general")]
     let mut irq_windows = 0u64;
+    #[cfg(feature = "profile-general")]
     let mut irq_got = 0u64;
     // **`KT-474d`** (`D2-335`) — số cửa sổ **cạn hạn** (không ngắt nào ⇒ `deadline_signal`):
     // phép đo trực tiếp "netsrv thức bằng deadline thay vì IRQ" của nợ `KT-474c` (6/12).
+    #[cfg(feature = "profile-general")]
     let mut irq_deadlines = 0u64;
+    #[cfg(feature = "profile-general")]
     let mut irq_state_after = 0u64;
+    #[cfg(feature = "profile-general")]
     let irq_claims_before = vifast_plat_riscv64::plic::stats().snapshot().claims;
     while turns < NETSRV_BOOT_TURNS {
         turns += 1;

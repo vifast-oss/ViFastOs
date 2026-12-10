@@ -391,7 +391,7 @@ pub fn prepare(
     let same_va = shape_a.base == shape_b.base;
     let cr3_diff = root_a != root_b && root_a != 0 && root_b != 0;
     // Cần `pages` frame cho ELF + 1 frame trang riêng `CROSS_VA` (chỉ bên A).
-    let frames_ok = old_n_a >= shape_a.pages + 1 && old_n_b >= shape_b.pages;
+    let frames_ok = old_n_a > shape_a.pages && old_n_b >= shape_b.pages;
     let ok = same_va && cr3_diff && frames_ok;
     LOAD_OK.store(ok, Ordering::Release);
     let _ = writeln!(
@@ -1295,7 +1295,7 @@ fn va_mapped_user(cr3: u64, va: u64) -> bool {
     let mut table = cr3 & !0xFFF;
     let mut level = 3u32;
     while level > 0 {
-        let index = ((va >> (12 + level * 9)) & 0x1FF) as u64;
+        let index = (va >> (12 + level * 9)) & 0x1FF;
         let entry = asm::read_u64(table + index * 8);
         if entry & 1 == 0 {
             return false;

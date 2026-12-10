@@ -1,0 +1,968 @@
+    Checking vifast-core v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-core)
+    Checking vifast-plat-common v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-common)
+    Checking vifast-plat-x86_64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-x86_64)
+    Checking vifast-plat-aarch64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-aarch64)
+    Checking vifast-plat-riscv64-logic v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-riscv64-logic)
+    Checking vifast-ktest v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-ktest)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.61s
+    Checking vifast-core v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-core)
+    Checking vifast-plat-common v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-common)
+    Checking vifast-plat-riscv64-logic v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-riscv64-logic)
+    Checking vifast-plat-riscv64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-riscv64)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.39s
+    Checking vifast-core v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-core)
+    Checking vifast-plat-common v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-common)
+    Checking vifast-plat-aarch64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-aarch64)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.15s
+    Checking vifast-core v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-core)
+    Checking vifast-plat-common v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-common)
+    Checking vifast-plat-x86_64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-x86_64)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.20s
+    Checking vifast-core v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-core)
+   Compiling vifast-kbin-riscv64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-kbin-riscv64)
+warning: vifast-kbin-riscv64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=f9d4b248b7e1d3ee dirty=1 rev=295bdc8b59c0
+    Checking vifast-plat-common v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-common)
+    Checking vifast-plat-riscv64-logic v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-riscv64-logic)
+    Checking vifast-plat-riscv64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-riscv64)
+warning: unused dependency `vifast-idl`
+   --> vifast-kbin-riscv64/Cargo.toml:244:1
+    |
+244 | vifast-idl = { path = "../../lib/vifast-idl" }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `vifast-idl`
+warning: unused dependency `vifast-scenario`
+   --> vifast-kbin-riscv64/Cargo.toml:234:1
+    |
+234 | vifast-scenario = { path = "../../lib/vifast-scenario" }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+help: consider removing the dependency on `vifast-scenario`
+warning: `vifast-kbin-riscv64` (manifest) generated 2 warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.31s
+   Compiling vifast-kbin-riscv64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-kbin-riscv64)
+    Checking vifast-plat-riscv64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-riscv64)
+warning: unused import: `PteFacts`
+  --> vifast-plat-riscv64/src/user.rs:58:50
+   |
+58 | use vifast_plat_common::fault::{self, FaultKind, PteFacts, TrapFacts, FAULT_STATS};
+   |                                                  ^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `ranges_save` is never used
+   --> vifast-plat-riscv64/src/user.rs:366:15
+    |
+366 | pub(crate) fn ranges_save() -> UserRanges {
+    |               ^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `ranges_restore` is never used
+   --> vifast-plat-riscv64/src/user.rs:373:15
+    |
+373 | pub(crate) fn ranges_restore(saved: &UserRanges) {
+    |               ^^^^^^^^^^^^^^
+
+warning: function `enter_loaded` is never used
+   --> vifast-plat-riscv64/src/user.rs:380:15
+    |
+380 | pub(crate) fn enter_loaded(loaded: &LoadedInit, tf: &mut TrapFrame) {
+    |               ^^^^^^^^^^^^
+
+warning: static `USER_KERNEL_CTX` is never used
+   --> vifast-plat-riscv64/src/user.rs:767:12
+    |
+767 |     static USER_KERNEL_CTX: [[u64; 16]; MAX_HARTS];
+    |            ^^^^^^^^^^^^^^^
+
+warning: type alias `CoreVm` is never used
+  --> vifast-plat-riscv64/src/user/mem.rs:38:6
+   |
+38 | type CoreVm = <vifast_core::StaticStore as vifast_core::KernelStore>::Vm;
+   |      ^^^^^^
+
+warning: method `snapshot_into` is never used
+  --> vifast-plat-riscv64/src/user_ranges.rs:38:19
+   |
+22 | impl UserRanges {
+   | --------------- method in this implementation
+...
+38 |     pub(crate) fn snapshot_into(&self, dst: &UserRanges) {
+   |                   ^^^^^^^^^^^^^
+
+warning: `vifast-plat-riscv64` (lib) generated 7 warnings (run `cargo clippy --fix --lib -p vifast-plat-riscv64 -- --no-deps -D warnings -A unused_crate_dependencies` to apply 1 suggestion)
+warning: vifast-kbin-riscv64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=f9d4b248b7e1d3ee dirty=1 rev=295bdc8b59c0
+warning: vifast-kbin-riscv64@0.1.0: KT-404 init.elf 12648 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 child.elf 36568 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 inv.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 memsrv.elf 8560 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 client.elf 8560 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 capa_server.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 capa_client.elf 8568 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ring_server.elf 12640 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ring_client.elf 12720 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 con_client.elf 8928 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_a.elf 8520 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_b.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_c.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_d.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_server.elf 13936 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_a.elf 8528 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_b.elf 8528 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_c.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_d.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ipc_client.elf 18584 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ipc_server.elf 9040 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netcli.elf 8992 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netsrv.elf 9000 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 fpu.elf 6016 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_demand.elf 8664 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_kill.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_live.elf 8512 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 procsrv.elf 12640 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 shell.elf 13776 B
+warning: unused dependency `vifast-idl`
+   --> vifast-kbin-riscv64/Cargo.toml:244:1
+    |
+244 | vifast-idl = { path = "../../lib/vifast-idl" }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `vifast-idl`
+warning: unused dependency `vifast-scenario`
+   --> vifast-kbin-riscv64/Cargo.toml:234:1
+    |
+234 | vifast-scenario = { path = "../../lib/vifast-scenario" }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+help: consider removing the dependency on `vifast-scenario`
+warning: `vifast-kbin-riscv64` (manifest) generated 2 warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.53s
+   Compiling vifast-kbin-riscv64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-kbin-riscv64)
+    Checking vifast-plat-riscv64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-riscv64)
+warning: unused import: `PteFacts`
+  --> vifast-plat-riscv64/src/user.rs:58:50
+   |
+58 | use vifast_plat_common::fault::{self, FaultKind, PteFacts, TrapFacts, FAULT_STATS};
+   |                                                  ^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `ranges_save` is never used
+   --> vifast-plat-riscv64/src/user.rs:366:15
+    |
+366 | pub(crate) fn ranges_save() -> UserRanges {
+    |               ^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `ranges_restore` is never used
+   --> vifast-plat-riscv64/src/user.rs:373:15
+    |
+373 | pub(crate) fn ranges_restore(saved: &UserRanges) {
+    |               ^^^^^^^^^^^^^^
+
+warning: function `enter_loaded` is never used
+   --> vifast-plat-riscv64/src/user.rs:380:15
+    |
+380 | pub(crate) fn enter_loaded(loaded: &LoadedInit, tf: &mut TrapFrame) {
+    |               ^^^^^^^^^^^^
+
+warning: static `USER_KERNEL_CTX` is never used
+   --> vifast-plat-riscv64/src/user.rs:767:12
+    |
+767 |     static USER_KERNEL_CTX: [[u64; 16]; MAX_HARTS];
+    |            ^^^^^^^^^^^^^^^
+
+warning: type alias `CoreVm` is never used
+  --> vifast-plat-riscv64/src/user/mem.rs:38:6
+   |
+38 | type CoreVm = <vifast_core::StaticStore as vifast_core::KernelStore>::Vm;
+   |      ^^^^^^
+
+warning: method `snapshot_into` is never used
+  --> vifast-plat-riscv64/src/user_ranges.rs:38:19
+   |
+22 | impl UserRanges {
+   | --------------- method in this implementation
+...
+38 |     pub(crate) fn snapshot_into(&self, dst: &UserRanges) {
+   |                   ^^^^^^^^^^^^^
+
+warning: `vifast-plat-riscv64` (lib) generated 7 warnings (run `cargo clippy --fix --lib -p vifast-plat-riscv64 -- --no-deps -D warnings -A unused_crate_dependencies` to apply 1 suggestion)
+warning: vifast-kbin-riscv64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=f9d4b248b7e1d3ee dirty=1 rev=295bdc8b59c0
+warning: vifast-kbin-riscv64@0.1.0: KT-404 init.elf 12648 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 child.elf 36568 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 inv.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 memsrv.elf 8560 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 client.elf 8560 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 capa_server.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 capa_client.elf 8568 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ring_server.elf 12640 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ring_client.elf 12720 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 con_client.elf 8928 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_a.elf 8520 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_b.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_c.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_d.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_server.elf 13936 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_a.elf 8528 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_b.elf 8528 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_c.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_d.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ipc_client.elf 18584 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ipc_server.elf 9040 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netcli.elf 8992 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netsrv.elf 9000 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 fpu.elf 6016 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_demand.elf 8664 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_kill.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_live.elf 8512 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 procsrv.elf 12640 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 shell.elf 28520 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 fs_qemu.elf 88480 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 namesrv_qemu.elf 16296 B
+warning: unused dependency `vifast-idl`
+   --> vifast-kbin-riscv64/Cargo.toml:244:1
+    |
+244 | vifast-idl = { path = "../../lib/vifast-idl" }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `vifast-idl`
+warning: unused dependency `vifast-scenario`
+   --> vifast-kbin-riscv64/Cargo.toml:234:1
+    |
+234 | vifast-scenario = { path = "../../lib/vifast-scenario" }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+help: consider removing the dependency on `vifast-scenario`
+warning: `vifast-kbin-riscv64` (manifest) generated 2 warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.88s
+   Compiling vifast-kbin-riscv64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-kbin-riscv64)
+    Checking vifast-plat-riscv64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-riscv64)
+warning: unused import: `PteFacts`
+  --> vifast-plat-riscv64/src/user.rs:58:50
+   |
+58 | use vifast_plat_common::fault::{self, FaultKind, PteFacts, TrapFacts, FAULT_STATS};
+   |                                                  ^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `enter_loaded` is never used
+   --> vifast-plat-riscv64/src/user.rs:380:15
+    |
+380 | pub(crate) fn enter_loaded(loaded: &LoadedInit, tf: &mut TrapFrame) {
+    |               ^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: static `USER_KERNEL_CTX` is never used
+   --> vifast-plat-riscv64/src/user.rs:767:12
+    |
+767 |     static USER_KERNEL_CTX: [[u64; 16]; MAX_HARTS];
+    |            ^^^^^^^^^^^^^^^
+
+warning: type alias `CoreVm` is never used
+  --> vifast-plat-riscv64/src/user/mem.rs:38:6
+   |
+38 | type CoreVm = <vifast_core::StaticStore as vifast_core::KernelStore>::Vm;
+   |      ^^^^^^
+
+warning: `vifast-plat-riscv64` (lib) generated 4 warnings (run `cargo clippy --fix --lib -p vifast-plat-riscv64 -- --no-deps -D warnings -A unused_crate_dependencies` to apply 1 suggestion)
+warning: vifast-kbin-riscv64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=f9d4b248b7e1d3ee dirty=1 rev=295bdc8b59c0
+warning: vifast-kbin-riscv64@0.1.0: KT-404 init.elf 12648 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 child.elf 36568 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 inv.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 memsrv.elf 8560 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 client.elf 8560 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 capa_server.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 capa_client.elf 8568 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ring_server.elf 12640 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ring_client.elf 12720 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 con_client.elf 8928 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_a.elf 8520 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_b.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_c.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_d.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_server.elf 13936 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_a.elf 8528 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_b.elf 8528 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_c.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_d.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ipc_client.elf 18584 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ipc_server.elf 9040 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netcli.elf 8992 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netsrv.elf 9000 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 fpu.elf 6016 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_demand.elf 8664 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_kill.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_live.elf 8512 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 procsrv.elf 12640 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 shell.elf 32760 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 hello.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 u1a.elf 16736 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pci_probe.elf 20832 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netsrv_qemu.elf 82272 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 fs_qemu.elf 88480 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 namesrv_qemu.elf 16296 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 vishell.elf 24928 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 u1b-demo.elf 33120 B
+warning: unused dependency `vifast-idl`
+   --> vifast-kbin-riscv64/Cargo.toml:244:1
+    |
+244 | vifast-idl = { path = "../../lib/vifast-idl" }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `vifast-idl`
+warning: unused dependency `vifast-scenario`
+   --> vifast-kbin-riscv64/Cargo.toml:234:1
+    |
+234 | vifast-scenario = { path = "../../lib/vifast-scenario" }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+help: consider removing the dependency on `vifast-scenario`
+warning: `vifast-kbin-riscv64` (manifest) generated 2 warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 16.16s
+   Compiling vifast-kbin-riscv64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-kbin-riscv64)
+    Checking vifast-plat-riscv64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-riscv64)
+warning: unused import: `PteFacts`
+  --> vifast-plat-riscv64/src/user.rs:58:50
+   |
+58 | use vifast_plat_common::fault::{self, FaultKind, PteFacts, TrapFacts, FAULT_STATS};
+   |                                                  ^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `enter_loaded` is never used
+   --> vifast-plat-riscv64/src/user.rs:380:15
+    |
+380 | pub(crate) fn enter_loaded(loaded: &LoadedInit, tf: &mut TrapFrame) {
+    |               ^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: static `USER_KERNEL_CTX` is never used
+   --> vifast-plat-riscv64/src/user.rs:767:12
+    |
+767 |     static USER_KERNEL_CTX: [[u64; 16]; MAX_HARTS];
+    |            ^^^^^^^^^^^^^^^
+
+warning: type alias `CoreVm` is never used
+  --> vifast-plat-riscv64/src/user/mem.rs:38:6
+   |
+38 | type CoreVm = <vifast_core::StaticStore as vifast_core::KernelStore>::Vm;
+   |      ^^^^^^
+
+warning: `vifast-plat-riscv64` (lib) generated 4 warnings (run `cargo clippy --fix --lib -p vifast-plat-riscv64 -- --no-deps -D warnings -A unused_crate_dependencies` to apply 1 suggestion)
+warning: vifast-kbin-riscv64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=f9d4b248b7e1d3ee dirty=1 rev=295bdc8b59c0
+warning: vifast-kbin-riscv64@0.1.0: KT-404 init.elf 12648 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 child.elf 36568 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 inv.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 memsrv.elf 8560 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 client.elf 8560 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 capa_server.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 capa_client.elf 8568 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ring_server.elf 12640 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ring_client.elf 12720 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 con_client.elf 8928 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_a.elf 8520 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_b.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_c.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_d.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_server.elf 13936 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_a.elf 8528 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_b.elf 8528 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_c.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_d.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ipc_client.elf 18584 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ipc_server.elf 9040 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netcli.elf 8992 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netsrv.elf 9000 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 fpu.elf 6016 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_demand.elf 8664 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_kill.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_live.elf 8512 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 procsrv.elf 12640 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 shell.elf 32760 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 hello.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 u1a.elf 16736 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pci_probe.elf 20832 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netsrv_qemu.elf 82272 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 fs_qemu.elf 92576 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 namesrv_qemu.elf 16296 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 vishell.elf 24928 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 u1b-demo.elf 33120 B
+warning: unused dependency `vifast-idl`
+   --> vifast-kbin-riscv64/Cargo.toml:244:1
+    |
+244 | vifast-idl = { path = "../../lib/vifast-idl" }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `vifast-idl`
+warning: unused dependency `vifast-scenario`
+   --> vifast-kbin-riscv64/Cargo.toml:234:1
+    |
+234 | vifast-scenario = { path = "../../lib/vifast-scenario" }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+help: consider removing the dependency on `vifast-scenario`
+warning: `vifast-kbin-riscv64` (manifest) generated 2 warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.95s
+   Compiling vifast-kbin-riscv64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-kbin-riscv64)
+warning: unused import: `PteFacts`
+  --> vifast-plat-riscv64/src/user.rs:58:50
+   |
+58 | use vifast_plat_common::fault::{self, FaultKind, PteFacts, TrapFacts, FAULT_STATS};
+   |                                                  ^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `enter_loaded` is never used
+   --> vifast-plat-riscv64/src/user.rs:380:15
+    |
+380 | pub(crate) fn enter_loaded(loaded: &LoadedInit, tf: &mut TrapFrame) {
+    |               ^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: static `USER_KERNEL_CTX` is never used
+   --> vifast-plat-riscv64/src/user.rs:767:12
+    |
+767 |     static USER_KERNEL_CTX: [[u64; 16]; MAX_HARTS];
+    |            ^^^^^^^^^^^^^^^
+
+warning: type alias `CoreVm` is never used
+  --> vifast-plat-riscv64/src/user/mem.rs:38:6
+   |
+38 | type CoreVm = <vifast_core::StaticStore as vifast_core::KernelStore>::Vm;
+   |      ^^^^^^
+
+warning: `vifast-plat-riscv64` (lib) generated 4 warnings (run `cargo clippy --fix --lib -p vifast-plat-riscv64 -- --no-deps -D warnings -A unused_crate_dependencies` to apply 1 suggestion)
+warning: vifast-kbin-riscv64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=f9d4b248b7e1d3ee dirty=1 rev=295bdc8b59c0
+warning: vifast-kbin-riscv64@0.1.0: KT-404 init.elf 12648 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 child.elf 36568 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 inv.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 memsrv.elf 8560 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 client.elf 8560 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 capa_server.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 capa_client.elf 8568 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ring_server.elf 12640 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ring_client.elf 12720 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 con_client.elf 8928 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_a.elf 8520 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_b.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_c.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_d.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_server.elf 13936 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_a.elf 8528 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_b.elf 8528 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_c.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_d.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ipc_client.elf 18584 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ipc_server.elf 9040 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netcli.elf 8992 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netsrv.elf 9000 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 fpu.elf 6016 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_demand.elf 8664 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_kill.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_live.elf 8512 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 procsrv.elf 12640 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 shell.elf 32760 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 hello.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 u1a.elf 16736 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pci_probe.elf 20832 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netsrv_qemu.elf 82272 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 fs_qemu.elf 92576 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 namesrv_qemu.elf 16296 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 vishell.elf 24928 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 u1b-demo.elf 33120 B
+warning: unused dependency `vifast-idl`
+   --> vifast-kbin-riscv64/Cargo.toml:244:1
+    |
+244 | vifast-idl = { path = "../../lib/vifast-idl" }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `vifast-idl`
+warning: unused dependency `vifast-scenario`
+   --> vifast-kbin-riscv64/Cargo.toml:234:1
+    |
+234 | vifast-scenario = { path = "../../lib/vifast-scenario" }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+help: consider removing the dependency on `vifast-scenario`
+warning: `vifast-kbin-riscv64` (manifest) generated 2 warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 16.22s
+   Compiling vifast-kbin-riscv64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-kbin-riscv64)
+warning: unused import: `PteFacts`
+  --> vifast-plat-riscv64/src/user.rs:58:50
+   |
+58 | use vifast_plat_common::fault::{self, FaultKind, PteFacts, TrapFacts, FAULT_STATS};
+   |                                                  ^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `enter_loaded` is never used
+   --> vifast-plat-riscv64/src/user.rs:380:15
+    |
+380 | pub(crate) fn enter_loaded(loaded: &LoadedInit, tf: &mut TrapFrame) {
+    |               ^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: static `USER_KERNEL_CTX` is never used
+   --> vifast-plat-riscv64/src/user.rs:767:12
+    |
+767 |     static USER_KERNEL_CTX: [[u64; 16]; MAX_HARTS];
+    |            ^^^^^^^^^^^^^^^
+
+warning: type alias `CoreVm` is never used
+  --> vifast-plat-riscv64/src/user/mem.rs:38:6
+   |
+38 | type CoreVm = <vifast_core::StaticStore as vifast_core::KernelStore>::Vm;
+   |      ^^^^^^
+
+warning: `vifast-plat-riscv64` (lib) generated 4 warnings (run `cargo clippy --fix --lib -p vifast-plat-riscv64 -- --no-deps -D warnings -A unused_crate_dependencies` to apply 1 suggestion)
+warning: vifast-kbin-riscv64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=f9d4b248b7e1d3ee dirty=1 rev=295bdc8b59c0
+warning: vifast-kbin-riscv64@0.1.0: KT-404 init.elf 12648 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 child.elf 36568 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 inv.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 memsrv.elf 8560 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 client.elf 8560 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 capa_server.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 capa_client.elf 8568 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ring_server.elf 12640 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ring_client.elf 12720 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 con_client.elf 8928 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_a.elf 8520 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_b.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_c.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_d.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_server.elf 13936 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_a.elf 8528 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_b.elf 8528 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_c.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_d.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ipc_client.elf 18584 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ipc_server.elf 9040 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netcli.elf 8992 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netsrv.elf 9000 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 fpu.elf 6016 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_demand.elf 8664 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_kill.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_live.elf 8512 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 procsrv.elf 12640 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 shell.elf 32760 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 hello.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 u1a.elf 16736 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pci_probe.elf 20832 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netsrv_qemu.elf 82272 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 fs_qemu.elf 92576 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 namesrv_qemu.elf 16296 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 vishell.elf 24928 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 u1b-demo.elf 33120 B
+warning: unused dependency `vifast-idl`
+   --> vifast-kbin-riscv64/Cargo.toml:244:1
+    |
+244 | vifast-idl = { path = "../../lib/vifast-idl" }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `vifast-idl`
+warning: unused dependency `vifast-scenario`
+   --> vifast-kbin-riscv64/Cargo.toml:234:1
+    |
+234 | vifast-scenario = { path = "../../lib/vifast-scenario" }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+help: consider removing the dependency on `vifast-scenario`
+warning: `vifast-kbin-riscv64` (manifest) generated 2 warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 16.55s
+   Compiling vifast-kbin-riscv64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-kbin-riscv64)
+    Checking vifast-plat-riscv64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-riscv64)
+warning: unused import: `PteFacts`
+  --> vifast-plat-riscv64/src/user.rs:58:50
+   |
+58 | use vifast_plat_common::fault::{self, FaultKind, PteFacts, TrapFacts, FAULT_STATS};
+   |                                                  ^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `enter_loaded` is never used
+   --> vifast-plat-riscv64/src/user.rs:380:15
+    |
+380 | pub(crate) fn enter_loaded(loaded: &LoadedInit, tf: &mut TrapFrame) {
+    |               ^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: static `USER_KERNEL_CTX` is never used
+   --> vifast-plat-riscv64/src/user.rs:767:12
+    |
+767 |     static USER_KERNEL_CTX: [[u64; 16]; MAX_HARTS];
+    |            ^^^^^^^^^^^^^^^
+
+warning: type alias `CoreVm` is never used
+  --> vifast-plat-riscv64/src/user/mem.rs:38:6
+   |
+38 | type CoreVm = <vifast_core::StaticStore as vifast_core::KernelStore>::Vm;
+   |      ^^^^^^
+
+warning: `vifast-plat-riscv64` (lib) generated 4 warnings (run `cargo clippy --fix --lib -p vifast-plat-riscv64 -- --no-deps -D warnings -A unused_crate_dependencies` to apply 1 suggestion)
+warning: vifast-kbin-riscv64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=f9d4b248b7e1d3ee dirty=1 rev=295bdc8b59c0
+warning: vifast-kbin-riscv64@0.1.0: KT-404 init.elf 12648 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 child.elf 36568 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 inv.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 memsrv.elf 8560 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 client.elf 8560 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 capa_server.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 capa_client.elf 8568 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ring_server.elf 12640 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ring_client.elf 12720 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 con_client.elf 8928 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_a.elf 8520 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_b.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_c.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_d.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_server.elf 13936 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_a.elf 8528 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_b.elf 8528 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_c.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_d.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ipc_client.elf 18584 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ipc_server.elf 9040 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netcli.elf 8992 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netsrv.elf 9000 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 fpu.elf 6016 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_demand.elf 8664 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_kill.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_live.elf 8512 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 procsrv.elf 12640 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 shell.elf 32760 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 hello.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 u1a.elf 16736 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pci_probe.elf 20832 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netsrv_qemu.elf 82272 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 fs_qemu.elf 92576 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 namesrv_qemu.elf 16296 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 vishell.elf 24928 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 u1b-demo.elf 33120 B
+warning: unused dependency `vifast-idl`
+   --> vifast-kbin-riscv64/Cargo.toml:244:1
+    |
+244 | vifast-idl = { path = "../../lib/vifast-idl" }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `vifast-idl`
+warning: unused dependency `vifast-scenario`
+   --> vifast-kbin-riscv64/Cargo.toml:234:1
+    |
+234 | vifast-scenario = { path = "../../lib/vifast-scenario" }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+help: consider removing the dependency on `vifast-scenario`
+warning: `vifast-kbin-riscv64` (manifest) generated 2 warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.63s
+   Compiling vifast-kbin-riscv64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-kbin-riscv64)
+    Checking vifast-plat-riscv64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-riscv64)
+warning: unused import: `PteFacts`
+  --> vifast-plat-riscv64/src/user.rs:58:50
+   |
+58 | use vifast_plat_common::fault::{self, FaultKind, PteFacts, TrapFacts, FAULT_STATS};
+   |                                                  ^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `enter_loaded` is never used
+   --> vifast-plat-riscv64/src/user.rs:380:15
+    |
+380 | pub(crate) fn enter_loaded(loaded: &LoadedInit, tf: &mut TrapFrame) {
+    |               ^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: static `USER_KERNEL_CTX` is never used
+   --> vifast-plat-riscv64/src/user.rs:767:12
+    |
+767 |     static USER_KERNEL_CTX: [[u64; 16]; MAX_HARTS];
+    |            ^^^^^^^^^^^^^^^
+
+warning: type alias `CoreVm` is never used
+  --> vifast-plat-riscv64/src/user/mem.rs:38:6
+   |
+38 | type CoreVm = <vifast_core::StaticStore as vifast_core::KernelStore>::Vm;
+   |      ^^^^^^
+
+warning: `vifast-plat-riscv64` (lib) generated 4 warnings (run `cargo clippy --fix --lib -p vifast-plat-riscv64 -- --no-deps -D warnings -A unused_crate_dependencies` to apply 1 suggestion)
+warning: vifast-kbin-riscv64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=f9d4b248b7e1d3ee dirty=1 rev=295bdc8b59c0
+warning: vifast-kbin-riscv64@0.1.0: KT-404 init.elf 12648 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 child.elf 36568 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 inv.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 memsrv.elf 8560 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 client.elf 8560 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 capa_server.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 capa_client.elf 8568 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ring_server.elf 12640 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ring_client.elf 12720 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 con_client.elf 8928 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_a.elf 8520 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_b.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_c.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_d.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_server.elf 13936 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_a.elf 8528 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_b.elf 8528 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_c.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_d.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ipc_client.elf 18584 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ipc_server.elf 9040 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netcli.elf 8992 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netsrv.elf 9000 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 fpu.elf 6016 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_demand.elf 8664 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_kill.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_live.elf 8512 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 procsrv.elf 12640 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 shell.elf 13904 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 hello.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 u1a.elf 16736 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pci_probe.elf 20832 B
+warning: unused dependency `vifast-idl`
+   --> vifast-kbin-riscv64/Cargo.toml:244:1
+    |
+244 | vifast-idl = { path = "../../lib/vifast-idl" }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `vifast-idl`
+warning: unused dependency `vifast-scenario`
+   --> vifast-kbin-riscv64/Cargo.toml:234:1
+    |
+234 | vifast-scenario = { path = "../../lib/vifast-scenario" }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+help: consider removing the dependency on `vifast-scenario`
+warning: `vifast-kbin-riscv64` (manifest) generated 2 warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.83s
+   Compiling vifast-kbin-riscv64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-kbin-riscv64)
+warning: unused import: `PteFacts`
+  --> vifast-plat-riscv64/src/user.rs:58:50
+   |
+58 | use vifast_plat_common::fault::{self, FaultKind, PteFacts, TrapFacts, FAULT_STATS};
+   |                                                  ^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `ranges_save` is never used
+   --> vifast-plat-riscv64/src/user.rs:366:15
+    |
+366 | pub(crate) fn ranges_save() -> UserRanges {
+    |               ^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `ranges_restore` is never used
+   --> vifast-plat-riscv64/src/user.rs:373:15
+    |
+373 | pub(crate) fn ranges_restore(saved: &UserRanges) {
+    |               ^^^^^^^^^^^^^^
+
+warning: function `enter_loaded` is never used
+   --> vifast-plat-riscv64/src/user.rs:380:15
+    |
+380 | pub(crate) fn enter_loaded(loaded: &LoadedInit, tf: &mut TrapFrame) {
+    |               ^^^^^^^^^^^^
+
+warning: static `USER_KERNEL_CTX` is never used
+   --> vifast-plat-riscv64/src/user.rs:767:12
+    |
+767 |     static USER_KERNEL_CTX: [[u64; 16]; MAX_HARTS];
+    |            ^^^^^^^^^^^^^^^
+
+warning: type alias `CoreVm` is never used
+  --> vifast-plat-riscv64/src/user/mem.rs:38:6
+   |
+38 | type CoreVm = <vifast_core::StaticStore as vifast_core::KernelStore>::Vm;
+   |      ^^^^^^
+
+warning: method `snapshot_into` is never used
+  --> vifast-plat-riscv64/src/user_ranges.rs:38:19
+   |
+22 | impl UserRanges {
+   | --------------- method in this implementation
+...
+38 |     pub(crate) fn snapshot_into(&self, dst: &UserRanges) {
+   |                   ^^^^^^^^^^^^^
+
+warning: `vifast-plat-riscv64` (lib) generated 7 warnings (run `cargo clippy --fix --lib -p vifast-plat-riscv64 -- --no-deps -D warnings -A unused_crate_dependencies` to apply 1 suggestion)
+warning: vifast-kbin-riscv64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=f9d4b248b7e1d3ee dirty=1 rev=295bdc8b59c0
+warning: vifast-kbin-riscv64@0.1.0: KT-404 init.elf 12648 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 child.elf 36568 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 inv.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 memsrv.elf 8560 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 client.elf 8560 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 capa_server.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 capa_client.elf 8568 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ring_server.elf 12640 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ring_client.elf 12720 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 con_client.elf 8928 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_a.elf 8520 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_b.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_c.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_d.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_server.elf 13936 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_a.elf 8528 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_b.elf 8528 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_c.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_d.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ipc_client.elf 18584 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ipc_server.elf 9040 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netcli.elf 8992 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netsrv.elf 9000 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 fpu.elf 6016 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_demand.elf 8664 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_kill.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_live.elf 8512 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 procsrv.elf 12640 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 shell.elf 13776 B
+warning: unused dependency `vifast-idl`
+   --> vifast-kbin-riscv64/Cargo.toml:244:1
+    |
+244 | vifast-idl = { path = "../../lib/vifast-idl" }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `vifast-idl`
+warning: unused dependency `vifast-scenario`
+   --> vifast-kbin-riscv64/Cargo.toml:234:1
+    |
+234 | vifast-scenario = { path = "../../lib/vifast-scenario" }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+help: consider removing the dependency on `vifast-scenario`
+warning: `vifast-kbin-riscv64` (manifest) generated 2 warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.79s
+   Compiling vifast-kbin-riscv64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-kbin-riscv64)
+    Checking vifast-ktest v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-ktest)
+    Checking vifast-plat-riscv64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-riscv64)
+warning: vifast-kbin-riscv64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=f9d4b248b7e1d3ee dirty=1 rev=295bdc8b59c0
+warning: unused dependency `vifast-idl`
+   --> vifast-kbin-riscv64/Cargo.toml:244:1
+    |
+244 | vifast-idl = { path = "../../lib/vifast-idl" }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `vifast-idl`
+warning: `vifast-kbin-riscv64` (manifest) generated 1 warning
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.68s
+    Checking vifast-core v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-core)
+   Compiling vifast-kbin-aarch64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-kbin-aarch64)
+warning: vifast-kbin-aarch64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=f9d4b248b7e1d3ee dirty=1 rev=295bdc8b59c0
+    Checking vifast-plat-common v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-common)
+    Checking vifast-plat-aarch64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-aarch64)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.20s
+   Compiling vifast-kbin-aarch64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-kbin-aarch64)
+    Checking vifast-plat-aarch64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-aarch64)
+    Checking vifast-ktest v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-ktest)
+warning: vifast-kbin-aarch64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=f9d4b248b7e1d3ee dirty=1 rev=295bdc8b59c0
+warning: vifast-kbin-aarch64@0.1.0: KT-404 procsrv.elf 16736 B
+warning: vifast-kbin-aarch64@0.1.0: KT-404 shell.elf 13752 B
+warning: vifast-kbin-aarch64@0.1.0: KT-404 echo.elf 12992 B
+warning: vifast-kbin-aarch64@0.1.0: KT-404 elfprobe.elf 8520 B
+warning: vifast-kbin-aarch64@0.1.0: KT-404 hi.elf 8504 B
+warning: vifast-kbin-aarch64@0.1.0: KT-404 ipc_client.elf 8496 B
+warning: vifast-kbin-aarch64@0.1.0: KT-404 ipc_server.elf 8496 B
+warning: vifast-kbin-aarch64@0.1.0: KT-404 namesrv_qemu.elf 27312 B
+warning: vifast-kbin-aarch64@0.1.0: KT-404 ns_server.elf 8584 B
+warning: vifast-kbin-aarch64@0.1.0: KT-404 ns_client.elf 8576 B
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.26s
+   Compiling vifast-kbin-aarch64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-kbin-aarch64)
+    Checking vifast-plat-aarch64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-aarch64)
+warning: vifast-kbin-aarch64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=f9d4b248b7e1d3ee dirty=1 rev=295bdc8b59c0
+warning: vifast-kbin-aarch64@0.1.0: KT-404 procsrv.elf 16736 B
+warning: vifast-kbin-aarch64@0.1.0: KT-404 shell.elf 13752 B
+warning: vifast-kbin-aarch64@0.1.0: KT-404 echo.elf 12992 B
+warning: vifast-kbin-aarch64@0.1.0: KT-404 elfprobe.elf 8520 B
+warning: vifast-kbin-aarch64@0.1.0: KT-404 hi.elf 8504 B
+warning: vifast-kbin-aarch64@0.1.0: KT-404 ipc_client.elf 8496 B
+warning: vifast-kbin-aarch64@0.1.0: KT-404 ipc_server.elf 8496 B
+warning: vifast-kbin-aarch64@0.1.0: KT-404 namesrv_qemu.elf 27312 B
+warning: vifast-kbin-aarch64@0.1.0: KT-404 ns_server.elf 8584 B
+warning: vifast-kbin-aarch64@0.1.0: KT-404 ns_client.elf 8576 B
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.56s
+   Compiling vifast-kbin-aarch64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-kbin-aarch64)
+warning: vifast-kbin-aarch64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=f9d4b248b7e1d3ee dirty=1 rev=295bdc8b59c0
+warning: vifast-kbin-aarch64@0.1.0: KT-404 procsrv.elf 16736 B
+warning: vifast-kbin-aarch64@0.1.0: KT-404 shell.elf 13752 B
+warning: vifast-kbin-aarch64@0.1.0: KT-404 echo.elf 12992 B
+warning: vifast-kbin-aarch64@0.1.0: KT-404 elfprobe.elf 8520 B
+warning: vifast-kbin-aarch64@0.1.0: KT-404 hi.elf 8504 B
+warning: vifast-kbin-aarch64@0.1.0: KT-404 ipc_client.elf 8496 B
+warning: vifast-kbin-aarch64@0.1.0: KT-404 ipc_server.elf 8496 B
+warning: vifast-kbin-aarch64@0.1.0: KT-404 namesrv_qemu.elf 27312 B
+warning: vifast-kbin-aarch64@0.1.0: KT-404 ns_server.elf 8584 B
+warning: vifast-kbin-aarch64@0.1.0: KT-404 ns_client.elf 8576 B
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.54s
+    Checking vifast-core v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-core)
+   Compiling vifast-kbin-x86_64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-kbin-x86_64)
+warning: vifast-kbin-x86_64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=f9d4b248b7e1d3ee dirty=1 rev=295bdc8b59c0
+    Checking vifast-plat-common v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-common)
+    Checking vifast-plat-x86_64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-x86_64)
+warning: unused dependency `vifast-ring`
+   --> vifast-kbin-x86_64/Cargo.toml:248:1
+    |
+248 | vifast-ring = { path = "../../lib/vifast-ring" }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `vifast-ring`
+warning: `vifast-kbin-x86_64` (manifest) generated 1 warning
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.35s
+   Compiling vifast-kbin-x86_64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-kbin-x86_64)
+    Checking vifast-plat-x86_64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-x86_64)
+    Checking vifast-ktest v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-ktest)
+warning: vifast-kbin-x86_64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=f9d4b248b7e1d3ee dirty=1 rev=295bdc8b59c0
+warning: vifast-kbin-x86_64@0.1.0: KT-404 shell.elf 13800 B
+warning: vifast-kbin-x86_64@0.1.0: KT-404 procsrv.elf 16736 B
+warning: vifast-kbin-x86_64@0.1.0: KT-404 elfprobe.elf 8528 B
+warning: vifast-kbin-x86_64@0.1.0: KT-404 hi.elf 8520 B
+warning: vifast-kbin-x86_64@0.1.0: KT-404 ipc2c_client.elf 8552 B
+warning: vifast-kbin-x86_64@0.1.0: KT-404 ipc2c_server.elf 8544 B
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.85s
+   Compiling vifast-kbin-x86_64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-kbin-x86_64)
+warning: vifast-kbin-x86_64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=f9d4b248b7e1d3ee dirty=1 rev=295bdc8b59c0
+warning: vifast-kbin-x86_64@0.1.0: KT-404 shell.elf 13800 B
+warning: vifast-kbin-x86_64@0.1.0: KT-404 procsrv.elf 16736 B
+warning: vifast-kbin-x86_64@0.1.0: KT-404 elfprobe.elf 8528 B
+warning: vifast-kbin-x86_64@0.1.0: KT-404 hi.elf 8520 B
+warning: vifast-kbin-x86_64@0.1.0: KT-404 ipc2c_client.elf 8552 B
+warning: vifast-kbin-x86_64@0.1.0: KT-404 ipc2c_server.elf 8544 B
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.85s
+   Compiling vifast-kbin-x86_64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-kbin-x86_64)
+warning: vifast-kbin-x86_64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=f9d4b248b7e1d3ee dirty=1 rev=295bdc8b59c0
+warning: vifast-kbin-x86_64@0.1.0: KT-404 shell.elf 13800 B
+warning: vifast-kbin-x86_64@0.1.0: KT-404 procsrv.elf 16736 B
+warning: vifast-kbin-x86_64@0.1.0: KT-404 elfprobe.elf 8528 B
+warning: vifast-kbin-x86_64@0.1.0: KT-404 hi.elf 8520 B
+warning: vifast-kbin-x86_64@0.1.0: KT-404 ipc2c_client.elf 8552 B
+warning: vifast-kbin-x86_64@0.1.0: KT-404 ipc2c_server.elf 8544 B
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.29s
+   Compiling vifast-kbin-x86_64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-kbin-x86_64)
+warning: vifast-kbin-x86_64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=f9d4b248b7e1d3ee dirty=1 rev=295bdc8b59c0
+warning: unused dependency `vifast-ring`
+   --> vifast-kbin-x86_64/Cargo.toml:248:1
+    |
+248 | vifast-ring = { path = "../../lib/vifast-ring" }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `vifast-ring`
+warning: `vifast-kbin-x86_64` (manifest) generated 1 warning
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.27s

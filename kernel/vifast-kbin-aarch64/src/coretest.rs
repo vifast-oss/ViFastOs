@@ -513,19 +513,17 @@ pub fn start(console: &mut Console) -> ! {
             m.start_tcb(tcb)?;
         }
         m.transition_tcb(tcb, NonReadyTarget::Running { hart: 0 })
-            .map_err(|e| {
+            .inspect_err(|e| {
                 let _ = writeln!(console, "# core fail: stage=transition err={e:?}");
-                e
             })?;
         // Server chặn `Recv` **trước** khi client gửi ⇒ ca (b) giao ngay, không cần Reply.
         m.recv(server, SlotRef::new(root, SLOT_EP), None)
-            .map_err(|e| {
+            .inspect_err(|e| {
                 let _ = writeln!(
                     console,
                     "# core fail: stage=recv err={e:?} server_state={:?}",
                     m.tcb_state(server).map(state_name_of).unwrap_or("none")
                 );
-                e
             })?;
         Ok(())
     });
@@ -548,7 +546,7 @@ pub fn resume_after_switch(console: &mut Console) -> ! {
     // API: như vậy phép kiểm phủ luôn kiểm quyền + kiểm trạng thái + hook `SyscallEnv::tcb_resume`
     // (D2-83: core giao `entry`, arch tiêu thụ).
     let (state, entry) = core_bridge::with_machine(|m| {
-        let state = m.tcb_state(tcb).map(|s| state_code(s)).unwrap_or(NO_U64);
+        let state = m.tcb_state(tcb).map(state_code).unwrap_or(NO_U64);
         SUSPEND_STATE.store(state, Ordering::Release);
         let info = match MessageInfo::new(vifast_core::invoke::TCB_RESUME, 0, false, 0, 0) {
             Ok(info) => info.pack(),
@@ -565,7 +563,7 @@ pub fn resume_after_switch(console: &mut Console) -> ! {
         match result {
             Ok((0, entry)) => (state, Ok(entry)),
             Ok((error, value)) => (state, Err((error, value))),
-            Err(error) => (state, Err((u64::from(error), 0))),
+            Err(error) => (state, Err((error, 0))),
         }
     });
     let Ok(entry) = entry else {

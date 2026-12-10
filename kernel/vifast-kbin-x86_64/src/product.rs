@@ -22,13 +22,16 @@
 //! phép đo TAP; `KT-340c` sẽ dựng nhánh sản phẩm thật (vifast-core + IPC ring 3) và chuyển dần
 //! phần khởi tạo thuần sang đây. Ghi rõ để không ai đọc báo cáo thành "sản phẩm đã đủ".
 
+#[cfg(not(feature = "ktest"))]
 use core::arch::global_asm;
 use core::fmt::Write;
 
 use vifast_plat_x86_64::asm;
 use vifast_plat_x86_64::boot;
 use vifast_plat_x86_64::control::{CR0_PE, CR0_PG, CR4_PAE};
+#[cfg(not(feature = "ktest"))]
 use vifast_plat_x86_64::exc;
+#[cfg(not(feature = "ktest"))]
 use vifast_plat_x86_64::exc::FrameReturn;
 use vifast_plat_x86_64::gdt;
 use vifast_plat_x86_64::idt;
@@ -36,7 +39,9 @@ use vifast_plat_x86_64::serial;
 use vifast_plat_x86_64::tss;
 use vifast_plat_x86_64::wx::{self, ImageLayout, WxOptions, WxReport};
 
-use crate::{Console, BOOT_MARKER, HALT_LINE};
+use crate::Console;
+#[cfg(not(feature = "product-shell"))]
+use crate::{BOOT_MARKER, HALT_LINE};
 
 // Symbol **linker** của ảnh (định nghĩa trong `linker.ld`) — W^X đọc ranh giới đoạn từ đây,
 // **không** hardcode địa chỉ. Khai báo ở tệp này (không phải `main.rs`) để R1 của `main.rs`
@@ -164,8 +169,15 @@ pub(crate) fn boot(
     }
 
     // Marker đúng **một** lần + halt sạch (ACPI shutdown ⇒ QEMU exit 0).
+    // **KT-680** — `#[cfg(not(product-shell))]` tường minh: khi `product-shell` bật, khối trên
+    // (`start_product` trả `!`) đã kết thúc hàm; dòng marker này là unreachable **được chứng
+    // minh bởi kiểu trả về** (`-> !`), không phải mã chết cần `#[allow]`. `cfg` hoá tường minh
+    // giữ thông điệp ở cổng, thay vì để trình biên dịch tự suy luận rồi cảnh báo lan.
+    #[cfg(not(feature = "product-shell"))]
     let _ = console.write_str(BOOT_MARKER);
+    #[cfg(not(feature = "product-shell"))]
     let _ = writeln!(console, "{HALT_LINE}");
+    #[cfg(not(feature = "product-shell"))]
     asm::halt(0)
 }
 
@@ -230,12 +242,13 @@ pub extern "C" fn syscall_dispatch(
     asm::halt(1)
 }
 
-/// **KT-340a** — trang `.trampoline` **rỗng** cho ảnh sản phẩm.
-///
-/// `linker.ld` có `ASSERT(__trampoline_end - __trampoline_start == 0x1000)` (KT-276: trang SIPI
-/// đúng một trang, 64 KiB-aligned). Ảnh sản phẩm **không** biên dịch `smp.rs` (D2-08) nên không
-/// còn khối `global_asm!` sinh trang ấy; giữ **một** trang `hlt` để bất biến bố cục của linker
-/// vẫn đúng — **không** phải mã trampoline thật (không có `INIT`/`SIPI` trong ảnh sản phẩm).
+// **KT-340a** — trang `.trampoline` **rỗng** cho ảnh sản phẩm (`global_asm!` không phải item
+// nên comment thường, không phải doc comment — KT-680 sửa unused-doc-comment).
+//
+// `linker.ld` có `ASSERT(__trampoline_end - __trampoline_start == 0x1000)` (KT-276: trang SIPI
+// đúng một trang, 64 KiB-aligned). Ảnh sản phẩm **không** biên dịch `smp.rs` (D2-08) nên không
+// còn khối `global_asm!` sinh trang ấy; giữ **một** trang `hlt` để bất biến bố cục của linker
+// vẫn đúng — **không** phải mã trampoline thật (không có `INIT`/`SIPI` trong ảnh sản phẩm).
 #[cfg(not(feature = "ktest"))]
 global_asm!(
     ".section .trampoline, \"ax\"",
@@ -268,7 +281,7 @@ pub(crate) fn wx_init() -> WxReport {
     wx::enable(pt, pd, &layout, &opts)
 }
 
-/// Hình ảnh của **lần boot này** —ranh giới đoạn lấy từ symbol linker.
+/// Hình ảnh của **lần boot này** — ranh giới đoạn lấy từ symbol linker.
 pub(crate) fn wx_layout() -> ImageLayout {
     ImageLayout {
         text_start: core::ptr::addr_of!(__text_start) as u64,
@@ -279,6 +292,7 @@ pub(crate) fn wx_layout() -> ImageLayout {
 }
 
 /// Đọc lại quyền **hiện tại** từ bảng trang đang hoạt động — nguồn số liệu của TAP W^X.
+#[cfg(feature = "ktest")]
 pub(crate) fn wx_report() -> WxReport {
     wx::report(&wx_layout())
 }

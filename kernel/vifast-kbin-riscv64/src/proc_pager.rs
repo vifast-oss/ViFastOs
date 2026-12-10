@@ -444,7 +444,7 @@ fn run_until_end(
                 }
             }
             Stop::Exit { .. } | Stop::Halt { .. } => return Ok(Some(stop)),
-            Stop::Yield | Stop::Blocked(_) => {}
+            Stop::Yield | Stop::Blocked(_) | Stop::Preempt => {}
         }
     }
     Err("vuot tran luot chay (MAX_TURNS)")

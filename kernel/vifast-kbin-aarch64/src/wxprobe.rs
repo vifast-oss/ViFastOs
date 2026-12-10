@@ -32,7 +32,6 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 use vifast_plat_aarch64::asm;
 use vifast_plat_aarch64::bootmem::SharedBootMemory;
-use vifast_plat_aarch64::cache;
 use vifast_plat_aarch64::fault::{classify_esr, Access, EC_DATA_ABORT_SAME_EL};
 use vifast_plat_aarch64::format::Perms;
 use vifast_plat_aarch64::pl011;

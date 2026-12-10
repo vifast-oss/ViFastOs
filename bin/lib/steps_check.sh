@@ -161,6 +161,63 @@ step_clippy_kernel() {
         "$CARGO" clippy --manifest-path "$V2_ROOT/kernel/Cargo.toml" \
             --target "${t%%:*}" -p "vifast-plat-${t##*:}" --lib -- -D warnings || return 1
     done
+    # **KT-680 (D2-340)** — 3 crate **ảnh** (`vifast-kbin-*`) vào `-D warnings` trên target
+    # thật, `--no-deps`. Trước KT-680 cả ba bị `--exclude` khỏi mọi `-D warnings` (host
+    # không biên dịch được asm bare-metal) ⇒ mã chết/`unreachable pattern` sống sót cổng
+    # (audit KT-677, `proc_rt.rs`).
+    #
+    # Tổ hợp dưới đây = **mọi** `--features` mà các runner `test/boot/run-*`/`product-*`/
+    # `soak-*` build cho từng crate (đối chiếu 2026-12-10, xem bảng trong
+    # `agent/reports/KT-680-clippy-kbin.md`), không phải "đại diện": thiếu một biến thể là
+    # bỏ sót warning riêng của nó (đo: x86_64 mặc định 56 lỗi, ktest 28; riscv64
+    # `product-shell` 11). 10 suite `suite-*` của riscv64: chỉ `suite-base` vào cổng (rẻ,
+    # phủ bin kiểm mặc định); 9 suite còn lại + biến thể plat-feature là nợ đã ghi trong
+    # report (KT-703 sẽ phủ) — KHÔNG tuyên bố đã phủ.
+    #
+    # **unused_crate_dependencies — cơ chế tường minh**: lượt kbin truyền
+    # `-A unused_crate_dependencies` CHỈ ở đây (không lan sang lượt host/plat ở trên):
+    # manifest khai `vifast-idl`/`vifast-scenario` (riscv64) và `vifast-ring` (x86_64) mà
+    # mã không dùng — xoá khỏi Cargo.toml là thay đổi đồ thị, ngoài KT-680. Cơ chế này
+    # chỉ hạ cảnh báo *manifest* xuống im lặng trong log cổng; nó KHÔNG che lỗi mã nào
+    # (mọi lint còn lại vẫn `-D warnings`). Danh sách dep thừa + file:dòng nằm trong
+    # report KT-680 để Lead xử lý riêng.
+    local spec crate feats
+    for spec in \
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf -" \
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-shell" \
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-shell,product-fs" \
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-all" \
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-general" \
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-general,blk-no-irq" \
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-general,net-no-irq" \
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-smp" \
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-exec" \
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-pager" \
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-base" \
+        "vifast-kbin-aarch64 aarch64-unknown-none -" \
+        "vifast-kbin-aarch64 aarch64-unknown-none ktest" \
+        "vifast-kbin-aarch64 aarch64-unknown-none product-shell" \
+        "vifast-kbin-aarch64 aarch64-unknown-none product-shell,script-input" \
+        "vifast-kbin-x86_64 x86_64-unknown-none -" \
+        "vifast-kbin-x86_64 x86_64-unknown-none ktest" \
+        "vifast-kbin-x86_64 x86_64-unknown-none product-shell" \
+        "vifast-kbin-x86_64 x86_64-unknown-none product-shell,script-input" \
+        "vifast-kbin-x86_64 x86_64-unknown-none uefi-entry"; do
+        # shellcheck disable=SC2086 # spec là danh sách từ có chủ đích (crate target feats)
+        set -- $spec
+        crate=$1
+        t=$2
+        feats=$3
+        if [ "$feats" != "-" ]; then
+            "$CARGO" clippy --manifest-path "$V2_ROOT/kernel/Cargo.toml" \
+                -p "$crate" --target "$t" --no-deps \
+                --features "$feats" -- -D warnings -A unused_crate_dependencies || return 1
+        else
+            "$CARGO" clippy --manifest-path "$V2_ROOT/kernel/Cargo.toml" \
+                -p "$crate" --target "$t" --no-deps \
+                -- -D warnings -A unused_crate_dependencies || return 1
+        fi
+    done
 }
 # **KT-404d** — canh khớp **boot ABI** kernel ↔ userland: 17 `EP_*` + 8 `SLOT_*`/`LOOP_*` +
 # 2 mảng trong `kernel/vifast-kbin-riscv64/src/proc_abi.rs` với **17** `const EP_*` chép tay

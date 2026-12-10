@@ -42,7 +42,9 @@
 //! vẫn là biên trên: linker đặt `.bootpt` bên trong nó nên mọi phép đo `pages=` của W^X không
 //! đổi.
 
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::AtomicU64;
+#[cfg(feature = "ktest")]
+use core::sync::atomic::Ordering;
 
 /// Số entry một bảng trang x86_64 (`2^9 = 512`).
 pub const ENTRIES_PER_FRAME: usize = 512;
@@ -76,7 +78,14 @@ pub struct Table(pub [AtomicU64; ENTRIES_PER_FRAME]);
 impl Table {
     /// Bảng rỗng — zero từng entry (không phụ thuộc `_start` zero `.bootpt`, để giá trị khởi tạo
     /// vẫn đúng nếu ai đó đọc trước `_start`).
-    pub const ZERO: Self = Self([const { AtomicU64::new(0) }; ENTRIES_PER_FRAME]);
+    ///
+    /// **`KT-680`** — hằng `const` chứa [`AtomicU64`] là pattern bắt buộc cho khởi tạo
+    /// `static` trong `.bootpt` (không có `static mut`, không `unsafe`); đổi sang `static`
+    /// riêng sẽ phá `_start` + linker. `clippy::declare_interior_mutable_const` là false
+    /// positive ở đây vì mọi caller đều chỉ **đọc hằng để khởi tạo `static`** (không ai giữ
+    /// `&Table::ZERO` qua các lượt ghi) ⇒ `#[allow]` hẹp kèm lý do này, không lan rộng.
+    #[allow(clippy::declare_interior_mutable_const)]
+    pub(crate) const ZERO: Self = Self([const { AtomicU64::new(0) }; ENTRIES_PER_FRAME]);
 }
 
 /// Arena bảng trang động — 64 frame 4 KiB liên tiếp.
@@ -85,7 +94,9 @@ pub struct Arena(pub [AtomicU64; BOOT_ARENA_FRAMES * ENTRIES_PER_FRAME]);
 
 impl Arena {
     /// Arena rỗng (zero) — frame cấp phát vẫn được `TableMemory::zero_frame` zero lại.
-    pub const ZERO: Self =
+    /// Cùng lý do hẹp như [`Table::ZERO`] (**KT-680**): khởi tạo `static` trong `.bootpt`.
+    #[allow(clippy::declare_interior_mutable_const)]
+    pub(crate) const ZERO: Self =
         Self([const { AtomicU64::new(0) }; BOOT_ARENA_FRAMES * ENTRIES_PER_FRAME]);
 }
 
@@ -144,28 +155,37 @@ pub static __pt_user: Table = Table::ZERO;
 pub static __boot_arena: Arena = Arena::ZERO;
 
 /// Bộ đếm frame đã cấp của arena — `.data` (8 B), **không** nằm trong `.bss`.
+///
+/// **KT-680** — cửa sổ arena (`ARENA_NEXT` + 4 hàm truy cập) **chỉ** ảnh `ktest`/shell nào
+/// dựng `Machine` mới cần; ảnh tối giản không cấp frame động nào nên đây là mã chết thật.
+/// Đặt `#[cfg]` ở đây thay vì `#[allow(dead_code)]`: đúng khuôn D2-08.
+#[cfg(any(feature = "ktest", feature = "shell"))]
 static ARENA_NEXT: AtomicU64 = AtomicU64::new(0);
 
 /// PA (== VA, identity map) của frame đầu arena.
 ///
 /// `__boot_arena` do linker đặt 4 KiB-aligned (`#[repr(C, align(4096))]`), nên địa chỉ symbol
 /// chính là PA. Không có `unsafe`: `addr_of!` chỉ lấy địa chỉ, không deref.
+#[cfg(any(feature = "ktest", feature = "shell"))]
 pub fn arena_base() -> u64 {
     core::ptr::addr_of!(__boot_arena) as u64
 }
 
 /// Số frame của arena ([`BOOT_ARENA_FRAMES`]).
+#[cfg(any(feature = "ktest", feature = "shell"))]
 pub const fn arena_frames() -> usize {
     BOOT_ARENA_FRAMES
 }
 
 /// Bộ đếm cấp phát **chia sẻ** giữa mọi `TableMemory` handle (mỗi `VSpace` một handle, cùng
 /// arena) — `&'static AtomicU64` để `vifast-pte` cấp frame nguyên tử mà không cần `&mut`.
+#[cfg(any(feature = "ktest", feature = "shell"))]
 pub fn arena_next() -> &'static AtomicU64 {
     &ARENA_NEXT
 }
 
 /// Frame đã cấp (bằng chứng cho log `# vspace: … frames=…`).
+#[cfg(feature = "ktest")]
 pub fn arena_used() -> usize {
     ARENA_NEXT.load(Ordering::Acquire) as usize
 }

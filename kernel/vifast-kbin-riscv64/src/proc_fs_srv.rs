@@ -127,8 +127,14 @@ pub const RAM_PA_BASE: u64 = 0x82C0_0000;
 
 /// Arena (byte thật) của `pci_mmio` — 4 KiB trong khoảng trống `0x8230_0000..0x8240_0000`
 /// (không bao giờ bị ghi: `Untyped` **Device** chỉ dùng để `Retype(Frame, 21)` nhãn).
+///
+/// **KT-680** — chỉ đường probe/`ktest` dùng cửa sổ này; ảnh sản phẩm fs không cấp Untyped
+/// Device riêng (dùng `DEV_PA_BASE` của `proc_pci`). `#[cfg]` tường minh thay vì xoá hằng
+/// (vẫn là nguồn sự thật bố cục cho probe).
+#[cfg(feature = "ktest")]
 pub const DEV_ARENA_BASE: u64 = 0x8230_0000;
 /// Cỡ arena `pci_mmio` (4 KiB — `Untyped` cần **một** trang byte; `Frame` chỉ tiêu cửa sổ PA nhãn).
+#[cfg(feature = "ktest")]
 pub const DEV_ARENA_BYTES: u32 = 4096;
 /// Cửa sổ **PA nhãn** của `pci_mmio` — đúng leaf BAR mà `pci::init_for(VirtioKind::Blk)` gán.
 pub const DEV_PA_BASE: u64 = BAR_ASSIGN_BASE;

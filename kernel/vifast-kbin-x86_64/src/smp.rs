@@ -363,10 +363,7 @@ fn publish_boot_block(hart: usize, stack_top: u64, entry: u64, lapic_base: u64, 
     asm::write_u64(smp::trampoline_addr(smp::BOOT_IDT_BASE), idt_base);
     asm::write_u64(smp::trampoline_addr(smp::BOOT_CR0), asm::read_cr0());
     asm::write_u64(smp::trampoline_addr(smp::BOOT_CR4), asm::read_cr4());
-    asm::write_u64(
-        smp::trampoline_addr(smp::BOOT_EFER),
-        (EFER_LME | EFER_NXE) as u64,
-    );
+    asm::write_u64(smp::trampoline_addr(smp::BOOT_EFER), EFER_LME | EFER_NXE);
     asm::write_u64(smp::trampoline_addr(smp::BOOT_LAPIC_BASE), lapic_base);
     asm::write_u64(smp::trampoline_addr(smp::BOOT_LAPIC_ID), lapic_id as u64);
     asm::write_u64(smp::trampoline_addr(smp::BOOT_MAGIC), smp::TRAMPOLINE_MAGIC);
@@ -629,7 +626,7 @@ pub fn run(console: &mut Console, tap_first: usize) {
                 idt::read_idtr().1,
                 asm::read_cr0(),
                 asm::read_cr4(),
-                (EFER_LME | EFER_NXE) as u64,
+                (EFER_LME | EFER_NXE),
             );
         }
         // In **trước** khi gửi: hart phụ in `# smp: hart=N online` ngay khi lên (đo được ~171 µs
@@ -783,8 +780,8 @@ pub fn run(console: &mut Console, tap_first: usize) {
     // hart kế (quy tắc "in trước, đếm sau" — bài học KT-259: hai hart in xen ký tự trên COM1).
     let mut report_ok = true;
     let mut alive_wait_total = 0u64;
-    for hart in 1..smp::SMP_HARTS {
-        SMP_CMD[hart].store(CMD_REPORT, Ordering::Release);
+    for (hart, cmd) in SMP_CMD.iter().enumerate().take(smp::SMP_HARTS).skip(1) {
+        cmd.store(CMD_REPORT, Ordering::Release);
         let waited_alive = wait_mask(&SMP_ALIVE_MASK, hart, &mut clock);
         alive_wait_total = alive_wait_total.saturating_add(waited_alive.unwrap_or(u64::MAX));
         let alive = SMP_ALIVE_MASK.load(Ordering::Acquire) & (1u32 << hart) != 0;

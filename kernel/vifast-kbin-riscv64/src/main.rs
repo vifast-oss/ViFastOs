@@ -181,8 +181,8 @@ pub extern "C" fn rust_main() -> ! {
     let caps_expected = vifast_plat_riscv64::obj::expected_boot_caps().unwrap_or(usize::MAX);
     let fp = core.footprint;
     let mut fp_sum = 0usize;
-    for i in 0..vifast_core::FOOTPRINT_PARTS {
-        fp_sum += fp.bytes[i];
+    for byte in fp.bytes.iter().take(vifast_core::FOOTPRINT_PARTS) {
+        fp_sum += *byte;
     }
     let fp_ok = fp_sum + fp.scalars + fp.padding == fp.total && fp.padding <= 8;
     {

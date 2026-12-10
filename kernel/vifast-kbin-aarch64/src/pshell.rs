@@ -51,6 +51,7 @@ use vifast_plat_aarch64::core_bridge;
 use vifast_plat_aarch64::debug_halt;
 #[cfg(not(feature = "ktest"))]
 use vifast_plat_aarch64::format::{MemAttr, Perms};
+#[cfg(not(feature = "ktest"))]
 use vifast_plat_aarch64::pl011;
 #[cfg(not(feature = "ktest"))]
 use vifast_plat_aarch64::resources::{GIC, GICR, UART0, UART0_IRQ};

@@ -32,7 +32,9 @@
 
 use core::fmt::Write;
 
-use vifast_core::{CapId, ObjId, ObjType, SlotRef, TcbState};
+#[cfg(feature = "profile-general")]
+use vifast_core::ObjType;
+use vifast_core::{CapId, ObjId, SlotRef, TcbState};
 use vifast_plat_common::{Platform, PlatformWriter};
 use vifast_plat_riscv64::trap::TrapFrame;
 use vifast_plat_riscv64::user::{self, Stop};

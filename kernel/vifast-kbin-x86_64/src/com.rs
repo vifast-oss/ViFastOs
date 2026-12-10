@@ -24,7 +24,9 @@ use core::fmt::{self, Write};
 
 use vifast_plat_x86_64::com;
 
-use crate::{check, write_byte};
+#[cfg(feature = "ktest")]
+use crate::check;
+use crate::write_byte;
 
 /// `core::fmt::Write` trên COM1 — để `panic!`/`write!` in được số mà không cần `alloc`.
 ///
@@ -84,6 +86,7 @@ pub(crate) fn com_guard() -> Option<com::ComGuard<'static>> {
 /// `ok` đòi khoá **đã được dùng** (`acquired > 0`) và **chưa từng** có hai người trong vùng găng
 /// (`overlap == 0`). `contended` là số lần phải chờ — **số đo**, không phải điều kiện (boot yên
 /// tĩnh có thể `0`).
+#[cfg(feature = "ktest")]
 pub(crate) fn com_report(console: &mut Console, tap: usize) {
     let ok = com::COM1.ok();
     let contended = com::COM1.contended();

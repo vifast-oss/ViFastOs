@@ -85,8 +85,8 @@ pub const DEV_ARENA_FRAMES: usize = DEV_ARENA_BYTES as usize / 0x1000;
 
 /// Bất biến **lúc biên dịch** — cửa sổ `ram_untyped` không chồng cửa sổ Device (1 GiB mỗi cái,
 /// `UNTYPED_PA_WINDOW` của core).
-const _: () = assert!(RAM_ARENA_BYTES as usize % 0x1000 == 0);
-const _: () = assert!(DEV_ARENA_BYTES as usize % 0x1000 == 0);
+const _: () = assert!((RAM_ARENA_BYTES as usize).is_multiple_of(0x1000));
+const _: () = assert!((DEV_ARENA_BYTES as usize).is_multiple_of(0x1000));
 const _: () = assert!(RAM_PA_BASE.is_multiple_of(2 << 20));
 const _: () = assert!(RAM_PA_BASE >= PCI_MMIO_WINDOW_BASE + (1u64 << 30));
 const _: () = assert!(ECAM_BASE.is_multiple_of(1 << ECAM_FRAME_BITS));

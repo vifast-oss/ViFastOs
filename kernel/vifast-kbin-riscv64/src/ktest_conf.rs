@@ -120,7 +120,7 @@ impl Rig {
 /// Dựng rig từ arena boot: `aobj::init()` (idempotent) rồi Retype 2 VSpace + 3 Frame đúng cỡ.
 fn build_rig() -> Option<Rig> {
     let report = aobj::init();
-    let mut m = aobj::layer();
+    let m = aobj::layer();
     let vs0 = match m.retype(report.untyped0, ObjKind::VSpace, 0) {
         Ok(c) => c,
         Err(e) => {
