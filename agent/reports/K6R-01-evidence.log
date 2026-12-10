@@ -1,0 +1,79 @@
+# K6R-01 — log máy làm nguồn cho report agent/reports/K6R-01-nightly-evidence.md
+# Sinh bằng lệnh thật trên nhánh task/k6r01-nightly-evidence (base d739709c), ngày 2026-12-10.
+# Cột ở mục [A]: sha256 (shasum -a 256), số byte (wc -c), tên tệp.
+#
+# [A] nguồn (chỉ đọc, gitignored): target-task/nightly/nightly-20261210-001254-295bdc8b/ — TRƯỚC khi chép
+d576aea4204c7feb5df7460d5df9d112e72ba0f76e003ad32fb8bfc7489e2612  1129  step-1-l1.log
+73f5efc79df71682975c11224c6509aa32b8863517d0c3ef2f2dd0d05c388c0d  128161  step-2-miri.log
+860afbed1a1f4daa37d81356e5ca4f2aed94cff4cc2b1cb48e1677afada65b4b  7965  step-3-mutation.log
+b4485d29c2fbcc6369b17da14aab4d3312b5fc1bfa6e6eebcb146a25d62ab51b  20342  step-4-soak.log
+968232f9341f83ccc6fd0ea6acb41339e2fbc7139530758c21d3c93428cdf614  21491  step-5-soak.log
+3e486ca21257a32013f52ae06c9dfb984091d19f166f57e351f741c9cf012884  12785  step-6-soak.log
+de341c119d90dddf036ed9fbdf1966be1c17e0d60ac97e97632c434dacf7f773  12853  step-7-soak.log
+36f41345efe65087a9eece004c93593f17c1a7e2281d22593b193e30861802f9  1388  step-8-product.log
+712bb3deaa04692c1b33c1ed6ddd3f07ca9bbd43c075245a461bb059fdf68070  1456  step-9-product.log
+92e7770d03179c17c22db76476de26ee1d6a93f6e429f0bbd850a6714d22f125  4285  step-10-product.log
+#
+# [A'] đích trong repo: agent/JOURNAL/nightly/nightly-20261210-001254-295bdc8b/ — SAU khi chép (từng dòng trùng mục [A])
+d576aea4204c7feb5df7460d5df9d112e72ba0f76e003ad32fb8bfc7489e2612  1129  step-1-l1.log
+73f5efc79df71682975c11224c6509aa32b8863517d0c3ef2f2dd0d05c388c0d  128161  step-2-miri.log
+860afbed1a1f4daa37d81356e5ca4f2aed94cff4cc2b1cb48e1677afada65b4b  7965  step-3-mutation.log
+b4485d29c2fbcc6369b17da14aab4d3312b5fc1bfa6e6eebcb146a25d62ab51b  20342  step-4-soak.log
+968232f9341f83ccc6fd0ea6acb41339e2fbc7139530758c21d3c93428cdf614  21491  step-5-soak.log
+3e486ca21257a32013f52ae06c9dfb984091d19f166f57e351f741c9cf012884  12785  step-6-soak.log
+de341c119d90dddf036ed9fbdf1966be1c17e0d60ac97e97632c434dacf7f773  12853  step-7-soak.log
+36f41345efe65087a9eece004c93593f17c1a7e2281d22593b193e30861802f9  1388  step-8-product.log
+712bb3deaa04692c1b33c1ed6ddd3f07ca9bbd43c075245a461bb059fdf68070  1456  step-9-product.log
+92e7770d03179c17c22db76476de26ee1d6a93f6e429f0bbd850a6714d22f125  4285  step-10-product.log
+#
+# [A''] manifest.tsv: đã commit từ KT-680; nguồn và đích trùng nhau (không chép lại, không sửa)
+df9d0537b9a67d796e66afcad4a958e61e71a9f14e2f343c4766a7f278948079  1659  manifest.tsv  nguồn
+df9d0537b9a67d796e66afcad4a958e61e71a9f14e2f343c4766a7f278948079  1659  manifest.tsv  đích
+#
+# [A'''] summary.log: chỉ có trong repo (runner ghi thẳng vào đây); nguồn KHÔNG có tệp này
+10b7871345f7580ab83de450c748625358f63d1daab9ccb41e55dffd0398c921  1487  summary.log  đích
+#
+# [B] tổng đã chép (mười tệp log bước)
+  211855 total
+#
+# [C] máy kiểm trên cây thật, tái dựng trạng thái TRƯỚC khi chép log bước (bản sao /tmp, xoá mười tệp step-*.log) — exit khác không
+# nightly-evidence: quét /private/tmp/k6r01-before/agent/JOURNAL/nightly
+# nightly-evidence: FAIL nightly-20261210-001254-295bdc8b E_LOG_MISSING thiếu log của bước 1 (`l1`): `step-1-l1.log` (+9 tệp khác)
+# nightly-evidence: runs=21 pass=20 fail=1
+# nightly-evidence: red=10 legacy=20 strict=1 skipped=0
+#
+# [D] máy kiểm trên cây thật SAU khi chép — exit không
+# nightly-evidence: quét /private/tmp/vifast-wt/3/agent/JOURNAL/nightly
+# nightly-evidence: runs=21 pass=21 fail=0
+# nightly-evidence: red=10 legacy=20 strict=2 skipped=0
+#
+# [E] ca âm trên bản sao dữ liệu THẬT (không sửa cây): xoá một log bước của lượt đã chép
+# nightly-evidence: quét /private/tmp/k6r01-neg/agent/JOURNAL/nightly
+# nightly-evidence: FAIL nightly-20261210-001254-295bdc8b E_LOG_MISSING thiếu log của bước 7 (`soak`): `step-7-soak.log`
+# nightly-evidence: runs=21 pass=20 fail=1
+# nightly-evidence: red=10 legacy=20 strict=1 skipped=0
+#
+# [F] tự kiểm của máy kiểm (thư mục tạm, không đọc cây thật)
+check-nightly-evidence: selftest 18/18 ok
+#
+# [G] đoạn wiring đề xuất — dòng một vào bin/lib/check.sh, dòng hai vào bin/lib/steps_check.sh,
+#     dòng ba vào bin/lib/consts.sh (Lead nối; task K6R-01 bị cấm sửa steps_check.sh)
+lane_step E 95 "bằng chứng nightly trong repo (K6R-01, fail-closed)" step_nightly_evidence
+step_nightly_evidence() { step_py "$V2_ROOT/tools/check-nightly-evidence.py" --selftest || return 1; step_py "$V2_ROOT/tools/check-nightly-evidence.py" --root "$REPO_ROOT"; }
+CHECK_STEPS_EXPECTED=53
+#
+# [H] trạng thái stage trong worktree — git status --short (chưa commit; ngoài tools/check-selftest-wiring.py không tệp nào bị sửa, chỉ thêm mới)
+A  agent/JOURNAL/nightly/nightly-20261210-001254-295bdc8b/step-1-l1.log
+A  agent/JOURNAL/nightly/nightly-20261210-001254-295bdc8b/step-10-product.log
+A  agent/JOURNAL/nightly/nightly-20261210-001254-295bdc8b/step-2-miri.log
+A  agent/JOURNAL/nightly/nightly-20261210-001254-295bdc8b/step-3-mutation.log
+A  agent/JOURNAL/nightly/nightly-20261210-001254-295bdc8b/step-4-soak.log
+A  agent/JOURNAL/nightly/nightly-20261210-001254-295bdc8b/step-5-soak.log
+A  agent/JOURNAL/nightly/nightly-20261210-001254-295bdc8b/step-6-soak.log
+A  agent/JOURNAL/nightly/nightly-20261210-001254-295bdc8b/step-7-soak.log
+A  agent/JOURNAL/nightly/nightly-20261210-001254-295bdc8b/step-8-product.log
+A  agent/JOURNAL/nightly/nightly-20261210-001254-295bdc8b/step-9-product.log
+A  agent/reports/K6R-01-evidence.log
+A  agent/reports/K6R-01-nightly-evidence.md
+A  tools/check-nightly-evidence.py
+M  tools/check-selftest-wiring.py
