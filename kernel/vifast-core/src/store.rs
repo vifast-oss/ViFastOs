@@ -1327,14 +1327,38 @@ pub const STATIC_VM_BUDGET: usize = 12_288;
 /// (headroom ≈ 9,8 KiB). **M3 cũ** (32 KiB, `KT-417f`) chỉ còn đúng cho biên 256 mapping; thay
 /// bằng M3' là **quyết định `D2-329`**, kèm đo lại ở `cargo test` + `-m 128/256/512M`.
 pub const GENERAL_VM_BUDGET: usize = 128 * 1024;
+/// **Phong bì RAM** của mô hình General (`KT-687`): **913.408 B** (`0xDF000`) — cửa sổ NOLOAD
+/// 2 MiB sau ảnh trừ **đúng** các vùng cố định mà `general_machine_range()` (mmu.rs) cộng vào
+/// trước `Machine`. Công thức (mỗi hạng tử là hằng **có tên** ở tệp ghi kèm, không phải số chọn tay):
+///
+/// ```text
+/// 2 MiB           cửa sổ NOLOAD kế image = [__stack_guard_start, +`LARGE_2M`)
+///                 (`LARGE_2M = 1 << 21`, mmu.rs; `guard_start` = image + 2 MiB, kiểm ở `mmu::init`)
+/// − 0xE8000       `HART_AREA_BYTES` (vifast-plat-common/src/smp.rs) — 8 × `HART_STRIDE`
+///                 0x1D000: guard 4 KiB + stack 64 KiB + trap stack 16 KiB + syscall stack 32 KiB
+/// − 64 KiB        `ARENA_BYTES` (mmu.rs) — arena bảng trang sau `__kernel_end`
+/// − 96 KiB        `OBJ_ARENA_BYTES` (obj.rs) — arena object layer (`U0`), `obj::arena_base()`
+/// − 4 KiB         `OBJ_ARENA_GAP` (core_bridge.rs) — khe giữa object layer và core arena
+///                 (`U1` 4 KiB nằm trong khe: `obj.rs` `add_vm_untyped(base + OBJ_ARENA_BYTES, 4096, …)`)
+/// − 64 KiB        `CORE_ARENA_BYTES` (core_bridge.rs) — arena nhãn Untyped boot của core
+/// = 0xDF000 = 913.408 B   còn lại cho `Machine<UntypedStore>`; đáy đã căn trang nên
+///                 `align_of::<Machine<…>>()` không thêm đệm
+/// ```
+///
+/// Đây là **trần vật lý** chứ không phải ngân sách: `general_machine_range()` (chỉ ảnh
+/// `profile-general`) trả `(base, base + CORE_STATIC_BYTES)` và trả `None` nếu vượt
+/// `guard_start + LARGE_2M`; hằng khai **trong** `vifast-core` (crate không phụ thuộc nền tảng)
+/// nên đây là bản **pin** của công thức bố cục linker, còn giá trị runtime vẫn do linker quyết.
+/// `GENERAL_MODEL_BUDGET` (768 KiB) nằm dưới trần này 126.976 B = **124 KiB** headroom; test
+/// `kt448` khoá số học + headroom ở `cargo test`, `const _` bên dưới khoá cả khi build ảnh.
+pub const GENERAL_ENVELOPE_BYTES: usize = 913_408;
 /// **M3'** — trần **tổng** mô hình General (`KT-475b`/`D2-329`): **768 KiB**. `Machine<UntypedStore>`
 /// là mô hình **RAM** (`untyped_store.rs` cắt arena từ RAM usable; ảnh không mang nó) nên
 /// `KERNEL_STATIC_BUDGET` (262.144 B, `.data+.bss` của ảnh) **không** áp dụng trực tiếp. Trần vật
-/// lý là cửa sổ NOLOAD 2 MiB còn lại sau vùng per-hart (`HART_AREA_BYTES = 0xE8000`), arena bảng
-/// trang (64 KiB), arena object layer (96 KiB), khe 4 KiB và core-arena nhãn
-/// (`CORE_ARENA_BYTES` 64 KiB, cộng tại `general_machine_range()`) ⇒ **913.408 B** (`0xDF000`,
-/// suy từ linker layout, không phải hằng chọn tay). 768 KiB = 786.432 B ≤ 913.408 B − 124 KiB
-/// headroom (913.408 − 786.432 = 126.976 B = **124 KiB**); số **đo
+/// lý là [`GENERAL_ENVELOPE_BYTES`] — cửa sổ NOLOAD 2 MiB trừ vùng per-hart, arena bảng trang,
+/// arena object layer, khe 4 KiB và core-arena nhãn (công thức + nguồn từng hạng tử ở tài liệu
+/// hằng đó). 768 KiB = 786.432 B ≤ trần; headroom `GENERAL_ENVELOPE_BYTES − GENERAL_MODEL_BUDGET`
+/// = 126.976 B = **124 KiB**, không nới trần để cho xanh. Số **đo
 /// thật** của mô hình in ở `# kt448`/`# general` và được pin trong `test/boot/product-general.sh`.
 pub const GENERAL_MODEL_BUDGET: usize = 768 * 1024;
 
@@ -1369,6 +1393,14 @@ const _: () = assert!(
 const _: () = assert!(
     VM_MAX_MAPPINGS == 64 && VM_MAX_FLUSHES == 16 && VM_MAX_UNTYPEDS == 6,
     "M3: biên bảng VM Mission phải là 64/16/6 (KT-417f + KT-419b/D2-274: 4→6 cho W9)"
+);
+// (5) **`KT-687`** — phong bì + headroom của mô hình General khoá **tại biên dịch** (không chỉ
+// `cargo test`, nên áp cả ảnh `profile-general`): headroom phải đúng 126.976 B = 124 KiB giữa
+// ngân sách và trần vật lý. Đổi `GENERAL_MODEL_BUDGET`/`GENERAL_ENVELOPE_BYTES` mà không chứng
+// minh lại bố cục linker ⇒ đỏ biên dịch, không âm thầm co lại.
+const _: () = assert!(
+    GENERAL_MODEL_BUDGET + 126_976 == GENERAL_ENVELOPE_BYTES,
+    "M3': headroom General phải đúng 126.976 B = 124 KiB (GENERAL_ENVELOPE_BYTES, KT-687)"
 );
 // =============================================================================================
 // **M3'** (`KT-475b`/`D2-329`) — biên bảng General **suy từ RAM khả dụng thật**
