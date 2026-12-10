@@ -112,6 +112,26 @@ pub const PCI_DRIVER_LEAVES: u64 = if cfg!(feature = "gpu") {
 /// Cỡ cửa sổ PCIe driver map (dùng cho `mmu_range_conflict`).
 pub const PCI_DRIVER_WINDOW_BYTES: u64 = PCI_DRIVER_LEAVES * PCI_MAP_LEAF_BYTES;
 
+/// **`KT-691`** — số leaf 2 MiB **tối thiểu** của cửa sổ MMIO64: đủ cho **mọi** BAR64 mà ảnh này
+/// gán (`KT-682` P1-3b: ảnh có `net` cần tới leaf 5 cho `virtio-rng`; ảnh có `iommu` cần ít nhất
+/// 2 leaf).
+///
+/// **Một nguồn** cho `mmu::map_mmio` (số leaf map) và `platcfg::pci_mmio64_block_reason` (cửa sổ
+/// phải **đủ lớn** mới map). Trước KT-691 hai chỗ tự tính: validator không biết leaf nên cửa sổ
+/// nhỏ/lệch vẫn "hợp lệ" rồi `mmu::map_mmio` panic lúc boot.
+pub fn mmio64_min_leaves() -> u64 {
+    let leaves = if cfg!(feature = "iommu") {
+        PCI_DRIVER_LEAVES.max(2)
+    } else {
+        PCI_DRIVER_LEAVES
+    };
+    if cfg!(feature = "net") {
+        leaves.max(bar_leaf_index(VirtioKind::Rng) + 1)
+    } else {
+        leaves
+    }
+}
+
 /// Số bus quét (chỉ bus 0 — `virt` không có cầu nối sau).
 pub const SCAN_BUSES: u8 = 1;
 /// Số device mỗi bus.

@@ -297,38 +297,50 @@ pub fn pci_mmio64_from_dtb() -> bool {
     PCI_FB.load(Ordering::Acquire) & 2 == 0
 }
 
-/// **`KT-682`** — cửa sổ MMIO64 **dùng được để map/gán BAR**: chỉ khi đọc từ DTB
-/// (`source=dtb`) và qua [`validate_mmio64_window`] (tràn / căn 2 MiB / không
-/// chồng RAM / không chồng MMIO32). Thiếu/hỏng `ranges` ⇒ `false` (nguồn hằng
-/// dự phòng kèm cảnh báo `source=const`) ⇒ mọi gán BAR 64-bit fail-closed có
-/// tên ở `pci_wire::discover` (`assign64-nowindow`), không map im lặng.
-pub fn pci_mmio64_window_ok() -> bool {
-    if !pci_mmio64_from_dtb() {
-        return false;
-    }
-    let ram = [(ram_base(), ram_bytes())];
-    let mmio32 = Some((pci_mmio_base(), pci_mmio_bytes()));
-    vifast_plat_common::bootinfo::validate_mmio64_window(
-        pci_mmio64_base(),
-        pci_mmio64_bytes(),
-        &ram,
-        mmio32,
-    )
-    .is_ok()
+/// **`KT-691`** — cỡ leaf 2 MiB của cửa sổ MMIO64 (leaf lớn Sv39). Một nguồn với
+/// [`crate::pci::PCI_MAP_LEAF_BYTES`] khi ảnh có module PCI; ảnh **không** có PCI (không gán BAR
+/// nào) giữ hằng 2 MiB để không kéo module PCI vào ảnh.
+#[cfg(any(feature = "fs", feature = "net", feature = "iommu"))]
+const MMIO64_LEAF_BYTES: u64 = crate::pci::PCI_MAP_LEAF_BYTES;
+#[cfg(not(any(feature = "fs", feature = "net", feature = "iommu")))]
+const MMIO64_LEAF_BYTES: u64 = 2 << 20;
+
+/// **`KT-691`** — số leaf 2 MiB **tối thiểu** cửa sổ MMIO64 phải có: **cùng nguồn** với
+/// `mmu::map_mmio` ([`crate::pci::mmio64_min_leaves`]). Ảnh không có module PCI không gán BAR
+/// nào ⇒ 1 leaf (không siết oan cửa sổ của ảnh không dùng PCI).
+#[cfg(any(feature = "fs", feature = "net", feature = "iommu"))]
+fn mmio64_min_leaves() -> u64 {
+    crate::pci::mmio64_min_leaves()
+}
+#[cfg(not(any(feature = "fs", feature = "net", feature = "iommu")))]
+fn mmio64_min_leaves() -> u64 {
+    1
 }
 
-/// **`KT-682`** — mã lý do cửa sổ MMIO64 không dùng được (`""` ⇔ dùng được);
-/// dùng cho dòng chứng minh tại điểm map/gán thật và cho panic có tên ở MMU.
+/// **`KT-682`/`KT-691`** — cửa sổ MMIO64 **dùng được để map/gán BAR**: chỉ khi đọc từ DTB
+/// (`source=dtb`) và qua [`validate_mmio64_window_sized`] (tràn / căn leaf / **cỡ lệch leaf** /
+/// **cỡ < số leaf cần** / chồng RAM / chồng MMIO32). Thiếu/hỏng `ranges` ⇒ `false` (nguồn hằng
+/// dự phòng kèm cảnh báo `source=const`) ⇒ mọi gán BAR 64-bit fail-closed có tên ở
+/// `pci_wire::discover` (`assign64-nowindow`), không map im lặng.
+pub fn pci_mmio64_window_ok() -> bool {
+    pci_mmio64_block_reason().is_empty()
+}
+
+/// **`KT-682`/`KT-691`** — mã lý do cửa sổ MMIO64 không dùng được (`""` ⇔ dùng được); dùng cho
+/// dòng `# mmu: mmio64 skip reason=…` tại điểm map thật và cho `assign64-nowindow` ở
+/// `pci_wire::discover`. Mã chữ ổn định, không số trần.
 pub fn pci_mmio64_block_reason() -> &'static str {
     if !pci_mmio64_from_dtb() {
         return "mmio64-source-const";
     }
     let ram = [(ram_base(), ram_bytes())];
-    match vifast_plat_common::bootinfo::validate_mmio64_window(
+    match vifast_plat_common::bootinfo::validate_mmio64_window_sized(
         pci_mmio64_base(),
         pci_mmio64_bytes(),
         &ram,
         Some((pci_mmio_base(), pci_mmio_bytes())),
+        MMIO64_LEAF_BYTES,
+        mmio64_min_leaves(),
     ) {
         Ok(()) => "",
         Err(e) => e.name(),
