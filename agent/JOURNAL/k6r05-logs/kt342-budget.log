@@ -1,0 +1,4 @@
+# image=product path=/private/tmp/vifast-wt/2/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 file=935872 arch=riscv64(e_machine=243) data+bss=114536 budget=262144 label_budget=65536 stack=65536 guard=4096 smp_stacks=0 bootpt=0 bootstacks=0 corespace=189744 user=0 trap_stack=16384 syscall_stack=32768 hart_stacks=831488 noload=1163536
+# sections-seen: .text=224438 .rodata=303456 .data=6072 .bss=108464 .corespace=189744 .perhart=23520 .stack_guard=4096 .stack=65536 .trap_stack=16384 .syscall_stack=32768 .hart_stacks=831488 .riscv.attributes=116 
+# perhart: bytes=23520
+# data+bss-sections: .data=6072 .bss=108464 

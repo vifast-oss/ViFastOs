@@ -27,7 +27,7 @@
 - **Bằng chứng K7 cũng đã cũ**: K7 từng đo lại sáu tiêu chí (D2-143/D2-156, ảnh `e7149448…` /
   `2af101d1…`, 2026-11-19) nhưng **trước Đại tu**; xem `agent/JOURNAL/kt156-k7-do-lai.md:1`. Không
   được dùng số của K7 làm số của HEAD.
-- **Neo T2 dùng được**: `agent/STATE.md:26` ghi **T2 PASS 89/89 `@5eb4a84d`**. `git diff --stat
+- **Neo T2 dùng được**: `agent/STATE.md` ghi T2 gần nhất. `git diff --stat
   5eb4a84d..HEAD` chỉ có **13 tệp `agent/`** (STATE/QUEUE/DECISIONS/JOURNAL/STATUS), **không** tệp
   mã nào — nên theo `AGENTS.md` §6.3, kết quả T2 `@5eb4a84d` áp cho **cùng đầu vào build** của
   HEAD. Đây **không phải** lượt đo HEAD; các dòng dùng neo này ghi rõ `T2@5eb4a84d`.
@@ -59,12 +59,12 @@ Nguồn tiêu chí: `agent/reports/QUYET-DINH-A0-K6-2026-11-17.md` (OD-K6-2) và
 
 | Mã | Tiêu chí (OD-K6-2) | Trạng thái | Bằng chứng trên cây | Mức bằng chứng / ghi chú |
 |---|---|---|---|---|
-| `G1` | Ảnh sản phẩm tới `shell>` ở 1, 2 và 4 hart | ĐẠT | `test/boot/product-smp.sh:78` + `bin/lib/gate.sh:180` + `bin/lib/gate.sh:190` + `agent/STATE.md:26` | T2@5eb4a84d: bước 88 `product-riscv64` (smp 1) + bước 94 `product-smp` (smp 1/2/4) |
+| `G1` | Ảnh sản phẩm tới `shell>` ở 1, 2 và 4 hart | ĐẠT | `test/boot/product-smp.sh:78` + `bin/lib/gate.sh:180` + `bin/lib/gate.sh:190` + `agent/STATE.md` | T2@5eb4a84d: bước 88 `product-riscv64` (smp 1) + bước 94 `product-smp` (smp 1/2/4) |
 | `G2` | Chạy kịch bản parity qua serial (gồm đọc lại sau reboot, exec, exit) | KHÔNG | `agent/JOURNAL/k6r02/parity-run-20261210.log:40` + `agent/JOURNAL/k6r02/parity-run-20261210.log:44` + `test/parity/run.sh:137` | HEAD 2026-12-10: 4/28, `not_ok=24`; ảnh `ktest-proc`, `negative=none` |
 | `G3` | Ca âm: tắt shell thì kịch bản parity phải đỏ | MỘT PHẦN | `test/parity/run.sh:19` + `test/parity/run.sh:85` + `agent/JOURNAL/k6r02/parity-run-20261210.log:2` | Runner có `--negative` (`wrong-expect` / `no-send`); lượt HEAD chạy `negative=none`, chưa chạy lại ca âm |
-| `G4` | Ảnh sản phẩm vào ma trận + soak 1.000 kịch bản | MỘT PHẦN | `test/boot/ktest.sh:42` + `bin/lib/steps_gate.sh:119` + `agent/STATE.md:28` + `agent/JOURNAL/nightly/nightly-20261210-001254-295bdc8b/manifest.tsv:19` + `agent/JOURNAL/nightly/nightly-20261210-001254-295bdc8b/step-4-soak.log:1024` | T2@5eb4a84d: `ktest 1 1` 9/9 ảnh × 1 boot; ma trận 3 hart không còn. Soak 1000 chỉ có log ở cây `295bdc8b` (25 commit trước HEAD) |
-| `G5` | Ba ngưỡng kích thước giữ nguyên (ảnh ≤ 262.144; `.data+.bss`; `size_of::<Machine>()`) | ĐẠT | `test/boot/budget.sh:24` + `test/boot/product-riscv64.sh:735` + `agent/STATE.md:38` | T2@5eb4a84d: budget gọi trong bước 88; số `181.424 B` / trần `196.608 B` ở STATE |
-| `G6` | Ảnh sản phẩm không chứa mã harness, kiểm bằng máy | MỘT PHẦN | `test/boot/product-riscv64.sh:745` + `test/boot/lib/harness-scan.sh:59` | Ảnh riscv64 quét **4** marker, trong khi bộ đầy đủ là **23**; nợ **K6R-05** |
+| `G4` | Ảnh sản phẩm vào ma trận + soak 1.000 kịch bản | MỘT PHẦN | `test/boot/ktest.sh:42` + `bin/lib/steps_gate.sh:119` + `agent/STATE.md` + `agent/JOURNAL/nightly/nightly-20261210-001254-295bdc8b/manifest.tsv:19` + `agent/JOURNAL/nightly/nightly-20261210-001254-295bdc8b/step-4-soak.log:1024` | T2@5eb4a84d: `ktest 1 1` 9/9 ảnh × 1 boot; ma trận 3 hart không còn. Soak 1000 chỉ có log ở cây `295bdc8b` (25 commit trước HEAD) |
+| `G5` | Ba ngưỡng kích thước giữ nguyên (ảnh ≤ 262.144; `.data+.bss`; `size_of::<Machine>()`) | ĐẠT | `test/boot/budget.sh:24` + `test/boot/product-riscv64.sh:735` + `agent/STATE.md` | T2@5eb4a84d: budget gọi trong bước 88; số `181.424 B` / trần `196.608 B` ở STATE |
+| `G6` | Ảnh sản phẩm **không** chứa harness (23 tiền tố D2-08) | KHÔNG | `agent/reports/K6R-05-harness-riscv64.md:1` + `agent/JOURNAL/k6r05-harness.md:1` + `agent/JOURNAL/k6r05-product-riscv64.log:1` + `test/boot/lib/harness-scan.sh:38` | K6R-05: quét 23 marker trên ảnh riscv64 ⇒ **9/23 đỏ** (kể cả `TAP version 13`, `ok 1 - ` từ ELF U-mode nhúng + chẩn đoán `# smp:/# pci:/# mmu:…`); aarch64 sạch. Cần KT-697 (tách ELF/chẩn đoán khỏi ảnh sản phẩm) — **không** nới định nghĩa |
 
 ## 3. Tám hạng mục C1..C8
 
@@ -85,7 +85,7 @@ Nguồn tiêu chí: `agent/reports/K6-DOD.md:144` (bảng C1..C8, bản gốc KT
 
 | Mã | Tiêu chí | Trạng thái | Bằng chứng trên cây | Mức bằng chứng / ghi chú |
 |---|---|---|---|---|
-| `S1` | Ảnh **sản phẩm** có shell tương tác như v1 | ĐẠT | `test/boot/product-riscv64.sh:210` + `bin/lib/steps_gate.sh:80` + `agent/STATE.md:28` | T2@5eb4a84d: `# shell: up` bắt buộc, `product-riscv64` **76/76**; ảnh `product-general` cũng ở T2 |
+| `S1` | Ảnh **sản phẩm** có shell tương tác như v1 | ĐẠT | `test/boot/product-riscv64.sh:210` + `bin/lib/steps_gate.sh:80` + `agent/STATE.md` | T2@5eb4a84d: `# shell: up` bắt buộc, `product-riscv64` **76/76**; ảnh `product-general` cũng ở T2 |
 
 ## 5. Bảy lỗi v1 N1..N7
 

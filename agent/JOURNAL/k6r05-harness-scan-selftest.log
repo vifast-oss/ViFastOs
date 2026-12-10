@@ -1,0 +1,10 @@
+ok 1 - danh sách marker = 23 tiền tố (D2-08 đòi 23)
+ok 2 - ảnh sạch: 0 marker (đếm lần-xuất-hiện + đếm dòng strings)
+ok 3 - ca âm: chèn 1 marker ⇒ count=2 strings=2 (> 0, có răng)
+ok 4 - require_zero: tệp sạch ⇒ XANH, tệp có marker ⇒ ĐỎ (fail-closed)
+ok 5 - hai công thức giữ nguyên: occurrences=2 dòng-strings=1 trên cùng tệp
+ok 6 - danh sách rút gọn: 'ktest'=1, bộ 23 tiền tố=0 ⇒ truyền danh sách có tác dụng
+ok 7 - TOCTOU: tệp xuất hiện muộn 0,3 s vẫn được chờ và đếm đúng (hit=1)
+ok 8 - tệp vắng: in 0 nhưng rc=1 (không có '0 marker' giả)
+
+harness-scan.sh --selftest: PASS (8/8)
