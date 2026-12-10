@@ -112,6 +112,12 @@ step_wake_depinfo_product_fs() { python3 "$V2_ROOT/tools/check-wake-depinfo.py" 
 # miễn trừ tạm thời trong `check-selftest-wiring.py`.
 step_x64_soak_selfcheck() { bash "$V2_ROOT/test/boot/soak-x86_64.sh" --selftest; }
 step_persist_crash() { bash "$V2_ROOT/test/boot/persist-umode.sh" --crash; }
+# **`KT-698`** — persist **bảy pha** (`K6R-04`, tiêu chí `C8`; runner thêm ở KT-696): tám boot
+# QEMU thật trên **một** ảnh đĩa, mỗi pha ghi/sửa ở boot này rồi đọc lại ở boot sau, kèm
+# `vifast-fsutil get` từng byte + `fsck` **phía host** sau mỗi boot (độc lập kernel). Chạy thật
+# mỗi `gate --fast`; T1 bỏ theo tên trong `V2_T2_ONLY_STEPS`. Không retry: runner trả 2 khi thiếu
+# môi trường (QEMU/cargo) và 1 khi có pha đỏ — cổng giữ nguyên mã thoát đó.
+step_persist_phases() { bash "$V2_ROOT/test/boot/persist-umode.sh" --phases 7; }
 step_selfbreak() { bash "$V2_ROOT/test/rules/selfbreak.sh"; }
 step_neg1() { bash "$V2_ROOT/tools/git-guard/neg-test.sh"; }
 step_neg2() { bash "$V2_ROOT/tools/git-guard/neg-test.sh" --selftest-parallel; }

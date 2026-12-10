@@ -19,9 +19,8 @@
 # Log từng bước ghi ra tệp riêng rồi **phát lại theo số thứ tự** ⇒ log hai lần chạy so sánh
 # được từng dòng dù thứ tự hoàn thành khác nhau.
 #
-# **Bất biến giữ nguyên**: cùng tập bước (**75** bước T2 sau khi KT-333e gộp 20+22,
-# chốt bằng hằng số), cùng ngưỡng, cùng
-# số ca; T1 vẫn bỏ đúng 14 bước harness (`V2_T2_ONLY_STEPS`, in rõ `BỎ QUA`); mã thoát của cổng
+# **Bất biến giữ nguyên**: cùng tập bước T2 (chốt bằng hằng số), cùng ngưỡng, cùng
+# số ca; T1 vẫn bỏ đúng `T2_ONLY_STEPS_EXPECTED` bước harness (`V2_T2_ONLY_STEPS`, in rõ `BỎ QUA`); mã thoát của cổng
 # = có bước nào đỏ hay không. **Trùng id `lane_step` ⇒ cổng đỏ ngay** (D2-235(5)).
 
 LANE_DIR=""
@@ -77,9 +76,10 @@ lane_step() { # <làn> <số thứ tự> <tên> <hàm>
         main) ;;
         sau)
             # **KT-333a** — làn `sau` = pha đuôi **tuần tự, chạy một mình** (shell chính) trước
-            # các làn đuôi song song. Chỉ dành cho bước **nhạy tải**: `persist --red-selftest` và
-            # `persist --crash` (cắt điện giữa lúc ghi — D2-151: host chậm ⇒ kill rơi sau pha 7 ⇒
-            # `records=13` đỏ oan).
+            # các làn đuôi song song. Chỉ dành cho bước cần **độc quyền**: `persist --red-selftest`
+            # và `persist --crash` (cắt điện giữa lúc ghi — D2-151: host chậm ⇒ kill rơi sau pha 7
+            # ⇒ `records=13` đỏ oan), cùng `persist --phases 7` (**KT-698**: tám boot QEMU + build
+            # ảnh `product-all` vào `kernel/target` dùng chung).
             LANE_SERIAL="sau"
             ;;
         sau*)
@@ -111,7 +111,7 @@ lane_done() { # <số thứ tự> -> 0 nếu bước đã chạy (hoặc đã b�
 
 lane_exec() { # <số thứ tự> <tên> <hàm> <làn> — chạy một bước, ghi log/rc/ms **riêng**
     local id="$1" name="$2" fn="$3" lane="$4" t0 t1 rc
-    # T1 (`gate --dev`) bỏ đúng 14 bước chỉ kiểm harness — cùng danh sách, cùng cách khớp tên.
+    # T1 (`gate --dev`) bỏ đúng `T2_ONLY_STEPS_EXPECTED` bước chỉ kiểm harness — cùng danh sách, cùng cách khớp tên.
     if [ "$V2_TIER" = "t1" ]; then
         case "$V2_T2_ONLY_STEPS" in
             *"$name"*)
@@ -202,8 +202,8 @@ EOF
     done
     LANE_PIDS=""
     # 4) **KT-333a** — làn `sau`: pha đuôi **tuần tự chạy một mình** sau khi mọi làn nền xong.
-    #    Chỉ chứa bước **nhạy tải** (persist cắt điện — D2-151): chạy cạnh QEMU khác thì kill có
-    #    thể rơi **sau** pha 7 ⇒ đỏ oan.
+    #    Chỉ chứa bước **cần độc quyền** (persist cắt điện/bảy pha — D2-151, KT-698): chạy cạnh
+    #    QEMU khác thì kill có thể rơi **sau** pha 7 ⇒ đỏ oan, và build `kernel/target` tranh nhau.
     while IFS="	" read -r id l name fn; do
         [ "$l" = "sau" ] || continue
         lane_done "$id" || lane_exec "$id" "$name" "$fn" sau

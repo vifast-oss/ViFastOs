@@ -1,0 +1,2 @@
+# persist-phases: phases=7 boots=8 pids=8 pids_distinct=8
+# persist-phases: image=/private/tmp/vifast-wt/2/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 disk=agent/JOURNAL/kt698-persist-gate/phases/disk.persist7.img
