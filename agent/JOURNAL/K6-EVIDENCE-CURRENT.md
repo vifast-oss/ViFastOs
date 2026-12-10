@@ -79,7 +79,7 @@ Nguồn tiêu chí: `agent/reports/K6-DOD.md:144` (bảng C1..C8, bản gốc KT
 | `C5` | double-indirect | MỘT PHẦN | `lib/vifast-fs/src/tests/part2.rs:663` + `lib/vifast-fs/src/tests/part3.rs:157` | Chỉ host test; phép đo QEMU L2 (`index=143`) của K6 không còn ảnh |
 | `C6` | pager nhiều client | MỘT PHẦN | `test/boot/product-fault.sh:8` + `kernel/vifast-kbin-riscv64/src/ktest_pager.rs:107` + `test/boot/expected.txt:88` | Product-fault đo demand-fault **một** khách; 8 TAP pager (gồm hai client cùng Frame) đã bỏ khỏi `ktest-pager` |
 | `C7` | exec chain | ĐẠT | `user/vishell/EVIDENCE.md:20` + `test/boot/expected.txt:114` + `test/boot/vishell.sh:431` | `frames=58->53 objects=115->109 caps=112->107 check=1`; `ktest-exec 10/10` trong T2; vishell bước 90 |
-| `C8` | test-persist 7 pha | KHÔNG | `test/boot/persist-umode.sh:15` + `kernel/vifast-kbin-riscv64/Cargo.toml:35` + `agent/DECISIONS.md:584` | Runner còn **2 boot / 9 TAP**; `suite-persist` đã xoá (D2-277). Nợ **K6R-04** |
+| `C8` | test-persist bảy pha (ảnh thật, qua reboot) | MỘT PHẦN | `test/boot/persist-umode.sh:1` + `agent/JOURNAL/k6r04-persist7.md:1` + `bin/lib/steps_gate.sh:167` + `bin/lib/consts.sh:23` | `KT-696`/`KT-698`: chế độ bảy pha chạy thật PASS, đã thành bước T2 id 100 (làn sau); **double-indirect** vẫn ở `C5`, chưa gộp — chưa tuyên bố C8 đầy đủ |
 
 ## 4. Dòng phát hiện S1
 

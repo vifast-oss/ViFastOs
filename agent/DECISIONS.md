@@ -1089,3 +1089,25 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
      `scope=`) — sửa bằng chuyển số sang JOURNAL/gọn report, **không** nới luật.
   5. **Batch 4** (sau sổ này): `KT-688` (baseline parity có máy kiểm), `KT-689` (máy kiểm danh tính
      `# build:`/P20); `KT-697` để sau khi có thiết kế tách ELF. Bàn giao trước **09:50 JST**.
+- **D2-346** **Agent 0 — Batch 4: máy kiểm parity/P20, persist bảy pha thành bước T2; T2 PASS 94/94; phân loại 1 flake hạ tầng** (2026-12-11 04:20 JST):
+  1. **`KT-688`** (`3573a0f5`): `agent/JOURNAL/k6r02/baseline.toml` + `tools/check-parity-baseline.py`
+     (17 ca) chặn tuyên bố "parity đạt" khi không có log khớp; baseline giữ `known-gap` **4/28**
+     đúng đo đạc; nối **bước 98** (`CHECK_STEPS_EXPECTED` **56**).
+  2. **`KT-689`** (`3573a0f5`): `tools/check-build-identity.py` (16 ca) bắt thiếu/sai dòng
+     `# build:`, `dirty=1` mà nhận chứng; `tools/nightly-report.py` nay phát
+     `# build: algo=… inputs=… dirty=…` (không sửa `build-rev.sh` — tránh đổi fingerprint mọi ảnh);
+     allowlist 13 log lịch sử có tên + lý do, không cho pattern; nối **bước 99**
+     (`CHECK_STEPS_EXPECTED` **57**).
+  3. **`KT-698`** (`1b862e7a`+`06643bd2`): `persist-umode.sh --phases` thành **bước T2 id 100** làn
+     `sau`; `GATE_FAST_EXTRA_EXPECTED` **37**, T2 **94** bước; bước mới ~**49 s**. T2 run8 đỏ đúng
+     lỗi **trùng id `lane_step` 98** (D2-235(5)) → đổi sang 100, không nới kiểm.
+  4. **T2**: **PASS 94/94**, wall **1364,2 s**, RC=0, `@06643bd2` (log `/tmp/t2-run10.log`).
+     Lượt `run9` đỏ **đúng một** bước `selfbreak 5 luật K6` do **đối chứng dương luật 2** báo
+     `E2_LOG_NOT_COMMITTED` hàng loạt trong bản copy; chạy lại **độc lập** `bash test/rules/selfbreak.sh`
+     ⇒ **5/5 PASS**, nên phân loại **`T-INFRA-1`** (flake tạm của bản copy), không sửa mã luật,
+     không đổi ngưỡng; retry **một lần** đúng D2-07 để phân loại, kết quả xanh (log hai lượt giữ nguyên).
+  5. **K6**: `C8` nâng lên **MỘT PHẦN** (bảy pha vòng đời có cổng; double-indirect ở `C5`);
+     `G2` vẫn **KHÔNG** (parity 4/28); `G6` **KHÔNG** (`KT-695` BLOCKED, `KT-697` APPROVED).
+     K6 **vẫn KHÔNG ĐẠT trên HEAD** — không tuyên bố ngược.
+  6. **Còn lại tới bàn giao**: một lượt **`nightly --all`** trên cây `@06643bd2` (log + `# build:`),
+     ghi bằng chứng vào repo, cập nhật `STATE`/`K6R-01`, push, bàn giao trước `09:50 JST`.
