@@ -61,7 +61,7 @@ use vifast_plat_common::pci_wire::{
 };
 use vifast_plat_common::Platform;
 
-use crate::pci::{Ecam, PCI_MAP_LEAF_BYTES, PCI_MMIO_WINDOW_BASE};
+use crate::pci::{Ecam, PCI_MAP_LEAF_BYTES};
 
 // ---------------------------------------------------------------------------------------------
 // Bit `device_status` của VirtIO 1.2 §2.7.1 — **hằng spec**, khai cục bộ để crate arch không
@@ -117,19 +117,16 @@ const REQ_TAIL_OFF: usize = 0x280;
 const EVT_BUF_OFF: usize = 0x200;
 /// Base gán BAR của virtio-iommu trong cửa sổ MMIO PCIe.
 ///
-/// **`KT-456`** (`D2-321`) — dời khỏi **leaf 0** (`BAR_ASSIGN_BASE` của `virtio-blk`): leaf 0 là
-/// khung **2 MiB** mà driver `fs_qemu` U-mode `claim` nguyên khối và map `Device RW U` vào VSpace
-/// của nó, nên đặt BAR của IOMMU trong leaf 0 cho U-mode một cửa ghi thẳng vào thiết bị bảo vệ
-/// DMA (đúng thứ `KT-456` đang bảo vệ) — và BAR `Blk`/`IOMMU` cùng leaf cũng làm
-/// `mmu_range_conflict` phải dựa vào kích cỡ BAR đo được thay vì rời hẳn.
-///
-/// Leaf **1** (`BAR_ASSIGN_BASE_CONSOLE = PCI_MMIO_WINDOW_BASE + 2 MiB`) là leaf đã map identity
-/// cho **mọi** ảnh có `iommu` (đoạn `map_mmio`: ảnh `net`/`vcon` map leaf 1 cho liền dải; ảnh
-/// `iommu` thuần map thêm trong khối `iommu`), không có driver sản phẩm nào claim leaf này, và
-/// offset `+0x1_0000` nằm ngoài BAR `virtio-console` (≤ 16 KiB ở đầu leaf). Không đụng
+/// **`KT-456`** (`D2-321`) — ở **leaf 1** (`+0x1_0000`), không phải leaf 0 (`BAR_ASSIGN_BASE` của
+/// `virtio-blk`): leaf 0 là khung 2 MiB mà `fs_qemu` U-mode `claim` nguyên khối ⇒ đặt BAR IOMMU ở
+/// đó cho U-mode cửa ghi thẳng vào thiết bị bảo vệ DMA. Leaf 1 đã map identity cho mọi ảnh có
+/// `iommu` và offset `+0x1_0000` nằm ngoài BAR `virtio-console` (≤ 16 KiB đầu leaf); không đụng
 /// `BAR_ASSIGN_BASE*` nào của `pci.rs` (`Blk`/`Console`/`Net`/`Input`/`Gpu`/`Rng`).
+/// (`KT-685`: hằng chỉ còn test host đọc ⇒ `#[cfg(test)]`; đường thật dùng `iommu_bar`.)
+#[cfg(test)]
 const IOMMU_BAR_BASE: u64 = PCI_MMIO_WINDOW_BASE + PCI_MAP_LEAF_BYTES + 0x1_0000;
-/// Base gán BAR của thiết bị DMA sau IOMMU (`virtio-rng`) — cùng leaf 0.
+/// Base gán BAR của thiết bị DMA sau IOMMU (`virtio-rng`) — cùng leaf 0; chỉ test host dùng.
+#[cfg(test)]
 const RNG_BAR_BASE: u64 = PCI_MMIO_WINDOW_BASE + 0x2_0000;
 
 /// IOVA của trang ring `virtio-rng` (ngoài dải RAM/PCI, không đụng gì khác).
@@ -473,10 +470,10 @@ fn enable_command(cfg: &mut Ecam) -> bool {
         == COMMAND_MEMORY | COMMAND_BUS_MASTER
 }
 
-/// `true` ⇔ `[assign, assign+size)` nằm gọn trong leaf 0 **hoặc** leaf 1 của cửa sổ đã map.
-/// Vì sao hai leaf (`KT-456b`): IOMMU ở leaf 1 (xa leaf 0 của `fs_qemu`), rng ở leaf 0 —
-/// bản đầu chỉ-nhận-leaf-1 làm `ktest-iommu` đỏ (`0c0764f0`). Ngoài hai leaf ⇒ `false`.
-/// Biên bằng `checked_add`: cộng tràn không được "wrap" thành `true`.
+/// `true` ⇔ `[assign, assign+size)` nằm gọn trong leaf 0 **hoặc** leaf 1 của cửa sổ đã map
+/// (`KT-456b`: bản đầu chỉ-nhận-leaf-1 làm `ktest-iommu` đỏ `0c0764f0`; ngoài hai leaf ⇒ `false`;
+/// biên bằng `checked_add` để cộng tràn không "wrap" thành `true`). `KT-685`: chỉ test host gọi.
+#[cfg(test)]
 const fn bar_in_mapped_leaf(assign: u64, size: u64) -> bool {
     bar_in_window_leaf(assign, size, PCI_MMIO_WINDOW_BASE)
 }
@@ -1433,6 +1430,7 @@ mod tests {
     //! đã test host ở `vifast_plat_common::iommu_wire`; ở đây chỉ chốt các hằng/logic thuần.
 
     use super::*;
+    use crate::pci::PCI_MMIO_WINDOW_BASE;
 
     #[test]
     fn queue_layouts_fit_pages() {

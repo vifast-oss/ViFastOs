@@ -55,7 +55,12 @@ use vifast_core::vm::{MapFlags, ObjError, ObjKind};
 use vifast_core::CapId;
 use vifast_core::ObjId;
 use vifast_elf::ElfError;
-use vifast_plat_common::fault::{self, FaultKind, PteFacts, TrapFacts, FAULT_STATS};
+use vifast_plat_common::fault::{self, FaultKind, TrapFacts, FAULT_STATS};
+// **`KT-685`** — `PteFacts` chỉ được `user/trap.rs` dùng ở nhánh `classify_u_fault` của ảnh kiểm
+// (`#[cfg(feature = "ktest")]`); gắn đúng feature để lượt lint `--features user` (ảnh sản phẩm)
+// không còn `unused import`.
+#[cfg(feature = "ktest")]
+use vifast_plat_common::fault::PteFacts;
 use vifast_plat_common::smp::MAX_HARTS;
 use vifast_plat_riscv64_logic::trap::{
     tf_reg_offset, Exception, ExceptionKind, TrapFrame, REG_A0, REG_A7, REG_SP, REG_TP,
@@ -363,6 +368,11 @@ pub use crate::pager_fault::{
 
 /// Chụp bảng dải VA của **ô đang nạp** — `exec` lưu trước khi gọi loader và khôi phục nếu loader
 /// lỗi **muộn** (sau `reset()`), để ảnh cũ không chạy với bảng dải rác (D2-108B).
+///
+/// **`KT-685`** — chỉ `exec.rs` (nhãn `exec` của crate) gọi hai hàm chụp/khôi phục này; ảnh
+/// `product-shell`/`product-*` không bật `exec` ⇒ gắn `#[cfg(feature = "exec")]` thay vì để
+/// `dead_code` (clippy `-D warnings` lượt `--features user` đo được).
+#[cfg(feature = "exec")]
 pub(crate) fn ranges_save() -> UserRanges {
     let saved = UserRanges::new();
     loading_ranges().snapshot_into(&saved);
@@ -370,20 +380,19 @@ pub(crate) fn ranges_save() -> UserRanges {
 }
 
 /// Khôi phục bảng dải VA đã chụp bằng [`ranges_save`].
+#[cfg(feature = "exec")]
 pub(crate) fn ranges_restore(saved: &UserRanges) {
     saved.snapshot_into(loading_ranges());
 }
 
-/// `pub(crate)` — hạ `sret` xuống `loaded` với trapframe `tf` và **trả về** khi tác vụ dừng
-/// (`Yield`/`Exit`/`Halt`/`Fault`). Loại/mã dừng nằm ở [`stop_kind`]/[`stop_code`];
-/// [`crate::user_run::run_task`] là cái bọc công khai (tách để giữ R1).
-pub(crate) fn enter_loaded(loaded: &LoadedInit, tf: &mut TrapFrame) {
-    enter_loaded_with_root(loaded, tf, None)
-}
-
-/// **KT-320** — như [`enter_loaded`], nhưng `satp` lấy root của **VSpace đã cấu hình** cho TCB
+/// **KT-320** — hạ `sret` xuống `loaded` với trapframe `tf` và **trả về** khi tác vụ dừng
+/// (`Yield`/`Exit`/`Halt`/`Fault`), nhưng `satp` lấy root của **VSpace đã cấu hình** cho TCB
 /// (`Some`) thay vì của ảnh nạp (`None`). Caller đã giải `ObjId → (root_pa, asid)` qua object
 /// layer (D2-83: core **không** sở hữu PTE/PA) — xem `user_run::run_task`.
+///
+/// **`KT-685`** — đây là **cửa duy nhất** vào U-mode (wrapper `enter_loaded` không đối số đã bị
+/// xoá: 0 nơi gọi ở mọi biến thể — clippy `-D warnings` báo `dead_code`), nên mọi ảnh đi qua
+/// `enter_loaded_with_root`, đúng như các tài liệu [`crate::fpu`]/[`crate::user::preempt`] mô tả.
 pub(crate) fn enter_loaded_with_root(
     loaded: &LoadedInit,
     tf: &mut TrapFrame,
@@ -762,9 +771,12 @@ extern "C" fn syscall_on_private_stack() {
 }
 
 // Ngữ cảnh kernel (ra/sp/gp/tp/s0..s11) được `user_enter` lưu và `user_exit_resume` khôi phục.
+//
+// **`KT-685`** — khai báo `static USER_KERNEL_CTX` **đã xoá** ở đây: 0 dòng Rust nào đọc nó
+// (clippy `-D warnings` lượt `vifast-plat-riscv64 --features user` báo `dead_code`); tệp duy nhất
+// đọc là `user_tls.rs`, nơi có khai báo `extern` riêng cùng kiểu. Symbol vẫn do `global_asm!` bên
+// dưới định nghĩa (`.perhart`) ⇒ bỏ khai báo này **không** đổi mã sinh ra.
 extern "C" {
-    /// **`KT-473b`** — ngữ cảnh kernel **theo hart** (`MAX_HARTS` khe × 128 B, `.perhart`).
-    static USER_KERNEL_CTX: [[u64; 16]; MAX_HARTS];
     /// Hạ `sret` xuống U-mode theo trapframe tại `a0`; chỉ quay lại qua [`user_exit_resume`].
     fn user_enter(frame: *const TrapFrame);
     /// Đường về S-mode sau `Exit`: khôi phục ngữ cảnh kernel rồi `ret` về caller Rust.

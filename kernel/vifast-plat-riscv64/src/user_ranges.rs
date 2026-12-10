@@ -35,6 +35,10 @@ impl UserRanges {
     /// Chụp **toàn bộ** bảng dải sang `dst` (dùng cho `exec`: lưu trước, khôi phục nếu nạp hỏng —
     /// `reset()` ở `load_init_slot` chạy **trước** khi ảnh mới chắc nạp được, nên lỗi muộn phải
     /// trả lại bảng dải của ảnh cũ).
+    ///
+    /// **`KT-685`** — chỉ `user::ranges_save`/`ranges_restore` (nhãn `exec`) gọi ⇒ gắn đúng
+    /// `#[cfg(feature = "exec")]`; ảnh không có `exec` không còn `dead_code`.
+    #[cfg(feature = "exec")]
     pub(crate) fn snapshot_into(&self, dst: &UserRanges) {
         let count = self.count.load(Ordering::Acquire) as usize;
         for index in 0..count {

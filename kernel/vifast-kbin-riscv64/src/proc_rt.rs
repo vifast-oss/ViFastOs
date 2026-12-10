@@ -613,9 +613,11 @@ pub(crate) fn device_srv_open(
 /// `release()` là **bắt buộc** (không phải tối ưu): VM chỉ có `MAX_MAPPINGS = 64` slot và một ảnh
 /// U-mode giữ vài chục slot — để sống tiếp thì `Tcb.Exec`/tác vụ sau hết slot (`err=3` đã đo).
 /// `arena`/`build` nhận tường minh để hàm này **không** biết loại thiết bị.
+// **`KT-685`** — bỏ nhãn `product-input`: ảnh đó chạy `proc_irq::run_device_srv_irq` nên hàm này
+// không có nơi gọi (clippy `-D warnings` lượt `--features product-input` ĐO được `dead_code`).
+// `product-gpu-input` **giữ**: `proc_gpu::run_product` gọi nó.
 #[cfg(any(
     feature = "product-rng",
-    feature = "product-input",
     feature = "product-gpu",
     feature = "product-gpu-input"
 ))]

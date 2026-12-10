@@ -195,10 +195,14 @@ struct VspaceArm {
 }
 
 impl VspaceArm {
-    const EMPTY: Self = Self {
-        tcb: AtomicU32::new(0),
-        obj: AtomicU32::new(0),
-    };
+    /// **`KT-685`** — `const fn` thay `const EMPTY` (hằng `Self` chứa `Atomic*` bị clippy
+    /// `declare_interior_mutable_const` ở lượt lint `--features user`); giá trị khởi tạo y nguyên.
+    const fn empty() -> Self {
+        Self {
+            tcb: AtomicU32::new(0),
+            obj: AtomicU32::new(0),
+        }
+    }
 }
 
 /// Một khe **đã áp** — bằng chứng cho TAP/rig, **không** phải API sản phẩm: `tcb` khoá khe,
@@ -213,20 +217,23 @@ struct VspaceApplied {
 }
 
 impl VspaceApplied {
-    const EMPTY: Self = Self {
-        tcb: AtomicU32::new(0),
-        obj: AtomicU32::new(0),
-        root: AtomicU64::new(0),
-        asid: AtomicU32::new(0),
-        khop: AtomicU32::new(0),
-    };
+    /// **`KT-685`** — `const fn` thay `const EMPTY` cùng lý do [`VspaceArm::empty`].
+    const fn empty() -> Self {
+        Self {
+            tcb: AtomicU32::new(0),
+            obj: AtomicU32::new(0),
+            root: AtomicU64::new(0),
+            asid: AtomicU32::new(0),
+            khop: AtomicU32::new(0),
+        }
+    }
 }
 
 /// Khe **chờ** áp `VSpace` (khoá theo TCB).
-static VSPACE_ARM: [VspaceArm; VSPACE_SLOTS] = [const { VspaceArm::EMPTY }; VSPACE_SLOTS];
+static VSPACE_ARM: [VspaceArm; VSPACE_SLOTS] = [const { VspaceArm::empty() }; VSPACE_SLOTS];
 /// Khe **bản ghi** "VSpace đã áp" (khoá theo TCB) — bằng chứng TAP/rig.
 static VSPACE_APPLIED: [VspaceApplied; VSPACE_SLOTS] =
-    [const { VspaceApplied::EMPTY }; VSPACE_SLOTS];
+    [const { VspaceApplied::empty() }; VSPACE_SLOTS];
 
 /// **KT-320** — `Tcb.Configure` vừa ghi `TcbData.vspace` cho `tcb`: giữ **danh tính** object để
 /// lần vào U-mode **kế tiếp** của **đúng** TCB đó chọn root `satp` từ nó.

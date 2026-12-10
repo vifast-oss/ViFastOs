@@ -29,10 +29,7 @@ pub(crate) const fn select_bar_base(
     if bytes == 0 {
         return None;
     }
-    match base.checked_add(offset) {
-        Some(b) => Some(b),
-        None => None,
-    }
+    base.checked_add(offset)
 }
 
 /// **`KT-682` P0-1** — `true` ⇔ `[base, base+size)` nằm trọn trong cửa sổ
@@ -59,7 +56,7 @@ pub(crate) const RNG_BAR_OFFSET: u64 = 0x2_0000;
 
 /// **`KT-682` P0-1** — base BAR runtime của virtio-iommu theo loại BAR đã đo:
 /// `Memory64` → MMIO64 runtime, `Memory32` → MMIO32 runtime, `Io`/không khả
-/// dụng → `None`. Các hằng [`IOMMU_BAR_BASE`]/[`RNG_BAR_BASE`] chỉ còn là
+/// dụng → `None`. Các hằng `IOMMU_BAR_BASE`/`RNG_BAR_BASE` của `iommu.rs` chỉ còn là
 /// hình học test host (offset của chúng = hằng số ở đây).
 pub(crate) fn iommu_bar_base_rt(kind: BarKind) -> Option<u64> {
     select_bar_base(

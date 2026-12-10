@@ -67,12 +67,10 @@ use crate::proc_rt::{
 // **Sửa hồi quy T2 (2026-12-09 01:30)**: hàm trong `proc_rt` có `#[cfg(any(product-rng,
 // product-input, product-gpu, product-gpu-input))]` ⇒ import trần làm ảnh `product-all`
 // (không bật các feature đó) lỗi `E0432 unresolved import`. Gate import **đúng** cùng điều kiện.
-#[cfg(any(
-    feature = "product-rng",
-    feature = "product-input",
-    feature = "product-gpu",
-    feature = "product-gpu-input"
-))]
+// **`KT-685`** — import chỉ cần cho **rng**/**gpu**: ảnh `product-input` chuyển sang
+// `proc_irq::run_device_srv_irq`, ảnh `product-gpu-input` gọi `run_device_srv` từ `proc_gpu.rs`
+// (không qua tệp này) ⇒ hai biến thể đó bị clippy `-D warnings` báo `unused import`.
+#[cfg(any(feature = "product-rng", feature = "product-gpu"))]
 use crate::proc_rt::run_device_srv;
 #[cfg(feature = "product-exec")]
 use crate::proc_rt::{stop_code, stop_name, turn};

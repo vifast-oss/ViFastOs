@@ -32,10 +32,12 @@ pub(crate) fn user_mem() -> &'static mut UserMemAccess {
     unsafe { &mut *core::ptr::addr_of_mut!(USER_MEM) }
 }
 
-/// **`KT-417g`** — bảng VM của store mặc định: ảnh này dựng `Machine` với
-/// [`vifast_core::StaticStore`] (xem `core_bridge::MACHINE`), nên `S::Vm` là kiểu dưới đây.
-/// Hook `invoke`/`release_object` nhận **`&mut` bảng ấy** (không lấy lại `with_machine`).
-type CoreVm = <vifast_core::StaticStore as vifast_core::KernelStore>::Vm;
+// **`KT-417g`** — bảng VM của store mặc định: ảnh này dựng `Machine` với
+// [`vifast_core::StaticStore`] (xem `core_bridge::MACHINE`), nên `S::Vm` là bảng của store đó.
+// Hook `invoke`/`release_object` nhận **`&mut` bảng ấy** (không lấy lại `with_machine`).
+//
+// **`KT-685`** — alias `CoreVm` đã **xoá**: 0 dòng nào (kể cả test) đọc nó; bảng VM đến nay đi
+// qua `S: KernelStore` của `SyscallEnv` (KT-449) nên alias chỉ còn là `dead_code`.
 
 /// `[va, va+len)` nằm trong một dải **đã map** của tác vụ đang chạy (một nguồn: `active_ranges`)
 /// — cho `ipc_buffer::read_header` (KT-67b) và `put_str`.
