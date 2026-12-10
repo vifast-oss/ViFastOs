@@ -266,8 +266,14 @@ check_log() { # $1 = log, $2 = nhóm (product|no-netsrv)
         # `socket.vidl` ở U-mode** (`netsrv_qemu.elf`, `vifast-netsrv`). Kernel chỉ còn **gán
         # BAR** (`pci::init_for`, firmware-less `rv`) + **cấp 5 cap boot** (`proc_net.rs`). Mỗi
         # dòng dưới đây do chính U-mode in (`D2-08`: ảnh sản phẩm **không** có TAP/harness).
+        # **`KT-682`** — `dev_pa` của rig là PA nhãn **runtime** của BAR: với virtio-net
+        # hiện đại (BAR `Memory64`, QEMU virt) = `pci_mmio64` từ DTB + 2 leaf 2 MiB =
+        # `0x4_0040_0000`; hằng 32-bit cũ `0x4040_0000` không còn đúng. Dòng ngay dưới
+        # kiểm **chéo** với dòng `# pci:` do kernel in (BAR thật đã gán), không chỉ so hằng.
         pv_need "$log" "net: kernel cấp rig U-mode (5 cap + vspace)" \
-            '^# product net: u-mode rig ram_untyped=8MiB dev_pa=0x40400000 ecam=0x30000000 tcb=[0-9]+$'
+            '^# product net: u-mode rig ram_untyped=8MiB dev_pa=0x400400000 ecam=0x30000000 tcb=[0-9]+$'
+        pv_need "$log" "net: BAR runtime khớp PA nhãn rig (KT-682)" \
+            '^# pci: mmio64=0x400000000 source=dtb size=0x400000000 bar=0x400400000 kind=mem64 status=assigned$'
         pv_need "$log" "net: U-mode tìm thấy virtio-net + MAC thật" \
             '^# net: device mac=([0-9a-f]{2}:){5}[0-9a-f]{2} ioas=(18|[0-9]+) tx_good=[0-9]+$'
         pv_need "$log" "net: DHCP slirp thật (ip/gw/mask/dns/lease)" \
@@ -416,7 +422,8 @@ ok 1 - k3 boot
 RUN OK
 # hello: run ok
 # pci: found=0 ecam=0x30000000 map=ok
-# product net: u-mode rig ram_untyped=8MiB dev_pa=0x40400000 ecam=0x30000000 tcb=102
+# pci: mmio64=0x400000000 source=dtb size=0x400000000 bar=0x400400000 kind=mem64 status=assigned
+# product net: u-mode rig ram_untyped=8MiB dev_pa=0x400400000 ecam=0x30000000 tcb=102
 # net: device mac=52:54:00:12:34:56 ioas=18 tx_good=0
 # net: device ecam_pa=0x30000000 mac_ok=1 tx_frames=0 rx_frames=0 errors=0
 # net: dhcp ip=10.0.2.15 gw=10.0.2.2 mask=255.255.255.0 dns=10.0.2.3 server=10.0.2.2 prefix=24 lease_s=86400 attempts=2
