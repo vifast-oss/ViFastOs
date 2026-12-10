@@ -8,29 +8,35 @@ Khối dưới là **nguồn trạng thái hiện tại duy nhất**: lead và s
 Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đổi định dạng hai dòng mốc.
 
 ```
-=== KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-09 10:17 JST / 2026-12-09 01:17 UTC (Agent 0 D2-323: phê chuẩn GĐ 4.5 [7/7 DONE] + GĐ 5 Đợt 1/2/3a [KT-469/470/476/471/472/454/474/473 p1], mở Đợt 3c 3 slot 0 % chồng [KT-476b vá gốc OS_ROOT nightly ∥ KT-473a SMP U-mode per-hart ∥ KT-456 vá ktest-iommu leaf 1], mở KT-474b song song KT-475 khép 100 % Core thật) ===
+=== KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-10 15:10 JST / 06:10 UTC (Agent 0 D2-343: ĐÓNG SỔ `KT-680..KT-683` sau hợp nhất + 2 vá hồi quy thật; batch nợ `KT-684/687/692` xong; T2 PASS 89/89 trên cây `5eb4a84d`; mở nối tiếp `KT-685/688/689/690/691` + `K6R-02..05`) ===
 > **Quy ước giờ (Lead, 2026-12-01)**: mọi mốc trong `STATE.md`/`BLOCKED.md`/`JOURNAL/**` của Lead dùng **JST (UTC+9)**.
 > `QUEUE.md`/`DECISIONS.md` của Agent 0 vẫn ghi **UTC** (chủ sở hữu Agent 0) — đối chiếu **JST = UTC + 9**.
 > Log máy (`.log`, `meta.txt`) và tên thư mục `nightly-YYYYMMDD-HHMMSS` giữ **UTC** nguyên bản (bằng chứng máy, không đổi).
 > Khung `D2-256`: Cao điểm 1 **10:00–13:00**, khe thấp điểm trưa **13:00–15:00**, Cao điểm 2 **15:00–19:00**,
 > thấp điểm chính **19:00–10:00 (+1)**, biên an toàn **09:50** & **14:50** JST.
-HEAD          : **`d259f00a`** — **MỨC D ĐẦY ĐỦ PASS** (`nightly --all` 10/10, RC=0) trên cây mã `295bdc8b`; QUEUE 495 (491 DONE + 4 READY).
-PUSH          : đồng bộ `origin/main` (tag `archive/journal-pre-kt425` đã push).
-KẾ HOẠCH      : **8 TASK CUỐI TOÀN LỘ TRÌNH (`D2-323`, 100 % PRE-APPROVED, 0 GitHub Actions, 0 nới ngưỡng, uỷ quyền Lead tự chốt `DONE`)**:
-                - **🎉 ĐÃ KHÉP 100 %**: Đại tu (`80/80`), Hậu-Đại-tu (`21/21`), GĐ 4 (`8/8`), **GĐ 4.5 (`7/7` — `v2/` = 0, Miri 4,1×, Mức D đầy đủ `VBREV kt134-v6` PASS)**, GĐ 5 Đợt 1 (`KT-455`/`469`/`470`/`476`), Đợt 2 (`KT-471`/`472`/`454`), Đợt 3a (`KT-474` IRQ thật + `KT-473` p1 TLB shootdown IPI `-smp 2/4`).
-                - **1️⃣ GĐ 5 Đợt 3c (`3 slot READY` mở ở Khe trưa `13:00 JST`, `0 %` chồng tệp → 1 lượt Mức D-Core ở Cao điểm 2 `15:00 JST`)**:
-                  · **Slot 1 — `KT-476b`** (1,5 h): xoá 4 biến `OS_ROOT`/`OS_SRC`/`V2_ROOT`/`REPO_ROOT` trong `tools/mutants.py:_child_env()` + ca đỏ-trước `--selftest` + bật lại `--jobs` song song trong `nightly --core` (**41/41 KILLED ~19–22 phút**, tổng Mức D-Core **~70 phút**, `STATUS.md` xanh `PASS`!).
-                  · **Slot 2 — `KT-473a`** (2,5 h): per-hart hoá 6 static U-mode vào NOLOAD (suy `hart_id` từ trap stack `sp`), xoá `proc_rt::turn()`/`spare_tcb_turn`, runner mới `test/boot/product-smp.sh` chứng minh **`u_harts >= 2` + `switch >= 1`** (đóng luôn nợ `KT-471`!).
-                  · **Slot 3 — `KT-456`** (2 h): map leaf 1 trong `mmu::map_mmio` dưới `#[cfg(feature="iommu")]` + sửa `probe_virtio` nhận cả leaf 0/1 → hợp nhất lại `0c0764f` xanh đồng thời `ktest-iommu 4/4` + `product-general --negative iommu-dma` (`iova != pa`, `canary_intact=1`) + T2 `87/87`.
-                - **2️⃣ GĐ 5 Đợt 3b Chốt Core (`19:00 JST+`, 2 slot `0 %` chồng tệp → 1 lượt Mức D đầy đủ `nightly --all`)**:
-                  · **`KT-475`** (`BootInfo`/DTB động + `General` cấp phát động từ RAM `-m 128M/256M/512M`, giữ `StaticStore == 181.424 B`) ∥ **`KT-474b`** (mở rộng IRQ thật `Notification::Wait` sang `blksrv`/`netsrv` + UART RX cắt > 90 % busy-poll + nối `proc_pager.rs` vào `product-general`).
-                - **3️⃣ GĐ 6 Đa kiến trúc & Phần cứng (3 task cuối, nối tự động sau `KT-475` + `KT-474b`)**: **`KT-458`** (`a64` `namesrv` EL0) ∥ **`KT-461`** (UEFI 64-bit Long Mode `e_entry` OVMF) → **`KT-460`** (`x64` 2c `ipc2c.rs` + Mức D đầy đủ).
-CỔNG          : **T2 88/88 `@a5dcd7da`**; `product-general` **23/23**, `product-riscv64` **75/75**, `ktest 1 1` **9/9**, `run-x86_64` **47/47**, `run-aarch64` **40/40**; Mức D-Core PASS (L1 1418 s, Miri 1803 s, mutants 41/41 3434 s). **10:00: `nightly --all`**.
-KIẾN TRÚC     : (1) **5 tầng + Lõi Kép + Bố cục gốc phẳng**: `StaticStore` `181.424 B` (Mission) + `UntypedStore` `635.088 B` (General), `v2/` = 0 tệp, **0 GitHub Actions**;
-                (2) **Đích `D2-323`**: vá gốc `OS_ROOT` đưa Mức D-Core về `~70 phút` + hoàn tất 4 mảnh Core cuối (`KT-473a`, `KT-456`, `KT-475`, `KT-474b`) đạt **100 % Production Core Ready** → khép 3 task GĐ 6.
-TASK          : **495 task** — **DONE (491 task)** / **4 READY (KT-680, KT-681, KT-682, KT-683)** / **0 BLOCKED**; **0 REVIEW**.
-ĐANG CHẠY    : 4 nhánh song song KT-680..683 (host-only); khoá máy đo đã nhả — chờ 4 nhánh xong để hợp nhất tuần tự + T2 cuối.
-MÁY (sim)     : `size_of::<Machine<StaticStore, TestObserver>>()` = **181.424 B** (`PARTS=32`, `scalars=311`, `padding=1`, dư **3.408 B** dưới trần KT-312 `184.832 B` / pin D2-84 `196.608 B`); `Machine<UntypedStore, NoopObserver>` = **635.088 B** ≤ `655.360 B` (`GENERAL_MAX_MAPPINGS=256`, `GENERAL_MAX_UNTYPEDS=16`, `HartSched` `1025` ô).
-CHẠY NẶNG     : **Mức D-Core** tốc độ mới (`./bin/vifast nightly --core` + T2, ~70 phút sau `KT-476b`) hẹn **Cao điểm 2 Thứ 4 (`15:00–19:00 JST`)** chốt Đợt 3c (`STATUS.md` xanh `PASS`); **Mức D đầy đủ** (`--all` có Soak 4 profile) chạy ở mốc chốt Core (`KT-475`+`KT-474b`) và chốt GĐ 6 (`KT-460`).
+HEAD          : **`5eb4a84d`** — **T2 PASS 89/89 bước, wall 1271,8 s, RC=0** (`./bin/vifast gate --fast --no-cache`, log `/tmp/t2-run3.log`); QUEUE **498/498 `DONE`**.
+PUSH          : đồng bộ `origin/main` sau commit sổ kế tiếp (xem `git log`/`git status`).
+KẾ HOẠCH      : **ĐÃ ĐÓNG SỔ `KT-680..KT-683`** (4 nhánh `D2-340` + 2 vá hồi quy `54d1917e`/`b99e6fb1` + evidence `d739709c`).
+                **Batch nợ đã xong**: `KT-684` (optional dep + lock 1 dòng + bỏ `-A`), `KT-687` (`GENERAL_ENVELOPE_BYTES` + test),
+                `KT-692` = K6R-01 (log nightly vào repo + checker fail-closed + nối bước 95 `CHECK_STEPS_EXPECTED 53`).
+                **Nối tiếp**: `KT-685` (ma trận clippy đủ 15 kbin + plat feature, sửa dead-code `iommu`) ·
+                `KT-688` (cổng K6 parity 28/28 — hiện chỉ trong commit message, 0 cổng) · `KT-689` (artifact pin checker) ·
+                `KT-690` (`D2-342` máy-đọc + `scope-matrix.sh`) · `KT-691` (siết `validate_mmio64_window` + `BarKind`) ·
+                `K6R-02..05` (đo lại parity/persist/marker, `K6-EVIDENCE-CURRENT.md`).
+CỔNG          : **T2 PASS 89/89 `@5eb4a84d`** (check 53 bước + QEMU 3 arch + product-* + soak-gate);
+                `ktest 1 1` **9/9** boot sạch; `product-riscv64` **76/76**; `ktest-iommu` **4/4**;
+                `run-aarch64` **40/40**; `run-x86_64` **47/47**; K6 rules `ok=5 fail=0`.
+KIẾN TRÚC     : (1) **5 tầng + Lõi Kép + Bố cục gốc phẳng**: `StaticStore` `181.424 B` (Mission) + `UntypedStore` (General),
+                `v2/` = 0 tệp, **0 GitHub Actions**;
+                (2) **`D2-342`** ban hành ma trận kiểm theo phạm vi (T0/T1/T2/Mức D-Core/đầy đủ) — ma trận **không** thay T2;
+                (3) **`D2-343`** đính chính 3 điểm số: phong bì General **913.408 B/124 KiB** (không phải 978.944/126 KiB/188 KiB),
+                danh sách dep thừa của KT-680 sai (thật: `vifast-abi`), `-A unused_crate_dependencies` là cờ rustc vô hiệu với lint Cargo.
+TASK          : **498 task** — **DONE (498 task)** / **0 READY** / **0 BLOCKED**; **0 REVIEW**.
+ĐANG CHẠY    : không còn slot dev; máy đo **nhả khoá** sau T2. Nếu mở batch kế tiếp: tối đa 4 worktree `tools/wt.sh` (slot 1..4),
+                sub-agent chỉ T0/T1, Lead chạy T2.
+MÁY (sim)     : `size_of::<Machine<StaticStore, TestObserver>>()` = **181.424 B** (`PARTS=32`, `scalars=311`, `padding=1`, dư **3.408 B** dưới trần KT-312 `184.832 B` / pin D2-84 `196.608 B`); `Machine<UntypedStore, NoopObserver>` = **703.944 B** (host, `KT-687`), trần mô hình **768 KiB**, headroom **126.976 B = 124 KiB**; `vifast-core` **310 test** PASS.
+CHẠY NẶNG     : trong Cao điểm 2 hôm nay (`15:00–19:00 JST`, 2× giá): 1 lượt **Mức D-Core** (`./bin/vifast nightly --core` + T2
+                `--no-cache`) trên cây `@5eb4a84d` để chứng nhận ứng viên kế tiếp (L1-full 400k + Miri + mutants); **không** chạy
+                `--all`/soak lại cho cùng fingerprint (`AGENTS.md` §6.3). Sau `19:00 JST`: phát triển batch `KT-685/688/690/691`.
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===
 ```

@@ -986,3 +986,65 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
   2. **Ý nghĩa**: cây mã của `295bdc8b` (GĐ 5 Core thật + GĐ 6 đa kiến trúc + các task vệ sinh `KT-476c`/`KT-474d`/`KT-469b`/audit) là **ứng viên nghiệm thu đã chứng nhận** ở Mức D. Mọi sửa sau `295bdc8b` phải qua **T2 trên cây hợp nhất** trước khi coi là ứng viên kế tiếp; **không** mặc định chạy lại toàn bộ nightly.
   3. **Bài học vận hành (đổi cách làm việc, không đổi ngưỡng)**: trong phiên này, soak/Miri đã bị chạy **lặp nhiều lần** cho các thay đổi rất nhỏ (gồm cả một lượt soak phát hiện lỗi harness thật `soak-aarch64.sh` `$good` unbound — giá trị của lượt đó là do **chạy đúng bước hẹp**, không phải do chạy toàn bộ). Từ nay áp dụng **ma trận kiểm chứng theo phạm vi thay đổi** (xem `D2-342`): sửa nhỏ ⇒ `check` + runner hẹp đúng arch/files chạm tới; T2 chỉ ở mốc tích hợp; Miri/mutants/soak đầy đủ chỉ ở mốc ứng viên.
   4. **Còn lại trước khi đóng phiên**: hợp nhất 4 nhánh `KT-680..KT-683` (đang chạy bằng agent mới trên Muse Ember), T2 một lượt trên cây cuối, commit log nightly + STATUS, cập nhật sổ sách.
+
+- **D2-342** **Agent 0 — Ma trận kiểm chứng theo phạm vi thay đổi (thay cho phản xạ "chạy lại nightly" sau mỗi sửa nhỏ; KHÔNG nới bất kỳ cổng nào)** (2026-12-10 13:55 JST):
+  1. **Vì sao**: `D2-341` §3 ghi nhận trong phiên trước Miri/soak bị chạy lặp cho các sửa rất nhỏ; một lượt soak đã phát hiện lỗi harness thật `soak-aarch64.sh` (`$good` unbound) — giá trị đến từ **chạy đúng bước hẹp**, không phải từ chạy toàn bộ. Ma trận dưới đây chọn **bộ tối thiểu đủ** theo bề mặt thay đổi; **T2 (`./bin/vifast gate --fast --no-cache`) vẫn bắt buộc trên ứng viên tích hợp** (`AGENTS.md` §6.1) và **Mức D đầy đủ** vẫn bắt buộc ở mốc bàn giao/mốc giai đoạn (`D2-323`).
+  2. **Ma trận (máy-đọc được, thay đổi → bộ lệnh tối thiểu)**:
+
+     | Phạm vi thay đổi | T0 trong lúc sửa | Cổng chốt | QEMU | Ghi chú |
+     |---|---|---|---|---|
+     | `docs/**`, `agent/**` (không chạm kỳ vọng máy kiểm) | `agentctl lint --strict-state` + `report-check`/`verify-numbers` | `./bin/vifast check` (bước tài liệu) | 0 | giữ bằng chứng cũ (§6.3), ghi lý do |
+     | `bin/**`, `tools/**` host-only (không vào ảnh) | `--selftest` của công cụ + `check` | T1 nếu chạm wiring cổng; T2 trước bàn giao | 0 | ca âm bắt buộc cho checker mới |
+     | `test/boot/*.sh` chỉ sửa thông điệp/ chú thích, **không** đổi kỳ vọng | `bash -n` + runner hẹp 1 boot | `check` + T2 trước bàn giao | 1 ảnh | không đổi `EXPECT_*`/TAP |
+     | `test/boot/*.sh` đổi kỳ vọng/runner mới | runner hẹp (1–2 boot) | T2 no-cache | có | ca âm fail-closed |
+     | Thân crate ảnh (`vifast-kbin-*`) chỉ đổi `cfg`/clippy/chú thích, **không** đổi luồng | `cargo build` biến thể bị chạm + `check` (ma trận clippy kbin) | T1; T2 khi hợp nhất | 0–1 | ma trận clippy phải phủ biến thể vừa chạm |
+     | `kernel/vifast-core/**` (không đổi ABI/layout) | `cargo test -p vifast-core` + `check` | **T2 no-cache** | có | thêm `l1-tier --tier smoke` nếu chạm lập lịch/vòng đời |
+     | `kernel/vifast-plat-*/**`, `mmu`/`pci`/`sched`/`ipc`/`persist`, boot | test hẹp đúng arch + `check` | **T2 no-cache** (+ `Mức D-Core` nếu là mốc batch) | có | `AGENTS.md` §6.1 buộc T2 ngay |
+     | `boot/`, linker, layout ảnh, toolchain, `Cargo.lock`/`Cargo.toml` hình dạng build | build ảnh + `build-rev.sh` | **T2 no-cache + Mức D đầy đủ** | có | đổi `inputs=` ⇒ mọi sha ảnh đổi; không tuyên bố "0 byte" |
+     | `spec/**` | — | — | — | **cấm** ngoài cửa sổ được Agent 0 duyệt (§4.1) |
+
+  3. **Mức D — thang dùng đúng chỗ**: `Mức A` = `check` + selftest + `agentctl lint --strict-state`; `Mức B` = T0/T1 + T2 gộp lô; `Mức C` = T2 + `l1-tier --tier medium` + `check`; **`Mức D-Core`** = `T2 --no-cache` + `nightly --core` (L1-full 400k + Miri + mutants) — dùng ở **mốc batch** giữa chặng; **`Mức D đầy đủ`** = `T2 --no-cache` + `nightly --all` — chỉ ở 3 mốc (`KT-468`, `KT-475`+`KT-474b`, `KT-460`) và mốc bàn giao mới. **Không** gọi smoke/medium là "tương đương full".
+  4. **Tái dùng bằng chứng** (`AGENTS.md` §6.3): chỉ sửa tài liệu/runner không ảnh hưởng phép kiểm ⇒ giữ bằng chứng cũ + ghi lý do; cùng fingerprint **không** chạy lại `L1-full`/soak chỉ để tăng số lần PASS. Nghi ngờ/thiếu dữ liệu ⇒ **chạy**, không PASS mặc định.
+  5. **Chống lạm dụng**: ma trận **chỉ** chọn T0/T1; nó **không** thay T2 trên ứng viên tích hợp và **không** cho phép bỏ bước QEMU của T2. Kẹt 2 lần cùng một ý ⇒ ghi `BLOCKED.md`, đổi nhánh (Quy tắc 2.5). Mọi tuyên bố "xanh" phải trỏ tới log máy trong `agent/JOURNAL/**` hoặc `target-task/**` (QD §9 Q12).
+
+- **D2-343** **Agent 0 — Đóng sổ `KT-680..KT-683` sau hợp nhất + vá 2 hồi quy thật; mở batch nợ `KT-684/687/692` (đã xong, chờ T2) và `KT-685/688/689/690/691`; đính chính trung thực 3 điểm số** (2026-12-10 15:05 JST):
+  1. **Hợp nhất & chốt `DONE`**: 4 nhánh `D2-340` được commit rồi merge `--no-ff` vào `main`
+     (`325e77c6`/`78adf5df`/`a75e5727`/`b778c90d` → merge `1f51f6bd`/`f95f47e0`/`50ad4911`/`5c777f11`).
+     T2 #1 (`@5c777f11`) và T2 #2 (`@54d1917e`) đỏ **đúng 2 lỗi thật do hợp nhất**, không phải flake:
+     - **`ktest-iommu` 0/4** (`# iommu pci: init err=bar`): entry ảnh `ktest` **không** gọi
+       `bootinfo::detect` ⇒ `PCI_FB` giữ mặc định `0b11` ⇒ `pci_mmio64_window_ok()=false` ⇒ BAR64 của
+       `virtio-iommu` fail-closed. Vá `54d1917e`: nạp DTB trước mọi suite (không in gì; DTB hỏng ⇒ giữ
+       fallback + suite fail-closed có tên). Bằng chứng: `ktest.sh 1 1` **9/9** boot sạch,
+       `ktest-iommu 4/4`, `bar=0x400210000`.
+     - **`product-riscv64` đỏ check 33**: runner còn đòi `dev_pa=0x40400000`, mã đã in
+       `0x400400000` (MMIO64 + hai leaf). Vá `b99e6fb1`: kỳ vọng runtime + kiểm **chéo** dòng kernel
+       `# pci: mmio64=… bar=0x400400000 kind=mem64 status=assigned`; `checks=76 fails=0`,
+       `--red-selftest 30/30`.
+     - T2 cuối trên cây hợp nhất (log `/tmp/t2-run3.log`, commit `5eb4a84d`): **`PASS 89/89 bước (`gate-steps registered=89 ran=89 failed=0`), wall **1271,8 s**, RC=0, log `/tmp/t2-run3.log` (05:41→06:03 UTC)`**.
+  2. **Đính chính trung thực (không im lặng)**:
+     - **P2-6 `store.rs`**: số đúng là **913.408 B (`0xDF000`)** và headroom **126.976 B = 124 KiB**
+       (`general_machine_range()` trừ `HART_AREA_BYTES` 0xE8000 + page arena 64 KiB + object arena
+       96 KiB + khe 4 KiB + core arena 64 KiB). Kỳ vọng cũ "978.944 B − 126 KiB"/"188 KiB" **sai** vì
+       `978.944` tính từ đáy core arena (còn gồm 64 KiB core arena) — sửa trong `KT-681`/`KT-687`.
+     - **Báo cáo `KT-680` §4 sai danh sách dep thừa**: `vifast-scenario`/`vifast-idl`/`vifast-ring`
+       **đang dùng thật** ở `suite-*`/`product-shell`; dep thừa thật là `vifast-abi` (riscv64, 0 tham
+       chiếu) ⇒ `KT-684`. Báo cáo cũng nói "không thêm `#[allow]`" trong khi có 6 allow **hẹp** đã nêu
+       ở commit message — ghi nhận là lệch báo cáo, không phải nới lint.
+     - **`-A unused_crate_dependencies` là cờ rustc, không tắt cảnh báo Cargo** (`cargo::unused_dependencies`)
+       — `KT-684` bỏ cờ và optional-hoá dep; comment/report đã đính chính.
+  3. **Batch nợ (3 slot `0 %` chồng tệp, host-only, đã xong chờ T2)**:
+     - **`KT-684`** (`4d7328fb`): optional `vifast-scenario` (⇒ `suite-base`) + `vifast-idl`
+       (⇒ `suite-user`), xoá `vifast-abi` (lock đúng 1 dòng), bỏ `-A`; `cargo metadata --locked`
+       + 5 biến thể `cargo check` + clippy mẫu xanh.
+     - **`KT-687`** (`2b9ff399`): `GENERAL_ENVELOPE_BYTES = 913_408` + `const _` khoá headroom
+       **tại biên dịch** + test `kt448`; `cargo test -p vifast-core` **310 passed**.
+     - **`KT-692`** (K6R-01, `e66d51d6`): đưa 10 log nightly vào repo (211.855 B, sha khớp) +
+       `tools/check-nightly-evidence.py` fail-closed (`--selftest` 18/18); nối **bước 95** vào `check`
+       (`CHECK_STEPS_EXPECTED` 53) và xoá miễn trừ `E_ORPHAN` (`5eb4a84d`).
+  4. **K6 — trạng thái đúng**: chứng chỉ K6 cũ gắn ảnh `a0287e4b` **trước đại tu**; trên HEAD hiện
+     tại K6 **chưa được đóng lại** (parity 28/28 chưa có cổng/log; persist 7 pha mất runner; quét
+     harness mới 4/23 marker). Mở nối tiếp: `KT-688` (cổng parity), `K6R-02..05` (đo lại/sửa runner),
+     `KT-689` (artifact pin), `KT-690` (`D2-342` máy-đọc), `KT-691` (siết MMIO64/`BarKind`). Không
+     tuyên bố "K6 ĐẠT trên HEAD" khi chưa có bằng chứng.
+  5. **Sổ sách**: QUEUE đóng `KT-680..683` = `DONE`; `KT-684/687/692` thêm hàng `DONE` sau T2.
+     Thống kê kho cập nhật theo `agentctl report`; `STATE` ghi `HEAD` = commit T2 cuối.

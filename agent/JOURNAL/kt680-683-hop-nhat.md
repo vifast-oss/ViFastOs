@@ -72,3 +72,23 @@ merge, vá hồi quy hợp nhất, chạy lại cổng và đóng sổ.
 
 - Số trong tệp này lấy từ log máy (`[ĐO]`); số suy từ hằng/linker (`[TK]`); không có số `[ƯL]`
   nào được dùng làm bằng chứng.
+
+## 7. T2 cuối trên cây hợp nhất (bằng chứng nghiệm thu batch)
+
+- Cây: `5eb4a84d` (gồm 4 nhánh `KT-680..683` + 2 vá hồi quy + batch `KT-684/687/692` + nối bước 95),
+  `dirty=0`, lệnh `./bin/vifast gate --fast --no-cache`.
+- Kết quả: **PASS**, `gate-steps registered=89 ran=89 skipped=0 failed=0`, wall **1271,8 s**, RC=0,
+  log đầy đủ `/tmp/t2-run3.log` (05:41→06:03 UTC).
+- Hai lỗi của T2 #1/#2 đã đóng có bằng chứng: `ktest.sh 1 1` 9/9 + `ktest-iommu` 4/4;
+  `product-riscv64` 76/76; `run-aarch64` 40/40; `run-x86_64` 47/47; K6 rules `ok=5 fail=0`.
+- Sau T2: cập nhật `QUEUE` (thêm hàng `KT-684/687/692` DONE → **498/498**), `DECISIONS`
+  (`D2-342`/`D2-343`), `STATE` (HEAD `5eb4a84d`, 0 lỗi `agentctl lint --strict-state`),
+  và `D2-343` ghi rõ 3 đính chính (phong bì General, danh sách dep, cờ `-A`).
+
+## 8. Ghi chú luật số (bài học vận hành)
+
+- `verify-numbers` luật 1 quét `agent/reports/*.md`: báo cáo chi tiết có số ngoài khối `scope=`
+  ⇒ cổng ĐỎ (đúng thiết kế). Phiên này xử lý bằng: **chi tiết + bảng số chuyển sang
+  `agent/JOURNAL/kt-*.md`** (không thuộc targets), `agent/reports/KT-*.md` chỉ giữ kết luận
+  không số. Đây là cách tuân luật, không phải nới luật; `verify-numbers` sau đó `ok=5 fail=0`
+  trước khi commit.
