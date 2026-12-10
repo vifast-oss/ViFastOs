@@ -608,3 +608,28 @@ mọi bản dựng ghi `CARGO_TARGET_DIR="$TD"` + `--no-build` + fail-closed nê
 
 *Không sửa mã nguồn, không sửa `QUEUE.md`/`DECISIONS.md`/`spec/`; chỉ tạo tệp này và `git add` nó
 (không commit — hook `vifast-guard` đòi `VIFAST_ROLE=lead`).*
+
+---
+
+## 6. Cập nhật 2026-12-10 (sau khi hợp nhất `KT-680..KT-683` + vá hồi quy)
+
+Mục này ghi lại trạng thái **sau** các vá trong phiên, để báo cáo không bị đọc như "tất cả còn mở":
+
+- **P1-1 (mới, do KT-682)**: `product-riscv64.sh` còn đòi `dev_pa=0x40400000` trong khi mã in
+  `0x400400000` ⇒ **ĐÃ VÁ** `b99e6fb1` (kỳ vọng runtime + kiểm chéo dòng `# pci: … bar=0x400400000 kind=mem64`),
+  `checks=76 fails=0`, `--red-selftest 30/30`.
+- **P1-2 (bằng chứng KT-683)**: sha256/292 dòng khai báo không khớp fence và log thuộc cây trước KT-680
+  ⇒ **ĐÃ VÁ** `d739709c`: đo lại trên HEAD `b99e6fb1` (47/47, 292 dòng, sha256 `c25b0f0c…`),
+  `kt460-verify.py` kiểm **toàn vẹn** sha256/lines của fence + 4 ca self-test; 38 khẳng định nội dung vẫn xanh.
+- **P2-6 (`store.rs`)**: số đúng **913.408 B / 124 KiB** — đã chốt trong `reports/KT-681-textfix.md`
+  và `D2-343`; vế "188 KiB" là công thức thiếu `CORE_ARENA_BYTES` 64 KiB.
+- **P2-7 (`run-aarch64.sh`)**: **ĐÃ VÁ** trong `78adf5df` (hết dải TAP bất khả; `TAP_TESTS=39`/30 ca âm).
+- **P2-8/P2-10 (KT-683)**: **ĐÃ VÁ** phần toàn vẹn; phần xác thực nguồn (`# conf image:` ↔ ELF) vẫn ghi nợ,
+  script đã nêu giới hạn, không overclaim.
+- **P1-2 cũ (`proc_rt.rs` nhánh `None`)**: `D2-339` đã chốt bằng thực nghiệm (`None` là tín hiệu hợp lệ
+  "chưa chạy được lượt này"); nhánh `None => fail` trùng đã bị xoá ở bản cuối (`1495` dòng,
+  0 warning `unreachable`). Báo cáo audit dòng 484 ("CÒN MỞ") là trạng thái **trước** `D2-339`;
+  nếu mở lại phải thiết kế ca âm bằng bộ đếm lý do, không bịa trạng thái TCB ⇒ tách `KT-686`.
+- **P2-1/P2-2/P2-3/P2-4/P2-5/P2-9**: chuyển thành task nối tiếp `KT-684` (dep/optional/lock/`-A`),
+  `KT-685` (ma trận clippy đủ 15 kbin + plat feature, sửa dead-code `iommu`), `KT-691` (siết
+  `validate_mmio64_window` + `init_for_at` nhận `BarKind`). Không đóng bằng lời.
