@@ -437,3 +437,29 @@ step_scope_matrix() {
     bash "$V2_ROOT/bin/lib/scope-matrix.sh" --selftest || return 1
     bash "$V2_ROOT/bin/lib/scope-matrix.sh" --list >/dev/null
 }
+
+# **`KT-688` (K6R-02)** — baseline parity **có máy kiểm**: `agent/JOURNAL/k6r02/baseline.toml`
+# (total/ok/not_ok/deferred/run_log/date/status/note) phải khớp **nguyên văn** log TAP đã commit
+# (`agent/JOURNAL/k6r02/parity-run-20261210.log`). Đỏ khi thiếu baseline/log, log không tracked,
+# số baseline ≠ log, `ok+not_ok ≠ total`, `status` lạ, hay log kết luận `not_ok` mà baseline
+# không phải `known-gap`. Chống tái diễn "parity 28/28 trong commit message mà không có log".
+# Chạy **cả** `--selftest` (17 ca, thuần thư mục tạm + `git init`) ngay tại bước này:
+# `check-selftest-wiring.py` (KT-134) đòi một **lời gọi thật** kèm cờ, không miễn trừ.
+# Làn E (chỉ đọc; 0 QEMU, 0 cargo).
+step_parity_baseline() {
+    step_py "$V2_ROOT/tools/check-parity-baseline.py" --selftest &&
+        step_py "$V2_ROOT/tools/check-parity-baseline.py" --root "$REPO_ROOT"
+}
+
+# **`KT-689` (nợ P20)** — **danh tính build** của bằng chứng đã commit: mọi dòng `# build:` trong
+# `agent/JOURNAL/nightly/*/summary.log`, `…/manifest.tsv`, `agent/JOURNAL/k6r02/*.log`,
+# `agent/reports/STATUS.md` phải khớp `algo=` (không rỗng) + `inputs=` (16 hex thường) +
+# `dirty=` (0/1); tệp **nhận chứng** (summary PASS, STATUS.md) mà `dirty=1` ⇒ ĐỎ (trừ allowlist
+# **theo tên** `tools/build-identity-allow.txt`), thiếu dòng ⇒ ĐỎ. Vì sao: sha256 ảnh phụ thuộc
+# thư mục build (P20) nên danh tính bền là dòng `# build:`; trước bước này không gì chặn bằng
+# chứng **thiếu danh tính**. Chạy **cả** `--selftest` (14 ca, thư mục tạm) ngay tại bước
+# (KT-134). Làn E (chỉ đọc).
+step_build_identity_evidence() {
+    step_py "$V2_ROOT/tools/check-build-identity.py" --selftest &&
+        step_py "$V2_ROOT/tools/check-build-identity.py" --root "$REPO_ROOT"
+}

@@ -109,6 +109,15 @@ do_check() {
     # chín hàng của `D2-342`, lệnh không rỗng, binary tham chiếu có thật, API `--scope` lạ ⇒ exit 2.
     # Làn E (chỉ đọc; `--selftest` không chạy cargo/QEMU/test).
     lane_step E 97 "ma trận kiểm theo phạm vi (KT-690, D2-342)" step_scope_matrix
+    # **`KT-688` (K6R-02)** — baseline parity **có máy kiểm**: `baseline.toml` phải khớp log TAP
+    # đã commit (total/ok/not_ok/deferred), log phải tracked, `status` phải là `known-gap` khi
+    # log kết luận `not_ok`. Chống tái diễn "28/28 trong commit message mà không có log".
+    # Làn E (chỉ đọc; `--selftest` không QEMU/cargo).
+    lane_step E 98 "baseline parity có máy kiểm (KT-688)" step_parity_baseline
+    # **`KT-689` (nợ P20)** — danh tính build của bằng chứng đã commit: dòng `# build:
+    # algo=… inputs=… dirty=…` đúng khuôn; tệp nhận chứng không được `dirty=1` (trừ allowlist
+    # theo tên) và không được thiếu danh tính. Làn E (chỉ đọc).
+    lane_step E 99 "danh tính build của bằng chứng (KT-689, P20)" step_build_identity_evidence
     # **KT-333a** — chốt số bước `check` (fail-closed): bỏ/thêm một dòng `lane_step` mà không cập
     # nhật `CHECK_STEPS_EXPECTED` ⇒ ĐỎ ngay, không chạy bước nào (AGENTS §6.1, D2-235(5)).
     if [ "$(lane_count)" -ne "$CHECK_STEPS_EXPECTED" ]; then
@@ -123,8 +132,10 @@ do_check() {
     # **KT-690** — bổ sung **95/96** vào tổng đếm: hai bước này được nối ở KT-692/KT-693 nhưng
     # thiếu trong dòng cộng, nên chúng đỏ mà `check` vẫn PASS. Đây là **siết** đếm (fail-closed),
     # không đổi phép kiểm nào; thêm **97** cùng lúc.
+    # **KT-688/KT-689** — thêm **98/99** vào cùng dòng cộng: hai bước mới nằm ngoài dải 1..40 nên
+    # `lane_fails 40` không đếm tới; bỏ khỏi đây thì chúng đỏ mà `check` vẫn in PASS.
     fails="$(lane_fails 40)"
-    fails=$((fails + $(lane_failed 72) + $(lane_failed 73) + $(lane_failed 74) + $(lane_failed 75) + $(lane_failed 78) + $(lane_failed 80) + $(lane_failed 81) + $(lane_failed 82) + $(lane_failed 83) + $(lane_failed 84) + $(lane_failed 85) + $(lane_failed 86) + $(lane_failed 93) + $(lane_failed 95) + $(lane_failed 96) + $(lane_failed 97)))
+    fails=$((fails + $(lane_failed 72) + $(lane_failed 73) + $(lane_failed 74) + $(lane_failed 75) + $(lane_failed 78) + $(lane_failed 80) + $(lane_failed 81) + $(lane_failed 82) + $(lane_failed 83) + $(lane_failed 84) + $(lane_failed 85) + $(lane_failed 86) + $(lane_failed 93) + $(lane_failed 95) + $(lane_failed 96) + $(lane_failed 97) + $(lane_failed 98) + $(lane_failed 99)))
     if [ "$fails" -ne 0 ]; then
         echo "v2 check: $fails bước FAIL" >&2
         return 1

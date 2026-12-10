@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# **KT-688 (K6R-02)** — baseline parity **máy đọc được** cho `spec/v1-parity.toml`.
+#
+# Vì sao có tệp này: commit message cũ từng tuyên bố "parity 28/28" trong khi **không** có log
+# nào chứng minh. Đo thật trên HEAD (`ea406c64`, dirty=0) bằng `bash test/parity/run.sh`
+# (mode transcript) cho `total=28 ok=4 not_ok=24` — xem `run_log`. Từ nay con số parity phải
+# khớp **nguyên văn** với log TAP đã commit; `tools/check-parity-baseline.py` (bước 98 của
+# `./bin/vifast check`) so từng trường và ĐỎ khi lệch, khi log không tracked, hay khi lời khai
+# `status` không khớp kết luận của log.
+#
+# **Không sửa `spec/` ở task này**: khoảng trống là năng lực của ảnh demo, không phải của spec.
+status = "known-gap"
+total = 28
+ok = 4
+not_ok = 24
+deferred = 0
+run_log = "agent/JOURNAL/k6r02/parity-run-20261210.log"
+date = "2026-12-10"
+note = "4/28 là khoảng trống NĂNG LỰC của ảnh demo: mode transcript chỉ chạy 7 lệnh trong proc_demo (help/echo/ps/wait/kill/exit + chuỗi khởi động), nên 4 lệnh khớp spec còn 24 lệnh của spec/v1-parity.toml không có đường thực thi trong ảnh này (cd/pwd/time/ls/cat/mkdir/rm/mv/ln/stat/sync/truncate/fsck/free/df/uptime/uname/run/runfs/exec/jobs/loop/history/!!). Không phải lỗi runner, không phải lỗi spec, không liên quan KT-697. Tuyên bố 28/28 trước đây không có log — cấm lặp lại; muốn nâng ok phải thêm lệnh vào shell U-mode theo task riêng rồi đo lại."
