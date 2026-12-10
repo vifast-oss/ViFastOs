@@ -971,3 +971,12 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
   4. **Bằng chứng cây cuối `@a5dcd7da`**: **T2 88/88**; `product-general` **23/23**; `product-riscv64` **75/75**; `ktest 1 1` **9/9**; `run-x86_64` **47/47**; `run-aarch64` **40/40**.
   5. **Tổng kho**: **491 task = 491 `DONE`**.
   6. **Next**: **10:00 JST `nightly --all`** (Mức D đầy đủ) trên `a5dcd7da`.
+
+- **D2-340** **Agent 0 — Chuyển sang dùng Muse Ember (không còn ràng buộc khung giờ DeepSeek); mở 4 nhánh song song `KT-680..KT-683`** (2026-12-10 11:30 JST):
+  1. Người điều phối xác nhận đã chuyển model; **bỏ** lịch giờ cao/thấp điểm và quy tắc "chờ khung" của `D2-256` cho phần phối hợp agent (nội dung luật về cổng/read-only của `AGENTS.md` §6.4 giữ nguyên ở chỗ nó nói về máy đo — việc chạy nặng vẫn độc quyền, không chạy song song với cổng khác).
+  2. Mở **4 task song song** (tối thiểu 4 sub-agent theo chỉ đạo):
+     - **`KT-680`**: đóng lỗ hổng phủ lint tận — `check` loại 3 crate ảnh khỏi `-D warnings`, clippy nay phải bắt cả mã chết trong đó.
+     - **`KT-681`**: vá hai lỗi chữ còn sót từ audit (`store.rs` headroom 126 KiB → 188 KiB; dải TAP bất khả trong `run-aarch64.sh`).
+     - **`KT-682`**: map cửa sổ **MMIO64 thật** từ `ranges` (nối tiếp `KT-476c`), hết hằng dự phòng im lặng.
+     - **`KT-683`**: thu log bằng chứng `KT-460` (nợ audit P2-8).
+  3. **Ràng buộc giữ nguyên**: không hợp nhất nhánh nào vào `main` trong lúc `nightly --all` đang chạy trên cây `295bdc8b`; hợp nhất tuần tự sau khi nightly xong, mỗi nhánh kèm T2 xanh.
