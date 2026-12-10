@@ -7,6 +7,7 @@
 //! | 2 | [`kt448_lap_lich_tcb_objid_lon_hon_256_general`] | `Machine<UntypedStore>`: 2 TCB có `ObjId > 256` (261, 262) — `Ready`/`enqueue`/`pick`/`dispatch`/`check_sched` xanh, `dispatch` chọn đúng mức ưu tiên |
 //! | 3 | [`kt448_fail_closed_untyped_vuot_u8_tra_not_enough_memory`] | `Meta.untyped: Option<u8>`: Untyped có chỉ số object ≥ 256 ⇒ `Retype` trả [`KError::NotEnoughMemory`], **không panic**, **nguyên tử** (0 object/0 byte) |
 //! | 4 | [`kt448_do_hai_mo_hinh_va_bang_chung_kich_thuoc`] | `size_of::<Machine<StaticStore>>()` = **181.424 B**, `size_of::<Machine<UntypedStore>>()` ≤ **`GENERAL_MODEL_BUDGET`** (M3' `D2-329`), `FOOTPRINT_PARTS = 32`, `scalars = 311`, `padding = 1`, `HartSched<1025> − HartSched<257> = 1.536 B` |
+//! | 5 | [`kt687_phong_bi_general_va_headroom`] | **`KT-687`** — `GENERAL_ENVELOPE_BYTES` = **913.408 B** (`0xDF000`) = 2 MiB − `0xE8000` − 64 KiB − 96 KiB − 4 KiB − 64 KiB; `GENERAL_MODEL_BUDGET` + **126.976 B** (= **124 KiB**) = phong bì; đơn điệu + không tràn |
 //!
 //! # Vì sao cần (nợ `KT-410` đã ghi rõ)
 //!
@@ -30,7 +31,8 @@ use crate::observer::{NoopObserver, TestObserver};
 use crate::perhart::{HartStateOps, PerHartState};
 use crate::sched::HartSched;
 use crate::store::{
-    KernelStore, StaticStore, UntypedStore, GENERAL_MAX_OBJECTS, GENERAL_MODEL_BUDGET,
+    KernelStore, StaticStore, UntypedStore, GENERAL_ENVELOPE_BYTES, GENERAL_MAX_OBJECTS,
+    GENERAL_MODEL_BUDGET,
 };
 
 /// `Machine` của mô hình General — cùng mã lõi, khác bảng (`D2-259` mục 5).
@@ -302,5 +304,87 @@ fn kt448_do_hai_mo_hinh_va_bang_chung_kich_thuoc() {
         perhart_general - perhart_mission,
         1_536,
         "PerHartState lớn thêm đúng 1.536 B (không đệm thêm)"
+    );
+}
+
+/// **Ca 5** (`KT-687`) — **phong bì RAM** của mô hình General: hằng `GENERAL_ENVELOPE_BYTES`
+/// phải bằng đúng phép trừ bố cục linker (`0xDF000`) và `GENERAL_MODEL_BUDGET` phải nằm dưới
+/// trần đúng `126.976 B` = **124 KiB** headroom (không nới ngân sách để cho xanh).
+///
+/// **Giới hạn**: ca này chỉ pin **số học** trong `vifast-core`; giá trị **runtime** vẫn do
+/// `general_machine_range()` (đọc symbol linker: `__stack_guard_start`, `__kernel_end`, …) quyết
+/// khi boot ảnh `profile-general` — host test **không** thay thế phép đo đó. Xem
+/// `agent/reports/KT-687-headroom-envelope.md`.
+#[test]
+fn kt687_phong_bi_general_va_headroom() {
+    // 1. Giá trị pin — hai cách viết phải cùng một số.
+    assert_eq!(GENERAL_ENVELOPE_BYTES, 913_408);
+    assert_eq!(GENERAL_ENVELOPE_BYTES, 0xDF000);
+
+    // 2. Công thức bố cục linker, dựng lại từ hạng tử **có tên**:
+    //    2 MiB − 0xE8000 (HART_AREA_BYTES) − 64 KiB (ARENA_BYTES)
+    //          − 96 KiB (OBJ_ARENA_BYTES) − 4 KiB (OBJ_ARENA_GAP) − 64 KiB (CORE_ARENA_BYTES).
+    let mut left: Option<usize> = Some(2 << 20);
+    for (name, bytes) in [
+        ("HART_AREA_BYTES", 0xE8000usize),
+        ("ARENA_BYTES", 64 * 1024),
+        ("OBJ_ARENA_BYTES", 96 * 1024),
+        ("OBJ_ARENA_GAP", 4 * 1024),
+        ("CORE_ARENA_BYTES", 64 * 1024),
+    ] {
+        left = left.and_then(|v| v.checked_sub(bytes));
+        assert!(left.is_some(), "trừ {name} bị âm ⇒ công thức phong bì sai");
+    }
+    assert_eq!(
+        left,
+        Some(GENERAL_ENVELOPE_BYTES),
+        "2 MiB − 0xE8000 − 64 KiB − 96 KiB − 4 KiB − 64 KiB phải bằng GENERAL_ENVELOPE_BYTES"
+    );
+
+    // 3. Headroom — ngân sách + headroom = phong bì, và 126.976 B là **số nguyên KiB**.
+    assert_eq!(
+        GENERAL_MODEL_BUDGET + 126_976,
+        GENERAL_ENVELOPE_BYTES,
+        "GENERAL_MODEL_BUDGET + 126.976 B phải bằng phong bì"
+    );
+    assert_eq!(126_976, 124 * 1024);
+    assert_eq!(126_976 / 1024, 124);
+    assert_eq!(126_976 % 1024, 0, "headroom phải tròn KiB");
+    assert_eq!(
+        GENERAL_ENVELOPE_BYTES - GENERAL_MODEL_BUDGET,
+        126_976,
+        "headroom = phong bì − ngân sách phải đúng 126.976 B"
+    );
+
+    // 4. Đơn điệu + không tràn `usize` (cả host 32-bit: 913.408 + 786.432 < 2^31).
+    //    Gán ra biến để clippy không coi đây là `assert!` trên hằng (assertions_on_constants).
+    let (budget, envelope) = (GENERAL_MODEL_BUDGET, GENERAL_ENVELOPE_BYTES);
+    assert!(budget < envelope, "ngân sách phải nhỏ hơn phong bì vật lý");
+    let headroom = envelope - budget;
+    assert!(headroom > 0, "headroom phải dương");
+    assert_eq!(
+        GENERAL_MODEL_BUDGET.checked_add(headroom),
+        Some(GENERAL_ENVELOPE_BYTES),
+        "cộng headroom không được tràn usize"
+    );
+    assert_eq!(
+        GENERAL_MODEL_BUDGET,
+        768 * 1024,
+        "không đổi ngân sách 768 KiB"
+    );
+
+    // 5. Mô hình **đo trên host** vẫn nằm trong ngân sách ⇒ trong phong bì (ảnh đo lại `# general`).
+    let general = size_of::<Machine<UntypedStore, NoopObserver>>();
+    assert!(
+        general <= GENERAL_MODEL_BUDGET,
+        "Machine<UntypedStore> = {general} vượt GENERAL_MODEL_BUDGET"
+    );
+    assert!(
+        general <= GENERAL_ENVELOPE_BYTES,
+        "Machine<UntypedStore> = {general} vượt phong bì vật lý"
+    );
+    println!(
+        "# kt687 headroom: envelope={GENERAL_ENVELOPE_BYTES} budget={GENERAL_MODEL_BUDGET} \
+         headroom={headroom} model={general}"
     );
 }
