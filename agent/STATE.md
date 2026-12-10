@@ -14,7 +14,7 @@ Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đ�
 > Log máy (`.log`, `meta.txt`) và tên thư mục `nightly-YYYYMMDD-HHMMSS` giữ **UTC** nguyên bản (bằng chứng máy, không đổi).
 > Khung `D2-256`: Cao điểm 1 **10:00–13:00**, khe thấp điểm trưa **13:00–15:00**, Cao điểm 2 **15:00–19:00**,
 > thấp điểm chính **19:00–10:00 (+1)**, biên an toàn **09:50** & **14:50** JST.
-HEAD          : **`5eb4a84d`** — **T2 PASS 89/89 bước, wall 1271,8 s, RC=0** (`./bin/vifast gate --fast --no-cache`, log `/tmp/t2-run3.log`); QUEUE **498/498 `DONE`**.
+HEAD          : **`b1d23b55`** — **T2 PASS 89/89 bước** (`@5eb4a84d`, wall 1271,8 s, log `/tmp/t2-run3.log`) + **Mức D-Core PASS 3/3** (`@b1d23b55`); QUEUE **498/498 `DONE`**.
 PUSH          : đồng bộ `origin/main` sau commit sổ kế tiếp (xem `git log`/`git status`).
 KẾ HOẠCH      : **ĐÃ ĐÓNG SỔ `KT-680..KT-683`** (4 nhánh `D2-340` + 2 vá hồi quy `54d1917e`/`b99e6fb1` + evidence `d739709c`).
                 **Batch nợ đã xong**: `KT-684` (optional dep + lock 1 dòng + bỏ `-A`), `KT-687` (`GENERAL_ENVELOPE_BYTES` + test),
@@ -23,7 +23,8 @@ KẾ HOẠCH      : **ĐÃ ĐÓNG SỔ `KT-680..KT-683`** (4 nhánh `D2-340` + 2
                 `KT-688` (cổng K6 parity 28/28 — hiện chỉ trong commit message, 0 cổng) · `KT-689` (artifact pin checker) ·
                 `KT-690` (`D2-342` máy-đọc + `scope-matrix.sh`) · `KT-691` (siết `validate_mmio64_window` + `BarKind`) ·
                 `K6R-02..05` (đo lại parity/persist/marker, `K6-EVIDENCE-CURRENT.md`).
-CỔNG          : **T2 PASS 89/89 `@5eb4a84d`** (check 53 bước + QEMU 3 arch + product-* + soak-gate);
+CỔNG          : **T2 PASS 89/89 `@5eb4a84d`**; **Mức D-Core PASS 3/3 `@b1d23b55`** (L1-full 1419 s + Miri 1794 s + mutants 3417 s, 41/41 KILLED, `dirty=0`, log `target-task/nightly/…060519-b1d23b55/`);
+                (check 53 bước + QEMU 3 arch + product-* + soak-gate);
                 `ktest 1 1` **9/9** boot sạch; `product-riscv64` **76/76**; `ktest-iommu` **4/4**;
                 `run-aarch64` **40/40**; `run-x86_64` **47/47**; K6 rules `ok=5 fail=0`.
 KIẾN TRÚC     : (1) **5 tầng + Lõi Kép + Bố cục gốc phẳng**: `StaticStore` `181.424 B` (Mission) + `UntypedStore` (General),
