@@ -1,0 +1,141 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+# K6 — BẰNG CHỨNG TRÊN CÂY HIỆN TẠI (HEAD `671d47fe`)
+
+**Ngày**: 2026-12-10 · **Người ghi**: agent K6R-03 (task tái neo bằng chứng, chỉ đọc + chạy checker)
+**Phạm vi**: chỉ **bằng chứng**; không chạy QEMU/build, không sửa `spec/`, `kernel/`, `test/boot/`,
+`agent/QUEUE.md`, `agent/DECISIONS.md`, `agent/STATE.md`, `bin/lib/steps_check.sh`.
+
+> **KẾT LUẬN: K6 KHÔNG ĐẠT trên HEAD.** Chứng chỉ `K6-CLOSURE.md` gắn ảnh `a0287e4b` / cây
+> `f4d1dd5f` (2026-11-18), **không có hiệu lực** trên HEAD `671d47fe`. Lượt đo duy nhất gắn HEAD
+> là parity của K6R-02: **4/28** (`total=28 ok=4`, `KET_LUAN=not_ok`, exit 3). Ngoài ra chưa có
+> tiêu chí cổng nào được đo lại đầy đủ trên HEAD. Hai nợ còn mở: **K6R-04** (persist 7 pha / C8)
+> và **K6R-05** (quét harness 23 marker trên ảnh riscv64 / G6).
+>
+> Tài liệu này **không** thay `K6-CLOSURE.md`; nó ghi cái gì **còn** và cái gì **lịch sử** trên cây
+> hiện tại. Mọi dòng đều dẫn `đường/dẫn:tệp:dòng` có thật trên cây (máy kiểm
+> `tools/check-k6-evidence.py` xác nhận).
+
+---
+
+## 0. Chứng chỉ cũ, khoảng cách cây, và mức neo
+
+- **Chứng chỉ cũ**: `agent/reports/K6-CLOSURE.md:6` ghi **K6 ĐẠT**, gắn ảnh `a0287e4b…`; `:35` ghi
+  ảnh build từ HEAD `f4d1dd5f` với cây sạch. Muốn tái lập phải checkout đúng cây cũ; trên cây hiện
+  tại dấu vân tay đã đổi (Đại tu kiến trúc + GĐ 4.5/5/6 đổi cây, bố cục `v2/`→gốc và `VBREV_ALGO`).
+- **Khoảng cách**: `git rev-list --count f4d1dd5f..HEAD` = **1623** commit tại phiên này (HEAD
+  `671d47fe`). Khoảng cách này là **dữ kiện của phiên**, không phải số đo trong tệp.
+- **Bằng chứng K7 cũng đã cũ**: K7 từng đo lại sáu tiêu chí (D2-143/D2-156, ảnh `e7149448…` /
+  `2af101d1…`, 2026-11-19) nhưng **trước Đại tu**; xem `agent/JOURNAL/kt156-k7-do-lai.md:1`. Không
+  được dùng số của K7 làm số của HEAD.
+- **Neo T2 dùng được**: `agent/STATE.md:26` ghi **T2 PASS 89/89 `@5eb4a84d`**. `git diff --stat
+  5eb4a84d..HEAD` chỉ có **13 tệp `agent/`** (STATE/QUEUE/DECISIONS/JOURNAL/STATUS), **không** tệp
+  mã nào — nên theo `AGENTS.md` §6.3, kết quả T2 `@5eb4a84d` áp cho **cùng đầu vào build** của
+  HEAD. Đây **không phải** lượt đo HEAD; các dòng dùng neo này ghi rõ `T2@5eb4a84d`.
+- **Parity hiện đo**: `agent/JOURNAL/k6r02/parity-run-20261210.log:40` — `total=28 ok=4`; `:44` —
+  `KET_LUAN=not_ok`. Lượt chạy trên HEAD `dfef2757` (commit bằng chứng `671d47fe`), ảnh
+  `ktest-proc` (`agent/JOURNAL/k6r02/parity-run-20261210.log:2`), `negative=none`.
+- **Chỉ mục cũ**: `agent/reports/K6-EVIDENCE-INDEX.md` vẫn trỏ log/ảnh của cây `f4d1dd5f` và
+  các suite đã đổi/xoá; không dùng nó làm bằng chứng HEAD. Tệp này thay vai trò "tra bằng chứng
+  hiện tại", **không** sửa tệp cũ (giữ lịch sử).
+
+## 1. Cách đọc bảng
+
+Bốn trạng thái, dùng đúng bốn nhãn:
+
+| Nhãn | Nghĩa trên cây hiện tại |
+|---|---|
+| **ĐẠT** | Có runner/mã kiểm trên HEAD **và** kết quả đo đã ghi trong repo, còn áp cho mã HEAD (T2 `@5eb4a84d` với cây mã trùng HEAD, hoặc log đo HEAD). |
+| **MỘT PHẦN** | Có runner/mã nhưng hụt phạm vi: chỉ tầng host, thiếu arch/tầng, hoặc phép đo cuối cũ hơn thay đổi lớn của đúng thành phần đó. |
+| **KHÔNG** | Phép đo trên HEAD đỏ, hoặc runner cho tiêu chí không còn trên cây. |
+| **N/A** | Ngoài phạm vi v2.0 theo quyết định có văn bản (chỉ N5: x86_64 thuộc K5′). |
+
+Cột **Mức bằng chứng** ghi nguồn: `HEAD` (đo trên HEAD), `T2@5eb4a84d` (kết quả T2, mã HEAD≡), hay
+`K7/2026-11-19` (lịch sử, chưa neo lại). Không dòng nào được gọi là "đo lại trên HEAD" nếu không
+có log HEAD.
+
+## 2. Sáu tiêu chí cổng OD-K6-2 (G1..G6)
+
+Nguồn tiêu chí: `agent/reports/QUYET-DINH-A0-K6-2026-11-17.md` (OD-K6-2) và `K6-CLOSURE.md` §3.
+
+| Mã | Tiêu chí (OD-K6-2) | Trạng thái | Bằng chứng trên cây | Mức bằng chứng / ghi chú |
+|---|---|---|---|---|
+| `G1` | Ảnh sản phẩm tới `shell>` ở 1, 2 và 4 hart | ĐẠT | `test/boot/product-smp.sh:78` + `bin/lib/gate.sh:180` + `bin/lib/gate.sh:190` + `agent/STATE.md:26` | T2@5eb4a84d: bước 88 `product-riscv64` (smp 1) + bước 94 `product-smp` (smp 1/2/4) |
+| `G2` | Chạy kịch bản parity qua serial (gồm đọc lại sau reboot, exec, exit) | KHÔNG | `agent/JOURNAL/k6r02/parity-run-20261210.log:40` + `agent/JOURNAL/k6r02/parity-run-20261210.log:44` + `test/parity/run.sh:137` | HEAD 2026-12-10: 4/28, `not_ok=24`; ảnh `ktest-proc`, `negative=none` |
+| `G3` | Ca âm: tắt shell thì kịch bản parity phải đỏ | MỘT PHẦN | `test/parity/run.sh:19` + `test/parity/run.sh:85` + `agent/JOURNAL/k6r02/parity-run-20261210.log:2` | Runner có `--negative` (`wrong-expect` / `no-send`); lượt HEAD chạy `negative=none`, chưa chạy lại ca âm |
+| `G4` | Ảnh sản phẩm vào ma trận + soak 1.000 kịch bản | MỘT PHẦN | `test/boot/ktest.sh:42` + `bin/lib/steps_gate.sh:119` + `agent/STATE.md:28` + `agent/JOURNAL/nightly/nightly-20261210-001254-295bdc8b/manifest.tsv:19` + `agent/JOURNAL/nightly/nightly-20261210-001254-295bdc8b/step-4-soak.log:1024` | T2@5eb4a84d: `ktest 1 1` 9/9 ảnh × 1 boot; ma trận 3 hart không còn. Soak 1000 chỉ có log ở cây `295bdc8b` (25 commit trước HEAD) |
+| `G5` | Ba ngưỡng kích thước giữ nguyên (ảnh ≤ 262.144; `.data+.bss`; `size_of::<Machine>()`) | ĐẠT | `test/boot/budget.sh:24` + `test/boot/product-riscv64.sh:735` + `agent/STATE.md:38` | T2@5eb4a84d: budget gọi trong bước 88; số `181.424 B` / trần `196.608 B` ở STATE |
+| `G6` | Ảnh sản phẩm không chứa mã harness, kiểm bằng máy | MỘT PHẦN | `test/boot/product-riscv64.sh:745` + `test/boot/lib/harness-scan.sh:59` | Ảnh riscv64 quét **4** marker, trong khi bộ đầy đủ là **23**; nợ **K6R-05** |
+
+## 3. Tám hạng mục C1..C8
+
+Nguồn tiêu chí: `agent/reports/K6-DOD.md:144` (bảng C1..C8, bản gốc KT-76).
+
+| Mã | Tiêu chí | Trạng thái | Bằng chứng trên cây | Mức bằng chứng / ghi chú |
+|---|---|---|---|---|
+| `C1` | VFS journal | ĐẠT | `lib/vifast-fs/src/tests/part1.rs:486` + `lib/vifast-fs/src/tests/part3.rs:191` + `test/boot/persist-umode.sh:22` | Host test trong L0 + crash/replay QEMU là bước T2 50 (`--crash`) @5eb4a84d |
+| `C2` | fsck | ĐẠT | `lib/vifast-fs/src/tests/part3.rs:356` + `test/boot/product-riscv64.sh:231` | Host test bốn loại hỏng + `# shell: fsck ok` trên ảnh sản phẩm (T2 bước 88) |
+| `C3` | rename | ĐẠT | `lib/vifast-fs/src/tests/part3.rs:20` + `test/boot/product-riscv64.sh:224` | Host test rename đè + `mv` thật trên ảnh sản phẩm |
+| `C4` | truncate | MỘT PHẦN | `lib/vifast-fs/src/tests/part3.rs:89` + `test/boot/shell-edge.sh:33` | Chỉ host test; `shell-edge.sh` trong T2 chỉ chạy `--selftest` (không đo QEMU truncate) |
+| `C5` | double-indirect | MỘT PHẦN | `lib/vifast-fs/src/tests/part2.rs:663` + `lib/vifast-fs/src/tests/part3.rs:157` | Chỉ host test; phép đo QEMU L2 (`index=143`) của K6 không còn ảnh |
+| `C6` | pager nhiều client | MỘT PHẦN | `test/boot/product-fault.sh:8` + `kernel/vifast-kbin-riscv64/src/ktest_pager.rs:107` + `test/boot/expected.txt:88` | Product-fault đo demand-fault **một** khách; 8 TAP pager (gồm hai client cùng Frame) đã bỏ khỏi `ktest-pager` |
+| `C7` | exec chain | ĐẠT | `user/vishell/EVIDENCE.md:20` + `test/boot/expected.txt:114` + `test/boot/vishell.sh:431` | `frames=58->53 objects=115->109 caps=112->107 check=1`; `ktest-exec 10/10` trong T2; vishell bước 90 |
+| `C8` | test-persist 7 pha | KHÔNG | `test/boot/persist-umode.sh:15` + `kernel/vifast-kbin-riscv64/Cargo.toml:35` + `agent/DECISIONS.md:584` | Runner còn **2 boot / 9 TAP**; `suite-persist` đã xoá (D2-277). Nợ **K6R-04** |
+
+## 4. Dòng phát hiện S1
+
+| Mã | Tiêu chí | Trạng thái | Bằng chứng trên cây | Mức bằng chứng / ghi chú |
+|---|---|---|---|---|
+| `S1` | Ảnh **sản phẩm** có shell tương tác như v1 | ĐẠT | `test/boot/product-riscv64.sh:210` + `bin/lib/steps_gate.sh:80` + `agent/STATE.md:28` | T2@5eb4a84d: `# shell: up` bắt buộc, `product-riscv64` **76/76**; ảnh `product-general` cũng ở T2 |
+
+## 5. Bảy lỗi v1 N1..N7
+
+Nguồn tiêu chí: `docs/v1/KNOWN-ISSUES.md:116` (N4; bảng N1..N7 ở cùng tệp).
+
+| Mã | Lỗi v1 | Trạng thái | Bằng chứng trên cây | Mức bằng chứng / ghi chú |
+|---|---|---|---|---|
+| `N1` | Treo x86_64 sau `shell>` (T33a) | MỘT PHẦN | `sim/vifast-sim/tests/kt152_n1.rs:136` + `agent/archive/DECISIONS-pre-D2-200.md:261` | K7 D2-143 đóng ở **mức mô hình** (đơn điệu sau migrate + chéo hart); phần cứng x86 thuộc K5′; chưa đo lại sau Đại tu |
+| `N2` | FS vi phạm read-your-own-write (T26) | MỘT PHẦN | `test/boot/t26.sh:35` + `agent/QUEUE.md:282` | Harness `--boots N` (mặc định 50) còn; 50 boot `green=50 red=0` là bản ghi K7, **không** nằm trong cổng và chưa chạy lại sau cutover FS U-mode |
+| `N3` | Pager nhận message lặp (T31) | KHÔNG | `kernel/vifast-kbin-riscv64/src/ktest_pager.rs:107` + `test/boot/expected.txt:88` + `agent/QUEUE.md:283` | Checker "giao đúng một lần" từng có ở ảnh ktest-pager; KT-422c bỏ 8 TAP pager, `ktest-pager` còn **1** TAP FPU ⇒ không còn phép đo trên HEAD |
+| `N4` | Lỗi cổng đo (T-IPC) | ĐẠT | `test/boot/selftest.sh:10` + `test/boot/selftest.sh:41` | Luật harness có ca âm (mutation `expected.txt`/log phải đỏ kèm đúng token); chạy trong T2 |
+| `N5` | TLB cũ x86 + PCID | N/A | `docs/v1/KNOWN-ISSUES.md:14` + `agent/archive/DECISIONS-pre-D2-200.md:39` | Hoãn K5′ theo D2-10/D2-120; K7 không nhận N5 |
+| `N6` | `Ready` mà không trong runqueue | ĐẠT | `kernel/vifast-core/src/core_sched.rs:853` + `sim/vifast-sim/tests/kt152_n1.rs:35` | Invariant `check_sched` hai chiều, gọi sau **mỗi** op công khai; chạy trong L0/T2 |
+| `N7` | Kênh wake lệch 3 port | MỘT PHẦN | `sim/vifast-sim/tests/kt151_wake.rs:2` + `bin/lib/check.sh:47` + `agent/archive/DECISIONS-pre-D2-200.md:255` | K7 D2-140 đóng ở mức checker `--strict` + test sim; nợ hai ngữ nghĩa `wake()`/`wake_from`; chưa đo lại sau Đại tu |
+
+## 6. Tổng hợp
+
+| Nhóm | ĐẠT | MỘT PHẦN | KHÔNG | N/A |
+|---|---:|---:|---:|---:|
+| Sáu tiêu chí cổng (G1..G6) | 2 | 3 | 1 | 0 |
+| Tám hạng mục (C1..C8) | 4 | 3 | 1 | 0 |
+| Dòng S1 | 1 | 0 | 0 | 0 |
+| Bảy lỗi v1 (N1..N7) | 2 | 3 | 1 | 1 |
+| **Tổng (22 dòng)** | **9** | **9** | **3** | **1** |
+
+**Các mã chưa ĐẠT trên HEAD**: `G2`, `G3`, `G4`, `G6`, `C4`, `C5`, `C6`, `C8`, `N1`, `N2`, `N3`,
+`N7`.
+
+- `G2` **KHÔNG** vì đo được **4/28** trên HEAD (không phải chỉ thiếu log).
+- `C8` **KHÔNG** vì tiêu chí "7 pha" không còn runner; runner hiện tại chỉ 2 boot/9 TAP.
+- `N3` **KHÔNG** vì checker "giao đúng một lần" đã bị bỏ khỏi ảnh test cùng 8 TAP pager.
+- Các mã `MỘT PHẦN` thiếu phép đo QEMU/arch hoặc phép đo cuối cũ hơn thay đổi lớn.
+
+**Nợ phải đóng (không thuộc task này)**:
+
+| Mã nợ | Việc | Chạm |
+|---|---|---|
+| **K6R-04** | Khôi phục `test-persist 7 pha` (`--phases N`, 8 boot, ghi/đọc khác tiến trình) | `test/boot/persist-umode.sh`, `agent/JOURNAL/` |
+| **K6R-05** | Quét đủ 23 marker trên ảnh sản phẩm riscv64 + ca âm `ktest` | `test/boot/product-riscv64.sh`, `test/boot/lib/harness-scan.sh` |
+| **K6R-02 (KT-688)** | Parity 28/28 trên cây HEAD: hoặc thu hẹp claim có văn bản, hoặc bổ sung lệnh shell theo task nhỏ | `spec/` (chỉ Agent 0), `user/`, `test/parity/` |
+
+## 7. Phụ lục — lệnh kiểm (chỉ đọc)
+
+```bash
+python3.12 tools/check-k6-evidence.py --root .
+python3.12 tools/check-k6-evidence.py --selftest
+git rev-list --count f4d1dd5f..HEAD          # 1623 tại phiên 2026-12-10
+git diff --name-only 5eb4a84d..HEAD          # 13 tệp, tất cả dưới agent/
+grep -n "total=28 ok=4\|KET_LUAN=not_ok" agent/JOURNAL/k6r02/parity-run-20261210.log
+```
+
+Máy kiểm chỉ xác nhận **mã + trạng thái + đường dẫn tồn tại**; nó **không** xác thực lại phép đo,
+không chạy QEMU/build, không cấp lại chứng nhận K6.
