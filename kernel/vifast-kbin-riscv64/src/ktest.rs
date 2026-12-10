@@ -172,6 +172,15 @@ static PANIC: PanicHandler<Riscv64Virt> = PanicHandler::new(Riscv64Virt);
 /// ảnh bắt đầu bằng `TAP version 13` do chính suite in, giữ nguyên thứ tự byte).
 #[no_mangle]
 pub extern "C" fn rust_main() -> ! {
+    // **`KT-682`** — nạp cấu hình nền tảng từ **DTB thật** trước mọi suite. Trước bản vá này
+    // ảnh `ktest` không gọi `bootinfo::detect` nên `platcfg` giữ hằng dự phòng
+    // (`PCI_FB = 0b11` ⇒ `pci_mmio64_window_ok() = false`); suite `iommu` có BAR 64-bit vì thế
+    // fail-closed `Bar` dù QEMU có `ranges` hợp lệ. `detect` **không in gì** (in là `write_log`
+    // của đường sản phẩm) nên TAP byte-order của suite giữ nguyên; DTB hỏng ⇒ giữ fallback và
+    // suite phụ thuộc cửa sổ runtime tiếp tục fail-closed **có tên** (không đoán im lặng).
+    let _ = vifast_plat_riscv64::bootinfo::detect(
+        vifast_plat_riscv64::smp::SMP_DTB.load(core::sync::atomic::Ordering::SeqCst),
+    );
     // **`KT-417k`** — model core **trước** mọi thứ: từ đợt này object layer (`aobj::init()` của
     // các pha 30..42) là **một cây Cap/MDB** của `Machine`, nên `Machine` phải `init` xong trước
     // `aobj::init()` đầu tiên. `core_bridge::init` **idempotent** nên pha core 43..52 gọi lại vẫn
