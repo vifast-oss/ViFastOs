@@ -46,7 +46,6 @@ dependencies = [
 name = "vifast-kbin-riscv64"
 version = "0.1.0"
 dependencies = [
- "vifast-abi",
  "vifast-core",
  "vifast-idl",
  "vifast-kbuild",

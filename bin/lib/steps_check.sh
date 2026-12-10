@@ -174,13 +174,17 @@ step_clippy_kernel() {
     # phủ bin kiểm mặc định); 9 suite còn lại + biến thể plat-feature là nợ đã ghi trong
     # report (KT-703 sẽ phủ) — KHÔNG tuyên bố đã phủ.
     #
-    # **unused_crate_dependencies — cơ chế tường minh**: lượt kbin truyền
-    # `-A unused_crate_dependencies` CHỈ ở đây (không lan sang lượt host/plat ở trên):
-    # manifest khai `vifast-idl`/`vifast-scenario` (riscv64) và `vifast-ring` (x86_64) mà
-    # mã không dùng — xoá khỏi Cargo.toml là thay đổi đồ thị, ngoài KT-680. Cơ chế này
-    # chỉ hạ cảnh báo *manifest* xuống im lặng trong log cổng; nó KHÔNG che lỗi mã nào
-    # (mọi lint còn lại vẫn `-D warnings`). Danh sách dep thừa + file:dòng nằm trong
-    # report KT-680 để Lead xử lý riêng.
+    # **`KT-684` — ĐÍNH CHÍNH cơ chế `-A unused_crate_dependencies` của KT-680**: cờ đó là cờ
+    # **rustc** (lint `unused_crate_dependencies`), còn cảnh báo đang xuất hiện trong log là lint
+    # **Cargo manifest** `cargo::unused_dependencies` (mặc định `warn`, xem ghi chú rustc/cargo
+    # `= note: \`cargo::unused_dependencies\` is set to \`warn\` by default`) ⇒ `-A` **không** tắt
+    # được nó. Đo thật (2026-12-10, base `d739709c`): `cargo clippy … --features product-general
+    # -- -D warnings -A unused_crate_dependencies` **vẫn** in `unused dependency` cho
+    # `vifast-idl` (:244) và `vifast-scenario` (:234) — xem
+    # `agent/reports/KT-684-dep-optional.md`. Cách đúng đã áp dụng thay cho cờ: **xoá** dep 0
+    # tham chiếu (`vifast-abi`) và **optional hoá** dep chỉ dùng trong suite (`vifast-scenario` ⇒
+    # `suite-base`, `vifast-idl` ⇒ `suite-user`). Từ đây lượt kbin giữ `-D warnings` **thuần**,
+    # không còn cờ `-A` nào (fail-closed, không nới ngưỡng).
     local spec crate feats
     for spec in \
         "vifast-kbin-riscv64 riscv64gc-unknown-none-elf -" \
@@ -211,11 +215,11 @@ step_clippy_kernel() {
         if [ "$feats" != "-" ]; then
             "$CARGO" clippy --manifest-path "$V2_ROOT/kernel/Cargo.toml" \
                 -p "$crate" --target "$t" --no-deps \
-                --features "$feats" -- -D warnings -A unused_crate_dependencies || return 1
+                --features "$feats" -- -D warnings || return 1
         else
             "$CARGO" clippy --manifest-path "$V2_ROOT/kernel/Cargo.toml" \
                 -p "$crate" --target "$t" --no-deps \
-                -- -D warnings -A unused_crate_dependencies || return 1
+                -- -D warnings || return 1
         fi
     done
 }
