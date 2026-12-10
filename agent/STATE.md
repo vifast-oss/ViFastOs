@@ -8,27 +8,29 @@ Khối dưới là **nguồn trạng thái hiện tại duy nhất**: lead và s
 Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đổi định dạng hai dòng mốc.
 
 ```
-=== KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-11 04:25 JST / 19:25 UTC (Agent 0 D2-346: batch 4 PASS — KT-688/689/698; T2 94/94 @06643bd2; persist bảy pha thành bước T2; chuẩn bị nightly --all + bàn giao) ===
+=== KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-11 06:30 JST / 21:30 UTC (Agent 0 D2-347: BÀN GIAO; T2 PASS 94/94 @06643bd2; nightly --all/--soak ĐỎ soak aarch64 tái hiện ⇒ KT-699; sổ 509) ===
 > **Quy ước giờ (Lead, 2026-12-01)**: mọi mốc trong `STATE.md`/`BLOCKED.md`/`JOURNAL/**` của Lead dùng **JST (UTC+9)**.
 > `QUEUE.md`/`DECISIONS.md` của Agent 0 vẫn ghi **UTC**; đối chiếu **JST = UTC + 9**. Log máy giữ **UTC**.
-HEAD          : **`06643bd2`** — **T2 PASS 94/94 bước, wall 1364,2 s, RC=0** (`@06643bd2`, log `/tmp/t2-run10.log`); QUEUE **508** (506 DONE, 1 BLOCKED `KT-695`, 1 READY `KT-697`).
-PUSH          : `origin/main` đồng bộ sau commit sổ này; push cuối sau bằng chứng nightly.
-KẾ HOẠCH      : Batch 4 xong: **`KT-688`** (baseline parity có máy kiểm, bước 98), **`KT-689`** (danh tính `# build:`/P20, bước 99,
-                `nightly-report` phát `# build:`), **`KT-698`** (persist bảy pha thành bước T2 id 100, T2 94 bước, +49 s).
-                **Còn**: một lượt **`nightly --all`** trên `@06643bd2` (L1-full + Miri + mutants + soak 4 profile + ảnh sản phẩm),
-                ghi log vào repo, cập nhật `STATE`/K6, push, **bàn giao trước 09:50 JST**. `KT-697` (G6) và `KT-695` (BLOCKED)
-                để sau bàn giao; `G2` parity 4/28 vẫn là nợ có máy kiểm.
-CỔNG          : **T2 PASS 94/94 `@06643bd2`** (check 57 + T2 extra 37; gồm persist bảy pha 63/63 TAP). **Mức D-Core PASS 3/3 `@b1d23b55`**
-                (L1-full 1419 s + Miri 1794 s + mutants 3417 s) — **chưa phủ** mã `KT-685/691`, lượt `nightly --all` trên cây chốt sẽ thay.
-                `ktest 9/9`, `product-riscv64` 76/76, `ktest-iommu` 4/4, `run-aarch64` 40/40, `run-x86_64` 47/47.
+HEAD          : **`b7e6d0f9`** + commit sổ cuối — **ứng viên nghiệm thu: T2 PASS 94/94 `@06643bd2`**, wall **1364,2 s**, RC=0
+                (log `/tmp/t2-run10.log`); QUEUE **509** (506 DONE, 1 BLOCKED `KT-695`, 2 READY `KT-697`/`KT-699`).
+PUSH          : `origin/main` đồng bộ sau commit sổ này (bàn giao).
+KẾ HOẠCH      : **BÀN GIAO** — đọc `agent/JOURNAL/ban-giao-20261211.md`. Đã xong 4 batch: `KT-680..683` (2 vá hồi quy),
+                `KT-684/687/692`, `KT-685/691/693`, `KT-690/696/695(BLOCKED)`, `KT-688/689/698`.
+                **Nợ mở**: `KT-699` (soak aarch64 probe `rc=126`, READY/APPROVED), `KT-697` (G6, READY/APPROVED),
+                `KT-695` (BLOCKED chờ KT-697), `KT-694` (BarKind), `G2` parity 4/28, `N1/N2/N3/N7` (K7).
+CỔNG          : **T2 PASS 94/94 `@06643bd2`** (check 57 + extra 37; persist bảy pha 63/63 TAP).
+                **Nightly CHƯA ĐẠT**: `--all` @44900a2d cắt 5/10 (L1 1416 s PASS, Miri 1789 s PASS, mutants 3394 s PASS,
+                soak riscv64 166 s PASS; **soak aarch64 FAIL rc=3 probe rc=126**); `--soak` @b7e6d0f9 cắt 2/7,
+                aarch64 **tái hiện** cùng chữ ký ⇒ **KT-699**, không tuyên bố nightly đạt.
+                Mức D-Core cũ `@b1d23b55` 3/3 PASS (L1-full 1419 s + Miri 1794 s + mutants 3417 s) — **không phủ** mã sau đó.
 KIẾN TRÚC     : (1) **5 tầng + Lõi Kép + bố cục phẳng**; `StaticStore` **181.424 B** (dư **3.408 B**), `UntypedStore` **703.944 B**,
-                headroom **126.976 B = 124 KiB**; `v2/` = 0 tệp, 0 GitHub Actions. (2) `D2-342` ma trận kiểm theo phạm vi (máy-đọc
-                `bin/lib/scope-matrix.sh`, bước 97). (3) `D2-343` đính chính 3 điểm. (4) `D2-344` batch 2. (5) `D2-345` batch 3
-                (G6 KHÔNG vì ảnh chứa harness thật; K6R-05 BLOCKED). (6) `D2-346` batch 4: parity/P20 có máy kiểm, C8 thành bước T2;
-                phân loại `T-INFRA-1` cho selfbreak run9 (retry một lần theo D2-07, run10 xanh).
-TASK          : **508 task** — **DONE (506 task)** / **1 BLOCKED** / **1 READY** / **0 REVIEW**.
-ĐANG CHẠY    : chuẩn bị `nightly --all`; máy đo nhả khoá sau T2, không slot dev.
+                headroom **126.976 B = 124 KiB**; `v2/` = 0 tệp, 0 GitHub Actions. (2) `D2-342` ma trận kiểm theo phạm vi (máy-đọc).
+                (3) `D2-343` đính chính 3 điểm. (4) `D2-344` batch 2. (5) `D2-345` batch 3 (G6 KHÔNG).
+                (6) `D2-346` batch 4 (parity/P20 có máy kiểm, C8 thành bước T2; T-INFRA-1 selfbreak run9).
+                (7) `D2-347` bàn giao (nightly đỏ soak aarch64 tái hiện ⇒ KT-699).
+TASK          : **509 task** — **DONE (506 task)** / **1 BLOCKED** / **2 READY** / **0 REVIEW**.
+ĐANG CHẠY    : **không** — máy đo nhả khoá, không QEMU/cargo nền, cây sạch sau commit sổ.
 MÁY (sim)     : `Machine<StaticStore, TestObserver>` **181.424 B**; `Machine<UntypedStore>` **703.944 B** ≤ **768 KiB**; `vifast-core` **310 test** PASS.
-CHẠY NẶNG     : **`nightly --all`** (10 bước) trên `@06643bd2` là bằng chứng cuối; sau đó không chạy lại cùng fingerprint.
+CHẠY NẶNG     : đã chạy T2 4 lượt + nightly --all/--soak trên cây chốt; **không** chạy lại cùng fingerprint chỉ để xanh.
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===
 ```

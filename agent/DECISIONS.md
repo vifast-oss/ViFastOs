@@ -1111,3 +1111,19 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
      K6 **vẫn KHÔNG ĐẠT trên HEAD** — không tuyên bố ngược.
   6. **Còn lại tới bàn giao**: một lượt **`nightly --all`** trên cây `@06643bd2` (log + `# build:`),
      ghi bằng chứng vào repo, cập nhật `STATE`/`K6R-01`, push, bàn giao trước `09:50 JST`.
+- **D2-347** **Agent 0 — Bàn giao phiên 2026-12-10/11: T2 xanh 94/94; nightly `--all`/`--soak` ĐỎ ở soak aarch64 (tái hiện); mở `KT-699`** (2026-12-11 06:30 JST):
+  1. **Ứng viên nghiệm thu**: **T2 PASS 94/94 `@06643bd2`**, wall **1364,2 s** (log `/tmp/t2-run10.log`),
+     gồm persist bảy pha (63/63 TAP), kiểm chứng bước 95/96/97/98/99.
+  2. **`nightly --all`** trên `@44900a2d`: L1-full **PASS** (1416 s), Miri **PASS** (1789 s),
+     mutants **PASS** (3394 s, 41/41), soak riscv64 **PASS** (166 s), **soak aarch64 FAIL**
+     (`rc=3`, probe `rc=126`, 13 s) ⇒ kế hoạch **cắt 5/10**. Log đã vào repo.
+  3. **`nightly --soak`** trên `@b7e6d0f9`: riscv64 PASS (163 s), **aarch64 FAIL cùng chữ ký**
+     (14 s) ⇒ **tái hiện**, không phải flake, nhưng **chưa có kết luận nguyên nhân**. **Không**
+     tuyên bố nightly đạt; mở **`KT-699` READY/APPROVED** để bisect (nghi tương tác monitor/qemu_guard
+     sau `KT-685`/`KT-691`), cấm nới ngưỡng hoặc bỏ probe.
+  4. **K6 trên HEAD**: vẫn **KHÔNG ĐẠT** (chi tiết `agent/JOURNAL/K6-EVIDENCE-CURRENT.md`):
+     `G2` parity 4/28 có máy kiểm; `G6` KHÔNG (ảnh chứa harness, `KT-695` BLOCKED, `KT-697` mở);
+     `C8` MỘT PHẦN (bảy pha có cổng, double-indirect ở `C5`); `N1/N2/N3/N7` mở (K7).
+  5. **Bàn giao**: `agent/JOURNAL/ban-giao-20261211.md` (trạng thái, bằng chứng, nợ, cách chạy tiếp);
+     sổ `QUEUE` 509 (506 DONE, 1 BLOCKED, 2 READY), `STATE` khối cuối, `origin/main` đồng bộ.
+     Trước `09:50 JST` không mở task code mới; `KT-699` xử lý khi mở lại phiên hoặc sau bàn giao.

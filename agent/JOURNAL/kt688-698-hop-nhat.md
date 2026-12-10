@@ -10,3 +10,12 @@
   **T-INFRA-1**; retry **một lần** (D2-07) ⇒ T2 run10 **PASS 94/94**, wall 1364,2 s.
 - K6: `C8` MỘT PHẦN (bảy pha có cổng, double-indirect ở C5); `G2` KHÔNG; `G6` KHÔNG; K6 vẫn KHÔNG ĐẠT.
 - Kế: `nightly --all` trên cây chốt + bằng chứng + bàn giao trước 09:50 JST.
+
+## 5. Nightly cuối (bằng chứng thật, kể cả ĐỎ)
+
+- `nightly --all` @44900a2d: L1-full 1416 s PASS, Miri 1789 s PASS, mutants 3394 s PASS (41/41),
+  soak riscv64 166 s PASS, **soak aarch64 FAIL** (rc=3, probe rc=126, 13 s) ⇒ cắt 5/10; log 5 bước
+  + manifest + summary đã commit.
+- `nightly --soak` @b7e6d0f9: riscv64 163 s PASS, **aarch64 FAIL cùng chữ ký** (14 s) ⇒ tái hiện;
+  mở `KT-699`, **không** tuyên bố nightly đạt, không nới ngưỡng.
+- Ứng viên nghiệm thu vẫn là **T2 94/94 @06643bd2**; bàn giao trong `agent/JOURNAL/ban-giao-20261211.md`.
