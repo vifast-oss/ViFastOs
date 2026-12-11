@@ -37,12 +37,12 @@ use vifast_core::{CapId, KError, ObjType};
 use vifast_core::{ObjId, SlotRef};
 use vifast_plat_riscv64::exec::{self, ExecError, ExecReport};
 use vifast_plat_riscv64::static_slot::Scratch;
-use vifast_plat_riscv64::trap::{TrapFrame, REG_SP};
+use vifast_plat_riscv64::trap::{TrapFrame, REG_A0, REG_SP};
 use vifast_plat_riscv64::user::{LoadError, LoadedInit, USER_STACK_TOP};
 
 use crate::proc_abi::ep;
 
-use crate::proc_abi::{EXEC_BEGIN, EXEC_DATA, EXEC_END, EXEC_REPLY, SLOT_CSPACE};
+use crate::proc_abi::{EXEC_ARGS, EXEC_BEGIN, EXEC_DATA, EXEC_END, EXEC_REPLY, SLOT_CSPACE};
 
 // ---------------------------------------------------------------------------------------------
 // **`KT-428`** (`D2-283`) + **`KT-429`** (`D2-286`) — **bundle cap cho MỌI ảnh `exec`** (không
@@ -318,6 +318,11 @@ const ERR_BAD_PATH: u64 = 8;
 /// "tệp lớn hơn trần `run`" — hai nguyên nhân khác nhau, hai cách xử lý khác nhau. Mã riêng để
 /// ca âm có **tên** (`names`: `NotEnoughMemory`) và để `# product exec: err=9` là bằng chứng đo.
 const ERR_NO_MEMORY: u64 = 9;
+/// **`Q-4`** — `EXEC_ARGS` sai dạng/vượt trần (`argc` quá `ARGV_MAX_ARGS`, chuỗi quá
+/// `ARGV_MAX_BYTES`, hoặc message rỗng): shell **không** `exec` ảnh (không cắt im lặng đối số).
+const ERR_ARGS: u64 = 10;
+/// Giá trị `STREAM_ERR` khi lỗi đến từ `EXEC_ARGS` (1 = stream ELF hỏng, giữ nguyên nghĩa cũ).
+const ARGV_ERR_FLAG: usize = 2;
 
 /// Tên ổn định của mã lỗi `EXEC_REPLY` — **một** nguồn cho log/evidence (không đoán theo số).
 pub const fn err_name(code: u64) -> &'static str {
@@ -328,6 +333,7 @@ pub const fn err_name(code: u64) -> &'static str {
         ERR_EMPTY => "EmptyImage",
         ERR_BAD_PATH => "BadPath",
         ERR_NO_MEMORY => "NotEnoughMemory",
+        ERR_ARGS => "BadArguments",
         _ => "Refused",
     }
 }
@@ -349,6 +355,34 @@ static STREAM_EXPECT: AtomicUsize = AtomicUsize::new(0);
 static STREAM_PATH: Scratch<[u8; MAX_PATH]> = Scratch::new([0u8; MAX_PATH]);
 /// Số byte có nghĩa của `STREAM_PATH` (ghi bởi `EXEC_BEGIN`).
 static STREAM_PATH_LEN: AtomicUsize = AtomicUsize::new(0);
+/// **`Q-4`** — số đối số shell khai ở `EXEC_ARGS` (0 = lần `exec` này không có đối số).
+///
+/// Vì sao **không** đổi ABI: đây là **nội bộ ảnh** (cùng khuôn `EXEC_BEGIN/DATA/END` của
+/// `KT-422c`) — **không** thêm syscall, **không** thêm MR vào `Tcb.Exec`, `MessageInfo` giữ
+/// nguyên 35 bit. `a0` của ảnh mới (opaque `entry_arg` một `u64`) **được dùng làm con trỏ** tới
+/// khối argv trong trang IPC buffer — hợp đồng ghi ở `docs/guides/k1c-exec-mapping-budget.md`.
+static ARGV_COUNT: AtomicUsize = AtomicUsize::new(0);
+/// Số byte chuỗi đối số đã nhận (các token cách nhau bằng `NUL`) — `0` khi không có đối số.
+static ARGV_LEN: AtomicUsize = AtomicUsize::new(0);
+/// Buffer ghép chuỗi đối số (`ARGV_MAX_BYTES`, `.bss` — không trên stack).
+static ARGV_BUF: Scratch<[u8; ARGV_MAX_BYTES]> = Scratch::new([0u8; ARGV_MAX_BYTES]);
+
+/// **`Q-4`** — offset của **khối argv** trong trang IPC buffer (`USER_IPC_BUFFER_VA`).
+///
+/// Trang IPC buffer đã đóng băng tới **hết** vùng `configure` (`spec/abi.toml`
+/// `[ipc_buffer]`): `0..80` header, `80..560` MR, `560..608` `extra_caps` (**đóng băng**),
+/// `608..640` `configure` (`[TK]`). Khối argv đặt ngay **sau** vùng cuối cùng ấy:
+/// `0x280` = `extra_caps_offset + extra_caps_words + configure_words` ⇒ **không** đụng một ô
+/// nào của `spec/`, không đổi ngưỡng. Xem bố cục khối ở [`write_argv_block`].
+const ARGV_OFFSET: usize = 0x280;
+/// Trần số đối số (bảng con trỏ `argc` word) — shell chặn trước bằng **cùng** hằng.
+const ARGV_MAX_ARGS: usize = 8;
+/// Trần số byte chuỗi đối số, tính cả `NUL` cuối mỗi token — bằng `MAX_LINE` của shell.
+const ARGV_MAX_BYTES: usize = 0x40;
+/// Kích thước tối đa của khối argv: `argc` + bảng con trỏ + chuỗi.
+const ARGV_BLOCK_BYTES: usize = 8 + ARGV_MAX_ARGS * 8 + ARGV_MAX_BYTES;
+/// Khối argv + đầu trang IPC buffer phải nằm **trong** một trang `0x1000` (kiểm biên tĩnh).
+const _: () = assert!(ARGV_OFFSET + ARGV_BLOCK_BYTES <= 0x1000);
 /// Cờ lỗi giữa chừng (tràn/không khớp) — `EXEC_END` trả lỗi **có tên** thay vì exec nửa vời.
 static STREAM_ERR: AtomicUsize = AtomicUsize::new(0);
 
@@ -391,6 +425,11 @@ pub fn poll(
         EXEC_BEGIN => {
             STREAM_LEN.store(0, Ordering::Release);
             STREAM_ERR.store(0, Ordering::Release);
+            // **`Q-4`** — mỗi lần `run` mới bắt đầu bằng **không** đối số (shell gửi `EXEC_ARGS`
+            // ngay sau `EXEC_BEGIN` nếu có). Reset ở đây, không reset ở `EXEC_END`: `EXEC_END`
+            // chạy **sau** các message đối số.
+            ARGV_COUNT.store(0, Ordering::Release);
+            ARGV_LEN.store(0, Ordering::Release);
             let size = head as usize;
             let path_len = ((words.get(1).copied().unwrap_or(0)) & 0xff) as usize;
             let mr1 = words.get(1).copied().unwrap_or(0) >> 8;
@@ -432,11 +471,43 @@ pub fn poll(
             STREAM_LEN.store(len + count, Ordering::Release);
             Poll::Empty
         }
+        // **`Q-4`** — đối số của ảnh sắp `exec`: ghép `NUL`-token vào buffer, **không** cấp phát,
+        // **không** chạm ảnh hiện tại. Lỗi (quá trần/quá dài) ⇒ cờ + reply **có mã**; ảnh cũ
+        // nguyên vẹn (`EXEC_END` cũng từ chối, không exec nửa vời).
+        EXEC_ARGS => {
+            let argc = (head & 0xff) as usize;
+            let count = ((head >> 8) & 0xff) as usize;
+            let len = ARGV_LEN.load(Ordering::Acquire);
+            if count == 0
+                || count > DATA_BYTES
+                || argc == 0
+                || argc > ARGV_MAX_ARGS
+                || len.saturating_add(count) > ARGV_MAX_BYTES
+            {
+                STREAM_ERR.store(ARGV_ERR_FLAG, Ordering::Release);
+                return Poll::Replied(code_or_zero(reply_error(m, tcb_k, reply, ERR_ARGS)));
+            }
+            let buf = ARGV_BUF.borrow_mut();
+            for (index, slot) in buf.iter_mut().skip(len).take(count).enumerate() {
+                let word = words.get(1 + index / 8).copied().unwrap_or(0);
+                *slot = (word >> ((index % 8) * 8)) as u8;
+            }
+            ARGV_COUNT.store(argc, Ordering::Release);
+            ARGV_LEN.store(len + count, Ordering::Release);
+            Poll::Empty
+        }
         EXEC_END => {
             let len = STREAM_LEN.load(Ordering::Acquire);
             let expect = STREAM_EXPECT.load(Ordering::Acquire);
-            if STREAM_ERR.load(Ordering::Acquire) != 0 {
-                return Poll::Replied(code_or_zero(reply_error(m, tcb_k, reply, ERR_READ)));
+            let err = STREAM_ERR.load(Ordering::Acquire);
+            if err != 0 {
+                // **`Q-4`** — lỗi đối số có **mã riêng** (không lẫn với stream hỏng).
+                let code = if err == ARGV_ERR_FLAG {
+                    ERR_ARGS
+                } else {
+                    ERR_READ
+                };
+                return Poll::Replied(code_or_zero(reply_error(m, tcb_k, reply, code)));
             }
             if len != expect || len == 0 {
                 return Poll::Replied(code_or_zero(reply_error(m, tcb_k, reply, ERR_READ)));
@@ -452,6 +523,82 @@ fn code_or_zero(outcome: Outcome) -> u64 {
         Outcome::Failed(code) => code,
         _ => 0,
     }
+}
+
+/// **`Q-4`** — dựng **khối argv** trong trang IPC buffer của ảnh **vừa** `exec`; trả `a0` cho
+/// ảnh mới (`None` ⇒ không dựng được, `a0` giữ 0).
+///
+/// Bố cục (địa chỉ **tuyệt đối** trong VSpace của ảnh; cùng trang IPC buffer của nó):
+///
+/// ```text
+/// a0 ─► +0x000 : argc (u64)                  // số đối số, 0 = không đối số
+///       +0x008 : argv[0] (u64 = VA chuỗi)    // bảng con trỏ, argc word
+///       +…     : argv[argc-1]
+///       +…     : chuỗi của từng token, mỗi token một NUL
+/// ```
+///
+/// Trang IPC buffer do loader cấp **sau** khi `exec` commit (nó nằm trong `cur.pages`), nên khối
+/// được ghi qua **physmap** từ PA của `Frame` — **không** thêm mapping nào vào VSpace/ngân sách
+/// `MAX_MAPPINGS`, **không** cần ảnh tự gọi syscall nào để lấy đối số.
+fn write_argv_block(cur: &LoadedInit, argc: usize, bytes: usize) -> Option<u64> {
+    use vifast_core::vm::PhysMem;
+
+    // (1) `Frame` IPC buffer của ảnh mới: VA cố định, cap do loader ghi vào `cur.pages`.
+    let ipc_va = vifast_plat_riscv64::ipc_buffer::USER_IPC_BUFFER_VA;
+    let mut ipc_cap = None;
+    let mut index = 0;
+    while index < cur.pages.len() {
+        if cur.pages.va(index) == ipc_va {
+            ipc_cap = Some(cur.pages.cap(index));
+        }
+        index += 1;
+    }
+    let cap = ipc_cap?;
+    // (2) PA của `Frame` — đọc **ngoài** mọi vùng găng khác (một lượt khoá riêng, không lồng).
+    let pa = vifast_plat_riscv64::core_bridge::with_machine(|m| {
+        let obj = m.cap_obj(cap).ok()?;
+        m.frame_by_obj(obj).ok().map(|(pa, _bits)| pa)
+    })?;
+    // (3) Ghi: chuỗi trước, bảng con trỏ sau, `argc` cuối — thứ tự không quan trọng vì ảnh chỉ
+    //     chạy **sau** khi hàm này trả về (một hart, không có người đọc đồng thời).
+    let base_va = ipc_va + ARGV_OFFSET as u64;
+    let table_pa = pa + ARGV_OFFSET as u64 + 8;
+    let strings_pa = table_pa + (argc as u64) * 8;
+    let buf = ARGV_BUF.borrow_mut();
+    let mut mem = vifast_plat_riscv64::obj::PhysmapMem;
+    let mut off = 0usize;
+    while off < bytes {
+        let take = core::cmp::min(8, bytes - off);
+        let mut word = [0u8; 8];
+        word[..take].copy_from_slice(&buf[off..off + take]);
+        if !mem.write_u64(strings_pa + off as u64, u64::from_le_bytes(word)) {
+            return None;
+        }
+        off += take;
+    }
+    let mut start = 0usize;
+    let mut arg = 0usize;
+    while arg < argc && start < bytes {
+        if !mem.write_u64(
+            table_pa + (arg as u64) * 8,
+            base_va + 8 + (argc as u64) * 8 + start as u64,
+        ) {
+            return None;
+        }
+        while start < bytes && buf[start] != 0 {
+            start += 1;
+        }
+        // Bỏ `NUL` kết thúc token; buffer do shell chuẩn hoá nên token cuối **luôn** có `NUL`.
+        start += 1;
+        arg += 1;
+    }
+    if arg != argc {
+        return None;
+    }
+    if !mem.write_u64(pa + ARGV_OFFSET as u64, argc as u64) {
+        return None;
+    }
+    Some(base_va)
 }
 
 /// Bước 2 — **ngoài** vùng găng: `exec` ảnh trong buffer scratch (nguyên tử, hợp đồng `KT-74`),
@@ -529,8 +676,15 @@ pub fn run(
                 Ok(()) => (1u8, 0u8),
                 Err(error) => (2u8, error.id() as u8),
             };
+            // **`Q-4`** — khối argv vào trang IPC buffer của ảnh **mới** rồi nạp `a0` (hợp đồng
+            // `entry_arg` một `u64`: **con trỏ** tới khối, không phải "số đối số"). Không có lối
+            // đọc nào khác: `a0 = 0` ⇔ khối không dựng được (ảnh phải chịu được `a0 = 0`).
+            let argc = ARGV_COUNT.load(Ordering::Acquire);
+            let argv_bytes = ARGV_LEN.load(Ordering::Acquire);
+            let argv_va = write_argv_block(cur, argc, argv_bytes).unwrap_or(0);
             *tf = TrapFrame::zeroed();
             tf.x[REG_SP] = USER_STACK_TOP;
+            tf.x[REG_A0] = argv_va;
             tf.sepc = report.new_entry;
             let mut shown = [0u8; MAX_PATH];
             let path = STREAM_PATH.borrow_mut();

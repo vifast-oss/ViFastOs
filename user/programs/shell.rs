@@ -81,6 +81,19 @@ const EXEC_BEGIN: u64 = 0x622;
 const EXEC_DATA: u64 = 0x623;
 #[cfg(shell_exec)]
 const EXEC_END: u64 = 0x624;
+/// **`Q-4`** — đối số của ảnh sắp `exec` (nội bộ ảnh; **không** đổi ABI):
+/// `MR0 = argc (8 bit thấp) | (n ≤ 24 << 8)`, `MR1..MR3` = `n` byte chuỗi đã chuẩn hoá
+/// (`NUL` giữa các token). Gửi ngay sau `EXEC_BEGIN`, trước `EXEC_END`; kernel dựng khối
+/// `{argc, ptr[argc], chuỗi}` trong trang IPC buffer của ảnh mới và nạp `a0` = địa chỉ khối.
+#[cfg(shell_exec)]
+const EXEC_ARGS: u64 = 0x625;
+/// Trần đối số phía shell — **cùng** hằng với `proc_exec::ARGV_MAX_ARGS`/`ARGV_MAX_BYTES`
+/// (một nguồn: `docs/guides/k1c-exec-mapping-budget.md`). Vượt trần ⇒ shell **từ chối** in
+/// `# shell: <verb> args qua dai` (không cắt im lặng, không exec ảnh thiếu đối số).
+#[cfg(shell_exec)]
+const ARGV_MAX_ARGS: usize = 8;
+#[cfg(shell_exec)]
+const ARGV_MAX_BYTES: usize = 0x40;
 /// Label reply lỗi `exec` kernel → shell (thành công thì ảnh shell **bị thay**, không có reply).
 #[cfg(shell_exec)]
 const EXEC_REPLY: u64 = 0x621;
@@ -598,8 +611,10 @@ fn send_retry(ep: u64, label: u64, mr: [u64; 4]) -> bool {
     false
 }
 
-/// `run <path>` / `runfs <path>` / `exec <path>` — **KT-342/KT-343/KT-422c**: thay ảnh shell hiện
-/// tại bằng ELF trên **FS U-mode**.
+/// `run <path> [args…]` / `runfs <path> [args…]` / `exec <path> [args…]` —
+/// **KT-342/KT-343/KT-422c** + **`Q-4`** (argv/argc **không** đổi ABI): thay ảnh shell hiện tại
+/// bằng ELF trên **FS U-mode**. Đối số đi qua message nội bộ `EXEC_ARGS`; kernel dựng khối
+/// `{argc, ptr[argc], chuỗi NUL}` trong trang IPC buffer của ảnh mới và nạp `a0` = địa chỉ khối.
 ///
 /// **`KT-422c`** — kernel không còn `vifast-fs`: shell đọc tệp qua FS server U-mode (`OP_STAT` +
 /// `OP_CAT` 24 B) rồi chuyển từng khối cho kernel (`EXEC_BEGIN` → `EXEC_DATA`* → `EXEC_END`);
@@ -607,18 +622,64 @@ fn send_retry(ep: u64, label: u64, mr: [u64; 4]) -> bool {
 /// ảnh shell **bị thay** (không quay lại đây); lỗi ⇒ kernel trả `EXEC_REPLY` và shell in rồi trả
 /// prompt (không treo tới watchdog).
 #[cfg(all(shell_exec, shell_fs))]
-fn cmd_run(verb: &[u8], path: &[u8]) {
+fn cmd_run(verb: &[u8], rest: &[u8]) {
+    // **`Q-4`** — `rest` = `<đường dẫn> [đối số…]`: token đầu là đường dẫn (giữ nguyên hợp đồng
+    // cũ), phần sau được chuẩn hoá thành argv. `run`/`runfs`/`exec` **không** đối số giữ đúng
+    // hành vi trước `Q-4` (kernel dựng khối `argc = 0`, ảnh in `n=0`).
+    let mut cursor = 0usize;
+    while cursor < rest.len() && rest[cursor] == b' ' {
+        cursor += 1;
+    }
+    let path = first_token(&rest[cursor..]);
+    cursor += path.len();
     if path.is_empty() || path.len() > 16 {
         put(b"# shell: ");
         put(verb);
         put(b" path khong hop le\n");
         return;
     }
+    // Chuẩn hoá đối số: bỏ khoảng trắng thừa giữa các token, mỗi token một `NUL` cuối — đúng
+    // bố cục `EXEC_ARGS`/khối argv. Vượt trần ⇒ **từ chối có tên**, không cắt bớt im lặng.
+    let mut args = [0u8; ARGV_MAX_BYTES];
+    let mut argc = 0usize;
+    let mut args_len = 0usize;
+    loop {
+        while cursor < rest.len() && rest[cursor] == b' ' {
+            cursor += 1;
+        }
+        if cursor == rest.len() {
+            break;
+        }
+        let start = cursor;
+        while cursor < rest.len() && rest[cursor] != b' ' {
+            cursor += 1;
+        }
+        let token = &rest[start..cursor];
+        if argc + 1 > ARGV_MAX_ARGS || args_len + token.len() + 1 > ARGV_MAX_BYTES {
+            put(b"# shell: ");
+            put(verb);
+            put(b" args qua dai\n");
+            return;
+        }
+        args[args_len..args_len + token.len()].copy_from_slice(token);
+        args_len += token.len();
+        args[args_len] = 0;
+        args_len += 1;
+        argc += 1;
+    }
     put(b"# shell: ");
     put(verb);
     put(b" path=");
     put(path);
     put(b"\n");
+    if argc > 0 {
+        // Bằng chứng của phía shell: kernel nhận **bao nhiêu** đối số (không tự suy từ log ảnh).
+        put(b"# shell: ");
+        put(verb);
+        put(b" args n=");
+        put_u64(argc as u64);
+        put(b"\n");
+    }
     // 1) Kích thước tệp (OP_STAT) — cần trước khi khai `EXEC_BEGIN`.
     if shell_fs::fs_set_path(path).is_err() {
         shell_fs::no_fs();
@@ -682,6 +743,27 @@ fn cmd_run(verb: &[u8], path: &[u8]) {
         early -= 1;
         yield_cpu();
     }
+    // **`Q-4`** — đối số đi **trước** các khối ELF: mỗi message ≤ 24 B, `MR0 = argc | n << 8`,
+    // `MR1..MR3` = `n` byte. Kernel ghép vào buffer của nó (ngân sách `ARGV_MAX_BYTES`) và chỉ
+    // dựng khối argv khi `EXEC_END` commit — không có đối số thì **không** gửi message nào.
+    let mut sent = 0usize;
+    while sent < args_len {
+        let count = core::cmp::min(24, args_len - sent);
+        let mut words = [0u64; 4];
+        words[0] = argc as u64 | ((count as u64) << 8);
+        let mut index = 0usize;
+        while index < count {
+            words[1 + index / 8] |= (args[sent + index] as u64) << ((index % 8) * 8);
+            index += 1;
+        }
+        if !send_retry(ep::EXEC_U64, EXEC_ARGS, words) {
+            put(b"# shell: ");
+            put(verb);
+            put(b" timeout\n");
+            return;
+        }
+        sent += count;
+    }
     // 3) Chuyển ảnh: mỗi khối 24 B đọc bằng `OP_CAT` (cùng bố cục dây với `cat`).
     let mut offset = 0usize;
     while (offset as u64) < size {
@@ -742,8 +824,8 @@ fn cmd_run(verb: &[u8], path: &[u8]) {
 /// Ảnh **`product-exec` không FS** (`mut-no-netsrv` không đụng nhánh này; chỉ ca build riêng
 /// `product-exec`): không có đường đọc ELF ⇒ từ chối **có mã** thay vì treo.
 #[cfg(all(shell_exec, not(shell_fs)))]
-fn cmd_run(verb: &[u8], path: &[u8]) {
-    let _ = path;
+fn cmd_run(verb: &[u8], rest: &[u8]) {
+    let _ = rest;
     put(b"# shell: ");
     put(verb);
     put(b" err=4\n");
@@ -773,12 +855,12 @@ fn run_line(
     // đường kernel `Exec` nhưng in đúng tên lệnh để parity phân biệt được ba tên.
     #[cfg(shell_exec)]
     if starts_with(line, b"runfs ") {
-        cmd_run(b"runfs", first_token(&line[6..]));
+        cmd_run(b"runfs", &line[6..]);
         return;
     }
     #[cfg(shell_exec)]
     if starts_with(line, b"exec ") {
-        cmd_run(b"exec", first_token(&line[5..]));
+        cmd_run(b"exec", &line[5..]);
         return;
     }
     if starts_with(line, b"echo ") {
@@ -794,7 +876,7 @@ fn run_line(
         #[cfg(shell_fs)]
         put(b" | ls [path] | cd [path] | pwd | cat <path> | write <path> <text> | time | uptime | sync | stat <path> | truncate <path> <size> | jobs | mkdir <path> | rm <path> | mv <src> <dst> | ln <src> <dst> | fsck | uname | history | !! | free | df | loop <n>");
         #[cfg(shell_exec)]
-        put(b" | run <path> | runfs <path> [args] | exec <path> [args]");
+        put(b" | run <path> [args] | runfs <path> [args] | exec <path> [args]");
         put(b" | exit\n");
         send(ep::EVENTS_U64, EV_HELP, [CMDS, 0, 0, 0]);
     } else if line == b"ps" {

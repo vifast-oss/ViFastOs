@@ -96,3 +96,103 @@ Bảng trước/sau đọc từ dòng evidence kernel (`# product exec: … mapp
 | 7 | `EmptyImage` | `EXEC_BEGIN` khai 0 byte |
 | 8 | `BadPath` | đường dẫn sai dạng (hoặc policy `/namesrv.elf`, `KT-425`) |
 | **9** | **`NotEnoughMemory`** | **hết ô `MAX_MAPPINGS` / bảng trang / Frame — "vượt trần thật"** |
+| **10** | **`BadArguments`** | **`Q-4`**: `EXEC_ARGS` sai dạng/vượt trần `ARGV_MAX_ARGS`/`ARGV_MAX_BYTES` — **không** exec, ảnh cũ nguyên vẹn |
+
+## 7. `Q-4` — argv/argc **không** đổi ABI: khối argv trong trang IPC buffer
+
+**Trạng thái:** đề xuất của agent `Q-4` (REVIEW). Tệp này **không phải ABI**; `spec/abi.toml` giữ
+nguyên từng dòng. Đây là **quy ước nội bộ ảnh** giữa shell U-mode, kernel `proc_exec` và chương
+trình đích — cùng khuôn ba label `EXEC_BEGIN`/`EXEC_DATA`/`EXEC_END` của `KT-422c`.
+
+### 7.1 Cơ chế có sẵn được dùng lại (không thêm gì vào ABI)
+
+`Tcb.Exec` đã có tham số `entry_arg?` = **một** `u64` (MR2) và arch nạp nó vào `a0` của ảnh mới
+(`invoke_exec.rs`, `mem_bridge::set_pending_entry_arg`). `entry_arg` là **giá trị opaque**, nên
+quy ước "`a0` = **con trỏ** tới khối argv" **không** đổi chữ ký, **không** đổi `MessageInfo`,
+**không** thêm syscall, **không** thêm mapping:
+
+```
+a0  =  USER_IPC_BUFFER_VA + ARGV_OFFSET      // = 0x4002_0000 + 0x280
+```
+
+Đường shell (`run`/`runfs`/`exec`) không gọi `Tcb.Exec` trực tiếp mà stream ảnh qua `ep::EXEC`
+(`proc_exec`); kernel nạp `a0` của trapframe mới bằng **cùng** quy ước. Đường `run` có thêm một
+label **nội bộ ảnh** `EXEC_ARGS` (`0x625`) để chở đối số; nó không phải wire ABI của kernel↔user.
+
+### 7.2 Bố cục trang IPC buffer (4 KiB, `0x1000`) — khối argv nằm **sau** vùng đã đóng băng
+
+| dải byte | nội dung | trạng thái |
+|---|---|---|
+| `0x000..0x050` | header 10 word (magic, info, window, send-caps) | đóng băng (`KT-67b`) |
+| `0x050..0x230` | `MR4..MR63` (60 word) | đóng băng (`spec/abi.toml` `mr_offset`) |
+| `0x230..0x260` | `extra_caps`: 1 word đếm + 4 CPTR + 1 badge | **đóng băng** (`KT-309`, `D2-242`) |
+| `0x260..0x280` | `configure` (params `SchedControl.Configure`) | `[TK]` (`KT-311`/`KT-320`) |
+| **`0x280..`** | **khối argv `Q-4`** | **quy ước nội bộ ảnh**, không thuộc `spec/` |
+
+`ARGV_OFFSET = 0x280 = extra_caps_offset (0x230) + extra_caps (6 word = 0x30) + configure
+(4 word = 0x20)` — **không** đụng một byte nào của ba vùng trên. Kiểm biên **tĩnh** trong
+`proc_exec.rs` (`const _: () = assert!(ARGV_OFFSET + ARGV_BLOCK_BYTES <= 0x1000);`) ⇒ vượt trang
+là **lỗi biên dịch**, không phải lỗi lúc chạy.
+
+### 7.3 Khối argv
+
+```
+a0 ─► +0x000 : argc            (u64, số đối số người dùng; 0 = không đối số)
+      +0x008 : argv[0]         (u64 = VA tuyệt đối của chuỗi 0)
+      +…     : argv[argc-1]
+      +…     : chuỗi token, mỗi token một NUL
+```
+
+Trần (một nguồn: hằng trong `proc_exec.rs` + `shell.rs`):
+
+| hằng | giá trị | nghĩa |
+|---|---|---|
+| `ARGV_MAX_ARGS` | 8 | số đối số tối đa (bảng con trỏ 8 word) |
+| `ARGV_MAX_BYTES` | 0x40 | tổng byte chuỗi kể cả NUL — bằng `MAX_LINE` của shell |
+| `ARGV_BLOCK_BYTES` | 0x88 | `8 + 8·8 + 0x40` ⇒ `0x280 + 0x88 < 0x1000` |
+
+`argc` **không** tính đường dẫn chương trình: đường dẫn đi riêng trong `EXEC_BEGIN` (evidence
+`# product exec: path=…`) và **chưa** phải `argv[0]`. Đây là quy ước đang dùng, không phải ABI —
+đổi sang "argv[0] = tên chương trình" là sửa shell/kernel/ảnh, **không** sửa `spec/`.
+
+### 7.4 Luồng (một chiều, không cấp phát)
+
+1. Shell tách `rest` của dòng lệnh thành **đường dẫn** (token đầu) + **đối số**; chuẩn hoá đối số
+   thành các token cách nhau bằng `NUL`; vượt trần ⇒ in `# shell: <verb> args qua dai` và **không**
+   exec (fail-closed, không cắt im lặng). Có đối số ⇒ in `# shell: <verb> args n=<argc>`.
+2. `EXEC_BEGIN` ⇒ shell gửi **0..n** message `EXEC_ARGS` (`MR0 = argc | n<<8`, `MR1..MR3` = tối đa
+   `0x18` byte) ⇒ `EXEC_DATA`* ⇒ `EXEC_END`. Kernel reset bộ đệm đối số ở `EXEC_BEGIN`, ghép dần ở
+   `EXEC_ARGS`, và chỉ dựng khối khi `EXEC_END` commit `Tcb.Exec`.
+3. Sau khi `exec` commit, kernel tìm `Frame` IPC buffer **của ảnh mới** trong `cur.pages`, ghi khối
+   qua **physmap** (PA của `Frame`), rồi nạp `tf.x[a0] = ARGV_OFFSET + USER_IPC_BUFFER_VA`.
+4. Ảnh đọc `a0`; `a0 = 0` ⇔ kernel không dựng khối (đường `Tcb.Exec` gọi thẳng với `entry_arg = 0`)
+   ⇒ ảnh coi như `argc = 0`.
+
+Lỗi đối số có mã riêng `EXEC_REPLY = 10` (`BadArguments`, bảng §6) — ảnh **cũ** nguyên vẹn, shell
+in `err=10`, không exec nửa vời.
+
+### 7.5 Bằng chứng (do runner sinh, không chép số vào tài liệu)
+
+`bash test/boot/product-riscv64.sh` — boot chính chạy `run /hello.elf a b`:
+
+```text
+# shell: run path=/hello.elf
+# shell: run args n=2
+RUN OK
+# hello: run ok
+# hello: argv n=2 a=a b=b
+```
+
+và ca "shell còn sống" (nhóm âm) chạy `run /hello.elf` **không** đối số ⇒ `# hello: argv n=0`.
+Ảnh `hello.elf` đọc khối bằng `peek_u64` (safe API của shim, đọc **word căn lề** rồi dịch bit —
+RISC-V không cho load `u64` lệch địa chỉ).
+
+### 7.6 Giới hạn / nợ
+
+- Chưa có `argv[0]` = tên chương trình, chưa có biến môi trường, chưa có `envp`.
+- Chưa có `spawn(path, argv) → pid`: `run` **thay** ảnh shell (hợp đồng `KT-342`), nên mỗi boot
+  chỉ một lần `exec` có đối số.
+- Đường `Tcb.Exec` gọi thẳng (ktest/rig) **không** có tiện ích dựng khối: caller phải tự map một
+  `Frame` chứa khối và truyền VA làm `entry_arg` — cùng quy ước §7.3.
+- Nếu sau này muốn **đóng băng** vùng `0x280` trong `spec/abi.toml`: cần Agent 0 duyệt (`D2-22`);
+  `Q-4` **không** sửa `spec/`.
