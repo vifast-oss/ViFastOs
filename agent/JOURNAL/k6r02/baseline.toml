@@ -9,24 +9,33 @@
 # **KT-700 (2026-12-11)** sửa **đường đo**: ảnh **product-all** dựng bằng
 # `cargo build -p vifast-kbin-riscv64 --release --features product-all`, đo bằng `--mode serial`
 # (byte bơm từ ngoài vào stdin QEMU, `--send-delay-ms 3000` cho shell U-mode, `--timeout-ds 400`
-# theo recon). Log: `run_log`; ảnh có `# build: algo=kt134-v6 inputs=b749dd93095618b1 dirty=0`
-# và `# shell: up cmds=...` — **là ảnh sản phẩm**, không phải `ktest-proc`.
+# theo recon): **16/28**, mười hai lệnh nhóm FS đỏ vì runner **chưa có `--disk`** (QEMU không
+# `-drive`, `fs_qemu` in `# fs: no device`). Đó là nợ **đường đo**, không phải thiếu lệnh.
 #
-# `tools/check-parity-baseline.py` so từng trường với log **và** so `mode`/`image`/`negative` ở
-# dòng `# run.sh:` đầu log, nên một log đo sai ảnh/đường không thể được đọc như baseline này nữa.
+# **KT-702 (2026-12-11)** đóng nợ đó: runner có `--disk` (+ `--disk-blocks`, `--snapshot`), mỗi
+# boot dùng **bản sao** của đĩa seed; đĩa seed do `tools/kt702-parity-seed.sh` tạo **tất định**
+# (96 block, vùng dữ liệu 66 block, `used=6` — đúng hình học `df` của spec ghim). Đo lại
+# `--mode serial --image product` trên **cùng** ảnh product-all: **28/28**, `KET_LUAN=ok`.
 #
-# `status = known-gap`: mười hai lệnh cần FS chưa đo được vì runner parity **chưa có `--disk`**;
-# sau KT-422c FS U-mode (`fs_qemu`) không còn volume RAM nên không `-drive` ⇒ `# fs: no device`.
-# Đây là **nợ đường đo**, không phải thiếu lệnh trong shell (shell đăng ký đủ lệnh spec khi ảnh
-# bật `product-all`); task tối thiểu để đóng nợ nêu ở `agent/reports/KT-700-parity-product.md`.
-status = "known-gap"
+# `tools/check-parity-baseline.py` so từng trường với log **và** so `mode`/`image`/`negative`/
+# `disk`/`disk_blocks` ở dòng `# run.sh:` đầu log, nên một log đo sai ảnh/đường/đĩa không thể được
+# đọc như baseline này nữa.
+#
+# `status = green`: cả 28 mục `active` của spec đạt trên ảnh sản phẩm **có đĩa**. `disk` là sha256
+# của ảnh đĩa seed (danh tính theo **byte** của seed, không theo đường dẫn — cùng lý do P20 với
+# ảnh kernel), `disk_blocks` là hình học của seed, `seed` là công thức tất định đã dùng.
+status = "green"
 total = 28
-ok = 16
-not_ok = 12
+ok = 28
+not_ok = 0
 deferred = 0
-run_log = "agent/JOURNAL/k6r02/parity-product-20261211.log"
+run_log = "agent/JOURNAL/k6r02/parity-product-disk-20261211.log"
 date = "2026-12-11"
 mode = "serial"
 image = "product"
 negative = "none"
-note = "KT-700 (2026-12-11) đo ĐÚNG ảnh sản phẩm hợp nhất product-all bằng --mode serial --image product (--send-delay-ms 3000, --timeout-ds 400); ảnh sha 26dc2892999274f4650a8793d96b42ee01728c4f19d8612744743c5039f0dbde, dòng danh tính # build: algo=kt134-v6 inputs=b749dd93095618b1 dirty=0, và kernel in # shell: up cmds=... => KHÔNG phải ảnh ktest-proc/proc_demo. ok=16 gồm các lệnh không cần đĩa (help/echo/ps/kill/pwd/time/free/uptime/uname/run/runfs/exec/jobs/loop/history/!!; run/runfs/exec là PASS YẾU vì in dòng neo trước khi kiểm FS). not_ok=12 đúng nhóm cần FS (cd/ls/cat/mkdir/rm/mv/ln/stat/sync/truncate/fsck/df): runner parity chưa có --disk nên QEMU không có -drive, fs_qemu in # fs: no device rồi thoát (sau KT-422c FS U-mode không còn volume RAM); shell in # shell: fs khong san sang. Đây là nợ ĐƯỜNG ĐO, không phải năng lực shell; không sửa spec/, không nới expect. Muốn nâng ok phải thêm --disk + seed theo task tối thiểu ở agent/reports/KT-700-parity-product.md rồi đo lại."
+disk = "287ea1a4a4d21f32ecaaee2eb4772758866f6921c2e9da8189b5d63a24b72c73"
+disk_blocks = 96
+seed = "tools/kt702-parity-seed.sh"
+note = "KT-702 (2026-12-11) đo ĐÚNG ảnh sản phẩm hợp nhất product-all bằng --mode serial --image product CÓ ĐĨA: --disk seed 96 block (sha256 287ea1a4a4d21f32ecaaee2eb4772758866f6921c2e9da8189b5d63a24b72c73, 49152 B, tools/kt702-parity-seed.sh, used=6/vùng dữ liệu 66) + --send-delay-ms 3000 + --timeout-ds 400. Mỗi boot dùng bản sao đĩa (runner in disk_copy + sha sau boot; cuối lượt disk_master_sha256_before/after unchanged=1) nên lệnh ghi của spec không phá seed. Ảnh: sha 26dc2892999274f4650a8793d96b42ee01728c4f19d8612744743c5039f0dbde, 936120 B, dòng danh tính # build: algo=kt134-v6 inputs=b749dd93095618b1 dirty=0, kernel in # shell: up cmds=... => KHÔNG phải ảnh ktest-proc/proc_demo. Kết quả: total=28 ok=28 deferred=0, not_ok=0 timeout=0, KET_LUAN=ok (exit 0); 12 lệnh nhóm FS từng đỏ ở KT-700 (cd/ls/cat/mkdir/rm/mv/ln/stat/sync/truncate/fsck/df) nay đạt nhờ đĩa seed, KHÔNG nới expect/serial_min_count/timeout_ms của spec. run/runfs/exec vẫn là PASS YẾU (in dòng neo # shell: <verb> path=... trước khi đọc FS; /hello.elf không có trên seed). Không sửa spec/, kernel/, lib/, user/."
+

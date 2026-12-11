@@ -13,9 +13,11 @@ nhau, cũng không có gì bắt lời khai "đã xanh" phải có log đi kèm.
 Tệp này làm ba việc
 -------------------
 1. Đọc `agent/JOURNAL/k6r02/baseline.toml` (`tomllib`) và **bắt buộc** đủ trường:
-   `total`, `ok`, `not_ok`, `deferred`, `run_log`, `date`, `status`, `note` + **ba trường danh
-   tính phép đo**: `mode` (`transcript|serial`), `image` (`product|ktest-proc|custom`),
-   `negative` (`none|wrong-expect|no-send`).
+   `total`, `ok`, `not_ok`, `deferred`, `run_log`, `date`, `status`, `note` + **danh tính phép
+   đo**: `mode` (`transcript|serial`), `image` (`product|ktest-proc|custom`),
+   `negative` (`none|wrong-expect|no-send`), và **(KT-702)** `disk` (sha256 của ảnh đĩa seed
+   hoặc `none`), `disk_blocks` (số block của đĩa seed; `0` khi không có đĩa), `seed` (tên/đường
+   dẫn công thức seed tất định — `none` khi không có đĩa).
 2. Đọc **log đã commit** (`run_log`), parse các dòng `# parity: …=…` để lấy `total`, `ok`,
    `not_ok`, `deferred`, `KET_LUAN`; đối chiếu **dòng đầu `# run.sh:`** để bắt buộc log được đo
    đúng `mode`/`image`/`negative` mà baseline khai — KT-700: log `ktest-proc` từng bị đọc như
@@ -45,7 +47,7 @@ chặn việc đó là lịch sử git + review, không phải tệp này.
 Dùng
 ----
     python3.12 tools/check-parity-baseline.py --root <REPO_ROOT>
-    python3.12 tools/check-parity-baseline.py --selftest     # 24 ca, thuần thư mục tạm + git init
+    python3.12 tools/check-parity-baseline.py --selftest     # 28 ca, thuần thư mục tạm + git init
 
 Exit: 0 = xanh; 1 = có mã ĐỎ (fail-closed); 2 = dùng sai / thiếu Python ≥ 3.11.
 """
@@ -72,9 +74,11 @@ BASELINE_REL = "agent/JOURNAL/k6r02/baseline.toml"
 
 # Trường **bắt buộc** của baseline: bốn số đếm + đường dẫn log + ngày + trạng thái + lý do
 # + **danh tính phép đo** (`mode`/`image`/`negative`) — KT-700: không có ba trường này thì một
-# log đo sai ảnh/đường vẫn "khớp" baseline mà không ai thấy.
-INT_KEYS = ("total", "ok", "not_ok", "deferred")
-STR_KEYS = ("run_log", "date", "status", "note", "mode", "image", "negative")
+# log đo sai ảnh/đường vẫn "khớp" baseline mà không ai thấy. **KT-702** thêm `disk`/`disk_blocks`/
+# `seed`: 12 lệnh FS của spec chỉ đo được **có đĩa**, nên log không đĩa mà khai có đĩa (hoặc ngược
+# lại) phải bị bắt.
+INT_KEYS = ("total", "ok", "not_ok", "deferred", "disk_blocks")
+STR_KEYS = ("run_log", "date", "status", "note", "mode", "image", "negative", "disk", "seed")
 REQUIRED_KEYS = INT_KEYS + STR_KEYS
 
 # `status` hợp lệ. `known-gap` = có not_ok **đã biết** và đã ghi lý do; `green` = không còn
@@ -86,8 +90,12 @@ ALLOWED_STATUS = ("known-gap", "green")
 ALLOWED_MODE = ("transcript", "serial")
 ALLOWED_NEGATIVE = ("none", "wrong-expect", "no-send")
 
+# `${sha256}` của đĩa seed hoặc `none`. Không chấp nhận đường dẫn trong baseline: danh tính phép
+# đo là **byte của seed**, không phải chỗ đặt tệp (P20 — cùng lý do với ảnh).
+RE_DISK = re.compile(r"^(none|[0-9a-f]{64})$")
+
 # Số ca tự kiểm — chốt fail-closed: thêm/bớt ca mà không sửa hằng ⇒ ĐỎ.
-SELFTEST_CASES_EXPECTED = 24
+SELFTEST_CASES_EXPECTED = 28
 
 RE_PARITY_LINE = re.compile(r"^#\s*parity:\s*(.*)$")
 RE_RUNSH_LINE = re.compile(r"^#\s*run\.sh:\s*(.*)$")
@@ -269,6 +277,31 @@ def check_root(root: Path) -> Result:
     if not data["image"].strip():
         res.fail("E_IMAGE_EMPTY", "`image` rỗng — phải nêu ảnh đã đo (product|ktest-proc|custom)")
 
+    # **KT-702** — đĩa seed: `disk` = sha256 của ảnh seed (hoặc `none`), `disk_blocks` = hình học,
+    # `seed` = công thức tất định đã dùng. Nhất quán ba chiều: có đĩa ⇔ có seed ⇔ disk_blocks > 0.
+    disk = data["disk"]
+    seed = data["seed"].strip()
+    if not RE_DISK.match(disk):
+        res.fail("E_DISK_FORMAT", f"`disk` phải là sha256 64 hex hoặc \"none\", nhận {disk!r}")
+    if not seed:
+        res.fail("E_SEED_EMPTY", "`seed` rỗng — phải nêu công thức seed (hoặc \"none\")")
+    if disk == "none":
+        if data["disk_blocks"] != 0:
+            res.fail(
+                "E_DISK_BLOCKS_WITHOUT_DISK",
+                f"`disk=none` nhưng `disk_blocks`={data['disk_blocks']} (phải 0)",
+            )
+        if seed and seed != "none":
+            res.fail("E_SEED_WITHOUT_DISK", f"`disk=none` nhưng `seed`={seed!r} (phải \"none\")")
+    else:
+        if seed == "none":
+            res.fail("E_SEED_MISSING", "có `disk` nhưng `seed=none` — không rõ seed tạo bằng công thức nào")
+        if data["disk_blocks"] <= 0:
+            res.fail(
+                "E_DISK_BLOCKS_FORMAT",
+                f"có `disk` nhưng `disk_blocks`={data['disk_blocks']} (phải > 0)",
+            )
+
     # Số học nội tại: total = ok + not_ok (deferred nằm **ngoài** total, khớp `run.sh`).
     total, ok, not_ok = data["total"], data["ok"], data["not_ok"]
     if ok + not_ok != total:
@@ -325,6 +358,9 @@ def check_root(root: Path) -> Result:
             ("mode", "E_LOG_MODE"),
             ("image", "E_LOG_IMAGE"),
             ("negative", "E_LOG_NEGATIVE"),
+            # **KT-702** — log phải khai **đúng** đĩa seed (sha256) mà baseline nói; một lượt đo
+            # không `-drive` không thể được đọc như lượt đo có đĩa (và ngược lại).
+            ("disk", "E_LOG_DISK"),
         ):
             got = header.get(key)
             if got is None:
@@ -334,6 +370,18 @@ def check_root(root: Path) -> Result:
                     f"{code}_MISMATCH",
                     f"baseline {key}={data[key]!r} ≠ log {key}={got!r} ({run_log})",
                 )
+        # Hình học đĩa cũng phải khớp: `df` của spec ghim số block dữ liệu của seed, nên "96 block"
+        # trong baseline mà log đo ảnh 8192 block là hai phép đo khác nhau.
+        got_blocks = header.get("disk_blocks")
+        if got_blocks is None:
+            res.fail("E_LOG_DISK_BLOCKS_MISSING", f"{run_log}: dòng `# run.sh:` thiếu `disk_blocks=`")
+        elif not re.fullmatch(r"\d+", got_blocks):
+            res.fail("E_LOG_DISK_BLOCKS_PARSE", f"{run_log}: `disk_blocks={got_blocks}` không phải số")
+        elif int(got_blocks) != data["disk_blocks"]:
+            res.fail(
+                "E_LOG_DISK_BLOCKS_MISMATCH",
+                f"baseline disk_blocks={data['disk_blocks']} ≠ log disk_blocks={got_blocks} ({run_log})",
+            )
 
     for key in LOG_COUNT_KEYS:
         if key not in values:
@@ -372,15 +420,19 @@ def check_root(root: Path) -> Result:
         res.fail("E_TAP_SEQ", f"{run_log}: số thứ tự TAP không liên tục 1..{total} ({nums[:8]}…)")
 
     res.note(
-        "# parity-baseline: status=%s total=%d ok=%d not_ok=%d deferred=%d run_log=%s (tracked)"
-        % (status, total, ok, not_ok, data["deferred"], run_log)
+        "# parity-baseline: status=%s total=%d ok=%d not_ok=%d deferred=%d disk_blocks=%d run_log=%s (tracked)"
+        % (status, total, ok, not_ok, data["deferred"], data["disk_blocks"], run_log)
     )
     return res
 
 
 # --------------------------------------------------------------------------- selftest
 
-GOOD_BASELINE = """status = "known-gap"
+# Danh tính đĩa seed của ca tự kiểm (chuỗi 64 hex — **không** phải số đo).
+GOOD_DISK = "a" * 64
+GOOD_SEED = "kt702-96b-v1"
+
+GOOD_BASELINE = f"""status = "known-gap"
 total = 4
 ok = 2
 not_ok = 2
@@ -390,10 +442,13 @@ date = "2026-12-10"
 mode = "serial"
 image = "product"
 negative = "none"
+disk = "{GOOD_DISK}"
+disk_blocks = 96
+seed = "{GOOD_SEED}"
 note = "ca tự kiểm"
 """
 
-GOOD_LOG = """# run.sh: task=KT-77a mode=serial image=product smp=1 negative=none
+GOOD_LOG = f"""# run.sh: task=KT-77a mode=serial image=product smp=1 negative=none disk={GOOD_DISK} disk_blocks=96
 # run.sh: thân TAP giả cho ca tự kiểm (không QEMU)
 # parity: total=4 ok=2 deferred=0 active=4
 ok 1 - help
@@ -683,6 +738,61 @@ def selftest() -> int:
                 "kernel-boot-tap-ignored",
                 _fixture(scratch, "kernel-boot-tap-ignored", log=boot_tap_log),
                 None,
+            )
+
+            # 25) log thiếu `disk=` ⇒ không xác thực được "lượt đo này có đĩa" (KT-702: 12 lệnh FS
+            #     chỉ đạt được khi QEMU có `-drive`; log không đĩa không được đọc như có đĩa).
+            no_disk_log = GOOD_LOG.replace(f" disk={GOOD_DISK}", "").replace(" disk_blocks=96", "")
+            _expect(
+                scratch,
+                counter,
+                fails,
+                "log-disk-missing",
+                _fixture(scratch, "log-disk-missing", log=no_disk_log),
+                "E_LOG_DISK_MISSING",
+            )
+
+            # 26) baseline khai sha đĩa khác log ⇒ lời khai "đo trên seed X" sai
+            other_disk = "b" * 64
+            _expect(
+                scratch,
+                counter,
+                fails,
+                "log-disk-mismatch",
+                _fixture(
+                    scratch,
+                    "log-disk-mismatch",
+                    baseline=GOOD_BASELINE.replace(f'disk = "{GOOD_DISK}"', f'disk = "{other_disk}"'),
+                ),
+                "E_LOG_DISK_MISMATCH",
+            )
+
+            # 27) baseline khai 96 block nhưng log đo đĩa hình học khác (df của spec ghim 6/66)
+            _expect(
+                scratch,
+                counter,
+                fails,
+                "log-disk-blocks-mismatch",
+                _fixture(
+                    scratch,
+                    "log-disk-blocks-mismatch",
+                    baseline=GOOD_BASELINE.replace("disk_blocks = 96", "disk_blocks = 97"),
+                ),
+                "E_LOG_DISK_BLOCKS_MISMATCH",
+            )
+
+            # 28) có đĩa mà `seed=none` ⇒ không rõ seed tất định nào đã tạo ra sha ấy
+            _expect(
+                scratch,
+                counter,
+                fails,
+                "seed-missing",
+                _fixture(
+                    scratch,
+                    "seed-missing",
+                    baseline=GOOD_BASELINE.replace(f'seed = "{GOOD_SEED}"', 'seed = "none"'),
+                ),
+                "E_SEED_MISSING",
             )
         except (RuntimeError, OSError) as exc:
             fails.append(f"hạ tầng tự kiểm hỏng: {exc}")

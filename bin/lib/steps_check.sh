@@ -439,11 +439,13 @@ step_scope_matrix() {
 }
 
 # **`KT-688` (K6R-02)** — baseline parity **có máy kiểm**: `agent/JOURNAL/k6r02/baseline.toml`
-# (total/ok/not_ok/deferred/run_log/date/status/note) phải khớp **nguyên văn** log TAP đã commit
-# (`agent/JOURNAL/k6r02/parity-run-20261210.log`). Đỏ khi thiếu baseline/log, log không tracked,
-# số baseline ≠ log, `ok+not_ok ≠ total`, `status` lạ, hay log kết luận `not_ok` mà baseline
-# không phải `known-gap`. Chống tái diễn "parity 28/28 trong commit message mà không có log".
-# Chạy **cả** `--selftest` (17 ca, thuần thư mục tạm + `git init`) ngay tại bước này:
+# (total/ok/not_ok/deferred/run_log/date/status/note + **KT-702**: disk/disk_blocks/seed) phải khớp
+# **nguyên văn** log TAP đã commit (`agent/JOURNAL/k6r02/parity-product-disk-20261211.log`). Đỏ khi
+# thiếu baseline/log, log không tracked, số baseline ≠ log, `ok+not_ok ≠ total`, `status` lạ, hay
+# log kết luận `not_ok` mà baseline không phải `known-gap`; **KT-700/KT-702** còn so
+# `mode`/`image`/`negative`/`disk`/`disk_blocks` ở dòng `# run.sh:` đầu log (một log đo sai
+# ảnh/đường/đĩa không được đọc như baseline). Chống tái diễn "parity 28/28 trong commit message mà
+# không có log". Chạy **cả** `--selftest` (28 ca, thuần thư mục tạm + `git init`) ngay tại bước này:
 # `check-selftest-wiring.py` (KT-134) đòi một **lời gọi thật** kèm cờ, không miễn trừ.
 # Làn E (chỉ đọc; 0 QEMU, 0 cargo).
 step_parity_baseline() {

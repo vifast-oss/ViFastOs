@@ -1,4 +1,25 @@
-# K6R-02 — đo parity trên HEAD (2026-12-10) + **đính chính KT-700** (2026-12-11)
+# K6R-02 — đo parity trên HEAD (2026-12-10) + đính chính KT-700 + **đo có đĩa KT-702**
+
+## Đo hiện hành (KT-702, 2026-12-11) — ảnh sản phẩm, serial, **CÓ ĐĨA**
+
+- **Đường đo**: `test/parity/run.sh` có **`--disk`** (ô `-drive if=none,id=d0,format=raw` +
+  `-device virtio-blk-pci`), **mỗi boot một bản sao** của đĩa seed; `--snapshot` là lựa chọn thay
+  thế. Đĩa seed: `tools/kt702-parity-seed.sh` — 96 block, vùng dữ liệu 66 block, `used=6`,
+  `/README` 7 B, `/parity`//`p.txt`//`a.txt` trống; sha256
+  `287ea1a4a4d21f32ecaaee2eb4772758866f6921c2e9da8189b5d63a24b72c73` (49152 B, tất định).
+- **Lệnh đo**: `bash test/parity/run.sh --mode serial --image product --disk <seed> --disk-blocks
+  96 --send-delay-ms 3000 --timeout-ds 400`.
+- **Kết quả máy**: `# parity: total=28 ok=28 deferred=0 active=28 spec_total=28 extra=0
+  (active_da_chay=28)`, `not_ok=0 timeout=0 khong_co_shell=0`, `# parity: disk_master_sha256_before=
+  … after=… unchanged=1 boots=28 mode=copy`, `KET_LUAN=ok (exit 0)`.
+- **Toàn bộ 28 mục đạt**, gồm **12 lệnh nhóm FS** từng đỏ ở KT-700: `cd`, `ls`, `cat`, `mkdir`,
+  `rm`, `mv`, `ln`, `stat`, `sync`, `truncate`, `fsck`, `df`. Không nới `expect`/`serial_min_count`
+  và không sửa `spec/`, `kernel/`, `lib/`, `user/`. `run`/`runfs`/`exec` vẫn là PASS **yếu** (dòng
+  neo in trước khi đọc FS; `/hello.elf` không có trên seed) — y như KT-700 đã ghi.
+- **Log đầy đủ**: `parity-product-disk-20261211.log` (4415 dòng, 243787 B).
+- **Ca âm G3 có đĩa**: `parity-product-disk-neg-wrong-expect-20261211.log` —
+  `--negative wrong-expect` trên cùng ảnh + cùng đĩa, kết luận `not_ok` (exit 3), mỗi mục `not ok`
+  vì byte đã vào shell (`# shell: ?`) nhưng `expect` không khớp.
 
 ## Đính chính (KT-700)
 
@@ -17,25 +38,13 @@ Vòng K6R-02 (commit `dfef2757`) chạy `bash test/parity/run.sh` **mặc địn
    `:768-786`). Vì vậy "4/28" là **lỗi đường đo** (sai ảnh + sai mode), không phải lỗi spec và
    không phải năng lực shell.
 
-## Đo đúng ảnh sản phẩm (KT-700, 2026-12-11)
+## KT-700 — đo đúng ảnh nhưng **thiếu đĩa** (16/28), giữ làm lịch sử
 
-- Ảnh: `cargo build -p vifast-kbin-riscv64 --release --features product-all`; sha
-  `26dc2892999274f4650a8793d96b42ee01728c4f19d8612744743c5039f0dbde`, `936120` B, dòng danh tính
-  `# build: algo=kt134-v6 inputs=b749dd93095618b1 dirty=0`; kernel in `# shell: up cmds=...` (đủ
-  lệnh) ngay trong log đo.
-- Lệnh đo: `bash test/parity/run.sh --mode serial --image product --send-delay-ms 3000
-  --timeout-ds 400`.
-- Kết quả máy: `# parity: total=28 ok=16 deferred=0 active=28 spec_total=28 extra=0
-  (active_da_chay=28)`, `not_ok=12 timeout=12 khong_co_shell=0`, `KET_LUAN=timeout (exit 4)`.
-- 16 lệnh PASS: `help`, `echo`, `ps`, `kill`, `pwd`, `time`, `free`, `uptime`, `uname`, `run`,
-  `runfs`, `exec`, `jobs`, `loop`, `history`, `!!`. (`run`/`runfs`/`exec` là PASS **yếu**: shell in
-  dòng neo `# shell: <verb> path=...` trước khi kiểm FS.)
-- 12 lệnh FAIL: `cd`, `ls`, `cat`, `mkdir`, `rm`, `mv`, `ln`, `stat`, `sync`, `truncate`, `fsck`,
-  `df` — **đúng nhóm cần FS**. QEMU của runner **không có `-drive`** nên `fs_qemu` in
-  `# fs: no device` rồi thoát (sau KT-422c FS U-mode không còn volume RAM); shell in
-  `# shell: fs khong san sang ...`. Đây là **nợ đường đo**, không phải thiếu lệnh.
-- Log đầy đủ: `parity-product-20261211.log` (3891 dòng). Nợ `--disk` + seed: xem
-  `agent/reports/KT-700-parity-product.md`.
+- Ảnh `product-all` (`# build: algo=kt134-v6 inputs=b749dd93095618b1 dirty=0`), `--mode serial`,
+  `--send-delay-ms 3000`, `--timeout-ds 400`, **không `--disk`**: `total=28 ok=16`, 12 đỏ đúng
+  nhóm FS vì `fs_qemu` in `# fs: no device`; log `parity-product-20261211.log`.
+- Đó là **nợ đường đo**, đã đóng ở KT-702 bằng `--disk` + seed; xem
+  `agent/reports/KT-700-parity-product.md` và `agent/reports/KT-702-parity-disk.md`.
 
 ## Bằng chứng cũ (giữ lịch sử, KHÔNG phải baseline hiện hành)
 
@@ -45,7 +54,8 @@ Vòng K6R-02 (commit `dfef2757`) chạy `bash test/parity/run.sh` **mặc địn
 
 ## Việc phải làm tiếp
 
-- (KT-700 đã làm) baseline trỏ log mới + `tools/check-parity-baseline.py` so cả `mode`/`image`/
-  `negative`; README + `docs/guides/k6-parity.md` đính chính.
-- (Nợ) `--disk` + `fsutil mkfs --blocks` + seed cho runner parity để đo nhóm FS; ca âm `no-fs`;
+- (KT-700/KT-702 đã làm) baseline trỏ log mới + checker so `mode`/`image`/`negative` **và**
+  `disk`/`disk_blocks`; README + `docs/guides/k6-parity.md` cập nhật theo phép đo hiện hành.
+- (Nợ) `vifast-fsutil mkfs --blocks` (nợ `lib/` — hiện seed vá superblock ở host); chú thích
+  `df` trong `spec/` còn theo volume RAM cũ (đề nghị Agent 0 sửa chú thích); ca âm `no-fs`;
   SMP nhiều hart; KT-84 đóng băng `artifacts/<sha>.bin`.
