@@ -1233,3 +1233,23 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
      10/10 `@0c7d2e0c`** (`inputs=b749dd93`) vẫn là bằng chứng nặng mới nhất (mã kernel không đổi từ đó).
   6. **Tiếp**: T2 #16 trên cây sạch **0 worktree**; `KT-709` bảng cuối + bàn giao; nếu kịp mở `C6`
      re-evidence; `N3` để K7 (không đủ thời gian dựng lại checker + đỏ-cũ/xanh-mới/đột-biến).
+- **D2-354** **Agent 0 — Chốt phiên 2026-12-11/12: T2 #16 PASS 94/94, nightly #2 PASS 10/10; K6 18 ĐẠT/2 MP/1 KHÔNG/1 N/A; C6 giữ MP, N3 để K7** (2026-12-11 23:35 JST):
+  1. **Cổng chốt**: **T2 #16 PASS 94/94 `@ff32c562`**, wall **1381,5 s**, cây **0 worktree** (run14 đỏ
+     `product-smp` do AP chèn tiền tố làm hỏng neo `^` — `KT-710`; run15 đỏ `git-guard R5` vì 3 worktree
+     — `T-INFRA`; cả hai đã phân loại + sửa/loại trừ). **`nightly --all` #2 PASS 10/10 `@0c7d2e0c`**
+     (`inputs=b749dd93 dirty=0`) — mã kernel không đổi sau đó (các wave chỉ đổi `test/`/`tools/`/`agent/`).
+  2. **`KT-711`** (`752ff075`): C6 re-evidence — `product-fault` **14/14 TAP** + audit **30/30** (5 ca âm),
+     chứng minh fault U-mode route pager, `sepc_fault==sepc_resume`, kill đúng TCB, kernel sống; **C6 vẫn
+     MỘT PHẦN** vì định nghĩa C6 (`K6-DOD.md:149`) đòi pager **nhiều client** — suite pager bị xoá
+     `KT-422c`, cần `KT-711b` (K7).
+  3. **`KT-712`** (khảo sát): N3 (T31 v1 — pager nhận lặp) **không đóng được trong ≤2 h**; test host
+     `lib/vifast-vfs/tests/pager.rs` còn 15 test nhưng đo `PagerCore`/harness, không đạt vế (iii); cần
+     `KT-713` (3 h: ledger `(client,va)` trên ảnh `product-pager` + đột biến "phát lại Call khi Resume"
+     + regex) và/hoặc A0 chấp nhận vế (i) lịch sử. **N3 vẫn KHÔNG.**
+  4. **K6 trên HEAD**: **18 ĐẠT / 2 MỘT PHẦN / 1 KHÔNG / 1 N/A** — còn `C6` (MP, K7), `N1` (MP, phần
+     cứng x86 K5′), `N3` (KHÔNG, K7). **K6 KHÔNG ĐẠT** — không tuyên bố ngược; mọi mã ĐẠT đều có log
+     trong repo + checker `check-k6-evidence.py` errors=0.
+  5. **Bàn giao**: `agent/JOURNAL/ban-giao-20261212.md`; QUEUE **519/519 DONE**; `agentctl lint
+     --strict-state` 0 lỗi; `verify-numbers` 5/5; cây sạch; origin synced; 0 QEMU/worktree/lock.
+  6. **Việc kế (K7)**: `KT-711b` pager nhiều client (C6), `KT-713` ledger giao-đúng-một-lần (N3),
+     `N1` phần cứng x86 (K5′), `KT-694` dư nợ `init_for_at` một-PA (dùng `init_for_at_bars`).
