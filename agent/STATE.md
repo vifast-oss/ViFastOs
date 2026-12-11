@@ -11,7 +11,7 @@ Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đ�
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-11 23:40 JST / 14:40 UTC (Agent 0 D2-354: BÀN GIAO — T2 #16 PASS 94/94 @ff32c562, nightly #2 PASS 10/10 @0c7d2e0c; K6 18 ĐẠT/2 MP/1 KHÔNG/1 N/A; 519/519 DONE) ===
 > **Quy ước giờ (Lead, 2026-12-01)**: mọi mốc trong `STATE.md`/`BLOCKED.md`/`JOURNAL/**` của Lead dùng **JST (UTC+9)**.
 > `QUEUE.md`/`DECISIONS.md` của Agent 0 vẫn ghi **UTC**; đối chiếu **JST = UTC + 9**. Log máy giữ **UTC**.
-HEAD          : **`3c2621f7`** + commit sổ — **T2 #17 PASS 94/94** (wall **1392,7 s**, `/tmp/t2-run17.log`); QUEUE **521/521 DONE**.
+HEAD          : **`71dffb46`** + commit sổ — **T2 #18 PASS 94/94** (wall **1403,4 s**, `/tmp/t2-run18.log`); QUEUE **523/523 DONE**.
 PUSH          : `origin/main` đồng bộ sau commit sổ cuối.
 BÀN GIAO      : **`agent/JOURNAL/ban-giao-20261212.md`** — đọc mục 1 (cổng), 3 (nợ K7), 4 (cách chạy).
 KẾ HOẠCH KẾ   : **K7** — `KT-716` (seed đĩa cho `soak.sh --disk`), `KT-711b` (C6 pager nhiều client), `KT-713` (N3 ledger ảnh
@@ -27,8 +27,8 @@ KIẾN TRÚC     : (1) **5 tầng + Lõi Kép + bố cục phẳng**; `StaticSto
                 (11) `D2-351` vá P1/P2 checker G6. (12) `D2-352` batch tối 1. (13) `D2-353` wave 2/3. (14) `D2-354` chốt phiên.
 K6            : **KHÔNG ĐẠT trên HEAD** — **18 ĐẠT / 2 MỘT PHẦN / 1 KHÔNG / 1 N/A**; còn `C6` (MỘT PHẦN — thiếu pager nhiều client,
                 `KT-711b`), `N1` (MỘT PHẦN — phần cứng x86 K5′), `N3` (KHÔNG — `KT-713`/K7).
-TASK          : **521 task** — **DONE (521 task)** / 0 BLOCKED / 0 READY / 0 REVIEW.
-ĐANG CHẠY    : batch B/C (thấp điểm 02:15→): `KT-716` soak seed, `KT-711b` C6 pager nhiều client, `KT-713` N3; chưa mở slot.
+TASK          : **523 task** — **DONE (523 task)** / 0 BLOCKED / 0 READY / 0 REVIEW.
+ĐANG CHẠY    : `KT-713` (N3 ledger trên `product-pager`, base `71dffb46`) sau commit sổ; 1 slot worktree.
 MÁY (sim)     : `Machine<StaticStore, TestObserver>` **181.424 B**; `Machine<UntypedStore>` **703.944 B** ≤ **768 KiB**; `vifast-core` **310 test** PASS.
 CHẠY NẶNG     : nightly #2 `@0c7d2e0c` phủ kernel hiện tại (`inputs=b749dd93`); T2 #16 là cổng chốt. Không chạy lại cùng fingerprint.
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===

@@ -1273,3 +1273,21 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
   5. **Batch B/C kế**: `KT-716` (seed đĩa cho `soak.sh --disk`, test-only) · `KT-711b` (C6 pager nhiều
      client) · `KT-713` (N3 ledger giao-đúng-một-lần trên ảnh `product-pager`); mỗi batch T2; cuối cùng
      `KT-709` bảng K6 + bàn giao.
+- **D2-356** **Agent 0 — Batch B đêm 12/12: seed soak + C6 pager nhiều client ĐẠT; T2 PASS 94/94 `@71dffb46`** (2026-12-12 03:00 JST):
+  1. **`KT-716`** (`912d0645`): `soak.sh --disk` dựng seed 4 MiB **một lần** (`mkfs` + sáu block,
+     sha tất định `47dada62…`), mỗi boot bản sao + `snapshot=on`, in `# disk_seed_sha256=… unchanged=1`,
+     seed đổi ⇒ ĐỎ; soak **20/20 PASS**, 0 `no-virtio-blk-fs` (không chạy 1000 — hạn chế soak dài).
+  2. **`KT-711b`** (`b4516779`): C6 — pager **nhiều client** trên `product-pager`: server pager
+     **kernel** (D2-321) + client A (`pager_demand`) + client B (`pager_share`), page cache giữ Cap
+     Frame + PA; bằng chứng `# pager: multi clients=2 same_pa=1 backend_reads=1 hits=1 maps=2
+     shared_write=1 ok=1`; A ghi marker B đọc đúng (cùng Frame), kernel đọc PA thấy cả hai; ca âm
+     sửa `backend_reads`/`same_pa` trên log ⇒ ĐỎ. `product-fault` **20/20 PASS**, 0 PANIC.
+     **C6 nâng ĐẠT** theo tiêu chí `K6-DOD.md:149`; **dư nợ**: chưa dựng lại rig U-mode
+     `pager_server` + bốn client (K7, không chặn tiêu chí).
+  3. **T2 #18 PASS 94/94**, wall **1403,4 s**, `@71dffb46`; `nightly --all` #2 vẫn **không phủ**
+     kernel sau `KT-711b` ⇒ sẽ chạy **`nightly --core`** (L1-full + Miri + mutants, không soak) sau
+     `KT-713`, rồi T2 cuối.
+  4. **K6 hiện tại**: **19 ĐẠT / 1 MỘT PHẦN / 1 KHÔNG / 1 N/A** — chỉ còn `N1` (MỘT PHẦN, phần cứng
+     x86 K5′) và `N3` (KHÔNG, sẽ làm `KT-713`). **K6 vẫn KHÔNG ĐẠT** (cần N3 + N1).
+  5. **Kế**: `KT-713` (N3 ledger giao-đúng-một-lần trên `product-pager`, dựa hạ tầng `KT-711b`),
+     T2 #19, `nightly --core`, `KT-709` bảng cuối + bàn giao 09:50 thứ Hai.
