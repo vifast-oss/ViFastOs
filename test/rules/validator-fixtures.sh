@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # **KT-408f (G1)** — nối phần **validator 0-QEMU** của 4 runner sản phẩm vào cổng.
+# **KT-697** — nối thêm máy kiểm ảnh G6 (`tools/check-product-image.py --selftest`).
 #
 # Vì sao có tệp này
 # -----------------
@@ -11,7 +12,7 @@
 # nối ở đây và `run.sh` gọi tệp này. Hệ quả: `v2 check`/T1/T2 chạy thật các ca fixture (rẻ: thuần
 # bash, không QEMU) thay vì chỉ khai báo.
 #
-# Dùng: bash test/rules/validator-fixtures.sh   (exit 0 = cả 4 validator đạt)
+# Dùng: bash test/rules/validator-fixtures.sh   (exit 0 = mọi validator 0-QEMU đạt)
 set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -45,6 +46,24 @@ check 'product-riscv64' bash "$V2_ROOT/test/boot/product-riscv64.sh" --red-selft
 check 'product-aarch64' bash "$V2_ROOT/test/boot/product-aarch64.sh" --red-selftest
 check 'product-x86_64' bash "$V2_ROOT/test/boot/product-x86_64.sh" --red-selftest
 check 'pmemsave-ring' bash "$V2_ROOT/test/boot/pmemsave-ring.sh" --red-selftest
+
+# `KT-697` — máy kiểm **ảnh sản phẩm** G6 (`tools/check-product-image.py`, D2-348) tự kiểm trên
+# ảnh giả trong thư mục tạm (0 QEMU/0 build). Gọi **trực tiếp**, không qua `check()`: tệp Python
+# in `SELFTEST OK cases=…` chứ không theo khuôn `ca đúng như phải` của runner bash. Dòng dưới đây
+# là **lời gọi thật kèm cờ** mà `check-selftest-wiring.py` (KT-134) đòi cho tệp đó.
+total=$((total + 1))
+PY_G6="$(command -v python3.12 || command -v python3 || true)"
+if [ -z "$PY_G6" ]; then
+    printf '# validator-fixtures: check-product-image ĐỎ (không có python3)\n' >&2
+    fail=$((fail + 1))
+elif out_g6="$("$PY_G6" "$V2_ROOT/tools/check-product-image.py" --selftest 2>&1)"; then
+    printf '# validator-fixtures: check-product-image OK — %s\n' \
+        "$(printf '%s\n' "$out_g6" | grep -E '^SELFTEST OK ' | tail -1)"
+else
+    printf '# validator-fixtures: check-product-image ĐỎ\n' >&2
+    printf '%s\n' "$out_g6" | sed 's/^/#   /' >&2
+    fail=$((fail + 1))
+fi
 
 if [ "$fail" -ne 0 ]; then
     echo "# validator-fixtures: $fail/$total validator ĐỎ" >&2

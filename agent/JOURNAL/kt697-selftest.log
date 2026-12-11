@@ -1,0 +1,19 @@
+ok 1 - dương — ảnh sạch (báo cáo boot + trace vận hành) + log đủ ⇒ XANH
+ok 2 - âm — ảnh có '# harness' ⇒ ĐỎ E_FORBIDDEN_HARNESS
+ok 3 - âm — ảnh có 'not ok' ⇒ ĐỎ E_FORBIDDEN_NOT_OK
+ok 4 - âm — ảnh có '# TAP ' ⇒ ĐỎ E_FORBIDDEN_TAP
+ok 5 - âm — ảnh có '# ktest' ⇒ ĐỎ E_FORBIDDEN_KTEST
+ok 6 - âm — ảnh có kế hoạch '1..71' ⇒ ĐỎ E_FORBIDDEN_SUITE_PLAN
+ok 7 - âm — ảnh có '1..2' và '1..10' ⇒ ĐỎ E_FORBIDDEN_SUITE_PLAN
+ok 8 - dương — ảnh có trace '# <subsystem>:' + báo cáo boot ⇒ XANH (D2-348)
+ok 9 - âm — log boot rỗng ⇒ thiếu cả ba báo cáo
+ok 10 - âm — log thiếu 'ok 1 - k3 boot' ⇒ E_BOOT_K3_MISSING
+ok 11 - âm — log thừa báo cáo (dup-tap) ⇒ ĐỎ E_BOOT_TAP_DUPLICATE
+ok 12 - âm — log thừa báo cáo (dup-k3) ⇒ ĐỎ E_BOOT_K3_DUPLICATE
+ok 13 - âm — log thừa báo cáo (dup-image) ⇒ ĐỎ E_BOOT_IMAGE_DUPLICATE
+ok 14 - âm — ảnh không tồn tại ⇒ E_IMAGE_MISSING (fail-closed)
+ok 15 - âm — log boot không tồn tại ⇒ E_BOOTLOG_MISSING
+ok 16 - âm — thiếu lệnh strings ⇒ E_STRINGS_FAILED (fail-closed)
+ok 17 - âm — ảnh rỗng 0 byte ⇒ E_EMPTY_IMAGE
+ok 18 - CLI — rc=0 cho cặp sạch; rc=1 cho ảnh có '# harness'
+SELFTEST OK cases=18/18
