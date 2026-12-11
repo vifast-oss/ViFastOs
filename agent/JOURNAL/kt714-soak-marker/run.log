@@ -1,0 +1,168 @@
+# lệnh: KT_LOGDIR=$PWD/agent/JOURNAL/kt714-soak-marker/boots bash test/boot/soak.sh --image /Users/mps/dvchd/ViFastOs/target-task/slot-2/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 --features product-shell,product-fs --disk --smoke 19 1
+# ngày: 2026-12-11T16:21:00Z
+# soak: SMOKE N=19 < 1000 — KHÔNG phải bằng chứng cổng K3 (D2-24), luôn exit 1
+# measure-lock: ĐÃ GIỮ khoá máy đo (pid=50030 host=mps nhãn="soak riscv64 N=19 lanes=1")
+# soak KT-57 — 2026-12-11T16:21:00Z
+# qemu 11.1.3 (sàn 9.2, D2-72 Q2); opensbi /opt/homebrew/share/qemu/opensbi-riscv64-generic-fw_dynamic.bin
+# cấu hình: -machine virt,aia=none,aclint=on -cpu rv64 -m 128M -smp 1 -no-reboot; KHÔNG icount (D2-74 c)
+# cấu hình: + virtio-blk-pci (đĩa thật 4 MiB trong /private/tmp/vifast-wt/1/agent/JOURNAL/kt714-soak-marker/boots, snapshot=on; KT-347b)
+# N=19 lanes=1 timeout=20s/boot; p=3/1000 (0,3 %) ⇒ n ≥ 3/p = 1000 (D2-24)
+# git HEAD=3dc1ddb401b86fae4e2291f98c6b6bb5bfe7a8ed dirty-kernel-paths=0
+# infra before: qemu_total=0 qemu_ppid1=0 qemu_own=0 qemu_foreign=0 qemu_foreign_allow=0 qemu_foreign_allowed=0 loadavg_1m=1.54 loadavg_5m=1.29 loadavg_15m=1.25 ncpu=12 boot_done=0 verdict=OK
+# ảnh cho trước (không build): /Users/mps/dvchd/ViFastOs/target-task/slot-2/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64
+# image=product path=/Users/mps/dvchd/ViFastOs/target-task/slot-2/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 file=749896 arch=riscv64(e_machine=243) data+bss=49960 budget=262144 label_budget=65536 stack=65536 guard=4096 smp_stacks=0 bootpt=0 bootstacks=0 corespace=189744 user=0 trap_stack=16384 syscall_stack=32768 hart_stacks=831488 noload=1163504
+# sections-seen: .text=203322 .rodata=174144 .data=6072 .bss=43888 .corespace=189744 .perhart=23488 .stack_guard=4096 .stack=65536 .trap_stack=16384 .syscall_stack=32768 .hart_stacks=831488 .riscv.attributes=116 
+# perhart: bytes=23488
+# data+bss-sections: .data=6072 .bss=43888 
+# image=product ktest-strings=0
+# image=product bytes=749896 sha256=2c7869e62b51cc7e733e9965a25dae410074b618f81eeed3661fe54590701ab9
+# BUILD_ID (D2-80) = build=ac4505e1a15f15e7 text=203322
+# rev-gate (KT-86): build + boot MỘT lần ảnh sản phẩm để đọc dòng '# build:'
+REV-STATE: root=/private/tmp/vifast-wt/1 head_rev=3dc1ddb401b8 inputs=b749dd93095618b1 count=641 dirty=0 scope=[kernel lib user Cargo.toml Cargo.lock rust-toolchain.toml tools/repro-build.sh tools/rustc-canon.rs]
+# rev-gate: ảnh có shell không tự thoát (timeout) — đã có dòng '# build:', tiếp tục
+REV-GATE: ACCEPT inputs=b749dd93095618b1 current_inputs=b749dd93095618b1 head_rev=3dc1ddb401b8 count=641 log=/private/tmp/vifast-wt/1/agent/JOURNAL/kt714-soak-marker/boots/kt86-rev-gate.log
+# log: /private/tmp/vifast-wt/1/agent/JOURNAL/kt714-soak-marker/boots/run-20261212-012206-50030/boot-<i>.log (mỗi boot một tệp; kết quả: /private/tmp/vifast-wt/1/agent/JOURNAL/kt714-soak-marker/boots/run-20261212-012206-50030/results.txt)
+# soak: bắt đầu N=19 lanes=1 16:22:06Z
+boot 1/19 FAIL: no-virtio-blk-fs log=/private/tmp/vifast-wt/1/agent/JOURNAL/kt714-soak-marker/boots/run-20261212-012206-50030/boot-1.log
+    # proc: recv exit pid=42 code=0
+    # product halt: shell_exit=0 fault_seen=1 events=3 ps_replies=0 ps_n=0 kill_suspend=0 proc_up=1 rx_windows=55 rx_irqs=2 rx_bytes=10 rx_late=0 ring_used=0 ring_head=2 ring_tail=2 ring_ok=1
+    # irq drivers: windows=0 irq_wakes=0 deadlines=0 handlers=0 line=0 delivered=0 acked=0 enabled=0
+    # product halt fs: u-mode_exit=95 device=1 ran=1
+    # product halt ns: u-mode_exit=-1 ran=0
+boot 2/19 FAIL: no-virtio-blk-fs log=/private/tmp/vifast-wt/1/agent/JOURNAL/kt714-soak-marker/boots/run-20261212-012206-50030/boot-2.log
+    # proc: recv exit pid=42 code=0
+    # product halt: shell_exit=0 fault_seen=1 events=3 ps_replies=0 ps_n=0 kill_suspend=0 proc_up=1 rx_windows=38 rx_irqs=2 rx_bytes=10 rx_late=0 ring_used=0 ring_head=2 ring_tail=2 ring_ok=1
+    # irq drivers: windows=0 irq_wakes=0 deadlines=0 handlers=0 line=0 delivered=0 acked=0 enabled=0
+    # product halt fs: u-mode_exit=95 device=1 ran=1
+    # product halt ns: u-mode_exit=-1 ran=0
+boot 3/19 FAIL: no-virtio-blk-fs log=/private/tmp/vifast-wt/1/agent/JOURNAL/kt714-soak-marker/boots/run-20261212-012206-50030/boot-3.log
+    # proc: recv exit pid=42 code=0
+    # product halt: shell_exit=0 fault_seen=1 events=3 ps_replies=0 ps_n=0 kill_suspend=0 proc_up=1 rx_windows=36 rx_irqs=2 rx_bytes=10 rx_late=0 ring_used=0 ring_head=2 ring_tail=2 ring_ok=1
+    # irq drivers: windows=0 irq_wakes=0 deadlines=0 handlers=0 line=0 delivered=0 acked=0 enabled=0
+    # product halt fs: u-mode_exit=95 device=1 ran=1
+    # product halt ns: u-mode_exit=-1 ran=0
+boot 4/19 FAIL: no-virtio-blk-fs log=/private/tmp/vifast-wt/1/agent/JOURNAL/kt714-soak-marker/boots/run-20261212-012206-50030/boot-4.log
+    # proc: recv exit pid=42 code=0
+    # product halt: shell_exit=0 fault_seen=1 events=3 ps_replies=0 ps_n=0 kill_suspend=0 proc_up=1 rx_windows=64 rx_irqs=2 rx_bytes=10 rx_late=0 ring_used=0 ring_head=2 ring_tail=2 ring_ok=1
+    # irq drivers: windows=0 irq_wakes=0 deadlines=0 handlers=0 line=0 delivered=0 acked=0 enabled=0
+    # product halt fs: u-mode_exit=95 device=1 ran=1
+    # product halt ns: u-mode_exit=-1 ran=0
+boot 5/19 FAIL: no-virtio-blk-fs log=/private/tmp/vifast-wt/1/agent/JOURNAL/kt714-soak-marker/boots/run-20261212-012206-50030/boot-5.log
+    # proc: recv exit pid=42 code=0
+    # product halt: shell_exit=0 fault_seen=1 events=3 ps_replies=0 ps_n=0 kill_suspend=0 proc_up=1 rx_windows=18 rx_irqs=2 rx_bytes=10 rx_late=0 ring_used=0 ring_head=2 ring_tail=2 ring_ok=1
+    # irq drivers: windows=0 irq_wakes=0 deadlines=0 handlers=0 line=0 delivered=0 acked=0 enabled=0
+    # product halt fs: u-mode_exit=95 device=1 ran=1
+    # product halt ns: u-mode_exit=-1 ran=0
+boot 6/19 FAIL: no-virtio-blk-fs log=/private/tmp/vifast-wt/1/agent/JOURNAL/kt714-soak-marker/boots/run-20261212-012206-50030/boot-6.log
+    # proc: recv exit pid=42 code=0
+    # product halt: shell_exit=0 fault_seen=1 events=3 ps_replies=0 ps_n=0 kill_suspend=0 proc_up=1 rx_windows=94 rx_irqs=2 rx_bytes=10 rx_late=0 ring_used=0 ring_head=2 ring_tail=2 ring_ok=1
+    # irq drivers: windows=0 irq_wakes=0 deadlines=0 handlers=0 line=0 delivered=0 acked=0 enabled=0
+    # product halt fs: u-mode_exit=95 device=1 ran=1
+    # product halt ns: u-mode_exit=-1 ran=0
+boot 7/19 FAIL: no-virtio-blk-fs log=/private/tmp/vifast-wt/1/agent/JOURNAL/kt714-soak-marker/boots/run-20261212-012206-50030/boot-7.log
+    # proc: recv exit pid=42 code=0
+    # product halt: shell_exit=0 fault_seen=1 events=3 ps_replies=0 ps_n=0 kill_suspend=0 proc_up=1 rx_windows=90 rx_irqs=2 rx_bytes=10 rx_late=0 ring_used=0 ring_head=2 ring_tail=2 ring_ok=1
+    # irq drivers: windows=0 irq_wakes=0 deadlines=0 handlers=0 line=0 delivered=0 acked=0 enabled=0
+    # product halt fs: u-mode_exit=95 device=1 ran=1
+    # product halt ns: u-mode_exit=-1 ran=0
+boot 8/19 FAIL: no-virtio-blk-fs log=/private/tmp/vifast-wt/1/agent/JOURNAL/kt714-soak-marker/boots/run-20261212-012206-50030/boot-8.log
+    # proc: recv exit pid=42 code=0
+    # product halt: shell_exit=0 fault_seen=1 events=3 ps_replies=0 ps_n=0 kill_suspend=0 proc_up=1 rx_windows=49 rx_irqs=2 rx_bytes=10 rx_late=0 ring_used=0 ring_head=2 ring_tail=2 ring_ok=1
+    # irq drivers: windows=0 irq_wakes=0 deadlines=0 handlers=0 line=0 delivered=0 acked=0 enabled=0
+    # product halt fs: u-mode_exit=95 device=1 ran=1
+    # product halt ns: u-mode_exit=-1 ran=0
+boot 9/19 FAIL: no-virtio-blk-fs log=/private/tmp/vifast-wt/1/agent/JOURNAL/kt714-soak-marker/boots/run-20261212-012206-50030/boot-9.log
+    # proc: recv exit pid=42 code=0
+    # product halt: shell_exit=0 fault_seen=1 events=3 ps_replies=0 ps_n=0 kill_suspend=0 proc_up=1 rx_windows=96 rx_irqs=2 rx_bytes=10 rx_late=0 ring_used=0 ring_head=2 ring_tail=2 ring_ok=1
+    # irq drivers: windows=0 irq_wakes=0 deadlines=0 handlers=0 line=0 delivered=0 acked=0 enabled=0
+    # product halt fs: u-mode_exit=95 device=1 ran=1
+    # product halt ns: u-mode_exit=-1 ran=0
+boot 10/19 FAIL: no-virtio-blk-fs log=/private/tmp/vifast-wt/1/agent/JOURNAL/kt714-soak-marker/boots/run-20261212-012206-50030/boot-10.log
+    # proc: recv exit pid=42 code=0
+    # product halt: shell_exit=0 fault_seen=1 events=3 ps_replies=0 ps_n=0 kill_suspend=0 proc_up=1 rx_windows=31 rx_irqs=2 rx_bytes=10 rx_late=0 ring_used=0 ring_head=2 ring_tail=2 ring_ok=1
+    # irq drivers: windows=0 irq_wakes=0 deadlines=0 handlers=0 line=0 delivered=0 acked=0 enabled=0
+    # product halt fs: u-mode_exit=95 device=1 ran=1
+    # product halt ns: u-mode_exit=-1 ran=0
+boot 11/19 FAIL: no-virtio-blk-fs log=/private/tmp/vifast-wt/1/agent/JOURNAL/kt714-soak-marker/boots/run-20261212-012206-50030/boot-11.log
+    # proc: recv exit pid=42 code=0
+    # product halt: shell_exit=0 fault_seen=1 events=3 ps_replies=0 ps_n=0 kill_suspend=0 proc_up=1 rx_windows=39 rx_irqs=2 rx_bytes=10 rx_late=0 ring_used=0 ring_head=2 ring_tail=2 ring_ok=1
+    # irq drivers: windows=0 irq_wakes=0 deadlines=0 handlers=0 line=0 delivered=0 acked=0 enabled=0
+    # product halt fs: u-mode_exit=95 device=1 ran=1
+    # product halt ns: u-mode_exit=-1 ran=0
+boot 12/19 FAIL: no-virtio-blk-fs log=/private/tmp/vifast-wt/1/agent/JOURNAL/kt714-soak-marker/boots/run-20261212-012206-50030/boot-12.log
+    # proc: recv exit pid=42 code=0
+    # product halt: shell_exit=0 fault_seen=1 events=3 ps_replies=0 ps_n=0 kill_suspend=0 proc_up=1 rx_windows=14 rx_irqs=2 rx_bytes=10 rx_late=0 ring_used=0 ring_head=2 ring_tail=2 ring_ok=1
+    # irq drivers: windows=0 irq_wakes=0 deadlines=0 handlers=0 line=0 delivered=0 acked=0 enabled=0
+    # product halt fs: u-mode_exit=95 device=1 ran=1
+    # product halt ns: u-mode_exit=-1 ran=0
+boot 13/19 FAIL: no-virtio-blk-fs log=/private/tmp/vifast-wt/1/agent/JOURNAL/kt714-soak-marker/boots/run-20261212-012206-50030/boot-13.log
+    # proc: recv exit pid=42 code=0
+    # product halt: shell_exit=0 fault_seen=1 events=3 ps_replies=0 ps_n=0 kill_suspend=0 proc_up=1 rx_windows=22 rx_irqs=2 rx_bytes=10 rx_late=0 ring_used=0 ring_head=2 ring_tail=2 ring_ok=1
+    # irq drivers: windows=0 irq_wakes=0 deadlines=0 handlers=0 line=0 delivered=0 acked=0 enabled=0
+    # product halt fs: u-mode_exit=95 device=1 ran=1
+    # product halt ns: u-mode_exit=-1 ran=0
+boot 14/19 FAIL: no-virtio-blk-fs log=/private/tmp/vifast-wt/1/agent/JOURNAL/kt714-soak-marker/boots/run-20261212-012206-50030/boot-14.log
+    # proc: recv exit pid=42 code=0
+    # product halt: shell_exit=0 fault_seen=1 events=3 ps_replies=0 ps_n=0 kill_suspend=0 proc_up=1 rx_windows=3 rx_irqs=2 rx_bytes=10 rx_late=0 ring_used=0 ring_head=2 ring_tail=2 ring_ok=1
+    # irq drivers: windows=0 irq_wakes=0 deadlines=0 handlers=0 line=0 delivered=0 acked=0 enabled=0
+    # product halt fs: u-mode_exit=95 device=1 ran=1
+    # product halt ns: u-mode_exit=-1 ran=0
+boot 15/19 FAIL: no-virtio-blk-fs log=/private/tmp/vifast-wt/1/agent/JOURNAL/kt714-soak-marker/boots/run-20261212-012206-50030/boot-15.log
+    # proc: recv exit pid=42 code=0
+    # product halt: shell_exit=0 fault_seen=1 events=3 ps_replies=0 ps_n=0 kill_suspend=0 proc_up=1 rx_windows=81 rx_irqs=2 rx_bytes=10 rx_late=0 ring_used=0 ring_head=2 ring_tail=2 ring_ok=1
+    # irq drivers: windows=0 irq_wakes=0 deadlines=0 handlers=0 line=0 delivered=0 acked=0 enabled=0
+    # product halt fs: u-mode_exit=95 device=1 ran=1
+    # product halt ns: u-mode_exit=-1 ran=0
+boot 16/19 FAIL: no-virtio-blk-fs log=/private/tmp/vifast-wt/1/agent/JOURNAL/kt714-soak-marker/boots/run-20261212-012206-50030/boot-16.log
+    # proc: recv exit pid=42 code=0
+    # product halt: shell_exit=0 fault_seen=1 events=3 ps_replies=0 ps_n=0 kill_suspend=0 proc_up=1 rx_windows=84 rx_irqs=2 rx_bytes=10 rx_late=0 ring_used=0 ring_head=2 ring_tail=2 ring_ok=1
+    # irq drivers: windows=0 irq_wakes=0 deadlines=0 handlers=0 line=0 delivered=0 acked=0 enabled=0
+    # product halt fs: u-mode_exit=95 device=1 ran=1
+    # product halt ns: u-mode_exit=-1 ran=0
+boot 17/19 FAIL: no-virtio-blk-fs log=/private/tmp/vifast-wt/1/agent/JOURNAL/kt714-soak-marker/boots/run-20261212-012206-50030/boot-17.log
+    # proc: recv exit pid=42 code=0
+    # product halt: shell_exit=0 fault_seen=1 events=3 ps_replies=0 ps_n=0 kill_suspend=0 proc_up=1 rx_windows=49 rx_irqs=2 rx_bytes=10 rx_late=0 ring_used=0 ring_head=2 ring_tail=2 ring_ok=1
+    # irq drivers: windows=0 irq_wakes=0 deadlines=0 handlers=0 line=0 delivered=0 acked=0 enabled=0
+    # product halt fs: u-mode_exit=95 device=1 ran=1
+    # product halt ns: u-mode_exit=-1 ran=0
+boot 18/19 FAIL: no-virtio-blk-fs log=/private/tmp/vifast-wt/1/agent/JOURNAL/kt714-soak-marker/boots/run-20261212-012206-50030/boot-18.log
+    # proc: recv exit pid=42 code=0
+    # product halt: shell_exit=0 fault_seen=1 events=3 ps_replies=0 ps_n=0 kill_suspend=0 proc_up=1 rx_windows=54 rx_irqs=2 rx_bytes=10 rx_late=0 ring_used=0 ring_head=2 ring_tail=2 ring_ok=1
+    # irq drivers: windows=0 irq_wakes=0 deadlines=0 handlers=0 line=0 delivered=0 acked=0 enabled=0
+    # product halt fs: u-mode_exit=95 device=1 ran=1
+    # product halt ns: u-mode_exit=-1 ran=0
+boot 19/19 FAIL: no-virtio-blk-fs log=/private/tmp/vifast-wt/1/agent/JOURNAL/kt714-soak-marker/boots/run-20261212-012206-50030/boot-19.log
+    # proc: recv exit pid=42 code=0
+    # product halt: shell_exit=0 fault_seen=1 events=3 ps_replies=0 ps_n=0 kill_suspend=0 proc_up=1 rx_windows=9 rx_irqs=2 rx_bytes=10 rx_late=0 ring_used=0 ring_head=2 ring_tail=2 ring_ok=1
+    # irq drivers: windows=0 irq_wakes=0 deadlines=0 handlers=0 line=0 delivered=0 acked=0 enabled=0
+    # product halt fs: u-mode_exit=95 device=1 ran=1
+    # product halt ns: u-mode_exit=-1 ran=0
+# infra after: qemu_total=0 qemu_ppid1=0 qemu_own=0 qemu_foreign=0 qemu_foreign_allow=0 qemu_foreign_allowed=0 loadavg_1m=1.88 loadavg_5m=1.45 loadavg_15m=1.31 ncpu=12 boot_done=1 verdict=OK
+# infra: invalid=0 isolation_bad=0 guard_log=/private/tmp/vifast-wt/1/agent/JOURNAL/kt714-soak-marker/boots/qemu-guard.log
+# guard_summary_log=/private/tmp/vifast-wt/1/agent/JOURNAL/kt714-soak-marker/boots/guard-summary.log
+# soak: xong wall=17s (1 boot/s); ok=0 fail=19 tổng=19/19
+# soak: danh sách boot đỏ (lý do):
+#   fail 1 ,no-virtio-blk-fs
+#   fail 2 ,no-virtio-blk-fs
+#   fail 3 ,no-virtio-blk-fs
+#   fail 4 ,no-virtio-blk-fs
+#   fail 5 ,no-virtio-blk-fs
+#   fail 6 ,no-virtio-blk-fs
+#   fail 7 ,no-virtio-blk-fs
+#   fail 8 ,no-virtio-blk-fs
+#   fail 9 ,no-virtio-blk-fs
+#   fail 10 ,no-virtio-blk-fs
+#   fail 11 ,no-virtio-blk-fs
+#   fail 12 ,no-virtio-blk-fs
+#   fail 13 ,no-virtio-blk-fs
+#   fail 14 ,no-virtio-blk-fs
+#   fail 15 ,no-virtio-blk-fs
+#   fail 16 ,no-virtio-blk-fs
+#   fail 17 ,no-virtio-blk-fs
+#   fail 18 ,no-virtio-blk-fs
+#   fail 19 ,no-virtio-blk-fs
+# soak: BUILD_ID=ac4505e1a15f15e7 sha256=2c7869e62b51cc7e733e9965a25dae410074b618f81eeed3661fe54590701ab9 git=3dc1ddb401b86fae4e2291f98c6b6bb5bfe7a8ed
+# soak: 0/19 lỗi=19 — 0/N chỉ là trần (QD §5.3); không retry (D2-07)
+# soak: SMOKE N=19 < 1000 — KHÔNG phải bằng chứng cổng K3
+# measure-lock: đã nhả khoá (pid=50030)
+rc=1
