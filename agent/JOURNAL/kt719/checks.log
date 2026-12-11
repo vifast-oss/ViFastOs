@@ -1,0 +1,7 @@
+# KT-719 — kiem ngan (0 QEMU, 0 T2) 2026-12-11T22:48:49Z
+bash -n test/boot/soak.sh -> rc=0
+bash -n test/boot/shell-edge.sh -> rc=0
+ast.parse tools/check-selftest-wiring.py -> OK
+command -v cargo -> (khong co) rc=1
+check-selftest-wiring: PASS (61 script tự kiểm: 58 có cổng, 3 ngoại lệ, 0 mồ côi; 8 cảnh báo)
+# selftest: 9/9 ca đúng như kỳ vọng

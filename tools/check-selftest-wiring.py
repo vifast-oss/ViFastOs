@@ -129,6 +129,17 @@ NGOAI_LE: Tuple[Tuple[str, str], ...] = (
     # trừ **tạm thời**: phải **xoá** hai mục này khi lead nối chúng vào `gate --fast`/`gate --dev`
     # (để lại sẽ sinh `W_EXEMPT_UNUSED`). Không phải nới luật: `--selftest` vẫn chạy được bằng
     # tay và đã được chạy trong bằng chứng của task (`kt265-aarch64-soak.md` §3).
+    #
+    # **KT-719** (nợ KT-714 mục 3) — `test/boot/soak.sh --selftest`: 16 ca **thuần logic** (log giả
+    # trong thư mục tạm; 0 QEMU, 0 build), khớp đúng khuôn `soak-aarch64.sh` ở trên. Task nợ này
+    # **không** thêm bước cổng (bước `check` mới + `CHECK_STEPS_EXPECTED` là việc của lead ở lượt
+    # tích hợp, và máy của task không có cargo để chạy `v2 check` kiểm chứng). Miễn trừ **tạm
+    # thời**: phải **xoá** mục này khi lead nối `soak.sh --selftest` vào `v2 check`/`gate --dev`
+    # (để lại sẽ sinh `W_EXEMPT_UNUSED`).
+    (
+        "test/boot/soak.sh",
+        "KT-719: --selftest 16 ca thuần bash (0 QEMU, 0 build); chưa nối bước check — lead nối ở lượt tích hợp",
+    ),
 )
 
 # Script tự kiểm **độc lập** (không có cờ): nhận theo tên tệp. Mục này CHỈ BÁO CÁO — không tính
