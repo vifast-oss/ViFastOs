@@ -1,0 +1,14 @@
+   Compiling vifast-elf v0.1.0 (/private/tmp/vifast-wt/2/lib/vifast-elf)
+   Compiling vifast-fs v0.1.0 (/private/tmp/vifast-wt/2/lib/vifast-fs)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.47s
+     Running tests/kt703_double_indirect.rs (target/debug/build/vifast-fs/2419dfc752f3c74a/out/kt703_double_indirect-2419dfc752f3c74a)
+
+running 1 test
+test double_indirect_300kib_tren_dia_4mib ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.15s
+
+
+real	0m6.114s
+user	0m1.011s
+sys	0m0.706s
