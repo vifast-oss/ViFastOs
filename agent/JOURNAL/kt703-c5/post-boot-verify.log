@@ -1,0 +1,5 @@
+ok 1 - sau-qemu: ảnh đĩa đúng 4 MiB (4194304 B)
+ok 2 - sau-qemu: stat /big.bin size=307200 (300 KiB qua FS, không tin host)
+ok 3 - sau-qemu: get /big.bin khớp **từng byte** với payload host
+ok 4 - sau-qemu: sha256 tệp lấy từ đĩa khớp payload
+ok 5 - sau-qemu: fsck sạch trên đĩa chứa tệp double-indirect
