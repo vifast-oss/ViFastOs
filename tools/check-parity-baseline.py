@@ -15,9 +15,14 @@ Tệp này làm ba việc
 1. Đọc `agent/JOURNAL/k6r02/baseline.toml` (`tomllib`) và **bắt buộc** đủ trường:
    `total`, `ok`, `not_ok`, `deferred`, `run_log`, `date`, `status`, `note` + **danh tính phép
    đo**: `mode` (`transcript|serial`), `image` (`product|ktest-proc|custom`),
-   `negative` (`none|wrong-expect|no-send`), và **(KT-702)** `disk` (sha256 của ảnh đĩa seed
-   hoặc `none`), `disk_blocks` (số block của đĩa seed; `0` khi không có đĩa), `seed` (tên/đường
+   `negative` (`none|wrong-expect|no-send|no-shell`), và **(KT-702)** `disk` (sha256 của ảnh đĩa
+   seed hoặc `none`), `disk_blocks` (số block của đĩa seed; `0` khi không có đĩa), `seed` (tên/đường
    dẫn công thức seed tất định — `none` khi không có đĩa).
+   **KT-706** — bảng con `[negative_case.no-shell]`: ca âm "tắt shell" (ảnh **không**
+   `product-shell`/`product-pager`, không có `# shell: up`) là một phép đo **phải đỏ**; máy kiểm
+   bắt buộc mục này, đòi `ok=0`, `not_ok=total`, `KET_LUAN`/`exit` khớp `expect_ket_luan`/
+   `expect_exit`, mọi dòng `not ok` đúng phân loại `khong thay shell trong log`, và log **không**
+   được chứa `# shell: up` (nếu có thì ca âm sai tiền đề).
 2. Đọc **log đã commit** (`run_log`), parse các dòng `# parity: …=…` để lấy `total`, `ok`,
    `not_ok`, `deferred`, `KET_LUAN`; đối chiếu **dòng đầu `# run.sh:`** để bắt buộc log được đo
    đúng `mode`/`image`/`negative` mà baseline khai — KT-700: log `ktest-proc` từng bị đọc như
@@ -47,7 +52,7 @@ chặn việc đó là lịch sử git + review, không phải tệp này.
 Dùng
 ----
     python3.12 tools/check-parity-baseline.py --root <REPO_ROOT>
-    python3.12 tools/check-parity-baseline.py --selftest     # 28 ca, thuần thư mục tạm + git init
+    python3.12 tools/check-parity-baseline.py --selftest     # 35 ca, thuần thư mục tạm + git init
 
 Exit: 0 = xanh; 1 = có mã ĐỎ (fail-closed); 2 = dùng sai / thiếu Python ≥ 3.11.
 """
@@ -88,14 +93,37 @@ ALLOWED_STATUS = ("known-gap", "green")
 # Danh tính phép đo — giá trị lạ ⇒ ĐỎ (`E_MODE_UNKNOWN`/`E_NEGATIVE_UNKNOWN`);
 # khớp với cột `mode=` / `negative=` mà `test/parity/run.sh` in ở dòng đầu log.
 ALLOWED_MODE = ("transcript", "serial")
-ALLOWED_NEGATIVE = ("none", "wrong-expect", "no-send")
+ALLOWED_NEGATIVE = ("none", "wrong-expect", "no-send", "no-shell")
+
+# **KT-706** — bảng con ca âm `no-shell` (ảnh không `product-shell`/`product-pager`). Đây là phép
+# đo **phải đỏ**: `status = "expected-red"` (KHÔNG dùng `known-gap` — không phải nợ, mà là tiền
+# đề của phép kiểm), `ok` phải 0 và `not_ok` phải bằng `total`. `expect_ket_luan`/`expect_exit`
+# ghim kết luận runner phải in (ca âm không được "xanh" theo đường khác).
+NEG_CASE_KEY = "negative_case"
+NEG_CASE_NAME = "no-shell"
+NEG_REQUIRED_INT_KEYS = ("total", "ok", "not_ok", "deferred", "disk_blocks", "expect_exit")
+NEG_REQUIRED_STR_KEYS = (
+    "run_log",
+    "date",
+    "status",
+    "note",
+    "mode",
+    "image",
+    "negative",
+    "disk",
+    "seed",
+    "expect_ket_luan",
+)
+NEG_REQUIRED_KEYS = NEG_REQUIRED_INT_KEYS + NEG_REQUIRED_STR_KEYS
+NEG_ALLOWED_STATUS = ("expected-red",)
+KNOWN_TOP_KEYS = REQUIRED_KEYS + (NEG_CASE_KEY,)
 
 # `${sha256}` của đĩa seed hoặc `none`. Không chấp nhận đường dẫn trong baseline: danh tính phép
 # đo là **byte của seed**, không phải chỗ đặt tệp (P20 — cùng lý do với ảnh).
 RE_DISK = re.compile(r"^(none|[0-9a-f]{64})$")
 
 # Số ca tự kiểm — chốt fail-closed: thêm/bớt ca mà không sửa hằng ⇒ ĐỎ.
-SELFTEST_CASES_EXPECTED = 28
+SELFTEST_CASES_EXPECTED = 35
 
 RE_PARITY_LINE = re.compile(r"^#\s*parity:\s*(.*)$")
 RE_RUNSH_LINE = re.compile(r"^#\s*run\.sh:\s*(.*)$")
@@ -103,6 +131,10 @@ RE_PAIR = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(\S+)")
 RE_TAP_OK = re.compile(r"^ok (\d+) - ")
 RE_TAP_NOTOK = re.compile(r"^not ok (\d+) - ")
 RE_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# **KT-706** — `# parity: KET_LUAN=<nhãn> (exit <N>)`: chốt exit code của ca âm.
+RE_KET_EXIT = re.compile(r"KET_LUAN=(\S+)\s+\(exit (\d+)\)")
+# Dấu hiệu ảnh **có** shell — ca âm `no-shell` đòi log **không** có dòng này.
+RE_SHELL_UP = re.compile(r"^# shell: up ", re.MULTILINE)
 
 # Dòng TAP do **kernel** in trong **mỗi** log boot của ảnh sản phẩm (D2-348: đúng một
 # `ok 1 - k3 boot` mỗi boot). Log aggregate của runner chứa ảnh chụp **mỗi lệnh một boot**
@@ -112,6 +144,8 @@ RE_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 KERNEL_BOOT_TAP = re.compile(r"^ok \d+ - k3 boot$")
 
 LOG_COUNT_KEYS = ("total", "ok", "not_ok", "deferred")
+# **KT-706** — khoá chỉ ca âm `no-shell` dùng: `khong_co_shell` + `timeout` (phân loại của runner).
+LOG_EXTRA_KEYS = ("khong_co_shell", "timeout")
 
 
 # --------------------------------------------------------------------------- kết quả
@@ -181,7 +215,7 @@ def parse_log(text: str) -> tuple[dict[str, str], list[str], list[int], list[int
         m = RE_PARITY_LINE.match(line)
         if m:
             for key, value in RE_PAIR.findall(m.group(1)):
-                if key not in LOG_COUNT_KEYS and key != "KET_LUAN":
+                if key not in LOG_COUNT_KEYS and key not in LOG_EXTRA_KEYS and key != "KET_LUAN":
                     continue
                 prev = values.get(key)
                 if prev is not None and prev != value:
@@ -203,6 +237,14 @@ def parse_log(text: str) -> tuple[dict[str, str], list[str], list[int], list[int
             notok_nums.append(int(m.group(1)))
     return values, errors, ok_nums, notok_nums, kernel_ignored
 
+def parse_exit(text: str) -> int | None:
+    """Đọc exit code từ dòng `# parity: KET_LUAN=<nhãn> (exit <N>)`; `None` khi thiếu/không parse."""
+    m = RE_KET_EXIT.search(text)
+    if m is None:
+        return None
+    return int(m.group(2))
+
+
 def parse_header(text: str) -> dict[str, str] | None:
     """Đọc **dòng `# run.sh:` đầu tiên** — danh tính phép đo do runner in trước mọi boot.
 
@@ -214,6 +256,243 @@ def parse_header(text: str) -> dict[str, str] | None:
         if m:
             return dict(RE_PAIR.findall(m.group(1)))
     return None
+
+
+# --------------------------------------------------------------------------- ca âm no-shell
+
+
+def check_negative_case(root: Path, cases: object, res: Result) -> None:
+    """**KT-706** — kiểm bảng con `[negative_case.no-shell]`: ca âm **"tắt shell"** phải đỏ.
+
+    Vì sao tách khỏi baseline dương: baseline dương chứng minh "ảnh có shell ⇒ 28 mục đạt"; nó
+    **không** chứng minh phép đo có răng khi ảnh **không** có shell. Runner cũ mô tả ca âm ấy bằng
+    `--image product` ("ảnh chưa có shell") — mô tả đó sai từ KT-77b (ảnh sản phẩm đã có shell).
+    Hàm này fail-closed: đòi `status=expected-red`, `ok=0`, `not_ok=total`, `KET_LUAN=khong_co_shell`,
+    `exit=5`, mọi `not ok` đúng phân loại "khong thay shell trong log", và log **không** có
+    `# shell: up` (nếu có thì ca âm sai tiền đề, không được đọc là đỏ của parity).
+    """
+    if not isinstance(cases, dict):
+        res.fail(
+            "E_NEG_CASE_MISSING",
+            f"thiếu bảng `[{NEG_CASE_KEY}.{NEG_CASE_NAME}]` — ca âm 'tắt shell' là bằng chứng bắt buộc",
+        )
+        return
+    for name in sorted(set(cases) - {NEG_CASE_NAME}):
+        res.note(f"W_NEG_CASE_UNKNOWN: mục `{NEG_CASE_KEY}.{name}` không thuộc ca âm — bỏ qua")
+    case = cases.get(NEG_CASE_NAME)
+    if not isinstance(case, dict):
+        res.fail("E_NEG_CASE_MISSING", f"thiếu mục `[{NEG_CASE_KEY}.{NEG_CASE_NAME}]`")
+        return
+
+    missing = [k for k in NEG_REQUIRED_KEYS if k not in case]
+    if missing:
+        res.fail("E_NEG_KEY", f"ca âm `{NEG_CASE_NAME}` thiếu trường bắt buộc: {', '.join(missing)}")
+        return
+    bad = False
+    for key in NEG_REQUIRED_INT_KEYS:
+        if isinstance(case[key], bool) or not isinstance(case[key], int):
+            res.fail("E_NEG_TYPE", f"`{key}` phải là số nguyên, nhận {type(case[key]).__name__}")
+            bad = True
+        elif case[key] < 0:
+            res.fail("E_NEG_TYPE", f"`{key}` không được âm ({case[key]})")
+            bad = True
+    for key in NEG_REQUIRED_STR_KEYS:
+        if not isinstance(case[key], str):
+            res.fail("E_NEG_TYPE", f"`{key}` phải là chuỗi, nhận {type(case[key]).__name__}")
+            bad = True
+    if bad:
+        return
+
+    if not case["note"].strip():
+        res.fail("E_NEG_NOTE", "`note` rỗng — ca âm phải ghi rõ ảnh/đường đo và vì sao đỏ")
+    if not RE_DATE.match(case["date"]):
+        res.fail("E_NEG_DATE_FORMAT", f"`date` phải dạng YYYY-MM-DD, nhận {case['date']!r}")
+    if case["status"] not in NEG_ALLOWED_STATUS:
+        res.fail(
+            "E_NEG_STATUS_UNKNOWN",
+            f"`status`={case['status']!r} không thuộc {list(NEG_ALLOWED_STATUS)} "
+            "(ca âm 'tắt shell' là phép đo phải đỏ, không phải known-gap)",
+        )
+    if case["mode"] not in ALLOWED_MODE:
+        res.fail("E_NEG_MODE_UNKNOWN", f"`mode`={case['mode']!r} không thuộc {list(ALLOWED_MODE)}")
+    if case["negative"] != NEG_CASE_NAME:
+        res.fail("E_NEG_NEGATIVE", f"`negative`={case['negative']!r} (phải {NEG_CASE_NAME!r})")
+    if not case["image"].strip():
+        res.fail("E_NEG_IMAGE_EMPTY", "`image` rỗng — phải nêu ảnh không shell đã đo")
+
+    # Nhất quán đĩa seed (cùng luật với baseline dương, mã riêng của ca âm).
+    disk = case["disk"]
+    seed = case["seed"].strip()
+    if not RE_DISK.match(disk):
+        res.fail("E_NEG_DISK_FORMAT", f"`disk` phải là sha256 64 hex hoặc \"none\", nhận {disk!r}")
+    if not seed:
+        res.fail("E_NEG_SEED_EMPTY", "`seed` rỗng — phải nêu công thức seed (hoặc \"none\")")
+    if disk == "none":
+        if case["disk_blocks"] != 0:
+            res.fail("E_NEG_DISK_BLOCKS_WITHOUT_DISK", f"`disk=none` nhưng `disk_blocks`={case['disk_blocks']}")
+        if seed and seed != "none":
+            res.fail("E_NEG_SEED_WITHOUT_DISK", f"`disk=none` nhưng `seed`={seed!r}")
+    else:
+        if seed == "none":
+            res.fail("E_NEG_SEED_MISSING", "có `disk` nhưng `seed=none`")
+        if case["disk_blocks"] <= 0:
+            res.fail("E_NEG_DISK_BLOCKS_FORMAT", f"có `disk` nhưng `disk_blocks`={case['disk_blocks']}")
+
+    # Kỳ vọng cốt lõi: **0 xanh**, mọi mục đỏ; kết luận/exit đúng hợp đồng của runner (`exit 5`).
+    total, ok, not_ok = case["total"], case["ok"], case["not_ok"]
+    if total <= 0:
+        res.fail("E_NEG_TOTAL", f"`total`={total} (phải > 0)")
+    if ok != 0:
+        res.fail("E_NEG_OK", f"ca âm 'tắt shell' phải `ok=0`, nhận {ok}")
+    if not_ok != total:
+        res.fail("E_NEG_NOT_OK", f"`not_ok`={not_ok} ≠ `total`={total} (mọi mục phải đỏ)")
+    if ok + not_ok != total:
+        res.fail("E_NEG_SUM", f"ok+not_ok={ok + not_ok} ≠ total={total}")
+    if case["expect_ket_luan"] != "khong_co_shell":
+        res.fail(
+            "E_NEG_EXPECT_KET_LUAN",
+            f"`expect_ket_luan`={case['expect_ket_luan']!r} (ca no-shell phải là `khong_co_shell`)",
+        )
+    if case["expect_exit"] != 5:
+        res.fail("E_NEG_EXPECT_EXIT", f"`expect_exit`={case['expect_exit']} (runner trả 5 khi không có shell)")
+
+    run_log = case["run_log"]
+    if os.path.isabs(run_log) or ".." in Path(run_log).parts:
+        res.fail("E_NEG_LOG_PATH", f"`run_log` phải là đường dẫn tương đối trong repo: {run_log!r}")
+        return
+    log_path = root / run_log
+    if not log_path.is_file():
+        res.fail("E_NEG_LOG_MISSING", f"`run_log` của ca âm không có thật: {run_log}")
+        return
+    tracked = is_tracked(root, run_log)
+    if tracked is None:
+        res.fail("E_NEG_GIT_MISSING", "không chạy được `git ls-files` cho log ca âm")
+    elif not tracked:
+        res.fail("E_NEG_LOG_UNTRACKED", f"{run_log} chưa được `git add`/commit — bằng chứng phải ở trong repo")
+    try:
+        log_text = log_path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        res.fail("E_NEG_LOG_PARSE", f"không đọc được {run_log}: {exc}")
+        return
+
+    values, log_errors, ok_nums, notok_nums, kernel_tap = parse_log(log_text)
+    if kernel_tap:
+        res.note(
+            f"W_TAP_BOOT: bỏ {kernel_tap} dòng TAP boot của kernel trong log ca âm "
+            "(`ok N - k3 boot`) — không phải TAP của runner"
+        )
+    for err in log_errors:
+        res.fail("E_NEG_LOG_CONFLICT", f"{run_log}: {err}")
+    if not values:
+        res.fail("E_NEG_LOG_PARSE", f"{run_log} không có dòng `# parity: …=…` nào")
+        return
+
+    header = parse_header(log_text)
+    if header is None:
+        res.fail("E_NEG_LOG_HEADER", f"{run_log} thiếu dòng `# run.sh:` — không xác thực được ảnh/đường")
+    else:
+        for key, code in (
+            ("mode", "E_NEG_LOG_MODE"),
+            ("image", "E_NEG_LOG_IMAGE"),
+            ("negative", "E_NEG_LOG_NEGATIVE"),
+            ("disk", "E_NEG_LOG_DISK"),
+        ):
+            got = header.get(key)
+            if got is None:
+                res.fail(f"{code}_MISSING", f"{run_log}: dòng `# run.sh:` thiếu `{key}=`")
+            elif got != case[key]:
+                res.fail(f"{code}_MISMATCH", f"baseline {key}={case[key]!r} ≠ log {key}={got!r} ({run_log})")
+        got_blocks = header.get("disk_blocks")
+        if got_blocks is None:
+            res.fail("E_NEG_LOG_DISK_BLOCKS_MISSING", f"{run_log}: dòng `# run.sh:` thiếu `disk_blocks=`")
+        elif not re.fullmatch(r"\d+", got_blocks):
+            res.fail("E_NEG_LOG_DISK_BLOCKS_PARSE", f"{run_log}: `disk_blocks={got_blocks}` không phải số")
+        elif int(got_blocks) != case["disk_blocks"]:
+            res.fail(
+                "E_NEG_LOG_DISK_BLOCKS_MISMATCH",
+                f"baseline disk_blocks={case['disk_blocks']} ≠ log disk_blocks={got_blocks} ({run_log})",
+            )
+
+    for key in LOG_COUNT_KEYS:
+        if key not in values:
+            res.fail("E_NEG_LOG_PARSE", f"{run_log} thiếu khoá `{key}=` trong dòng `# parity:`")
+            continue
+        if not re.fullmatch(r"\d+", values[key]):
+            res.fail("E_NEG_LOG_PARSE", f"{run_log}: `{key}={values[key]}` không phải số")
+            continue
+        if int(values[key]) != case[key]:
+            res.fail(f"E_NEG_MISMATCH_{key.upper()}", f"baseline {key}={case[key]} ≠ log {key}={values[key]}")
+
+    # Phân loại: đúng `khong_co_shell` cho **mọi** boot, không mục nào rơi vào `timeout`.
+    got_noshell = values.get("khong_co_shell")
+    if got_noshell is None:
+        res.fail("E_NEG_KHONG_CO_SHELL", f"{run_log} thiếu `khong_co_shell=` — không chứng minh ca âm")
+    elif not re.fullmatch(r"\d+", got_noshell) or int(got_noshell) != not_ok:
+        res.fail("E_NEG_KHONG_CO_SHELL", f"`khong_co_shell`={got_noshell} ≠ not_ok={not_ok} ({run_log})")
+    got_timeout = values.get("timeout")
+    if got_timeout is None:
+        res.fail("E_NEG_TIMEOUT", f"{run_log} thiếu `timeout=` — không chứng minh phân loại")
+    elif not re.fullmatch(r"\d+", got_timeout) or int(got_timeout) != 0:
+        res.fail("E_NEG_TIMEOUT", f"`timeout`={got_timeout} (ca no-shell phải 0) ({run_log})")
+
+    got_kl = values.get("KET_LUAN")
+    if got_kl is None:
+        res.fail("E_NEG_KET_LUAN_MISSING", f"{run_log} thiếu `KET_LUAN=`")
+    elif got_kl != case["expect_ket_luan"]:
+        res.fail(
+            "E_NEG_KET_LUAN_MISMATCH",
+            f"baseline expect_ket_luan={case['expect_ket_luan']!r} ≠ log KET_LUAN={got_kl!r}",
+        )
+    got_exit = parse_exit(log_text)
+    if got_exit is None:
+        res.fail("E_NEG_EXIT_MISSING", f"{run_log} thiếu `KET_LUAN=… (exit N)`")
+    elif got_exit != case["expect_exit"]:
+        res.fail("E_NEG_EXIT_MISMATCH", f"baseline expect_exit={case['expect_exit']} ≠ log exit={got_exit}")
+
+    # Tiền đề của ca âm: ảnh **không** được in `# shell: up` ở bất kỳ boot nào.
+    if RE_SHELL_UP.search(log_text):
+        res.fail("E_NEG_SHELL_PRESENT", f"{run_log} có `# shell: up` — ảnh không phải 'không shell'")
+
+    # Mọi `not ok` phải đúng phân loại "không thấy shell", không phải timeout/lý do khác.
+    bad_reason = [
+        line
+        for line in log_text.splitlines()
+        if line.startswith("not ok ") and "khong thay shell trong log" not in line
+    ]
+    if bad_reason:
+        res.fail(
+            "E_NEG_CLASSIFICATION",
+            f"{run_log}: {len(bad_reason)} dòng `not ok` không đúng phân loại "
+            f"'khong thay shell trong log' (ví dụ: {bad_reason[0][:120]})",
+        )
+
+    # Thân TAP: 0 xanh, đúng `total` đỏ, số thứ tự liên tục 1..total.
+    if len(ok_nums) != 0:
+        res.fail("E_NEG_TAP_OK", f"{run_log}: TAP có {len(ok_nums)} dòng `ok` (ca âm phải 0)")
+    if len(notok_nums) != total:
+        res.fail(
+            "E_NEG_TAP_COUNT",
+            f"{run_log}: TAP có not_ok={len(notok_nums)}, dòng tổng kết khai not_ok={not_ok}",
+        )
+    nums = sorted(ok_nums + notok_nums)
+    if nums != list(range(1, total + 1)):
+        res.fail("E_NEG_TAP_SEQ", f"{run_log}: số thứ tự TAP không liên tục 1..{total} ({nums[:8]}…)")
+
+    res.note(
+        "# parity-baseline: ca_am=%s status=%s total=%d ok=%d not_ok=%d khong_co_shell=%s "
+        "KET_LUAN=%s exit=%s shell_up=0 log=%s (tracked)"
+        % (
+            NEG_CASE_NAME,
+            case["status"],
+            total,
+            ok,
+            not_ok,
+            got_noshell,
+            got_kl,
+            got_exit,
+            run_log,
+        )
+    )
 
 
 # --------------------------------------------------------------------------- kiểm một cây
@@ -239,7 +518,8 @@ def check_root(root: Path) -> Result:
         return res
 
     # Gõ nhầm khoá ⇒ không im lặng: cảnh báo (không ĐỎ, để không chặn vì ghi chú thêm).
-    for key in sorted(set(data) - set(REQUIRED_KEYS)):
+    # **KT-706** — `negative_case` là bảng con **có chủ đích**, không phải khoá lạ.
+    for key in sorted(set(data) - set(KNOWN_TOP_KEYS)):
         res.note(f"W_BASELINE_KEY_UNKNOWN: khoá `{key}` không thuộc baseline — bỏ qua")
 
     missing = [k for k in REQUIRED_KEYS if k not in data]
@@ -308,6 +588,10 @@ def check_root(root: Path) -> Result:
         res.fail("E_SUM", f"ok+not_ok={ok + not_ok} ≠ total={total}")
     if not_ok > 0 and status != "known-gap":
         res.fail("E_STATUS_CONFLICT", f"not_ok={not_ok} nhưng status={status!r} (phải `known-gap`)")
+
+    # **KT-706** — ca âm "tắt shell": bảng con bắt buộc, kỳ vọng **đỏ** kiểm độc lập với baseline
+    # dương ở trên (một baseline dương xanh vẫn phải chứng minh parity có răng khi ảnh không shell).
+    check_negative_case(root, data.get(NEG_CASE_KEY), res)
 
     # Đường dẫn log: tương đối, không `..`, phải có thật.
     run_log = data["run_log"]
@@ -446,6 +730,26 @@ disk = "{GOOD_DISK}"
 disk_blocks = 96
 seed = "{GOOD_SEED}"
 note = "ca tự kiểm"
+
+# **KT-706** — bảng con ca âm `no-shell` của ca tự kiểm (số khác baseline dương để các ca
+# `.replace(...)` của bộ tự kiểm không sửa nhầm hai bảng cùng lúc).
+[negative_case.no-shell]
+status = "expected-red"
+total = 3
+ok = 0
+not_ok = 3
+deferred = 0
+run_log = "agent/JOURNAL/k6r02/run-neg.log"
+date = "2026-12-10"
+mode = "serial"
+image = "custom"
+negative = "no-shell"
+disk = "{GOOD_DISK}"
+disk_blocks = 96
+seed = "{GOOD_SEED}"
+expect_ket_luan = "khong_co_shell"
+expect_exit = 5
+note = "ca tự kiểm — ca âm no-shell"
 """
 
 GOOD_LOG = f"""# run.sh: task=KT-77a mode=serial image=product smp=1 negative=none disk={GOOD_DISK} disk_blocks=96
@@ -459,7 +763,18 @@ not ok 4 - pwd: expect không khớp
 # parity: KET_LUAN=not_ok (exit 3)
 """
 
+GOOD_NEG_LOG = f"""# run.sh: task=KT-77a mode=serial image=custom smp=1 negative=no-shell disk={GOOD_DISK} disk_blocks=96
+# run.sh: thân TAP giả cho ca âm no-shell (không QEMU)
+# parity: total=3 ok=0 deferred=0 active=3
+not ok 1 - help: khong thay shell trong log (qemu_rc=0)
+not ok 2 - echo: khong thay shell trong log (qemu_rc=0)
+not ok 3 - cd: khong thay shell trong log (qemu_rc=0)
+# parity: not_ok=3 timeout=0 khong_co_shell=3 qemu_rc=0
+# parity: KET_LUAN=khong_co_shell (exit 5)
+"""
+
 LOG_REL = "agent/JOURNAL/k6r02/run.log"
+NEG_LOG_REL = "agent/JOURNAL/k6r02/run-neg.log"
 
 
 def _write(root: Path, rel: str, text: str) -> None:
@@ -487,7 +802,8 @@ def _fixture(
     *,
     baseline: str | None = GOOD_BASELINE,
     log: str | None = GOOD_LOG,
-    track: tuple[str, ...] = (BASELINE_REL, LOG_REL),
+    neg_log: str | None = GOOD_NEG_LOG,
+    track: tuple[str, ...] = (BASELINE_REL, LOG_REL, NEG_LOG_REL),
 ) -> Path:
     root = scratch / name
     _git_init(root)
@@ -495,6 +811,8 @@ def _fixture(
         _write(root, BASELINE_REL, baseline)
     if log is not None:
         _write(root, LOG_REL, log)
+    if neg_log is not None:
+        _write(root, NEG_LOG_REL, neg_log)
     # Chỉ `git add` tệp **có thật** — ca cố ý thiếu baseline/log vẫn dựng được cây tạm.
     existing = tuple(rel for rel in track if (root / rel).is_file())
     if existing:
@@ -793,6 +1111,91 @@ def selftest() -> int:
                     baseline=GOOD_BASELINE.replace(f'seed = "{GOOD_SEED}"', 'seed = "none"'),
                 ),
                 "E_SEED_MISSING",
+            )
+
+            # 29) **KT-706** — thiếu bảng con ca âm `no-shell` ⇒ fail-closed (không có bằng chứng
+            #     "parity đỏ khi ảnh không shell" thì baseline dương không đủ).
+            neg_case_missing = GOOD_BASELINE.split("\n[negative_case.no-shell]\n")[0] + "\n"
+            _expect(
+                scratch,
+                counter,
+                fails,
+                "neg-case-missing",
+                _fixture(scratch, "neg-case-missing", baseline=neg_case_missing),
+                "E_NEG_CASE_MISSING",
+            )
+
+            # 30) log của ca âm không có thật
+            _expect(
+                scratch,
+                counter,
+                fails,
+                "neg-log-missing",
+                _fixture(scratch, "neg-log-missing", neg_log=None),
+                "E_NEG_LOG_MISSING",
+            )
+
+            # 31) log ca âm có trên đĩa nhưng **không tracked**
+            _expect(
+                scratch,
+                counter,
+                fails,
+                "neg-log-untracked",
+                _fixture(scratch, "neg-log-untracked", track=(BASELINE_REL, LOG_REL)),
+                "E_NEG_LOG_UNTRACKED",
+            )
+
+            # 32) log ca âm lại có `# shell: up` ⇒ ảnh **có** shell, tiền đề ca âm sai
+            neg_shell_log = GOOD_NEG_LOG.replace(
+                "# parity: total=3 ok=0 deferred=0 active=3",
+                "# shell: up cmds=help\n# parity: total=3 ok=0 deferred=0 active=3",
+            )
+            _expect(
+                scratch,
+                counter,
+                fails,
+                "neg-shell-present",
+                _fixture(scratch, "neg-shell-present", neg_log=neg_shell_log),
+                "E_NEG_SHELL_PRESENT",
+            )
+
+            # 33) ca âm kết luận `ok` (exit 0) thay vì `khong_co_shell` (exit 5)
+            neg_green_log = GOOD_NEG_LOG.replace(
+                "# parity: KET_LUAN=khong_co_shell (exit 5)",
+                "# parity: KET_LUAN=ok (exit 0)",
+            )
+            _expect(
+                scratch,
+                counter,
+                fails,
+                "neg-ket-luan",
+                _fixture(scratch, "neg-ket-luan", neg_log=neg_green_log),
+                "E_NEG_KET_LUAN_MISMATCH",
+            )
+
+            # 34) baseline ca âm khai `ok` khác 0 ⇒ ca âm không còn là "mọi mục đỏ"
+            neg_ok_baseline = GOOD_BASELINE.replace("ok = 0", "ok = 1").replace("not_ok = 3", "not_ok = 2")
+            _expect(
+                scratch,
+                counter,
+                fails,
+                "neg-ok-nonzero",
+                _fixture(scratch, "neg-ok-nonzero", baseline=neg_ok_baseline),
+                "E_NEG_OK",
+            )
+
+            # 35) một dòng `not ok` bị phân loại `timeout` thay vì "khong thay shell trong log"
+            neg_class_log = GOOD_NEG_LOG.replace(
+                "not ok 3 - cd: khong thay shell trong log (qemu_rc=0)",
+                "not ok 3 - cd: timeout sau 2000 ms — expect khong xuat hien du 1 lan",
+            )
+            _expect(
+                scratch,
+                counter,
+                fails,
+                "neg-classification",
+                _fixture(scratch, "neg-classification", neg_log=neg_class_log),
+                "E_NEG_CLASSIFICATION",
             )
         except (RuntimeError, OSError) as exc:
             fails.append(f"hạ tầng tự kiểm hỏng: {exc}")
