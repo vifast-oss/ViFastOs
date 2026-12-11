@@ -1,0 +1,3 @@
+ok 1 - âm backend_reads: 2 lần đọc ⇒ checker ĐỎ đúng phép kiểm multi
+ok 2 - âm same_pa: hai PA khác ⇒ checker ĐỎ đúng phép kiểm multi
+-- product-fault: ca âm multi xong (2 phép kiểm)

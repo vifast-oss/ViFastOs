@@ -1,0 +1,21 @@
+ok 1 - boot: dòng danh tính bản dựng (# build:)
+ok 2 - boot: 'ok 1 - k3 boot'
+ok 3 - handoff: runtime product-pager
+ok 4 - chính sách: fault U-mode đi core (armed)
+ok 5 - demand: Frame.Map + Reply, sepc giữ nguyên (same=1)
+ok 6 - demand_fault_resumed=1 (maps=1, exit=0)
+ok 7 - share: client B hit page cache (backend_reads=1)
+ok 8 - share: client B đọc đúng 512 word + marker của A
+ok 9 - share: client B Exit(0) sau lượt hit
+ok 10 - multi: clients=2 same_pa=1 backend_reads=1 hits=1 ok=1
+ok 11 - kill: tác vụ NULL read bị kết liễu (state=Inactive)
+ok 12 - fault_killed=1 (killed=1)
+ok 13 - OS sống: tác vụ live Exit(0) sau ca kill
+ok 14 - summary: faults=3 demand_mapped=2 backend_reads=1 hits=1 killed=1 live_exit=0
+ok 15 - kết: '# pager: ok=1'
+ok 16 - halt: ảnh kết thúc sạch
+ok 17 - 0 PANIC (không dòng PANIC nào trong log)
+ok 18 - 0 pager fail nội bộ
+ok 19 - âm backend_reads: 2 lần đọc ⇒ checker ĐỎ đúng phép kiểm multi
+ok 20 - âm same_pa: hai PA khác ⇒ checker ĐỎ đúng phép kiểm multi
+# product-fault: log=agent/JOURNAL/kt711b/product-fault/positive.log checks=20 fails=0

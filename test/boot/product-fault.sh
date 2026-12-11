@@ -76,6 +76,8 @@ Dùng: bash test/boot/product-fault.sh [--image <ELF>] [--no-build]
   --image <ELF>     chấm một ảnh đã build (mặc định target/release/vifast-kbin-riscv64)
   --no-build        không build lại (đòi ảnh có sẵn)
   --negative panic  ca âm 0 QEMU: chèn dòng `PANIC:` vào log dương ⇒ checker phải ĐỎ
+  --negative multi  ca âm 0 QEMU: sửa `backend_reads=1`→`2` hoặc `same_pa=1`→`0`
+                    trong log dương ⇒ checker phải ĐỎ đúng phép kiểm `multi:`
   --print-logdir    in thư mục log rồi thoát
 EOF
 }
@@ -108,7 +110,7 @@ while [ $# -gt 0 ]; do
             ;;
     esac
 done
-case "$NEG" in '' | panic) ;; *) die "--negative phải là panic" ;; esac
+case "$NEG" in '' | panic | multi) ;; *) die "--negative phải là panic hoặc multi" ;; esac
 
 mkdir -p "$LOGDIR" || die "không tạo được $LOGDIR"
 
@@ -191,6 +193,28 @@ check_positive() {
     else
         bad "demand: thiếu '# pager: demand_fault_resumed=1 … maps=1 exit=0'"
     fi
+    # **`KT-711b`** — C6: client B demand-fault **cùng VA/Frame PA**, lượt **hit** không đọc backend.
+    if has '^# pager: share map name=share va=0x60000000 pa=0x[0-9a-f]+ flags=rw_user hit=1 backend_reads=1 sepc_fault=0x[0-9a-f]+ sepc_resume=0x[0-9a-f]+ same=1 reply=ok$' "$log"; then
+        good "share: client B hit page cache (backend_reads=1)"
+    else
+        bad "share: thiếu dòng map hit=1 backend_reads=1"
+    fi
+    if has '^# pager app: share hit ok words=512 shared=1$' "$log"; then
+        good "share: client B đọc đúng 512 word + marker của A"
+    else
+        bad "share: thiếu '# pager app: share hit ok words=512 shared=1'"
+    fi
+    if has '^# pager: share exit=0 hit=1 pa=0x[0-9a-f]+ fault_after=1$' "$log"; then
+        good "share: client B Exit(0) sau lượt hit"
+    else
+        bad "share: thiếu '# pager: share exit=0 hit=1'"
+    fi
+    # **Dòng chứng minh C6**: hai client, **một** Frame PA, **một** lần đọc backend, **một** hit.
+    if has '^# pager: multi clients=2 same_pa=1 pa=0x[0-9a-f]+ backend_reads=1 hits=1 frames=1 maps=2 read_ok=1 shared_write=1 ok=1$' "$log"; then
+        good "multi: clients=2 same_pa=1 backend_reads=1 hits=1 ok=1"
+    else
+        bad "multi: thiếu dòng 'multi … same_pa=1 backend_reads=1 hits=1 ok=1'"
+    fi
     # (b) crash isolation — đúng một tác vụ bị kết liễu, không PANIC.
     if has '^# pager: kill name=kill pid=[0-9]+ va=0x0 state=Inactive kernel_alive=1$' "$log"; then
         good "kill: tác vụ NULL read bị kết liễu (state=Inactive)"
@@ -204,8 +228,8 @@ check_positive() {
     fi
     # OS sống nguyên: tác vụ khác chạy tiếp **sau** ca kill.
     if has '^# pager: live exit=0 ' "$log"; then good "OS sống: tác vụ live Exit(0) sau ca kill"; else bad "OS sống: thiếu '# pager: live exit=0'"; fi
-    if has '^# pager: summary faults=2 demand_mapped=1 killed=1 live_exit=0 ' "$log"; then
-        good "summary: faults=2 demand_mapped=1 killed=1 live_exit=0"
+    if has '^# pager: summary faults=3 demand_mapped=2 backend_reads=1 hits=1 killed=1 live_exit=0 ' "$log"; then
+        good "summary: faults=3 demand_mapped=2 backend_reads=1 hits=1 killed=1 live_exit=0"
     else
         bad "summary: thiếu dòng tổng kết đúng số"
     fi
@@ -238,6 +262,33 @@ negative_panic_selftest() {
     return 1
 }
 
+# Ca âm **0 QEMU** cho C6: backend đọc hai lần HOẶC hai client khác PA ⇒ checker phải ĐỎ.
+negative_multi_selftest() {
+    local src="$1"
+    [ -f "$src" ] || die "ca âm multi cần log dương (thiếu $src)"
+    # Chỉ đột biến khi log gốc **đã xanh** dòng multi: nếu không, "đỏ vì thiếu dòng" là giả.
+    if ! has '^# pager: multi clients=2 same_pa=1 pa=0x[0-9a-f]+ backend_reads=1 hits=1 frames=1 maps=2 read_ok=1 shared_write=1 ok=1$' "$src"; then
+        die "ca âm multi: log dương chưa có dòng multi … ok=1 (chạy lượt dương trước)"
+    fi
+    local out
+    sed 's/backend_reads=1/backend_reads=2/' "$src" >"$LOGDIR/neg-backend-reads.log"
+    out="$(FAILS=0; CHECKS=0; check_positive "$LOGDIR/neg-backend-reads.log")"
+    if printf '%s\n' "$out" | grep -qE '^not ok [0-9]+ - multi:'; then
+        good "âm backend_reads: 2 lần đọc ⇒ checker ĐỎ đúng phép kiểm multi"
+    else
+        printf '%s\n' "$out" >&2
+        bad "âm backend_reads: sửa 1→2 mà checker KHÔNG đỏ phép kiểm multi"
+    fi
+    sed 's/same_pa=1/same_pa=0/' "$src" >"$LOGDIR/neg-same-pa.log"
+    out="$(FAILS=0; CHECKS=0; check_positive "$LOGDIR/neg-same-pa.log")"
+    if printf '%s\n' "$out" | grep -qE '^not ok [0-9]+ - multi:'; then
+        good "âm same_pa: hai PA khác ⇒ checker ĐỎ đúng phép kiểm multi"
+    else
+        printf '%s\n' "$out" >&2
+        bad "âm same_pa: sửa 1→0 mà checker KHÔNG đỏ phép kiểm multi"
+    fi
+}
+
 main() {
     find_tools
     build_image
@@ -255,6 +306,19 @@ main() {
         echo "-- product-fault: ca âm PANIC xong (${CHECKS} phép kiểm)"
         exit 0
     fi
+    if [ "$NEG" = "multi" ]; then
+        FAILS=0
+        CHECKS=0
+        if [ ! -f "$LOGDIR/positive.log" ]; then
+            local log
+            log="$(boot_once positive)"
+            check_positive "$log" >"$LOGDIR/positive.check" 2>&1 || true
+        fi
+        negative_multi_selftest "$LOGDIR/positive.log" || exit 1
+        [ "$FAILS" -eq 0 ] || exit 1
+        echo "-- product-fault: ca âm multi xong (${CHECKS} phép kiểm)"
+        exit 0
+    fi
     local log
     log="$(boot_once positive)"
     local out
@@ -263,6 +327,8 @@ main() {
     # `good`/`bad` chạy trong subshell ⇒ đếm lại từ output (một nguồn, không đếm hai lần).
     FAILS="$(printf '%s\n' "$out" | grep -c '^not ok ' || true)"
     CHECKS="$(printf '%s\n' "$out" | grep -cE '^(ok|not ok) ' || true)"
+    # C6 phải **có răng**: hai đột biến 0 QEMU trên chính log dương.
+    negative_multi_selftest "$log"
     echo "# product-fault: log=$log checks=$CHECKS fails=$FAILS"
     [ "$FAILS" -eq 0 ] || exit 1
     exit 0
