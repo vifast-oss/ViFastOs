@@ -36,6 +36,9 @@
 #                                                    # `virtio-blk-pci` (đĩa 4 MiB, snapshot=on) và
 #                                                    # đòi `# fs: medium=virtio-blk ` mỗi boot
 #                                                    # (KT-714: marker hiện hành do `fs_qemu` in)
+#                                                    # **KT-716**: seed `mkfs` + sáu block dựng
+#                                                    # **một lần**, mỗi boot một bản sao; log
+#                                                    # `disk_seed_sha256=… unchanged=1`
 #   bash test/boot/soak.sh --help
 #
 # Biến môi trường: `SOAK_LOGDIR`/`KT_LOGDIR` (mặc định `$V2_RUN_TMP` hoặc `$TMPDIR/k3-soak.<pid>`),
@@ -92,12 +95,107 @@ TIMEOUT_DS=200 # 20 s/boot (D2-72 Q10), đơn vị 0,1 s
 P_NUM=3        # p = 0,3 % = 3/1000 (D2-24)
 P_DEN=1000
 SMOKE=0
+# **KT-716** — đĩa seed 4 MiB (cùng hình dạng `t26.sh`/`product-riscv64.sh`): dựng **một lần**,
+# mỗi boot đo nhận **bản sao** mở `snapshot=on`; seed không bao giờ được QEMU mở.
+DISK_BYTES=4194304
+FSUTIL_BIN=""
+SEED_DISK=""
+SEED_SHA=""
+SOAK_BOOT_DISK=""
+SOAK_BOOT_DISK_ARGS=()
 
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
 die() {
     echo "soak.sh: $*" >&2
     exit 2
+}
+
+# **KT-716** — sha256 tệp (khuôn `t26.sh`; `shasum` trên macOS, `sha256sum` trên Linux).
+sha256_file() {
+    if command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$1" | awk '{print $1}'
+    elif command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
+    else
+        die "không có shasum/sha256sum để băm seed"
+    fi
+}
+
+# **KT-716** — `vifast-fsutil` (host): `SOAK_FSUTIL` thắng; mặc định `$CARGO_TARGET_DIR/release`,
+# thiếu thì build **đúng** `CARGO_TARGET_DIR` hiện hành (đường kiểm == đường dựng, như `t26.sh`).
+ensure_fsutil() {
+    local td
+    if [ -n "${SOAK_FSUTIL:-}" ]; then
+        FSUTIL_BIN="$SOAK_FSUTIL"
+        [ -x "$FSUTIL_BIN" ] || die "SOAK_FSUTIL không chạy được: $FSUTIL_BIN"
+        return 0
+    fi
+    td="${CARGO_TARGET_DIR:-$V2_ROOT/target}"
+    FSUTIL_BIN="$td/release/vifast-fsutil"
+    [ -x "$FSUTIL_BIN" ] && return 0
+    command -v cargo >/dev/null 2>&1 ||
+        die "không có cargo để build vifast-fsutil (đặt SOAK_FSUTIL=...)"
+    ( cd "$V2_ROOT" && CARGO_TARGET_DIR="$td" cargo build --release -p vifast-fsutil ) \
+        >"$LOGDIR/fsutil-build.log" 2>&1 ||
+        die "build vifast-fsutil FAIL (xem $LOGDIR/fsutil-build.log)"
+    [ -x "$FSUTIL_BIN" ] || die "không thấy vifast-fsutil sau build: $FSUTIL_BIN"
+}
+
+# **KT-716** — seed dựng **đúng một lần**: 4 MiB, `mkfs` + sáu block dữ liệu (cùng bộ mục
+# `tools/kt702-parity-seed.sh`/`product-riscv64.sh`: `/`, `/README`, `/f1`, `/f2`, `/d1`, `/d2`)
+# rồi `fsck`; neo sha256. Thứ tự **cố định** — đổi thứ tự là đổi sha seed.
+prepare_seed_disk() {
+    local size
+    SEED_DISK="$LOGDIR/kt716-seed.img"
+    rm -f "$SEED_DISK" 2>/dev/null
+    "$FSUTIL_BIN" mkfs "$SEED_DISK" >"$LOGDIR/seed-mkfs.log" 2>&1 ||
+        die "mkfs seed FAIL (xem $LOGDIR/seed-mkfs.log)"
+    {
+        "$FSUTIL_BIN" mkdir "$SEED_DISK" /d1 &&
+            "$FSUTIL_BIN" put "$SEED_DISK" /README hello77 &&
+            "$FSUTIL_BIN" put "$SEED_DISK" /f1 a &&
+            "$FSUTIL_BIN" put "$SEED_DISK" /f2 b &&
+            "$FSUTIL_BIN" mkdir "$SEED_DISK" /d1/x &&
+            "$FSUTIL_BIN" mkdir "$SEED_DISK" /d2 &&
+            "$FSUTIL_BIN" mkdir "$SEED_DISK" /d2/y
+    } >>"$LOGDIR/seed-mkfs.log" 2>&1 ||
+        die "seed 6 block dữ liệu FAIL (xem $LOGDIR/seed-mkfs.log)"
+    size="$(wc -c <"$SEED_DISK" | tr -d ' ')"
+    [ "$size" -eq "$DISK_BYTES" ] || die "seed $SEED_DISK sai cỡ: $size B (cần $DISK_BYTES)"
+    "$FSUTIL_BIN" fsck "$SEED_DISK" >>"$LOGDIR/seed-mkfs.log" 2>&1 ||
+        die "fsck seed FAIL (xem $LOGDIR/seed-mkfs.log)"
+    SEED_SHA="$(sha256_file "$SEED_DISK")"
+    echo "# disk_seed: path=$SEED_DISK size=$size sha256=$SEED_SHA (mkfs + 6 block seed + fsck ok; KT-716)"
+}
+
+# **KT-716** — đĩa của **một** boot: bản sao `disk-<i>.raw` của seed (mỗi luồng một tệp, không
+# tranh khoá). QEMU chỉ mở bản sao với `snapshot=on`; xoá sau boot. Không đĩa ⇒ no-op.
+soak_boot_disk_make() { # <i>
+    SOAK_BOOT_DISK=""
+    SOAK_BOOT_DISK_ARGS=()
+    [ "$DISK_MODE" -eq 1 ] || return 0
+    SOAK_BOOT_DISK="$RUNDIR/disk-$1.raw"
+    rm -f "$SOAK_BOOT_DISK" 2>/dev/null
+    cp "$SEED_DISK" "$SOAK_BOOT_DISK" || return 1
+    SOAK_BOOT_DISK_ARGS=(-drive "file=$SOAK_BOOT_DISK,if=none,id=d0,format=raw,snapshot=on"
+        -device virtio-blk-pci,drive=d0)
+    return 0
+}
+
+# **KT-716** — ca đo chỉ hợp lệ khi seed **không đổi**: sha trước = sau (QEMU không mở seed).
+# Chạy qua hook `SOAK_EXTRA_CHECK` của `soak_common_finish` (trước cả nhánh SMOKE ⇒ fail-closed).
+soak_disk_seed_check() {
+    local now
+    [ "$DISK_MODE" -eq 1 ] || return 0
+    now="$(sha256_file "$SEED_DISK")"
+    if [ "$now" = "$SEED_SHA" ]; then
+        echo "# disk_seed_sha256=$SEED_SHA unchanged=1"
+        return 0
+    fi
+    echo "# disk_seed_sha256=$SEED_SHA unchanged=0 after=$now"
+    echo "# soak: SEED-DIRTY seed=$SEED_DISK before=$SEED_SHA after=$now — phép đo KHÔNG hợp lệ (KT-716)" >&2
+    return 1
 }
 
 # KT-78 (OD-K6-6): boot đi qua `qemu_guard.sh` — process group riêng, timeout kill **cả group**,
@@ -240,26 +338,30 @@ if [ "$QEMU_MAJOR" -lt "$QEMU_MIN_MAJOR" ] ||
     die "QEMU $QEMU_VERSION < sàn $QEMU_MIN_MAJOR.$QEMU_MIN_MINOR (D2-72 Q2) — không tự hạ"
 fi
 
-# **KT-347b** — đĩa thật cho soak `virtio-blk`: 4 MiB raw (cùng hình dạng `product-riscv64.sh`),
-# `snapshot=on` để 3 luồng dùng **cùng** tệp mà không tranh khoá ghi (bài học KT-273).
+# **KT-347b / KT-716** — đĩa thật cho soak `virtio-blk`: seed 4 MiB **một lần** (`mkfs` + sáu
+# block dữ liệu + `fsck`, khuôn `t26.sh`/`kt702`), neo sha. Mỗi boot đo nhận **bản sao** của seed
+# (`soak_boot_disk_make`), mở `snapshot=on`; seed **không** bao giờ được QEMU mở ⇒ ba luồng không
+# tranh khoá ghi (bài học KT-273) và sha seed trước = sau.
 SOAK_DISK_ARGS=()
 if [ "$DISK_MODE" -eq 1 ]; then
-    DISK="$LOGDIR/disk0.raw"
-    dd if=/dev/zero of="$DISK" bs=1024 count=4096 2>/dev/null || die "không tạo được đĩa tạm $DISK"
-    [ "$(wc -c <"$DISK" | tr -d ' ')" -eq 4194304 ] || die "đĩa tạm $DISK không phải 4 MiB"
-    SOAK_DISK_ARGS=(-drive "file=$DISK,if=none,id=d0,format=raw,snapshot=on"
+    ensure_fsutil
+    echo "# fsutil: $FSUTIL_BIN"
+    prepare_seed_disk
+    # Lượt dò danh tính (rev-gate) boot **trước** vòng đo: dùng seed với `snapshot=on` (không ghi),
+    # các boot đo dùng bản sao riêng.
+    SOAK_DISK_ARGS=(-drive "file=$SEED_DISK,if=none,id=d0,format=raw,snapshot=on"
         -device virtio-blk-pci,drive=d0)
 fi
 
 QEMU_ARGS=(-machine virt,aia=none,aclint=on -bios "$SBI" -kernel "$IMAGE" -nographic \
-    -cpu rv64 -m 128M -smp 1 -no-reboot ${SOAK_DISK_ARGS[@]+"${SOAK_DISK_ARGS[@]}"}) # D2-72 Q2; KHÔNG -icount (D2-74 c)
+    -cpu rv64 -m 128M -smp 1 -no-reboot) # D2-72 Q2; KHÔNG -icount (D2-74 c); đĩa thêm mỗi boot
 
 # ------------------------------------------------------------------ build + neo ảnh
 echo "# soak KT-57 — $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 echo "# qemu $QEMU_VERSION (sàn $QEMU_MIN_MAJOR.$QEMU_MIN_MINOR, D2-72 Q2); opensbi $SBI"
 echo "# cấu hình: -machine virt,aia=none,aclint=on -cpu rv64 -m 128M -smp 1 -no-reboot; KHÔNG icount (D2-74 c)"
 if [ "$DISK_MODE" -eq 1 ]; then
-    echo "# cấu hình: + virtio-blk-pci (đĩa thật 4 MiB trong $LOGDIR, snapshot=on; KT-347b)"
+    echo "# cấu hình: + virtio-blk-pci (mỗi boot một bản sao của seed 4 MiB $SEED_DISK, snapshot=on; KT-347b/KT-716)"
 fi
 echo "# N=$N lanes=$LANES timeout=$((TIMEOUT_DS / 10))s/boot; p=$P_NUM/$P_DEN (0,3 %) ⇒ n ≥ 3/p = $NEED (D2-24)"
 if command -v git >/dev/null 2>&1; then
@@ -331,7 +433,7 @@ fi
 # KT-135: `QEMU_ARGS` được dựng **trước** khối build (dòng ~177) nên nếu nhánh canonical đổi
 # `IMAGE` thì phải dựng lại — nếu không, soak sẽ boot ảnh cũ trong `target/`.
 QEMU_ARGS=(-machine virt,aia=none,aclint=on -bios "$SBI" -kernel "$IMAGE" -nographic \
-    -cpu rv64 -m 128M -smp 1 -no-reboot ${SOAK_DISK_ARGS[@]+"${SOAK_DISK_ARGS[@]}"})
+    -cpu rv64 -m 128M -smp 1 -no-reboot) # KT-716: đĩa của từng boot do `soak_boot_disk_make` thêm
 
 # D2-72 Q5: `.data+.sdata+.bss+.sbss` ≤ 262.144 B — fail nếu vượt, không nới.
 bash "$BUDGET" "$IMAGE" product || die "budget ảnh sản phẩm VƯỢT trần (D2-72 Q5)"
@@ -414,11 +516,22 @@ echo "# log: $RUNDIR/boot-<i>.log (mỗi boot một tệp; kết quả: $RESULTS
 # boot_one <i>: chạy 1 boot, kiểm 6 bất biến, ghi `ok i` hoặc `fail i <lý do>`. Trả 0/1.
 boot_one() {
     local i="$1" out="$RUNDIR/boot-$i.log" pid="" waited=0 why="" got_build="" got_text="" n=0
-    local tap="" plan="" ok1="" halt="" img=""
+    local tap="" plan="" ok1="" halt="" img="" rc=0 disk=""
+
+    # **KT-716** — mỗi boot đo một **bản sao** seed (QEMU không mở seed); không đĩa ⇒ no-op.
+    if ! soak_boot_disk_make "$i"; then
+        printf 'fail %s infra seed-copy\n' "$i" >>"$RESULTS"
+        echo "boot $i/$N FAIL: không tạo được bản sao seed (infra) log=$out" >&2
+        return 1
+    fi
+    disk="$SOAK_BOOT_DISK"
 
     # KT-78: QEMU trong process group riêng + timeout kill cả group (125 = không khởi động được).
-    qg_boot "$out" "$TIMEOUT_DS" "$QEMU" "${QEMU_ARGS[@]}"
-    if [ "$?" -ne 0 ]; then
+    qg_boot "$out" "$TIMEOUT_DS" "$QEMU" "${QEMU_ARGS[@]}" \
+        ${SOAK_BOOT_DISK_ARGS[@]+"${SOAK_BOOT_DISK_ARGS[@]}"}
+    rc=$?
+    [ -n "$disk" ] && rm -f "$disk" 2>/dev/null
+    if [ "$rc" -ne 0 ]; then
         pid="$QG_LAST_PID"
         printf 'fail %s timeout-%ss\n' "$i" "$((TIMEOUT_DS / 10))" >>"$RESULTS"
         echo "boot $i/$N FAIL: quá $((TIMEOUT_DS / 10)) s (treo) pid=$pid log=$out" >&2
@@ -490,19 +603,29 @@ soak_wait_re() { # $1 ERE, $2 max polls, $3 poll secs, $4 pid, $5 log
 }
 
 boot_one_shell() {
-    local i="$1" out="$RUNDIR/boot-$i.log" fifo="$RUNDIR/fifo-$i" pid="" why="" n=""
+    local i="$1" out="$RUNDIR/boot-$i.log" fifo="$RUNDIR/fifo-$i" pid="" why="" n="" disk=""
+    # **KT-716** — mỗi boot đo một **bản sao** seed (QEMU không mở seed); không đĩa ⇒ no-op.
+    if ! soak_boot_disk_make "$i"; then
+        printf 'fail %s infra seed-copy\n' "$i" >>"$RESULTS"
+        echo "boot $i/$N FAIL: không tạo được bản sao seed (infra) log=$out" >&2
+        return 1
+    fi
+    disk="$SOAK_BOOT_DISK"
     rm -f "$fifo" 2>/dev/null || true
     mkfifo "$fifo" 2>/dev/null || {
+        rm -f "$disk" 2>/dev/null
         printf 'fail %s infra no-fifo\n' "$i" >>"$RESULTS"
         return 1
     }
     # RDWR: `open` của QEMU không chặn; byte bơm vào nằm trong pipe tới khi QEMU đọc.
     exec 8<>"$fifo" || {
+        rm -f "$disk" 2>/dev/null
         printf 'fail %s infra no-fifo-open\n' "$i" >>"$RESULTS"
         return 1
     }
     : >"$out"
-    "$QEMU" "${QEMU_ARGS[@]}" <"$fifo" >"$out" 2>&1 &
+    "$QEMU" "${QEMU_ARGS[@]}" ${SOAK_BOOT_DISK_ARGS[@]+"${SOAK_BOOT_DISK_ARGS[@]}"} \
+        <"$fifo" >"$out" 2>&1 &
     pid=$!
 
     # (1) `shell>` — U-mode shell đã lên.
@@ -537,6 +660,7 @@ boot_one_shell() {
         [ "$?" -eq 0 ] || why="$why,qemu-rc-khac-0"
     fi
     rm -f "$fifo" 2>/dev/null || true
+    [ -n "$disk" ] && rm -f "$disk" 2>/dev/null
 
     # (4) danh tính ảnh: dòng `# build:` do kernel in phải khớp ảnh đang chạy.
     # KT-143: dòng danh tính nay có `algo=` — đòi **đúng** dạng mới, không nhận dạng cũ, vì soak
@@ -597,5 +721,9 @@ SOAK_BUILD_ID="$WANT_BUILD"
 SOAK_IMAGE="$IMAGE"
 SOAK_RESULTS="$RESULTS"
 SOAK_WALL="$WALL"
+# **KT-716** — seed phải không đổi; hook chạy **trước** nhánh SMOKE (fail-closed như boot đỏ).
+if [ "$DISK_MODE" -eq 1 ]; then
+    SOAK_EXTRA_CHECK="soak_disk_seed_check"
+fi
 soak_common_finish
 exit $?

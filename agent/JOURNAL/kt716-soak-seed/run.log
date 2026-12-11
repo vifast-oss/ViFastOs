@@ -1,0 +1,54 @@
+# soak: SMOKE N=20 < 1000 — KHÔNG phải bằng chứng cổng K3 (D2-24), luôn exit 1
+# measure-lock: ĐÃ GIỮ khoá máy đo (pid=35014 host=mps nhãn="soak riscv64 N=20 lanes=1")
+# fsutil: /private/tmp/kt716-target/release/vifast-fsutil
+# disk_seed: path=/private/tmp/vifast-wt/1/agent/JOURNAL/kt716-soak-seed/boots/kt716-seed.img size=4194304 sha256=47dada6225d9ab777d97213cb05adb4fab782556537c51dc25f086bf4e2061b3 (mkfs + 6 block seed + fsck ok; KT-716)
+# soak KT-57 — 2026-12-11T17:20:07Z
+# qemu 11.1.3 (sàn 9.2, D2-72 Q2); opensbi /opt/homebrew/share/qemu/opensbi-riscv64-generic-fw_dynamic.bin
+# cấu hình: -machine virt,aia=none,aclint=on -cpu rv64 -m 128M -smp 1 -no-reboot; KHÔNG icount (D2-74 c)
+# cấu hình: + virtio-blk-pci (mỗi boot một bản sao của seed 4 MiB /private/tmp/vifast-wt/1/agent/JOURNAL/kt716-soak-seed/boots/kt716-seed.img, snapshot=on; KT-347b/KT-716)
+# N=20 lanes=1 timeout=20s/boot; p=3/1000 (0,3 %) ⇒ n ≥ 3/p = 1000 (D2-24)
+# git HEAD=66bdb061c8e4c44e8349680b975d58db670e273e dirty-kernel-paths=0
+# infra before: qemu_total=0 qemu_ppid1=0 qemu_own=0 qemu_foreign=0 qemu_foreign_allow=0 qemu_foreign_allowed=0 loadavg_1m=1.45 loadavg_5m=1.81 loadavg_15m=2.83 ncpu=12 boot_done=0 verdict=OK
+# ảnh cho trước (không build): /private/tmp/kt716-target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64
+# image=product path=/private/tmp/kt716-target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 file=750136 arch=riscv64(e_machine=243) data+bss=49960 budget=262144 label_budget=65536 stack=65536 guard=4096 smp_stacks=0 bootpt=0 bootstacks=0 corespace=189744 user=0 trap_stack=16384 syscall_stack=32768 hart_stacks=831488 noload=1163504
+# sections-seen: .text=203376 .rodata=174152 .data=6072 .bss=43888 .corespace=189744 .perhart=23488 .stack_guard=4096 .stack=65536 .trap_stack=16384 .syscall_stack=32768 .hart_stacks=831488 .riscv.attributes=116 
+# perhart: bytes=23488
+# data+bss-sections: .data=6072 .bss=43888 
+# image=product ktest-strings=0
+# image=product bytes=750136 sha256=2e7ad4f2e8ba66c2f28c4c1877cd1adc4521d72cb5680470f787799d9969d519
+# BUILD_ID (D2-80) = build=e8f088fd1cf8042a text=203376
+# rev-gate (KT-86): build + boot MỘT lần ảnh sản phẩm để đọc dòng '# build:'
+REV-STATE: root=/private/tmp/vifast-wt/1 head_rev=66bdb061c8e4 inputs=a56be22d0e1a4231 count=641 dirty=0 scope=[kernel lib user Cargo.toml Cargo.lock rust-toolchain.toml tools/repro-build.sh tools/rustc-canon.rs]
+# rev-gate: ảnh có shell không tự thoát (timeout) — đã có dòng '# build:', tiếp tục
+REV-GATE: ACCEPT inputs=a56be22d0e1a4231 current_inputs=a56be22d0e1a4231 head_rev=66bdb061c8e4 count=641 log=/private/tmp/vifast-wt/1/agent/JOURNAL/kt716-soak-seed/boots/kt86-rev-gate.log
+# log: /private/tmp/vifast-wt/1/agent/JOURNAL/kt716-soak-seed/boots/run-20261212-022122-35014/boot-<i>.log (mỗi boot một tệp; kết quả: /private/tmp/vifast-wt/1/agent/JOURNAL/kt716-soak-seed/boots/run-20261212-022122-35014/results.txt)
+# soak: bắt đầu N=20 lanes=1 17:21:22Z
+boot 1/20 ok
+boot 2/20 ok
+boot 3/20 ok
+boot 4/20 ok
+boot 5/20 ok
+boot 6/20 ok
+boot 7/20 ok
+boot 8/20 ok
+boot 9/20 ok
+boot 10/20 ok
+boot 11/20 ok
+boot 12/20 ok
+boot 13/20 ok
+boot 14/20 ok
+boot 15/20 ok
+boot 16/20 ok
+boot 17/20 ok
+boot 18/20 ok
+boot 19/20 ok
+boot 20/20 ok
+# infra after: qemu_total=0 qemu_ppid1=0 qemu_own=0 qemu_foreign=0 qemu_foreign_allow=0 qemu_foreign_allowed=0 loadavg_1m=1.85 loadavg_5m=1.86 loadavg_15m=2.75 ncpu=12 boot_done=1 verdict=OK
+# infra: invalid=0 isolation_bad=0 guard_log=/private/tmp/vifast-wt/1/agent/JOURNAL/kt716-soak-seed/boots/qemu-guard.log
+# guard_summary_log=/private/tmp/vifast-wt/1/agent/JOURNAL/kt716-soak-seed/boots/guard-summary.log
+# soak: xong wall=19s (1 boot/s); ok=20 fail=0 tổng=20/20
+# soak: BUILD_ID=e8f088fd1cf8042a sha256=2e7ad4f2e8ba66c2f28c4c1877cd1adc4521d72cb5680470f787799d9969d519 git=66bdb061c8e4c44e8349680b975d58db670e273e
+# soak: 20/20 lỗi=0 — 0/N chỉ là trần (QD §5.3); không retry (D2-07)
+# disk_seed_sha256=47dada6225d9ab777d97213cb05adb4fab782556537c51dc25f086bf4e2061b3 unchanged=1
+# soak: SMOKE N=20 < 1000 — KHÔNG phải bằng chứng cổng K3
+# measure-lock: đã nhả khoá (pid=35014)

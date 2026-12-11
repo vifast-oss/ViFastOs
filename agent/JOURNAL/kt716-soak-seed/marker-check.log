@@ -1,0 +1,6 @@
+marker-check (KT-716) — dung dung phep kiem cua boot_one_shell: grep -qE '^# fs: medium=virtio-blk '
+duong: log boot that (agent/JOURNAL/kt716-soak-seed/boots/session-20261212-022122-35014/boot-1.log) -> KHOP (boot XANH)
+am: bo dong medium khoi log that -> KHONG-KHOP (DO dung, fail-closed)
+am: log dia chua seed (KT-714, formatted=0) -> KHONG-KHOP (DO dung)
+used: 20 log co dong 'formatted=1 used=6 total=8162' dung -> 20/20
+probe: block1_magic=56463034 ('VF04') formatted=1 -> 20/20
