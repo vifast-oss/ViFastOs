@@ -17,9 +17,16 @@
 # (96 block, vùng dữ liệu 66 block, `used=6` — đúng hình học `df` của spec ghim). Đo lại
 # `--mode serial --image product` trên **cùng** ảnh product-all: **28/28**, `KET_LUAN=ok`.
 #
+# **KT-717 (2026-12-12)** — đo lại trên **kernel cuối** (sau KT-715/KT-711b/KT-713; các thay đổi
+# này chạm pager/FS nên phép đo KT-702 không còn đại diện): cùng đường serial + cùng đĩa seed,
+# ảnh product-all dựng từ cây hiện tại — **28/28**, `KET_LUAN=ok`. Baseline thêm **danh tính ảnh**
+# `build_inputs` + `build_dirty` (khớp dòng `# build:` trong log); máy kiểm so cả hai, nên log của
+# ảnh cũ cùng đường đo **không** được đọc như baseline này nữa.
+#
 # `tools/check-parity-baseline.py` so từng trường với log **và** so `mode`/`image`/`negative`/
-# `disk`/`disk_blocks` ở dòng `# run.sh:` đầu log, nên một log đo sai ảnh/đường/đĩa không thể được
-# đọc như baseline này nữa.
+# `disk`/`disk_blocks` ở dòng `# run.sh:` đầu log, cùng `build_inputs`/`build_dirty` từ dòng
+# `# build:`, nên một log đo sai ảnh/đường/đĩa/phiên bản kernel không thể được đọc như baseline
+# này nữa.
 #
 # `status = green`: cả 28 mục `active` của spec đạt trên ảnh sản phẩm **có đĩa**. `disk` là sha256
 # của ảnh đĩa seed (danh tính theo **byte** của seed, không theo đường dẫn — cùng lý do P20 với
@@ -29,15 +36,17 @@ total = 28
 ok = 28
 not_ok = 0
 deferred = 0
-run_log = "agent/JOURNAL/k6r02/parity-product-disk-20261211.log"
-date = "2026-12-11"
+run_log = "agent/JOURNAL/k6r02/parity-product-final-20261212.log"
+date = "2026-12-12"
 mode = "serial"
 image = "product"
 negative = "none"
+build_inputs = "c0750201a7eaf562"
+build_dirty = 0
 disk = "287ea1a4a4d21f32ecaaee2eb4772758866f6921c2e9da8189b5d63a24b72c73"
 disk_blocks = 96
 seed = "tools/kt702-parity-seed.sh"
-note = "KT-702 (2026-12-11) đo ĐÚNG ảnh sản phẩm hợp nhất product-all bằng --mode serial --image product CÓ ĐĨA: --disk seed 96 block (sha256 287ea1a4a4d21f32ecaaee2eb4772758866f6921c2e9da8189b5d63a24b72c73, 49152 B, tools/kt702-parity-seed.sh, used=6/vùng dữ liệu 66) + --send-delay-ms 3000 + --timeout-ds 400. Mỗi boot dùng bản sao đĩa (runner in disk_copy + sha sau boot; cuối lượt disk_master_sha256_before/after unchanged=1) nên lệnh ghi của spec không phá seed. Ảnh: sha 26dc2892999274f4650a8793d96b42ee01728c4f19d8612744743c5039f0dbde, 936120 B, dòng danh tính # build: algo=kt134-v6 inputs=b749dd93095618b1 dirty=0, kernel in # shell: up cmds=... => KHÔNG phải ảnh ktest-proc/proc_demo. Kết quả: total=28 ok=28 deferred=0, not_ok=0 timeout=0, KET_LUAN=ok (exit 0); 12 lệnh nhóm FS từng đỏ ở KT-700 (cd/ls/cat/mkdir/rm/mv/ln/stat/sync/truncate/fsck/df) nay đạt nhờ đĩa seed, KHÔNG nới expect/serial_min_count/timeout_ms của spec. run/runfs/exec vẫn là PASS YẾU (in dòng neo # shell: <verb> path=... trước khi đọc FS; /hello.elf không có trên seed). Không sửa spec/, kernel/, lib/, user/."
+note = "KT-717 (2026-12-12) đo lại trên KERNEL CUỐI (HEAD 991fb5bf, sau KT-715/KT-711b/KT-713) ảnh sản phẩm hợp nhất product-all bằng --mode serial --image product CÓ ĐĨA: --disk seed 96 block (sha256 287ea1a4a4d21f32ecaaee2eb4772758866f6921c2e9da8189b5d63a24b72c73, 49152 B, tools/kt702-parity-seed.sh, used=6/vùng dữ liệu 66 — trùng KT-702) + --send-delay-ms 3000 + --timeout-ds 400. Ảnh: sha e02d851f9ba9934eaa111be466c8f930c54729755f3fa6a77df0ed61cb22588d, 936112 B, dòng danh tính # build: algo=kt134-v6 inputs=c0750201a7eaf562 dirty=0 (baseline ghim build_inputs+build_dirty), kernel in # shell: up cmds=... => KHÔNG phải ảnh ktest-proc/proc_demo. Mỗi boot dùng bản sao đĩa (runner in disk_copy + sha sau boot; cuối lượt disk_master_sha256_before/after unchanged=1). Kết quả: total=28 ok=28 deferred=0, not_ok=0 timeout=0, KET_LUAN=ok (exit 0); hạ tầng trước/sau verdict=OK, qemu_con_sot_total=0. KHÔNG nới expect/serial_min_count/timeout_ms của spec. run/runfs/exec vẫn là PASS YẾU (in dòng neo # shell: <verb> path=... trước khi đọc FS; /hello.elf không có trên seed). Không sửa spec/, kernel/, lib/, user/. Một lượt đo đầu bị huỷ sau boot 1 vì T-INFRA (QEMU ngoài script ở # infra before) — log không dùng."
 
 
 # -------------------------------------------------------------------------------------------------
@@ -53,20 +62,24 @@ note = "KT-702 (2026-12-11) đo ĐÚNG ảnh sản phẩm hợp nhất product-a
 #
 # Ảnh ca âm dựng **mặc định** (0 feature `product-shell`/`product-pager`) nên kernel in `# k3 halt`
 # rồi `halt(0)`; `image = "custom"` vì runner nhận **đường dẫn ảnh** (không phải `product`).
+# **KT-717** — ca âm đo lại trên kernel cuối (cùng build-inputs với ảnh dương, khác feature):
+# `build_inputs`/`build_dirty` ghim dòng `# build:` của ảnh ca âm; máy kiểm so cả hai.
 [negative_case.no-shell]
 status = "expected-red"
 total = 28
 ok = 0
 not_ok = 28
 deferred = 0
-run_log = "agent/JOURNAL/k6r02/parity-product-noshell-20261211.log"
-date = "2026-12-11"
+run_log = "agent/JOURNAL/k6r02/parity-product-final-noshell-20261212.log"
+date = "2026-12-12"
 mode = "serial"
 image = "custom"
 negative = "no-shell"
+build_inputs = "c0750201a7eaf562"
+build_dirty = 0
 disk = "287ea1a4a4d21f32ecaaee2eb4772758866f6921c2e9da8189b5d63a24b72c73"
 disk_blocks = 96
 seed = "tools/kt702-parity-seed.sh"
 expect_ket_luan = "khong_co_shell"
 expect_exit = 5
-note = "KT-706 (2026-12-11) ca âm 'tắt shell': ảnh dựng KHÔNG feature product-shell/product-pager (mặc định, in '# k3 halt'), sha256 ca2e9c0a49a86caba881b9867317a9b69694f10962c24f61c3f89686189dae07, 297536 B, dòng danh tính '# build: algo=kt134-v6 inputs=b749dd93095618b1 dirty=0'; đo bằng cùng runner/đĩa seed 96 block/kịch bản spec (--mode serial --negative no-shell --send-delay-ms 3000 --timeout-ds 400). Kỳ vọng ĐỎ: ok=0, not_ok=28, khong_co_shell=28, timeout=0, KET_LUAN=khong_co_shell (exit 5); 0 dòng '# shell: up', 28 dòng '# k3 halt'; đĩa seed unchanged=1. Ca âm chứng minh parity ĐỎ khi ảnh không có shell — không nới expect/serial_min_count/timeout_ms."
+note = "KT-717 (2026-12-12) ca âm 'tắt shell' trên KERNEL CUỐI: ảnh dựng KHÔNG feature product-shell/product-pager (mặc định, in '# k3 halt'), sha256 74b94ce47f6a9d17be46498d82b294f5ddc393562514e3228cef0b0c8058714d, 297536 B, dòng danh tính '# build: algo=kt134-v6 inputs=c0750201a7eaf562 dirty=0' (cùng build-inputs với ảnh dương, khác feature; baseline ghim build_inputs+build_dirty); đo bằng cùng runner/đĩa seed 96 block/kịch bản spec (--mode serial --negative no-shell --send-delay-ms 3000 --timeout-ds 400). Kỳ vọng ĐỎ: ok=0, not_ok=28, khong_co_shell=28, timeout=0, KET_LUAN=khong_co_shell (exit 5); 0 dòng '# shell: up', 28 dòng '# k3 halt'; đĩa seed unchanged=1. Hạ tầng before/after verdict=OK; dòng đếm cuối ghi nhận một QEMU ngoài script tại thời điểm đếm (qemu_con_sot_total=1 qemu_cua_script=0 — như KT-706, không do task tạo, không kill PID lạ). Ca âm chứng minh parity ĐỎ khi ảnh không có shell — không nới expect/serial_min_count/timeout_ms."
