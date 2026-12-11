@@ -25,9 +25,10 @@ use vifast_plat_common::bootinfo::{
     Mmio64WindowError, PciRangesStatus,
 };
 use vifast_plat_common::pci_wire::{
-    checked_bar_end, discover, select_window, BarKind, DriverAssign, PciBus, PciCfg, PciPolicy,
-    ScanRange, VirtioKind, CAP_ID_VENDOR, CFG_BAR0, CFG_CAP_PTR, CFG_STATUS, CFG_VENDOR_ID,
-    STATUS_CAP_LIST, VENDOR_VIRTIO, VIRTIO_BLK_MODERN,
+    checked_bar_end, discover, relocate_to_window64, select_assign_at, select_window, AssignAt,
+    BarKind, DriverAssign, PciBus, PciCfg, PciPolicy, ScanRange, VirtioKind, CAP_ID_VENDOR,
+    CFG_BAR0, CFG_CAP_PTR, CFG_STATUS, CFG_VENDOR_ID, STATUS_CAP_LIST, VENDOR_VIRTIO,
+    VIRTIO_BLK_MODERN,
 };
 
 const MMIO32: (u64, u64) = (0x4000_0000, 0x4000_0000);
@@ -679,4 +680,153 @@ fn cua_so_64_nho_hon_leaf_fail_closed_assign64_nowindow() {
     let out = discover(&mut bus, &policy_for(if window_ok { MMIO64.1 } else { 0 }));
     let fail = out.expect_err("cửa sổ 64 thiếu leaf ⇒ BAR64 phải fail-closed");
     assert_eq!(fail.stage, "assign64-nowindow");
+}
+
+// ---------------------------------------------------------------------------------------------
+// **`KT-694`** — `init_for_at` nhận **cả** PA cửa sổ 32-bit và 64-bit (audit P2-9 mục 11)
+// ---------------------------------------------------------------------------------------------
+
+/// PA leaf 3 (thiết bị `input`) của **cửa sổ 32-bit** — dạng chữ ký cũ `init_for_at(kind, base)`.
+const AT32_INPUT_LEAF: u64 = MMIO32.0 + 3 * LEAF;
+/// PA **cùng leaf** trong **cửa sổ 64-bit** — BAR64 phải nhận PA này, không nhận PA 32-bit.
+const AT64_INPUT_LEAF: u64 = MMIO64.0 + 3 * LEAF;
+
+/// `assign.base` kiểu `KT-694` khi cửa sổ 64 **khả dụng**: BAR32 → PA 32-bit (hành vi cũ),
+/// BAR64 → PA 64-bit.
+fn assign_at_win64_ok(_kind: VirtioKind, bar_kind: BarKind) -> u64 {
+    select_assign_at(
+        bar_kind,
+        AssignAt {
+            mmio32: AT32_INPUT_LEAF,
+            mmio64: AT64_INPUT_LEAF,
+        },
+        true,
+    )
+    .unwrap_or_default()
+}
+
+/// Cùng `assign.base` nhưng cửa sổ 64 **vắng** ⇒ BAR64 nhận 0 (fail-closed có tên ở `discover`).
+fn assign_at_win64_absent(_kind: VirtioKind, bar_kind: BarKind) -> u64 {
+    select_assign_at(
+        bar_kind,
+        AssignAt {
+            mmio32: AT32_INPUT_LEAF,
+            mmio64: AT64_INPUT_LEAF,
+        },
+        false,
+    )
+    .unwrap_or_default()
+}
+
+/// Chính sách kiểu riscv64 với `assign.base` của KT-694.
+fn policy_at(base: fn(VirtioKind, BarKind) -> u64, window64_bytes: u64) -> PciPolicy {
+    PciPolicy {
+        kind: VirtioKind::Blk,
+        scan: ScanRange::new(1, 1, 1),
+        assign: DriverAssign {
+            base,
+            window_base: MMIO32.0,
+            window_bytes: MMIO32.1,
+            window64_base: MMIO64.0,
+            window64_bytes,
+            max_bar: 2 << 20,
+        },
+        reserved: &[],
+        extra_conflict: None,
+    }
+}
+
+#[test]
+fn kt694_bar64_nhan_pa_cua_so_64_khong_nhan_pa_32() {
+    // BAR `Memory64` + cửa sổ 64 khả dụng ⇒ gán đúng PA 64-bit (leaf input), không PA 32-bit.
+    let mut bus = FakeBus {
+        cfg: FakeCfg::blk_with_bar(4, 0xffff_c00c, 0xffff_ffff),
+    };
+    let out = discover(&mut bus, &policy_at(assign_at_win64_ok, MMIO64.1))
+        .expect("BAR64 + PA trong cửa sổ 64 phải gán được");
+    assert_eq!(out.bar_kind, BarKind::Memory64);
+    assert_eq!(out.bar_assigned, AT64_INPUT_LEAF);
+}
+
+#[test]
+fn kt694_bar32_giu_pa_cu_khi_cua_so_64_kha_dung() {
+    // Hồi quy hành vi cũ: BAR32 **luôn** PA 32-bit kể cả khi cửa sổ 64 khả dụng.
+    let mut bus = FakeBus {
+        cfg: FakeCfg::blk_with_bar(1, 0xffff_c000, 0),
+    };
+    let out = discover(&mut bus, &policy_at(assign_at_win64_ok, MMIO64.1))
+        .expect("BAR32 vào PA 32-bit phải gán được");
+    assert_eq!(out.bar_kind, BarKind::Memory32);
+    assert_eq!(out.bar_assigned, AT32_INPUT_LEAF);
+}
+
+#[test]
+fn kt694_bar64_cua_so_vang_fail_closed_co_ten() {
+    // Cửa sổ 64 vắng ⇒ selector trả `None` ⇒ base 0 ⇒ `discover` fail-closed
+    // `assign64-nowindow` **trước** khi ghi BAR; PA 32-bit không bị dùng cho BAR64.
+    let mut bus = FakeBus {
+        cfg: FakeCfg::blk_with_bar(4, 0xffff_c00c, 0xffff_ffff),
+    };
+    let out = discover(&mut bus, &policy_at(assign_at_win64_absent, 0));
+    let fail = out.expect_err("cửa sổ 64 vắng ⇒ BAR64 phải fail-closed");
+    assert_eq!(fail.stage, "assign64-nowindow");
+    assert_eq!(
+        bus.cfg.read32(CFG_BAR0 + 16) & 0xf,
+        0xc,
+        "BAR4 không bị ghi PA nào"
+    );
+}
+
+#[test]
+fn kt694_select_assign_at_theo_loai_bar() {
+    // Tầng chọn PA thuần: BAR32 → PA32 (không phụ thuộc cửa sổ 64); BAR64 → PA64 chỉ khi
+    // cửa sổ 64 khả dụng; I/O → `None` (không có cửa sổ MMIO nào).
+    let at = AssignAt {
+        mmio32: AT32_INPUT_LEAF,
+        mmio64: AT64_INPUT_LEAF,
+    };
+    assert_eq!(
+        select_assign_at(BarKind::Memory32, at, true),
+        Some(AT32_INPUT_LEAF)
+    );
+    assert_eq!(
+        select_assign_at(BarKind::Memory32, at, false),
+        Some(AT32_INPUT_LEAF)
+    );
+    assert_eq!(
+        select_assign_at(BarKind::Memory64, at, true),
+        Some(AT64_INPUT_LEAF)
+    );
+    assert_eq!(select_assign_at(BarKind::Memory64, at, false), None);
+    assert_eq!(select_assign_at(BarKind::Io, at, true), None);
+    // `both` = chữ ký cũ một PA: cả hai cửa sổ cùng giá trị.
+    assert_eq!(
+        AssignAt::both(0x1000),
+        AssignAt {
+            mmio32: 0x1000,
+            mmio64: 0x1000
+        }
+    );
+}
+
+#[test]
+fn kt694_relocate_pa_32_sang_cua_so_64() {
+    // `init_for_at(kind, base)` cũ nhận PA cửa sổ 32-bit; BAR64 phải nhận **cùng leaf**
+    // trong cửa sổ 64 (không gán PA 32-bit cho BAR64), PA đã ở cửa sổ 64 giữ nguyên.
+    let w32 = MMIO32;
+    assert_eq!(
+        relocate_to_window64(AT32_INPUT_LEAF, w32, MMIO64.0),
+        AT64_INPUT_LEAF
+    );
+    assert_eq!(
+        relocate_to_window64(AT64_INPUT_LEAF, w32, MMIO64.0),
+        AT64_INPUT_LEAF
+    );
+    // Ngoài cả hai cửa sổ: giữ nguyên — `discover` sẽ từ chối `assign-outside`.
+    assert_eq!(relocate_to_window64(0x1234, w32, MMIO64.0), 0x1234);
+    // Cửa sổ 32 rỗng ⇒ không dời (fail-closed ở tầng chọn, không đoán địa chỉ).
+    assert_eq!(
+        relocate_to_window64(AT32_INPUT_LEAF, (MMIO32.0, 0), 0),
+        AT32_INPUT_LEAF
+    );
 }

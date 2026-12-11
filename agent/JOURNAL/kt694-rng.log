@@ -1,0 +1,13 @@
+# qemu 11.1 (/opt/homebrew/bin/qemu-system-riscv64)
+# opensbi /opt/homebrew/share/qemu/opensbi-riscv64-generic-fw_dynamic.bin
+# cargo check -p vifast-rngsrv --target riscv64gc-unknown-none-elf (RUSTFLAGS=--cfg rt_alloc)
+# cargo test -p vifast-rngsrv (host, RUSTFLAGS=--cfg rt_alloc)
+# build ảnh sản phẩm riscv64 (--features product-rng)
+cp: /private/tmp/vifast-wt/2/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 and /private/tmp/vifast-wt/2/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 are identical (not copied).
+# boot 1/2: CÓ -device virtio-rng-pci
+# QEMU không thoát sạch (rc=124) — log /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt423j-rng/boot-dev.log
+# boot 2/2: VẮNG -device virtio-rng-pci (ca âm)
+# QEMU không thoát sạch (rc=124) — log /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt423j-rng/boot-nodev.log
+ok 1 - rng.sh: virtio-rng chạy ở U-mode, entropy THẬT (bytes/χ²) + ca âm vắng thiết bị
+# log: /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt423j-rng/kt423j-rng-dev.log /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt423j-rng/kt423j-rng-nodev.log
+EXIT=0
