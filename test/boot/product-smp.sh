@@ -52,6 +52,8 @@ FEATURES="${KT473C_FEATURES:-product-smp}"
 LOG_DIR="${KT473C_LOGDIR:-$(v2_env_logdir kt473c-product-smp KT473C_LOGDIR)}"
 BUILD=1
 NEG="single-hart"
+CHECK_SMP=""
+CHECK_LOG=""
 TIMEOUT_DS=1200 # 120 s/boot: FS mount + exec u1b-demo + thread/spin + halt
 READY_DS=300    # 30 s tới prompt `shell>`
 CHECKS=0
@@ -74,9 +76,12 @@ usage() {
     cat <<'EOF'
 Dùng: bash test/boot/product-smp.sh [--image <ELF>] [--features <ds>] [--no-build]
                                     [--negative single-hart|none] [--print-logdir] [--help]
+                                    [--check-log <smp> <log>]
 
   -smp 1/2/4 lần lượt (tuần tự, 1 QEMU/lúc); mỗi boot chờ `shell>` rồi gõ `run /u1b-demo.elf`.
   Mặc định chạy cả ca âm `single-hart` (build lại ảnh với feature `smp-single-hart`).
+  `--check-log <smp> <log>`: chỉ chấm lại một log boot đã có (không QEMU, không build) — dùng
+  cho ca hồi quy/ca âm của phép kiểm, không phải đường cổng.
 EOF
 }
 
@@ -86,6 +91,9 @@ while [ $# -gt 0 ]; do
         --features) FEATURES="${2:-}"; shift 2 ;;
         --no-build) BUILD=0; shift ;;
         --negative) NEG="${2:-}"; shift 2 ;;
+        --check-log)
+            [ $# -ge 3 ] || die "cần --check-log <smp> <log>"
+            CHECK_SMP="$2"; CHECK_LOG="$3"; shift 3 ;;
         --print-logdir) echo "$LOG_DIR"; exit 0 ;;
         -h | --help) usage; exit 0 ;;
         *) die "tham số lạ: $1" ;;
@@ -257,7 +265,10 @@ check_boot() {
             bad "$name (-smp $smp): refuse=${ref:-?} ≠ 0 (TCB kế chưa đăng ký khe preempt)"
         fi
     fi
-    tlb_line="$(line "$log" '^# tlb: remote=')"
+    # **`KT-710`** — console nhiều hart: hart khác có thể chèn ký tự vào **giữa** các `write_str`
+    # của một dòng (log thật run14: ` code=# tlb: remote=1 …`), làm dòng mất neo `^`. Đọc dòng
+    # bằng chứng **không neo**; ngưỡng giữ nguyên (vẫn đòi `shootdowns>0`, `acks>0`, `timeouts=0`).
+    tlb_line="$(line "$log" '# tlb: remote=')"
     if [ -z "$tlb_line" ]; then
         bad "$name: thiếu dòng '# tlb: remote='"
         return 1
@@ -327,6 +338,18 @@ negative_single_hart() {
 }
 
 main() {
+    if [ -n "$CHECK_LOG" ] || [ -n "$CHECK_SMP" ]; then
+        [ -n "$CHECK_SMP" ] && [ -n "$CHECK_LOG" ] || die "cần --check-log <smp> <log>"
+        case "$CHECK_SMP" in 1 | 2 | 4) ;; *) die "--check-log: smp phải 1|2|4 (nhận $CHECK_SMP)" ;; esac
+        [ -f "$CHECK_LOG" ] || die "không thấy log $CHECK_LOG"
+        check_boot "check-log" "$CHECK_SMP" "$CHECK_LOG" || true
+        if [ "$FAILS" -eq 0 ]; then
+            echo "# product-smp: checks=$CHECKS fails=0"
+            exit 0
+        fi
+        echo "# product-smp: checks=$CHECKS fails=$FAILS"
+        exit 1
+    fi
     find_qemu
     [ -f "$ELFS/u1b-demo.elf" ] || die "không thấy $ELFS/u1b-demo.elf (bật feature product-apps)"
     find_fsutil
