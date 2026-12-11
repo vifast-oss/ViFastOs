@@ -18,9 +18,12 @@
 #      **không** crate nào trong đồ thị bật feature `ktest` (harness). Bật lại `net = ["ktest"]`
 #      kiểu cũ ⇒ đỏ **trước khi boot tới marker**.
 #   2. **Budget**: `budget.sh <ảnh> product` (trần I7 262.144 B, D2-72 Q5).
-#   3. **D2-08**: ảnh sản phẩm **không** chứa chuỗi harness (`ktest`, `# harness`, `not ok`,
-#      `TAP_TESTS`). `TAP version 13`/`ok 1 - k3 boot` là **smoke sản phẩm** của K3, không phải
-#      harness (đã có ở `run.sh`/`soak.sh` — giữ nguyên).
+#   3. **D2-348 (G6, hai lớp)** — `tools/check-product-image.py <ảnh> <log boot>`:
+#      **lớp CẤM** = 0 trong `strings -a` của ảnh (`# harness`, `not ok`, `# TAP `, `# ktest` +
+#      kế hoạch TAP của suite `1..71`/`1..29`/`1..11`/`1..10`/`1..2`); **lớp BẮT BUỘC** = log boot
+#      có **đúng một** `TAP version 13`, **đúng một** `ok 1 - k3 boot`, **đúng một**
+#      `# k3 image=product`. Trace vận hành `# <subsystem>:` **không** bị cấm (D2-09) — đây là
+#      định nghĩa **chặt hơn** phép đếm 4-marker cũ, không phải nới ngưỡng.
 #   4. Boot **một** lần: `-drive` virtio-blk (FS bền) + `-netdev user`/virtio-net (netsrv), bơm
 #      kịch bản qua UART **từ ngoài** (FIFO), chờ **evidence của khách** giữa các lệnh (không
 #      `sleep` mù). Mọi dòng evidence phải xuất hiện **đúng** mẫu; thiếu bất kỳ dòng nào ⇒ đỏ.
@@ -167,7 +170,8 @@ Dùng: bash test/boot/product-riscv64.sh [--image <ảnh>] [--features <ds>]
   --no-build      không dựng ảnh/`vifast-fsutil`; thiếu tệp ở `$TD` ⇒ **từ chối** (exit 2, nêu
                   đường dẫn tuyệt đối) — dùng để tái lập ca âm "thiếu tệp".
   --red-selftest  0 QEMU/0 build: validator chạy trên fixture log TỐT (phải xanh) và log HỎNG
-                  (phải đỏ **đúng lý do**) — khuôn `hardening-max.sh`.
+                  (phải đỏ **đúng lý do**) — khuôn `hardening-max.sh`. Gồm ca âm **máy kiểm ảnh
+                  G6** (D2-348) trên ảnh giả: `# harness`/kế hoạch suite ⇒ ĐỎ đúng mã.
 EOF
 }
 
@@ -196,8 +200,40 @@ if [ "$NEG" = "no-netsrv" ]; then
         *) FEATURES="$FEATURES,mut-no-netsrv" ;;
     esac
 fi
-# shellcheck source=/dev/null
-. "$HERE/lib/harness-scan.sh" # KT-347b — quét marker D2-08 ở **một** nguồn, không chép vòng grep
+# **KT-697 (`D2-348`)** — máy kiểm **ảnh sản phẩm** theo định nghĩa G6 **hai lớp** (thay phép đếm
+# 4-marker cũ). Tệp Python là **một nguồn** của định nghĩa; runner chỉ gọi, không chép danh sách.
+# Bộ **23 tiền tố** D2-08 vẫn nguyên ở `test/boot/lib/harness-scan.sh` — D2-348 mục 3 **không**
+# sửa bộ đó; nó chỉ **chia lớp** các chuỗi mà bộ đó từng đếm chung.
+PY="$(command -v python3.12 || command -v python3.11 || command -v python3 || true)"
+G6_CHECK="$V2_ROOT/tools/check-product-image.py"
+# `g6_verdict <ảnh> <log boot>` — **thuần** kết luận, dùng chung cho đường chạy thật và ca âm:
+# in `ok …` | `bad …` và trả rc 0/1 (không đếm CHECKS/FAILS để `--red-selftest` dùng được).
+g6_verdict() {
+    local img="${1:-}" blog="${2:-}" out rc
+    if [ -z "${PY:-}" ]; then
+        printf 'bad G6 (D2-348): không có python3 để chạy tools/check-product-image.py\n'
+        return 1
+    fi
+    out="$("$PY" "$G6_CHECK" "$img" "$blog" 2>&1)"
+    rc=$?
+    if [ "$rc" -eq 0 ]; then
+        printf 'ok G6 (D2-348): lớp CẤM = 0 + báo cáo boot đúng một — %s\n' \
+            "$(printf '%s\n' "$out" | sed -n 's/^# check-product-image: //p' | head -1)"
+        return 0
+    fi
+    printf 'bad G6 (D2-348): %s\n' "$(printf '%s' "$out" | tr '\n' ';' | sed 's/;$//')"
+    return 1
+}
+# `g6_gate <ảnh> <log boot>` — một phép kiểm của runner (đếm CHECKS/FAILS, fail-closed).
+g6_gate() {
+    local line
+    line="$(g6_verdict "$1" "$2")"
+    case "$line" in
+        ok\ *) good "${line#ok }" ;;
+        bad\ *) bad "${line#bad }" ;;
+        *) die "G6: kết luận lạ: $line" ;;
+    esac
+}
 # **KT-406** — kịch bản **chung 3 arch** (một nguồn duy nhất, xem `lib/product-scenario.sh`).
 . "$HERE/lib/product-scenario.sh"
 # ---------------------------------------------------------------- **KT-408f (G1)** validator
@@ -617,6 +653,28 @@ LOG
         bad*'bật ktest'*) _ok "dương feature-graph: ảnh sản phẩm bật ktest ⇒ ĐỎ" ;;
         *) _bad "dương feature-graph: ảnh sản phẩm bật ktest phải ĐỎ, được [$fg_l]" ;;
     esac
+    # **KT-697 (`D2-348`)** — máy kiểm ảnh G6 trên **ảnh giả** (0 build/0 QEMU): ca dương chứng
+    # minh trace `# <subsystem>:` KHÔNG bị cấm; ca âm `# harness` và ca âm kế hoạch TAP của suite
+    # chứng minh lớp CẤM có răng **và báo đúng mã lỗi có tên** (không xanh hình thức).
+    printf '# viFastOs riscv64: boot ok (khong marker)\n' >"$tmp/g6-clean.img"
+    printf '# viFastOs riscv64: boot ok\n# harness: khong duoc co\n' >"$tmp/g6-harness.img"
+    printf '# viFastOs riscv64: boot ok\n1..71\n' >"$tmp/g6-plan.img"
+    local g6_line
+    g6_line="$(g6_verdict "$tmp/g6-clean.img" "$tmp/good.log")"
+    case "$g6_line" in
+        ok*) _ok "G6 dương: ảnh giả sạch + log boot tốt ⇒ XANH (trace '# …:' không bị cấm)" ;;
+        *) _bad "G6 dương: ảnh giả sạch bị ĐỎ oan — $g6_line" ;;
+    esac
+    g6_line="$(g6_verdict "$tmp/g6-harness.img" "$tmp/good.log")"
+    case "$g6_line" in
+        bad*E_FORBIDDEN_HARNESS*) _ok "G6 âm: ảnh giả có '# harness' ⇒ ĐỎ đúng mã E_FORBIDDEN_HARNESS" ;;
+        *) _bad "G6 âm: ảnh giả có '# harness' phải ĐỎ E_FORBIDDEN_HARNESS, được [$g6_line]" ;;
+    esac
+    g6_line="$(g6_verdict "$tmp/g6-plan.img" "$tmp/good.log")"
+    case "$g6_line" in
+        bad*E_FORBIDDEN_SUITE_PLAN*) _ok "G6 âm: ảnh giả có kế hoạch '1..71' ⇒ ĐỎ đúng mã E_FORBIDDEN_SUITE_PLAN" ;;
+        *) _bad "G6 âm: ảnh giả có '1..71' phải ĐỎ E_FORBIDDEN_SUITE_PLAN, được [$g6_line]" ;;
+    esac
     ALIAS_LOG=""
     RT_LOG=""
     NEG_LOG=""
@@ -739,16 +797,9 @@ else
     sed -n '1,3p' "$LOGDIR/kt342-budget.log" >&2
 fi
 
-# D2-08: danh sách marker **harness** (khác `run.sh` chỉ grep 'ktest'); `TAP version`/`ok 1 - k3
-# boot` là smoke sản phẩm K3, KHÔNG nằm trong danh sách.
-# **KT-347b** — 4 marker giữ nguyên (bộ hẹp của ảnh sản phẩm riscv64, không phải 23 tiền tố).
-MARKER_HITS="$(harness_scan_count "$IMAGE" 'ktest' '# harness' 'not ok' 'TAP_TESTS')" ||
-    die "không đọc được ảnh (TOCTOU)"
-if [ "$MARKER_HITS" -eq 0 ]; then
-    good "markers: 0 harness marker (4 mẫu) — D2-08"
-else
-    bad "markers: $MARKER_HITS harness marker trong ảnh sản phẩm (D2-08)"
-fi
+# **KT-697** — phép kiểm **D2-08 cũ** (đếm 4 marker trên ảnh, trước boot) đã được thay bằng
+# `g6_gate "$IMAGE" <log boot>` **sau** boot: định nghĩa G6 hai lớp của D2-348 cần **cả** ảnh
+# (lớp CẤM) **lẫn** log boot (báo cáo boot đúng một), nên không thể kết luận trước khi boot.
 
 # **KT-347** — ELF U-mode **không còn nhúng** trong ảnh: ba chuỗi chỉ tồn tại trong `hello.elf`/
 # `u1a.elf` (nay nằm trên đĩa FS). Còn chuỗi trong ảnh ⇒ vẫn `include_bytes!` ⇒ tiêu chí
@@ -967,6 +1018,7 @@ if [ "$NEG" = "no-net" ]; then
     # lỗi có tên) mà không phải chạy cả kịch bản dài; `with_net=0` ⇒ KHÔNG `-netdev`.
     boot_and_feed "$log" 0 run neg || true
     no_net_elapsed=$(( $(date +%s) - no_net_t0 ))
+    g6_gate "$IMAGE" "$log"
     # --- (0) dòng cũ (triệu chứng) phải **biến mất** — nếu còn thì ca này đỏ vì lý do ĐÚNG TÊN.
     if has "$log" 'khong du Untyped 8 MiB'; then
         bad "no-net: còn dòng cũ 'khong du Untyped 8 MiB' (triệu chứng — phải thay bằng dòng có tên)"
@@ -1043,6 +1095,7 @@ fi
 if [ "$SCENARIO" = "common" ]; then
     c_log="$LOGDIR/kt406-common.log"
     boot_and_feed "$c_log" 1 "" common || true
+    g6_gate "$IMAGE" "$c_log"
     c_out="$(product_scenario_check "$c_log")"
     if [ -z "$c_out" ]; then
         good "kịch bản chung 3 arch: help/echo/ps/exit đủ evidence"
@@ -1165,6 +1218,10 @@ log="$LOGDIR/kt343-product.log"
 if start_tcp_server; then :; else bad "net: TCP server host không sẵn sàng"; fi
 boot_and_feed "$log" 1 run 1 || true
 wait_tcp_server
+# **KT-697 (`D2-348`)** — G6 trên **ảnh thật + log boot thật**: lớp CẤM = 0 ở `strings -a` của
+# ảnh, lớp BẮT BUỘC = đúng một báo cáo boot. Chạy trước nhánh `no-netsrv` để ca âm đó cũng được
+# kiểm trên cùng ảnh/log (không bỏ sót đường nào như phép quét trước boot cũ).
+g6_gate "$IMAGE" "$log"
 
 if [ "$NEG" = "no-netsrv" ]; then
     # **Đột biến (ii)**: boot phải lên tới `# product halt:` nhưng **thiếu** đường netsrv.

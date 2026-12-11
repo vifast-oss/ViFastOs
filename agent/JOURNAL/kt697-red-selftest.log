@@ -1,0 +1,35 @@
+ok 1 - dương: log tốt nhóm product ⇒ XANH (validator không đỏ oan)
+ok 2 - âm (thieu-k3): ĐỎ đúng lý do — boot: image=product (kernel thật) (thiếu /^# k3 image=product /)
+ok 3 - âm (fs-medium-sai): ĐỎ đúng lý do — fs: volume virtio-blk thật (server U-mode) (thiếu /^# fs: medium=virtio-blk /)
+ok 4 - âm (mkdir-code): ĐỎ đúng lý do — fs: mkdir + xoá (thao tác lặp trả Exists 6) (thiếu /^# shell: mkdir path=/parity loi code=6$/)
+ok 5 - âm (stat-size): ĐỎ đúng lý do — fs: stat qua liên kết cứng (size=2) (thiếu /^# shell: stat path=/parity/c\.txt kind=1 size=2 ino=[0-9]+$/)
+ok 6 - âm (df-lech-kernel): ĐỎ đúng lý do — fs: df 6/8162 khớp dòng evidence của kernel (cùng nguồn số) (thiếu /^# shell: df 6/8162 block$/)
+ok 7 - âm (loop-ro-ri): ĐỎ đúng lý do — life: loop không rò rỉ (used trước = sau = 3)
+ok 8 - âm (exec-src-kernel): ĐỎ đúng lý do — exec: ELF đọc từ FS (src=fs bytes>0) (thiếu /^# product exec: path=/hello\.elf src=fs bytes=[1-9][0-9]* /)
+ok 9 - âm (thieu-dhcp): ĐỎ đúng lý do — net: DHCP slirp thật (ip/gw/mask/dns/lease) (thiếu /^# net: dhcp ip=10\.0\.2\.15 gw=10\.0\.2\.2 mask=255\.255\.255\.0 dns=10\.0\.2\.3 server=10\.0\.2\.2 prefix=24 lease_s=[0-9]+ attempts=[0-9]+$/)
+ok 10 - âm (tcp-khong-bat-tay): ĐỎ đúng lý do — net: TCP bắt tay thật tới host:45678 + hai chiều (thiếu /^# net: tcp connect 10\.0\.2\.2:45678 state=established recv=[1-9][0-9]* send=[1-9][0-9]* close=0$/)
+ok 11 - âm (ipc-served-0): ĐỎ đúng lý do — net: vòng phục vụ IPC Recv→handle→Send (served≥1) (thiếu /^# net: serve turns=[0-9]+ served=[1-9][0-9]* send_err=0 recv_err=14 sessions=[1-9][0-9]* daemon=1$/)
+ok 12 - âm (thieu-ok1): ĐỎ đúng lý do — log: đúng một 'ok 1 - k3 boot' (đếm 0, cần 1)
+ok 13 - âm (co-not-ok): ĐỎ đúng lý do — log: không 'not ok' (có /^not ok/ — phải KHÔNG có)
+ok 14 - âm (co-panic): ĐỎ đúng lý do — log: không PANIC (có /^PANIC/ — phải KHÔNG có)
+ok 15 - âm (thieu-execs): ĐỎ đúng lý do — halt: execs=1 (thiếu /^# product halt exec: execs=1$/)
+ok 16 - dương: nhóm no-netsrv (không dòng mạng) ⇒ XANH
+ok 17 - dương: alias(runfs) log tốt ⇒ XANH
+ok 18 - âm (alias-thieu-lenh): ĐỎ đúng lý do — alias(runfs): shell nhận lệnh (thiếu /^# shell: runfs path=/hello\.elf$/)
+ok 19 - dương: rt log tốt ⇒ XANH
+ok 20 - âm (rt-panic): ĐỎ đúng lý do — u1a: không panic trong rt (có /^# u1a: panic/ — phải KHÔNG có)
+ok 21 - dương: ca âm nhóm log tốt ⇒ XANH
+ok 22 - âm (neg-none): ĐỎ đúng lý do — âm meta: !! chưa có lệnh ⇒ none (thiếu /^# shell: !! none$/)
+ok 23 - feature-graph: cargo tree lỗi (feature không tồn tại) ⇒ 'config-error' (ĐỎ, KHÔNG tính bắt ktest)
+ok 24 - feature-graph: rc=1 + lý do nêu crate/feature ⇒ 'caught' (đột biến có răng)
+ok 25 - feature-graph: rc=1 nhưng lý do KHÔNG nêu crate/feature ⇒ 'config-error' (không nhận nhầm)
+ok 26 - feature-graph: rc=0 ⇒ 'clean'
+ok 27 - ca âm feature-graph (trước là xanh-sai): cargo lỗi ⇒ ĐỎ đúng 'LỖI CẤU HÌNH KIỂM'
+ok 28 - ca âm feature-graph: đồ thị bật ktest thật ⇒ XANH kèm tên crate/feature (bắt đúng)
+ok 29 - dương feature-graph: đồ thị sạch ⇒ XANH
+ok 30 - dương feature-graph: ảnh sản phẩm bật ktest ⇒ ĐỎ
+ok 31 - G6 dương: ảnh giả sạch + log boot tốt ⇒ XANH (trace '# …:' không bị cấm)
+ok 32 - G6 âm: ảnh giả có '# harness' ⇒ ĐỎ đúng mã E_FORBIDDEN_HARNESS
+ok 33 - G6 âm: ảnh giả có kế hoạch '1..71' ⇒ ĐỎ đúng mã E_FORBIDDEN_SUITE_PLAN
+
+# product-riscv64.sh --red-selftest: 33/33 ca đúng như phải
