@@ -1,0 +1,35 @@
+# kt710-repro: image=/Users/mps/dvchd/ViFastOs/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64
+# kt710-repro: elf=/Users/mps/dvchd/ViFastOs/kernel/target/riscv64gc-unknown-none-elf/release/user-elfs/u1b-demo.elf
+# kt710-repro: qemu=/opt/homebrew/bin/qemu-system-riscv64
+# kt710-repro: smp=2 cmd=run /u1b-demo.elf n=30
+run	ms	mode	remote	shootdowns	targets	acks	timeouts	smp_tail_ok	halt	panic	proc_own
+1	66780	intact	1	45	45	45	0	1	1	0	0
+2	66727	intact	1	45	45	45	0	1	1	0	0
+3	65753	intact	1	45	45	45	0	1	1	0	0
+4	66797	intact	1	45	45	45	0	1	1	0	0
+5	65568	intact	1	45	45	45	0	1	1	0	0
+6	66967	intact	1	45	45	45	0	1	1	0	0
+7	65288	intact	1	45	45	45	0	1	1	0	0
+8	67420	intact	1	45	45	45	0	1	1	0	0
+9	64684	intact	1	45	45	45	0	1	1	0	0
+10	66569	intact	1	45	45	45	0	1	1	0	0
+11	67000	intact	1	45	45	44	1	1	1	0	0
+12	66560	intact	1	45	45	45	0	1	1	0	0
+13	66851	intact	1	45	45	45	0	1	1	0	0
+14	66879	intact	1	45	45	45	0	1	1	0	0
+15	66950	intact	1	45	45	45	0	1	1	0	0
+16	66944	intact	1	45	45	45	0	1	1	0	0
+17	66811	intact	1	45	45	45	0	1	1	0	0
+18	67539	intact	1	45	45	45	0	1	1	0	0
+19	66760	intact	1	45	45	45	0	1	1	0	0
+20	66723	intact	1	45	45	45	0	1	1	0	0
+21	66765	intact	1	45	45	45	0	1	1	0	0
+22	66987	intact	1	45	45	45	0	1	1	0	0
+23	66404	intact	1	45	45	45	0	1	1	0	0
+24	65450	intact	1	45	45	45	0	1	1	0	0
+25	67299	intact	1	45	45	45	0	1	1	0	0
+26	67463	intact	1	45	45	42	3	1	1	0	0
+27	67052	intact	1	45	45	45	0	1	1	0	0
+28	66932	intact	1	45	45	44	1	1	1	0	0
+29	67134	intact	1	45	45	45	0	1	1	0	0
+30	65703	intact	1	45	45	45	0	1	1	0	0

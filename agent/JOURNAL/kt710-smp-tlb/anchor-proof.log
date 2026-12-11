@@ -1,0 +1,9 @@
+# KT-710 — chứng minh neo ^ làm mất dòng (fixture = log thật run14)
+# tệp: fixtures/smp2-run14.log
+anchored=0
+anywhere=1
+# dòng khớp (nguyên văn):
+ code=# tlb: remote=1 shootdowns=45 targets=45 tlb_shootdown_acks=45 timeouts=0 busy=0
+# old check-log với mã cũ (mô phỏng bằng grep ^) = 0 ⇒ not ok; patched check-log:
+ok 12 - check-log (-smp 2): shootdowns=45 acks=45 > 0 (IPI TLB thật)
+# product-smp: checks=12 fails=0

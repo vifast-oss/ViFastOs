@@ -1,0 +1,20 @@
+# dirs=20
+kt473c-product-smp.89957: smp2=intact remote=1 shootdowns=45 targets=45 acks=45 timeouts=0; smp4=intact remote=1 shootdowns=45 targets=135 acks=135 timeouts=0
+kt473c-product-smp.85791: smp2=intact remote=1 shootdowns=45 targets=45 acks=45 timeouts=0; smp4=intact remote=1 shootdowns=45 targets=135 acks=135 timeouts=0
+kt473c-product-smp.34269: smp2=intact remote=1 shootdowns=45 targets=45 acks=45 timeouts=0; smp4=intact remote=1 shootdowns=45 targets=135 acks=135 timeouts=0
+kt473c-product-smp.62164: smp2=prefixed remote=1 shootdowns=45 targets=45 acks=45 timeouts=0; smp4=intact remote=1 shootdowns=45 targets=135 acks=135 timeouts=0
+kt473c-product-smp.60150: smp2=intact remote=1 shootdowns=45 targets=45 acks=45 timeouts=0; smp4=intact remote=1 shootdowns=45 targets=135 acks=135 timeouts=0
+kt473c-product-smp.77751: smp2=intact remote=1 shootdowns=45 targets=45 acks=45 timeouts=0; smp4=intact remote=1 shootdowns=45 targets=135 acks=135 timeouts=0
+kt473c-product-smp.14900: smp2=intact remote=1 shootdowns=45 targets=45 acks=45 timeouts=0; smp4=intact remote=1 shootdowns=45 targets=135 acks=135 timeouts=0
+kt473c-product-smp.8977: smp2=intact remote=1 shootdowns=45 targets=45 acks=45 timeouts=0; smp4=intact remote=1 shootdowns=45 targets=135 acks=135 timeouts=0
+kt473c-product-smp.72578: smp2=intact remote=1 shootdowns=45 targets=45 acks=45 timeouts=0; smp4=intact remote=1 shootdowns=45 targets=135 acks=135 timeouts=0
+kt473c-product-smp.59160: smp2=intact remote=1 shootdowns=45 targets=45 acks=45 timeouts=0; smp4=intact remote=1 shootdowns=45 targets=135 acks=135 timeouts=0
+kt473c-product-smp.66099: smp2=intact remote=1 shootdowns=45 targets=45 acks=45 timeouts=0; smp4=intact remote=1 shootdowns=45 targets=135 acks=135 timeouts=0
+kt473c-product-smp.57129: smp2=intact remote=1 shootdowns=45 targets=45 acks=45 timeouts=0; smp4=intact remote=1 shootdowns=45 targets=135 acks=135 timeouts=0
+kt473c-product-smp.73239: smp2=intact remote=1 shootdowns=45 targets=45 acks=45 timeouts=0; smp4=intact remote=1 shootdowns=45 targets=135 acks=135 timeouts=0
+kt473c-product-smp.86886: smp2=intact remote=1 shootdowns=45 targets=45 acks=45 timeouts=0; smp4=intact remote=1 shootdowns=45 targets=135 acks=135 timeouts=0
+kt473c-product-smp.99120: smp2=intact remote=1 shootdowns=45 targets=45 acks=45 timeouts=0; smp4=intact remote=1 shootdowns=45 targets=135 acks=135 timeouts=0
+kt473c-product-smp.54218: smp2=intact remote=1 shootdowns=45 targets=45 acks=45 timeouts=0; smp4=intact remote=1 shootdowns=45 targets=135 acks=135 timeouts=0
+kt473c-product-smp.16766: smp2=intact remote=1 shootdowns=45 targets=45 acks=45 timeouts=0; smp4=intact remote=1 shootdowns=45 targets=135 acks=135 timeouts=0
+kt473c-product-smp.60108: smp2=intact remote=1 shootdowns=45 targets=45 acks=45 timeouts=0; smp4=intact remote=1 shootdowns=45 targets=135 acks=135 timeouts=0
+# current_format_dirs=18

@@ -1,0 +1,46 @@
+--- QEMU product-smp (KT-473c)
+# product-smp: image=/Users/mps/dvchd/ViFastOs/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 features=product-smp elf=33120 B
+ok 1 - smp1: boot tới halt sạch
+ok 2 - smp1: 0 PANIC
+ok 3 - smp1: halt shell_exit=0
+ok 4 - smp1: ^# product exec: path=/u1b-demo\.elf src=fs bytes=[1-9][0-9]* 
+ok 5 - smp1: ^# u1b: spin spawn ok loop=1 syscalls=0$
+ok 6 - smp1: ^# u1b: spin alive ok$
+ok 7 - smp1: ^# u1b: done$
+# product-smp: smp=1 u_harts=1 switch=1 refuse=0
+ok 8 - smp1 (-smp 1): u_harts=1 (giữ đường một hart)
+# product-smp: tlb remote=0 shootdowns=0 acks=0 timeouts=0
+ok 9 - smp1: # tlb timeouts=0
+ok 10 - smp1 (-smp 1): remote=0 acks=0 (không IPI, đường cũ)
+ok 11 - smp2: boot tới halt sạch
+ok 12 - smp2: 0 PANIC
+ok 13 - smp2: halt shell_exit=0
+ok 14 - smp2: ^# product exec: path=/u1b-demo\.elf src=fs bytes=[1-9][0-9]* 
+ok 15 - smp2: ^# u1b: spin spawn ok loop=1 syscalls=0$
+ok 16 - smp2: ^# u1b: spin alive ok$
+ok 17 - smp2: ^# u1b: done$
+# product-smp: smp=2 u_harts=2 switch=1 refuse=0
+ok 18 - smp2 (-smp 2): u_harts=2 >= 2
+ok 19 - smp2 (-smp 2): switch=1 >= 1 (đổi trapframe thật khi cắt lượt)
+ok 20 - smp2 (-smp 2): refuse=0
+not ok 21 - smp2: thiếu dòng '# tlb: remote='
+ok 21 - smp4: boot tới halt sạch
+ok 22 - smp4: 0 PANIC
+ok 23 - smp4: halt shell_exit=0
+ok 24 - smp4: ^# product exec: path=/u1b-demo\.elf src=fs bytes=[1-9][0-9]* 
+ok 25 - smp4: ^# u1b: spin spawn ok loop=1 syscalls=0$
+ok 26 - smp4: ^# u1b: spin alive ok$
+ok 27 - smp4: ^# u1b: done$
+# product-smp: smp=4 u_harts=2 switch=1 refuse=0
+ok 28 - smp4 (-smp 4): u_harts=2 >= 2
+ok 29 - smp4 (-smp 4): switch=1 >= 1 (đổi trapframe thật khi cắt lượt)
+ok 30 - smp4 (-smp 4): refuse=0
+# product-smp: tlb remote=1 shootdowns=45 acks=135 timeouts=0
+ok 31 - smp4: # tlb timeouts=0
+ok 32 - smp4 (-smp 4): shootdowns=45 acks=135 > 0 (IPI TLB thật)
+ok 33 - negative single-hart: boot -smp 2 vẫn sạch (0 PANIC, tới halt)
+# product-smp: negative single-hart u_harts=1
+ok 34 - negative single-hart: u_harts=1 < 2 ⇒ phép kiểm dương 'u_harts>=2' ĐỎ (đúng ca âm)
+# product-smp: checks=34 fails=1
+--- QEMU product-smp (KT-473c): FAIL
+# step-time QEMU product-smp (KT-473c) 197924 ms (FAIL)

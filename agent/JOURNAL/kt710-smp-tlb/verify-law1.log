@@ -1,0 +1,4 @@
+# verify-numbers: root=/private/tmp/vifast-wt/2 docs=100 tracked=99 staged=1 untracked=0 scan=index+untracked legacy=19 laws=1
+# note - luat 1: loại khỏi tài liệu đích [agent/reports/A1-decision-log.md] chủ Agent 1: sổ quyết định sống (append mỗi quyết định), không phải báo cáo số đo; số đo trong sổ thuộc verifier của task tương ứng
+ok - luat 1: docs_checked=81 pre_existing=0 excluded=1 (1007 ms)
+# verify-numbers: ok=1 fail=0 wall_ms=1234 law_wall_ms={1:1007}

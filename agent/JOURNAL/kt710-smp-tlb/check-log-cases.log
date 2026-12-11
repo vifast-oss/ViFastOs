@@ -1,0 +1,133 @@
+# KT-710 — ca kiểm phép đọc dòng tlb bằng `--check-log` (không QEMU)
+# script: test/boot/product-smp.sh (bản KT-710)
+# fixture dương = log thật run14; fixture âm = biến thể có chủ đích, ghi rõ.
+
+$ bash test/boot/product-smp.sh --check-log 2 fixtures/smp2-run14.log
+ok 1 - check-log: boot tới halt sạch
+ok 2 - check-log: 0 PANIC
+ok 3 - check-log: halt shell_exit=0
+ok 4 - check-log: ^# product exec: path=/u1b-demo\.elf src=fs bytes=[1-9][0-9]* 
+ok 5 - check-log: ^# u1b: spin spawn ok loop=1 syscalls=0$
+ok 6 - check-log: ^# u1b: spin alive ok$
+ok 7 - check-log: ^# u1b: done$
+ok 8 - check-log (-smp 2): u_harts=2 >= 2
+ok 9 - check-log (-smp 2): switch=1 >= 1 (đổi trapframe thật khi cắt lượt)
+ok 10 - check-log (-smp 2): refuse=0
+# product-smp: tlb remote=1 shootdowns=45 acks=45 timeouts=0
+ok 11 - check-log: # tlb timeouts=0
+ok 12 - check-log (-smp 2): shootdowns=45 acks=45 > 0 (IPI TLB thật)
+# product-smp: checks=12 fails=0
+rc=0
+
+$ bash test/boot/product-smp.sh --check-log 2 fixtures/smp2-unarmed.log
+ok 1 - check-log: boot tới halt sạch
+ok 2 - check-log: 0 PANIC
+ok 3 - check-log: halt shell_exit=0
+ok 4 - check-log: ^# product exec: path=/u1b-demo\.elf src=fs bytes=[1-9][0-9]* 
+ok 5 - check-log: ^# u1b: spin spawn ok loop=1 syscalls=0$
+ok 6 - check-log: ^# u1b: spin alive ok$
+ok 7 - check-log: ^# u1b: done$
+ok 8 - check-log (-smp 2): u_harts=2 >= 2
+ok 9 - check-log (-smp 2): switch=1 >= 1 (đổi trapframe thật khi cắt lượt)
+ok 10 - check-log (-smp 2): refuse=0
+# product-smp: tlb remote=0 shootdowns=0 acks=0 timeouts=0
+ok 11 - check-log: # tlb timeouts=0
+not ok 12 - check-log (-smp 2): shootdowns=0 acks=0 (mong > 0)
+# product-smp: checks=11 fails=1
+rc=1
+
+$ bash test/boot/product-smp.sh --check-log 2 fixtures/smp2-missing.log
+ok 1 - check-log: boot tới halt sạch
+ok 2 - check-log: 0 PANIC
+ok 3 - check-log: halt shell_exit=0
+ok 4 - check-log: ^# product exec: path=/u1b-demo\.elf src=fs bytes=[1-9][0-9]* 
+ok 5 - check-log: ^# u1b: spin spawn ok loop=1 syscalls=0$
+ok 6 - check-log: ^# u1b: spin alive ok$
+ok 7 - check-log: ^# u1b: done$
+ok 8 - check-log (-smp 2): u_harts=2 >= 2
+ok 9 - check-log (-smp 2): switch=1 >= 1 (đổi trapframe thật khi cắt lượt)
+ok 10 - check-log (-smp 2): refuse=0
+not ok 11 - check-log: thiếu dòng '# tlb: remote='
+# product-smp: checks=10 fails=1
+rc=1
+
+$ bash test/boot/product-smp.sh --check-log 2 fixtures/smp2-split.log
+ok 1 - check-log: boot tới halt sạch
+ok 2 - check-log: 0 PANIC
+ok 3 - check-log: halt shell_exit=0
+ok 4 - check-log: ^# product exec: path=/u1b-demo\.elf src=fs bytes=[1-9][0-9]* 
+ok 5 - check-log: ^# u1b: spin spawn ok loop=1 syscalls=0$
+ok 6 - check-log: ^# u1b: spin alive ok$
+ok 7 - check-log: ^# u1b: done$
+ok 8 - check-log (-smp 2): u_harts=2 >= 2
+ok 9 - check-log (-smp 2): switch=1 >= 1 (đổi trapframe thật khi cắt lượt)
+ok 10 - check-log (-smp 2): refuse=0
+not ok 11 - check-log: thiếu dòng '# tlb: remote='
+# product-smp: checks=10 fails=1
+rc=1
+
+$ bash test/boot/product-smp.sh --check-log 1 /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T/v2run.7SRTU4/kt473c-product-smp.62164/smp1.log
+ok 1 - check-log: boot tới halt sạch
+ok 2 - check-log: 0 PANIC
+ok 3 - check-log: halt shell_exit=0
+ok 4 - check-log: ^# product exec: path=/u1b-demo\.elf src=fs bytes=[1-9][0-9]* 
+ok 5 - check-log: ^# u1b: spin spawn ok loop=1 syscalls=0$
+ok 6 - check-log: ^# u1b: spin alive ok$
+ok 7 - check-log: ^# u1b: done$
+ok 8 - check-log (-smp 1): u_harts=1 (giữ đường một hart)
+# product-smp: tlb remote=0 shootdowns=0 acks=0 timeouts=0
+ok 9 - check-log: # tlb timeouts=0
+ok 10 - check-log (-smp 1): remote=0 acks=0 (không IPI, đường cũ)
+# product-smp: checks=10 fails=0
+rc=0
+
+$ bash test/boot/product-smp.sh --check-log 4 /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T/v2run.7SRTU4/kt473c-product-smp.62164/smp4.log
+ok 1 - check-log: boot tới halt sạch
+ok 2 - check-log: 0 PANIC
+ok 3 - check-log: halt shell_exit=0
+ok 4 - check-log: ^# product exec: path=/u1b-demo\.elf src=fs bytes=[1-9][0-9]* 
+ok 5 - check-log: ^# u1b: spin spawn ok loop=1 syscalls=0$
+ok 6 - check-log: ^# u1b: spin alive ok$
+ok 7 - check-log: ^# u1b: done$
+ok 8 - check-log (-smp 4): u_harts=2 >= 2
+ok 9 - check-log (-smp 4): switch=1 >= 1 (đổi trapframe thật khi cắt lượt)
+ok 10 - check-log (-smp 4): refuse=0
+# product-smp: tlb remote=1 shootdowns=45 acks=135 timeouts=0
+ok 11 - check-log: # tlb timeouts=0
+ok 12 - check-log (-smp 4): shootdowns=45 acks=135 > 0 (IPI TLB thật)
+# product-smp: checks=12 fails=0
+rc=0
+
+$ bash test/boot/product-smp.sh --check-log 2 /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T/v2run.7SRTU4/kt473c-product-smp.62164/smp1.log
+ok 1 - check-log: boot tới halt sạch
+ok 2 - check-log: 0 PANIC
+ok 3 - check-log: halt shell_exit=0
+ok 4 - check-log: ^# product exec: path=/u1b-demo\.elf src=fs bytes=[1-9][0-9]* 
+ok 5 - check-log: ^# u1b: spin spawn ok loop=1 syscalls=0$
+ok 6 - check-log: ^# u1b: spin alive ok$
+ok 7 - check-log: ^# u1b: done$
+not ok 8 - check-log (-smp 2): u_harts=1 < 2 (chưa có hart phụ nào xuống U-mode)
+ok 8 - check-log (-smp 2): switch=1 >= 1 (đổi trapframe thật khi cắt lượt)
+ok 9 - check-log (-smp 2): refuse=0
+# product-smp: tlb remote=0 shootdowns=0 acks=0 timeouts=0
+ok 10 - check-log: # tlb timeouts=0
+not ok 11 - check-log (-smp 2): shootdowns=0 acks=0 (mong > 0)
+# product-smp: checks=10 fails=2
+rc=1
+
+$ bash test/boot/product-smp.sh --check-log 2 runs-load/run-11.log
+ok 1 - check-log: boot tới halt sạch
+ok 2 - check-log: 0 PANIC
+ok 3 - check-log: halt shell_exit=0
+ok 4 - check-log: ^# product exec: path=/u1b-demo\.elf src=fs bytes=[1-9][0-9]* 
+ok 5 - check-log: ^# u1b: spin spawn ok loop=1 syscalls=0$
+ok 6 - check-log: ^# u1b: spin alive ok$
+ok 7 - check-log: ^# u1b: done$
+ok 8 - check-log (-smp 2): u_harts=2 >= 2
+ok 9 - check-log (-smp 2): switch=1 >= 1 (đổi trapframe thật khi cắt lượt)
+ok 10 - check-log (-smp 2): refuse=0
+# product-smp: tlb remote=1 shootdowns=45 acks=44 timeouts=1
+not ok 11 - check-log: # tlb timeouts=1 ≠ 0
+ok 11 - check-log (-smp 2): shootdowns=45 acks=44 > 0 (IPI TLB thật)
+# product-smp: checks=11 fails=1
+rc=1

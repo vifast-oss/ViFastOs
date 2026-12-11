@@ -1,0 +1,4 @@
+# KT-710 — summary (sinh từ runs/runs.tsv, runs-load/runs.tsv, history-scan.log)
+KT710-idle runs=40 intact=40 prefixed=0 split=0 absent=0 remote0=0 timeouts_nonzero=0
+KT710-load-hogs runs=30 intact=30 prefixed=0 split=0 absent=0 remote0=0 timeouts_nonzero=3
+KT710-history current_dirs=18 prefixed=1 remote0=0 split=0 timeouts_nonzero=0
