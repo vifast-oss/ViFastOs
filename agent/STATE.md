@@ -8,28 +8,32 @@ Khối dưới là **nguồn trạng thái hiện tại duy nhất**: lead và s
 Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đổi định dạng hai dòng mốc.
 
 ```
-=== KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-11 13:15 JST / 04:15 UTC (Agent 0 D2-349: KT-699 ĐÓNG — nightly --all PASS 10/10 @7684e93a; mở KT-697/KT-694 khe trưa) ===
+=== KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-11 14:05 JST / 05:05 UTC (Agent 0 D2-350: batch trưa KT-697/694 PASS T2 94/94; G6+G4 ĐẠT; 510/510 DONE; vào kế hoạch đêm tới 09:50) ===
 > **Quy ước giờ (Lead, 2026-12-01)**: mọi mốc trong `STATE.md`/`BLOCKED.md`/`JOURNAL/**` của Lead dùng **JST (UTC+9)**.
 > `QUEUE.md`/`DECISIONS.md` của Agent 0 vẫn ghi **UTC**; đối chiếu **JST = UTC + 9**. Log máy giữ **UTC**.
-HEAD          : **`7684e93a`** + commit bằng chứng — **`nightly --all` PASS 10/10** (log repo) và **T2 PASS 94/94 `@06643bd2`**; QUEUE **509** (507 DONE, 1 BLOCKED `KT-695`, 1 READY `KT-697`).
+HEAD          : **`3c576de8`** + commit sổ — **T2 PASS 94/94** (wall **1435,3 s**, log `/tmp/t2-run12.log`); QUEUE **510/510 DONE**, 0 READY/BLOCKED.
 PUSH          : `origin/main` đồng bộ sau commit sổ này.
-KẾ HOẠCH      : **`KT-699` ĐÓNG** (race helper monitor: chạy helper trước `qg_start`; soak aarch64 1000/1000 + nightly 10/10).
-                Khe trưa 13:00–15:00: **`KT-697`** (định nghĩa G6 theo ý định D2-08 + `tools/check-product-image.py` lớp harness,
-                thay quét 4-marker ở `product-riscv64.sh`; không nới ngưỡng) + **`KT-694`** (`BarKind` cho `init_for_at`).
-                Cao điểm 2 15:00–19:00: hợp nhất 2 nhánh + **T2**. Tối 19:00→10:00: nợ K6 còn lại (`KT-695` sau KT-697, `G2` parity,
-                `N1/N2/N3/N7` nếu đủ thời gian) + T2 cuối; bàn giao trước **09:50 JST 2026-12-12**.
-CỔNG          : **`nightly --all` PASS 10/10 `@7684e93a`**: L1-full 1421 s, Miri 1787 s, mutants 3406 s (41/41), soak
-                riscv64 164 s + aarch64 395 s + x86_64 817 s + x86_64-max 816 s, ba ảnh sản phẩm 16/14/16 s; log 10 bước +
-                manifest + summary có `# build:` đã commit. **T2 PASS 94/94 `@06643bd2`** (wall 1364,2 s).
+KẾ HOẠCH      : Batch trưa xong: **`KT-697`** (G6 theo `D2-348`: lớp CẤM=0 + báo cáo boot đúng một; product-riscv64 76/76,
+                selftest 18/18, red 33/33) + **`KT-694`** (BarKind: `AssignAt`/`relocate_to_window64`, BAR64 cửa sổ runtime,
+                fail-closed `assign64-nowindow`; test 27/27, plat-common 151/151). **`KT-695` đóng qua KT-697**.
+                Đêm theo `/tmp/plan-to-morning.md`: 15:10–15:35 T2 #13 cho task trưa; **15:35–18:03 `nightly --all`** trên
+                fingerprint mới sau KT-694; 19:00–21:55 wave 1 (`KT-702` G2+G3 parity ảnh sản phẩm, `KT-703` C5/C8,
+                `KT-704` C4 truncate); 22:00 T2 #2; 22:25–01:20 wave 2; 01:25 T2 #3; 01:50–04:18 nightly #2 nếu inputs đổi;
+                04:20–04:43 T2 #4 bàn giao; 06:20 sổ/lint/verify; 08:20 checklist; **09:50 chốt**.
+CỔNG          : **T2 PASS 94/94 `@3c576de8`** (gồm G6 mới trong product-riscv64 + persist bảy pha); **`nightly --all` PASS 10/10
+                `@7684e93a`** (L1 1421 s, Miri 1787 s, mutants 3406 s, soak 164/395/817/816 s, product 16/14/16 s; log repo).
+                Kernel đổi bởi KT-694 (`inputs` mới) ⇒ **nightly #2 bắt buộc** trên fingerprint mới trước bàn giao.
 KIẾN TRÚC     : (1) **5 tầng + Lõi Kép + bố cục phẳng**; `StaticStore` **181.424 B** (dư **3.408 B**), `UntypedStore` **703.944 B**,
-                headroom **126.976 B = 124 KiB**; `v2/` = 0 tệp, 0 GitHub Actions. (2) `D2-342` ma trận kiểm theo phạm vi (máy-đọc).
-                (3) `D2-343` đính chính 3 điểm. (4) `D2-344` batch 2. (5) `D2-345` batch 3 (G6 KHÔNG).
-                (6) `D2-346` batch 4 (parity/P20 có máy kiểm, C8 thành bước T2). (7) `D2-347` bàn giao cũ.
-                (8) **`D2-349`** đóng KT-699 (race monitor) + nightly 10/10; `G4` nâng ĐẠT; K6 **vẫn KHÔNG ĐẠT** (`G2` 4/28, `G6` KHÔNG, `C8` MỘT PHẦN).
-TASK          : **509 task** — **DONE (507 task)** / **1 BLOCKED** / **1 READY** / **0 REVIEW**.
-ĐANG CHẠY    : khe trưa — mở `KT-697` + `KT-694` (host-only) sau commit sổ; máy đo nhả khoá, không QEMU.
+                headroom **126.976 B = 124 KiB**; `v2/` = 0 tệp, 0 GitHub Actions. (2) `D2-342` ma trận kiểm theo phạm vi.
+                (3) `D2-343` đính chính. (4) `D2-344` batch 2. (5) `D2-345` batch 3. (6) `D2-346` batch 4.
+                (7) `D2-347` bàn giao cũ. (8) `D2-348` định nghĩa G6 (lớp ktest cấm + báo cáo boot sản phẩm).
+                (9) `D2-349` đóng KT-699 + nightly 10/10. (10) `D2-350` batch trưa + kế hoạch đêm.
+K6            : **KHÔNG ĐẠT trên HEAD** — `G1,G4,G5,G6,S1` ĐẠT; `G2` **KHÔNG** (parity 4/28); `G3` MỘT PHẦN; `C1..C7` đa số MỘT PHẦN;
+                `C8` MỘT PHẦN; `N1/N2/N3/N7` mở (K7). Bảng: `agent/JOURNAL/K6-EVIDENCE-CURRENT.md` (checker bước 96).
+TASK          : **510 task** — **DONE (510 task)** / 0 BLOCKED / 0 READY / 0 REVIEW.
+ĐANG CHẠY    : 3 agent recon/audit/plan (chỉ đọc) đã xong plan; T2 nhả khoá; sẽ mở slot trưa sau commit sổ.
 MÁY (sim)     : `Machine<StaticStore, TestObserver>` **181.424 B**; `Machine<UntypedStore>` **703.944 B** ≤ **768 KiB**; `vifast-core` **310 test** PASS.
-CHẠY NẶNG     : nightly --all 10/10 đã có trên fingerprint kernel hiện tại (`inputs=8e8542e8…`); sau `KT-694` (mã kernel) phải T2 + cân nhắc
-                Mức D-Core mới; **không** chạy lại cùng fingerprint chỉ để tăng số lần PASS.
+CHẠY NẶNG     : nightly 10/10 `@7684e93a` **không còn hiệu lực đầy đủ** sau KT-694 (kernel đổi); chạy `nightly --all` mới trong
+                Cao điểm 2 (15:35–18:03) trên fingerprint mới; không chạy lại cùng fingerprint chỉ để tăng số lần PASS.
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===
 ```

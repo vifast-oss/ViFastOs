@@ -1163,3 +1163,25 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
      (parity 4/28), `G6` KHÔNG (`KT-697`), `C8` MỘT PHẦN; K6 **vẫn KHÔNG ĐẠT trên HEAD**.
   5. **Kế**: mở `KT-697` (định nghĩa G6 theo ý định D2-08 + máy kiểm lớp harness) và `KT-694`
      (`BarKind`) trong khe trưa; T2 trên cây hợp nhất ở Cao điểm 2.
+- **D2-350** **Agent 0 — Batch trưa: G6 theo D2-348 + BarKind; T2 PASS 94/94 `@3c576de8`; mở kế hoạch đêm tới 09:50** (2026-12-11 14:00 JST):
+  1. **`KT-697`** (`dfaa0ab8`): `tools/check-product-image.py` hiện thực **D2-348** — lớp CẤM
+     (`# harness`, `not ok`, `# TAP `, `# ktest`, kế hoạch suite `1..*`) = 0; bắt buộc đúng một
+     `TAP version 13` + `ok 1 - k3 boot` + `# k3 image=product`; trace vận hành được phép (D2-09).
+     Selftest **18/18**, ca âm **33/33**; tích hợp `product-riscv64.sh`; chạy thật QEMU **76/76 PASS**,
+     `forbidden=0 plans=0 boot_* =1`. `KT-695` đóng **qua** KT-697 (runner 23-marker không hợp nhất
+     vì định nghĩa mới thay thế; phát hiện giữ trong `agent/JOURNAL/k6r05-*`). `G6` nâng **ĐẠT**.
+  2. **`KT-694`** (`01be48f1`): `AssignAt`/`select_assign_at`/`relocate_to_window64` +
+     `bar_assign_base_kind`/`init_for_at_bars`/`assign_at_base` — BAR64 dùng base cửa sổ 64 runtime,
+     vắng cửa sổ ⇒ fail-closed `assign64-nowindow`; BAR32 giữ nguyên; 5 ca mới (27/27, plat-common
+     **151/151**); QEMU product/input/gpu/rng PASS.
+  3. **T2**: run11 đỏ **đúng** 1 bước luật số (report KT-694 có số ngoài `scope=`) — sửa bằng chuyển
+     số sang JOURNAL, **không** nới luật; **run12 PASS 94/94**, wall **1435,3 s**, `@3c576de8`.
+  4. **K6 trên HEAD**: `G4` ĐẠT (nightly 10/10 @7684e93a), **`G6` ĐẠT** (KT-697); `G2` vẫn **KHÔNG**
+     (parity 4/28); `G3`/`C5`/`C8` MỘT PHẦN; `N1/N2/N3/N7` mở (K7). **K6 vẫn KHÔNG ĐẠT** — thiếu G2
+     và các C mục; không tuyên bố ngược.
+  5. **Kế hoạch đêm** (`/tmp/plan-to-morning.md`, planner chỉ đọc): 15:10–15:35 T2 #13 sau các task
+     trưa; **15:35–18:03 `nightly --all` trên fingerprint mới sau KT-694**; 19:00–21:55 wave 1
+     (`KT-702` G2/G3 parity ảnh sản phẩm, `KT-703` C5/C8, `KT-704` C4 truncate, `KT-700` sổ G6);
+     22:00 T2 #2; 22:25–01:20 wave 2; 01:25 T2 #3; 01:50–04:18 nightly #2 nếu build-inputs đổi;
+     04:20–04:43 T2 #4 bàn giao; 06:20 sổ/lint/verify; 08:20 checklist; **09:50 chốt**.
+     Cắt ưu tiên: KT-710→711→708→707→705→704→701→703; giữ KT-700/702 + các T2 + nightly + bàn giao.
