@@ -61,10 +61,11 @@ pub const RAM_PA_BASE: u64 = 0x8380_0000;
 pub const DEV_ARENA_BASE: u64 = 0x8330_0000;
 /// Cỡ arena `pci_mmio` (4 KiB).
 pub const DEV_ARENA_BYTES: u32 = 4096;
-/// **KT-682** — PA nhãn runtime của `pci_mmio` (nơi [`open`] gán BAR rng):
-/// leaf 0 của cửa sổ MMIO64 runtime khi dùng được.
+/// **KT-682**/**`KT-715`** — PA **nhãn** runtime của arena `pci_mmio` (nơi [`open`] gán BAR rng):
+/// PA mà `discover` **đã ghi** vào BAR ([`pci::bar_base`]) — đúng cho **cả** BAR32 lẫn BAR64;
+/// chưa gán ⇒ PA dự phòng (leaf của cửa sổ MMIO64 runtime khi dùng được).
 pub fn dev_pa_base() -> u64 {
-    pci::runtime_bar_base(VirtioKind::Rng)
+    pci::bar_base(VirtioKind::Rng)
 }
 
 /// Lỗi mở rng của ảnh sản phẩm: tách "không có thiết bị" khỏi "có thiết bị nhưng hỏng".
@@ -72,7 +73,7 @@ pub fn dev_pa_base() -> u64 {
 pub enum RngOpenError {
     /// Không tìm thấy `virtio-rng` ⇒ **chạy tiếp** (kernel in `# product rng: no device`).
     NoDevice,
-    /// Có thiết bị nhưng `pci::init_for_at`/gán BAR hỏng ⇒ PANIC có tên (fail-closed).
+    /// Có thiết bị nhưng `pci::init_for_at_bars`/gán BAR hỏng ⇒ PANIC có tên (fail-closed).
     Device(&'static str),
 }
 
@@ -87,8 +88,12 @@ impl RngOpenError {
 }
 
 /// Gán BAR cho `virtio-rng` ở **S-mode** (firmware-less `rv`) — **không** mở driver.
+///
+/// **`KT-715`** — [`pci::init_for_at_bars`] với **cả** hai PA của leaf `VirtioKind::Rng`
+/// ([`pci::assign_at_for`]); hành vi QEMU `virt` (BAR64) không đổi: `mmio64` = leaf 5 cửa sổ
+/// 64-bit, cửa sổ 64 vắng ⇒ `discover` fail-closed có tên `assign64-nowindow` như cũ.
 pub fn open() -> Result<(), RngOpenError> {
-    match pci::init_for_at(VirtioKind::Rng, dev_pa_base()) {
+    match pci::init_for_at_bars(VirtioKind::Rng, pci::assign_at_for(VirtioKind::Rng)) {
         Ok(_) => Ok(()),
         Err(fail) if fail.error == PciError::NoDevice => Err(RngOpenError::NoDevice),
         Err(fail) => Err(RngOpenError::Device(fail.error.name())),

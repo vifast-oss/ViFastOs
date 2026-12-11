@@ -68,9 +68,11 @@ pub const DEV_ARENA_BASE: u64 = 0x84F0_0000;
 /// Cỡ arena `pci_mmio` (4 KiB).
 #[cfg(feature = "product-gpu")]
 pub const DEV_ARENA_BYTES: u32 = 4096;
-/// **KT-682** — PA nhãn runtime của `pci_mmio` (leaf 0 cửa sổ đang dùng cho BAR).
+/// **KT-682**/**`KT-715`** — PA **nhãn** runtime của arena `pci_mmio`: PA mà `discover` **đã ghi**
+/// vào BAR cho `VirtioKind::Gpu` ([`pci::bar_base`]) — đúng cho **cả** BAR32 (leaf cửa sổ 32-bit)
+/// lẫn BAR64 (leaf cửa sổ 64-bit); chưa gán ⇒ PA dự phòng cũ (leaf cửa sổ 64-bit).
 pub fn dev_pa_base() -> u64 {
-    pci::runtime_bar_base(VirtioKind::Gpu)
+    pci::bar_base(VirtioKind::Gpu)
 }
 
 /// Lỗi mở GPU: tách "không có thiết bị" khỏi "có thiết bị nhưng hỏng".
@@ -92,8 +94,13 @@ impl GpuOpenError {
 }
 
 /// Gán BAR cho `virtio-gpu` ở **S-mode** — **không** mở driver.
+///
+/// **`KT-715`** — dùng [`pci::init_for_at_bars`] với **cả** hai PA của leaf `VirtioKind::Gpu`
+/// ([`pci::assign_at_for`]): `discover` đo loại BAR rồi chọn PA 32-bit hay 64-bit, thay vì chữ ký
+/// một-PA (PA 64-bit bị coi là PA cửa sổ 32-bit ⇒ thiết bị BAR32 `assign-outside` và nhãn arena
+/// lệch). Hành vi QEMU `virt` (BAR64) không đổi: `mmio64` = leaf 4 cửa sổ 64-bit.
 pub fn open() -> Result<(), GpuOpenError> {
-    match pci::init_for_at(VirtioKind::Gpu, dev_pa_base()) {
+    match pci::init_for_at_bars(VirtioKind::Gpu, pci::assign_at_for(VirtioKind::Gpu)) {
         Ok(_) => Ok(()),
         Err(fail) if fail.error == PciError::NoDevice => Err(GpuOpenError::NoDevice),
         Err(fail) => Err(GpuOpenError::Device(fail.error.name())),
@@ -179,11 +186,15 @@ pub fn build(
 #[cfg(feature = "product-gpu-input")]
 pub const INPUT_BAR_FRAME_SLOT: usize = 40;
 
-/// **`KT-435b`** — leaf **1** của cửa sổ MMIO PCI (nơi [`crate::proc_input::open_at`] gán BAR
-/// bàn phím trong ảnh gộp). Leaf 0 giữ `virtio-gpu` ([`DEV_PA_BASE`]).
+/// **`KT-435b`**/**`KT-715`** — leaf của **`VirtioKind::Input`** trong cửa sổ MMIO PCI (nơi
+/// [`crate::proc_input::open_bars`] gán BAR bàn phím trong ảnh gộp). Leaf của `virtio-gpu`
+/// ([`dev_pa_base`]) và leaf này **rời nhau** (4 so với 3) nên hai BAR không đè.
+///
+/// **`KT-715`** — đọc PA **đã gán** ([`pci::bar_base`]) chứ không phải nhãn dự phòng: gọi hàm
+/// này **sau** `open_bars`; nhãn `Frame` 2 MiB (ô 40) vì thế luôn bằng PA đã ghi lên BAR.
 #[cfg(feature = "product-gpu-input")]
 pub fn input_bar_leaf_base() -> u64 {
-    pci::runtime_bar_base(VirtioKind::Input)
+    pci::bar_base(VirtioKind::Input)
 }
 
 /// **`KT-435b`** — kết quả dựng rig gộp: TCB của tiến trình U-mode duy nhất.
@@ -200,7 +211,7 @@ pub struct GpuInputRig {
 /// # Vì sao **hai** `Frame` BAR (không `Untyped` Device)
 ///
 /// Kernel đã gán BAR của GPU ở **leaf 0** ([`open`]) và của bàn phím ở **leaf 1**
-/// ([`crate::proc_input::open_at`]). Mỗi leaf là một `Frame` 2 MiB dựng bằng `add_boot_frame`
+/// ([`crate::proc_input::open_bars`]). Mỗi leaf là một `Frame` 2 MiB dựng bằng `add_boot_frame`
 /// (cùng khuôn `proc_fs_srv` khi ảnh `product-all` hết 6/6 khe `Untyped`) ⇒ rig gộp **không đốt**
 /// khe `Untyped` nào, và chương trình tự `Frame.Map` hai cửa sổ MMIO đó. DMA của bàn phím
 /// (`Frame` 4 KiB) do chương trình `Retype` từ `Untyped` RAM (ô 36) — cùng đường `input_qemu`.
@@ -247,7 +258,8 @@ pub fn build_gpu_input(
         .expect("KT-435b: add_boot_frame BAR gpu (leaf 0)");
     m.put_cap(cnode, PCI_MMIO_SLOT, gpu_bar)
         .expect("KT-435b: cap pci_mmio (BAR gpu)");
-    // Leaf 1: BAR bàn phím đã gán bởi `proc_input::open_at(INPUT_BAR_LEAF_BASE)`.
+    // Leaf bàn phím: BAR đã gán bởi `proc_input::open_bars`; PA nhãn đo được qua
+    // `input_bar_leaf_base()` (leaf của `VirtioKind::Input`, khác leaf GPU).
     let input_bar = m
         .add_boot_frame(input_bar_leaf_base(), 21)
         .expect("KT-435b: add_boot_frame BAR bàn phím (leaf 1)");
@@ -324,9 +336,11 @@ pub(crate) fn run_product(platform: &Riscv64Virt, root: ObjId) {
     );
     let input_present = crate::proc_rt::device_srv_open(
         platform,
-        crate::proc_input::open_at(input_bar_leaf_base()).map_err(|error| match error {
-            crate::proc_input::InputOpenError::NoDevice => None,
-            other => Some(other.reason()),
+        crate::proc_input::open_bars(pci::assign_at_for(VirtioKind::Input)).map_err(|error| {
+            match error {
+                crate::proc_input::InputOpenError::NoDevice => None,
+                other => Some(other.reason()),
+            }
         }),
         "input",
     );

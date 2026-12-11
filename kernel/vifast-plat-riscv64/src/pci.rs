@@ -18,8 +18,8 @@ use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use vifast_plat_common::pci_wire::{
-    discover, relocate_to_window64, select_assign_at, DriverAssign, PciBus, PciCfg, PciPolicy,
-    ScanRange, CFG_VENDOR_ID,
+    assign_at_for_leaf, discover, label_base, relocate_to_window64, select_assign_at, DriverAssign,
+    PciBus, PciCfg, PciPolicy, ScanRange, CFG_VENDOR_ID,
 };
 
 // **`KT-423i`** — re-export nguyên bộ kiểu/hằng mà **ảnh**/test dùng (một chiều: ảnh chỉ phụ
@@ -290,11 +290,30 @@ pub fn bar_assign_base(kind: VirtioKind) -> u64 {
 ///   gán PA ngoài cửa sổ;
 /// - `Io` ⇒ `0` (`discover` từ chối `assign-io` trước khi dùng PA).
 pub fn bar_assign_base_kind(kind: VirtioKind, bar_kind: BarKind) -> u64 {
-    let at = AssignAt {
-        mmio32: bar_assign_base_for(crate::platcfg::pci_mmio_base(), kind),
-        mmio64: bar_assign_base_for(pci_mmio64_window_base(), kind),
-    };
-    select_assign_at(bar_kind, at, crate::platcfg::pci_mmio64_window_ok()).unwrap_or_default()
+    select_assign_at(
+        bar_kind,
+        assign_at_for(kind),
+        crate::platcfg::pci_mmio64_window_ok(),
+    )
+    .unwrap_or_default()
+}
+
+/// **`KT-715`** — **hai** PA ứng viên của `kind`, mỗi PA là leaf của `kind`
+/// ([`bar_leaf_index`]) trong **một** cửa sổ runtime: `mmio32` ở cửa sổ MMIO32,
+/// `mmio64` ở cửa sổ MMIO64. Cửa sổ 64 vắng ⇒ `mmio64` chỉ là leaf offset trên nền `0`; tầng
+/// chọn ([`select_assign_at`]) vẫn fail-closed bằng cờ
+/// [`crate::platcfg::pci_mmio64_window_ok`] nên giá trị đó **không** được dùng.
+///
+/// **Một nguồn** với [`bar_assign_base_kind`] ⇒ caller có **cả hai** PA (rig đọc cửa sổ runtime)
+/// gọi [`init_for_at_bars`] thay vì tự tính leaf; chữ ký một-PA [`init_for_at`] giữ cho caller
+/// **thật sự** một-PA (PA cửa sổ 32-bit, tự dời sang cửa sổ 64 cùng offset).
+pub fn assign_at_for(kind: VirtioKind) -> AssignAt {
+    assign_at_for_leaf(
+        crate::platcfg::pci_mmio_base(),
+        pci_mmio64_window_base(),
+        bar_leaf_index(kind),
+        PCI_MAP_LEAF_BYTES,
+    )
 }
 
 /// **`KT-682`** — địa chỉ gán BAR trong `window_base` tại leaf của `kind`
@@ -319,6 +338,16 @@ fn assign_base_default(kind: VirtioKind, bar_kind: BarKind) -> u64 {
 /// hằng cũ `BAR_ASSIGN_BASE*` / `PCI_MMIO_WINDOW_BASE`.
 pub fn runtime_bar_base(kind: VirtioKind) -> u64 {
     assign_base_default(kind, BarKind::Memory64)
+}
+
+/// **`KT-715`** — PA **nhãn** runtime của arena `pci_mmio` của `kind`: PA mà `discover` **đã ghi**
+/// vào BAR (ghi lại sau mỗi lần gán thành công), ngược lại [`runtime_bar_base`] (dự phòng khi
+/// chưa gán / thiết bị vắng). Nhãn vì thế **luôn bằng** BAR đã gán cho **cả** `Memory32` (leaf
+/// cửa sổ 32-bit) lẫn `Memory64` (leaf cửa sổ 64-bit) — hết nguồn lệch nhãn của chữ ký một-PA
+/// `init_for_at(kind, base)`.
+pub fn bar_base(kind: VirtioKind) -> u64 {
+    let measured = ASSIGNED_BAR[bar_leaf_index(kind) as usize].load(Ordering::Relaxed);
+    label_base(measured, runtime_bar_base(kind))
 }
 
 /// Chính sách PCI của riscv64: quét 2 bus, driver tự gán BAR, kiểm leaf page table.
@@ -392,8 +421,12 @@ pub fn init() -> Result<PciReport, PciFail> {
 }
 
 /// Quét bus/device cho **loại thiết bị** `kind`, gán BAR và đọc capability.
+///
+/// **`KT-715`** — PA mà `discover` vừa ghi được ghi lại vào ``ASSIGNED_BAR`` ⇒ [`bar_base`] trả
+/// **đúng** PA nhãn của arena (BAR32 lẫn BAR64), không đoán.
 pub fn init_for(kind: VirtioKind) -> Result<PciReport, PciFail> {
     let out = discover(&mut EcamBus, &policy(kind));
+    record_assigned_bar(kind, &out);
     log_mmio64_consumption(&out);
     out
 }
@@ -432,12 +465,17 @@ pub fn init_for_at(kind: VirtioKind, base: u64) -> Result<PciReport, PciFail> {
 /// 32-bit (hành vi cũ), BAR64 → PA 64-bit **chỉ khi** cửa sổ MMIO64 runtime khả dụng. Cửa sổ
 /// vắng hoặc PA nằm ngoài cửa sổ ⇒ `discover` fail-closed **có tên**
 /// (`assign64-nowindow`/`assign-outside`) — không ghi BAR, không đoán.
+///
+/// **`KT-715`** — cặp PA cho `kind` lấy **một nguồn** từ [`assign_at_for`] (leaf của `kind`
+/// trong hai cửa sổ runtime); caller đọc nhãn arena qua [`bar_base`] để nhãn **luôn** bằng PA
+/// đã gán. PA ghi lại sau `discover` vào ``ASSIGNED_BAR``.
 pub fn init_for_at_bars(kind: VirtioKind, at: AssignAt) -> Result<PciReport, PciFail> {
     ASSIGN_AT_32.store(at.mmio32, Ordering::Relaxed);
     ASSIGN_AT_64.store(at.mmio64, Ordering::Relaxed);
     let mut policy = policy(kind);
     policy.assign.base = assign_at_base;
     let out = discover(&mut EcamBus, &policy);
+    record_assigned_bar(kind, &out);
     log_mmio64_consumption(&out);
     out
 }
@@ -447,6 +485,26 @@ pub fn init_for_at_bars(kind: VirtioKind, at: AssignAt) -> Result<PciReport, Pci
 /// `init_for_at*`).
 static ASSIGN_AT_32: AtomicU64 = AtomicU64::new(0);
 static ASSIGN_AT_64: AtomicU64 = AtomicU64::new(0);
+
+/// **`KT-715`** — PA **đã gán** thật của từng `VirtioKind`, ô theo [`bar_leaf_index`] (6 loại);
+/// `0` ⇔ chưa có lần gán thành công nào. Ghi ngay sau `discover` ở [`init_for`]/
+/// [`init_for_at_bars`], đọc bởi [`bar_base`] — nhãn arena **luôn** khớp BAR đã ghi.
+static ASSIGNED_BAR: [AtomicU64; 6] = [
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+];
+
+/// **`KT-715`** — ghi PA đã gán khi `discover` thành công; lỗi/không thiết bị ⇒ **không** ghi
+/// (`bar_base` giữ PA dự phòng, không nhãn rác).
+fn record_assigned_bar(kind: VirtioKind, out: &Result<PciReport, PciFail>) {
+    if let Ok(report) = out {
+        ASSIGNED_BAR[bar_leaf_index(kind) as usize].store(report.bar_assigned, Ordering::Relaxed);
+    }
+}
 
 /// `assign.base` là **fn pointer** (không bắt biến) nên giá trị đi qua static ở trên.
 ///
