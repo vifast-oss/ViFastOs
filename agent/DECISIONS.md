@@ -1214,3 +1214,22 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
      `N2`,`N3`,`N7`. **K6 vẫn KHÔNG ĐẠT**. Tiếp: `nightly --all` #2 trên fingerprint hiện tại
      (16:10–18:40), sau đó `KT-702` (runner `--disk` + seed → kỳ vọng 28/28), `KT-705` (N2 sửa
      `t26.sh`), `KT-708` (N1/N7 re-evidence), cuối cùng `KT-709` bảng + bàn giao 09:50.
+- **D2-353** **Agent 0 — Wave 2/3 đêm: G2 28/28, G3 ca âm, N2/N7 ĐẠT, T-INFRA smp2; K6 còn C6/N1/N3** (2026-12-11 22:40 JST):
+  1. **`KT-702`** (`4acce78f`): parity **28/28** trên ảnh `product-all` + đĩa seed **96 block** tất định
+     (`--disk/--disk-blocks/--snapshot`, mỗi boot bản sao, master `unchanged=1`); ca âm `wrong-expect`
+     exit 3; checker **28 ca** ⇒ **G2 ĐẠT**.
+  2. **`KT-706`** (`194419c8`): ảnh **không shell** ⇒ parity `ok=0`, `not_ok=28`, `khong_co_shell=28`,
+     **exit 5**; runner `--negative no-shell`, checker **35 ca** ⇒ **G3 ĐẠT**.
+  3. **`KT-705`** (`06a6cd43`): N2 — `t26.sh` seed đĩa + `-snapshot`, marker hiện hành, **50/50 boot
+     PASS**, seed sha không đổi ⇒ **N2 ĐẠT**. **`KT-708`** (`3724df97`): N1 mô hình **4 ca + 2 đột biến
+     đỏ** (giữ **MỘT PHẦN** vì phần cứng x86 thuộc K5′); **N7 ĐẠT** (strict 0 lỗi, selftest 461 ca).
+  4. **`KT-710`** (`8a11de33`): T2 run14 đỏ `product-smp` **không** phải thiếu shootdown — AP chèn tiền
+     tố ` code=` vào đầu dòng làm hỏng neo `^`; sửa **riêng** `tlb_line` + `--check-log`, ca âm
+     split/unarmed; live **34/34**, 0/70 tái lập ⇒ **T-INFRA**. T2 run15 đỏ tiếp ở **git-guard song song
+     R5** vì máy còn **3 worktree** của agent (đếm 3→4) — **T-INFRA**, không phải mã; đã release hết
+     worktree trước T2 #16.
+  5. **K6 trên HEAD**: **18 ĐẠT / 2 MỘT PHẦN / 1 KHÔNG / 1 N/A**; còn `C6` (MỘT PHẦN), `N1` (MỘT PHẦN,
+     K5′), `N3` (KHÔNG, K7). **K6 vẫn KHÔNG ĐẠT** — không tuyên bố ngược; `nightly --all` #2 **PASS
+     10/10 `@0c7d2e0c`** (`inputs=b749dd93`) vẫn là bằng chứng nặng mới nhất (mã kernel không đổi từ đó).
+  6. **Tiếp**: T2 #16 trên cây sạch **0 worktree**; `KT-709` bảng cuối + bàn giao; nếu kịp mở `C6`
+     re-evidence; `N3` để K7 (không đủ thời gian dựng lại checker + đỏ-cũ/xanh-mới/đột-biến).

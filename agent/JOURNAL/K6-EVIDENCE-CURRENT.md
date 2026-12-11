@@ -60,8 +60,8 @@ Nguồn tiêu chí: `agent/reports/QUYET-DINH-A0-K6-2026-11-17.md` (OD-K6-2) và
 | Mã | Tiêu chí (OD-K6-2) | Trạng thái | Bằng chứng trên cây | Mức bằng chứng / ghi chú |
 |---|---|---|---|---|
 | `G1` | Ảnh sản phẩm tới `shell>` ở 1, 2 và 4 hart | ĐẠT | `test/boot/product-smp.sh:78` + `bin/lib/gate.sh:180` + `bin/lib/gate.sh:190` + `agent/STATE.md` | T2@5eb4a84d: bước 88 `product-riscv64` (smp 1) + bước 94 `product-smp` (smp 1/2/4) |
-| `G2` | Chạy kịch bản parity qua serial (gồm đọc lại sau reboot, exec, exit) | MỘT PHẦN | `agent/JOURNAL/k6r02/parity-product-20261211.log:1` + `agent/JOURNAL/k6r02/baseline.toml:1` + `tools/check-parity-baseline.py:1` | `KT-700`: đo **đúng** ảnh `product-all` `--mode serial`: **16/28 ok**, 12 đỏ đều nhóm FS vì runner **chưa có `--disk`** (QEMU không `-drive`), không phải thiếu lệnh (`shell.rs` đăng ký đủ); baseline + checker 24 ca; G2 chưa ĐẠT |
-| `G3` | Ca âm: tắt shell thì kịch bản parity phải đỏ | MỘT PHẦN | `test/parity/run.sh:19` + `agent/JOURNAL/k6r02/parity-product-neg-wrong-expect-20261211.log:1` | `KT-700`: ca âm `wrong-expect` trên ảnh sản phẩm **exit 3**, `not_ok=28`; thiếu ca âm "tắt shell"/`no-fs` (runner chưa có cờ) |
+| `G2` | Chạy kịch bản parity qua serial (gồm đọc lại sau reboot, exec, exit) | ĐẠT | `agent/JOURNAL/k6r02/parity-product-disk-20261211.log:1` + `agent/JOURNAL/k6r02/baseline.toml:1` + `tools/check-parity-baseline.py:1` + `tools/kt702-parity-seed.sh:1` | `KT-702`: ảnh `product-all` + đĩa seed **96 block** tất định (`sha256 287ea1a4…`), mỗi boot bản sao: **28/28 ok**, `not_ok=0`, master `unchanged=1`; ca âm wrong-expect exit 3 |
+| `G3` | Ca âm: tắt shell thì kịch bản parity phải đỏ | ĐẠT | `agent/JOURNAL/k6r02/parity-product-noshell-20261211.log:1` + `test/parity/run.sh:1` + `tools/check-parity-baseline.py:1` | `KT-706`: ảnh **không shell** (sha `ca2e9c0a…`, `# k3 halt`, 0 `# shell: up`) ⇒ `ok=0`, `not_ok=28`, `khong_co_shell=28`, **exit 5**; runner `--negative no-shell` + checker 35 ca; ca âm wrong-expect exit 3 giữ nguyên |
 | `G4` | Ảnh sản phẩm vào ma trận + soak 1.000 kịch bản | ĐẠT | `test/boot/ktest.sh:42` + `bin/lib/steps_gate.sh:119` + `agent/JOURNAL/nightly/nightly-20261211-013905-7684e93a/manifest.tsv:1` + `agent/JOURNAL/nightly/nightly-20261211-013905-7684e93a/step-4-soak.log:1` + `agent/JOURNAL/nightly/nightly-20261211-013905-7684e93a/step-8-product.log:1` | `nightly --all` @7684e93a **PASS 10/10** (L1-full + Miri + mutants + soak bốn profile + ba ảnh sản phẩm; log trong repo); T2 @06643bd2: `ktest 1 1` 9/9 + product-* |
 | `G5` | Ba ngưỡng kích thước giữ nguyên (ảnh ≤ 262.144; `.data+.bss`; `size_of::<Machine>()`) | ĐẠT | `test/boot/budget.sh:24` + `test/boot/product-riscv64.sh:735` + `agent/STATE.md` | T2@5eb4a84d: budget gọi trong bước 88; số `181.424 B` / trần `196.608 B` ở STATE |
 | `G6` | Ảnh sản phẩm **không** chứa harness (định nghĩa `D2-348`: lớp ktest cấm + báo cáo boot sản phẩm đúng một) | ĐẠT | `tools/check-product-image.py:1` + `test/boot/product-riscv64.sh:1` + `agent/JOURNAL/kt697-product.log:1` + `agent/reports/KT-697-g6-harness.md:1` | `KT-697`: `product-riscv64` **76/76 PASS**, `forbidden=0 plans=0 boot_tap=1 boot_k3=1 boot_image=1`; selftest 18/18 + ca âm 33/33; trace `# smp:/pci:/…` được phép theo D2-09 |
@@ -93,25 +93,25 @@ Nguồn tiêu chí: `docs/v1/KNOWN-ISSUES.md:116` (N4; bảng N1..N7 ở cùng t
 
 | Mã | Lỗi v1 | Trạng thái | Bằng chứng trên cây | Mức bằng chứng / ghi chú |
 |---|---|---|---|---|
-| `N1` | Treo x86_64 sau `shell>` (T33a) | MỘT PHẦN | `sim/vifast-sim/tests/kt152_n1.rs:136` + `agent/archive/DECISIONS-pre-D2-200.md:261` | K7 D2-143 đóng ở **mức mô hình** (đơn điệu sau migrate + chéo hart); phần cứng x86 thuộc K5′; chưa đo lại sau Đại tu |
-| `N2` | FS vi phạm read-your-own-write (T26) | MỘT PHẦN | `test/boot/t26.sh:35` + `agent/QUEUE.md:282` | Harness `--boots N` (mặc định 50) còn; 50 boot `green=50 red=0` là bản ghi K7, **không** nằm trong cổng và chưa chạy lại sau cutover FS U-mode |
+| `N1` | T33a — x86 treo sau `shell>` (lỗi v1) | MỘT PHẦN | `sim/vifast-sim/tests/kt152_n1.rs:136` + `agent/JOURNAL/kt708-n1-n7.md:1` + `agent/JOURNAL/kt708-n1-n7/n1-kt152.log:1` | `KT-708`: **4 ca xanh** + **2 đột biến đỏ** (đồng hồ theo hart, reset kéo về 0) đã revert; phạm vi **mô hình**; 600 boot phần cứng x86 vẫn thuộc **K5′/D2-149** |
+| `N2` | 50 boot `t26.sh` (lỗi v1) | ĐẠT | `test/boot/t26.sh:1` + `agent/JOURNAL/kt705-n2/summary.txt:1` + `agent/JOURNAL/kt705-n2/run.log:1` | `KT-705`: seed đĩa + `-snapshot` mỗi boot, marker `# fs: medium=virtio-blk` hiện hành; chạy thật **50/50 boot PASS**, seed sha không đổi, `inputs=b749dd93 dirty=0`; ca âm g5 |
 | `N3` | Pager nhận message lặp (T31) | KHÔNG | `kernel/vifast-kbin-riscv64/src/ktest_pager.rs:107` + `test/boot/expected.txt:88` + `agent/QUEUE.md:283` | Checker "giao đúng một lần" từng có ở ảnh ktest-pager; KT-422c bỏ 8 TAP pager, `ktest-pager` còn **1** TAP FPU ⇒ không còn phép đo trên HEAD |
 | `N4` | Lỗi cổng đo (T-IPC) | ĐẠT | `test/boot/selftest.sh:10` + `test/boot/selftest.sh:41` | Luật harness có ca âm (mutation `expected.txt`/log phải đỏ kèm đúng token); chạy trong T2 |
 | `N5` | TLB cũ x86 + PCID | N/A | `docs/v1/KNOWN-ISSUES.md:14` + `agent/archive/DECISIONS-pre-D2-200.md:39` | Hoãn K5′ theo D2-10/D2-120; K7 không nhận N5 |
 | `N6` | `Ready` mà không trong runqueue | ĐẠT | `kernel/vifast-core/src/core_sched.rs:853` + `sim/vifast-sim/tests/kt152_n1.rs:35` | Invariant `check_sched` hai chiều, gọi sau **mỗi** op công khai; chạy trong L0/T2 |
-| `N7` | Kênh wake lệch 3 port | MỘT PHẦN | `sim/vifast-sim/tests/kt151_wake.rs:2` + `bin/lib/check.sh:47` + `agent/archive/DECISIONS-pre-D2-200.md:255` | K7 D2-140 đóng ở mức checker `--strict` + test sim; nợ hai ngữ nghĩa `wake()`/`wake_from`; chưa đo lại sau Đại tu |
+| `N7` | Wake hai ngữ nghĩa (lỗi v1) | ĐẠT | `tools/check-wake-paths.py:1` + `agent/JOURNAL/kt708-n1-n7.md:1` + `agent/JOURNAL/kt708-n1-n7/n7-wake-paths-strict.log:1` | `KT-708`: checker `--strict --root .` **0 lỗi**, selftest **461 ca** (gồm ca âm `E_STRICT_TRANSITION`/`E_STRICT_STALE`/`E_CONSUMER_MISSING`); `kt151_wake` 5 ca + `kt154/155/159` 20 ca xanh; vế (d) checker-trên-mã-v1 không đo lại |
 
 ## 6. Tổng hợp
 
 | Nhóm | ĐẠT | MỘT PHẦN | KHÔNG | N/A |
 |---|---:|---:|---:|---:|
-| Sáu tiêu chí cổng (G1..G6) | 4 | 2 | 0 | 0 |
+| Sáu tiêu chí cổng (G1..G6) | 6 | 0 | 0 | 0 |
 | Tám hạng mục (C1..C8) | 7 | 1 | 0 | 0 |
 | Dòng S1 | 1 | 0 | 0 | 0 |
-| Bảy lỗi v1 (N1..N7) | 2 | 3 | 1 | 1 |
-| **Tổng (22 dòng)** | **14** | **6** | **1** | **1** |
+| Bảy lỗi v1 (N1..N7) | 4 | 1 | 1 | 1 |
+| **Tổng (22 dòng)** | **18** | **2** | **1** | **1** |
 
-**Các mã chưa ĐẠT trên HEAD**: `G2`, `G3`, `C6`, `N1`, `N2`, `N3`, `N7`.
+**Các mã chưa ĐẠT trên HEAD**: `C6`, `N1`, `N3`.
 `N7`.
 
 - `G2` **KHÔNG** vì đo được **4/28** trên HEAD (không phải chỉ thiếu log).
