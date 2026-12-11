@@ -95,7 +95,7 @@ Nguồn tiêu chí: `docs/v1/KNOWN-ISSUES.md:116` (N4; bảng N1..N7 ở cùng t
 |---|---|---|---|---|
 | `N1` | T33a — x86 treo sau `shell>` (lỗi v1) | MỘT PHẦN | `sim/vifast-sim/tests/kt152_n1.rs:136` + `agent/JOURNAL/kt708-n1-n7.md:1` + `agent/JOURNAL/kt708-n1-n7/n1-kt152.log:1` | `KT-708`: **4 ca xanh** + **2 đột biến đỏ** (đồng hồ theo hart, reset kéo về 0) đã revert; phạm vi **mô hình**; 600 boot phần cứng x86 vẫn thuộc **K5′/D2-149** |
 | `N2` | 50 boot `t26.sh` (lỗi v1) | ĐẠT | `test/boot/t26.sh:1` + `agent/JOURNAL/kt705-n2/summary.txt:1` + `agent/JOURNAL/kt705-n2/run.log:1` | `KT-705`: seed đĩa + `-snapshot` mỗi boot, marker `# fs: medium=virtio-blk` hiện hành; chạy thật **50/50 boot PASS**, seed sha không đổi, `inputs=b749dd93 dirty=0`; ca âm g5 |
-| `N3` | T31 — pager nhận lặp (giao đúng một lần) | ĐẠT | `agent/JOURNAL/kt713/product-fault-final/positive.log:1` + `test/boot/product-fault.sh:1` + `agent/JOURNAL/kt713/mutation-red/red-positive.log:1` + `agent/reports/KT-713-n3-ledger.md:1` | `KT-713`: `OnceLedger` đầu nhận — `faults=3 delivered=3 processed=3 duplicates=0 clients=3 ok=1`; ca âm `--negative once`; đột biến replay ⇒ `delivered=5 duplicates=2 ok=0`; vế (i) đỏ **mức logic** trên mã v1 (chưa dựng lại ảnh v1); scope ghi ở D2-357 |
+| `N3` | T31 — pager nhận lặp (giao đúng một lần) | MỘT PHẦN | `agent/JOURNAL/kt713/product-fault-final/positive.log:1` + `agent/JOURNAL/kt713/mutation-red/red-positive.log:1` + `agent/JOURNAL/kt720/v1-r308-boot.serial.log:1` + `agent/reports/KT-720-n3-v1.md:1` | `KT-713`: ledger ảnh `product-pager` `faults=3 delivered=3 processed=3 duplicates=0 ok=1` + ca âm + đột biến replay đỏ. `KT-720`: dựng lại **ảnh v1 r308** và ảnh `ktest-pager` trước `8b81b4b7` — **cả hai xanh**, T31 race **không tái hiện** ⇒ **không có log đỏ-cũ mức ảnh**; vế (i) K7 mới đạt mức logic. Giữ **MỘT PHẦN** (không waiver) |
 | `N4` | Lỗi cổng đo (T-IPC) | ĐẠT | `test/boot/selftest.sh:10` + `test/boot/selftest.sh:41` | Luật harness có ca âm (mutation `expected.txt`/log phải đỏ kèm đúng token); chạy trong T2 |
 | `N5` | TLB cũ x86 + PCID | N/A | `docs/v1/KNOWN-ISSUES.md:14` + `agent/archive/DECISIONS-pre-D2-200.md:39` | Hoãn K5′ theo D2-10/D2-120; K7 không nhận N5 |
 | `N6` | `Ready` mà không trong runqueue | ĐẠT | `kernel/vifast-core/src/core_sched.rs:853` + `sim/vifast-sim/tests/kt152_n1.rs:35` | Invariant `check_sched` hai chiều, gọi sau **mỗi** op công khai; chạy trong L0/T2 |
@@ -108,10 +108,10 @@ Nguồn tiêu chí: `docs/v1/KNOWN-ISSUES.md:116` (N4; bảng N1..N7 ở cùng t
 | Sáu tiêu chí cổng (G1..G6) | 5 | 1 | 0 | 0 |
 | Tám hạng mục (C1..C8) | 8 | 0 | 0 | 0 |
 | Dòng S1 | 1 | 0 | 0 | 0 |
-| Bảy lỗi v1 (N1..N7) | 5 | 1 | 0 | 1 |
-| **Tổng (22 dòng)** | **19** | **2** | **0** | **1** |
+| Bảy lỗi v1 (N1..N7) | 4 | 2 | 0 | 1 |
+| **Tổng (22 dòng)** | **18** | **3** | **0** | **1** |
 
-**Các mã chưa ĐẠT trên HEAD**: `G4` (MỘT PHẦN — soak 1000 chưa chạy lại trên kernel cuối do hạn chế soak dài), `N1` (MỘT PHẦN — phần cứng x86 thuộc K5′).
+**Các mã chưa ĐẠT trên HEAD**: `G4` (MỘT PHẦN — soak 1000 chưa chạy lại trên kernel cuối do hạn chế soak dài), `N1` (MỘT PHẦN — phần cứng x86 K5′), `N3` (MỘT PHẦN — vế đỏ-cũ mức ảnh v1 không tái hiện).
 `N7`.
 
 - `G2` **KHÔNG** vì đo được **4/28** trên HEAD (không phải chỉ thiếu log).

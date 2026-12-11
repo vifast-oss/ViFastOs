@@ -1327,3 +1327,20 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
   6. **Kế**: tiếp tục việc K7 không đụng soak (`KT-711c` rig U-mode pager, marker `shell-edge.sh`,
      ảnh v1 cho N3 nếu khả thi), T2 mỗi batch; bàn giao trước **09:50 thứ Hai 2026-12-14**, ghi rõ
      `G4`/`N1` và mọi giới hạn.
+- **D2-359** **Agent 0 — N3 đính chính về MỘT PHẦN (không waiver); ưu tiên hoàn thiện QEMU trước, chưa mở track driver phần cứng** (2026-12-12 08:20 JST):
+  1. **`KT-719`** (`01c9fa42`): marker chết `shell-edge.sh` sửa dùng literal `.rodata`
+     `medium=virtio-blk sectors=` (không phải dòng log đã ghép); `soak.sh --selftest` **16 ca**
+     (marker/build/PANIC/seed, 0 QEMU); `shell-edge --selftest` 11 ca/51 kiểm; wiring PASS.
+  2. **`KT-720`** (`45eb424b`): điều tra vế (i) N3 mức **ảnh v1** — dựng lại ảnh v1 r308 và ảnh
+     `ktest-pager` trước `8b81b4b7` bằng toolchain hiện tại, chạy QEMU: **cả hai XANH**, T31 race
+     **không tái hiện** (khớp `KNOWN-ISSUES` "chưa tìm đường lặp"); không có log đỏ ảnh để chép.
+     ⇒ **N3 hạ từ ĐẠT về MỘT PHẦN** (đính chính D2-357): chỉ có đỏ-cũ **mức logic**, thiếu vế
+     đỏ-cũ mức ảnh. **Không waiver**; N3 giữ mở.
+  3. **T2 #21 PASS 94/94**, wall **1376,6 s**, `@9a49f501`.
+  4. **K6 hiện tại**: **18 ĐẠT / 3 MỘT PHẦN / 0 KHÔNG / 1 N/A** — `G4` (soak 1000 chưa trên kernel
+     cuối), `N1` (phần cứng x86 K5′), `N3` (vế đỏ-cũ ảnh v1). **K6 vẫn KHÔNG ĐẠT**.
+  5. **Chỉ đạo mới của người điều phối (2026-12-12 08:00 JST)**: *chạy ngon hết trên QEMU gồm đầy
+     đủ cơ chế/thành phần trước, dùng được như thật rồi mới chuyển sang driver máy thật.*
+     ⇒ Tạm **không** mở track K5′/driver phần cứng; mở chương trình **Q-1..Q-6** (kiểm kê cơ chế/
+     thành phần QEMU, lấp lỗ hổng: argv/argc, mạng, SMP đa arch, reboot/poweroff, RTC, hotplug…),
+     mỗi batch T2; soak dài vẫn hạn chế, chỉ chạy khi thật cần cho `G4` và ghi rõ.
