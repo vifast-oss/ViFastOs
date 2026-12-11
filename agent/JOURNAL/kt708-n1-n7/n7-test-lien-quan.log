@@ -1,0 +1,53 @@
+=== cmd: cargo test -p vifast-sim --test kt154_n7fix --test kt155_n7addr --test kt155_n7sim --test kt159_wake_semantics
+=== utc 2026-12-11T10:03:09Z
+
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+   Compiling vifast-sim v0.1.0 (/private/tmp/vifast-wt/3/sim/vifast-sim)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.05s
+     Running tests/kt154_n7fix.rs (target/debug/build/vifast-sim/3595ae8f7e1411c2/out/kt154_n7fix-3595ae8f7e1411c2)
+
+running 7 tests
+test kt154_core_mot_hart_khong_gui_wake ... ok
+test kt154_core_cung_hart_khong_gui_wake ... ok
+test kt154_core_recv_giao_message_cheo_hart_phai_gui_wake ... ok
+test kt154_core_notification_cheo_hart_phai_gui_wake ... ok
+test kt154_core_reply_cheo_hart_phai_gui_wake ... ok
+test kt154_core_reply_cung_hart_khong_gui_wake ... ok
+test kt154_core_wake_inactive_van_loi ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/kt155_n7addr.rs (target/debug/build/vifast-sim/937fe29f25e00e8b/out/kt155_n7addr-937fe29f25e00e8b)
+
+running 2 tests
+test kt155_core_wake_addr_cung_hart_khong_gui_wake ... ok
+test kt155_core_wake_addr_cheo_hart_phai_gui_wake ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/kt155_n7sim.rs (target/debug/build/vifast-sim/1cdb4108982e353e/out/kt155_n7sim-1cdb4108982e353e)
+
+running 5 tests
+test kt155_sim_wake_addr_cheo_hart_phai_gui_wake ... ok
+test kt155_sim_cung_hart_khong_gui_wake ... ok
+test kt155_sim_refill_cheo_hart_phai_gui_wake ... ok
+test kt155_sim_resume_cheo_hart_phai_gui_wake ... ok
+test kt155_sim_reply_cheo_hart_phai_gui_wake ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/kt159_wake_semantics.rs (target/debug/build/vifast-sim/c835ab616e8a3655/out/kt159_wake_semantics-c835ab616e8a3655)
+
+running 6 tests
+test kt159_core_wake_from_cheo_hart_ready_ngay ... ok
+test kt159_core_wake_cheo_hart_post_only ... ok
+test kt159_core_cung_hart_ca_hai_ready_ngay_khong_wake ... ok
+test kt159_sim_wake_cheo_hart_post_only ... ok
+test kt159_sim_cung_hart_ca_hai_ready_ngay_khong_wake ... ok
+test kt159_sim_wake_from_cheo_hart_ready_ngay ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[exit=0]

@@ -1,0 +1,27 @@
+=== env: rustc 1.100.0 (0ef1bc386 2026-11-09) / cargo 1.100.0 (3acc79c0c 2026-11-05)
+=== cwd: /private/tmp/vifast-wt/3
+=== cmd: cargo test -p vifast-sim --test kt152_n1
+=== utc 2026-12-11T10:00:43Z
+
+   Compiling vifast-traceformat v0.1.0 (/private/tmp/vifast-wt/3/lib/vifast-traceformat)
+   Compiling vifast-abi v0.1.0 (/private/tmp/vifast-wt/3/lib/vifast-abi)
+   Compiling vifast-pte v0.1.0 (/private/tmp/vifast-wt/3/lib/vifast-pte)
+   Compiling vifast-objmem v0.1.0 (/private/tmp/vifast-wt/3/lib/vifast-objmem)
+   Compiling vifast-alloc v0.1.0 (/private/tmp/vifast-wt/3/lib/vifast-alloc)
+   Compiling vifast-elf v0.1.0 (/private/tmp/vifast-wt/3/lib/vifast-elf)
+   Compiling vifast-scenario v0.1.0 (/private/tmp/vifast-wt/3/lib/vifast-scenario)
+   Compiling vifast-sync v0.1.0 (/private/tmp/vifast-wt/3/lib/vifast-sync)
+   Compiling vifast-sim v0.1.0 (/private/tmp/vifast-wt/3/sim/vifast-sim)
+   Compiling vifast-core v0.1.0 (/private/tmp/vifast-wt/3/kernel/vifast-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.43s
+     Running tests/kt152_n1.rs (target/debug/build/vifast-sim/bae45c40d4d053b0/out/kt152_n1-bae45c40d4d053b0)
+
+running 4 tests
+test ca_am_api_dong_ho ... ok
+test reset_hart_muon_khong_dua_dong_ho_ve_0 ... ok
+test don_dieu_sau_migrate_hai_hart ... ok
+test conformance_cheo_hart_mot_thu_tu ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[exit=0]

@@ -1,0 +1,16 @@
+=== SAU REVERT: cây sạch (git diff rỗng), chạy lại 4 ca N1
+=== utc 2026-12-11T10:02:58Z
+
+   Compiling vifast-sim v0.1.0 (/private/tmp/vifast-wt/3/sim/vifast-sim)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.30s
+     Running tests/kt152_n1.rs (target/debug/build/vifast-sim/bae45c40d4d053b0/out/kt152_n1-bae45c40d4d053b0)
+
+running 4 tests
+test ca_am_api_dong_ho ... ok
+test reset_hart_muon_khong_dua_dong_ho_ve_0 ... ok
+test don_dieu_sau_migrate_hai_hart ... ok
+test conformance_cheo_hart_mot_thu_tu ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[exit=0]

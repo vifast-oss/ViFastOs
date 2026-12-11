@@ -1,0 +1,13 @@
+=== cmd: python3.12 tools/check-wake-paths.py --strict --root .
+=== utc 2026-12-11T10:00:58Z
+# kênh Wake: kernel/vifast-core/src/core_sched.rs:399 (wake)
+# kênh Wake: kernel/vifast-core/src/core_sched.rs:423 (wake_from)
+# kênh Wake: kernel/vifast-core/src/core_sched.rs:438 (wake_from_unlink)
+# kênh Wake: sim/vifast-sim/src/kobj/sched.rs:316 (wake)
+# kênh Wake: sim/vifast-sim/src/kobj/sched.rs:338 (wake_from)
+# kênh Wake: sim/vifast-sim/src/kobj/sched.rs:352 (wake_from_unlink)
+# kênh Migrate: kernel/vifast-core/src/core_sched.rs:603 (push_step)
+# kênh Migrate: sim/vifast-sim/src/kobj/sched.rs:674 (push_step)
+# kiểu thiết kế: `vifast-sync::Mailbox` (Msg::Wake/Reschedule/Migrate); kernel dùng `vifast-core::mailbox::MailboxMsg`; sim dùng `vifast-sim::mailbox::MailboxMsg`
+# check-wake-paths: mode=v2 strict=1 errors=0 warnings=0
+[exit=0]
