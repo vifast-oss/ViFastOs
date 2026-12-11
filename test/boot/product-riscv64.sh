@@ -332,6 +332,10 @@ check_log() { # $1 = log, $2 = nhóm (product|no-netsrv)
     pv_need "$log" "exec: bảng ảnh + exec nguyên tử" '^# product exec: path=/hello\.elf .*check=1$'
     pv_need "$log" "exec: ảnh đích chạy thật (RUN OK)" '^RUN OK$'
     pv_need "$log" "exec: dấu evidence của ảnh đích" '^# hello: run ok$'
+    # **`Q-4`** — argv/argc qua vùng IPC buffer (0 đổi ABI): shell in số đối số **nó gửi**,
+    # ảnh đích in số đối số **nó đọc được** từ khối argv ⇒ hai đầu khớp mới xanh.
+    pv_need "$log" "exec: shell gửi 2 đối số (EXEC_ARGS)" '^# shell: run args n=2$'
+    pv_need "$log" "exec: ảnh đích đọc đúng argv (n=2 a=a b=b)" '^# hello: argv n=2 a=a b=b$'
     pv_need "$log" "halt: shell_exit=0 (thoát sạch)" '^# product halt: shell_exit=0 '
     if [ "$group" = "product" ]; then
         pv_need "$log" "halt: execs=1" '^# product halt exec: execs=1$'
@@ -415,6 +419,8 @@ check_negative_groups() {
     pv_need "$nlog" "âm exec: runfs đường dẫn lạ ⇒ err có mã" '^# shell: runfs err=[0-9]+$'
     pv_need "$nlog" "âm exec: exec đường dẫn lạ ⇒ err có mã" '^# shell: exec err=[0-9]+$'
     pv_need "$nlog" "âm exec: shell còn sống, chạy ảnh tốt + halt" '^# product halt: shell_exit=0 '
+    # **`Q-4`** — `run /hello.elf` **không** đối số ⇒ khối argv có `argc = 0`.
+    pv_need "$nlog" "exec: không đối số ⇒ ảnh đích đọc argc=0" '^# hello: argv n=0$'
     pv_absent "$nlog" "âm nhóm: không PANIC" '^PANIC'
     pv_result
 }
@@ -454,9 +460,11 @@ ok 1 - k3 boot
 # shell: df 6/8162 block
 # shell: loop n=6 LOOP OK used=3/3
 # shell: run path=/hello.elf
+# shell: run args n=2
 # product exec: path=/hello.elf src=fs bytes=516 check=1
 RUN OK
 # hello: run ok
+# hello: argv n=2 a=a b=b
 # pci: found=0 ecam=0x30000000 map=ok
 # pci: mmio64=0x400000000 source=dtb size=0x400000000 bar=0x400400000 kind=mem64 status=assigned
 # product net: u-mode rig ram_untyped=8MiB dev_pa=0x400400000 ecam=0x30000000 tcb=102
@@ -582,6 +590,7 @@ LOG
 # shell: run err=2
 # shell: runfs err=2
 # shell: exec err=2
+# hello: argv n=0
 LOG
     printf '# product halt: shell_exit=0 \n' >>"$tmp/neg.log"
     NEG_LOG="$tmp/neg.log"
@@ -872,8 +881,10 @@ report_check() { # <nhãn> <log> <regex>
     if has "$2" "$3"; then good "$1"; else bad "$1 (thiếu /$3/)"; fi
 }
 
-boot_and_feed() { # $1 = log, $2 = 1 nếu bật netdev, $3 = lệnh exec cuối, $4 = 1 nếu chạy đủ kịch bản, $5 = đường dẫn đích
+boot_and_feed() { # $1 = log, $2 = 1 nếu bật netdev, $3 = lệnh exec cuối, $4 = 1 nếu chạy đủ kịch bản, $5 = đường dẫn đích, $6 = đối số của lệnh exec (Q-4)
     local log="$1" with_net="$2" exec_verb="${3:-run}" full="${4:-1}" target="${5:-/hello.elf}" fifo pid waited rc=0
+    # **`Q-4`** — đối số của lần `exec` cuối (`""` = không đối số ⇒ ảnh đích in `# hello: argv n=0`).
+    local exec_args="${6:-}" exec_cmd
     local target_re
     target_re="$(printf '%s' "$target" | sed 's/\./\\./g')"
     fifo="$LOGDIR/fifo.$$"
@@ -975,7 +986,9 @@ boot_and_feed() { # $1 = log, $2 = 1 nếu bật netdev, $3 = lệnh exec cuối
     else
         # **`KT-421c`** — `netsrv` chạy **tự động** trong vòng kernel sau khi rig xong (không cần
         # lệnh shell): bằng chứng `# net:` do chính U-mode in. Shell chỉ cần lệnh exec cuối.
-        send_wait "$exec_verb $target" "^# product exec: path=${target_re} " || rc=1
+        exec_cmd="$exec_verb $target"
+        [ -z "$exec_args" ] || exec_cmd="$exec_cmd $exec_args"
+        send_wait "$exec_cmd" "^# product exec: path=${target_re} " || rc=1
     fi
     # 3) chờ ảnh tự halt (hello `Exit(0)` ⇒ `# product halt:` + QEMU rc=0), hạn cứng.
     waited=0
@@ -1216,7 +1229,9 @@ wait_tcp_server() {
 # ---------------------------------------------------------------- dương tính
 log="$LOGDIR/kt343-product.log"
 if start_tcp_server; then :; else bad "net: TCP server host không sẵn sàng"; fi
-boot_and_feed "$log" 1 run 1 || true
+# **`Q-4`** — lệnh `exec` cuối của boot chính có **hai** đối số (`a b`) ⇒ bằng chứng
+# `# hello: argv n=2 a=a b=b`; ca `run` **không** đối số kiểm ở nhóm âm (`n=0`).
+boot_and_feed "$log" 1 run 1 /hello.elf 'a b' || true
 wait_tcp_server
 # **KT-697 (`D2-348`)** — G6 trên **ảnh thật + log boot thật**: lớp CẤM = 0 ở `strings -a` của
 # ảnh, lớp BẮT BUỘC = đúng một báo cáo boot. Chạy trước nhánh `no-netsrv` để ca âm đó cũng được

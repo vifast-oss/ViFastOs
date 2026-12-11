@@ -186,6 +186,11 @@ pub const EXEC_BEGIN: u64 = 0x622;
 pub const EXEC_DATA: u64 = 0x623;
 /// **`KT-422c`** — `EXEC_END`: hết ảnh; kernel kiểm `len == size` rồi `Tcb.Exec` (nguyên tử).
 pub const EXEC_END: u64 = 0x624;
+/// **`Q-4`** — `EXEC_ARGS`: đối số của ảnh sắp `exec` (argv/argc **không** đổi ABI).
+/// `MR0 = argc (8 bit thấp) | (n ≤ 24 << 8)`, `MR1..MR3` = `n` byte chuỗi đối số đã chuẩn hoá
+/// (`NUL` giữa các token). Gửi **0..n** message ngay sau `EXEC_BEGIN`, trước `EXEC_END`; kernel
+/// ghép vào khối argv trong trang IPC buffer của ảnh mới rồi nạp `a0` = địa chỉ khối đó.
+pub const EXEC_ARGS: u64 = 0x625;
 /// **KT-342** — label reply lỗi `exec` kernel → shell (thành công thì ảnh shell bị thay).
 pub const EXEC_REPLY: u64 = 0x621;
 
