@@ -1,0 +1,19 @@
+# qemu 11.1 (/opt/homebrew/bin/qemu-system-riscv64)
+# opensbi /opt/homebrew/share/qemu/opensbi-riscv64-generic-fw_dynamic.bin
+# python /usr/bin/python3
+# cargo check -p vifast-gpusrv --target riscv64gc-unknown-none-elf (RUSTFLAGS=--cfg rt_alloc)
+# cargo test -p vifast-gpusrv (host, RUSTFLAGS=--cfg rt_alloc)
+# build ảnh sản phẩm riscv64 (--features product-gpu)
+cp: /private/tmp/vifast-wt/2/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 and /private/tmp/vifast-wt/2/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 are identical (not copied).
+# boot 1/2: CÓ -device virtio-gpu-pci + screendump
+# boot 2/2: VẮNG -device virtio-gpu-pci (ca âm)
+# QEMU không thoát sạch (rc=124) — log /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt423jb-gpu/boot-nodev.log
+# boot 3/3: CÓ virtio-keyboard-pci ⇒ màn hình TERMINAL (KT-435)
+# boot 4/4: ảnh gộp product-gpu-input — phím → pixel trong MỘT tiến trình (KT-435b)
+# build ảnh gộp riscv64 (--features product-gpu-input)
+i=1 ok ready_ms=128 send_ms=3
+ok 1 - gpu.sh: virtio-gpu vẽ ở U-mode (4 vùng màu đúng trên PPM) + ca âm vắng thiết bị
+ok 2 - gpu.sh: terminal đồ hoạ 80×24 vẽ bằng glyph 8×8 (PPM có chữ, số pixel khớp mô hình)
+ok 3 - gpu.sh: ảnh gộp product-gpu-input — phím 'a' thành pixel trong MỘT tiến trình (PPM đúng glyph ở ô 23,7)
+# log: /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt423jb-gpu/kt423jb-gpu-dev.log /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt423jb-gpu/kt423jb-gpu-nodev.log /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt423jb-gpu/kt435-term.log /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt423jb-gpu/kt435b-gpukey.log
+EXIT=0

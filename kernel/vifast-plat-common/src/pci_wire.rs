@@ -630,6 +630,64 @@ pub const fn checked_bar_end(base: u64, size: u64) -> Option<u64> {
     base.checked_add(size)
 }
 
+/// **`KT-694`** — **hai** PA ứng viên cho một lần gán BAR "tại chỗ" (`init_for_at*` của
+/// `vifast-plat-riscv64`): `mmio32` dùng khi BAR đo được là `Memory32`, `mmio64` khi là
+/// `Memory64`. Một trường `0` ⇔ **không** có PA cho cửa sổ ấy ⇒ nơi gọi trả 0 và `discover`
+/// fail-closed **có tên**, tuyệt đối không rơi sang cửa sổ kia.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AssignAt {
+    /// PA khi BAR là `Memory32` (cửa sổ MMIO32 runtime).
+    pub mmio32: u64,
+    /// PA khi BAR là `Memory64` (cửa sổ MMIO64 runtime).
+    pub mmio64: u64,
+}
+
+impl AssignAt {
+    /// Cùng **một** PA cho mọi loại BAR — ngữ nghĩa chữ ký cũ `init_for_at(kind, base)`
+    /// (trước KT-694).
+    pub const fn both(pa: u64) -> Self {
+        AssignAt {
+            mmio32: pa,
+            mmio64: pa,
+        }
+    }
+}
+
+/// **`KT-694`** — chọn PA gán BAR theo **loại BAR đã đo** (audit P2-9 mục 11):
+///
+/// - `Memory32` → `at.mmio32` (hành vi cũ, không đổi);
+/// - `Memory64` → `at.mmio64` **chỉ khi** cửa sổ 64-bit dùng được (`window64_ok`,
+///   tức `platcfg::pci_mmio64_window_ok()`); cửa sổ vắng ⇒ `None` ⇒ nơi gọi trả 0 ⇒
+///   `discover` fail-closed `assign64-nowindow` — không gán PA ngoài cửa sổ;
+/// - `Io` ⇒ `None` (`discover` từ chối `assign-io` trước khi dùng PA).
+pub const fn select_assign_at(bar_kind: BarKind, at: AssignAt, window64_ok: bool) -> Option<u64> {
+    match bar_kind {
+        BarKind::Memory64 => {
+            if window64_ok {
+                Some(at.mmio64)
+            } else {
+                None
+            }
+        }
+        BarKind::Memory32 => Some(at.mmio32),
+        BarKind::Io => None,
+    }
+}
+
+/// **`KT-694`** — dời PA nằm **trong** cửa sổ MMIO32 sang **cùng offset** của cửa sổ MMIO64
+/// (BAR `Memory64` phải nhận PA 64-bit, không nhận PA 32-bit của chữ ký cũ `init_for_at(kind,
+/// base)`). PA **ngoài** cửa sổ 32 — đã là PA cửa sổ 64 hoặc rác — giữ nguyên; `discover` kiểm
+/// nằm-trọn và từ chối `assign-outside`.
+pub const fn relocate_to_window64(pa: u64, window32: (u64, u64), window64_base: u64) -> u64 {
+    match pa.checked_sub(window32.0) {
+        Some(off) if window32.1 != 0 && off < window32.1 => match window64_base.checked_add(off) {
+            Some(moved) => moved,
+            None => pa,
+        },
+        _ => pa,
+    }
+}
+
 /// Chính sách gán BAR khi **driver tự gán** (riscv64, aarch64).
 #[derive(Clone, Copy, Debug)]
 pub struct DriverAssign {

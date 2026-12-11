@@ -18,13 +18,14 @@ use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use vifast_plat_common::pci_wire::{
-    discover, DriverAssign, PciBus, PciCfg, PciPolicy, ScanRange, CFG_VENDOR_ID,
+    discover, relocate_to_window64, select_assign_at, DriverAssign, PciBus, PciCfg, PciPolicy,
+    ScanRange, CFG_VENDOR_ID,
 };
 
 // **`KT-423i`** — re-export nguyên bộ kiểu/hằng mà **ảnh**/test dùng (một chiều: ảnh chỉ phụ
 // thuộc crate arch, D2-17). Nguồn duy nhất là wire PCI ở `vifast-plat-common`.
 pub use vifast_plat_common::pci_wire::{
-    bar_kind_name, BarKind, PciError, PciFail, PciReport, VirtioKind, COMMAND_BUS_MASTER,
+    bar_kind_name, AssignAt, BarKind, PciError, PciFail, PciReport, VirtioKind, COMMAND_BUS_MASTER,
     COMMAND_MEMORY,
 };
 
@@ -272,12 +273,28 @@ pub(crate) fn mmu_range_conflict(assigned: u64, size: u64) -> bool {
 
 /// Địa chỉ gán BAR cho từng loại thiết bị (mỗi loại một leaf 2 MiB).
 ///
-/// **`KT-682` P1-1** — hàm cũ mù `BarKind` nay luôn tính trên **cửa sổ MMIO32
-/// runtime** (đúng cho BAR 32-bit); đường gán thật của `discover` dùng
-/// [`assign_base_default`] nhận cả loại BAR đã đo: BAR32 → MMIO32 runtime,
-/// BAR64 → MMIO64 runtime từ DTB.
+/// **`KT-682` P1-1**/**`KT-694`** — giữ **chữ ký cũ** (không `BarKind`) với ngữ nghĩa
+/// **cửa sổ MMIO32 runtime**; đường gán thật dùng [`bar_assign_base_kind`] (nhận cả loại
+/// BAR đã đo) và [`runtime_bar_base`] (PA nhãn của BAR64).
 pub fn bar_assign_base(kind: VirtioKind) -> u64 {
-    bar_assign_base_for(crate::platcfg::pci_mmio_base(), kind)
+    bar_assign_base_kind(kind, BarKind::Memory32)
+}
+
+/// **`KT-694`** — PA gán BAR cho `kind` theo **loại BAR đã đo** — **một nguồn** cho đường
+/// `discover` và cho các rig đọc PA nhãn:
+///
+/// - `Memory32` → leaf của cửa sổ **MMIO32** runtime (hành vi cũ của [`bar_assign_base`]);
+/// - `Memory64` → leaf của cửa sổ **MMIO64** runtime, **chỉ** khi
+///   [`crate::platcfg::pci_mmio64_window_ok`] (DTB có `ranges` hợp lệ, `KT-682`/`KT-691`);
+///   cửa sổ vắng ⇒ `0` ⇒ `discover` fail-closed **có tên** `assign64-nowindow`, không bao giờ
+///   gán PA ngoài cửa sổ;
+/// - `Io` ⇒ `0` (`discover` từ chối `assign-io` trước khi dùng PA).
+pub fn bar_assign_base_kind(kind: VirtioKind, bar_kind: BarKind) -> u64 {
+    let at = AssignAt {
+        mmio32: bar_assign_base_for(crate::platcfg::pci_mmio_base(), kind),
+        mmio64: bar_assign_base_for(pci_mmio64_window_base(), kind),
+    };
+    select_assign_at(bar_kind, at, crate::platcfg::pci_mmio64_window_ok()).unwrap_or_default()
 }
 
 /// **`KT-682`** — địa chỉ gán BAR trong `window_base` tại leaf của `kind`
@@ -287,17 +304,12 @@ pub fn bar_assign_base_for(window_base: u64, kind: VirtioKind) -> u64 {
     window_base.saturating_add(bar_leaf_index(kind).saturating_mul(PCI_MAP_LEAF_BYTES))
 }
 
-/// **`KT-682` P1-1** — `assign.base`: chọn cửa sổ theo **loại BAR đã đo**:
-/// `Memory64` → MMIO64 runtime từ DTB, `Memory32` → MMIO32 runtime. Khi
-/// MMIO64 không dùng được mà BAR là 64-bit, base vẫn trỏ MMIO64 (hằng dự
-/// phòng của platcfg) nhưng `discover` fail-closed `assign64-nowindow` trước
-/// khi ghi (vì `window64_bytes == 0` trong chính sách) — không ghi BAR sai
-/// cửa sổ, không từ chối oan BAR32.
+/// **`KT-682` P1-1**/**`KT-694`** — `assign.base`: chọn cửa sổ theo **loại BAR đã đo**
+/// (`Memory32` → MMIO32 runtime, `Memory64` → MMIO64 runtime, cửa sổ 64 vắng ⇒ `0` để
+/// `discover` fail-closed `assign64-nowindow`). Một nguồn với [`bar_assign_base_kind`];
+/// không từ chối oan BAR32 khi MMIO64 khả dụng và không ép BAR64 xuống cửa sổ 32-bit.
 fn assign_base_default(kind: VirtioKind, bar_kind: BarKind) -> u64 {
-    match bar_kind {
-        BarKind::Memory64 => bar_assign_base_for(pci_mmio64_window_base(), kind),
-        _ => bar_assign_base_for(crate::platcfg::pci_mmio_base(), kind),
-    }
+    bar_assign_base_kind(kind, bar_kind)
 }
 
 /// **`KT-682`** — PA nhãn runtime của một thiết bị: đúng địa chỉ mà
@@ -386,15 +398,43 @@ pub fn init_for(kind: VirtioKind) -> Result<PciReport, PciFail> {
     out
 }
 
-/// **`KT-422c`** — gán BAR tại **leaf chỉ định** thay vì `bar_assign_base(kind)`.
+/// **`KT-422c`**/**`KT-694`** — gán BAR tại **leaf chỉ định** thay vì `bar_assign_base(kind)`.
 ///
 /// Ảnh `product-all` dùng **6/6** khe `Untyped`; `fs_qemu` **dùng lại** cap `Untyped` Device của
 /// netsrv (ô 39) nên leaf BAR của `virtio-blk` phải **dịch** sang leaf netsrv đã dùng. Kernel
 /// gọi hàm này **sau** khi netsrv thoát: (1) dời `virtio-net` về leaf blk (`BAR_ASSIGN_BASE`,
 /// net đã chết — BAR của nó không còn ai chạm), (2) gán `virtio-blk` tại leaf net — hai BAR
 /// **rời nhau** (không chồng lấn). `base` phải nằm trong cửa sổ MMIO PCI (`discover` kiểm).
+///
+/// **`KT-694`** — `base` là PA trong **cửa sổ 32-bit** (chữ ký cũ): khi BAR đo được là
+/// `Memory64`, PA được dời **cùng offset** sang cửa sổ MMIO64 runtime
+/// ([`relocate_to_window64`]) — không gán PA 32-bit cho BAR64; cửa sổ 64 vắng ⇒ fail-closed
+/// có tên `assign64-nowindow`. Caller có sẵn **cả hai** PA dùng [`init_for_at_bars`].
 pub fn init_for_at(kind: VirtioKind, base: u64) -> Result<PciReport, PciFail> {
-    ASSIGN_AT.store(base, Ordering::Relaxed);
+    init_for_at_bars(
+        kind,
+        AssignAt {
+            mmio32: base,
+            mmio64: relocate_to_window64(
+                base,
+                (
+                    crate::platcfg::pci_mmio_base(),
+                    crate::platcfg::pci_mmio_bytes(),
+                ),
+                pci_mmio64_window_base(),
+            ),
+        },
+    )
+}
+
+/// **`KT-694`** — như [`init_for_at`] nhưng nhận **cả** PA 32-bit và PA 64-bit ([`AssignAt`]);
+/// `discover` đo loại BAR của thiết bị rồi chọn đúng PA ([`select_assign_at`]): BAR32 → PA
+/// 32-bit (hành vi cũ), BAR64 → PA 64-bit **chỉ khi** cửa sổ MMIO64 runtime khả dụng. Cửa sổ
+/// vắng hoặc PA nằm ngoài cửa sổ ⇒ `discover` fail-closed **có tên**
+/// (`assign64-nowindow`/`assign-outside`) — không ghi BAR, không đoán.
+pub fn init_for_at_bars(kind: VirtioKind, at: AssignAt) -> Result<PciReport, PciFail> {
+    ASSIGN_AT_32.store(at.mmio32, Ordering::Relaxed);
+    ASSIGN_AT_64.store(at.mmio64, Ordering::Relaxed);
     let mut policy = policy(kind);
     policy.assign.base = assign_at_base;
     let out = discover(&mut EcamBus, &policy);
@@ -402,11 +442,21 @@ pub fn init_for_at(kind: VirtioKind, base: u64) -> Result<PciReport, PciFail> {
     out
 }
 
-/// Leaf BAR ghi đè cho [`init_for_at`] — **một** giá trị, đặt rồi dùng ngay trong cùng lời gọi
-/// (kernel đơn luồng ở đường boot; `discover` không gọi lại `init_for_at`).
-static ASSIGN_AT: AtomicU64 = AtomicU64::new(0);
+/// PA ghi đè cho [`init_for_at`]/[`init_for_at_bars`] — **hai** giá trị (32-bit/64-bit), đặt
+/// rồi dùng ngay trong cùng lời gọi (kernel đơn luồng ở đường boot; `discover` không gọi lại
+/// `init_for_at*`).
+static ASSIGN_AT_32: AtomicU64 = AtomicU64::new(0);
+static ASSIGN_AT_64: AtomicU64 = AtomicU64::new(0);
 
 /// `assign.base` là **fn pointer** (không bắt biến) nên giá trị đi qua static ở trên.
-fn assign_at_base(_kind: VirtioKind, _bar_kind: BarKind) -> u64 {
-    ASSIGN_AT.load(Ordering::Relaxed)
+///
+/// **`KT-694`** — chọn PA theo **loại BAR đã đo**: BAR32 giữ PA cũ; BAR64 dùng PA 64-bit
+/// **chỉ khi** [`crate::platcfg::pci_mmio64_window_ok`], ngược lại trả `0` để `discover`
+/// fail-closed `assign64-nowindow` (không gán PA ngoài cửa sổ).
+fn assign_at_base(_kind: VirtioKind, bar_kind: BarKind) -> u64 {
+    let at = AssignAt {
+        mmio32: ASSIGN_AT_32.load(Ordering::Relaxed),
+        mmio64: ASSIGN_AT_64.load(Ordering::Relaxed),
+    };
+    select_assign_at(bar_kind, at, crate::platcfg::pci_mmio64_window_ok()).unwrap_or_default()
 }
