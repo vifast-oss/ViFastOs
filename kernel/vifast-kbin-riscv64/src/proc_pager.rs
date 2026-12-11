@@ -38,16 +38,26 @@ use vifast_plat_riscv64::trap::{TrapFrame, REG_SP};
 use vifast_plat_riscv64::user::{self, LoadedInit, Stop};
 use vifast_plat_riscv64::{core_bridge, obj, pager_fault, user_run, Riscv64Virt};
 
-/// BA chương trình U-mode của ảnh — mỗi chương trình một ELF riêng (`build.rs`), một VSpace.
+/// BỐN chương trình U-mode của ảnh — mỗi chương trình một ELF riêng (`build.rs`), một VSpace.
+/// `KT-711b` thêm `pager_share.elf`: **client B** demand-fault **cùng** VA/Frame PA với A.
 static DEMAND_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pager_demand.elf"));
+static SHARE_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pager_share.elf"));
 static KILL_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pager_kill.elf"));
 static LIVE_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pager_live.elf"));
 
-/// VA **chưa** map mà `pager_demand.elf` chạm — một nguồn số với
-/// `init/pager_demand_user.rs` (ảnh/stack/IPC buffer của `load_init_slot` đều dưới `0x4010_0000`).
-pub const DEMAND_VA: u64 = 0x6000_0000;
-/// Mẫu pager ghi vào trang demand trước `Frame.Map`; app kiểm lại ⇒ bằng chứng trang **thật**.
-pub const DEMAND_MAGIC: u64 = 0x344b_4735_3732_4444;
+/// Một nguồn dữ liệu/VA/marker của trang backend — dùng chung với hai client (`#[path]`), nên
+/// kernel và app không thể lệch số (KT-711b).
+#[path = "../init/pager_page_common.rs"]
+mod page;
+
+/// VA **chưa** map mà hai client chạm — một nguồn số với `init/pager_page_common.rs`.
+pub const DEMAND_VA: u64 = page::DEMAND_VA;
+/// Word đầu pager ghi vào trang demand trước `Frame.Map`; app kiểm lại (một nguồn).
+pub const DEMAND_MAGIC: u64 = page::MAGIC;
+
+/// Trang backend (512 word) — nguồn **duy nhất** của nội dung trang demand. Kernel chép nguyên
+/// trang từ đây **một lần** ở lượt miss; lượt hit không đọc lại (đếm `backend_reads`).
+static BACKEND_PAGE: [u64; page::PAGE_WORDS] = page::backend_page();
 
 // ---------------------------------------------------------------- bố cục cspace của ảnh
 /// Cap `Untyped` nhận từ boot (`obj.untyped0`) — nguồn của TCB/SC/Endpoint/Reply/Frame.
@@ -60,22 +70,26 @@ const SLOT_REPLY: usize = 2;
 const SLOT_CTL: usize = 3;
 /// Cap `CNode` của chính cspace (mọi TCB `Tcb.Configure(cspace)` trỏ vào đây).
 const SLOT_CSPACE: usize = 20;
-/// Ô cap TCB — `T_PAGER` + ba tác vụ.
-const TCB_SLOTS: [usize; 4] = [10, 11, 12, 13];
+/// Ô cap TCB — `T_PAGER` + bốn tác vụ (A, B, kill, live).
+const TCB_SLOTS: [usize; 5] = [10, 11, 12, 13, 14];
 /// Ô cap `SchedContext` tương ứng.
-const SC_SLOTS: [usize; 4] = [30, 31, 32, 33];
+const SC_SLOTS: [usize; 5] = [30, 31, 32, 33, 34];
 /// Số TCB kernel dựng.
-const N_TCB: usize = 4;
+const N_TCB: usize = 5;
 /// TCB **nhận** `fault_ep` (pager) — không bao giờ chạy U-mode.
 const T_PAGER: usize = 0;
-/// Tác vụ ca (a) — demand page fault.
+/// Tác vụ ca (a) — demand page fault (lượt **miss**).
 const T_DEMAND: usize = 1;
+/// Tác vụ ca (a2, `KT-711b`) — demand-fault **cùng VA/Frame PA** (lượt **hit**).
+const T_SHARE: usize = 2;
 /// Tác vụ ca (b) — đọc `NULL` rồi bị kết liễu.
-const T_KILL: usize = 2;
+const T_KILL: usize = 3;
 /// Tác vụ **sống sót** sau ca kill (chứng minh OS sống nguyên).
-const T_LIVE: usize = 3;
-/// Ô dải VA user (`MAX_PROCS = 6`) — tách ba tác vụ như `proc_rt` làm với procsrv/shell.
+const T_LIVE: usize = 4;
+/// Ô dải VA user (`MAX_PROCS = 6`) — tách bốn tác vụ như `proc_rt` làm với procsrv/shell.
 const SLOT_DEMAND: usize = 2;
+/// Ô dải VA của client B — khác ô **và** khác VSpace với A (cùng VA ảo, khác PA ban đầu).
+const SLOT_SHARE: usize = 5;
 const SLOT_KILL: usize = 3;
 const SLOT_LIVE: usize = 4;
 /// Trần lượt chạy mỗi tác vụ — boot hỏng phải **dừng** (fail-closed), không treo im lặng.
@@ -127,6 +141,8 @@ enum Action {
         pa: u64,
         /// VA đã được phục vụ (một nguồn: `DEMAND_VA` của cả kernel và app).
         va: u64,
+        /// `true` ⇔ lượt này **hit** page cache (không đọc backend, không cấp Frame mới).
+        hit: bool,
     },
     /// Đã kết liễu đúng tác vụ lỗi (cách ly) — kernel sống.
     Killed,
@@ -143,6 +159,29 @@ struct Stats {
     mapped: u32,
     /// Số tác vụ bị kết liễu.
     killed: u32,
+    /// Số lần đọc **backend** (chỉ lượt miss) — `KT-711b`: hai client chia sẻ ⇒ đúng một.
+    backend_reads: u32,
+    /// Số lượt **hit** page cache (không đọc backend, map lại đúng Frame).
+    hits: u32,
+    /// Số Frame **cấp mới** cho trang demand (hai client ⇒ đúng một).
+    frames: u32,
+    /// PA của lượt phục vụ gần nhất (để so `same_pa` giữa hai client).
+    last_pa: Option<u64>,
+    /// Lượt phục vụ gần nhất có hit page cache không.
+    last_hit: bool,
+}
+
+/// Page cache **một trang** của pager — `KT-711b`: khoá theo VA, giữ Cap Frame + PA.
+///
+/// Chỉ một entry là đủ cho tiêu chí C6 (hai client cùng một VA); entry giữ **Cap Frame** để lượt
+/// hit map lại đúng Frame đó vào VSpace khác, không `Retype` Frame thứ hai.
+struct PageCache {
+    /// Cap `Frame` của trang đã nạp (None = cache rỗng).
+    frame: Option<CapId>,
+    /// VA đã nạp.
+    va: u64,
+    /// PA thật của Frame (một nguồn: `frame_pa` của object layer).
+    pa: u64,
 }
 
 /// Dừng boot **có tên** khi pager không giữ được bất biến của nó (fail-closed, không im lặng).
@@ -313,7 +352,13 @@ fn drain_fault(rig: &Rig) -> Option<(ObjId, vifast_core::FaultKind)> {
 }
 
 /// Phục vụ **một** fault U-mode: `inject_fault` → `fault_ep` → pager `recv` + `Reply`.
-fn service_fault(rig: &Rig, tcb: ObjId, vspace: CapId, stats: &mut Stats) -> Action {
+fn service_fault(
+    rig: &Rig,
+    tcb: ObjId,
+    vspace: CapId,
+    stats: &mut Stats,
+    cache: &mut PageCache,
+) -> Action {
     let Some(kind) = FAULT_STATS.last() else {
         return Action::Failed("trap khong phan loai duoc FaultKind");
     };
@@ -355,19 +400,41 @@ fn service_fault(rig: &Rig, tcb: ObjId, vspace: CapId, stats: &mut Stats) -> Act
         } if va == DEMAND_VA
     );
     if demand {
-        // `Frame.Map`: Frame mới từ Untyped, ghi mẫu, map **vào đúng** VSpace của tác vụ lỗi.
+        // **`KT-711b`** — page cache: lượt đầu **miss** (Retype Frame + đọc backend **một lần**);
+        // lượt sau **hit** (map lại **đúng** Cap Frame/PA, không đọc backend, không cấp Frame).
         let layer = obj::layer();
-        let frame = match layer.retype(rig.untyped, ObjKind::Frame, 12) {
-            Ok(frame) => frame,
-            Err(_) => return Action::Failed("retype Frame loi"),
+        let hit = cache.frame.is_some() && cache.va == DEMAND_VA;
+        let (frame, pa) = if hit {
+            match cache.frame {
+                Some(frame) => (frame, cache.pa),
+                None => return Action::Failed("cache hit nhung khong co Frame"),
+            }
+        } else {
+            let frame = match layer.retype(rig.untyped, ObjKind::Frame, 12) {
+                Ok(frame) => frame,
+                Err(_) => return Action::Failed("retype Frame loi"),
+            };
+            let pa = match layer.frame_pa(frame) {
+                Ok(pa) => pa,
+                Err(_) => return Action::Failed("frame_pa loi"),
+            };
+            // **Đọc backend đúng một lần cho mỗi VA**: chép nguyên trang 4 KiB từ nguồn tĩnh.
+            let mut bytes = [0u8; page::PAGE_BYTES];
+            let mut index = 0usize;
+            while index < page::PAGE_WORDS {
+                bytes[index * 8..index * 8 + 8].copy_from_slice(&BACKEND_PAGE[index].to_le_bytes());
+                index += 1;
+            }
+            if !user::write_frame_page(pa, &bytes) {
+                return Action::Failed("ghi trang demand loi (physmap)");
+            }
+            cache.frame = Some(frame);
+            cache.va = DEMAND_VA;
+            cache.pa = pa;
+            stats.backend_reads += 1;
+            stats.frames += 1;
+            (frame, pa)
         };
-        let pa = match layer.frame_pa(frame) {
-            Ok(pa) => pa,
-            Err(_) => return Action::Failed("frame_pa loi"),
-        };
-        if !user::write_frame_page(pa, &DEMAND_MAGIC.to_le_bytes()) {
-            return Action::Failed("ghi trang demand loi (physmap)");
-        }
         if layer
             .map(vspace, DEMAND_VA, frame, MapFlags::RW_NX_USER)
             .is_err()
@@ -380,7 +447,16 @@ fn service_fault(rig: &Rig, tcb: ObjId, vspace: CapId, stats: &mut Stats) -> Act
             return Action::Failed("reply loi");
         }
         stats.mapped += 1;
-        Action::Resumed { pa, va: DEMAND_VA }
+        if hit {
+            stats.hits += 1;
+        }
+        stats.last_pa = Some(pa);
+        stats.last_hit = hit;
+        Action::Resumed {
+            pa,
+            va: DEMAND_VA,
+            hit,
+        }
     } else {
         // Cách ly: kết liễu **đúng** TCB lỗi (`BlockedOnReply → Inactive`), hook trạng thái gỡ
         // luôn `Reply.caller` nên không ai chờ reply một tác vụ đã chết.
@@ -399,6 +475,7 @@ fn run_until_end(
     task: &mut Task,
     tcb: ObjId,
     stats: &mut Stats,
+    cache: &mut PageCache,
     name: &str,
 ) -> Result<Option<Stop>, &'static str> {
     let mut turns = 0usize;
@@ -410,19 +487,35 @@ fn run_until_end(
         match stop {
             Stop::Fault => {
                 let fault_sepc = task.tf.sepc;
-                match service_fault(rig, tcb, task.loaded.vspace, stats) {
-                    Action::Resumed { pa, va } => {
+                match service_fault(rig, tcb, task.loaded.vspace, stats, cache) {
+                    Action::Resumed { pa, va, hit } => {
                         let resume_sepc = task.tf.sepc;
                         let mut w = PlatformWriter(platform);
-                        let _ = writeln!(
-                            w,
-                            "# pager: demand map name={name} va=0x{:x} pa=0x{:x} flags=rw_user sepc_fault=0x{:x} sepc_resume=0x{:x} same={} reply=ok",
-                            va,
-                            pa,
-                            fault_sepc,
-                            resume_sepc,
-                            u8::from(fault_sepc == resume_sepc)
-                        );
+                        // Dòng của client A giữ **nguyên** khuôn cũ (KT-472/KT-711 vẫn chấm được);
+                        // client B in dòng riêng có `hit`/`backend_reads` để chứng minh lượt hit.
+                        if name == "demand" && !hit {
+                            let _ = writeln!(
+                                w,
+                                "# pager: demand map name={name} va=0x{:x} pa=0x{:x} flags=rw_user sepc_fault=0x{:x} sepc_resume=0x{:x} same={} reply=ok",
+                                va,
+                                pa,
+                                fault_sepc,
+                                resume_sepc,
+                                u8::from(fault_sepc == resume_sepc)
+                            );
+                        } else {
+                            let _ = writeln!(
+                                w,
+                                "# pager: share map name={name} va=0x{:x} pa=0x{:x} flags=rw_user hit={} backend_reads={} sepc_fault=0x{:x} sepc_resume=0x{:x} same={} reply=ok",
+                                va,
+                                pa,
+                                u8::from(hit),
+                                stats.backend_reads,
+                                fault_sepc,
+                                resume_sepc,
+                                u8::from(fault_sepc == resume_sepc)
+                            );
+                        }
                     }
                     Action::Killed => {
                         let state = core_bridge::with_machine(|m| {
@@ -450,20 +543,21 @@ fn run_until_end(
     Err("vuot tran luot chay (MAX_TURNS)")
 }
 
-/// Runtime của ảnh `product-pager`: boot sạch → ba tác vụ U-mode → evidence → halt(0).
+/// Runtime của ảnh `product-pager`: boot sạch → bốn tác vụ U-mode → evidence → halt(0).
 pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> ! {
     if !user::init_syscall_stacks() {
         fail(platform, "khong cap duoc stack syscall per-hart");
     }
     let rig = build_rig(platform, core_untyped);
     let mut demand = load_app(platform, load_untyped, DEMAND_ELF, SLOT_DEMAND, "demand");
+    let mut share = load_app(platform, load_untyped, SHARE_ELF, SLOT_SHARE, "share");
     let mut kill = load_app(platform, load_untyped, KILL_ELF, SLOT_KILL, "kill");
     let mut live = load_app(platform, load_untyped, LIVE_ELF, SLOT_LIVE, "live");
     {
         let mut w = PlatformWriter(platform);
         let _ = writeln!(
             w,
-            "# pager: image=product pager=1 demand_va=0x{:x} magic=0x{:x} apps=3 max_turns={}",
+            "# pager: image=product pager=1 demand_va=0x{:x} magic=0x{:x} apps=4 max_turns={}",
             DEMAND_VA, DEMAND_MAGIC, MAX_TURNS
         );
     }
@@ -476,6 +570,11 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         let _ = writeln!(w, "# pager: armed=1 route=core set_pager_faults=1");
     }
     let mut stats = Stats::default();
+    let mut cache = PageCache {
+        frame: None,
+        va: 0,
+        pa: 0,
+    };
 
     // ------------------------------- ca (a): demand page fault → Frame.Map + Reply → chạy lại
     let demand_exit = match run_until_end(
@@ -484,6 +583,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         &mut demand,
         rig.tcb_obj[T_DEMAND],
         &mut stats,
+        &mut cache,
         "demand",
     ) {
         Ok(Some(Stop::Exit { code })) => code,
@@ -519,6 +619,79 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         );
     }
 
+    // -------------------- ca (a2, KT-711b): client B demand-fault **cùng VA** ⇒ hit page cache
+    let pa_a = stats.last_pa.unwrap_or(0);
+    let share_exit = match run_until_end(
+        platform,
+        &rig,
+        &mut share,
+        rig.tcb_obj[T_SHARE],
+        &mut stats,
+        &mut cache,
+        "share",
+    ) {
+        Ok(Some(Stop::Exit { code })) => code,
+        Ok(_) => fail(platform, "client B khong Exit(0) sau luot hit"),
+        Err(why) => fail(platform, why),
+    };
+    let share_fault = drain_fault(&rig);
+    let pa_b = stats.last_pa.unwrap_or(0);
+    {
+        let mut w = PlatformWriter(platform);
+        let _ = writeln!(
+            w,
+            "# pager: share exit={} hit={} pa=0x{:x} fault_after={}",
+            share_exit,
+            u8::from(stats.last_hit),
+            pa_b,
+            u8::from(share_fault.is_some())
+        );
+    }
+    // Kiểm **PA thật** sau khi cả hai client thoát: marker A (do A ghi) + marker B (do B ghi) +
+    // một word backend không bị sửa. Đây là bằng chứng chia sẻ **cùng Frame**, không phải hai bản.
+    {
+        let layer = obj::layer();
+        let a_seen = layer.read_phys_u64(pa_b + page::A_WORD as u64 * 8);
+        let b_seen = layer.read_phys_u64(pa_b + page::B_WORD as u64 * 8);
+        let intact = layer.read_phys_u64(pa_b + 100 * 8) == Some(page::word(100));
+        let maps = cache
+            .frame
+            .and_then(|frame| layer.frame_counts(frame).ok())
+            .map(|counts| counts.0)
+            .unwrap_or(0);
+        let same_pa = pa_a != 0 && pa_a == pa_b;
+        let read_ok = demand_exit == 0 && share_exit == 0;
+        let shared_write = a_seen == Some(page::A_MARKER) && b_seen == Some(page::B_MARKER);
+        let multi_ok = same_pa
+            && read_ok
+            && shared_write
+            && intact
+            && stats.backend_reads == 1
+            && stats.hits == 1
+            && stats.frames == 1
+            && maps == 2;
+        let mut w = PlatformWriter(platform);
+        let _ = writeln!(
+            w,
+            "# pager: multi clients=2 same_pa={} pa=0x{:x} backend_reads={} hits={} frames={} maps={} read_ok={} shared_write={} ok={}",
+            u8::from(same_pa),
+            pa_b,
+            stats.backend_reads,
+            stats.hits,
+            stats.frames,
+            maps,
+            u8::from(read_ok && intact),
+            u8::from(shared_write),
+            u8::from(multi_ok)
+        );
+        if !multi_ok {
+            fail(
+                platform,
+                "ca multi client khong dat (cung PA + mot backend read)",
+            );
+        }
+    }
+
     // ------------------------------- ca (b): đọc NULL → chỉ tác vụ đó bị kết liễu, OS sống
     let kill_stop = match run_until_end(
         platform,
@@ -526,6 +699,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         &mut kill,
         rig.tcb_obj[T_KILL],
         &mut stats,
+        &mut cache,
         "kill",
     ) {
         Ok(stop) => stop,
@@ -569,6 +743,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         &mut live,
         rig.tcb_obj[T_LIVE],
         &mut stats,
+        &mut cache,
         "live",
     ) {
         Ok(Some(Stop::Exit { code })) => code,
@@ -591,6 +766,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
 
     // ------------------------------- tổng kết: đủ ba bằng chứng, rồi thu hồi + halt(0)
     demand.release();
+    share.release();
     kill.release();
     live.release();
     let left = obj::layer().counts();
@@ -598,8 +774,15 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         let mut w = PlatformWriter(platform);
         let _ = writeln!(
             w,
-            "# pager: summary faults={} demand_mapped={} killed={} live_exit={} objects={} caps={}",
-            stats.faults, stats.mapped, stats.killed, live_exit, left.objects, left.caps
+            "# pager: summary faults={} demand_mapped={} backend_reads={} hits={} killed={} live_exit={} objects={} caps={}",
+            stats.faults,
+            stats.mapped,
+            stats.backend_reads,
+            stats.hits,
+            stats.killed,
+            live_exit,
+            left.objects,
+            left.caps
         );
         let _ = writeln!(w, "# pager: ok=1");
         let _ = writeln!(w, "# pager halt: ok=1");

@@ -52,6 +52,9 @@ const WATCH: &[&str] = &[
     "init/pager_common.rs",
     // **KT-472** — ba chương trình U-mode của ảnh sản phẩm `product-pager` (sửa ⇒ dựng lại ELF).
     "init/pager_demand_user.rs",
+    // **`KT-711b`** — client B + một nguồn dữ liệu trang backend dùng chung với kernel.
+    "init/pager_share_user.rs",
+    "init/pager_page_common.rs",
     "init/pager_kill_user.rs",
     "init/pager_live_user.rs",
     "init/pager_client_common.rs",
@@ -211,6 +214,8 @@ const INIT_PROGRAMS: &[Program<'_>] = &[
     // demand page fault thật (a), đọc NULL bị kết liễu (b), và tác vụ sống sót sau ca kill.
     // Chỉ shim ABI (không ring/IDL/FS): chúng chỉ chạm bộ nhớ của chính mình + `Yield`/`Exit`.
     Program::new("pager_demand_user.rs", "pager_demand.elf", SET_SHIM),
+    // **`KT-711b`** (`C6`) — client B demand-fault **cùng** VA/Frame PA với client A (lượt hit).
+    Program::new("pager_share_user.rs", "pager_share.elf", SET_SHIM),
     Program::new("pager_kill_user.rs", "pager_kill.elf", SET_SHIM),
     Program::new("pager_live_user.rs", "pager_live.elf", SET_SHIM),
 ];

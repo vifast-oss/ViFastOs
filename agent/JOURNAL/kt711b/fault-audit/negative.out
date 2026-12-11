@@ -1,0 +1,6 @@
+ok 1 - âm_panic: checker ĐỎ đúng tag 'panic_free'
+ok 2 - âm_kill_state: checker ĐỎ đúng tag 'kill_state'
+ok 3 - âm_killed_flag: checker ĐỎ đúng tag 'killed_flag'
+ok 4 - âm_sepc: checker ĐỎ đúng tag 'sepc_equal'
+ok 5 - âm_summary: checker ĐỎ đúng tag 'summary_counts'
+# kt711-fault-audit: negative checks=5 fails=0

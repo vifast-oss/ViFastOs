@@ -162,7 +162,7 @@ boot_once() {
 check_log() {
     local log="$1" n_ok n_panic n_fail s
     local l_resume l_kill l_killed l_live l_summary
-    local f dm k le obj caps
+    local f dm br hi k le obj caps
     local sepc_fault sepc_resume
     local pid_kill pid_killed
 
@@ -198,23 +198,25 @@ check_log() {
     else
         bad "trap_ecall: '# trap: class=0 scause=0x8' phải in đúng một lần, thấy ${n_ok:-0}"
     fi
+    # **`KT-711b`** — ảnh có thêm client B demand-fault **cùng VA** (lượt hit) ⇒ ba fault U-mode
+    # `scause=0xd` (A miss + B hit + kill NULL), không phải hai như bản một khách của KT-711.
     n_ok="$(count '^# u-mode fault: scause=0xd ' "$log")"
-    if [ "${n_ok:-0}" -eq 2 ]; then
-        good "fault_count: đúng hai fault U-mode scause=0xd"
+    if [ "${n_ok:-0}" -eq 3 ]; then
+        good "fault_count: đúng ba fault U-mode scause=0xd"
     else
-        bad "fault_count: phải có hai '# u-mode fault: scause=0xd', thấy ${n_ok:-0}"
+        bad "fault_count: phải có ba '# u-mode fault: scause=0xd', thấy ${n_ok:-0}"
     fi
     n_ok="$(count '^# u-mode fault route: to=core policy=pager faultkind=some sepc=0x[0-9a-f]+$' "$log")"
-    if [ "${n_ok:-0}" -eq 2 ]; then
-        good "route_count: cả hai fault đều route=core policy=pager"
+    if [ "${n_ok:-0}" -eq 3 ]; then
+        good "route_count: cả ba fault đều route=core policy=pager"
     else
-        bad "route_count: phải có hai '# u-mode fault route: to=core policy=pager', thấy ${n_ok:-0}"
+        bad "route_count: phải có ba '# u-mode fault route: to=core policy=pager', thấy ${n_ok:-0}"
     fi
     n_ok="$(count '^# pager: fault kind=Vm ' "$log")"
-    if [ "${n_ok:-0}" -eq 2 ]; then
-        good "pager_fault_count: pager nhận đúng hai fault qua fault_ep"
+    if [ "${n_ok:-0}" -eq 3 ]; then
+        good "pager_fault_count: pager nhận đúng ba fault qua fault_ep"
     else
-        bad "pager_fault_count: '# pager: fault kind=Vm' phải có hai, thấy ${n_ok:-0}"
+        bad "pager_fault_count: '# pager: fault kind=Vm' phải có ba, thấy ${n_ok:-0}"
     fi
 
     # (a) demand: đúng địa chỉ/cờ nhân quả, map **giữ nguyên** sepc rồi chạy lại.
@@ -300,17 +302,17 @@ check_log() {
     fi
 
     # (d) bộ đếm đọc **sau** fault: summary nhất quán + tài nguyên dương.
-    f="" dm="" k="" le="" obj="" caps=""
-    read -r f dm k le obj caps <<EOF
-$(sed -nE 's/^# pager: summary faults=([0-9]+) demand_mapped=([0-9]+) killed=([0-9]+) live_exit=([0-9]+) objects=([0-9]+) caps=([0-9]+)$/\1 \2 \3 \4 \5 \6/p' "$log" | head -1)
+    f="" dm="" br="" hi="" k="" le="" obj="" caps=""
+    read -r f dm br hi k le obj caps <<EOF
+$(sed -nE 's/^# pager: summary faults=([0-9]+) demand_mapped=([0-9]+) backend_reads=([0-9]+) hits=([0-9]+) killed=([0-9]+) live_exit=([0-9]+) objects=([0-9]+) caps=([0-9]+)$/\1 \2 \3 \4 \5 \6 \7 \8/p' "$log" | head -1)
 EOF
-    if [ -n "${f:-}" ] && [ -n "${dm:-}" ] && [ -n "${k:-}" ] && [ -n "${le:-}" ] &&
-        [ -n "${obj:-}" ] && [ -n "${caps:-}" ] &&
-        [ "$f" -eq $((dm + k)) ] && [ "$dm" -eq 1 ] && [ "$k" -eq 1 ] && [ "$le" -eq 0 ] &&
-        [ "$obj" -gt 0 ] && [ "$caps" -gt 0 ]; then
-        good "summary_counts: faults=${f}=demand_mapped(${dm})+killed(${k}) live_exit=${le} objects=${obj} caps=${caps}"
+    if [ -n "${f:-}" ] && [ -n "${dm:-}" ] && [ -n "${br:-}" ] && [ -n "${hi:-}" ] &&
+        [ -n "${k:-}" ] && [ -n "${le:-}" ] && [ -n "${obj:-}" ] && [ -n "${caps:-}" ] &&
+        [ "$f" -eq $((dm + k)) ] && [ "$dm" -eq 2 ] && [ "$br" -eq 1 ] && [ "$hi" -eq 1 ] &&
+        [ "$k" -eq 1 ] && [ "$le" -eq 0 ] && [ "$obj" -gt 0 ] && [ "$caps" -gt 0 ]; then
+        good "summary_counts: faults=${f}=demand_mapped(${dm})+killed(${k}) backend_reads=${br} hits=${hi} live_exit=${le} objects=${obj} caps=${caps}"
     else
-        bad "summary_counts: summary thiếu/sai nhất quán (faults=${f:-?} demand_mapped=${dm:-?} killed=${k:-?} live_exit=${le:-?} objects=${obj:-?} caps=${caps:-?})"
+        bad "summary_counts: summary thiếu/sai nhất quán (faults=${f:-?} demand_mapped=${dm:-?} backend_reads=${br:-?} hits=${hi:-?} killed=${k:-?} live_exit=${le:-?} objects=${obj:-?} caps=${caps:-?})"
     fi
     # `# pager: ok=1` đúng **một** lần: một dấu kết luận, không phải nhiều pha tự nhận ok.
     n_ok="$(count '^# pager: ok=1$' "$log")"
@@ -359,8 +361,10 @@ negative_all() {
     sed 's/^# pager: kill name=kill pid=\([0-9]*\) va=0x0 state=Inactive kernel_alive=1$/# pager: kill name=kill pid=\1 va=0x0 state=Ready kernel_alive=1/' \
         "$src" >"$d/neg-kill-state.log"
     sed 's/^# pager: fault_killed=1 /# pager: fault_killed=0 /' "$src" >"$d/neg-killed-flag.log"
-    sed 's/sepc_resume=0x400000d4/sepc_resume=0x400000d8/' "$src" >"$d/neg-sepc-mismatch.log"
-    sed 's/^# pager: summary faults=2 /# pager: summary faults=3 /' "$src" >"$d/neg-summary-count.log"
+    # Địa chỉ `sepc` phụ thuộc kích thước ELF (đã đổi ở KT-711b) ⇒ đột biến **theo mẫu**,
+    # không chép tay một địa chỉ của bản dựng cũ.
+    sed -E 's/^(# pager: demand map .*)sepc_resume=0x[0-9a-f]+/\1sepc_resume=0x1/' "$src" >"$d/neg-sepc-mismatch.log"
+    sed 's/^# pager: summary faults=3 /# pager: summary faults=4 /' "$src" >"$d/neg-summary-count.log"
     neg_case panic panic_free "$d/neg-panic.log"
     neg_case kill_state kill_state "$d/neg-kill-state.log"
     neg_case killed_flag killed_flag "$d/neg-killed-flag.log"
