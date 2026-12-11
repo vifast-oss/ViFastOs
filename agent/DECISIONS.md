@@ -1291,3 +1291,22 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
      x86 K5′) và `N3` (KHÔNG, sẽ làm `KT-713`). **K6 vẫn KHÔNG ĐẠT** (cần N3 + N1).
   5. **Kế**: `KT-713` (N3 ledger giao-đúng-một-lần trên `product-pager`, dựa hạ tầng `KT-711b`),
      T2 #19, `nightly --core`, `KT-709` bảng cuối + bàn giao 09:50 thứ Hai.
+- **D2-357** **Agent 0 — N3 ĐẠT theo phạm vi ghi rõ; K6 còn N1 (K5′); T2 PASS 94/94 `@659d0022`** (2026-12-12 03:50 JST):
+  1. **`KT-713`** (`549e89a1`): N3 — `OnceLedger` tại **đầu nhận** pager đếm `(client,va)`: `delivery`
+     sau `recv` + `take_last_fault` (hàng `fault_ep` phải rỗng), `processing` khi áp chính sách xong,
+     `duplicates` mỗi lần vượt; dòng `# pager: once faults=3 delivered=3 processed=3 duplicates=0
+     clients=3 ok=1`; `product-fault` **23/23 PASS**.
+  2. **Ba vế K7**: (ii) xanh mới — ảnh `product-pager`; (iii) đột biến "phát lại Call khi Resume" ⇒
+     `delivered=5 processed=3 duplicates=2 ok=0`, runner ĐỎ; (i) đỏ-cũ — test r309 áp lên **mã v1**
+     (`git archive 6f6ab5b1^`) `FAILED left: Evict right: Dup` ⇒ đỏ **mức logic**; **chưa** đo lại
+     trên **ảnh v1** (đường giao lặp cụ thể chưa tìm ra, hết hạn ba phiên QEMU). Vì vậy N3 ĐẠT
+     **trong phạm vi**: ảnh `product-pager` + đột biến + đỏ-cũ mức logic; vế ảnh v1 vẫn là nợ K7
+     (không tuyên bố đã đo ảnh v1).
+  3. **T2 #19 PASS 94/94**, wall **1360,7 s**, `@659d0022` (kernel đổi bởi `KT-713`,
+     `inputs=56e6890b…`).
+  4. **K6 hiện tại**: **20 ĐẠT / 1 MỘT PHẦN / 0 KHÔNG / 1 N/A** — chỉ còn `N1` (MỘT PHẦN vì phần cứng
+     x86 thuộc **K5′/D2-149**; mô hình đã có 4 ca + 2 đột biến đỏ). **K6 vẫn KHÔNG ĐẠT** trên HEAD
+     (định nghĩa K6 đòi cả 7 lỗi v1 ở phạm vi phần cứng; không tuyên bố ngược).
+  5. **Tiếp**: `nightly --core` (L1-full + Miri + mutants, **không soak** — theo chỉ đạo hạn chế soak)
+     trên kernel cuối; `KT-709` bảng cuối + bàn giao trước **09:50 thứ Hai 2026-12-14**; nợ K7:
+     ảnh v1 cho N3, rig U-mode pager 4 client (`KT-711c`), N1 phần cứng x86.
