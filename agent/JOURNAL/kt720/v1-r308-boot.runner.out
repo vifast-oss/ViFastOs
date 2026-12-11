@@ -1,0 +1,92 @@
+/private/tmp/kt720-old/scripts/test-qemu.py:623: SyntaxWarning: invalid escape sequence '\.'
+  in `main.rs480` — regex `\.rs:?(\d+)` đọc được cả hai.
+CẢNH BÁO: không thấy target/vifast-build-id.txt — TẮT phép kiểm BUILD (chạy ./scripts/build.sh để bật lại)
+
+--- riscv64 (rc=0, 3.8s) ---
+IED OK
+CAP DELETE OK
+MINT IN
+MINT OUT other
+MINT RES h=0 t=0 s=0 own=0
+BUILD bin=unknown feats=none
+BIN OK args
+argv: HIARG
+MINT IN
+MINT OUT other
+MINT RES h=0 t=0 s=0 own=0
+BUILD bin=unknown feats=none
+BIN OK uname
+ViFastOs riscv64 bootinfo-v3
+MINT IN
+MINT OUT other
+MINT RES h=0 t=0 s=0 own=0
+BUILD bin=unknown feats=none
+BIN OK uptime
+uptime 0m00s
+FAULT EP OK addr=0x0000000000000000
+MEM OOM OK
+FSV ok
+SLO 08 00 00 00 00 00 00 00 
+LOOK s=0512 b=1 b0=30 i=07
+COM l=00 v=696
+DIRP s=0512 b=1 e0=01 mm=00
+FS LARGE OK
+FS APPEND OK
+FS OPEN FLAGS OK
+FS STAT PATH OK
+FSV ok
+SLO 08 00 00 00 00 00 00 00 
+LOOK s=0512 b=1 b0=30 i=07
+COM l=00 v=746
+DIRP s=0512 b=1 e0=01 mm=00
+HARD LINK OK
+FSV ok
+SLO 08 00 00 00 00 00 00 00 
+LOOK s=0512 b=1 b0=30 i=07
+COM l=00 v=772
+DIRP s=0512 b=1 e0=01 mm=00
+SYMLINK OK
+IRQ OK
+SHELL READY
+IPC MINT REQ
+MINT IN
+MINT OUT ilop
+MINT RES h=0 t=59 s=2 own=0
+IPC MINT RET
+IPC RIGHTS OK
+shell> PREEMPT OK (ticks=90, switches=118166)
+SMP IDLE OK (hart1_wakeups=115, idle_entries=16, wake_timer=81, wake_sgi=34)
+SMP TIMER RATE (ap=95, bsp=90)
+SMP TIMER OK (hart1_ticks=95)
+SMP PREEMPT OK (user_ticks=13, preempts=6)
+SMP POST IDLE OK (ticks=81, idle_entries=100, wake_timer=81)
+SMP SCHED OK (hart0=167240, hart1=236420, resched_sent=1, resched_wake=1, idle_entries=16)
+BKL STATS (h0_acq=91524, h0_spin=54500, h1_acq=32654, h1_spin=88139, h2_acq=0, h2_spin=0, h3_acq=0, h3_spin=0)
+TLB STATS (va_flush=260, ipi=19, skipped=241)
+ROOT SWITCH 1306
+CTX SIZE 280
+SYSCALLS t=62 n=0
+PICKS t=62 n=0
+STATE t=62 GONE
+CURT t=62 h=9
+TICKS t=62 n=0
+ENSURE FAIL n=0
+ORPHAN n=0
+PC62 GONE
+KILLED 63 64 65 66 107 107 110 114 117 120 68 141 112 114 114 114
+DATA UNTYPED pages=79/86 objects=68/86
+DATA LEAKED 0
+BOOT STACK used=19016 size=196608
+SYSCALLS t=62 n=0
+KSTORE CANARY OK
+
+PASS
+TCP PROBE: guest đã nhận dữ liệu echo từ host
+TCP PROBE: host accepted the guest connection
+TCP PROBE: host received PING-FROM-GUEST from guest
+giữ thư mục tạm: /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T/vifast-riscv64-disk-ubklu0z9
+giữ thư mục tạm: /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T/vifast-riscv64-mon-iljwuuno
+
+=== summary ===
+RETRY 0/1 (không lớp nào)
+riscv64  1/1 PASS
