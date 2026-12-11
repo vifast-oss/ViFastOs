@@ -1,0 +1,2 @@
+rtc_epoch=1797032564 date_epoch=1797032564 utc=2026-12-11T23:42:44Z host_before=1797032563 host_ready=1797032564 host_date=1797032564 log=/private/tmp/vifast-wt/2/agent/JOURNAL/q5/boot-a.log
+rtc_epoch=1797032564 date_epoch=1797032564 utc=2026-12-11T23:42:44Z host_before=1797032564 host_ready=1797032565 host_date=1797032565 log=/private/tmp/vifast-wt/2/agent/JOURNAL/q5/boot-b.log

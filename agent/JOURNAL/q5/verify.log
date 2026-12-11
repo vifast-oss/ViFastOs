@@ -1,0 +1,2 @@
+# verify-numbers --root . --law 1 (python3.12)
+ok - luat 1: docs_checked=93 pre_existing=0 excluded=1 (990 ms)

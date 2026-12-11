@@ -1,0 +1,25 @@
+# rtc.sh: build riscv64gc-unknown-none-elf release features=product-fs (TD=/private/tmp/vifast-wt/2/kernel/target)
+# rtc.sh: boot dương 1/2 (DTB mặc định QEMU virt — có rtc@101000)
+ok 1 - boot-a: boot đọc epoch từ node RTC thật của DTB — # rtc: epoch=1797032564 src=google,goldfish-rtc pa=0x101000 raw_ns=1797032564055071000
+ok 2 - boot-a: shell date in đúng khuôn — # shell: date epoch=1797032564 utc=2026-12-11T23:42:44Z
+ok 3 - boot-a: epoch RTC lệch host ≤ 5 s (host 1797032558..1797032569, rtc 1797032564)
+ok 4 - boot-a: date = epoch_boot + ClockRead (boot 1797032564 → date 1797032564)
+ok 5 - boot-a: epoch của date lệch host ≤ 5 s (host 1797032558..1797032569, date 1797032564)
+ok 6 - boot-a: utc=2026-12-11T23:42:44Z khớp phép đổi độc lập của epoch 1797032564
+# rtc.sh: boot dương 2/2 (cùng ảnh, cùng DTB — epoch phải theo host)
+ok 7 - boot-b: boot đọc epoch từ node RTC thật của DTB — # rtc: epoch=1797032564 src=google,goldfish-rtc pa=0x101000 raw_ns=1797032564155959000
+ok 8 - boot-b: shell date in đúng khuôn — # shell: date epoch=1797032564 utc=2026-12-11T23:42:44Z
+ok 9 - boot-b: epoch RTC lệch host ≤ 5 s (host 1797032559..1797032570, rtc 1797032564)
+ok 10 - boot-b: date = epoch_boot + ClockRead (boot 1797032564 → date 1797032564)
+ok 11 - boot-b: epoch của date lệch host ≤ 5 s (host 1797032559..1797032570, date 1797032564)
+ok 12 - boot-b: utc=2026-12-11T23:42:44Z khớp phép đổi độc lập của epoch 1797032564
+ok 13 - hai boot: epoch tăng theo thời gian thật (rtc 1797032564→1797032564, date 1797032564→1797032564)
+# rtc.sh: boot âm (DTB đã xoá node rtc@101000) — fail-closed err=18, không PANIC
+ok 14 - rtc-negative: không có '# rtc: epoch=' khi DTB thiếu node RTC
+ok 15 - rtc-negative: kernel in '# rtc: none err=18 name=NotSupported reason=no-node'
+ok 16 - rtc-negative: shell date trả err=18 có tên (không đoán epoch)
+ok 17 - rtc-negative: không PANIC khi thiếu node RTC
+ok 18 - rtc-negative: shell U-mode vẫn sống sau ca âm
+ok 19 - rtc-negative: shell 'exit' → ảnh tự halt sạch
+
+# rtc.sh: PASS checks=19 fails=0 logdir=/private/tmp/vifast-wt/2/agent/JOURNAL/q5

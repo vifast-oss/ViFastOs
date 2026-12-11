@@ -96,7 +96,17 @@ pub extern "C" fn rust_main() -> ! {
     // chối log không có/lệch hash. Đây là **dòng bằng chứng**, không đổi ngữ nghĩa/threshold.
     vifast_plat_riscv64::report_image_digest();
     // **KT-402** (D2-259) — `BootInfo` v1 từ DTB thật (đọc trước `mmu::init`, lúc paging tắt).
-    report_bootinfo(vifast_plat_riscv64::smp::SMP_DTB.load(core::sync::atomic::Ordering::SeqCst));
+    let dtb_pa = vifast_plat_riscv64::smp::SMP_DTB.load(core::sync::atomic::Ordering::SeqCst);
+    report_bootinfo(dtb_pa);
+    // **Q-5** — RTC/wall clock từ **node RTC của DTB** (`google,goldfish-rtc` trên QEMU `virt`),
+    // đọc **một lần** trước `mmu::init` (paging tắt ⇒ PA đọc trực tiếp). Thiếu node/DTB hỏng ⇒
+    // in `# rtc: none err=18 …` rồi **chạy tiếp** (fail-closed, D2-259; không PANIC, không đoán).
+    // Core **không** đọc wall clock (`D2-49(h)`): `ClockRead` vẫn là `rdtime` đơn điệu.
+    {
+        let rtc = vifast_plat_riscv64::rtc::capture(dtb_pa);
+        let mut w = PlatformWriter(&PLATFORM);
+        vifast_plat_riscv64::rtc::write_log(&rtc, &mut w);
+    }
     // KT-45: cài vector trap direct-mode trước mọi việc khác; in lại stvec để runner thấy giá trị
     // thật (không phải hằng số viết tay trong tài liệu — QD §9 Q12). Trap sống trước MMU để lỗi
     // mapping lúc bật `satp` được dump thay vì treo im lặng.
