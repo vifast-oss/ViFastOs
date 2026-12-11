@@ -1310,3 +1310,20 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
   5. **Tiếp**: `nightly --core` (L1-full + Miri + mutants, **không soak** — theo chỉ đạo hạn chế soak)
      trên kernel cuối; `KT-709` bảng cuối + bàn giao trước **09:50 thứ Hai 2026-12-14**; nợ K7:
      ảnh v1 cho N3, rig U-mode pager 4 client (`KT-711c`), N1 phần cứng x86.
+- **D2-358** **Agent 0 — Đo lại G2/G3/C5 trên kernel cuối; G4 giữ MỘT PHẦN (không soak dài); K6 19/2/0/1** (2026-12-12 07:40 JST):
+  1. **`KT-717`** (`0a3ed67f`): đo lại trên kernel cuối `inputs=c0750201 dirty=0` — parity **28/28**
+     (`not_ok=0`, seed `unchanged=1`), ca âm `wrong-expect` **exit 3**, `no-shell` **exit 5**
+     (`khong_co_shell=28`, 0 `# shell: up`); baseline trỏ ba log mới + `build_inputs`/`build_dirty`;
+     checker thêm kiểm `# build:` (selftest **39 ca**).
+  2. **`KT-718`** (`aaf2715e`): C5 trên kernel cuối — host test inode thô xanh, CLI **16/16**, QEMU
+     `product-all` **8/8 TAP** đọc tệp **307200 B** byte-exact, fsck sạch. **C5 ĐẠT** (giới hạn cũ).
+  3. **T2 #20 PASS 94/94**, wall **1355,4 s**, `@9a69a792`.
+  4. **`G4` hạ MỘT PHẦN** (trung thực): ma trận sản phẩm có trên kernel cuối qua T2, nhưng **soak 1000**
+     chỉ có ở kernel `inputs=b749dd93` (nightly #2); kernel cuối `c0750201` **chưa soak lại** theo
+     chỉ đạo *hạn chế soak dài*. `nightly --core` @a832d556 (**PASS 3/3**: L1-full 1415 s, Miri 1787 s,
+     mutants 3314 s) phủ phần lõi. Không tuyên bố soak 1000 trên kernel cuối.
+  5. **K6 hiện tại**: **19 ĐẠT / 2 MỘT PHẦN / 0 KHÔNG / 1 N/A** — còn `G4` (MP do chỉ đạo soak) và `N1`
+     (MP vì phần cứng x86 thuộc K5′). **K6 vẫn KHÔNG ĐẠT**.
+  6. **Kế**: tiếp tục việc K7 không đụng soak (`KT-711c` rig U-mode pager, marker `shell-edge.sh`,
+     ảnh v1 cho N3 nếu khả thi), T2 mỗi batch; bàn giao trước **09:50 thứ Hai 2026-12-14**, ghi rõ
+     `G4`/`N1` và mọi giới hạn.
