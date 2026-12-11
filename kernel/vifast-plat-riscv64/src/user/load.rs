@@ -213,6 +213,11 @@ pub fn load_init_slot_with_stack(
     if !write_page(ipc_pa, &[]) {
         bail!(init_pages, LoadError::Physmap);
     }
+    // **Q-5** — epoch wall-clock lúc boot (giây, UTC) vào vùng `[640, 648)` **chưa dùng** của
+    // trang IPC buffer (sau `IPC_BUFFER_CONFIGURE_OFFSET` + 32 B; `D2-242` chỉ đóng băng vùng
+    // extra caps). Shell đọc **cùng VA + offset** cho lệnh `date` — **không** syscall mới. Không
+    // có RTC ⇒ ghi 0 (trang vừa zero) và `date` in `err=18`; loader ktest (chưa `capture`) cũng 0.
+    crate::rtc::write_user_boot(ipc_pa);
     let ipc_va = crate::ipc_buffer::USER_IPC_BUFFER_VA;
     if let Err(e) = m.map(vspace, ipc_va, ipc_frame, MapFlags::RW_NX_USER) {
         bail!(init_pages, LoadError::Obj(e));

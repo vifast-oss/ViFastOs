@@ -42,14 +42,16 @@ extern crate vifast_ring;
 extern crate vifast_user_abi;
 extern crate vifast_virtio;
 use vifast_ring::{Mem, Ring, ERR_EMPTY};
-/// **KT-114**: `ClockRead` (11) — chỉ nhánh `shell_fs` dùng (`time`/`uptime`); ảnh test không
-/// import để không sinh cảnh báo "unused import".
-#[cfg(shell_fs)]
-use vifast_user_abi::SYS_CLOCK_READ;
 use vifast_user_abi::{
     atomic_load_acquire, atomic_load_relaxed, atomic_store_relaxed, atomic_store_release, exit,
     put, syscall7, SYS_NB_RECV, SYS_NB_SEND, SYS_YIELD,
 };
+/// **KT-114**: `ClockRead` (11) — chỉ nhánh `shell_fs` dùng (`time`/`uptime`/`date`); ảnh test
+/// không import để không sinh cảnh báo "unused import". **Q-5** thêm `IPC_BUFFER_VA`: trang
+/// IPC buffer (VA cố định) mang epoch wall-clock lúc boot ở `USER_BOOT_OFFSET` — loader kernel
+/// ghi, shell đọc trực tiếp, **không** syscall mới.
+#[cfg(shell_fs)]
+use vifast_user_abi::{IPC_BUFFER_VA, SYS_CLOCK_READ};
 use vifast_virtio::conchan;
 
 /// **KT-343** — nhóm lệnh FS/lịch sử tách khỏi tệp này (R1); chỉ ảnh sản phẩm có FS.
@@ -155,6 +157,12 @@ const EXEC_EARLY_BUDGET: u32 = 8;
 
 /// VA ring UART → shell (kernel map; khớp `vifast_plat_riscv64::uart_console::VA_CON_RING`).
 const VA_CON_RING: u64 = 0x4300_0000;
+/// **Q-5** — offset trong trang **IPC buffer** của `u64` epoch wall-clock lúc boot (giây, UTC):
+/// kernel loader ghi sau khi zero trang (`vifast_plat_riscv64::rtc::USER_BOOT_OFFSET`), shell
+/// đọc trực tiếp — **0 syscall mới**. Vùng `[640, 648)` nằm sau `configure` (608 + 32) và không
+/// thuộc vùng ABI đã đóng băng (`D2-242`: chỉ `extra_caps` đóng băng). `0` = kernel không có RTC.
+#[cfg(shell_fs)]
+const USER_BOOT_OFFSET: u64 = 640;
 /// **`KT-474c`** (`D2-327`) — ô cap `Notification` do rig shell cấp (`proc_abi::SHELL_NTFN_SLOT`,
 /// chỉ ảnh `profile-general`): kernel `notification_signal` khi UART RX đẩy byte vào ring.
 #[cfg(shell_uart_ntfn)]
@@ -182,8 +190,10 @@ const MAX_LINE: usize = 32;
 /// **KT-343** thêm 8 lệnh chỉ có trong nhánh `shell_fs` (`mkdir`/`rm`/`mv`/`ln`/`fsck` +
 /// `uname`/`history`/`!!`) và 2 bí danh exec (`runfs`/`exec`, cùng `shell_exec` với `run`) ⇒
 /// ảnh sản phẩm đầy đủ **29**; ảnh test/không FS giữ nguyên **6** (kỳ vọng harness không đổi).
+/// **Q-5** thêm `date` (cùng nhánh `shell_fs`) ⇒ `CMDS` nền **28 → 29**; ảnh có `shell_exec`
+/// **31 → 32**. Ảnh test/không FS vẫn **6** nên kỳ vọng `help cmds=6` không đổi.
 #[cfg(shell_fs)]
-const CMDS: u64 = 28 + 3 * cfg!(shell_exec) as u64;
+const CMDS: u64 = 29 + 3 * cfg!(shell_exec) as u64;
 #[cfg(not(shell_fs))]
 const CMDS: u64 = 6 + 3 * cfg!(shell_exec) as u64;
 
@@ -249,6 +259,96 @@ fn put_u64(mut value: u64) {
         value /= 10;
     }
     put(&buf[i..]);
+}
+
+/// **Q-5** — in số `value` đúng `width` chữ số (đệm `0` bên trái). `width <= 4` (năm/tháng/ngày/
+/// giờ/phút/giây của lịch UTC); giá trị vượt `width` chữ số bị in đủ (không cắt) — epoch thật
+/// của QEMU nằm trong `1970..=9999`.
+#[cfg(shell_fs)]
+fn put_pad(value: u64, width: usize) {
+    let width = width.min(4);
+    let limit = 10u64.pow(width as u32);
+    if value >= limit {
+        // Ngoài `width` chữ số (không xảy ra với epoch QEMU): in đủ số, không cắt.
+        put_u64(value);
+        return;
+    }
+    let mut buf = [b'0'; 4];
+    let mut rest = value;
+    let mut i = width;
+    while i > 0 {
+        i -= 1;
+        buf[i] = b'0' + (rest % 10) as u8;
+        rest /= 10;
+    }
+    put(&buf[..width]);
+}
+
+/// **Q-5** — đổi `epoch` (giây Unix UTC) thành `(năm, tháng, ngày, giờ, phút, giây)` **thuần**
+/// số nguyên: thuật toán `civil_from_days` của Howard Hinnant (nghịch đảo `days_from_civil`),
+/// không crate ngoài, không dấu phẩy động. Chỉ dùng cho epoch ≥ 1970 (mọi boot QEMU).
+#[cfg(shell_fs)]
+fn utc_parts(epoch: u64) -> (u64, u64, u64, u64, u64, u64) {
+    let days = epoch / 86_400;
+    let rem = epoch % 86_400;
+    let hour = rem / 3_600;
+    let minute = (rem % 3_600) / 60;
+    let second = rem % 60;
+    // `z` (ngày kể từ 0000-03-01) luôn dương với epoch ≥ 1970 ⇒ phép chia lấy sàn của Rust
+    // (với số dương) đúng như công thức gốc.
+    let z = days as i64 + 719_468;
+    let era = z / 146_097;
+    let doe = z - era * 146_097; // [0, 146096]
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365; // [0, 399]
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+    let mp = (5 * doy + 2) / 153; // [0, 11]
+    let day = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
+    let month = mp + if mp < 10 { 3 } else { -9 }; // [1, 12]
+    let year = y + if month <= 2 { 1 } else { 0 };
+    (year as u64, month as u64, day as u64, hour, minute, second)
+}
+
+/// **Q-5** — in `YYYY-MM-DDTHH:MM:SSZ` (UTC) từ epoch giây.
+#[cfg(shell_fs)]
+fn put_utc(epoch: u64) {
+    let (year, month, day, hour, minute, second) = utc_parts(epoch);
+    put_pad(year, 4);
+    put(b"-");
+    put_pad(month, 2);
+    put(b"-");
+    put_pad(day, 2);
+    put(b"T");
+    put_pad(hour, 2);
+    put(b":");
+    put_pad(minute, 2);
+    put(b":");
+    put_pad(second, 2);
+    put(b"Z");
+}
+
+/// **Q-5** — `date`: **epoch wall-clock lúc boot** (kernel ghi vào trang IPC buffer, đọc trực
+/// tiếp ở `IPC_BUFFER_VA + USER_BOOT_OFFSET`) **+** `ClockRead` (11) đơn điệu — **0 syscall
+/// mới**, không sửa core (`D2-49(h)` vẫn giữ: core không đọc wall clock). In
+/// `# shell: date epoch=<s> utc=YYYY-MM-DDTHH:MM:SSZ`; không có RTC (giá trị 0) ⇒
+/// `# shell: date err=18 name=NotSupported` (fail-closed, không đoán epoch).
+#[cfg(shell_fs)]
+fn cmd_date() {
+    let epoch_boot = atomic_load_relaxed(IPC_BUFFER_VA + USER_BOOT_OFFSET);
+    if epoch_boot == 0 {
+        // `spec/abi.toml` `[error]` 18 = NotSupported — cùng mã kernel in ở dòng `# rtc: none`.
+        put(b"# shell: date err=18 name=NotSupported\n");
+        return;
+    }
+    // Façade `syscall7` trả `[error, value, info, MR0..MR3]` ⇒ ns ở `[1]` (error 0) — cùng nguồn
+    // `time`/`uptime`; giá trị là `rdtime` kể từ lần boot máy (đơn điệu, không wall clock).
+    let r = syscall7(SYS_CLOCK_READ, 0, 0, 0, 0, 0, 0);
+    let epoch = epoch_boot + r[1] / 1_000_000_000;
+    put(b"# shell: date epoch=");
+    put_u64(epoch);
+    put(b" utc=");
+    put_utc(epoch);
+    put(b"\n");
 }
 
 fn yield_cpu() {
@@ -845,6 +945,14 @@ fn run_line(
     if fs_dispatch(line, cwd, last, last_len) {
         return;
     }
+    // **Q-5** — `date`: epoch wall-clock lúc boot (trang IPC buffer) + `ClockRead`; đặt **ngoài**
+    // `fs_dispatch` để tệp `shell_fs.rs` không phải sửa, nhưng vẫn chỉ có ở ảnh `shell_fs`
+    // (ảnh test/ca âm không FS giữ **6** lệnh ⇒ kỳ vọng `help cmds=6` của harness không đổi).
+    #[cfg(shell_fs)]
+    if line == b"date" {
+        cmd_date();
+        return;
+    }
     // **KT-342**: hai lệnh chỉ có trong ELF ảnh sản phẩm bật `product-net`/`product-exec`.
     #[cfg(shell_exec)]
     if starts_with(line, b"run ") {
@@ -874,7 +982,7 @@ fn run_line(
         put(b"\n");
         put(b"  help | echo <text> | ps | wait <pid> | kill <pid>");
         #[cfg(shell_fs)]
-        put(b" | ls [path] | cd [path] | pwd | cat <path> | write <path> <text> | time | uptime | sync | stat <path> | truncate <path> <size> | jobs | mkdir <path> | rm <path> | mv <src> <dst> | ln <src> <dst> | fsck | uname | history | !! | free | df | loop <n>");
+        put(b" | ls [path] | cd [path] | pwd | cat <path> | write <path> <text> | time | uptime | date | sync | stat <path> | truncate <path> <size> | jobs | mkdir <path> | rm <path> | mv <src> <dst> | ln <src> <dst> | fsck | uname | history | !! | free | df | loop <n>");
         #[cfg(shell_exec)]
         put(b" | run <path> [args] | runfs <path> [args] | exec <path> [args]");
         put(b" | exit\n");
@@ -902,7 +1010,7 @@ fn run_line(
 pub extern "C" fn _start() -> ! {
     put(b"# shell: up cmds=help/echo/ps/wait/kill");
     #[cfg(shell_fs)]
-    put(b"/ls/cd/pwd/cat/write/time/uptime/sync/stat/truncate/jobs");
+    put(b"/ls/cd/pwd/cat/write/time/uptime/date/sync/stat/truncate/jobs");
     #[cfg(shell_fs)]
     put(b"/mkdir/rm/mv/ln/fsck/uname/free/df/loop");
     #[cfg(shell_exec)]

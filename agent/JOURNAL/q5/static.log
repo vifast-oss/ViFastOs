@@ -1,0 +1,17 @@
+== bash -n test/boot/rtc.sh
+bash -n: OK
+== cargo check -p vifast-plat-riscv64 --target riscv64gc-unknown-none-elf --features user
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.51s
+== cargo check -p vifast-kbin-riscv64 --target riscv64gc-unknown-none-elf --features product-fs
+warning: vifast-kbin-riscv64@0.1.0: KT-404 namesrv_qemu.elf 16296 B
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 23.37s
+== cargo clippy -p vifast-plat-riscv64 --features user -- -D warnings
+    Checking vifast-plat-riscv64 v0.1.0 (/private/tmp/vifast-wt/2/kernel/vifast-plat-riscv64)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.60s
+== cargo clippy -p vifast-kbin-riscv64 --features product-fs --no-deps -- -D warnings
+warning: vifast-kbin-riscv64@0.1.0: KT-404 namesrv_qemu.elf 16296 B
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 22.69s
+== cargo fmt --all --check
+cargo fmt: OK
+== budget.sh (product)
+# image=product path=kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 file=761736 arch=riscv64(e_machine=243) data+bss=49968 budget=262144 label_budget=65536 stack=65536 guard=4096 smp_stacks=0 bootpt=0 bootstacks=0 corespace=189744 user=0 trap_stack=16384 syscall_stack=32768 hart_stacks=831488 noload=1163504

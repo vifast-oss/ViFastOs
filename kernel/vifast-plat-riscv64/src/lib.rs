@@ -145,6 +145,11 @@ pub mod plic;
 /// KT-56: probe trap **thật** cho `FaultKind` (chỉ ảnh test — `#[cfg(feature = "ktest")]`).
 #[cfg(feature = "ktest")]
 pub mod probe;
+/// **Q-5** — RTC/wall clock: đọc epoch từ node RTC **của DTB** (QEMU `virt`:
+/// `google,goldfish-rtc` tại `rtc@101000`) đúng **một lần** lúc boot, giữ static cho loader
+/// ghi sang trang IPC buffer của U-mode. Core vẫn **không** đọc wall clock (`D2-49(h)`), không
+/// syscall mới: `ClockRead` giữ nguyên `rdtime` đơn điệu.
+pub mod rtc;
 pub mod smp;
 // **`KT-421c`** — `tcp.rs`/`virtio_net.rs` **đã xoá**: TCP client + driver `virtio-net` chuyển
 // hẳn sang `v2/user/netsrv/` (driver U-mode thật, `vifast-net` + `vifast-virtio-u`). Kernel chỉ
