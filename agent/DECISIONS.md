@@ -1195,3 +1195,22 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
   3. Selftest **23/23** (thêm 5 ca: `ktest`, `TAP_TESTS`, `1..4`, `NOT OK`, strings rỗng); chạy lại
      `product-riscv64` trên ảnh thật phải vẫn PASS (`forbidden=0`) — nếu đỏ thì dừng, không hạ needle.
   4. T2 lại trên cây có vá (cùng fingerprint kernel, chỉ đổi tool/runner) trước khi coi là bản chốt.
+- **D2-352** **Agent 0 — Batch tối 1: G2 đo đúng ảnh (16/28, thiếu `--disk`), C5 ĐẠT, vá P1 checker G6; T2 PASS 94/94 `@a7d0f97a`** (2026-12-11 16:10 JST):
+  1. **`KT-700`** (`ed18a5bf`): đo lại G2 **đúng ảnh sản phẩm** `product-all` `--mode serial` ⇒
+     **16/28 ok**, 12 đỏ **đều nhóm FS** vì runner **chưa có `--disk`** (QEMU không `-drive`), không
+     phải thiếu lệnh; ca âm `wrong-expect` **exit 3** (`not_ok=28`). Baseline/README đính chính ảnh
+     (trước đo `ktest-proc`/transcript); `docs/guides/k6-parity.md` một nguồn số; checker so dòng
+     `# run.sh:` + bỏ TAP boot kernel, selftest **24 ca**. G2 từ **KHÔNG → MỘT PHẦN** (chưa ĐẠT).
+  2. **`KT-703`** (`f8ca3ee1`): C5 double-indirect — host đọc inode thô (single+double, root double
+     trỏ 4 bảng L2, truncate sạch) + QEMU `product-all` **8/8 TAP** đọc tệp **307200 B**, fsck sạch;
+     chạy lại trên cây sạch `dirty=0` (`a7d0f97a`). **C5 ĐẠT** (giới hạn: khách chỉ đọc tệp seed,
+     chưa tự ghi, SMP một). Recon đính chính ngưỡng double là **70656 B** (không phải ~261 KiB).
+  3. **Audit độc lập** phát hiện **P1** ở `tools/check-product-image.py` (thiếu needle `ktest`/
+     `TAP_TESTS`, thiếu plan `1..4`, so khớp hoa/thường; P2 strings rỗng) ⇒ vá theo **`D2-351`**,
+     selftest **23 ca**; chạy lại `product-riscv64` trên ảnh thật: **76/76 PASS**, `forbidden=0`.
+  4. **T2**: run13 lần đầu **bị chặn pre-flight** vì bằng chứng C5 chạy lại làm bẩn cây (2 tệp
+     tracked) — commit bằng chứng rồi chạy lại; **PASS 94/94**, wall **1423,9 s**, `@a7d0f97a`.
+  5. **K6 hiện tại**: **14 ĐẠT / 6 MỘT PHẦN / 1 KHÔNG / 1 N/A**; chưa ĐẠT: `G2`,`G3`,`C6`,`N1`,
+     `N2`,`N3`,`N7`. **K6 vẫn KHÔNG ĐẠT**. Tiếp: `nightly --all` #2 trên fingerprint hiện tại
+     (16:10–18:40), sau đó `KT-702` (runner `--disk` + seed → kỳ vọng 28/28), `KT-705` (N2 sửa
+     `t26.sh`), `KT-708` (N1/N7 re-evidence), cuối cùng `KT-709` bảng + bàn giao 09:50.

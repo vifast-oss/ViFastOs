@@ -60,8 +60,8 @@ Nguồn tiêu chí: `agent/reports/QUYET-DINH-A0-K6-2026-11-17.md` (OD-K6-2) và
 | Mã | Tiêu chí (OD-K6-2) | Trạng thái | Bằng chứng trên cây | Mức bằng chứng / ghi chú |
 |---|---|---|---|---|
 | `G1` | Ảnh sản phẩm tới `shell>` ở 1, 2 và 4 hart | ĐẠT | `test/boot/product-smp.sh:78` + `bin/lib/gate.sh:180` + `bin/lib/gate.sh:190` + `agent/STATE.md` | T2@5eb4a84d: bước 88 `product-riscv64` (smp 1) + bước 94 `product-smp` (smp 1/2/4) |
-| `G2` | Chạy kịch bản parity qua serial (gồm đọc lại sau reboot, exec, exit) | KHÔNG | `agent/JOURNAL/k6r02/parity-run-20261210.log:40` + `agent/JOURNAL/k6r02/parity-run-20261210.log:44` + `test/parity/run.sh:137` | HEAD 2026-12-10: 4/28, `not_ok=24`; ảnh `ktest-proc`, `negative=none` |
-| `G3` | Ca âm: tắt shell thì kịch bản parity phải đỏ | MỘT PHẦN | `test/parity/run.sh:19` + `test/parity/run.sh:85` + `agent/JOURNAL/k6r02/parity-run-20261210.log:2` | Runner có `--negative` (`wrong-expect` / `no-send`); lượt HEAD chạy `negative=none`, chưa chạy lại ca âm |
+| `G2` | Chạy kịch bản parity qua serial (gồm đọc lại sau reboot, exec, exit) | MỘT PHẦN | `agent/JOURNAL/k6r02/parity-product-20261211.log:1` + `agent/JOURNAL/k6r02/baseline.toml:1` + `tools/check-parity-baseline.py:1` | `KT-700`: đo **đúng** ảnh `product-all` `--mode serial`: **16/28 ok**, 12 đỏ đều nhóm FS vì runner **chưa có `--disk`** (QEMU không `-drive`), không phải thiếu lệnh (`shell.rs` đăng ký đủ); baseline + checker 24 ca; G2 chưa ĐẠT |
+| `G3` | Ca âm: tắt shell thì kịch bản parity phải đỏ | MỘT PHẦN | `test/parity/run.sh:19` + `agent/JOURNAL/k6r02/parity-product-neg-wrong-expect-20261211.log:1` | `KT-700`: ca âm `wrong-expect` trên ảnh sản phẩm **exit 3**, `not_ok=28`; thiếu ca âm "tắt shell"/`no-fs` (runner chưa có cờ) |
 | `G4` | Ảnh sản phẩm vào ma trận + soak 1.000 kịch bản | ĐẠT | `test/boot/ktest.sh:42` + `bin/lib/steps_gate.sh:119` + `agent/JOURNAL/nightly/nightly-20261211-013905-7684e93a/manifest.tsv:1` + `agent/JOURNAL/nightly/nightly-20261211-013905-7684e93a/step-4-soak.log:1` + `agent/JOURNAL/nightly/nightly-20261211-013905-7684e93a/step-8-product.log:1` | `nightly --all` @7684e93a **PASS 10/10** (L1-full + Miri + mutants + soak bốn profile + ba ảnh sản phẩm; log trong repo); T2 @06643bd2: `ktest 1 1` 9/9 + product-* |
 | `G5` | Ba ngưỡng kích thước giữ nguyên (ảnh ≤ 262.144; `.data+.bss`; `size_of::<Machine>()`) | ĐẠT | `test/boot/budget.sh:24` + `test/boot/product-riscv64.sh:735` + `agent/STATE.md` | T2@5eb4a84d: budget gọi trong bước 88; số `181.424 B` / trần `196.608 B` ở STATE |
 | `G6` | Ảnh sản phẩm **không** chứa harness (định nghĩa `D2-348`: lớp ktest cấm + báo cáo boot sản phẩm đúng một) | ĐẠT | `tools/check-product-image.py:1` + `test/boot/product-riscv64.sh:1` + `agent/JOURNAL/kt697-product.log:1` + `agent/reports/KT-697-g6-harness.md:1` | `KT-697`: `product-riscv64` **76/76 PASS**, `forbidden=0 plans=0 boot_tap=1 boot_k3=1 boot_image=1`; selftest 18/18 + ca âm 33/33; trace `# smp:/pci:/…` được phép theo D2-09 |
@@ -76,7 +76,7 @@ Nguồn tiêu chí: `agent/reports/K6-DOD.md:144` (bảng C1..C8, bản gốc KT
 | `C2` | fsck | ĐẠT | `lib/vifast-fs/src/tests/part3.rs:356` + `test/boot/product-riscv64.sh:231` | Host test bốn loại hỏng + `# shell: fsck ok` trên ảnh sản phẩm (T2 bước 88) |
 | `C3` | rename | ĐẠT | `lib/vifast-fs/src/tests/part3.rs:20` + `test/boot/product-riscv64.sh:224` | Host test rename đè + `mv` thật trên ảnh sản phẩm |
 | `C4` | truncate | ĐẠT | `test/boot/persist-umode.sh:1` + `agent/JOURNAL/k6r04-persist7/b4.log:157` + `agent/JOURNAL/k6r04-persist7/b5.log:155` + `bin/lib/gate.sh:167` | `KT-696/698`: truncate chạy trong pha bốn/năm của persist bảy pha, kiểm host `fsutil get`/`fsck` sau mỗi boot; là **cổng T2** id 100 (`persist-umode.sh --phases`) |
-| `C5` | double-indirect | MỘT PHẦN | `lib/vifast-fs/src/tests/part2.rs:663` + `lib/vifast-fs/src/tests/part3.rs:157` | Chỉ host test; phép đo QEMU L2 (`index=143`) của K6 không còn ảnh |
+| `C5` | double-indirect | ĐẠT | `lib/vifast-fs/tests/kt703_double_indirect.rs:1` + `tools/kt703-double-indirect.sh:1` + `agent/JOURNAL/kt703-c5/c5-double.tap:1` | `KT-703`: host đọc **inode thô** ⇒ single+double khác 0, root double trỏ **4 bảng L2**, đọc lại khớp byte, truncate sạch; QEMU `product-all` **8/8 TAP** đọc tệp **307200 B**, fsck sạch; giới hạn: khách chỉ **đọc** tệp seed, chưa tự ghi, SMP một |
 | `C6` | pager nhiều client | MỘT PHẦN | `test/boot/product-fault.sh:8` + `kernel/vifast-kbin-riscv64/src/ktest_pager.rs:107` + `test/boot/expected.txt:88` | Product-fault đo demand-fault **một** khách; 8 TAP pager (gồm hai client cùng Frame) đã bỏ khỏi `ktest-pager` |
 | `C7` | exec chain | ĐẠT | `user/vishell/EVIDENCE.md:20` + `test/boot/expected.txt:114` + `test/boot/vishell.sh:431` | `frames=58->53 objects=115->109 caps=112->107 check=1`; `ktest-exec 10/10` trong T2; vishell bước 90 |
 | `C8` | test-persist bảy pha (ảnh thật, qua reboot) | ĐẠT | `test/boot/persist-umode.sh:1` + `agent/JOURNAL/k6r04-persist7.md:1` + `agent/JOURNAL/k6r04-persist7/summary.txt:1` + `bin/lib/gate.sh:167` | `KT-696/698`: `--phases` **63/63 TAP**, 8 boot, 8 PID khác nhau, host get/fsck sau mỗi boot; đã thành **bước T2 id 100**, `GATE_FAST_EXTRA_EXPECTED=37`; giới hạn: SMP>1 và crash là bước riêng |
@@ -105,13 +105,13 @@ Nguồn tiêu chí: `docs/v1/KNOWN-ISSUES.md:116` (N4; bảng N1..N7 ở cùng t
 
 | Nhóm | ĐẠT | MỘT PHẦN | KHÔNG | N/A |
 |---|---:|---:|---:|---:|
-| Sáu tiêu chí cổng (G1..G6) | 4 | 1 | 1 | 0 |
-| Tám hạng mục (C1..C8) | 6 | 2 | 0 | 0 |
+| Sáu tiêu chí cổng (G1..G6) | 4 | 2 | 0 | 0 |
+| Tám hạng mục (C1..C8) | 7 | 1 | 0 | 0 |
 | Dòng S1 | 1 | 0 | 0 | 0 |
 | Bảy lỗi v1 (N1..N7) | 2 | 3 | 1 | 1 |
-| **Tổng (22 dòng)** | **13** | **6** | **2** | **1** |
+| **Tổng (22 dòng)** | **14** | **6** | **1** | **1** |
 
-**Các mã chưa ĐẠT trên HEAD**: `G2`, `G3`, `C5`, `C6`, `N1`, `N2`, `N3`, `N7`.
+**Các mã chưa ĐẠT trên HEAD**: `G2`, `G3`, `C6`, `N1`, `N2`, `N3`, `N7`.
 `N7`.
 
 - `G2` **KHÔNG** vì đo được **4/28** trên HEAD (không phải chỉ thiếu log).
