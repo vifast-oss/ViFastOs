@@ -1253,3 +1253,23 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
      --strict-state` 0 lỗi; `verify-numbers` 5/5; cây sạch; origin synced; 0 QEMU/worktree/lock.
   6. **Việc kế (K7)**: `KT-711b` pager nhiều client (C6), `KT-713` ledger giao-đúng-một-lần (N3),
      `N1` phần cứng x86 (K5′), `KT-694` dư nợ `init_for_at` một-PA (dùng `init_for_at_bars`).
+- **D2-355** **Agent 0 — Batch A đêm 12/12: marker soak.sh + caller BAR64; T2 PASS 94/94 `@3c2621f7`** (2026-12-12 02:15 JST):
+  1. **`KT-714`** (`160aec29`): marker chết `^# product fs: medium=virtio-blk ` (kernel không còn in
+     `medium=` — `KT-705` phát hiện) đổi sang **`^# fs: medium=virtio-blk `** (`fs_qemu` in sau
+     `initialize`), sửa cả `steps_soak.sh`; kiểm ba chiều trên log thật + 20 boot ngắn fail-closed.
+     **Nợ mới**: `soak.sh --disk` **chưa seed FS** ⇒ profile virtio-blk của nightly vẫn đỏ dù marker
+     đúng — mở `KT-716` (khuôn `t26.sh`); `shell-edge.sh:2642` còn marker chết.
+  2. **`KT-715`** (`fe557b87`): ba caller `init_for_at` một-PA (`proc_gpu`, `proc_input`, `proc_rng`)
+     chuyển sang `init_for_at_bars(kind, assign_at_for(kind))` — cặp PA **một nguồn** từ leaf của
+     `kind` trong **cả hai** cửa sổ runtime; nhãn arena = `pci::bar_base(kind)` (PA **đã ghi**);
+     BAR64 QEMU `virt` **không đổi** PA, BAR32 lần đầu có đường thật, vắng cửa sổ vẫn fail-closed
+     `assign64-nowindow`. Test thêm (plat-common xanh), QEMU input/gpu/rng xanh, `product-riscv64`
+     **76/76** trên cây sạch (rev-gate ACCEPT).
+  3. **T2**: run17 lần đầu đỏ **đúng** 1 bước luật số (report `KT-715` có số ngoài `scope=`) — sửa
+     bằng chuyển số sang JOURNAL, không nới luật; **PASS 94/94**, wall **1392,7 s**, `@3c2621f7`.
+  4. **Hệ quả**: kernel đổi bởi `KT-715` ⇒ `nightly --all` #2 (`@0c7d2e0c`) **không còn phủ** kernel
+     cuối; theo chỉ đạo "hạn chế soak dài", sẽ chạy **`nightly --core`** (L1-full + Miri + mutants,
+     **không soak**) sau khi hết batch B/C, rồi T2 cuối trước bàn giao 09:50 thứ Hai.
+  5. **Batch B/C kế**: `KT-716` (seed đĩa cho `soak.sh --disk`, test-only) · `KT-711b` (C6 pager nhiều
+     client) · `KT-713` (N3 ledger giao-đúng-một-lần trên ảnh `product-pager`); mỗi batch T2; cuối cùng
+     `KT-709` bảng K6 + bàn giao.
