@@ -1,0 +1,38 @@
+# KT-705 — N2 (T26) tóm tắt lượt đo 50 boot
+
+Tệp trong thư mục này
+  run.log              toàn bộ stdout của `bash test/boot/t26.sh --image <ảnh>` (50 boot + infra)
+  boots/boot-<n>.log   serial từng boot (50 tệp, log đầy đủ)
+  boots/boot-<n>.check dòng kết quả checker T26 của từng boot
+  boots/seed-mkfs.log  nhật ký `vifast-fsutil mkfs` + `fsck` seed
+  boots/fsutil-build.log nhật ký build `vifast-fsutil` (host)
+
+Lệnh đo (chạy khi nội dung tệp đã là bản được stage; index cập nhật sau lượt đo vài phút — `test/` KHÔNG phải build-input nên ảnh `dirty=0`)
+  CARGO_TARGET_DIR=<repo>/target-task/slot-2 \
+  T26_LOGDIR=$PWD/agent/JOURNAL/kt705-n2/boots \
+  bash test/boot/t26.sh --image <repo>/target-task/slot-2/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64
+
+Ảnh đo
+  # build: algo=kt134-v6 inputs=b749dd93095618b1 dirty=0
+  (khớp dấu vân tay `inputs=b749dd93` của nightly #2 trong agent/STATE.md)
+
+Môi trường đo
+  QEMU 11.1.3, OpenSBI fw_dynamic, -machine virt,aia=none,aclint=on -cpu rv64 -m 128M -smp 2
+  đĩa: + virtio-blk-pci; mỗi boot một BẢN SAO `boot-<n>.img` của seed, mở bằng `snapshot=on`
+  seed: 4194304 B, VF04, sha256 trước = sau =
+        85bae60d2d02706ac83ad93705f77d606386b25dfbf5139b45559582307d4c4c
+
+Kết quả
+  # t26: boots=50 green=50 red=0 seed_unchanged=1
+  50/50 boot in `# boot <n>: PASS (# t26: PASS (payload=48 B, cat khớp từng byte, halt sạch))`
+  0 dòng FAIL; mỗi boot có `# fs: medium=virtio-blk sectors=8192 formatted=1 used=0 total=8162`
+  và `# product halt: shell_exit=0`; 0 PANIC.
+
+Hạ tầng (trung thực)
+  `infra after` thấy `qemu_foreign=1` (QEMU của task khác), `qemu_own=0` ⇒ verdict=KHONG_HOP_LE.
+  Theo D2-116/OD-K6-6 điều này chỉ làm **số thời gian** không dùng để kết luận; phép đếm
+  boot đỏ (50 xanh, 0 đỏ) vẫn hợp lệ và QEMU của chính task đã được dọn (`qemu_own=0`).
+
+Self-test (trước lượt đo)
+  bash test/boot/t26.sh --selftest ⇒ `# t26-selftest: PASS (g1 xanh, g2/g3/g4/g5 đỏ)`
+  g5 là ca âm MỚI của KT-705: log kiểu "không có -drive" (`# product fs: no device`) phải ĐỎ.

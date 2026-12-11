@@ -1,0 +1,135 @@
+
+OpenSBI v1.8.1
+   ____                    _____ ____ _____
+  / __ \                  / ____|  _ \_   _|
+ | |  | |_ __   ___ _ __ | (___ | |_) || |
+ | |  | | '_ \ / _ \ '_ \ \___ \|  _ < | |
+ | |__| | |_) |  __/ | | |____) | |_) || |_
+  \____/| .__/ \___|_| |_|_____/|____/_____|
+        | |
+        |_|
+
+Platform Name               : riscv-virtio,qemu
+Platform Features           : medeleg
+Platform HART Count         : 2
+Platform HART Protection    : pmp
+Platform IPI Device         : aclint-mswi
+Platform Timer Device       : aclint-mtimer @ 10000000Hz
+Platform Console Device     : uart8250
+Platform HSM Device         : ---
+Platform PMU Device         : ---
+Platform Reboot Device      : syscon-reboot
+Platform Shutdown Device    : syscon-poweroff
+Platform Suspend Device     : ---
+Platform CPPC Device        : ---
+Firmware Base               : 0x80000000
+Firmware Size               : 333 KB
+Firmware RW Offset          : 0x40000
+Firmware RW Size            : 77 KB
+Firmware Heap Offset        : 0x49000
+Firmware Heap Size          : 41 KB (total), 0 KB (reserved), 12 KB (used), 27 KB (free)
+Firmware Scratch Size       : 4096 B (total), 1464 B (used), 2632 B (free)
+Runtime SBI Version         : 3.0
+Standard SBI Extensions     : time,rfnc,ipi,base,hsm,srst,pmu,dbcn,fwft,legacy,dbtr,sse
+Experimental SBI Extensions : none
+
+Domain0 Name                : root
+Domain0 Boot HART           : 0
+Domain0 HARTs               : 0*,1*
+Domain0 Region00            : 0x0000000080040000-0x000000008005ffff M: (F,R,W) S/U: ()
+Domain0 Region01            : 0x0000000080000000-0x000000008003ffff M: (F,R,X) S/U: ()
+Domain0 Region02            : 0x0000000000100000-0x0000000000100fff M: (I,R,W) S/U: (R,W)
+Domain0 Region03            : 0x0000000010000000-0x0000000010000fff M: (I,R,W) S/U: (R,W)
+Domain0 Region04            : 0x0000000002000000-0x000000000200ffff M: (I,R,W) S/U: ()
+Domain0 Region05            : 0x000000000c400000-0x000000000c5fffff M: (I,R,W) S/U: (R,W)
+Domain0 Region06            : 0x000000000c000000-0x000000000c3fffff M: (I,R,W) S/U: (R,W)
+Domain0 Region07            : 0x0000000000000000-0xffffffffffffffff M: () S/U: (R,W,X)
+Domain0 Next Address        : 0x0000000080200000
+Domain0 Next Arg1           : 0x0000000087e00000
+Domain0 Next Mode           : S-mode
+Domain0 SysReset            : yes
+Domain0 SysSuspend          : yes
+
+Boot HART ID                : 0
+Boot HART Domain            : root
+Boot HART Priv Version      : v1.12
+Boot HART Base ISA          : rv64imafdch
+Boot HART ISA Extensions    : sstc,zicntr,zihpm,zicboz,zicbom,sdtrig,svadu
+Boot HART PMP Count         : 16
+Boot HART PMP Granularity   : 2 bits
+Boot HART PMP Address Bits  : 54
+Boot HART MHPM Info         : 16 (0x0007fff8)
+Boot HART Debug Triggers    : 2 triggers
+Boot HART MIDELEG           : 0x0000000000001666
+Boot HART MEDELEG           : 0x0000000000f4b509
+TAP version 13
+1..1
+# k3 image=product (kernel thật trên QEMU virt, không phải model)
+# build: algo=kt134-v6 inputs=b749dd93095618b1 dirty=0
+# conf image: build=ac4505e1a15f15e7 text=203322
+# bootinfo: v=1 arch=riscv64 source=dtb n_harts=2 boot_hart=0
+# bootinfo: ram n=1 bytes=0x8000000
+# bootinfo: ram[0]=0x80000000+0x8000000
+# bootinfo: harts=0,1 timebase=0x989680
+# bootinfo: plic=0xc000000 gic=none gic_cpu=none apic=none uart=ns16550@0x10000000 ecam=0x30000000
+# bootinfo: acpi=no pm1a=none
+# bootinfo: source=dtb ram=0x80000000 size=0x8000000 uart=0x10000000 plic=0xc000000 pci=0x30000000
+# bootinfo: pci_mmio32=0x40000000 pci_mmio64=0x400000000 source=dtb size32=0x40000000 size64=0x400000000
+# tlb: asid=0 generation=0 satp_asid=0 active_on=0x1
+# obj: arena=0x804f8000-0x80510000 bytes=98304 untyped=2 window=0x40000000 pa0=0x82000000 pa1=0x80000000 physmap=1 healthy=1
+# mmu: satp=0x80000000000804e8 mode=8 root=0x804e8000 tables=11 used=45056 arena=0x804e8000-0x804f8000 kernel_end=0x804e8000
+# mmu map: high=0xffffffc040000000 physmap=0xffffffc000000000 guard=0x80400000-0x80401000 guard_none=1 alias=1
+# hart=0 timebase_hz=10000000 tick_hz=100 time=595920 stvec=0x802000a0 direct=true
+# core: product addr=0x8026a000 bytes=181424 pin=196608 image_cap=262144 untyped=65536 retype=1 configure=1 suspend=1 resume=1 state_ready=1 objects=5 caps=4 caps_expected=4 used=0 check_caps=1 check_bytes=1 check_all_bytes=1 check_sched=1 footprint_ok=1
+# plic: base=0xc000000 ndev=95 hart=0 ctx=1 threshold=0 priority_uart=1 enable_ctx=1 enable_mmode=0 claim_idle=0
+# uart irq: irqs=8 claims=8 completes=8 balanced=1 spurious=0 unexpected=0 last_irq=10 last_iir=0x2 ier_off=1 plic_enable=0
+# timer arm: now=679230 first_deadline=779230 tick_ticks=100000 tick_hz=100 timebase_hz=10000000 sie_stie=1 sstatus_sie=1
+# timer: ticks=1 delta_ns=104425000 late=1 missed=9 non_monotonic=0 last=1723480 deadline=1779230 sret_sie=1
+# smp: boot=0 harts=2 present=0x3 online=0x3 started=0x2 absent=0xfc timeout=0 dtb=0x87e00000 dtb_magic=1 base=0x80400000 stride=0x1d000
+ok 1 - k3 boot
+# k3 shell: handoff product-shell=1
+# product load: procsrv=[0x4000000c,0x40003000) asid=1 segs=3 stack=1 ok=1 shell=[0x40003fe4,0x40006000) asid=2 segs=2 stack=2 ok=1 wx=0 high_unmapped=1
+# product ring: pa=0x81200000 va=0x43000000 slots=32 slot_bytes=32 check=1 mapped_shell=1
+# product shell: harts=2 procsrv=0x28 shell=0x2a victim=0x2c kern=0x2e const:ep_proc=2 const:ep_ps=5 const:ep_events=8 const:slot_cspace=20 const:input_mode=serial const:inject=0
+# product rx: const:window_ticks=20000 const:watchdog_s=600 const:rx_path=uart-rx-irq->plic->ring->u-mode
+# pci: mmio64=0x400000000 source=dtb size=0x400000000 bar=0x400000000 kind=mem64 status=assigned
+# product fs: arena shared=none untypeds=5 max=6
+# product fs: u-mode rig ram_untyped=8MiB dev_pa=0x400000000 ecam=0x30000000 tcb=90 mappings=43
+# trap: hart=0 class=0 scause=0x8 frame=0x80414ee0 src=u-mode
+# proc: up proto=wait/kill
+# shell: up cmds=help/echo/ps/wait/kill/ls/cd/pwd/cat/write/time/uptime/sync/stat/truncate/jobs/mkdir/rm/mv/ln/fsck/uname/free/df/loop/exit
+# shell: input=ring va=0x43000000
+shell>
+# u1a: heap src=frame frames=2
+# fs: nvme_present=0 (1 = con poll ns.vidl truoc khi mount, 0 = Recv chan)
+# trap: hart=0 class=1 scause=0x8000000000000005 frame=0x80414ee0 src=u-mode
+# blk: ecam_unmap=1 (tra lai o MAX_MAPPINGS cho anh exec)
+# blk: bdf=0:1.0 vendor=0x1af4 device=0x1001 class=0x010000
+# blk: bar=4 base=0x400000000 size=16384 va=0x60000000 iova=pa
+# iommu: unavailable (IOVA = PA, khong co virtio-iommu)
+# blk: cap=4 q=8 ver1=1 flush=1 dma_pa=0x400000000
+# fs: probe block1_magic=56463034 formatted=1
+# fs: mount begin
+# fs: medium=virtio-blk sectors=8192 formatted=1 used=0 total=8162
+# fs: mount ok replay=0 migrated=0 flush=1
+# fs: recv label=0x612 mr0=0x10 info=0x10000612
+# fs: recv ok label=0x612 len=1 (NBSend cua shell da vao hang)
+# fs: reply ok label=0x613 len=0
+# fs: serve turns=1 served=1 errors=0 fds=0 chan=recv
+# shell: write /t26 bytes=48 sync=ok
+shell>
+T26-0123456789-abcdefghijklmnopqrstuvwxyz-ABCDEF
+# shell: cat ok bytes=48 first=T26-0123
+shell>
+# shell: exit code=0
+# sys: nr=14 err=0 value=0 tcb=42 state=BlockedOnSend src=core
+# u-mode exit: code=0 faultkind=Exit{0} tcb=42 state=BlockedOnSend
+# preempt: u_timer=8 preempt_u_count=0 switch=0 ret=0 refuse=0
+# smp: u_harts=1 switch=0 u_timer=8 preempt=0 ret=0 refuse=0 next=-1
+# perhart: base=0x80298540 stride=128 bytes=23488
+# tlb: remote=1 shootdowns=4 targets=4 tlb_shootdown_acks=4 timeouts=0 busy=0
+# proc: recv exit pid=42 code=0
+# product halt: shell_exit=0 fault_seen=1 events=3 ps_replies=0 ps_n=0 kill_suspend=0 proc_up=1 rx_windows=346 rx_irqs=3 rx_bytes=74 rx_late=0 ring_used=0 ring_head=5 ring_tail=5 ring_ok=1
+# irq drivers: windows=0 irq_wakes=0 deadlines=0 handlers=0 line=0 delivered=0 acked=0 enabled=0
+# product halt fs: u-mode_exit=-1 device=1 ran=1
+# product halt ns: u-mode_exit=-1 ran=0

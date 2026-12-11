@@ -25,7 +25,7 @@ do_check() {
     lane_step D 5 "luật máy K6 (KT-80: 1,2,3,7,8)" step_k6
     lane_step D 6 "selftest build-inputs (KT-128/134: a..h)" step_build_inputs
     lane_step E 7 "selftest danh tính ảnh (KT-145: l1..l5)" step_build_identity
-    lane_step F 8 "selftest t26 (KT-149: g1..g4)" step_t26
+    lane_step F 8 "selftest t26 (KT-149: g1..g5)" step_t26
     lane_step F 9 "ghim thuật toán dấu vân tay (KT-134)" step_algo_pin
     lane_step F 10 "selftest ghim thuật toán (KT-134)" step_selftest_algo_pin
     lane_step B 11 "selftest shell-edge (KT-108)" step_shell_edge
