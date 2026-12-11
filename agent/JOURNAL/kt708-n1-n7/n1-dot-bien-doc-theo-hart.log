@@ -1,0 +1,61 @@
+=== ĐỘT BIẾN ĐỎ N1 (tạm thời, sẽ revert): read() trả bộ đếm THEO HART thay vì đồng hồ hệ thống
+=== utc 2026-12-11T10:02:32Z
+=== diff:
+diff --git a/sim/vifast-sim/src/clock.rs b/sim/vifast-sim/src/clock.rs
+index c6f884ed..b91f6883 100644
+--- a/sim/vifast-sim/src/clock.rs
++++ b/sim/vifast-sim/src/clock.rs
+@@ -105,7 +105,7 @@ impl MonotonicClock {
+         if !self.has_hart(hart) {
+             return None;
+         }
+-        let v = self.system;
++        let v = self.per_hart[hart]; // ĐỘT BIẾN TẠM (KT-708): đọc bộ đếm theo hart — phải REVERT
+         if let Some(last) = self.last_read {
+             if v < last {
+                 self.backwards = self.backwards.saturating_add(1);
+
+=== cmd: cargo test -p vifast-sim --test kt152_n1
+
+   Compiling vifast-sim v0.1.0 (/private/tmp/vifast-wt/3/sim/vifast-sim)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.11s
+     Running tests/kt152_n1.rs (target/debug/build/vifast-sim/bae45c40d4d053b0/out/kt152_n1-bae45c40d4d053b0)
+
+running 4 tests
+test reset_hart_muon_khong_dua_dong_ho_ve_0 ... FAILED
+test conformance_cheo_hart_mot_thu_tu ... FAILED
+test ca_am_api_dong_ho ... ok
+test don_dieu_sau_migrate_hai_hart ... FAILED
+
+failures:
+
+---- reset_hart_muon_khong_dua_dong_ho_ve_0 stdout ----
+
+thread 'reset_hart_muon_khong_dua_dong_ho_ve_0' (302862608) panicked at sim/vifast-sim/tests/kt152_n1.rs:252:5:
+assertion `left == right` failed
+  left: 0
+ right: 7
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- conformance_cheo_hart_mot_thu_tu stdout ----
+
+thread 'conformance_cheo_hart_mot_thu_tu' (302862606) panicked at sim/vifast-sim/tests/kt152_n1.rs:288:9:
+assertion `left == right` failed: hai hart đọc khác nhau tại bước 0
+  left: 1
+ right: 0
+
+---- don_dieu_sau_migrate_hai_hart stdout ----
+
+thread 'don_dieu_sau_migrate_hai_hart' (302862607) panicked at sim/vifast-sim/tests/kt152_n1.rs:176:5:
+đồng hồ wall giảm sau migrate: trước=5 sau=1 (hart 1 nguồn=1)
+
+
+failures:
+    conformance_cheo_hart_mot_thu_tu
+    don_dieu_sau_migrate_hai_hart
+    reset_hart_muon_khong_dua_dong_ho_ve_0
+
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p vifast-sim --test kt152_n1`
+[exit=101]
