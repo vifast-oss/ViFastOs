@@ -1,0 +1,19 @@
+# kt703 seed: disk=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt703-disk.QeVCYK path=/big.bin size=307200 sha256=c31aea2f0d5c297f39b48558bf6f7ed3ad965a34aafcf07596f3abe625504ec2
+ok 1 - host: ảnh đĩa đúng 4 MiB (4194304 B)
+ok 2 - host: stat /big.bin size=307200 (300 KiB qua FS, không tin host)
+ok 3 - host: get /big.bin khớp **từng byte** với payload host
+ok 4 - host: sha256 tệp lấy từ đĩa khớp payload
+ok 5 - host: fsck sạch trên đĩa chứa tệp double-indirect
+ok 6 - truncate: /big.bin còn 20 block (10240 B)
+ok 7 - truncate: fsck sạch sau khi cắt về vùng single
+ok 8 - truncate: 20 block còn lại khớp **từng byte** đầu payload
+ok 9 - truncate: /big.bin còn 2 block (1024 B)
+ok 10 - truncate: fsck sạch sau khi cắt về vùng direct
+ok 11 - rewrite: ảnh đĩa đúng 4 MiB (4194304 B)
+ok 12 - rewrite: stat /big.bin size=307200 (300 KiB qua FS, không tin host)
+ok 13 - rewrite: get /big.bin khớp **từng byte** với payload host
+ok 14 - rewrite: sha256 tệp lấy từ đĩa khớp payload
+ok 15 - rewrite: fsck sạch trên đĩa chứa tệp double-indirect
+ok 16 - truncate: ghi lại 300 KiB sau khi cắt đọc đúng từng byte
+# kt703 tool: disk=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt703-disk.QeVCYK payload_bytes=307200 checks=16 fails=0
+# kt703 tool: cấu trúc inode thô (double!=0, L2!=0) = lib/vifast-fs/tests/kt703_double_indirect.rs

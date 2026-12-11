@@ -1,0 +1,114 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.04s
+     Running unittests src/lib.rs (target/debug/build/vifast-fs/b6b23ef680b8305b/out/vifast_fs-b6b23ef680b8305b)
+
+running 61 tests
+test tests::part1::cached_device_hits_and_write_through ... ok
+test tests::part1::cached_device_evicts_round_robin ... ok
+test tests::part1::cached_device_write_backs_file_data_only ... ok
+test tests::part1::other_uid_is_read_only_and_cannot_unlink ... ok
+test tests::part1::fsck_detects_corrupt_bitmap_and_dangling_dir_entry ... ok
+test tests::part1::failed_create_rolls_back_the_allocated_inode ... ok
+test tests::part1::cached_device_wraps_filesystem ... ok
+test tests::part1::readdir_must_not_skip_a_later_entry_when_an_earlier_one_is_removed ... ok
+test tests::part1::read_with_a_forged_size_returns_corrupt_instead_of_panicking ... ok
+test tests::part1::rename_moves_entry_and_rejects_missing_or_duplicate ... ok
+test tests::part1::rename_rejects_directory_cycles_and_dotdot ... ok
+test tests::part1::no_space_is_reported_and_old_data_survives ... ok
+test tests::part1::truncate_shrinks_and_grows_with_zero_fill ... ok
+test tests::part1::usage_tracks_allocation_and_unlink ... ok
+test tests::part1::basic_namespace_and_data ... ok
+test tests::part1::writing_past_eof_leaves_a_readable_zero_filled_hole ... ok
+test tests::part1::vf03_image_still_mounts_with_legacy_geometry ... ok
+test tests::part2::corrupt_dir_entry_keeps_readdir_indices_aligned ... ok
+test tests::part2::corrupt_dir_entry_length_does_not_panic ... ok
+test tests::part1::journal_replay_and_torn_commit ... ok
+test tests::part2::corrupt_dir_size_beyond_block_slots_does_not_panic ... ok
+test tests::part2::crc32_table_matches_bitwise_oracle ... ok
+test tests::part1::vf02_image_survives_fsck_truncate_and_unlink ... ok
+test tests::part2::exec_reads_elf_from_fs_and_parses ... ok
+test tests::part2::format_rejects_device_without_data_blocks ... ok
+test tests::part2::crash_near_full_small_image_keeps_all_or_nothing ... ok
+test tests::part2::hard_link_keeps_data_until_last_name_is_removed ... ok
+test tests::part2::hard_link_rejects_missing_existing_and_directory_targets ... ok
+test tests::part2::issue8_batch_two_chunks_same_block ... ok
+test tests::part2::fsck_accepts_sparse_files_with_indirect_holes ... ok
+test tests::part2::journal_txn_limit_coalesces_and_rejects_overflow ... ok
+test tests::part2::legacy_migration ... ok
+test tests::part2::mount_rejects_device_smaller_than_superblock_needs ... ok
+test tests::part2::names_with_nul_bytes_are_rejected ... ok
+test tests::part2::root_is_empty_reports_user_entries_only ... ok
+test tests::part2::one_block_directory_reaches_full_then_reuses_slot ... ok
+test tests::part2::failed_rename_rolls_back_the_removal ... ok
+test tests::part2::small_disk_enospc_then_free_and_reuse ... ok
+test tests::part2::symlink_follows_final_and_intermediate_components ... ok
+test tests::part2::failed_symlink_rolls_back_inode_and_block ... ok
+test tests::part2::symlink_rejects_empty_target_and_existing_name ... ok
+test tests::part2::writes_land_in_the_right_block_at_both_edges ... ok
+test tests::part2::truncate_from_block_aligned_size_zeroes_the_partial_tail ... ok
+test tests::part2::truncate_on_a_directory_is_rejected ... ok
+test tests::part3::double_indirect_hai_cap_that_su_duoc_dung ... ok
+test tests::part3::fsck_repair_bon_loai_hong_va_lan_hai_sach ... ok
+test tests::part3::journal_dao_thu_tu_commit_record_phai_con_than_log_nho_flush ... ok
+test tests::part3::journal_tu_choi_commit_hong_crc_khong_ap_dung ... ok
+test tests::part3::rename_de_tu_choi_sai_loai_va_thu_muc_khong_rong ... ok
+test tests::part3::rename_de_ghi_de_file_va_giai_phong_inode_dich ... ok
+test tests::part3::truncate_giai_phong_double_indirect_hai_cap ... ok
+test tests::part3::truncate_ve_0_giai_phong_moi_block_va_bitmap ... ok
+test tests::part2::crash_during_first_indirect_block_allocation_keeps_fsck_clean ... ok
+test tests::part2::large_file_uses_single_indirect_and_frees_it_on_truncate ... ok
+test tests::part2::errors_and_limits ... ok
+test tests::part2::crash_every_write_keeps_fs_consistent ... ok
+test tests::part3::crash_7_pha_nhat_quan_va_khong_mat_du_lieu_da_commit ... ok
+test tests::part2::double_indirect_grows_beyond_single_indirect ... ok
+test tests::part1::mount_accepts_a_device_larger_than_the_formatted_area ... ok
+test tests::part2::crash_every_write_for_mutations ... ok
+test tests::part2::random_2000_operations_with_checks ... ok
+
+test result: ok. 61 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.42s
+
+     Running tests/kt343_commands_host.rs (target/debug/build/vifast-fs/165e7aec4dc8ffc4/out/kt343_commands_host-165e7aec4dc8ffc4)
+
+running 2 tests
+test kt343_rename_replaces_but_link_refuses_existing ... ok
+test kt343_mkdir_rm_mv_ln_fsck_contract ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/kt345b_statfs_host.rs (target/debug/build/vifast-fs/723474351d046b50/out/kt345b_statfs_host-723474351d046b50)
+
+running 1 test
+test kt345b_statfs_la_vung_du_lieu_va_seed_sau_bang_6_66 ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/kt703_double_indirect.rs (target/debug/build/vifast-fs/2419dfc752f3c74a/out/kt703_double_indirect-2419dfc752f3c74a)
+
+running 1 test
+test double_indirect_300kib_tren_dia_4mib ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.63s
+
+     Running tests/kt75_persist_host.rs (target/debug/build/vifast-fs/6020acc3d552afef/out/kt75_persist_host-6020acc3d552afef)
+
+running 3 tests
+test doi_mot_byte_tren_dia_thi_doc_lai_phai_lech ... ok
+test flush_la_dieu_kien_ben ... ok
+test bay_pha_song_qua_reboot_host ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/t26_read_your_own_write.rs (target/debug/build/vifast-fs/29881eb17dc9fde1/out/t26_read_your_own_write-29881eb17dc9fde1)
+
+running 3 tests
+test harness_catches_silent_write_loss ... ok
+test ryow_1000_seeds ... ok
+test ryow_across_remount_1000_seeds ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.26s
+
+   Doc-tests vifast_fs
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
