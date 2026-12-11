@@ -1870,14 +1870,22 @@ boot_keys() {
     rm -f "$sock" 2>/dev/null
     qg_tmp "$sock"
     QG_KEYS_ERR=""
-    qg_start "$out" "$TIMEOUT_DS" "$QEMU" "${QEMU_ARGS[@]}" \
-        -monitor "unix:$sock,server=on,wait=off" || return 125
-    pid="$QG_LAST_PID"
-    waited="${QG_START_SPENT:-0}"
-    # Helper nối monitor **ngay** — trước khi khách in ready — rồi poll log và gửi.
+    # **`KT-699`** — helper nối monitor phải chạy **trước** khi QEMU được khởi động.
+    # Đo được (2026-12-11): nếu khởi động helper SAU `qg_start` (đo pgid mất tới ~1 s), QEMU
+    # aarch64 boot xong và xoá socket monitor trước khi helper kịp `connect` ⇒ `connect-2`
+    # (ENOENT) ⇒ probe bị từ chối `rc=126` dù log boot đầy đủ. Helper có retry 2 s nên khởi
+    # động trước là an toàn: nó chỉ `connect` khi QEMU tạo socket, rồi mới poll `# input: ready`.
+    # Không đổi ngưỡng nào (2 s connect + 5 s ready + timeout qg giữ nguyên); chỉ đổi **thứ tự**.
     "$PYTHON" "$KEY_HELPER" "$sock" "$out" "$((READY_DS * 50))" "$KBD_LOG" "$i" \
         >"$RUNDIR/kbd-$i.txt" 2>&1 &
     kpid=$!
+    qg_start "$out" "$TIMEOUT_DS" "$QEMU" "${QEMU_ARGS[@]}" \
+        -monitor "unix:$sock,server=on,wait=off" || {
+        kill "$kpid" 2>/dev/null
+        return 125
+    }
+    pid="$QG_LAST_PID"
+    waited="${QG_START_SPENT:-0}"
     t0=$SECONDS
     tmax=$(((TIMEOUT_DS / 10) * 2 + 5))
     # Chờ **kết quả đã ghi** (không dựa `kill -0`: tiến trình con đã thoát vẫn là zombie ⇒
