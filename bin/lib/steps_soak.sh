@@ -16,7 +16,8 @@
 #   virtio-blk      soak **đĩa thật**: riscv64 `--features product-shell,product-fs --disk`
 #                   (1.000 boot, mỗi boot gắn `virtio-blk-pci` + đòi `# fs: medium=virtio-blk`
 #                   — marker do `fs_qemu` in sau mount; `KT-714`, trước đây đòi marker chết
-#                   `# product fs: medium=`).
+#                   `# product fs: medium=`; `KT-716` seed bốn MiB dựng **một lần**, mỗi boot
+#                   một bản sao, log `disk_seed_sha256=… unchanged=1`).
 #   all             cả 5 bước trên (gộp 2 profile đầu + đĩa thật) — chỉ khi nêu **tường minh**.
 #
 # Mọi ngưỡng N giữ nguyên: riscv64/aarch64 **1.000**, x86_64 (**cả** `-cpu max`) **600** × 3 luồng

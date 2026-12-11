@@ -1,0 +1,8 @@
+seed-check (KT-716) — chay chinh ham soak_disk_seed_check cua soak.sh tren seed that va ban sao bi ghi 1 byte
+truoc: sha=47dada6225d9ab777d97213cb05adb4fab782556537c51dc25f086bf4e2061b3
+# disk_seed_sha256=47dada6225d9ab777d97213cb05adb4fab782556537c51dc25f086bf4e2061b3 unchanged=1
+rc=0
+# disk_seed_sha256=47dada6225d9ab777d97213cb05adb4fab782556537c51dc25f086bf4e2061b3 unchanged=0 after=cf58b6043a2bcc0bd465194b5ad7d85edfa3f9da61f969ad7411e4bae9b6986f
+# soak: SEED-DIRTY seed=/tmp/kt716-seed-dirty.img before=47dada6225d9ab777d97213cb05adb4fab782556537c51dc25f086bf4e2061b3 after=cf58b6043a2bcc0bd465194b5ad7d85edfa3f9da61f969ad7411e4bae9b6986f — phép đo KHÔNG hợp lệ (KT-716)
+rc=1
+that: sau 20 boot seed van sha=47dada6225d9ab777d97213cb05adb4fab782556537c51dc25f086bf4e2061b3 (run.log: disk_seed_sha256=47dada6225d9ab777d97213cb05adb4fab782556537c51dc25f086bf4e2061b3 unchanged=1)

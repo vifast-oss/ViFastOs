@@ -1,0 +1,5 @@
+# qemu_guard: pid=35014 date_utc=2026-12-11T17:20:04Z
+# infra before: qemu_total=0 qemu_ppid1=0 qemu_own=0 qemu_foreign=0 qemu_foreign_allow=0 qemu_foreign_allowed=0 loadavg_1m=1.45 loadavg_5m=1.81 loadavg_15m=2.83 ncpu=12 boot_done=0 verdict=OK
+# boot_start seq=1 pid=35788 pgid=35788 isolated=1 timeout_ds=200 log=/private/tmp/vifast-wt/1/agent/JOURNAL/kt716-soak-seed/boots/kt86-rev-gate.log
+# boot_end seq=1 pid=35788 pgid=35788 isolated=1 rc=124 ext_sig=0 killer=none secs=17.1 log=/private/tmp/vifast-wt/1/agent/JOURNAL/kt716-soak-seed/boots/kt86-rev-gate.log
+# infra after: qemu_total=0 qemu_ppid1=0 qemu_own=0 qemu_foreign=0 qemu_foreign_allow=0 qemu_foreign_allowed=0 loadavg_1m=1.85 loadavg_5m=1.86 loadavg_15m=2.75 ncpu=12 boot_done=1 verdict=OK
