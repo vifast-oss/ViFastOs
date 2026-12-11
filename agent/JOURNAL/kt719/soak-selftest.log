@@ -1,0 +1,18 @@
+# soak.sh --selftest: log giả trong /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt719-soak-selftest.ewAEu4 (0 QEMU, 0 build)
+  ok   1 dương: log đủ dòng + chế độ đĩa thật
+  ok   2 dương: không đĩa ⇒ không đòi dòng FS
+  ok   3 dương: boot không đĩa (KT-342a) vẫn hợp lệ
+  ok   4 âm: thiếu dòng FS (đĩa thật)
+  ok   5 âm: marker cũ đã chết không được nhận
+  ok   6 âm: medium khác (nvme) không thay virtio-blk
+  ok   7 âm: dòng FS thụt đầu dòng (neo ^)
+  ok   8 âm: thiếu '# build:'
+  ok   9 âm: hai dòng '# build:'
+  ok   10 âm: '# build:' dirty=1
+  ok   11 âm: PANIC thụt đầu dòng
+  ok   12 âm: thiếu FS + PANIC (đủ hai lý do, đúng thứ tự)
+  ok   13 âm: PANIC vẫn bị bắt khi không đĩa
+  ok   14 dương: seed không đổi
+  ok   15 âm: seed đổi sau phép đo
+  ok   16 dương: mỗi boot một bản sao; sửa bản sao không đổi seed
+soak.sh --selftest: PASS (16/16)

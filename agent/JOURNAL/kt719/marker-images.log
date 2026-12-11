@@ -1,0 +1,18 @@
+# KT-719 — marker tren anh that + log that (khong QEMU) 2026-12-11T22:42:56Z
+# phep kiem trong preflight_image() cua test/boot/shell-edge.sh:
+#   LC_ALL=C grep -a -q -m1 'medium=virtio-blk sectors=' "$IMAGE"
+image=/Users/mps/dvchd/ViFastOs/target-task/slot-2/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64
+image_sha256=2c7869e62b51cc7e733e9965a25dae410074b618f81eeed3661fe54590701ab9
+image_bytes=749896
+grep 'CU' '# product fs: medium=' -> rc=1
+grep 'MOI' 'medium=virtio-blk sectors=' -> rc=0
+grep '# fs: medium=' (nguyen dong log) -> rc=1
+image=/Users/mps/dvchd/ViFastOs/target-task/slot-4/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64
+image_sha256=d1f9aa2fd6cd10b45a1da3b034b5e6521d1f16521c3548ae77dde085ac8596fe
+image_bytes=294240
+grep 'CU' '# product fs: medium=' -> rc=1
+grep 'MOI' 'medium=virtio-blk sectors=' -> rc=1
+grep '# fs: medium=' (nguyen dong log) -> rc=1
+# log that — dong FS do fs_qemu in sau mount (KT-341f/kt343, KT-718):
+144:# fs: medium=virtio-blk sectors=8192 formatted=1 used=53 total=8162
+85:# fs: medium=virtio-blk sectors=8192 formatted=1 used=607 total=8162

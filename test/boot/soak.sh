@@ -39,6 +39,9 @@
 #                                                    # **KT-716**: seed `mkfs` + sáu block dựng
 #                                                    # **một lần**, mỗi boot một bản sao; log
 #                                                    # `disk_seed_sha256=… unchanged=1`
+#   bash test/boot/soak.sh --selftest             # **KT-719** tự kiểm **thuần** logic marker/đĩa
+#                                                    # trên log giả trong thư mục tạm: 0 QEMU,
+#                                                    # 0 build (16 ca, `SELFTEST_CASES_EXPECTED`)
 #   bash test/boot/soak.sh --help
 #
 # Biến môi trường: `SOAK_LOGDIR`/`KT_LOGDIR` (mặc định `$V2_RUN_TMP` hoặc `$TMPDIR/k3-soak.<pid>`),
@@ -103,6 +106,9 @@ SEED_DISK=""
 SEED_SHA=""
 SOAK_BOOT_DISK=""
 SOAK_BOOT_DISK_ARGS=()
+# **KT-719** (nợ KT-714 mục 3) — số ca của `--selftest`, chốt **fail-closed**: thêm/bớt ca mà
+# không cập nhật hằng số này ⇒ tự kiểm ĐỎ (không để ca mục âm thầm như `build-rev.sh` trước KT-134).
+SELFTEST_CASES_EXPECTED=16
 
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
@@ -198,6 +204,174 @@ soak_disk_seed_check() {
     return 1
 }
 
+# **KT-719** (nợ KT-714 mục 3) — phán quyết **thuần** trên log của một boot: **một** nguồn cho
+# `boot_one_shell` và `--selftest` (không chép logic hai lần ⇒ ca tự kiểm kiểm đúng thứ soak
+# dùng). Trả chuỗi lý do, mỗi lý do **bắt đầu bằng khoảng trắng** để ghép vào `why` mà giữ nguyên
+# định dạng cũ (`fail <i> build-line=0/1,no-virtio-blk-fs,panic=1`); chuỗi rỗng = xanh.
+soak_log_why() { # <log> <disk_mode 0|1>
+    local log="$1" disk="$2" why="" n
+    # danh tính ảnh: đúng **một** dòng `# build:` dạng mới (KT-143: có `algo=`, `dirty=0`).
+    n="$(grep -cE '^# build: algo=[0-9A-Za-z._-]+ inputs=[0-9a-f]+ dirty=0$' "$log" 2>/dev/null || true)"
+    [ "${n:-0}" -eq 1 ] || why="$why build-line=${n:-0}/1"
+    # **KT-347b/KT-714** — chỉ chế độ đĩa thật mới đòi FS mount: marker **hiện hành** do `fs_qemu`
+    # in **sau** `Fs::initialize()` thành công: `# fs: medium=virtio-blk sectors=…`.
+    if [ "$disk" -eq 1 ]; then
+        grep -qE '^# fs: medium=virtio-blk ' "$log" 2>/dev/null || why="$why no-virtio-blk-fs"
+    fi
+    # không PANIC nào (fail-closed, tính cả dòng thụt đầu dòng).
+    n="$(grep -cE '^[[:space:]]*PANIC' "$log" 2>/dev/null || true)"
+    [ "${n:-0}" -eq 0 ] || why="$why panic=${n:-0}"
+    printf '%s' "$why"
+}
+
+# ------------------------------------------------------------------ --selftest (KT-719)
+# Nợ KT-714 mục 3 — tự kiểm **thuần** logic marker/đĩa trên **log giả** trong `mktemp -d`:
+# **0 QEMU, 0 build, 0 tệp trong cây**. Ca dương phải XANH; mọi ca âm phải ĐỎ **đúng chuỗi lý do**
+# (harness không bắt được ⇒ FAIL) — nhờ vậy tự kiểm chứng minh phép kiểm **có răng**, không phải
+# luôn xanh. Chạy **trước** `qemu_guard`/khoá máy đo/kiểm cargo-QEMU nên máy không toolchain vẫn
+# tự kiểm được. Số ca chốt bởi `SELFTEST_CASES_EXPECTED` (fail-closed).
+selftest() {
+    local root ca=0 fails=0 f out rc copy_ok seed_ok
+    local save_disk_mode="${DISK_MODE:-0}" save_seed="$SEED_DISK" save_sha="$SEED_SHA"
+    local save_rundir="${RUNDIR:-}"
+    root="$(mktemp -d "${TMPDIR:-/tmp}/kt719-soak-selftest.XXXXXX" 2>/dev/null)" || {
+        echo "soak.sh --selftest: FAIL (không tạo được thư mục tạm)" >&2
+        return 1
+    }
+    kiem() { # kiem <nhãn> <thực> <mong>
+        ca=$((ca + 1))
+        if [ "$2" = "$3" ]; then
+            echo "  ok   $1"
+        else
+            echo "  FAIL $1: nhận '$2', mong '$3'" >&2
+            fails=$((fails + 1))
+        fi
+    }
+    log_good() { # <tệp> — log boot đủ dòng, dạng thật (KT-714/kt718)
+        {
+            printf '# build: algo=kt134-v6 inputs=b749dd93095618b1 dirty=0\n'
+            printf '# fs: probe block1_magic=56463034 formatted=1\n'
+            printf '# fs: mount begin\n'
+            printf '# fs: medium=virtio-blk sectors=8192 formatted=1 used=6 total=8162\n'
+            printf '# product halt:\n'
+        } >"$1"
+    }
+    echo "# soak.sh --selftest: log giả trong $root (0 QEMU, 0 build)"
+
+    # ---- ca dương: log đủ dòng phải XANH (và chế độ không đĩa không được đòi dòng FS).
+    f="$root/c1.log"
+    log_good "$f"
+    kiem "1 dương: log đủ dòng + chế độ đĩa thật" "$(soak_log_why "$f" 1)" ""
+    kiem "2 dương: không đĩa ⇒ không đòi dòng FS" "$(soak_log_why "$f" 0)" ""
+    f="$root/c3.log"
+    {
+        printf '# build: algo=kt134-v6 inputs=b749dd93095618b1 dirty=0\n'
+        printf '# product fs: no device (chay tiep khong FS)\n'
+    } >"$f"
+    kiem "3 dương: boot không đĩa (KT-342a) vẫn hợp lệ" "$(soak_log_why "$f" 0)" ""
+
+    # ---- ca âm: thiếu/lệch marker FS.
+    f="$root/c4.log"
+    log_good "$f"
+    grep -v '# fs: medium=' "$f" >"$f.2" && mv "$f.2" "$f"
+    kiem "4 âm: thiếu dòng FS (đĩa thật)" "$(soak_log_why "$f" 1)" " no-virtio-blk-fs"
+    f="$root/c5.log"
+    {
+        printf '# build: algo=kt134-v6 inputs=b749dd93095618b1 dirty=0\n'
+        printf '# product fs: medium=virtio-blk sectors=8192\n'
+    } >"$f"
+    kiem "5 âm: marker cũ đã chết không được nhận" "$(soak_log_why "$f" 1)" " no-virtio-blk-fs"
+    f="$root/c6.log"
+    {
+        printf '# build: algo=kt134-v6 inputs=b749dd93095618b1 dirty=0\n'
+        printf '# fs: mount ok medium=nvme sectors=8192 formatted=1 used=6 total=8162\n'
+    } >"$f"
+    kiem "6 âm: medium khác (nvme) không thay virtio-blk" "$(soak_log_why "$f" 1)" " no-virtio-blk-fs"
+    f="$root/c7.log"
+    {
+        printf '# build: algo=kt134-v6 inputs=b749dd93095618b1 dirty=0\n'
+        printf '  # fs: medium=virtio-blk sectors=8192 formatted=1 used=6 total=8162\n'
+    } >"$f"
+    kiem "7 âm: dòng FS thụt đầu dòng (neo ^)" "$(soak_log_why "$f" 1)" " no-virtio-blk-fs"
+
+    # ---- ca âm: dòng danh tính build (KT-143) + PANIC.
+    f="$root/c8.log"
+    printf '# fs: medium=virtio-blk sectors=8192 formatted=1 used=6 total=8162\n' >"$f"
+    kiem "8 âm: thiếu '# build:'" "$(soak_log_why "$f" 1)" " build-line=0/1"
+    f="$root/c9.log"
+    log_good "$f"
+    printf '# build: algo=kt134-v6 inputs=b749dd93095618b1 dirty=0\n' >>"$f"
+    kiem "9 âm: hai dòng '# build:'" "$(soak_log_why "$f" 1)" " build-line=2/1"
+    f="$root/c10.log"
+    {
+        printf '# build: algo=kt134-v6 inputs=b749dd93095618b1 dirty=1\n'
+        printf '# fs: medium=virtio-blk sectors=8192 formatted=1 used=6 total=8162\n'
+    } >"$f"
+    kiem "10 âm: '# build:' dirty=1" "$(soak_log_why "$f" 1)" " build-line=0/1"
+    f="$root/c11.log"
+    log_good "$f"
+    printf '    PANIC kernel: hong\n' >>"$f"
+    kiem "11 âm: PANIC thụt đầu dòng" "$(soak_log_why "$f" 1)" " panic=1"
+    f="$root/c12.log"
+    {
+        printf '# build: algo=kt134-v6 inputs=b749dd93095618b1 dirty=0\n'
+        printf 'PANIC kernel: hong\n'
+    } >"$f"
+    kiem "12 âm: thiếu FS + PANIC (đủ hai lý do, đúng thứ tự)" "$(soak_log_why "$f" 1)" \
+        " no-virtio-blk-fs panic=1"
+    kiem "13 âm: PANIC vẫn bị bắt khi không đĩa" "$(soak_log_why "$f" 0)" " panic=1"
+
+    # ---- ca đĩa/seed (KT-716): seed không đổi ⇒ xanh; seed đổi ⇒ đỏ; bản sao boot không đụng seed.
+    mkdir -p "$root/run"
+    printf 'seed-bytes\n' >"$root/seed.img"
+    SEED_DISK="$root/seed.img"
+    SEED_SHA="$(sha256_file "$SEED_DISK")"
+    DISK_MODE=1
+    out="$(soak_disk_seed_check 2>/dev/null)"
+    rc=$?
+    kiem "14 dương: seed không đổi" "$rc:$(printf '%s' "$out" | grep -c 'unchanged=1')" "0:1"
+    printf 'x' >>"$SEED_DISK"
+    out="$(soak_disk_seed_check 2>/dev/null)"
+    rc=$?
+    kiem "15 âm: seed đổi sau phép đo" "$rc:$(printf '%s' "$out" | grep -c 'unchanged=0')" "1:1"
+    printf 'seed-bytes\n' >"$SEED_DISK"
+    SEED_SHA="$(sha256_file "$SEED_DISK")"
+    RUNDIR="$root/run"
+    copy_ok=0
+    if soak_boot_disk_make 7 >/dev/null 2>&1 && [ -n "$SOAK_BOOT_DISK" ] &&
+        cmp -s "$SEED_DISK" "$SOAK_BOOT_DISK"; then
+        copy_ok=1
+    fi
+    seed_ok=0
+    if [ -n "$SOAK_BOOT_DISK" ] && [ -f "$SOAK_BOOT_DISK" ]; then
+        printf 'x' >>"$SOAK_BOOT_DISK"
+        [ "$(sha256_file "$SEED_DISK")" = "$SEED_SHA" ] && seed_ok=1
+    fi
+    kiem "16 dương: mỗi boot một bản sao; sửa bản sao không đổi seed" "$copy_ok$seed_ok" "11"
+
+    DISK_MODE="$save_disk_mode"
+    SEED_DISK="$save_seed"
+    SEED_SHA="$save_sha"
+    RUNDIR="$save_rundir"
+    rm -rf "$root" 2>/dev/null
+    if [ "$ca" -ne "$SELFTEST_CASES_EXPECTED" ]; then
+        echo "soak.sh --selftest: FAIL — chạy $ca ca, kỳ vọng $SELFTEST_CASES_EXPECTED (fail-closed; cập nhật SELFTEST_CASES_EXPECTED nếu thêm/bớt ca có chủ ý)" >&2
+        return 1
+    fi
+    if [ "$fails" -eq 0 ]; then
+        echo "soak.sh --selftest: PASS ($ca/$ca)"
+        return 0
+    fi
+    echo "soak.sh --selftest: FAIL ($fails/$ca)" >&2
+    return 1
+}
+
+# **KT-719** — cờ tự kiểm phải chạy được **trước** mọi thứ cần cargo/QEMU/khoá máy đo.
+if [ "${1:-}" = "--selftest" ]; then
+    selftest
+    exit $?
+fi
+
 # KT-78 (OD-K6-6): boot đi qua `qemu_guard.sh` — process group riêng, timeout kill **cả group**,
 # trap dọn sạch, watchdog dọn khi cha chết (kể cả SIGKILL). Soak 3 luồng = 3 subshell cùng script:
 # mỗi luồng giữ danh sách PGID của mình; registry trên đĩa dùng chung để watchdog dọn **tất cả**.
@@ -209,8 +383,8 @@ qg_init || die "qemu_guard: không khởi tạo được (thiếu perl?) — OD-
 INFRA_INVALID=0
 
 usage() {
-    sed -n 's/^# \{0,1\}//; 2,48p' "${BASH_SOURCE[0]}" 2>/dev/null | sed -n '1,60p'
-    echo "soak.sh: dùng: soak.sh [NBOOT] [LANES] | soak.sh --smoke N [LANES] | soak.sh --check-image <ảnh.bin> | soak.sh --help"
+    sed -n 's/^# \{0,1\}//; 2,52p' "${BASH_SOURCE[0]}" 2>/dev/null | sed -n '1,60p'
+    echo "soak.sh: dùng: soak.sh [NBOOT] [LANES] | soak.sh --smoke N [LANES] | soak.sh --check-image <ảnh.bin> | soak.sh --selftest | soak.sh --help"
 }
 
 # ------------------------------------------------------------------ đối số
@@ -603,7 +777,7 @@ soak_wait_re() { # $1 ERE, $2 max polls, $3 poll secs, $4 pid, $5 log
 }
 
 boot_one_shell() {
-    local i="$1" out="$RUNDIR/boot-$i.log" fifo="$RUNDIR/fifo-$i" pid="" why="" n="" disk=""
+    local i="$1" out="$RUNDIR/boot-$i.log" fifo="$RUNDIR/fifo-$i" pid="" why="" disk=""
     # **KT-716** — mỗi boot đo một **bản sao** seed (QEMU không mở seed); không đĩa ⇒ no-op.
     if ! soak_boot_disk_make "$i"; then
         printf 'fail %s infra seed-copy\n' "$i" >>"$RESULTS"
@@ -662,22 +836,10 @@ boot_one_shell() {
     rm -f "$fifo" 2>/dev/null || true
     [ -n "$disk" ] && rm -f "$disk" 2>/dev/null
 
-    # (4) danh tính ảnh: dòng `# build:` do kernel in phải khớp ảnh đang chạy.
-    # KT-143: dòng danh tính nay có `algo=` — đòi **đúng** dạng mới, không nhận dạng cũ, vì soak
-    # chỉ đo ảnh vừa build từ cây hiện tại.
-    n="$(grep -cE '^# build: algo=[0-9A-Za-z._-]+ inputs=[0-9a-f]+ dirty=0$' "$out" || true)"
-    [ "${n:-0}" -eq 1 ] || why="$why build-line=${n:-0}/1"
-    # **KT-347b** — soak đĩa thật: mỗi boot phải mở được FS trên `virtio-blk` (không chỉ "có -drive").
-    # **KT-714** — marker **hiện hành**: sau cutover FS U-mode, kernel **không** còn in
-    # `# product fs: medium=` (chỉ `arena`/`u-mode rig`/`no device`); dòng chứng minh mount thật do
-    # `fs_qemu` in **sau khi `Fs::initialize()` thành công**: `# fs: medium=virtio-blk sectors=…`.
-    # Marker cũ đã **chết** ⇒ mọi boot đĩa thật đỏ oan. Đây đúng marker `t26.sh` dùng từ KT-705.
-    if [ "$DISK_MODE" -eq 1 ]; then
-        grep -qE '^# fs: medium=virtio-blk ' "$out" || why="$why no-virtio-blk-fs"
-    fi
-    # (5) không PANIC (fail-closed, tính cả dòng thụt đầu dòng).
-    n="$(grep -cE '^[[:space:]]*PANIC' "$out" || true)"
-    [ "${n:-0}" -eq 0 ] || why="$why panic=${n:-0}"
+    # (4)(5) danh tính ảnh (`# build:` dạng mới, KT-143) + FS đĩa thật (marker hiện hành
+    # `# fs: medium=virtio-blk `, KT-347b/KT-714) + không PANIC. Phán quyết nằm ở **một** chỗ
+    # (`soak_log_why`) để `--selftest` kiểm **đúng** logic soak dùng, không chép bản thứ hai.
+    why="$why$(soak_log_why "$out" "$DISK_MODE")"
 
     if [ -n "$why" ]; then
         printf 'fail %s %s\n' "$i" "$(printf '%s' "$why" | tr ' ' ',')" >>"$RESULTS"

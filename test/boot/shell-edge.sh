@@ -2638,9 +2638,16 @@ preflight_image() {
         die "ảnh thiếu bản vá KT-104 ('# shell: thieu duong dan') — dùng ảnh đã ghim mới"
     LC_ALL=C grep -a -q -m1 '# shell: dong qua dai' "$IMAGE" 2>/dev/null ||
         die "ảnh thiếu bản vá KT-103 ('# shell: dong qua dai') — dùng ảnh đã ghim mới"
-    # Các ca 5..7 cần dịch vụ FS của kernel.
-    LC_ALL=C grep -a -q -m1 '# product fs: medium=' "$IMAGE" 2>/dev/null ||
-        die "ảnh không có FS ('# product fs: medium=') — ca cat/write không chạy được"
+    # Các ca 5..7 cần dịch vụ FS.
+    # **KT-719** (nợ KT-714 mục 2) — marker **hiện hành**. Sau cutover FS U-mode (`KT-422c`)
+    # kernel **không** còn in `# product fs: medium=` (marker cũ đã chết); dòng chứng minh FS
+    # mount thật do `fs_qemu` in là `# fs: medium=virtio-blk sectors=…`
+    # (`user/programs/fs_qemu.rs:1506`). Ở **mức ảnh**, chuỗi liền mạch duy nhất trong `.rodata`
+    # là `medium=virtio-blk sectors=`: `ev_line!` in `# fs: ` bằng một `write!` **riêng**
+    # (`user/programs/fs_qemu.rs:462`) nên `# fs: medium=` **không** bao giờ nằm trong ELF —
+    # đòi nguyên dòng log sẽ tự chặn ảnh đúng. Ảnh không có FS (không `product-fs`) ⇒ không khớp.
+    LC_ALL=C grep -a -q -m1 'medium=virtio-blk sectors=' "$IMAGE" 2>/dev/null ||
+        die "ảnh không có FS ('medium=virtio-blk sectors=' của fs_qemu) — ca cat/write không chạy được"
     return 0
 }
 
