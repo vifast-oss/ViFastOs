@@ -1,6 +1,6 @@
-ok 1 - ảnh: 166f86aacd489f34fb9c98e03edc707ee8fb62c9f1d837b4a9edd0f22a58c65c (features=product-all)
-ok 2 - đĩa seed: 4 MiB, /big.bin size=307200 sha256=
-ok 3 - boot: shell U-mode lên trên đĩa seed (QEMU pid=10710)
+ok 1 - ảnh: b1e5c25220d44c0c4c2af57b9d1cac73e2488a9ffd2af0efa20fd9802f439b57 (features=product-all)
+ok 2 - đĩa seed: 4 MiB, /big.bin size=307200 sha256=c31aea2f0d5c297f39b48558bf6f7ed3ad965a34aafcf07596f3abe625504ec2
+ok 3 - boot: shell U-mode lên trên đĩa seed (QEMU pid=16969)
 ok 4 - khách: stat /big.bin ⇒ kind=1 size=307200 (FS U-mode mount tệp double-indirect)
 ok 5 - khách: cat /big.bin ⇒ 300 KiB qua UART, first=KT703C5: (bytes=307200)
 ok 6 - khách: fsck sạch trên đĩa có tệp double-indirect
