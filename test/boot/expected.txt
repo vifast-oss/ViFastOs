@@ -94,6 +94,15 @@ ktest-pager 1 1
 # `backend_reads` giữ 1. Ca âm của runner (`--negative multi`) đột biến `backend_reads=2`
 # hoặc `same_pa=0` trên log dương ⇒ checker phải ĐỎ đúng phép kiểm `multi:`.
 
+# **`KT-713`** (`N3`/`T31`) — cùng ảnh `product-pager`, runner chấm **một** dòng sổ
+# "pager giao đúng một lần" đo ở **đầu nhận** (mỗi `pager.fault(client, va)`):
+#   ^# pager: once faults=3 delivered=3 processed=3 duplicates=0 clients=3 ok=1$
+# `delivered` đếm Call `FaultKind::Vm` lấy ra khỏi `fault_ep` rồi đối chiếu danh tính
+# `(client, va)` của core; `processed` đếm lần pager áp chính sách. Fault `Exit(14)` cũng đi
+# `fault_ep` nhưng chỉ được `drain` (không có VA, không áp chính sách) nên **không** vào sổ.
+# Ca âm 0 QEMU (`--negative once`): sửa `duplicates=1` hoặc `delivered=F+1` trên log dương ⇒
+# checker phải ĐỎ đúng phép kiểm `once:`.
+
 # **KT-66** — ảnh demo thứ tư `vifast-kbin-ktest-proc` (bin riêng, cùng feature `ktest,user`):
 # đúng mười ca cũ **15..24** của `ktest-user`, đánh số lại **1..10** (TAP một ảnh phải liên tục
 # 1..N). Ánh xạ: 15→1 load procsrv/shell/con · 16→2 procsrv recv fault exit · 17→3 shell help/echo

@@ -25,9 +25,14 @@
 #   `--negative panic`: chèn **một** dòng `PANIC:` giả vào bản sao log dương ⇒ checker **phải**
 #   ĐỎ đúng lý do "có PANIC" (chứng minh phép kiểm 0-PANIC **có răng**, không phải grep suông).
 #
+# **`KT-713`** (N3/T31) — runner chấm thêm **một** dòng sổ "pager giao đúng một lần":
+#   ^# pager: once faults=3 delivered=3 processed=3 duplicates=0 clients=3 ok=1$
+# Ca âm `--negative once` (0 QEMU): sửa `duplicates=0`→`1` hoặc `delivered=3`→`4` trên bản sao
+# log dương ⇒ checker **phải** ĐỎ đúng phép kiểm `once:`.
+#
 # Dùng:
 #   bash test/boot/product-fault.sh [--image <ELF>] [--no-build]
-#                                    [--negative panic] [--print-logdir] [--help]
+#                                    [--negative panic|multi|once] [--print-logdir] [--help]
 #
 # Exit: 0 = mọi phép kiểm xanh; 1 = có phép kiểm đỏ; 2 = lỗi môi trường/cấu hình.
 set -u
@@ -47,6 +52,8 @@ IMG_DIR="${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}/$TARGET/release"
 IMAGE="$IMG_DIR/vifast-kbin-riscv64"
 BUILD=1
 NEG=""
+# `KT-713`: chấm lại **một log đã lưu** (0 QEMU) — dùng cho bằng chứng xanh/đỏ đã đo.
+CHECK_ONLY=""
 LOGDIR="${KT472_LOGDIR:-$(v2_env_logdir kt472-product-fault KT472_LOGDIR)}"
 QEMU=""
 SBI=""
@@ -71,13 +78,16 @@ good() {
 usage() {
     cat <<'EOF'
 Dùng: bash test/boot/product-fault.sh [--image <ELF>] [--no-build]
-                                       [--negative panic] [--print-logdir] [--help]
+                                       [--negative panic|multi|once] [--print-logdir] [--help]
 
   --image <ELF>     chấm một ảnh đã build (mặc định target/release/vifast-kbin-riscv64)
   --no-build        không build lại (đòi ảnh có sẵn)
   --negative panic  ca âm 0 QEMU: chèn dòng `PANIC:` vào log dương ⇒ checker phải ĐỎ
   --negative multi  ca âm 0 QEMU: sửa `backend_reads=1`→`2` hoặc `same_pa=1`→`0`
                     trong log dương ⇒ checker phải ĐỎ đúng phép kiểm `multi:`
+  --negative once   ca âm 0 QEMU: sửa `duplicates=0`→`1` hoặc `delivered=3`→`4`
+                    trong log dương ⇒ checker phải ĐỎ đúng phép kiểm `once:`
+  --check-only <log> chấm lại log đã lưu (0 QEMU), in danh sách phép kiểm rồi thoát
   --print-logdir    in thư mục log rồi thoát
 EOF
 }
@@ -97,6 +107,12 @@ while [ $# -gt 0 ]; do
             NEG="${2:-}"
             shift 2
             ;;
+        --check-only)
+            CHECK_ONLY="${2:-}"
+            [ -n "$CHECK_ONLY" ] || die "--check-only cần đường dẫn log"
+            BUILD=0
+            shift 2
+            ;;
         --print-logdir)
             echo "$LOGDIR"
             exit 0
@@ -110,7 +126,7 @@ while [ $# -gt 0 ]; do
             ;;
     esac
 done
-case "$NEG" in '' | panic | multi) ;; *) die "--negative phải là panic hoặc multi" ;; esac
+case "$NEG" in '' | panic | multi | once) ;; *) die "--negative phải là panic, multi hoặc once" ;; esac
 
 mkdir -p "$LOGDIR" || die "không tạo được $LOGDIR"
 
@@ -215,6 +231,13 @@ check_positive() {
     else
         bad "multi: thiếu dòng 'multi … same_pa=1 backend_reads=1 hits=1 ok=1'"
     fi
+    # **`KT-713`** (N3/T31) — sổ "pager giao đúng một lần" ở **đầu nhận**: mỗi
+    # `pager.fault(client, va)` (fault `Vm`) delivery=1, processing=1, không trùng.
+    if has '^# pager: once faults=3 delivered=3 processed=3 duplicates=0 clients=3 ok=1$' "$log"; then
+        good "once: pager giao đúng một lần (delivered=3 processed=3 duplicates=0 clients=3)"
+    else
+        bad "once: thiếu dòng '# pager: once … duplicates=0 … ok=1'"
+    fi
     # (b) crash isolation — đúng một tác vụ bị kết liễu, không PANIC.
     if has '^# pager: kill name=kill pid=[0-9]+ va=0x0 state=Inactive kernel_alive=1$' "$log"; then
         good "kill: tác vụ NULL read bị kết liễu (state=Inactive)"
@@ -289,7 +312,45 @@ negative_multi_selftest() {
     fi
 }
 
+# Ca âm **0 QEMU** cho `KT-713` (N3/T31): `duplicates=1` HOẶC `delivered=F+1` ⇒ checker phải ĐỎ.
+negative_once_selftest() {
+    local src="$1"
+    [ -f "$src" ] || die "ca âm once cần log dương (thiếu $src)"
+    # Chỉ đột biến khi log gốc **đã xanh** dòng once: nếu không, "đỏ vì thiếu dòng" là giả.
+    if ! has '^# pager: once faults=3 delivered=3 processed=3 duplicates=0 clients=3 ok=1$' "$src"; then
+        die "ca âm once: log dương chưa có dòng once … ok=1 (chạy lượt dương trước)"
+    fi
+    local out
+    sed 's/duplicates=0/duplicates=1/' "$src" >"$LOGDIR/neg-once-duplicates.log"
+    out="$(FAILS=0; CHECKS=0; check_positive "$LOGDIR/neg-once-duplicates.log")"
+    if printf '%s\n' "$out" | grep -qE '^not ok [0-9]+ - once:'; then
+        good "âm once duplicates: duplicates=1 ⇒ checker ĐỎ đúng phép kiểm once"
+    else
+        printf '%s\n' "$out" >&2
+        bad "âm once duplicates: sửa 0→1 mà checker KHÔNG đỏ phép kiểm once"
+    fi
+    sed 's/delivered=3/delivered=4/' "$src" >"$LOGDIR/neg-once-delivered.log"
+    out="$(FAILS=0; CHECKS=0; check_positive "$LOGDIR/neg-once-delivered.log")"
+    if printf '%s\n' "$out" | grep -qE '^not ok [0-9]+ - once:'; then
+        good "âm once delivered: delivered=F+1 ⇒ checker ĐỎ đúng phép kiểm once"
+    else
+        printf '%s\n' "$out" >&2
+        bad "âm once delivered: sửa F→F+1 mà checker KHÔNG đỏ phép kiểm once"
+    fi
+}
+
 main() {
+    if [ -n "$CHECK_ONLY" ]; then
+        [ -f "$CHECK_ONLY" ] || die "không thấy log $CHECK_ONLY"
+        local out
+        out="$(FAILS=0; CHECKS=0; check_positive "$CHECK_ONLY")"
+        printf '%s\n' "$out"
+        FAILS="$(printf '%s\n' "$out" | grep -c '^not ok ' || true)"
+        CHECKS="$(printf '%s\n' "$out" | grep -cE '^(ok|not ok) ' || true)"
+        echo "# product-fault: check-only log=$CHECK_ONLY checks=$CHECKS fails=$FAILS"
+        [ "$FAILS" -eq 0 ] || exit 1
+        exit 0
+    fi
     find_tools
     build_image
     if [ "$NEG" = "panic" ]; then
@@ -319,6 +380,19 @@ main() {
         echo "-- product-fault: ca âm multi xong (${CHECKS} phép kiểm)"
         exit 0
     fi
+    if [ "$NEG" = "once" ]; then
+        FAILS=0
+        CHECKS=0
+        if [ ! -f "$LOGDIR/positive.log" ]; then
+            local log
+            log="$(boot_once positive)"
+            check_positive "$log" >"$LOGDIR/positive.check" 2>&1 || true
+        fi
+        negative_once_selftest "$LOGDIR/positive.log" || exit 1
+        [ "$FAILS" -eq 0 ] || exit 1
+        echo "-- product-fault: ca âm once xong (${CHECKS} phép kiểm)"
+        exit 0
+    fi
     local log
     log="$(boot_once positive)"
     local out
@@ -327,8 +401,15 @@ main() {
     # `good`/`bad` chạy trong subshell ⇒ đếm lại từ output (một nguồn, không đếm hai lần).
     FAILS="$(printf '%s\n' "$out" | grep -c '^not ok ' || true)"
     CHECKS="$(printf '%s\n' "$out" | grep -cE '^(ok|not ok) ' || true)"
-    # C6 phải **có răng**: hai đột biến 0 QEMU trên chính log dương.
+    # C6 + N3 phải **có răng**: các đột biến 0 QEMU trên chính log dương.
     negative_multi_selftest "$log"
+    # Khi lượt dương đã ĐỎ (đột biến mã), không đòi "răng" của `once:` trên log đỏ nữa —
+    # luật once đã báo `not ok` ở trên; chạy tiếp sẽ `die` sai mã thoát (2 thay vì 1).
+    if has '^# pager: once faults=3 delivered=3 processed=3 duplicates=0 clients=3 ok=1$' "$log"; then
+        negative_once_selftest "$log"
+    else
+        echo "# product-fault: bỏ ca âm once vì log dương chưa xanh dòng once" >&2
+    fi
     echo "# product-fault: log=$log checks=$CHECKS fails=$FAILS"
     [ "$FAILS" -eq 0 ] || exit 1
     exit 0
