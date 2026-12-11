@@ -688,6 +688,39 @@ pub const fn relocate_to_window64(pa: u64, window32: (u64, u64), window64_base: 
     }
 }
 
+/// **`KT-715`** — cặp PA ứng viên cho **một leaf** của **hai** cửa sổ MMIO: `mmio32` = leaf
+/// trong cửa sổ 32-bit, `mmio64` = **cùng leaf** trong cửa sổ 64-bit (bão hoà ở trần —
+/// [`discover`](fn@discover) kiểm nằm-trọn bằng [`checked_bar_end`]).
+///
+/// **Một nguồn** cho `vifast-plat-riscv64::pci::assign_at_for`: caller có sẵn **cả hai** PA (rig
+/// đọc cửa sổ runtime) không phải tự tính leaf, và **không** phải đoán loại BAR của thiết bị —
+/// `discover` đo rồi [`select_assign_at`] chọn. Cửa sổ vắng ⇒ một trường nhận offset trên nền
+/// `0`; tầng chọn PA của nền tảng vẫn fail-closed (`assign64-nowindow`) vì cờ
+/// `platcfg::pci_mmio64_window_ok()` là `false`.
+pub const fn assign_at_for_leaf(
+    window32: u64,
+    window64: u64,
+    leaf_index: u64,
+    leaf_bytes: u64,
+) -> AssignAt {
+    AssignAt {
+        mmio32: window32.saturating_add(leaf_index.saturating_mul(leaf_bytes)),
+        mmio64: window64.saturating_add(leaf_index.saturating_mul(leaf_bytes)),
+    }
+}
+
+/// **`KT-715`** — PA **nhãn** của arena `pci_mmio`: PA mà `discover` **đã ghi** (`measured`) khi
+/// khác `0`, ngược lại `fallback` (thiết bị vắng hoặc lần gán hỏng). Nhãn vì thế luôn **bằng**
+/// PA đã gán — hết nguồn lệch nhãn của chữ ký một-PA `init_for_at(kind, base)` khi thiết bị là
+/// `Memory32` **hoặc** `Memory64`.
+pub const fn label_base(measured: u64, fallback: u64) -> u64 {
+    if measured != 0 {
+        measured
+    } else {
+        fallback
+    }
+}
+
 /// Chính sách gán BAR khi **driver tự gán** (riscv64, aarch64).
 #[derive(Clone, Copy, Debug)]
 pub struct DriverAssign {

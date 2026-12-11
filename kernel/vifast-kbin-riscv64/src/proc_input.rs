@@ -23,7 +23,7 @@
 #[cfg(feature = "product-input")]
 use vifast_core::{Machine, ObjId, ObjType, SlotRef};
 use vifast_plat_riscv64::pci;
-// **`KT-682`** — ảnh gộp `product-gpu-input` gọi [`open_at`] trực tiếp (hai thiết bị trong một
+// **`KT-682`** — ảnh gộp `product-gpu-input` gọi [`open_bars`] trực tiếp (hai thiết bị trong một
 // tiến trình) mà **không** bật `product-input`; gate theo `any(...)` để import không bị
 // `unused import` ở biến thể chỉ-gộp lẫn không bị thiếu tên ở biến thể gộp.
 #[cfg(any(feature = "product-input", feature = "product-gpu-input"))]
@@ -80,10 +80,12 @@ pub const DEV_ARENA_BASE: u64 = 0x83B0_0000;
 /// Cỡ arena `pci_mmio` (4 KiB).
 #[cfg(feature = "product-input")]
 pub const DEV_ARENA_BYTES: u32 = 4096;
-/// **KT-682** — PA nhãn runtime của `pci_mmio` (nơi [`open`] gán BAR input).
+/// **KT-682**/**`KT-715`** — PA **nhãn** runtime của arena `pci_mmio` (nơi [`open`] gán BAR
+/// input): PA mà `discover` **đã ghi** vào BAR ([`pci::bar_base`]) — đúng cho **cả** BAR32 lẫn
+/// BAR64; chưa gán ⇒ PA dự phòng cũ (leaf cửa sổ 64-bit).
 #[cfg(feature = "product-input")]
 pub fn dev_pa_base() -> u64 {
-    vifast_plat_riscv64::pci::runtime_bar_base(vifast_plat_riscv64::pci::VirtioKind::Input)
+    vifast_plat_riscv64::pci::bar_base(vifast_plat_riscv64::pci::VirtioKind::Input)
 }
 
 /// Lỗi mở bàn phím của ảnh sản phẩm: tách "không có thiết bị" khỏi "có thiết bị nhưng hỏng".
@@ -91,7 +93,7 @@ pub fn dev_pa_base() -> u64 {
 pub enum InputOpenError {
     /// Không tìm thấy `virtio-keyboard` ⇒ **chạy tiếp** (`# product input: no device`).
     NoDevice,
-    /// Có thiết bị nhưng `pci::init_for_at`/gán BAR hỏng ⇒ PANIC có tên (fail-closed).
+    /// Có thiết bị nhưng `pci::init_for_at_bars`/gán BAR hỏng ⇒ PANIC có tên (fail-closed).
     Device(&'static str),
 }
 
@@ -107,22 +109,26 @@ impl InputOpenError {
 
 /// Gán BAR cho `virtio-keyboard` ở **S-mode** (firmware-less `rv`) — **không** mở driver.
 ///
-/// `KT-435b` — ảnh gộp dùng [`open_at`] (leaf bàn phím riêng), không dùng hàm này; giữ nguyên
-/// đường của ảnh `product-input` một thiết bị.
+/// **`KT-715`** — đường của ảnh `product-input` **một** thiết bị: [`open_bars`] với cặp PA
+/// **một nguồn** của leaf `VirtioKind::Input` ([`pci::assign_at_for`]) ⇒ `discover` đo loại BAR
+/// rồi chọn PA cửa sổ 32-bit hay 64-bit (chữ ký một-PA cũ chỉ đúng khi caller đưa PA cửa sổ
+/// 32-bit). Ảnh gộp gọi thẳng [`open_bars`] với cùng cặp PA.
 #[cfg(feature = "product-input")]
 pub fn open() -> Result<(), InputOpenError> {
-    open_at(dev_pa_base())
+    open_bars(pci::assign_at_for(VirtioKind::Input))
 }
 
-/// **`KT-435b`** — như [`open`] nhưng gán BAR tại **leaf chỉ định** của cửa sổ MMIO PCI.
+/// **`KT-435b`**/**`KT-715`** — như [`open`] nhưng nhận **cả hai** PA ứng viên ([`pci::AssignAt`])
+/// thay vì một PA.
 ///
 /// Ảnh gộp `product-gpu-input` mở **hai** thiết bị trong **một** tiến trình: `virtio-gpu` giữ
-/// leaf 0 (`PCI_MMIO_WINDOW_BASE`) và `virtio-keyboard` được gán ở leaf **1**
-/// (`PCI_MMIO_WINDOW_BASE + PCI_MAP_LEAF_BYTES`) qua hàm này — hai BAR **rời nhau**, không đè lên
-/// BAR của GPU (bản `product-input` một thiết bị vẫn dùng [`DEV_PA_BASE`] = leaf 0 như cũ).
-/// Cùng chính sách nền tảng (firmware-less `rv`) và cùng kiểm chồng lấn của `pci_wire`.
-pub fn open_at(base: u64) -> Result<(), InputOpenError> {
-    match pci::init_for_at(VirtioKind::Input, base) {
+/// leaf của `VirtioKind::Gpu` ([`crate::proc_gpu::dev_pa_base`]) và `virtio-keyboard` leaf của
+/// `VirtioKind::Input` ([`pci::assign_at_for`]) — hai BAR **rời nhau** (leaf 4 so với leaf 3),
+/// không đè lên BAR của GPU. Cùng chính sách nền tảng (firmware-less `rv`) và cùng kiểm chồng
+/// lấn của `pci_wire`; nhãn arena đọc lại bằng [`dev_pa_base`] = PA **đã gán** (không phải dự
+/// phòng), nên `Frame` 2 MiB của leaf bàn phím luôn đúng chỗ.
+pub fn open_bars(at: pci::AssignAt) -> Result<(), InputOpenError> {
+    match pci::init_for_at_bars(VirtioKind::Input, at) {
         Ok(_) => Ok(()),
         Err(fail) if fail.error == PciError::NoDevice => Err(InputOpenError::NoDevice),
         Err(fail) => Err(InputOpenError::Device(fail.error.name())),

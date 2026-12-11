@@ -25,10 +25,10 @@ use vifast_plat_common::bootinfo::{
     Mmio64WindowError, PciRangesStatus,
 };
 use vifast_plat_common::pci_wire::{
-    checked_bar_end, discover, relocate_to_window64, select_assign_at, select_window, AssignAt,
-    BarKind, DriverAssign, PciBus, PciCfg, PciPolicy, ScanRange, VirtioKind, CAP_ID_VENDOR,
-    CFG_BAR0, CFG_CAP_PTR, CFG_STATUS, CFG_VENDOR_ID, STATUS_CAP_LIST, VENDOR_VIRTIO,
-    VIRTIO_BLK_MODERN,
+    assign_at_for_leaf, checked_bar_end, discover, label_base, relocate_to_window64,
+    select_assign_at, select_window, AssignAt, BarKind, DriverAssign, PciBus, PciCfg, PciPolicy,
+    ScanRange, VirtioKind, CAP_ID_VENDOR, CFG_BAR0, CFG_CAP_PTR, CFG_STATUS, CFG_VENDOR_ID,
+    STATUS_CAP_LIST, VENDOR_VIRTIO, VIRTIO_BLK_MODERN,
 };
 
 const MMIO32: (u64, u64) = (0x4000_0000, 0x4000_0000);
@@ -828,5 +828,110 @@ fn kt694_relocate_pa_32_sang_cua_so_64() {
     assert_eq!(
         relocate_to_window64(AT32_INPUT_LEAF, (MMIO32.0, 0), 0),
         AT32_INPUT_LEAF
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// **`KT-715`** — caller có **cả hai** PA: `assign_at_for_leaf` (leaf của thiết bị trong hai cửa
+// sổ) + `label_base` (nhãn arena = PA **đã gán**), thay chữ ký một-PA `init_for_at(kind, base)`
+// ---------------------------------------------------------------------------------------------
+
+/// `assign.base` kiểu riscv64 dựng từ [`assign_at_for_leaf`] — đúng khuôn
+/// `vifast-plat-riscv64::pci::assign_at_for(kind)` (leaf 3 = thiết bị `input`), cửa sổ 64 khả dụng.
+fn assign_kt715_win64_ok(_kind: VirtioKind, bar_kind: BarKind) -> u64 {
+    select_assign_at(
+        bar_kind,
+        assign_at_for_leaf(MMIO32.0, MMIO64.0, 3, LEAF),
+        true,
+    )
+    .unwrap_or_default()
+}
+
+/// Cùng `assign.base` nhưng cửa sổ 64 **vắng** (DTB thiếu `ranges`) ⇒ BAR64 nhận 0.
+fn assign_kt715_win64_absent(_kind: VirtioKind, bar_kind: BarKind) -> u64 {
+    select_assign_at(bar_kind, assign_at_for_leaf(MMIO32.0, 0, 3, LEAF), false).unwrap_or_default()
+}
+
+#[test]
+fn kt715_assign_at_for_leaf_moi_cua_so_mot_leaf() {
+    // Một lời gọi cho **cả** cặp PA: leaf 3 của cửa sổ 32-bit và **cùng leaf** của cửa sổ 64-bit.
+    assert_eq!(
+        assign_at_for_leaf(MMIO32.0, MMIO64.0, 3, LEAF),
+        AssignAt {
+            mmio32: AT32_INPUT_LEAF,
+            mmio64: AT64_INPUT_LEAF
+        }
+    );
+    // Leaf 0 = đúng base mỗi cửa sổ; leaf 5 (`rng`) = +5 leaf — không lẫn cửa sổ.
+    assert_eq!(
+        assign_at_for_leaf(MMIO32.0, MMIO64.0, 0, LEAF),
+        AssignAt {
+            mmio32: MMIO32.0,
+            mmio64: MMIO64.0
+        }
+    );
+    assert_eq!(
+        assign_at_for_leaf(MMIO32.0, MMIO64.0, 5, LEAF),
+        AssignAt {
+            mmio32: MMIO32.0 + 5 * LEAF,
+            mmio64: MMIO64.0 + 5 * LEAF
+        }
+    );
+    // Tràn ⇒ bão hoà ở trần (không panic); `discover` từ chối `assign-outside`/`assign-overflow`.
+    assert_eq!(
+        assign_at_for_leaf(u64::MAX, 0, 1, LEAF),
+        AssignAt {
+            mmio32: u64::MAX,
+            mmio64: LEAF
+        }
+    );
+}
+
+#[test]
+fn kt715_label_base_bang_pa_da_gan() {
+    // Nhãn arena = PA **đã ghi** (đo được) khi khác 0 — đúng cho BAR32 lẫn BAR64; chưa gán ⇒
+    // dự phòng (không nhãn rác).
+    assert_eq!(
+        label_base(AT32_INPUT_LEAF, AT64_INPUT_LEAF),
+        AT32_INPUT_LEAF
+    );
+    assert_eq!(
+        label_base(AT64_INPUT_LEAF, AT32_INPUT_LEAF),
+        AT64_INPUT_LEAF
+    );
+    assert_eq!(label_base(0, AT64_INPUT_LEAF), AT64_INPUT_LEAF);
+    assert_eq!(label_base(0, 0), 0);
+}
+
+#[test]
+fn kt715_discover_chon_pa_theo_assign_at_for_leaf() {
+    // BAR32 → leaf cửa sổ 32-bit; BAR64 → **cùng leaf** cửa sổ 64-bit: PA không lẫn cửa sổ.
+    let mut bus = FakeBus {
+        cfg: FakeCfg::blk_with_bar(1, 0xffff_c000, 0),
+    };
+    let out = discover(&mut bus, &policy_at(assign_kt715_win64_ok, MMIO64.1))
+        .expect("BAR32 + PA leaf cửa sổ 32 phải gán được");
+    assert_eq!(out.bar_kind, BarKind::Memory32);
+    assert_eq!(out.bar_assigned, AT32_INPUT_LEAF);
+
+    let mut bus = FakeBus {
+        cfg: FakeCfg::blk_with_bar(4, 0xffff_c00c, 0xffff_ffff),
+    };
+    let out = discover(&mut bus, &policy_at(assign_kt715_win64_ok, MMIO64.1))
+        .expect("BAR64 + PA leaf cửa sổ 64 phải gán được");
+    assert_eq!(out.bar_kind, BarKind::Memory64);
+    assert_eq!(out.bar_assigned, AT64_INPUT_LEAF);
+
+    // Cửa sổ 64 vắng ⇒ fail-closed **có tên**, không ghi PA nào (PA 32-bit không bị dùng cho BAR64).
+    let mut bus = FakeBus {
+        cfg: FakeCfg::blk_with_bar(4, 0xffff_c00c, 0xffff_ffff),
+    };
+    let fail = discover(&mut bus, &policy_at(assign_kt715_win64_absent, 0))
+        .expect_err("cửa sổ 64 vắng ⇒ BAR64 fail-closed");
+    assert_eq!(fail.stage, "assign64-nowindow");
+    assert_eq!(
+        bus.cfg.read32(CFG_BAR0 + 16) & 0xf,
+        0xc,
+        "BAR4 không bị ghi PA nào"
     );
 }

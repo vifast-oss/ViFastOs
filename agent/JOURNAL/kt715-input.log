@@ -1,0 +1,13 @@
+# qemu 11.1 (/opt/homebrew/bin/qemu-system-riscv64)
+# opensbi /opt/homebrew/share/qemu/opensbi-riscv64-generic-fw_dynamic.bin
+# python /usr/bin/python3
+# cargo check -p vifast-inputsrv --target riscv64gc-unknown-none-elf (RUSTFLAGS=--cfg rt_alloc)
+# cargo test -p vifast-inputsrv (host, RUSTFLAGS=--cfg rt_alloc)
+# build ảnh sản phẩm riscv64 (--features product-input)
+cp: /private/tmp/vifast-wt/2/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 and /private/tmp/vifast-wt/2/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 are identical (not copied).
+# boot 1/2: CÓ -device virtio-keyboard-pci + sendkey a
+i=1 ok ready_ms=206 send_ms=3
+# boot 2/2: VẮNG -device virtio-keyboard-pci (ca âm)
+# QEMU không thoát sạch (rc=124) — log /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt423jb-input/boot-nodev.log
+ok 1 - input.sh: virtio-keyboard chạy ở U-mode, phím 'a' thật từ sendkey + ca âm vắng thiết bị
+# log: /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt423jb-input/kt423jb-input-dev.log /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt423jb-input/kt423jb-input-nodev.log

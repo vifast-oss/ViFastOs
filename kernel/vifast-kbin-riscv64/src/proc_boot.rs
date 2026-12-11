@@ -43,7 +43,7 @@ use crate::proc_fs_srv;
 #[cfg(any(feature = "product-gpu", feature = "product-gpu-input"))]
 use crate::proc_gpu;
 /// **`KT-423j`** — rig cap của driver `virtio-keyboard` U-mode (`vifast-inputsrv`, `KT-423c`).
-/// Ảnh gộp gọi [`crate::proc_gpu::run_product`] (dùng `crate::proc_input::open_at` trực tiếp).
+/// Ảnh gộp gọi [`crate::proc_gpu::run_product`] (dùng `crate::proc_input::open_bars` trực tiếp).
 #[cfg(feature = "product-input")]
 use crate::proc_input;
 #[cfg(feature = "product-net")]
