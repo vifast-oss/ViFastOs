@@ -18,8 +18,17 @@
 #                            ⇒ `not ok`, exit 3, có hạn thời gian (không treo).
 #   --negative no-send       KHÔNG gửi byte nào ⇒ expect của kịch bản không xuất hiện đủ số lần
 #                            ⇒ `timeout`, exit 4.
-#   --image product          ảnh sản phẩm **chưa có shell** ⇒ không có `# shell: up` ⇒ mọi mục
-#                            `not ok` + exit 5 (ca âm "shell không in gì").
+#   --negative no-shell      **KT-706** — ảnh dựng **không** feature `product-shell`/`product-pager`
+#                            (mặc định, in `# k3 halt`): không có `# shell: up` ⇒ mọi mục `not ok`
+#                            + `khong_co_shell`, kết luận đỏ `khong_co_shell` (exit 5). Cờ này
+#                            **chỉ đánh dấu đường đo** (dòng `# run.sh:` ghi `negative=no-shell`,
+#                            baseline/checker so được) + kiểm **tiền đề**: nếu log lại có
+#                            `# shell: up` thì ca âm sai tiền đề ⇒ `ca_am_no_shell_khong_dung`
+#                            (exit 2, phép đo không hợp lệ), **không** được đọc là "parity xanh".
+#                            Không đổi `expect`/`serial_min_count`/`timeout_ms` của spec.
+#   --image product          ảnh sản phẩm; **từ KT-77b ảnh này có shell** (dòng `# shell: up`).
+#                            Ca âm "tắt shell" từ KT-706 dùng ảnh dựng **không** feature shell
+#                            (`--image <path>`) + `--negative no-shell` ở trên.
 #
 # **KT-702** — `--disk <img>` (đĩa seed cho nhóm lệnh FS):
 #   QEMU nhận thêm `-drive file=<bản-sao>,if=none,id=d0,format=raw` + `-device virtio-blk-pci`
@@ -32,7 +41,8 @@
 #   của spec ghim 6/66 nên seed chuẩn của KT-702 là **96 block** với `used=6` (xem
 #   `tools/kt702-parity-seed.sh`, kỳ vọng `total = blocks − 30`).
 #
-# Exit: 0 = mọi mục active OK; 2 = lỗi cấu hình/dùng (kể cả đĩa seed bị ghi);
+# Exit: 0 = mọi mục active OK; 2 = lỗi cấu hình/dùng (kể cả đĩa seed bị ghi, hoặc ca âm
+#       `no-shell` thấy shell trong log — tiền đề sai);
 #       3 = có mục không khớp (`not ok`);
 #       4 = timeout (không thấy đầu ra của kịch bản trong hạn); 5 = không thấy shell trong log.
 #
@@ -75,7 +85,7 @@ DRIVE=()
 usage() {
     cat <<'EOF'
 Dùng: bash test/parity/run.sh [--mode transcript|serial] [--image ktest-proc|product|<path>]
-                                 [--negative wrong-expect|no-send] [--smp N]
+                                 [--negative wrong-expect|no-send|no-shell] [--smp N]
                                  [--send-delay-ms N] [--timeout-ds N] [--logdir DIR] [--log-suffix S]
                                  [--extra TEP-TOML] [--extra-only]  # KT-343: bổ sung/lọc mục active (tuỳ chọn)
                                  [--disk IMG] [--disk-blocks N] [--snapshot]  # KT-702: đĩa seed (nhóm FS)
@@ -107,7 +117,12 @@ while [ $# -gt 0 ]; do
     esac
 done
 case "$MODE" in transcript | serial) ;; *) die "--mode phải là transcript|serial" ;; esac
-case "$NEG" in '' | wrong-expect | no-send) ;; *) die "--negative phải là wrong-expect|no-send" ;; esac
+case "$NEG" in '' | wrong-expect | no-send | no-shell) ;; *) die "--negative phải là wrong-expect|no-send|no-shell" ;; esac
+# **KT-706** — ca âm "tắt shell" đo trên đường **serial** (mỗi lệnh một boot, đếm `khong_co_shell`
+# theo từng boot); `transcript` chỉ boot một lần nên không dùng làm ca âm này được.
+if [ "$NEG" = no-shell ] && [ "$MODE" != serial ]; then
+    die "--negative no-shell cần --mode serial (ca âm do từng boot)"
+fi
 [ -f "$TOML" ] || die "không thấy $TOML"
 if [ -n "$EXTRA" ]; then
     [ -f "$EXTRA" ] || die "không thấy tệp --extra $EXTRA"
@@ -321,6 +336,7 @@ count_re() { grep -Ec "$1" "$2" 2>/dev/null || true; }
 fails=0
 timeouts=0
 noshell=0
+shell_seen=0 # **KT-706** — số boot CÓ `# shell: up` (ca âm no-shell đòi = 0)
 n_ok=0
 n_active_seen=0
 id=0
@@ -332,7 +348,10 @@ if [ "$MODE" = transcript ]; then
     note "# parity: qemu_rc=$RC log=$QMULOG"
     cat "$QMULOG" >>"$LOG"
     exec 3<"$PARSED" || die "không mở được $PARSED"
-    if shell_up "$QMULOG" && [ "$RC" -eq 0 ]; then
+    shell_hien=0
+    shell_up "$QMULOG" && shell_hien=1
+    [ "$shell_hien" = 1 ] && shell_seen=$((shell_seen + 1))
+    if [ "$shell_hien" = 1 ] && [ "$RC" -eq 0 ]; then
         while IFS=$'\t' read -r name send expect tms mc status tx <&3; do
             [ "$status" = active ] || continue
             [ -n "$tx" ] || tx="$expect"
@@ -364,7 +383,7 @@ else
         id=$((id + 1))
         n_active_seen=$((n_active_seen + 1))
         send_dec="${send//\\n/$'\n'}"
-        if [ "$NEG" = no-send ]; then
+        if [ "$NEG" = no-send ] || [ "$NEG" = no-shell ]; then
             payload=""
         elif [ "$NEG" = wrong-expect ]; then
             # Dòng hợp lệ ngắn (chứng minh byte đã vào shell) + dòng sai ⇒ shell in "# shell: ?".
@@ -388,6 +407,7 @@ else
             noshell=$((noshell + 1))
             continue
         fi
+        shell_seen=$((shell_seen + 1))
         ok=0
         got=0
         waited=0
@@ -449,6 +469,14 @@ if [ -n "$DISK" ]; then
         note "# parity: KET_LUAN=disk_seed_bi_ghi (exit 2)"
         exit 2
     fi
+fi
+
+# **KT-706** — ca âm "tắt shell": tiền đề là ảnh **không** in `# shell: up` ở **bất kỳ** boot nào.
+# Nếu có, lượt đo không phải ca âm ⇒ kết luận riêng (exit 2); không được đọc là parity xanh/đỏ.
+if [ "$NEG" = no-shell ] && [ "$shell_seen" -gt 0 ]; then
+    note "# parity: ca_am_no_shell_shell_seen=$shell_seen (phai 0)"
+    note "# parity: KET_LUAN=ca_am_no_shell_khong_dung (exit 2)"
+    exit 2
 fi
 
 if [ "$noshell" -gt 0 ]; then

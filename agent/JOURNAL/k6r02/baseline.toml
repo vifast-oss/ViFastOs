@@ -39,3 +39,34 @@ disk_blocks = 96
 seed = "tools/kt702-parity-seed.sh"
 note = "KT-702 (2026-12-11) đo ĐÚNG ảnh sản phẩm hợp nhất product-all bằng --mode serial --image product CÓ ĐĨA: --disk seed 96 block (sha256 287ea1a4a4d21f32ecaaee2eb4772758866f6921c2e9da8189b5d63a24b72c73, 49152 B, tools/kt702-parity-seed.sh, used=6/vùng dữ liệu 66) + --send-delay-ms 3000 + --timeout-ds 400. Mỗi boot dùng bản sao đĩa (runner in disk_copy + sha sau boot; cuối lượt disk_master_sha256_before/after unchanged=1) nên lệnh ghi của spec không phá seed. Ảnh: sha 26dc2892999274f4650a8793d96b42ee01728c4f19d8612744743c5039f0dbde, 936120 B, dòng danh tính # build: algo=kt134-v6 inputs=b749dd93095618b1 dirty=0, kernel in # shell: up cmds=... => KHÔNG phải ảnh ktest-proc/proc_demo. Kết quả: total=28 ok=28 deferred=0, not_ok=0 timeout=0, KET_LUAN=ok (exit 0); 12 lệnh nhóm FS từng đỏ ở KT-700 (cd/ls/cat/mkdir/rm/mv/ln/stat/sync/truncate/fsck/df) nay đạt nhờ đĩa seed, KHÔNG nới expect/serial_min_count/timeout_ms của spec. run/runfs/exec vẫn là PASS YẾU (in dòng neo # shell: <verb> path=... trước khi đọc FS; /hello.elf không có trên seed). Không sửa spec/, kernel/, lib/, user/."
 
+
+# -------------------------------------------------------------------------------------------------
+# **KT-706 (G3, 2026-12-11)** — ca âm **"tắt shell"** (đối chứng âm của baseline ở trên).
+#
+# Vì sao có mục này: baseline dương ở trên chỉ chứng minh ảnh **có** shell thì 28 mục đạt; nó
+# **không** chứng minh phép đo parity có răng khi ảnh **không** có shell. Runner cũ mô tả ca âm
+# ấy bằng `--image product` ("ảnh sản phẩm chưa có shell") — lời mô tả đó **sai** từ KT-77b vì ảnh
+# sản phẩm đã có shell; đọc nhầm một log `khong_co_shell` thành "parity đỏ" hay ngược lại đều
+# không có gì bắt. Mục dưới ghim **ảnh dựng không shell** + kết quả **phải đỏ** (fail-closed):
+# máy kiểm đòi `ok=0`, `not_ok=total`, đúng `KET_LUAN`/`exit`, mọi `not ok` đúng phân loại
+# "khong thay shell trong log", và log **không** có `# shell: up`.
+#
+# Ảnh ca âm dựng **mặc định** (0 feature `product-shell`/`product-pager`) nên kernel in `# k3 halt`
+# rồi `halt(0)`; `image = "custom"` vì runner nhận **đường dẫn ảnh** (không phải `product`).
+[negative_case.no-shell]
+status = "expected-red"
+total = 28
+ok = 0
+not_ok = 28
+deferred = 0
+run_log = "agent/JOURNAL/k6r02/parity-product-noshell-20261211.log"
+date = "2026-12-11"
+mode = "serial"
+image = "custom"
+negative = "no-shell"
+disk = "287ea1a4a4d21f32ecaaee2eb4772758866f6921c2e9da8189b5d63a24b72c73"
+disk_blocks = 96
+seed = "tools/kt702-parity-seed.sh"
+expect_ket_luan = "khong_co_shell"
+expect_exit = 5
+note = "KT-706 (2026-12-11) ca âm 'tắt shell': ảnh dựng KHÔNG feature product-shell/product-pager (mặc định, in '# k3 halt'), sha256 ca2e9c0a49a86caba881b9867317a9b69694f10962c24f61c3f89686189dae07, 297536 B, dòng danh tính '# build: algo=kt134-v6 inputs=b749dd93095618b1 dirty=0'; đo bằng cùng runner/đĩa seed 96 block/kịch bản spec (--mode serial --negative no-shell --send-delay-ms 3000 --timeout-ds 400). Kỳ vọng ĐỎ: ok=0, not_ok=28, khong_co_shell=28, timeout=0, KET_LUAN=khong_co_shell (exit 5); 0 dòng '# shell: up', 28 dòng '# k3 halt'; đĩa seed unchanged=1. Ca âm chứng minh parity ĐỎ khi ảnh không có shell — không nới expect/serial_min_count/timeout_ms."
