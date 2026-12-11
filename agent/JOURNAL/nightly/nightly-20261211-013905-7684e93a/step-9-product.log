@@ -1,0 +1,17 @@
+# nightly: ảnh sản phẩm hợp nhất x86_64 (boot thật + ca âm)
+# product-x86_64.sh: dùng khoá của chủ pid=46312 (uỷ quyền qua V2_MEASURE_LOCK_DELEGATED_BY)
+# build ảnh SẢN PHẨM-SHELL x86_64 (x86_64-unknown-none, release, features=product-shell)
+ok 1 - budget: # image=x86_64-product-shell path=/Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261211-013905-7684e93a/product-x86_64/vifast-kbin-x86_64-product-shell file=258488 arch=x86_64(e_machine=62) data+bss=53880 budget=262144 label_budget=262144 stack=0 guard=0 smp_stacks=557056 bootpt=360448 bootstacks=20480 corespace=192512 user=133 trap_stack=0 syscall_stack=0 hart_stacks=0 noload=1130496
+ok 2 - D2-08: 0 harness marker (23 tiền tố) trong ảnh sản phẩm
+ok 3 - boot: ảnh sản phẩm-shell chạy hết kịch bản chung qua UART stdin
+ok 4 - kịch bản chung 3 arch: help/echo/ps/exit đủ evidence
+ok 5 - uart: COM1 RX IRQ thật
+ok 6 - core: Machine trong ảnh (in_image=1 healthy=1)
+ok 7 - marker đúng 1 lần
+ok 8 - halt sạch (ACPI shutdown)
+ok 9 - D2-08: 0 dấu vết harness trong log
+ok 10 - build identity: '# build: algo=kt134-v6 …'
+ok 11 - D2-80: '# conf image:' khớp hash ELF của ảnh vừa boot
+# product-x86_64: build identity: # build: algo=kt134-v6 inputs=8e8542e83795ec09 dirty=0
+
+# product-x86_64: checks=11 fails=0 logdir=/Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261211-013905-7684e93a/product-x86_64

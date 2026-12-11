@@ -1127,3 +1127,39 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
   5. **Bàn giao**: `agent/JOURNAL/ban-giao-20261211.md` (trạng thái, bằng chứng, nợ, cách chạy tiếp);
      sổ `QUEUE` 509 (506 DONE, 1 BLOCKED, 2 READY), `STATE` khối cuối, `origin/main` đồng bộ.
      Trước `09:50 JST` không mở task code mới; `KT-699` xử lý khi mở lại phiên hoặc sau bàn giao.
+- **D2-348** **Agent 0 — Định nghĩa G6 theo ý định D2-08: lớp "harness ktest" cấm, báo cáo boot sản phẩm + trace vận hành được phép** (2026-12-11 13:10 JST):
+  1. **Vấn đề**: K6R-05 quét 23 tiền tố D2-08 trên ảnh riscv64 ⇒ **9/23 hit**; nhưng hit gồm
+     (a) báo cáo boot **sản phẩm** `TAP version 13` + `ok 1 - k3 boot` do `main.rs` in từ K0.5,
+     (b) trace vận hành `# smp:`/`# pci:`/`# mmu:`/`# trap:`/`# net:`/`# blk:`/`# ipi:` —
+     D2-09 quy định **trace luôn bật** trong kernel. Đây **không** phải harness ktest trong ảnh.
+  2. **Định nghĩa G6 (2 lớp, máy kiểm được)**:
+     - **CẤM** (harness ktest): `# harness`, `not ok`, `# TAP `, `# ktest`, và kế hoạch TAP của suite
+       (`1..71`, `1..29`, `1..11`, `1..10`, `1..2`) trong **mọi** chuỗi của ảnh;
+     - **BẮT BUỘC**: đúng **một** báo cáo boot sản phẩm `TAP version 13` + `ok 1 - k3 boot` +
+       `# k3 image=product` trong log boot (ABI quan sát đã công bố từ K0.5, không phải test).
+     - Trace vận hành `# <subsystem>:` **không** tính là marker harness (D2-09); vẫn cấm mọi mã
+       kiểm thử/ktest theo §4.2. Feature graph `ktest` vẫn phải vắng (kiểm bằng `cargo` như hiện tại).
+  3. **KHÔNG nới ngưỡng**: bộ 23 tiền tố không bị sửa; phép quét mới **chia lớp** và thêm phép
+     kiểm bắt buộc, chặt hơn quét 4-marker cũ; thay đổi định nghĩa phải có quyết định mới.
+  4. **Thi hành**: `KT-697` thêm `tools/check-product-image.py` (lớp CẤM = 0, báo cáo boot đúng một)
+     tích hợp vào `product-riscv64.sh`, chạy thật + ca âm; `KT-695` chỉ đóng sau khi runner 23 tiền tố
+     được thay bằng lớp này và ảnh chứng minh sạch theo định nghĩa trên.
+
+- **D2-349** **Agent 0 — `KT-699` đóng: gốc race monitor đã sửa; `nightly --all` PASS 10/10 có bằng chứng trong repo** (2026-12-11 13:15 JST):
+  1. **Nguyên nhân có log**: `boot_keys` trong `test/boot/soak-aarch64.sh` khởi động helper
+     `lib/monitor-sendkey.py` **sau** `qg_start`; QEMU aarch64 boot nhanh, thoát và **xoá socket
+     monitor** trước khi helper kịp `connect` ⇒ `reason=connect-2` (ENOENT) ⇒ probe trả `rc=126`
+     dù log boot đầy đủ (39/39 TAP + `# conf image:` + halt). Đo được ở hai lượt 2026-12-10/11;
+     tái hiện cả trong `--all` lẫn `--soak`.
+  2. **Sửa (không nới ngưỡng)**: helper chạy **trước** `qg_start` (nó retry connect 2 s, chỉ nối
+     khi QEMU tạo socket); giữ nguyên 2 s connect + 5 s ready + timeout qg. Commit `7684e93a`.
+     Kiểm chứng: `bash test/boot/soak-aarch64.sh` ⇒ **1000/1000 PASS**, wall **612 s**,
+     `BUILD_ID=749f7e75…` khớp ELF; log `agent/JOURNAL/kt699-a64-soak.log`.
+  3. **`nightly --all` trên `@7684e93a`: PASS 10/10** — L1-full 1421 s, Miri 1787 s, mutants
+     3406 s (41/41), soak riscv64 164 s, aarch64 395 s, x86_64 817 s, x86_64-max 816 s,
+     ba ảnh sản phẩm 16/14/16 s; tổng ~2 h 28. Log 10 bước + manifest + summary **đã commit**
+     trong `agent/JOURNAL/nightly/nightly-20261211-013905-7684e93a/` (summary có `# build:`).
+  4. **K6**: `G4` (ma trận + soak) nâng **ĐẠT** với bằng chứng nightly 10/10; `G2` vẫn KHÔNG
+     (parity 4/28), `G6` KHÔNG (`KT-697`), `C8` MỘT PHẦN; K6 **vẫn KHÔNG ĐẠT trên HEAD**.
+  5. **Kế**: mở `KT-697` (định nghĩa G6 theo ý định D2-08 + máy kiểm lớp harness) và `KT-694`
+     (`BarKind`) trong khe trưa; T2 trên cây hợp nhất ở Cao điểm 2.
