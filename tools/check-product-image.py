@@ -64,9 +64,13 @@ FORBIDDEN_MARKERS = (
     ("E_FORBIDDEN_NOT_OK", "not ok"),
     ("E_FORBIDDEN_TAP", "# TAP "),
     ("E_FORBIDDEN_KTEST", "# ktest"),
+    # **P1 audit 2026-12-11** — hai needle trần bị bỏ sót so với phép quét 4-marker cũ.
+    ("E_FORBIDDEN_KTEST", "ktest"),
+    ("E_FORBIDDEN_TAP_TESTS", "TAP_TESTS"),
 )
 # Kế hoạch TAP của **suite** (không phải `1..1` của báo cáo boot sản phẩm).
-SUITE_PLANS = ("1..71", "1..29", "1..11", "1..10", "1..2")
+# Đủ mọi plan có trong `kernel/vifast-kbin-riscv64/src/ktest*.rs` (audit P1: thiếu `1..4`).
+SUITE_PLANS = ("1..71", "1..42", "1..29", "1..23", "1..14", "1..11", "1..10", "1..5", "1..4", "1..2")
 CODE_SUITE_PLAN = "E_FORBIDDEN_SUITE_PLAN"
 
 # Lớp BẮT BUỘC — báo cáo boot sản phẩm, **đúng một** dòng mỗi loại (D2-348 mục 2).
@@ -75,7 +79,7 @@ BOOT_K3 = "ok 1 - k3 boot"
 BOOT_IMAGE_PREFIX = "# k3 image=product"
 
 # Số ca tự kiểm — chốt để thêm/bớt ca phải sửa số này (tránh "quên" một ca là mất một lỗ).
-SELFTEST_CASES_EXPECTED = 18
+SELFTEST_CASES_EXPECTED = 23
 
 
 @dataclass
@@ -149,6 +153,10 @@ def _read_strings(path: str, strings_cmd: str, result: Result) -> list:
             f"'{strings_cmd}' rc={proc.returncode} trên '{path}' ({detail}) — TỪ CHỐI kết luận '0 marker'",
         )
         return []
+    if not proc.stdout.strip():
+        # **P2 audit** — `--strings-cmd /usr/bin/true` (rc 0, không in gì) từng làm mọi ảnh PASS.
+        result.fail("E_STRINGS_EMPTY", f"'{strings_cmd}' không in chuỗi nào cho '{path}' — TỪ CHỐI kết luận")
+        return []
     result.image_read = True
     # `strings` in mỗi chuỗi trên một dòng; tách theo `\n` để **giữ** dấu cách cuối (mã `# TAP `).
     text = proc.stdout.decode("utf-8", "replace")
@@ -173,8 +181,10 @@ def _plan_hits(lines: list) -> tuple:
 
 
 def _scan_forbidden(lines: list, result: Result) -> None:
+    # **P1 audit** — so khớp không phân biệt hoa/thường để `NOT OK`/`#  Harness` không lọt.
+    lowered = [line.lower() for line in lines]
     for code, needle in FORBIDDEN_MARKERS:
-        hits = sum(1 for line in lines if needle in line)
+        hits = sum(1 for line in lowered if needle.lower() in line)
         if hits:
             result.forbidden_hits += hits
             result.fail(
@@ -390,6 +400,20 @@ def selftest() -> int:
         codes, rc = _case(tmp, "plan71", "# viFastOs\n1..71\n", good, {"E_FORBIDDEN_SUITE_PLAN"})
         run_case("âm — ảnh có kế hoạch '1..71' ⇒ ĐỎ E_FORBIDDEN_SUITE_PLAN", codes, rc,
                  {"E_FORBIDDEN_SUITE_PLAN"})
+
+        # 6b..6f. **P1/P2 audit 2026-12-11**: needle trần + plan `1..4` + hoa/thường + strings rỗng.
+        for tag, marker, exp in (
+            ("ktest-word", "ktest", "E_FORBIDDEN_KTEST"),
+            ("tap-tests", "TAP_TESTS", "E_FORBIDDEN_TAP_TESTS"),
+            ("plan4", "1..4", "E_FORBIDDEN_SUITE_PLAN"),
+            ("not-ok-upper", "NOT OK", "E_FORBIDDEN_NOT_OK"),
+        ):
+            codes, rc = _case(tmp, tag, "# viFastOs\n" + marker + "\n", good, {exp})
+            run_case(f"âm — ảnh có {marker!r} ⇒ ĐỎ {exp}", codes, rc, {exp})
+        codes, rc = _case(tmp, "strings-empty", clean, good, {"E_STRINGS_EMPTY"},
+                          strings_cmd="/usr/bin/true")
+        run_case("âm — strings không in gì (rc 0) ⇒ ĐỎ E_STRINGS_EMPTY", codes, rc,
+                 {"E_STRINGS_EMPTY"})
 
         # 7. Kế hoạch ngắn nhất (`1..2`) + một kế hoạch khác: vẫn bắt được (không chỉ bắt plan dài).
         codes, rc = _case(tmp, "plan2", "# viFastOs\n1..2\n1..10\n", good, {"E_FORBIDDEN_SUITE_PLAN"})

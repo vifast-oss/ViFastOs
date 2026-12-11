@@ -75,11 +75,11 @@ Nguồn tiêu chí: `agent/reports/K6-DOD.md:144` (bảng C1..C8, bản gốc KT
 | `C1` | VFS journal | ĐẠT | `lib/vifast-fs/src/tests/part1.rs:486` + `lib/vifast-fs/src/tests/part3.rs:191` + `test/boot/persist-umode.sh:22` | Host test trong L0 + crash/replay QEMU là bước T2 50 (`--crash`) @5eb4a84d |
 | `C2` | fsck | ĐẠT | `lib/vifast-fs/src/tests/part3.rs:356` + `test/boot/product-riscv64.sh:231` | Host test bốn loại hỏng + `# shell: fsck ok` trên ảnh sản phẩm (T2 bước 88) |
 | `C3` | rename | ĐẠT | `lib/vifast-fs/src/tests/part3.rs:20` + `test/boot/product-riscv64.sh:224` | Host test rename đè + `mv` thật trên ảnh sản phẩm |
-| `C4` | truncate | MỘT PHẦN | `lib/vifast-fs/src/tests/part3.rs:89` + `test/boot/shell-edge.sh:33` | Chỉ host test; `shell-edge.sh` trong T2 chỉ chạy `--selftest` (không đo QEMU truncate) |
+| `C4` | truncate | ĐẠT | `test/boot/persist-umode.sh:1` + `agent/JOURNAL/k6r04-persist7/b4.log:157` + `agent/JOURNAL/k6r04-persist7/b5.log:155` + `bin/lib/gate.sh:167` | `KT-696/698`: truncate chạy trong pha bốn/năm của persist bảy pha, kiểm host `fsutil get`/`fsck` sau mỗi boot; là **cổng T2** id 100 (`persist-umode.sh --phases`) |
 | `C5` | double-indirect | MỘT PHẦN | `lib/vifast-fs/src/tests/part2.rs:663` + `lib/vifast-fs/src/tests/part3.rs:157` | Chỉ host test; phép đo QEMU L2 (`index=143`) của K6 không còn ảnh |
 | `C6` | pager nhiều client | MỘT PHẦN | `test/boot/product-fault.sh:8` + `kernel/vifast-kbin-riscv64/src/ktest_pager.rs:107` + `test/boot/expected.txt:88` | Product-fault đo demand-fault **một** khách; 8 TAP pager (gồm hai client cùng Frame) đã bỏ khỏi `ktest-pager` |
 | `C7` | exec chain | ĐẠT | `user/vishell/EVIDENCE.md:20` + `test/boot/expected.txt:114` + `test/boot/vishell.sh:431` | `frames=58->53 objects=115->109 caps=112->107 check=1`; `ktest-exec 10/10` trong T2; vishell bước 90 |
-| `C8` | test-persist bảy pha (ảnh thật, qua reboot) | MỘT PHẦN | `test/boot/persist-umode.sh:1` + `agent/JOURNAL/k6r04-persist7.md:1` + `bin/lib/steps_gate.sh:167` + `bin/lib/consts.sh:23` | `KT-696`/`KT-698`: chế độ bảy pha chạy thật PASS, đã thành bước T2 id 100 (làn sau); **double-indirect** vẫn ở `C5`, chưa gộp — chưa tuyên bố C8 đầy đủ |
+| `C8` | test-persist bảy pha (ảnh thật, qua reboot) | ĐẠT | `test/boot/persist-umode.sh:1` + `agent/JOURNAL/k6r04-persist7.md:1` + `agent/JOURNAL/k6r04-persist7/summary.txt:1` + `bin/lib/gate.sh:167` | `KT-696/698`: `--phases` **63/63 TAP**, 8 boot, 8 PID khác nhau, host get/fsck sau mỗi boot; đã thành **bước T2 id 100**, `GATE_FAST_EXTRA_EXPECTED=37`; giới hạn: SMP>1 và crash là bước riêng |
 
 ## 4. Dòng phát hiện S1
 
@@ -105,13 +105,13 @@ Nguồn tiêu chí: `docs/v1/KNOWN-ISSUES.md:116` (N4; bảng N1..N7 ở cùng t
 
 | Nhóm | ĐẠT | MỘT PHẦN | KHÔNG | N/A |
 |---|---:|---:|---:|---:|
-| Sáu tiêu chí cổng (G1..G6) | 2 | 3 | 1 | 0 |
-| Tám hạng mục (C1..C8) | 4 | 3 | 1 | 0 |
+| Sáu tiêu chí cổng (G1..G6) | 4 | 1 | 1 | 0 |
+| Tám hạng mục (C1..C8) | 6 | 2 | 0 | 0 |
 | Dòng S1 | 1 | 0 | 0 | 0 |
 | Bảy lỗi v1 (N1..N7) | 2 | 3 | 1 | 1 |
-| **Tổng (22 dòng)** | **9** | **9** | **3** | **1** |
+| **Tổng (22 dòng)** | **13** | **6** | **2** | **1** |
 
-**Các mã chưa ĐẠT trên HEAD**: `G2`, `G3`, `G4`, `G6`, `C4`, `C5`, `C6`, `C8`, `N1`, `N2`, `N3`,
+**Các mã chưa ĐẠT trên HEAD**: `G2`, `G3`, `C5`, `C6`, `N1`, `N2`, `N3`, `N7`.
 `N7`.
 
 - `G2` **KHÔNG** vì đo được **4/28** trên HEAD (không phải chỉ thiếu log).

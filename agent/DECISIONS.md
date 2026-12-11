@@ -1185,3 +1185,13 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
      22:00 T2 #2; 22:25–01:20 wave 2; 01:25 T2 #3; 01:50–04:18 nightly #2 nếu build-inputs đổi;
      04:20–04:43 T2 #4 bàn giao; 06:20 sổ/lint/verify; 08:20 checklist; **09:50 chốt**.
      Cắt ưu tiên: KT-710→711→708→707→705→704→701→703; giữ KT-700/702 + các T2 + nightly + bàn giao.
+- **D2-351** **Agent 0 — Vá P1/P2 của `check-product-image.py` sau audit độc lập (KT-697 vẫn giữ ĐẠT sau khi vá)** (2026-12-11 14:15 JST):
+  1. Audit chỉ-đọc `86f51395..20175a96` phát hiện lớp CẤM bản đầu **bỏ sót** needle trần `ktest`,
+     `TAP_TESTS` và plan `1..4`; so khớp phân biệt hoa/thường; `--strings-cmd /usr/bin/true` cho PASS
+     giả. Đây là **lỗ hổng hiện thực** của D2-348, không phải nới ngưỡng.
+  2. Vá: `FORBIDDEN_MARKERS` thêm `ktest` + `TAP_TESTS`; `SUITE_PLANS` đủ mọi plan có trong
+     `kernel/vifast-kbin-riscv64/src/ktest*.rs` (trừ `1..1` của báo cáo boot); so khớp **không phân
+     biệt hoa/thường**; thêm `E_STRINGS_EMPTY` khi `strings` không in gì (fail-closed).
+  3. Selftest **23/23** (thêm 5 ca: `ktest`, `TAP_TESTS`, `1..4`, `NOT OK`, strings rỗng); chạy lại
+     `product-riscv64` trên ảnh thật phải vẫn PASS (`forbidden=0`) — nếu đỏ thì dừng, không hạ needle.
+  4. T2 lại trên cây có vá (cùng fingerprint kernel, chỉ đổi tool/runner) trước khi coi là bản chốt.

@@ -33,3 +33,10 @@ Số đo, log và bảng quét chéo: [`agent/JOURNAL/kt697-g6.md`](../JOURNAL/k
 - Hai runner `product-aarch64`/`product-x86_64` vẫn dùng phép đếm tiền tố cũ; áp cùng lớp cho hai
   arch đó là task riêng (không tự mở rộng phạm vi).
 - Chưa chạy T2/cổng đầy đủ trong task này; Lead chạy trên cây hợp nhất.
+
+## Đính chính sau audit độc lập (2026-12-11)
+
+Audit chỉ-đọc phát hiện **P1** trong bản đầu: lớp CẤM thiếu needle trần `ktest` và `TAP_TESTS`, thiếu plan của suite, so khớp phân biệt hoa/thường; thêm **P2** `--strings-cmd` rỗng vẫn PASS. Đã vá
+trong `D2-351`: bổ sung đủ needle/plan (đủ mọi plan trong `ktest*.rs`), so khớp không phân biệt
+hoa/thường, thêm `E_STRINGS_EMPTY`; selftest thêm ca cho `ktest` trần, `TAP_TESTS`, plan bốn mục,
+`NOT OK` và strings rỗng (số ca ghi ở journal). Ảnh sản phẩm thật được chạy lại sau vá; kết quả ghi ở journal.
