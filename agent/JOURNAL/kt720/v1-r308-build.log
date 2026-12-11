@@ -1,0 +1,105 @@
+== rustc: rustc 1.100.0 (0ef1bc386 2026-11-09)
+== target list: aarch64-apple-darwin aarch64-unknown-none aarch64-unknown-uefi riscv64gc-unknown-none-elf riscv64imac-unknown-none-elf wasm32-unknown-unknown wasm32-wasip1 x86_64-unknown-none x86_64-unknown-uefi 
+== host=aarch64-apple-darwin objcopy=/Users/mps/.rustup/toolchains/stable-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/bin/llvm-objcopy
+== host fsutil ==
+   Compiling vifast-fs v0.1.0 (/private/tmp/kt720-old/crates/vifast-fs)
+   Compiling vifast-fsutil v0.1.0 (/private/tmp/kt720-old/crates/vifast-fsutil)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.81s
+== bin (rv) ==
+   Compiling vifast-abi v0.1.0 (/private/tmp/kt720-old/crates/vifast-abi)
+   Compiling vifast-user v0.1.0 (/private/tmp/kt720-old/crates/vifast-user)
+   Compiling vifast-bin v0.1.0 (/private/tmp/kt720-old/crates/vifast-bin)
+    Finished `root-task` profile [optimized] target(s) in 0.53s
+== vifast-server (rv) ==
+   Compiling vifast-fs v0.1.0 (/private/tmp/kt720-old/crates/vifast-fs)
+   Compiling vifast-server v0.1.0 (/private/tmp/kt720-old/crates/vifast-server)
+    Finished `root-task` profile [optimized] target(s) in 2.43s
+== vifast-client (rv) ==
+   Compiling vifast-client v0.1.0 (/private/tmp/kt720-old/crates/vifast-client)
+    Finished `root-task` profile [optimized] target(s) in 1.10s
+== root (rv) ==
+   Compiling vifast-abi v0.1.0 (/private/tmp/kt720-old/crates/vifast-abi)
+   Compiling vifast-elf v0.1.0 (/private/tmp/kt720-old/crates/vifast-elf)
+   Compiling vifast-user v0.1.0 (/private/tmp/kt720-old/crates/vifast-user)
+   Compiling vifast-root v0.1.0 (/private/tmp/kt720-old/crates/vifast-root)
+warning: value assigned to `exec_len` is never read
+    --> crates/vifast-root/src/main.rs:3597:21
+     |
+3597 |                     exec_len = 0;
+     |                     ^^^^^^^^^^^^ this value is reassigned later and never used
+...
+3657 |                             exec_len = used_len(&exec_used);
+     |                             ------------------------------- `exec_len` is overwritten here before the previous value is read
+     |
+     = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `exec_len` is never read
+    --> crates/vifast-root/src/main.rs:3657:29
+     |
+3657 |                             exec_len = used_len(&exec_used);
+     |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this value is reassigned later and never used
+...
+3728 |                     exec_len = 0;
+     |                     ------------ `exec_len` is overwritten here before the previous value is read
+
+warning: value assigned to `exec_len` is never read
+    --> crates/vifast-root/src/main.rs:3628:29
+     |
+3628 |                             exec_len = 0;
+     |                             ^^^^^^^^^^^^ this value is reassigned later and never used
+...
+3780 |                     exec_len = 0;
+     |                     ------------ `exec_len` is overwritten here before the previous value is read
+
+warning: value assigned to `exec_tcb` is never read
+    --> crates/vifast-root/src/main.rs:3598:21
+     |
+3598 |                     exec_tcb = 0;
+     |                     ^^^^^^^^^^^^ this value is reassigned later and never used
+...
+3656 |                             exec_tcb = tcb;
+     |                             -------------- `exec_tcb` is overwritten here before the previous value is read
+
+warning: value assigned to `exec_tcb` is never read
+    --> crates/vifast-root/src/main.rs:3656:29
+     |
+3656 |                             exec_tcb = tcb;
+     |                             ^^^^^^^^^^^^^^ this value is reassigned later and never used
+...
+3727 |                     exec_tcb = 0;
+     |                     ------------ `exec_tcb` is overwritten here before the previous value is read
+
+warning: value assigned to `exec_tcb` is never read
+    --> crates/vifast-root/src/main.rs:3629:29
+     |
+3629 |                             exec_tcb = 0;
+     |                             ^^^^^^^^^^^^ this value is reassigned later and never used
+...
+3783 |                     exec_tcb = 0;
+     |                     ------------ `exec_tcb` is overwritten here before the previous value is read
+
+warning: `vifast-root` (bin "vifast-root") generated 6 warnings
+    Finished `root-task` profile [optimized] target(s) in 1.82s
+ELF OK machine=243 entry=0x1000200000 segments=3
+  vaddr=0x1000200000 filesz=0x6a1c memsz=0x6a1c flags=0x5
+  vaddr=0x1000207000 filesz=0x1290 memsz=0x1290 flags=0x4
+  vaddr=0x1000209000 filesz=0x0 memsz=0x8 flags=0x6
+root ELF OK: riscv64imac-unknown-none-elf size=41472 bytes memsz=31924
+== kernel (rv) ==
+   Compiling vifast-abi v0.1.0 (/private/tmp/kt720-old/crates/vifast-abi)
+   Compiling vifast-elf v0.1.0 (/private/tmp/kt720-old/crates/vifast-elf)
+   Compiling vifast-kernel-riscv64 v0.1.0 (/private/tmp/kt720-old/crates/vifast-kernel-riscv64)
+   Compiling vifast-virtio v0.1.0 (/private/tmp/kt720-old/crates/vifast-virtio)
+   Compiling vifast-pte v0.1.0 (/private/tmp/kt720-old/crates/vifast-pte)
+   Compiling vifast-arch v0.1.0 (/private/tmp/kt720-old/crates/vifast-arch)
+   Compiling vifast-kernel v0.1.0 (/private/tmp/kt720-old/crates/vifast-kernel)
+   Compiling vifast-arch-riscv64 v0.1.0 (/private/tmp/kt720-old/crates/vifast-arch-riscv64)
+   Compiling vifast-runtime v0.1.0 (/private/tmp/kt720-old/crates/vifast-runtime)
+   Compiling vifast-platform-riscv64 v0.1.0 (/private/tmp/kt720-old/crates/vifast-platform-riscv64)
+    Finished `release` profile [optimized + debuginfo] target(s) in 9.12s
+== BUILD OK ==
+-rwxr-xr-x@ 1 mps  wheel  3081800 Dec 12 07:37 target/riscv64gc-unknown-none-elf/release/vifast-kernel-riscv64
+-rwxr-xr-x@ 1 mps  wheel     8568 Dec 12 07:36 target/riscv64imac-unknown-none-elf/root-task/vifast-bin.stripped
+-rwxr-xr-x@ 1 mps  wheel    25128 Dec 12 07:36 target/riscv64imac-unknown-none-elf/root-task/vifast-client.stripped
+-rwxr-xr-x@ 1 mps  wheel    41472 Dec 12 07:37 target/riscv64imac-unknown-none-elf/root-task/vifast-root.stripped
+-rwxr-xr-x@ 1 mps  wheel    62024 Dec 12 07:36 target/riscv64imac-unknown-none-elf/root-task/vifast-server.stripped

@@ -1,0 +1,136 @@
+
+OpenSBI v1.8.1
+   ____                    _____ ____ _____
+  / __ \                  / ____|  _ \_   _|
+ | |  | |_ __   ___ _ __ | (___ | |_) || |
+ | |  | | '_ \ / _ \ '_ \ \___ \|  _ < | |
+ | |__| | |_) |  __/ | | |____) | |_) || |_
+  \____/| .__/ \___|_| |_|_____/|____/_____|
+        | |
+        |_|
+
+Platform Name               : riscv-virtio,qemu
+Platform Features           : medeleg
+Platform HART Count         : 1
+Platform HART Protection    : pmp
+Platform IPI Device         : aclint-mswi
+Platform Timer Device       : aclint-mtimer @ 10000000Hz
+Platform Console Device     : uart8250
+Platform HSM Device         : ---
+Platform PMU Device         : ---
+Platform Reboot Device      : syscon-reboot
+Platform Shutdown Device    : syscon-poweroff
+Platform Suspend Device     : ---
+Platform CPPC Device        : ---
+Firmware Base               : 0x80000000
+Firmware Size               : 321 KB
+Firmware RW Offset          : 0x40000
+Firmware RW Size            : 65 KB
+Firmware Heap Offset        : 0x47000
+Firmware Heap Size          : 37 KB (total), 0 KB (reserved), 12 KB (used), 23 KB (free)
+Firmware Scratch Size       : 4096 B (total), 1464 B (used), 2632 B (free)
+Runtime SBI Version         : 3.0
+Standard SBI Extensions     : time,rfnc,ipi,base,hsm,srst,pmu,dbcn,fwft,legacy,dbtr,sse
+Experimental SBI Extensions : none
+
+Domain0 Name                : root
+Domain0 Boot HART           : 0
+Domain0 HARTs               : 0*
+Domain0 Region00            : 0x0000000080040000-0x000000008005ffff M: (F,R,W) S/U: ()
+Domain0 Region01            : 0x0000000080000000-0x000000008003ffff M: (F,R,X) S/U: ()
+Domain0 Region02            : 0x0000000000100000-0x0000000000100fff M: (I,R,W) S/U: (R,W)
+Domain0 Region03            : 0x0000000010000000-0x0000000010000fff M: (I,R,W) S/U: (R,W)
+Domain0 Region04            : 0x0000000002000000-0x000000000200ffff M: (I,R,W) S/U: ()
+Domain0 Region05            : 0x000000000c400000-0x000000000c5fffff M: (I,R,W) S/U: (R,W)
+Domain0 Region06            : 0x000000000c000000-0x000000000c3fffff M: (I,R,W) S/U: (R,W)
+Domain0 Region07            : 0x0000000000000000-0xffffffffffffffff M: () S/U: (R,W,X)
+Domain0 Next Address        : 0x0000000080200000
+Domain0 Next Arg1           : 0x0000000087e00000
+Domain0 Next Mode           : S-mode
+Domain0 SysReset            : yes
+Domain0 SysSuspend          : yes
+
+Boot HART ID                : 0
+Boot HART Domain            : root
+Boot HART Priv Version      : v1.12
+Boot HART Base ISA          : rv64imafdch
+Boot HART ISA Extensions    : sstc,zicntr,zihpm,zicboz,zicbom,sdtrig,svadu
+Boot HART PMP Count         : 16
+Boot HART PMP Granularity   : 2 bits
+Boot HART PMP Address Bits  : 54
+Boot HART MHPM Info         : 16 (0x0007fff8)
+Boot HART Debug Triggers    : 2 triggers
+Boot HART MIDELEG           : 0x0000000000001666
+Boot HART MEDELEG           : 0x0000000000f4b509
+TAP version 13
+1..9
+# pager image: hart=0 stvec=0x802000a0 direct=1 satp=0x80000000000804e8 mode=8 root=0x804e8000 obj_arena=0x804f8000-0x80510000 untyped=2 cspace=4
+# pager: start objects=5 caps=6
+# pager: after loads+frames objects=78
+# pager: after cnodes+eps+vspaces objects=86
+U: pager up
+# u-mode fault: scause=0xd stval=0x40100000 sepc=0x40000492 from_u=1 kernel_addr=0 recover=0 faultkind=Vm{vspace=2, va=0x40100000, access=Read, reason=NotMapped}
+# pager: fault kind=Vm va=0x40100000 asid=2 access=Read reason=NotMapped sepc=0x40000492
+# u-mode fault: scause=0xd stval=0x40101000 sepc=0x40000492 from_u=1 kernel_addr=0 recover=0 faultkind=Vm{vspace=2, va=0x40101000, access=Read, reason=NotMapped}
+# pager: fault kind=Vm va=0x40101000 asid=2 access=Read reason=NotMapped sepc=0x40000492
+# u-mode fault: scause=0xd stval=0x40102000 sepc=0x40000492 from_u=1 kernel_addr=0 recover=0 faultkind=Vm{vspace=2, va=0x40102000, access=Read, reason=NotMapped}
+# pager: fault kind=Vm va=0x40102000 asid=2 access=Read reason=NotMapped sepc=0x40000492
+# u-mode fault: scause=0xd stval=0x40182000 sepc=0x400004ac from_u=1 kernel_addr=0 recover=0 faultkind=Vm{vspace=3, va=0x40182000, access=Read, reason=NotMapped}
+# pager: fault kind=Vm va=0x40182000 asid=3 access=Read reason=NotMapped sepc=0x400004ac
+# u-mode fault: scause=0xd stval=0x401b0000 sepc=0x400004ac from_u=1 kernel_addr=0 recover=0 faultkind=Vm{vspace=3, va=0x401b0000, access=Read, reason=NotMapped}
+# pager: fault kind=Vm va=0x401b0000 asid=3 access=Read reason=NotMapped sepc=0x400004ac
+# u-mode fault: scause=0xd stval=0x401b1000 sepc=0x400004ac from_u=1 kernel_addr=0 recover=0 faultkind=Vm{vspace=3, va=0x401b1000, access=Read, reason=NotMapped}
+# pager: fault kind=Vm va=0x401b1000 asid=3 access=Read reason=NotMapped sepc=0x400004ac
+# u-mode fault: scause=0xd stval=0x40100000 sepc=0x40000492 from_u=1 kernel_addr=0 recover=0 faultkind=Vm{vspace=2, va=0x40100000, access=Read, reason=NotMapped}
+# pager: fault kind=Vm va=0x40100000 asid=2 access=Read reason=NotMapped sepc=0x40000492
+# u-mode fault: scause=0xd stval=0x40102000 sepc=0x40000492 from_u=1 kernel_addr=0 recover=0 faultkind=Vm{vspace=2, va=0x40102000, access=Read, reason=NotMapped}
+# pager: fault kind=Vm va=0x40102000 asid=2 access=Read reason=NotMapped sepc=0x40000492
+# u-mode fault: scause=0xd stval=0x40182000 sepc=0x400004ac from_u=1 kernel_addr=0 recover=0 faultkind=Vm{vspace=3, va=0x40182000, access=Read, reason=NotMapped}
+# pager: fault kind=Vm va=0x40182000 asid=3 access=Read reason=NotMapped sepc=0x400004ac
+# sys: nr=14 err=0 value=0 tcb=89 state=BlockedOnSend src=core
+# u-mode exit: code=0 faultkind=Exit{0} tcb=89 state=BlockedOnSend
+# u-mode fault: scause=0xd stval=0x401d0000 sepc=0x400004ac from_u=1 kernel_addr=0 recover=0 faultkind=Vm{vspace=3, va=0x401d0000, access=Read, reason=NotMapped}
+# pager: fault kind=Vm va=0x401d0000 asid=3 access=Read reason=NotMapped sepc=0x400004ac
+# pager: fault kind=Vm va=0x40100000 client=0 access=Read reason=NotMapped core_fault=1 faults=10 ready=1 const:page=4096 const:sector=512
+# pager: cache const:capacity=3 hits=2 misses=7 evictions=4 reads=7 sectors=56 served=9 rejected=1 entries=3 unique=3 (=entries(3) nếu keys_unique) shared=2 reloads=2 const:clients=4 magic=0x4b54373050414745 const:magic_expected=0x4b54373050414745
+# pager: map p2_a=0x8202a000 p2_b=0x8202a000 p2_same=1 (=p2_a==p2_b) hit_delta0=1 (reads_before=7 reads_after=7) mapping_bad=0 walks_ok=9
+# pager: evict evictions=4 (=misses(7)-min(capacity(3),unique(3))) walk_gone=1 (file=0 page=1 va=0x40101000) pa_changed=1 (file=0 page=0 first=0x8202a000 reload=0x8202c000) reloads=2 kernel_data_ok=9 kernel_data_bad=0 a_done=5 b_done=4
+# pager: data a_ok=5 a_bytes=20480 (=a_ok*4096) a_bad=0 a_bad_bytes=0 b_ok=4 b_bytes=16384 (=b_ok*4096) b_bad=0 b_bad_bytes=0
+# pager: reject client=1 page=99 status=5 name=InvalidArgument reads_before=7 reads_after=7 delta=0 (=reads_after-reads_before) exit=0x80000005
+# pager: neg aux_status=2 name=WrongObjectType over_status=10 name=AlreadyMapped pa_same=1 (walk=0x82034000 exp=0x82034000) magic=0x4b543730434c4942 const:neg_over=10 (aux=P_SELF là CNode cap, không phải VSpace ⇒ core trả WrongObjectType trước object layer)
+ok 1 - pager fault den server va nap trang
+ok 2 - pager hit khong doc backend
+ok 3 - pager eviction LRU khong mat du lieu
+ok 4 - pager hai client chia se mot trang
+ok 5 - pager page ngoai file tra ma
+ok 6 - pager ca am quyen va khong ghi de
+# pager: invariant reads=7 misses=7 sectors=56 const:sectors_per_page=8 ok=1
+ok 7 - pager bat bien reads==misses
+# u-mode fault: scause=0xd stval=0x40060000 sepc=0x400001a8 from_u=1 kernel_addr=0 recover=0 faultkind=Vm{vspace=4, va=0x40060000, access=Read, reason=NotMapped}
+# pager: fault kind=Vm va=0x40060000 asid=4 access=Read reason=NotMapped sepc=0x400001a8
+# u-mode fault: scause=0xd stval=0x40061000 sepc=0x400001a8 from_u=1 kernel_addr=0 recover=0 faultkind=Vm{vspace=4, va=0x40061000, access=Read, reason=NotMapped}
+# pager: fault kind=Vm va=0x40061000 asid=4 access=Read reason=NotMapped sepc=0x400001a8
+# sys: nr=14 err=0 value=0 tcb=93 state=BlockedOnSend src=core
+# u-mode exit: code=0 faultkind=Exit{0} tcb=93 state=BlockedOnSend
+# u-mode fault: scause=0xd stval=0x40080000 sepc=0x400001a8 from_u=1 kernel_addr=0 recover=0 faultkind=Vm{vspace=5, va=0x40080000, access=Read, reason=NotMapped}
+# pager: fault kind=Vm va=0x40080000 asid=5 access=Read reason=NotMapped sepc=0x400001a8
+# u-mode fault: scause=0xd stval=0x40081000 sepc=0x400001a8 from_u=1 kernel_addr=0 recover=0 faultkind=Vm{vspace=5, va=0x40081000, access=Read, reason=NotMapped}
+# pager: fault kind=Vm va=0x40081000 asid=5 access=Read reason=NotMapped sepc=0x400001a8
+# sys: nr=14 err=0 value=0 tcb=95 state=BlockedOnSend src=core
+# u-mode exit: code=0 faultkind=Exit{0} tcb=95 state=BlockedOnSend
+# sys: nr=14 err=0 value=0 tcb=87 state=Inactive src=core
+# u-mode exit: code=0 faultkind=Exit{0} tcb=87 state=Inactive
+# pager: objmem objects=97 caps=101 frames=53 pt=15 vs=5 maps=60
+# pager: exit pager=0 a=0 b=2147483653 steps=40 const:starts=3 exits=3 (=(pager==0)+(a==0)+(b==0x8000_0000|status))
+# pager: clients=4 deliveries=14 faults=14 served=13 rejected=1 expected_va=11 distinct_va=11 ok=1
+ok 8 - pager giao dung mot lan
+# sys: nr=14 err=0 value=0 tcb=127 state=Inactive src=core
+# u-mode exit: code=0 faultkind=Exit{0} tcb=127 state=Inactive
+# sys: nr=14 err=0 value=0 tcb=129 state=Inactive src=core
+# u-mode exit: code=0 faultkind=Exit{0} tcb=129 state=Inactive
+# fpu: tcb_a=127 tcb_b=129 slot_a=1 slot_b=2 valid_a=1 valid_b=1 saves=19 skipped=69 restores=53 fresh=35 overflow=0 steps=18 code_a=0 code_b=0
+ok 9 - fpu hai tac vu khong lan thanh ghi
+# stack: noload=1 block=32768 harts=1 distinct=1 canary=0 base=0x80415000
+# stack hart=0 base=0x80415000 top=0x8041d000 low=0x8041ab30 used=9424 canary=0
+# ktest-pager: taps=9 ok=1
+PANIC: KT-70 pager va page cache va FPU xong (9 TAP, 0 fail)
