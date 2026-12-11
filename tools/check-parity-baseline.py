@@ -13,21 +13,28 @@ nhau, cũng không có gì bắt lời khai "đã xanh" phải có log đi kèm.
 Tệp này làm ba việc
 -------------------
 1. Đọc `agent/JOURNAL/k6r02/baseline.toml` (`tomllib`) và **bắt buộc** đủ trường:
-   `total`, `ok`, `not_ok`, `deferred`, `run_log`, `date`, `status`, `note`.
+   `total`, `ok`, `not_ok`, `deferred`, `run_log`, `date`, `status`, `note` + **ba trường danh
+   tính phép đo**: `mode` (`transcript|serial`), `image` (`product|ktest-proc|custom`),
+   `negative` (`none|wrong-expect|no-send`).
 2. Đọc **log đã commit** (`run_log`), parse các dòng `# parity: …=…` để lấy `total`, `ok`,
-   `not_ok`, `deferred`, `KET_LUAN`; đồng thời đếm **thân TAP** (`ok N - …` / `not ok N - …`)
-   để con số trong log không thể "đá" khỏi nội dung thật.
+   `not_ok`, `deferred`, `KET_LUAN`; đối chiếu **dòng đầu `# run.sh:`** để bắt buộc log được đo
+   đúng `mode`/`image`/`negative` mà baseline khai — KT-700: log `ktest-proc` từng bị đọc như
+   "năng lực shell sản phẩm" chỉ vì không ai so ảnh/mode của log với lời khai; đồng thời đếm
+   **thân TAP** (`ok N - …` / `not ok N - …`) để con số trong log không thể "đá" khỏi nội dung.
 3. ĐỎ (mã có tên) khi: thiếu baseline/log, log (hoặc baseline) **không tracked**
    (`git ls-files --error-unmatch`), số trong baseline ≠ log, `ok + not_ok != total`, `status`
-   lạ, `status` khai "xanh" nhưng `not_ok > 0`, hoặc log kết luận `KET_LUAN=not_ok` mà baseline
-   không phải `known-gap`. Fail-closed: mọi trường không đọc được/lạ ⇒ ĐỎ, không PASS mặc định.
+   lạ, `status` khai "xanh" nhưng `not_ok > 0`, log kết luận `KET_LUAN=not_ok` mà baseline
+   không phải `known-gap`, `mode`/`negative` lạ (`E_MODE_UNKNOWN`/`E_NEGATIVE_UNKNOWN`), log
+   thiếu dòng `# run.sh:` (`E_LOG_HEADER`), hoặc log khai một `mode`/`image`/`negative` khác
+   baseline (`E_LOG_MODE_MISMATCH`/`E_LOG_IMAGE_MISMATCH`/`E_LOG_NEGATIVE_MISMATCH`).
+   Fail-closed: mọi trường không đọc được/lạ ⇒ ĐỎ, không PASS mặc định.
 
 Vì sao **không** sửa `spec/`
 ----------------------------
-Khoảng trống 4/28 là **năng lực của ảnh demo** (mode transcript chỉ chạy 7 lệnh), không phải lỗi
-của `spec/v1-parity.toml`. Task này chỉ thêm máy kiểm **sự thật của lời khai**; muốn nâng `ok`
-thì phải thêm lệnh vào shell U-mode theo task riêng rồi đo lại — không nới ngưỡng, không sửa
-baseline cho khớp ý muốn.
+Khoảng trống của vòng `transcript` cũ là **năng lực của ảnh demo** (script nội bộ kernel), không
+phải lỗi của `spec/v1-parity.toml`. Task này chỉ thêm máy kiểm **sự thật của lời khai**; muốn nâng
+`ok` thì phải **đo đúng ảnh + đúng đường** (KT-700: `--mode serial --image product`) rồi cập nhật
+baseline theo log thật — không nới ngưỡng, không sửa baseline cho khớp ý muốn.
 
 Giới hạn (ghi rõ để không ai đọc quá lời)
 ----------------------------------------
@@ -38,7 +45,7 @@ chặn việc đó là lịch sử git + review, không phải tệp này.
 Dùng
 ----
     python3.12 tools/check-parity-baseline.py --root <REPO_ROOT>
-    python3.12 tools/check-parity-baseline.py --selftest     # 17 ca, thuần thư mục tạm + git init
+    python3.12 tools/check-parity-baseline.py --selftest     # 24 ca, thuần thư mục tạm + git init
 
 Exit: 0 = xanh; 1 = có mã ĐỎ (fail-closed); 2 = dùng sai / thiếu Python ≥ 3.11.
 """
@@ -63,23 +70,38 @@ except ModuleNotFoundError:  # pragma: no cover - chốt cứng theo AGENTS §6
 
 BASELINE_REL = "agent/JOURNAL/k6r02/baseline.toml"
 
-# Trường **bắt buộc** của baseline: bốn số đếm + đường dẫn log + ngày + trạng thái + lý do.
+# Trường **bắt buộc** của baseline: bốn số đếm + đường dẫn log + ngày + trạng thái + lý do
+# + **danh tính phép đo** (`mode`/`image`/`negative`) — KT-700: không có ba trường này thì một
+# log đo sai ảnh/đường vẫn "khớp" baseline mà không ai thấy.
 INT_KEYS = ("total", "ok", "not_ok", "deferred")
-STR_KEYS = ("run_log", "date", "status", "note")
+STR_KEYS = ("run_log", "date", "status", "note", "mode", "image", "negative")
 REQUIRED_KEYS = INT_KEYS + STR_KEYS
 
 # `status` hợp lệ. `known-gap` = có not_ok **đã biết** và đã ghi lý do; `green` = không còn
 # not_ok. Bất kỳ giá trị khác ⇒ ĐỎ `E_STATUS_UNKNOWN` (không có trạng thái "tạm tha").
 ALLOWED_STATUS = ("known-gap", "green")
 
+# Danh tính phép đo — giá trị lạ ⇒ ĐỎ (`E_MODE_UNKNOWN`/`E_NEGATIVE_UNKNOWN`);
+# khớp với cột `mode=` / `negative=` mà `test/parity/run.sh` in ở dòng đầu log.
+ALLOWED_MODE = ("transcript", "serial")
+ALLOWED_NEGATIVE = ("none", "wrong-expect", "no-send")
+
 # Số ca tự kiểm — chốt fail-closed: thêm/bớt ca mà không sửa hằng ⇒ ĐỎ.
-SELFTEST_CASES_EXPECTED = 17
+SELFTEST_CASES_EXPECTED = 24
 
 RE_PARITY_LINE = re.compile(r"^#\s*parity:\s*(.*)$")
+RE_RUNSH_LINE = re.compile(r"^#\s*run\.sh:\s*(.*)$")
 RE_PAIR = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(\S+)")
 RE_TAP_OK = re.compile(r"^ok (\d+) - ")
 RE_TAP_NOTOK = re.compile(r"^not ok (\d+) - ")
 RE_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+# Dòng TAP do **kernel** in trong **mỗi** log boot của ảnh sản phẩm (D2-348: đúng một
+# `ok 1 - k3 boot` mỗi boot). Log aggregate của runner chứa ảnh chụp **mỗi lệnh một boot**
+# (KT-700: 28 boot), nên nếu đếm cả các dòng ấy thì chúng trùng số thứ tự với TAP của runner
+# ⇒ `E_TAP_SEQ` đỏ oan. Chỉ bỏ **đúng** marker boot này; mọi dòng TAP khác vẫn bị đếm
+# (fail-closed với ảnh/ suite lạ in TAP riêng).
+KERNEL_BOOT_TAP = re.compile(r"^ok \d+ - k3 boot$")
 
 LOG_COUNT_KEYS = ("total", "ok", "not_ok", "deferred")
 
@@ -138,13 +160,15 @@ def is_tracked(root: Path, rel: str) -> bool | None:
 # --------------------------------------------------------------------------- parse
 
 
-def parse_log(text: str) -> tuple[dict[str, str], list[str], list[int], list[int]]:
-    """Trả (khoá `# parity:` → giá trị, lỗi cấu trúc, số thứ tự TAP ok, số thứ tự TAP not ok)."""
+def parse_log(text: str) -> tuple[dict[str, str], list[str], list[int], list[int], int]:
+    """Trả (khoá `# parity:` → giá trị, lỗi cấu trúc, số thứ tự TAP ok, số thứ tự TAP not ok,
+    số dòng TAP boot của kernel đã bỏ qua)."""
     values: dict[str, str] = {}
     errors: list[str] = []
     seen_conflict: set[str] = set()
     ok_nums: list[int] = []
     notok_nums: list[int] = []
+    kernel_ignored = 0
     for lineno, line in enumerate(text.splitlines(), 1):
         m = RE_PARITY_LINE.match(line)
         if m:
@@ -161,12 +185,27 @@ def parse_log(text: str) -> tuple[dict[str, str], list[str], list[int], list[int
             continue
         m = RE_TAP_OK.match(line)
         if m:
+            if KERNEL_BOOT_TAP.match(line):
+                kernel_ignored += 1
+                continue
             ok_nums.append(int(m.group(1)))
             continue
         m = RE_TAP_NOTOK.match(line)
         if m:
             notok_nums.append(int(m.group(1)))
-    return values, errors, ok_nums, notok_nums
+    return values, errors, ok_nums, notok_nums, kernel_ignored
+
+def parse_header(text: str) -> dict[str, str] | None:
+    """Đọc **dòng `# run.sh:` đầu tiên** — danh tính phép đo do runner in trước mọi boot.
+
+    Trả `None` khi log không có dòng đó (log lạ/không do `test/parity/run.sh` sinh) ⇒ nơi gọi
+    ĐỎ `E_LOG_HEADER` (fail-closed: không xác thực được log được đo bằng ảnh/mode nào).
+    """
+    for line in text.splitlines():
+        m = RE_RUNSH_LINE.match(line)
+        if m:
+            return dict(RE_PAIR.findall(m.group(1)))
+    return None
 
 
 # --------------------------------------------------------------------------- kiểm một cây
@@ -220,6 +259,16 @@ def check_root(root: Path) -> Result:
     if status not in ALLOWED_STATUS:
         res.fail("E_STATUS_UNKNOWN", f"`status`={status!r} không thuộc {list(ALLOWED_STATUS)}")
 
+    # Danh tính phép đo phải là giá trị đã biết — không có "mode/negative lạ rồi bỏ qua".
+    mode = data["mode"]
+    if mode not in ALLOWED_MODE:
+        res.fail("E_MODE_UNKNOWN", f"`mode`={mode!r} không thuộc {list(ALLOWED_MODE)}")
+    negative = data["negative"]
+    if negative not in ALLOWED_NEGATIVE:
+        res.fail("E_NEGATIVE_UNKNOWN", f"`negative`={negative!r} không thuộc {list(ALLOWED_NEGATIVE)}")
+    if not data["image"].strip():
+        res.fail("E_IMAGE_EMPTY", "`image` rỗng — phải nêu ảnh đã đo (product|ktest-proc|custom)")
+
     # Số học nội tại: total = ok + not_ok (deferred nằm **ngoài** total, khớp `run.sh`).
     total, ok, not_ok = data["total"], data["ok"], data["not_ok"]
     if ok + not_ok != total:
@@ -253,12 +302,38 @@ def check_root(root: Path) -> Result:
         res.fail("E_LOG_PARSE", f"không đọc được {run_log}: {exc}")
         return res
 
-    values, log_errors, ok_nums, notok_nums = parse_log(log_text)
+    values, log_errors, ok_nums, notok_nums, kernel_tap = parse_log(log_text)
+    if kernel_tap:
+        res.note(
+            f"W_TAP_BOOT: bỏ {kernel_tap} dòng TAP boot của kernel (`ok N - k3 boot`) — "
+            "mỗi boot in một bộ TAP riêng, không phải TAP của runner"
+        )
     for err in log_errors:
         res.fail("E_LOG_CONFLICT", f"{run_log}: {err}")
     if not values:
         res.fail("E_LOG_PARSE", f"{run_log} không có dòng `# parity: …=…` nào")
         return res
+
+    # Danh tính phép đo: log **phải** do runner sinh (có dòng `# run.sh:`) và phải đo **đúng**
+    # `mode`/`image`/`negative` mà baseline khai. Đây là vế KT-700: một log đo ảnh `ktest-proc`
+    # từng được đọc như thể là shell sản phẩm; thiếu phép so này thì lỗi ấy lặp lại được.
+    header = parse_header(log_text)
+    if header is None:
+        res.fail("E_LOG_HEADER", f"{run_log} thiếu dòng `# run.sh:` — không xác thực được mode/ảnh")
+    else:
+        for key, code in (
+            ("mode", "E_LOG_MODE"),
+            ("image", "E_LOG_IMAGE"),
+            ("negative", "E_LOG_NEGATIVE"),
+        ):
+            got = header.get(key)
+            if got is None:
+                res.fail(f"{code}_MISSING", f"{run_log}: dòng `# run.sh:` thiếu `{key}=`")
+            elif got != data[key]:
+                res.fail(
+                    f"{code}_MISMATCH",
+                    f"baseline {key}={data[key]!r} ≠ log {key}={got!r} ({run_log})",
+                )
 
     for key in LOG_COUNT_KEYS:
         if key not in values:
@@ -312,10 +387,14 @@ not_ok = 2
 deferred = 0
 run_log = "agent/JOURNAL/k6r02/run.log"
 date = "2026-12-10"
+mode = "serial"
+image = "product"
+negative = "none"
 note = "ca tự kiểm"
 """
 
-GOOD_LOG = """# run.sh: thân TAP giả cho ca tự kiểm (không QEMU)
+GOOD_LOG = """# run.sh: task=KT-77a mode=serial image=product smp=1 negative=none
+# run.sh: thân TAP giả cho ca tự kiểm (không QEMU)
 # parity: total=4 ok=2 deferred=0 active=4
 ok 1 - help
 ok 2 - echo
@@ -524,6 +603,86 @@ def selftest() -> int:
                 "empty-note",
                 _fixture(scratch, "empty-note", baseline=GOOD_BASELINE.replace('note = "ca tự kiểm"', 'note = "   "')),
                 "E_BASELINE_NOTE",
+            )
+
+            # 18) log đo `transcript` nhưng baseline khai `serial` ⇒ lời khai sai đường đo
+            _expect(
+                scratch,
+                counter,
+                fails,
+                "log-mode-mismatch",
+                _fixture(scratch, "log-mode-mismatch", baseline=GOOD_BASELINE.replace('mode = "serial"', 'mode = "transcript"')),
+                "E_LOG_MODE_MISMATCH",
+            )
+
+            # 19) log đo `ktest-proc` nhưng baseline khai `product` ⇒ đúng lỗi KT-700 (đo sai ảnh)
+            _expect(
+                scratch,
+                counter,
+                fails,
+                "log-image-mismatch",
+                _fixture(scratch, "log-image-mismatch", baseline=GOOD_BASELINE.replace('image = "product"', 'image = "ktest-proc"')),
+                "E_LOG_IMAGE_MISMATCH",
+            )
+
+            # 20) log là ca âm `wrong-expect` nhưng baseline khai lượt dương ⇒ không được lẫn
+            _expect(
+                scratch,
+                counter,
+                fails,
+                "log-negative-mismatch",
+                _fixture(scratch, "log-negative-mismatch", baseline=GOOD_BASELINE.replace('negative = "none"', 'negative = "wrong-expect"')),
+                "E_LOG_NEGATIVE_MISMATCH",
+            )
+
+            # 21) log không có dòng `# run.sh:` ⇒ không xác thực được mode/ảnh (fail-closed)
+            no_header_log = "\n".join(line for line in GOOD_LOG.splitlines() if not line.startswith("# run.sh:")) + "\n"
+            _expect(
+                scratch,
+                counter,
+                fails,
+                "log-header-missing",
+                _fixture(scratch, "log-header-missing", log=no_header_log),
+                "E_LOG_HEADER",
+            )
+
+            # 22) `mode` lạ trong baseline ⇒ không có "mode lạ rồi bỏ qua"
+            _expect(
+                scratch,
+                counter,
+                fails,
+                "mode-unknown",
+                _fixture(scratch, "mode-unknown", baseline=GOOD_BASELINE.replace('mode = "serial"', 'mode = "parallel"')),
+                "E_MODE_UNKNOWN",
+            )
+
+            # 23) `negative` lạ trong baseline ⇒ không có "ca âm lạ rồi bỏ qua"
+            _expect(
+                scratch,
+                counter,
+                fails,
+                "negative-unknown",
+                _fixture(scratch, "negative-unknown", baseline=GOOD_BASELINE.replace('negative = "none"', 'negative = "maybe"')),
+                "E_NEGATIVE_UNKNOWN",
+            )
+
+            # 24) TAP boot của kernel (`ok N - k3 boot`) nằm trong log aggregate KHÔNG được
+            #     trùng số thứ tự với TAP của runner (KT-700: mỗi lệnh một boot) — ca DƯƠNG:
+            #     bỏ đúng marker boot rồi thì thân TAP của runner vẫn liên tục 1..total.
+            boot_tap_log = GOOD_LOG.replace(
+                "ok 1 - help",
+                "TAP version 13\n1..1\nok 1 - k3 boot\nok 1 - help",
+            ).replace(
+                "ok 2 - echo",
+                "TAP version 13\n1..1\nok 1 - k3 boot\nok 2 - echo",
+            )
+            _expect(
+                scratch,
+                counter,
+                fails,
+                "kernel-boot-tap-ignored",
+                _fixture(scratch, "kernel-boot-tap-ignored", log=boot_tap_log),
+                None,
             )
         except (RuntimeError, OSError) as exc:
             fails.append(f"hạ tầng tự kiểm hỏng: {exc}")
