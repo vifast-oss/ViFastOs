@@ -34,7 +34,8 @@
 #   bash test/boot/soak.sh --features product-shell,product-fs --disk [NBOOT] [LANES]
 #                                                    # **KT-347b** soak **đĩa thật**: gắn
 #                                                    # `virtio-blk-pci` (đĩa 4 MiB, snapshot=on) và
-#                                                    # đòi `# product fs: medium=virtio-blk` mỗi boot
+#                                                    # đòi `# fs: medium=virtio-blk ` mỗi boot
+#                                                    # (KT-714: marker hiện hành do `fs_qemu` in)
 #   bash test/boot/soak.sh --help
 #
 # Biến môi trường: `SOAK_LOGDIR`/`KT_LOGDIR` (mặc định `$V2_RUN_TMP` hoặc `$TMPDIR/k3-soak.<pid>`),
@@ -543,8 +544,12 @@ boot_one_shell() {
     n="$(grep -cE '^# build: algo=[0-9A-Za-z._-]+ inputs=[0-9a-f]+ dirty=0$' "$out" || true)"
     [ "${n:-0}" -eq 1 ] || why="$why build-line=${n:-0}/1"
     # **KT-347b** — soak đĩa thật: mỗi boot phải mở được FS trên `virtio-blk` (không chỉ "có -drive").
+    # **KT-714** — marker **hiện hành**: sau cutover FS U-mode, kernel **không** còn in
+    # `# product fs: medium=` (chỉ `arena`/`u-mode rig`/`no device`); dòng chứng minh mount thật do
+    # `fs_qemu` in **sau khi `Fs::initialize()` thành công**: `# fs: medium=virtio-blk sectors=…`.
+    # Marker cũ đã **chết** ⇒ mọi boot đĩa thật đỏ oan. Đây đúng marker `t26.sh` dùng từ KT-705.
     if [ "$DISK_MODE" -eq 1 ]; then
-        grep -qE '^# product fs: medium=virtio-blk ' "$out" || why="$why no-virtio-blk-fs"
+        grep -qE '^# fs: medium=virtio-blk ' "$out" || why="$why no-virtio-blk-fs"
     fi
     # (5) không PANIC (fail-closed, tính cả dòng thụt đầu dòng).
     n="$(grep -cE '^[[:space:]]*PANIC' "$out" || true)"

@@ -1,0 +1,10 @@
+# KT-714 — kiem marker tren log that (khong QEMU), 2026-12-11T16:25:20Z
+CU  '^# product fs: medium=virtio-blk ' tren A -> KHONG-KHOP (marker da chet)
+MOI '^# fs: medium=virtio-blk ' tren A -> KHOP
+MOI '^# fs: medium=virtio-blk ' tren B -> KHOP
+MOI '^# fs: medium=virtio-blk ' tren A-bo-dong -> KHONG-KHOP (dung fail-closed)
+grep 'medium=' kernel/ lib/ (*.rs) -> 0 dong
+MOI '^# fs: medium=virtio-blk ' tren boot-1 cua luot soak KT-714 -> KHONG-KHOP (FS chua mount: dia chua seed)
+# nguon A: agent/JOURNAL/kt705-n2/boots/boot-1.log
+# nguon B: agent/JOURNAL/kt703-c5/c5-double.log
+# nguon C: boot-1 cua luot soak ngan (logdir agent/JOURNAL/kt714-soak-marker/boots)
