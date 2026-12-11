@@ -129,6 +129,8 @@ struct Rig {
     /// Cap `Untyped` nguồn (dùng cho `Frame` demand).
     untyped: CapId,
     fault: SlotRef,
+    /// `ObjId` của `Endpoint` fault — đọc **hàng gửi** ở đầu nhận (`KT-713`).
+    fault_obj: ObjId,
     reply: SlotRef,
     tcb_obj: [ObjId; N_TCB],
 }
@@ -184,6 +186,172 @@ struct PageCache {
     pa: u64,
 }
 
+// ------------------------------------------------ sổ "pager giao đúng một lần" (`KT-713`)
+
+/// Trần sổ `(client, va)` của ảnh — ba cặp (A, B, kill) + dư; tràn là **fail-closed** (`ok=0`).
+const LEDGER_SLOTS: usize = 8;
+
+/// Một dòng sổ `(client, va)`: số lần **giao** Call và số lần **xử lý** đã quan sát.
+#[derive(Clone, Copy)]
+struct OnceEntry {
+    /// `ObjId` TCB của client (danh tính **của core**, không phải nhãn ở runtime).
+    client: ObjId,
+    /// VA mang trong `pager.fault`.
+    va: u64,
+    /// Số lần Call đã ra khỏi `fault_ep` cho cặp này (đo ở **đầu nhận**).
+    delivered: u32,
+    /// Số lần pager áp chính sách cho cặp này (map+reply, hoặc kết liễu).
+    processed: u32,
+}
+
+/// Sổ rỗng dùng cho khởi tạo mảng cố định.
+const EMPTY_ENTRY: OnceEntry = OnceEntry {
+    client: 0,
+    va: 0,
+    delivered: 0,
+    processed: 0,
+};
+
+/// Bằng chứng "pager giao **đúng một lần**" của **một** boot (`KT-713`, N3/T31).
+///
+/// # Vì sao đếm ở **đầu nhận**
+///
+/// Sổ cũ `ktest_vfs_once.rs` (bị xoá ở `KT-422c`) tự đối chiếu sổ của chính harness (nợ
+/// `D2-136`). Sổ này chỉ ghi nhận thứ **quan sát được ở phía nhận**:
+///
+/// 1. `delivery` — Call đã được **lấy ra khỏi `fault_ep`** (`recv`) và mang danh tính
+///    `(client, va)` của **core** (`take_last_fault`); sau mỗi lượt hàng gửi phải **rỗng**.
+/// 2. `processing` — pager đã **áp chính sách** cho Call đó (`Frame.Map`+`Reply`, hoặc kết liễu).
+///
+/// Bất biến của ảnh: mỗi `pager.fault(client, va)` có `delivered` đúng một, `processed` đúng
+/// một, `duplicates` bằng không, và `faults == delivered == processed`.
+///
+/// **Phạm vi**: chỉ fault `FaultKind::Vm` (`pager.fault`). Fault `Exit(14)` cũng đi `fault_ep`
+/// nhưng pager chỉ `drain` (không có VA, không áp chính sách) nên **không** vào sổ — nếu tính
+/// chung sẽ đụng khoá `(client, 0)` của ca đọc `NULL`.
+struct OnceLedger {
+    entries: [OnceEntry; LEDGER_SLOTS],
+    used: usize,
+    /// Số fault U-mode thật đã phục vụ (một `Stop::Fault` một lần).
+    faults: u32,
+    /// Tổng số Call `Vm` đã lấy ra khỏi `fault_ep`.
+    delivered: u32,
+    /// Tổng số lần áp chính sách.
+    processed: u32,
+    /// Số lần **vượt mức một** (giao lặp hoặc xử lý lặp).
+    duplicates: u32,
+    /// Tràn sổ — fail-closed, không bao giờ được xảy ra với ảnh này.
+    overflow: bool,
+}
+
+impl OnceLedger {
+    /// Sổ rỗng của một boot.
+    fn new() -> Self {
+        Self {
+            entries: [EMPTY_ENTRY; LEDGER_SLOTS],
+            used: 0,
+            faults: 0,
+            delivered: 0,
+            processed: 0,
+            duplicates: 0,
+            overflow: false,
+        }
+    }
+
+    /// Ô của cặp `(client, va)`; chưa có thì thêm (tràn ⇒ `overflow`, trả `None`).
+    fn slot(&mut self, client: ObjId, va: u64) -> Option<&mut OnceEntry> {
+        let mut i = 0usize;
+        while i < self.used {
+            if self.entries[i].client == client && self.entries[i].va == va {
+                return self.entries.get_mut(i);
+            }
+            i += 1;
+        }
+        if self.used >= LEDGER_SLOTS {
+            self.overflow = true;
+            return None;
+        }
+        self.entries[self.used] = OnceEntry {
+            client,
+            va,
+            delivered: 0,
+            processed: 0,
+        };
+        self.used += 1;
+        self.entries.get_mut(self.used - 1)
+    }
+
+    /// Ghi **một** lần **giao** Call cho `(client, va)` — gọi ngay sau `recv` thành công.
+    fn delivery(&mut self, client: ObjId, va: u64) {
+        self.delivered += 1;
+        let duplicate = match self.slot(client, va) {
+            Some(entry) => {
+                entry.delivered += 1;
+                entry.delivered > 1
+            }
+            None => true,
+        };
+        if duplicate {
+            self.duplicates += 1;
+        }
+    }
+
+    /// Ghi **một** lần **xử lý** (áp chính sách) cho `(client, va)`.
+    fn processing(&mut self, client: ObjId, va: u64) {
+        self.processed += 1;
+        let duplicate = match self.slot(client, va) {
+            Some(entry) => {
+                entry.processed += 1;
+                entry.processed > 1
+            }
+            None => true,
+        };
+        if duplicate {
+            self.duplicates += 1;
+        }
+    }
+
+    /// Số **client phân biệt** (TCB) đã có fault — một client một cặp ở ảnh này.
+    fn clients(&self) -> u32 {
+        let mut count = 0u32;
+        let mut i = 0usize;
+        while i < self.used {
+            let mut j = 0usize;
+            let mut seen = false;
+            while j < i {
+                if self.entries[j].client == self.entries[i].client {
+                    seen = true;
+                    break;
+                }
+                j += 1;
+            }
+            if !seen {
+                count += 1;
+            }
+            i += 1;
+        }
+        count
+    }
+
+    /// `true` ⇔ **mọi** bất biến đúng: mỗi cặp giao một, xử lý một; không trùng; không tràn.
+    fn ok(&self) -> bool {
+        if self.overflow || self.used == 0 || self.duplicates != 0 {
+            return false;
+        }
+        if self.faults != self.delivered || self.faults != self.processed {
+            return false;
+        }
+        let mut i = 0usize;
+        while i < self.used {
+            if self.entries[i].delivered != 1 || self.entries[i].processed != 1 {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+}
+
 /// Dừng boot **có tên** khi pager không giữ được bất biến của nó (fail-closed, không im lặng).
 fn fail(platform: &Riscv64Virt, why: &str) -> ! {
     let mut w = PlatformWriter(platform);
@@ -202,6 +370,7 @@ fn build_rig(platform: &Riscv64Virt, untyped: ObjId) -> Rig {
         let ep = m
             .retype(us, ObjType::Endpoint, 0, 0)
             .expect("KT-472: retype fault endpoint");
+        let fault_obj = m.cap_obj(ep).expect("KT-713: fault endpoint obj");
         m.put_cap(root, SLOT_FAULT, ep)
             .expect("KT-472: put fault endpoint");
         let rep = m
@@ -260,6 +429,7 @@ fn build_rig(platform: &Riscv64Virt, untyped: ObjId) -> Rig {
         Rig {
             untyped: uc,
             fault,
+            fault_obj,
             reply: SlotRef::new(root, SLOT_REPLY),
             tcb_obj,
         }
@@ -351,12 +521,30 @@ fn drain_fault(rig: &Rig) -> Option<(ObjId, vifast_core::FaultKind)> {
     core_bridge::with_machine(|m| m.take_last_fault(rig.tcb_obj[T_PAGER]).ok().flatten())
 }
 
+/// **Đầu nhận** (`KT-713`): lấy fault vừa giao cho pager, ghi sổ **một** lần giao cho
+/// `(client, va)`.
+///
+/// Chỉ fault `Vm` (`pager.fault`) vào sổ; fault `Exit(14)` là đường thoát (pager chỉ `drain`),
+/// không có VA và không áp chính sách.
+fn take_delivered_fault(
+    rig: &Rig,
+    ledger: &mut OnceLedger,
+) -> Option<(ObjId, vifast_core::FaultKind)> {
+    let (pid, kind) =
+        core_bridge::with_machine(|m| m.take_last_fault(rig.tcb_obj[T_PAGER]).ok().flatten())?;
+    if let vifast_core::FaultKind::Vm { va, .. } = kind {
+        ledger.delivery(pid, va);
+    }
+    Some((pid, kind))
+}
+
 /// Phục vụ **một** fault U-mode: `inject_fault` → `fault_ep` → pager `recv` + `Reply`.
 fn service_fault(
     rig: &Rig,
     tcb: ObjId,
     vspace: CapId,
     stats: &mut Stats,
+    ledger: &mut OnceLedger,
     cache: &mut PageCache,
 ) -> Action {
     let Some(kind) = FAULT_STATS.last() else {
@@ -374,6 +562,7 @@ fn service_fault(
         return Action::Failed("inject_fault that bai (fault_ep/trang thai TCB)");
     }
     stats.faults += 1;
+    ledger.faults += 1;
     // Pager là người nhận `fault_ep`: `Recv` kèm cap `Reply` ⇒ tác vụ lỗi `BlockedOnReply`.
     if !core_bridge::with_machine(|m| {
         m.recv(rig.tcb_obj[T_PAGER], rig.fault, Some(rig.reply))
@@ -381,14 +570,22 @@ fn service_fault(
     }) {
         return Action::Failed("pager recv fault that bai");
     }
-    let Some((pid, delivered)) =
-        core_bridge::with_machine(|m| m.take_last_fault(rig.tcb_obj[T_PAGER]).ok().flatten())
-    else {
+    let Some((pid, delivered)) = take_delivered_fault(rig, ledger) else {
         return Action::Failed("khong co last_fault sau inject");
     };
     if pid != tcb {
         return Action::Failed("fault cua TCB khac (danh tinh sai)");
     }
+    // **Bất biến đầu nhận**: sau `recv`, hàng gửi `fault_ep` phải **rỗng** — Call còn lại là
+    // giao lặp (fail-closed, không đoán cặp `(client, va)` của message thừa).
+    if core_bridge::with_machine(|m| m.endpoint_send_len(rig.fault_obj).unwrap_or(0)) != 0 {
+        return Action::Failed("fault_ep con Call sau recv (giao lap)");
+    }
+    // VA của `pager.fault` — nguồn là `FaultKind` **của core**, không phải trapframe runtime.
+    let fault_va = match delivered {
+        vifast_core::FaultKind::Vm { va, .. } => va,
+        _ => 0,
+    };
     // Chính sách **theo số đo của core**, không theo trapframe của runtime.
     let demand = matches!(
         delivered,
@@ -447,6 +644,7 @@ fn service_fault(
             return Action::Failed("reply loi");
         }
         stats.mapped += 1;
+        ledger.processing(pid, fault_va);
         if hit {
             stats.hits += 1;
         }
@@ -464,17 +662,23 @@ fn service_fault(
             return Action::Failed("ket lieu TCB loi");
         }
         stats.killed += 1;
+        ledger.processing(pid, fault_va);
         Action::Killed
     }
 }
 
 /// Chạy một tác vụ tới `Exit`/`Halt` (hoặc bị pager kết liễu); fault nào cũng qua pager.
+// Tám tham số là **cố ý**: `stats` (số đo), `ledger` (`KT-713`) và `cache` (page cache
+// `KT-711b`) là ba sổ độc lập, gộp chúng vào một struct sẽ làm mờ nguồn sở hữu — cùng tiền lệ
+// `proc_rt`/`proc_demo` trong crate này.
+#[allow(clippy::too_many_arguments)]
 fn run_until_end(
     platform: &Riscv64Virt,
     rig: &Rig,
     task: &mut Task,
     tcb: ObjId,
     stats: &mut Stats,
+    ledger: &mut OnceLedger,
     cache: &mut PageCache,
     name: &str,
 ) -> Result<Option<Stop>, &'static str> {
@@ -487,7 +691,7 @@ fn run_until_end(
         match stop {
             Stop::Fault => {
                 let fault_sepc = task.tf.sepc;
-                match service_fault(rig, tcb, task.loaded.vspace, stats, cache) {
+                match service_fault(rig, tcb, task.loaded.vspace, stats, ledger, cache) {
                     Action::Resumed { pa, va, hit } => {
                         let resume_sepc = task.tf.sepc;
                         let mut w = PlatformWriter(platform);
@@ -570,6 +774,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         let _ = writeln!(w, "# pager: armed=1 route=core set_pager_faults=1");
     }
     let mut stats = Stats::default();
+    let mut ledger = OnceLedger::new();
     let mut cache = PageCache {
         frame: None,
         va: 0,
@@ -583,6 +788,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         &mut demand,
         rig.tcb_obj[T_DEMAND],
         &mut stats,
+        &mut ledger,
         &mut cache,
         "demand",
     ) {
@@ -627,6 +833,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         &mut share,
         rig.tcb_obj[T_SHARE],
         &mut stats,
+        &mut ledger,
         &mut cache,
         "share",
     ) {
@@ -699,6 +906,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         &mut kill,
         rig.tcb_obj[T_KILL],
         &mut stats,
+        &mut ledger,
         &mut cache,
         "kill",
     ) {
@@ -743,6 +951,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         &mut live,
         rig.tcb_obj[T_LIVE],
         &mut stats,
+        &mut ledger,
         &mut cache,
         "live",
     ) {
@@ -762,6 +971,42 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     }
     if live_exit != 0 {
         fail(platform, "tac vu live exit != 0 (OS khong song nguyen)");
+    }
+
+    // ------------------------------- `KT-713` (N3/T31): sổ "giao đúng một lần" ở **đầu nhận**
+    //
+    // Bất biến: mỗi `pager.fault(client, va)` có đúng một lần giao Call và đúng một lần xử lý.
+    // `queue_after` chốt thêm: cuối boot, hàng gửi `fault_ep` phải **rỗng** — Call còn lại là
+    // giao thừa chưa ai nhận (fail-closed, `ok=0`).
+    let queue_after =
+        core_bridge::with_machine(|m| m.endpoint_send_len(rig.fault_obj).unwrap_or(1));
+    let once_ok = ledger.ok() && queue_after == 0;
+    {
+        let mut w = PlatformWriter(platform);
+        let _ = writeln!(
+            w,
+            "# pager: once faults={} delivered={} processed={} duplicates={} clients={} ok={}",
+            ledger.faults,
+            ledger.delivered,
+            ledger.processed,
+            ledger.duplicates,
+            ledger.clients(),
+            u8::from(once_ok)
+        );
+        if !once_ok {
+            let _ = writeln!(
+                w,
+                "# pager: once detail overflow={} queue_after={}",
+                u8::from(ledger.overflow),
+                queue_after
+            );
+        }
+    }
+    if !once_ok {
+        fail(
+            platform,
+            "bat bien 'pager giao dung mot lan' khong dat (xem '# pager: once')",
+        );
     }
 
     // ------------------------------- tổng kết: đủ ba bằng chứng, rồi thu hồi + halt(0)

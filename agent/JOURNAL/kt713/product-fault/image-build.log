@@ -1,0 +1,46 @@
+   Compiling vifast-traceformat v0.1.0 (/private/tmp/vifast-wt/1/lib/vifast-traceformat)
+   Compiling vifast-pte v0.1.0 (/private/tmp/vifast-wt/1/lib/vifast-pte)
+   Compiling vifast-elf v0.1.0 (/private/tmp/vifast-wt/1/lib/vifast-elf)
+   Compiling vifast-alloc v0.1.0 (/private/tmp/vifast-wt/1/lib/vifast-alloc)
+   Compiling vifast-abi v0.1.0 (/private/tmp/vifast-wt/1/lib/vifast-abi)
+   Compiling vifast-objmem v0.1.0 (/private/tmp/vifast-wt/1/lib/vifast-objmem)
+   Compiling vifast-kbuild v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-kbuild)
+   Compiling vifast-ring v0.1.0 (/private/tmp/vifast-wt/1/lib/vifast-ring)
+   Compiling vifast-sync v0.1.0 (/private/tmp/vifast-wt/1/lib/vifast-sync)
+   Compiling vifast-core v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-core)
+   Compiling vifast-kbin-riscv64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-kbin-riscv64)
+   Compiling vifast-plat-common v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-common)
+   Compiling vifast-plat-riscv64-logic v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-riscv64-logic)
+   Compiling vifast-plat-riscv64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-riscv64)
+warning: vifast-kbin-riscv64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=56e6890b164bec12 dirty=1 rev=bb2ed1b332de
+warning: vifast-kbin-riscv64@0.1.0: KT-404 init.elf 12648 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 child.elf 36568 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 inv.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 memsrv.elf 8560 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 client.elf 8560 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 capa_server.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 capa_client.elf 8568 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ring_server.elf 12640 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ring_client.elf 12720 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 con_client.elf 8928 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_a.elf 8520 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_b.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_c.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_d.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_server.elf 13936 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_a.elf 8528 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_b.elf 8528 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_c.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_d.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ipc_client.elf 18584 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ipc_server.elf 9040 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netcli.elf 8992 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netsrv.elf 9000 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 fpu.elf 6016 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_demand.elf 8760 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_share.elf 8760 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_kill.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_live.elf 8512 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 procsrv.elf 12640 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 shell.elf 13776 B
+    Finished `release` profile [optimized] target(s) in 16.53s

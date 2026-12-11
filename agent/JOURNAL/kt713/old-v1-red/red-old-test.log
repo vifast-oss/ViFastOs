@@ -1,0 +1,25 @@
+   Compiling vifast-abi v0.1.0 (/private/tmp/kt713-old/crates/vifast-abi)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.61s
+     Running unittests src/lib.rs (target/debug/build/vifast-abi/6c397cc9bdab2c95/out/vifast_abi-6c397cc9bdab2c95)
+
+running 1 test
+test kt713_red_before_v1::pager2_third_delivery_is_flagged_not_relabelled ... FAILED
+
+failures:
+
+---- kt713_red_before_v1::pager2_third_delivery_is_flagged_not_relabelled stdout ----
+
+thread 'kt713_red_before_v1::pager2_third_delivery_is_flagged_not_relabelled' (305193986) panicked at crates/vifast-abi/src/lib.rs:1461:9:
+assertion `left == right` failed: message thứ ba là GIAO LẶP: phải có marker riêng, không được in lại PAGER EVICT OK
+  left: Evict
+ right: Dup
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    kt713_red_before_v1::pager2_third_delivery_is_flagged_not_relabelled
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p vifast-abi --lib`
+EXIT=101
