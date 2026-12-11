@@ -1,6 +1,36 @@
-# K6R-02 — đo parity trên HEAD (2026-12-10) + đính chính KT-700 + **đo có đĩa KT-702**
+# K6R-02 — đo parity trên HEAD + đính chính KT-700 + đo có đĩa KT-702 + **đo lại kernel cuối KT-717**
 
-## Đo hiện hành (KT-702, 2026-12-11) — ảnh sản phẩm, serial, **CÓ ĐĨA**
+## Đo hiện hành (KT-717, 2026-12-12) — ảnh sản phẩm, serial, **CÓ ĐĨA**
+
+- **Ảnh đo**: dựng từ **cây hiện tại** (kernel cuối sau KT-715/KT-711b/KT-713) bằng
+  `cargo build -p vifast-kbin-riscv64 --release --features product-all`; dòng danh tính bền
+  `# build: algo=kt134-v6 inputs=c0750201a7eaf562 dirty=0` (P20: danh tính theo build-inputs,
+  không theo sha tệp); sha tệp + đường dẫn ở dòng `# parity: image_path=` của log.
+- **Đường đo**: giữ nguyên KT-702 — `--mode serial --image product --disk <seed> --disk-blocks 96
+  --send-delay-ms 3000 --timeout-ds 400`; mỗi boot dùng **bản sao** đĩa seed.
+- **Đĩa seed**: `tools/kt702-parity-seed.sh` — 96 block, vùng dữ liệu 66 block, `used=6`,
+  `/README` 7 B, `/parity`//`p.txt`//`a.txt` trống; sha256
+  `287ea1a4a4d21f32ecaaee2eb4772758866f6921c2e9da8189b5d63a24b72c73` (49152 B, tất định; trùng KT-702).
+- **Kết quả máy**: `# parity: total=28 ok=28 deferred=0 active=28 spec_total=28 extra=0
+  (active_da_chay=28)`, `not_ok=0 timeout=0 khong_co_shell=0`, master
+  `disk_master_sha256_before=… after=… unchanged=1`, `KET_LUAN=ok (exit 0)`; hạ tầng trước/sau
+  `verdict=OK`, `qemu_con_sot_total=0`.
+- **Toàn bộ 28 mục đạt**, gồm 12 lệnh nhóm FS từng đỏ ở KT-700 (`cd`, `ls`, `cat`, `mkdir`, `rm`,
+  `mv`, `ln`, `stat`, `sync`, `truncate`, `fsck`, `df`). `run`/`runfs`/`exec` vẫn là PASS **yếu**
+  (dòng neo in trước khi đọc FS; `/hello.elf` không có trên seed) — y như KT-700/KT-702 đã ghi.
+- **Log đầy đủ**: `parity-product-final-20261212.log`.
+- **Ca âm G3 (KT-717)**: `parity-product-final-neg-wrong-expect-20261212.log` —
+  `--negative wrong-expect` trên cùng ảnh + cùng đĩa, kết luận `not_ok` (exit 3), mỗi mục `not ok`
+  vì byte đã vào shell (`# shell: ?`) nhưng `expect` không khớp;
+  `parity-product-final-noshell-20261212.log` — ảnh dựng **không** feature
+  `product-shell`/`product-pager` (`# k3 halt`), `khong_co_shell=28`, exit 5.
+- **Vì sao đo lại**: KT-702 đo cùng đường đo nhưng trên ảnh dựng **trước** KT-715/KT-711b/KT-713
+  (các thay đổi chạm pager/FS); KT-717 xác nhận parity trên **kernel cuối** — kết quả không đổi.
+- **T-INFRA**: một lượt dương đầu tiên bị **huỷ sau boot 1** vì `# infra before` thấy QEMU ngoài
+  script (`qemu_foreign=1 ⇒ verdict=KHONG_HOP_LE`, D2-116); lượt đo lại trên máy trống có
+  `verdict=OK` trước/sau. Không kill PID lạ, không dùng số của lượt huỷ.
+
+## KT-702 — ảnh product-all **có đĩa** (28/28), lịch sử đọc kèm
 
 - **Đường đo**: `test/parity/run.sh` có **`--disk`** (ô `-drive if=none,id=d0,format=raw` +
   `-device virtio-blk-pci`), **mỗi boot một bản sao** của đĩa seed; `--snapshot` là lựa chọn thay
@@ -54,8 +84,9 @@ Vòng K6R-02 (commit `dfef2757`) chạy `bash test/parity/run.sh` **mặc địn
 
 ## Việc phải làm tiếp
 
-- (KT-700/KT-702 đã làm) baseline trỏ log mới + checker so `mode`/`image`/`negative` **và**
-  `disk`/`disk_blocks`; README + `docs/guides/k6-parity.md` cập nhật theo phép đo hiện hành.
+- (KT-700/KT-702/KT-717 đã làm) baseline trỏ log mới + checker so `mode`/`image`/`negative` **và**
+  `disk`/`disk_blocks` **và** `build_inputs`/`build_dirty`; README + `docs/guides/k6-parity.md` cập
+  nhật theo phép đo hiện hành (kernel cuối).
 - (Nợ) `vifast-fsutil mkfs --blocks` (nợ `lib/` — hiện seed vá superblock ở host); chú thích
   `df` trong `spec/` còn theo volume RAM cũ (đề nghị Agent 0 sửa chú thích); ca âm `no-fs`;
   SMP nhiều hart; KT-84 đóng băng `artifacts/<sha>.bin`.

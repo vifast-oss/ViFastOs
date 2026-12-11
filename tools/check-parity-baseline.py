@@ -2,6 +2,11 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """KT-688 (K6R-02) — máy kiểm **baseline parity** (fail-closed).
 
+**KT-717** (2026-12-12) — thêm **danh tính ảnh đo**: `build_inputs` + `build_dirty` của baseline
+phải khớp dòng `# build: algo=… inputs=… dirty=…` trong log. Baseline cũ chỉ so **đường đo**
+(`mode`/`image`/`negative`/`disk`), nên một log đo ảnh **cũ** (cùng đường, cùng đĩa) vẫn "khớp"
+baseline — đúng lỗi cần chặn khi kernel cuối `inputs=c0750201…` thay ảnh `b749dd93…` của KT-702.
+
 Vì sao có tệp này
 -----------------
 Commit message cũ từng tuyên bố "parity 28/28" trong khi **không có log nào** chứng minh. Đo
@@ -15,7 +20,8 @@ Tệp này làm ba việc
 1. Đọc `agent/JOURNAL/k6r02/baseline.toml` (`tomllib`) và **bắt buộc** đủ trường:
    `total`, `ok`, `not_ok`, `deferred`, `run_log`, `date`, `status`, `note` + **danh tính phép
    đo**: `mode` (`transcript|serial`), `image` (`product|ktest-proc|custom`),
-   `negative` (`none|wrong-expect|no-send|no-shell`), và **(KT-702)** `disk` (sha256 của ảnh đĩa
+   `negative` (`none|wrong-expect|no-send|no-shell`), **(KT-717)** `build_inputs` (16 hex của
+   dòng `# build:`), `build_dirty` (`0|1`), và **(KT-702)** `disk` (sha256 của ảnh đĩa
    seed hoặc `none`), `disk_blocks` (số block của đĩa seed; `0` khi không có đĩa), `seed` (tên/đường
    dẫn công thức seed tất định — `none` khi không có đĩa).
    **KT-706** — bảng con `[negative_case.no-shell]`: ca âm "tắt shell" (ảnh **không**
@@ -32,8 +38,9 @@ Tệp này làm ba việc
    (`git ls-files --error-unmatch`), số trong baseline ≠ log, `ok + not_ok != total`, `status`
    lạ, `status` khai "xanh" nhưng `not_ok > 0`, log kết luận `KET_LUAN=not_ok` mà baseline
    không phải `known-gap`, `mode`/`negative` lạ (`E_MODE_UNKNOWN`/`E_NEGATIVE_UNKNOWN`), log
-   thiếu dòng `# run.sh:` (`E_LOG_HEADER`), hoặc log khai một `mode`/`image`/`negative` khác
-   baseline (`E_LOG_MODE_MISMATCH`/`E_LOG_IMAGE_MISMATCH`/`E_LOG_NEGATIVE_MISMATCH`).
+   thiếu dòng `# run.sh:` (`E_LOG_HEADER`), log khai một `mode`/`image`/`negative` khác
+   baseline (`E_LOG_MODE_MISMATCH`/`E_LOG_IMAGE_MISMATCH`/`E_LOG_NEGATIVE_MISMATCH`), hoặc dòng
+   `# build:` của log không khớp `build_inputs`/`build_dirty` của baseline (`E_LOG_BUILD_*`).
    Fail-closed: mọi trường không đọc được/lạ ⇒ ĐỎ, không PASS mặc định.
 
 Vì sao **không** sửa `spec/`
@@ -52,7 +59,7 @@ chặn việc đó là lịch sử git + review, không phải tệp này.
 Dùng
 ----
     python3.12 tools/check-parity-baseline.py --root <REPO_ROOT>
-    python3.12 tools/check-parity-baseline.py --selftest     # 35 ca, thuần thư mục tạm + git init
+    python3.12 tools/check-parity-baseline.py --selftest     # 39 ca, thuần thư mục tạm + git init
 
 Exit: 0 = xanh; 1 = có mã ĐỎ (fail-closed); 2 = dùng sai / thiếu Python ≥ 3.11.
 """
@@ -82,8 +89,12 @@ BASELINE_REL = "agent/JOURNAL/k6r02/baseline.toml"
 # log đo sai ảnh/đường vẫn "khớp" baseline mà không ai thấy. **KT-702** thêm `disk`/`disk_blocks`/
 # `seed`: 12 lệnh FS của spec chỉ đo được **có đĩa**, nên log không đĩa mà khai có đĩa (hoặc ngược
 # lại) phải bị bắt.
-INT_KEYS = ("total", "ok", "not_ok", "deferred", "disk_blocks")
-STR_KEYS = ("run_log", "date", "status", "note", "mode", "image", "negative", "disk", "seed")
+# **KT-717** — danh tính **ảnh đo** (dòng `# build:`): `build_inputs` = inputs của bản dựng
+# (băm theo nguồn, xem `vifast_kbuild::identity`), `build_dirty` = 0/1. Thiếu hai trường này thì
+# một log đo ảnh **cũ** vẫn "khớp" baseline chỉ vì cùng mode/ảnh/đĩa — đúng lỗi cần chặn ở
+# KT-717 (kernel cuối inputs=c0750201… thay ảnh b749dd93… của KT-702).
+INT_KEYS = ("total", "ok", "not_ok", "deferred", "disk_blocks", "build_dirty")
+STR_KEYS = ("run_log", "date", "status", "note", "mode", "image", "negative", "disk", "seed", "build_inputs")
 REQUIRED_KEYS = INT_KEYS + STR_KEYS
 
 # `status` hợp lệ. `known-gap` = có not_ok **đã biết** và đã ghi lý do; `green` = không còn
@@ -101,7 +112,7 @@ ALLOWED_NEGATIVE = ("none", "wrong-expect", "no-send", "no-shell")
 # ghim kết luận runner phải in (ca âm không được "xanh" theo đường khác).
 NEG_CASE_KEY = "negative_case"
 NEG_CASE_NAME = "no-shell"
-NEG_REQUIRED_INT_KEYS = ("total", "ok", "not_ok", "deferred", "disk_blocks", "expect_exit")
+NEG_REQUIRED_INT_KEYS = ("total", "ok", "not_ok", "deferred", "disk_blocks", "expect_exit", "build_dirty")
 NEG_REQUIRED_STR_KEYS = (
     "run_log",
     "date",
@@ -112,6 +123,7 @@ NEG_REQUIRED_STR_KEYS = (
     "negative",
     "disk",
     "seed",
+    "build_inputs",
     "expect_ket_luan",
 )
 NEG_REQUIRED_KEYS = NEG_REQUIRED_INT_KEYS + NEG_REQUIRED_STR_KEYS
@@ -122,8 +134,14 @@ KNOWN_TOP_KEYS = REQUIRED_KEYS + (NEG_CASE_KEY,)
 # đo là **byte của seed**, không phải chỗ đặt tệp (P20 — cùng lý do với ảnh).
 RE_DISK = re.compile(r"^(none|[0-9a-f]{64})$")
 
+# **KT-717** — dòng danh tính ảnh do kernel/build-script in ở **mỗi** boot:
+# `# build: algo=kt134-v6 inputs=<hex> dirty=0|1`. Baseline phải khai đúng cặp này; log aggregate
+# của runner chứa dòng ấy 28 lần (mỗi boot một lần) nên máy kiểm đòi mọi dòng **cùng** một cặp.
+RE_BUILD = re.compile(r"^# build: algo=(\S+) inputs=([0-9a-f]{8,64}) dirty=([01])$", re.MULTILINE)
+RE_BUILD_INPUTS = re.compile(r"^[0-9a-f]{8,64}$")
+
 # Số ca tự kiểm — chốt fail-closed: thêm/bớt ca mà không sửa hằng ⇒ ĐỎ.
-SELFTEST_CASES_EXPECTED = 35
+SELFTEST_CASES_EXPECTED = 39
 
 RE_PARITY_LINE = re.compile(r"^#\s*parity:\s*(.*)$")
 RE_RUNSH_LINE = re.compile(r"^#\s*run\.sh:\s*(.*)$")
@@ -256,6 +274,25 @@ def parse_header(text: str) -> dict[str, str] | None:
         if m:
             return dict(RE_PAIR.findall(m.group(1)))
     return None
+
+
+def parse_build(text: str) -> tuple[dict[str, str] | None, list[str]]:
+    """**KT-717** — đọc các dòng `# build: algo=… inputs=… dirty=…` của kernel.
+
+    Trả `(bản ghi đầu tiên | None, danh sách `inputs` khác nhau)`. Log aggregate của runner chứa
+    dòng này ở **mỗi** boot: cùng một ảnh ⇒ cùng cặp; khác cặp ⇒ log trộn nhiều ảnh (ĐỎ). `None`
+    = log không có dòng danh tính nào (nơi gọi ĐỎ `E_LOG_BUILD_MISSING`/`E_NEG_LOG_BUILD_MISSING`).
+    """
+    pairs: list[tuple[str, str, str]] = []
+    for line in text.splitlines():
+        m = RE_BUILD.match(line)
+        if m:
+            pairs.append((m.group(1), m.group(2), m.group(3)))
+    if not pairs:
+        return None, []
+    distinct_inputs = sorted({p[1] for p in pairs})
+    first = pairs[0]
+    return {"algo": first[0], "inputs": first[1], "dirty": first[2]}, distinct_inputs
 
 
 # --------------------------------------------------------------------------- ca âm no-shell
@@ -411,6 +448,28 @@ def check_negative_case(root: Path, cases: object, res: Result) -> None:
             res.fail(
                 "E_NEG_LOG_DISK_BLOCKS_MISMATCH",
                 f"baseline disk_blocks={case['disk_blocks']} ≠ log disk_blocks={got_blocks} ({run_log})",
+            )
+
+    # **KT-717** — ca âm cũng phải đo đúng **ảnh không shell** đã khai (dòng `# build:`), không
+    # được lấy log của một ảnh khác cùng đường đo.
+    build, build_inputs_seen = parse_build(log_text)
+    if build is None:
+        res.fail("E_NEG_LOG_BUILD_MISSING", f"{run_log} thiếu dòng `# build: …` — không xác thực được ảnh")
+    else:
+        if len(build_inputs_seen) > 1:
+            res.fail(
+                "E_NEG_LOG_BUILD_CONFLICT",
+                f"{run_log}: log trộn nhiều build-inputs {build_inputs_seen} — không phải một ảnh",
+            )
+        if build["inputs"] != case["build_inputs"]:
+            res.fail(
+                "E_NEG_LOG_BUILD_INPUTS_MISMATCH",
+                f"baseline build_inputs={case['build_inputs']!r} ≠ log inputs={build['inputs']!r} ({run_log})",
+            )
+        if int(build["dirty"]) != case["build_dirty"]:
+            res.fail(
+                "E_NEG_LOG_BUILD_DIRTY_MISMATCH",
+                f"baseline build_dirty={case['build_dirty']} ≠ log dirty={build['dirty']} ({run_log})",
             )
 
     for key in LOG_COUNT_KEYS:
@@ -582,6 +641,16 @@ def check_root(root: Path) -> Result:
                 f"có `disk` nhưng `disk_blocks`={data['disk_blocks']} (phải > 0)",
             )
 
+    # **KT-717** — danh tính ảnh đo: `build_inputs` (16 hex) + `build_dirty` (0/1). Không có hai
+    # trường này thì baseline không phân biệt được ảnh kernel cuối với ảnh cũ cùng đường đo.
+    if not RE_BUILD_INPUTS.match(data["build_inputs"]):
+        res.fail(
+            "E_BUILD_INPUTS_FORMAT",
+            f"`build_inputs` phải là hex của dòng `# build:` (8..64 ký tự), nhận {data['build_inputs']!r}",
+        )
+    if data["build_dirty"] not in (0, 1):
+        res.fail("E_BUILD_DIRTY_UNKNOWN", f"`build_dirty`={data['build_dirty']} (phải 0 hoặc 1)")
+
     # Số học nội tại: total = ok + not_ok (deferred nằm **ngoài** total, khớp `run.sh`).
     total, ok, not_ok = data["total"], data["ok"], data["not_ok"]
     if ok + not_ok != total:
@@ -667,6 +736,29 @@ def check_root(root: Path) -> Result:
                 f"baseline disk_blocks={data['disk_blocks']} ≠ log disk_blocks={got_blocks} ({run_log})",
             )
 
+    # **KT-717** — log phải chứng minh nó đo **đúng** ảnh (dòng `# build:` khớp `build_inputs`/
+    # `build_dirty` của baseline). Một log cùng mode/ảnh/đĩa nhưng của **kernel cũ** vẫn là phép
+    # đo khác — thiếu phép so này thì baseline "kernel cuối" có thể trỏ log của ảnh trước đó.
+    build, build_inputs_seen = parse_build(log_text)
+    if build is None:
+        res.fail("E_LOG_BUILD_MISSING", f"{run_log} thiếu dòng `# build: …` — không xác thực được ảnh")
+    else:
+        if len(build_inputs_seen) > 1:
+            res.fail(
+                "E_LOG_BUILD_CONFLICT",
+                f"{run_log}: log trộn nhiều build-inputs {build_inputs_seen} — không phải một ảnh",
+            )
+        if build["inputs"] != data["build_inputs"]:
+            res.fail(
+                "E_LOG_BUILD_INPUTS_MISMATCH",
+                f"baseline build_inputs={data['build_inputs']!r} ≠ log inputs={build['inputs']!r} ({run_log})",
+            )
+        if int(build["dirty"]) != data["build_dirty"]:
+            res.fail(
+                "E_LOG_BUILD_DIRTY_MISMATCH",
+                f"baseline build_dirty={data['build_dirty']} ≠ log dirty={build['dirty']} ({run_log})",
+            )
+
     for key in LOG_COUNT_KEYS:
         if key not in values:
             res.fail("E_LOG_PARSE", f"{run_log} thiếu khoá `{key}=` trong dòng `# parity:`")
@@ -726,6 +818,8 @@ date = "2026-12-10"
 mode = "serial"
 image = "product"
 negative = "none"
+build_inputs = "0123456789abcdef"
+build_dirty = 0
 disk = "{GOOD_DISK}"
 disk_blocks = 96
 seed = "{GOOD_SEED}"
@@ -744,6 +838,8 @@ date = "2026-12-10"
 mode = "serial"
 image = "custom"
 negative = "no-shell"
+build_inputs = "0123456789abcdef"
+build_dirty = 0
 disk = "{GOOD_DISK}"
 disk_blocks = 96
 seed = "{GOOD_SEED}"
@@ -754,6 +850,7 @@ note = "ca tự kiểm — ca âm no-shell"
 
 GOOD_LOG = f"""# run.sh: task=KT-77a mode=serial image=product smp=1 negative=none disk={GOOD_DISK} disk_blocks=96
 # run.sh: thân TAP giả cho ca tự kiểm (không QEMU)
+# build: algo=kt134-v6 inputs=0123456789abcdef dirty=0
 # parity: total=4 ok=2 deferred=0 active=4
 ok 1 - help
 ok 2 - echo
@@ -765,6 +862,7 @@ not ok 4 - pwd: expect không khớp
 
 GOOD_NEG_LOG = f"""# run.sh: task=KT-77a mode=serial image=custom smp=1 negative=no-shell disk={GOOD_DISK} disk_blocks=96
 # run.sh: thân TAP giả cho ca âm no-shell (không QEMU)
+# build: algo=kt134-v6 inputs=0123456789abcdef dirty=0
 # parity: total=3 ok=0 deferred=0 active=3
 not ok 1 - help: khong thay shell trong log (qemu_rc=0)
 not ok 2 - echo: khong thay shell trong log (qemu_rc=0)
@@ -1196,6 +1294,60 @@ def selftest() -> int:
                 "neg-classification",
                 _fixture(scratch, "neg-classification", neg_log=neg_class_log),
                 "E_NEG_CLASSIFICATION",
+            )
+
+            # 36) **KT-717** — log thiếu dòng `# build:` ⇒ không xác thực được **ảnh** nào đã đo
+            #     (cùng mode/ảnh/đĩa vẫn có thể là kernel cũ) ⇒ fail-closed.
+            no_build_log = "\n".join(
+                line for line in GOOD_LOG.splitlines() if not line.startswith("# build:")
+            ) + "\n"
+            _expect(
+                scratch,
+                counter,
+                fails,
+                "log-build-missing",
+                _fixture(scratch, "log-build-missing", log=no_build_log),
+                "E_LOG_BUILD_MISSING",
+            )
+
+            # 37) baseline khai `build_inputs` khác dòng `# build:` của log ⇒ lời khai
+            #     "đo kernel cuối" sai (ảnh cũ cùng đường đo).
+            _expect(
+                scratch,
+                counter,
+                fails,
+                "log-build-inputs-mismatch",
+                _fixture(
+                    scratch,
+                    "log-build-inputs-mismatch",
+                    baseline=GOOD_BASELINE.replace(
+                        'build_inputs = "0123456789abcdef"', 'build_inputs = "fedcba9876543210"'
+                    ),
+                ),
+                "E_LOG_BUILD_INPUTS_MISMATCH",
+            )
+
+            # 38) log dựng từ cây **bẩn** (`dirty=1`) nhưng baseline khai `build_dirty=0`
+            _expect(
+                scratch,
+                counter,
+                fails,
+                "log-build-dirty",
+                _fixture(scratch, "log-build-dirty", log=GOOD_LOG.replace("dirty=0", "dirty=1")),
+                "E_LOG_BUILD_DIRTY_MISMATCH",
+            )
+
+            # 39) log ca âm không shell thiếu dòng `# build:` ⇒ không xác thực được ảnh ca âm
+            neg_no_build = "\n".join(
+                line for line in GOOD_NEG_LOG.splitlines() if not line.startswith("# build:")
+            ) + "\n"
+            _expect(
+                scratch,
+                counter,
+                fails,
+                "neg-log-build-missing",
+                _fixture(scratch, "neg-log-build-missing", neg_log=neg_no_build),
+                "E_NEG_LOG_BUILD_MISSING",
             )
         except (RuntimeError, OSError) as exc:
             fails.append(f"hạ tầng tự kiểm hỏng: {exc}")
