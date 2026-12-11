@@ -1,0 +1,17 @@
+# KT-711 run: 2026-12-11T14:06:49Z UTC  tree=5d8fe610 branch=task/kt711-c6-fault
+# cmd: KT472_LOGDIR=agent/JOURNAL/kt711-c6/product-fault bash test/boot/product-fault.sh
+ok 1 - boot: dòng danh tính bản dựng (# build:)
+ok 2 - boot: 'ok 1 - k3 boot'
+ok 3 - handoff: runtime product-pager
+ok 4 - chính sách: fault U-mode đi core (armed)
+ok 5 - demand: Frame.Map + Reply, sepc giữ nguyên (same=1)
+ok 6 - demand_fault_resumed=1 (maps=1, exit=0)
+ok 7 - kill: tác vụ NULL read bị kết liễu (state=Inactive)
+ok 8 - fault_killed=1 (killed=1)
+ok 9 - OS sống: tác vụ live Exit(0) sau ca kill
+ok 10 - summary: faults=2 demand_mapped=1 killed=1 live_exit=0
+ok 11 - kết: '# pager: ok=1'
+ok 12 - halt: ảnh kết thúc sạch
+ok 13 - 0 PANIC (không dòng PANIC nào trong log)
+ok 14 - 0 pager fail nội bộ
+# product-fault: log=/private/tmp/vifast-wt/1/agent/JOURNAL/kt711-c6/product-fault/positive.log checks=14 fails=0

@@ -1,0 +1,4 @@
+# KT-711 negative run: 2026-12-11T14:08:34Z UTC
+# cmd: KT472_LOGDIR=agent/JOURNAL/kt711-c6/product-fault bash test/boot/product-fault.sh --negative panic
+ok 1 - âm PANIC: chèn dòng PANIC ⇒ checker ĐỎ đúng lý do (có răng)
+-- product-fault: ca âm PANIC xong (1 phép kiểm)

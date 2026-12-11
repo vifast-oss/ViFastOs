@@ -1,0 +1,18 @@
+--- agent/JOURNAL/kt711-c6/product-fault/positive.log	2026-12-11 23:07:10
++++ agent/JOURNAL/kt711-c6/fault-audit/audit.log	2026-12-11 23:12:50
+@@ -79,12 +79,12 @@
+ # obj: arena=0x804f8000-0x80510000 bytes=98304 untyped=2 window=0x40000000 pa0=0x82000000 pa1=0x80000000 physmap=1 healthy=1
+ # mmu: satp=0x80000000000804e8 mode=8 root=0x804e8000 tables=9 used=36864 arena=0x804e8000-0x804f8000 kernel_end=0x804e8000
+ # mmu map: high=0xffffffc040000000 physmap=0xffffffc000000000 guard=0x80400000-0x80401000 guard_none=1 alias=1
+-# hart=0 timebase_hz=10000000 tick_hz=100 time=564470 stvec=0x802000a0 direct=true
++# hart=0 timebase_hz=10000000 tick_hz=100 time=529460 stvec=0x802000a0 direct=true
+ # core: product addr=0x8024b000 bytes=181424 pin=196608 image_cap=262144 untyped=65536 retype=1 configure=1 suspend=1 resume=1 state_ready=1 objects=5 caps=4 caps_expected=4 used=0 check_caps=1 check_bytes=1 check_all_bytes=1 check_sched=1 footprint_ok=1
+ # plic: base=0xc000000 ndev=95 hart=0 ctx=1 threshold=0 priority_uart=1 enable_ctx=1 enable_mmode=0 claim_idle=0
+ # uart irq: irqs=8 claims=8 completes=8 balanced=1 spurious=0 unexpected=0 last_irq=10 last_iir=0x2 ier_off=1 plic_enable=0
+-# timer arm: now=642240 first_deadline=742240 tick_ticks=100000 tick_hz=100 timebase_hz=10000000 sie_stie=1 sstatus_sie=1
+-# timer: ticks=1 delta_ns=142199000 late=1 missed=13 non_monotonic=0 last=2064230 deadline=2142240 sret_sie=1
++# timer arm: now=605680 first_deadline=705680 tick_ticks=100000 tick_hz=100 timebase_hz=10000000 sie_stie=1 sstatus_sie=1
++# timer: ticks=1 delta_ns=20531000 late=1 missed=1 non_monotonic=0 last=810990 deadline=905680 sret_sie=1
+ # smp: boot=0 harts=1 present=0x1 online=0x1 started=0x0 absent=0xfe timeout=0 dtb=0x87e00000 dtb_magic=1 base=0x80400000 stride=0x1d000
+ ok 1 - k3 boot
+ # k3 shell: handoff product-pager=1

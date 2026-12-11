@@ -1,0 +1,55 @@
+# KT-711 — kiểm trên cây: 2026-12-11T14:19:55Z UTC  HEAD=5d8fe610 branch=task/kt711-c6-fault
+# worktree: /private/tmp/vifast-wt/1
+
+$ bash -n test/boot/kt711-fault-audit.sh
+exit=0
+
+$ bash -n test/boot/product-fault.sh   # tệp KHÔNG sửa, kiểm lại
+exit=0
+
+$ python3.12 tools/verify-numbers.py --root . --law 1
+# verify-numbers: root=/private/tmp/vifast-wt/1 docs=102 tracked=101 staged=1 untracked=0 scan=index+untracked legacy=19 laws=1
+# note - luat 1: loại khỏi tài liệu đích [agent/reports/A1-decision-log.md] chủ Agent 1: sổ quyết định sống (append mỗi quyết định), không phải báo cáo số đo; số đo trong sổ thuộc verifier của task tương ứng
+ok - luat 1: docs_checked=83 pre_existing=0 excluded=1 (1050 ms)
+# verify-numbers: ok=1 fail=0 wall_ms=1496 law_wall_ms={1:1050}
+exit=0
+
+$ python3.12 tools/check-selftest-wiring.py --root .
+
+check-selftest-wiring: PASS (60 script tự kiểm: 58 có cổng, 2 ngoại lệ, 0 mồ côi; 8 cảnh báo)
+exit=0
+
+$ python3.12 tools/check-no-v2-prefix.py --root . --strict-paths
+# check-no-v2-prefix: kiểm kê paths=0 (KT-467; --list-paths để xem từng mục)
+check-no-v2-prefix: files=1010 hits=0 ok=1
+exit=0
+
+$ pgrep -fl "qemu-system-riscv64.*vifast-wt/1"   # phải rỗng
+(không còn QEMU của task)
+
+$ git status --short
+A  agent/JOURNAL/kt711-c6.md
+A  agent/JOURNAL/kt711-c6/boot-diff.txt
+AM agent/JOURNAL/kt711-c6/checks.log
+A  agent/JOURNAL/kt711-c6/fault-audit/audit.log
+A  agent/JOURNAL/kt711-c6/fault-audit/audit.out
+A  agent/JOURNAL/kt711-c6/fault-audit/image-build.log
+A  agent/JOURNAL/kt711-c6/fault-audit/neg-kill-state.log
+A  agent/JOURNAL/kt711-c6/fault-audit/neg-killed-flag.log
+A  agent/JOURNAL/kt711-c6/fault-audit/neg-panic.log
+A  agent/JOURNAL/kt711-c6/fault-audit/neg-sepc-mismatch.log
+A  agent/JOURNAL/kt711-c6/fault-audit/neg-summary-count.log
+A  agent/JOURNAL/kt711-c6/product-fault/image-build.log
+A  agent/JOURNAL/kt711-c6/product-fault/negative.out
+A  agent/JOURNAL/kt711-c6/product-fault/panic-injected.log
+A  agent/JOURNAL/kt711-c6/product-fault/positive.log
+A  agent/JOURNAL/kt711-c6/product-fault/runner.out
+A  agent/reports/KT-711-c6.md
+A  test/boot/kt711-fault-audit.sh
+
+$ python3.12 tools/verify-numbers.py --root . --law 1   # lượt cuối sau khi stage
+# verify-numbers: root=/private/tmp/vifast-wt/1 docs=102 tracked=101 staged=1 untracked=0 scan=index+untracked legacy=19 laws=1
+# note - luat 1: loại khỏi tài liệu đích [agent/reports/A1-decision-log.md] chủ Agent 1: sổ quyết định sống (append mỗi quyết định), không phải báo cáo số đo; số đo trong sổ thuộc verifier của task tương ứng
+ok - luat 1: docs_checked=83 pre_existing=0 excluded=1 (1041 ms)
+# verify-numbers: ok=1 fail=0 wall_ms=1284 law_wall_ms={1:1041}
+exit=0
