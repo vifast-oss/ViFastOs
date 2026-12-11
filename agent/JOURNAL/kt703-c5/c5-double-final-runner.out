@@ -1,0 +1,14 @@
+ok 1 - ảnh: 8058a67bbedac976ef3262463ff07a26c6b998fa9c9913eebb5ed44c79de3056 (features=product-all)
+ok 2 - đĩa seed: 4 MiB, /big.bin size=307200 sha256=c31aea2f0d5c297f39b48558bf6f7ed3ad965a34aafcf07596f3abe625504ec2
+ok 3 - boot: shell U-mode lên trên đĩa seed (QEMU pid=56520)
+ok 4 - khách: stat /big.bin ⇒ kind=1 size=307200 (FS U-mode mount tệp double-indirect)
+ok 5 - khách: cat /big.bin ⇒ 300 KiB qua UART, first=KT703C5: (bytes=307200)
+ok 6 - khách: fsck sạch trên đĩa có tệp double-indirect
+ok 7 - khách: không PANIC, không lỗi FS sau khi đọc 300 KiB
+ok 8 - host sau boot: vifast-fsutil stat/get/cmp/fsck trên ảnh đĩa QEMU vừa dùng — xanh
+# kt703-c5: checks=8 fails=0 logdir=/tmp/kt718-c5
+# kt703-c5: KET_LUAN=ok (C5 phần ảnh sản phẩm: stat/cat/fsck + host verify)
+
+real	0m40.955s
+user	0m37.617s
+sys	0m2.906s
