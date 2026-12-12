@@ -503,6 +503,11 @@ fn map_mmio(builder: &mut PageTableBuilder<'_>) -> Result<(), MapError> {
     builder.map(uart, uart, 0, PteFlags::device_rw())?;
     builder.map(plic_low, plic_low, 1, PteFlags::device_rw())?;
     builder.map(plic_high, plic_high, 1, PteFlags::device_rw())?;
+    // **`Q-6b`** (`KT-726`) — **KHÔNG** map trang `sifive,test` (`0x0010_0000`): điện nguồn đi
+    // **SBI SRST** (`syscall_env`), không cần MMIO. Leaf 4 KiB ấy chiếm `root[0]`/level-1 `0` —
+    // đúng ô `ktest` dùng cho scratch mapping (`ktest::map_scratch_4k`, TAP 37/65..71 và
+    // `ktest-guard` 3/4) nên đã làm 9 TAP đỏ ở Q-6. Bố cục bảng trang guard/sum vì vậy giữ
+    // **nguyên**: không thêm leaf nào cho điện nguồn.
     // KT-72 (chỉ ảnh test): PCIe ECAM 2 MiB (bus 0/1) + các leaf đã map của cửa sổ MMIO PCIe
     // nơi driver gán BAR modern. Cả hai là Device RW NX; ảnh sản phẩm **không** map (không đổi
     // `.text`/mapping của soak).

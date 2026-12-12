@@ -259,7 +259,14 @@ IrqHandler = { id = 13, stability = "core", method = { 0 = { name = "SetNotifica
 # Nền tảng **không** có IOMMU ⇒ `NotSupported` 18 fail-closed (D2-53 Q11), KHÔNG `Ok` giả.
 IOSpace = { id = 14, stability = "core", method = { 0 = { name = "Flush" }, 1 = { name = "Attach" } }, note = "**ĐÃ CÀI ở `KT-419b`** (`D2-274`): `Attach` gắn 1:1 BDF (trùng ⇒ `Busy` 14), `Flush` xả IOTLB (0 arg = toàn domain, 2 arg = dải căn 4 KiB); phần cứng IOMMU do nền tảng lập trình qua hook `SyscallEnv::iommu` (bảng ngoài `Machine`), core giữ bảng IOVA 816 B" }
 VCpu = { id = 15, stability = "reserved", install_at = "H1", unsupported = true, method = { 0 = { name = "Run", unsupported = true }, 1 = { name = "ReadRegs", unsupported = true }, 2 = { name = "WriteRegs", unsupported = true }, 3 = { name = "InjectIrq", unsupported = true }, 4 = { name = "SetTsc", unsupported = true }, 5 = { name = "Configure", unsupported = true } } }
-PowerControl = { id = 16, stability = "reserved", install_at = "P1", unsupported = true, method = { 0 = { name = "HartOffline", unsupported = true }, 1 = { name = "HartOnline", unsupported = true }, 2 = { name = "Suspend", unsupported = true } } }
+# **`KT-726`** (`D2-362` — mở **đúng** mục này cho `SystemOff`/`SystemReset`; các mục khác của
+# tệp không đổi): `PowerControl` (16) lên `core` vì hai method **đã cài** trong core
+# (`invoke_power.rs`) + nền tảng riscv64 (`syscall_env::power_off/power_reset` qua **SBI SRST**
+# shutdown/cold reboot; **`Q-6b`** gỡ đường MMIO `sifive,test` để không chiếm ô bảng trang của
+# `ktest`). Ba method cũ (`HartOffline`/`HartOnline`/`Suspend`) giữ **nguyên tên + số**, vẫn
+# `unsupported` (P1) ⇒ `NotSupported` 18 fail-closed. Cap `PowerControl` **chỉ** kernel/hệ thống
+# cấp cho tiến trình được phép (không đi `Untyped.Retype`) — đúng khuôn `IrqControl` (D2-269 Q2).
+PowerControl = { id = 16, stability = "core", method = { 0 = { name = "HartOffline", unsupported = true, install_at = "P1" }, 1 = { name = "HartOnline", unsupported = true, install_at = "P1" }, 2 = { name = "Suspend", unsupported = true, install_at = "P1" }, 3 = { name = "SystemOff", note = "KT-726/D2-362: tắt máy (SBI SRST shutdown); không trả về" }, 4 = { name = "SystemReset", note = "KT-726/D2-362: khởi động lại (SBI SRST cold reboot); không trả về" } }, note = "KT-726/D2-362: **ĐÃ CÀI** SystemOff (3) + SystemReset (4) — cap do kernel cấp (`Machine::add_kernel_object`, KHÔNG `Untyped.Retype`); HartOffline/HartOnline/Suspend vẫn `unsupported` (P1)" }
 
 [object_reserved]
 from = 17
