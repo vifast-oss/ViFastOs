@@ -309,6 +309,7 @@ run_product_case() {
         kill "$pid" 2>/dev/null
         wait "$pid" 2>/dev/null
         exec 8>&-
+        rm -f "$fifo"
         echo "FAIL $tag: không thấy prompt 'shell>' sau ${TIMEOUT}s (log $log)" >&2
         printf '124' >"$dir/rc"
         return 1
@@ -337,6 +338,7 @@ run_product_case() {
         kill "$pid" 2>/dev/null
         wait "$pid" 2>/dev/null
         exec 8>&-
+        rm -f "$fifo"
         printf '1' >"$dir/rc"
         return 1
     }
@@ -355,6 +357,7 @@ run_product_case() {
         rc=$?
     fi
     exec 8>&-
+    rm -f "$fifo"
     printf '%s' "$rc" >"$dir/rc"
     if [ "$rc" != 0 ]; then
         echo "FAIL $tag: rc=$rc (0 = kernel halt sạch; 124 = watchdog) — log $log" >&2
