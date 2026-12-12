@@ -1381,3 +1381,15 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
      `nightly --core` mới (không soak) trước bàn giao.
   5. **Tiếp**: `nightly --core` trên kernel cuối; sau đó Q-6 `PowerControl` (cần sửa `spec/`, Agent 0
      duyệt riêng) hoặc chốt bàn giao sớm nếu cổng đã phủ.
+- **D2-362** **Agent 0 — `nightly --core` #2 PASS 3/3 trên kernel cuối + duyệt Q-6 `PowerControl` (spec giới hạn)** (2026-12-12 13:35 JST):
+  1. **`nightly --core` #2 PASS 3/3** `@b171d356` (`inputs=5905ebd3ccbb157c dirty=0`): L1-full **1408 s**
+     (400k), Miri **1782 s**, mutants **3247 s** (41/41); **không soak** theo chỉ đạo. Bằng chứng:
+     `agent/JOURNAL/nightly/nightly-20261212-024205-b171d356/` (3 log + summary + manifest + `l1/`),
+     `check-nightly-evidence.py` **runs=28 pass=28 fail=0 strict=9**.
+  2. **Duyệt `KT-726` (Q-6)** — mở `PowerControl` (id 16) **chỉ** cho `SystemOff`/`SystemReset`:
+     được sửa **đúng** `spec/abi.toml` mục `PowerControl`, `kernel/vifast-core/src/{invoke_power,syscall}.rs`,
+     `kernel/vifast-plat-riscv64/src/{lib,syscall_env}.rs`, `user/programs/shell.rs`, `test/boot/**`,
+     `docs/guides/**`. **Không** đổi op/err khác, không nới ngưỡng; ca âm thiếu cap ⇒ `NotSupported`,
+     không PANIC. DoD: `shutdown` ⇒ QEMU exit 0 sau `# power: off ok`; `reboot` ⇒ **2** dòng
+     `# k3 image=product`; runner tự dọn QEMU.
+  3. **K6 giữ 18/3/0/1**; sau Q-6 phải chạy `nightly --core` #3 + T2 #29 trước bàn giao (fingerprint đổi).
