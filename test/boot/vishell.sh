@@ -137,7 +137,10 @@ find_qemu() {
 }
 
 ELFS="${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}/$TARGET/release/user-elfs"
-IMAGE="${IMAGE:-${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}/$TARGET/release/vifast-kbin-riscv64}"
+# **Q-2c** — target **riêng** cho vishell: tránh bước khác trong T2 rebuild cùng đường dẫn với
+# feature khác (đo được: ảnh `# k3 halt` thay vì `shell>` khi dùng chung CARGO_TARGET_DIR).
+VISHELL_TARGET="${KT424_TARGET:-$V2_ROOT/target-task/kt424}"
+IMAGE="${IMAGE:-$VISHELL_TARGET/$TARGET/release/vifast-kbin-riscv64}"
 
 # Ảnh sản phẩm `product-all` **đã gồm** `product-apps` (`KT-424`): hook `build.rs` dựng
 # `vishell.elf` + `u1b-demo.elf` và xuất `user-elfs/` — **một** đường build, không script phụ.
@@ -145,16 +148,16 @@ build_image() {
     if [ "$BUILD" = 0 ] && [ -f "$IMAGE" ]; then return 0; fi
     command -v cargo >/dev/null 2>&1 || die "không có cargo (cần build ảnh product-all)"
     ( cd "$V2_ROOT/kernel" &&
-        CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}" \
+        CARGO_TARGET_DIR="$VISHELL_TARGET" \
             cargo build --release -p vifast-kbin-riscv64 --target "$TARGET" --features product-all ) \
         >"$LOGDIR/image-build.log" 2>&1 || die "build ảnh product-all FAIL (xem $LOGDIR/image-build.log)"
     [ -f "$IMAGE" ] || die "không thấy ảnh $IMAGE sau build"
 }
 
 build_fsutil() {
-    FSUTIL="${KT424_FSUTIL:-${CARGO_TARGET_DIR:-$REPO/target}/release/vifast-fsutil}"
+    FSUTIL="${KT424_FSUTIL:-$VISHELL_TARGET/release/vifast-fsutil}"
     if [ -x "$FSUTIL" ]; then return 0; fi
-    ( cd "$V2_ROOT" && cargo build --release -p vifast-fsutil ) >"$LOGDIR/fsutil-build.log" 2>&1 ||
+    ( cd "$V2_ROOT" && CARGO_TARGET_DIR="$VISHELL_TARGET" cargo build --release -p vifast-fsutil ) >"$LOGDIR/fsutil-build.log" 2>&1 ||
         die "build vifast-fsutil FAIL (xem $LOGDIR/fsutil-build.log)"
     [ -x "$FSUTIL" ] || die "không thấy $FSUTIL"
 }
@@ -170,7 +173,7 @@ build_bigfile() {
     command -v cargo >/dev/null 2>&1 || die "không có cargo (cần build bigfile.elf)"
     local lds="$V2_ROOT/kernel/vifast-kbin-riscv64/init/init.ld"
     [ -f "$lds" ] || die "không thấy linker script $lds"
-    local td="${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}"
+    local td="$VISHELL_TARGET"
     (
         cd "$REPO" &&
             CARGO_TARGET_DIR="$td" \
