@@ -11,7 +11,7 @@ Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đ�
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-11 23:40 JST / 14:40 UTC (Agent 0 D2-354: BÀN GIAO — T2 #16 PASS 94/94 @ff32c562, nightly #2 PASS 10/10 @0c7d2e0c; K6 18 ĐẠT/2 MP/1 KHÔNG/1 N/A; 519/519 DONE) ===
 > **Quy ước giờ (Lead, 2026-12-01)**: mọi mốc trong `STATE.md`/`BLOCKED.md`/`JOURNAL/**` của Lead dùng **JST (UTC+9)**.
 > `QUEUE.md`/`DECISIONS.md` của Agent 0 vẫn ghi **UTC**; đối chiếu **JST = UTC + 9**. Log máy giữ **UTC**.
-HEAD          : **`b171d356`** + commit sổ — **T2 #28 PASS 98/98** (wall **1474,5 s**); **`nightly --core` PASS 3/3** @b171d356 (`inputs=5905ebd3`, L1 1408 s + Miri 1782 s + mutants 3247 s, **không soak**); QUEUE **533/533 DONE**.
+HEAD          : **`f72b523a`** + commit sổ — **T2 #30 PASS 98/98** (wall **1480,8 s**); `inputs=5905ebd3` khớp `nightly --core` #2 (`@b171d356`, PASS 3/3: L1 1408 s + Miri 1782 s + mutants 3247 s, **không soak**); QUEUE **534** (533 DONE, 1 BLOCKED `KT-726`).
 PUSH          : `origin/main` đồng bộ sau commit sổ cuối.
 BÀN GIAO      : `agent/JOURNAL/ban-giao-20261212.md` (bản 12/12) — sẽ thay bằng bản `ban-giao-20261214.md` trước 09:50 thứ Hai.
 CHỈ ĐẠO MỚI  : **ưu tiên hoàn thiện QEMU** (`D2-359` mục 5, `D2-360/361`) — Q-1..Q-3b xong (argv, RTC, net);
@@ -29,8 +29,8 @@ KIẾN TRÚC     : (1) **5 tầng + Lõi Kép + bố cục phẳng**; `StaticSto
                 (11) `D2-351` vá P1/P2 checker G6. (12) `D2-352` batch tối 1. (13) `D2-353` wave 2/3. (14) `D2-354` chốt phiên.
 K6            : **KHÔNG ĐẠT trên HEAD** — **18 ĐẠT / 2 MỘT PHẦN / 1 KHÔNG / 1 N/A**; còn `C6` (MỘT PHẦN — thiếu pager nhiều client,
                 `KT-711b`), `N1` (MỘT PHẦN — phần cứng x86 K5′), `N3` (KHÔNG — `KT-713`/K7).
-TASK          : **533 task** — **DONE (533 task)** / 0 BLOCKED / 0 READY / 0 REVIEW.
-ĐANG CHẠY    : `nightly --core` (L1-full + Miri + mutants, **không soak**) trên kernel cuối; 0 worktree.
+TASK          : **534 task** — **DONE (533 task)** / 1 BLOCKED (`KT-726` Q-6 revert hồi quy ktest) / 0 READY.
+ĐANG CHẠY    : **không** (T2 #30 + nightly #2 đã chốt trên `inputs=5905ebd3`); 0 worktree; chờ thiết kế Q-6b.
 MÁY (sim)     : `Machine<StaticStore, TestObserver>` **181.424 B**; `Machine<UntypedStore>` **703.944 B** ≤ **768 KiB**; `vifast-core` **310 test** PASS.
 CHẠY NẶNG     : nightly #2 `@0c7d2e0c` phủ kernel hiện tại (`inputs=b749dd93`); T2 #16 là cổng chốt. Không chạy lại cùng fingerprint.
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===

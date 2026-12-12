@@ -1393,3 +1393,15 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
      không PANIC. DoD: `shutdown` ⇒ QEMU exit 0 sau `# power: off ok`; `reboot` ⇒ **2** dòng
      `# k3 image=product`; runner tự dọn QEMU.
   3. **K6 giữ 18/3/0/1**; sau Q-6 phải chạy `nightly --core` #3 + T2 #29 trước bàn giao (fingerprint đổi).
+- **D2-363** **Agent 0 — Q-6 hồi quy `ktest`/`ktest-guard` ⇒ REVERT theo D2-03; T2 #30 PASS 98/98** (2026-12-12 15:15 JST):
+  1. **`KT-726` Q-6** (`9379e02a`, merge `f3d0fee0`) mở `PowerControl` + `shutdown`/`reboot` chạy
+     **17/17 QEMU**, nhưng **hồi quy**: `ktest` mất TAP 37/65..71 và `ktest-guard` TAP 3/4
+     (`sum=0 s-mode khong doc trang user` đỏ) — do Q-6 map thêm leaf `sifive,test` (4 KiB Device RW)
+     làm đổi bố cục bảng trang; `ktest` báo `fails=2`. T2 #29 đỏ `selftest runner ktest (KT-54)`.
+  2. **Revert ngay** theo D2-03: `ccf873e1` (gỡ bước T2 id 105) + `f72b523a` (revert merge); giữ
+     nhánh `task/q6-power` cho **Q-6b** (thiết kế mapping không đụng guard/sum, kiểm `ktest.sh 1 1`
+     + `ktest-guard` trước khi nối cổng).
+  3. **T2 #30 PASS 98/98**, wall **1480,8 s** `@f72b523a`, `inputs=5905ebd3` — **khớp fingerprint**
+     `nightly --core` #2 (`@b171d356`), nên bằng chứng nightly giữ nguyên giá trị (không chạy lại).
+  4. **K6 giữ 18/3/0/1**; `G4/N1/N3` MỘT PHẦN. Q-track: Q-1..Q-5b xong; Q-6b mở (BLOCKED, cần
+     thiết kế lại mapping); SMP 8 hart/hotplug/FS khác vẫn là nợ.
