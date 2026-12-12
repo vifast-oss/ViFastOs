@@ -1,0 +1,24 @@
+# firmware=uefi (OVMF) — boot stub boot/uefi-x86_64; đường -kernel KHÔNG đổi
+PASS neg-bad-type (rc=65): fail-closed err=map-bad-type, KHÔNG ExitBootServices
+--- build neg-bad-page (fault='bad-page' naive=0 corrupt=0)
+PASS neg-bad-page (rc=65): fail-closed err=map-bad-region, KHÔNG ExitBootServices
+--- build neg-bad-attr (fault='bad-attr' naive=0 corrupt=0)
+PASS neg-bad-attr (rc=65): fail-closed err=map-bad-attribute, KHÔNG ExitBootServices
+--- build neg-no-usable (fault='no-usable' naive=0 corrupt=0)
+PASS neg-no-usable (rc=65): fail-closed err=missing-memory, KHÔNG ExitBootServices
+--- build naive-desc-size (fault='desc-size' naive=1 corrupt=0)
+RED-PROOF naive-desc-size: bảng nhớ hỏng + bản CHƯA VÁ vẫn ExitBootServices (rc=33) ⇒ ca âm bắt được lỗi thật
+--- build naive-bad-attr (fault='bad-attr' naive=1 corrupt=0)
+RED-PROOF naive-bad-attr: bảng nhớ hỏng + bản CHƯA VÁ vẫn ExitBootServices (rc=33) ⇒ ca âm bắt được lỗi thật
+--- build naive-no-usable (fault='no-usable' naive=1 corrupt=0)
+RED-PROOF naive-no-usable: bảng nhớ hỏng + bản CHƯA VÁ vẫn ExitBootServices (rc=33) ⇒ ca âm bắt được lỗi thật
+SELFTEST: XANH (1 xanh kernel + 1 âm checksum kernel + 8 âm bảng nhớ + 3 đỏ-trước)
+ok 1 - firmware uefi: 1 xanh kernel + 1 âm checksum kernel + 8 âm bảng nhớ + 3 đỏ-trước (log /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//k5-x86_64.11595/uefi-selftest.log)
+ok 2 - firmware uefi: KT-461 nạp kernel + jump sysv64 + Long Mode ok=1 + ca âm bad-checksum; '# bootinfo: … source=uefi' + reserved/copy + ca âm bảng nhớ fail-closed
+--- build product (VIFAST_UEFI_PRODUCT=1)
+PASS product (rc=0): OVMF nạp ảnh sản phẩm, ExitBootServices, hạ protected mode 32-bit → _start → shell> → help/echo/ps/exit → halt
+ok 3 - firmware uefi: **boot tới shell** qua OVMF (ảnh sản phẩm): elf x86_64 → handoff reserved → EBS → protected mode 32-bit → _start → '# bootinfo: … source=uefi' → '# shell: up' → help/echo/ps/exit → halt rc 0
+
+real	1m53.334s
+user	1m31.477s
+sys	0m8.903s

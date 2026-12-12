@@ -17,6 +17,10 @@
 
 /// `e_machine` x86_64.
 pub const EM_X86_64: u16 = 62;
+/// **Q-9** — `e_machine` aarch64 (`EM_AARCH64`) — ảnh sản phẩm `vifast-kbin-aarch64` nạp bởi
+/// `boot/uefi-aarch64`. Parser **không** mặc định arch: caller truyền `machine` vào
+/// [`parse_for`], nên stub aarch64 **từ chối** ảnh x86_64 và ngược lại.
+pub const EM_AARCH64: u16 = 183;
 /// `e_type` ảnh thực thi tuyệt đối (không PIE/relocatable).
 pub const ET_EXEC: u16 = 2;
 /// `p_type` segment nạp được.
@@ -160,6 +164,11 @@ fn rd_u64(b: &[u8], off: usize) -> Option<u64> {
 /// Thứ tự kiểm là **cố định** (header → segment → sắp xếp → chồng lấn → entry) để log lỗi tất
 /// định giữa các lần chạy.
 pub fn parse(file: &[u8]) -> Result<Image, ElfError> {
+    parse_for(file, EM_X86_64)
+}
+
+/// Như [`parse`] nhưng ghim `e_machine` của arch sẽ chạy ảnh (`EM_X86_64`/`EM_AARCH64`).
+pub fn parse_for(file: &[u8], machine: u16) -> Result<Image, ElfError> {
     // 1. Nhận dạng ELF64 little-endian.
     if file.len() < 64 || file.first_chunk::<4>() != Some(b"\x7fELF") {
         return Err(ElfError::NotElf);
@@ -175,7 +184,7 @@ pub fn parse(file: &[u8]) -> Result<Image, ElfError> {
     if e_type != ET_EXEC {
         return Err(ElfError::NotExecutable);
     }
-    if e_machine != EM_X86_64 {
+    if e_machine != machine {
         return Err(ElfError::BadMachine);
     }
     // 3. Bảng program header.

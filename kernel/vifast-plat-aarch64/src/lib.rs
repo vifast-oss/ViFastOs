@@ -98,6 +98,10 @@ pub mod tlb;
 /// **KT-406** — UART RX **IRQ thật**: `PL011 → GIC SPI 33 → ring KT-69 → shell`. `unsafe` của
 /// đường MMIO/ring nằm ở [`asm`]/[`pl011`] (D2-17); tệp này là logic + bộ đếm + adapter `Mem`.
 pub mod uart_rx;
+/// **Q-9** — đọc bản ghi bàn giao UEFI `UefiHandoffV1` (trang cố định dưới ảnh) để dựng `BootInfo`
+/// nguồn `Uefi` (D2-260) trên đường boot **AAVMF → ảnh sản phẩm**. Chỉ dùng trong `kmain`
+/// (MMU tắt, `PA == VA`); không có `unsafe` (đọc qua [`asm::read_u8`]).
+pub mod uefi_handoff;
 pub mod umode;
 /// **KT-339** — nạp ELF U-mode (procsrv/shell) vào `VSpace` thật + đăng ký dải user cho hook
 /// đọc bộ nhớ user (`syscall_env`). `unsafe` của đường nạp chỉ nằm ở [`asm`] (D2-17).

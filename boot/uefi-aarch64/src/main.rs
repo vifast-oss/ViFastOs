@@ -45,16 +45,18 @@
 
 use vifast_boot_uefi_aarch64::bootinfo::BootInfo;
 use vifast_boot_uefi_aarch64::console::{
-    line, ConOutWriter, EXIT_FAIL_EBS, EXIT_FAIL_MAP, EXIT_OK,
+    line, ConOutWriter, EXIT_FAIL_EBS, EXIT_FAIL_LOAD, EXIT_FAIL_MAP, EXIT_OK,
 };
 use vifast_boot_uefi_aarch64::efi::{
     find_config_table, BootServices, MemoryDescriptor, SimpleTextOutput, SystemTable,
-    ACPI_10_TABLE_GUID, ACPI_20_TABLE_GUID, DTB_TABLE_GUID, EFI_BUFFER_TOO_SMALL,
-    EFI_INVALID_PARAMETER, EFI_SUCCESS,
+    ACPI_10_TABLE_GUID, ACPI_20_TABLE_GUID, ALLOCATE_ADDRESS, DTB_TABLE_GUID, EFI_BUFFER_TOO_SMALL,
+    EFI_INVALID_PARAMETER, EFI_LOADER_DATA, EFI_SUCCESS,
 };
+use vifast_boot_uefi_aarch64::elf;
 use vifast_boot_uefi_aarch64::handoff::{
     UefiHandoffV1, ARCH_AARCH64, HANDOFF_EMPTY, HANDOFF_RESERVED_INVARIANT,
 };
+use vifast_boot_uefi_aarch64::loader;
 use vifast_boot_uefi_aarch64::memmap::{self, MapInfo, MemMapStats, UefiError};
 use vifast_boot_uefi_aarch64::semihost;
 
@@ -62,6 +64,12 @@ use vifast_boot_uefi_aarch64::semihost;
 const FAULT: &str = env!("VIFAST_UEFI_FAULT");
 /// Tái hiện hành vi **trước khi vá** (bỏ kiểm bảng nhớ) — chỉ dùng để chứng minh ca âm đỏ.
 const NAIVE: bool = cfg!(uefi_naive);
+/// **Q-9** — chế độ **nạp ảnh sản phẩm** (`vifast-kbin-aarch64 --features product-shell`) từ ESP
+/// rồi nhảy `_start` **sau** `ExitBootServices` (EL1, MMU/cache tắt — đúng hợp đồng `-kernel`).
+const PRODUCT: bool = cfg!(uefi_product);
+/// **Q-9** — trang bàn giao **cố định**: khớp `vifast_plat_aarch64::bootinfo::UEFI_HANDOFF_PA`.
+/// Nằm ngay dưới ảnh kernel (`0x4008_0000`) và ngoài mọi vùng kernel ghi (xem [`alloc_handoff_page`]).
+const UEFI_HANDOFF_PA: u64 = 0x4007_F000;
 
 /// Đệm bảng nhớ (tĩnh, không cấp phát): AAVMF ~60 mô tả × 48 B ≈ 3 KiB; 64 KiB là dư.
 const MAP_CAP: usize = 64 * 1024;
@@ -241,6 +249,7 @@ fn install_handoff(
     st: &MemMapStats,
     rsdp_pa: u64,
     dtb_pa: u64,
+    pa: u64,
 ) {
     let mut rec = UefiHandoffV1::build_for(ARCH_AARCH64, st, info, rsdp_pa, dtb_pa);
     rec.seal();
@@ -248,11 +257,10 @@ fn install_handoff(
         Ok(()) => {}
         Err(e) => fail(out, "bad-handoff", EXIT_FAIL_MAP, Some(e)),
     }
-    // SAFETY: ghi vào `static` của ảnh; không ai đọc đồng thời (single-thread boot).
-    let ptr = core::ptr::addr_of_mut!(HANDOFF);
-    // SAFETY: `ptr` hợp lệ, `rec` là bản ghi đã seal.
-    unsafe { ptr.write(rec) };
-    let pa = ptr as usize as u64;
+    // `pa` là trang reserved (khi nạp kernel) hoặc `static` của ảnh (đường cũ) — cả hai ghi được
+    // `size_bytes` byte. Không ai đọc đồng thời (single-thread boot).
+    // SAFETY: `pa` trỏ tới >= `size_bytes` byte ghi được.
+    unsafe { (pa as *mut UefiHandoffV1).write(rec) };
     ulog!(
         out,
         "# uefi: handoff magic=0x{:016x} version={} arch={} va=0x{:x} size={} n_ram={} rsdp_pa=0x{:x} dtb_pa=0x{:x} checksum=0x{:08x}",
@@ -313,6 +321,143 @@ fn fail(
     }
 }
 
+/// **Q-9** — nạp ảnh sản phẩm aarch64 (`EM_AARCH64`) từ ESP và in bằng chứng `# uefi: elf …`.
+///
+/// Lỗi (thiếu tệp, sai arch, `AllocateAddress` hỏng) ⇒ fail-closed **có tên**, không nhảy.
+fn load_kernel(out: *mut SimpleTextOutput, bs: *mut BootServices, image: usize) -> elf::Image {
+    // SAFETY: `bs` còn hiệu lực (trước EBS); `image` do firmware truyền.
+    let img = match unsafe { loader::load(bs, image, elf::EM_AARCH64) } {
+        Ok(img) => img,
+        Err(e) => fail_named(out, e.name(), EXIT_FAIL_LOAD),
+    };
+    ulog!(
+        out,
+        "# uefi: elf path={} machine=aarch64 entry=0x{:x} segments={} load_pa=0x{:x} span=0x{:x}",
+        loader::KERNEL_PATH_ASCII,
+        img.entry,
+        img.n_segments,
+        img.load_pa,
+        img.span_bytes
+    );
+    let mut i = 0usize;
+    while i < img.n_segments {
+        let seg = img.segments[i];
+        ulog!(
+            out,
+            "# uefi: elf seg[{}] paddr=0x{:x} filesz={} memsz={} alloc=loader-code",
+            i,
+            seg.paddr,
+            seg.filesz,
+            seg.memsz
+        );
+        i += 1;
+    }
+    img
+}
+
+/// **Q-9** — cấp **đúng** trang [`UEFI_HANDOFF_PA`] (kiểu `EfiLoaderData`).
+///
+/// Vì sao **cố định** (không `AllocateAnyPages`): ảnh sản phẩm aarch64 dựng arena bảng trang
+/// **ngay sau** `__kernel_end`; một trang bàn giao cấp "chỗ nào còn trống" có thể rơi đúng vào
+/// khoảng đó và bị `bootram::prepare` zero. Trang cố định nằm **dưới** ảnh kernel nên không ai
+/// ghi vào nó; kernel đọc nó bằng hằng số, không cần thanh ghi.
+///
+/// Vì sao `EfiLoaderData` chứ không `EfiReservedMemoryType`: AAVMF (edk2-stable202408) **từ chối**
+/// `AllocatePages(AllocateAddress, EfiReservedMemoryType)` (đo được: `err=handoff-page`), trong
+/// khi `AllocateAddress` + `EfiLoaderData` cấp đúng trang. Bất biến "bản ghi không bị ghi đè" vẫn
+/// giữ **vật lý**: trang nằm ngoài `[__kernel_start, __kernel_end)` và ngoài arena
+/// `[__kernel_end, +BOOT_RAM_BYTES)`; kernel đọc nó ở đầu `kmain` **trước** khi bật MMU và không
+/// cấp phát vùng RAM nào khác. Sau `ExitBootServices` firmware đã chết nên không ai dùng lại
+/// trang "free" ấy.
+fn alloc_handoff_page(out: *mut SimpleTextOutput, bs: *mut BootServices) -> u64 {
+    let mut addr = UEFI_HANDOFF_PA;
+    // SAFETY: `bs` hợp lệ trước EBS; `addr` là ô nhớ cục bộ mang địa chỉ yêu cầu.
+    let status = unsafe { ((*bs).allocate_pages)(ALLOCATE_ADDRESS, EFI_LOADER_DATA, 1, &mut addr) };
+    if status != EFI_SUCCESS || addr != UEFI_HANDOFF_PA {
+        fail_named(out, "handoff-page", EXIT_FAIL_LOAD);
+    }
+    ulog!(
+        out,
+        "# uefi: handoff page pa=0x{:x} pages=1 type=loader-data fixed=1",
+        addr
+    );
+    addr
+}
+
+/// **Q-9** — đường lỗi **nạp kernel** (mã riêng, không đụng `UefiError` của bảng nhớ).
+fn fail_named(out: *mut SimpleTextOutput, name: &str, code: u32) -> ! {
+    ulog!(
+        out,
+        "# uefi: fail-closed err={} detail=- code=0x{:x}",
+        name,
+        code
+    );
+    ulog!(
+        out,
+        "# uefi: kernel=FAIL err={} exitbootservices=not-called",
+        name
+    );
+    ulog!(
+        out,
+        "# uefi: exit=0x{:x} (semihosting SYS_EXIT_EXTENDED ⇒ rc {})",
+        code,
+        semihost::qemu_rc(code)
+    );
+    // SAFETY: semihosting còn sống; `exit_qemu` không trả về.
+    unsafe {
+        semihost::write0("# uefi: fail-closed");
+        semihost::exit_qemu(code)
+    }
+}
+
+/// **Q-9** — nhảy `_start` của ảnh sản phẩm: dọn D-cache vùng ảnh + trang bàn giao, **tắt**
+/// MMU/cache (`SCTLR_EL1 = 0x30D0_0800`, đúng trạng thái reset mà `-kernel` nhận được), mask
+/// `DAIF` + tắt generic timer, rồi `br entry` với `x0 = 0` (không DTB — cùng đường `-kernel`).
+///
+/// # Safety
+/// Gọi **một lần**, sau `ExitBootServices` thành công, với `img` từ [`load_kernel`]. Không trả về.
+#[cfg(target_arch = "aarch64")]
+unsafe fn jump_to_kernel(img: &elf::Image, handoff_pa: u64) -> ! {
+    let start = img.load_pa;
+    let end = img.load_pa + img.span_bytes;
+    let entry = img.entry;
+    // SCTLR_EL1 reset chuẩn (RES1 bits 29/28/23/22/20/11; M/C/I = 0) — cùng giá trị QEMU đặt
+    // cho `-kernel`, nên `_start`/`boot_mmu` nhận đúng trạng thái đã được kiểm ở đường cũ.
+    const SCTLR_OFF: u64 = 0x30D0_0800;
+    // SAFETY: `entry` từ ELF đã kiểm; mọi địa chỉ dùng ở đây là PA identity map; `br` không trả về.
+    unsafe {
+        core::arch::asm!(
+            "msr daifset, #0xf",
+            "msr cntp_ctl_el0, {zero}",
+            "msr cntv_ctl_el0, {zero}",
+            // dọn D-cache vùng ảnh [start, end) + trang bàn giao (MMU còn bật: VA == PA).
+            "dsb sy",
+            "2:",
+            "dc civac, {p}",
+            "add {p}, {p}, #64",
+            "cmp {p}, {end}",
+            "b.lo 2b",
+            "dc civac, {h}",
+            "ic iallu",
+            "dsb sy",
+            "isb",
+            // Tắt MMU + cache: cùng trạng thái reset của đường `-kernel`.
+            "msr sctlr_el1, {sctlr}",
+            "isb",
+            "mov x0, #0",
+            "mov x1, #0",
+            "br {entry}",
+            zero = in(reg) 0u64,
+            p = in(reg) start,
+            end = in(reg) end,
+            h = in(reg) handoff_pa,
+            sctlr = in(reg) SCTLR_OFF,
+            entry = in(reg) entry,
+            options(noreturn)
+        );
+    }
+}
+
 fn main_impl(image: usize, st: *mut SystemTable) -> ! {
     // SAFETY: `st` do firmware truyền, hợp lệ trước ExitBootServices.
     let (out, bs, revision, n_tables) = unsafe {
@@ -335,6 +480,16 @@ fn main_impl(image: usize, st: *mut SystemTable) -> ! {
         u8::from(NAIVE),
         if FAULT.is_empty() { "none" } else { FAULT }
     );
+
+    // (1b) **Q-9** — chế độ sản phẩm: nạp ảnh sản phẩm + cấp trang bàn giao **cố định**
+    //      **trước** `GetMemoryMap` cuối, để cả hai vùng đã cấp có mặt trong bảng nhớ bàn giao.
+    let mut kernel: Option<elf::Image> = None;
+    let mut handoff_page: Option<u64> = None;
+    if PRODUCT {
+        let img = load_kernel(out, bs, image);
+        handoff_page = Some(alloc_handoff_page(out, bs));
+        kernel = Some(img);
+    }
 
     // (2) Chụp bảng nhớ.
     let mut info = match get_memory_map(bs, MAP_CAP) {
@@ -438,7 +593,13 @@ fn main_impl(image: usize, st: *mut SystemTable) -> ! {
                 },
             ),
         }
-        install_handoff(out, &info, &s, rsdp_pa, dtb_pa);
+        // Bản ghi nằm trên trang **cố định** khi nạp kernel (sống qua EBS); đường cũ (không nạp
+        // kernel) giữ `static` của ảnh như KT-414b.
+        let pa = match handoff_page {
+            Some(pa) => pa,
+            None => core::ptr::addr_of_mut!(HANDOFF) as usize as u64,
+        };
+        install_handoff(out, &info, &s, rsdp_pa, dtb_pa, pa);
     }
 
     // (6) Làm mới MapKey rồi ExitBootServices; lặp khi key cũ.
@@ -492,11 +653,17 @@ fn main_impl(image: usize, st: *mut SystemTable) -> ! {
     }
 
     // (7) Đã thoát dịch vụ boot: ConOut chết, chỉ còn semihosting.
-    // SAFETY: semihosting; `exit_qemu` không trả về.
+    // SAFETY: semihosting; nhánh nhảy kernel không trả về; `exit_qemu` không trả về.
     unsafe {
         semihost::write0("# uefi: exitbootservices=ok");
         semihost::write0("# uefi: after-ebs=ok");
-        semihost::exit_qemu(EXIT_OK)
+        match (kernel, handoff_page) {
+            (Some(img), Some(pa)) => {
+                semihost::write0("# uefi: jump aarch64 abi=aapcs64 el=1 mode=el1-mmu-off x0=dtb0");
+                jump_to_kernel(&img, pa)
+            }
+            _ => semihost::exit_qemu(EXIT_OK),
+        }
     }
 }
 

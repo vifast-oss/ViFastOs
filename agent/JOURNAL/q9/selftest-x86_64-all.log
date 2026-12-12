@@ -1,0 +1,32 @@
+--- build kernel UEFI (x86_64-unknown-none, linker-uefi.ld)
+--- build positive (fault='' naive=0 corrupt=0)
+PASS positive (rc=35): nạp KERNEL.ELF (EM_X86_64), handoff trang reserved, EBS, nhảy sysv64 e_entry, kernel Long Mode ok=1
+--- build neg-corrupt-checksum (fault='' naive=0 corrupt=1)
+PASS neg-corrupt-checksum (rc=69): kernel fail-closed bad-checksum ok=0 (không chạy với bản ghi hỏng)
+--- build neg-desc-size (fault='desc-size' naive=0 corrupt=0)
+PASS neg-desc-size (rc=65): fail-closed err=map-desc-size, KHÔNG ExitBootServices
+--- build neg-desc-version (fault='desc-version' naive=0 corrupt=0)
+PASS neg-desc-version (rc=65): fail-closed err=map-desc-version, KHÔNG ExitBootServices
+--- build neg-map-size (fault='map-size' naive=0 corrupt=0)
+PASS neg-map-size (rc=65): fail-closed err=map-size, KHÔNG ExitBootServices
+--- build neg-map-empty (fault='map-empty' naive=0 corrupt=0)
+PASS neg-map-empty (rc=65): fail-closed err=map-empty, KHÔNG ExitBootServices
+--- build neg-bad-type (fault='bad-type' naive=0 corrupt=0)
+PASS neg-bad-type (rc=65): fail-closed err=map-bad-type, KHÔNG ExitBootServices
+--- build neg-bad-page (fault='bad-page' naive=0 corrupt=0)
+PASS neg-bad-page (rc=65): fail-closed err=map-bad-region, KHÔNG ExitBootServices
+--- build neg-bad-attr (fault='bad-attr' naive=0 corrupt=0)
+PASS neg-bad-attr (rc=65): fail-closed err=map-bad-attribute, KHÔNG ExitBootServices
+--- build neg-no-usable (fault='no-usable' naive=0 corrupt=0)
+PASS neg-no-usable (rc=65): fail-closed err=missing-memory, KHÔNG ExitBootServices
+--- build naive-desc-size (fault='desc-size' naive=1 corrupt=0)
+RED-PROOF naive-desc-size: bảng nhớ hỏng + bản CHƯA VÁ vẫn ExitBootServices (rc=33) ⇒ ca âm bắt được lỗi thật
+--- build naive-bad-attr (fault='bad-attr' naive=1 corrupt=0)
+RED-PROOF naive-bad-attr: bảng nhớ hỏng + bản CHƯA VÁ vẫn ExitBootServices (rc=33) ⇒ ca âm bắt được lỗi thật
+--- build naive-no-usable (fault='no-usable' naive=1 corrupt=0)
+RED-PROOF naive-no-usable: bảng nhớ hỏng + bản CHƯA VÁ vẫn ExitBootServices (rc=33) ⇒ ca âm bắt được lỗi thật
+SELFTEST: XANH (1 xanh kernel + 1 âm checksum kernel + 8 âm bảng nhớ + 3 đỏ-trước)
+
+real	1m24.952s
+user	1m9.340s
+sys	0m6.380s

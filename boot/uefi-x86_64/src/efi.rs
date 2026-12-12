@@ -40,6 +40,9 @@ pub const EFI_RESERVED_MEMORY_TYPE: u32 = 0;
 /// `EFI_MEMORY_TYPE` — `EfiLoaderCode`: trang mã kernel đã nạp (thực thi được sau EBS, và
 /// không bị firmware coi là dữ liệu NX).
 pub const EFI_LOADER_CODE: u32 = 1;
+/// `EfiLoaderData` — vùng dữ liệu của ảnh nạp (`AllocatePages`). **Q-9** dùng cho trang bàn giao
+/// cố định trên aarch64 (AAVMF từ chối `AllocateAddress` kiểu `EfiReservedMemoryType`).
+pub const EFI_LOADER_DATA: u32 = 2;
 /// `EFI_MEMORY_TYPE` — `EfiConventionalMemory` (RAM tự do; dùng để đối chiếu bảng nhớ).
 pub const EFI_CONVENTIONAL_MEMORY: u32 = 7;
 

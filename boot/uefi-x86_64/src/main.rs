@@ -57,6 +57,11 @@ const NAIVE: bool = cfg!(uefi_naive);
 /// **KT-461** — ca âm của **kernel**: lật một bit checksum **sau** khi stub đã verify, trước khi
 /// nhảy. Chỉ dùng cho harness; kernel phải fail-closed `bad-checksum`.
 const CORRUPT: bool = cfg!(uefi_corrupt_handoff);
+/// **Q-9** — chế độ **ảnh sản phẩm**: `\EFI\VIFAST\KERNEL.ELF` là `vifast-kbin-x86_64`
+/// (`--features product-shell`) liên kết ở `0x0010_0000` với entry `_start` **32-bit protected
+/// mode**. Sau `ExitBootServices` phải **hạ** khỏi Long Mode rồi mới nhảy `_start` — nhảy
+/// `sysv64` vào `_start` 32-bit là sai chế độ (xem [`jump_to_protected_kernel`]).
+const PRODUCT: bool = cfg!(uefi_product);
 
 /// Đệm bảng nhớ (tĩnh, không cấp phát): OVMF ~100 mô tả × 48 B ≈ 5 KiB; 64 KiB là dư.
 const MAP_CAP: usize = 64 * 1024;
@@ -276,7 +281,7 @@ fn load_kernel(
     image: usize,
 ) -> vifast_boot_uefi::elf::Image {
     // SAFETY: `bs` còn hiệu lực (trước EBS); `image` do firmware truyền.
-    let img = match unsafe { loader::load(bs, image) } {
+    let img = match unsafe { loader::load(bs, image, vifast_boot_uefi::elf::EM_X86_64) } {
         Ok(img) => img,
         Err(e) => fail_named(out, e.name(), EXIT_FAIL_LOAD),
     };
@@ -330,6 +335,142 @@ fn fail_named(out: *mut SimpleTextOutput, name: &str, code: u32) -> ! {
         qemu_exit(code)
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// **Q-9** — hạ Long Mode → protected mode 32-bit rồi nhảy `_start` của ảnh sản phẩm
+// ---------------------------------------------------------------------------------------------
+//
+// Sau `ExitBootServices` CPU ở **Long Mode** với `CR0.PG = 1`. Ảnh sản phẩm `x86_64` liên kết ở
+// `0x0010_0000` với entry `_start` **32-bit** (linker.ld, Multiboot/PVH): nó tự dựng bảng trang,
+// bật Long Mode, rồi gọi `kmain`. Vì vậy stub phải trả CPU về **đúng trạng thái** mà `-kernel`
+// đưa: protected mode 32-bit, paging **tắt**, `eax = 0`, `ebx = handoff_pa`, CS/D=1.
+//
+// Chuỗi (đo được trên OVMF 2026):
+//   1. `lgdt` GDT tạm 3 entry (null | code32 D=1 | data32) — base 0, limit 4 GiB;
+//   2. `jmp m16:64` (far pointer tĩnh) vào **code segment 32-bit** ⇒ **compatibility mode**
+//      (LMA vẫn 1, paging vẫn bật; địa chỉ ảnh < 4 GiB nên `EIP` cắt 32 bit là đúng);
+//   3. trong 32-bit: nạp `ds/es/ss/fs/gs`, `esp` riêng của stub, **xoá `CR0.PG`** rồi xoá
+//      `EFER.LME` (`rdmsr/wrmsr`) ⇒ legacy protected mode;
+//   4. `jmp edi` tới `e_entry` của ảnh (`0x0010_0000` + header Multiboot) với `eax = 0`,
+//      `ebx = handoff_pa`.
+//
+// Sau bước 3 mọi địa chỉ là **vật lý**; stub chỉ còn tham chiếu thanh ghi/`RIP`-relative cho tới
+// bước 4, không đọc `static` nào nữa.
+#[no_mangle]
+static mut PM_GDT: [u64; 3] = [
+    0,
+    // code32: P=1 DPL=0 S=1 type=0xA (exec/read) + D=1 + G=1 (limit 4 GiB, granularity 4 KiB).
+    0x00CF_9A00_0000_FFFF,
+    // data32: P=1 DPL=0 S=1 type=0x2 (read/write) + D=1 + G=1.
+    0x00CF_9200_0000_FFFF,
+];
+#[no_mangle]
+static mut PM_GDTR: [u8; 10] = [0; 10];
+/// Con trỏ xa `m16:64` cho `jmp qword ptr [...]`: `offset u64 | selector u16 | pad`.
+/// Chỉ `global_asm!` đọc/ghi ô này (rustc không thấy lời ghi nào) nên `dead_code` bị allow.
+#[no_mangle]
+#[allow(dead_code)]
+static mut PM_FAR: [u8; 16] = [0; 16];
+/// Stack 16 KiB của bước chuyển (dùng **trước** `_start`, sau khi rời stack UEFI).
+static mut PM_STACK: [u8; 16 * 1024] = [0; 16 * 1024];
+
+core::arch::global_asm!(
+    ".section .text.uefi_transition, \"ax\"",
+    ".globl uefi_enter32",
+    // SysV: `edi = entry32`, `esi = handoff32`, `edx = stack_top32`.
+    ".code64",
+    "uefi_enter32:",
+    "cli",
+    "cld",
+    // 1. Far pointer = địa chỉ **runtime** của nhãn 2f (ảnh < 4 GiB nên `EIP` cắt 32 bit đúng).
+    "lea rax, [rip + 2f]",
+    "lea rcx, [rip + PM_FAR]",
+    "mov qword ptr [rcx], rax",
+    "mov word ptr [rcx + 8], 8",
+    // 2. GDT tạm + nhảy vào code segment 32-bit (compatibility mode).
+    "lea rcx, [rip + PM_GDTR]",
+    "lgdt [rcx]",
+    "lea rcx, [rip + PM_FAR]",
+    "jmp qword ptr [rcx]",
+    // 3. 32-bit compatibility: nạp data segment, stack riêng, tắt paging rồi tắt LME.
+    ".code32",
+    "2:",
+    "mov ax, 0x10",
+    "mov ds, ax",
+    "mov es, ax",
+    "mov ss, ax",
+    "mov fs, ax",
+    "mov gs, ax",
+    "mov esp, edx",
+    "mov eax, cr0",
+    "and eax, 0x7FFFFFFF",
+    "mov cr0, eax",
+    "mov ecx, 0xC0000080",
+    "rdmsr",
+    "and eax, 0xFFFFFEFF",
+    "wrmsr",
+    // 4. Vào `_start` 32-bit: `eax = 0` (không PVH/Multiboot), `ebx = handoff_pa`.
+    "xor eax, eax",
+    "mov ebx, esi",
+    "jmp edi",
+);
+
+extern "C" {
+    /// **Q-9** — `global_asm!` ở trên; không trả về.
+    fn uefi_enter32(entry: u32, handoff: u32, stack_top: u32) -> !;
+}
+
+/// **Q-9** — đường lỗi riêng của bước hạ protected mode (in ra **debugcon** vì ConOut đã chết).
+fn fail_after_ebs(out: *mut SimpleTextOutput, name: &'static str, code: u32) -> ! {
+    ulog!(
+        out,
+        "# uefi: fail-closed err={} detail=after-ebs code=0x{:x}",
+        name,
+        code
+    );
+    // SAFETY: cổng debug QEMU vẫn sống sau EBS; `qemu_exit` không trả về.
+    unsafe {
+        debugcon_str("# uefi: fail-closed\n");
+        qemu_exit(code)
+    }
+}
+
+/// **Q-9** — hạ Long Mode → protected mode 32-bit và nhảy `_start` ảnh sản phẩm.
+///
+/// # Safety
+/// Chỉ gọi **một lần** sau `ExitBootServices` thành công; `entry`/`handoff_pa` từ ELF + trang
+/// bàn giao đã kiểm. Không trả về.
+#[cfg(target_arch = "x86_64")]
+unsafe fn jump_to_protected_kernel(out: *mut SimpleTextOutput, entry: u64, handoff_pa: u64) -> ! {
+    // Mọi địa chỉ phải nằm dưới 4 GiB: GDT/far pointer 32-bit, stack 32-bit, `ebx` 32-bit.
+    let gdt = core::ptr::addr_of_mut!(PM_GDT) as usize as u64;
+    let stack = core::ptr::addr_of_mut!(PM_STACK) as usize as u64;
+    let stack_top = stack + core::mem::size_of::<[u8; 16 * 1024]>() as u64;
+    if entry > 0xFFFF_FFFF || handoff_pa > 0xFFFF_FFFF || stack_top > 0xFFFF_FFFF {
+        fail_after_ebs(out, "pm-not-32bit", EXIT_PM);
+    }
+    // GDTR: limit = 3 entry × 8 − 1 = 23; base = địa chỉ runtime của GDT tạm.
+    // SAFETY: `PM_GDTR`/`PM_GDT` là static của ảnh; ghi đúng 10 byte descriptor.
+    unsafe {
+        let p = core::ptr::addr_of_mut!(PM_GDTR).cast::<u8>();
+        p.write(23);
+        p.add(1).write(0);
+        let mut i = 0usize;
+        while i < 8 {
+            p.add(2 + i).write(((gdt >> (8 * i)) & 0xFF) as u8);
+            i += 1;
+        }
+        debugcon_line(core::format_args!(
+            "# uefi: jump entry=0x{:x} handoff_pa=0x{:x} abi=multiboot2-32 mode=protected32 cr0_pg=0",
+            entry,
+            handoff_pa
+        ));
+        uefi_enter32(entry as u32, handoff_pa as u32, stack_top as u32)
+    }
+}
+
+/// Mã thoát riêng cho bước hạ protected mode (`0x24` ⇒ rc 73) — không trùng mã nào ở trên.
+const EXIT_PM: u32 = 0x24;
 
 /// **KT-461** — nhảy **`sysv64`** vào `e_entry` của kernel với `rdi = handoff_pa`.
 ///
@@ -577,6 +718,11 @@ fn main_impl(image: usize, st: *mut SystemTable) -> ! {
         debugcon_str("# uefi: exitbootservices=ok\n");
         debugcon_str("# uefi: after-ebs=ok\n");
         match (kernel, handoff_page) {
+            (Some(img), Some(pa)) if PRODUCT => {
+                // **Q-9 DoD**: ảnh sản phẩm `x86_64` có entry `_start` **32-bit**; hạ Long Mode
+                // rồi nhảy với `eax = 0`, `ebx = handoff_pa` (đúng trạng thái `-kernel`).
+                jump_to_protected_kernel(out, img.entry, pa)
+            }
             (Some(img), Some(pa)) => {
                 debugcon_line(core::format_args!(
                     "# uefi: jump entry=0x{:x} handoff_pa=0x{:x} abi=sysv64 mode=long64",

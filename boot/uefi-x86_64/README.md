@@ -284,3 +284,20 @@ R3 (SPDX) / R5 (unsafe chỉ trong allowlist `boot/`) đã xanh qua `./v2/bin/v2
      ⇒ OVMF `0xf77e014`, AAVMF `0x4cb43018` — cả hai **không** căn 16. Ngưỡng 16 chỉ "qua" được
      nhờ fallback ACPI 1.0 (`0xf77e000`); sau khi sửa GUID, nó thành false-red. Test
      `handoff_rejects_tampering_with_name` dùng giá trị **không căn 4** để phép kiểm còn răng.
+
+## 7. **Q-9** — boot **ảnh sản phẩm** qua OVMF tới `shell>`
+
+`bash run.sh --product` dựng `vifast-kbin-x86_64 --features product-shell`
+(`x86_64-unknown-none`, `linker.ld`, entry `_start` **32-bit** ở `0x0010_0000`), chép vào ESP là
+`\EFI\VIFAST\KERNEL.ELF`, rồi build stub với `VIFAST_UEFI_PRODUCT=1` (cfg `uefi_product`):
+
+1. stub nạp ELF (`machine=x86_64`) đúng `p_paddr` + cấp trang bàn giao `EfiReservedMemoryType`;
+2. `ExitBootServices`, rồi **hạ Long Mode → protected mode 32-bit**: `lgdt` GDT tạm 3 entry,
+   `jmp m16:64` vào code segment `D=1` (compatibility mode), nạp data segment + `esp` riêng,
+   xoá `CR0.PG` rồi `EFER.LME`, `jmp e_entry` với `eax = 0`, `ebx = handoff_pa`;
+3. `_start` thật dựng bảng trang + Long Mode + gọi `kmain`; `kmain` đọc bản ghi qua `%ebx`
+   (magic `VIFASTH1`) ⇒ `# bootinfo: … source=uefi`, shell lên `# shell: up`/`shell>`;
+4. runner gõ `help/echo/ps/exit` qua COM1 (FIFO stdin) và đòi `halt` sạch (`rc 0`).
+
+Log: `logs/product/serial.log` + `logs/product/debug.log` (dòng
+`# uefi: jump entry=… abi=multiboot2-32 mode=protected32 cr0_pg=0`).

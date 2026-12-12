@@ -13,6 +13,8 @@
 #   bash run.sh --all-cases       # TẤT CẢ ca: 2 xanh (kernel + corrupt) + 8 ca âm bảng nhớ +
 #                                 # chứng minh đỏ-trước (naive)
 #   bash run.sh --positive        # ca xanh: nạp kernel + nhảy e_entry thật
+#   bash run.sh --product         # **Q-9**: nạp ảnh sản phẩm-shell → hạ protected mode 32-bit →
+#                                 #         shell> → help/echo/ps/exit; đòi halt sạch (rc 0)
 #   bash run.sh --corrupt-handoff # ca âm checksum: kernel fail-closed bad-checksum
 #   bash run.sh --fault <tên>     # một ca âm bảng nhớ (desc-size|desc-version|map-size|
 #                                 #              map-empty|bad-type|bad-page|bad-attr|no-usable)
@@ -24,7 +26,8 @@
 #
 # Mã thoát QEMU (`-device isa-debug-exit`, iobase mặc định 0x501): rc = (val<<1)|1
 #   33 = 0x10 xanh đường cũ (chỉ ExitBootServices) · 65 = 0x20 fail-closed bảng nhớ ·
-#   67 = 0x21 EBS lỗi · **35 = 0x11 kernel UEFI xanh** · **69 = 0x22 kernel fail-closed**.
+#   67 = 0x21 EBS lỗi · **35 = 0x11 kernel UEFI xanh** · **69 = 0x22 kernel fail-closed** ·
+#   **71 = 0x23 lỗi nạp kernel** · **73 = 0x24 lỗi hạ protected mode** (ca `--product`).
 #   rc=124 = watchdog của script (KHÔNG phải kết quả đo hợp lệ).
 #
 # Yêu cầu môi trường: có `qemu-system-x86_64` + OVMF của Homebrew; KHÔNG cần mạng.
@@ -52,6 +55,9 @@ KERNEL_TARGET="x86_64-unknown-none"
 KERNEL_ELF="$TDIR_ROOT/kernel/$KERNEL_TARGET/release/vifast-kbin-x86_64-uefi"
 KERNEL_BUILT=0
 KERNEL_ESP_PATH="EFI/VIFAST/KERNEL.ELF"
+# **Q-9** — chế độ **ảnh sản phẩm** (`--features product-shell`): cùng `KERNEL_ESP_PATH`, nhưng
+# ảnh liên kết ở `0x0010_0000` với entry `_start` **32-bit**; stub hạ Long Mode rồi nhảy.
+KERNEL_FEATURES_PRODUCT="product-shell"
 
 # Tên lỗi tiêm → mã lỗi **có tên** mà app phải in (khớp `src/memmap.rs`).
 # (bash 3.2 của macOS không có mảng kết hợp, nên dùng hàm `case`.)
@@ -124,6 +130,21 @@ build_kernel() {
     KERNEL_BUILT=1
 }
 
+# **Q-9** — build ảnh **sản phẩm-shell** `x86_64` một lần cho ca `--product`.
+KERNEL_PRODUCT_ELF="$TDIR_ROOT/kernel-product/$KERNEL_TARGET/release/vifast-kbin-x86_64"
+build_kernel_product() {
+    [ -f "$KERNEL_PRODUCT_ELF" ] && return 0
+    local log="$TDIR_ROOT/build-kernel-product.log"
+    mkdir -p "$TDIR_ROOT"
+    echo "--- build kernel sản phẩm ($KERNEL_TARGET, --features $KERNEL_FEATURES_PRODUCT)"
+    RUSTUP_TOOLCHAIN="$TOOLCHAIN" CARGO_TARGET_DIR="$TDIR_ROOT/kernel-product" \
+        "$CARGO_BIN" build --release --target "$KERNEL_TARGET" \
+        --manifest-path "$KERNEL_MANIFEST" -p vifast-kbin-x86_64 \
+        --features "$KERNEL_FEATURES_PRODUCT" >"$log" 2>&1 ||
+        { tail -20 "$log" >&2; die "build kernel sản phẩm"; }
+    [ -f "$KERNEL_PRODUCT_ELF" ] || die "build kernel: không thấy $KERNEL_PRODUCT_ELF"
+}
+
 # build <tag> <fault> <naive 0|1> <corrupt 0|1> — dựng ảnh .efi + ESP (VVFAT) cho lần chạy kế.
 build() {
     local tag="$1" fault="$2" naive="$3" corrupt="$4" tdir="$TDIR_ROOT/selftest/$tag"
@@ -144,6 +165,25 @@ build() {
     fi
     # OVMF (edk2-x86_64-code.fd của QEMU 11) KHÔNG tự boot removable media ở đây: BDS vào
     # `EFI Internal Shell`. Shell tự chạy `startup.nsh` ở FS0 (VVFAT của ta) ⇒ chạy app.
+    printf '\\EFI\\BOOT\\BOOTX64.EFI\r\n' >"$ESP/startup.nsh"
+}
+
+# **Q-9** — dựng ảnh `.efi` **chế độ sản phẩm** (`VIFAST_UEFI_PRODUCT=1`) + ESP có
+# `\EFI\VIFAST\KERNEL.ELF` = ảnh sản phẩm-shell.
+build_product() {
+    local tdir="$TDIR_ROOT/selftest/product" log="$TDIR_ROOT/build-product.log"
+    build_kernel_product
+    mkdir -p "$TDIR_ROOT" "$ESP/EFI/BOOT" "$ESP/EFI/VIFAST"
+    echo "--- build product (VIFAST_UEFI_PRODUCT=1)"
+    VIFAST_UEFI_PRODUCT=1 \
+        RUSTUP_TOOLCHAIN="$TOOLCHAIN" CARGO_TARGET_DIR="$tdir" \
+        "$CARGO_BIN" build --release --target "$TRIPLE" --features uefi-image \
+        --manifest-path "$HERE/Cargo.toml" >"$log" 2>&1 ||
+        { tail -20 "$log" >&2; die "build product"; }
+    local efi="$tdir/$TRIPLE/release/vifast-boot-x86_64.efi"
+    [ -f "$efi" ] || die "build product: không thấy $efi"
+    cp -f "$efi" "$ESP/EFI/BOOT/BOOTX64.EFI"
+    cp -f "$KERNEL_PRODUCT_ELF" "$ESP/$KERNEL_ESP_PATH"
     printf '\\EFI\\BOOT\\BOOTX64.EFI\r\n' >"$ESP/startup.nsh"
 }
 
@@ -279,6 +319,94 @@ case_fault() { # <fault> [naive]
     fi
 }
 
+# **Q-9** — boot ảnh **sản phẩm-shell** qua OVMF rồi **lái shell** bằng COM1 thật (FIFO làm
+# stdin QEMU): chờ `shell>`, gõ `help` → `echo KT406` → `ps` → `exit`, chờ kernel halt sạch
+# (ACPI shutdown ⇒ rc 0).
+run_product_case() {
+    local tag=product
+    local dir="$LOGS/$tag" log="$LOGS/$tag/serial.log" fifo="$LOGS/$tag/stdin.fifo"
+    local pid w rc=0 missing=0 re
+    rm -rf "$dir"
+    mkdir -p "$dir"
+    cp -f "$VARS_FD" "$dir/vars.fd"
+    rm -f "$fifo"
+    mkfifo "$fifo" || die "không tạo được FIFO $fifo"
+    : >"$log"
+    "$QEMU" \
+        -machine q35 -m 256 -smp 1 \
+        -display none -monitor none \
+        -serial stdio \
+        -debugcon file:"$dir/debug.log" \
+        -drive if=pflash,format=raw,readonly=on,file="$CODE_FD" \
+        -drive if=pflash,format=raw,file="$dir/vars.fd" \
+        -drive file=fat:rw:"$ESP",media=disk \
+        -net none -no-reboot \
+        <"$fifo" >"$log" 2>&1 &
+    pid=$!
+    exec 8>"$fifo"
+    # 1) Chờ prompt của **khách** — poll 50 ms (shell có ngân sách `yield` hữu hạn khi ring rỗng).
+    w=0
+    while [ "$w" -lt $((TIMEOUT * 20)) ] && ! grep -aqE '^shell>' "$log"; do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.05
+        w=$((w + 1))
+    done
+    if ! grep -aqE '^shell>' "$log"; then
+        kill "$pid" 2>/dev/null
+        wait "$pid" 2>/dev/null
+        exec 8>&-
+        echo "FAIL $tag: không thấy prompt 'shell>' (log $log)" >&2
+        printf '124' >"$dir/rc"
+        return 1
+    fi
+    # 2) Gõ ngay cả kịch bản rồi chờ **đúng** từng dòng bằng chứng của shell.
+    printf 'help\necho KT406\nps\nexit\n' >&8
+    wait_for() { # <regex> <giây>
+        local re="$1" n=0 lim=$(($2 * 20))
+        while [ "$n" -lt "$lim" ]; do
+            grep -aqE "$re" "$log" && return 0
+            kill -0 "$pid" 2>/dev/null || return 1
+            sleep 0.05
+            n=$((n + 1))
+        done
+        return 1
+    }
+    for re in '^# shell: help cmds=' '^# shell: echo KT406' '^# shell: ps n=' '^# shell: exit code=0'; do
+        wait_for "$re" "$TIMEOUT" || {
+            echo "FAIL $tag: thiếu bằng chứng /$re/ — log $log" >&2
+            missing=1
+        }
+    done
+    [ "$missing" = 0 ] || {
+        kill "$pid" 2>/dev/null
+        wait "$pid" 2>/dev/null
+        exec 8>&-
+        printf '1' >"$dir/rc"
+        return 1
+    }
+    # 3) Chờ ảnh tự halt (Exit của shell → ACPI shutdown), hạn cứng.
+    w=0
+    while [ "$w" -lt "$TIMEOUT" ] && kill -0 "$pid" 2>/dev/null; do
+        sleep 1
+        w=$((w + 1))
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+        kill "$pid" 2>/dev/null
+        wait "$pid" 2>/dev/null
+        rc=124
+    else
+        wait "$pid"
+        rc=$?
+    fi
+    exec 8>&-
+    printf '%s' "$rc" >"$dir/rc"
+    if [ "$rc" != 0 ]; then
+        echo "FAIL $tag: rc=$rc (0 = kernel halt sạch; 124 = watchdog) — log $log" >&2
+        return 1
+    fi
+    echo "PASS $tag (rc=$rc): OVMF nạp ảnh sản phẩm, ExitBootServices, hạ protected mode 32-bit → _start → shell> → help/echo/ps/exit → halt"
+}
+
 run_all_cases() {
     local fail=0 f
     case_positive || fail=1
@@ -314,6 +442,10 @@ main() {
             ;;
         --positive)
             case_positive
+            ;;
+        --product)
+            build_product
+            run_product_case
             ;;
         --corrupt-handoff)
             case_corrupt

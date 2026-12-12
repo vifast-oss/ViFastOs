@@ -64,6 +64,14 @@ pub mod handoff;
 #[path = "../../uefi-x86_64/src/memmap.rs"]
 pub mod memmap;
 
+// **Q-9** — nạp **ảnh sản phẩm** từ ESP: `EFI_SIMPLE_FILE_SYSTEM_PROTOCOL` + parser ELF64
+// (`#[path]` nguyên văn, không bản sao). Parser nhận `e_machine` qua `elf::parse_for`, nên stub
+// aarch64 từ chối ảnh x86_64 và ngược lại — cùng một mã, hai arch.
+#[path = "../../uefi-x86_64/src/elf.rs"]
+pub mod elf;
+#[path = "../../uefi-x86_64/src/loader.rs"]
+pub mod loader;
+
 pub mod semihost;
 
 /// Dựng **`BootInfo` v1 nguồn `Uefi`** (D2-260) từ bảng nhớ đã kiểm — dùng chung cho ảnh `.efi`
