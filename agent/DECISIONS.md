@@ -1366,3 +1366,18 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
   6. **K6 giữ 18/3/0/1**; `G4` vẫn MỘT PHẦN (soak 1000 chưa trên kernel cuối), `N1`, `N3`.
   7. **Kế QEMU-first**: `Q-3b` mở khoá mạng (ưu tiên P1), nối `rtc.sh` thành bước T2 (Q-2d),
      đo SMP 8 hart (MAX_HARTS=8, mới đo 4), rồi Q-6 `PowerControl` (cần sửa `spec/` — Agent 0 duyệt).
+- **D2-361** **Agent 0 — Q-3b mở khoá mạng cho shell (duyệt phạm vi cap) + đóng KT-724; T2 #27 flake, #28 PASS 98/98** (2026-12-12 11:45 JST):
+  1. **Duyệt phạm vi `Q-3b`/`KT-725`**: được sửa `kernel/vifast-kbin-riscv64/src/{proc_rt,proc_boot}.rs`,
+     `user/netsrv/**`, `user/programs/shell.rs`, `test/boot/**` để copy endpoint `net`, cấp `Frame`
+     buffer và xử lý `Stop::Blocked` trước `exec`; **không** `spec/`, **không** `kernel/vifast-core`.
+  2. **`KT-725` DONE** (`171d47a4`): endpoint net ô **45/48**, `Frame` buf ô **51** (PA `0x82010000`,
+     payload offset 128), `netsrv` phục vụ thật; `nc` TCP QEMU **6/6** (`nc ok sent=5 recv=5`); ca âm
+     cùng boot sau khi tắt echo server: `err=17 name=IllegalOperation stage=connect`, **0 PANIC**;
+     nối T2 id **104**. `KT-724` đóng theo (dương tính đã có).
+  3. **T2 #27** (`@42eddfd9`): 98 bước, đỏ **một** `product-smp` (`smp4: # tlb timeouts=2`). **T2 #28**
+     cùng commit: **PASS 98/98** (wall **1474,5 s**). Phân loại **T-INFRA** (timeout IPI dưới tải),
+     không nới ngưỡng, không sửa test; chạy lại một lần đúng §4.5.
+  4. **K6 giữ 18/3/0/1**; các thay đổi Q-4/Q-5/Q-3b làm **fingerprint kernel đổi** ⇒ cần
+     `nightly --core` mới (không soak) trước bàn giao.
+  5. **Tiếp**: `nightly --core` trên kernel cuối; sau đó Q-6 `PowerControl` (cần sửa `spec/`, Agent 0
+     duyệt riêng) hoặc chốt bàn giao sớm nếu cổng đã phủ.
