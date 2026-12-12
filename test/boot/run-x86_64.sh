@@ -363,6 +363,79 @@ run_firmware_uefi() {
     fi
     [ "$bad" -eq 0 ] || return 1
     echo "ok 2 - firmware uefi: KT-461 nạp kernel + jump sysv64 + Long Mode ok=1 + ca âm bad-checksum; '# bootinfo: … source=uefi' + reserved/copy + ca âm bảng nhớ fail-closed"
+    # ---------------------------------------------------------------- **Q-9**: boot tới shell
+    # Ca thứ ba: OVMF nạp **ảnh sản phẩm-shell** (`product-shell`), `ExitBootServices`, **hạ**
+    # Long Mode → protected mode 32-bit (`CR0.PG=0`, `EFER.LME=0`) rồi `_start` thật → `shell>`
+    # + kịch bản `help/echo/ps/exit` của **khách** → halt sạch (rc 0). Mức "sản phẩm", không
+    # phải selftest stub.
+    local plog="$LOGDIR/uefi-product.log" prc=0
+    if ! bash "$uefi" --product >"$plog" 2>&1; then prc=1; fi
+    tail -n 3 "$plog"
+    if [ "$prc" -ne 0 ]; then
+        echo "not ok 3 - firmware uefi: ca product ĐỎ (xem $plog)"
+        return 1
+    fi
+    local ps="$ulog/product/serial.log" prcfile
+    if [ ! -f "$ps" ]; then
+        echo "not ok 3 - firmware uefi: không có log ca product ($ps)"
+        return 1
+    fi
+    bad=0
+    prcfile="$(cat "$ulog/product/rc" 2>/dev/null)"
+    [ "$prcfile" = 0 ] || {
+        echo "not ok 3 - firmware uefi: rc ca product = ${prcfile:-?} (0 = halt sạch)"
+        bad=1
+    }
+    grep -qE '^# uefi: elf path=\\EFI\\VIFAST\\KERNEL\.ELF machine=x86_64 entry=0x[0-9a-f]+' "$ps" || {
+        echo "not ok 3 - firmware uefi: stub không nạp KERNEL.ELF (x86_64)"
+        bad=1
+    }
+    if ! grep -qaE '^# uefi: jump entry=0x[0-9a-f]+ handoff_pa=0x[0-9a-f]+ abi=multiboot2-32 mode=protected32 cr0_pg=0' "$ulog/product/debug.log" 2>/dev/null; then
+        echo "not ok 3 - firmware uefi: debugcon thiếu dòng hạ protected mode 32-bit"
+        bad=1
+    fi
+    grep -qE '^# bootinfo: v=1 arch=x86_64 source=uefi n_harts=1 boot_hart=0' "$ps" || {
+        echo "not ok 3 - firmware uefi: kernel không in '# bootinfo: … source=uefi'"
+        bad=1
+    }
+    grep -qE '^# core: addr=0x[0-9a-f]+ size=[0-9]+ pin=[0-9]+ in_image=1' "$ps" || {
+        echo "not ok 3 - firmware uefi: thiếu '# core:' của đường sản phẩm"
+        bad=1
+    }
+    grep -qE '^# shell: up cmds=' "$ps" || {
+        echo "not ok 3 - firmware uefi: shell không lên ('# shell: up cmds=')"
+        bad=1
+    }
+    grep -qE '^shell>' "$ps" || {
+        echo "not ok 3 - firmware uefi: thiếu prompt 'shell>'"
+        bad=1
+    }
+    grep -qE '^# shell: help cmds=[0-9]+' "$ps" || {
+        echo "not ok 3 - firmware uefi: shell không xử lý 'help'"
+        bad=1
+    }
+    grep -qE '^# shell: echo KT406' "$ps" || {
+        echo "not ok 3 - firmware uefi: shell không xử lý 'echo KT406'"
+        bad=1
+    }
+    grep -qE '^# shell: ps n=[0-9]+' "$ps" || {
+        echo "not ok 3 - firmware uefi: shell không xử lý 'ps'"
+        bad=1
+    }
+    grep -qE '^# shell: exit code=0' "$ps" || {
+        echo "not ok 3 - firmware uefi: shell không thoát sạch ('# shell: exit code=0')"
+        bad=1
+    }
+    if grep -qE '^# shell fail:' "$ps"; then
+        echo "not ok 3 - firmware uefi: log có '# shell fail:' (đường shell hỏng)"
+        bad=1
+    fi
+    [ "$(grep -cE '^# viFastOs x86_64: halt' "$ps")" = 1 ] || {
+        echo "not ok 3 - firmware uefi: thiếu/không đúng một dòng halt"
+        bad=1
+    }
+    [ "$bad" -eq 0 ] || return 1
+    echo "ok 3 - firmware uefi: **boot tới shell** qua OVMF (ảnh sản phẩm): elf x86_64 → handoff reserved → EBS → protected mode 32-bit → _start → '# bootinfo: … source=uefi' → '# shell: up' → help/echo/ps/exit → halt rc 0"
     return 0
 }
 

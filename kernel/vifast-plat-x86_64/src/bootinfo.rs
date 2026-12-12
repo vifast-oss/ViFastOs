@@ -79,6 +79,19 @@ pub fn detect(boot_ebx: u32) -> Result<BootInfo, BootInfoError> {
     if start_info == 0 {
         return Err(BootInfoError::NullPointer);
     }
+    // **Q-9** — bàn giao UEFI: `boot/uefi-x86_64` nạp ảnh **sản phẩm** (`product-shell`) đúng
+    // `p_paddr`, đặt `UefiHandoffV1` trên trang reserved, `ExitBootServices`, hạ xuống protected
+    // mode 32-bit rồi nhảy `_start` với `%ebx = handoff_pa`. Hai loại con trỏ (`hvm_start_info`
+    // PVH và bản ghi UEFI) đều nằm trong RAM identity-map, nên phân biệt bằng **magic** đọc được,
+    // không bằng thanh ghi: khớp `"VIFASTH1"` ⇒ dựng `BootInfo` nguồn `Uefi` (D2-260); ngược lại
+    // giữ nguyên đường PVH + fw_cfg cũ (không đổi hành vi `-kernel`).
+    #[cfg(all(target_arch = "x86_64", target_os = "none"))]
+    {
+        let lo = (crate::uefi_handoff::HANDOFF_MAGIC & 0xFFFF_FFFF) as u32;
+        if read_pa_u32(start_info)? == lo {
+            return crate::uefi_handoff::read(start_info)?.bootinfo();
+        }
+    }
     let magic = read_pa_u32(start_info)?;
     if magic != PVH_START_MAGIC {
         return Err(BootInfoError::BadMagic {

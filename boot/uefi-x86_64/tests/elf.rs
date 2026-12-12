@@ -339,3 +339,25 @@ fn kernel_path_is_utf16_with_nul() {
     let want: Vec<u16> = "\\EFI\\VIFAST\\KERNEL.ELF\0".encode_utf16().collect();
     assert_eq!(loader::kernel_path(), want.as_slice());
 }
+
+/// **Q-9** — parser **ghim arch** theo tham số: cùng một byte ảnh, `parse_for` với `e_machine`
+/// khác phải trả `BadMachine`. Đây là phép kiểm **rẻ** cho việc stub aarch64 không thể nạp ảnh
+/// x86_64 (và ngược lại) trước khi tốn một lượt QEMU.
+#[test]
+fn machine_is_pinned_by_caller() {
+    // `valid()` dựng ảnh `EM_X86_64` (62).
+    let img = elf::parse_for(&valid(), elf::EM_X86_64).expect("ảnh x86_64 hợp lệ");
+    assert_eq!(img.entry, 0x40_0020);
+    assert_eq!(
+        elf::parse_for(&valid(), elf::EM_AARCH64).unwrap_err(),
+        ElfError::BadMachine
+    );
+    // Đổi `e_machine` trong header sang AArch64 (183) ⇒ chỉ `parse_for(_, EM_AARCH64)` nhận.
+    let mut f = valid();
+    f[18..20].copy_from_slice(&elf::EM_AARCH64.to_le_bytes());
+    assert!(elf::parse_for(&f, elf::EM_AARCH64).is_ok());
+    assert_eq!(
+        elf::parse_for(&f, elf::EM_X86_64).unwrap_err(),
+        ElfError::BadMachine
+    );
+}

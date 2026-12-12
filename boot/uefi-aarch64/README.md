@@ -273,3 +273,21 @@ mở API nhận bản ghi) — bất biến được ghi ở đây + trong `hand
 - **`-drive file=fat:ro:…` bị QEMU từ chối** (`Block node is read-only`); dùng `fat:rw` (QEMU ghi
   ra overlay qcow tạm, không đụng thư mục nguồn).
 - Một lượt boot AAVMF ~8–10 s (TCG). `run.sh` có watchdog `VIFAST_UEFI_TIMEOUT` (mặc định 180 s).
+
+## 7. **Q-9** — boot **ảnh sản phẩm** qua AAVMF tới `shell>`
+
+`bash run.sh --product` dựng `vifast-kbin-aarch64 --features product-shell`
+(`aarch64-unknown-none`, linker.ld, entry `_start` ở `0x4008_0000`), chép nó vào ESP là
+`\EFI\VIFAST\KERNEL.ELF`, rồi build stub với `VIFAST_UEFI_PRODUCT=1` (cfg `uefi_product`):
+
+1. stub nạp ELF (`machine=aarch64`) đúng `p_paddr`, cấp trang bàn giao **cố định** `0x4007_F000`
+   (`AllocateAddress`; AAVMF từ chối kiểu `EfiReservedMemoryType` nên dùng `EfiLoaderData` —
+   trang nằm ngoài `[__kernel_start, __kernel_end)` và ngoài arena boot nên không ai ghi);
+2. `ExitBootServices`, rồi **tắt MMU + cache** (`SCTLR_EL1 = 0x30D0_0800` — đúng trạng thái reset
+   của đường `-kernel`), mask `DAIF`, tắt generic timer, `x0 = 0`, `br _start`;
+3. kernel `kmain` đọc bản ghi ở `UEFI_HANDOFF_PA` (`detect_boot`) ⇒ in
+   `# bootinfo: … source=uefi` (D2-260), chạy đường sản phẩm thật tới `# shell: up` + `shell>`;
+4. runner gõ `help/echo/ps/exit` qua UART (FIFO stdin) và đòi kernel `halt` sạch (`rc 0`).
+
+Log: `logs/product/serial.log`; bằng chứng `# uefi: elf …`, `# uefi: handoff page … fixed=1`,
+`# uefi: jump aarch64 …`, `# bootinfo: … source=uefi`, `# core:`, `# shell: up`, `# shell: exit code=0`.

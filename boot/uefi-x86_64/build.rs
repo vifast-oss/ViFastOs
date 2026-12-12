@@ -35,6 +35,10 @@ fn main() {
     // nhảy `e_entry` (kernel phải fail-closed `bad-checksum`). Chỉ harness; ảnh sản phẩm không bật.
     println!("cargo:rerun-if-env-changed=VIFAST_UEFI_CORRUPT_HANDOFF");
     println!("cargo:rustc-check-cfg=cfg(uefi_naive)");
+    // **Q-9** — chế độ **nạp ảnh sản phẩm** (`product-shell`) rồi nhảy kernel thật; ảnh selftest
+    // (mặc định) giữ nguyên đường cũ. Chỉ harness đặt biến này.
+    println!("cargo:rerun-if-env-changed=VIFAST_UEFI_PRODUCT");
+    println!("cargo:rustc-check-cfg=cfg(uefi_product)");
     println!("cargo:rustc-check-cfg=cfg(uefi_corrupt_handoff)");
 
     let fault = env::var("VIFAST_UEFI_FAULT").unwrap_or_default();
@@ -44,6 +48,13 @@ fn main() {
         );
     }
     println!("cargo:rustc-env=VIFAST_UEFI_FAULT={fault}");
+
+    let product = env::var("VIFAST_UEFI_PRODUCT").unwrap_or_default();
+    if product == "1" {
+        println!("cargo:rustc-cfg=uefi_product");
+    } else if !product.is_empty() && product != "0" {
+        panic!("VIFAST_UEFI_PRODUCT='{product}' không hợp lệ (chỉ nhận 0/1)");
+    }
 
     let naive = env::var("VIFAST_UEFI_NAIVE").unwrap_or_default();
     if naive == "1" {

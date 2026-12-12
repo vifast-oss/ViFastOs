@@ -1,0 +1,42 @@
+UEFI firmware (version edk2-stable202408-prebuilt.qemu.org built at 16:28:50 on Sep 12 2024)
+ArmTrngLib could not be correctly initialized.
+Error: Image at 0004FDB6000 start failed: 00000001
+Error: Image at 0004FD6D000 start failed: Not Found
+Error: Image at 0004FCBA000 start failed: Unsupported
+Error: Image at 0004FC3F000 start failed: Not Found
+Error: Image at 0004FB65000 start failed: Aborted
+Tpm2SubmitCommand - Tcg2 - Not Found
+Tpm2GetCapabilityPcrs fail!
+Tpm2SubmitCommand - Tcg2 - Not Found
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: loading Boot0001 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x1,0x0)
+ConvertPages: failed to find range 140000000 - 140016FFF
+BdsDxe: starting Boot0001 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x1,0x0)
+# uefi: app=vifast-boot-aarch64 v=1 target=aarch64-unknown-uefi
+# uefi: firmware rev=0x00020046 tables=8 naive=0 fault=none
+# uefi: memmap=query desc_size=48 desc_version=1 map_size=0x5a0 key=0x333
+# uefi: d[0] ty=7 phys=0x40000000 pages=16384 attr=0x8
+# uefi: d[1] ty=4 phys=0x44000000 pages=32 attr=0x8
+# uefi: d[2] ty=7 phys=0x44020000 pages=13894 attr=0x8
+# uefi: d[3] ty=4 phys=0x47666000 pages=33 attr=0x8
+# uefi: d[4] ty=3 phys=0x47687000 pages=69 attr=0x8
+# uefi: d[5] ty=4 phys=0x476cc000 pages=2078 attr=0x8
+# uefi: d[6] ty=3 phys=0x47eea000 pages=8 attr=0x8
+# uefi: d[7] ty=4 phys=0x47ef2000 pages=257 attr=0x8
+# uefi: memmap=ok count=30 desc_size=48 desc_version=1 map_size=0x5a0 sum=0x2e00
+# uefi: memmap: n_usable=20 usable_bytes=0xfa7d000 highest_phys=0x50000000 n_runtime=7 n_acpi=1 n_reserved=0 attr_odd=0 types=0xafa
+# uefi: cfgtable n=8 rsdp_pa=0x4cb43018 dtb_pa=0x0
+# uefi: dtb pa=0x0 check=none (firmware khong khai FDT)
+# bootinfo: v=1 arch=aarch64 source=uefi n_harts=1 boot_hart=0
+# bootinfo: ram n=5 bytes=0xfa7d000
+# bootinfo: ram[0]=0x40000000+0xc770000
+# bootinfo: ram[1]=0x4cb40000+0x1000
+# bootinfo: ram[2]=0x4cb44000+0x32dc000
+# bootinfo: ram[3]=0x4feb0000+0x10000
+# bootinfo: ram[4]=0x4ffe0000+0x20000
+# bootinfo: harts=0 timebase=none
+# bootinfo: plic=none gic=none gic_cpu=none apic=none uart=none ecam=none
+# bootinfo: acpi=no pm1a=none
+# uefi: handoff magic=0x3148545341464956 version=1 arch=2 va=0x4c76e000 size=352 n_ram=5 rsdp_pa=0x4cb43018 dtb_pa=0x0 checksum=0x00000d10
+# uefi: handoff verify=ok checksum=ok
+# uefi: handoff reserved pa=0x4c76e000 bytes=352 pages=1 invariant=kernel-must-reserve-or-copy
+# uefi: exitbootservices=attempt try=0 previous_key=0x333

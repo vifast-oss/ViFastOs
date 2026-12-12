@@ -1,0 +1,29 @@
+--- build positive (fault='' naive=0)
+PASS positive (rc=33): memmap=ok, handoff verify=ok, ExitBootServices OK, after-ebs=ok (semihosting)
+--- build neg-desc-size (fault='desc-size' naive=0)
+PASS neg-desc-size (rc=65): fail-closed err=map-desc-size, KHÔNG ExitBootServices
+--- build neg-desc-version (fault='desc-version' naive=0)
+PASS neg-desc-version (rc=65): fail-closed err=map-desc-version, KHÔNG ExitBootServices
+--- build neg-map-size (fault='map-size' naive=0)
+PASS neg-map-size (rc=65): fail-closed err=map-size, KHÔNG ExitBootServices
+--- build neg-map-empty (fault='map-empty' naive=0)
+PASS neg-map-empty (rc=65): fail-closed err=map-empty, KHÔNG ExitBootServices
+--- build neg-bad-type (fault='bad-type' naive=0)
+PASS neg-bad-type (rc=65): fail-closed err=map-bad-type, KHÔNG ExitBootServices
+--- build neg-bad-page (fault='bad-page' naive=0)
+PASS neg-bad-page (rc=65): fail-closed err=map-bad-region, KHÔNG ExitBootServices
+--- build neg-bad-attr (fault='bad-attr' naive=0)
+PASS neg-bad-attr (rc=65): fail-closed err=map-bad-attribute, KHÔNG ExitBootServices
+--- build neg-no-usable (fault='no-usable' naive=0)
+PASS neg-no-usable (rc=65): fail-closed err=missing-memory, KHÔNG ExitBootServices
+--- build naive-desc-size (fault='desc-size' naive=1)
+RED-PROOF naive-desc-size: bảng nhớ hỏng + bản CHƯA VÁ vẫn ExitBootServices (rc=33) ⇒ ca âm bắt được lỗi thật
+--- build naive-bad-attr (fault='bad-attr' naive=1)
+RED-PROOF naive-bad-attr: bảng nhớ hỏng + bản CHƯA VÁ vẫn ExitBootServices (rc=33) ⇒ ca âm bắt được lỗi thật
+--- build naive-no-usable (fault='no-usable' naive=1)
+RED-PROOF naive-no-usable: bảng nhớ hỏng + bản CHƯA VÁ vẫn ExitBootServices (rc=33) ⇒ ca âm bắt được lỗi thật
+SELFTEST: XANH (1 xanh + 8 âm + 3 đỏ-trước)
+
+real	1m54.980s
+user	0m29.013s
+sys	0m6.176s

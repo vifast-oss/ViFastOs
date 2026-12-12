@@ -434,6 +434,78 @@ run_firmware_uefi() {
     fi
     [ "$bad" -eq 0 ] || return 1
     echo "ok 2 - firmware uefi aarch64: '# bootinfo: … arch=aarch64 source=uefi' + rsdp_pa/dtb_pa + reserved/copy + after-ebs + ca âm fail-closed"
+    # ---------------------------------------------------------------- **Q-9**: boot tới shell
+    # Ca thứ ba: UEFI nạp **ảnh sản phẩm** (`product-shell`), `ExitBootServices`, EL1/MMU-tắt rồi
+    # `_start` thật → `shell>` và kịch bản `help/echo/ps/exit` của **khách** → halt sạch (rc 0).
+    # Đây là mức "sản phẩm", không phải selftest stub: cùng ảnh/đường mà `-kernel` đang chạy.
+    local plog="$LOGDIR/uefi-product.log" prc=0
+    if ! bash "$uefi" --product >"$plog" 2>&1; then prc=1; fi
+    tail -n 3 "$plog"
+    if [ "$prc" -ne 0 ]; then
+        echo "not ok 3 - firmware uefi aarch64: ca product ĐỎ (xem $plog)"
+        return 1
+    fi
+    local ps="$ulog/product/serial.log" prcfile
+    if [ ! -f "$ps" ]; then
+        echo "not ok 3 - firmware uefi aarch64: không có log ca product ($ps)"
+        return 1
+    fi
+    bad=0
+    prcfile="$(cat "$ulog/product/rc" 2>/dev/null)"
+    [ "$prcfile" = 0 ] || {
+        echo "not ok 3 - firmware uefi aarch64: rc ca product = ${prcfile:-?} (0 = halt sạch)"
+        bad=1
+    }
+    grep -qE '^# uefi: elf path=\\EFI\\VIFAST\\KERNEL\.ELF machine=aarch64 entry=0x40080000' "$ps" || {
+        echo "not ok 3 - firmware uefi aarch64: stub không nạp KERNEL.ELF (aarch64, entry 0x40080000)"
+        bad=1
+    }
+    grep -qE '^# uefi: handoff page pa=0x4007f000 pages=1 type=loader-data fixed=1' "$ps" || {
+        echo "not ok 3 - firmware uefi aarch64: thiếu trang bàn giao cố định 0x4007f000"
+        bad=1
+    }
+    grep -qE '^# bootinfo: v=1 arch=aarch64 source=uefi n_harts=1 boot_hart=0' "$ps" || {
+        echo "not ok 3 - firmware uefi aarch64: kernel không in '# bootinfo: … source=uefi'"
+        bad=1
+    }
+    grep -qE '^# core: addr=0x[0-9a-f]+ size=[0-9]+ pin=[0-9]+ in_image=1' "$ps" || {
+        echo "not ok 3 - firmware uefi aarch64: thiếu '# core:' của đường sản phẩm"
+        bad=1
+    }
+    grep -qE '^# shell: up cmds=' "$ps" || {
+        echo "not ok 3 - firmware uefi aarch64: shell không lên ('# shell: up cmds=')"
+        bad=1
+    }
+    grep -qE '^shell>' "$ps" || {
+        echo "not ok 3 - firmware uefi aarch64: thiếu prompt 'shell>'"
+        bad=1
+    }
+    grep -qE '^# shell: help cmds=[0-9]+' "$ps" || {
+        echo "not ok 3 - firmware uefi aarch64: shell không xử lý 'help'"
+        bad=1
+    }
+    grep -qE '^# shell: echo KT406' "$ps" || {
+        echo "not ok 3 - firmware uefi aarch64: shell không xử lý 'echo KT406'"
+        bad=1
+    }
+    grep -qE '^# shell: ps n=[0-9]+' "$ps" || {
+        echo "not ok 3 - firmware uefi aarch64: shell không xử lý 'ps'"
+        bad=1
+    }
+    grep -qE '^# shell: exit code=0' "$ps" || {
+        echo "not ok 3 - firmware uefi aarch64: shell không thoát sạch ('# shell: exit code=0')"
+        bad=1
+    }
+    if grep -qE '^# shell fail:' "$ps"; then
+        echo "not ok 3 - firmware uefi aarch64: log có '# shell fail:' (đường shell hỏng)"
+        bad=1
+    fi
+    [ "$(grep -cE '^# viFastOs aarch64: halt' "$ps")" = 1 ] || {
+        echo "not ok 3 - firmware uefi aarch64: thiếu/không đúng một dòng halt"
+        bad=1
+    }
+    [ "$bad" -eq 0 ] || return 1
+    echo "ok 3 - firmware uefi aarch64: **boot tới shell** qua AAVMF (ảnh sản phẩm): elf aarch64 → handoff reserved → EBS → EL1/MMU-tắt → _start → '# bootinfo: … source=uefi' → '# shell: up' → help/echo/ps/exit → halt rc 0"
     return 0
 }
 

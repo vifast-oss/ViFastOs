@@ -554,7 +554,11 @@ pub(crate) const BUILD_LINE: &str = concat!(
 pub extern "C" fn kmain(dtb: u64) -> ! {
     // **KT-402** (D2-259) — parse DTB **thật** ngay đầu boot (paging tắt, `dtb` là PA). Đọc trước
     // mọi thứ khác để bảng hỏng ⇒ fail-closed có tên trước khi bật MMU/U-mode.
-    let bootinfo = vifast_plat_aarch64::bootinfo::detect(dtb);
+    //
+    // **Q-9** — `detect_boot` ưu tiên bản ghi bàn giao UEFI (`UefiHandoffV1` do
+    // `boot/uefi-aarch64` đặt ở `UEFI_HANDOFF_PA`) để `BootInfo` có `source=uefi` (D2-260); đường
+    // `-kernel` không có bản ghi ở trang ấy nên rơi về DTB y như trước.
+    let bootinfo = vifast_plat_aarch64::bootinfo::detect_boot(dtb);
     let mut console = Console;
     // **KT-338c** (D2-08): ảnh **sản phẩm** (không feature `ktest`) rẽ vào `product::boot` —
     // nó trả `!`, nên **toàn bộ** harness phía dưới là unreachable và bị loại khỏi ảnh. Đây

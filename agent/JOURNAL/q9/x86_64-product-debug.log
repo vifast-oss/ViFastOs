@@ -1,0 +1,3 @@
+# uefi: exitbootservices=ok
+# uefi: after-ebs=ok
+# uefi: jump entry=0x100018 handoff_pa=0xf734000 abi=multiboot2-32 mode=protected32 cr0_pg=0

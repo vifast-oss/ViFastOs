@@ -141,7 +141,7 @@ unsafe fn read_exact(file: *mut FileProtocol, dst: *mut u8, want: usize) -> Resu
 /// # Safety
 /// `bs` phải còn hiệu lực (trước `ExitBootServices`); `image` là `ImageHandle` firmware truyền
 /// cho `efi_main`.
-pub unsafe fn load(bs: *mut BootServices, image: usize) -> Result<Image, LoadError> {
+pub unsafe fn load(bs: *mut BootServices, image: usize, machine: u16) -> Result<Image, LoadError> {
     // 1. LoadedImage → DeviceHandle (handle có SimpleFileSystem của ESP).
     // SAFETY: `bs` hợp lệ (điều kiện hàm).
     let li = unsafe {
@@ -215,7 +215,7 @@ pub unsafe fn load(bs: *mut BootServices, image: usize) -> Result<Image, LoadErr
     // 4. Kiểm ELF (đọc từ đệm tĩnh — `slice::from_raw_parts` chỉ trong lời gọi).
     // SAFETY: `dst` trỏ tới `want` byte vừa đọc; không ai ghi đồng thời (single-thread boot).
     let bytes = unsafe { core::slice::from_raw_parts(dst, want) };
-    let img = elf::parse(bytes).map_err(LoadError::Elf)?;
+    let img = elf::parse_for(bytes, machine).map_err(LoadError::Elf)?;
     // 5. Cấp trang đúng `p_paddr` + zero `p_memsz` + chép `p_filesz`.
     let mut i = 0usize;
     while i < img.n_segments {

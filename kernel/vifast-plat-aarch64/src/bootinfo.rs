@@ -55,6 +55,29 @@ pub const DTB_BASE_PA: u64 = 0x4000_0000;
 /// Trần cửa sổ quét DTB (16 MiB) — chặn quét vô hạn nếu layout ảnh đổi bất thường.
 pub const DTB_SCAN_LIMIT: u64 = 16 << 20;
 
+/// **Q-9** — PA của trang **bàn giao UEFI** (`UefiHandoffV1`) trên đường `AAVMF → ảnh sản phẩm`.
+///
+/// Vì sao là **hằng** chứ không phải thanh ghi: đường `-kernel` để `x1` không xác định, nên kernel
+/// không được dereference một con trỏ "có thể là bàn giao". Stub `boot/uefi-aarch64` cấp **đúng**
+/// trang này (`AllocatePages(AllocateAddress, …)` — AAVMF từ chối kiểu reserved, xem chú thích
+/// trong stub) — nằm ngay **dưới** ảnh kernel (`0x4008_0000`) — rồi ghi bản ghi vào đó trước
+/// `ExitBootServices`. Trang nằm **ngoài** `[__text_start, __kernel_end)` và ngoài arena
+/// `[__kernel_end, +BOOT_RAM_BYTES)` nên kernel không ghi đè; đường `-kernel` không có bản ghi ở
+/// đó (RAM reset = 0) nên [`detect_boot`] rơi về DTB như cũ.
+pub const UEFI_HANDOFF_PA: u64 = 0x4007_F000;
+
+/// **Q-9** — chọn nguồn bảng boot: **bàn giao UEFI** nếu trang [`UEFI_HANDOFF_PA`] có magic
+/// `VIFASTH1`, ngược lại DTB như [`detect`].
+///
+/// Trang bàn giao có magic mà bản ghi hỏng ⇒ trả lỗi **có tên** (fail-closed): không được lặng lẽ
+/// rơi về DTB khi đã có bàn giao UEFI, vì như vậy là bỏ qua nguồn bảng thật của lần boot này.
+pub fn detect_boot(dtb_pa: u64) -> Result<BootInfo, BootInfoError> {
+    if crate::uefi_handoff::magic_at(UEFI_HANDOFF_PA) {
+        return crate::uefi_handoff::read(UEFI_HANDOFF_PA)?.bootinfo();
+    }
+    detect(dtb_pa)
+}
+
 extern "C" {
     /// Đầu ảnh kernel (linker.ld) — mốc trên của cửa sổ quét DTB.
     static __text_start: u8;
