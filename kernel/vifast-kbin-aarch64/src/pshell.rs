@@ -1032,8 +1032,11 @@ pub fn after_return(nr: u64, result: &SyscallReturn, console: &mut Console) -> O
         if PHASE.load(Ordering::Acquire) == Phase::Procsrv as u32 {
             PROC_TIMEOUT.store(true, Ordering::Release);
         } else {
-            let _ = writeln!(console, "# shell fail: stage=budget yields={budgets}");
-            debug_halt(4)
+            // **Q-10** — shell sản phẩm **không được chết khi ngồi chờ người dùng**: trước đây hết
+            // ngân sách `yield` là `debug_halt(4)`, nên máy đo tải nặng (hoặc người dùng dừng gõ)
+            // làm shell chết trước khi lệnh đầu tiên tới. Đặt lại bộ đếm và tiếp tục chờ; pha
+            // `Procsrv` vẫn giữ timeout như cũ (không nới ngưỡng, chỉ bỏ hành vi tự sát).
+            YIELDS.store(0, Ordering::Release);
         }
     }
     match PHASE.load(Ordering::Acquire) {
