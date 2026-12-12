@@ -296,6 +296,7 @@ run_product_case() {
         <"$fifo" >"$log" 2>&1 &
     pid=$!
     exec 8>"$fifo"
+    trap 'rm -f "${fifo:-}"' RETURN
     # 1) Chờ prompt của **khách** (shell U-mode). Vòng poll **50 ms** như
     #    `test/boot/product-aarch64.sh`: shell có ngân sách `yield` hữu hạn khi ring rỗng, chờ 1 s
     #    là đủ để nó tự hết ngân sách (`# shell fail: stage=budget`) — đo được lần đầu.

@@ -344,6 +344,7 @@ run_product_case() {
         <"$fifo" >"$log" 2>&1 &
     pid=$!
     exec 8>"$fifo"
+    trap 'rm -f "${fifo:-}"' RETURN
     # 1) Chờ prompt của **khách** — poll 50 ms (shell có ngân sách `yield` hữu hạn khi ring rỗng).
     w=0
     while [ "$w" -lt $((TIMEOUT * 20)) ] && ! grep -aqE '^shell>' "$log"; do
