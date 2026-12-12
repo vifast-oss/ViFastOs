@@ -99,16 +99,6 @@ pub const SHELL_NTFN_SLOT: usize = 44;
 // đoán và không thử `cap_at` trên ô rỗng.
 // ---------------------------------------------------------------------------------------------
 
-/// **`KT-726`** (`D2-362`) — ô cap `PowerControl` trong cspace gốc (**ô 52**): shell sản phẩm
-/// gọi `Call(52, label = 3|4)` cho `shutdown`/`reboot`; kernel dựng object bằng
-/// `Machine::add_kernel_object` và đặt cap vào ô này **một lần** (`proc_rt::build_rig`).
-///
-/// Vì sao ô **52**: bố cục cũ dùng `0..=14` (untyped/endpoint/TCB), `18/21/22/28/30..34`
-/// (exec/mem/loop/ns/SC), `35..=39` (`BootCapLayout` v3 — `KT-420e`), `44` (Notification UART
-/// `KT-474c`), `45/46/47/48` (net + `blk.vidl`) và `51` (Frame buffer `Q-3b`) ⇒ ô trống đầu
-/// tiên sau dải đó là **52**; `cnode` gốc 64 ô nên còn dư tới 63.
-pub const POWER_CTRL_SLOT: usize = 52;
-
 /// **`KT-420e`** — ô cap `VSpace` của **chính** tác vụ (`BootCapLayout.self_vspace`, `MR0` của
 /// `Frame.Map`/`Frame.Unmap`/`PageTable.Map`). Ô 35 trống (bố cục cũ dùng tới 34).
 pub const SELF_VSPACE: usize = 35;

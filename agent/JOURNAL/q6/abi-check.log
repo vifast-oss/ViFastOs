@@ -1,4 +1,0 @@
-gen-check: PASS (code + docs khớp spec/abi.toml)
-abi-check: PASS (spec/abi.toml)
-reserved-check: PASS (1 object reserved, spec/abi.toml)
-# selftest: 7/7 ca đúng như kỳ vọng (1 dương + 6 âm)

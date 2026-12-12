@@ -200,18 +200,6 @@ pub enum VspaceOutcome {
     Failed(KError),
 }
 
-/// **`KT-726`** (`D2-362`) — thao tác **điện nguồn** của `PowerControl` (`spec/abi.toml`
-/// `[object].PowerControl` method 3/4). Core quyết định **được phép**; nền tảng thi hành
-/// ([`SyscallEnv::power`]) — D2-83: core không chạm MMIO/CSR.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PowerAction {
-    /// `SystemOff` (method 3) — tắt máy (`sifive,test` `0x5555`, dự phòng SBI SRST shutdown).
-    Off,
-    /// `SystemReset` (method 4) — khởi động lại (`sifive,test` `0x7777`, dự phòng SBI SRST
-    /// cold reboot).
-    Reset,
-}
-
 /// `no_std`, không `unsafe`: arch cài bằng asm/`SUM`/CSR của chính nó.
 ///
 /// # `KT-417g` — bảng VM của **`KernelStore`** đi vào hook (chống deadlock)
@@ -405,22 +393,6 @@ pub trait SyscallEnv<S: KernelStore = StaticStore> {
     /// **`KT-419c`** — **rollback** routing vừa lập ở [`Self::irq_msi_route`] khi core không
     /// commit được handler (bảng/cap đầy). Phải **idempotent** và không đụng thiết bị khác.
     fn irq_msi_unroute(&mut self, _bdf: u16) {}
-
-    /// **`KT-726`** (`D2-362`) — thi hành `PowerControl.{SystemOff,SystemReset}` trên nền tảng:
-    /// tắt máy (`Off`) hoặc khởi động lại (`Reset`). Core **đã** kiểm cap (sống, đúng loại
-    /// `PowerControl`, `RIGHT_WRITE`) + method trước khi gọi hook — nền tảng **không** kiểm lại
-    /// quyền, chỉ thi hành (D2-83: MMIO/CSR là của arch).
-    ///
-    /// Trả `Err(mã ABI)` ⇔ nền tảng **không có** đường điện nguồn (thiếu thiết bị `sifive,test`
-    /// **và** SBI SRST không khả dụng): fail-closed `NotSupported` **18**, KHÔNG `Ok` giả
-    /// (D2-53 Q11). Thân mặc định = `NotSupported` 18 nên mọi `impl SyscallEnv` cũ (test host,
-    /// sim, aarch64/x86_64, ảnh không điện nguồn) **biên dịch nguyên văn** và giữ nguyên hành vi
-    /// — đó cũng là ca âm "image không có hook/cap" ⇒ `NotSupported`, không PANIC.
-    ///
-    /// Đường **thành công** trên QEMU `virt` **không trả về** (máy đã tắt/khởi động lại).
-    fn power(&mut self, _action: PowerAction) -> Result<(), u64> {
-        Err(KError::NotSupported.id() as u64)
-    }
 
     fn arch_vm(&mut self) -> Option<&mut dyn crate::vm::ArchVmOps> {
         None
@@ -783,18 +755,6 @@ fn dispatch_inner<S: crate::store::KernelStore, O: crate::observer::CoreObserver
         0 => match cap_slot(m, tcb, args[0]) {
             // D2-97: cap **không** phải Endpoint ⇒ invocation (method = `label`), trả ngay.
             Ok(slot) => match cap_type_at(m, slot) {
-                // **`KT-726`** (`D2-362`) — `PowerControl` (16) có nhánh invocation **riêng**
-                // (`invoke_power.rs`, tách khỏi bảng danh sách trắng `invoke.rs`); mọi object
-                // khác giữ nguyên đường cũ. Cap-check fail-closed nằm trong `invoke_power`.
-                Ok(ObjType::PowerControl) => {
-                    let mrs = [args[2], args[3], args[4], args[5]];
-                    match crate::invoke_power::dispatch(m, tcb, slot, args[1], &mrs, env) {
-                        Ok((error, value)) => {
-                            SyscallOutcome::Return(SyscallReturn::new(error, value))
-                        }
-                        Err(code) => SyscallOutcome::Return(SyscallReturn::err(code)),
-                    }
-                }
                 Ok(ty) if ty != ObjType::Endpoint => {
                     let mrs = [args[2], args[3], args[4], args[5]];
                     match crate::invoke::dispatch(m, tcb, slot, args[1], &mrs, env) {

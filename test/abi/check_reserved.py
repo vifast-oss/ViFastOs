@@ -8,10 +8,8 @@ số reserved, method chưa cài trả NotSupported"). Viết TRƯỚC khi viế
 
 **D2-242 nhóm 9 (9B)** — `VSpace`/`PageTable`/`Frame` đã nâng lên `core`/`frozen`; **`KT-419`**
 (`D2-269`) nâng `IrqControl` (12)/`IrqHandler` (13) lên `core`; **`KT-419b` (`D2-274`)** nâng
-`IOSpace` (14) lên `core` (đã cài `core_io.rs`/`invoke_io.rs`); **`KT-726` (`D2-362`)** nâng
-`PowerControl` (16) lên `core` (`SystemOff`/`SystemReset` đã cài) ⇒ object reserved còn **1**
-(`15`: `VCpu`). Ba method `PowerControl` **cũ** (`HartOffline`/`HartOnline`/`Suspend`) vẫn phải
-`unsupported` + `install_at = "P1"` — kiểm ở khối riêng bên dưới (không nới lưới).
+`IOSpace` (14) lên `core` (đã cài `core_io.rs`/`invoke_io.rs`) ⇒ object reserved còn **2**
+(`15..16`: `VCpu`, `PowerControl`).
 
 Dùng: `python3 check_reserved.py [--file spec/abi.toml]`
       `python3 check_reserved.py --selftest`
@@ -29,10 +27,8 @@ SPDX = "SPDX-License-Identifier"
 # lên `core` khi đã cài ⇒ còn **2** object reserved `15..16`.
 RESERVED = {
     "VCpu": ["Run", "ReadRegs", "WriteRegs", "InjectIrq", "SetTsc", "Configure"],
+    "PowerControl": ["HartOffline", "HartOnline", "Suspend"],
 }
-# **`KT-726` (`D2-362`)** — `PowerControl` rời bảng reserved nhưng **ba** method cũ vẫn phải
-# "chưa cài": giữ nguyên tên/số và **không** được lặng lẽ bỏ `unsupported` (chỉ 3/4 được mở).
-POWER_PENDING = ["HartOffline", "HartOnline", "Suspend"]
 
 ID_FROM = 15
 ID_TO = 16
@@ -74,7 +70,7 @@ def selftest() -> int:
         return proc.returncode, proc.stdout + proc.stderr
 
     rc, out = run(base)
-    cases.append(("dương: spec/abi.toml thật xanh, đúng 1 object reserved", rc == 0, out[:300]))
+    cases.append(("dương: spec/abi.toml thật xanh, đúng 2 object reserved", rc == 0, out[:300]))
 
     def mutate(name: str, old: str, new: str, want: str) -> None:
         if old not in text:
@@ -97,18 +93,6 @@ def selftest() -> int:
         'VCpu = { id = 15,',
         'VCpu = { id = 17,',
         "ngoài dải reserved",
-    )
-    mutate(
-        "âm: PowerControl.SystemOff mất cài đặt ⇒ quay lại unsupported",
-        '3 = { name = "SystemOff", note = "KT-726/D2-362: tắt máy (sifive,test 0x5555; dự phòng SBI SRST shutdown); không trả về" }',
-        '3 = { name = "SystemOff", unsupported = true }',
-        "PowerControl.SystemOff ĐÃ CÀI ⇒ không được unsupported = true (KT-726)",
-    )
-    mutate(
-        "âm: PowerControl quay lại reserved ⇒ core mất object",
-        'PowerControl = { id = 16, stability = "core"',
-        'PowerControl = { id = 16, stability = "reserved"',
-        "PowerControl phải stability = 'core'",
     )
     mutate(
         "âm: method VCpu.ReadRegs mất unsupported ⇒ phải NotSupported",
@@ -181,8 +165,7 @@ def main():
         print(f"reserved-check: {path} không có [object] nào")
         return 1
 
-    # 1) đủ **1** object reserved (15) theo D2-242 nhóm 9 + D2-269/KT-419 + D2-274/KT-419b +
-    #    KT-726/D2-362 (PowerControl lên core)
+    # 1) đủ **2** object reserved (15..16) theo D2-242 nhóm 9 + D2-269/KT-419 + D2-274/KT-419b
     for name in RESERVED:
         check(name in reserved, f"thiếu object reserved {name}")
 
@@ -211,37 +194,6 @@ def main():
         oid = reserved[name].get("id")
         if isinstance(oid, int):
             check(ID_FROM <= oid <= ID_TO, f"{name}.id={oid} ngoài dải reserved {ID_FROM}..{ID_TO}")
-
-    # 3b) **`KT-726`** — `PowerControl` là object lõi ⇒ không được quay lại `reserved`, ba
-    # method cũ vẫn `unsupported` + `install_at = "P1"`, 3/4 (**đã cài**) thì ngược lại.
-    power = objs.get("PowerControl") or {}
-    check(power.get("stability") == "core",
-          f"PowerControl phải stability = 'core' (KT-726/D2-362), đang {power.get('stability')!r}")
-    check(power.get("unsupported") is not True,
-          "PowerControl KHÔNG còn `unsupported = true` ở cấp object (KT-726/D2-362)")
-    by_name = {
-        m.get("name"): m
-        for m in (power.get("method") or {}).values()
-        if isinstance(m, dict)
-    }
-    for meth in POWER_PENDING:
-        m = by_name.get(meth)
-        check(m is not None, f"PowerControl.{meth} phải giữ trong [object.PowerControl]")
-        if m is None:
-            continue
-        check(m.get("unsupported") is True,
-              f"PowerControl.{meth} chưa cài ⇒ phải unsupported = true (KT-726)")
-        check(m.get("install_at") == "P1",
-              f"PowerControl.{meth} chưa cài ⇒ install_at = 'P1', đang {m.get('install_at')!r}")
-    for meth in ("SystemOff", "SystemReset"):
-        m = by_name.get(meth)
-        check(m is not None, f"PowerControl.{meth} phải có trong [object.PowerControl] (KT-726)")
-        if m is None:
-            continue
-        check(m.get("unsupported") is not True,
-              f"PowerControl.{meth} ĐÃ CÀI ⇒ không được unsupported = true (KT-726)")
-        check("install_at" not in m,
-              f"PowerControl.{meth} ĐÃ CÀI ⇒ không còn install_at (KT-726)")
 
     # 4) mọi entry reserved phải trả NotSupported
     for name, obj in reserved.items():

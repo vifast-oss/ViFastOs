@@ -166,22 +166,16 @@ impl ObjType {
         ALL.iter().copied().find(|t| t.name() == name)
     }
 
-    /// Lõi `1..=16` của spec: 8 object gốc (`1..8`) + **3 object VM** (`VSpace` 9/`PageTable` 10/
+    /// Lõi `1..=14` của spec: 8 object gốc (`1..8`) + **3 object VM** (`VSpace` 9/`PageTable` 10/
     /// `Frame` 11 — D2-242 nhóm 9) + **2 object IRQ** (`IrqControl` 12/`IrqHandler` 13 — `KT-419`)
     /// + **`IOSpace` 14** (`KT-419b`/`D2-274` nâng `stability` lên `core` khi đã cài
-    ///   `core_io.rs`/`invoke_io.rs`) + **`PowerControl` 16** (`KT-726`/`D2-362` — `SystemOff`/
-    ///   `SystemReset`). Reserved còn `15` (`VCpu`).
+    ///   `core_io.rs`/`invoke_io.rs`). Reserved còn `15..16` (`VCpu`/`PowerControl`).
     ///
     /// **Lưu ý**: `IrqControl`/`IOSpace` **không** được `Machine::retype` (đường mô hình) tạo —
     /// `is_core` chỉ nói "nhãn ABI là `core`", không nói "được Retype"; riêng `IOSpace` là đích
     /// `Untyped.Retype` của **động cơ VM** (`retype_vm_from_cap`), không phải của mô hình.
-    ///
-    /// **`KT-726`** (`D2-362`) — `PowerControl` (16) lên `core` (`SystemOff`/`SystemReset` đã
-    /// cài) ⇒ không còn nằm trong nhánh loại trừ; cap của nó **chỉ** kernel dựng bằng
-    /// [`crate::machine::Machine::add_kernel_object`] (KHÔNG `Untyped.Retype` — `retype` vẫn từ
-    /// chối qua `fixed_size() == None`), đúng khuôn `IrqControl` (`D2-269` Q2).
     pub const fn is_core(self) -> bool {
-        !matches!(self, ObjType::VCpu)
+        !matches!(self, ObjType::VCpu | ObjType::PowerControl)
     }
 
     /// Cỡ cố định theo `[object_size].riscv64`; `None` nếu cỡ biến thiên (Untyped/CNode).

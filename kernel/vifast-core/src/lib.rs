@@ -70,8 +70,6 @@ pub mod entropy;
 mod error;
 mod footprint;
 pub mod invoke;
-/// **`KT-726`** (`D2-362`) — nhánh invocation của `PowerControl` (16): `SystemOff`/`SystemReset`.
-pub mod invoke_power;
 pub mod ipc;
 mod machine;
 mod machine_slot;

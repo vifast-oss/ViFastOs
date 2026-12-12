@@ -68,7 +68,7 @@ SINH TỰ ĐỘNG bởi `tools/vifast-gen` từ `spec/abi.toml` — **đừng s�
 | 13 | `IrqHandler` | core |
 | 14 | `IOSpace` | core |
 | 15 | `VCpu` | reserved |
-| 16 | `PowerControl` | core |
+| 16 | `PowerControl` | reserved |
 
 ## Chữ ký method (stable-draft, D2-33)
 

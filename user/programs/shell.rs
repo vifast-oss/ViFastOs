@@ -42,10 +42,6 @@ extern crate vifast_ring;
 extern crate vifast_user_abi;
 extern crate vifast_virtio;
 use vifast_ring::{Mem, Ring, ERR_EMPTY};
-/// **`KT-726`** (`D2-362`) — `Call` (0) trên cap `PowerControl` để `shutdown`/`reboot`. Chỉ nhánh
-/// `shell_fs` (ảnh sản phẩm) dùng ⇒ ảnh test `help cmds=6` không đổi.
-#[cfg(shell_fs)]
-use vifast_user_abi::SYS_CALL;
 use vifast_user_abi::{
     atomic_load_acquire, atomic_load_relaxed, atomic_store_relaxed, atomic_store_release, exit,
     put, syscall7, SYS_NB_RECV, SYS_NB_SEND, SYS_YIELD,
@@ -199,11 +195,8 @@ const MAX_LINE: usize = 32;
 /// **`Q-3b`** thêm `nc` **chỉ** khi có **cả** `shell_fs` + `shell_exec` (ảnh `product-all`/
 /// `product-general` — cùng tổ hợp có `netsrv` sống + endpoint `net`): **32 → 33**. Ảnh
 /// `product-fs`/`product-exec` riêng và ảnh test giữ nguyên số cũ.
-/// **`KT-726`** (`D2-362`) — thêm `shutdown`/`reboot` **chỉ** nhánh `shell_fs` ⇒ ảnh sản phẩm
-/// nền **29 → 31** (rồi cộng như cũ theo `shell_exec`/`nc`); ảnh test/không FS vẫn **6** nên
-/// kỳ vọng `# shell: help cmds=6` của `ktest.sh`/`run-x86_64.sh`/`run-aarch64.sh` không đổi.
 #[cfg(shell_fs)]
-const CMDS: u64 = 31 + 3 * cfg!(shell_exec) as u64 + cfg!(all(shell_fs, shell_exec)) as u64;
+const CMDS: u64 = 29 + 3 * cfg!(shell_exec) as u64 + cfg!(all(shell_fs, shell_exec)) as u64;
 #[cfg(not(shell_fs))]
 const CMDS: u64 = 6 + 3 * cfg!(shell_exec) as u64;
 
@@ -1190,40 +1183,6 @@ mod netcmd {
     }
 }
 
-/// **`KT-726`** (`D2-362`) — ô cap `PowerControl` trong cspace của shell: khớp **một** nguồn với
-/// kernel (`kernel/vifast-kbin-riscv64/src/proc_abi.rs` `POWER_CTRL_SLOT`; `proc_rt::build_rig`
-/// đặt cap vào ô này khi dựng rig sản phẩm).
-#[cfg(shell_fs)]
-const POWER_CTRL_SLOT: u64 = 52;
-/// Method **đã cài** của `PowerControl` (`spec/abi.toml` `[object].PowerControl`):
-/// `SystemOff` = 3 (tắt máy), `SystemReset` = 4 (khởi động lại). Ba method cũ (0/1/2) vẫn
-/// `unsupported` ⇒ kernel trả `NotSupported` 18.
-#[cfg(shell_fs)]
-const POWER_SYSTEM_OFF: u64 = 3;
-#[cfg(shell_fs)]
-const POWER_SYSTEM_RESET: u64 = 4;
-
-/// **`KT-726`** — in marker **trước** rồi gọi `Call(POWER_CTRL_SLOT, method)`; QEMU `virt` tắt/
-/// khởi động lại **ngay** trong lượt syscall nên hai dòng của shell + kernel là bằng chứng duy
-/// nhất về phía khách (`# power: off ok` / `# power: reset ok` do **kernel** in, xem
-/// `plat-riscv64/src/syscall_env.rs`). Syscall trả về (không tắt được máy) ⇒ in mã lỗi **có
-/// tên**, không PANIC (ca âm "thiếu cap/hook" ⇒ `err=18`, hoặc `err=1` khi ô cap trống).
-#[cfg(shell_fs)]
-fn cmd_power(verb: &[u8], method: u64) {
-    put(b"# shell: power ");
-    put(verb);
-    put(b" ok\n");
-    // `MessageInfo` = `label | (length << 28)`; hai method không có tham số ⇒ length = 0.
-    let r = syscall7(SYS_CALL, POWER_CTRL_SLOT, method, 0, 0, 0, 0);
-    if r[0] != 0 {
-        put(b"# power: ");
-        put(verb);
-        put(b" err=");
-        put_u64(r[0]);
-        put(b"\n");
-    }
-}
-
 /// Chạy **một** dòng lệnh. `cwd`/`last` chỉ tồn tại ở ảnh có FS (`shell_fs`) — ảnh test không có
 /// thư mục hiện tại/lịch sử nên tham số được `#[cfg]` bỏ hẳn (không sinh cảnh báo "unused").
 fn run_line(
@@ -1236,18 +1195,6 @@ fn run_line(
     // ảnh **không** `shell_fs` giữ nguyên chuỗi lệnh cũ (kỳ vọng harness không đổi).
     #[cfg(shell_fs)]
     if fs_dispatch(line, cwd, last, last_len) {
-        return;
-    }
-    // **`KT-726`** (`D2-362`) — `shutdown` / `reboot`: `Call` trên cap `PowerControl` (ô 52).
-    // Chỉ nhánh `shell_fs` (ảnh sản phẩm) ⇒ ảnh test/không FS giữ **6** lệnh và bảng `help` cũ.
-    #[cfg(shell_fs)]
-    if line == b"shutdown" {
-        cmd_power(b"off", POWER_SYSTEM_OFF);
-        return;
-    }
-    #[cfg(shell_fs)]
-    if line == b"reboot" {
-        cmd_power(b"reboot", POWER_SYSTEM_RESET);
         return;
     }
     // **Q-5** — `date`: epoch wall-clock lúc boot (trang IPC buffer) + `ClockRead`; đặt **ngoài**
@@ -1293,7 +1240,7 @@ fn run_line(
         put(b"\n");
         put(b"  help | echo <text> | ps | wait <pid> | kill <pid>");
         #[cfg(shell_fs)]
-        put(b" | ls [path] | cd [path] | pwd | cat <path> | write <path> <text> | time | uptime | date | sync | stat <path> | truncate <path> <size> | jobs | mkdir <path> | rm <path> | mv <src> <dst> | ln <src> <dst> | fsck | uname | history | !! | free | df | loop <n> | shutdown | reboot");
+        put(b" | ls [path] | cd [path] | pwd | cat <path> | write <path> <text> | time | uptime | date | sync | stat <path> | truncate <path> <size> | jobs | mkdir <path> | rm <path> | mv <src> <dst> | ln <src> <dst> | fsck | uname | history | !! | free | df | loop <n>");
         #[cfg(all(shell_fs, shell_exec))]
         put(b" | nc <ip> <port>");
         #[cfg(shell_exec)]
@@ -1326,9 +1273,6 @@ pub extern "C" fn _start() -> ! {
     put(b"/ls/cd/pwd/cat/write/time/uptime/date/sync/stat/truncate/jobs");
     #[cfg(shell_fs)]
     put(b"/mkdir/rm/mv/ln/fsck/uname/free/df/loop");
-    // **`KT-726`** (`D2-362`) — hai lệnh điện nguồn (cap `PowerControl` ô 52).
-    #[cfg(shell_fs)]
-    put(b"/shutdown/reboot");
     #[cfg(shell_exec)]
     put(b"/run/runfs/exec");
     #[cfg(all(shell_fs, shell_exec))]

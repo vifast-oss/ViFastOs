@@ -238,18 +238,17 @@ pub(crate) fn build_rig(untyped: ObjId) -> Rig {
         m.put_cap(root, ep::CTL, ctl_cap).expect("KT-77b: cap ctl");
         let ctl = SlotRef::new(root, ep::CTL);
         let cspace = SlotRef::new(root, SLOT_CSPACE);
-        crate::proc_power::grant_shell_power(m, root); // KT-726/D2-362: cap PowerControl ô 52
-                                                       // **`KT-473c`** (`D2-324`) — home/affinity **trước** `start_tcb`: `TcbCore::EMPTY` có
-                                                       // `home = 0`/`affinity = 1`, nên gọi `start_tcb` trước thì TCB đã `Ready` và nằm trong
-                                                       // hàng hart 0; `tcb_set_home` sau đó chỉ hoạt động khi `Ready` (gỡ + xếp lại) nhưng
-                                                       // `Running{hart}` cấm đổi home (`KT-29`) ⇒ sai thứ tự là `IllegalOperation` **im lặng**
-                                                       // ở chỗ `expect` không bắt. Đặt **affinity (mask online) rồi home (hart boot/AP)** trước
-                                                       // khi `start_tcb`.
-                                                       //
-                                                       // Ưu tiên khi `-smp 2/4` (chỉ ảnh `product-smp`): `procsrv` chạy trên hart **khác hart
-                                                       // boot** (`procsrv_ap_hart`), shell/`fs`/`namesrv`/`netsrv` giữ hart boot — hai hart cùng
-                                                       // `sret` xuống U-mode là chỉ tiêu `u_harts >= 2`. `-smp 1`/ảnh khác: mọi home = hart boot
-                                                       // (hành vi cũ, 0 đổi byte).
+        // **`KT-473c`** (`D2-324`) — home/affinity **trước** `start_tcb`: `TcbCore::EMPTY` có
+        // `home = 0`/`affinity = 1`, nên gọi `start_tcb` trước thì TCB đã `Ready` và nằm trong
+        // hàng hart 0; `tcb_set_home` sau đó chỉ hoạt động khi `Ready` (gỡ + xếp lại) nhưng
+        // `Running{hart}` cấm đổi home (`KT-29`) ⇒ sai thứ tự là `IllegalOperation` **im lặng**
+        // ở chỗ `expect` không bắt. Đặt **affinity (mask online) rồi home (hart boot/AP)** trước
+        // khi `start_tcb`.
+        //
+        // Ưu tiên khi `-smp 2/4` (chỉ ảnh `product-smp`): `procsrv` chạy trên hart **khác hart
+        // boot** (`procsrv_ap_hart`), shell/`fs`/`namesrv`/`netsrv` giữ hart boot — hai hart cùng
+        // `sret` xuống U-mode là chỉ tiêu `u_harts >= 2`. `-smp 1`/ảnh khác: mọi home = hart boot
+        // (hành vi cũ, 0 đổi byte).
         let boot_hart = vifast_plat_riscv64::smp::boot_hart();
         let online = vifast_plat_riscv64::smp::online_mask();
         // Mask **tạm** cho lần `tcb_set_affinity` đầu: `TcbCore::EMPTY` có `home = 0`, mà

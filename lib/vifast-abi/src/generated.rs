@@ -84,7 +84,7 @@ pub const ERRORS: [(&str, u16); ERROR_COUNT] = [
     ("RangeError", 19),
 ];
 #[rustfmt::skip]
-pub const CORE_OBJECTS: [(&str, u16); 15] = [
+pub const CORE_OBJECTS: [(&str, u16); 14] = [
     ("Untyped", 1),
     ("CNode", 2),
     ("Tcb", 3),
@@ -99,11 +99,11 @@ pub const CORE_OBJECTS: [(&str, u16); 15] = [
     ("IrqControl", 12),
     ("IrqHandler", 13),
     ("IOSpace", 14),
-    ("PowerControl", 16),
 ];
 #[rustfmt::skip]
-pub const RESERVED_OBJECTS: [(&str, u16); 1] = [
+pub const RESERVED_OBJECTS: [(&str, u16); 2] = [
     ("VCpu", 15),
+    ("PowerControl", 16),
 ];
 #[rustfmt::skip]
 pub const CNODE_METHODS: [(&str, u16); 7] = [
@@ -190,12 +190,10 @@ pub const PAGETABLE_MAP: u32 = 0;
 #[rustfmt::skip]
 pub const PAGETABLE_UNMAP: u32 = 1;
 #[rustfmt::skip]
-pub const POWERCONTROL_METHODS: [(&str, u16); 5] = [
+pub const POWERCONTROL_METHODS: [(&str, u16); 3] = [
     ("HartOffline", 0),
     ("HartOnline", 1),
     ("Suspend", 2),
-    ("SystemOff", 3),
-    ("SystemReset", 4),
 ];
 #[rustfmt::skip]
 pub const POWERCONTROL_HARTOFFLINE: u32 = 0;
@@ -203,10 +201,6 @@ pub const POWERCONTROL_HARTOFFLINE: u32 = 0;
 pub const POWERCONTROL_HARTONLINE: u32 = 1;
 #[rustfmt::skip]
 pub const POWERCONTROL_SUSPEND: u32 = 2;
-#[rustfmt::skip]
-pub const POWERCONTROL_SYSTEMOFF: u32 = 3;
-#[rustfmt::skip]
-pub const POWERCONTROL_SYSTEMRESET: u32 = 4;
 #[rustfmt::skip]
 pub const SCHEDCONTEXT_METHODS: [(&str, u16); 4] = [
     ("Bind", 0),

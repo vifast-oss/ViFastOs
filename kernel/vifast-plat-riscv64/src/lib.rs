@@ -120,10 +120,6 @@ pub mod irq_lock;
 /// **KT-411** — adapter `vifast_ktest::CoreBridge` cho ảnh kiểm (chỉ feature `ktest`).
 #[cfg(feature = "ktest")]
 pub mod ktest_bridge;
-/// **`KT-726`** (`D2-362`) — **điện nguồn** riscv64: `PowerControl.{SystemOff,SystemReset}` ghi
-/// `sifive,test` (`0x0010_0000`: `0x5555` tắt / `0x7777` reset), dự phòng SBI SRST. MMIO/`ecall`
-/// nằm ở crate `vifast-plat-*` (D2-17); core chỉ quyết định **quyền** (D2-83).
-pub mod syscall_env;
 // KT-67: cầu nối D2-83 (core giữ cap ↔ object layer giữ Frame/PA) cho memsrv.
 /// **KT-74** `exec(path)` — nạp ELF mới **thay** ảnh hiện tại (giữ pid/cspace, giải phóng
 /// VSpace+Frame cũ, nguyên tử). Chỉ ảnh có U-mode (`feature = "exec"` ⇒ `user`).

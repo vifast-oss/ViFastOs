@@ -129,9 +129,6 @@ mod tests {
             ("IrqControl", 12),
             ("IrqHandler", 13),
             ("IOSpace", 14),
-            // **`KT-726`** (`D2-362`) — `PowerControl` (16) lên `core` khi `SystemOff`/
-            // `SystemReset` đã cài; ba method cũ giữ `unsupported` (kiểm ở `check_abi.py`).
-            ("PowerControl", 16),
         ] {
             assert!(
                 CORE_OBJECTS.iter().any(|(n, i)| *n == name && *i == id),
@@ -144,14 +141,13 @@ mod tests {
         }
         assert_eq!(
             RESERVED_OBJECTS.len(),
-            1,
-            "reserved còn 15 (D2-242 nhóm 9 + KT-419/D2-269 + KT-419b/D2-274 + KT-726/D2-362)"
+            2,
+            "reserved còn 15..16 (D2-242 nhóm 9 + KT-419/D2-269 + KT-419b/D2-274)"
         );
         assert!(!RESERVED_OBJECTS.iter().any(|(n, _)| *n == "IOSpace"));
         assert!(RESERVED_OBJECTS
             .iter()
             .any(|(n, id)| *n == "VCpu" && *id == 15));
-        assert!(!RESERVED_OBJECTS.iter().any(|(n, _)| *n == "PowerControl"));
         assert!(!RESERVED_OBJECTS.iter().any(|(n, _)| *n == "IrqControl"));
         assert_eq!(TCB_STATES.len(), 11);
     }
