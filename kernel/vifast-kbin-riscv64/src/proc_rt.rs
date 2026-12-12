@@ -861,6 +861,12 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         exec_untyped,
     } = crate::proc_boot::boot(platform, load_untyped, core_untyped);
     let _ = rig.root;
+    // **`Q-11`** — **nấc A** hotplug PCIe (không driver): chạy **một lần** sau khối nạp (mọi
+    // `pci::init_for` đã xong) và **trước** vòng shell. Không cầu gốc ⇒ dòng fail-closed rồi đi
+    // tiếp; có cầu + `device_add` sau marker `# hotplug: wait` ⇒ bằng chứng cầu/BAR/MMU. Chỉ ảnh
+    // có module `pci` của crate arch (fs/net/iommu) mới có đường này.
+    #[cfg(any(feature = "product-fs", feature = "product-net", feature = "iommu"))]
+    vifast_plat_riscv64::pci_hotplug::probe(platform);
     let mut svc = Svc::default();
     // **`KT-473c`** — `procsrv` có chạy trên hart **khác hart boot** không (`-smp 2/4`, ảnh
     // `product-smp`). Quyết định **một lần** ở đây: `build_rig` đã đặt đúng `home`, vòng BSP bỏ
