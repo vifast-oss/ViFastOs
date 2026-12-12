@@ -310,6 +310,14 @@ SHEOF
 # **Q-2** (D2-360) — hai runner thật trước đây không nằm trong cổng: fault/pager C6 (KT-711) và
 # C5 double-indirect (KT-703). Chạy ở T2 (QEMU độc quyền làn sau6), không đổi ngưỡng runner.
 step_product_fault() { bash "$V2_ROOT/test/boot/product-fault.sh"; }
+step_rtc_run() {
+    local d rc
+    d="$(mktemp -d "${TMPDIR:-/tmp}/rtc-gate.XXXXXX")" || return 125
+    Q5_LOGDIR="$d" bash "$V2_ROOT/test/boot/rtc.sh"
+    rc=$?
+    rm -rf "$d"
+    return $rc
+}
 step_c5_double() {
     # Không ghi log vào `agent/JOURNAL` (đã commit) khi chạy cổng; target riêng do script tự chọn.
     local d rc

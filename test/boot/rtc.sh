@@ -40,7 +40,8 @@ V2_ROOT="$OS_SRC"
 REPO_ROOT="$OS_ROOT"
 
 TARGET="riscv64gc-unknown-none-elf"
-TD="${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}"
+# **Q-2d** — target riêng (tránh ảnh stale feature khác khi nằm trong cổng).
+TD="${KT723_TARGET:-$V2_ROOT/target-task/kt723}"
 IMG_DIR="$TD/$TARGET/release"
 IMAGE=""
 FEATURES="${Q5_FEATURES:-product-fs}"
