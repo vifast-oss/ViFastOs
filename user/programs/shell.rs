@@ -957,7 +957,7 @@ mod netcmd {
     /// Ô cap `Endpoint` request của `netsrv` (`proc_rt::NET_EP_SLOT`, copy từ cnode netsrv ô 9).
     const REQ: u64 = 45;
     /// Ô cap `Endpoint` reply của `netsrv` (`proc_rt::NET_REPLY_SLOT`, copy từ cnode netsrv ô 15).
-    const REPLY: u64 = 48;
+    const NET_REPLY: u64 = 48;
     /// Ô cap `Frame` buffer `socket.vidl` (`proc_rt::SHELL_BUF_SLOT`, trang IPC buffer).
     const BUF_CAP: u64 = 51;
     /// Offset payload trong trang IPC buffer: sau `recv_window`(0..32)/`send_caps`(48..80), trước
@@ -966,7 +966,7 @@ mod netcmd {
     /// Số byte payload của phép đo `nc` (một từ `u64` little-endian).
     const PAYLOAD: usize = 5;
     /// Bit reply trong `label` 20 bit (`socket.vidl`/`generated_socket.rs`).
-    const REPLY_BIT: u32 = 0x8_0000;
+    const NET_REPLY_BIT: u32 = 0x8_0000;
     /// Mặt nạ `label` 20 bit.
     const LABEL_MASK: u64 = 0xF_FFFF;
     /// `Busy` (14) — `NBRecv` trên endpoint rỗng.
@@ -1015,22 +1015,15 @@ mod netcmd {
 
     /// Một lời `socket.vidl`: `NBSend(req, label, MR0..MR3 [+ cap])` rồi chờ reply **đúng
     /// method** trên endpoint reply. `None` ⇔ lỗi tầng IPC/hết hạn (không phải mã ngữ nghĩa).
-    fn call(
-        method: u32,
-        len: u8,
-        mr: [u64; 4],
-        cap: Option<u64>,
-        deadline: u64,
-    ) -> Option<u32> {
+    fn call(method: u32, len: u8, mr: [u64; 4], cap: Option<u64>, deadline: u64) -> Option<u32> {
         if let Some(slot) = cap {
             set_send_caps(&[slot]);
         } else {
             set_send_caps(&[]);
         }
         let caps = u64::from(cap.is_some());
-        let info = (u64::from(method))
-            | (caps << INFO_CAPS_SHIFT)
-            | ((u64::from(len)) << INFO_LEN_SHIFT);
+        let info =
+            (u64::from(method)) | (caps << INFO_CAPS_SHIFT) | ((u64::from(len)) << INFO_LEN_SHIFT);
         let mut budget = SEND_BUDGET;
         loop {
             let r = syscall7(SYS_NB_SEND, REQ, info, mr[0], mr[1], mr[2], mr[3]);
@@ -1043,9 +1036,9 @@ mod netcmd {
             }
             yield_cpu();
         }
-        let want = u64::from(method) | u64::from(REPLY_BIT);
+        let want = u64::from(method) | u64::from(NET_REPLY_BIT);
         loop {
-            let r = nb_recv(REPLY);
+            let r = nb_recv(NET_REPLY);
             if r[0] == 0 {
                 let label = r[2] & LABEL_MASK;
                 let length = (r[2] >> INFO_LEN_SHIFT) & 0x7f;
@@ -1115,7 +1108,7 @@ mod netcmd {
         let Some(open) = call(0, 2, [1, 0, 0, 0], None, deadline) else {
             return fail(b"open", 16, None);
         };
-        let code = (open & 0xff);
+        let code = open & 0xff;
         let handle = open >> 8;
         if code != 0 {
             return fail(b"open", code, None);
@@ -1130,7 +1123,7 @@ mod netcmd {
         ) else {
             return fail(b"connect", 16, Some(handle));
         };
-        let code = (connect & 0xff);
+        let code = connect & 0xff;
         if code != 0 {
             return fail(b"connect", code, Some(handle));
         }
@@ -1145,7 +1138,7 @@ mod netcmd {
         ) else {
             return fail(b"send", 16, Some(handle));
         };
-        let code = (send & 0xff);
+        let code = send & 0xff;
         if code != 0 {
             return fail(b"send", code, Some(handle));
         }
@@ -1162,7 +1155,7 @@ mod netcmd {
             ) else {
                 return fail(b"recv", 16, Some(handle));
             };
-            let code = (recv & 0xff);
+            let code = recv & 0xff;
             if code != 0 {
                 return fail(b"recv", code, Some(handle));
             }
@@ -1181,13 +1174,7 @@ mod netcmd {
             }
             got += count;
         }
-        let _ = call(
-            5,
-            1,
-            [u64::from(handle), 0, 0, 0],
-            None,
-            deadline,
-        );
+        let _ = call(5, 1, [u64::from(handle), 0, 0, 0], None, deadline);
         put(b"# shell: nc ok sent=");
         put_u64(PAYLOAD as u64);
         put(b" recv=");

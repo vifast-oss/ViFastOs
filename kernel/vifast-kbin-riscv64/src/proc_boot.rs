@@ -77,10 +77,13 @@ use crate::proc_rt::{
 // crate kernel), đúng khuôn `ep::FS` của `KT-422c` — không phải ABI boot.
 // ---------------------------------------------------------------------------------------------
 /// Ô cap `Endpoint` request của `netsrv` trong cspace gốc (shell `NBSend` tới).
+#[allow(dead_code)] // dùng theo tổ hợp feature (product-net/fs/exec)
 const NET_EP_SLOT: usize = 45;
 /// Ô cap `Endpoint` reply của `netsrv` trong cspace gốc (shell `NBRecv` kết quả).
+#[allow(dead_code)] // dùng theo tổ hợp feature (product-net/fs/exec)
 const NET_REPLY_SLOT: usize = 48;
 /// Ô cap `Frame` buffer dữ liệu của `socket.vidl send/recv` (trang IPC buffer của shell).
+#[allow(dead_code)] // dùng theo tổ hợp feature (product-net/fs/exec)
 const SHELL_BUF_SLOT: usize = 51;
 // **`KT-474`** — `run_device_srv` chỉ còn dùng cho ảnh rng/gpu (ảnh `product-input` chuyển sang
 // `proc_irq::run_device_srv_irq`); gọi qua đường đầy đủ để ảnh một-thiết-bị không `unused`.
