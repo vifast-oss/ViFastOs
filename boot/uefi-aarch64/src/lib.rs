@@ -51,6 +51,9 @@ mod smp {
 #[path = "../../../kernel/vifast-plat-common/src/bootinfo.rs"]
 pub mod bootinfo;
 
+#[path = "../../../kernel/vifast-plat-common/src/pci_ranges.rs"]
+pub mod pci_ranges;
+
 // Bốn mô-đun **dùng chung nguyên văn** với `v2/boot/uefi-x86_64` (KT-414) — `#[path]`, không chép.
 #[path = "../../uefi-x86_64/src/console.rs"]
 pub mod console;

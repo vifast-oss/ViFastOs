@@ -310,6 +310,8 @@ SHEOF
 # **Q-2** (D2-360) — hai runner thật trước đây không nằm trong cổng: fault/pager C6 (KT-711) và
 # C5 double-indirect (KT-703). Chạy ở T2 (QEMU độc quyền làn sau6), không đổi ngưỡng runner.
 step_product_fault() { bash "$V2_ROOT/test/boot/product-fault.sh"; }
+step_uefi_a64() { bash "$V2_ROOT/test/boot/run-aarch64.sh" --firmware uefi; }
+step_uefi_x64() { bash "$V2_ROOT/test/boot/run-x86_64.sh" --firmware uefi; }
 step_power_run() {
     local d rc
     d="$(mktemp -d "${TMPDIR:-/tmp}/power-gate.XXXXXX")" || return 125

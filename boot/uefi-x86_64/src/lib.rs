@@ -37,6 +37,9 @@ mod smp {
 #[path = "../../../kernel/vifast-plat-common/src/bootinfo.rs"]
 pub mod bootinfo;
 
+#[path = "../../../kernel/vifast-plat-common/src/pci_ranges.rs"]
+pub mod pci_ranges;
+
 pub mod console;
 pub mod efi;
 /// **KT-461** — parser ELF64 thuần (host-testable) cho ảnh kernel nạp từ ESP.
