@@ -1457,3 +1457,27 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
      spawn, ~7 tệp/3 h; cần Lead chốt slot 3 vs `MAX_PROCS`).
   5. **Kế**: Q-12 spawn (0-ABI) + Q-11A hotplug (nấc A) chạy song song sau sổ; mỗi batch T2,
      kernel đổi thì `nightly --core` lại (không soak).
+- **D2-369** **Agent 0 — Q-12 `spawn` ĐẠT; nightly #6 PASS 3/3** (2026-12-13 09:00 JST):
+  1. **`KT-731`** (`213b2282`): `spawn(path, argv)` **0 đổi ABI** — label nội bộ `SPAWN_BEGIN/SPAWN_REPLY`,
+     tái dùng `EXEC_ARGS/DATA/END`; `load_init_slot_with_stack` + cặp TCB/SC mới ở ô dải probe;
+     `argv[0]=path` **chỉ** ở spawn (run/exec giữ nguyên); dời helper sang `proc_ev.rs` giữ
+     `proc_rt.rs` đúng **1500 dòng**. Runner `spawn.sh` **20/20** (hai lần độc lập, log trùng), hồi quy
+     `product-riscv64` **79/79**; nối T2 id **108** (extras **45**, T2-only **26**).
+  2. **T2 #42** đỏ `product-smp` (T-INFRA `acks` thiếu dưới tải — đã gặp ở #38/#40); **T2 #43 PASS
+     102/102** wall **1650,6 s** `@c769e67e`, `inputs=7d66033f`.
+  3. **`nightly --core` #6 PASS 3/3** cùng fingerprint: L1 **1413 s**, Miri **1774 s**, mutants
+     **3251 s** (không soak); evidence `agent/JOURNAL/nightly/nightly-20261212-220517-c769e67e/`;
+     checker `runs=33 pass=33`.
+  4. **Nợ Q-12**: một `spawn`/boot (lần hai `Busy`), chưa thu hồi VSpace con sau Exit, `ps`/`kill`
+     chưa biết con, `spawn` typed qua `procsrv`/`proc.vidl` chưa cài (cần Agent 0).
+- **D2-370** **Agent 0 — Q-11A hotplug nấc A: REVERT khỏi main, giữ nhánh; chuyển BLOCKED** (2026-12-13 09:00 JST):
+  1. Bản `0a709dbb` chạy `cold 17/17`, phát hiện **PDS/DLLLA**, lập trình `sec/sub` + cửa sổ
+     `mem32/pref64`, `discover` bus>0 đọc BAR (`cap=0x800 numq=1`); `magic=0x74726976` **không có** ở
+     virtio-PCI (đúng spec — agent không bịa).
+  2. **Hai lý do chặn**: (a) **QEMU 11.1.3 không lộ config ECAM cho thiết bị `device_add`** (cắm lạnh
+     đọc được) ⇒ ca `hot` dừng fail-closed `reason=discover`, nấc B chưa chứng minh; (b)
+     `kernel/vifast-plat-common/src/pci_wire.rs` phình **1669 > 1500 dòng** (rules R1 đỏ).
+  3. **Đã revert merge** (`2cee8479`) khỏi main, giữ nhánh `task/q11-hotplug`; `KT-732` → **BLOCKED**.
+     Cần **Q-13**: tách `pci_hotplug_wire.rs` khỏi `pci_wire` (giải trần) + thử ECAM hot-add theo
+     QEMU ≥11.2 hoặc ACPI hotplug; khi đó mở lại.
+  4. **K6 giữ 18/3/0/1**; nightly #6 phủ kernel cuối `inputs=7d66033f`.
