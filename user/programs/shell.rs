@@ -941,7 +941,7 @@ fn cmd_run(verb: &[u8], rest: &[u8]) {
 //
 // Giao thức lấy **thẳng** từ `spec/protocols/socket.vidl` (6 method id 0..5, reply bit 19 —
 // `lib/vifast-idl/src/generated_socket.rs`); shell **không** link stub IDL nên ba hằng dưới là
-// bản sao **nội bộ ảnh** (cùng khuôn `EXEC_BEGIN`/`EP_*` đang có), không phải ABI mới. Payload
+// bản sao **nội bộ ảnh** (cùng khuôn `EXEC_BEGIN` và các hằng endpoint nội bộ đang có), không phải ABI mới. Payload
 // đi qua **trang IPC buffer của chính shell** (offset 128 — sau header 0..88): `send`/`recv` gửi
 // cap `Frame` ô 51 trong `send window`, `netsrv` map cùng Frame ở VSpace của nó rồi đọc/ghi, nên
 // **0** syscall mới, 0 `unsafe` (đọc/ghi 8 B qua `peek_u64`/`poke_u64` của shim).
@@ -1115,7 +1115,7 @@ mod netcmd {
         let Some(open) = call(0, 2, [1, 0, 0, 0], None, deadline) else {
             return fail(b"open", 16, None);
         };
-        let code = (open & 0xff) as u32;
+        let code = (open & 0xff);
         let handle = open >> 8;
         if code != 0 {
             return fail(b"open", code, None);
@@ -1130,7 +1130,7 @@ mod netcmd {
         ) else {
             return fail(b"connect", 16, Some(handle));
         };
-        let code = (connect & 0xff) as u32;
+        let code = (connect & 0xff);
         if code != 0 {
             return fail(b"connect", code, Some(handle));
         }
@@ -1145,7 +1145,7 @@ mod netcmd {
         ) else {
             return fail(b"send", 16, Some(handle));
         };
-        let code = (send & 0xff) as u32;
+        let code = (send & 0xff);
         if code != 0 {
             return fail(b"send", code, Some(handle));
         }
@@ -1162,7 +1162,7 @@ mod netcmd {
             ) else {
                 return fail(b"recv", 16, Some(handle));
             };
-            let code = (recv & 0xff) as u32;
+            let code = (recv & 0xff);
             if code != 0 {
                 return fail(b"recv", code, Some(handle));
             }
