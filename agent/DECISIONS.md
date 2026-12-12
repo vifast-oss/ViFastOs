@@ -1344,3 +1344,25 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
      ⇒ Tạm **không** mở track K5′/driver phần cứng; mở chương trình **Q-1..Q-6** (kiểm kê cơ chế/
      thành phần QEMU, lấp lỗ hổng: argv/argc, mạng, SMP đa arch, reboot/poweroff, RTC, hotplug…),
      mỗi batch T2; soak dài vẫn hạn chế, chỉ chạy khi thật cần cho `G4` và ghi rõ.
+- **D2-360** **Agent 0 — Q-2 nối runner vào T2 + Q-4 argv + Q-5 RTC; Q-3 chặn ở tầng cap; T2 #24 PASS 96/96 `@1303c5ca`** (2026-12-12 10:20 JST):
+  1. **`KT-721` Q-2** (`21344787` + `baa80c22` + `1303c5ca`): nối **product-fault** (C6/N3) + **C5
+     double** vào T2 làn `sau6` id 101/102; `GATE_FAST_EXTRA_EXPECTED` 37→39, `T2_ONLY_STEPS_EXPECTED`
+     18→20. Phát hiện + sửa **target dùng chung** làm ảnh stale: `c5-double` và `vishell` nay dùng
+     `target-task/kt703`/`target-task/kt424` riêng, cổng ghi log ra tmp (không đè evidence trong
+     `agent/JOURNAL`). T2 #22/23 đỏ đúng vì hai lỗi này; **#24 PASS 96/96**.
+  2. **`KT-722` Q-4** (`eed4b6d6`): argv/argc **không đổi ABI** — `a0` trỏ khối `{argc, ptr[], NUL}`
+     tại `0x4002_0000+0x280` (sau `extra_caps`/`configure`, trần `ARGV_MAX_ARGS=8`,
+     `ARGV_MAX_BYTES=64`); shell `run/runfs/exec` truyền args; `hello` in `argv n=2 a=a b=b` và
+     `n=0`; `product-riscv64` 79 check xanh. Nợ: `argv[0]` chưa là tên chương trình, chưa `envp`,
+     chưa `spawn(path,argv)`.
+  3. **`KT-723` Q-5** (`8e83d3c9`): RTC từ DTB `google,goldfish-rtc` (`/soc/rtc@101000`, dự phòng
+     `arm,pl031`), in `# rtc: epoch=… src=…`; shell `date` = epoch_boot + `ClockRead` (**0 syscall
+     mới**); ca âm không node ⇒ `err=18`, không PANIC; runner `test/boot/rtc.sh` 19/19 (chưa nối T2).
+  4. **`KT-724` Q-3 BLOCKED**: `nc` + host test 17 ca xanh nhưng dương tính QEMU bị chặn ở **tầng
+     cap**: shell không có endpoint `net`, không nguồn `Frame` cho `buf` (`RAM_UNTYPED` ô 36 =
+     `BOOT_CAP_NONE`), và `Call` trước `exec` làm kernel thấy `Stop::Blocked` ⇒ PANIC. Không hạ
+     tiêu chí; cần **`Q-3b`** (copy endpoint + cấp Frame + vá `proc_rt`/netsrv) — cần Agent 0 duyệt.
+  5. **T2 #24 PASS 96/96**, wall **1418,8 s**, `@1303c5ca`.
+  6. **K6 giữ 18/3/0/1**; `G4` vẫn MỘT PHẦN (soak 1000 chưa trên kernel cuối), `N1`, `N3`.
+  7. **Kế QEMU-first**: `Q-3b` mở khoá mạng (ưu tiên P1), nối `rtc.sh` thành bước T2 (Q-2d),
+     đo SMP 8 hart (MAX_HARTS=8, mới đo 4), rồi Q-6 `PowerControl` (cần sửa `spec/` — Agent 0 duyệt).

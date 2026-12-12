@@ -11,13 +11,13 @@ Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đ�
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-11 23:40 JST / 14:40 UTC (Agent 0 D2-354: BÀN GIAO — T2 #16 PASS 94/94 @ff32c562, nightly #2 PASS 10/10 @0c7d2e0c; K6 18 ĐẠT/2 MP/1 KHÔNG/1 N/A; 519/519 DONE) ===
 > **Quy ước giờ (Lead, 2026-12-01)**: mọi mốc trong `STATE.md`/`BLOCKED.md`/`JOURNAL/**` của Lead dùng **JST (UTC+9)**.
 > `QUEUE.md`/`DECISIONS.md` của Agent 0 vẫn ghi **UTC**; đối chiếu **JST = UTC + 9**. Log máy giữ **UTC**.
-HEAD          : **`9a49f501`** + commit sổ — **T2 #21 PASS 94/94** (wall **1376,6 s**, `/tmp/t2-run21.log`); QUEUE **528/528 DONE**.
+HEAD          : **`1303c5ca`** + commit sổ — **T2 #24 PASS 96/96** (wall **1418,8 s**, `/tmp/t2-run24.log`); QUEUE **532** (531 DONE, 1 BLOCKED `KT-724`).
 PUSH          : `origin/main` đồng bộ sau commit sổ cuối.
 BÀN GIAO      : `agent/JOURNAL/ban-giao-20261212.md` (bản 12/12) — sẽ thay bằng bản `ban-giao-20261214.md` trước 09:50 thứ Hai.
 CHỈ ĐẠO MỚI  : **ưu tiên hoàn thiện QEMU** (đầy đủ cơ chế/thành phần, dùng được như thật) **trước khi** mở track driver máy thật
                 (`D2-359` mục 5) — chương trình **Q-1..Q-6**; vẫn **hạn chế soak dài**.
-KẾ HOẠCH KẾ   : **K7** — `KT-716` (seed đĩa cho `soak.sh --disk`), `KT-711b` (C6 pager nhiều client), `KT-713` (N3 ledger ảnh
-                `product-pager`), `N1` phần cứng x86 (K5′); cuối cùng `nightly --core` (không soak) + T2 + bàn giao 09:50 thứ Hai.
+KẾ HOẠCH KẾ   : **QEMU-first (D2-359 mục 5)** — `Q-3b` mạng, Q-2d nối `rtc.sh`, SMP 8 hart, Q-6 `PowerControl` (cần sửa `spec/`),
+                rồi đo lại K6/`G4` nếu chạy soak cuối; bàn giao trước 09:50 thứ Hai 14/12.
 CỔNG          : **T2 #16 PASS 94/94 `@ff32c562`** (wall **1381,5 s**; cây sạch 0 worktree) — cổng chốt.
                 **`nightly --all` #2 PASS 10/10 `@0c7d2e0c`** (`inputs=b749dd93 dirty=0`; L1 1414 s, Miri 1790 s, mutants 3342 s,
                 soak 163/386/804/814 s, product 16/13/17 s). `vifast check` PASS (342,2 s) sau `KT-711`.
@@ -29,8 +29,8 @@ KIẾN TRÚC     : (1) **5 tầng + Lõi Kép + bố cục phẳng**; `StaticSto
                 (11) `D2-351` vá P1/P2 checker G6. (12) `D2-352` batch tối 1. (13) `D2-353` wave 2/3. (14) `D2-354` chốt phiên.
 K6            : **KHÔNG ĐẠT trên HEAD** — **18 ĐẠT / 2 MỘT PHẦN / 1 KHÔNG / 1 N/A**; còn `C6` (MỘT PHẦN — thiếu pager nhiều client,
                 `KT-711b`), `N1` (MỘT PHẦN — phần cứng x86 K5′), `N3` (KHÔNG — `KT-713`/K7).
-TASK          : **528 task** — **DONE (528 task)** / 0 BLOCKED / 0 READY / 0 REVIEW.
-ĐANG CHẠY    : Q-1 kiểm kê cơ chế/thành phần QEMU (agent chỉ đọc) sau commit sổ; 0 worktree.
+TASK          : **532 task** — **DONE (531 task)** / 1 BLOCKED (`KT-724` Q-3 net chặn tầng cap) / 0 READY / 0 REVIEW.
+ĐANG CHẠY    : `Q-3b` (mở khoá mạng cho shell) sau commit sổ; 1 slot worktree; Q-2d (nối `rtc.sh` vào T2) do Lead.
 MÁY (sim)     : `Machine<StaticStore, TestObserver>` **181.424 B**; `Machine<UntypedStore>` **703.944 B** ≤ **768 KiB**; `vifast-core` **310 test** PASS.
 CHẠY NẶNG     : nightly #2 `@0c7d2e0c` phủ kernel hiện tại (`inputs=b749dd93`); T2 #16 là cổng chốt. Không chạy lại cùng fingerprint.
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===
