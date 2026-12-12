@@ -45,7 +45,8 @@ REPO_ROOT="$OS_ROOT"
 . "$HERE/lib/env.sh"
 
 TARGET="riscv64gc-unknown-none-elf"
-TD="${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}"
+# **Q-2b** — thư mục target **riêng** (tránh ảnh stale của feature khác trong CARGO_TARGET_DIR dùng chung của T2).
+TD="${KT703_TARGET:-$V2_ROOT/target-task/kt703}"
 IMG_DIR="$TD/$TARGET/release"
 MANIFEST="$V2_ROOT/kernel/Cargo.toml"
 FSUTIL="${KT703_FSUTIL:-$TD/release/vifast-fsutil}"
