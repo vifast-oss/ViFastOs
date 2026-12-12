@@ -1,0 +1,21 @@
+# build ảnh sản phẩm (riscv64gc-unknown-none-elf, release, features=product-all, CARGO_TARGET_DIR=/private/tmp/vifast-wt/1/kernel/target)
+# build ảnh ca âm no-shell (riscv64gc-unknown-none-elf, release, 0 feature sản phẩm, CARGO_TARGET_DIR=/private/tmp/vifast-wt/1/kernel/target)
+# power.sh: logdir=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//q6-power.83750 image=/private/tmp/vifast-wt/1/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64-positive features=product-all smp=1
+# ok    shutdown: shell in '# shell: power off ok'
+# ok    shutdown: kernel in '# power: off ok' (SystemOff đã chạy)
+# ok    shutdown: QEMU thoát mã 0
+# ok    shutdown: 0 dòng PANIC
+# ok    reboot: trước khi reset có đúng 1 dòng '# k3 image=product'
+# ok    reboot: shell in '# shell: power reboot ok'
+# ok    reboot: kernel in '# power: reset ok' (SystemReset đã chạy)
+# ok    reboot: boot lại thật — log có 2 dòng '# k3 image=product'
+# ok    reboot: đúng 2 lần boot (không lặp vô hạn)
+# ok    reboot: lần boot thứ hai có prompt 'shell>' (hệ thống sống lại)
+# ok    reboot: 'shutdown' sau khi boot lại chạy được ('# power: off ok')
+# ok    reboot: QEMU thoát mã 0
+# ok    reboot: 0 dòng PANIC
+# ok    ca-âm no-shell: QEMU thoát mã 0
+# ok    ca âm no-shell: 0 dòng PANIC
+# ok    ca âm no-shell: 0 dòng '# power:' (không có shell/cap điện nguồn ⇒ không ai gọi)
+# ok    ca âm no-shell: kết thúc bằng '# k3 halt' (đường sản phẩm không shell giữ nguyên)
+# power.sh: đỏ=0 (log: /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//q6-power.83750)

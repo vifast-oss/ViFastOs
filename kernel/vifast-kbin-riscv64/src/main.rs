@@ -36,6 +36,10 @@ use vifast_plat_riscv64::{read_trap_vector, Riscv64Virt, UART0_IRQ};
 // `product-shell` (không `ktest`) nên ảnh không link module harness nào (D2-08).
 #[cfg(feature = "product-shell")]
 mod proc_abi;
+/// **`KT-726`** (`D2-362`) — cấp cap `PowerControl` (ô 52) cho shell sản phẩm
+/// (`shutdown`/`reboot`); tách tệp để giữ `proc_rt.rs` dưới trần R1.
+#[cfg(feature = "product-shell")]
+mod proc_power;
 #[cfg(feature = "product-shell")]
 mod proc_rt;
 
