@@ -1,0 +1,8 @@
+# Q-7 — chấm lại log lượt chạy 1 (sau khi bỏ neo dòng # smp: u_harts=)
+# lệnh: bash test/boot/product-smp.sh --check-log <smp> agent/JOURNAL/q7/smp<smp>.log
+# smp1 rc=0 ok=10 not_ok=0
+# smp2 rc=0 ok=12 not_ok=0
+# smp4 rc=0 ok=12 not_ok=0
+# smp8 rc=0 ok=20 not_ok=0
+# chấm lại đúng log từng đỏ của lượt chạy 1 (dòng # smp: u_harts= bị chèn tiền tố):
+# run1-flake-smp4 rc=0 ok=12 not_ok=0

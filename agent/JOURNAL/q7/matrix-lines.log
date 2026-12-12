@@ -1,0 +1,4 @@
+# smp: boot=0 harts=1 present=0x1 online=0x1 started=0x0 absent=0xfe timeout=0 dtb=0x87e00000 dtb_magic=1 base=0x80400000 stride=0x1d000
+# smp: boot=0 harts=2 present=0x3 online=0x3 started=0x2 absent=0xfc timeout=0 dtb=0x87e00000 dtb_magic=1 base=0x80400000 stride=0x1d000
+# smp: boot=2 harts=4 present=0xf online=0xf started=0xb absent=0xf0 timeout=0 dtb=0x87e00000 dtb_magic=1 base=0x80400000 stride=0x1d000
+# smp: boot=5 harts=8 present=0xff online=0xff started=0xdf absent=0x0 timeout=0 dtb=0x87e00000 dtb_magic=1 base=0x80400000 stride=0x1d000
