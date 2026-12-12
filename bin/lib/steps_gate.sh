@@ -86,7 +86,7 @@ step_product_general() { bash "$V2_ROOT/test/boot/product-general.sh"; }
 # trên QEMU `-device virtio-iommu-pci` (~25 s) + ca âm DMA `canary_intact=1`.
 step_iommu_user() { bash "$V2_ROOT/test/boot/iommu-user.sh"; }
 # **`KT-473c`** (`D2-324` Đợt 3c Slot 2b) — ảnh **`product-smp`**: bộ lập lịch SMP thật
-# (`-smp 1/2/4`, per-hart `.perhart` của `KT-473b` + hart phụ vào `run_hart`). Chỉ tiêu:
+# (`-smp 1/2/4/8`, per-hart `.perhart` của `KT-473b` + hart phụ vào `run_hart`). Chỉ tiêu:
 # `-smp 2/4` có `u_harts>=2`, `switch>=1`, `refuse=0`, `# tlb: acks>0 timeouts=0`, halt sạch,
 # 0 PANIC; `-smp 1` giữ `u_harts=1`; ca âm `--negative single-hart` **phải ĐỎ** ở `u_harts>=2`.
 # 3 boot dương + 1 boot ca âm (tuần tự, 1 QEMU/lúc) ⇒ T2.
