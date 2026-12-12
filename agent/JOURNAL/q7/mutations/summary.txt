@@ -1,0 +1,17 @@
+== acks180.log rc=1 ok=18 not=2
+not ok 19 - check-log (-smp 8): acks=180 ≠ 7 * shootdowns=45 (=315): có hart không ack
+not ok 19 - check-log (-smp 8): targets=315 ≠ acks=180
+== harts7.log rc=1 ok=19 not=1
+not ok 12 - check-log (-smp 8): '# smp: harts=7' ≠ 8
+== no-u_harts.log rc=1 ok=7 not=1
+not ok 8 - check-log: thiếu dòng '# smp: u_harts='
+== online7f.log rc=1 ok=19 not=1
+not ok 13 - check-log (-smp 8): present=0xff online=0x7f (mong 0xff/0xff)
+== prefix-u_harts.log rc=0 ok=20 not=0
+== split-mid.log rc=0 ok=20 not=0
+== u_harts8.log rc=1 ok=19 not=1
+not ok 11 - check-log (-smp 8): u_harts=8 >= 8 — giới hạn đã hết: đo lại + nâng kỳ vọng lên '>= 8' rồi gỡ ca này
+== split-line.log rc=1 ok=19 not=1
+not ok 9 - check-log (-smp 8): switch=0 < 1
+== started-ff.log rc=1 ok=19 not=1
+not ok 15 - check-log (-smp 8): started=0xff ≠ 0xdf (mong đủ 7 hart hart_start)

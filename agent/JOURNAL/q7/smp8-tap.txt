@@ -1,0 +1,23 @@
+ok 35 - smp8: boot tới halt sạch
+ok 36 - smp8: 0 PANIC
+ok 37 - smp8: halt shell_exit=0
+ok 38 - smp8: ^# product exec: path=/u1b-demo\.elf src=fs bytes=[1-9][0-9]* 
+ok 39 - smp8: ^# u1b: spin spawn ok loop=1 syscalls=0$
+ok 40 - smp8: ^# u1b: spin alive ok$
+ok 41 - smp8: ^# u1b: done$
+# product-smp: smp=8 u_harts=2 switch=1 refuse=0
+ok 42 - smp8 (-smp 8): u_harts=2 >= 2
+ok 43 - smp8 (-smp 8): switch=1 >= 1 (đổi trapframe thật khi cắt lượt)
+ok 44 - smp8 (-smp 8): refuse=0
+ok 45 - smp8 (-smp 8): u_harts=2 < 8 — giới hạn U-mode đã biết (chỉ 1 hart phụ vào run_hart); đạt 8 thì ca này ĐỎ
+# product-smp: smp=8 capacity harts=8 boot=5 present=0xff online=0xff started=0xdf absent=0x0 timeout=0
+ok 46 - smp8 (-smp 8): '# smp: harts=8' (đủ 8 hart online ở S-mode)
+ok 47 - smp8 (-smp 8): present=0xff online=0xff (8/8 hart thật trong DTB + online)
+ok 48 - smp8 (-smp 8): absent=0x0 timeout=0 (không hart nào bị từ chối/chờ quá hạn)
+ok 49 - smp8 (-smp 8): started=0xdf = 7 hart HSM (boot hart 5 đã STARTED, ngoài mask)
+ok 50 - smp8 (-smp 8): '# product shell: harts=8' (rig nhận đủ 8 hart)
+# product-smp: tlb remote=1 shootdowns=45 acks=315 timeouts=0
+ok 51 - smp8: # tlb timeouts=0
+ok 52 - smp8 (-smp 8): shootdowns=45 acks=315 > 0 (IPI TLB thật)
+ok 53 - smp8 (-smp 8): acks=315 = 7 * shootdowns=45 (fan-out đủ 7 hart còn lại)
+ok 54 - smp8 (-smp 8): targets=315 = acks (không mất ack TLB)
