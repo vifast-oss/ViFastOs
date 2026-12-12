@@ -172,6 +172,7 @@ do_gate_fast() {
     lane_step sau6 105 "QEMU power off/reboot (Q-6b)" step_power_run
     lane_step sau6 106 "UEFI aarch64 firmware (Q-8)" step_uefi_a64
     lane_step sau6 107 "UEFI x86_64 firmware (Q-8)" step_uefi_x64
+    lane_step sau6 108 "QEMU spawn(path,argv) (Q-12)" step_spawn_run
     lane_step B 89 "selftest validator rng (KT-423j)" step_rng_red
     lane_step sau6 90 "QEMU vishell + u1b-demo (KT-424)" step_vishell_run
     lane_step sau3 51 "selfbreak 5 luật K6 (KT-80)" step_selfbreak

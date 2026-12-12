@@ -43,7 +43,8 @@ REPO="$(cd "$V2_ROOT" && pwd)"
 # shellcheck source=lib/env.sh
 . "$HERE/lib/env.sh"
 TARGET="riscv64gc-unknown-none-elf"
-TD="${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}"
+# **Q-2g** — target riêng để chạy trong cổng (tránh ảnh stale feature khác).
+TD="${KT731_TARGET:-$V2_ROOT/target-task/kt731}"
 IMAGE="$TD/$TARGET/release/vifast-kbin-riscv64"
 ELFS="$TD/$TARGET/release/user-elfs"
 FSUTIL="$TD/release/vifast-fsutil"

@@ -312,6 +312,14 @@ SHEOF
 step_product_fault() { bash "$V2_ROOT/test/boot/product-fault.sh"; }
 step_uefi_a64() { bash "$V2_ROOT/test/boot/run-aarch64.sh" --firmware uefi; }
 step_uefi_x64() { bash "$V2_ROOT/test/boot/run-x86_64.sh" --firmware uefi; }
+step_spawn_run() {
+    local d rc
+    d="$(mktemp -d "${TMPDIR:-/tmp}/spawn-gate.XXXXXX")" || return 125
+    Q12_LOGDIR="$d" bash "$V2_ROOT/test/boot/spawn.sh"
+    rc=$?
+    rm -rf "$d"
+    return $rc
+}
 step_power_run() {
     local d rc
     d="$(mktemp -d "${TMPDIR:-/tmp}/power-gate.XXXXXX")" || return 125
