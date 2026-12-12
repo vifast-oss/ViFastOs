@@ -66,7 +66,9 @@ ERRORS = [
 # **D2-242 nhóm 9 (9B)**: `Frame` → `frozen`, `VSpace`/`PageTable` → `core` ⇒ 11 object lõi;
 # **`KT-419` (`D2-269`)**: `IrqControl` (12)/`IrqHandler` (13) → `core` (đã cài) ⇒ 13 object lõi;
 # **`KT-419b` (`D2-274`)**: `IOSpace` (14) → `core` (đã cài `core_io.rs`/`invoke_io.rs`) ⇒
-# **14** object lõi; reserved còn **2** (`15..16`: `VCpu`, `PowerControl`).
+# **14** object lõi; **`KT-726` (`D2-362`)**: `PowerControl` (16) → `core` (`SystemOff`/
+# `SystemReset` đã cài ở `invoke_power.rs` + hook nền tảng) ⇒ **15** object lõi; reserved còn
+# **1** (`15`: `VCpu`).
 CORE_OBJECTS = [
     "Untyped",
     "SchedControl",
@@ -82,13 +84,14 @@ CORE_OBJECTS = [
     "IrqControl",
     "IrqHandler",
     "IOSpace",
+    "PowerControl",
 ]
 
 CORE_IDS = {
     "Untyped": 1, "CNode": 2, "Tcb": 3, "SchedContext": 4,
     "Endpoint": 5, "Notification": 6, "Reply": 7, "SchedControl": 8,
     "VSpace": 9, "PageTable": 10, "Frame": 11, "IrqControl": 12, "IrqHandler": 13,
-    "IOSpace": 14,
+    "IOSpace": 14, "PowerControl": 16,
 }
 
 TCB_METHODS = [
@@ -1244,6 +1247,9 @@ def main():
     # (kiểm ngay dưới) — không nới lưới, chỉ chuyển chiều.
     for obj_name, missing, install_at in (
         ("VSpace", ["GetAsid"], "Chu-ky-3"),
+        # **`KT-726` (`D2-362`)** — ba method `PowerControl` cũ **chưa cài** (P1): giữ nguyên
+        # tên/số + `unsupported`, chỉ `SystemOff` (3)/`SystemReset` (4) được mở.
+        ("PowerControl", ["HartOffline", "HartOnline", "Suspend"], "P1"),
         # **`KT-419b`** — `Frame.{MapIo,UnmapIo}` **đã cài** ⇒ rời danh sách này (khối
         # `io_installed` bên dưới canh chiều ngược). **`KT-420e`** — `Frame.GetAddress` **đã cài**
         # (khối `getaddr_installed` bên dưới) nên cũng rời danh sách "chưa cài".
@@ -1286,6 +1292,27 @@ def main():
     # `unsupported`/`install_at` là spec tự mâu thuẫn (khuôn `PageTable` của KT-417d).
     # **`KT-419c`**: `GetMsi` rời danh sách "chưa cài" và vào đây (core cài routing MSI qua hook
     # nền tảng; nền tảng không có controller ⇒ `NotSupported` 18 fail-closed, KHÔNG `Ok` giả).
+    # **`KT-726` (`D2-362`)** — `PowerControl.{SystemOff,SystemReset}` **ĐÃ CÀI** (core +
+    # `sifive,test`/SBI SRST của riscv64): cùng luật "đã cài ⇒ không `unsupported`/`install_at`".
+    power_installed = (
+        ("PowerControl", ["SystemOff", "SystemReset"]),
+    )
+    for obj_name, methods in power_installed:
+        by_name = {
+            m.get("name"): m
+            for m in ((objs.get(obj_name) or {}).get("method") or {}).values()
+            if isinstance(m, dict)
+        }
+        for meth in methods:
+            m = by_name.get(meth)
+            check(m is not None, f"{obj_name}.{meth} phải có trong [object.{obj_name}]")
+            if m is None:
+                continue
+            check(m.get("unsupported") is not True,
+                  f"{obj_name}.{meth} ĐÃ CÀI (KT-726/D2-362) ⇒ không được unsupported = true")
+            check("install_at" not in m,
+                  f"{obj_name}.{meth} ĐÃ CÀI (KT-726/D2-362) ⇒ không còn install_at, "
+                  f"đang {m.get('install_at')!r}")
     irq_installed = (
         ("IrqControl", ["GetLine", "GetMsi"]),
         ("IrqHandler", ["SetNotification", "Ack", "Clear", "SetAffinity"]),
@@ -1587,10 +1614,11 @@ def main():
             check(f'pub const {const}: &str = "{want}";' in text,
                   f"generated.rs: {const} phải = {want!r} (suy từ [calling.*])")
         # D2-242 nhóm 9 + KT-419/D2-269 + KT-419b/D2-274: 14 object lõi, 2 reserved.
-        check("pub const CORE_OBJECTS: [(&str, u16); 14]" in text,
-              "generated.rs: CORE_OBJECTS phải 14 object (D2-242 nhóm 9 + KT-419 + KT-419b)")
-        check("pub const RESERVED_OBJECTS: [(&str, u16); 2]" in text,
-              "generated.rs: RESERVED_OBJECTS phải còn 2 object (D2-242 nhóm 9 + KT-419 + KT-419b)")
+        check("pub const CORE_OBJECTS: [(&str, u16); 15]" in text,
+              "generated.rs: CORE_OBJECTS phải 15 object (D2-242 nhóm 9 + KT-419 + KT-419b + KT-726)")
+        check("pub const RESERVED_OBJECTS: [(&str, u16); 1]" in text,
+              "generated.rs: RESERVED_OBJECTS phải còn 1 object (D2-242 nhóm 9 + KT-419 + "
+              "KT-419b + KT-726/D2-362)")
 
     # --- kích thước/căn lề -------------------------------------------
     slot = doc.get("object_size", {}).get("slot", {})
