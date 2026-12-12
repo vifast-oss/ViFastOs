@@ -93,6 +93,18 @@ const EXEC_END: u64 = 0x624;
 /// `{argc, ptr[argc], chuỗi}` trong trang IPC buffer của ảnh mới và nạp `a0` = địa chỉ khối.
 #[cfg(shell_exec)]
 const EXEC_ARGS: u64 = 0x625;
+/// **`Q-12`** (`KT-731`) — `SPAWN_BEGIN`: mở lượt **`spawn`** trên **cùng** endpoint `ep::EXEC`
+/// (cùng bố cục dây `MR0 = size`, `MR1/MR2` = đường dẫn) — nhãn **nội bộ ảnh**, không phải ABI.
+#[cfg(shell_exec)]
+const SPAWN_BEGIN: u64 = 0x626;
+/// **`Q-12`** — reply của kernel cho `spawn`: `MR0 = err`, `MR1 = pid`. **Luôn** có (khác
+/// `EXEC_REPLY`) vì ảnh shell **không** bị thay.
+#[cfg(shell_exec)]
+const SPAWN_REPLY: u64 = 0x627;
+/// Hạn chờ `SPAWN_REPLY` (số lượt `Yield`) — kernel chỉ nạp ELF + dựng TCB/SC trong **một** lượt
+/// `poll`/`run`, phần còn lại là độ trễ `rx_window` (2 ms) của vòng chạy ⇒ 2.000 lượt là dư.
+#[cfg(all(shell_fs, shell_exec))]
+const SPAWN_REPLY_BUDGET: u32 = 2_000;
 /// Trần đối số phía shell — **cùng** hằng với `proc_exec::ARGV_MAX_ARGS`/`ARGV_MAX_BYTES`
 /// (một nguồn: `docs/guides/k1c-exec-mapping-budget.md`). Vượt trần ⇒ shell **từ chối** in
 /// `# shell: <verb> args qua dai` (không cắt im lặng, không exec ảnh thiếu đối số).
@@ -203,7 +215,7 @@ const MAX_LINE: usize = 32;
 /// nền **29 → 31** (rồi cộng như cũ theo `shell_exec`/`nc`); ảnh test/không FS vẫn **6** nên
 /// kỳ vọng `# shell: help cmds=6` của `ktest.sh`/`run-x86_64.sh`/`run-aarch64.sh` không đổi.
 #[cfg(shell_fs)]
-const CMDS: u64 = 31 + 3 * cfg!(shell_exec) as u64 + cfg!(all(shell_fs, shell_exec)) as u64;
+const CMDS: u64 = 31 + 3 * cfg!(shell_exec) as u64 + 2 * cfg!(all(shell_fs, shell_exec)) as u64;
 #[cfg(not(shell_fs))]
 const CMDS: u64 = 6 + 3 * cfg!(shell_exec) as u64;
 
@@ -942,6 +954,199 @@ fn cmd_run(verb: &[u8], rest: &[u8]) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// **`Q-12`** / **`KT-731`** — `spawn <path> [args…]`: **tạo tiến trình mới**, giữ ảnh shell.
+//
+// # Khác `run` đúng ở ba chỗ (không có chỗ nào là ABI)
+//
+// * stream mở bằng `SPAWN_BEGIN` (0x626) thay `EXEC_BEGIN` — **cùng** bố cục dây, cùng
+//   `EXEC_ARGS`/`EXEC_DATA`/`EXEC_END` (`proc_abi.rs`), nên không thêm syscall/MR nào;
+// * kernel **luôn** trả `SPAWN_REPLY(err, pid)` (0x627) — kể cả khi thành công (ảnh shell không
+//   bị thay nên phải biết `pid` để `wait`);
+// * `argv[0] = path` do **kernel** chèn (Lead chốt: **chỉ** đường `spawn`) ⇒ `spawn /hello.elf a b`
+//   cho `# hello: argv n=3 a=/hello.elf b=a c=b`, còn `run /hello.elf a b` giữ `n=2` như `Q-4`.
+//
+// # Vì sao vẫn `OP_STAT` trước
+//
+// Tệp thiếu/không đọc được phải trả lời **ngay** bằng mã có tên (không treo, không đẩy cả tệp vô
+// ích). `err=2` = `NotFound` — **cùng** số với `ExecError::NotFound` của kernel (FS báo
+// `FsError::NotFound` = 5 ở byte cao, shell ánh xạ về 2 để runner neo **một** con số).
+#[cfg(all(shell_fs, shell_exec))]
+fn cmd_spawn(rest: &[u8]) {
+    let mut cursor = 0usize;
+    while cursor < rest.len() && rest[cursor] == b' ' {
+        cursor += 1;
+    }
+    let path = first_token(&rest[cursor..]);
+    cursor += path.len();
+    if path.is_empty() || path.len() > 16 {
+        put(b"# shell: spawn err=8\n");
+        return;
+    }
+    // Chuẩn hoá đối số **người dùng**; `argv[0] = path` do kernel thêm ⇒ trần là `ARGV_MAX_ARGS-1`
+    // (= 7). Vượt trần ⇒ `err=10` (`BadArguments`) **trước** khi gửi khối nào, không cắt im lặng.
+    let mut args = [0u8; ARGV_MAX_BYTES];
+    let mut argc = 0usize;
+    let mut args_len = 0usize;
+    loop {
+        while cursor < rest.len() && rest[cursor] == b' ' {
+            cursor += 1;
+        }
+        if cursor == rest.len() {
+            break;
+        }
+        let start = cursor;
+        while cursor < rest.len() && rest[cursor] != b' ' {
+            cursor += 1;
+        }
+        let token = &rest[start..cursor];
+        if argc + 1 >= ARGV_MAX_ARGS || args_len + token.len() + 1 > ARGV_MAX_BYTES {
+            put(b"# shell: spawn err=10\n");
+            return;
+        }
+        args[args_len..args_len + token.len()].copy_from_slice(token);
+        args_len += token.len();
+        args[args_len] = 0;
+        args_len += 1;
+        argc += 1;
+    }
+    // Tệp phải có trên FS: `OP_STAT` cho kích thước (khai `SPAWN_BEGIN`) + `kind`.
+    if shell_fs::fs_set_path(path).is_err() {
+        shell_fs::no_fs();
+        return;
+    }
+    let Some(stat) = shell_fs::fs_call([OP_STAT, 0, 0, 0]) else {
+        shell_fs::no_fs();
+        return;
+    };
+    if !matches!(stat[0] & 0xff, ST_OK | ST_END) {
+        if stat[0] & 0xff == ST_NOFS {
+            shell_fs::no_fs();
+            return;
+        }
+        // `5` = `FsError::NotFound` (`proc_fs::err_code`) ⇒ `err=2` = `NotFound` của kernel.
+        let code = (stat[0] >> 8) & 0xff;
+        put(b"# shell: spawn err=");
+        put_u64(if code == 5 { 2 } else { code });
+        put(b"\n");
+        return;
+    }
+    let size = stat[1];
+    let kind = (stat[0] >> 8) & 0xff;
+    if kind != KIND_FILE || size == 0 || size > MAX_RUN_BYTES {
+        put(b"# shell: spawn err=7\n");
+        return;
+    }
+    // `SPAWN_BEGIN`: MR0 = size; MR1 = len | 7 byte đầu của path; MR2 = 8 byte tiếp.
+    let mut mr1 = path.len() as u64;
+    let mut mr2 = 0u64;
+    let mut index = 0usize;
+    while index < path.len() {
+        if index < 7 {
+            mr1 |= (path[index] as u64) << (8 + index * 8);
+        } else {
+            mr2 |= (path[index] as u64) << ((index - 7) * 8);
+        }
+        index += 1;
+    }
+    if !send_retry(ep::EXEC_U64, SPAWN_BEGIN, [size, mr1, mr2, 0]) {
+        put(b"# shell: spawn timeout\n");
+        return;
+    }
+    // Kernel từ chối **ngay** ở `SPAWN_BEGIN` (tệp trong `(63, 64] KiB` — trên buffer `.bss` của
+    // kernel): dò reply trong ngân sách **ngắn** (cùng khuôn `KT-441` của `run`) để không chuyển
+    // cả tệp vô ích. Lượt hợp lệ thì kernel **không** reply ở bước này ⇒ hết hạn, đi tiếp.
+    let mut early = EXEC_EARLY_BUDGET;
+    while early > 0 {
+        let (err, info, mr) = recv(ep::REPLY_U64);
+        if err == 0 && info & 0xFFFFF == SPAWN_REPLY {
+            put(b"# shell: spawn err=");
+            put_u64(mr[0]);
+            put(b"\n");
+            return;
+        }
+        early -= 1;
+        yield_cpu();
+    }
+    // Đối số **trước** các khối ELF — cùng bố cục `Q-4` (`MR0 = argc | n << 8`).
+    let mut sent = 0usize;
+    while sent < args_len {
+        let count = core::cmp::min(24, args_len - sent);
+        let mut words = [0u64; 4];
+        words[0] = argc as u64 | ((count as u64) << 8);
+        let mut index = 0usize;
+        while index < count {
+            words[1 + index / 8] |= (args[sent + index] as u64) << ((index % 8) * 8);
+            index += 1;
+        }
+        if !send_retry(ep::EXEC_U64, EXEC_ARGS, words) {
+            put(b"# shell: spawn timeout\n");
+            return;
+        }
+        sent += count;
+    }
+    // Ảnh ELF: mỗi khối 24 B qua `OP_CAT` (cùng bố cục dây với `cat`/`run`).
+    let mut offset = 0usize;
+    while (offset as u64) < size {
+        let head = OP_CAT | ((offset as u64) << 8);
+        let Some(reply) = shell_fs::fs_call([head, 0, 0, 0]) else {
+            shell_fs::no_fs();
+            return;
+        };
+        if shell_fs::fs_status(reply).is_none() {
+            return;
+        }
+        let count = ((reply[0] >> 8) & 0xff) as usize;
+        if count == 0 {
+            break;
+        }
+        if !send_retry(
+            ep::EXEC_U64,
+            EXEC_DATA,
+            [count as u64, reply[1], reply[2], reply[3]],
+        ) {
+            put(b"# shell: spawn timeout\n");
+            return;
+        }
+        offset += count;
+    }
+    if !send_retry(ep::EXEC_U64, EXEC_END, [0, 0, 0, 0]) {
+        put(b"# shell: spawn timeout\n");
+        return;
+    }
+    // `SPAWN_REPLY`: **luôn** có (khác `EXEC_REPLY` chỉ có khi lỗi) ⇒ `MR0 = err`, `MR1 = pid`.
+    let mut budget = SPAWN_REPLY_BUDGET;
+    while budget > 0 {
+        budget -= 1;
+        let (err, info, mr) = recv(ep::REPLY_U64);
+        if err == 0 && info & 0xFFFFF == SPAWN_REPLY {
+            if mr[0] != 0 {
+                put(b"# shell: spawn err=");
+                put_u64(mr[0]);
+                put(b"\n");
+                return;
+            }
+            put(b"# shell: spawn path=");
+            put(path);
+            put(b" pid=");
+            put_u64(mr[1]);
+            put(b" argv n=");
+            put_u64(argc as u64 + 1);
+            put(b"\n");
+            return;
+        }
+        yield_cpu();
+    }
+    put(b"# shell: spawn timeout\n");
+}
+
+/// Ảnh **`product-exec` không FS**: `spawn` cần đọc ELF từ FS U-mode ⇒ từ chối **có mã**.
+#[cfg(all(shell_exec, not(shell_fs)))]
+fn cmd_spawn(rest: &[u8]) {
+    let _ = rest;
+    put(b"# shell: spawn err=4\n");
+}
+
+// ---------------------------------------------------------------------------------------------
 // **`Q-3b`** — `nc <ip> <port>`: client `socket.vidl` thật (kernel cấp **endpoint `net`** ô 45,
 // endpoint **reply** ô 48 và **Frame buffer** ô 51 — xem `proc_boot.rs`/`proc_rt.rs`). Chỉ có ở
 // ảnh vừa FS vừa `exec` (`product-all`/`product-general`), đúng tổ hợp có `netsrv` sống.
@@ -1282,6 +1487,13 @@ fn run_line(
         cmd_run(b"exec", &line[5..]);
         return;
     }
+    // **`Q-12`** (`KT-731`) — `spawn <path> [args]`: tạo **tiến trình mới**, ảnh shell nguyên vẹn
+    // (`run`/`runfs`/`exec` ở trên vẫn **thay** ảnh shell như cũ).
+    #[cfg(shell_exec)]
+    if starts_with(line, b"spawn ") {
+        cmd_spawn(&line[6..]);
+        return;
+    }
     if starts_with(line, b"echo ") {
         put(b"# shell: echo ");
         put(&line[5..]);
@@ -1298,6 +1510,8 @@ fn run_line(
         put(b" | nc <ip> <port>");
         #[cfg(shell_exec)]
         put(b" | run <path> [args] | runfs <path> [args] | exec <path> [args]");
+        #[cfg(all(shell_fs, shell_exec))]
+        put(b" | spawn <path> [args]");
         put(b" | exit\n");
         send(ep::EVENTS_U64, EV_HELP, [CMDS, 0, 0, 0]);
     } else if line == b"ps" {
@@ -1331,6 +1545,8 @@ pub extern "C" fn _start() -> ! {
     put(b"/shutdown/reboot");
     #[cfg(shell_exec)]
     put(b"/run/runfs/exec");
+    #[cfg(all(shell_fs, shell_exec))]
+    put(b"/spawn");
     #[cfg(all(shell_fs, shell_exec))]
     put(b"/nc");
     put(b"/exit\n");

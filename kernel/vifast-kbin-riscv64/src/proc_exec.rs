@@ -42,6 +42,7 @@ use vifast_plat_riscv64::user::{LoadError, LoadedInit, USER_STACK_TOP};
 
 use crate::proc_abi::ep;
 
+use crate::proc_abi::SPAWN_BEGIN;
 use crate::proc_abi::{EXEC_ARGS, EXEC_BEGIN, EXEC_DATA, EXEC_END, EXEC_REPLY, SLOT_CSPACE};
 
 // ---------------------------------------------------------------------------------------------
@@ -218,7 +219,9 @@ fn bundle_exec_caps(
 }
 
 /// Số byte đường dẫn tối đa mang trong **hai** MR word (8 + 8).
-const MAX_PATH: usize = 16;
+///
+/// **`Q-12`** — `pub(crate)` để [`crate::proc_spawn`] dùng **cùng** trần (không chép số).
+pub(crate) const MAX_PATH: usize = 16;
 /// Cỡ tối đa của một ELF U-mode nạp qua `run` — chặn trên **fail-closed** (không cắt bớt).
 ///
 /// **KT-401** (D2-252/D2-255): nâng 24 KiB → **40 KiB** sau khi mở biên trang ELF user riscv64
@@ -366,6 +369,12 @@ static ARGV_COUNT: AtomicUsize = AtomicUsize::new(0);
 static ARGV_LEN: AtomicUsize = AtomicUsize::new(0);
 /// Buffer ghép chuỗi đối số (`ARGV_MAX_BYTES`, `.bss` — không trên stack).
 static ARGV_BUF: Scratch<[u8; ARGV_MAX_BYTES]> = Scratch::new([0u8; ARGV_MAX_BYTES]);
+/// **`Q-12`** (`KT-731`) — lượt stream hiện tại là **`spawn`** (`1`) hay **`exec`** (`0`).
+///
+/// `SPAWN_BEGIN` bật, `EXEC_BEGIN` tắt (mỗi lượt stream mở bằng đúng một trong hai ⇒ không có
+/// trạng thái "nửa spawn nửa exec"). Quyết định **đích** của `EXEC_END`: `spawn` tạo tiến trình
+/// mới ([`crate::proc_spawn`]), `exec` thay ảnh shell ([`run`]).
+static STREAM_SPAWN: AtomicUsize = AtomicUsize::new(0);
 
 /// **`Q-4`** — offset của **khối argv** trong trang IPC buffer (`USER_IPC_BUFFER_VA`).
 ///
@@ -376,11 +385,21 @@ static ARGV_BUF: Scratch<[u8; ARGV_MAX_BYTES]> = Scratch::new([0u8; ARGV_MAX_BYT
 /// nào của `spec/`, không đổi ngưỡng. Xem bố cục khối ở [`write_argv_block`].
 const ARGV_OFFSET: usize = 0x280;
 /// Trần số đối số (bảng con trỏ `argc` word) — shell chặn trước bằng **cùng** hằng.
-const ARGV_MAX_ARGS: usize = 8;
+///
+/// **`Q-12`** — `pub(crate)` để [`crate::proc_spawn`] kiểm **cùng** trần (`+1` cho `argv[0]` của
+/// `spawn`), không chép số thứ hai.
+pub(crate) const ARGV_MAX_ARGS: usize = 8;
 /// Trần số byte chuỗi đối số, tính cả `NUL` cuối mỗi token — bằng `MAX_LINE` của shell.
 const ARGV_MAX_BYTES: usize = 0x40;
 /// Kích thước tối đa của khối argv: `argc` + bảng con trỏ + chuỗi.
-const ARGV_BLOCK_BYTES: usize = 8 + ARGV_MAX_ARGS * 8 + ARGV_MAX_BYTES;
+///
+/// **`Q-12`** — cộng thêm **một** ô bảng và **một** chuỗi (`MAX_PATH` byte + `NUL`) cho
+/// `argv[0] = path` của đường **`spawn`** (chỉ spawn chèn; `run/runfs/exec` giữ `argc` = số đối
+/// số người dùng ⇒ hai kỳ vọng `n=2`/`n=0` của `product-riscv64.sh` không đổi). Đây **không**
+/// phải nới ngưỡng cổng: hằng này chỉ dùng cho `const _` kiểm **khối argv + đầu trang IPC buffer
+/// nằm trong một trang 0x1000** (dưới đây) — khối lớn nhất `0x321` vẫn còn cách biên trang.
+const ARGV_BLOCK_BYTES: usize =
+    8 + (ARGV_MAX_ARGS + 1) * 8 + ARGV_MAX_BYTES + MAX_PATH.saturating_add(1);
 /// Khối argv + đầu trang IPC buffer phải nằm **trong** một trang `0x1000` (kiểm biên tĩnh).
 const _: () = assert!(ARGV_OFFSET + ARGV_BLOCK_BYTES <= 0x1000);
 /// Cờ lỗi giữa chừng (tràn/không khớp) — `EXEC_END` trả lỗi **có tên** thay vì exec nửa vời.
@@ -390,6 +409,10 @@ static STREAM_ERR: AtomicUsize = AtomicUsize::new(0);
 const DATA_BYTES: usize = 24;
 
 /// Kết quả một lượt [`poll`]: `Poll::Run` ⇒ cần [`run`] **ngoài** khoá.
+///
+/// **`Q-12`** — `Copy`: call-site đọc `Poll` **hai** lần (một lần để tách `Spawn`, một lần cho
+/// đường `exec` cũ) mà không phải nhân bản mã; payload chỉ là `usize`.
+#[derive(Clone, Copy)]
 pub enum Poll {
     /// Không có gì để làm (đã ghép thêm byte, hoặc endpoint rỗng).
     Empty,
@@ -399,6 +422,13 @@ pub enum Poll {
     /// thành `Empty`/`Replied`); `Outcome::Error` của `run()` vẫn tồn tại cho đường exec thật.
     /// Ảnh đã đủ byte: cần `run` **ngoài** khoá.
     Run {
+        /// Số byte ELF trong buffer scratch.
+        bytes: usize,
+    },
+    /// **`Q-12`** — ảnh đã đủ byte cho một lượt **`spawn`** (mở bằng `SPAWN_BEGIN`): cần
+    /// [`crate::proc_spawn::run`] **ngoài** khoá. Tách khỏi [`Poll::Run`] để call-site **không**
+    /// phải đọc lại một cờ toàn cục (hai đích khác nhau, hai hàm khác nhau).
+    Spawn {
         /// Số byte ELF trong buffer scratch.
         bytes: usize,
     },
@@ -422,7 +452,11 @@ pub fn poll(
     let words = request.words();
     let head = words.first().copied().unwrap_or(0);
     match label {
-        EXEC_BEGIN => {
+        // **`Q-12`** — `SPAWN_BEGIN` **cùng** bố cục dây với `EXEC_BEGIN`; chỉ đích của `END`
+        // khác (tiến trình mới vs thay ảnh shell). Cờ được đặt **ngay** ở đây để `EXEC_ARGS`/
+        // `EXEC_END` của cùng lượt đọc đúng chế độ.
+        EXEC_BEGIN | SPAWN_BEGIN => {
+            STREAM_SPAWN.store(usize::from(label == SPAWN_BEGIN), Ordering::Release);
             STREAM_LEN.store(0, Ordering::Release);
             STREAM_ERR.store(0, Ordering::Release);
             // **`Q-4`** — mỗi lần `run` mới bắt đầu bằng **không** đối số (shell gửi `EXEC_ARGS`
@@ -478,10 +512,18 @@ pub fn poll(
             let argc = (head & 0xff) as usize;
             let count = ((head >> 8) & 0xff) as usize;
             let len = ARGV_LEN.load(Ordering::Acquire);
+            // **`Q-12`** — `spawn` chèn thêm `argv[0] = path` ở kernel ⇒ số đối số **người dùng**
+            // tối đa là `ARGV_MAX_ARGS - 1` (tổng argc vẫn ≤ 8, đúng trần của khối/`hello`).
+            // Lượt `exec` giữ nguyên trần 8 (0 đổi hành vi `run`).
+            let limit = if STREAM_SPAWN.load(Ordering::Acquire) != 0 {
+                ARGV_MAX_ARGS - 1
+            } else {
+                ARGV_MAX_ARGS
+            };
             if count == 0
                 || count > DATA_BYTES
                 || argc == 0
-                || argc > ARGV_MAX_ARGS
+                || argc > limit
                 || len.saturating_add(count) > ARGV_MAX_BYTES
             {
                 STREAM_ERR.store(ARGV_ERR_FLAG, Ordering::Release);
@@ -512,6 +554,11 @@ pub fn poll(
             if len != expect || len == 0 {
                 return Poll::Replied(code_or_zero(reply_error(m, tcb_k, reply, ERR_READ)));
             }
+            // **`Q-12`** — cùng `END`, hai đích: `spawn` ⇒ tiến trình mới (`proc_spawn`),
+            // `exec` ⇒ thay ảnh shell (`run`). Kernel **không** tự chọn thay shell.
+            if STREAM_SPAWN.load(Ordering::Acquire) != 0 {
+                return Poll::Spawn { bytes: len };
+            }
             Poll::Run { bytes: len }
         }
         _ => Poll::Replied(code_or_zero(reply_error(m, tcb_k, reply, 15))),
@@ -541,6 +588,22 @@ fn code_or_zero(outcome: Outcome) -> u64 {
 /// được ghi qua **physmap** từ PA của `Frame` — **không** thêm mapping nào vào VSpace/ngân sách
 /// `MAX_MAPPINGS`, **không** cần ảnh tự gọi syscall nào để lấy đối số.
 fn write_argv_block(cur: &LoadedInit, argc: usize, bytes: usize) -> Option<u64> {
+    let buf = ARGV_BUF.borrow_mut();
+    write_argv_block_with(cur, None, argc, &buf[..bytes])
+}
+
+/// **`Q-12`** — như [`write_argv_block`] nhưng có **tiền tố** `argv[0]` (đường dẫn của lượt
+/// `spawn`): khối là `{argc + 1, path, args…}`. `prefix = None` ⇒ đúng hành vi `Q-4` cũ (`exec`).
+///
+/// `args` là chuỗi `NUL`-token **đã chuẩn hoá** (do shell gửi qua `EXEC_ARGS`); `prefix` là byte
+/// đường dẫn **không** kèm `NUL` (hàm tự thêm). Tổng kích thước khối ≤ [`ARGV_BLOCK_BYTES`] —
+/// biên tĩnh đã kiểm ở hằng đó, nên ở đây chỉ cần từ chối **hình dạng** (không đủ `argc` token).
+fn write_argv_block_with(
+    cur: &LoadedInit,
+    prefix: Option<&[u8]>,
+    argc: usize,
+    args: &[u8],
+) -> Option<u64> {
     use vifast_core::vm::PhysMem;
 
     // (1) `Frame` IPC buffer của ảnh mới: VA cố định, cap do loader ghi vào `cur.pages`.
@@ -561,31 +624,56 @@ fn write_argv_block(cur: &LoadedInit, argc: usize, bytes: usize) -> Option<u64> 
     })?;
     // (3) Ghi: chuỗi trước, bảng con trỏ sau, `argc` cuối — thứ tự không quan trọng vì ảnh chỉ
     //     chạy **sau** khi hàm này trả về (một hart, không có người đọc đồng thời).
+    //
+    // **`Q-12`** — `total` = số ô bảng (**kể cả** `argv[0] = path`), `prefix_len` = độ dài chuỗi
+    // tiền tố **kèm** `NUL`. Không có tiền tố ⇒ `total == argc`, `prefix_len == 0` (đường `exec`
+    // cũ, 0 đổi byte trong trang IPC buffer).
+    let prefix_len = prefix.map_or(0, |path| path.len() + 1);
+    let total = argc + usize::from(prefix.is_some());
     let base_va = ipc_va + ARGV_OFFSET as u64;
     let table_pa = pa + ARGV_OFFSET as u64 + 8;
-    let strings_pa = table_pa + (argc as u64) * 8;
-    let buf = ARGV_BUF.borrow_mut();
+    let strings_pa = table_pa + (total as u64) * 8;
     let mut mem = vifast_plat_riscv64::obj::PhysmapMem;
+    if let Some(path) = prefix {
+        let mut off = 0usize;
+        while off < prefix_len {
+            let take = core::cmp::min(8, prefix_len - off);
+            let mut word = [0u8; 8];
+            for (index_in_word, slot) in word.iter_mut().enumerate().take(take) {
+                *slot = path.get(off + index_in_word).copied().unwrap_or(0);
+            }
+            if !mem.write_u64(strings_pa + off as u64, u64::from_le_bytes(word)) {
+                return None;
+            }
+            off += take;
+        }
+    }
+    let args_pa = strings_pa + prefix_len as u64;
     let mut off = 0usize;
-    while off < bytes {
-        let take = core::cmp::min(8, bytes - off);
+    while off < args.len() {
+        let take = core::cmp::min(8, args.len() - off);
         let mut word = [0u8; 8];
-        word[..take].copy_from_slice(&buf[off..off + take]);
-        if !mem.write_u64(strings_pa + off as u64, u64::from_le_bytes(word)) {
+        word[..take].copy_from_slice(&args[off..off + take]);
+        if !mem.write_u64(args_pa + off as u64, u64::from_le_bytes(word)) {
             return None;
         }
         off += take;
     }
+    if prefix.is_some() && !mem.write_u64(table_pa, base_va + 8 + (total as u64) * 8) {
+        // (Đường dẫn nằm **đầu** vùng chuỗi; bảng chỉ trỏ tới `base_va + 8 + total*8`.)
+        return None;
+    }
     let mut start = 0usize;
     let mut arg = 0usize;
-    while arg < argc && start < bytes {
+    let table_arg_base = usize::from(prefix.is_some());
+    while arg < argc && start < args.len() {
         if !mem.write_u64(
-            table_pa + (arg as u64) * 8,
-            base_va + 8 + (argc as u64) * 8 + start as u64,
+            table_pa + ((table_arg_base + arg) as u64) * 8,
+            base_va + 8 + (total as u64) * 8 + prefix_len as u64 + start as u64,
         ) {
             return None;
         }
-        while start < bytes && buf[start] != 0 {
+        while start < args.len() && args[start] != 0 {
             start += 1;
         }
         // Bỏ `NUL` kết thúc token; buffer do shell chuẩn hoá nên token cuối **luôn** có `NUL`.
@@ -595,10 +683,59 @@ fn write_argv_block(cur: &LoadedInit, argc: usize, bytes: usize) -> Option<u64> 
     if arg != argc {
         return None;
     }
-    if !mem.write_u64(pa + ARGV_OFFSET as u64, argc as u64) {
+    if !mem.write_u64(pa + ARGV_OFFSET as u64, total as u64) {
         return None;
     }
     Some(base_va)
+}
+
+/// **`Q-12`** — trạng thái của lượt stream **vừa** `EXEC_END` (chỉ đường `spawn` đọc: `exec` dùng
+/// trực tiếp `STREAM_PATH`/`ARGV_*` trong tệp này, không qua bản sao).
+pub(crate) struct Stream {
+    /// Đường dẫn (MR của `SPAWN_BEGIN`), đệm 0.
+    pub path: [u8; MAX_PATH],
+    /// Số byte có nghĩa trong [`Self::path`].
+    pub path_len: usize,
+    /// Số đối số **người dùng** đã nhận (`EXEC_ARGS`).
+    pub argc: usize,
+    /// Số byte chuỗi đối số trong [`with_args`].
+    pub args_len: usize,
+}
+
+/// **`Q-12`** — bản sao trạng thái stream cho [`crate::proc_spawn`] (một lượt, ngay sau `END`).
+pub(crate) fn stream() -> Stream {
+    let mut path = [0u8; MAX_PATH];
+    let path_len = STREAM_PATH_LEN.load(Ordering::Acquire).min(MAX_PATH);
+    path[..path_len].copy_from_slice(&STREAM_PATH.borrow_mut()[..path_len]);
+    Stream {
+        path,
+        path_len,
+        argc: ARGV_COUNT.load(Ordering::Acquire),
+        args_len: ARGV_LEN.load(Ordering::Acquire),
+    }
+}
+
+/// **`Q-12`** — chạy `f` trên **byte ELF** vừa nhận (buffer scratch của ảnh). Lượt `spawn` gọi
+/// **một lần** ngay sau `END` — không cấp phát, không sao chép thêm (buffer 63 KiB nằm ở `.bss`).
+pub(crate) fn with_elf<R>(bytes: usize, f: impl FnOnce(&[u8]) -> R) -> R {
+    let buf = ELF_BUF.borrow_mut();
+    f(&buf[..bytes.min(MAX_ELF_BYTES)])
+}
+
+/// **`Q-12`** — chạy `f` trên **chuỗi đối số** đã ghép (`NUL` giữa các token).
+pub(crate) fn with_args<R>(len: usize, f: impl FnOnce(&[u8]) -> R) -> R {
+    let buf = ARGV_BUF.borrow_mut();
+    f(&buf[..len.min(ARGV_MAX_BYTES)])
+}
+
+/// **`Q-12`** — dựng khối argv **có** `argv[0] = path` cho tiến trình mới của `spawn`.
+pub(crate) fn write_spawn_argv(
+    cur: &LoadedInit,
+    path: &[u8],
+    argc: usize,
+    args: &[u8],
+) -> Option<u64> {
+    write_argv_block_with(cur, Some(path), argc, args)
 }
 
 /// Bước 2 — **ngoài** vùng găng: `exec` ảnh trong buffer scratch (nguyên tử, hợp đồng `KT-74`),

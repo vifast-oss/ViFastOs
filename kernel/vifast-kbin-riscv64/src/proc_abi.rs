@@ -204,6 +204,20 @@ pub const EXEC_ARGS: u64 = 0x625;
 /// **KT-342** — label reply lỗi `exec` kernel → shell (thành công thì ảnh shell bị thay).
 pub const EXEC_REPLY: u64 = 0x621;
 
+/// **`Q-12`** (`KT-731`) — `SPAWN_BEGIN`: mở một lượt **`spawn`** trên **cùng** endpoint
+/// `ep::EXEC`, cùng bố cục dây với [`EXEC_BEGIN`] (`MR0 = size`, `MR1 = len | 7 byte đầu của
+/// path`, `MR2` = 8 byte tiếp). Khác duy nhất ở **đích**: `EXEC_END` của lượt `spawn` tạo
+/// **tiến trình mới** (VSpace/TCB/SC riêng) thay vì thay ảnh shell.
+///
+/// Vì sao **không** phải ABI mới: đây là **nhãn nội bộ ảnh** (cùng khuôn `EXEC_BEGIN/DATA/END`
+/// của `KT-422c`/`Q-4`) — không thêm syscall, không thêm `MessageInfo`/MR, `spec/` **không** đổi.
+/// Ba nhãn dữ liệu [`EXEC_DATA`]/[`EXEC_ARGS`]/[`EXEC_END`] được **tái dùng** nguyên vẹn.
+pub const SPAWN_BEGIN: u64 = 0x626;
+/// **`Q-12`** — reply của kernel cho một lượt `spawn`: `MR0 = err` (0 = thành công),
+/// `MR1 = pid` (**ObjId** của TCB mới — cùng khoá `procsrv` dùng cho fault `Exit`/`wait`).
+/// Khác `EXEC_REPLY`: `spawn` **luôn** trả lời (ảnh shell không bị thay nên phải có kết quả).
+pub const SPAWN_REPLY: u64 = 0x627;
+
 /// **KT-342** — ô chương trình `netsrv` U-mode của ảnh sản phẩm (`user::MAX_PROCS` = 6; ô 2
 /// không dùng cho ảnh sản phẩm — ảnh test `ktest-proc` dùng `SLOT_CHILD`).
 pub const SLOT_NETSRV: usize = 2;

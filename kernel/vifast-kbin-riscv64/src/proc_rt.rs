@@ -421,32 +421,13 @@ fn service(m: &mut vifast_plat_riscv64::KernelMachine, rig: &mut Rig, svc: &mut 
 ///
 /// `Stop::Blocked` **không** đánh dấu `exited`: đó là trạng thái bình thường của server U-mode
 /// đang `Recv` chờ request (KT-342), không phải kết thúc tác vụ.
-/// Tên [`Stop`] cho dòng evidence của probe PCI (`KT-420e`) — không in `{:?}` để log ổn định.
-// Hai hàm tên trạng thái dùng chung bởi `run_device_srv` + probe/exec của nhiều ảnh feature.
-// `KT-435b`: thay `#[cfg(any(...))]` (5 feature) bằng `allow(dead_code)` để ảnh **không** dùng
-// không cảnh báo mà tệp vẫn dưới trần R1 1.500 dòng; linker GC bỏ khi vắng người gọi.
-#[allow(dead_code)]
-pub(crate) fn stop_name(stop: Option<Stop>) -> &'static str {
-    match stop {
-        Some(Stop::Exit { .. }) => "exit",
-        Some(Stop::Yield) => "yield",
-        Some(Stop::Blocked(_)) => "blocked",
-        Some(Stop::Halt { .. }) => "halt",
-        Some(Stop::Fault) => "fault",
-        // **`KT-471`** — bị cắt lượt vì cạn budget (không phải lỗi/kết thúc).
-        Some(Stop::Preempt) => "preempt",
-        None => "none",
-    }
-}
-
-/// Mã thoát/kết thúc của probe nếu có (`exit`/`halt`), ngược lại `0`.
-#[allow(dead_code)]
-pub(crate) fn stop_code(stop: Option<Stop>) -> u64 {
-    match stop {
-        Some(Stop::Exit { code }) | Some(Stop::Halt { code }) => code,
-        _ => 0,
-    }
-}
+/// **`Q-12`** (`KT-731`) — tên/mã [`Stop`] và bốn dòng evidence lúc halt nay ở
+/// [`crate::proc_ev`] (dời **nguyên văn** để `proc_rt.rs` còn dư dòng cho call-site `spawn`;
+/// trần R1 1.500 dòng/tệp). Đường dẫn `crate::proc_rt::{stop_name, stop_code}` **giữ nguyên**.
+// Ảnh không `product-exec` không dùng hai hàm này **trong tệp này** (chỉ `proc_boot`/`proc_irq`
+// dùng qua đường dẫn cũ) ⇒ `allow(unused_imports)`, cùng khuôn `KT-435b` cho `stop_*`.
+#[allow(unused_imports)]
+pub(crate) use crate::proc_ev::{stop_code, stop_name};
 
 /// **`KT-473c`** — ghim `home`/`affinity` của TCB về **một** hart khi TCB còn `Ready`.
 ///
@@ -943,6 +924,14 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     let mut child_live = false;
     #[cfg(feature = "product-exec")]
     let mut child_tf = TrapFrame::zeroed();
+    // **`Q-12`** (`KT-731`) — **tiến trình con của `spawn`**: `(Task, ObjId)` sống trong vòng
+    // chạy này cho tới khi con `Exit`/`Halt`. Vòng chính `turn` nó mỗi vòng (cùng khuôn
+    // `fs_qemu`/`netsrv`) — không có lượt thì `wait <pid>` của shell không bao giờ có mã thoát.
+    #[cfg(feature = "product-exec")]
+    let mut spawn_child: Option<(Task, ObjId)> = None;
+    // **`Q-12`** — số lượt `spawn` **thành công** (bằng chứng `# product halt spawn:`).
+    #[cfg(feature = "product-exec")]
+    let mut spawns = 0u64;
     loop {
         // **`KT-474b`** (Đợt 3b) — **cửa sổ ngắt thiết bị**: `fs_qemu`/`netsrv` bind line PCI INTx
         // qua `IrqHandler.SetNotification` rồi `Notification.Wait`; kernel **chỉ** mở cửa sổ
@@ -1078,6 +1067,45 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 let poll = core_bridge::with_machine(|m| {
                     proc_exec::poll(m, &rig.exec, rig.tcb_obj[T_KERN], rig.ep_slot[3])
                 });
+                // **`Q-12`** (`KT-731`) — **cùng** stream, **hai** đích: `SPAWN_END` ⇒ tiến trình
+                // **mới** (ảnh shell nguyên vẹn + `SPAWN_REPLY(pid)`); còn lại là `exec` cũ.
+                if let proc_exec::Poll::Spawn { bytes } = poll {
+                    let made = crate::proc_spawn::run(
+                        bytes,
+                        spawn_child.is_some(),
+                        exec_untyped,
+                        SlotRef::new(rig.root, 0),
+                        rig.root,
+                        SlotRef::new(rig.root, SLOT_CSPACE),
+                        rig.ep_slot[0],
+                        SlotRef::new(rig.root, ep::CTL),
+                        rig.tcb_obj[T_KERN],
+                        rig.ep_slot[3],
+                    );
+                    match made {
+                        Ok(made) => {
+                            spawns += 1;
+                            crate::proc_spawn::evidence(platform, &made);
+                            spawn_child = Some((made.task, made.tcb_obj));
+                        }
+                        // Fail-closed: `proc_spawn::run` đã trả `SPAWN_REPLY(err)` cho shell;
+                        // kernel **in mã có tên** rồi chạy tiếp (shell còn sống, 0 PANIC).
+                        Err(code) => {
+                            let counts = vifast_plat_riscv64::obj::layer().counts();
+                            let mut w = PlatformWriter(platform);
+                            let _ = writeln!(
+                                w,
+                                "# product spawn: err={code} name={} objects={} caps={} mappings={} vspaces={}",
+                                proc_exec::err_name(code),
+                                counts.objects,
+                                counts.caps,
+                                counts.mappings,
+                                counts.vspaces
+                            );
+                        }
+                    }
+                    continue;
+                }
                 let outcome = match poll {
                     proc_exec::Poll::Empty => proc_exec::Outcome::Empty,
                     proc_exec::Poll::Replied(code) => proc_exec::Outcome::Failed(code),
@@ -1092,6 +1120,8 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                         rig.ep_slot[3],
                         rig.root,
                     ),
+                    // `Spawn` đã xử lý ở trên (không tới đây).
+                    proc_exec::Poll::Spawn { .. } => proc_exec::Outcome::Empty,
                 };
                 match outcome {
                     proc_exec::Outcome::Empty => {}
@@ -1243,19 +1273,40 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                     // `Exit` (hoặc lỗi đã PANIC trong trap): lượt spawn này xong; `join` của ảnh
                     // đọc cờ exit rồi thu hồi slot — **không** đụng cap TCB/SC của bundle.
                     child_live = false;
-                    let mut w = PlatformWriter(platform);
-                    let _ = writeln!(
-                        w,
-                        "# product thread: tcb={} sp=0x{:x} parent_sp=0x{:x} stop={} code={}",
+                    crate::proc_ev::thread_line(
+                        platform,
                         tcb_obj,
                         CHILD_STACK_TOP,
                         tasks[T_SHELL].tf.x[REG_SP],
-                        stop_name(Some(stop)),
-                        stop_code(Some(stop))
+                        Some(stop),
                     );
                 }
             } else {
                 child_live = false;
+            }
+        }
+
+        // **`Q-12`** (`KT-731`) — **một lượt cho tiến trình con của `spawn`**: nó có VSpace +
+        // `Tcb` **riêng** nên vòng `for` trên không chạm tới; thiếu lượt ở đây thì con không
+        // chạy, `Exit` không tới `procsrv` và `wait <pid>` treo tới watchdog. `service` ngay sau
+        // đó đẩy `FaultKind::Exit` của con sang `procsrv` (nợ fault-không-PANIC: đầu `proc_spawn`).
+        #[cfg(feature = "product-exec")]
+        if let Some((task, tcb_obj)) = spawn_child.as_mut() {
+            if !task.exited {
+                let stop = turn(task, *tcb_obj);
+                core_bridge::with_machine(|m| service(m, &mut rig, &mut svc));
+                match stop {
+                    Some(Stop::Exit { .. }) | Some(Stop::Halt { .. }) | Some(Stop::Fault) => {
+                        crate::proc_spawn::exit_line(platform, *tcb_obj, stop);
+                    }
+                    // Bị cắt lượt/chặn: lượt sau chạy tiếp (không phải kết thúc).
+                    Some(Stop::Yield) => {
+                        core_bridge::with_machine(|m| {
+                            let _ = m.tcb_yield(*tcb_obj);
+                        });
+                    }
+                    _ => {}
+                }
             }
         }
 
@@ -1294,70 +1345,12 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
             }
         }
         if let Some(code) = shell_code {
-            // **`KT-471`** (`D2-321`, Tường #2a) — bằng chứng **đo được** của ngắt timer preemption
-            // thật (in cả khi 0 để runner phân biệt "không có ca" với "ca chạy mà không cắt").
-            {
-                let mut w = PlatformWriter(platform);
-                let _ = writeln!(
-                    w,
-                    "# preempt: u_timer={} preempt_u_count={} switch={} ret={} refuse={}",
-                    user::preempt::u_timer_count(),
-                    user::preempt::preempt_u_count(),
-                    user::preempt::preempt_u_switch(),
-                    user::preempt::preempt_u_return(),
-                    user::preempt::preempt_u_refuse()
-                );
-            }
-            // **`KT-473b`** (`D2-324` Đợt 3c) — probe SMP của U-mode: `u_harts` = số hart **thật sự**
-            // đã `sret` xuống U-mode (bitmask `USER_TASK` của hart), `next` = TCB `dispatch` chọn ở
-            // lần cắt lượt gần nhất (`-1` ⇔ chưa cắt lượt lần nào). Đo đỏ-trước trên `-smp 2`:
-            // `u_harts=1 switch=0 refuse=1` — chỉ tiêu `u_harts>=2 switch>=1 refuse=0` là của
-            // **`KT-473c`** (per-hart hoá + priority; `KT-473b` không chạm `switch`).
-            {
-                let next = user::preempt::last_next().map_or(-1i64, i64::from);
-                let mut w = PlatformWriter(platform);
-                let _ = writeln!(
-                    w,
-                    "# smp: u_harts={} switch={} u_timer={} preempt={} ret={} refuse={} next={}",
-                    user::u_hart_count(),
-                    user::preempt::preempt_u_switch(),
-                    user::preempt::u_timer_count(),
-                    user::preempt::preempt_u_count(),
-                    user::preempt::preempt_u_return(),
-                    user::preempt::preempt_u_refuse(),
-                    next
-                );
-            }
-            // **`KT-473b`** — `# perhart: base=… stride=… bytes=…` của vùng NOLOAD `.perhart`
-            // (địa chỉ linker thật). `bytes>0` ⇔ per-hart static đã nằm trong `.perhart` (`.bss`
-            // **không** phình); `stride` = bước `USER_KERNEL_CTX` mà asm dùng (`slli t1, tp, 7`).
-            {
-                let (base, bytes) = user::perhart_range();
-                let mut w = PlatformWriter(platform);
-                let _ = writeln!(
-                    w,
-                    "# perhart: base=0x{base:x} stride={} bytes={bytes}",
-                    user::PERHART_CTX_STRIDE
-                );
-            }
-            // **`KT-473`** (`D2-321`, Tường #7) — bằng chứng **đo được** của TLB shootdown liên hart
-            // thật: `shootdowns` > 0 ⇔ đường `ArchVmOps::flush` đã phát IPI; `tlb_shootdown_acks`
-            // > 0 ⇔ hart khác đã `sfence` + ack. In cả khi 0 để runner phân biệt "không có ca" với
-            // "ca chạy mà không ack".
-            {
-                let ev = vifast_plat_riscv64::tlb::flush_evidence();
-                let mut w = PlatformWriter(platform);
-                let _ = writeln!(
-                    w,
-                    "# tlb: remote={} shootdowns={} targets={} tlb_shootdown_acks={} timeouts={} busy={}",
-                    ev.armed as u8,
-                    ev.shootdowns,
-                    ev.targets,
-                    ev.acks,
-                    ev.timeouts,
-                    ev.busy
-                );
-            }
+            // **`Q-12`** — bốn dòng evidence `# preempt:`/`# smp:`/`# perhart:`/`# tlb:` nay ở
+            // [`crate::proc_ev`] (dời **nguyên văn**, cùng thứ tự in — xem đầu tệp đó).
+            crate::proc_ev::preempt_line(platform);
+            crate::proc_ev::smp_line(platform);
+            crate::proc_ev::perhart_line(platform);
+            crate::proc_ev::tlb_line(platform);
             // Cho procsrv nhận `FAULT_EXIT` của shell và in `# proc: recv exit` trước khi tắt:
             // core chỉ ghi `Tcb.last_fault` **sau** lượt `NBRecv` (D2-25) — lượt 1 xếp hàng, lượt
             // 2 mới thấy `last_fault` (log `kt77b-smoke3.log`), nên chạy tới `faults >= 1`.
@@ -1448,6 +1441,13 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
             {
                 let mut w = PlatformWriter(platform);
                 let _ = writeln!(w, "# product halt exec: execs={}", svc.execs);
+            }
+            // **`Q-12`** — bằng chứng đường `spawn` (in cả khi 0). Dòng `# product halt exec:`
+            // ở trên **không đổi** (kỳ vọng `execs=1` của `product-riscv64.sh`).
+            #[cfg(feature = "product-exec")]
+            {
+                let mut w = PlatformWriter(platform);
+                let _ = writeln!(w, "# product halt spawn: spawns={}", spawns);
             }
             // **`KT-449`** (`D2-314`) — dòng bằng chứng **bắt buộc** của ảnh `product-general`:
             // `bytes` = `size_of::<Machine<UntypedStore, NoopObserver>>()` thật trong

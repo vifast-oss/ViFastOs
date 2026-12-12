@@ -42,6 +42,11 @@ mod proc_abi;
 mod proc_power;
 #[cfg(feature = "product-shell")]
 mod proc_rt;
+// **`Q-12`** (`KT-731`) — chuỗi evidence của vòng chạy (`stop_name`/`stop_code` + bốn dòng
+// `# preempt:`/`# smp:`/`# perhart:`/`# tlb:`): dời khỏi `proc_rt` để tệp đó còn dư trần R1
+// (≤ 1.500 dòng) cho call-site `spawn`. Không đổi hành vi/định dạng dòng nào.
+#[cfg(feature = "product-shell")]
+mod proc_ev;
 
 /// Nền tảng QEMU `virt` — zero-sized, dựng được trong `static`.
 static PLATFORM: Riscv64Virt = Riscv64Virt;
@@ -511,8 +516,13 @@ mod proc_fs_srv;
 // nguyên từng dòng panic location (cùng lý do `mod proc_fs` của KT-77c).
 #[cfg(feature = "product-exec")]
 mod proc_exec;
+// **`Q-12`** (`KT-731`) — `spawn(path, argv)` (0 đổi ABI): nạp ELF vào **VSpace mới** + cấp
+// **TCB/SC mới**, trả `pid`; **không** thay ảnh shell (khác `exec`). Khai báo cạnh `proc_exec`
+// (dùng chung stream `EXEC_*` + buffer `ARGV_BUF` của nó).
 #[cfg(feature = "product-net")]
 mod proc_netsrv;
+#[cfg(feature = "product-exec")]
+mod proc_spawn;
 // **`KT-420e`** (`D2-274` §2 Q3) — cấp 5 cap hạ tầng PCI (ô `35..39`) + cspace riêng cho probe
 // trên ảnh sản phẩm. Khai báo ở **cuối tệp** như các mô-đun sản phẩm khác: ảnh không feature giữ
 // nguyên từng dòng panic location (cùng lý do `mod proc_fs` của KT-77c).

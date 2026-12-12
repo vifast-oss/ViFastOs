@@ -1,0 +1,6 @@
+# step-time-total       78 ms  bảng đối chiếu số ↔ khối scope= (KT-134)
+# step-time-total       76 ms  idl-gen-check (KT-69: stub sinh từ .vidl)
+# step-time-total       72 ms  đồng bộ 3 Cargo.lock (B3, KT-407/KT-404c)
+# step-time-total       62 ms  golden trace (D2-43)
+# step-time-total   314793 ms  TỔNG check
+CHECK_EXIT=0
