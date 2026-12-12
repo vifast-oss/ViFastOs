@@ -70,8 +70,15 @@ impl PciCfg for FakeCfg {
         ])
     }
     fn write32(&mut self, off: u8, value: u32) {
+        // **`Q-11`** — thanh ghi **không phải BAR** (command/bus/cửa sổ cầu/slot) chỉ cần lưu
+        // nguyên giá trị: trước đây nhánh dưới tính `(off - CFG_BAR0)` cho mọi offset nên
+        // `write32(CFG_COMMAND, …)` tràn u8 ở test mới.
+        if !(CFG_BAR0..CFG_BAR0 + 24).contains(&off) {
+            self.set32(off, value);
+            return;
+        }
         let index = ((off - CFG_BAR0) / 4) as usize;
-        if off >= CFG_BAR0 && index < 6 && value == 0xffff_ffff {
+        if index < 6 && value == 0xffff_ffff {
             // QEMU: ghi toàn 1 ⇒ BAR giữ bit thuộc tính, phần còn lại là mask cỡ.
             let attr = self.bar_mask[index] & 0xf;
             self.set32(off, (self.bar_mask[index] & !0xf) | attr);
@@ -204,4 +211,177 @@ fn first_conflict_bat_chong_lan_va_cho_phep_ke_nhau() {
         first_conflict(0x4000_0000, 0, &other, &reserved),
         Some(CONFLICT_RESERVED)
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// **`Q-11`** — PCIe native hotplug: đọc slot capability + mã hoá cửa sổ cầu (nấc A).
+//
+// Fixture mô phỏng **đúng byte** mà QEMU `pcie-root-port` (PCIe cap ở 0x40, có Slot Implemented,
+// port type 4, HPC+HPS, physical slot 1) và cầu sau `pci_bridge_reset` (base = 0xfff0, limit = 0
+// ⇒ cửa sổ **tắt**) đọc ra. Phép kiểm chốt phần **thuần** trước khi chạm ECAM thật (D2-05).
+// ---------------------------------------------------------------------------------------------
+
+/// Config space 64 byte kiểu 1: PCIe cap tại 0x40 có slot (root port, HPC).
+fn root_port_cfg() -> FakeCfg {
+    let mut c = FakeCfg::new();
+    c.set16(CFG_VENDOR_ID, 0x1b36); // Red Hat
+    c.set16(CFG_DEVICE_ID, 0x000c); // qemu-xhci-less: pcie-root-port
+    c.set8(CFG_HEADER_TYPE, HEADER_TYPE_BRIDGE);
+    c.set16(CFG_STATUS, STATUS_CAP_LIST);
+    c.set8(CFG_CAP_PTR, 0x40);
+    // Như `pci_bridge_reset` + `pci_bridge_disable_base_limit`: cửa sổ tắt (limit < base).
+    c.set16(CFG_MEMORY_BASE, 0xfff0);
+    c.set16(CFG_MEMORY_LIMIT, 0x0000);
+    c.set16(CFG_PREF_MEMORY_BASE, 0xfff0);
+    c.set16(CFG_PREF_MEMORY_LIMIT, 0x0000);
+    // PCIe capability: flags = Slot Implemented | port type 4 (root port).
+    c.set8(0x40, CAP_ID_PCIE);
+    c.set8(0x41, 0);
+    c.set16(
+        0x40 + PCIE_FLAGS,
+        PCIE_FLAGS_SLOT | (u16::from(PCIE_PORT_TYPE_ROOT) << 4),
+    );
+    c.set32(
+        0x40 + PCIE_SLOT_CAP,
+        SLOT_CAP_HPC | SLOT_CAP_HPS | (1u32 << SLOT_CAP_PSN_SHIFT),
+    );
+    c.set16(0x40 + PCIE_SLOT_CTL, 0);
+    c.set16(0x40 + PCIE_SLOT_STA, SLOT_STA_PDS | SLOT_STA_PDC);
+    c.set16(0x40 + PCIE_LINK_STATUS, LINK_STA_DLLLA);
+    c
+}
+
+#[test]
+fn doc_slot_pcie_cua_root_port() {
+    let cfg = root_port_cfg();
+    assert_eq!(find_cap(&cfg, CAP_ID_PCIE), Ok(0x40));
+    let slot = read_pcie_slot(&cfg).expect("pcie cap hop le");
+    assert!(slot.slot_implemented());
+    assert!(slot.root_port(), "port type phai la root port (4)");
+    assert!(slot.hotplug_capable(), "HPC phai bat");
+    assert!(slot.hotplug_surprise(), "HPS phai bat");
+    assert_eq!(slot.physical_slot(), 1);
+    assert!(slot.presence(), "PDS phai doc ra 1");
+    assert!(slot.link_active(), "DLLLA phai doc ra 1");
+    assert_eq!(read_slot_status(&cfg), Ok(SLOT_STA_PDS | SLOT_STA_PDC));
+    // Không có cap PCIe nào ⇒ `CapMissing`, không đoán offset.
+    let mut plain = virtio_blk_cfg();
+    assert_eq!(find_cap(&plain, CAP_ID_PCIE), Err(PciError::CapMissing));
+    // Bật HPIE|PDCE: đọc lại phải thấy cả hai bit.
+    let mut cfg = root_port_cfg();
+    let ctl = enable_slot_hotplug(&mut cfg).expect("slot control ghi duoc");
+    assert_eq!(
+        ctl & (SLOT_CTL_HPIE | SLOT_CTL_PDCE),
+        SLOT_CTL_HPIE | SLOT_CTL_PDCE
+    );
+    assert_eq!(
+        cfg.read16(0x40 + PCIE_SLOT_CTL) & (SLOT_CTL_HPIE | SLOT_CTL_PDCE),
+        SLOT_CTL_HPIE | SLOT_CTL_PDCE
+    );
+    let _ = &mut plain;
+}
+
+#[test]
+fn ma_hoa_va_doc_lai_cua_so_cau() {
+    let mut cfg = root_port_cfg();
+    // Chưa lập trình: mọi cửa sổ **tắt**, không chứa BAR nào.
+    let off = read_bridge_state(&cfg);
+    assert_eq!(off.mem32, MmioWindow::OFF);
+    assert_eq!(off.pref64, MmioWindow::OFF);
+    assert_eq!(off.window_containing(0x4_0000_0000, 0x4000), None);
+
+    // Cùng cỡ/khe với chính sách gán BAR của `pci.rs`: leaf 0 của hai cửa sổ, 2 MiB.
+    let plan = BridgePlan {
+        bus: BusRange::new(1, 1).expect("dai bus hop le"),
+        mem32: MmioWindow {
+            base: 0x4000_0000,
+            size: 0x20_0000,
+        },
+        pref64: MmioWindow {
+            base: 0x4_0000_0000,
+            size: 0x20_0000,
+        },
+    };
+    let state = program_bridge(&mut cfg, &plan).expect("lap trinh cau");
+    assert!(state.enabled, "command.MEMORY phai bat");
+    assert_eq!(state.bus, plan.bus);
+    assert!(
+        state.pref64_is64,
+        "cua so prefetchable phai o che do 64-bit"
+    );
+    assert_eq!(state.mem32, plan.mem32);
+    assert_eq!(state.pref64, plan.pref64);
+    // BAR 64-bit 16 KiB tại leaf 0 rơi đúng vào cửa sổ prefetchable; BAR ngoài cửa sổ thi không.
+    assert_eq!(
+        state.window_containing(0x4_0000_0000, 0x4000),
+        Some("pref64")
+    );
+    assert_eq!(
+        state.window_containing(0x4_001f_f000, 0x1000),
+        Some("pref64")
+    );
+    assert_eq!(state.window_containing(0x4_001f_f000, 0x2000), None);
+    assert_eq!(state.window_containing(0x4_0020_0000, 0x4000), None);
+    assert_eq!(state.window_containing(0x4000_0000, 0x4000), Some("mem32"));
+    // Mã hoá cửa sổ đã ghi đúng bit 31:20 / 64-bit (không phụ thuộc QEMU cộng 0xfffff khi đọc).
+    assert_eq!(cfg.read16(CFG_MEMORY_BASE), window_word_32(0x4000_0000));
+    assert_eq!(cfg.read16(CFG_MEMORY_LIMIT), window_word_32(0x401f_ffff));
+    assert_eq!(cfg.read16(CFG_PREF_MEMORY_BASE), pref_word(0x4_0000_0000));
+    assert_eq!(cfg.read16(CFG_PREF_MEMORY_LIMIT), pref_word(0x4_001f_ffff));
+    assert_eq!(cfg.read32(CFG_PREF_MEMORY_BASE_UPPER), 0x0000_0004);
+    assert_eq!(cfg.read32(CFG_PREF_MEMORY_LIMIT_UPPER), 0x0000_0004);
+    assert_eq!(cfg.read8(CFG_SECONDARY_BUS), 1);
+    assert_eq!(cfg.read8(CFG_SUBORDINATE_BUS), 1);
+    // Giữ primary bus (0) — không ghi đè byte 0x18.
+    assert_eq!(cfg.read8(CFG_PRIMARY_BUS), 0);
+}
+
+#[test]
+fn ke_hoach_cua_so_vo_nghia_bi_tu_choi() {
+    let mut cfg = root_port_cfg();
+    let mut plan = BridgePlan {
+        bus: BusRange::new(1, 1).expect("dai bus hop le"),
+        mem32: MmioWindow {
+            base: 0x4000_0000,
+            size: 0x20_0000,
+        },
+        pref64: MmioWindow {
+            base: 0x4_0000_0000,
+            size: 0x20_0000,
+        },
+    };
+    // Size 0 ⇒ `NoWindow`, **không** ghi thanh nào (cửa sổ đọc lại vẫn tắt).
+    plan.mem32.size = 0;
+    assert_eq!(program_bridge(&mut cfg, &plan), Err(BridgeError::NoWindow));
+    assert_eq!(read_bridge_state(&cfg).mem32, MmioWindow::OFF);
+    // Base chưa căn 1 MiB ⇒ `NoWindow`.
+    let plan2 = BridgePlan {
+        bus: plan.bus,
+        mem32: MmioWindow {
+            base: 0x4000_1000,
+            size: 0x20_0000,
+        },
+        pref64: plan.pref64,
+    };
+    assert_eq!(program_bridge(&mut cfg, &plan2), Err(BridgeError::NoWindow));
+    // Cửa sổ 32-bit vượt 4 GiB không mã hoá được.
+    let plan3 = BridgePlan {
+        bus: plan.bus,
+        mem32: MmioWindow {
+            base: 0x4_0000_0000,
+            size: 0x20_0000,
+        },
+        pref64: plan.pref64,
+    };
+    assert_eq!(program_bridge(&mut cfg, &plan3), Err(BridgeError::NoWindow));
+    // `BusRange::new` từ chối secondary = 0 và secondary > subordinate.
+    assert_eq!(BusRange::new(0, 1), None);
+    assert_eq!(BusRange::new(2, 1), None);
+    assert!(BusRange::new(1, 1).expect("hop le").contains(1));
+    assert!(!BusRange::new(1, 1).expect("hop le").contains(2));
+    // Header kiểu 1 (kể cả multi-function) là cầu; kiểu 0/2 thì không.
+    assert!(header_is_bridge(HEADER_TYPE_BRIDGE));
+    assert!(header_is_bridge(HEADER_TYPE_BRIDGE | 0x80));
+    assert!(!header_is_bridge(0x00));
+    assert!(!header_is_bridge(0x02));
 }
