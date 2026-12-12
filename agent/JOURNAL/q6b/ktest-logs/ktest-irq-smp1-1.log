@@ -1,0 +1,93 @@
+
+OpenSBI v1.8.1
+   ____                    _____ ____ _____
+  / __ \                  / ____|  _ \_   _|
+ | |  | |_ __   ___ _ __ | (___ | |_) || |
+ | |  | | '_ \ / _ \ '_ \ \___ \|  _ < | |
+ | |__| | |_) |  __/ | | |____) | |_) || |_
+  \____/| .__/ \___|_| |_|_____/|____/_____|
+        | |
+        |_|
+
+Platform Name               : riscv-virtio,qemu
+Platform Features           : medeleg
+Platform HART Count         : 1
+Platform HART Protection    : pmp
+Platform IPI Device         : aclint-mswi
+Platform Timer Device       : aclint-mtimer @ 10000000Hz
+Platform Console Device     : uart8250
+Platform HSM Device         : ---
+Platform PMU Device         : ---
+Platform Reboot Device      : syscon-reboot
+Platform Shutdown Device    : syscon-poweroff
+Platform Suspend Device     : ---
+Platform CPPC Device        : ---
+Firmware Base               : 0x80000000
+Firmware Size               : 321 KB
+Firmware RW Offset          : 0x40000
+Firmware RW Size            : 65 KB
+Firmware Heap Offset        : 0x47000
+Firmware Heap Size          : 37 KB (total), 0 KB (reserved), 12 KB (used), 23 KB (free)
+Firmware Scratch Size       : 4096 B (total), 1464 B (used), 2632 B (free)
+Runtime SBI Version         : 3.0
+Standard SBI Extensions     : time,rfnc,ipi,base,hsm,srst,pmu,dbcn,fwft,legacy,dbtr,sse
+Experimental SBI Extensions : none
+
+Domain0 Name                : root
+Domain0 Boot HART           : 0
+Domain0 HARTs               : 0*
+Domain0 Region00            : 0x0000000080040000-0x000000008005ffff M: (F,R,W) S/U: ()
+Domain0 Region01            : 0x0000000080000000-0x000000008003ffff M: (F,R,X) S/U: ()
+Domain0 Region02            : 0x0000000000100000-0x0000000000100fff M: (I,R,W) S/U: (R,W)
+Domain0 Region03            : 0x0000000010000000-0x0000000010000fff M: (I,R,W) S/U: (R,W)
+Domain0 Region04            : 0x0000000002000000-0x000000000200ffff M: (I,R,W) S/U: ()
+Domain0 Region05            : 0x000000000c400000-0x000000000c5fffff M: (I,R,W) S/U: (R,W)
+Domain0 Region06            : 0x000000000c000000-0x000000000c3fffff M: (I,R,W) S/U: (R,W)
+Domain0 Region07            : 0x0000000000000000-0xffffffffffffffff M: () S/U: (R,W,X)
+Domain0 Next Address        : 0x0000000080200000
+Domain0 Next Arg1           : 0x0000000087e00000
+Domain0 Next Mode           : S-mode
+Domain0 SysReset            : yes
+Domain0 SysSuspend          : yes
+
+Boot HART ID                : 0
+Boot HART Domain            : root
+Boot HART Priv Version      : v1.12
+Boot HART Base ISA          : rv64imafdch
+Boot HART ISA Extensions    : sstc,zicntr,zihpm,zicboz,zicbom,sdtrig,svadu
+Boot HART PMP Count         : 16
+Boot HART PMP Granularity   : 2 bits
+Boot HART PMP Address Bits  : 54
+Boot HART MHPM Info         : 16 (0x0007fff8)
+Boot HART Debug Triggers    : 2 triggers
+Boot HART MIDELEG           : 0x0000000000001666
+Boot HART MEDELEG           : 0x0000000000f4b509
+TAP version 13
+1..2
+# irq image: hart=0 stvec=0x802000a0 direct=1 satp=0x80000000000804e8 mode=8 root=0x804e8000 core_untyped=1 obj_untypeds=2 device_untyped=22 device_pa=0x10000000 device_bytes=4096 tcb=25 cspace=20 elf=14624
+# trap: hart=0 class=0 scause=0x8 frame=0x80414ee0 src=u-mode
+# sys: nr=0 err=0 value=2 tcb=25 state=Ready src=core
+# irq mmio: retype err=0 slot=2
+# sys: nr=12 err=0 value=32 tcb=25 state=Ready src=core
+# sys: nr=0 err=0 value=0 tcb=25 state=Ready src=core
+# irq mmio: map err=0 va=0x50000000
+# sys: nr=12 err=0 value=36 tcb=25 state=Ready src=core
+# irq mmio: lsr=0x60 tx_empty=1
+# sys: nr=12 err=0 value=32 tcb=25 state=Ready src=core
+# sys: nr=0 err=4 value=0 tcb=25 state=Ready src=core
+# sys: nr=0 err=0 value=0 tcb=25 state=Ready src=core
+# irq mmio neg: wx=4 atomic=1
+# sys: nr=12 err=0 value=30 tcb=25 state=Ready src=core
+# sys: nr=0 err=0 value=0 tcb=25 state=Ready src=core
+# irq mmio: done ok=1
+# sys: nr=12 err=0 value=22 tcb=25 state=Ready src=core
+# sys: nr=14 err=0 value=0 tcb=25 state=Inactive src=core
+# u-mode exit: code=0 faultkind=Exit{0} tcb=25 state=Inactive
+# irq pte: va=0x50000000 pa=0x10000000 leaf=1 u=1 frame_pa=0x10000000 size=12 device=1
+# irq pte neg: va=0x50001000 walk=0 ok=1
+# irq stats: retype=1 map=2 unmap=1 denied=0
+# irq u: enter=1 exit=0 lsr=0x60 objmem=1 caps=1
+ok 1 - irq mmio uart lsr
+ok 2 - irq mmio wx ca am
+# irq done: taps=2 fails=0 ok=1 mmio_bytes=4096
+PANIC: KT-419e irq mmio UART0 xong (2 TAP, 0 fail)

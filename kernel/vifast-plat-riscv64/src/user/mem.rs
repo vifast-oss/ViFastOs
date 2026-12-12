@@ -75,10 +75,10 @@ impl<S: vifast_core::store::KernelStore> SyscallEnv<S> for UserMemAccess {
         Some(crate::iommu::backend())
     }
 
-    /// **`KT-726`** (`D2-362`) — `PowerControl.{SystemOff,SystemReset}` (object 16, method 3/4):
-    /// core **đã** kiểm cap (sống, đúng loại, `RIGHT_WRITE`) rồi mới gọi; nền tảng chỉ thi hành
-    /// (D2-83: MMIO/SBI là của arch). Ghi `sifive,test` `0x5555`/`0x7777` — **không trả về** trên
-    /// QEMU `virt`; thiếu thiết bị **và** SBI SRST lỗi ⇒ `NotSupported` 18 **có tên**, không PANIC
+    /// **`KT-726`** (`D2-362`, **`Q-6b`**) — `PowerControl.{SystemOff,SystemReset}` (object 16,
+    /// method 3/4): core **đã** kiểm cap (sống, đúng loại, `RIGHT_WRITE`) rồi mới gọi; nền tảng chỉ
+    /// thi hành (D2-83: SBI là của arch). Đường **SBI SRST** shutdown/cold reboot — **không** trả
+    /// về trên QEMU `virt`; firmware không có SRST ⇒ `NotSupported` 18 **có tên**, không PANIC
     /// (xem `crate::syscall_env`).
     fn power(&mut self, action: vifast_core::syscall::PowerAction) -> Result<(), u64> {
         match action {

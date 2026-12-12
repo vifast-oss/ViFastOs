@@ -1,0 +1,4 @@
+   Compiling vifast-kbin-riscv64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-kbin-riscv64)
+   Compiling vifast-plat-riscv64 v0.1.0 (/private/tmp/vifast-wt/1/kernel/vifast-plat-riscv64)
+warning: vifast-kbin-riscv64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=608635f8821bf832 dirty=1 rev=025b1a28285f
+    Finished `release` profile [optimized] target(s) in 5.38s

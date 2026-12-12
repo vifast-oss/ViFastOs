@@ -100,7 +100,7 @@ def selftest() -> int:
     )
     mutate(
         "âm: PowerControl.SystemOff mất cài đặt ⇒ quay lại unsupported",
-        '3 = { name = "SystemOff", note = "KT-726/D2-362: tắt máy (sifive,test 0x5555; dự phòng SBI SRST shutdown); không trả về" }',
+        '3 = { name = "SystemOff", note = "KT-726/D2-362: tắt máy (SBI SRST shutdown); không trả về" }',
         '3 = { name = "SystemOff", unsupported = true }',
         "PowerControl.SystemOff ĐÃ CÀI ⇒ không được unsupported = true (KT-726)",
     )
