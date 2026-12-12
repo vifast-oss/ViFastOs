@@ -62,6 +62,26 @@ use crate::proc_rt::device_srv_open;
 use crate::proc_rt::{
     build_rig, fail, Task, RX_WINDOW_TICKS, T_KERN, T_PROCSRV, T_SHELL, T_VICTIM, WATCHDOG_SECS,
 };
+// ---------------------------------------------------------------------------------------------
+// **`Q-3b`** — ba ô cap **nội bộ ảnh** của shell cho client `socket.vidl` (chỉ ảnh có **cả** FS
+// + exec, tức `product-all`/`product-general`, mới nối):
+//
+// | ô | cap | nguồn |
+// |---:|---|---|
+// | 45 | `Endpoint` **request** của `netsrv` | `CNode.Copy` từ cnode riêng của netsrv (ô 9) |
+// | 48 | `Endpoint` **reply** của `netsrv` | `CNode.Copy` từ cnode riêng của netsrv (ô 15) |
+// | 51 | `Frame` 4 KiB **buffer** `socket.vidl` | Frame **IPC buffer** có sẵn của shell |
+//
+// Ba ô không thuộc bố cục nào (`44` = notification UART General, `46/47` = `blk.vidl` của
+// `nvmesrv`, `49/50` = bundle `exec`). Đây là hằng **kernel ↔ `shell.elf`** (U-mode không link
+// crate kernel), đúng khuôn `ep::FS` của `KT-422c` — không phải ABI boot.
+// ---------------------------------------------------------------------------------------------
+/// Ô cap `Endpoint` request của `netsrv` trong cspace gốc (shell `NBSend` tới).
+const NET_EP_SLOT: usize = 45;
+/// Ô cap `Endpoint` reply của `netsrv` trong cspace gốc (shell `NBRecv` kết quả).
+const NET_REPLY_SLOT: usize = 48;
+/// Ô cap `Frame` buffer dữ liệu của `socket.vidl send/recv` (trang IPC buffer của shell).
+const SHELL_BUF_SLOT: usize = 51;
 // **`KT-474`** — `run_device_srv` chỉ còn dùng cho ảnh rng/gpu (ảnh `product-input` chuyển sang
 // `proc_irq::run_device_srv_irq`); gọi qua đường đầy đủ để ảnh một-thiết-bị không `unused`.
 // **Sửa hồi quy T2 (2026-12-09 01:30)**: hàm trong `proc_rt` có `#[cfg(any(product-rng,
@@ -309,6 +329,33 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
     };
 
     let rig = build_rig(core_untyped);
+    // **`Q-3b`** — **nguồn `Frame` cho `buf`** của `socket.vidl send/recv`: `socket.vidl` khai
+    // `cap buf frame`, nên client phải có **một** cap `Frame` thật để bàn giao. Nguồn lấy từ
+    // **trang IPC buffer có sẵn** của shell (loader đã `Retype(Frame,12)` + map tại
+    // `USER_IPC_BUFFER_VA = 0x4002_0000`, `shell.pages`), **không** đốt thêm `Untyped`/khe
+    // mapping. Payload nằm ở offset **128** của trang: `0..88` là header IPC (`send_caps` 48..80),
+    // `560..` là extra caps — 128..192 trống. Cap đặt ô [`SHELL_BUF_SLOT`] (51); PA in ra để
+    // bằng chứng truy vết được (không suy đoán).
+    #[cfg(all(feature = "product-fs", feature = "product-exec"))]
+    let shell_buf_pa = {
+        let ipc_va = vifast_plat_riscv64::ipc_buffer::USER_IPC_BUFFER_VA;
+        let mut index = 0usize;
+        let mut frame = None;
+        while index < shell.pages.len() {
+            if shell.pages.va(index) == ipc_va {
+                frame = Some(shell.pages.cap(index));
+            }
+            index += 1;
+        }
+        let Some(frame) = frame else {
+            fail(platform, "net: shell khong co trang IPC buffer");
+        };
+        let pa = core_bridge::with_machine(|m| m.frame_pa(frame)).unwrap_or(0);
+        if core_bridge::with_machine(|m| m.put_cap(rig.root, SHELL_BUF_SLOT, frame)).is_err() {
+            fail(platform, "net: cap Frame buffer shell (o 51)");
+        }
+        pa
+    };
     // **`KT-423g`** (`D2-278`) — khung DMA **2 MiB** cho driver NVMe + nhớ cap `Untyped` **nạp
     // ảnh** (24 MiB, mới dùng ~1 MiB) để rig cấp cho ảnh driver ở ô 36 (`Retype(Frame, 2 MiB)`
     // **qua ABI** — `Machine::retype` nội bộ trả `NotSupported` 18; `Untyped` RAM của rig FS đã
@@ -531,6 +578,54 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
         None => None,
     };
     let _ = &mut serve_ns;
+
+    // **`Q-3b`** — **endpoint `net` cho shell**: copy cap `Endpoint` request/reply từ cnode
+    // **riêng** của `netsrv` (ô 9/15) sang cspace gốc (ô 45/48) — đúng khuôn `fs`/`exec`: server
+    // sở hữu object, client giữ **copy** cùng object nên `NBSend` tới đúng người phục vụ. Không
+    // có NIC ⇒ `netsrv = None` ⇒ 0 cap; lệnh `nc` của shell trả `InvalidCapability` **có tên**,
+    // không chặn vô hạn (fail-closed).
+    #[cfg(all(
+        feature = "product-net",
+        feature = "product-fs",
+        feature = "product-exec",
+        not(feature = "mut-no-netsrv")
+    ))]
+    {
+        let (req_ok, rep_ok) = match netsrv.as_ref() {
+            Some(boot) => core_bridge::with_machine(|m| {
+                let req = m
+                    .copy(
+                        SlotRef::new(boot.rig.cnode, crate::proc_netsrv::NETSRV_SLOT_REQ),
+                        SlotRef::new(rig.root, NET_EP_SLOT),
+                    )
+                    .is_ok();
+                let rep = m
+                    .copy(
+                        SlotRef::new(boot.rig.cnode, crate::proc_netsrv::NETSRV_SLOT_REPLY),
+                        SlotRef::new(rig.root, NET_REPLY_SLOT),
+                    )
+                    .is_ok();
+                (req, rep)
+            }),
+            None => (false, false),
+        };
+        {
+            let mut w = PlatformWriter(platform);
+            let _ = writeln!(
+                w,
+                "# product net: shell ep={} reply={} buf={} buf_pa=0x{:x} req={} rep={}",
+                NET_EP_SLOT,
+                NET_REPLY_SLOT,
+                SHELL_BUF_SLOT,
+                shell_buf_pa,
+                req_ok as u8,
+                rep_ok as u8
+            );
+        }
+        if netsrv.is_some() && !(req_ok && rep_ok) {
+            fail(platform, "net: copy cap endpoint cho shell that bai");
+        }
+    }
 
     // **`KT-420e`** (`D2-274` §2 Q3) — probe PCI: nạp `pci_probe.elf` (ô [`SLOT_PCI`]) + cspace
     // riêng (`proc_pci::build`: 5 cap ô `35..39` + TCB/SC), chạy **trước** shell một lượt bounded

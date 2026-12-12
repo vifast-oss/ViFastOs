@@ -192,8 +192,11 @@ const MAX_LINE: usize = 32;
 /// ảnh sản phẩm đầy đủ **29**; ảnh test/không FS giữ nguyên **6** (kỳ vọng harness không đổi).
 /// **Q-5** thêm `date` (cùng nhánh `shell_fs`) ⇒ `CMDS` nền **28 → 29**; ảnh có `shell_exec`
 /// **31 → 32**. Ảnh test/không FS vẫn **6** nên kỳ vọng `help cmds=6` không đổi.
+/// **`Q-3b`** thêm `nc` **chỉ** khi có **cả** `shell_fs` + `shell_exec` (ảnh `product-all`/
+/// `product-general` — cùng tổ hợp có `netsrv` sống + endpoint `net`): **32 → 33**. Ảnh
+/// `product-fs`/`product-exec` riêng và ảnh test giữ nguyên số cũ.
 #[cfg(shell_fs)]
-const CMDS: u64 = 29 + 3 * cfg!(shell_exec) as u64;
+const CMDS: u64 = 29 + 3 * cfg!(shell_exec) as u64 + cfg!(all(shell_fs, shell_exec)) as u64;
 #[cfg(not(shell_fs))]
 const CMDS: u64 = 6 + 3 * cfg!(shell_exec) as u64;
 
@@ -931,6 +934,268 @@ fn cmd_run(verb: &[u8], rest: &[u8]) {
     put(b" err=4\n");
 }
 
+// ---------------------------------------------------------------------------------------------
+// **`Q-3b`** — `nc <ip> <port>`: client `socket.vidl` thật (kernel cấp **endpoint `net`** ô 45,
+// endpoint **reply** ô 48 và **Frame buffer** ô 51 — xem `proc_boot.rs`/`proc_rt.rs`). Chỉ có ở
+// ảnh vừa FS vừa `exec` (`product-all`/`product-general`), đúng tổ hợp có `netsrv` sống.
+//
+// Giao thức lấy **thẳng** từ `spec/protocols/socket.vidl` (6 method id 0..5, reply bit 19 —
+// `lib/vifast-idl/src/generated_socket.rs`); shell **không** link stub IDL nên ba hằng dưới là
+// bản sao **nội bộ ảnh** (cùng khuôn `EXEC_BEGIN`/`EP_*` đang có), không phải ABI mới. Payload
+// đi qua **trang IPC buffer của chính shell** (offset 128 — sau header 0..88): `send`/`recv` gửi
+// cap `Frame` ô 51 trong `send window`, `netsrv` map cùng Frame ở VSpace của nó rồi đọc/ghi, nên
+// **0** syscall mới, 0 `unsafe` (đọc/ghi 8 B qua `peek_u64`/`poke_u64` của shim).
+// ---------------------------------------------------------------------------------------------
+#[cfg(all(shell_fs, shell_exec))]
+mod netcmd {
+    use super::{
+        put, put_u64, syscall7, yield_cpu, INFO_LEN_SHIFT, IPC_BUFFER_VA, SYS_CLOCK_READ,
+        SYS_NB_SEND,
+    };
+    use vifast_user_abi::{nb_recv, peek_u64, poke_u64, set_send_caps, INFO_CAPS_SHIFT};
+
+    /// Ô cap `Endpoint` request của `netsrv` (`proc_rt::NET_EP_SLOT`, copy từ cnode netsrv ô 9).
+    const REQ: u64 = 45;
+    /// Ô cap `Endpoint` reply của `netsrv` (`proc_rt::NET_REPLY_SLOT`, copy từ cnode netsrv ô 15).
+    const REPLY: u64 = 48;
+    /// Ô cap `Frame` buffer `socket.vidl` (`proc_rt::SHELL_BUF_SLOT`, trang IPC buffer).
+    const BUF_CAP: u64 = 51;
+    /// Offset payload trong trang IPC buffer: sau `recv_window`(0..32)/`send_caps`(48..80), trước
+    /// vùng `extra_caps` (560..) — `128..192` không thuộc header.
+    const BUF_OFF: usize = 128;
+    /// Số byte payload của phép đo `nc` (một từ `u64` little-endian).
+    const PAYLOAD: usize = 5;
+    /// Bit reply trong `label` 20 bit (`socket.vidl`/`generated_socket.rs`).
+    const REPLY_BIT: u32 = 0x8_0000;
+    /// Mặt nạ `label` 20 bit.
+    const LABEL_MASK: u64 = 0xF_FFFF;
+    /// `Busy` (14) — `NBRecv` trên endpoint rỗng.
+    const BUSY: u64 = 14;
+    /// Hạn một lời gọi mạng (ns) — DHCP/self-test của `netsrv` có thể còn chạy khi shell vào
+    /// lượt đầu; 12 s dài hơn trần `connect` 3 s + tự kiểm của netsrv, ngắn hơn watchdog 600 s.
+    const DEADLINE_NS: u64 = 12_000_000_000;
+    /// Số lượt gửi lại `NBSend` khi hàng endpoint đầy (cùng khuôn `SEND_RETRY_BUDGET`).
+    const SEND_BUDGET: u32 = 20_000;
+
+    fn now() -> u64 {
+        syscall7(SYS_CLOCK_READ, 0, 0, 0, 0, 0, 0)[1]
+    }
+
+    /// Tên **có tên** của mã ABI (`spec/abi.toml [error]`) — không in số trần.
+    fn status_name(code: u32) -> &'static [u8] {
+        match code {
+            0 => b"Ok",
+            1 => b"InvalidCapability",
+            5 => b"InvalidArgument",
+            14 => b"Busy",
+            16 => b"Timeout",
+            17 => b"IllegalOperation",
+            18 => b"NotSupported",
+            _ => b"Transport",
+        }
+    }
+
+    fn fail(stage: &[u8], code: u32, handle: Option<u32>) {
+        put(b"# shell: nc err=");
+        put_u64(u64::from(code));
+        put(b" name=");
+        put(status_name(code));
+        put(b" stage=");
+        put(stage);
+        if let Some(handle) = handle {
+            put(b" handle=");
+            put_u64(u64::from(handle));
+        }
+        put(b"\n");
+    }
+
+    fn usage() {
+        put(b"# shell: nc err=5 name=InvalidArgument stage=usage\n");
+    }
+
+    /// Một lời `socket.vidl`: `NBSend(req, label, MR0..MR3 [+ cap])` rồi chờ reply **đúng
+    /// method** trên endpoint reply. `None` ⇔ lỗi tầng IPC/hết hạn (không phải mã ngữ nghĩa).
+    fn call(
+        method: u32,
+        len: u8,
+        mr: [u64; 4],
+        cap: Option<u64>,
+        deadline: u64,
+    ) -> Option<u32> {
+        if let Some(slot) = cap {
+            set_send_caps(&[slot]);
+        } else {
+            set_send_caps(&[]);
+        }
+        let caps = u64::from(cap.is_some());
+        let info = (u64::from(method))
+            | (caps << INFO_CAPS_SHIFT)
+            | ((u64::from(len)) << INFO_LEN_SHIFT);
+        let mut budget = SEND_BUDGET;
+        loop {
+            let r = syscall7(SYS_NB_SEND, REQ, info, mr[0], mr[1], mr[2], mr[3]);
+            if r[0] == 0 {
+                break;
+            }
+            budget -= 1;
+            if budget == 0 {
+                return None;
+            }
+            yield_cpu();
+        }
+        let want = u64::from(method) | u64::from(REPLY_BIT);
+        loop {
+            let r = nb_recv(REPLY);
+            if r[0] == 0 {
+                let label = r[2] & LABEL_MASK;
+                let length = (r[2] >> INFO_LEN_SHIFT) & 0x7f;
+                if label == want && length == 1 {
+                    return Some(r[3] as u32);
+                }
+            } else if r[0] != BUSY {
+                return None;
+            }
+            if now() >= deadline {
+                return None;
+            }
+            yield_cpu();
+        }
+    }
+
+    fn parse_ipv4(bytes: &[u8]) -> Option<u32> {
+        let mut value = 0u32;
+        let mut octets = 0u32;
+        let mut part = 0u32;
+        let mut digits = 0u32;
+        for &b in bytes {
+            if b == b'.' {
+                if digits == 0 || octets == 3 {
+                    return None;
+                }
+                value = (value << 8) | part;
+                octets += 1;
+                part = 0;
+                digits = 0;
+            } else if b.is_ascii_digit() {
+                part = part.checked_mul(10)?.checked_add(u32::from(b - b'0'))?;
+                if part > 255 {
+                    return None;
+                }
+                digits += 1;
+            } else {
+                return None;
+            }
+        }
+        if digits == 0 || octets != 3 {
+            return None;
+        }
+        Some((value << 8) | part)
+    }
+
+    /// `nc <ip> <port>`: `open` → `connect` → gửi `PAYLOAD` byte → nhận đúng `PAYLOAD` byte echo
+    /// → `close`. Dương tính in **một** dòng `# shell: nc ok sent=5 recv=5`; mọi lỗi in **một**
+    /// dòng `# shell: nc err=<mã> name=<Tên> stage=<bước>` rồi trả prompt (không PANIC, không treo).
+    pub(super) fn cmd_nc(rest: &[u8]) {
+        let mut it = rest.split(|b| *b == b' ').filter(|part| !part.is_empty());
+        let (Some(ip_text), Some(port_text)) = (it.next(), it.next()) else {
+            return usage();
+        };
+        let Some(ip) = parse_ipv4(ip_text) else {
+            return usage();
+        };
+        let Some(port) = super::parse_u64(port_text) else {
+            return usage();
+        };
+        if port == 0 || port > u64::from(u16::MAX) {
+            return usage();
+        }
+        let deadline = now() + DEADLINE_NS;
+        let buf_va = IPC_BUFFER_VA + (BUF_OFF as u64);
+        // `open(proto=1 TCP, flags=0)`.
+        let Some(open) = call(0, 2, [1, 0, 0, 0], None, deadline) else {
+            return fail(b"open", 16, None);
+        };
+        let code = (open & 0xff) as u32;
+        let handle = open >> 8;
+        if code != 0 {
+            return fail(b"open", code, None);
+        }
+        // `connect(handle, ip, port)`.
+        let Some(connect) = call(
+            1,
+            3,
+            [u64::from(handle), u64::from(ip), port, 0],
+            None,
+            deadline,
+        ) else {
+            return fail(b"connect", 16, Some(handle));
+        };
+        let code = (connect & 0xff) as u32;
+        if code != 0 {
+            return fail(b"connect", code, Some(handle));
+        }
+        // Payload "hello" (5 byte) vào Frame buffer đã cấp cho shell.
+        poke_u64(buf_va, u64::from_le_bytes(*b"hello\0\0\0"));
+        let Some(send) = call(
+            2,
+            2,
+            [u64::from(handle), PAYLOAD as u64, 0, 0],
+            Some(BUF_CAP),
+            deadline,
+        ) else {
+            return fail(b"send", 16, Some(handle));
+        };
+        let code = (send & 0xff) as u32;
+        if code != 0 {
+            return fail(b"send", code, Some(handle));
+        }
+        // `recv` lặp tới đủ 5 byte (`recv` trả số byte thật trong `value`).
+        let mut got = 0usize;
+        while got < PAYLOAD {
+            let want = (PAYLOAD - got) as u64;
+            let Some(recv) = call(
+                3,
+                2,
+                [u64::from(handle), want, 0, 0],
+                Some(BUF_CAP),
+                deadline,
+            ) else {
+                return fail(b"recv", 16, Some(handle));
+            };
+            let code = (recv & 0xff) as u32;
+            if code != 0 {
+                return fail(b"recv", code, Some(handle));
+            }
+            let count = (recv >> 8) as usize;
+            if count == 0 || count > PAYLOAD - got {
+                return fail(b"recv", 17, Some(handle));
+            }
+            let bytes = peek_u64(buf_va).to_le_bytes();
+            // So từng byte với "hello": payload nhỏ nên không cần buffer thêm.
+            let mut index = 0usize;
+            while index < count {
+                if bytes[index] != b"hello"[got + index] {
+                    return fail(b"recv", 5, Some(handle));
+                }
+                index += 1;
+            }
+            got += count;
+        }
+        let _ = call(
+            5,
+            1,
+            [u64::from(handle), 0, 0, 0],
+            None,
+            deadline,
+        );
+        put(b"# shell: nc ok sent=");
+        put_u64(PAYLOAD as u64);
+        put(b" recv=");
+        put_u64(got as u64);
+        put(b"\n");
+    }
+}
+
 /// Chạy **một** dòng lệnh. `cwd`/`last` chỉ tồn tại ở ảnh có FS (`shell_fs`) — ảnh test không có
 /// thư mục hiện tại/lịch sử nên tham số được `#[cfg]` bỏ hẳn (không sinh cảnh báo "unused").
 fn run_line(
@@ -951,6 +1216,12 @@ fn run_line(
     #[cfg(shell_fs)]
     if line == b"date" {
         cmd_date();
+        return;
+    }
+    // **`Q-3b`** — `nc <ip> <port>`: client `socket.vidl` tới `netsrv` (endpoint net ô 45/48).
+    #[cfg(all(shell_fs, shell_exec))]
+    if starts_with(line, b"nc ") {
+        netcmd::cmd_nc(&line[3..]);
         return;
     }
     // **KT-342**: hai lệnh chỉ có trong ELF ảnh sản phẩm bật `product-net`/`product-exec`.
@@ -983,6 +1254,8 @@ fn run_line(
         put(b"  help | echo <text> | ps | wait <pid> | kill <pid>");
         #[cfg(shell_fs)]
         put(b" | ls [path] | cd [path] | pwd | cat <path> | write <path> <text> | time | uptime | date | sync | stat <path> | truncate <path> <size> | jobs | mkdir <path> | rm <path> | mv <src> <dst> | ln <src> <dst> | fsck | uname | history | !! | free | df | loop <n>");
+        #[cfg(all(shell_fs, shell_exec))]
+        put(b" | nc <ip> <port>");
         #[cfg(shell_exec)]
         put(b" | run <path> [args] | runfs <path> [args] | exec <path> [args]");
         put(b" | exit\n");
@@ -1015,6 +1288,8 @@ pub extern "C" fn _start() -> ! {
     put(b"/mkdir/rm/mv/ln/fsck/uname/free/df/loop");
     #[cfg(shell_exec)]
     put(b"/run/runfs/exec");
+    #[cfg(all(shell_fs, shell_exec))]
+    put(b"/nc");
     put(b"/exit\n");
     put(b"# shell: input=ring va=0x");
     put_hex(VA_CON_RING);
@@ -1023,6 +1298,11 @@ pub extern "C" fn _start() -> ! {
     // cùng dòng) để mọi dòng kết quả `# shell: …` vẫn bắt đầu ở cột 0 — kịch bản parity
     // (`spec/v1-parity.toml`, `expect` dạng `^# shell: …$`) so khớp theo dòng.
     put(b"shell>\n");
+    // **`Q-3b`** — header IPC buffer của shell phải có **receive window hợp lệ** trước lời
+    // `NBSend` đầu tiên: kernel đọc window/send-caps từ trang này mỗi lần gửi (kể cả cap
+    // `Frame` của `socket.vidl`). Bốn ô 1/2/3/5 là endpoint thật của bố cục `proc_abi`.
+    #[cfg(all(shell_fs, shell_exec))]
+    vifast_user_abi::set_recv_window([1, 2, 3, 5]);
     let ring = Ring::new(Shm { base: VA_CON_RING });
     // Ring do **kernel** khởi tạo (header KT-69); shell chỉ mở/kiểm.
     if ring.open().is_err() {
