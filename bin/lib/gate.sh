@@ -169,6 +169,7 @@ do_gate_fast() {
     lane_step sau6 102 "QEMU C5 double (KT-703)" step_c5_double
     lane_step sau6 103 "QEMU RTC + date (KT-723)" step_rtc_run
     lane_step sau6 104 "QEMU net nc TCP (Q-3b)" step_net_nc
+    lane_step sau6 105 "QEMU power off/reboot (Q-6b)" step_power_run
     lane_step B 89 "selftest validator rng (KT-423j)" step_rng_red
     lane_step sau6 90 "QEMU vishell + u1b-demo (KT-424)" step_vishell_run
     lane_step sau3 51 "selfbreak 5 luật K6 (KT-80)" step_selfbreak
