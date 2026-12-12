@@ -1429,3 +1429,14 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
      report (số nằm trong `scope=` trích đúng `agent/JOURNAL/q7/*.log`), `verify-numbers` 5/5 xanh;
      **T2 #33 PASS 99/99** wall **1483,2 s** `@11a68ae8`, `inputs=7444f70e` (khớp nightly #3).
   4. **K6 giữ 18/3/0/1**; Q-track Q-1..Q-7 xong. Còn `G4`/`N1`/`N3` (MỘT PHẦN) + nợ QEMU khác.
+- **D2-366** **Agent 0 — Q-8 UEFI firmware ĐẠT: sửa stub thiếu `pci_ranges`, nối T2; T2 #34 PASS 101/101** (2026-12-12 20:05 JST):
+  1. **Lỗi gốc**: `boot/uefi-aarch64/src/lib.rs` + `boot/uefi-x86_64/src/lib.rs` include `bootinfo.rs`
+     nhưng **thiếu** module `pci_ranges` mà `bootinfo.rs` import ⇒ `--firmware uefi` **không build được**
+     (lỗi E0432); vì vậy đường UEFI chưa từng nằm trong cổng.
+  2. **Sửa** (`b62975ce`): thêm `#[path = …/pci_ranges.rs] pub mod pci_ranges;` cho cả hai stub;
+     `run-aarch64.sh --firmware uefi` **2/2** và `run-x86_64.sh --firmware uefi` **2/2** xanh
+     (1 dương + 8 âm + 3 đỏ-trước mỗi bên); nối T2 id **106/107** (extras **44**, T2-only **25**).
+  3. **T2 #34 PASS 101/101**, wall **1651,5 s** `@b62975ce`; `inputs=7444f70e` **không đổi** ⇒
+     `nightly --core` #3 vẫn hiệu lực (không chạy lại nightly).
+  4. **K6 giữ 18/3/0/1**; Q-track Q-1..Q-8 xong. Còn `G4`/`N1`/`N3` (MỘT PHẦN) + nợ QEMU khác
+     (hotplug, FS khác, `bench-fs`, `argv[0]`/`envp`/`spawn`).
