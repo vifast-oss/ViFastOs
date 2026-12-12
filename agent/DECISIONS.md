@@ -1405,3 +1405,16 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
      `nightly --core` #2 (`@b171d356`), nên bằng chứng nightly giữ nguyên giá trị (không chạy lại).
   4. **K6 giữ 18/3/0/1**; `G4/N1/N3` MỘT PHẦN. Q-track: Q-1..Q-5b xong; Q-6b mở (BLOCKED, cần
      thiết kế lại mapping); SMP 8 hart/hotplug/FS khác vẫn là nợ.
+- **D2-364** **Agent 0 — Q-6b ĐẠT: SBI SRST thay MMIO `sifive,test`; T2 #31 PASS 99/99 + nightly --core #3 PASS 3/3** (2026-12-12 18:20 JST):
+  1. **Nguyên nhân hồi quy Q-6**: leaf 4 KiB `sifive,test` (`0x0010_0000`) chiếm `root[0]`/level-1 —
+     đúng ô scratch `ktest` dùng (`map_scratch_4k` trả `false`) ⇒ mất TAP 37/65..71 và guard TAP 3/4.
+  2. **Q-6b** (`03141ad2`, merge `b98192cf`): **bỏ hẳn** leaf MMIO, điện nguồn chỉ còn **SBI SRST**
+     (`ecall` EID `0x53525354`, FID 0/1; **đọc `sbiret` ở `a1`** — lỗi đầu tiên đã bắt); thiếu SRST ⇒
+     `err=no-device` + `NotSupported`, không PANIC. `spec/abi.toml` giữ `SystemOff/SystemReset`.
+  3. **Kiểm**: `ktest.sh 1 1` **9/9 boot sạch** (`ktest` 71/71, `ktest-guard` 4/4); `power.sh` **17/17**
+     (shutdown exit 0, reboot đúng 2 dòng `# k3 image=product`); **T2 #31 PASS 99/99** wall **1474,3 s**
+     `@3dbc951d`, `inputs=7444f70e1a7e957a`; nối bước T2 id 105.
+  4. **`nightly --core` #3 PASS 3/3** `@3dbc951d` (`inputs=7444f70e dirty=0`): L1-full **1412 s**,
+     Miri **1792 s**, mutants **3196 s** (41/41), **không soak**; bằng chứng
+     `agent/JOURNAL/nightly/nightly-20261212-072129-3dbc951d/`.
+  5. **K6 giữ 18/3/0/1**; Q-track Q-1..Q-6 xong. Còn `G4`/`N1`/`N3` (MỘT PHẦN) và các nợ QEMU khác.
