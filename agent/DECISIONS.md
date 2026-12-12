@@ -1440,3 +1440,20 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
      `nightly --core` #3 vẫn hiệu lực (không chạy lại nightly).
   4. **K6 giữ 18/3/0/1**; Q-track Q-1..Q-8 xong. Còn `G4`/`N1`/`N3` (MỘT PHẦN) + nợ QEMU khác
      (hotplug, FS khác, `bench-fs`, `argv[0]`/`envp`/`spawn`).
+- **D2-368** **Agent 0 — Q-10 ĐẠT (shell aarch64 không chết khi idle); nhận tài liệu kiến trúc UI Gateway + recon hotplug/spawn vào kế hoạch; T2 #41 + nightly #5 xanh** (2026-12-13 04:40 JST):
+  1. **`KT-730` Q-10** (`0d26ba09`): `pshell` pha **Shell** hết `YIELD_BUDGET` ⇒ **đặt lại bộ đếm**
+     (không `debug_halt`), giữ timeout pha `Procsrv` — sửa gốc flake UEFI product dưới tải; UEFI
+     aarch64 product **OK** ở cả T2 #40/#41. T2 #40 đỏ `smp8` (T-INFRA, `acks` thiếu dưới tải);
+     **T2 #41 PASS 101/101** `@0d26ba09`, `inputs=7cbe235a`.
+  2. **`nightly --core` #5 PASS 3/3** cùng fingerprint: L1 **1421 s**, Miri **1760 s**, mutants
+     **3267 s** (không soak); evidence `agent/JOURNAL/nightly/nightly-20261212-173842-0d26ba09/`;
+     checker `runs=32 pass=32`.
+  3. **Tài liệu kiến trúc** `agent/JOURNAL/kien-truc-headless-ui-gateway.md`: phân tích đầy đủ
+     (khả thi/trade-off, Session & UI Gateway, protocol Semantic UI, capability/auth, MVP P0–P5,
+     risk register, câu hỏi mở, backlog A1–A7) — **nhận vào kế hoạch**, chờ triển khai.
+  4. **Recon** `agent/JOURNAL/recon-hotplug.md` (PCIe native hotplug qua một `pcie-root-port`,
+     INTx/PDS; kernel thiếu scan bus>0 + cửa sổ cầu; nấc A không driver, nấc B cần cấp động) và
+     `agent/JOURNAL/recon-spawn.md` (`spawn` 0-ABI tái dùng `ep::EXEC` + `SPAWN_*`, argv[0] chỉ
+     spawn, ~7 tệp/3 h; cần Lead chốt slot 3 vs `MAX_PROCS`).
+  5. **Kế**: Q-12 spawn (0-ABI) + Q-11A hotplug (nấc A) chạy song song sau sổ; mỗi batch T2,
+     kernel đổi thì `nightly --core` lại (không soak).
