@@ -43,8 +43,7 @@ REPO_ROOT="$OS_ROOT"
 MANIFEST="$V2_ROOT/kernel/Cargo.toml"
 TARGET="riscv64gc-unknown-none-elf"
 # **`KT-679`** — cùng một biến thư mục đích với các runner khác (không hardcode `target/release`).
-# **Q-2f** — target riêng (tránh ảnh stale feature khác khi chạy trong cổng).
-TD="${KT726_TARGET:-$V2_ROOT/target-task/kt726}"
+TD="${CARGO_TARGET_DIR:-$V2_ROOT/kernel/target}"
 IMG_DIR="$TD/$TARGET/release"
 IMG="$IMG_DIR/vifast-kbin-riscv64"
 IMG_NOSHELL="$IMG_DIR/vifast-kbin-riscv64-noshell"
