@@ -19,6 +19,9 @@ Số đo và log đầy đủ: [`agent/JOURNAL/q7-smp8.md`](../JOURNAL/q7-smp8.m
 # smp: boot=5 harts=8 present=0xff online=0xff started=0xdf absent=0x0 timeout=0 dtb=0x87e00000 dtb_magic=1 base=0x80400000 stride=0x1d000
 # smp: u_harts=2 switch=1 u_timer=3058 preempt=37 ret=36 refuse=0 next=118
 # tlb: remote=1 shootdowns=45 targets=315 tlb_shootdown_acks=315 timeouts=0 busy=0
+```
+
+```text scope=agent/JOURNAL/q7/run-green.log
 # product-smp: checks=56 fails=0
 ```
 
