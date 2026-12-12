@@ -144,12 +144,6 @@ pub mod pager_fault;
 /// **`KT-419d`** — glue IOMMU dùng lại đúng đường ECAM/BAR/cap này (feature `iommu`).
 #[cfg(any(feature = "fs", feature = "net", feature = "iommu"))]
 pub mod pci;
-/// **`Q-11`** — nấc A hotplug PCIe **mức cầu/thiết bị** (không driver): đọc Slot Capabilities của
-/// root port cold-plug, bật `HPIE|PDCE`, poll `PDS|DLLLA` **có trần**, lập trình cửa sổ bus/memory
-/// của cầu rồi `discover` bus 1 + đọc magic virtio qua BAR. Cùng điều kiện feature với [`pci`]
-/// (chỉ ảnh có ECAM/cửa sổ MMIO PCIe mới có nghĩa) — ảnh không PCI **0 byte đổi**.
-#[cfg(any(feature = "fs", feature = "net", feature = "iommu"))]
-pub mod pci_hotplug;
 /// **`KT-475`** (`D2-321` Tường #6) — cấu hình nền tảng (RAM/UART/PLIC/PCIe) đọc từ **DTB** lúc
 /// boot, thay hằng số QEMU `virt`; hằng số chỉ còn là **dự phòng có cảnh báo** khi DTB thiếu node.
 pub mod platcfg;

@@ -135,11 +135,6 @@ pub fn mmio64_min_leaves() -> u64 {
 
 /// Số bus quét (chỉ bus 0 — `virt` không có cầu nối sau).
 pub const SCAN_BUSES: u8 = 1;
-/// **`Q-11`** — số bus quét khi tìm thiết bị **sau cầu** (bus 0 = cầu, bus 1 = thiết bị sau cầu).
-///
-/// Cửa sổ ECAM driver map là **2 MiB = bus 0..2** ([`ECAM_MAP_BYTES`]) nên quét tới bus 1 vẫn
-/// nằm trong cửa sổ đã map; `discover` chỉ đọc config của bus đã có trong ECAM.
-pub const HOTPLUG_SCAN_BUSES: u16 = 2;
 /// Số device mỗi bus.
 pub const SCAN_DEVICES: u8 = 32;
 /// Số function của **function khác** khi kiểm chồng lấn BAR (multi-function).
@@ -418,33 +413,6 @@ fn log_mmio64_consumption(report: &Result<PciReport, PciFail>) {
             );
         }
     }
-}
-
-/// **`KT-715`** — PA **đã gán** thật của `kind` (`None` ⇔ chưa có lần gán thành công nào).
-///
-/// **`Q-11`** — dùng cho nấc A: trước khi lập trình cửa sổ cầu, kiểm leaf BAR mà thiết bị **boot**
-/// đã chiếm (nếu có). Không có getter này thì chỉ đọc được **nhãn** (`bar_base` trả PA dự phòng
-/// ngay cả khi chưa gán), không phân biệt được "leaf còn trống" với "leaf đã có thiết bị".
-pub fn assigned_bar(kind: VirtioKind) -> Option<u64> {
-    match ASSIGNED_BAR[bar_leaf_index(kind) as usize].load(Ordering::Relaxed) {
-        0 => None,
-        pa => Some(pa),
-    }
-}
-
-/// **`Q-11`** — `discover` tìm thiết bị `kind` **sau cầu** (bus 0..=1): cùng chính sách gán BAR/leaf
-/// như [`init_for`] nhưng dải quét mở tới [`HOTPLUG_SCAN_BUSES`].
-///
-/// Đây là phần **nền tảng** của nấc A (không driver, không cấp động): thiết bị vừa được HMP
-/// `device_add` nằm sau cầu, bus number do chính kernel lập trình trước khi gọi hàm này. Lỗi trả
-/// [`PciFail`] có `stage` — caller in fail-closed, không PANIC.
-pub fn discover_behind_bridge(kind: VirtioKind) -> Result<PciReport, PciFail> {
-    let mut policy = policy(kind);
-    policy.scan = ScanRange::new(HOTPLUG_SCAN_BUSES, SCAN_DEVICES, SCAN_FUNCTIONS);
-    let out = discover(&mut EcamBus, &policy);
-    // Cùng một nguồn ghi nhận PA đã gán với `init_for` ⇒ `bar_base`/`assigned_bar` đọc đúng leaf.
-    record_assigned_bar(kind, &out);
-    out
 }
 
 /// Quét bus/device, tìm **virtio-blk**, gán BAR và đọc capability (giữ API cũ của KT-72).
