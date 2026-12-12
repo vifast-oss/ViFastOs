@@ -11,9 +11,9 @@ Cập nhật bằng cách thay nội dung giữa hai dòng mốc; **không** đ�
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-11 23:40 JST / 14:40 UTC (Agent 0 D2-354: BÀN GIAO — T2 #16 PASS 94/94 @ff32c562, nightly #2 PASS 10/10 @0c7d2e0c; K6 18 ĐẠT/2 MP/1 KHÔNG/1 N/A; 519/519 DONE) ===
 > **Quy ước giờ (Lead, 2026-12-01)**: mọi mốc trong `STATE.md`/`BLOCKED.md`/`JOURNAL/**` của Lead dùng **JST (UTC+9)**.
 > `QUEUE.md`/`DECISIONS.md` của Agent 0 vẫn ghi **UTC**; đối chiếu **JST = UTC + 9**. Log máy giữ **UTC**.
-HEAD          : **`f72b523a`** + commit sổ — **T2 #30 PASS 98/98** (wall **1480,8 s**); `inputs=5905ebd3` khớp `nightly --core` #2 (`@b171d356`, PASS 3/3: L1 1408 s + Miri 1782 s + mutants 3247 s, **không soak**); QUEUE **534** (533 DONE, 1 BLOCKED `KT-726`).
+HEAD          : **`71b35f6e`** + commit sổ (bàn giao `agent/JOURNAL/ban-giao-20261214.md`) — **T2 #30 PASS 98/98** (wall **1480,8 s**); `inputs=5905ebd3` khớp `nightly --core` #2 PASS 3/3 (`@b171d356`, không soak); QUEUE **534** (533 DONE, 1 BLOCKED `KT-726`).
 PUSH          : `origin/main` đồng bộ sau commit sổ cuối.
-BÀN GIAO      : `agent/JOURNAL/ban-giao-20261212.md` (bản 12/12) — sẽ thay bằng bản `ban-giao-20261214.md` trước 09:50 thứ Hai.
+BÀN GIAO      : **`agent/JOURNAL/ban-giao-20261214.md`** — đọc mục 1 (cổng), 3 (nợ), 4 (cách chạy).
 CHỈ ĐẠO MỚI  : **ưu tiên hoàn thiện QEMU** (`D2-359` mục 5, `D2-360/361`) — Q-1..Q-3b xong (argv, RTC, net);
                 còn Q-6 `PowerControl` (cần sửa `spec/`); vẫn **hạn chế soak dài**.
 KẾ HOẠCH KẾ   : **QEMU-first (D2-359 mục 5)** — `Q-3b` mạng, Q-2d nối `rtc.sh`, SMP 8 hart, Q-6 `PowerControl` (cần sửa `spec/`),
