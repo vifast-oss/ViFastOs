@@ -1418,3 +1418,14 @@ ngày 2026-12-07 (`KT-465`, `D2-320`) — **đọc-only**. Nguồn hiện hành:
      Miri **1792 s**, mutants **3196 s** (41/41), **không soak**; bằng chứng
      `agent/JOURNAL/nightly/nightly-20261212-072129-3dbc951d/`.
   5. **K6 giữ 18/3/0/1**; Q-track Q-1..Q-6 xong. Còn `G4`/`N1`/`N3` (MỘT PHẦN) và các nợ QEMU khác.
+- **D2-365** **Agent 0 — Q-7 phủ SMP trần hart (test-only) ĐẠT; T2 #33 PASS 99/99** (2026-12-12 19:25 JST):
+  1. **`KT-727`** (`12ff10a6`): `product-smp.sh` thêm mốc `-smp 8`; đo **8 hart S-mode** (`present`/`online`
+     đủ mask, `started` = 7 `hart_start`, `absent=0 timeout=0`), TLB fan-out `acks=7×shootdowns`,
+     `targets=acks`; **U-mode trần 2** là thiết kế `KT-473c` (một hart phụ `run_hart`) — không nới ngưỡng.
+     Ca chặn `u_harts<8` để kernel đạt 8 U-mode sẽ ĐỎ, buộc đo lại; `--check-log` + 8 ca đột biến.
+  2. **Flake lượt đầu (T-INFRA)**: procsrv AP chèn tiền tố vào dòng `# smp:` (lớp `KT-710`) ⇒ đọc bằng
+     chứng **không neo**, ngưỡng giữ; chấm lại log cũ xanh, lượt chạy lại `checks=56 fails=0`.
+  3. **T2 #32 ĐỎ `luật máy K6`** vì report Q-7 có số ngoài `scope=`/không nguyên văn log — đã viết lại
+     report (số nằm trong `scope=` trích đúng `agent/JOURNAL/q7/*.log`), `verify-numbers` 5/5 xanh;
+     **T2 #33 PASS 99/99** wall **1483,2 s** `@11a68ae8`, `inputs=7444f70e` (khớp nightly #3).
+  4. **K6 giữ 18/3/0/1**; Q-track Q-1..Q-7 xong. Còn `G4`/`N1`/`N3` (MỘT PHẦN) + nợ QEMU khác.
