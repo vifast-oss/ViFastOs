@@ -81,7 +81,7 @@ use vifast_net::addr::Ipv4Addr;
 use vifast_net::client::RetryBudget;
 use vifast_netsrv::ns::{NsClient, NsError, NsReply, NsTransport};
 use vifast_netsrv::{
-    reply_status, reply_value, Netsrv, Placement, SocketServer, PROTO_ICMP, PROTO_TCP,
+    pack_reply, reply_status, reply_value, Netsrv, Placement, SocketServer, PROTO_ICMP, PROTO_TCP,
 };
 use vifast_pcidrv::cap::BootCaps;
 use vifast_pcidrv::invoke::{
@@ -90,8 +90,8 @@ use vifast_pcidrv::invoke::{
 use vifast_rt::{entry, BumpAlloc};
 use vifast_user_abi::mmio::MmioRegion;
 use vifast_user_abi::{
-    info_label, info_length, nb_recv, nb_send, put, set_recv_window, set_send_caps, syscall7,
-    SYS_CALL, SYS_YIELD,
+    info, info_label, info_length, nb_recv, nb_send, note_received, put, read_received_caps,
+    set_recv_window, set_send_caps, syscall7, SYS_CALL, SYS_YIELD,
 };
 
 /// `#[global_allocator]` — `vifast-rt` (`--cfg rt_alloc`); phần `unsafe` của `GlobalAlloc` nằm ở
@@ -127,6 +127,35 @@ const SLOT_IOS: u64 = 42;
 /// `namesrv` (hằng ở **mức module** để [`register_net`] dùng được; trước đây khai trong `serve`).
 const NET_SLOT_REQ: u64 = 9;
 const NET_SLOT_REPLY: u64 = 15;
+
+// ---------------------------------------------------------------------------------------------
+// **`Q-3b`** — ô nhận `Frame` buffer của `socket.vidl send/recv` trên **cspace riêng** của
+// netsrv. Bốn ô 48..51 trống sau bố cục `0..43`; `set_recv_window` (kernel đọc từ trang IPC
+// buffer của netsrv) cài cap `Frame` của client vào **ô đầu** — nên mỗi request `send`/`recv`
+// map đúng Frame đó vào VSpace server, chép payload, rồi `Frame.Unmap` + `CNode.Delete` để trả
+// cap (ô nhận sạch cho request kế). Không nới `MAX_MAPPINGS` của ảnh (1 mapping tạm/request).
+// ---------------------------------------------------------------------------------------------
+/// Ô nhận cap `Frame` đầu tiên (window 4 ô 48..=51 — đều **trống**).
+const NET_BUF_SLOT: u64 = 48;
+/// Cửa sổ VA của server cho Frame client (ngoài ảnh/ECAM/BAR/DMA: `0x4000_0000`/`0x5000_0000`).
+const NET_BUF_VA: u64 = 0x6000_0000;
+/// Cỡ cửa sổ map (một trang — cùng cỡ `Frame` client).
+const NET_BUF_BYTES: usize = 4096;
+/// Offset payload trong **trang IPC buffer của client**: sau header (0..88) và `extra_caps`
+/// (560..), đúng hằng `shell.rs` (`BUF_OFF`).
+const NET_BUF_OFF: usize = 128;
+/// Trần payload một request (một `u64` + dư — `nc` gửi 5 byte).
+const NET_PAYLOAD_MAX: usize = 64;
+/// `Frame.Map` — method 0 của object `Frame` (`vifast_abi::FRAME_MAP`).
+const FRAME_MAP_METHOD: u32 = 0;
+/// `Frame.Unmap` — method 1 của object `Frame` (`vifast_abi::FRAME_UNMAP`).
+const FRAME_UNMAP_METHOD: u32 = 1;
+/// `CNode.Delete` — method 4 của object `CNode` (`vifast_abi::CNODE_DELETE`).
+const CNODE_DELETE_METHOD: u32 = 4;
+/// Ô cap `CNode` self trong cspace của netsrv (`proc_netsrv::SLOT_CSPACE = 20`).
+const SLOT_CSPACE_SELF: u64 = 20;
+/// Cờ `Frame.Map` cho buffer client: `R|W|U` (không `device`, không `X`).
+const NET_BUF_FLAGS: u64 = MAP_READ | MAP_WRITE | MAP_USER;
 
 /// **`KT-474c`** (`D2-327`) — ô cap `Notification` của đường ngắt `virtio-net` (rig
 /// `proc_netsrv::build` cấp; ô **43** sau ba ô nháp `Retype` `40..=42`). Chỉ ảnh
@@ -425,6 +454,93 @@ static WAIT_MR0: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::
 #[cfg(vifast_netsrv_daemon)]
 static WAIT_MR1: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
+// ---------------------------------------------------------------------------------------------
+// **`Q-3b`** — bắc `Frame` của client vào VSpace server: `Frame.Map` (method 0), chép payload qua
+// `MmioRegion` (0 `unsafe`), rồi `Frame.Unmap` + `CNode.Delete` để ô nhận sạch cho request kế.
+// ---------------------------------------------------------------------------------------------
+
+/// Map cap `Frame` ở ô `slot` (cap **vừa nhận** vào receive window) tại [`NET_BUF_VA`].
+fn map_client_frame(slot: u64) -> Option<MmioRegion> {
+    let r = syscall7(
+        SYS_CALL,
+        slot,
+        info(FRAME_MAP_METHOD, 0, false, 3),
+        u64::from(SELF_VSPACE),
+        NET_BUF_VA,
+        NET_BUF_FLAGS,
+        0,
+    );
+    if r[0] != 0 {
+        return None;
+    }
+    MmioRegion::new(NET_BUF_VA as usize, NET_BUF_BYTES).ok()
+}
+
+/// Gỡ mapping một trang vừa map cho request (`Frame.Unmap`, method 1).
+fn unmap_client_frame(slot: u64) {
+    let _ = syscall7(
+        SYS_CALL,
+        slot,
+        info(FRAME_UNMAP_METHOD, 0, false, 2),
+        u64::from(SELF_VSPACE),
+        NET_BUF_VA,
+        0,
+        0,
+    );
+}
+
+/// Trả cap `Frame` trong ô `slot` về kernel (`CNode.Delete`, method 4) — ô nhận trống lại.
+fn drop_client_cap(slot: u64) {
+    let _ = syscall7(
+        SYS_CALL,
+        SLOT_CSPACE_SELF,
+        info(CNODE_DELETE_METHOD, 0, false, 1),
+        slot,
+        0,
+        0,
+        0,
+    );
+}
+
+/// Chép `NET_PAYLOAD_MAX` byte từ payload của Frame client vào `out` (từng `u64` little-endian).
+fn stage_in(region: &MmioRegion, out: &mut [u8; NET_PAYLOAD_MAX]) -> bool {
+    let mut offset = 0usize;
+    while offset < NET_PAYLOAD_MAX {
+        let Ok(word) = region.read_u64(NET_BUF_OFF + offset) else {
+            return false;
+        };
+        out[offset..offset + 8].copy_from_slice(&word.to_le_bytes());
+        offset += 8;
+    }
+    true
+}
+
+/// Chép `n` byte `out[..n]` **vào** Frame client (reply của `recv`).
+fn stage_out(region: &MmioRegion, out: &[u8; NET_PAYLOAD_MAX], n: usize) -> bool {
+    let mut offset = 0usize;
+    while offset < n {
+        let mut word = 0u64;
+        let mut index = 0usize;
+        while index < 8 {
+            let at = offset + index;
+            let byte = if at < n { out[at] } else { 0 };
+            word |= u64::from(byte) << (index * 8);
+            index += 1;
+        }
+        if region.write_u64(NET_BUF_OFF + offset, word).is_err() {
+            return false;
+        }
+        offset += 8;
+    }
+    true
+}
+
+/// Reply `socket.vidl` theo **đúng method** của request: `label = method | REPLY_BIT`,
+/// `length = 1`, `MR0 = word` (`status | value << 8`).
+fn encode_reply(method: u32, word: u32) -> (u64, [u64; 4]) {
+    (info(method | 0x8_0000, 0, false, 1), [u64::from(word), 0, 0, 0])
+}
+
 #[no_mangle]
 pub extern "C" fn _start() -> ! {
     entry(rt_main)
@@ -437,9 +553,16 @@ fn rt_main() {
     // **`KT-436b`** — receive window **trước mọi** lời `Call`: tầng IPC cài reply cap của
     // `ns.register` vào **ô nhận** của người gọi, nên `Call` không có window hợp lệ trả
     // `InvalidArgument (5)` **trước khi** message tới namesrv (đo được: namesrv không hề nhận
-    // request, dòng evidence của nó không xuất hiện). Bốn ô **khác nhau** và đều có cap
-    // (9/15/4/10) — cùng window mà vòng phục vụ `socket.vidl` dùng ở bước (7).
-    set_recv_window([NET_SLOT_REQ as u64, NET_SLOT_REPLY, 4, 10]);
+    // request, dòng evidence của nó không xuất hiện).
+    // **`Q-3b`** — bốn ô 48..51 **trống** (thay 9/15/4/10 đều đã có cap): kernel cài cap `Frame`
+    // của client vào `window[0]` = 48. Window này cũng dùng cho reply cap của `Call(NS_EP)`
+    // (`register_net`); `drop_client_cap(48)` ngay sau đăng ký trả ô về trống.
+    set_recv_window([
+        NET_BUF_SLOT,
+        NET_BUF_SLOT + 1,
+        NET_BUF_SLOT + 2,
+        NET_BUF_SLOT + 3,
+    ]);
 
     // (1) `Frame.GetAddress(38)` ⇒ PA **thật** của ECAM (0 hằng PA trong driver).
     let ecam_pa = match inv.invoke(u64::from(PCI_ECAM), GET_ADDRESS, [0; 4]) {
@@ -528,6 +651,10 @@ fn rt_main() {
     // rig `proc_netsrv` chưa cấp `NS_EP` ô 28 — `KT-436b`); khi cap được cấp, cùng lời gọi này
     // chuyển `ok=1 cap=ok` mà không sửa gì.
     register_net();
+    // Reply cap của `Call(NS_EP)` được cài vào `window[0]` (ô 48) — trả ô về **trống** để
+    // request `socket.vidl` đầu tiên cài được cap `Frame` (không thì `plan_cap_transfer` bỏ cap
+    // **mềm** và `send`/`recv` trả `InvalidCapability`). `Call` đã nhận reply xong ⇒ cap hết hạn.
+    drop_client_cap(NET_BUF_SLOT);
 
     // (4) Ngăn xếp + server `socket.vidl`: DHCP thật của slirp.
     let mut server = SocketServer::new(nic);
@@ -691,8 +818,73 @@ fn rt_main() {
     // đó trả cap `Endpoint` còn người phục vụ (không phải cap chết).
     #[cfg(vifast_netsrv_daemon)]
     {
+        // **`Q-3b`** — vòng phục vụ **thật** thay cho `loop { yield }`: mỗi request `socket.vidl`
+        // của client U-mode (`shell nc`) đi qua **cùng** `SocketServer::handle`. `send`/`recv`
+        // mang cap `Frame` của client (window ô 48) ⇒ map tại `NET_BUF_VA`, chép payload, rồi
+        // `Frame.Unmap` + `CNode.Delete` (ô nhận sạch cho request kế). Không `unregister`/`Exit`:
+        // tên `net` trong `namesrv` phải còn người phục vụ tới halt (KT-449).
+        set_recv_window([
+            NET_BUF_SLOT,
+            NET_BUF_SLOT + 1,
+            NET_BUF_SLOT + 2,
+            NET_BUF_SLOT + 3,
+        ]);
+        drop_client_cap(NET_BUF_SLOT);
         net_line!("daemon=1 keepalive=1 unregister=0 (product-general)");
+        let mut served = 0u64;
+        let mut unmapped = 0u64;
+        let mut cap_bad = 0u64;
         loop {
+            if let Ok((raw, mr)) = recv_msg(NET_SLOT_REQ) {
+                note_received(raw);
+                let caps = read_received_caps();
+                let label = info_label(raw);
+                let length = info_length(raw);
+                let mut stage = [0u8; NET_PAYLOAD_MAX];
+                let mut slot = 0u64;
+                let mut region = None;
+                if caps.count > 0 {
+                    slot = caps.slots[0];
+                    region = map_client_frame(slot);
+                }
+                let reply = match region {
+                    Some(ref mapped) => {
+                        if !stage_in(mapped, &mut stage) {
+                            cap_bad += 1;
+                        }
+                        let reply = server.handle(0, label, length, &mr, Some(&mut stage[..]));
+                        if label == socket::METHOD_RECV {
+                            let status = reply_status(reply);
+                            let count = reply_value(reply) as usize;
+                            if status == 0 && count > 0 && count <= NET_PAYLOAD_MAX {
+                                let _ = stage_out(mapped, &stage, count);
+                            }
+                        }
+                        unmapped += 1;
+                        reply
+                    }
+                    None if caps.count > 0 => {
+                        cap_bad += 1;
+                        pack_reply(vifast_netsrv::socket::status::INVALID_CAPABILITY, 0)
+                    }
+                    None => server.handle(0, label, length, &mr, None),
+                };
+                if region.is_some() {
+                    unmap_client_frame(slot);
+                    drop_client_cap(slot);
+                }
+                let (reply_info, reply_mr) = encode_reply(label, reply);
+                if send_msg(NET_SLOT_REPLY, reply_info, reply_mr) == 0 {
+                    served += 1;
+                    if served == 1 {
+                        net_line!(
+                            "serve client=shell served=1 unmapped={} cap_bad={}",
+                            unmapped,
+                            cap_bad
+                        );
+                    }
+                }
+            }
             yield_cpu();
         }
     }

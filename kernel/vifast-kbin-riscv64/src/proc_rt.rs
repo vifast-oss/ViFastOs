@@ -1055,6 +1055,8 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 // **`KT-471`** — shell bị **cắt lượt** (cạn budget): bình thường, vòng sau chạy
                 // tiếp; đây là nhánh chứng minh tiến trình `loop {}` không treo được OS.
                 Some(Stop::Preempt) => {}
+                // **`Q-3b`** — shell chờ reply IPC trước `exec` đầu là hợp lệ (client `nc`); watchdog vẫn canh.
+                Some(Stop::Blocked(_)) if idx == T_SHELL => {}
                 // **`KT-677` (P1-2)** — với shell, `Blocked` (mọi khoá chờ) và `None` (chưa chạy
                 // được lượt này) đều là nghỉ hợp lệ; ngoài shell cả hai rơi vào `fail` có tên.
                 Some(Stop::Blocked(_)) | None
