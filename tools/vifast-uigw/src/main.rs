@@ -165,9 +165,17 @@ fn main() -> ExitCode {
                 return ExitCode::from(1);
             }
             if let Some(c) = run_cmd.clone() {
-                if let Err(e) = cli.request_write() {
-                    eprintln!("xin lease lỗi: {e}");
-                    return ExitCode::from(1);
+                match cli.request_write() {
+                    Ok(Event::Ack { .. }) => {}
+                    Ok(Event::Rejected { reason, .. }) => {
+                        eprintln!("# cmd: lease bị từ chối ({reason:?}) — client khác đang giữ");
+                        return ExitCode::from(3);
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        eprintln!("# cmd: xin lease lỗi: {e}");
+                        return ExitCode::from(1);
+                    }
                 }
                 match cli.run_terminal_cmd(&c) {
                     Ok(ev) => println!("kết quả: {ev:?}"),
@@ -175,6 +183,15 @@ fn main() -> ExitCode {
                         eprintln!("gửi lệnh lỗi: {e}");
                         return ExitCode::from(1);
                     }
+                }
+                // **Luôn trả lease**: nếu không, tiến trình kế tiếp (vd. tab B) bị TTL 150 s chặn —
+                // đây là lỗi thật gặp khi chạy `--fs --two-tabs` (tab A giữ lease của `rm`).
+                match cli.call(
+                    None,
+                    Action::Session(vifast_ui_proto::SessionOp::ReleaseWrite),
+                ) {
+                    Ok(_) => {}
+                    Err(e) => eprintln!("# cmd: trả lease lỗi (bỏ qua): {e}"),
                 }
             }
             if try_write {

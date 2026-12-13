@@ -553,3 +553,99 @@ fn deterministic_multi_client_simulation_invariants() {
     assert!(checked > 0 || !truth.is_empty());
     assert!(!g.policy().audit_log().is_empty());
 }
+
+#[test]
+fn hai_client_local_cung_action_id_deu_chay() {
+    let mut g = gw();
+    let terminal = g
+        .tree()
+        .snapshot()
+        .into_iter()
+        .find(|n| n.role == Role::Terminal)
+        .expect("demo có Terminal");
+
+    let (c1, _) = g.connect(Actor::Local);
+    let (c2, _) = g.connect(Actor::Local);
+    for (client, id) in [(c1, 1), (c2, 1)] {
+        g.handle_envelope(
+            client,
+            env(
+                id,
+                None,
+                Action::Session(SessionOp::Attach { last_seq: None }),
+            ),
+        );
+    }
+
+    // Client 1: lease + chạy lệnh (action_id 2, 3).
+    g.handle_envelope(c1, env(2, None, Action::Session(SessionOp::RequestWrite)));
+    g.handle_envelope(
+        c1,
+        env(
+            3,
+            None,
+            Action::Invoke {
+                node: terminal.id,
+                name: String::from("run"),
+                arg: Value::Text(String::from("echo a")),
+            },
+        ),
+    );
+    g.handle_envelope(c1, env(4, None, Action::Session(SessionOp::ReleaseWrite)));
+
+    // Client 2: **cùng** action_id 2, 3 — trước đây bị coi là "gửi lại" của client 1 ⇒ Ack mà không chạy.
+    g.handle_envelope(c2, env(2, None, Action::Session(SessionOp::RequestWrite)));
+    g.handle_envelope(
+        c2,
+        env(
+            3,
+            None,
+            Action::Invoke {
+                node: terminal.id,
+                name: String::from("run"),
+                arg: Value::Text(String::from("echo b")),
+            },
+        ),
+    );
+    let text = g
+        .tree()
+        .snapshot()
+        .into_iter()
+        .find(|n| n.id == terminal.id)
+        .map(|n| match n.value {
+            Value::Text(t) => t,
+            _ => String::new(),
+        })
+        .unwrap_or_default();
+    assert!(text.contains("echo a"), "client 1 phải chạy: {text}");
+    assert!(
+        text.contains("echo b"),
+        "client 2 cùng action_id **vẫn** phải chạy (khoá khử trùng lặp theo client): {text}"
+    );
+
+    // Cùng client gửi lại đúng action 3 ⇒ phải là replay (không chạy lần hai).
+    let before = text.matches("echo b").count();
+    g.handle_envelope(
+        c2,
+        env(
+            3,
+            None,
+            Action::Invoke {
+                node: terminal.id,
+                name: String::from("run"),
+                arg: Value::Text(String::from("echo b")),
+            },
+        ),
+    );
+    let after = g
+        .tree()
+        .snapshot()
+        .into_iter()
+        .find(|n| n.id == terminal.id)
+        .map(|n| match n.value {
+            Value::Text(t) => t.matches("echo b").count(),
+            _ => 0,
+        })
+        .unwrap_or_default();
+    assert_eq!(before, after, "gửi lại cùng client phải là replay");
+}

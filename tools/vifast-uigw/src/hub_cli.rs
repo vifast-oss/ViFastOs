@@ -7,6 +7,7 @@
 //! vào gateway của [`HostedServer`] qua `ingest_events`. `--ps-cmd` giữ đường lui: bơm `ps\n`, đọc
 //! bảng console, dựng `Snapshot` từ dữ liệu **thật** rồi nạp cùng đường.
 
+use std::collections::VecDeque;
 use std::io::{self, Write};
 use std::process::ExitCode;
 use std::sync::{mpsc, Arc};
@@ -227,13 +228,28 @@ fn pump(
     // trong lúc guest đang bận làm **dòng bị cắt** (`# shell: ls n=#`) ⇒ parser đọc rác và cửa sổ
     // `Files (guest)` nhấp nháy giữa rỗng/có (đo được ở lần chạy `--fs --render`).
     let mut prompt_ready = false;
+    // **Ưu tiên lệnh người dùng**: sau khi bơm một lệnh từ browser xuống console, tạm dừng `ps`/`ls`
+    // tự động ~1,2 s. Không có nó, guest đang bận in bảng poll có thể **mất** dòng lệnh vừa gõ
+    // (đo được: `--cmd 'echo live-a'` được Ack nhưng console không có dòng nào).
+    let mut hold_polls_until: Option<Instant> = None;
+    // Lệnh browser **xếp hàng** tới khi shell in lại `shell>` rồi mới bơm: ghi giữa lúc guest đang in
+    // bảng poll thì UART của guest có thể nuốt mất dòng (quan sát: `--cmd 'echo live-a'` được Ack nhưng
+    // console **không** có `# shell: echo live-a`).
+    let mut queued_cmds: VecDeque<String> = VecDeque::new();
     let mut buf = [0u8; 4096];
     let mut scanner = HexFrameScanner::new();
 
     loop {
         // Nhịp `--ps-every-ms`: hỏi lại bảng tiến trình để browser thấy danh sách cập nhật.
+        // **Khởi động**: nếu chưa nhận byte nào (kết nối console sau khi guest đã boot ⇒ mất lời nhắc
+        // `shell>`), vẫn gửi poll để tự phục hồi; nếu không, game prompt-gate sẽ chết cứng cả phiên.
+        let bootstrap = last_rx.elapsed() >= Duration::from_secs(3);
         if let (Some(poll), Some(cmd)) = (poll, ps_cmd.as_deref()) {
-            if prompt_ready && Instant::now() >= next_poll {
+            if queued_cmds.is_empty()
+                && (prompt_ready || bootstrap)
+                && hold_polls_until.is_none_or(|t| Instant::now() >= t)
+                && Instant::now() >= next_poll
+            {
                 let _ = chan.write_all(cmd.as_bytes());
                 prompt_ready = false;
                 next_poll = Instant::now() + poll;
@@ -241,20 +257,32 @@ fn pump(
         }
         // Nhịp `--ls-every-ms`: hỏi lại bảng tệp để cửa sổ `Files (guest)` cập nhật.
         if let (Some(poll), Some(cmd)) = (ls_poll, ls_cmd.as_deref()) {
-            if prompt_ready && Instant::now() >= next_ls {
+            if queued_cmds.is_empty()
+                && (prompt_ready || bootstrap)
+                && hold_polls_until.is_none_or(|t| Instant::now() >= t)
+                && Instant::now() >= next_ls
+            {
                 let _ = chan.write_all(cmd.as_bytes());
                 prompt_ready = false;
                 next_ls = Instant::now() + poll;
             }
         }
-        // Lệnh browser gõ (đã qua policy/lease của gateway) → bơm xuống console guest.
+        // Lệnh browser gõ (đã qua policy/lease của gateway) → **xếp hàng**, chờ prompt rồi mới ghi.
         for cmd in rx.try_iter() {
             let mut line = cmd;
             if !line.ends_with('\n') {
                 line.push('\n');
             }
-            if chan.write_all(line.as_bytes()).is_err() {
-                break;
+            queued_cmds.push_back(line);
+        }
+        // **Trước** poll: nếu để poll tiêu mất `prompt_ready`, lệnh browser chờ đói vĩnh viễn.
+        if prompt_ready {
+            if let Some(line) = queued_cmds.pop_front() {
+                if chan.write_all(line.as_bytes()).is_err() {
+                    break;
+                }
+                prompt_ready = false;
+                hold_polls_until = Some(Instant::now() + Duration::from_millis(1200));
             }
         }
         match chan.read(&mut buf) {

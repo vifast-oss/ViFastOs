@@ -35,6 +35,8 @@
      và audit ghi `rejected`.
    - **G3 sống**: `--g3` ⇒ tab mất mạng nối lại bằng `last_seq` nhận **delta** (`nodes=5 snapshot=0
      text_ok=1`), không nhận Snapshot.
+   - **Toàn bộ bằng chứng một lần boot**: `./bin/vifast ui live --all --seconds 10` (transcript mẫu
+     `agent/JOURNAL/g1-live-all.log`) — fs, hai tab, resume delta, phá huỷ, scope, overflow, hạn mức, render.
    - **G3 Snapshot**: `--g3b` ⇒ tab vắng 300 sự kiện (log 256) ⇒ nối lại nhận **Snapshot**
      (`snapshot_seen=1 overflow=300 text_ok=1`), không phải delta.
    - **G4 scope**: `--g4c` ⇒ `remote lease=rejected:Forbidden outcome=no-lease`, `local lease=ok outcome=ok`

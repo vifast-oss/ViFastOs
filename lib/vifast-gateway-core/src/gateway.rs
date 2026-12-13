@@ -17,7 +17,12 @@ use crate::store::{Mutation, TreeStore};
 
 /// Số sự kiện gần nhất giữ trong vòng đệm để phục vụ reconnect bằng delta `[TK]`.
 pub const MAX_EVENT_LOG: usize = 256;
-/// Số `action_id` gần nhất lưu mỗi actor để khử trùng lặp `[TK]`.
+/// Số `action_id` gần nhất lưu theo **(actor, client)** để khử trùng lặp `[TK]`.
+///
+/// Khoá **phải** gồm `ClientId`: `action_id` là bộ đếm **cục bộ của từng kết nối**, nên hai tiến trình
+/// `local` khác nhau đều bắt đầu từ 1..n. Nếu chỉ khoá theo actor, lệnh thứ ba của client thứ hai bị
+/// coi là "gửi lại" của client thứ nhất ⇒ **Ack mà không chạy** (lỗi thật: `--cmd 'echo live-a'` sau
+/// `--cmd 'rm …'` không hề tới guest).
 pub const MAX_DEDUPE_PER_ACTOR: usize = 128;
 
 /// Hợp đồng giữa Gateway và dịch vụ ứng dụng phía sau (giả trên host hoặc IPC `.vidl` trên OS).
@@ -63,7 +68,7 @@ pub struct Gateway<B: AppBackend> {
     lease: Option<(ClientId, Actor)>,
     lease_ttl: u64,
     now_tick: u64,
-    dedupe: BTreeMap<Actor, VecDeque<(ActionId, Event)>>,
+    dedupe: BTreeMap<(Actor, ClientId), VecDeque<(ActionId, Event)>>,
     next_ticket: u64,
     pending_confirm: BTreeMap<u64, PendingConfirm>,
 }
@@ -268,7 +273,7 @@ impl<B: AppBackend> Gateway<B> {
         }
 
         // 3. Khử trùng `action_id` theo actor (idempotent)
-        if let Some(cached) = self.find_dedupe(actor, env.action_id) {
+        if let Some(cached) = self.find_dedupe(client, actor, env.action_id) {
             out.push(Delivery {
                 client,
                 event: cached,
@@ -295,7 +300,7 @@ impl<B: AppBackend> Gateway<B> {
                 action_id: env.action_id,
                 seq: self.seq,
             };
-            self.remember_dedupe(actor, env.action_id, ack.clone());
+            self.remember_dedupe(client, actor, env.action_id, ack.clone());
             out.push(Delivery { client, event: ack });
             return out;
         }
@@ -421,7 +426,7 @@ impl<B: AppBackend> Gateway<B> {
                     action_id: env.action_id,
                     reason: RejectReason::NeedsConfirmation { ticket },
                 };
-                self.remember_dedupe(actor, env.action_id, rej.clone());
+                self.remember_dedupe(client, actor, env.action_id, rej.clone());
                 out.push(Delivery { client, event: rej });
                 // Gửi yêu cầu xác nhận tới mọi client `Local` đang gắn
                 for (&cid, st) in &self.clients {
@@ -719,7 +724,7 @@ impl<B: AppBackend> Gateway<B> {
                     action_id: env.action_id,
                     seq: self.seq,
                 };
-                self.remember_dedupe(actor, env.action_id, ack.clone());
+                self.remember_dedupe(client, actor, env.action_id, ack.clone());
                 out.push(Delivery { client, event: ack });
             }
             Err(msg) => {
@@ -738,7 +743,7 @@ impl<B: AppBackend> Gateway<B> {
                     action_id: env.action_id,
                     reason: RejectReason::App(msg),
                 };
-                self.remember_dedupe(actor, env.action_id, rej.clone());
+                self.remember_dedupe(client, actor, env.action_id, rej.clone());
                 out.push(Delivery { client, event: rej });
             }
         }
@@ -767,7 +772,7 @@ impl<B: AppBackend> Gateway<B> {
             outcome: AuditOutcome::Rejected(code),
         });
         let ev = Event::Rejected { action_id, reason };
-        self.remember_dedupe(actor, action_id, ev.clone());
+        self.remember_dedupe(client, actor, action_id, ev.clone());
         out.push(Delivery { client, event: ev });
     }
 
@@ -788,16 +793,16 @@ impl<B: AppBackend> Gateway<B> {
         }
     }
 
-    fn find_dedupe(&self, actor: Actor, action_id: ActionId) -> Option<Event> {
+    fn find_dedupe(&self, client: ClientId, actor: Actor, action_id: ActionId) -> Option<Event> {
         self.dedupe
-            .get(&actor)?
+            .get(&(actor, client))?
             .iter()
             .find(|(id, _)| *id == action_id)
             .map(|(_, ev)| ev.clone())
     }
 
-    fn remember_dedupe(&mut self, actor: Actor, action_id: ActionId, ev: Event) {
-        let q = self.dedupe.entry(actor).or_default();
+    fn remember_dedupe(&mut self, client: ClientId, actor: Actor, action_id: ActionId, ev: Event) {
+        let q = self.dedupe.entry((actor, client)).or_default();
         if let Some((_, slot)) = q.iter_mut().find(|(id, _)| *id == action_id) {
             *slot = ev;
             return;

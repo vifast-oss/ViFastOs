@@ -18,6 +18,7 @@
 #   bash tools/uigw-live.sh --render /tmp/ui.svg      # G5: renderer native (SVG) từ **cây thật**
 #   bash tools/uigw-live.sh --g3b                     # tab vắng đủ lâu (log trượt cửa sổ) ⇒ nối lại nhận Snapshot
 #   bash tools/uigw-live.sh --g4c                     # scope: remote bị chặn ghi, local ghi được
+#   bash tools/uigw-live.sh --all --seconds 10        # TOÀN BỘ bằng chứng trong một lần boot (bàn giao)
 #   bash tools/uigw-live.sh --seconds 12 --keep-log /tmp/uigw-live.log
 #
 # Yêu cầu: `qemu-system-riscv64`, OpenSBI fw_dynamic, `target/debug/vifast-uigw` (hoặc `--bin`).
@@ -30,6 +31,7 @@ PORT="${PORT:-47811}"
 SECONDS_RUN=8
 BUILD=0
 TWO_TABS=0
+ALL=0
 FS=0
 G4=0
 G3=0
@@ -43,6 +45,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --build) BUILD=1; shift ;;
         --two-tabs) TWO_TABS=1; shift ;;
+        --all) ALL=1; shift ;;
         --fs) FS=1; shift ;;
         --g4) G4=1; shift ;;
         --g3) G3=1; shift ;;
@@ -65,6 +68,19 @@ while [ $# -gt 0 ]; do
             ;;
     esac
 done
+
+# `--all`: một lần boot chạy **toàn bộ** bằng chứng (dùng cho bàn giao).
+if [ "$ALL" = 1 ]; then
+    FS=1
+    TWO_TABS=1
+    G3=1
+    G3B=1
+    G4=1
+    G4B=1
+    G4C=1
+    [ -n "$RENDER_OUT" ] || RENDER_OUT="/tmp/uigw-all.png"
+    [ "$SECONDS_RUN" = 8 ] && SECONDS_RUN=10
+fi
 
 # `cargo` có thể không nằm trong PATH khi script chạy từ cron/agent khác.
 if ! command -v cargo >/dev/null 2>&1; then
@@ -228,8 +244,15 @@ echo "--- G3: hai tab trên guest thật ---"
 if [ "$TWO_TABS" = 1 ]; then
     # Tab A (local, có quyền ghi) gõ một lệnh; tab B (remote, chỉ đọc) phải thấy **cùng** nội dung.
     "$BIN" agent --addr "$ADDR" --role local --cmd 'echo live-a' >"$TMP/tabA-cmd.out" 2>&1 || true
-    sleep 2
-    "$BIN" agent --addr "$ADDR" --role local --tree >"$TMP/tabA.tree" 2>&1 || true
+    sed -n '1,3p' "$TMP/tabA-cmd.out" | sed 's/^/# tabA-cmd: /'
+    # Chờ có bằng chứng `echo live-a` (guest đang bận poll ⇒ có thể trễ vài giây, không phải mất lệnh).
+    n=0
+    while [ "$n" -lt 20 ]; do
+        "$BIN" agent --addr "$ADDR" --role local --tree >"$TMP/tabA.tree" 2>&1 || true
+        grep -q 'live-a' "$TMP/tabA.tree" 2>/dev/null && break
+        sleep 0.5
+        n=$((n + 1))
+    done
     "$BIN" agent --addr "$ADDR" --role remote --id 2 --tree >"$TMP/tabB.tree" 2>&1 || true
     a_has=0
     b_has=0
@@ -252,26 +275,6 @@ if [ "$TWO_TABS" = 1 ]; then
     esac
 fi
 
-if [ "$G4" = 1 ]; then
-    echo "--- G4: agent gửi dồn, scope hạn mức phải chặn ---"
-    "$BIN" agent --addr "$ADDR" --role 'agent&id=7' --spam 35 2>&1 | tee "$TMP/spam.out" | grep -E '^# spam:' || true
-    SPAM="$(grep -o 'rejected=[0-9]*' "$TMP/spam.out" | head -1 || true)"
-    REJ="${SPAM#rejected=}"
-    if [ "${REJ:-0}" -gt 0 ]; then
-        echo "# live: scope chặn $REJ hành động vượt hạn mức"
-    else
-        echo "uigw-live: agent không bị chặn (hạn mức chưa hoạt động?)" >&2
-        exit 1
-    fi
-    AUDIT4="$(curl -s "http://$ADDR/audit" 2>/dev/null || true)"
-    if echo "$AUDIT4" | grep -q '"outcome":"rejected:'; then
-        echo "# live: audit ghi rejected=1"
-    else
-        echo "uigw-live: audit thiếu bản ghi rejected" >&2
-        exit 1
-    fi
-fi
-
 if [ "$G3" = 1 ]; then
     echo "--- G3: mất mạng rồi nối lại bằng last_seq (chỉ delta) ---"
     "$BIN" agent --addr "$ADDR" --role local --resume-test --cmd 'echo gap-live' 2>&1 | tee "$TMP/resume.out" | grep -E '^# resume:' || true
@@ -286,7 +289,7 @@ fi
 
 if [ "$G4B" = 1 ]; then
     echo "--- G4: hành động phá huỷ cần Local xác nhận ---"
-    "$BIN" agent --addr "$ADDR" --role 'agent&id=7' --delete 'README.txt' 2>&1 |
+    "$BIN" agent --addr "$ADDR" --role 'agent&id=8' --delete 'README.txt' 2>&1 |
         tee "$TMP/del.out" | grep -E '^# delete:' || true
     TICKET="$(sed -n 's/^# delete: ticket=\([0-9]*\).*/\1/p' "$TMP/del.out" | head -1)"
     if [ -z "$TICKET" ]; then
@@ -346,13 +349,42 @@ if [ "$G3B" = 1 ]; then
     fi
 fi
 
+if [ "$G4" = 1 ]; then
+    echo "--- G4: agent gửi dồn, scope hạn mức phải chặn ---"
+    "$BIN" agent --addr "$ADDR" --role 'agent&id=7' --spam 35 2>&1 | tee "$TMP/spam.out" | grep -E '^# spam:' || true
+    SPAM="$(grep -o 'rejected=[0-9]*' "$TMP/spam.out" | head -1 || true)"
+    REJ="${SPAM#rejected=}"
+    if [ "${REJ:-0}" -gt 0 ]; then
+        echo "# live: scope chặn $REJ hành động vượt hạn mức"
+    else
+        echo "uigw-live: agent không bị chặn (hạn mức chưa hoạt động?)" >&2
+        exit 1
+    fi
+    AUDIT4="$(curl -s "http://$ADDR/audit" 2>/dev/null || true)"
+    if echo "$AUDIT4" | grep -q '"outcome":"rejected:'; then
+        echo "# live: audit ghi rejected=1"
+    else
+        echo "uigw-live: audit thiếu bản ghi rejected" >&2
+        exit 1
+    fi
+fi
+
 if [ -n "$RENDER_OUT" ]; then
     echo "--- G5: renderer native (SVG) từ cây thật ---"
     "$BIN" render --addr "$ADDR" --role local --out "$RENDER_OUT" --title 'ViFastOs live' || {
         echo "uigw-live: render lỗi" >&2
         exit 1
     }
-    if [ -s "$RENDER_OUT" ] && grep -q '<svg' "$RENDER_OUT"; then
+    ok=0
+    case "$RENDER_OUT" in
+        *.png)
+            [ -s "$RENDER_OUT" ] && head -c 8 "$RENDER_OUT" | od -An -tx1 | tr -d ' \n' | grep -qi '^89504e470d0a1a0a$' && ok=1
+            ;;
+        *)
+            [ -s "$RENDER_OUT" ] && grep -q '<svg' "$RENDER_OUT" && ok=1
+            ;;
+    esac
+    if [ "$ok" = 1 ]; then
         echo "# live: render ok $(wc -c <"$RENDER_OUT" | tr -d ' ') B ⇒ $RENDER_OUT"
     else
         echo "uigw-live: tệp SVG rỗng/không hợp lệ" >&2

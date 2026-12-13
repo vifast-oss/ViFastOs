@@ -324,6 +324,26 @@ ngay sau khi xong ⇒ chạy liên tiếp `--g4b` rồi `--g4c` không bị TTL 
 
 Test in-process: `remote_cannot_obtain_write_lease_but_local_can_write`.
 
+## 3q. Một lần boot, nhiều bằng chứng: `--all` + hai lỗi thật đã sửa (`KT-739z`)
+
+`bash tools/uigw-live.sh --all --seconds 10` chạy trọn: `Files (guest)` + `rm`, hai tab, resume delta, phá huỷ
+hai pha, scope remote/local, overflow⇒Snapshot, hạn mức agent, renderer — transcript mẫu ở
+`agent/JOURNAL/g1-live-all.log`.
+
+Hai lỗi thật phát hiện khi ghép chuỗi (đều đã có test):
+
+1. **Khử trùng lặp theo `actor` làm mất lệnh**: `action_id` là bộ đếm **của từng kết nối**, nhưng
+   gateway lưu cache theo `Actor` — hai tiến trình `local` đều gửi `action_id=3` ⇒ lệnh của tiến trình
+   thứ hai bị coi là "gửi lại" và trả `Ack` **mà không chạy**. Triệu chứng: `--cmd 'echo live-a'` sau
+   `--cmd 'rm …'` không hề tới guest. Sửa: khoá cache `(Actor, ClientId)` — `gateway.rs`; test
+   `hai_client_local_cung_action_id_deu_chay`.
+2. **Prompt-gate chết cứng khi lỡ lời nhắc**: kết nối console sau khi guest đã in `shell>` thì hub không
+   bao giờ thấy prompt nên không gửi gì (console 0 byte). Sửa: nếu chưa nhận byte nào trong 3 s thì vẫn
+   gửi một poll "bootstrap"; lệnh browser **xếp hàng** tới khi thấy prompt, và poll nhường chỗ khi hàng
+   đợi không rỗng.
+
+Thứ tự `--all` cũng được xếp lại (spam hạn mức xuống cuối) để các probe không giẫm chân nhau.
+
 ## 4. Cách chạy trên QEMU (G1-b, khi có `DM-02`)
 
 ```bash
