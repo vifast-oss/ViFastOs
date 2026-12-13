@@ -65,10 +65,10 @@
    - `lib/vifast-gateway-core` (`no_std + alloc`, `forbid(unsafe_code)`, 0 dep): State Store, Event Log có `seq`, snapshot/delta reconnect, Writer Lease + timeout, idempotency `action_id`, optimistic `expected_version`, Policy + Confirmation + Audit, sim đa client tất định.
    - `tools/vifast-uigw` (thuần `std`, `forbid(unsafe_code)`, 0 dep): server HTTP + WebSocket RFC 6455, app terminal + file manager mẫu, Web UI DOM thuần, Agent CLI.
 
-## Bước kế tiếp (pha G1 → G2)
+## Bước kế tiếp (sau bàn giao 10:00)
 
-- **G2-hosted (kế tiếp)**: cửa sổ **Files** từ `ls` của guest (parse dòng entry trên console, giữ nguyên
-  `Terminal`/`Processes`); `termsrv`/`uigw` chạy trong ảnh chỉ mở khi cần stream/resize (`DM-02`/`DM-04`).
+- **Renderer trong guest**: dùng lại đúng cây Semantic UI trên `gpusrv`/`inputsrv` (host đã có 2 encoder
+  SVG/PNG); `termsrv`/`uigw` chạy trong ảnh chỉ mở khi cần stream/resize (`DM-02`/`DM-04`).
 - **`DM-08`** (định danh 2 hash) chờ duyệt; **`DM-10`** đã đóng bằng `KT-744` (`gate --only` lặp, nhãn
   `PARTIAL`); **`DM-09`** (gốc kernel `tlb timeouts`) vẫn mở. Nightly hiện hành để tái dùng là #10
   (`@5bfcf928`, `inputs=7251d0e509fc14cf`) — kiểm bằng `./bin/vifast scope` trước khi chạy lại.

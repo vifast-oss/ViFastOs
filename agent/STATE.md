@@ -14,7 +14,7 @@ KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai ch
                 **G5 một phần** (SVG + PNG raster bằng font `gpu_console`).
 ĐIỂM VÀO      : `./bin/vifast ui` (demo) · `./bin/vifast ui live --fs --render /tmp/ui.svg` (QEMU thật) ·
                 `agent/reports/BRIEFING-Agent0-G1G5.md` (một trang bàn giao) · `agent/NOW.md` ·
-                `agent/JOURNAL/g1a-bridge.md` (§3a–§3p) · `agent/JOURNAL/t2-50-binary-console-bai-hoc.md` (bài học `0x00` làm `grep` coi log là binary)
+                `agent/JOURNAL/g1a-bridge.md` (§3a–§3r) · `agent/JOURNAL/t2-50-binary-console-bai-hoc.md` (bài học `0x00` làm `grep` coi log là binary)
 CỔNG GẦN NHẤT : **T2 #70 PASS 103/103 `@24a0a908`** — `# step-time-total 1050667 ms` (pha1=303696 pha2=745395); gồm `gate --only` (`KT-744`) + `GET /health` (`KT-747`). T2 #67 FAIL 102/103 chỉ vì `product-smp` smp4 thiếu dòng `u_harts=` = `T-INFRA`/`DM-09`.
                 **nightly #10 PASS 3/3 `@5bfcf928`** — `# build: algo=kt134-v6 inputs=7251d0e509fc14cf dirty=0` (L1 1346 s,
                 Miri 1777 s, mutants 3153 s, không soak); tái dùng hợp lệ theo `scope --since 5bfcf928`
@@ -26,6 +26,6 @@ KIẾN TRÚC     : 5 tầng + Lõi Kép (`StaticStore` + `UntypedStore`), 0 driv
 K6            : 18 ĐẠT / 3 MỘT PHẦN (`G4`, `N1`, `N3`) / 0 KHÔNG / 1 N/A — bảng `agent/JOURNAL/K6-EVIDENCE-CURRENT.md`.
 TASK          : `KT-739…KT-739x` DONE (G1→G5 mức host); `KT-740..744` quy trình (`KT-744`: `gate --only` lặp một bước); `KT-732` BLOCKED; `DM-08/09/11` mở.
 ĐANG CHẠY    : 83 test UI PASS; sống trên QEMU thật: ps hex, `Files (guest)` open/rm, 2 tab, delta + Snapshot, rate limit,
-                phá huỷ hai pha, scope remote/local. Kế tiếp: rà K6-evidence trước bàn giao 09:50 thứ 2.
+                phá huỷ hai pha, scope remote/local. Kế tiếp sau 10:00: mở `DM-08`/`DM-11` hoặc renderer trong guest (`gpusrv`) khi Agent 0 duyệt.
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===
 ```
