@@ -42,7 +42,8 @@
    - **G5 lát đầu**: `vifast-uigw render --out ui.svg` + `tools/uigw-live.sh --render /tmp/g5-ui.svg`
      — cùng cây Semantic UI nhưng vẽ SVG (3 cột Terminal/Files/Processes), không cần browser.
    - **G5 raster**: `... --render /tmp/g5-ui.png` vẽ **PNG** bằng đúng font 8×8 của `gpu_console`
-     (tự đóng gói PNG, không crate ảnh; 8/8 test render).
+     (tự đóng gói PNG, không crate ảnh; 10/10 test render); `--from-log <log>` phát lại log KHÔNG cần
+     QEMU, `--scale 2` cho ảnh 1920×1280.
    - Bài học T2 #50 (byte `0x00` làm `grep` coi log là binary): `agent/JOURNAL/t2-50-binary-console-bai-hoc.md`.
 
 2. **Dọn tài liệu 4 tầng ngữ cảnh (`KT-733..KT-735`)**:
