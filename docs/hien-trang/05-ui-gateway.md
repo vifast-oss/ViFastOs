@@ -32,7 +32,7 @@ bash tools/uigw-demo.sh                    # demo trọn vòng không cần QEMU
 bash tools/uigw-demo.sh <bin> --from-log /tmp/qemu-console.log   # phát lại log QEMU thật
 bash tools/uigw-live.sh --build            # QEMU thật → hub → `agent --tree`
 bash tools/uigw-live.sh --fs               # thêm ảnh product-fs: cửa sổ Files (guest) + rm thật
-bash tools/uigw-live.sh --two-tabs --g3 --g4 --g4b   # G3 đa client/resume + G4 scope/duyệt
+bash tools/uigw-live.sh --all --seconds 10     # TOÀN BỘ bằng chứng trong một lần boot (bàn giao)
 ```
 
 ## 4. Kênh phản hồi về kernel (Demand Ticket)

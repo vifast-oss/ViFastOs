@@ -766,3 +766,36 @@ fn remote_cannot_obtain_write_lease_but_local_can_write() {
         "local xoá notes.txt xong thì cây không còn nó"
     );
 }
+
+#[test]
+fn nhieu_client_ket_noi_roi_ngat_khong_de_rac_cache() {
+    let srv = HostedServer::start("127.0.0.1:0", 100).expect("server");
+    let addr = srv.addr().to_string();
+    for i in 0..40 {
+        let mut cli = GatewayClient::connect(&addr, "local", 0).expect("connect");
+        cli.attach(None).expect("attach");
+        let _ = i;
+        drop(cli);
+    }
+    // Cho server kịp xử lý đóng socket của các client vừa rồi.
+    let mut ok = false;
+    for _ in 0..40 {
+        if srv.dedupe_len() == 0 {
+            ok = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        ok,
+        "sau khi mọi client ngắt, cache khử trùng lặp phải rỗng (đo được: {})",
+        srv.dedupe_len()
+    );
+    // Vẫn phục vụ client mới bình thường.
+    let mut last = GatewayClient::connect(&addr, "remote", 1).expect("client mới");
+    last.attach(None).expect("attach mới");
+    assert!(
+        !last.mirror.sorted_nodes().is_empty(),
+        "server phải còn phục vụ sau 40 lần kết nối/ngắt"
+    );
+}

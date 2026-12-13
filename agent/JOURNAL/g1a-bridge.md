@@ -343,6 +343,9 @@ Hai lỗi thật phát hiện khi ghép chuỗi (đều đã có test):
    đợi không rỗng.
 
 Thứ tự `--all` cũng được xếp lại (spam hạn mức xuống cuối) để các probe không giẫm chân nhau.
+Hub còn **dọn cache khử trùng lặp** khi client ngắt (`dedupe.retain`), có `dedupe_len()` để đo; test
+`nhieu_client_ket_noi_roi_ngat_khong_de_rac_cache` mở/đóng 40 kết nối rồi khẳng định cache rỗng và
+server vẫn phục vụ client mới.
 
 ## 4. Cách chạy trên QEMU (G1-b, khi có `DM-02`)
 

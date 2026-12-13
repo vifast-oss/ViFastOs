@@ -361,6 +361,11 @@ impl HostedServer {
     }
 
     /// Cắm đích nhận lệnh terminal: browser gõ lệnh → host chuyển ra chardev của guest.
+    /// Số khoá khử trùng lặp còn giữ (chẩn đoán rò rỉ khi client kết nối/ngắt liên tục).
+    pub fn dedupe_len(&self) -> usize {
+        self.hub.lock().map(|h| h.gw.dedupe_len()).unwrap_or(0)
+    }
+
     pub fn set_command_sink(&self, sink: Box<dyn CommandSink>) {
         if let Ok(mut h) = self.hub.lock() {
             h.gw.backend_mut().set_command_sink(sink);
