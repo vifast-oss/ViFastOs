@@ -2,6 +2,7 @@
 //! Ứng dụng mẫu `DemoWorkspace` (Terminal + File Manager ngữ nghĩa, `no_std + alloc`):
 //! chạy trên host (`tools/vifast-uigw`) để phát triển UI/agent mà không cần boot kernel.
 
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
@@ -12,12 +13,19 @@ use vifast_ui_proto::{Action, Actor, NodeId, Role, Value};
 use crate::gateway::AppBackend;
 use crate::store::TreeStore;
 
+/// Đích nhận lệnh terminal khi workspace chạy **nối console thật** (host: chardev QEMU).
+/// Không có sink ⇒ `DemoWorkspace` xử lý cục bộ như cũ (24 test G0 giữ nguyên hành vi).
+pub trait CommandSink: Send {
+    fn send_command(&mut self, cmd: &str);
+}
+
 pub struct DemoWorkspace {
     pub term_node: NodeId,
     pub files_list_node: NodeId,
     pub preview_node: NodeId,
     files: BTreeMap<String, (NodeId, String)>,
     scrollback: Vec<String>,
+    sink: Option<Box<dyn CommandSink>>,
 }
 
 impl Default for DemoWorkspace {
@@ -34,7 +42,13 @@ impl DemoWorkspace {
             preview_node: 0,
             files: BTreeMap::new(),
             scrollback: Vec::new(),
+            sink: None,
         }
+    }
+
+    /// Cắm đích chuyển lệnh terminal ra ngoài (console thật). Không cắm ⇒ chạy demo cục bộ.
+    pub fn set_command_sink(&mut self, sink: Box<dyn CommandSink>) {
+        self.sink = Some(sink);
     }
 
     fn seed_file(&mut self, tree: &mut TreeStore, name: &str, content: &str) -> Option<NodeId> {
@@ -187,6 +201,10 @@ impl AppBackend for DemoWorkspace {
                         Value::Text(s) => s.as_str(),
                         _ => "",
                     };
+                    if let Some(sink) = self.sink.as_mut() {
+                        sink.send_command(cmd);
+                        return Ok(format!("→ guest: {cmd}"));
+                    }
                     return self.run_command(cmd, actor, tree);
                 }
                 if *node == self.files_list_node && name == "create" {

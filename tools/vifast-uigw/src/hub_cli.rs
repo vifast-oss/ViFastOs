@@ -9,15 +9,24 @@
 
 use std::io;
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use vifast_gateway_core::{DemoWorkspace, Policy};
+use vifast_gateway_core::{CommandSink, DemoWorkspace, Policy};
 use vifast_uigw::bridge::{parse_ps_text, ps_event, Bridge, BRIDGE_ACTOR};
 use vifast_uigw::server::HostedServer;
 
 use crate::bridge_cli::{Chan, Log, PS_IDLE};
+
+/// Đích nhận lệnh terminal của browser → chuyển ra console guest.
+struct ChanSink(mpsc::Sender<String>);
+
+impl CommandSink for ChanSink {
+    fn send_command(&mut self, cmd: &str) {
+        let _ = self.0.send(String::from(cmd));
+    }
+}
 
 fn usage() {
     eprintln!(
@@ -92,8 +101,10 @@ pub fn run(args: &[String]) -> ExitCode {
     println!("vifast-uigw hub listening on http://{}", srv.addr());
 
     if let Some(serial) = serial {
+        let (tx, rx) = mpsc::channel::<String>();
+        srv.set_command_sink(Box::new(ChanSink(tx)));
         let srv2 = Arc::clone(&srv);
-        thread::spawn(move || pump(&srv2, &serial, ps_cmd, log, &root, timeout_ms));
+        thread::spawn(move || pump(&srv2, &serial, ps_cmd, log, &root, timeout_ms, rx));
     }
     loop {
         thread::sleep(Duration::from_secs(60));
@@ -102,6 +113,7 @@ pub fn run(args: &[String]) -> ExitCode {
 
 /// Vòng đọc console guest → gateway của server. Kết thúc khi kênh đóng; lỗi mở kênh chỉ in cảnh báo
 /// (server vẫn phục vụ web, đúng tinh thần "web không chết vì console").
+#[allow(clippy::too_many_arguments)]
 fn pump(
     srv: &HostedServer,
     serial: &str,
@@ -109,6 +121,7 @@ fn pump(
     log: Option<String>,
     root: &str,
     timeout_ms: u64,
+    rx: mpsc::Receiver<String>,
 ) {
     let mut chan = match Chan::connect(serial, timeout_ms) {
         Ok(c) => c,
@@ -132,6 +145,16 @@ fn pump(
     let mut buf = [0u8; 4096];
 
     loop {
+        // Lệnh browser gõ (đã qua policy/lease của gateway) → bơm xuống console guest.
+        for cmd in rx.try_iter() {
+            let mut line = cmd;
+            if !line.ends_with('\n') {
+                line.push('\n');
+            }
+            if chan.write_all(line.as_bytes()).is_err() {
+                break;
+            }
+        }
         match chan.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => {
@@ -150,6 +173,7 @@ fn pump(
                 }
                 let text = bridge.take_text();
                 all_text.extend_from_slice(&text);
+                srv.append_console(&String::from_utf8_lossy(&text));
                 if let Err(e) = log.text(&text) {
                     eprintln!("# hub: lỗi ghi log: {e}");
                     break;

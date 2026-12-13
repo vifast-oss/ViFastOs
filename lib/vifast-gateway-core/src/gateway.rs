@@ -208,6 +208,33 @@ impl<B: AppBackend> Gateway<B> {
         }
     }
 
+    /// Cho **tầng host** sửa cây (vd. nối text console vào nút `Terminal`) rồi phát `Upsert`/`Remove`
+    /// cho client đã attach. `seq` vẫn do gateway cấp nên client không thấy hở.
+    pub fn with_tree(&mut self, f: impl FnOnce(&mut TreeStore)) -> Vec<Delivery> {
+        f(&mut self.tree);
+        let muts = self.tree.drain_mutations();
+        let mut out = Vec::new();
+        for m in muts {
+            let ev = match m {
+                Mutation::Upsert(node) => Event::Upsert {
+                    seq: self.seq + 1,
+                    node,
+                },
+                Mutation::Remove(id) => Event::Remove {
+                    seq: self.seq + 1,
+                    id,
+                },
+            };
+            self.emit_log(ev, &mut out);
+        }
+        out
+    }
+
+    /// Backend của gateway (host cần cắm `CommandSink` khi nối console thật).
+    pub fn backend_mut(&mut self) -> &mut B {
+        &mut self.backend
+    }
+
     /// Xử lý một `Envelope` từ `client` đã kết nối.
     pub fn handle_envelope(&mut self, client: ClientId, env: Envelope) -> Vec<Delivery> {
         let mut out = Vec::new();

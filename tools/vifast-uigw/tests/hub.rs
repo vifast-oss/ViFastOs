@@ -95,3 +95,107 @@ fn bridge_events_forwarded_to_server_keep_pid_data() {
     assert_eq!(bridge.stats().frames_ok, 1, "bridge phải đếm khung thật");
     assert_eq!(Actor::Local, BRIDGE_ACTOR);
 }
+
+// ------------------------------------------------------------------ G2-hosted: console ↔ terminal
+
+use std::sync::{Arc, Mutex};
+
+use vifast_gateway_core::CommandSink;
+use vifast_ui_proto::{Action, Role, Value};
+
+struct CaptureSink(Arc<Mutex<Vec<String>>>);
+
+impl CommandSink for CaptureSink {
+    fn send_command(&mut self, cmd: &str) {
+        self.0.lock().expect("khoá sink").push(String::from(cmd));
+    }
+}
+
+fn terminal_value(cli: &GatewayClient) -> String {
+    let term = cli
+        .mirror
+        .sorted_nodes()
+        .into_iter()
+        .find(|n| n.role == Role::Terminal)
+        .expect("phải có nút Terminal");
+    match term.value {
+        Value::Text(t) => t,
+        other => panic!("Terminal phải là text, gặp {other:?}"),
+    }
+}
+
+#[test]
+fn console_text_lands_in_terminal_node() {
+    let srv = HostedServer::start("127.0.0.1:0", 100).expect("server");
+    let addr = srv.addr().to_string();
+    let mut cli = GatewayClient::connect(&addr, "local", 0).expect("kết nối WS");
+    cli.attach(None).expect("attach");
+
+    assert_eq!(srv.append_console("# boot ok\n"), 1);
+    let ev = cli.recv_event().expect("phải nhận Upsert console");
+    assert!(
+        matches!(ev, vifast_ui_proto::Event::Upsert { .. }),
+        "kỳ vọng Upsert, gặp {ev:?}"
+    );
+    let text = terminal_value(&cli);
+    assert!(
+        text.contains("# boot ok"),
+        "nút Terminal thiếu log: {text:?}"
+    );
+}
+
+#[test]
+fn terminal_command_goes_to_console_sink_not_demo() {
+    let srv = HostedServer::start("127.0.0.1:0", 100).expect("server");
+    let log = Arc::new(Mutex::new(Vec::new()));
+    srv.set_command_sink(Box::new(CaptureSink(Arc::clone(&log))));
+
+    let addr = srv.addr().to_string();
+    let mut cli = GatewayClient::connect(&addr, "local", 0).expect("kết nối WS");
+    cli.attach(None).expect("attach");
+    cli.request_write().expect("xin lease");
+    let term = cli.find_by_role(Role::Terminal).expect("nút Terminal");
+    cli.send(
+        None,
+        Action::Invoke {
+            node: term,
+            name: String::from("run"),
+            arg: Value::Text(String::from("ps")),
+        },
+    )
+    .expect("gửi lệnh");
+
+    // Đọc tới `Ack` — lệnh đã đi qua policy/lease của gateway.
+    loop {
+        let ev = cli.recv_event().expect("phải nhận phản hồi");
+        if matches!(ev, vifast_ui_proto::Event::Ack { .. }) {
+            break;
+        }
+        assert!(
+            !matches!(ev, vifast_ui_proto::Event::Rejected { .. }),
+            "lệnh bị từ chối: {ev:?}"
+        );
+    }
+    assert_eq!(
+        log.lock().expect("khoá sink").as_slice(),
+        &[String::from("ps")],
+        "lệnh phải ra console guest, không chạy demo cục bộ"
+    );
+}
+
+#[test]
+fn console_scrollback_is_capped() {
+    let srv = HostedServer::start("127.0.0.1:0", 100).expect("server");
+    let addr = srv.addr().to_string();
+    let mut cli = GatewayClient::connect(&addr, "local", 0).expect("kết nối WS");
+    cli.attach(None).expect("attach");
+    for _ in 0..64 {
+        assert_eq!(srv.append_console(&"x".repeat(1024)), 1);
+    }
+    let text = terminal_value(&cli);
+    assert!(
+        text.len() <= 32 * 1024,
+        "scrollback phải bị cắt theo trần, gặp {} B",
+        text.len()
+    );
+}

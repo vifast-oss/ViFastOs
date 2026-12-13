@@ -10,10 +10,13 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use vifast_gateway_core::{ActorScope, Delivery, DemoWorkspace, Gateway, Policy};
-use vifast_ui_proto::{decode_envelope, encode_event, Actor, ClientId, Event};
+use vifast_gateway_core::{ActorScope, CommandSink, Delivery, DemoWorkspace, Gateway, Policy};
+use vifast_ui_proto::{decode_envelope, encode_event, Actor, ClientId, Event, Role, Value};
 
 use crate::ws::{self, WsFrame};
+
+/// Trần scrollback console giữ trong nút `Terminal` `[TK]`.
+const MAX_CONSOLE_BYTES: usize = 32 * 1024;
 
 const INDEX_HTML: &[u8] = include_bytes!("../web/index.html");
 const PROTO_JS: &[u8] = include_bytes!("../web/proto.js");
@@ -108,6 +111,48 @@ impl HostedServer {
 
     pub fn addr(&self) -> SocketAddr {
         self.addr
+    }
+
+    /// Nối text console guest vào nút `Terminal` của cây (G2-hosted): browser thấy log chạy thật.
+    /// Trả `1` nếu cập nhật được, `0` nếu chưa có nút `Terminal`/khoá lỗi.
+    pub fn append_console(&self, text: &str) -> usize {
+        if text.is_empty() {
+            return 0;
+        }
+        let Ok(mut h) = self.hub.lock() else {
+            return 0;
+        };
+        let term =
+            h.gw.tree()
+                .snapshot()
+                .into_iter()
+                .find(|n| n.role == Role::Terminal)
+                .map(|n| n.id);
+        let Some(term) = term else {
+            return 0;
+        };
+        let deliveries = h.gw.with_tree(|tree| {
+            tree.update_node(term, |n| {
+                let mut s = match &n.value {
+                    Value::Text(t) => t.clone(),
+                    _ => String::new(),
+                };
+                s.push_str(text);
+                if s.len() > MAX_CONSOLE_BYTES {
+                    s = tail_chars(&s, MAX_CONSOLE_BYTES);
+                }
+                n.value = Value::Text(s);
+            });
+        });
+        h.dispatch(deliveries);
+        1
+    }
+
+    /// Cắm đích nhận lệnh terminal: browser gõ lệnh → host chuyển ra chardev của guest.
+    pub fn set_command_sink(&self, sink: Box<dyn CommandSink>) {
+        if let Ok(mut h) = self.hub.lock() {
+            h.gw.backend_mut().set_command_sink(sink);
+        }
     }
 
     /// Nạp sự kiện do **bridge ở host** sinh ra (G1-a2): `Snapshot` từ console guest thay cây của
@@ -274,4 +319,16 @@ fn serve_ws(mut reader: TcpStream, actor: Actor, hub: Arc<Mutex<Hub>>) {
         let ds = h.gw.disconnect(cid);
         h.dispatch(ds);
     }
+}
+
+/// Cắt chuỗi còn `max` byte cuối nhưng **không** cắt giữa ký tự UTF-8.
+fn tail_chars(s: &str, max: usize) -> String {
+    if s.len() <= max {
+        return String::from(s);
+    }
+    let mut start = s.len() - max;
+    while start < s.len() && !s.is_char_boundary(start) {
+        start += 1;
+    }
+    String::from(&s[start..])
 }
