@@ -9,7 +9,7 @@
 | Mã | Pha | Nhu cầu thực tế | Trạng thái | Chạm `spec/`? | Ghi chú / bằng chứng |
 |---|---|---|---|---|---|
 | **DM-01** | G2 | Gateway/termsrv cần **spawn** tiến trình shell/app thật và lấy `pid` để `wait`/`kill` | **DONE (`KT-731`)** | Không (0-ABI) | Đã cài `proc_spawn.rs` (`SPAWN_BEGIN`/`SPAWN_REPLY`), `spawn.sh` trong T2 |
-| **DM-02** | G1 | Ảnh sản phẩm cần chạy đồng thời `procsrv` + `shell` + `netsrv` + `fssrv` + `namesrv` + `uigw` (+ `termsrv`/app) | **THEO DÕI `[GT]`** | Không | Hiện `MAX_PROCS = 6` (`user.rs`) đã kín 6/6 ô boot (`spawn` mượn ô probe). Kích hoạt ngay khi test G1 (`user/uigw`) đỏ vì thiếu slot |
+| **DM-02** | G1 | Ảnh sản phẩm cần chạy đồng thời `procsrv` + `shell` + `netsrv` + `fssrv` + `namesrv` + `uigw` (+ `termsrv`/app) | **CHƯA CẦN** | Không | `KT-739f` đã cho G1 **dữ liệu có cấu trúc** từ ảnh thật **mà không** mở tiến trình: shell (người đọc console duy nhất) phát khung `Snapshot` sau bảng `ps`. Chỉ kích hoạt `MAX_PROCS 6→7` khi cần tiến trình U-mode **thường trú** (stream liên tục/resize) |
 | **DM-03** | G2–G3 | Event stream tần suất cao (scrollback terminal, cập nhật cây) không tốn round-trip IPC mỗi event | **THEO DÕI `[GT]`** | Không | Thử ring `vifast-ring` trên `Frame` chia sẻ + `Notification` hoàn toàn ở user-space trước; chỉ đổi kernel nếu đo thấy nghẽn |
 | **DM-04** | G2 | `termsrv` cần stream không chặn + đổi kích thước (resize) + tín hiệu ngắt | **THEO DÕI `[GT]`** | **Có** (`term.vidl` ⇒ A0) | `spec/protocols/term.vidl` hiện chỉ có `put`/`get` đồng bộ |
 | **DM-05** | G3 | Gateway cần kiểm tra heartbeat/timeout writer lease không busy-poll | **THEO DÕI `[GT]`** | Không | Đã có `ClockRead` + timer; kiểm tra xem `Recv`/wake hiện tại có đủ mà không sửa kernel |
