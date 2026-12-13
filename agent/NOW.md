@@ -33,6 +33,8 @@
      trên shell thật (đã chứng minh `rm path=/hello.elf ok`, sau đó `ls n=0`).
    - **G4 sống**: `--g4` ⇒ agent gửi dồn bị chặn `# spam: sent=35 ok=30 rejected=5 first_reason=RateLimited`
      và audit ghi `rejected`.
+   - **G3 sống**: `--g3` ⇒ tab mất mạng nối lại bằng `last_seq` nhận **delta** (`nodes=5 snapshot=0
+     text_ok=1`), không nhận Snapshot.
    - Bài học T2 #50 (byte `0x00` làm `grep` coi log là binary): `agent/JOURNAL/t2-50-binary-console-bai-hoc.md`.
 
 2. **Dọn tài liệu 4 tầng ngữ cảnh (`KT-733..KT-735`)**:

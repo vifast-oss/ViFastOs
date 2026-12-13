@@ -13,6 +13,7 @@
 #   bash tools/uigw-live.sh --seconds 12 --two-tabs   # kiểm 2 tab + audit trên guest thật
 #   bash tools/uigw-live.sh --fs --build              # ảnh product-fs ⇒ thêm cửa sổ Files (guest) từ `ls`
 #   bash tools/uigw-live.sh --g4                      # agent gửi dồn ⇒ bị hạn mức chặn + audit ghi `rejected`
+#   bash tools/uigw-live.sh --g3                      # tab mất mạng rồi nối lại bằng `last_seq` ⇒ chỉ nhận delta
 #   bash tools/uigw-live.sh --seconds 12 --keep-log /tmp/uigw-live.log
 #
 # Yêu cầu: `qemu-system-riscv64`, OpenSBI fw_dynamic, `target/debug/vifast-uigw` (hoặc `--bin`).
@@ -27,6 +28,7 @@ BUILD=0
 TWO_TABS=0
 FS=0
 G4=0
+G3=0
 KEEP_LOG=""
 
 while [ $# -gt 0 ]; do
@@ -35,6 +37,7 @@ while [ $# -gt 0 ]; do
         --two-tabs) TWO_TABS=1; shift ;;
         --fs) FS=1; shift ;;
         --g4) G4=1; shift ;;
+        --g3) G3=1; shift ;;
         --seconds) SECONDS_RUN="${2:-8}"; shift 2 ;;
         --port) PORT="${2:-47811}"; shift 2 ;;
         --image) IMG="${2:?}"; shift 2 ;;
@@ -247,6 +250,18 @@ if [ "$G4" = 1 ]; then
         echo "# live: audit ghi rejected=1"
     else
         echo "uigw-live: audit thiếu bản ghi rejected" >&2
+        exit 1
+    fi
+fi
+
+if [ "$G3" = 1 ]; then
+    echo "--- G3: mất mạng rồi nối lại bằng last_seq (chỉ delta) ---"
+    "$BIN" agent --addr "$ADDR" --role local --resume-test --cmd 'echo gap-live' 2>&1 | tee "$TMP/resume.out" | grep -E '^# resume:' || true
+    LINE="$(grep -E '^# resume:' "$TMP/resume.out" | head -1 || true)"
+    if echo "$LINE" | grep -q 'text_ok=1' && echo "$LINE" | grep -q 'snapshot=0'; then
+        echo "# live: nối lại nhận delta, KHÔNG nhận Snapshot ($LINE)"
+    else
+        echo "uigw-live: resume sai kỳ vọng: $LINE" >&2
         exit 1
     fi
 fi

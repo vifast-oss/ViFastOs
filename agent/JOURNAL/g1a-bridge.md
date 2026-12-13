@@ -186,6 +186,25 @@ tiên. Chạy sống trên QEMU (`bash tools/uigw-live.sh --g4`):
 `GET /audit` ghi `"outcome":"rejected:…"` — tức scope **có tác dụng** với agent thật, không chỉ trên giấy.
 Test in-process tương ứng: `agent_rate_limit_rejects_extra_actions` (30 allowed + 5 rejected + audit).
 
+## 3i. Mất mạng rồi nối lại **trên QEMU thật** (`KT-739q`)
+
+`agent --resume-test` làm đúng kịch bản ba bước trong **một** tiến trình, trên gateway thật:
+
+1. tab B (`remote`, chỉ đọc) attach, ghi nhớ `seq` từ `Ack`;
+2. **đóng** B (mất mạng); tab A (`local`) xin lease và gõ một lệnh ⇒ console guest đổi, sự kiện sinh ra
+   trong lúc B vắng mặt;
+3. B nối lại bằng `Attach { last_seq }` ⇒ gateway gửi **delta**, **không** gửi `Snapshot`.
+
+Chạy sống (`bash tools/uigw-live.sh --g3`):
+
+```text
+# resume: last_seq=347 delta_after_ack=0 nodes=5 snapshot=0 text_ok=1
+# live: nối lại nhận delta, KHÔNG nhận Snapshot
+```
+
+`nodes=5` là cây dựng lại **chỉ từ delta** (Terminal + Files + Processes rỗng), `snapshot=0` chứng minh
+không có Snapshot lén, `text_ok=1` chứng minh thấy đúng lệnh đã gõ trong lúc mất mạng.
+
 ## 4. Cách chạy trên QEMU (G1-b, khi có `DM-02`)
 
 ```bash

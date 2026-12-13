@@ -91,6 +91,7 @@ fn main() -> ExitCode {
             let mut show_tree = false;
             let mut follow: Option<u64> = None;
             let mut spam: Option<u64> = None;
+            let mut resume = false;
             let mut i = 1;
             while i < args.len() {
                 match args[i].as_str() {
@@ -122,6 +123,10 @@ fn main() -> ExitCode {
                         spam = args[i + 1].parse().ok();
                         i += 2;
                     }
+                    "--resume-test" => {
+                        resume = true;
+                        i += 1;
+                    }
                     _ => i += 1,
                 }
             }
@@ -136,7 +141,7 @@ fn main() -> ExitCode {
                 eprintln!("attach lỗi: {e}");
                 return ExitCode::from(1);
             }
-            if let Some(c) = run_cmd {
+            if let Some(c) = run_cmd.clone() {
                 if let Err(e) = cli.request_write() {
                     eprintln!("xin lease lỗi: {e}");
                     return ExitCode::from(1);
@@ -146,6 +151,97 @@ fn main() -> ExitCode {
                     Err(e) => {
                         eprintln!("gửi lệnh lỗi: {e}");
                         return ExitCode::from(1);
+                    }
+                }
+            }
+            if resume {
+                // **G3-hosted** — mô phỏng tab mất mạng rồi nối lại **trên cùng gateway thật**:
+                //  1) tab B (remote, chỉ đọc) attach, ghi nhớ `seq`;
+                //  2) đóng B; tab A (local) gõ một lệnh ⇒ console đổi ⇒ sinh sự kiện trong lúc B vắng;
+                //  3) B nối lại bằng `Attach { last_seq }` ⇒ **không** nhận Snapshot, chỉ nhận delta.
+                let cmd = run_cmd
+                    .clone()
+                    .unwrap_or_else(|| String::from("echo resume-check"));
+                let mut b1 = match GatewayClient::connect(&addr, "remote", 2) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        eprintln!("resume: kết nối B lỗi: {e}");
+                        return ExitCode::from(1);
+                    }
+                };
+                let ack = match b1.attach(None) {
+                    Ok(ev) => ev,
+                    Err(e) => {
+                        eprintln!("resume: attach B lỗi: {e}");
+                        return ExitCode::from(1);
+                    }
+                };
+                let last_seq = match ack {
+                    Event::Ack { seq, .. } => seq,
+                    other => {
+                        eprintln!("resume: chờ Ack, gặp {other:?}");
+                        return ExitCode::from(1);
+                    }
+                };
+                drop(b1); // "mất mạng"
+                let mut a = match GatewayClient::connect(&addr, "local", 0) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        eprintln!("resume: kết nối A lỗi: {e}");
+                        return ExitCode::from(1);
+                    }
+                };
+                if let Err(e) = a.attach(None).and_then(|_| a.request_write()) {
+                    eprintln!("resume: A chuẩn bị lỗi: {e}");
+                    return ExitCode::from(1);
+                }
+                if let Err(e) = a.run_terminal_cmd(&cmd) {
+                    eprintln!("resume: A gửi lệnh lỗi: {e}");
+                    return ExitCode::from(1);
+                }
+                thread::sleep(Duration::from_millis(1500));
+                let mut b2 = match GatewayClient::connect(&addr, "remote", 3) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        eprintln!("resume: kết nối lại lỗi: {e}");
+                        return ExitCode::from(1);
+                    }
+                };
+                if let Err(e) = b2.attach(Some(last_seq)) {
+                    eprintln!("resume: attach last_seq lỗi: {e}");
+                    return ExitCode::from(1);
+                }
+                let mut delta = 0u32;
+                let mut snapshot = 0u32;
+                let started = Instant::now();
+                loop {
+                    let text_ok = b2
+                        .mirror
+                        .sorted_nodes()
+                        .iter()
+                        .any(|n| matches!(&n.value, Value::Text(t) if t.contains(&cmd)));
+                    if text_ok || started.elapsed() > Duration::from_secs(4) {
+                        let ok = if text_ok { 1 } else { 0 };
+                        let nodes = b2.mirror.sorted_nodes().len();
+                        println!(
+                            "# resume: last_seq={last_seq} delta_after_ack={delta} nodes={nodes} snapshot={snapshot} text_ok={ok}"
+                        );
+                        if ok == 0 {
+                            return ExitCode::from(1);
+                        }
+                        break;
+                    }
+                    match b2.recv_event() {
+                        Ok(Event::Upsert { .. }) | Ok(Event::Remove { .. }) => delta += 1,
+                        Ok(Event::Snapshot { .. }) => snapshot += 1,
+                        Ok(_) => {}
+                        Err(_) => {
+                            let nodes = b2.mirror.sorted_nodes().len();
+                            println!(
+                                "# resume: last_seq={last_seq} delta_after_ack={delta} nodes={nodes} snapshot={snapshot} text_ok=0"
+                            );
+                            return ExitCode::from(1);
+                        }
                     }
                 }
             }
