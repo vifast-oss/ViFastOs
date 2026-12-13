@@ -1,0 +1,65 @@
+# G1-a — bridge console ↔ Gateway ở host (`KT-739`)
+
+**Phạm vi**: **0 dòng** `kernel/`, **0 dòng** `spec/`, 0 phụ thuộc mới. Chỉ `tools/vifast-uigw` (+ thêm
+hàm thuần vào 2 crate lõi sẵn có). Tầng kiểm: T0/T1 + `cargo test -p vifast-uigw`; T2 gom theo đợt
+tích hợp (`D2-371`).
+
+## 1. Vì sao làm lát này trước
+
+Recon `agent/JOURNAL/recon-g1.md` chốt: `MAX_PROCS = 6` **kín 6/6** nên `user/uigw` là tiến trình
+thật phải mở `DM-02` + sửa kernel + T2 (G1-b). Nhưng **đường lui 0-kernel** đã đủ cho DoD "browser
+thấy danh sách tiến trình **thật**": kênh byte của chardev QEMU đã chở được text console, và shell
+sản phẩm đã in bảng `# shell: ps n=N` + `  pid=… state=…`. G1-a biến kênh đó thành dữ liệu cho
+`Gateway` ⇒ hết chờ kernel.
+
+## 2. Luật kênh (đây là phần dễ sai nhất)
+
+Một ống byte chở **hai** loại dữ liệu:
+
+```
+… text console (không chứa 0x00) … 0x00 COBS(payload) 0x00 … text … 0x00 COBS(payload) 0x00
+```
+
+* `0x00` **mở** khung; `0x00` kế tiếp **đóng** khung; byte ngoài khung là text console.
+* Vì `frame::encode` chỉ thêm `0x00` ở **cuối**, khung **bắt buộc** có `0x00` mở. Thiếu byte mở ⇒
+  body rơi vào text và `0x00` cuối lại mở một khung mới ⇒ **mất khung** (có test riêng ghi nhận
+  đúng hành vi này, không "sửa" bằng cách nới luật).
+* Khung hỏng (`COBS` sai/`Event` lạ) chỉ **đếm** `frames_bad`, không panic, không đổi trạng thái đã áp.
+
+## 3. Đã thêm gì
+
+| Tệp | Nội dung |
+|---|---|
+| `lib/vifast-gateway-core/src/store.rs` | `TreeStore::replace_from_snapshot(root, nodes)` — kiểm **trước** khi cài (gốc `Role::Root`, không `NodeId` trùng, cha↔con đối xứng, không mồ côi/vòng lặp), lỗi không để lại cây nửa vời |
+| `lib/vifast-gateway-core/src/gateway.rs` | `Gateway::ingest(&Event)` — `Snapshot` thay cây rồi phát cho client đã `Attach` (đúng ngữ nghĩa nhánh attach); biến thể khác trả `Err` thay vì đoán |
+| `tools/vifast-uigw/src/bridge.rs` | `Bridge`: máy trạng thái text/khung, `attach()`, `feed()`, `take_text()`, `stats()` (`# bridge: bytes=… text=… frames_ok=… frames_bad=… events=…`); `parse_ps_text` + `ps_snapshot` + `ps_event` |
+| `tools/vifast-uigw/src/bridge_cli.rs` | Lệnh `vifast-uigw bridge --serial tcp:HOST:PORT [--log tệp] [--ps-cmd 'ps\n'] [--frames N] [--timeout-ms] [--wall-ms] [--root NHÃN]` |
+| `tools/vifast-uigw/tests/{bridge,bridge_cli}.rs` | 10 ca host (0 QEMU): text/khung lẫn nhau, khung liền nhau, khung hỏng, thiếu `0x00`, Snapshot → `ClientMirror`, Snapshot sai bị từ chối **không** đổi cây, bảng `ps`, `ps_snapshot`; và 5 ca **CLI thật** trên TCP giả lập console |
+
+`--ps-cmd` hoạt động đúng như console thật: bridge chờ **byte đầu tiên** của guest rồi mới bơm lệnh
+(không bơm trước khi boot xong), đọc tới khi im lặng `PS_IDLE` hoặc hết `--wall-ms`, dựng
+`Event::Snapshot` rồi nạp **thẳng** vào gateway của bridge — nên `frames_*` vẫn chỉ đếm khung **thật**
+của guest (luật số: không trộn số giả vào số đo).
+
+## 4. Cách chạy trên QEMU (G1-b, khi có `DM-02`)
+
+```bash
+# 1) QEMU chỉ bật chardev, không display
+qemu-system-riscv64 … -display none \
+  -chardev socket,id=uigw,host=127.0.0.1,port=7000,server=on,wait=off \
+  -serial chardev:uigw
+# 2) bridge ở host
+./bin/…/vifast-uigw bridge --serial tcp:127.0.0.1:7000 --ps-cmd 'ps\n' --log /tmp/console.log
+# 3) kỳ vọng: "# ps: n=<số thật> src=console" + "# bridge: bytes=… frames_ok=0 …" và text console
+#    trong /tmp/console.log (grep -a được) — **không** cần kernel đổi gì.
+```
+
+Khi `user/uigw` có mặt (G1-b), guest tự phát `0x00 ++ COBS(Event::Snapshot)` sau mỗi `ps`; cùng lệnh
+bridge chuyển sang đếm `frames_ok=1` và **không** cần `--ps-cmd` nữa.
+
+## 5. Còn nợ (đã có phiếu)
+
+* `DM-02` — `MAX_PROCS` 6→7 + `proc_uigw.rs` + 2 endpoint riêng cho `uigw` (G1-b, cần T2).
+* `DM-03` — chiều browser → guest (input/resize) vẫn **chưa** có: ring console hiện **một** người đọc
+  (`uart_console::attach(shell.vspace)`) và bridge chỉ TX từ guest.
+* `DM-09` — `product-smp` từng đỏ oan `# tlb timeouts=1` dưới tải (đã cách ly làn; gốc kernel chờ sửa).

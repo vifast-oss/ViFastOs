@@ -140,6 +140,80 @@ impl TreeStore {
         }
     }
 
+    /// Thay toàn bộ cây bằng ảnh chụp từ nguồn ngoài (G1: `Event::Snapshot` của guest qua bridge).
+    ///
+    /// Kiểm **trước** khi cài nên lỗi không để lại trạng thái nửa vời: `root` phải tồn tại, chỉ nút
+    /// gốc không có parent, quan hệ cha↔con đối xứng, không `NodeId` trùng, mọi nút đi tới được từ gốc.
+    pub fn replace_from_snapshot(
+        &mut self,
+        root: NodeId,
+        nodes: Vec<Node>,
+    ) -> Result<(), &'static str> {
+        let mut map: BTreeMap<NodeId, Node> = BTreeMap::new();
+        for n in nodes {
+            if map.insert(n.id, n).is_some() {
+                return Err("snapshot: NodeId trùng");
+            }
+        }
+        let Some(r) = map.get(&root) else {
+            return Err("snapshot: thiếu nút gốc");
+        };
+        if r.parent.is_some() {
+            return Err("snapshot: nút gốc có parent");
+        }
+        if r.role != Role::Root {
+            return Err("snapshot: nút gốc không mang Role::Root");
+        }
+        for (&id, n) in &map {
+            if id != root {
+                let Some(pid) = n.parent else {
+                    return Err("snapshot: nút thường thiếu parent");
+                };
+                let Some(p) = map.get(&pid) else {
+                    return Err("snapshot: parent không tồn tại");
+                };
+                if !p.children.contains(&id) {
+                    return Err("snapshot: parent không liệt kê con");
+                }
+            }
+            for &cid in &n.children {
+                let Some(c) = map.get(&cid) else {
+                    return Err("snapshot: con không tồn tại");
+                };
+                if c.parent != Some(id) {
+                    return Err("snapshot: con không trỏ ngược về cha");
+                }
+            }
+        }
+        // Đếm nút đi tới được từ gốc bằng ngăn xếp (không đệ quy: ảnh chụp ngoài có thể sâu).
+        let mut seen: Vec<NodeId> = Vec::with_capacity(map.len());
+        let mut stack: Vec<NodeId> = alloc::vec![root];
+        while let Some(id) = stack.pop() {
+            if seen.contains(&id) {
+                return Err("snapshot: có vòng lặp");
+            }
+            seen.push(id);
+            if let Some(n) = map.get(&id) {
+                stack.extend(n.children.iter().copied());
+            }
+        }
+        if seen.len() != map.len() {
+            return Err("snapshot: có nút mồ côi");
+        }
+        let next_id = map
+            .keys()
+            .next_back()
+            .copied()
+            .unwrap_or(root)
+            .checked_add(1)
+            .ok_or("snapshot: tràn NodeId")?;
+        self.nodes = map;
+        self.root = root;
+        self.next_id = next_id;
+        self.pending.clear();
+        Ok(())
+    }
+
     /// Kiểm bất biến cấu trúc cây: gốc tồn tại, mọi quan hệ cha↔con đối xứng, không vòng lặp.
     pub fn check_invariants(&self) -> Result<(), &'static str> {
         let Some(root) = self.nodes.get(&self.root) else {

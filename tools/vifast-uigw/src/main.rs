@@ -7,6 +7,8 @@ use std::process::ExitCode;
 use std::thread;
 use std::time::Duration;
 
+mod bridge_cli;
+
 use vifast_uigw::client::GatewayClient;
 use vifast_uigw::server::HostedServer;
 
@@ -26,6 +28,7 @@ fn main() -> ExitCode {
     };
 
     match cmd {
+        "bridge" => bridge_cli::run(&args[1..]),
         "serve" => {
             let mut bind = String::from("127.0.0.1:8787");
             let mut i = 1;

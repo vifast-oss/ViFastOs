@@ -176,6 +176,38 @@ impl<B: AppBackend> Gateway<B> {
         out
     }
 
+    /// Nạp sự kiện **do tầng ngoài** sinh ra (G1: khung `Snapshot` guest gửi qua bridge).
+    ///
+    /// `seq` của gateway là nguồn sự thật nên sự kiện được **đánh lại** `seq` hiện tại trước khi
+    /// phát; `Snapshot` thay cây rồi phát cho client đã attach (đúng ngữ nghĩa nhánh `Attach`).
+    /// Biến thể khác chưa hỗ trợ ⇒ `Err` để tầng gọi đếm là khung hỏng, không đoán ngữ nghĩa.
+    pub fn ingest(&mut self, ev: &Event) -> Result<Vec<Delivery>, &'static str> {
+        let mut out = Vec::new();
+        match ev {
+            Event::Snapshot { root, nodes, .. } => {
+                self.tree.replace_from_snapshot(*root, nodes.clone())?;
+                let snap = Event::Snapshot {
+                    seq: self.seq,
+                    root: self.tree.root(),
+                    nodes: self.tree.snapshot(),
+                };
+                for (&cid, st) in &self.clients {
+                    if st.attached {
+                        out.push(Delivery {
+                            client: cid,
+                            event: snap.clone(),
+                        });
+                    }
+                }
+                Ok(out)
+            }
+            Event::Upsert { .. } | Event::Remove { .. } | Event::Lease { .. } => {
+                Err("ingest: biến thể có seq chưa hỗ trợ (chỉ Snapshot ở G1)")
+            }
+            _ => Err("ingest: biến thể không áp được (chỉ Snapshot ở G1)"),
+        }
+    }
+
     /// Xử lý một `Envelope` từ `client` đã kết nối.
     pub fn handle_envelope(&mut self, client: ClientId, env: Envelope) -> Vec<Delivery> {
         let mut out = Vec::new();

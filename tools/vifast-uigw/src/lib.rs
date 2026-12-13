@@ -2,6 +2,7 @@
 //! `vifast-uigw` — Headless UI Gateway chế độ hosted + Web UI DOM thuần + Agent CLI.
 #![forbid(unsafe_code)]
 
+pub mod bridge;
 pub mod client;
 pub mod server;
 pub mod ws;

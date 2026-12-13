@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Bridge G1 (`KT-739`): kênh byte của QEMU chardev (console guest) ↔ `Gateway` ở host.
+//!
+//! Một ống hai chiều chở **hai** loại dữ liệu trên cùng dòng byte: text console thường (không chứa
+//! `0x00`) và khung `vifast-ui-proto` = `0x00 ++ COBS(payload) ++ 0x00`. Bridge tách theo đúng luật
+//! đó: một `0x00` **mở** khung, `0x00` kế tiếp **đóng** khung; byte ngoài khung là text console
+//! (chuyển ra `--log` để harness `grep -a` vẫn thấy bằng chứng của guest).
+//!
+//! Đường lui 0-kernel: `--ps-cmd` bơm `ps\n` vào guest rồi [`parse_ps_text`] đọc bảng
+//! `# shell: ps n=N` + `  pid=…` ⇒ [`ps_snapshot`] dựng `Event::Snapshot` để browser thấy danh sách
+//! tiến trình **thật** ngay cả khi guest chưa có adapter `user/uigw` (G1-b).
+
+use std::string::String;
+use std::vec::Vec;
+
+use vifast_gateway_core::{AppBackend, Delivery, Gateway, Policy};
+use vifast_ui_proto::frame;
+use vifast_ui_proto::{
+    decode_event, Action, Actor, ClientId, Envelope, Event, Node, NodeId, Role, SessionOp, Value,
+};
+
+/// Trần text giữ lại giữa hai lần [`Bridge::take_text`] (chống phình khi cấu hình sai).
+const MAX_TEXT: usize = 1 << 20;
+
+/// Thống kê một lượt bridge; đủ để làm bằng chứng máy đọc được.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct BridgeStats {
+    pub bytes: u64,
+    pub text_bytes: u64,
+    pub frames_ok: u64,
+    pub frames_bad: u64,
+    pub events_applied: u64,
+}
+
+impl BridgeStats {
+    /// Dòng bằng chứng một dòng (khuôn `# bridge: …`, harness `grep -a` được).
+    pub fn line(&self) -> String {
+        format!(
+            "# bridge: bytes={} text={} frames_ok={} frames_bad={} events={}",
+            self.bytes, self.text_bytes, self.frames_ok, self.frames_bad, self.events_applied
+        )
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Ngoài khung: byte là text console.
+    Text,
+    /// Trong khung: byte là thân COBS, chờ `0x00` đóng.
+    Frame,
+}
+
+/// Bộ ghép kênh console ↔ `Gateway`. Không giữ socket: người gọi tự đọc/ghi byte.
+pub struct Bridge<B: AppBackend> {
+    gw: Gateway<B>,
+    mode: Mode,
+    frame: Vec<u8>,
+    frame_overflow: bool,
+    text: Vec<u8>,
+    stats: BridgeStats,
+}
+
+impl<B: AppBackend> Bridge<B> {
+    pub fn new(backend: B, root_label: &str, lease_ttl: u64, policy: Policy) -> Self {
+        Self {
+            gw: Gateway::new(backend, root_label, lease_ttl, policy),
+            mode: Mode::Text,
+            frame: Vec::new(),
+            frame_overflow: false,
+            text: Vec::new(),
+            stats: BridgeStats::default(),
+        }
+    }
+
+    pub fn gateway(&self) -> &Gateway<B> {
+        &self.gw
+    }
+
+    pub fn gateway_mut(&mut self) -> &mut Gateway<B> {
+        &mut self.gw
+    }
+
+    pub fn stats(&self) -> BridgeStats {
+        self.stats
+    }
+
+    /// Lấy (và làm rỗng) text console tích luỹ — ghi ra `--log`.
+    pub fn take_text(&mut self) -> Vec<u8> {
+        core::mem::take(&mut self.text)
+    }
+
+    /// Đăng ký một client vận chuyển nội bộ đã `Attach` ⇒ sự kiện guest chảy vào `Delivery` của nó.
+    pub fn attach(&mut self, actor: Actor) -> ClientId {
+        let (cid, _hello) = self.gw.connect(actor);
+        let _ = self.gw.handle_envelope(
+            cid,
+            Envelope {
+                action_id: 1,
+                expected_version: None,
+                action: Action::Session(SessionOp::Attach { last_seq: None }),
+            },
+        );
+        cid
+    }
+
+    /// Nạp byte từ kênh; trả các `Delivery` phát sinh cho client đã attach.
+    ///
+    /// Byte rác trước `0x00` mở khung được tính là text; khung hỏng/không giải mã được chỉ tăng
+    /// `frames_bad` — **không** panic, không làm hỏng trạng thái đã áp.
+    pub fn feed(&mut self, bytes: &[u8]) -> Vec<Delivery> {
+        let mut out = Vec::new();
+        for &b in bytes {
+            self.stats.bytes += 1;
+            if b == 0 {
+                if self.mode == Mode::Frame {
+                    let body = core::mem::take(&mut self.frame);
+                    let overflow = core::mem::replace(&mut self.frame_overflow, false);
+                    self.mode = Mode::Text;
+                    self.close_frame(&body, overflow, &mut out);
+                } else {
+                    self.mode = Mode::Frame;
+                }
+                continue;
+            }
+            if self.mode == Mode::Frame {
+                if self.frame.len() < frame::MAX_FRAME {
+                    self.frame.push(b);
+                } else {
+                    // Vượt trần: bỏ byte tới `0x00` đóng, khung này tính là hỏng.
+                    self.frame_overflow = true;
+                }
+            } else {
+                self.stats.text_bytes += 1;
+                if self.text.len() < MAX_TEXT {
+                    self.text.push(b);
+                }
+            }
+        }
+        out
+    }
+
+    fn close_frame(&mut self, body: &[u8], overflow: bool, out: &mut Vec<Delivery>) {
+        if body.is_empty() && !overflow {
+            // `00 00`: nhịp rỗng, không phải khung.
+            return;
+        }
+        let ev = if overflow {
+            None
+        } else {
+            frame::decode(body)
+                .ok()
+                .and_then(|payload| decode_event(&payload).ok())
+        };
+        let Some(ev) = ev else {
+            self.stats.frames_bad += 1;
+            return;
+        };
+        match self.gw.ingest(&ev) {
+            Ok(deliveries) => {
+                self.stats.frames_ok += 1;
+                self.stats.events_applied += 1;
+                out.extend(deliveries);
+            }
+            Err(_) => self.stats.frames_bad += 1,
+        }
+    }
+
+    /// Đóng gói một sự kiện thành khung sẵn sàng ghi ra kênh (`0x00 ++ COBS ++ 0x00`).
+    ///
+    /// Dùng cho phía guest/giả lập trong test và cho `--ps-cmd` khi cần bơm sự kiện ngược.
+    pub fn encode_frame(ev: &Event) -> Vec<u8> {
+        let payload = vifast_ui_proto::encode_event(ev);
+        let mut out = Vec::with_capacity(payload.len() + 4);
+        out.push(0);
+        out.extend(frame::encode(&payload));
+        out
+    }
+
+    /// `feed` một sự kiện dưới dạng khung (tiện cho test và cho lệnh `ps`).
+    pub fn feed_event(&mut self, ev: &Event) -> Vec<Delivery> {
+        let bytes = Self::encode_frame(ev);
+        self.feed(&bytes)
+    }
+}
+
+/// Một dòng bảng `ps` của shell sản phẩm: `  pid=1 state=Running` (+ ` suspended`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PsEntry {
+    pub pid: u64,
+    pub state: String,
+    pub suspended: bool,
+}
+
+/// Phân tích bảng `ps` trong log console của guest.
+///
+/// Khuôn thật (`test/boot/product-aarch64.sh`):
+/// ```text
+/// # shell: ps n=2
+///   pid=1 state=Running
+///   pid=2 state=Ready
+/// ```
+pub fn parse_ps_text(text: &str) -> Vec<PsEntry> {
+    let mut out = Vec::new();
+    let mut in_table = false;
+    for line in text.lines() {
+        if line.starts_with("# shell: ps n=") {
+            in_table = true;
+            out.clear();
+            continue;
+        }
+        if !in_table {
+            continue;
+        }
+        let Some(rest) = line.strip_prefix("  pid=") else {
+            in_table = false;
+            continue;
+        };
+        let mut it = rest.split_whitespace();
+        let Some(pid) = it.next().and_then(|v| v.parse::<u64>().ok()) else {
+            in_table = false;
+            continue;
+        };
+        let Some(state) = it.next().and_then(|v| v.strip_prefix("state=")) else {
+            in_table = false;
+            continue;
+        };
+        let suspended = it.any(|w| w == "suspended");
+        out.push(PsEntry {
+            pid,
+            state: String::from(state),
+            suspended,
+        });
+    }
+    out
+}
+
+/// Dựng `(root, nodes)` của một `Event::Snapshot` từ các dòng `ps`.
+///
+/// Gốc `Role::Root` nhãn `root_label`; mỗi tiến trình một `Role::ListItem` nhãn `pid=N state=S`.
+pub fn ps_snapshot(entries: &[PsEntry], root_label: &str) -> (NodeId, Vec<Node>) {
+    const ROOT_ID: NodeId = 1;
+    let mut root = Node::new(ROOT_ID, None, Role::Root);
+    root.label = Some(String::from(root_label));
+    root.version = 1;
+
+    let mut nodes: Vec<Node> = Vec::with_capacity(entries.len() + 1);
+    let mut children = Vec::with_capacity(entries.len());
+    for (i, e) in entries.iter().enumerate() {
+        let Ok(id) = NodeId::try_from(i + 2) else {
+            break;
+        };
+        let mut n = Node::new(id, Some(ROOT_ID), Role::ListItem);
+        n.label = Some(if e.suspended {
+            format!("pid={} state={} suspended", e.pid, e.state)
+        } else {
+            format!("pid={} state={}", e.pid, e.state)
+        });
+        n.value = Value::Int(e.pid as i64);
+        n.version = 1;
+        children.push(id);
+        nodes.push(n);
+    }
+    root.children = children;
+    nodes.insert(0, root);
+    (ROOT_ID, nodes)
+}
+
+/// `Event::Snapshot` từ bảng `ps` — dùng cho đường lui `--ps-cmd`.
+pub fn ps_event(entries: &[PsEntry], root_label: &str) -> Event {
+    let (root, nodes) = ps_snapshot(entries, root_label);
+    Event::Snapshot {
+        seq: 0,
+        root,
+        nodes,
+    }
+}
+
+/// Actor mặc định cho kết nối loopback của bridge (R4: `Local` chỉ cho loopback).
+pub const BRIDGE_ACTOR: Actor = Actor::Local;
