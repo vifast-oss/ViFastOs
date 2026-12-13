@@ -92,10 +92,16 @@ pub fn render_svg(nodes: &[Node], title: &str) -> String {
     for (i, win) in windows.iter().enumerate() {
         let x = PAD + i as u32 * (col_w + PAD);
         svg.push_str(&format!(
+            "<defs><clipPath id=\"w{i}\"><rect x=\"{x}\" y=\"{PAD}\" width=\"{col_w}\" \
+             height=\"{}\" rx=\"8\"/></clipPath></defs>\n",
+            HEIGHT - PAD * 2
+        ));
+        svg.push_str(&format!(
             "<rect x=\"{x}\" y=\"{PAD}\" width=\"{col_w}\" height=\"{}\" fill=\"#1b2230\" \
              stroke=\"#3a4a63\" rx=\"8\"/>\n",
             HEIGHT - PAD * 2
         ));
+        svg.push_str(&format!("<g clip-path=\"url(#w{i})\">\n"));
         svg.push_str(&format!(
             "<text x=\"{}\" y=\"{}\" fill=\"#ffffff\" font-weight=\"bold\">{}</text>\n",
             x + 10,
@@ -117,6 +123,7 @@ pub fn render_svg(nodes: &[Node], title: &str) -> String {
                 &mut svg,
             );
         }
+        svg.push_str("</g>\n");
     }
     svg.push_str("</svg>\n");
     svg

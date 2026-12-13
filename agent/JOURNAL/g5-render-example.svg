@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="640" font-family="ui-monospace,Menlo,monospace" font-size="14">
+<rect width="960" height="640" fill="#11151c"/>
+<title>ViFastOs live</title>
+<defs><clipPath id="w0"><rect x="16" y="16" width="298" height="608" rx="8"/></clipPath></defs>
+<rect x="16" y="16" width="298" height="608" fill="#1b2230" stroke="#3a4a63" rx="8"/>
+<g clip-path="url(#w0)">
+<text x="26" y="36" fill="#ffffff" font-weight="bold">Terminal</text>
+<text x="26" y="62" fill="#9be49b" xml:space="preserve">ViFastOs Headless UI Gateway (G0) — gõ </text>
+<text x="26" y="80" fill="#9be49b" xml:space="preserve">`help`# fs: recv label=0x612 mr0=0x10 i</text>
+<text x="26" y="98" fill="#9be49b" xml:space="preserve">nfo=0x10000612</text>
+<text x="26" y="116" fill="#9be49b" xml:space="preserve"># fs: recv ok label=0x612 len=1 (NBSend</text>
+<text x="26" y="134" fill="#9be49b" xml:space="preserve"> cua shell da vao hang)</text>
+<text x="26" y="152" fill="#9be49b" xml:space="preserve"># fs: reply ok label=0x613 len=0</text>
+<text x="26" y="170" fill="#9be49b" xml:space="preserve"># fs: serve turns=1 served=1 errors=0 f</text>
+<text x="26" y="188" fill="#9be49b" xml:space="preserve">ds=0 chan=recv</text>
+<text x="26" y="206" fill="#9be49b" xml:space="preserve"># shell: rm path=/hello.elf ok</text>
+<text x="26" y="224" fill="#9be49b" xml:space="preserve">shell&gt;</text>
+<text x="26" y="242" fill="#9be49b" xml:space="preserve"># shell: ps n=3</text>
+<text x="26" y="260" fill="#9be49b" xml:space="preserve">  pid=45 state=Ready</text>
+<text x="26" y="278" fill="#9be49b" xml:space="preserve">  pid=47 state=Ready</text>
+<text x="26" y="296" fill="#9be49b" xml:space="preserve">  pid=49 state=Ready</text>
+<text x="26" y="314" fill="#9be49b" xml:space="preserve"># shell: ps-frame n=3 bytes=125 hex=000</text>
+<text x="26" y="332" fill="#9be49b" xml:space="preserve">30101040104010111010e5669466173744f7320</text>
+<text x="26" y="350" fill="#9be49b" xml:space="preserve">477565737401210103020304010201010401127</text>
+<text x="26" y="368" fill="#9be49b" xml:space="preserve">069643d34352073746174653d5265616479025a</text>
+<text x="26" y="386" fill="#9be49b" xml:space="preserve">02011c010301010401127069643d34372073746</text>
+<text x="26" y="404" fill="#9be49b" xml:space="preserve">174653d5265616479025e02011c010401010401</text>
+</g>
+<defs><clipPath id="w1"><rect x="330" y="16" width="298" height="608" rx="8"/></clipPath></defs>
+<rect x="330" y="16" width="298" height="608" fill="#1b2230" stroke="#3a4a63" rx="8"/>
+<g clip-path="url(#w1)">
+<text x="340" y="36" fill="#ffffff" font-weight="bold">Files</text>
+<text x="340" y="62" fill="#8ab4f8">📁 /</text>
+<text x="352" y="80" fill="#e6d38a">• README.txt  (48 B)</text>
+<text x="352" y="98" fill="#e6d38a">• notes.txt  (47 B)</text>
+<text x="340" y="116" fill="#9ecbff">Preview: (chọn tệp để xem)</text>
+</g>
+<defs><clipPath id="w2"><rect x="644" y="16" width="298" height="608" rx="8"/></clipPath></defs>
+<rect x="644" y="16" width="298" height="608" fill="#1b2230" stroke="#3a4a63" rx="8"/>
+<g clip-path="url(#w2)">
+<text x="654" y="36" fill="#ffffff" font-weight="bold">Processes</text>
+<text x="654" y="62" fill="#8ab4f8">📁 Tiến trình</text>
+<text x="666" y="80" fill="#e6d38a">• pid=45 state=Ready  (45)</text>
+<text x="666" y="98" fill="#e6d38a">• pid=47 state=Ready  (47)</text>
+<text x="666" y="116" fill="#e6d38a">• pid=49 state=Ready  (49)</text>
+</g>
+</svg>

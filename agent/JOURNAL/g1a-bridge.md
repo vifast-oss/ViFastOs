@@ -238,7 +238,8 @@ Chạy sống từ cây QEMU thật (`bash tools/uigw-live.sh --fs --render /tmp
 ```
 
 SVG sinh ra có 3 cột `Terminal`/`Files (guest)`/`Processes`, 31 phần tử `<text>`, tiêu đề đã thoát
-(`hub &amp; &lt;svg&gt;`). Test: `svg_contains_windows_and_text`, `svg_handles_empty_tree`,
+(`hub &amp; &lt;svg&gt;`); mỗi cửa sổ có `<clipPath>` riêng để chữ không tràn khung. Bản mẫu để trong
+[`g5-render-example.svg`](g5-render-example.svg) (mở bằng browser/Preview là thấy). Test: `svg_contains_windows_and_text`, `svg_handles_empty_tree`,
 `svg_renders_guest_window_and_escapes_label`, `cli_render_writes_svg_from_live_hub` — 4/4.
 
 **Hai lỗi thật gặp khi làm lát này** (đã sửa, có test):
