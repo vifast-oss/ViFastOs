@@ -74,6 +74,7 @@ export V2_ROOT REPO_ROOT MANIFEST
 # shellcheck source=/dev/null
 . "$V2_ROOT/bin/lib/selftests.sh"
 # shellcheck source=/dev/null
+. "$V2_ROOT/bin/lib/scope.sh"
 . "$V2_ROOT/bin/lib/help.sh"
 
 # ---------------------------------------------------------------- dispatch (KT-333d)
@@ -183,6 +184,8 @@ case "$cmd" in
         ;;
     status) exec bash "$V2_ROOT/tools/status.sh" "$@" ;;
     check-repro) exec bash "$V2_ROOT/tools/repro-check.sh" "$@" ;;
+    # **KT-741** — phân loại thay đổi → cổng tối thiểu + bằng chứng tái dùng nightly (§6.3).
+    scope) do_scope "$@" ; exit $? ;;
     check-rules) check_k6_rules "$@" ;;
     rules)
         root="$V2_ROOT"

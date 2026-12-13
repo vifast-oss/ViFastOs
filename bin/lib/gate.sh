@@ -140,6 +140,11 @@ do_gate_fast() {
     #           **worktree tạm** — `neg-test.sh:25`) ⇒ chạy song song an toàn.
     #   sau4  — ba ca âm git-guard (52,53,54): chỉ dùng `git worktree add` + nhánh tạm + bare repo
     #           trong `mktemp`; cùng làn để không hai tiến trình cùng sửa worktree/branch của repo.
+    #   **KT-740** — làn `sau6` một mình gánh **1.192 s / 1.888 s** tổng thời gian bước (đo ở T2 #47)
+    #   nên **làn sau6 là critical path** và mọi làn khác ngồi không: tách đều sang `sau2`/`sau5`
+    #   (vẫn đúng trần **3 QEMU đồng thời** của AGENTS §9). `product-smp` (94) nhạy tải — dưới tải
+    #   làn đuôi từng đỏ oan `# tlb timeouts=1` (T2 #42/#44/#46/#47) — nên về **làn `sau` độc quyền**
+    #   cùng nhóm persist; root cause phía kernel ghi `DM-09`.
     #   sau5  — QEMU aarch64 (56) + virtio-net (57): **cùng bind `127.0.0.1:45678`** (server TCP
     #           của runner) ⇒ bắt buộc tuần tự trong **một** làn; 56 trước 57 như cũ.
     #   sau6  — QEMU x86_64 (59) + virtio-input (60) + virtio-gpu (63): mỗi bước ghi
@@ -165,27 +170,28 @@ do_gate_fast() {
     # trong `V2_T2_ONLY_STEPS` ⇒ `T2_ONLY_STEPS_EXPECTED` 17→18); runner đã có mã thoát riêng
     # (thiếu QEMU/cargo ⇒ mã 2) — **không** retry, **không** bỏ qua khi thiếu QEMU.
     lane_step sau 100 "persist bảy pha (K6R-04, C8)" step_persist_phases
+    lane_step sau 94 "QEMU product-smp (KT-473c)" step_product_smp
     lane_step sau6 101 "QEMU product-fault (KT-711/C6)" step_product_fault
     lane_step sau6 102 "QEMU C5 double (KT-703)" step_c5_double
     lane_step sau6 103 "QEMU RTC + date (KT-723)" step_rtc_run
     lane_step sau6 104 "QEMU net nc TCP (Q-3b)" step_net_nc
-    lane_step sau6 105 "QEMU power off/reboot (Q-6b)" step_power_run
-    lane_step sau6 106 "UEFI aarch64 firmware (Q-8)" step_uefi_a64
-    lane_step sau6 107 "UEFI x86_64 firmware (Q-8)" step_uefi_x64
+    lane_step sau2 105 "QEMU power off/reboot (Q-6b)" step_power_run
+    lane_step sau5 106 "UEFI aarch64 firmware (Q-8)" step_uefi_a64
+    lane_step sau5 107 "UEFI x86_64 firmware (Q-8)" step_uefi_x64
     lane_step sau6 108 "QEMU spawn(path,argv) (Q-12)" step_spawn_run
     lane_step B 89 "selftest validator rng (KT-423j)" step_rng_red
-    lane_step sau6 90 "QEMU vishell + u1b-demo (KT-424)" step_vishell_run
+    lane_step sau5 90 "QEMU vishell + u1b-demo (KT-424)" step_vishell_run
     lane_step sau3 51 "selfbreak 5 luật K6 (KT-80)" step_selfbreak
     lane_step sau3 52 "ca âm git-guard (KT-85)" step_neg1
     lane_step sau 53 "ca âm git-guard song song (R5)" step_neg2
     lane_step sau3 54 "ca âm git-guard b (KT-85b)" step_neg3
     lane_step sau5 56 "QEMU aarch64 (K4' bước 3)" step_aarch64
     lane_step main 58 "kiểm máy --cfg test (KT-256)" step_no_cfg_test
-    lane_step sau6 59 "QEMU x86_64 (K5' bước 1)" step_x86_64
+    lane_step sau2 59 "QEMU x86_64 (K5' bước 1)" step_x86_64
     lane_step sau6 60 "QEMU virtio-input (KT-255)" step_input_run
     lane_step B 61 "selftest validator input (KT-255)" step_input_red
     lane_step B 62 "selftest validator cfg-test (KT-256)" step_no_cfg_test_red
-    lane_step sau6 63 "QEMU virtio-gpu (KT-263)" step_gpu_run
+    lane_step sau5 63 "QEMU virtio-gpu (KT-263)" step_gpu_run
     # **KT-333c** — id **79**, làn **sau6** (xem chú thích làn: bước **mở QEMU + ghi
     # `kernel/target`** không được nằm ở làn nền chỉ-đọc; đo được 21 s nên vào T2, và T1 bỏ qua).
     lane_step sau6 79 "QEMU virtio-gpu x86_64 + ca âm không GPU (KT-337/KT-333c)" step_gpu_x86_64
@@ -203,7 +209,6 @@ do_gate_fast() {
     # ảnh `product-smp` (`u_harts>=2`, `switch>=1`, `refuse=0`, `# tlb: acks>0 timeouts=0`) +
     # ca âm `single-hart` phải đỏ ở `u_harts>=2`. Cùng làn `sau6` (mở QEMU), đăng ký **cuối**
     # để nếu runner kết thúc bằng ảnh ca âm thì không bước nào sau còn dùng ảnh đó.
-    lane_step sau6 94 "QEMU product-smp (KT-473c)" step_product_smp
     lane_step C 64 "selftest validator gpu (KT-263)" step_gpu_red
     lane_step B 66 "selftest soak aarch64 (KT-265)" step_a64_soak_selfcheck
     lane_step D 67 "selftest budget aarch64 (KT-265)" step_a64_budget
