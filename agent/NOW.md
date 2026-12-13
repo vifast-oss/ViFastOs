@@ -12,7 +12,16 @@
      **tái dùng** bằng chứng `nightly` cũ (§6.3) thay vì chạy lại ~2 h; phiếu `DM-08`/`DM-09`/`DM-10` cho phần
      còn lại (định danh 2 hash, gốc kernel `tlb timeouts`, chế độ `--only` để lặp).
 
-1. **Dọn tài liệu 4 tầng ngữ cảnh (`KT-733..KT-735`)**:
+1. **G1 ĐẠT (`KT-739..KT-739i`) — tầng trên, 0 dòng kernel/spec**:
+   - `tools/vifast-uigw bridge`/`hub`: tách text console vs khung COBS, nuôi `Gateway`, `--ps-cmd` dựng
+     `Snapshot` từ bảng `ps` **thật**; terminal **hai chiều**; `--ps-every-ms`; `agent --follow`.
+   - Shell U-mode phát **khung `Snapshot`** dạng **hex text** (`# shell: ps-frame … hex=…`) ngay trên
+     console — dữ liệu có cấu trúc từ ảnh thật, **không** mở tiến trình mới (`DM-02` chưa cần).
+   - Bằng chứng thật: `bridge --serial file:<log QEMU> --frames 1` → `frames_ok=1 events=1`;
+     `tools/uigw-demo.sh --from-log <log>` dựng cây có `Processes` `pid=45/47/49 state=Ready`.
+   - Bài học T2 #50 (byte `0x00` làm `grep` coi log là binary): `agent/JOURNAL/t2-50-binary-console-bai-hoc.md`.
+
+2. **Dọn tài liệu 4 tầng ngữ cảnh (`KT-733..KT-735`)**:
    - Đã tạo tag lưu trữ **`docs-archive-2026-12`** trên `5accaa45`, xoá 1.477 tệp lịch sử/log dư, giữ đủ tập ghim cổng (`verify-numbers`, `k6-evidence`, `nightly-evidence`, `scope-table`, `parity-baseline`, `build-identity`, `check_report`).
    - Thay bộ `docs/` v1 lỗi thời bằng [`docs/README.md`](../docs/README.md), [`docs/ROADMAP.md`](../docs/ROADMAP.md) và `docs/hien-trang/00..06`.
    - Thêm checker `tools/check-doc-links.py` (chặn link gãy + giữ ngân sách dòng Tầng 1) nối vào `vifast check`.
@@ -23,9 +32,10 @@
 
 ## Bước kế tiếp (pha G1 → G2)
 
-- **`KT-739` (G1-a, đang làm)**: `tools/vifast-uigw bridge` — tách text console khỏi khung COBS, nuôi `Gateway`
-  **ở host**, `--ps-cmd` dựng `Snapshot` từ bảng `ps` thật; 0 dòng `kernel/`, 0 dòng `spec/`. G1-b (kernel
-  `MAX_PROCS` + `user/uigw`) mở `DM-02` sau khi có test đỏ-trước.
+- **G2-hosted (kế tiếp)**: cửa sổ **Files** từ `ls` của guest (parse dòng entry trên console, giữ nguyên
+  `Terminal`/`Processes`); `termsrv`/`uigw` chạy trong ảnh chỉ mở khi cần stream/resize (`DM-02`/`DM-04`).
+- **`DM-08`** (định danh 2 hash) và **`DM-10`** (`gate --only` lặp) chờ duyệt/đo; **`DM-09`** (gốc kernel
+  `tlb timeouts`) vẫn mở. Đợt nightly cuối ngày vẫn phải chạy trên cây chốt (danh tính mới `6ac3b8ff`).
 - **`KT-740` (G2)**: `user/termsrv` bọc shell thật qua `spawn` (`KT-731`) — mở Demand Ticket `DM-02` / `DM-04` trong [`agent/DEMAND.md`](DEMAND.md) ngay khi test đỏ đụng giới hạn `MAX_PROCS=6` hoặc `term.vidl`.
 
 ## 8 việc gần nhất đã chốt

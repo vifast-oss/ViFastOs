@@ -4,19 +4,23 @@ Người ghi: **Agent 2 / Lead**. Cập nhật sau mỗi bước.
 Lịch sử trước đợt dọn lưu tại tag **`docs-archive-2026-12`**.
 
 ```
-=== KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-13 (quy trình: cân làn T2 + `vifast scope`) ===
-HEAD          : `2713aaa1` — T2 #49 **PASS 103/103**; `check` PASS trong pha1 của #49 (58 bước)
-KẾ HOẠCH      : `docs/ROADMAP.md` (Headless UI Gateway G0→G5) + `agent/DEMAND.md` (kernel theo nhu cầu, thêm DM-08/09/10)
-ĐIỂM VÀO      : `agent/NOW.md` · `agent/JOURNAL/quy-trinh-phat-trien.md` (đo chỗ nghẽn quy trình + cách sửa)
-CỔNG GẦN NHẤT : T2 #49 PASS `# gate-steps registered=103 ran=103 skipped=0 failed=0` @`2713aaa1`,
-                `# step-time-total 1134172 ms` (pha1=303486, pha2=829345), `# measure-key: commit=2713aaa1… build-inputs=9c23804e77ffb0de dirty=0 untracked=0 toolchain=1.100.0 seeds=1000`.
-                Lỗi đã xử lý trong ngày: #47 FAIL 1/103 (`product-smp: # tlb timeouts=1`, T-INFRA dưới tải — DM-09);
-                #48 FAIL 1/103 (`product-general: .corespace=189744 < 703944`, do KT-740 tách làn làm hai làn cùng
-                dựng `vifast-kbin-riscv64` riscv64 dùng chung) ⇒ sửa gốc bằng luật làn theo tài nguyên ở KT-742.
-                `nightly --core` gần nhất #6 PASS 3/3 (`inputs=7d66033f`); bao đóng kernel đã đổi từ đó (`KT-731`
-                `proc_spawn.rs`) ⇒ lượt nightly của đợt này chạy trên `2713aaa1`.
-KIẾN TRÚC     : 5 tầng + Lõi Kép (`StaticStore` + `UntypedStore`), 0 driver trong kernel, 3 arch + UEFI, `spawn` 0-ABI (`KT-731`), Headless UI Gateway G0 (`vifast-ui-proto` + `vifast-gateway-core` + `vifast-uigw`).
+=== KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-13 (G1 ĐẠT + làn T2 theo tài nguyên + `vifast scope`) ===
+HEAD          : `836507e9` — `check` PASS 58/58; T2 #50 (số ở dòng dưới)
+KẾ HOẠCH      : G0 DONE; **G1 ĐẠT** (host + shell, **0 dòng `kernel/`, 0 dòng `spec/`**); G2 **một phần** (terminal hai chiều browser ↔ shell thật); `DM-02` **CHƯA CẦN** (không mở tiến trình mới)
+ĐIỂM VÀO      : `agent/NOW.md` · `agent/JOURNAL/g1a-bridge.md` (G1) · `agent/JOURNAL/quy-trinh-phat-trien.md` (đo nghẽn cổng)
+CỔNG GẦN NHẤT : T2 #50 PASS 103/103 `@836507e9` — `# gate-steps registered=103 ran=103 skipped=0 failed=0`, `# step-time-total 1080161 ms`, `# measure-key: commit=836507e9… build-inputs=6ac3b8ff28662839 dirty=0 untracked=0` ; `check` PASS 58/58 trên `836507e9`.
+                `nightly --core` #8 PASS 3/3, **đo trên** `de9f6216` (`# build: algo=kt134-v6 inputs=9c23804e77ffb0de dirty=0`):
+                L1-full 1281 s · Miri 1778 s · đột biến 3160 s (không soak). Lưu bằng chứng + `agent/reports/STATUS.md` ở `02fda2fb`.
+                Sau đó merge G1 (thêm `user/programs/shell.rs`, `lib/vifast-ui-proto/tests/ps_frame.rs`, `tools/vifast-uigw`) ⇒ ảnh đổi
+                danh tính ảnh; phạm vi `nightly` (kernel/`lib/` lõi) **không đổi** — `./bin/vifast scope` in `closure-diff files=0` nên tái dùng
+                bằng chứng theo §6.3 được, và lượt đo lại đầy đủ vẫn nằm trong đợt tích hợp này (T2 #50).
+LỖI ĐÃ SỬA    : T2 #50 FAIL 5/103 (ktest/aarch64/x86_64/hardening/product-all) vì shell in **byte `0x00`** ra console
+                ⇒ `grep` coi log là binary (`Binary file … matches`) và `grep -c` vỡ; sửa gốc bằng cách in khung **hex text**
+                (`# shell: ps-frame … hex=…`) + `HexFrameScanner` ở host — T2 #51 xanh lại, xem `agent/JOURNAL/t2-50-binary-console-bai-hoc.md`.
+KIẾN TRÚC     : 5 tầng + Lõi Kép (`StaticStore` + `UntypedStore`), 0 driver trong kernel, 3 arch + UEFI, `spawn` 0-ABI (`KT-731`),
+                Headless UI Gateway: lõi host `vifast-ui-proto`/`vifast-gateway-core`/`vifast-uigw` (bridge/hub) + shell U-mode phát khung `Snapshot`.
 K6            : 18 ĐẠT / 3 MỘT PHẦN (`G4`, `N1`, `N3`) / 0 KHÔNG / 1 N/A — bảng `agent/JOURNAL/K6-EVIDENCE-CURRENT.md`.
-TASK          : 3 task DONE trong ngày (`KT-740` cân làn + cách ly `product-smp`, `KT-741` `./bin/vifast scope`, `KT-742` luật làn theo tài nguyên) / 1 READY (`KT-739` G1-a bridge host) / 1 BLOCKED (`KT-732`). (Lịch sử tại tag `docs-archive-2026-12`.)
-ĐANG CHẠY    : G1-a (`tools/vifast-uigw bridge`, host-only, 0 dòng kernel) — recon `agent/JOURNAL/recon-g1.md`.
+TASK          : `KT-739..KT-739i` DONE (G1); `KT-740..742` quy trình (làn/`scope`/sổ); `KT-732` BLOCKED; `DM-08/09/10` chờ duyệt/đo.
+ĐANG CHẠY    : đo lại đợt tích hợp (T2 #50); kế tiếp trục G2-hosted (Files từ `ls` guest) nếu còn giờ, không đụng kernel.
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===
+```
