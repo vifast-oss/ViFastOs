@@ -5,7 +5,7 @@ Lịch sử trước đợt dọn lưu tại tag **`docs-archive-2026-12`**.
 
 ```
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-13 (G1 ĐẠT + G2/G3/G4 một phần, 0 dòng kernel) ===
-HEAD          : `7dbcc82f` — `check` PASS 58/58 `@7dbcc82f`; T2 #52 PASS 103/103 `@35ce75f7`; từ đó là tầng trên (G1/G2 sống + file manager hai chiều) ⇒ **T2 gộp kế tiếp** theo D2-371 `@35ce75f7` — `# gate-steps registered=103 ran=103 skipped=0 failed=0`, pha1=301926 ms pha2=795214 ms, `# step-time-total 1098483 ms`, `build-inputs=6ac3b8ff28662839 dirty=0`
+HEAD          : `cc51ff04` — `check` PASS 58/58 `@cc51ff04`; T2 #52 PASS 103/103 `@35ce75f7`; từ đó là tầng trên (G1/G2 sống + file manager hai chiều) ⇒ **T2 gộp kế tiếp** theo D2-371 `@35ce75f7` — `# gate-steps registered=103 ran=103 skipped=0 failed=0`, pha1=301926 ms pha2=795214 ms, `# step-time-total 1098483 ms`, `build-inputs=6ac3b8ff28662839 dirty=0`
 KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai chiều + `Files (guest)` từ `ls` thật);
                 **G3 một phần** (2 tab đồng bộ + nối lại `last_seq` ⇒ delta, rơi khỏi log ⇒ Snapshot);
                 **G4 một phần** (audit JSONL `/audit` + `--audit-log`); tất cả **0 dòng `kernel/`, 0 dòng `spec/`**.
