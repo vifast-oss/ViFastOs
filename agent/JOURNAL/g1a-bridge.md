@@ -107,6 +107,20 @@ ngay sau bảng `ps` trên **cùng** dòng console:
 
   Đây là "audit ghi bền" **mức host** (tệp trên máy chạy bridge); bền trong ảnh cần `fssrv` ⇒ `DM-11`.
 
+## 3f. Hai tab, nối lại và cái nhìn của người vận hành (`KT-739l`/`KT-739m`)
+
+* **Hai tab**: cùng một cây, cùng `seq`. Test dựng 2 client WS thật (`local` + `remote#2`), đẩy một dòng
+  console ⇒ **cả hai** nhận `Upsert` và thấy cùng nội dung.
+* **Nối lại**: trang giữ trạng thái của nó và xin `Attach { last_seq }`.
+  - `last_seq == seq` ⇒ gateway **không** gửi lại `Snapshot`, chỉ `Ack` (đo bằng: mirror của client mới
+    **rỗng**, chứng minh không có Snapshot lén).
+  - `last_seq` nằm trong cửa sổ log ⇒ phát **delta** đúng `seq+1` liền mạch.
+  - `last_seq` đã rơi khỏi cửa sổ log (đẩy > `MAX_EVENT_LOG = 256` sự kiện) ⇒ tự rơi về `Snapshot`
+    đầy đủ (mirror dựng lại được cây) — đúng luật "không chắc thì đồng bộ lại toàn bộ".
+* **Người vận hành thấy gì**: trang chủ thêm bảng **Cây ngữ nghĩa** (dump mọi nút, nên cửa sổ do guest
+  đẩy lên như `Processes`, `Files (guest)` hiện ra dù bảng điều khiển riêng chưa biết chúng) và bảng
+  **Kiểm toán** poll `GET /audit` mỗi 2 giây — cùng dữ liệu agent đọc, không phải log riêng.
+
 ## 4. Cách chạy trên QEMU (G1-b, khi có `DM-02`)
 
 ```bash

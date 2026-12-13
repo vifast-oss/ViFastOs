@@ -1,0 +1,56 @@
+# Nhật ký ngày 2026-12-13 — Headless UI Gateway tới G1 ĐẠT, G2/G3/G4 mức host
+
+Người ghi: Agent 2 / Lead. Mọi con số dưới đây **trích nguyên văn** từ output của lệnh ghi kèm.
+
+## 1. Quy trình: T2 nhanh hơn 34 %, rồi một lần đỏ vì định dạng log
+
+| Lượt | Commit | Kết quả | Ghi chú |
+|---|---|---|---|
+| #47 | `8b7b396d` | FAIL 1/103, `# step-time-total 1715347 ms` | `product-smp` đỏ `tlb timeouts=1` dưới tải ⇒ tách làn độc quyền (`DM-09`) |
+| #48 | — | FAIL 1/103, `# step-time-total 1082238 ms` | hai làn cùng dựng `vifast-kbin-riscv64` ⇒ `.corespace=189744 < 703944` |
+| #49 | `2713aaa1` | **PASS 103/103**, `# step-time-total 1134172 ms` | `KT-742`: làn chia theo **tài nguyên**, không chia đều |
+| #50 | `b33804e5` | FAIL 5/103, `# step-time-total 1085911 ms` | shell in byte `0x00` ra console ⇒ `grep` coi log là binary (5 bước đỏ dây chuyền) |
+| #51 | `836507e9` | **PASS 103/103**, `# step-time-total 1080161 ms`, `build-inputs=6ac3b8ff28662839` | khung đổi sang **hex text**; `HexFrameScanner` ở host |
+
+Bài học: kênh chia sẻ với harness **phải** là text `grep` được; khung nhị phân đi qua kênh riêng hoặc hex.
+Chi tiết: [`t2-50-binary-console-bai-hoc.md`](t2-50-binary-console-bai-hoc.md).
+
+## 2. G1 — dữ liệu thật từ ảnh, 0 dòng kernel/spec
+
+* Shell U-mode phát `Event::Snapshot` của `ps` dưới dạng **hex text** trên **một** dòng
+  `# shell: ps-frame n=3 bytes=125 hex=…` (encoder viết tay đúng khuôn `msg.rs`; test byte-for-byte
+  `lib/vifast-ui-proto/tests/ps_frame.rs` bắt được 2 lỗi khi viết).
+* Host: `vifast-uigw bridge`/`hub` tách text vs khung, nuôi `Gateway`, adapter **giữ Terminal** khi
+  `Snapshot` của guest tới (cửa sổ `Processes`), `--ps-every-ms`, `agent --follow`.
+* Bằng chứng chạy thật trên log QEMU của `product-riscv64.sh` (`checks=80 fails=0`):
+
+  ```text
+  $ ./target/debug/vifast-uigw bridge --serial file:/tmp/g1q/kt343-product.log --frames 1
+  # bridge: bytes=12029 text=11904 frames_ok=1 frames_bad=0 events=1
+  ```
+
+  và `tools/uigw-demo.sh --from-log` dựng cây có `pid=45/47/49 state=Ready`.
+
+## 3. G2/G3/G4 — ba lát host, cùng một luật "không đụng kernel trước"
+
+| Mã | Lát | Bằng chứng |
+|---|---|---|
+| `KT-739j` | `Files (guest)` từ `ls` thật; `hub --ls-every-ms` | log thật: `f hello.elf`, `f u1a.elf` |
+| `KT-739k` | audit JSONL: `GET /audit` + `hub --audit-log` ghi nối | `{"actor":"agent:1",…,"outcome":"allowed"}` |
+| `KT-739l` | 2 tab đồng bộ; nối lại `last_seq` ⇒ delta; rơi khỏi log ⇒ Snapshot | 14 test hub PASS |
+| `KT-739m` | web: bảng **Cây ngữ nghĩa** + **Kiểm toán** poll `/audit` | test HTTP khẳng định 2 bảng có mặt |
+
+Tổng test ba crate UI: **62 PASS, 0 FAIL**; `clippy -D warnings` sạch; `check` 58/58.
+
+## 4. Việc còn lại (đúng thứ tự)
+
+1. Chạy **T2 gộp** trên cây chốt hôm nay + `nightly --core` #9 (đang chạy) ⇒ ghi số vào `STATE`.
+2. **G3 trên QEMU thật**: mở 2 tab vào `hub` nối chardev QEMU (hiện đã chứng minh bằng log phát lại +
+   test in-process; cần một lần chạy sống để đóng dấu).
+3. `user/termsrv`/`user/uigw` chỉ mở khi có nhu cầu thật (stream/resize) — `DM-02`/`DM-04`/`DM-11`.
+4. `DM-08` (tách `inputs=`) và `DM-10` (`gate --only`) chờ Agent 0 duyệt/đo.
+
+## 5. Cổng chốt ngày
+
+- `nightly --core` #9 PASS 3/3, **đo trên** `ab62e23f` (`inputs=6ac3b8ff28662839`; commit `35ce75f7` chỉ thêm log bằng chứng): L1-full 1397 s, Miri 1779 s, đột biến 3159 s (không soak).
+- T2 #52 PASS 103/103 `@35ce75f7` — `# gate-steps registered=103 ran=103 skipped=0 failed=0`, pha1=301926 ms pha2=795214 ms, `# step-time-total 1098483 ms`, `build-inputs=6ac3b8ff28662839 dirty=0`

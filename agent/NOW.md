@@ -23,6 +23,9 @@
      log QEMU thật cho `f hello.elf`, `f u1a.elf`.
    - **G4-hosted**: `GET /audit` (JSONL) + `hub --audit-log` ghi nối ra tệp; demo in bản ghi thật
      `{"actor":"agent:1",…,"outcome":"allowed"}`.
+   - **G3-hosted**: 2 tab thấy cùng cập nhật; nối lại `last_seq` ⇒ delta liền mạch, rơi khỏi `MAX_EVENT_LOG`
+     ⇒ tự Snapshot (`KT-739l`).
+   - **Web**: bảng *Cây ngữ nghĩa* (mọi cửa sổ, kể cả do guest đẩy lên) + *Kiểm toán* poll `/audit` (`KT-739m`).
    - Bài học T2 #50 (byte `0x00` làm `grep` coi log là binary): `agent/JOURNAL/t2-50-binary-console-bai-hoc.md`.
 
 2. **Dọn tài liệu 4 tầng ngữ cảnh (`KT-733..KT-735`)**:
