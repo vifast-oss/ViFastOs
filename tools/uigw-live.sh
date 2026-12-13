@@ -17,6 +17,7 @@
 #   bash tools/uigw-live.sh --g4b                     # phá huỷ cần Local duyệt: agent xin vé, local duyệt
 #   bash tools/uigw-live.sh --render /tmp/ui.svg      # G5: renderer native (SVG) từ **cây thật**
 #   bash tools/uigw-live.sh --g3b                     # tab vắng đủ lâu (log trượt cửa sổ) ⇒ nối lại nhận Snapshot
+#   bash tools/uigw-live.sh --g4c                     # scope: remote bị chặn ghi, local ghi được
 #   bash tools/uigw-live.sh --seconds 12 --keep-log /tmp/uigw-live.log
 #
 # Yêu cầu: `qemu-system-riscv64`, OpenSBI fw_dynamic, `target/debug/vifast-uigw` (hoặc `--bin`).
@@ -33,6 +34,7 @@ FS=0
 G4=0
 G3=0
 G3B=0
+G4C=0
 G4B=0
 RENDER_OUT=""
 KEEP_LOG=""
@@ -45,6 +47,7 @@ while [ $# -gt 0 ]; do
         --g4) G4=1; shift ;;
         --g3) G3=1; shift ;;
         --g3b) G3B=1; shift ;;
+        --g4c) G4C=1; shift ;;
         --g4b) G4B=1; shift ;;
         --render) RENDER_OUT="${2:?}"; shift 2 ;;
         --seconds) SECONDS_RUN="${2:-8}"; shift 2 ;;
@@ -305,6 +308,30 @@ if [ "$G4B" = 1 ]; then
         echo "uigw-live: audit thiếu bản ghi confirmed" >&2
         exit 1
     fi
+fi
+
+if [ "$G4C" = 1 ]; then
+    echo "--- G4c: scope — remote chỉ đọc, local ghi được ---"
+    "$BIN" agent --addr "$ADDR" --role 'remote&id=9' --try-write 2>&1 |
+        tee "$TMP/remote.out" | grep -E '^# write:' || true
+    if grep -Eq 'outcome=(forbidden|no-lease)' "$TMP/remote.out" &&
+        ! grep -q 'lease=ok' "$TMP/remote.out"; then
+        echo "# live: remote bị chặn đúng (không có quyền ghi)"
+    else
+        echo "uigw-live: remote ghi được — luật scope sai" >&2
+        exit 1
+    fi
+    "$BIN" agent --addr "$ADDR" --role local --try-write 2>&1 |
+        tee "$TMP/local.out" | grep -E '^# write:' || true
+    if ! grep -q 'lease=ok outcome=ok' "$TMP/local.out"; then
+        echo "uigw-live: local bị chặn — luật scope sai" >&2
+        exit 1
+    fi
+    if "$BIN" agent --addr "$ADDR" --role local --tree | grep -q 'notes.txt'; then
+        echo "uigw-live: local ghi mà notes.txt vẫn còn" >&2
+        exit 1
+    fi
+    echo "# live: local ghi được ⇒ notes.txt đã xoá"
 fi
 
 if [ "$G3B" = 1 ]; then

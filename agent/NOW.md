@@ -37,6 +37,8 @@
      text_ok=1`), không nhận Snapshot.
    - **G3 Snapshot**: `--g3b` ⇒ tab vắng 300 sự kiện (log 256) ⇒ nối lại nhận **Snapshot**
      (`snapshot_seen=1 overflow=300 text_ok=1`), không phải delta.
+   - **G4 scope**: `--g4c` ⇒ `remote lease=rejected:Forbidden outcome=no-lease`, `local lease=ok outcome=ok`
+     (đã xoá `notes.txt`); hai probe trả lease ngay nên chạy chuỗi `--g4b --g4c` được.
    - **G4 phá huỷ**: `--g4b` ⇒ agent xin vé (`ticket=1 reason=needs-confirmation`), `local` duyệt ⇒
      `README.txt` bị xoá, audit `confirmed=1`.
    - **Một lệnh**: `./bin/vifast ui` (demo host) · `./bin/vifast ui live [--fs --render F]` (QEMU thật) ·

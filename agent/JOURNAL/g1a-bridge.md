@@ -306,6 +306,24 @@ lần `Attach { last_seq }` kế tiếp **không** trả delta nữa mà trả *
 Chạy sống: `bash tools/uigw-live.sh --g3b` (tab B vắng trong lúc A gõ 300 lệnh). Test in-process:
 `reattach_outside_event_window_gets_snapshot` (300 lệnh > 256 ⇒ đúng 1 Snapshot, text mới nhất có mặt).
 
+## 3p. Scope: `remote` **không** lấy được lease, `local` ghi được (`KT-739x`)
+
+`agent --try-write` xin lease rồi thử xoá `notes.txt`, in một dòng máy đọc được:
+
+```text
+$ bash tools/uigw-live.sh --g4b --g4c
+# write: role=remote&id=9 lease=rejected:Forbidden outcome=no-lease
+# live: remote bị chặn đúng (không có quyền ghi)
+# write: role=local lease=ok outcome=ok
+# live: local ghi được ⇒ notes.txt đã xoá
+```
+
+Điểm cần biết: client **luôn** phải xin **writer lease** (kể cả `local`), nên "Remote chỉ đọc" được
+cưỡng chế ở tầng lease (`Rejected{Forbidden}`) **trước** khi tới policy hành động. Hai probe trả lease
+ngay sau khi xong ⇒ chạy liên tiếp `--g4b` rồi `--g4c` không bị TTL 150 s chặn (đã gặp lỗi thật này).
+
+Test in-process: `remote_cannot_obtain_write_lease_but_local_can_write`.
+
 ## 4. Cách chạy trên QEMU (G1-b, khi có `DM-02`)
 
 ```bash

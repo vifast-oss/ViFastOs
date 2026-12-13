@@ -705,3 +705,64 @@ fn reattach_outside_event_window_gets_snapshot() {
         "Snapshot phải dựng lại text mới nhất"
     );
 }
+
+#[test]
+fn remote_cannot_obtain_write_lease_but_local_can_write() {
+    let srv = HostedServer::start("127.0.0.1:0", 100).expect("server");
+    let addr = srv.addr().to_string();
+
+    let mut remote = GatewayClient::connect(&addr, "remote", 9).expect("remote");
+    remote.attach(None).expect("attach remote");
+    match remote.request_write() {
+        Ok(vifast_ui_proto::Event::Rejected {
+            reason: vifast_ui_proto::RejectReason::Forbidden,
+            ..
+        }) => {}
+        other => panic!("remote phải bị chặn lease, gặp {other:?}"),
+    }
+    let item = remote
+        .mirror
+        .sorted_nodes()
+        .into_iter()
+        .find(|n| n.label.as_deref() == Some("notes.txt"))
+        .expect("phải có notes.txt");
+    match remote.call(
+        Some(item.version),
+        vifast_ui_proto::Action::Invoke {
+            node: item.id,
+            name: String::from("delete"),
+            arg: vifast_ui_proto::Value::None,
+        },
+    ) {
+        Ok(vifast_ui_proto::Event::Rejected { .. }) => {}
+        other => panic!("remote không được xoá, gặp {other:?}"),
+    }
+
+    let mut local = GatewayClient::connect(&addr, "local", 0).expect("local");
+    local.attach(None).expect("attach local");
+    local.request_write().expect("lease local");
+    let item = local
+        .mirror
+        .sorted_nodes()
+        .into_iter()
+        .find(|n| n.label.as_deref() == Some("notes.txt"))
+        .expect("local thấy notes.txt");
+    local
+        .call(
+            Some(item.version),
+            vifast_ui_proto::Action::Invoke {
+                node: item.id,
+                name: String::from("delete"),
+                arg: vifast_ui_proto::Value::None,
+            },
+        )
+        .expect("local xoá");
+    assert!(
+        local
+            .mirror
+            .sorted_nodes()
+            .iter()
+            .all(|n| n.label.as_deref() != Some("notes.txt")),
+        "local xoá notes.txt xong thì cây không còn nó"
+    );
+}

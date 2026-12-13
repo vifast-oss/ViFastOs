@@ -98,6 +98,7 @@ fn main() -> ExitCode {
             let mut overflow = 0u32;
             let mut delete_label: Option<String> = None;
             let mut confirm_ticket: Option<u64> = None;
+            let mut try_write = false;
             let mut i = 1;
             while i < args.len() {
                 match args[i].as_str() {
@@ -141,6 +142,10 @@ fn main() -> ExitCode {
                         delete_label = Some(args[i + 1].clone());
                         i += 2;
                     }
+                    "--try-write" => {
+                        try_write = true;
+                        i += 1;
+                    }
                     "--confirm" if i + 1 < args.len() => {
                         confirm_ticket = args[i + 1].parse().ok();
                         i += 2;
@@ -172,6 +177,59 @@ fn main() -> ExitCode {
                     }
                 }
             }
+            if try_write {
+                // **G4-hosted** — chứng minh luật scope: `remote` **không** ghi được, `local` ghi được.
+                let node = cli
+                    .mirror
+                    .sorted_nodes()
+                    .into_iter()
+                    .find(|n| n.label.as_deref() == Some("notes.txt"));
+                let Some(node) = node else {
+                    eprintln!("write: không thấy notes.txt trong cây");
+                    return ExitCode::from(1);
+                };
+                let lease = match cli.request_write() {
+                    Ok(Event::Ack { .. }) => String::from("ok"),
+                    Ok(Event::Rejected { reason, .. }) => format!("rejected:{reason:?}"),
+                    Ok(_) => String::from("ok"),
+                    Err(e) => {
+                        eprintln!("write: xin lease lỗi: {e}");
+                        return ExitCode::from(1);
+                    }
+                };
+                let outcome = match cli.call(
+                    Some(node.version),
+                    Action::Invoke {
+                        node: node.id,
+                        name: String::from("delete"),
+                        arg: Value::None,
+                    },
+                ) {
+                    Ok(Event::Rejected {
+                        reason: vifast_ui_proto::RejectReason::Forbidden,
+                        ..
+                    }) => String::from("forbidden"),
+                    Ok(Event::Rejected {
+                        reason: vifast_ui_proto::RejectReason::NoWriteLease,
+                        ..
+                    }) => String::from("no-lease"),
+                    Ok(Event::Rejected { reason, .. }) => format!("rejected:{reason:?}"),
+                    Ok(_) => String::from("ok"),
+                    Err(e) => {
+                        eprintln!("write: gửi lỗi: {e}");
+                        return ExitCode::from(1);
+                    }
+                };
+                println!("# write: role={role} lease={lease} outcome={outcome}");
+                // Trả lease để tiến trình kế tiếp (cùng cổng) không bị chặn bởi TTL 150 s.
+                match cli.call(
+                    None,
+                    Action::Session(vifast_ui_proto::SessionOp::ReleaseWrite),
+                ) {
+                    Ok(_) => {}
+                    Err(e) => eprintln!("# write: trả lease lỗi (bỏ qua): {e}"),
+                }
+            }
             if let Some(label) = delete_label.clone() {
                 // **G4-hosted** — hành động **phá huỷ** trên nút của workspace: agent bị policy đòi
                 // xác nhận từ `Local`; in ra vé để người/tiến trình khác duyệt.
@@ -188,14 +246,15 @@ fn main() -> ExitCode {
                     eprintln!("delete: không thấy nút chứa `{label}`");
                     return ExitCode::from(1);
                 };
-                match cli.call(
+                let deleted = cli.call(
                     Some(node.version),
                     Action::Invoke {
                         node: node.id,
                         name: String::from("delete"),
                         arg: Value::None,
                     },
-                ) {
+                );
+                match deleted {
                     Ok(Event::Rejected {
                         reason: vifast_ui_proto::RejectReason::NeedsConfirmation { ticket },
                         ..
@@ -205,6 +264,14 @@ fn main() -> ExitCode {
                         eprintln!("delete: gửi lỗi: {e}");
                         return ExitCode::from(1);
                     }
+                }
+                // Nhường lease ngay: vé xác nhận đã in ra, tiến trình duyệt (`--confirm`) là client khác.
+                match cli.call(
+                    None,
+                    Action::Session(vifast_ui_proto::SessionOp::ReleaseWrite),
+                ) {
+                    Ok(_) => {}
+                    Err(e) => eprintln!("# delete: trả lease lỗi (bỏ qua): {e}"),
                 }
             }
             if let Some(ticket) = confirm_ticket {
