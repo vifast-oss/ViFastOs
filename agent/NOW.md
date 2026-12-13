@@ -19,6 +19,10 @@
      console — dữ liệu có cấu trúc từ ảnh thật, **không** mở tiến trình mới (`DM-02` chưa cần).
    - Bằng chứng thật: `bridge --serial file:<log QEMU> --frames 1` → `frames_ok=1 events=1`;
      `tools/uigw-demo.sh --from-log <log>` dựng cây có `Processes` `pid=45/47/49 state=Ready`.
+   - **G2-hosted**: cửa sổ `Files (guest)` từ `ls` thật (`hub --ls-every-ms`, entry đứng trước dòng tổng kết);
+     log QEMU thật cho `f hello.elf`, `f u1a.elf`.
+   - **G4-hosted**: `GET /audit` (JSONL) + `hub --audit-log` ghi nối ra tệp; demo in bản ghi thật
+     `{"actor":"agent:1",…,"outcome":"allowed"}`.
    - Bài học T2 #50 (byte `0x00` làm `grep` coi log là binary): `agent/JOURNAL/t2-50-binary-console-bai-hoc.md`.
 
 2. **Dọn tài liệu 4 tầng ngữ cảnh (`KT-733..KT-735`)**:

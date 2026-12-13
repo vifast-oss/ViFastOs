@@ -5,10 +5,10 @@ Lịch sử trước đợt dọn lưu tại tag **`docs-archive-2026-12`**.
 
 ```
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-13 (G1 ĐẠT + làn T2 theo tài nguyên + `vifast scope`) ===
-HEAD          : `836507e9` — `check` PASS 58/58; T2 #50 (số ở dòng dưới)
-KẾ HOẠCH      : G0 DONE; **G1 ĐẠT** (host + shell, **0 dòng `kernel/`, 0 dòng `spec/`**); G2 **một phần** (terminal hai chiều browser ↔ shell thật); `DM-02` **CHƯA CẦN** (không mở tiến trình mới)
+HEAD          : `0ea5f083` — `check` PASS 58/58 (sau G2-hosted Files + G4-hosted audit); T2 #52 gộp ở cuối ngày
+KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 ĐẠT một phần** (terminal hai chiều + cửa sổ `Files (guest)` từ `ls` thật); **G4 một phần** (audit JSONL `/audit` + `--audit-log`); tất cả **0 dòng `kernel/`, 0 dòng `spec/`**; `DM-02` **CHƯA CẦN**
 ĐIỂM VÀO      : `agent/NOW.md` · `agent/JOURNAL/g1a-bridge.md` (G1) · `agent/JOURNAL/quy-trinh-phat-trien.md` (đo nghẽn cổng)
-CỔNG GẦN NHẤT : T2 #50 PASS 103/103 `@836507e9` — `# gate-steps registered=103 ran=103 skipped=0 failed=0`, `# step-time-total 1080161 ms`, `# measure-key: commit=836507e9… build-inputs=6ac3b8ff28662839 dirty=0 untracked=0` ; `check` PASS 58/58 trên `836507e9`.
+CỔNG GẦN NHẤT : T2 #51 PASS 103/103 `@836507e9` (sau khi sửa gốc byte `0x00`); T2 #50 (số ở dưới để đối chiếu) PASS 103/103 `@836507e9` — `# gate-steps registered=103 ran=103 skipped=0 failed=0`, `# step-time-total 1080161 ms`, `# measure-key: commit=836507e9… build-inputs=6ac3b8ff28662839 dirty=0 untracked=0` ; `check` PASS 58/58 trên `836507e9`.
                 `nightly --core` #8 PASS 3/3, **đo trên** `de9f6216` (`# build: algo=kt134-v6 inputs=9c23804e77ffb0de dirty=0`):
                 L1-full 1281 s · Miri 1778 s · đột biến 3160 s (không soak). Lưu bằng chứng + `agent/reports/STATUS.md` ở `02fda2fb`.
                 Sau đó merge G1 (thêm `user/programs/shell.rs`, `lib/vifast-ui-proto/tests/ps_frame.rs`, `tools/vifast-uigw`) ⇒ ảnh đổi

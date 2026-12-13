@@ -90,6 +90,23 @@ ngay sau bảng `ps` trên **cùng** dòng console:
   `^# shell: ps-frame n=[1-9][0-9]* bytes=[0-9]+$`; muốn đọc lại khung từ log thì
   `vifast-uigw bridge --serial file:<log> --frames 1` (hoặc `tools/uigw-demo.sh --from-log <log>`).
 
+## 3e. Tệp và kiểm toán — hai cửa sổ nữa, vẫn không đụng kernel (`KT-739j`/`KT-739k`)
+
+* **Files (guest)**: shell đã in `  f <tên>` / `  d <tên>` **trước** dòng tổng kết `# shell: ls n=… path=…`.
+  `parse_ls_text` đọc đúng thứ tự đó (chỉ nhận lần liệt kê **hoàn chỉnh**, lấy lần **cuối**), `hub
+  --ls-every-ms` hỏi lại theo nhịp, cửa sổ `Files (guest)` xoá mục cũ và thêm mục mới. Phát lại log
+  QEMU thật cho `f hello.elf`, `f u1a.elf` (ảnh sản phẩm in ra khi chạy `ls` ở `/`).
+* **Audit**: `GET /audit` trả **JSONL** từ `policy().audit_log()`; `hub --audit-log <tệp>` ghi **nối**
+  các bản ghi mới (theo dõi số bản ghi, không đọc lại toàn bộ). Demo chạy một lệnh **qua agent** và in
+  bản ghi thật:
+
+  ```text
+  {"seq":27,"tick":10,"client":3,"actor":"agent:1","action":3,"node":3,
+   "summary":"invoke(3, run, Text(\"echo demo-audit\"))","outcome":"allowed"}
+  ```
+
+  Đây là "audit ghi bền" **mức host** (tệp trên máy chạy bridge); bền trong ảnh cần `fssrv` ⇒ `DM-11`.
+
 ## 4. Cách chạy trên QEMU (G1-b, khi có `DM-02`)
 
 ```bash

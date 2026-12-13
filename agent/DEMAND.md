@@ -19,6 +19,7 @@
 | **DM-09** | Kernel (đúng đắn) | `product-smp` đỏ oan `# tlb timeouts=1` (smp4) khi host tải cao: T2 #42/#44/#46/#47 — mỗi lần tốn ~29 phút | **ĐỎ-RỒI `[V1:ĐO]`** | Không | `KT-740` đã **cách ly** bước sang làn `sau` độc quyền (hết flake, không nới ngưỡng). Gốc: kernel chờ ack shootdown bằng vòng spin có hạn ⇒ cần test đỏ-trước ở `sim/` (trì hoãn ack) rồi mới sửa kernel |
 | **DM-10** | Quy trình | Sửa một bước vẫn phải chạy đủ 103 bước T2 (17–29 phút) chỉ để biết bước đó xanh | **THEO DÕI `[GT]`** | Không | Đề xuất `gate --fast --only <ids>`: chỉ dùng để **lặp**, in nhãn `PARTIAL`, **không** bao giờ in `PASS`, không được dùng làm bằng chứng (giữ `D2-07`) |
 
+| **DM-11** | G4 | Audit phải **bền** qua reboot/ngắt điện; hiện gateway giữ audit trong bộ nhớ, hub ghi nối ra tệp **host** | **THEO DÕI `[GT]`** | Không | `KT-739k` đã có `GET /audit` (JSONL) + `--audit-log`. Bền thật cần `fssrv` ghi append-only + `fsync`; mở khi có ca người dùng đòi audit sống sót sau reboot ảnh |
 ---
 
 ## Mẫu mở phiếu mới
