@@ -1,0 +1,26 @@
+# Cổng G1–G5 — trích NGUYÊN VĂN log máy (mọi tài liệu khác trỏ scope= vào tệp này)
+
+## T2 gần nhất: /tmp/t2-run61.log
+
+# measure-key: commit=13c9a3d4e9c57965a75f63ddf6d9575005dd2fce build-inputs=7251d0e509fc14cf dirty=0 untracked=0 toolchain=1.100.0 seeds=1000
+# gate-steps registered=103 ran=103 skipped=0 failed=0
+# gate-phase pha1=302590 ms pha2=749406 ms (tổng 1051996 ms)
+v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
+# step-time-total  1053287 ms  TỔNG gate --fast (T2)
+
+## nightly --core gần nhất: /tmp/nightly-core10.log
+
+--- nightly 1: L1-full (hợp đồng K6: 100.000 seed × smp 1,2,4,8 = 400.000)
+--- nightly 1: PASS (1346s; log /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261213-131737-5bfcf928/step-1-l1.log)
+--- nightly 2: Miri (tập chọn KT-17/KT-23..KT-43, D2-47(a))
+--- nightly 2: PASS (1777s; log /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261213-131737-5bfcf928/step-2-miri.log)
+--- nightly 3: Đột biến (`v2 mutants --all --jobs 1`: 41 mục = selfbreak + 40 đột biến / 60 khai báo đã thay thế, §9.9)
+--- nightly 3: PASS (3153s; log /Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261213-131737-5bfcf928/step-3-mutation.log)
+# build: algo=kt134-v6 inputs=7251d0e509fc14cf dirty=0
+
+## Chạy sống trên QEMU thật: tools/uigw-live.sh
+
+# resume: last_seq=2 delta_after_ack=0 nodes=13 snapshot=0 snapshot_seen=1 overflow=300 text_ok=1
+# write: role=remote&id=9 lease=rejected:Forbidden outcome=no-lease
+# write: role=local lease=ok outcome=ok
+# render: nodes=13 out=/tmp/g5-ui.png fmt=png bytes=1844048

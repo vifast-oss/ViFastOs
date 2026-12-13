@@ -1,0 +1,65 @@
+# BRIEFING Agent 0 — Headless UI Gateway G1→G5 (mức host, không đụng kernel)
+
+Cập nhật: sáng Chủ nhật. Mọi con số dưới đây dán nguyên văn từ tệp đã commit (khối `scope=`), không viết tay.
+
+## 1. Đã có gì (chạy được ngay trên máy đo)
+
+| Thứ | Lệnh | Thấy gì |
+|---|---|---|
+| Demo không QEMU | `./bin/vifast ui` | cây ngữ nghĩa + `Processes` + `Files (guest)` trong một lần chạy |
+| Live QEMU thật | `./bin/vifast ui live --fs` | shell thật → khung hex → hub → cây có `pid=` thật |
+| Đa client + resume | `./bin/vifast ui live --two-tabs --g3 --g3b` | delta khi còn cửa sổ log, **Snapshot** khi đã trượt khỏi cửa sổ |
+| Policy | `./bin/vifast ui live --g4 --g4b --g4c` | rate limit, phá huỷ hai pha (vé→duyệt), scope remote/local |
+| Renderer | `... --render /tmp/ui.svg` hoặc `... --render /tmp/ui.png` | SVG nhiều cột / PNG bằng font của `gpu_console` |
+| Xem lại log | `vifast-uigw render --from-log <log> --out ui.png --scale <hệ số>` | ảnh phóng to từ log, không cần QEMU |
+
+Crate: `lib/vifast-ui-proto` (kiểu + codec + COBS), `lib/vifast-gateway-core` (state store, event log, lease,
+dedupe, policy/confirm/audit, `AppBackend`), `tools/vifast-uigw` (HTTP/WS thuần std, bridge/hub/agent/render CLI,
+web UI DOM thuần). Shell U-mode phát `Event::Snapshot` dạng **hex text** trên console.
+
+## 2. Bằng chứng cổng (dán nguyên văn)
+
+```text scope=agent/JOURNAL/g1-cong.log
+# step-time-total  1053287 ms  TỔNG gate --fast (T2)
+# gate-steps registered=103 ran=103 skipped=0 failed=0
+```
+
+```text scope=agent/JOURNAL/g1-cong.log
+# build: algo=kt134-v6 inputs=7251d0e509fc14cf dirty=0
+```
+
+```text scope=agent/JOURNAL/g1-cong.log
+# resume: last_seq=2 delta_after_ack=0 nodes=13 snapshot=0 snapshot_seen=1 overflow=300 text_ok=1
+# write: role=remote&id=9 lease=rejected:Forbidden outcome=no-lease
+# write: role=local lease=ok outcome=ok
+# render: nodes=13 out=/tmp/g5-ui.png fmt=png bytes=1844048
+```
+
+## 3. Trạng thái pha (định nghĩa ở `docs/ROADMAP.md`)
+
+| Pha | Trạng thái | Còn thiếu để “xong” |
+|---|---|---|
+| G1 | **ĐẠT** | — |
+| G2 | một phần | terminal hai chiều + `Files (guest)` open/delete đã có; resize/stream thật cần `DM-04` (`termsrv`) |
+| G3 | một phần | hai tab + reconnect delta/Snapshot đã có; file manager trên `fssrv` (**`DM-05`**) và nhiều phiên hơn |
+| G4 | một phần | rate limit, phá huỷ hai pha, scope, audit JSONL đã có; audit **bền trên `fssrv`** = `DM-11` |
+| G5 | một phần | SVG + PNG raster bằng đúng font `gpu_console`; renderer **trong guest** trên `gpusrv` là việc tiếp theo |
+
+## 4. Quyết định còn hiệu lực cho đợt này
+
+* **Không sửa `kernel/`, không sửa `spec/`**: mọi thứ chạy qua console + tầng 4–5.
+* `DM-02` (thêm slot tiến trình cho `user/uigw`) **chưa cần**: chưa có yêu cầu stream/resize.
+* Thay đổi kernel chỉ khi có **DM** kèm test đỏ-trước từ tầng trên (`D2-371`).
+
+## 5. Việc nên làm tiếp (theo thứ tự giá trị)
+
+* Renderer **trong guest** (`gpusrv` + `inputsrv`) dùng lại đúng cây này — mở G5 thật.
+* `DM-11`: audit bền trên `fssrv` (đang ghi JSONL ở host).
+* `DM-04`/`DM-05` khi cần terminal stream / file manager thật trong ảnh.
+* Kiểm thị giác web UI (hiện đã kiểm bằng assertion HTTP, chưa chụp màn hình trong CI).
+
+## 6. Điểm vào tài liệu
+
+* Kiến trúc: `docs/hien-trang/05-ui-gateway.md`, `agent/JOURNAL/kien-truc-headless-ui-gateway.md`.
+* Nhật ký chi tiết từng mốc: `agent/JOURNAL/g1a-bridge.md`.
+* Trạng thái + cổng: `agent/STATE.md`.
