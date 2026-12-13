@@ -7,7 +7,7 @@
 //! vào gateway của [`HostedServer`] qua `ingest_events`. `--ps-cmd` giữ đường lui: bơm `ps\n`, đọc
 //! bảng console, dựng `Snapshot` từ dữ liệu **thật** rồi nạp cùng đường.
 
-use std::io;
+use std::io::{self, Write};
 use std::process::ExitCode;
 use std::sync::{mpsc, Arc};
 use std::thread;
@@ -34,7 +34,7 @@ fn usage() {
     eprintln!(
         "dùng: vifast-uigw hub [--bind 127.0.0.1:8787] [--serial tcp:HOST:PORT]\n  \
          [--ps-cmd 'ps\\n'] [--ps-every-ms MS] [--ls-every-ms MS] [--ls-cmd 'ls\\n']\n  \
-         [--log tệp] [--root NHÃN] [--timeout-ms MS]"
+         [--log tệp] [--audit-log tệp] [--root NHÃN] [--timeout-ms MS]"
     );
 }
 
@@ -49,6 +49,7 @@ pub fn run(args: &[String]) -> ExitCode {
     let mut ps_every_ms: Option<u64> = None;
     let mut ls_every_ms: Option<u64> = None;
     let mut ls_cmd: Option<String> = None;
+    let mut audit_log: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         let need = |i: usize| args.get(i + 1).cloned();
@@ -79,6 +80,10 @@ pub fn run(args: &[String]) -> ExitCode {
             }
             "--log" => {
                 log = need(i);
+                i += 2;
+            }
+            "--audit-log" => {
+                audit_log = need(i);
                 i += 2;
             }
             "--root" => {
@@ -120,6 +125,38 @@ pub fn run(args: &[String]) -> ExitCode {
         }
     };
     println!("vifast-uigw hub listening on http://{}", srv.addr());
+
+    // **G4-hosted** — ghi nối nhật ký kiểm toán ra tệp (gateway giữ audit trong bộ nhớ; tệp là bản
+    // bền tối thiểu, chưa cần `fssrv`). `GET /audit` phục vụ **cùng** dữ liệu cho agent.
+    if let Some(path) = audit_log {
+        let srv_audit = Arc::clone(&srv);
+        thread::spawn(move || {
+            let mut file = match std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+            {
+                Ok(f) => f,
+                Err(e) => {
+                    eprintln!("# hub: không mở được audit-log `{path}`: {e}");
+                    return;
+                }
+            };
+            let mut seen = srv_audit.audit_len();
+            loop {
+                thread::sleep(Duration::from_millis(300));
+                let (body, total) = srv_audit.audit_jsonl_from(seen);
+                if body.is_empty() {
+                    continue;
+                }
+                if file.write_all(body.as_bytes()).is_err() || file.flush().is_err() {
+                    eprintln!("# hub: lỗi ghi audit-log `{path}`");
+                    return;
+                }
+                seen = total;
+            }
+        });
+    }
 
     if let Some(serial) = serial {
         let (tx, rx) = mpsc::channel::<String>();

@@ -10,7 +10,9 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use vifast_gateway_core::{ActorScope, CommandSink, Delivery, DemoWorkspace, Gateway, Policy};
+use vifast_gateway_core::{
+    ActorScope, AuditOutcome, CommandSink, Delivery, DemoWorkspace, Gateway, Policy,
+};
 
 use crate::bridge::FsEntry;
 use vifast_ui_proto::{decode_envelope, encode_event, Actor, ClientId, Event, Role, Value};
@@ -271,6 +273,22 @@ impl HostedServer {
         applied
     }
 
+    /// **G4-hosted** — nhật ký kiểm toán của gateway dưới dạng **JSONL** (mỗi dòng một bản ghi).
+    ///
+    /// Gateway giữ audit trong bộ nhớ; hub ghi thêm ra tệp (`--audit-log`) và phục vụ `GET /audit`
+    /// để agent/người vận hành đọc được **cùng** dữ liệu — chưa cần kernel hay `fssrv` ghi bền.
+    pub fn audit_jsonl(&self) -> String {
+        self.hub.lock().map(|h| audit_jsonl(&h)).unwrap_or_default()
+    }
+
+    /// JSONL các bản ghi từ vị trí `start`; trả kèm tổng số hiện có.
+    pub fn audit_jsonl_from(&self, start: usize) -> (String, usize) {
+        self.hub
+            .lock()
+            .map(|h| audit_lines(&h, start))
+            .unwrap_or_default()
+    }
+
     /// Cắm đích nhận lệnh terminal: browser gõ lệnh → host chuyển ra chardev của guest.
     pub fn set_command_sink(&self, sink: Box<dyn CommandSink>) {
         if let Ok(mut h) = self.hub.lock() {
@@ -335,6 +353,66 @@ fn parse_actor(path: &str, peer_ip: IpAddr) -> Actor {
     }
 }
 
+/// Nhật ký kiểm toán JSONL từ trạng thái hub (dùng cho cả `HostedServer::audit_jsonl` và route
+/// `GET /audit`).
+fn audit_jsonl(hub: &Hub) -> String {
+    audit_lines(hub, 0).0
+}
+
+/// Như [`audit_jsonl`] nhưng chỉ từ bản ghi thứ `start` (để hub ghi **nối** ra tệp).
+fn audit_lines(hub: &Hub, start: usize) -> (String, usize) {
+    let log = hub.gw.policy().audit_log();
+    let total = log.len();
+    let mut out = String::new();
+    for e in log.iter().skip(start) {
+        let actor = match e.actor {
+            Actor::Local => String::from("local"),
+            Actor::Remote(id) => format!("remote:{id}"),
+            Actor::Agent(id) => format!("agent:{id}"),
+        };
+        let outcome = match e.outcome {
+            AuditOutcome::Allowed => String::from("allowed"),
+            AuditOutcome::PendingConfirm(t) => format!("pending:{t}"),
+            AuditOutcome::Confirmed(t) => format!("confirmed:{t}"),
+            AuditOutcome::ConfirmDenied(t) => format!("confirm-denied:{t}"),
+            AuditOutcome::Rejected(r) => format!("rejected:{r}"),
+        };
+        let node = e
+            .node
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| String::from("null"));
+        out.push_str(&format!(
+            "{{\"seq\":{},\"tick\":{},\"client\":{},\"actor\":\"{}\",\"action\":{},\"node\":{},\"summary\":\"{}\",\"outcome\":\"{}\"}}\n",
+            e.seq,
+            e.tick,
+            e.client,
+            actor,
+            e.action_id,
+            node,
+            escape_json(&e.summary),
+            outcome
+        ));
+    }
+    (out, total)
+}
+
+/// Thoát ký tự cho chuỗi JSON (đủ cho `summary` kiểm toán).
+fn escape_json(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 fn handle_conn(mut stream: TcpStream, peer: SocketAddr, hub: Arc<Mutex<Hub>>) {
     let Ok(req) = ws::read_http_request(&mut stream) else {
         return;
@@ -378,6 +456,16 @@ fn handle_conn(mut stream: TcpStream, peer: SocketAddr, hub: Arc<Mutex<Hub>>) {
                 "200 OK",
                 "application/javascript; charset=utf-8",
                 PROTO_JS,
+            );
+        }
+        "/audit" => {
+            // G4-hosted: nhật ký kiểm toán cho agent/người vận hành (JSONL, một dòng một bản ghi).
+            let body = hub.lock().map(|h| audit_jsonl(&h)).unwrap_or_default();
+            let _ = ws::write_http_response(
+                &mut stream,
+                "200 OK",
+                "application/x-ndjson; charset=utf-8",
+                body.as_bytes(),
             );
         }
         "/app.js" => {

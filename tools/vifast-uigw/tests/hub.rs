@@ -2,6 +2,9 @@
 //! Test G1-a2 (`KT-739`): `Snapshot` dựng từ console guest đi vào **server thật** rồi client WS
 //! (đúng đường browser dùng) đọc được danh sách tiến trình. 0 QEMU, 0 kernel.
 
+use std::thread;
+use std::time::Duration;
+
 use vifast_gateway_core::{DemoWorkspace, Policy};
 use vifast_ui_proto::{frame, Actor};
 use vifast_uigw::bridge::{parse_ps_text, ps_event, Bridge, BRIDGE_ACTOR};
@@ -293,4 +296,48 @@ fn guest_files_build_window_and_keep_terminal() {
     let labels: Vec<&str> = nodes.iter().filter_map(|n| n.label.as_deref()).collect();
     assert!(labels.contains(&"f hello.elf"), "{labels:?}");
     assert!(labels.contains(&"d sub"), "{labels:?}");
+}
+
+#[test]
+fn audit_jsonl_lists_allowed_terminal_command() {
+    let srv = HostedServer::start("127.0.0.1:0", 100).expect("server");
+    let addr = srv.addr().to_string();
+    let mut cli = GatewayClient::connect(&addr, "local", 0).expect("kết nối WS");
+    cli.attach(None).expect("attach");
+    cli.request_write().expect("xin quyền ghi");
+    let ev = cli.run_terminal_cmd("ls").expect("gửi lệnh terminal");
+    let _ = ev;
+    let mut jsonl = String::new();
+    for _ in 0..40 {
+        jsonl = srv.audit_jsonl();
+        if jsonl.contains("\"summary\":\"run\"") {
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        jsonl.contains("\"outcome\":\"allowed\""),
+        "audit: {jsonl:?}"
+    );
+    assert!(jsonl.contains("\"actor\":\"local\""), "audit: {jsonl:?}");
+    assert!(jsonl.contains("\"seq\":"), "audit: {jsonl:?}");
+}
+
+#[test]
+fn http_audit_route_serves_jsonl() {
+    let srv = HostedServer::start("127.0.0.1:0", 100).expect("server");
+    let addr = srv.addr().to_string();
+    let mut cli = GatewayClient::connect(&addr, "local", 0).expect("kết nối WS");
+    cli.attach(None).expect("attach");
+    cli.request_write().expect("xin quyền ghi");
+    cli.run_terminal_cmd("help").expect("gửi lệnh");
+    let mut sock = std::net::TcpStream::connect(&addr).expect("mở TCP");
+    use std::io::{Read, Write};
+    sock.write_all(b"GET /audit HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        .expect("gửi request");
+    let mut raw = String::new();
+    sock.read_to_string(&mut raw).expect("đọc đáp án");
+    assert!(raw.starts_with("HTTP/1.1 200 OK"), "{raw}");
+    assert!(raw.contains("application/x-ndjson"), "{raw}");
+    assert!(raw.contains("\"outcome\":\"allowed\""), "{raw}");
 }

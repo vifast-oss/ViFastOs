@@ -93,10 +93,10 @@ fi
 # 2) Hub: HTTP/WS + bridge console trong một tiến trình.
 if [ -n "$PSCMD" ]; then
     "$BIN" hub --bind 127.0.0.1:0 --serial "$SERIAL" --ps-cmd "$PSCMD" $POLL \
-        >"$TMP/hub.out" 2>"$TMP/hub.err" &
+        --audit-log "$TMP/audit.ndjson" >"$TMP/hub.out" 2>"$TMP/hub.err" &
 else
     "$BIN" hub --bind 127.0.0.1:0 --serial "$SERIAL" $POLL \
-        >"$TMP/hub.out" 2>"$TMP/hub.err" &
+        --audit-log "$TMP/audit.ndjson" >"$TMP/hub.out" 2>"$TMP/hub.err" &
 fi
 HUB_PID=$!
 
@@ -124,8 +124,14 @@ if [ -n "$POLL" ]; then
     "$BIN" agent --addr "$ADDR" --role local --tree | head -6
 fi
 
+# 3b) Một lệnh **qua agent** (đúng đường browser gõ) ⇒ sinh bản ghi kiểm toán rồi mới in ra.
+"$BIN" agent --addr "$ADDR" --role agent --id 1 --cmd 'echo demo-audit' >/dev/null 2>&1 || true
+sleep 0.6
+
 # 4) Bằng chứng máy đọc được.
 grep -q 'pid=1' "$TMP/hub.out" "$TMP/hub.err" 2>/dev/null || true
+echo "--- audit (kiểm toán ghi bền, tối đa 3 dòng) ---"
+head -3 "$TMP/audit.ndjson" 2>/dev/null || echo "(chưa có bản ghi)"
 echo "--- hub stdout ---"
 sed -n '1,12p' "$TMP/hub.out"
 echo "--- hub stderr ---"
