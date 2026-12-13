@@ -14,6 +14,7 @@
 #   bash tools/uigw-live.sh --fs --build              # ảnh product-fs ⇒ thêm cửa sổ Files (guest) từ `ls`
 #   bash tools/uigw-live.sh --g4                      # agent gửi dồn ⇒ bị hạn mức chặn + audit ghi `rejected`
 #   bash tools/uigw-live.sh --g3                      # tab mất mạng rồi nối lại bằng `last_seq` ⇒ chỉ nhận delta
+#   bash tools/uigw-live.sh --g4b                     # phá huỷ cần Local duyệt: agent xin vé, local duyệt
 #   bash tools/uigw-live.sh --seconds 12 --keep-log /tmp/uigw-live.log
 #
 # Yêu cầu: `qemu-system-riscv64`, OpenSBI fw_dynamic, `target/debug/vifast-uigw` (hoặc `--bin`).
@@ -29,6 +30,7 @@ TWO_TABS=0
 FS=0
 G4=0
 G3=0
+G4B=0
 KEEP_LOG=""
 
 while [ $# -gt 0 ]; do
@@ -38,6 +40,7 @@ while [ $# -gt 0 ]; do
         --fs) FS=1; shift ;;
         --g4) G4=1; shift ;;
         --g3) G3=1; shift ;;
+        --g4b) G4B=1; shift ;;
         --seconds) SECONDS_RUN="${2:-8}"; shift 2 ;;
         --port) PORT="${2:-47811}"; shift 2 ;;
         --image) IMG="${2:?}"; shift 2 ;;
@@ -262,6 +265,32 @@ if [ "$G3" = 1 ]; then
         echo "# live: nối lại nhận delta, KHÔNG nhận Snapshot ($LINE)"
     else
         echo "uigw-live: resume sai kỳ vọng: $LINE" >&2
+        exit 1
+    fi
+fi
+
+if [ "$G4B" = 1 ]; then
+    echo "--- G4: hành động phá huỷ cần Local xác nhận ---"
+    "$BIN" agent --addr "$ADDR" --role 'agent&id=7' --delete 'README.txt' 2>&1 |
+        tee "$TMP/del.out" | grep -E '^# delete:' || true
+    TICKET="$(sed -n 's/^# delete: ticket=\([0-9]*\).*/\1/p' "$TMP/del.out" | head -1)"
+    if [ -z "$TICKET" ]; then
+        echo "uigw-live: agent không xin được vé xác nhận" >&2
+        exit 1
+    fi
+    "$BIN" agent --addr "$ADDR" --role local --confirm "$TICKET" 2>&1 |
+        tee "$TMP/confirm.out" | grep -E '^# confirm:' || true
+    sleep 1
+    if "$BIN" agent --addr "$ADDR" --role local --tree | grep -q 'README.txt'; then
+        echo "uigw-live: duyệt rồi mà README.txt vẫn còn" >&2
+        exit 1
+    fi
+    echo "# live: duyệt xong README.txt đã bị xoá"
+    AUDITB="$(curl -s "http://$ADDR/audit" 2>/dev/null || true)"
+    if echo "$AUDITB" | grep -q '"outcome":"confirmed:'; then
+        echo "# live: audit ghi confirmed=1"
+    else
+        echo "uigw-live: audit thiếu bản ghi confirmed" >&2
         exit 1
     fi
 fi

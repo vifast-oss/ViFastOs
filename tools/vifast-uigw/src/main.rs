@@ -92,6 +92,8 @@ fn main() -> ExitCode {
             let mut follow: Option<u64> = None;
             let mut spam: Option<u64> = None;
             let mut resume = false;
+            let mut delete_label: Option<String> = None;
+            let mut confirm_ticket: Option<u64> = None;
             let mut i = 1;
             while i < args.len() {
                 match args[i].as_str() {
@@ -127,6 +129,14 @@ fn main() -> ExitCode {
                         resume = true;
                         i += 1;
                     }
+                    "--delete" if i + 1 < args.len() => {
+                        delete_label = Some(args[i + 1].clone());
+                        i += 2;
+                    }
+                    "--confirm" if i + 1 < args.len() => {
+                        confirm_ticket = args[i + 1].parse().ok();
+                        i += 2;
+                    }
                     _ => i += 1,
                 }
             }
@@ -153,6 +163,54 @@ fn main() -> ExitCode {
                         return ExitCode::from(1);
                     }
                 }
+            }
+            if let Some(label) = delete_label.clone() {
+                // **G4-hosted** — hành động **phá huỷ** trên nút của workspace: agent bị policy đòi
+                // xác nhận từ `Local`; in ra vé để người/tiến trình khác duyệt.
+                if let Err(e) = cli.request_write() {
+                    eprintln!("delete: xin lease lỗi: {e}");
+                    return ExitCode::from(1);
+                }
+                let node = cli
+                    .mirror
+                    .sorted_nodes()
+                    .into_iter()
+                    .find(|n| n.label.as_deref().is_some_and(|l| l.contains(&label)));
+                let Some(node) = node else {
+                    eprintln!("delete: không thấy nút chứa `{label}`");
+                    return ExitCode::from(1);
+                };
+                match cli.call(
+                    Some(node.version),
+                    Action::Invoke {
+                        node: node.id,
+                        name: String::from("delete"),
+                        arg: Value::None,
+                    },
+                ) {
+                    Ok(Event::Rejected {
+                        reason: vifast_ui_proto::RejectReason::NeedsConfirmation { ticket },
+                        ..
+                    }) => println!("# delete: ticket={ticket} reason=needs-confirmation"),
+                    Ok(ev) => println!("# delete: event={ev:?}"),
+                    Err(e) => {
+                        eprintln!("delete: gửi lỗi: {e}");
+                        return ExitCode::from(1);
+                    }
+                }
+            }
+            if let Some(ticket) = confirm_ticket {
+                if let Err(e) = cli.call(
+                    None,
+                    Action::Session(vifast_ui_proto::SessionOp::Confirm {
+                        ticket,
+                        approve: true,
+                    }),
+                ) {
+                    eprintln!("confirm: lỗi: {e}");
+                    return ExitCode::from(1);
+                }
+                println!("# confirm: ticket={ticket} approve=1");
             }
             if resume {
                 // **G3-hosted** — mô phỏng tab mất mạng rồi nối lại **trên cùng gateway thật**:

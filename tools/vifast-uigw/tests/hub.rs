@@ -552,3 +552,84 @@ fn agent_rate_limit_rejects_extra_actions() {
         "audit phải có đúng 30 lần allowed: {audit}"
     );
 }
+
+#[test]
+fn destructive_action_needs_local_confirmation_then_applies() {
+    let srv = HostedServer::start("127.0.0.1:0", 100).expect("server");
+    let addr = srv.addr().to_string();
+    // Người vận hành (`local`) phải attach **trước** để nhận `ConfirmRequest`.
+    let mut local = GatewayClient::connect(&addr, "local", 0).expect("local");
+    local.attach(None).expect("local attach");
+
+    let mut agent = GatewayClient::connect(&addr, "agent&id=7", 7).expect("agent");
+    agent.attach(None).expect("agent attach");
+    agent.request_write().expect("agent lease");
+    let item = agent
+        .mirror
+        .sorted_nodes()
+        .into_iter()
+        .find(|n| n.label.as_deref() == Some("README.txt"))
+        .expect("phải có README.txt");
+    let ticket = match agent.call(
+        Some(item.version),
+        vifast_ui_proto::Action::Invoke {
+            node: item.id,
+            name: String::from("delete"),
+            arg: vifast_ui_proto::Value::None,
+        },
+    ) {
+        Ok(vifast_ui_proto::Event::Rejected {
+            reason: vifast_ui_proto::RejectReason::NeedsConfirmation { ticket },
+            ..
+        }) => ticket,
+        other => panic!("hành động phá huỷ phải chờ xác nhận, gặp {other:?}"),
+    };
+
+    let mut seen_confirm = false;
+    for _ in 0..8 {
+        match local.recv_event() {
+            Ok(vifast_ui_proto::Event::ConfirmRequest {
+                ticket: t, summary, ..
+            }) => {
+                assert_eq!(t, ticket);
+                assert!(summary.contains("delete"), "summary: {summary}");
+                seen_confirm = true;
+                break;
+            }
+            Ok(_) => {}
+            Err(e) => panic!("local không nhận được ConfirmRequest: {e}"),
+        }
+    }
+    assert!(seen_confirm, "phải có ConfirmRequest cho local");
+
+    // Chưa duyệt thì tệp còn nguyên.
+    assert!(
+        agent
+            .mirror
+            .sorted_nodes()
+            .iter()
+            .any(|n| n.label.as_deref() == Some("README.txt")),
+        "chưa duyệt thì tệp phải còn"
+    );
+
+    local
+        .call(
+            None,
+            vifast_ui_proto::Action::Session(vifast_ui_proto::SessionOp::Confirm {
+                ticket,
+                approve: true,
+            }),
+        )
+        .expect("duyệt");
+    // `call` ở trên đã đọc hết sự kiện tới `Ack` và áp chúng vào mirror ⇒ kiểm **hiệu ứng** trên mirror
+    // (Remove nằm trong đó), không chờ thêm một Remove nữa.
+    assert!(
+        local.mirror.sorted_nodes().iter().all(|n| n.id != item.id),
+        "duyệt xong phải xoá nút README.txt khỏi mirror"
+    );
+    assert!(
+        srv.audit_jsonl().contains("\"outcome\":\"confirmed:"),
+        "audit phải ghi confirmed: {}",
+        srv.audit_jsonl()
+    );
+}

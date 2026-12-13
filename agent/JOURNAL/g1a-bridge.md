@@ -205,6 +205,25 @@ Chạy sống (`bash tools/uigw-live.sh --g3`):
 `nodes=5` là cây dựng lại **chỉ từ delta** (Terminal + Files + Processes rỗng), `snapshot=0` chứng minh
 không có Snapshot lén, `text_ok=1` chứng minh thấy đúng lệnh đã gõ trong lúc mất mạng.
 
+## 3j. Phá huỷ cần **người duyệt**: hai pha `NeedsConfirmation → Local Confirm` (`KT-739r`)
+
+`agent --delete <nhãn>` gửi `Invoke{delete}` trên nút workspace; policy coi `delete` là **phá huỷ** nên
+gateway không làm ngay mà trả `Rejected{NeedsConfirmation{ticket}}` và phát `ConfirmRequest` cho các client
+`Local`. `agent --confirm <ticket>` (chỉ `Local`) duyệt ⇒ backend chạy thật, sự kiện `Remove` phát cho mọi
+tab, audit ghi `confirmed:<ticket>`.
+
+Chạy sống (`bash tools/uigw-live.sh --g4b`):
+
+```text
+# delete: ticket=1 reason=needs-confirmation
+# confirm: ticket=1 approve=1
+# live: duyệt xong README.txt đã bị xoá
+# live: audit ghi confirmed=1
+```
+
+Test in-process: `destructive_action_needs_local_confirmation_then_applies` — chưa duyệt thì tệp còn
+nguyên; duyệt xong `Remove` và audit `confirmed`; agent/remote **không** tự duyệt được (luật `Forbidden`).
+
 ## 4. Cách chạy trên QEMU (G1-b, khi có `DM-02`)
 
 ```bash
