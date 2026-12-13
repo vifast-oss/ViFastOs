@@ -5,7 +5,7 @@ Lịch sử trước đợt dọn lưu tại tag **`docs-archive-2026-12`**.
 
 ```
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-13 (G1 ĐẠT + G2/G3/G4 một phần, 0 dòng kernel) ===
-HEAD          : `3925c49e` — `check` PASS 58/58 `@8051f5f0`; **T2 #63 PASS 103/103 `@a590baef`** — `# step-time-total 1057489 ms`; **T2 #64 FAIL 102/103 `@3925c49e`** — chỉ đỏ `product-smp` (`tlb timeouts=1` smp2+smp4), đã phân loại `T-INFRA` bằng một lần chạy lại duy nhất (`checks=56 fails=0`) ⇒ cần T2 #65 chốt.
+HEAD          : `6b18a19c` — `check` PASS 58/58 `@8051f5f0`; **T2 #65 PASS 103/103 `@6b18a19c`** — pha1=304755 pha2=749139, `# step-time-total 1055211 ms`, `build-inputs=374eb26528705f07 dirty=0` (T2 #64 đỏ-oan `T-INFRA`/`DM-09`, đã phân loại bằng một lần chạy lại duy nhất).
 KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai chiều + `Files (guest)` từ `ls` thật);
                 **G3 một phần** (2 tab đồng bộ + nối lại `last_seq` ⇒ **delta** nếu còn cửa sổ, **Snapshot** nếu đã trượt
                 256 sự kiện — live `--g3`, `--g3b`);
@@ -15,7 +15,7 @@ KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai ch
 ĐIỂM VÀO      : `./bin/vifast ui` (demo) · `./bin/vifast ui live --fs --render /tmp/ui.svg` (QEMU thật) ·
                 `agent/reports/BRIEFING-Agent0-G1G5.md` (một trang bàn giao) · `agent/NOW.md` ·
                 `agent/JOURNAL/g1a-bridge.md` (§3a–§3p) · `agent/JOURNAL/t2-50-binary-console-bai-hoc.md` (bài học `0x00` làm `grep` coi log là binary)
-CỔNG GẦN NHẤT : **T2 #63 PASS 103/103 `@a590baef`** — `# step-time-total 1057489 ms` (gồm dọn cache khử trùng lặp khi client ngắt);
+CỔNG GẦN NHẤT : **T2 #65 PASS 103/103 `@6b18a19c`** — `# step-time-total 1055211 ms` (pha1=304755 pha2=749139; T2 #64 FAIL 102/103 chỉ vì `product-smp` `tlb timeouts=1` = `T-INFRA`/`DM-09`, phân loại bằng một lần chạy lại `checks=56 fails=0`);
                 **nightly #10 PASS 3/3 `@5bfcf928`** — `inputs=7251d0e509fc14cf`; nightly tái dùng theo `scope` (`closure-diff files=0`).
                 **nightly #10 PASS 3/3 `@5bfcf928`** — `inputs=7251d0e509fc14cf`; `scope --since 13c9a3d4` ⇒ `closure-diff files=0` nên tái dùng hợp lệ (D2-342), dù `inputs=` đổi do crate UI (DM-08).
                 **nightly #10 PASS 3/3 `@5bfcf928`** — `inputs=7251d0e509fc14cf` (nightly reuse: closure-diff=0).

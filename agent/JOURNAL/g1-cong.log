@@ -61,3 +61,11 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 # render: nodes=13 out=/tmp/uigw-all.png fmt=png bytes=1844048 scale=1
 # live: render ok 1844048 B ⇒ /tmp/uigw-all.png
 # live: OK — shell thật trả về danh sách tiến trình, khung Snapshot đi qua bridge
+
+## T2 #65 (chốt sau khi #64 phân loại T-INFRA/DM-09): /tmp/t2-run65.log
+
+# measure-key: commit=6b18a19c7b35efd5e9d88c87fe134fe1ec4427f9 build-inputs=374eb26528705f07 dirty=0 untracked=0 toolchain=1.100.0 seeds=1000
+# gate-steps registered=103 ran=103 skipped=0 failed=0
+# gate-phase pha1=304755 ms pha2=749139 ms (tổng 1053894 ms)
+# step-time-total  1055211 ms  TỔNG gate --fast (T2)
+v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
