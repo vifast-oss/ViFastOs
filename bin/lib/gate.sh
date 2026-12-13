@@ -162,6 +162,13 @@ do_gate_fast() {
     #   `sau2` = QEMU triple khác + nhóm riêng nhẹ (59, 105, 108); `sau` = độc quyền (49, 50, 100, 94).
     #   `44/45` (selftest ktest dựng ảnh `product` **dùng chung**) về `sau6` để **một** làn duy nhất
     #   sở hữu `target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64`.
+    # **KT-743** — luật tài nguyên thứ **ba**: **cổng TCP trên host**. `product-riscv64` (88) và
+    # `hardening-max` (87) đều bind `127.0.0.1:45678` cho ca bắt tay TCP thật; T2 #53 xếp 87 ở
+    # `sau5` và 88 ở `sau6` ⇒ chạy **song song**, một bên `bind` hỏng ⇒ đỏ `net: tcp connect …`
+    # (1/103, `# step-time-total 1076878 ms`). Vì thế 87 và 88 phải **cùng làn**.
+    # Gộp luôn hai luật trước: mọi bước dựng **aarch64** (56, 87) hoặc **x86_64** (59, 79, 87) vào
+    # `sau2`, và mọi bước dùng cổng 45678 (87, 88) cũng vào `sau2` ⇒ `sau2` = {56, 59, 79, 87, 88,
+    # 105, 108}. `sau5` còn {90, 102, 103, 104, 106, 107}; `sau6` giữ nhóm riscv64 dùng chung.
     # QEMU đồng thời tối đa = 3 (sau2, sau5, sau6) — đúng trần AGENTS §9; selfbreak/git-guard
     # không chạy QEMU.
     lane_step main 41 "L0 test" step_l0
@@ -196,7 +203,7 @@ do_gate_fast() {
     lane_step sau3 52 "ca âm git-guard (KT-85)" step_neg1
     lane_step sau 53 "ca âm git-guard song song (R5)" step_neg2
     lane_step sau3 54 "ca âm git-guard b (KT-85b)" step_neg3
-    lane_step sau5 56 "QEMU aarch64 (K4' bước 3)" step_aarch64
+    lane_step sau2 56 "QEMU aarch64 (K4' bước 3)" step_aarch64
     lane_step main 58 "kiểm máy --cfg test (KT-256)" step_no_cfg_test
     lane_step sau2 59 "QEMU x86_64 (K5' bước 1)" step_x86_64
     lane_step sau6 60 "QEMU virtio-input (KT-255)" step_input_run
@@ -205,12 +212,12 @@ do_gate_fast() {
     lane_step sau6 63 "QEMU virtio-gpu (KT-263)" step_gpu_run
     # **KT-333c** — id **79**, làn **sau6** (xem chú thích làn: bước **mở QEMU + ghi
     # `kernel/target`** không được nằm ở làn nền chỉ-đọc; đo được 21 s nên vào T2, và T1 bỏ qua).
-    lane_step sau5 79 "QEMU virtio-gpu x86_64 + ca âm không GPU (KT-337/KT-333c)" step_gpu_x86_64
+    lane_step sau2 79 "QEMU virtio-gpu x86_64 + ca âm không GPU (KT-337/KT-333c)" step_gpu_x86_64
     # **G2 (audit test)** — hardening `-cpu max` thật (x86_64 SMEP/SMAP + aarch64 PAN), ~60 s.
-    lane_step sau5 87 "QEMU hardening -cpu max (KT-418c/G2)" step_hardening_max
+    lane_step sau2 87 "QEMU hardening -cpu max (KT-418c/G2)" step_hardening_max
     # **G1 (KT-408f/D2-264)** — boot ảnh sản phẩm hợp nhất riscv64 (`product-all` + 3 ca âm) trong
     # T2; 3 runner còn lại (aarch64/x86_64/pmemsave) vào `nightly --soak` (bước phase `product`).
-    lane_step sau6 88 "QEMU product-all riscv64 (KT-408f/G1)" step_product_riscv64
+    lane_step sau2 88 "QEMU product-all riscv64 (KT-408f/G1)" step_product_riscv64
     # **KT-449/KT-451 (`D2-318`, `D2-319`)** — khoá chống hồi quy hai ảnh mới: `product-general`
     # (nhiều dịch vụ sống đồng thời) và `iommu-user` (hook IOMMU do U-mode gọi thật). Cùng làn
     # `sau6` vì đều mở QEMU; tuần tự sau `product-all` để không vượt trần 3 QEMU (AGENTS §9).
