@@ -2,7 +2,6 @@
 //! Test CLI `agent --follow` (G1/G2-hosted): dòng sự kiện semantic chảy về client agent — đúng
 //! đường một AI agent "nhìn" UI. Chạy tiến trình thật, 0 QEMU.
 
-use std::io::Write;
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
@@ -14,7 +13,7 @@ use vifast_uigw::server::HostedServer;
 fn agent_follow_prints_snapshot_event() {
     let srv = HostedServer::start("127.0.0.1:0", 100).expect("khởi động server");
     let addr = srv.addr().to_string();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_vifast-uigw"))
+    let child = Command::new(env!("CARGO_BIN_EXE_vifast-uigw"))
         .args(["agent", "--addr", &addr, "--role", "local", "--follow", "3"])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

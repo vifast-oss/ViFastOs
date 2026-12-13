@@ -18,6 +18,11 @@ use crate::ws::{self, WsFrame};
 /// Trần scrollback console giữ trong nút `Terminal` `[TK]`.
 const MAX_CONSOLE_BYTES: usize = 32 * 1024;
 
+/// Nhãn cửa sổ chứa danh sách lấy từ guest (G1).
+const PROCESSES_LABEL: &str = "Processes";
+/// Trần số item nhận từ một `Snapshot` của guest `[TK]`.
+const MAX_GUEST_ITEMS: usize = 32;
+
 const INDEX_HTML: &[u8] = include_bytes!("../web/index.html");
 const PROTO_JS: &[u8] = include_bytes!("../web/proto.js");
 const APP_JS: &[u8] = include_bytes!("../web/app.js");
@@ -146,6 +151,97 @@ impl HostedServer {
         });
         h.dispatch(deliveries);
         1
+    }
+
+    /// **G1/G2-hosted** — `Event::Snapshot` từ guest cập nhật **cửa sổ `Processes`** của cây thay vì
+    /// thay cả cây: giữ nguyên `Terminal` (scrollback console) và `Files` của workspace, nếu không
+    /// lần `ps` đầu tiên sẽ xoá mất nút `Terminal` ⇒ lệnh browser và log console đứt.
+    ///
+    /// Trả số item đã áp (0 nếu không phải `Snapshot` hoặc khoá lỗi).
+    pub fn ingest_guest_snapshot(&self, ev: &Event) -> usize {
+        let Event::Snapshot { nodes, .. } = ev else {
+            return 0;
+        };
+        let items: Vec<(Option<String>, Value)> = nodes
+            .iter()
+            .filter(|n| n.parent.is_some())
+            .take(MAX_GUEST_ITEMS)
+            .map(|n| (n.label.clone(), n.value.clone()))
+            .collect();
+        let Ok(mut h) = self.hub.lock() else {
+            return 0;
+        };
+        let mut applied = 0usize;
+        let deliveries = h.gw.with_tree(|tree| {
+            // Cửa sổ `Processes` + `List` con, tạo một lần.
+            let existing: Vec<_> = tree
+                .snapshot()
+                .into_iter()
+                .filter(|n| n.role == Role::Window && n.label.as_deref() == Some(PROCESSES_LABEL))
+                .collect();
+            let list = match existing.first() {
+                Some(win) => win
+                    .children
+                    .first()
+                    .copied()
+                    .filter(|id| tree.get(*id).is_some()),
+                None => None,
+            };
+            let list = match list {
+                Some(id) => id,
+                None => {
+                    let win = match tree.add_node(
+                        tree.root(),
+                        Role::Window,
+                        Some(PROCESSES_LABEL),
+                        Value::None,
+                        &[],
+                    ) {
+                        Some(id) => id,
+                        None => return,
+                    };
+                    match tree.add_node(win, Role::List, Some("Tiến trình"), Value::None, &[]) {
+                        Some(id) => id,
+                        None => return,
+                    }
+                }
+            };
+            // Xoá item cũ rồi thêm item mới từ ảnh chụp guest.
+            for child in tree
+                .get(list)
+                .map(|n| n.children.clone())
+                .unwrap_or_default()
+            {
+                tree.remove_subtree(child);
+            }
+            for (label, value) in items {
+                let label_ref = label.as_deref();
+                if tree
+                    .add_node(list, Role::ListItem, label_ref, value, &[])
+                    .is_some()
+                {
+                    applied += 1;
+                }
+            }
+        });
+        h.dispatch(deliveries);
+        applied
+    }
+
+    /// Nạp nhiều sự kiện từ guest: `Snapshot` đi qua adapter **giữ Terminal** ([`Self::ingest_guest_snapshot`]),
+    /// biến thể khác đi đường thô. Trả số sự kiện áp được.
+    pub fn ingest_guest_events(&self, events: Vec<Event>) -> usize {
+        let mut applied = 0;
+        for ev in events {
+            if matches!(ev, Event::Snapshot { .. }) {
+                if self.ingest_guest_snapshot(&ev) > 0 {
+                    applied += 1;
+                }
+            } else if self.ingest_events(vec![ev]) > 0 {
+                applied += 1;
+            }
+        }
+        applied
     }
 
     /// Cắm đích nhận lệnh terminal: browser gõ lệnh → host chuyển ra chardev của guest.

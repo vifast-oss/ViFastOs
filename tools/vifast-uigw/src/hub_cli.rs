@@ -195,7 +195,7 @@ fn pump(
                 let deliveries = bridge.feed(&buf[..n]);
                 let events: Vec<_> = deliveries.into_iter().map(|d| d.event).collect();
                 if !events.is_empty() {
-                    let ok = srv.ingest_events(events);
+                    let ok = srv.ingest_guest_events(events);
                     println!("# hub: events={ok}");
                 }
                 let text = bridge.take_text();
@@ -205,7 +205,7 @@ fn pump(
                 let entries = parse_ps_text(&String::from_utf8_lossy(&all_text));
                 let pids: Vec<u64> = entries.iter().map(|e| e.pid).collect();
                 if !pids.is_empty() && pids != last_pids {
-                    let ok = srv.ingest_events(vec![ps_event(&entries, root)]);
+                    let ok = srv.ingest_guest_snapshot(&ps_event(&entries, root));
                     println!("# hub: ps n={} src=console events={ok}", entries.len());
                     last_pids = pids;
                 }
@@ -226,7 +226,7 @@ fn pump(
                     let text = String::from_utf8_lossy(&all_text);
                     let entries = parse_ps_text(&text);
                     if !entries.is_empty() {
-                        let ok = srv.ingest_events(vec![ps_event(&entries, root)]);
+                        let ok = srv.ingest_guest_snapshot(&ps_event(&entries, root));
                         println!("# hub: ps n={} src=console events={ok}", entries.len());
                     }
                     break;

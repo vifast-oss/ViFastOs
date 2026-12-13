@@ -199,3 +199,73 @@ fn console_scrollback_is_capped() {
         text.len()
     );
 }
+
+// ------------------------------------------------------------------ adapter: giữ Terminal khi ps tới
+
+#[test]
+fn guest_snapshot_keeps_terminal_and_builds_processes_window() {
+    let srv = HostedServer::start("127.0.0.1:0", 100).expect("server");
+    assert_eq!(srv.append_console("boot ok\n"), 1);
+    assert_eq!(
+        srv.ingest_guest_snapshot(&ps_event(&parse_ps_text(PS_TABLE), "ViFastOs Guest")),
+        2,
+        "phải áp 2 tiến trình từ Snapshot của guest"
+    );
+    // Client attach **sau** hai thao tác ⇒ nhận Snapshot cuối của cây (không phải chờ Upsert).
+    let addr = srv.addr().to_string();
+    let mut cli = GatewayClient::connect(&addr, "local", 0).expect("kết nối WS");
+    cli.attach(None).expect("attach");
+    let nodes = cli.mirror.sorted_nodes();
+    let term = nodes
+        .iter()
+        .find(|n| n.role == Role::Terminal)
+        .expect("Terminal phải còn sau Snapshot của guest");
+    match &term.value {
+        Value::Text(t) => assert!(t.contains("boot ok"), "mất scrollback: {t:?}"),
+        other => panic!("Terminal phải là text, gặp {other:?}"),
+    }
+    let win = nodes
+        .iter()
+        .find(|n| n.role == Role::Window && n.label.as_deref() == Some("Processes"))
+        .expect("phải có cửa sổ Processes");
+    assert!(
+        !win.children.is_empty(),
+        "cửa sổ Processes phải có List con"
+    );
+    let labels: Vec<&str> = nodes.iter().filter_map(|n| n.label.as_deref()).collect();
+    assert!(labels.contains(&"pid=1 state=Running"), "{labels:?}");
+}
+
+#[test]
+fn guest_snapshot_replaces_items_without_duplicating() {
+    let srv = HostedServer::start("127.0.0.1:0", 100).expect("server");
+    let first = ps_event(&parse_ps_text(PS_TABLE), "ViFastOs Guest");
+    assert_eq!(srv.ingest_guest_snapshot(&first), 2);
+    let second = ps_event(
+        &[vifast_uigw::bridge::PsEntry {
+            pid: 9,
+            state: String::from("Ready"),
+            suspended: false,
+        }],
+        "ViFastOs Guest",
+    );
+    assert_eq!(srv.ingest_guest_snapshot(&second), 1);
+    // Client mới nhận Snapshot **sau cùng** ⇒ thấy đúng trạng thái (không phải đọc delta).
+    let addr = srv.addr().to_string();
+    let mut cli = GatewayClient::connect(&addr, "local", 0).expect("kết nối WS");
+    cli.attach(None).expect("attach");
+    let labels: Vec<String> = cli
+        .mirror
+        .sorted_nodes()
+        .into_iter()
+        .filter_map(|n| n.label)
+        .collect();
+    assert!(
+        labels.iter().any(|l| l == "pid=9 state=Ready"),
+        "{labels:?}"
+    );
+    assert!(
+        !labels.iter().any(|l| l == "pid=1 state=Running"),
+        "item cũ phải bị xoá: {labels:?}"
+    );
+}
