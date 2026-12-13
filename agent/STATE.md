@@ -5,7 +5,7 @@ Lịch sử trước đợt dọn lưu tại tag **`docs-archive-2026-12`**.
 
 ```
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-13 (G1 ĐẠT + G2/G3/G4 một phần, 0 dòng kernel) ===
-HEAD          : `862bc930` — `check` PASS 58/58 `@b33b824c`; **T2 #55 PASS 103/103 `@862bc930`** — `# step-time-total 1050478 ms`, `build-inputs=67f9f15f3cfb71d3 dirty=0` (nhanh nhất; làn theo tài nguyên, KT-743) — `# gate-steps registered=103 ran=103 skipped=0 failed=0`, pha1=301991 ms pha2=752327 ms, `# step-time-total 1055599 ms`, `build-inputs=67f9f15f3cfb71d3 dirty=0` `@35ce75f7` — `# gate-steps registered=103 ran=103 skipped=0 failed=0`, pha1=301926 ms pha2=795214 ms, `# step-time-total 1098483 ms`, `build-inputs=6ac3b8ff28662839 dirty=0`
+HEAD          : `ff4be8eb` — `check` PASS 58/58 `@ff4be8eb`; **T2 #55 PASS 103/103 `@862bc930`** — `# step-time-total 1050478 ms`; sau đó là tools/docs (G4 phá huỷ hai pha) ⇒ T2 gộp cuối ngày — `# gate-steps registered=103 ran=103 skipped=0 failed=0`, pha1=301991 ms pha2=752327 ms, `# step-time-total 1055599 ms`, `build-inputs=67f9f15f3cfb71d3 dirty=0` `@35ce75f7` — `# gate-steps registered=103 ran=103 skipped=0 failed=0`, pha1=301926 ms pha2=795214 ms, `# step-time-total 1098483 ms`, `build-inputs=6ac3b8ff28662839 dirty=0`
 KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai chiều + `Files (guest)` từ `ls` thật);
                 **G3 một phần** (2 tab đồng bộ + nối lại `last_seq` ⇒ delta, rơi khỏi log ⇒ Snapshot);
                 **G4 một phần** (audit JSONL `/audit` + `--audit-log`); tất cả **0 dòng `kernel/`, 0 dòng `spec/`**.
@@ -20,6 +20,6 @@ KIẾN TRÚC     : 5 tầng + Lõi Kép (`StaticStore` + `UntypedStore`), 0 driv
                 phát khung `Snapshot` **hex text** trên console (encoder viết tay, test byte-for-byte với encoder chuẩn).
 K6            : 18 ĐẠT / 3 MỘT PHẦN (`G4`, `N1`, `N3`) / 0 KHÔNG / 1 N/A — bảng `agent/JOURNAL/K6-EVIDENCE-CURRENT.md`.
 TASK          : `KT-739..KT-739m` DONE (G1→G4 mức host); `KT-740..742` quy trình; `KT-732` BLOCKED; `DM-08/09/10/11` mở.
-ĐANG CHẠY    : G1/G2/G3/G4 **chạy sống** trên QEMU thật (ps, ls, 2 tab, audit, rm, agent bị hạn mức chặn, nối lại bằng `last_seq` chỉ nhận delta); T2 gộp đợt `--spam`/`--resume-test` đang chạy (`tools/uigw-live.sh`: QEMU thật → hub → cây có pid thật); kế tiếp trục G3 (2 tab trên QEMU thật) và `user/termsrv` chỉ khi cần stream/resize.
+ĐANG CHẠY    : G1/G2/G3/G4 **chạy sống** trên QEMU thật (ps, ls, 2 tab, audit, rm, hạn mức chặn agent, nối lại `last_seq` chỉ delta, phá huỷ cần Local duyệt); kế tiếp: trang hiện trạng gateway + G5 chuẩn bị (`tools/uigw-live.sh`: QEMU thật → hub → cây có pid thật); kế tiếp trục G3 (2 tab trên QEMU thật) và `user/termsrv` chỉ khi cần stream/resize.
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===
 ```
