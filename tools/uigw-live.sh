@@ -11,6 +11,7 @@
 #   bash tools/uigw-live.sh                     # dùng ảnh đã build trong kernel/target
 #   bash tools/uigw-live.sh --build             # build lại ảnh `--features product-shell` trước
 #   bash tools/uigw-live.sh --seconds 12 --two-tabs   # kiểm 2 tab + audit trên guest thật
+#   bash tools/uigw-live.sh --fs --build              # ảnh product-fs ⇒ thêm cửa sổ Files (guest) từ `ls`
 #   bash tools/uigw-live.sh --seconds 12 --keep-log /tmp/uigw-live.log
 #
 # Yêu cầu: `qemu-system-riscv64`, OpenSBI fw_dynamic, `target/debug/vifast-uigw` (hoặc `--bin`).
@@ -23,12 +24,14 @@ PORT="${PORT:-47811}"
 SECONDS_RUN=8
 BUILD=0
 TWO_TABS=0
+FS=0
 KEEP_LOG=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --build) BUILD=1; shift ;;
         --two-tabs) TWO_TABS=1; shift ;;
+        --fs) FS=1; shift ;;
         --seconds) SECONDS_RUN="${2:-8}"; shift 2 ;;
         --port) PORT="${2:-47811}"; shift 2 ;;
         --image) IMG="${2:?}"; shift 2 ;;
@@ -45,6 +48,12 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+# `cargo` có thể không nằm trong PATH khi script chạy từ cron/agent khác.
+if ! command -v cargo >/dev/null 2>&1; then
+    [ -d "$HOME/.cargo/bin" ] && PATH="$HOME/.cargo/bin:$PATH"
+    export PATH
+fi
+
 [ -f "$SBI" ] || {
     echo "uigw-live: không thấy OpenSBI ($SBI) — đặt OPENSBI=…" >&2
     exit 2
@@ -54,13 +63,15 @@ command -v qemu-system-riscv64 >/dev/null 2>&1 || {
     exit 2
 }
 
+FEAT="product-shell"
+[ "$FS" = 1 ] && FEAT="product-fs"
 if [ "$BUILD" = 1 ]; then
-    echo "# live: build ảnh product-shell …"
+    echo "# live: build ảnh $FEAT …"
     ( cd "$ROOT/kernel" &&
         CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/kernel/target}" cargo build --release \
-            -p vifast-kbin-riscv64 --target riscv64gc-unknown-none-elf --features product-shell ) ||
+            -p vifast-kbin-riscv64 --target riscv64gc-unknown-none-elf --features "$FEAT" ) ||
         {
-            echo "uigw-live: build ảnh FAIL" >&2
+            echo "uigw-live: build ảnh FAIL (cargo trong PATH=$(command -v cargo || echo 'không có'))" >&2
             exit 1
         }
 fi
@@ -89,6 +100,30 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 dd if=/dev/zero of="$TMP/disk.img" bs=1024 count=4096 >/dev/null 2>&1 || exit 1
+if [ "$FS" = 1 ]; then
+    TD="${CARGO_TARGET_DIR:-$ROOT/kernel/target}"
+    FSUTIL="$TD/release/vifast-fsutil"
+    if [ ! -x "$FSUTIL" ]; then
+        echo "# live: build vifast-fsutil (host) …"
+        ( cd "$ROOT" && CARGO_TARGET_DIR="$TD" cargo build --release -p vifast-fsutil ) >"$TMP/fsutil.log" 2>&1 || {
+            echo "uigw-live: build vifast-fsutil FAIL (xem $TMP/fsutil.log)" >&2
+            exit 1
+        }
+    fi
+    "$FSUTIL" mkfs "$TMP/disk.img" >/dev/null || {
+        echo "uigw-live: mkfs đĩa FAIL" >&2
+        exit 1
+    }
+    ELF_DIR="$TD/riscv64gc-unknown-none-elf/release/user-elfs"
+    if [ -f "$ELF_DIR/hello.elf" ]; then
+        "$FSUTIL" put-file "$TMP/disk.img" /hello.elf "$ELF_DIR/hello.elf" >/dev/null || {
+            echo "uigw-live: put-file /hello.elf FAIL" >&2
+            exit 1
+        }
+        echo "# live: đĩa có /hello.elf (để \`ls\` trả về tệp thật)"
+    fi
+    echo "# live: đĩa đã format bằng vifast-fsutil"
+fi
 
 qemu-system-riscv64 -machine virt,aia=none,aclint=on -bios "$SBI" -kernel "$IMG" -display none \
     -serial "tcp:127.0.0.1:${PORT},server=on,wait=off" -cpu rv64 -m 128M -smp 1 -no-reboot \
@@ -108,8 +143,10 @@ while [ "$tries" -lt 100 ]; do
     tries=$((tries + 1))
 done
 
+HUB_EXTRA=()
+[ "$FS" = 1 ] && HUB_EXTRA=(--ls-every-ms 2500)
 "$BIN" hub --bind 127.0.0.1:0 --serial "tcp:127.0.0.1:${PORT}" --ps-cmd 'ps\n' --ps-every-ms 1500 \
-    --log "$TMP/console.log" --root 'ViFastOs Live' >"$TMP/hub.out" 2>"$TMP/hub.err" &
+    "${HUB_EXTRA[@]}" --log "$TMP/console.log" --root 'ViFastOs Live' >"$TMP/hub.out" 2>"$TMP/hub.err" &
 HUB_PID=$!
 tries=0
 while [ "$tries" -lt 100 ]; do
@@ -136,6 +173,11 @@ sleep "$SECONDS_RUN"
 
 echo "--- cây ngữ nghĩa (đúng dữ liệu browser thấy) ---"
 "$BIN" agent --addr "$ADDR" --role local --tree | head -30 || true
+if [ "$FS" = 1 ]; then
+    echo "--- Files (guest) từ \`ls\` thật ---"
+    grep -ao '# shell: ls n=[0-9]* path=[^ ]*' "$TMP/console.log" | head -2 || true
+    "$BIN" agent --addr "$ADDR" --role local --tree | grep -E 'Files \(guest\)|ListItem.*[0-9] (\.|/)?' | head -6 || true
+fi
 echo "--- bằng chứng máy đọc được ---"
 grep -ao 'pid=[0-9]* state=[A-Za-z]*' "$TMP/console.log" | head -5 || true
 grep -ao '# shell: ps-frame n=[0-9]* bytes=[0-9]*' "$TMP/console.log" | head -3 || true

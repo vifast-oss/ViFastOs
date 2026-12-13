@@ -154,6 +154,10 @@ chạy, tab B (`remote`, chỉ đọc) thấy **cùng** nội dung, và `GET /au
 # live: audit allowed=1
 ```
 
+Thêm `--fs` để đóng dấu **G2 Files trên ảnh thật**: đĩa format bằng `vifast-fsutil` + `/hello.elf`, ảnh
+`--features product-fs`, `hub --ls-every-ms 2500` ⇒ guest mount được (`# fs: medium=virtio-blk … used=19`)
+và `ls` trả `f hello.elf`; cây in ra có **`Files (guest)`** với `ListItem label=Some("f hello.elf")`.
+
 ## 4. Cách chạy trên QEMU (G1-b, khi có `DM-02`)
 
 ```bash
