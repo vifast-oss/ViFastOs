@@ -5,7 +5,7 @@ Lịch sử trước đợt dọn lưu tại tag **`docs-archive-2026-12`**.
 
 ```
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-13 (G1 ĐẠT + G2/G3/G4 một phần, 0 dòng kernel) ===
-HEAD          : `fb5424d1` — `check` PASS 58/58 `@11f16201`; **T2 #62 PASS 103/103 `@fb5424d1`** — pha1=306414 pha2=822035, `# step-time-total 1130013 ms`, `build-inputs=7251d0e509fc14cf dirty=0`.
+HEAD          : `fb5424d1` — `check` PASS 58/58 `@11f16201`; **T2 #62 PASS 103/103 `@fb5424d1`** — pha1=306414 pha2=822035, `# step-time-total 1130013 ms`, `build-inputs=06a457e6b3fc1985 dirty=0` (đổi vì `lib/vifast-gateway-core` nằm trong inputs — nợ `DM-08` tách kernel=/image=).
 KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai chiều + `Files (guest)` từ `ls` thật);
                 **G3 một phần** (2 tab đồng bộ + nối lại `last_seq` ⇒ **delta** nếu còn cửa sổ, **Snapshot** nếu đã trượt
                 256 sự kiện — live `--g3`, `--g3b`);
@@ -16,6 +16,7 @@ KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai ch
                 `agent/reports/BRIEFING-Agent0-G1G5.md` (một trang bàn giao) · `agent/NOW.md` ·
                 `agent/JOURNAL/g1a-bridge.md` (§3a–§3p) · `agent/JOURNAL/t2-50-binary-console-bai-hoc.md` (bài học `0x00` làm `grep` coi log là binary)
 CỔNG GẦN NHẤT : **T2 #62 PASS 103/103 `@fb5424d1`** — `# step-time-total 1130013 ms` (gồm sửa khử trùng lặp `(Actor,ClientId)` + `--all`);
+                **nightly #10 PASS 3/3 `@5bfcf928`** — `inputs=7251d0e509fc14cf`; `scope --since 13c9a3d4` ⇒ `closure-diff files=0` nên tái dùng hợp lệ (D2-342), dù `inputs=` đổi do crate UI (DM-08).
                 **nightly #10 PASS 3/3 `@5bfcf928`** — `inputs=7251d0e509fc14cf` (nightly reuse: closure-diff=0).
                 `# build: algo=kt134-v6 inputs=7251d0e509fc14cf dirty=0` (L1 1346 s, Miri 1777 s, mutants 3153 s, không soak);
                 T2 #53 đỏ 1/103 vì 87/88 cùng bind cổng `45678` (sửa bằng luật làn theo tài nguyên, `KT-743`).
