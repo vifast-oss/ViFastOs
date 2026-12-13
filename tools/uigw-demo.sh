@@ -3,12 +3,15 @@
 # **KT-739c** — demo G1/G2-hosted **không cần QEMU**: console giả (python) → `vifast-uigw hub` →
 # client agent đọc cây ngữ nghĩa (danh sách tiến trình `pid=…`) + gõ lệnh xuống console.
 #
-# Dùng:  bash tools/uigw-demo.sh [đường-dẫn-vifast-uigw]
+# Dùng:  bash tools/uigw-demo.sh [đường-dẫn-vifast-uigw] [--poll]
+#        `--poll` bật `--ps-every-ms 400` để thấy danh sách tiến trình **tự cập nhật**.
 # Mặc định dùng `target/debug/vifast-uigw` (build bằng `cargo build -p vifast-uigw`).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="${1:-$ROOT/target/debug/vifast-uigw}"
+POLL=""
+[ "${2:-}" = "--poll" ] && POLL="--ps-every-ms 400"
 [ -x "$BIN" ] || {
     echo "uigw-demo: chưa có $BIN — chạy: cargo build -p vifast-uigw" >&2
     exit 2
@@ -65,7 +68,7 @@ PORT="$(cat "$TMP/console.port")"
 
 # 2) Hub: HTTP/WS + bridge console trong một tiến trình.
 "$BIN" hub --bind 127.0.0.1:0 --serial "tcp:127.0.0.1:$PORT" --ps-cmd 'ps\n' \
-    >"$TMP/hub.out" 2>"$TMP/hub.err" &
+    $POLL >"$TMP/hub.out" 2>"$TMP/hub.err" &
 HUB_PID=$!
 
 for _ in $(seq 1 100); do
@@ -86,6 +89,11 @@ echo "# demo: hub=$ADDR console=127.0.0.1:$PORT"
     echo "uigw-demo: client agent lỗi" >&2
     exit 1
 }
+if [ -n "$POLL" ]; then
+    echo "# demo: chờ nhịp poll rồi đọc lại (danh sách phải tự cập nhật)"
+    sleep 1.2
+    "$BIN" agent --addr "$ADDR" --role local --tree | head -6
+fi
 
 # 4) Bằng chứng máy đọc được.
 grep -q 'pid=1' "$TMP/hub.out" "$TMP/hub.err" 2>/dev/null || true

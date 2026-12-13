@@ -31,7 +31,7 @@ impl CommandSink for ChanSink {
 fn usage() {
     eprintln!(
         "dùng: vifast-uigw hub [--bind 127.0.0.1:8787] [--serial tcp:HOST:PORT]\n  \
-         [--ps-cmd 'ps\\n'] [--log tệp] [--root NHÃN] [--timeout-ms MS]"
+         [--ps-cmd 'ps\\n'] [--ps-every-ms MS] [--log tệp] [--root NHÃN] [--timeout-ms MS]"
     );
 }
 
@@ -43,6 +43,7 @@ pub fn run(args: &[String]) -> ExitCode {
     let mut log: Option<String> = None;
     let mut root = String::from("ViFastOs Guest");
     let mut timeout_ms = 800u64;
+    let mut ps_every_ms: Option<u64> = None;
     let mut i = 0;
     while i < args.len() {
         let need = |i: usize| args.get(i + 1).cloned();
@@ -83,6 +84,10 @@ pub fn run(args: &[String]) -> ExitCode {
                 timeout_ms = need(i).and_then(|v| v.parse().ok()).unwrap_or(timeout_ms);
                 i += 2;
             }
+            "--ps-every-ms" => {
+                ps_every_ms = need(i).and_then(|v| v.parse().ok());
+                i += 2;
+            }
             "-h" | "--help" => {
                 usage();
                 return ExitCode::SUCCESS;
@@ -104,7 +109,18 @@ pub fn run(args: &[String]) -> ExitCode {
         let (tx, rx) = mpsc::channel::<String>();
         srv.set_command_sink(Box::new(ChanSink(tx)));
         let srv2 = Arc::clone(&srv);
-        thread::spawn(move || pump(&srv2, &serial, ps_cmd, log, &root, timeout_ms, rx));
+        thread::spawn(move || {
+            pump(
+                &srv2,
+                &serial,
+                ps_cmd,
+                log,
+                &root,
+                timeout_ms,
+                rx,
+                ps_every_ms,
+            )
+        });
     }
     loop {
         thread::sleep(Duration::from_secs(60));
@@ -122,6 +138,7 @@ fn pump(
     root: &str,
     timeout_ms: u64,
     rx: mpsc::Receiver<String>,
+    ps_every_ms: Option<u64>,
 ) {
     let mut chan = match Chan::connect(serial, timeout_ms) {
         Ok(c) => c,
@@ -142,9 +159,19 @@ fn pump(
     let mut ps_pending = ps_cmd.clone();
     let mut all_text: Vec<u8> = Vec::new();
     let mut last_rx = Instant::now();
+    let poll = ps_every_ms.map(|ms| Duration::from_millis(ms.max(50)));
+    let mut next_poll = Instant::now() + poll.unwrap_or(Duration::from_secs(86_400));
+    let mut last_pids: Vec<u64> = Vec::new();
     let mut buf = [0u8; 4096];
 
     loop {
+        // Nhịp `--ps-every-ms`: hỏi lại bảng tiến trình để browser thấy danh sách cập nhật.
+        if let (Some(poll), Some(cmd)) = (poll, ps_cmd.as_deref()) {
+            if Instant::now() >= next_poll {
+                let _ = chan.write_all(cmd.as_bytes());
+                next_poll = Instant::now() + poll;
+            }
+        }
         // Lệnh browser gõ (đã qua policy/lease của gateway) → bơm xuống console guest.
         for cmd in rx.try_iter() {
             let mut line = cmd;
@@ -174,6 +201,14 @@ fn pump(
                 let text = bridge.take_text();
                 all_text.extend_from_slice(&text);
                 srv.append_console(&String::from_utf8_lossy(&text));
+                // Cập nhật danh sách tiến trình mỗi khi console có bảng `ps` mới.
+                let entries = parse_ps_text(&String::from_utf8_lossy(&all_text));
+                let pids: Vec<u64> = entries.iter().map(|e| e.pid).collect();
+                if !pids.is_empty() && pids != last_pids {
+                    let ok = srv.ingest_events(vec![ps_event(&entries, root)]);
+                    println!("# hub: ps n={} src=console events={ok}", entries.len());
+                    last_pids = pids;
+                }
                 if let Err(e) = log.text(&text) {
                     eprintln!("# hub: lỗi ghi log: {e}");
                     break;
@@ -187,7 +222,7 @@ fn pump(
                         | io::ErrorKind::Interrupted
                 ) =>
             {
-                if ps_cmd.is_some() && last_rx.elapsed() >= PS_IDLE {
+                if poll.is_none() && ps_cmd.is_some() && last_rx.elapsed() >= PS_IDLE {
                     let text = String::from_utf8_lossy(&all_text);
                     let entries = parse_ps_text(&text);
                     if !entries.is_empty() {
