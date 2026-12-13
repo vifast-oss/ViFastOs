@@ -72,7 +72,7 @@ fn bridge_events_forwarded_to_server_keep_pid_data() {
         150,
         Policy::new(120),
     );
-    let _ = bridge.attach(BRIDGE_ACTOR);
+    let _client = bridge.attach(BRIDGE_ACTOR);
     let payload =
         vifast_ui_proto::encode_event(&ps_event(&parse_ps_text(PS_TABLE), "ViFastOs Guest"));
     let mut stream = vec![0u8];
