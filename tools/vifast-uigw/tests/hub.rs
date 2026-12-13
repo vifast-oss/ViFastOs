@@ -341,3 +341,93 @@ fn http_audit_route_serves_jsonl() {
     assert!(raw.contains("application/x-ndjson"), "{raw}");
     assert!(raw.contains("\"outcome\":\"allowed\""), "{raw}");
 }
+
+// ------------------------------------------------------------------ G3: hai client + resume
+
+#[test]
+fn two_clients_see_same_console_updates() {
+    let srv = HostedServer::start("127.0.0.1:0", 100).expect("server");
+    let addr = srv.addr().to_string();
+    let mut a = GatewayClient::connect(&addr, "local", 0).expect("client A");
+    a.attach(None).expect("A attach");
+    let mut b = GatewayClient::connect(&addr, "remote", 2).expect("client B");
+    b.attach(None).expect("B attach");
+
+    srv.append_console("dong-1\n");
+    for cli in [&mut a, &mut b] {
+        let ev = cli.recv_event().expect("nhận Upsert");
+        assert!(
+            matches!(ev, vifast_ui_proto::Event::Upsert { .. }),
+            "phải là Upsert: {ev:?}"
+        );
+    }
+    for cli in [&a, &b] {
+        assert!(
+            terminal_value(cli).contains("dong-1"),
+            "cả hai tab phải thấy cùng nội dung: {:?}",
+            terminal_value(cli)
+        );
+    }
+}
+
+#[test]
+fn client_resumes_with_last_seq_after_reconnect() {
+    let srv = HostedServer::start("127.0.0.1:0", 100).expect("server");
+    let addr = srv.addr().to_string();
+    let mut a = GatewayClient::connect(&addr, "local", 0).expect("client A");
+    a.attach(None).expect("A attach");
+    srv.append_console("truoc-khi-mat-mang\n");
+    let ev = a.recv_event().expect("Upsert đầu");
+    let last_seq = match ev {
+        vifast_ui_proto::Event::Upsert { seq, .. } => seq,
+        other => panic!("cần Upsert, gặp {other:?}"),
+    };
+    drop(a);
+
+    // Tab cũ nối lại: `last_seq` trùng seq hiện tại ⇒ gateway **không** gửi lại Snapshot, chỉ Ack;
+    // đúng ý đồ "giữ trạng thái trong trang, chỉ xin phần thiếu" (G3).
+    let mut c = GatewayClient::connect(&addr, "local", 0).expect("client C");
+    let first = c.attach(Some(last_seq)).expect("C attach với last_seq");
+    assert!(
+        matches!(first, vifast_ui_proto::Event::Ack { .. }),
+        "resume cùng seq phải là Ack, gặp {first:?}"
+    );
+    assert!(
+        c.mirror.sorted_nodes().is_empty(),
+        "resume cùng seq **không** được gửi Snapshot (trang giữ trạng thái của nó)"
+    );
+
+    // Sự kiện mới ⇒ chỉ phát **delta** đúng seq kế tiếp.
+    srv.append_console("sau-khi-noi-lai\n");
+    let ev = c.recv_event().expect("Upsert sau resume");
+    match &ev {
+        vifast_ui_proto::Event::Upsert { seq, .. } => {
+            assert_eq!(*seq, last_seq + 1, "delta phải liền mạch")
+        }
+        other => panic!("cần Upsert delta, gặp {other:?}"),
+    }
+}
+
+#[test]
+fn stale_last_seq_falls_back_to_snapshot() {
+    let srv = HostedServer::start("127.0.0.1:0", 100).expect("server");
+    let addr = srv.addr().to_string();
+    // Đẩy log vượt trần `MAX_EVENT_LOG` (256) để mốc đầu bị đẩy khỏi cửa sổ.
+    for i in 0..300 {
+        srv.append_console(&format!("dong-{i}\n"));
+    }
+    let mut c = GatewayClient::connect(&addr, "remote", 5).expect("client C");
+    let ack = c
+        .attach(Some(1))
+        .expect("attach với last_seq đã rơi khỏi log");
+    assert!(matches!(ack, vifast_ui_proto::Event::Ack { .. }), "{ack:?}");
+    // `attach` trả Ack (client bỏ qua delta/Snapshot khi chờ Ack) ⇒ kiểm **hiệu ứng**: mirror có cây
+    // nghĩa là gateway đã gửi Snapshot đầy đủ.
+    assert!(
+        c.mirror
+            .sorted_nodes()
+            .iter()
+            .any(|n| n.role == Role::Terminal),
+        "last_seq ngoài cửa sổ log phải dựng lại cây bằng Snapshot"
+    );
+}
