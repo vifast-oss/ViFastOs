@@ -22,7 +22,7 @@ web UI DOM thuần). Shell U-mode phát `Event::Snapshot` dạng **hex text** tr
 ## 2. Bằng chứng cổng (dán nguyên văn)
 
 ```text scope=agent/JOURNAL/g1-cong.log
-# step-time-total  1049587 ms  TỔNG gate --fast (T2)
+# step-time-total  1054084 ms  TỔNG gate --fast (T2)
 # gate-steps registered=103 ran=103 skipped=0 failed=0
 ```
 
