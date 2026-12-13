@@ -241,6 +241,21 @@ do_gate_fast() {
         echo "--- LỖI: gate --fast đăng ký $(lane_count) bước, kỳ vọng $((CHECK_STEPS_EXPECTED + GATE_FAST_EXTRA_EXPECTED)) — cập nhật GATE_FAST_EXTRA_EXPECTED nếu thêm/bớt bước có chủ ý" >&2
         return 1
     fi
+    # **`KT-744` (`DM-10`) — kiểm id `--only` fail-closed ngay sau đăng ký (chạy bước nào là bước đó).
+    if [ "${V2_ONLY:-}" = "ids" ]; then
+        local _oid _bad=""
+        for _oid in $V2_ONLY_IDS; do
+            case " $LANE_IDS " in
+                *" $_oid "*) ;;
+                *) _bad="${_bad:+$_bad }$_oid" ;;
+            esac
+        done
+        if [ -n "$_bad" ]; then
+            echo "--- LỖI: --only nêu id không có trong danh sách bước T2: $_bad (id hợp lệ: 1..40 của check, 41..108 của gate --fast)" >&2
+            return 1
+        fi
+        echo "# gate --only $V2_ONLY_IDS — CHỈ LẶP (DM-10): các bước còn lại bị bỏ qua; kết quả ở lượt này **không** phải bằng chứng cổng."
+    fi
     lane_run || return 1
     fails="$(lane_fails 999)"
     [ "$fails" -eq 0 ] || return 1

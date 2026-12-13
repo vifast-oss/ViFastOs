@@ -111,6 +111,19 @@ lane_done() { # <số thứ tự> -> 0 nếu bước đã chạy (hoặc đã b�
 
 lane_exec() { # <số thứ tự> <tên> <hàm> <làn> — chạy một bước, ghi log/rc/ms **riêng**
     local id="$1" name="$2" fn="$3" lane="$4" t0 t1 rc
+    # **`KT-744` (`DM-10`) — `gate --fast --only <ids>`: chỉ để LẶP; bỏ mọi bước ngoài danh sách.
+    # Ghi `.skip` nên `lane_verify_complete` vẫn xanh theo khuôn (đã chạy hoặc bỏ có chủ ý);
+    # nhãn cổng do `bin/vifast` quyết (`PARTIAL`, không bao giờ `PASS`). Đăng ký vẫn đủ 103
+    # bước — không nới `lane_count`, không đụng ngưỡng nào.
+    if [ "${V2_ONLY:-}" = "ids" ]; then
+        case " $V2_ONLY_IDS " in
+            *" $id "*) ;;
+            *)
+                : >"$LANE_DIR/$id.skip"
+                return 0
+                ;;
+        esac
+    fi
     # T1 (`gate --dev`) bỏ đúng `T2_ONLY_STEPS_EXPECTED` bước chỉ kiểm harness — cùng danh sách, cùng cách khớp tên.
     if [ "$V2_TIER" = "t1" ]; then
         case "$V2_T2_ONLY_STEPS" in

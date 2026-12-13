@@ -105,13 +105,33 @@ case "$cmd" in
         # bàn giao** (chạy lại 100 % mọi bước selftest, không đọc cache); `--cache` bật tường minh
         # (kể cả ở T2, chỉ dùng khi điều tra tốc độ — **không** dùng cho bằng chứng nghiệm thu).
         gate_tier=""
+        V2_ONLY=""; export V2_ONLY
+        V2_ONLY_IDS=""; export V2_ONLY_IDS
         while [ $# -gt 0 ]; do
             case "$1" in
                 --fast | --dev) gate_tier="$1" ;;
                 --no-cache) V2_CACHE_ENABLE=0; export V2_CACHE_ENABLE ;;
                 --cache) V2_CACHE_ENABLE=1; export V2_CACHE_ENABLE ;;
+                --only)
+                    # **`KT-744` (`DM-10`) — lặp một bước: chỉ để biết bước đó xanh/đỏ, **không**
+                    # bao giờ in `PASS`, **không** dùng làm bằng chứng (D2-07). Id lạ => exit 2 ở
+                    # `do_gate_fast` (kiểm sau khi đăng ký đủ bước).
+                    shift
+                    [ $# -gt 0 ] || { echo "v2 gate: --only cần ít nhất một id (vd. --only 94)" >&2; exit 2; }
+                    _o=""
+                    for _a in "$@"; do
+                        case "$_a" in
+                            '' | *[!0-9]*) break ;;
+                        esac
+                        _o="${_o:+$_o }$_a"
+                    done
+                    # `--only` đứng cuối mọi cờ gate khác: phần tử không phải số đầu tiên kết thúc danh sách.
+                    [ -n "$_o" ] || { echo "v2 gate: --only cần id số (vd. --only 41 94)" >&2; exit 2; }
+                    V2_ONLY="ids"; V2_ONLY_IDS="$_o"; export V2_ONLY V2_ONLY_IDS
+                    set --
+                    ;;
                 *)
-                    echo "v2 gate: cờ không biết: $1 (nhận --fast | --dev | --no-cache | --cache)" >&2
+                    echo "v2 gate: cờ không biết: $1 (nhận --fast | --dev | --no-cache | --cache | --only <ids…>)" >&2
                     exit 2
                     ;;
             esac
@@ -122,7 +142,13 @@ case "$cmd" in
             do_gate_fast || rc=1
             lane_report
             gate_summary "gate --fast (T2)" "$LANE_T0"
-            if [ "$rc" -eq 0 ]; then
+            if [ "${V2_ONLY:-}" = "ids" ]; then
+                if [ "$rc" -eq 0 ]; then
+                    echo "v2 gate --fast --only $V2_ONLY_IDS: PARTIAL (chỉ các bước đã nêu chạy; **không** phải full gate, không dùng làm bằng chứng — DM-10/D2-07)"
+                else
+                    echo "v2 gate --fast --only $V2_ONLY_IDS: PARTIAL-FAIL (có bước đã nêu đỏ; **không** phải full gate)" >&2
+                fi
+            elif [ "$rc" -eq 0 ]; then
                 echo "v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)"
             else
                 echo "v2 gate --fast: FAIL" >&2
