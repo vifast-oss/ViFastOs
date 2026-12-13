@@ -12,7 +12,9 @@ use std::time::{Duration, Instant};
 
 use vifast_gateway_core::{DemoWorkspace, Policy};
 use vifast_ui_proto::Event;
-use vifast_uigw::bridge::{parse_ps_text, ps_event, Bridge, BridgeStats, BRIDGE_ACTOR};
+use vifast_uigw::bridge::{
+    parse_ps_text, ps_event, Bridge, BridgeStats, HexFrameScanner, BRIDGE_ACTOR,
+};
 
 /// Mốc im lặng coi như hết một lượt `--ps-cmd` `[TK]`.
 pub const PS_IDLE: Duration = Duration::from_millis(600);
@@ -226,6 +228,7 @@ pub fn run(args: &[String]) -> ExitCode {
     let wall = Duration::from_millis(o.wall_ms.max(1));
     let mut all_text: Vec<u8> = Vec::new();
     let mut buf = [0u8; 4096];
+    let mut scanner = HexFrameScanner::new();
     let started = Instant::now();
     let mut last_rx = Instant::now();
     // `--ps-cmd` chỉ bơm khi thấy byte đầu tiên: guest đã in gì đó ⇒ shell/UART đã sống.
@@ -248,6 +251,12 @@ pub fn run(args: &[String]) -> ExitCode {
                 let _ = bridge.feed(&buf[..n]);
                 let text = bridge.take_text();
                 all_text.extend_from_slice(&text);
+                // **Không** nhị phân: khung guest nằm trong text console dưới dạng hex (`# shell: ps-frame …`).
+                let mut frames = Vec::new();
+                scanner.push(&text, &mut frames);
+                for frame in frames {
+                    let _ = bridge.feed(&frame);
+                }
                 if let Err(e) = log.text(&text) {
                     eprintln!("# bridge: lỗi ghi log: {e}");
                     return ExitCode::from(4);

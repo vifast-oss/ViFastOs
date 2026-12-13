@@ -198,3 +198,57 @@ fn stats_line_is_machine_readable() {
         "bridge loopback dùng Actor::Local"
     );
 }
+
+#[test]
+fn hex_frame_line_from_console_is_decoded() {
+    // Đúng đường G1 thật: shell in `# shell: ps-frame … hex=…` (text thuần, không byte NUL).
+    let mut b = new_bridge();
+    b.attach(BRIDGE_ACTOR);
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&vifast_ui_proto::encode_event(&ps_event(
+        &[entry(1, "Running", false), entry(2, "Ready", false)],
+        "ViFastOs Guest",
+    )));
+    let mut wire = vec![0u8];
+    wire.extend(frame::encode(&payload));
+    let mut hex = String::new();
+    for b in &wire {
+        hex.push_str(&format!("{b:02x}"));
+    }
+    let line = format!(
+        "shell>\n# shell: ps n=2\n  pid=1 state=Running\n  pid=2 state=Ready\n# shell: ps-frame n=2 bytes={} hex={hex}\n",
+        wire.len()
+    );
+    let mut scanner = vifast_uigw::bridge::HexFrameScanner::new();
+    let mut frames = Vec::new();
+    assert_eq!(scanner.push(line.as_bytes(), &mut frames), 1);
+    let ds = b.feed(&frames[0]);
+    assert_eq!(b.stats().frames_ok, 1, "khung hex phải giải được");
+    assert_eq!(b.stats().frames_bad, 0);
+    assert_eq!(ds.len(), 1, "một client attach ⇒ một Delivery");
+    assert!(
+        b.take_text().is_empty(),
+        "khung hex không được rơi vào text"
+    );
+}
+
+#[test]
+fn hex_scanner_survives_split_reads() {
+    let mut payload =
+        vifast_ui_proto::encode_event(&ps_event(&[entry(5, "Blocked", true)], "ViFastOs Guest"));
+    let mut wire = vec![0u8];
+    wire.extend(frame::encode(&payload));
+    let mut hex = String::new();
+    for b in &wire {
+        hex.push_str(&format!("{b:02x}"));
+    }
+    let line = format!("# shell: ps-frame n=1 bytes={} hex={hex}\n", wire.len());
+    let (a, b) = line.split_at(line.len() / 2);
+    let mut scanner = vifast_uigw::bridge::HexFrameScanner::new();
+    let mut frames = Vec::new();
+    assert_eq!(scanner.push(a.as_bytes(), &mut frames), 0);
+    assert_eq!(scanner.push(b.as_bytes(), &mut frames), 1);
+    assert_eq!(frames.len(), 1);
+    payload.clear();
+    let _ = payload;
+}

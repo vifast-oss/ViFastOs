@@ -183,6 +183,78 @@ impl<B: AppBackend> Bridge<B> {
     }
 }
 
+/// Trích khung nhúng **trong text** console: dòng `# shell: ps-frame … hex=<hex>` (G1).
+///
+/// Vì sao hex thay vì byte nhị phân: log console chảy vào mọi harness `grep`; chỉ cần **một** byte
+/// `0x00` là `grep` coi tệp là binary (`Binary file … matches`) và các phép so sánh số dòng vỡ —
+/// đúng chuỗi đỏ của T2 #50. Hex giữ log là text thuần mà vẫn chở nguyên khung COBS.
+///
+/// Bộ quét giữ **phần đuôi chưa có `\n`** giữa hai lần nạp (frame ~600 ký tự hex nên có thể bị
+/// cắt ngang ranh giới lần đọc).
+#[derive(Default)]
+pub struct HexFrameScanner {
+    carry: Vec<u8>,
+}
+
+/// Trần đệm dở dang (chặn phình khi gặp dòng rác khổng lồ) `[TK]`.
+const MAX_CARRY: usize = 16 * 1024;
+
+impl HexFrameScanner {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Nạp text; đẩy các khung hex hoàn chỉnh vào `out`; trả số khung tìm được.
+    pub fn push(&mut self, text: &[u8], out: &mut Vec<Vec<u8>>) -> usize {
+        if text.is_empty() {
+            return 0;
+        }
+        self.carry.extend_from_slice(text);
+        let cut = match self.carry.iter().rposition(|&b| b == b'\n') {
+            Some(pos) => pos + 1,
+            None => {
+                if self.carry.len() > MAX_CARRY {
+                    self.carry.clear();
+                }
+                return 0;
+            }
+        };
+        let complete: Vec<u8> = self.carry.drain(..cut).collect();
+        let Ok(text) = core::str::from_utf8(&complete) else {
+            return 0;
+        };
+        let mut n = 0usize;
+        for line in text.lines() {
+            let Some(rest) = line.strip_prefix("# shell: ps-frame ") else {
+                continue;
+            };
+            let Some((_, hex)) = rest.split_once("hex=") else {
+                continue;
+            };
+            if let Some(bytes) = hex_to_bytes(hex.trim()) {
+                out.push(bytes);
+                n += 1;
+            }
+        }
+        n
+    }
+}
+
+/// Đổi chuỗi hex (độ dài chẵn) thành byte; `None` nếu lẻ/ký tự lạ.
+pub fn hex_to_bytes(hex: &str) -> Option<Vec<u8>> {
+    if hex.is_empty() || !hex.len().is_multiple_of(2) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(hex.len() / 2);
+    let bytes = hex.as_bytes();
+    for pair in bytes.chunks(2) {
+        let hi = (pair[0] as char).to_digit(16)?;
+        let lo = (pair[1] as char).to_digit(16)?;
+        out.push((hi * 16 + lo) as u8);
+    }
+    Some(out)
+}
+
 /// Một dòng bảng `ps` của shell sản phẩm: `  pid=1 state=Running` (+ ` suspended`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PsEntry {

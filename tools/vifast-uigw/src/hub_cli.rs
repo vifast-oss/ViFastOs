@@ -14,7 +14,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use vifast_gateway_core::{CommandSink, DemoWorkspace, Policy};
-use vifast_uigw::bridge::{parse_ps_text, ps_event, Bridge, BRIDGE_ACTOR};
+use vifast_uigw::bridge::{parse_ps_text, ps_event, Bridge, HexFrameScanner, BRIDGE_ACTOR};
 use vifast_uigw::server::HostedServer;
 
 use crate::bridge_cli::{Chan, Log, PS_IDLE};
@@ -163,6 +163,7 @@ fn pump(
     let mut next_poll = Instant::now() + poll.unwrap_or(Duration::from_secs(86_400));
     let mut last_pids: Vec<u64> = Vec::new();
     let mut buf = [0u8; 4096];
+    let mut scanner = HexFrameScanner::new();
 
     loop {
         // Nhịp `--ps-every-ms`: hỏi lại bảng tiến trình để browser thấy danh sách cập nhật.
@@ -201,6 +202,17 @@ fn pump(
                 let text = bridge.take_text();
                 all_text.extend_from_slice(&text);
                 srv.append_console(&String::from_utf8_lossy(&text));
+                // Khung nhúng trong **text** (`# shell: ps-frame … hex=…`) — đường G1 không nhị phân.
+                let mut frames = Vec::new();
+                scanner.push(&text, &mut frames);
+                for frame in frames {
+                    let ds = bridge.feed(&frame);
+                    let evs: Vec<_> = ds.into_iter().map(|d| d.event).collect();
+                    if !evs.is_empty() {
+                        let ok = srv.ingest_guest_events(evs);
+                        println!("# hub: frame events={ok}");
+                    }
+                }
                 // Cập nhật danh sách tiến trình mỗi khi console có bảng `ps` mới.
                 let entries = parse_ps_text(&String::from_utf8_lossy(&all_text));
                 let pids: Vec<u64> = entries.iter().map(|e| e.pid).collect();

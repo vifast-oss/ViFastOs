@@ -653,12 +653,28 @@ fn emit_ps_snapshot(list: &[u64; 8], count: usize) {
     wire[code_pos] = code;
     wire[w] = 0;
     let len = w + 1;
-    put(&wire[..len]);
+    // **Không** in byte nhị phân: log console là **text** (mọi harness dùng `grep`, `grep -c`, so
+    // sánh số dòng). Gặp `0x00` thì `grep` coi tệp là **binary** ⇒ in `Binary file … matches` và
+    // `[ : integer expression expected` (đúng lỗi T2 #50: ktest/aarch64/x86_64/hardening đỏ dây
+    // chuyền). Vì vậy khung được **hex-hoá** trên cùng một dòng; bridge ở host giải lại.
     put(b"# shell: ps-frame n=");
     put_u64(count as u64);
     put(b" bytes=");
     put_u64(len as u64);
+    put(b" hex=");
+    let mut i = 0usize;
+    while i < len {
+        put_hex_byte(wire[i]);
+        i += 1;
+    }
     put(b"\n");
+}
+
+/// In một byte dạng **đúng hai** chữ số hex (khác [`put_hex`] — hàm kia bỏ số 0 đầu).
+fn put_hex_byte(b: u8) {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let pair = [DIGITS[(b >> 4) as usize], DIGITS[(b & 0xF) as usize]];
+    put(&pair);
 }
 
 fn cmd_ps() {
