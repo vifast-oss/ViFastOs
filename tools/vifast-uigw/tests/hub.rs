@@ -443,3 +443,55 @@ fn stale_last_seq_falls_back_to_snapshot() {
         "last_seq ngoài cửa sổ log phải dựng lại cây bằng Snapshot"
     );
 }
+
+#[test]
+fn guest_file_delete_routes_to_shell_command() {
+    use vifast_gateway_core::CommandSink;
+
+    struct Collector(std::sync::mpsc::Sender<String>);
+    impl CommandSink for Collector {
+        fn send_command(&mut self, cmd: &str) {
+            let _ = self.0.send(String::from(cmd));
+        }
+    }
+
+    let srv = HostedServer::start("127.0.0.1:0", 100).expect("server");
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    srv.set_command_sink(Box::new(Collector(tx)));
+    let addr = srv.addr().to_string();
+    let entries = vifast_uigw::bridge::parse_ls_text("  f hello.elf\n# shell: ls n=1 path=/\n");
+    assert_eq!(srv.ingest_guest_files(&entries), 1);
+
+    let mut cli = GatewayClient::connect(&addr, "local", 0).expect("client");
+    cli.attach(None).expect("attach");
+    let item = cli
+        .mirror
+        .sorted_nodes()
+        .into_iter()
+        .find(|n| n.label.as_deref() == Some("f hello.elf"))
+        .expect("phải có mục f hello.elf");
+    assert!(
+        item.actions.iter().any(|a| a == "delete"),
+        "mục tệp guest phải có hành động delete: {:?}",
+        item.actions
+    );
+    cli.request_write().expect("xin quyền ghi");
+    let ev = cli
+        .call(
+            None,
+            vifast_ui_proto::Action::Invoke {
+                node: item.id,
+                name: String::from("delete"),
+                arg: vifast_ui_proto::Value::None,
+            },
+        )
+        .expect("gửi delete");
+    assert!(
+        matches!(ev, vifast_ui_proto::Event::Ack { .. }),
+        "xoá phải được chấp nhận: {ev:?}"
+    );
+    let cmd = rx
+        .recv_timeout(Duration::from_secs(2))
+        .unwrap_or_else(|_| panic!("phải chuyển thành lệnh shell; event={ev:?}"));
+    assert_eq!(cmd, "rm /hello.elf", "lệnh phải là rm trên guest");
+}

@@ -29,7 +29,8 @@
    - **Chạy sống một lệnh**: `bash tools/uigw-live.sh --build` — QEMU thật + `hub` + `agent --tree`, in
      `# live: OK — shell thật trả về danh sách tiến trình…` (`KT-739n`); thêm `--two-tabs` để kiểm G3
      (hai tab cùng thấy lệnh vừa gõ trên guest + `GET /audit` ghi `allowed`); `--fs` để guest mount đĩa
-     thật và `ls` trả `f hello.elf` ⇒ cửa sổ `Files (guest)`.
+     thật và `ls` trả `f hello.elf` ⇒ cửa sổ `Files (guest)`; mục tệp có `open`/`delete` ⇒ `cat`/`rm`
+     trên shell thật (đã chứng minh `rm path=/hello.elf ok`, sau đó `ls n=0`).
    - Bài học T2 #50 (byte `0x00` làm `grep` coi log là binary): `agent/JOURNAL/t2-50-binary-console-bai-hoc.md`.
 
 2. **Dọn tài liệu 4 tầng ngữ cảnh (`KT-733..KT-735`)**:

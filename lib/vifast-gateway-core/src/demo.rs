@@ -26,6 +26,9 @@ pub struct DemoWorkspace {
     files: BTreeMap<String, (NodeId, String)>,
     scrollback: Vec<String>,
     sink: Option<Box<dyn CommandSink>>,
+    /// **G2-hosted** — nút tệp do **guest** phát lên (`Files (guest)`), ánh xạ `node → đường dẫn`.
+    /// Không có nó thì nút guest là "chỉ đọc": bấm `delete` sẽ rơi vào nhánh demo và bị từ chối.
+    guest_files: alloc::collections::BTreeMap<NodeId, String>,
 }
 
 impl Default for DemoWorkspace {
@@ -43,10 +46,16 @@ impl DemoWorkspace {
             files: BTreeMap::new(),
             scrollback: Vec::new(),
             sink: None,
+            guest_files: alloc::collections::BTreeMap::new(),
         }
     }
 
     /// Cắm đích chuyển lệnh terminal ra ngoài (console thật). Không cắm ⇒ chạy demo cục bộ.
+    /// Đăng ký một nút tệp của guest (do adapter `Files (guest)` tạo) với đường dẫn trên FS guest.
+    pub fn register_guest_file(&mut self, node: NodeId, path: String) {
+        self.guest_files.insert(node, path);
+    }
+
     pub fn set_command_sink(&mut self, sink: Box<dyn CommandSink>) {
         self.sink = Some(sink);
     }
@@ -196,6 +205,30 @@ impl AppBackend for DemoWorkspace {
     ) -> Result<String, String> {
         match action {
             Action::Invoke { node, name, arg } => {
+                // **G2-hosted**: thao tác trên tệp do guest phát lên ⇒ chuyển thành lệnh shell thật
+                // (`cat`/`rm`). Không có nhánh này thì file manager chỉ là ảnh chụp một chiều.
+                if let Some(path) = self.guest_files.get(node).cloned() {
+                    match name.as_str() {
+                        "open" => {
+                            if let Some(sink) = self.sink.as_mut() {
+                                sink.send_command(&format!("cat {path}"));
+                            }
+                            tree.update_node(self.preview_node, |n| {
+                                n.label = Some(format!("Preview: {path}"));
+                            });
+                            return Ok(format!("→ guest: cat {path}"));
+                        }
+                        "delete" => {
+                            if let Some(sink) = self.sink.as_mut() {
+                                sink.send_command(&format!("rm {path}"));
+                            }
+                            self.guest_files.remove(node);
+                            tree.remove_subtree(*node);
+                            return Ok(format!("→ guest: rm {path}"));
+                        }
+                        _ => {}
+                    }
+                }
                 if *node == self.term_node && name == "run" {
                     let cmd = match arg {
                         Value::Text(s) => s.as_str(),

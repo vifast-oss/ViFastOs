@@ -176,7 +176,24 @@ echo "--- cây ngữ nghĩa (đúng dữ liệu browser thấy) ---"
 if [ "$FS" = 1 ]; then
     echo "--- Files (guest) từ \`ls\` thật ---"
     grep -ao '# shell: ls n=[0-9]* path=[^ ]*' "$TMP/console.log" | head -2 || true
-    "$BIN" agent --addr "$ADDR" --role local --tree | grep -E 'Files \(guest\)|ListItem.*[0-9] (\.|/)?' | head -6 || true
+    "$BIN" agent --addr "$ADDR" --role local --tree | grep -E 'Files \(guest\)|ListItem' | head -6 || true
+
+    # G2: xoá tệp **qua lệnh shell thật** rồi kiểm lại bằng `ls` (không phải chỉ ảnh chụp một chiều).
+    echo "--- G2: xoá tệp trên guest thật ---"
+    "$BIN" agent --addr "$ADDR" --role local --cmd 'rm /hello.elf' >"$TMP/rm.out" 2>&1 || true
+    sleep 4
+    if grep -aq '# shell: rm path=/hello.elf ok' "$TMP/console.log"; then
+        echo "# live: rm trên guest = ok"
+    else
+        echo "uigw-live: guest không xác nhận rm /hello.elf" >&2
+        exit 1
+    fi
+    if grep -aq '# shell: ls n=0 path=/' "$TMP/console.log"; then
+        echo "# live: ls sau khi xoá = n=0 ⇒ Files (guest) rỗng theo dữ liệu mới"
+    else
+        echo "uigw-live: ls chưa cập nhật sau khi xoá" >&2
+        exit 1
+    fi
 fi
 echo "--- bằng chứng máy đọc được ---"
 grep -ao 'pid=[0-9]* state=[A-Za-z]*' "$TMP/console.log" | head -5 || true

@@ -15,7 +15,7 @@ use vifast_gateway_core::{
 };
 
 use crate::bridge::FsEntry;
-use vifast_ui_proto::{decode_envelope, encode_event, Actor, ClientId, Event, Role, Value};
+use vifast_ui_proto::{decode_envelope, encode_event, Actor, ClientId, Event, NodeId, Role, Value};
 
 use crate::ws::{self, WsFrame};
 
@@ -30,6 +30,8 @@ const PROCESSES_LIST_LABEL: &str = "Tiến trình";
 const GUEST_FILES_LABEL: &str = "Files (guest)";
 /// Nhãn `List` con của cửa sổ `Files (guest)` `[TK]`.
 const GUEST_FILES_LIST_LABEL: &str = "/";
+/// Hành động trên mỗi tệp guest: mở xem (`cat`) và xoá (`rm`) — đều đi qua policy/lease như mọi action.
+const GUEST_FILE_ACTIONS: &[&str] = &["open", "delete"];
 /// Trần số item nhận từ một `Snapshot` của guest `[TK]`.
 const MAX_GUEST_ITEMS: usize = 32;
 
@@ -182,14 +184,83 @@ impl HostedServer {
     }
 
     /// **G2-hosted** — bảng `ls` của guest → cửa sổ `Files (guest)`; cùng đường với `Processes`
-    /// (giữ `Terminal`, xoá mục cũ, chặn trần).
+    /// (giữ `Terminal`, xoá mục cũ, chặn trần). Mỗi mục mang **hành động** `open`/`delete` và được
+    /// đăng ký với backend để bấm là ra lệnh shell thật (`cat`/`rm`) trên guest.
     pub fn ingest_guest_files(&self, entries: &[FsEntry]) -> usize {
-        let items: Vec<(Option<String>, Value)> = entries
+        let specs: Vec<(String, String)> = entries
             .iter()
             .take(MAX_GUEST_ITEMS)
-            .map(|e| (Some(format!("{} {}", e.kind, e.name)), Value::None))
+            .map(|e| (format!("{} {}", e.kind, e.name), format!("/{}", e.name)))
             .collect();
-        self.ingest_guest_items(GUEST_FILES_LABEL, GUEST_FILES_LIST_LABEL, items)
+        let Ok(mut h) = self.hub.lock() else {
+            return 0;
+        };
+        let mut applied = 0usize;
+        let mut registered: Vec<(NodeId, String)> = Vec::new();
+        let deliveries = h.gw.with_tree(|tree| {
+            let existing: Vec<_> = tree
+                .snapshot()
+                .into_iter()
+                .filter(|n| n.role == Role::Window && n.label.as_deref() == Some(GUEST_FILES_LABEL))
+                .collect();
+            let list = match existing.first() {
+                Some(win) => win
+                    .children
+                    .first()
+                    .copied()
+                    .filter(|id| tree.get(*id).is_some()),
+                None => None,
+            };
+            let list = match list {
+                Some(id) => id,
+                None => {
+                    let win = match tree.add_node(
+                        tree.root(),
+                        Role::Window,
+                        Some(GUEST_FILES_LABEL),
+                        Value::None,
+                        &[],
+                    ) {
+                        Some(id) => id,
+                        None => return,
+                    };
+                    match tree.add_node(
+                        win,
+                        Role::List,
+                        Some(GUEST_FILES_LIST_LABEL),
+                        Value::None,
+                        &[],
+                    ) {
+                        Some(id) => id,
+                        None => return,
+                    }
+                }
+            };
+            for child in tree
+                .get(list)
+                .map(|n| n.children.clone())
+                .unwrap_or_default()
+            {
+                tree.remove_subtree(child);
+            }
+            for (label, path) in specs {
+                if let Some(id) = tree.add_node(
+                    list,
+                    Role::ListItem,
+                    Some(&label),
+                    Value::Text(path.clone()),
+                    GUEST_FILE_ACTIONS,
+                ) {
+                    applied += 1;
+                    registered.push((id, path));
+                }
+            }
+        });
+        for (id, path) in registered {
+            h.gw.backend_mut().register_guest_file(id, path);
+        }
+        h.dispatch(deliveries);
+        applied
     }
 
     /// Hạ tầng chung: tìm/tạo cửa sổ + `List` con theo nhãn, xoá mục cũ, thêm mục mới.

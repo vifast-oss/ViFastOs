@@ -158,6 +158,19 @@ Thêm `--fs` để đóng dấu **G2 Files trên ảnh thật**: đĩa format b�
 `--features product-fs`, `hub --ls-every-ms 2500` ⇒ guest mount được (`# fs: medium=virtio-blk … used=19`)
 và `ls` trả `f hello.elf`; cây in ra có **`Files (guest)`** với `ListItem label=Some("f hello.elf")`.
 
+Mỗi mục tệp guest mang **hành động** `open`/`delete` và được đăng ký với backend (`register_guest_file`):
+bấm `open` ⇒ `cat <path>`, bấm `delete` ⇒ `rm <path>` **trên shell thật** (qua policy/lease như mọi action).
+Cùng một lần chạy `--fs`, script còn gõ `rm /hello.elf` qua agent rồi đòi bằng chứng của **guest**:
+
+```text
+# shell: rm path=/hello.elf ok
+# live: rm trên guest = ok
+# live: ls sau khi xoá = n=0 ⇒ Files (guest) rỗng theo dữ liệu mới
+```
+
+Test in-process tương ứng: `guest_file_delete_routes_to_shell_command` — client `local` xin lease, gọi
+`delete` trên mục `f hello.elf`, sink nhận đúng `rm /hello.elf`.
+
 ## 4. Cách chạy trên QEMU (G1-b, khi có `DM-02`)
 
 ```bash
