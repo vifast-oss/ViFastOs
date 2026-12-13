@@ -15,7 +15,7 @@ use vifast_ui_proto::Event;
 use vifast_uigw::bridge::{parse_ps_text, ps_event, Bridge, BridgeStats, BRIDGE_ACTOR};
 
 /// Mốc im lặng coi như hết một lượt `--ps-cmd` `[TK]`.
-const PS_IDLE: Duration = Duration::from_millis(600);
+pub const PS_IDLE: Duration = Duration::from_millis(600);
 /// Trần một lượt đọc mặc định `[TK]` (đổi bằng `--wall-ms`).
 const WALL_MS_DEFAULT: u64 = 20_000;
 
@@ -92,7 +92,7 @@ fn parse_args(args: &[String]) -> Option<Opts> {
 }
 
 /// Đổi `\n`/`\r`/`\t` trong đối số CLI thành byte thật (shell không tự làm).
-fn unescape(s: &str) -> String {
+pub fn unescape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut it = s.chars();
     while let Some(c) = it.next() {
@@ -115,14 +115,14 @@ fn unescape(s: &str) -> String {
     out
 }
 
-enum Chan {
+pub enum Chan {
     Tcp(TcpStream),
     File(std::fs::File),
     Stdin,
 }
 
 impl Chan {
-    fn connect(spec: &str, timeout_ms: u64) -> io::Result<Self> {
+    pub fn connect(spec: &str, timeout_ms: u64) -> io::Result<Self> {
         if let Some(rest) = spec.strip_prefix("tcp:") {
             let s = TcpStream::connect(rest)?;
             s.set_read_timeout(Some(Duration::from_millis(timeout_ms.max(1))))?;
@@ -135,7 +135,7 @@ impl Chan {
         Ok(Chan::Stdin)
     }
 
-    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+    pub fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
         match self {
             Chan::Tcp(s) => s.write_all(bytes),
             Chan::File(_) => Err(io::Error::new(
@@ -146,7 +146,7 @@ impl Chan {
         }
     }
 
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+    pub fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         match self {
             Chan::Tcp(s) => s.read(buf),
             Chan::File(f) => f.read(buf),
@@ -155,13 +155,13 @@ impl Chan {
     }
 }
 
-struct Log {
+pub struct Log {
     out: Box<dyn Write>,
     file: Option<BufWriter<std::fs::File>>,
 }
 
 impl Log {
-    fn new(path: &Option<String>) -> io::Result<Self> {
+    pub fn new(path: &Option<String>) -> io::Result<Self> {
         let file = match path {
             Some(p) => Some(BufWriter::new(
                 std::fs::OpenOptions::new()
@@ -177,7 +177,7 @@ impl Log {
         })
     }
 
-    fn text(&mut self, bytes: &[u8]) -> io::Result<()> {
+    pub fn text(&mut self, bytes: &[u8]) -> io::Result<()> {
         if bytes.is_empty() {
             return Ok(());
         }

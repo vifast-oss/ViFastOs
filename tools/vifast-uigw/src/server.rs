@@ -11,7 +11,7 @@ use std::thread;
 use std::time::Duration;
 
 use vifast_gateway_core::{ActorScope, Delivery, DemoWorkspace, Gateway, Policy};
-use vifast_ui_proto::{decode_envelope, encode_event, Actor, ClientId};
+use vifast_ui_proto::{decode_envelope, encode_event, Actor, ClientId, Event};
 
 use crate::ws::{self, WsFrame};
 
@@ -108,6 +108,24 @@ impl HostedServer {
 
     pub fn addr(&self) -> SocketAddr {
         self.addr
+    }
+
+    /// Nạp sự kiện do **bridge ở host** sinh ra (G1-a2): `Snapshot` từ console guest thay cây của
+    /// gateway rồi phát cho client đã attach. Trả số sự kiện áp được.
+    pub fn ingest_events(&self, events: Vec<Event>) -> usize {
+        let mut applied = 0;
+        let Ok(mut h) = self.hub.lock() else {
+            return 0;
+        };
+        let mut deliveries = Vec::new();
+        for ev in events {
+            if let Ok(ds) = h.gw.ingest(&ev) {
+                applied += 1;
+                deliveries.extend(ds);
+            }
+        }
+        h.dispatch(deliveries);
+        applied
     }
 
     pub fn audit_len(&self) -> usize {

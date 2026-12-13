@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Lệnh `vifast-uigw hub` (G1-a2, `KT-739`): **một** tiến trình vừa phục vụ HTTP/WebSocket vừa đọc
+//! console guest qua chardev, để browser thấy cây ngữ nghĩa **thật** của ViFastOs (danh sách tiến
+//! trình từ `ps`) mà không cần kernel đổi gì.
+//!
+//! Luồng: chardev TCP → [`Bridge`] tách text/khung → text ra `--log`, khung (`Snapshot` guest) đẩy
+//! vào gateway của [`HostedServer`] qua `ingest_events`. `--ps-cmd` giữ đường lui: bơm `ps\n`, đọc
+//! bảng console, dựng `Snapshot` từ dữ liệu **thật** rồi nạp cùng đường.
+
+use std::io;
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use vifast_gateway_core::{DemoWorkspace, Policy};
+use vifast_uigw::bridge::{parse_ps_text, ps_event, Bridge, BRIDGE_ACTOR};
+use vifast_uigw::server::HostedServer;
+
+use crate::bridge_cli::{Chan, Log, PS_IDLE};
+
+fn usage() {
+    eprintln!(
+        "dùng: vifast-uigw hub [--bind 127.0.0.1:8787] [--serial tcp:HOST:PORT]\n  \
+         [--ps-cmd 'ps\\n'] [--log tệp] [--root NHÃN] [--timeout-ms MS]"
+    );
+}
+
+/// Chạy `hub`; trả mã thoát (server chạy tới khi tiến trình bị dừng — như `serve`).
+pub fn run(args: &[String]) -> ExitCode {
+    let mut bind = String::from("127.0.0.1:8787");
+    let mut serial: Option<String> = None;
+    let mut ps_cmd: Option<String> = None;
+    let mut log: Option<String> = None;
+    let mut root = String::from("ViFastOs Guest");
+    let mut timeout_ms = 800u64;
+    let mut i = 0;
+    while i < args.len() {
+        let need = |i: usize| args.get(i + 1).cloned();
+        match args[i].as_str() {
+            "--bind" => match need(i) {
+                Some(v) => {
+                    bind = v;
+                    i += 2;
+                }
+                None => {
+                    usage();
+                    return ExitCode::from(2);
+                }
+            },
+            "--serial" => match need(i) {
+                Some(v) => {
+                    serial = Some(v);
+                    i += 2;
+                }
+                None => {
+                    usage();
+                    return ExitCode::from(2);
+                }
+            },
+            "--ps-cmd" => {
+                ps_cmd = need(i).map(|s| crate::bridge_cli::unescape(&s));
+                i += 2;
+            }
+            "--log" => {
+                log = need(i);
+                i += 2;
+            }
+            "--root" => {
+                root = need(i).unwrap_or(root);
+                i += 2;
+            }
+            "--timeout-ms" => {
+                timeout_ms = need(i).and_then(|v| v.parse().ok()).unwrap_or(timeout_ms);
+                i += 2;
+            }
+            "-h" | "--help" => {
+                usage();
+                return ExitCode::SUCCESS;
+            }
+            _ => i += 1,
+        }
+    }
+
+    let srv = match HostedServer::start(&bind, 150) {
+        Ok(s) => Arc::new(s),
+        Err(e) => {
+            eprintln!("lỗi khởi động server: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    println!("vifast-uigw hub listening on http://{}", srv.addr());
+
+    if let Some(serial) = serial {
+        let srv2 = Arc::clone(&srv);
+        thread::spawn(move || pump(&srv2, &serial, ps_cmd, log, &root, timeout_ms));
+    }
+    loop {
+        thread::sleep(Duration::from_secs(60));
+    }
+}
+
+/// Vòng đọc console guest → gateway của server. Kết thúc khi kênh đóng; lỗi mở kênh chỉ in cảnh báo
+/// (server vẫn phục vụ web, đúng tinh thần "web không chết vì console").
+fn pump(
+    srv: &HostedServer,
+    serial: &str,
+    ps_cmd: Option<String>,
+    log: Option<String>,
+    root: &str,
+    timeout_ms: u64,
+) {
+    let mut chan = match Chan::connect(serial, timeout_ms) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("# hub: không mở được kênh `{serial}`: {e}");
+            return;
+        }
+    };
+    let mut log = match Log::new(&log) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("# hub: không mở được log: {e}");
+            return;
+        }
+    };
+    let mut bridge = Bridge::new(DemoWorkspace::new(), root, 150, Policy::new(120));
+    let _client = bridge.attach(BRIDGE_ACTOR);
+    let mut ps_pending = ps_cmd.clone();
+    let mut all_text: Vec<u8> = Vec::new();
+    let mut last_rx = Instant::now();
+    let mut buf = [0u8; 4096];
+
+    loop {
+        match chan.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                last_rx = Instant::now();
+                if let Some(cmd) = ps_pending.take() {
+                    if let Err(e) = chan.write_all(cmd.as_bytes()) {
+                        eprintln!("# hub: không ghi được lệnh vào kênh: {e}");
+                        break;
+                    }
+                }
+                let deliveries = bridge.feed(&buf[..n]);
+                let events: Vec<_> = deliveries.into_iter().map(|d| d.event).collect();
+                if !events.is_empty() {
+                    let ok = srv.ingest_events(events);
+                    println!("# hub: events={ok}");
+                }
+                let text = bridge.take_text();
+                all_text.extend_from_slice(&text);
+                if let Err(e) = log.text(&text) {
+                    eprintln!("# hub: lỗi ghi log: {e}");
+                    break;
+                }
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
+                ) =>
+            {
+                if ps_cmd.is_some() && last_rx.elapsed() >= PS_IDLE {
+                    let text = String::from_utf8_lossy(&all_text);
+                    let entries = parse_ps_text(&text);
+                    if !entries.is_empty() {
+                        let ok = srv.ingest_events(vec![ps_event(&entries, root)]);
+                        println!("# hub: ps n={} src=console events={ok}", entries.len());
+                    }
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    println!("{}", bridge.stats().line());
+}

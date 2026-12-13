@@ -35,11 +35,23 @@ Một ống byte chở **hai** loại dữ liệu:
 | `tools/vifast-uigw/src/bridge.rs` | `Bridge`: máy trạng thái text/khung, `attach()`, `feed()`, `take_text()`, `stats()` (`# bridge: bytes=… text=… frames_ok=… frames_bad=… events=…`); `parse_ps_text` + `ps_snapshot` + `ps_event` |
 | `tools/vifast-uigw/src/bridge_cli.rs` | Lệnh `vifast-uigw bridge --serial tcp:HOST:PORT [--log tệp] [--ps-cmd 'ps\n'] [--frames N] [--timeout-ms] [--wall-ms] [--root NHÃN]` |
 | `tools/vifast-uigw/tests/{bridge,bridge_cli}.rs` | 10 ca host (0 QEMU): text/khung lẫn nhau, khung liền nhau, khung hỏng, thiếu `0x00`, Snapshot → `ClientMirror`, Snapshot sai bị từ chối **không** đổi cây, bảng `ps`, `ps_snapshot`; và 5 ca **CLI thật** trên TCP giả lập console |
+| `tools/vifast-uigw/src/hub_cli.rs` + `server.rs` (`ingest_events`) + `tests/hub.rs` | **G1-a2**: lệnh `hub` = HTTP/WS **và** bridge console trong **một** tiến trình ⇒ browser thấy danh sách tiến trình thật; 3 ca: Snapshot → WS client, Snapshot hỏng không làm bẩn cây, đường đầy đủ khung guest → Bridge → server |
 
 `--ps-cmd` hoạt động đúng như console thật: bridge chờ **byte đầu tiên** của guest rồi mới bơm lệnh
 (không bơm trước khi boot xong), đọc tới khi im lặng `PS_IDLE` hoặc hết `--wall-ms`, dựng
 `Event::Snapshot` rồi nạp **thẳng** vào gateway của bridge — nên `frames_*` vẫn chỉ đếm khung **thật**
 của guest (luật số: không trộn số giả vào số đo).
+
+## 3b. Đường browser (G1-a2)
+
+```bash
+./target/debug/vifast-uigw hub --bind 127.0.0.1:8787 \
+  --serial tcp:127.0.0.1:7000 --ps-cmd 'ps\n' --log /tmp/console.log
+# http://127.0.0.1:8787/  →  cây ListItem "pid=1 state=Running" … lấy từ console THẬT của QEMU
+```
+
+`hub` không chết khi console chưa có (kênh chưa mở ⇒ in cảnh báo, web vẫn phục vụ) — đúng tinh thần
+"UI tách khỏi nguồn dữ liệu": kênh đứt chỉ mất dữ liệu, không mất phiên.
 
 ## 4. Cách chạy trên QEMU (G1-b, khi có `DM-02`)
 
