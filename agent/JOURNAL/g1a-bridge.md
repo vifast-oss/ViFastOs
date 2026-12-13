@@ -63,6 +63,33 @@ của guest (luật số: không trộn số giả vào số đo).
   `Terminal` **không** chạy demo cục bộ nữa mà đẩy lệnh ra chardev (qua policy/lease của gateway như
   mọi hành động ghi khác). Không cắm sink ⇒ hành vi demo cũ nguyên vẹn (24 test G0 không đổi).
 
+## 3d. Dữ liệu **có cấu trúc** từ ảnh thật, vẫn 0 dòng kernel (`KT-739f`)
+
+`--ps-cmd` đọc **text** nên phụ thuộc khuôn in của shell. Để hết phụ thuộc đó mà **không** mở tiến
+trình mới (`MAX_PROCS` đang kín 6/6 ⇒ cần `DM-02` + T2), shell U-mode tự phát **khung `Snapshot`**
+ngay sau bảng `ps` trên **cùng** dòng console:
+
+```text
+# shell: ps n=3
+  pid=1 state=Running
+  …
+<0x00><COBS(payload Event::Snapshot)><0x00>
+# shell: ps-frame n=3 bytes=…
+```
+
+* Console U-mode chỉ có **một** người đọc và shell là người đọc đó ⇒ shell là chỗ tự nhiên phát khung;
+  không thêm endpoint, không thêm tiến trình, không đụng `spec/`.
+* Shell là `no_std` **không có allocator** và `build.rs` chỉ biên dịch shim + chương trình ⇒ **không**
+  link được `vifast-ui-proto`, nên encoder được viết tay đúng khuôn `msg.rs` (uv LEB128, iv zigzag,
+  `opt_*` một byte hiện diện, `state = ENABLED`).
+* Vì là **bản cài đặt thứ hai** của cùng khuôn, có test `lib/vifast-ui-proto/tests/ps_frame.rs` so
+  **byte-for-byte** với encoder chuẩn (`encode_event`) trên 3 ca (3 tiến trình; 0 và 8 tiến trình;
+  pid lớn + `suspended`). Test này đã bắt **hai** lỗi thật khi viết: thiếu `uv(len)` trước nhãn và
+  ghi `state = 0` thay vì `ENABLED`.
+* Chốt cuối ở ảnh thật: `test/boot/product-riscv64.sh` gửi thêm `ps` và đòi dòng
+  `^# shell: ps-frame n=[1-9][0-9]* bytes=[0-9]+$`; muốn đọc lại khung từ log thì
+  `vifast-uigw bridge --serial file:<log> --frames 1` (hoặc `tools/uigw-demo.sh --from-log <log>`).
+
 ## 4. Cách chạy trên QEMU (G1-b, khi có `DM-02`)
 
 ```bash
