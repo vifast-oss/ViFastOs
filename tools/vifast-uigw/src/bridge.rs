@@ -294,6 +294,24 @@ pub fn parse_ls_text(text: &str) -> Vec<FsEntry> {
     done
 }
 
+/// Số mục của **lần liệt kê hoàn chỉnh gần nhất** (`# shell: ls n=<n> path=…`), `None` nếu chưa có.
+///
+/// Cần riêng vì `n=0` (thư mục rỗng) phải **xoá** cửa sổ `Files (guest)` — nếu chỉ dựa vào
+/// `parse_ls_text` thì "không có mục" và "chưa có lần liệt kê nào" không phân biệt được.
+pub fn parse_ls_count(text: &str) -> Option<usize> {
+    let mut last = None;
+    for line in text.lines() {
+        let Some(rest) = line.strip_prefix("# shell: ls n=") else {
+            continue;
+        };
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if let Ok(n) = digits.parse::<usize>() {
+            last = Some(n);
+        }
+    }
+    last
+}
+
 /// Dòng bằng chứng cho bảng `ls` (không phải khung — dùng cho log).
 pub fn fs_entries_line(entries: &[FsEntry]) -> String {
     let names: Vec<String> = entries

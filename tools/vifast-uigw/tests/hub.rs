@@ -633,3 +633,36 @@ fn destructive_action_needs_local_confirmation_then_applies() {
         srv.audit_jsonl()
     );
 }
+
+#[test]
+fn guest_files_window_is_cleared_when_listing_becomes_empty() {
+    let srv = HostedServer::start("127.0.0.1:0", 100).expect("server");
+    let entries = vifast_uigw::bridge::parse_ls_text("  f hello.elf\n# shell: ls n=1 path=/\n");
+    assert_eq!(srv.ingest_guest_files(&entries), 1);
+    assert_eq!(
+        srv.ingest_guest_files(&[]),
+        0,
+        "danh sách rỗng phải xoá mục cũ (không thêm mục nào)"
+    );
+    let addr = srv.addr().to_string();
+    let mut cli = GatewayClient::connect(&addr, "local", 0).expect("client");
+    cli.attach(None).expect("attach");
+    let win = cli
+        .mirror
+        .sorted_nodes()
+        .into_iter()
+        .find(|n| n.role == Role::Window && n.label.as_deref() == Some("Files (guest)"))
+        .expect("cửa sổ phải còn");
+    let list = win.children.first().copied().expect("List con");
+    let list_node = cli
+        .mirror
+        .sorted_nodes()
+        .into_iter()
+        .find(|n| n.id == list)
+        .expect("nút List");
+    assert!(
+        list_node.children.is_empty(),
+        "sau khi rỗng, mục cũ phải bị xoá: {:?}",
+        list_node.children
+    );
+}

@@ -15,6 +15,7 @@
 #   bash tools/uigw-live.sh --g4                      # agent gửi dồn ⇒ bị hạn mức chặn + audit ghi `rejected`
 #   bash tools/uigw-live.sh --g3                      # tab mất mạng rồi nối lại bằng `last_seq` ⇒ chỉ nhận delta
 #   bash tools/uigw-live.sh --g4b                     # phá huỷ cần Local duyệt: agent xin vé, local duyệt
+#   bash tools/uigw-live.sh --render /tmp/ui.svg      # G5: renderer native (SVG) từ **cây thật**
 #   bash tools/uigw-live.sh --seconds 12 --keep-log /tmp/uigw-live.log
 #
 # Yêu cầu: `qemu-system-riscv64`, OpenSBI fw_dynamic, `target/debug/vifast-uigw` (hoặc `--bin`).
@@ -31,6 +32,7 @@ FS=0
 G4=0
 G3=0
 G4B=0
+RENDER_OUT=""
 KEEP_LOG=""
 
 while [ $# -gt 0 ]; do
@@ -41,6 +43,7 @@ while [ $# -gt 0 ]; do
         --g4) G4=1; shift ;;
         --g3) G3=1; shift ;;
         --g4b) G4B=1; shift ;;
+        --render) RENDER_OUT="${2:?}"; shift 2 ;;
         --seconds) SECONDS_RUN="${2:-8}"; shift 2 ;;
         --port) PORT="${2:-47811}"; shift 2 ;;
         --image) IMG="${2:?}"; shift 2 ;;
@@ -190,7 +193,13 @@ if [ "$FS" = 1 ]; then
     # G2: xoá tệp **qua lệnh shell thật** rồi kiểm lại bằng `ls` (không phải chỉ ảnh chụp một chiều).
     echo "--- G2: xoá tệp trên guest thật ---"
     "$BIN" agent --addr "$ADDR" --role local --cmd 'rm /hello.elf' >"$TMP/rm.out" 2>&1 || true
-    sleep 4
+    # Chờ tối đa 20 s cho **guest** xác nhận rồi tới nhịp `ls` kế tiếp (hub chỉ gửi khi thấy `shell>`).
+    n=0
+    while [ "$n" -lt 100 ]; do
+        grep -aq '# shell: ls n=0 path=/' "$TMP/console.log" && break
+        sleep 0.2
+        n=$((n + 1))
+    done
     if grep -aq '# shell: rm path=/hello.elf ok' "$TMP/console.log"; then
         echo "# live: rm trên guest = ok"
     else
@@ -291,6 +300,20 @@ if [ "$G4B" = 1 ]; then
         echo "# live: audit ghi confirmed=1"
     else
         echo "uigw-live: audit thiếu bản ghi confirmed" >&2
+        exit 1
+    fi
+fi
+
+if [ -n "$RENDER_OUT" ]; then
+    echo "--- G5: renderer native (SVG) từ cây thật ---"
+    "$BIN" render --addr "$ADDR" --role local --out "$RENDER_OUT" --title 'ViFastOs live' || {
+        echo "uigw-live: render lỗi" >&2
+        exit 1
+    }
+    if [ -s "$RENDER_OUT" ] && grep -q '<svg' "$RENDER_OUT"; then
+        echo "# live: render ok $(wc -c <"$RENDER_OUT" | tr -d ' ') B ⇒ $RENDER_OUT"
+    else
+        echo "uigw-live: tệp SVG rỗng/không hợp lệ" >&2
         exit 1
     fi
 fi

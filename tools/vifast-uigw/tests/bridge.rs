@@ -275,3 +275,21 @@ fn ls_entries_ignore_unfinished_listing() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].name, "sub");
 }
+
+#[test]
+fn ls_count_distinguishes_empty_from_unfinished() {
+    // Chưa có dòng tổng kết ⇒ `None` (không được "đoán" là rỗng).
+    assert_eq!(vifast_uigw::bridge::parse_ls_count("  f a.txt\n"), None);
+    // Rỗng thật ⇒ `Some(0)`.
+    assert_eq!(
+        vifast_uigw::bridge::parse_ls_count("shell>\n# shell: ls n=0 path=/\n"),
+        Some(0)
+    );
+    // Nhiều lần ⇒ lấy lần cuối.
+    assert_eq!(
+        vifast_uigw::bridge::parse_ls_count(
+            "# shell: ls n=2 path=/\n  f a\n# shell: ls n=1 path=/d\n"
+        ),
+        Some(1)
+    );
+}

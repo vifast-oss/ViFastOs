@@ -224,6 +224,32 @@ Chạy sống (`bash tools/uigw-live.sh --g4b`):
 Test in-process: `destructive_action_needs_local_confirmation_then_applies` — chưa duyệt thì tệp còn
 nguyên; duyệt xong `Remove` và audit `confirmed`; agent/remote **không** tự duyệt được (luật `Forbidden`).
 
+## 3k. Renderer **không dùng browser** — lát đầu của G5 (`KT-739s`)
+
+`vifast-uigw render --addr <hub> --out ui.svg` đọc **đúng cây Semantic UI v1** rồi vẽ **SVG**: mỗi
+`Role::Window` một cột, `Terminal` là text monospace (ngắt theo độ rộng cột), `List`/`ListItem` có
+bullet, mọi nhãn đều **thoát XML**. Đây là bằng chứng protocol đủ cho một renderer khác hẳn DOM.
+
+Chạy sống từ cây QEMU thật (`bash tools/uigw-live.sh --fs --render /tmp/g5-ui.svg`):
+
+```text
+# render: nodes=13 out=/tmp/g5-ui.svg bytes=3103
+# live: render ok 3103 B ⇒ /tmp/g5-ui.svg
+```
+
+SVG sinh ra có 3 cột `Terminal`/`Files (guest)`/`Processes`, 31 phần tử `<text>`, tiêu đề đã thoát
+(`hub &amp; &lt;svg&gt;`). Test: `svg_contains_windows_and_text`, `svg_handles_empty_tree`,
+`svg_renders_guest_window_and_escapes_label`, `cli_render_writes_svg_from_live_hub` — 4/4.
+
+**Hai lỗi thật gặp khi làm lát này** (đã sửa, có test):
+
+1. `hub --ls-every-ms` gửi `ls` theo đồng hồ **trong lúc guest đang bận** ⇒ dòng bị cắt
+   (`# shell: ls n=#`), parser đọc rác và cửa sổ `Files (guest)` nhấp nháy rỗng/có. Sửa: chỉ gửi
+   lệnh mới khi thấy prompt `shell>` (điều tiết theo prompt, không theo đồng hồ).
+2. Thư mục **rỗng** (`ls n=0`) từng **không** xoá mục cũ vì `parse_ls_text` trả `[]` cho cả "chưa có
+   lần liệt kê" và "rỗng". Sửa: thêm `parse_ls_count` (đọc `n=` của dòng tổng kết gần nhất) ⇒ `n=0`
+   gọi `ingest_guest_files(&[])` để xoá; test `guest_files_window_is_cleared_when_listing_becomes_empty`.
+
 ## 4. Cách chạy trên QEMU (G1-b, khi có `DM-02`)
 
 ```bash

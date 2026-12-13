@@ -4,5 +4,6 @@
 
 pub mod bridge;
 pub mod client;
+pub mod render;
 pub mod server;
 pub mod ws;

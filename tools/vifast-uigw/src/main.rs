@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 mod bridge_cli;
 mod hub_cli;
+mod render_cli;
 
 use vifast_ui_proto::{Action, Event, Role, Value};
 use vifast_uigw::client::GatewayClient;
@@ -43,6 +44,7 @@ fn usage() {
     eprintln!(
         "dùng:\n  \
          vifast-uigw serve [--bind 127.0.0.1:8787]\n  \
+         vifast-uigw render --addr 127.0.0.1:8787 --out ui.svg [--role local] [--title NHÃN]\n  \
          vifast-uigw hub [--bind 127.0.0.1:8787] [--serial tcp:HOST:PORT] [--ps-cmd 'ps\\n'] [--log tệp]\n  \
          vifast-uigw agent --addr 127.0.0.1:8787 [--role agent|local|remote] [--id 1]\n  \
          [--tree | --cmd \"ls\" | --follow <giây>]"
@@ -59,6 +61,7 @@ fn main() -> ExitCode {
     match cmd {
         "bridge" => bridge_cli::run(&args[1..]),
         "hub" => hub_cli::run(&args[1..]),
+        "render" => render_cli::run(&args[1..]),
         "serve" => {
             let mut bind = String::from("127.0.0.1:8787");
             let mut i = 1;

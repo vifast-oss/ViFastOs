@@ -15,7 +15,8 @@ use std::time::{Duration, Instant};
 
 use vifast_gateway_core::{CommandSink, DemoWorkspace, Policy};
 use vifast_uigw::bridge::{
-    parse_ls_text, parse_ps_text, ps_event, Bridge, FsEntry, HexFrameScanner, BRIDGE_ACTOR,
+    parse_ls_count, parse_ls_text, parse_ps_text, ps_event, Bridge, FsEntry, HexFrameScanner,
+    BRIDGE_ACTOR,
 };
 use vifast_uigw::server::HostedServer;
 
@@ -222,21 +223,27 @@ fn pump(
     let mut next_ls = Instant::now() + ls_poll.unwrap_or(Duration::from_secs(86_400));
     let mut last_pids: Vec<u64> = Vec::new();
     let mut last_files: Vec<FsEntry> = Vec::new();
+    // **Điều tiết theo prompt**: chỉ gửi lệnh mới khi shell đã in lại `shell>`. Gửi theo đồng hồ
+    // trong lúc guest đang bận làm **dòng bị cắt** (`# shell: ls n=#`) ⇒ parser đọc rác và cửa sổ
+    // `Files (guest)` nhấp nháy giữa rỗng/có (đo được ở lần chạy `--fs --render`).
+    let mut prompt_ready = false;
     let mut buf = [0u8; 4096];
     let mut scanner = HexFrameScanner::new();
 
     loop {
         // Nhịp `--ps-every-ms`: hỏi lại bảng tiến trình để browser thấy danh sách cập nhật.
         if let (Some(poll), Some(cmd)) = (poll, ps_cmd.as_deref()) {
-            if Instant::now() >= next_poll {
+            if prompt_ready && Instant::now() >= next_poll {
                 let _ = chan.write_all(cmd.as_bytes());
+                prompt_ready = false;
                 next_poll = Instant::now() + poll;
             }
         }
         // Nhịp `--ls-every-ms`: hỏi lại bảng tệp để cửa sổ `Files (guest)` cập nhật.
         if let (Some(poll), Some(cmd)) = (ls_poll, ls_cmd.as_deref()) {
-            if Instant::now() >= next_ls {
+            if prompt_ready && Instant::now() >= next_ls {
                 let _ = chan.write_all(cmd.as_bytes());
+                prompt_ready = false;
                 next_ls = Instant::now() + poll;
             }
         }
@@ -268,6 +275,11 @@ fn pump(
                 }
                 let text = bridge.take_text();
                 all_text.extend_from_slice(&text);
+                // Prompt có thể kèm `\r\n` sau `shell>` ⇒ tìm trong 32 byte cuối, không so khớp đuôi.
+                let tail_start = all_text.len().saturating_sub(32);
+                if all_text[tail_start..].windows(6).any(|w| w == b"shell>") {
+                    prompt_ready = true;
+                }
                 srv.append_console(&String::from_utf8_lossy(&text));
                 // Khung nhúng trong **text** (`# shell: ps-frame … hex=…`) — đường G1 không nhị phân.
                 let mut frames = Vec::new();
@@ -292,11 +304,19 @@ fn pump(
                     println!("# hub: ps n={} src=console events={ok}", entries.len());
                     last_pids = pids;
                 }
-                let fs = parse_ls_text(&String::from_utf8_lossy(&all_text));
-                if !fs.is_empty() && fs != last_files {
-                    let ok = srv.ingest_guest_files(&fs);
-                    println!("# hub: fs n={} events={ok}", fs.len());
-                    last_files = fs;
+                let text_all = String::from_utf8_lossy(&all_text);
+                if let Some(n) = parse_ls_count(&text_all) {
+                    let fs = parse_ls_text(&text_all);
+                    if n == 0 && !last_files.is_empty() {
+                        // Thư mục **rỗng** ⇒ phải xoá mục cũ, không giữ ảnh chụp cũ.
+                        let ok = srv.ingest_guest_files(&[]);
+                        println!("# hub: fs n=0 events={ok}");
+                        last_files.clear();
+                    } else if !fs.is_empty() && fs != last_files {
+                        let ok = srv.ingest_guest_files(&fs);
+                        println!("# hub: fs n={} events={ok}", fs.len());
+                        last_files = fs;
+                    }
                 }
                 if let Err(e) = log.text(&text) {
                     eprintln!("# hub: lỗi ghi log: {e}");

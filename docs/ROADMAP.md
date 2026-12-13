@@ -32,7 +32,7 @@ Chương trình Đại tu Kiến trúc 5 tầng & Q-track cơ bản đã xong (`
 | **G2** *(Terminal thật)* | Từ browser gõ `ls`/`echo`/`ps` vào **shell thật** của ViFastOs | **Đường host**: text guest → nút `Terminal`, lệnh browser → chardev qua `CommandSink` (`KT-739c`), cửa sổ `Files (guest)` từ `ls` (`KT-739j`); `user/termsrv` để lại khi cần resize/stream (`DM-04`) | **ĐẠT một phần** |
 | **G3** *(Files + đa client)* | File manager trên `fssrv`; 2 tab đồng bộ; mất mạng khôi phục bằng `last_seq` | `user/filesrv-ui` / mở rộng `uigw`; test 2 client trên QEMU | Kế tiếp (`DM-05`, `DM-06`) |
 | **G4** *(Agent hạng nhất)* | Agent chạy tác vụ thật trong scope, bị chặn ngoài scope, audit ghi bền; 3–5 ca `product-*.sh` chạy song song kiểu semantic | **Đường host**: policy + `GET /audit` JSONL + `hub --audit-log` (`KT-739k`); audit bền trên `fssrv` để sau (`DM-11`) | **Một phần** |
-| **G5** *(Native + Mobile)* | Renderer native trên `gpusrv`/`inputsrv` dùng cùng protocol; web responsive | `user/ui-native`, CSS responsive | Sau G4 |
+| **G5** *(Native + Mobile)* | Renderer native trên `gpusrv`/`inputsrv` dùng cùng protocol; web responsive | **Lát đầu**: `vifast-uigw render` → **SVG** từ cây thật (`KT-739s`); `user/ui-native` + CSS responsive sau | **Một phần (lát đầu)** |
 
 **Định nghĩa xong MVP**: G0–G3 chạy trên QEMU; terminal + file manager dùng được qua web; 2 client đồng bộ không mất trạng thái khi reconnect; agent chạy lệnh trong scope có audit và xác nhận cho hành động phá huỷ.
 
