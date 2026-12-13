@@ -5,20 +5,47 @@
 use std::env;
 use std::process::ExitCode;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 mod bridge_cli;
 mod hub_cli;
 
+use vifast_ui_proto::Event;
 use vifast_uigw::client::GatewayClient;
 use vifast_uigw::server::HostedServer;
+
+/// Một dòng mô tả sự kiện semantic (cho `agent --follow`).
+fn describe(ev: &Event) -> String {
+    match ev {
+        Event::Hello { client, actor } => format!("hello client={client} actor={actor:?}"),
+        Event::Snapshot { seq, root, nodes } => {
+            format!("snapshot seq={seq} root={root} nodes={}", nodes.len())
+        }
+        Event::Upsert { seq, node } => format!(
+            "upsert seq={seq} id={} role={:?} label={:?}",
+            node.id, node.role, node.label
+        ),
+        Event::Remove { seq, id } => format!("remove seq={seq} id={id}"),
+        Event::Lease { seq, holder } => format!("lease seq={seq} holder={holder:?}"),
+        Event::Ack { action_id, seq } => format!("ack action={action_id} seq={seq}"),
+        Event::Rejected { action_id, reason } => {
+            format!("rejected action={action_id} reason={reason:?}")
+        }
+        Event::ConfirmRequest {
+            ticket,
+            actor,
+            summary,
+        } => format!("confirm ticket={ticket} actor={actor:?} summary={summary}"),
+    }
+}
 
 fn usage() {
     eprintln!(
         "dùng:\n  \
          vifast-uigw serve [--bind 127.0.0.1:8787]\n  \
          vifast-uigw hub [--bind 127.0.0.1:8787] [--serial tcp:HOST:PORT] [--ps-cmd 'ps\\n'] [--log tệp]\n  \
-         vifast-uigw agent --addr 127.0.0.1:8787 [--role agent|local|remote] [--id 1] [--tree | --cmd \"ls\"]"
+         vifast-uigw agent --addr 127.0.0.1:8787 [--role agent|local|remote] [--id 1]\n  \
+         [--tree | --cmd \"ls\" | --follow <giây>]"
     );
 }
 
@@ -62,6 +89,7 @@ fn main() -> ExitCode {
             let mut id: u32 = 1;
             let mut run_cmd: Option<String> = None;
             let mut show_tree = false;
+            let mut follow: Option<u64> = None;
             let mut i = 1;
             while i < args.len() {
                 match args[i].as_str() {
@@ -84,6 +112,10 @@ fn main() -> ExitCode {
                     "--tree" => {
                         show_tree = true;
                         i += 1;
+                    }
+                    "--follow" if i + 1 < args.len() => {
+                        follow = args[i + 1].parse().ok().or(Some(5));
+                        i += 2;
                     }
                     _ => i += 1,
                 }
@@ -109,6 +141,26 @@ fn main() -> ExitCode {
                     Err(e) => {
                         eprintln!("gửi lệnh lỗi: {e}");
                         return ExitCode::from(1);
+                    }
+                }
+            }
+            if let Some(secs) = follow {
+                let started = Instant::now();
+                let span = Duration::from_secs(secs.max(1));
+                while started.elapsed() < span {
+                    match cli.recv_event() {
+                        Ok(ev) => println!("# event: {}", describe(&ev)),
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                std::io::ErrorKind::WouldBlock
+                                    | std::io::ErrorKind::TimedOut
+                                    | std::io::ErrorKind::Interrupted
+                            ) => {}
+                        Err(e) => {
+                            eprintln!("dừng theo dõi: {e}");
+                            break;
+                        }
                     }
                 }
             }
