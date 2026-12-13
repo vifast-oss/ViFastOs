@@ -45,6 +45,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "vifast-gateway-core"
+version = "0.1.0"
+dependencies = [
+ "vifast-ui-proto",
+]
+
+[[package]]
 name = "vifast-idl"
 version = "0.1.0"
 
@@ -92,6 +99,18 @@ name = "vifast-traceformat"
 version = "0.1.0"
 dependencies = [
  "vifast-sim",
+]
+
+[[package]]
+name = "vifast-ui-proto"
+version = "0.1.0"
+
+[[package]]
+name = "vifast-uigw"
+version = "0.1.0"
+dependencies = [
+ "vifast-gateway-core",
+ "vifast-ui-proto",
 ]
 
 [[package]]

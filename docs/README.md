@@ -1,70 +1,55 @@
 # Bản đồ tài liệu ViFastOs
 
-Tài liệu trong repo chia **3 loại**. Trước khi đọc hoặc sửa, xác định đúng loại
-để không lấy thiết kế cũ làm mô tả hiện trạng.
+Tài liệu trong repo tổ chức thành **4 tầng ngữ cảnh** để AI agent chỉ nạp đúng thứ cần cho task hiện tại.
+Bản gốc đầy đủ trước đợt dọn lưu bất biến ở tag Git **`docs-archive-2026-12`** (`git show docs-archive-2026-12:<đường-dẫn>`).
 
-## 1. Tài liệu SỐNG (đọc trước, phải luôn khớp code)
+---
 
-| File | Nội dung |
+## Tầng 1 — Hợp đồng (nạp mỗi phiên)
+
+| Tệp | Vai trò |
 |---|---|
-| [`../README.md`](../README.md) | Giới thiệu + trạng thái tóm tắt cho người mới |
-| [`00-hien-trang.md`](00-hien-trang.md) | **Trang trạng thái chuẩn**: cái gì chạy được, số liệu, việc còn mở |
-| [`01-tong-quan.md`](01-tong-quan.md) | Mục tiêu, hai hướng sản phẩm, phạm vi |
-| [`02-kien-truc.md`](02-kien-truc.md) | Kiến trúc thật: 25 crate, `Platform`/`Arch`, luồng điển hình |
-| [`05-port-rust-va-kiem-thu.md`](05-port-rust-va-kiem-thu.md) | Build, host test, cổng QEMU, quy ước cập nhật |
-| [`06-lo-trinh.md`](06-lo-trinh.md) | Lộ trình + mốc có tiêu chí đo |
-| [`10-multi-arch.md`](10-multi-arch.md) | Ranh giới portable ↔ BSP của 3 port |
-| [`11-hien-tai/`](11-hien-tai/00-index.md) | 18 tài liệu thành phần theo subsystem (ABI, object, IPC, VM, VFS, runtime, arch, test, virtio, pager, IOMMU, runbook…) |
-| [`../ViFastOs-architecture-summary.txt`](../ViFastOs-architecture-summary.txt) | Bản tổng hợp **tự sinh** bởi `scripts/gen-docs.py` — không sửa tay |
+| [`../AGENTS.md`](../AGENTS.md) | Luật làm việc, nguồn sự thật, lệnh cổng, danh mục cấm |
+| [`../agent/STATE.md`](../agent/STATE.md) | Khối trạng thái hiện tại duy nhất (HEAD, cổng, K6, số task) |
+| [`../agent/NOW.md`](../agent/NOW.md) | Việc đang mở, ưu tiên hiện tại, 10 việc gần nhất |
 
-Quy ước: mọi thay đổi hành vi phải cập nhật các file trên **trong cùng commit**.
-`scripts/check-docs.py` + `gen-*.py --check` là cổng chặn.
-
-## 2a. Thiết kế v2 đang thi công (nguồn: QD, 2026-11-12)
+## Tầng 2 — Tra cứu theo chủ đề (nạp khi task chạm)
 
 | Tệp | Nội dung |
 |---|---|
-| [`v2/ViFastOs-v2-thiet-ke.md`](v2/ViFastOs-v2-thiet-ke.md) | thiết kế v2: ABI 15 syscall + 19 lỗi, K0→K0.5→K6, D2-01..24 |
-| [`viscript/ViScript-thiet-ke.md`](viscript/ViScript-thiet-ke.md) | ViScript/ViShell: lexer 2 chế độ, Phụ lục A EBNF tự chứa, ST-01..10 |
-| [`viscript/SPEC-lex.md`](viscript/SPEC-lex.md) | đặc tả từ vựng (token, escape, thụt lề, chế độ lệnh, mã lỗi VS01xx) |
-| [`QUYET-DINH-sau-review.md`](QUYET-DINH-sau-review.md) | quyết định của Agent 0 cho vòng vá — **nguồn sự thật**, cấm sửa |
-| [`DUYET-AGENT0-vong-va.md`](DUYET-AGENT0-vong-va.md) | duyệt + errata E1–E5/S1–S11/L1–L8/Q1–Q7; cách ghi D2-25 và APPROVED |
+| [`ROADMAP.md`](ROADMAP.md) | Lộ trình hiện tại: **Headless UI Gateway** + tiến hoá kernel theo nhu cầu |
+| [`../agent/DEMAND.md`](../agent/DEMAND.md) | Sổ **Demand Ticket (`DM-xx`)** — mọi thay đổi kernel mới phải đi từ nhu cầu thật |
+| [`../agent/DECISIONS.md`](../agent/DECISIONS.md) | Các quyết định D2 **còn hiệu lực** (toàn văn lịch sử ở `docs-archive-2026-12`) |
+| [`../agent/QUEUE.md`](../agent/QUEUE.md) | Sổ task đang hoạt động + đợt vừa chốt (máy đọc bởi `vifast-agentctl`) |
+| [`../agent/BLOCKED.md`](../agent/BLOCKED.md) | Mục đang bị chặn và câu hỏi chờ duyệt |
+| [`abi.md`](abi.md) | Bảng ABI **tự sinh** từ [`../spec/abi.toml`](../spec/abi.toml) bởi `bin/vifast-gen` — không sửa tay |
+| [`hien-trang/00-kien-truc-va-crate.md`](hien-trang/00-kien-truc-va-crate.md) | Kiến trúc 5 tầng & bản đồ 3 workspace Cargo thật |
+| [`hien-trang/01-kernel-core.md`](hien-trang/01-kernel-core.md) | Lõi `vifast-core`: Lõi Kép `KernelStore`, Cap/MDB, MCS, IPC, VSpace, IRQ/IOMMU |
+| [`hien-trang/02-hal-va-boot.md`](hien-trang/02-hal-va-boot.md) | HAL 3 kiến trúc (`riscv64`/`aarch64`/`x86_64`), UEFI, `BootCapLayout`, `exec`/`spawn` |
+| [`hien-trang/03-userland-va-driver.md`](hien-trang/03-userland-va-driver.md) | Workspace `user/`, giao thức `.vidl`, driver `forbid(unsafe_code)` |
+| [`hien-trang/04-cong-kiem-va-van-hanh.md`](hien-trang/04-cong-kiem-va-van-hanh.md) | Cổng `bin/vifast` (T0/T1/T2/nightly), L1, tái dùng bằng chứng, xử lý sự cố |
+| [`hien-trang/05-ui-gateway.md`](hien-trang/05-ui-gateway.md) | Kiến trúc Headless UI Gateway, protocol v1, bảo mật & vòng Demand Ticket |
+| [`hien-trang/06-nhap-mon.md`](hien-trang/06-nhap-mon.md) | Giải thích nhập môn ViFastOs (1 trang gọn) |
+| [`guides/scope-matrix.md`](guides/scope-matrix.md) | Ma trận chọn tầng kiểm theo phạm vi thay đổi (`D2-342`) |
+| [`guides/k6-git-guard.md`](guides/k6-git-guard.md) | Quy ước hook `git-guard` và bảo vệ nhánh |
+| [`guides/k6-machine-rules.md`](guides/k6-machine-rules.md) | Luật máy về số liệu (`verify-numbers.py`) |
+| [`guides/scn-format.md`](guides/scn-format.md) | Định dạng kịch bản `.scn` cho L1/sim |
 
-Điều khiển: [`../v2/agent/QUEUE.md`](../v2/agent/QUEUE.md), [`../viscript/agent/QUEUE.md`](../viscript/agent/QUEUE.md); lưu trữ v1 ở [`v1/`](v1/).
+## Tầng 3 — Nguồn thiết kế khoá luật & bằng chứng máy
 
-## 2. Tài liệu THIẾT KẾ THAM CHIẾU (có thể lệch code)
+- **Khoá luật (`AGENTS.md` §4 — không sửa):**
+  - [`QUYET-DINH-sau-review.md`](QUYET-DINH-sau-review.md) — quyết định gốc vòng vá
+  - [`v2/ViFastOs-v2-thiet-ke.md`](v2/ViFastOs-v2-thiet-ke.md) — tài liệu thiết kế v2 gốc (tham chiếu)
+  - [`v1/KNOWN-ISSUES.md`](v1/KNOWN-ISSUES.md) & [`v1/README.md`](v1/README.md) — kho lưu trữ v1 (đọc-only, tag `v1-archive`)
+  - [`../spec/abi.toml`](../spec/abi.toml), [`../spec/kernel.toml`](../spec/kernel.toml), [`../spec/protocols/`](../spec/protocols/)
+- **Bằng chứng máy ghim bởi cổng:**
+  - [`../agent/JOURNAL/K6-EVIDENCE-CURRENT.md`](../agent/JOURNAL/K6-EVIDENCE-CURRENT.md) — bảng 22 mã K6 (`check-k6-evidence.py`)
+  - [`../agent/JOURNAL/k6r02/baseline.toml`](../agent/JOURNAL/k6r02/baseline.toml) — baseline parity (`check-parity-baseline.py`)
+  - `agent/JOURNAL/nightly/` — lượt nightly gần nhất & lượt K6 trích dẫn (`check-nightly-evidence.py`)
+  - `docs/guides/k6-*.md` & `agent/reports/` — các báo cáo được `test/rules/numbers-policy.toml` ghim SHA256
 
-Mô tả thiết kế đầy đủ từ giai đoạn mô hình Python (CDT, CNode nhiều cấp,
-`vifast-sim`, profile manifest, IOMMU thật, compositor…). Nhiều phần **chưa được
-port** sang kernel hiện tại.
+## Tầng 4 — Lưu trữ Git (ngoài cây làm việc)
 
-- [`01-tong-quan.md`](01-tong-quan.md) phần quyết định lịch sử (đã cập nhật lại phạm vi)
-- [`03-thanh-phan/`](03-thanh-phan/) — 9 tài liệu thành phần (object, cap, IPC, sched, VM, IRQ/DMA/IOMMU, fault, boot, ABI)
-- [`04-diem-chu-y.md`](04-diem-chu-y.md) — danh mục điểm dễ sai / đánh đổi
-- [`07-thuat-ngu.md`](07-thuat-ngu.md) — thuật ngữ
-- [`08-giai-thich-cho-sinh-vien-nam-nhat.md`](08-giai-thich-cho-sinh-vien-nam-nhat.md) — giải thích nhập môn
-- [`design/`](design/) — quyết định thiết kế chuyên sâu
-- [`ViFastOs-agent-handoff.md`](ViFastOs-agent-handoff.md) — bàn giao giữa các phiên agent
-
-> Mỗi file trong nhóm này có banner "thiết kế tham chiếu" ở đầu. Khi mâu thuẫn
-> với code, **code + `00-hien-trang.md`** là chuẩn.
-
-## 3. Tài liệu LỊCH SỬ (không sửa)
-
-Ảnh chụp tại thời điểm viết: báo cáo vòng, audit, bug, decisions, bundles, soak.
-
-- [`reviews/`](reviews/) — báo cáo từng vòng (r2xx–r3xx), `progress-g1.md`
-- [`audits/`](audits/) — audit bảo mật/kiến trúc
-- [`bugs/`](bugs/) — hồ sơ lỗi
-- [`v1/README.md`](v1/README.md) — **kho lưu trữ v1** (tag `v1-archive`, đọc-only): báo cáo phiên, nhật ký quyết định, soak
-- [`v1/decisions/log.md`](v1/decisions/log.md) — nhật ký quyết định (v1, lưu trữ)
-- [`bundles/`](bundles/) — bundle bằng chứng đã ký (SHA-256)
-- [`v1/overnight-log.md`](v1/overnight-log.md), [`v1/agent2-report-*.md`](v1/) — log phiên agent (v1, lưu trữ)
-- [`../legacy/`](../legacy/), [`../python-model/`](../python-model/) — mô hình Python gốc
-
-## 4. Thêm tài liệu mới
-
-1. Nếu là **mô tả hiện trạng** → sửa file sống tương ứng, không tạo file mới.
-2. Nếu là **báo cáo một vòng** → `docs/reviews/ViFastOs-report-<vòng>.md`.
-3. Nếu là **quyết định** → quyết định v1: thêm mục vào `docs/v1/decisions/log.md` (kèm ngày, lý do); quyết định v2: `v2/agent/DECISIONS.md` (Agent 0 ghi), quyết định ViScript: `viscript/agent/DECISIONS.md`.
-4. Cập nhật [`00-hien-trang.md`](00-hien-trang.md) nếu thay đổi ảnh hưởng trạng thái.
+- **`docs-archive-2026-12`**: toàn bộ nhật ký `agent/JOURNAL/`, `agent/reports/`, `agent/archive/`, `docs/{00..11,reviews,audits,design}`, `KE-HOACH-KIEN-TRUC.md`, `review/` trước đợt dọn.
+- **`v1-archive`** (`ca2eaf5`): mã nguồn v1 đầy đủ.
+- **`docs-bundles-archive`**, **`archive/journal-pre-kt425`**: các đợt lưu trữ cũ hơn.

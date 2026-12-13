@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "vifast-uigw"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "KT-738: Headless UI Gateway hosted (HTTP + WebSocket RFC 6455 thuần std, Web UI DOM thuần, Agent CLI — forbid unsafe, 0 dep ngoài)"
+
+[dependencies]
+vifast-ui-proto = { path = "../../lib/vifast-ui-proto" }
+vifast-gateway-core = { path = "../../lib/vifast-gateway-core" }

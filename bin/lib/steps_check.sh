@@ -468,3 +468,11 @@ step_build_identity_evidence() {
     step_py "$V2_ROOT/tools/check-build-identity.py" --selftest &&
         step_py "$V2_ROOT/tools/check-build-identity.py" --root "$REPO_ROOT"
 }
+
+# **`KT-735` (`D2-371`)** — kiểm link nội bộ của tài liệu sống + ngân sách dòng Tầng 1
+# (`AGENTS.md` + `agent/STATE.md` + `agent/NOW.md` ≤ 400 dòng `[TK]`). Chạy cả `--selftest`
+# (6 ca âm/dương) và quét cây thật. Làn E (chỉ đọc).
+step_doc_links() {
+    step_py "$V2_ROOT/tools/check-doc-links.py" --selftest &&
+        step_py "$V2_ROOT/tools/check-doc-links.py" --root "$REPO_ROOT"
+}

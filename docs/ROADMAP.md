@@ -1,0 +1,47 @@
+# Lộ trình ViFastOs — Headless UI Gateway & Kernel tiến hoá theo nhu cầu
+
+Tệp này thay thế `KE-HOACH-KIEN-TRUC.md` (đã lưu trữ tại tag `docs-archive-2026-12`).
+Phân tích nền tảng: [`../agent/JOURNAL/kien-truc-headless-ui-gateway.md`](../agent/JOURNAL/kien-truc-headless-ui-gateway.md) (`D2-368`).
+
+---
+
+## 1. Nền tảng đã hoàn thành
+
+Chương trình Đại tu Kiến trúc 5 tầng & Q-track cơ bản đã xong (`KT-01..KT-731`):
+- **Lõi thuần (`vifast-core`, `#![no_std]`, `#![forbid(unsafe_code)]`)**: 1 cây Capability/MDB duy nhất, Lõi Kép `KernelStore` (`StaticStore` Mission + `UntypedStore` General), `CoreObserver`, MCS, IPC/Reply/Notification/WaitAddr/Exit, VSpace/IrqHandler/IOSpace.
+- **0 driver trong kernel**: toàn bộ driver/dịch vụ (`pcidrv`, `virtio-u`, `netsrv`, `blksrv`, `fssrv`, `gpusrv`, `inputsrv`, `rngsrv`, `nvmesrv`, `namesrv`, `vishell`, `u1b-std`) nằm ở `user/` với `#![forbid(unsafe_code)]` + checker R5.
+- **3 kiến trúc + UEFI trên QEMU**: `riscv64` (OpenSBI), `aarch64` (virt + AAVMF UEFI), `x86_64` (OVMF UEFI); SMP 8 hart S-mode, `PowerControl` (SBI SRST), RTC, `nc` TCP, `spawn(path, argv)` 0-ABI (`KT-731`).
+
+---
+
+## 2. Nguyên tắc giai đoạn mới (kéo từ tầng trên, không đẩy từ dưới)
+
+1. **Tách lõi Gateway khỏi OS để lặp tính bằng giây**: `lib/vifast-ui-proto` và `lib/vifast-gateway-core` viết bằng Rust thuần `#![no_std]` + `alloc` (`#![forbid(unsafe_code)]`, 0 phụ thuộc ngoài). Cùng một crate chạy được ở chế độ **hosted** (trên máy phát triển với app giả + web UI) và làm **service U-mode** trong ViFastOs (`user/uigw`).
+2. **Kernel chỉ đổi khi có Demand Ticket ([`../agent/DEMAND.md`](../agent/DEMAND.md))**: khi một lát dọc của Gateway có test đỏ chứng minh kernel/ABI/driver còn thiếu năng lực, mới mở `DM-xx` → sửa kernel tối thiểu + `.scn` đỏ-trước → T2 theo `AGENTS.md` §6.1.
+3. **Tạm dừng tính năng đẩy từ phía cung**: các nhánh như `KT-732` (Q-11A hotplug PCIe) giữ ở `BLOCKED` cho tới khi có Demand Ticket thực tế.
+4. **Không nới cổng**: mọi thay đổi kernel/ABI giữ nguyên luật `AGENTS.md` §4/§6.1; commit chỉ chạm gateway/UI dùng T0/T1 lúc lặp và T2 gộp khi tích hợp.
+
+---
+
+## 3. Lộ trình lát dọc G0 → G5
+
+| Pha | Lát người dùng / Agent thấy được | Thành phần chính | Trạng thái |
+|---|---|---|---|
+| **G0** *(host-only)* | Mở browser thấy cây ngữ nghĩa, chạy lệnh terminal giả, 2 tab đồng bộ lease/reconnect, agent CLI thao tác bị audit & confirm | `lib/vifast-ui-proto` (codec + COBS + vector vàng v1), `lib/vifast-gateway-core` (store, `seq`, snapshot/delta, writer lease, idempotency, policy/confirm/audit + sim đa client tất định), `tools/vifast-uigw` (WebSocket/HTTP thuần std + web DOM thuần + agent CLI) | **DONE (`KT-736..KT-738`)** |
+| **G1** *(OS adapter)* | Browser kết nối QEMU qua bridge COBS, thấy **danh sách tiến trình thật** của ViFastOs | `user/uigw` (`forbid(unsafe_code)` + `vifast-gateway-core`), `tools/vifast-uigw bridge` (serial/COBS ↔ WebSocket) | Kế tiếp (`DM-02` slot tiến trình nếu chạm trần) |
+| **G2** *(Terminal thật)* | Từ browser gõ `ls`/`echo`/`ps` vào **shell thật** của ViFastOs | `user/termsrv` bọc shell/vishell qua `spawn` (`KT-731`) + IPC; e2e bằng agent client | Kế tiếp (`DM-04` `term.vidl` nếu cần stream/resize) |
+| **G3** *(Files + đa client)* | File manager trên `fssrv`; 2 tab đồng bộ; mất mạng khôi phục bằng `last_seq` | `user/filesrv-ui` / mở rộng `uigw`; test 2 client trên QEMU | Kế tiếp (`DM-05`, `DM-06`) |
+| **G4** *(Agent hạng nhất)* | Agent chạy tác vụ thật trong scope, bị chặn ngoài scope, audit ghi bền; 3–5 ca `product-*.sh` chạy song song kiểu semantic | Policy/audit bền trên `fssrv`; harness e2e qua agent client | Sau G3 |
+| **G5** *(Native + Mobile)* | Renderer native trên `gpusrv`/`inputsrv` dùng cùng protocol; web responsive | `user/ui-native`, CSS responsive | Sau G4 |
+
+**Định nghĩa xong MVP**: G0–G3 chạy trên QEMU; terminal + file manager dùng được qua web; 2 client đồng bộ không mất trạng thái khi reconnect; agent chạy lệnh trong scope có audit và xác nhận cho hành động phá huỷ.
+
+---
+
+## 4. Quy ước Demand Ticket (`DM-xx`)
+
+Xem sổ đang mở tại [`../agent/DEMAND.md`](../agent/DEMAND.md). Mỗi phiếu gồm:
+1. Kịch bản lát dọc bị chặn (`G1..G5`).
+2. Đường dẫn test đỏ-trước chứng minh thiếu hụt.
+3. Thay đổi kernel/ABI tối thiểu đề xuất (ghi rõ có chạm `spec/` hay không — chạm `spec/` bắt buộc Agent 0 duyệt).
+4. Tầng kiểm bắt buộc theo `AGENTS.md` §6.1.

@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Authoritative Semantic Tree Store: `NodeId` ổn định (không tái sử dụng), `version` tăng đơn điệu,
+//! ghi lại từng biến đổi (`Mutation`) để Gateway phát sự kiện `Upsert`/`Remove` nhất quán.
+
+use alloc::collections::BTreeMap;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use vifast_ui_proto::{Node, NodeId, Role, Value};
+
+/// Biến đổi cấp nút phát sinh sau một thao tác trên `TreeStore`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Mutation {
+    Upsert(Node),
+    Remove(NodeId),
+}
+
+/// Cây ngữ nghĩa chuẩn duy nhất (một nguồn sự thật).
+pub struct TreeStore {
+    root: NodeId,
+    next_id: NodeId,
+    nodes: BTreeMap<NodeId, Node>,
+    pending: Vec<Mutation>,
+}
+
+impl TreeStore {
+    pub fn new(root_label: &str) -> Self {
+        let mut root = Node::new(1, None, Role::Root);
+        root.label = Some(String::from(root_label));
+        root.version = 1;
+        let mut nodes = BTreeMap::new();
+        nodes.insert(1, root);
+        Self {
+            root: 1,
+            next_id: 2,
+            nodes,
+            pending: Vec::new(),
+        }
+    }
+
+    pub fn root(&self) -> NodeId {
+        self.root
+    }
+
+    pub fn get(&self, id: NodeId) -> Option<&Node> {
+        self.nodes.get(&id)
+    }
+
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    /// Trả ảnh chụp sắp xếp theo `NodeId` (tất định).
+    pub fn snapshot(&self) -> Vec<Node> {
+        self.nodes.values().cloned().collect()
+    }
+
+    /// Lấy và xoá hàng đợi `Mutation` vừa phát sinh.
+    pub fn drain_mutations(&mut self) -> Vec<Mutation> {
+        core::mem::take(&mut self.pending)
+    }
+
+    /// Cấp `NodeId` mới tăng đơn điệu (không bao giờ tái sử dụng), gắn dưới `parent`.
+    pub fn add_node(
+        &mut self,
+        parent: NodeId,
+        role: Role,
+        label: Option<&str>,
+        value: Value,
+        actions: &[&str],
+    ) -> Option<NodeId> {
+        if !self.nodes.contains_key(&parent) {
+            return None;
+        }
+        let id = self.next_id;
+        self.next_id = self.next_id.checked_add(1)?;
+        let mut node = Node::new(id, Some(parent), role);
+        node.label = label.map(String::from);
+        node.value = value;
+        node.actions = actions.iter().map(|s| String::from(*s)).collect();
+        node.version = 1;
+
+        self.nodes.insert(id, node.clone());
+        self.pending.push(Mutation::Upsert(node));
+
+        if let Some(p) = self.nodes.get_mut(&parent) {
+            p.children.push(id);
+            p.version += 1;
+            let p_clone = p.clone();
+            self.pending.push(Mutation::Upsert(p_clone));
+        }
+        Some(id)
+    }
+
+    /// Cập nhật một nút hiện có, tự tăng `version` và ghi nhận `Mutation::Upsert`.
+    pub fn update_node(&mut self, id: NodeId, f: impl FnOnce(&mut Node)) -> bool {
+        let Some(node) = self.nodes.get_mut(&id) else {
+            return false;
+        };
+        f(node);
+        node.version += 1;
+        let cloned = node.clone();
+        self.pending.push(Mutation::Upsert(cloned));
+        true
+    }
+
+    /// Xoá đệ quy nút và toàn bộ cây con; không cho xoá nút gốc (`root`).
+    pub fn remove_subtree(&mut self, id: NodeId) -> bool {
+        if id == self.root {
+            return false;
+        }
+        let Some(parent_id) = self.nodes.get(&id).and_then(|n| n.parent) else {
+            return false;
+        };
+        let mut order = Vec::new();
+        self.collect_postorder(id, &mut order);
+        for nid in order {
+            self.nodes.remove(&nid);
+            self.pending.push(Mutation::Remove(nid));
+        }
+        if let Some(parent) = self.nodes.get_mut(&parent_id) {
+            parent.children.retain(|&c| c != id);
+            parent.version += 1;
+            let p_clone = parent.clone();
+            self.pending.push(Mutation::Upsert(p_clone));
+        }
+        true
+    }
+
+    fn collect_postorder(&self, id: NodeId, out: &mut Vec<NodeId>) {
+        if let Some(n) = self.nodes.get(&id) {
+            for &c in &n.children {
+                self.collect_postorder(c, out);
+            }
+            out.push(id);
+        }
+    }
+
+    /// Kiểm bất biến cấu trúc cây: gốc tồn tại, mọi quan hệ cha↔con đối xứng, không vòng lặp.
+    pub fn check_invariants(&self) -> Result<(), &'static str> {
+        let Some(root) = self.nodes.get(&self.root) else {
+            return Err("thiếu nút gốc");
+        };
+        if root.parent.is_some() {
+            return Err("nút gốc có parent");
+        }
+        for (&id, n) in &self.nodes {
+            if n.id != id {
+                return Err("lệch key/node.id");
+            }
+            if id != self.root {
+                let Some(pid) = n.parent else {
+                    return Err("nút thường thiếu parent");
+                };
+                let Some(p) = self.nodes.get(&pid) else {
+                    return Err("parent không tồn tại");
+                };
+                if !p.children.contains(&id) {
+                    return Err("parent không liệt kê con");
+                }
+            }
+            for &cid in &n.children {
+                let Some(c) = self.nodes.get(&cid) else {
+                    return Err("con không tồn tại");
+                };
+                if c.parent != Some(id) {
+                    return Err("con không trỏ ngược về cha");
+                }
+            }
+        }
+        // Đếm số nút đi tới được từ gốc (chống vòng lặp & nút mồ côi)
+        let mut visited = Vec::new();
+        self.collect_postorder(self.root, &mut visited);
+        if visited.len() != self.nodes.len() {
+            return Err("có nút mồ côi hoặc vòng lặp");
+        }
+        Ok(())
+    }
+}

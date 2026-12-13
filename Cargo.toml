@@ -19,7 +19,10 @@ members = [
     "lib/vifast-virtio",
     "lib/vifast-fsutil",
     "lib/vifast-net",
+    "lib/vifast-ui-proto",
+    "lib/vifast-gateway-core",
     "tools/vifast-agentctl",
+    "tools/vifast-uigw",
     "sim/vifast-sim",
 ]
 

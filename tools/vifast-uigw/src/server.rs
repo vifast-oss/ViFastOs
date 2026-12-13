@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Máy chủ hosted cho Headless UI Gateway: phục vụ Web UI DOM thuần qua HTTP và kết nối client
+//! (web/native/agent) qua WebSocket nhị phân dùng chung `vifast-gateway-core`.
+
+use std::collections::BTreeMap;
+use std::io;
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use vifast_gateway_core::{ActorScope, Delivery, DemoWorkspace, Gateway, Policy};
+use vifast_ui_proto::{decode_envelope, encode_event, Actor, ClientId};
+
+use crate::ws::{self, WsFrame};
+
+const INDEX_HTML: &[u8] = include_bytes!("../web/index.html");
+const PROTO_JS: &[u8] = include_bytes!("../web/proto.js");
+const APP_JS: &[u8] = include_bytes!("../web/app.js");
+
+struct Hub {
+    gw: Gateway<DemoWorkspace>,
+    senders: BTreeMap<ClientId, mpsc::Sender<Vec<u8>>>,
+}
+
+impl Hub {
+    fn new(lease_ttl_ticks: u64) -> Self {
+        let mut policy = Policy::new(120);
+        // Cho phép Remote(2) có quyền điều khiển khi thử nghiệm đa client; Remote(1) giữ read-only mặc định
+        policy.set_scope(Actor::Remote(2), ActorScope::remote_control());
+        let gw = Gateway::new(
+            DemoWorkspace::new(),
+            "ViFastOs Workspace",
+            lease_ttl_ticks,
+            policy,
+        );
+        Self {
+            gw,
+            senders: BTreeMap::new(),
+        }
+    }
+
+    fn dispatch(&mut self, deliveries: Vec<Delivery>) {
+        for d in deliveries {
+            if let Some(tx) = self.senders.get(&d.client) {
+                let bytes = encode_event(&d.event);
+                if tx.send(bytes).is_err() {
+                    self.senders.remove(&d.client);
+                }
+            }
+        }
+    }
+}
+
+/// Máy chủ chạy trên nền luồng riêng, trả về địa chỉ thực tế (hỗ trợ `:0` cho test song song).
+pub struct HostedServer {
+    addr: SocketAddr,
+    stop: Arc<AtomicBool>,
+    hub: Arc<Mutex<Hub>>,
+}
+
+impl HostedServer {
+    pub fn start(bind: &str, lease_ttl_ticks: u64) -> io::Result<Self> {
+        let listener = TcpListener::bind(bind)?;
+        listener.set_nonblocking(true)?;
+        let addr = listener.local_addr()?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let hub = Arc::new(Mutex::new(Hub::new(lease_ttl_ticks)));
+
+        // Luồng tick định kỳ (200 ms/tick) để thu hồi writer lease hết hạn
+        let stop_tick = Arc::clone(&stop);
+        let hub_tick = Arc::clone(&hub);
+        thread::spawn(move || {
+            let mut tick: u64 = 0;
+            while !stop_tick.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_millis(200));
+                tick += 1;
+                if let Ok(mut h) = hub_tick.lock() {
+                    let ds = h.gw.tick(tick);
+                    h.dispatch(ds);
+                }
+            }
+        });
+
+        // Luồng accept TCP
+        let stop_acc = Arc::clone(&stop);
+        let hub_acc = Arc::clone(&hub);
+        thread::spawn(move || {
+            while !stop_acc.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((stream, peer)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let _ = stream.set_nodelay(true);
+                        let hub_c = Arc::clone(&hub_acc);
+                        thread::spawn(move || handle_conn(stream, peer, hub_c));
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(15));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        Ok(Self { addr, stop, hub })
+    }
+
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    pub fn audit_len(&self) -> usize {
+        self.hub
+            .lock()
+            .map(|h| h.gw.policy().audit_log().len())
+            .unwrap_or(0)
+    }
+
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Drop for HostedServer {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn parse_actor(path: &str, peer_ip: IpAddr) -> Actor {
+    let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+    let mut role = "remote";
+    let mut id: u32 = 1;
+    for pair in query.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            match k {
+                "role" => role = v,
+                "id" => id = v.parse().unwrap_or(1),
+                _ => {}
+            }
+        }
+    }
+    match role {
+        // R4: chỉ kết nối loopback mới được nhận vai `Local` trong chế độ hosted
+        "local" if peer_ip.is_loopback() => Actor::Local,
+        "agent" => Actor::Agent(id),
+        _ => Actor::Remote(id),
+    }
+}
+
+fn handle_conn(mut stream: TcpStream, peer: SocketAddr, hub: Arc<Mutex<Hub>>) {
+    let Ok(req) = ws::read_http_request(&mut stream) else {
+        return;
+    };
+    let clean_path = req
+        .path
+        .split_once('?')
+        .map(|(p, _)| p)
+        .unwrap_or(&req.path);
+
+    if clean_path == "/ws" {
+        let Some(key) = req.ws_key else {
+            let _ = ws::write_http_response(
+                &mut stream,
+                "400 Bad Request",
+                "text/plain",
+                b"need websocket",
+            );
+            return;
+        };
+        if ws::write_ws_upgrade(&mut stream, &key).is_err() {
+            return;
+        }
+        let actor = parse_actor(&req.path, peer.ip());
+        serve_ws(stream, actor, hub);
+        return;
+    }
+
+    match clean_path {
+        "/" | "/index.html" => {
+            let _ = ws::write_http_response(
+                &mut stream,
+                "200 OK",
+                "text/html; charset=utf-8",
+                INDEX_HTML,
+            );
+        }
+        "/proto.js" => {
+            let _ = ws::write_http_response(
+                &mut stream,
+                "200 OK",
+                "application/javascript; charset=utf-8",
+                PROTO_JS,
+            );
+        }
+        "/app.js" => {
+            let _ = ws::write_http_response(
+                &mut stream,
+                "200 OK",
+                "application/javascript; charset=utf-8",
+                APP_JS,
+            );
+        }
+        _ => {
+            let _ =
+                ws::write_http_response(&mut stream, "404 Not Found", "text/plain", b"not found");
+        }
+    }
+}
+
+fn serve_ws(mut reader: TcpStream, actor: Actor, hub: Arc<Mutex<Hub>>) {
+    let Ok(mut writer) = reader.try_clone() else {
+        return;
+    };
+    let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    let cid = {
+        let Ok(mut h) = hub.lock() else {
+            return;
+        };
+        let (cid, hello) = h.gw.connect(actor);
+        h.senders.insert(cid, tx);
+        h.dispatch(vec![hello]);
+        cid
+    };
+
+    // Luồng ghi riêng để broadcast không chặn luồng đọc
+    thread::spawn(move || {
+        while let Ok(payload) = rx.recv() {
+            if ws::write_frame(&mut writer, 0x2, &payload, None).is_err() {
+                break;
+            }
+        }
+    });
+
+    loop {
+        match ws::read_frame(&mut reader, true) {
+            Ok(WsFrame::Binary(bytes)) => {
+                if let Ok(env) = decode_envelope(&bytes) {
+                    if let Ok(mut h) = hub.lock() {
+                        let ds = h.gw.handle_envelope(cid, env);
+                        h.dispatch(ds);
+                    }
+                }
+            }
+            Ok(WsFrame::Ping(p)) => {
+                let _ = ws::write_frame(&mut reader, 0xA, &p, None);
+            }
+            Ok(WsFrame::Pong(_)) => {}
+            Ok(WsFrame::Close) | Err(_) => break,
+        }
+    }
+
+    if let Ok(mut h) = hub.lock() {
+        h.senders.remove(&cid);
+        let ds = h.gw.disconnect(cid);
+        h.dispatch(ds);
+    }
+}

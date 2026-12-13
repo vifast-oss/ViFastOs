@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "vifast-ui-proto"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "KT-736: protocol Semantic UI v1 + codec LEB128 + khung COBS cho Headless UI Gateway (no_std, forbid unsafe, 0 dep)"
+
+[dependencies]

@@ -118,6 +118,8 @@ do_check() {
     # algo=… inputs=… dirty=…` đúng khuôn; tệp nhận chứng không được `dirty=1` (trừ allowlist
     # theo tên) và không được thiếu danh tính. Làn E (chỉ đọc).
     lane_step E 99 "danh tính build của bằng chứng (KT-689, P20)" step_build_identity_evidence
+    # **`KT-735` (`D2-371`)** — 0 link nội bộ gãy trong tài liệu sống + ngân sách dòng Tầng 1 (≤ 400).
+    lane_step E 109 "link tài liệu sống & ngân sách Tầng 1 (KT-735)" step_doc_links
     # **KT-333a** — chốt số bước `check` (fail-closed): bỏ/thêm một dòng `lane_step` mà không cập
     # nhật `CHECK_STEPS_EXPECTED` ⇒ ĐỎ ngay, không chạy bước nào (AGENTS §6.1, D2-235(5)).
     if [ "$(lane_count)" -ne "$CHECK_STEPS_EXPECTED" ]; then
@@ -135,7 +137,7 @@ do_check() {
     # **KT-688/KT-689** — thêm **98/99** vào cùng dòng cộng: hai bước mới nằm ngoài dải 1..40 nên
     # `lane_fails 40` không đếm tới; bỏ khỏi đây thì chúng đỏ mà `check` vẫn in PASS.
     fails="$(lane_fails 40)"
-    fails=$((fails + $(lane_failed 72) + $(lane_failed 73) + $(lane_failed 74) + $(lane_failed 75) + $(lane_failed 78) + $(lane_failed 80) + $(lane_failed 81) + $(lane_failed 82) + $(lane_failed 83) + $(lane_failed 84) + $(lane_failed 85) + $(lane_failed 86) + $(lane_failed 93) + $(lane_failed 95) + $(lane_failed 96) + $(lane_failed 97) + $(lane_failed 98) + $(lane_failed 99)))
+    fails=$((fails + $(lane_failed 72) + $(lane_failed 73) + $(lane_failed 74) + $(lane_failed 75) + $(lane_failed 78) + $(lane_failed 80) + $(lane_failed 81) + $(lane_failed 82) + $(lane_failed 83) + $(lane_failed 84) + $(lane_failed 85) + $(lane_failed 86) + $(lane_failed 93) + $(lane_failed 95) + $(lane_failed 96) + $(lane_failed 97) + $(lane_failed 98) + $(lane_failed 99) + $(lane_failed 109)))
     if [ "$fails" -ne 0 ]; then
         echo "v2 check: $fails bước FAIL" >&2
         return 1

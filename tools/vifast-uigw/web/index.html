@@ -1,0 +1,101 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ViFastOs — Headless UI Gateway (G0)</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0f1419; --panel: #171e26; --border: #2a3542;
+      --fg: #e6edf3; --muted: #8b98a5; --accent: #3fb950;
+      --warn: #d29922; --danger: #f85149; --btn: #212c38;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 14px/1.45 system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--fg); }
+    header {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
+      padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--border);
+    }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .badge { padding: 3px 8px; border-radius: 999px; font-size: 12px; border: 1px solid var(--border); background: var(--btn); }
+    .badge.ok { border-color: var(--accent); color: var(--accent); }
+    .badge.warn { border-color: var(--warn); color: var(--warn); }
+    button, select, input {
+      font: inherit; color: var(--fg); background: var(--btn);
+      border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px;
+    }
+    button { cursor: pointer; }
+    button:hover { border-color: var(--accent); }
+    button.danger { border-color: var(--danger); color: var(--danger); }
+    main { display: grid; grid-template-columns: 1.3fr 1fr; gap: 14px; padding: 14px; max-width: 1280px; margin: 0 auto; }
+    @media (max-width: 820px) { main { grid-template-columns: 1fr; } }
+    section { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+    h2 { margin: 0; font-size: 15px; color: var(--muted); }
+    pre.term {
+      margin: 0; padding: 10px; background: #0a0e12; border: 1px solid var(--border); border-radius: 6px;
+      min-height: 240px; max-height: 360px; overflow: auto; font: 13px/1.4 ui-monospace, monospace; white-space: pre-wrap;
+    }
+    ul.files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+    ul.files li {
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      padding: 6px 8px; background: #0a0e12; border: 1px solid var(--border); border-radius: 6px;
+    }
+    #confirm-box { margin: 10px 14px 0; padding: 10px 14px; border: 1px solid var(--warn); background: #261f0e; border-radius: 8px; display: none; }
+    #log { max-height: 150px; overflow: auto; font: 12px/1.4 ui-monospace, monospace; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="row">
+      <strong>ViFastOs Headless UI Gateway</strong>
+      <span id="status" class="badge">Đang kết nối…</span>
+      <span id="lease" class="badge">Lease: chưa có</span>
+      <span id="seq" class="badge">seq=0</span>
+    </div>
+    <div class="row">
+      <label for="role">Vai:</label>
+      <select id="role">
+        <option value="local">Local</option>
+        <option value="remote&id=1">Remote #1 (chỉ đọc)</option>
+        <option value="remote&id=2">Remote #2 (điều khiển)</option>
+        <option value="agent&id=7">Agent #7 (scope hẹp)</option>
+      </select>
+      <button id="btn-lease">Xin quyền ghi</button>
+      <button id="btn-release">Nhả quyền</button>
+    </div>
+  </header>
+
+  <div id="confirm-box"></div>
+
+  <main>
+    <section>
+      <h2>Terminal (Semantic Role::Terminal)</h2>
+      <pre id="term-out" class="term"></pre>
+      <form id="term-form" class="row">
+        <input id="term-in" type="text" placeholder="Nhập lệnh: help, ls, echo hi, write a.txt noi-dung, rm notes.txt…" style="flex:1">
+        <button type="submit">Chạy</button>
+      </form>
+    </section>
+
+    <section>
+      <h2>Files (Semantic Role::List)</h2>
+      <form id="file-form" class="row">
+        <input id="file-new" type="text" placeholder="Tên tệp mới (vd: demo.txt)" style="flex:1">
+        <button type="submit">Tạo tệp</button>
+      </form>
+      <ul id="file-list" class="files"></ul>
+      <pre id="preview" class="term" style="min-height:90px;max-height:140px"></pre>
+    </section>
+
+    <section style="grid-column: 1 / -1">
+      <h2>Nhật ký sự kiện protocol</h2>
+      <div id="log"></div>
+    </section>
+  </main>
+
+  <script src="/proto.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

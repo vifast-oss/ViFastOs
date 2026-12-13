@@ -1,0 +1,26 @@
+# 02. HAL, khởi động & nạp tiến trình
+
+## 1. Phân tầng nền tảng (`kernel/`)
+
+| Crate | Trách nhiệm |
+|---|---|
+| `vifast-plat-common` | `ArchIrq`, `IrqMcsLock`, `CoreBridge`, `BootInfo` v1, `BootArena`, `FpuTracker`, `IommuOps`/`iommu_wire`, `conchan`, `pci_wire`, `ElfLoader` |
+| `vifast-plat-riscv64` (+ `-logic`) | Boot OpenSBI, Sv39, PLIC, SBI HSM (SMP), SBI SRST (`PowerControl`), UART/RTC, IOMMU |
+| `vifast-plat-aarch64` | Boot QEMU `virt` & AAVMF UEFI, GIC, MAIR, MMU 4 cấp, console nguyên tử |
+| `vifast-plat-x86_64` | Boot & OVMF UEFI, `syscall`/`sysret`, SMEP/SMAP (`-cpu max`), IOAPIC/MSI, ACPI MCFG |
+| `vifast-kbin-{riscv64,aarch64,x86_64}` | Điểm vào ảnh **2 chế độ** (`product` / `ktest`), nối `vifast-ktest` chung |
+| `vifast-kbuild` | Build-dep phía host gom biên dịch userland ELF và nhúng ảnh |
+| `boot/uefi-{aarch64,x86_64}` | Stub UEFI nạp ảnh sản phẩm + `BootInfo` v1 |
+
+## 2. Boot ABI & nạp tiến trình (`product`)
+
+- **`BootCapLayout` v3** (`spec/abi.toml` + checker `tools/check-boot-abi.py`): cấp capability khởi tạo (`ns_ep`, untyped RAM căn 2 MiB, PCI/MMIO/IRQ/IOMMU cho dịch vụ hệ thống; app thường nhận `0xFFFF`).
+- **`Tcb.Exec`** (ABI): thay ảnh ELF trong cùng TCB bằng cap `Frame` + `VSpace` + `entry_arg` (dùng để truyền khối `argv` ở `0x280` trong IPC buffer).
+- **`spawn(path, argv)` (0-ABI, `KT-731`)**: `kernel/vifast-kbin-riscv64/src/proc_spawn.rs` tái dùng `ep::EXEC` (`SPAWN_BEGIN`/`SPAWN_REPLY` + `EXEC_DATA`/`EXEC_ARGS`/`EXEC_END`), cấp VSpace + TCB/SC mới ở ô dải probe, đặt `argv[0] = path` và trả `pid` (TCB `ObjId`) để `procsrv` `wait`/`kill`.
+- **Điểm giới hạn hiện tại cần chú ý cho UI Gateway**: `MAX_PROCS = 6` trong ảnh sản phẩm riscv64 (6/6 ô boot đã kín; `spawn` mượn ô probe sau khi probe giải phóng). Khi `user/uigw` + `termsrv` + app chạy đồng thời ⇒ mở Demand Ticket `DM-02` trong [`../../agent/DEMAND.md`](../../agent/DEMAND.md).
+
+## 3. Lưu ý tránh hồi quy
+
+- Mọi thay đổi mapping MMIO/ktest phải kiểm `ktest.sh 1 1` (tránh chiếm `root[0]` scratch — bài học `D2-364` SBI SRST).
+- Không dùng `static` mới cho trạng thái lõi; giữ `.data + .bss` trong ngưỡng ngân sách `budget.sh`.
+- Cấm đưa driver hay `vifast-virtio` trở lại `kernel/*/Cargo.toml` (ratchet B1.1 chặn).

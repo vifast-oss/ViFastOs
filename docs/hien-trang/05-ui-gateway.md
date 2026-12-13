@@ -1,0 +1,34 @@
+# 05. Headless UI Gateway & Semantic UI
+
+Kiến trúc chi tiết: [`../../agent/JOURNAL/kien-truc-headless-ui-gateway.md`](../../agent/JOURNAL/kien-truc-headless-ui-gateway.md).
+Lộ trình lát dọc: [`../ROADMAP.md`](../ROADMAP.md). Nhu cầu kernel phát sinh: [`../../agent/DEMAND.md`](../../agent/DEMAND.md).
+
+## 1. Cấu trúc crate (tầng 4–5, 0 phụ thuộc ngoài, `#![forbid(unsafe_code)]`)
+
+| Crate | Môi trường | Trách nhiệm |
+|---|---|---|
+| [`lib/vifast-ui-proto`](../../lib/vifast-ui-proto/src/lib.rs) | `no_std + alloc` | Kiểu dữ liệu Semantic UI v1 (`Node`, `Role`, `Value`, `Action`, `Envelope`, `Event`, `RejectReason`), codec nhị phân LEB128/zigzag kiểm giới hạn trước cấp phát, khung **COBS** cho kênh serial, vector vàng `golden/v1.txt` |
+| [`lib/vifast-gateway-core`](../../lib/vifast-gateway-core/src/lib.rs) | `no_std + alloc` | State Store authoritative (`NodeId` ổn định, `version`), Event Log có `seq` liên tục (delta vs snapshot khi reconnect), **Writer Lease** + heartbeat/timeout, khử trùng `action_id` (idempotent), lạc quan `expected_version`, **Policy + Confirmation + Audit log**, trait `AppBackend`, bộ mô phỏng đa client tất định |
+| [`tools/vifast-uigw`](../../tools/vifast-uigw/src/main.rs) | `std` *(host)* | Máy chủ **hosted** (HTTP + WebSocket RFC 6455 thuần `std`), app mẫu (terminal + file manager giả), web UI DOM thuần (`web/index.html`, `web/proto.js`, `web/app.js`), và **agent CLI** thao tác cây + kiểm tra audit |
+| `user/uigw` *(pha G1)* | U-mode ViFastOs | Dịch vụ chạy cùng `vifast-gateway-core`, nối `procsrv`/`termsrv`/`fssrv` qua `.vidl` và xuất khung COBS ra kênh serial tới bridge host |
+
+## 2. Bất biến bảo mật & đồng bộ
+
+1. **Client không bao giờ tự khai `Actor`**: `Envelope` trên dây không có trường `actor`; gateway gán `Actor::Local | Remote(id) | Agent(id)` theo kết nối.
+2. **Một người ghi tại một thời điểm**: mọi `Action` ghi (`Invoke`, `SetValue`, `Key`) phải giữ **writer lease** hiện hành; `Remote` mặc định read-only cho tới khi được cấp quyền ghi.
+3. **Chống ghi đè & lặp lệnh**: `expected_version` lệch ⇒ `RejectReason::VersionMismatch`; gửi lại cùng `action_id` của cùng actor ⇒ trả lại `Ack`/`Rejected` đã lưu, **không** chạy backend lần hai.
+4. **Hành động phá huỷ (ví dụ `delete`) của `Agent`/`Remote`**: trả `NeedsConfirmation { ticket }` + phát `ConfirmRequest` tới `Local`; chỉ thực thi khi `Local` gửi `SessionOp::Confirm { ticket, approve: true }`.
+5. **Audit log bất biến**: mọi hành động (kể cả bị từ chối/chờ duyệt) ghi `(seq, tick, client, actor, action_id, node, summary, outcome)`.
+6. **Không đưa UI protocol vào `spec/abi.toml`**: kernel chỉ thấy IPC, không biết khái niệm UI.
+
+## 3. Chạy nhanh ở chế độ hosted (vòng lặp tính bằng giây)
+
+```bash
+cargo test -p vifast-ui-proto -p vifast-gateway-core -p vifast-uigw
+cargo run -p vifast-uigw -- serve --bind 127.0.0.1:8787
+cargo run -p vifast-uigw -- agent --url ws://127.0.0.1:8787/ws?role=agent --cmd "ls /"
+```
+
+## 4. Kênh phản hồi về kernel (Demand Ticket)
+
+Khi triển khai `user/uigw` hoặc app thật trong ViFastOs mà gặp giới hạn ở kernel/ABI (ví dụ `MAX_PROCS = 6` ở `DM-02`, hoặc stream `term.vidl` ở `DM-04`), viết test đỏ-trước và ghi phiếu vào [`../../agent/DEMAND.md`](../../agent/DEMAND.md) trước khi đụng mã kernel.

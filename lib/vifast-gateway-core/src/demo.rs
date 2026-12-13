@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Ứng dụng mẫu `DemoWorkspace` (Terminal + File Manager ngữ nghĩa, `no_std + alloc`):
+//! chạy trên host (`tools/vifast-uigw`) để phát triển UI/agent mà không cần boot kernel.
+
+use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use vifast_ui_proto::{Action, Actor, NodeId, Role, Value};
+
+use crate::gateway::AppBackend;
+use crate::store::TreeStore;
+
+pub struct DemoWorkspace {
+    pub term_node: NodeId,
+    pub files_list_node: NodeId,
+    pub preview_node: NodeId,
+    files: BTreeMap<String, (NodeId, String)>,
+    scrollback: Vec<String>,
+}
+
+impl Default for DemoWorkspace {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DemoWorkspace {
+    pub fn new() -> Self {
+        Self {
+            term_node: 0,
+            files_list_node: 0,
+            preview_node: 0,
+            files: BTreeMap::new(),
+            scrollback: Vec::new(),
+        }
+    }
+
+    fn seed_file(&mut self, tree: &mut TreeStore, name: &str, content: &str) -> Option<NodeId> {
+        let id = tree.add_node(
+            self.files_list_node,
+            Role::ListItem,
+            Some(name),
+            Value::Text(format!("{} B", content.len())),
+            &["open", "delete"],
+        )?;
+        self.files
+            .insert(String::from(name), (id, String::from(content)));
+        Some(id)
+    }
+
+    fn push_term(&mut self, tree: &mut TreeStore, line: String) {
+        self.scrollback.push(line);
+        while self.scrollback.len() > 64 {
+            self.scrollback.remove(0);
+        }
+        let joined = self.scrollback.join("\n");
+        tree.update_node(self.term_node, |n| {
+            n.value = Value::Text(joined);
+        });
+    }
+
+    fn run_command(
+        &mut self,
+        cmd: &str,
+        actor: Actor,
+        tree: &mut TreeStore,
+    ) -> Result<String, String> {
+        let trimmed = cmd.trim();
+        self.push_term(tree, format!("[{actor:?}]$ {trimmed}"));
+        let mut parts = trimmed.splitn(3, ' ');
+        let verb = parts.next().unwrap_or("");
+        let arg1 = parts.next().unwrap_or("");
+        let arg2 = parts.next().unwrap_or("");
+
+        let out = match verb {
+            "" => String::new(),
+            "help" => String::from("lệnh: help, echo <text>, ls, cat <file>, write <file> <text>, rm <file>, ps, clear"),
+            "echo" => {
+                let rest = trimmed.strip_prefix("echo").unwrap_or("").trim();
+                String::from(rest)
+            }
+            "ls" => {
+                let names: Vec<&str> = self.files.keys().map(String::as_str).collect();
+                names.join("  ")
+            }
+            "cat" => match self.files.get(arg1) {
+                Some((_, body)) => body.clone(),
+                None => return Err(format!("không tìm thấy tệp `{arg1}`")),
+            },
+            "write" => {
+                if arg1.is_empty() {
+                    return Err(String::from("thiếu tên tệp"));
+                }
+                if let Some((nid, body)) = self.files.get_mut(arg1) {
+                    *body = String::from(arg2);
+                    let len_str = format!("{} B", body.len());
+                    let id = *nid;
+                    tree.update_node(id, |n| n.value = Value::Text(len_str));
+                } else {
+                    self.seed_file(tree, arg1, arg2);
+                }
+                format!("đã ghi {arg1} ({} B)", arg2.len())
+            }
+            "rm" | "delete" => {
+                let Some((nid, _)) = self.files.remove(arg1) else {
+                    return Err(format!("không tìm thấy tệp `{arg1}`"));
+                };
+                tree.remove_subtree(nid);
+                format!("đã xoá {arg1}")
+            }
+            "ps" => String::from("PID 1 procsrv | PID 2 namesrv | PID 3 fssrv | PID 4 uigw (hosted-demo)"),
+            "clear" => {
+                self.scrollback.clear();
+                tree.update_node(self.term_node, |n| n.value = Value::Text(String::new()));
+                return Ok(String::from("cleared"));
+            }
+            other => return Err(format!("lệnh lạ `{other}` (gõ `help`)")),
+        };
+        if !out.is_empty() {
+            self.push_term(tree, out.clone());
+        }
+        Ok(out)
+    }
+}
+
+impl AppBackend for DemoWorkspace {
+    fn init(&mut self, tree: &mut TreeStore) {
+        let root = tree.root();
+        let term_win = tree
+            .add_node(root, Role::Window, Some("Terminal"), Value::None, &[])
+            .unwrap_or(root);
+        self.term_node = tree
+            .add_node(
+                term_win,
+                Role::Terminal,
+                Some("ViFastOs Shell (Hosted Demo)"),
+                Value::Text(String::from(
+                    "ViFastOs Headless UI Gateway (G0) — gõ `help`",
+                )),
+                &["run"],
+            )
+            .unwrap_or(term_win);
+        self.scrollback.push(String::from(
+            "ViFastOs Headless UI Gateway (G0) — gõ `help`",
+        ));
+
+        let files_win = tree
+            .add_node(root, Role::Window, Some("Files"), Value::None, &[])
+            .unwrap_or(root);
+        self.files_list_node = tree
+            .add_node(files_win, Role::List, Some("/"), Value::None, &["create"])
+            .unwrap_or(files_win);
+        self.preview_node = tree
+            .add_node(
+                files_win,
+                Role::Label,
+                Some("Preview"),
+                Value::Text(String::from("(chọn tệp để xem)")),
+                &[],
+            )
+            .unwrap_or(files_win);
+
+        self.seed_file(
+            tree,
+            "README.txt",
+            "Chào mừng tới ViFastOs Headless UI Gateway!",
+        );
+        self.seed_file(
+            tree,
+            "notes.txt",
+            "Dòng 1: kernel tiến hoá theo Demand Ticket.",
+        );
+    }
+
+    fn handle(
+        &mut self,
+        action: &Action,
+        actor: Actor,
+        tree: &mut TreeStore,
+    ) -> Result<String, String> {
+        match action {
+            Action::Invoke { node, name, arg } => {
+                if *node == self.term_node && name == "run" {
+                    let cmd = match arg {
+                        Value::Text(s) => s.as_str(),
+                        _ => "",
+                    };
+                    return self.run_command(cmd, actor, tree);
+                }
+                if *node == self.files_list_node && name == "create" {
+                    let fname = match arg {
+                        Value::Text(s) if !s.trim().is_empty() => s.trim(),
+                        _ => return Err(String::from("tên tệp rỗng")),
+                    };
+                    if self.files.contains_key(fname) {
+                        return Err(format!("tệp `{fname}` đã tồn tại"));
+                    }
+                    self.seed_file(tree, fname, "");
+                    return Ok(format!("đã tạo {fname}"));
+                }
+                // Hành động trên từng ListItem tệp
+                let found_name = self
+                    .files
+                    .iter()
+                    .find(|(_, (nid, _))| *nid == *node)
+                    .map(|(k, _)| k.clone());
+                if let Some(fname) = found_name {
+                    match name.as_str() {
+                        "open" => {
+                            let body = self
+                                .files
+                                .get(&fname)
+                                .map(|(_, b)| b.clone())
+                                .unwrap_or_default();
+                            tree.update_node(self.preview_node, |n| {
+                                n.label = Some(format!("Preview: {fname}"));
+                                n.value = Value::Text(body.clone());
+                            });
+                            return Ok(body);
+                        }
+                        "delete" => {
+                            if let Some((nid, _)) = self.files.remove(&fname) {
+                                tree.remove_subtree(nid);
+                            }
+                            return Ok(format!("đã xoá {fname}"));
+                        }
+                        _ => {}
+                    }
+                }
+                Err(format!("không xử lý được `{name}` trên nút {node}"))
+            }
+            _ => Err(String::from("hành động không hỗ trợ trong DemoWorkspace")),
+        }
+    }
+}

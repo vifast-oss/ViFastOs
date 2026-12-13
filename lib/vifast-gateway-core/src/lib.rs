@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! `vifast-gateway-core` — lõi trung tâm của Headless UI Gateway (tầng 5, `no_std + alloc`,
+//! `#![forbid(unsafe_code)]`, 0 phụ thuộc ngoài).
+//!
+//! Dùng chung ở hai nơi:
+//! - Chế độ **hosted** (`tools/vifast-uigw`) để phát triển UI/protocol tính bằng giây không cần kernel;
+//! - Dịch vụ U-mode (`user/uigw`, pha G1) chạy thật trong ViFastOs trên IPC `.vidl` + COBS/serial.
+
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+pub mod demo;
+pub mod gateway;
+pub mod policy;
+pub mod store;
+
+pub use demo::DemoWorkspace;
+pub use gateway::{AppBackend, ClientMirror, Delivery, Gateway, MAX_EVENT_LOG};
+pub use policy::{ActorScope, AuditEntry, AuditOutcome, Decision, Policy};
+pub use store::{Mutation, TreeStore};

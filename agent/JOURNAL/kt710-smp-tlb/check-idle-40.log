@@ -1,2 +1,0 @@
-# KT-710 — check-log trên 40 log idle
-pass=40 fail=0
