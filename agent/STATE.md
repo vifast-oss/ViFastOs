@@ -5,7 +5,7 @@ Lịch sử trước đợt dọn lưu tại tag **`docs-archive-2026-12`**.
 
 ```
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-13 (G1 ĐẠT + G2/G3/G4 một phần, 0 dòng kernel) ===
-HEAD          : `24a0a908` — `check` PASS 58/58; **T2 #70 PASS 103/103 `@24a0a908`** — pha1=303696 pha2=745395, `# step-time-total 1050667 ms`, `build-inputs=374eb26528705f07 dirty=0` (gồm `GET /health` `KT-747`); T2 #67 đỏ-oan `T-INFRA` đã phân loại trước đó.
+HEAD          : `92a46603` (sổ) trên cây đo `24a0a908` — `check` PASS 58/58; **T2 #70 PASS 103/103 `@24a0a908`** — pha1=303696 pha2=745395, `# step-time-total 1050667 ms`, `build-inputs=374eb26528705f07 dirty=0` (gồm `GET /health` `KT-747`); T2 #67 đỏ-oan `T-INFRA` đã phân loại trước đó.
 KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai chiều + `Files (guest)` từ `ls` thật);
                 **G3 một phần** (2 tab đồng bộ + nối lại `last_seq` ⇒ **delta** nếu còn cửa sổ, **Snapshot** nếu đã trượt
                 256 sự kiện — live `--g3`, `--g3b`);
@@ -24,7 +24,7 @@ G5            : ĐẠT mức host (2 encoder) — `render --out ui.svg|ui.png`: 
                 `vifast-virtio::gpu::FONT_8X8`; `--from-log` phát lại log không cần QEMU, `--scale 2` ⇒ 1920×1280.
 KIẾN TRÚC     : 5 tầng + Lõi Kép (`StaticStore` + `UntypedStore`), 0 driver trong kernel, 3 arch + UEFI, `spawn` 0-ABI (`KT-731`),
 K6            : 18 ĐẠT / 3 MỘT PHẦN (`G4`, `N1`, `N3`) / 0 KHÔNG / 1 N/A — bảng `agent/JOURNAL/K6-EVIDENCE-CURRENT.md`.
-TASK          : `KT-739…KT-739x` DONE (G1→G5 mức host); `KT-740..744` quy trình (`KT-744`: `gate --only` lặp một bước); `KT-732` BLOCKED; `DM-08/09/11` mở.
+TASK          : `KT-739…KT-739x` DONE (G1→G5 mức host); `KT-740..744` quy trình (`KT-744`: `gate --only`); `KT-745..748` sổ/bàn giao (`KT-747`: `GET /health`); `KT-732` BLOCKED; `DM-08/09/11` mở.
 ĐANG CHẠY    : 83 test UI PASS; sống trên QEMU thật: ps hex, `Files (guest)` open/rm, 2 tab, delta + Snapshot, rate limit,
                 phá huỷ hai pha, scope remote/local. Kế tiếp sau 10:00: mở `DM-08`/`DM-11` hoặc renderer trong guest (`gpusrv`) khi Agent 0 duyệt.
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===
