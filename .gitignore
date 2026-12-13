@@ -9,6 +9,7 @@ artifacts/
 /content/
 
 target-task/
+target-check/
 
 # KT-331 / D2-230: **cấm** commit raw log soak `run-soak-*/boot-*.log` (chỉ commit tóm tắt:
 # summary.txt, build-inputs, sha256, mẫu log lỗi nếu đỏ). Dòng `run-*/` ngay dưới đã phủ mọi

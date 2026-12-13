@@ -277,6 +277,21 @@ lại `vifast_virtio::gpu::FONT_8X8` — **đúng** bộ chữ mà `gpu_console`
 * Test: `png_has_valid_chunks_and_dimensions`, `png_zlib_stored_stream_is_decodable`,
   `png_raster_has_pixels_where_text_is_drawn`, `cli_render_png_by_extension` — 8/8 test render.
 
+## 3n. Xem lại bằng chứng **không cần QEMU**: `render --from-log` + `--scale`
+
+`vifast-uigw render --from-log <log QEMU> --out ui.png --scale 2` phát lại log qua đúng đường giải mã
+(`Bridge` + `HexFrameScanner`), rồi dựng ảnh 2 cửa sổ: **Console (log)** (nguyên text, cắt 6 000 ký tự)
+và **Processes** (bảng pid đọc từ log). Không cần QEMU/hub ⇒ dùng được khi đang chạy cổng hoặc trong
+worktree khác.
+
+```text
+$ ./target/debug/vifast-uigw render --from-log /tmp/kt343-product.log --out /tmp/g5-log.png --scale 2
+# render: nodes=8 out=/tmp/g5-log.png fmt=png bytes=7374708 scale=2 src=log
+```
+
+Ảnh 2× (1920×1280) đọc được OpenSBI banner + bảng `pid=45/47/49`; `--scale` phóng nearest-neighbour,
+test kiểm IHDR 1920×1280. Test mới: `cli_render_from_log_without_qemu`, `cli_render_scale_doubles_png_dimensions`.
+
 ## 4. Cách chạy trên QEMU (G1-b, khi có `DM-02`)
 
 ```bash
