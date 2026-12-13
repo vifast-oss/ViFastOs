@@ -5,7 +5,7 @@ Lịch sử trước đợt dọn lưu tại tag **`docs-archive-2026-12`**.
 
 ```
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-13 (G1 ĐẠT + G2/G3/G4 một phần, 0 dòng kernel) ===
-HEAD          : `4b5653a8` — `check` PASS 58/58; **T2 #66 PASS 103/103 `@0ec63caa`** — `# step-time-total 1126945 ms`; **T2 #67 FAIL 102/103 `@4b5653a8`** chỉ đỏ `product-smp` (smp4 thiếu dòng `# smp: u_harts=`) ⇒ phân loại `T-INFRA` bằng một lần chạy lại duy nhất (`checks=56 fails=0`) ⇒ cần T2 #68 chốt trước 10:00.
+HEAD          : `346edd85` — `check` PASS 58/58; **T2 #68 PASS 103/103 `@346edd85`** — pha1=302894 pha2=745342, `# step-time-total 1049587 ms`, `build-inputs=374eb26528705f07 dirty=0` (nhanh nhất từ #60); T2 #67 đỏ-oan `T-INFRA` đã phân loại trước đó.
 KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai chiều + `Files (guest)` từ `ls` thật);
                 **G3 một phần** (2 tab đồng bộ + nối lại `last_seq` ⇒ **delta** nếu còn cửa sổ, **Snapshot** nếu đã trượt
                 256 sự kiện — live `--g3`, `--g3b`);
@@ -15,7 +15,7 @@ KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai ch
 ĐIỂM VÀO      : `./bin/vifast ui` (demo) · `./bin/vifast ui live --fs --render /tmp/ui.svg` (QEMU thật) ·
                 `agent/reports/BRIEFING-Agent0-G1G5.md` (một trang bàn giao) · `agent/NOW.md` ·
                 `agent/JOURNAL/g1a-bridge.md` (§3a–§3p) · `agent/JOURNAL/t2-50-binary-console-bai-hoc.md` (bài học `0x00` làm `grep` coi log là binary)
-CỔNG GẦN NHẤT : **T2 #67 FAIL 102/103 `@4b5653a8`** — `# step-time-total 1057130 ms`; chỉ đỏ `product-smp` smp4 (`thiếu dòng '# smp: u_harts='`, `checks=51 fails=1`) = cùng lớp `T-INFRA` với #64 (`DM-09`), phân loại bằng một lần chạy lại duy nhất `checks=56 fails=0` (không dùng làm bằng chứng); lượt xanh đầy đủ gần nhất vẫn là **T2 #66 PASS 103/103 `@0ec63caa`**.
+CỔNG GẦN NHẤT : **T2 #68 PASS 103/103 `@346edd85`** — `# step-time-total 1049587 ms` (pha1=302894 pha2=745342); gồm `gate --only` (`KT-744`). T2 #67 FAIL 102/103 chỉ vì `product-smp` smp4 thiếu dòng `u_harts=` = `T-INFRA`/`DM-09`, phân loại bằng một lần chạy lại duy nhất `checks=56 fails=0`.
                 **nightly #10 PASS 3/3 `@5bfcf928`** — `# build: algo=kt134-v6 inputs=7251d0e509fc14cf dirty=0` (L1 1346 s,
                 Miri 1777 s, mutants 3153 s, không soak); tái dùng hợp lệ theo `scope --since 5bfcf928`
                 (`closure-diff files=0`, D2-342) dù `inputs=` đổi do crate UI (`DM-08`).

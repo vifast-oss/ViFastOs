@@ -77,3 +77,19 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 # gate-phase pha1=303275 ms pha2=822138 ms (tổng 1125413 ms)
 # step-time-total  1126945 ms  TỔNG gate --fast (T2)
 v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
+
+## T2 #67 (FAIL 102/103 — T-INFRA/DM-09, phân loại bằng một lần chạy lại duy nhất): /tmp/t2-run67.log
+
+# measure-key: commit=4b5653a8427a6388aed1a110a183269bb502180e build-inputs=374eb26528705f07 dirty=0 untracked=0 toolchain=1.100.0 seeds=1000
+# gate-steps registered=103 ran=103 skipped=0 failed=1
+# gate-phase pha1=304551 ms pha2=751266 ms (tổng 1055817 ms)
+# step-time-total  1057130 ms  TỔNG gate --fast (T2)
+v2 gate --fast: FAIL
+
+## T2 #68 (PASS 103/103, chốt): /tmp/t2-run68.log
+
+# measure-key: commit=346edd858a09e8f5af04a3f0bb253cdd10182c45 build-inputs=374eb26528705f07 dirty=0 untracked=0 toolchain=1.100.0 seeds=1000
+# gate-steps registered=103 ran=103 skipped=0 failed=0
+# gate-phase pha1=302894 ms pha2=745342 ms (tổng 1048236 ms)
+# step-time-total  1049587 ms  TỔNG gate --fast (T2)
+v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
