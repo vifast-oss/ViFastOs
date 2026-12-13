@@ -649,3 +649,47 @@ fn hai_client_local_cung_action_id_deu_chay() {
         .unwrap_or_default();
     assert_eq!(before, after, "gửi lại cùng client phải là replay");
 }
+
+#[test]
+fn disconnect_don_gian_xoa_cache_khu_trung_lap_cua_ket_noi() {
+    let mut g = gw();
+    let (c1, _) = g.connect(Actor::Local);
+    let (c2, _) = g.connect(Actor::Local);
+    for (client, id) in [(c1, 1), (c2, 1)] {
+        g.handle_envelope(
+            client,
+            env(
+                id,
+                None,
+                Action::Session(SessionOp::Attach { last_seq: None }),
+            ),
+        );
+    }
+    g.handle_envelope(c1, env(2, None, Action::Session(SessionOp::RequestWrite)));
+    let terminal = g
+        .tree()
+        .snapshot()
+        .into_iter()
+        .find(|n| n.role == Role::Terminal)
+        .expect("Terminal");
+    g.handle_envelope(
+        c1,
+        env(
+            3,
+            None,
+            Action::Invoke {
+                node: terminal.id,
+                name: String::from("run"),
+                arg: Value::Text(String::from("echo a")),
+            },
+        ),
+    );
+    assert!(g.dedupe_len() >= 1, "phải có cache của client 1");
+    let before = g.dedupe_len();
+    g.disconnect(c1);
+    assert_eq!(
+        g.dedupe_len(),
+        before - 1,
+        "disconnect phải dọn cache của đúng kết nối đó, không đụng client khác"
+    );
+}

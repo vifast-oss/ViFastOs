@@ -12,6 +12,7 @@ Cập nhật: sáng Chủ nhật. Mọi con số dưới đây dán nguyên văn
 | Policy | `./bin/vifast ui live --g4 --g4b --g4c` | rate limit, phá huỷ hai pha (vé→duyệt), scope remote/local |
 | Renderer | `... --render /tmp/ui.svg` hoặc `... --render /tmp/ui.png` | SVG nhiều cột / PNG bằng font của `gpu_console` |
 | Xem lại log | `vifast-uigw render --from-log <log> --out ui.png --scale <hệ số>` | ảnh phóng to từ log, không cần QEMU |
+| **Toàn bộ bằng chứng** | `./bin/vifast ui live --all --seconds 10` | fs, hai tab, resume delta, phá huỷ, scope, overflow, hạn mức, render trong **một** lần boot |
 
 Crate: `lib/vifast-ui-proto` (kiểu + codec + COBS), `lib/vifast-gateway-core` (state store, event log, lease,
 dedupe, policy/confirm/audit, `AppBackend`), `tools/vifast-uigw` (HTTP/WS thuần std, bridge/hub/agent/render CLI,
@@ -20,7 +21,7 @@ web UI DOM thuần). Shell U-mode phát `Event::Snapshot` dạng **hex text** tr
 ## 2. Bằng chứng cổng (dán nguyên văn)
 
 ```text scope=agent/JOURNAL/g1-cong.log
-# step-time-total  1053287 ms  TỔNG gate --fast (T2)
+# step-time-total  1130013 ms  TỔNG gate --fast (T2)
 # gate-steps registered=103 ran=103 skipped=0 failed=0
 ```
 
@@ -34,6 +35,13 @@ web UI DOM thuần). Shell U-mode phát `Event::Snapshot` dạng **hex text** tr
 # write: role=local lease=ok outcome=ok
 # render: nodes=13 out=/tmp/g5-ui.png fmt=png bytes=1844048
 ```
+
+## 2b. Hai lỗi thật đã sửa trong đợt này
+
+* **Khử trùng lặp nuốt lệnh**: cache theo `actor` khiến hai client `local` cùng `action_id` coi nhau là
+  “gửi lại” ⇒ `Ack` mà không chạy. Nay khoá theo `(Actor, ClientId)`.
+* **Prompt-gate chết cứng**: hub nối console sau khi guest đã in lời nhắc ⇒ không bao giờ gửi lệnh.
+  Nay có poll “bootstrap” sau khoảng lặng, lệnh browser xếp hàng tới prompt.
 
 ## 3. Trạng thái pha (định nghĩa ở `docs/ROADMAP.md`)
 

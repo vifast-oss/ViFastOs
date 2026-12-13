@@ -99,6 +99,11 @@ impl<B: AppBackend> Gateway<B> {
         &self.tree
     }
 
+    /// Số khoá khử trùng lặp đang giữ (chẩn đoán/rò rỉ kết nối).
+    pub fn dedupe_len(&self) -> usize {
+        self.dedupe.len()
+    }
+
     pub fn policy(&self) -> &Policy {
         &self.policy
     }
@@ -143,6 +148,9 @@ impl<B: AppBackend> Gateway<B> {
     /// Ngắt kết nối: nếu đang giữ lease ⇒ thu hồi lease và phát tới các client còn gắn.
     pub fn disconnect(&mut self, client: ClientId) -> Vec<Delivery> {
         self.clients.remove(&client);
+        // Bỏ cache khử trùng lặp của **kết nối này**: hub chạy dài, mỗi lần CLI/agent kết nối rồi rời đi
+        // sẽ để lại một khoá `(actor, client)`; không dọn thì bộ nhớ phình mãi dù mỗi khoá có giới hạn.
+        self.dedupe.retain(|(_, c), _| *c != client);
         let mut out = Vec::new();
         if self.lease.map(|(c, _)| c) == Some(client) {
             self.lease = None;

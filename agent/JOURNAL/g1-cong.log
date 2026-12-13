@@ -24,3 +24,40 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 # write: role=remote&id=9 lease=rejected:Forbidden outcome=no-lease
 # write: role=local lease=ok outcome=ok
 # render: nodes=13 out=/tmp/g5-ui.png fmt=png bytes=1844048
+
+## T2 #62: /tmp/t2-run62.log
+
+# measure-key: commit=fb5424d11ced8d8492865b19ee47cba20374df37 build-inputs=06a457e6b3fc1985 dirty=0 untracked=0 toolchain=1.100.0 seeds=1000
+# gate-steps registered=103 ran=103 skipped=0 failed=0
+# gate-phase pha1=306414 ms pha2=822035 ms (tổng 1128449 ms)
+v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
+# step-time-total  1130013 ms  TỔNG gate --fast (T2)
+
+## Toàn bộ bằng chứng trong một lần boot: /tmp/live-all5.log
+
+# live: đĩa có /hello.elf (để `ls` trả về tệp thật)
+# live: đĩa đã format bằng vifast-fsutil
+# live: qemu pid=94444 ảnh=vifast-kbin-riscv64 port=47811
+# live: hub=127.0.0.1:59082 console=tcp:127.0.0.1:47811
+# live: rm trên guest = ok
+# live: ls sau khi xoá = n=0 ⇒ Files (guest) rỗng theo dữ liệu mới
+# live: tabA live-a=1 pid=4 | tabB live-a=1 pid=4
+# live: hai tab cùng thấy lệnh vừa gõ trên guest thật
+# live: audit allowed=1
+# resume: last_seq=564 delta_after_ack=0 nodes=6 snapshot=0 snapshot_seen=0 overflow=0 text_ok=1
+# live: nối lại nhận delta, KHÔNG nhận Snapshot (# resume: last_seq=564 delta_after_ack=0 nodes=6 snapshot=0 snapshot_seen=0 overflow=0 text_ok=1)
+# delete: ticket=1 reason=needs-confirmation
+# confirm: ticket=1 approve=1
+# live: duyệt xong README.txt đã bị xoá
+# live: audit ghi confirmed=1
+# write: role=remote&id=9 lease=rejected:Forbidden outcome=no-lease
+# live: remote bị chặn đúng (không có quyền ghi)
+# write: role=local lease=ok outcome=ok
+# live: local ghi được ⇒ notes.txt đã xoá
+# resume: last_seq=723 delta_after_ack=0 nodes=13 snapshot=0 snapshot_seen=1 overflow=300 text_ok=1
+# live: nối lại sau khi log trượt ⇒ nhận Snapshot, cây dựng lại đúng
+# live: scope chặn 6 hành động vượt hạn mức
+# live: audit ghi rejected=1
+# render: nodes=13 out=/tmp/uigw-all.png fmt=png bytes=1844048 scale=1
+# live: render ok 1844048 B ⇒ /tmp/uigw-all.png
+# live: OK — shell thật trả về danh sách tiến trình, khung Snapshot đi qua bridge
