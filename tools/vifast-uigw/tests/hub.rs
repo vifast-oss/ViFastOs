@@ -352,6 +352,10 @@ fn http_audit_route_serves_jsonl() {
         "trang thiếu bảng cây ngữ nghĩa"
     );
     assert!(html.contains("id=\"audit\""), "trang thiếu bảng kiểm toán");
+    assert!(
+        html.contains("id=\"proc-list\"") && html.contains("id=\"guest-list\""),
+        "trang thiếu panel Tiến trình/Tệp của guest"
+    );
 }
 
 // ------------------------------------------------------------------ G3: hai client + resume

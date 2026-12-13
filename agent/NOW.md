@@ -37,6 +37,8 @@
      text_ok=1`), không nhận Snapshot.
    - **G4 phá huỷ**: `--g4b` ⇒ agent xin vé (`ticket=1 reason=needs-confirmation`), `local` duyệt ⇒
      `README.txt` bị xoá, audit `confirmed=1`.
+   - **Một lệnh**: `./bin/vifast ui` (demo host) · `./bin/vifast ui live [--fs --render F]` (QEMU thật) ·
+     `./bin/vifast ui build`; web có panel `Tiến trình trên guest` + `Tệp trên guest` (nút Mở/Xoá chạy thật).
    - **G5 lát đầu**: `vifast-uigw render --out ui.svg` + `tools/uigw-live.sh --render /tmp/g5-ui.svg`
      — cùng cây Semantic UI nhưng vẽ SVG (3 cột Terminal/Files/Processes), không cần browser.
    - Bài học T2 #50 (byte `0x00` làm `grep` coi log là binary): `agent/JOURNAL/t2-50-binary-console-bai-hoc.md`.

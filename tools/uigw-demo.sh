@@ -11,9 +11,14 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BIN="${1:-$ROOT/target/debug/vifast-uigw}"
 POLL=""
 FROM_LOG=""
+# `$1` có thể là **cờ** (khi gọi qua `./bin/vifast ui`) hoặc đường dẫn binary.
+case "${1:-}" in
+    -*) set -- "" "$@" ;;
+esac
+BIN="${1:-}"
+[ -n "$BIN" ] || BIN="$ROOT/target/debug/vifast-uigw"
 case "${2:-}" in
     --poll) POLL="--ps-every-ms 400 --ls-every-ms 1200" ;;
     --from-log)

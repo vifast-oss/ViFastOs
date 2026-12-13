@@ -99,6 +99,61 @@
         ul.append(li);
       }
     }
+    renderGuestWindow('Processes', 'proc-list');
+    renderGuestWindow('Files (guest)', 'guest-list');
+  }
+
+  // **G1/G2-hosted** — dựng panel riêng cho cửa sổ do guest đẩy lên (`Processes`, `Files (guest)`),
+  // thay vì bắt người dùng đọc bảng dump. Nút Mở/Xoá chỉ hiện khi nút **có** hành động đó.
+  function renderGuestWindow(windowLabel, ulId) {
+    const ul = $(ulId);
+    if (!ul) return;
+    ul.innerHTML = '';
+
+    let win = null;
+    for (const n of nodes.values()) {
+      if (n.role === 'Window' && n.label === windowLabel) {
+        win = n;
+        break;
+      }
+    }
+    if (!win) {
+      const li = document.createElement('li');
+      li.textContent = '(chưa có dữ liệu — chờ shell trả lời)';
+      ul.append(li);
+      return;
+    }
+    const list = win.children.map((id) => nodes.get(id)).find((n) => n && n.role === 'List');
+    if (!list) return;
+    for (const cid of list.children) {
+      const item = nodes.get(cid);
+      if (!item) continue;
+      const li = document.createElement('li');
+      const info = document.createElement('span');
+      const val = item.value.kind === 'Text' ? ` (${item.value.value})` : '';
+      info.textContent = `${item.label || '#' + item.id}${val}`;
+      li.append(info);
+      const acts = item.actions || [];
+      if (acts.includes('open') || acts.includes('delete')) {
+        const btns = document.createElement('div');
+        btns.className = 'row';
+        if (acts.includes('open')) {
+          const b = document.createElement('button');
+          b.textContent = 'Mở';
+          b.onclick = () => send({ kind: 'Invoke', node: item.id, name: 'open', arg: { kind: 'None' } }, item.version);
+          btns.append(b);
+        }
+        if (acts.includes('delete')) {
+          const b = document.createElement('button');
+          b.textContent = 'Xoá';
+          b.className = 'danger';
+          b.onclick = () => send({ kind: 'Invoke', node: item.id, name: 'delete', arg: { kind: 'None' } }, item.version);
+          btns.append(b);
+        }
+        li.append(btns);
+      }
+      ul.append(li);
+    }
   }
 
   function showConfirm(ev) {

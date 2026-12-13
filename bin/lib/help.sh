@@ -26,6 +26,7 @@ v2 — cổng dòng OS ViFastOs v2 (vòng 1)
                                soak 3 arch (D2-24/D2-149). Mỗi lần chạy sinh
                                `agent/reports/STATUS.md` + log tóm tắt máy sinh (QD Q12).
   ./bin/vifast licenses [--check|--generate|--selftest]
+  ./bin/vifast ui [demo | live [--fs] [--render F] | build]
   ./bin/vifast scope [--since <ref>] [--quiet]
                                Phân loại thay đổi → cổng tối thiểu; in `closure-diff` để
                                biết bằng chứng `nightly` cũ còn hiệu lực không (KT-741, §6.3).

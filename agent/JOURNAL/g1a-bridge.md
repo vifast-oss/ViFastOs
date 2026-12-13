@@ -251,6 +251,16 @@ SVG sinh ra có 3 cột `Terminal`/`Files (guest)`/`Processes`, 31 phần tử `
    lần liệt kê" và "rỗng". Sửa: thêm `parse_ls_count` (đọc `n=` của dòng tổng kết gần nhất) ⇒ `n=0`
    gọi `ingest_guest_files(&[])` để xoá; test `guest_files_window_is_cleared_when_listing_becomes_empty`.
 
+## 3l. Một lệnh cho người bàn giao + panel guest trên web (`KT-739t`)
+
+* `./bin/vifast ui` → `tools/uigw-demo.sh --poll` (không cần QEMU, thấy cây + `Processes` + `Files (guest)`).
+* `./bin/vifast ui live [--fs] [--two-tabs --g3 --g4 --g4b] [--render F]` → chạy QEMU thật.
+* `./bin/vifast ui build` → dựng ảnh rồi chạy live.
+* Web có **panel riêng** `Tiến trình trên guest` (`#proc-list`) và `Tệp trên guest` (`#guest-list`): dựng từ
+  cửa sổ `Processes`/`Files (guest)` do guest đẩy lên; nút **Mở/Xoá** chỉ hiện khi nút có hành động
+  `open`/`delete` ⇒ bấm là `cat`/`rm` thật trên shell (qua policy/lease). Kèm bảng dump toàn cây để
+  debug và bảng kiểm toán poll `GET /audit`.
+
 ## 4. Cách chạy trên QEMU (G1-b, khi có `DM-02`)
 
 ```bash

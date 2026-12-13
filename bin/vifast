@@ -184,6 +184,28 @@ case "$cmd" in
         ;;
     status) exec bash "$V2_ROOT/tools/status.sh" "$@" ;;
     check-repro) exec bash "$V2_ROOT/tools/repro-check.sh" "$@" ;;
+    # **`KT-739t`** — Headless UI Gateway bằng **một** lệnh (bàn giao): demo trên host hoặc QEMU thật.
+    ui)
+        shift || true
+        case "${1:-demo}" in
+            demo)
+                shift || true
+                exec bash "$V2_ROOT/tools/uigw-demo.sh" --poll "$@"
+                ;;
+            live)
+                shift || true
+                exec bash "$V2_ROOT/tools/uigw-live.sh" "$@"
+                ;;
+            build)
+                shift || true
+                exec bash "$V2_ROOT/tools/uigw-live.sh" --build "$@"
+                ;;
+            *)
+                echo "v2 ui: dùng \`ui\` (demo host) | \`ui live [--fs] [--two-tabs --g3 --g4 --g4b] [--render F]\` | \`ui build\`" >&2
+                exit 2
+                ;;
+        esac
+        ;;
     # **KT-741** — phân loại thay đổi → cổng tối thiểu + bằng chứng tái dùng nightly (§6.3).
     scope) do_scope "$@" ; exit $? ;;
     check-rules) check_k6_rules "$@" ;;

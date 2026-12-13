@@ -43,6 +43,7 @@
       padding: 6px 8px; background: #0a0e12; border: 1px solid var(--border); border-radius: 6px;
     }
     #confirm-box { margin: 10px 14px 0; padding: 10px 14px; border: 1px solid var(--warn); background: #261f0e; border-radius: 8px; display: none; }
+    p.hint { color: var(--muted); font-size: 12px; margin: 0 0 6px; }
     #log { max-height: 150px; overflow: auto; font: 12px/1.4 ui-monospace, monospace; color: var(--muted); }
   </style>
 </head>
@@ -87,6 +88,18 @@
       </form>
       <ul id="file-list" class="files"></ul>
       <pre id="preview" class="term" style="min-height:90px;max-height:140px"></pre>
+    </section>
+
+    <section>
+      <h2>Tiến trình trên guest</h2>
+      <p class="hint">Dữ liệu shell phát qua khung <code>Snapshot</code> (hex) — không phải mô phỏng.</p>
+      <ul id="proc-list" class="files"></ul>
+    </section>
+
+    <section>
+      <h2>Tệp trên guest</h2>
+      <p class="hint">Lấy từ <code>ls</code> thật; nút Mở/Xoá chạy <code>cat</code>/<code>rm</code> trên guest.</p>
+      <ul id="guest-list" class="files"></ul>
     </section>
 
     <section style="grid-column: 1 / -1">
