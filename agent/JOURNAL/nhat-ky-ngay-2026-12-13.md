@@ -54,3 +54,25 @@ Tổng test ba crate UI: **62 PASS, 0 FAIL**; `clippy -D warnings` sạch; `chec
 
 - `nightly --core` #9 PASS 3/3, **đo trên** `ab62e23f` (`inputs=6ac3b8ff28662839`; commit `35ce75f7` chỉ thêm log bằng chứng): L1-full 1397 s, Miri 1779 s, đột biến 3159 s (không soak).
 - T2 #52 PASS 103/103 `@35ce75f7` — `# gate-steps registered=103 ran=103 skipped=0 failed=0`, pha1=301926 ms pha2=795214 ms, `# step-time-total 1098483 ms`, `build-inputs=6ac3b8ff28662839 dirty=0`
+
+
+## 6. Đêm 13→14: hai lỗi thật trong gateway, `--all`, và T2 #64 đỏ-oan (`KT-739z`, `KT-743`)
+
+| Lượt | Commit | Kết quả | Ghi chú |
+|---|---|---|---|
+| #61 | `13c9a3d4` | **PASS 103/103**, `1053287 ms` | G4 scope remote/local sống |
+| #62 | `fb5424d1` | **PASS 103/103**, `1130013 ms` | sửa dedupe `(Actor,ClientId)` + prompt bootstrap/queue |
+| #63 | `a590baef` | **PASS 103/103**, `1057489 ms` | dọn cache khử trùng lặp khi client ngắt |
+| #64 | `3925c49e` | FAIL 102/103, `1130806 ms` | chỉ đỏ `product-smp`: `tlb timeouts=1` (smp2, smp4) |
+
+- Lỗi 1 (027b): cache khử trùng lặp khoá theo **`actor`** nuốt lệnh của client `local` thứ hai cùng
+  `action_id` (Ack mà không chạy). Nay khoá `(Actor, ClientId)` + test
+  `hai_client_local_cung_action_id_deu_chay`.
+- Lỗi 2: hub nối console sau khi guest đã in `shell>` ⇒ prompt-gate không bao giờ mở (console 0 byte).
+  Nay bootstrap poll sau im lặng + lệnh browser xếp hàng tới prompt.
+- `--all`: một lần boot QEMU chạy trọn bằng chứng (fs/rm, hai tab, resume delta, phá huỷ hai pha,
+  scope, overflow⇒Snapshot, hạn mức agent, render PNG) — transcript `g1-live-all.log`.
+- T2 #64: `product-smp` đỏ đúng mẫu `DM-09` cũ (`# tlb timeouts=1`, smp2 `acks=44/45`, smp4 `acks=134/135`,
+  smp8 sạch). Phân loại bằng **một** lần chạy lại duy nhất theo `D2-07`: `checks=56 fails=0` — ghi `T-INFRA`,
+  không nới ngưỡng, không retry-tới-xanh. Cây UI không đổi closure kernel (`scope`: `closure-diff files=0`),
+  nightly #10 vẫn tái dùng hợp lệ; cần một T2 #65 xanh sau giai đoạn tải thấp để đóng sổ.
