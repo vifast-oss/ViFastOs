@@ -485,6 +485,182 @@ fn cmd_jobs() {
     put(b"\n");
 }
 
+// ---------------------------------------------------------------------------------------------
+// **`KT-739f`** (`D2-371` G1) — shell phát **khung `Snapshot`** của `ps` trên **cùng** dòng console.
+//
+// Vì sao ở đây: console U-mode chỉ có **một** ring đọc và shell là người đọc duy nhất, nên shell
+// cũng là chỗ tự nhiên phát khung ra; như vậy G1 có dữ liệu **có cấu trúc** từ ảnh thật mà
+// **0 dòng kernel**, 0 tiến trình mới, 0 endpoint mới, 0 `spec/` đổi.
+//
+// Luật kênh: khung = `0x00 ++ COBS(payload) ++ 0x00`; text thường **không** chứa `0x00` nên hai
+// loại dữ liệu đi chung kênh mà không phá nhau (bridge ở host tách đúng luật đó).
+//
+// Khuôn payload chép **đúng** `lib/vifast-ui-proto/src/msg.rs` (uv = LEB128, iv = zigzag,
+// `opt_*` = một byte hiện diện rồi giá trị) nhưng viết tay để **không** kéo thêm crate/dep vào
+// ảnh. Lệch khuôn là host giải không được — bài kiểm bridge bắt ngay, không âm thầm.
+// ---------------------------------------------------------------------------------------------
+
+/// Trần payload một khung `Snapshot` của `ps` (8 tiến trình × ~48 B + header) `[TK]`.
+const PS_FRAME_RAW: usize = 448;
+/// Trần khung trên dây: COBS phình tối đa `len/254 + 2`, cộng byte mở/đóng `[TK]`.
+const PS_FRAME_WIRE: usize = PS_FRAME_RAW + PS_FRAME_RAW / 254 + 4;
+
+/// Ghi LEB128 (không dấu) vào `out`, `false` nếu tràn.
+fn uv_put(out: &mut [u8], pos: &mut usize, mut v: u64) -> bool {
+    loop {
+        let b = (v & 0x7F) as u8;
+        v >>= 7;
+        if *pos >= out.len() {
+            return false;
+        }
+        if v == 0 {
+            out[*pos] = b;
+            *pos += 1;
+            return true;
+        }
+        out[*pos] = b | 0x80;
+        *pos += 1;
+    }
+}
+
+fn raw_put(out: &mut [u8], pos: &mut usize, bytes: &[u8]) -> bool {
+    if *pos + bytes.len() > out.len() {
+        return false;
+    }
+    out[*pos..*pos + bytes.len()].copy_from_slice(bytes);
+    *pos += bytes.len();
+    true
+}
+
+/// Chuỗi có độ dài (khuôn `Writer::str`).
+fn str_put(out: &mut [u8], pos: &mut usize, s: &[u8]) -> bool {
+    uv_put(out, pos, s.len() as u64) && raw_put(out, pos, s)
+}
+
+/// Số **thập phân** (khác LEB128 — dùng trong nhãn `pid=…`).
+fn dec_put(out: &mut [u8], pos: &mut usize, mut v: u64) -> bool {
+    let mut buf = [0u8; 20];
+    let mut i = buf.len();
+    if v == 0 {
+        i -= 1;
+        buf[i] = b'0';
+    }
+    while v > 0 {
+        i -= 1;
+        buf[i] = b'0' + (v % 10) as u8;
+        v /= 10;
+    }
+    raw_put(out, pos, &buf[i..])
+}
+
+/// Phát `Event::Snapshot` (gốc `Root` + mỗi tiến trình một `ListItem`) ra console.
+fn emit_ps_snapshot(list: &[u64; 8], count: usize) {
+    let mut raw = [0u8; PS_FRAME_RAW];
+    let mut p = 0usize;
+    let mut ok = uv_put(&mut raw, &mut p, 1) // PROTOCOL_VERSION
+        && raw_put(&mut raw, &mut p, &[1]) // Event::Snapshot
+        && uv_put(&mut raw, &mut p, 0) // seq
+        && uv_put(&mut raw, &mut p, 1) // root = 1
+        && uv_put(&mut raw, &mut p, (count + 1) as u64) // số node
+        && uv_put(&mut raw, &mut p, 1) // node gốc: id
+        && raw_put(&mut raw, &mut p, &[0]) // parent None
+        && uv_put(&mut raw, &mut p, 0) // Role::Root
+        && raw_put(&mut raw, &mut p, &[1]) // label Some
+        && str_put(&mut raw, &mut p, b"ViFastOs Guest")
+        && raw_put(&mut raw, &mut p, &[0]) // Value::None
+        && uv_put(&mut raw, &mut p, 0) // actions
+        && uv_put(&mut raw, &mut p, 1) // state = ENABLED (Node::new)
+        && uv_put(&mut raw, &mut p, count as u64); // children
+    let mut i = 0usize;
+    while ok && i < count {
+        ok = uv_put(&mut raw, &mut p, (i + 2) as u64);
+        i += 1;
+    }
+    ok = ok && uv_put(&mut raw, &mut p, 1); // version
+    for (idx, entry) in list.iter().take(count).enumerate() {
+        let pid = entry >> 5;
+        let state = (entry >> 1) & 0x0F;
+        // Nhãn dựng trong đệm nhỏ rồi ghi **có độ dài** (`Writer::str`), không ghi trần.
+        let mut label = [0u8; 64];
+        let mut lp = 0usize;
+        let mut lok = raw_put(&mut label, &mut lp, b"pid=")
+            && dec_put(&mut label, &mut lp, pid)
+            && raw_put(&mut label, &mut lp, b" state=")
+            && raw_put(&mut label, &mut lp, state_name(state));
+        if entry & 1 != 0 {
+            lok = lok && raw_put(&mut label, &mut lp, b" suspended");
+        }
+        ok = ok
+            && lok
+            && uv_put(&mut raw, &mut p, (idx + 2) as u64)
+            && raw_put(&mut raw, &mut p, &[1]) // parent Some
+            && uv_put(&mut raw, &mut p, 1)
+            && uv_put(&mut raw, &mut p, 4) // Role::ListItem
+            && raw_put(&mut raw, &mut p, &[1]) // label Some
+            && str_put(&mut raw, &mut p, &label[..lp])
+            && raw_put(&mut raw, &mut p, &[2]) // Value::Int
+            && uv_put(&mut raw, &mut p, pid << 1) // zigzag số dương
+            && uv_put(&mut raw, &mut p, 0) // actions
+            && uv_put(&mut raw, &mut p, 1) // state = ENABLED (Node::new)
+            && uv_put(&mut raw, &mut p, 0) // children
+            && uv_put(&mut raw, &mut p, 1); // version
+    }
+    if !ok {
+        return;
+    }
+
+    // COBS + byte mở/đóng: `0x00 … 0x00`.
+    let mut wire = [0u8; PS_FRAME_WIRE];
+    let mut code_pos = 1usize;
+    let mut code: u8 = 1;
+    let mut w = 2usize;
+    let mut fit = true;
+    for &b in &raw[..p] {
+        if b == 0 {
+            if w >= wire.len() {
+                fit = false;
+                break;
+            }
+            wire[code_pos] = code;
+            code_pos = w;
+            wire[w] = 0;
+            w += 1;
+            code = 1;
+        } else {
+            if w >= wire.len() {
+                fit = false;
+                break;
+            }
+            wire[w] = b;
+            w += 1;
+            code += 1;
+            if code == 0xFF {
+                wire[code_pos] = code;
+                if w >= wire.len() {
+                    fit = false;
+                    break;
+                }
+                code_pos = w;
+                wire[w] = 0;
+                w += 1;
+                code = 1;
+            }
+        }
+    }
+    if !fit || w >= wire.len() {
+        return;
+    }
+    wire[code_pos] = code;
+    wire[w] = 0;
+    let len = w + 1;
+    put(&wire[..len]);
+    put(b"# shell: ps-frame n=");
+    put_u64(count as u64);
+    put(b" bytes=");
+    put_u64(len as u64);
+    put(b"\n");
+}
+
 fn cmd_ps() {
     send(ep::PS_U64, PS_REQ, [0, 0, 0, 0]);
     let (_, mr) = wait_reply(PS_REPLY);
@@ -517,6 +693,8 @@ fn cmd_ps() {
         }
         put(b"\n");
     }
+    // **`KT-739f`** — khung `Snapshot` cho bridge ở host (text ở trên vẫn nguyên cho harness).
+    emit_ps_snapshot(&list, count);
     send(ep::EVENTS_U64, EV_PS, [count as u64, 0, 0, 0]);
 }
 

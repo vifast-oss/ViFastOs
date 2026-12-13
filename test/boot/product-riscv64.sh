@@ -952,6 +952,17 @@ boot_and_feed() { # $1 = log, $2 = 1 nếu bật netdev, $3 = lệnh exec cuối
         # **KT-345b** — ba lệnh cuối bảng 28 chạy **trước** khi kịch bản sửa FS, để `df` so được
         # với dòng evidence `# fs: medium=… used= total=` lúc mở (cùng nguồn số, chưa bị ghi thêm).
         send_wait 'free' '^# shell: free [0-9]+/[0-9]+ KiB$' || rc=1
+        # **`KT-739f`** (`D2-371` G1) — shell phát **khung `Snapshot`** của `ps` ngay sau bảng text
+        # trên **cùng** dòng console (0 dòng kernel). Dòng bằng chứng dưới đây chứng minh guest có
+        # phát khung; khuôn byte do `cargo test -p vifast-ui-proto --test ps_frame` ghim theo encoder chuẩn.
+        # Người đọc lại khung từ log: `vifast-uigw bridge --serial file:<log> --frames 1`.
+        send_wait 'ps' '^# shell: ps n=[1-9][0-9]*$' || rc=1
+        if has "$log" '^# shell: ps-frame n=[1-9][0-9]* bytes=[0-9]+$'; then
+            good 'G1: shell phát khung Snapshot cho ps (ps-frame n=… bytes=…)'
+        else
+            bad 'G1: thiếu # shell: ps-frame n=… bytes=… (shell không phát khung Snapshot)'
+            rc=1
+        fi
         send_wait 'df' '^# shell: df [0-9]+/[0-9]+ block$' || rc=1
         send_wait 'loop 6' '^# shell: loop n=6 LOOP OK used=[0-9]+/[0-9]+$' || rc=1
         send_wait 'ls' '^# shell: ls n=[0-9]+ path=/' || rc=1
