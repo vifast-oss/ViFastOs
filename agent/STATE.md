@@ -5,7 +5,7 @@ Lịch sử trước đợt dọn lưu tại tag **`docs-archive-2026-12`**.
 
 ```
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-13 (G1 ĐẠT + G2/G3/G4 một phần, 0 dòng kernel) ===
-HEAD          : `3d985ceb` — `check` PASS 58/58 `@c27ef27d`; **T2 #56 PASS 103/103 `@3d985ceb`** — `# step-time-total 1049093 ms`, pha1=… pha2=…; sau đó chỉ STATE (docs) — `# gate-steps registered=103 ran=103 skipped=0 failed=0`, pha1=301991 ms pha2=752327 ms, `# step-time-total 1055599 ms`, `build-inputs=67f9f15f3cfb71d3 dirty=0` `@35ce75f7` — `# gate-steps registered=103 ran=103 skipped=0 failed=0`, pha1=301926 ms pha2=795214 ms, `# step-time-total 1098483 ms`, `build-inputs=6ac3b8ff28662839 dirty=0`
+HEAD          : `3d985ceb` — `check` PASS 58/58 `@c27ef27d`; **T2 #56 PASS 103/103 `@3d985ceb`** — `# step-time-total 1049093 ms`, pha1=303962 ms pha2=743548 ms; sau đó chỉ STATE (docs) — `# gate-steps registered=103 ran=103 skipped=0 failed=0`, pha1=301991 ms pha2=752327 ms, `# step-time-total 1055599 ms`, `build-inputs=67f9f15f3cfb71d3 dirty=0` `@35ce75f7` — `# gate-steps registered=103 ran=103 skipped=0 failed=0`, pha1=301926 ms pha2=795214 ms, `# step-time-total 1098483 ms`, `build-inputs=6ac3b8ff28662839 dirty=0`
 KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai chiều + `Files (guest)` từ `ls` thật);
                 **G3 một phần** (2 tab đồng bộ + nối lại `last_seq` ⇒ delta, rơi khỏi log ⇒ Snapshot);
                 **G4 một phần** (audit JSONL `/audit` + `--audit-log`); tất cả **0 dòng `kernel/`, 0 dòng `spec/`**.
