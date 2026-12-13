@@ -10,6 +10,7 @@
 # Dùng:
 #   bash tools/uigw-live.sh                     # dùng ảnh đã build trong kernel/target
 #   bash tools/uigw-live.sh --build             # build lại ảnh `--features product-shell` trước
+#   bash tools/uigw-live.sh --seconds 12 --two-tabs   # kiểm 2 tab + audit trên guest thật
 #   bash tools/uigw-live.sh --seconds 12 --keep-log /tmp/uigw-live.log
 #
 # Yêu cầu: `qemu-system-riscv64`, OpenSBI fw_dynamic, `target/debug/vifast-uigw` (hoặc `--bin`).
@@ -21,11 +22,13 @@ SBI="${OPENSBI:-/opt/homebrew/share/qemu/opensbi-riscv64-generic-fw_dynamic.bin}
 PORT="${PORT:-47811}"
 SECONDS_RUN=8
 BUILD=0
+TWO_TABS=0
 KEEP_LOG=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --build) BUILD=1; shift ;;
+        --two-tabs) TWO_TABS=1; shift ;;
         --seconds) SECONDS_RUN="${2:-8}"; shift 2 ;;
         --port) PORT="${2:-47811}"; shift 2 ;;
         --image) IMG="${2:?}"; shift 2 ;;
@@ -137,6 +140,34 @@ echo "--- bằng chứng máy đọc được ---"
 grep -ao 'pid=[0-9]* state=[A-Za-z]*' "$TMP/console.log" | head -5 || true
 grep -ao '# shell: ps-frame n=[0-9]* bytes=[0-9]*' "$TMP/console.log" | head -3 || true
 sed -n '1,6p' "$TMP/hub.out" | sed -n 's/^\(# hub: .*\)$/\1/p' || true
+
+echo "--- G3: hai tab trên guest thật ---"
+if [ "$TWO_TABS" = 1 ]; then
+    # Tab A (local, có quyền ghi) gõ một lệnh; tab B (remote, chỉ đọc) phải thấy **cùng** nội dung.
+    "$BIN" agent --addr "$ADDR" --role local --cmd 'echo live-a' >"$TMP/tabA-cmd.out" 2>&1 || true
+    sleep 2
+    "$BIN" agent --addr "$ADDR" --role local --tree >"$TMP/tabA.tree" 2>&1 || true
+    "$BIN" agent --addr "$ADDR" --role remote --id 2 --tree >"$TMP/tabB.tree" 2>&1 || true
+    a_has=0
+    b_has=0
+    [ -f "$TMP/tabA.tree" ] && { a_has=$(grep -c 'live-a' "$TMP/tabA.tree" || true); b_has=$(grep -c 'live-a' "$TMP/tabB.tree" || true); }
+    pids_a=$({ grep -c 'pid=[0-9]* state=' "$TMP/tabA.tree" || true; })
+    pids_b=$({ grep -c 'pid=[0-9]* state=' "$TMP/tabB.tree" || true; })
+    echo "# live: tabA live-a=$a_has pid=$pids_a | tabB live-a=$b_has pid=$pids_b"
+    # Kiểm toán qua HTTP (cùng dữ liệu agent thấy).
+    AUDIT="$(curl -s "http://$ADDR/audit" 2>/dev/null || true)"
+    echo "$AUDIT" | head -2
+    if [ "$a_has" -gt 0 ] && [ "$b_has" -gt 0 ]; then
+        echo "# live: hai tab cùng thấy lệnh vừa gõ trên guest thật"
+    else
+        echo "uigw-live: hai tab KHÔNG cùng thấy nội dung" >&2
+        exit 1
+    fi
+    case "$AUDIT" in
+        *'"outcome":"allowed"'*) echo "# live: audit allowed=1" ;;
+        *) echo "uigw-live: audit thiếu bản ghi allowed" >&2; exit 1 ;;
+    esac
+fi
 
 if grep -aq 'pid=[0-9]* state=' "$TMP/console.log"; then
     echo "# live: OK — shell thật trả về danh sách tiến trình, khung Snapshot đi qua bridge"

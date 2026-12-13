@@ -144,6 +144,16 @@ Kết quả một lần chạy (guest thật, pids đổi mỗi lần boot):
 Cây in ra có `Processes` (`pid=38/40/42 state=Ready`), `Terminal` giữ nguyên console. Đây là bằng chứng
 **sống** cho G1/G2-hosted; đường phát lại (`--from-log`) vẫn dùng khi không muốn bật QEMU.
 
+Thêm `--two-tabs` để đóng dấu **G3 trên guest thật**: tab A (`local`, có lease) gõ `echo live-a` ⇒ shell thật
+chạy, tab B (`remote`, chỉ đọc) thấy **cùng** nội dung, và `GET /audit` trả đúng bản ghi:
+
+```text
+# live: tabA live-a=1 pid=4 | tabB live-a=1 pid=4
+{"seq":359,"tick":21,"client":2,"actor":"local","action":3,"node":3,
+ "summary":"invoke(3, run, Text(\"echo live-a\"))","outcome":"allowed"}
+# live: audit allowed=1
+```
+
 ## 4. Cách chạy trên QEMU (G1-b, khi có `DM-02`)
 
 ```bash
