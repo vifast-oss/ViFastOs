@@ -164,3 +164,34 @@ fn cli_log_file_gets_console_text() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_replays_frame_from_log_file() {
+    // Đúng đường "chấm lại log QEMU": đọc **tệp** console đã ghi (text + khung) mà không cần QEMU.
+    let dir = std::env::temp_dir().join(format!("uigw-replay-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let log = dir.join("console.log");
+    let payload = vifast_ui_proto::encode_event(&ps_event(
+        &[entry(1, "Running"), entry(2, "Ready")],
+        "ViFastOs Guest",
+    ));
+    let mut bytes = b"# viFastOs riscv64: boot ok\nshell>\n# shell: ps n=2\n".to_vec();
+    bytes.extend_from_slice(b"  pid=1 state=Running\n  pid=2 state=Ready\n");
+    bytes.push(0);
+    bytes.extend(frame::encode(&payload));
+    bytes.extend_from_slice(b"\n# shell: ps-frame n=2 bytes=90\n");
+    std::fs::write(&log, &bytes).expect("ghi log");
+
+    let out = run_bridge(&format!("file:{}", log.display()), &["--frames", "1"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("frames_ok=1"),
+        "phải giải được đúng một khung từ log: {text:?}"
+    );
+    assert!(
+        text.contains("events=1"),
+        "khung phải áp được vào gateway: {text:?}"
+    );
+    assert_eq!(out.status.code(), Some(0), "stdout={text:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
