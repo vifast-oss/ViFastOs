@@ -261,6 +261,22 @@ SVG sinh ra có 3 cột `Terminal`/`Files (guest)`/`Processes`, 31 phần tử `
   `open`/`delete` ⇒ bấm là `cat`/`rm` thật trên shell (qua policy/lease). Kèm bảng dump toàn cây để
   debug và bảng kiểm toán poll `GET /audit`.
 
+## 3m. Renderer **raster** — PNG bằng đúng font 8×8 của GPU console (`KT-739u`)
+
+`vifast-uigw render --out ui.png` vẽ cùng cây ra **PNG 960×640** (RGB8). Điểm đáng nói: bảng glyph dùng
+lại `vifast_virtio::gpu::FONT_8X8` — **đúng** bộ chữ mà `gpu_console` trong guest blit, không chép lại
+(`glyph_pixel`: `bits[row] >> col & 1`), nên host và guest cùng một khuôn chữ.
+
+* Không thêm crate ảnh: PNG tự đóng gói (signature/IHDR/IDAT/IEND, CRC32 tự tính, zlib **stored block**
+  + Adler32) — test kiểm từng CRC, NLEN = ~LEN, giải nén ra đúng raw, Adler32 khớp.
+* Layout: mỗi `Window` một cột, `Terminal` xanh, `List`/`ListItem` vàng, `Label` xanh dương; ký tự
+  ngoài ASCII 32..126 bị bỏ (font chỉ có ASCII) nên chữ Việt có dấu hiện thiếu dấu — đã biết, không
+  phải lỗi dữ liệu.
+* Chạy sống từ QEMU: `bash tools/uigw-live.sh --fs --render /tmp/g5-ui.png` → `# render: nodes=13 …
+  fmt=png bytes=1844048`; ảnh 960×640 mở được bằng mọi trình xem.
+* Test: `png_has_valid_chunks_and_dimensions`, `png_zlib_stored_stream_is_decodable`,
+  `png_raster_has_pixels_where_text_is_drawn`, `cli_render_png_by_extension` — 8/8 test render.
+
 ## 4. Cách chạy trên QEMU (G1-b, khi có `DM-02`)
 
 ```bash

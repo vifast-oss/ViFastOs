@@ -111,6 +111,7 @@ version = "0.1.0"
 dependencies = [
  "vifast-gateway-core",
  "vifast-ui-proto",
+ "vifast-virtio",
 ]
 
 [[package]]

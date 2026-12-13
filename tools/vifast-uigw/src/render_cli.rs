@@ -7,10 +7,11 @@ use std::process::ExitCode;
 
 use vifast_uigw::client::GatewayClient;
 use vifast_uigw::render::render_svg;
+use vifast_uigw::render_png::render_png;
 
 fn usage() {
     eprintln!(
-        "dùng: vifast-uigw render --addr 127.0.0.1:8787 --out ui.svg [--role local] [--title NHÃN]"
+        "dùng: vifast-uigw render --addr 127.0.0.1:8787 --out ui.svg|ui.png [--role local] [--title NHÃN]"
     );
 }
 
@@ -65,16 +66,23 @@ pub fn run(args: &[String]) -> ExitCode {
         return ExitCode::from(1);
     }
     let nodes = cli.mirror.sorted_nodes();
-    let svg = render_svg(&nodes, &title);
-    if let Err(e) = std::fs::write(&out, svg.as_bytes()) {
+    // Đuôi tệp chọn encoder: `.png` ⇒ raster (font 8×8 của GPU console), còn lại ⇒ SVG.
+    let png = out.to_ascii_lowercase().ends_with(".png");
+    let bytes = if png {
+        render_png(&nodes, &title)
+    } else {
+        render_svg(&nodes, &title).into_bytes()
+    };
+    if let Err(e) = std::fs::write(&out, &bytes) {
         eprintln!("render: ghi `{out}` lỗi: {e}");
         return ExitCode::from(1);
     }
     println!(
-        "# render: nodes={} out={} bytes={}",
+        "# render: nodes={} out={} fmt={} bytes={}",
         nodes.len(),
         out,
-        svg.len()
+        if png { "png" } else { "svg" },
+        bytes.len()
     );
     ExitCode::SUCCESS
 }

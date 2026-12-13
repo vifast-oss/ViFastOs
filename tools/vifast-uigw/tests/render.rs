@@ -84,3 +84,155 @@ fn cli_render_writes_svg_from_live_hub() {
     thread::sleep(Duration::from_millis(50));
     let _ = std::fs::remove_file(&out);
 }
+
+// ------------------------------------------------------------------ G5 raster (PNG)
+
+fn crc32_check(data: &[u8]) -> u32 {
+    let mut table = [0u32; 256];
+    for (n, slot) in table.iter_mut().enumerate() {
+        let mut c = n as u32;
+        for _ in 0..8 {
+            c = if c & 1 != 0 {
+                0xEDB8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
+        }
+        *slot = c;
+    }
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc = table[((crc ^ b as u32) & 0xFF) as usize] ^ (crc >> 8);
+    }
+    crc ^ 0xFFFF_FFFF
+}
+
+fn parse_png(png: &[u8]) -> Vec<(String, Vec<u8>)> {
+    assert_eq!(
+        &png[..8],
+        &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A],
+        "chữ ký PNG"
+    );
+    let mut at = 8;
+    let mut chunks = Vec::new();
+    while at < png.len() {
+        let len = u32::from_be_bytes([png[at], png[at + 1], png[at + 2], png[at + 3]]) as usize;
+        let kind = String::from_utf8(png[at + 4..at + 8].to_vec()).expect("tên chunk");
+        let data = png[at + 8..at + 8 + len].to_vec();
+        let crc = u32::from_be_bytes([
+            png[at + 8 + len],
+            png[at + 8 + len + 1],
+            png[at + 8 + len + 2],
+            png[at + 8 + len + 3],
+        ]);
+        let mut payload = png[at + 4..at + 8].to_vec();
+        payload.extend_from_slice(&data);
+        assert_eq!(crc, crc32_check(&payload), "CRC của chunk {kind}");
+        chunks.push((kind, data));
+        at += 12 + len;
+    }
+    chunks
+}
+
+#[test]
+fn png_has_valid_chunks_and_dimensions() {
+    let tree = Gateway::new(DemoWorkspace::new(), "ViFastOs", 150, Policy::new(120));
+    let png = vifast_uigw::render_png::render_png(&tree.tree().snapshot(), "ViFastOs & <png>");
+    let chunks = parse_png(&png);
+    let kinds: Vec<&str> = chunks.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(kinds.first(), Some(&"IHDR"));
+    assert_eq!(kinds.last(), Some(&"IEND"));
+    assert!(kinds.contains(&"IDAT"));
+    let ihdr = &chunks[0].1;
+    assert_eq!(
+        u32::from_be_bytes([ihdr[0], ihdr[1], ihdr[2], ihdr[3]]),
+        960
+    );
+    assert_eq!(
+        u32::from_be_bytes([ihdr[4], ihdr[5], ihdr[6], ihdr[7]]),
+        640
+    );
+    assert_eq!(ihdr[8], 8, "8 bit/pixel");
+    assert_eq!(ihdr[9], 2, "truecolor RGB");
+}
+
+#[test]
+fn png_zlib_stored_stream_is_decodable() {
+    let raw = vec![7u8; 100_000]; // vượt 65535 ⇒ nhiều block stored
+    let z = vifast_uigw::render_png::zlib_for_test(&raw);
+    assert_eq!(&z[..2], &[0x78, 0x01]);
+    let mut at = 2;
+    let mut out = Vec::new();
+    loop {
+        let hdr = z[at];
+        let len = u16::from_le_bytes([z[at + 1], z[at + 2]]) as usize;
+        let nlen = u16::from_le_bytes([z[at + 3], z[at + 4]]);
+        assert_eq!(nlen, !(len as u16), "NLEN phải là bù của LEN");
+        out.extend_from_slice(&z[at + 5..at + 5 + len]);
+        at += 5 + len;
+        assert_eq!(hdr & 0b110, 0, "stored block (BTYPE=00)");
+        if hdr & 1 == 1 {
+            break;
+        }
+    }
+    assert_eq!(out, raw);
+    let adler = u32::from_be_bytes([z[at], z[at + 1], z[at + 2], z[at + 3]]);
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in &raw {
+        a = (a + byte as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    assert_eq!(adler, (b << 16) | a, "Adler32");
+}
+
+#[test]
+fn png_raster_has_pixels_where_text_is_drawn() {
+    let mut root = node(1, None, Role::Root, "ViFastOs");
+    root.children = vec![2];
+    let mut win = node(2, Some(1), Role::Window, "Terminal");
+    win.children = vec![3];
+    let mut term = node(3, Some(2), Role::Terminal, "Shell");
+    term.value = Value::Text(String::from("HELLO"));
+    let nodes = vec![root, win, term];
+    let rgb = vifast_uigw::render_png::render_rgb(&nodes, "t");
+    // Vùng header cửa sổ (y≈28..52) phải có pixel chữ trắng.
+    let mut white = 0usize;
+    for y in 20..60 {
+        for x in 16..300 {
+            let i = (y * 960 + x) * 3;
+            if rgb[i] == 255 && rgb[i + 1] == 255 && rgb[i + 2] == 255 {
+                white += 1;
+            }
+        }
+    }
+    assert!(white > 20, "phải có pixel chữ trong vùng tiêu đề: {white}");
+    // Vùng nền ngoài cửa sổ phải là màu nền.
+    let i = (630 * 960 + 950) * 3;
+    assert_eq!(&rgb[i..i + 3], &[17, 21, 28]);
+}
+
+#[test]
+fn cli_render_png_by_extension() {
+    let srv = vifast_uigw::server::HostedServer::start("127.0.0.1:0", 100).expect("server");
+    let addr = srv.addr().to_string();
+    let out = std::env::temp_dir().join(format!("uigw-render-{}.png", std::process::id()));
+    let res = Command::new(env!("CARGO_BIN_EXE_vifast-uigw"))
+        .args([
+            "render",
+            "--addr",
+            &addr,
+            "--out",
+            out.to_str().expect("utf-8"),
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .expect("chạy render");
+    assert!(res.status.success(), "render png phải thoát 0: {res:?}");
+    let bytes = std::fs::read(&out).expect("phải ghi PNG");
+    assert_eq!(
+        &bytes[..8],
+        &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]
+    );
+    let _ = std::fs::remove_file(&out);
+}
