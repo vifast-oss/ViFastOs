@@ -340,6 +340,18 @@ fn http_audit_route_serves_jsonl() {
     assert!(raw.starts_with("HTTP/1.1 200 OK"), "{raw}");
     assert!(raw.contains("application/x-ndjson"), "{raw}");
     assert!(raw.contains("\"outcome\":\"allowed\""), "{raw}");
+
+    // Trang chủ phải có hai bảng mới (cây ngữ nghĩa + kiểm toán) — thứ người dùng thấy.
+    let mut sock = std::net::TcpStream::connect(&addr).expect("mở TCP");
+    sock.write_all(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        .expect("gửi request");
+    let mut html = String::new();
+    sock.read_to_string(&mut html).expect("đọc HTML");
+    assert!(
+        html.contains("id=\"tree\""),
+        "trang thiếu bảng cây ngữ nghĩa"
+    );
+    assert!(html.contains("id=\"audit\""), "trang thiếu bảng kiểm toán");
 }
 
 // ------------------------------------------------------------------ G3: hai client + resume

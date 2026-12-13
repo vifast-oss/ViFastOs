@@ -61,6 +61,20 @@
       $('preview').textContent = `${previewNode.label || 'Preview'}\n${previewNode.value.value}`;
     }
 
+    const treeEl = $('tree');
+    if (treeEl) {
+      // Dump **mọi** nút: trình duyệt thấy cả cửa sổ do guest đẩy lên (`Processes`, `Files (guest)`),
+      // không phụ thuộc bảng điều khiển riêng nào.
+      const rows = [];
+      for (const n of nodes.values()) {
+        const val = JSON.stringify(n.value);
+        const label = n.label ? JSON.stringify(n.label) : '';
+        rows.push({ id: n.id, line: `#${n.id}\t${n.role}\t${label}\t${val}`.trim() });
+      }
+      rows.sort((a, b) => a.id - b.id);
+      treeEl.textContent = rows.map((r) => r.line).join('\n');
+    }
+
     const ul = $('file-list');
     ul.innerHTML = '';
     if (listNode) {
@@ -194,6 +208,21 @@
       send({ kind: 'Session', op: { kind: 'Heartbeat' } });
     }
   }, 5000);
+
+  // Kiểm toán: cùng dữ liệu `GET /audit` mà agent đọc — người vận hành nhìn thấy ngay trên web.
+  if ($('audit')) {
+    setInterval(async () => {
+      try {
+        const res = await fetch('/audit');
+        const text = await res.text();
+        const lines = text.trim().split('\n').filter(Boolean);
+        $('audit').textContent = lines.slice(-8).join('\n') || '(chưa có bản ghi)';
+        $('audit').scrollTop = $('audit').scrollHeight;
+      } catch (_) {
+        /* server tạm mất — để nhịp sau thử lại */
+      }
+    }, 2000);
+  }
 
   connect($('role').value, null);
 })();
