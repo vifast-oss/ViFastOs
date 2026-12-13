@@ -35,6 +35,8 @@
      và audit ghi `rejected`.
    - **G3 sống**: `--g3` ⇒ tab mất mạng nối lại bằng `last_seq` nhận **delta** (`nodes=5 snapshot=0
      text_ok=1`), không nhận Snapshot.
+   - **G3 Snapshot**: `--g3b` ⇒ tab vắng 300 sự kiện (log 256) ⇒ nối lại nhận **Snapshot**
+     (`snapshot_seen=1 overflow=300 text_ok=1`), không phải delta.
    - **G4 phá huỷ**: `--g4b` ⇒ agent xin vé (`ticket=1 reason=needs-confirmation`), `local` duyệt ⇒
      `README.txt` bị xoá, audit `confirmed=1`.
    - **Một lệnh**: `./bin/vifast ui` (demo host) · `./bin/vifast ui live [--fs --render F]` (QEMU thật) ·

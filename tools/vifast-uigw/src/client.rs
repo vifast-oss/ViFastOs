@@ -18,6 +18,9 @@ pub struct GatewayClient {
     pub client_id: ClientId,
     pub actor: Actor,
     pub mirror: ClientMirror,
+    /// Số lần **thấy `Snapshot`** trên dây (kể cả lần bị `call`/`attach` "nuốt" trước `Ack`) —
+    /// cần để phân biệt "nối lại bằng delta" và "rơi khỏi cửa sổ ⇒ gateway gửi Snapshot".
+    pub snapshots: u32,
     next_action_id: u64,
 }
 
@@ -31,6 +34,7 @@ impl GatewayClient {
             client_id: 0,
             actor: Actor::Remote(id),
             mirror: ClientMirror::new(),
+            snapshots: 0,
             next_action_id: 1,
         };
         let hello = cli.recv_event()?;
@@ -65,6 +69,9 @@ impl GatewayClient {
                     let ev = decode_event(&b).map_err(|e| {
                         io::Error::new(io::ErrorKind::InvalidData, format!("{e:?}"))
                     })?;
+                    if matches!(&ev, Event::Snapshot { .. }) {
+                        self.snapshots = self.snapshots.saturating_add(1);
+                    }
                     self.mirror.apply(&ev);
                     return Ok(ev);
                 }

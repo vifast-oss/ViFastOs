@@ -292,6 +292,20 @@ $ ./target/debug/vifast-uigw render --from-log /tmp/kt343-product.log --out /tmp
 Ảnh 2× (1920×1280) đọc được OpenSBI banner + bảng `pid=45/47/49`; `--scale` phóng nearest-neighbour,
 test kiểm IHDR 1920×1280. Test mới: `cli_render_from_log_without_qemu`, `cli_render_scale_doubles_png_dimensions`.
 
+## 3o. Nối lại **sau khi log trượt cửa sổ** ⇒ gateway gửi Snapshot (`KT-739w`)
+
+`MAX_EVENT_LOG = 256`: tab vắng đủ lâu (300 sự kiện) thì `last_seq` của nó rơi khỏi cửa sổ. Đúng luật,
+lần `Attach { last_seq }` kế tiếp **không** trả delta nữa mà trả **Snapshot** (rồi Lease). Client nay đếm
+`snapshot_seen` (kể cả Snapshot bị `attach()` đọc trước `Ack`) để phân biệt hai nhánh:
+
+| Nhánh | Điều kiện | Bằng chứng |
+|---|---|---|
+| delta | `last_seq` còn trong cửa sổ | live `--g3`: `nodes=5 snapshot=0 snapshot_seen=0 delta_after_ack=…` |
+| **Snapshot** | `last_seq` đã trượt | live `--g3b`: `last_seq=2 … snapshot_seen=1 overflow=300 text_ok=1` |
+
+Chạy sống: `bash tools/uigw-live.sh --g3b` (tab B vắng trong lúc A gõ 300 lệnh). Test in-process:
+`reattach_outside_event_window_gets_snapshot` (300 lệnh > 256 ⇒ đúng 1 Snapshot, text mới nhất có mặt).
+
 ## 4. Cách chạy trên QEMU (G1-b, khi có `DM-02`)
 
 ```bash

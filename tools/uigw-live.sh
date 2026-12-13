@@ -16,6 +16,7 @@
 #   bash tools/uigw-live.sh --g3                      # tab mất mạng rồi nối lại bằng `last_seq` ⇒ chỉ nhận delta
 #   bash tools/uigw-live.sh --g4b                     # phá huỷ cần Local duyệt: agent xin vé, local duyệt
 #   bash tools/uigw-live.sh --render /tmp/ui.svg      # G5: renderer native (SVG) từ **cây thật**
+#   bash tools/uigw-live.sh --g3b                     # tab vắng đủ lâu (log trượt cửa sổ) ⇒ nối lại nhận Snapshot
 #   bash tools/uigw-live.sh --seconds 12 --keep-log /tmp/uigw-live.log
 #
 # Yêu cầu: `qemu-system-riscv64`, OpenSBI fw_dynamic, `target/debug/vifast-uigw` (hoặc `--bin`).
@@ -31,6 +32,7 @@ TWO_TABS=0
 FS=0
 G4=0
 G3=0
+G3B=0
 G4B=0
 RENDER_OUT=""
 KEEP_LOG=""
@@ -42,6 +44,7 @@ while [ $# -gt 0 ]; do
         --fs) FS=1; shift ;;
         --g4) G4=1; shift ;;
         --g3) G3=1; shift ;;
+        --g3b) G3B=1; shift ;;
         --g4b) G4B=1; shift ;;
         --render) RENDER_OUT="${2:?}"; shift 2 ;;
         --seconds) SECONDS_RUN="${2:-8}"; shift 2 ;;
@@ -300,6 +303,18 @@ if [ "$G4B" = 1 ]; then
         echo "# live: audit ghi confirmed=1"
     else
         echo "uigw-live: audit thiếu bản ghi confirmed" >&2
+        exit 1
+    fi
+fi
+
+if [ "$G3B" = 1 ]; then
+    echo "--- G3b: tab vắng đủ lâu ⇒ last_seq rơi khỏi cửa sổ ⇒ Snapshot ---"
+    "$BIN" agent --addr "$ADDR" --role local --resume-test --overflow 300 \
+        --cmd 'echo resume-after-overflow' 2>&1 | tee "$TMP/g3b.out" | grep -E '^# resume:' || true
+    if grep -q 'snapshot_seen=[1-9]' "$TMP/g3b.out"; then
+        echo "# live: nối lại sau khi log trượt ⇒ nhận Snapshot, cây dựng lại đúng"
+    else
+        echo "uigw-live: overflow mà không thấy Snapshot — luật last_seq sai" >&2
         exit 1
     fi
 fi

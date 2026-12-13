@@ -95,6 +95,7 @@ fn main() -> ExitCode {
             let mut follow: Option<u64> = None;
             let mut spam: Option<u64> = None;
             let mut resume = false;
+            let mut overflow = 0u32;
             let mut delete_label: Option<String> = None;
             let mut confirm_ticket: Option<u64> = None;
             let mut i = 1;
@@ -131,6 +132,10 @@ fn main() -> ExitCode {
                     "--resume-test" => {
                         resume = true;
                         i += 1;
+                    }
+                    "--overflow" if i + 1 < args.len() => {
+                        overflow = args[i + 1].parse().unwrap_or(0);
+                        i += 2;
                     }
                     "--delete" if i + 1 < args.len() => {
                         delete_label = Some(args[i + 1].clone());
@@ -260,6 +265,20 @@ fn main() -> ExitCode {
                     eprintln!("resume: A gửi lệnh lỗi: {e}");
                     return ExitCode::from(1);
                 }
+                // `--overflow N`: sinh N sự kiện trong lúc B vắng mặt để `last_seq` của B **rơi khỏi**
+                // `MAX_EVENT_LOG` (256) ⇒ lần attach sau phải nhận **Snapshot**, không phải delta.
+                for n in 0..overflow {
+                    if let Err(e) = a.run_terminal_cmd(&format!("echo over-{n}")) {
+                        eprintln!("resume: A gửi lệnh overflow lỗi: {e}");
+                        return ExitCode::from(1);
+                    }
+                }
+                if overflow > 0 {
+                    if let Err(e) = a.run_terminal_cmd(&cmd) {
+                        eprintln!("resume: A gửi lệnh cuối lỗi: {e}");
+                        return ExitCode::from(1);
+                    }
+                }
                 thread::sleep(Duration::from_millis(1500));
                 let mut b2 = match GatewayClient::connect(&addr, "remote", 3) {
                     Ok(c) => c,
@@ -285,9 +304,16 @@ fn main() -> ExitCode {
                         let ok = if text_ok { 1 } else { 0 };
                         let nodes = b2.mirror.sorted_nodes().len();
                         println!(
-                            "# resume: last_seq={last_seq} delta_after_ack={delta} nodes={nodes} snapshot={snapshot} text_ok={ok}"
+                            "# resume: last_seq={last_seq} delta_after_ack={delta} nodes={nodes} snapshot={snapshot} snapshot_seen={} overflow={overflow} text_ok={ok}",
+                            b2.snapshots
                         );
                         if ok == 0 {
+                            return ExitCode::from(1);
+                        }
+                        if overflow > 0 && b2.snapshots == 0 {
+                            eprintln!(
+                                "resume: overflow mà không thấy Snapshot — luật last_seq sai"
+                            );
                             return ExitCode::from(1);
                         }
                         break;

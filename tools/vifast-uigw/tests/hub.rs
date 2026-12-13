@@ -670,3 +670,38 @@ fn guest_files_window_is_cleared_when_listing_becomes_empty() {
         list_node.children
     );
 }
+
+#[test]
+fn reattach_outside_event_window_gets_snapshot() {
+    let srv = HostedServer::start("127.0.0.1:0", 100).expect("server");
+    let addr = srv.addr().to_string();
+    let mut b1 = GatewayClient::connect(&addr, "remote", 2).expect("B1");
+    let last_seq = match b1.attach(None).expect("attach B1") {
+        vifast_ui_proto::Event::Ack { seq, .. } => seq,
+        other => panic!("chờ Ack, gặp {other:?}"),
+    };
+    drop(b1);
+
+    let mut a = GatewayClient::connect(&addr, "local", 0).expect("A");
+    a.attach(None).expect("attach A");
+    a.request_write().expect("lease A");
+    // 300 sự kiện > `MAX_EVENT_LOG` (256) ⇒ `last_seq` của B rơi khỏi cửa sổ.
+    for n in 0..300 {
+        a.run_terminal_cmd(&format!("echo over-{n}"))
+            .unwrap_or_else(|e| panic!("lệnh {n} lỗi: {e}"));
+    }
+
+    let mut b2 = GatewayClient::connect(&addr, "remote", 3).expect("B2");
+    b2.attach(Some(last_seq)).expect("attach B2");
+    assert_eq!(
+        b2.snapshots, 1,
+        "phải nhận đúng một Snapshot (log đã trượt khỏi cửa sổ)"
+    );
+    assert!(
+        b2.mirror
+            .sorted_nodes()
+            .iter()
+            .any(|n| matches!(&n.value, vifast_ui_proto::Value::Text(t) if t.contains("over-299"))),
+        "Snapshot phải dựng lại text mới nhất"
+    );
+}
