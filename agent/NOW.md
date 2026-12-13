@@ -4,6 +4,14 @@
 
 ## Trọng tâm hiện tại
 
+0. **Quy trình mượt hơn (`KT-740..KT-742`, `agent/JOURNAL/quy-trinh-phat-trien.md`)**:
+   - Đo được: T2 #47 wall **1715347 ms** nhưng làn `sau6` gánh **1192 s**/1888 s thời gian bước ⇒ cổng chậm vì
+     **mất cân làn**, không vì thiếu CPU. Sau khi chia làn theo **tài nguyên** (không chia đều): T2 #49 wall
+     **1134172 ms**, xanh, 0 flake.
+   - `product-smp` (nhạy tải) về làn `sau` độc quyền; `./bin/vifast scope` in `closure-diff` để biết có được
+     **tái dùng** bằng chứng `nightly` cũ (§6.3) thay vì chạy lại ~2 h; phiếu `DM-08`/`DM-09`/`DM-10` cho phần
+     còn lại (định danh 2 hash, gốc kernel `tlb timeouts`, chế độ `--only` để lặp).
+
 1. **Dọn tài liệu 4 tầng ngữ cảnh (`KT-733..KT-735`)**:
    - Đã tạo tag lưu trữ **`docs-archive-2026-12`** trên `5accaa45`, xoá 1.477 tệp lịch sử/log dư, giữ đủ tập ghim cổng (`verify-numbers`, `k6-evidence`, `nightly-evidence`, `scope-table`, `parity-baseline`, `build-identity`, `check_report`).
    - Thay bộ `docs/` v1 lỗi thời bằng [`docs/README.md`](../docs/README.md), [`docs/ROADMAP.md`](../docs/ROADMAP.md) và `docs/hien-trang/00..06`.
@@ -15,7 +23,9 @@
 
 ## Bước kế tiếp (pha G1 → G2)
 
-- **`KT-739` (G1)**: tạo `user/uigw` (`forbid(unsafe_code)`) tái dùng `vifast-gateway-core` + khung COBS qua kênh serial, và thêm `tools/vifast-uigw bridge` nối QEMU ↔ WebSocket để browser đọc danh sách tiến trình thật của ViFastOs.
+- **`KT-739` (G1-a, đang làm)**: `tools/vifast-uigw bridge` — tách text console khỏi khung COBS, nuôi `Gateway`
+  **ở host**, `--ps-cmd` dựng `Snapshot` từ bảng `ps` thật; 0 dòng `kernel/`, 0 dòng `spec/`. G1-b (kernel
+  `MAX_PROCS` + `user/uigw`) mở `DM-02` sau khi có test đỏ-trước.
 - **`KT-740` (G2)**: `user/termsrv` bọc shell thật qua `spawn` (`KT-731`) — mở Demand Ticket `DM-02` / `DM-04` trong [`agent/DEMAND.md`](DEMAND.md) ngay khi test đỏ đụng giới hạn `MAX_PROCS=6` hoặc `term.vidl`.
 
 ## 8 việc gần nhất đã chốt
