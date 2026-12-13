@@ -9,8 +9,11 @@
      **mất cân làn**, không vì thiếu CPU. Sau khi chia làn theo **tài nguyên** (không chia đều): T2 #49 wall
      **1134172 ms**, xanh, 0 flake.
    - `product-smp` (nhạy tải) về làn `sau` độc quyền; `./bin/vifast scope` in `closure-diff` để biết có được
-     **tái dùng** bằng chứng `nightly` cũ (§6.3) thay vì chạy lại ~2 h; phiếu `DM-08`/`DM-09`/`DM-10` cho phần
-     còn lại (định danh 2 hash, gốc kernel `tlb timeouts`, chế độ `--only` để lặp).
+     **tái dùng** bằng chứng `nightly` cũ (§6.3) thay vì chạy lại ~2 h; phiếu `DM-08`/`DM-09` cho phần
+     còn lại (định danh 2 hash, gốc kernel `tlb timeouts`).
+   - **Lặp một bước (`KT-744`/`DM-10`, đã cài)**: `./bin/vifast gate --fast --no-cache --only 41` chạy đúng
+     bước đã nêu, in `PARTIAL` (không bao giờ `PASS`, không phải bằng chứng) — sửa bước nào biết ngay bước đó,
+     không chờ trọn 103 bước. Chi tiết §7c trong `agent/JOURNAL/quy-trinh-phat-trien.md`.
 
 1. **G1 ĐẠT (`KT-739..KT-739i`) — tầng trên, 0 dòng kernel/spec**:
    - `tools/vifast-uigw bridge`/`hub`: tách text console vs khung COBS, nuôi `Gateway`, `--ps-cmd` dựng

@@ -119,3 +119,33 @@ dùng chung" xuất hiện dưới ba hình thức khác nhau:
 
 `KT-743` gộp: `sau2` = {56, 59, 79, 87, 88, 105, 108}; `sau5` = {90, 102, 103, 104, 106, 107};
 `sau6` = {44, 45, 60, 63, 91, 92, 101}. Lần sau chỉ cần **tra bảng tài nguyên** trước khi đặt bước mới.
+
+
+## 7c. Lặp một bước (`gate --fast --only`, `KT-744` / `DM-10`)
+
+Sửa một bước mà phải chờ trọn 103 bước (~18 phút) mới biết xanh/đỏ là phí thời gian thật. Từ nay:
+
+```bash
+./bin/vifast gate --fast --no-cache --only 41        # chỉ bước 41 (L0 test)
+./bin/vifast gate --fast --no-cache --only 94 41     # nhiều bước, cách nhau bởi khoảng trắng
+```
+
+Luật cứng (không nới ngưỡng, không giả danh cổng):
+
+* Đăng ký vẫn đủ mọi bước; bước ngoài danh sách ghi `.skip` ⇒ `registered=103`, `ran` = đúng số id đã nêu.
+* Nhãn kết quả là `PARTIAL` (xanh) hoặc `PARTIAL-FAIL` (đỏ), **không bao giờ** in `PASS`.
+* Id không tồn tại ⇒ đỏ ngay sau đăng ký, không chạy bước nào (`fail-closed`).
+* Kết quả `--only` **không** phải bằng chứng nghiệm thu (`D2-07`): chỉ dùng để lặp trong lúc sửa.
+  Bằng chứng vẫn là một lượt `gate --fast` đầy đủ trên cây sạch (`dirty=0`).
+* Pre-flight T2 (cây bẩn/đĩa trống) và khoá đo vẫn áp như cũ — `--only` không chạy trên cây bẩn.
+
+Đo khi cài (`KT-744`, xem `/tmp/only41.log`):
+
+```text
+# gate-steps registered=103 ran=1 skipped=102 failed=0
+--- L0 test: OK
+# step-time L0 test 36850 ms            (xấp xỉ; giá trị đổi theo lần chạy)
+v2 gate --fast --only 41: PARTIAL (...)
+```
+
+và ca âm: `--only 9999` ⇒ `--- LỖI: --only nêu id không có trong danh sách bước T2: 9999 …` rồi `PARTIAL-FAIL`, `RC=1`.

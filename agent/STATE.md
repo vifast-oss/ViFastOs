@@ -5,7 +5,7 @@ Lịch sử trước đợt dọn lưu tại tag **`docs-archive-2026-12`**.
 
 ```
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-13 (G1 ĐẠT + G2/G3/G4 một phần, 0 dòng kernel) ===
-HEAD          : `6b18a19c` — `check` PASS 58/58 `@8051f5f0`; **T2 #65 PASS 103/103 `@6b18a19c`** — pha1=304755 pha2=749139, `# step-time-total 1055211 ms`, `build-inputs=374eb26528705f07 dirty=0` (T2 #64 đỏ-oan `T-INFRA`/`DM-09`, đã phân loại bằng một lần chạy lại duy nhất).
+HEAD          : `9e2f9371` — `check` PASS 58/58 `@8051f5f0`; **T2 #65 PASS 103/103 `@6b18a19c`** — `# step-time-total 1055211 ms`; thêm `gate --fast --only` (`KT-744`/`DM-10`) ⇒ T2 #66 chốt.
 KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai chiều + `Files (guest)` từ `ls` thật);
                 **G3 một phần** (2 tab đồng bộ + nối lại `last_seq` ⇒ **delta** nếu còn cửa sổ, **Snapshot** nếu đã trượt
                 256 sự kiện — live `--g3`, `--g3b`);
@@ -25,7 +25,7 @@ G5            : ĐẠT mức host (2 encoder) — `render --out ui.svg|ui.png`: 
                 `vifast-virtio::gpu::FONT_8X8`; `--from-log` phát lại log không cần QEMU, `--scale 2` ⇒ 1920×1280.
 KIẾN TRÚC     : 5 tầng + Lõi Kép (`StaticStore` + `UntypedStore`), 0 driver trong kernel, 3 arch + UEFI, `spawn` 0-ABI (`KT-731`),
 K6            : 18 ĐẠT / 3 MỘT PHẦN (`G4`, `N1`, `N3`) / 0 KHÔNG / 1 N/A — bảng `agent/JOURNAL/K6-EVIDENCE-CURRENT.md`.
-TASK          : `KT-739…KT-739x` DONE (G1→G5 mức host); `KT-740..742` quy trình; `KT-732` BLOCKED; `DM-08/09/10/11` mở.
+TASK          : `KT-739…KT-739x` DONE (G1→G5 mức host); `KT-740..744` quy trình (`KT-744`: `gate --only` lặp một bước); `KT-732` BLOCKED; `DM-08/09/11` mở.
 ĐANG CHẠY    : 79 test UI PASS; sống trên QEMU thật: ps hex, `Files (guest)` open/rm, 2 tab, delta + Snapshot, rate limit,
                 phá huỷ hai pha, scope remote/local. Kế tiếp: rà K6-evidence trước bàn giao 09:50 thứ 2.
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===
