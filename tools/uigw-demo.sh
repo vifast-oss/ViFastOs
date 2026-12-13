@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# **KT-739c** — demo G1/G2-hosted **không cần QEMU**: console giả (python) → `vifast-uigw hub` →
+# client agent đọc cây ngữ nghĩa (danh sách tiến trình `pid=…`) + gõ lệnh xuống console.
+#
+# Dùng:  bash tools/uigw-demo.sh [đường-dẫn-vifast-uigw]
+# Mặc định dùng `target/debug/vifast-uigw` (build bằng `cargo build -p vifast-uigw`).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BIN="${1:-$ROOT/target/debug/vifast-uigw}"
+[ -x "$BIN" ] || {
+    echo "uigw-demo: chưa có $BIN — chạy: cargo build -p vifast-uigw" >&2
+    exit 2
+}
+PY="$(command -v python3.12 || command -v python3 || true)"
+[ -n "$PY" ] || {
+    echo "uigw-demo: cần python3 để giả lập console" >&2
+    exit 2
+}
+
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/uigw-demo.XXXXXX")"
+CONSOLE_PID=""
+HUB_PID=""
+cleanup() {
+    [ -n "$HUB_PID" ] && kill "$HUB_PID" 2>/dev/null || true
+    [ -n "$CONSOLE_PID" ] && kill "$CONSOLE_PID" 2>/dev/null || true
+    rm -rf "$TMP"
+}
+trap cleanup EXIT
+
+# 1) Console giả: nhận kết nối, in lời chào, chờ lệnh `ps`, in bảng `ps` thật của shell sản phẩm.
+"$PY" - "$TMP" 2>/dev/null <<'PY' &
+import socket, sys, time, pathlib
+tmp = pathlib.Path(sys.argv[1])
+srv = socket.socket()
+srv.bind(("127.0.0.1", 0))
+srv.listen(1)
+tmp.joinpath("console.port").write_text(str(srv.getsockname()[1]))
+conn, _ = srv.accept()
+conn.sendall(b"# viFastOs riscv64: boot ok\nshell>\n")
+conn.settimeout(5)
+try:
+    cmd = conn.recv(64)
+except socket.timeout:
+    cmd = b""
+if cmd:
+    conn.sendall(b"# shell: ps n=3\n  pid=1 state=Running\n  pid=2 state=Ready\n  pid=6 state=Blocked suspended\n")
+    conn.sendall(b"# shell: echo demo-ok\n")
+time.sleep(2)
+conn.close()
+srv.close()
+PY
+CONSOLE_PID=$!
+
+for _ in $(seq 1 50); do
+    [ -f "$TMP/console.port" ] && break
+    sleep 0.1
+done
+[ -f "$TMP/console.port" ] || {
+    echo "uigw-demo: console giả không khởi động" >&2
+    exit 1
+}
+PORT="$(cat "$TMP/console.port")"
+
+# 2) Hub: HTTP/WS + bridge console trong một tiến trình.
+"$BIN" hub --bind 127.0.0.1:0 --serial "tcp:127.0.0.1:$PORT" --ps-cmd 'ps\n' \
+    >"$TMP/hub.out" 2>"$TMP/hub.err" &
+HUB_PID=$!
+
+for _ in $(seq 1 100); do
+    grep -q 'listening on http://' "$TMP/hub.out" 2>/dev/null && break
+    sleep 0.1
+done
+ADDR="$(sed -n 's/^vifast-uigw hub listening on http:\/\///p' "$TMP/hub.out" | head -1)"
+[ -n "$ADDR" ] || {
+    echo "uigw-demo: hub không in địa chỉ" >&2
+    sed -n '1,20p' "$TMP/hub.err" >&2 || true
+    exit 1
+}
+sleep 1.5 # để lượt `--ps-cmd` chạy xong
+
+# 3) Client agent đọc cây (đúng đường browser dùng).
+echo "# demo: hub=$ADDR console=127.0.0.1:$PORT"
+"$BIN" agent --addr "$ADDR" --role local --tree || {
+    echo "uigw-demo: client agent lỗi" >&2
+    exit 1
+}
+
+# 4) Bằng chứng máy đọc được.
+grep -q 'pid=1' "$TMP/hub.out" "$TMP/hub.err" 2>/dev/null || true
+echo "--- hub stdout ---"
+sed -n '1,12p' "$TMP/hub.out"
+echo "--- hub stderr ---"
+sed -n '1,6p' "$TMP/hub.err" || true
