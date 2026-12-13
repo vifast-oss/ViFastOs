@@ -68,8 +68,9 @@
 
 - **G2-hosted (kế tiếp)**: cửa sổ **Files** từ `ls` của guest (parse dòng entry trên console, giữ nguyên
   `Terminal`/`Processes`); `termsrv`/`uigw` chạy trong ảnh chỉ mở khi cần stream/resize (`DM-02`/`DM-04`).
-- **`DM-08`** (định danh 2 hash) và **`DM-10`** (`gate --only` lặp) chờ duyệt/đo; **`DM-09`** (gốc kernel
-  `tlb timeouts`) vẫn mở. Đợt nightly cuối ngày vẫn phải chạy trên cây chốt (danh tính mới `6ac3b8ff`).
+- **`DM-08`** (định danh 2 hash) chờ duyệt; **`DM-10`** đã đóng bằng `KT-744` (`gate --only` lặp, nhãn
+  `PARTIAL`); **`DM-09`** (gốc kernel `tlb timeouts`) vẫn mở. Nightly hiện hành để tái dùng là #10
+  (`@5bfcf928`, `inputs=7251d0e509fc14cf`) — kiểm bằng `./bin/vifast scope` trước khi chạy lại.
 - **`KT-740` (G2)**: `user/termsrv` bọc shell thật qua `spawn` (`KT-731`) — mở Demand Ticket `DM-02` / `DM-04` trong [`agent/DEMAND.md`](DEMAND.md) ngay khi test đỏ đụng giới hạn `MAX_PROCS=6` hoặc `term.vidl`.
 
 ## 8 việc gần nhất đã chốt
