@@ -5,7 +5,7 @@ Lịch sử trước đợt dọn lưu tại tag **`docs-archive-2026-12`**.
 
 ```
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-13 (G1 ĐẠT + G2/G3/G4 một phần, 0 dòng kernel) ===
-HEAD          : `827082d9` — `check` PASS 58/58 `@827082d9`; **T2 #60 PASS 103/103 `@b4751a1f`** — pha1=302612 pha2=744907, `# step-time-total 1048844 ms`, `build-inputs=7251d0e509fc14cf dirty=0`.
+HEAD          : `13c9a3d4` — `check` PASS 58/58 `@827082d9`; **T2 #61 PASS 103/103 `@13c9a3d4`** — `# gate-steps registered=103 ran=103 skipped=0 failed=0`, pha1=302590 pha2=749406, `# step-time-total 1053287 ms`, `build-inputs=7251d0e509fc14cf dirty=0`.
 KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai chiều + `Files (guest)` từ `ls` thật);
                 **G3 một phần** (2 tab đồng bộ + nối lại `last_seq` ⇒ **delta** nếu còn cửa sổ, **Snapshot** nếu đã trượt
                 256 sự kiện — live `--g3`, `--g3b`);
@@ -14,7 +14,7 @@ KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai ch
                 **G5 một phần** (SVG + PNG raster bằng font `gpu_console`).
 ĐIỂM VÀO      : `./bin/vifast ui` (demo) · `./bin/vifast ui live --fs --render /tmp/ui.svg` (QEMU thật) · `agent/NOW.md` ·
                 `agent/JOURNAL/g1a-bridge.md` (§3a–§3p) · `agent/JOURNAL/t2-50-binary-console-bai-hoc.md` (bài học `0x00` làm `grep` coi log là binary)
-CỔNG GẦN NHẤT : **T2 #60 PASS 103/103 `@b4751a1f`** — `# step-time-total 1048844 ms`; **nightly #10 PASS 3/3 `@5bfcf928`** —
+CỔNG GẦN NHẤT : **T2 #61 PASS 103/103 `@13c9a3d4`** — `# step-time-total 1053287 ms` (gồm G4 scope remote/local); **nightly #10 PASS 3/3 `@5bfcf928`** —
                 `# build: algo=kt134-v6 inputs=7251d0e509fc14cf dirty=0` (L1 1346 s, Miri 1777 s, mutants 3153 s, không soak);
                 T2 #53 đỏ 1/103 vì 87/88 cùng bind cổng `45678` (sửa bằng luật làn theo tài nguyên, `KT-743`).
 G5            : ĐẠT mức host (2 encoder) — `render --out ui.svg|ui.png`: SVG (3 cột, clipPath) + **PNG 960×640** bằng đúng font
