@@ -2,6 +2,7 @@
 //! Test G1-a2 (`KT-739`): `Snapshot` dựng từ console guest đi vào **server thật** rồi client WS
 //! (đúng đường browser dùng) đọc được danh sách tiến trình. 0 QEMU, 0 kernel.
 
+use std::io::{Read, Write};
 use std::thread;
 use std::time::Duration;
 
@@ -798,4 +799,58 @@ fn nhieu_client_ket_noi_roi_ngat_khong_de_rac_cache() {
         !last.mirror.sorted_nodes().is_empty(),
         "server phải còn phục vụ sau 40 lần kết nối/ngắt"
     );
+}
+
+#[test]
+fn health_endpoint_reports_live_counters() {
+    let srv = HostedServer::start("127.0.0.1:0", 100).expect("server");
+    let addr = srv.addr().to_string();
+    let fetch = |path: &str| -> String {
+        let mut sock = std::net::TcpStream::connect(&addr).expect("mở TCP");
+        sock.write_all(
+            format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").as_bytes(),
+        )
+        .expect("gửi request");
+        let mut raw = String::new();
+        sock.read_to_string(&mut raw).expect("đọc đáp án");
+        raw
+    };
+    let field = |body: &str, key: &str| -> i64 {
+        body.split(&format!("\"{key}\":"))
+            .nth(1)
+            .and_then(|t| t.split(',').next())
+            .and_then(|t| t.trim().trim_matches('}').trim().parse().ok())
+            .unwrap_or(-1)
+    };
+
+    let before = srv.health_jsonl();
+    assert!(before.contains("\"seq\":"), "thiếu seq: {before}");
+    assert!(
+        before.contains("\"dedupe_keys\":"),
+        "thiếu dedupe_keys: {before}"
+    );
+    assert!(field(&before, "nodes") >= 0, "nodes trước: {before}");
+
+    let mut cli = GatewayClient::connect(&addr, "local", 0).expect("client");
+    cli.attach(None).expect("attach");
+    // `attach` là `SessionOp` (đường riêng, không qua dedupe) ⇒ một hành động thật mới tạo khoá.
+    cli.request_write().expect("xin lease");
+    cli.run_terminal_cmd("echo health-check").expect("gửi lệnh");
+    let after = srv.health_jsonl();
+    assert!(field(&after, "nodes") > 0, "nodes sau attach: {after}");
+    assert!(
+        field(&after, "dedupe_keys") >= 1,
+        "phải có khoá dedupe sau lệnh thật: {after}"
+    );
+    assert!(
+        field(&after, "clients") >= 1,
+        "phải thấy client đang gắn: {after}"
+    );
+    assert!(field(&after, "audit") >= 1, "audit phải được ghi: {after}");
+
+    let http = fetch("/health");
+    assert!(http.starts_with("HTTP/1.1 200 OK"), "{http}");
+    assert!(http.contains("application/json"), "{http}");
+    assert!(http.contains("\"seq\":"), "body /health thiếu seq: {http}");
+    drop(cli);
 }

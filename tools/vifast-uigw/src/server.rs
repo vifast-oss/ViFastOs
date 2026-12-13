@@ -361,6 +361,11 @@ impl HostedServer {
     }
 
     /// Cắm đích nhận lệnh terminal: browser gõ lệnh → host chuyển ra chardev của guest.
+    /// Dòng JSON chẩn đoán (cùng dữ liệu route `GET /health` phục vụ).
+    pub fn health_jsonl(&self) -> String {
+        self.hub.lock().map(|h| health_json(&h)).unwrap_or_default()
+    }
+
     /// Số khoá khử trùng lặp còn giữ (chẩn đoán rò rỉ khi client kết nối/ngắt liên tục).
     pub fn dedupe_len(&self) -> usize {
         self.hub.lock().map(|h| h.gw.dedupe_len()).unwrap_or(0)
@@ -427,6 +432,21 @@ fn parse_actor(path: &str, peer_ip: IpAddr) -> Actor {
         "agent" => Actor::Agent(id),
         _ => Actor::Remote(id),
     }
+}
+
+/// **Chẩn đoán sống** (`GET /health`): một dòng JSON với số liệu vận hành tối thiểu —
+/// `seq` hiện tại, số nút trong cây, số bản ghi audit, số khoá khử trùng lặp đang giữ.
+/// Trước đây phải vào trong tiến trình mới đo được rò rỉ cache; nay `curl` một lần là thấy.
+fn health_json(hub: &Hub) -> String {
+    let gw = &hub.gw;
+    format!(
+        "{{\"seq\":{},\"nodes\":{},\"audit\":{},\"dedupe_keys\":{},\"clients\":{}}}\n",
+        gw.seq(),
+        gw.tree().len(),
+        gw.policy().audit_log().len(),
+        gw.dedupe_len(),
+        hub.senders.len(),
+    )
 }
 
 /// Nhật ký kiểm toán JSONL từ trạng thái hub (dùng cho cả `HostedServer::audit_jsonl` và route
@@ -532,6 +552,16 @@ fn handle_conn(mut stream: TcpStream, peer: SocketAddr, hub: Arc<Mutex<Hub>>) {
                 "200 OK",
                 "application/javascript; charset=utf-8",
                 PROTO_JS,
+            );
+        }
+        "/health" => {
+            // Chẩn đoán sống một dòng JSON (seq/nodes/audit/dedupe_keys/clients) — không cần WS.
+            let body = hub.lock().map(|h| health_json(&h)).unwrap_or_default();
+            let _ = ws::write_http_response(
+                &mut stream,
+                "200 OK",
+                "application/json; charset=utf-8",
+                body.as_bytes(),
             );
         }
         "/audit" => {

@@ -347,6 +347,12 @@ Hub còn **dọn cache khử trùng lặp** khi client ngắt (`dedupe.retain`),
 `nhieu_client_ket_noi_roi_ngat_khong_de_rac_cache` mở/đóng 40 kết nối rồi khẳng định cache rỗng và
 server vẫn phục vụ client mới.
 
+## 3r. Chẩn đoán sống không cần WS: `GET /health` (`KT-747`)
+
+`curl http://<hub>/health` trả một dòng JSON với `seq`, `nodes`, `audit`, `dedupe_keys`, `clients`.
+Trước đây muốn đo rò rỉ cache khử trùng lặp phải vào trong tiến trình; nay hub tự phơi số liệu.
+Test: `health_endpoint_reports_live_counters` (attach + lease + một lệnh thật ⇒ có khoá dedupe và audit).
+
 ## 4. Cách chạy trên QEMU (G1-b, khi có `DM-02`)
 
 ```bash

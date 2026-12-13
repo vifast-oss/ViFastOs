@@ -24,7 +24,8 @@
      `tools/uigw-demo.sh --from-log <log>` dựng cây có `Processes` `pid=45/47/49 state=Ready`.
    - **G2-hosted**: cửa sổ `Files (guest)` từ `ls` thật (`hub --ls-every-ms`, entry đứng trước dòng tổng kết);
      log QEMU thật cho `f hello.elf`, `f u1a.elf`.
-   - **G4-hosted**: `GET /audit` (JSONL) + `hub --audit-log` ghi nối ra tệp; demo in bản ghi thật
+   - **G4-hosted**: `GET /audit` (JSONL) + `hub --audit-log` ghi nối ra tệp; `GET /health` chẩn đoán sống
+     (một dòng JSON: `seq`/`nodes`/`audit`/`dedupe_keys`/`clients`, không cần WS); demo in bản ghi thật
      `{"actor":"agent:1",…,"outcome":"allowed"}`.
    - **G3-hosted**: 2 tab thấy cùng cập nhật; nối lại `last_seq` ⇒ delta liền mạch, rơi khỏi `MAX_EVENT_LOG`
      ⇒ tự Snapshot (`KT-739l`).
