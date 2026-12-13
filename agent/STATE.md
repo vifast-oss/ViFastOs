@@ -5,7 +5,7 @@ Lịch sử trước đợt dọn lưu tại tag **`docs-archive-2026-12`**.
 
 ```
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-13 (G1 ĐẠT + G2/G3/G4 một phần, 0 dòng kernel) ===
-HEAD          : `8305bc07` — `check` PASS 58/58 `@8305bc07`; sau T2 #52 chỉ tools/docs (G1/G2 sống `tools/uigw-live.sh`, `--two-tabs`, `--fs`); T2 #52 PASS 103/103 `@35ce75f7` — `# gate-steps registered=103 ran=103 skipped=0 failed=0`, pha1=301926 ms pha2=795214 ms, `# step-time-total 1098483 ms`, `build-inputs=6ac3b8ff28662839 dirty=0`
+HEAD          : `7dbcc82f` — `check` PASS 58/58 `@7dbcc82f`; T2 #52 PASS 103/103 `@35ce75f7`; từ đó là tầng trên (G1/G2 sống + file manager hai chiều) ⇒ **T2 gộp kế tiếp** theo D2-371 `@35ce75f7` — `# gate-steps registered=103 ran=103 skipped=0 failed=0`, pha1=301926 ms pha2=795214 ms, `# step-time-total 1098483 ms`, `build-inputs=6ac3b8ff28662839 dirty=0`
 KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai chiều + `Files (guest)` từ `ls` thật);
                 **G3 một phần** (2 tab đồng bộ + nối lại `last_seq` ⇒ delta, rơi khỏi log ⇒ Snapshot);
                 **G4 một phần** (audit JSONL `/audit` + `--audit-log`); tất cả **0 dòng `kernel/`, 0 dòng `spec/`**.
@@ -20,6 +20,6 @@ KIẾN TRÚC     : 5 tầng + Lõi Kép (`StaticStore` + `UntypedStore`), 0 driv
                 phát khung `Snapshot` **hex text** trên console (encoder viết tay, test byte-for-byte với encoder chuẩn).
 K6            : 18 ĐẠT / 3 MỘT PHẦN (`G4`, `N1`, `N3`) / 0 KHÔNG / 1 N/A — bảng `agent/JOURNAL/K6-EVIDENCE-CURRENT.md`.
 TASK          : `KT-739..KT-739m` DONE (G1→G4 mức host); `KT-740..742` quy trình; `KT-732` BLOCKED; `DM-08/09/10/11` mở.
-ĐANG CHẠY    : G1/G2 **chạy sống** đã chứng minh (ps + ls + 2 tab + audit trên QEMU thật) (`tools/uigw-live.sh`: QEMU thật → hub → cây có pid thật); kế tiếp trục G3 (2 tab trên QEMU thật) và `user/termsrv` chỉ khi cần stream/resize.
+ĐANG CHẠY    : G1/G2 **chạy sống** (ps + ls + 2 tab + audit + `rm` trên QEMU thật); kế tiếp: T2 gộp cho đợt tầng trên, rồi G4 live (agent ngoài scope bị chặn) (`tools/uigw-live.sh`: QEMU thật → hub → cây có pid thật); kế tiếp trục G3 (2 tab trên QEMU thật) và `user/termsrv` chỉ khi cần stream/resize.
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===
 ```

@@ -451,7 +451,10 @@ fn guest_file_delete_routes_to_shell_command() {
     struct Collector(std::sync::mpsc::Sender<String>);
     impl CommandSink for Collector {
         fn send_command(&mut self, cmd: &str) {
-            let _ = self.0.send(String::from(cmd));
+            // Kênh chỉ đóng khi test kết thúc; lỗi gửi ở đây không phải điều cần khẳng định.
+            if self.0.send(String::from(cmd)).is_err() {
+                eprintln!("collector: kênh đã đóng");
+            }
         }
     }
 
