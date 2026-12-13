@@ -88,3 +88,34 @@ với 8 phút tiết kiệm được.
 - Không nới ngưỡng/`MAX_*`/ngân sách để T2 xanh; không thêm `#[ignore]`; không chạy lại để lấy xanh.
 - Không đổi thứ tự/ý nghĩa bước để "cho nhẹ": `product-smp` được **cách ly**, không bị **bỏ**.
 - Không sửa `AGENTS.md` §6.3 hay định danh ảnh khi chưa có duyệt (`KT-740`/`KT-741` không chạm hai thứ đó).
+
+## 7. Hai bài học vận hành cổng (đã trả giá bằng một lượt T2 mỗi cái)
+
+### 7a. `nightly` tự ghi vào cây ⇒ `T2` từ chối vì "cây bẩn"
+
+`nightly --core` kết thúc bằng việc ghi `agent/reports/STATUS.md` + `agent/JOURNAL/nightly/<run>/`, nên
+chạy `gate --fast` **ngay sau** luôn bị `T2 pre-flight: TỪ CHỐI — cây làm việc **bẩn**`. Trình tự đúng:
+
+1. `nightly --core` xong → copy log vào `agent/JOURNAL/nightly/<run>/` (checker `check-nightly-evidence.py`
+   phải xanh) → **commit** bằng chứng;
+2. rồi mới `gate --fast`. Quên bước 1 là mất trắng một lượt T2 (~18 phút) mà không đo được gì.
+
+Đã xảy ra đúng một lần (sau nightly #9); lượt `35ce75f7` chạy lại mới xanh.
+
+### 7b. Luật làn thứ ba: **cổng TCP trên host** (`KT-743`)
+
+T2 #53 đỏ **1/103** (`# step-time-total 1076878 ms`): `product-riscv64` (88) thiếu dòng
+`^# net: tcp connect 10\.0\.2\.2:45678 …` vì nó và `hardening-max` (87) **cùng bind `127.0.0.1:45678`**
+nhưng bị xếp `sau6`/`sau5` ⇒ chạy song song, một bên `bind` hỏng. Ba lần liên tiếp lỗi "tài nguyên
+dùng chung" xuất hiện dưới ba hình thức khác nhau:
+
+| Tài nguyên dùng chung | Bước | Luật |
+|---|---|---|
+| `kernel/target` + triple riscv64 | 44, 45, 60, 63, 88, 91, 92, 101 | cùng làn `sau6` |
+| triple aarch64 | 56, 87 | cùng làn |
+| triple x86_64 | 59, 79, 87 | cùng làn |
+| cổng host `45678` | 87, 88 | cùng làn |
+| độc quyền (đo tải) | 49, 50, 100, 94 | làn `sau` |
+
+`KT-743` gộp: `sau2` = {56, 59, 79, 87, 88, 105, 108}; `sau5` = {90, 102, 103, 104, 106, 107};
+`sau6` = {44, 45, 60, 63, 91, 92, 101}. Lần sau chỉ cần **tra bảng tài nguyên** trước khi đặt bước mới.
