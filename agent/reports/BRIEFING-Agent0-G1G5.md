@@ -12,7 +12,7 @@ Cập nhật: sáng Chủ nhật. Mọi con số dưới đây dán nguyên văn
 | Policy | `./bin/vifast ui live --g4 --g4b --g4c` | rate limit, phá huỷ hai pha (vé→duyệt), scope remote/local |
 | Renderer | `... --render /tmp/ui.svg` hoặc `... --render /tmp/ui.png` | SVG nhiều cột / PNG bằng font của `gpu_console` |
 | Xem lại log | `vifast-uigw render --from-log <log> --out ui.png --scale <hệ số>` | ảnh phóng to từ log, không cần QEMU |
-| **Toàn bộ bằng chứng** | `./bin/vifast ui live --all --seconds 10` | fs, hai tab, resume delta, phá huỷ, scope, overflow, hạn mức, render trong **một** lần boot |
+| **Toàn bộ bằng chứng** | `./bin/vifast ui live --all --seconds <n>` | fs, hai tab, resume delta, phá huỷ, scope, overflow, hạn mức, render trong **một** lần boot |
 
 Crate: `lib/vifast-ui-proto` (kiểu + codec + COBS), `lib/vifast-gateway-core` (state store, event log, lease,
 dedupe, policy/confirm/audit, `AppBackend`), `tools/vifast-uigw` (HTTP/WS thuần std, bridge/hub/agent/render CLI,
