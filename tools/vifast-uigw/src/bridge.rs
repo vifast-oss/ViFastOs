@@ -255,6 +255,54 @@ pub fn hex_to_bytes(hex: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Một mục trong bảng `ls` của shell sản phẩm: `kind` là `f`/`d`/`l`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FsEntry {
+    pub kind: char,
+    pub name: String,
+}
+
+/// Đọc các dòng entry **trước** dòng tổng kết `# shell: ls n=<n> path=<p>` và trả mục của lần
+/// liệt kê **hoàn chỉnh gần nhất** (dòng entry đứng trước dòng tổng kết — xem log QEMU thật).
+pub fn parse_ls_text(text: &str) -> Vec<FsEntry> {
+    let mut pending: Vec<FsEntry> = Vec::new();
+    let mut done: Vec<FsEntry> = Vec::new();
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("# shell: ls n=") {
+            if !pending.is_empty() && rest.contains("path=") {
+                done = core::mem::take(&mut pending);
+            }
+            continue;
+        }
+        // Dòng entry: đúng hai dấu cách, một ký tự loại, một dấu cách, rồi tên.
+        let bytes = line.as_bytes();
+        if bytes.len() > 4 && line.starts_with("  ") {
+            let kind = bytes[2] as char;
+            if matches!(kind, 'f' | 'd' | 'l') && bytes[3] == b' ' {
+                pending.push(FsEntry {
+                    kind,
+                    name: line[4..].trim_end().to_string(),
+                });
+                continue;
+            }
+        }
+        // Dòng khác (prompt, log) cắt mạch tích luỹ nhưng không xoá kết quả đã có.
+        if !line.starts_with("  ") && !line.is_empty() {
+            pending.clear();
+        }
+    }
+    done
+}
+
+/// Dòng bằng chứng cho bảng `ls` (không phải khung — dùng cho log).
+pub fn fs_entries_line(entries: &[FsEntry]) -> String {
+    let names: Vec<String> = entries
+        .iter()
+        .map(|e| format!("{}:{}", e.kind, e.name))
+        .collect();
+    format!("# guest-fs: n={} [{}]", entries.len(), names.join(" "))
+}
+
 /// Một dòng bảng `ps` của shell sản phẩm: `  pid=1 state=Running` (+ ` suspended`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PsEntry {

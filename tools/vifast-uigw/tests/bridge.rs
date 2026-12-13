@@ -252,3 +252,26 @@ fn hex_scanner_survives_split_reads() {
     payload.clear();
     let _ = payload;
 }
+
+#[test]
+fn ls_entries_are_read_from_real_log_shape() {
+    // Khuôn thật (log QEMU): entry đứng **trước** dòng tổng kết.
+    let text = "shell>\n  f hello.elf\n  f u1a.elf\n# shell: ls n=2 path=/\nshell>\n";
+    let entries = vifast_uigw::bridge::parse_ls_text(text);
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert_eq!(entries[0].kind, 'f');
+    assert_eq!(entries[0].name, "hello.elf");
+    assert_eq!(entries[1].name, "u1a.elf");
+}
+
+#[test]
+fn ls_entries_ignore_unfinished_listing() {
+    // Chưa có dòng tổng kết ⇒ chưa phải một lần liệt kê hoàn chỉnh (không dựng nửa chừng).
+    let text = "  f a.txt\n  d sub\n";
+    assert!(vifast_uigw::bridge::parse_ls_text(text).is_empty());
+    // Hai lần liệt kê liên tiếp ⇒ lấy lần **cuối** (đang hiển thị gần nhất).
+    let text = "  f a.txt\n# shell: ls n=1 path=/\n  d sub\n# shell: ls n=1 path=/d\n";
+    let entries = vifast_uigw::bridge::parse_ls_text(text);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].name, "sub");
+}

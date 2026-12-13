@@ -269,3 +269,28 @@ fn guest_snapshot_replaces_items_without_duplicating() {
         "item cũ phải bị xoá: {labels:?}"
     );
 }
+
+#[test]
+fn guest_files_build_window_and_keep_terminal() {
+    let srv = HostedServer::start("127.0.0.1:0", 100).expect("server");
+    assert_eq!(srv.append_console("boot ok\n"), 1);
+    let entries =
+        vifast_uigw::bridge::parse_ls_text("  f hello.elf\n  d sub\n# shell: ls n=2 path=/\n");
+    assert_eq!(srv.ingest_guest_files(&entries), 2);
+    let addr = srv.addr().to_string();
+    let mut cli = GatewayClient::connect(&addr, "local", 0).expect("kết nối WS");
+    cli.attach(None).expect("attach");
+    let nodes = cli.mirror.sorted_nodes();
+    assert!(
+        nodes.iter().any(|n| n.role == Role::Terminal),
+        "Terminal phải còn"
+    );
+    let win = nodes
+        .iter()
+        .find(|n| n.role == Role::Window && n.label.as_deref() == Some("Files (guest)"))
+        .expect("phải có cửa sổ Files (guest)");
+    assert!(!win.children.is_empty());
+    let labels: Vec<&str> = nodes.iter().filter_map(|n| n.label.as_deref()).collect();
+    assert!(labels.contains(&"f hello.elf"), "{labels:?}");
+    assert!(labels.contains(&"d sub"), "{labels:?}");
+}

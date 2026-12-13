@@ -11,6 +11,8 @@ use std::thread;
 use std::time::Duration;
 
 use vifast_gateway_core::{ActorScope, CommandSink, Delivery, DemoWorkspace, Gateway, Policy};
+
+use crate::bridge::FsEntry;
 use vifast_ui_proto::{decode_envelope, encode_event, Actor, ClientId, Event, Role, Value};
 
 use crate::ws::{self, WsFrame};
@@ -20,6 +22,12 @@ const MAX_CONSOLE_BYTES: usize = 32 * 1024;
 
 /// Nhãn cửa sổ chứa danh sách lấy từ guest (G1).
 const PROCESSES_LABEL: &str = "Processes";
+/// Nhãn `List` con của cửa sổ `Processes` `[TK]`.
+const PROCESSES_LIST_LABEL: &str = "Tiến trình";
+/// Nhãn cửa sổ tệp lấy từ `ls` của guest (G2-hosted).
+const GUEST_FILES_LABEL: &str = "Files (guest)";
+/// Nhãn `List` con của cửa sổ `Files (guest)` `[TK]`.
+const GUEST_FILES_LIST_LABEL: &str = "/";
 /// Trần số item nhận từ một `Snapshot` của guest `[TK]`.
 const MAX_GUEST_ITEMS: usize = 32;
 
@@ -168,16 +176,36 @@ impl HostedServer {
             .take(MAX_GUEST_ITEMS)
             .map(|n| (n.label.clone(), n.value.clone()))
             .collect();
+        self.ingest_guest_items(PROCESSES_LABEL, PROCESSES_LIST_LABEL, items)
+    }
+
+    /// **G2-hosted** — bảng `ls` của guest → cửa sổ `Files (guest)`; cùng đường với `Processes`
+    /// (giữ `Terminal`, xoá mục cũ, chặn trần).
+    pub fn ingest_guest_files(&self, entries: &[FsEntry]) -> usize {
+        let items: Vec<(Option<String>, Value)> = entries
+            .iter()
+            .take(MAX_GUEST_ITEMS)
+            .map(|e| (Some(format!("{} {}", e.kind, e.name)), Value::None))
+            .collect();
+        self.ingest_guest_items(GUEST_FILES_LABEL, GUEST_FILES_LIST_LABEL, items)
+    }
+
+    /// Hạ tầng chung: tìm/tạo cửa sổ + `List` con theo nhãn, xoá mục cũ, thêm mục mới.
+    fn ingest_guest_items(
+        &self,
+        window_label: &str,
+        list_label: &str,
+        items: Vec<(Option<String>, Value)>,
+    ) -> usize {
         let Ok(mut h) = self.hub.lock() else {
             return 0;
         };
         let mut applied = 0usize;
         let deliveries = h.gw.with_tree(|tree| {
-            // Cửa sổ `Processes` + `List` con, tạo một lần.
             let existing: Vec<_> = tree
                 .snapshot()
                 .into_iter()
-                .filter(|n| n.role == Role::Window && n.label.as_deref() == Some(PROCESSES_LABEL))
+                .filter(|n| n.role == Role::Window && n.label.as_deref() == Some(window_label))
                 .collect();
             let list = match existing.first() {
                 Some(win) => win
@@ -193,20 +221,19 @@ impl HostedServer {
                     let win = match tree.add_node(
                         tree.root(),
                         Role::Window,
-                        Some(PROCESSES_LABEL),
+                        Some(window_label),
                         Value::None,
                         &[],
                     ) {
                         Some(id) => id,
                         None => return,
                     };
-                    match tree.add_node(win, Role::List, Some("Tiến trình"), Value::None, &[]) {
+                    match tree.add_node(win, Role::List, Some(list_label), Value::None, &[]) {
                         Some(id) => id,
                         None => return,
                     }
                 }
             };
-            // Xoá item cũ rồi thêm item mới từ ảnh chụp guest.
             for child in tree
                 .get(list)
                 .map(|n| n.children.clone())

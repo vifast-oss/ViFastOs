@@ -15,7 +15,7 @@ BIN="${1:-$ROOT/target/debug/vifast-uigw}"
 POLL=""
 FROM_LOG=""
 case "${2:-}" in
-    --poll) POLL="--ps-every-ms 400" ;;
+    --poll) POLL="--ps-every-ms 400 --ls-every-ms 1200" ;;
     --from-log)
         FROM_LOG="${3:?--from-log cần đường dẫn tệp}"
         [ -f "$FROM_LOG" ] || {
@@ -59,12 +59,17 @@ tmp.joinpath("console.port").write_text(str(srv.getsockname()[1]))
 conn, _ = srv.accept()
 conn.sendall(b"# viFastOs riscv64: boot ok\nshell>\n")
 conn.settimeout(5)
-try:
-    cmd = conn.recv(64)
-except socket.timeout:
-    cmd = b""
-if cmd:
-    conn.sendall(b"# shell: ps n=3\n  pid=1 state=Running\n  pid=2 state=Ready\n  pid=6 state=Blocked suspended\n")
+for _ in range(6):
+    try:
+        cmd = conn.recv(64)
+    except socket.timeout:
+        break
+    if not cmd:
+        break
+    if b"ps" in cmd:
+        conn.sendall(b"# shell: ps n=3\n  pid=1 state=Running\n  pid=2 state=Ready\n  pid=6 state=Blocked suspended\n")
+    if b"ls" in cmd:
+        conn.sendall(b"  f hello.elf\n  d sub\n# shell: ls n=2 path=/\n")
     conn.sendall(b"# shell: echo demo-ok\n")
 time.sleep(2)
 conn.close()

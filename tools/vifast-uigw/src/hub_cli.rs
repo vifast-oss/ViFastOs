@@ -14,7 +14,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use vifast_gateway_core::{CommandSink, DemoWorkspace, Policy};
-use vifast_uigw::bridge::{parse_ps_text, ps_event, Bridge, HexFrameScanner, BRIDGE_ACTOR};
+use vifast_uigw::bridge::{
+    parse_ls_text, parse_ps_text, ps_event, Bridge, FsEntry, HexFrameScanner, BRIDGE_ACTOR,
+};
 use vifast_uigw::server::HostedServer;
 
 use crate::bridge_cli::{Chan, Log, PS_IDLE};
@@ -31,7 +33,8 @@ impl CommandSink for ChanSink {
 fn usage() {
     eprintln!(
         "dùng: vifast-uigw hub [--bind 127.0.0.1:8787] [--serial tcp:HOST:PORT]\n  \
-         [--ps-cmd 'ps\\n'] [--ps-every-ms MS] [--log tệp] [--root NHÃN] [--timeout-ms MS]"
+         [--ps-cmd 'ps\\n'] [--ps-every-ms MS] [--ls-every-ms MS] [--ls-cmd 'ls\\n']\n  \
+         [--log tệp] [--root NHÃN] [--timeout-ms MS]"
     );
 }
 
@@ -44,6 +47,8 @@ pub fn run(args: &[String]) -> ExitCode {
     let mut root = String::from("ViFastOs Guest");
     let mut timeout_ms = 800u64;
     let mut ps_every_ms: Option<u64> = None;
+    let mut ls_every_ms: Option<u64> = None;
+    let mut ls_cmd: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         let need = |i: usize| args.get(i + 1).cloned();
@@ -88,6 +93,17 @@ pub fn run(args: &[String]) -> ExitCode {
                 ps_every_ms = need(i).and_then(|v| v.parse().ok());
                 i += 2;
             }
+            "--ls-every-ms" => {
+                ls_every_ms = need(i).and_then(|v| v.parse().ok());
+                if ls_every_ms.is_some() && ls_cmd.is_none() {
+                    ls_cmd = Some(String::from("ls\n"));
+                }
+                i += 2;
+            }
+            "--ls-cmd" => {
+                ls_cmd = need(i).map(|s| crate::bridge_cli::unescape(&s));
+                i += 2;
+            }
             "-h" | "--help" => {
                 usage();
                 return ExitCode::SUCCESS;
@@ -119,6 +135,8 @@ pub fn run(args: &[String]) -> ExitCode {
                 timeout_ms,
                 rx,
                 ps_every_ms,
+                ls_cmd,
+                ls_every_ms,
             )
         });
     }
@@ -139,6 +157,8 @@ fn pump(
     timeout_ms: u64,
     rx: mpsc::Receiver<String>,
     ps_every_ms: Option<u64>,
+    ls_cmd: Option<String>,
+    ls_every_ms: Option<u64>,
 ) {
     let mut chan = match Chan::connect(serial, timeout_ms) {
         Ok(c) => c,
@@ -160,8 +180,11 @@ fn pump(
     let mut all_text: Vec<u8> = Vec::new();
     let mut last_rx = Instant::now();
     let poll = ps_every_ms.map(|ms| Duration::from_millis(ms.max(50)));
+    let ls_poll = ls_every_ms.map(|ms| Duration::from_millis(ms.max(50)));
     let mut next_poll = Instant::now() + poll.unwrap_or(Duration::from_secs(86_400));
+    let mut next_ls = Instant::now() + ls_poll.unwrap_or(Duration::from_secs(86_400));
     let mut last_pids: Vec<u64> = Vec::new();
+    let mut last_files: Vec<FsEntry> = Vec::new();
     let mut buf = [0u8; 4096];
     let mut scanner = HexFrameScanner::new();
 
@@ -171,6 +194,13 @@ fn pump(
             if Instant::now() >= next_poll {
                 let _ = chan.write_all(cmd.as_bytes());
                 next_poll = Instant::now() + poll;
+            }
+        }
+        // Nhịp `--ls-every-ms`: hỏi lại bảng tệp để cửa sổ `Files (guest)` cập nhật.
+        if let (Some(poll), Some(cmd)) = (ls_poll, ls_cmd.as_deref()) {
+            if Instant::now() >= next_ls {
+                let _ = chan.write_all(cmd.as_bytes());
+                next_ls = Instant::now() + poll;
             }
         }
         // Lệnh browser gõ (đã qua policy/lease của gateway) → bơm xuống console guest.
@@ -214,12 +244,22 @@ fn pump(
                     }
                 }
                 // Cập nhật danh sách tiến trình mỗi khi console có bảng `ps` mới.
+                if all_text.len() > 256 * 1024 {
+                    let keep = all_text.len() - 128 * 1024;
+                    all_text.drain(..keep);
+                }
                 let entries = parse_ps_text(&String::from_utf8_lossy(&all_text));
                 let pids: Vec<u64> = entries.iter().map(|e| e.pid).collect();
                 if !pids.is_empty() && pids != last_pids {
                     let ok = srv.ingest_guest_snapshot(&ps_event(&entries, root));
                     println!("# hub: ps n={} src=console events={ok}", entries.len());
                     last_pids = pids;
+                }
+                let fs = parse_ls_text(&String::from_utf8_lossy(&all_text));
+                if !fs.is_empty() && fs != last_files {
+                    let ok = srv.ingest_guest_files(&fs);
+                    println!("# hub: fs n={} events={ok}", fs.len());
+                    last_files = fs;
                 }
                 if let Err(e) = log.text(&text) {
                     eprintln!("# hub: lỗi ghi log: {e}");
@@ -240,6 +280,11 @@ fn pump(
                     if !entries.is_empty() {
                         let ok = srv.ingest_guest_snapshot(&ps_event(&entries, root));
                         println!("# hub: ps n={} src=console events={ok}", entries.len());
+                    }
+                    let fs = parse_ls_text(&text);
+                    if !fs.is_empty() {
+                        let ok = srv.ingest_guest_files(&fs);
+                        println!("# hub: fs n={} events={ok}", fs.len());
                     }
                     break;
                 }
