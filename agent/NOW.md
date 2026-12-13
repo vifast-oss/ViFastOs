@@ -26,6 +26,8 @@
    - **G3-hosted**: 2 tab thấy cùng cập nhật; nối lại `last_seq` ⇒ delta liền mạch, rơi khỏi `MAX_EVENT_LOG`
      ⇒ tự Snapshot (`KT-739l`).
    - **Web**: bảng *Cây ngữ nghĩa* (mọi cửa sổ, kể cả do guest đẩy lên) + *Kiểm toán* poll `/audit` (`KT-739m`).
+   - **Chạy sống một lệnh**: `bash tools/uigw-live.sh --build` — QEMU thật + `hub` + `agent --tree`, in
+     `# live: OK — shell thật trả về danh sách tiến trình…` (`KT-739n`).
    - Bài học T2 #50 (byte `0x00` làm `grep` coi log là binary): `agent/JOURNAL/t2-50-binary-console-bai-hoc.md`.
 
 2. **Dọn tài liệu 4 tầng ngữ cảnh (`KT-733..KT-735`)**:

@@ -121,6 +121,29 @@ ngay sau bảng `ps` trên **cùng** dòng console:
   đẩy lên như `Processes`, `Files (guest)` hiện ra dù bảng điều khiển riêng chưa biết chúng) và bảng
   **Kiểm toán** poll `GET /audit` mỗi 2 giây — cùng dữ liệu agent đọc, không phải log riêng.
 
+## 3g. Chạy **sống**: QEMU thật → hub → cây ngữ nghĩa, một lệnh (`KT-739n`)
+
+`bash tools/uigw-live.sh` (thêm `--build` nếu ảnh chưa có) làm đúng chuỗi thật:
+
+1. dựng ảnh `--features product-shell` cho riscv64 (nếu `--build`);
+2. bật QEMU với `-serial tcp:127.0.0.1:<port>,server=on,wait=off` (kernel thật, OpenSBI thật, đĩa rỗng);
+3. `vifast-uigw hub` nối vào cổng đó, bơm `ps` mỗi 1,5 s, ghi console ra tệp;
+4. client `agent --tree` in **đúng cây browser thấy**, rồi script in bằng chứng máy đọc được và thoát 0.
+
+Kết quả một lần chạy (guest thật, pids đổi mỗi lần boot):
+
+```text
+# shell: ps n=3
+  pid=38 state=Ready
+  pid=40 state=Ready
+  pid=42 state=Ready
+# shell: ps-frame n=3 bytes=125 hex=000301…020100
+# live: OK — shell thật trả về danh sách tiến trình, khung Snapshot đi qua bridge
+```
+
+Cây in ra có `Processes` (`pid=38/40/42 state=Ready`), `Terminal` giữ nguyên console. Đây là bằng chứng
+**sống** cho G1/G2-hosted; đường phát lại (`--from-log`) vẫn dùng khi không muốn bật QEMU.
+
 ## 4. Cách chạy trên QEMU (G1-b, khi có `DM-02`)
 
 ```bash

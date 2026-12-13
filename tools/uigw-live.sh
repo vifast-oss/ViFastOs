@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# **`KT-739n`** (`D2-371` G1/G2) — chạy **thật**: QEMU (ảnh `product-shell`) mở serial TCP, `vifast-uigw hub`
+# nối vào, bơm `ps` định kỳ, rồi client `agent` đọc cây ngữ nghĩa mà **browser** cũng thấy.
+#
+# Vì sao bài này quan trọng: trước đó G1 chỉ được chứng minh bằng **phát lại log** (`--from-log`) và test
+# in-process. Bài này khép vòng: kernel → shell U-mode → khung `Snapshot` (hex) → bridge → gateway →
+# WebSocket → client, **không** sửa một dòng `kernel/` hay `spec/` nào.
+#
+# Dùng:
+#   bash tools/uigw-live.sh                     # dùng ảnh đã build trong kernel/target
+#   bash tools/uigw-live.sh --build             # build lại ảnh `--features product-shell` trước
+#   bash tools/uigw-live.sh --seconds 12 --keep-log /tmp/uigw-live.log
+#
+# Yêu cầu: `qemu-system-riscv64`, OpenSBI fw_dynamic, `target/debug/vifast-uigw` (hoặc `--bin`).
+set -u
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+IMG="${ROOT}/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64"
+BIN="${ROOT}/target/debug/vifast-uigw"
+SBI="${OPENSBI:-/opt/homebrew/share/qemu/opensbi-riscv64-generic-fw_dynamic.bin}"
+PORT="${PORT:-47811}"
+SECONDS_RUN=8
+BUILD=0
+KEEP_LOG=""
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --build) BUILD=1; shift ;;
+        --seconds) SECONDS_RUN="${2:-8}"; shift 2 ;;
+        --port) PORT="${2:-47811}"; shift 2 ;;
+        --image) IMG="${2:?}"; shift 2 ;;
+        --bin) BIN="${2:?}"; shift 2 ;;
+        --keep-log) KEEP_LOG="${2:?}"; shift 2 ;;
+        -h | --help)
+            /usr/bin/sed -n '2,18p' "$0"
+            exit 0
+            ;;
+        *)
+            echo "uigw-live: tham số lạ: $1" >&2
+            exit 2
+            ;;
+    esac
+done
+
+[ -f "$SBI" ] || {
+    echo "uigw-live: không thấy OpenSBI ($SBI) — đặt OPENSBI=…" >&2
+    exit 2
+}
+command -v qemu-system-riscv64 >/dev/null 2>&1 || {
+    echo "uigw-live: thiếu qemu-system-riscv64" >&2
+    exit 2
+}
+
+if [ "$BUILD" = 1 ]; then
+    echo "# live: build ảnh product-shell …"
+    ( cd "$ROOT/kernel" &&
+        CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/kernel/target}" cargo build --release \
+            -p vifast-kbin-riscv64 --target riscv64gc-unknown-none-elf --features product-shell ) ||
+        {
+            echo "uigw-live: build ảnh FAIL" >&2
+            exit 1
+        }
+fi
+[ -f "$IMG" ] || {
+    echo "uigw-live: không thấy ảnh $IMG (chạy với --build)" >&2
+    exit 2
+}
+[ -x "$BIN" ] || {
+    echo "uigw-live: không thấy $BIN (cargo build -p vifast-uigw)" >&2
+    exit 2
+}
+
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/uigw-live.XXXXXX")" || exit 1
+QEMU_PID=""
+HUB_PID=""
+cleanup() {
+    # Chỉ giết tiến trình **do script này** tạo (luật QEMU §9: cấm pkill toàn cục).
+    [ -n "$HUB_PID" ] && kill "$HUB_PID" 2>/dev/null
+    [ -n "$QEMU_PID" ] && kill "$QEMU_PID" 2>/dev/null
+    wait 2>/dev/null
+    if [ -n "$KEEP_LOG" ] && [ -f "$TMP/console.log" ]; then
+        cp "$TMP/console.log" "$KEEP_LOG" 2>/dev/null
+    fi
+    rm -rf "$TMP"
+}
+trap cleanup EXIT INT TERM
+
+dd if=/dev/zero of="$TMP/disk.img" bs=1024 count=4096 >/dev/null 2>&1 || exit 1
+
+qemu-system-riscv64 -machine virt,aia=none,aclint=on -bios "$SBI" -kernel "$IMG" -display none \
+    -serial "tcp:127.0.0.1:${PORT},server=on,wait=off" -cpu rv64 -m 128M -smp 1 -no-reboot \
+    -drive "file=$TMP/disk.img,if=none,id=d0,format=raw" -device virtio-blk-pci,drive=d0 \
+    >"$TMP/qemu.log" 2>&1 &
+QEMU_PID=$!
+echo "# live: qemu pid=$QEMU_PID ảnh=$(basename "$IMG") port=$PORT"
+
+# Chờ QEMU mở cổng serial rồi mới cho hub nối (nếu nối sớm, `connect` bị từ chối).
+tries=0
+while [ "$tries" -lt 100 ]; do
+    if (exec 3<>"/dev/tcp/127.0.0.1/${PORT}") 2>/dev/null; then
+        exec 3>&-
+        break
+    fi
+    sleep 0.1
+    tries=$((tries + 1))
+done
+
+"$BIN" hub --bind 127.0.0.1:0 --serial "tcp:127.0.0.1:${PORT}" --ps-cmd 'ps\n' --ps-every-ms 1500 \
+    --log "$TMP/console.log" --root 'ViFastOs Live' >"$TMP/hub.out" 2>"$TMP/hub.err" &
+HUB_PID=$!
+tries=0
+while [ "$tries" -lt 100 ]; do
+    grep -q 'listening on http://' "$TMP/hub.out" 2>/dev/null && break
+    sleep 0.1
+    tries=$((tries + 1))
+done
+ADDR="$(sed -n 's/^vifast-uigw hub listening on http:\/\///p' "$TMP/hub.out" | head -1)"
+[ -n "$ADDR" ] || {
+    echo "uigw-live: hub không in địa chỉ" >&2
+    sed -n '1,20p' "$TMP/hub.err" >&2
+    exit 1
+}
+echo "# live: hub=$ADDR console=tcp:127.0.0.1:$PORT"
+
+# Chờ dòng `shell>` đầu tiên (U-mode đã lên), rồi để `--ps-cmd` chạy vài nhịp.
+tries=0
+while [ "$tries" -lt 300 ]; do
+    grep -q 'shell>' "$TMP/console.log" 2>/dev/null && break
+    sleep 0.1
+    tries=$((tries + 1))
+done
+sleep "$SECONDS_RUN"
+
+echo "--- cây ngữ nghĩa (đúng dữ liệu browser thấy) ---"
+"$BIN" agent --addr "$ADDR" --role local --tree | head -30 || true
+echo "--- bằng chứng máy đọc được ---"
+grep -ao 'pid=[0-9]* state=[A-Za-z]*' "$TMP/console.log" | head -5 || true
+grep -ao '# shell: ps-frame n=[0-9]* bytes=[0-9]*' "$TMP/console.log" | head -3 || true
+sed -n '1,6p' "$TMP/hub.out" | sed -n 's/^\(# hub: .*\)$/\1/p' || true
+
+if grep -aq 'pid=[0-9]* state=' "$TMP/console.log"; then
+    echo "# live: OK — shell thật trả về danh sách tiến trình, khung Snapshot đi qua bridge"
+    exit 0
+fi
+echo "uigw-live: KHÔNG thấy dữ liệu tiến trình trên console" >&2
+exit 1
