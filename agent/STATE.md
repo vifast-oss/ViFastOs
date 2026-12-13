@@ -5,7 +5,7 @@ Lịch sử trước đợt dọn lưu tại tag **`docs-archive-2026-12`**.
 
 ```
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-13 (G1 ĐẠT + G2/G3/G4 một phần, 0 dòng kernel) ===
-HEAD          : `fb5424d1` — `check` PASS 58/58 `@11f16201`; **T2 #62 PASS 103/103 `@fb5424d1`** — pha1=306414 pha2=822035, `# step-time-total 1130013 ms`, `build-inputs=06a457e6b3fc1985 dirty=0` (đổi vì `lib/vifast-gateway-core` nằm trong inputs — nợ `DM-08` tách kernel=/image=).
+HEAD          : `a020344c` — `check` PASS 58/58 `@a020344c`; **T2 #62 PASS 103/103 `@fb5424d1`** — pha1=306414 pha2=822035, `# step-time-total 1130013 ms`, `build-inputs=06a457e6b3fc1985 dirty=0`; sau đó: dọn cache khử trùng lặp khi client ngắt (test `disconnect_don_gian_xoa_cache…`) ⇒ T2 #63.
 KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai chiều + `Files (guest)` từ `ls` thật);
                 **G3 một phần** (2 tab đồng bộ + nối lại `last_seq` ⇒ **delta** nếu còn cửa sổ, **Snapshot** nếu đã trượt
                 256 sự kiện — live `--g3`, `--g3b`);
