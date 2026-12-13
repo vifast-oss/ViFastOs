@@ -5,7 +5,7 @@ Lịch sử trước đợt dọn lưu tại tag **`docs-archive-2026-12`**.
 
 ```
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-13 (G1 ĐẠT + G2/G3/G4 một phần, 0 dòng kernel) ===
-HEAD          : `9e2f9371` — `check` PASS 58/58 `@8051f5f0`; **T2 #65 PASS 103/103 `@6b18a19c`** — `# step-time-total 1055211 ms`; thêm `gate --fast --only` (`KT-744`/`DM-10`) ⇒ T2 #66 chốt.
+HEAD          : `0ec63caa` — `check` PASS 58/58; **T2 #66 PASS 103/103 `@0ec63caa`** — pha1=303275 pha2=822138, `# step-time-total 1126945 ms`, `build-inputs=374eb26528705f07 dirty=0` (T2 #64 đỏ-oan `T-INFRA`/`DM-09`; nightly #10 tái dùng hợp lệ).
 KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai chiều + `Files (guest)` từ `ls` thật);
                 **G3 một phần** (2 tab đồng bộ + nối lại `last_seq` ⇒ **delta** nếu còn cửa sổ, **Snapshot** nếu đã trượt
                 256 sự kiện — live `--g3`, `--g3b`);
@@ -15,7 +15,7 @@ KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai ch
 ĐIỂM VÀO      : `./bin/vifast ui` (demo) · `./bin/vifast ui live --fs --render /tmp/ui.svg` (QEMU thật) ·
                 `agent/reports/BRIEFING-Agent0-G1G5.md` (một trang bàn giao) · `agent/NOW.md` ·
                 `agent/JOURNAL/g1a-bridge.md` (§3a–§3p) · `agent/JOURNAL/t2-50-binary-console-bai-hoc.md` (bài học `0x00` làm `grep` coi log là binary)
-CỔNG GẦN NHẤT : **T2 #65 PASS 103/103 `@6b18a19c`** — `# step-time-total 1055211 ms` (pha1=304755 pha2=749139; T2 #64 FAIL 102/103 chỉ vì `product-smp` `tlb timeouts=1` = `T-INFRA`/`DM-09`, phân loại bằng một lần chạy lại `checks=56 fails=0`);
+CỔNG GẦN NHẤT : **T2 #66 PASS 103/103 `@0ec63caa`** — `# step-time-total 1126945 ms` (pha1=303275 pha2=822138); gồm `gate --only` (`KT-744`).
                 **nightly #10 PASS 3/3 `@5bfcf928`** — `inputs=7251d0e509fc14cf`; nightly tái dùng theo `scope` (`closure-diff files=0`).
                 **nightly #10 PASS 3/3 `@5bfcf928`** — `inputs=7251d0e509fc14cf`; `scope --since 13c9a3d4` ⇒ `closure-diff files=0` nên tái dùng hợp lệ (D2-342), dù `inputs=` đổi do crate UI (DM-08).
                 **nightly #10 PASS 3/3 `@5bfcf928`** — `inputs=7251d0e509fc14cf` (nightly reuse: closure-diff=0).

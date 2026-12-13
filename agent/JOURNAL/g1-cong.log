@@ -69,3 +69,11 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 # gate-phase pha1=304755 ms pha2=749139 ms (tổng 1053894 ms)
 # step-time-total  1055211 ms  TỔNG gate --fast (T2)
 v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
+
+## T2 #66: /tmp/t2-run66.log
+
+# measure-key: commit=0ec63caa5261fea02d1187fb03a676e94ba4eb64 build-inputs=374eb26528705f07 dirty=0 untracked=0 toolchain=1.100.0 seeds=1000
+# gate-steps registered=103 ran=103 skipped=0 failed=0
+# gate-phase pha1=303275 ms pha2=822138 ms (tổng 1125413 ms)
+# step-time-total  1126945 ms  TỔNG gate --fast (T2)
+v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
