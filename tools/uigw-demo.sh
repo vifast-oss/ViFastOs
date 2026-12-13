@@ -5,13 +5,25 @@
 #
 # Dùng:  bash tools/uigw-demo.sh [đường-dẫn-vifast-uigw] [--poll]
 #        `--poll` bật `--ps-every-ms 400` để thấy danh sách tiến trình **tự cập nhật**.
+#        bash tools/uigw-demo.sh <bin> --from-log <tệp-log-QEMU>
+#        phát lại **log console thật** của QEMU (không cần QEMU lúc chạy) — đúng khung do shell phát.
 # Mặc định dùng `target/debug/vifast-uigw` (build bằng `cargo build -p vifast-uigw`).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="${1:-$ROOT/target/debug/vifast-uigw}"
 POLL=""
-[ "${2:-}" = "--poll" ] && POLL="--ps-every-ms 400"
+FROM_LOG=""
+case "${2:-}" in
+    --poll) POLL="--ps-every-ms 400" ;;
+    --from-log)
+        FROM_LOG="${3:?--from-log cần đường dẫn tệp}"
+        [ -f "$FROM_LOG" ] || {
+            echo "uigw-demo: không thấy tệp log $FROM_LOG" >&2
+            exit 2
+        }
+        ;;
+esac
 [ -x "$BIN" ] || {
     echo "uigw-demo: chưa có $BIN — chạy: cargo build -p vifast-uigw" >&2
     exit 2
@@ -32,7 +44,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# 1) Console giả: nhận kết nối, in lời chào, chờ lệnh `ps`, in bảng `ps` thật của shell sản phẩm.
+# 1) Nguồn console: log QEMU có sẵn (`--from-log`) hoặc console giả (python).
+if [ -n "$FROM_LOG" ]; then
+    SERIAL="file:$FROM_LOG"
+    PSCMD="" # log phát lại chỉ đọc: không bơm lệnh vào tệp
+else
 "$PY" - "$TMP" 2>/dev/null <<'PY' &
 import socket, sys, time, pathlib
 tmp = pathlib.Path(sys.argv[1])
@@ -56,19 +72,27 @@ srv.close()
 PY
 CONSOLE_PID=$!
 
-for _ in $(seq 1 50); do
-    [ -f "$TMP/console.port" ] && break
-    sleep 0.1
-done
-[ -f "$TMP/console.port" ] || {
-    echo "uigw-demo: console giả không khởi động" >&2
-    exit 1
-}
-PORT="$(cat "$TMP/console.port")"
+    for _ in $(seq 1 50); do
+        [ -f "$TMP/console.port" ] && break
+        sleep 0.1
+    done
+    [ -f "$TMP/console.port" ] || {
+        echo "uigw-demo: console giả không khởi động" >&2
+        exit 1
+    }
+    PORT="$(cat "$TMP/console.port")"
+    SERIAL="tcp:127.0.0.1:$PORT"
+    PSCMD="ps\n"
+fi
 
 # 2) Hub: HTTP/WS + bridge console trong một tiến trình.
-"$BIN" hub --bind 127.0.0.1:0 --serial "tcp:127.0.0.1:$PORT" --ps-cmd 'ps\n' \
-    $POLL >"$TMP/hub.out" 2>"$TMP/hub.err" &
+if [ -n "$PSCMD" ]; then
+    "$BIN" hub --bind 127.0.0.1:0 --serial "$SERIAL" --ps-cmd "$PSCMD" $POLL \
+        >"$TMP/hub.out" 2>"$TMP/hub.err" &
+else
+    "$BIN" hub --bind 127.0.0.1:0 --serial "$SERIAL" $POLL \
+        >"$TMP/hub.out" 2>"$TMP/hub.err" &
+fi
 HUB_PID=$!
 
 for _ in $(seq 1 100); do
@@ -84,7 +108,7 @@ ADDR="$(sed -n 's/^vifast-uigw hub listening on http:\/\///p' "$TMP/hub.out" | h
 sleep 1.5 # để lượt `--ps-cmd` chạy xong
 
 # 3) Client agent đọc cây (đúng đường browser dùng).
-echo "# demo: hub=$ADDR console=127.0.0.1:$PORT"
+echo "# demo: hub=$ADDR console=$SERIAL"
 "$BIN" agent --addr "$ADDR" --role local --tree || {
     echo "uigw-demo: client agent lỗi" >&2
     exit 1
