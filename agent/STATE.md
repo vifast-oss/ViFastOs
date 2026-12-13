@@ -5,7 +5,7 @@ Lịch sử trước đợt dọn lưu tại tag **`docs-archive-2026-12`**.
 
 ```
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-13 (G1 ĐẠT + G2/G3/G4 một phần, 0 dòng kernel) ===
-HEAD          : `a590baef` — `check` PASS 58/58 `@a020344c`; **T2 #63 PASS 103/103 `@a590baef`** — pha1=307228 pha2=748632, `# step-time-total 1057489 ms`, `build-inputs=374eb26528705f07 dirty=0` (nợ `DM-08`: `inputs=` gồm cả crate UI).
+HEAD          : `8051f5f0` — `check` PASS 58/58 `@8051f5f0`; **T2 #63 PASS 103/103 `@a590baef`** — `# step-time-total 1057489 ms`; sau đó dọn cache + tài liệu/help (`--all`) ⇒ T2 #64.
 KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai chiều + `Files (guest)` từ `ls` thật);
                 **G3 một phần** (2 tab đồng bộ + nối lại `last_seq` ⇒ **delta** nếu còn cửa sổ, **Snapshot** nếu đã trượt
                 256 sự kiện — live `--g3`, `--g3b`);
