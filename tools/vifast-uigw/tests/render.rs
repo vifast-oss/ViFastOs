@@ -236,3 +236,102 @@ fn cli_render_png_by_extension() {
     );
     let _ = std::fs::remove_file(&out);
 }
+
+// ------------------------------------------------------------------ render --from-log / --scale
+
+fn synthetic_console_log(dir: &std::path::Path) -> std::path::PathBuf {
+    use vifast_uigw::bridge::{ps_event, PsEntry};
+    let payload = vifast_ui_proto::encode_event(&ps_event(
+        &[
+            PsEntry {
+                pid: 5,
+                state: String::from("Running"),
+                suspended: false,
+            },
+            PsEntry {
+                pid: 6,
+                state: String::from("Ready"),
+                suspended: false,
+            },
+        ],
+        "ViFastOs Guest",
+    ));
+    let mut wire = vec![0u8];
+    wire.extend(vifast_ui_proto::frame::encode(&payload));
+    let mut hex = String::new();
+    for b in &wire {
+        hex.push_str(&format!("{b:02x}"));
+    }
+    let mut log = String::from("# viFastOs riscv64: boot ok\nshell>\n# shell: ps n=2\n  pid=5 state=Running\n  pid=6 state=Ready\n");
+    log.push_str(&format!(
+        "# shell: ps-frame n=2 bytes={} hex={hex}\n",
+        wire.len()
+    ));
+    let path = dir.join("console.log");
+    std::fs::write(&path, log).expect("ghi log");
+    path
+}
+
+#[test]
+fn cli_render_from_log_without_qemu() {
+    let dir = std::env::temp_dir().join(format!("uigw-renderlog-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let log = synthetic_console_log(&dir);
+    let out = dir.join("ui.png");
+    let res = Command::new(env!("CARGO_BIN_EXE_vifast-uigw"))
+        .args([
+            "render",
+            "--from-log",
+            log.to_str().expect("utf-8"),
+            "--out",
+            out.to_str().expect("utf-8"),
+        ])
+        .output()
+        .expect("chạy render --from-log");
+    let stdout = String::from_utf8_lossy(&res.stdout);
+    assert!(res.status.success(), "phải thoát 0: {stdout} {:?}", res);
+    assert!(stdout.contains("src=log"), "phải ghi nguồn log: {stdout}");
+    let chunks = parse_png(&std::fs::read(&out).expect("PNG"));
+    let ihdr = &chunks[0].1;
+    assert_eq!(
+        u32::from_be_bytes([ihdr[0], ihdr[1], ihdr[2], ihdr[3]]),
+        960
+    );
+    assert_eq!(
+        u32::from_be_bytes([ihdr[4], ihdr[5], ihdr[6], ihdr[7]]),
+        640
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cli_render_scale_doubles_png_dimensions() {
+    let dir = std::env::temp_dir().join(format!("uigw-renderscale-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let log = synthetic_console_log(&dir);
+    let out = dir.join("ui2x.png");
+    let res = Command::new(env!("CARGO_BIN_EXE_vifast-uigw"))
+        .args([
+            "render",
+            "--from-log",
+            log.to_str().expect("utf-8"),
+            "--out",
+            out.to_str().expect("utf-8"),
+            "--scale",
+            "2",
+        ])
+        .output()
+        .expect("chạy render --scale 2");
+    assert!(res.status.success(), "{res:?}");
+    let chunks = parse_png(&std::fs::read(&out).expect("PNG"));
+    let ihdr = &chunks[0].1;
+    assert_eq!(
+        u32::from_be_bytes([ihdr[0], ihdr[1], ihdr[2], ihdr[3]]),
+        1920
+    );
+    assert_eq!(
+        u32::from_be_bytes([ihdr[4], ihdr[5], ihdr[6], ihdr[7]]),
+        1280
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

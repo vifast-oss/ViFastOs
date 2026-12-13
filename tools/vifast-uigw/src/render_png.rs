@@ -319,8 +319,34 @@ pub fn png_from_rgb(width: usize, height: usize, rgb: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Vẽ cây ra PNG.
+/// Vẽ cây ra PNG (tỉ lệ 1×).
 pub fn render_png(nodes: &[Node], title: &str) -> Vec<u8> {
-    let rgb = render_rgb(nodes, title);
-    png_from_rgb(WIDTH, HEIGHT, &rgb)
+    render_png_scaled(nodes, title, 1)
+}
+
+/// Kích thước PNG theo tỉ lệ `scale` (pixel-art phóng to bằng nearest-neighbour).
+pub fn png_dims(scale: usize) -> (usize, usize) {
+    let k = scale.max(1);
+    (WIDTH * k, HEIGHT * k)
+}
+
+/// Vẽ cây ra PNG phóng to `scale`× — ảnh 2× dễ đọc hơn khi dán vào báo cáo.
+pub fn render_png_scaled(nodes: &[Node], title: &str, scale: usize) -> Vec<u8> {
+    let k = scale.max(1);
+    if k == 1 {
+        return png_from_rgb(WIDTH, HEIGHT, &render_rgb(nodes, title));
+    }
+    let (w, h) = png_dims(k);
+    let base = render_rgb(nodes, title);
+    let mut big = vec![0u8; w * h * 3];
+    for y in 0..h {
+        let sy = y / k;
+        for x in 0..w {
+            let sx = x / k;
+            let src = (sy * WIDTH + sx) * 3;
+            let dst = (y * w + x) * 3;
+            big[dst..dst + 3].copy_from_slice(&base[src..src + 3]);
+        }
+    }
+    png_from_rgb(w, h, &big)
 }
