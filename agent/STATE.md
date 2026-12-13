@@ -5,7 +5,7 @@ Lịch sử trước đợt dọn lưu tại tag **`docs-archive-2026-12`**.
 
 ```
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-13 (G1 ĐẠT + G2/G3/G4 một phần, 0 dòng kernel) ===
-HEAD          : `ff4be8eb` — `check` PASS 58/58 `@ff4be8eb`; **T2 #55 PASS 103/103 `@862bc930`** — `# step-time-total 1050478 ms`; sau đó là tools/docs (G4 phá huỷ hai pha) ⇒ T2 gộp cuối ngày — `# gate-steps registered=103 ran=103 skipped=0 failed=0`, pha1=301991 ms pha2=752327 ms, `# step-time-total 1055599 ms`, `build-inputs=67f9f15f3cfb71d3 dirty=0` `@35ce75f7` — `# gate-steps registered=103 ran=103 skipped=0 failed=0`, pha1=301926 ms pha2=795214 ms, `# step-time-total 1098483 ms`, `build-inputs=6ac3b8ff28662839 dirty=0`
+HEAD          : `c27ef27d` — `check` PASS 58/58 `@c27ef27d`; **T2 #55 PASS 103/103 `@862bc930`** — `# step-time-total 1050478 ms`; sau đó là tools/docs (G4 phá huỷ, G5 render SVG) ⇒ T2 #56 đang chạy — `# gate-steps registered=103 ran=103 skipped=0 failed=0`, pha1=301991 ms pha2=752327 ms, `# step-time-total 1055599 ms`, `build-inputs=67f9f15f3cfb71d3 dirty=0` `@35ce75f7` — `# gate-steps registered=103 ran=103 skipped=0 failed=0`, pha1=301926 ms pha2=795214 ms, `# step-time-total 1098483 ms`, `build-inputs=6ac3b8ff28662839 dirty=0`
 KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai chiều + `Files (guest)` từ `ls` thật);
                 **G3 một phần** (2 tab đồng bộ + nối lại `last_seq` ⇒ delta, rơi khỏi log ⇒ Snapshot);
                 **G4 một phần** (audit JSONL `/audit` + `--audit-log`); tất cả **0 dòng `kernel/`, 0 dòng `spec/`**.
@@ -15,6 +15,8 @@ KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai ch
 CỔNG GẦN NHẤT : T2 #55 PASS 103/103 `@862bc930` — `# step-time-total 1050478 ms`; T2 #53 đỏ 1/103 vì 87/88 cùng bind cổng `45678` (đã sửa bằng luật làn theo tài nguyên, KT-743);
                 `nightly --core` #9 PASS 3/3 trên `35ce75f7` (`inputs=6ac3b8ff28662839`): L1-full 1397 s, Miri 1779 s,
                 đột biến 3159 s (không soak). `check` PASS 58/58.
+G5            : lát đầu ĐẠT mức host — `vifast-uigw render --out ui.svg` vẽ **cùng** cây Semantic UI ra SVG
+                (3 cột, clipPath từng cửa sổ), chạy sống từ QEMU: `# render: nodes=13 … bytes=3483`.
 KIẾN TRÚC     : 5 tầng + Lõi Kép (`StaticStore` + `UntypedStore`), 0 driver trong kernel, 3 arch + UEFI, `spawn` 0-ABI (`KT-731`),
                 Headless UI Gateway: lõi host (`vifast-ui-proto`/`vifast-gateway-core`/`vifast-uigw` bridge+hub) + shell U-mode
                 phát khung `Snapshot` **hex text** trên console (encoder viết tay, test byte-for-byte với encoder chuẩn).
