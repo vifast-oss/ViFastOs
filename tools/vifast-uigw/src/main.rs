@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 mod bridge_cli;
 mod hub_cli;
 
-use vifast_ui_proto::Event;
+use vifast_ui_proto::{Action, Event, Role, Value};
 use vifast_uigw::client::GatewayClient;
 use vifast_uigw::server::HostedServer;
 
@@ -90,6 +90,7 @@ fn main() -> ExitCode {
             let mut run_cmd: Option<String> = None;
             let mut show_tree = false;
             let mut follow: Option<u64> = None;
+            let mut spam: Option<u64> = None;
             let mut i = 1;
             while i < args.len() {
                 match args[i].as_str() {
@@ -117,6 +118,10 @@ fn main() -> ExitCode {
                         follow = args[i + 1].parse().ok().or(Some(5));
                         i += 2;
                     }
+                    "--spam" if i + 1 < args.len() => {
+                        spam = args[i + 1].parse().ok();
+                        i += 2;
+                    }
                     _ => i += 1,
                 }
             }
@@ -142,6 +147,47 @@ fn main() -> ExitCode {
                         eprintln!("gửi lệnh lỗi: {e}");
                         return ExitCode::from(1);
                     }
+                }
+            }
+            if let Some(n) = spam {
+                // **G4-hosted** — gửi dồn để thấy **scope** chặn thật: gateway có hạn mức
+                // `max_actions_per_window` (agent mặc định 30) ⇒ phần vượt bị `Rejected`.
+                if let Err(e) = cli.request_write() {
+                    eprintln!("spam: xin lease lỗi: {e}");
+                }
+                if let Some(term) = cli.find_by_role(Role::Terminal) {
+                    let mut ok = 0u64;
+                    let mut rejected = 0u64;
+                    let mut first_reason = String::new();
+                    for k in 0..n {
+                        let cmd = format!("echo spam-{k}");
+                        match cli.call(
+                            None,
+                            Action::Invoke {
+                                node: term,
+                                name: String::from("run"),
+                                arg: Value::Text(cmd),
+                            },
+                        ) {
+                            Ok(Event::Ack { .. }) => ok += 1,
+                            Ok(Event::Rejected { reason, .. }) => {
+                                rejected += 1;
+                                if first_reason.is_empty() {
+                                    first_reason = format!("{reason:?}");
+                                }
+                            }
+                            Ok(_) => ok += 1,
+                            Err(e) => {
+                                eprintln!("spam dừng: {e}");
+                                break;
+                            }
+                        }
+                    }
+                    println!(
+                        "# spam: sent={n} ok={ok} rejected={rejected} first_reason={first_reason}"
+                    );
+                } else {
+                    eprintln!("spam: không thấy nút Terminal");
                 }
             }
             if let Some(secs) = follow {

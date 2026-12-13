@@ -498,3 +498,57 @@ fn guest_file_delete_routes_to_shell_command() {
         .unwrap_or_else(|_| panic!("phải chuyển thành lệnh shell; event={ev:?}"));
     assert_eq!(cmd, "rm /hello.elf", "lệnh phải là rm trên guest");
 }
+
+#[test]
+fn agent_rate_limit_rejects_extra_actions() {
+    use vifast_gateway_core::CommandSink;
+
+    struct NullSink;
+    impl CommandSink for NullSink {
+        fn send_command(&mut self, _cmd: &str) {}
+    }
+
+    let srv = HostedServer::start("127.0.0.1:0", 100).expect("server");
+    srv.set_command_sink(Box::new(NullSink));
+    let addr = srv.addr().to_string();
+    let mut cli = GatewayClient::connect(&addr, "agent&id=7", 7).expect("client agent");
+    cli.attach(None).expect("attach");
+    cli.request_write().expect("xin quyền ghi");
+    let term = cli.find_by_role(Role::Terminal).expect("có Terminal");
+    let mut ok = 0u32;
+    let mut limited = 0u32;
+    for k in 0..35u32 {
+        let ev = cli.call(
+            None,
+            vifast_ui_proto::Action::Invoke {
+                node: term,
+                name: String::from("run"),
+                arg: vifast_ui_proto::Value::Text(format!("echo spam-{k}")),
+            },
+        );
+        match ev {
+            Ok(vifast_ui_proto::Event::Ack { .. }) => ok += 1,
+            Ok(vifast_ui_proto::Event::Rejected { reason, .. }) => {
+                assert_eq!(
+                    reason,
+                    vifast_ui_proto::RejectReason::RateLimited,
+                    "chỉ hạn mức mới được từ chối ở đây"
+                );
+                limited += 1;
+            }
+            Ok(other) => panic!("sự kiện lạ: {other:?}"),
+            Err(e) => panic!("lỗi gửi: {e}"),
+        }
+    }
+    assert_eq!(ok, 30, "agent mặc định được 30 hành động/cửa sổ");
+    assert_eq!(limited, 5, "phần vượt hạn mức phải bị chặn");
+    let audit = srv.audit_jsonl();
+    assert!(
+        audit.contains("\"outcome\":\"rejected:"),
+        "audit phải ghi lần bị chặn: {audit}"
+    );
+    assert!(
+        audit.matches("\"outcome\":\"allowed\"").count() == 30,
+        "audit phải có đúng 30 lần allowed: {audit}"
+    );
+}

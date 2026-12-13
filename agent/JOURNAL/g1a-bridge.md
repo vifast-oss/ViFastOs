@@ -171,6 +171,21 @@ Cùng một lần chạy `--fs`, script còn gõ `rm /hello.elf` qua agent rồi
 Test in-process tương ứng: `guest_file_delete_routes_to_shell_command` — client `local` xin lease, gọi
 `delete` trên mục `f hello.elf`, sink nhận đúng `rm /hello.elf`.
 
+## 3h. Scope chặn thật: agent gửi dồn bị hạn mức, audit ghi `rejected` (`KT-739p`)
+
+`agent --spam <n>` xin writer lease rồi gửi `n` hành động liên tiếp, đếm `Ack`/`Rejected` và lý do đầu
+tiên. Chạy sống trên QEMU (`bash tools/uigw-live.sh --g4`):
+
+```text
+# spam: sent=35 ok=30 rejected=5 first_reason=RateLimited
+# live: scope chặn 5 hành động vượt hạn mức
+# live: audit ghi rejected=1
+```
+
+Đúng luật `ActorScope::agent_default()`: 30 hành động mỗi cửa sổ; phần vượt bị `Rejected{RateLimited}` và
+`GET /audit` ghi `"outcome":"rejected:…"` — tức scope **có tác dụng** với agent thật, không chỉ trên giấy.
+Test in-process tương ứng: `agent_rate_limit_rejects_extra_actions` (30 allowed + 5 rejected + audit).
+
 ## 4. Cách chạy trên QEMU (G1-b, khi có `DM-02`)
 
 ```bash

@@ -12,6 +12,7 @@
 #   bash tools/uigw-live.sh --build             # build lại ảnh `--features product-shell` trước
 #   bash tools/uigw-live.sh --seconds 12 --two-tabs   # kiểm 2 tab + audit trên guest thật
 #   bash tools/uigw-live.sh --fs --build              # ảnh product-fs ⇒ thêm cửa sổ Files (guest) từ `ls`
+#   bash tools/uigw-live.sh --g4                      # agent gửi dồn ⇒ bị hạn mức chặn + audit ghi `rejected`
 #   bash tools/uigw-live.sh --seconds 12 --keep-log /tmp/uigw-live.log
 #
 # Yêu cầu: `qemu-system-riscv64`, OpenSBI fw_dynamic, `target/debug/vifast-uigw` (hoặc `--bin`).
@@ -25,6 +26,7 @@ SECONDS_RUN=8
 BUILD=0
 TWO_TABS=0
 FS=0
+G4=0
 KEEP_LOG=""
 
 while [ $# -gt 0 ]; do
@@ -32,6 +34,7 @@ while [ $# -gt 0 ]; do
         --build) BUILD=1; shift ;;
         --two-tabs) TWO_TABS=1; shift ;;
         --fs) FS=1; shift ;;
+        --g4) G4=1; shift ;;
         --seconds) SECONDS_RUN="${2:-8}"; shift 2 ;;
         --port) PORT="${2:-47811}"; shift 2 ;;
         --image) IMG="${2:?}"; shift 2 ;;
@@ -146,7 +149,7 @@ done
 HUB_EXTRA=()
 [ "$FS" = 1 ] && HUB_EXTRA=(--ls-every-ms 2500)
 "$BIN" hub --bind 127.0.0.1:0 --serial "tcp:127.0.0.1:${PORT}" --ps-cmd 'ps\n' --ps-every-ms 1500 \
-    "${HUB_EXTRA[@]}" --log "$TMP/console.log" --root 'ViFastOs Live' >"$TMP/hub.out" 2>"$TMP/hub.err" &
+    ${HUB_EXTRA[@]+"${HUB_EXTRA[@]}"} --log "$TMP/console.log" --root 'ViFastOs Live' >"$TMP/hub.out" 2>"$TMP/hub.err" &
 HUB_PID=$!
 tries=0
 while [ "$tries" -lt 100 ]; do
@@ -226,6 +229,26 @@ if [ "$TWO_TABS" = 1 ]; then
         *'"outcome":"allowed"'*) echo "# live: audit allowed=1" ;;
         *) echo "uigw-live: audit thiếu bản ghi allowed" >&2; exit 1 ;;
     esac
+fi
+
+if [ "$G4" = 1 ]; then
+    echo "--- G4: agent gửi dồn, scope hạn mức phải chặn ---"
+    "$BIN" agent --addr "$ADDR" --role 'agent&id=7' --spam 35 2>&1 | tee "$TMP/spam.out" | grep -E '^# spam:' || true
+    SPAM="$(grep -o 'rejected=[0-9]*' "$TMP/spam.out" | head -1 || true)"
+    REJ="${SPAM#rejected=}"
+    if [ "${REJ:-0}" -gt 0 ]; then
+        echo "# live: scope chặn $REJ hành động vượt hạn mức"
+    else
+        echo "uigw-live: agent không bị chặn (hạn mức chưa hoạt động?)" >&2
+        exit 1
+    fi
+    AUDIT4="$(curl -s "http://$ADDR/audit" 2>/dev/null || true)"
+    if echo "$AUDIT4" | grep -q '"outcome":"rejected:'; then
+        echo "# live: audit ghi rejected=1"
+    else
+        echo "uigw-live: audit thiếu bản ghi rejected" >&2
+        exit 1
+    fi
 fi
 
 if grep -aq 'pid=[0-9]* state=' "$TMP/console.log"; then
