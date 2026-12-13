@@ -21,14 +21,34 @@ Lộ trình lát dọc: [`../ROADMAP.md`](../ROADMAP.md). Nhu cầu kernel phát
 5. **Audit log bất biến**: mọi hành động (kể cả bị từ chối/chờ duyệt) ghi `(seq, tick, client, actor, action_id, node, summary, outcome)`.
 6. **Không đưa UI protocol vào `spec/abi.toml`**: kernel chỉ thấy IPC, không biết khái niệm UI.
 
-## 3. Chạy nhanh ở chế độ hosted (vòng lặp tính bằng giây)
+## 3. Chạy nhanh (vòng lặp tính bằng giây)
 
 ```bash
-cargo test -p vifast-ui-proto -p vifast-gateway-core -p vifast-uigw
-cargo run -p vifast-uigw -- serve --bind 127.0.0.1:8787
-cargo run -p vifast-uigw -- agent --url ws://127.0.0.1:8787/ws?role=agent --cmd "ls /"
+cargo test -p vifast-ui-proto -p vifast-gateway-core -p vifast-uigw   # 65 test
+cargo build -p vifast-uigw
+./target/debug/vifast-uigw serve --bind 127.0.0.1:8787                 # chỉ web + demo workspace
+./target/debug/vifast-uigw agent --addr 127.0.0.1:8787 --tree          # đọc cây ngữ nghĩa
+bash tools/uigw-demo.sh                    # demo trọn vòng không cần QEMU
+bash tools/uigw-demo.sh <bin> --from-log /tmp/qemu-console.log   # phát lại log QEMU thật
+bash tools/uigw-live.sh --build            # QEMU thật → hub → `agent --tree`
+bash tools/uigw-live.sh --fs               # thêm ảnh product-fs: cửa sổ Files (guest) + rm thật
+bash tools/uigw-live.sh --two-tabs --g3 --g4 --g4b   # G3 đa client/resume + G4 scope/duyệt
 ```
 
 ## 4. Kênh phản hồi về kernel (Demand Ticket)
 
 Khi triển khai `user/uigw` hoặc app thật trong ViFastOs mà gặp giới hạn ở kernel/ABI (ví dụ `MAX_PROCS = 6` ở `DM-02`, hoặc stream `term.vidl` ở `DM-04`), viết test đỏ-trước và ghi phiếu vào [`../../agent/DEMAND.md`](../../agent/DEMAND.md) trước khi đụng mã kernel.
+
+## 5. Đã đạt tới 2026-12-13 (mức host, **0 dòng `kernel/`, 0 dòng `spec/`**)
+
+| Pha | Nội dung | Bằng chứng |
+|---|---|---|
+| G1 **ĐẠT** | Shell U-mode phát `Event::Snapshot` của `ps` dạng **hex text** trên console (encoder viết tay; test byte-for-byte với encoder chuẩn); `bridge`/`hub` giải khung vào gateway | `bridge --serial file:<log> --frames 1` → `frames_ok=1 events=1`; chạy sống `tools/uigw-live.sh` → `pid=38/40/42` |
+| G2 một phần | Terminal hai chiều; **`Files (guest)`** từ `ls` thật, mỗi mục có `open`/`delete` ⇒ `cat`/`rm` trên shell thật (qua policy/lease) | live: `# shell: rm path=/hello.elf ok` rồi `ls n=0` |
+| G3 một phần | 2 tab thấy cùng cập nhật; mất mạng nối lại bằng `last_seq` ⇒ **delta**, rơi khỏi `MAX_EVENT_LOG` ⇒ tự `Snapshot` | live `--g3`: `# resume: … nodes=5 snapshot=0 text_ok=1` |
+| G4 một phần | Policy/scope: agent bị hạn mức 30 hành động/cửa sổ (`RateLimited`); phá huỷ hai pha `NeedsConfirmation → Local Confirm`; audit JSONL `GET /audit` + `hub --audit-log` | live `--g4`: `sent=35 ok=30 rejected=5`; live `--g4b`: `ticket=1 → confirm` ⇒ `README.txt` bị xoá, audit `confirmed` |
+| G5 | renderer native trên `gpusrv` dùng lại đúng protocol — chưa làm | — |
+
+`user/uigw` **chưa cần**: mọi dữ liệu cần thiết đã đi qua console (shell là người đọc duy nhất) nên
+`DM-02` (slot tiến trình) vẫn để mở, chỉ kích hoạt khi cần stream/resize thật.
+
