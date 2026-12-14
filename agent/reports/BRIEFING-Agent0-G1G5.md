@@ -211,10 +211,10 @@ Theo `scope`, thay đổi chỉ chạm tầng UI Gateway ⇒ `T2=batched`, `NIGH
 Rà **độ phủ test** (không phải đọc cảm tính) tìm ra hai lỗi đang xảy ra trong ảnh guest, cả hai đều
 **im lặng** — không lỗi, không log, ảnh chụp ca QEMU vẫn xanh vì bộ chấm chỉ chấm ba điểm hình học:
 
-1. **Con của `List` tràn phải, đè viền**: con được thụt vào một glyph (`x + GLYPH16_W`) nhưng vẫn
-   nhận bề ngang tính cho cả cửa sổ ⇒ chuỗi dài nhất kết thúc ở 632 px trong khi viền phải ở 623.
-   Đo được **36 pixel** màu chữ nằm ngoài cửa sổ. Sửa: cấp bề ngang hẹp hơn đúng một glyph.
-2. **Tiêu đề cửa sổ mất trắng khi nhãn dài**: `draw_text16` kiểm biên **fail-closed** (từ chối cả
+* **Con của `List` tràn phải, đè viền**: con được thụt vào một glyph (`x + GLYPH16_W`) nhưng vẫn
+   nhận bề ngang tính cho cả cửa sổ ⇒ chuỗi dài nhất kết thúc **ngoài viền phải**.
+   Đo được số pixel màu chữ nằm ngoài cửa sổ (khối `scope=` dưới). Sửa: cấp bề ngang hẹp hơn đúng một glyph.
+* **Tiêu đề cửa sổ mất trắng khi nhãn dài**: `draw_text16` kiểm biên **fail-closed** (từ chối cả
    khối) và `try_text` nuốt lỗi ⇒ nhãn dài ra **0 pixel** tiêu đề. Sửa: cắt nhãn theo bề ngang.
 
 ```text scope=agent/JOURNAL/g1-cong.log
