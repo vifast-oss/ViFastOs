@@ -1,12 +1,12 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
-# K6 — BẰNG CHỨNG TRÊN CÂY HIỆN TẠI (HEAD `95cf3088`, cập nhật 2026-12-15)
+# K6 — BẰNG CHỨNG TRÊN CÂY HIỆN TẠI (neo theo **bằng chứng cổng**, không theo HEAD trôi)
 
 **Ngày**: 2026-12-15 · **Người ghi**: agent K6R-03 (tái neo bằng chứng) · **cập nhật**: Lead (đợt `KT-745..KT-778`)
 **Phạm vi**: chỉ **bằng chứng**; không chạy QEMU/build, không sửa `spec/`, `kernel/`, `test/boot/`,
 `agent/QUEUE.md`, `agent/DECISIONS.md`, `agent/STATE.md`, `bin/lib/steps_check.sh`.
 
-> **KẾT LUẬN: K6 ĐẠT 18/22 dòng, 3 MỘT PHẦN, 0 KHÔNG, 1 N/A** trên HEAD `95cf3088` — bằng chứng
-> cổng gần nhất là **T2 #80** (`@1235eee6`) và **nightly #15** (`@05b7f766`, `dirty=0`); parity-baseline
+> **KẾT LUẬN: K6 ĐẠT 18/22 dòng, 3 MỘT PHẦN, 0 KHÔNG, 1 N/A** — neo theo bằng chứng cổng gần nhất:
+> **T2 #82** (`@36088c79`) và **nightly #17** (`@496e9def`, `dirty=0`); parity-baseline
 > `28/28` (xem `agent/JOURNAL/k6r02/parity-product-final-20261212.log`). Ba dòng MỘT PHẦN: `G4`
 > (soak 1000 chưa chạy lại trên kernel cuối — hạn chế soak dài), `N1` (phần cứng x86 K5′), `N3`
 > (vế đỏ-cũ mức ảnh v1 không tái hiện). Nợ **K6R-04** (persist 7 pha / C8) **đã nối** vào T2 (bước
