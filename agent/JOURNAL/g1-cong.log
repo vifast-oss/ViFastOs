@@ -195,3 +195,7 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 # step=mutation rc=0 wall_ms=3083000 label=Đột biến (`v2 mutants --all --jobs 1`: 41 mục = selfbreak + 40 đột biến / 60 khai báo đã thay thế, §9.9) log=step-3-mutation.log
 # build: algo=kt134-v6 inputs=1ca6807a36c9babb dirty=0
 # result=PASS
+# KT-773 — bảng 16×16 phủ ĐỦ 74 ký tự tiếng Việt (12 nguyên âm × 6 thanh + đ/Đ); 6 nguyên âm không dấu đi qua 8×8 phóng 2×
+#   đỏ-trước: thêm một ký tự ngoài bảng (U+A66E) ⇒ `bảng 16×16 thiếu glyph tiếng Việt: ['ꙮ'] (tổng ký tự kiểm: 75)` + `test result: FAILED. 0 passed; 1 failed`
+#   xanh: `test font16_phu_du_toan_bo_chu_tieng_viet ... ok` + `test result: ok. 41 passed; 0 failed`
+# KT-773 — glyph 8×8 KHÔNG đủ cho tiếng Việt đầy đủ dấu (DejaVu 8 px: "ế" đọc được, "ộ"/"ữ" nhoè) ⇒ mở `DM-12`
