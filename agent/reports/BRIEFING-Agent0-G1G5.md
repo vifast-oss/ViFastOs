@@ -208,7 +208,9 @@ Theo `scope`, thay đổi chỉ chạm tầng UI Gateway ⇒ `T2=batched`, `NIGH
 
 ## 4. Quyết định còn hiệu lực cho đợt này
 
-* **Không sửa `kernel/`, không sửa `spec/`**: mọi thứ chạy qua console + tầng 4–5.
+* **Mặc định không sửa `kernel/`, không sửa `spec/`**: mọi thứ chạy qua console + tầng 4–5.
+  **Ngoại lệ đã dùng**: `KT-769` sửa **lõi** `kernel/vifast-plat-riscv64/src/tlb.rs` (ack shootdown phải
+  đơn điệu) — đây là **sửa lỗi đúng đắn**, có ba ca đỏ-trước + `product-smp` chứng minh + T2/nightly đầy đủ.
 * `DM-02` (thêm slot tiến trình cho `user/uigw`) **chưa cần**: chưa có yêu cầu stream/resize.
 * Thay đổi kernel chỉ khi có **DM** kèm test đỏ-trước từ tầng trên (`D2-371`).
 
@@ -217,6 +219,7 @@ Theo `scope`, thay đổi chỉ chạm tầng UI Gateway ⇒ `T2=batched`, `NIGH
 * Renderer **thường trú** hai chiều (`gpusrv` + `inputsrv` nhận event sống) — `DM-02`/`DM-04`; bản one-shot đã xong (`KT-760`).
 * `DM-11`: audit bền trên `fssrv` (đang ghi JSONL ở host).
 * `DM-04`/`DM-05` khi cần terminal stream / file manager thật trong ảnh.
+* **`DM-12`** — terminal tiếng Việt: glyph 8×8 **không đủ** dấu (đo thật); phải đổi cỡ ô hoặc thêm lớp phủ 16×16.
 * Kiểm thị giác web UI (hiện đã kiểm bằng assertion HTTP, chưa chụp màn hình trong CI).
 
 ## 6. Điểm vào tài liệu
