@@ -215,7 +215,7 @@ Rà **độ phủ test** (không phải đọc cảm tính) tìm ra hai lỗi đ
    nhận bề ngang tính cho cả cửa sổ ⇒ chuỗi dài nhất kết thúc **ngoài viền phải**.
    Đo được số pixel màu chữ nằm ngoài cửa sổ (khối `scope=` dưới). Sửa: cấp bề ngang hẹp hơn đúng một glyph.
 * **Tiêu đề cửa sổ mất trắng khi nhãn dài**: `draw_text16` kiểm biên **fail-closed** (từ chối cả
-   khối) và `try_text` nuốt lỗi ⇒ nhãn dài ra **0 pixel** tiêu đề. Sửa: cắt nhãn theo bề ngang.
+   khối) và `try_text` nuốt lỗi ⇒ nhãn dài ra **không pixel nào** của tiêu đề. Sửa: cắt nhãn theo bề ngang.
 
 ```text scope=agent/JOURNAL/g1-cong.log
 # KT-778 — hai lỗi VẼ THẬT của renderer guest, phát hiện bằng rà độ phủ test (audit chỉ-đọc):
