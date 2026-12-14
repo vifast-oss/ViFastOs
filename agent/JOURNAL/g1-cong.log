@@ -261,3 +261,8 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 #     `# term: Tiếng Việt đủ dấu — Đắk Lắk, Đà Nẵng, hồ sơ, ữ ộ ễ ỹ ặ`
 #     `ViFastOS — hệ điều hành học thuật.`
 #   elf: `gpu_qemu.elf 82272 B` = 21 trang (ngân sách 23)
+# T2 #82 @36088c79 PASS 103/103 — bảng 8×16 phủ dấu câu/tiền tệ (KT-784) đi qua cổng đầy đủ
+# measure-key: commit=36088c79a07f3d9d4a762cfd6bcdf69b9914ff86 build-inputs=37a4daf85a4f10c7 kernel-inputs=d95dcb3926cb7901 dirty=0 untracked=0 toolchain=1.100.0 seeds=1000
+# gate-steps registered=103 ran=103 skipped=0 failed=0
+# step-time-total  1129004 ms  TỔNG gate --fast (T2)
+v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
