@@ -27,7 +27,7 @@ validator của cổng chạy nguyên như trước.
 
 1. **Process group riêng** — `perl -e 'setpgrp(0,0); exec @ARGV'`: QEMU **là leader** của group
    riêng, `PGID == PID == $!`. Dọn bằng `kill -TERM -- -$pgid` rồi `-KILL` sau `2 s`. **Không**
-   `pkill -f qemu-system` (AGENTS §7); mỗi lần kill còn kiểm `qg_group_has_qemu` (group phải **có**
+   `pkill -f qemu-system` (AGENTS §9); mỗi lần kill còn kiểm `qg_group_has_qemu` (group phải **có**
    QEMU) nên không bao giờ giết nhầm group khác.
 2. **Bằng chứng PGID đo được** — trước `exec`, perl ghi `pid`/`pgid` bằng `getpgrp(0)` ra
    `$QG_DIR/qg-$$-<seq>.binfo`; `qg_boot` đọc tệp đó ⇒ boot thoát trong `0,1 s` vẫn chứng minh được
