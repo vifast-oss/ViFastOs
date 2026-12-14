@@ -24,6 +24,8 @@
 //!
 //! Tài liệu mô hình: `v2/docs/k1c-sync.md` (`[TK]`).
 
+/// **`KT-769`** — công bố ack shootdown TLB **đơn điệu** (`DM-09`: `store` hạ ack ⇒ mất ack).
+pub mod ack;
 mod mailbox;
 mod mcs;
 mod tier2;
@@ -31,6 +33,7 @@ mod tier2;
 /// **KT-408** — kho ring trace 32 B trong `.corespace` NOLOAD (xem `kernel_ring.rs`).
 pub mod kernel_ring;
 
+pub use ack::ack_publish;
 pub use mailbox::{Mailbox, Msg, MsgKind, PowerState};
 pub use mcs::{Guard, McsLock, MAX_WAITERS};
 pub use tier2::{PostOutcome, Tier2Drain, Tier2Mailbox, Tier2Snapshot};

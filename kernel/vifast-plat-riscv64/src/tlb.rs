@@ -45,6 +45,10 @@ use vifast_plat_common::smp::{hart_bit, HartMask, MAX_HARTS};
 // **KT-409b**: phần ngữ nghĩa TLB/ASID nay ở `vifast_plat_riscv64_logic::tlb` (dời khỏi `plat-common`).
 use vifast_plat_common::Platform;
 pub use vifast_plat_riscv64_logic::tlb::*;
+/// **`KT-769`** — ack phải **đơn điệu** (`DM-09`): đường tự-ack từng dùng `store(seq)`, hạ ack
+/// xuống khi hart đã ack `seq` cao hơn từ yêu cầu của hart khác ⇒ người chờ `TimedOut` oan.
+/// Hàm + test đỏ-trước ở `vifast_sync::ack`.
+use vifast_sync::ack_publish;
 
 use crate::ipi;
 use crate::mmu;
@@ -532,7 +536,7 @@ pub fn shootdown(scope: FlushScope, timeout_ticks: u64) -> ShootdownOutcome {
     flush_scope(scope, asid);
     counters.record_flush(scope);
     if implicit_ack(active_on_mask, me) != 0 {
-        ACKED[me].store(seq, Ordering::SeqCst);
+        ack_publish(&ACKED[me], seq);
         counters.record_implicit();
     }
 
@@ -735,7 +739,7 @@ pub fn shootdown_broadcast(asid: u16, scope: FlushScope, timeout_ticks: u64) -> 
     // 1) Hart gọi flush **trước** (page table của chính nó vừa đổi) + ack ngầm (D2-68).
     flush_scope(scope, asid);
     counters.record_flush(scope);
-    ACKED[me].store(seq, Ordering::SeqCst);
+    ack_publish(&ACKED[me], seq);
     counters.record_implicit();
     // 2) Post `TlbFlush` cho mọi hart online khác; slot mang `(asid, scope)` — người nhận
     //    `handle_kinds` flush đúng thẻ ASID, **không** adopt `satp` khi ASID không phải lease kernel.
