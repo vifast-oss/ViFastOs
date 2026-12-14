@@ -138,3 +138,11 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 # step=mutation rc=0 wall_ms=3093000 label=Đột biến (`v2 mutants --all --jobs 1`: 41 mục = selfbreak + 40 đột biến / 60 khai báo đã thay thế, §9.9) log=step-3-mutation.log
 # build: algo=kt134-v6 inputs=5c7d4c30ccb6f588 dirty=0
 # result=PASS
+# T2 #74 @d2df4c72 FAIL 102/103 — 1 bước đỏ là FLAKE đã phân loại `T-INFRA` (D2-07, chạy lại MỘT lần)
+# measure-key: commit=d2df4c7253bc933982e010c7646413e15a29e693 build-inputs=efde17931114af85 kernel-inputs=279d315fa8a09a05 dirty=0 untracked=0 toolchain=1.100.0 seeds=1000
+# gate-steps registered=103 ran=103 skipped=0 failed=1
+# step-time-total  1107926 ms  TỔNG gate --fast (T2)
+# đỏ: `QEMU vishell + u1b-demo (KT-424)` — `not ok 8 - KT-436b: netsrv rút tên khi thoát` (thiếu
+# `# ns: unregister name=net ok=1` trong main.log) ⇒ cùng bước chạy lại MỘT lần (`--only 90`):
+# `ok 8 - KT-436b: netsrv rút tên khi thoát` + `ok 56 - vishell.sh: … (7 boot, ca âm)` ⇒ T-INFRA.
+# v2 gate --fast: FAIL
