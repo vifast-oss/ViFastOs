@@ -151,6 +151,23 @@ Chỗ dư này **chưa** dùng để nhét khối CJK vào guest: bảng CJK né
 lớn hơn số dư cộng thêm code giải mã — muốn CJK trong ảnh guest thì cần **Demand Ticket** cho
 ngân sách trang hoặc cơ chế nạp font từ đĩa (`DM-02`/`DM-04`), không phải một bản vá nhỏ.
 
+## 3d. Phủ ký tự tiếng Việt: 74/74 (`KT-773`)
+
+Bất biến của "OS tiếng Việt là chính" được **máy kiểm**: bảng 16×16 phải phủ đủ 12 nguyên âm ×
+6 thanh điệu + `đ`/`Đ`. Sáu nguyên âm dạng **không dấu** (`a e i o u y`) là ASCII nên đi qua đường
+`FONT_8X8` phóng 2× — vẫn phải vẽ được, không rơi vào dấu `?`. Ca đỏ-trước: thêm một ký tự ngoài
+bảng (U+A66E) thì test đỏ đúng thông điệp; bảng hiện tại xanh.
+
+```text scope=agent/JOURNAL/g1-cong.log
+# KT-773 — bảng 16×16 phủ ĐỦ 74 ký tự tiếng Việt (12 nguyên âm × 6 thanh + đ/Đ); 6 nguyên âm không dấu đi qua 8×8 phóng 2×
+#   đỏ-trước: thêm một ký tự ngoài bảng (U+A66E) ⇒ `bảng 16×16 thiếu glyph tiếng Việt: ['ꙮ'] (tổng ký tự kiểm: 75)` + `test result: FAILED. 0 passed; 1 failed`
+#   xanh: `test font16_phu_du_toan_bo_chu_tieng_viet ... ok` + `test result: ok. 41 passed; 0 failed`
+```
+
+**Giới hạn còn lại**: terminal 80×24 vẫn dùng glyph 8×8 nên **không** hiện được dấu — đo thử
+DejaVu 8 px thấy dấu nhoè ở chữ nhiều dấu, nên 8×8 **không đủ**; đã mở `DM-12` (đổi cỡ ô sang
+8×16 giữ 80 cột, hoặc lớp phủ 16×16), không phải bản vá nhỏ.
+
 ## 4. Quyết định còn hiệu lực cho đợt này
 
 * **Không sửa `kernel/`, không sửa `spec/`**: mọi thứ chạy qua console + tầng 4–5.
