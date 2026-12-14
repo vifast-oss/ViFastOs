@@ -145,7 +145,8 @@ Bước cổng gọi `check-rules` (nhãn bước trong log cổng là `luật m
 ```
 
 Ngân sách OD-K6-5 cho cả năm luật là **sáu mươi giây**; số đo thực tế nằm trong khối trên. Luật
-VIII chiếm phần lớn wall vì nó chạy mười ba ca phá, mỗi ca một tiến trình riêng trên bản copy.
+VIII chiếm phần lớn wall vì nó chạy toàn bộ ca phá trong `test/rules/verify-script-regressions.txt`
+(đếm số dòng tệp đó), mỗi ca một tiến trình riêng trên bản copy.
 Wall này đo khi **không** có QEMU ngoài (`kt80-orphan.log` rỗng trước cổng).
 
 Cổng đầy đủ (`v2 check` + `gate --fast`), clippy và ảnh sản phẩm:
@@ -172,10 +173,10 @@ không dùng để kết luận hiệu năng**; năm luật thì đo riêng ở 
 
 ## 8. Ngoại lệ và giới hạn đã biết
 
-- **Số ngoại lệ**: `legacy=` trong khối `scope=` của mục §7 = **mười chín** tệp **lịch sử** (viết
-  trước ngày OD-K6-5 hiệu lực, `2026-11-17`) + các tệp `kind = "pre_existing"` (vi phạm **đường
-  `key=value`** mới siết theo phản biện: `K6-DOD` chủ KT-76, `k6-exec` chủ KT-74, `k6-persist` chủ
-  KT-75, `k6-parity` chủ KT-77a). Mỗi mục có `owner` + `debt` + `sha256` của bản HEAD + **hạn máy
+- **Số ngoại lệ**: đọc **thẳng từ** `test/rules/numbers-policy.toml` (khối `[[legacy]]`) — mục cũ
+  ghi "mười chín" đã sai; sau `D2-372` còn lại các báo cáo lịch sử `agent/reports/` + `kt76-criteria.txt`
+  + `K6-DOD.md`. **Không còn** mục `kind = "pre_existing"` nào (registry hiện chỉ có `[[legacy]]`),
+  và `docs/guides/k6-parity.md` đã bị xoá khỏi cây từ trước. Mỗi mục có `owner` + `debt` + `sha256` của bản HEAD + **hạn máy
   kiểm** `expires_task = "KT-82"` (và `expires_at` nếu cần): quá hạn ⇒ luật I tự ĐỎ `E1_EXPIRED`,
   không phụ thuộc trí nhớ người (A1-179). Ghim sha của bản **đã commit** (HEAD) nên bản nháp đang
   sửa của task khác không làm đỏ oan; commit bản sửa là ĐỎ cho tới khi xử lý lại.

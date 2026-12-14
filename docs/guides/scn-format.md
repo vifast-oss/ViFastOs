@@ -2,7 +2,8 @@
 # Định dạng `.scn` — bản nháp `[TK]` (KT-04c)
 
 Trạng thái: **REVIEW**. Thiết kế §9.3 chỉ cho **struct Rust** `Scenario{name, config, setup, threads, expect}`
-+ `enum Step`; **không** có cú pháp tệp, schema hay version, và repo chưa có `.scn` nào. Tệp này chốt
++ `enum Step`; **không** có cú pháp tệp, schema hay version — và repo **đã** có các kịch bản `.scn`
+  (đếm thẳng trong `test/scn/`; tài liệu này là định dạng để viết chúng). Tệp này chốt
 **chiếu văn bản 1:1** của §9.3 để KT-08 (`vifast-scenario`) và KT-11 (`vifast-ktest`) cùng đọc (D2-13).
 
 ## 1. Quan hệ với §9.3
@@ -34,12 +35,12 @@ reply_recv, nb_send_recv, nb_send_wait, yield, wait_addr, wake_addr, clock_read,
 
 ## 3. Ràng buộc máy kiểm (`v2/test/scn/check_scn.py`)
 
-1. `version = 1`; `name` trùng tên tệp; `name`/`tags` không trùng toàn bộ 21 tệp.
+1. `version = 1`; `name` trùng tên tệp; `name`/`tags` không trùng toàn bộ tệp trong `test/scn/`.
 2. `op` phải có thật: syscall 0..15 trong `spec/abi.toml`, hoặc `invoke` với `Object.Method` có trong
    `[object]` của spec (hoặc draft reserved `v2/docs/abi-reserved-objects.toml`).
 3. `=>` phải là `ok` hoặc tên đúng một trong 19 mã lỗi.
 4. Cap dùng ở bước phải khai trong `caps` (dataflow tối thiểu).
-5. Đúng **21 tệp**; phủ **11 nhóm** (9 nhóm QD §4 + notification + nhóm mở rộng; xem mục 4); **bắt buộc** có ca `20-exit-procsrv-chua-recv`
+5. Số tệp và số nhóm **đọc từ máy** (`test/scn/check_scn.py`: `TAG_GROUPS`, và đòi đủ tệp); bảng mục 4 dưới đây là nhóm đầu tiên, đã có thêm nhóm VM; **bắt buộc** có ca `20-exit-procsrv-chua-recv`
    với một bước `exit`.
 6. Tệp chưa viết được vì ABI thiếu phải ghi `blocked = "thiếu ABI: ..."` và **không** có bước;
    máy kiểm đếm và in ra (DoD KT-04c: "ca không viết được → BLOCKED 'thiếu ABI'").
@@ -54,7 +55,7 @@ kiểm ngay sau khi bước trả về; với `exit`/`debug_halt` kiểm ngay sa
 xử lý xong. Phải khớp cả tên trạng thái và trường (`call=false`, `fault=Exit{code}` so mã). Không kiểm
 giữa các bước, không suy diễn trạng thái khi chưa có interpreter (KT-09).
 
-## 4. 21 kịch bản và nhóm phủ (QD §4)
+## 4. Các kịch bản và nhóm phủ (QD §4; bảng đầu, danh sách đầy đủ ở `test/scn/check_scn.py`)
 
 | # | Tệp | Nhóm QD §4 |
 |---|---|---|
