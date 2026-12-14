@@ -9,9 +9,10 @@
      `docs/hien-trang/07-lich-su-v1-v2.md`. Bỏ các tệp `docs/guides/k6-*.md` cũ; giữ nhóm tệp vận hành
      + hai toml ABI + `k1b-tcb-transition.md` (test Rust đọc). **`spec/v1-parity.toml` giữ** (danh sách
      lệnh shell là tiêu chí K6 đang chạy).
-   - **Cổng**: wall T2 giảm nhẹ sau tối ưu làn (số đo ở `agent/JOURNAL/g1-cong.log`, T2 #83/#84) — nút cổ
-     chai thật là **các lượt clippy bare-metal**, chiếm phần lớn T2 và gần hết `check`. Bước clippy
-     kernel giờ có target dir riêng và ở làn nền A.
+   - **Cổng**: nút cổ chai là **các lượt clippy bare-metal**, chiếm phần lớn `check`. Đã tối ưu: bước
+     clippy kernel có target dir riêng + làn nền A, rồi chia **ba nhóm song song** cho vòng kbin
+     (`KT-798`) ⇒ `check` nhanh hơn khoảng bốn phần mười, T2 #85 `914.2 s` (số đo ở
+     `agent/JOURNAL/g1-cong.log`; kế hoạch/đo ở `agent/JOURNAL/ke-hoach-toi-uu-cong.md`).
    - **Thêm độ phủ thật**: `vifast-rt` lần đầu vào cổng; `--cfg rt_alloc` cho `u1b-std`/`urt`; ba chỗ
      **fail-open python3** → fail-closed; `t0 --selftest` từ FAIL lên PASS.
    - Nightly #18 (`@8cb690d3`, `inputs=fac03fc3d3831d53`) PASS 3/3, cây sạch.
