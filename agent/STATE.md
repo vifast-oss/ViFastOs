@@ -5,7 +5,7 @@ Lịch sử trước đợt dọn lưu tại tag **`docs-archive-2026-12`**.
 
 ```
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-13 (G1 ĐẠT + G2/G3/G4 một phần, 0 dòng kernel) ===
-HEAD          : `9840c9f0` (sổ nightly `KT-764`) — **T2 #73 PASS 103/103 `@3b62de19`** + **nightly #12 PASS 3/3 `@798cb439`**; `check` PASS; **ca QEMU UI trong guest PASS** (`KT-760`).
+HEAD          : `de90a6cd` (sổ T2 `KT-766`) — **T2 #76 PASS 103/103 `@f31317e6`** + **nightly #12 PASS 3/3 `@798cb439`**; `check` PASS; **ca QEMU UI trong guest xanh trong cổng** (`KT-760`).
 KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai chiều + `Files (guest)` từ `ls` thật);
                 **G3 một phần** (2 tab đồng bộ + nối lại `last_seq` ⇒ **delta** nếu còn cửa sổ, **Snapshot** nếu đã trượt
                 256 sự kiện — live `--g3`, `--g3b`);

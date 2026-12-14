@@ -34,6 +34,13 @@ web UI DOM thuần). Shell U-mode phát `Event::Snapshot` dạng **hex text** tr
 ```
 
 ```text scope=agent/JOURNAL/g1-cong.log
+# T2 #76 @f31317e6 PASS 103/103 — ca QEMU **UI trong guest** xanh trong cổng (KT-760/765)
+# gate-steps registered=103 ran=103 skipped=0 failed=0
+# step-time-total  1064731 ms  TỔNG gate --fast (T2)
+# ca UI: `ok 4 - gpu.sh: cây Semantic UI trong guest bằng font 16×16 (PPM có chữ tiếng Việt/CJK, mực khớp evidence)`
+```
+
+```text scope=agent/JOURNAL/g1-cong.log
 # build: algo=kt134-v6 inputs=7251d0e509fc14cf dirty=0
 ```
 
