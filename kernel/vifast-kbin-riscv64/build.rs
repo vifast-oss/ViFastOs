@@ -106,6 +106,25 @@ const WATCH: &[&str] = &[
     "../../user/virtio-u/src/pool.rs",
     "../../lib/vifast-net/src/lib.rs",
     "../../lib/vifast-virtio/src/lib.rs",
+    // **`KT-765`** — mọi tệp của `vifast-virtio` mà chương trình U-mode **dùng trực tiếp** phải
+    // theo dõi: thiếu một tệp ⇒ sửa font/hàm vẽ **không** dựng lại ELF, và cổng đo **elf cũ**
+    // trong khi báo xanh (đúng lỗi đã xảy ra ở T2 #73: `gpu_qemu.elf` vẫn 61.792 B sau `KT-757`).
+    "../../lib/vifast-virtio/src/gpu.rs",
+    "../../lib/vifast-virtio/src/glyph16_table.rs",
+    "../../lib/vifast-virtio/src/gpu_console.rs",
+    "../../lib/vifast-virtio/src/gpudev.rs",
+    "../../lib/vifast-virtio/src/input.rs",
+    "../../lib/vifast-virtio/src/inputdev.rs",
+    "../../lib/vifast-virtio/src/rng.rs",
+    "../../lib/vifast-virtio/src/rngdev.rs",
+    "../../lib/vifast-virtio/src/dma.rs",
+    "../../lib/vifast-virtio/src/mmio.rs",
+    "../../lib/vifast-virtio/src/pcibus.rs",
+    "../../lib/vifast-virtio/src/queue.rs",
+    "../../lib/vifast-virtio/src/features.rs",
+    "../../lib/vifast-virtio/src/pci.rs",
+    "../../lib/vifast-virtio/src/blkdev.rs",
+    "../../lib/vifast-virtio/src/netdev.rs",
     // **`KT-422c`** — `fs_qemu.elf` (driver `virtio-blk` + `vifast-fs` U-mode). Mọi tệp nguồn mà
     // ELF này link: chương trình + 3 crate dịch vụ + crate giao thức dùng chung.
     "../../user/programs/fs_qemu.rs",
