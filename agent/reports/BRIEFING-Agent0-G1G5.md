@@ -31,7 +31,7 @@ web UI DOM thuần). Shell U-mode phát `Event::Snapshot` dạng **hex text** tr
 ```
 
 ```text scope=agent/JOURNAL/g1-cong.log
-# T2 #73 @3b62de19 — mốc xanh trước đợt KT-757..771
+# T2 #73 @3b62de19 PASS (KT-757 font 16 đấu vào cả hai renderer)
 # step-time-total  1094543 ms  TỔNG gate --fast (T2)
 # gate-steps registered=103 ran=103 skipped=0 failed=0
 ```
