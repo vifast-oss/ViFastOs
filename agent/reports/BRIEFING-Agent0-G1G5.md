@@ -206,6 +206,29 @@ Theo `scope`, thay đổi chỉ chạm tầng UI Gateway ⇒ `T2=batched`, `NIGH
 #   xanh: `test web_index_co_viewport_va_media_responsive ... ok` + `test result: ok. 1 passed; 0 failed`
 ```
 
+## 3f. Hai lỗi vẽ thật của renderer guest (`KT-778`)
+
+Rà **độ phủ test** (không phải đọc cảm tính) tìm ra hai lỗi đang xảy ra trong ảnh guest, cả hai đều
+**im lặng** — không lỗi, không log, ảnh chụp ca QEMU vẫn xanh vì bộ chấm chỉ chấm ba điểm hình học:
+
+1. **Con của `List` tràn phải, đè viền**: con được thụt vào một glyph (`x + GLYPH16_W`) nhưng vẫn
+   nhận bề ngang tính cho cả cửa sổ ⇒ chuỗi dài nhất kết thúc ở 632 px trong khi viền phải ở 623.
+   Đo được **36 pixel** màu chữ nằm ngoài cửa sổ. Sửa: cấp bề ngang hẹp hơn đúng một glyph.
+2. **Tiêu đề cửa sổ mất trắng khi nhãn dài**: `draw_text16` kiểm biên **fail-closed** (từ chối cả
+   khối) và `try_text` nuốt lỗi ⇒ nhãn dài ra **0 pixel** tiêu đề. Sửa: cắt nhãn theo bề ngang.
+
+```text scope=agent/JOURNAL/g1-cong.log
+# KT-778 — hai lỗi VẼ THẬT của renderer guest, phát hiện bằng rà độ phủ test (audit chỉ-đọc):
+#   (1) con của `List` thụt 1 glyph nhưng vẫn nhận `text_w` của cả cửa sổ ⇒ chuỗi dài kết thúc ở 632 px
+#       trong khi viền phải ở 623 ⇒ đè viền + tràn ngoài cửa sổ, im lặng;
+#   (2) nhãn `Window` dài ⇒ `draw_text16` từ chối CẢ KHỐI (fail-closed) và `try_text` nuốt lỗi ⇒ tiêu đề mất trắng.
+#   đỏ-trước: `có 36 pixel màu chữ ListItem ở x >= 624 (ngoài cửa sổ)` + `tiêu đề cửa sổ dài ra 0 pixel`
+#              ⇒ `test result: FAILED. 6 passed; 2 failed`
+#   xanh sau sửa: `test list_con_khong_tran_ra_ngoai_cua_so ... ok`, `test nhan_window_dai_van_hien_trong_cua_so ... ok`
+#              ⇒ `test result: ok. 8 passed; 0 failed`; cả bộ gpusrv `17 + 8 + 19` xanh
+#   QEMU sau sửa: `bash test/boot/gpu.sh` → 4 TAP xanh (ca UI `ok 4` vẫn khớp mực evidence)
+```
+
 ## 4. Quyết định còn hiệu lực cho đợt này
 
 * **Mặc định không sửa `kernel/`, không sửa `spec/`**: mọi thứ chạy qua console + tầng 4–5.
