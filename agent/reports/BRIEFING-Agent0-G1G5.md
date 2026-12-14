@@ -1,6 +1,8 @@
-# BRIEFING Agent 0 — Headless UI Gateway G1→G5 (mức host, không đụng kernel)
+# BRIEFING Agent 0 — Headless UI Gateway G1→G5 (host + renderer **trong guest**)
 
-Cập nhật: sáng Chủ nhật. Mọi con số dưới đây dán nguyên văn từ tệp đã commit (khối `scope=`), không viết tay.
+Cập nhật: rạng sáng 2026-12-15 (sau đợt `KT-745..KT-776`). Mọi con số dưới đây dán nguyên văn từ tệp
+đã commit (khối `scope=`), không viết tay. **Phạm vi đã mở rộng**: ngoài tầng host, G5 nay có
+renderer **trong guest** (`KT-760`) và một bản vá **kernel core** (`KT-769`, ack shootdown TLB).
 
 ## 1. Đã có gì (chạy được ngay trên máy đo)
 
