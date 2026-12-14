@@ -29,6 +29,37 @@ fn http_serves_web_assets() {
     }
 }
 
+/// **`KT-775`** — trang web phải **responsive** (G5 "Native + Mobile"): có `viewport` cho thiết bị
+/// di động và **ít nhất một** `@media` đổi bố cục. Trước đây tính năng này có trong HTML nhưng
+/// **không** có máy kiểm, nên một lần dọn CSS là mất âm thầm.
+#[test]
+fn web_index_co_viewport_va_media_responsive() {
+    let srv = HostedServer::start("127.0.0.1:0", 100).expect("khởi động server");
+    let mut s = TcpStream::connect(srv.addr()).expect("kết nối HTTP");
+    s.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    let mut body = String::new();
+    s.read_to_string(&mut body).unwrap();
+    assert!(body.starts_with("HTTP/1.1 200 OK"), "{body}");
+    assert!(
+        body.contains("name=\"viewport\""),
+        "trang thiếu thẻ viewport (mobile sẽ co theo 980px mặc định)"
+    );
+    assert!(
+        body.contains("@media"),
+        "trang thiếu @media — không có bố cục riêng cho màn hẹp"
+    );
+    // Bố cục hẹp phải thật sự **đổi** grid, không chỉ khai báo suông.
+    let media_idx = body.find("@media").expect("@media");
+    let after = &body[media_idx..];
+    let end = after.find('}').map(|i| i + 1).unwrap_or(after.len());
+    assert!(
+        after[..end].contains("grid-template-columns"),
+        "khối @media đầu tiên không đổi grid-template-columns: {:?}",
+        &after[..end.min(160)]
+    );
+}
+
 #[test]
 fn two_ws_clients_sync_and_reconnect_delta() {
     let srv = HostedServer::start("127.0.0.1:0", 100).expect("khởi động server");
