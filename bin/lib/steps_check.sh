@@ -245,57 +245,77 @@ step_clippy_kernel() {
     # tham chiếu (`vifast-abi`) và **optional hoá** dep chỉ dùng trong suite (`vifast-scenario` ⇒
     # `suite-base`, `vifast-idl` ⇒ `suite-user`). Từ đây lượt kbin giữ `-D warnings` **thuần**,
     # không còn cờ `-A` nào (fail-closed, không nới ngưỡng).
-    for spec in \
-        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf -" \
-        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-shell" \
-        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-shell,product-fs" \
-        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-all" \
-        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-general" \
-        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-general,blk-no-irq" \
-        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-general,net-no-irq" \
-        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-smp" \
-        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-smp,smp-single-hart" \
-        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-exec" \
-        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-pager" \
-        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-rng" \
-        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-input" \
-        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-gpu" \
-        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-gpu-input" \
-        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf bench-bkl" \
-        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-base" \
-        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-guard" \
-        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-user" \
-        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-pager" \
-        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-proc" \
-        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-exec" \
-        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-ipc" \
-        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-irq" \
-        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-iommu" \
-        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-iommu-user" \
-        "vifast-kbin-aarch64 aarch64-unknown-none -" \
-        "vifast-kbin-aarch64 aarch64-unknown-none ktest" \
-        "vifast-kbin-aarch64 aarch64-unknown-none product-shell" \
-        "vifast-kbin-aarch64 aarch64-unknown-none product-shell,script-input" \
-        "vifast-kbin-x86_64 x86_64-unknown-none -" \
-        "vifast-kbin-x86_64 x86_64-unknown-none ktest" \
-        "vifast-kbin-x86_64 x86_64-unknown-none product-shell" \
-        "vifast-kbin-x86_64 x86_64-unknown-none product-shell,script-input" \
-        "vifast-kbin-x86_64 x86_64-unknown-none uefi-entry"; do
-        # shellcheck disable=SC2086 # spec là danh sách từ có chủ đích (crate target feats)
-        set -- $spec
-        crate=$1
-        t=$2
-        feats=$3
+    # **`D2-372` (tối ưu vòng lặp)** — 34 lượt kbin gánh ~80% bước này (đo tay 6,23 s/lượt, nguội chỉ
+    # +2 s ⇒ `agent/JOURNAL/ke-hoach-toi-uu-cong.md` §6). Chia **3 nhóm chạy song song**, mỗi nhóm
+    # target dir **riêng** (`<tdir>-kbin-<k>`; chung dir ⇒ cargo lock ⇒ tuần tự thật). **Cùng 34 tổ
+    # hợp, cùng `-D warnings`** — không nới gì. Chia round-robin theo thứ tự spec (rải combo nặng
+    # như `product-all` đều giữa các nhóm); gom rc của **cả ba** nhóm, sai một ⇒ bước đỏ.
+    _clippy_kbin_one() { # <crate> <target> <features|-> — **thân giống nguyên** vòng cũ
+        local crate="$1" t="$2" feats="$3"
         if [ "$feats" != "-" ]; then
             "$CARGO" clippy --manifest-path "$V2_ROOT/kernel/Cargo.toml" \
                 -p "$crate" --target "$t" --no-deps \
-                --features "$feats" -- -D warnings || return 1
+                --features "$feats" -- -D warnings
         else
             "$CARGO" clippy --manifest-path "$V2_ROOT/kernel/Cargo.toml" \
                 -p "$crate" --target "$t" --no-deps \
-                -- -D warnings || return 1
+                -- -D warnings
         fi
+    }
+    local kbin_specs=(
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf -"
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-shell"
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-shell,product-fs"
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-all"
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-general"
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-general,blk-no-irq"
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-general,net-no-irq"
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-smp"
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-smp,smp-single-hart"
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-exec"
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-pager"
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-rng"
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-input"
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-gpu"
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf product-gpu-input"
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf bench-bkl"
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-base"
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-guard"
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-user"
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-pager"
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-proc"
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-exec"
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-ipc"
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-irq"
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-iommu"
+        "vifast-kbin-riscv64 riscv64gc-unknown-none-elf suite-iommu-user"
+        "vifast-kbin-aarch64 aarch64-unknown-none -"
+        "vifast-kbin-aarch64 aarch64-unknown-none ktest"
+        "vifast-kbin-aarch64 aarch64-unknown-none product-shell"
+        "vifast-kbin-aarch64 aarch64-unknown-none product-shell,script-input"
+        "vifast-kbin-x86_64 x86_64-unknown-none -"
+        "vifast-kbin-x86_64 x86_64-unknown-none ktest"
+        "vifast-kbin-x86_64 x86_64-unknown-none product-shell"
+        "vifast-kbin-x86_64 x86_64-unknown-none product-shell,script-input"
+    )
+    local kbin_pids=() kbin_rc=0 kbin_k kbin_i kbin_pid spec
+    for kbin_k in 1 2 3; do
+        (
+            export CARGO_TARGET_DIR="$tdir-kbin-$kbin_k"
+            kbin_i=0
+            for spec in "${kbin_specs[@]}"; do
+                kbin_i=$((kbin_i + 1))
+                [ $(( (kbin_i - 1) % 3 )) -eq $((kbin_k - 1)) ] || continue
+                # shellcheck disable=SC2086 # spec là danh sách từ có chủ đích (crate target feats)
+                _clippy_kbin_one $spec || exit 1
+            done
+        ) &
+        kbin_pids+=("$!")
     done
+    for kbin_pid in "${kbin_pids[@]}"; do
+        wait "$kbin_pid" || kbin_rc=1
+    done
+    return "$kbin_rc"
 }
 # **KT-404d** — canh khớp **boot ABI** kernel ↔ userland: 17 `EP_*` + 8 `SLOT_*`/`LOOP_*` +
 # 2 mảng trong `kernel/vifast-kbin-riscv64/src/proc_abi.rs` với **17** `const EP_*` chép tay

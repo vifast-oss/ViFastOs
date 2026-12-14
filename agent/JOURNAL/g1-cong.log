@@ -291,3 +291,8 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 # step=mutation rc=0 wall_ms=2963000 label=Đột biến (`v2 mutants --all --jobs 1`: 41 mục = selfbreak + 40 đột biến / 60 khai báo đã thay thế, §9.9) log=step-3-mutation.log
 # build: algo=kt134-v6 inputs=fac03fc3d3831d53 dirty=0
 # result=PASS
+# check sau tối ưu D2-372 (clippy kbin 34 lượt → 3 nhóm song song, target dir riêng) — PASS
+# # step-time workspace kernel: clippy host-testable (KT-409) 127419 ms
+# # gate-wall 179720 ms (179.7 s)
+# # gate-lane-time main=43346 ms F=62779 ms A=173923 ms D=36870 ms E=65171 ms B=21963 ms C=62444 ms sau=4788 ms
+# (trước tối ưu: wall 305746/309600 ms; clippy kernel 256141/260264 ms)
