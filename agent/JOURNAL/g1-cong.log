@@ -153,3 +153,7 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 # ca UI: `ok 4 - gpu.sh: cây Semantic UI trong guest bằng font 16×16 (PPM có chữ tiếng Việt/CJK, mực khớp evidence)`
 # elf: `gpu_qemu.elf 86368 B` (WATCH KT-765 dựng lại thật, không còn đo elf cũ)
 v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
+# transcript sống `uigw-live.sh --all --seconds 10` @85347cbd — chạy lại sau KT-751..765 (bản cũ trước các lát đó)
+# live: render ok 1844048 B ⇒ /tmp/uigw-all.png
+# live: OK — shell thật trả về danh sách tiến trình, khung Snapshot đi qua bridge
+# lines=74 rc=0 (transcript đầy đủ: agent/JOURNAL/g1-live-all.log)
