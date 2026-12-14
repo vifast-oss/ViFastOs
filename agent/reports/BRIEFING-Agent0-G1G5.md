@@ -165,7 +165,7 @@ bảng (U+A66E) thì test đỏ đúng thông điệp; bảng hiện tại xanh.
 ```
 
 **Giới hạn còn lại**: terminal (lưới ký tự rộng) vẫn dùng glyph 8×8 nên **không** hiện được dấu —
-đo thử DejaVu cỡ 8 px thấy dấu nhoè ở chữ nhiều dấu, nên 8×8 **không đủ**; đã mở `DM-12` (đổi cỡ ô
+đo thử DejaVu ở cỡ ô nhỏ thấy dấu nhoè ở chữ nhiều dấu, nên cỡ đó **không đủ**; đã mở `DM-12` (đổi cỡ ô
 sang 8×16 giữ nguyên số cột, hoặc lớp phủ 16×16), không phải bản vá nhỏ.
 
 ## 4. Quyết định còn hiệu lực cho đợt này
