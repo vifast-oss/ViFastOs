@@ -179,3 +179,7 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 # step=mutation rc=0 wall_ms=3074000 label=Đột biến (`v2 mutants --all --jobs 1`: 41 mục = selfbreak + 40 đột biến / 60 khai báo đã thay thế, §9.9) log=step-3-mutation.log
 # build: algo=kt134-v6 inputs=f49c6392868cc471 dirty=0
 # result=PASS
+# KT-771 — LTO fat cho riêng ảnh `gpu_qemu` (ngân sách `MAX_INIT_PAGES` đã kín): `gpu_qemu.elf 86368 B → 78176 B`
+#   (giảm 8192 B = 2 trang; 22 trang → 20 trang). Ca QEMU kiểm lại: `bash test/boot/gpu.sh` → cả 4 TAP xanh:
+#   `ok 1 - gpu.sh: virtio-gpu vẽ ở U-mode …`, `ok 2 - … terminal đồ hoạ 80×24 …`,
+#   `ok 3 - … ảnh gộp product-gpu-input …`, `ok 4 - … cây Semantic UI trong guest bằng font 16×16 …`
