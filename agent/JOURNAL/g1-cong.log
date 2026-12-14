@@ -157,3 +157,4 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 # live: render ok 1844048 B ⇒ /tmp/uigw-all.png
 # live: OK — shell thật trả về danh sách tiến trình, khung Snapshot đi qua bridge
 # lines=74 rc=0 (transcript đầy đủ: agent/JOURNAL/g1-live-all.log)
+# ui tests @ee7612c2: `cargo test -p vifast-ui-proto -p vifast-gateway-core -p vifast-uigw` → tổng passed=86
