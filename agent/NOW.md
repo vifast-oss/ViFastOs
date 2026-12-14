@@ -73,11 +73,12 @@
   (T2 #76 xanh trong cổng). Khối **CJK tắt trong ảnh guest** vì trần `MAX_INIT_PAGES` = 32 trang
   (`gpu_qemu.elf` 86.368 B = 22 trang); host PNG vẫn vẽ đủ CJK. Muốn CJK trong guest ⇒ cần DM xin
   ngân sách trang hoặc nạp font từ đĩa (`DM-02`/`DM-04`).
-- **Việc nặng kế tiếp**: `T2` + `nightly --core` trên HEAD chốt **đã xanh** (T2 #76 `/ nightly #12);
+- **Việc nặng kế tiếp**: `T2` + `nightly --core` trên HEAD chốt **đã xanh** (T2 #80 / nightly #15);
   lượt kế chỉ cần khi HEAD đổi bao đóng kernel — kiểm `./bin/vifast scope --since <HEAD cũ>`.
 - **`DM-08`** (định danh 2 hash) chờ duyệt; **`DM-10`** đã đóng bằng `KT-744` (`gate --only` lặp, nhãn
-  `PARTIAL`); **`DM-09`** (gốc kernel `tlb timeouts`) vẫn mở. Nightly hiện hành để tái dùng là **#12**
-  (`@798cb439`, `inputs=5c7d4c30ccb6f588`) — kiểm bằng `./bin/vifast scope` trước khi chạy lại.
+  `PARTIAL`); **`DM-09`** đã vá **hai gốc** (`KT-473c` + `KT-769`), còn mở nếu flake tái diễn; **`DM-12`**
+  (terminal tiếng Việt). Nightly hiện hành để tái dùng là **#15** (`@05b7f766`, `inputs=1ca6807a36c9babb`) —
+  kiểm bằng `./bin/vifast scope` trước khi chạy lại.
 - **`KT-740` (G2)**: `user/termsrv` bọc shell thật qua `spawn` (`KT-731`) — mở Demand Ticket `DM-02` / `DM-04` trong [`agent/DEMAND.md`](DEMAND.md) ngay khi test đỏ đụng giới hạn `MAX_PROCS=6` hoặc `term.vidl`.
 
 ## 8 việc gần nhất đã chốt
