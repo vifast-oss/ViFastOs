@@ -1078,21 +1078,28 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
         let virtio_u_small: Vec<&str> = virtio_u_cfgs.iter().chain(small.iter()).copied().collect();
         let mmio_small: Vec<&str> = mmio_cfgs.iter().chain(small.iter()).copied().collect();
         let empty_small: Vec<&str> = small.to_vec();
+        // **`KT-771`** — **LTO fat** cho riêng ảnh `gpu_qemu` (`MAX_INIT_PAGES` đã kín):
+        // tiền lệ block FS đo `96.600 → 84.312 B` (26 → 23 trang). `embed-bitcode` phải bật ở
+        // **mọi** rlib tham gia link; `lto=fat` ở bước link (cờ cuối thắng).
+        let lto = ["-C", "lto=fat", "-C", "embed-bitcode=yes"];
+        let rt_alloc_lto: Vec<&str> = rt_alloc_small.iter().chain(lto.iter()).copied().collect();
+        let virtio_u_lto: Vec<&str> = virtio_u_small.iter().chain(lto.iter()).copied().collect();
+        let mmio_lto: Vec<&str> = mmio_small.iter().chain(lto.iter()).copied().collect();
+        let empty_lto: Vec<&str> = empty_small.iter().chain(lto.iter()).copied().collect();
         let gpu_libs = user::rlibs(
             dir,
             TARGET,
             &[
-                Rlib::new("vifast_user_abi", "../../user/runtime/lib.rs", &[])
-                    .with(&rt_alloc_small),
-                Rlib::new("vifast_abi", "../../lib/vifast-abi/src/lib.rs", &[]).with(&empty_small),
+                Rlib::new("vifast_user_abi", "../../user/runtime/lib.rs", &[]).with(&rt_alloc_lto),
+                Rlib::new("vifast_abi", "../../lib/vifast-abi/src/lib.rs", &[]).with(&empty_lto),
                 Rlib::new("vifast_virtio", "../../lib/vifast-virtio/src/lib.rs", &[])
-                    .with(&empty_small),
+                    .with(&empty_lto),
                 Rlib::new(
                     "vifast_virtio_u",
                     "../../user/virtio-u/src/lib.rs",
                     &[("vifast_user_abi", 0), ("vifast_virtio", 2)],
                 )
-                .with(&virtio_u_small),
+                .with(&virtio_u_lto),
                 Rlib::new(
                     "vifast_pcidrv",
                     "../../user/pcidrv/lib.rs",
@@ -1102,7 +1109,7 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
                         ("vifast_virtio", 2),
                     ],
                 )
-                .with(&mmio_small),
+                .with(&mmio_lto),
                 // `KT-754`: `ui-proto` đứng **trước** `gpusrv` trong bảng (chỉ số extern = vị trí
                 // tại thời điểm biên dịch — xem `user::rlibs`); renderer dùng cây Semantic UI.
                 Rlib::new(
@@ -1110,7 +1117,7 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
                     "../../lib/vifast-ui-proto/src/lib.rs",
                     &[],
                 )
-                .with(&empty_small),
+                .with(&empty_lto),
                 Rlib::new(
                     "vifast_gpusrv",
                     "../../user/gpusrv/src/lib.rs",
@@ -1123,13 +1130,13 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
                         ("vifast_ui_proto", 5),
                     ],
                 )
-                .with(&rt_alloc_small),
+                .with(&rt_alloc_lto),
                 Rlib::new(
                     "vifast_rt",
                     "../../user/rt/lib.rs",
                     &[("vifast_user_abi", 0)],
                 )
-                .with(&rt_alloc_small),
+                .with(&rt_alloc_lto),
             ],
         );
         let gpu_set = [
@@ -1143,7 +1150,7 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
             ("vifast_rt", gpu_libs[7].as_path()),
         ];
         let gpu_sets: [&[(&str, &Path)]; 1] = [&gpu_set];
-        let gpu_small: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();
+        let gpu_small: Vec<&str> = rt_alloc_lto.to_vec();
         let gpu = [Program::new("gpu_qemu.rs", "gpu_qemu.elf", 0).with(&gpu_small)];
         user::build(&spec(dir, &init_ld, &programs_dir, &gpu_sets, &gpu, &[]));
     }
