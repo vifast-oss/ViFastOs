@@ -361,6 +361,45 @@ pub fn demo_tree() -> Vec<Node> {
     ]
 }
 
+/// Cây Semantic UI **tiếng Việt + CJK** cho ca QEMU (`KT-760`): cùng hình dạng [`demo_tree`]
+/// nhưng nhãn/giá trị mang dấu thật và chữ Hán — bằng chứng pixel rằng font 16×16 (`KT-757`)
+/// vẽ được tiếng Việt **trong guest**, không chỉ trên host test.
+///
+/// Vẫn rất nhỏ (5 nút) vì heap guest là `BumpAlloc` 8 KiB không thu hồi.
+pub fn demo_tree_vi() -> Vec<Node> {
+    fn mk(id: u32, parent: Option<u32>, role: Role, label: Option<&str>, value: Value) -> Node {
+        let mut n = Node::new(id, parent, role);
+        n.label = label.map(String::from);
+        n.value = value;
+        n
+    }
+    let mut root = mk(1, None, Role::Root, None, Value::None);
+    root.children = alloc::vec![2];
+    let mut win = mk(2, Some(1), Role::Window, Some("Tiến trình"), Value::None);
+    win.children = alloc::vec![3, 4];
+    let mut list = mk(4, Some(2), Role::List, Some("Tệp trên guest"), Value::None);
+    list.children = alloc::vec![5];
+    alloc::vec![
+        root,
+        win,
+        mk(
+            3,
+            Some(2),
+            Role::Terminal,
+            None,
+            Value::Text(String::from("Đắk Lắk — Đà Nẵng 中文")),
+        ),
+        list,
+        mk(
+            5,
+            Some(4),
+            Role::ListItem,
+            Some("hồ sơ.txt"),
+            Value::Text(String::from("3 B")),
+        ),
+    ]
+}
+
 /// Vẽ toàn bộ cây lên **một** cửa sổ 640×480 (tô nền, tiêu đề, khung cửa sổ đầu tiên trong cây
 /// theo thứ tự mảng, rồi các con của nó) — tô thẳng vào `fb`, không cấp canvas trung gian.
 ///

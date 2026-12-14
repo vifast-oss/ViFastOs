@@ -282,6 +282,42 @@ fn device_id_sai_hoac_class_sai_tra_not_found() {
     assert_eq!(dev::find(&ecam, SCAN).err(), Some(GpuError::NotFound));
 }
 
+#[test]
+fn find_rng_la_tin_hieu_kich_ban_cua_ca_ui() {
+    // **`KT-760`**: `find_rng` là tín hiệu "máy này vẽ cây Semantic UI" — phải đọc **ids** trên
+    // ECAM, nhận cả hai device id của virtio-rng, và **không** nhận nhầm thiết bị khác.
+    // (a) bản modern-only `0x1044` (QEMU `disable-legacy=on`) ở dev 9.
+    let (_buffer, ecam) = ecam_with(&[(9, 0, 0x1af4, 0x1044, 0x0000_0000)]);
+    let found = dev::find_rng(&ecam, SCAN).expect("phải tìm ra virtio-rng 0x1044");
+    assert_eq!(found.bdf, Bdf::new(0, 9, 0).expect("bdf"));
+    assert_eq!(found.device, 0x1044);
+    // (b) bản transitional `0x1005` cũng nhận (`0x1004` là **virtio-scsi**, không phải rng —
+    //     bảng id legacy của virtio không cộng đều `0x1000 + device_id`).
+    let (_buffer, ecam) = ecam_with(&[(2, 0, 0x1af4, 0x1005, 0x0000_0000)]);
+    assert_eq!(dev::find_rng(&ecam, SCAN).expect("0x1005").device, 0x1005);
+    // (c) ca âm riêng: virtio-scsi `0x1004` **không** được nhận là rng (bẫy id liền kề).
+    let (_buffer, ecam) = ecam_with(&[(3, 0, 0x1af4, 0x1004, 0x0001_0000)]);
+    assert!(
+        dev::find_rng(&ecam, SCAN).is_none(),
+        "0x1004 là virtio-scsi, không phải virtio-rng"
+    );
+    // (d) ca âm: GPU / blk / bàn phím **không** phải RNG ⇒ None (tín hiệu không nhập nhằng).
+    for (device, class) in [
+        (0x1050u16, GPU_CLASS),
+        (0x1001, 0x0001_0000),
+        (0x1052, 0x0009_0000),
+    ] {
+        let (_buffer, ecam) = ecam_with(&[(4, 0, 0x1af4, device, class)]);
+        assert!(
+            dev::find_rng(&ecam, SCAN).is_none(),
+            "device 0x{device:04x} không được nhận là RNG"
+        );
+    }
+    // (e) bus rỗng ⇒ None.
+    let (_buffer, ecam) = ecam_with(&[]);
+    assert!(dev::find_rng(&ecam, SCAN).is_none());
+}
+
 // ---------------------------------------------------------------------------------------------
 // 2. init + display_info; 3. mode lệch ⇒ cảnh báo, vẫn chạy
 // ---------------------------------------------------------------------------------------------

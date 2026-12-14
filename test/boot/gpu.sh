@@ -50,9 +50,26 @@
 #
 # Ca cũ (chỉ `-device virtio-gpu-pci`) **giữ nguyên** bốn vùng màu + `gpu_ppm.py` — không hồi quy.
 #
+# # `KT-760` — ca **thứ năm**: cây Semantic UI trong guest (font 16×16 tiếng Việt + CJK)
+#
+# Cùng ảnh `product-gpu`, thêm `-device virtio-rng-pci`. Probe `gpu_qemu` thấy `virtio-rng`
+# (`0x1af4:0x1004|0x1044`) qua ECAM (**chỉ đọc** config space — không claim, không mở thiết bị) và
+# vẽ **cây Semantic UI** (`Root → Window("Tiến trình") → Terminal + List("Tệp trên guest")`) bằng
+# `vifast_gpusrv::render::render_tree` — đúng đường **font 16×16** của `KT-757` (tiếng Việt đủ
+# dấu + chữ Hán), rồi in `# term: ui windows=… nodes=… ink=… sha=… rng=0x… ok=1`.
+#
+# Tín hiệu kịch bản là **thiết bị RNG**, nên hai ca cũ **không đổi**: ca bốn vùng màu không có
+# RNG, ca terminal có bàn phím (nhánh bàn phím **thắng** khi máy có cả hai). Ảnh chụp là **PPM
+# riêng** `ui.ppm` — bài học `KT-754`: lần đầu nối UI vào `gpu_qemu` đã ghi đè PPM của ca
+# terminal ở T2 #71; lần này mỗi ca có socket + ảnh + log riêng.
+#
+# `ui_ppm.py` chấm: bảng màu **đóng** (0 pixel lạ), hình học cửa sổ (`WIN_X/WIN_Y/WIN_W/WIN_H`),
+# ba màu chữ phải có mặt, và **mực chữ Terminal trên ảnh == `ink` guest đếm trong bộ nhớ** —
+# ảnh chụp không có chữ (hoặc chữ sai màu) không thể xanh.
+#
 # Dùng:
-#   bash test/boot/gpu.sh                  # guard + host test + screendump + 4 lần boot QEMU
-#   bash test/boot/gpu.sh --red-selftest   # 16 ca log + 6 ca PPM + 15 ca terminal/phím (không QEMU)
+#   bash test/boot/gpu.sh                  # guard + host test + screendump + 5 lần boot QEMU
+#   bash test/boot/gpu.sh --red-selftest   # 16 ca log + 6 ca PPM + 15 ca terminal/phím + 13 ca UI (không QEMU)
 #   bash test/boot/gpu.sh --check-log <log> [positive|negative]
 #   KT423JB_SKIP_BUILD=1 bash test/boot/gpu.sh     # dùng ảnh đã build
 set -u
@@ -91,6 +108,14 @@ IMAGE_GI="${KT435B_IMAGE_GI:-$LOGDIR/product-gpu-input-image}"
 SOCK_KEY="${TMPDIR:-/tmp}/kt435b-gpukey-$$.sock"
 SHOT_KEY="$LOGDIR/gpukey.ppm"
 KBD_LOG="${KT435B_KBD_LOG:-$LOGDIR/kbd-gpukey.log}"
+# --- **`KT-760`** — ca **UI trong guest**: cây Semantic UI vẽ bằng font 16×16 (tiếng Việt + CJK)
+#: Tín hiệu kịch bản **riêng**: `-device virtio-rng-pci` (probe `gpu_qemu` thấy `1af4:1044|1004`
+#: qua ECAM ⇒ vẽ cây UI). Hai ca cũ **không** có RNG nên không đổi hành vi; ca terminal thắng khi
+#: máy có **cả** bàn phím và RNG (thứ tự nhánh trong probe).
+UI_EVIDENCE_RX='^# term: ui windows=[0-9]+ nodes=[0-9]+ ink=[0-9]+ sha=[0-9a-f]{16} rng=0x[0-9a-f]{4} ok=1$'
+#: Socket/ảnh **riêng** của ca UI — bài học `KT-754`: không dùng chung `term.ppm`.
+SOCK_UI="${TMPDIR:-/tmp}/kt760-gpu-ui-$$.sock"
+SHOT_UI="$LOGDIR/ui.ppm"
 #: Neo dòng nghiệm thu **phím → pixel** (`gpukey_qemu` in, sau khi đã flush framebuffer).
 TERM_KEY_EVIDENCE_RX='^# term: key a code=30 ascii=0x61 ink_before=[0-9]+ ink_after=[0-9]+ sha_before=[0-9a-f]{16} sha_after=[0-9a-f]{16} chars_before=[0-9]+ chars_after=[0-9]+ rounds=[0-9]+ events=[0-9]+ key_downs=1 errors=0 fed=1 get=0x[0-9a-f]+ bytes=1 ok=1$'
 PYTHON=""
@@ -278,6 +303,90 @@ boot_term() {
     qg_kill_group "$pg"
     wait "$pid" 2>/dev/null
     return "$shot_ok"
+}
+
+# `boot_ui <out>` — boot **có** `virtio-gpu-pci` **và** `virtio-rng-pci`: probe vẽ **cây Semantic
+# UI** (tín hiệu kịch bản = có RNG, đọc qua ECAM — không claim). Chờ dòng `# term: ui` (framebuffer
+# đã flush tới surface host) **rồi** mới `screendump` ảnh **riêng** `ui.ppm` — không `sleep` mù.
+boot_ui() {
+    local out="$1"
+    # shellcheck source=/dev/null
+    . "$HERE/qemu_guard.sh"
+    qg_init || die "qemu_guard: không khởi tạo được"
+    rm -f "$SOCK_UI" "$SHOT_UI" 2>/dev/null
+    qg_tmp "$SOCK_UI"
+    qg_start "$out" 200 "$QEMU" -machine virt,aia=none,aclint=on -bios "$SBI" \
+        -kernel "$IMAGE" -nographic -cpu rv64 -m 128M -smp 1 -no-reboot \
+        -device virtio-gpu-pci -device virtio-rng-pci -display none \
+        -monitor "unix:$SOCK_UI,server=on,wait=off" || {
+        echo "# QEMU không khởi động được — $out" >&2
+        return 1
+    }
+    local pid="$QG_LAST_PID" pg="$QG_LAST_PGID" i=0
+    while [ "$i" -lt 250 ] && kill -0 "$pid" 2>/dev/null; do
+        grep -aq '^# term: ui ' "$out" 2>/dev/null && break
+        sleep 0.1
+        i=$((i + 1))
+    done
+    local shot_ok=1
+    if ! grep -aq '^# term: ui ' "$out" 2>/dev/null; then
+        echo "# không thấy '# term: ui' sau $((i / 10)) s — bỏ screendump (log $out)" >&2
+        shot_ok=0
+    elif "$PYTHON" "$HERE/lib/screendump.py" "$SOCK_UI" "$SHOT_UI" "$LOGDIR/ui-shot.json" \
+        >"$LOGDIR/ui-screendump.log" 2>&1; then
+        :
+    else
+        echo "# screendump UI FAIL (log $LOGDIR/ui-screendump.log) — $out" >&2
+        shot_ok=0
+    fi
+    i=0
+    while [ "$i" -lt 150 ] && kill -0 "$pid" 2>/dev/null; do
+        grep -aq '^# product gpu: srv_turns=.* srv_stop=exit' "$out" 2>/dev/null && break
+        sleep 0.1
+        i=$((i + 1))
+    done
+    qg_kill_group "$pg"
+    wait "$pid" 2>/dev/null
+    return "$shot_ok"
+}
+
+# `ui_check <ui-log> <out>` — chấm ca **UI**: đúng **một** dòng evidence khớp neo, có
+# `create_2d`/`stats errors=0`, và ảnh chụp PPM do `ui_ppm.py` chấm theo **số đo của evidence**
+# (mực chữ Terminal trên ảnh phải khớp `ink` guest in ra). Kết quả nối vào `ui-log` dạng `# ui-ppm: …`.
+ui_check() {
+    local log="$1" out="$2"
+    local n
+    n="$(grep -acE "$UI_EVIDENCE_RX" "$out" 2>/dev/null || true)"
+    if [ "${n:-0}" -ne 1 ]; then
+        echo "# dòng '# term: ui …' khớp neo xuất hiện ${n:-0} lần (đòi 1)"
+        return 1
+    fi
+    if ! grep -qE '^# gpu: create_2d ok scanout ok fill=307200 ' "$out"; then
+        echo "# thiếu '# gpu: create_2d ok scanout ok fill=307200 …' ở ca UI"
+        return 1
+    fi
+    if ! grep -qE '^# gpu: stats .* errors=0 timeouts=0' "$out"; then
+        echo "# ca UI: thiếu '# gpu: stats … errors=0 timeouts=0'"
+        return 1
+    fi
+    if [ ! -f "$SHOT_UI" ]; then
+        echo "# ui-ppm: FAIL reason=no-shot" >>"$log"
+        echo "# không có ảnh chụp UI $SHOT_UI để chấm" >&2
+        return 1
+    fi
+    if "$PYTHON" "$HERE/ui_ppm.py" "$SHOT_UI" --evidence "$out" >"$LOGDIR/ui-ppm.log" 2>&1; then
+        local checks ink
+        checks="$(sed -n 's/^# ui_ppm: \([0-9][0-9]*\) kiểm.*/\1/p' "$LOGDIR/ui-ppm.log" | tail -1)"
+        ink="$(sed -n 's/^# term: ui .* ink=\([0-9][0-9]*\) .*/\1/p' "$out" | tail -1)"
+        sed 's/^/# ui-ppm: /' "$LOGDIR/ui-ppm.log" >>"$log"
+        echo "# ui-ppm: PASS checks=${checks:-0} ink=${ink:-0} shot=$SHOT_UI" >>"$log"
+    else
+        sed 's/^/# ui-ppm: /' "$LOGDIR/ui-ppm.log" >>"$log"
+        echo "# ui-ppm: FAIL" >>"$log"
+        echo "# ui_ppm.py ĐỎ (log $LOGDIR/ui-ppm.log)" >&2
+        return 1
+    fi
+    return 0
 }
 
 # `term_check <term-log> <out>` — chấm ca **terminal**: đúng một dòng evidence khớp neo, có
@@ -625,11 +734,32 @@ main() {
     else
         bad=1
     fi
-    if [ "$bad" -eq 0 ] && [ "$term_ok" -eq 1 ] && [ "$gpukey_ok" -eq 1 ]; then
+    # **`KT-760`** — ca **thứ năm**: cây Semantic UI trong guest, font 16×16 tiếng Việt + CJK.
+    # Tín hiệu kịch bản **riêng** (`-device virtio-rng-pci`) nên hai ca cũ không đổi; ảnh chụp là
+    # **PPM riêng** `ui.ppm` (bài học `KT-754`: không ghi đè ảnh ca terminal).
+    echo "# boot 5/5: ảnh product-gpu + virtio-rng — cây Semantic UI 16×16 tiếng Việt/CJK (KT-760)" >&2
+    boot_ui "$LOGDIR/boot-ui.log"
+    local ui_ok=0 ui_log="$LOGDIR/kt760-ui.log"
+    : >"$ui_log"
+    grep -E '^# guard' "$log" >>"$ui_log" 2>/dev/null || true
+    grep -E '^# qemu boot=ok ' "$log" | head -1 >>"$ui_log" 2>/dev/null || true
+    grep -E '^# (gpu|product gpu|term):' "$LOGDIR/boot-ui.log" >>"$ui_log" 2>/dev/null || true
+    if [ -f "$LOGDIR/ui-screendump.log" ] && grep -qE '^screendump ok ' "$LOGDIR/ui-screendump.log"; then
+        sed -n 's/^screendump ok /# guard screendump_ui=ok /p' "$LOGDIR/ui-screendump.log" >>"$ui_log"
+    else
+        echo "# guard screendump_ui=fail" >>"$ui_log"
+    fi
+    if ui_check "$ui_log" "$LOGDIR/boot-ui.log"; then
+        ui_ok=1
+    else
+        bad=1
+    fi
+    if [ "$bad" -eq 0 ] && [ "$term_ok" -eq 1 ] && [ "$gpukey_ok" -eq 1 ] && [ "$ui_ok" -eq 1 ]; then
         echo "ok 1 - gpu.sh: virtio-gpu vẽ ở U-mode (4 vùng màu đúng trên PPM) + ca âm vắng thiết bị"
         echo "ok 2 - gpu.sh: terminal đồ hoạ 80×24 vẽ bằng glyph 8×8 (PPM có chữ, số pixel khớp mô hình)"
         echo "ok 3 - gpu.sh: ảnh gộp product-gpu-input — phím 'a' thành pixel trong MỘT tiến trình (PPM đúng glyph ở ô 23,7)"
-        echo "# log: $pos_log $neg_log $term_log $key_log"
+        echo "ok 4 - gpu.sh: cây Semantic UI trong guest bằng font 16×16 (PPM có chữ tiếng Việt/CJK, mực khớp evidence)"
+        echo "# log: $pos_log $neg_log $term_log $key_log $ui_log"
         return 0
     fi
     echo "not ok 1 - gpu.sh: bằng chứng U-mode/PPM ĐỎ (log $pos_log)" >&2
@@ -648,6 +778,11 @@ case "${1:-}" in
         # (`term_ppm.py --selftest`, 15 ca; không QEMU).
         if ! python3 "$HERE/term_ppm.py" --selftest >/dev/null 2>&1; then
             echo "# term_ppm.py --selftest ĐỎ (ca terminal)" >&2
+            local_rc=1
+        fi
+        # **`KT-760`** — ca tự kiểm của bộ chấm **cây UI** (13 ca; không QEMU).
+        if ! python3 "$HERE/ui_ppm.py" --selftest >/dev/null 2>&1; then
+            echo "# ui_ppm.py --selftest ĐỎ (ca UI)" >&2
             local_rc=1
         fi
     else

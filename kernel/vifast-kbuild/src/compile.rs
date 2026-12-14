@@ -97,6 +97,11 @@ pub fn compile_rlib(
         // target không bật cfg đó vẫn phải khai báo để `-D warnings` không báo `unexpected_cfgs`.
         .arg("--check-cfg=cfg(rt_alloc)")
         .arg("--check-cfg=cfg(test)")
+        // **`KT-762`** — crate U-mode có thể có `[features]` trong `Cargo.toml` (ví dụ `vifast-virtio`
+        // với `cjk`); `build.rs` gọi rustc **trực tiếp** nên cargo không khai báo tên feature giúp.
+        // Khai báo **tên** `feature` (không đặt giá trị) để `-D warnings` không báo
+        // `unexpected_cfgs`; giá trị cụ thể vẫn do `Rlib::with(...)` quyết định.
+        .arg("--check-cfg=cfg(feature,values(any()))")
         .arg("-L")
         .arg(format!("dependency={}", out_dir.display()));
     for arg in extra {

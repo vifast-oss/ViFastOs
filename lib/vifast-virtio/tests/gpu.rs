@@ -926,28 +926,49 @@ fn font16_ascii_la_phong_2x_cua_8x8_cu() {
 
 #[test]
 fn font16_bang_sap_xep_va_khong_trung() {
-    let table = vifast_virtio::glyph16_table::FONT16;
-    assert!(!table.is_empty());
-    for pair in table.windows(2) {
+    // **`KT-762`**: bảng chia hai khối; **mỗi** khối phải sắp tăng nghiêm ngặt (binary_search)
+    // và không trùng codepoint — trùng một mục là tra ra glyph sai im lặng.
+    let latin = vifast_virtio::glyph16_table::FONT16_LATIN;
+    assert!(!latin.is_empty());
+    for pair in latin.windows(2) {
         assert!(
             pair[0].0 < pair[1].0,
-            "bảng phải tăng nghiêm ngặt (binary_search)"
+            "khối Latin phải tăng nghiêm ngặt (binary_search)"
         );
     }
-    // Phủ tối thiểu: tiếng Việt đủ dấu + CJK mẫu (cận dưới đo được, không phải số bịa).
-    let viet = table
+    // Phủ tối thiểu của khối luôn-có-mặt: tiếng Việt đủ dấu (cận dưới đo được, không phải số bịa).
+    let viet = latin
         .iter()
         .filter(|(cp, _)| (0x1EA0..0x1F00).contains(cp))
         .count();
     assert!(viet >= 90, "khối Vietnamese phải gần đủ, được {viet}");
-    let han = table
-        .iter()
-        .filter(|(cp, _)| (0x4E00..=0x9FFF).contains(cp))
-        .count();
-    assert!(
-        han >= 150,
-        "CJK Hán phổ thông phải có tập đáng kể, được {han}"
-    );
+    // Khối CJK (sau feature, mặc định bật ở test): sắp xếp + phủ Hán phổ thông + không chồng khối.
+    #[cfg(feature = "cjk")]
+    {
+        let cjk = vifast_virtio::glyph16_table::FONT16_CJK;
+        assert!(!cjk.is_empty());
+        for pair in cjk.windows(2) {
+            assert!(
+                pair[0].0 < pair[1].0,
+                "khối CJK phải tăng nghiêm ngặt (binary_search)"
+            );
+        }
+        let han = cjk
+            .iter()
+            .filter(|(cp, _)| (0x4E00..=0x9FFF).contains(cp))
+            .count();
+        assert!(
+            han >= 150,
+            "CJK Hán phổ thông phải có tập đáng kể, được {han}"
+        );
+        let mut overlap = 0;
+        for (cp, _) in latin {
+            if cjk.binary_search_by_key(cp, |(c, _)| *c).is_ok() {
+                overlap += 1;
+            }
+        }
+        assert_eq!(overlap, 0, "hai khối không được trùng codepoint");
+    }
 }
 
 #[test]

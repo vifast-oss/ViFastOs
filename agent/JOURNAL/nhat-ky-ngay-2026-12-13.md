@@ -157,3 +157,46 @@ Ghi chú KT-758: `cargo fmt` bung bảng glyph thành 6.503 dòng vi phạm R1 v
 `scope --since 5bfcf928` sau đợt này báo bao đóng kernel đổi (5 tệp) ⇒ nightly #10
 không còn tái dùng được; lượt `nightly --core` mới trên HEAD chốt là việc bắt buộc
 kế tiếp (độc quyền máy đo, ~2–3 giờ), nằm trong hạn 10:00 hôm sau.
+
+
+## 12. Ca QEMU **UI trong guest** — và trần tài nguyên thật (`KT-760`/`KT-762`/`KT-763`, 2026-12-14 14:20 JST)
+
+Ca thứ năm của `test/boot/gpu.sh`: thêm `-device virtio-rng-pci` là **tín hiệu kịch bản** để probe
+`gpu_qemu` vẽ **cây Semantic UI** (không đụng hai ca cũ: ca bốn vùng màu không có RNG, ca terminal
+có bàn phím và nhánh đó thắng). Ảnh chụp là **PPM riêng** `ui.ppm` — đúng bài học `KT-754`.
+
+### Trần tài nguyên làm lộ một lỗi thật (và cách sửa đúng luật)
+
+Nối `draw_text16` vào probe làm `gpu_qemu.elf` nhảy **61.792 B → 106.848 B**. Nạp ảnh hỏng với
+`# product load: gpu_qemu that bai kind=Image (Image)`. Truy nguyên: `LoadError::Image` phát ra từ
+`init_pages.push(...) == false`, tức **vượt `MAX_INIT_PAGES` = 32 trang** (`init_pages.rs`) —
+**không** phải lỗi ELF. Ngân sách thật: 32 trang − 8 trang stack − trang IPC ⇒ ảnh phải ≤ ~22 trang.
+
+Đã sửa bằng **giảm dữ liệu**, không nới trần (§4.4 cấm nới ngưỡng):
+
+* tách bảng glyph thành **hai khối** — `FONT16_LATIN` (Latin + **tiếng Việt đầy đủ dấu** + dấu câu
+  UI, luôn có mặt) và `FONT16_CJK` (sau `feature = "cjk"`, mặc định **bật** cho host PNG renderer,
+  ảnh guest **tắt**);
+* bỏ 35 glyph **ký hiệu hiếm** không dùng trong UI (tiền tệ lạ, toán, mũi tên, hình khối) — bảng
+  này là bảng **UI**, không phải bảng mọi ký hiệu;
+* kết quả: `gpu_qemu.elf` **86.368 B** = 22 trang, nạp được.
+
+### Bằng chứng chạy thật (QEMU riscv64)
+
+```text
+# term: ui windows=1 nodes=2 ink=1095 sha=3f4041f8d106cfdd rng=0x1005 ok=1
+# ui_ppm: 13 kiểm ĐẠT — khung 640x480, cửa sổ 608x428 tại (16,28), ink_anh=1095 ink_guest=1095 pixel_la=0
+```
+
+Ảnh `/tmp/kt760/ui-2x.png` đọc được **“Tiến trình”, “Đắk Lắk — Đà Nẵng”, “Tệp trên guest”, “hồ sơ.txt (3 B)”**
+— tiếng Việt đủ dấu vẽ **trong guest**, không chỉ trên host test. Chữ Hán hiện `??` **đúng thiết kế**
+(khối CJK tắt trong ảnh guest vì trần trang); host PNG vẫn vẽ đủ CJK.
+
+### Bài học quy trình
+
+* **Không sửa tệp trong lúc nightly/cổng đang chạy**: lượt nightly #11 xanh 3/3 nhưng `# build:` ghi
+  `dirty=1` ⇒ `build-identity` + `check-nightly-evidence` từ chối (`E_BUILD_DIRTY`); đã xoá bằng
+  chứng bẩn, giữ dấu vết trong `g1-cong.log`, và chạy lại trên cây sạch.
+* Crate U-mode build bằng **rustc trực tiếp** (không qua cargo) nên `#[cfg(feature = "…")]` cần
+  `--check-cfg` tường minh: đã thêm `--check-cfg=cfg(feature,values(any()))` **một chỗ** trong
+  `vifast-kbuild::compile` thay vì rải ở từng bảng `Rlib`.

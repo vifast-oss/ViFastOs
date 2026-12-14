@@ -454,6 +454,42 @@ pub const fn clock() -> SpinClock {
 /// cùng thiết bị là bất khả thi trên ảnh sản phẩm.
 pub const INPUT_CLASS_BASE: u32 = 0x0009_0000;
 
+/// Tìm **virtio-rng** (`0x1af4:0x1005|0x1044`) trên ECAM — **chỉ đọc**, 0 invocation, 0 claim.
+///
+/// **`KT-760`** dùng nó làm **tín hiệu kịch bản** của ca UI: ảnh `product-gpu` giữ nguyên bốn
+/// vùng màu (`gpu.sh` ca cũ) và ca terminal (`KT-435`) khi máy **không** có RNG; thêm
+/// `-device virtio-rng-pci` là tín hiệu **tất định** "máy này vẽ **cây Semantic UI**" — cùng
+/// khuôn tín hiệu bàn phím của `KT-435`, và **không** đụng hai ca đã ghim (ca terminal thắng khi
+/// có cả hai thiết bị, xem `gpu_qemu`).
+///
+/// `virtio-rng` không có class PCI riêng (class `0x00`) nên phép so là **ids** đúng
+/// (`is_virtio_rng`, một nguồn với driver `rngsrv`).
+pub fn find_rng(ecam: &Ecam, scan: ScanRange) -> Option<Found> {
+    for device in [
+        vifast_virtio::rng::VIRTIO_RNG_MODERN_ONLY,
+        vifast_virtio::rng::VIRTIO_RNG_MODERN,
+    ] {
+        let want = Match::Ids {
+            vendor: VENDOR_VIRTIO,
+            device,
+        };
+        let Some(bdf) = ecam.find_in(want, scan) else {
+            continue;
+        };
+        let (vendor, found_device, class_revision) = ecam.ids(bdf);
+        if !vifast_virtio::rng::is_virtio_rng(vendor, found_device) {
+            continue;
+        }
+        return Some(Found {
+            bdf,
+            vendor,
+            device: found_device,
+            class: class_revision >> 8,
+        });
+    }
+    None
+}
+
 /// Tìm **virtio-input** (`0x1af4:0x1052|0x1012`) trên ECAM — **chỉ đọc**, 0 invocation, 0 claim.
 ///
 /// `KT-435` dùng nó làm **tín hiệu kịch bản** của probe `gpu_qemu`: render chuẩn của ảnh

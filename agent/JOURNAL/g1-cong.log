@@ -122,7 +122,9 @@ v2 gate --fast: FAIL
 # gate-steps registered=103 ran=103 skipped=0 failed=0
 # step-time-total  1094543 ms  TỔNG gate --fast (T2)
 v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
-# nightly --core #11 @c20ddfd9 PASS 3/3 (KT-757 font 16 trong bao đóng kernel ⇒ phải chạy lại)
+# nightly --core #11 @c20ddfd9 PASS 3/3 — **KHÔNG HỢP LỆ**: khối `# build:` ghi `dirty=1` (cây bẩn
+# trong lúc chạy) ⇒ `check-nightly-evidence`/`build-identity` từ chối (`E_BUILD_DIRTY`); đã xoá
+# khỏi repo, chạy lại trên cây sạch ở lượt #12. Giữ dòng này để sổ không mất dấu vết.
 # nightly run=nightly-20261214-032807-c20ddfd9 head=c20ddfd9 dirty=0
 # step=l1 rc=0 wall_ms=560000 label=L1-full (hợp đồng K6: 100.000 seed × smp 1,2,4,8 = 400.000) log=step-1-l1.log
 # step=miri rc=0 wall_ms=1571000 label=Miri (tập chọn KT-17/KT-23..KT-43, D2-47(a)) log=step-2-miri.log

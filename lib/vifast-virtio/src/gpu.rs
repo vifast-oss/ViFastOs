@@ -915,8 +915,8 @@ pub const GLYPH16_H: usize = 16;
 /// Tra glyph 16×16 theo `char`:
 /// * ASCII in được (32..=126) dùng **đúng** bảng 8×8 phóng 2× (nearest-neighbour) —
 ///   mọi mốc PPM/terminal cũ không đổi một bit;
-/// * ký tự ngoài ASCII tra bảng [`crate::glyph16_table::FONT16`] (tiếng Việt đầy đủ dấu,
-///   CJK/Hangul/kana phổ thông);
+/// * ký tự ngoài ASCII tra [`crate::glyph16_table::FONT16_LATIN`] (Latin + **tiếng Việt đầy đủ
+///   dấu**), rồi [`crate::glyph16_table::FONT16_CJK`] khi bật `feature = "cjk"`;
 /// * không có trong bảng ⇒ `None` (người gọi dùng [`glyph16_or_fallback`] nếu muốn dấu `?`).
 pub fn glyph16(ch: char) -> Option<crate::glyph16_table::Glyph16> {
     let cp = ch as u32;
@@ -936,10 +936,25 @@ pub fn glyph16(ch: char) -> Option<crate::glyph16_table::Glyph16> {
         }
         return Some(out);
     }
-    crate::glyph16_table::FONT16
+    if let Some(found) = lookup16(crate::glyph16_table::FONT16_LATIN, cp) {
+        return Some(found);
+    }
+    #[cfg(feature = "cjk")]
+    if let Some(found) = lookup16(crate::glyph16_table::FONT16_CJK, cp) {
+        return Some(found);
+    }
+    None
+}
+
+/// Tra một khối bảng đã sắp theo codepoint (`binary_search` — bảng sinh một-dòng-mỗi-glyph).
+fn lookup16(
+    table: &[(u32, crate::glyph16_table::Glyph16)],
+    cp: u32,
+) -> Option<crate::glyph16_table::Glyph16> {
+    table
         .binary_search_by_key(&cp, |(c, _)| *c)
         .ok()
-        .map(|i| crate::glyph16_table::FONT16[i].1)
+        .map(|i| table[i].1)
 }
 
 /// Như [`glyph16`] nhưng ký tự chưa có trong bảng trả glyph thay thế `?` —

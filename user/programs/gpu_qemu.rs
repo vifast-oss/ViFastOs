@@ -538,7 +538,73 @@ fn rt_main() {
                 term_line!("scrollback back={} len={} ok=1", TERM_ROWS, line.len());
             }
         }
-        None => term_line!("skip reason=no-kbd"),
+        // **`KT-760`** — ca **UI**: máy **không** có bàn phím nhưng **có** `virtio-rng`
+        // (`-device virtio-rng-pci`) ⇒ vẽ **cây Semantic UI** bằng font 16×16 tiếng Việt/CJK
+        // (`KT-757`) thay cho bốn vùng màu. Hai ca cũ **không đổi**: ca bốn vùng màu không có
+        // RNG, ca terminal có bàn phím (nhánh trên thắng khi có cả hai). Ảnh chụp của ca này là
+        // **PPM riêng** (`ui.ppm`) — đúng bài học `KT-754`: không ghi đè ảnh của ca terminal.
+        None => match dev::find_rng(&ecam, vifast_pcidrv::SCAN) {
+            Some(rng) => {
+                let nodes = vifast_gpusrv::render::demo_tree_vi();
+                let stats = {
+                    let screen = &mut dma.bytes()[FB_OFFSET..FB_OFFSET + FB_BYTES];
+                    match vifast_gpusrv::render::render_tree(
+                        screen,
+                        FB_WIDTH as usize,
+                        FB_HEIGHT as usize,
+                        FB_STRIDE,
+                        &nodes,
+                        "ViFastOs",
+                    ) {
+                        Ok(stats) => stats,
+                        Err(error) => {
+                            term_line!("ui fail stage=render reason={:?} ok=0", error);
+                            vifast_user_abi::exit(0);
+                        }
+                    }
+                };
+                dma.sync_for_device(FB_OFFSET, FB_BYTES);
+                // Đếm pixel màu chữ Terminal **trong bộ nhớ guest** — nguồn thứ nhất của phép
+                // kiểm ba nguồn (guest đếm / ảnh chụp đếm / mô hình font), đúng khuôn `KT-435`.
+                let ink_ui = {
+                    let screen = &dma.bytes()[FB_OFFSET..FB_OFFSET + FB_BYTES];
+                    let want = vifast_gpusrv::render::COLOR_FG_TERM.to_le_bytes();
+                    let mut n = 0usize;
+                    let mut at = 0usize;
+                    while at + 4 <= screen.len() {
+                        if screen[at..at + 4] == want {
+                            n += 1;
+                        }
+                        at += 4;
+                    }
+                    n
+                };
+                let sha_ui = fnv1a(&dma.bytes()[FB_OFFSET..FB_OFFSET + FB_BYTES]);
+                // `TRANSFER_TO_HOST_2D` + `RESOURCE_FLUSH` lần hai — điểm ảnh **cây UI** lên surface.
+                if let Err(error) = gpu.flush(
+                    Rect::full(FB_WIDTH, FB_HEIGHT),
+                    &mut bus,
+                    &mut dma,
+                    &mut clock,
+                ) {
+                    term_line!(
+                        "ui fail stage=flush reason={} detail={} ok=0",
+                        error.name(),
+                        error.detail()
+                    );
+                    vifast_user_abi::exit(0);
+                }
+                term_line!(
+                    "ui windows={} nodes={} ink={} sha={:016x} rng=0x{:04x} ok=1",
+                    stats.windows,
+                    stats.nodes_seen,
+                    ink_ui,
+                    sha_ui,
+                    rng.device
+                );
+            }
+            None => term_line!("skip reason=no-kbd"),
+        },
     }
 
     let stats = gpu.stats();

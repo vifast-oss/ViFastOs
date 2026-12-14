@@ -46,6 +46,12 @@ run_t0_tooling() {
         echo "--- T0 tooling KT-403: BỎ QUA (không thấy python ≥3.11 có tomllib)" >&2
         rc=1
     fi
+    # **`KT-760`** — bộ chấm ảnh PPM của ca **UI trong guest** (`test/boot/ui_ppm.py`): 13 ca
+    # dương/âm (thiếu dòng evidence, mực lệch, pixel lạ, nền sai, thiếu viền…) — không QEMU.
+    if [ -n "${v2py:-}" ]; then
+        _t0_tool "ui_ppm.py (13 ca PPM cây UI: mực khớp evidence, 0 pixel lạ)" \
+            "$v2py" "$V2_ROOT/test/boot/ui_ppm.py" --selftest
+    fi
     _t0_tool "wt.sh (4 slot worktree + cache ấm + df)" bash "$V2_ROOT/tools/wt.sh" --selftest
     # **KT-348a** — bất biến "boot bị tiến trình NGOÀI giết không được chấm là lỗi kernel":
     # `qg_boot` đọc mã thoát, `128..191` ⇒ rc=126 + `ext_sig=`/`killer=`; soak phải TỪ CHỐI ĐO (D2-116).

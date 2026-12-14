@@ -8,4 +8,11 @@ rust-version.workspace = true
 license.workspace = true
 description = "KT-72: logic thuần cho virtio-blk (PCI cap/BAR, split queue, blk request) — no_std, không unsafe"
 
+[features]
+# **`KT-762`** — khối glyph **CJK** của bảng 16×16 (`glyph16_table::FONT16_CJK`). Mặc định **bật**
+# để host PNG renderer vẽ được chữ Hán/Nhật/Hàn; ảnh guest nhỏ (`product-gpu`) tắt để `gpu_qemu.elf`
+# vừa trần `MAX_ELF_BYTES` = 63 KiB (`proc_exec.rs`) — **không nới trần**.
+default = ["cjk"]
+cjk = []
+
 [dependencies]
