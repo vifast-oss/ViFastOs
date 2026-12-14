@@ -324,6 +324,17 @@ fn audit_jsonl_lists_allowed_terminal_command() {
     assert!(jsonl.contains("\"seq\":"), "audit: {jsonl:?}");
 }
 
+fn fetch_text(addr: &str, path: &str) -> String {
+    let mut sock = std::net::TcpStream::connect(addr).expect("mở TCP");
+    sock.write_all(
+        format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").as_bytes(),
+    )
+    .expect("gửi request");
+    let mut raw = String::new();
+    sock.read_to_string(&mut raw).expect("đọc đáp án");
+    raw
+}
+
 #[test]
 fn http_audit_route_serves_jsonl() {
     let srv = HostedServer::start("127.0.0.1:0", 100).expect("server");
@@ -353,6 +364,61 @@ fn http_audit_route_serves_jsonl() {
         "trang thiếu bảng cây ngữ nghĩa"
     );
     assert!(html.contains("id=\"audit\""), "trang thiếu bảng kiểm toán");
+    // Hai tệp tĩnh của web (JS) phải được phục vụ đúng content-type — trước đây chưa test nào chạm.
+    for (path, ctype) in [
+        ("/app.js", "application/javascript"),
+        ("/proto.js", "application/javascript"),
+    ] {
+        let mut sock = std::net::TcpStream::connect(&addr).expect("mở TCP");
+        sock.write_all(
+            format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").as_bytes(),
+        )
+        .expect("gửi request");
+        let mut raw = String::new();
+        sock.read_to_string(&mut raw).expect("đọc đáp án");
+        assert!(raw.starts_with("HTTP/1.1 200 OK"), "{path}: {raw}");
+        assert!(
+            raw.contains(ctype),
+            "{path} thiếu content-type {ctype}: {raw}"
+        );
+    }
+    // Khoá khớp tĩnh web↔server: mọi id trong HTML đúng một lần; hai nhãn cửa sổ guest nguyên văn ở app.js.
+    for id in [
+        "status",
+        "lease",
+        "seq",
+        "role",
+        "btn-lease",
+        "btn-release",
+        "confirm-box",
+        "term-out",
+        "term-form",
+        "term-in",
+        "file-list",
+        "file-form",
+        "file-new",
+        "preview",
+        "proc-list",
+        "guest-list",
+        "tree",
+        "audit",
+        "log",
+    ] {
+        assert_eq!(
+            html.matches(&format!("id=\"{id}\"")).count(),
+            1,
+            "id={id} phải đúng một lần"
+        );
+    }
+    let appjs = fetch_text(&addr, "/app.js");
+    assert!(
+        appjs.contains("renderGuestWindow('Processes'"),
+        "app.js thiếu panel Processes"
+    );
+    assert!(
+        appjs.contains("renderGuestWindow('Files (guest)'"),
+        "app.js thiếu panel Files (guest)"
+    );
     assert!(
         html.contains("id=\"proc-list\"") && html.contains("id=\"guest-list\""),
         "trang thiếu panel Tiến trình/Tệp của guest"
@@ -447,6 +513,73 @@ fn stale_last_seq_falls_back_to_snapshot() {
             .any(|n| n.role == Role::Terminal),
         "last_seq ngoài cửa sổ log phải dựng lại cây bằng Snapshot"
     );
+}
+
+#[test]
+fn guest_file_open_routes_to_cat_and_updates_preview() {
+    use vifast_gateway_core::CommandSink;
+
+    struct Collector(std::sync::mpsc::Sender<String>);
+    impl CommandSink for Collector {
+        fn send_command(&mut self, cmd: &str) {
+            if self.0.send(String::from(cmd)).is_err() {
+                eprintln!("collector: kênh đã đóng");
+            }
+        }
+    }
+
+    let srv = HostedServer::start("127.0.0.1:0", 100).expect("server");
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    srv.set_command_sink(Box::new(Collector(tx)));
+    let addr = srv.addr().to_string();
+    let entries = vifast_uigw::bridge::parse_ls_text("  f hello.elf\n# shell: ls n=1 path=/\n");
+    assert_eq!(srv.ingest_guest_files(&entries), 1);
+
+    let mut cli = GatewayClient::connect(&addr, "local", 0).expect("client");
+    cli.attach(None).expect("attach");
+    let item = cli
+        .mirror
+        .sorted_nodes()
+        .into_iter()
+        .find(|n| n.label.as_deref() == Some("f hello.elf"))
+        .expect("phải có mục f hello.elf");
+    cli.request_write().expect("xin quyền ghi");
+    let ev = cli
+        .call(
+            None,
+            vifast_ui_proto::Action::Invoke {
+                node: item.id,
+                name: String::from("open"),
+                arg: vifast_ui_proto::Value::None,
+            },
+        )
+        .expect("gửi open");
+    assert!(
+        matches!(ev, vifast_ui_proto::Event::Ack { .. }),
+        "mở phải được chấp nhận: {ev:?}"
+    );
+    let cmd = rx
+        .recv_timeout(Duration::from_secs(2))
+        .unwrap_or_else(|_| panic!("phải chuyển thành lệnh shell; event={ev:?}"));
+    assert_eq!(cmd, "cat /hello.elf", "lệnh phải là cat trên guest");
+    // Sau open, Preview phải mang **value** nói rõ nội dung nằm ở Terminal — không giữ nội dung demo cũ.
+    let preview = cli
+        .mirror
+        .sorted_nodes()
+        .into_iter()
+        .find(|n| {
+            n.label
+                .as_deref()
+                .is_some_and(|l| l.starts_with("Preview: /hello.elf"))
+        })
+        .expect("Preview phải trỏ tới tệp vừa mở");
+    match &preview.value {
+        vifast_ui_proto::Value::Text(t) => assert!(
+            t.contains("Terminal"),
+            "giá trị Preview phải chỉ sang Terminal: {t:?}"
+        ),
+        other => panic!("Preview phải là Text, gặp {other:?}"),
+    }
 }
 
 #[test]

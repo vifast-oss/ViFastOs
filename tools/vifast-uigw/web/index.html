@@ -39,7 +39,11 @@
     }
     ul.files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
     ul.files li {
-      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px; min-width: 0;
+    }
+    ul.files li span { min-width: 0; overflow-wrap: anywhere; }
+    input, select { min-width: 0; }
+    ul.files li {
       padding: 6px 8px; background: #0a0e12; border: 1px solid var(--border); border-radius: 6px;
     }
     #confirm-box { margin: 10px 14px 0; padding: 10px 14px; border: 1px solid var(--warn); background: #261f0e; border-radius: 8px; display: none; }

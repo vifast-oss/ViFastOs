@@ -215,6 +215,10 @@ impl AppBackend for DemoWorkspace {
                             }
                             tree.update_node(self.preview_node, |n| {
                                 n.label = Some(format!("Preview: {path}"));
+                                // Nội dung `cat` nằm ở Terminal (guest đổ ra console) — Preview chỉ
+                                // trỏ đường, không giữ nội dung tệp demo cũ gây hiểu lầm.
+                                n.value =
+                                    Value::Text(format!("(nội dung hiện ở Terminal — cat {path})"));
                             });
                             return Ok(format!("→ guest: cat {path}"));
                         }

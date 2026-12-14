@@ -54,8 +54,10 @@
 
     if (termNode && termNode.value.kind === 'Text') {
       const pre = $('term-out');
+      // Chỉ tự cuộn đáy khi người dùng đang ở sát đáy sẵn — tôn trọng việc cuộn lên đọc scrollback.
+      const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
       pre.textContent = termNode.value.value;
-      pre.scrollTop = pre.scrollHeight;
+      if (atBottom) pre.scrollTop = pre.scrollHeight;
     }
     if (previewNode && previewNode.value.kind === 'Text') {
       $('preview').textContent = `${previewNode.label || 'Preview'}\n${previewNode.value.value}`;
@@ -124,7 +126,12 @@
       return;
     }
     const list = win.children.map((id) => nodes.get(id)).find((n) => n && n.role === 'List');
-    if (!list) return;
+    if (!list || list.children.length === 0) {
+      const li = document.createElement('li');
+      li.textContent = '(trống)';
+      ul.append(li);
+      return;
+    }
     for (const cid of list.children) {
       const item = nodes.get(cid);
       if (!item) continue;
@@ -183,17 +190,26 @@
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     ws = new WebSocket(`${proto}//${location.host}/ws?role=${roleParam}`);
     ws.binaryType = 'arraybuffer';
+    const sock = ws;
     ws.onopen = () => {
       $('status').textContent = 'Đã kết nối';
       $('status').className = 'badge ok';
       send({ kind: 'Session', op: { kind: 'Attach', last_seq: resumeSeq } });
     };
     ws.onclose = () => {
+      if (ws !== sock) return; // socket cũ đóng muộn không được ghi đè trạng thái socket mới
       $('status').textContent = 'Mất kết nối';
       $('status').className = 'badge warn';
     };
     ws.onmessage = (m) => {
-      const ev = P.decodeEvent(new Uint8Array(m.data));
+      if (ws !== sock) return;
+      let ev;
+      try {
+        ev = P.decodeEvent(new Uint8Array(m.data));
+      } catch (err) {
+        log(`Khung hỏng, bỏ qua: ${err}`);
+        return;
+      }
       if (ev.kind === 'Hello') {
         myClient = ev.client;
         log(`Hello client=#${ev.client} actor=${actorStr(ev.actor)}`);
@@ -210,6 +226,11 @@
         seq = ev.seq;
         nodes.set(ev.node.id, ev.node);
       } else if (ev.kind === 'Remove') {
+        if (seq && ev.seq !== seq + 1) {
+          log(`Hở seq (${seq}→${ev.seq}), xin đồng bộ lại`);
+          send({ kind: 'Session', op: { kind: 'Attach', last_seq: seq } });
+          return;
+        }
         seq = ev.seq;
         nodes.delete(ev.id);
       } else if (ev.kind === 'Lease') {
@@ -221,12 +242,15 @@
       } else if (ev.kind === 'ConfirmRequest') {
         log(`Cần duyệt #${ev.ticket}: ${ev.summary}`);
         showConfirm(ev);
+      } else if (ev.kind === 'Ack') {
+        // Ack không đổi cây; render toàn bộ mỗi Ack (heartbeat 5 s) phá focus nút đang bấm.
+        return;
       }
       render();
     };
   }
 
-  $('role').onchange = () => { seq = 0; connect($('role').value, null); };
+  $('role').onchange = () => { seq = 0; nodes = new Map(); lease = null; connect($('role').value, null); };
   $('btn-lease').onclick = () => send({ kind: 'Session', op: { kind: 'RequestWrite' } });
   $('btn-release').onclick = () => send({ kind: 'Session', op: { kind: 'ReleaseWrite' } });
 
@@ -269,6 +293,7 @@
     setInterval(async () => {
       try {
         const res = await fetch('/audit');
+        if (!res.ok) return;
         const text = await res.text();
         const lines = text.trim().split('\n').filter(Boolean);
         $('audit').textContent = lines.slice(-8).join('\n') || '(chưa có bản ghi)';

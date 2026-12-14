@@ -353,6 +353,17 @@ server vẫn phục vụ client mới.
 Trước đây muốn đo rò rỉ cache khử trùng lặp phải vào trong tiến trình; nay hub tự phơi số liệu.
 Test: `health_endpoint_reports_live_counters` (attach + lease + một lệnh thật ⇒ có khoá dedupe và audit).
 
+## 3s. Web UI sửa race/đồng bộ (`KT-751`)
+
+Khảo sát tĩnh web (chưa có kiểm thị giác) cho thấy 7 lỗi: đổi role không xoá cây cũ + socket cũ
+ghi đè trạng thái; nhánh `Remove` bỏ qua kiểm hở `seq`; bấm Mở đổi nhãn Preview nhưng giữ nội
+dung demo cũ; mỗi `Ack` (heartbeat 5 s) dựng lại toàn bộ DOM phá focus; terminal tự cuộn đáy phá
+việc đọc scrollback; panel rỗng trắng lặng; `decodeEvent` không có try/catch; audit không kiểm
+`res.ok`. Đã sửa cả 7 trong `app.js` (+ CSS `min-width:0`), `open` đặt cả value Preview trỏ sang
+Terminal. Test: `guest_file_open_routes_to_cat_and_updates_preview` (đỏ trước, xanh sau) + bổ sung
+assertion HTTP cho `/app.js`/`/proto.js`, id duy nhất và nhãn panel ở `http_audit_route_serves_jsonl`.
+Chưa kiểm thị giác bằng browser thật — ghi rõ để sau.
+
 ## 4. Cách chạy trên QEMU (G1-b, khi có `DM-02`)
 
 ```bash
