@@ -95,6 +95,15 @@ web UI DOM thuần). Shell U-mode phát `Event::Snapshot` dạng **hex text** tr
 ```
 
 ```text scope=agent/JOURNAL/g1-cong.log
+# nightly run=nightly-20261214-171912-496e9def head=496e9def dirty=0
+# step=l1 rc=0 wall_ms=560000 label=L1-full (hợp đồng K6: 100.000 seed × smp 1,2,4,8 = 400.000) log=step-1-l1.log
+# step=miri rc=0 wall_ms=765000 label=Miri (tập chọn KT-17/KT-23..KT-43, D2-47(a)) log=step-2-miri.log
+# step=mutation rc=0 wall_ms=2841000 label=Đột biến (`v2 mutants --all --jobs 1`: 41 mục = selfbreak + 40 đột biến / 60 khai báo đã thay thế, §9.9) log=step-3-mutation.log
+# build: algo=kt134-v6 inputs=37a4daf85a4f10c7 dirty=0
+# result=PASS
+```
+
+```text scope=agent/JOURNAL/g1-cong.log
 # nightly run=nightly-20261214-152417-cb8301fb head=cb8301fb dirty=0
 # step=l1 rc=0 wall_ms=562000 label=L1-full (hợp đồng K6: 100.000 seed × smp 1,2,4,8 = 400.000) log=step-1-l1.log
 # step=miri rc=0 wall_ms=1098000 label=Miri (tập chọn KT-17/KT-23..KT-43, D2-47(a)) log=step-2-miri.log
