@@ -5,7 +5,7 @@ Lịch sử trước đợt dọn lưu tại tag **`docs-archive-2026-12`**.
 
 ```
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-13 (G1 ĐẠT + G2/G3/G4 một phần, 0 dòng kernel) ===
-HEAD          : `3af89688` (sổ nightly `KT-761`) — **T2 #73 PASS 103/103 `@3b62de19`** + **nightly #11 PASS 3/3 `@c20ddfd9`**; `check` PASS (KT-758).
+HEAD          : `9840c9f0` (sổ nightly `KT-764`) — **T2 #73 PASS 103/103 `@3b62de19`** + **nightly #12 PASS 3/3 `@798cb439`**; `check` PASS; **ca QEMU UI trong guest PASS** (`KT-760`).
 KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai chiều + `Files (guest)` từ `ls` thật);
                 **G3 một phần** (2 tab đồng bộ + nối lại `last_seq` ⇒ **delta** nếu còn cửa sổ, **Snapshot** nếu đã trượt
                 256 sự kiện — live `--g3`, `--g3b`);
@@ -16,16 +16,16 @@ KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai ch
                 `agent/reports/BRIEFING-Agent0-G1G5.md` (một trang bàn giao) · `agent/NOW.md` ·
                 `agent/JOURNAL/g1a-bridge.md` (§3a–§3r) · `agent/JOURNAL/t2-50-binary-console-bai-hoc.md` (bài học `0x00` làm `grep` coi log là binary)
 CỔNG GẦN NHẤT : **T2 #71 FAIL 101/103 `@7fe725b8`** — `# step-time-total 1075269 ms`, `kernel-inputs=fd53705354ba82cd`; đỏ 2 bước: `virtio-gpu` (KT-754 ghi đè PPM terminal — lỗi thật, đã rút đầu nối trong đợt này) + `product-smp` (# tlb timeouts=1, `T-INFRA`/`DM-09`, phân loại 1 lần `checks=56 fails=0`); lượt xanh đầy đủ gần nhất vẫn là **T2 #70 PASS 103/103 `@24a0a908`**.
-                **nightly phải chạy lại trên cây SẠCH**: lượt #11 `@c20ddfd9` xanh 3/3 nhưng khối `# build:`
-                ghi `dirty=1` (sửa `KT-760` trong lúc chạy) ⇒ `check-nightly-evidence` + `build-identity`
-                từ chối (`E_BUILD_DIRTY`); đã xoá khỏi repo, giữ dấu vết trong `g1-cong.log`. Bài học:
-                **không sửa tệp trong lúc nightly/cổng đang chạy**.
+                **nightly #12 PASS 3/3 `@798cb439` cây SẠCH** (`dirty=0`, `inputs=5c7d4c30ccb6f588`):
+                L1-full 1052 s + Miri 1772 s + đột biến 3093 s; `check-nightly-evidence` 7/7 run, 
+                `build-identity` PASS. Lượt #11 trước đó xanh nhưng `dirty=1` nên **bị từ chối** 
+                (`E_BUILD_DIRTY`) — đã xoá, giữ dấu vết; bài học: **không sửa tệp khi cổng/nightly đang chạy**.
                 T2 #53 đỏ 1/103 vì 87/88 cùng bind cổng `45678` (sửa bằng luật làn theo tài nguyên, `KT-743`).
 G5            : ĐẠT mức host (2 encoder) — `render --out ui.svg|ui.png`: SVG (3 cột, clipPath) + **PNG 960×640** bằng đúng font
                 `vifast-virtio::gpu::FONT_8X8`; `--from-log` phát lại log không cần QEMU, `--scale 2` ⇒ 1920×1280.
 KIẾN TRÚC     : 5 tầng + Lõi Kép (`StaticStore` + `UntypedStore`), 0 driver trong kernel, 3 arch + UEFI, `spawn` 0-ABI (`KT-731`),
 K6            : 18 ĐẠT / 3 MỘT PHẦN (`G4`, `N1`, `N3`) / 0 KHÔNG / 1 N/A — bảng `agent/JOURNAL/K6-EVIDENCE-CURRENT.md`.
-TASK          : `KT-739…KT-739x` DONE (G1→G5 mức host); `KT-740..744` quy trình (`KT-744`: `gate --only`); `KT-745..759` (`KT-747` health, `KT-751` web, `KT-752` DM-08, `KT-753` DM-11 host, `KT-754` renderer guest MVP, `KT-757` font 16×16 tiếng Việt+CJK); `KT-732` BLOCKED; `DM-08` (thay hẳn) chờ A0, `DM-09/11` mở.
+TASK          : `KT-739…KT-739x` DONE (G1→G5 mức host); `KT-740..744` quy trình (`KT-744`: `gate --only`); `KT-745..764` (`KT-747` health, `KT-751` web, `KT-752` DM-08, `KT-753` DM-11 host, `KT-754` renderer guest MVP, `KT-757` font 16×16 tiếng Việt+CJK, `KT-760` ca QEMU UI + trần trang, `KT-762/763` tách bảng); `KT-732` BLOCKED; `DM-08` (thay hẳn) chờ A0, `DM-09/11` mở.
 ĐANG CHẠY    : UI + guest + virtio host đều xanh sau `KT-757/758`; sống trên QEMU thật: ps hex, `Files (guest)` open/rm, 2 tab, delta + Snapshot, rate limit,
                 phá huỷ hai pha, scope remote/local. Tiếp tục tới 10:00 hôm sau (2026-12-15); tài nguyên free nên việc nhẹ chạy song song bằng nhiều
                 sub-agent khi cần, việc nặng (cổng/nightly/QEMU) vẫn tuần tự để không chồng tài nguyên; `DM-08`/`DM-11`,

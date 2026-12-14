@@ -14,7 +14,7 @@ Cập nhật: sáng Chủ nhật. Mọi con số dưới đây dán nguyên văn
 | Xem lại log | `vifast-uigw render --from-log <log> --out ui.png --scale <hệ số>` | ảnh phóng to từ log, không cần QEMU |
 | **Toàn bộ bằng chứng** | `./bin/vifast ui live --all --seconds <n>` | fs, hai tab, resume delta, phá huỷ, scope, overflow, hạn mức, render trong **một** lần boot |
 | **Lặp một bước (quy trình)** | `./bin/vifast gate --fast --no-cache --only <ids>` | chỉ bước đã nêu, nhãn `PARTIAL`, **không** phải bằng chứng (`KT-744`/`DM-10`) |
-| **Renderer trong guest** | `cargo test -p vifast-gpusrv --test render` (`KT-754`/`KT-757`) | cây Semantic UI vẽ thẳng vào framebuffer guest bằng font 16×16 tiếng Việt đủ dấu + CJK của `vifast-virtio` (module + ca test pixel đã xanh; ca QEMU riêng còn lại) |
+| **Renderer trong guest** | `bash test/boot/gpu.sh` (ca UI) | cây Semantic UI vẽ trong guest bằng font 16×16 **tiếng Việt đủ dấu**; QEMU `-device virtio-rng-pci` là tín hiệu, ảnh chụp **riêng** `ui.ppm`, `ui_ppm.py` chấm mực theo **nhiều nguồn** (`KT-760`) |
 
 Crate: `lib/vifast-ui-proto` (kiểu + codec + COBS), `lib/vifast-gateway-core` (state store, event log, lease,
 dedupe, policy/confirm/audit, `AppBackend`), `tools/vifast-uigw` (HTTP/WS thuần std, bridge/hub/agent/render CLI,
@@ -29,6 +29,13 @@ web UI DOM thuần). Shell U-mode phát `Event::Snapshot` dạng **hex text** tr
 
 ```text scope=agent/JOURNAL/g1-cong.log
 # build: algo=kt134-v6 inputs=7251d0e509fc14cf dirty=0
+```
+
+```text scope=agent/JOURNAL/g1-cong.log
+# step=l1 rc=0 wall_ms=1052000 label=L1-full (hợp đồng K6: 100.000 seed × smp 1,2,4,8 = 400.000) log=step-1-l1.log
+# step=miri rc=0 wall_ms=1772000 label=Miri (tập chọn KT-17/KT-23..KT-43, D2-47(a)) log=step-2-miri.log
+# step=mutation rc=0 wall_ms=3093000 label=Đột biến (`v2 mutants --all --jobs 1`: 41 mục = selfbreak + 40 đột biến / 60 khai báo đã thay thế, §9.9) log=step-3-mutation.log
+# result=PASS
 ```
 
 
