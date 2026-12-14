@@ -17,7 +17,7 @@ Toàn bộ driver và dịch vụ hệ thống nằm trong workspace [`user/Carg
 Nguồn sự thật nằm ở [`../../spec/protocols/`](../../spec/protocols/), biên dịch bởi `bin/vifast-idl` ra `lib/vifast-idl` (kiểm đồng bộ bằng `idl-gen-check` trong `vifast check`):
 
 - `ns.vidl` — đăng ký/tra cứu dịch vụ tại `namesrv`
-- `proc.vidl` — quản lý tiến trình (`spawn` đã khai nhưng `procsrv` chưa cài stub; xem `DM-01` trong `agent/DEMAND.md`)
+- `proc.vidl` — quản lý tiến trình (`spawn` đã khai nhưng `procsrv` chưa cài stub; `DM-01` đã đóng ở `KT-731` (spawn 0-ABI), nợ này là phần stub `proc.vidl` còn lại)
 - `fs.vidl`, `blk.vidl`, `fsstat.vidl` — hệ thống tệp và thiết bị khối
 - `socket.vidl` — TCP/UDP client (`open`, `connect`, `send`, `recv`, `poll`, `close`; chưa có `listen`/`accept`)
 - `term.vidl` — `put`/`get` văn bản (chưa có stream không chặn/resize; xem `DM-04`)

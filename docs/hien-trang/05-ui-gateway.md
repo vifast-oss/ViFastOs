@@ -60,14 +60,14 @@ Khi triển khai `user/uigw` hoặc app thật trong ViFastOs mà gặp giới h
   feature) để vừa ngân sách `MAX_INIT_PAGES` = 32 trang (`KT-771`/`KT-780`; chi tiết cũ ở tag lịch sử).
 
 ASCII trong bảng 16×16 là **bản phóng 2×** của `FONT_8X8`, nên mọi mốc PPM/terminal cũ giữ nguyên
-từng pixel; font 8×8 chỉ còn cho **terminal byte** (`term.rs`) và console kernel.
+từng pixel; terminal lưới ký tự dùng ô **8×16** (`term.rs`, `KT-780`); bảng 8×8 còn ở `gpu_console`/`FONT_8X8` (kernel không dùng `vifast-virtio`).
 
 **Terminal tiếng Việt (`KT-780`, đóng `DM-12`)**: terminal 80×24 nay dùng ô **8×16** — bề rộng nhỏ
 vẫn đủ nét, chiều cao mới là chỗ chứa dấu thanh ở trên và dấu nặng ở dưới của cùng một chữ. Bảng
 `FONT8X16` (**ASCII in được + toàn bộ ký tự Việt**) nằm **song song** bảng vuông cũ, nên `gpu_console`
 và mọi mốc PPM cũ của ô vuông **không đổi**. `term.rs` giải **UTF-8** rồi ánh xạ ký tự → mã ô, vẫn
 **một byte mỗi ô**; lưới cột × dòng nhân chiều cao mới vẫn nằm trong framebuffer. Ký tự ngoài bảng
-(ví dụ dấu gạch ngang dài) hiện `?` — đúng luật fail-closed, không bỏ im lặng. Ký tự ngoài khối
+(ví dụ chữ Hán như `漢`) hiện `?` — đúng luật fail-closed, không bỏ im lặng. Ký tự ngoài khối
 đang bật ⇒ glyph thay thế `?` (không tô đặc ô, không mất dấu lặng).
 
 `user/uigw` **chưa cần**: mọi dữ liệu cần thiết đã đi qua console (shell là người đọc duy nhất) nên

@@ -27,7 +27,7 @@ Xem phạm vi chọn tầng theo loại thay đổi tại [`../guides/scope-matr
 | Triệu chứng | Nguyên nhân & xử lý |
 |---|---|
 | `check_report.py` báo `commit '…' không tồn tại` | Kho đang là **shallow clone** (`git rev-parse --is-shallow-repository = true`). Chạy `git fetch --unshallow --tags`. |
-| `T2` đỏ `git-guard R5` vì worktree | Còn worktree mở từ phiên trước; dọn bằng `bash tools/wt.sh release` trước khi chạy T2. |
+| `T2` đỏ `git-guard R5` vì worktree | Còn worktree mở từ phiên trước; dọn bằng `bash tools/wt.sh release <slot>` trước khi chạy T2. |
 | `verify-numbers.py` đỏ `E1_NUMBER_OUTSIDE` | Có số đứng ngoài khối `scope=<log>` trong `agent/reports/*.md` hoặc `docs/guides/k6-*.md`. Không viết tay số đo; trích nguyên văn log đã commit. |
 | `check-selftest-wiring.py` đỏ `E_ORPHAN` | Script có `--selftest` nhưng chưa được gọi trong `bin/lib/steps_check.sh` / `steps_gate.sh`. Nối vào cổng + cập nhật `CHECK_STEPS_EXPECTED` trong `bin/lib/consts.sh`. |
 | `rules` đỏ R3 thiếu SPDX / `.license` | Mọi `.rs/.py/.sh/.toml` cần `SPDX-License-Identifier` ở 5 dòng đầu; mọi `.txt/.json/.bin` trong `SCAN_DIRS` cần sidecar `<tên>.license`. |
