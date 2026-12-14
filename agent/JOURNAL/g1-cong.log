@@ -297,7 +297,7 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 # # gate-lane-time main=43346 ms F=62779 ms A=173923 ms D=36870 ms E=65171 ms B=21963 ms C=62444 ms sau=4788 ms
 # (trước tối ưu: wall 305746/309600 ms; clippy kernel 256141/260264 ms)
 # T2 #85 @1658d3c9 PASS 103/103 — D2-372/KT-798: clippy kbin 3 nhóm song song (target dir riêng)
-# measure-key: commit=1658d3c9efb85a1b2611f4e5ac12fe650ae7b3ac build-inputs=0c11c2f3d9b0d534 kernel-inputs=21b8f4c9d3a7e621 dirty=0 untracked=0 toolchain=1.100.0 seeds=1000
+# measure-key: commit=1658d3c9efb85a1b2611f4e5ac12fe650ae7b3ac build-inputs=fac03fc3d3831d53 kernel-inputs=9ad57d3ae2a85cec dirty=0 untracked=0 toolchain=1.100.0 seeds=1000
 # gate-steps registered=103 ran=103 skipped=0 failed=0
 # gate-wall 914233 ms (914.2 s)   ← T2 #84: 1060.6 s; T2 #83: 1064.7 s; T2 #82: 1129.0 s
 # measure-key #85 == #84 (build-inputs=fac03fc3d3831d53, kernel-inputs=9ad57d3ae2a85cec) ⇒ nightly #18 vẫn hợp lệ (đổi bin/lib/steps_check.sh KHÔNG vào kernel-inputs)
