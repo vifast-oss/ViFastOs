@@ -279,3 +279,8 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 # gate-steps registered=103 ran=103 skipped=0 failed=0
 # step-time-total  1064702 ms  TỔNG gate --fast (T2)
 v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
+# T2 #84 @714707de PASS 103/103 — D2-372: cắt guides, thêm test vifast-rt/u1b-std/urt (rt_alloc), 3 fail-closed python3
+# measure-key: commit=714707de0777d2fbea110836b6f5148b4cfa6b04 build-inputs=fac03fc3d3831d53 kernel-inputs=9ad57d3ae2a85cec dirty=0 untracked=0 toolchain=1.100.0 seeds=1000
+# gate-steps registered=103 ran=103 skipped=0 failed=0
+# gate-wall 1060576 ms (1060.6 s)   ← T2 #83: 1064.7 s; T2 #82: 1129.0 s
+v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
