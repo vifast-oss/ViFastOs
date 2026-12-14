@@ -138,3 +138,7 @@ font 8×8 ASCII sang font bitmap **16×16** dùng chung trong `vifast-virtio`:
 
 Sửa sổ kèm theo: dòng renderer trong BRIEFING bỏ con số đếm viết tay (luật 1) và ghi
 đúng font 16×16 (`KT-756`).
+
+Ghi chú KT-758: `cargo fmt` bung bảng glyph thành 6.503 dòng vi phạm R1 và clippy bắt
+`chunks_exact` trong test mới — đã nén bảng một-dòng-mỗi-glyph + `#[rustfmt::skip]`
+(953 dòng) và đổi sang `as_chunks`; không đổi một bit glyph nào (test mực giữ nguyên).

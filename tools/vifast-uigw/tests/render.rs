@@ -368,8 +368,8 @@ fn png_raster_tieng_viet_va_cjk_co_muc_that() {
     fn green_ink(rgb: &[u8]) -> usize {
         // `GREEN` của render_png = [155,228,155]
         let mut n = 0;
-        for px in rgb.chunks_exact(3) {
-            if px == [155, 228, 155] {
+        for px in rgb.as_chunks::<3>().0 {
+            if *px == [155, 228, 155] {
                 n += 1;
             }
         }
