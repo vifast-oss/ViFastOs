@@ -149,3 +149,13 @@ v2 gate --fast --only 41: PARTIAL (...)
 ```
 
 và ca âm: `--only 9999` ⇒ `--- LỖI: --only nêu id không có trong danh sách bước T2: 9999 …` rồi `PARTIAL-FAIL`, `RC=1`.
+
+
+## 7d. Hash con `kernel-inputs=` (`KT-752` / `DM-08` lát song song)
+
+Mọi lượt `gate --fast` nay in thêm `kernel-inputs=<16hex>` ngay sau `build-inputs=` trong dòng
+`# measure-key:`. Giá trị này băm **tập con kernel** của đúng danh sách `inputs=` (loại hai crate UI),
+tiền tố thuật toán riêng `kt-kernel-sub-v1` nên không bao giờ trùng `inputs=`. Đổi riêng UI ⇒
+`build-inputs` đổi, `kernel-inputs` đứng yên — đọc được bằng máy thay vì phải luận về `closure-diff`.
+`./bin/vifast scope` cũng in `# scope: kernel-inputs(HEAD)=…`. Lát này **không** đổi `build-rev.sh`,
+không tăng `VBREV_ALGO`, không đổi luật tái dùng §6.3 hiện hành; thay hẳn định danh vẫn chờ Agent 0.

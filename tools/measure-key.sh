@@ -19,7 +19,9 @@
 #   --print      In **một** khối khoá đo (một dòng `# measure-key:`), lấy dữ liệu từ
 #                `test/boot/build-rev.sh` — nguồn sự thật **duy nhất** cho `build-inputs`/
 #                `dirty` (không tự băm lại, không bịa định nghĩa):
-#                  # measure-key: commit=<full> build-inputs=<hex|unknown> dirty=<0|1> untracked=<n> toolchain=<...> seeds=1000
+#                  # measure-key: commit=<full> build-inputs=<hex|unknown> kernel-inputs=<hex|unknown> dirty=<0|1> untracked=<n> toolchain=<...> seeds=1000
+#                (`kernel-inputs=` là hash con DM-08 ở `build-identity.sh` — dữ kiện đi kèm, không
+#                thay `build-inputs=` và không đổi luật tái dùng AGENTS §6.3 hiện hành.)
 #                Kèm `# measure-key-override:` **khi** có biến môi trường đổi điều kiện đo
 #                (`V2_TEST_JOBS/THREADS/SERIAL/ONE/SERIAL_ALL`, `V2_MEASURE_LOCK=off`,
 #                `V2_PREFLIGHT_MIN_FREE_GIB`, `RUSTUP_TOOLCHAIN` lệch ghim) — F13/F11 của audit.
@@ -41,6 +43,8 @@ export V2_ROOT REPO_ROOT
 # định nghĩa hàm + hằng, không chạy gì ở tầng ngoài.
 # shellcheck source=/dev/null
 . "$V2_ROOT/test/boot/build-rev.sh"
+# DM-08 (KT-752): hàm tính hash con `kernel=` (tệp tiêu thụ, không tham gia định nghĩa `inputs=`).
+. "$V2_ROOT/test/boot/build-identity.sh"
 
 # Bề mặt = **đường build**: sửa một tệp ở đây đổi ảnh/phép kiểm, nên tệp `??` ở đây làm cây đo
 # khác commit. Cố ý **không** gồm `{agent,docs,artifacts}` (harness ghi log trong lúc đo —
@@ -169,8 +173,14 @@ mk_print() {
     else
         untracked="unknown"
     fi
-    printf '# measure-key: commit=%s build-inputs=%s dirty=%s untracked=%s toolchain=%s seeds=%s\n' \
-        "$head" "$inputs" "$dirty" "$untracked" "$(mk_toolchain "$root")" "$MK_SEEDS_SMOKE"
+    # DM-08 lát song song: hash con kernel= (tập con kernel của đúng danh sách inputs=) — fail-closed
+    # về `unknown` như build-inputs, không bao giờ bịa giá trị.
+    local kinputs="unknown"
+    if [ "$inputs" != "unknown" ] && vbrev_kernel_inputs_calc "$root" >/dev/null 2>&1; then
+        kinputs="$VBREV_KERNEL_SHORT"
+    fi
+    printf '# measure-key: commit=%s build-inputs=%s kernel-inputs=%s dirty=%s untracked=%s toolchain=%s seeds=%s\n' \
+        "$head" "$inputs" "$kinputs" "$dirty" "$untracked" "$(mk_toolchain "$root")" "$MK_SEEDS_SMOKE"
     if [ "$inputs" = "unknown" ]; then
         printf '# measure-key-note: build-inputs=unknown (%s) — ảnh/log không neo được vào nội dung nguồn (build-rev fail-closed)\n' \
             "${VBREV_CALC_ERROR:-unknown}"
@@ -213,6 +223,7 @@ mk_selftest() {
         printf 'pub fn k() {}\n' >kernel/k/src/lib.rs
         printf 'fn s() {}\n' >sim/s/src/lib.rs
         printf 'fn u() {}\n' >user/programs/main.rs
+        mkdir -p agent docs/guides
         printf 'log\n' >agent/JOURNAL.md
         printf 'doc\n' >docs/guides/x.md
         printf '[toolchain]\nchannel = "1.99.9"\n' >rust-toolchain.toml
@@ -247,6 +258,7 @@ mk_selftest() {
 
     # (3) `??` NGOÀI đường build (`agent`, `docs`, gốc repo) ⇒ **không** chặn (đúng phạm vi:
     # harness ghi log trong lúc đo), nhưng vẫn đếm ở `untracked=`.
+    mkdir -p "$fix/agent" "$fix/docs/guides"
     printf 'nhiễu\n' >"$fix/agent/noise.md"
     printf 'nhiễu\n' >"$fix/docs/guides/noise.md"
     printf 'nhiễu\n' >"$fix/phieu.txt"
@@ -259,8 +271,8 @@ mk_selftest() {
     # (4) khối khoá đo: đúng **thứ tự khoá** của F12 + `untracked=3` (đếm cả 3 tệp ngoài đường build).
     out="$(bash "$HERE/measure-key.sh" --print "$fix" 2>/dev/null)" || true
     printf '%s\n' "$out" >"$tmp/c4.log"
-    if printf '%s\n' "$out" | grep -qE '^# measure-key: commit=[0-9a-f]{40} build-inputs=(unknown|[0-9a-f]{16}) dirty=[01] untracked=3 toolchain=[^ ]+ seeds=1000$'; then
-        _mk_ok "khối khoá đo đúng định dạng: commit=<40 hex> build-inputs=<hex|unknown> dirty=<0|1> untracked=3 toolchain=… seeds=1000"
+    if printf '%s\n' "$out" | grep -qE '^# measure-key: commit=[0-9a-f]{40} build-inputs=(unknown|[0-9a-f]{16}) kernel-inputs=(unknown|[0-9a-f]{16}) dirty=[01] untracked=3 toolchain=[^ ]+ seeds=1000$'; then
+        _mk_ok "khối khoá đo đúng định dạng: commit=<40 hex> build-inputs=<hex|unknown> kernel-inputs=<hex|unknown> dirty=<0|1> untracked=3 toolchain=… seeds=1000"
     else
         _mk_bad "khối khoá đo sai định dạng: $(grep '^# measure-key' "$tmp/c4.log" || echo '<không có>')"
     fi

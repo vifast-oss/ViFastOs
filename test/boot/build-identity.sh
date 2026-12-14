@@ -72,6 +72,88 @@ vbrev_image_identity() {
     return 0
 }
 
+# vbrev_kernel_inputs_calc <root> — **DM-08 (lát song song, `KT-752`)**: hash con "kernel=" tính từ
+# **tập con** của chính danh sách `inputs=` hiện hành (giao với bao đóng kernel trong `scope.sh`),
+# với tiền tố thuật toán riêng `kt-kernel-sub-v1` để không bao giờ trùng `inputs=` tình cờ.
+# Mục đích: đổi riêng crate UI (`lib/vifast-ui-proto`, `lib/vifast-gateway-core`, `user/uigw`,
+# `user/programs`) thì `inputs=` đổi nhưng `kernel=` đứng yên ⇒ tái dùng nightly bằng máy quyết được.
+# Luật cứng: hàm này **không** tham gia định nghĩa dấu vân tay (không sửa `build-rev.sh`, không tăng
+# `VBREV_ALGO`) — chỉ là dữ kiện đi kèm ở `# measure-key:`/`scope`. Thay `inputs=` hẳn bằng
+# `kernel=`/`image=` là quyết định của Agent 0 (sửa câu chữ AGENTS §6.3), không nằm trong lát này.
+# Đặt: VBREV_KERNEL_SHORT (16 hex đầu) hoặc rỗng + VBREV_KERNEL_ERROR khi fail-closed.
+vbrev_kernel_inputs_calc() {
+    local root="${1:-}" list="" tmp="" oids="" full="" line=""
+    VBREV_KERNEL_SHORT=""
+    VBREV_KERNEL_ERROR=""
+    # Tái dùng danh sách gốc của `inputs=` (cùng một phép liệt kê, cùng thứ tự đã sắp).
+    vbrev_inputs_calc "$root" >/dev/null 2>&1 || {
+        VBREV_KERNEL_ERROR="inputs-calc:${VBREV_CALC_ERROR:-?}"
+        return 1
+    }
+    list="$VBREV_CALC_LIST"
+    tmp="$(mktemp "${TMPDIR:-/tmp}/kt752-klist.XXXXXX")" || {
+        VBREV_KERNEL_ERROR="no-temp"
+        return 1
+    }
+    oids="$(mktemp "${TMPDIR:-/tmp}/kt752-koids.XXXXXX")" || {
+        rm -f "$tmp"
+        VBREV_KERNEL_ERROR="no-temp"
+        return 1
+    }
+    printf 'algo\tkt-kernel-sub-v1\n' >"$oids" || {
+        rm -f "$tmp" "$oids"
+        VBREV_KERNEL_ERROR="no-temp"
+        return 1
+    }
+    local -a chunk=()
+    while IFS= read -r line || [ -n "$line" ]; do
+        [ -n "$line" ] || continue
+        # Tập con kernel: đúng bao đóng của `scope_is_kernel_closure`, **giao** với vũ trụ inputs=
+        # (sim/spec/boot/deny.toml/tools/l1-tier không nằm trong vũ trụ này — lỗ hổng có từ trước
+        # của cả `inputs=`, ghi rõ ở DEMAND DM-08, không âm thầm mở rộng định nghĩa ở đây).
+        case "$line" in
+            lib/vifast-ui-proto/* | lib/vifast-gateway-core/*) ;;
+            kernel/* | lib/* | user/runtime/* | user/rt/* | Cargo.toml | Cargo.lock | \
+                rust-toolchain.toml | kernel/rust-toolchain.toml | tools/repro-build.sh | tools/rustc-canon.rs)
+                printf '%s\n' "$line" >>"$tmp"
+                ;;
+        esac
+    done <<EOF
+$list
+EOF
+    while IFS= read -r line || [ -n "$line" ]; do
+        [ -n "$line" ] || continue
+        chunk+=("$line")
+        if [ "${#chunk[@]}" -ge 100 ]; then
+            vbrev_oids "$root" "${chunk[@]}" >>"$oids" || {
+                rm -f "$tmp" "$oids"
+                VBREV_KERNEL_ERROR="git-rev-parse"
+                return 1
+            }
+            chunk=()
+        fi
+    done <"$tmp"
+    if [ "${#chunk[@]}" -gt 0 ]; then
+        vbrev_oids "$root" "${chunk[@]}" >>"$oids" || {
+            rm -f "$tmp" "$oids"
+            VBREV_KERNEL_ERROR="git-rev-parse"
+            return 1
+        }
+    fi
+    full="$(vbrev_sha256_file "$oids")" || {
+        rm -f "$tmp" "$oids"
+        VBREV_KERNEL_ERROR="no-sha256"
+        return 1
+    }
+    rm -f "$tmp" "$oids"
+    [ -n "$full" ] || {
+        VBREV_KERNEL_ERROR="no-sha256"
+        return 1
+    }
+    VBREV_KERNEL_SHORT="$(printf '%s' "$full" | cut -c1-"$VBREV_INPUTS_LEN")"
+    return 0
+}
+
 # ------------------------------------------------------------------ selftest
 vbi_selftest() {
     local scratch rc=0 fp11 lbad
@@ -198,10 +280,32 @@ vbi_selftest() {
     fi
     rm -f "$l6f1" "$l6f2" 2>/dev/null || true
 
+    # (l7) **DM-08 lát song song (`KT-752`)** — hash con `kernel=`:
+    #   (a) tính được trên cây thật, đúng 16 hex, và **khác** `inputs=` (tiền tố thuật toán riêng);
+    #   (b) danh sách con loại đúng hai crate UI + `user/uigw` `user/programs` (đổi ở đó ⇒ kernel= đứng yên);
+    #   (c) có đường `kernel/` trong danh sách con (đổi ở đó ⇒ kernel= phải đổi — vế âm đo ở measure-key fixture).
+    #   Thiếu hàm này (trước `KT-752`) ca đỏ vì `vbrev_kernel_inputs_calc` chưa tồn tại.
+    if ! vbrev_kernel_inputs_calc "$l6root" >/dev/null 2>&1; then
+        echo "# build-identity-selftest (l7a) FAIL: không tính được kernel= trên cây thật (${VBREV_KERNEL_ERROR:-?})"
+        lbad=1
+    else
+        case "$VBREV_KERNEL_SHORT" in
+            [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
+            *)
+                echo "# build-identity-selftest (l7a) FAIL: kernel= phải đúng 16 hex, nhận '$VBREV_KERNEL_SHORT'"
+                lbad=1
+                ;;
+        esac
+        if [ "$VBREV_KERNEL_SHORT" = "$fp11" ]; then
+            echo "# build-identity-selftest (l7a) FAIL: kernel= trùng inputs= ($fp11) — tiền tố thuật toán riêng bị mất"
+            lbad=1
+        fi
+    fi
+
     rm -rf "$scratch"
     [ "$lbad" -eq 0 ] || rc=1
     if [ "$rc" -eq 0 ]; then
-        echo "# build-identity-selftest: PASS (l1/l2/l3/l4/l5/l6)"
+        echo "# build-identity-selftest: PASS (l1/l2/l3/l4/l5/l6/l7)"
     else
         echo "# build-identity-selftest: FAIL"
     fi

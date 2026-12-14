@@ -26,6 +26,11 @@ export LC_ALL
 
 SCOPE_SELFTEST_CASES_EXPECTED=11
 
+# DM-08 lát song song (KT-752): nạp hàm tính hash con `kernel=` (tệp tiêu thụ; không đụng build-rev.sh).
+if [ -n "${V2_ROOT:-}" ] && [ -f "${V2_ROOT:-}/test/boot/build-identity.sh" ]; then
+    . "$V2_ROOT/test/boot/build-identity.sh"
+fi
+
 scope_usage() {
     cat <<'EOF'
 dùng:
@@ -195,6 +200,11 @@ do_scope() {
         done
     fi
     echo "# scope: closure-diff files=$n_closure (bao đóng nightly: kernel/ sim/ spec/ boot/ lib/ trừ 2 crate UI, user/runtime, user/rt, Cargo*, toolchain)"
+    # DM-08 lát song song (KT-752): in hash con kernel= của HEAD (và của mốc --since khi có) để việc
+    # tái dùng nightly đọc được bằng máy; không đổi luật §6.3 hiện hành, không sửa build-rev.sh.
+    if [ -n "${V2_ROOT:-}" ] && [ -f "$V2_ROOT/test/boot/build-identity.sh" ] && vbrev_kernel_inputs_calc "$SCOPE_ROOT" >/dev/null 2>&1; then
+        echo "# scope: kernel-inputs(HEAD)=$VBREV_KERNEL_SHORT"
+    fi
     if [ "$n_closure" -ne 0 ]; then
         printf '%s\n' "$closure_diff" | head -8 | while IFS= read -r f; do
             echo "# scope: closure-file $f"
