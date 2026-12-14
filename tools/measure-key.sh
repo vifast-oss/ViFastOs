@@ -269,7 +269,13 @@ mk_selftest() {
     fi
 
     # (4) khối khoá đo: đúng **thứ tự khoá** của F12 + `untracked=3` (đếm cả 3 tệp ngoài đường build).
-    out="$(bash "$HERE/measure-key.sh" --print "$fix" 2>/dev/null)" || true
+    # Ca (7) đo "**không** đặt biến" — trong selftest, `bin/lib/util.sh` đã `export
+    # RUSTUP_TOOLCHAIN=<ghim của repo>` ⇒ fixture (ghim bản khác) thấy biến và in dòng override.
+    # Đây là **cô lập môi trường của ca**, không phải lỗi sản phẩm: chạy con với môi trường
+    # **sạch** các biến đo lường để ca đo đúng điều nó nói.
+    out="$(env -u RUSTUP_TOOLCHAIN -u CARGO_TARGET_DIR -u V2_TEST_JOBS -u V2_TEST_THREADS \
+        -u V2_TEST_SERIAL -u V2_TEST_ONE -u V2_TEST_SERIAL_ALL -u V2_MEASURE_LOCK \
+        -u V2_PREFLIGHT_MIN_FREE_GIB bash "$HERE/measure-key.sh" --print "$fix" 2>/dev/null)" || true
     printf '%s\n' "$out" >"$tmp/c4.log"
     if printf '%s\n' "$out" | grep -qE '^# measure-key: commit=[0-9a-f]{40} build-inputs=(unknown|[0-9a-f]{16}) kernel-inputs=(unknown|[0-9a-f]{16}) dirty=[01] untracked=3 toolchain=[^ ]+ seeds=1000$'; then
         _mk_ok "khối khoá đo đúng định dạng: commit=<40 hex> build-inputs=<hex|unknown> kernel-inputs=<hex|unknown> dirty=<0|1> untracked=3 toolchain=… seeds=1000"
@@ -309,7 +315,11 @@ mk_selftest() {
     fi
 
     # (7) **không** đặt biến ⇒ **không** có dòng override (không nhiễu log).
-    out="$(bash "$HERE/measure-key.sh" --print "$fix" 2>/dev/null)" || true
+    # `env -u …`: `bin/lib/util.sh` export `RUSTUP_TOOLCHAIN` khi chạy qua cổng ⇒ con phải được
+    # đo với môi trường **sạch**; không thì ca này báo đỏ dù sản phẩm đúng (lỗi cô lập môi trường).
+    out="$(env -u RUSTUP_TOOLCHAIN -u CARGO_TARGET_DIR -u V2_TEST_JOBS -u V2_TEST_THREADS \
+        -u V2_TEST_SERIAL -u V2_TEST_ONE -u V2_TEST_SERIAL_ALL -u V2_MEASURE_LOCK \
+        -u V2_PREFLIGHT_MIN_FREE_GIB bash "$HERE/measure-key.sh" --print "$fix" 2>/dev/null)" || true
     if printf '%s\n' "$out" | grep -q 'measure-key-override:'; then
         _mk_bad "không đặt biến mà vẫn in dòng override: $(printf '%s' "$out" | grep 'measure-key-override:' | tr '\n' '|')"
     else

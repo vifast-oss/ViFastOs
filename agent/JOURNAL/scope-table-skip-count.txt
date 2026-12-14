@@ -7,7 +7,5 @@
 # Định dạng: mỗi dòng `<tệp> <số câu>`; dòng bắt đầu bằng '#' là chú thích.
 # Tệp này KHÔNG phải ngưỡng: nó chỉ là mốc so sánh, do checker ghi tự động (trừ --no-record).
 # Xoá tệp = nhận mốc mới (không cảnh báo) — nhưng tệp nằm trong git nên việc xoá hiện trong diff.
-# cập nhật: 2026-12-08T04:37:46+09:00
-docs/guides/k6-exec.md 0
-docs/guides/k6-persist.md 1
+# cập nhật: 2026-12-15T05:24:32+09:00
 agent/reports/K6-DOD.md 0

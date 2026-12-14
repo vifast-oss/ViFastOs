@@ -400,6 +400,9 @@ run_main() {
     echo
     echo "# persist-umode: checks=$CHECKS fails=$FAILS logdir=$LOGDIR"
     [ "$FAILS" -eq 0 ] || exit 1
+    qg_infra after "$INFRA_LOG" || INFRA_INVALID=$((INFRA_INVALID + 1))
+    qg_infra_verdict "$INFRA_INVALID" persist-umode.sh || exit 4
+    echo "# persist-umode.sh: PASS"
     exit 0
 }
 
@@ -618,6 +621,12 @@ run_phases() { # đường `--phases 7` — vẫn tự build ảnh/fsutil như �
     TAP_LOG="$PHASE_DIR/kt696-persist7.tap"
     printf 'TAP version 13\n' >"$TAP_LOG"
     echo "TAP version 13"
+
+    # **F7 (audit hạ tầng)** — chuẩn phân loại T-INFRA như `ktest.sh`: đo trạng thái hạ tầng
+    # **trước/sau** phép đo; QEMU lạ/mồ côi ⇒ kết thúc mã 4, không in PASS.
+    INFRA_LOG="$PHASE_DIR/persist-infra.log"
+    INFRA_INVALID=0
+    qg_infra before "$INFRA_LOG" || INFRA_INVALID=$((INFRA_INVALID + 1))
 
     BOOT_PIDS=""
     local i log pids distinct
