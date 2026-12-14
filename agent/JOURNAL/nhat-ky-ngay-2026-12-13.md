@@ -87,3 +87,12 @@ cổng đầy đủ/nightly/QEMU — không chồng tải), **giờ thấp đi�
 Lịch chốt đã có tại thời điểm gia hạn (10:03 JST): HEAD `afe1eb48`, cây sạch; T2 #70 PASS 103/103
 (`1050667 ms`); nightly #10 tái dùng hợp lệ. Việc tiếp theo đúng thứ tự giá trị đã ghi ở `BRIEFING` §5:
 renderer trong guest, `DM-11` (audit bền), `DM-04`/`DM-05` khi có nhu cầu thật, kiểm thị giác web UI.
+
+
+## 8. Đính chính lịch vận hành (`KT-750`)
+
+Người điều phối đính chính: **không phải DeepSeek thì không có khái niệm giờ cao điểm/thấp điểm**;
+tài nguyên là free nên **chạy song song cũng được nếu cần**. Cách đúng: việc nhẹ (đọc, khảo sát, test
+hẹp) chia nhiều sub-agent song song; việc nặng dễ chồng tài nguyên (T2/nightly/QEMU/gate `--only` nặng)
+vẫn làm tuần tự ở luồng chính để kết quả đo không bị nhiễu bởi tải song song. Mọi dòng chữ cao điểm/
+thấp điểm ở mục 7 ở trên chỉ còn giá trị lịch sử của phút đầu sau gia hạn.
