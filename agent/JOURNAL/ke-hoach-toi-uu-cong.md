@@ -1,6 +1,6 @@
 # Kế hoạch tối ưu cổng — nút cổ chai thật là 45 lượt clippy kernel
 
-Trạng thái: **phân tích, chưa thực hiện**. Ghi 2026-12-15 sau đợt `D2-372`.
+Trạng thái: **ĐÃ THỰC HIỆN 2026-12-15 (`KT-798`)** — vòng kbin chia 3 nhóm song song, target dir riêng; `check` wall 305 → 179,7 s, bước clippy kernel 256 → 127,4 s, T2 #85 914,2 s (chi tiết §6 + `g1-cong.log`).
 
 ## 1. Số đo hiện có (nguyên văn từ `agent/JOURNAL/g1-cong.log`)
 
