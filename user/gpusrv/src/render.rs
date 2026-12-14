@@ -256,6 +256,11 @@ fn draw_node(
                 COLOR_WIN,
             );
             let mut yy = y + GLYPH16_H;
+            // **`KT-778`** — con thụt vào **một glyph** (`x + GLYPH16_W`), nên bề ngang phải bớt đúng
+            // một glyph. Trước bản vá con vẫn nhận `text_w` của cả cửa sổ ⇒ chuỗi dài nhất kết thúc
+            // ở `x + GLYPH16_W + text_w*16` = 632 px trong khi viền phải ở `win_x + WIN_W - 1` = 623:
+            // **đè viền + tràn ra ngoài cửa sổ**, im lặng (ca `list_con_khong_tran_ra_ngoai_cua_so`).
+            let child_w = text_w.saturating_sub(1);
             for cid in &node.children {
                 if let Some(c) = find(nodes, *cid) {
                     yy = draw_node(
@@ -267,7 +272,7 @@ fn draw_node(
                         c,
                         x + GLYPH16_W,
                         yy,
-                        text_w,
+                        child_w,
                         bottom,
                     );
                 }
@@ -476,7 +481,12 @@ pub fn render_tree(
     edge(fb, win_x, win_y, 1, win_h)?;
     edge(fb, win_x + win_w - 1, win_y, 1, win_h)?;
 
+    // **`KT-778`** — nhãn phải **cắt** theo bề ngang cửa sổ. `draw_text16` kiểm biên **fail-closed**
+    // (từ chối cả khối khi vượt), còn `try_text` nuốt lỗi, nên nhãn dài từng làm tiêu đề **biến mất
+    // hoàn toàn** mà không lỗi, không log (ca `nhan_window_dai_van_hien_trong_cua_so`).
     let label = win.label.clone().unwrap_or_else(|| String::from("Window"));
+    let title_w = win_w.saturating_sub(PAD * 2) / GLYPH16_W;
+    let label = clip(&label, title_w);
     try_text(
         fb,
         width,

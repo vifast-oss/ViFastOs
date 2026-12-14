@@ -302,3 +302,74 @@ fn tieng_viet_va_cjk_ve_du_dau_trong_guest() {
     // CJK phải có glyph16 thật trong bảng dùng chung (không phải ô ?).
     assert!(glyph16('中').is_some() && glyph16('日').is_some() && glyph16('語').is_some());
 }
+
+/// **`KT-778`** — **ca đỏ-trước của lỗi tràn phải**: con của `List` được vẽ thụt vào một glyph
+/// (`x + GLYPH16_W`) nhưng **vẫn nhận** `text_w` tính cho cả cửa sổ, nên chuỗi dài nhất kết thúc
+/// ngoài viền phải (`win_x + WIN_W - 1`) ⇒ **đè viền và tràn ra ngoài cửa sổ**, im lặng.
+///
+/// Khẳng định: ngoài cửa sổ (`x >= WIN_X + WIN_W`) **không** có pixel màu chữ ListItem.
+/// Trước bản vá: có (đỏ); sau: không (xanh).
+#[test]
+fn list_con_khong_tran_ra_ngoai_cua_so() {
+    let mut root = node(1, None, Role::Root, None, Value::None);
+    root.children = vec![2];
+    let mut win = node(2, Some(1), Role::Window, Some("W"), Value::None);
+    win.children = vec![4];
+    let mut list = node(4, Some(2), Role::List, Some("L"), Value::None);
+    list.children = vec![5];
+    let mut item = node(5, Some(4), Role::ListItem, None, Value::None);
+    item.label = Some("x".repeat(60)); // đủ dài để chạm biên nếu bề ngang cấp sai
+    let nodes = vec![root, win, list, item];
+
+    let mut buf = fb();
+    render_tree(&mut buf, W, H, STRIDE, &nodes, "T").expect("vẽ được");
+
+    let fg = vifast_gpusrv::render::COLOR_FG_ITEM;
+    let right_edge = WIN_X + WIN_W;
+    let mut outside = 0usize;
+    for y in 0..H {
+        for x in right_edge..W {
+            if get_pixel(&buf, W, H, STRIDE, x, y).expect("pixel") == fg {
+                outside += 1;
+            }
+        }
+    }
+    assert_eq!(
+        outside, 0,
+        "có {outside} pixel màu chữ ListItem ở x >= {right_edge} (ngoài cửa sổ): con của List phải \
+         được cấp bề ngang hẹp hơn một glyph, đúng phần thụt đầu dòng"
+    );
+}
+
+/// **`KT-778`** — **ca đỏ-trước của lỗi mất trắng**: nhãn `Window` dài hơn bề ngang cửa sổ làm
+/// `draw_text16` từ chối **cả khối** (kiểm biên fail-closed) và `try_text` nuốt lỗi ⇒ tiêu đề
+/// **biến mất hoàn toàn**, không lỗi, không log.
+///
+/// Khẳng định: tiêu đề luôn có mực trong dải tiêu đề của cửa sổ. Trước bản vá (nhãn 80 ký tự):
+/// 0 pixel (đỏ); sau khi cắt theo bề ngang: có mực (xanh).
+#[test]
+fn nhan_window_dai_van_hien_trong_cua_so() {
+    let mut root = node(1, None, Role::Root, None, Value::None);
+    root.children = vec![2];
+    let mut win = node(2, Some(1), Role::Window, None, Value::None);
+    win.label = Some("T".repeat(80)); // dài hơn bề ngang khả dụng của cửa sổ
+    win.children = vec![];
+    let nodes = vec![root, win];
+
+    let mut buf = fb();
+    render_tree(&mut buf, W, H, STRIDE, &nodes, "T").expect("vẽ được");
+
+    let top = vifast_gpusrv::render::COLOR_FG_TOP;
+    let mut ink = 0usize;
+    for y in (WIN_Y + 4)..(WIN_Y + 4 + GLYPH16_H) {
+        for x in (WIN_X + 1)..(WIN_X + WIN_W - 1) {
+            if get_pixel(&buf, W, H, STRIDE, x, y).expect("pixel") == top {
+                ink += 1;
+            }
+        }
+    }
+    assert!(
+        ink > 0,
+        "tiêu đề cửa sổ dài ra 0 pixel: nhãn phải được CẮT theo bề ngang, không bị bỏ cả khối"
+    );
+}
