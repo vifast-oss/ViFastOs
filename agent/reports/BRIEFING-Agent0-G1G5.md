@@ -177,6 +177,19 @@ bảng (U+A66E) thì test đỏ đúng thông điệp; bảng hiện tại xanh.
 đo thử DejaVu ở cỡ ô nhỏ thấy dấu nhoè ở chữ nhiều dấu, nên cỡ đó **không đủ**; đã mở `DM-12` (đổi cỡ ô
 sang 8×16 giữ nguyên số cột, hoặc lớp phủ 16×16), không phải bản vá nhỏ.
 
+## 3e. Web responsive được máy kiểm (`KT-775`)
+
+G5 có vế "Mobile": trang `tools/vifast-uigw/web/index.html` **đã** responsive (`viewport` + một
+`@media` đổi `grid-template-columns` về một cột). Tính năng này từng **không** có test nên một lần
+dọn CSS là mất âm thầm; nay có ca kiểm: bỏ khối `@media` thì test đỏ, trang hiện tại thì xanh.
+Theo `scope`, thay đổi chỉ chạm tầng UI Gateway ⇒ `T2=batched`, `NIGHTLY=reuse-ok` (`D2-371`).
+
+```text scope=agent/JOURNAL/g1-cong.log
+# KT-775 — web ĐÃ responsive (`viewport` + `@media (max-width: 820px)` đổi grid về một cột); thêm test máy kiểm
+#   đỏ-trước: bỏ khối `@media` khỏi `tools/vifast-uigw/web/index.html` ⇒ `test result: FAILED. 0 passed; 1 failed`
+#   xanh: `test web_index_co_viewport_va_media_responsive ... ok` + `test result: ok. 1 passed; 0 failed`
+```
+
 ## 4. Quyết định còn hiệu lực cho đợt này
 
 * **Không sửa `kernel/`, không sửa `spec/`**: mọi thứ chạy qua console + tầng 4–5.
