@@ -90,7 +90,6 @@ extern crate vifast_virtio;
 use core::fmt::{self, Write};
 
 use vifast_gpusrv::dev::{self, Layout, Reserved};
-use vifast_gpusrv::render::{demo_tree, render_tree, RenderError};
 use vifast_gpusrv::term::{Term, COLS as TERM_COLS, ROWS as TERM_ROWS};
 use vifast_gpusrv::{
     GpuSrv, SpinClock, DMA_FRAME_BYTES, FB_BYTES, FB_HEIGHT, FB_OFFSET, FB_STRIDE, FB_WIDTH,
@@ -538,52 +537,6 @@ fn rt_main() {
             if let Some(line) = term.line(TERM_ROWS) {
                 term_line!("scrollback back={} len={} ok=1", TERM_ROWS, line.len());
             }
-            // **`KT-754` (G5 MVP one-shot)** — vẽ cây Semantic UI thẳng vào framebuffer bằng
-            // renderer trong guest (`vifast_gpusrv::render`), dưới đúng font/flush của đường trên.
-            // Băm toàn framebuffer sau khi vẽ để cổng chấm được ảnh thật (khớp mô hình host test).
-            let nodes = demo_tree();
-            let stats = {
-                let screen = &mut dma.bytes()[FB_OFFSET..FB_OFFSET + FB_BYTES];
-                match render_tree(
-                    screen,
-                    FB_WIDTH as usize,
-                    FB_HEIGHT as usize,
-                    FB_STRIDE,
-                    &nodes,
-                    "ViFastOs UI",
-                ) {
-                    Ok(st) => st,
-                    Err(RenderError::BadGeometry) => {
-                        term_line!("ui fail stage=geometry ok=0");
-                        vifast_user_abi::exit(0);
-                    }
-                    Err(RenderError::Draw(e)) => {
-                        term_line!("ui fail stage=draw reason={:?} ok=0", e);
-                        vifast_user_abi::exit(0);
-                    }
-                }
-            };
-            dma.sync_for_device(FB_OFFSET, FB_BYTES);
-            let sha_ui = fnv1a(&dma.bytes()[FB_OFFSET..FB_OFFSET + FB_BYTES]);
-            if let Err(error) = gpu.flush(
-                Rect::full(FB_WIDTH, FB_HEIGHT),
-                &mut bus,
-                &mut dma,
-                &mut clock,
-            ) {
-                term_line!(
-                    "ui fail stage=flush reason={} detail={} ok=0",
-                    error.name(),
-                    error.detail()
-                );
-                vifast_user_abi::exit(0);
-            }
-            term_line!(
-                "ui windows={} nodes={} sha={:016x} ok=1",
-                stats.windows,
-                stats.nodes_seen,
-                sha_ui
-            );
         }
         None => term_line!("skip reason=no-kbd"),
     }

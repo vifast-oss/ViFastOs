@@ -109,3 +109,11 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 # gate-phase pha1=303696 ms pha2=745395 ms (tổng 1049091 ms)
 # step-time-total  1050667 ms  TỔNG gate --fast (T2)
 v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
+
+## T2 #71 (FAIL 101/103 — virtio-gpu lỗi thật KT-754 + product-smp T-INFRA/DM-09): /tmp/t2-run71.log
+
+# measure-key: commit=7fe725b8c61ee83495b85c9141008dd431fa3fc4 build-inputs=3b1728e6f7b278e5 kernel-inputs=fd53705354ba82cd dirty=0 untracked=0 toolchain=1.100.0 seeds=1000
+# gate-steps registered=103 ran=103 skipped=0 failed=2
+# gate-phase pha1=311420 ms pha2=762258 ms (tổng 1073678 ms)
+# step-time-total  1075269 ms  TỔNG gate --fast (T2)
+v2 gate --fast: FAIL

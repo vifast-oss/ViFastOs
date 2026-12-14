@@ -379,8 +379,10 @@ spawn `vifast-uigw hub --audit-log`, gửi lệnh qua WS, nhận Ack, `SIGKILL` 
 Cây Semantic UI nay vẽ được **trong guest**: `user/gpusrv/src/render.rs` tô thẳng lên
 framebuffer DMA bằng `fill_rect`/`draw_text` của `vifast-virtio` — đúng font `FONT_8X8` và
 đường `flush` mà host `render_png.rs` dùng (một nguồn `D2-110A`), không canvas `Vec` 1,8 MB,
-không `Gateway` trong guest, 0 dòng kernel/spec. `gpu_qemu` (nhánh có bàn phím) vẽ thêm cây
-mẫu `demo_tree()` rồi in `# term: ui windows=… nodes=… sha=… ok=1`. Test host
+không `Gateway` trong guest, 0 dòng kernel/spec. Thử đầu nối vào `gpu_qemu` cho thấy ảnh
+chụp PPM của ca terminal bị lần vẽ UI ghi đè (chấm ảnh của `gpu.sh` chụp ở cuối phiên) ⇒ đã
+**rút đầu nối khỏi `gpu_qemu`** trong cùng đợt, giữ module + test host làm bằng chứng; ca QEMU
+riêng cho UI (PPM riêng, không đụng ca terminal) là việc còn lại của lát này. Test host
 `user/gpusrv/tests/render.rs` (5 ca) đếm pixel từ bảng font độc lập. Hai sửa đi kèm bắt buộc
 để ảnh thật link được: thêm `vifast-ui-proto` vào danh sách `--extern` **trước** `gpusrv`
 trong hai bảng `rlibs` của `kernel/vifast-kbin-riscv64/build.rs` (chỉ số extern là vị trí
