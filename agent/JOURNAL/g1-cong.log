@@ -199,3 +199,8 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 #   đỏ-trước: thêm một ký tự ngoài bảng (U+A66E) ⇒ `bảng 16×16 thiếu glyph tiếng Việt: ['ꙮ'] (tổng ký tự kiểm: 75)` + `test result: FAILED. 0 passed; 1 failed`
 #   xanh: `test font16_phu_du_toan_bo_chu_tieng_viet ... ok` + `test result: ok. 41 passed; 0 failed`
 # KT-773 — glyph 8×8 KHÔNG đủ cho tiếng Việt đầy đủ dấu (DejaVu 8 px: "ế" đọc được, "ộ"/"ữ" nhoè) ⇒ mở `DM-12`
+# T2 #80 @1235eee6 PASS 103/103 — test phủ đủ chữ tiếng Việt (KT-773) đi qua cổng đầy đủ
+# measure-key: commit=1235eee644aa0b227da368f963cfc9162179324a build-inputs=1ca6807a36c9babb kernel-inputs=9f59972ec938cb32 dirty=0 untracked=0 toolchain=1.100.0 seeds=1000
+# gate-steps registered=103 ran=103 skipped=0 failed=0
+# step-time-total  1063251 ms  TỔNG gate --fast (T2)
+v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
