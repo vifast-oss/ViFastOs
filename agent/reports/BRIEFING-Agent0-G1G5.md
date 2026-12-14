@@ -25,6 +25,12 @@ web UI DOM thuần). Shell U-mode phát `Event::Snapshot` dạng **hex text** tr
 ## 2. Bằng chứng cổng (dán nguyên văn, mới nhất trước)
 
 ```text scope=agent/JOURNAL/g1-cong.log
+# T2 #81 @c838e062 PASS 103/103 — terminal 8×16 tiếng Việt (KT-780) đi qua cổng đầy đủ
+# gate-steps registered=103 ran=103 skipped=0 failed=0
+# step-time-total  1076779 ms  TỔNG gate --fast (T2)
+```
+
+```text scope=agent/JOURNAL/g1-cong.log
 # T2 #80 @1235eee6 PASS 103/103 — test phủ đủ chữ tiếng Việt (KT-773) đi qua cổng đầy đủ
 # gate-steps registered=103 ran=103 skipped=0 failed=0
 # step-time-total  1063251 ms  TỔNG gate --fast (T2)

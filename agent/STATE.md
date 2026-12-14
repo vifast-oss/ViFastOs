@@ -15,7 +15,7 @@ KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai ch
 ĐIỂM VÀO      : `./bin/vifast ui` (demo) · `./bin/vifast ui live --fs --render /tmp/ui.svg` (QEMU thật) ·
                 `agent/reports/BRIEFING-Agent0-G1G5.md` (một trang bàn giao) · `agent/NOW.md` ·
                 `agent/JOURNAL/g1a-bridge.md` (§3a–§3r) · `agent/JOURNAL/t2-50-binary-console-bai-hoc.md` (bài học `0x00` làm `grep` coi log là binary)
-CỔNG GẦN NHẤT : **T2 #79 PASS 103/103 `@b79338c0`** (wall 1062058 ms, `kernel-inputs=9f59972ec938cb32`; LTO + `product-smp` `timeouts=0`); trước đó **T2 #78 PASS 103/103 `@411d6d59`** — `# step-time-total 1064731 ms`, `kernel-inputs=279d315fa8a09a05`; ca QEMU UI trong guest xanh trong cổng
+CỔNG GẦN NHẤT : **T2 #81 PASS 103/103 `@c838e062`** (wall 1062058 ms, `kernel-inputs=9f59972ec938cb32`; LTO + `product-smp` `timeouts=0`); trước đó **T2 #78 PASS 103/103 `@411d6d59`** — `# step-time-total 1064731 ms`, `kernel-inputs=279d315fa8a09a05`; ca QEMU UI trong guest xanh trong cổng
                 (`ok 4 - gpu.sh`, elf 86368 B). T2 #74 cùng HEAD đỏ 1 bước do flake `T-INFRA` (bước 90 vishell/netsrv), đã phân loại một lần.
                 **nightly #15 PASS 3/3 `@05b7f766` cây SẠCH** (`dirty=0`, `inputs=1ca6807a36c9babb`):
                 L1-full 560 s + Miri 1255 s + đột biến 3086 s; `check-nightly-evidence` 10/10 run,
