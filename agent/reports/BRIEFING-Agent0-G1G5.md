@@ -34,6 +34,12 @@ web UI DOM thuần). Shell U-mode phát `Event::Snapshot` dạng **hex text** tr
 ```
 
 ```text scope=agent/JOURNAL/g1-cong.log
+# T2 #79 @b79338c0 PASS 103/103 — LTO fat (KT-771) đi qua cổng đầy đủ
+# gate-steps registered=103 ran=103 skipped=0 failed=0
+# step-time-total  1062058 ms  TỔNG gate --fast (T2)
+```
+
+```text scope=agent/JOURNAL/g1-cong.log
 # T2 #78 @411d6d59 PASS 103/103 — bản sửa ack đơn điệu (KT-769) đi qua cổng đầy đủ
 # gate-steps registered=103 ran=103 skipped=0 failed=0
 # step-time-total  1073025 ms  TỔNG gate --fast (T2)

@@ -5,7 +5,7 @@ Lịch sử trước đợt dọn lưu tại tag **`docs-archive-2026-12`**.
 
 ```
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-13 (G1 ĐẠT + G2/G3/G4 một phần, 0 dòng kernel) ===
-HEAD          : `652e09bf` (LTO `KT-771`) — **T2 #78 PASS 103/103 `@411d6d59`** + **nightly #13 PASS 3/3 `@97a0f8da`** (`inputs=f49c6392868cc471`); `check` PASS; ca QEMU UI xanh; **gốc #2 của `DM-09` đã vá** (`KT-769`, ack đơn điệu); **LTO fat** cho ảnh `gpu_qemu` (`KT-771`, elf nhỏ 2 trang).
+HEAD          : `05d2ef03` (sổ T2 `KT-771`) — **T2 #78 PASS 103/103 `@411d6d59`** + **nightly #13 PASS 3/3 `@97a0f8da`** (`inputs=f49c6392868cc471`); `check` PASS; ca QEMU UI xanh; **gốc #2 của `DM-09` đã vá** (`KT-769`, ack đơn điệu); **LTO fat** cho ảnh `gpu_qemu` (`KT-771`, elf nhỏ 2 trang).
 KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai chiều + `Files (guest)` từ `ls` thật);
                 **G3 một phần** (2 tab đồng bộ + nối lại `last_seq` ⇒ **delta** nếu còn cửa sổ, **Snapshot** nếu đã trượt
                 256 sự kiện — live `--g3`, `--g3b`);
@@ -15,7 +15,7 @@ KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai ch
 ĐIỂM VÀO      : `./bin/vifast ui` (demo) · `./bin/vifast ui live --fs --render /tmp/ui.svg` (QEMU thật) ·
                 `agent/reports/BRIEFING-Agent0-G1G5.md` (một trang bàn giao) · `agent/NOW.md` ·
                 `agent/JOURNAL/g1a-bridge.md` (§3a–§3r) · `agent/JOURNAL/t2-50-binary-console-bai-hoc.md` (bài học `0x00` làm `grep` coi log là binary)
-CỔNG GẦN NHẤT : **T2 #78 PASS 103/103 `@411d6d59`** (wall 1073025 ms, `kernel-inputs=609e49ac57376446`; `product-smp` `timeouts=0` trong cổng); trước đó **T2 #76 PASS 103/103 `@f31317e6`** — `# step-time-total 1064731 ms`, `kernel-inputs=279d315fa8a09a05`; ca QEMU UI trong guest xanh trong cổng
+CỔNG GẦN NHẤT : **T2 #79 PASS 103/103 `@b79338c0`** (wall 1062058 ms, `kernel-inputs=9f59972ec938cb32`; LTO + `product-smp` `timeouts=0`); trước đó **T2 #78 PASS 103/103 `@411d6d59`** — `# step-time-total 1064731 ms`, `kernel-inputs=279d315fa8a09a05`; ca QEMU UI trong guest xanh trong cổng
                 (`ok 4 - gpu.sh`, elf 86368 B). T2 #74 cùng HEAD đỏ 1 bước do flake `T-INFRA` (bước 90 vishell/netsrv), đã phân loại một lần.
                 **nightly #13 PASS 3/3 `@97a0f8da` cây SẠCH** (`dirty=0`, `inputs=f49c6392868cc471`):
                 L1-full 563 s + Miri 941 s + đột biến 3074 s; `check-nightly-evidence` 8/8 run,
