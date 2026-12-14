@@ -5,8 +5,8 @@
 **D2-125.2** (uỷ quyền Agent 1) · **Căn cứ sự cố**: A1-177 (index dùng chung bị nhiễm chéo
 dòng), A1-180 (agent tự commit làm HEAD đỏ), **A1-183** (lead cherry-pick được commit vào
 `refs/heads/main` mà hook không chặn) · **Vùng ghi**: `.git/hooks/{pre-commit,pre-push,
-commit-msg,reference-transaction}`, `v2/tools/git-guard/`, tài liệu này,
-`v2/agent/JOURNAL/kt85-*`, `v2/agent/JOURNAL/kt85b-*`.
+commit-msg,reference-transaction}`, `tools/git-guard/`, tài liệu này,
+`agent/JOURNAL/kt85-*`, `agent/JOURNAL/kt85b-*`. **Lưu ý**: các log `kt85*.log` này đã bị dọn khỏi cây (không còn ở tag lưu trữ) — tài liệu giữ mô tả hành vi, không trích số từ chúng.
 
 Ba lần agent/người làm sai luật nhánh (A1-177, A1-180, A1-183) không phải sơ suất lẻ: mỗi lần
 đều cho thấy **một đường mới** để ghi vào nhánh chính. D2-123 mục bốn chốt nguyên tắc:
@@ -22,8 +22,8 @@ hai:
 phải chống cố ý (D2-125.1). Người có quyền trên máy vẫn gỡ/tắt được hook; hàng rào **thật** là
 bảo vệ nhánh trên GitHub (mục sáu).
 
-Tài liệu **không** chứa số đo: mọi số đo nằm trong các log `v2/agent/JOURNAL/kt85-hook-neg.log`
-và `v2/agent/JOURNAL/kt85b-hook-neg.log` (theo OD-K6-5: số phải trích nguyên văn từ log đã
+Tài liệu **không** chứa số đo (theo OD-K6-5: số phải trích nguyên văn từ log đã commit; các log
+`kt85-hook-neg.log`/`kt85b-hook-neg.log` của đợt đó đã bị dọn khỏi cây nên không còn nguồn để trích)
 commit; khi lead commit log xong, ai cần số thì mở đúng khối trong log).
 
 ## 1. Bốn hook — cài ở đâu, chặn gì
@@ -38,13 +38,13 @@ commit; khi lead commit log xong, ai cần số thì mở đúng khối trong lo
 - **Vị trí cài**: `<git-common-dir>/hooks/{pre-commit,pre-push,commit-msg,reference-transaction}`
   — thư mục hook **chung**, nên hook áp cho **mọi** worktree của repo. Đây là điểm cố ý: agent
   làm trong `../wt-<mã>` vẫn bị chặn, không có đường "worktree riêng nên không bị kiểm".
-- **Bản gốc trong repo**: `v2/tools/git-guard/<tên hook>`; `v2/tools/git-guard/install.sh`
+- **Bản gốc trong repo**: `tools/git-guard/<tên hook>`; `tools/git-guard/install.sh`
   **copy** (không symlink) vào common dir. Copy để xoá worktree không làm gãy hook, và để
   `install.sh --check` so được sha256 giữa bản cài và bản gốc.
 - Hook **không** chạy cho `git status`, `git log`, `git diff`, `git add`: các lệnh đó không đi
   qua hook nên không thể hỏng (có ca kiểm riêng trong log ca âm).
 - Bản cài là **của repo**, không phải của một checkout: người mới clone phải chạy
-  `v2/tools/git-guard/install.sh` (hook không đi theo git — mục bảy).
+  `tools/git-guard/install.sh` (hook không đi theo git — mục bảy).
 - **Chạy `install.sh` TRƯỚC `gate` lần đầu** (R4 của Agent 0, phiếu lượt bốn): `gate --fast` gọi
   hai ca âm git-guard, mà hai ca ấy cần hook **đã cài**; thiếu hook thì chúng tự in "hook CHƯA
   cài đúng — chạy …install.sh trước" và thoát với **mã lỗi môi trường** ⇒ cổng ĐỎ kèm lý do rõ,
@@ -68,7 +68,7 @@ tham số `$1` = trạng thái transaction:
 - `committed`, `aborted` ⇒ chỉ là thông báo sau khi xong; hook **cho qua** (mã thoát bị bỏ qua).
 
 > Ghi chú kỹ thuật: tài liệu git nói rõ mã thoát **chỉ** có tác dụng ở `preparing`/`prepared`.
-> git đời mới (bản trên máy này ghi trong `v2/agent/JOURNAL/kt85b-git-version.log`) gọi hook
+> git đời mới (bản trên máy này ghi trong `agent/JOURNAL/kt85b-git-version.log`) gọi hook
 > **bốn** trạng thái, không phải ba. Vì vậy hook của ta
 > chặn ở **cả hai** trạng thái đầu, và fail-closed với trạng thái lạ — nếu chỉ kiểm `prepared`
 > thì có đường lọt qua ở `preparing`.
@@ -83,10 +83,10 @@ chặn oan. Hook này **không** kiểm vai — việc "ai được commit" đã
 
 ### 1.3 Kiểm tên tệp Windows/NTFS (KT-331 / D2-230)
 
-D2-229: các tệp trong `v2/agent/JOURNAL/kt219-logs/cases/` có `:`/`>` đã làm **gãy `git clone`
+D2-229: các tệp trong `agent/JOURNAL/kt219-logs/cases/` (nếu còn) có `:`/`>` đã làm **gãy `git clone`
 trên Windows** (NTFS từ chối các ký tự đó). Từ KT-331, `pre-commit` kiểm thêm **tên tệp đang
 stage** khi `VIFAST_ROLE=lead` (nhánh duy nhất được commit) bằng
-`v2/tools/check-filenames.py --staged`; vi phạm ⇒ commit bị từ chối kèm mã lỗi + đường dẫn.
+`tools/check-filenames.py --staged`; vi phạm ⇒ commit bị từ chối kèm mã lỗi + đường dẫn.
 Cùng máy kiểm ấy chạy trong `v2 check` qua khối `E1` của `v2 rules` (**tệp đã theo dõi Git**,
 `git ls-files` — không quét toàn đĩa) và tự kiểm qua bước riêng `selftest tên tệp NTFS (KT-331)`.
 
@@ -104,7 +104,7 @@ chặn (`--no-renames`: diff chỉ còn đường dẫn mới). Hook **không** 
 Worktree đứng ở commit **trước** KT-331 (chưa có `check-filenames.py`) ⇒ hook bỏ qua phép kiểm
 này **kèm cảnh báo** để không chặn oan lúc chuyển tiếp; cổng `v2 check` thì **fail-closed** nếu
 thiếu máy kiểm. Bản hook đang cài cũ hơn bản gốc sau khi cập nhật tệp hook ⇒ `install.sh --check`
-báo lệch; chạy `v2/tools/git-guard/install.sh` để cài lại (idempotent).
+báo lệch; chạy `tools/git-guard/install.sh` để cài lại (idempotent).
 
 ## 2. Quy trình worktree cho **mọi** agent (bắt buộc)
 
@@ -153,11 +153,11 @@ giữ nguyên — D2-123 mục bốn (e)).
 ## 3. Cài, kiểm, gỡ
 
 ```bash
-v2/tools/git-guard/install.sh            # cài cả bốn hook (idempotent: chạy lại không đổi gì)
-v2/tools/git-guard/install.sh --check    # chỉ kiểm, không ghi; mã thoát bằng không = đúng, khác không = lệch
-v2/tools/git-guard/install.sh --uninstall# gỡ (chỉ gỡ hook của vifast-guard)
-v2/tools/git-guard/install.sh --repo DIR # áp cho repo khác (dùng cho ca tự kiểm/clone tạm)
-v2/tools/git-guard/install.sh --print-support # in phiên bản git + hook nào cài được trên máy này
+tools/git-guard/install.sh            # cài cả bốn hook (idempotent: chạy lại không đổi gì)
+tools/git-guard/install.sh --check    # chỉ kiểm, không ghi; mã thoát bằng không = đúng, khác không = lệch
+tools/git-guard/install.sh --uninstall# gỡ (chỉ gỡ hook của vifast-guard)
+tools/git-guard/install.sh --repo DIR # áp cho repo khác (dùng cho ca tự kiểm/clone tạm)
+tools/git-guard/install.sh --print-support # in phiên bản git + hook nào cài được trên máy này
 ```
 
 - **Idempotent**: lần hai in "đã cài đúng, không đổi" (so sha256), không ghi đè vô ích.
@@ -176,7 +176,7 @@ v2/tools/git-guard/install.sh --print-support # in phiên bản git + hook nào 
 
 - **Ngưỡng tối thiểu**: bản git-2.28 — hook `reference-transaction` ra đời từ bản đó.
 - **Máy hiện tại**: đủ mới (phiên bản đầy đủ + kết luận `install.sh --print-support` nằm trong
-  log `v2/agent/JOURNAL/kt85b-git-version.log`; log cài đặt: `kt85b-install-check.log`). Theo
+  log `agent/JOURNAL/kt85b-git-version.log`; log cài đặt: `kt85b-install-check.log`). Theo
   OD-K6-5 tài liệu **không** chép số từ log vào prose — cần số thì mở đúng dòng trong log.
 
 `install.sh` đọc `git version` rồi quyết định:
@@ -230,8 +230,8 @@ Hai log, hai phạm vi — không trộn:
 
 | Log | Script | Phủ |
 |---|---|---|
-| `v2/agent/JOURNAL/kt85-hook-neg.log` | `v2/tools/git-guard/neg-test.sh` | KT-85: commit/push bị từ chối theo vai, `--no-verify`, không phá `git status`/`git log` |
-| `v2/agent/JOURNAL/kt85b-hook-neg.log` | `v2/tools/git-guard/neg-test-kt85b.sh` | **KT-85b**: cherry-pick / merge / reset vào `main`, `commit-msg`, cổng phiên bản git, PROBE trên repo thật |
+| `agent/JOURNAL/kt85-hook-neg.log` | `tools/git-guard/neg-test.sh` | KT-85: commit/push bị từ chối theo vai, `--no-verify`, không phá `git status`/`git log` |
+| `agent/JOURNAL/kt85b-hook-neg.log` | `tools/git-guard/neg-test-kt85b.sh` | **KT-85b**: cherry-pick / merge / reset vào `main`, `commit-msg`, cổng phiên bản git, PROBE trên repo thật |
 
 Bốn ca âm **bắt buộc** của D2-125.2 (đều có trong log `kt85b`):
 
@@ -269,7 +269,7 @@ Log **không** trích số vào tài liệu này: tại thời điểm viết, l
 tự commit — chính luật của task này); theo OD-K6-5, log phải **commit trước** báo cáo thì số mới
 được trích.
 
-Tái lập: `v2/tools/git-guard/neg-test.sh` và `v2/tools/git-guard/neg-test-kt85b.sh` (tự tạo/dọn
+Tái lập: `tools/git-guard/neg-test.sh` và `tools/git-guard/neg-test-kt85b.sh` (tự tạo/dọn
 thư mục tạm; `--keep` giữ lại khi có ca hỏng, `--no-cleanup` giữ nguyên để soi).
 
 ## 6. Nếu dùng GitHub — bật bảo vệ nhánh chính (việc phải làm, không phải tuỳ chọn)
@@ -334,8 +334,8 @@ bảo mật:
 ## 8. Gỡ / hoàn nguyên
 
 ```bash
-v2/tools/git-guard/install.sh --uninstall   # gỡ cả bốn hook của vifast-guard (giữ hook lạ)
-v2/tools/git-guard/install.sh --check       # xác nhận đã gỡ (báo CHƯA cài từng hook)
+tools/git-guard/install.sh --uninstall   # gỡ cả bốn hook của vifast-guard (giữ hook lạ)
+tools/git-guard/install.sh --check       # xác nhận đã gỡ (báo CHƯA cài từng hook)
 ```
 
 Muốn tạm thời tắt mà không gỡ: **không** đổi `core.hooksPath` (làm hook của người khác chết
