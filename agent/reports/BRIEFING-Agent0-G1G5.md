@@ -229,6 +229,26 @@ Rà **độ phủ test** (không phải đọc cảm tính) tìm ra hai lỗi đ
 #   QEMU sau sửa: `bash test/boot/gpu.sh` → 4 TAP xanh (ca UI `ok 4` vẫn khớp mực evidence)
 ```
 
+## 3g. Terminal tiếng Việt — ô **8×16** (`KT-780`, đóng `DM-12`)
+
+Terminal lưới ký tự từng vẽ bằng ô **vuông** nên byte ngoài ASCII trả glyph rỗng: không cách nào
+hiện tiếng Việt có dấu. Chỗ thiếu **không** phải bề rộng — bề rộng nhỏ vẫn đủ nét; cái thiếu là
+**chiều cao**, để dấu thanh ở trên và dấu nặng ở dưới của **cùng một chữ** (`ộ`) có chỗ riêng.
+
+Vì vậy: bảng `FONT8X16` (**ASCII in được + toàn bộ ký tự Việt**) đặt **song song** bảng vuông cũ —
+`gpu_console` và mọi mốc cũ **không đổi một pixel**. `term.rs` giải **UTF-8** rồi ánh xạ ký tự →
+mã ô (`0x80..` cho chữ Việt), vẫn **một byte mỗi ô** (đổi sang `u16` mỗi ô sẽ phình quá stack
+U-mode). Lưới cột × dòng nhân chiều cao mới vẫn nằm trong khung framebuffer.
+
+```text scope=agent/JOURNAL/g1-cong.log
+# KT-780 (DM-12) — terminal 80×24 chuyển ô **8×8 → 8×16** để hiện được tiếng Việt đủ dấu
+#   bảng mới: 95 ASCII + 68 ký tự Việt = 163 glyph × 16 B = 2608 B (`.rodata`); bảng 8×8 GIỮ NGUYÊN
+#   (gpu_console + mọi mốc cũ không đổi); `term.rs` giải UTF-8 → mã ô `0x80..` (1 byte/ô như cũ)
+#   bộ chấm: `python3.12 test/boot/term_ppm.py --selftest` → `15/15`; gpu.sh → 4 TAP xanh
+#   QEMU thật: `# term: screen cols=80 rows=24 … ink=5705 model=5705 sha=019cf37951cb40f4 kbd=0x1052 ok=1`
+#   elf: `gpu_qemu.elf 82272 B` = 21 trang (ngân sách 23; không nới trần nào)
+```
+
 ## 4. Quyết định còn hiệu lực cho đợt này
 
 * **Mặc định không sửa `kernel/`, không sửa `spec/`**: mọi thứ chạy qua console + tầng 4–5.
