@@ -146,3 +146,10 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 # `# ns: unregister name=net ok=1` trong main.log) ⇒ cùng bước chạy lại MỘT lần (`--only 90`):
 # `ok 8 - KT-436b: netsrv rút tên khi thoát` + `ok 56 - vishell.sh: … (7 boot, ca âm)` ⇒ T-INFRA.
 # v2 gate --fast: FAIL
+# T2 #76 @f31317e6 PASS 103/103 — ca QEMU **UI trong guest** xanh trong cổng (KT-760/765)
+# measure-key: commit=f31317e647e0549da766e5ebc11235970fb5f5be build-inputs=efde17931114af85 kernel-inputs=279d315fa8a09a05 dirty=0 untracked=0 toolchain=1.100.0 seeds=1000
+# gate-steps registered=103 ran=103 skipped=0 failed=0
+# step-time-total  1064731 ms  TỔNG gate --fast (T2)
+# ca UI: `ok 4 - gpu.sh: cây Semantic UI trong guest bằng font 16×16 (PPM có chữ tiếng Việt/CJK, mực khớp evidence)`
+# elf: `gpu_qemu.elf 86368 B` (WATCH KT-765 dựng lại thật, không còn đo elf cũ)
+v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
