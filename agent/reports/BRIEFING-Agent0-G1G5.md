@@ -22,9 +22,16 @@ Crate: `lib/vifast-ui-proto` (kiểu + codec + COBS), `lib/vifast-gateway-core` 
 dedupe, policy/confirm/audit, `AppBackend`), `tools/vifast-uigw` (HTTP/WS thuần std, bridge/hub/agent/render CLI,
 web UI DOM thuần). Shell U-mode phát `Event::Snapshot` dạng **hex text** trên console.
 
-## 2. Bằng chứng cổng (dán nguyên văn)
+## 2. Bằng chứng cổng (dán nguyên văn, mới nhất trước)
 
 ```text scope=agent/JOURNAL/g1-cong.log
+# T2 #80 @1235eee6 PASS 103/103 — test phủ đủ chữ tiếng Việt (KT-773) đi qua cổng đầy đủ
+# gate-steps registered=103 ran=103 skipped=0 failed=0
+# step-time-total  1063251 ms  TỔNG gate --fast (T2)
+```
+
+```text scope=agent/JOURNAL/g1-cong.log
+# T2 #73 @3b62de19 — mốc xanh trước đợt KT-757..771
 # step-time-total  1094543 ms  TỔNG gate --fast (T2)
 # gate-steps registered=103 ran=103 skipped=0 failed=0
 ```
