@@ -129,3 +129,13 @@ Trong `step_clippy_kernel`, vòng kbin đang là `for spec in …; do … done`.
 4. Sau khi sửa: đo lại `./bin/vifast check` (kỳ vọng ~160–170 s) và T2; ghi `g1-cong.log`.
 5. **Nhớ**: `bin/lib/steps_check.sh` thuộc `kernel-inputs` ⇒ sau khi sửa phải chạy **T2 + nightly mới**
    (~90 phút) trước khi bàn giao — đừng bắt đầu nếu còn dưới ~2 giờ.
+
+### Đo N=4 (2026-12-15, tay, target dir mới cho cả 4 nhóm)
+
+```text scope=đo tay 2026-12-15 (terminal)
+N=4 wall: 108.82 s   (kbin 34 lượt, 4 nhóm round-robin, target dir mới)
+```
+
+So với N=3 đang dùng (bước clippy kernel **ấm** 127,4 s cả 11 lượt phi-kbin ⇒ kbin ~110 s): N=4 **không**
+lợi hơn — 4 cargo song song trên 12 core đã bắt đầu cạnh tranh. **Giữ N=3.** (Nếu sau này đo lại với 4
+target dir ấm và thấy < 90 s mới cân nhắc.)
