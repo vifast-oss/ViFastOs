@@ -117,6 +117,25 @@ hart đã flush thật. Nay mọi đường ghi đi qua `vifast_sync::ack_publis
 # KT-769 — đầy đủ ack: `# product-smp: tlb remote=1 shootdowns=45 acks=315 timeouts=0` + `ok 53 - targets=315 = acks (không mất ack TLB)`
 ```
 
+## 3c. Ngân sách trang của ảnh guest: LTO fat (`KT-771`)
+
+Ảnh `gpu_qemu` từng **sát trần** `MAX_INIT_PAGES` (bảng font 16×16 đầy đủ làm nó vượt — `KT-760`).
+Đòn bẩy rẻ nhất là **LTO fat** cho riêng ảnh này (tiền lệ block FS đã đo giảm ~12%): bật
+`embed-bitcode=yes` ở **mọi** rlib tham gia link + `-C lto=fat` ở bước link ⇒ elf nhỏ đi **đúng hai
+trang**, và **bốn** TAP của `gpu.sh` (bốn vùng màu, terminal 8×8, ảnh gộp phím→pixel, cây UI 16×16)
+vẫn xanh. Không nới trần nào.
+
+```text scope=agent/JOURNAL/g1-cong.log
+# KT-771 — LTO fat cho riêng ảnh `gpu_qemu` (ngân sách `MAX_INIT_PAGES` đã kín): `gpu_qemu.elf 86368 B → 78176 B`
+#   (giảm 8192 B = 2 trang; 22 trang → 20 trang). Ca QEMU kiểm lại: `bash test/boot/gpu.sh` → cả 4 TAP xanh:
+#   `ok 1 - gpu.sh: virtio-gpu vẽ ở U-mode …`, `ok 2 - … terminal đồ hoạ 80×24 …`,
+#   `ok 3 - … ảnh gộp product-gpu-input …`, `ok 4 - … cây Semantic UI trong guest bằng font 16×16 …`
+```
+
+Chỗ dư này **chưa** dùng để nhét khối CJK vào guest: bảng CJK nén tốt nhất (sparse, đo thật) vẫn
+lớn hơn số dư cộng thêm code giải mã — muốn CJK trong ảnh guest thì cần **Demand Ticket** cho
+ngân sách trang hoặc cơ chế nạp font từ đĩa (`DM-02`/`DM-04`), không phải một bản vá nhỏ.
+
 ## 4. Quyết định còn hiệu lực cho đợt này
 
 * **Không sửa `kernel/`, không sửa `spec/`**: mọi thứ chạy qua console + tầng 4–5.

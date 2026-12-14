@@ -5,7 +5,7 @@ Lịch sử trước đợt dọn lưu tại tag **`docs-archive-2026-12`**.
 
 ```
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-13 (G1 ĐẠT + G2/G3/G4 một phần, 0 dòng kernel) ===
-HEAD          : `55348d4d` (sổ nightly `KT-770`) — **T2 #78 PASS 103/103 `@411d6d59`** + **nightly #13 PASS 3/3 `@97a0f8da`** (`inputs=f49c6392868cc471`); `check` PASS; ca QEMU UI xanh; **gốc #2 của `DM-09` đã vá** (`KT-769`, ack đơn điệu).
+HEAD          : `652e09bf` (LTO `KT-771`) — **T2 #78 PASS 103/103 `@411d6d59`** + **nightly #13 PASS 3/3 `@97a0f8da`** (`inputs=f49c6392868cc471`); `check` PASS; ca QEMU UI xanh; **gốc #2 của `DM-09` đã vá** (`KT-769`, ack đơn điệu); **LTO fat** cho ảnh `gpu_qemu` (`KT-771`, elf nhỏ 2 trang).
 KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai chiều + `Files (guest)` từ `ls` thật);
                 **G3 một phần** (2 tab đồng bộ + nối lại `last_seq` ⇒ **delta** nếu còn cửa sổ, **Snapshot** nếu đã trượt
                 256 sự kiện — live `--g3`, `--g3b`);
