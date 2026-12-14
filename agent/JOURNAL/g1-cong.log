@@ -211,3 +211,6 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 # step=mutation rc=0 wall_ms=3086000 label=Đột biến (`v2 mutants --all --jobs 1`: 41 mục = selfbreak + 40 đột biến / 60 khai báo đã thay thế, §9.9) log=step-3-mutation.log
 # build: algo=kt134-v6 inputs=1ca6807a36c9babb dirty=0
 # result=PASS
+# KT-775 — web ĐÃ responsive (`viewport` + `@media (max-width: 820px)` đổi grid về một cột); thêm test máy kiểm
+#   đỏ-trước: bỏ khối `@media` khỏi `tools/vifast-uigw/web/index.html` ⇒ `test result: FAILED. 0 passed; 1 failed`
+#   xanh: `test web_index_co_viewport_va_media_responsive ... ok` + `test result: ok. 1 passed; 0 failed`
