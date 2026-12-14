@@ -1,0 +1,20 @@
+diff --git a/test/boot/selftest.sh b/test/boot/selftest.sh
+index dff573e4..877b3e23 100644
+--- a/test/boot/selftest.sh
++++ b/test/boot/selftest.sh
+@@ -336,8 +336,13 @@ mut_diff "$WORK/log-hartdup-alive.log" "$LOG" "log: lặp # hart 0 alive"
+         "log: lặp '# hart 0 alive' thay cho hart 1" \
+         bash "$KTEST" --check-log ktest "$WORK/log-hartdup-alive.log" "$SMP"
+ else
+-    total=$((total + 2))
+-    echo "ok $total - (bỏ qua 2 ca lặp per-hart: smp=$SMP < 2, log không có hart 1)"
++    # **`D2-372`** — TAP phải **nhất quán**: bản cũ `total += 2` nhưng chỉ in **một** dòng `ok` ⇒
++    # thiếu 1 dòng so với `1..N`. Hai ca bị bỏ **không** được cộng như đã chạy xanh: in **hai dòng
++    # `ok N - … # SKIP`** (chuẩn TAP 13), mỗi dòng chiếm đúng một số.
++    total=$((total + 1))
++    echo "ok $total - (bỏ qua ca lặp per-hart '# timer hart=0': smp=$SMP < 2) # SKIP smp=$SMP < 2"
++    total=$((total + 1))
++    echo "ok $total - (bỏ qua ca lặp per-hart '# hart 0 alive': smp=$SMP < 2) # SKIP smp=$SMP < 2"
+ fi
+ 
+ # --- ca (i): check_stack_lines kiểm THẬT low/block (KT-66 reviewer M3) --
