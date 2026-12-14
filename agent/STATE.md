@@ -4,8 +4,8 @@ Người ghi: **Agent 2 / Lead**. Cập nhật sau mỗi bước.
 Lịch sử trước đợt dọn lưu tại tag **`docs-archive-2026-12`**.
 
 ```
-=== KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-13 (G1 ĐẠT + G2/G3/G4 một phần, 0 dòng kernel) ===
-HEAD          : `018f96e4` (sổ nightly `KT-774`) — **T2 #78 PASS 103/103 `@411d6d59`** + **nightly #14 PASS 3/3 `@19643867`** (`inputs=1ca6807a36c9babb`); `check` PASS; ca QEMU UI xanh; **gốc #2 của `DM-09` đã vá** (`KT-769`, ack đơn điệu); **LTO fat** cho ảnh `gpu_qemu` (`KT-771`, elf nhỏ 2 trang).
+=== KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-14 (G1 ĐẠT + G5 đạt mức QEMU + G2/G3/G4 một phần) ===
+HEAD          : `fb845766` (sổ nightly `KT-774`) — **T2 #80 PASS 103/103 `@1235eee6`** + **nightly #15 PASS 3/3 `@05b7f766`** (`inputs=1ca6807a36c9babb`); `check` PASS; ca QEMU UI xanh; **gốc #2 của `DM-09` đã vá** (`KT-769`, ack đơn điệu); **LTO fat** cho ảnh `gpu_qemu` (`KT-771`, elf nhỏ 2 trang); **test phủ đủ 74 chữ tiếng Việt** (`KT-773`).
 KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai chiều + `Files (guest)` từ `ls` thật);
                 **G3 một phần** (2 tab đồng bộ + nối lại `last_seq` ⇒ **delta** nếu còn cửa sổ, **Snapshot** nếu đã trượt
                 256 sự kiện — live `--g3`, `--g3b`);
