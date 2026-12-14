@@ -71,7 +71,7 @@
   guest bằng font 16×16, **tiếng Việt đủ dấu** đọc được trên ảnh chụp thật; ca `gpu.sh` thứ năm dùng
   `-device virtio-rng-pci` làm tín hiệu, **PPM riêng** `ui.ppm`, `ui_ppm.py` chấm mực khớp evidence
   (T2 #76 xanh trong cổng). Khối **CJK tắt trong ảnh guest** vì trần `MAX_INIT_PAGES` = 32 trang
-  (`gpu_qemu.elf` 86.368 B = 22 trang); host PNG vẫn vẽ đủ CJK. Muốn CJK trong guest ⇒ cần DM xin
+  (`gpu_qemu.elf` sau LTO còn khoảng hai mươi trang trên ngân sách ba mươi hai — xem `agent/reports/BRIEFING-Agent0-G1G5.md` §3c); host PNG vẫn vẽ đủ CJK. Muốn CJK trong guest ⇒ cần DM xin
   ngân sách trang hoặc nạp font từ đĩa (`DM-02`/`DM-04`).
 - **Việc nặng kế tiếp**: `T2` + `nightly --core` trên HEAD chốt **đã xanh** (T2 #80 / nightly #15);
   lượt kế chỉ cần khi HEAD đổi bao đóng kernel — kiểm `./bin/vifast scope --since <HEAD cũ>`.
