@@ -85,8 +85,10 @@ step_user_workspace() {
     # **`KT-420d`** — test host crate `vifast-urt` (`MmioRegion`/`DmaBuf`/`PageSource`/heap `src=frame`):
     # trước đây **không** cổng nào chạy (workspace `user` là workspace riêng) ⇒ khẳng định "40 ca xanh"
     # trong báo cáo task không có răng ở cổng. Chạy đúng crate, cùng target host.
-    CARGO_TARGET_DIR="$target_dir/host" \
-        "$CARGO" test --manifest-path "$user_manifest" -p vifast-urt || return 1
+    # **`D2-372`** — `--cfg rt_alloc` để **thật** chạy các ca `#[cfg(rt_alloc)]`: không cờ ⇒
+    # `vifast-urt` chạy 50 ca (bỏ 10), `vifast-u1b-std` bỏ 2 ca `page`. Đo lại: 60 và 67, đều xanh.
+    RUSTFLAGS="--cfg rt_alloc" CARGO_TARGET_DIR="$target_dir/host" \
+        "$CARGO" test --manifest-path "$user_manifest" -p vifast-urt --lib || return 1
     # **`KT-420e`** — `vifast-pcidrv` (ECAM/BAR/claim/attach/line) là crate U-mode **độc lập** cho
     # tới khi Lead đăng ký member (`D2-274` Q3). Hai lượt: mặc định (scan ids/class không cần
     # `MmioRegion`) và `--features mmio` **phải** đi cùng `--cfg rt_alloc` (module `mmio` của shim
@@ -110,9 +112,14 @@ step_user_workspace() {
     # `vifast-u1b-std` (42 ca: PAL `thread`/`clock`/`alloc`/`fs`/`stdout`). Trước đây 0 cổng nào chạy
     # chúng (crate mới chỉ được agent chạy T0 trên nhánh).
     for crate in vifast-vishell vifast-u1b-std; do
-        CARGO_TARGET_DIR="$target_dir/host" \
+        # `rt_alloc` cho `u1b-std` (`page.rs` 2 ca `#[cfg(rt_alloc)]` — `D2-372`).
+        RUSTFLAGS="--cfg rt_alloc" CARGO_TARGET_DIR="$target_dir/host" \
             "$CARGO" test --manifest-path "$user_manifest" -p "$crate" || return 1
     done
+    # **`D2-372`** — `vifast-rt` (16 test host: exec/run/...) **trước đây không cổng nào chạy**;
+    # `--lib` vì test nằm trong lib (`user/rt/exec.rs`). Đo: 16 ca xanh.
+    RUSTFLAGS="--cfg rt_alloc" CARGO_TARGET_DIR="$target_dir/host" \
+        "$CARGO" test --manifest-path "$user_manifest" -p vifast-rt --lib || return 1
     # **`KT-420g`** — luật R5 (D2-275): driver U-mode `forbid(unsafe_code)` không được đi vòng qua shim
     # (`peek_u64`/`poke_u64`/atomic thô/volatile). Chạy **cả** selftest (17 ca) **và** quét cây thật.
     python3 "$V2_ROOT/tools/check-user-raw-bypass.py" --selftest || return 1
