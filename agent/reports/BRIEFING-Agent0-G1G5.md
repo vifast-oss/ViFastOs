@@ -122,7 +122,7 @@ web UI DOM thuần). Shell U-mode phát `Event::Snapshot` dạng **hex text** tr
 | G2 | một phần | terminal hai chiều + `Files (guest)` open/delete đã có; resize/stream thật cần `DM-04` (`termsrv`) |
 | G3 | một phần | hai tab + reconnect delta/Snapshot đã có; file manager trên `fssrv` (**`DM-05`**) và nhiều phiên hơn |
 | G4 | một phần | rate limit, phá huỷ hai pha, scope, audit JSONL đã có; audit **bền trên `fssrv`** = `DM-11` |
-| G5 | **ĐẠT mức QEMU** | SVG + PNG host bằng font 16×16 (Việt đủ dấu + CJK); renderer **trong guest** (`gpusrv::render`) xanh trong cổng — `gpu.sh` ca UI, PPM riêng `ui.ppm`, `ui_ppm.py` (`KT-760`) |
+| G5 | **ĐẠT mức QEMU** | SVG + PNG host bằng font 16×16 (Việt đủ dấu + CJK); renderer **trong guest** (`gpusrv::render`) xanh trong cổng — `gpu.sh` ca UI, PPM riêng `ui.ppm`, `ui_ppm.py` (`KT-760`); web **đã** responsive (`viewport` + `@media` một cột) |
 
 ## 3b. Gốc thứ hai của `DM-09` đã vá (`KT-769`)
 
