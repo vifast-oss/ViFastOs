@@ -122,3 +122,10 @@ v2 gate --fast: FAIL
 # gate-steps registered=103 ran=103 skipped=0 failed=0
 # step-time-total  1094543 ms  TỔNG gate --fast (T2)
 v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
+# nightly --core #11 @c20ddfd9 PASS 3/3 (KT-757 font 16 trong bao đóng kernel ⇒ phải chạy lại)
+# nightly run=nightly-20261214-032807-c20ddfd9 head=c20ddfd9 dirty=0
+# step=l1 rc=0 wall_ms=560000 label=L1-full (hợp đồng K6: 100.000 seed × smp 1,2,4,8 = 400.000) log=step-1-l1.log
+# step=miri rc=0 wall_ms=1571000 label=Miri (tập chọn KT-17/KT-23..KT-43, D2-47(a)) log=step-2-miri.log
+# step=mutation rc=0 wall_ms=3093000 label=Đột biến (`v2 mutants --all --jobs 1`: 41 mục = selfbreak + 40 đột biến / 60 khai báo đã thay thế, §9.9) log=step-3-mutation.log
+# build: algo=kt134-v6 inputs=6aa052942e22ca94 dirty=1
+# result=PASS
