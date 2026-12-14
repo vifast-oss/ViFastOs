@@ -271,6 +271,21 @@ U-mode). Lưới cột × dòng nhân chiều cao mới vẫn nằm trong khung 
 #   elf: `gpu_qemu.elf 82272 B` = 21 trang (ngân sách 23; không nới trần nào)
 ```
 
+## 3h. Bảng 8×16 phủ thêm dấu câu/tiền tệ (`KT-784`)
+
+Sau `KT-780`, ký tự ngoài ASCII và ngoài chữ Việt vẫn hiện `?` — trong đó có những thứ văn bản tiếng
+Việt dùng hằng ngày: gạch ngang dài, ngoặc kép cong, ellipsis, bullet, ký hiệu đồng. Nay bảng có
+thêm khối **dấu câu/tiền tệ** (mã ô kế tiếp dải Việt), nên câu như `ViFastOS — hệ điều hành học thuật.`
+hiện đúng dấu gạch ngang thay vì `?`. Ký tự **ngoài** các khối đó vẫn `?` (fail-closed, có đếm).
+
+```text scope=agent/JOURNAL/g1-cong.log
+# KT-784 — bảng 8×16 thêm 15 dấu câu/tiền tệ hay gặp trong văn bản tiếng Việt (mã ô 0xC4..0xD2)
+#   `— – “ ” ‘ ’ … • ₫ € £ ¥ ° × ÷` = 15 glyph × 16 B = 240 B; bảng 178 glyph = 2848 B
+#   test: `vifast-virtio` toàn bộ xanh; ca mới `dau_cau_tieng_viet_co_o_that` (đòi `₫` phải có ô)
+#   QEMU: `bash test/boot/gpu.sh` → 4 TAP xanh; `# term: screen … chars=786 ink=5961 model=5961 … ok=1`
+#   elf: `gpu_qemu.elf 82272 B` = 21 trang (ngân sách 23)
+```
+
 ## 4. Quyết định còn hiệu lực cho đợt này
 
 * **Mặc định không sửa `kernel/`, không sửa `spec/`**: mọi thứ chạy qua console + tầng 4–5.
