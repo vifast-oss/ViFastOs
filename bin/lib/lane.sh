@@ -225,7 +225,7 @@ $LANE_STEPS
 EOF
     # 5) **KT-333a** — các làn đuôi **song song** (`sau2`, `sau3`, …): bắt đầu sau làn `sau`;
     #    mỗi làn tuần tự, tài nguyên rời nhau (xem `do_gate_fast`). QEMU tối đa **3** tiến trình
-    #    đồng thời (AGENTS §9) ⇒ tối đa 3 làn đuôi có QEMU tại một thời điểm.
+    #    đồng thời (AGENTS §7) ⇒ tối đa 3 làn đuôi có QEMU tại một thời điểm.
     for lane in $LANE_PAR; do
         (
             while IFS="	" read -r id l name fn; do

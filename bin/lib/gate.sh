@@ -22,8 +22,8 @@ do_gate_dev() {
     # **KT-250** — id **70** (không phải 58): xem lịch sử — trùng id thì `lane_done` coi bước này
     # đã chạy và **bỏ qua im lặng** QEMU smoke. **KT-333a** kiểm trùng id + số bước tự động.
     lane_step sau 70 "QEMU smoke (T1: 7 ảnh × 1 boot)" step_qemu_smoke
-    # **KT-333a** — T1 đăng ký toàn bộ bước của T2 + bước 70 (QEMU smoke); đúng 18 bước bị bỏ
-    # theo `V2_T2_ONLY_STEPS` (in rõ `BỎ QUA` + `# gate-steps … skipped=18`, không bỏ âm thầm).
+    # **KT-333a** — T1 đăng ký toàn bộ bước của T2 + bước 70 (QEMU smoke); đúng 26 bước bị bỏ
+    # theo `V2_T2_ONLY_STEPS` (in rõ `BỎ QUA` + `# gate-steps … skipped=26`, không bỏ âm thầm).
     if [ "$(lane_count)" -ne $((CHECK_STEPS_EXPECTED + GATE_FAST_EXTRA_EXPECTED + 1)) ]; then
         echo "--- LỖI: gate --dev đăng ký $(lane_count) bước, kỳ vọng $((CHECK_STEPS_EXPECTED + GATE_FAST_EXTRA_EXPECTED + 1))" >&2
         return 1
@@ -89,7 +89,7 @@ v2_preflight_t2() {
 do_gate_fast() {
     local fails
     # **F7 (audit hạ tầng 2026-11-28)** — cổng có thể chạy tới **3 QEMU song song** ở các làn đuôi
-    # (`sau5` + `sau6`, AGENTS §9), nên guard của làn này thấy QEMU của làn kia là "lạ". Cho phép
+    # (`sau5` + `sau6`, AGENTS §7), nên guard của làn này thấy QEMU của làn kia là "lạ". Cho phép
     # tối đa 3 (mặc định ngoài cổng là 1, tức đo độc quyền) — **không** tha QEMU mồ côi `ppid=1`,
     # không tha `total > 3`, không tha load 1 phút > ncpu.
     export V2_INFRA_FOREIGN_ALLOW="${V2_INFRA_FOREIGN_ALLOW:-2}"
@@ -142,7 +142,7 @@ do_gate_fast() {
     #           trong `mktemp`; cùng làn để không hai tiến trình cùng sửa worktree/branch của repo.
     #   **KT-740** — làn `sau6` một mình gánh **1.192 s / 1.888 s** tổng thời gian bước (đo ở T2 #47)
     #   nên **làn sau6 là critical path** và mọi làn khác ngồi không: tách đều sang `sau2`/`sau5`
-    #   (vẫn đúng trần **3 QEMU đồng thời** của AGENTS §9). `product-smp` (94) nhạy tải — dưới tải
+    #   (vẫn đúng trần **3 QEMU đồng thời** của AGENTS §7). `product-smp` (94) nhạy tải — dưới tải
     #   làn đuôi từng đỏ oan `# tlb timeouts=1` (T2 #42/#44/#46/#47) — nên về **làn `sau` độc quyền**
     #   cùng nhóm persist; root cause phía kernel ghi `DM-09`.
     #   sau5  — QEMU aarch64 (56) + virtio-net (57): **cùng bind `127.0.0.1:45678`** (server TCP
@@ -169,7 +169,7 @@ do_gate_fast() {
     # Gộp luôn hai luật trước: mọi bước dựng **aarch64** (56, 87) hoặc **x86_64** (59, 79, 87) vào
     # `sau2`, và mọi bước dùng cổng 45678 (87, 88) cũng vào `sau2` ⇒ `sau2` = {56, 59, 79, 87, 88,
     # 105, 108}. `sau5` còn {90, 102, 103, 104, 106, 107}; `sau6` giữ nhóm riscv64 dùng chung.
-    # QEMU đồng thời tối đa = 3 (sau2, sau5, sau6) — đúng trần AGENTS §9; selfbreak/git-guard
+    # QEMU đồng thời tối đa = 3 (sau2, sau5, sau6) — đúng trần AGENTS §7; selfbreak/git-guard
     # không chạy QEMU.
     lane_step main 41 "L0 test" step_l0
     lane_step main 42 "L0 kernel workspace (KT-148)" step_l0_kernel
@@ -220,7 +220,7 @@ do_gate_fast() {
     lane_step sau2 88 "QEMU product-all riscv64 (KT-408f/G1)" step_product_riscv64
     # **KT-449/KT-451 (`D2-318`, `D2-319`)** — khoá chống hồi quy hai ảnh mới: `product-general`
     # (nhiều dịch vụ sống đồng thời) và `iommu-user` (hook IOMMU do U-mode gọi thật). Cùng làn
-    # `sau6` vì đều mở QEMU; tuần tự sau `product-all` để không vượt trần 3 QEMU (AGENTS §9).
+    # `sau6` vì đều mở QEMU; tuần tự sau `product-all` để không vượt trần 3 QEMU (AGENTS §7).
     lane_step sau6 91 "QEMU product-general nhiều dịch vụ (KT-449)" step_product_general
     lane_step sau6 92 "QEMU IOMMU U-mode thật (KT-451)" step_iommu_user
     # **`KT-473c`** (`D2-324`) — khoá chống hồi quy bộ lập lịch **SMP thật**: `-smp 1/2/4` trên
