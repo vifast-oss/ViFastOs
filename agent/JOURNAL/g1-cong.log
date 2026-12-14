@@ -227,3 +227,13 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 #   xanh sau sửa: `test list_con_khong_tran_ra_ngoai_cua_so ... ok`, `test nhan_window_dai_van_hien_trong_cua_so ... ok`
 #              ⇒ `test result: ok. 8 passed; 0 failed`; cả bộ gpusrv `17 + 8 + 19` xanh
 #   QEMU sau sửa: `bash test/boot/gpu.sh` → 4 TAP xanh (ca UI `ok 4` vẫn khớp mực evidence)
+# KT-780 (DM-12) — terminal 80×24 chuyển ô **8×8 → 8×16** để hiện được tiếng Việt đủ dấu
+#   bảng mới: 95 ASCII + 68 ký tự Việt = 163 glyph × 16 B = 2608 B (`.rodata`); bảng 8×8 GIỮ NGUYÊN
+#   (gpu_console + mọi mốc cũ không đổi); `term.rs` giải UTF-8 → mã ô `0x80..` (1 byte/ô như cũ)
+#   test: `vifast-virtio` toàn bộ xanh (11+12+11+41+16+30); `vifast-gpusrv` 17+8+20 xanh
+#   bộ chấm: `python3.12 test/boot/term_ppm.py --selftest` → `15/15`; gpu.sh → 4 TAP xanh
+#   QEMU thật: `# term: screen cols=80 rows=24 … ink=5705 model=5705 sha=019cf37951cb40f4 kbd=0x1052 ok=1`
+#     và sau khi gõ 'a': `ink_after=5726 chars_after=753`
+#   ảnh chụp: `/tmp/term-8x16.png` — đọc được "Tiếng Việt đủ dấu", "Đắk Lắk, Đà Nẵng, hồ sơ",
+#     "hệ điều hành học thuật", "Mọi kết luận phải có số đo đi kèm."
+#   elf: `gpu_qemu.elf 82272 B` = 21 trang (ngân sách 23; không nới trần nào)
