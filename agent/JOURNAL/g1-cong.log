@@ -188,3 +188,10 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 # gate-steps registered=103 ran=103 skipped=0 failed=0
 # step-time-total  1062058 ms  TỔNG gate --fast (T2)
 v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
+# nightly --core #14 @19643867 PASS 3/3 — cây SẠCH, bắt buộc sau LTO fat (KT-771) đổi ảnh/harness
+# nightly run=nightly-20261214-110151-19643867 head=19643867 dirty=0
+# step=l1 rc=0 wall_ms=559000 label=L1-full (hợp đồng K6: 100.000 seed × smp 1,2,4,8 = 400.000) log=step-1-l1.log
+# step=miri rc=0 wall_ms=998000 label=Miri (tập chọn KT-17/KT-23..KT-43, D2-47(a)) log=step-2-miri.log
+# step=mutation rc=0 wall_ms=3083000 label=Đột biến (`v2 mutants --all --jobs 1`: 41 mục = selfbreak + 40 đột biến / 60 khai báo đã thay thế, §9.9) log=step-3-mutation.log
+# build: algo=kt134-v6 inputs=1ca6807a36c9babb dirty=0
+# result=PASS
