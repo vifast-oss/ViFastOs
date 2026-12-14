@@ -330,7 +330,10 @@ PV_ON_OK=""
 PV_ON_BAD=""
 echo "# product-x86_64: build identity: $(rev_line "$PS_LOG")"
 if [ -z "$PY" ]; then
-    echo "# product-x86_64: không có python3 — BỎ phép kiểm D2-80 ('# conf image:')" >&2
+    # **D2-372** — fail-closed: thiếu python3 ⇒ **không** chạy được phép kiểm D2-80 ⇒ phải **đỏ**,
+    # không được "bỏ rồi vẫn PASS".
+    echo "# product-x86_64: không có python3 — KHÔNG kiểm được D2-80 ('# conf image:') ⇒ ĐỎ" >&2
+    bad "thiếu python3: không kiểm được D2-80"
 fi
 
 # ---------------------------------------------------------------- 3) ca âm: ảnh tối giản KHÔNG có shell

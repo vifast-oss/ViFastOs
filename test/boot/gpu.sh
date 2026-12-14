@@ -786,7 +786,10 @@ case "${1:-}" in
             local_rc=1
         fi
     else
-        echo "# không có python3 — bỏ 6 ca tự kiểm bộ so PPM + 15 ca terminal/phím" >&2
+        # **D2-372** — fail-closed: thiếu python3 là **thiếu ca kiểm**, không phải "bỏ qua rồi xanh".
+        # 6 ca `gpu_ppm` + 15 ca `term_ppm` + 13 ca `ui_ppm` tự kiểm không chạy ⇒ vẫn phải **đỏ**.
+        echo "# không có python3 — KHÔNG chạy được 6 + 15 + 13 ca tự kiểm PPM ⇒ ĐỎ (fail-closed)" >&2
+        local_rc=1
     fi
     exit "$local_rc"
     ;;

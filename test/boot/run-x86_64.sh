@@ -2919,6 +2919,12 @@ else
     if [ -n "$PYTHON_DIGEST" ]; then
         DIGEST_LINE="$("$PYTHON_DIGEST" "$V2_ROOT/test/conformance/image_digest.py" "$PRODUCT_SHELL_IMAGE" 2>/dev/null || true)"
     fi
+    # **D2-372** — fail-closed: không có python hoặc không tính được hash ⇒ **không** được coi là
+    # đã kiểm D2-80 (trước đây `-n DIGEST_LINE` chỉ bỏ phép kiểm rồi vẫn in "khớp ELF").
+    if [ -z "$DIGEST_LINE" ]; then
+        echo "# không tính được hash ảnh (thiếu python3/image_digest.py) ⇒ ĐỎ (D2-80)" >&2
+        fails=$((fails + 1))
+    fi
     WANT_CONF="# conf image: ${DIGEST_LINE}"
     prod_ok=0
     check_product_log "$PROD_LOG" "$EXPECT_MARKER" >"$LOGDIR/product-check.log" 2>&1 || prod_ok=1
