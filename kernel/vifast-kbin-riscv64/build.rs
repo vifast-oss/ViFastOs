@@ -160,6 +160,8 @@ const WATCH: &[&str] = &[
     "../../user/gpusrv/src/lib.rs",
     "../../user/gpusrv/src/dev.rs",
     "../../user/gpusrv/src/term.rs",
+    "../../user/gpusrv/src/render.rs",
+    "../../lib/vifast-ui-proto/src/lib.rs",
     "../../user/inputsrv/src/lib.rs",
     "../../user/inputsrv/src/dev.rs",
     "../../user/inputsrv/src/drv.rs",
@@ -1082,6 +1084,14 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
                     ],
                 )
                 .with(&mmio_small),
+                // `KT-754`: `ui-proto` đứng **trước** `gpusrv` trong bảng (chỉ số extern = vị trí
+                // tại thời điểm biên dịch — xem `user::rlibs`); renderer dùng cây Semantic UI.
+                Rlib::new(
+                    "vifast_ui_proto",
+                    "../../lib/vifast-ui-proto/src/lib.rs",
+                    &[],
+                )
+                .with(&empty_small),
                 Rlib::new(
                     "vifast_gpusrv",
                     "../../user/gpusrv/src/lib.rs",
@@ -1091,6 +1101,7 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
                         ("vifast_virtio", 2),
                         ("vifast_virtio_u", 3),
                         ("vifast_pcidrv", 4),
+                        ("vifast_ui_proto", 5),
                     ],
                 )
                 .with(&rt_alloc_small),
@@ -1109,8 +1120,8 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
             // `vifast_virtio::gpu::Rect` (rect toàn framebuffer) — một nguồn với driver.
             ("vifast_virtio", gpu_libs[2].as_path()),
             ("vifast_pcidrv", gpu_libs[4].as_path()),
-            ("vifast_gpusrv", gpu_libs[5].as_path()),
-            ("vifast_rt", gpu_libs[6].as_path()),
+            ("vifast_gpusrv", gpu_libs[6].as_path()),
+            ("vifast_rt", gpu_libs[7].as_path()),
         ];
         let gpu_sets: [&[(&str, &Path)]; 1] = [&gpu_set];
         let gpu_small: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();
@@ -1201,6 +1212,14 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
                     ],
                 )
                 .with(&rt_alloc_small),
+                // `KT-754`: `ui-proto` đứng **trước** `gpusrv` (chỉ số extern = vị trí trong bảng
+                // tại thời điểm biên dịch — xem `user::rlibs`).
+                Rlib::new(
+                    "vifast_ui_proto",
+                    "../../lib/vifast-ui-proto/src/lib.rs",
+                    &[],
+                )
+                .with(&empty_small),
                 Rlib::new(
                     "vifast_gpusrv",
                     "../../user/gpusrv/src/lib.rs",
@@ -1210,6 +1229,7 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
                         ("vifast_virtio", 3),
                         ("vifast_virtio_u", 4),
                         ("vifast_pcidrv", 5),
+                        ("vifast_ui_proto", 7),
                     ],
                 )
                 .with(&rt_alloc_small),
@@ -1229,8 +1249,8 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
             ("vifast_virtio", gi_libs[3].as_path()),
             ("vifast_pcidrv", gi_libs[5].as_path()),
             ("vifast_inputsrv", gi_libs[6].as_path()),
-            ("vifast_gpusrv", gi_libs[7].as_path()),
-            ("vifast_rt", gi_libs[8].as_path()),
+            ("vifast_gpusrv", gi_libs[8].as_path()),
+            ("vifast_rt", gi_libs[9].as_path()),
         ];
         let gi_sets: [&[(&str, &Path)]; 1] = [&gi_set];
         let gi_small: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();

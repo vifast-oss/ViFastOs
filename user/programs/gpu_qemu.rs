@@ -90,6 +90,7 @@ extern crate vifast_virtio;
 use core::fmt::{self, Write};
 
 use vifast_gpusrv::dev::{self, Layout, Reserved};
+use vifast_gpusrv::render::{demo_tree, render_tree, RenderError};
 use vifast_gpusrv::term::{Term, COLS as TERM_COLS, ROWS as TERM_ROWS};
 use vifast_gpusrv::{
     GpuSrv, SpinClock, DMA_FRAME_BYTES, FB_BYTES, FB_HEIGHT, FB_OFFSET, FB_STRIDE, FB_WIDTH,
@@ -138,9 +139,9 @@ const SPINS: u64 = 8_000_000;
 /// Đây là **hợp đồng** với `v2/test/boot/gpu_ppm.py` (cùng bốn màu, cùng bố cục); ảnh chụp PPM
 /// so **từng vùng** nên nếu driver không tô/flush thì mọi vùng đều đỏ.
 pub const QUADS: [(u8, u8, u8); 4] = [
-    (255, 0, 0),   // trên-trái: đỏ
-    (0, 255, 0),   // trên-phải: lục
-    (0, 0, 255),   // dưới-trái: lam
+    (255, 0, 0),     // trên-trái: đỏ
+    (0, 255, 0),     // trên-phải: lục
+    (0, 0, 255),     // dưới-trái: lam
     (255, 255, 255), // dưới-phải: trắng
 ];
 
@@ -278,6 +279,7 @@ const SAMPLE_SCREEN: [&str; 30] = [
 ];
 
 /// Ghi [`SAMPLE_SCREEN`] vào `term` (dòng cuối **không** có `\n` ⇒ con trỏ đứng ngay sau prompt).
+
 fn write_sample_screen(term: &mut Term) {
     let last = SAMPLE_SCREEN.len() - 1;
     for (index, line) in SAMPLE_SCREEN.iter().enumerate() {
@@ -325,14 +327,14 @@ fn rt_main() {
             vifast_user_abi::exit(0);
         }
     };
-    let dma_token =
-        match vifast_user_abi::dma::DmaBuf::new(dma_region, 0, DMA_FRAME_BYTES, dma_pa) {
-            Ok(token) => token,
-            Err(error) => {
-                gpu_line!("fail stage=dma_buf detail={:?}", error);
-                vifast_user_abi::exit(0);
-            }
-        };
+    let dma_token = match vifast_user_abi::dma::DmaBuf::new(dma_region, 0, DMA_FRAME_BYTES, dma_pa)
+    {
+        Ok(token) => token,
+        Err(error) => {
+            gpu_line!("fail stage=dma_buf detail={:?}", error);
+            vifast_user_abi::exit(0);
+        }
+    };
     let reserved = Reserved {
         bar: bar_claimed,
         token: dma_token,
@@ -386,30 +388,50 @@ fn rt_main() {
     let mode = match gpu.display_info(&mut bus, &mut dma, &mut clock) {
         Ok(mode) => mode,
         Err(error) => {
-            gpu_line!("fail stage=display_info reason={} detail={}", error.name(), error.detail());
+            gpu_line!(
+                "fail stage=display_info reason={} detail={}",
+                error.name(),
+                error.detail()
+            );
             vifast_user_abi::exit(0);
         }
     };
     if let Err(error) = gpu.create_2d(&mut bus, &mut dma, &mut clock) {
-        gpu_line!("fail stage=create_2d reason={} detail={}", error.name(), error.detail());
+        gpu_line!(
+            "fail stage=create_2d reason={} detail={}",
+            error.name(),
+            error.detail()
+        );
         vifast_user_abi::exit(0);
     }
     let entries = match gpu.attach_backing(&mut bus, &mut dma, &mut clock) {
         Ok(entries) => entries,
         Err(error) => {
-            gpu_line!("fail stage=attach_backing reason={} detail={}", error.name(), error.detail());
+            gpu_line!(
+                "fail stage=attach_backing reason={} detail={}",
+                error.name(),
+                error.detail()
+            );
             vifast_user_abi::exit(0);
         }
     };
     if let Err(error) = gpu.set_scanout(&mut bus, &mut dma, &mut clock) {
-        gpu_line!("fail stage=set_scanout reason={} detail={}", error.name(), error.detail());
+        gpu_line!(
+            "fail stage=set_scanout reason={} detail={}",
+            error.name(),
+            error.detail()
+        );
         vifast_user_abi::exit(0);
     }
 
     // (7) Tô **bốn vùng màu** vào framebuffer (trong khung DMA đã attach) rồi băm nội dung.
     let need = FB_OFFSET + FB_BYTES;
     if need > dma.capacity() {
-        gpu_line!("fail stage=fb_overflow need={} capacity={}", need, dma.capacity());
+        gpu_line!(
+            "fail stage=fb_overflow need={} capacity={}",
+            need,
+            dma.capacity()
+        );
         vifast_user_abi::exit(0);
     }
     {
@@ -419,8 +441,17 @@ fn rt_main() {
     }
     let sha = fnv1a(&dma.bytes()[FB_OFFSET..FB_OFFSET + FB_BYTES]);
     // (8) `TRANSFER_TO_HOST_2D` + `RESOURCE_FLUSH` toàn framebuffer — điểm ảnh lên surface host.
-    if let Err(error) = gpu.flush(Rect::full(FB_WIDTH, FB_HEIGHT), &mut bus, &mut dma, &mut clock) {
-        gpu_line!("fail stage=flush reason={} detail={}", error.name(), error.detail());
+    if let Err(error) = gpu.flush(
+        Rect::full(FB_WIDTH, FB_HEIGHT),
+        &mut bus,
+        &mut dma,
+        &mut clock,
+    ) {
+        gpu_line!(
+            "fail stage=flush reason={} detail={}",
+            error.name(),
+            error.detail()
+        );
         vifast_user_abi::exit(0);
     }
     let pixels = (FB_WIDTH as u64) * (FB_HEIGHT as u64);
@@ -437,7 +468,11 @@ fn rt_main() {
         u8::from(gpu.mode_warn()),
         entries
     );
-    gpu_line!("create_2d ok scanout ok fill={} sha={:016x} ok=1", pixels, sha);
+    gpu_line!(
+        "create_2d ok scanout ok fill={} sha={:016x} ok=1",
+        pixels,
+        sha
+    );
 
     // (9) **`KT-435`** — terminal đồ hoạ: khi máy **có bàn phím** (`virtio-input` thấy qua ECAM —
     // chỉ đọc config space, không claim) thì màn hình được vẽ thành **terminal** 80×24 thay vì
@@ -469,9 +504,12 @@ fn rt_main() {
                 )
             };
             // `TRANSFER_TO_HOST_2D` + `RESOURCE_FLUSH` lần hai — điểm ảnh **chữ** lên surface.
-            if let Err(error) =
-                gpu.flush(Rect::full(FB_WIDTH, FB_HEIGHT), &mut bus, &mut dma, &mut clock)
-            {
+            if let Err(error) = gpu.flush(
+                Rect::full(FB_WIDTH, FB_HEIGHT),
+                &mut bus,
+                &mut dma,
+                &mut clock,
+            ) {
                 term_line!(
                     "fail stage=flush reason={} detail={} ok=0",
                     error.name(),
@@ -500,6 +538,52 @@ fn rt_main() {
             if let Some(line) = term.line(TERM_ROWS) {
                 term_line!("scrollback back={} len={} ok=1", TERM_ROWS, line.len());
             }
+            // **`KT-754` (G5 MVP one-shot)** — vẽ cây Semantic UI thẳng vào framebuffer bằng
+            // renderer trong guest (`vifast_gpusrv::render`), dưới đúng font/flush của đường trên.
+            // Băm toàn framebuffer sau khi vẽ để cổng chấm được ảnh thật (khớp mô hình host test).
+            let nodes = demo_tree();
+            let stats = {
+                let screen = &mut dma.bytes()[FB_OFFSET..FB_OFFSET + FB_BYTES];
+                match render_tree(
+                    screen,
+                    FB_WIDTH as usize,
+                    FB_HEIGHT as usize,
+                    FB_STRIDE,
+                    &nodes,
+                    "ViFastOs UI",
+                ) {
+                    Ok(st) => st,
+                    Err(RenderError::BadGeometry) => {
+                        term_line!("ui fail stage=geometry ok=0");
+                        vifast_user_abi::exit(0);
+                    }
+                    Err(RenderError::Draw(e)) => {
+                        term_line!("ui fail stage=draw reason={:?} ok=0", e);
+                        vifast_user_abi::exit(0);
+                    }
+                }
+            };
+            dma.sync_for_device(FB_OFFSET, FB_BYTES);
+            let sha_ui = fnv1a(&dma.bytes()[FB_OFFSET..FB_OFFSET + FB_BYTES]);
+            if let Err(error) = gpu.flush(
+                Rect::full(FB_WIDTH, FB_HEIGHT),
+                &mut bus,
+                &mut dma,
+                &mut clock,
+            ) {
+                term_line!(
+                    "ui fail stage=flush reason={} detail={} ok=0",
+                    error.name(),
+                    error.detail()
+                );
+                vifast_user_abi::exit(0);
+            }
+            term_line!(
+                "ui windows={} nodes={} sha={:016x} ok=1",
+                stats.windows,
+                stats.nodes_seen,
+                sha_ui
+            );
         }
         None => term_line!("skip reason=no-kbd"),
     }

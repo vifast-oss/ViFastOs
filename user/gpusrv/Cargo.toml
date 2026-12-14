@@ -19,6 +19,8 @@ vifast-abi = { path = "../../lib/vifast-abi" }
 vifast-pcidrv = { path = "../pcidrv", features = ["mmio"] }
 vifast-virtio-u = { path = "../virtio-u" }
 vifast-virtio = { path = "../../lib/vifast-virtio" }
+# KT-754: cây Semantic UI cho renderer trong guest (no_std+alloc, 0 dep ngoài).
+vifast-ui-proto = { path = "../../lib/vifast-ui-proto" }
 vifast-urt = { path = "../runtime" }
 vifast-rt = { path = "../rt" }
 

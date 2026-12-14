@@ -63,11 +63,15 @@
 #![no_std]
 #![forbid(unsafe_code)]
 #![allow(clippy::too_many_arguments)]
+// KT-754: `render` dùng `alloc` (String/Vec cho cây mẫu nhỏ, vẽ một lần) — allocator toàn cục do
+// ảnh chủ cung cấp (`vifast-runtime` BumpAlloc khi `--cfg rt_alloc`, std khi host test).
+extern crate alloc;
 
 pub mod dev;
 /// **`KT-435`** — terminal đồ hoạ trên framebuffer: lưới 8×8 ASCII 32..126, vòng scrollback
 /// 160 dòng × 80 cột, API `write`/`puts`. Không đổi ABI (`term.vidl` vẫn là hợp đồng `put`/`get`
 /// của `termsrv`; terminal này là **thêm một đường hiển thị** cạnh console UART).
+pub mod render;
 pub mod term;
 
 use vifast_virtio::blkdev::{Clock, DEFAULT_SPIN_LIMIT};

@@ -45,6 +45,7 @@ dependencies = [
  "vifast-abi",
  "vifast-pcidrv",
  "vifast-rt",
+ "vifast-ui-proto",
  "vifast-urt",
  "vifast-virtio",
  "vifast-virtio-u",
@@ -161,6 +162,10 @@ dependencies = [
  "vifast-rt",
  "vifast-urt",
 ]
+
+[[package]]
+name = "vifast-ui-proto"
+version = "0.1.0"
 
 [[package]]
 name = "vifast-urt"

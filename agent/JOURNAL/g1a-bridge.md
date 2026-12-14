@@ -374,6 +374,19 @@ spawn `vifast-uigw hub --audit-log`, gửi lệnh qua WS, nhận Ack, `SIGKILL` 
 `allowed` với summary của lệnh (mã poll cũ đỏ ở đây). Phần ghi trong guest qua `fssrv` vẫn chờ
 đúng trigger của `DM-11` (audit sống qua reboot ảnh/mất điện host) — IPC đã đủ, không sửa spec.
 
+## 3u. Renderer trong guest — lát MVP one-shot (`KT-754`)
+
+Cây Semantic UI nay vẽ được **trong guest**: `user/gpusrv/src/render.rs` tô thẳng lên
+framebuffer DMA bằng `fill_rect`/`draw_text` của `vifast-virtio` — đúng font `FONT_8X8` và
+đường `flush` mà host `render_png.rs` dùng (một nguồn `D2-110A`), không canvas `Vec` 1,8 MB,
+không `Gateway` trong guest, 0 dòng kernel/spec. `gpu_qemu` (nhánh có bàn phím) vẽ thêm cây
+mẫu `demo_tree()` rồi in `# term: ui windows=… nodes=… sha=… ok=1`. Test host
+`user/gpusrv/tests/render.rs` (5 ca) đếm pixel từ bảng font độc lập. Hai sửa đi kèm bắt buộc
+để ảnh thật link được: thêm `vifast-ui-proto` vào danh sách `--extern` **trước** `gpusrv`
+trong hai bảng `rlibs` của `kernel/vifast-kbin-riscv64/build.rs` (chỉ số extern là vị trí
+trong bảng tại thời điểm biên dịch), và `extern crate alloc` trong `gpusrv`. Renderer thường
+trú hai chiều vẫn là `DM-02`/`DM-04` khi có kịch bản thật kéo theo.
+
 ## 4. Cách chạy trên QEMU (G1-b, khi có `DM-02`)
 
 ```bash
