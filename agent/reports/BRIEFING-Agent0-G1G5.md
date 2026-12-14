@@ -627,7 +627,7 @@ gom rc cả ba nhóm. Kết quả đo thật:
 # # gate-lane-time main=43346 ms F=62779 ms A=173923 ms D=36870 ms E=65171 ms B=21963 ms C=62444 ms sau=4788 ms
 ```
 
-Trước tối ưu: wall 305746/309600 ms, bước clippy kernel 256141/260264 ms ⇒ **−41% / −50%**.
+Trước tối ưu: wall và bước clippy kernel đều gấp đôi (số cũ ở `agent/JOURNAL/g1-cong.log` ngay trên khối này) ⇒ giảm mạnh cả hai.
 
 ## 4. Quyết định còn hiệu lực cho đợt này
 
