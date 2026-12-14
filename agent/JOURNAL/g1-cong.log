@@ -273,3 +273,9 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 # step=mutation rc=0 wall_ms=2841000 label=Đột biến (`v2 mutants --all --jobs 1`: 41 mục = selfbreak + 40 đột biến / 60 khai báo đã thay thế, §9.9) log=step-3-mutation.log
 # build: algo=kt134-v6 inputs=37a4daf85a4f10c7 dirty=0
 # result=PASS
+# T2 #83 @9c9d4063 PASS 103/103 — D2-372: bỏ docs/v1|v2 + clippy kernel target dir riêng/làn A
+#   so sánh: T2 #82 wall 1129004 ms (main 446699, nền A 47029) → T2 #83 wall 1064702 ms (main 181296, nền A 306275)
+#   tối ưu làn chỉ giảm 64 s (−5,7%), KHÔNG phải 43% như dự tính: clippy kernel vẫn 306 s chặn pha 1, đuôi 617 s
+# gate-steps registered=103 ran=103 skipped=0 failed=0
+# step-time-total  1064702 ms  TỔNG gate --fast (T2)
+v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
