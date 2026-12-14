@@ -164,3 +164,11 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 #          `ok 33 - smp4: # tlb timeouts=0` + `ok 51 - smp8: # tlb timeouts=0` (run7..run10)
 # KT-769 — đối chứng ảnh CŨ: `not ok 33 - smp4: # tlb timeouts=1 ≠ 0` (run1, ảnh trước khi dựng lại)
 # KT-769 — đầy đủ ack: `# product-smp: tlb remote=1 shootdowns=45 acks=315 timeouts=0` + `ok 53 - targets=315 = acks (không mất ack TLB)`
+# T2 #78 @411d6d59 PASS 103/103 — bản sửa ack đơn điệu (KT-769) đi qua cổng đầy đủ
+# measure-key: commit=411d6d59f79036dceb2d309c711089a1398d4dc9 build-inputs=f49c6392868cc471 kernel-inputs=609e49ac57376446 dirty=0 untracked=0 toolchain=1.100.0 seeds=1000
+# gate-steps registered=103 ran=103 skipped=0 failed=0
+# step-time-total  1073025 ms  TỔNG gate --fast (T2)
+# product-smp trong cổng: `ok 33 - smp4: # tlb timeouts=0`, `ok 51 - smp8: # tlb timeouts=0`,
+#   `# product-smp: tlb remote=1 shootdowns=45 acks=315 timeouts=0`, `ok 54 - targets=315 = acks`
+# ca QEMU UI trong guest vẫn xanh trong cổng (1 dòng `ok 4 - gpu.sh: cây Semantic UI …`)
+v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
