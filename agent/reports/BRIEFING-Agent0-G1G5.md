@@ -585,6 +585,22 @@ hiện đúng dấu gạch ngang thay vì `?`. Ký tự **ngoài** các khối �
 #   elf: `gpu_qemu.elf 82272 B` = 21 trang (ngân sách 23)
 ```
 
+## 3j. Sau tái cấu trúc — `check` xanh, T2 #84 xanh, thêm độ phủ thật (`KT-790`/`KT-791`)
+
+Đợt tái cấu trúc `D2-372` kéo theo: thêm test **`vifast-rt`** (trước đây không cổng nào chạy), bật
+`--cfg rt_alloc` cho `vifast-u1b-std`/`vifast-urt` để các ca `#[cfg(rt_alloc)]` **thật** chạy, và ba
+chỗ **fail-open khi thiếu python3** chuyển thành **fail-closed** (`gpu.sh --red-selftest`,
+`product-x86_64` D2-80, `run-x86_64` digest). Hai selftest đỏ đã sửa: `persist-umode.sh` thêm chuẩn
+phân loại `qg_infra` (F7, mã riêng của T-INFRA) và `measure-key` ca đo "không đặt biến" chạy trong môi trường sạch
+⇒ `t0 --selftest` từ FAIL lên **PASS**.
+
+```text scope=agent/JOURNAL/g1-cong.log
+# T2 #84 @714707de PASS 103/103 — D2-372: cắt guides, thêm test vifast-rt/u1b-std/urt (rt_alloc), 3 fail-closed python3
+# measure-key: commit=714707de0777d2fbea110836b6f5148b4cfa6b04 build-inputs=fac03fc3d3831d53 kernel-inputs=9ad57d3ae2a85cec dirty=0 untracked=0 toolchain=1.100.0 seeds=1000
+# gate-steps registered=103 ran=103 skipped=0 failed=0
+# gate-wall 1060576 ms (1060.6 s)   ← T2 #83: 1064.7 s; T2 #82: 1129.0 s
+```
+
 ## 4. Quyết định còn hiệu lực cho đợt này
 
 * **Mặc định không sửa `kernel/`, không sửa `spec/`**: mọi thứ chạy qua console + tầng 4–5.
