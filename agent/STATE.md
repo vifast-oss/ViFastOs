@@ -5,7 +5,7 @@ Lịch sử trước đợt dọn lưu tại tag **`docs-archive-2026-12`**.
 
 ```
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-13 (G1 ĐẠT + G2/G3/G4 một phần, 0 dòng kernel) ===
-HEAD          : `05d2ef03` (sổ T2 `KT-771`) — **T2 #78 PASS 103/103 `@411d6d59`** + **nightly #13 PASS 3/3 `@97a0f8da`** (`inputs=f49c6392868cc471`); `check` PASS; ca QEMU UI xanh; **gốc #2 của `DM-09` đã vá** (`KT-769`, ack đơn điệu); **LTO fat** cho ảnh `gpu_qemu` (`KT-771`, elf nhỏ 2 trang).
+HEAD          : `bc6be781` (sổ nightly `KT-772`) — **T2 #78 PASS 103/103 `@411d6d59`** + **nightly #14 PASS 3/3 `@19643867`** (`inputs=1ca6807a36c9babb`); `check` PASS; ca QEMU UI xanh; **gốc #2 của `DM-09` đã vá** (`KT-769`, ack đơn điệu); **LTO fat** cho ảnh `gpu_qemu` (`KT-771`, elf nhỏ 2 trang).
 KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai chiều + `Files (guest)` từ `ls` thật);
                 **G3 một phần** (2 tab đồng bộ + nối lại `last_seq` ⇒ **delta** nếu còn cửa sổ, **Snapshot** nếu đã trượt
                 256 sự kiện — live `--g3`, `--g3b`);
@@ -17,9 +17,9 @@ KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai ch
                 `agent/JOURNAL/g1a-bridge.md` (§3a–§3r) · `agent/JOURNAL/t2-50-binary-console-bai-hoc.md` (bài học `0x00` làm `grep` coi log là binary)
 CỔNG GẦN NHẤT : **T2 #79 PASS 103/103 `@b79338c0`** (wall 1062058 ms, `kernel-inputs=9f59972ec938cb32`; LTO + `product-smp` `timeouts=0`); trước đó **T2 #78 PASS 103/103 `@411d6d59`** — `# step-time-total 1064731 ms`, `kernel-inputs=279d315fa8a09a05`; ca QEMU UI trong guest xanh trong cổng
                 (`ok 4 - gpu.sh`, elf 86368 B). T2 #74 cùng HEAD đỏ 1 bước do flake `T-INFRA` (bước 90 vishell/netsrv), đã phân loại một lần.
-                **nightly #13 PASS 3/3 `@97a0f8da` cây SẠCH** (`dirty=0`, `inputs=f49c6392868cc471`):
-                L1-full 563 s + Miri 941 s + đột biến 3074 s; `check-nightly-evidence` 8/8 run,
-                `build-identity` PASS — chạy bắt buộc vì đã sửa kernel core (`KT-769`). Lượt #11 trước đó xanh nhưng `dirty=1` nên **bị từ chối** 
+                **nightly #14 PASS 3/3 `@19643867` cây SẠCH** (`dirty=0`, `inputs=1ca6807a36c9babb`):
+                L1-full 559 s + Miri 998 s + đột biến 3083 s; `check-nightly-evidence` 9/9 run,
+                `build-identity` PASS — bắt buộc sau LTO (`KT-771`). Lượt #11 trước đó xanh nhưng `dirty=1` nên **bị từ chối** 
                 (`E_BUILD_DIRTY`) — đã xoá, giữ dấu vết; bài học: **không sửa tệp khi cổng/nightly đang chạy**.
                 T2 #53 đỏ 1/103 vì 87/88 cùng bind cổng `45678` (sửa bằng luật làn theo tài nguyên, `KT-743`).
 G5            : ĐẠT mức **host + guest** — `render --out ui.svg|ui.png`: SVG (3 cột, clipPath) + **PNG** bằng font 16×16
