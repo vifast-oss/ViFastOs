@@ -41,6 +41,13 @@ web UI DOM thuần). Shell U-mode phát `Event::Snapshot` dạng **hex text** tr
 ```
 
 ```text scope=agent/JOURNAL/g1-cong.log
+# transcript sống `uigw-live.sh --all --seconds 10` @85347cbd — chạy lại sau KT-751..765 (bản cũ trước các lát đó)
+# live: render ok 1844048 B ⇒ /tmp/uigw-all.png
+# live: OK — shell thật trả về danh sách tiến trình, khung Snapshot đi qua bridge
+# lines=74 rc=0 (transcript đầy đủ: agent/JOURNAL/g1-live-all.log)
+```
+
+```text scope=agent/JOURNAL/g1-cong.log
 # build: algo=kt134-v6 inputs=7251d0e509fc14cf dirty=0
 ```
 

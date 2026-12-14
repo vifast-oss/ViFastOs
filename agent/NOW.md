@@ -67,9 +67,14 @@
 
 ## Bước kế tiếp (sau bàn giao 10:00)
 
-- **Renderer trong guest**: đã có lát MVP bằng font 16×16 (`KT-754`/`KT-757`, tiếng Việt đủ dấu + CJK);
-  ca QEMU riêng cho UI còn lại (anh chụp PPM riêng, không đụng ca terminal). **Nightly `--core` trên
-  HEAD chốt là việc bắt buộc kế tiếp** (`scope` báo `NIGHTLY=required`, §6.3) — chạy độc quyền sau T2 #73.
+- **Renderer trong guest — ĐÃ ĐẠT mức QEMU** (`KT-754`/`KT-757`/`KT-760`): cây Semantic UI vẽ trong
+  guest bằng font 16×16, **tiếng Việt đủ dấu** đọc được trên ảnh chụp thật; ca `gpu.sh` thứ năm dùng
+  `-device virtio-rng-pci` làm tín hiệu, **PPM riêng** `ui.ppm`, `ui_ppm.py` chấm mực khớp evidence
+  (T2 #76 xanh trong cổng). Khối **CJK tắt trong ảnh guest** vì trần `MAX_INIT_PAGES` = 32 trang
+  (`gpu_qemu.elf` 86.368 B = 22 trang); host PNG vẫn vẽ đủ CJK. Muốn CJK trong guest ⇒ cần DM xin
+  ngân sách trang hoặc nạp font từ đĩa (`DM-02`/`DM-04`).
+- **Việc nặng kế tiếp**: `T2` + `nightly --core` trên HEAD chốt **đã xanh** (T2 #76 `/ nightly #12);
+  lượt kế chỉ cần khi HEAD đổi bao đóng kernel — kiểm `./bin/vifast scope --since <HEAD cũ>`.
 - **`DM-08`** (định danh 2 hash) chờ duyệt; **`DM-10`** đã đóng bằng `KT-744` (`gate --only` lặp, nhãn
   `PARTIAL`); **`DM-09`** (gốc kernel `tlb timeouts`) vẫn mở. Nightly hiện hành để tái dùng là #10
   (`@5bfcf928`, `inputs=7251d0e509fc14cf`) — kiểm bằng `./bin/vifast scope` trước khi chạy lại.
