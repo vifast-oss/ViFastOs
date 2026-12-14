@@ -14,7 +14,7 @@ Cập nhật: sáng Chủ nhật. Mọi con số dưới đây dán nguyên văn
 | Xem lại log | `vifast-uigw render --from-log <log> --out ui.png --scale <hệ số>` | ảnh phóng to từ log, không cần QEMU |
 | **Toàn bộ bằng chứng** | `./bin/vifast ui live --all --seconds <n>` | fs, hai tab, resume delta, phá huỷ, scope, overflow, hạn mức, render trong **một** lần boot |
 | **Lặp một bước (quy trình)** | `./bin/vifast gate --fast --no-cache --only <ids>` | chỉ bước đã nêu, nhãn `PARTIAL`, **không** phải bằng chứng (`KT-744`/`DM-10`) |
-| **Renderer trong guest** | `cargo test -p vifast-gpusrv --test render` (`KT-754`) | cây Semantic UI vẽ thẳng vào framebuffer guest bằng đúng font/flush (module + 5 test pixel đã xanh; ca QEMU riêng còn lại) |
+| **Renderer trong guest** | `cargo test -p vifast-gpusrv --test render` (`KT-754`/`KT-757`) | cây Semantic UI vẽ thẳng vào framebuffer guest bằng font 16×16 tiếng Việt đủ dấu + CJK của `vifast-virtio` (module + ca test pixel đã xanh; ca QEMU riêng còn lại) |
 
 Crate: `lib/vifast-ui-proto` (kiểu + codec + COBS), `lib/vifast-gateway-core` (state store, event log, lease,
 dedupe, policy/confirm/audit, `AppBackend`), `tools/vifast-uigw` (HTTP/WS thuần std, bridge/hub/agent/render CLI,

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **`KT-754`** — renderer Semantic UI **trong guest** (lát G5 MVP one-shot): vẽ cây
-//! `vifast_ui_proto::{Node, Role, Value}` thẳng vào framebuffer bằng đúng hai nguyên ngữ
-//! `vifast_virtio::gpu::{fill_rect, draw_text}` — cùng font `FONT_8X8` và cùng đường `flush`
-//! mà host `render_png.rs` và guest `term.rs` đang dùng (một nguồn, `D2-110A`).
+//! **`KT-754`/`KT-757`** — renderer Semantic UI **trong guest** (lát G5 MVP one-shot): vẽ cây
+//! `vifast_ui_proto::{Node, Role, Value}` thẳng vào framebuffer bằng `fill_rect` và `draw_text16`
+//! (font 16×16 tiếng Việt + CJK của `vifast-virtio`, cùng đường `flush` với host `render_png.rs` —
+//! một nguồn, `D2-110A`). Terminal byte thuần (`term.rs`) giữ font 8×8 riêng không đổi.
 //!
 //! # Vì sao không bê nguyên `render_png.rs` xuống
 //!
@@ -24,7 +24,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use vifast_ui_proto::{Node, NodeId, Role, Value};
-use vifast_virtio::gpu::{bgra, draw_text, fill_rect, DrawError, Rect, GLYPH_H, GLYPH_W};
+use vifast_virtio::gpu::{bgra, draw_text16, fill_rect, DrawError, Rect, GLYPH16_H, GLYPH16_W};
 
 /// Màu nền toàn khung (khớp tông host `render_png::BG`).
 pub const COLOR_BG: u32 = bgra(17, 21, 28);
@@ -94,14 +94,14 @@ fn check_geometry(
     Ok(())
 }
 
-/// Cắt chuỗi cho vừa bề ngang `max_chars` theo **ký tự** (font chỉ có ASCII 32..=126;
-/// ký tự ngoài khoảng đó `draw_text` vẽ ô nền, không lệch cột).
+/// Cắt chuỗi cho vừa bề ngang `max_chars` theo **ký tự** (font 16×16 vẽ mọi scalar có trong
+/// bảng; ký tự lạ thành dấu `?`, không lệch cột).
 fn clip(s: &str, max_chars: usize) -> String {
     s.chars().take(max_chars).collect()
 }
 
 /// Vẽ một chuỗi nếu khối chữ nằm trọn trong khung hình học đã kiểm; vượt biên ⇒ bỏ qua yên lặng
-/// (đúng khuôn "cắt có giới hạn" của `draw_text` fail-closed — không panic, không tràn).
+/// (đúng khuôn "cắt có giới hạn" của `draw_text16` fail-closed — không panic, không tràn).
 #[allow(clippy::too_many_arguments)]
 fn try_text(
     fb: &mut [u8],
@@ -114,7 +114,7 @@ fn try_text(
     fg: u32,
     bg: u32,
 ) {
-    let _ = draw_text(fb, width, height, stride, x, y, s, fg, bg);
+    let _ = draw_text16(fb, width, height, stride, x, y, s, fg, bg);
 }
 
 fn value_text(v: &Value) -> String {
@@ -184,18 +184,18 @@ fn find(nodes: &[Node], id: NodeId) -> Option<&Node> {
 fn next_y(nodes: &[Node], node: &Node, y: usize, text_w: usize, bottom: usize) -> usize {
     match node.role {
         Role::Terminal => {
-            y + (wrap(&value_text(&node.value), text_w, TERM_MAX_LINES).len() + 1) * GLYPH_H
+            y + (wrap(&value_text(&node.value), text_w, TERM_MAX_LINES).len() + 1) * GLYPH16_H
         }
         Role::List => {
-            let mut yy = y + GLYPH_H;
+            let mut yy = y + GLYPH16_H;
             for cid in &node.children {
                 if let Some(c) = find(nodes, *cid) {
                     yy = next_y(nodes, c, yy, text_w, bottom);
                 }
             }
-            yy.min(bottom.saturating_add(GLYPH_H))
+            yy.min(bottom.saturating_add(GLYPH16_H))
         }
-        _ => y + GLYPH_H,
+        _ => y + GLYPH16_H,
     }
 }
 
@@ -213,12 +213,12 @@ fn draw_node(
     text_w: usize,
     bottom: usize,
 ) -> usize {
-    let clipped = y + GLYPH_H > bottom;
+    let clipped = y + GLYPH16_H > bottom;
     match node.role {
         Role::Terminal => {
             let mut yy = y;
             for line in wrap(&value_text(&node.value), text_w, TERM_MAX_LINES) {
-                if yy + GLYPH_H > bottom {
+                if yy + GLYPH16_H > bottom {
                     break;
                 }
                 try_text(
@@ -232,7 +232,7 @@ fn draw_node(
                     COLOR_FG_TERM,
                     COLOR_WIN,
                 );
-                yy += GLYPH_H;
+                yy += GLYPH16_H;
             }
             yy
         }
@@ -255,7 +255,7 @@ fn draw_node(
                 COLOR_FG_MID,
                 COLOR_WIN,
             );
-            let mut yy = y + GLYPH_H;
+            let mut yy = y + GLYPH16_H;
             for cid in &node.children {
                 if let Some(c) = find(nodes, *cid) {
                     yy = draw_node(
@@ -265,7 +265,7 @@ fn draw_node(
                         stride,
                         nodes,
                         c,
-                        x + 12,
+                        x + GLYPH16_W,
                         yy,
                         text_w,
                         bottom,
@@ -295,7 +295,7 @@ fn draw_node(
                     COLOR_WIN,
                 );
             }
-            y + GLYPH_H
+            y + GLYPH16_H
         }
         Role::Label | Role::TextField | Role::Button | Role::Group | Role::Unknown(_) => {
             if !clipped {
@@ -318,7 +318,7 @@ fn draw_node(
                     COLOR_WIN,
                 );
             }
-            y + GLYPH_H
+            y + GLYPH16_H
         }
         Role::Root | Role::Window => y,
     }
@@ -450,7 +450,7 @@ pub fn render_tree(
         COLOR_WIN,
     );
 
-    let text_w = win_w.saturating_sub(PAD * 2) / GLYPH_W;
+    let text_w = win_w.saturating_sub(PAD * 2) / GLYPH16_W;
     let bottom = win_y + win_h - 4;
     let mut y = win_y + HEADER;
     let mut seen = 0usize;

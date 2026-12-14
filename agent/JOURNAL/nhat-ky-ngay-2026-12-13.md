@@ -114,3 +114,27 @@ hoặc trong reflog.
 Bài học ghi vào quy trình: **trước mọi thao tác git trên `main`, kiểm `.git/rebase-*` rỗng và
 `git status` sạch**; không bao giờ chạy lệnh git “để xem thử” khi cây đang ở giữa một thao tác
 của phiên khác.
+
+
+## 10. Font tiếng Việt + CJK 16×16 cho renderer UI (`KT-757`, 2026-12-14 11:52 JST)
+
+Theo chỉ đạo của người điều phối (“OS cho tiếng Việt là chính”), đường render UI đổi từ
+font 8×8 ASCII sang font bitmap **16×16** dùng chung trong `vifast-virtio`:
+
+* Bảng mới `lib/vifast-virtio/src/glyph16_table.rs` sinh từ font nguồn mở OFL
+  (DejaVu Sans cho Latin/tiếng Việt; Noto Sans SC/JP/KR weight 400 cho CJK/Hangul/kana),
+  925 glyph tại thời điểm sinh: toàn bộ khối Vietnamese U+1EA0..U+1EFF có trong DejaVu,
+  Latin mở rộng, CJK Hán phổ thông đã chọn, kana, Hangul mẫu. Font đầy đủ không vào image.
+* API mới trong `gpu.rs`: `glyph16`/`glyph16_or_fallback`/`glyph16_supported`/`glyph16_pixel`,
+  `draw_text16` (fail-closed như `draw_text`), `text16_width/height`. ASCII trong glyph16
+  là bản phóng 2× của bảng 8×8 cũ ⇒ ảnh ASCII không đổi nét; terminal byte (`term.rs`)
+  và console kernel giữ nguyên 8×8 không đổi một bit.
+* Ký tự chưa có trong bảng: glyph thay thế `?` — không tô đặc ô, không mất dấu lặng.
+  Ca đỏ-trước bắt đúng hai lỗi cũ: sáu thanh điệu của cùng nguyên âm trước đây chỉ có
+  một glyph (mất dấu), ô CJK chưa có bị tô kín.
+* Cả renderer host PNG (`render_png.rs`) và guest (`gpusrv::render`) dùng chung đường
+  16×16; test mô hình mực độc lập ở ba tầng (virtio, guest, PNG) đều xanh, ảnh mẫu
+  `/tmp/font16-demo.png` vẽ đúng “Tiến trình / Đắk Lắk — Đà Nẵng / 中文 日本語 한국어”.
+
+Sửa sổ kèm theo: dòng renderer trong BRIEFING bỏ con số đếm viết tay (luật 1) và ghi
+đúng font 16×16 (`KT-756`).

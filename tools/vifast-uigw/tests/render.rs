@@ -335,3 +335,67 @@ fn cli_render_scale_doubles_png_dimensions() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn png_raster_tieng_viet_va_cjk_co_muc_that() {
+    // **`KT-757`**: đường PNG host vẽ tiếng Việt đủ dấu + CJK bằng font 16×16 —
+    // vùng chữ phải có mực; đổi dấu thanh (ắ→ặ) phải đổi lượng mực đúng hiệu mô
+    // hình `glyph16` độc lập (nếu mất dấu lặng như 8×8 cũ thì mực không đổi).
+    use vifast_virtio::gpu::{glyph16_or_fallback, glyph16_pixel, GLYPH16_H, GLYPH16_W};
+    fn ink16_of(s: &str) -> usize {
+        let mut total = 0;
+        for ch in s.chars() {
+            let bits = glyph16_or_fallback(ch);
+            for row in 0..GLYPH16_H {
+                for col in 0..GLYPH16_W {
+                    if glyph16_pixel(&bits, col, row) {
+                        total += 1;
+                    }
+                }
+            }
+        }
+        total
+    }
+    fn viet_nodes(text: &str) -> Vec<Node> {
+        let mut root = node(1, None, Role::Root, "ViFastOs");
+        root.children = vec![2];
+        let mut win = node(2, Some(1), Role::Window, "Tiến trình");
+        win.children = vec![3];
+        let mut term = node(3, Some(2), Role::Terminal, "Shell");
+        term.value = Value::Text(String::from(text));
+        vec![root, win, term]
+    }
+    fn green_ink(rgb: &[u8]) -> usize {
+        // `GREEN` của render_png = [155,228,155]
+        let mut n = 0;
+        for px in rgb.chunks_exact(3) {
+            if px == [155, 228, 155] {
+                n += 1;
+            }
+        }
+        n
+    }
+    let text = "Đắk Lắk — Đà Nẵng · 中文日本語";
+    let rgb = vifast_uigw::render_png::render_rgb(&viet_nodes(text), "ViFastOs");
+    assert_eq!(
+        green_ink(&rgb),
+        ink16_of(text),
+        "mực Terminal PNG tiếng Việt/CJK phải khớp mô hình glyph16"
+    );
+    let per_glyph = ink16_of("ặ") as i64 - ink16_of("ắ") as i64;
+    assert_ne!(per_glyph, 0, "mô hình: ắ và ặ phải khác mực (tiền đề đo)");
+    let alt_text = text.replace("ắ", "ặ");
+    let rgb_alt = vifast_uigw::render_png::render_rgb(&viet_nodes(&alt_text), "ViFastOs");
+    assert_eq!(
+        green_ink(&rgb_alt) as i64 - green_ink(&rgb) as i64,
+        per_glyph * text.matches('ắ').count() as i64,
+        "đổi ắ→ặ trong PNG phải đổi mực đúng hiệu mô hình (dấu vẽ thật)"
+    );
+    // CJK trong bảng thật (không phải ô '?'): hai ký tự Hán khác nhau cho hai lượng mực khác ô '?'.
+    for ch in ['中', '文', '日', '本', '語'] {
+        assert!(
+            vifast_virtio::gpu::glyph16(ch).is_some(),
+            "thiếu glyph16 cho CJK mẫu {ch}"
+        );
+    }
+}

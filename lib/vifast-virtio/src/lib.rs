@@ -35,6 +35,8 @@ pub mod console;
 /// (giữ nguyên `dc civac`/`dsb` của aarch64, KT-277).
 pub mod dma;
 pub mod features;
+/// **KT-757** bảng glyph 16×16 tiếng Việt + CJK phổ thông cho renderer UI (xem `gpu::glyph16`).
+pub mod glyph16_table;
 /// **KT-263** `virtio_gpu` — device id/feature/`virtio_gpu_ctrl_hdr` + sáu lệnh 2D
 /// (§5.7), **font bitmap 8×8** ASCII 32..126 và hàm vẽ `fill_rect`/`draw_text`.
 pub mod gpu;

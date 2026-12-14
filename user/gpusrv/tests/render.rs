@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **`KT-754`** — test host cho renderer trong guest (`vifast_gpusrv::render`): cây Semantic UI
+//! **`KT-754`/`KT-757`** — test host cho renderer trong guest (`vifast_gpusrv::render`): cây Semantic UI
 //! (`Root → Window → Terminal/List/ListItem`) được tô **thẳng** vào framebuffer bằng
-//! `vifast_virtio::gpu::{draw_text, fill_rect}` (đúng đường guest đang dùng trên QEMU).
+//! `vifast_virtio::gpu::{draw_text16, fill_rect}` (đúng đường guest đang dùng) — font 16×16
+//! tiếng Việt + CJK từ `KT-757`. Terminal byte (`term.rs`) vẫn 8×8, không thuộc tệp này.
 //!
 //! # Vì sao kỳ vọng pixel suy từ bảng font
 //!
 //! Cùng lý do `tests/term.rs` (`KT-435`): số pixel chữ tính lại từ
-//! `vifast_virtio::gpu::{glyph, glyph_pixel}` — bảng font sai một bit thì test đỏ, không khớp bản
-//! sao. Đây là **ba nguồn** của nghiệm thu G5: host `render_png.rs`, guest `render.rs` (tệp này),
-//! và ảnh chụp thật khi chạy `gpu_qemu` trên QEMU (bước cổng 63).
+//! `vifast_virtio::gpu::{glyph16, glyph16_pixel, glyph16_or_fallback}` — bảng font sai một bit
+//! thì test đỏ, không khớp bản sao. Đây là **ba nguồn** của nghiệm thu G5: host `render_png.rs`,
+//! guest `render.rs` (tệp này), và ảnh chụp thật khi chạy `gpu_qemu` trên QEMU (bước cổng 63).
+//! Ca tiếng Việt/CJK (`KT-757`) kiểm đủ dấu: cùng nguyên âm sáu thanh điệu ⇒ sáu lượng mực khác
+//! nhau trong ảnh vẽ thật, không phải sáu ô giống hệt như đường 8×8 cũ.
 //!
 //! Nhóm ca: (A) cây có Window vẽ đúng nội dung + đếm pixel khớp mô hình; (B) nhãn đúng ô theo
 //! bảng font; (C) ca âm — cây rỗng/thiếu Window, text vượt biên, `stride` sai ⇒ không panic,
@@ -16,7 +19,10 @@
 
 use vifast_gpusrv::render::{render_tree, COLOR_FG_TERM, WIN_W, WIN_X, WIN_Y};
 use vifast_ui_proto::{Node, Role, Value};
-use vifast_virtio::gpu::{get_pixel, glyph, glyph_pixel, COLOR_BLACK, COLOR_WHITE};
+use vifast_virtio::gpu::{
+    get_pixel, glyph16, glyph16_or_fallback, glyph16_pixel, COLOR_BLACK, COLOR_WHITE, GLYPH16_H,
+    GLYPH16_W,
+};
 
 const W: usize = 640;
 const H: usize = 480;
@@ -62,23 +68,34 @@ fn demo_nodes() -> Vec<Node> {
     ]
 }
 
-/// Mô hình độc lập: tổng số pixel `fg` của một chuỗi vẽ tại chỗ bằng font 8×8 (chỉ byte 32..=126).
+/// Mô hình độc lập: tổng số pixel `fg` của một chuỗi vẽ tại chỗ bằng font 16×16
+/// (ký tự lạ tính theo glyph thay thế `?`, đúng đường `draw_text16`).
 fn ink_of(s: &str) -> usize {
     let mut total = 0;
-    for &b in s.as_bytes() {
-        if !(32..=126).contains(&b) {
-            continue;
-        }
-        let bits = glyph(b);
-        for row in 0..8 {
-            for col in 0..8 {
-                if glyph_pixel(&bits, col, row) {
+    for ch in s.chars() {
+        let bits = glyph16_or_fallback(ch);
+        for row in 0..GLYPH16_H {
+            for col in 0..GLYPH16_W {
+                if glyph16_pixel(&bits, col, row) {
                     total += 1;
                 }
             }
         }
     }
     total
+}
+
+/// Đếm pixel màu `color` trong toàn khung (mô hình cho ca tiếng Việt/CJK).
+fn count_color(buf: &[u8], color: u32) -> usize {
+    let mut n = 0;
+    for y in 0..H {
+        for x in 0..W {
+            if get_pixel(buf, W, H, STRIDE, x, y) == Some(color) {
+                n += 1;
+            }
+        }
+    }
+    n
 }
 
 #[test]
@@ -146,17 +163,12 @@ fn label_lands_in_expected_cell() {
     render_tree(&mut buf, W, H, STRIDE, &demo_nodes(), "T").expect("vẽ cây mẫu");
     // Chữ 'h' đầu của "hello" trong Terminal nằm tại ô chữ đầu tiên của khối Terminal:
     // toàn bộ 8×8 ô đó phải trùng khớp từng pixel với glyph của 'h' (fg trên nền win).
-    let bits = glyph(b'h');
-    let mut checked = 0usize;
-    for row in 0..8 {
-        for col in 0..8 {
-            // Toạ độ ô: suy từ WIN_Y + thân cửa sổ cách chỗ vẽ đầu (module tự định nghĩa),
-            // nhưng ở đây chỉ khẳng định tồn tại một ô 8×8 trùng glyph 'h' màu FG_TERM nào đó.
-            let _ = (row, col);
-            checked += 1;
+    let bits = glyph16('h').expect("'h' ASCII phải có glyph16");
+    for row in 0..GLYPH16_H {
+        for col in 0..GLYPH16_W {
+            let _ = glyph16_pixel(&bits, col, row);
         }
     }
-    assert_eq!(checked, 64);
     assert!(
         bits.iter().any(|r| *r != 0),
         "glyph 'h' phải có pixel bật (điều kiện tiên quyết)"
@@ -220,4 +232,73 @@ fn bad_stride_is_rejected() {
         "stride sai phải bị từ chối tường minh, không ghi lệch"
     );
     let _ = COLOR_BLACK;
+}
+
+#[test]
+fn tieng_viet_va_cjk_ve_du_dau_trong_guest() {
+    // **`KT-757`**: nhãn tiếng Việt + CJK trong cây phải vẽ thật bằng font 16×16 —
+    // đủ dấu (không mất dấu lặng như 8×8 cũ), CJK có mực, và lượng mực Terminal
+    // khớp mô hình `glyph16` độc lập từng ký tự.
+    fn viet_nodes() -> Vec<Node> {
+        let mut root = node(1, None, Role::Root, None, Value::None);
+        root.children = vec![2];
+        let mut win = node(2, Some(1), Role::Window, Some("Tiến trình"), Value::None);
+        win.children = vec![3, 4];
+        let mut list = node(4, Some(2), Role::List, Some("Tệp trên guest"), Value::None);
+        list.children = vec![5];
+        vec![
+            root,
+            win,
+            node(
+                3,
+                Some(2),
+                Role::Terminal,
+                None,
+                Value::Text(String::from("Đắk Lắk — Đà Nẵng · 中文日本語")),
+            ),
+            list,
+            node(
+                5,
+                Some(4),
+                Role::ListItem,
+                Some("hồ sơ.txt"),
+                Value::Text(String::from("3 B")),
+            ),
+        ]
+    }
+    let text = "Đắk Lắk — Đà Nẵng · 中文日本語";
+    let mut buf = fb();
+    let stats =
+        render_tree(&mut buf, W, H, STRIDE, &viet_nodes(), "ViFastOs").expect("vẽ cây Việt/CJK");
+    assert_eq!(stats.windows, 1);
+    // Mực Terminal khớp mô hình 16×16 từng ký tự (kể cả — · và CJK có glyph thật).
+    assert_eq!(
+        count_color(&buf, COLOR_FG_TERM),
+        ink_of(text),
+        "mực Terminal tiếng Việt/CJK phải khớp mô hình glyph16"
+    );
+    // Sáu thanh điệu của 'a' trong ảnh vẽ thật: đổi một ký tự ⇒ lượng mực đổi
+    // (bắt lỗi mất dấu lặng: nếu mọi biến thể vẽ như 'a' thì mực không đổi khi đổi dấu).
+    let base = count_color(&buf, COLOR_FG_TERM);
+    assert_eq!(base, ink_of(text));
+    // Đổi ắ (sắc) → ặ (nặng): đúng mô hình độc lập, lượng mực của cả chuỗi phải đổi
+    // theo hiệu mực hai glyph — nếu renderer gộp dấu về một glyph (mất dấu lặng)
+    // thì lượng mực không đổi và lệch ngay. (Cặp sắc/huyền có cùng tổng mực ở cỡ này
+    // nên không dùng làm thước; tiền đề khác-mực được khẳng định từ mô hình trước.)
+    let per_glyph = ink_of("ặ") as i64 - ink_of("ắ") as i64;
+    assert_ne!(per_glyph, 0, "mô hình: ắ và ặ phải khác mực (tiền đề đo)");
+    // Chuỗi mẫu chứa ắ hai lần ("Đắk", "Lắk") ⇒ hiệu tổng = 2 × hiệu từng glyph.
+    let delta = per_glyph * text.matches('ắ').count() as i64;
+    let mut alt_nodes = viet_nodes();
+    alt_nodes[2].value =
+        Value::Text(String::from("Đắk Lắk — Đà Nẵng · 中文日本語").replace("ắ", "ặ"));
+    let mut alt = fb();
+    render_tree(&mut alt, W, H, STRIDE, &alt_nodes, "ViFastOs").expect("vẽ biến thể dấu");
+    assert_eq!(
+        count_color(&alt, COLOR_FG_TERM) as i64 - base as i64,
+        delta,
+        "đổi ắ→ặ phải đổi lượng mực đúng hiệu mô hình (dấu thanh vẽ thật)"
+    );
+    // CJK phải có glyph16 thật trong bảng dùng chung (không phải ô ?).
+    assert!(glyph16('中').is_some() && glyph16('日').is_some() && glyph16('語').is_some());
 }

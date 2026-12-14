@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **G5** — renderer raster: cùng cây **Semantic UI v1** vẽ ra **PNG** bằng font 8×8 **của
-//! `vifast-virtio`** (đúng bộ glyph mà GPU console trong guest dùng) — không browser, không crate ảnh.
+//! **G5** — renderer raster: cùng cây **Semantic UI v1** vẽ ra **PNG** bằng font **16×16** của
+//! `vifast-virtio` (`KT-757`: tiếng Việt đầy đủ dấu + CJK phổ thông; ASCII là bản phóng 2× của
+//! bảng 8×8 cũ nên ảnh ASCII không đổi nét) — không browser, không crate ảnh.
 //!
 //! PNG ở đây dùng **deflate stored block** (không nén) để khỏi kéo `flate2`: đủ chuẩn, mở được bằng
 //! mọi trình xem ảnh, và test kiểm được từng chunk CRC + Adler32.
 
 use vifast_ui_proto::{Node, Role, Value};
-use vifast_virtio::gpu::{FONT_8X8, FONT_FIRST, FONT_LAST, GLYPH_H, GLYPH_W};
+use vifast_virtio::gpu::{glyph16_or_fallback, glyph16_pixel, GLYPH16_H, GLYPH16_W};
 
 const WIDTH: usize = 960;
 const HEIGHT: usize = 640;
@@ -58,16 +59,13 @@ impl Canvas {
         self.rect(x + w.saturating_sub(1), y, 1, h, c);
     }
 
-    /// Vẽ một ký tự ASCII 32..126 bằng font 8×8 (bit 0 = pixel trái nhất, đúng quy ước bảng gốc).
+    /// Vẽ một ký tự bằng font 16×16 (bit 0 = pixel trái nhất). Ký tự chưa có trong bảng
+    /// dùng glyph thay thế `?` — không mất dấu lặng, không tô đặc ô (`KT-757`).
     fn glyph(&mut self, x: usize, y: usize, ch: char, c: Rgb) {
-        let b = ch as u32;
-        if b < FONT_FIRST as u32 || b > FONT_LAST as u32 {
-            return;
-        }
-        let rows = FONT_8X8[(b - FONT_FIRST as u32) as usize];
-        for (dy, row) in rows.iter().enumerate() {
-            for dx in 0..GLYPH_W {
-                if row & (1 << dx) != 0 {
+        let rows = glyph16_or_fallback(ch);
+        for dy in 0..GLYPH16_H {
+            for dx in 0..GLYPH16_W {
+                if glyph16_pixel(&rows, dx, dy) {
                     self.put(x + dx, y + dy, c);
                 }
             }
@@ -76,7 +74,7 @@ impl Canvas {
 
     fn text(&mut self, x: usize, y: usize, s: &str, c: Rgb) {
         for (i, ch) in s.chars().enumerate() {
-            self.glyph(x + i * GLYPH_W, y, ch, c);
+            self.glyph(x + i * GLYPH16_W, y, ch, c);
         }
     }
 }
@@ -138,7 +136,7 @@ pub fn render_rgb(nodes: &[Node], title: &str) -> Vec<u8> {
             WHITE,
         );
         let mut y = body_top + HEADER;
-        let text_w = (col_w.saturating_sub(16)) / GLYPH_W;
+        let text_w = (col_w.saturating_sub(16)) / GLYPH16_W;
         for child_id in &win.children {
             let Some(child) = nodes.iter().find(|n| n.id == *child_id) else {
                 continue;
@@ -161,9 +159,9 @@ struct Frame {
 
 fn next_y(nodes: &[Node], node: &Node, y: usize, text_w: usize) -> usize {
     match node.role {
-        Role::Terminal => y + (wrap(&value_text(&node.value), text_w, 26).len() + 1) * GLYPH_H,
+        Role::Terminal => y + (wrap(&value_text(&node.value), text_w, 26).len() + 1) * GLYPH16_H,
         Role::List => {
-            let mut yy = y + GLYPH_H;
+            let mut yy = y + GLYPH16_H;
             for cid in &node.children {
                 if let Some(c) = nodes.iter().find(|n| n.id == *cid) {
                     yy = next_y(nodes, c, yy, text_w);
@@ -171,13 +169,13 @@ fn next_y(nodes: &[Node], node: &Node, y: usize, text_w: usize) -> usize {
             }
             yy
         }
-        _ => y + GLYPH_H,
+        _ => y + GLYPH16_H,
     }
 }
 
 fn draw_node(cv: &mut Canvas, nodes: &[Node], node: &Node, x: usize, y: usize, frame: &Frame) {
     let mut y = y;
-    let clipped = |y: usize| y + GLYPH_H > frame.bottom;
+    let clipped = |y: usize| y + GLYPH16_H > frame.bottom;
     match node.role {
         Role::Terminal => {
             for line in wrap(&value_text(&node.value), frame.text_w, 26) {
@@ -185,7 +183,7 @@ fn draw_node(cv: &mut Canvas, nodes: &[Node], node: &Node, x: usize, y: usize, f
                     return;
                 }
                 cv.text(x, y, &line, GREEN);
-                y += GLYPH_H;
+                y += GLYPH16_H;
             }
         }
         Role::List => {
@@ -198,7 +196,7 @@ fn draw_node(cv: &mut Canvas, nodes: &[Node], node: &Node, x: usize, y: usize, f
                 &format!("[] {}", node.label.clone().unwrap_or_default()),
                 BLUE,
             );
-            y += GLYPH_H;
+            y += GLYPH16_H;
             for cid in &node.children {
                 if let Some(c) = nodes.iter().find(|n| n.id == *cid) {
                     draw_node(cv, nodes, c, x + 12, y, frame);

@@ -906,6 +906,61 @@ pub const fn glyph_pixel(bits: &[u8; GLYPH_BYTES], col: usize, row: usize) -> bo
     bits[row] >> col & 1 != 0
 }
 
+// ---------------------------------------------------------------- font 16×16 Unicode (KT-757)
+/// Rộng một glyph 16×16 (pixel) — ô ký tự của renderer UI.
+pub const GLYPH16_W: usize = 16;
+/// Cao một glyph 16×16 (pixel).
+pub const GLYPH16_H: usize = 16;
+
+/// Tra glyph 16×16 theo `char`:
+/// * ASCII in được (32..=126) dùng **đúng** bảng 8×8 phóng 2× (nearest-neighbour) —
+///   mọi mốc PPM/terminal cũ không đổi một bit;
+/// * ký tự ngoài ASCII tra bảng [`crate::glyph16_table::FONT16`] (tiếng Việt đầy đủ dấu,
+///   CJK/Hangul/kana phổ thông);
+/// * không có trong bảng ⇒ `None` (người gọi dùng [`glyph16_or_fallback`] nếu muốn dấu `?`).
+pub fn glyph16(ch: char) -> Option<crate::glyph16_table::Glyph16> {
+    let cp = ch as u32;
+    if (FONT_FIRST as u32..=FONT_LAST as u32).contains(&cp) {
+        let src = glyph(cp as u8);
+        let mut out = [0u16; GLYPH16_H];
+        for (dy, row) in src.iter().enumerate() {
+            let wide: u16 = (0..GLYPH_W).fold(0u16, |acc, dx| {
+                if row & (1 << dx) != 0 {
+                    acc | (0b11u16 << (dx * 2))
+                } else {
+                    acc
+                }
+            });
+            out[dy * 2] = wide;
+            out[dy * 2 + 1] = wide;
+        }
+        return Some(out);
+    }
+    crate::glyph16_table::FONT16
+        .binary_search_by_key(&cp, |(c, _)| *c)
+        .ok()
+        .map(|i| crate::glyph16_table::FONT16[i].1)
+}
+
+/// Như [`glyph16`] nhưng ký tự chưa có trong bảng trả glyph thay thế `?` —
+/// **không** tô đặc ô, **không** mất dấu lặng (sửa đúng lỗi đường 8×8 cũ).
+pub fn glyph16_or_fallback(ch: char) -> crate::glyph16_table::Glyph16 {
+    glyph16(ch).unwrap_or(crate::glyph16_table::GLYPH16_FALLBACK)
+}
+
+/// `true` ⇔ `ch` vẽ được thật (ASCII 32..=126 hoặc có trong bảng 16×16).
+pub fn glyph16_supported(ch: char) -> bool {
+    glyph16(ch).is_some()
+}
+
+/// `true` ⇔ pixel `(col, row)` của glyph 16×16 `bits` được bật (bit 0 = trái nhất).
+pub const fn glyph16_pixel(bits: &crate::glyph16_table::Glyph16, col: usize, row: usize) -> bool {
+    if col >= GLYPH16_W || row >= GLYPH16_H {
+        return false;
+    }
+    bits[row] >> col & 1 != 0
+}
+
 // ---------------------------------------------------------------- vẽ trên framebuffer
 /// Số byte mỗi pixel của [`VIRTIO_GPU_FORMAT_B8G8R8A8_UNORM`].
 pub const BYTES_PER_PIXEL: usize = 4;
@@ -1063,6 +1118,17 @@ pub fn text_width(s: &str) -> usize {
     s.len() * GLYPH_W
 }
 
+/// Rộng (pixel) của chuỗi `s` khi vẽ bằng font 16×16 = `16 × số ký tự` (theo scalar Unicode,
+/// không theo byte UTF-8 — chạy đúng với tiếng Việt/CJK nhiều byte một ký tự).
+pub fn text16_width(s: &str) -> usize {
+    s.chars().count() * GLYPH16_W
+}
+
+/// Cao (pixel) của một dòng chữ 16×16.
+pub const fn text16_height() -> usize {
+    GLYPH16_H
+}
+
 /// Cao (pixel) của một dòng chữ = [`GLYPH_H`].
 pub const fn text_height() -> usize {
     GLYPH_H
@@ -1116,6 +1182,64 @@ pub fn draw_text(
             while col < GLYPH_W {
                 let at = base + col * BYTES_PER_PIXEL;
                 let pixel = if glyph_pixel(&bits, col, row) {
+                    fg_bytes
+                } else {
+                    bg_bytes
+                };
+                fb[at..at + BYTES_PER_PIXEL].copy_from_slice(&pixel);
+                col += 1;
+            }
+            row += 1;
+        }
+    }
+    Ok(())
+}
+
+/// Vẽ chuỗi Unicode `s` bằng font 16×16 tại `(x, y)`: pixel bật = `fg`, pixel tắt = `bg`.
+///
+/// Cùng khuôn fail-closed với [`draw_text`]: khối chữ `16 × số-ký-tự` × `16` vượt biên,
+/// `stride` sai, hoặc đệm ngắn ⇒ `Err`, không kẹp thầm. Ký tự chưa có trong bảng 16×16
+/// dùng glyph thay thế `?` ([`glyph16_or_fallback`]) — **không** tô đặc ô, **không** mất ký tự lặng.
+/// ASCII trong được vẫn phóng đúng 8×8 cũ ⇒ chuỗi ASCII vẽ ra ảnh **giống hệt** bản phóng 2×.
+///
+/// **Chín tham số là chủ ý** — cùng lý do [`draw_text`].
+#[allow(clippy::too_many_arguments)]
+pub fn draw_text16(
+    fb: &mut [u8],
+    width: usize,
+    height: usize,
+    stride: usize,
+    x: usize,
+    y: usize,
+    s: &str,
+    fg: u32,
+    bg: u32,
+) -> Result<(), DrawError> {
+    let block_w = text16_width(s);
+    let right = x.checked_add(block_w).ok_or(DrawError::Overflow)?;
+    let bottom = y.checked_add(GLYPH16_H).ok_or(DrawError::Overflow)?;
+    if right > width || bottom > height {
+        return Err(DrawError::OutOfBounds);
+    }
+    check_rect(
+        fb.len(),
+        width,
+        height,
+        stride,
+        Rect::new(x as u32, y as u32, block_w as u32, GLYPH16_H as u32),
+    )?;
+    let fg_bytes = fg.to_le_bytes();
+    let bg_bytes = bg.to_le_bytes();
+    for (index, ch) in s.chars().enumerate() {
+        let bits = glyph16_or_fallback(ch);
+        let gx = x + index * GLYPH16_W;
+        let mut row = 0;
+        while row < GLYPH16_H {
+            let base = (y + row) * stride + gx * BYTES_PER_PIXEL;
+            let mut col = 0;
+            while col < GLYPH16_W {
+                let at = base + col * BYTES_PER_PIXEL;
+                let pixel = if glyph16_pixel(&bits, col, row) {
                     fg_bytes
                 } else {
                     bg_bytes

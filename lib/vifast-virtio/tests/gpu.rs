@@ -9,20 +9,21 @@
 //! một trường lệch chỗ ⇒ test đỏ trước khi lệnh sai tới QEMU.
 
 use vifast_virtio::gpu::{
-    bgra, decode_config, draw_text, fb_bytes, fill_rect, get_pixel, glyph, glyph_pixel,
-    glyph_supported, is_error_response, is_ok_response, is_virtio_gpu, negotiated_features,
-    pages_for, put_pixel, resource_ok, resp_error_name, text_height, text_width, CtrlHdr,
+    bgra, decode_config, draw_text, draw_text16, fb_bytes, fill_rect, get_pixel, glyph, glyph16,
+    glyph16_or_fallback, glyph16_pixel, glyph16_supported, glyph_pixel, glyph_supported,
+    is_error_response, is_ok_response, is_virtio_gpu, negotiated_features, pages_for, put_pixel,
+    resource_ok, resp_error_name, text16_height, text16_width, text_height, text_width, CtrlHdr,
     DisplayOne, DrawError, GpuConfig, MemEntry, Rect, ResourceAttachBacking, ResourceCreate2d,
     ResourceFlush, RespDisplayInfo, SetScanout, TransferToHost2d, BYTES_PER_PIXEL, COLOR_BLACK,
     COLOR_BLUE, COLOR_GREEN, COLOR_RED, COLOR_WHITE, CTRL_HDR_BYTES, FONT_COUNT, FONT_FIRST,
-    FONT_LAST, GLYPH_BYTES, GLYPH_H, GLYPH_W, GPU_CONFIG_BYTES, MAX_SCANOUTS, MEM_ENTRY_BYTES,
-    Q_CONTROL, Q_CURSOR, RECT_BYTES, RESOURCE_ATTACH_BACKING_BYTES, RESOURCE_CREATE_2D_BYTES,
-    RESOURCE_FLUSH_BYTES, RESP_DISPLAY_INFO_BYTES, SET_SCANOUT_BYTES, TRANSFER_TO_HOST_2D_BYTES,
-    VIRTIO_GPU_CMD_GET_DISPLAY_INFO, VIRTIO_GPU_CMD_RESOURCE_ATTACH_BACKING,
-    VIRTIO_GPU_CMD_RESOURCE_CREATE_2D, VIRTIO_GPU_CMD_RESOURCE_FLUSH, VIRTIO_GPU_CMD_SET_SCANOUT,
-    VIRTIO_GPU_CMD_TRANSFER_TO_HOST_2D, VIRTIO_GPU_FORMAT_B8G8R8A8_UNORM,
-    VIRTIO_GPU_F_CONTEXT_INIT, VIRTIO_GPU_F_EDID, VIRTIO_GPU_F_RESOURCE_BLOB,
-    VIRTIO_GPU_F_RESOURCE_UUID, VIRTIO_GPU_F_VIRGL, VIRTIO_GPU_MODERN,
+    FONT_LAST, GLYPH16_H, GLYPH16_W, GLYPH_BYTES, GLYPH_H, GLYPH_W, GPU_CONFIG_BYTES, MAX_SCANOUTS,
+    MEM_ENTRY_BYTES, Q_CONTROL, Q_CURSOR, RECT_BYTES, RESOURCE_ATTACH_BACKING_BYTES,
+    RESOURCE_CREATE_2D_BYTES, RESOURCE_FLUSH_BYTES, RESP_DISPLAY_INFO_BYTES, SET_SCANOUT_BYTES,
+    TRANSFER_TO_HOST_2D_BYTES, VIRTIO_GPU_CMD_GET_DISPLAY_INFO,
+    VIRTIO_GPU_CMD_RESOURCE_ATTACH_BACKING, VIRTIO_GPU_CMD_RESOURCE_CREATE_2D,
+    VIRTIO_GPU_CMD_RESOURCE_FLUSH, VIRTIO_GPU_CMD_SET_SCANOUT, VIRTIO_GPU_CMD_TRANSFER_TO_HOST_2D,
+    VIRTIO_GPU_FORMAT_B8G8R8A8_UNORM, VIRTIO_GPU_F_CONTEXT_INIT, VIRTIO_GPU_F_EDID,
+    VIRTIO_GPU_F_RESOURCE_BLOB, VIRTIO_GPU_F_RESOURCE_UUID, VIRTIO_GPU_F_VIRGL, VIRTIO_GPU_MODERN,
     VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, VIRTIO_GPU_RESP_ERR_INVALID_RESOURCE_ID,
     VIRTIO_GPU_RESP_ERR_INVALID_SCANOUT_ID, VIRTIO_GPU_RESP_ERR_OUT_OF_MEMORY,
     VIRTIO_GPU_RESP_ERR_UNSPEC, VIRTIO_GPU_RESP_OK_DISPLAY_INFO, VIRTIO_GPU_RESP_OK_NODATA,
@@ -798,4 +799,252 @@ fn resource_ok_chan_cau_hinh_vo_ly() {
     assert!(!resource_ok(640, 0));
     assert!(!resource_ok(4097, 480));
     assert!(!resource_ok(640, 4097));
+}
+
+// ---------------------------------------------------------------- E) font 16×16 Unicode (KT-757)
+//
+// Kỳ vọng **không chép bitmap** từ bảng sinh: chỉ khẳng định tính chất đo được —
+// đủ dấu (sáu thanh điệu của cùng nguyên âm ⇒ sáu glyph khác nhau, bắt đúng lỗi
+// "mất dấu lặng" của đường 8×8 cũ), CJK có mực, ký tự lạ ⇒ `?` không-tô-đặc,
+// ASCII phóng 2× giữ nguyên bit 8×8 cũ (không phá mốc PPM/terminal).
+
+fn ink16(bits: &vifast_virtio::glyph16_table::Glyph16) -> u32 {
+    bits.iter().map(|row| row.count_ones()).sum()
+}
+
+#[test]
+fn font16_tieng_viet_du_sau_thanh_dieu() {
+    // Sáu thanh điệu của cùng một nguyên âm phải là sáu glyph **khác nhau** và đều có mực.
+    // (Đường 8×8 cũ gộp mọi biến thể về một glyph không-dấu ⇒ lỗi mất dấu lặng.)
+    let tones_a = [
+        '\u{61}', '\u{E1}', '\u{E0}', '\u{1EA3}', '\u{E3}', '\u{1EA1}',
+    ]; // a á à ả ã ạ
+    let tones_e = [
+        '\u{65}', '\u{E9}', '\u{E8}', '\u{1EBB}', '\u{1EBD}', '\u{1EB9}',
+    ]; // e é è ẻ ẽ ẹ
+    let tones_o = [
+        '\u{6F}', '\u{F3}', '\u{F2}', '\u{1ECF}', '\u{F5}', '\u{1ECD}',
+    ]; // o ó ò ỏ õ ọ
+    for tones in [tones_a, tones_e, tones_o] {
+        let mut glyphs: Vec<vifast_virtio::glyph16_table::Glyph16> = Vec::new();
+        for ch in tones {
+            assert!(glyph16_supported(ch), "thiếu glyph U+{:04X}", ch as u32);
+            let g = glyph16(ch).expect("đã kiểm supported");
+            assert!(ink16(&g) > 0, "glyph U+{:04X} rỗng", ch as u32);
+            glyphs.push(g);
+        }
+        glyphs.sort();
+        glyphs.dedup();
+        assert_eq!(
+            glyphs.len(),
+            tones.len(),
+            "sáu thanh điệu phải khác nhau hoàn toàn"
+        );
+    }
+    // Nguyên âm có mũ + dấu (ấ ề ổ ộ ớ ợ ứ ự) cũng phải có glyph thật.
+    for ch in [
+        '\u{1EA5}', '\u{1EC1}', '\u{1ED5}', '\u{1ED9}', '\u{1EDB}', '\u{1EE3}', '\u{1EE9}',
+        '\u{1EF1}',
+    ] {
+        assert!(glyph16_supported(ch), "thiếu glyph U+{:04X}", ch as u32);
+        assert!(ink16(&glyph16(ch).expect("supported")) > 0);
+    }
+    assert_ne!(glyph16('\u{1EA5}'), glyph16('\u{1EA7}')); // ấ ≠ ầ
+    assert_ne!(glyph16('\u{1EBF}'), glyph16('\u{1EC1}')); // ế ≠ ề
+                                                          // Đ/đ và Ơ/ơ, Ư/ư có glyph riêng (không phải D/d/o/u + dấu thừa).
+    assert!(glyph16_supported('\u{110}')); // Đ
+    assert!(glyph16_supported('\u{111}')); // đ
+    assert!(glyph16_supported('\u{1A0}')); // Ơ
+    assert!(glyph16_supported('\u{1A1}')); // ơ
+    assert!(glyph16_supported('\u{1AF}')); // Ư
+    assert!(glyph16_supported('\u{1B0}')); // ư
+    assert_ne!(glyph16('\u{110}'), glyph16('D'));
+    assert_ne!(glyph16('\u{1A1}'), glyph16('o'));
+}
+
+#[test]
+fn font16_cjk_co_glyph_va_co_muc() {
+    // Mẫu CJK phổ thông (Hán giản thể + Nhật + Hàn mẫu): có glyph thật và có mực vẽ.
+    for ch in [
+        '\u{4E2D}', '\u{6587}', '\u{65E5}', '\u{672C}', '\u{8A9E}', '\u{6C49}', '\u{8BED}',
+        '\u{D55C}',
+    ] {
+        assert!(glyph16_supported(ch), "thiếu glyph CJK U+{:04X}", ch as u32);
+        assert!(
+            ink16(&glyph16(ch).expect("supported")) > 0,
+            "CJK U+{:04X} rỗng",
+            ch as u32
+        );
+    }
+    // Hai chữ Hán khác nhau ⇒ hai glyph khác nhau (không phải ô vuông chung chung).
+    assert_ne!(glyph16('\u{4E2D}'), glyph16('\u{6587}')); // 中 ≠ 文
+    assert_ne!(glyph16('\u{65E5}'), glyph16('\u{672C}')); // 日 ≠ 本
+}
+
+#[test]
+fn font16_ky_tu_la_hien_dau_hoi_khong_to_dac() {
+    // Ký tự ngoài bảng (ví dụ CJK hiếm ngoài tập đã chọn): không có glyph thật…
+    let unknown = '\u{9FFD}';
+    assert!(!glyph16_supported(unknown));
+    assert_eq!(glyph16(unknown), None);
+    // …nhưng đường fallback cho dấu `?`: có mực, và **không** tô đặc cả ô
+    // (đúng lỗi ảnh mẫu cũ: ô CJK chưa có glyph bị tô kín 16×16).
+    let fb = glyph16_or_fallback(unknown);
+    let ink = ink16(&fb);
+    assert!(ink > 0, "glyph thay thế rỗng");
+    assert!(ink < 256, "glyph thay thế tô đặc cả ô: ink={ink}");
+    // Ký tự đã có thì fallback = glyph thật (không bị thay thế oan).
+    assert_eq!(
+        glyph16_or_fallback('\u{1EA1}'),
+        glyph16('\u{1EA1}').expect("có glyph")
+    );
+}
+
+#[test]
+fn font16_ascii_la_phong_2x_cua_8x8_cu() {
+    // Mọi ASCII in được: glyph16 = phóng 2× nearest-neighbour của glyph 8×8 cũ,
+    // từng pixel — không phá mốc PPM/terminal đã ghim (KT-754/KT-263).
+    for cp in FONT_FIRST..=FONT_LAST {
+        let ch = char::from(cp);
+        let g16 = glyph16(ch).expect("ASCII phải có glyph16");
+        let g8 = glyph(cp);
+        for row in 0..GLYPH_H {
+            for col in 0..GLYPH_W {
+                let want = glyph_pixel(&g8, col, row);
+                assert_eq!(
+                    glyph16_pixel(&g16, col * 2, row * 2),
+                    want,
+                    "U+{cp:04X} ({col},{row})"
+                );
+                assert_eq!(glyph16_pixel(&g16, col * 2 + 1, row * 2), want);
+                assert_eq!(glyph16_pixel(&g16, col * 2, row * 2 + 1), want);
+                assert_eq!(glyph16_pixel(&g16, col * 2 + 1, row * 2 + 1), want);
+            }
+        }
+    }
+}
+
+#[test]
+fn font16_bang_sap_xep_va_khong_trung() {
+    let table = vifast_virtio::glyph16_table::FONT16;
+    assert!(!table.is_empty());
+    for pair in table.windows(2) {
+        assert!(
+            pair[0].0 < pair[1].0,
+            "bảng phải tăng nghiêm ngặt (binary_search)"
+        );
+    }
+    // Phủ tối thiểu: tiếng Việt đủ dấu + CJK mẫu (cận dưới đo được, không phải số bịa).
+    let viet = table
+        .iter()
+        .filter(|(cp, _)| (0x1EA0..0x1F00).contains(cp))
+        .count();
+    assert!(viet >= 90, "khối Vietnamese phải gần đủ, được {viet}");
+    let han = table
+        .iter()
+        .filter(|(cp, _)| (0x4E00..=0x9FFF).contains(cp))
+        .count();
+    assert!(
+        han >= 150,
+        "CJK Hán phổ thông phải có tập đáng kể, được {han}"
+    );
+}
+
+#[test]
+fn draw_text16_ve_tieng_viet_va_tu_choi_vuot_bien() {
+    // "Tiến" = 4 ký tự hiển thị dù UTF-8 dài hơn ⇒ bề ngang 64, đủ khung 64×16.
+    assert_eq!(text16_width("Tiến"), 64);
+    assert_eq!(text16_height(), 16);
+    let (w, h) = (64usize, 16usize);
+    let stride = w * BYTES_PER_PIXEL;
+    let mut fb = vec![0u8; stride * h];
+    draw_text16(
+        &mut fb,
+        w,
+        h,
+        stride,
+        0,
+        0,
+        "Tiến",
+        COLOR_WHITE,
+        COLOR_BLACK,
+    )
+    .expect("vừa khung");
+    // Ô thứ ba (ế) phải có pixel mực đúng glyph16 của ế; ô đầu (T) đúng glyph16 của T.
+    let e_acute = glyph16('\u{1EBF}').expect("ế");
+    let tee = glyph16('T').expect("T");
+    for row in 0..GLYPH16_H {
+        for col in 0..GLYPH16_W {
+            let want_e = if glyph16_pixel(&e_acute, col, row) {
+                COLOR_WHITE
+            } else {
+                COLOR_BLACK
+            };
+            assert_eq!(
+                get_pixel(&fb, w, h, stride, 32 + col, row),
+                Some(want_e),
+                "ế ({col},{row})"
+            );
+            let want_t = if glyph16_pixel(&tee, col, row) {
+                COLOR_WHITE
+            } else {
+                COLOR_BLACK
+            };
+            assert_eq!(
+                get_pixel(&fb, w, h, stride, col, row),
+                Some(want_t),
+                "T ({col},{row})"
+            );
+        }
+    }
+    // Vượt biên phải / dưới / stride sai ⇒ từ chối, không ghi.
+    let mut fb2 = vec![0u8; stride * h];
+    assert_eq!(
+        draw_text16(
+            &mut fb2,
+            w,
+            h,
+            stride,
+            1,
+            0,
+            "Tiến",
+            COLOR_WHITE,
+            COLOR_BLACK
+        ),
+        Err(DrawError::OutOfBounds)
+    );
+    assert_eq!(
+        draw_text16(
+            &mut fb2,
+            w,
+            h,
+            stride,
+            0,
+            1,
+            "Tiến",
+            COLOR_WHITE,
+            COLOR_BLACK
+        ),
+        Err(DrawError::OutOfBounds)
+    );
+    assert_eq!(
+        draw_text16(
+            &mut fb2,
+            w,
+            h,
+            stride - 4,
+            0,
+            0,
+            "Tiến",
+            COLOR_WHITE,
+            COLOR_BLACK
+        ),
+        Err(DrawError::BadStride)
+    );
+    assert!(fb2.iter().all(|byte| *byte == 0));
+    // Chuỗi rỗng: Ok, không ghi.
+    assert_eq!(
+        draw_text16(&mut fb2, w, h, stride, 0, 0, "", COLOR_WHITE, COLOR_BLACK),
+        Ok(())
+    );
 }
