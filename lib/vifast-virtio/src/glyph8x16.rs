@@ -16,8 +16,8 @@
 //! `0x80 + vị trí` trong [`crate::glyph8x16_table::FONT8X16_VI`].
 
 pub use crate::glyph8x16_table::{
-    FONT8X16, FONT8X16_FIRST, FONT8X16_LAST, FONT8X16_VI, FONT8X16_VI_BASE, FONT8X16_VI_LEN,
-    GLYPH8X16_H, GLYPH8X16_W,
+    FONT8X16, FONT8X16_EXTRA, FONT8X16_EXTRA_BASE, FONT8X16_EXTRA_LEN, FONT8X16_FIRST,
+    FONT8X16_LAST, FONT8X16_VI, FONT8X16_VI_BASE, FONT8X16_VI_LEN, GLYPH8X16_H, GLYPH8X16_W,
 };
 
 /// Glyph 8×16 của **mã ô** `code`. Mã ngoài bảng trả glyph rỗng (không panic, không đọc ngoài bảng —
@@ -29,6 +29,13 @@ pub const fn glyph8x16(code: u8) -> [u8; GLYPH8X16_H] {
         let vi = (code - FONT8X16_VI_BASE) as usize;
         if vi < FONT8X16_VI_LEN {
             (FONT8X16_LAST - FONT8X16_FIRST + 1) as usize + vi
+        } else if code >= FONT8X16_EXTRA_BASE {
+            let extra = (code - FONT8X16_EXTRA_BASE) as usize;
+            if extra < FONT8X16_EXTRA_LEN {
+                (FONT8X16_LAST - FONT8X16_FIRST + 1) as usize + FONT8X16_VI_LEN + extra
+            } else {
+                return [0u8; GLYPH8X16_H];
+            }
         } else {
             return [0u8; GLYPH8X16_H];
         }
@@ -40,10 +47,20 @@ pub const fn glyph8x16(code: u8) -> [u8; GLYPH8X16_H] {
 
 /// `true` ⇔ `code` có glyph **thật** (ASCII in được hoặc một trong 62 ký tự Việt).
 pub const fn glyph8x16_supported(code: u8) -> bool {
-    (code >= FONT8X16_FIRST && code <= FONT8X16_LAST) || {
-        let vi = code.wrapping_sub(FONT8X16_VI_BASE) as usize;
-        code >= FONT8X16_VI_BASE && vi < FONT8X16_VI_LEN
+    if code >= FONT8X16_FIRST && code <= FONT8X16_LAST {
+        return true;
     }
+    if code < FONT8X16_VI_BASE {
+        return false;
+    }
+    let vi = (code - FONT8X16_VI_BASE) as usize;
+    if vi < FONT8X16_VI_LEN {
+        return true;
+    }
+    if code < FONT8X16_EXTRA_BASE {
+        return false;
+    }
+    ((code - FONT8X16_EXTRA_BASE) as usize) < FONT8X16_EXTRA_LEN
 }
 
 /// `true` ⇔ pixel `(col, row)` của glyph `bits` được bật (bit 0 = trái nhất).
@@ -78,6 +95,13 @@ pub fn cell_of_char(ch: char) -> Option<u8> {
             return Some(FONT8X16_VI_BASE + i as u8);
         }
         i += 1;
+    }
+    let mut j = 0;
+    while j < FONT8X16_EXTRA.len() {
+        if FONT8X16_EXTRA[j] == ch {
+            return Some(FONT8X16_EXTRA_BASE + j as u8);
+        }
+        j += 1;
     }
     None
 }
@@ -189,11 +213,12 @@ mod tests {
     /// Ký tự ngoài bảng phải trả `None` **và** glyph rỗng — không panic, không đọc ngoài mảng.
     #[test]
     fn ky_tu_ngoai_bang_tra_none_va_glyph_rong() {
-        for ch in ['漢', 'あ', '한', '\u{FFFD}', '€'] {
+        for ch in ['漢', 'あ', '한', '\u{FFFD}', '☃'] {
             assert_eq!(cell_of_char(ch), None, "{ch} không được có mã ô");
         }
-        // Dải Việt là `0x80..0x80+68 = 0xC4`, nên mã ngoài bảng bắt đầu từ `0xC4`.
-        for code in [0x00u8, 0x1F, 0x7F, 0xC4, 0xD0, 0xFF] {
+        // Dải hợp lệ: ASCII `0x20..0x7E`, Việt `0x80..=0xC3`, dấu câu `0xC4..=0xD2`;
+        // nên mã ngoài bảng bắt đầu từ `0xD3`.
+        for code in [0x00u8, 0x1F, 0x7F, 0xD3, 0xE0, 0xFF] {
             assert!(!glyph8x16_supported(code), "0x{code:02X} không được hỗ trợ");
             assert_eq!(
                 glyph8x16(code),
@@ -227,5 +252,29 @@ mod tests {
             lower > 0,
             "dấu nặng của 'ộ' phải có pixel ở nửa dưới ô (hàng ≥ 12) — nếu không, ô 8×16 vô nghĩa"
         );
+    }
+
+    /// **`KT-784`** — 15 dấu câu/tiền tệ hay gặp trong văn bản tiếng Việt phải có ô thật (trước đây
+    /// hiện `?`): gạch ngang dài, ngoặc kép/đơn cong, ellipsis, bullet, `₫` và vài ký hiệu tiền tệ/độ.
+    #[test]
+    fn dau_cau_tieng_viet_co_o_that() {
+        let ds = "—–“”‘’…•₫€£¥°×÷";
+        assert_eq!(ds.chars().count(), 15, "danh sách phải đủ 15");
+        for ch in ds.chars() {
+            let cell = cell_of_char(ch)
+                .unwrap_or_else(|| panic!("thiếu mã ô cho {ch:?} (U+{:04X})", ch as u32));
+            assert!(
+                cell >= FONT8X16_EXTRA_BASE,
+                "{ch:?} phải nằm trong dải mở rộng (>= 0x{base:02X}), được 0x{cell:02X}",
+                base = FONT8X16_EXTRA_BASE
+            );
+            assert!(
+                glyph8x16_supported(cell),
+                "{ch:?} có mã nhưng không trong bảng"
+            );
+            assert!(glyph8x16_ink(&glyph8x16(cell)) > 0, "glyph của {ch:?} rỗng");
+        }
+        // Đồng tiền Việt phải hiện được — OS tiếng Việt không được hiện `?` cho `₫`.
+        assert!(cell_supported('₫'), "thiếu ô cho ký hiệu đồng");
     }
 }
