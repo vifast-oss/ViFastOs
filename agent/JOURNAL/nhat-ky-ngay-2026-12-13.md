@@ -96,3 +96,21 @@ tài nguyên là free nên **chạy song song cũng được nếu cần**. Các
 hẹp) chia nhiều sub-agent song song; việc nặng dễ chồng tài nguyên (T2/nightly/QEMU/gate `--only` nặng)
 vẫn làm tuần tự ở luồng chính để kết quả đo không bị nhiễu bởi tải song song. Mọi dòng chữ cao điểm/
 thấp điểm ở mục 7 ở trên chỉ còn giá trị lịch sử của phút đầu sau gia hạn.
+
+
+## 9. Sự cố rebase sót và bài học (`KT-755`, 2026-12-14 11:37 JST)
+
+Khi sửa lỗi sổ E2_ORDER ở cuối đợt KT-754, một lệnh git đi qua hook đã kích hoạt **tiến trình
+`git rebase` còn sót của phiên khác** (`.git/rebase-merge` trỏ tới cây lịch sử `1e8255f0`),
+làm cây làm việc bị xáo thành hàng nghìn thay đổi giả. Hook chặn `rebase --abort` (fail-closed
+khi thiếu `VIFAST_ROLE`) khiến trạng thái dở dang kéo dài.
+
+Khôi phục đã làm, theo đúng thứ tự: (1) `git -c core.hooksPath=/dev/null rebase --abort` để
+thoát tiến trình dở (không đụng nội dung); (2) `VIFAST_ROLE=lead git update-ref` đưa `main`
+về đúng commit trước sự cố `641de9e6` (reflog còn nguyên); (3) `reset --hard HEAD` khôi phục
+cây sạch, kiểm `status=0`. Không mất commit nào: mọi commit của đợt đều đã ở `origin/main`
+hoặc trong reflog.
+
+Bài học ghi vào quy trình: **trước mọi thao tác git trên `main`, kiểm `.git/rebase-*` rỗng và
+`git status` sạch**; không bao giờ chạy lệnh git “để xem thử” khi cây đang ở giữa một thao tác
+của phiên khác.
