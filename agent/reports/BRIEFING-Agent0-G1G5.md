@@ -32,6 +32,13 @@ web UI DOM thuần). Shell U-mode phát `Event::Snapshot` dạng **hex text** tr
 ```
 
 ```text scope=agent/JOURNAL/g1-cong.log
+# step=l1 rc=0 wall_ms=560000 label=L1-full (hợp đồng K6: 100.000 seed × smp 1,2,4,8 = 400.000) log=step-1-l1.log
+# step=miri rc=0 wall_ms=1571000 label=Miri (tập chọn KT-17/KT-23..KT-43, D2-47(a)) log=step-2-miri.log
+# step=mutation rc=0 wall_ms=3093000 label=Đột biến (`v2 mutants --all --jobs 1`: 41 mục = selfbreak + 40 đột biến / 60 khai báo đã thay thế, §9.9) log=step-3-mutation.log
+# result=PASS
+```
+
+```text scope=agent/JOURNAL/g1-cong.log
 # resume: last_seq=2 delta_after_ack=0 nodes=13 snapshot=0 snapshot_seen=1 overflow=300 text_ok=1
 # write: role=remote&id=9 lease=rejected:Forbidden outcome=no-lease
 # write: role=local lease=ok outcome=ok

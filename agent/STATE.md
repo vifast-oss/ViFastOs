@@ -5,7 +5,7 @@ Lịch sử trước đợt dọn lưu tại tag **`docs-archive-2026-12`**.
 
 ```
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-13 (G1 ĐẠT + G2/G3/G4 một phần, 0 dòng kernel) ===
-HEAD          : `3b62de19` + sổ `KT-759` — **T2 #73 PASS 103/103 `@3b62de19`**; `check` PASS (KT-758).
+HEAD          : `3af89688` (sổ nightly `KT-761`) — **T2 #73 PASS 103/103 `@3b62de19`** + **nightly #11 PASS 3/3 `@c20ddfd9`**; `check` PASS (KT-758).
 KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai chiều + `Files (guest)` từ `ls` thật);
                 **G3 một phần** (2 tab đồng bộ + nối lại `last_seq` ⇒ **delta** nếu còn cửa sổ, **Snapshot** nếu đã trượt
                 256 sự kiện — live `--g3`, `--g3b`);
@@ -16,9 +16,10 @@ KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai ch
                 `agent/reports/BRIEFING-Agent0-G1G5.md` (một trang bàn giao) · `agent/NOW.md` ·
                 `agent/JOURNAL/g1a-bridge.md` (§3a–§3r) · `agent/JOURNAL/t2-50-binary-console-bai-hoc.md` (bài học `0x00` làm `grep` coi log là binary)
 CỔNG GẦN NHẤT : **T2 #71 FAIL 101/103 `@7fe725b8`** — `# step-time-total 1075269 ms`, `kernel-inputs=fd53705354ba82cd`; đỏ 2 bước: `virtio-gpu` (KT-754 ghi đè PPM terminal — lỗi thật, đã rút đầu nối trong đợt này) + `product-smp` (# tlb timeouts=1, `T-INFRA`/`DM-09`, phân loại 1 lần `checks=56 fails=0`); lượt xanh đầy đủ gần nhất vẫn là **T2 #70 PASS 103/103 `@24a0a908`**.
-                **nightly cần chạy lại trên HEAD chốt**: `scope --since 5bfcf928` báo bao đóng kernel đổi
-                (5 tệp: `build.rs` bảng extern + `glyph16_table.rs`/`gpu.rs`/`lib.rs`/test của `vifast-virtio`)
-                ⇒ `NIGHTLY=required` (AGENTS §6.3); nightly #10 `@5bfcf928` không tái dùng cho HEAD này nữa.
+                **nightly #11 PASS 3/3 `@c20ddfd9`** (`--core`: L1-full 560 s, Miri 1571 s, đột biến 3093 s;
+                `inputs=6aa052942e22ca94` khớp T2 #73). Dòng `dirty=1` của khối `# build:` là do thay đổi
+                `KT-760` (user/gpusrv, test/boot) **nằm ngoài** bao đóng tính `inputs=`; `scope --since 5bfcf928`
+                trước đó báo `NIGHTLY=required` nên lượt này là bắt buộc, không phải chạy lặp.
                 T2 #53 đỏ 1/103 vì 87/88 cùng bind cổng `45678` (sửa bằng luật làn theo tài nguyên, `KT-743`).
 G5            : ĐẠT mức host (2 encoder) — `render --out ui.svg|ui.png`: SVG (3 cột, clipPath) + **PNG 960×640** bằng đúng font
                 `vifast-virtio::gpu::FONT_8X8`; `--from-log` phát lại log không cần QEMU, `--scale 2` ⇒ 1920×1280.
