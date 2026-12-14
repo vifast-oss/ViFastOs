@@ -76,3 +76,14 @@ Tổng test ba crate UI: **62 PASS, 0 FAIL**; `clippy -D warnings` sạch; `chec
   smp8 sạch). Phân loại bằng **một** lần chạy lại duy nhất theo `D2-07`: `checks=56 fails=0` — ghi `T-INFRA`,
   không nới ngưỡng, không retry-tới-xanh. Cây UI không đổi closure kernel (`scope`: `closure-diff files=0`),
   nightly #10 vẫn tái dùng hợp lệ; cần một T2 #65 xanh sau giai đoạn tải thấp để đóng sổ.
+
+
+## 7. Gia hạn tới 10:00 hôm sau (2026-12-14, `KT-749`)
+
+Người điều phối gia hạn: làm tiếp tới **10:00 sáng hôm sau**; **giờ cao điểm chạy 1 luồng đơn** (việc nặng:
+cổng đầy đủ/nightly/QEMU — không chồng tải), **giờ thấp điểm nhiều sub-agent** xử lý việc nhẹ song song
+(đọc/khảo sát/test hẹp trong worktree riêng).
+
+Lịch chốt đã có tại thời điểm gia hạn (10:03 JST): HEAD `afe1eb48`, cây sạch; T2 #70 PASS 103/103
+(`1050667 ms`); nightly #10 tái dùng hợp lệ. Việc tiếp theo đúng thứ tự giá trị đã ghi ở `BRIEFING` §5:
+renderer trong guest, `DM-11` (audit bền), `DM-04`/`DM-05` khi có nhu cầu thật, kiểm thị giác web UI.

@@ -26,6 +26,8 @@ KIẾN TRÚC     : 5 tầng + Lõi Kép (`StaticStore` + `UntypedStore`), 0 driv
 K6            : 18 ĐẠT / 3 MỘT PHẦN (`G4`, `N1`, `N3`) / 0 KHÔNG / 1 N/A — bảng `agent/JOURNAL/K6-EVIDENCE-CURRENT.md`.
 TASK          : `KT-739…KT-739x` DONE (G1→G5 mức host); `KT-740..744` quy trình (`KT-744`: `gate --only`); `KT-745..748` sổ/bàn giao (`KT-747`: `GET /health`); `KT-732` BLOCKED; `DM-08/09/11` mở.
 ĐANG CHẠY    : 83 test UI PASS; sống trên QEMU thật: ps hex, `Files (guest)` open/rm, 2 tab, delta + Snapshot, rate limit,
-                phá huỷ hai pha, scope remote/local. Kế tiếp sau 10:00: mở `DM-08`/`DM-11` hoặc renderer trong guest (`gpusrv`) khi Agent 0 duyệt.
+                phá huỷ hai pha, scope remote/local. Tiếp tục tới 10:00 hôm sau (2026-12-15): giờ cao điểm một luồng duy nhất cho việc nặng
+                (cổng/nightly), giờ thấp điểm nhiều sub-agent cho việc nhẹ song song; `DM-08`/`DM-11`,
+                renderer trong guest (`gpusrv`) là các lát kế tiếp theo thứ tự giá trị.
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===
 ```
