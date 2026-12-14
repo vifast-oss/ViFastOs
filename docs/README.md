@@ -45,7 +45,7 @@ Bản gốc đầy đủ trước đợt dọn lưu bất biến ở tag Git **`
   - [`../agent/JOURNAL/K6-EVIDENCE-CURRENT.md`](../agent/JOURNAL/K6-EVIDENCE-CURRENT.md) — bảng 22 mã K6 (`check-k6-evidence.py`)
   - [`../agent/JOURNAL/k6r02/baseline.toml`](../agent/JOURNAL/k6r02/baseline.toml) — baseline parity (`check-parity-baseline.py`)
   - `agent/JOURNAL/nightly/` — lượt nightly gần nhất & lượt K6 trích dẫn (`check-nightly-evidence.py`)
-  - `docs/guides/k6-*.md` & `agent/reports/` — các báo cáo được `test/rules/numbers-policy.toml` ghim SHA256
+  - `agent/reports/` (các báo cáo lịch sử) — ghim SHA256 trong `test/rules/numbers-policy.toml`; sau `D2-372` **không còn** tệp `docs/guides/k6-*.md` nào bị ghim (các báo cáo KT cũ đã bỏ khỏi cây)
 
 ## Tầng 4 — Lưu trữ Git (ngoài cây làm việc)
 
