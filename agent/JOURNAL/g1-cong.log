@@ -237,3 +237,8 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 #   ảnh chụp: `/tmp/term-8x16.png` — đọc được "Tiếng Việt đủ dấu", "Đắk Lắk, Đà Nẵng, hồ sơ",
 #     "hệ điều hành học thuật", "Mọi kết luận phải có số đo đi kèm."
 #   elf: `gpu_qemu.elf 82272 B` = 21 trang (ngân sách 23; không nới trần nào)
+# T2 #81 @c838e062 PASS 103/103 — terminal 8×16 tiếng Việt (KT-780) đi qua cổng đầy đủ
+# measure-key: commit=c838e062511a0716b7fe6181cc10a8f56786ae7a build-inputs=0a39513a633b14d9 kernel-inputs=2d7fc363f4399119 dirty=0 untracked=0 toolchain=1.100.0 seeds=1000
+# gate-steps registered=103 ran=103 skipped=0 failed=0
+# step-time-total  1076779 ms  TỔNG gate --fast (T2)
+v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
