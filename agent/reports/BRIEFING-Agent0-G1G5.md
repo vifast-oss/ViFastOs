@@ -83,6 +83,23 @@ web UI DOM thuần). Shell U-mode phát `Event::Snapshot` dạng **hex text** tr
 | G4 | một phần | rate limit, phá huỷ hai pha, scope, audit JSONL đã có; audit **bền trên `fssrv`** = `DM-11` |
 | G5 | **ĐẠT mức QEMU** | SVG + PNG host bằng font 16×16 (Việt đủ dấu + CJK); renderer **trong guest** (`gpusrv::render`) xanh trong cổng — `gpu.sh` ca UI, PPM riêng `ui.ppm`, `ui_ppm.py` (`KT-760`) |
 
+## 3b. Gốc thứ hai của `DM-09` đã vá (`KT-769`)
+
+`# tlb timeouts=1` / `acks = targets − 1` của `product-smp` có **hai** gốc đã tìm ra; gốc thứ hai
+là bất biến **đơn điệu của ack**: hai đường tự-ack của hart gọi dùng `ACKED[me].store(seq)`, nên
+khi hart đó đã ack một `seq` **cao hơn** (yêu cầu nhận từ hart khác) rồi mới tự flush với `seq`
+thấp hơn (lấy trước khi bị ngắt), ack bị **hạ** và người chờ `seq` cao hơn `TimedOut` oan — dù
+hart đã flush thật. Nay mọi đường ghi đi qua `vifast_sync::ack_publish` (`fetch_max`), có **ba ca
+đỏ-trước** khẳng định cả *không hạ* lẫn *vẫn tiến*.
+
+```text scope=agent/JOURNAL/g1-cong.log
+# KT-769 (DM-09) — đỏ-trước: `vifast-sync` với bản `store` cũ: `test result: FAILED. 4 passed; 3 failed` (3 ca ack đơn điệu)
+# KT-769 (DM-09) — xanh sau `fetch_max`: `test result: ok. 7 passed; 0 failed`
+# KT-769 — `product-smp` trên ảnh build tường minh với bản sửa (mtime 17:32:11, elf=1082024 B): 4/4 lượt
+#          `ok 33 - smp4: # tlb timeouts=0` + `ok 51 - smp8: # tlb timeouts=0` (run7..run10)
+# KT-769 — đầy đủ ack: `# product-smp: tlb remote=1 shootdowns=45 acks=315 timeouts=0` + `ok 53 - targets=315 = acks (không mất ack TLB)`
+```
+
 ## 4. Quyết định còn hiệu lực cho đợt này
 
 * **Không sửa `kernel/`, không sửa `spec/`**: mọi thứ chạy qua console + tầng 4–5.
