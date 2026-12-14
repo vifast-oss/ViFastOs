@@ -1,33 +1,33 @@
 # live: đĩa có /hello.elf (để `ls` trả về tệp thật)
 # live: đĩa đã format bằng vifast-fsutil
-# live: qemu pid=52182 ảnh=vifast-kbin-riscv64 port=47811
-# live: hub=127.0.0.1:61641 console=tcp:127.0.0.1:47811
+# live: qemu pid=66692 ảnh=vifast-kbin-riscv64 port=47811
+# live: hub=127.0.0.1:62864 console=tcp:127.0.0.1:47811
 --- cây ngữ nghĩa (đúng dữ liệu browser thấy) ---
 #1   Root label=Some("ViFastOs Workspace") ver=5 actions=[] val=None
 #2   Window label=Some("Terminal") ver=2 actions=[] val=None
-#3   Terminal label=Some("ViFastOs Shell (Hosted Demo)") ver=231 actions=["run"] val=Text("ViFastOs Headless UI Gateway (G0) — gõ `help`# shell: ps n=3\n  pid=45 state=Ready\n  pid=47 state=Ready\n  pid=49 state=Ready\n# shell: ps-frame n=3 bytes=125 hex=00030101040104010111010e5669466173744f7320477565737401210103020304010201010401127069643d34352073746174653d5265616479025a02011c010301010401127069643d34372073746174653d5265616479025e02011c010401010401127069643d34392073746174653d526561647902620201020100\nshell>\n# fs: recv label=0x612 mr0=0x10 info=0x10000612\n# fs: recv ok label=0x612 len=1 (NBSend cua shell da vao hang)\n# fs: reply ok label=0x613 len=0\n# fs: serve turns=1 served=1 errors=0 fds=0 chan=recv\n  f hello.elf\n# shell: ls n=1 path=/\nshell>\n# shell: ps n=3\n  pid=45 state=Ready\n  pid=47 state=Ready\n  pid=49 state=Ready\n# shell: ps-frame n=3 bytes=125 hex=00030101040104010111010e5669466173744f7320477565737401210103020304010201010401127069643d34352073746174653d5265616479025a02011c010301010401127069643d34372073746174653d5265616479025e02011c010401010401127069643d34392073746174653d526561647902620201020100\nshell>\n# shell: ps n=3\n  pid=45 state=Ready\n  pid=47 state=Ready\n  pid=49 state=Ready\n# shell: ps-frame n=3 bytes=125 hex=00030101040104010111010e5669466173744f7320477565737401210103020304010201010401127069643d34352073746174653d5265616479025a02011c010301010401127069643d34372073746174653d5265616479025e02011c010401010401127069643d34392073746174653d526561647902620201020100\nshell>\n# shell: ps n=3\n  pid=45 state=Ready\n  pid=47 state=Ready\n  pid=49 state=Ready\n# shell: ps-frame n=3 bytes=125 hex=00030101040104010111010e5669466173744f7320477565737401210103020304010201010401127069643d34352073746174653d5265616479025a02011c010301010401127069643d34372073746174653d5265616479025e02011c010401010401127069643d34392073746174653d526561647902620201020100\nshell>\n  f hello.elf\n# shell: ls n=1 path=/\nshell>\n# shell: ps n=3\n  pid=45 state=Ready\n  pid=47 state=Ready\n  pid=49 state=Ready\n# shell: ps-frame n=3 bytes=125 hex=00030101040104010111010e5669466173744f7320477565737401210103020304010201010401127069643d34352073746174653d5265616479025a02011c010301010401127069643d34372073746174653d5265616479025e02011c010401010401127069643d34392073746174653d526561647902620201020100\nshell>\n# shell: ps n=3\n  pid=45 state=Ready\n  pid=47 state=Ready\n  pid=49 state=Ready\n# shell: ps-frame n=3 bytes=125 hex=00030101040104010111010e5669466173744f7320477565737401210103020304010201010401127069643d34352073746174653d5265616479025a02011c010301010401127069643d34372073746174653d5265616479025e02011c010401010401127069643d34392073746174653d526561647902620201020100\nshell>\n  f hello.elf\n# shell: ls n=1 path=/\nshell>\n# shell: ps n=3\n  pid=45 state=Ready\n  pid=47 state=Ready\n  pid=49 state=Ready\n# shell: ps-frame n=3 bytes=125 hex=00030101040104010111010e5669466173744f7320477565737401210103020304010201010401127069643d34352073746174653d5265616479025a02011c010301010401127069643d34372073746174653d5265616479025e02011c010401010401127069643d34392073746174653d526561647902620201020100\nshell>\n# shell: ps n=3\n  pid=45 state=Ready\n  pid=47 state=Ready\n  pid=49 state=Ready\n# shell: ps-frame n=3 bytes=125 hex=00030101040104010111010e5669466173744f7320477565737401210103020304010201010401127069643d34352073746174653d5265616479025a02011c010301010401127069643d34372073746174653d5265616479025e02011c010401010401127069643d34392073746174653d526561647902620201020100\nshell>\n  f hello.elf\n# shell: ls n=1 path=/\nshell>\n")
+#3   Terminal label=Some("ViFastOs Shell (Hosted Demo)") ver=342 actions=["run"] val=Text("ViFastOs Headless UI Gateway (G0) — gõ `help`# product shell: harts=1 procsrv=0x2d shell=0x2f victim=0x31 kern=0x33 const:ep_proc=2 const:ep_ps=5 const:ep_events=8 const:slot_cspace=20 const:input_mode=serial const:inject=0\n# product rx: const:window_ticks=20000 const:watchdog_s=600 const:rx_path=uart-rx-irq->plic->ring->u-mode\n# pci: mmio64=0x400000000 source=dtb size=0x400000000 bar=0x400000000 kind=mem64 status=assigned\n# product net: shell ep=45 reply=48 buf=51 buf_pa=0x82011000 req=0 rep=0\n# product pci: ecam=0x30000000 mmio=0x400000000 ram_untyped=1 pci_mmio=1 irq_ctrl=1 self_vspace=1 shell_slots_empty=4 shell_fail_closed=1\n# trap: hart=0 class=0 scause=0x8 frame=0x80414ee0 src=u-mode\n# u1a: heap src=frame frames=2\n# sys: nr=12 err=0 value=31 tcb=83 state=Running src=core\n# sys: nr=0 err=0 value=805306368 tcb=83 state=Running src=core\n# sys: nr=0 err=0 value=0 tcb=83 state=Running src=core\n# pci: found=0 ecam=0x30000000 map=ok\n# sys: nr=12 err=0 value=38 tcb=83 state=Running src=core\n# sys: nr=14 err=0 value=0 tcb=83 state=Inactive src=core\n# u-mode exit: code=0 faultkind=Exit{0} tcb=83 state=Inactive\n# product pci: probe_turns=2 probe_stop=blocked exit_code=0\n# product fs: arena shared=probe untypeds=6 max=6\n# product fs: u-mode rig ram_untyped=8MiB dev_pa=0x400000000 ecam=0x30000000 tcb=121 mappings=47\n# proc: up proto=wait/kill\n# shell: up cmds=help/echo/ps/wait/kill/ls/cd/pwd/cat/write/time/uptime/date/sync/stat/truncate/jobs/mkdir/rm/mv/ln/fsck/uname/free/df/loop/shutdown/reboot/run/runfs/exec/spawn/nc/exit\n# shell: input=ring va=0x43000000\nshell>\n# u1a: heap src=frame frames=2\n# fs: nvme_present=0 (1 = con poll ns.vidl truoc khi mount, 0 = Recv chan)\n# trap: hart=0 class=1 scause=0x8000000000000005 frame=0x80414ee0 src=u-mode\n# blk: ecam_unmap=1 (tra lai o MAX_MAPPINGS cho anh exec)\n# blk: bdf=0:1.0 vendor=0x1af4 device=0x1001 class=0x010000\n# blk: bar=4 base=0x400000000 size=16384 va=0x60000000 iova=pa\n# iommu: unavailable (IOVA = PA, khong co virtio-iommu)\n# blk: cap=4 q=8 ver1=1 flush=1 dma_pa=0x400000000\n# fs: probe block1_magic=56463034 formatted=1\n# fs: mount begin\n# fs: medium=virtio-blk sectors=8192 formatted=1 used=19 total=8162\n# fs: mount ok replay=0 migrated=0 flush=1\n# shell: ps n=3\n  pid=45 state=Ready\n  pid=47 state=Ready\n  pid=49 state=Ready\n# shell: ps-frame n=3 bytes=125 hex=00030101040104010111010e5669466173744f7320477565737401210103020304010201010401127069643d34352073746174653d5265616479025a02011c010301010401127069643d34372073746174653d5265616479025e02011c010401010401127069643d34392073746174653d526561647902620201020100\nshell>\n# shell: ps n=3\n  pid=45 state=Ready\n  pid=47 state=Ready\n  pid=49 state=Ready\n# shell: ps-frame n=3 bytes=125 hex=00030101040104010111010e5669466173744f7320477565737401210103020304010201010401127069643d34352073746174653d5265616479025a02011c010301010401127069643d34372073746174653d5265616479025e02011c010401010401127069643d34392073746174653d526561647902620201020100\nshell>\n# shell: ps n=3\n  pid=45 state=Ready\n  pid=47 state=Ready\n  pid=49 state=Ready\n# shell: ps-frame n=3 bytes=125 hex=00030101040104010111010e5669466173744f7320477565737401210103020304010201010401127069643d34352073746174653d5265616479025a02011c010301010401127069643d34372073746174653d5265616479025e02011c010401010401127069643d34392073746174653d526561647902620201020100\nshell>\n# fs: recv label=0x612 mr0=0x10 info=0x10000612\n# fs: recv ok label=0x612 len=1 (NBSend cua shell da vao hang)\n# fs: reply ok label=0x613 len=0\n# fs: serve turns=1 served=1 errors=0 fds=0 chan=recv\n  f hello.elf\n# shell: ls n=1 path=/\nshell>\n# shell: ps n=3\n  pid=45 state=Ready\n  pid=47 state=Ready\n  pid=49 state=Ready\n# shell: ps-frame n=3 bytes=125 hex=00030101040104010111010e5669466173744f7320477565737401210103020304010201010401127069643d34352073746174653d5265616479025a02011c010301010401127069643d34372073746174653d5265616479025e02011c010401010401127069643d34392073746174653d526561647902620201020100\nshell>\n# shell: ps n=3\n  pid=45 state=Ready\n  pid=47 state=Ready\n  pid=49 state=Ready\n# shell: ps-frame n=3 bytes=125 hex=00030101040104010111010e5669466173744f7320477565737401210103020304010201010401127069643d34352073746174653d5265616479025a02011c010301010401127069643d34372073746174653d5265616479025e02011c010401010401127069643d34392073746174653d526561647902620201020100\nshell>\n  f hello.elf\n# shell: ls n=1 path=/\nshell>\n# shell: ps n=3\n  pid=45 state=Ready\n  pid=47 state=Ready\n  pid=49 state=Ready\n# shell: ps-frame n=3 bytes=125 hex=00030101040104010111010e5669466173744f7320477565737401210103020304010201010401127069643d34352073746174653d5265616479025a02011c010301010401127069643d34372073746174653d5265616479025e02011c010401010401127069643d34392073746174653d526561647902620201020100\nshell>\n# shell: ps n=3\n  pid=45 state=Ready\n  pid=47 state=Ready\n  pid=49 state=Ready\n# shell: ps-frame n=3 bytes=125 hex=00030101040104010111010e5669466173744f7320477565737401210103020304010201010401127069643d34352073746174653d5265616479025a02011c010301010401127069643d34372073746174653d5265616479025e02011c010401010401127069643d34392073746174653d526561647902620201020100\nshell>\n  f hello.elf\n# shell: ls n=1 path=/\nshell>\n")
 #4   Window label=Some("Files") ver=3 actions=[] val=None
 #5   List label=Some("/") ver=3 actions=["create"] val=None
 #6   Label label=Some("Preview") ver=1 actions=[] val=Text("(chọn tệp để xem)")
 #7   ListItem label=Some("README.txt") ver=1 actions=["open", "delete"] val=Text("48 B")
 #8   ListItem label=Some("notes.txt") ver=1 actions=["open", "delete"] val=Text("47 B")
 #9   Window label=Some("Processes") ver=2 actions=[] val=None
-#10  List label=Some("Tiến trình") ver=104 actions=[] val=None
-#18  Window label=Some("Files (guest)") ver=2 actions=[] val=None
-#19  List label=Some("/") ver=2 actions=[] val=None
-#20  ListItem label=Some("f hello.elf") ver=1 actions=["open", "delete"] val=Text("/hello.elf")
-#64  ListItem label=Some("pid=45 state=Ready") ver=1 actions=[] val=Int(45)
-#65  ListItem label=Some("pid=47 state=Ready") ver=1 actions=[] val=Int(47)
-#66  ListItem label=Some("pid=49 state=Ready") ver=1 actions=[] val=Int(49)
+#10  List label=Some("Tiến trình") ver=86 actions=[] val=None
+#30  Window label=Some("Files (guest)") ver=2 actions=[] val=None
+#31  List label=Some("/") ver=2 actions=[] val=None
+#32  ListItem label=Some("f hello.elf") ver=1 actions=["open", "delete"] val=Text("/hello.elf")
+#55  ListItem label=Some("pid=45 state=Ready") ver=1 actions=[] val=Int(45)
+#56  ListItem label=Some("pid=47 state=Ready") ver=1 actions=[] val=Int(47)
+#57  ListItem label=Some("pid=49 state=Ready") ver=1 actions=[] val=Int(49)
 --- Files (guest) từ `ls` thật ---
 # shell: ls n=1 path=/
 # shell: ls n=1 path=/
 #7   ListItem label=Some("README.txt") ver=1 actions=["open", "delete"] val=Text("48 B")
 #8   ListItem label=Some("notes.txt") ver=1 actions=["open", "delete"] val=Text("47 B")
-#18  Window label=Some("Files (guest)") ver=2 actions=[] val=None
-#20  ListItem label=Some("f hello.elf") ver=1 actions=["open", "delete"] val=Text("/hello.elf")
-#64  ListItem label=Some("pid=45 state=Ready") ver=1 actions=[] val=Int(45)
-#65  ListItem label=Some("pid=47 state=Ready") ver=1 actions=[] val=Int(47)
+#30  Window label=Some("Files (guest)") ver=2 actions=[] val=None
+#32  ListItem label=Some("f hello.elf") ver=1 actions=["open", "delete"] val=Text("/hello.elf")
+#55  ListItem label=Some("pid=45 state=Ready") ver=1 actions=[] val=Int(45)
+#56  ListItem label=Some("pid=47 state=Ready") ver=1 actions=[] val=Int(47)
 --- G2: xoá tệp trên guest thật ---
 # live: rm trên guest = ok
 # live: ls sau khi xoá = n=0 ⇒ Files (guest) rỗng theo dữ liệu mới
@@ -41,15 +41,15 @@ pid=47 state=Ready
 # shell: ps-frame n=3 bytes=125
 # shell: ps-frame n=3 bytes=125
 --- G3: hai tab trên guest thật ---
-# tabA-cmd: kết quả: Ack { action_id: 3, seq: 544 }
+# tabA-cmd: kết quả: Ack { action_id: 3, seq: 595 }
 # live: tabA live-a=1 pid=4 | tabB live-a=1 pid=4
-{"seq":448,"tick":40,"client":3,"actor":"local","action":3,"node":3,"summary":"invoke(3, run, Text(\"rm /hello.elf\"))","outcome":"allowed"}
-{"seq":544,"tick":48,"client":4,"actor":"local","action":3,"node":3,"summary":"invoke(3, run, Text(\"echo live-a\"))","outcome":"allowed"}
+{"seq":523,"tick":31,"client":3,"actor":"local","action":3,"node":3,"summary":"invoke(3, run, Text(\"rm /hello.elf\"))","outcome":"allowed"}
+{"seq":595,"tick":38,"client":4,"actor":"local","action":3,"node":3,"summary":"invoke(3, run, Text(\"echo live-a\"))","outcome":"allowed"}
 # live: hai tab cùng thấy lệnh vừa gõ trên guest thật
 # live: audit allowed=1
 --- G3: mất mạng rồi nối lại bằng last_seq (chỉ delta) ---
-# resume: last_seq=553 delta_after_ack=0 nodes=7 snapshot=0 snapshot_seen=0 overflow=0 text_ok=1
-# live: nối lại nhận delta, KHÔNG nhận Snapshot (# resume: last_seq=553 delta_after_ack=0 nodes=7 snapshot=0 snapshot_seen=0 overflow=0 text_ok=1)
+# resume: last_seq=604 delta_after_ack=0 nodes=6 snapshot=0 snapshot_seen=0 overflow=0 text_ok=1
+# live: nối lại nhận delta, KHÔNG nhận Snapshot (# resume: last_seq=604 delta_after_ack=0 nodes=6 snapshot=0 snapshot_seen=0 overflow=0 text_ok=1)
 --- G4: hành động phá huỷ cần Local xác nhận ---
 # delete: ticket=1 reason=needs-confirmation
 # confirm: ticket=1 approve=1
@@ -61,7 +61,7 @@ pid=47 state=Ready
 # write: role=local lease=ok outcome=ok
 # live: local ghi được ⇒ notes.txt đã xoá
 --- G3b: tab vắng đủ lâu ⇒ last_seq rơi khỏi cửa sổ ⇒ Snapshot ---
-# resume: last_seq=756 delta_after_ack=0 nodes=13 snapshot=0 snapshot_seen=1 overflow=300 text_ok=1
+# resume: last_seq=763 delta_after_ack=0 nodes=14 snapshot=0 snapshot_seen=1 overflow=300 text_ok=1
 # live: nối lại sau khi log trượt ⇒ nhận Snapshot, cây dựng lại đúng
 --- G4: agent gửi dồn, scope hạn mức phải chặn ---
 # spam: sent=35 ok=29 rejected=6 first_reason=RateLimited

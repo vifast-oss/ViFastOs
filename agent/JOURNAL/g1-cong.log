@@ -249,3 +249,7 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 # step=mutation rc=0 wall_ms=3048000 label=Đột biến (`v2 mutants --all --jobs 1`: 41 mục = selfbreak + 40 đột biến / 60 khai báo đã thay thế, §9.9) log=step-3-mutation.log
 # build: algo=kt134-v6 inputs=0a39513a633b14d9 dirty=0
 # result=PASS
+# transcript sống `uigw-live.sh --all --seconds 10` @fa5a0e38 — chạy lại sau KT-778 (vá 2 lỗi vẽ) và KT-780 (terminal 8×16)
+# live: render ok 1844048 B ⇒ /tmp/uigw-all.png
+# live: OK — shell thật trả về danh sách tiến trình, khung Snapshot đi qua bridge
+# lines=74 rc=0 — **giống hệt** hai lượt trước ⇒ các bản vá không đổi hành vi UI
