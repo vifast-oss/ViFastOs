@@ -99,6 +99,10 @@ pub fn text8x16_width(s: &str) -> usize {
 ///
 /// Kiểm biên **fail-closed** như [`crate::gpu::draw_text16`]: cả khối phải nằm trong khung, nếu
 /// không thì trả lỗi và **không** ghi gì (không nửa vời).
+///
+/// **Chín tham số là chủ ý** — giữ đúng chữ ký [`crate::gpu::draw_text16`] để `term.rs` đổi cỡ ô
+/// mà không phải viết lại đường gọi.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_text8x16(
     fb: &mut [u8],
     width: usize,
