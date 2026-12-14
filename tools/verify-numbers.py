@@ -934,7 +934,10 @@ def law7(root, ctx):
                     fails.append((target_rel, 0, "E7_SOURCE_MISSING",
                                   f"DOD phải có đúng một khối `scope={want}` (thấy {len(hits)})"))
                     continue
-                body = [ln for _n, ln in hits[0]["lines"] if ln.startswith("|")]
+                # **`D2-372`**: bản cũ lọc `ln.startswith("|")` nên các dòng `N1 | …` (bắt đầu bằng
+                # `N`, không có `|` đầu) **không bao giờ** được kiểm — luật 7 mù với N1..N7. Lấy
+                # toàn bộ dòng khối; `ns` bên dưới vẫn lọc đúng dạng.
+                body = [ln for _n, ln in hits[0]["lines"]]
                 k6 = [ln for ln in body if ln.startswith("| K6 |")]
                 ns = [ln for ln in body if re.match(r"^N\d+[ \t]*\|", ln)]
                 if len(k6) != 1 or len(cells(k6[0])) != 3:

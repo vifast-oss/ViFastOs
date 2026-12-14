@@ -39,8 +39,7 @@ Bản gốc đầy đủ trước đợt dọn lưu bất biến ở tag Git **`
 
 - **Khoá luật (`AGENTS.md` §4 — không sửa):**
   - [`QUYET-DINH-sau-review.md`](QUYET-DINH-sau-review.md) — quyết định gốc vòng vá
-  - [`v2/ViFastOs-v2-thiet-ke.md`](v2/ViFastOs-v2-thiet-ke.md) — tài liệu thiết kế v2 gốc (tham chiếu)
-  - [`v1/KNOWN-ISSUES.md`](v1/KNOWN-ISSUES.md) & [`v1/README.md`](v1/README.md) — kho lưu trữ v1 (đọc-only, tag `v1-archive`)
+  - [`hien-trang/07-lich-su-v1-v2.md`](hien-trang/07-lich-su-v1-v2.md) — lịch sử v1 → v2 (đã bỏ khỏi cây, `D2-372`)
   - [`../spec/abi.toml`](../spec/abi.toml), [`../spec/kernel.toml`](../spec/kernel.toml), [`../spec/protocols/`](../spec/protocols/)
 - **Bằng chứng máy ghim bởi cổng:**
   - [`../agent/JOURNAL/K6-EVIDENCE-CURRENT.md`](../agent/JOURNAL/K6-EVIDENCE-CURRENT.md) — bảng 22 mã K6 (`check-k6-evidence.py`)

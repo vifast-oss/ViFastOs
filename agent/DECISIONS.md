@@ -41,3 +41,19 @@
   1. **Dọn tài liệu 4 tầng ngữ cảnh**: lưu trữ nguyên trạng trước dọn tại tag **`docs-archive-2026-12`**; xoá tài liệu lịch sử/trùng lặp/log không ghim khỏi cây làm việc; giữ toàn bộ tập khoá luật (`AGENTS.md` §4) và tập ghim cổng (`numbers-policy`, `criteria`, `counters`, `K6-EVIDENCE-CURRENT`, `k6r02`, 3 lượt nightly ghim); thay bộ `docs/` v1 bằng `docs/README.md`, `docs/ROADMAP.md`, `docs/hien-trang/00..06`; tinh gọn `AGENTS.md`/`DECISIONS.md`/`QUEUE.md`/`BLOCKED.md` + bổ sung `agent/NOW.md` và `agent/DEMAND.md`; nối checker `tools/check-doc-links.py` (link gãy + ngân sách dòng Tầng 1) vào `vifast check`.
   2. **Kiến trúc Headless UI Gateway (pha G0→G5)**: tách lõi thành crate `no_std + alloc`, `forbid(unsafe_code)`, 0 phụ thuộc ngoài (`lib/vifast-ui-proto`, `lib/vifast-gateway-core`) dùng chung giữa chế độ **hosted** (`tools/vifast-uigw` — lặp tính bằng giây với Web UI DOM thuần + Agent CLI) và service U-mode trong ViFastOs (`user/uigw`, pha G1 qua khung COBS/serial). Protocol UI thuộc user-space, **không** đưa vào `spec/abi.toml`.
   3. **Vòng phát triển kéo theo nhu cầu (Demand-Driven)**: thay đổi tính năng mới ở `kernel/` phải có phiếu `DM-xx` kèm test đỏ-trước trong `agent/DEMAND.md`; tạm dừng Track Q (như `KT-732` hotplug) khi chưa có nhu cầu. Commit chỉ chạm Headless UI Gateway lặp bằng T0/T1 và gom T2 khi tích hợp; không nới bất kỳ luật nào của `AGENTS.md` §4/§6.1.
+
+## 4. Tái cấu trúc 2026-12-15 — bỏ v1/v2, gọn tài liệu, nhanh vòng lặp (D2-372..)
+
+- **D2-372 (2026-12-15 — Người dùng cấp quyền Agent 0: "chưa phát hành gì nên có thể tái cấu trúc")**:
+  1. **Bỏ `docs/v1/` và `docs/v2/` khỏi cây**: repo chưa phát hành — không còn hai thế hệ v1/v2.
+     Hai kho này **chỉ** là lịch sử; nội dung còn giá trị đã chắt vào `docs/hien-trang/`, `docs/guides/`
+     và `spec/`. Lịch sử vẫn đọc được ở tag `v1-archive` / `docs-archive-2026-12`.
+  2. **Bỏ luật cấm-sửa-v1** (`AGENTS.md` §4.7) và mọi tiêu chí/thuộc tính trỏ `docs/v1|v2` trong
+     `test/rules/criteria.toml`, `test/rules/selfbreak.sh`, `tools/verify-numbers.py`,
+     `tools/doc-inventory.py`, `tools/mutants.py`.
+  3. **`spec/v1-parity.toml` giữ nguyên tên + nội dung** (416 dòng, 28 lệnh shell là tiêu chí K6 đang
+     dùng bởi `test/parity/run.sh`); chỉ **bỏ phần dẫn nguồn `docs/v1/...`** không còn tồn tại — nguồn
+     thay thế là chính `spec/` + log parity.
+  4. **Tài liệu cũ chắt lọc trước khi bỏ**; không bỏ tệp nào còn được **một cổng** đọc.
+  5. **Tối ưu vòng lặp kiểm thử** trong khuôn §4.4: không nới ngưỡng, không bỏ ca, không retry; chỉ
+     gộp bước trùng, đặt song song nơi tài nguyên cho phép, và bỏ bước đã bị bước khác chứng minh.

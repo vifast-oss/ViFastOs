@@ -35,4 +35,4 @@ Thay vì vẽ giao diện cố định trong kernel hay ép mọi thứ qua mộ
 - Bắt đầu chạy cổng: [`04-cong-kiem-va-van-hanh.md`](04-cong-kiem-va-van-hanh.md).
 - Bản đồ mã nguồn: [`00-kien-truc-va-crate.md`](00-kien-truc-va-crate.md).
 - Lộ trình hiện tại: [`../ROADMAP.md`](../ROADMAP.md).
-- Thiết kế v2 đầy đủ (tham chiếu): [`../v2/ViFastOs-v2-thiet-ke.md`](../v2/ViFastOs-v2-thiet-ke.md).
+- Lịch sử v1 → v2 (đã bỏ khỏi cây, `D2-372`): [`07-lich-su-v1-v2.md`](07-lich-su-v1-v2.md).

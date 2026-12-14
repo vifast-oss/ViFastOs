@@ -96,9 +96,6 @@ for rec in raw.split(b"\0"):
     if stage != b"0":  # mục xung đột của merge chưa xong — không phải trạng thái hợp lệ để kiểm
         continue
     entries[rel.decode()] = int(mode, 8)
-# Hai nguồn đọc-only của luật 7 (nằm ngoài tập trên ở bản cũ, giữ nguyên hành vi).
-for rel in ("docs/v1/KNOWN-ISSUES.md", "docs/v2/ViFastOs-v2-thiet-ke.md"):
-    entries.setdefault(rel, 0o100644)
 
 # (2) `[[legacy]]` ghim sha ⇒ lấy **bản HEAD** (đã duyệt); `[[excluded]]` không phải tài liệu đích.
 import tomllib
@@ -263,10 +260,11 @@ case_law7() {
     copy_repo "$d"
     run_law "$d" 7 || return 1
     echo "    đối chứng dương: luật 7 XANH trên bản copy"
-    # phá: bỏ một cột của dòng N3 trong bản trích tiêu chí (D2-118B)
+    # phá: bỏ một cột của dòng N3 trong **khối DOD** (D2-118B; `D2-372`: bản trích nguồn v1/v2 đã
+    # bỏ, luật 7 giờ kiểm khối `scope=kt76-criteria.txt` của `K6-DOD.md`)
     "$PY" - "$d" <<'PYEOF'
 import sys
-p = sys.argv[1] + "/agent/JOURNAL/kt76-criteria.txt"
+p = sys.argv[1] + "/agent/reports/K6-DOD.md"
 lines = open(p, encoding="utf-8").read().splitlines()
 out = []
 for line in lines:

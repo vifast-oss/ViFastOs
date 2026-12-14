@@ -62,8 +62,8 @@ cargo run -p vifast-uigw -- agent --url ws://127.0.0.1:8787/ws?role=agent --cmd 
 | Kiến trúc & hiện trạng từng tầng | [`docs/hien-trang/00-kien-truc-va-crate.md`](docs/hien-trang/00-kien-truc-va-crate.md) .. [`05-ui-gateway.md`](docs/hien-trang/05-ui-gateway.md) |
 | Nhập môn 5 phút | [`docs/hien-trang/06-nhap-mon.md`](docs/hien-trang/06-nhap-mon.md) |
 | Bảng ABI (tự sinh từ `spec/`) | [`docs/abi.md`](docs/abi.md) |
-| Thiết kế v2 & quyết định gốc (đọc-only) | [`docs/v2/ViFastOs-v2-thiet-ke.md`](docs/v2/ViFastOs-v2-thiet-ke.md), [`docs/QUYET-DINH-sau-review.md`](docs/QUYET-DINH-sau-review.md) |
-| Lưu trữ v1 (đọc-only, tag `v1-archive`) | [`docs/v1/README.md`](docs/v1/README.md), [`docs/v1/KNOWN-ISSUES.md`](docs/v1/KNOWN-ISSUES.md) |
+| Quyết định gốc (đọc-only) | [`docs/QUYET-DINH-sau-review.md`](docs/QUYET-DINH-sau-review.md) |
+| Lịch sử v1 → v2 (đã bỏ khỏi cây, `D2-372`) | [`docs/hien-trang/07-lich-su-v1-v2.md`](docs/hien-trang/07-lich-su-v1-v2.md) — toàn văn cũ ở tag `v1-archive`/`docs-archive-2026-12` |
 
 ---
 

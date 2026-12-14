@@ -225,3 +225,17 @@ date = "2026-11-17"
 name = "b02.log"
 reason = "boot đọc lại sau khi payload bị phá trên đĩa: `match` bằng không, `mismatched` khác không (k6-persist.md §7)"
 date = "2026-11-18"
+
+[[legacy]]
+path = "agent/JOURNAL/kt76-criteria.txt"
+owner = "KT-76"
+sha256 = "2b320ca8fc72cd0cd676f7c0c7994c9bbed27c78f3126fd5cc27beb71831e506"
+reason = "bản trích tiêu chí K6/v1 lịch sử — nguồn gốc docs/v1|v2 đã bỏ ở D2-372; giữ nguyên văn làm bằng chứng K6-DOD"
+date = "2026-12-15"
+
+[[legacy]]
+path = "agent/reports/K6-DOD.md"
+owner = "KT-76"
+sha256 = "bf7cae9929d11158d57607d3df77b38234c37ec8703de1d4be3e0e5352844128"
+reason = "báo cáo K6 lịch sử (tự ghi KHÔNG hiệu lực trên HEAD; thay bằng K6-EVIDENCE-CURRENT.md) — số đo thuộc ảnh cũ"
+date = "2026-12-15"

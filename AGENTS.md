@@ -1,6 +1,6 @@
 # AGENTS.md — luật làm việc trong repo ViFastOs
 
-Cập nhật: 2026-12-13 (`D2-371`: dọn tài liệu 4 tầng ngữ cảnh + Headless UI Gateway & tiến hoá kernel theo nhu cầu).
+Cập nhật: 2026-12-15 (`D2-372`: bỏ `docs/v1|v2`, gọn tài liệu, tối ưu vòng lặp) (`D2-371`: dọn tài liệu 4 tầng ngữ cảnh + Headless UI Gateway & tiến hoá kernel theo nhu cầu).
 Nguồn sự thật vòng vá: [`docs/QUYET-DINH-sau-review.md`](docs/QUYET-DINH-sau-review.md) (**QD**).
 Dòng ViScript đã tách sang repo riêng — xem [`VISCRIPT.md`](VISCRIPT.md).
 
@@ -9,7 +9,7 @@ Dòng ViScript đã tách sang repo riêng — xem [`VISCRIPT.md`](VISCRIPT.md).
 1. **Code + harness** (`bin/`, `kernel/`, `user/`, `lib/`, `sim/`, `boot/`, `tools/`, `test/`).
 2. **`spec/`** — `spec/abi.toml`, `spec/kernel.toml`, `spec/protocols/*.vidl`: nguồn duy nhất cho ABI/IDL; code sinh (`lib/vifast-abi`, `lib/vifast-idl`, `docs/abi.md`) không sửa tay (`D2-11`).
 3. **`agent/DECISIONS.md`** — các quyết định D2 còn hiệu lực (toàn văn lịch sử ở tag `docs-archive-2026-12`).
-4. **Tài liệu hiện trạng & thiết kế** — [`docs/README.md`](docs/README.md), [`docs/hien-trang/`](docs/hien-trang/00-kien-truc-va-crate.md), [`docs/v2/ViFastOs-v2-thiet-ke.md`](docs/v2/ViFastOs-v2-thiet-ke.md) (QD thắng tài liệu thiết kế).
+4. **Tài liệu hiện trạng & thiết kế** — [`docs/README.md`](docs/README.md), [`docs/hien-trang/`](docs/hien-trang/00-kien-truc-va-crate.md) (QD thắng mọi tài liệu thiết kế; `docs/v1|v2` đã bỏ 2026-12-15, xem `docs/hien-trang/07-lich-su-v1-v2.md`).
 
 Nhãn số liệu bắt buộc (QD §2.2 & §9 Q12): `[TK]` hằng số/ngân sách thiết kế (mặc định), `[GT]` giả thuyết, `[ƯL]` ước lượng cần đo, `[V1:CODE|ĐO|DOC]`. Tài liệu **không** chứa số đo viết tay — mọi số đo trích nguyên văn từ output máy (`verify-numbers.py`).
 
@@ -18,7 +18,7 @@ Nhãn số liệu bắt buộc (QD §2.2 & §9 Q12): `[TK]` hằng số/ngân s�
 - **Tầng 1 (nạp mỗi phiên, tổng ≤ 400 dòng `[TK]`)**: `AGENTS.md`, [`agent/STATE.md`](agent/STATE.md), [`agent/NOW.md`](agent/NOW.md).
 - **Tầng 2 (nạp khi task chạm)**: [`docs/ROADMAP.md`](docs/ROADMAP.md), [`agent/DEMAND.md`](agent/DEMAND.md), [`agent/QUEUE.md`](agent/QUEUE.md), [`agent/DECISIONS.md`](agent/DECISIONS.md), [`agent/BLOCKED.md`](agent/BLOCKED.md), và trang con tương ứng trong `docs/hien-trang/`.
 - **Tầng 3 (bằng chứng máy)**: `agent/JOURNAL/K6-EVIDENCE-CURRENT.md`, `agent/JOURNAL/nightly/`, `agent/JOURNAL/k6r02/`.
-- **Tầng 4 (lưu trữ Git ngoài cây)**: `git show docs-archive-2026-12:<path>` và `v1-archive` (`ca2eaf5`).
+- **Tầng 4 (lưu trữ Git ngoài cây)**: `git show docs-archive-2026-12:<path>` và `v1-archive` (`ca2eaf5`) — chỉ tra cứu lịch sử; `docs/v1|v2` đã bỏ khỏi cây (`D2-372`).
 
 ## 3. Chủ sở hữu tệp & quy tắc duyệt
 
@@ -35,12 +35,11 @@ Nhãn số liệu bắt buộc (QD §2.2 & §9 Q12): `[TK]` hằng số/ngân s�
 3. Thêm `#[ignore]`, `#[should_panic]` để né, tắt test, hoặc bỏ ca khỏi danh sách chạy.
 4. **Nới ngưỡng** (thời gian, seed, số ca đỏ, `MAX_IO`, `MAX_TCBS`, `MAX_OBJECTS`, ngân sách tĩnh `StaticStore`/`UntypedStore`).
 5. **Retry** để qua cổng (`D2-07`). Flake ghi `T-INFRA` kèm log; chạy lại tối đa 1 lần chỉ để phân loại, không để lấy xanh.
-6. Sửa `docs/QUYET-DINH-sau-review.md` hoặc `docs/v2/ViFastOs-v2-thiet-ke.md`.
-7. Sửa bất kỳ tệp nào trong `docs/v1/` (kho lưu trữ v1, đọc-only, tag `v1-archive`).
-8. Thêm `unsafe` ngoài 5 vùng đóng (`boot/`, `kernel/vifast-plat-*`, `user/runtime/`, `lib/vifast-sync/`, `lib/vifast-objmem/` — `D2-17`); thêm `cfg(target_arch)` trong `kernel/vifast-core/` hoặc `lib/`.
-9. Thêm phụ thuộc crate ngoài allowlist giấy phép [`deny.toml`](deny.toml) (`D2-21`, QD §9.3).
-10. Đưa số đo viết tay vào tài liệu.
-11. **Dùng GitHub Actions / CI trên GitHub** (`D2-241`): cấm tạo `.github/workflows/**`; mọi cổng chạy cục bộ trên máy đo.
+6. Sửa `docs/QUYET-DINH-sau-review.md` (QD đọc-only). `docs/v1/` và `docs/v2/` **đã bỏ** khỏi cây 2026-12-15 (`D2-372`); toàn văn cũ đọc ở tag `v1-archive`/`docs-archive-2026-12`.
+7. Thêm `unsafe` ngoài 5 vùng đóng (`boot/`, `kernel/vifast-plat-*`, `user/runtime/`, `lib/vifast-sync/`, `lib/vifast-objmem/` — `D2-17`); thêm `cfg(target_arch)` trong `kernel/vifast-core/` hoặc `lib/`.
+8. Thêm phụ thuộc crate ngoài allowlist giấy phép [`deny.toml`](deny.toml) (`D2-21`, QD §9.3).
+9. Đưa số đo viết tay vào tài liệu.
+10. **Dùng GitHub Actions / CI trên GitHub** (`D2-241`): cấm tạo `.github/workflows/**`; mọi cổng chạy cục bộ trên máy đo.
 
 ## 5. Ràng buộc kỹ thuật & vòng Demand Ticket
 
