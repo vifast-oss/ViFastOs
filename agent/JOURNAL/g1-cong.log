@@ -253,3 +253,11 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 # live: render ok 1844048 B ⇒ /tmp/uigw-all.png
 # live: OK — shell thật trả về danh sách tiến trình, khung Snapshot đi qua bridge
 # lines=74 rc=0 — **giống hệt** hai lượt trước ⇒ các bản vá không đổi hành vi UI
+# KT-784 — bảng 8×16 thêm 15 dấu câu/tiền tệ hay gặp trong văn bản tiếng Việt (mã ô 0xC4..0xD2)
+#   `— – “ ” ‘ ’ … • ₫ € £ ¥ ° × ÷` = 15 glyph × 16 B = 240 B; bảng 178 glyph = 2848 B
+#   test: `vifast-virtio` toàn bộ xanh; ca mới `dau_cau_tieng_viet_co_o_that` (đòi `₫` phải có ô)
+#   QEMU: `bash test/boot/gpu.sh` → 4 TAP xanh; `# term: screen … chars=786 ink=5961 model=5961 … ok=1`
+#   ảnh chụp `/tmp/term-ext.png`: dấu gạch ngang dài `—` hiện ĐÚNG (trước là `?`) ở hai dòng:
+#     `# term: Tiếng Việt đủ dấu — Đắk Lắk, Đà Nẵng, hồ sơ, ữ ộ ễ ỹ ặ`
+#     `ViFastOS — hệ điều hành học thuật.`
+#   elf: `gpu_qemu.elf 82272 B` = 21 trang (ngân sách 23)
