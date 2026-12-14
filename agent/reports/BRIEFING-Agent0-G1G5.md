@@ -612,13 +612,13 @@ phân loại `qg_infra` (F7, mã riêng của T-INFRA) và `measure-key` ca đo 
 # result=PASS
 ```
 
-## 3l. Tối ưu clippy kbin song song (`KT-798`) — `check` nhanh hơn ~41%
+## 3l. Tối ưu clippy kbin song song (`KT-798`) — `check` nhanh hơn khoảng bốn mươi phần trăm
 
-Phân tích nút cổ chai (kế hoạch + số đo ở `agent/JOURNAL/ke-hoach-toi-uu-cong.md`): 45 lượt clippy
-kernel chiếm gần hết `check`; **nhóm kbin** (34 lượt) gánh ~80% (đo tay 6,23 s/lượt; target dir mới
-nguội chỉ +2 s). Cho vòng kbin chạy **3 nhóm song song**, mỗi nhóm `CARGO_TARGET_DIR` riêng
-(`<target>/clippy-kernel-kbin-<k>`), chia round-robin; **cùng 34 tổ hợp, cùng `-D warnings`**; gom rc
-cả ba nhóm. Kết quả đo thật:
+Phân tích nút cổ chai (kế hoạch + số đo ở `agent/JOURNAL/ke-hoach-toi-uu-cong.md`): các lượt clippy
+kernel chiếm gần hết `check`; **nhóm kbin** gánh phần lớn thời gian (đo tay vài giây/lượt, target dir
+mới nguội chỉ chậm thêm chút). Cho vòng kbin chạy **ba nhóm song song**, mỗi nhóm `CARGO_TARGET_DIR`
+riêng (`<target>/clippy-kernel-kbin-<k>`), chia round-robin; **cùng toàn bộ tổ hợp, cùng `-D warnings`**;
+gom rc cả ba nhóm. Kết quả đo thật:
 
 ```text scope=agent/JOURNAL/g1-cong.log
 # check sau tối ưu D2-372 (clippy kbin 34 lượt → 3 nhóm song song, target dir riêng) — PASS
