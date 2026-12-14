@@ -83,7 +83,8 @@ do_check() {
     # **KT-409 (D2-260 mục 3)** — `clippy -D warnings` cho **workspace kernel** (`kernel/`):
     # đóng lỗ hổng `exclude = ["kernel"]` của `Cargo.toml` (trước bước này **không** cổng nào
     # quét `clippy` cho 8 crate kernel). Làn `main` vì bước **ghi** `$CARGO_TARGET_DIR`.
-    lane_step main 84 "workspace kernel: clippy host-testable (KT-409)" step_clippy_kernel
+    # **`D2-372`** — target dir riêng (`<target>/clippy-kernel`, xem `steps_check.sh`) ⇒ làn nền A.
+    lane_step A 84 "workspace kernel: clippy host-testable (KT-409)" step_clippy_kernel
     # **KT-333c (D2-243 mục 3a)** — bộ tự kiểm khoá độc quyền máy đo (9 ca, thuần shell, **không**
     # chạm khoá thật: `V2_MEASURE_LOCK_DIR` trỏ thư mục tạm của ca). Bắt buộc có bước trong cổng:
     # khoá là thứ **cấm** chạy chồng cổng, nên chính nó phải được kiểm bằng cổng (KT-134).

@@ -150,6 +150,12 @@ step_clippy() { "$CARGO" clippy --manifest-path "$MANIFEST" --workspace --all-ta
 # `--lib` (không `--all-targets`): test của crate bare-metal cần `std` nên không dựng được cho
 # target `*-unknown-none`; phần test đã do lượt host ở trên phủ.
 step_clippy_kernel() {
+    # **`D2-372` (tối ưu vòng lặp)** — target dir **riêng** (`<target>/clippy-kernel`) để bước này
+    # **không ghi** `$CARGO_TARGET_DIR` dùng chung của làn `main`/các QEMU lane ⇒ xếp được vào làn
+    # nền song song. Trước đây nó ở `main` và chiếm ~1/4 thời gian T2 (đo: bước này 260 s, main
+    # 447 s, đuôi 680 s). Không nới gì: cùng 45 lượt clippy, cùng `-D warnings`.
+    local tdir="${CARGO_TARGET_DIR:-$V2_ROOT/target}/clippy-kernel"
+    export CARGO_TARGET_DIR="$tdir"
     "$CARGO" clippy --manifest-path "$V2_ROOT/kernel/Cargo.toml" --workspace \
         --exclude vifast-plat-riscv64 \
         --exclude vifast-kbin-riscv64 \
