@@ -218,3 +218,12 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 # live: render ok 1844048 B ⇒ /tmp/uigw-all.png
 # live: OK — shell thật trả về danh sách tiến trình, khung Snapshot đi qua bridge
 # lines=74 rc=0 — **giống hệt** lượt @85347cbd (cùng số dòng, cùng 1844048 B) ⇒ LTO + sửa ack KHÔNG đổi hành vi UI
+# KT-778 — hai lỗi VẼ THẬT của renderer guest, phát hiện bằng rà độ phủ test (audit chỉ-đọc):
+#   (1) con của `List` thụt 1 glyph nhưng vẫn nhận `text_w` của cả cửa sổ ⇒ chuỗi dài kết thúc ở 632 px
+#       trong khi viền phải ở 623 ⇒ đè viền + tràn ngoài cửa sổ, im lặng;
+#   (2) nhãn `Window` dài ⇒ `draw_text16` từ chối CẢ KHỐI (fail-closed) và `try_text` nuốt lỗi ⇒ tiêu đề mất trắng.
+#   đỏ-trước: `có 36 pixel màu chữ ListItem ở x >= 624 (ngoài cửa sổ)` + `tiêu đề cửa sổ dài ra 0 pixel`
+#              ⇒ `test result: FAILED. 6 passed; 2 failed`
+#   xanh sau sửa: `test list_con_khong_tran_ra_ngoai_cua_so ... ok`, `test nhan_window_dai_van_hien_trong_cua_so ... ok`
+#              ⇒ `test result: ok. 8 passed; 0 failed`; cả bộ gpusrv `17 + 8 + 19` xanh
+#   QEMU sau sửa: `bash test/boot/gpu.sh` → 4 TAP xanh (ca UI `ok 4` vẫn khớp mực evidence)
