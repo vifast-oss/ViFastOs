@@ -1,6 +1,6 @@
 # QUEUE — Sổ task hoạt động (ViFastOs v2)
 
-> **Lưu trữ lịch sử**: toàn bộ 519 task `KT-01..KT-713` đã `DONE` lưu tại tag **`docs-archive-2026-12`**
+> **Lưu trữ lịch sử**: toàn bộ 540 task `KT-01..KT-732` đã `DONE` lưu tại tag **`docs-archive-2026-12`**
 > (`git show docs-archive-2026-12:agent/QUEUE.md`). Tệp này chỉ giữ đợt gần nhất + backlog hiện hành
 > (máy đọc bởi `vifast-agentctl`, chuẩn 6 cột, 4 trạng thái `READY | BLOCKED | REVIEW | DONE`).
 
