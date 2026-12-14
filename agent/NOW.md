@@ -67,8 +67,9 @@
 
 ## Bước kế tiếp (sau bàn giao 10:00)
 
-- **Renderer trong guest**: dùng lại đúng cây Semantic UI trên `gpusrv`/`inputsrv` (host đã có 2 encoder
-  SVG/PNG); `termsrv`/`uigw` chạy trong ảnh chỉ mở khi cần stream/resize (`DM-02`/`DM-04`).
+- **Renderer trong guest**: đã có lát MVP bằng font 16×16 (`KT-754`/`KT-757`, tiếng Việt đủ dấu + CJK);
+  ca QEMU riêng cho UI còn lại (anh chụp PPM riêng, không đụng ca terminal). **Nightly `--core` trên
+  HEAD chốt là việc bắt buộc kế tiếp** (`scope` báo `NIGHTLY=required`, §6.3) — chạy độc quyền sau T2 #73.
 - **`DM-08`** (định danh 2 hash) chờ duyệt; **`DM-10`** đã đóng bằng `KT-744` (`gate --only` lặp, nhãn
   `PARTIAL`); **`DM-09`** (gốc kernel `tlb timeouts`) vẫn mở. Nightly hiện hành để tái dùng là #10
   (`@5bfcf928`, `inputs=7251d0e509fc14cf`) — kiểm bằng `./bin/vifast scope` trước khi chạy lại.
