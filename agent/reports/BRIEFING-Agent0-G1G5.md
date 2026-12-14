@@ -151,10 +151,10 @@ Chỗ dư này **chưa** dùng để nhét khối CJK vào guest: bảng CJK né
 lớn hơn số dư cộng thêm code giải mã — muốn CJK trong ảnh guest thì cần **Demand Ticket** cho
 ngân sách trang hoặc cơ chế nạp font từ đĩa (`DM-02`/`DM-04`), không phải một bản vá nhỏ.
 
-## 3d. Phủ ký tự tiếng Việt: 74/74 (`KT-773`)
+## 3d. Phủ ký tự tiếng Việt (`KT-773`)
 
-Bất biến của "OS tiếng Việt là chính" được **máy kiểm**: bảng 16×16 phải phủ đủ 12 nguyên âm ×
-6 thanh điệu + `đ`/`Đ`. Sáu nguyên âm dạng **không dấu** (`a e i o u y`) là ASCII nên đi qua đường
+Bất biến của "OS tiếng Việt là chính" được **máy kiểm**: bảng 16×16 phải phủ đủ mọi nguyên âm ×
+đủ thanh điệu + `đ`/`Đ`. Sáu nguyên âm dạng **không dấu** (`a e i o u y`) là ASCII nên đi qua đường
 `FONT_8X8` phóng 2× — vẫn phải vẽ được, không rơi vào dấu `?`. Ca đỏ-trước: thêm một ký tự ngoài
 bảng (U+A66E) thì test đỏ đúng thông điệp; bảng hiện tại xanh.
 
