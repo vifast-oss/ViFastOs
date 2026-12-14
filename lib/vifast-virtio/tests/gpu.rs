@@ -1069,3 +1069,47 @@ fn draw_text16_ve_tieng_viet_va_tu_choi_vuot_bien() {
         Ok(())
     );
 }
+
+/// **`KT-773`** — bảng 16×16 phải phủ **đủ toàn bộ** ký tự tiếng Việt: 12 nguyên âm × 6 thanh
+/// (không dấu + huyền + sắc + hỏi + ngã + nặng) + `đ`/`Đ`. Sáu nguyên âm dạng **không dấu**
+/// (`a e i o u y`) là ASCII nên đi qua đường `FONT_8X8` phóng 2× — vẫn phải vẽ được, không được
+/// trả `None`. Đây là bất biến của "OS tiếng Việt là chính": thiếu một chữ có dấu là lỗi.
+#[test]
+fn font16_phu_du_toan_bo_chu_tieng_viet() {
+    use vifast_virtio::gpu::{glyph16, glyph16_or_fallback};
+    // 12 nguyên âm; thanh điệu tổ hợp (NFC sau khi ghép) — dựng bằng codepoint tường minh để
+    // test không phụ thuộc crate chuẩn hoá nào.
+    let nguyen_am: [char; 12] = ['a', 'ă', 'â', 'e', 'ê', 'i', 'o', 'ô', 'ơ', 'u', 'ư', 'y'];
+    let dau: [(char, u32); 6] = [
+        (' ', 0x0000),        // không dấu
+        ('\u{0300}', 0x0300), // huyền
+        ('\u{0301}', 0x0301), // sắc
+        ('\u{0309}', 0x0309), // hỏi
+        ('\u{0303}', 0x0303), // ngã
+        ('\u{0323}', 0x0323), // nặng
+    ];
+    let _ = dau; // tài liệu hoá bảng thanh điệu; dưới đây dùng danh sách NFC tường minh
+                 // Toàn bộ 74 ký tự (NFC) — viết tường minh để test là **nguồn sự thật** độc lập với font.
+    let tat_ca = "aàáảãạăằắẳẵặâầấẩẫậeèéẻẽẹêềếểễệiìíỉĩịoòóỏõọôồốổỗộơờớởỡợuùúủũụưừứửữựyỳýỷỹỵđĐ";
+    let mut thieu = Vec::new();
+    for ch in tat_ca.chars() {
+        // Đường công khai mà renderer dùng: phải trả glyph thật, không rơi vào dấu `?`.
+        let g = glyph16_or_fallback(ch);
+        if g == glyph16_or_fallback('\u{FFFD}') && glyph16(ch).is_none() {
+            thieu.push(ch);
+        }
+    }
+    assert!(
+        thieu.is_empty(),
+        "bảng 16×16 thiếu glyph tiếng Việt: {thieu:?} (tổng ký tự kiểm: {})",
+        tat_ca.chars().count()
+    );
+    // Chốt thêm: đếm đủ 74 — danh sách trên không được rút ngắn âm thầm.
+
+    assert_eq!(
+        tat_ca.chars().count(),
+        74,
+        "danh sách ký tự tiếng Việt phải đủ 74"
+    );
+    let _ = nguyen_am;
+}
