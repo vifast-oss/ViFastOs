@@ -11,7 +11,7 @@ use std::thread;
 use std::time::Duration;
 
 use vifast_gateway_core::{
-    ActorScope, AuditOutcome, CommandSink, Delivery, DemoWorkspace, Gateway, Policy,
+    ActorScope, AuditEntry, AuditOutcome, CommandSink, Delivery, DemoWorkspace, Gateway, Policy,
 };
 
 use crate::bridge::FsEntry;
@@ -371,6 +371,31 @@ impl HostedServer {
         self.hub.lock().map(|h| h.gw.dedupe_len()).unwrap_or(0)
     }
 
+    /// **DM-11 lát host (`KT-753`)**: gắn đích ghi audit xuống tệp. Mỗi bản ghi được ghi +
+    /// đồng bộ **trong** `record_audit`, tức **trước** khi `Ack` chảy về client — thay thế
+    /// thread poll 300 ms cũ (vẫn mất entry trong cửa sổ poll khi hub chết). Trả `Err` nếu
+    /// không mở được tệp (để hub báo rõ thay vì lặng lẽ mất audit). Gọi một lần lúc khởi động.
+    pub fn set_audit_file(&self, path: &std::path::Path) -> std::io::Result<()> {
+        use std::io::Write as _;
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)?;
+        let file = std::sync::Arc::new(std::sync::Mutex::new(file));
+        let mut hub = self
+            .hub
+            .lock()
+            .map_err(|_| std::io::Error::other("hub khoá hỏng"))?;
+        hub.gw.set_audit_sink(Box::new(move |entry: &AuditEntry| {
+            let line = audit_line(entry);
+            if let Ok(mut f) = file.lock() {
+                let _ = f.write_all(line.as_bytes());
+                let _ = f.sync_all();
+            }
+        }));
+        Ok(())
+    }
+
     pub fn set_command_sink(&self, sink: Box<dyn CommandSink>) {
         if let Ok(mut h) = self.hub.lock() {
             h.gw.backend_mut().set_command_sink(sink);
@@ -456,38 +481,43 @@ fn audit_jsonl(hub: &Hub) -> String {
 }
 
 /// Như [`audit_jsonl`] nhưng chỉ từ bản ghi thứ `start` (để hub ghi **nối** ra tệp).
+/// Một bản ghi audit thành một dòng JSONL (dùng chung cho `GET /audit` và sink ghi đĩa đồng bộ).
+fn audit_line(e: &AuditEntry) -> String {
+    let actor = match e.actor {
+        Actor::Local => String::from("local"),
+        Actor::Remote(id) => format!("remote:{id}"),
+        Actor::Agent(id) => format!("agent:{id}"),
+    };
+    let outcome = match e.outcome {
+        AuditOutcome::Allowed => String::from("allowed"),
+        AuditOutcome::PendingConfirm(t) => format!("pending:{t}"),
+        AuditOutcome::Confirmed(t) => format!("confirmed:{t}"),
+        AuditOutcome::ConfirmDenied(t) => format!("confirm-denied:{t}"),
+        AuditOutcome::Rejected(r) => format!("rejected:{r}"),
+    };
+    let node = e
+        .node
+        .map(|n| n.to_string())
+        .unwrap_or_else(|| String::from("null"));
+    format!(
+        "{{\"seq\":{},\"tick\":{},\"client\":{},\"actor\":\"{}\",\"action\":{},\"node\":{},\"summary\":\"{}\",\"outcome\":\"{}\"}}\n",
+        e.seq,
+        e.tick,
+        e.client,
+        actor,
+        e.action_id,
+        node,
+        escape_json(&e.summary),
+        outcome
+    )
+}
+
 fn audit_lines(hub: &Hub, start: usize) -> (String, usize) {
     let log = hub.gw.policy().audit_log();
     let total = log.len();
     let mut out = String::new();
     for e in log.iter().skip(start) {
-        let actor = match e.actor {
-            Actor::Local => String::from("local"),
-            Actor::Remote(id) => format!("remote:{id}"),
-            Actor::Agent(id) => format!("agent:{id}"),
-        };
-        let outcome = match e.outcome {
-            AuditOutcome::Allowed => String::from("allowed"),
-            AuditOutcome::PendingConfirm(t) => format!("pending:{t}"),
-            AuditOutcome::Confirmed(t) => format!("confirmed:{t}"),
-            AuditOutcome::ConfirmDenied(t) => format!("confirm-denied:{t}"),
-            AuditOutcome::Rejected(r) => format!("rejected:{r}"),
-        };
-        let node = e
-            .node
-            .map(|n| n.to_string())
-            .unwrap_or_else(|| String::from("null"));
-        out.push_str(&format!(
-            "{{\"seq\":{},\"tick\":{},\"client\":{},\"actor\":\"{}\",\"action\":{},\"node\":{},\"summary\":\"{}\",\"outcome\":\"{}\"}}\n",
-            e.seq,
-            e.tick,
-            e.client,
-            actor,
-            e.action_id,
-            node,
-            escape_json(&e.summary),
-            outcome
-        ));
+        out.push_str(&audit_line(e));
     }
     (out, total)
 }

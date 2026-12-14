@@ -25,7 +25,7 @@ G5            : ĐẠT mức host (2 encoder) — `render --out ui.svg|ui.png`: 
 KIẾN TRÚC     : 5 tầng + Lõi Kép (`StaticStore` + `UntypedStore`), 0 driver trong kernel, 3 arch + UEFI, `spawn` 0-ABI (`KT-731`),
 K6            : 18 ĐẠT / 3 MỘT PHẦN (`G4`, `N1`, `N3`) / 0 KHÔNG / 1 N/A — bảng `agent/JOURNAL/K6-EVIDENCE-CURRENT.md`.
 TASK          : `KT-739…KT-739x` DONE (G1→G5 mức host); `KT-740..744` quy trình (`KT-744`: `gate --only`); `KT-745..752` (`KT-747` health, `KT-751` web, `KT-752` DM-08 song song); `KT-732` BLOCKED; `DM-08` (thay hẳn) chờ A0, `DM-09/11` mở.
-ĐANG CHẠY    : 84 test UI PASS; sống trên QEMU thật: ps hex, `Files (guest)` open/rm, 2 tab, delta + Snapshot, rate limit,
+ĐANG CHẠY    : 85 test UI PASS; sống trên QEMU thật: ps hex, `Files (guest)` open/rm, 2 tab, delta + Snapshot, rate limit,
                 phá huỷ hai pha, scope remote/local. Tiếp tục tới 10:00 hôm sau (2026-12-15); tài nguyên free nên việc nhẹ chạy song song bằng nhiều
                 sub-agent khi cần, việc nặng (cổng/nightly/QEMU) vẫn tuần tự để không chồng tài nguyên; `DM-08`/`DM-11`,
                 renderer trong guest (`gpusrv`) là các lát kế tiếp theo thứ tự giá trị.

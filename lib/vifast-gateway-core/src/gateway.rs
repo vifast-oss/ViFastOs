@@ -12,7 +12,7 @@ use vifast_ui_proto::{
     Action, ActionId, Actor, ClientId, Envelope, Event, Node, NodeId, RejectReason, Seq, SessionOp,
 };
 
-use crate::policy::{AuditEntry, AuditOutcome, Decision, Policy};
+use crate::policy::{AuditEntry, AuditOutcome, AuditSink, Decision, Policy};
 use crate::store::{Mutation, TreeStore};
 
 /// Số sự kiện gần nhất giữ trong vòng đệm để phục vụ reconnect bằng delta `[TK]`.
@@ -100,6 +100,12 @@ impl<B: AppBackend> Gateway<B> {
     }
 
     /// Số khoá khử trùng lặp đang giữ (chẩn đoán/rò rỉ kết nối).
+    /// **DM-11 lát host (`KT-753`)**: gắn đích ghi audit đồng bộ vào `Policy` (xem
+    /// `Policy::set_audit_sink`). Gọi một lần lúc khởi tạo hub; không gắn = hành vi cũ (chỉ RAM).
+    pub fn set_audit_sink(&mut self, sink: AuditSink) {
+        self.policy.set_audit_sink(sink);
+    }
+
     pub fn dedupe_len(&self) -> usize {
         self.dedupe.len()
     }

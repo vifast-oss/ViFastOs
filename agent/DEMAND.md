@@ -19,7 +19,7 @@
 | **DM-09** | Kernel (đúng đắn) | `product-smp` đỏ oan `# tlb timeouts=1` (smp4) khi host tải cao: T2 #42/#44/#46/#47 — mỗi lần tốn ~29 phút | **ĐỎ-RỒI `[V1:ĐO]`** | Không | `KT-740` đã **cách ly** bước sang làn `sau` độc quyền (hết flake, không nới ngưỡng). Gốc: kernel chờ ack shootdown bằng vòng spin có hạn ⇒ cần test đỏ-trước ở `sim/` (trì hoãn ack) rồi mới sửa kernel |
 | **DM-10** | Quy trình | Sửa một bước vẫn phải chạy đủ 103 bước T2 (17–29 phút) chỉ để biết bước đó xanh | **DONE (`KT-744`)** | Không | Đã cài `gate --fast --only <ids>`: đăng ký vẫn đủ bước, bước ngoài danh sách ghi `.skip`, nhãn in là `PARTIAL`/`PARTIAL-FAIL`, **không** bao giờ in `PASS`, không dùng làm bằng chứng (`D2-07`). Id lạ ⇒ đỏ ngay sau đăng ký. Đo: `--only 9999` đỏ đúng id; `--only 41` xanh một bước, `ran=1 skipped=102 failed=0` |
 
-| **DM-11** | G4 | Audit phải **bền** qua reboot/ngắt điện; hiện gateway giữ audit trong bộ nhớ, hub ghi nối ra tệp **host** | **THEO DÕI `[GT]`** | Không | `KT-739k` đã có `GET /audit` (JSONL) + `--audit-log`. Bền thật cần `fssrv` ghi append-only + `fsync`; mở khi có ca người dùng đòi audit sống sót sau reboot ảnh |
+| **DM-11** | Audit bền | Audit chỉ ở RAM + poll 300 ms ra tệp: hub chết giữa chừng mất entry cuối | **LÁT HOST DONE (`KT-753`)** | Không | Sink đồng bộ ở gateway-core: hub ghi JSONL + `sync_all()` **trước Ack** (bỏ poll thread); test `audit_log_survives_hub_kill9_after_ack` (WS→Ack→SIGKILL⇒ còn trên đĩa). Lát `fssrv` trong guest chờ đúng trigger của phiếu (ca người dùng đòi audit sống qua reboot ảnh/host mất điện); IPC `open/stat/seek/write/sync` đã đủ, không cần sửa spec |
 ---
 
 ## Mẫu mở phiếu mới

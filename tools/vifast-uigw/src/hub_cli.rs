@@ -8,7 +8,7 @@
 //! bảng console, dựng `Snapshot` từ dữ liệu **thật** rồi nạp cùng đường.
 
 use std::collections::VecDeque;
-use std::io::{self, Write};
+use std::io;
 use std::process::ExitCode;
 use std::sync::{mpsc, Arc};
 use std::thread;
@@ -128,36 +128,15 @@ pub fn run(args: &[String]) -> ExitCode {
     };
     println!("vifast-uigw hub listening on http://{}", srv.addr());
 
-    // **G4-hosted** — ghi nối nhật ký kiểm toán ra tệp (gateway giữ audit trong bộ nhớ; tệp là bản
-    // bền tối thiểu, chưa cần `fssrv`). `GET /audit` phục vụ **cùng** dữ liệu cho agent.
+    // **G4-hosted + DM-11 lát host (`KT-753`)** — ghi nối nhật ký kiểm toán ra tệp **đồng bộ**:
+    // sink ghi + `sync_all()` trong `record_audit`, tức trước Ack (thread poll 300 ms cũ đã bỏ —
+    // nó vẫn mất entry sinh trong cửa sổ poll cuối khi hub chết giữa chừng). `GET /audit` vẫn
+    // phục vụ cùng dữ liệu từ RAM.
     if let Some(path) = audit_log {
-        let srv_audit = Arc::clone(&srv);
-        thread::spawn(move || {
-            let mut file = match std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&path)
-            {
-                Ok(f) => f,
-                Err(e) => {
-                    eprintln!("# hub: không mở được audit-log `{path}`: {e}");
-                    return;
-                }
-            };
-            let mut seen = srv_audit.audit_len();
-            loop {
-                thread::sleep(Duration::from_millis(300));
-                let (body, total) = srv_audit.audit_jsonl_from(seen);
-                if body.is_empty() {
-                    continue;
-                }
-                if file.write_all(body.as_bytes()).is_err() || file.flush().is_err() {
-                    eprintln!("# hub: lỗi ghi audit-log `{path}`");
-                    return;
-                }
-                seen = total;
-            }
-        });
+        if let Err(e) = srv.set_audit_file(std::path::Path::new(&path)) {
+            eprintln!("# hub: không mở được audit-log `{path}`: {e}");
+            return ExitCode::from(1);
+        }
     }
 
     if let Some(serial) = serial {

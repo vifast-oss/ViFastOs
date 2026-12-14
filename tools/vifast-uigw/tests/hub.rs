@@ -987,3 +987,58 @@ fn health_endpoint_reports_live_counters() {
     assert!(http.contains("\"seq\":"), "body /health thiếu seq: {http}");
     drop(cli);
 }
+
+#[test]
+fn audit_log_survives_hub_kill9_after_ack() {
+    // **DM-11 lát host (`KT-753`)**: gửi lệnh qua WS, nhận Ack, rồi SIGKILL hub NGAY (trước nhịp
+    // poll 300 ms cũ). Entry audit phải còn trên đĩa vì sink ghi + sync_all nằm **trước** Ack.
+    // Mã cũ (poll thread): entry sinh trước lúc chết chưa kịp ghi ⇒ file thiếu dòng ⇒ đỏ.
+    let tmp = std::env::temp_dir().join(format!("uigw-audit-kill9-{}.jsonl", std::process::id()));
+    let _ = std::fs::remove_file(&tmp);
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_vifast-uigw"))
+        .args(["hub", "--bind", "127.0.0.1:0", "--audit-log"])
+        .arg(&tmp)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn hub");
+    let stdout = child.stdout.take().expect("stdout hub");
+    let reader = std::thread::spawn(move || {
+        let mut line = String::new();
+        let mut br = std::io::BufReader::new(stdout);
+        use std::io::BufRead as _;
+        let _ = br.read_line(&mut line);
+        line
+    });
+    let banner = reader.join().expect("đọc banner");
+    let addr = banner
+        .split("http://")
+        .nth(1)
+        .map(|t| t.trim())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| panic!("banner hub không có địa chỉ: {banner:?}"));
+    let addr = addr.to_string();
+
+    let mut cli = GatewayClient::connect(&addr, "local", 0).expect("client");
+    cli.attach(None).expect("attach");
+    cli.request_write().expect("xin lease");
+    cli.run_terminal_cmd("echo kill9-check").expect("gửi lệnh");
+    // Ack đã về ⇒ theo hợp đồng mới, bản ghi audit đã sync xuống đĩa.
+    child.kill().expect("SIGKILL hub");
+    let status = child.wait().expect("hub phải thoát sau kill");
+    assert!(
+        !status.success(),
+        "hub bị SIGKILL nên mã thoát phải là thất bại: {status:?}"
+    );
+
+    let body = std::fs::read_to_string(&tmp).expect("đọc audit-log sau kill");
+    assert!(
+        body.contains("\"outcome\":\"allowed\""),
+        "thiếu dòng allowed sau kill-9: {body:?}"
+    );
+    assert!(
+        body.contains("kill9-check"),
+        "thiếu summary của lệnh: {body:?}"
+    );
+    let _ = std::fs::remove_file(&tmp);
+}

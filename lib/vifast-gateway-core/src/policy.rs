@@ -112,12 +112,18 @@ struct RateBucket {
     count: u32,
 }
 
+/// Đích ghi audit đồng bộ do hub cài (xem `Policy::set_audit_sink`).
+pub type AuditSink = alloc::boxed::Box<dyn FnMut(&AuditEntry) + Send>;
+
 /// Điểm thi hành chính sách duy nhất của Gateway.
 pub struct Policy {
     scopes: BTreeMap<Actor, ActorScope>,
     rates: BTreeMap<Actor, RateBucket>,
     rate_window_ticks: u64,
     audit: Vec<AuditEntry>,
+    /// **DM-11 lát host (`KT-753`)**: đích ghi audit đồng bộ (hub cài = ghi JSONL + `sync_all`
+    /// **trước khi** Ack chảy về client). `None` = chỉ giữ RAM (đường cũ, test/sim không đổi hành vi).
+    sink: Option<AuditSink>,
 }
 
 impl Default for Policy {
@@ -133,6 +139,7 @@ impl Policy {
             rates: BTreeMap::new(),
             rate_window_ticks: rate_window_ticks.max(1),
             audit: Vec::new(),
+            sink: None,
         }
     }
 
@@ -227,8 +234,22 @@ impl Policy {
         }
     }
 
+    /// Cài đích ghi audit đồng bộ (xem `sink`). Hub dùng để bản ghi xuống đĩa + `sync_all` ngay
+    /// trong `record_audit` ⇒ client nhận `Ack` chỉ sau khi bản ghi đã bền ở host.
+    pub fn set_audit_sink(&mut self, sink: AuditSink) {
+        self.sink = Some(sink);
+    }
+
+    /// Có đích ghi đồng bộ đang gắn không (hub/`GET /health` chẩn đoán).
+    pub fn audit_sink_attached(&self) -> bool {
+        self.sink.is_some()
+    }
+
     pub fn record_audit(&mut self, entry: AuditEntry) {
-        self.audit.push(entry);
+        self.audit.push(entry.clone());
+        if let Some(sink) = self.sink.as_mut() {
+            sink(&entry);
+        }
     }
 
     pub fn audit_log(&self) -> &[AuditEntry] {

@@ -364,6 +364,16 @@ Terminal. Test: `guest_file_open_routes_to_cat_and_updates_preview` (đỏ trư�
 assertion HTTP cho `/app.js`/`/proto.js`, id duy nhất và nhãn panel ở `http_audit_route_serves_jsonl`.
 Chưa kiểm thị giác bằng browser thật — ghi rõ để sau.
 
+## 3t. Audit bền tối thiểu ở host: ghi + `sync_all` trước Ack (`KT-753` / `DM-11` lát host)
+
+Trước đây hub poll audit mỗi 300 ms ra tệp (`flush`, không `sync_all`): hub chết trong cửa sổ
+poll là mất entry cuối, host mất điện là mất cả khi đã ghi vào page cache. Nay `Policy` có sink
+đồng bộ (`AuditSink`): `record_audit` gọi sink ngay trong cùng lượt xử lý, hub ghi một dòng JSONL
++ `sync_all()` **trước khi Ack chảy về client** — Ack đã về là bản ghi đã ở trên đĩa. Test thật:
+spawn `vifast-uigw hub --audit-log`, gửi lệnh qua WS, nhận Ack, `SIGKILL` hub, đọc file còn dòng
+`allowed` với summary của lệnh (mã poll cũ đỏ ở đây). Phần ghi trong guest qua `fssrv` vẫn chờ
+đúng trigger của `DM-11` (audit sống qua reboot ảnh/mất điện host) — IPC đã đủ, không sửa spec.
+
 ## 4. Cách chạy trên QEMU (G1-b, khi có `DM-02`)
 
 ```bash
