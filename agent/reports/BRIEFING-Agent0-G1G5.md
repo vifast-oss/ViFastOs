@@ -34,6 +34,14 @@ web UI DOM thuần). Shell U-mode phát `Event::Snapshot` dạng **hex text** tr
 ```
 
 ```text scope=agent/JOURNAL/g1-cong.log
+# T2 #78 @411d6d59 PASS 103/103 — bản sửa ack đơn điệu (KT-769) đi qua cổng đầy đủ
+# gate-steps registered=103 ran=103 skipped=0 failed=0
+# step-time-total  1073025 ms  TỔNG gate --fast (T2)
+# product-smp trong cổng: `ok 33 - smp4: # tlb timeouts=0`, `ok 51 - smp8: # tlb timeouts=0`,
+#   `# product-smp: tlb remote=1 shootdowns=45 acks=315 timeouts=0`, `ok 54 - targets=315 = acks`
+```
+
+```text scope=agent/JOURNAL/g1-cong.log
 # T2 #76 @f31317e6 PASS 103/103 — ca QEMU **UI trong guest** xanh trong cổng (KT-760/765)
 # gate-steps registered=103 ran=103 skipped=0 failed=0
 # step-time-total  1064731 ms  TỔNG gate --fast (T2)

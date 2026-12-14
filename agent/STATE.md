@@ -5,7 +5,7 @@ Lịch sử trước đợt dọn lưu tại tag **`docs-archive-2026-12`**.
 
 ```
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-13 (G1 ĐẠT + G2/G3/G4 một phần, 0 dòng kernel) ===
-HEAD          : `de90a6cd` (sổ T2 `KT-766`) — **T2 #76 PASS 103/103 `@f31317e6`** + **nightly #12 PASS 3/3 `@798cb439`**; `check` PASS; **ca QEMU UI trong guest xanh trong cổng** (`KT-760`).
+HEAD          : `3cf69b71` (sổ T2 `KT-769`) — **T2 #78 PASS 103/103 `@411d6d59`** + **nightly #12 PASS 3/3 `@798cb439`**; `check` PASS; ca QEMU UI xanh; **gốc #2 của `DM-09` đã vá** (`KT-769`, ack đơn điệu).
 KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai chiều + `Files (guest)` từ `ls` thật);
                 **G3 một phần** (2 tab đồng bộ + nối lại `last_seq` ⇒ **delta** nếu còn cửa sổ, **Snapshot** nếu đã trượt
                 256 sự kiện — live `--g3`, `--g3b`);
@@ -15,7 +15,7 @@ KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai ch
 ĐIỂM VÀO      : `./bin/vifast ui` (demo) · `./bin/vifast ui live --fs --render /tmp/ui.svg` (QEMU thật) ·
                 `agent/reports/BRIEFING-Agent0-G1G5.md` (một trang bàn giao) · `agent/NOW.md` ·
                 `agent/JOURNAL/g1a-bridge.md` (§3a–§3r) · `agent/JOURNAL/t2-50-binary-console-bai-hoc.md` (bài học `0x00` làm `grep` coi log là binary)
-CỔNG GẦN NHẤT : **T2 #76 PASS 103/103 `@f31317e6`** — `# step-time-total 1064731 ms`, `kernel-inputs=279d315fa8a09a05`; ca QEMU UI trong guest xanh trong cổng
+CỔNG GẦN NHẤT : **T2 #78 PASS 103/103 `@411d6d59`** (wall 1073025 ms, `kernel-inputs=609e49ac57376446`; `product-smp` `timeouts=0` trong cổng); trước đó **T2 #76 PASS 103/103 `@f31317e6`** — `# step-time-total 1064731 ms`, `kernel-inputs=279d315fa8a09a05`; ca QEMU UI trong guest xanh trong cổng
                 (`ok 4 - gpu.sh`, elf 86368 B). T2 #74 cùng HEAD đỏ 1 bước do flake `T-INFRA` (bước 90 vishell/netsrv), đã phân loại một lần.
                 **nightly #12 PASS 3/3 `@798cb439` cây SẠCH** (`dirty=0`, `inputs=5c7d4c30ccb6f588`):
                 L1-full 1052 s + Miri 1772 s + đột biến 3093 s; `check-nightly-evidence` 7/7 run, 
