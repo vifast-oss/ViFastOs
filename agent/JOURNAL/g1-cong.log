@@ -214,3 +214,7 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 # KT-775 — web ĐÃ responsive (`viewport` + `@media (max-width: 820px)` đổi grid về một cột); thêm test máy kiểm
 #   đỏ-trước: bỏ khối `@media` khỏi `tools/vifast-uigw/web/index.html` ⇒ `test result: FAILED. 0 passed; 1 failed`
 #   xanh: `test web_index_co_viewport_va_media_responsive ... ok` + `test result: ok. 1 passed; 0 failed`
+# transcript sống `uigw-live.sh --all --seconds 10` @32dc7265 — chạy lại trên HEAD cuối (sau KT-769 ack + KT-771 LTO)
+# live: render ok 1844048 B ⇒ /tmp/uigw-all.png
+# live: OK — shell thật trả về danh sách tiến trình, khung Snapshot đi qua bridge
+# lines=74 rc=0 — **giống hệt** lượt @85347cbd (cùng số dòng, cùng 1844048 B) ⇒ LTO + sửa ack KHÔNG đổi hành vi UI
