@@ -232,3 +232,31 @@ thuật." hiện đúng dấu gạch ngang dài thay vì dấu hỏi.
 
 **Bài học**: một tệp `docs/guides/k6-harness.md` **ghim SHA** trong bảng legacy — sửa nó là mất
 ghim; đã revert. Trước khi sửa tài liệu cũ phải kiểm `test/rules/numbers-policy.toml`.
+
+## Tái cấu trúc `D2-372` (2026-12-15, `KT-787..KT-793`) — bỏ v1/v2, cắt guides, tối ưu làn
+
+**Vì sao**: chưa phát hành bản nào ⇒ không cần giữ hai thế hệ tài liệu (`docs/v1/`, `docs/v2/`), không
+cần 22 tệp guides là báo cáo KT đã xong. Người dùng cấp quyền Agent 0: "tài liệu hay test cũ ràng buộc
+không hiệu quả thì cứ mạnh dạn cải tiến".
+
+**Đã làm**:
+* Xoá **106 tệp** `docs/v1/` + `docs/v2/`; chắt phần còn giá trị vào `docs/hien-trang/07-lich-su-v1-v2.md`
+  (bảy lỗi v1 + bảng mốc K; toàn văn ở tag `v1-archive`/`docs-archive-2026-12`).
+* Sửa mọi luật/tiêu chí phụ thuộc: `criteria.toml` (bỏ bản trích nguồn v1/v2), `selfbreak.sh` (ca phá
+  luật bảy chuyển sang `K6-DOD`; bỏ dòng chèn v1/v2 vào index), `verify-numbers.py` (**lỗi thật**: khối
+  DOD lọc dòng bắt đầu `|` nên dòng `N1 | …` không bao giờ được kiểm), `doc-inventory.py`, `mutants.py`.
+  `kt76-criteria.txt` + `K6-DOD.md` đăng ký `[[legacy]]` ghim SHA (lịch sử, tự ghi không hiệu lực).
+* Xoá **13 tệp** `docs/guides/k6-*.md` cũ (giữ bốn tệp vận hành + hai toml ABI + `k1b` vì test Rust
+  `include_str!`); gỡ chín mục legacy, sửa comment + một link chết.
+* **Tối ưu cổng**: cho `step_clippy_kernel` target dir riêng (`target/clippy-kernel`) và đặt vào làn nền A.
+  Số đo trung thực: `main` giảm mạnh nhưng làn A lên ngang phần chặn pha một, đuôi vẫn dài ⇒ wall chỉ
+  giảm ~6% (T2 #82 → #84). Nút cổ chai thật là **45 lượt clippy bare-metal** (~30% T2, ~85% `check`).
+* **Thêm độ phủ thật**: `vifast-rt` (16 ca) lần đầu vào cổng; `--cfg rt_alloc` cho `u1b-std`/`urt`
+  (thêm 2+10 ca); ba chỗ fail-open khi thiếu python3 → fail-closed.
+* **Sửa selftest đỏ**: `persist-umode.sh` thêm chuẩn phân loại `qg_infra` (F7); `measure-key` ca "không
+  đặt biến" chạy môi trường sạch ⇒ `t0 --selftest` từ FAIL lên **PASS**.
+* Cổng: `check` xanh, **T2 #84 PASS** (`@714707de`, wall 1060.6 s), **nightly #18 PASS 3/3** (`@8cb690d3`,
+  `inputs=fac03fc3d3831d53`, cây sạch).
+
+**Bài học**: `f7_tail_case` lấy đoạn từ `qg_infra after` tới `echo PASS` — đặt `qg_infra after` sát verdict
+như `ktest.sh` thì ca mới đúng; `measure-key` ca "không đặt biến" cần `env -u` vì `util.sh` export ghim.

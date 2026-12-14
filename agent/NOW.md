@@ -4,6 +4,18 @@
 
 ## Trọng tâm hiện tại
 
+- **Tái cấu trúc `D2-372` (2026-12-15, `KT-787..KT-793`)**:
+   - **Bỏ `docs/v1/` + `docs/v2/`** (chưa phát hành ⇒ không giữ hai thế hệ tài liệu); chắt vào
+     `docs/hien-trang/07-lich-su-v1-v2.md`. Bỏ các tệp `docs/guides/k6-*.md` cũ; giữ nhóm tệp vận hành
+     + hai toml ABI + `k1b-tcb-transition.md` (test Rust đọc). **`spec/v1-parity.toml` giữ** (danh sách
+     lệnh shell là tiêu chí K6 đang chạy).
+   - **Cổng**: wall T2 giảm nhẹ sau tối ưu làn (số đo ở `agent/JOURNAL/g1-cong.log`, T2 #83/#84) — nút cổ
+     chai thật là **các lượt clippy bare-metal**, chiếm phần lớn T2 và gần hết `check`. Bước clippy
+     kernel giờ có target dir riêng và ở làn nền A.
+   - **Thêm độ phủ thật**: `vifast-rt` lần đầu vào cổng; `--cfg rt_alloc` cho `u1b-std`/`urt`; ba chỗ
+     **fail-open python3** → fail-closed; `t0 --selftest` từ FAIL lên PASS.
+   - Nightly #18 (`@8cb690d3`, `inputs=fac03fc3d3831d53`) PASS 3/3, cây sạch.
+
 0. **Quy trình mượt hơn (`KT-740..KT-742`, `agent/JOURNAL/quy-trinh-phat-trien.md`)**:
    - Đo được: T2 #47 wall **1715347 ms** nhưng làn `sau6` gánh **1192 s**/1888 s thời gian bước ⇒ cổng chậm vì
      **mất cân làn**, không vì thiếu CPU. Sau khi chia làn theo **tài nguyên** (không chia đều): T2 #49 wall
