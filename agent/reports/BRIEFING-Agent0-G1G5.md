@@ -10,7 +10,7 @@ Cập nhật: sáng Chủ nhật. Mọi con số dưới đây dán nguyên văn
 | Live QEMU thật | `./bin/vifast ui live --fs` | shell thật → khung hex → hub → cây có `pid=` thật |
 | Đa client + resume | `./bin/vifast ui live --two-tabs --g3 --g3b` | delta khi còn cửa sổ log, **Snapshot** khi đã trượt khỏi cửa sổ |
 | Policy | `./bin/vifast ui live --g4 --g4b --g4c` | rate limit, phá huỷ hai pha (vé→duyệt), scope remote/local |
-| Renderer | `... --render /tmp/ui.svg` hoặc `... --render /tmp/ui.png` | SVG nhiều cột / PNG bằng font của `gpu_console` |
+| Renderer | `... --render /tmp/ui.svg` hoặc `... --render /tmp/ui.png` | SVG nhiều cột / PNG bằng font 16×16 (`glyph16`: Việt đủ dấu + CJK) |
 | Xem lại log | `vifast-uigw render --from-log <log> --out ui.png --scale <hệ số>` | ảnh phóng to từ log, không cần QEMU |
 | **Toàn bộ bằng chứng** | `./bin/vifast ui live --all --seconds <n>` | fs, hai tab, resume delta, phá huỷ, scope, overflow, hạn mức, render trong **một** lần boot |
 | **Lặp một bước (quy trình)** | `./bin/vifast gate --fast --no-cache --only <ids>` | chỉ bước đã nêu, nhãn `PARTIAL`, **không** phải bằng chứng (`KT-744`/`DM-10`) |
@@ -81,7 +81,7 @@ web UI DOM thuần). Shell U-mode phát `Event::Snapshot` dạng **hex text** tr
 | G2 | một phần | terminal hai chiều + `Files (guest)` open/delete đã có; resize/stream thật cần `DM-04` (`termsrv`) |
 | G3 | một phần | hai tab + reconnect delta/Snapshot đã có; file manager trên `fssrv` (**`DM-05`**) và nhiều phiên hơn |
 | G4 | một phần | rate limit, phá huỷ hai pha, scope, audit JSONL đã có; audit **bền trên `fssrv`** = `DM-11` |
-| G5 | một phần | SVG + PNG raster bằng đúng font `gpu_console`; renderer **trong guest** trên `gpusrv` là việc tiếp theo |
+| G5 | **ĐẠT mức QEMU** | SVG + PNG host bằng font 16×16 (Việt đủ dấu + CJK); renderer **trong guest** (`gpusrv::render`) xanh trong cổng — `gpu.sh` ca UI, PPM riêng `ui.ppm`, `ui_ppm.py` (`KT-760`) |
 
 ## 4. Quyết định còn hiệu lực cho đợt này
 
@@ -91,7 +91,7 @@ web UI DOM thuần). Shell U-mode phát `Event::Snapshot` dạng **hex text** tr
 
 ## 5. Việc nên làm tiếp (theo thứ tự giá trị)
 
-* Renderer **trong guest** (`gpusrv` + `inputsrv`) dùng lại đúng cây này — mở G5 thật.
+* Renderer **thường trú** hai chiều (`gpusrv` + `inputsrv` nhận event sống) — `DM-02`/`DM-04`; bản one-shot đã xong (`KT-760`).
 * `DM-11`: audit bền trên `fssrv` (đang ghi JSONL ở host).
 * `DM-04`/`DM-05` khi cần terminal stream / file manager thật trong ảnh.
 * Kiểm thị giác web UI (hiện đã kiểm bằng assertion HTTP, chưa chụp màn hình trong CI).

@@ -9,7 +9,7 @@ Toàn bộ driver và dịch vụ hệ thống nằm trong workspace [`user/Carg
 | Runtime | `runtime` (`vifast-urt`), `rt` (`vifast-rt`), `u1b-std` | Shim syscall, allocator bump/heap, `MmioRegion`/`DmaBuf`/`DmaRegion::map_from_cap`, `exec`, PoC Rust `std` PAL |
 | Định danh & Tiến trình | `namesrv`, `programs` (`procsrv`, `shell`…) | Đăng ký/tra cứu endpoint qua `ns.vidl`; giám sát `Exit`/`wait`/`kill`; shell sản phẩm |
 | Bus & Driver chung | `pcidrv`, `virtio-u` | Quét PCI BAR, transport VirtIO U-mode thuần `forbid(unsafe_code)` + `FakeBus` test host |
-| Driver & Dịch vụ | `netsrv`, `blksrv`, `fssrv`, `gpusrv`, `inputsrv`, `rngsrv`, `nvmesrv` | Mạng (`vifast-net`), khối, FS bền (`vifast-fs`/`vfs`), 2D GPU, input, RNG, NVMe (nạp qua `exec(path)`) |
+| Driver & Dịch vụ | `netsrv`, `blksrv`, `fssrv`, `gpusrv`, `inputsrv`, `rngsrv`, `nvmesrv` | Mạng (`vifast-net`), khối, FS bền (`vifast-fs`/`vfs`), 2D GPU + renderer cây Semantic UI 16×16 vào framebuffer (`render.rs`), input, RNG, NVMe (nạp qua `exec(path)`) |
 | Shell mở rộng | `vishell` | Shell tương tác trên `vifast-rt` + `.vidl` |
 
 ## 2. Giao thức IPC chuẩn (`.vidl`)

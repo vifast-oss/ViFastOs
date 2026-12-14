@@ -259,6 +259,10 @@ D2-109C: số phải lấy từ log).
   `exec` chỉ chạy trên hart boot (hart phụ park) — chưa kiểm `exec` đồng thời hai hart.
 - **`MAX_INIT_PAGES`** (danh sách trang của loader) giới hạn ảnh U-mode ở một cỡ nhất định; ảnh
   lớn hơn ⇒ `LoadError::Image` (nguyên tử, không rò) nhưng **chưa** có ca kiểm chạm biên này.
+  Biên này **đã chạm thật** ở `KT-760`: bảng glyph 16×16 đầy đủ làm `gpu_qemu.elf` vượt ngân sách
+  trang ⇒ `# product load: … that bai kind=Image`. Cách sửa đúng luật là **giảm dữ liệu**, không
+  nới trần: tách bảng thành `FONT16_LATIN`/`FONT16_CJK` và tắt `feature = "cjk"` trong ảnh guest
+  (`KT-762/763`). Trần `MAX_ELF_BYTES` ở `proc_exec.rs` là trần **khác** (chỉ đường `spawn`).
 
 ## Bảng đối chiếu số ↔ khối `scope=` (KT-133, Q6 của Agent 0)
 

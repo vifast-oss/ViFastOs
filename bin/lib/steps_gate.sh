@@ -91,7 +91,8 @@ step_iommu_user() { bash "$V2_ROOT/test/boot/iommu-user.sh"; }
 # 0 PANIC; `-smp 1` giữ `u_harts=1`; ca âm `--negative single-hart` **phải ĐỎ** ở `u_harts>=2`.
 # 3 boot dương + 1 boot ca âm (tuần tự, 1 QEMU/lúc) ⇒ T2.
 step_product_smp() { bash "$V2_ROOT/test/boot/product-smp.sh" --negative single-hart; }
-# **KT-263**: runner virtio-gpu — QEMU + `screendump` PPM + kiểm điểm ảnh (~6 s) ⇒ T2.
+# **KT-263/760**: runner virtio-gpu — QEMU **5 lần boot** + `screendump` PPM + 3 bộ chấm điểm ảnh
+# (bốn vùng màu, terminal 8×8, phím→pixel, cây UI 16×16) ⇒ T2; thời gian lấy từ `# step-time` lần T2 kế.
 step_gpu_run() { bash "$V2_ROOT/test/boot/gpu.sh"; }
 # **KT-333c (D2-243 mục 3b)** — `gpu-x86_64.sh` vào T2 **kèm ca âm "không GPU"**: ảnh build
 # không feature `gpu` nhưng QEMU vẫn có `-device virtio-gpu-pci` ⇒ bộ kiểm phải ĐỎ (không PASS giả).

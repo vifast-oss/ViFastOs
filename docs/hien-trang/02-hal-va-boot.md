@@ -17,6 +17,10 @@
 - **`BootCapLayout` v3** (`spec/abi.toml` + checker `tools/check-boot-abi.py`): cấp capability khởi tạo (`ns_ep`, untyped RAM căn 2 MiB, PCI/MMIO/IRQ/IOMMU cho dịch vụ hệ thống; app thường nhận `0xFFFF`).
 - **`Tcb.Exec`** (ABI): thay ảnh ELF trong cùng TCB bằng cap `Frame` + `VSpace` + `entry_arg` (dùng để truyền khối `argv` ở `0x280` trong IPC buffer).
 - **`spawn(path, argv)` (0-ABI, `KT-731`)**: `kernel/vifast-kbin-riscv64/src/proc_spawn.rs` tái dùng `ep::EXEC` (`SPAWN_BEGIN`/`SPAWN_REPLY` + `EXEC_DATA`/`EXEC_ARGS`/`EXEC_END`), cấp VSpace + TCB/SC mới ở ô dải probe, đặt `argv[0] = path` và trả `pid` (TCB `ObjId`) để `procsrv` `wait`/`kill`.
+- **Trần ảnh U-mode**: ảnh **boot** bị chặn bởi `MAX_INIT_PAGES` = 32 trang (`init_pages.rs`; trừ stack + IPC ⇒ thân ảnh ≤ ~22 trang);
+  đường **`spawn`** có trần riêng `MAX_ELF_BYTES` = 63 KiB (`proc_exec.rs`). Hai trần **khác nhau** — đừng lẫn. Hệ quả đã gặp:
+  bảng glyph 16×16 đầy đủ làm `gpu_qemu.elf` lên 26 trang ⇒ nạp hỏng `kind=Image`; sửa bằng **tách bảng Latin/CJK**
+  + tắt `feature = "cjk"` trong ảnh guest (`KT-762/763`), **không nới trần**.
 - **Điểm giới hạn hiện tại cần chú ý cho UI Gateway**: `MAX_PROCS = 6` trong ảnh sản phẩm riscv64 (6/6 ô boot đã kín; `spawn` mượn ô probe sau khi probe giải phóng). Khi `user/uigw` + `termsrv` + app chạy đồng thời ⇒ mở Demand Ticket `DM-02` trong [`../../agent/DEMAND.md`](../../agent/DEMAND.md).
 
 ## 3. Lưu ý tránh hồi quy

@@ -11,24 +11,26 @@ KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai ch
                 256 sự kiện — live `--g3`, `--g3b`);
                 **G4 một phần** (rate limit 30/cửa sổ, phá huỷ hai pha `NeedsConfirmation → Local Confirm`, scope:
                 remote bị `Forbidden` ở lease còn local ghi được — live `--g4`, `--g4b`, `--g4c`);
-                **G5 một phần** (SVG + PNG raster bằng font `gpu_console`).
+                **G5 ĐẠT mức QEMU** (SVG + PNG host bằng font 16×16; renderer **trong guest** xanh ở T2 #76 qua `gpu.sh` ca UI).
 ĐIỂM VÀO      : `./bin/vifast ui` (demo) · `./bin/vifast ui live --fs --render /tmp/ui.svg` (QEMU thật) ·
                 `agent/reports/BRIEFING-Agent0-G1G5.md` (một trang bàn giao) · `agent/NOW.md` ·
                 `agent/JOURNAL/g1a-bridge.md` (§3a–§3r) · `agent/JOURNAL/t2-50-binary-console-bai-hoc.md` (bài học `0x00` làm `grep` coi log là binary)
-CỔNG GẦN NHẤT : **T2 #71 FAIL 101/103 `@7fe725b8`** — `# step-time-total 1075269 ms`, `kernel-inputs=fd53705354ba82cd`; đỏ 2 bước: `virtio-gpu` (KT-754 ghi đè PPM terminal — lỗi thật, đã rút đầu nối trong đợt này) + `product-smp` (# tlb timeouts=1, `T-INFRA`/`DM-09`, phân loại 1 lần `checks=56 fails=0`); lượt xanh đầy đủ gần nhất vẫn là **T2 #70 PASS 103/103 `@24a0a908`**.
+CỔNG GẦN NHẤT : **T2 #76 PASS 103/103 `@f31317e6`** — `# step-time-total 1064731 ms`, `kernel-inputs=279d315fa8a09a05`; ca QEMU UI trong guest xanh trong cổng
+                (`ok 4 - gpu.sh`, elf 86368 B). T2 #74 cùng HEAD đỏ 1 bước do flake `T-INFRA` (bước 90 vishell/netsrv), đã phân loại một lần.
                 **nightly #12 PASS 3/3 `@798cb439` cây SẠCH** (`dirty=0`, `inputs=5c7d4c30ccb6f588`):
                 L1-full 1052 s + Miri 1772 s + đột biến 3093 s; `check-nightly-evidence` 7/7 run, 
                 `build-identity` PASS. Lượt #11 trước đó xanh nhưng `dirty=1` nên **bị từ chối** 
                 (`E_BUILD_DIRTY`) — đã xoá, giữ dấu vết; bài học: **không sửa tệp khi cổng/nightly đang chạy**.
                 T2 #53 đỏ 1/103 vì 87/88 cùng bind cổng `45678` (sửa bằng luật làn theo tài nguyên, `KT-743`).
-G5            : ĐẠT mức host (2 encoder) — `render --out ui.svg|ui.png`: SVG (3 cột, clipPath) + **PNG 960×640** bằng đúng font
-                `vifast-virtio::gpu::FONT_8X8`; `--from-log` phát lại log không cần QEMU, `--scale 2` ⇒ 1920×1280.
+G5            : ĐẠT mức **host + guest** — `render --out ui.svg|ui.png`: SVG (3 cột, clipPath) + **PNG** bằng font 16×16
+                (`glyph16`: tiếng Việt đủ dấu + CJK; ASCII phóng 2× nên nét 8×8 cũ giữ nguyên); renderer **trong guest**
+                (`gpusrv::render`) vẽ cùng cây và xanh trong cổng (PPM riêng `ui.ppm`, `ui_ppm.py`); `--from-log` phát lại log không cần QEMU.
 KIẾN TRÚC     : 5 tầng + Lõi Kép (`StaticStore` + `UntypedStore`), 0 driver trong kernel, 3 arch + UEFI, `spawn` 0-ABI (`KT-731`),
 K6            : 18 ĐẠT / 3 MỘT PHẦN (`G4`, `N1`, `N3`) / 0 KHÔNG / 1 N/A — bảng `agent/JOURNAL/K6-EVIDENCE-CURRENT.md`.
 TASK          : `KT-739…KT-739x` DONE (G1→G5 mức host); `KT-740..744` quy trình (`KT-744`: `gate --only`); `KT-745..764` (`KT-747` health, `KT-751` web, `KT-752` DM-08, `KT-753` DM-11 host, `KT-754` renderer guest MVP, `KT-757` font 16×16 tiếng Việt+CJK, `KT-760` ca QEMU UI + trần trang, `KT-762/763` tách bảng); `KT-732` BLOCKED; `DM-08` (thay hẳn) chờ A0, `DM-09/11` mở.
 ĐANG CHẠY    : UI + guest + virtio host đều xanh sau `KT-757/758`; sống trên QEMU thật: ps hex, `Files (guest)` open/rm, 2 tab, delta + Snapshot, rate limit,
                 phá huỷ hai pha, scope remote/local. Tiếp tục tới 10:00 hôm sau (2026-12-15); tài nguyên free nên việc nhẹ chạy song song bằng nhiều
                 sub-agent khi cần, việc nặng (cổng/nightly/QEMU) vẫn tuần tự để không chồng tài nguyên; `DM-08`/`DM-11`,
-                renderer trong guest (`gpusrv`) là các lát kế tiếp theo thứ tự giá trị.
+                renderer **thường trú** hai chiều (`DM-02`/`DM-04`) là lát kế tiếp (bản one-shot đã xong).
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===
 ```

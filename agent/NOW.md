@@ -51,7 +51,7 @@
      `./bin/vifast ui build`; web có panel `Tiến trình trên guest` + `Tệp trên guest` (nút Mở/Xoá chạy thật).
    - **G5 lát đầu**: `vifast-uigw render --out ui.svg` + `tools/uigw-live.sh --render /tmp/g5-ui.svg`
      — cùng cây Semantic UI nhưng vẽ SVG (3 cột Terminal/Files/Processes), không cần browser.
-   - **G5 raster**: `... --render /tmp/g5-ui.png` vẽ **PNG** bằng đúng font 8×8 của `gpu_console`
+   - **G5 raster**: `... --render /tmp/g5-ui.png` vẽ **PNG** bằng font 16×16 (`glyph16`)
      (tự đóng gói PNG, không crate ảnh; 10/10 test render); `--from-log <log>` phát lại log KHÔNG cần
      QEMU, `--scale 2` cho ảnh 1920×1280.
    - Bài học T2 #50 (byte `0x00` làm `grep` coi log là binary): `agent/JOURNAL/t2-50-binary-console-bai-hoc.md`.
@@ -76,8 +76,8 @@
 - **Việc nặng kế tiếp**: `T2` + `nightly --core` trên HEAD chốt **đã xanh** (T2 #76 `/ nightly #12);
   lượt kế chỉ cần khi HEAD đổi bao đóng kernel — kiểm `./bin/vifast scope --since <HEAD cũ>`.
 - **`DM-08`** (định danh 2 hash) chờ duyệt; **`DM-10`** đã đóng bằng `KT-744` (`gate --only` lặp, nhãn
-  `PARTIAL`); **`DM-09`** (gốc kernel `tlb timeouts`) vẫn mở. Nightly hiện hành để tái dùng là #10
-  (`@5bfcf928`, `inputs=7251d0e509fc14cf`) — kiểm bằng `./bin/vifast scope` trước khi chạy lại.
+  `PARTIAL`); **`DM-09`** (gốc kernel `tlb timeouts`) vẫn mở. Nightly hiện hành để tái dùng là **#12**
+  (`@798cb439`, `inputs=5c7d4c30ccb6f588`) — kiểm bằng `./bin/vifast scope` trước khi chạy lại.
 - **`KT-740` (G2)**: `user/termsrv` bọc shell thật qua `spawn` (`KT-731`) — mở Demand Ticket `DM-02` / `DM-04` trong [`agent/DEMAND.md`](DEMAND.md) ngay khi test đỏ đụng giới hạn `MAX_PROCS=6` hoặc `term.vidl`.
 
 ## 8 việc gần nhất đã chốt

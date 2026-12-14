@@ -10,6 +10,6 @@ description = "KT-738: Headless UI Gateway hosted (HTTP + WebSocket RFC 6455 thu
 [dependencies]
 vifast-ui-proto = { path = "../../lib/vifast-ui-proto" }
 vifast-gateway-core = { path = "../../lib/vifast-gateway-core" }
-# G5: dùng **đúng bảng font 8×8** của GPU console trong guest (`vifast-virtio::gpu::FONT_8X8`),
+# G5: dùng **bảng font 16×16** của `vifast-virtio` (`glyph16`/`draw_text16`) — tiếng Việt đủ dấu + CJK;
 # không chép lại glyph ⇒ host và guest vẽ cùng một bộ chữ.
 vifast-virtio = { path = "../../lib/vifast-virtio" }

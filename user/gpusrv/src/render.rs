@@ -11,7 +11,7 @@
 //!
 //! * tô **trực tiếp** lên slice framebuffer DMA của người gọi — không canvas trung gian;
 //! * chỉ tiêu thụ `&[Node]` (dữ liệu thuần), không `Gateway`/`AppBackend`/`TreeStore` trong guest;
-//! * mỗi chuỗi đi qua `draw_text` vốn kiểm biên **fail-closed** (không kẹp thầm) — chuỗi vượt
+//! * mỗi chuỗi đi qua `draw_text16` vốn kiểm biên **fail-closed** (không kẹp thầm) — chuỗi vượt
 //!   biên thì bỏ qua có giới hạn, không panic, không ghi tràn.
 //!
 //! Renderer *thường trú* hai chiều (nhận event sống từ host/shell, phím → `Action`) là

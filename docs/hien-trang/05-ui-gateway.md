@@ -24,7 +24,7 @@ Lộ trình lát dọc: [`../ROADMAP.md`](../ROADMAP.md). Nhu cầu kernel phát
 ## 3. Chạy nhanh (vòng lặp tính bằng giây)
 
 ```bash
-cargo test -p vifast-ui-proto -p vifast-gateway-core -p vifast-uigw   # 65 test
+cargo test -p vifast-ui-proto -p vifast-gateway-core -p vifast-uigw   # số test hiện tại: `agent/JOURNAL/g1-cong.log`
 cargo build -p vifast-uigw
 ./target/debug/vifast-uigw serve --bind 127.0.0.1:8787                 # chỉ web + demo workspace
 ./target/debug/vifast-uigw agent --addr 127.0.0.1:8787 --tree          # đọc cây ngữ nghĩa
@@ -47,7 +47,21 @@ Khi triển khai `user/uigw` hoặc app thật trong ViFastOs mà gặp giới h
 | G2 một phần | Terminal hai chiều; **`Files (guest)`** từ `ls` thật, mỗi mục có `open`/`delete` ⇒ `cat`/`rm` trên shell thật (qua policy/lease) | live: `# shell: rm path=/hello.elf ok` rồi `ls n=0` |
 | G3 một phần | 2 tab thấy cùng cập nhật; mất mạng nối lại bằng `last_seq` ⇒ **delta**, rơi khỏi `MAX_EVENT_LOG` ⇒ tự `Snapshot` | live `--g3`: `# resume: … nodes=5 snapshot=0 text_ok=1` |
 | G4 một phần | Policy/scope: agent bị hạn mức 30 hành động/cửa sổ (`RateLimited`); phá huỷ hai pha `NeedsConfirmation → Local Confirm`; audit JSONL `GET /audit` + `hub --audit-log` | live `--g4`: `sent=35 ok=30 rejected=5`; live `--g4b`: `ticket=1 → confirm` ⇒ `README.txt` bị xoá, audit `confirmed` |
-| G5 | renderer native trên `gpusrv` dùng lại đúng protocol — chưa làm | — |
+| G5 **ĐẠT mức QEMU** | Renderer **trong guest** (`gpusrv::render`) vẽ cùng cây Semantic UI bằng font 16×16 (`glyph16`: tiếng Việt đủ dấu; CJK tắt trong ảnh guest vì ngân sách trang) | `bash test/boot/gpu.sh` ca UI (tín hiệu `-device virtio-rng-pci`, PPM riêng `ui.ppm`); xanh trong T2 #76 |
+
+### Font: hai khối glyph + `feature = "cjk"` (`KT-757`/`KT-762`)
+
+`lib/vifast-virtio/src/glyph16_table.rs` là **bảng 16×16 dùng chung** cho host PNG và renderer guest
+(`glyph16`/`glyph16_or_fallback`/`draw_text16`/`text16_width`). Bảng chia **hai khối**:
+
+* `FONT16_LATIN` — Latin + **tiếng Việt đầy đủ dấu** + dấu câu UI; **luôn** có mặt.
+* `FONT16_CJK` — Hán phổ thông + kana + Hangul mẫu; sau `feature = "cjk"`, mặc định **bật** cho
+  host (`cargo`), **tắt** trong ảnh guest (`build.rs` gọi rustc trực tiếp nên không có default
+  feature) để vừa ngân sách `MAX_INIT_PAGES` = 32 trang — xem [`k6-exec.md`](../guides/k6-exec.md).
+
+ASCII trong bảng 16×16 là **bản phóng 2×** của `FONT_8X8`, nên mọi mốc PPM/terminal cũ giữ nguyên
+từng pixel; font 8×8 chỉ còn cho **terminal byte** (`term.rs`) và console kernel. Ký tự ngoài khối
+đang bật ⇒ glyph thay thế `?` (không tô đặc ô, không mất dấu lặng).
 
 `user/uigw` **chưa cần**: mọi dữ liệu cần thiết đã đi qua console (shell là người đọc duy nhất) nên
 `DM-02` (slot tiến trình) vẫn để mở, chỉ kích hoạt khi cần stream/resize thật.

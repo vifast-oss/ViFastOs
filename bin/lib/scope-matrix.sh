@@ -81,7 +81,7 @@ table_rows() {
     printf '%s\t%s\t%s\n' \
         'runner-expect' \
         'bash test/boot/<runner>.sh; ./bin/vifast gate --fast --no-cache' \
-        'Đổi kỳ vọng/runner mới: runner hẹp 1–2 boot + ca âm fail-closed; T2 no-cache'
+        'Đổi kỳ vọng/runner mới: runner hẹp + ca âm fail-closed; T2 no-cache (gpu.sh: 5 lần boot ⇒ chạy `bash test/boot/gpu.sh` rồi T2)'
     printf '%s\t%s\t%s\n' \
         'kbin' \
         'cargo build -p vifast-kbin-<biến-thể> --target <arch>; ./bin/vifast check; ./bin/vifast gate --dev; ./bin/vifast gate --fast --no-cache' \

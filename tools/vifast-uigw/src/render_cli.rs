@@ -94,7 +94,7 @@ pub fn run(args: &[String]) -> ExitCode {
             cli.mirror.sorted_nodes()
         }
     };
-    // Đuôi tệp chọn encoder: `.png` ⇒ raster (font 8×8 của GPU console), còn lại ⇒ SVG.
+    // Đuôi tệp chọn encoder: `.png` ⇒ raster (font 16×16 `glyph16`), còn lại ⇒ SVG.
     let png = out.to_ascii_lowercase().ends_with(".png");
     let bytes = if png {
         render_png_scaled(&nodes, &title, scale)

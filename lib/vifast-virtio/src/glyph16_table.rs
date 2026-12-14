@@ -7,14 +7,17 @@
 //!
 //! # Vì sao chia hai khối (`KT-762`)
 //!
-//! Ảnh sản phẩm riscv64 có trần **`MAX_ELF_BYTES` = 63 KiB** (`proc_exec.rs`, D2-17/D2-441) —
-//! **không nới**. Bảng đầy đủ (925 glyph ≈ 29,6 KiB) làm `gpu_qemu.elf` vượt trần khi probe
-//! bắt đầu dùng `draw_text16` (đo được: 61.792 B → 106.848 B). Vì vậy bảng tách:
+//! Ảnh boot U-mode riscv64 bị chặn bởi **`MAX_INIT_PAGES` = 32 trang** (`init_pages.rs`, mảng
+//! `(VA, CapId)` của loader — **không nới**, §4.4); trừ 8 trang stack + trang IPC ⇒ ảnh phải
+//! ≤ ~22 trang ≈ 90 KB. Bảng đầy đủ (925 glyph ≈ 29,6 KiB) làm `gpu_qemu.elf` phình
+//! 61.792 B → 106.848 B = **26 trang**, nạp hỏng với `# product load: … that bai kind=Image`
+//! (`LoadError::Image` phát ra từ `init_pages.push` trả `false` — **không** phải lỗi ELF).
+//! (`MAX_ELF_BYTES` = 63 KiB ở `proc_exec.rs` là trần **khác**, chỉ áp cho đường `spawn`.) Vì vậy bảng tách:
 //!
 //! * [`FONT16_LATIN`] — Latin-1 + Latin Extended + **toàn bộ khối tiếng Việt** + dấu câu;
 //!   luôn có mặt (tiếng Việt là ngôn ngữ chính của OS).
 //! * [`FONT16_CJK`] — Hán phổ thông + kana + Hangul mẫu; **sau `feature = "cjk"`**, mặc định
-//!   **bật** (host PNG renderer cần), ảnh guest nhỏ tắt để vừa trần ELF.
+//!   **bật** (host PNG renderer cần), ảnh guest nhỏ tắt để vừa ngân sách trang.
 //!
 //! Ký tự ngoài khối đang bật ⇒ glyph thay thế `?` (`glyph16_or_fallback`) — không tô đặc ô,
 //! không mất dấu lặng như đường 8×8 cũ.
