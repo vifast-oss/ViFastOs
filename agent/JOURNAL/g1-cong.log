@@ -183,3 +183,8 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 #   (giảm 8192 B = 2 trang; 22 trang → 20 trang). Ca QEMU kiểm lại: `bash test/boot/gpu.sh` → cả 4 TAP xanh:
 #   `ok 1 - gpu.sh: virtio-gpu vẽ ở U-mode …`, `ok 2 - … terminal đồ hoạ 80×24 …`,
 #   `ok 3 - … ảnh gộp product-gpu-input …`, `ok 4 - … cây Semantic UI trong guest bằng font 16×16 …`
+# T2 #79 @b79338c0 PASS 103/103 — LTO fat (KT-771) đi qua cổng đầy đủ
+# measure-key: commit=b79338c0e356f102a01556b77be217a827a50f86 build-inputs=1ca6807a36c9babb kernel-inputs=9f59972ec938cb32 dirty=0 untracked=0 toolchain=1.100.0 seeds=1000
+# gate-steps registered=103 ran=103 skipped=0 failed=0
+# step-time-total  1062058 ms  TỔNG gate --fast (T2)
+v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
