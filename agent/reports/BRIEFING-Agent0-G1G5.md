@@ -55,6 +55,13 @@ web UI DOM thuần). Shell U-mode phát `Event::Snapshot` dạng **hex text** tr
 ```
 
 ```text scope=agent/JOURNAL/g1-cong.log
+# transcript sống `uigw-live.sh --all --seconds 10` @32dc7265 — chạy lại trên HEAD cuối (sau KT-769 ack + KT-771 LTO)
+# live: render ok 1844048 B ⇒ /tmp/uigw-all.png
+# live: OK — shell thật trả về danh sách tiến trình, khung Snapshot đi qua bridge
+# lines=74 rc=0 — **giống hệt** lượt @85347cbd (cùng số dòng, cùng 1844048 B) ⇒ LTO + sửa ack KHÔNG đổi hành vi UI
+```
+
+```text scope=agent/JOURNAL/g1-cong.log
 # transcript sống `uigw-live.sh --all --seconds 10` @85347cbd — chạy lại sau KT-751..765 (bản cũ trước các lát đó)
 # live: render ok 1844048 B ⇒ /tmp/uigw-all.png
 # live: OK — shell thật trả về danh sách tiến trình, khung Snapshot đi qua bridge
