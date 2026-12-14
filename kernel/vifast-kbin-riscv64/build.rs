@@ -111,6 +111,8 @@ const WATCH: &[&str] = &[
     // trong khi báo xanh (đúng lỗi đã xảy ra ở T2 #73: `gpu_qemu.elf` vẫn 61.792 B sau `KT-757`).
     "../../lib/vifast-virtio/src/gpu.rs",
     "../../lib/vifast-virtio/src/glyph16_table.rs",
+    "../../lib/vifast-virtio/src/glyph8x16_table.rs",
+    "../../lib/vifast-virtio/src/glyph8x16.rs",
     "../../lib/vifast-virtio/src/gpu_console.rs",
     "../../lib/vifast-virtio/src/gpudev.rs",
     "../../lib/vifast-virtio/src/input.rs",

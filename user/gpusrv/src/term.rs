@@ -45,10 +45,10 @@
 //! trỏ khối **đứng yên** (`_` ở ô hiện tại); hiệu ứng thời gian thuộc một task sau. Đọc bàn phím
 //! là việc của `inputsrv` (`term.vidl` `get`), không phải của terminal hiển thị.
 
-use vifast_virtio::gpu::{
-    fill_rect, glyph, glyph_pixel, put_pixel, DrawError, Rect, COLOR_BLACK, COLOR_WHITE, GLYPH_H,
-    GLYPH_W,
+use vifast_virtio::glyph8x16::{
+    cell_of_char, glyph8x16, glyph8x16_pixel, GLYPH8X16_H, GLYPH8X16_W,
 };
+use vifast_virtio::gpu::{fill_rect, put_pixel, DrawError, Rect, COLOR_BLACK, COLOR_WHITE};
 
 /// Số cột ký tự của lưới (`640 / 8`).
 pub const COLS: usize = 80;
@@ -65,10 +65,13 @@ pub const SCROLLBACK_LINES: usize = 160;
 
 /// Số byte một dòng (`COLS` — mỗi ô một byte ASCII, không UTF-8 nhiều byte).
 pub const LINE_BYTES: usize = COLS;
-/// Rộng một ô ký tự (pixel) — chính là `GLYPH_W` của bảng font.
-pub const CELL_W: usize = GLYPH_W;
-/// Cao một ô ký tự (pixel).
-pub const CELL_H: usize = GLYPH_H;
+/// Rộng một ô ký tự (pixel) — `GLYPH8X16_W` (8).
+///
+/// **`KT-780`** (`DM-12`): terminal đổi từ ô 8×8 sang **8×16** để có chỗ cho dấu tiếng Việt
+/// (thanh ở trên + nặng ở dưới cùng một chữ). 8 px rộng vẫn đủ nét; 16 hàng mới là thứ 8×8 thiếu.
+pub const CELL_W: usize = GLYPH8X16_W;
+/// Cao một ô ký tự (pixel) — `GLYPH8X16_H` (16).
+pub const CELL_H: usize = GLYPH8X16_H;
 /// Rộng vùng chữ (pixel) = `COLS × CELL_W`.
 pub const TEXT_WIDTH: usize = COLS * CELL_W;
 /// Cao vùng chữ (pixel) = `ROWS × CELL_H`.
@@ -79,14 +82,14 @@ pub const BACKGROUND: u32 = COLOR_BLACK;
 pub const FOREGROUND: u32 = COLOR_WHITE;
 /// Cao (pixel) của con trỏ khối: gạch chân 2 hàng cuối của ô.
 pub const CURSOR_H: usize = 2;
-/// Hàng pixel bắt đầu của con trỏ trong ô (`GLYPH_H - CURSOR_H`).
-pub const CURSOR_TOP: usize = GLYPH_H - CURSOR_H;
+/// Hàng pixel bắt đầu của con trỏ trong ô (`GLYPH8X16_H - CURSOR_H`).
+pub const CURSOR_TOP: usize = GLYPH8X16_H - CURSOR_H;
 
 // Bất biến biên dịch: lưới phải phủ **đúng** vùng chữ của framebuffer 640×480, và vòng lịch sử
 // phải chứa được ít nhất một màn hình (nếu không, "scrollback" là nói suông).
 const _: () = assert!(COLS == 80);
 const _: () = assert!(TEXT_WIDTH == 640);
-const _: () = assert!(TEXT_HEIGHT == 192);
+const _: () = assert!(TEXT_HEIGHT == 384);
 const _: () = assert!(SCROLLBACK_LINES >= ROWS);
 
 /// Bộ đếm của terminal — in **nguyên văn** vào evidence (`D2-102`: số đo, không phải số trang trí).
@@ -206,8 +209,51 @@ impl Term {
     /// Trả số byte **đã tiêu thụ** (luôn bằng `bytes.len()` — terminal không từ chối byte nào;
     /// byte lạ bị bỏ qua **có đếm** chứ không làm nghẽn người gọi).
     pub fn write(&mut self, bytes: &[u8]) -> usize {
-        for &byte in bytes {
-            self.putc(byte);
+        // **`KT-780`** — văn bản là **UTF-8**: giải mã để ký tự tiếng Việt (nhiều byte) thành **một**
+        // ô, thay vì mỗi byte thành một ô rác. Byte điều khiển (`\n`, `\r`, `0x08`) và ASCII vẫn đi
+        // thẳng đường cũ nên hành vi cũ không đổi. Ký tự ngoài bảng vẽ `?` và **đếm** vào `skipped`
+        // (không bỏ im lặng hoàn toàn).
+        let mut i = 0;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if b < 0x80 {
+                self.putc(b);
+                i += 1;
+                continue;
+            }
+            let len = if b >= 0xf0 {
+                4
+            } else if b >= 0xe0 {
+                3
+            } else if b >= 0xc0 {
+                2
+            } else {
+                0
+            };
+            if len == 0 || i + len > bytes.len() {
+                self.stats.skipped += 1;
+                self.put_printable(b'?');
+                i += 1;
+                continue;
+            }
+            match core::str::from_utf8(&bytes[i..i + len]) {
+                Ok(text) => {
+                    let ch = text.chars().next().unwrap_or('?');
+                    match cell_of_char(ch) {
+                        // `put_printable` **đã** tăng `stats.chars` — không cộng lần hai.
+                        Some(cell) => self.put_printable(cell),
+                        None => {
+                            self.stats.skipped += 1;
+                            self.put_printable(b'?');
+                        }
+                    }
+                }
+                Err(_) => {
+                    self.stats.skipped += 1;
+                    self.put_printable(b'?');
+                }
+            }
+            i += len;
         }
         bytes.len()
     }
@@ -236,7 +282,9 @@ impl Term {
                     self.erase_cell();
                 }
             }
+            // ASCII in được **hoặc** mã ô tiếng Việt `0x80..` (`KT-780`).
             0x20..=0x7e => self.put_printable(byte),
+            0x80..=0xff => self.put_printable(byte),
             _ => self.stats.skipped += 1,
         }
     }
@@ -300,7 +348,7 @@ impl Term {
     /// Vẽ màn hình lên framebuffer `width × height` / `stride` byte mỗi hàng.
     ///
     /// (1) tô **toàn khung** bằng [`BACKGROUND`] (không để lại pixel cũ ngoài vùng chữ),
-    /// (2) vẽ từng ô đã ghi bằng glyph 8×8 của `vifast_virtio::gpu` màu [`FOREGROUND`],
+    /// (2) vẽ từng ô đã ghi bằng glyph **8×16** (`vifast_virtio::glyph8x16`) màu [`FOREGROUND`],
     /// (3) vẽ con trỏ khối ở ô hiện tại.
     ///
     /// Trả **số pixel FG đã tô** — phải bằng [`Term::ink_pixels`] (bất biến của test host, và là
@@ -325,10 +373,10 @@ impl Term {
             let y = row * CELL_H;
             for (col, &byte) in line.iter().enumerate() {
                 let x = col * CELL_W;
-                let bits = glyph(byte);
-                for bit_row in 0..GLYPH_H {
-                    for bit_col in 0..GLYPH_W {
-                        if glyph_pixel(&bits, bit_col, bit_row) {
+                let bits = glyph8x16(byte);
+                for bit_row in 0..GLYPH8X16_H {
+                    for bit_col in 0..GLYPH8X16_W {
+                        if glyph8x16_pixel(&bits, bit_col, bit_row) {
                             put_pixel(
                                 fb,
                                 width,
@@ -436,9 +484,9 @@ impl Term {
 
 /// Số pixel bật của glyph `byte` từ hàng `from_row` trở xuống (`from_row = 0` ⇒ cả glyph).
 fn glyph_ink(byte: u8, from_row: usize) -> usize {
-    glyph(byte)
-        .iter()
+    let bits = glyph8x16(byte);
+    bits.iter()
         .skip(from_row)
-        .map(|bits| usize::from(bits.count_ones() as u8))
+        .map(|row| usize::from(row.count_ones() as u8))
         .sum()
 }

@@ -24,7 +24,7 @@
 # thiết bị. `gpu-x86_64.sh` giữ ca âm độc lập của nó (ảnh x86_64 không GPU, chèn `# gpu:` giả ⇒
 # ĐỎ).
 #
-# # `KT-435` — ca **thứ ba**: màn hình **terminal đồ hoạ** (80×24, glyph 8×8)
+# # `KT-435` — ca **thứ ba**: màn hình **terminal đồ hoạ** (80×24, ô **8×16** từ `KT-780`)
 #
 # Cùng ảnh `product-gpu`, thêm `-device virtio-keyboard-pci`. Probe `gpu_qemu` thấy bàn phím qua
 # ECAM (chỉ **đọc** config space — rig `product-gpu` không có cap của leaf `virtio-input`) và vẽ
@@ -44,7 +44,7 @@
 # GPU + `Frame` 4 KiB DMA bàn phím. Chương trình vẽ terminal, arm phím, **echo** ký tự vừa gõ vào
 # cùng framebuffer rồi in `# term: key a … ink_before=… ink_after=… sha_before=… sha_after=… ok=1`.
 # Runner `sendkey a` qua monitor **trước** cửa sổ poll (như `input.sh`), chờ dòng key rồi chụp
-# PPM; `term_ppm.py --expect-key a --font lib/vifast-virtio/src/gpu.rs --cell 23,7` kiểm
+# PPM; `term_ppm.py --expect-key a --font lib/vifast-virtio/src/glyph8x16_table.rs --cell 23,7` kiểm
 # **từng bit** ô ký tự theo **nguồn font thật** + `ink_after − ink_before` == số pixel bật của
 # glyph. Ảnh gộp là **ảnh riêng** (`build_image_gi`) vì feature khác `product-gpu`.
 #
@@ -498,7 +498,7 @@ boot_term_key() {
 
 # `term_key_check <log> <out> <shot>` — chấm ca **phím → pixel** (`KT-435b`): dòng nghiệm thu do
 # U-mode in, `sendkey` thật của runner, hai thiết bị trong **một** tiến trình, và ảnh PPM có
-# **đúng glyph** ở ô `(23,7)` do `term_ppm.py --expect-key` kiểm từ nguồn font (`FONT_8X8`).
+# **đúng glyph** ở ô `(23,7)` do `term_ppm.py --expect-key` kiểm từ nguồn font (`FONT8X16`, `KT-780`).
 term_key_check() {
     local log="$1" out="$2" shot="$3" rc=0 n before after
     n="$(grep -cE -- "$TERM_KEY_EVIDENCE_RX" "$log" || true)"
@@ -550,7 +550,7 @@ term_key_check() {
         return 1
     fi
     if "$PYTHON" "$HERE/term_ppm.py" "$shot" --evidence "$out" --expect-key a \
-        --font "$V2_ROOT/lib/vifast-virtio/src/gpu.rs" --cell 23,7 \
+        --font "$V2_ROOT/lib/vifast-virtio/src/glyph8x16_table.rs" --cell 23,7 \
         >"$LOGDIR/gpukey-ppm.log" 2>&1; then
         local checks
         checks="$(sed -n 's/^# term_ppm: \([0-9][0-9]*\) kiểm.*/\1/p' "$LOGDIR/gpukey-ppm.log" | tail -1)"
@@ -756,7 +756,7 @@ main() {
     fi
     if [ "$bad" -eq 0 ] && [ "$term_ok" -eq 1 ] && [ "$gpukey_ok" -eq 1 ] && [ "$ui_ok" -eq 1 ]; then
         echo "ok 1 - gpu.sh: virtio-gpu vẽ ở U-mode (4 vùng màu đúng trên PPM) + ca âm vắng thiết bị"
-        echo "ok 2 - gpu.sh: terminal đồ hoạ 80×24 vẽ bằng glyph 8×8 (PPM có chữ, số pixel khớp mô hình)"
+        echo "ok 2 - gpu.sh: terminal đồ hoạ 80×24 vẽ bằng glyph 8×16 (PPM có chữ Việt đủ dấu, pixel khớp mô hình)"
         echo "ok 3 - gpu.sh: ảnh gộp product-gpu-input — phím 'a' thành pixel trong MỘT tiến trình (PPM đúng glyph ở ô 23,7)"
         echo "ok 4 - gpu.sh: cây Semantic UI trong guest bằng font 16×16 (PPM có chữ tiếng Việt/CJK, mực khớp evidence)"
         echo "# log: $pos_log $neg_log $term_log $key_log $ui_log"

@@ -52,7 +52,10 @@ HEIGHT = 480
 MAXVAL = 255
 BG = (0, 0, 0)
 FG = (255, 255, 255)
-CELL = 8
+# **`KT-780`** (`DM-12`): terminal dùng ô **8×16** (rộng 8 để đủ nét chữ Việt, cao 16 để có chỗ
+# cho dấu thanh ở trên **và** dấu nặng ở dưới). 80 × 24 × 16 = 640×384 px vẫn trong khung 480.
+CELL_W = 8
+CELL_H = 16
 TEXT_COLS = 80
 TEXT_ROWS = 24
 #: Sàn "có chữ thật": 24 dòng × 80 cột đầy chữ ≈ 7.800 pixel; ngưỡng 3.000 vẫn chặn mọi ảnh
@@ -78,9 +81,12 @@ KEY_EVIDENCE_RX = re.compile(
 )
 
 #: Đường dẫn **nguồn font** mặc định của bộ kiểm (một nguồn với driver vẽ: `vifast_virtio::gpu`).
+# **`KT-780`** — nguồn font là bảng **8×16** (`glyph8x16_table.rs`), một nguồn với driver vẽ
+# (`vifast_virtio::glyph8x16`, đường mà `term.rs` dùng). Bảng 8×8 của `gpu.rs` không còn dùng cho
+# terminal, nên đọc nó sẽ chấm sai mô hình.
 FONT_PATH = os.path.normpath(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "lib",
-                 "vifast-virtio", "src", "gpu.rs")
+                 "vifast-virtio", "src", "glyph8x16_table.rs")
 )
 
 FAILS = 0
@@ -157,9 +163,9 @@ def read_evidence(path):
     return None, f"không thấy dòng '# term: screen …' trong {path}"
 
 
-#: Một dòng của bảng `FONT_8X8`: 8 byte rồi comment `// 0x61 'a'` (nguồn: `vifast_virtio::gpu`).
+#: Một dòng của bảng `FONT8X16`: 16 byte rồi comment `// 0x61 a U+0061` (nguồn: `glyph8x16_table.rs`).
 FONT_ROW_RX = re.compile(
-    r"^\s*\[((?:0x[0-9a-fA-F]{1,2},\s*){7}0x[0-9a-fA-F]{1,2})\],\s*//\s*0x([0-9a-fA-F]{2})\b"
+    r"^\s*\[((?:0x[0-9a-fA-F]{1,2},\s*){15}0x[0-9a-fA-F]{1,2})\],\s*//\s*0x([0-9a-fA-F]{2})\b"
 )
 
 
@@ -196,7 +202,7 @@ def read_key_evidence(path):
 
 
 def load_font(path):
-    """Đọc bảng **font thật** từ nguồn Rust (`FONT_8X8`) → `{mã: 8 byte}`; `(None, lý do)` nếu hỏng.
+    """Đọc bảng **font thật** từ nguồn Rust (`FONT8X16`) → `{mã: 16 byte}`; `(None, lý do)` nếu hỏng.
 
     Đây là **một nguồn** với driver vẽ (`vifast_virtio::gpu` dùng đúng bảng này để render), nên bộ
     kiểm không chép bitmap vào mình: đổi font là phép chấm đổi theo (không có bản sao trôi).
@@ -215,7 +221,7 @@ def load_font(path):
             bits = tuple(int(part.strip(), 16) for part in match.group(1).split(","))
         except ValueError:
             continue
-        if len(bits) != 8:
+        if len(bits) != 16:
             continue
         table[int(match.group(2), 16)] = bits
     if len(table) < 95:
@@ -224,7 +230,7 @@ def load_font(path):
 
 
 def glyph_ink(bits):
-    """Số pixel bật của một glyph 8×8 (bit 0 = trái nhất, đúng quy ước `glyph_pixel`)."""
+    """Số pixel bật của một glyph **8×16** (bit 0 = trái nhất, đúng quy ước `glyph8x16_pixel`)."""
     return sum(bin(byte).count("1") for byte in bits)
 
 
@@ -232,10 +238,10 @@ def cell_matches(pixels, width, row, col, bits):
     """Đếm pixel lệch của ô `(row, col)` so với glyph `bits`; trả `(lệch, số pixel chữ kỳ vọng)`."""
     wrong = 0
     ink = 0
-    for dy in range(CELL):
-        for dx in range(CELL):
-            x = col * CELL + dx
-            y = row * CELL + dy
+    for dy in range(CELL_H):
+        for dx in range(CELL_W):
+            x = col * CELL_W + dx
+            y = row * CELL_H + dy
             offset = (y * width + x) * 3
             pixel = (pixels[offset], pixels[offset + 1], pixels[offset + 2])
             want_fg = (bits[dy] >> dx) & 1 != 0
@@ -256,8 +262,8 @@ def analyse(pixels, width, height):
     rows = set()
     cells = set()
     outside = 0
-    text_w = TEXT_COLS * CELL
-    text_h = TEXT_ROWS * CELL
+    text_w = TEXT_COLS * CELL_W
+    text_h = TEXT_ROWS * CELL_H
     for index in range(0, total * 3, 3):
         pixel = (pixels[index], pixels[index + 1], pixels[index + 2])
         if pixel == BG:
@@ -270,8 +276,8 @@ def analyse(pixels, width, height):
         y, x = divmod(offset, width)
         if y >= text_h or x >= text_w:
             outside += 1
-        rows.add(y // CELL)
-        cells.add((y // CELL, x // CELL))
+        rows.add(y // CELL_H)
+        cells.add((y // CELL_H, x // CELL_W))
     return {
         "total": total,
         "fg": fg,
@@ -467,16 +473,16 @@ def validate_key(data, label, screen_ev, key_ev, font, row, col, expect_char):
 def make_fixture(path, text_rows=24):
     """Dựng fixture "giống terminal": nền đen + các khối chữ trắng trên `text_rows` hàng.
 
-    Mỗi khối là một hình chữ nhật 6×6 trong ô 8×8 (đủ để kiểm cấu trúc). Trả **số pixel đã vẽ**
+    Mỗi khối là một hình chữ nhật 6×6 trong ô 8×16 (đủ để kiểm cấu trúc). Trả **số pixel đã vẽ**
     để evidence của ca dương ghi đúng con số ấy (bộ kiểm so ảnh với evidence, không so hằng).
     """
     pixels = bytearray(WIDTH * HEIGHT * 3)
     drawn = 0
     rows = min(text_rows, TEXT_ROWS)
     for row in range(rows):
-        y0 = row * CELL + 1
+        y0 = row * CELL_H + 1
         for col in range(0, TEXT_COLS, 2):
-            x0 = col * CELL + 1
+            x0 = col * CELL_W + 1
             for dy in range(6):
                 for dx in range(6):
                     offset = ((y0 + dy) * WIDTH + (x0 + dx)) * 3
@@ -538,9 +544,9 @@ def make_key_fixture(path, font, char="a", row=23, col=7):
     header = len(b"P6\n%d %d\n%d\n" % (WIDTH, HEIGHT, MAXVAL))
     with open(path, "rb") as handle:
         data = bytearray(handle.read())
-    for dy in range(CELL):
-        for dx in range(CELL):
-            offset = header + ((row * CELL + dy) * WIDTH + (col * CELL + dx)) * 3
+    for dy in range(CELL_H):
+        for dx in range(CELL_W):
+            offset = header + ((row * CELL_H + dy) * WIDTH + (col * CELL_W + dx)) * 3
             value = FG if (bits[dy] >> dx) & 1 != 0 else BG
             data[offset : offset + 3] = bytes(value)
     fg = 0

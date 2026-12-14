@@ -14,12 +14,11 @@
 //! scrollback vòng (kể cả ghi đè dòng cũ); (D) `render`/`ink` + ca âm (khung hẹp, `stride` sai).
 
 use vifast_gpusrv::term::{
-    Term, BACKGROUND, CELL_W, COLS, CURSOR_H, CURSOR_TOP, FOREGROUND, ROWS, SCROLLBACK_LINES,
-    TEXT_HEIGHT, TEXT_WIDTH,
+    Term, BACKGROUND, CELL_H, CELL_W, COLS, CURSOR_H, CURSOR_TOP, FOREGROUND, ROWS,
+    SCROLLBACK_LINES, TEXT_HEIGHT, TEXT_WIDTH,
 };
-use vifast_virtio::gpu::{
-    get_pixel, glyph, glyph_pixel, DrawError, COLOR_BLACK, COLOR_WHITE, GLYPH_H,
-};
+use vifast_virtio::glyph8x16::{glyph8x16, glyph8x16_pixel, GLYPH8X16_H};
+use vifast_virtio::gpu::{get_pixel, DrawError, COLOR_BLACK, COLOR_WHITE};
 
 const W: usize = TEXT_WIDTH; // 640
 const H: usize = 480;
@@ -48,10 +47,11 @@ fn count_fg(buffer: &[u8]) -> usize {
     count
 }
 
+/// Mô hình **độc lập** của mực một ô: đếm bit bật trong bảng **8×16** (`KT-780`).
 fn glyph_ink(byte: u8) -> usize {
-    glyph(byte)
+    glyph8x16(byte)
         .iter()
-        .map(|bits| usize::from(bits.count_ones() as u8))
+        .map(|row| usize::from(row.count_ones() as u8))
         .sum()
 }
 
@@ -80,8 +80,10 @@ fn hinh_hoc_luoi_phu_dung_vung_chu_framebuffer() {
     assert_eq!(COLS, 80);
     assert_eq!(ROWS, 24);
     assert_eq!(TEXT_WIDTH, 640);
-    assert_eq!(TEXT_HEIGHT, 192);
+    // **`KT-780`**: ô 8×16 ⇒ 24 dòng × 16 hàng = 384 px, vẫn nằm trong khung 480.
+    assert_eq!(TEXT_HEIGHT, 384);
     assert_eq!(CELL_W, 8);
+    assert_eq!(CELL_H, 16);
     let term = Term::new();
     // Vòng lịch sử phải chứa được **nhiều hơn** một màn hình (nếu không, "scrollback" là nói suông).
     assert!(term.scrollback_capacity() > term.rows() * 4);
@@ -110,10 +112,34 @@ fn write_tra_so_byte_va_puts_tien_con_tro() {
     assert_eq!((term.col(), term.row()), (2, 0));
     assert_eq!(term.line(0), Some(&b"ab"[..]));
     assert_eq!(term.stats().chars, 2);
-    // Byte không in được **không** làm nghẽn người gọi: vẫn tiêu thụ, nhưng có đếm.
+    // `write` nhận **UTF-8** (`KT-780`): `0x07` là byte điều khiển lạ và `0x80` là byte mở UTF-8
+    // không hợp lệ ⇒ cả hai bị **đếm** vào `skipped` và `0x80` thành dấu `?` (không nuốt im lặng).
     assert_eq!(term.write(&[0x07, 0x80, b'c']), 3);
     assert_eq!(term.stats().skipped, 2);
-    assert_eq!(term.line(0), Some(&b"abc"[..]));
+    assert_eq!(term.line(0), Some(&[b'a', b'b', b'?', b'c'][..]));
+}
+
+/// **`KT-780`** — đường **`putc` theo mã ô** (khác `write` UTF-8): mã `0x80..` là ô tiếng Việt thật,
+/// và chuỗi UTF-8 của cùng ký tự phải cho **cùng một ô** (một ký tự = một ô, không phải nhiều ô rác).
+#[test]
+fn ma_o_tieng_viet_va_utf8_cho_cung_mot_o() {
+    use vifast_virtio::glyph8x16::cell_of_char;
+    let mut a = Term::new();
+    a.putc(cell_of_char('ộ').expect("ộ"));
+    let mut b = Term::new();
+    b.puts("ộ");
+    assert_eq!(
+        a.line(0),
+        b.line(0),
+        "putc(mã ô) và puts(UTF-8) phải cùng một ô"
+    );
+    assert_eq!(
+        b.stats().skipped,
+        0,
+        "ký tự tiếng Việt không được tính là bỏ"
+    );
+    assert_eq!(b.stats().chars, 1, "một ký tự = một ô");
+    assert_eq!(b.col(), 1, "một ký tự = một cột");
 }
 
 #[test]
@@ -249,10 +275,10 @@ fn render_to_mau_va_so_pixel_khop_mo_hinh() {
         assert_eq!(pixel(&buffer, W - 1, y), BACKGROUND, "hàng {y} phải là nền");
     }
     // Ô đầu tiên của dòng 0 là 'l' — kiểm **theo bảng font** thay vì chép bitmap.
-    let bits = glyph(b'l');
-    for row in 0..GLYPH_H {
+    let bits = glyph8x16(b'l');
+    for row in 0..GLYPH8X16_H {
         for col in 0..CELL_W {
-            let want = if glyph_pixel(&bits, col, row) {
+            let want = if glyph8x16_pixel(&bits, col, row) {
                 FOREGROUND
             } else {
                 BACKGROUND
@@ -278,7 +304,7 @@ fn con_tro_khong_lam_lech_so_pixel() {
     // Hai hàng cuối của ô (0,0) là con trỏ ⇒ toàn FG.
     for col in 0..CELL_W {
         assert_eq!(pixel(&buffer, col, CURSOR_TOP), FOREGROUND);
-        assert_eq!(pixel(&buffer, col, GLYPH_H - 1), FOREGROUND);
+        assert_eq!(pixel(&buffer, col, GLYPH8X16_H - 1), FOREGROUND);
     }
 }
 
