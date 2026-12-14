@@ -85,7 +85,7 @@ web UI DOM thuần). Shell U-mode phát `Event::Snapshot` dạng **hex text** tr
 
 ## 3b. Gốc thứ hai của `DM-09` đã vá (`KT-769`)
 
-`# tlb timeouts=1` / `acks = targets − 1` của `product-smp` có **hai** gốc đã tìm ra; gốc thứ hai
+Dấu hiệu timeout TLB và thiếu ack của `product-smp` có **nhiều** gốc; gốc thứ hai
 là bất biến **đơn điệu của ack**: hai đường tự-ack của hart gọi dùng `ACKED[me].store(seq)`, nên
 khi hart đó đã ack một `seq` **cao hơn** (yêu cầu nhận từ hart khác) rồi mới tự flush với `seq`
 thấp hơn (lấy trước khi bị ngắt), ack bị **hạ** và người chờ `seq` cao hơn `TimedOut` oan — dù
