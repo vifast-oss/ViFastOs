@@ -15,7 +15,7 @@ Trạng thái: **DONE phần runner + đo QEMU** trên nhánh `task/k6r04-persis
   - `boot()` ghi thêm PID QEMU vào `BOOT_PIDS` (chỉ để tổng kết 8 tiến trình khác nhau).
 - Không sửa `spec/`, `kernel/`, `lib/`, `agent/QUEUE|DECISIONS|STATE`,
   `bin/lib/steps_check.sh`; không thêm/bớt worktree.
-- Chưa nối `--phases 7` vào bước cổng T1/T2 (ngoài phạm vi task): hiện chạy bằng lệnh trực tiếp.
+- Đã nối `--phases 7` vào bước cổng T2 (id 100, `bin/lib/gate.sh`) (ngoài phạm vi task): chạy qua cổng T2 id 100 (`KT-698`).
 
 ## 2. Thiết kế bảy pha (ghi ở boot này, đọc ở boot **sau**)
 

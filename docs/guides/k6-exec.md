@@ -262,7 +262,8 @@ D2-109C: số phải lấy từ log).
   Biên này **đã chạm thật** ở `KT-760`: bảng glyph 16×16 đầy đủ làm `gpu_qemu.elf` vượt ngân sách
   trang ⇒ `# product load: … that bai kind=Image`. Cách sửa đúng luật là **giảm dữ liệu**, không
   nới trần: tách bảng thành `FONT16_LATIN`/`FONT16_CJK` và tắt `feature = "cjk"` trong ảnh guest
-  (`KT-762/763`). Trần `MAX_ELF_BYTES` ở `proc_exec.rs` là trần **khác** (chỉ đường `spawn`).
+  (`KT-762/763`). Trần `MAX_ELF_BYTES` ở `proc_exec.rs` là trần **khác** — của đường **`run`**
+  (`proc_spawn.rs` dùng lại hằng ấy), không phải trần ảnh boot.
 
 ## Bảng đối chiếu số ↔ khối `scope=` (KT-133, Q6 của Agent 0)
 

@@ -34,7 +34,7 @@ tiếng liền". Ghi này trả lời bằng **số đo từ log máy**, không 
 1. **Cân làn + cách ly bước nhạy tải** (`KT-740`, `bin/lib/gate.sh`):
    `product-smp` (94) → làn `sau` (**độc quyền**, chạy một mình như nhóm persist);
    `x86_64` (59) + `power` (105) → `sau2`; `uefi-aarch64/x86_64` (106/107), `virtio-gpu` (63),
-   `vishell` (90) → `sau5`. Trần **3 QEMU đồng thời** (AGENTS §9) **không đổi**, số bước **103**
+   `vishell` (90) → `sau5`. Trần **3 QEMU đồng thời** (AGENTS §7) **không đổi**, số bước **103**
    không đổi, id không đổi, không ngưỡng nào bị nới.
 2. **`./bin/vifast scope`** (`KT-741`): biến câu "thiếu/không chắc ⇒ chạy lại" của §6.3 thành phép
    đo. Nó in `# scope: closure-diff files=N` trên **đúng** bao đóng mà `nightly --core` đo; `N=0`

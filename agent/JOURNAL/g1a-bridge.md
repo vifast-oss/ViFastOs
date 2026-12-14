@@ -270,7 +270,7 @@ lại `vifast_virtio::gpu::FONT_8X8` — **đúng** bộ chữ mà `gpu_console`
 * Không thêm crate ảnh: PNG tự đóng gói (signature/IHDR/IDAT/IEND, CRC32 tự tính, zlib **stored block**
   + Adler32) — test kiểm từng CRC, NLEN = ~LEN, giải nén ra đúng raw, Adler32 khớp.
 * Layout: mỗi `Window` một cột, `Terminal` xanh, `List`/`ListItem` vàng, `Label` xanh dương; ký tự
-  ngoài ASCII 32..126 bị bỏ (font chỉ có ASCII) nên chữ Việt có dấu hiện thiếu dấu — đã biết, không
+  ngoài ASCII 32..126 bị bỏ (font chỉ có ASCII) nên chữ Việt có dấu đã hiện đủ (bảng 16×16, `KT-757`/`KT-773`), không
   phải lỗi dữ liệu.
 * Chạy sống từ QEMU: `bash tools/uigw-live.sh --fs --render /tmp/g5-ui.png` → `# render: nodes=13 …
   fmt=png bytes=1844048`; ảnh 960×640 mở được bằng mọi trình xem.
@@ -377,7 +377,7 @@ spawn `vifast-uigw hub --audit-log`, gửi lệnh qua WS, nhận Ack, `SIGKILL` 
 ## 3u. Renderer trong guest — lát MVP one-shot (`KT-754`)
 
 Cây Semantic UI nay vẽ được **trong guest**: `user/gpusrv/src/render.rs` tô thẳng lên
-framebuffer DMA bằng `fill_rect`/`draw_text` của `vifast-virtio` — đúng font `FONT_8X8` và
+framebuffer DMA bằng `fill_rect`/`draw_text` của `vifast-virtio` — đúng bảng `glyph16` 16×16 và
 đường `flush` mà host `render_png.rs` dùng (một nguồn `D2-110A`), không canvas `Vec` 1,8 MB,
 không `Gateway` trong guest, 0 dòng kernel/spec. Thử đầu nối vào `gpu_qemu` cho thấy ảnh
 chụp PPM của ca terminal bị lần vẽ UI ghi đè (chấm ảnh của `gpu.sh` chụp ở cuối phiên) ⇒ đã
