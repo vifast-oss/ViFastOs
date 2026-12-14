@@ -200,3 +200,35 @@ Nối `draw_text16` vào probe làm `gpu_qemu.elf` nhảy **61.792 B → 106.848
 * Crate U-mode build bằng **rustc trực tiếp** (không qua cargo) nên `#[cfg(feature = "…")]` cần
   `--check-cfg` tường minh: đã thêm `--check-cfg=cfg(feature,values(any()))` **một chỗ** trong
   `vifast-kbuild::compile` thay vì rải ở từng bảng `Rlib`.
+
+## Đêm 14→15/12 — từ nền tảng tới terminal tiếng Việt (`KT-769..KT-785`)
+
+**`KT-769` (gốc #2 của `DM-09`)**: `ACKED[me].store(seq)` làm ack **giảm** khi hart đã ack seq cao hơn ⇒
+người chờ `TimedOut` oan. Đưa ra `lib/vifast-sync/src/ack.rs` (`ack_publish` = `fetch_max`) với ba ca
+đỏ-trước; `tlb.rs` dùng nó; `product-smp` đạt `timeouts=0` bốn trên bốn lượt.
+
+**`KT-771`**: LTO fat cho riêng ảnh `gpu_qemu` — giảm được hai trang, mở chỗ cho các bảng sau.
+
+**`KT-773`**: test đòi bảng glyph phủ **đủ** chữ tiếng Việt (đỏ-trước bằng mã ký tự chưa có).
+
+**`KT-775`**: trang web đã responsive; thêm test khẳng định `viewport` + `@media` để không mất im lặng.
+
+**`KT-778`**: audit test tìm ra **hai lỗi vẽ thật** — con của `List` nhận bề rộng cả cửa sổ nên lem
+pixel ra ngoài viền; và nhãn `Window` dài làm cả khối chữ bị từ chối nên tiêu đề **không có pixel
+nào**. Sửa bằng `child_w = text_w - 1` và cắt nhãn theo bề rộng cửa sổ; đỏ-trước `6 passed; 2 failed`,
+sau sửa cả bộ xanh.
+
+**`KT-780` (đóng `DM-12`)**: terminal lưới ký tự chuyển ô vuông sang **ô cao gấp đôi**. Đo thật cho
+thấy nút cổ chai của chữ Việt là **chiều cao**, không phải bề rộng: dấu thanh ở trên và dấu nặng ở
+dưới cùng một chữ cần chỗ riêng. Bảng mới đặt **song song** nên `gpu_console` và mọi mốc cũ không đổi;
+`term.rs` giải UTF-8 rồi ánh xạ ký tự sang mã ô, vẫn một byte mỗi ô. Bộ chấm PPM đổi `CELL_H` và đọc
+bảng font mới. Ảnh chụp guest đọc được "Tiếng Việt đủ dấu", "Đắk Lắk, Đà Nẵng, hồ sơ", "hệ điều hành
+học thuật".
+
+**`KT-784`**: bảng thêm khối dấu câu/tiền tệ tiếng Việt hay dùng, nên câu "ViFastOS — hệ điều hành học
+thuật." hiện đúng dấu gạch ngang dài thay vì dấu hỏi.
+
+**Cổng**: hai lượt T2 xanh đầy đủ (`KT-780`, `KT-784`) và hai lượt nightly xanh ba trên ba với cây sạch. `check` xanh. Cây sạch, đã push, các luật số liệu xanh.
+
+**Bài học**: một tệp `docs/guides/k6-harness.md` **ghim SHA** trong bảng legacy — sửa nó là mất
+ghim; đã revert. Trước khi sửa tài liệu cũ phải kiểm `test/rules/numbers-policy.toml`.
