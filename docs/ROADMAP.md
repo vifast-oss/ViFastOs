@@ -7,7 +7,7 @@ Phân tích nền tảng: [`../agent/JOURNAL/kien-truc-headless-ui-gateway.md`](
 
 ## 1. Nền tảng đã hoàn thành
 
-Chương trình Đại tu Kiến trúc 5 tầng & Q-track cơ bản đã xong (`KT-01..KT-731`):
+Chương trình Đại tu Kiến trúc 5 tầng & Q-track cơ bản đã xong (`KT-01..KT-731`), sau đó là các đợt dọn tài liệu (`D2-371`) và tái cấu trúc/tối ưu vòng lặp (`D2-372`, xem `docs/hien-trang/07-lich-su-v1-v2.md`):
 - **Lõi thuần (`vifast-core`, `#![no_std]`, `#![forbid(unsafe_code)]`)**: 1 cây Capability/MDB duy nhất, Lõi Kép `KernelStore` (`StaticStore` Mission + `UntypedStore` General), `CoreObserver`, MCS, IPC/Reply/Notification/WaitAddr/Exit, VSpace/IrqHandler/IOSpace.
 - **0 driver trong kernel**: toàn bộ driver/dịch vụ (`pcidrv`, `virtio-u`, `netsrv`, `blksrv`, `fssrv`, `gpusrv`, `inputsrv`, `rngsrv`, `nvmesrv`, `namesrv`, `vishell`, `u1b-std`) nằm ở `user/` với `#![forbid(unsafe_code)]` + checker R5.
 - **3 kiến trúc + UEFI trên QEMU**: `riscv64` (OpenSBI), `aarch64` (virt + AAVMF UEFI), `x86_64` (OVMF UEFI); SMP 8 hart S-mode, `PowerControl` (SBI SRST), RTC, `nc` TCP, `spawn(path, argv)` 0-ABI (`KT-731`).
