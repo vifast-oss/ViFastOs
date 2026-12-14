@@ -28,6 +28,12 @@ web UI DOM thuần). Shell U-mode phát `Event::Snapshot` dạng **hex text** tr
 ```
 
 ```text scope=agent/JOURNAL/g1-cong.log
+# T2 #74 @d2df4c72 FAIL 102/103 — 1 bước đỏ là FLAKE đã phân loại `T-INFRA` (D2-07, chạy lại MỘT lần)
+# gate-steps registered=103 ran=103 skipped=0 failed=1
+# step-time-total  1107926 ms  TỔNG gate --fast (T2)
+```
+
+```text scope=agent/JOURNAL/g1-cong.log
 # build: algo=kt134-v6 inputs=7251d0e509fc14cf dirty=0
 ```
 
