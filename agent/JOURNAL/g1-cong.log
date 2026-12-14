@@ -117,3 +117,8 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 # gate-phase pha1=311420 ms pha2=762258 ms (tổng 1073678 ms)
 # step-time-total  1075269 ms  TỔNG gate --fast (T2)
 v2 gate --fast: FAIL
+# T2 #73 @3b62de19 PASS (KT-757 font 16 đấu vào cả hai renderer)
+# measure-key: commit=3b62de1910dd19cd6e7d59ce07395206d00bd39a build-inputs=6aa052942e22ca94 kernel-inputs=af5a02c3208b58bb dirty=0 untracked=0 toolchain=1.100.0 seeds=1000
+# gate-steps registered=103 ran=103 skipped=0 failed=0
+# step-time-total  1094543 ms  TỔNG gate --fast (T2)
+v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)

@@ -142,3 +142,18 @@ Sửa sổ kèm theo: dòng renderer trong BRIEFING bỏ con số đếm viết 
 Ghi chú KT-758: `cargo fmt` bung bảng glyph thành 6.503 dòng vi phạm R1 và clippy bắt
 `chunks_exact` trong test mới — đã nén bảng một-dòng-mỗi-glyph + `#[rustfmt::skip]`
 (953 dòng) và đổi sang `as_chunks`; không đổi một bit glyph nào (test mực giữ nguyên).
+
+
+## 11. T2 #73 PASS sau font 16×16 (`KT-757`, 2026-12-14 12:27 JST)
+
+`T2 #73` chạy trên cây sạch `3b62de19` — **PASS** trọn bộ (số nguyên văn ở khối
+`scope=` trong BRIEFING và dòng sổ trong `g1-cong.log`). Đợt này đóng ba việc cùng lúc:
+
+* lỗi sổ E2_ORDER của T2 #72 đã hết sau `KT-755` (báo cáo luôn commit **sau** log);
+* lỗi luật 1 ở BRIEFING đã sửa trong `KT-756/757` (bỏ số đếm viết tay, ghi font 16×16);
+* renderer host PNG + guest cùng chuyển sang font 16×16 tiếng Việt/CJK (`KT-757`),
+  luật cấu trúc đóng lại ở `KT-758` (bảng một-dòng-mỗi-glyph dưới R1).
+
+`scope --since 5bfcf928` sau đợt này báo bao đóng kernel đổi (5 tệp) ⇒ nightly #10
+không còn tái dùng được; lượt `nightly --core` mới trên HEAD chốt là việc bắt buộc
+kế tiếp (độc quyền máy đo, ~2–3 giờ), nằm trong hạn 10:00 hôm sau.
