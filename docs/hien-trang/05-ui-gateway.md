@@ -57,7 +57,7 @@ Khi triển khai `user/uigw` hoặc app thật trong ViFastOs mà gặp giới h
 * `FONT16_LATIN` — Latin + **tiếng Việt đầy đủ dấu** + dấu câu UI; **luôn** có mặt.
 * `FONT16_CJK` — Hán phổ thông + kana + Hangul mẫu; sau `feature = "cjk"`, mặc định **bật** cho
   host (`cargo`), **tắt** trong ảnh guest (`build.rs` gọi rustc trực tiếp nên không có default
-  feature) để vừa ngân sách `MAX_INIT_PAGES` = 32 trang — xem [`k6-exec.md`](../guides/k6-exec.md).
+  feature) để vừa ngân sách `MAX_INIT_PAGES` = 32 trang (`KT-771`/`KT-780`; chi tiết cũ ở tag lịch sử).
 
 ASCII trong bảng 16×16 là **bản phóng 2×** của `FONT_8X8`, nên mọi mốc PPM/terminal cũ giữ nguyên
 từng pixel; font 8×8 chỉ còn cho **terminal byte** (`term.rs`) và console kernel.

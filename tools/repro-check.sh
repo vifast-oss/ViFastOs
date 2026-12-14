@@ -14,7 +14,7 @@
 #   v2 check-repro [--negative]        (cùng nghĩa, qua `bin/vifast`)
 #
 # Thời gian đo được (máy ps, 12 core, 2026-11-17): 2 build lạnh ~2m10s ⇒ **KHÔNG** nằm trong
-# `gate --fast` (chỉ ~60 s); dùng lệnh riêng, xem `docs/guides/k6-repro.md` §5.
+# `gate --fast` (chỉ ~60 s); dùng lệnh riêng, xem `docs/guides/k6-machine-rules.md`.
 set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -214,7 +214,7 @@ fi
 
 if [ "$SHA_A" != "$SHA_B" ]; then
     echo "FAIL: cùng mã nguồn, hai đường dẫn khác nhau ⇒ sha KHÁC"
-    [ "$KEEP" = "1" ] || echo "# dùng --keep để giữ cây build và so tiếp; xem docs/guides/k6-repro.md §3"
+    [ "$KEEP" = "1" ] || echo "# dùng --keep để giữ cây build và so tiếp; xem docs/guides/k6-machine-rules.md"
     exit 1
 fi
 [ "$SIZE_A" = "$SIZE_B" ] || {

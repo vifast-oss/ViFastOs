@@ -55,8 +55,6 @@ from typing import NamedTuple
 
 # Tài liệu có bảng đối chiếu (KT-133). Thêm tệp mới thì thêm ở đây **và** thêm ca selftest.
 DOCS = [
-    "docs/guides/k6-exec.md",
-    "docs/guides/k6-persist.md",
     "agent/reports/K6-DOD.md",
 ]
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # KT-79 (OD-K6-3) — BUILD TÁI LẬP BYTE ảnh riscv64: bọc `cargo build` của ảnh sản phẩm
-# bằng đúng **ba** đầu vào đã chứng minh là nguồn gây khác sha (xem `docs/guides/k6-repro.md` §3):
+# bằng đúng **ba** đầu vào đã chứng minh là nguồn gây khác sha (xem `docs/guides/k6-machine-rules.md`):
 #
 #   1. `--remap-path-prefix=<gốc-cây>/=/vifast` — che đường dẫn tuyệt đối. Lý do đo được: crate
 #      `lib/vifast-alloc` nằm **ngoài** workspace `kernel`, nên cargo truyền đường dẫn

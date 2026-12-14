@@ -40,7 +40,7 @@ kiểm untracked): cờ `--staged-only` hoặc biến `V2_CHECK_UNTRACKED` = `fa
 không cũng được) ⇒ quay lại đúng tập index như trước KT-87. Ngoại lệ ghim `sha256` chỉ ghim được
 bản **đã commit**: mục `[[legacy]]` trỏ tệp `untracked` ⇒ `E1_LEGACY_UNTRACKED`, `staged` ⇒
 `E1_LEGACY_STAGED` (không có đường miễn im lặng cho tệp chưa commit). Chi tiết + quy trình cho
-agent: `docs/guides/k6-check-scope.md`.
+agent: `docs/guides/k6-machine-rules.md`.
 
 Dùng:
     python3.12 tools/verify-numbers.py                 # cả 5 luật (dùng trong cổng)
