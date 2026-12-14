@@ -60,7 +60,13 @@ Khi triển khai `user/uigw` hoặc app thật trong ViFastOs mà gặp giới h
   feature) để vừa ngân sách `MAX_INIT_PAGES` = 32 trang — xem [`k6-exec.md`](../guides/k6-exec.md).
 
 ASCII trong bảng 16×16 là **bản phóng 2×** của `FONT_8X8`, nên mọi mốc PPM/terminal cũ giữ nguyên
-từng pixel; font 8×8 chỉ còn cho **terminal byte** (`term.rs`) và console kernel. Ký tự ngoài khối
+từng pixel; font 8×8 chỉ còn cho **terminal byte** (`term.rs`) và console kernel.
+
+**Hạn chế đã biết (phiếu `DM-12`)**: terminal 80×24 vẽ bằng glyph **8×8** nên **không** hiện được tiếng
+Việt có dấu — byte ngoài `32..=126` trả glyph rỗng. Thử dựng glyph 8 px từ DejaVu cho thấy dấu bị
+nhoè ở các chữ nhiều dấu ("ộ", "ữ"), nên 8×8 **không đủ**; tiếng Việt đầy đủ hiện chỉ có ở renderer
+UI 16×16 (ca QEMU `gpu.sh`). Muốn terminal có dấu phải đổi cỡ ô (40 cột) hoặc thêm lớp phủ 16×16 —
+cả hai chạm harness nên đi theo phiếu, không phải bản vá nhỏ. Ký tự ngoài khối
 đang bật ⇒ glyph thay thế `?` (không tô đặc ô, không mất dấu lặng).
 
 `user/uigw` **chưa cần**: mọi dữ liệu cần thiết đã đi qua console (shell là người đọc duy nhất) nên
