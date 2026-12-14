@@ -629,6 +629,17 @@ gom rc cả ba nhóm. Kết quả đo thật:
 
 Trước tối ưu: wall và bước clippy kernel đều gấp đôi (số cũ ở `agent/JOURNAL/g1-cong.log` ngay trên khối này) ⇒ giảm mạnh cả hai.
 
+## 3m. Xác nhận cổng sau tối ưu clippy (`KT-798`): T2 #85 xanh, nightly #18 tái dùng được
+
+```text scope=agent/JOURNAL/g1-cong.log
+# T2 #85 @1658d3c9 PASS 103/103 — D2-372/KT-798: clippy kbin 3 nhóm song song (target dir riêng)
+# measure-key: commit=1658d3c9efb85a1b2611f4e5ac12fe650ae7b3ac build-inputs=fac03fc3d3831d53 kernel-inputs=9ad57d3ae2a85cec dirty=0 untracked=0 toolchain=1.100.0 seeds=1000
+# gate-steps registered=103 ran=103 skipped=0 failed=0
+# gate-wall 914233 ms (914.2 s)   ← T2 #84: 1060.6 s; T2 #83: 1064.7 s; T2 #82: 1129.0 s
+```
+
+`measure-key` của #85 **trùng** #84 ⇒ đổi `bin/lib/steps_check.sh` **không** vào `kernel-inputs`; `./bin/vifast scope --since 8cb690d3` in `NIGHTLY=reuse-ok`, `kernel-inputs=9ad57d3ae2a85cec` ⇒ **nightly #18 còn hiệu lực**, không cần chạy lại. T2 #85 giảm so #84 nhờ tối ưu clippy; tổng từ #82 tới #85 giảm khoảng một phần năm; `check` giảm khoảng bốn phần mười (số ở khối trên và `g1-cong.log`).
+
 ## 4. Quyết định còn hiệu lực cho đợt này
 
 * **Mặc định không sửa `kernel/`, không sửa `spec/`**: mọi thứ chạy qua console + tầng 4–5.
