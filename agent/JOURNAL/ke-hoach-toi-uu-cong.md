@@ -83,3 +83,49 @@ Sau khi làn A có 306 s, pha đuôi dài nhất là `sau2` 457→393 s: tái c�
 1. Chạy phép đo B (4 lượt đại diện, ~1 phút) — có số rồi mới quyết A/C.
 2. Nếu nhóm kbin > 70% thời gian: làm A chỉ cho nhóm kbin (2–3 nhóm), giữ 45 lượt.
 3. Đo lại `./bin/vifast check` + `./bin/vifast gate --fast --no-cache`; cập nhật `g1-cong.log` + BRIEFING.
+
+## 6. Phép đo B đã làm (2026-12-15 08:05, tay, cache nóng trong `target/clippy-kernel`)
+
+Đo bằng `time.time()` quanh từng lệnh (stderr bỏ), 4 lượt đại diện:
+
+```text scope=đo tay 2026-12-15 08:05 (terminal, không cần cổng)
+host workspace: 1.68 s
+plat target --lib: 3.25 s
+plat + features ktest: 0.75 s
+kbin --no-deps product-shell: 6.23 s
+```
+
+**Kết luận**: nhóm **kbin** gánh ~80% (34 lượt × ~6 s ≈ 200 s); plattarget/feature và host nhẹ.
+⇒ Tối ưu đáng làm = **song song hoá riêng 34 lượt kbin**, không đụng 11 lượt còn lại.
+
+Đo **chi phí nguội** (target dir mới hoàn toàn, `rm -rf target/clippy-probe1`):
+
+```text scope=đo tay 2026-12-15 08:06 (terminal)
+NGUỘI kbin product-shell: 8.45 s
+ẤM  kbin product-shell: 6.47 s
+ẤM  kbin product-all: 17.65 s
+```
+
+⇒ **Giá nguội rẻ** (~+2 s so với ấm), không phải vài phút như lo ngại ⇒ dùng N target dir riêng
+cho N nhóm là lợi thật. Lưu ý `product-all` **17,65 s** (gấp ~2,7 lần trung bình) — chia nhóm cần
+rải đều các combo nặng.
+
+### Ước lượng (chưa phải số đo cổng)
+
+- Hiện: 34 × ~6,5 s ≈ 221 s tuần tự.
+- N = 3 nhóm (11–12 combo/nhóm, `target/clippy-kernel-{1,2,3}`), chạy ` ( … ) & ` + `wait`, gom rc:
+  mỗi nhóm ~75–85 s ⇒ ước **giảm ~140 s** cả `check` lẫn T2 (T2 #84 wall 1060,6 s ⇒ ước ~920 s).
+- N = 4 nhóm: mỗi nhóm ~60 s (đàn nhớ/đĩa tăng; 12 core chịu được) — đo thật trước khi chọn N.
+
+### Cách cài đặt gọn (khi làm)
+
+Trong `step_clippy_kernel`, vòng kbin đang là `for spec in …; do … done`. Cách rẻ nhất:
+1. Giữ **nguyên** danh sách `spec` (34 dòng) và **nguyên** lệnh clippy bên trong — tách thành
+   hàm con `_clippy_kbin_one <spec>` (dùng chung, không chép lệnh).
+2. Gom spec vào 3 mảng (hoặc dùng biến đếm `i % 3`) ⇒ mỗi nhóm chạy `( for …; do _clippy_kbin_one; done ) &`
+   với `CARGO_TARGET_DIR=<target>/clippy-kernel-$k` **export trong subshell**; `wait` từng PID, gom rc
+   (`wait $pid || rc=1`) — **không** bỏ qua rc của nhóm nào.
+3. Không đổi số **bước** (bước 84 vẫn là một bước) ⇒ **không** phải sửa `consts.sh`/selftest.
+4. Sau khi sửa: đo lại `./bin/vifast check` (kỳ vọng ~160–170 s) và T2; ghi `g1-cong.log`.
+5. **Nhớ**: `bin/lib/steps_check.sh` thuộc `kernel-inputs` ⇒ sau khi sửa phải chạy **T2 + nightly mới**
+   (~90 phút) trước khi bàn giao — đừng bắt đầu nếu còn dưới ~2 giờ.
