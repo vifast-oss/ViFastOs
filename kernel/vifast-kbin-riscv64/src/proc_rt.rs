@@ -1323,6 +1323,13 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         }
         #[cfg(feature = "product-fs")]
         ns.serve();
+        // **`KT-825`** (`DM-02`) — một lượt `termsrv` U-mode (ô 6) sau `ns.serve()` để
+        // `Call(NS_EP)` của nó (`ns.register("term")`) được `namesrv` trả lời ở vòng kế.
+        #[cfg(all(
+            feature = "product-fs",
+            any(feature = "term-srv", feature = "term-slot-red")
+        ))]
+        crate::proc_termsrv::serve();
         // **`KT-421c`** — một lượt `netsrv` U-mode (DHCP → ping → `socket.vidl` → `Exit` trong
         // **một** lượt `turn`); fault/halt chỉ ghi nhận (net là năng lực phụ như probe PCI).
         #[cfg(all(feature = "product-net", not(feature = "mut-no-netsrv")))]
@@ -1367,131 +1374,52 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                     break;
                 }
             }
-            let (head, tail, used, _) = uart_console::ring_stats();
-            let stats = uart_console::stats();
-            let mut w = PlatformWriter(platform);
-            let _ = writeln!(
-                w,
-                "# product halt: shell_exit={} fault_seen={} events={} ps_replies={} ps_n={} kill_suspend={} proc_up={} rx_windows={} rx_irqs={} rx_bytes={} rx_late={} ring_used={} ring_head={} ring_tail={} ring_ok={}",
+            // **`KT-825`** (`DM-02`, R1) — phần in bằng chứng halt dời sang [`crate::proc_halt`]
+            // để tệp này giữ trần R1 (≤ 1.500 dòng) sau khi thêm lời gọi `termsrv`; mọi dòng
+            // evidence giữ **nguyên văn**, nguyên thứ tự (cùng khuôn `KT-446`).
+            let mut halt = crate::proc_halt::HaltInputs {
                 code,
-                svc.faults,
-                svc.events,
-                svc.ps_replies,
-                svc.ps_n,
-                svc.kill_ok as u8,
-                svc.procsrv_up as u8,
+                faults: svc.faults,
+                events: svc.events,
+                ps_replies: svc.ps_replies,
+                ps_n: svc.ps_n,
+                kill_ok: svc.kill_ok,
+                procsrv_up: svc.procsrv_up,
+                #[cfg(feature = "product-exec")]
+                execs: svc.execs,
                 windows,
                 irqs,
-                stats.bytes,
                 late_bytes,
-                used,
-                head,
-                tail,
-                uart_console::ring_check() as u8
-            );
-            #[cfg(feature = "product-net")]
-            {
-                let mut w = PlatformWriter(platform);
-                let _ = writeln!(
-                    w,
-                    "# product halt net: u-mode_exit={} device={} ran={}",
-                    net_exit.map(|code| code as i64).unwrap_or(-1),
-                    net_device as u8,
-                    net_task.is_some() as u8
-                );
-            }
-            #[cfg(any(feature = "product-fs", feature = "product-net"))]
-            {
-                let mut w = PlatformWriter(platform);
-                // **`KT-474b`** — bằng chứng **đo** của đường ngắt thật ở vòng chạy chính:
-                // `irq_wakes` > 0 ⇔ có driver U-mode được đánh thức **bởi ngắt thật** (không
-                // phải bằng vòng poll); `driver_irq` = số `IrqHandler` còn sống (bind thành công).
-                let (handlers, row) = crate::proc_irq::first_handler();
-                let _ = writeln!(
-                    w,
-                    "# irq drivers: windows={} irq_wakes={} deadlines={} handlers={} line={} delivered={} acked={} enabled={}",
-                    dev_irq.windows,
-                    dev_irq.wakes,
-                    dev_irq.deadlines,
-                    handlers,
-                    row.line,
-                    row.delivered,
-                    row.acked,
-                    u8::from(row.enabled)
-                );
-            }
-            // **`KT-474c`** — bằng chứng `# uart:` (notify_wakes > 0 ⇔ shell được đánh thức
-            // bằng `Notification` của ngắt RX, không phải `Yield`).
-            #[cfg(feature = "profile-general")]
-            crate::proc_irq::print_uart_notify(platform, &uart_notify);
-            #[cfg(feature = "product-fs")]
-            {
-                let mut w = PlatformWriter(platform);
-                let _ = writeln!(
-                    w,
-                    "# product halt fs: u-mode_exit={} device={} ran={}",
-                    fs_exit.map(|code| code as i64).unwrap_or(-1),
-                    fs_device as u8,
-                    fs_task.is_some() as u8
-                );
-            }
-            #[cfg(feature = "product-fs")]
-            ns.halt();
-            #[cfg(feature = "product-exec")]
-            {
-                let mut w = PlatformWriter(platform);
-                let _ = writeln!(w, "# product halt exec: execs={}", svc.execs);
-            }
-            // **`Q-12`** — bằng chứng đường `spawn` (in cả khi 0). Dòng `# product halt exec:`
-            // ở trên **không đổi** (kỳ vọng `execs=1` của `product-riscv64.sh`).
-            #[cfg(feature = "product-exec")]
-            {
-                let mut w = PlatformWriter(platform);
-                let _ = writeln!(w, "# product halt spawn: spawns={}", spawns);
-            }
-            // **`KT-449`** (`D2-314`) — dòng bằng chứng **bắt buộc** của ảnh `product-general`:
-            // `bytes` = `size_of::<Machine<UntypedStore, NoopObserver>>()` thật trong
-            // `.corespace`; `mappings_peak` = **đo** (mẫu sau khối nạp + mỗi vòng chính);
-            // `untypeds` = số slot đang dùng. `ok=1` chỉ khi đỉnh **vượt trần Mission 64**,
-            // không vượt trần General, và `netsrv` **không** thoát (`net_exit = None`).
-            #[cfg(all(feature = "profile-general", feature = "product-net"))]
-            {
-                let counts = vifast_plat_riscv64::obj::layer().counts();
-                let bytes = vifast_plat_riscv64::core_bridge::CORE_STATIC_BYTES;
-                let mission_cap = vifast_core::vm::MAX_MAPPINGS;
-                let (endpoints_cap, general_cap) = vifast_plat_riscv64::core_bridge::table_caps();
-                // **`KT-475`** (`D2-321` Tường #6) — vùng bảng `Machine<UntypedStore>` nay được
-                // **cấp phát động từ RAM thật** (`core_bridge::place_general_machine`, cắt sau
-                // arena core và kiểm trọn dải trong RAM DTB); `.corespace` chỉ còn là dự phòng
-                // fail-closed. `endpoints_cap`/`mappings_cap` là **biên bảng đang dùng thật** của
-                // mô hình (in ra để đối chiếu, không suy diễn); `source=ram` chỉ khi vùng bảng
-                // thật sự nằm trong RAM — đó là điều kiện của `ok`.
-                // **`KT-475b`** (`D2-329`) — M3': `endpoints_cap`/`mappings_cap` là **biên bảng
-                // đang dùng thật** (`Machine::set_table_caps` ghi cửa sổ `CappedTable`/
-                // `CappedVm` từ `general_caps_for_ram(ram_bytes)`), không phải hằng trần; `ok`
-                // đòi chúng **vượt** biên M3 cũ (`MAX_ENDPOINTS`/`MAX_MAPPINGS`) nên `-m 128M`
-                // cũng không thể xanh bằng biên tĩnh cũ.
-                let ok = endpoints_cap > vifast_core::MAX_ENDPOINTS
-                    && mappings_peak > mission_cap
-                    && mappings_peak <= general_cap
-                    && counts.untypeds <= vifast_core::store::GENERAL_MAX_UNTYPEDS
-                    && bytes == core::mem::size_of::<vifast_plat_riscv64::KernelMachine>()
-                    && net_exit.is_none();
-                let mut w = PlatformWriter(platform);
-                let _ = writeln!(
-                    w,
-                    "# general: model=machine_untyped bytes={} mappings_peak={} untypeds={} \
-                     endpoints_cap={} mappings_cap={} source={} ok={}",
-                    bytes,
-                    mappings_peak,
-                    counts.untypeds,
-                    endpoints_cap,
-                    general_cap,
-                    vifast_plat_riscv64::core_bridge::machine_where(),
-                    ok as u8
-                );
-            }
-            platform.halt(0)
+                #[cfg(feature = "product-net")]
+                net_exit,
+                #[cfg(feature = "product-net")]
+                net_device,
+                #[cfg(feature = "product-net")]
+                net_ran: net_task.is_some(),
+                #[cfg(any(feature = "product-fs", feature = "product-net"))]
+                dev_irq: &dev_irq,
+                #[cfg(feature = "profile-general")]
+                uart_notify: &uart_notify,
+                #[cfg(feature = "product-fs")]
+                fs_exit,
+                #[cfg(feature = "product-fs")]
+                fs_device,
+                #[cfg(feature = "product-fs")]
+                fs_ran: fs_task.is_some(),
+                #[cfg(feature = "product-fs")]
+                ns: &mut ns,
+                #[cfg(feature = "product-exec")]
+                spawns,
+                #[cfg(feature = "profile-general")]
+                mappings_peak,
+                #[cfg(not(any(
+                    feature = "product-fs",
+                    feature = "product-net",
+                    feature = "profile-general"
+                )))]
+                _marker: core::marker::PhantomData,
+            };
+            crate::proc_halt::evidence(platform, &mut halt);
         }
         if platform.now_ticks().wrapping_sub(start) > WATCHDOG_SECS * platform.timebase_hz() {
             fail(platform, "watchdog: shell khong thoat");

@@ -1,0 +1,294 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! **`KT-825`** (`DM-02`, Chặng U2) — rig **`proc_termsrv`**: nạp `termsrv_qemu.elf` vào **ô tác
+//! vụ thứ 7** (`user::MAX_PROCS` = **12** trên `profile-general`) và chuyển lượt nó trong vòng
+//! chạy chính như `procsrv`/`shell`/`namesrv`.
+//!
+//! # Vì sao là rig kernel, không phải logic dịch vụ
+//!
+//! Toàn bộ ngữ nghĩa `term.vidl` (`put`/`get`) nằm ở `user/termsrv` (`KT-814`, host test) + chương
+//! trình `user/programs/termsrv_qemu.rs` (`#![deny(unsafe_code)]`). Tệp này chỉ **chính sách nền
+//! tảng**: cspace riêng + TCB/SC + `Endpoint` dịch vụ + `Reply` + copy `NS_EP` để tiến trình tự
+//! `ns.register("term")`, rồi nạp ELF từ `Untyped` RAM của FS/exec (cùng arena 8 MiB —
+//! `profile-general` không đốt khe `Untyped` mới) và trả lượt mỗi vòng chính.
+//!
+//! # Ô `MAX_PROCS` — test đỏ-trước từ tầng kernel
+//!
+//! [`SLOT`] = **6**. Trên bảng **6 ô** (Mission `product-all` / ảnh ca `term-slot-red`, KHÔNG
+//! `profile-general`) `load_init_slot_with_stack` kiểm `slot < MAX_PROCS` (`KT-825`: **kiểm biên
+//! trong `user::set_load_slot`**, không còn ánh xạ âm thầm về ô 0 đè bảng dải `procsrv`) ⇒ trả
+//! `LoadError::SlotRange` ⇒ dòng `# product term: load that bai kind=SlotRange slot=6 max=6
+//! failclos=1`. Trên `profile-general` (`MAX_PROCS = 12`) cùng mã nạp thành công ô 6 ⇒
+//! `# product term: u-mode rig … slot=6 max=12 … termsrv=1`. Ca đỏ-trước và ca xanh chạy
+//! **cùng** rig, cùng ELF — chỉ khác `MAX_PROCS` (xem `test/boot/term-slot.sh`).
+//!
+//! # Cspace riêng của `termsrv` (khớp `user/programs/termsrv_qemu.rs`)
+//!
+//! | ô | cap |
+//! |---:|---|
+//! | 9 | `Endpoint` **dịch vụ** của `termsrv` (tra bằng `ns.lookup("term")` — 0 hàng `ep` mới) |
+//! | 10 | `Tcb` của chính nó |
+//! | 20 | `CNode` self |
+//! | 28 | `Endpoint` `NS_EP` (copy từ cnode gốc — `ns.vidl`) |
+//! | 29 | `Reply` (reply cap cho `Recv`/`Send` của M2/M3) |
+//! | 30 | `SchedContext` |
+//! | 35 | `VSpace` của chính nó |
+//! | 45 | `Frame` IPC buffer (receive window) |
+//! | 53 (cnode **gốc**) | **copy** cùng `Endpoint` dịch vụ cho `shell` (khuôn A1 — hằng tĩnh) |
+//!
+//! `KT-740` M2/M3 nối tiếp: `termsrv_qemu.rs` nhận request trên ô 9, gọi `TermSrv::handle` và
+//! `Reply` bằng `Reply::encode()`; phía client (`shell`) tra `ns.lookup("term")` — **không** thêm
+//! hàng `Endpoint` nào vào `ns_layout::ROWS`/`spec/` (0 đụng `tools/check-boot-abi.py`).
+
+use core::fmt::Write;
+
+use vifast_core::{CapId, ObjId, ObjType, SlotRef};
+use vifast_plat_common::PlatformWriter;
+use vifast_plat_riscv64::trap::{TrapFrame, REG_SP};
+use vifast_plat_riscv64::user::{load_init_slot_with_stack, Stop, USER_STACK_TOP};
+use vifast_plat_riscv64::{core_bridge, Riscv64Virt};
+
+use crate::proc_abi::{ep, NS_EP, SLOT_CSPACE, TCB_SLOT_SELF};
+use crate::proc_rt::Task;
+
+/// ELF U-mode của `termsrv` (`build.rs` dựng khi `profile-general` **hoặc** `term-slot-red`).
+pub static TERMSRV_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/termsrv_qemu.elf"));
+
+/// Ô chương trình U-mode của `termsrv` — **ô 6** (7 tác vụ U-mode: `procsrv` 0, `shell` 1,
+/// `netsrv` 2, probe 3, `fs_qemu` 4, `namesrv` 5, `termsrv` **6**).
+pub const SLOT: usize = 6;
+
+/// Số trang stack U-mode của `termsrv` (2 trang = 8 KiB: `TermSrv` cục bộ ~1,3 KiB trong selftest).
+const STACK_PAGES: usize = 2;
+
+/// Cỡ cnode riêng của `termsrv` — 64 ô như cnode gốc (`namesrv` cùng khuôn).
+pub const TERMSRV_CNODE_SLOTS: usize = 64;
+
+/// Ô `Endpoint` **dịch vụ** (của chính `termsrv`; client tra qua `ns.lookup("term")`).
+pub const TERMSRV_EP_SLOT: usize = 9;
+/// Ô cap **tĩnh** của `Endpoint` dịch vụ trong **cnode gốc** của ảnh (shell/procsrv) — khuôn
+/// **A1**: kernel `copy` cap sang ô **53** (ô trống đầu tiên sau `POWER_CTRL_SLOT = 52`; giống
+/// `NET_EP_SLOT = 45` ở `proc_boot.rs`). Shell `Call`/`NBSend` tới đây bằng hằng tĩnh — **không**
+/// tự `ns.lookup("term")` (hợp đồng **kernel ↔ `shell.elf`** nội bộ ảnh, không phải ABI boot,
+/// không thêm hàng `ep`/`spec/`). `KT-740` M2/M3 dùng ô này làm client `term.vidl`.
+pub const TERM_EP_SHELL_SLOT: usize = 53;
+/// Ô `Reply` — nguồn reply cap của `term.vidl` (`Send(TERMSRV_REPLY_SLOT, …)` khi M2/M3 nối).
+pub const TERMSRV_REPLY_SLOT: usize = 29;
+/// Ô `SchedContext` của `termsrv`.
+pub const TERMSRV_SC_SLOT: usize = 30;
+/// Ô `VSpace` của chính `termsrv`.
+pub const SELF_VSPACE: usize = 35;
+/// Ô `Frame` IPC buffer (1 trang) — kernel bind vào TCB để `Recv` đọc receive window.
+const SLOT_IPC_FRAME: usize = 45;
+
+/// Trạng thái runtime của tác vụ thứ 7 (đặt vào static ở [`boot`], đọc bởi [`serve`]/[`halt`]).
+struct TermRt {
+    task: Task,
+    tcb: ObjId,
+    /// Mã `Exit`/`Fault`/`Halt` (`None` = còn sống tới halt — bình thường: server thường trú).
+    exit: Option<u64>,
+}
+
+/// Runtime của `termsrv` — **một** tác vụ (cùng khuôn `procsrv` của `KT-473c`).
+static TERM: vifast_sync::McsLock<Option<TermRt>> = vifast_sync::McsLock::new(None);
+
+/// Kết quả dựng rig (chỉ chẩn đoán/đối chiếu ô).
+pub struct TermsrvRig {
+    /// Object TCB của `termsrv` (để `turn`).
+    pub tcb_obj: ObjId,
+}
+
+/// Dựng cspace riêng + TCB/SC cho `termsrv` (khuôn `proc_namesrv::build`).
+///
+/// * `root` — CNode gốc (nguồn `NS_EP` ô 28 + `SchedControl` `ep::CTL`);
+/// * `us` — cap `Untyped` core (cùng nguồn byte với procsrv/shell/namesrv);
+/// * `vspace` — cap `VSpace` do loader trả;
+/// * `ipc_frame` — cap `Frame` của trang IPC buffer loader đã map.
+///
+/// `None` ⇔ có bước cấp cap hỏng — **fail-closed**, caller in `# product term: rig=0` rồi chạy
+/// tiếp **không** `termsrv` (không PANIC, không nửa đường).
+pub fn build(
+    m: &mut vifast_plat_riscv64::KernelMachine,
+    root: ObjId,
+    us: SlotRef,
+    vspace: CapId,
+    ipc_frame: CapId,
+) -> Option<TermsrvRig> {
+    // (1) CNode riêng 64 ô + cspace self.
+    let cnode = m.add_cnode(TERMSRV_CNODE_SLOTS);
+    let self_cap = m.root_cap(cnode);
+    m.put_cap(cnode, SLOT_CSPACE, self_cap).ok()?;
+    m.put_cap(cnode, SELF_VSPACE, vspace).ok()?;
+    // (2) `NS_EP` — copy từ cnode gốc ô 28 để tiến trình tự `ns.register("term")`.
+    m.copy(SlotRef::new(root, NS_EP), SlotRef::new(cnode, NS_EP))
+        .ok()?;
+    // (3) `Endpoint` dịch vụ (client sẽ nhận qua `ns.lookup`) + `Reply` cho reply cap.
+    let service = m.retype(us, ObjType::Endpoint, 0, 0).ok()?;
+    m.put_cap(cnode, TERMSRV_EP_SLOT, service).ok()?;
+    // **`KT-825`** (khuôn **A1**) — copy cap dịch vụ sang **cnode gốc** ô `53` cho shell (client
+    // tĩnh của `KT-740` M2/M3; không tự `ns.lookup`). Cùng object, hai cspace — fail-closed nếu
+    // ô 53 đã bị chiếm (`put_cap`/`copy` lỗi ⇒ rig `None`).
+    m.copy(
+        SlotRef::new(cnode, TERMSRV_EP_SLOT),
+        SlotRef::new(root, TERM_EP_SHELL_SLOT),
+    )
+    .ok()?;
+    let reply = m.retype(us, ObjType::Reply, 0, 0).ok()?;
+    m.put_cap(cnode, TERMSRV_REPLY_SLOT, reply).ok()?;
+    // (4) TCB + SchedContext.
+    let tcb_cap = m.retype(us, ObjType::Tcb, 0, 0).ok()?;
+    m.put_cap(cnode, TCB_SLOT_SELF, tcb_cap).ok()?;
+    let sc_cap = m.retype(us, ObjType::SchedContext, 0, 0).ok()?;
+    m.put_cap(cnode, TERMSRV_SC_SLOT, sc_cap).ok()?;
+    let tcb = SlotRef::new(cnode, TCB_SLOT_SELF);
+    let tcb_obj = m.cap_obj(tcb_cap).ok()?;
+    // (5) IPC buffer + cspace cho TCB.
+    m.put_cap(cnode, SLOT_IPC_FRAME, ipc_frame).ok()?;
+    m.tcb_configure_with_ipc_buffer(
+        tcb,
+        Some(SlotRef::new(cnode, SLOT_CSPACE)),
+        Some((
+            SlotRef::new(cnode, SLOT_IPC_FRAME),
+            vifast_plat_riscv64::ipc_buffer::USER_IPC_BUFFER_VA,
+        )),
+    )
+    .ok()?;
+    m.sched_control_configure(
+        SlotRef::new(root, ep::CTL),
+        SlotRef::new(cnode, TERMSRV_SC_SLOT),
+        1_000,
+        10_000,
+    )
+    .ok()?;
+    m.set_sched_params(tcb, Some(SlotRef::new(cnode, TERMSRV_SC_SLOT)))
+        .ok()?;
+    // Ưu tiên thấp hơn shell/namesrv: `termsrv` phục vụ nền, `turn()` của vòng chính vẫn xoay
+    // đều. Không phải ngưỡng thời gian.
+    m.tcb_set_priority(tcb, 6, 10).ok()?;
+    m.start_tcb(tcb_obj).ok()?;
+    Some(TermsrvRig { tcb_obj })
+}
+
+/// Nạp `termsrv` vào ô [`SLOT`] (**ô 6**) — gọi **một lần** trong `proc_boot::boot`.
+///
+/// Thứ tự kiểm **quan trọng** (test đỏ-trước): (1) arena; (2) loader — bên trong
+/// `load_init_slot_with_stack`, `set_load_slot(slot)` **từ chối** `slot >= MAX_PROCS` ⇒
+/// `LoadError::SlotRange` (dòng `kind=SlotRange slot=6 max=6 failclos=1`, **trước** khi cấp
+/// VSpace/Frame; không đè bảng dải ô 0); (3) W^X/cờ; (4) trang IPC buffer; (5) rig. Mọi nhánh
+/// hỏng đều **in có tên** rồi chạy tiếp — không PANIC, không treo.
+pub fn boot(platform: &Riscv64Virt, root: ObjId, us: SlotRef, arena: Option<CapId>) {
+    let max = vifast_plat_riscv64::user::MAX_PROCS;
+    let Some(arena) = arena else {
+        let mut w = PlatformWriter(platform);
+        let _ = writeln!(
+            w,
+            "# product term: load that bai kind=NoArena slot={} max={} failclos=1",
+            SLOT, max
+        );
+        return;
+    };
+    let loaded = match load_init_slot_with_stack(TERMSRV_ELF, arena, SLOT, STACK_PAGES) {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            // `SlotRange` (`KT-825`): `slot >= MAX_PROCS` — loader từ chối **trước khi** cấp
+            // VSpace/Frame (`user::set_load_slot` trả `false`), không đè bảng dải ô 0.
+            let mut w = PlatformWriter(platform);
+            let _ = writeln!(
+                w,
+                "# product term: load that bai kind={} slot={} max={} failclos=1",
+                error.name(),
+                SLOT,
+                max
+            );
+            return;
+        }
+    };
+    if !loaded.check_ok || loaded.wx_pages != 0 || !loaded.high_half_unmapped {
+        let mut w = PlatformWriter(platform);
+        let _ = writeln!(
+            w,
+            "# product term: ke hoach nap sai (W^X/co) — khong chay termsrv"
+        );
+        loaded.release();
+        return;
+    }
+    let mut ipc = None;
+    for index in 0..loaded.pages.len() {
+        if loaded.pages.va(index) == vifast_plat_riscv64::ipc_buffer::USER_IPC_BUFFER_VA {
+            ipc = Some(loaded.pages.cap(index));
+            break;
+        }
+    }
+    let Some(ipc) = ipc else {
+        let mut w = PlatformWriter(platform);
+        let _ = writeln!(
+            w,
+            "# product term: thieu trang IPC buffer — khong chay termsrv"
+        );
+        loaded.release();
+        return;
+    };
+    let built = core_bridge::with_machine(|m| build(m, root, us, loaded.vspace, ipc));
+    let Some(built) = built else {
+        let mut w = PlatformWriter(platform);
+        let _ = writeln!(w, "# product term: rig=0 failclos=1");
+        loaded.release();
+        return;
+    };
+    {
+        let mut w = PlatformWriter(platform);
+        let _ = writeln!(
+            w,
+            "# product term: u-mode rig ep={} tcb={} slot={} max={} mappings={} termsrv=1 shell_ep={}",
+            TERMSRV_EP_SLOT,
+            built.tcb_obj,
+            SLOT,
+            max,
+            vifast_plat_riscv64::obj::layer().counts().mappings,
+            TERM_EP_SHELL_SLOT
+        );
+    }
+    let mut tf = TrapFrame::zeroed();
+    tf.x[REG_SP] = USER_STACK_TOP;
+    tf.sepc = loaded.entry;
+    *TERM.lock() = Some(TermRt {
+        task: Task::new(SLOT, loaded, tf),
+        tcb: built.tcb_obj,
+        exit: None,
+    });
+}
+
+/// Một lượt `turn` cho `termsrv` (gọi trong vòng chính, sau `ns.serve()` để `Call(NS_EP)` của nó
+/// được `namesrv` trả lời ở vòng kế). `Yield`/`Blocked`/`Preempt`/`None` = bình thường.
+pub fn serve() {
+    let mut guard = TERM.lock();
+    let Some(rt) = guard.as_mut() else {
+        return;
+    };
+    if rt.exit.is_some() {
+        return;
+    }
+    match crate::proc_rt::turn(&mut rt.task, rt.tcb) {
+        Some(Stop::Exit { code }) => rt.exit = Some(code),
+        Some(Stop::Fault) => rt.exit = Some(u64::MAX),
+        Some(Stop::Halt { .. }) => rt.exit = Some(u64::MAX - 1),
+        _ => {}
+    }
+}
+
+/// Dòng halt: `termsrv` có mặt (`ran=1`) và đã thoát hay chưa (`-1` = chưa — bình thường).
+pub fn halt(platform: &Riscv64Virt) {
+    let guard = TERM.lock();
+    let exit = guard
+        .as_ref()
+        .and_then(|rt| rt.exit)
+        .map(|code| code as i64)
+        .unwrap_or(-1);
+    let ran = guard.is_some() as u8;
+    let max = vifast_plat_riscv64::user::MAX_PROCS;
+    let mut w = PlatformWriter(platform);
+    let _ = writeln!(
+        w,
+        "# product halt term: u-mode_exit={} ran={} slot={} max={}",
+        exit, ran, SLOT, max
+    );
+}

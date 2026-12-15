@@ -28,6 +28,9 @@ pub enum LoadError {
     Image,
     /// `satp` không đổi được sang root user.
     Satp,
+    /// `slot >= user::MAX_PROCS` — **ô tác vụ ngoài bảng** (`KT-825`: 6 ô trên Mission, 12 ô trên
+    /// `profile-general`). Từ chối **trước khi cấp VSpace/Frame**, không ghi đè bảng dải ô 0.
+    SlotRange,
 }
 
 impl LoadError {
@@ -41,6 +44,7 @@ impl LoadError {
             Self::Wx => "Wx",
             Self::Image => "Image",
             Self::Satp => "Satp",
+            Self::SlotRange => "SlotRange",
         }
     }
 }
@@ -69,7 +73,11 @@ pub fn load_init_slot_with_stack(
     slot: usize,
     stack_pages: usize,
 ) -> Result<LoadedInit, LoadError> {
-    set_load_slot(slot);
+    // **`KT-825`** (`DM-02`) — **kiểm biên bảng ô** trước mọi cấp phát: `slot >= MAX_PROCS` ⇒
+    // `SlotRange` (không còn ánh xạ âm thầm về ô 0 đè bảng dải của `procsrv`).
+    if !set_load_slot(slot) {
+        return Err(LoadError::SlotRange);
+    }
     let image = vifast_elf::parse(bytes, EM_RISCV, USER_BASE, USER_TOP).map_err(LoadError::Elf)?;
     // Ảnh không được chạm guard/stack user; guard nằm ngay dưới stack.
     let mut image_end = USER_BASE;

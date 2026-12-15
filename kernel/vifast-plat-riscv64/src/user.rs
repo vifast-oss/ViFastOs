@@ -110,11 +110,12 @@ pub const USER_STACK_GUARD_BOTTOM: u64 = USER_STACK_TOP - USER_STACK_BYTES - 0x1
 /// Đỉnh trang guard (đáy stack).
 pub const USER_STACK_GUARD_TOP: u64 = USER_STACK_TOP - USER_STACK_BYTES;
 
-/// Số tác vụ U-mode tối đa mà runtime đa nhiệm hỗ trợ (KT-65: procsrv + shell + con + dự phòng).
-/// Mỗi tác vụ có **bảng dải user riêng**: `DebugPutStr` phải kiểm con trỏ theo đúng VSpace đang
-/// chạy, không dùng bảng của lượt nạp trước (KT-53 chỉ có một tác vụ nên bảng là static đơn).
-/// KT-157: 4 → 6 (pager + 4 client U-mode A/B/C/D + ô 0 dự phòng). Dung lượng bảng dải
-/// (test-only), không phải `MAX_TCBS` của core (giữ 64) và không phải ngưỡng thời gian/seed.
+/// Số ô tác vụ U-mode tối đa (bảng dải user riêng mỗi ô — `DebugPutStr` kiểm con trỏ theo đúng
+/// VSpace đang chạy; không phải `MAX_TCBS` của core, giữ 64). KT-157: 4 → 6.
+/// **`KT-825`** (`DM-02`): Mission giữ **6** (0 đổi `.bss`/`StaticStore`); `profile-general` nâng **12** `[TK]`.
+#[cfg(feature = "profile-general")]
+pub const MAX_PROCS: usize = 12;
+#[cfg(not(feature = "profile-general"))]
 pub const MAX_PROCS: usize = 6;
 
 /// Bảng dải `[base,end)` theo **ô tác vụ** (nạp bằng [`load_init_slot`], chọn bằng
@@ -191,22 +192,43 @@ pub(crate) fn init_perhart() {
 #[link_section = ".perhart"]
 static ACTIVE_SLOT: [AtomicU32; MAX_HARTS] = [const { AtomicU32::new(0) }; MAX_HARTS];
 
-fn slot_index(slot: usize) -> usize {
+/// Ô tác vụ hợp lệ (`slot < MAX_PROCS`) hay **`None`** — **fail-closed** (`KT-825`).
+///
+/// Trước `KT-825` hàm này trả **`0`** khi `slot >= MAX_PROCS`: loader không từ chối tác vụ thứ
+/// 7 mà ghi **đè bảng dải của ô 0** (`procsrv`) rồi cho nó chạy với bảng dải của ô 0. Nay mọi
+/// đường ra khỏi dải đều **có tên**: [`set_load_slot`] từ chối (`false`) ⇒
+/// `load_init_slot_with_stack` trả [`LoadError::SlotRange`](crate::user::LoadError) (không cấp
+/// VSpace/Frame nào), [`set_active_slot`] từ chối (`false`, không đổi ô đang chạy), còn các hàm
+/// capture trả `0`/`false`. Đây là **luật biên của bảng**, không phải ngưỡng thời gian/seed.
+fn slot_index(slot: usize) -> Option<usize> {
     if slot < MAX_PROCS {
-        slot
+        Some(slot)
     } else {
-        0
+        None
     }
 }
 
-/// Chọn ô bảng dải cho lượt nạp kế tiếp.
-pub(crate) fn set_load_slot(slot: usize) {
-    LOAD_SLOT.store(slot_index(slot) as u32, Ordering::Relaxed);
+/// Chọn ô bảng dải cho lượt nạp kế tiếp. Trả `false` ⇔ `slot >= MAX_PROCS` (không ghi gì).
+pub(crate) fn set_load_slot(slot: usize) -> bool {
+    match slot_index(slot) {
+        Some(index) => {
+            LOAD_SLOT.store(index as u32, Ordering::Relaxed);
+            true
+        }
+        None => false,
+    }
 }
 
-/// Chọn ô bảng dải (và console capture) của tác vụ sắp chạy.
-pub fn set_active_slot(slot: usize) {
-    ACTIVE_SLOT[crate::smp::hart_index()].store(slot_index(slot) as u32, Ordering::Relaxed);
+/// Chọn ô bảng dải (và console capture) của tác vụ sắp chạy. Trả `false` ⇔ `slot >= MAX_PROCS`
+/// — **không** ghi đè ô đang chạy bằng ô 0 (fail-closed, `KT-825`).
+pub fn set_active_slot(slot: usize) -> bool {
+    match slot_index(slot) {
+        Some(index) => {
+            ACTIVE_SLOT[crate::smp::hart_index()].store(index as u32, Ordering::Relaxed);
+            true
+        }
+        None => false,
+    }
 }
 
 fn active_ranges() -> &'static UserRanges {
@@ -265,12 +287,17 @@ fn capture_byte(byte: u8) {
 
 /// Số byte U-mode đã in của ô tác vụ `slot` (chỉ có nghĩa khi capture bật).
 pub(crate) fn captured_len(slot: usize) -> usize {
-    CAP_LEN[slot_index(slot)].load(Ordering::Relaxed) as usize
+    match slot_index(slot) {
+        Some(index) => CAP_LEN[index].load(Ordering::Relaxed) as usize,
+        None => 0,
+    }
 }
 
 /// `true` ⇔ chuỗi byte `needle` xuất hiện trong output U-mode của ô `slot`.
 pub fn captured_contains(slot: usize, needle: &[u8]) -> bool {
-    let slot = slot_index(slot);
+    let Some(slot) = slot_index(slot) else {
+        return false;
+    };
     let len = captured_len(slot);
     if needle.is_empty() || needle.len() > len {
         return false;
@@ -290,7 +317,9 @@ pub fn captured_contains(slot: usize, needle: &[u8]) -> bool {
 
 /// Chụp bảng dải của ô `slot` ra đầu ra `out` (tối đa 16 byte) — dùng cho log/TAP.
 pub fn captured_prefix(slot: usize, out: &mut [u8]) -> usize {
-    let slot = slot_index(slot);
+    let Some(slot) = slot_index(slot) else {
+        return 0;
+    };
     let len = captured_len(slot).min(out.len());
     // SAFETY: như `captured_contains` — đọc `len` byte từ bộ đệm của ô.
     unsafe {

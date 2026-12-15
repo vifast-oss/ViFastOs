@@ -891,6 +891,15 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
         Some((task, tcb_obj)) => (Some(task), Some(tcb_obj), None),
         None => (None, None, None),
     };
+    // **`KT-825`** (`DM-02`) — `termsrv` U-mode: tiến trình **thứ 7** (ô 6) trên `profile-general`
+    // (`MAX_PROCS = 12`) chỉ trên ảnh bật feature `term-srv` (`product-general`); `product-smp`
+    // KHÔNG bật ⇒ không thêm tiến trình thứ 7 ngoài dự kiến. Ảnh ca đỏ-trước `term-slot-red`
+    // (bảng 6 ô, không `profile-general`) dùng **cùng** rig để chứng minh ô 6 bị từ chối.
+    #[cfg(all(
+        feature = "product-fs",
+        any(feature = "term-srv", feature = "term-slot-red")
+    ))]
+    crate::proc_termsrv::boot(platform, rig.root, SlotRef::new(rig.root, 0), fs_ram_cap);
     user::enable_multitask(true);
     Boot {
         rig,

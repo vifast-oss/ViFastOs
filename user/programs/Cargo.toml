@@ -27,6 +27,9 @@ vifast-u1b-std = { path = "../u1b-std" }
 # `ns.vidl`: mã hoá/giải mã **từ stub sinh của `spec/protocols/ns.vidl`** (`vifast-idl`), không
 # chép số method/length tay (D2-11/D2-102c). Crate nội bộ `no_std`, 0 dependency ngoài (D2-21).
 vifast-idl = { path = "../../lib/vifast-idl" }
+# **`KT-825`** (`DM-02`) — `termsrv_qemu`: chương trình U-mode thứ 7 (ô 6) — lõi
+# `vifast-termsrv` (`KT-814`, `forbid(unsafe_code)`) + stub sinh từ `term.vidl`/`ns.vidl`.
+vifast-termsrv = { path = "../termsrv" }
 
 [features]
 # Mặc định **rỗng**: ảnh Mission (`vishell.sh`) dựng `bigfile.elf` **không** bật ⇒ 0 đổi byte.
@@ -82,6 +85,14 @@ path = "hi.rs"
 [[bin]]
 name = "bigfile"
 path = "bigfile.rs"
+
+# **`KT-825`** (`DM-02`, nền cho `KT-740` M2/M3) — `termsrv_qemu`: tiến trình U-mode **thứ 7**
+# (ô 6 trên `profile-general`) — lõi `vifast-termsrv` chạy trong U-mode + `ns.register("term")`.
+# Kernel nhúng ELF qua `build.rs` (chỉ ảnh `profile-general`/ca đỏ-trước `term-slot-red`);
+# không phải tệp của đường Mission (`product-all` không bật feature ⇒ 0 byte đổi).
+[[bin]]
+name = "termsrv_qemu"
+path = "termsrv_qemu.rs"
 
 # **`KT-453`** (`D2-314`, mốc **2c** parity aarch64) — **hai** tiến trình EL0 độc lập trao đổi IPC
 # qua `Endpoint` của core: `ipc_client.elf` (`Call` + ca âm "cap rỗng") và `ipc_server.elf`

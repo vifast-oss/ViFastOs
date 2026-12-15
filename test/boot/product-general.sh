@@ -379,6 +379,19 @@ check_positive() {
         bad "general: thiếu endpoints_cap=32 mappings_cap=1024 source=ram (M3')"
     fi
     if has "$log" '^# general: .* ok=1$'; then good "general: ok=1"; else bad "general: thiếu ok=1"; fi
+    # **`KT-825`** (`DM-02`) — tiến trình U-mode **thứ 7** (ô 6, `MAX_PROCS = 12` trên
+    # `profile-general`) + `termsrv` phục vụ `term.vidl` v1 (`KT-814`) + đăng ký `namesrv` tên
+    # `term` + ô 53 cho shell (khuôn A1). Cùng boot này đã có 6 ô cũ (procsrv/shell/netsrv/probe/
+    # fs/namesrv) ⇒ chứng minh ≥ 7 tác vụ U-mode đồng thời.
+    if LC_ALL=C grep -aqE '^# product term: u-mode rig ep=9 tcb=[0-9]+ slot=6 max=12 mappings=[0-9]+ termsrv=1 shell_ep=53$' "$log"; then
+        good "term: '# product term: u-mode rig … slot=6 max=12 … termsrv=1 shell_ep=53' (7 ô U-mode)"
+    else
+        bad "term: thiếu '# product term: u-mode rig … slot=6 max=12 … termsrv=1 shell_ep=53'"
+    fi
+    has "$log" '^# term: up ok=1$' && good "term: U-mode thứ 7 in '# term: up ok=1'" || bad "term: thiếu '# term: up ok=1'"
+    has "$log" '^# term: core put=1 get_end=1 out=2 ok=1$' && good "term: lõi vifast-termsrv chạy trong U-mode" || bad "term: thiếu '# term: core put=1 get_end=1 out=2 ok=1'"
+    has "$log" '^# term: register name=term ep=9 ok=1 cap=ok$' && good "term: ns.register(name=term) ok=1 (ns.vidl)" || bad "term: thiếu '# term: register name=term ep=9 ok=1 cap=ok'"
+    has "$log" '^# product halt term: u-mode_exit=-1 ran=1 slot=6 max=12$' && good "term: sống tới halt ('# product halt term: … ran=1 slot=6 max=12')" || bad "term: thiếu '# product halt term: u-mode_exit=-1 ran=1 slot=6 max=12'"
     # **`KT-474c`** — bằng chứng **đo** của đường ngắt: netsrv bind `GetLine → SetNotification` và
     # `Notification.Wait` thức bởi INTx thật (`net_irq_wakes > 0`); UART RX đánh thức shell qua
     # `Notification` (`uart_notify_wakes > 0`).

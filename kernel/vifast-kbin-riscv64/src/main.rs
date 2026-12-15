@@ -589,3 +589,18 @@ mod proc_boot;
 // location (cùng lý do `mod proc_fs` của KT-77c).
 #[cfg(feature = "product-pager")]
 mod proc_pager;
+
+// **`KT-825`** (`DM-02`, Chặng U2) — rig `proc_termsrv`: nạp `termsrv_qemu.elf` vào ô **6** trên
+// `profile-general` (`MAX_PROCS = 12`); `term-slot-red` là ảnh ca đỏ-trước (bảng 6 ô ⇒ từ chối).
+// Khai báo ở **cuối tệp** như các mô-đun sản phẩm khác: ảnh không feature giữ nguyên từng dòng
+// panic location (cùng lý do `mod proc_fs` của KT-77c).
+#[cfg(all(
+    feature = "product-fs",
+    any(feature = "term-srv", feature = "term-slot-red")
+))]
+mod proc_termsrv;
+
+// **`KT-825`** (`DM-02`, R1) — phần in bằng chứng halt tách khỏi `proc_rt` (giữ trần 1.500 dòng
+// sau khi thêm lời gọi `termsrv`); khai báo ở cuối tệp như các mô-đun sản phẩm khác.
+#[cfg(feature = "product-shell")]
+mod proc_halt;

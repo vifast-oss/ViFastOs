@@ -187,6 +187,10 @@ const WATCH: &[&str] = &[
     "../../user/inputsrv/src/dev.rs",
     "../../user/inputsrv/src/drv.rs",
     "../../user/inputsrv/src/term.rs",
+    // **`KT-825`** (`DM-02`) — `termsrv_qemu.elf` (tiến trình U-mode thứ 7, ô 6) + lõi
+    // `vifast-termsrv` (`KT-814`) mà nó link: sửa nguồn ⇒ dựng lại ELF.
+    "../../user/programs/termsrv_qemu.rs",
+    "../../user/termsrv/src/lib.rs",
     "init/init.ld",
     // **`KT-451`** — `iommu_user.elf` (ảnh `ktest-iommu-user`): chương trình + shim `_start` có
     // tham số `a0`; sửa hai tệp này phải dựng lại artefact U-mode.
@@ -252,7 +256,7 @@ fn main() {
     cargo::rerun_if_changed(WATCH);
     // **`KT-449`** — `profile-general` đổi `--cfg` của `netsrv_qemu.elf` (nhánh daemon) ⇒ build
     // script **phải** chạy lại khi feature lật, nếu không artefact cũ được nhúng (KT-76).
-    cargo::rerun_if_features(&["PROFILE_GENERAL"]);
+    cargo::rerun_if_features(&["PROFILE_GENERAL", "TERM_SRV", "TERM_SLOT_RED"]);
 
     // Chỉ ảnh test/sản phẩm mới cần ELF user; ảnh tối giản (feature off) không sinh/không nhúng.
     if !cargo::feature("USER") || !cargo::target_is(TARGET) {
@@ -814,6 +818,45 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
             &namesrv,
             &[],
         ));
+    }
+    // **`KT-825`** (`DM-02`, Chặng U2) — **`termsrv_qemu.elf`**: tiến trình U-mode **thứ 7** (ô 6)
+    // của ảnh bật `term-srv` (`product-general`, `MAX_PROCS = 12`): lõi `vifast-termsrv` (`KT-814`)
+    // chạy trong U-mode + `ns.register("term")` qua stub `vifast-idl` (0 `rt_alloc`, cùng cờ
+    // `opt-level=z`/`panic=abort`). Ảnh ca đỏ-trước `term-slot-red` nhúng **cùng** ELF để loader
+    // từ chối ô 6 trên bảng 6 ô (`MAX_PROCS = 6`). Ảnh `product-all` (Mission) và `product-smp`
+    // **không** bật hai feature này ⇒ 0 artefact/0 đổi đường cũ.
+    if cargo::feature("TERM_SRV") || cargo::feature("TERM_SLOT_RED") {
+        let small = [
+            "-C",
+            "opt-level=z",
+            "-C",
+            "codegen-units=1",
+            "-C",
+            "panic=abort",
+        ];
+        let empty_small: Vec<&str> = small.to_vec();
+        let term_libs = user::rlibs(
+            dir,
+            TARGET,
+            &[
+                Rlib::new("vifast_user_abi", "../../user/runtime/lib.rs", &[]).with(&empty_small),
+                Rlib::new("vifast_idl", "../../lib/vifast-idl/src/lib.rs", &[]).with(&empty_small),
+                Rlib::new(
+                    "vifast_termsrv",
+                    "../../user/termsrv/src/lib.rs",
+                    &[("vifast_idl", 1)],
+                )
+                .with(&empty_small),
+            ],
+        );
+        let term_set = [
+            ("vifast_user_abi", term_libs[0].as_path()),
+            ("vifast_idl", term_libs[1].as_path()),
+            ("vifast_termsrv", term_libs[2].as_path()),
+        ];
+        let term_sets: [&[(&str, &Path)]; 1] = [&term_set];
+        let term = [Program::new("termsrv_qemu.rs", "termsrv_qemu.elf", 0).with(&empty_small)];
+        user::build(&spec(dir, &init_ld, &programs_dir, &term_sets, &term, &[]));
     }
     // **`KT-423j`** (`D2-271` cutover #3) — **entropy U-mode**: `rng_qemu` chạy **driver
     // `virtio-rng` hoàn toàn ở U-mode** trên ảnh sản phẩm. Kernel chỉ còn **gán BAR**

@@ -101,7 +101,7 @@ iommu = ["vifast-plat-riscv64/iommu"]
 # **`KT-456`** (`D2-321` Đợt 3a) — ảnh General **bảo vệ DMA** bằng `virtio-iommu-pci` thật (D2-319
 # ưu tiên **một** ảnh `product-general` duy nhất). Vắng `-device virtio-iommu-pci` ⇒
 # `iommu::init` trả `NoDevice`, driver giữ `IOVA = PA` (đường cũ, 0 PANIC).
-product-general = ["product-all", "profile-general", "iommu"]
+product-general = ["product-all", "profile-general", "iommu", "term-srv"]
 # **`KT-473c`** (`D2-324` Đợt 3c) — ảnh **SMP thật**: cùng thân `product-all` (FS + `netsrv` +
 # `exec` + `product-apps` để chạy `/u1b-demo.elf`) trên profile **General** (`Machine<UntypedStore>`,
 # nhiều mapping hơn Mission) nhưng **không** cần `virtio-iommu` của `product-general`. Trên ảnh
@@ -114,6 +114,17 @@ product-smp = ["product-all", "profile-general"]
 # xuống U-mode ⇒ runner **phải ĐỎ** ở phép kiểm `u_harts >= 2`. Chỉ dùng để dựng ảnh ca âm;
 # ảnh sản phẩm không bật.
 smp-single-hart = []
+# **`KT-825`** (`DM-02`) — rig **`proc_termsrv`** (tiến trình U-mode thứ 7, ô **6** của
+# `MAX_PROCS = 12` trên `profile-general`): nạp `termsrv_qemu.elf` + chuyển lượt trong vòng
+# chính + dòng halt `# product halt term:`. **Chỉ** `product-general` bật feature này — KHÔNG
+# theo `profile-general` (vì `product-smp` cũng bật `profile-general` nhưng có harness riêng,
+# không muốn thêm tiến trình thứ 7 ngoài dự kiến). Ảnh Mission `product-all` không bật ⇒ 0 đổi.
+term-srv = []
+# **`KT-825`** (`DM-02`) — **ca đỏ-trước** của trần `MAX_PROCS`: bật rig `proc_termsrv` (nạp
+# `termsrv_qemu.elf` vào ô **6**) trên ảnh **không** `profile-general` (bảng **6 ô** ⇒ rig phải
+# từ chối `kind=SlotRange`). Chỉ dùng để dựng ảnh ca âm/đỏ của `test/boot/term-slot.sh`; ảnh sản
+# phẩm không bật.
+term-slot-red = []
 # **`KT-472`** (`D2-321` Tường #3) — ảnh sản phẩm **cách ly lỗi U-mode + demand paging thật**:
 # runtime [`crate::proc_pager`] nạp **ba** tác vụ U-mode (`pager_demand`/`pager_kill`/`pager_live`)
 # trong một boot, **không** PANIC khi tác vụ lỗi:
