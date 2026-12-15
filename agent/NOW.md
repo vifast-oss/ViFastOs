@@ -82,22 +82,30 @@
 
 Đặc tả chi tiết, thiết kế từng task, test đỏ-trước và DAG phụ thuộc xem tại [`../docs/KE-HOACH-OS-CO-BAN-GIAO-DIEN.md`](../docs/KE-HOACH-OS-CO-BAN-GIAO-DIEN.md).
 
-- **Bắt đầu ngay**: `./bin/vifast agentctl next --project v2` → **`KT-820`** (có thể chạy song song **`KT-821`** ở worktree thứ 2 theo `D2-256`).
-- **Chặng 1 — U1 (`KT-820..KT-824`, 0 dòng `kernel/`, 0 dòng `spec/`)**:
-  - `KT-820` (`READY`): `tools/uigw-os.sh` + `./bin/vifast ui os --disk <file>` (OpenSBI đa nền tảng, không ghi đè đĩa cũ, `--smoke`).
-  - `KT-821` (`READY`): `LiveGuestWorkspace` sạch (không trộn `README.txt`/`notes.txt` demo), lọc hex frame/poll khỏi Terminal (giữ `--log`), web tự xin lease `Local`.
-  - `KT-822` + `KT-823`: File Manager (`cd`/`..`/xem-sửa `cat`→`write`+`sync`/`mkdir`/`mv`/`rm`) + cửa sổ `System` (`uname`/`uptime`/`date`/`free`/`df` + `sync`/`reboot`/`shutdown` có Confirm) + `kill`/App launcher.
-  - `KT-824`: E2E 2 lần boot trên cùng đĩa (bền qua reboot) + docs + **1 lượt T2 `--no-cache` gộp** (`NIGHTLY=reuse-ok`).
+- **Bắt đầu ngay**: `./bin/vifast agentctl next --project v2` → **`KT-824`** (chốt cổng U1) rồi **`KT-740`** M2–M3 (U2, chờ `DM-02`/`DM-04`).
+- **Chặng 1 — U1 (`KT-820..KT-824`, 0 dòng `kernel/`, 0 dòng `spec/`) — xong phần mã, đang chốt cổng**:
+  - `KT-820` **DONE**: `tools/uigw-os.sh` + `./bin/vifast ui os|start` (OpenSBI đa nền tảng, đĩa cũ **không** format lại, `--smoke`, `--self-check` 4/4 PASS).
+  - `KT-821` **DONE**: `LiveGuestWorkspace` (hub `--serial` mặc định Live; `--demo-workspace` giữ demo), lọc `ps-frame`/poll khỏi Terminal (giữ `--log` nguyên văn), web `Local` tự `RequestWrite`.
+  - `KT-822` **DONE**: File Manager guest (`cwd`/`Lên (..)`/`mkdir`/`create`/`open`→`cat` Preview/`save`→`write`+`sync`/`rename`→`mv`/`delete`→`rm`; lệnh vượt `MAX_LINE` bị từ chối fail-closed, không cắt).
+  - `KT-823` **DONE**: cửa sổ `System` (`uname`/`uptime`/`date`/`free`/`df` + nút nguồn), policy thêm `reboot`/`shutdown`/`poweroff`/`mv`/`write`/`truncate` + `save`/`rename`/`create` (Agent/Remote ⇒ NeedsConfirm), `kill`/`spawn` (Ứng dụng), poll 8 s nhường lệnh người dùng.
+  - `KT-824` **chờ cổng**: `test/boot/uigw-os-e2e.sh` PASS 18/18 (2 boot cùng đĩa), `tools/uigw-live.sh --all --seconds 10` exit 0, docs `ui os`; đang chạy `check` → T2 `--fast --no-cache` → `nightly --core` (đổi `boot/` ⇒ `NIGHTLY=required`).
+- **Vá ngoài U1 trong đêm**: `wfi` gói `cfg(target_arch="aarch64")` (`KT-811`; check 110 chạy được trên host x86_64), `boot/uefi-*/run.sh` dò cặp firmware Homebrew/AAVMF/OVMF, và `KT-819` tương thích đa nền tảng (fallback `python3`, `sha256`, `llvm-strip` theo sysroot, `lsof`→`/proc`, docs "Yêu cầu môi trường").
 - **Chặng 2 — U2 (`KT-740` M2/M3, `KT-825..KT-827`, `KT-741`, `KT-742`)**:
   - **Chỉ mở rộng trên `profile-general`** (giữ Mission `StaticStore` **0 đổi byte**): `KT-825` (`DM-02`: `MAX_PROCS` 6→12 `[TK]` + rig `termsrv`), `KT-740` M2/M3 (`termsrv.elf` + shell `term.vidl`), `KT-826` (`DM-13`: multi-`spawn` + thu hồi VSpace/TCB + `ps`/`kill` con), `KT-827` (`DM-14`: watchdog theo tiến bộ `last_activity`, không nới `600 s`).
   - Gom **1 lượt T2 `--no-cache` + 1 lượt `nightly --core`** sau khi hợp nhất cụm kernel U2; nối tiếp `KT-741` (`fssrv` Files) → `KT-742` (`DM-11` audit bền trên `fssrv`).
 - **Chặng 3 — U3 (`KT-828..KT-831`)**:
   - `KT-828` (`KeyEvent` đầy đủ trong `vifast-virtio`) → `KT-829` (ảnh `product-desktop`: Terminal 80×24 tiếng Việt 8×16 sống + `test/boot/desktop.sh`) → `KT-830` (renderer `gpusrv` đa panel/focus/Confirm/dirty-rect) → `KT-831` (`user/uigw` hợp nhất Native + Web + Agent + `./bin/vifast ui desktop`).
-- **Bằng chứng đã chốt trên HEAD trước kế hoạch (`6fceca3`)**: T2 #89 PASS 103/103 `@47e64d1f`, nightly #20 PASS 3/3 `@47e64d1f` (`inputs=ae6aae5f8b590458`), soak 7/7 `@8be1286b` (`G4` ĐẠT). Tài liệu/kế hoạch không chạm bao đóng kernel ⇒ tái dùng bằng chứng qua hết Chặng 1.
+- **Bằng chứng đã chốt trên HEAD trước kế hoạch (`6fceca3`)**: T2 #89 PASS 103/103 `@47e64d1f`, nightly #20 PASS 3/3 `@47e64d1f` (`inputs=ae6aae5f8b590458`), soak 7/7 `@8be1286b` (`G4` ĐẠT). Đợt U1 có sửa `boot/` (wfi + firmware) ⇒ `scope --since` đòi **T2 + nightly mới**; chạy một lượt gộp sau `KT-824` (kết quả ghi vào `STATE`/`K6-EVIDENCE-CURRENT`).
 
 ## 8 việc gần nhất đã chốt
 
-- `KT-819` — chốt kế hoạch thực thi 3 chặng `U1→U3` (`D2-373`: `docs/KE-HOACH-OS-CO-BAN-GIAO-DIEN.md`, đồng bộ `ROADMAP`/`DEMAND`/`DECISIONS`/`QUEUE`/`STATE`/`NOW`).
+- `KT-824` — **e2e U1**: `test/boot/uigw-os-e2e.sh` PASS 18/18 (2 boot cùng đĩa: mkdir/write/sync/spawn hello/System/Agent delete⇒ticket+audit/boot 2 còn nguyên) + docs `ui os`.
+- `KT-823` — System + policy (`reboot`/`shutdown`/`poweroff`/`mv`/`write`/`truncate`/`save`/`rename`/`create` Confirm) + kill/spawn + poll 8 s (tests 136→153 xanh).
+- `KT-822` — File Manager guest: cwd/up/mkdir/create/open→cat Preview/save/rename/delete, chặn `MAX_LINE` fail-closed.
+- `KT-821` — `LiveGuestWorkspace` sạch + lọc Terminal (`--log` nguyên văn) + web Local tự `RequestWrite` (117 test xanh, `uigw-live --all` exit 0).
+- `KT-820` — launcher `tools/uigw-os.sh` + `ui os|start` (đĩa bền, `--smoke`, `--self-check` 4/4; sửa `shift` kép nhánh `ui`).
+- `KT-819` — tương thích đa nền tảng (python3/sha256 fallback, llvm-strip sysroot, lsof→/proc, docs môi trường) + kế hoạch 3 chặng `U1→U3` (`D2-373`).
+- `KT-811` — sửa `wfi` (`boot/uefi-aarch64`) để check 110 chạy trên host x86_64 + firmware đa nền tảng ở `boot/uefi-*/run.sh`.
 - `KT-817` — bằng chứng **soak 7/7 `@8be1286b`** trên kernel mới (riscv64 1000/1000, aarch64 1000/1000, x86_64 600/600, x86_64-max 600/600) ⇒ `G4` ĐẠT.
 - `KT-816` — bằng chứng **nightly #20 PASS 3/3 `@47e64d1f`** (L1 563 s, Miri 779 s, đột biến 2928 s).
 - `KT-814` — **M1 termsrv**: crate `user/termsrv` lõi `term.vidl` + 8 test host, nối `step_user_workspace`.
