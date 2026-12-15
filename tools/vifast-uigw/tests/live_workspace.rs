@@ -459,11 +459,13 @@ fn hub_live_an_bang_poll_nhung_hien_lenh_nguoi_dung() {
                         if line == "ps" {
                             // Hex phải là khung COBS **đủ hai đầu 0x00** (`00 01 00`), nếu không
                             // bridge ở host sẽ kẹt mode Frame và không trả text console nữa.
-                            let _ = sock.write_all(
+                            sock.write_all(
                                 b"# shell: ps n=1\n  pid=7 state=Running\n# shell: ps-frame n=1 bytes=3 hex=000100\nshell>\n",
-                            );
+                            )
+                            .expect("ghi khung giả vào socket console");
                         } else if line == "echo user-ok" {
-                            let _ = sock.write_all(b"# shell: echo user-ok\nshell>\n");
+                            sock.write_all(b"# shell: echo user-ok\nshell>\n")
+                                .expect("ghi khung giả vào socket console");
                         }
                     }
                 }
