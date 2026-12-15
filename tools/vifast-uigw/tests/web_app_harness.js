@@ -1,0 +1,487 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Harness Node không phụ thuộc cho `web/app.js`: DOM + WebSocket + timer giả, nạp
+// `web/proto.js` rồi `web/app.js` trong `vm`, rồi kiểm A (panel Files), B (tự nối lại),
+// C (run/version/Rejected/paste nhiều dòng) và D (hàng đợi ConfirmRequest).
+'use strict';
+
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+
+const protoPath = process.argv[2];
+const appPath = process.argv[3];
+const protoSrc = fs.readFileSync(protoPath, 'utf8');
+const appSrc = fs.readFileSync(appPath, 'utf8');
+
+function FakeElement(tag) {
+  this.tagName = String(tag).toUpperCase();
+  this.children = [];
+  this._text = '';
+  this._html = '';
+  this.value = '';
+  this.className = '';
+  this.disabled = false;
+  this.style = {};
+  this.attributes = {};
+  this.scrollHeight = 0;
+  this.scrollTop = 0;
+  this.clientHeight = 0;
+  this.onclick = null;
+  this.onsubmit = null;
+  this.onchange = null;
+}
+
+Object.defineProperties(FakeElement.prototype, {
+  textContent: {
+    get() {
+      if (this.children.length === 0) return this._text;
+      return this._text + this.children.map((c) => c.textContent).join('');
+    },
+    set(v) {
+      this._text = String(v);
+      this._html = '';
+      this.children = [];
+    },
+  },
+  innerHTML: {
+    get() {
+      return this._html;
+    },
+    set(v) {
+      this._html = String(v);
+      this._text = '';
+      this.children = [];
+    },
+  },
+  lastChild: {
+    get() {
+      return this.children[this.children.length - 1] || null;
+    },
+  },
+});
+
+FakeElement.prototype.append = function (...kids) {
+  for (const k of kids) this.children.push(typeof k === 'string' ? textNode(k) : k);
+};
+FakeElement.prototype.prepend = function (...kids) {
+  const arr = kids.map((k) => (typeof k === 'string' ? textNode(k) : k));
+  this.children.unshift(...arr);
+};
+FakeElement.prototype.removeChild = function (k) {
+  const i = this.children.indexOf(k);
+  if (i >= 0) this.children.splice(i, 1);
+  return k;
+};
+FakeElement.prototype.setAttribute = function (k, v) {
+  this.attributes[k] = String(v);
+};
+FakeElement.prototype.getAttribute = function (k) {
+  return Object.prototype.hasOwnProperty.call(this.attributes, k) ? this.attributes[k] : null;
+};
+FakeElement.prototype.addEventListener = function () {};
+FakeElement.prototype.querySelectorAll = function () {
+  return [];
+};
+
+function textNode(s) {
+  const el = new FakeElement('span');
+  el.textContent = s;
+  return el;
+}
+
+function makeHarness() {
+  const elements = new Map();
+  const getEl = (id) => {
+    if (!elements.has(id)) {
+      const tag = id === 'role' ? 'select' : id.startsWith('btn') ? 'button' : 'div';
+      const el = new FakeElement(tag);
+      if (id === 'role') el.value = 'local';
+      elements.set(id, el);
+    }
+    return elements.get(id);
+  };
+  const document = {
+    getElementById: getEl,
+    createElement: (tag) => new FakeElement(tag),
+  };
+
+  const timers = new Map();
+  let nextTimer = 1;
+  const intervals = [];
+  function setTimeoutFake(fn, ms) {
+    const id = nextTimer++;
+    timers.set(id, { fn, ms: Number(ms) || 0 });
+    return id;
+  }
+  function clearTimeoutFake(id) {
+    timers.delete(id);
+  }
+  function setIntervalFake(fn, ms) {
+    const id = nextTimer++;
+    intervals.push({ id, fn, ms });
+    return id;
+  }
+  function clearIntervalFake(id) {
+    const i = intervals.findIndex((x) => x.id === id);
+    if (i >= 0) intervals.splice(i, 1);
+  }
+  function runTimers() {
+    const delays = [];
+    for (const [id, t] of Array.from(timers.entries())) {
+      timers.delete(id);
+      delays.push(t.ms);
+      t.fn();
+    }
+    return delays;
+  }
+  function pendingDelays() {
+    return Array.from(timers.values()).map((t) => t.ms);
+  }
+
+  const sockets = [];
+  class FakeWebSocket {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 0;
+      this.binaryType = '';
+      this.sent = [];
+      this.onopen = null;
+      this.onmessage = null;
+      this.onclose = null;
+      this.onerror = null;
+      sockets.push(this);
+    }
+    send(data) {
+      if (this.readyState !== 1) throw new Error('FakeWebSocket.send khi chưa OPEN');
+      this.sent.push(new Uint8Array(data));
+    }
+    close() {
+      if (this.readyState === 3) return;
+      this.readyState = 3;
+      if (this.onclose) this.onclose({ code: 1000, wasClean: true });
+    }
+    open() {
+      this.readyState = 1;
+      if (this.onopen) this.onopen({});
+    }
+    drop() {
+      this.readyState = 3;
+      if (this.onclose) this.onclose({ code: 1006, wasClean: false });
+    }
+    deliver(bytes) {
+      if (this.onmessage) this.onmessage({ data: bytes });
+    }
+  }
+  FakeWebSocket.CONNECTING = 0;
+  FakeWebSocket.OPEN = 1;
+  FakeWebSocket.CLOSING = 2;
+  FakeWebSocket.CLOSED = 3;
+
+  const listeners = {};
+  const sandbox = {
+    console,
+    document,
+    location: { protocol: 'http:', host: 'localhost:8080' },
+    WebSocket: FakeWebSocket,
+    setTimeout: setTimeoutFake,
+    clearTimeout: clearTimeoutFake,
+    setInterval: setIntervalFake,
+    clearInterval: clearIntervalFake,
+    fetch: () => Promise.resolve({ ok: false, text: () => Promise.resolve('') }),
+    TextEncoder,
+    TextDecoder,
+    addEventListener: (type, fn) => {
+      (listeners[type] = listeners[type] || []).push(fn);
+    },
+    removeEventListener: () => {},
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  sandbox.self = sandbox;
+
+  vm.createContext(sandbox);
+  vm.runInContext(protoSrc, sandbox, { filename: protoPath });
+  const P = sandbox.VifastProto;
+  if (!P || !P.encodeEvent || !P.decodeEnvelope) {
+    throw new Error('proto.js không gán window.VifastProto');
+  }
+  vm.runInContext(appSrc, sandbox, { filename: appPath });
+
+  return {
+    sandbox,
+    P,
+    elements,
+    sockets,
+    listeners,
+    el: getEl,
+    text: (id) => getEl(id).textContent,
+    runTimers,
+    pendingDelays,
+    ws: sockets[0],
+  };
+}
+
+function node(id, parent, role, label, value, actions, children, version) {
+  return {
+    id,
+    parent,
+    role,
+    label: label === undefined ? null : label,
+    value: value || { kind: 'None' },
+    actions: actions || [],
+    state: 0,
+    children: children || [],
+    version: version || 0,
+  };
+}
+
+function deliverEvent(h, sock, ev) {
+  sock.deliver(h.P.encodeEvent(ev));
+}
+
+function findButton(el, label) {
+  for (const c of el.children) {
+    if (c.tagName === 'BUTTON' && c.textContent.trim() === label) return c;
+    const nested = findButton(c, label);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+function filesSnapshotNodes() {
+  return [
+    node(1, null, 'Root', null, null, [], [2, 4, 8, 11], 0),
+    node(2, 1, 'Window', 'Terminal', null, [], [3], 0),
+    node(3, 2, 'Terminal', 'Shell', { kind: 'Text', value: 'sẵn sàng' }, ['run'], [], 2),
+    node(4, 1, 'Window', 'Files', null, [], [5, 7], 0),
+    node(5, 4, 'List', '/', null, ['create'], [6, 9], 0),
+    node(6, 5, 'ListItem', 'README.txt', { kind: 'Text', value: '12 B' }, ['open', 'delete'], [], 0),
+    node(9, 5, 'ListItem', 'notes.txt', { kind: 'Text', value: '30 B' }, ['open', 'delete'], [], 0),
+    node(7, 4, 'Label', 'Preview', { kind: 'Text', value: '(chọn tệp để xem)' }, [], [], 0),
+    node(8, 1, 'Window', 'Processes', null, [], [10], 0),
+    node(10, 8, 'List', 'Tiến trình', null, [], [12], 0),
+    node(12, 10, 'ListItem', 'proc-guest-1', { kind: 'Text', value: 'PID 7' }, [], [], 0),
+    node(11, 1, 'Window', 'Files (guest)', null, [], [13], 0),
+    node(13, 11, 'List', '/', null, [], [14], 0),
+    node(14, 13, 'ListItem', 'guest-secret.txt', { kind: 'Text', value: '/guest-secret.txt' }, ['open', 'delete'], [], 0),
+  ];
+}
+
+function caseA() {
+  const h = makeHarness();
+  const ws = h.ws;
+  ws.open();
+  deliverEvent(h, ws, { kind: 'Snapshot', seq: 5, root: 1, nodes: filesSnapshotNodes() });
+  const files = h.text('file-list');
+  assert.ok(files.includes('README.txt'), `#file-list thiếu README.txt: ${JSON.stringify(files)}`);
+  assert.ok(files.includes('notes.txt'), `#file-list thiếu notes.txt: ${JSON.stringify(files)}`);
+  assert.ok(!files.includes('guest-secret.txt'), `#file-list vẽ nhầm mục guest: ${JSON.stringify(files)}`);
+  assert.ok(!files.includes('proc-guest-1'), `#file-list vẽ nhầm tiến trình: ${JSON.stringify(files)}`);
+  assert.ok(h.text('guest-list').includes('guest-secret.txt'), 'panel Files (guest) vẫn phải vẽ');
+  assert.ok(h.text('proc-list').includes('proc-guest-1'), 'panel Processes vẫn phải vẽ');
+}
+
+function caseB() {
+  const h = makeHarness();
+  const ws0 = h.ws;
+  ws0.open();
+  assert.strictEqual(ws0.sent.length, 1, 'onopen đầu phải gửi Attach');
+  const first = h.P.decodeEnvelope(ws0.sent[0]);
+  assert.strictEqual(first.action.kind, 'Session');
+  assert.strictEqual(first.action.op.kind, 'Attach');
+  assert.strictEqual(first.action.op.last_seq, null, 'lần nối đầu last_seq=null');
+  deliverEvent(h, ws0, {
+    kind: 'Snapshot',
+    seq: 7,
+    root: 1,
+    nodes: [
+      node(1, null, 'Root', null, null, [], [2], 0),
+      node(2, 1, 'Window', 'Terminal', null, [], [3], 0),
+      node(3, 2, 'Terminal', 'Shell', { kind: 'Text', value: 'giữ trạng thái' }, ['run'], [], 3),
+    ],
+  });
+  assert.strictEqual(h.text('seq'), 'seq=7');
+
+  ws0.drop();
+  assert.ok(h.text('status').includes('Mất kết nối'), `badge phải báo mất kết nối: ${h.text('status')}`);
+  assert.strictEqual(h.sockets.length, 1, 'chưa được tạo socket mới trước khi hết backoff');
+  assert.deepStrictEqual(h.pendingDelays(), [500], 'backoff đầu phải là 0,5 s');
+
+  const delays = [];
+  delays.push(...h.runTimers());
+  assert.deepStrictEqual(delays, [500]);
+  assert.strictEqual(h.sockets.length, 2, 'hết hẹn phải tạo WebSocket mới');
+
+  // Socket mới đóng ngay (chưa OPEN) ⇒ backoff tăng 1→2→4→5 s và thử lại vô hạn.
+  let cur = h.sockets[1];
+  for (const expect of [1000, 2000, 4000, 5000, 5000]) {
+    cur.drop();
+    assert.deepStrictEqual(h.pendingDelays(), [expect], `backoff kỳ vọng ${expect} ms`);
+    const ran = h.runTimers();
+    assert.deepStrictEqual(ran, [expect]);
+    cur = h.sockets[h.sockets.length - 1];
+  }
+  assert.ok(h.sockets.length >= 7, 'phải thử lại nhiều lần');
+
+  cur.open();
+  assert.strictEqual(cur.sent.length, 1, 'onopen sau nối lại phải gửi Attach');
+  const env = h.P.decodeEnvelope(cur.sent[0]);
+  assert.strictEqual(env.action.kind, 'Session');
+  assert.strictEqual(env.action.op.kind, 'Attach');
+  assert.strictEqual(env.action.op.last_seq, 7, 'Attach phải xin delta từ seq cũ');
+  assert.strictEqual(h.text('seq'), 'seq=7', 'state seq phải được giữ');
+  assert.ok(h.text('tree').includes('giữ trạng thái'), 'state cây phải được giữ');
+  assert.ok(h.text('status').includes('Đã kết nối'), `badge phải xanh lại: ${h.text('status')}`);
+}
+
+function caseC() {
+  const h = makeHarness();
+  const ws = h.ws;
+  ws.open();
+  deliverEvent(h, ws, {
+    kind: 'Snapshot',
+    seq: 3,
+    root: 1,
+    nodes: [
+      node(1, null, 'Root', null, null, [], [2], 0),
+      node(2, 1, 'Window', 'Terminal', null, [], [3], 0),
+      node(3, 2, 'Terminal', 'Shell', { kind: 'Text', value: 'console' }, ['run'], [], 9),
+    ],
+  });
+  const inp = h.el('term-in');
+  const form = h.el('term-form');
+  const submit = () => form.onsubmit({ preventDefault() {} });
+  const framesSince = (n) => ws.sent.slice(n).map((b) => h.P.decodeEnvelope(b));
+
+  let before = ws.sent.length;
+  inp.value = 'echo xin-chao';
+  submit();
+  let frames = framesSince(before);
+  assert.strictEqual(frames.length, 1, `kỳ vọng 1 envelope run, nhận ${frames.length}`);
+  let env = frames[0];
+  assert.strictEqual(env.action.kind, 'Invoke');
+  assert.strictEqual(env.action.name, 'run');
+  assert.strictEqual(env.action.arg.kind, 'Text');
+  assert.strictEqual(env.action.arg.value, 'echo xin-chao');
+  assert.strictEqual(env.expected_version, null, 'run phải gửi expected_version null như CLI');
+  const aid = env.action_id;
+  assert.strictEqual(inp.value, 'echo xin-chao', 'chưa Ack thì chưa xoá input');
+  deliverEvent(h, ws, {
+    kind: 'Rejected',
+    action_id: aid,
+    reason: { kind: 'VersionMismatch', current: 10 },
+  });
+  assert.strictEqual(inp.value, 'echo xin-chao', 'Rejected không được xoá mất lệnh');
+  assert.ok(h.text('log').includes('VersionMismatch'), 'log phải hiện lý do Rejected');
+
+  before = ws.sent.length;
+  inp.value = 'ls';
+  submit();
+  frames = framesSince(before);
+  assert.strictEqual(frames.length, 1);
+  assert.strictEqual(frames[0].action.arg.value, 'ls');
+  assert.strictEqual(inp.value, 'ls', 'chưa Ack thì chưa xoá input');
+  deliverEvent(h, ws, { kind: 'Ack', action_id: frames[0].action_id, seq: 4 });
+  assert.strictEqual(inp.value, '', 'Ack xong mới xoá input');
+
+  before = ws.sent.length;
+  inp.value = 'echo mot\nls\n';
+  submit();
+  frames = framesSince(before);
+  assert.strictEqual(frames.length, 2, `paste 2 dòng phải thành 2 lệnh run, nhận ${frames.length}`);
+  assert.deepStrictEqual(
+    frames.map((f) => `${f.action.kind}:${f.action.name}`),
+    ['Invoke:run', 'Invoke:run'],
+  );
+  assert.deepStrictEqual(frames.map((f) => f.action.arg.value), ['echo mot', 'ls']);
+  for (const f of frames) assert.strictEqual(f.expected_version, null);
+  assert.strictEqual(inp.value, 'echo mot\nls\n', 'chưa Ack hết thì chưa xoá input');
+  deliverEvent(h, ws, { kind: 'Ack', action_id: frames[0].action_id, seq: 5 });
+  deliverEvent(h, ws, { kind: 'Ack', action_id: frames[1].action_id, seq: 6 });
+  assert.strictEqual(inp.value, '');
+
+  ws.drop();
+  assert.strictEqual(inp.disabled, true, 'form phải disable khi mất kết nối');
+  before = ws.sent.length;
+  inp.value = 'echo khi-mat-mang';
+  submit();
+  assert.strictEqual(ws.sent.length, before, 'không được gửi khi socket đóng');
+  assert.strictEqual(inp.value, 'echo khi-mat-mang', 'không được xoá input khi chưa gửi');
+  assert.ok(h.text('log').includes('Chưa kết nối'), 'phải báo trạng thái khi không gửi được');
+}
+
+function caseD() {
+  const h = makeHarness();
+  const ws = h.ws;
+  ws.open();
+  deliverEvent(h, ws, {
+    kind: 'ConfirmRequest',
+    ticket: 11,
+    actor: { kind: 'Remote', id: 2 },
+    summary: 'rm notes.txt',
+  });
+  deliverEvent(h, ws, {
+    kind: 'ConfirmRequest',
+    ticket: 12,
+    actor: { kind: 'Agent', id: 7 },
+    summary: 'rm README.txt',
+  });
+  const box = h.el('confirm-box');
+  assert.strictEqual(box.style.display, 'block');
+  let txt = h.text('confirm-box');
+  assert.ok(txt.includes('#11'), `phiếu đầu phải hiện #11: ${JSON.stringify(txt)}`);
+  assert.ok(txt.includes('rm notes.txt'), `phiếu đầu thiếu summary: ${JSON.stringify(txt)}`);
+  assert.ok(!txt.includes('rm README.txt'), 'phiếu 2 không được ghi đè phiếu 1');
+  assert.ok(txt.includes('còn 1 phiếu'), `phải báo còn 1 phiếu: ${JSON.stringify(txt)}`);
+
+  const ok1 = findButton(box, 'Duyệt');
+  assert.ok(ok1, 'thiếu nút Duyệt');
+  let before = ws.sent.length;
+  ok1.onclick();
+  let frames = ws.sent.slice(before).map((b) => h.P.decodeEnvelope(b));
+  assert.strictEqual(frames.length, 1, 'duyệt phải gửi 1 Confirm');
+  assert.strictEqual(frames[0].action.kind, 'Session');
+  assert.strictEqual(frames[0].action.op.kind, 'Confirm');
+  assert.strictEqual(frames[0].action.op.ticket, 11);
+  assert.strictEqual(frames[0].action.op.approve, true);
+
+  txt = h.text('confirm-box');
+  assert.ok(txt.includes('#12'), `sau khi duyệt phải hiện phiếu 2: ${JSON.stringify(txt)}`);
+  assert.ok(txt.includes('rm README.txt'));
+  assert.ok(!txt.includes('#11'), 'phiếu 1 không còn trên màn hình');
+  assert.ok(!txt.includes('còn 1 phiếu'), 'hết hàng đợi thì không báo còn phiếu');
+
+  const no2 = findButton(box, 'Từ chối');
+  assert.ok(no2, 'thiếu nút Từ chối');
+  before = ws.sent.length;
+  no2.onclick();
+  frames = ws.sent.slice(before).map((b) => h.P.decodeEnvelope(b));
+  assert.strictEqual(frames.length, 1);
+  assert.strictEqual(frames[0].action.op.kind, 'Confirm');
+  assert.strictEqual(frames[0].action.op.ticket, 12);
+  assert.strictEqual(frames[0].action.op.approve, false);
+  assert.strictEqual(box.style.display, 'none', 'hết phiếu phải ẩn hộp xác nhận');
+}
+
+const cases = [
+  ['A', caseA],
+  ['B', caseB],
+  ['C', caseC],
+  ['D', caseD],
+];
+
+let failed = 0;
+for (const [name, fn] of cases) {
+  try {
+    fn();
+    console.log(`webapp-case-${name} ok`);
+  } catch (err) {
+    failed++;
+    console.error(`webapp-case-${name} FAIL: ${err && err.stack ? err.stack : err}`);
+  }
+}
+if (failed > 0) {
+  console.error(`webapp-failed count=${failed}`);
+  process.exit(1);
+}
+console.log('webapp-ok A B C D');

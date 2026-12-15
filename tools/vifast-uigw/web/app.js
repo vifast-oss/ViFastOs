@@ -11,6 +11,14 @@
   let nextAid = 1;
   let nodes = new Map();
   let lease = null;
+  let reconnectTimer = null;
+  let reconnectDelay = 500;
+  let unloading = false;
+  let confirmQueue = [];
+  let confirmCurrent = null;
+  let pendingRuns = [];
+  let cmdHistory = [];
+  let histPos = 0;
 
   function log(msg) {
     const el = $('log');
@@ -25,12 +33,95 @@
     return a.kind === 'Local' ? 'Local' : `${a.kind}#${a.id}`;
   }
 
+  function isOpen() {
+    return !!ws && ws.readyState === WebSocket.OPEN;
+  }
+
+  function setStatus(text, cls) {
+    const el = $('status');
+    if (!el) return;
+    el.textContent = text;
+    el.className = 'badge' + (cls ? ' ' + cls : '');
+  }
+
+  function setConnectedUi(connected) {
+    for (const id of ['term-in', 'btn-run', 'file-new', 'btn-file-create']) {
+      const el = $(id);
+      if (el) el.disabled = !connected;
+    }
+  }
+
+  function setRunError(msg) {
+    const el = $('run-error');
+    if (el) el.textContent = msg || '';
+  }
+
   function send(action, expectedVersion = null) {
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    if (!isOpen()) return null;
     const aid = nextAid++;
     const buf = P.encodeEnvelope({ action_id: aid, expected_version: expectedVersion, action });
-    ws.send(buf);
+    try {
+      ws.send(buf);
+    } catch (err) {
+      log(`Không gửi được action#${aid}: ${err}`);
+      return null;
+    }
     return aid;
+  }
+
+  function findWindowByLabel(label) {
+    for (const n of nodes.values()) {
+      if (n.role === 'Window' && n.label === label) return n;
+    }
+    return null;
+  }
+
+  // Panel `Files` thuộc **workspace**: Window `Files` (khác cửa sổ `Files (guest)` của guest), hoặc
+  // `List` có hành động `create`. Không quét cả Map theo role để tránh lấy nhầm list guest.
+  function findWorkspaceFiles() {
+    const win = findWindowByLabel('Files');
+    if (win) {
+      for (const cid of win.children || []) {
+        const c = nodes.get(cid);
+        if (c && c.role === 'List' && (c.actions || []).includes('create')) return c;
+      }
+      for (const cid of win.children || []) {
+        const c = nodes.get(cid);
+        if (c && c.role === 'List') return c;
+      }
+    }
+    for (const n of nodes.values()) {
+      if (n.role === 'List' && (n.actions || []).includes('create')) return n;
+    }
+    return null;
+  }
+
+  function findPreview() {
+    const win = findWindowByLabel('Files');
+    if (win) {
+      for (const cid of win.children || []) {
+        const c = nodes.get(cid);
+        if (c && c.role === 'Label') return c;
+      }
+    }
+    for (const n of nodes.values()) {
+      if (n.role === 'Label') return n;
+    }
+    return null;
+  }
+
+  function findTerminal() {
+    const win = findWindowByLabel('Terminal');
+    if (win) {
+      for (const cid of win.children || []) {
+        const c = nodes.get(cid);
+        if (c && c.role === 'Terminal') return c;
+      }
+    }
+    for (const n of nodes.values()) {
+      if (n.role === 'Terminal') return n;
+    }
+    return null;
   }
 
   function render() {
@@ -45,12 +136,9 @@
       leaseEl.className = 'badge';
     }
 
-    let termNode = null, listNode = null, previewNode = null;
-    for (const n of nodes.values()) {
-      if (n.role === 'Terminal') termNode = n;
-      else if (n.role === 'List') listNode = n;
-      else if (n.role === 'Label') previewNode = n;
-    }
+    const termNode = findTerminal();
+    const listNode = findWorkspaceFiles();
+    const previewNode = findPreview();
 
     if (termNode && termNode.value.kind === 'Text') {
       const pre = $('term-out');
@@ -80,22 +168,33 @@
     const ul = $('file-list');
     ul.innerHTML = '';
     if (listNode) {
-      for (const cid of listNode.children) {
+      for (const cid of listNode.children || []) {
         const item = nodes.get(cid);
         if (!item) continue;
         const li = document.createElement('li');
         const info = document.createElement('span');
         const sz = item.value.kind === 'Text' ? ` (${item.value.value})` : '';
-        info.textContent = `${item.label || '#' + item.id}${sz}`;
+        const name = item.label || `#${item.id}`;
+        info.textContent = `${name}${sz}`;
         const btns = document.createElement('div');
         btns.className = 'row';
         const bOpen = document.createElement('button');
         bOpen.textContent = 'Mở';
-        bOpen.onclick = () => send({ kind: 'Invoke', node: item.id, name: 'open', arg: { kind: 'None' } }, item.version);
+        bOpen.setAttribute('aria-label', `Mở ${name}`);
+        bOpen.onclick = () => invokeAction(
+          { kind: 'Invoke', node: item.id, name: 'open', arg: { kind: 'None' } },
+          item.version,
+          `mở ${name}`,
+        );
         const bDel = document.createElement('button');
         bDel.textContent = 'Xoá';
         bDel.className = 'danger';
-        bDel.onclick = () => send({ kind: 'Invoke', node: item.id, name: 'delete', arg: { kind: 'None' } }, item.version);
+        bDel.setAttribute('aria-label', `Xoá ${name}`);
+        bDel.onclick = () => invokeAction(
+          { kind: 'Invoke', node: item.id, name: 'delete', arg: { kind: 'None' } },
+          item.version,
+          `xoá ${name}`,
+        );
         btns.append(bOpen, bDel);
         li.append(info, btns);
         ul.append(li);
@@ -103,6 +202,12 @@
     }
     renderGuestWindow('Processes', 'proc-list');
     renderGuestWindow('Files (guest)', 'guest-list');
+  }
+
+  function invokeAction(action, expectedVersion, label) {
+    const aid = send(action, expectedVersion);
+    if (aid === null) log(`Chưa kết nối — không gửi được ${label}`);
+    return aid;
   }
 
   // **G1/G2-hosted** — dựng panel riêng cho cửa sổ do guest đẩy lên (`Processes`, `Files (guest)`),
@@ -138,7 +243,8 @@
       const li = document.createElement('li');
       const info = document.createElement('span');
       const val = item.value.kind === 'Text' ? ` (${item.value.value})` : '';
-      info.textContent = `${item.label || '#' + item.id}${val}`;
+      const name = item.label || `#${item.id}`;
+      info.textContent = `${name}${val}`;
       li.append(info);
       const acts = item.actions || [];
       if (acts.includes('open') || acts.includes('delete')) {
@@ -147,14 +253,24 @@
         if (acts.includes('open')) {
           const b = document.createElement('button');
           b.textContent = 'Mở';
-          b.onclick = () => send({ kind: 'Invoke', node: item.id, name: 'open', arg: { kind: 'None' } }, item.version);
+          b.setAttribute('aria-label', `Mở ${name}`);
+          b.onclick = () => invokeAction(
+            { kind: 'Invoke', node: item.id, name: 'open', arg: { kind: 'None' } },
+            item.version,
+            `mở ${name}`,
+          );
           btns.append(b);
         }
         if (acts.includes('delete')) {
           const b = document.createElement('button');
           b.textContent = 'Xoá';
           b.className = 'danger';
-          b.onclick = () => send({ kind: 'Invoke', node: item.id, name: 'delete', arg: { kind: 'None' } }, item.version);
+          b.setAttribute('aria-label', `Xoá ${name}`);
+          b.onclick = () => invokeAction(
+            { kind: 'Invoke', node: item.id, name: 'delete', arg: { kind: 'None' } },
+            item.version,
+            `xoá ${name}`,
+          );
           btns.append(b);
         }
         li.append(btns);
@@ -163,45 +279,137 @@
     }
   }
 
-  function showConfirm(ev) {
+  // Hàng đợi phiếu xác nhận: nhiều `ConfirmRequest` tới liền nhau không được ghi đè nhau.
+  function showNextConfirm() {
     const box = $('confirm-box');
+    if (!box) return;
+    if (!confirmCurrent && confirmQueue.length > 0) confirmCurrent = confirmQueue.shift();
+    if (!confirmCurrent) {
+      box.style.display = 'none';
+      box.innerHTML = '';
+      return;
+    }
+    const ev = confirmCurrent;
     box.style.display = 'block';
     box.innerHTML = '';
     const txt = document.createElement('span');
-    txt.textContent = `Yêu cầu xác nhận #${ev.ticket} từ ${actorStr(ev.actor)}: ${ev.summary} `;
+    const rest = confirmQueue.length;
+    txt.textContent =
+      `Yêu cầu xác nhận #${ev.ticket} từ ${actorStr(ev.actor)}: ${ev.summary}` +
+      (rest > 0 ? ` (còn ${rest} phiếu)` : '') + ' ';
     const ok = document.createElement('button');
     ok.textContent = 'Duyệt';
-    ok.onclick = () => {
-      send({ kind: 'Session', op: { kind: 'Confirm', ticket: ev.ticket, approve: true } });
-      box.style.display = 'none';
-    };
+    ok.setAttribute('aria-label', `Duyệt yêu cầu #${ev.ticket}`);
+    ok.onclick = () => decideConfirm(true);
     const no = document.createElement('button');
     no.textContent = 'Từ chối';
     no.className = 'danger';
-    no.onclick = () => {
-      send({ kind: 'Session', op: { kind: 'Confirm', ticket: ev.ticket, approve: false } });
-      box.style.display = 'none';
-    };
+    no.setAttribute('aria-label', `Từ chối yêu cầu #${ev.ticket}`);
+    no.onclick = () => decideConfirm(false);
     box.append(txt, ok, no);
   }
 
+  function decideConfirm(approve) {
+    if (!confirmCurrent) return;
+    const ev = confirmCurrent;
+    const aid = send({ kind: 'Session', op: { kind: 'Confirm', ticket: ev.ticket, approve } });
+    if (aid === null) {
+      log(`Chưa kết nối — chưa gửi duyệt phiếu #${ev.ticket}`);
+      return;
+    }
+    confirmCurrent = null;
+    showNextConfirm();
+  }
+
+  function reasonText(reason) {
+    if (!reason) return 'không rõ';
+    if (reason.kind === 'VersionMismatch') return `VersionMismatch (hiện tại ${reason.current})`;
+    if (reason.kind === 'NeedsConfirmation') return `NeedsConfirmation (ticket #${reason.ticket})`;
+    if (reason.kind === 'App') return `App: ${reason.message}`;
+    return reason.kind || JSON.stringify(reason);
+  }
+
+  function onAckAction(aid) {
+    let acked = false;
+    for (let i = pendingRuns.length - 1; i >= 0; i--) {
+      const batch = pendingRuns[i];
+      if (!batch.ids.has(aid)) continue;
+      batch.ids.delete(aid);
+      acked = true;
+      if (batch.ids.size === 0) {
+        pendingRuns.splice(i, 1);
+        if (!batch.rejected) {
+          const inp = $('term-in');
+          if (inp && inp.value === batch.value) inp.value = '';
+        }
+      }
+    }
+    if (acked) setRunError('');
+  }
+
+  function onRejectedAction(aid) {
+    for (let i = pendingRuns.length - 1; i >= 0; i--) {
+      const batch = pendingRuns[i];
+      if (!batch.ids.has(aid)) continue;
+      batch.rejected = true;
+      batch.ids.delete(aid);
+      if (batch.ids.size === 0) pendingRuns.splice(i, 1);
+    }
+  }
+
+  function scheduleReconnect() {
+    if (unloading || reconnectTimer !== null) return;
+    const delay = reconnectDelay;
+    reconnectDelay = Math.min(reconnectDelay * 2, 5000);
+    setStatus(`Mất kết nối — thử lại sau ${(delay / 1000).toFixed(1)}s`, 'warn');
+    log(`Mất kết nối — hẹn nối lại sau ${delay} ms`);
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      if (unloading) return;
+      connect($('role').value, seq || null);
+    }, delay);
+  }
+
   function connect(roleParam, resumeSeq = null) {
-    if (ws) { try { ws.close(); } catch (_) {} }
+    if (reconnectTimer !== null) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    const old = ws;
+    ws = null;
+    pendingRuns = [];
+    if (old) {
+      try { old.close(); } catch (_) { /* socket cũ đã đóng */ }
+    }
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    ws = new WebSocket(`${proto}//${location.host}/ws?role=${roleParam}`);
-    ws.binaryType = 'arraybuffer';
-    const sock = ws;
-    ws.onopen = () => {
-      $('status').textContent = 'Đã kết nối';
-      $('status').className = 'badge ok';
-      send({ kind: 'Session', op: { kind: 'Attach', last_seq: resumeSeq } });
+    const sock = new WebSocket(`${proto}//${location.host}/ws?role=${roleParam}`);
+    ws = sock;
+    sock.binaryType = 'arraybuffer';
+    setConnectedUi(false);
+    setStatus('Đang kết nối…', '');
+    sock.onopen = () => {
+      if (ws !== sock) return;
+      reconnectDelay = 500;
+      setStatus('Đã kết nối', 'ok');
+      setConnectedUi(true);
+      const last = resumeSeq !== null && resumeSeq !== undefined ? resumeSeq : (seq || null);
+      send({ kind: 'Session', op: { kind: 'Attach', last_seq: last } });
     };
-    ws.onclose = () => {
-      if (ws !== sock) return; // socket cũ đóng muộn không được ghi đè trạng thái socket mới
-      $('status').textContent = 'Mất kết nối';
-      $('status').className = 'badge warn';
+    sock.onerror = () => {
+      if (ws !== sock) return;
+      log('Lỗi WebSocket');
     };
-    ws.onmessage = (m) => {
+    sock.onclose = () => {
+      // socket cũ đóng muộn không được ghi đè trạng thái socket mới; đóng chủ động (đổi vai/unload,
+      // lúc đó `ws` đã khác `sock`) không hẹn nối lại.
+      if (ws !== sock) return;
+      ws = null;
+      pendingRuns = [];
+      setConnectedUi(false);
+      if (unloading) return;
+      scheduleReconnect();
+    };
+    sock.onmessage = (m) => {
       if (ws !== sock) return;
       let ev;
       try {
@@ -238,52 +446,104 @@
         lease = ev.holder;
         log(`Lease → ${lease ? actorStr(lease.actor) : 'trống'}`);
       } else if (ev.kind === 'Rejected') {
-        log(`Từ chối action#${ev.action_id}: ${JSON.stringify(ev.reason)}`);
+        const why = reasonText(ev.reason);
+        log(`Từ chối action#${ev.action_id}: ${why}`);
+        onRejectedAction(ev.action_id);
+        setRunError(`Bị từ chối: ${why} — giữ nguyên lệnh để thử lại`);
       } else if (ev.kind === 'ConfirmRequest') {
         log(`Cần duyệt #${ev.ticket}: ${ev.summary}`);
-        showConfirm(ev);
+        confirmQueue.push(ev);
+        showNextConfirm();
       } else if (ev.kind === 'Ack') {
         // Ack không đổi cây; render toàn bộ mỗi Ack (heartbeat 5 s) phá focus nút đang bấm.
+        onAckAction(ev.action_id);
         return;
       }
       render();
     };
   }
 
-  $('role').onchange = () => { seq = 0; nodes = new Map(); lease = null; connect($('role').value, null); };
-  $('btn-lease').onclick = () => send({ kind: 'Session', op: { kind: 'RequestWrite' } });
-  $('btn-release').onclick = () => send({ kind: 'Session', op: { kind: 'ReleaseWrite' } });
+  $('role').onchange = () => {
+    seq = 0;
+    nodes = new Map();
+    lease = null;
+    confirmQueue = [];
+    confirmCurrent = null;
+    showNextConfirm();
+    connect($('role').value, null);
+  };
+  $('btn-lease').onclick = () => invokeAction({ kind: 'Session', op: { kind: 'RequestWrite' } }, null, 'xin quyền ghi');
+  $('btn-release').onclick = () => invokeAction({ kind: 'Session', op: { kind: 'ReleaseWrite' } }, null, 'nhả quyền');
 
   $('term-form').onsubmit = (e) => {
     e.preventDefault();
     const inp = $('term-in');
-    const cmd = inp.value.trim();
-    if (!cmd) return;
-    for (const n of nodes.values()) {
-      if (n.role === 'Terminal') {
-        send({ kind: 'Invoke', node: n.id, name: 'run', arg: { kind: 'Text', value: cmd } }, n.version);
-        inp.value = '';
-        break;
-      }
+    const raw = inp.value;
+    const cmds = raw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    if (cmds.length === 0) return;
+    if (!isOpen()) {
+      log('Chưa kết nối — chưa gửi lệnh, giữ nguyên nội dung');
+      return;
+    }
+    const term = findTerminal();
+    if (!term) {
+      log('Chưa có nút Terminal để chạy lệnh');
+      return;
+    }
+    const ids = new Set();
+    for (const cmd of cmds) {
+      // `expected_version: null` như CLI: terminal tăng `version` liên tục nên gửi version cũ
+      // sẽ bị Rejected{VersionMismatch} và mất lệnh. Mỗi dòng là một `run` riêng.
+      const aid = send({ kind: 'Invoke', node: term.id, name: 'run', arg: { kind: 'Text', value: cmd } }, null);
+      if (aid === null) break;
+      ids.add(aid);
+    }
+    if (ids.size > 0) {
+      pendingRuns.push({ ids, value: raw, rejected: false });
+      const entry = raw.trim();
+      if (entry && cmdHistory[cmdHistory.length - 1] !== entry) cmdHistory.push(entry);
+      histPos = cmdHistory.length;
     }
   };
+
+  $('term-in').addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    if (cmdHistory.length === 0) return;
+    if (e.key === 'ArrowUp') {
+      if (histPos === 0) return;
+      histPos--;
+    } else {
+      if (histPos >= cmdHistory.length) return;
+      histPos++;
+    }
+    e.preventDefault();
+    $('term-in').value = histPos === cmdHistory.length ? '' : cmdHistory[histPos];
+  });
 
   $('file-form').onsubmit = (e) => {
     e.preventDefault();
     const inp = $('file-new');
     const name = inp.value.trim();
     if (!name) return;
-    for (const n of nodes.values()) {
-      if (n.role === 'List') {
-        send({ kind: 'Invoke', node: n.id, name: 'create', arg: { kind: 'Text', value: name } }, n.version);
-        inp.value = '';
-        break;
-      }
+    if (!isOpen()) {
+      log('Chưa kết nối — chưa tạo tệp, giữ nguyên tên');
+      return;
     }
+    const list = findWorkspaceFiles();
+    if (!list) {
+      log('Chưa có danh sách Files của workspace');
+      return;
+    }
+    if (!(list.actions || []).includes('create')) {
+      log('Danh sách không hỗ trợ tạo tệp');
+      return;
+    }
+    const aid = send({ kind: 'Invoke', node: list.id, name: 'create', arg: { kind: 'Text', value: name } }, list.version);
+    if (aid !== null) inp.value = '';
   };
 
   setInterval(() => {
-    if (ws && ws.readyState === WebSocket.OPEN) {
+    if (isOpen()) {
       send({ kind: 'Session', op: { kind: 'Heartbeat' } });
     }
   }, 5000);
@@ -302,6 +562,22 @@
         /* server tạm mất — để nhịp sau thử lại */
       }
     }, 2000);
+  }
+
+  function handleUnload() {
+    unloading = true;
+    if (reconnectTimer !== null) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    const sock = ws;
+    ws = null;
+    if (sock) {
+      try { sock.close(); } catch (_) { /* đã đóng */ }
+    }
+  }
+  if (window && typeof window.addEventListener === 'function') {
+    window.addEventListener('beforeunload', handleUnload);
   }
 
   connect($('role').value, null);

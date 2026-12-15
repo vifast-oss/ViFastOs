@@ -55,9 +55,9 @@
   <header>
     <div class="row">
       <strong>ViFastOs Headless UI Gateway</strong>
-      <span id="status" class="badge">Đang kết nối…</span>
-      <span id="lease" class="badge">Lease: chưa có</span>
-      <span id="seq" class="badge">seq=0</span>
+      <span id="status" class="badge" role="status" aria-live="polite">Đang kết nối…</span>
+      <span id="lease" class="badge" aria-live="polite">Lease: chưa có</span>
+      <span id="seq" class="badge" aria-live="polite">seq=0</span>
     </div>
     <div class="row">
       <label for="role">Vai:</label>
@@ -72,23 +72,26 @@
     </div>
   </header>
 
-  <div id="confirm-box"></div>
+  <div id="confirm-box" role="alertdialog" aria-live="assertive" aria-label="Yêu cầu xác nhận"></div>
 
   <main>
     <section>
       <h2>Terminal (Semantic Role::Terminal)</h2>
       <pre id="term-out" class="term"></pre>
       <form id="term-form" class="row">
+        <label for="term-in">Lệnh</label>
         <input id="term-in" type="text" placeholder="Nhập lệnh: help, ls, echo hi, write a.txt noi-dung, rm notes.txt…" style="flex:1">
-        <button type="submit">Chạy</button>
+        <button id="btn-run" type="submit">Chạy</button>
       </form>
+      <p id="run-error" class="hint" role="alert" aria-live="assertive"></p>
     </section>
 
     <section>
       <h2>Files (Semantic Role::List)</h2>
       <form id="file-form" class="row">
+        <label for="file-new">Tên tệp</label>
         <input id="file-new" type="text" placeholder="Tên tệp mới (vd: demo.txt)" style="flex:1">
-        <button type="submit">Tạo tệp</button>
+        <button id="btn-file-create" type="submit">Tạo tệp</button>
       </form>
       <ul id="file-list" class="files"></ul>
       <pre id="preview" class="term" style="min-height:90px;max-height:140px"></pre>
@@ -113,12 +116,12 @@
 
     <section style="grid-column: 1 / -1">
       <h2>Kiểm toán (<code>GET /audit</code>, JSONL)</h2>
-      <pre id="audit" class="term" style="max-height:140px"></pre>
+      <pre id="audit" class="term" style="max-height:140px" aria-live="polite"></pre>
     </section>
 
     <section style="grid-column: 1 / -1">
       <h2>Nhật ký sự kiện protocol</h2>
-      <div id="log"></div>
+      <div id="log" role="log" aria-live="polite"></div>
     </section>
   </main>
 

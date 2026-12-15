@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Harness Node cho `web/app.js` (DOM + WebSocket + timer giả, 0 phụ thuộc ngoài):
+//! (A) panel `Files` lấy đúng list workspace khi có cửa sổ guest; (B) mất WebSocket tự nối lại
+//! có backoff và gửi `Attach{last_seq}` cũ; (C) `run` gửi `expected_version: null`, giữ input
+//! tới Ack/không mất lệnh khi Rejected, paste nhiều dòng tách thành nhiều lệnh; (D) hàng đợi
+//! `ConfirmRequest` hiện lần lượt. Kèm khoá tĩnh a11y tối thiểu trên `index.html`.
+
+use std::path::PathBuf;
+use std::process::Command;
+
+#[test]
+fn web_app_harness_node() {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let harness = manifest_dir.join("tests/web_app_harness.js");
+    let proto_js = manifest_dir.join("web/proto.js");
+    let app_js = manifest_dir.join("web/app.js");
+    let out = Command::new("node")
+        .arg(&harness)
+        .arg(&proto_js)
+        .arg(&app_js)
+        .output()
+        .expect("chạy node cho harness web/app.js");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "harness web/app.js đỏ: stdout={stdout} stderr={stderr}"
+    );
+    assert!(
+        stdout.contains("webapp-ok A B C D"),
+        "harness phải in đủ A/B/C/D, thấy: {stdout}"
+    );
+}
+
+fn tag_with_id(html: &str, id: &str) -> String {
+    let needle = format!("id=\"{id}\"");
+    let pos = html
+        .find(&needle)
+        .unwrap_or_else(|| panic!("index.html thiếu id={id}"));
+    let start = html[..pos].rfind('<').expect("thẻ bắt đầu");
+    let end = html[pos..].find('>').expect("thẻ kết thúc") + pos;
+    String::from(&html[start..=end])
+}
+
+#[test]
+fn web_index_co_a11y_toi_thieu() {
+    let html = include_str!("../web/index.html");
+    let app_js = include_str!("../web/app.js");
+    for id in ["status", "log", "audit"] {
+        let tag = tag_with_id(html, id);
+        assert!(tag.contains("aria-live"), "#{id} thiếu aria-live: {tag}");
+    }
+    let confirm = tag_with_id(html, "confirm-box");
+    assert!(
+        confirm.contains("role=\"alertdialog\""),
+        "confirm-box thiếu role=alertdialog: {confirm}"
+    );
+    assert!(
+        html.contains("for=\"term-in\""),
+        "index.html thiếu <label for=\"term-in\">"
+    );
+    assert!(
+        html.contains("for=\"file-new\""),
+        "index.html thiếu <label for=\"file-new\">"
+    );
+    assert!(
+        app_js.contains("aria-label"),
+        "app.js thiếu aria-label cho nút Mở/Xoá"
+    );
+}
