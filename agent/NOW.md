@@ -111,4 +111,4 @@
 - `KT-732` (Q-11A hotplug PCIe): **BLOCKED/tạm dừng** — không đẩy tiếp khi chưa có Demand Ticket.
 - K6 còn **2 mã `MỘT PHẦN`**: `N1` (phần cứng x86 K5′), `N3` (vế ảnh v1) — `G4` đã ĐẠT 2026-12-15. Xem [`BLOCKED.md`](BLOCKED.md).
 - Nợ test ngoài workspace: **đã đóng hết** — #4 (`KT-790`/`KT-804`: 2 ca `#[cfg(rt_alloc)]` của `dma.rs` chạy trong `vifast-urt --lib`, 60 ca; 2 ca `page.rs` trong `vifast-u1b-std`, 67 ca), #5 `KT-810`, #6 `KT-811`.
-- Nợ host `x86_64` (bước check 110 `UEFI host tests`): `boot/uefi-aarch64/src/semihost.rs:102` gọi `asm!("wfi")` chưa bọc `#[cfg(target_arch = "aarch64")]` nên đỏ khi build test trên host `x86_64` (xanh trên `aarch64`); vá cùng đợt kernel/boot U2 để giữ `closure-diff=0` cho U1.
+- Nợ host `x86_64` (bước check 110 `UEFI host tests`): **ĐÃ VÁ 2026-12-15** (`0a1ba42d`) — `boot/uefi-aarch64/src/semihost.rs:102` gói `wfi` bằng `#[cfg(target_arch = "aarch64")]` + nhánh host `core::hint::spin_loop()`; `cargo test --manifest-path boot/uefi-aarch64/Cargo.toml` **27 ca xanh** trên host arm64, host `x86_64` hết lỗi assemble. Đổi `boot/` ⇒ `scope` đòi T2 + nightly: gom vào lượt cổng U1 (`KT-824`).
