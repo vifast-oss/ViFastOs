@@ -550,13 +550,26 @@
 
   // Kiểm toán: cùng dữ liệu `GET /audit` mà agent đọc — người vận hành nhìn thấy ngay trên web.
   if ($('audit')) {
+    // Poll **delta**: lần đầu lấy toàn bộ `/audit` để lập mốc; các nhịp sau chỉ xin
+    // `/audit?since=N` (N = số bản ghi đã nhận) thay vì tải lại cả nhật ký mỗi 2 s.
+    let auditLines = [];
+    let auditSeen = 0;
+    let auditFirst = true;
     setInterval(async () => {
       try {
-        const res = await fetch('/audit');
+        const res = await fetch(auditFirst ? '/audit' : `/audit?since=${auditSeen}`);
         if (!res.ok) return;
         const text = await res.text();
         const lines = text.trim().split('\n').filter(Boolean);
-        $('audit').textContent = lines.slice(-8).join('\n') || '(chưa có bản ghi)';
+        if (auditFirst) {
+          auditLines = lines;
+          auditSeen = lines.length;
+          auditFirst = false;
+        } else {
+          auditLines = auditLines.concat(lines);
+          auditSeen += lines.length;
+        }
+        $('audit').textContent = auditLines.slice(-8).join('\n') || '(chưa có bản ghi)';
         $('audit').scrollTop = $('audit').scrollHeight;
       } catch (_) {
         /* server tạm mất — để nhịp sau thử lại */

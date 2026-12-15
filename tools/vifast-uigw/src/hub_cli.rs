@@ -40,6 +40,16 @@ fn usage() {
     );
 }
 
+/// Cửa sổ chờ prompt tối đa trước khi gửi lệnh browser dù chưa thấy `shell>` mới `[TK]`.
+const PROMPT_WAIT_MAX: Duration = Duration::from_millis(1500);
+
+/// Có được gửi lệnh browser xuống console không: shell đã in `shell>` (`prompt_ready`), hoặc lệnh
+/// đã chờ đủ [`PROMPT_WAIT_MAX`] kể từ lúc vào hàng đợi (hub nối muộn vào console đã in sẵn
+/// `shell>` và không có `--ps-cmd`/`--ls-every-ms` sinh byte mới ⇒ `prompt_ready` không bao giờ bật).
+fn should_flush(prompt_ready: bool, waited: Duration) -> bool {
+    prompt_ready || waited >= PROMPT_WAIT_MAX
+}
+
 /// Chạy `hub`; trả mã thoát (server chạy tới khi tiến trình bị dừng — như `serve`).
 pub fn run(args: &[String]) -> ExitCode {
     let mut bind = String::from("127.0.0.1:8787");
@@ -215,6 +225,8 @@ fn pump(
     // bảng poll thì UART của guest có thể nuốt mất dòng (quan sát: `--cmd 'echo live-a'` được Ack nhưng
     // console **không** có `# shell: echo live-a`).
     let mut queued_cmds: VecDeque<String> = VecDeque::new();
+    // Mốc lệnh đầu hàng đợi vào `queued_cmds` — neo cho trần chờ prompt.
+    let mut queued_since: Option<Instant> = None;
     let mut buf = [0u8; 4096];
     let mut scanner = HexFrameScanner::new();
 
@@ -253,15 +265,27 @@ fn pump(
                 line.push('\n');
             }
             queued_cmds.push_back(line);
+            if queued_since.is_none() {
+                queued_since = Some(Instant::now());
+            }
         }
         // **Trước** poll: nếu để poll tiêu mất `prompt_ready`, lệnh browser chờ đói vĩnh viễn.
-        if prompt_ready {
+        // Prompt-gate có **trần thời gian**: hub nối muộn vào console đã in `shell>` (không có
+        // `--ps-cmd`/`--ls-every-ms` sinh byte mới) thì `prompt_ready` không bao giờ bật; không có
+        // trần này lệnh browser nằm mãi trong `queued_cmds` dù gateway đã Ack.
+        let waited = queued_since.map_or(Duration::ZERO, |t| t.elapsed());
+        if !queued_cmds.is_empty() && should_flush(prompt_ready, waited) {
             if let Some(line) = queued_cmds.pop_front() {
                 if chan.write_all(line.as_bytes()).is_err() {
                     break;
                 }
                 prompt_ready = false;
                 hold_polls_until = Some(Instant::now() + Duration::from_millis(1200));
+                queued_since = if queued_cmds.is_empty() {
+                    None
+                } else {
+                    Some(Instant::now())
+                };
             }
         }
         match chan.read(&mut buf) {
@@ -357,4 +381,22 @@ fn pump(
         }
     }
     println!("{}", bridge.stats().line());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_flush_theo_prompt_hoac_tran_thoi_gian() {
+        assert!(should_flush(true, Duration::ZERO), "có prompt ⇒ gửi ngay");
+        assert!(
+            !should_flush(false, PROMPT_WAIT_MAX - Duration::from_millis(1)),
+            "chưa hết trần chờ prompt thì chưa gửi"
+        );
+        assert!(
+            should_flush(false, PROMPT_WAIT_MAX),
+            "hết trần chờ prompt ⇒ gửi dù chưa thấy shell> mới"
+        );
+    }
 }

@@ -355,14 +355,6 @@ impl HostedServer {
         self.hub.lock().map(|h| audit_jsonl(&h)).unwrap_or_default()
     }
 
-    /// JSONL các bản ghi từ vị trí `start`; trả kèm tổng số hiện có.
-    pub fn audit_jsonl_from(&self, start: usize) -> (String, usize) {
-        self.hub
-            .lock()
-            .map(|h| audit_lines(&h, start))
-            .unwrap_or_default()
-    }
-
     /// Cắm đích nhận lệnh terminal: browser gõ lệnh → host chuyển ra chardev của guest.
     /// Dòng JSON chẩn đoán (cùng dữ liệu route `GET /health` phục vụ).
     pub fn health_jsonl(&self) -> String {
@@ -470,6 +462,20 @@ fn parse_actor(path: &str, peer_ip: IpAddr) -> Actor {
     }
 }
 
+/// Tham số `since` của `GET /audit`: số bản ghi client đã nhận (chỉ số bắt đầu của phần delta).
+/// Thiếu hoặc hỏng ⇒ `None` (trả toàn bộ — không mất bằng chứng).
+fn audit_since(path: &str) -> Option<usize> {
+    let query = path.split_once('?').map(|(_, q)| q)?;
+    for pair in query.split('&') {
+        if let Some(v) = pair.strip_prefix("since=") {
+            if let Ok(n) = v.parse::<usize>() {
+                return Some(n);
+            }
+        }
+    }
+    None
+}
+
 /// **Chẩn đoán sống** (`GET /health`): một dòng JSON với số liệu vận hành tối thiểu —
 /// `seq` hiện tại, số nút trong cây, số bản ghi audit, số khoá khử trùng lặp đang giữ.
 /// Trước đây phải vào trong tiến trình mới đo được rò rỉ cache; nay `curl` một lần là thấy.
@@ -489,6 +495,12 @@ fn health_json(hub: &Hub) -> String {
 /// `GET /audit`).
 fn audit_jsonl(hub: &Hub) -> String {
     audit_lines(hub, 0).0
+}
+
+/// JSONL các bản ghi từ chỉ số `start` (0 = từ đầu); trả kèm tổng số hiện có. Dùng cho
+/// `GET /audit?since=N` để web poll delta thay vì tải lại cả nhật ký mỗi 2 s.
+fn audit_jsonl_from(hub: &Hub, start: usize) -> (String, usize) {
+    audit_lines(hub, start)
 }
 
 /// Như [`audit_jsonl`] nhưng chỉ từ bản ghi thứ `start` (để hub ghi **nối** ra tệp).
@@ -607,7 +619,14 @@ fn handle_conn(mut stream: TcpStream, peer: SocketAddr, hub: Arc<Mutex<Hub>>) {
         }
         "/audit" => {
             // G4-hosted: nhật ký kiểm toán cho agent/người vận hành (JSONL, một dòng một bản ghi).
-            let body = hub.lock().map(|h| audit_jsonl(&h)).unwrap_or_default();
+            // Không query = toàn bộ như cũ; `?since=N` (N = số bản ghi đã nhận) chỉ trả phần sau mốc.
+            let body = match audit_since(&req.path) {
+                Some(start) => hub
+                    .lock()
+                    .map(|h| audit_jsonl_from(&h, start).0)
+                    .unwrap_or_default(),
+                None => hub.lock().map(|h| audit_jsonl(&h)).unwrap_or_default(),
+            };
             let _ = ws::write_http_response(
                 &mut stream,
                 "200 OK",
@@ -689,4 +708,69 @@ fn tail_chars(s: &str, max: usize) -> String {
         start += 1;
     }
     String::from(&s[start..])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn loopback() -> IpAddr {
+        IpAddr::from([127, 0, 0, 1])
+    }
+
+    fn remote_ip() -> IpAddr {
+        IpAddr::from([10, 0, 0, 7])
+    }
+
+    /// D: khoá hành vi `parse_actor` với query trùng key / giá trị lạ / thiếu key — server **không**
+    /// đổi ngữ nghĩa: key trùng thì phần tử **cuối** thắng; `id` hỏng ⇒ 1; thiếu `role` ⇒ `remote`;
+    /// `role` lạ ⇒ `remote`; chỉ loopback mới được `local`.
+    #[test]
+    fn parse_actor_trung_key_va_gia_tri_la_giu_nguyen_ngu_nghia() {
+        assert_eq!(
+            parse_actor("/ws?role=agent&id=8&id=1", loopback()),
+            Actor::Agent(1),
+            "id trùng: phần tử cuối thắng (hợp đồng hiện tại)"
+        );
+        assert_eq!(
+            parse_actor("/ws?role=local&role=agent&id=2", loopback()),
+            Actor::Agent(2),
+            "role trùng: phần tử cuối thắng"
+        );
+        assert_eq!(
+            parse_actor("/ws", loopback()),
+            Actor::Remote(1),
+            "thiếu role/id ⇒ remote:1"
+        );
+        assert_eq!(
+            parse_actor("/ws?id=5", loopback()),
+            Actor::Remote(5),
+            "thiếu role ⇒ remote với id đã cho"
+        );
+        assert_eq!(
+            parse_actor("/ws?role=agent&id=abc", loopback()),
+            Actor::Agent(1),
+            "id không phải số ⇒ 1"
+        );
+        assert_eq!(
+            parse_actor("/ws?role=agent&id=8&id=abc", loopback()),
+            Actor::Agent(1),
+            "id hỏng ở phần tử cuối ⇒ 1 (không giữ id cũ)"
+        );
+        assert_eq!(
+            parse_actor("/ws?role=admin&id=3", loopback()),
+            Actor::Remote(3),
+            "role lạ ⇒ remote"
+        );
+        assert_eq!(
+            parse_actor("/ws?role=local", loopback()),
+            Actor::Local,
+            "loopback + role=local ⇒ Local"
+        );
+        assert_eq!(
+            parse_actor("/ws?role=local&id=4", remote_ip()),
+            Actor::Remote(4),
+            "không phải loopback ⇒ không được Local"
+        );
+    }
 }

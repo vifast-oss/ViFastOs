@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! WebSocket RFC 6455 + HTTP tối giản bằng `std` thuần (`#![forbid(unsafe_code)]`, 0 dep ngoài).
 
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, Read, Write};
 use std::net::TcpStream;
 
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+/// Trần phần đầu HTTP/1.1 `[TK]` (16 KiB) — chặn client rác làm phình bộ nhớ.
+const MAX_HTTP_HEADER: usize = 16 * 1024;
 /// Kích thước payload WebSocket tối đa mỗi khung `[TK]` (512 KiB).
 pub const MAX_WS_PAYLOAD: usize = 512 * 1024;
 
@@ -108,22 +110,32 @@ pub struct HttpRequest {
     pub ws_key: Option<String>,
 }
 
-/// Đọc phần đầu HTTP/1.1 từ kết nối TCP.
+/// Đọc phần đầu HTTP/1.1 từ kết nối TCP **từng byte, không đệm trước**: client có thể gửi header
+/// handshake và khung WebSocket đầu trong **cùng một gói TCP**; byte của khung phải còn nguyên
+/// trên stream cho [`read_frame`] (đọc qua `BufReader` rồi bỏ sẽ nuốt mất khung đầu).
 pub fn read_http_request(stream: &mut TcpStream) -> io::Result<HttpRequest> {
-    let mut reader = BufReader::new(stream.try_clone()?);
-    let mut first = String::new();
-    let n = reader.read_line(&mut first)?;
-    if n == 0 {
-        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "eof"));
-    }
-    let path = first.split_whitespace().nth(1).unwrap_or("/").to_string();
-    let mut ws_key = None;
-    let mut line = String::new();
-    for _ in 0..64 {
-        line.clear();
-        if reader.read_line(&mut line)? == 0 {
+    let mut raw = Vec::new();
+    let mut byte = [0u8; 1];
+    while raw.len() < MAX_HTTP_HEADER {
+        stream.read_exact(&mut byte)?;
+        raw.push(byte[0]);
+        if raw.ends_with(b"\r\n\r\n") {
             break;
         }
+    }
+    if !raw.ends_with(b"\r\n\r\n") {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "header HTTP vượt MAX_HTTP_HEADER",
+        ));
+    }
+    let head = std::str::from_utf8(&raw)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "header HTTP không phải UTF-8"))?;
+    let mut lines = head.lines();
+    let first = lines.next().unwrap_or("");
+    let path = first.split_whitespace().nth(1).unwrap_or("/").to_string();
+    let mut ws_key = None;
+    for line in lines.take(64) {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             break;
@@ -309,6 +321,43 @@ mod tests {
         assert_eq!(
             ws_accept_key("dGhlIHNhbXBsZSBub25jZQ=="),
             "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+        );
+    }
+
+    /// Client gửi header handshake **và** khung WebSocket đầu trong cùng một gói TCP: byte của
+    /// khung phải còn nguyên trên stream cho `read_frame` (đọc header không được đệm trước rồi bỏ).
+    #[test]
+    fn handshake_khong_nuot_khung_dau_cung_goi_tcp() {
+        use std::net::TcpListener;
+        use std::time::Duration;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let payload = b"xin-chao".to_vec();
+        let key = "dGhlIHNhbXBsZSBub25jZQ==";
+        let mut wire = format!(
+            "GET /ws?role=local HTTP/1.1\r\nHost: {addr}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        )
+        .into_bytes();
+        write_frame(&mut wire, 0x2, &payload, Some([9, 8, 7, 6])).unwrap();
+
+        let mut client = TcpStream::connect(addr).expect("connect");
+        client.set_nodelay(true).expect("nodelay");
+        client.write_all(&wire).expect("ghi handshake + frame");
+        client.flush().expect("flush");
+        let (mut server, _) = listener.accept().expect("accept");
+        // Đợi cả hai phần chắc chắn đã nằm trong buffer nhận của server — đúng kịch bản cùng gói.
+        std::thread::sleep(Duration::from_millis(50));
+        server
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("timeout");
+
+        let req = read_http_request(&mut server).expect("đọc header");
+        assert_eq!(req.path, "/ws?role=local");
+        assert_eq!(req.ws_key.as_deref(), Some(key));
+        assert_eq!(
+            read_frame(&mut server, true).expect("khung đầu gửi kèm handshake phải còn nguyên"),
+            WsFrame::Binary(payload)
         );
     }
 

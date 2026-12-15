@@ -425,6 +425,60 @@ fn http_audit_route_serves_jsonl() {
     );
 }
 
+#[test]
+fn http_audit_route_since_cat_dung_phan_sau_moc() {
+    // C: `/audit` không query = toàn bộ (như cũ); `?since=N` (N = số bản ghi đã nhận) chỉ trả các
+    // bản ghi có chỉ số ≥ N để web poll delta thay vì tải lại cả nhật ký mỗi 2 s.
+    let srv = HostedServer::start("127.0.0.1:0", 100).expect("server");
+    let addr = srv.addr().to_string();
+    let mut cli = GatewayClient::connect(&addr, "local", 0).expect("kết nối WS");
+    cli.attach(None).expect("attach");
+    cli.request_write().expect("xin quyền ghi");
+    cli.run_terminal_cmd("help").expect("gửi lệnh 1");
+    cli.run_terminal_cmd("echo moc-since").expect("gửi lệnh 2");
+
+    let body_of = |raw: &str| -> String {
+        raw.split_once("\r\n\r\n")
+            .map(|(_, b)| String::from(b))
+            .unwrap_or_default()
+    };
+    let raw_all = fetch_text(&addr, "/audit");
+    assert!(raw_all.starts_with("HTTP/1.1 200 OK"), "{raw_all}");
+    assert!(raw_all.contains("application/x-ndjson"), "{raw_all}");
+    let all = body_of(&raw_all);
+    let lines: Vec<&str> = all.lines().filter(|l| !l.is_empty()).collect();
+    assert!(lines.len() >= 2, "cần ≥2 bản ghi audit: {all:?}");
+    assert!(
+        lines.iter().any(|l| l.contains("moc-since")),
+        "audit thiếu lệnh 2: {all:?}"
+    );
+
+    let total = lines.len();
+    let tail = body_of(&fetch_text(&addr, &format!("/audit?since={}", total - 1)));
+    let tail_lines: Vec<&str> = tail.lines().filter(|l| !l.is_empty()).collect();
+    assert_eq!(
+        tail_lines,
+        vec![lines[total - 1]],
+        "since={} phải chỉ trả đúng dòng cuối (total={total}): {tail:?}",
+        total - 1
+    );
+    assert_eq!(
+        body_of(&fetch_text(&addr, &format!("/audit?since={total}"))),
+        "",
+        "since=total phải rỗng (không có bản ghi mới)"
+    );
+    assert_eq!(
+        body_of(&fetch_text(&addr, "/audit?since=0")),
+        all,
+        "since=0 phải trả toàn bộ như cũ"
+    );
+    assert_eq!(
+        body_of(&fetch_text(&addr, "/audit?since=khong-phai-so")),
+        all,
+        "since hỏng ⇒ trả toàn bộ (không mất bằng chứng)"
+    );
+}
+
 // ------------------------------------------------------------------ G3: hai client + resume
 
 #[test]

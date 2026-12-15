@@ -89,7 +89,8 @@ function textNode(s) {
   return el;
 }
 
-function makeHarness() {
+function makeHarness(opts) {
+  opts = opts || {};
   const elements = new Map();
   const getEl = (id) => {
     if (!elements.has(id)) {
@@ -178,6 +179,17 @@ function makeHarness() {
   FakeWebSocket.CLOSED = 3;
 
   const listeners = {};
+  const fetches = [];
+  const fetchImpl =
+    opts.fetch ||
+    (() => Promise.resolve({ ok: false, text: () => Promise.resolve('') }));
+  function fireIntervals(ms) {
+    const out = [];
+    for (const it of intervals.slice()) {
+      if (it.ms === ms) out.push(it.fn());
+    }
+    return out;
+  }
   const sandbox = {
     console,
     document,
@@ -187,7 +199,10 @@ function makeHarness() {
     clearTimeout: clearTimeoutFake,
     setInterval: setIntervalFake,
     clearInterval: clearIntervalFake,
-    fetch: () => Promise.resolve({ ok: false, text: () => Promise.resolve('') }),
+    fetch: (url) => {
+      fetches.push(String(url));
+      return fetchImpl(String(url));
+    },
     TextEncoder,
     TextDecoder,
     addEventListener: (type, fn) => {
@@ -216,6 +231,8 @@ function makeHarness() {
     el: getEl,
     text: (id) => getEl(id).textContent,
     runTimers,
+    fireIntervals,
+    fetches,
     pendingDelays,
     ws: sockets[0],
   };
@@ -463,25 +480,80 @@ function caseD() {
   assert.strictEqual(box.style.display, 'none', 'hết phiếu phải ẩn hộp xác nhận');
 }
 
+async function caseE() {
+  // Nhật ký kiểm toán giả: mỗi phần tử là một dòng JSONL.
+  const lines = ['{"seq":1,"summary":"mot"}', '{"seq":2,"summary":"hai"}'];
+  const jsonl = (xs) => xs.map((l) => l + '\n').join('');
+  const h = makeHarness({
+    fetch: (url) => {
+      if (url === '/audit') {
+        return Promise.resolve({ ok: true, text: () => Promise.resolve(jsonl(lines)) });
+      }
+      const m = /^\/audit\?since=(\d+)$/.exec(url);
+      if (m) {
+        const start = Number(m[1]);
+        return Promise.resolve({ ok: true, text: () => Promise.resolve(jsonl(lines.slice(start))) });
+      }
+      return Promise.resolve({ ok: true, text: () => Promise.resolve('') });
+    },
+  });
+  assert.strictEqual(h.fetches.length, 0, 'chưa tới nhịp poll đầu thì chưa fetch');
+
+  // Lần poll đầu: lấy toàn bộ `/audit` (chưa có mốc `since`).
+  await Promise.all(h.fireIntervals(2000));
+  assert.deepStrictEqual(h.fetches, ['/audit'], 'lần đầu phải lấy hết không kèm since');
+  assert.ok(
+    h.text('audit').includes('"summary":"mot"'),
+    `thiếu bản ghi đầu: ${JSON.stringify(h.text('audit'))}`,
+  );
+  assert.ok(
+    h.text('audit').includes('"summary":"hai"'),
+    `thiếu bản ghi cuối: ${JSON.stringify(h.text('audit'))}`,
+  );
+
+  // Server có thêm bản ghi mới; poll sau chỉ xin phần sau mốc 2 bản ghi đã nhận.
+  lines.push('{"seq":3,"summary":"ba"}');
+  await Promise.all(h.fireIntervals(2000));
+  assert.deepStrictEqual(
+    h.fetches,
+    ['/audit', '/audit?since=2'],
+    `poll sau phải xin delta kể từ mốc đã nhận: ${JSON.stringify(h.fetches)}`,
+  );
+  const auditText = h.text('audit');
+  assert.ok(auditText.includes('"summary":"mot"'), `mất bản ghi cũ khi nối delta: ${auditText}`);
+  assert.ok(auditText.includes('"summary":"ba"'), `thiếu bản ghi mới: ${auditText}`);
+
+  // Không có bản ghi mới ⇒ vẫn gửi cửa sổ since hiện tại, không lùi mốc.
+  await Promise.all(h.fireIntervals(2000));
+  assert.deepStrictEqual(
+    h.fetches,
+    ['/audit', '/audit?since=2', '/audit?since=3'],
+    `empty delta phải giữ mốc và chỉ xin sau mốc: ${JSON.stringify(h.fetches)}`,
+  );
+}
+
 const cases = [
   ['A', caseA],
   ['B', caseB],
   ['C', caseC],
   ['D', caseD],
+  ['E', caseE],
 ];
 
-let failed = 0;
-for (const [name, fn] of cases) {
-  try {
-    fn();
-    console.log(`webapp-case-${name} ok`);
-  } catch (err) {
-    failed++;
-    console.error(`webapp-case-${name} FAIL: ${err && err.stack ? err.stack : err}`);
+(async () => {
+  let failed = 0;
+  for (const [name, fn] of cases) {
+    try {
+      await fn();
+      console.log(`webapp-case-${name} ok`);
+    } catch (err) {
+      failed++;
+      console.error(`webapp-case-${name} FAIL: ${err && err.stack ? err.stack : err}`);
+    }
   }
-}
-if (failed > 0) {
-  console.error(`webapp-failed count=${failed}`);
-  process.exit(1);
-}
-console.log('webapp-ok A B C D');
+  if (failed > 0) {
+    console.error(`webapp-failed count=${failed}`);
+    process.exit(1);
+  }
+  console.log('webapp-ok A B C D E');
+})();
