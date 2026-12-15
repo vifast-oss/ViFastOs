@@ -30,7 +30,9 @@ fn hub_serial_flushes_browser_command_khi_khong_co_prompt_moi() {
                 Ok(0) => break,
                 Ok(n) => {
                     got.extend_from_slice(&buf[..n]);
-                    let _ = got_tx.send(got.clone());
+                    if got_tx.send(got.clone()).is_err() {
+                        break;
+                    }
                     if String::from_utf8_lossy(&got).contains("echo prompt-gate") {
                         break;
                     }
@@ -79,9 +81,9 @@ fn hub_serial_flushes_browser_command_khi_khong_co_prompt_moi() {
     let got = got_rx
         .recv_timeout(Duration::from_millis(3000))
         .unwrap_or_default();
-    let _ = child.kill();
-    let _ = child.wait();
-    let _ = guest.join();
+    child.kill().expect("SIGKILL hub");
+    child.wait().expect("wait hub");
+    guest.join().expect("console task");
 
     let text = String::from_utf8_lossy(&got);
     assert!(
