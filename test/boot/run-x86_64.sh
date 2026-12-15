@@ -1528,7 +1528,11 @@ check_core_smp() {
 #      vector — không phải chỉ "ảnh in được một dòng nào đó".
 #   3. **`cs=0x8`** — exception đến từ kernel code, không phải từ một selector rác.
 check_log() {
-    local log="$1" marker="$2" tests="$3" bad=0 mn okn notn i excn bln
+    # **`KT-802`** — `n` **phải** khai `local`: bash là phạm vi **động**, nên `n=$(grep -c …)` bên
+    # dưới (đếm dòng watchdog) trước đây **đè** `local n` của `selftest_negative` ⇒ mọi dòng TAP ca
+    # âm in cùng một số (`ok 1`, `ok 1`, …). Đo được: `bash -c 'f(){ local n=1; g; echo $n; };
+    # g(){ n=42; }; f'` ⇒ `42`. Sau khi khai `local` ở đây, số ca âm chạy đúng dãy `9..52`.
+    local log="$1" marker="$2" tests="$3" bad=0 mn okn notn i excn bln n
 
     [ -f "$log" ] || {
         echo "# không có log $log"
