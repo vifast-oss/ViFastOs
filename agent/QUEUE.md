@@ -71,3 +71,19 @@
 | KT-803 | **P0** fmt kernel: gộp `assert_eq!` | KT-800 | 15 ph | DONE | T2 #88 PASS 103/103 `@2a543cba`; `kernel-inputs=6262bff5111014f7`. |
 | KT-804 | **P0** Bằng chứng nightly #19 | — | 80 ph | DONE | PASS 3/3 `@2a543cba` (L1 569 s, Miri 1141 s, đột biến 3029 s); `inputs=4d0947502268e37a`. |
 | KT-805 | **P0** Bằng chứng soak 7/7 | — | 30 ph | DONE | PASS 7/7 `@7b9735d7`: riscv64 1000/1000, aarch64 1000/1000, x86_64 600/600, x86_64-max 600/600 + 3 ảnh sản phẩm ⇒ **`G4` K6 ĐẠT**. |
+
+## Đợt 2026-12-15 (đêm → 10:00 16/12) — nợ #5/#6, gateway host, M1 termsrv (`KT-807..KT-817`)
+
+| ID | Task | Phụ thuộc | Ngân sách | Trạng thái | Tiêu chí xong (DoD) |
+|---|---|---|---|---|---|
+| KT-807 | **P0** Policy chặn lệnh ghép phá huỷ + dọn rò map `guest_files` | — | 1 h | DONE | `SHELL_CONTROL_CHARS` + verb phá huỷ bất kỳ ⇒ `NeedsConfirmation`; test `agent_composed_shell_commands_require_confirmation`; `guest_files_reingest_does_not_leak_registry`. |
+| KT-808 | **P1** Web gateway: Files đúng cây, tự nối lại, `run` bỏ `expected_version`, hàng đợi xác nhận + a11y, harness node `app.js` | — | 2 h | DONE | `tests/web_app.rs` (A–D) đỏ→xanh; harness `web_app_harness.js` 0 dep; `cargo test -p vifast-uigw` 0 fail. |
+| KT-809 | **P1** Renderer: chặn underflow `col_w` nhiều Window + `wrap` biên; script `uigw-live.sh --id`; tài liệu lệch | — | 1 h | DONE | test biên `wrap`/layout (26/27/59/60/200 window) đỏ→xanh; `--role agent --id 8`; `g1a-bridge` §5 sửa. |
+| KT-810 | **P0** Nợ #5: dời logic + 5 test IOMMU sang `vifast-plat-riscv64-logic` | — | 1,5 h | DONE | `cargo test -p vifast-plat-riscv64-logic` 5 ca xanh (tổng 92); `iommu.rs` 1494→1317 dòng; API giữ qua `pub use`. |
+| KT-811 | **P0** Nợ #6: bước check 110 `UEFI host tests` (66 ca, `boot/uefi-*`) | — | 45 ph | DONE | `check` PASS 167,8 s; 27+24+15 ca; `CHECK_STEPS_EXPECTED` 58→59; `inputs=` không đổi (`boot/` ngoài hash). |
+| KT-812 | **P0** Sổ: chép đủ log bước nightly #19 + soak vào repo | — | 15 ph | DONE | `check-nightly-evidence` runs=15 pass=15. |
+| KT-813 | **P0** Gateway host: WS hết nuốt frame đầu; hub prompt-gate trần 1,5 s; `/audit?since` + poll delta; test `parse_actor` | — | 1,5 h | DONE | 4 test đỏ→xanh; `cargo test -p vifast-uigw` 0 fail; sửa `E_LET_UNDERSCORE` (`hub_serial.rs`). |
+| KT-814 | **P1** `KT-740`/M1: crate `user/termsrv` lõi theo `term.vidl` + 8 test host, nối `step_user_workspace` | — | 1,5 h | DONE | 8 ca xanh; clippy 3 target xanh; check PASS; chưa chạm spec/kernel. |
+| KT-815 | **P2** README UEFI x86_64: 39 test (24 + 15 `tests/elf.rs`) | KT-811 | 10 ph | DONE | bảng tệp cập nhật + hàng `tests/elf.rs`. |
+| KT-816 | **P0** Bằng chứng nightly #20 | KT-810 | 80 ph | DONE | PASS 3/3 `@47e64d1f`: L1 563 s, Miri 779 s, đột biến 2928 s; `inputs=ae6aae5f8b590458`. |
+| KT-817 | **P0** Bằng chứng soak 7/7 (kernel mới) | KT-816 | 27 ph | DONE | PASS 7/7 `@8be1286b`: 1000/1000, 1000/1000, 600/600, 600/600 + 3 ảnh sản phẩm; `G4` K6 ĐẠT trên kernel mới. |

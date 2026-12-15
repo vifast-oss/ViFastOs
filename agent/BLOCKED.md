@@ -7,11 +7,14 @@
 | Mã | Lý do chặn | Điều kiện mở lại |
 |---|---|---|
 | **KT-732** *(Q-11A hotplug PCIe)* | QEMU 11.1.3 không lộ ECAM cho `device_add` (cắm lạnh đọc được nhưng hot-add chặn nấc B) và `pci_wire.rs` vượt trần R1 1.500 dòng; đã revert sạch khỏi `main` (`D2-370`), giữ nhánh `task/q11-hotplug`. | Tạm dừng theo `D2-371` — chỉ mở lại khi có Demand Ticket trong [`DEMAND.md`](DEMAND.md) + tách `pci_hotplug_wire` + QEMU ≥ 11.2 / ACPI hotplug. |
+| **KT-741** *(G3 Files semantic trên `fssrv` + reconnect QEMU)* | Chờ `KT-740` (termsrv) — G3 **đường host** đã chạy (`KT-739j/o`); bản trong ảnh cần `DM-05`/`DM-06`. | Test đỏ-trước từ tầng trên + mở `DM-05`/`DM-06` khi cần chạm `fs.vidl`/kernel. |
+| **KT-742** *(G4 audit bền + semantic song song)* | Chờ `KT-741`; `DM-11` lát `fssrv` chờ trigger (audit sống qua reboot ảnh/host mất điện). | Trigger người dùng + phiếu `DM-11` trong [`DEMAND.md`](DEMAND.md). |
 
 ## 2. Nợ K6 còn `MỘT PHẦN` (xem [`JOURNAL/K6-EVIDENCE-CURRENT.md`](JOURNAL/K6-EVIDENCE-CURRENT.md))
 
 | Mã | Trạng thái | Việc tối thiểu để khép |
 |---|---|---|
-| **G4** | MỘT PHẦN | Chạy lại soak 1.000 boot (`nightly --soak`) trên kernel cuối khi tới mốc chốt lớn (đang hạn chế soak dài). |
 | **N1** | MỘT PHẦN | Treo x86 sau `shell>` đã chứng minh ở mức mô hình; xác nhận phần cứng vật lý thuộc **K5′**. |
 | **N3** | MỘT PHẦN | Ledger giao đúng một lần đã ĐẠT trên `product-pager` (`KT-713`), nhưng vế đỏ-cũ trên ảnh v1 không tái hiện (`KT-720`). |
+
+**Đã đóng 2026-12-15**: **G4** — soak 7/7 `@8be1286b` (riscv64 1000/1000, aarch64 1000/1000, x86_64 600/600, x86_64-max 600/600 + 3 ảnh sản phẩm) trên kernel mới (`KT-817`); `K6` còn **2** dòng `MỘT PHẦN` (`N1`, `N3`).
