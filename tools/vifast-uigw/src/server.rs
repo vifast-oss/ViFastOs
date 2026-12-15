@@ -11,11 +11,14 @@ use std::thread;
 use std::time::Duration;
 
 use vifast_gateway_core::{
-    ActorScope, AuditEntry, AuditOutcome, CommandSink, Delivery, DemoWorkspace, Gateway, Policy,
+    ActorScope, AppBackend, AuditEntry, AuditOutcome, CommandSink, Delivery, DemoWorkspace,
+    Gateway, LiveGuestWorkspace, Policy, TreeStore,
 };
 
 use crate::bridge::FsEntry;
-use vifast_ui_proto::{decode_envelope, encode_event, Actor, ClientId, Event, NodeId, Role, Value};
+use vifast_ui_proto::{
+    decode_envelope, encode_event, Action, Actor, ClientId, Event, NodeId, Role, Value,
+};
 
 use crate::ws::{self, WsFrame};
 
@@ -39,25 +42,171 @@ const INDEX_HTML: &[u8] = include_bytes!("../web/index.html");
 const PROTO_JS: &[u8] = include_bytes!("../web/proto.js");
 const APP_JS: &[u8] = include_bytes!("../web/app.js");
 
+/// Chế độ backend của [`HostedServer`] (`KT-821`):
+/// - `Demo`: workspace mẫu trong RAM (`serve`, `hub` không có `--serial`, `--demo-workspace`);
+/// - `Live`: workspace của **guest thật** (`hub --serial ...`) — cây sạch, lệnh/tệp đi về guest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspaceMode {
+    Demo,
+    Live,
+}
+
+/// Backend cụ thể của gateway trong `Hub` — chọn một lần lúc khởi động, không rẽ nhánh theo client.
+enum Workspace {
+    Demo(DemoWorkspace),
+    Live(LiveGuestWorkspace),
+}
+
+impl Workspace {
+    fn register_guest_file(&mut self, node: NodeId, path: String) {
+        match self {
+            Workspace::Demo(w) => w.register_guest_file(node, path),
+            Workspace::Live(w) => w.register_guest_file(node, path),
+        }
+    }
+
+    fn guest_files_len(&self) -> usize {
+        match self {
+            Workspace::Demo(w) => w.guest_files_len(),
+            Workspace::Live(w) => w.guest_files_len(),
+        }
+    }
+
+    fn clear_guest_files(&mut self) {
+        match self {
+            Workspace::Demo(w) => w.clear_guest_files(),
+            Workspace::Live(w) => w.clear_guest_files(),
+        }
+    }
+
+    fn set_command_sink(&mut self, sink: Box<dyn CommandSink>) {
+        match self {
+            Workspace::Demo(w) => w.set_command_sink(sink),
+            Workspace::Live(w) => w.set_command_sink(sink),
+        }
+    }
+}
+
+impl AppBackend for Workspace {
+    fn init(&mut self, tree: &mut TreeStore) {
+        match self {
+            Workspace::Demo(w) => w.init(tree),
+            Workspace::Live(w) => w.init(tree),
+        }
+    }
+
+    fn handle(
+        &mut self,
+        action: &Action,
+        actor: Actor,
+        tree: &mut TreeStore,
+    ) -> Result<String, String> {
+        match self {
+            Workspace::Demo(w) => w.handle(action, actor, tree),
+            Workspace::Live(w) => w.handle(action, actor, tree),
+        }
+    }
+}
+
+/// Dòng khung nhị phân G1 (`# shell: ps-frame … hex=…`) — luôn bị bỏ khỏi Terminal.
+const PS_FRAME_PREFIX: &str = "# shell: ps-frame ";
+
+/// Trần phần dòng chưa đủ đang giữ lại chờ chunk sau `[TK]` (chống phình nếu gặp rác không `\n`).
+const MAX_CONSOLE_CARRY: usize = 16 * 1024;
+
+/// Bộ lọc text console cho nút `Terminal` (`KT-821`): bỏ khung hex ở mọi chế độ; khi **không** có
+/// lệnh người dùng đang chạy (`user == false`) thì bỏ cả bảng `ps`/`ls` của nhịp poll nội bộ.
+/// Có carry theo dòng vì chunk serial có thể cắt ngang một dòng.
+#[derive(Default)]
+struct ConsoleFilter {
+    carry: String,
+    /// Hub đang có lệnh **người dùng** chạy (Terminal / file manager qua `CommandSink`): mọi dòng
+    /// (trừ khung hex) đều hiển thị đầy đủ.
+    user: bool,
+}
+
+impl ConsoleFilter {
+    fn set_user(&mut self, active: bool) {
+        self.user = active;
+    }
+
+    /// Nạp chunk text console; trả phần **được hiển thị** trên Terminal.
+    fn push(&mut self, text: &str) -> String {
+        self.carry.push_str(text);
+        let mut out = String::new();
+        while let Some(pos) = self.carry.find('\n') {
+            let line = String::from(&self.carry[..=pos]);
+            self.carry.drain(..=pos);
+            if !is_hidden_line(&line, self.user) {
+                out.push_str(&line);
+            }
+        }
+        if !self.carry.is_empty() {
+            if may_be_hidden_prefix(&self.carry, self.user) && self.carry.len() <= MAX_CONSOLE_CARRY
+            {
+                // Chờ chunk sau để biết đây có phải dòng bị lọc không (không lọt nửa dòng khung).
+            } else {
+                out.push_str(&self.carry);
+                self.carry.clear();
+            }
+        }
+        out
+    }
+}
+
+/// `true` nếu dòng hoàn chỉnh phải bị ẩn khỏi Terminal.
+fn is_hidden_line(line: &str, user: bool) -> bool {
+    if line.starts_with(PS_FRAME_PREFIX) {
+        return true;
+    }
+    if user {
+        return false;
+    }
+    line.starts_with("# shell: ps n=")
+        || line.starts_with("  pid=")
+        || line.starts_with("# shell: ls n=")
+        || line.starts_with("  f ")
+        || line.starts_with("  d ")
+        || line.starts_with("  l ")
+}
+
+/// `true` nếu phần dòng chưa có `\n` **có thể** là đầu một dòng bị ẩn ⇒ phải giữ lại chờ.
+fn may_be_hidden_prefix(rest: &str, user: bool) -> bool {
+    let hit = |p: &str| rest.starts_with(p) || (rest.len() < p.len() && p.starts_with(rest));
+    if hit(PS_FRAME_PREFIX) {
+        return true;
+    }
+    if user {
+        return false;
+    }
+    hit("# shell: ps n=")
+        || hit("  pid=")
+        || hit("# shell: ls n=")
+        || hit("  f ")
+        || hit("  d ")
+        || hit("  l ")
+}
+
 struct Hub {
-    gw: Gateway<DemoWorkspace>,
+    gw: Gateway<Workspace>,
     senders: BTreeMap<ClientId, mpsc::Sender<Vec<u8>>>,
+    console: ConsoleFilter,
 }
 
 impl Hub {
-    fn new(lease_ttl_ticks: u64) -> Self {
+    fn new(lease_ttl_ticks: u64, mode: WorkspaceMode) -> Self {
         let mut policy = Policy::new(120);
         // Cho phép Remote(2) có quyền điều khiển khi thử nghiệm đa client; Remote(1) giữ read-only mặc định
         policy.set_scope(Actor::Remote(2), ActorScope::remote_control());
-        let gw = Gateway::new(
-            DemoWorkspace::new(),
-            "ViFastOs Workspace",
-            lease_ttl_ticks,
-            policy,
-        );
+        let backend = match mode {
+            WorkspaceMode::Demo => Workspace::Demo(DemoWorkspace::new()),
+            WorkspaceMode::Live => Workspace::Live(LiveGuestWorkspace::new()),
+        };
+        let gw = Gateway::new(backend, "ViFastOs Workspace", lease_ttl_ticks, policy);
         Self {
             gw,
             senders: BTreeMap::new(),
+            console: ConsoleFilter::default(),
         }
     }
 
@@ -81,12 +230,23 @@ pub struct HostedServer {
 }
 
 impl HostedServer {
+    /// Khởi động ở chế độ **demo** (`DemoWorkspace::new()`) — tương thích cũ cho test/`serve`.
     pub fn start(bind: &str, lease_ttl_ticks: u64) -> io::Result<Self> {
+        Self::start_with(bind, lease_ttl_ticks, WorkspaceMode::Demo)
+    }
+
+    /// Khởi động ở chế độ **live guest** (`KT-821`): cây sạch, không tệp demo giả.
+    pub fn start_live(bind: &str, lease_ttl_ticks: u64) -> io::Result<Self> {
+        Self::start_with(bind, lease_ttl_ticks, WorkspaceMode::Live)
+    }
+
+    /// Khởi động với chế độ backend chọn tường minh.
+    pub fn start_with(bind: &str, lease_ttl_ticks: u64, mode: WorkspaceMode) -> io::Result<Self> {
         let listener = TcpListener::bind(bind)?;
         listener.set_nonblocking(true)?;
         let addr = listener.local_addr()?;
         let stop = Arc::new(AtomicBool::new(false));
-        let hub = Arc::new(Mutex::new(Hub::new(lease_ttl_ticks)));
+        let hub = Arc::new(Mutex::new(Hub::new(lease_ttl_ticks, mode)));
 
         // Luồng tick định kỳ (200 ms/tick) để thu hồi writer lease hết hạn
         let stop_tick = Arc::clone(&stop);
@@ -131,7 +291,14 @@ impl HostedServer {
     }
 
     /// Nối text console guest vào nút `Terminal` của cây (G2-hosted): browser thấy log chạy thật.
-    /// Trả `1` nếu cập nhật được, `0` nếu chưa có nút `Terminal`/khoá lỗi.
+    ///
+    /// **`KT-821`** — text đi qua [`ConsoleFilter`]: dòng khung `# shell: ps-frame … hex=…` bị bỏ
+    /// ở mọi chế độ; khi hub **không** báo lệnh người dùng đang chạy (`set_console_user(false)`),
+    /// bảng `ps`/`ls` của nhịp poll nội bộ cũng bị bỏ khỏi Terminal. Lệnh/kết quả người dùng gõ
+    /// vẫn hiện đầy đủ (hub bật `set_console_user(true)` lúc ghi lệnh từ `CommandSink` xuống
+    /// console và tắt lại khi guest trả `shell>`). Log thô `--log` do hub ghi riêng, **không** đi
+    /// qua hàm này.
+    /// Trả `1` nếu cập nhật được, `0` nếu không còn gì để hiển thị/chưa có nút `Terminal`/khoá lỗi.
     pub fn append_console(&self, text: &str) -> usize {
         if text.is_empty() {
             return 0;
@@ -139,6 +306,10 @@ impl HostedServer {
         let Ok(mut h) = self.hub.lock() else {
             return 0;
         };
+        let shown = h.console.push(text);
+        if shown.is_empty() {
+            return 0;
+        }
         let term =
             h.gw.tree()
                 .snapshot()
@@ -154,7 +325,7 @@ impl HostedServer {
                     Value::Text(t) => t.clone(),
                     _ => String::new(),
                 };
-                s.push_str(text);
+                s.push_str(&shown);
                 if s.len() > MAX_CONSOLE_BYTES {
                     s = tail_chars(&s, MAX_CONSOLE_BYTES);
                 }
@@ -163,6 +334,17 @@ impl HostedServer {
         });
         h.dispatch(deliveries);
         1
+    }
+
+    /// **`KT-821`** — hub báo có lệnh **người dùng** (Terminal hoặc file manager qua
+    /// `CommandSink`, khác nhịp poll nội bộ) đang chạy trên console hay không. Khi `false`,
+    /// `append_console` ẩn bảng `ps`/`ls` của nhịp poll nội bộ; khi `true` thì hiện đầy đủ (trừ
+    /// khung hex). Chỉ ảnh hưởng phần hiển thị Terminal, không ảnh hưởng `--log` hay các adapter
+    /// `ingest_guest_*`.
+    pub fn set_console_user(&self, active: bool) {
+        if let Ok(mut h) = self.hub.lock() {
+            h.console.set_user(active);
+        }
     }
 
     /// **G1/G2-hosted** — `Event::Snapshot` từ guest cập nhật **cửa sổ `Processes`** của cây thay vì

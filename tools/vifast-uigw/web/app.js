@@ -19,6 +19,8 @@
   let pendingRuns = [];
   let cmdHistory = [];
   let histPos = 0;
+  // **KT-821**: đã tự xin `RequestWrite` cho kết nối này chưa (một lần mỗi kết nối, không lặp).
+  let autoLeaseTried = false;
 
   function log(msg) {
     const el = $('log');
@@ -378,6 +380,7 @@
     const old = ws;
     ws = null;
     pendingRuns = [];
+    autoLeaseTried = false;
     if (old) {
       try { old.close(); } catch (_) { /* socket cũ đã đóng */ }
     }
@@ -421,6 +424,17 @@
       if (ev.kind === 'Hello') {
         myClient = ev.client;
         log(`Hello client=#${ev.client} actor=${actorStr(ev.actor)}`);
+        // **KT-821** — vai `Local` tự xin quyền ghi khi lease trống (một lần mỗi kết nối). `Remote`
+        // không xin; lease client khác đang giữ (`lease !== null`) thì không tự cướp.
+        if (ev.actor && ev.actor.kind === 'Local' && lease === null && !autoLeaseTried) {
+          autoLeaseTried = true;
+          const aid = invokeAction(
+            { kind: 'Session', op: { kind: 'RequestWrite' } },
+            null,
+            'tự xin quyền ghi',
+          );
+          if (aid !== null) log('Tự xin quyền ghi (Local, lease trống)');
+        }
       } else if (ev.kind === 'Snapshot') {
         seq = ev.seq;
         nodes = new Map(ev.nodes.map((n) => [n.id, n]));

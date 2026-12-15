@@ -36,7 +36,9 @@ fn usage() {
     eprintln!(
         "dùng: vifast-uigw hub [--bind 127.0.0.1:8787] [--serial tcp:HOST:PORT]\n  \
          [--ps-cmd 'ps\\n'] [--ps-every-ms MS] [--ls-every-ms MS] [--ls-cmd 'ls\\n']\n  \
-         [--log tệp] [--audit-log tệp] [--root NHÃN] [--timeout-ms MS]"
+         [--log tệp] [--audit-log tệp] [--root NHÃN] [--timeout-ms MS] [--demo-workspace]\n  \
+         (--serial mặc định dùng LiveGuestWorkspace sạch; --demo-workspace giữ workspace demo\n  \
+         có README.txt/notes.txt cho harness G4b/G4c)"
     );
 }
 
@@ -62,6 +64,9 @@ pub fn run(args: &[String]) -> ExitCode {
     let mut ls_every_ms: Option<u64> = None;
     let mut ls_cmd: Option<String> = None;
     let mut audit_log: Option<String> = None;
+    // **`KT-821`** — `hub --serial` mặc định là OS thật (`LiveGuestWorkspace`); cờ này giữ workspace
+    // demo cũ cho harness cần `README.txt`/`notes.txt` (vd. `tools/uigw-live.sh --all` G4b/G4c).
+    let mut demo_workspace = false;
     let mut i = 0;
     while i < args.len() {
         let need = |i: usize| args.get(i + 1).cloned();
@@ -121,6 +126,10 @@ pub fn run(args: &[String]) -> ExitCode {
                 ls_cmd = need(i).map(|s| crate::bridge_cli::unescape(&s));
                 i += 2;
             }
+            "--demo-workspace" => {
+                demo_workspace = true;
+                i += 1;
+            }
             "-h" | "--help" => {
                 usage();
                 return ExitCode::SUCCESS;
@@ -129,7 +138,15 @@ pub fn run(args: &[String]) -> ExitCode {
         }
     }
 
-    let srv = match HostedServer::start(&bind, 150) {
+    // **`KT-821`** — chọn backend theo chế độ: `hub --serial` (không có `--demo-workspace`) nối
+    // guest thật ⇒ `LiveGuestWorkspace` sạch; `hub` không có `--serial` hoặc có `--demo-workspace`
+    // (kể cả harness `tools/uigw-live.sh --all` cần G4b/G4c trên tệp demo) ⇒ `DemoWorkspace`.
+    let mode = if serial.is_some() && !demo_workspace {
+        vifast_uigw::server::WorkspaceMode::Live
+    } else {
+        vifast_uigw::server::WorkspaceMode::Demo
+    };
+    let srv = match HostedServer::start_with(&bind, 150, mode) {
         Ok(s) => Arc::new(s),
         Err(e) => {
             eprintln!("lỗi khởi động server: {e}");
@@ -227,6 +244,10 @@ fn pump(
     let mut queued_cmds: VecDeque<String> = VecDeque::new();
     // Mốc lệnh đầu hàng đợi vào `queued_cmds` — neo cho trần chờ prompt.
     let mut queued_since: Option<Instant> = None;
+    // **`KT-821`** — số lệnh đã ghi xuống console mà chưa thấy `shell>` trả lời. Chặn nhịp poll
+    // nội bộ xếp thêm lệnh vào UART khi guest còn bận: nếu không, output các lệnh xếp hàng lệch
+    // pha với cờ "lệnh người dùng đang chạy" và bảng poll lọt vào Terminal.
+    let mut awaiting_prompt: usize = 0;
     let mut buf = [0u8; 4096];
     let mut scanner = HexFrameScanner::new();
 
@@ -238,11 +259,17 @@ fn pump(
         if let (Some(poll), Some(cmd)) = (poll, ps_cmd.as_deref()) {
             if queued_cmds.is_empty()
                 && (prompt_ready || bootstrap)
+                && (awaiting_prompt == 0 || bootstrap)
                 && hold_polls_until.is_none_or(|t| Instant::now() >= t)
                 && Instant::now() >= next_poll
             {
                 let _ = chan.write_all(cmd.as_bytes());
                 prompt_ready = false;
+                awaiting_prompt = if bootstrap && awaiting_prompt > 0 {
+                    1
+                } else {
+                    awaiting_prompt + 1
+                };
                 next_poll = Instant::now() + poll;
             }
         }
@@ -250,11 +277,17 @@ fn pump(
         if let (Some(poll), Some(cmd)) = (ls_poll, ls_cmd.as_deref()) {
             if queued_cmds.is_empty()
                 && (prompt_ready || bootstrap)
+                && (awaiting_prompt == 0 || bootstrap)
                 && hold_polls_until.is_none_or(|t| Instant::now() >= t)
                 && Instant::now() >= next_ls
             {
                 let _ = chan.write_all(cmd.as_bytes());
                 prompt_ready = false;
+                awaiting_prompt = if bootstrap && awaiting_prompt > 0 {
+                    1
+                } else {
+                    awaiting_prompt + 1
+                };
                 next_ls = Instant::now() + poll;
             }
         }
@@ -280,6 +313,10 @@ fn pump(
                     break;
                 }
                 prompt_ready = false;
+                awaiting_prompt += 1;
+                // Lệnh người dùng (Terminal / `cat`/`rm` từ file manager) ⇒ output của nó phải hiện
+                // đầy đủ trên Terminal; bảng poll nội bộ đã bị ẩn từ trước lúc này.
+                srv.set_console_user(true);
                 hold_polls_until = Some(Instant::now() + Duration::from_millis(1200));
                 queued_since = if queued_cmds.is_empty() {
                     None
@@ -292,11 +329,13 @@ fn pump(
             Ok(0) => break,
             Ok(n) => {
                 last_rx = Instant::now();
+                let mut wrote_ps_pending = false;
                 if let Some(cmd) = ps_pending.take() {
                     if let Err(e) = chan.write_all(cmd.as_bytes()) {
                         eprintln!("# hub: không ghi được lệnh vào kênh: {e}");
                         break;
                     }
+                    wrote_ps_pending = true;
                 }
                 let deliveries = bridge.feed(&buf[..n]);
                 let events: Vec<_> = deliveries.into_iter().map(|d| d.event).collect();
@@ -308,10 +347,25 @@ fn pump(
                 all_text.extend_from_slice(&text);
                 // Prompt có thể kèm `\r\n` sau `shell>` ⇒ tìm trong 32 byte cuối, không so khớp đuôi.
                 let tail_start = all_text.len().saturating_sub(32);
-                if all_text[tail_start..].windows(6).any(|w| w == b"shell>") {
-                    prompt_ready = true;
-                }
+                let saw_prompt = all_text[tail_start..].windows(6).any(|w| w == b"shell>");
+                let prompts_in_text = text.windows(6).filter(|w| *w == b"shell>").count();
+                // **`KT-821`**: nạp Terminal theo chế độ hiện tại (bảng poll nội bộ đang bị ẩn) trước
+                // khi cập nhật trạng thái prompt/lệnh người dùng cho chunk sau.
                 srv.append_console(&String::from_utf8_lossy(&text));
+                if saw_prompt {
+                    prompt_ready = true;
+                    awaiting_prompt = awaiting_prompt.saturating_sub(prompts_in_text.max(1));
+                    // Chỉ nhả lại chế độ "hiện đầy đủ" khi không còn lệnh nào chờ prompt: prompt của
+                    // một nhịp poll không được làm lộ output của lệnh người dùng còn đang chạy.
+                    if awaiting_prompt == 0 {
+                        srv.set_console_user(false);
+                    }
+                }
+                if wrote_ps_pending {
+                    // Lệnh `--ps-cmd` khởi động (poll nội bộ) vừa vào console ⇒ tính nó vào hàng chờ
+                    // prompt (output của nó bị ẩn khỏi Terminal như mọi nhịp poll).
+                    awaiting_prompt += 1;
+                }
                 // Khung nhúng trong **text** (`# shell: ps-frame … hex=…`) — đường G1 không nhị phân.
                 let mut frames = Vec::new();
                 scanner.push(&text, &mut frames);

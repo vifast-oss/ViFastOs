@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Harness Node không phụ thuộc cho `web/app.js`: DOM + WebSocket + timer giả, nạp
 // `web/proto.js` rồi `web/app.js` trong `vm`, rồi kiểm A (panel Files), B (tự nối lại),
-// C (run/version/Rejected/paste nhiều dòng) và D (hàng đợi ConfirmRequest).
+// C (run/version/Rejected/paste nhiều dòng), D (hàng đợi ConfirmRequest) và F (KT-821: vai
+// `Local` tự xin `RequestWrite` khi lease trống; Remote/lease người khác giữ thì không).
 'use strict';
 
 const fs = require('fs');
@@ -532,12 +533,63 @@ async function caseE() {
   );
 }
 
+function caseF() {
+  // KT-821: `Hello` báo vai `Local` + lease trống ⇒ tự gửi `RequestWrite` đúng một lần.
+  const h = makeHarness();
+  const ws = h.ws;
+  ws.open();
+  const reqWrites = (frames) =>
+    frames.filter((f) => f.action.kind === 'Session' && f.action.op.kind === 'RequestWrite').length;
+  const frameList = (sock, from) => sock.sent.slice(from).map((b) => h.P.decodeEnvelope(b));
+
+  let before = ws.sent.length;
+  deliverEvent(h, ws, { kind: 'Hello', client: 7, actor: { kind: 'Local' } });
+  let frames = frameList(ws, before);
+  assert.strictEqual(
+    reqWrites(frames),
+    1,
+    `Hello Local + lease trống phải tự gửi đúng 1 RequestWrite, nhận ${JSON.stringify(frames.map((f) => f.action))}`,
+  );
+  assert.strictEqual(frames.length, 1, 'không được gửi kèm hành động khác khi tự xin lease');
+
+  // Lease về tay chính mình rồi trả trống: không lặp vô hạn (một lần mỗi kết nối).
+  before = ws.sent.length;
+  deliverEvent(h, ws, { kind: 'Lease', seq: 2, holder: { client: 7, actor: { kind: 'Local' } } });
+  deliverEvent(h, ws, { kind: 'Lease', seq: 3, holder: null });
+  frames = frameList(ws, before);
+  assert.strictEqual(reqWrites(frames), 0, 'không được lặp RequestWrite sau khi lease về tay mình/nhả');
+
+  // Vai Remote: không tự xin quyền ghi.
+  const hr = makeHarness();
+  const wsr = hr.ws;
+  wsr.open();
+  before = wsr.sent.length;
+  deliverEvent(hr, wsr, { kind: 'Hello', client: 8, actor: { kind: 'Remote', id: 2 } });
+  frames = frameList(wsr, before);
+  assert.strictEqual(reqWrites(frames), 0, 'Remote không được tự xin quyền ghi');
+
+  // Đã biết lease do client khác giữ: Local không tự cướp.
+  const hk = makeHarness();
+  const wsk = hk.ws;
+  wsk.open();
+  deliverEvent(hk, wsk, {
+    kind: 'Lease',
+    seq: 1,
+    holder: { client: 99, actor: { kind: 'Remote', id: 2 } },
+  });
+  before = wsk.sent.length;
+  deliverEvent(hk, wsk, { kind: 'Hello', client: 9, actor: { kind: 'Local' } });
+  frames = frameList(wsk, before);
+  assert.strictEqual(reqWrites(frames), 0, 'lease đang có client khác giữ thì Local không tự cướp');
+}
+
 const cases = [
   ['A', caseA],
   ['B', caseB],
   ['C', caseC],
   ['D', caseD],
   ['E', caseE],
+  ['F', caseF],
 ];
 
 (async () => {
@@ -555,5 +607,5 @@ const cases = [
     console.error(`webapp-failed count=${failed}`);
     process.exit(1);
   }
-  console.log('webapp-ok A B C D E');
+  console.log('webapp-ok A B C D E F');
 })();

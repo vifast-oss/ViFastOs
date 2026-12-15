@@ -29,6 +29,9 @@ pub struct DemoWorkspace {
     /// **G2-hosted** — nút tệp do **guest** phát lên (`Files (guest)`), ánh xạ `node → đường dẫn`.
     /// Không có nó thì nút guest là "chỉ đọc": bấm `delete` sẽ rơi vào nhánh demo và bị từ chối.
     guest_files: alloc::collections::BTreeMap<NodeId, String>,
+    /// **`KT-821`** — chế độ **live** (`LiveGuestWorkspace`): không gieo tệp demo, không chạy lệnh
+    /// cục bộ và không tạo tệp trong RAM; mọi thao tác đi qua `CommandSink` tới guest thật.
+    live: bool,
 }
 
 impl Default for DemoWorkspace {
@@ -39,6 +42,17 @@ impl Default for DemoWorkspace {
 
 impl DemoWorkspace {
     pub fn new() -> Self {
+        Self::with_mode(false)
+    }
+
+    /// Workspace **live** (`KT-821`): dùng cho `hub --serial` (OS thật). Không có `README.txt`/
+    /// `notes.txt` giả; `Terminal` và thao tác tệp chỉ đi qua [`CommandSink`]. Chỉ `live.rs` trong
+    /// crate này dựng nó qua [`LiveGuestWorkspace`](crate::LiveGuestWorkspace).
+    pub(crate) fn new_live() -> Self {
+        Self::with_mode(true)
+    }
+
+    fn with_mode(live: bool) -> Self {
         Self {
             term_node: 0,
             files_list_node: 0,
@@ -47,6 +61,7 @@ impl DemoWorkspace {
             scrollback: Vec::new(),
             sink: None,
             guest_files: alloc::collections::BTreeMap::new(),
+            live,
         }
     }
 
@@ -165,20 +180,28 @@ impl AppBackend for DemoWorkspace {
         let term_win = tree
             .add_node(root, Role::Window, Some("Terminal"), Value::None, &[])
             .unwrap_or(root);
+        let (term_label, term_initial) = if self.live {
+            // Live: console guest thật đổ vào nút này qua `HostedServer::append_console`; không
+            // gieo chữ demo.
+            ("ViFastOs Shell (Live Guest)", "")
+        } else {
+            (
+                "ViFastOs Shell (Hosted Demo)",
+                "ViFastOs Headless UI Gateway (G0) — gõ `help`",
+            )
+        };
         self.term_node = tree
             .add_node(
                 term_win,
                 Role::Terminal,
-                Some("ViFastOs Shell (Hosted Demo)"),
-                Value::Text(String::from(
-                    "ViFastOs Headless UI Gateway (G0) — gõ `help`",
-                )),
+                Some(term_label),
+                Value::Text(String::from(term_initial)),
                 &["run"],
             )
             .unwrap_or(term_win);
-        self.scrollback.push(String::from(
-            "ViFastOs Headless UI Gateway (G0) — gõ `help`",
-        ));
+        if !self.live {
+            self.scrollback.push(String::from(term_initial));
+        }
 
         let files_win = tree
             .add_node(root, Role::Window, Some("Files"), Value::None, &[])
@@ -196,16 +219,18 @@ impl AppBackend for DemoWorkspace {
             )
             .unwrap_or(files_win);
 
-        self.seed_file(
-            tree,
-            "README.txt",
-            "Chào mừng tới ViFastOs Headless UI Gateway!",
-        );
-        self.seed_file(
-            tree,
-            "notes.txt",
-            "Dòng 1: kernel tiến hoá theo Demand Ticket.",
-        );
+        if !self.live {
+            self.seed_file(
+                tree,
+                "README.txt",
+                "Chào mừng tới ViFastOs Headless UI Gateway!",
+            );
+            self.seed_file(
+                tree,
+                "notes.txt",
+                "Dòng 1: kernel tiến hoá theo Demand Ticket.",
+            );
+        }
     }
 
     fn handle(
@@ -221,8 +246,15 @@ impl AppBackend for DemoWorkspace {
                 if let Some(path) = self.guest_files.get(node).cloned() {
                     match name.as_str() {
                         "open" => {
-                            if let Some(sink) = self.sink.as_mut() {
-                                sink.send_command(&format!("cat {path}"));
+                            match self.sink.as_mut() {
+                                Some(sink) => sink.send_command(&format!("cat {path}")),
+                                // Live: không có guest thì từ chối rõ, không giả vờ đã gửi.
+                                None if self.live => {
+                                    return Err(String::from(
+                                        "chưa nối console guest (CommandSink) — không gửi được cat",
+                                    ))
+                                }
+                                None => {}
                             }
                             tree.update_node(self.preview_node, |n| {
                                 n.label = Some(format!("Preview: {path}"));
@@ -234,8 +266,14 @@ impl AppBackend for DemoWorkspace {
                             return Ok(format!("→ guest: cat {path}"));
                         }
                         "delete" => {
-                            if let Some(sink) = self.sink.as_mut() {
-                                sink.send_command(&format!("rm {path}"));
+                            match self.sink.as_mut() {
+                                Some(sink) => sink.send_command(&format!("rm {path}")),
+                                None if self.live => {
+                                    return Err(String::from(
+                                        "chưa nối console guest (CommandSink) — không gửi được rm",
+                                    ))
+                                }
+                                None => {}
                             }
                             self.guest_files.remove(node);
                             tree.remove_subtree(*node);
@@ -253,6 +291,11 @@ impl AppBackend for DemoWorkspace {
                         sink.send_command(cmd);
                         return Ok(format!("→ guest: {cmd}"));
                     }
+                    if self.live {
+                        return Err(String::from(
+                            "chưa nối console guest (CommandSink) — lệnh chưa được gửi",
+                        ));
+                    }
                     return self.run_command(cmd, actor, tree);
                 }
                 if *node == self.files_list_node && name == "create" {
@@ -260,6 +303,25 @@ impl AppBackend for DemoWorkspace {
                         Value::Text(s) if !s.trim().is_empty() => s.trim(),
                         _ => return Err(String::from("tên tệp rỗng")),
                     };
+                    if self.live {
+                        // Guest thật: tạo tệp phải thành lệnh shell (`write`), **không** gieo vào
+                        // map `files` trong RAM. Lệnh được gửi nguyên văn tới guest; v1 `write`
+                        // cần nội dung khác rỗng nên guest từ chối fail-closed (`thieu noi dung`)
+                        // — KT-822 thay bằng form `write <path> <text>` + `sync` có nội dung.
+                        if fname.chars().any(|c| c.is_whitespace() || c.is_control()) {
+                            return Err(format!(
+                                "tên `{fname}` không hợp lệ: không được chứa khoảng trắng/ký tự điều khiển"
+                            ));
+                        }
+                        let Some(sink) = self.sink.as_mut() else {
+                            return Err(String::from(
+                                "chưa nối console guest (CommandSink) — chưa tạo được tệp",
+                            ));
+                        };
+                        let cmd = format!("write /{fname} ");
+                        sink.send_command(&cmd);
+                        return Ok(format!("→ guest: {cmd}"));
+                    }
                     if self.files.contains_key(fname) {
                         return Err(format!("tệp `{fname}` đã tồn tại"));
                     }

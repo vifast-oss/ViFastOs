@@ -179,8 +179,10 @@ done
 
 HUB_EXTRA=()
 [ "$FS" = 1 ] && HUB_EXTRA=(--ls-every-ms 2500)
+# **KT-821**: harness này kiểm G4b/G4c trên tệp demo `README.txt`/`notes.txt` ⇒ xin workspace demo
+# tường minh (`hub --serial` mặc định là `LiveGuestWorkspace` sạch của OS thật).
 "$BIN" hub --bind 127.0.0.1:0 --serial "tcp:127.0.0.1:${PORT}" --ps-cmd 'ps\n' --ps-every-ms 1500 \
-    ${HUB_EXTRA[@]+"${HUB_EXTRA[@]}"} --log "$TMP/console.log" --root 'ViFastOs Live' >"$TMP/hub.out" 2>"$TMP/hub.err" &
+    ${HUB_EXTRA[@]+"${HUB_EXTRA[@]}"} --demo-workspace --log "$TMP/console.log" --root 'ViFastOs Live' >"$TMP/hub.out" 2>"$TMP/hub.err" &
 HUB_PID=$!
 tries=0
 while [ "$tries" -lt 100 ]; do

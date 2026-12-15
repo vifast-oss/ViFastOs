@@ -3,7 +3,9 @@
 //! (A) panel `Files` lấy đúng list workspace khi có cửa sổ guest; (B) mất WebSocket tự nối lại
 //! có backoff và gửi `Attach{last_seq}` cũ; (C) `run` gửi `expected_version: null`, giữ input
 //! tới Ack/không mất lệnh khi Rejected, paste nhiều dòng tách thành nhiều lệnh; (D) hàng đợi
-//! `ConfirmRequest` hiện lần lượt. Kèm khoá tĩnh a11y tối thiểu trên `index.html`.
+//! `ConfirmRequest` hiện lần lượt; (E) poll delta `/audit`; (F) KT-821 — vai `Local` tự xin
+//! `RequestWrite` khi lease trống, không lặp/không cướp lease người khác. Kèm khoá tĩnh a11y
+//! tối thiểu trên `index.html`.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -27,8 +29,8 @@ fn web_app_harness_node() {
         "harness web/app.js đỏ: stdout={stdout} stderr={stderr}"
     );
     assert!(
-        stdout.contains("webapp-ok A B C D E"),
-        "harness phải in đủ A/B/C/D/E, thấy: {stdout}"
+        stdout.contains("webapp-ok A B C D E F"),
+        "harness phải in đủ A/B/C/D/E/F, thấy: {stdout}"
     );
 }
 

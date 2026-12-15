@@ -13,10 +13,12 @@ extern crate alloc;
 
 pub mod demo;
 pub mod gateway;
+pub mod live;
 pub mod policy;
 pub mod store;
 
 pub use demo::{CommandSink, DemoWorkspace};
 pub use gateway::{AppBackend, ClientMirror, Delivery, Gateway, MAX_EVENT_LOG};
+pub use live::LiveGuestWorkspace;
 pub use policy::{ActorScope, AuditEntry, AuditOutcome, Decision, Policy};
 pub use store::{Mutation, TreeStore};
