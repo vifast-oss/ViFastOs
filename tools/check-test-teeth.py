@@ -683,11 +683,20 @@ def build_scope(
     whole: Set[Path] = set()
     inline: Dict[Path, List[Tuple[int, int]]] = {}
     for pf in parsed:
+        # **`D2-372`** — `#![cfg(test)]` (inner attribute) ⇒ **cả tệp** là phạm vi test (trước đây bỏ sót
+        # vì `CFG_RE` chỉ khớp `#[cfg(…)]` item-level).
+        if re.search(r"#!\s*\[\s*cfg\s*\([^)]*\btest\b", pf.masked):
+            whole.add(pf.path)
         for kind, name, rng in parse_cfg_mods(pf.masked):
             if kind == "inline" and rng is not None:
                 inline.setdefault(pf.path, []).append(rng)
             elif kind == "file":
-                for cand in (pf.path.parent / f"{name}.rs", pf.path.parent / name / "mod.rs"):
+                # **`D2-372`** — `mod X;` trong `src/foo.rs` sống ở `src/foo/X.rs` (module con),
+                # không chỉ `src/X.rs`/`src/X/mod.rs` như bản cũ (bỏ sót `tests.rs` của module).
+                cands = [pf.path.parent / f"{name}.rs", pf.path.parent / name / "mod.rs"]
+                if pf.path.stem not in ("mod", "lib", "main"):
+                    cands.append(pf.path.parent / pf.path.stem / f"{name}.rs")
+                for cand in cands:
                     if cand.exists():
                         whole.add(cand)
         # **KT-206** (review L41 F2): `#[cfg(test)] impl … { … }` cũng là phạm vi test.
