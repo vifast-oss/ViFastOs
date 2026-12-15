@@ -1928,7 +1928,7 @@ selftest_negative() {
     n=$((n + 1))
     cases=$((cases + 1))
     if check_log "$good" "$EXPECT_MARKER" "$EXPECT_TESTS" >"$tmp/pos.log" 2>&1; then
-        echo "ok $n - ca dương (0): log tốt XANH (đối chứng cho 41 ca âm)"
+        echo "ok $n - ca dương (0): log tốt XANH (đối chứng cho các ca âm)"
     else
         echo "not ok $n - ca dương (0): log tốt ĐỎ — bộ đọc hỏng ($(head -1 "$tmp/pos.log"))"
         fails=$((fails + 1))
@@ -2684,6 +2684,10 @@ selftest_negative() {
         fails=$((fails + 1))
     fi
 
+    # **`KT-801`** — số dòng TAP đã in (= số ca đã chạy) để **runner tự cộng** vào `total` thay vì
+    # hằng `39` viết tay: bản cũ `total += 39` đúng chỉ vì đếm tay khớp; thêm/bớt một ca mà quên
+    # sửa hằng ⇒ tổng kết lệch, dòng `# N/N kiểm sạch` mất nghĩa. Biến này là nguồn duy nhất.
+    SELFTEST_CASES=$((cases + pos_cases))
     echo "# ca âm: $((cases - fails))/$cases ĐỎ đúng như phải (+ $pos_cases ca dương KT-413c)"
     [ "$fails" -eq 0 ]
 }
@@ -3080,12 +3084,11 @@ if [ ! -f "$good" ]; then
 else
     # Ca âm đánh số **tiếp** dãy của runner để log không trùng số hiệu.
     selftest_negative "$good" "$((total + 1))" || fails=$((fails + 1))
-    # 35 ca âm (a..ff + **gg..mm của hotfix KT-417c X3 + KT-424 #0**) + 1 ca dương KT-313 + **ca
-    # dương (0) của review hotfix** = 39 dòng — chỉ là **số hiển thị** của dòng tổng kết, không phải
-    # ngưỡng (KT-326 đã sửa cùng chỗ này từ 18 → 28). **KT-402b** thêm ca âm (ff) ⇒ 31;
-    # **hotfix KT-417c** thêm (gg)..(ll) ⇒ 37; **hotfix vòng 2** thêm ca dương (0) ⇒ 38;
-    # **KT-424 #0** thêm ca âm (mm) ⇒ 39.
-    total=$((total + 39))
+    # **`KT-801`** — `total` cộng theo **số ca đã in** mà `selftest_negative` trả về
+    # (`SELFTEST_CASES` = ca âm + ca dương, kể cả ca (0) đối chứng). Bản cũ cộng hằng `39` viết tay
+    # (18 → 28 → 31 → 37 → 38 → 39 qua các lần) nên mỗi lần thêm ca phải nhớ sửa hằng; số hiển thị
+    # không còn là ngưỡng mà là **đếm thật** (luật "số đo trích nguyên văn" — cùng tinh thần KT-326).
+    total=$((total + SELFTEST_CASES))
 fi
 
 echo "# $((total - fails))/$total kiểm sạch (boot=$N_BOOT, tests=$EXPECT_TESTS, exc=$EXPECT_EXC)"
