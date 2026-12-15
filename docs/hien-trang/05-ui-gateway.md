@@ -33,7 +33,20 @@ bash tools/uigw-demo.sh <bin> --from-log /tmp/qemu-console.log   # phát lại l
 bash tools/uigw-live.sh --build            # QEMU thật → hub → `agent --tree`
 bash tools/uigw-live.sh --fs               # thêm ảnh product-fs: cửa sổ Files (guest) + rm thật
 bash tools/uigw-live.sh --all --seconds 10     # TOÀN BỘ bằng chứng trong một lần boot (bàn giao)
+
+# U1 (`KT-820..KT-824`): OS thật trên đĩa bền, dùng ngay từ trình duyệt bằng MỘT lệnh
+./bin/vifast ui os --disk os.img --build        # = `ui start`; OpenSBI/OVMF tự dò, Ctrl+C để thoát
+bash test/boot/uigw-os-e2e.sh                   # e2e 2 lần boot trên cùng đĩa: tạo/sửa/sync → tắt → còn nguyên
 ```
+
+**U1 — Web Desktop dùng được (0 dòng `kernel/`, 0 dòng `spec/`)**: `./bin/vifast ui os --disk os.img`
+dựng ảnh `product-all`, đĩa raw bền (đĩa đã có thì **không** format lại, chỉ seed lần đầu), QEMU nền +
+`hub` Live. Trong trình duyệt: Terminal sạch (lọc `ps-frame`/nhịp poll; `--log` vẫn nguyên văn), cửa sổ
+`Files (guest)` thật (`cwd`, `Lên (..)`, tạo thư mục/tệp, mở tệp → Preview bằng `cat`, lưu → `write`+`sync`,
+đổi tên → `mv`, xoá → `rm`; lệnh vượt `MAX_LINE` của shell bị từ chối fail-closed, không cắt), cửa sổ
+`System` (`uname`/`uptime`/`date`/`free`/`df` + nút `Làm mới`/`Đồng bộ đĩa`/`Khởi động lại`/`Tắt máy`),
+`Processes` có `Dừng` (`kill`), panel `Ứng dụng` (`*.elf` → `Chạy (spawn)`). `Local` tự xin writer lease;
+`Agent`/`Remote` vẫn phải qua `NeedsConfirmation` cho `rm`/`mv`/`write`/`truncate`/`kill`/`reboot`/`shutdown`…
 
 ## 4. Kênh phản hồi về kernel (Demand Ticket)
 

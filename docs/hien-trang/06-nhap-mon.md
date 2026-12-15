@@ -33,6 +33,9 @@ Thay vì vẽ giao diện cố định trong kernel hay ép mọi thứ qua mộ
 ## 4. Đọc tiếp & chạy thử
 
 - Bắt đầu chạy cổng: [`04-cong-kiem-va-van-hanh.md`](04-cong-kiem-va-van-hanh.md).
+- Dùng OS thật qua trình duyệt (Chặng U1, `KT-820..KT-824`): `./bin/vifast ui os --disk os.img --build`
+  rồi mở URL in ra (`http://127.0.0.1:8787`). Gõ lệnh shell, tạo/sửa tệp trong `Files (guest)`, xem
+  `System`, `Reboot`/`Shutdown`; dữ liệu nằm trên đĩa `os.img` nên còn nguyên sau khi khởi động lại.
 - Bản đồ mã nguồn: [`00-kien-truc-va-crate.md`](00-kien-truc-va-crate.md).
 - Lộ trình hiện tại: [`../ROADMAP.md`](../ROADMAP.md).
 - Lịch sử v1 → v2 (đã bỏ khỏi cây, `D2-372`): [`07-lich-su-v1-v2.md`](07-lich-su-v1-v2.md).
