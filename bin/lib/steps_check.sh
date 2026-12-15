@@ -120,6 +120,10 @@ step_user_workspace() {
     # `--lib` vì test nằm trong lib (`user/rt/exec.rs`). Đo: 16 ca xanh.
     RUSTFLAGS="--cfg rt_alloc" CARGO_TARGET_DIR="$target_dir/host" \
         "$CARGO" test --manifest-path "$user_manifest" -p vifast-rt --lib || return 1
+    # **`KT-814`** — lõi `user/termsrv` (M1 của `KT-740`/G2): 8 ca host (`put`/`get` theo
+    # `spec/protocols/term.vidl`, hàng đợi tách biệt, fail-closed). Crate no_std, 0 alloc.
+    CARGO_TARGET_DIR="$target_dir/host" \
+        "$CARGO" test --manifest-path "$user_manifest" -p vifast-termsrv || return 1
     # **`KT-420g`** — luật R5 (D2-275): driver U-mode `forbid(unsafe_code)` không được đi vòng qua shim
     # (`peek_u64`/`poke_u64`/atomic thô/volatile). Chạy **cả** selftest (17 ca) **và** quét cây thật.
     python3 "$V2_ROOT/tools/check-user-raw-bypass.py" --selftest || return 1
