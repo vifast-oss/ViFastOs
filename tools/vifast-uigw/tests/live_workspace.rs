@@ -309,7 +309,8 @@ fn hosted_server_live_cay_sach_va_lenh_di_ve_sink() {
         "rm /hello.elf"
     );
 
-    // `create` trên list `Files` của workspace: gửi `write` xuống guest, không gieo tệp vào RAM.
+    // `create` trên list `Files` của workspace: gửi `write <path> <nội dung>` + `sync` xuống guest
+    // (`KT-822`: arg là `tên\nnội dung`; `write /<tên> ` thiếu nội dung của KT-821 là lỗi).
     let list = cli
         .mirror
         .sorted_nodes()
@@ -322,7 +323,7 @@ fn hosted_server_live_cay_sach_va_lenh_di_ve_sink() {
             Action::Invoke {
                 node: list.id,
                 name: String::from("create"),
-                arg: Value::Text(String::from("moi.txt")),
+                arg: Value::Text(String::from("moi.txt\nnội dung")),
             },
         )
         .expect("gửi create");
@@ -330,7 +331,12 @@ fn hosted_server_live_cay_sach_va_lenh_di_ve_sink() {
     assert_eq!(
         rx.recv_timeout(Duration::from_secs(2))
             .expect("create phải ra CommandSink"),
-        "write /moi.txt "
+        "write /moi.txt nội dung"
+    );
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(2))
+            .expect("create phải ra CommandSink (sync)"),
+        "sync"
     );
     let labels: Vec<String> = cli
         .mirror

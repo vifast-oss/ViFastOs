@@ -21,6 +21,9 @@
   let histPos = 0;
   // **KT-821**: đã tự xin `RequestWrite` cho kết nối này chưa (một lần mỗi kết nối, không lặp).
   let autoLeaseTried = false;
+  // **KT-822**: mục tệp đang chọn để đổi tên, và khoá nội dung Preview đã nạp vào editor.
+  let renameTarget = null;
+  let lastPreviewKey = '';
 
   function log(msg) {
     const el = $('log');
@@ -47,7 +50,13 @@
   }
 
   function setConnectedUi(connected) {
-    for (const id of ['term-in', 'btn-run', 'file-new', 'btn-file-create', 'app-spawn', 'btn-app-spawn']) {
+    for (const id of [
+      'term-in', 'btn-run', 'file-new', 'btn-file-create',
+      'app-spawn', 'btn-app-spawn',
+      'btn-guest-up', 'guest-mkdir-name', 'btn-guest-mkdir',
+      'guest-create-name', 'guest-create-text', 'btn-guest-create',
+      'guest-rename-to', 'btn-guest-rename', 'guest-edit-text', 'btn-guest-save',
+    ]) {
       const el = $(id);
       if (el) el.disabled = !connected;
     }
@@ -55,6 +64,11 @@
 
   function setRunError(msg) {
     const el = $('run-error');
+    if (el) el.textContent = msg || '';
+  }
+
+  function setGuestError(msg) {
+    const el = $('guest-error');
     if (el) el.textContent = msg || '';
   }
 
@@ -126,6 +140,30 @@
     return null;
   }
 
+  // **KT-822** — `List` của cửa sổ `Files (guest)` (nhãn = `cwd` hiện tại của guest).
+  function findGuestFilesList() {
+    const win = findWindowByLabel('Files (guest)');
+    if (!win) return null;
+    for (const cid of win.children || []) {
+      const c = nodes.get(cid);
+      if (c && c.role === 'List') return c;
+    }
+    return null;
+  }
+
+  // **KT-822** — mục tệp trong `Files (guest)` có đường dẫn đầy đủ `path` (để gửi `save`).
+  function findGuestFileByPath(path) {
+    const list = findGuestFilesList();
+    if (!list || !path) return null;
+    for (const cid of list.children || []) {
+      const item = nodes.get(cid);
+      if (!item) continue;
+      if (!(item.actions || []).includes('save')) continue;
+      if (item.value.kind === 'Text' && item.value.value === path) return item;
+    }
+    return null;
+  }
+
   function render() {
     $('seq').textContent = `seq=${seq}`;
     const leaseEl = $('lease');
@@ -151,6 +189,14 @@
     }
     if (previewNode && previewNode.value.kind === 'Text') {
       $('preview').textContent = `${previewNode.label || 'Preview'}\n${previewNode.value.value}`;
+      const edit = $('guest-edit-text');
+      if (edit) {
+        const key = `${previewNode.id}:${previewNode.version}:${previewNode.label || ''}`;
+        if (key !== lastPreviewKey) {
+          lastPreviewKey = key;
+          edit.value = previewNode.value.value;
+        }
+      }
     }
 
     const treeEl = $('tree');
@@ -207,6 +253,13 @@
     // **KT-823** — panel `Ứng dụng` (`*.elf` từ Files (guest)) và cửa sổ `System`.
     renderGuestWindow('Ứng dụng', 'apps-list');
     renderSystemWindow();
+    // **KT-822** — hiện `cwd` và bật/tắt nút `Lên (..)` theo nhãn List của `Files (guest)`.
+    const guestList = findGuestFilesList();
+    const guestCwd = guestList && guestList.label ? guestList.label : '/';
+    const cwdEl = $('guest-cwd');
+    if (cwdEl) cwdEl.textContent = guestCwd;
+    const upBtn = $('btn-guest-up');
+    if (upBtn) upBtn.disabled = !isOpen() || !guestList || guestCwd === '/';
   }
 
   function invokeAction(action, expectedVersion, label) {
@@ -252,7 +305,7 @@
       info.textContent = `${name}${val}`;
       li.append(info);
       const acts = item.actions || [];
-      if (acts.includes('open') || acts.includes('delete') || acts.includes('kill') || acts.includes('spawn')) {
+      if (acts.includes('open') || acts.includes('delete') || acts.includes('rename') || acts.includes('kill') || acts.includes('spawn')) {
         const btns = document.createElement('div');
         btns.className = 'row';
         if (acts.includes('open')) {
@@ -301,6 +354,21 @@
             item.version,
             `dừng ${name}`,
           );
+          btns.append(b);
+        }
+        // **KT-822** — chọn tệp để đổi tên (`rename` gửi `mv <old> <new>`).
+        if (acts.includes('rename')) {
+          const b = document.createElement('button');
+          b.textContent = 'Đổi tên';
+          b.setAttribute('aria-label', `Đổi tên ${name}`);
+          b.onclick = () => {
+            renameTarget = item;
+            const info = $('guest-rename-info');
+            if (info) {
+              const p = item.value.kind === 'Text' ? item.value.value : name;
+              info.textContent = `Đổi tên: ${p}`;
+            }
+          };
           btns.append(b);
         }
         li.append(btns);
@@ -515,6 +583,7 @@
       } else if (ev.kind === 'Snapshot') {
         seq = ev.seq;
         nodes = new Map(ev.nodes.map((n) => [n.id, n]));
+        renameTarget = null;
         log(`Snapshot (${ev.nodes.length} nút)`);
       } else if (ev.kind === 'Upsert') {
         if (seq && ev.seq !== seq + 1) {
@@ -541,6 +610,8 @@
         log(`Từ chối action#${ev.action_id}: ${why}`);
         onRejectedAction(ev.action_id);
         setRunError(`Bị từ chối: ${why} — giữ nguyên lệnh để thử lại`);
+        // **KT-822** — lỗi File Manager guest (vd. `write` vượt `MAX_LINE` 64 byte) hiện rõ.
+        setGuestError(`Bị từ chối: ${why}`);
       } else if (ev.kind === 'ConfirmRequest') {
         log(`Cần duyệt #${ev.ticket}: ${ev.summary}`);
         confirmQueue.push(ev);
@@ -548,6 +619,7 @@
       } else if (ev.kind === 'Ack') {
         // Ack không đổi cây; render toàn bộ mỗi Ack (heartbeat 5 s) phá focus nút đang bấm.
         onAckAction(ev.action_id);
+        setGuestError('');
         return;
       }
       render();
@@ -656,6 +728,133 @@
       return;
     }
     inp.value = '';
+  };
+
+  // ---------------------------------------------------------------------------------------------
+  // **`KT-822`** — File Manager guest: `up`/`mkdir`/`create`/`rename`/`save` đi qua node ngữ nghĩa
+  // của `Files (guest)` (không rơi vào map demo); policy/lease do gateway kiểm như mọi action.
+  // ---------------------------------------------------------------------------------------------
+  $('btn-guest-up').onclick = () => {
+    const list = findGuestFilesList();
+    if (!list) {
+      setGuestError('Chưa có danh sách Files (guest)');
+      return;
+    }
+    invokeAction(
+      { kind: 'Invoke', node: list.id, name: 'up', arg: { kind: 'None' } },
+      list.version,
+      'lên thư mục cha',
+    );
+  };
+
+  $('guest-mkdir-form').onsubmit = (e) => {
+    e.preventDefault();
+    const inp = $('guest-mkdir-name');
+    const name = (inp.value || '').trim();
+    const list = findGuestFilesList();
+    if (!list) {
+      setGuestError('Chưa có danh sách Files (guest)');
+      return;
+    }
+    if (!name) {
+      setGuestError('Tên thư mục rỗng');
+      return;
+    }
+    if (!isOpen()) {
+      setGuestError('Chưa kết nối — chưa tạo thư mục');
+      return;
+    }
+    const aid = invokeAction(
+      { kind: 'Invoke', node: list.id, name: 'mkdir', arg: { kind: 'Text', value: name } },
+      list.version,
+      'tạo thư mục',
+    );
+    if (aid !== null) inp.value = '';
+  };
+
+  $('guest-create-form').onsubmit = (e) => {
+    e.preventDefault();
+    const nameInp = $('guest-create-name');
+    const textInp = $('guest-create-text');
+    const name = (nameInp.value || '').trim();
+    const text = textInp.value || '';
+    const list = findGuestFilesList();
+    if (!list) {
+      setGuestError('Chưa có danh sách Files (guest)');
+      return;
+    }
+    if (!name) {
+      setGuestError('Tên tệp rỗng');
+      return;
+    }
+    if (!text) {
+      setGuestError('Nội dung tệp rỗng: shell `write` từ chối nội dung rỗng');
+      return;
+    }
+    if (!isOpen()) {
+      setGuestError('Chưa kết nối — chưa tạo tệp');
+      return;
+    }
+    // Server nhận `arg = "tên\nnội dung"` rồi kiểm `MAX_LINE` 64 byte / xuống dòng fail-closed.
+    const aid = invokeAction(
+      { kind: 'Invoke', node: list.id, name: 'create', arg: { kind: 'Text', value: `${name}\n${text}` } },
+      list.version,
+      'tạo tệp',
+    );
+    if (aid !== null) {
+      nameInp.value = '';
+      textInp.value = '';
+    }
+  };
+
+  $('guest-rename-form').onsubmit = (e) => {
+    e.preventDefault();
+    const inp = $('guest-rename-to');
+    const name = (inp.value || '').trim();
+    if (!renameTarget) {
+      setGuestError('Chưa chọn tệp để đổi tên (bấm Đổi tên trên tệp)');
+      return;
+    }
+    if (!name) {
+      setGuestError('Tên mới rỗng');
+      return;
+    }
+    if (!isOpen()) {
+      setGuestError('Chưa kết nối — chưa đổi tên');
+      return;
+    }
+    const aid = invokeAction(
+      { kind: 'Invoke', node: renameTarget.id, name: 'rename', arg: { kind: 'Text', value: name } },
+      renameTarget.version,
+      'đổi tên',
+    );
+    if (aid !== null) inp.value = '';
+  };
+
+  $('guest-save-form').onsubmit = (e) => {
+    e.preventDefault();
+    const content = $('guest-edit-text').value || '';
+    const preview = findPreview();
+    if (!preview) {
+      setGuestError('Chưa mở tệp nào để lưu (bấm Mở trên tệp)');
+      return;
+    }
+    if (!isOpen()) {
+      setGuestError('Chưa kết nối — chưa lưu tệp');
+      return;
+    }
+    const label = preview.label || '';
+    const path = label.startsWith('Preview: ') ? label.slice('Preview: '.length) : '';
+    const target = findGuestFileByPath(path);
+    if (!target) {
+      setGuestError('Tệp đang mở không có trong thư mục hiện tại của Files (guest)');
+      return;
+    }
+    invokeAction(
+      { kind: 'Invoke', node: target.id, name: 'save', arg: { kind: 'Text', value: content } },
+      target.version,
+      'lưu tệp',
+    );
   };
 
   setInterval(() => {

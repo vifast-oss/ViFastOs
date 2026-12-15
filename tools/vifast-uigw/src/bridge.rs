@@ -262,15 +262,32 @@ pub struct FsEntry {
     pub name: String,
 }
 
-/// Đọc các dòng entry **trước** dòng tổng kết `# shell: ls n=<n> path=<p>` và trả mục của lần
-/// liệt kê **hoàn chỉnh gần nhất** (dòng entry đứng trước dòng tổng kết — xem log QEMU thật).
-pub fn parse_ls_text(text: &str) -> Vec<FsEntry> {
+/// **`KT-822`** — một lần liệt kê `ls` **hoàn chỉnh** của shell: đường dẫn của dòng tổng kết
+/// `# shell: ls n=<n> path=<p>` (`cwd` của lần liệt kê) kèm các mục đứng trước nó.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LsListing {
+    pub path: String,
+    pub entries: Vec<FsEntry>,
+}
+
+/// Đọc lần liệt kê `ls` hoàn chỉnh **gần nhất** kèm `path=<p>` (khuôn thật: các dòng entry đứng
+/// trước dòng tổng kết `# shell: ls n=<n> path=<p>`).
+///
+/// Khác [`parse_ls_text`] ở chỗ trả cả đường dẫn (`path=`) và phân biệt `n=0` (thư mục rỗng) với
+/// "chưa có lần liệt kê nào" — `None` khi chưa có dòng tổng kết nào.
+pub fn parse_ls_listing(text: &str) -> Option<LsListing> {
     let mut pending: Vec<FsEntry> = Vec::new();
-    let mut done: Vec<FsEntry> = Vec::new();
+    let mut done: Option<LsListing> = None;
     for line in text.lines() {
         if let Some(rest) = line.strip_prefix("# shell: ls n=") {
-            if !pending.is_empty() && rest.contains("path=") {
-                done = core::mem::take(&mut pending);
+            if let Some((_, tail)) = rest.split_once("path=") {
+                let path = tail.trim_end();
+                if !path.is_empty() {
+                    done = Some(LsListing {
+                        path: String::from(path),
+                        entries: core::mem::take(&mut pending),
+                    });
+                }
             }
             continue;
         }
@@ -292,6 +309,136 @@ pub fn parse_ls_text(text: &str) -> Vec<FsEntry> {
         }
     }
     done
+}
+
+/// Đọc các dòng entry **trước** dòng tổng kết `# shell: ls n=<n> path=<p>` và trả mục của lần
+/// liệt kê **hoàn chỉnh gần nhất** (dòng entry đứng trước dòng tổng kết — xem log QEMU thật).
+pub fn parse_ls_text(text: &str) -> Vec<FsEntry> {
+    parse_ls_listing(text)
+        .map(|l| l.entries)
+        .unwrap_or_default()
+}
+
+/// **`KT-822`** — thư mục hiện tại (`cwd`) theo dấu vết shell trong log console: dòng thành công
+/// `# shell: cd <path>`, `# shell: pwd <path>`, và `path=<p>` của `# shell: ls n=<n> path=<p>`.
+/// Lần xuất hiện **cuối** thắng; chỉ nhận đường dẫn tuyệt đối (bắt đầu bằng `/`) nên các dòng lỗi
+/// (`# shell: cd khong co …`, `# shell: cd loi code=…`, `# shell: cd khong phai thu muc …`) bị bỏ.
+pub fn parse_cwd(text: &str) -> Option<String> {
+    let mut cwd: Option<String> = None;
+    for line in text.lines() {
+        let raw = if let Some(rest) = line.strip_prefix("# shell: cd ") {
+            Some(rest)
+        } else if let Some(rest) = line.strip_prefix("# shell: pwd ") {
+            Some(rest)
+        } else if let Some(rest) = line.strip_prefix("# shell: ls n=") {
+            rest.split_once("path=").map(|(_, p)| p)
+        } else {
+            None
+        };
+        let Some(raw) = raw else { continue };
+        let path = raw.trim_end();
+        if path.starts_with('/') {
+            cwd = Some(String::from(path));
+        }
+    }
+    cwd
+}
+
+/// Ghép `cwd` + tên mục thành đường dẫn tuyệt đối (chuẩn hoá `/` kép ở gốc).
+pub fn join_path(cwd: &str, name: &str) -> String {
+    if name.starts_with('/') {
+        return String::from(name);
+    }
+    let base = cwd.trim_end_matches('/');
+    if base.is_empty() {
+        format!("/{name}")
+    } else {
+        format!("{base}/{name}")
+    }
+}
+
+/// Thư mục cha của một đường dẫn tuyệt đối (`/` với gốc).
+pub fn parent_path(path: &str) -> String {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return String::from("/");
+    }
+    match trimmed.rfind('/') {
+        Some(0) | None => String::from("/"),
+        Some(i) => String::from(&trimmed[..i]),
+    }
+}
+
+/// **`KT-822`** — nội dung một lệnh `cat <path>` bắt từ console guest: đúng `bytes=<n>` byte nằm
+/// ngay trước dòng `# shell: cat ok bytes=<n> first=<…>` (shell in nội dung rồi `\n` + marker).
+/// Nhờ cắt theo `bytes=<n>`, dòng prompt/echo không lọt vào nội dung; `marker_pos` là vị trí byte
+/// của `#` đầu dòng marker trong buffer đã quét (hub dùng để nhận marker mới sau khi buffer trượt).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CatCapture {
+    pub content: Vec<u8>,
+    pub bytes: usize,
+    pub marker_pos: usize,
+}
+
+/// Quét **mọi** marker `# shell: cat ok bytes=<n>` hoàn chỉnh trong buffer (theo thứ tự xuất hiện)
+/// và cắt đúng `n` byte nội dung đứng trước `\n# shell: cat ok …`. Marker chưa có `\n` kết dòng
+/// (chunk serial cắt ngang) bị bỏ qua cho tới chunk sau.
+pub fn parse_cat_captures(text: &[u8]) -> Vec<CatCapture> {
+    const MARKER: &[u8] = b"# shell: cat ok bytes=";
+    let mut out = Vec::new();
+    let mut from = 0usize;
+    while let Some(rel) = find_bytes(&text[from..], MARKER) {
+        let pos = from + rel;
+        from = pos + MARKER.len();
+        if pos > 0 && text[pos - 1] != b'\n' {
+            continue;
+        }
+        let digits_start = pos + MARKER.len();
+        let mut i = digits_start;
+        while i < text.len() && text[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == digits_start {
+            continue;
+        }
+        let Some(n) = core::str::from_utf8(&text[digits_start..i])
+            .ok()
+            .and_then(|s| s.parse::<usize>().ok())
+        else {
+            continue;
+        };
+        // Sau số phải là dấu cách (` first=`) hoặc xuống dòng; marker phải đủ dòng (`\n` cuối).
+        if i < text.len() && text[i] != b' ' && text[i] != b'\n' {
+            continue;
+        }
+        let Some(rel_nl) = text[i..].iter().position(|&b| b == b'\n') else {
+            break;
+        };
+        let line_end = i + rel_nl;
+        if pos == 0 {
+            continue;
+        }
+        // Shell in `<nội dung>\n# shell: cat ok …` ⇒ ký tự ngay trước marker là `\n`, bỏ nó đi.
+        let end = pos - 1;
+        if n > end {
+            // Nội dung nằm trước buffer (đã bị cắt) — không đoán nửa vời.
+            continue;
+        }
+        out.push(CatCapture {
+            content: text[end - n..end].to_vec(),
+            bytes: n,
+            marker_pos: pos,
+        });
+        from = line_end + 1;
+    }
+    out
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
+    }
+    haystack.windows(needle.len()).position(|w| w == needle)
 }
 
 /// Số mục của **lần liệt kê hoàn chỉnh gần nhất** (`# shell: ls n=<n> path=…`), `None` nếu chưa có.

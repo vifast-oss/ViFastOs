@@ -96,7 +96,9 @@ fn live_workspace_lenh_ve_guest_khong_roi_vao_ram_demo() {
         "run phải đi qua CommandSink"
     );
 
-    // 2) `create` trên list `Files` ⇒ thành lệnh `write` cho guest, KHÔNG thêm tệp vào cây/map RAM.
+    // 2) `create` trên list `Files` ⇒ `write <path> <nội dung>` + `sync` cho guest, KHÔNG thêm tệp
+    // vào cây/map RAM. **`KT-822`**: arg là `tên\nnội dung` (shell `write` từ chối nội dung rỗng
+    // nên KT-821 gửi `write /<tên> ` thiếu nội dung là lỗi).
     let list = node_of(&tree, Role::List, |n| {
         n.actions.iter().any(|a| a == "create")
     });
@@ -105,7 +107,7 @@ fn live_workspace_lenh_ve_guest_khong_roi_vao_ram_demo() {
             &Action::Invoke {
                 node: list,
                 name: String::from("create"),
-                arg: Value::Text(String::from("moi.txt")),
+                arg: Value::Text(String::from("moi.txt\nnoi dung")),
             },
             Actor::Local,
             &mut tree,
@@ -116,9 +118,13 @@ fn live_workspace_lenh_ve_guest_khong_roi_vao_ram_demo() {
         "create live phải báo chuyển guest: {res:?}"
     );
     assert_eq!(
-        log.lock().expect("khoá sink").last().map(String::as_str),
-        Some("write /moi.txt "),
-        "create live phải gửi `write` xuống guest"
+        log.lock().expect("khoá sink").as_slice(),
+        &[
+            String::from("echo live-ok"),
+            String::from("write /moi.txt noi dung"),
+            String::from("sync"),
+        ],
+        "create live phải gửi `write` + `sync` xuống guest"
     );
     let ls = labels(&tree);
     assert!(

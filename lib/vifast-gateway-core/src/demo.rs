@@ -13,6 +13,11 @@ use vifast_ui_proto::{Action, Actor, NodeId, Role, Value};
 use crate::gateway::AppBackend;
 use crate::store::TreeStore;
 
+/// **`KT-822`** — giới hạn dòng lệnh của shell guest: `user/programs/shell.rs` (`MAX_LINE = 64`)
+/// tính theo **byte UTF-8 cho cả dòng** (`write <path> <text>` gồm cả đường dẫn). Gateway dùng
+/// cùng con số để từ chối sớm bằng thông báo rõ (fail-closed, **không** cắt xén âm thầm — K7).
+pub const SHELL_MAX_LINE_BYTES: usize = 64;
+
 /// Đích nhận lệnh terminal khi workspace chạy **nối console thật** (host: chardev QEMU).
 /// Không có sink ⇒ `DemoWorkspace` xử lý cục bộ như cũ (24 test G0 giữ nguyên hành vi).
 pub trait CommandSink: Send {
@@ -28,7 +33,13 @@ pub struct DemoWorkspace {
     sink: Option<Box<dyn CommandSink>>,
     /// **G2-hosted** — nút tệp do **guest** phát lên (`Files (guest)`), ánh xạ `node → đường dẫn`.
     /// Không có nó thì nút guest là "chỉ đọc": bấm `delete` sẽ rơi vào nhánh demo và bị từ chối.
-    guest_files: alloc::collections::BTreeMap<NodeId, String>,
+    /// **`KT-822`** — kèm **loại** mục (`f`/`d`/`l`): `d` mở bằng `cd <full> + ls`, `f` mở bằng
+    /// `cat <full>`; đường dẫn là **tuyệt đối trên guest** (gồm cả `cwd`).
+    guest_files: alloc::collections::BTreeMap<NodeId, (char, String)>,
+    /// **`KT-822`** — nút `List` của `Files (guest)` (nhận `up`/`mkdir`/`create`) và `cwd` hiện tại
+    /// của guest (gốc `/` cho tới khi hub báo `cd`/`pwd`/`ls path=`).
+    guest_list_node: Option<NodeId>,
+    guest_cwd: String,
     /// **`KT-821`** — chế độ **live** (`LiveGuestWorkspace`): không gieo tệp demo, không chạy lệnh
     /// cục bộ và không tạo tệp trong RAM; mọi thao tác đi qua `CommandSink` tới guest thật.
     live: bool,
@@ -61,6 +72,8 @@ impl DemoWorkspace {
             scrollback: Vec::new(),
             sink: None,
             guest_files: alloc::collections::BTreeMap::new(),
+            guest_list_node: None,
+            guest_cwd: String::from("/"),
             live,
         }
     }
@@ -68,7 +81,22 @@ impl DemoWorkspace {
     /// Cắm đích chuyển lệnh terminal ra ngoài (console thật). Không cắm ⇒ chạy demo cục bộ.
     /// Đăng ký một nút tệp của guest (do adapter `Files (guest)` tạo) với đường dẫn trên FS guest.
     pub fn register_guest_file(&mut self, node: NodeId, path: String) {
-        self.guest_files.insert(node, path);
+        self.register_guest_entry(node, 'f', path);
+    }
+
+    /// **`KT-822`** — đăng ký một mục guest kèm loại (`f`/`d`/`l`) và đường dẫn tuyệt đối.
+    pub fn register_guest_entry(&mut self, node: NodeId, kind: char, path: String) {
+        self.guest_files.insert(node, (kind, path));
+    }
+
+    /// **`KT-822`** — nút `List` của `Files (guest)` nhận `up`/`mkdir`/`create`.
+    pub fn set_guest_list(&mut self, node: NodeId) {
+        self.guest_list_node = Some(node);
+    }
+
+    /// **`KT-822`** — `cwd` hiện tại của guest (do hub cập nhật từ `cd`/`pwd`/`ls path=`).
+    pub fn set_guest_cwd(&mut self, cwd: String) {
+        self.guest_cwd = cwd;
     }
 
     /// Số nút tệp guest đang đăng ký (chẩn đoán rò rỉ map khi `ls` được nạp lại nhiều lần).
@@ -98,6 +126,20 @@ impl DemoWorkspace {
                 "chưa nối console guest (CommandSink) — không gửi được lệnh",
             )),
         }
+    }
+
+    /// **`KT-822`** — gửi một dãy lệnh đã kiểm (`MAX_LINE`, không xuống dòng) ra console guest.
+    /// Không có sink ⇒ `Err` rõ ràng, **không gửi nửa chừng** (đã dựng lệnh xong mới gửi).
+    fn dispatch_guest(&mut self, cmds: &[String]) -> Result<(), String> {
+        let Some(sink) = self.sink.as_mut() else {
+            return Err(String::from(
+                "chưa nối console guest (CommandSink) — không gửi được lệnh tới guest",
+            ));
+        };
+        for cmd in cmds {
+            sink.send_command(cmd);
+        }
+        Ok(())
     }
 
     fn seed_file(&mut self, tree: &mut TreeStore, name: &str, content: &str) -> Option<NodeId> {
@@ -188,6 +230,142 @@ impl DemoWorkspace {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// **`KT-822`** — dựng lệnh shell guest cho File Manager. Mọi lệnh đi qua đây đều được kiểm
+// **fail-closed** theo giới hạn của `user/programs/shell.rs`: `MAX_LINE = 64` byte cho **cả dòng**
+// (byte UTF-8, tính cả đường dẫn) và shell chỉ nhận **một dòng** (không `\n`/`\r`). Không bao giờ
+// cắt bớt dữ liệu — sai là `Err` (gateway phát `Rejected::App`) và **không gửi** lệnh nào.
+// ---------------------------------------------------------------------------------------------
+
+/// Tham số `arg` của `Invoke` dạng `Value::Text` (thiếu/sai kiểu ⇒ lỗi rõ).
+fn guest_text_arg(arg: &Value) -> Result<&str, String> {
+    match arg {
+        Value::Text(s) => Ok(s.as_str()),
+        _ => Err(String::from(
+            "thiếu tham số: hành động này cần `arg = Value::Text(...)`",
+        )),
+    }
+}
+
+/// Tên một mục (tệp/thư mục) trong một thư mục: khác rỗng, không khoảng trắng/ký tự điều khiển,
+/// không chứa `/`, không phải `.`/`..` (shell tách tham số theo dấu cách nên tên có dấu cách sẽ
+/// làm `write`/`mv` ghi nhầm tệp — từ chối thay vì đoán).
+fn guest_check_name(name: &str, what: &str) -> Result<(), String> {
+    if name.is_empty() {
+        return Err(format!("{what} rỗng"));
+    }
+    if name == "." || name == ".." || name.contains('/') {
+        return Err(format!(
+            "{what} `{name}` không hợp lệ: không dùng `.`/`..` hay chứa `/`"
+        ));
+    }
+    if name.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(format!(
+            "{what} `{name}` không hợp lệ: không được chứa khoảng trắng/ký tự điều khiển"
+        ));
+    }
+    Ok(())
+}
+
+/// Kiểm một dòng lệnh gửi shell guest: không `\n`/`\r`, và tổng độ dài **byte UTF-8** ≤
+/// [`SHELL_MAX_LINE_BYTES`] (`user/programs/shell.rs` `MAX_LINE`). Vượt ⇒ `Err` có thông báo rõ,
+/// **không** cắt xén (K7).
+fn guest_validate_line(cmd: &str) -> Result<(), String> {
+    if cmd.contains('\n') || cmd.contains('\r') {
+        return Err(String::from(
+            "lệnh chứa ký tự xuống dòng (`\\n`/`\\r`): shell guest chỉ nhận một dòng — không cắt bớt",
+        ));
+    }
+    if cmd.len() > SHELL_MAX_LINE_BYTES {
+        let verb = cmd.split(' ').next().unwrap_or("");
+        return Err(format!(
+            "lệnh `{verb}` dài {} byte vượt giới hạn {} byte của shell (`MAX_LINE`, tính cả đường dẫn) — không cắt bớt; rút ngắn nội dung/đường dẫn",
+            cmd.len(),
+            SHELL_MAX_LINE_BYTES
+        ));
+    }
+    Ok(())
+}
+
+/// Dựng dòng `write <path> <text>`; từ chối rõ nếu nội dung rỗng/xuống dòng hoặc vượt `MAX_LINE`.
+fn guest_write_command(path: &str, text: &str) -> Result<String, String> {
+    if path.is_empty() || path.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(format!(
+            "đường dẫn `{path}` không hợp lệ cho `write` (chứa khoảng trắng/ký tự điều khiển)"
+        ));
+    }
+    if text.is_empty() {
+        return Err(String::from(
+            "nội dung rỗng: shell `write` từ chối nội dung rỗng — dùng `truncate <path> 0` để xoá nội dung",
+        ));
+    }
+    if text.contains('\n') || text.contains('\r') {
+        return Err(String::from(
+            "nội dung chứa ký tự xuống dòng (`\\n`/`\\r`): shell guest chỉ nhận một dòng — không cắt bớt",
+        ));
+    }
+    let cmd = format!("write {path} {text}");
+    guest_validate_line(&cmd)?;
+    Ok(cmd)
+}
+
+/// Dãy lệnh lưu nội dung tệp: `write <path> <text>` + `sync`; nội dung rỗng ⇒ `truncate <path> 0`
+/// + `sync` (shell `write` từ chối nội dung rỗng nên không gửi dòng vô nghĩa xuống console).
+fn guest_save_commands(path: &str, text: &str) -> Result<Vec<String>, String> {
+    if path.is_empty() || path.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(format!(
+            "đường dẫn `{path}` không hợp lệ cho ghi tệp (chứa khoảng trắng/ký tự điều khiển)"
+        ));
+    }
+    let cmd = if text.is_empty() {
+        let cmd = format!("truncate {path} 0");
+        guest_validate_line(&cmd)?;
+        cmd
+    } else {
+        guest_write_command(path, text)?
+    };
+    Ok(alloc::vec![cmd, String::from("sync")])
+}
+
+/// `create` nhận `arg = "tên\nnội dung"`; thiếu dấu phân cách/nội dung rỗng ⇒ lỗi rõ (shell `write`
+/// không tạo được tệp nội dung rỗng).
+fn guest_split_create(raw: &str) -> Result<(&str, &str), String> {
+    match raw.split_once('\n') {
+        Some((name, content)) if !content.is_empty() => Ok((name, content)),
+        Some(_) => Err(String::from(
+            "tạo tệp trên guest cần nội dung khác rỗng — gửi `create` với `tên\\nnội dung`",
+        )),
+        None => Err(String::from(
+            "`create` thiếu nội dung: gửi `create` với `tên\\nnội dung` (shell `write` từ chối nội dung rỗng)",
+        )),
+    }
+}
+
+/// `cwd` + tên → đường dẫn tuyệt đối (gốc `/` không nhân đôi dấu `/`).
+fn guest_join_path(cwd: &str, name: &str) -> String {
+    if name.starts_with('/') {
+        return String::from(name);
+    }
+    let base = cwd.trim_end_matches('/');
+    if base.is_empty() {
+        format!("/{name}")
+    } else {
+        format!("{base}/{name}")
+    }
+}
+
+/// Thư mục cha của một đường dẫn tuyệt đối (`/` với gốc).
+fn guest_parent_path(path: &str) -> String {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return String::from("/");
+    }
+    match trimmed.rfind('/') {
+        Some(0) | None => String::from("/"),
+        Some(i) => String::from(&trimmed[..i]),
+    }
+}
+
 impl AppBackend for DemoWorkspace {
     fn init(&mut self, tree: &mut TreeStore) {
         let root = tree.root();
@@ -257,11 +435,22 @@ impl AppBackend for DemoWorkspace {
             Action::Invoke { node, name, arg } => {
                 // **G2-hosted**: thao tác trên tệp do guest phát lên ⇒ chuyển thành lệnh shell thật
                 // (`cat`/`rm`). Không có nhánh này thì file manager chỉ là ảnh chụp một chiều.
-                if let Some(path) = self.guest_files.get(node).cloned() {
+                // **`KT-822`**: thêm `cd`/`ls` cho thư mục (`d`), `save`/`rename` cho tệp (`f`).
+                if let Some((kind, path)) = self.guest_files.get(node).cloned() {
                     match name.as_str() {
+                        "open" if kind == 'd' => {
+                            let cmds = [format!("cd {path}"), String::from("ls")];
+                            for cmd in &cmds {
+                                guest_validate_line(cmd)?;
+                            }
+                            self.dispatch_guest(&cmds)?;
+                            return Ok(format!("→ guest: cd {path} + ls"));
+                        }
                         "open" => {
+                            let cmd = format!("cat {path}");
+                            guest_validate_line(&cmd)?;
                             match self.sink.as_mut() {
-                                Some(sink) => sink.send_command(&format!("cat {path}")),
+                                Some(sink) => sink.send_command(&cmd),
                                 // Live: không có guest thì từ chối rõ, không giả vờ đã gửi.
                                 None if self.live => {
                                     return Err(String::from(
@@ -272,8 +461,8 @@ impl AppBackend for DemoWorkspace {
                             }
                             tree.update_node(self.preview_node, |n| {
                                 n.label = Some(format!("Preview: {path}"));
-                                // Nội dung `cat` nằm ở Terminal (guest đổ ra console) — Preview chỉ
-                                // trỏ đường, không giữ nội dung tệp demo cũ gây hiểu lầm.
+                                // Nội dung `cat` nằm ở Terminal cho tới khi hub bắt được marker
+                                // `# shell: cat ok bytes=<n>` và đổ đúng nội dung vào Preview.
                                 n.value =
                                     Value::Text(format!("(nội dung hiện ở Terminal — cat {path})"));
                             });
@@ -292,6 +481,52 @@ impl AppBackend for DemoWorkspace {
                             self.guest_files.remove(node);
                             tree.remove_subtree(*node);
                             return Ok(format!("→ guest: rm {path}"));
+                        }
+                        "save" => {
+                            let content = guest_text_arg(arg)?;
+                            let cmds = guest_save_commands(&path, content)?;
+                            self.dispatch_guest(&cmds)?;
+                            return Ok(format!("→ guest: {}", cmds.join(" + ")));
+                        }
+                        "rename" => {
+                            let new_name = guest_text_arg(arg)?;
+                            guest_check_name(new_name, "tên mới")?;
+                            let new_path = guest_join_path(&guest_parent_path(&path), new_name);
+                            let cmd = format!("mv {path} {new_path}");
+                            guest_validate_line(&cmd)?;
+                            let cmds = [cmd];
+                            self.dispatch_guest(&cmds)?;
+                            return Ok(format!("→ guest: {}", cmds[0]));
+                        }
+                        _ => {}
+                    }
+                }
+                // **`KT-822`** — `List` của `Files (guest)`: `up`/`mkdir`/`create`.
+                if Some(*node) == self.guest_list_node {
+                    match name.as_str() {
+                        "up" => {
+                            let cmds = [String::from("cd .."), String::from("ls")];
+                            self.dispatch_guest(&cmds)?;
+                            return Ok(format!("→ guest: cd .. + ls (cwd {})", self.guest_cwd));
+                        }
+                        "mkdir" => {
+                            let dir = guest_text_arg(arg)?;
+                            guest_check_name(dir, "tên thư mục")?;
+                            let full = guest_join_path(&self.guest_cwd, dir);
+                            let cmd = format!("mkdir {full}");
+                            guest_validate_line(&cmd)?;
+                            let cmds = [cmd];
+                            self.dispatch_guest(&cmds)?;
+                            return Ok(format!("→ guest: {}", cmds[0]));
+                        }
+                        "create" => {
+                            let raw = guest_text_arg(arg)?;
+                            let (fname, content) = guest_split_create(raw)?;
+                            guest_check_name(fname, "tên tệp")?;
+                            let full = guest_join_path(&self.guest_cwd, fname);
+                            let cmds = guest_save_commands(&full, content)?;
+                            self.dispatch_guest(&cmds)?;
+                            return Ok(format!("→ guest: {}", cmds.join(" + ")));
                         }
                         _ => {}
                     }
@@ -313,33 +548,29 @@ impl AppBackend for DemoWorkspace {
                     return self.run_command(cmd, actor, tree);
                 }
                 if *node == self.files_list_node && name == "create" {
-                    let fname = match arg {
-                        Value::Text(s) if !s.trim().is_empty() => s.trim(),
-                        _ => return Err(String::from("tên tệp rỗng")),
-                    };
+                    let raw = guest_text_arg(arg)?;
                     if self.live {
-                        // Guest thật: tạo tệp phải thành lệnh shell (`write`), **không** gieo vào
-                        // map `files` trong RAM. Lệnh được gửi nguyên văn tới guest; v1 `write`
-                        // cần nội dung khác rỗng nên guest từ chối fail-closed (`thieu noi dung`)
-                        // — KT-822 thay bằng form `write <path> <text>` + `sync` có nội dung.
-                        if fname.chars().any(|c| c.is_whitespace() || c.is_control()) {
-                            return Err(format!(
-                                "tên `{fname}` không hợp lệ: không được chứa khoảng trắng/ký tự điều khiển"
-                            ));
-                        }
-                        let Some(sink) = self.sink.as_mut() else {
-                            return Err(String::from(
-                                "chưa nối console guest (CommandSink) — chưa tạo được tệp",
-                            ));
-                        };
-                        let cmd = format!("write /{fname} ");
-                        sink.send_command(&cmd);
-                        return Ok(format!("→ guest: {cmd}"));
+                        // **`KT-822`** — guest thật: tạo tệp = `write <path> <nội dung>` + `sync`;
+                        // arg là `tên\nnội dung` (shell `write` từ chối nội dung rỗng nên KT-821
+                        // gửi `write /<tên> ` thiếu nội dung là lỗi — nay fail-closed rõ ràng).
+                        let (fname, content) = guest_split_create(raw)?;
+                        guest_check_name(fname, "tên tệp")?;
+                        let full = guest_join_path(&self.guest_cwd, fname);
+                        let cmds = guest_save_commands(&full, content)?;
+                        self.dispatch_guest(&cmds)?;
+                        return Ok(format!("→ guest: {}", cmds.join(" + ")));
+                    }
+                    let (fname, content) = match raw.split_once('\n') {
+                        Some((n, c)) => (n.trim(), c),
+                        None => (raw.trim(), ""),
+                    };
+                    if fname.is_empty() {
+                        return Err(String::from("tên tệp rỗng"));
                     }
                     if self.files.contains_key(fname) {
                         return Err(format!("tệp `{fname}` đã tồn tại"));
                     }
-                    self.seed_file(tree, fname, "");
+                    self.seed_file(tree, fname, content);
                     return Ok(format!("đã tạo {fname}"));
                 }
                 // Hành động trên từng ListItem tệp

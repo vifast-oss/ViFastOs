@@ -17,7 +17,7 @@ pub mod live;
 pub mod policy;
 pub mod store;
 
-pub use demo::{CommandSink, DemoWorkspace};
+pub use demo::{CommandSink, DemoWorkspace, SHELL_MAX_LINE_BYTES};
 pub use gateway::{AppBackend, ClientMirror, Delivery, Gateway, MAX_EVENT_LOG};
 pub use live::LiveGuestWorkspace;
 pub use policy::{ActorScope, AuditEntry, AuditOutcome, Decision, Policy};

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Harness Node không phụ thuộc cho `web/app.js`: DOM + WebSocket + timer giả, nạp
 // `web/proto.js` rồi `web/app.js` trong `vm`, rồi kiểm A (panel Files), B (tự nối lại),
-// C (run/version/Rejected/paste nhiều dòng), D (hàng đợi ConfirmRequest) và F (KT-821: vai
-// `Local` tự xin `RequestWrite` khi lease trống; Remote/lease người khác giữ thì không).
+// C (run/version/Rejected/paste nhiều dòng), D (hàng đợi ConfirmRequest), F (KT-821: vai
+// `Local` tự xin `RequestWrite` khi lease trống; Remote/lease người khác giữ thì không) và
+// G/H (KT-822: File Manager guest — Mở thư mục/tệp, Lên (..), tạo thư mục/tệp, đổi tên, lưu
+// qua node `Files (guest)` thay vì map demo; Rejected::App hiện lỗi).
 'use strict';
 
 const fs = require('fs');
@@ -585,6 +587,30 @@ function caseF() {
 
 // **KT-823** — cửa sổ `System`: Label uname/uptime/date/RAM/Disk hiện đủ và 4 nút
 // refresh/sync/reboot/shutdown gửi đúng `Invoke{name}` (schema hiện có).
+function guestFsSnapshotNodes() {
+  return [
+    node(1, null, 'Root', null, null, [], [2, 4, 20], 0),
+    node(2, 1, 'Window', 'Terminal', null, [], [3], 0),
+    node(3, 2, 'Terminal', 'Shell', { kind: 'Text', value: 'shell>' }, ['run'], [], 3),
+    node(4, 1, 'Window', 'Files', null, [], [5, 7], 0),
+    node(5, 4, 'List', '/', null, ['create'], [6], 0),
+    node(6, 5, 'ListItem', 'demo.txt', { kind: 'Text', value: '5 B' }, ['open', 'delete'], [], 0),
+    node(7, 4, 'Label', 'Preview: /app/a.txt', { kind: 'Text', value: 'nội dung cũ' }, [], [], 2),
+    node(20, 1, 'Window', 'Files (guest)', null, [], [21], 0),
+    node(21, 20, 'List', '/app', null, ['up', 'mkdir', 'create'], [22, 23], 0),
+    node(22, 21, 'ListItem', 'd sub', { kind: 'Text', value: '/app/sub' }, ['open'], [], 0),
+    node(23, 21, 'ListItem', 'f a.txt', { kind: 'Text', value: '/app/a.txt' }, ['open', 'delete', 'save', 'rename'], [], 0),
+  ];
+}
+
+function findButtonByAria(el, aria) {
+  for (const c of el.children) {
+    if (c.tagName === 'BUTTON' && c.getAttribute('aria-label') === aria) return c;
+    const nested = findButtonByAria(c, aria);
+    if (nested) return nested;
+  }
+  return null;
+}
 function caseG() {
   const h = makeHarness();
   const ws = h.ws;
@@ -702,6 +728,128 @@ function caseH() {
   assert.strictEqual(inp.value, '', 'gửi xong thì xoá ô nhập spawn');
 }
 
+// **`KT-822`** — File Manager guest: cwd/up/mkdir/create/open/save/rename đi qua node ngữ nghĩa
+// của `Files (guest)`, không rơi vào map demo.
+function caseI() {
+  const h = makeHarness();
+  const ws = h.ws;
+  ws.open();
+  deliverEvent(h, ws, { kind: 'Snapshot', seq: 5, root: 1, nodes: guestFsSnapshotNodes() });
+  const framesSince = (n) => ws.sent.slice(n).map((b) => h.P.decodeEnvelope(b));
+
+  assert.strictEqual(h.text('guest-cwd'), '/app', 'phải hiện cwd từ nhãn List Files (guest)');
+  assert.strictEqual(h.el('btn-guest-up').disabled, false, 'cwd /app ⇒ nút Lên (..) bật');
+
+  // Mở thư mục `d sub`: gửi open lên đúng ListItem id 22.
+  const moDir = findButtonByAria(h.el('guest-list'), 'Mở d sub');
+  assert.ok(moDir, 'thiếu nút Mở cho thư mục d sub');
+  let before = ws.sent.length;
+  moDir.onclick();
+  let frames = framesSince(before);
+  assert.strictEqual(frames.length, 1, `Mở thư mục phải gửi 1 action, nhận ${frames.length}`);
+  assert.strictEqual(frames[0].action.kind, 'Invoke');
+  assert.strictEqual(frames[0].action.node, 22);
+  assert.strictEqual(frames[0].action.name, 'open');
+  assert.strictEqual(frames[0].action.arg.kind, 'None');
+
+  // Mở tệp `f a.txt`: gửi open lên ListItem id 23.
+  const moFile = findButtonByAria(h.el('guest-list'), 'Mở f a.txt');
+  assert.ok(moFile, 'thiếu nút Mở cho tệp f a.txt');
+  before = ws.sent.length;
+  moFile.onclick();
+  frames = framesSince(before);
+  assert.strictEqual(frames.length, 1);
+  assert.strictEqual(frames[0].action.node, 23);
+  assert.strictEqual(frames[0].action.name, 'open');
+
+  // Lên (..): gửi up lên List Files (guest) id 21.
+  before = ws.sent.length;
+  h.el('btn-guest-up').onclick();
+  frames = framesSince(before);
+  assert.strictEqual(frames.length, 1, 'nút Lên (..) phải gửi 1 action');
+  assert.strictEqual(frames[0].action.kind, 'Invoke');
+  assert.strictEqual(frames[0].action.node, 21);
+  assert.strictEqual(frames[0].action.name, 'up');
+
+  // Tạo thư mục: gửi mkdir lên List Files (guest) id 21 (KHÔNG phải workspace list id 5).
+  h.el('guest-mkdir-name').value = 'app2';
+  before = ws.sent.length;
+  h.el('guest-mkdir-form').onsubmit({ preventDefault() {} });
+  frames = framesSince(before);
+  assert.strictEqual(frames.length, 1, `tạo thư mục phải gửi 1 action, nhận ${frames.length}`);
+  assert.strictEqual(frames[0].action.kind, 'Invoke');
+  assert.strictEqual(frames[0].action.node, 21, 'mkdir phải đi về node Files (guest), không map demo');
+  assert.strictEqual(frames[0].action.name, 'mkdir');
+  assert.strictEqual(frames[0].action.arg.kind, 'Text');
+  assert.strictEqual(frames[0].action.arg.value, 'app2');
+
+  // Tạo tệp: gửi create lên List Files (guest) id 21 với arg `tên\nnội dung`.
+  h.el('guest-create-name').value = 'new.txt';
+  h.el('guest-create-text').value = 'xin chào';
+  before = ws.sent.length;
+  h.el('guest-create-form').onsubmit({ preventDefault() {} });
+  frames = framesSince(before);
+  assert.strictEqual(frames.length, 1, `tạo tệp phải gửi 1 action, nhận ${frames.length}`);
+  assert.strictEqual(frames[0].action.kind, 'Invoke');
+  assert.strictEqual(frames[0].action.node, 21, 'create phải đi về node Files (guest), không map demo');
+  assert.strictEqual(frames[0].action.name, 'create');
+  assert.strictEqual(frames[0].action.arg.kind, 'Text');
+  assert.strictEqual(frames[0].action.arg.value, 'new.txt\nxin chào');
+
+  // Đổi tên: bấm Đổi tên trên f a.txt rồi gửi rename lên ListItem id 23.
+  const renameBtn = findButtonByAria(h.el('guest-list'), 'Đổi tên f a.txt');
+  assert.ok(renameBtn, 'thiếu nút Đổi tên cho tệp f a.txt');
+  renameBtn.onclick();
+  h.el('guest-rename-to').value = 'b.txt';
+  before = ws.sent.length;
+  h.el('guest-rename-form').onsubmit({ preventDefault() {} });
+  frames = framesSince(before);
+  assert.strictEqual(frames.length, 1, `đổi tên phải gửi 1 action, nhận ${frames.length}`);
+  assert.strictEqual(frames[0].action.kind, 'Invoke');
+  assert.strictEqual(frames[0].action.node, 23);
+  assert.strictEqual(frames[0].action.name, 'rename');
+  assert.strictEqual(frames[0].action.arg.value, 'b.txt');
+
+  // Lưu sửa tệp: editor được nạp từ Preview, bấm Lưu gửi save lên ListItem id 23 khớp path /app/a.txt.
+  assert.strictEqual(h.el('guest-edit-text').value, 'nội dung cũ', 'editor phải nạp nội dung Preview');
+  h.el('guest-edit-text').value = 'nội dung mới';
+  before = ws.sent.length;
+  h.el('guest-save-form').onsubmit({ preventDefault() {} });
+  frames = framesSince(before);
+  assert.strictEqual(frames.length, 1, `lưu tệp phải gửi 1 action, nhận ${frames.length}`);
+  assert.strictEqual(frames[0].action.kind, 'Invoke');
+  assert.strictEqual(frames[0].action.node, 23, 'save phải nhắm ListItem tệp đang mở');
+  assert.strictEqual(frames[0].action.name, 'save');
+  assert.strictEqual(frames[0].action.arg.value, 'nội dung mới');
+
+  // Không action nào của form guest nhắm nhầm List `Files` của workspace (id 5).
+  const touched = framesSince(0).filter((f) => f.action.kind === 'Invoke').map((f) => f.action.node);
+  assert.ok(!touched.includes(5), `form guest nhắm nhầm node workspace: ${JSON.stringify(touched)}`);
+}
+
+
+function caseJ() {
+  // KT-822: Rejected::App (vd. write vượt MAX_LINE) phải hiện thông báo rõ trên #guest-error.
+  const h = makeHarness();
+  const ws = h.ws;
+  ws.open();
+  deliverEvent(h, ws, { kind: 'Snapshot', seq: 5, root: 1, nodes: guestFsSnapshotNodes() });
+  const before = ws.sent.length;
+  h.el('guest-edit-text').value = 'nội dung mới';
+  h.el('guest-save-form').onsubmit({ preventDefault() {} });
+  const frames = ws.sent.slice(before).map((b) => h.P.decodeEnvelope(b));
+  assert.strictEqual(frames.length, 1);
+  deliverEvent(h, ws, {
+    kind: 'Rejected',
+    action_id: frames[0].action_id,
+    reason: { kind: 'App', message: 'lệnh `write` dài 93 byte vượt giới hạn 64 byte' },
+  });
+  assert.ok(
+    h.text('guest-error').includes('64'),
+    `#guest-error phải nêu rõ lỗi từ chối: ${JSON.stringify(h.text('guest-error'))}`,
+  );
+  assert.ok(h.text('log').includes('64'), 'log phải ghi lý do từ chối');}
+
 const cases = [
   ['A', caseA],
   ['B', caseB],
@@ -711,6 +859,8 @@ const cases = [
   ['F', caseF],
   ['G', caseG],
   ['H', caseH],
+  ['I', caseI],
+  ['J', caseJ],
 ];
 
 (async () => {
@@ -728,5 +878,5 @@ const cases = [
     console.error(`webapp-failed count=${failed}`);
     process.exit(1);
   }
-  console.log('webapp-ok A B C D E F G H');
+  console.log('webapp-ok A B C D E F G H I J');
 })();

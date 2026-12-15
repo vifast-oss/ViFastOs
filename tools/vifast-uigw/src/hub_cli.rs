@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 
 use vifast_gateway_core::{CommandSink, DemoWorkspace, Policy};
 use vifast_uigw::bridge::{
-    parse_ls_count, parse_ls_text, parse_ps_text, parse_system_text, ps_event, Bridge, FsEntry,
-    HexFrameScanner, SystemInfo, BRIDGE_ACTOR,
+    parse_cat_captures, parse_cwd, parse_ls_listing, parse_ps_text, parse_system_text, ps_event,
+    Bridge, FsEntry, HexFrameScanner, SystemInfo, BRIDGE_ACTOR,
 };
 use vifast_uigw::server::HostedServer;
 
@@ -241,7 +241,15 @@ fn pump(
     let mut next_poll = Instant::now() + poll.unwrap_or(Duration::from_secs(86_400));
     let mut next_ls = Instant::now() + ls_poll.unwrap_or(Duration::from_secs(86_400));
     let mut last_pids: Vec<u64> = Vec::new();
-    let mut last_files: Vec<FsEntry> = Vec::new();
+    // **`KT-822`** — `cwd` + lần `ls` hoàn chỉnh gần nhất đã nạp vào `Files (guest)`.
+    let mut last_listing: Option<(String, Vec<FsEntry>)> = None;
+    let mut last_cwd: Option<String> = None;
+    // **`KT-822`** — đường dẫn của các lệnh `cat` đang chờ kết quả trên console (một lệnh một lượt
+    // vì shell chạy tuần tự), và mốc byte tuyệt đối của marker `# shell: cat ok bytes=<n>` đã xử lý
+    // (buffer `all_text` bị cắt về 128 KiB khi phình nên phải cộng `all_text_base`).
+    let mut pending_cats: VecDeque<String> = VecDeque::new();
+    let mut last_cat_abs: Option<u64> = None;
+    let mut all_text_base: u64 = 0;
     // **Điều tiết theo prompt**: chỉ gửi lệnh mới khi shell đã in lại `shell>`. Gửi theo đồng hồ
     // trong lúc guest đang bận làm **dòng bị cắt** (`# shell: ls n=#`) ⇒ parser đọc rác và cửa sổ
     // `Files (guest)` nhấp nháy giữa rỗng/có (đo được ở lần chạy `--fs --render`).
@@ -362,6 +370,19 @@ fn pump(
                 if chan.write_all(line.as_bytes()).is_err() {
                     break;
                 }
+                // **`KT-822`** — nhớ đường dẫn `cat` để ghép nội dung bắt được vào đúng tệp; lệnh
+                // khác (kể cả `cat` thất bại trước đó không có marker) xoá hàng chờ cũ.
+                let line_trim = line.trim_end();
+                if prompt_ready {
+                    // Prompt của lệnh trước đã về ⇒ `cat` nào còn chờ mà chưa có marker là `cat`
+                    // lỗi (không in `cat ok bytes=`) — bỏ để không ghép nhầm nội dung lệnh sau.
+                    pending_cats.clear();
+                }
+                if let Some(rest) = line_trim.strip_prefix("cat ") {
+                    pending_cats.push_back(String::from(rest.trim()));
+                } else {
+                    pending_cats.clear();
+                }
                 prompt_ready = false;
                 awaiting_prompt += 1;
                 // Lệnh người dùng (Terminal / `cat`/`rm` từ file manager) ⇒ output của nó phải hiện
@@ -431,6 +452,7 @@ fn pump(
                 if all_text.len() > 256 * 1024 {
                     let keep = all_text.len() - 128 * 1024;
                     all_text.drain(..keep);
+                    all_text_base += keep as u64;
                 }
                 let entries = parse_ps_text(&String::from_utf8_lossy(&all_text));
                 let pids: Vec<u64> = entries.iter().map(|e| e.pid).collect();
@@ -440,17 +462,44 @@ fn pump(
                     last_pids = pids;
                 }
                 let text_all = String::from_utf8_lossy(&all_text);
-                if let Some(n) = parse_ls_count(&text_all) {
-                    let fs = parse_ls_text(&text_all);
-                    if n == 0 && !last_files.is_empty() {
-                        // Thư mục **rỗng** ⇒ phải xoá mục cũ, không giữ ảnh chụp cũ.
-                        let ok = srv.ingest_guest_files(&[]);
-                        println!("# hub: fs n=0 events={ok}");
-                        last_files.clear();
-                    } else if !fs.is_empty() && fs != last_files {
-                        let ok = srv.ingest_guest_files(&fs);
-                        println!("# hub: fs n={} events={ok}", fs.len());
-                        last_files = fs;
+                // **`KT-822`** — `cwd` từ `# shell: cd`/`pwd`/`ls … path=`: nhãn `List` của
+                // `Files (guest)` phản ánh thư mục hiện tại.
+                if let Some(cwd) = parse_cwd(&text_all) {
+                    if last_cwd.as_deref() != Some(cwd.as_str()) {
+                        let ok = srv.ingest_guest_cwd(&cwd);
+                        println!("# hub: cwd={cwd} events={ok}");
+                        last_cwd = Some(cwd);
+                    }
+                }
+                // **`KT-822`** — lần `ls` hoàn chỉnh gần nhất kèm `path=`; thư mục rỗng (`n=0`)
+                // cũng là một lần liệt kê hợp lệ (xoá mục cũ, không giữ ảnh cũ).
+                if let Some(listing) = parse_ls_listing(&text_all) {
+                    let key = (listing.path.clone(), listing.entries.clone());
+                    if last_listing.as_ref() != Some(&key) {
+                        let ok = srv.ingest_guest_files(&listing.entries);
+                        println!(
+                            "# hub: fs n={} path={} events={ok}",
+                            listing.entries.len(),
+                            listing.path
+                        );
+                        last_listing = Some(key);
+                    }
+                }
+                // **`KT-822`** — nội dung `cat` (đúng `bytes=<n>` byte trước
+                // `\n# shell: cat ok bytes=<n> first=…`, bỏ prompt/echo) → `Preview`. Marker có
+                // thể bị chia qua nhiều chunk serial; `parse_cat_captures` chỉ trả marker đủ dòng
+                // nên chunk sau ghép nốt, còn `last_cat_abs` tránh xử lý lại cùng marker.
+                for cap in parse_cat_captures(&all_text) {
+                    let abs = all_text_base + cap.marker_pos as u64;
+                    if last_cat_abs.is_none_or(|seen| abs > seen) {
+                        let path = pending_cats.pop_front();
+                        let ok = srv.ingest_guest_cat(path.as_deref(), &cap.content);
+                        println!(
+                            "# hub: cat n={} path={} events={ok}",
+                            cap.bytes,
+                            path.as_deref().unwrap_or("?")
+                        );
+                        last_cat_abs = Some(abs);
                     }
                 }
                 // **`KT-823`** — cập nhật cửa sổ `System` từ kết quả shell trong log đầy đủ (không
@@ -483,10 +532,12 @@ fn pump(
                         let ok = srv.ingest_guest_snapshot(&ps_event(&entries, root));
                         println!("# hub: ps n={} src=console events={ok}", entries.len());
                     }
-                    let fs = parse_ls_text(&text);
-                    if !fs.is_empty() {
-                        let ok = srv.ingest_guest_files(&fs);
-                        println!("# hub: fs n={} events={ok}", fs.len());
+                    if let Some(cwd) = parse_cwd(&text) {
+                        let _ = srv.ingest_guest_cwd(&cwd);
+                    }
+                    if let Some(listing) = parse_ls_listing(&text) {
+                        let ok = srv.ingest_guest_files(&listing.entries);
+                        println!("# hub: fs n={} events={ok}", listing.entries.len());
                     }
                     break;
                 }

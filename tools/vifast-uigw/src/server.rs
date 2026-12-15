@@ -15,7 +15,7 @@ use vifast_gateway_core::{
     Gateway, LiveGuestWorkspace, Policy, TreeStore,
 };
 
-use crate::bridge::{FsEntry, SystemInfo};
+use crate::bridge::{join_path, FsEntry, SystemInfo};
 use vifast_ui_proto::{
     decode_envelope, encode_event, Action, Actor, ClientId, Event, NodeId, Role, Value,
 };
@@ -31,10 +31,12 @@ const PROCESSES_LABEL: &str = "Processes";
 const PROCESSES_LIST_LABEL: &str = "Tiến trình";
 /// Nhãn cửa sổ tệp lấy từ `ls` của guest (G2-hosted).
 const GUEST_FILES_LABEL: &str = "Files (guest)";
-/// Nhãn `List` con của cửa sổ `Files (guest)` `[TK]`.
-const GUEST_FILES_LIST_LABEL: &str = "/";
-/// Hành động trên mỗi tệp guest: mở xem (`cat`) và xoá (`rm`) — đều đi qua policy/lease như mọi action.
-const GUEST_FILE_ACTIONS: &[&str] = &["open", "delete"];
+/// **`KT-822`** — hành động trên mục `Files (guest)` theo loại: `d` chỉ `open` (`cd` + `ls`),
+/// `f`/`l` mang `open` (`cat`), `delete` (`rm`), `save` (`write` + `sync`), `rename` (`mv`).
+const GUEST_DIR_ACTIONS: &[&str] = &["open"];
+const GUEST_FILE_ACTIONS: &[&str] = &["open", "delete", "save", "rename"];
+/// **`KT-822`** — hành động trên `List` của `Files (guest)`: `up` (`cd ..` + `ls`), `mkdir`, `create`.
+const GUEST_LIST_ACTIONS: &[&str] = &["up", "mkdir", "create"];
 /// Trần số item nhận từ một `Snapshot` của guest `[TK]`.
 const MAX_GUEST_ITEMS: usize = 32;
 /// **`KT-823`** — cửa sổ `System`: nhãn cửa sổ, năm `Role::Label` và bốn `Role::Button` điều
@@ -161,10 +163,27 @@ impl Workspace {
         }
     }
 
-    fn register_guest_file(&mut self, node: NodeId, path: String) {
+    /// **`KT-822`** — đăng ký mục guest kèm loại (`f`/`d`/`l`) + đường dẫn đầy đủ.
+    fn register_guest_entry(&mut self, node: NodeId, kind: char, path: String) {
         match self {
-            Workspace::Demo(w) => w.register_guest_file(node, path),
-            Workspace::Live(w) => w.register_guest_file(node, path),
+            Workspace::Demo(w) => w.register_guest_entry(node, kind, path),
+            Workspace::Live(w) => w.register_guest_entry(node, kind, path),
+        }
+    }
+
+    /// **`KT-822`** — nút `List` của `Files (guest)` (nhận `up`/`mkdir`/`create`).
+    fn set_guest_list(&mut self, node: NodeId) {
+        match self {
+            Workspace::Demo(w) => w.set_guest_list(node),
+            Workspace::Live(w) => w.set_guest_list(node),
+        }
+    }
+
+    /// **`KT-822`** — `cwd` hiện tại của guest.
+    fn set_guest_cwd(&mut self, cwd: String) {
+        match self {
+            Workspace::Demo(w) => w.set_guest_cwd(cwd),
+            Workspace::Live(w) => w.set_guest_cwd(cwd),
         }
     }
 
@@ -337,6 +356,8 @@ struct Hub {
     gw: Gateway<Workspace>,
     senders: BTreeMap<ClientId, mpsc::Sender<Vec<u8>>>,
     console: ConsoleFilter,
+    /// **`KT-822`** — thư mục hiện tại của guest (`# shell: cd`/`pwd`/`ls path=`, bắt đầu `/`).
+    guest_cwd: String,
 }
 
 impl Hub {
@@ -354,6 +375,7 @@ impl Hub {
             gw,
             senders: BTreeMap::new(),
             console: ConsoleFilter::default(),
+            guest_cwd: String::from("/"),
         }
     }
 
@@ -518,20 +540,30 @@ impl HostedServer {
         self.ingest_guest_items(PROCESSES_LABEL, PROCESSES_LIST_LABEL, items)
     }
 
-    /// **G2-hosted** — bảng `ls` của guest → cửa sổ `Files (guest)`; cùng đường với `Processes`
-    /// (giữ `Terminal`, xoá mục cũ, chặn trần). Mỗi mục mang **hành động** `open`/`delete` và được
-    /// đăng ký với backend để bấm là ra lệnh shell thật (`cat`/`rm`) trên guest.
+    /// **G2-hosted + `KT-822`** — bảng `ls` của guest → cửa sổ `Files (guest)`; cùng đường với
+    /// `Processes` (giữ `Terminal`, xoá mục cũ, chặn trần). `List` mang nhãn `cwd` hiện tại (từ
+    /// `# shell: cd`/`pwd`/`ls path=` — xem [`Self::ingest_guest_cwd`]); mỗi mục mang đường dẫn
+    /// **đầy đủ** (`cwd` + tên) và hành động theo loại: `d` = `["open"]` (→ `cd` + `ls`), `f`/`l`
+    /// = `["open", "delete", "save", "rename"]` (→ `cat`/`rm`/`write`+`sync`/`mv`).
     pub fn ingest_guest_files(&self, entries: &[FsEntry]) -> usize {
-        let specs: Vec<(String, String)> = entries
-            .iter()
-            .take(MAX_GUEST_ITEMS)
-            .map(|e| (format!("{} {}", e.kind, e.name), format!("/{}", e.name)))
-            .collect();
         let Ok(mut h) = self.hub.lock() else {
             return 0;
         };
+        let cwd = h.guest_cwd.clone();
+        let specs: Vec<(String, String, char)> = entries
+            .iter()
+            .take(MAX_GUEST_ITEMS)
+            .map(|e| {
+                (
+                    format!("{} {}", e.kind, e.name),
+                    join_path(&cwd, &e.name),
+                    e.kind,
+                )
+            })
+            .collect();
         let mut applied = 0usize;
-        let mut registered: Vec<(NodeId, String)> = Vec::new();
+        let mut registered: Vec<(NodeId, char, String)> = Vec::new();
+        let mut list_id: Option<NodeId> = None;
         let deliveries = h.gw.with_tree(|tree| {
             let existing: Vec<_> = tree
                 .snapshot()
@@ -562,15 +594,24 @@ impl HostedServer {
                     match tree.add_node(
                         win,
                         Role::List,
-                        Some(GUEST_FILES_LIST_LABEL),
+                        Some(&cwd),
                         Value::None,
-                        &[],
+                        GUEST_LIST_ACTIONS,
                     ) {
                         Some(id) => id,
                         None => return,
                     }
                 }
             };
+            // **`KT-822`** — List phản ánh `cwd` hiện tại và mang `up`/`mkdir`/`create`.
+            tree.update_node(list, |n| {
+                n.label = Some(cwd.clone());
+                n.actions = GUEST_LIST_ACTIONS
+                    .iter()
+                    .map(|s| String::from(*s))
+                    .collect();
+            });
+            list_id = Some(list);
             for child in tree
                 .get(list)
                 .map(|n| n.children.clone())
@@ -578,30 +619,95 @@ impl HostedServer {
             {
                 tree.remove_subtree(child);
             }
-            for (label, path) in specs {
+            for (label, path, kind) in specs {
+                let actions = if kind == 'd' {
+                    GUEST_DIR_ACTIONS
+                } else {
+                    GUEST_FILE_ACTIONS
+                };
                 if let Some(id) = tree.add_node(
                     list,
                     Role::ListItem,
                     Some(&label),
                     Value::Text(path.clone()),
-                    GUEST_FILE_ACTIONS,
+                    actions,
                 ) {
                     applied += 1;
-                    registered.push((id, path));
+                    registered.push((id, kind, path));
                 }
             }
         });
         // Nút cũ đã bị `remove_subtree` khỏi cây nhưng map `guest_files` của backend vẫn giữ
         // ⇒ dọn trước khi đăng ký lô mới (nếu không, mỗi lần `ls` phình map mãi).
+        h.gw.backend_mut().set_guest_cwd(cwd);
+        if let Some(list) = list_id {
+            h.gw.backend_mut().set_guest_list(list);
+        }
         h.gw.backend_mut().clear_guest_files();
-        for (id, path) in registered {
-            h.gw.backend_mut().register_guest_file(id, path);
+        for (id, kind, path) in registered {
+            h.gw.backend_mut().register_guest_entry(id, kind, path);
         }
         h.dispatch(deliveries);
-        // Bỏ khoá trước khi cập nhật panel `Ứng dụng` (hàm dưới tự khoá lại hub).
-        drop(h);
         // **`KT-823`** — danh sách `*.elf` trong `Files (guest)` → panel `Ứng dụng`.
+        drop(h);
         self.ingest_guest_apps(entries);
+        applied
+    }
+
+    /// **`KT-822`** — hub theo dõi `cwd` guest từ console (`# shell: cd <path>`, `# shell: pwd
+    /// <path>`, `path=<p>` của `# shell: ls n=<n> path=<p>`): lưu lại và cập nhật nhãn `List` của
+    /// `Files (guest)` nếu cửa sổ đã có (chưa có thì [`Self::ingest_guest_files`] dùng khi dựng).
+    /// Trả `1` nếu nhãn List đã đổi.
+    pub fn ingest_guest_cwd(&self, cwd: &str) -> usize {
+        if !cwd.starts_with('/') {
+            return 0;
+        }
+        let Ok(mut h) = self.hub.lock() else {
+            return 0;
+        };
+        h.guest_cwd = String::from(cwd);
+        h.gw.backend_mut().set_guest_cwd(String::from(cwd));
+        let mut applied = 0usize;
+        let deliveries = h.gw.with_tree(|tree| {
+            if let Some(list) = guest_files_list_id(tree) {
+                if tree
+                    .get(list)
+                    .is_some_and(|n| n.label.as_deref() != Some(cwd))
+                {
+                    tree.update_node(list, |n| n.label = Some(String::from(cwd)));
+                    applied = 1;
+                }
+            }
+        });
+        h.dispatch(deliveries);
+        applied
+    }
+
+    /// **`KT-822`** — nội dung `cat <path>` bắt từ console (giữa lệnh và dòng `# shell: cat ok
+    /// bytes=<n> first=…`) → cập nhật nút `Preview` (Role::Label, `Value::Text`) trong cửa sổ
+    /// `Files`: nhãn `Preview: <path>`. Trả `1` nếu nút Preview tồn tại và đã cập nhật.
+    pub fn ingest_guest_cat(&self, path: Option<&str>, content: &[u8]) -> usize {
+        let Ok(mut h) = self.hub.lock() else {
+            return 0;
+        };
+        let label = match path {
+            Some(p) => format!("Preview: {p}"),
+            None => String::from("Preview"),
+        };
+        let text = tail_chars(&String::from_utf8_lossy(content), MAX_CONSOLE_BYTES);
+        let mut applied = 0usize;
+        let deliveries = h.gw.with_tree(|tree| {
+            let Some(id) = preview_node_id(tree) else {
+                return;
+            };
+            if tree.update_node(id, |n| {
+                n.label = Some(label.clone());
+                n.value = Value::Text(text.clone());
+            }) {
+                applied = 1;
+            }
+        });
+        h.dispatch(deliveries);
         applied
     }
 
@@ -1125,6 +1231,40 @@ fn tail_chars(s: &str, max: usize) -> String {
         start += 1;
     }
     String::from(&s[start..])
+}
+
+/// **`KT-822`** — nút `List` con của cửa sổ `Files (guest)` (nếu đã dựng).
+fn guest_files_list_id(tree: &TreeStore) -> Option<NodeId> {
+    let win = tree
+        .snapshot()
+        .into_iter()
+        .find(|n| n.role == Role::Window && n.label.as_deref() == Some(GUEST_FILES_LABEL))?;
+    win.children
+        .iter()
+        .copied()
+        .find(|id| tree.get(*id).is_some_and(|n| n.role == Role::List))
+}
+
+/// **`KT-822`** — nút `Preview` (Role::Label) trong cửa sổ `Files` của workspace.
+fn preview_node_id(tree: &TreeStore) -> Option<NodeId> {
+    let files_win = tree
+        .snapshot()
+        .into_iter()
+        .find(|n| n.role == Role::Window && n.label.as_deref() == Some("Files"));
+    if let Some(win) = files_win {
+        if let Some(id) = win
+            .children
+            .iter()
+            .copied()
+            .find(|id| tree.get(*id).is_some_and(|n| n.role == Role::Label))
+        {
+            return Some(id);
+        }
+    }
+    tree.snapshot()
+        .into_iter()
+        .find(|n| n.role == Role::Label)
+        .map(|n| n.id)
 }
 
 #[cfg(test)]

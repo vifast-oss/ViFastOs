@@ -29,7 +29,7 @@ fn web_app_harness_node() {
         "harness web/app.js đỏ: stdout={stdout} stderr={stderr}"
     );
     assert!(
-        stdout.contains("webapp-ok A B C D E F G H"),
+        stdout.contains("webapp-ok A B C D E F G H I J"),
         "harness phải in đủ A/B/C/D/E/F/G/H, thấy: {stdout}"
     );
 }
@@ -69,4 +69,36 @@ fn web_index_co_a11y_toi_thieu() {
         app_js.contains("aria-label"),
         "app.js thiếu aria-label cho nút Mở/Xoá"
     );
+    // **`KT-822`** — File Manager guest: cwd, nút Lên (..), form mkdir/create/rename/save + lỗi.
+    for id in [
+        "guest-cwd",
+        "btn-guest-up",
+        "guest-mkdir-form",
+        "guest-mkdir-name",
+        "guest-create-form",
+        "guest-create-name",
+        "guest-create-text",
+        "guest-rename-form",
+        "guest-rename-to",
+        "guest-save-form",
+        "guest-edit-text",
+        "guest-error",
+    ] {
+        assert!(
+            html.contains(&format!("id=\"{id}\"")),
+            "index.html thiếu id={id} cho File Manager guest"
+        );
+    }
+    for label in [
+        "guest-mkdir-name",
+        "guest-create-name",
+        "guest-create-text",
+        "guest-rename-to",
+        "guest-edit-text",
+    ] {
+        assert!(
+            html.contains(&format!("for=\"{label}\"")),
+            "index.html thiếu <label for=\"{label}\">"
+        );
+    }
 }

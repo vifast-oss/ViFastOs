@@ -123,7 +123,35 @@
     <section>
       <h2>Tệp trên guest</h2>
       <p class="hint">Lấy từ <code>ls</code> thật; nút Mở/Xoá chạy <code>cat</code>/<code>rm</code> trên guest.</p>
+      <p class="hint">Thư mục hiện tại: <code id="guest-cwd" aria-live="polite">/</code></p>
+      <div class="row">
+        <button id="btn-guest-up" type="button" disabled>Lên (..)</button>
+      </div>
       <ul id="guest-list" class="files"></ul>
+      <form id="guest-mkdir-form" class="row">
+        <label for="guest-mkdir-name">Thư mục mới</label>
+        <input id="guest-mkdir-name" type="text" placeholder="vd: app" style="flex:1">
+        <button id="btn-guest-mkdir" type="submit">Tạo thư mục</button>
+      </form>
+      <form id="guest-create-form" class="row">
+        <label for="guest-create-name">Tên tệp mới</label>
+        <input id="guest-create-name" type="text" placeholder="vd: cfg.txt" style="flex:1">
+        <label for="guest-create-text">Nội dung</label>
+        <input id="guest-create-text" type="text" placeholder="một dòng, tổng lệnh write ≤ 64 byte" style="flex:1">
+        <button id="btn-guest-create" type="submit">Tạo tệp</button>
+      </form>
+      <form id="guest-rename-form" class="row">
+        <span id="guest-rename-info" class="hint">Chọn Đổi tên trên một tệp</span>
+        <label for="guest-rename-to">Tên mới</label>
+        <input id="guest-rename-to" type="text" placeholder="vd: b.txt" style="flex:1">
+        <button id="btn-guest-rename" type="submit">Đổi tên</button>
+      </form>
+      <form id="guest-save-form" class="row">
+        <label for="guest-edit-text">Nội dung tệp đang mở</label>
+        <input id="guest-edit-text" type="text" placeholder="bấm Mở một tệp để sửa" style="flex:1">
+        <button id="btn-guest-save" type="submit">Lưu (write + sync)</button>
+      </form>
+      <p id="guest-error" class="hint" role="alert" aria-live="assertive"></p>
     </section>
 
     <section style="grid-column: 1 / -1">

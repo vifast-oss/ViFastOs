@@ -61,6 +61,21 @@ impl LiveGuestWorkspace {
     pub fn send_guest_command(&mut self, cmd: &str) -> Result<(), String> {
         self.inner.send_guest_command(cmd)
     }
+
+    /// **`KT-822`** — đăng ký một mục guest kèm loại (`f`/`d`/`l`) và đường dẫn tuyệt đối.
+    pub fn register_guest_entry(&mut self, node: NodeId, kind: char, path: String) {
+        self.inner.register_guest_entry(node, kind, path);
+    }
+
+    /// **`KT-822`** — nút `List` của `Files (guest)` nhận `up`/`mkdir`/`create`.
+    pub fn set_guest_list(&mut self, node: NodeId) {
+        self.inner.set_guest_list(node);
+    }
+
+    /// **`KT-822`** — `cwd` hiện tại của guest.
+    pub fn set_guest_cwd(&mut self, cwd: String) {
+        self.inner.set_guest_cwd(cwd)
+    }
 }
 
 impl AppBackend for LiveGuestWorkspace {
