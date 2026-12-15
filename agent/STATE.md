@@ -5,26 +5,30 @@ Lịch sử trước đợt dọn lưu tại tag **`docs-archive-2026-12`**.
 
 ```
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-15 (D2-373: kế hoạch OS cơ bản có giao diện U1→U3) ===
-HEAD          : `47bfdc9f` (U1 xong mã: `KT-820..KT-824`; e2e 18/18; chờ `check`+T2+nightly): LiveGuestWorkspace + lọc Terminal + web tự RequestWrite; `KT-820` launcher; `KT-822`/`KT-823`/`port-fix` đang ở worktree) — **T2 #89 PASS 103/103 `@47e64d1f`** (wall 918138 ms, `build-inputs=ae6aae5f8b590458`, `kernel-inputs=aa3c2dae5412fa8f`) + **nightly #20 PASS 3/3 `@47e64d1f`** (L1 563 s, Miri 779 s, đột biến 2928 s; `dirty=0`, `inputs=ae6aae5f8b590458`) + **soak 7/7 `@8be1286b`** (riscv64 1000/1000, aarch64 1000/1000, x86_64 600/600, x86_64-max 600/600 + 3 ảnh sản phẩm; `inputs=ae6aae5f8b590458`) — `G4` ĐẠT trên kernel mới; `check` PASS (167,8 s); **nợ #5 (IOMMU 5 ca) + #6 (UEFI 66 ca) đã đóng** (`KT-810`/`KT-811`); **M1 termsrv** (`user/termsrv` 8 ca host, `KT-814`); gateway host: policy chặn lệnh ghép phá huỷ + rò `guest_files` (`KT-807`), web Files/reconnect/run-version/confirm-queue + harness node (`KT-808`), WS header no read-ahead + hub prompt-gate trần 1,5 s + `/audit?since` (`KT-813`), renderer underflow + wrap biên (`KT-809`).
+HEAD          : `25daa10a` — **U1 ĐÓNG**: `KT-820..KT-824` DONE; **T2 #90 PASS `@aada5e10`** (941468 ms, `build-inputs=25f67a98e6b956b4`, `kernel-inputs=aa3c2dae5412fa8f`, 103 bước) + **nightly #21 PASS 3/3 `@aada5e10`** (L1 566 s, Miri 876 s, đột biến 2982 s) + **soak 7/7 `@25daa10a`** (176/560/792/798 s + 13/13/14 s, `G4` ĐẠT) + `check` PASS 171,9 s; e2e 18/18; 1 flake T-INFRA UART x86 đã ghi log.
 KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2–G4 một phần**; **G5 ĐẠT mức QEMU** (host SVG/PNG + renderer **trong guest** font 16×16).
-                **Đợt kế tiếp (`D2-373`, `KT-820..KT-831`)**: 3 chặng đưa lên OS cơ bản có giao diện (`docs/KE-HOACH-OS-CO-BAN-GIAO-DIEN.md`):
-                **U1** (Web Desktop đĩa bền `./bin/vifast ui os`, 0 kernel/spec) → **U2** (`profile-general`: `termsrv`, `DM-02`/`13`/`14`, `fssrv`) → **U3** (`product-desktop` native QEMU + `user/uigw`).
-ĐIỂM VÀO      : `docs/KE-HOACH-OS-CO-BAN-GIAO-DIEN.md` (`D2-373`) · `./bin/vifast agentctl next --project v2` (`KT-820`) ·
-                `./bin/vifast ui` (demo) · `./bin/vifast ui live --fs --render /tmp/ui.svg` (QEMU thật) ·
-                `agent/reports/BRIEFING-Agent0-G1G5.md` · `agent/NOW.md` · `agent/JOURNAL/g1a-bridge.md` (§3a–§3r)
-CỔNG GẦN NHẤT : **T2 #89 PASS 103/103 `@47e64d1f`** (wall 918138 ms, `build-inputs=ae6aae5f8b590458`, `kernel-inputs=aa3c2dae5412fa8f`, `dirty=0`).
-                **nightly #20 PASS 3/3 `@47e64d1f` cây SẠCH** (`dirty=0`, `inputs=ae6aae5f8b590458`): L1-full 563 s + Miri 779 s + đột biến 2928 s.
-                **soak 7/7 `@8be1286b` cây SẠCH** (`inputs=ae6aae5f8b590458`): riscv64 1000/1000 169 s, aarch64 1000/1000 368 s,
-                x86_64 600/600 499 s, x86_64-max 600/600 546 s, 3 ảnh sản phẩm 12/11/15 s — `G4` K6 ĐẠT trên kernel mới.
-                Lượt #11 từng xanh nhưng `dirty=1` bị từ chối (`E_BUILD_DIRTY`) — bài học: **không sửa tệp khi cổng/nightly đang chạy**.
+                **Đợt `D2-373` (`KT-820..KT-831`)**: **U1 xong 2026-12-15** (Web Desktop đĩa bền `./bin/vifast ui os`, 0 kernel/spec) → **U2** (`profile-general`: `KT-825` `DM-02` MAX_PROCS 6→12, `KT-740` M2/M3 `termsrv`, `KT-826` multi-spawn, `KT-827` watchdog, `KT-741`/`KT-742` `fssrv`) → **U3** (`product-desktop` native + `user/uigw`).
+                Kế tiếp: **`KT-825`** (READY, `DM-02`) và **`KT-740` M2/M3** (READY, `termsrv.elf` + shell client `term.vidl`).
+ĐIỂM VÀO      : `docs/KE-HOACH-OS-CO-BAN-GIAO-DIEN.md` (`D2-373`) · `./bin/vifast ui os --disk os.img` (U1) · `bash test/boot/uigw-os-e2e.sh` (e2e U1) ·
+                `./bin/vifast ui` (demo) · `./bin/vifast ui live --fs --render /tmp/ui.svg` (QEMU thật) · `agent/NOW.md` · `agent/JOURNAL/g1a-bridge.md`
+CỔNG GẦN NHẤT : **T2 #90 PASS 103/103 `@aada5e10`** (wall 941468 ms, `build-inputs=25f67a98e6b956b4`, `kernel-inputs=aa3c2dae5412fa8f`, `dirty=0`).
+                **nightly #21 PASS 3/3 `@aada5e10` cây SẠCH** (`inputs=25f67a98e6b956b4`): L1-full 566 s + Miri 876 s + đột biến 2982 s.
+                **soak 7/7 `@25daa10a` cây SẠCH** (`inputs=25f67a98e6b956b4`): riscv64 1000/1000 176 s, aarch64 1000/1000 560 s,
+                x86_64 600/600 792 s, x86_64-max 600/600 798 s, 3 ảnh sản phẩm 13/13/14 s — `G4` K6 ĐẠT.
+                Lượt soak đầu (bước 6 product-x86_64) FAIL do flake UART `exit` không tới shell (`yield budget`), đã ghi
+                `agent/JOURNAL/flake-product-x86_64-20261215.log` + chạy lại phân loại 11/11 PASS cùng inputs (D2-07).
 G5            : ĐẠT mức **host + guest** — `render --out ui.svg|ui.png`: SVG (3 cột, clipPath) + **PNG** bằng font 16×16
                 (`glyph16`: tiếng Việt đủ dấu + CJK; ASCII phóng 2× nên nét 8×8 cũ giữ nguyên); renderer **trong guest**
                 (`gpusrv::render`) vẽ cùng cây và xanh trong cổng (PPM riêng `ui.ppm`, `ui_ppm.py`); `--from-log` phát lại log không cần QEMU.
 KIẾN TRÚC     : 5 tầng + Lõi Kép (`StaticStore` + `UntypedStore`), 0 driver trong kernel, 3 arch + UEFI, `spawn` 0-ABI (`KT-731`),
 K6            : 19 ĐẠT / 2 MỘT PHẦN (`N1`, `N3`) / 0 KHÔNG / 1 N/A — bảng `agent/JOURNAL/K6-EVIDENCE-CURRENT.md`.
-TASK          : **59 DONE trong QUEUE** (59 task); `KT-733–KT-739` DONE; `KT-743–KT-817` DONE; `KT-819` DONE (`D2-373`);
-                **READY**: `KT-820`, `KT-821`, `KT-740` (M2/M3 `termsrv`);
-                **BLOCKED**: `KT-822–KT-831` (chuỗi phụ thuộc U1→U3), `KT-741/742`, `KT-732`; `DM-08` chờ A0.
-ĐANG CHẠY    : Đợt **`D2-373`** (`KT-820..KT-831`) bắt đầu ngay với **Chặng 1 U1** (`KT-820` launcher `./bin/vifast ui os` + `KT-821` `LiveGuestWorkspace` sạch, chạy song song được ở 2 worktree, 0 kernel/spec, lặp T0/T1 và gom T2 ở `KT-824`).
+TASK          : **60 DONE trong QUEUE** (60 task); U1 `KT-820…KT-824` DONE; `KT-819` DONE (`D2-373`); `KT-733–KT-739`, `KT-743–KT-817` DONE;
+                **READY**: `KT-825` (`DM-02`, U2), `KT-740` (M2/M3 `termsrv`);
+                **BLOCKED**: `KT-826`, `KT-827`, `KT-828..KT-831` (chuỗi U2→U3), `KT-741/742`, `KT-732`; `DM-08` chờ A0.
+ĐANG CHẠY    : **U1 ĐÓNG** (2026-12-15): `./bin/vifast ui os --disk os.img` dùng được từ trình duyệt — Terminal sạch, Files guest
+                (cwd/up/mkdir/create/open→Preview/save/rename/delete), System (uname/uptime/date/free/df + nút nguồn), Processes kill,
+                Ứng dụng spawn, Local tự lease, Agent/Remote vẫn Confirm cho rm/mv/write/kill/reboot/shutdown; e2e 2 boot cùng đĩa 18/18.
+                Kế tiếp: **U2** — `KT-825` (`DM-02`: `MAX_PROCS` 6→12 **chỉ `profile-general`**, giữ Mission 0 đổi byte) + `KT-740` M2/M3
+                (`termsrv.elf` + shell client `term.vidl`, 0-ABI); sau đó `KT-826`/`KT-827`; gom 1 T2 `--no-cache` + 1 `nightly --core`.
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===
 ```

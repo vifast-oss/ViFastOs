@@ -82,20 +82,20 @@
 
 Đặc tả chi tiết, thiết kế từng task, test đỏ-trước và DAG phụ thuộc xem tại [`../docs/KE-HOACH-OS-CO-BAN-GIAO-DIEN.md`](../docs/KE-HOACH-OS-CO-BAN-GIAO-DIEN.md).
 
-- **Bắt đầu ngay**: `./bin/vifast agentctl next --project v2` → **`KT-824`** (chốt cổng U1) rồi **`KT-740`** M2–M3 (U2, chờ `DM-02`/`DM-04`).
-- **Chặng 1 — U1 (`KT-820..KT-824`, 0 dòng `kernel/`, 0 dòng `spec/`) — xong phần mã, đang chốt cổng**:
+- **Bắt đầu ngay**: `./bin/vifast agentctl next --project v2` → **`KT-825`** (`DM-02`, U2) hoặc **`KT-740`** M2–M3 (`termsrv.elf` + shell client `term.vidl`).
+- **Chặng 1 — U1 (`KT-820..KT-824`, 0 dòng `kernel/`, 0 dòng `spec/`) — ĐÓNG 2026-12-15 (T2 #90 + nightly #21 + soak 7/7)**:
   - `KT-820` **DONE**: `tools/uigw-os.sh` + `./bin/vifast ui os|start` (OpenSBI đa nền tảng, đĩa cũ **không** format lại, `--smoke`, `--self-check` 4/4 PASS).
   - `KT-821` **DONE**: `LiveGuestWorkspace` (hub `--serial` mặc định Live; `--demo-workspace` giữ demo), lọc `ps-frame`/poll khỏi Terminal (giữ `--log` nguyên văn), web `Local` tự `RequestWrite`.
   - `KT-822` **DONE**: File Manager guest (`cwd`/`Lên (..)`/`mkdir`/`create`/`open`→`cat` Preview/`save`→`write`+`sync`/`rename`→`mv`/`delete`→`rm`; lệnh vượt `MAX_LINE` bị từ chối fail-closed, không cắt).
   - `KT-823` **DONE**: cửa sổ `System` (`uname`/`uptime`/`date`/`free`/`df` + nút nguồn), policy thêm `reboot`/`shutdown`/`poweroff`/`mv`/`write`/`truncate` + `save`/`rename`/`create` (Agent/Remote ⇒ NeedsConfirm), `kill`/`spawn` (Ứng dụng), poll 8 s nhường lệnh người dùng.
-  - `KT-824` **chờ cổng**: `test/boot/uigw-os-e2e.sh` PASS 18/18 (2 boot cùng đĩa), `tools/uigw-live.sh --all --seconds 10` exit 0, docs `ui os`; đang chạy `check` → T2 `--fast --no-cache` → `nightly --core` (đổi `boot/` ⇒ `NIGHTLY=required`).
+  - `KT-824` **DONE**: `test/boot/uigw-os-e2e.sh` PASS 18/18 (2 boot cùng đĩa), `tools/uigw-live.sh --all --seconds 10` exit 0, docs `ui os`; `check` PASS 171,9 s; **T2 #90 PASS `@aada5e10`** (941468 ms, `build-inputs=25f67a98e6b956b4`, `kernel-inputs=aa3c2dae5412fa8f`); **nightly #21 PASS 3/3 `@aada5e10`** (L1 566 s, Miri 876 s, đột biến 2982 s); **soak 7/7 `@25daa10a`** (176/560/792/798 s + 13/13/14 s; `inputs=25f67a98e6b956b4`) — `G4` ĐẠT. Ghi T-INFRA: lượt soak đầu FAIL bước 6 do flake UART (`agent/JOURNAL/flake-product-x86_64-20261215.log`; chạy lại phân loại 11/11 PASS cùng inputs).
 - **Vá ngoài U1 trong đêm**: `wfi` gói `cfg(target_arch="aarch64")` (`KT-811`; check 110 chạy được trên host x86_64), `boot/uefi-*/run.sh` dò cặp firmware Homebrew/AAVMF/OVMF, và `KT-819` tương thích đa nền tảng (fallback `python3`, `sha256`, `llvm-strip` theo sysroot, `lsof`→`/proc`, docs "Yêu cầu môi trường").
 - **Chặng 2 — U2 (`KT-740` M2/M3, `KT-825..KT-827`, `KT-741`, `KT-742`)**:
   - **Chỉ mở rộng trên `profile-general`** (giữ Mission `StaticStore` **0 đổi byte**): `KT-825` (`DM-02`: `MAX_PROCS` 6→12 `[TK]` + rig `termsrv`), `KT-740` M2/M3 (`termsrv.elf` + shell `term.vidl`), `KT-826` (`DM-13`: multi-`spawn` + thu hồi VSpace/TCB + `ps`/`kill` con), `KT-827` (`DM-14`: watchdog theo tiến bộ `last_activity`, không nới `600 s`).
   - Gom **1 lượt T2 `--no-cache` + 1 lượt `nightly --core`** sau khi hợp nhất cụm kernel U2; nối tiếp `KT-741` (`fssrv` Files) → `KT-742` (`DM-11` audit bền trên `fssrv`).
 - **Chặng 3 — U3 (`KT-828..KT-831`)**:
   - `KT-828` (`KeyEvent` đầy đủ trong `vifast-virtio`) → `KT-829` (ảnh `product-desktop`: Terminal 80×24 tiếng Việt 8×16 sống + `test/boot/desktop.sh`) → `KT-830` (renderer `gpusrv` đa panel/focus/Confirm/dirty-rect) → `KT-831` (`user/uigw` hợp nhất Native + Web + Agent + `./bin/vifast ui desktop`).
-- **Bằng chứng đã chốt trên HEAD trước kế hoạch (`6fceca3`)**: T2 #89 PASS 103/103 `@47e64d1f`, nightly #20 PASS 3/3 `@47e64d1f` (`inputs=ae6aae5f8b590458`), soak 7/7 `@8be1286b` (`G4` ĐẠT). Đợt U1 có sửa `boot/` (wfi + firmware) ⇒ `scope --since` đòi **T2 + nightly mới**; chạy một lượt gộp sau `KT-824` (kết quả ghi vào `STATE`/`K6-EVIDENCE-CURRENT`).
+- **Bằng chứng chốt U1 (`@aada5e10`, `inputs=25f67a98e6b956b4`)**: T2 #90 (103/103, 941468 ms) + nightly #21 (L1 566 s, Miri 876 s, đột biến 2982 s) + soak 7/7 `@25daa10a` (176/560/792/798 s + 13/13/14 s) — `G4` ĐẠT. Bằng chứng cũ (`@47e64d1f`, `inputs=ae6aae5f8b590458`) đã bị thay vì `boot/` đổi (wfi + firmware đa nền tảng).
 
 ## 8 việc gần nhất đã chốt
 
