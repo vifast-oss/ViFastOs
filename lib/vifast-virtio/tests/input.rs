@@ -11,16 +11,19 @@
 
 use vifast_virtio::features::F_VERSION_1;
 use vifast_virtio::input::{
-    decode_devids, decode_name, event_len, is_virtio_input, key_bit, key_to_ascii,
-    negotiated_features, InputConfigHeader, InputDevIds, InputError, InputEvent, KeyState,
-    ABSINFO_BYTES, CFG_BYTES, CFG_EV_BITS, CFG_HEADER_BYTES, CFG_ID_DEVIDS, CFG_ID_NAME,
-    CFG_SELECT_OFF, CFG_SIZE_OFF, CFG_SUBSEL_OFF, CFG_U_BYTES, CFG_U_OFF, DEVICE_ID_INPUT,
-    DEVIDS_BYTES, EVENT_BUFS, EVENT_BYTES, EV_ABS, EV_KEY, EV_REL, EV_SYN, KEY_0, KEY_1, KEY_9,
-    KEY_A, KEY_APOSTROPHE, KEY_BACKSLASH, KEY_BACKSPACE, KEY_COMMA, KEY_DOT, KEY_ENTER, KEY_EQUAL,
-    KEY_ESC, KEY_F1, KEY_GRAVE, KEY_L, KEY_LEFTBRACE, KEY_LEFTSHIFT, KEY_M, KEY_MINUS, KEY_P,
-    KEY_Q, KEY_RIGHTBRACE, KEY_RIGHTSHIFT, KEY_SEMICOLON, KEY_SLASH, KEY_SPACE, KEY_TAB, KEY_UP,
-    KEY_Z, MIN_QUEUE_SIZE, QUEUES_REQUIRED, QUEUE_SIZE, Q_EVENT, SYN_REPORT, VIRTIO_INPUT_F_REP,
-    VIRTIO_INPUT_F_VERSION_1, VIRTIO_INPUT_KEYBOARD, VIRTIO_INPUT_KEYBOARD_MODERN_ONLY,
+    decode_devids, decode_name, event_len, is_alt, is_caps_lock, is_ctrl, is_shift,
+    is_virtio_input, key_bit, key_to_ascii, negotiated_features, InputConfigHeader, InputDevIds,
+    InputError, InputEvent, KeyEvent, KeyState, ABSINFO_BYTES, CFG_BYTES, CFG_EV_BITS,
+    CFG_HEADER_BYTES, CFG_ID_DEVIDS, CFG_ID_NAME, CFG_SELECT_OFF, CFG_SIZE_OFF, CFG_SUBSEL_OFF,
+    CFG_U_BYTES, CFG_U_OFF, DEVICE_ID_INPUT, DEVIDS_BYTES, EVENT_BUFS, EVENT_BYTES, EV_ABS, EV_KEY,
+    EV_REL, EV_SYN, KEY_0, KEY_1, KEY_9, KEY_A, KEY_APOSTROPHE, KEY_BACKSLASH, KEY_BACKSPACE,
+    KEY_CAPSLOCK, KEY_COMMA, KEY_DELETE, KEY_DOT, KEY_DOWN, KEY_END, KEY_ENTER, KEY_EQUAL, KEY_ESC,
+    KEY_EVENT_MAX_BYTES, KEY_F1, KEY_GRAVE, KEY_HOME, KEY_INSERT, KEY_L, KEY_LEFT, KEY_LEFTALT,
+    KEY_LEFTBRACE, KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_M, KEY_MINUS, KEY_P, KEY_PAGEDOWN, KEY_PAGEUP,
+    KEY_Q, KEY_RIGHT, KEY_RIGHTALT, KEY_RIGHTBRACE, KEY_RIGHTCTRL, KEY_RIGHTSHIFT, KEY_SEMICOLON,
+    KEY_SLASH, KEY_SPACE, KEY_TAB, KEY_UP, KEY_Z, MIN_QUEUE_SIZE, QUEUES_REQUIRED, QUEUE_SIZE,
+    Q_EVENT, SYN_REPORT, VIRTIO_INPUT_F_REP, VIRTIO_INPUT_F_VERSION_1, VIRTIO_INPUT_KEYBOARD,
+    VIRTIO_INPUT_KEYBOARD_MODERN_ONLY,
 };
 use vifast_virtio::pci::{VirtioKind, VENDOR_VIRTIO};
 
@@ -499,4 +502,406 @@ fn hang_so_select_khop_spec() {
     // Bốn loại event mà driver phân biệt (spec 1.2 §5.8.6).
     assert_eq!((EV_SYN, EV_KEY, EV_REL, EV_ABS), (0, 1, 2, 3));
     assert_eq!(SYN_REPORT, 0);
+}
+
+// ---------------------------------------------------------------- (F) KeyEvent đầy đủ (KT-828)
+
+/// Sự kiện phím xuống/nhả như QEMU phát (`value = 1` / `0`).
+fn down(code: u16) -> InputEvent {
+    InputEvent::new(EV_KEY, code, 1)
+}
+
+fn up(code: u16) -> InputEvent {
+    InputEvent::new(EV_KEY, code, 0)
+}
+
+/// Nuốt cả chuỗi sự kiện, gom các `KeyEvent` sinh ra (giữ thứ tự).
+fn feed_all(state: &mut KeyState, events: &[InputEvent]) -> Vec<KeyEvent> {
+    let mut out = Vec::new();
+    for &event in events {
+        if let Some(key) = state.feed_event(event) {
+            out.push(key);
+        }
+    }
+    out
+}
+
+#[test]
+fn key_event_phim_dieu_huong_va_nut_dieu_khien() {
+    let cases = [
+        (KEY_ENTER, KeyEvent::Enter),
+        (KEY_BACKSPACE, KeyEvent::Backspace),
+        (KEY_TAB, KeyEvent::Tab),
+        (KEY_ESC, KeyEvent::Esc),
+        (KEY_UP, KeyEvent::Up),
+        (KEY_DOWN, KeyEvent::Down),
+        (KEY_LEFT, KeyEvent::Left),
+        (KEY_RIGHT, KeyEvent::Right),
+        (KEY_HOME, KeyEvent::Home),
+        (KEY_END, KeyEvent::End),
+        (KEY_PAGEUP, KeyEvent::PgUp),
+        (KEY_PAGEDOWN, KeyEvent::PgDn),
+        (KEY_DELETE, KeyEvent::Delete),
+    ];
+    for (code, want) in cases {
+        let mut state = KeyState::new();
+        assert_eq!(
+            state.feed_event(down(code)),
+            Some(want),
+            "phím xuống code {code}"
+        );
+        assert_eq!(
+            state.feed_event(up(code)),
+            None,
+            "phím nhả code {code} không sinh sự kiện"
+        );
+        // `EV_SYN`/`EV_REL`/`EV_ABS` không phải phím — không sinh sự kiện, không đổi trạng thái.
+        assert_eq!(
+            state.feed_event(InputEvent::new(EV_SYN, SYN_REPORT, 0)),
+            None
+        );
+        assert_eq!(state.feed_event(InputEvent::new(EV_REL, 0, 1)), None);
+        assert_eq!(state.feed_event(InputEvent::new(EV_ABS, 0, 1)), None);
+    }
+    // Ca âm: `Insert` không có biến thể trong `KeyEvent` của đặc tả KT-828 nên trả `None`;
+    // phím lạ (F1) cũng `None` — không bịa sự kiện.
+    let mut state = KeyState::new();
+    assert_eq!(state.feed_event(down(KEY_INSERT)), None);
+    assert_eq!(state.feed_event(down(KEY_F1)), None);
+}
+
+#[test]
+fn key_event_shift_va_capslock() {
+    let mut state = KeyState::new();
+    assert!(!state.shift());
+    assert!(!state.caps_lock());
+    // Shift trái: A ⇒ 'A'; nhả A ⇒ None; nhả Shift ⇒ 'a' trở lại.
+    assert_eq!(state.feed_event(down(KEY_LEFTSHIFT)), None);
+    assert!(state.shift());
+    assert_eq!(state.feed_event(down(KEY_A)), Some(KeyEvent::Char('A')));
+    assert_eq!(state.feed_event(up(KEY_A)), None);
+    assert_eq!(state.feed_event(up(KEY_LEFTSHIFT)), None);
+    assert!(!state.shift());
+    assert_eq!(state.feed_event(down(KEY_A)), Some(KeyEvent::Char('a')));
+    // Shift phải cũng bật Shift.
+    assert_eq!(state.feed_event(down(KEY_RIGHTSHIFT)), None);
+    assert!(state.shift());
+    assert_eq!(state.feed_event(down(KEY_A)), Some(KeyEvent::Char('A')));
+    assert_eq!(state.feed_event(up(KEY_A)), None);
+    assert_eq!(state.feed_event(up(KEY_RIGHTSHIFT)), None);
+    // CapsLock: toggle **trên key-down** (value=1) — nhả không toggle.
+    assert_eq!(state.feed_event(down(KEY_CAPSLOCK)), None);
+    assert!(state.caps_lock());
+    assert_eq!(state.feed_event(up(KEY_CAPSLOCK)), None);
+    assert!(state.caps_lock(), "nhả CapsLock không toggle lần nữa");
+    assert_eq!(state.feed_event(down(KEY_A)), Some(KeyEvent::Char('A')));
+    // Tự lặp (value=2) không toggle lại.
+    assert_eq!(
+        state.feed_event(InputEvent::new(EV_KEY, KEY_CAPSLOCK, 2)),
+        None
+    );
+    assert!(state.caps_lock());
+    // Shift + CapsLock ⇒ chữ thường (XOR, như bàn phím thật).
+    assert_eq!(state.feed_event(down(KEY_LEFTSHIFT)), None);
+    assert_eq!(state.feed_event(down(KEY_A)), Some(KeyEvent::Char('a')));
+    assert_eq!(state.feed_event(up(KEY_A)), None);
+    assert_eq!(state.feed_event(up(KEY_LEFTSHIFT)), None);
+    // CapsLock không đổi số/ký hiệu; Shift vẫn đổi chữ số thành ký hiệu.
+    assert_eq!(state.feed_event(down(KEY_1)), Some(KeyEvent::Char('1')));
+    assert_eq!(state.feed_event(up(KEY_1)), None);
+    assert_eq!(state.feed_event(down(KEY_LEFTSHIFT)), None);
+    assert_eq!(state.feed_event(down(KEY_1)), Some(KeyEvent::Char('!')));
+    assert_eq!(state.feed_event(up(KEY_1)), None);
+    assert_eq!(state.feed_event(up(KEY_LEFTSHIFT)), None);
+    // Toggle tắt.
+    assert_eq!(state.feed_event(down(KEY_CAPSLOCK)), None);
+    assert!(!state.caps_lock());
+    assert_eq!(state.feed_event(down(KEY_A)), Some(KeyEvent::Char('a')));
+    assert_eq!(state.feed_event(up(KEY_A)), None);
+    assert_eq!(state.feed_event(up(KEY_CAPSLOCK)), None);
+    assert!(!state.caps_lock());
+}
+
+#[test]
+fn key_event_ctrl_alt_va_thu_tu_modifier() {
+    // KEY_C = 46 (hàng dưới `KEY_Z..=KEY_M`: z x c … — KHÔNG phải `KEY_A + 2` = KEY_D = 32).
+    let key_c = KEY_Z + 2;
+    let mut state = KeyState::new();
+    // Ctrl trái + C ⇒ Ctrl('c') (ký tự gốc, chữ thường).
+    assert_eq!(state.feed_event(down(KEY_LEFTCTRL)), None);
+    assert!(state.ctrl());
+    assert_eq!(state.feed_event(down(key_c)), Some(KeyEvent::Ctrl('c')));
+    assert_eq!(state.feed_event(up(key_c)), None);
+    assert_eq!(state.feed_event(up(KEY_LEFTCTRL)), None);
+    assert!(!state.ctrl());
+    // Ctrl phải cũng được theo dõi.
+    assert_eq!(state.feed_event(down(KEY_RIGHTCTRL)), None);
+    assert!(state.ctrl());
+    assert_eq!(state.feed_event(down(key_c)), Some(KeyEvent::Ctrl('c')));
+    assert_eq!(state.feed_event(up(key_c)), None);
+    assert_eq!(state.feed_event(up(KEY_RIGHTCTRL)), None);
+    assert!(!state.ctrl());
+    // Ctrl + Shift + A ⇒ Ctrl('a') — Ctrl lấy ký tự **gốc**, bất kể Shift/CapsLock.
+    assert_eq!(state.feed_event(down(KEY_LEFTSHIFT)), None);
+    assert_eq!(state.feed_event(down(KEY_LEFTCTRL)), None);
+    assert_eq!(state.feed_event(down(KEY_A)), Some(KeyEvent::Ctrl('a')));
+    assert_eq!(state.feed_event(up(KEY_A)), None);
+    assert_eq!(state.feed_event(up(KEY_LEFTCTRL)), None);
+    assert_eq!(state.feed_event(up(KEY_LEFTSHIFT)), None);
+    // Alt trái + 1 ⇒ Alt('1').
+    assert_eq!(state.feed_event(down(KEY_LEFTALT)), None);
+    assert!(state.alt());
+    assert_eq!(state.feed_event(down(KEY_1)), Some(KeyEvent::Alt('1')));
+    assert_eq!(state.feed_event(up(KEY_1)), None);
+    assert_eq!(state.feed_event(up(KEY_LEFTALT)), None);
+    assert!(!state.alt());
+    // Alt phải cũng vậy.
+    assert_eq!(state.feed_event(down(KEY_RIGHTALT)), None);
+    assert!(state.alt());
+    assert_eq!(state.feed_event(down(KEY_1)), Some(KeyEvent::Alt('1')));
+    assert_eq!(state.feed_event(up(KEY_1)), None);
+    assert_eq!(state.feed_event(up(KEY_RIGHTALT)), None);
+    assert!(!state.alt());
+    // Alt theo ký tự **hiệu lực** (Shift đổi số → ký hiệu; CapsLock đổi chữ cái như `Char`).
+    assert_eq!(state.feed_event(down(KEY_LEFTALT)), None);
+    assert_eq!(state.feed_event(down(KEY_LEFTSHIFT)), None);
+    assert_eq!(state.feed_event(down(KEY_1)), Some(KeyEvent::Alt('!')));
+    assert_eq!(state.feed_event(up(KEY_1)), None);
+    assert_eq!(state.feed_event(up(KEY_LEFTSHIFT)), None);
+    assert_eq!(state.feed_event(down(KEY_CAPSLOCK)), None);
+    assert_eq!(state.feed_event(down(KEY_A)), Some(KeyEvent::Alt('A')));
+    assert_eq!(state.feed_event(up(KEY_A)), None);
+    assert_eq!(state.feed_event(down(KEY_CAPSLOCK)), None);
+    // Ctrl thắng Alt khi cả hai cùng giữ.
+    assert_eq!(state.feed_event(down(KEY_LEFTCTRL)), None);
+    assert_eq!(state.feed_event(down(key_c)), Some(KeyEvent::Ctrl('c')));
+    assert_eq!(state.feed_event(up(key_c)), None);
+    assert_eq!(state.feed_event(up(KEY_LEFTCTRL)), None);
+    assert_eq!(state.feed_event(up(KEY_LEFTALT)), None);
+    assert!(!state.ctrl() && !state.alt());
+}
+
+#[test]
+fn key_event_term_bytes_va_ascii() {
+    let cases: &[(KeyEvent, &[u8])] = &[
+        (KeyEvent::Char('A'), "A".as_bytes()),
+        (KeyEvent::Char(' '), " ".as_bytes()),
+        (KeyEvent::Char('é'), "é".as_bytes()),
+        (KeyEvent::Enter, "\n".as_bytes()),
+        (KeyEvent::Backspace, &[0x08][..]),
+        (KeyEvent::Tab, "\t".as_bytes()),
+        (KeyEvent::Esc, &[0x1b][..]),
+        (KeyEvent::Up, b"\x1b[A"),
+        (KeyEvent::Down, b"\x1b[B"),
+        (KeyEvent::Right, b"\x1b[C"),
+        (KeyEvent::Left, b"\x1b[D"),
+        (KeyEvent::Home, b"\x1b[H"),
+        (KeyEvent::End, b"\x1b[F"),
+        (KeyEvent::PgUp, b"\x1b[5~"),
+        (KeyEvent::PgDn, b"\x1b[6~"),
+        (KeyEvent::Delete, b"\x1b[3~"),
+        (KeyEvent::Ctrl('c'), &[0x03][..]),
+        (KeyEvent::Ctrl('a'), &[0x01][..]),
+        (KeyEvent::Ctrl('z'), &[0x1a][..]),
+        (KeyEvent::Ctrl('['), &[0x1b][..]),
+        (KeyEvent::Alt('1'), b"\x1b1"),
+        (KeyEvent::Alt('a'), b"\x1ba"),
+        (KeyEvent::Alt('é'), "\x1bé".as_bytes()),
+    ];
+    for (event, want) in cases {
+        let bytes = event.term_bytes();
+        assert_eq!(bytes.as_slice(), *want, "term_bytes của {event:?}");
+        assert_eq!(bytes.len(), want.len(), "len của {event:?}");
+        assert_eq!(bytes.is_empty(), want.is_empty());
+    }
+    // `as_ascii` — byte ASCII đơn cùng quy ước `key_to_ascii`; phím nhiều byte/modifier ⇒ None.
+    let ascii = [
+        (KeyEvent::Char('a'), Some(b'a')),
+        (KeyEvent::Char('A'), Some(b'A')),
+        (KeyEvent::Char(' '), Some(b' ')),
+        (KeyEvent::Char('é'), None),
+        (KeyEvent::Enter, Some(b'\n')),
+        (KeyEvent::Backspace, Some(0x08)),
+        (KeyEvent::Tab, Some(b'\t')),
+        (KeyEvent::Esc, Some(0x1b)),
+        (KeyEvent::Ctrl('c'), Some(0x03)),
+        (KeyEvent::Ctrl('['), Some(0x1b)),
+        (KeyEvent::Ctrl('1'), None),
+        (KeyEvent::Alt('1'), None),
+        (KeyEvent::Up, None),
+        (KeyEvent::Delete, None),
+    ];
+    for (event, want) in ascii {
+        assert_eq!(event.as_ascii(), want, "as_ascii của {event:?}");
+    }
+    // Ca biên: Alt + ký tự 4 byte UTF-8 = đúng sức chứa tối đa (ESC + 4).
+    let crab = KeyEvent::Alt('🦀');
+    assert_eq!(crab.term_bytes().len(), KEY_EVENT_MAX_BYTES);
+    assert_eq!(crab.term_bytes().as_slice(), "\x1b🦀".as_bytes());
+}
+
+#[test]
+fn key_event_hoi_quy_voi_ket_qua_bang_ascii_cu() {
+    // Bất biến tương thích ngược: phím nào `key_to_ascii` cũ sinh byte `b` thì `feed_event` sinh
+    // `KeyEvent` có `as_ascii() == Some(b)`; phím không có byte thì `KeyEvent` không được bịa
+    // byte ASCII (vẫn có thể là phím điều hướng có chuỗi escape).
+    for shift in [false, true] {
+        for code in 0..=0x2ffu16 {
+            let mut state = KeyState::new();
+            if shift {
+                assert_eq!(state.feed_event(down(KEY_LEFTSHIFT)), None);
+                assert!(state.shift());
+            }
+            let expected = key_to_ascii(code, shift);
+            let event = state.feed_event(down(code));
+            match expected {
+                Some(byte) => assert_eq!(
+                    event.and_then(|event| event.as_ascii()),
+                    Some(byte),
+                    "code {code} shift={shift}: key_to_ascii={byte:#04x}"
+                ),
+                None => assert_eq!(
+                    event.and_then(|event| event.as_ascii()),
+                    None,
+                    "code {code} shift={shift}: không được bịa byte ASCII"
+                ),
+            }
+        }
+    }
+}
+
+#[test]
+fn key_state_feed_cu_van_giu_nguyen_hanh_vi_ascii() {
+    // `feed` cũ chỉ theo dõi Shift và trả ASCII y hệt `key_to_ascii`; CapsLock/Ctrl/Alt không
+    // được làm đổi hành vi cũ (hợp đồng tương thích ngược KT-828).
+    let mut state = KeyState::new();
+    assert_eq!(state.feed_event(down(KEY_CAPSLOCK)), None);
+    assert!(state.caps_lock());
+    assert_eq!(state.feed_event(down(KEY_LEFTCTRL)), None);
+    assert_eq!(state.feed_event(down(KEY_LEFTALT)), None);
+    assert_eq!(
+        state.feed(down(KEY_A)),
+        Some(b'a'),
+        "`feed` cũ bỏ qua CapsLock/Ctrl/Alt"
+    );
+    assert_eq!(state.feed(up(KEY_A)), None);
+    assert_eq!(state.feed(down(KEY_1)), Some(b'1'));
+    assert_eq!(
+        state.feed(down(KEY_UP)),
+        None,
+        "`feed` cũ vẫn không có phím điều hướng"
+    );
+    // Shift cũ vẫn hoạt động y nguyên.
+    assert_eq!(state.feed(down(KEY_LEFTSHIFT)), None);
+    assert!(state.shift());
+    assert_eq!(state.feed(down(KEY_A)), Some(b'A'));
+    assert_eq!(state.feed(up(KEY_A)), None);
+    assert_eq!(state.feed(up(KEY_LEFTSHIFT)), None);
+    assert!(!state.shift());
+    // `feed` không xoá trạng thái modifier mới; `feed_event` vẫn nhả đúng.
+    assert_eq!(state.feed_event(up(KEY_LEFTCTRL)), None);
+    assert_eq!(state.feed_event(up(KEY_LEFTALT)), None);
+    assert_eq!(state.feed_event(down(KEY_CAPSLOCK)), None);
+    assert!(!state.ctrl() && !state.alt() && !state.caps_lock());
+}
+
+#[test]
+fn key_event_chuoi_qemu_that_shift_caps_ctrl_alt_enter_backspace_mui_ten() {
+    // Chuỗi sự kiện QEMU phát (mỗi lô kết thúc `EV_SYN/SYN_REPORT`) cho kịch bản đặc tả KT-828:
+    // Shift / CapsLock / Ctrl+C / Alt+1 / Backspace / Enter / bốn phím mũi tên.
+    let syn = InputEvent::new(EV_SYN, SYN_REPORT, 0);
+    let events = [
+        // `sendkey shift-a`
+        down(KEY_LEFTSHIFT),
+        down(KEY_A),
+        up(KEY_A),
+        up(KEY_LEFTSHIFT),
+        syn,
+        // `sendkey caps_lock` rồi `sendkey a`
+        down(KEY_CAPSLOCK),
+        up(KEY_CAPSLOCK),
+        down(KEY_A),
+        up(KEY_A),
+        syn,
+        // `sendkey caps_lock` (tắt lại) rồi `sendkey ctrl-c`
+        down(KEY_CAPSLOCK),
+        up(KEY_CAPSLOCK),
+        down(KEY_LEFTCTRL),
+        down(KEY_Z + 2),
+        up(KEY_Z + 2),
+        up(KEY_LEFTCTRL),
+        syn,
+        // `sendkey alt-1`
+        down(KEY_LEFTALT),
+        down(KEY_1),
+        up(KEY_1),
+        up(KEY_LEFTALT),
+        syn,
+        // `sendkey backspace`, `sendkey ret`, bốn phím mũi tên
+        down(KEY_BACKSPACE),
+        up(KEY_BACKSPACE),
+        down(KEY_ENTER),
+        up(KEY_ENTER),
+        down(KEY_UP),
+        up(KEY_UP),
+        down(KEY_DOWN),
+        up(KEY_DOWN),
+        down(KEY_LEFT),
+        up(KEY_LEFT),
+        down(KEY_RIGHT),
+        up(KEY_RIGHT),
+        syn,
+    ];
+    let mut state = KeyState::new();
+    let got = feed_all(&mut state, &events);
+    assert_eq!(
+        got,
+        vec![
+            KeyEvent::Char('A'),
+            KeyEvent::Char('A'),
+            KeyEvent::Ctrl('c'),
+            KeyEvent::Alt('1'),
+            KeyEvent::Backspace,
+            KeyEvent::Enter,
+            KeyEvent::Up,
+            KeyEvent::Down,
+            KeyEvent::Left,
+            KeyEvent::Right,
+        ]
+    );
+    assert!(
+        !state.shift() && !state.ctrl() && !state.alt() && !state.caps_lock(),
+        "sau cả chuỗi, không modifier nào còn giữ"
+    );
+}
+
+#[test]
+fn hang_so_modifier_va_dieu_huong_khop_linux() {
+    // Linux `include/uapi/linux/input-event-codes.h` (cùng bảng QEMU dùng) — khớp `inputsrv::term`.
+    assert_eq!(KEY_LEFTCTRL, 29);
+    assert_eq!(KEY_RIGHTCTRL, 97);
+    assert_eq!(KEY_LEFTALT, 56);
+    assert_eq!(KEY_RIGHTALT, 100);
+    assert_eq!(KEY_LEFTSHIFT, 42);
+    assert_eq!(KEY_RIGHTSHIFT, 54);
+    assert_eq!(KEY_CAPSLOCK, 58);
+    assert_eq!(KEY_HOME, 102);
+    assert_eq!(KEY_UP, 103);
+    assert_eq!(KEY_PAGEUP, 104);
+    assert_eq!(KEY_LEFT, 105);
+    assert_eq!(KEY_RIGHT, 106);
+    assert_eq!(KEY_END, 107);
+    assert_eq!(KEY_DOWN, 108);
+    assert_eq!(KEY_PAGEDOWN, 109);
+    assert_eq!(KEY_INSERT, 110);
+    assert_eq!(KEY_DELETE, 111);
+    assert!(is_shift(KEY_LEFTSHIFT) && is_shift(KEY_RIGHTSHIFT));
+    assert!(is_ctrl(KEY_LEFTCTRL) && is_ctrl(KEY_RIGHTCTRL));
+    assert!(is_alt(KEY_LEFTALT) && is_alt(KEY_RIGHTALT));
+    assert!(is_caps_lock(KEY_CAPSLOCK));
+    assert!(!is_shift(KEY_LEFTCTRL));
+    assert!(!is_ctrl(KEY_LEFTALT));
+    assert!(!is_alt(KEY_LEFTCTRL));
+    assert!(!is_caps_lock(KEY_A));
+    assert_eq!(KeyState::default(), KeyState::new());
 }

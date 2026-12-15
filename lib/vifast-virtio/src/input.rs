@@ -5,8 +5,9 @@
 //! # Phạm vi
 //!
 //! Chỉ phần **quyết định trên byte**: giải mã `virtio_input_config` (select/subsel/size + union),
-//! mã hoá/giải mã `virtio_input_event` 8 byte, đọc bitmap `EV_BITS`, và ánh xạ mã phím Linux
-//! (`input-event-codes.h`) sang ASCII. Không MMIO, không `unsafe`, không cấp phát ⇒ chạy host test
+//! mã hoá/giải mã `virtio_input_event` 8 byte, đọc bitmap `EV_BITS`, ánh xạ mã phím Linux
+//! (`input-event-codes.h`) sang ASCII, cùng máy trạng thái modifier + [`KeyEvent`] đầy đủ và
+//! chuỗi byte terminal (KT-828). Không MMIO, không `unsafe`, không cấp phát ⇒ chạy host test
 //! (D2-05: đỏ trước rồi mới xanh). Driver thật ở
 //! `kernel/vifast-plat-riscv64/src/virtio_input.rs` chỉ còn phần chạm thanh ghi + ring.
 //!
@@ -148,6 +149,8 @@ pub const KEY_RIGHTBRACE: u16 = 27;
 pub const KEY_ENTER: u16 = 28;
 /// `KEY_LEFTCTRL`.
 pub const KEY_LEFTCTRL: u16 = 29;
+/// `KEY_RIGHTCTRL` — mã 97 (không liền `KEY_LEFTCTRL` = 29).
+pub const KEY_RIGHTCTRL: u16 = 97;
 /// `KEY_A` — đầu dải `KEY_A..=KEY_L` (30..=38).
 pub const KEY_A: u16 = 30;
 /// `KEY_L` — cuối dải `KEY_A..=KEY_L`.
@@ -176,14 +179,34 @@ pub const KEY_SLASH: u16 = 53;
 pub const KEY_RIGHTSHIFT: u16 = 54;
 /// `KEY_LEFTALT`.
 pub const KEY_LEFTALT: u16 = 56;
+/// `KEY_RIGHTALT` — mã 100.
+pub const KEY_RIGHTALT: u16 = 100;
 /// `KEY_SPACE`.
 pub const KEY_SPACE: u16 = 57;
 /// `KEY_CAPSLOCK`.
 pub const KEY_CAPSLOCK: u16 = 58;
 /// `KEY_F1` — phím **không** sinh ASCII (dùng cho ca "mã lạ" của TAP).
 pub const KEY_F1: u16 = 59;
+/// `KEY_HOME` — phím **không** sinh ASCII (chuỗi escape `ESC [ H`).
+pub const KEY_HOME: u16 = 102;
 /// `KEY_UP` — phím **không** sinh ASCII.
 pub const KEY_UP: u16 = 103;
+/// `KEY_PAGEUP` — phím **không** sinh ASCII.
+pub const KEY_PAGEUP: u16 = 104;
+/// `KEY_LEFT` — phím **không** sinh ASCII.
+pub const KEY_LEFT: u16 = 105;
+/// `KEY_RIGHT` — phím **không** sinh ASCII.
+pub const KEY_RIGHT: u16 = 106;
+/// `KEY_END` — phím **không** sinh ASCII.
+pub const KEY_END: u16 = 107;
+/// `KEY_DOWN` — phím **không** sinh ASCII.
+pub const KEY_DOWN: u16 = 108;
+/// `KEY_PAGEDOWN` — phím **không** sinh ASCII.
+pub const KEY_PAGEDOWN: u16 = 109;
+/// `KEY_INSERT` — không có biến thể trong [`KeyEvent`] của KT-828 (giữ hằng theo bảng Linux).
+pub const KEY_INSERT: u16 = 110;
+/// `KEY_DELETE` — phím **không** sinh ASCII.
+pub const KEY_DELETE: u16 = 111;
 /// `KEY_LEFTMETA`.
 pub const KEY_LEFTMETA: u16 = 125;
 
@@ -196,6 +219,21 @@ pub const fn is_virtio_input(vendor: u16, device: u16) -> bool {
 /// `true` ⇔ `code` là phím Shift (trái **hoặc** phải) — phím **đổi trạng thái**, không sinh ký tự.
 pub const fn is_shift(code: u16) -> bool {
     code == KEY_LEFTSHIFT || code == KEY_RIGHTSHIFT
+}
+
+/// `true` ⇔ `code` là phím Ctrl (trái **hoặc** phải) — phím **đổi trạng thái**, không sinh ký tự.
+pub const fn is_ctrl(code: u16) -> bool {
+    code == KEY_LEFTCTRL || code == KEY_RIGHTCTRL
+}
+
+/// `true` ⇔ `code` là phím Alt (trái **hoặc** phải) — phím **đổi trạng thái**, không sinh ký tự.
+pub const fn is_alt(code: u16) -> bool {
+    code == KEY_LEFTALT || code == KEY_RIGHTALT
+}
+
+/// `true` ⇔ `code` là phím CapsLock — toggle trạng thái hoa/thường.
+pub const fn is_caps_lock(code: u16) -> bool {
+    code == KEY_CAPSLOCK
 }
 
 /// Bộ feature driver **chọn** từ `device_features`: **chỉ** `VIRTIO_F_VERSION_1` (bit 32).
@@ -470,25 +508,289 @@ pub const fn key_to_ascii(code: u16, shift: bool) -> Option<u8> {
     }
 }
 
-/// Máy trạng thái **Shift** + chuyển mã: nuốt sự kiện, trả ký tự khi có phím sinh ASCII.
+/// Số byte tối đa của chuỗi terminal của một [`KeyEvent`] — `ESC` + 4 byte UTF-8 (`Alt` + ký tự
+/// ngoài ASCII, xem [`KeyEvent::term_bytes`]).
+pub const KEY_EVENT_MAX_BYTES: usize = 5;
+
+/// Một phím **đã giải mã** từ `virtio_input_event` (KT-828) — kiểu thuần, không cấp phát.
+///
+/// `KeyState::feed` cũ (ASCII đơn) giữ nguyên; [`KeyState::feed_event`] trả kiểu này cho phím
+/// điều hướng, phím điều khiển và tổ hợp Ctrl/Alt. Quy ước ký tự:
+///
+/// - [`KeyEvent::Char`] đã áp Shift/CapsLock: chữ cái theo `Shift XOR CapsLock`, số/ký hiệu theo
+///   Shift.
+/// - [`KeyEvent::Ctrl`] mang ký tự **gốc** của phím (không Shift/CapsLock; chữ cái là chữ thường)
+///   vì mã điều khiển ASCII phụ thuộc phím, không phụ thuộc hoa/thường (`Ctrl+C` ⇒ `Ctrl('c')`).
+/// - [`KeyEvent::Alt`] mang ký tự **hiệu lực** như [`KeyEvent::Char`] (`Alt+Shift+1` ⇒ `Alt('!')`).
+/// - Phím điều hướng/điều khiển (`Enter`, `Backspace`, `Tab`, `Esc`, mũi tên, `Home`/`End`,
+///   `PgUp`/`PgDn`, `Delete`) giữ nguyên biến thể khi modifier đang giữ (đặc tả KT-828 không có
+///   biến thể `Ctrl(Left)`…).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyEvent {
+    /// Ký tự in được (đã áp Shift/CapsLock).
+    Char(char),
+    /// `KEY_ENTER`.
+    Enter,
+    /// `KEY_BACKSPACE`.
+    Backspace,
+    /// `KEY_TAB`.
+    Tab,
+    /// `KEY_ESC`.
+    Esc,
+    /// `KEY_UP`.
+    Up,
+    /// `KEY_DOWN`.
+    Down,
+    /// `KEY_LEFT`.
+    Left,
+    /// `KEY_RIGHT`.
+    Right,
+    /// `KEY_HOME`.
+    Home,
+    /// `KEY_END`.
+    End,
+    /// `KEY_PAGEUP`.
+    PgUp,
+    /// `KEY_PAGEDOWN`.
+    PgDn,
+    /// `KEY_DELETE`.
+    Delete,
+    /// Ctrl + phím ký tự: ký tự **gốc** (không Shift/CapsLock; chữ cái là chữ thường).
+    Ctrl(char),
+    /// Alt + phím ký tự: ký tự **hiệu lực** (như [`KeyEvent::Char`]).
+    Alt(char),
+}
+
+/// Chuỗi byte terminal (VT100/xterm) của một [`KeyEvent`] — tối đa [`KEY_EVENT_MAX_BYTES`] byte.
+///
+/// `no_std`, không cấp phát: bộ đệm cố định nằm trong giá trị trả về.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyBytes {
+    bytes: [u8; KEY_EVENT_MAX_BYTES],
+    len: usize,
+}
+
+impl KeyBytes {
+    /// Số byte có nghĩa.
+    pub const fn len(&self) -> usize {
+        self.len
+    }
+
+    /// `true` ⇔ rỗng.
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Các byte có nghĩa.
+    pub fn as_slice(&self) -> &[u8] {
+        &self.bytes[..self.len]
+    }
+}
+
+/// Byte điều khiển ASCII của `Ctrl(c)`: `'a'..='z'`/`'A'..='Z'` và `'@'..='_'` ⇒ `c & 0x1f`
+/// (`Ctrl+C` ⇒ `0x03`), `'?'` ⇒ `0x7f` (DEL). Ký tự khác ⇒ `None` (không có mã điều khiển).
+const fn ctrl_byte(c: char) -> Option<u8> {
+    let value = c as u32;
+    if value > 0x7f {
+        return None;
+    }
+    let byte = value as u8;
+    if matches!(byte, b'a'..=b'z' | b'@'..=b'_') {
+        Some(byte & 0x1f)
+    } else if byte == b'?' {
+        Some(0x7f)
+    } else {
+        None
+    }
+}
+
+impl KeyEvent {
+    /// Byte ASCII **đơn** của sự kiện, nếu có — cùng quy ước với [`key_to_ascii`] cho phím cũ.
+    ///
+    /// `None` cho phím điều hướng (chuỗi escape nhiều byte), [`KeyEvent::Alt`] và `Ctrl` không
+    /// map được thành một byte điều khiển/ASCII.
+    pub const fn as_ascii(&self) -> Option<u8> {
+        match *self {
+            KeyEvent::Char(c) => {
+                let value = c as u32;
+                if value <= 0x7f {
+                    Some(value as u8)
+                } else {
+                    None
+                }
+            }
+            KeyEvent::Enter => Some(b'\n'),
+            KeyEvent::Backspace => Some(0x08),
+            KeyEvent::Tab => Some(b'\t'),
+            KeyEvent::Esc => Some(0x1b),
+            KeyEvent::Ctrl(c) => ctrl_byte(c),
+            KeyEvent::Alt(_) => None,
+            KeyEvent::Up
+            | KeyEvent::Down
+            | KeyEvent::Left
+            | KeyEvent::Right
+            | KeyEvent::Home
+            | KeyEvent::End
+            | KeyEvent::PgUp
+            | KeyEvent::PgDn
+            | KeyEvent::Delete => None,
+        }
+    }
+
+    /// Chuỗi byte terminal (VT100/xterm) của sự kiện.
+    ///
+    /// - `Char(c)` → UTF-8 của `c`; `Enter` → `"\n"`; `Backspace` → `0x08`; `Tab` → `"\t"`;
+    ///   `Esc` → `0x1b`.
+    /// - Mũi tên → `ESC [ A..D`; `Home`/`End` → `ESC [ H`/`ESC [ F`; `PgUp`/`PgDn`/`Delete` →
+    ///   `ESC [ 5~`/`ESC [ 6~`/`ESC [ 3~`.
+    /// - `Ctrl(c)` → byte điều khiển ASCII (`'a'..='z'`/`'@'..='_'` ⇒ `c & 0x1f`, `'?'` ⇒ `0x7f`);
+    ///   ký tự không có mã điều khiển giữ UTF-8 của `c` (như `TermIn` cũ với `Ctrl+1`).
+    /// - `Alt(c)` → `ESC` + UTF-8 của `c`.
+    pub fn term_bytes(&self) -> KeyBytes {
+        let mut out = KeyBytes {
+            bytes: [0u8; KEY_EVENT_MAX_BYTES],
+            len: 0,
+        };
+        match *self {
+            KeyEvent::Char(c) => out.push_char(c),
+            KeyEvent::Enter => out.push_bytes(b"\n"),
+            KeyEvent::Backspace => out.push_bytes(&[0x08]),
+            KeyEvent::Tab => out.push_bytes(b"\t"),
+            KeyEvent::Esc => out.push_bytes(&[0x1b]),
+            KeyEvent::Up => out.push_bytes(b"\x1b[A"),
+            KeyEvent::Down => out.push_bytes(b"\x1b[B"),
+            KeyEvent::Right => out.push_bytes(b"\x1b[C"),
+            KeyEvent::Left => out.push_bytes(b"\x1b[D"),
+            KeyEvent::Home => out.push_bytes(b"\x1b[H"),
+            KeyEvent::End => out.push_bytes(b"\x1b[F"),
+            KeyEvent::PgUp => out.push_bytes(b"\x1b[5~"),
+            KeyEvent::PgDn => out.push_bytes(b"\x1b[6~"),
+            KeyEvent::Delete => out.push_bytes(b"\x1b[3~"),
+            KeyEvent::Ctrl(c) => match ctrl_byte(c) {
+                Some(byte) => out.push_bytes(&[byte]),
+                None => out.push_char(c),
+            },
+            KeyEvent::Alt(c) => {
+                out.push_bytes(&[0x1b]);
+                out.push_char(c);
+            }
+        }
+        out
+    }
+}
+
+impl KeyBytes {
+    /// Đẩy một byte (bỏ qua nếu đầy — mọi biến thể của [`KeyEvent`] đều nằm trong
+    /// [`KEY_EVENT_MAX_BYTES`]).
+    fn push_byte(&mut self, byte: u8) {
+        if self.len < KEY_EVENT_MAX_BYTES {
+            self.bytes[self.len] = byte;
+            self.len += 1;
+        }
+    }
+
+    /// Đẩy nhiều byte.
+    fn push_bytes(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.push_byte(byte);
+        }
+    }
+
+    /// Đẩy UTF-8 của một ký tự.
+    fn push_char(&mut self, c: char) {
+        let mut buf = [0u8; 4];
+        self.push_bytes(c.encode_utf8(&mut buf).as_bytes());
+    }
+}
+
+/// Ánh xạ mã phím điều hướng/điều khiển Linux → [`KeyEvent`] (không phụ thuộc modifier đang giữ).
+const fn navigation_key(code: u16) -> Option<KeyEvent> {
+    match code {
+        KEY_ENTER => Some(KeyEvent::Enter),
+        KEY_BACKSPACE => Some(KeyEvent::Backspace),
+        KEY_TAB => Some(KeyEvent::Tab),
+        KEY_ESC => Some(KeyEvent::Esc),
+        KEY_UP => Some(KeyEvent::Up),
+        KEY_DOWN => Some(KeyEvent::Down),
+        KEY_LEFT => Some(KeyEvent::Left),
+        KEY_RIGHT => Some(KeyEvent::Right),
+        KEY_HOME => Some(KeyEvent::Home),
+        KEY_END => Some(KeyEvent::End),
+        KEY_PAGEUP => Some(KeyEvent::PgUp),
+        KEY_PAGEDOWN => Some(KeyEvent::PgDn),
+        KEY_DELETE => Some(KeyEvent::Delete),
+        _ => None,
+    }
+}
+
+/// Sự kiện ký tự của một phím in được theo trạng thái modifier hiện tại.
+///
+/// - Không modifier / chỉ Shift/CapsLock ⇒ [`KeyEvent::Char`] (chữ cái theo `Shift XOR CapsLock`,
+///   số/ký hiệu theo Shift).
+/// - Ctrl ⇒ [`KeyEvent::Ctrl`] với ký tự **gốc** (`key_to_ascii(code, false)` — chữ cái thường).
+/// - Alt (không Ctrl) ⇒ [`KeyEvent::Alt`] với ký tự **hiệu lực** như `Char`.
+fn char_event(code: u16, shift: bool, ctrl: bool, alt: bool, caps_lock: bool) -> Option<KeyEvent> {
+    let base = key_to_ascii(code, false)?;
+    if ctrl {
+        return Some(KeyEvent::Ctrl(base as char));
+    }
+    let shifted = key_to_ascii(code, true)?;
+    let letter = base.is_ascii_lowercase();
+    let upper = if letter { shift ^ caps_lock } else { shift };
+    let effective = if upper { shifted } else { base };
+    if alt {
+        Some(KeyEvent::Alt(effective as char))
+    } else {
+        Some(KeyEvent::Char(effective as char))
+    }
+}
+
+/// Máy trạng thái modifier + chuyển mã: nuốt sự kiện, trả ký tự ASCII (API cũ [`KeyState::feed`])
+/// hoặc [`KeyEvent`] đầy đủ ([`KeyState::feed_event`] — KT-828).
 ///
 /// Vì sao cần trạng thái: `virtio_input_event` **không** mang cờ Shift; thiết bị chỉ gửi
 /// `EV_KEY KEY_LEFTSHIFT 1` rồi `EV_KEY KEY_A 1`. Driver phải nhớ Shift giữa hai sự kiện — và
 /// phải nhớ **theo đúng thứ tự** (Shift↑ trước A↓ ⇒ 'a').
+///
+/// Mỗi cặp modifier trái/phải dùng chung một cờ (`LeftShift`/`RightShift` cùng `shift`, …) —
+/// đúng hành vi cũ của `feed` với Shift: nhả một phím khi phím kia còn giữ sẽ tắt trạng thái.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct KeyState {
     shift: bool,
+    ctrl: bool,
+    alt: bool,
+    caps_lock: bool,
 }
 
 impl KeyState {
     /// Trạng thái đầu: Shift **không** bật.
     pub const fn new() -> Self {
-        Self { shift: false }
+        Self {
+            shift: false,
+            ctrl: false,
+            alt: false,
+            caps_lock: false,
+        }
     }
 
     /// `true` ⇔ Shift đang giữ.
     pub const fn shift(&self) -> bool {
         self.shift
+    }
+
+    /// `true` ⇔ Ctrl (trái **hoặc** phải) đang giữ.
+    pub const fn ctrl(&self) -> bool {
+        self.ctrl
+    }
+
+    /// `true` ⇔ Alt (trái **hoặc** phải) đang giữ.
+    pub const fn alt(&self) -> bool {
+        self.alt
+    }
+
+    /// `true` ⇔ CapsLock đang bật (đã toggle).
+    pub const fn caps_lock(&self) -> bool {
+        self.caps_lock
     }
 
     /// Nuốt **một** sự kiện; trả byte ASCII khi sự kiện là **phím xuống** của phím có ASCII.
@@ -509,6 +811,50 @@ impl KeyState {
             return None;
         }
         key_to_ascii(event.code, self.shift)
+    }
+
+    /// Nuốt **một** sự kiện; trả [`KeyEvent`] đầy đủ (KT-828) hoặc `None` khi chỉ đổi trạng thái
+    /// modifier / phím nhả / sự kiện không phải phím.
+    ///
+    /// - `EV_SYN`/`EV_REL`/`EV_ABS` ⇒ `None` (không đổi trạng thái).
+    /// - Shift/Ctrl/Alt (trái **hoặc** phải): trạng thái = `value != 0` (gồm tự lặp `2`), `None`.
+    /// - CapsLock: toggle **một lần** trên phím xuống thật (`value == 1`); nhả (`0`) và tự lặp
+    ///   (`2`) không đổi trạng thái.
+    /// - Phím nhả (`value == 0`) ⇒ `None`; phím xuống (`value != 0`) ⇒ [`KeyEvent`].
+    ///
+    /// Lưu ý: [`KeyState::feed`] cũ chỉ theo dõi Shift và không áp CapsLock/Ctrl/Alt — giữ nguyên
+    /// hành vi đó; `feed_event` dùng chung trạng thái Shift/Ctrl/Alt/CapsLock ở trên.
+    pub fn feed_event(&mut self, event: InputEvent) -> Option<KeyEvent> {
+        if !event.is_key() {
+            return None;
+        }
+        let down = event.value != 0;
+        if is_shift(event.code) {
+            self.shift = down;
+            return None;
+        }
+        if is_ctrl(event.code) {
+            self.ctrl = down;
+            return None;
+        }
+        if is_alt(event.code) {
+            self.alt = down;
+            return None;
+        }
+        if is_caps_lock(event.code) {
+            // Toggle **một lần** trên phím xuống thật (value=1); nhả (0) và tự lặp (2) không đổi.
+            if event.value == 1 {
+                self.caps_lock = !self.caps_lock;
+            }
+            return None;
+        }
+        if !down {
+            return None;
+        }
+        if let Some(key) = navigation_key(event.code) {
+            return Some(key);
+        }
+        char_event(event.code, self.shift, self.ctrl, self.alt, self.caps_lock)
     }
 }
 
