@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 
 use vifast_ui_proto::{Action, Actor, NodeId, Role, Value};
 
+use crate::fs::{parent_of, FsRequest, FsSink};
 use crate::gateway::AppBackend;
 use crate::store::TreeStore;
 
@@ -31,6 +32,10 @@ pub struct DemoWorkspace {
     files: BTreeMap<String, (NodeId, String)>,
     scrollback: Vec<String>,
     sink: Option<Box<dyn CommandSink>>,
+    /// **`KT-741`** — đường Files **có cấu trúc** (`fs.vidl`/`fssrv`) cho File Manager guest.
+    /// Có sink ⇒ thao tác tệp gửi [`FsRequest`] thay vì dựng lệnh shell; không có ⇒ đường shell
+    /// `KT-822` giữ nguyên (không hồi quy U1).
+    fs_sink: Option<Box<dyn FsSink>>,
     /// **G2-hosted** — nút tệp do **guest** phát lên (`Files (guest)`), ánh xạ `node → đường dẫn`.
     /// Không có nó thì nút guest là "chỉ đọc": bấm `delete` sẽ rơi vào nhánh demo và bị từ chối.
     /// **`KT-822`** — kèm **loại** mục (`f`/`d`/`l`): `d` mở bằng `cd <full> + ls`, `f` mở bằng
@@ -71,6 +76,7 @@ impl DemoWorkspace {
             files: BTreeMap::new(),
             scrollback: Vec::new(),
             sink: None,
+            fs_sink: None,
             guest_files: alloc::collections::BTreeMap::new(),
             guest_list_node: None,
             guest_cwd: String::from("/"),
@@ -112,6 +118,30 @@ impl DemoWorkspace {
 
     pub fn set_command_sink(&mut self, sink: Box<dyn CommandSink>) {
         self.sink = Some(sink);
+    }
+
+    /// **`KT-741`** — cắm đích nhận yêu cầu Files **có cấu trúc** (fs.vidl/fssrv). Không cắm ⇒
+    /// thao tác File Manager guest đi đường shell cũ (`KT-822`) — không hồi quy.
+    pub fn set_fs_sink(&mut self, sink: Box<dyn FsSink>) {
+        self.fs_sink = Some(sink);
+    }
+
+    /// Gửi một [`FsRequest`] tới sink có cấu trúc; chưa cắm ⇒ `Err` rõ (không gửi nửa chừng).
+    fn dispatch_fs(&mut self, req: FsRequest) -> Result<(), String> {
+        match self.fs_sink.as_mut() {
+            Some(sink) => {
+                sink.send_fs(req);
+                Ok(())
+            }
+            None => Err(String::from(
+                "chưa nối đường FS có cấu trúc (FsSink) — không gửi được yêu cầu tới fssrv",
+            )),
+        }
+    }
+
+    /// `true` ⇔ File Manager guest đang đi đường Files có cấu trúc (`FsSink` đã cắm).
+    fn has_fs(&self) -> bool {
+        self.fs_sink.is_some()
     }
 
     /// **`KT-823`** — gửi một lệnh shell thẳng ra console guest qua [`CommandSink`] (nút
@@ -439,6 +469,12 @@ impl AppBackend for DemoWorkspace {
                 if let Some((kind, path)) = self.guest_files.get(node).cloned() {
                     match name.as_str() {
                         "open" if kind == 'd' => {
+                            // **`KT-741`** — đường fs.vidl: chỉ gửi `List(path)`; hub/adapter
+                            // fssrv trả danh sách có cấu trúc (tên/kind/size) — không `cd`/`ls`.
+                            if self.has_fs() {
+                                self.dispatch_fs(FsRequest::List { path: path.clone() })?;
+                                return Ok(format!("→ fssrv: list {path}"));
+                            }
                             let cmds = [format!("cd {path}"), String::from("ls")];
                             for cmd in &cmds {
                                 guest_validate_line(cmd)?;
@@ -447,6 +483,15 @@ impl AppBackend for DemoWorkspace {
                             return Ok(format!("→ guest: cd {path} + ls"));
                         }
                         "open" => {
+                            // **`KT-741`** — đọc tệp qua fs.vidl (`read`), không `cat` text shell.
+                            if self.has_fs() {
+                                self.dispatch_fs(FsRequest::Read { path: path.clone() })?;
+                                tree.update_node(self.preview_node, |n| {
+                                    n.label = Some(format!("Preview: {path}"));
+                                    n.value = Value::Text(format!("(đang đọc qua fssrv — {path})"));
+                                });
+                                return Ok(format!("→ fssrv: read {path}"));
+                            }
                             let cmd = format!("cat {path}");
                             guest_validate_line(&cmd)?;
                             match self.sink.as_mut() {
@@ -469,6 +514,15 @@ impl AppBackend for DemoWorkspace {
                             return Ok(format!("→ guest: cat {path}"));
                         }
                         "delete" => {
+                            // **`KT-741`** — xoá qua fs.vidl (`unlink`) rồi làm mới danh sách.
+                            if self.has_fs() {
+                                self.dispatch_fs(FsRequest::Remove { path: path.clone() })?;
+                                self.guest_files.remove(node);
+                                tree.remove_subtree(*node);
+                                let cwd = self.guest_cwd.clone();
+                                self.dispatch_fs(FsRequest::List { path: cwd })?;
+                                return Ok(format!("→ fssrv: remove {path}"));
+                            }
                             match self.sink.as_mut() {
                                 Some(sink) => sink.send_command(&format!("rm {path}")),
                                 None if self.live => {
@@ -484,6 +538,21 @@ impl AppBackend for DemoWorkspace {
                         }
                         "save" => {
                             let content = guest_text_arg(arg)?;
+                            // **`KT-741`** — ghi đè qua fs.vidl (`unlink`+`open`+`write`+`sync`
+                            // phía FilesService): nhận nội dung bất kỳ (kể cả `\n`/rỗng), không
+                            // bị `MAX_LINE = 64` của shell; sau đó `List(cwd)` để cây khớp đĩa.
+                            if self.has_fs() {
+                                self.dispatch_fs(FsRequest::Write {
+                                    path: path.clone(),
+                                    data: String::from(content),
+                                })?;
+                                let cwd = self.guest_cwd.clone();
+                                self.dispatch_fs(FsRequest::List { path: cwd })?;
+                                return Ok(format!(
+                                    "→ fssrv: write {path} ({} byte)",
+                                    content.len()
+                                ));
+                            }
                             let cmds = guest_save_commands(&path, content)?;
                             self.dispatch_guest(&cmds)?;
                             return Ok(format!("→ guest: {}", cmds.join(" + ")));
@@ -492,6 +561,16 @@ impl AppBackend for DemoWorkspace {
                             let new_name = guest_text_arg(arg)?;
                             guest_check_name(new_name, "tên mới")?;
                             let new_path = guest_join_path(&guest_parent_path(&path), new_name);
+                            // **`KT-741`** — đổi tên qua fs.vidl (`rename`) + làm mới danh sách.
+                            if self.has_fs() {
+                                self.dispatch_fs(FsRequest::Rename {
+                                    from: path.clone(),
+                                    to: new_path.clone(),
+                                })?;
+                                let cwd = self.guest_cwd.clone();
+                                self.dispatch_fs(FsRequest::List { path: cwd })?;
+                                return Ok(format!("→ fssrv: rename {path} {new_path}"));
+                            }
                             let cmd = format!("mv {path} {new_path}");
                             guest_validate_line(&cmd)?;
                             let cmds = [cmd];
@@ -505,6 +584,12 @@ impl AppBackend for DemoWorkspace {
                 if Some(*node) == self.guest_list_node {
                     match name.as_str() {
                         "up" => {
+                            // **`KT-741`** — lên thư mục cha = `List(parent)` qua fs.vidl.
+                            if self.has_fs() {
+                                let path = parent_of(&self.guest_cwd);
+                                self.dispatch_fs(FsRequest::List { path: path.clone() })?;
+                                return Ok(format!("→ fssrv: list {path} (lên thư mục cha)"));
+                            }
                             let cmds = [String::from("cd .."), String::from("ls")];
                             self.dispatch_guest(&cmds)?;
                             return Ok(format!("→ guest: cd .. + ls (cwd {})", self.guest_cwd));
@@ -513,6 +598,13 @@ impl AppBackend for DemoWorkspace {
                             let dir = guest_text_arg(arg)?;
                             guest_check_name(dir, "tên thư mục")?;
                             let full = guest_join_path(&self.guest_cwd, dir);
+                            // **`KT-741`** — tạo thư mục qua fs.vidl (`mkdir`) + `List(cwd)`.
+                            if self.has_fs() {
+                                self.dispatch_fs(FsRequest::Mkdir { path: full.clone() })?;
+                                let cwd = self.guest_cwd.clone();
+                                self.dispatch_fs(FsRequest::List { path: cwd })?;
+                                return Ok(format!("→ fssrv: mkdir {full}"));
+                            }
                             let cmd = format!("mkdir {full}");
                             guest_validate_line(&cmd)?;
                             let cmds = [cmd];
@@ -524,6 +616,19 @@ impl AppBackend for DemoWorkspace {
                             let (fname, content) = guest_split_create(raw)?;
                             guest_check_name(fname, "tên tệp")?;
                             let full = guest_join_path(&self.guest_cwd, fname);
+                            // **`KT-741`** — tạo tệp qua fs.vidl (`write`) + `List(cwd)`.
+                            if self.has_fs() {
+                                self.dispatch_fs(FsRequest::Write {
+                                    path: full.clone(),
+                                    data: String::from(content),
+                                })?;
+                                let cwd = self.guest_cwd.clone();
+                                self.dispatch_fs(FsRequest::List { path: cwd })?;
+                                return Ok(format!(
+                                    "→ fssrv: write {full} ({} byte)",
+                                    content.len()
+                                ));
+                            }
                             let cmds = guest_save_commands(&full, content)?;
                             self.dispatch_guest(&cmds)?;
                             return Ok(format!("→ guest: {}", cmds.join(" + ")));
@@ -556,6 +661,16 @@ impl AppBackend for DemoWorkspace {
                         let (fname, content) = guest_split_create(raw)?;
                         guest_check_name(fname, "tên tệp")?;
                         let full = guest_join_path(&self.guest_cwd, fname);
+                        // **`KT-741`** — cùng đường fs.vidl khi có `FsSink`.
+                        if self.has_fs() {
+                            self.dispatch_fs(FsRequest::Write {
+                                path: full.clone(),
+                                data: String::from(content),
+                            })?;
+                            let cwd = self.guest_cwd.clone();
+                            self.dispatch_fs(FsRequest::List { path: cwd })?;
+                            return Ok(format!("→ fssrv: write {full} ({} byte)", content.len()));
+                        }
                         let cmds = guest_save_commands(&full, content)?;
                         self.dispatch_guest(&cmds)?;
                         return Ok(format!("→ guest: {}", cmds.join(" + ")));

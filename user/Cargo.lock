@@ -32,10 +32,18 @@ version = "0.1.0"
 dependencies = [
  "vifast-abi",
  "vifast-fs",
+ "vifast-gateway-core",
  "vifast-idl",
  "vifast-namesrv",
  "vifast-virtio",
  "vifast-virtio-u",
+]
+
+[[package]]
+name = "vifast-gateway-core"
+version = "0.1.0"
+dependencies = [
+ "vifast-ui-proto",
 ]
 
 [[package]]

@@ -16,6 +16,7 @@ use alloc::string::String;
 use vifast_ui_proto::{Action, Actor, NodeId};
 
 use crate::demo::{CommandSink, DemoWorkspace};
+use crate::fs::FsSink;
 use crate::gateway::AppBackend;
 use crate::store::TreeStore;
 
@@ -55,6 +56,12 @@ impl LiveGuestWorkspace {
     /// Cắm đích chuyển lệnh terminal ra ngoài (console guest thật).
     pub fn set_command_sink(&mut self, sink: Box<dyn CommandSink>) {
         self.inner.set_command_sink(sink);
+    }
+
+    /// **`KT-741`** — cắm đường Files **có cấu trúc** (`fs.vidl`/`fssrv`). Không cắm ⇒ đường shell
+    /// `KT-822` giữ nguyên (không hồi quy U1).
+    pub fn set_fs_sink(&mut self, sink: Box<dyn FsSink>) {
+        self.inner.set_fs_sink(sink);
     }
 
     /// **`KT-823`** — gửi lệnh shell thẳng ra console guest (nút `System`/`kill`/`spawn`).

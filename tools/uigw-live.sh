@@ -14,6 +14,7 @@
 #   bash tools/uigw-live.sh --fs --build              # ảnh product-fs ⇒ thêm cửa sổ Files (guest) từ `ls`
 #   bash tools/uigw-live.sh --g4                      # agent gửi dồn ⇒ bị hạn mức chặn + audit ghi `rejected`
 #   bash tools/uigw-live.sh --g3                      # tab mất mạng rồi nối lại bằng `last_seq` ⇒ chỉ nhận delta
+#   bash tools/uigw-live.sh --fs-sync                 # KT-741: 2 client đồng bộ Files(guest) + reconnect last_seq
 #   bash tools/uigw-live.sh --g4b                     # phá huỷ cần Local duyệt: agent xin vé, local duyệt
 #   bash tools/uigw-live.sh --render /tmp/ui.svg      # G5: renderer native (SVG) từ **cây thật**
 #   bash tools/uigw-live.sh --g3b                     # tab vắng đủ lâu (log trượt cửa sổ) ⇒ nối lại nhận Snapshot
@@ -38,6 +39,7 @@ G3=0
 G3B=0
 G4C=0
 G4B=0
+FS_SYNC=0
 RENDER_OUT=""
 KEEP_LOG=""
 
@@ -52,6 +54,7 @@ while [ $# -gt 0 ]; do
         --g3b) G3B=1; shift ;;
         --g4c) G4C=1; shift ;;
         --g4b) G4B=1; shift ;;
+        --fs-sync) FS_SYNC=1; shift ;;
         --render) RENDER_OUT="${2:?}"; shift 2 ;;
         --seconds) SECONDS_RUN="${2:-8}"; shift 2 ;;
         --port) PORT="${2:-47811}"; shift 2 ;;
@@ -78,6 +81,7 @@ if [ "$ALL" = 1 ]; then
     G4=1
     G4B=1
     G4C=1
+    FS_SYNC=1
     [ -n "$RENDER_OUT" ] || RENDER_OUT="/tmp/uigw-all.png"
     [ "$SECONDS_RUN" = 8 ] && SECONDS_RUN=10
 fi
@@ -275,6 +279,20 @@ if [ "$TWO_TABS" = 1 ]; then
         *'"outcome":"allowed"'*) echo "# live: audit allowed=1" ;;
         *) echo "uigw-live: audit thiếu bản ghi allowed" >&2; exit 1 ;;
     esac
+fi
+
+if [ "$FS_SYNC" = 1 ]; then
+    echo "--- KT-741: 2 client đồng bộ Files(guest) + reconnect last_seq trên guest thật ---"
+    "$BIN" agent --addr "$ADDR" --role local --fs-sync-test 2>&1 |
+        tee "$TMP/fs-sync.out" | grep -E '^# fs-sync:' || true
+    if grep -q '^# fs-sync: OK' "$TMP/fs-sync.out" &&
+        grep -q 'resume_delta=1' "$TMP/fs-sync.out" &&
+        grep -q 'snapshot=0' "$TMP/fs-sync.out"; then
+        echo "# live: KT-741 OK — 2 client đồng bộ danh sách tệp + nối lại last_seq (delta, không Snapshot)"
+    else
+        echo "uigw-live: fs-sync thất bại" >&2
+        exit 1
+    fi
 fi
 
 if [ "$G3" = 1 ]; then

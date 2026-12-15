@@ -11,7 +11,7 @@ use std::thread;
 use std::time::Duration;
 
 use vifast_gateway_core::{
-    ActorScope, AppBackend, AuditEntry, AuditOutcome, CommandSink, Delivery, DemoWorkspace,
+    ActorScope, AppBackend, AuditEntry, AuditOutcome, CommandSink, Delivery, DemoWorkspace, FsSink,
     Gateway, LiveGuestWorkspace, Policy, TreeStore,
 };
 
@@ -205,6 +205,14 @@ impl Workspace {
         match self {
             Workspace::Demo(w) => w.set_command_sink(sink),
             Workspace::Live(w) => w.set_command_sink(sink),
+        }
+    }
+
+    /// **`KT-741`** — đường Files có cấu trúc (`fs.vidl`/`fssrv`) cho File Manager guest.
+    fn set_fs_sink(&mut self, sink: Box<dyn FsSink>) {
+        match self {
+            Workspace::Demo(w) => w.set_fs_sink(sink),
+            Workspace::Live(w) => w.set_fs_sink(sink),
         }
     }
 }
@@ -654,6 +662,21 @@ impl HostedServer {
         applied
     }
 
+    /// **`KT-741`** — áp kết quả `List` **có cấu trúc** từ fssrv (qua `FilesService::list_dir`):
+    /// đặt `cwd = path` rồi nạp danh sách (tên + kind + size thật) vào `Files (guest)`. Đây là
+    /// điểm vào duy nhất của đường fs.vidl; `ingest_guest_files` (đường text `ls`) giữ nguyên
+    /// cho tới khi guest có adapter fs.vidl.
+    pub fn ingest_guest_fs_listing(&self, path: &str, entries: &[FsEntry]) -> usize {
+        let _ = self.ingest_guest_cwd(path);
+        self.ingest_guest_files(entries)
+    }
+
+    /// **`KT-741`** — áp nội dung `Read` **có cấu trúc** từ fssrv vào nút `Preview` (cùng đích
+    /// với `ingest_guest_cat` của đường text `cat`).
+    pub fn ingest_guest_fs_content(&self, path: &str, content: &[u8]) -> usize {
+        self.ingest_guest_cat(Some(path), content)
+    }
+
     /// **`KT-822`** — hub theo dõi `cwd` guest từ console (`# shell: cd <path>`, `# shell: pwd
     /// <path>`, `path=<p>` của `# shell: ls n=<n> path=<p>`): lưu lại và cập nhật nhãn `List` của
     /// `Files (guest)` nếu cửa sổ đã có (chưa có thì [`Self::ingest_guest_files`] dùng khi dựng).
@@ -925,6 +948,16 @@ impl HostedServer {
     pub fn set_command_sink(&self, sink: Box<dyn CommandSink>) {
         if let Ok(mut h) = self.hub.lock() {
             h.gw.backend_mut().set_command_sink(sink);
+        }
+    }
+
+    /// **`KT-741`** — cắm đích nhận [`FsRequest`](vifast_gateway_core::FsRequest) có cấu trúc.
+    /// Không cắm ⇒ File Manager guest đi đường shell `KT-822` (không hồi quy U1). Adapter
+    /// (`user/uigw`/hub) thực thi qua `FilesService<B: FsVidl>` rồi trả kết quả vào cây bằng
+    /// [`Self::ingest_guest_fs_listing`]/[`Self::ingest_guest_fs_content`].
+    pub fn set_fs_sink(&self, sink: Box<dyn FsSink>) {
+        if let Ok(mut h) = self.hub.lock() {
+            h.gw.backend_mut().set_fs_sink(sink);
         }
     }
 

@@ -42,6 +42,9 @@ vifast-virtio-u = { path = "../virtio-u", features = ["fake"] }
 # **`KT-423h`** — đối chiếu bảng tên trong ảnh với **lõi `vifast-namesrv` thật** trên host (một
 # nguồn ngữ nghĩa `ns.vidl`; ảnh không link crate này, chỉ host test).
 vifast-namesrv = { path = "../namesrv" }
+# **KT-741** — test host `kt741_structured` dùng **cùng** `FilesService` của `vifast-gateway-core`
+# (một nguồn, không chép bản thứ hai); chỉ `dev-dependencies`, ảnh U-mode/`fs_qemu` không link.
+vifast-gateway-core = { path = "../../lib/vifast-gateway-core" }
 
 # Crate độc lập trên nhánh task (xem đầu tệp) — Lead xoá lúc merge.
 

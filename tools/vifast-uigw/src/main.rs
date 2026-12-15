@@ -48,8 +48,173 @@ fn usage() {
          vifast-uigw hub [--bind 127.0.0.1:8787] [--serial tcp:HOST:PORT] [--ps-cmd 'ps\\n']\n  \
          [--ps-every-ms MS] [--ls-every-ms MS] [--ls-cmd 'ls\\n'] [--log tệp] [--audit-log tệp]\n  \
          vifast-uigw agent --addr 127.0.0.1:8787 [--role agent|local|remote] [--id 1]\n  \
-         [--tree | --cmd \"ls\" | --follow <giây>]"
+         [--tree | --cmd \"ls\" | --follow <giây> | --resume-test | --fs-sync-test]"
     );
+}
+
+/// `seq` của sự kiện nằm trong log gateway (nếu có) — dùng để ghi nhớ mốc nối lại `last_seq`.
+fn event_seq(ev: &Event) -> Option<u64> {
+    match ev {
+        Event::Snapshot { seq, .. }
+        | Event::Upsert { seq, .. }
+        | Event::Remove { seq, .. }
+        | Event::Lease { seq, .. }
+        | Event::Ack { seq, .. } => Some(*seq),
+        _ => None,
+    }
+}
+
+/// Mirror của client có node mang đúng nhãn `label` chưa.
+fn has_label(cli: &GatewayClient, label: &str) -> bool {
+    cli.mirror
+        .sorted_nodes()
+        .into_iter()
+        .any(|n| n.label.as_deref() == Some(label))
+}
+
+/// Chờ mirror có node nhãn `label` (nhận và áp sự kiện trong lúc chờ, cập nhật `last_seq`).
+fn wait_for_label(cli: &mut GatewayClient, label: &str, secs: u64, last_seq: &mut u64) -> bool {
+    let started = Instant::now();
+    loop {
+        if has_label(cli, label) {
+            return true;
+        }
+        if started.elapsed() > Duration::from_secs(secs) {
+            return false;
+        }
+        match cli.recv_event() {
+            Ok(ev) => {
+                if let Some(seq) = event_seq(&ev) {
+                    *last_seq = (*last_seq).max(seq);
+                }
+            }
+            Err(_) => thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
+/// Chờ mirror **không còn** node nhãn `label` (dùng dọn tệp sau ca kiểm).
+fn wait_for_absent(cli: &mut GatewayClient, label: &str, secs: u64, last_seq: &mut u64) -> bool {
+    let started = Instant::now();
+    loop {
+        if !has_label(cli, label) {
+            return true;
+        }
+        if started.elapsed() > Duration::from_secs(secs) {
+            return false;
+        }
+        match cli.recv_event() {
+            Ok(ev) => {
+                if let Some(seq) = event_seq(&ev) {
+                    *last_seq = (*last_seq).max(seq);
+                }
+            }
+            Err(_) => thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
+/// **`KT-741`** — ca QEMU thật: **2 client** cùng thấy danh sách tệp `Files (guest)` cập nhật,
+/// client B ngắt rồi nối lại bằng `Attach { last_seq }` **không** nhận `Snapshot` và không mất
+/// state (vẫn thấy cả tệp cũ lẫn tệp mới). Trả mã thoát 0 khi mọi phép kiểm xanh.
+fn run_fs_sync_test(addr: &str) -> ExitCode {
+    const FILE_A: &str = "/kt741-a.txt";
+    const FILE_B: &str = "/kt741-b.txt";
+    const LABEL_A: &str = "f kt741-a.txt";
+    const LABEL_B: &str = "f kt741-b.txt";
+    let fail = |msg: &str| -> ExitCode {
+        eprintln!("# fs-sync: FAIL {msg}");
+        ExitCode::from(1)
+    };
+
+    // A = Local (được ghi, giữ writer lease); B = Remote(id 21) chỉ đọc.
+    let mut a = match GatewayClient::connect(addr, "local", 0) {
+        Ok(c) => c,
+        Err(e) => return fail(&format!("kết nối A: {e}")),
+    };
+    if let Err(e) = a.attach(None).and_then(|_| a.request_write()) {
+        return fail(&format!("A attach/lease: {e}"));
+    }
+    // Dọn tệp còn sót của lần chạy trước (shell báo lỗi nếu chưa có — bỏ qua, không phải phép kiểm).
+    let _ = a.run_terminal_cmd(&format!("rm {FILE_A}"));
+    let _ = a.run_terminal_cmd(&format!("rm {FILE_B}"));
+    thread::sleep(Duration::from_millis(600));
+
+    let mut b = match GatewayClient::connect(addr, "remote", 21) {
+        Ok(c) => c,
+        Err(e) => return fail(&format!("kết nối B: {e}")),
+    };
+    let mut b_seq = match b.attach(None) {
+        Ok(Event::Ack { seq, .. }) => seq,
+        Ok(other) => return fail(&format!("B attach không phải Ack: {other:?}")),
+        Err(e) => return fail(&format!("B attach: {e}")),
+    };
+
+    // (1) A tạo tệp A; **cả A và B** phải thấy node tệp mới trong `Files (guest)`.
+    if let Err(e) = a.run_terminal_cmd(&format!("write {FILE_A} kt741-sync")) {
+        return fail(&format!("A gửi write {FILE_A}: {e}"));
+    }
+    let mut a_seq = 0u64;
+    if !wait_for_label(&mut a, LABEL_A, 25, &mut a_seq) {
+        return fail(&format!("A không thấy node `{LABEL_A}` sau 25 s"));
+    }
+    if !wait_for_label(&mut b, LABEL_A, 25, &mut b_seq) {
+        return fail(&format!(
+            "B không thấy node `{LABEL_A}` sau 25 s — 2 client KHÔNG đồng bộ danh sách tệp"
+        ));
+    }
+
+    // (2) B mất mạng (đóng kết nối); A tạo thêm tệp B.
+    drop(b);
+    if let Err(e) = a.run_terminal_cmd(&format!("write {FILE_B} kt741-sync")) {
+        return fail(&format!("A gửi write {FILE_B}: {e}"));
+    }
+    let mut a_seq2 = 0u64;
+    if !wait_for_label(&mut a, LABEL_B, 25, &mut a_seq2) {
+        return fail(&format!("A không thấy node `{LABEL_B}` sau 25 s"));
+    }
+
+    // (3) B nối lại bằng `Attach { last_seq }` ⇒ delta, KHÔNG Snapshot, giữ cả hai tệp.
+    let mut b2 = match GatewayClient::connect(addr, "remote", 22) {
+        Ok(c) => c,
+        Err(e) => return fail(&format!("kết nối lại B: {e}")),
+    };
+    if let Err(e) = b2.attach(Some(b_seq)) {
+        return fail(&format!("B attach(last_seq={b_seq}): {e}"));
+    }
+    let mut b2_seq = b_seq;
+    let caught_up = wait_for_label(&mut b2, LABEL_B, 10, &mut b2_seq);
+    let has_a = has_label(&b2, LABEL_A);
+    let has_b = has_label(&b2, LABEL_B);
+    let snapshots = b2.snapshots;
+    let nodes = b2.mirror.sorted_nodes().len();
+
+    // Dọn tệp của ca kiểm để lần chạy sau sạch (chờ guest xoá xong).
+    let _ = a.run_terminal_cmd(&format!("rm {FILE_A}"));
+    let _ = a.run_terminal_cmd(&format!("rm {FILE_B}"));
+    let mut a_seq3 = 0u64;
+    let cleaned = wait_for_absent(&mut a, LABEL_A, 15, &mut a_seq3)
+        && wait_for_absent(&mut a, LABEL_B, 15, &mut a_seq3);
+
+    let ok = caught_up && has_a && has_b && snapshots == 0;
+    println!(
+        "# fs-sync: two_clients=1 sync_a={} sync_b={} resume_delta={} snapshot={} last_seq={} b_nodes={} cleanup={}",
+        (has_a && caught_up) as u8,
+        has_b as u8,
+        (snapshots == 0 && caught_up) as u8,
+        snapshots,
+        b_seq,
+        nodes,
+        cleaned as u8
+    );
+    if ok {
+        println!("# fs-sync: OK — 2 client đồng bộ danh sách tệp + nối lại last_seq không mất state (b_nodes={nodes})");
+        ExitCode::SUCCESS
+    } else {
+        fail(&format!(
+            "kỳ vọng delta không Snapshot và còn cả 2 tệp: caught_up={caught_up} has_a={has_a} has_b={has_b} snapshots={snapshots}"
+        ))
+    }
 }
 
 fn main() -> ExitCode {
@@ -100,6 +265,7 @@ fn main() -> ExitCode {
             let mut delete_label: Option<String> = None;
             let mut confirm_ticket: Option<u64> = None;
             let mut try_write = false;
+            let mut fs_sync_test = false;
             let mut i = 1;
             while i < args.len() {
                 match args[i].as_str() {
@@ -147,12 +313,19 @@ fn main() -> ExitCode {
                         try_write = true;
                         i += 1;
                     }
+                    "--fs-sync-test" => {
+                        fs_sync_test = true;
+                        i += 1;
+                    }
                     "--confirm" if i + 1 < args.len() => {
                         confirm_ticket = args[i + 1].parse().ok();
                         i += 2;
                     }
                     _ => i += 1,
                 }
+            }
+            if fs_sync_test {
+                return run_fs_sync_test(&addr);
             }
             let mut cli = match GatewayClient::connect(&addr, &role, id) {
                 Ok(c) => c,
