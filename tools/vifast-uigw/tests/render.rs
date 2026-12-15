@@ -399,3 +399,43 @@ fn png_raster_tieng_viet_va_cjk_co_muc_that() {
         );
     }
 }
+
+// ------------------------------------------------------------------ biên layout (nhiều Window)
+
+fn many_windows(n: usize) -> Vec<Node> {
+    let mut root = node(1, None, Role::Root, "ViFastOs");
+    let mut children = Vec::new();
+    let mut nodes = Vec::new();
+    for i in 0..n {
+        let win_id = (2 + i * 2) as NodeId;
+        let term_id = (3 + i * 2) as NodeId;
+        let mut win = node(win_id, Some(1), Role::Window, &format!("W{i}"));
+        win.children = vec![term_id];
+        let mut term = node(term_id, Some(win_id), Role::Terminal, "Shell");
+        term.value = Value::Text(String::from("dòng văn bản dài để kiểm bọc"));
+        children.push(win_id);
+        nodes.push(win);
+        nodes.push(term);
+    }
+    root.children = children;
+    let mut all = vec![root];
+    all.extend(nodes);
+    all
+}
+
+#[test]
+fn svg_handles_many_windows_without_panic() {
+    for n in [26usize, 27, 59, 60, 200] {
+        let svg = render_svg(&many_windows(n), "nhiều cửa sổ");
+        assert!(svg.starts_with("<svg"), "n={n}");
+        assert!(svg.trim_end().ends_with("</svg>"), "n={n}");
+    }
+}
+
+#[test]
+fn png_handles_many_windows_without_panic() {
+    for n in [26usize, 27, 59, 60, 200] {
+        let rgb = vifast_uigw::render_png::render_rgb(&many_windows(n), "nhiều cửa sổ");
+        assert_eq!(rgb.len(), 960 * 640 * 3, "n={n}");
+    }
+}

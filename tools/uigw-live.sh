@@ -289,7 +289,7 @@ fi
 
 if [ "$G4B" = 1 ]; then
     echo "--- G4: hành động phá huỷ cần Local xác nhận ---"
-    "$BIN" agent --addr "$ADDR" --role 'agent&id=8' --delete 'README.txt' 2>&1 |
+    "$BIN" agent --addr "$ADDR" --role agent --id 8 --delete 'README.txt' 2>&1 |
         tee "$TMP/del.out" | grep -E '^# delete:' || true
     TICKET="$(sed -n 's/^# delete: ticket=\([0-9]*\).*/\1/p' "$TMP/del.out" | head -1)"
     if [ -z "$TICKET" ]; then
@@ -315,7 +315,7 @@ fi
 
 if [ "$G4C" = 1 ]; then
     echo "--- G4c: scope — remote chỉ đọc, local ghi được ---"
-    "$BIN" agent --addr "$ADDR" --role 'remote&id=9' --try-write 2>&1 |
+    "$BIN" agent --addr "$ADDR" --role remote --id 9 --try-write 2>&1 |
         tee "$TMP/remote.out" | grep -E '^# write:' || true
     if grep -Eq 'outcome=(forbidden|no-lease)' "$TMP/remote.out" &&
         ! grep -q 'lease=ok' "$TMP/remote.out"; then
@@ -351,7 +351,7 @@ fi
 
 if [ "$G4" = 1 ]; then
     echo "--- G4: agent gửi dồn, scope hạn mức phải chặn ---"
-    "$BIN" agent --addr "$ADDR" --role 'agent&id=7' --spam 35 2>&1 | tee "$TMP/spam.out" | grep -E '^# spam:' || true
+    "$BIN" agent --addr "$ADDR" --role agent --id 7 --spam 35 2>&1 | tee "$TMP/spam.out" | grep -E '^# spam:' || true
     SPAM="$(grep -o 'rejected=[0-9]*' "$TMP/spam.out" | head -1 || true)"
     REJ="${SPAM#rejected=}"
     if [ "${REJ:-0}" -gt 0 ]; then

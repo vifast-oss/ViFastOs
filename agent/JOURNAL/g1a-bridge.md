@@ -408,6 +408,8 @@ bridge chuyển sang đếm `frames_ok=1` và **không** cần `--ps-cmd` nữa.
 ## 5. Còn nợ (đã có phiếu)
 
 * `DM-02` — `MAX_PROCS` 6→7 + `proc_uigw.rs` + 2 endpoint riêng cho `uigw` (G1-b, cần T2).
-* `DM-03` — chiều browser → guest (input/resize) vẫn **chưa** có: ring console hiện **một** người đọc
-  (`uart_console::attach(shell.vspace)`) và bridge chỉ TX từ guest.
+* `DM-03` — chiều browser → guest (input/resize): lệnh terminal trên **đường host** đã đi qua
+  `CommandSink` (`KT-739c`; xem §3c, test `terminal_command_goes_to_console_sink_not_demo`), còn
+  **resize**/stream tần suất cao từ guest vẫn **chưa** có: ring console hiện **một** người đọc
+  (`uart_console::attach(shell.vspace)`) và bridge chỉ nhận TX từ guest.
 * `DM-09` — `product-smp` từng đỏ oan `# tlb timeouts=1` dưới tải (đã cách ly làn; gốc kernel chờ sửa).

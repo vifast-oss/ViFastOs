@@ -10,7 +10,7 @@ Lộ trình lát dọc: [`../ROADMAP.md`](../ROADMAP.md). Nhu cầu kernel phát
 | [`lib/vifast-ui-proto`](../../lib/vifast-ui-proto/src/lib.rs) | `no_std + alloc` | Kiểu dữ liệu Semantic UI v1 (`Node`, `Role`, `Value`, `Action`, `Envelope`, `Event`, `RejectReason`), codec nhị phân LEB128/zigzag kiểm giới hạn trước cấp phát, khung **COBS** cho kênh serial, vector vàng `golden/v1.txt` |
 | [`lib/vifast-gateway-core`](../../lib/vifast-gateway-core/src/lib.rs) | `no_std + alloc` | State Store authoritative (`NodeId` ổn định, `version`), Event Log có `seq` liên tục (delta vs snapshot khi reconnect), **Writer Lease** + heartbeat/timeout, khử trùng `action_id` (idempotent), lạc quan `expected_version`, **Policy + Confirmation + Audit log**, trait `AppBackend`, bộ mô phỏng đa client tất định |
 | [`tools/vifast-uigw`](../../tools/vifast-uigw/src/main.rs) | `std` *(host)* | Máy chủ **hosted** (HTTP + WebSocket RFC 6455 thuần `std`), app mẫu (terminal + file manager giả), web UI DOM thuần (`web/index.html`, `web/proto.js`, `web/app.js`), và **agent CLI** thao tác cây + kiểm tra audit |
-| `user/uigw` *(pha G1)* | U-mode ViFastOs | Dịch vụ chạy cùng `vifast-gateway-core`, nối `procsrv`/`termsrv`/`fssrv` qua `.vidl` và xuất khung COBS ra kênh serial tới bridge host |
+| `user/uigw` *(dự kiến, pha G1)* | U-mode ViFastOs | Dịch vụ chạy cùng `vifast-gateway-core`, nối `procsrv`/`termsrv`/`fssrv` qua `.vidl` và xuất khung COBS ra kênh serial tới bridge host |
 
 ## 2. Bất biến bảo mật & đồng bộ
 

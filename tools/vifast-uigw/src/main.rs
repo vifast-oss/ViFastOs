@@ -45,7 +45,8 @@ fn usage() {
         "dùng:\n  \
          vifast-uigw serve [--bind 127.0.0.1:8787]\n  \
          vifast-uigw render --addr 127.0.0.1:8787 --out ui.svg [--role local] [--title NHÃN]\n  \
-         vifast-uigw hub [--bind 127.0.0.1:8787] [--serial tcp:HOST:PORT] [--ps-cmd 'ps\\n'] [--log tệp]\n  \
+         vifast-uigw hub [--bind 127.0.0.1:8787] [--serial tcp:HOST:PORT] [--ps-cmd 'ps\\n']\n  \
+         [--ps-every-ms MS] [--ls-every-ms MS] [--ls-cmd 'ls\\n'] [--log tệp] [--audit-log tệp]\n  \
          vifast-uigw agent --addr 127.0.0.1:8787 [--role agent|local|remote] [--id 1]\n  \
          [--tree | --cmd \"ls\" | --follow <giây>]"
     );

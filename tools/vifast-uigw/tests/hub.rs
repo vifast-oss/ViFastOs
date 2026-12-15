@@ -649,7 +649,7 @@ fn agent_rate_limit_rejects_extra_actions() {
     let srv = HostedServer::start("127.0.0.1:0", 100).expect("server");
     srv.set_command_sink(Box::new(NullSink));
     let addr = srv.addr().to_string();
-    let mut cli = GatewayClient::connect(&addr, "agent&id=7", 7).expect("client agent");
+    let mut cli = GatewayClient::connect(&addr, "agent", 7).expect("client agent");
     cli.attach(None).expect("attach");
     cli.request_write().expect("xin quyền ghi");
     let term = cli.find_by_role(Role::Terminal).expect("có Terminal");
@@ -699,7 +699,7 @@ fn destructive_action_needs_local_confirmation_then_applies() {
     let mut local = GatewayClient::connect(&addr, "local", 0).expect("local");
     local.attach(None).expect("local attach");
 
-    let mut agent = GatewayClient::connect(&addr, "agent&id=7", 7).expect("agent");
+    let mut agent = GatewayClient::connect(&addr, "agent", 7).expect("agent");
     agent.attach(None).expect("agent attach");
     agent.request_write().expect("agent lease");
     let item = agent

@@ -80,21 +80,29 @@ impl Canvas {
 }
 
 /// Bọc text thành các dòng ≤ `cols` ký tự.
+/// `cols == 0` được kẹp về 1 (mỗi dòng một ký tự); `max_lines == 0` trả về rỗng.
 fn wrap(text: &str, cols: usize, max_lines: usize) -> Vec<String> {
+    if max_lines == 0 {
+        return Vec::new();
+    }
+    let cols = cols.max(1);
     let mut out = Vec::new();
     for raw in text.lines() {
         let mut cur = String::new();
+        let mut chars = 0usize;
         for ch in raw.chars() {
             if ch == '\r' {
                 continue;
             }
-            if cur.chars().count() >= cols {
+            if chars >= cols {
                 out.push(std::mem::take(&mut cur));
                 if out.len() >= max_lines {
                     return out;
                 }
+                chars = 0;
             }
             cur.push(ch);
+            chars += 1;
         }
         out.push(cur);
         if out.len() >= max_lines {
@@ -121,7 +129,8 @@ pub fn render_rgb(nodes: &[Node], title: &str) -> Vec<u8> {
 
     let windows: Vec<&Node> = nodes.iter().filter(|n| n.role == Role::Window).collect();
     let cols = windows.len().max(1);
-    let col_w = (WIDTH - PAD * (cols + 1)) / cols;
+    let gap = PAD.saturating_mul(cols.saturating_add(1));
+    let col_w = WIDTH.saturating_sub(gap) / cols;
     let body_top = PAD + 12;
     let body_h = HEIGHT - body_top - PAD;
 
@@ -347,4 +356,41 @@ pub fn render_png_scaled(nodes: &[Node], title: &str, scale: usize) -> Vec<u8> {
         }
     }
     png_from_rgb(w, h, &big)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wrap;
+
+    #[test]
+    fn wrap_giu_hanh_vi_thuong() {
+        assert_eq!(wrap("abcdef", 3, 10), vec!["abc", "def"]);
+        assert_eq!(wrap("abcdef", 2, 2), vec!["ab", "cd"]);
+        assert_eq!(wrap("a\n\nb", 5, 10), vec!["a", "", "b"]);
+        assert_eq!(wrap("abc", 3, 10), vec!["abc"]);
+    }
+
+    #[test]
+    fn wrap_chuoi_rong_la_rong() {
+        assert!(wrap("", 5, 5).is_empty());
+        assert!(wrap("", 0, 0).is_empty());
+    }
+
+    #[test]
+    fn wrap_cols_0_kep_thanh_1_ky_tu_moi_dong() {
+        assert_eq!(wrap("abc", 0, 10), vec!["a", "b", "c"]);
+    }
+
+    #[test]
+    fn wrap_max_lines_0_la_rong() {
+        assert!(wrap("abc", 5, 0).is_empty());
+        assert!(wrap("", 5, 0).is_empty());
+    }
+
+    #[test]
+    fn wrap_bo_cr_va_xu_ly_crlf() {
+        assert_eq!(wrap("a\rb", 5, 5), vec!["ab"]);
+        assert_eq!(wrap("abc\r\ndef", 5, 5), vec!["abc", "def"]);
+        assert_eq!(wrap("\r\r", 5, 5), vec![""]);
+    }
 }
