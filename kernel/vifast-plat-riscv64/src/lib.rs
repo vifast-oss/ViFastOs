@@ -168,6 +168,9 @@ pub mod tlb;
 /// `vifast-plat-riscv64-logic`; tái xuất để mọi đường dẫn `vifast_plat_riscv64::{trap,timer,…}`
 /// giữ nguyên. Crate arch chỉ còn asm/CSR/MMIO (D2-17).
 pub use vifast_plat_riscv64_logic::trap;
+/// **`KT-827`** (`DM-14`) — watchdog theo **tiến bộ** (`Watchdog` thuần, host test ở
+/// `vifast-plat-riscv64-logic/tests/watchdog.rs`); `proc_rt::run` giữ mốc `last_activity`.
+pub use vifast_plat_riscv64_logic::watchdog;
 /// **KT-73** UART RX IRQ → ring của KT-69 → U-mode đọc byte thật (`feature = "user"` — chỉ ảnh
 /// có chương trình U-mode; ảnh sản phẩm không có người nhận nên không link module này).
 #[cfg(feature = "user")]

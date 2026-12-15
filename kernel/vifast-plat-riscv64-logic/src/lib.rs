@@ -19,6 +19,8 @@
 //! - [`timer`] — hằng số `[TK]`, phân loại tick/deadline tuyệt đối, phát hiện mất tick (KT-47);
 //! - [`tlb`] — ASID 8 bit + thế hệ, `FlushScope` ba dạng, `TlbFlushRequest` (KT-51);
 //! - [`user`] — ngữ nghĩa U-mode/syscall: 3 syscall ABI, 19 mã lỗi, state "TCB-like" (KT-53).
+//! - [`watchdog`] — watchdog **theo tiến bộ** (thay mốc boot bằng `last_activity`, ngưỡng 600 s
+//!   giữ nguyên; KT-827 / DM-14).
 
 pub mod iommu;
 pub mod plic;
@@ -26,3 +28,4 @@ pub mod timer;
 pub mod tlb;
 pub mod trap;
 pub mod user;
+pub mod watchdog;

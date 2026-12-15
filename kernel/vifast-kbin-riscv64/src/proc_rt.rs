@@ -114,8 +114,11 @@ const CHILD_STACK_TOP: u64 = user::USER_STACK_TOP - 0xC00;
 /// shell chậm thấy được; số này là **thiết kế**, in kèm `const:` trong log (D2-102a).
 pub(crate) const RX_WINDOW_TICKS: u64 = 20_000;
 
-/// Watchdog: shell phải thoát hoặc máy phải còn tiến bộ trong 600 s; hết hạn ⇒ PANIC (runner đỏ),
-/// không treo im lặng. Dài hơn mọi ngưỡng boot của harness (20 s) nên không ảnh hưởng ca kiểm.
+/// Watchdog: shell phải thoát hoặc máy phải còn **tiến bộ thật** trong 600 s (đo từ lần tiến bộ
+/// gần nhất — `DM-14`/`KT-827`, không phải từ lúc boot); bất động quá 600 s ⇒ PANIC (runner đỏ),
+/// không treo im lặng. Ngưỡng 600 s **giữ nguyên** (`AGENTS.md` §4.4 — cấm nới). Logic quyết định
+/// ở [`vifast_plat_riscv64::watchdog::Watchdog`]; dài hơn mọi ngưỡng boot của harness (20 s) nên
+/// không ảnh hưởng ca kiểm.
 pub(crate) const WATCHDOG_SECS: u64 = 600;
 
 /// Một tác vụ U-mode do runtime này chạy.
@@ -825,6 +828,25 @@ pub fn run_hart(platform: &Riscv64Virt, hart: usize) -> ! {
 #[cfg(feature = "profile-general")]
 pub(crate) const PAGER_FAULT_EXIT: u64 = 139;
 
+/// **`KT-827`** (`DM-14`) — tổng các bộ đếm **tiến bộ thật** đã có trong core/arch/kernel; mọi
+/// thành phần đều đơn điệu không giảm nên tổng tăng ⇔ có ít nhất một nguồn tiến bộ thật:
+///
+/// - `uart_console::rx_epoch()`: byte UART RX **mới** vào ring (người dùng gõ);
+/// - tổng `user::sys_calls(0..SYS_MAX)`: syscall U-mode đã dispatch (`Call`/`Recv`/`Reply`/
+///   `Send`/`Yield`/`Exit`/`Exec`…) — lệnh shell, IPC, `ps`, `exec` đều đi qua đây;
+/// - `user::preempt::u_timer_count()`: ngắt timer **trong U-mode** — tác vụ đang **chạy thật**
+///   (không phải ngắt timer S-mode luôn bắn khi máy rỗi);
+/// - `events`/`faults`/`ps_replies`/`execs`: dịch vụ kernel vừa phục vụ procsrv/shell;
+/// - `dev_wakes`: ngắt **thiết bị thật** của driver U-mode (`fs_qemu`/`netsrv`).
+///
+/// **Không** đếm: ngắt timer S-mode (luôn bắn), `deadline_signal` (không có ngắt), `windows` (chỉ
+/// mở cửa sổ chờ) — nhờ vậy im lặng > 600 s vẫn hết hạn (fail-closed).
+fn progress_marks(svc: &Svc, dev_wakes: u64) -> u64 {
+    let syscalls = (0..user::SYS_MAX).map(user::sys_calls).sum::<u64>();
+    let svc_marks = svc.events as u64 + svc.faults as u64 + svc.ps_replies as u64 + svc.execs;
+    uart_console::rx_epoch() + syscalls + user::preempt::u_timer_count() + svc_marks + dev_wakes
+}
+
 /// Chạy shell sản phẩm tới khi shell `Exit` (rồi `halt(0)`) hoặc một bước hỏng (PANIC + halt(1)).
 pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> ! {
     // **`KT-474c`** — `release` trước khối nạp (cửa sổ ngắt boot > `ONLINE_TIMEOUT_TICKS`); hart phụ chờ `RT_READY`.
@@ -932,7 +954,23 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     // **`Q-12`** — số lượt `spawn` **thành công** (bằng chứng `# product halt spawn:`).
     #[cfg(feature = "product-exec")]
     let mut spawns = 0u64;
+    // **`KT-827`** (`DM-14`) — watchdog theo **tiến bộ**: `watchdog` giữ mốc lần hoạt động thật
+    // gần nhất (khởi tạo bằng `start` lúc vòng chạy mở); `marks` là tổng bộ đếm tiến bộ đã thấy.
+    let mut watchdog = vifast_plat_riscv64::watchdog::Watchdog::new(start);
+    let mut marks = progress_marks(&svc, 0);
     loop {
+        // **`KT-827`** — đặt lại mốc bất động khi **vòng trước** có tiến bộ thật. Điểm cập nhật
+        // **duy nhất**, ở đầu vòng nên không nhánh `continue` nào bỏ sót; mọi bộ đếm đã có
+        // (không thêm state/atomic mới, 0 thay đổi thứ tự bộ nhớ/SMP).
+        #[cfg(any(feature = "product-fs", feature = "product-net"))]
+        let dev_wakes = dev_irq.wakes;
+        #[cfg(not(any(feature = "product-fs", feature = "product-net")))]
+        let dev_wakes = 0u64;
+        let now_marks = progress_marks(&svc, dev_wakes);
+        if now_marks != marks {
+            marks = now_marks;
+            watchdog.note_progress(platform.now_ticks());
+        }
         // **`KT-474b`** (Đợt 3b) — **cửa sổ ngắt thiết bị**: `fs_qemu`/`netsrv` bind line PCI INTx
         // qua `IrqHandler.SetNotification` rồi `Notification.Wait`; kernel **chỉ** mở cửa sổ
         // external khi một trong hai TCB đang chặn trên Notification (driver đang chờ DMA thật).
@@ -1421,7 +1459,18 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
             };
             crate::proc_halt::evidence(platform, &mut halt);
         }
-        if platform.now_ticks().wrapping_sub(start) > WATCHDOG_SECS * platform.timebase_hz() {
+        let now = platform.now_ticks();
+        let limit_ticks = WATCHDOG_SECS * platform.timebase_hz();
+        if watchdog.expired(now, limit_ticks) {
+            let mut w = PlatformWriter(platform);
+            let _ = writeln!(
+                w,
+                "# watchdog: expired last_activity={} now={} stalled_ticks={} limit_ticks={}",
+                watchdog.last_progress(),
+                now,
+                watchdog.stalled_ticks(now),
+                limit_ticks
+            );
             fail(platform, "watchdog: shell khong thoat");
         }
     }
