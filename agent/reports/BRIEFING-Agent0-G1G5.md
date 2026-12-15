@@ -640,6 +640,18 @@ Trước tối ưu: wall và bước clippy kernel đều gấp đôi (số cũ 
 
 `measure-key` của #85 **trùng** #84 ⇒ đổi `bin/lib/steps_check.sh` **không** vào `kernel-inputs`; `./bin/vifast scope --since 8cb690d3` in `NIGHTLY=reuse-ok`, `kernel-inputs=9ad57d3ae2a85cec` ⇒ **nightly #18 còn hiệu lực**, không cần chạy lại. T2 #85 giảm so #84 nhờ tối ưu clippy; tổng từ #82 tới #85 giảm khoảng một phần năm; `check` giảm khoảng bốn phần mười (số ở khối trên và `g1-cong.log`).
 
+## 3n. Đóng nợ comment `bin/` (`KT-799`) — T2 #86 xanh, nightly tái dùng
+
+```text scope=agent/JOURNAL/g1-cong.log
+# T2 #86 @1fb364b2 PASS 103/103 — KT-799: đóng nợ 9 (comment bin/: consts 92→103, 37→45; gate 18→26; AGENTS §9→§7)
+# measure-key: commit=1fb364b2a67bff52bf7c68f03c3e8915f22023a9 build-inputs=fac03fc3d3831d53 kernel-inputs=9ad57d3ae2a85cec dirty=0 untracked=0 toolchain=1.100.0 seeds=1000
+# gate-steps registered=103 ran=103 skipped=0 failed=0
+# gate-wall 915450 ms (915.5 s)   ← T2 #85: 914.2 s; T2 #84: 1060.6 s
+# check trên cùng commit: wall 163916 ms (163.9 s)
+```
+
+`measure-key` vẫn trùng các lượt trước ⇒ chỉ comment nên `kernel-inputs` không đổi, **nightly #18 còn hiệu lực**.
+
 ## 4. Quyết định còn hiệu lực cho đợt này
 
 * **Mặc định không sửa `kernel/`, không sửa `spec/`**: mọi thứ chạy qua console + tầng 4–5.
