@@ -82,7 +82,8 @@
 
 Đặc tả chi tiết, thiết kế từng task, test đỏ-trước và DAG phụ thuộc xem tại [`../docs/KE-HOACH-OS-CO-BAN-GIAO-DIEN.md`](../docs/KE-HOACH-OS-CO-BAN-GIAO-DIEN.md).
 
-- **Bắt đầu ngay**: `./bin/vifast agentctl next --project v2` → **`KT-825`** (`DM-02`, U2) hoặc **`KT-740`** M2–M3 (`termsrv.elf` + shell client `term.vidl`).
+- **Bắt đầu ngay**: `./bin/vifast agentctl next --project v2` → **`KT-740`** M2–M3 (`termsrv.elf` server thật + shell client `term.vidl`), kế đó `KT-826`/`KT-827`/`KT-828`.
+- **Chặng 2 — U2, đang mở**: **`KT-825` DONE** (`DM-02`): `MAX_PROCS` 6→12 chỉ `profile-general`; `slot_index`/`set_load_slot` fail-closed (`LoadError::SlotRange`); rig `proc_termsrv` (feature `term-srv` chỉ `product-general`) nạp `termsrv_qemu.elf` ô 6 + copy Endpoint sang cnode gốc shell ô 53; `termsrv_qemu` đăng ký namesrv `"term"`; `proc_rt.rs` 1500→1428 (tách `proc_halt.rs`); `term-slot.sh` 14/14, `product-general.sh` 28/28; **T2 #91 PASS `@55ba0925`**, `check` PASS 168,6 s; **nightly gom sau cụm kernel U2**. `KT-740` M2/M3 đang làm theo [`JOURNAL/ke-hoach-kt740-m2m3.md`](JOURNAL/ke-hoach-kt740-m2m3.md).
 - **Chặng 1 — U1 (`KT-820..KT-824`, 0 dòng `kernel/`, 0 dòng `spec/`) — ĐÓNG 2026-12-15 (T2 #90 + nightly #21 + soak 7/7)**:
   - `KT-820` **DONE**: `tools/uigw-os.sh` + `./bin/vifast ui os|start` (OpenSBI đa nền tảng, đĩa cũ **không** format lại, `--smoke`, `--self-check` 4/4 PASS).
   - `KT-821` **DONE**: `LiveGuestWorkspace` (hub `--serial` mặc định Live; `--demo-workspace` giữ demo), lọc `ps-frame`/poll khỏi Terminal (giữ `--log` nguyên văn), web `Local` tự `RequestWrite`.
@@ -99,6 +100,7 @@
 
 ## 8 việc gần nhất đã chốt
 
+- `KT-825` — **U2 mở màn (`DM-02`)**: `MAX_PROCS` 6→12 chỉ `profile-general`, `slot_index` fail-closed, rig `proc_termsrv` + `termsrv_qemu.elf` ô 6, `term-slot.sh` 14/14, `product-general.sh` 28/28; T2 #91 PASS `@55ba0925`.
 - `KT-824` — **e2e U1**: `test/boot/uigw-os-e2e.sh` PASS 18/18 (2 boot cùng đĩa: mkdir/write/sync/spawn hello/System/Agent delete⇒ticket+audit/boot 2 còn nguyên) + docs `ui os`.
 - `KT-823` — System + policy (`reboot`/`shutdown`/`poweroff`/`mv`/`write`/`truncate`/`save`/`rename`/`create` Confirm) + kill/spawn + poll 8 s (tests 136→153 xanh).
 - `KT-822` — File Manager guest: cwd/up/mkdir/create/open→cat Preview/save/rename/delete, chặn `MAX_LINE` fail-closed.
