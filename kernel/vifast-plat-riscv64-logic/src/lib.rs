@@ -12,12 +12,15 @@
 //!
 //! Crate **không** có `unsafe` ([`#![forbid(unsafe_code)]`]), **không** asm, **không** MMIO.
 //!
+//! - [`iommu`] — ngữ nghĩa thuần glue IOMMU: hằng hình học hàng đợi/IOVA/BAR, cửa sổ leaf,
+//!   chọn base BAR theo loại + tên lỗi ổn định (KT-810, dời khỏi `vifast-plat-riscv64`);
 //! - [`plic`] — hình học đăng ký PLIC, context `2*hart+1`, phân loại claim, bộ đếm (KT-48);
 //! - [`trap`] — trapframe 32 thanh ghi + decode **mọi** `scause`, chính sách resume/fatal (KT-45);
 //! - [`timer`] — hằng số `[TK]`, phân loại tick/deadline tuyệt đối, phát hiện mất tick (KT-47);
 //! - [`tlb`] — ASID 8 bit + thế hệ, `FlushScope` ba dạng, `TlbFlushRequest` (KT-51);
 //! - [`user`] — ngữ nghĩa U-mode/syscall: 3 syscall ABI, 19 mã lỗi, state "TCB-like" (KT-53).
 
+pub mod iommu;
 pub mod plic;
 pub mod timer;
 pub mod tlb;

@@ -526,7 +526,8 @@ fn map_mmio(builder: &mut PageTableBuilder<'_>) -> Result<(), MapError> {
         // **`KT-456b`** (`D2-323`) — cửa sổ BAR PCIe là **một dải liền** từ
         // `PCI_MMIO_WINDOW_BASE`: `leaves = max(PCI_DRIVER_LEAVES, 2 nếu ảnh có "iommu")`, rồi
         // map từng leaf 2 MiB một lần. Ảnh `iommu` cần **hai** leaf (leaf 0 = BAR
-        // `virtio-blk`/`virtio-rng`; leaf 1 = BAR `virtio-iommu` — xem `iommu::IOMMU_BAR_BASE`);
+        // `virtio-blk`/`virtio-rng`; leaf 1 = BAR `virtio-iommu` — xem
+        // `vifast_plat_riscv64_logic::iommu::IOMMU_BAR_BASE` (KT-810 dời sang crate logic));
         // các ảnh khác giữ đúng số leaf đã đo (fs 1; vcon 2; net 3; input 4; gpu 5) nên tập leaf
         // sinh ra **trùng khít** bảng cũ.
         //

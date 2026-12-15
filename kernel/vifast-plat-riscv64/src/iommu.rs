@@ -11,6 +11,12 @@
 //! nền tảng. Không phụ thuộc crate driver (`v2/lib/`) mới: chỉ dùng lại `pci`/`pcibus` đã có cho BAR/cap
 //! (`pci.rs` sẵn có), **không** chép driver nào vào crate driver (`v2/lib/`) (R1 `KT-423i`/`KT-423f`).
 //!
+//! **`KT-810`** — hằng hình học hàng đợi/trang/IOVA/BAR + hàm **thuần** (`bar_in_window_leaf`,
+//! `select_bar_base`, `bar_fits_window`, `IommuError`/`RngError` + `name()`) đã dời sang
+//! [`vifast_plat_riscv64_logic::iommu`] để 5 ca host chạy thật trong `step_l0_kernel`; tệp này
+//! re-export nguyên tên công khai (`IommuError`, `RngError`, `RNG_IOVA_*`, `RIG_DOMAIN`, …) nên
+//! call site cũ không đổi và chỉ còn MMIO/PCI/chính sách.
+//!
 //! # Bất biến khoá (`D2-238` / `D2-269`) — **ĐÍNH CHÍNH `F4`** (`KT-419g`, `D2-275` §2)
 //!
 //! Driver **không** gọi `core_bridge::with_machine`; nó chỉ chạm MMIO + đệm `.bss` của mình nên
@@ -60,8 +66,19 @@ use vifast_plat_common::pci_wire::{
     COMMAND_BUS_MASTER, COMMAND_MEMORY,
 };
 use vifast_plat_common::Platform;
+use vifast_plat_riscv64_logic::iommu::{
+    bar_fits_window, bar_in_window_leaf, EVENT_BUFFERS, EVENT_BYTES, EVT_BUF_OFF, PAGE_BYTES,
+    QUEUE_SIZE, REQ_BUF_OFF, REQ_TAIL_OFF,
+};
 
-use crate::pci::{Ecam, PCI_MAP_LEAF_BYTES};
+use crate::pci::Ecam;
+
+// **`KT-810`** — re-export nguyên tên công khai của phần **thuần** (giờ ở
+// `vifast_plat_riscv64_logic::iommu`, host-test) để call site `vifast_plat_riscv64::iommu::*`
+// không đổi (rig `ktest_iommu*`/`proc_boot`).
+pub use vifast_plat_riscv64_logic::iommu::{
+    IommuError, RngError, RIG_DOMAIN, RNG_CANARY, RNG_IOVA_DATA, RNG_IOVA_RING, RNG_REQUEST_BYTES,
+};
 
 // ---------------------------------------------------------------------------------------------
 // Bit `device_status` của VirtIO 1.2 §2.7.1 — **hằng spec**, khai cục bộ để crate arch không
@@ -97,48 +114,14 @@ const C_QUEUE_DEVICE: u64 = 0x30;
 
 /// Số hàng đợi bắt buộc của virtio-iommu: `requestq` (0) + `eventq` (1).
 const IOMMU_QUEUES: u16 = 2;
-/// Cỡ hàng đợi driver chọn (luỹ thừa 2, ≤ cỡ thiết bị).
-const QUEUE_SIZE: u16 = 8;
-/// Cỡ một trang DMA của driver.
-const PAGE_BYTES: usize = 4096;
 /// Request queue index.
 const Q_REQUEST: u16 = 0;
 /// Event queue index.
 const Q_EVENT: u16 = 1;
-/// Số đệm event đăng trước (QEMU bỏ fault nếu eventq không có đệm).
-const EVENT_BUFFERS: usize = 4;
-/// Cỡ một fault event (đệm event).
-const EVENT_BYTES: usize = 24;
-/// Offset đệm request trong trang request (sau hình virtqueue).
-const REQ_BUF_OFF: usize = 0x200;
-/// Offset đệm completion (tail) trong trang request.
-const REQ_TAIL_OFF: usize = 0x280;
-/// Offset các đệm event trong trang event.
-const EVT_BUF_OFF: usize = 0x200;
-/// Base gán BAR của virtio-iommu trong cửa sổ MMIO PCIe.
-///
-/// **`KT-456`** (`D2-321`) — ở **leaf 1** (`+0x1_0000`), không phải leaf 0 (`BAR_ASSIGN_BASE` của
-/// `virtio-blk`): leaf 0 là khung 2 MiB mà `fs_qemu` U-mode `claim` nguyên khối ⇒ đặt BAR IOMMU ở
-/// đó cho U-mode cửa ghi thẳng vào thiết bị bảo vệ DMA. Leaf 1 đã map identity cho mọi ảnh có
-/// `iommu` và offset `+0x1_0000` nằm ngoài BAR `virtio-console` (≤ 16 KiB đầu leaf); không đụng
-/// `BAR_ASSIGN_BASE*` nào của `pci.rs` (`Blk`/`Console`/`Net`/`Input`/`Gpu`/`Rng`).
-/// (`KT-685`: hằng chỉ còn test host đọc ⇒ `#[cfg(test)]`; đường thật dùng `iommu_bar`.)
-#[cfg(test)]
-const IOMMU_BAR_BASE: u64 = PCI_MMIO_WINDOW_BASE + PCI_MAP_LEAF_BYTES + 0x1_0000;
-/// Base gán BAR của thiết bị DMA sau IOMMU (`virtio-rng`) — cùng leaf 0; chỉ test host dùng.
-#[cfg(test)]
-const RNG_BAR_BASE: u64 = PCI_MMIO_WINDOW_BASE + 0x2_0000;
-
-/// IOVA của trang ring `virtio-rng` (ngoài dải RAM/PCI, không đụng gì khác).
-pub const RNG_IOVA_RING: u64 = 0x1000_0000;
-/// IOVA của trang đệm DMA `virtio-rng`.
-pub const RNG_IOVA_DATA: u64 = 0x1000_1000;
-/// Domain ID rig dùng (core cấp `slot_idx` = 0 cho `IOSpace` đầu tiên).
-pub const RIG_DOMAIN: u32 = 0;
-/// Số byte một request entropy (đệm DMA).
-pub const RNG_REQUEST_BYTES: usize = 16;
-/// Canary ghi vào đệm DMA trước ca âm — fault **không** được ghi đè.
-pub const RNG_CANARY: u8 = 0xa5;
+// **`KT-810`** — hằng hình học hàng đợi/trang/IOVA/BAR (`QUEUE_SIZE`, `PAGE_BYTES`,
+// `EVENT_*`, `REQ_*`, `EVT_BUF_OFF`, `IOMMU_BAR_BASE`, `RNG_BAR_BASE`, `RNG_IOVA_*`,
+// `RIG_DOMAIN`, `RNG_REQUEST_BYTES`, `RNG_CANARY`) ở `vifast_plat_riscv64_logic::iommu`:
+// import/re-export ở đầu tệp (một nguồn cho driver + ca host).
 
 /// Trần poll một request: 200 ms theo timebase (10 MHz ⇒ 2.000.000 tick) — dưới `-icount` vẫn
 /// tiến theo lệnh; hết hạn trả lỗi (không treo boot vô hạn).
@@ -169,45 +152,7 @@ pub struct IommuReport {
     pub status: u8,
 }
 
-/// Lỗi khởi tạo/probe — fail-closed, in được chặng.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum IommuError {
-    /// Không thấy thiết bị `0x1af4:0x1057` trên bus.
-    NoDevice,
-    /// BAR/capability không hợp lệ.
-    Bar,
-    /// Feature tối thiểu (`VERSION_1`/`MAP_UNMAP`) không có.
-    Features,
-    /// Thiết bị không giữ `FEATURES_OK` hoặc `DRIVER_OK`.
-    Status,
-    /// Số hàng đợi < 2 hoặc cỡ hàng đợi sai.
-    Queues,
-    /// Cỡ hàng đợi đọc lại khác cỡ đã ghi.
-    QueueSize,
-    /// Hàng đợi không enable được.
-    QueueEnable,
-    /// Hàng đợi nhỏ hơn dữ liệu driver cần đặt trong trang.
-    RingTooBig,
-    /// `page_size_mask` không có granule 4 KiB.
-    Granule,
-}
-
-impl IommuError {
-    /// Tên để in evidence.
-    pub const fn name(self) -> &'static str {
-        match self {
-            IommuError::NoDevice => "nodevice",
-            IommuError::Bar => "bar",
-            IommuError::Features => "features",
-            IommuError::Status => "status",
-            IommuError::Queues => "queues",
-            IommuError::QueueSize => "queuesize",
-            IommuError::QueueEnable => "queueenable",
-            IommuError::RingTooBig => "ringtoobig",
-            IommuError::Granule => "granule",
-        }
-    }
-}
+// `IommuError` — re-export từ `vifast_plat_riscv64_logic::iommu` (KT-810, host-test).
 
 /// Trạng thái driver + bộ đếm (một `static` — `Scratch`, cùng bất biến "một hart tuần tự" của
 /// `core_bridge::MACHINE`).
@@ -470,31 +415,6 @@ fn enable_command(cfg: &mut Ecam) -> bool {
         == COMMAND_MEMORY | COMMAND_BUS_MASTER
 }
 
-/// `true` ⇔ `[assign, assign+size)` nằm gọn trong leaf 0 **hoặc** leaf 1 của cửa sổ đã map
-/// (`KT-456b`: bản đầu chỉ-nhận-leaf-1 làm `ktest-iommu` đỏ `0c0764f0`; ngoài hai leaf ⇒ `false`;
-/// biên bằng `checked_add` để cộng tràn không "wrap" thành `true`). `KT-685`: chỉ test host gọi.
-#[cfg(test)]
-const fn bar_in_mapped_leaf(assign: u64, size: u64) -> bool {
-    bar_in_window_leaf(assign, size, PCI_MMIO_WINDOW_BASE)
-}
-
-/// **`KT-682`** — cùng phép kiểm nhưng theo **cửa sổ runtime** truyền vào
-/// (MMIO64 từ DTB ở đường thật; hằng `PCI_MMIO_WINDOW_BASE` ở test host cũ).
-const fn bar_in_window_leaf(assign: u64, size: u64, window_base: u64) -> bool {
-    let rel = match assign.checked_sub(window_base) {
-        Some(rel) => rel,
-        None => return false,
-    };
-    if rel / PCI_MAP_LEAF_BYTES >= 2 {
-        return false;
-    }
-    let offset = rel % PCI_MAP_LEAF_BYTES;
-    match offset.checked_add(size) {
-        Some(end) => end <= PCI_MAP_LEAF_BYTES,
-        None => false,
-    }
-}
-
 /// **`KT-682` P0-1** — `true` ⇔ BAR nằm gọn trong leaf 0/1 của **cửa sổ theo
 /// loại BAR** (MMIO64 cho `Memory64`, MMIO32 cho `Memory32`); I/O ⇒ `false`.
 fn bar_in_mapped_window_rt(kind: BarKind, assign: u64, size: u64) -> bool {
@@ -512,8 +432,7 @@ fn bar_in_mapped_window_rt(kind: BarKind, assign: u64, size: u64) -> bool {
     if win_base == 0 || win_bytes == 0 {
         return false;
     }
-    bar_in_window_leaf(assign, size, win_base)
-        && crate::iommu_bar::bar_fits_window(assign, size, win_base, win_bytes)
+    bar_in_window_leaf(assign, size, win_base) && bar_fits_window(assign, size, win_base, win_bytes)
 }
 
 /// Probe + gán BAR + đọc capability của một thiết bị virtio; `Err(IommuError::Bar)` fail-closed.
@@ -1225,39 +1144,7 @@ impl SyscallEnv for IommuEnv {
 // chỉ trong descriptor là **IOVA** đã map qua virtio-iommu.
 // ---------------------------------------------------------------------------------------------
 
-/// Lỗi driver rng — fail-closed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RngError {
-    /// Không thấy `0x1af4:0x1004`/`0x1044`.
-    NoDevice,
-    /// BAR/capability/command sai.
-    Bar,
-    /// Thiếu `VERSION_1` hoặc `ACCESS_PLATFORM` (thiết bị không ở sau IOMMU như dòng QEMU).
-    Features,
-    /// Không giữ `FEATURES_OK`/`DRIVER_OK`.
-    Status,
-    /// Cỡ hàng đợi sai/không enable.
-    Queue,
-    /// Poll `used` hết hạn (thiết bị bị IOMMU chặn/không phản hồi).
-    Timeout,
-    /// `used` không khớp (id/len).
-    Io,
-}
-
-impl RngError {
-    /// Tên để in evidence.
-    pub const fn name(self) -> &'static str {
-        match self {
-            RngError::NoDevice => "nodevice",
-            RngError::Bar => "bar",
-            RngError::Features => "features",
-            RngError::Status => "status",
-            RngError::Queue => "queue",
-            RngError::Timeout => "timeout",
-            RngError::Io => "io",
-        }
-    }
-}
+// `RngError` — re-export từ `vifast_plat_riscv64_logic::iommu` (KT-810, host-test).
 
 /// Probe + init `virtio-rng` với hàng đợi/đệm ở **IOVA** đã map; trả BDF.
 ///
@@ -1424,71 +1311,7 @@ pub fn rng_ring_pa() -> u64 {
     page_pa(rng_ring())
 }
 
-#[cfg(test)]
-mod tests {
-    //! Glue là MMIO/PCI — chạy **không** được trên host (không có ECAM). Codec + hình virtqueue
-    //! đã test host ở `vifast_plat_common::iommu_wire`; ở đây chỉ chốt các hằng/logic thuần.
-
-    use super::*;
-    use crate::pci::PCI_MMIO_WINDOW_BASE;
-
-    #[test]
-    fn queue_layouts_fit_pages() {
-        let layout = VqLayout::new(QUEUE_SIZE).unwrap();
-        assert!(layout.fits(PAGE_BYTES));
-        assert!(REQ_BUF_OFF + MAX_REQ_BYTES <= PAGE_BYTES);
-        assert!(REQ_TAIL_OFF + 4 <= PAGE_BYTES);
-        assert!(EVT_BUF_OFF + EVENT_BUFFERS * EVENT_BYTES <= PAGE_BYTES);
-    }
-
-    #[test]
-    fn io_va_ranges_do_not_collide() {
-        assert!(RNG_IOVA_RING + 0x1000 <= RNG_IOVA_DATA);
-        assert_eq!(RNG_IOVA_RING & 0xfff, 0);
-        assert_eq!(RNG_IOVA_DATA & 0xfff, 0);
-        // **`KT-456`** — BAR IOMMU **rời** leaf 0 (`virtio-blk`) và nằm trong leaf 1 đã map.
-        assert_ne!(IOMMU_BAR_BASE, RNG_BAR_BASE);
-        assert_ne!(IOMMU_BAR_BASE, crate::pci::BAR_ASSIGN_BASE);
-        assert!(IOMMU_BAR_BASE >= PCI_MMIO_WINDOW_BASE + crate::pci::PCI_MAP_LEAF_BYTES);
-        assert!(
-            IOMMU_BAR_BASE + 0x10000 <= PCI_MMIO_WINDOW_BASE + 2 * crate::pci::PCI_MAP_LEAF_BYTES
-        );
-        // Bất biến BAR `Blk`: leaf 0 — IOMMU **không** được rơi vào đó.
-        assert!(IOMMU_BAR_BASE - PCI_MMIO_WINDOW_BASE >= crate::pci::PCI_MAP_LEAF_BYTES);
-        assert!(RNG_BAR_BASE - PCI_MMIO_WINDOW_BASE < 2 << 20);
-    }
-
-    /// **`KT-456b`** (`D2-323`) — ca host cho cửa sổ leaf của `probe_virtio`: leaf 0 **hoặc**
-    /// leaf 1 của `PCI_MMIO_WINDOW_BASE`, không vượt biên 2 MiB của chính leaf đó.
-    ///
-    /// Ca đầu là **ca đỏ-trước** của lỗi ở `0c0764f0`: `rng_init` gán BAR `virtio-rng` ở leaf 0
-    /// (`RNG_BAR_BASE = 0x4002_0000`), bản `probe_virtio` chỉ-nhận-leaf-1 trả `Err(Bar)` **trước
-    /// mọi MMIO** ⇒ `ktest-iommu` đỏ (`len=0 wrote=0 canary_intact=0`).
-    #[test]
-    fn bar_in_mapped_leaf_cases() {
-        // 0x4002_0000 / 0x4000 → true: BAR `virtio-rng` (leaf 0) — ca đỏ-trước của lỗi này.
-        assert!(bar_in_mapped_leaf(0x4002_0000, 0x4000));
-        assert_eq!(RNG_BAR_BASE, 0x4002_0000);
-        // 0x4021_0000 / 0x4000 → true: BAR `virtio-iommu` (leaf 1).
-        assert!(bar_in_mapped_leaf(0x4021_0000, 0x4000));
-        assert_eq!(IOMMU_BAR_BASE, 0x4021_0000);
-        // 0x4000_0000 / 0x1000 → true: đầu cửa sổ (leaf 0).
-        assert!(bar_in_mapped_leaf(0x4000_0000, 0x1000));
-        // 0x403f_f000 / 0x2000 → false: vượt **biên** leaf 1 (kết thúc 0x4040_1000).
-        assert!(!bar_in_mapped_leaf(0x403f_f000, 0x2000));
-        // 0x4040_0000 / 0x1000 → false: leaf 2 — ngoài cửa sổ đã map.
-        assert!(!bar_in_mapped_leaf(0x4040_0000, 0x1000));
-        // 0x3fff_f000 / 0x1000 → false: trước cửa sổ.
-        assert!(!bar_in_mapped_leaf(0x3fff_f000, 0x1000));
-    }
-
-    #[test]
-    fn error_names_are_stable() {
-        assert_eq!(IommuError::NoDevice.name(), "nodevice");
-        assert_eq!(IommuError::Granule.name(), "granule");
-        assert_eq!(RngError::Timeout.name(), "timeout");
-        assert_eq!(vifast_plat_common::iommu_wire::T_ATTACH, 0x01);
-        assert_eq!(vifast_plat_common::iommu_wire::S_OK, 0);
-        assert_eq!(VIRTIO_IOMMU_PCI_DEVICE, 0x1057);
-    }
-}
+// **`KT-810`** — 4 ca host của tệp này (`queue_layouts_fit_pages`, `io_va_ranges_do_not_collide`,
+// `bar_in_mapped_leaf_cases`, `error_names_are_stable`) đã dời nguyên sang
+// `vifast-plat-riscv64-logic/tests/iommu.rs` để chạy thật (crate này có asm/MMIO nên không
+// host-buildable); khẳng định giữ nguyên. Glue là MMIO/PCI nên không có ca host nào khác ở đây.
