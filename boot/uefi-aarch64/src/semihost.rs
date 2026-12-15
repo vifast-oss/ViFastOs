@@ -96,10 +96,16 @@ pub unsafe fn exit_qemu(val: u32) -> ! {
         semi(SYS_EXIT_EXTENDED, block.as_ptr() as u64);
     }
     // QEMU không thoát (semihosting tắt) ⇒ treo tới watchdog của runner; `wfi` cho CPU nghỉ.
+    // **`KT-819`** — `wfi` là lệnh **aarch64**: test host của crate này chạy trên mọi host
+    // (bước `check` 110, `KT-811`), nên phải `cfg(target_arch = "aarch64")`; host khác dùng
+    // `spin_loop` (cùng ngữ nghĩa chờ, không tập lệnh riêng của arch).
     loop {
+        #[cfg(target_arch = "aarch64")]
         // SAFETY: `wfi` chỉ đưa lõi vào trạng thái chờ; không chạm bộ nhớ.
         unsafe {
             core::arch::asm!("wfi", options(nomem, nostack, preserves_flags));
         }
+        #[cfg(not(target_arch = "aarch64"))]
+        core::hint::spin_loop();
     }
 }
