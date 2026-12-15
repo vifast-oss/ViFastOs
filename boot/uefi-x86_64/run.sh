@@ -42,8 +42,29 @@ TRIPLE="x86_64-unknown-uefi"
 CARGO_BIN="${CARGO_BIN:-cargo}"
 TOOLCHAIN="${VIFAST_UEFI_TOOLCHAIN:-1.100.0}"
 TIMEOUT="${VIFAST_UEFI_TIMEOUT:-180}"
-CODE_FD="${VIFAST_UEFI_CODE_FD:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
-VARS_FD="${VIFAST_UEFI_VARS_FD:-/opt/homebrew/share/qemu/edk2-i386-vars.fd}"
+# **`KT-819`** — firmware: biến môi trường `VIFAST_UEFI_CODE_FD`/`VIFAST_UEFI_VARS_FD` ưu tiên tuyệt đối;
+# không đặt thì dò **cặp** code+vars có thật trên macOS (Homebrew) lẫn Linux (OVMF/edk2 ở `/usr/share`).
+# Cặp phải **cùng nơi** (code/vars lệch bản ⇒ fail ở QEMU). Lý do: trước đây chỉ có một đường dẫn
+# Homebrew ⇒ T2 bước 107 đỏ trên host Linux dù OVMF đã cài ở `/usr/share/OVMF`.
+CODE_FD="${VIFAST_UEFI_CODE_FD:-}"
+VARS_FD="${VIFAST_UEFI_VARS_FD:-}"
+FW_TRIED=""
+if [ -z "$CODE_FD" ] || [ -z "$VARS_FD" ]; then
+    for pair in \
+        "/opt/homebrew/share/qemu/edk2-x86_64-code.fd:/opt/homebrew/share/qemu/edk2-i386-vars.fd" \
+        "/usr/local/share/qemu/edk2-x86_64-code.fd:/usr/local/share/qemu/edk2-i386-vars.fd" \
+        "/usr/share/OVMF/OVMF_CODE.fd:/usr/share/OVMF/OVMF_VARS.fd" \
+        "/usr/share/OVMF/OVMF_CODE_4M.fd:/usr/share/OVMF/OVMF_VARS_4M.fd" \
+        "/usr/share/qemu/edk2-x86_64-code.fd:/usr/share/qemu/edk2-i386-vars.fd"; do
+        _c="${pair%%:*}"; _v="${pair#*:}"
+        FW_TRIED="$FW_TRIED $_c"
+        if [ -r "$_c" ] && [ -r "$_v" ]; then
+            CODE_FD="${CODE_FD:-$_c}"
+            VARS_FD="${VARS_FD:-$_v}"
+            break
+        fi
+    done
+fi
 # Tôn trọng `CARGO_TARGET_DIR` của môi trường (máy đo dùng thư mục target dùng chung của slot);
 # mặc định `target/` của crate (đã gitignore).
 TDIR_ROOT="${CARGO_TARGET_DIR:-$HERE/target}"
@@ -87,8 +108,8 @@ die() {
 need_env() {
     command -v "$QEMU" >/dev/null 2>&1 || die "thiếu $QEMU"
     command -v "$CARGO_BIN" >/dev/null 2>&1 || die "thiếu $CARGO_BIN"
-    [ -r "$CODE_FD" ] || die "thiếu firmware OVMF code: $CODE_FD — TỪ CHỐI ĐO (không PASS)"
-    [ -r "$VARS_FD" ] || die "thiếu firmware OVMF vars: $VARS_FD — TỪ CHỐI ĐO (không PASS)"
+    [ -r "$CODE_FD" ] || die "thiếu firmware OVMF code: ${CODE_FD:-<chưa đặt>} (đã dò:$FW_TRIED) — đặt VIFAST_UEFI_CODE_FD + VIFAST_UEFI_VARS_FD — TỪ CHỐI ĐO (không PASS)"
+    [ -r "$VARS_FD" ] || die "thiếu firmware OVMF vars: ${VARS_FD:-<chưa đặt>} (đã dò:$FW_TRIED) — đặt VIFAST_UEFI_CODE_FD + VIFAST_UEFI_VARS_FD — TỪ CHỐI ĐO (không PASS)"
     [ -n "$(fault_err "${1:-}")" ] || [ -z "${1:-}" ] || die "fault lạ: $1"
     need_target
     need_kernel_target

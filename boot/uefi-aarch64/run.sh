@@ -35,8 +35,28 @@ TRIPLE="aarch64-unknown-uefi"
 CARGO_BIN="${CARGO_BIN:-cargo}"
 TOOLCHAIN="${VIFAST_UEFI_TOOLCHAIN:-1.100.0}"
 TIMEOUT="${VIFAST_UEFI_TIMEOUT:-180}"
-CODE_FD="${VIFAST_UEFI_CODE_FD:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
-VARS_FD="${VIFAST_UEFI_VARS_FD:-/opt/homebrew/share/qemu/edk2-arm-vars.fd}"
+# **`KT-819`** — firmware: biến môi trường `VIFAST_UEFI_CODE_FD`/`VIFAST_UEFI_VARS_FD` ưu tiên tuyệt đối;
+# không đặt thì dò **cặp** code+vars có thật trên macOS (Homebrew) lẫn Linux (AAVMF / edk2 ở `/usr/share`).
+# Cặp phải **cùng nơi** (code/vars lệch bản ⇒ fail ở QEMU). Lý do: trước đây chỉ có một đường dẫn
+# Homebrew ⇒ T2 bước 106 đỏ trên host Linux dù firmware đã cài ở `/usr/share/AAVMF`.
+CODE_FD="${VIFAST_UEFI_CODE_FD:-}"
+VARS_FD="${VIFAST_UEFI_VARS_FD:-}"
+FW_TRIED=""
+if [ -z "$CODE_FD" ] || [ -z "$VARS_FD" ]; then
+    for pair in \
+        "/opt/homebrew/share/qemu/edk2-aarch64-code.fd:/opt/homebrew/share/qemu/edk2-arm-vars.fd" \
+        "/usr/local/share/qemu/edk2-aarch64-code.fd:/usr/local/share/qemu/edk2-arm-vars.fd" \
+        "/usr/share/AAVMF/AAVMF_CODE.fd:/usr/share/AAVMF/AAVMF_VARS.fd" \
+        "/usr/share/qemu/edk2-aarch64-code.fd:/usr/share/qemu/edk2-arm-vars.fd"; do
+        _c="${pair%%:*}"; _v="${pair#*:}"
+        FW_TRIED="$FW_TRIED $_c"
+        if [ -r "$_c" ] && [ -r "$_v" ]; then
+            CODE_FD="${CODE_FD:-$_c}"
+            VARS_FD="${VARS_FD:-$_v}"
+            break
+        fi
+    done
+fi
 # Tôn trọng `CARGO_TARGET_DIR` của môi trường (máy đo dùng thư mục target dùng chung của slot);
 # mặc định `target/` của crate (đã gitignore). **Không** để cargo rơi về `target/` mặc định khi
 # biến đã đặt — nếu không, mỗi lần chạy lại build từ đầu và đầy đĩa.
@@ -90,8 +110,8 @@ need_target() {
 need_env() {
     command -v "$QEMU" >/dev/null 2>&1 || die "thiếu $QEMU"
     command -v "$CARGO_BIN" >/dev/null 2>&1 || die "thiếu $CARGO_BIN"
-    [ -r "$CODE_FD" ] || die "thiếu firmware AAVMF code: $CODE_FD — TỪ CHỐI ĐO (không PASS)"
-    [ -r "$VARS_FD" ] || die "thiếu firmware AAVMF vars: $VARS_FD — TỪ CHỐI ĐO (không PASS)"
+    [ -r "$CODE_FD" ] || die "thiếu firmware AAVMF code: ${CODE_FD:-<chưa đặt>} (đã dò:$FW_TRIED) — đặt VIFAST_UEFI_CODE_FD + VIFAST_UEFI_VARS_FD — TỪ CHỐI ĐO (không PASS)"
+    [ -r "$VARS_FD" ] || die "thiếu firmware AAVMF vars: ${VARS_FD:-<chưa đặt>} (đã dò:$FW_TRIED) — đặt VIFAST_UEFI_CODE_FD + VIFAST_UEFI_VARS_FD — TỪ CHỐI ĐO (không PASS)"
     [ -n "$(fault_err "${1:-}")" ] || [ -z "${1:-}" ] || die "fault lạ: $1"
     need_target
 }
