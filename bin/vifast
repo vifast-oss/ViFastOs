@@ -212,11 +212,17 @@ case "$cmd" in
     check-repro) exec bash "$V2_ROOT/tools/repro-check.sh" "$@" ;;
     # **`KT-739t`** — Headless UI Gateway bằng **một** lệnh (bàn giao): demo trên host hoặc QEMU thật.
     ui)
-        shift || true
+        # **`KT-820`** — sửa lỗi `shift` kép: tham số đầu vào nhánh `ui` đã được dispatch chung
+        # shift (dòng `$1` của lệnh); ở đây `$1` là **tên lệnh con** (`demo`/`os`/`start`/`live`/`build`).
         case "${1:-demo}" in
             demo)
                 shift || true
                 exec bash "$V2_ROOT/tools/uigw-demo.sh" --poll "$@"
+                ;;
+            os | start)
+                # **`KT-820`** (`D2-373` U1) — launcher tương tác trên đĩa bền (QEMU + hub).
+                shift || true
+                exec bash "$V2_ROOT/tools/uigw-os.sh" "$@"
                 ;;
             live)
                 shift || true
@@ -227,7 +233,7 @@ case "$cmd" in
                 exec bash "$V2_ROOT/tools/uigw-live.sh" --build "$@"
                 ;;
             *)
-                echo "v2 ui: dùng \`ui\` (demo host) | \`ui live [--fs] [--two-tabs --g3 --g4 --g4b] [--render F]\` | \`ui build\`" >&2
+                echo "v2 ui: dùng \`ui\` (demo host) | \`ui os [--disk F] [--image product-all|product-general] [--bind H:P] [--serial-port P] [--build] [--no-seed] [--smoke] [--self-check]\` | \`ui start\` (bí danh) | \`ui live [--fs] [--two-tabs --g3 --g4 --g4b] [--render F]\` | \`ui build\`" >&2
                 exit 2
                 ;;
         esac
