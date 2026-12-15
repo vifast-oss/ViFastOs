@@ -18,6 +18,21 @@ ROOT="$(cd "$V2_ROOT" && pwd)"
 JSON=0
 [ "${1:-}" = "--json" ] && JSON=1
 
+# `sha256_of <tệp>` — in sha256 hex; trả 1 (không in gì) nếu không có công cụ băm hoặc không đọc
+# được tệp. Thứ tự: `shasum` (macOS) → `sha256sum` (Linux) → `python3` hashlib.
+sha256_of() {
+    local out=""
+    if command -v shasum >/dev/null 2>&1; then
+        out="$(shasum -a 256 "$1" 2>/dev/null | awk '{print $1}')"
+    elif command -v sha256sum >/dev/null 2>&1; then
+        out="$(sha256sum "$1" 2>/dev/null | awk '{print $1}')"
+    elif command -v python3 >/dev/null 2>&1; then
+        out="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1" 2>/dev/null)"
+    fi
+    [ -n "$out" ] || return 1
+    printf '%s\n' "$out"
+}
+
 cd "$ROOT" || exit 2
 
 HEAD="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
@@ -44,7 +59,7 @@ if [ -d "$V2_ROOT/artifacts" ]; then
     ART="$(ls -t "$V2_ROOT/artifacts"/*.bin 2>/dev/null | head -1)"
 fi
 if [ -n "$ART" ]; then
-    ART_SHA="$(shasum -a 256 "$ART" | awk '{print $1}')"
+    ART_SHA="$(sha256_of "$ART" 2>/dev/null || true)"
     ART_SIZE="$(wc -c <"$ART" | tr -d ' ')"
     # KT-143: dạng mới có `algo=`; vẫn nhận dạng cũ để ảnh lịch sử vẫn hiện đúng dòng.
     ART_LINE="$(LC_ALL=C grep -a -o -m1 -e '# build: algo=[0-9A-Za-z._-]* inputs=[0-9a-f]* dirty=[01]' -e '# build: inputs=[0-9a-f]* dirty=[01]' -e '# build: rev=[0-9a-f]* dirty=[01]' "$ART" 2>/dev/null || true)"

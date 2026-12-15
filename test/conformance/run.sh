@@ -72,7 +72,18 @@ echo "# sim trace: ${n_sim} dòng → $SIM_TRACE"
 [ "${n_sim:-0}" -gt 0 ] || die "sim không in dòng trace nào"
 
 # 1b) kiểm **chiều sim** bằng máy kiểm `.scn` (định dạng + tập bước chiếu + giá trị quan sát).
-PY_BIN="${PYTHON:-python3.12}"
+if [ -n "${PYTHON:-}" ]; then
+    PY_BIN="$PYTHON"
+else
+    PY_BIN=""
+    for c in python3.12 python3.11 python3; do
+        if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import tomllib' >/dev/null 2>&1; then
+            PY_BIN="$c"
+            break
+        fi
+    done
+    [ -n "$PY_BIN" ] || die "cần python ≥3.11 có tomllib (đã thử python3.12/3.11/3)"
+fi
 if ! (cd "$V2_ROOT" && "$PY_BIN" "$(v2_path test/scn/check_scn.py)" --trace "$SIM_TRACE"); then
     echo "not ok - check_scn --trace FAIL (chiều sim)"
     exit 1

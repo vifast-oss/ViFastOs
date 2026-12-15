@@ -37,6 +37,21 @@ die() {
     exit 2
 }
 
+# `sha256_of <tệp>` — in sha256 hex; trả 1 (không in gì) nếu không có công cụ băm hoặc không đọc
+# được tệp. Thứ tự: `shasum` (macOS) → `sha256sum` (Linux) → `python3` hashlib.
+sha256_of() {
+    local out=""
+    if command -v shasum >/dev/null 2>&1; then
+        out="$(shasum -a 256 "$1" 2>/dev/null | awk '{print $1}')"
+    elif command -v sha256sum >/dev/null 2>&1; then
+        out="$(sha256sum "$1" 2>/dev/null | awk '{print $1}')"
+    elif command -v python3 >/dev/null 2>&1; then
+        out="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1" 2>/dev/null)"
+    fi
+    [ -n "$out" ] || return 1
+    printf '%s\n' "$out"
+}
+
 [ "$#" -ge 1 ] || die "dùng: pin-artifact.sh <ảnh> [--dir DIR] | --verify [--dir DIR]"
 
 # --- chế độ --selftest: dựng ảnh giả trong thư mục tạm, kiểm cả nhánh nhận và nhánh từ chối
@@ -111,7 +126,7 @@ if [ "$1" = "--verify" ]; then
     for f in "$DEST_DIR"/*.bin; do
         [ -f "$f" ] || continue
         base="$(basename "$f" .bin)"
-        got="$(shasum -a 256 "$f" | awk '{print $1}')"
+        got="$(sha256_of "$f")" || die "không tính được sha256 của $f (thiếu shasum/sha256sum/python3)"
         if [ "$base" != "$got" ]; then
             echo "VERIFY: SAI TÊN $f (tên=$base, sha=$got)" >&2
             n_bad=$((n_bad + 1))
@@ -153,7 +168,7 @@ done
 [ -f "$IMAGE" ] || die "không thấy ảnh: $IMAGE"
 mkdir -p "$DEST_DIR" || die "không tạo được $DEST_DIR"
 
-SHA="$(shasum -a 256 "$IMAGE" | awk '{print $1}')"
+SHA="$(sha256_of "$IMAGE")" || die "không tính được sha256 của $IMAGE (thiếu shasum/sha256sum/python3 hoặc không đọc được)"
 SIZE="$(wc -c <"$IMAGE" | tr -d ' ')"
 DEST="$DEST_DIR/$SHA.bin"
 
@@ -196,7 +211,7 @@ if [ -f "$V2_ROOT/test/boot/build-rev.sh" ]; then
 fi
 
 if [ -f "$DEST" ]; then
-    OLD="$(shasum -a 256 "$DEST" | awk '{print $1}')"
+    OLD="$(sha256_of "$DEST")" || die "không tính được sha256 của $DEST (thiếu shasum/sha256sum/python3)"
     [ "$OLD" = "$SHA" ] || {
         echo "pin-artifact: $DEST đã tồn tại nhưng KHÁC byte (sha=$OLD) — không ghi đè" >&2
         exit 4
@@ -206,6 +221,6 @@ if [ -f "$DEST" ]; then
 fi
 
 cp "$IMAGE" "$DEST" || die "không chép được vào $DEST"
-NEW="$(shasum -a 256 "$DEST" | awk '{print $1}')"
+NEW="$(sha256_of "$DEST")" || die "sau khi chép, không tính được sha256 của $DEST (thiếu shasum/sha256sum/python3)"
 [ "$NEW" = "$SHA" ] || die "sau khi chép, sha đổi ($NEW != $SHA) — không dùng"
 echo "PIN sha=$SHA size=$SIZE path=$DEST $LINE state=moi"

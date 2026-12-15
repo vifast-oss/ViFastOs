@@ -79,7 +79,19 @@ BLOB_BYTES=$((RING_BYTES + 128)) # RING | HEADS (8×u64) | COUNTS (8×u64) — m
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
 die() { echo "pmemsave-ring.sh: $*" >&2; exit 1; }
-sha256_of() { shasum -a 256 "$1" | cut -d' ' -f1; }
+# `sha256_of <tệp>` — sha256 hex (shasum trên macOS → sha256sum hoặc python3 hashlib trên Linux).
+sha256_of() {
+    local out=""
+    if command -v shasum >/dev/null 2>&1; then
+        out="$(shasum -a 256 "$1" 2>/dev/null | cut -d' ' -f1)"
+    elif command -v sha256sum >/dev/null 2>&1; then
+        out="$(sha256sum "$1" 2>/dev/null | cut -d' ' -f1)"
+    else
+        out="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1" 2>/dev/null)"
+    fi
+    [ -n "$out" ] || return 1
+    printf '%s\n' "$out"
+}
 refuse() { echo "pmemsave-ring.sh: TỪ CHỐI ĐO — $*" >&2; exit 3; }
 
 # ---------------------------------------------------------------- **KT-408f (G1)** `--red-selftest`

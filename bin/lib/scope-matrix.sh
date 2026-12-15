@@ -22,7 +22,7 @@
 #   * Đúng **chín** hàng của `D2-342`, đúng thứ tự, không tự thêm/bớt.
 #   * Mọi hàng có đủ ba trường; mọi lệnh không rỗng.
 #   * Token đầu của mọi lệnh phải phân giải được (`./bin/...` có thật, `cargo`/`bash`/
-#     `python3.12` có trên PATH hoặc ở đường dẫn chuẩn) — `--selftest` fail-closed nếu không.
+#     `python3` có trên PATH hoặc ở đường dẫn chuẩn) — `--selftest` fail-closed nếu không.
 #   * `--selftest` **không** chạy lệnh nào trong bảng (không cargo, không QEMU, không test);
 #     chỉ đọc bảng, gọi `--list`/`--scope` và `command -v`.
 set -u
@@ -68,7 +68,7 @@ die_usage() {
 table_rows() {
     printf '%s\t%s\t%s\n' \
         'docs' \
-        './bin/vifast-agentctl lint --strict-state; python3.12 tools/verify-numbers.py; ./bin/vifast check' \
+        './bin/vifast-agentctl lint --strict-state; python3 tools/verify-numbers.py; ./bin/vifast check' \
         'T0 sổ sách + bước tài liệu của check; giữ bằng chứng cũ (AGENTS §6.3) và ghi lý do'
     printf '%s\t%s\t%s\n' \
         'host-tooling' \

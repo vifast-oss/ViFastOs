@@ -118,6 +118,36 @@ rm -f "$QG_LOG" 2>/dev/null # log guard **mới** mỗi lần chạy (tổng h�
 qg_init || die "qemu_guard: không khởi tạo được (thiếu perl?) — OD-K6-6"
 INFRA_INVALID=0
 
+# Chọn interpreter python theo khả năng thật của nó, không theo tên phiên bản:
+#   * `image_digest.py` chỉ dùng stdlib ⇒ python3.12 → python3.11 → python3;
+#   * `check_scn.py` cần `tomllib` (≥ 3.11) ⇒ phải **probe** `import tomllib`, nếu không
+#     chọn nhầm python3 3.9/3.10 trên Linux thì TAP `trace*-steps-tool` đỏ.
+# Trên macOS có python3.12 (như trước) cả hai hàm trả đúng interpreter cũ.
+find_python_stdlib() {
+    local c
+    for c in python3.12 python3.11 python3; do
+        if command -v "$c" >/dev/null 2>&1; then
+            command -v "$c"
+            return 0
+        fi
+    done
+    return 1
+}
+
+find_python_tomllib() {
+    local c
+    for c in python3.12 python3.11 python3; do
+        if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import tomllib' >/dev/null 2>&1; then
+            command -v "$c"
+            return 0
+        fi
+    done
+    return 1
+}
+
+PY_DIGEST="$(find_python_stdlib || true)"
+PY_TOMLLIB="$(find_python_tomllib || true)"
+
 usage() {
     sed -n '3,40p' "${BASH_SOURCE[0]}" | sed -e 's/^# \{0,1\}//'
 }
@@ -216,7 +246,8 @@ check_manifests() {
 # D2-80: BUILD_ID ảnh = FNV-1a 64 trên section `.text` (cùng hàm băm với kernel).
 image_build() {
     local img="$1" out=""
-    out="$(python3.12 "$V2_ROOT/test/conformance/image_digest.py" "$img" 2>/dev/null)" || return 1
+    [ -n "$PY_DIGEST" ] || return 1
+    out="$("$PY_DIGEST" "$V2_ROOT/test/conformance/image_digest.py" "$img" 2>/dev/null)" || return 1
     printf '%s' "${out%% *}"
 }
 
@@ -975,8 +1006,11 @@ check_trace() {
         # Tập `step` phải đúng **tập bước conformance** của tệp `.scn` (nguồn độc lập:
         # `check_scn.py --steps <scn>`), không trùng, không thiếu — không chỉ đếm dòng.
         got="$(sed -n "s/^# trace: $scn \([0-9][0-9]*\) .*/\1/p" "$log" | sort -n | tr '\n' ' ')"
-        want="$(cd "$OS_ROOT" && python3.12 test/scn/check_scn.py --steps "$scn" 2>/dev/null |
-            tr ' ' '\n' | sed '/^$/d' | sort -n | tr '\n' ' ')"
+        want=""
+        if [ -n "$PY_TOMLLIB" ]; then
+            want="$(cd "$OS_ROOT" && "$PY_TOMLLIB" test/scn/check_scn.py --steps "$scn" 2>/dev/null |
+                tr ' ' '\n' | sed '/^$/d' | sort -n | tr '\n' ' ')"
+        fi
         if [ -z "$want" ]; then
             MISSING="$MISSING trace$scn-steps-tool"
         else

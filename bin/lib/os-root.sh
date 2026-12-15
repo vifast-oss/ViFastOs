@@ -142,7 +142,11 @@ _os_selftest() {
     _eq() {
         if [ "$2" = "$3" ]; then _ok "$1"; else _bad "$1 (nhận '$2', mong '$3')"; fi
     }
-    tmp="$(mktemp -d 2>/dev/null || mktemp -d -t osroot)" || {
+    # `TMPDIR` của macOS kết thúc bằng `/` ⇒ cắt dấu `/` cuối để mẫu không thành `T//osroot.…`
+    # (BSD/GNU `mktemp` giữ nguyên `//`, còn `pwd` của tiến trình con chuẩn hoá ⇒ selftest lệch).
+    local tbase="${TMPDIR:-/tmp}"
+    while [ "${tbase%/}" != "$tbase" ]; do tbase="${tbase%/}"; done
+    tmp="$(mktemp -d "${tbase}/osroot.XXXXXX")" || {
         echo "# os-root: không tạo được thư mục tạm" >&2
         return 1
     }

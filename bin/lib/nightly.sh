@@ -103,7 +103,7 @@ nightly_plan_rows() {
             # **KT-403 r2 (D2-259)** — bước `mutation` nay chạy **`v2 mutants --all`**: manifest
             # `test/mutants.toml` thay 43 khai báo feature ad-hoc (selfbreak là mục đầu tiên
             # trong manifest nên vẫn được chạy; không còn nhánh chạy riêng `selfbreak.sh`).
-            printf 'mutation\tĐột biến (`v2 mutants --all --jobs %s`: 41 mục = selfbreak + 40 đột biến / 60 khai báo đã thay thế, §9.9)\tmutants\t1500\tpython3.12 tools/mutants.py --root . --all --jobs %s\n' \
+            printf 'mutation\tĐột biến (`v2 mutants --all --jobs %s`: 41 mục = selfbreak + 40 đột biến / 60 khai báo đã thay thế, §9.9)\tmutants\t1500\tpython3 tools/mutants.py --root . --all --jobs %s\n' \
                 "$NIGHTLY_MUT_JOBS" "$NIGHTLY_MUT_JOBS"
             nightly_plan_soak_rows
             nightly_plan_product_rows
@@ -112,7 +112,7 @@ nightly_plan_rows() {
         core)
             printf 'l1\tL1-full (hợp đồng K6: 100.000 seed × smp 1,2,4,8 = 400.000)\tl1-tier-full\t900\tbash tools/l1-tier.sh --tier full --logdir <bằng-chứng>/l1\n'
             printf 'miri\tMiri (tập chọn KT-17/KT-23..KT-43, D2-47(a))\tmiri\t3600\tcargo +nightly miri test --manifest-path Cargo.toml <tập chọn>\n'
-            printf 'mutation\tĐột biến (`v2 mutants --all --jobs %s`: 41 mục = selfbreak + 40 đột biến / 60 khai báo đã thay thế, §9.9)\tmutants\t1500\tpython3.12 tools/mutants.py --root . --all --jobs %s\n' \
+            printf 'mutation\tĐột biến (`v2 mutants --all --jobs %s`: 41 mục = selfbreak + 40 đột biến / 60 khai báo đã thay thế, §9.9)\tmutants\t1500\tpython3 tools/mutants.py --root . --all --jobs %s\n' \
                 "$NIGHTLY_MUT_JOBS" "$NIGHTLY_MUT_JOBS"
             ;;
         soak)

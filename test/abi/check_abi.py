@@ -8,6 +8,8 @@ viết TRƯỚC abi.toml để "đỏ trước": file chưa có / thiếu mục 
 Dùng: `python3 check_abi.py [--file spec/abi.toml]`  (cần Python ≥3.11 có tomllib)
 """
 
+from __future__ import annotations
+
 import re
 import sys
 from pathlib import Path

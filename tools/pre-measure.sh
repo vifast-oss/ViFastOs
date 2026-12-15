@@ -47,6 +47,21 @@ refuse() { # <mã> <lý do>
     exit "$1"
 }
 
+# `sha256_of <tệp>` — in sha256 hex; trả 1 (không in gì) nếu không có công cụ băm hoặc không đọc
+# được tệp. Thứ tự: `shasum` (macOS) → `sha256sum` (Linux) → `python3` hashlib.
+sha256_of() {
+    local out=""
+    if command -v shasum >/dev/null 2>&1; then
+        out="$(shasum -a 256 "$1" 2>/dev/null | awk '{print $1}')"
+    elif command -v sha256sum >/dev/null 2>&1; then
+        out="$(sha256sum "$1" 2>/dev/null | awk '{print $1}')"
+    elif command -v python3 >/dev/null 2>&1; then
+        out="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1" 2>/dev/null)"
+    fi
+    [ -n "$out" ] || return 1
+    printf '%s\n' "$out"
+}
+
 [ "$#" -ge 1 ] || die "dùng: pre-measure.sh <ảnh> [--quiet] | --selftest"
 
 # --- chế độ --selftest: dựng ảnh giả trong thư mục tạm, kiểm cả nhánh nhận và nhánh từ chối ----
@@ -77,7 +92,7 @@ if [ "$1" = "--selftest" ]; then
     }
     pin() { # <ảnh> — chép vào ART dưới tên sha256 (cùng quy ước pin-artifact.sh)
         local sha
-        sha="$(shasum -a 256 "$1" | awk '{print $1}')"
+        sha="$(sha256_of "$1")" || die "pre-measure --selftest: không tính được sha256 (thiếu shasum/sha256sum/python3)"
         cp "$1" "$ART/$sha.bin"
     }
     pm() { # <ảnh> [tham số...] -> PM_OUT, PM_RC
@@ -163,7 +178,7 @@ done
 [ -f "$IMAGE" ] || die "không thấy ảnh: $IMAGE"
 
 # --- 1. danh tính ảnh ------------------------------------------------------------------------
-SHA="$(shasum -a 256 "$IMAGE" | awk '{print $1}')"
+SHA="$(sha256_of "$IMAGE")" || die "không tính được sha256 của $IMAGE (thiếu shasum/sha256sum/python3 hoặc không đọc được)"
 SIZE="$(wc -c <"$IMAGE" | tr -d ' ')"
 # shellcheck source=/dev/null
 . "$V2_ROOT/test/boot/build-identity.sh"

@@ -2705,9 +2705,10 @@ IMAGE="$KTEST_IMAGE"
 
 # **KT-265 / D2-80** — hash ảnh mà kernel **tự in** phải khớp bản băm lại từ tệp ELF. Băm **cùng**
 # section `.text` bằng `image_digest.py` (cùng hằng FNV-1a 64 với `vifast_plat_aarch64::image`).
-command -v python3.12 >/dev/null 2>&1 || die "không có python3.12 (cần cho image_digest.py)"
+PY_DIGEST="$(command -v python3.12 || command -v python3.11 || command -v python3 || true)"
+[ -n "$PY_DIGEST" ] || die "không có python3 (cần cho image_digest.py)"
 [ -f "$DIGEST" ] || die "không thấy $DIGEST"
-DIGEST_OUT="$(python3.12 "$DIGEST" "$IMAGE" 2>/dev/null)" || die "image_digest.py lỗi trên $IMAGE"
+DIGEST_OUT="$("$PY_DIGEST" "$DIGEST" "$IMAGE" 2>/dev/null)" || die "image_digest.py lỗi trên $IMAGE"
 WANT_BUILD="$(printf '%s\n' "$DIGEST_OUT" | sed -n 's/^build=\([0-9a-f]*\).*/\1/p')"
 WANT_TEXT="$(printf '%s\n' "$DIGEST_OUT" | sed -n 's/.* text=\([0-9]*\)$/\1/p')"
 [ -n "$WANT_BUILD" ] && [ -n "$WANT_TEXT" ] || die "không đọc được BUILD_ID từ $DIGEST_OUT"
@@ -2788,7 +2789,7 @@ if ! qg_boot "$PROD_LOG" "$TIMEOUT_DS" "$QEMU" -M virt,gic-version=3 -cpu cortex
     fails=$((fails + 1))
 else
     # `image_digest.py` in `build=<16 hex> text=<len>` — cùng bộ băm D2-80 với ảnh ktest.
-    DIGEST_OUT_PROD="$(python3.12 "$DIGEST" "$PRODUCT_IMAGE" 2>/dev/null || true)"
+    DIGEST_OUT_PROD="$("$PY_DIGEST" "$DIGEST" "$PRODUCT_IMAGE" 2>/dev/null || true)"
     WANT_PROD_CONF="# conf image: ${DIGEST_OUT_PROD}"
     prod_ok=0
     check_product_log "$PROD_LOG" "$EXPECT_MARKER" >"$LOGDIR/product-check.log" 2>&1 || prod_ok=1

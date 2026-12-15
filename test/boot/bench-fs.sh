@@ -195,12 +195,20 @@ build_image() {
     [ -f "$IMAGE" ] || die "không thấy ảnh $IMAGE sau build"
 }
 
+# Tìm `llvm-strip` của rustc hiện hành (khuôn `budget_common_llvm_size`): sysroot + host từ
+# `rustc`, không hard-code toolchain/target của macOS arm64 (Linux x86_64 và toolchain ghim cũng
+# tìm đúng).
 find_strip() {
     if command -v llvm-strip >/dev/null 2>&1; then
         command -v llvm-strip
         return 0
     fi
-    local candidate="$HOME/.rustup/toolchains/stable-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/bin/llvm-strip"
+    command -v rustc >/dev/null 2>&1 || return 1
+    local sysroot host candidate
+    sysroot="$(rustc --print sysroot 2>/dev/null || true)"
+    host="$(rustc -vV 2>/dev/null | sed -n 's/^host: //p')"
+    [ -n "$sysroot" ] && [ -n "$host" ] || return 1
+    candidate="$sysroot/lib/rustlib/$host/bin/llvm-strip"
     [ -x "$candidate" ] || return 1
     echo "$candidate"
 }

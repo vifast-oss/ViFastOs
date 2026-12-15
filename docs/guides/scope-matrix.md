@@ -48,7 +48,7 @@ Cột phân tách bằng TAB. Khối này là **bản in**, không phải nguồ
 
 ```text scope=scope-matrix
 scope	tối thiểu bắt buộc	ghi chú
-docs	./bin/vifast-agentctl lint --strict-state; python3.12 tools/verify-numbers.py; ./bin/vifast check	T0 sổ sách + bước tài liệu của check; giữ bằng chứng cũ (AGENTS §6.3) và ghi lý do
+docs	./bin/vifast-agentctl lint --strict-state; python3 tools/verify-numbers.py; ./bin/vifast check	T0 sổ sách + bước tài liệu của check; giữ bằng chứng cũ (AGENTS §6.3) và ghi lý do
 host-tooling	bash <công-cụ> --selftest; ./bin/vifast check; ./bin/vifast gate --dev; ./bin/vifast gate --fast --no-cache	T1 chỉ khi chạm wiring cổng; T2 trước bàn giao; ca âm bắt buộc cho checker mới
 runner-message	bash -n test/boot/<runner>.sh; bash test/boot/<runner>.sh; ./bin/vifast check; ./bin/vifast gate --fast --no-cache	Chỉ sửa thông điệp/chú thích, không đổi EXPECT_*/TAP; runner hẹp 1 boot; T2 trước bàn giao
 runner-expect	bash test/boot/<runner>.sh; ./bin/vifast gate --fast --no-cache	Đổi kỳ vọng/runner mới: runner hẹp + ca âm fail-closed; T2 no-cache (gpu.sh: 5 lần boot ⇒ chạy `bash test/boot/gpu.sh` rồi T2)

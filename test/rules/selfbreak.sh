@@ -28,6 +28,44 @@ done
     exit 2
 }
 
+# `sha256_of <tệp>` / `sha256_stdin` — sha256 hex (shasum trên macOS → sha256sum hoặc python3
+# hashlib trên Linux). `$PY` đã được kiểm ở trên nên nhánh python3 **luôn** có.
+sha256_of() {
+    local out=""
+    if command -v shasum >/dev/null 2>&1; then
+        out="$(shasum -a 256 "$1" 2>/dev/null | awk '{print $1}')"
+    elif command -v sha256sum >/dev/null 2>&1; then
+        out="$(sha256sum "$1" 2>/dev/null | awk '{print $1}')"
+    else
+        out="$("$PY" -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1" 2>/dev/null)"
+    fi
+    [ -n "$out" ] || return 1
+    printf '%s\n' "$out"
+}
+
+sha256_stdin() {
+    if command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 | awk '{print $1}'
+    elif command -v sha256sum >/dev/null 2>&1; then
+        sha256sum | awk '{print $1}'
+    else
+        "$PY" -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())'
+    fi
+}
+
+# Dòng `<hex>  <tệp>` y hệt `shasum -a 256` / `sha256sum` (để hash tổng không đổi so với bản cũ).
+sha256_file_line() {
+    if command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$1" 2>/dev/null || return 1
+    elif command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" 2>/dev/null || return 1
+    else
+        local out
+        out="$(sha256_of "$1")" || return 1
+        printf '%s  %s\n' "$out" "$1"
+    fi
+}
+
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/kt80-selfbreak.XXXXXX")" || exit 2
 PROBE="$ROOT/agent/reports/kt476-index-probe.md"
 trap 'rm -rf "$SCRATCH"; rm -f "$PROBE"' EXIT
@@ -39,6 +77,7 @@ trap 'rm -rf "$SCRATCH"; rm -f "$PROBE"' EXIT
 # **đầu vào** (copy từ HEAD cho tệp ghim sha), không phải đầu ra của script này.
 hash_real_tree() {
     (
+        set -o pipefail
         cd "$ROOT" || exit 1
         {
             printf '%s\0' bin/vifast tools/verify-numbers.py docs/guides/k6-machine-rules.md
@@ -47,11 +86,20 @@ hash_real_tree() {
             # sót đúng nơi thân lệnh đang nằm.
             find bin/lib -type f -print0 2>/dev/null
             find test/rules -type f -print0
-        } | sort -z | xargs -0 shasum -a 256 | shasum -a 256 | awk '{print $1}'
+        } | sort -z | while IFS= read -r -d '' f; do
+            sha256_file_line "$f" || exit 1
+        done | sha256_stdin
     )
 }
 
-BEFORE="$(hash_real_tree)"
+if ! BEFORE="$(hash_real_tree)"; then
+    echo "selfbreak: không băm được cây thật (thiếu shasum/sha256sum/python3) — từ chối" >&2
+    exit 2
+fi
+[ -n "$BEFORE" ] || {
+    echo "selfbreak: hash cây thật rỗng — từ chối kiểm 'cây không đổi' (fail-closed)" >&2
+    exit 2
+}
 total=0
 fail=0
 declare -a NAMES=()

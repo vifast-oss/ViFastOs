@@ -5,7 +5,18 @@
 # chỉ kiểm exit code là kiểm rỗng — KT-09 siết lại, D2-41).
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-PY="${PYTHON:-python3.12}"
+if [ -n "${PYTHON:-}" ]; then
+    PY="$PYTHON"
+else
+    PY=""
+    for c in python3.12 python3.11 python3; do
+        if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import tomllib' >/dev/null 2>&1; then
+            PY="$c"
+            break
+        fi
+    done
+    [ -n "$PY" ] || { echo "test/scn/run_fixtures.sh: cần python ≥3.11 có tomllib (đã thử python3.12/3.11/3)" >&2; exit 2; }
+fi
 CHECK="$ROOT/test/scn/check_scn.py"
 fails=0
 n=0

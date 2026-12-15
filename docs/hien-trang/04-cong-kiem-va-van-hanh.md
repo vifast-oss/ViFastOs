@@ -32,3 +32,17 @@ Xem phạm vi chọn tầng theo loại thay đổi tại [`../guides/scope-matr
 | `check-selftest-wiring.py` đỏ `E_ORPHAN` | Script có `--selftest` nhưng chưa được gọi trong `bin/lib/steps_check.sh` / `steps_gate.sh`. Nối vào cổng + cập nhật `CHECK_STEPS_EXPECTED` trong `bin/lib/consts.sh`. |
 | `rules` đỏ R3 thiếu SPDX / `.license` | Mọi `.rs/.py/.sh/.toml` cần `SPDX-License-Identifier` ở 5 dòng đầu; mọi `.txt/.json/.bin` trong `SCAN_DIRS` cần sidecar `<tên>.license`. |
 | QEMU treo / flake tải máy | Giết **đúng PID của task** (cấm `pkill -f qemu-system` toàn cục), ghi `T-INFRA`, không retry lấy xanh (`D2-07`). |
+
+## 4. Yêu cầu môi trường
+
+- **Python** 3.11 trở lên có `tomllib` cho `./bin/vifast check` (`bin/lib/util.sh` dò
+  `python3.12` → `python3.11` → `python3` kèm probe `tomllib`; `python3` đủ cho
+  `image_digest.py`, còn `check_scn.py` cần `tomllib`).
+- **Node** cho test tích hợp `tools/vifast-uigw` (harness `app.js`).
+- **Rust** theo toolchain ghim trong [`../../rust-toolchain.toml`](../../rust-toolchain.toml); thêm
+  target `aarch64-unknown-uefi` và `x86_64-unknown-uefi` cho T2 UEFI; Miri cho `nightly --core`
+  (`rustup toolchain install nightly` + `rustup component add miri rust-src --toolchain nightly`).
+- **QEMU** + OpenSBI (riscv64) + OVMF/AAVMF (UEFI aarch64/x86_64); ép firmware UEFI bằng
+  `VIFAST_UEFI_CODE_FD` / `VIFAST_UEFI_VARS_FD`.
+- **Băm sha256**: `shasum` (macOS) hoặc `sha256sum` (Linux), fallback `python3 hashlib`; `lsof`
+  tuỳ chọn (Linux đọc `/proc/<pid>/cwd`); cần `bash`, `git`, `pgrep`, `curl`.

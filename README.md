@@ -50,6 +50,25 @@ cargo run -p vifast-uigw -- agent --url ws://127.0.0.1:8787/ws?role=agent --cmd 
 ./bin/vifast status         # HEAD, dấu vân tay build-inputs, ảnh mới nhất
 ```
 
+### Yêu cầu môi trường
+
+- **Python** 3.11 trở lên có `tomllib` cho `./bin/vifast check` (cổng tự dò `python3.12` →
+  `python3.11` → `python3` kèm probe `tomllib`); `python3` cũng đủ cho `image_digest.py` và helper
+  của runner.
+- **Node** cho test tích hợp Headless UI Gateway (`tools/vifast-uigw` chạy harness `app.js` bằng
+  `node`).
+- **Rust** theo toolchain ghim trong [`rust-toolchain.toml`](rust-toolchain.toml) (`cargo`/`rustup`
+  trên `PATH` hoặc `~/.cargo/bin`); thêm target `aarch64-unknown-uefi` và `x86_64-unknown-uefi`
+  cho T2 UEFI (`rustup target add aarch64-unknown-uefi x86_64-unknown-uefi --toolchain <channel
+  trong rust-toolchain.toml>`).
+- **QEMU** + OpenSBI (riscv64) + OVMF/AAVMF (UEFI aarch64/x86_64); ép đường dẫn firmware UEFI
+  bằng `VIFAST_UEFI_CODE_FD` / `VIFAST_UEFI_VARS_FD`.
+- **Tiện ích shell**: `bash`, `git`, `pgrep`, `curl`; băm sha256 bằng `shasum` (macOS) hoặc
+  `sha256sum` (Linux) — thiếu `shasum` có fallback `sha256sum`/`python3 hashlib`; `lsof` tuỳ chọn
+  (Linux đọc `/proc/<pid>/cwd`).
+- **`nightly --core`** cần Miri: `rustup toolchain install nightly` +
+  `rustup component add miri rust-src --toolchain nightly`.
+
 ---
 
 ## 3. Đọc tiếp

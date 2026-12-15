@@ -247,6 +247,20 @@ die() {
     exit 2
 }
 
+# `sha256_stdin` — sha256 của luồng stdin (dùng cho `git diff … | sha256_stdin`; `shasum` trên
+# macOS, `sha256sum` hoặc `python3` hashlib trên Linux).
+sha256_stdin() {
+    if command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 | awk '{print $1}'
+    elif command -v sha256sum >/dev/null 2>&1; then
+        sha256sum | awk '{print $1}'
+    elif command -v python3 >/dev/null 2>&1; then
+        python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())'
+    else
+        die "không có shasum/sha256sum/python3 để băm patch kernel"
+    fi
+}
+
 usage() {
     sed -n 's/^# \{0,1\}//; 2,47p' "${BASH_SOURCE[0]}" 2>/dev/null | sed -n '1,60p'
     echo "soak-aarch64.sh: dùng: soak-aarch64.sh [NBOOT] [LANES] | soak-aarch64.sh --smoke N [LANES] | soak-aarch64.sh --selftest | soak-aarch64.sh --help"
@@ -1385,7 +1399,8 @@ fi
 
 # ------------------------------------------------------------------ công cụ
 command -v cargo >/dev/null 2>&1 || die "không có cargo"
-command -v python3.12 >/dev/null 2>&1 || die "không có python3.12 (cần cho image_digest.py)"
+PY_DIGEST="$(command -v python3.12 || command -v python3.11 || command -v python3 || true)"
+[ -n "$PY_DIGEST" ] || die "không có python3 (cần cho image_digest.py)"
 # **KT-283**: `python3` để gửi `sendkey a` qua HMP monitor (cùng yêu cầu `run-aarch64.sh`).
 PYTHON="$(command -v python3 || true)"
 [ -n "$PYTHON" ] || die "không có python3 (cần cho monitor sendkey)"
@@ -1770,7 +1785,7 @@ bash "$BUDGET" "$IMAGE" aarch64-ktest || die "budget ảnh aarch64 VƯỢT trầ
 echo "# image=product ktest-strings=0"
 
 # D2-80: BUILD_ID (FNV-1a 64 trên `.text`, kernel tự in) + sha256 (toàn ảnh) + kích thước.
-DIGEST_OUT="$(python3.12 "$DIGEST" "$IMAGE" 2>/dev/null)" || die "image_digest.py lỗi trên $IMAGE"
+DIGEST_OUT="$("$PY_DIGEST" "$DIGEST" "$IMAGE" 2>/dev/null)" || die "image_digest.py lỗi trên $IMAGE"
 WANT_BUILD="$(printf '%s\n' "$DIGEST_OUT" | sed -n 's/^build=\([0-9a-f]*\).*/\1/p')"
 WANT_TEXT="$(printf '%s\n' "$DIGEST_OUT" | sed -n 's/.* text=\([0-9]*\)$/\1/p')"
 [ -n "$WANT_BUILD" ] && [ -n "$WANT_TEXT" ] || die "không đọc được BUILD_ID từ $DIGEST_OUT"
@@ -1785,7 +1800,7 @@ echo "# image=product bytes=$IMG_BYTES sha256=$IMG_SHA"
 echo "# BUILD_ID (D2-80) = build=$WANT_BUILD text=$WANT_TEXT"
 if [ "$GIT_DIRTY" != "0" ] && [ "$GIT_DIRTY" != "unknown" ]; then
     PATCH_SHA="$(
-        git -C "$REPO_ROOT" diff -- "$(v2_path kernel)" 2>/dev/null | shasum -a 256 | awk '{print $1}'
+        git -C "$REPO_ROOT" diff -- "$(v2_path kernel)" 2>/dev/null | sha256_stdin
     )"
     echo "# git dirty: kernel có $GIT_DIRTY tệp khác HEAD; sha256 patch=$PATCH_SHA"
 fi

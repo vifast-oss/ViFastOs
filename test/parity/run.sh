@@ -97,6 +97,21 @@ die() {
     exit 2
 }
 
+# `sha256_of <tệp>` — in sha256 hex; trả 1 nếu không có công cụ băm hoặc không đọc được tệp.
+# Thứ tự: `shasum` (macOS) → `sha256sum` (Linux) → `python3` hashlib.
+sha256_of() {
+    local out=""
+    if command -v shasum >/dev/null 2>&1; then
+        out="$(shasum -a 256 "$1" 2>/dev/null | awk '{print $1}')"
+    elif command -v sha256sum >/dev/null 2>&1; then
+        out="$(sha256sum "$1" 2>/dev/null | awk '{print $1}')"
+    elif command -v python3 >/dev/null 2>&1; then
+        out="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1" 2>/dev/null)"
+    fi
+    [ -n "$out" ] || return 1
+    printf '%s\n' "$out"
+}
+
 while [ $# -gt 0 ]; do
     case "$1" in
         --mode) MODE="${2:-}"; shift 2 ;;
@@ -147,7 +162,7 @@ if [ -n "$DISK" ]; then
         [ "$DISK_BLOCKS_ARG" -eq "$DISK_BLOCKS" ] ||
             die "--disk-blocks $DISK_BLOCKS_ARG ≠ $DISK_BLOCKS block của $DISK"
     fi
-    DISK_SHA="$(shasum -a 256 "$DISK" | awk '{print $1}')"
+    DISK_SHA="$(sha256_of "$DISK")" || DISK_SHA=""
     [ -n "$DISK_SHA" ] || die "không tính được sha256 của $DISK"
     DISK_ID="$DISK_SHA"
 else
@@ -203,7 +218,7 @@ note "# run.sh: guard=$GUARD (khong sua) boot_timeout=$((TIMEOUT_DS / 10))s send
 if [ -n "$DISK" ]; then
     note "# parity: disk=$DISK disk_sha256=$DISK_SHA disk_bytes=$DISK_SIZE disk_blocks=$DISK_BLOCKS seed_copy_per_boot=$((1 - DISK_SNAPSHOT)) snapshot=$DISK_SNAPSHOT"
 fi
-IMG_SHA="$(shasum -a 256 "$IMAGE" 2>/dev/null | awk '{print $1}')"
+IMG_SHA="$(sha256_of "$IMAGE" 2>/dev/null || true)"
 IMG_BYTES="$(wc -c <"$IMAGE" 2>/dev/null | tr -d ' ')"
 IMG_FROZEN=0
 if [ -f "$ROOT/artifacts/$IMG_SHA.bin" ]; then IMG_FROZEN=1; fi
@@ -300,7 +315,7 @@ disk_copy_sha() {
         printf 'none'
         return 0
     }
-    shasum -a 256 "$DISK_USE" | awk '{print $1}'
+    sha256_of "$DISK_USE" || true
 }
 
 disk_copy_name() {
@@ -460,7 +475,7 @@ rm -f "$PARSED" 2>/dev/null
 # `-snapshot`). Nếu đĩa gốc bị ghi thì phép đo không hợp lệ (seed của các boot sau đã khác nhau)
 # ⇒ kết luận riêng, exit 2 — không được đọc như "parity đỏ" hay "parity xanh".
 if [ -n "$DISK" ]; then
-    DISK_SHA_AFTER="$(shasum -a 256 "$DISK" | awk '{print $1}')"
+    DISK_SHA_AFTER="$(sha256_of "$DISK" 2>/dev/null || true)"
     if [ "$DISK_SHA_AFTER" = "$DISK_SHA" ]; then DISK_UNCHANGED=1; else DISK_UNCHANGED=0; fi
     DISK_MODE=copy
     [ "$DISK_SNAPSHOT" = 1 ] && DISK_MODE=snapshot

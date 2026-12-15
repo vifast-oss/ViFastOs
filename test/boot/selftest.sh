@@ -103,7 +103,13 @@ selftest_busy_same_tree() {
         case "$tok" in
             /*) abs="$tok" ;;
             *)
-                cwd="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
+                # Linux không có `lsof`: đọc cwd qua `/proc/<pid>/cwd` (readlink) trước khi bỏ cuộc.
+                cwd=""
+                if command -v lsof >/dev/null 2>&1; then
+                    cwd="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
+                elif [ -r "/proc/$pid/cwd" ]; then
+                    cwd="$(readlink "/proc/$pid/cwd" 2>/dev/null || true)"
+                fi
                 # Không lấy được cwd ⇒ **bảo thủ**: coi như cùng cây.
                 [ -z "$cwd" ] && return 0
                 abs="$cwd/$tok"
