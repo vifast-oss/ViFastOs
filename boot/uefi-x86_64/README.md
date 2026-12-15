@@ -27,7 +27,7 @@ chạy bộ ca trên rồi kiểm thêm trên log thật `# bootinfo: v=1 arch=x
 `v2/bin/**` (D2-253/254).
 
 Kết quả: `logs/<tag>/{serial.log,debug.log,qemu.out,rc,vars.fd}`, `run.sh` trả 0 ⇔ mọi kỳ vọng
-đúng. Test host (không cần QEMU): `cargo test` → **24** test.
+đúng. Test host (không cần QEMU): `cargo test` → **39** test (24 trong `tests/vifast_boot_uefi.rs` + 15 trong `tests/elf.rs`) — chạy trong cổng `check` bước 110 `UEFI host tests` (`KT-811`).
 
 Môi trường đo trên máy này (Apple Silicon, 12 core): QEMU 11.1.3 (x86_64 **TCG** — bản
 `qemu-system-x86_64` của Homebrew không bật HVF), OVMF
@@ -167,6 +167,7 @@ SELFTEST: XANH (1 xanh + 8 âm + 3 đỏ-trước)
 | `src/console.rs` | `ConOut->OutputString` (trước EBS), `ConOutWriter` (`fmt::Write` → `ConOut`), cổng debug QEMU `0xE9` (sau EBS), `isa-debug-exit` `0x501` |
 | `src/lib.rs` | `#![no_std]`; include **nguyên văn** `bootinfo.rs` của kernel qua `#[path]`; `bootinfo_from_memmap` dùng chung ảnh + test |
 | `tests/vifast_boot_uefi.rs` | 24 test host: offset ABI, tên lỗi kernel, `BootSource::Uefi` fail-closed theo nguồn, `Dtb`/`Acpi` vẫn chặt, GUID bảng cấu hình, checksum + trường bàn giao |
+| `tests/elf.rs` | 15 test host: parser ELF64 (header/program header/entry, mã lỗi có tên) + bố cục protocol UEFI (`FileInfoHeader`, `LoadedImageProtocol`…) cho đường nạp kernel từ ESP (`KT-461`) |
 | `build.rs` | danh sách đóng `VIFAST_UEFI_FAULT` / `VIFAST_UEFI_NAIVE` (sai tên ⇒ build đỏ) |
 
 `bootinfo` **không** phải bản sao: `#[path = "../../../kernel/vifast-plat-common/src/bootinfo.rs"]`
