@@ -361,11 +361,7 @@ fn hai_untyped_roi_nhau_van_xanh() {
     let (mut m, _u, _c) = rig();
     m.add_vm_untyped(ARENA + (1 << 20), 4096, PA0 + 0x20_0000)
         .expect("add_vm_untyped rời");
-    assert_eq!(
-        m.check_objmem(),
-        Ok(()),
-        "hai Untyped rời nhau phải xanh"
-    );
+    assert_eq!(m.check_objmem(), Ok(()), "hai Untyped rời nhau phải xanh");
 }
 
 /// **`KT-417k` (`C1`, review đối kháng)** — cap **handle** (không slot) chỉ hợp lệ khi **chính là**
