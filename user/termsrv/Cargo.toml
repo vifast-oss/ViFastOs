@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# **KT-740** (M1, G2) — `vifast-termsrv`: lõi dịch vụ **terminal** theo `spec/protocols/term.vidl`
+# (`put`/`get`, chỉ 2 method hiện có — **không** sửa spec, không resize/signal).
+#
+# Crate là **lõi thuần host-test** (`no_std`, 0 cấp phát, 0 `unsafe`):
+#   * `TermSrv` giữ hai hàng đợi vòng tĩnh — input (byte chờ `get`) + output (byte `put` đã ghi,
+#     chờ tầng ngoài hút) — có biên, tràn ⇒ đếm `dropped`/`overflow`, không panic;
+#   * `handle(label, length, mr, Some(cap_buffer))` decode request bằng stub sinh từ IDL rồi
+#     encode reply (`Reply::encode()` → `(MessageInfo, MR0..MR3)`).
+#
+# Dependency nội bộ đã có trong `user/Cargo.lock`: `vifast-idl` (stub `term.vidl` sinh tự động,
+# **không** sửa tệp sinh) + dev `vifast-abi` (đối chiếu mã lỗi `InvalidArgument` với
+# `spec/abi.toml [error]`). **Không** thêm crate ngoài allowlist; không `bin/`.
+#
+# Crate đã là member của workspace `user/Cargo.toml` (Lead giao việc này cho M1) nên không có
+# `[workspace]` rỗng — host test chạy bằng `cargo test --manifest-path user/Cargo.toml -p
+# vifast-termsrv`.
+[package]
+name = "vifast-termsrv"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "KT-740 (M1): termsrv — lõi terminal term.vidl (put/get, đệm biên, fail-closed, no_std)"
+
+[lib]
+name = "vifast_termsrv"
+path = "src/lib.rs"
+
+[dependencies]
+# Stub typed `term.vidl` (method id + encode/decode sinh từ `spec/protocols/term.vidl`).
+vifast-idl = { path = "../../lib/vifast-idl" }
+
+[dev-dependencies]
+# **Chỉ test host**: đối chiếu `ABI_INVALID_ARGUMENT` với bảng `spec/abi.toml [error]` sinh vào
+# `vifast_abi::ERRORS` — chứng minh crate không bịa số lỗi. Không có trong ảnh.
+vifast-abi = { path = "../../lib/vifast-abi" }
+
+# Không `--cfg` riêng nào: crate chạy nguyên trên host test và ảnh U-mode.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(test)"] }

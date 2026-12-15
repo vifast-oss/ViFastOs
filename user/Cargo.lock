@@ -153,6 +153,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "vifast-termsrv"
+version = "0.1.0"
+dependencies = [
+ "vifast-abi",
+ "vifast-idl",
+]
+
+[[package]]
 name = "vifast-u1b-std"
 version = "0.1.0"
 dependencies = [
