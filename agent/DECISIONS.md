@@ -57,3 +57,15 @@
   4. **Tài liệu cũ chắt lọc trước khi bỏ**; không bỏ tệp nào còn được **một cổng** đọc.
   5. **Tối ưu vòng lặp kiểm thử** trong khuôn §4.4: không nới ngưỡng, không bỏ ca, không retry; chỉ
      gộp bước trùng, đặt song song nơi tài nguyên cho phép, và bỏ bước đã bị bước khác chứng minh.
+
+## 5. Kế hoạch OS cơ bản có giao diện (`D2-373`..)
+
+- **D2-373 (2026-12-15 — Người dùng uỷ quyền tự quyết định kế hoạch thực thi hệ điều hành cơ bản có giao diện cho agent khác thực thi)**:
+  1. **Phê chuẩn lộ trình 3 chặng `U1 → U2 → U3`** (`KT-819..KT-831`, đặc tả chi tiết tại [`../docs/KE-HOACH-OS-CO-BAN-GIAO-DIEN.md`](../docs/KE-HOACH-OS-CO-BAN-GIAO-DIEN.md)):
+     - **U1 (`KT-820..KT-824`)**: ưu tiên làm ngay để dùng được OS cơ bản qua Web Desktop trên đĩa bền (`./bin/vifast ui os`) với **0 dòng `kernel/`, 0 dòng `spec/`** (lặp T0/T1, gom 1 T2 tại `KT-824`, `NIGHTLY=reuse-ok`).
+     - **U2 (`KT-740` M2/M3, `KT-825..KT-827`, `KT-741`, `KT-742`)**: mở `DM-02`, `DM-13`, `DM-14` và khép `DM-11` trên `fssrv` để OS chạy đa tiến trình dài hạn.
+     - **U3 (`KT-828..KT-831`)**: giao diện đồ hoạ native tương tác (`product-desktop`, `./bin/vifast ui desktop`) dùng chung `vifast-ui-proto` giữa màn hình QEMU + Web + Agent.
+  2. **Bảo toàn tuyệt đối profile Mission (`StaticStore`)**: mọi mở rộng `MAX_PROCS` (`DM-02`), pool `spawn` (`DM-13`) và ảnh `product-desktop` chỉ áp dụng trên **`profile-general`**; 0 nới hằng Mission (`AGENTS.md` §4.4).
+  3. **Giữ khoá `spec/` (`D2-04`, `D2-22`)**: gói `KT-819..KT-831` đi theo đường **0-ABI**; nếu phát sinh nhu cầu sửa `spec/protocols/term.vidl` (`DM-04`) hoặc `fs.vidl` (`DM-06`) thì chỉ mở khi có test đỏ-trước và duyệt riêng.
+  4. **Kỷ luật gom cổng (`D2-342`, `D2-371`)**: cụm kernel U2 chạy kiểm hẹp khi phát triển rồi gom **1 lượt T2 `--no-cache` + 1 lượt `nightly --core`** sau khi hợp nhất (`KT-827`).
+

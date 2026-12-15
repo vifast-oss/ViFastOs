@@ -2,6 +2,7 @@
 
 Tệp này thay thế `KE-HOACH-KIEN-TRUC.md` (đã lưu trữ tại tag `docs-archive-2026-12`).
 Phân tích nền tảng: [`../agent/JOURNAL/kien-truc-headless-ui-gateway.md`](../agent/JOURNAL/kien-truc-headless-ui-gateway.md) (`D2-368`).
+Kế hoạch thực thi OS cơ bản có giao diện (`D2-373`, `U1 → U3`): [`KE-HOACH-OS-CO-BAN-GIAO-DIEN.md`](KE-HOACH-OS-CO-BAN-GIAO-DIEN.md).
 
 ---
 
@@ -35,6 +36,16 @@ Chương trình Đại tu Kiến trúc 5 tầng & Q-track cơ bản đã xong (`
 | **G5** *(Native + Mobile)* | Renderer native trên `gpusrv`/`inputsrv` dùng cùng protocol; web responsive | **Host**: `render --out ui.svg` (`KT-739s`) + **PNG** bằng font 16×16 `glyph16` (tiếng Việt đủ dấu + CJK; ASCII phóng 2× nên nét 8×8 cũ giữ nguyên), `--from-log`/`--scale`; **trong guest**: `gpusrv::render` vẽ cùng cây, xanh trong cổng qua `gpu.sh` ca UI (`KT-760`); còn renderer **thường trú** hai chiều (`DM-02`/`DM-04`). Web **đã** responsive (`tools/vifast-uigw/web/index.html`: `viewport` + `@media (max-width: 820px)` chuyển grid về một cột) | **ĐẠT (host + guest one-shot + web responsive)** |
 
 **Định nghĩa xong MVP**: G0–G3 chạy trên QEMU; terminal + file manager dùng được qua web; 2 client đồng bộ không mất trạng thái khi reconnect; agent chạy lệnh trong scope có audit và xác nhận cho hành động phá huỷ.
+
+---
+
+## 3b. Giai đoạn kế tiếp: Hệ điều hành cơ bản có giao diện (`U1 → U3`, `D2-373`)
+
+Đặc tả chi tiết từng task, ràng buộc kỹ thuật và DAG phụ thuộc xem tại [`KE-HOACH-OS-CO-BAN-GIAO-DIEN.md`](KE-HOACH-OS-CO-BAN-GIAO-DIEN.md).
+
+- **Chặng 1 — U1 (`KT-820..KT-824`)**: Web Desktop tương tác trên đĩa bền (`./bin/vifast ui os --disk <path>`) — 0 dòng `kernel/`, 0 dòng `spec/`: workspace guest sạch (không trộn dữ liệu demo, Terminal lọc hex frame/poll), File Manager `cd`/`..`/xem/sửa/tạo/đổi tên/xoá bền qua reboot, bảng `System` (`uname`/`uptime`/`date`/`free`/`df`) + `Sync`/`Reboot`/`Shutdown`, `Apps`/`kill`. Lặp bằng T0/T1, gom 1 lượt T2 tại `KT-824` (`NIGHTLY=reuse-ok`).
+- **Chặng 2 — U2 (`KT-740` M2/M3, `KT-825..KT-827`, `KT-741`, `KT-742`)**: Dịch vụ guest thật & OS đa tiến trình trên **`profile-general`** (giữ Mission `StaticStore` **0 đổi byte**): `termsrv.elf` + shell `term.vidl`, nâng `MAX_PROCS` 6→12 `[TK]` (`DM-02`), multi-`spawn` thu hồi tài nguyên + `ps`/`kill` thật (`DM-13`), watchdog theo tiến bộ hoạt động (`DM-14`), hoàn thiện Files & Audit bền qua `fssrv` (`DM-11`).
+- **Chặng 3 — U3 (`KT-828..KT-831`)**: Native Interactive Desktop (`product-desktop` trên `profile-general`, `./bin/vifast ui desktop`): `KeyEvent` đầy đủ, Terminal 80×24 tiếng Việt 8×16 sống, renderer `gpusrv` đa panel/focus/Confirm/dirty-rect, và `user/uigw` hợp nhất 1 nguồn sự thật cho Native + Web + Agent.
 
 ---
 

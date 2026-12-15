@@ -18,6 +18,7 @@ Bản gốc đầy đủ trước đợt dọn lưu bất biến ở tag Git **`
 | Tệp | Nội dung |
 |---|---|
 | [`ROADMAP.md`](ROADMAP.md) | Lộ trình hiện tại: **Headless UI Gateway** + tiến hoá kernel theo nhu cầu |
+| [`KE-HOACH-OS-CO-BAN-GIAO-DIEN.md`](KE-HOACH-OS-CO-BAN-GIAO-DIEN.md) | Kế hoạch thực thi 3 chặng (`U1 → U3`, `D2-373`, `KT-820..KT-831`) để dùng OS cơ bản có giao diện |
 | [`../agent/DEMAND.md`](../agent/DEMAND.md) | Sổ **Demand Ticket (`DM-xx`)** — mọi thay đổi kernel mới phải đi từ nhu cầu thật |
 | [`../agent/DECISIONS.md`](../agent/DECISIONS.md) | Các quyết định D2 **còn hiệu lực** (toàn văn lịch sử ở `docs-archive-2026-12`) |
 | [`../agent/QUEUE.md`](../agent/QUEUE.md) | Sổ task đang hoạt động + đợt vừa chốt (máy đọc bởi `vifast-agentctl`) |
