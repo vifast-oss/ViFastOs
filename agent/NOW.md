@@ -78,34 +78,41 @@
    - `lib/vifast-gateway-core` (`no_std + alloc`, `forbid(unsafe_code)`, 0 dep): State Store, Event Log có `seq`, snapshot/delta reconnect, Writer Lease + timeout, idempotency `action_id`, optimistic `expected_version`, Policy + Confirmation + Audit, sim đa client tất định.
    - `tools/vifast-uigw` (thuần `std`, `forbid(unsafe_code)`, 0 dep): server HTTP + WebSocket RFC 6455, app terminal + file manager mẫu, Web UI DOM thuần, Agent CLI.
 
-## Bước kế tiếp (sau bàn giao 10:00)
+## Bước kế tiếp (đêm 2026-12-15 → 10:00 JST 16/12)
 
 - **Renderer trong guest — ĐÃ ĐẠT mức QEMU** (`KT-754`/`KT-757`/`KT-760`): cây Semantic UI vẽ trong
-  guest bằng font 16×16, **tiếng Việt đủ dấu** đọc được trên ảnh chụp thật; ca `gpu.sh` thứ năm dùng
-  `-device virtio-rng-pci` làm tín hiệu, **PPM riêng** `ui.ppm`, `ui_ppm.py` chấm mực khớp evidence
-  (T2 #76 xanh trong cổng). Khối **CJK tắt trong ảnh guest** vì trần `MAX_INIT_PAGES` = 32 trang
-  (`gpu_qemu.elf` sau LTO còn khoảng hai mươi trang trên ngân sách ba mươi hai — xem `agent/reports/BRIEFING-Agent0-G1G5.md` §3c); host PNG vẫn vẽ đủ CJK. Muốn CJK trong guest ⇒ cần DM xin
-  ngân sách trang hoặc nạp font từ đĩa (`DM-02`/`DM-04`).
-- **Việc nặng kế tiếp**: `T2` + `nightly --core` trên HEAD chốt **đã xanh** (T2 #80 / nightly #15);
-  lượt kế chỉ cần khi HEAD đổi bao đóng kernel — kiểm `./bin/vifast scope --since <HEAD cũ>`.
-- **`DM-08`** (định danh 2 hash) chờ duyệt; **`DM-10`** đã đóng bằng `KT-744` (`gate --only` lặp, nhãn
-  `PARTIAL`); **`DM-09`** đã vá **hai gốc** (`KT-473c` + `KT-769`), còn mở nếu flake tái diễn; **`DM-12`**
-  (terminal tiếng Việt). Nightly hiện hành để tái dùng là **#15** (`@05b7f766`, `inputs=1ca6807a36c9babb`) —
-  kiểm bằng `./bin/vifast scope` trước khi chạy lại.
-- **`KT-740` (G2)**: `user/termsrv` bọc shell thật qua `spawn` (`KT-731`) — mở Demand Ticket `DM-02` / `DM-04` trong [`agent/DEMAND.md`](DEMAND.md) ngay khi test đỏ đụng giới hạn `MAX_PROCS=6` hoặc `term.vidl`.
+  guest bằng font 16×16, **tiếng Việt đủ dấu** đọc được trên ảnh chụp thật. Khối **CJK tắt trong ảnh guest**
+  vì trần `MAX_INIT_PAGES` = 32 trang (`gpu_qemu.elf` sau LTO còn khoảng hai mươi trang trên ngân sách
+  ba mươi hai — `agent/reports/BRIEFING-Agent0-G1G5.md` §3c); muốn CJK trong guest ⇒ cần DM xin ngân sách
+  trang hoặc nạp font từ đĩa (`DM-02`/`DM-04`). Host PNG vẫn vẽ đủ CJK.
+- **HEAD đã chốt bằng chứng (cập nhật 2026-12-15 13:05 JST)**: **T2 #88 PASS 103/103 `@2a543cba`**
+  (wall 919507 ms, `kernel-inputs=6262bff5111014f7`) + **nightly #19 PASS 3/3 `@2a543cba`**
+  (`inputs=4d0947502268e37a`, `dirty=0`) + **soak 7/7 `@7b9735d7`** (riscv64 1000/1000, aarch64 1000/1000,
+  x86_64 600/600, x86_64-max 600/600 + 3 ảnh sản phẩm) — **`G4` K6 ĐẠT**.
+- **Nợ 1–3 đã đóng (`KT-800..KT-803`)**: áp 2 patch sẵn (`check-test-teeth`, `selftest.sh` `# SKIP`);
+  `run-x86_64.sh` cộng `SELFTEST_CASES` đếm thật (`# 53/53 kiểm sạch`, bỏ hằng `39`); `check_log` khai
+  `local n` (phạm vi động đè số ca ⇒ hết `ok 1` trùng, dãy `9..53`); fmt kernel gộp `assert_eq!`.
+- **Nợ còn lại**: **#5** test IOMMU 5 ca (`kernel/vifast-plat-riscv64/src/iommu*.rs`), **#6** test UEFI 66 ca
+  (`boot/uefi-*` ngoài workspace), **K6R-05** (quét 23 marker ảnh sản phẩm riscv64 + ca âm ktest).
+- **Việc nặng kế tiếp**: chỉ chạy lại khi HEAD đổi bao đóng kernel — kiểm `./bin/vifast scope --since 2a543cba`.
+- **`DM-08`** (định danh 2 hash) chờ duyệt; **`DM-09`/`DM-10`/`DM-12` đã đóng**; **`DM-11`** còn lát `fssrv`
+  chờ trigger; **`DM-02`/`DM-04`** chỉ mở khi có test đỏ từ tầng trên.
+- **`KT-740` (G2)**: `user/termsrv` bọc shell thật qua `spawn` (`KT-731`) — mở Demand Ticket `DM-02` / `DM-04`
+  trong [`agent/DEMAND.md`](DEMAND.md) ngay khi test đỏ đụng `MAX_PROCS=6` hoặc cần mở rộng `term.vidl`.
 
 ## 8 việc gần nhất đã chốt
 
-- `KT-731` — Q-12 `spawn(path, argv)` 0-ABI (`T2 #43 PASS 102/102`, `nightly --core #6 PASS 3/3`).
-- `KT-730` — Q-10 shell sản phẩm aarch64 không chết khi idle.
-- `KT-729` — Q-9 UEFI boot tới shell thật (aarch64 AAVMF + x86_64 OVMF).
-- `KT-728` — Q-8 sửa UEFI boot stub thiếu `pci_ranges`, nối T2.
-- `KT-727` — Q-7 SMP trần 8 hart S-mode.
-- `KT-726` — Q-6b `PowerControl` SBI SRST + `shutdown`/`reboot`.
-- `KT-725` — Q-3b mạng TCP `nc` cho shell qua `netsrv`.
-- `KT-723` — Q-5 RTC + lệnh `date`.
+- `KT-805` — bằng chứng **soak 7/7 `@7b9735d7`** (4 soak + 3 ảnh sản phẩm) ⇒ **`G4` K6 ĐẠT**.
+- `KT-804` — bằng chứng **nightly #19 PASS 3/3 `@2a543cba`** (L1 569 s, Miri 1141 s, đột biến 3029 s).
+- `KT-803` — fmt kernel: gộp `assert_eq!` (patch KT-800 lọt vì `check` không phủ fmt `kernel/`).
+- `KT-802` — `check_log` khai `local n` (hết dòng TAP trùng số `ok 1` ở runner x86_64).
+- `KT-801` — `run-x86_64.sh`: `total` cộng `SELFTEST_CASES` đếm thật thay hằng `39` ⇒ `53/53`.
+- `KT-800` — áp 2 patch sẵn: vành đai test có răng (`check-test-teeth.py`) + TAP SKIP `selftest.sh`.
+- `KT-799` — sửa comment lỗi thời trong `bin/` (T2 #86 PASS 103/103 `@1fb364b2`).
+- `KT-798` — tối ưu clippy kbin 3 nhóm song song (`check` 305 → 179,7 s, T2 #85 914,2 s).
 
 ## Mục đang tạm dừng / nợ mở
 
 - `KT-732` (Q-11A hotplug PCIe): **BLOCKED/tạm dừng** — không đẩy tiếp khi chưa có Demand Ticket.
-- K6 còn 3 mã `MỘT PHẦN`: `G4` (soak 1000), `N1` (phần cứng x86 K5′), `N3` (vế ảnh v1). Xem [`BLOCKED.md`](BLOCKED.md).
+- K6 còn **2 mã `MỘT PHẦN`**: `N1` (phần cứng x86 K5′), `N3` (vế ảnh v1) — `G4` đã ĐẠT 2026-12-15 nhờ soak mới. Xem [`BLOCKED.md`](BLOCKED.md).
+- Nợ test ngoài workspace: **#5** IOMMU 5 ca, **#6** UEFI 66 ca; **K6R-05** quét 23 marker.

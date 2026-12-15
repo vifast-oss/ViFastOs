@@ -5,7 +5,7 @@ Lịch sử trước đợt dọn lưu tại tag **`docs-archive-2026-12`**.
 
 ```
 === KHỐI TRẠNG THÁI HIỆN TẠI (duy nhất) — cập nhật 2026-12-14 (G1 ĐẠT + G5 đạt mức QEMU + G2/G3/G4 một phần) ===
-HEAD          : `3e336cc9` (test web `KT-775`) — **T2 #80 PASS 103/103 `@1235eee6`** + **nightly #18 PASS 3/3 `@8cb690d3`** (`inputs=fac03fc3d3831d53`); `check` PASS; ca QEMU UI xanh; **gốc #2 của `DM-09` đã vá** (`KT-769`, ack đơn điệu); **LTO fat** cho ảnh `gpu_qemu` (`KT-771`, elf nhỏ 2 trang); **test phủ đủ 74 chữ tiếng Việt** (`KT-773`); **web responsive có test** (`KT-775`).
+HEAD          : `3e767809` (sổ soak `KT-805`) — **T2 #88 PASS 103/103 `@2a543cba`** (wall 919507 ms, `kernel-inputs=6262bff5111014f7`) + **nightly #19 PASS 3/3 `@2a543cba`** (L1 569 s, Miri 1141 s, đột biến 3029 s; `dirty=0`, `inputs=4d0947502268e37a`) + **soak 7/7 `@7b9735d7`** (riscv64 1000/1000, aarch64 1000/1000, x86_64 600/600, x86_64-max 600/600 + 3 ảnh sản phẩm; `inputs=4d0947502268e37a`); `check` PASS; **K6 19/22 ĐẠT** (`G4` ĐẠT nhờ soak mới), còn 2 MỘT PHẦN (`N1`, `N3`); **nợ 1–3 đã đóng** (`KT-800..KT-803`: patch sẵn, TAP `53/53`, fmt kernel).
 KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai chiều + `Files (guest)` từ `ls` thật);
                 **G3 một phần** (2 tab đồng bộ + nối lại `last_seq` ⇒ **delta** nếu còn cửa sổ, **Snapshot** nếu đã trượt
                 256 sự kiện — live `--g3`, `--g3b`);
@@ -15,22 +15,22 @@ KẾ HOẠCH      : G0 DONE; **G1 ĐẠT**; **G2 một phần** (terminal hai ch
 ĐIỂM VÀO      : `./bin/vifast ui` (demo) · `./bin/vifast ui live --fs --render /tmp/ui.svg` (QEMU thật) ·
                 `agent/reports/BRIEFING-Agent0-G1G5.md` (một trang bàn giao) · `agent/NOW.md` ·
                 `agent/JOURNAL/g1a-bridge.md` (§3a–§3r) · `agent/JOURNAL/t2-50-binary-console-bai-hoc.md` (bài học `0x00` làm `grep` coi log là binary)
-CỔNG GẦN NHẤT : **T2 #81 PASS 103/103 `@c838e062`** (wall 1062058 ms, `kernel-inputs=9f59972ec938cb32`; LTO + `product-smp` `timeouts=0`); trước đó **T2 #78 PASS 103/103 `@411d6d59`** — `# step-time-total 1064731 ms`, `kernel-inputs=279d315fa8a09a05`; ca QEMU UI trong guest xanh trong cổng
-                (`ok 4 - gpu.sh`, elf 86368 B). T2 #74 cùng HEAD đỏ 1 bước do flake `T-INFRA` (bước 90 vishell/netsrv), đã phân loại một lần.
-                **nightly #17 PASS 3/3 `@496e9def` cây SẠCH** (`dirty=0`, `inputs=37a4daf85a4f10c7`):
-                L1-full 560 s + Miri 765 s + đột biến 2841 s; `check-nightly-evidence` 12/12 run,
-                `build-identity` PASS — bắt buộc sau bảng 8×16 mở rộng (`KT-784`). Lượt #11 trước đó xanh nhưng `dirty=1` nên **bị từ chối** 
-                (`E_BUILD_DIRTY`) — đã xoá, giữ dấu vết; bài học: **không sửa tệp khi cổng/nightly đang chạy**.
+CỔNG GẦN NHẤT : **T2 #88 PASS 103/103 `@2a543cba`** (wall 919507 ms, `build-inputs=4d0947502268e37a`, `kernel-inputs=6262bff5111014f7`, `dirty=0`);
+                `x86_64` runner: `# 53/53 kiểm sạch (boot=1, tests=47, exc=6)`, ca âm đánh số 9..52 + ca dương 53 (hết trùng số `ok 1`).
+                **nightly #19 PASS 3/3 `@2a543cba` cây SẠCH** (`dirty=0`, `inputs=4d0947502268e37a`): L1-full 569 s + Miri 1141 s + đột biến 3029 s.
+                **soak 7/7 `@7b9735d7` cây SẠCH** (`inputs=4d0947502268e37a`): riscv64 1000/1000 165 s, aarch64 1000/1000 364 s,
+                x86_64 600/600 498 s, x86_64-max 600/600 611 s, 3 ảnh sản phẩm 14/10/16 s — `G4` K6 ĐẠT.
+                Lượt #11 từng xanh nhưng `dirty=1` bị từ chối (`E_BUILD_DIRTY`) — bài học: **không sửa tệp khi cổng/nightly đang chạy**.
                 T2 #53 đỏ 1/103 vì 87/88 cùng bind cổng `45678` (sửa bằng luật làn theo tài nguyên, `KT-743`).
 G5            : ĐẠT mức **host + guest** — `render --out ui.svg|ui.png`: SVG (3 cột, clipPath) + **PNG** bằng font 16×16
                 (`glyph16`: tiếng Việt đủ dấu + CJK; ASCII phóng 2× nên nét 8×8 cũ giữ nguyên); renderer **trong guest**
                 (`gpusrv::render`) vẽ cùng cây và xanh trong cổng (PPM riêng `ui.ppm`, `ui_ppm.py`); `--from-log` phát lại log không cần QEMU.
 KIẾN TRÚC     : 5 tầng + Lõi Kép (`StaticStore` + `UntypedStore`), 0 driver trong kernel, 3 arch + UEFI, `spawn` 0-ABI (`KT-731`),
-K6            : 18 ĐẠT / 3 MỘT PHẦN (`G4`, `N1`, `N3`) / 0 KHÔNG / 1 N/A — bảng `agent/JOURNAL/K6-EVIDENCE-CURRENT.md`.
-TASK          : `KT-739…KT-739x` DONE (G1→G5 mức host); `KT-740..744` quy trình (`KT-744`: `gate --only`); `KT-745..764` (`KT-747` health, `KT-751` web, `KT-752` DM-08, `KT-753` DM-11 host, `KT-754` renderer guest MVP, `KT-757` font 16×16 tiếng Việt+CJK, `KT-760` ca QEMU UI + trần trang, `KT-762/763` tách bảng); `KT-732` BLOCKED; `DM-08` (thay hẳn) chờ A0, `DM-09/11` mở.
-ĐANG CHẠY    : UI + guest + virtio host đều xanh sau `KT-757/758`; sống trên QEMU thật: ps hex, `Files (guest)` open/rm, 2 tab, delta + Snapshot, rate limit,
-                phá huỷ hai pha, scope remote/local. Tiếp tục tới 10:00 hôm sau (2026-12-15); tài nguyên free nên việc nhẹ chạy song song bằng nhiều
-                sub-agent khi cần, việc nặng (cổng/nightly/QEMU) vẫn tuần tự để không chồng tài nguyên; `DM-08`/`DM-11`,
-                renderer **thường trú** hai chiều (`DM-02`/`DM-04`) là lát kế tiếp (bản one-shot đã xong).
+K6            : 19 ĐẠT / 2 MỘT PHẦN (`N1`, `N3`) / 0 KHÔNG / 1 N/A — bảng `agent/JOURNAL/K6-EVIDENCE-CURRENT.md`.
+TASK          : **43 DONE trong QUEUE** (43 task); `KT-739…KT-739x` DONE (G1→G5 mức host); `KT-740..744` quy trình (`KT-744`: `gate --only`); `KT-745..764` (`KT-747` health, `KT-751` web, `KT-752` DM-08, `KT-753` DM-11 host, `KT-754` renderer guest MVP, `KT-757` font 16×16 tiếng Việt+CJK, `KT-760` ca QEMU UI + trần trang, `KT-762/763` tách bảng); `KT-769..799` (đêm 14→15: vá lỗi thật, `DM-09`/`DM-12` đóng, `D2-372`, tối ưu cổng); `KT-800..805` (nợ 1–3 đóng + bằng chứng T2 #88/nightly #19/soak 7/7); `KT-732` BLOCKED; `DM-08` (thay hẳn) chờ A0.
+ĐANG CHẠY    : UI + guest + virtio host đều xanh; sống trên QEMU thật: ps hex, `Files (guest)` open/rm, 2 tab, delta + Snapshot, rate limit,
+                phá huỷ hai pha, scope remote/local. Đêm 2026-12-15→16 (tới 10:00 JST 16/12): nhiều sub-agent khảo sát nợ còn lại
+                (test UEFI 66, test IOMMU 5, K6R-05 quét 23 marker, khoảng trống gateway host, thiết kế `KT-740`) khi thấp điểm;
+                việc nặng (cổng/nightly/QEMU) chạy tuần tự; `DM-08`/`DM-11`, renderer **thường trú** (`DM-02`/`DM-04`) là lát kế tiếp.
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===
 ```
