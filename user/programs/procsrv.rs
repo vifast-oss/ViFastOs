@@ -39,6 +39,11 @@ const EV_WAIT: u64 = 0x503;
 const EV_KILL: u64 = 0x504;
 const EV_UP: u64 = 0x501;
 const INFO_LEN_SHIFT: u64 = 28;
+/// **`KT-826`** (`DM-13`, `proc_abi::KILL_RESULT`) — reply nội bộ ảnh: kernel trả `MR0 = pid`,
+/// `MR1 = code` (`0` đã kết liễu, `2` không có pid, `3` từ chối vì là dịch vụ lõi/không phải con
+/// `spawn`) trên `ep::FAULT` khi `procsrv_kill_ack` (chỉ ảnh `profile-general`). Không phải ABI.
+#[cfg(procsrv_kill_ack)]
+const KILL_RESULT: u64 = 0x609;
 
 fn put_u64(mut value: u64) {
     let mut buf = [0u8; 20];
@@ -115,6 +120,38 @@ fn exit_code_of(pid: u64) -> u64 {
     0xFFFF
 }
 
+/// **`KT-826`** (`procsrv_kill_ack`, ảnh `profile-general`) — báo `EV_KILL(pid)` rồi **chờ**
+/// kernel `KILL_RESULT` cho đúng `pid`; trong lúc chờ vẫn thụ lý `FAULT_EXIT` của con khác như
+/// vòng chính (exit table + `EV_FAULT`). Trần `budget` vòng `Yield` (fail-closed: hết hạn ⇒ mã
+/// `3` Refused, không treo shell vĩnh viễn). Mission không bật cfg này ⇒ `procsrv.elf` y hệt.
+#[cfg(procsrv_kill_ack)]
+fn kill_wait(pid: u64) -> u64 {
+    let mut budget = 512u64;
+    while budget > 0 {
+        budget -= 1;
+        let (err, info, mr) = recv(ep::FAULT_U64);
+        if err == 0 {
+            let label = info & 0xFFFFF;
+            if label == KILL_RESULT && mr[0] == pid {
+                return mr[1];
+            }
+            if label == FAULT_EXIT {
+                let p = mr[0];
+                let c = mr[1];
+                put(b"# proc: recv exit pid=");
+                put_u64(p);
+                put(b" code=");
+                put_u64(c);
+                put(b"\n");
+                record_exit(p, c);
+                send(ep::EVENTS_U64, EV_FAULT, [p, c, 0, 0]);
+            }
+        }
+        yield_cpu();
+    }
+    3
+}
+
 #[no_mangle]
 pub extern "C" fn _start() -> ! {
     put(b"# proc: up proto=wait/kill\n");
@@ -154,11 +191,27 @@ pub extern "C" fn _start() -> ! {
                 send(ep::REPLY_U64, REPLY_WAIT, [pid, code, 0, 0]);
                 send(ep::EVENTS_U64, EV_WAIT, [pid, code, 0, 0]);
             } else if label == KILL_REQ {
-                put(b"# proc: kill pid=");
-                put_u64(pid);
-                put(b" code=0\n");
-                send(ep::REPLY_U64, REPLY_KILL, [pid, 0, 0, 0]);
-                send(ep::EVENTS_U64, EV_KILL, [pid, 0, 0, 0]);
+                #[cfg(procsrv_kill_ack)]
+                {
+                    // **`KT-826`** — gửi yêu cầu cho kernel trước, reply cho shell **sau** khi
+                    // kernel xác nhận đã kết liễu đúng con (hay từ chối có tên).
+                    send(ep::EVENTS_U64, EV_KILL, [pid, 0, 0, 0]);
+                    let code = kill_wait(pid);
+                    put(b"# proc: kill pid=");
+                    put_u64(pid);
+                    put(b" code=");
+                    put_u64(code);
+                    put(b"\n");
+                    send(ep::REPLY_U64, REPLY_KILL, [pid, code, 0, 0]);
+                }
+                #[cfg(not(procsrv_kill_ack))]
+                {
+                    put(b"# proc: kill pid=");
+                    put_u64(pid);
+                    put(b" code=0\n");
+                    send(ep::REPLY_U64, REPLY_KILL, [pid, 0, 0, 0]);
+                    send(ep::EVENTS_U64, EV_KILL, [pid, 0, 0, 0]);
+                }
             }
         }
         yield_cpu();

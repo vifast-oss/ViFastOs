@@ -39,6 +39,12 @@
 //! * fault U-mode của con trên ảnh **Mission** theo chính sách fatal cũ (chỉ ảnh
 //!   `profile-general` đã bật pager) — con trong runner `spawn.sh` không fault.
 
+// **`KT-826`** (`DM-13`) — trên `profile-general` đường `spawn` đi qua `proc_spawn_pool`; các
+// mục Mission của tệp này (một ô VA 3 + `ERR_BUSY`) vẫn được biên dịch để dùng chung hằng/
+// `place`/`reply_msg`/`exit_line`, nhưng `run`/`Made`/`evidence` không có người gọi ⇒ không
+// biến chúng thành cảnh báo `dead_code` trong lượt clippy `product-general`.
+#![cfg_attr(feature = "profile-general", allow(dead_code))]
+
 use vifast_core::vm::ObjError;
 use vifast_core::{CapId, KError, ObjId, ObjType, SlotRef};
 use vifast_plat_riscv64::trap::{TrapFrame, REG_A0, REG_SP};
@@ -61,14 +67,14 @@ pub const SPAWN_SC_SLOT: usize = 19;
 
 /// Số trang stack cấp cho tiến trình con — **1** như đường `exec` của `hello` (`KT-422c` đo
 /// `u1a.elf` mới cần 8); mỗi trang là một ô `MAX_MAPPINGS` **dùng chung** của ảnh.
-const SPAWN_STACK_PAGES: usize = 1;
+pub(crate) const SPAWN_STACK_PAGES: usize = 1;
 /// Budget/preiod của `SchedContext` con — **cùng** giá trị `build_rig`/`KT-471` dùng (8 tick
 /// 10 ms mỗi chu kỳ 1 s) để con `loop {}` bị cắt lượt như mọi tác vụ khác (không nới ngưỡng).
-const SPAWN_BUDGET_TICKS: u64 = 8;
-const SPAWN_PERIOD_NS: u64 = 1_000_000_000;
+pub(crate) const SPAWN_BUDGET_TICKS: u64 = 8;
+pub(crate) const SPAWN_PERIOD_NS: u64 = 1_000_000_000;
 /// Ưu tiên/`max_priority` của TCB con — cùng `(5, 10)` của `build_rig`/bundle `exec`.
-const SPAWN_PRIORITY: u8 = 5;
-const SPAWN_MAX_PRIORITY: u8 = 10;
+pub(crate) const SPAWN_PRIORITY: u8 = 5;
+pub(crate) const SPAWN_MAX_PRIORITY: u8 = 10;
 
 /// Mã lỗi có tên của đường `spawn` — **số** khớp `proc_exec::err_name` (một hợp đồng cho shell:
 /// `3` = `TooLarge`/`Refused` (ảnh hỏng/hình dạng), `7` = `EmptyImage`, `8` = `BadPath`,
@@ -77,14 +83,14 @@ const SPAWN_MAX_PRIORITY: u8 = 10;
 /// `err=2` (`NotFound`) **không** sinh ở đây: đường dẫn đã được shell `OP_STAT` **trước** khi mở
 /// stream, nên "không có tệp" là quyết định của shell (nó in `err=2`, cùng số với
 /// `ExecError::NotFound` của `proc_exec`). Kernel nhận được stream nghĩa là tệp **đã** tồn tại.
-const ERR_REFUSED: u64 = 3;
-const ERR_EMPTY: u64 = 7;
-const ERR_BAD_PATH: u64 = 8;
-const ERR_NO_MEMORY: u64 = 9;
-const ERR_ARGS: u64 = 10;
+pub(crate) const ERR_REFUSED: u64 = 3;
+pub(crate) const ERR_EMPTY: u64 = 7;
+pub(crate) const ERR_BAD_PATH: u64 = 8;
+pub(crate) const ERR_NO_MEMORY: u64 = 9;
+pub(crate) const ERR_ARGS: u64 = 10;
 /// `Busy` (14, `spec/abi.toml [error]`) — **ô bảng dải 3 đã có một tiến trình con** (nợ "một
 /// `spawn` mỗi boot": cấp ô động + thu hồi VSpace của con là việc của vòng sau).
-const ERR_BUSY: u64 = 14;
+pub(crate) const ERR_BUSY: u64 = 14;
 
 /// Kết quả **thành công** của một lượt `spawn` — đủ để vòng chạy nhận tiến trình con + in
 /// evidence (số đo đọc từ object layer/loader, không phải hằng).
@@ -263,7 +269,7 @@ fn configure(
 }
 
 /// Đặt cap vào ô, dọn cap cũ nếu ô bị chiếm (cùng khuôn `proc_exec::place_cap`, `KT-429`).
-fn place(
+pub(crate) fn place(
     m: &mut vifast_plat_riscv64::KernelMachine,
     root: ObjId,
     slot: usize,
@@ -305,7 +311,7 @@ fn refuse(tcb_k: ObjId, reply: SlotRef, code: u64) -> Outcome {
 
 /// `NBSend(SPAWN_REPLY)` từ TCB kernel sang endpoint reply của shell (`ep::REPLY`, slot 4) — cùng
 /// khuôn `proc_exec::reply_error` (một lượt khoá riêng, không lồng vào khoá của loader).
-fn reply_msg(tcb_k: ObjId, reply: SlotRef, err: u64, pid: u64) {
+pub(crate) fn reply_msg(tcb_k: ObjId, reply: SlotRef, err: u64, pid: u64) {
     vifast_plat_riscv64::core_bridge::with_machine(|m| {
         let Ok(info) = vifast_core::MessageInfo::new(SPAWN_REPLY as u32, 0, false, 0, 2) else {
             return;

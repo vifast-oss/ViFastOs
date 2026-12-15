@@ -57,6 +57,13 @@ path = "hello.rs"
 name = "u1a"
 path = "u1a.rs"
 
+# **`KT-826`** (`DM-13`) — `/spin.elf`: tiến trình U-mode sống vô hạn (in `# spin: up` rồi lặp
+# `Yield`) cho runner `test/boot/spawn.sh` kiểm multi-`spawn`/`ps`/`kill` trên ảnh
+# `profile-general`. Cùng nguồn `build.rs` (PRODUCT_EXEC) như `hello`/`u1a`; 0 dep mới.
+[[bin]]
+name = "spin"
+path = "spin.rs"
+
 # **KT-432a** (`D2-296`) — ELF probe mốc 1 parity aarch64: 3 syscall `DebugPutStr`/`ClockRead`/
 # `Exit` ở EL0. `v2/kernel/vifast-kbin-aarch64/build.rs` biên dịch cùng tệp này cho target
 # `aarch64-unknown-none` rồi nhúng vào ảnh kiểm bằng `include_bytes!` (chưa cần FS/đĩa).
@@ -133,6 +140,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
     "cfg(shell_uart_ntfn)",
     "cfg(shell_termsrv)",
     "cfg(product_net)",
+    "cfg(procsrv_kill_ack)",
     "cfg(mut_info_x1)",
     "cfg(mut_no_x0_out)",
     "cfg(mut_net_one_caller)",

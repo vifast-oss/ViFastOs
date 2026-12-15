@@ -15,10 +15,17 @@
 
 use core::fmt::Write;
 
-use vifast_core::ObjId;
+use vifast_core::{FaultKind, Message, MessageInfo, ObjId};
+// Mission (`product-all`) giữ `Tcb.Suspend(Abort)` treo `T_VICTIM`; `profile-general` thay bằng
+// kết liễu đúng con `spawn` (`KT-826`) ⇒ import chỉ còn dùng ở nhánh không General.
+#[cfg(not(all(feature = "profile-general", feature = "product-exec")))]
+use vifast_core::SuspendMode;
 use vifast_plat_common::PlatformWriter;
 use vifast_plat_riscv64::user::{self, Stop};
 use vifast_plat_riscv64::Riscv64Virt;
+
+use crate::proc_abi::*;
+use crate::proc_rt::{Rig, T_KERN, T_PROCSRV, T_SHELL, T_VICTIM};
 
 /// Tên [`Stop`] cho dòng evidence — không in `{:?}` để log ổn định.
 // Hai hàm tên trạng thái dùng chung bởi `run_device_srv` + probe/exec của nhiều ảnh feature.
@@ -127,4 +134,129 @@ pub(crate) fn tlb_line(platform: &Riscv64Virt) {
         "# tlb: remote={} shootdowns={} targets={} tlb_shootdown_acks={} timeouts={} busy={}",
         ev.armed as u8, ev.shootdowns, ev.targets, ev.acks, ev.timeouts, ev.busy
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// **`KT-826`** (`DM-13`, R1) — `Svc` + `msg` + `service` dời **nguyên văn** khỏi `proc_rt.rs` để
+// tệp vòng chạy còn dưới trần 1.500 dòng sau khi thêm nhánh pool `profile-general` (pool spawn
+// `KT-826` + watchdog `KT-827` cùng sống trong `proc_rt.rs`); hành vi/định dạng không đổi.
+// ---------------------------------------------------------------------------------------------
+/// Trạng thái policy thu thập được (evidence + điều kiện dừng), không có phần TAP.
+#[derive(Default)]
+pub(crate) struct Svc {
+    pub(crate) procsrv_up: bool,
+    pub(crate) events: usize,
+    pub(crate) faults: usize,
+    pub(crate) ps_replies: usize,
+    pub(crate) ps_n: usize,
+    pub(crate) kill_ok: bool,
+    pub(crate) shell_exit_core: Option<u64>,
+    /// **KT-342** — số lần `exec` thành công (0 ở ảnh không `product-exec`); **không** gate
+    /// feature: policy chặn IPC của ô shell đọc nó ở mọi ảnh (`KT-425`).
+    pub(crate) execs: u64,
+    /// **`KT-826`** (`DM-13`) — pid (TCB `ObjId`) các con `spawn` còn trong pool
+    /// (`profile-general`): `PS_REQ` liệt kê chúng, `EV_KILL` chỉ kết liễu **con của mình**.
+    #[cfg(all(feature = "profile-general", feature = "product-exec"))]
+    pub(crate) spawn_pids: [u32; crate::proc_spawn_pool::POOL],
+}
+
+pub(crate) fn msg(label: u64, words: &[u64]) -> Message {
+    let info = MessageInfo::new(label as u32, 0, false, 0, words.len() as u8)
+        .expect("KT-77b: MessageInfo");
+    Message::new(info, words).expect("KT-77b: Message")
+}
+
+pub(crate) fn service(m: &mut vifast_plat_riscv64::KernelMachine, rig: &mut Rig, svc: &mut Svc) {
+    // 1) Sự kiện procsrv → kernel.
+    while let Ok(Some(message)) = m.nb_recv(rig.tcb_obj[T_KERN], rig.ep_slot[5]) {
+        svc.events += 1;
+        match u64::from(message.info.label()) {
+            EV_UP => svc.procsrv_up = true,
+            EV_FAULT => svc.faults += 1,
+            EV_KILL => {
+                // **`KT-826`** (`DM-13`, `profile-general`) — `kill <pid>` dừng **đúng con** của
+                // pool (`Machine::exit(tcb, 137)` ⇒ fault `Exit` về `procsrv` ⇒ `wait` = 137),
+                // hay từ chối **có tên** (`2` không có pid, `3` dịch vụ lõi/không phải con).
+                #[cfg(all(feature = "profile-general", feature = "product-exec"))]
+                {
+                    let pid = message.words().first().copied().unwrap_or(0) as ObjId;
+                    if crate::proc_spawn_pool::kill(
+                        m,
+                        &svc.spawn_pids,
+                        pid,
+                        rig.tcb_obj[T_KERN],
+                        rig.ep_slot[0],
+                    ) {
+                        svc.kill_ok = true;
+                    }
+                }
+                // Mission (`product-all`): giữ nguyên đường cũ — treo `T_VICTIM`.
+                #[cfg(not(all(feature = "profile-general", feature = "product-exec")))]
+                {
+                    let suspend = m.tcb_suspend(rig.tcb[T_VICTIM], SuspendMode::Abort);
+                    svc.kill_ok = suspend.is_ok();
+                }
+            }
+            _ => {}
+        }
+    }
+    // 2) Fault `Exit` procsrv vừa `NBRecv` — core đã ghi `last_fault` + `Inactive` (D2-25);
+    //    kernel đọc rồi chuyển tiếp một message vào fault_ep (cầu nối arch, nợ ABI).
+    if let Ok(Some((pid, FaultKind::Exit { code }))) = m.take_last_fault(rig.tcb_obj[T_PROCSRV]) {
+        let words = [u64::from(pid), code, 0, 0];
+        let _ = m.nb_send(rig.tcb_obj[T_KERN], rig.ep_slot[0], msg(FAULT_EXIT, &words));
+        if pid == rig.tcb_obj[T_SHELL] {
+            svc.shell_exit_core = Some(code);
+        }
+    }
+    // 3) `ps`: shell gửi `PS_REQ`, kernel đọc trạng thái TCB **từ `Machine`** rồi trả message —
+    //    shell tự định dạng/in (không bảng tĩnh, không harness).
+    while let Ok(Some(request)) = m.nb_recv(rig.tcb_obj[T_KERN], rig.ep_slot[4]) {
+        // **`KT-826`** (`DM-13`, `profile-general`) — `PS_REPLY` 4 word = 8 ô: 3 nền + tối đa 4
+        // con `spawn` sống (pid + state); Mission giữ 2 word = 4 ô y hệt bên dưới.
+        #[cfg(all(feature = "profile-general", feature = "product-exec"))]
+        if u64::from(request.info.label()) == PS_REQ {
+            let base = [
+                rig.tcb_obj[T_PROCSRV],
+                rig.tcb_obj[T_SHELL],
+                rig.tcb_obj[T_VICTIM],
+            ];
+            let (words, n) = crate::proc_spawn_pool::ps_words(m, base, &svc.spawn_pids);
+            let _ = m.nb_send(rig.tcb_obj[T_KERN], rig.ep_slot[3], msg(PS_REPLY, &words));
+            svc.ps_replies += 1;
+            svc.ps_n = n;
+            continue;
+        }
+        #[cfg(not(all(feature = "profile-general", feature = "product-exec")))]
+        if u64::from(request.info.label()) == PS_REQ {
+            let ids = [
+                rig.tcb_obj[T_PROCSRV],
+                rig.tcb_obj[T_SHELL],
+                rig.tcb_obj[T_VICTIM],
+            ];
+            let mut entries = [0u64; 3];
+            let mut n = 0usize;
+            for id in ids {
+                let Ok(state) = m.tcb_state(id) else { continue };
+                let suspended = m
+                    .tcb_info_obj(id)
+                    .map(|info| info.suspended)
+                    .unwrap_or(false);
+                entries[n] =
+                    (u64::from(id) << 5) | ((state.index() as u64) << 1) | u64::from(suspended);
+                n += 1;
+            }
+            let words = [entries[0] | (entries[1] << 16), entries[2]];
+            let _ = m.nb_send(rig.tcb_obj[T_KERN], rig.ep_slot[3], msg(PS_REPLY, &words));
+            svc.ps_replies += 1;
+            svc.ps_n = n;
+        }
+    }
+    // 5) **KT-345b** — `free` (`MemSvc`) và `loop` (`LoopSvc`): hai dịch vụ kernel trên endpoint
+    //    riêng, cùng khuôn "một request một reply" ở trên. Không nhánh nào nuốt request.
+    #[cfg(feature = "product-fs")]
+    {
+        let _ = rig.mem.svc.service(m);
+        let _ = rig.loopd.svc.service(m);
+    }
 }

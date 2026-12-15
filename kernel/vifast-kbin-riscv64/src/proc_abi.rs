@@ -164,6 +164,11 @@ pub const EV_ECHO: u64 = 0x506;
 pub const EV_HELP: u64 = 0x507;
 /// Label message kernel chuyển tiếp `FaultKind::Exit{code}` sang procsrv (cầu nối arch, nợ ABI).
 pub const FAULT_EXIT: u64 = 0x608;
+/// **`KT-826`** (`DM-13`, 0-ABI) — `KILL_RESULT`: reply **nội bộ ảnh** của kernel cho
+/// `EV_KILL(pid)` của `procsrv` trên `ep::FAULT` (`MR0 = pid`, `MR1 = code`: `0` đã kết liễu
+/// đúng con `spawn`, `2` không có pid, `3` từ chối vì là dịch vụ lõi/không phải con `spawn`).
+/// Cùng khuôn `FAULT_EXIT` (`0x608`): nhãn của ảnh, không thêm syscall/MR/`spec/` nào.
+pub const KILL_RESULT: u64 = 0x609;
 
 // ---------------------------------------------------------------------------------------------
 // **`KT-422c`** — dịch vụ FS **đã rời kernel**: `proc_fs.rs` xoá cùng driver `virtio-blk` S-mode.

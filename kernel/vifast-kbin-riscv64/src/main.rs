@@ -604,3 +604,11 @@ mod proc_termsrv;
 // sau khi thêm lời gọi `termsrv`); khai báo ở cuối tệp như các mô-đun sản phẩm khác.
 #[cfg(feature = "product-shell")]
 mod proc_halt;
+
+// **`KT-826`** (`DM-13`, Chặng U2) — pool multi-`spawn` trên `profile-general`: 4 ô con
+// (VA 7..=10 + cặp TCB/SC + arena riêng), thu hồi `VSpace`/`Tcb`/`SchedContext` khi con thoát.
+// Chỉ biên dịch khi có **cả** `profile-general` + `product-exec`; Mission `product-all`
+// (`profile-general` tắt) không thấy một dòng mã/dữ liệu nào của pool. Khai báo ở cuối tệp như
+// các mô-đun sản phẩm khác: ảnh không feature giữ nguyên từng dòng panic location.
+#[cfg(all(feature = "profile-general", feature = "product-exec"))]
+mod proc_spawn_pool;

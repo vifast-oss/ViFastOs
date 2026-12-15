@@ -33,9 +33,7 @@ use core::fmt::Write;
 use core::sync::atomic::Ordering;
 
 use vifast_core::{CapId, TcbState};
-use vifast_core::{
-    FaultKind, Message, MessageInfo, NonReadyTarget, ObjId, ObjType, SlotRef, SuspendMode,
-};
+use vifast_core::{NonReadyTarget, ObjId, ObjType, SlotRef};
 use vifast_plat_common::{Platform, PlatformWriter};
 // **`KT-473c`** — khoá chuyển `Task` của `procsrv` sang hart phụ (`vifast-sync`, không `unsafe`
 // trong crate ảnh — D2-17).
@@ -163,39 +161,18 @@ impl Task {
 /// Cap/slot kernel dựng cho procsrv/shell — bố cục slot lấy từ [`crate::proc_abi`] (**KT-420e**).
 pub(crate) struct Rig {
     pub(crate) root: ObjId,
-    tcb: [SlotRef; N_TCB],
+    pub(crate) tcb: [SlotRef; N_TCB],
     pub(crate) tcb_obj: [ObjId; N_TCB],
-    ep_slot: [SlotRef; 7],
+    pub(crate) ep_slot: [SlotRef; 7],
     /// **KT-342** — endpoint `run` của shell → kernel.
     #[cfg(feature = "product-exec")]
-    exec: proc_exec::ExecRig,
+    pub(crate) exec: proc_exec::ExecRig,
     /// **KT-345b** — dịch vụ bộ nhớ của kernel cho `free` (`meminfo.vidl`).
     #[cfg(feature = "product-fs")]
-    mem: mem_svc::MemRig,
+    pub(crate) mem: mem_svc::MemRig,
     /// **KT-345b** — dịch vụ `loop` của kernel (spawn/destroy TCB n vòng).
     #[cfg(feature = "product-fs")]
-    loopd: loop_svc::LoopRig,
-}
-
-/// Trạng thái policy thu thập được (evidence + điều kiện dừng), không có phần TAP.
-#[derive(Default)]
-struct Svc {
-    procsrv_up: bool,
-    events: usize,
-    faults: usize,
-    ps_replies: usize,
-    ps_n: usize,
-    kill_ok: bool,
-    shell_exit_core: Option<u64>,
-    /// **KT-342** — số lần `exec` thành công (0 ở ảnh không `product-exec`); **không** gate
-    /// feature: policy chặn IPC của ô shell đọc nó ở mọi ảnh (`KT-425`).
-    execs: u64,
-}
-
-fn msg(label: u64, words: &[u64]) -> Message {
-    let info = MessageInfo::new(label as u32, 0, false, 0, words.len() as u8)
-        .expect("KT-77b: MessageInfo");
-    Message::new(info, words).expect("KT-77b: Message")
+    pub(crate) loopd: loop_svc::LoopRig,
 }
 
 pub(crate) fn fail(platform: &Riscv64Virt, what: &str) -> ! {
@@ -358,66 +335,6 @@ pub(crate) fn build_rig(untyped: ObjId) -> Rig {
 
 /// Dịch vụ kernel giữa hai lượt U-mode — **cùng giao thức** với `proc_demo::service` (KT-65/KT-73),
 /// bỏ đúng phần harness: bơm script và đếm `captured_*`.
-fn service(m: &mut vifast_plat_riscv64::KernelMachine, rig: &mut Rig, svc: &mut Svc) {
-    // 1) Sự kiện procsrv → kernel.
-    while let Ok(Some(message)) = m.nb_recv(rig.tcb_obj[T_KERN], rig.ep_slot[5]) {
-        svc.events += 1;
-        match u64::from(message.info.label()) {
-            EV_UP => svc.procsrv_up = true,
-            EV_FAULT => svc.faults += 1,
-            EV_KILL => {
-                // `kill(pid)`: procsrv quyết định theo giao thức, kernel thi hành `Tcb.Suspend`.
-                let suspend = m.tcb_suspend(rig.tcb[T_VICTIM], SuspendMode::Abort);
-                svc.kill_ok = suspend.is_ok();
-            }
-            _ => {}
-        }
-    }
-    // 2) Fault `Exit` procsrv vừa `NBRecv` — core đã ghi `last_fault` + `Inactive` (D2-25);
-    //    kernel đọc rồi chuyển tiếp một message vào fault_ep (cầu nối arch, nợ ABI).
-    if let Ok(Some((pid, FaultKind::Exit { code }))) = m.take_last_fault(rig.tcb_obj[T_PROCSRV]) {
-        let words = [u64::from(pid), code, 0, 0];
-        let _ = m.nb_send(rig.tcb_obj[T_KERN], rig.ep_slot[0], msg(FAULT_EXIT, &words));
-        if pid == rig.tcb_obj[T_SHELL] {
-            svc.shell_exit_core = Some(code);
-        }
-    }
-    // 3) `ps`: shell gửi `PS_REQ`, kernel đọc trạng thái TCB **từ `Machine`** rồi trả message —
-    //    shell tự định dạng/in (không bảng tĩnh, không harness).
-    while let Ok(Some(request)) = m.nb_recv(rig.tcb_obj[T_KERN], rig.ep_slot[4]) {
-        if u64::from(request.info.label()) == PS_REQ {
-            let ids = [
-                rig.tcb_obj[T_PROCSRV],
-                rig.tcb_obj[T_SHELL],
-                rig.tcb_obj[T_VICTIM],
-            ];
-            let mut entries = [0u64; 3];
-            let mut n = 0usize;
-            for id in ids {
-                let Ok(state) = m.tcb_state(id) else { continue };
-                let suspended = m
-                    .tcb_info_obj(id)
-                    .map(|info| info.suspended)
-                    .unwrap_or(false);
-                entries[n] =
-                    (u64::from(id) << 5) | ((state.index() as u64) << 1) | u64::from(suspended);
-                n += 1;
-            }
-            let words = [entries[0] | (entries[1] << 16), entries[2]];
-            let _ = m.nb_send(rig.tcb_obj[T_KERN], rig.ep_slot[3], msg(PS_REPLY, &words));
-            svc.ps_replies += 1;
-            svc.ps_n = n;
-        }
-    }
-    // 5) **KT-345b** — `free` (`MemSvc`) và `loop` (`LoopSvc`): hai dịch vụ kernel trên endpoint
-    //    riêng, cùng khuôn "một request một reply" ở trên. Không nhánh nào nuốt request.
-    #[cfg(feature = "product-fs")]
-    {
-        let _ = rig.mem.svc.service(m);
-        let _ = rig.loopd.svc.service(m);
-    }
-}
-
 /// Hạ **một** tác vụ xuống U-mode đúng một lượt; trả `None` nếu không chuyển được TCB sang
 /// `Running`. `tcb_obj` là object TCB của tác vụ — nhận tường minh để `netsrv` (TCB thứ năm của
 /// ảnh sản phẩm) dùng **cùng** đường chạy với procsrv/shell (KT-342).
@@ -430,7 +347,7 @@ fn service(m: &mut vifast_plat_riscv64::KernelMachine, rig: &mut Rig, svc: &mut 
 // Ảnh không `product-exec` không dùng hai hàm này **trong tệp này** (chỉ `proc_boot`/`proc_irq`
 // dùng qua đường dẫn cũ) ⇒ `allow(unused_imports)`, cùng khuôn `KT-435b` cho `stop_*`.
 #[allow(unused_imports)]
-pub(crate) use crate::proc_ev::{stop_code, stop_name};
+pub(crate) use crate::proc_ev::{service, stop_code, stop_name, Svc};
 
 /// **`KT-473c`** — ghim `home`/`affinity` của TCB về **một** hart khi TCB còn `Ready`.
 ///
@@ -949,7 +866,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     // **`Q-12`** (`KT-731`) — **tiến trình con của `spawn`**: `(Task, ObjId)` sống trong vòng
     // chạy này cho tới khi con `Exit`/`Halt`. Vòng chính `turn` nó mỗi vòng (cùng khuôn
     // `fs_qemu`/`netsrv`) — không có lượt thì `wait <pid>` của shell không bao giờ có mã thoát.
-    #[cfg(feature = "product-exec")]
+    #[cfg(all(feature = "product-exec", not(feature = "profile-general")))]
     let mut spawn_child: Option<(Task, ObjId)> = None;
     // **`Q-12`** — số lượt `spawn` **thành công** (bằng chứng `# product halt spawn:`).
     #[cfg(feature = "product-exec")]
@@ -1108,6 +1025,23 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 // **`Q-12`** (`KT-731`) — **cùng** stream, **hai** đích: `SPAWN_END` ⇒ tiến trình
                 // **mới** (ảnh shell nguyên vẹn + `SPAWN_REPLY(pid)`); còn lại là `exec` cũ.
                 if let proc_exec::Poll::Spawn { bytes } = poll {
+                    // **`KT-826`** (`DM-13`) — `profile-general` đi qua pool ≥ 4 ô
+                    // (`proc_spawn_pool`); Mission giữ **nguyên** đường một con cũ.
+                    #[cfg(all(feature = "profile-general", feature = "product-exec"))]
+                    let made = crate::proc_spawn_pool::spawn(
+                        bytes,
+                        exec_untyped,
+                        rig.root,
+                        rig.ep_slot[0],
+                        rig.tcb_obj[T_KERN],
+                        rig.ep_slot[3],
+                    )
+                    .map(|made| {
+                        spawns += 1;
+                        crate::proc_spawn_pool::evidence(platform, &made);
+                        svc.spawn_pids = crate::proc_spawn_pool::live();
+                    });
+                    #[cfg(not(all(feature = "profile-general", feature = "product-exec")))]
                     let made = crate::proc_spawn::run(
                         bytes,
                         spawn_child.is_some(),
@@ -1119,28 +1053,26 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                         SlotRef::new(rig.root, ep::CTL),
                         rig.tcb_obj[T_KERN],
                         rig.ep_slot[3],
-                    );
-                    match made {
-                        Ok(made) => {
-                            spawns += 1;
-                            crate::proc_spawn::evidence(platform, &made);
-                            spawn_child = Some((made.task, made.tcb_obj));
-                        }
-                        // Fail-closed: `proc_spawn::run` đã trả `SPAWN_REPLY(err)` cho shell;
-                        // kernel **in mã có tên** rồi chạy tiếp (shell còn sống, 0 PANIC).
-                        Err(code) => {
-                            let counts = vifast_plat_riscv64::obj::layer().counts();
-                            let mut w = PlatformWriter(platform);
-                            let _ = writeln!(
-                                w,
-                                "# product spawn: err={code} name={} objects={} caps={} mappings={} vspaces={}",
-                                proc_exec::err_name(code),
-                                counts.objects,
-                                counts.caps,
-                                counts.mappings,
-                                counts.vspaces
-                            );
-                        }
+                    )
+                    .map(|made| {
+                        spawns += 1;
+                        crate::proc_spawn::evidence(platform, &made);
+                        spawn_child = Some((made.task, made.tcb_obj));
+                    });
+                    // Fail-closed: `SPAWN_REPLY(err)` đã được trả cho shell; kernel **in mã có
+                    // tên** rồi chạy tiếp (shell còn sống, 0 PANIC).
+                    if let Err(code) = made {
+                        let counts = vifast_plat_riscv64::obj::layer().counts();
+                        let mut w = PlatformWriter(platform);
+                        let _ = writeln!(
+                            w,
+                            "# product spawn: err={code} name={} objects={} caps={} mappings={} vspaces={}",
+                            proc_exec::err_name(code),
+                            counts.objects,
+                            counts.caps,
+                            counts.mappings,
+                            counts.vspaces
+                        );
                     }
                     continue;
                 }
@@ -1328,7 +1260,8 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         // `Tcb` **riêng** nên vòng `for` trên không chạm tới; thiếu lượt ở đây thì con không
         // chạy, `Exit` không tới `procsrv` và `wait <pid>` treo tới watchdog. `service` ngay sau
         // đó đẩy `FaultKind::Exit` của con sang `procsrv` (nợ fault-không-PANIC: đầu `proc_spawn`).
-        #[cfg(feature = "product-exec")]
+        // Mission (`product-all`): một con duy nhất (hành vi `Q-12` cũ, 0 đổi).
+        #[cfg(all(feature = "product-exec", not(feature = "profile-general")))]
         if let Some((task, tcb_obj)) = spawn_child.as_mut() {
             if !task.exited {
                 let stop = turn(task, *tcb_obj);
@@ -1346,6 +1279,15 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                     _ => {}
                 }
             }
+        }
+        // **`KT-826`** (`DM-13`, `profile-general`) — pool ≥ 4 con: mỗi con một lượt, rồi
+        // `service` (đẩy `FaultKind::Exit` sang `procsrv`), in exit + reap khi TCB `Inactive`.
+        #[cfg(all(feature = "profile-general", feature = "product-exec"))]
+        {
+            crate::proc_spawn_pool::serve(platform, || {
+                core_bridge::with_machine(|m| service(m, &mut rig, &mut svc));
+            });
+            svc.spawn_pids = crate::proc_spawn_pool::live();
         }
 
         #[cfg(feature = "product-fs")]

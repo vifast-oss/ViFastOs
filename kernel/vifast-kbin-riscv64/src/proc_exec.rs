@@ -337,6 +337,8 @@ pub const fn err_name(code: u64) -> &'static str {
         ERR_BAD_PATH => "BadPath",
         ERR_NO_MEMORY => "NotEnoughMemory",
         ERR_ARGS => "BadArguments",
+        // **`KT-826`** (`DM-13`) — `proc_spawn_pool` trả 14 khi pool 4 ô đầy (`ERR_BUSY`).
+        14 => "Busy",
         _ => "Refused",
     }
 }

@@ -364,15 +364,9 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
     if cargo::feature("PROFILE_GENERAL") {
         compile::export_user_elf("pager_kill.elf");
     }
-
     // 2) `procsrv` + `shell` — **cùng nguồn** `v2/user/programs/` với aarch64 (D2-233 mục 3).
-    // **`KT-421c`** — nhánh `cfg!(feature = "product-net")` (chết: `cfg!` của build script không
-    // thấy `CARGO_FEATURE_*`) đã **xoá** cùng đường `netsrv` cũ của kernel; `procsrv` không còn
-    // đường `ping` nên ELF của nó trở về đúng bộ shim ABI (`D2-271` mục 3).
-    // **KT-77c** — hai năng lực còn lại của ảnh sản phẩm: `ls`/`cat`/`write` (FS) và `run <path>`
-    // (exec kernel-mediated). Mỗi năng lực một `--cfg` để ảnh test/ca âm giữ nguyên từng byte
-    // (`help cmds=6`) và kỳ vọng của harness **không** phải sửa. `shell_net` đã chết ở `KT-421c`
-    // (driver mạng chuyển hẳn sang `netsrv` U-mode — client `socket.vidl` thuộc `KT-424b`).
+    // **KT-77c** — `shell_fs`/`shell_exec`: mỗi năng lực một `--cfg` để ảnh test/ca âm giữ
+    // nguyên từng byte (`help cmds=6`); `shell_net` đã chết ở `KT-421c` (netsrv U-mode).
     let mut shell_args = cargo::cfgs(&[
         ("shell_fs", Some(cargo::feature("PRODUCT_FS"))),
         ("shell_exec", Some(cargo::feature("PRODUCT_EXEC"))),
@@ -394,8 +388,12 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
     } else {
         SET_SHELL
     };
+    // **`KT-826`** (`DM-13`) — `procsrv_kill_ack` chỉ ảnh `profile-general` (Mission 0 đổi ELF).
+    let procsrv_args_v =
+        cargo::cfgs(&[("procsrv_kill_ack", Some(cargo::feature("PROFILE_GENERAL")))]);
+    let procsrv_args: Vec<&str> = procsrv_args_v.iter().map(String::as_str).collect();
     let shared = [
-        Program::new("procsrv.rs", "procsrv.elf", SET_SHIM),
+        Program::new("procsrv.rs", "procsrv.elf", SET_SHIM).with(&procsrv_args),
         Program::new("shell.rs", "shell.elf", shell_set).with(&shell_args),
     ];
     user::build(&spec(dir, &init_ld, &programs_dir, &sets, &shared, &[]));
@@ -465,12 +463,15 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
             Program::new("u1a.rs", "u1a.elf", 1).with(&rt_alloc),
             // **`KT-420e`** — probe PCI (1 `pv_need` của ảnh sản phẩm; `forbid(unsafe_code)`).
             Program::new("pci_probe.rs", "pci_probe.elf", 2).with(&rt_alloc),
+            // **`KT-826`** (`DM-13`) — `/spin.elf`: con sống vô hạn cho `spawn.sh` (`ps`/`kill`).
+            Program::new("spin.rs", "spin.elf", 0),
         ];
         user::build(&spec(dir, &init_ld, &programs_dir, &exec_sets, &execs, &[]));
         // Runner host seed đĩa FS bằng `vifast-fsutil` — xuất ELF ra đường dẫn **xác định** dưới
         // `target/<triple>/release/user-elfs/` (không phải OUT_DIR có hash).
         compile::export_user_elf("hello.elf");
         compile::export_user_elf("u1a.elf");
+        compile::export_user_elf("spin.elf");
     }
     // **`KT-419e`** (`D2-273` PA (a)) — ảnh `ktest-irq`: **một** chương trình U-mode
     // `irq_mmio.elf` nhận Device `Untyped` phủ `UART0` từ rig kernel, tự `Retype(Frame, 12)` +
