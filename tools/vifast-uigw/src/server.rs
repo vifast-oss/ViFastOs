@@ -256,6 +256,9 @@ impl HostedServer {
                 }
             }
         });
+        // Nút cũ đã bị `remove_subtree` khỏi cây nhưng map `guest_files` của backend vẫn giữ
+        // ⇒ dọn trước khi đăng ký lô mới (nếu không, mỗi lần `ls` phình map mãi).
+        h.gw.backend_mut().clear_guest_files();
         for (id, path) in registered {
             h.gw.backend_mut().register_guest_file(id, path);
         }
@@ -369,6 +372,14 @@ impl HostedServer {
     /// Số khoá khử trùng lặp còn giữ (chẩn đoán rò rỉ khi client kết nối/ngắt liên tục).
     pub fn dedupe_len(&self) -> usize {
         self.hub.lock().map(|h| h.gw.dedupe_len()).unwrap_or(0)
+    }
+
+    /// Số nút tệp guest backend đang đăng ký (chẩn đoán rò rỉ map khi `ls` được nạp lại).
+    pub fn guest_files_len(&self) -> usize {
+        self.hub
+            .lock()
+            .map(|h| h.gw.backend().guest_files_len())
+            .unwrap_or(0)
     }
 
     /// **DM-11 lát host (`KT-753`)**: gắn đích ghi audit xuống tệp. Mỗi bản ghi được ghi +

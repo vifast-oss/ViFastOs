@@ -806,6 +806,20 @@ fn guest_files_window_is_cleared_when_listing_becomes_empty() {
 }
 
 #[test]
+fn guest_files_reingest_does_not_leak_registry() {
+    let srv = HostedServer::start("127.0.0.1:0", 100).expect("server");
+    let entries =
+        vifast_uigw::bridge::parse_ls_text("  f hello.elf\n  d sub\n# shell: ls n=2 path=/\n");
+    assert_eq!(srv.ingest_guest_files(&entries), 2);
+    assert_eq!(srv.ingest_guest_files(&entries), 2);
+    assert_eq!(
+        srv.guest_files_len(),
+        2,
+        "re-ingest `ls` phải thay entry cũ trong map guest_files, không cộng dồn vô hạn"
+    );
+}
+
+#[test]
 fn reattach_outside_event_window_gets_snapshot() {
     let srv = HostedServer::start("127.0.0.1:0", 100).expect("server");
     let addr = srv.addr().to_string();

@@ -56,6 +56,17 @@ impl DemoWorkspace {
         self.guest_files.insert(node, path);
     }
 
+    /// Số nút tệp guest đang đăng ký (chẩn đoán rò rỉ map khi `ls` được nạp lại nhiều lần).
+    pub fn guest_files_len(&self) -> usize {
+        self.guest_files.len()
+    }
+
+    /// Dọn toàn bộ đăng ký tệp guest cũ. Adapter `Files (guest)` gọi trước khi đăng ký lô mới của
+    /// một lần `ls`; các nút cũ đã bị `remove_subtree` khỏi cây nên giữ lại chỉ là rác.
+    pub fn clear_guest_files(&mut self) {
+        self.guest_files.clear();
+    }
+
     pub fn set_command_sink(&mut self, sink: Box<dyn CommandSink>) {
         self.sink = Some(sink);
     }

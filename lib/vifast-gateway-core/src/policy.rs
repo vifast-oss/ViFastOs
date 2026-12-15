@@ -209,7 +209,8 @@ impl Policy {
                     return Decision::Deny;
                 }
                 let destructive_name = scope.confirm_actions.iter().any(|c| c == name);
-                // Lệnh terminal bắt đầu bằng `rm ` / `delete ` cũng coi là phá huỷ (chống vượt qua qua shell).
+                // Lệnh terminal chứa verb phá huỷ **ở bất kỳ vị trí nào** hoặc ký tự điều khiển
+                // shell cũng coi là phá huỷ (chống vượt qua qua shell; xem `is_destructive_cmd`).
                 let destructive_cmd = name == "run"
                     && matches!(arg, vifast_ui_proto::Value::Text(s) if is_destructive_cmd(s));
                 if destructive_name || destructive_cmd {
@@ -257,7 +258,38 @@ impl Policy {
     }
 }
 
+/// Dấu hiệu **ghép lệnh / chuyển hướng / thay thế lệnh** của shell. Chỉ dùng để **bảo thủ**:
+/// với actor ≠ `Local`, có một trong các dấu hiệu này là bắt `Local` xác nhận, không cố hiểu
+/// ngữ nghĩa câu lệnh.
+const SHELL_CONTROL_CHARS: &[char] = &[';', '&', '|', '\n', '\r', '`', '$', '(', ')', '>', '<'];
+
+/// Verb phá huỷ trong **một token** (đã tách theo khoảng trắng): bỏ dấu nháy/backslash để bắt cả
+/// `'rm`, `rm'`, `r"m"`, `\rm`; lấy basename để bắt `/bin/rm`. **Không phải shell parser đầy đủ**
+/// — nó không mô hình hoá alias/hàm/biến môi trường, `eval`/`exec` với chuỗi ghép động, hay
+/// shell-less exec; vì vậy policy trên không phải ranh giới an ninh duy nhất: hub vẫn chạy lệnh
+/// qua shell thật, còn đây chỉ là lớp chặn *mọi lệnh trông có nguy cơ* để người `Local` quyết định.
+fn is_destructive_verb(token: &str) -> bool {
+    let cleaned: String = token
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '"' | '\\'))
+        .collect();
+    let word = cleaned.rsplit('/').next().unwrap_or("");
+    matches!(word, "rm" | "delete" | "del" | "kill" | "reset")
+}
+
+/// Lệnh terminal của actor ≠ `Local` có bị coi là phá huỷ không.
+///
+/// Trước đây chỉ xét **token đầu** nên agent lách được bằng `echo ok; rm x`, `ls && rm x`,
+/// `sh -c 'rm x'`, newline, backtick, `$(...)`... Giờ:
+/// - có bất kỳ ký tự điều khiển shell nào trong [`SHELL_CONTROL_CHARS`] ⇒ phá huỷ (bảo thủ);
+/// - hoặc có verb phá huỷ ở **bất kỳ token nào** (kể cả trong dấu nháy) ⇒ phá huỷ.
+///
+/// **Giới hạn đã biết**: đây không phải shell parser đầy đủ. Nó không mô hình hoá alias/hàm/biến
+/// môi trường, `eval`/`exec`, mã hoá `$'...'` (bắt được nhờ `$`), hay shell-less exec; vì vậy
+/// mọi lệnh bị nghi ngờ đều phải qua `Local` xác nhận thay vì tin vào phân tích cú pháp.
 fn is_destructive_cmd(cmd: &str) -> bool {
-    let first = cmd.split_whitespace().next().unwrap_or("");
-    matches!(first, "rm" | "delete" | "del" | "kill" | "reset")
+    if cmd.chars().any(|c| SHELL_CONTROL_CHARS.contains(&c)) {
+        return true;
+    }
+    cmd.split_whitespace().any(is_destructive_verb)
 }

@@ -341,6 +341,111 @@ fn agent_destructive_requires_local_confirmation_and_cannot_self_approve() {
 }
 
 #[test]
+fn agent_composed_shell_commands_require_confirmation() {
+    let mut g = gw();
+    let (local, _) = g.connect(Actor::Local);
+    let (agent, _) = g.connect(Actor::Agent(7));
+    g.handle_envelope(
+        local,
+        env(
+            1,
+            None,
+            Action::Session(SessionOp::Attach { last_seq: None }),
+        ),
+    );
+    g.handle_envelope(
+        agent,
+        env(
+            1,
+            None,
+            Action::Session(SessionOp::Attach { last_seq: None }),
+        ),
+    );
+    g.handle_envelope(
+        agent,
+        env(2, None, Action::Session(SessionOp::RequestWrite)),
+    );
+    let term = g.backend().term_node;
+    let run = |cmd: &str| Action::Invoke {
+        node: term,
+        name: String::from("run"),
+        arg: Value::Text(String::from(cmd)),
+    };
+
+    // Ca dương: lệnh lành đơn giản vẫn `Allow` ⇒ chạy thật, có Ack, không hỏi xác nhận.
+    let ds = g.handle_envelope(agent, env(3, None, run("echo hi")));
+    assert!(
+        ds.iter()
+            .any(|d| d.client == agent && matches!(d.event, Event::Ack { action_id: 3, .. })),
+        "lệnh lành `echo hi` phải được phép chạy ngay: {ds:?}"
+    );
+    assert!(
+        !ds.iter().any(|d| matches!(
+            d.event,
+            Event::Rejected {
+                reason: RejectReason::NeedsConfirmation { .. },
+                ..
+            } | Event::ConfirmRequest { .. }
+        )),
+        "lệnh lành không được đòi xác nhận: {ds:?}"
+    );
+
+    // Ca lách policy: verb phá huỷ nằm sau `;`, `&&`, trong `sh -c '...'`, sau newline/backtick/
+    // `$()`, sau pipe hoặc kèm chuyển hướng ⇒ đều phải chờ `Local` xác nhận và gửi ConfirmRequest.
+    for (i, cmd) in [
+        "rm notes.txt",
+        "echo hi; rm notes.txt",
+        "ls && rm x",
+        "sh -c 'rm x'",
+        "echo hi\nrm notes.txt",
+        "echo `rm x`",
+        "echo $(rm x)",
+        "ls | rm x",
+        "echo ok > /hello.elf",
+        "cat < /etc/passwd",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let aid = 10 + i as u64;
+        let ds = g.handle_envelope(agent, env(aid, None, run(cmd)));
+        let ticket = ds
+            .iter()
+            .find_map(|d| match &d.event {
+                Event::Rejected {
+                    action_id,
+                    reason: RejectReason::NeedsConfirmation { ticket },
+                } if *action_id == aid => Some(*ticket),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("agent run `{cmd}` phải cần xác nhận: {ds:?}"));
+        assert!(
+            ds.iter().any(|d| d.client == local
+                && matches!(&d.event, Event::ConfirmRequest { ticket: t, .. } if *t == ticket)),
+            "Local phải nhận ConfirmRequest cho `{cmd}`"
+        );
+    }
+
+    // Chưa duyệt phiếu nào ⇒ chưa lệnh phá huỷ nào chạy: `notes.txt` còn nguyên.
+    assert_eq!(
+        g.tree()
+            .get(g.backend().files_list_node)
+            .unwrap()
+            .children
+            .len(),
+        2,
+        "lệnh chờ xác nhận không được xoá tệp"
+    );
+
+    // `Local` không bị siết: policy vẫn `Allow` ngay cả với chuỗi ghép lệnh.
+    assert_eq!(
+        g.policy()
+            .evaluate(Actor::Local, Role::Terminal, &run("echo hi; rm notes.txt")),
+        Decision::Allow
+    );
+}
+
+#[test]
 fn reconnect_delta_vs_snapshot_fallback() {
     let mut g = gw();
     let (c1, _) = g.connect(Actor::Local);
