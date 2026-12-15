@@ -302,3 +302,9 @@ v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
 # gate-wall 914233 ms (914.2 s)   ← T2 #84: 1060.6 s; T2 #83: 1064.7 s; T2 #82: 1129.0 s
 # measure-key #85 == #84 (build-inputs=fac03fc3d3831d53, kernel-inputs=9ad57d3ae2a85cec) ⇒ nightly #18 vẫn hợp lệ (đổi bin/lib/steps_check.sh KHÔNG vào kernel-inputs)
 v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
+# T2 #86 @1fb364b2 PASS 103/103 — KT-799: đóng nợ 9 (comment bin/: consts 92→103, 37→45; gate 18→26; AGENTS §9→§7)
+# measure-key: commit=1fb364b2a67bff52bf7c68f03c3e8915f22023a9 build-inputs=fac03fc3d3831d53 kernel-inputs=9ad57d3ae2a85cec dirty=0 untracked=0 toolchain=1.100.0 seeds=1000
+# gate-steps registered=103 ran=103 skipped=0 failed=0
+# gate-wall 915450 ms (915.5 s)   ← T2 #85: 914.2 s; T2 #84: 1060.6 s
+# check trên cùng commit: wall 163916 ms (163.9 s)
+v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
