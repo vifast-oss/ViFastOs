@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **`KT-825`** (`DM-02`, nền cho `KT-740` M2/M3) — `termsrv_qemu.elf`: tiến trình U-mode
-//! **thứ 7** (ô `6` của bảng `user::MAX_PROCS` = 12 trên `profile-general`) phục vụ lõi
-//! `vifast-termsrv` (`term.vidl` v1 `put`/`get`, `KT-814`) và đăng ký tên **`term`** với
-//! `namesrv` qua `ns.vidl`.
+//! **`KT-825`** (`DM-02`, nền cho `KT-740`) + **`KT-740` M2** (`D2-373`, Chặng U2) —
+//! `termsrv_qemu.elf`: tiến trình U-mode **thứ 7** (ô `6` của bảng `user::MAX_PROCS` = 12 trên
+//! `profile-general`) phục vụ lõi `vifast-termsrv` (`term.vidl` v1 `put`/`get`, `KT-814`) và
+//! đăng ký tên **`term`** với `namesrv` qua `ns.vidl`.
 //!
 //! # Bằng chứng (ảnh sản phẩm — không TAP, D2-08)
 //!
@@ -10,6 +10,9 @@
 //! # term: up ok=1
 //! # term: core put=1 get_end=1 out=2 ok=1
 //! # term: register name=term ep=9 ok=1 cap=ok
+//! # term: serve ep=9 reply=29 window=13,14,15,16 buf=0x60600000+128
+//! # term: put n=<len> bytes=<n> total=<n> dropped=<d> status=ok
+//! # term: get status=0 n=<n> total=<n>
 //! ```
 //!
 //! * `up ok=1` — chương trình **thật** đã `sret` xuống U-mode ở ô `6` (dòng kernel
@@ -18,39 +21,107 @@
 //!   `term.put` qua stub sinh từ `spec/protocols/term.vidl` (`vifast_idl::term`) rồi `get`
 //!   trả `END` khi input rỗng;
 //! * `register … ok=1` — `ns.register(name="term")` qua `NS_EP` ô 28 (`ns.vidl`), trao cap
-//!   `Endpoint` ô 9 (service endpoint của chính tiến trình này).
+//!   `Endpoint` ô 9 (service endpoint của chính tiến trình này). Vắng `NS_EP` (ảnh không NIC —
+//!   namesrv nạp trễ sau `exec`) ⇒ `# term: ns=absent (khong dang ky)` rồi **vẫn** phục vụ
+//!   `term.vidl` trên ô 9 (khuôn A1: kernel copy cap sang cnode gốc ô 53 cho `shell`).
 //!
-//! # Vòng phục vụ (M2/M3 nối tiếp)
+//! # Vòng phục vụ — server `term.vidl` **thật** (`KT-740` M2)
 //!
-//! Sau đăng ký, chương trình `Yield` vô hạn — **chưa** là server `Recv`/`Reply` của `term.vidl`
-//! (việc của `KT-740` M2/M3: nhận request trên ô 9, gọi `TermSrv::handle`, `Reply` bằng
-//! `Reply::encode()`). Ô cspace: `9` = `Endpoint` dịch vụ, `10` = `Tcb` self, `20` = `CNode` self,
-//! `28` = `NS_EP` (copy), `29` = `Reply`, `30` = `SchedContext`, `35` = `VSpace` self,
-//! `45` = `Frame` IPC buffer, `48..51` = receive window.
+//! ```text
+//! Recv(ô 9, Reply ô 29) → [cap client vào window[0]=13] → Frame.Map(13 → 0x6060_0000)
+//!   → chép `text` (offset 128) vào staging → TermSrv::handle(label, length, mr, Some(stage))
+//!   → put: drain_output → DebugPutStr + evidence; get: chép `value` byte ra buffer client
+//!   → Frame.Unmap → CNode.Delete(window[0]=13) → SYS_SEND(29, Reply::encode())
+//! ```
 //!
-//! Không `unsafe` (mọi syscall qua shim `vifast_user_abi`); không cấp phát, không `asm!`.
+//! * **Luôn reply** mọi request đã `Recv` (kể cả lỗi decode/`InvalidArgument`): `put` lỗi
+//!   ⇒ `encode_put_reply()` (spec `put returns unit`) + `# term: err=…`; `get` lỗi đã có
+//!   `status=ERR` trong reply của lõi; `Call` của client không bao giờ treo vì im lặng.
+//! * **Dọn window mỗi request** (`Frame.Unmap` + `CNode.Delete(13)`): kernel bỏ qua cap khi ô
+//!   đích đang bận (`plan_cap_transfer`) ⇒ không dọn thì request thứ hai mất cap **im lặng**
+//!   (khuôn `fs_qemu.rs`).
+//! * **Consumer duy nhất của ring UART** (`KT-740` M3): kernel map Frame ring vào VSpace này
+//!   tại `VA_CON_RING = 0x4300_0000` (`uart_console::attach`); sau mỗi `Recv` trả về (trước khi
+//!   xử lý request) tiến trình vét ring (`Ring::recv` → `conchan::unpack` → `TermSrv::push_input`)
+//!   ⇒ `term.get` của `shell` đọc được byte vừa gõ. `shell` (`shell_termsrv`) **không** đọc ring.
+//! * **0 `unsafe`** ngoài `#[allow(unsafe_code)]` của `_start` (`#[no_mangle]`); chép byte
+//!   bằng `peek_u64`/`poke_u64` của shim (0 `alloc`, 0 `asm!`).
+//!
+//! # Bố cục cspace (rig `proc_termsrv::build`)
+//!
+//! | ô | cap |
+//! |---:|---|
+//! | 9 | `Endpoint` dịch vụ (`TERM_EP_SLOT`; kernel copy sang cnode gốc ô 53 cho `shell`) |
+//! | 10 | `Tcb` self |
+//! | 20 | `CNode` self (`CNode.Delete` cap client) |
+//! | 28 | `Endpoint` `NS_EP` (copy — chỉ khi namesrv đã lên) |
+//! | 29 | `Reply` — kernel cài reply cap của người gọi `Call` mỗi `Recv` |
+//! | 30 | `SchedContext` |
+//! | 35 | `VSpace` self (`Frame.Map`/`Unmap`) |
+//! | 45 | `Frame` IPC buffer (receive window) |
+//! | 13..16 | receive window (cap `Frame` client vào ô 13) |
 #![no_std]
 #![no_main]
 #![deny(unsafe_code)]
 
 extern crate vifast_idl;
+extern crate vifast_ring;
 extern crate vifast_termsrv;
 extern crate vifast_user_abi;
+extern crate vifast_virtio;
 
 use core::fmt::{self, Write};
 
 use vifast_idl::{ns, term};
-use vifast_termsrv::{status_of, Reply, TermSrv, STATUS_END};
-use vifast_user_abi::{
-    init_ipc_buffer, put, set_recv_window, set_send_caps, syscall7, yield_now, SYS_CALL,
+use vifast_ring::{Mem, Ring};
+use vifast_termsrv::{
+    status_of, value_of, Reply, TermSrv, ABI_INVALID_ARGUMENT, STATUS_END, STATUS_ERR, STATUS_OK,
 };
+use vifast_user_abi::{
+    atomic_load_acquire, atomic_load_relaxed, atomic_store_relaxed, atomic_store_release, exit,
+    info, info_label, info_length, init_ipc_buffer, note_received, peek_u64, poke_u64, put,
+    read_received_caps, set_recv_window, set_send_caps, syscall7, SYS_CALL, SYS_RECV, SYS_SEND,
+};
+use vifast_virtio::conchan;
 
 /// Ô `Endpoint` `namesrv` trong bố cục boot (`BootCapLayout.ns_ep`, `KT-420b`).
 const NS_EP: u64 = 28;
 /// Ô `Endpoint` **dịch vụ** của `termsrv` trong cspace riêng (rig `proc_termsrv::build`).
 const TERM_EP_SLOT: u64 = 9;
-/// Bốn ô **trống** của receive window (`Call(NS_EP)` cần window hợp lệ — `KT-436b`).
-const WINDOW: [u64; 4] = [48, 49, 50, 51];
+/// Ô `Reply` — kernel cài reply cap của **người gọi `Call`** vào đây mỗi lượt `Recv` (rig ô 29).
+const REPLY_SLOT: u64 = 29;
+/// Ô `CNode` của chính cspace — nguồn invocation `CNode.Delete` cap client (rig ô 20).
+const SLOT_CSPACE: u64 = 20;
+/// Ô `VSpace` của chính `termsrv` — đích `Frame.Map`/`Frame.Unmap` (rig ô 35).
+const SELF_VSPACE: u64 = 35;
+/// Bốn ô **trống** của receive window: kernel cài cap nhận theo thứ tự ⇒ cap `Frame` client
+/// (mỗi request có đúng một cap) luôn vào `window[0]` = **13**.
+const WINDOW: [u64; 4] = [13, 14, 15, 16];
+/// Ô nhận cap buffer client (`WINDOW[0]`) — nguồn `Frame.Map` và đích `CNode.Delete`.
+const WINDOW_CAP: u64 = WINDOW[0];
+/// VA (root index 1) map **buffer client** — ngoài segment/stack/IPC buffer (`0x4000_…`) và
+/// ring (`0x4300_0000`), khuôn `fs_qemu.rs` (`CLIENT_BUF_VA`).
+const CLIENT_BUF_VA: u64 = 0x6060_0000;
+/// Offset vùng `text` trong buffer client: trang IPC buffer của `shell`, sau header `0..80`
+/// (`recv_window`/`send_caps`) — cùng hằng `BUF_OFF = 128` phía client.
+const TEXT_OFF: usize = 128;
+/// Cỡ **staging** trên stack: bằng `OUTPUT_BYTES` của lõi (`vifast_termsrv::OUTPUT_BYTES` = 1024).
+const STAGE_BYTES: usize = 1024;
+/// Cờ `Frame.Map` cho buffer RAM: `R | W | U` (không `X`, không `DEVICE`; `spec/abi.toml`
+/// `Frame.Map` — cùng bit `vifast_pcidrv::invoke::MAP_*`).
+const MAP_READ: u64 = 1 << 0;
+const MAP_WRITE: u64 = 1 << 1;
+const MAP_USER: u64 = 1 << 3;
+const CLIENT_BUF_FLAGS: u64 = MAP_READ | MAP_WRITE | MAP_USER;
+/// Method `Frame.Map` / `Frame.Unmap` / `CNode.Delete` (`spec/abi.toml`).
+const FRAME_MAP_METHOD: u32 = 0;
+const FRAME_UNMAP_METHOD: u32 = 1;
+const CNODE_DELETE_METHOD: u32 = 4;
+/// VA ring UART trong VSpace của `termsrv` (kernel `uart_console::attach` map; khớp
+/// `uart_console::VA_CON_RING`/`VA_CON_RING` của shell — hằng nội bộ ảnh, không phải ABI boot).
+const VA_CON_RING: u64 = 0x4300_0000;
+/// Trần vòng phục vụ (bounded — kernel ngừng chuyển lượt khi shell `Exit`; không treo ảnh).
+const MAX_TURNS: u64 = 8_000_000;
 /// Tên dịch vụ đăng ký với `namesrv` (`ns.vidl` `bytes16`, tên theo *thành phần*).
 const SERVICE_NAME: &[u8] = b"term";
 
@@ -131,6 +202,10 @@ fn core_selftest() {
 }
 
 /// `ns.register(name="term", cap=Endpoint ô 9)` một lần; in evidence cả hai nhánh.
+///
+/// Vắng `NS_EP` (ô 28 rỗng — namesrv nạp trễ sau `exec`, ảnh không NIC): `Call` trả
+/// `InvalidCapability` (1) **ngay**, in `# term: ns=absent (khong dang ky)` rồi **vẫn** phục vụ
+/// `term.vidl` trên ô 9 (fail-soft có tên — `shell` dùng cap ô 53, không cần namesrv).
 fn register_name() {
     let mut name = [0u8; 16];
     name[..SERVICE_NAME.len()].copy_from_slice(SERVICE_NAME);
@@ -138,11 +213,16 @@ fn register_name() {
     set_send_caps(&[TERM_EP_SLOT]);
     let r = syscall7(SYS_CALL, NS_EP, info, mr[0], mr[1], mr[2], mr[3]);
     if r[0] != 0 {
-        term_line!(
-            "register name=term ep={} ok=0 err=Transport({})",
-            TERM_EP_SLOT,
-            r[0]
-        );
+        if r[0] == 1 {
+            term_line!("ns=absent (khong dang ky) err=InvalidCapability({})", r[0]);
+        } else {
+            term_line!(
+                "register name=term ep={} ok=0 err=Transport({})",
+                TERM_EP_SLOT,
+                r[0]
+            );
+        }
+        set_send_caps(&[]);
         return;
     }
     let rinfo = r[2];
@@ -158,6 +238,298 @@ fn register_name() {
         ),
         None => term_line!("register name=term ep={} ok=0 err=BadReply", TERM_EP_SLOT),
     }
+    set_send_caps(&[]);
+}
+
+/// Chép `dst.len()` byte từ buffer client (đã map ở [`CLIENT_BUF_VA`] + [`TEXT_OFF`]) vào
+/// staging — 8 B/lần qua `peek_u64` (0 `unsafe`, buffer client nằm trong trang 4 KiB đã map).
+fn copy_from_client(va: u64, dst: &mut [u8]) {
+    let mut index = 0usize;
+    while index < dst.len() {
+        let word = peek_u64(va + index as u64).to_le_bytes();
+        let take = (dst.len() - index).min(8);
+        dst[index..index + take].copy_from_slice(&word[..take]);
+        index += 8;
+    }
+}
+
+/// Chép `src` ra buffer client — word 8 B little-endian, byte dư zero hoá (trong vùng `text`).
+fn copy_to_client(va: u64, src: &[u8]) {
+    let mut index = 0usize;
+    while index < src.len() {
+        let mut word = [0u8; 8];
+        let take = (src.len() - index).min(8);
+        word[..take].copy_from_slice(&src[index..index + take]);
+        poke_u64(va + index as u64, u64::from_le_bytes(word));
+        index += 8;
+    }
+}
+
+/// Tên method của một `label` request (evidence `# term: err=… method=…`).
+fn method_name(method: u32) -> &'static str {
+    match method {
+        term::METHOD_PUT => "put",
+        term::METHOD_GET => "get",
+        _ => "unknown",
+    }
+}
+
+/// Reply cho một request **lỗi decode/`InvalidArgument`** — **luôn** có reply để `Call` không
+/// deadlock: `get` ⇒ `encode_get_reply(ERR | 5<<8)`; còn lại (`put`, label lạ) ⇒
+/// `encode_put_reply()` (`put returns unit` — spec cho phép server nuốt lỗi + ghi evidence).
+fn error_reply(label: u32) -> (u64, [u64; 4]) {
+    if label & !term::REPLY_BIT == term::METHOD_GET {
+        term::encode_get_reply(vifast_termsrv::status_err(ABI_INVALID_ARGUMENT))
+    } else {
+        term::encode_put_reply()
+    }
+}
+
+/// `SYS_SEND` reply trên [`REPLY_SLOT`] (0 cap); trả `false` ⇔ kernel từ chối.
+fn send_reply(raw: u64, mr: [u64; 4]) -> bool {
+    set_send_caps(&[]);
+    let sent = syscall7(SYS_SEND, REPLY_SLOT, raw, mr[0], mr[1], mr[2], mr[3]);
+    sent[0] == 0
+}
+
+/// Adapter [`Mem`] trên VA user của ring UART (cùng khuôn `shell.rs`/`Shm` — Acquire/Release
+/// đúng cặp của `vifast_ring`, không `unsafe`).
+struct Shm {
+    base: u64,
+}
+
+impl Mem for Shm {
+    fn load(&self, offset: usize) -> u64 {
+        atomic_load_relaxed(self.base + offset as u64)
+    }
+    fn store(&self, offset: usize, value: u64) {
+        atomic_store_relaxed(self.base + offset as u64, value);
+    }
+    fn acquire(&self, offset: usize) -> u64 {
+        atomic_load_acquire(self.base + offset as u64)
+    }
+    fn store_rel(&self, offset: usize, value: u64) {
+        atomic_store_release(self.base + offset as u64, value);
+    }
+}
+
+/// Vét **toàn bộ** slot đang có của ring UART vào `TermSrv` input (`push_input`).
+///
+/// Gọi **sau** mỗi `Recv` trả về (trước khi `handle`): byte vừa vào ring trong cùng vòng kernel
+/// (hoặc đã chờ từ vòng trước) được đưa vào hàng đợi **trước** khi `get` của `shell` được trả
+/// lời ⇒ `term.get` thấy ngay byte mới gõ; không có đường nào khác để `TermSrv` nhận input.
+/// Ring rỗng/`ERR_EMPTY` ⇒ dừng; slot hỏng (`unpack` = 0) ⇒ đếm, không panic.
+fn drain_ring(ring: &Ring<Shm>, srv: &mut TermSrv, input_bytes: &mut u64, bad_slots: &mut u64) {
+    let mut words = [0u64; 4];
+    let mut slot = [0u8; 24];
+    loop {
+        match ring.recv(&mut words) {
+            Ok(()) => {
+                let count = conchan::unpack(&words, &mut slot);
+                if count == 0 {
+                    *bad_slots += 1;
+                    continue;
+                }
+                let accepted = srv.push_input(&slot[..count]);
+                *input_bytes += accepted as u64;
+            }
+            Err(_) => return,
+        }
+    }
+}
+
+fn rt_main() -> ! {
+    let mut srv = TermSrv::new();
+    let mut stage = [0u8; STAGE_BYTES];
+    // Ring UART do kernel map (`uart_console::attach`) — `termsrv` là consumer **duy nhất**.
+    let ring = Ring::new(Shm { base: VA_CON_RING });
+    let ring_ok = ring.open().is_ok();
+    let mut puts = 0u64;
+    let mut gets = 0u64;
+    let mut errors = 0u64;
+    let mut total_out = 0u64;
+    let mut total_in = 0u64;
+    let mut input_bytes = 0u64;
+    let mut bad_slots = 0u64;
+    let mut end_logged = false;
+    let mut put_logged = false;
+    let mut turns = 0u64;
+    term_line!(
+        "serve ep={} reply={} window=13,14,15,16 buf=0x{:x}+{} stage={} ring={} va=0x{:x}",
+        TERM_EP_SLOT,
+        REPLY_SLOT,
+        CLIENT_BUF_VA,
+        TEXT_OFF,
+        STAGE_BYTES,
+        ring_ok as u8,
+        VA_CON_RING
+    );
+    while turns < MAX_TURNS {
+        turns += 1;
+        if ring_ok {
+            drain_ring(&ring, &mut srv, &mut input_bytes, &mut bad_slots);
+        }
+        // `Recv` **chặn** kèm ô Reply — chỉ đường này kernel mới cài reply cap của người gọi
+        // `Call` vào ô 29 để `SYS_SEND` trả lời đúng họ.
+        let r = syscall7(SYS_RECV, TERM_EP_SLOT, REPLY_SLOT, 0, 0, 0, 0);
+        if r[0] != 0 {
+            errors += 1;
+            if errors <= 4 {
+                term_line!("# term: recv err={} (bo qua, tiep tuc)", r[0]);
+            }
+            continue;
+        }
+        // Vét ring **trước** khi xử lý request: `get` của shell phải thấy byte vừa vào ring
+        // (kể cả byte tới trong lúc `termsrv` chặn ở `Recv`). Chỉ consumer này đọc ring.
+        if ring_ok {
+            drain_ring(&ring, &mut srv, &mut input_bytes, &mut bad_slots);
+        }
+        note_received(r[2]);
+        let caps = read_received_caps();
+        let label = info_label(r[2]);
+        let length = info_length(r[2]);
+        let mr = [r[3], r[4], r[5], r[6]];
+        // (1) Cap `Frame` của client (nếu có) — map vào VSpace **của server** tại
+        //     `CLIENT_BUF_VA`; `get` cũng mang cap nên mọi request buffer đi cùng đường này.
+        let mut mapped = false;
+        if caps.count > 0 {
+            let map = syscall7(
+                SYS_CALL,
+                WINDOW_CAP,
+                info(FRAME_MAP_METHOD, 0, false, 3),
+                SELF_VSPACE,
+                CLIENT_BUF_VA,
+                CLIENT_BUF_FLAGS,
+                0,
+            );
+            mapped = map[0] == 0;
+        }
+        // (2) Chép `text` của request `put` (tối đa `STAGE_BYTES`) vào staging **trước** khi
+        //     gọi lõi (`len > STAGE` ⇒ lõi từ chối `InvalidArgument` — fail-closed, không cắt).
+        if mapped && label == term::METHOD_PUT {
+            let want = if mr[0] > STAGE_BYTES as u64 {
+                STAGE_BYTES
+            } else {
+                mr[0] as usize
+            };
+            copy_from_client(CLIENT_BUF_VA + TEXT_OFF as u64, &mut stage[..want]);
+        }
+        // (3) **Một** nguồn ngữ nghĩa: lõi `vifast_termsrv` (host-test) — chưa có `Some(stage)`
+        //     khi thiếu cap/hỏng map (`get` ⇒ `ERR | 5<<8`, `put` ⇒ `InvalidArgument`).
+        let result = srv.handle(
+            label,
+            length,
+            &mr,
+            if mapped { Some(&mut stage[..]) } else { None },
+        );
+        // (4) Reply sẽ gửi **sau** khi buffer client đã ghi xong + window đã dọn.
+        let (raw, reply_mr) = match result {
+            Ok(Reply::Put) => {
+                let n = srv.drain_output(&mut stage);
+                puts += 1;
+                total_out += n as u64;
+                // Evidence **một lần** (request `put` đầu tiên): client (shell) in một dòng qua
+                // **nhiều** `put` liên tiếp (vd `# shell: echo ` + text + `\n`) — in evidence
+                // xen giữa các lô sẽ cắt dòng output thành hai. In trước output lần đầu ⇒ dòng
+                // `# term: put n=…` đứng riêng, các dòng `# shell: …`/`shell>` sau đó liền mạch.
+                if !put_logged {
+                    put_logged = true;
+                    term_line!(
+                        "put n={} bytes={} total={} dropped={} status=ok",
+                        mr[0],
+                        n,
+                        total_out,
+                        srv.output_dropped()
+                    );
+                }
+                if n > 0 {
+                    put(&stage[..n]);
+                }
+                term::encode_put_reply()
+            }
+            Ok(Reply::Get(word)) => {
+                gets += 1;
+                let status = status_of(word);
+                let value = value_of(word);
+                if status == STATUS_OK {
+                    let n = (value as usize).min(STAGE_BYTES);
+                    if mapped {
+                        copy_to_client(CLIENT_BUF_VA + TEXT_OFF as u64, &stage[..n]);
+                    }
+                    total_in += n as u64;
+                    term_line!("get status=0 n={} total={}", n, total_in);
+                } else if status == STATUS_END {
+                    if !end_logged {
+                        end_logged = true;
+                        term_line!("get status=1 n=0");
+                    }
+                } else if status == STATUS_ERR {
+                    errors += 1;
+                    term_line!("get status=2 n={} errors={}", value, errors);
+                } else {
+                    errors += 1;
+                    term_line!("get status={} n={} errors={}", status, value, errors);
+                }
+                Reply::Get(word).encode()
+            }
+            Err(error) => {
+                errors += 1;
+                let method = label & !term::REPLY_BIT;
+                term_line!(
+                    "err={} abi={} errors={} method={}",
+                    error.name(),
+                    error.abi_code(),
+                    errors,
+                    method_name(method)
+                );
+                error_reply(label)
+            }
+        };
+        // (5) Dọn **mỗi request**: gỡ mapping rồi trả ô window (kernel bỏ qua cap khi ô bận).
+        if mapped {
+            let _ = syscall7(
+                SYS_CALL,
+                WINDOW_CAP,
+                info(FRAME_UNMAP_METHOD, 0, false, 2),
+                SELF_VSPACE,
+                CLIENT_BUF_VA,
+                0,
+                0,
+            );
+        }
+        if caps.count > 0 {
+            let deleted = syscall7(
+                SYS_CALL,
+                SLOT_CSPACE,
+                info(CNODE_DELETE_METHOD, 0, false, 1),
+                WINDOW_CAP,
+                0,
+                0,
+                0,
+            );
+            if deleted[0] != 0 {
+                errors += 1;
+                term_line!("# term: window delete err={} errors={}", deleted[0], errors);
+            }
+        }
+        // (6) Reply — luôn gửi cho mọi request đã `Recv` (kể cả lỗi), để `Call` không treo.
+        if !send_reply(raw, reply_mr) {
+            errors += 1;
+            term_line!("# term: reply err errors={}", errors);
+        }
+    }
+    term_line!(
+        "# term: serve puts={} gets={} errors={} out={} in={} input={} badslots={} ring={} stop=budget",
+        puts,
+        gets,
+        errors,
+        total_out,
+        total_in,
+        input_bytes,
+        bad_slots,
+        ring_ok as u8
+    );
+    exit(0)
 }
 
 #[allow(unsafe_code)]
@@ -168,13 +540,12 @@ pub extern "C" fn _start() -> ! {
     put(b"# term: up ok=1\n");
     core_selftest();
     register_name();
-    loop {
-        yield_now();
-    }
+    rt_main()
 }
 
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
     // `panic` trong U-mode ⇒ mã thoát khác 0 (kernel coi tác vụ đã chết bất thường).
-    vifast_user_abi::exit(99)
+    put(b"# term: panic\n");
+    exit(99)
 }

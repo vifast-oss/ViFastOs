@@ -25,19 +25,30 @@
 //!
 //! | ô | cap |
 //! |---:|---|
-//! | 9 | `Endpoint` **dịch vụ** của `termsrv` (tra bằng `ns.lookup("term")` — 0 hàng `ep` mới) |
+//! | 9 | `Endpoint` **dịch vụ** của `termsrv` (kernel copy sang cnode gốc ô 53 cho `shell`) |
 //! | 10 | `Tcb` của chính nó |
 //! | 20 | `CNode` self |
-//! | 28 | `Endpoint` `NS_EP` (copy từ cnode gốc — `ns.vidl`) |
-//! | 29 | `Reply` (reply cap cho `Recv`/`Send` của M2/M3) |
+//! | 28 | `Endpoint` `NS_EP` (copy từ cnode gốc — `ns.vidl` — **chỉ khi** namesrv đã lên) |
+//! | 29 | `Reply` (kernel cài reply cap người gọi `Call` mỗi `Recv`) |
 //! | 30 | `SchedContext` |
 //! | 35 | `VSpace` của chính nó |
 //! | 45 | `Frame` IPC buffer (receive window) |
+//! | 13..16 | receive window — cap `Frame` buffer của client vào ô 13 |
 //! | 53 (cnode **gốc**) | **copy** cùng `Endpoint` dịch vụ cho `shell` (khuôn A1 — hằng tĩnh) |
 //!
-//! `KT-740` M2/M3 nối tiếp: `termsrv_qemu.rs` nhận request trên ô 9, gọi `TermSrv::handle` và
-//! `Reply` bằng `Reply::encode()`; phía client (`shell`) tra `ns.lookup("term")` — **không** thêm
-//! hàng `Endpoint` nào vào `ns_layout::ROWS`/`spec/` (0 đụng `tools/check-boot-abi.py`).
+//! # `KT-740` M2/M3 — server thật + `shell` client (`D2-373`)
+//!
+//! * **M2**: `termsrv_qemu.rs` `Recv(ô 9, Reply ô 29)` → `Frame.Map` cap `Frame` client (ô 13 →
+//!   `0x6060_0000`) → `TermSrv::handle(label, length, mr, Some(stage))` → `Reply::encode()` →
+//!   `SYS_SEND(ô 29)`; **luôn** reply (kể cả lỗi decode) và **mỗi request** `Frame.Unmap` +
+//!   `CNode.Delete(13)`. `put` ⇒ `drain_output` → `DebugPutStr`; `get` ⇒ chép `value` byte ra
+//!   buffer client.
+//! * **M3**: `termsrv` là **consumer duy nhất** của ring UART — [`boot`] gọi
+//!   `uart_console::attach(loaded.vspace)`; tiến trình vét ring (`Ring::recv` +
+//!   `conchan::unpack` → `TermSrv::push_input`) trước mỗi `handle`. `shell` (cfg `shell_termsrv`)
+//!   gọi `term.put`/`term.get` qua ô 53 (không đọc ring); vắng `termsrv` ⇒ nó fallback
+//!   `DebugPutStr`/ring có tên. **Không** thêm hàng `Endpoint` nào vào `ns_layout::ROWS`/`spec/`
+//!   (0 đụng `tools/check-boot-abi.py`); ảnh Mission/KT-825 không bật `term-srv` ⇒ 0 đổi.
 
 use core::fmt::Write;
 
@@ -57,13 +68,13 @@ pub static TERMSRV_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/termsr
 /// `netsrv` 2, probe 3, `fs_qemu` 4, `namesrv` 5, `termsrv` **6**).
 pub const SLOT: usize = 6;
 
-/// Số trang stack U-mode của `termsrv` (2 trang = 8 KiB: `TermSrv` cục bộ ~1,3 KiB trong selftest).
+/// Số trang stack U-mode của `termsrv` (2 trang = 8 KiB: `TermSrv` ~1,3 KiB + staging 1 KiB).
 const STACK_PAGES: usize = 2;
 
 /// Cỡ cnode riêng của `termsrv` — 64 ô như cnode gốc (`namesrv` cùng khuôn).
 pub const TERMSRV_CNODE_SLOTS: usize = 64;
 
-/// Ô `Endpoint` **dịch vụ** (của chính `termsrv`; client tra qua `ns.lookup("term")`).
+/// Ô `Endpoint` **dịch vụ** (của chính `termsrv`; `shell` nhận bản copy ở cnode gốc ô 53).
 pub const TERMSRV_EP_SLOT: usize = 9;
 /// Ô cap **tĩnh** của `Endpoint` dịch vụ trong **cnode gốc** của ảnh (shell/procsrv) — khuôn
 /// **A1**: kernel `copy` cap sang ô **53** (ô trống đầu tiên sau `POWER_CTRL_SLOT = 52`; giống
@@ -71,7 +82,7 @@ pub const TERMSRV_EP_SLOT: usize = 9;
 /// tự `ns.lookup("term")` (hợp đồng **kernel ↔ `shell.elf`** nội bộ ảnh, không phải ABI boot,
 /// không thêm hàng `ep`/`spec/`). `KT-740` M2/M3 dùng ô này làm client `term.vidl`.
 pub const TERM_EP_SHELL_SLOT: usize = 53;
-/// Ô `Reply` — nguồn reply cap của `term.vidl` (`Send(TERMSRV_REPLY_SLOT, …)` khi M2/M3 nối).
+/// Ô `Reply` — nguồn reply cap của `term.vidl` (`Send(TERMSRV_REPLY_SLOT, …)` — `KT-740` M2/M3).
 pub const TERMSRV_REPLY_SLOT: usize = 29;
 /// Ô `SchedContext` của `termsrv`.
 pub const TERMSRV_SC_SLOT: usize = 30;
@@ -119,19 +130,19 @@ pub fn build(
     m.put_cap(cnode, SLOT_CSPACE, self_cap).ok()?;
     m.put_cap(cnode, SELF_VSPACE, vspace).ok()?;
     // (2) `NS_EP` — copy từ cnode gốc ô 28 để tiến trình tự `ns.register("term")`.
-    m.copy(SlotRef::new(root, NS_EP), SlotRef::new(cnode, NS_EP))
-        .ok()?;
+    // **`KT-740` M2** — `NS_EP` **chỉ có** khi `namesrv` đã lên sớm (ảnh có NIC): ảnh không NIC
+    // nạp `namesrv` **trễ** sau `exec` (`proc_namesrv::early` không gọi `rig`) ⇒ ô 28 **rỗng**
+    // lúc nạp `termsrv`. Khi đó **không** copy (cnode `termsrv` ô 28 rỗng ⇒ `Call(NS_EP)` trả
+    // `InvalidCapability` ngay, tiến trình in `# term: ns=absent (khong dang ky)`) nhưng `termsrv`
+    // **vẫn** nạp + phục vụ `term.vidl` qua ô 9 (khuôn A1 — `shell` gọi ô 53). Không fail-closed
+    // cả rig vì thiếu tên: `shell` trên ảnh `--negative no-net` vẫn cần terminal hoạt động.
+    if m.cap_at(root, NS_EP).is_ok() {
+        m.copy(SlotRef::new(root, NS_EP), SlotRef::new(cnode, NS_EP))
+            .ok()?;
+    }
     // (3) `Endpoint` dịch vụ (client sẽ nhận qua `ns.lookup`) + `Reply` cho reply cap.
     let service = m.retype(us, ObjType::Endpoint, 0, 0).ok()?;
     m.put_cap(cnode, TERMSRV_EP_SLOT, service).ok()?;
-    // **`KT-825`** (khuôn **A1**) — copy cap dịch vụ sang **cnode gốc** ô `53` cho shell (client
-    // tĩnh của `KT-740` M2/M3; không tự `ns.lookup`). Cùng object, hai cspace — fail-closed nếu
-    // ô 53 đã bị chiếm (`put_cap`/`copy` lỗi ⇒ rig `None`).
-    m.copy(
-        SlotRef::new(cnode, TERMSRV_EP_SLOT),
-        SlotRef::new(root, TERM_EP_SHELL_SLOT),
-    )
-    .ok()?;
     let reply = m.retype(us, ObjType::Reply, 0, 0).ok()?;
     m.put_cap(cnode, TERMSRV_REPLY_SLOT, reply).ok()?;
     // (4) TCB + SchedContext.
@@ -164,6 +175,16 @@ pub fn build(
     // Ưu tiên thấp hơn shell/namesrv: `termsrv` phục vụ nền, `turn()` của vòng chính vẫn xoay
     // đều. Không phải ngưỡng thời gian.
     m.tcb_set_priority(tcb, 6, 10).ok()?;
+    // **`KT-825`** (khuôn **A1**) — copy cap dịch vụ sang **cnode gốc** ô `53` cho shell (client
+    // tĩnh của `KT-740` M2/M3; không tự `ns.lookup`). Cùng object, hai cspace — fail-closed nếu
+    // ô 53 đã bị chiếm (`copy` lỗi ⇒ rig `None`). Đặt **cuối** (sau mọi bước cấp cap có thể
+    // hỏng): nếu rig hỏng sớm hơn thì ô 53 **không** có cap `Endpoint` không ai phục vụ (client
+    // `Call` sẽ chặn vô hạn); `boot` xoá ô 53 nếu `start_tcb`/`build` hỏng sau bước này.
+    m.copy(
+        SlotRef::new(cnode, TERMSRV_EP_SLOT),
+        SlotRef::new(root, TERM_EP_SHELL_SLOT),
+    )
+    .ok()?;
     m.start_tcb(tcb_obj).ok()?;
     Some(TermsrvRig { tcb_obj })
 }
@@ -227,8 +248,26 @@ pub fn boot(platform: &Riscv64Virt, root: ObjId, us: SlotRef, arena: Option<CapI
         loaded.release();
         return;
     };
+    // **`KT-740` M3** — `termsrv` là **consumer duy nhất** của ring UART (`VA_CON_RING`): kernel
+    // map Frame ring vào **VSpace của nó** (khuôn `proc_boot.rs`: `uart_console::attach` cho
+    // shell). `shell` (`shell_termsrv`) **không** đọc ring nữa mà `term.get` qua `termsrv`.
+    // Hỏng map ⇒ fail-closed **có tên** (không nửa đường: shell rơi về fallback ring/DebugPutStr).
+    let ring_mapped = vifast_plat_riscv64::uart_console::attach(loaded.vspace);
+    if !ring_mapped {
+        let mut w = PlatformWriter(platform);
+        let _ = writeln!(
+            w,
+            "# product term: ring attach that bai (VA_CON_RING) — khong chay termsrv"
+        );
+        loaded.release();
+        return;
+    }
     let built = core_bridge::with_machine(|m| build(m, root, us, loaded.vspace, ipc));
     let Some(built) = built else {
+        // **`KT-740` M2** — rig hỏng: xoá cap `Endpoint` ở cnode gốc ô 53 (nếu `build` đã kịp
+        // copy trước `start_tcb`) để `shell` gọi ô 53 nhận `InvalidCapability` **ngay** (rơi
+        // về `DebugPutStr`/ring) thay vì chặn vô hạn trên endpoint không có server.
+        let _ = core_bridge::with_machine(|m| m.delete(SlotRef::new(root, TERM_EP_SHELL_SLOT)));
         let mut w = PlatformWriter(platform);
         let _ = writeln!(w, "# product term: rig=0 failclos=1");
         loaded.release();
@@ -245,6 +284,11 @@ pub fn boot(platform: &Riscv64Virt, root: ObjId, us: SlotRef, arena: Option<CapI
             max,
             vifast_plat_riscv64::obj::layer().counts().mappings,
             TERM_EP_SHELL_SLOT
+        );
+        let _ = writeln!(
+            w,
+            "# product term: ring va=0x{:x} mapped=1 (consumer duy nhat = termsrv)",
+            vifast_plat_riscv64::uart_console::VA_CON_RING
         );
     }
     let mut tf = TrapFrame::zeroed();

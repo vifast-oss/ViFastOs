@@ -41,6 +41,9 @@ const SET_SHELL: Set = 3;
 const SET_CON: Set = 4;
 /// shim + `vifast-abi`: lấy method id **từ spec** (D2-11) thay vì chép số (KT-290/KT-309).
 const SET_ABI: Set = 5;
+/// **`KT-740` M3** (`D2-373`) — shim + ring + `conchan` + **`vifast-idl`**: shell là **client
+/// `term.vidl`** (`--cfg shell_termsrv`), chỉ ảnh `term-srv`; Mission giữ `SET_SHELL` (3).
+const SET_SHELL_TERM: Set = 6;
 
 /// Mọi tệp nguồn mà artefact U-mode phụ thuộc — cargo **phải** chạy lại build script khi đổi
 /// (`linker.ld` do [`cargo::link_kernel`] khai; `init/init.ld` là linker script user ở đây).
@@ -48,6 +51,10 @@ const WATCH: &[&str] = &[
     "init/init_user.S",
     "../../user/programs/shell_cmds.rs",
     "../../user/programs/shell_fs.rs",
+    // **`KT-740` M3** — `shell.rs` client `term.vidl` + stub sinh `term`/`ns` (nợ WATCH sẵn).
+    "../../user/programs/shell.rs",
+    "../../lib/vifast-idl/src/generated_term.rs",
+    "../../lib/vifast-idl/src/generated_ns.rs",
     "init/inv_user.S",
     "init/pager_common.rs",
     // **KT-472** — ba chương trình U-mode của ảnh sản phẩm `product-pager` (sửa ⇒ dựng lại ELF).
@@ -331,7 +338,22 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
         ("vifast_ring", p(3)),
         ("vifast_virtio", p(5)),
     ];
-    let sets: [&[(&str, &Path)]; 6] = [&[], &shim, &shim_all, &shim_con, &shim_con, &shim_abi];
+    // **`KT-740` M3** — shell client `term.vidl`: thêm `vifast_idl` (stub sinh, D2-11).
+    let shim_shell_term = [
+        ("vifast_user_abi", p(0)),
+        ("vifast_ring", p(3)),
+        ("vifast_virtio", p(5)),
+        ("vifast_idl", p(4)),
+    ];
+    let sets: [&[(&str, &Path)]; 7] = [
+        &[],
+        &shim,
+        &shim_all,
+        &shim_con,
+        &shim_con,
+        &shim_abi,
+        &shim_shell_term,
+    ];
 
     // 1) chương trình U-mode trong `init/` của ảnh này.
     user::build(&spec(dir, &init_ld, init_dir, &sets, INIT_PROGRAMS, &[]));
@@ -351,7 +373,7 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
     // (exec kernel-mediated). Mỗi năng lực một `--cfg` để ảnh test/ca âm giữ nguyên từng byte
     // (`help cmds=6`) và kỳ vọng của harness **không** phải sửa. `shell_net` đã chết ở `KT-421c`
     // (driver mạng chuyển hẳn sang `netsrv` U-mode — client `socket.vidl` thuộc `KT-424b`).
-    let shell_args = cargo::cfgs(&[
+    let mut shell_args = cargo::cfgs(&[
         ("shell_fs", Some(cargo::feature("PRODUCT_FS"))),
         ("shell_exec", Some(cargo::feature("PRODUCT_EXEC"))),
         // **`KT-474c`** (`D2-327`) — shell chờ UART RX bằng `Notification` (kernel phát
@@ -359,10 +381,22 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
         // Mission (`product-all`) dựng **không** cfg này: shell.elf của Mission **0 đổi byte**.
         ("shell_uart_ntfn", Some(cargo::feature("PROFILE_GENERAL"))),
     ]);
+    // **`KT-740` M3** (`D2-373`) — shell **client `term.vidl`** (ô 53 + buffer IPC ô 51)
+    // **chỉ** ảnh `term-srv`; tắt ⇒ cờ rustc của shell Mission **giữ nguyên từng mục**.
+    if cargo::feature("TERM_SRV") {
+        shell_args.push("--check-cfg=cfg(shell_termsrv)".to_string());
+        shell_args.push("--cfg".to_string());
+        shell_args.push("shell_termsrv".to_string());
+    }
     let shell_args: Vec<&str> = shell_args.iter().map(String::as_str).collect();
+    let shell_set = if cargo::feature("TERM_SRV") {
+        SET_SHELL_TERM
+    } else {
+        SET_SHELL
+    };
     let shared = [
         Program::new("procsrv.rs", "procsrv.elf", SET_SHIM),
-        Program::new("shell.rs", "shell.elf", SET_SHELL).with(&shell_args),
+        Program::new("shell.rs", "shell.elf", shell_set).with(&shell_args),
     ];
     user::build(&spec(dir, &init_ld, &programs_dir, &sets, &shared, &[]));
 
@@ -847,12 +881,20 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
                     &[("vifast_idl", 1)],
                 )
                 .with(&empty_small),
+                // **`KT-740` M3** — consumer ring UART (`VA_CON_RING`): `vifast_ring` +
+                // `vifast_virtio::conchan` (cùng `rlib`/cờ `opt-level=z` như các lib trên).
+                Rlib::new("vifast_ring", "../../lib/vifast-ring/src/lib.rs", &[])
+                    .with(&empty_small),
+                Rlib::new("vifast_virtio", "../../lib/vifast-virtio/src/lib.rs", &[])
+                    .with(&empty_small),
             ],
         );
         let term_set = [
             ("vifast_user_abi", term_libs[0].as_path()),
             ("vifast_idl", term_libs[1].as_path()),
             ("vifast_termsrv", term_libs[2].as_path()),
+            ("vifast_ring", term_libs[3].as_path()),
+            ("vifast_virtio", term_libs[4].as_path()),
         ];
         let term_sets: [&[(&str, &Path)]; 1] = [&term_set];
         let term = [Program::new("termsrv_qemu.rs", "termsrv_qemu.elf", 0).with(&empty_small)];

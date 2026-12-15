@@ -308,6 +308,19 @@ boot() { # <tên> <có netdev 0|1> [iommu 0|1]
     if ! has "$log" '^shell>$'; then
         echo "# product-general: $name KHÔNG lên prompt shell> (xem $log)" >&2
     else
+        # **`KT-740` M3** — gõ `echo term-ok` **trước** `run /vishell.elf` (`exec` thay ảnh
+        # shell): đường `UART → ring → termsrv → term.get → shell → term.put → termsrv → UART`
+        # phải chạy trọn **trước** khi shell bị thay. Chờ đúng dòng `# shell: echo term-ok`
+        # (có trần thời gian — ảnh hỏng không treo runner).
+        printf 'echo term-ok\n' >&9
+        waited=0
+        while [ "$waited" -lt "$READY_DS" ]; do
+            has "$log" '^# shell: echo term-ok$' && break
+            has "$log" '^# product halt:' && break
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 0.1
+            waited=$((waited + 1))
+        done
         printf 'run /vishell.elf\n' >&9
         waited=0
         while [ "$waited" -lt "$TIMEOUT_DS" ]; do
@@ -337,6 +350,7 @@ boot() { # <tên> <có netdev 0|1> [iommu 0|1]
 check_positive() {
     local log="$1"
     local l_mount l_vis l_big l_ns l_gen
+    local l_term_up l_term_put l_term_get l_echo
     if has "$log" '^ok 1 - k3 boot$'; then good "boot: 'ok 1 - k3 boot'"; else bad "boot: thiếu 'ok 1 - k3 boot'"; fi
     if has "$log" '^PANIC'; then bad "boot: có PANIC"; else good "boot: không PANIC"; fi
     l_mount="$(line_of "$log" '^# fs: mount ok ')"
@@ -392,6 +406,33 @@ check_positive() {
     has "$log" '^# term: core put=1 get_end=1 out=2 ok=1$' && good "term: lõi vifast-termsrv chạy trong U-mode" || bad "term: thiếu '# term: core put=1 get_end=1 out=2 ok=1'"
     has "$log" '^# term: register name=term ep=9 ok=1 cap=ok$' && good "term: ns.register(name=term) ok=1 (ns.vidl)" || bad "term: thiếu '# term: register name=term ep=9 ok=1 cap=ok'"
     has "$log" '^# product halt term: u-mode_exit=-1 ran=1 slot=6 max=12$' && good "term: sống tới halt ('# product halt term: … ran=1 slot=6 max=12')" || bad "term: thiếu '# product halt term: u-mode_exit=-1 ran=1 slot=6 max=12'"
+    # **`KT-740` M2/M3** — `termsrv_qemu.elf` là **server thật** của `term.vidl` (`Recv` trên
+    # `Endpoint` ô 9 → `Frame.Map` buffer cap client → `TermSrv::handle` → reply) và `shell` là
+    # **client**: dòng `echo term-ok` gõ qua serial đi `UART → ring → termsrv → term.get → shell`
+    # rồi `term.put → termsrv → DebugPutStr`. Neo **bằng chứng do chính termsrv/shell in**:
+    #   * `# ns: register name=term … ok=1` — `ns.vidl` nhận tên `term` (từ termsrv);
+    #   * `# term: put n=<len> …` — request `put` thật từ shell (trước `KT-740` chưa từng có);
+    #   * `# term: get status=0 n=<n> …` — request `get` trả byte input thật;
+    #   * `# shell: echo term-ok` — shell nhận dòng qua `term.get` rồi in lại qua `term.put`;
+    #   * thứ tự: `# term: up` < `# term: put` < `# shell: echo term-ok`.
+    has "$log" '^# ns: register name=term .* ok=1' && good "term: namesrv nhận đăng ký name=term (ns.vidl)" || bad "term: thiếu '# ns: register name=term … ok=1'"
+    l_term_up="$(line_of "$log" '^# term: up ok=1$')"
+    l_term_put="$(line_of "$log" '^# term: put n=[0-9][0-9]* ')"
+    l_term_get="$(line_of "$log" '^# term: get status=0 n=[0-9][0-9]* ')"
+    l_echo="$(line_of "$log" '^# shell: echo term-ok$')"
+    if [ -n "$l_term_put" ]; then good "term: server nhận request put từ shell (dòng $l_term_put)"; else bad "term: thiếu '# term: put n=…' (shell chưa là client term.vidl?)"; fi
+    if [ -n "$l_term_get" ]; then good "term: server trả byte input qua get (dòng $l_term_get)"; else bad "term: thiếu '# term: get status=0 n=…' (shell chưa get qua term.vidl?)"; fi
+    if [ -n "$l_echo" ]; then good "shell: echo term-ok đi qua term.put (dòng $l_echo)"; else bad "shell: thiếu '# shell: echo term-ok'"; fi
+    if [ -n "$l_term_up" ] && [ -n "$l_term_put" ] && [ "$l_term_up" -lt "$l_term_put" ]; then
+        good "term: thứ tự # term: up < # term: put (up=$l_term_up put=$l_term_put)"
+    else
+        bad "term: thứ tự phải # term: up < # term: put (up=${l_term_up:-?} put=${l_term_put:-?})"
+    fi
+    if [ -n "$l_term_put" ] && [ -n "$l_echo" ] && [ "$l_term_put" -lt "$l_echo" ]; then
+        good "term: thứ tự # term: put < # shell: echo term-ok (put=$l_term_put echo=$l_echo)"
+    else
+        bad "term: thứ tự phải # term: put < # shell: echo term-ok (put=${l_term_put:-?} echo=${l_echo:-?})"
+    fi
     # **`KT-474c`** — bằng chứng **đo** của đường ngắt: netsrv bind `GetLine → SetNotification` và
     # `Notification.Wait` thức bởi INTx thật (`net_irq_wakes > 0`); UART RX đánh thức shell qua
     # `Notification` (`uart_notify_wakes > 0`).
@@ -517,6 +558,13 @@ negative_no_net() {
     fi
     has "$log" '^PANIC' && bad "âm không NIC: có PANIC (phải thoát sạch)"
     has "$log" '^# fs: mount ok ' || bad "âm không NIC: FS vẫn phải mount"
+    # **`KT-740` M2/M3** — không NIC ⇒ `namesrv` nạp trễ sau `exec`: `termsrv` vẫn nạp và phục
+    # vụ `term.vidl` (ô 53), chỉ **không** đăng ký được tên (ô 28 rỗng ⇒ `# term: ns=absent …`);
+    # `shell` (cfg `shell_termsrv`) đi đường `term.put`/`term.get` thật — chứng minh term không
+    # phụ thuộc namesrv/NIC.
+    has "$log" '^# term: ns=absent (khong dang ky)' && good "âm không NIC: termsrv vẫn nạp khi thiếu NS_EP ('# term: ns=absent (khong dang ky)')" || bad "âm không NIC: thiếu '# term: ns=absent (khong dang ky)' (termsrv vẫn nạp, thiếu NS_EP)"
+    has "$log" '^# term: put n=' && good "âm không NIC: termsrv phục vụ term.vidl ('# term: put n=…')" || bad "âm không NIC: termsrv phải phục vụ term.vidl (thiếu '# term: put n=')"
+    has "$log" '^# shell: echo term-ok$' && good "âm không NIC: shell nhận lệnh qua term.get ('# shell: echo term-ok')" || bad "âm không NIC: shell phải nhận lệnh qua term.get (thiếu '# shell: echo term-ok')"
     [ "$FAILS" -eq 0 ] || return 1
     good "âm không NIC: boot kết thúc sạch, ok=0, không treo"
 }

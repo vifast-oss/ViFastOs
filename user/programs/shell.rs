@@ -42,20 +42,32 @@ extern crate vifast_ring;
 extern crate vifast_user_abi;
 extern crate vifast_virtio;
 use vifast_ring::{Mem, Ring, ERR_EMPTY};
+/// **`KT-740` M3** — nhánh `shell_termsrv` định nghĩa `fn put` riêng (đi qua `term.vidl`);
+/// ảnh Mission (`product-all`) **không** bật cfg ⇒ import shim như cũ (0 đổi byte).
+#[cfg(not(shell_termsrv))]
+use vifast_user_abi::put;
+#[cfg(any(shell_fs, shell_termsrv))]
+use vifast_user_abi::IPC_BUFFER_VA;
 /// **`KT-726`** (`D2-362`) — `Call` (0) trên cap `PowerControl` để `shutdown`/`reboot`. Chỉ nhánh
 /// `shell_fs` (ảnh sản phẩm) dùng ⇒ ảnh test `help cmds=6` không đổi.
 #[cfg(shell_fs)]
 use vifast_user_abi::SYS_CALL;
-use vifast_user_abi::{
-    atomic_load_acquire, atomic_load_relaxed, atomic_store_relaxed, atomic_store_release, exit,
-    put, syscall7, SYS_NB_RECV, SYS_NB_SEND, SYS_YIELD,
-};
 /// **KT-114**: `ClockRead` (11) — chỉ nhánh `shell_fs` dùng (`time`/`uptime`/`date`); ảnh test
 /// không import để không sinh cảnh báo "unused import". **Q-5** thêm `IPC_BUFFER_VA`: trang
 /// IPC buffer (VA cố định) mang epoch wall-clock lúc boot ở `USER_BOOT_OFFSET` — loader kernel
-/// ghi, shell đọc trực tiếp, **không** syscall mới.
+/// ghi, shell đọc trực tiếp, **không** syscall mới. **`KT-740` M3**: nhánh `shell_termsrv`
+/// (`product-general`) dùng cùng VA làm vùng `text` của `term.vidl` (offset 128) ⇒ import cả
+/// hai nhánh.
 #[cfg(shell_fs)]
-use vifast_user_abi::{IPC_BUFFER_VA, SYS_CLOCK_READ};
+use vifast_user_abi::SYS_CLOCK_READ;
+use vifast_user_abi::{
+    atomic_load_acquire, atomic_load_relaxed, atomic_store_relaxed, atomic_store_release, exit,
+    syscall7, SYS_NB_RECV, SYS_NB_SEND, SYS_YIELD,
+};
+/// **`KT-740` M3** — client `term.vidl` của shell (chỉ ảnh bật `--cfg shell_termsrv`, do
+/// `build.rs` cấp khi feature `term-srv` = `product-general`).
+#[cfg(shell_termsrv)]
+extern crate vifast_idl;
 use vifast_virtio::conchan;
 
 /// **KT-343** — nhóm lệnh FS/lịch sử tách khỏi tệp này (R1); chỉ ảnh sản phẩm có FS.
@@ -1727,8 +1739,224 @@ fn run_line(
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// **`KT-740` M3** (`D2-373`, Chặng U2) — shell là **client `term.vidl`** (`--cfg shell_termsrv`,
+// `build.rs` chỉ bật khi feature `term-srv` = ảnh `product-general`; Mission `product-all`
+// **không** bật ⇒ mọi mã dưới đây không compile vào `shell.elf` của Mission).
+//
+// * **Output**: `put(bytes)` của shell ⇒ `term.put` (chia lô ≤ `TEXT_MAX`, `Call` chờ reply
+//   `unit`) qua `Endpoint` term trong cnode gốc ô **53** (khuôn A1 — kernel copy từ `termsrv`
+//   ô 9), buffer = **trang IPC buffer của shell** (cap ô **51**) offset 128; `termsrv` map
+//   buffer, gọi `TermSrv::handle`, `drain_output` → `DebugPutStr`.
+// * **Input**: shell **không** đọc ring UART nữa — `termsrv` là consumer **duy nhất** của
+//   ring (`uart_console::attach`); shell `term.get` từng lô byte. `END` ⇒ chờ `Notification`
+//   ô 44 (kernel phát khi byte vào ring — `KT-474c`; Notification giữ `word` khi chưa có
+//   waiter ⇒ không mất tín hiệu giữa hai lượt `get`).
+// * **Fallback** (termsrv vắng — ô 53 rỗng ⇒ `Call` trả `InvalidCapability` **ngay**): `put`
+//   in thẳng `DebugPutStr` (`# shell: term absent fallback=debug`) và vòng input quay lại ring
+//   như ảnh cũ (`# shell: term absent fallback=ring`) — không treo, không PANIC.
+// ---------------------------------------------------------------------------------------------
+#[cfg(shell_termsrv)]
+mod termcmd {
+    use core::sync::atomic::{AtomicBool, Ordering};
+
+    use vifast_idl::term;
+    use vifast_user_abi::{peek_u64, poke_u64, set_send_caps, IPC_BUFFER_VA, SYS_CALL};
+
+    use super::syscall7;
+
+    /// Ô cap `Endpoint` term trong **cnode gốc** — kernel copy từ `termsrv` ô 9
+    /// (`proc_termsrv::TERM_EP_SHELL_SLOT` = 53, khuôn A1; hằng nội bộ ảnh, không phải ABI boot).
+    const TERM_EP: u64 = 53;
+    /// Ô cap `Frame` buffer: **trang IPC buffer của shell** (`proc_boot::SHELL_BUF_SLOT` = 51).
+    const BUF_CAP: u64 = 51;
+    /// Offset vùng `text` trong trang IPC buffer (sau header `0..80` + vùng MR `80..560` — mọi
+    /// message của shell có `length ≤ 4` nên kernel không đọc `MR4..MR63`). Cùng offset `128`
+    /// với `netcmd` và `TEXT_OFF` phía `termsrv`.
+    const BUF_OFF: usize = 128;
+    /// Trần một request `put`/`get`: `128..512` — **không** chạm `extra caps` (`560..608`),
+    /// `configure` (`608..640`) hay epoch wall-clock (`640..648`) trong cùng trang 4 KiB.
+    const TEXT_MAX: usize = 384;
+
+    /// `true` ⇔ `termsrv` phục vụ ô 53 (lần `put` đầu tiên thành công); `false` ⇒ fallback.
+    static PRESENT: AtomicBool = AtomicBool::new(true);
+    /// Evidence fallback chỉ in **một** lần (không ngập log mỗi `put`).
+    static ABSENT_LOGGED: AtomicBool = AtomicBool::new(false);
+
+    pub(super) fn present() -> bool {
+        PRESENT.load(Ordering::Relaxed)
+    }
+
+    fn mark_absent() {
+        PRESENT.store(false, Ordering::Relaxed);
+        if !ABSENT_LOGGED.swap(true, Ordering::Relaxed) {
+            vifast_user_abi::put(b"# shell: term absent fallback=debug\n");
+        }
+    }
+
+    /// Ghi `text` vào `IPC_BUFFER_VA + BUF_OFF` (word 8 B LE; byte dư zero — trong vùng trống).
+    fn write_text(bytes: &[u8]) {
+        let base = IPC_BUFFER_VA + BUF_OFF as u64;
+        let mut index = 0usize;
+        while index < bytes.len() {
+            let mut word = [0u8; 8];
+            let take = (bytes.len() - index).min(8);
+            word[..take].copy_from_slice(&bytes[index..index + take]);
+            poke_u64(base + index as u64, u64::from_le_bytes(word));
+            index += 8;
+        }
+    }
+
+    /// Đọc `out.len()` byte `text` từ `IPC_BUFFER_VA + BUF_OFF` (word 8 B LE).
+    fn read_text(out: &mut [u8]) {
+        let base = IPC_BUFFER_VA + BUF_OFF as u64;
+        let mut index = 0usize;
+        while index < out.len() {
+            let word = peek_u64(base + index as u64).to_le_bytes();
+            let take = (out.len() - index).min(8);
+            out[index..index + take].copy_from_slice(&word[..take]);
+            index += 8;
+        }
+    }
+
+    /// `MessageInfo` của reply (kernel trả ở `r[2]`) có phải reply `put` (`unit`) hợp lệ không.
+    fn put_reply_ok(raw_info: u64) -> bool {
+        let label = (raw_info & u64::from(term::LABEL_MASK)) as u32;
+        let length = ((raw_info >> term::INFO_LENGTH_SHIFT) & 0x7f) as u8;
+        term::decode_put_reply(label, length).is_some()
+    }
+
+    /// `term.put`: chia lô ≤ [`TEXT_MAX`], `Call` **chờ reply `unit`** để giữ thứ tự output.
+    /// Termsrv vắng ⇒ in thẳng `DebugPutStr` (không mất chữ) + evidence một lần.
+    pub(super) fn put_txt(bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        if !present() {
+            vifast_user_abi::put(bytes);
+            return;
+        }
+        let mut sent = 0usize;
+        while sent < bytes.len() {
+            let end = (sent + TEXT_MAX).min(bytes.len());
+            let chunk = &bytes[sent..end];
+            write_text(chunk);
+            set_send_caps(&[BUF_CAP]);
+            let (raw, mr) = term::encode_put(chunk.len() as u32);
+            let r = syscall7(SYS_CALL, TERM_EP, raw, mr[0], mr[1], mr[2], mr[3]);
+            if r[0] != 0 {
+                mark_absent();
+                vifast_user_abi::put(&bytes[sent..]);
+                return;
+            }
+            if !put_reply_ok(r[2]) {
+                // Reply không khớp stub `put` — fail-soft: in nốt phần còn lại thẳng.
+                vifast_user_abi::put(&bytes[sent..]);
+                return;
+            }
+            sent = end;
+        }
+    }
+
+    /// `term.get`: gửi `len = out.len()` (≤ [`TEXT_MAX`]), đọc reply `status | value << 8`.
+    /// * `Ok((0, n))` — `n` byte input đã chép vào `out[..n]`;
+    /// * `Ok((1, 0))` — `END` (chưa có byte nào);
+    /// * `Ok((2, 0))` — `ERR` (đã in evidence);
+    /// * `Err(())` — tầng IPC lỗi (termsrv vắng) ⇒ caller rơi về ring.
+    pub(super) fn get_txt(out: &mut [u8]) -> Result<(u32, usize), ()> {
+        if out.is_empty() {
+            return Ok((1, 0));
+        }
+        let len = out.len().min(TEXT_MAX);
+        set_send_caps(&[BUF_CAP]);
+        let (raw, mr) = term::encode_get(len as u32);
+        let r = syscall7(SYS_CALL, TERM_EP, raw, mr[0], mr[1], mr[2], mr[3]);
+        if r[0] != 0 {
+            mark_absent();
+            return Err(());
+        }
+        let label = (r[2] & u64::from(term::LABEL_MASK)) as u32;
+        let length = ((r[2] >> term::INFO_LENGTH_SHIFT) & 0x7f) as u8;
+        let rmr = [r[3], r[4], r[5], r[6]];
+        let Some(word) = term::decode_get_reply(label, length, &rmr) else {
+            vifast_user_abi::put(b"# shell: term get badreply\n");
+            return Ok((2, 0));
+        };
+        let status = word & 0xff;
+        let value = (word >> 8) & 0x00FF_FFFF;
+        if status == 0 {
+            let n = (value as usize).min(len);
+            read_text(&mut out[..n]);
+            Ok((0, n))
+        } else if status == 1 {
+            Ok((1, 0))
+        } else {
+            vifast_user_abi::put(b"# shell: term get err=2\n");
+            Ok((2, 0))
+        }
+    }
+}
+
+/// **`KT-740` M3** — `put` của shell đi qua `term.vidl`: mọi output (banner, `# shell: …`,
+/// prompt `shell>`) là `term.put` → `termsrv` → `DebugPutStr`; termsrv vắng ⇒ `DebugPutStr`
+/// thẳng (fallback, evidence một lần). Ảnh Mission không bật cfg ⇒ `put` là shim như cũ.
+#[cfg(shell_termsrv)]
+fn put(bytes: &[u8]) {
+    termcmd::put_txt(bytes);
+}
+
+/// **`KT-740` M3** — nạp `bytes` (từ `term.get` hoặc ring fallback) vào dòng lệnh: ghép tới
+/// `\n` → `run_line`, ghi `history` **sau** lệnh, in prompt `shell>` qua `put` (khuôn vòng cũ).
+#[cfg(shell_termsrv)]
+fn feed_input(
+    bytes: &[u8],
+    line: &mut [u8; MAX_LINE],
+    len: &mut usize,
+    overflowed: &mut bool,
+    #[cfg(shell_fs)] cwd: &mut Cwd,
+    #[cfg(shell_fs)] last: &mut [u8; MAX_LINE],
+    #[cfg(shell_fs)] last_len: &mut usize,
+) {
+    for byte in bytes {
+        if *byte == b'\n' {
+            run_line(
+                &line[..*len],
+                #[cfg(shell_fs)]
+                cwd,
+                #[cfg(shell_fs)]
+                last,
+                #[cfg(shell_fs)]
+                last_len,
+            );
+            #[cfg(shell_fs)]
+            if *len > 0 {
+                let is_bang = *len == 2 && line[0] == b'!' && line[1] == b'!';
+                let is_history = *len == 7 && &line[..7] == b"history";
+                if !is_bang && !is_history {
+                    last[..*len].copy_from_slice(&line[..*len]);
+                    *last_len = *len;
+                }
+            }
+            *len = 0;
+            *overflowed = false;
+            put(b"shell>\n");
+        } else if *len < MAX_LINE {
+            line[*len] = *byte;
+            *len += 1;
+        } else if !*overflowed {
+            *overflowed = true;
+            put(b"# shell: dong qua dai\n");
+        }
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn _start() -> ! {
+    // **`KT-740` M3** — nhánh `shell_termsrv`: lời `Call` đầu tiên là `put` banner ⇒ header IPC
+    // buffer phải có **receive window hợp lệ** trước đó (kernel kiểm 4 CPTR khi gửi). Ảnh
+    // Mission không bật cfg ⇒ dòng này không compile (0 đổi).
+    #[cfg(shell_termsrv)]
+    vifast_user_abi::set_recv_window([1, 2, 3, 5]);
     put(b"# shell: up cmds=help/echo/ps/wait/kill");
     #[cfg(shell_fs)]
     put(b"/ls/cd/pwd/cat/write/time/uptime/date/sync/stat/truncate/jobs");
@@ -1756,88 +1984,189 @@ pub extern "C" fn _start() -> ! {
     // `Frame` của `socket.vidl`). Bốn ô 1/2/3/5 là endpoint thật của bố cục `proc_abi`.
     #[cfg(all(shell_fs, shell_exec))]
     vifast_user_abi::set_recv_window([1, 2, 3, 5]);
-    let ring = Ring::new(Shm { base: VA_CON_RING });
-    // Ring do **kernel** khởi tạo (header KT-69); shell chỉ mở/kiểm.
-    if ring.open().is_err() {
-        put(b"# shell: ring open FAIL\n");
-        exit(90)
-    }
-    let mut words = [0u64; 4];
-    let mut line = [0u8; MAX_LINE];
-    let mut len = 0usize;
-    // **KT-137**: thư mục hiện tại của shell — sống **trong** `_start` (không `static mut`), bắt
-    // đầu ở gốc `/` như v1.
-    #[cfg(shell_fs)]
-    let mut cwd = Cwd::root();
-    // **KT-343** — lịch sử **một** dòng cho `history`/`!!`. Không lưu chính `history`/`!!`
-    // (lệnh ảo) để `!!` luôn chạy lại một lệnh thật.
-    #[cfg(shell_fs)]
-    let mut last = [0u8; MAX_LINE];
-    #[cfg(shell_fs)]
-    let mut last_len = 0usize;
-    // KT-103: cờ "dòng này đã báo quá dài" — trước đây mỗi byte vượt `MAX_LINE` in **một** dòng
-    // cảnh báo ⇒ một dòng dài một nghìn byte in gần một nghìn dòng, làm ngập log và làm chậm
-    // UART. Nay báo **một lần** cho mỗi dòng.
-    let mut overflowed = false;
-    loop {
-        match ring.recv(&mut words) {
-            Ok(()) => {
-                let mut slot = [0u8; 24];
-                let count = conchan::unpack(&words, &mut slot);
-                if count == 0 {
-                    put(b"# shell: slot hong\n");
-                    exit(91)
-                }
-                for byte in &slot[..count] {
-                    if *byte == b'\n' {
-                        run_line(
-                            &line[..len],
+    // **`KT-740` M3** — nhánh Mission/ảnh không `shell_termsrv`: vòng ring cũ **nguyên văn**
+    // (cùng khuôn bytecode — `product-all` 0 đổi đường đi).
+    #[cfg(not(shell_termsrv))]
+    {
+        let ring = Ring::new(Shm { base: VA_CON_RING });
+        // Ring do **kernel** khởi tạo (header KT-69); shell chỉ mở/kiểm.
+        if ring.open().is_err() {
+            put(b"# shell: ring open FAIL\n");
+            exit(90)
+        }
+        let mut words = [0u64; 4];
+        let mut line = [0u8; MAX_LINE];
+        let mut len = 0usize;
+        // **KT-137**: thư mục hiện tại của shell — sống **trong** `_start` (không `static mut`), bắt
+        // đầu ở gốc `/` như v1.
+        #[cfg(shell_fs)]
+        let mut cwd = Cwd::root();
+        // **KT-343** — lịch sử **một** dòng cho `history`/`!!`. Không lưu chính `history`/`!!`
+        // (lệnh ảo) để `!!` luôn chạy lại một lệnh thật.
+        #[cfg(shell_fs)]
+        let mut last = [0u8; MAX_LINE];
+        #[cfg(shell_fs)]
+        let mut last_len = 0usize;
+        // KT-103: cờ "dòng này đã báo quá dài" — trước đây mỗi byte vượt `MAX_LINE` in **một** dòng
+        // cảnh báo ⇒ một dòng dài một nghìn byte in gần một nghìn dòng, làm ngập log và làm chậm
+        // UART. Nay báo **một lần** cho mỗi dòng.
+        let mut overflowed = false;
+        loop {
+            match ring.recv(&mut words) {
+                Ok(()) => {
+                    let mut slot = [0u8; 24];
+                    let count = conchan::unpack(&words, &mut slot);
+                    if count == 0 {
+                        put(b"# shell: slot hong\n");
+                        exit(91)
+                    }
+                    for byte in &slot[..count] {
+                        if *byte == b'\n' {
+                            run_line(
+                                &line[..len],
+                                #[cfg(shell_fs)]
+                                &mut cwd,
+                                #[cfg(shell_fs)]
+                                &mut last,
+                                #[cfg(shell_fs)]
+                                &mut last_len,
+                            );
+                            // **KT-343**: ghi lịch sử **sau** khi lệnh chạy (lệnh hiện tại chưa nằm
+                            // trong `last` lúc `history` in). `history`/`!!` là lệnh ảo ⇒ không ghi.
                             #[cfg(shell_fs)]
-                            &mut cwd,
-                            #[cfg(shell_fs)]
-                            &mut last,
-                            #[cfg(shell_fs)]
-                            &mut last_len,
-                        );
-                        // **KT-343**: ghi lịch sử **sau** khi lệnh chạy (lệnh hiện tại chưa nằm
-                        // trong `last` lúc `history` in). `history`/`!!` là lệnh ảo ⇒ không ghi.
-                        #[cfg(shell_fs)]
-                        if len > 0 {
-                            let is_bang = len == 2 && line[0] == b'!' && line[1] == b'!';
-                            let is_history = len == 7 && &line[..7] == b"history";
-                            if !is_bang && !is_history {
-                                last[..len].copy_from_slice(&line[..len]);
-                                last_len = len;
+                            if len > 0 {
+                                let is_bang = len == 2 && line[0] == b'!' && line[1] == b'!';
+                                let is_history = len == 7 && &line[..7] == b"history";
+                                if !is_bang && !is_history {
+                                    last[..len].copy_from_slice(&line[..len]);
+                                    last_len = len;
+                                }
                             }
+                            len = 0;
+                            overflowed = false;
+                            // Prompt sau **mỗi** dòng lệnh (kể cả dòng sai) — trừ khi `run_line`
+                            // đã `exit` (không trả về).
+                            put(b"shell>\n");
+                        } else if len < MAX_LINE {
+                            line[len] = *byte;
+                            len += 1;
+                        } else if !overflowed {
+                            // Dòng quá dài: bỏ phần dư, không tràn buffer — báo **một lần** mỗi dòng.
+                            overflowed = true;
+                            put(b"# shell: dong qua dai\n");
                         }
-                        len = 0;
-                        overflowed = false;
-                        // Prompt sau **mỗi** dòng lệnh (kể cả dòng sai) — trừ khi `run_line`
-                        // đã `exit` (không trả về).
-                        put(b"shell>\n");
-                    } else if len < MAX_LINE {
-                        line[len] = *byte;
-                        len += 1;
-                    } else if !overflowed {
-                        // Dòng quá dài: bỏ phần dư, không tràn buffer — báo **một lần** mỗi dòng.
-                        overflowed = true;
-                        put(b"# shell: dong qua dai\n");
+                    }
+                }
+                // **`KT-474c`** — ảnh General: chờ **ngắt UART thật** qua `Notification` (kernel phát
+                // tín hiệu **ngoài** handler khi đẩy byte); ảnh khác giữ `Yield` (0 đổi byte).
+                Err(ERR_EMPTY) => {
+                    #[cfg(shell_uart_ntfn)]
+                    {
+                        let _ = vifast_user_abi::recv(NTFN_SLOT, REPLY_NONE);
+                    }
+                    #[cfg(not(shell_uart_ntfn))]
+                    yield_cpu();
+                }
+                Err(_) => {
+                    put(b"# shell: ring loi\n");
+                    exit(92)
+                }
+            }
+        }
+    }
+
+    // **`KT-740` M3** — nhánh `shell_termsrv`: input đi qua `term.vidl` (`get`); **không**
+    // `ring.open()`/`ring.recv` trên đường bình thường — `termsrv` là consumer duy nhất của
+    // ring UART. Termsrv vắng (`Err` từ `get`) ⇒ rơi về vòng ring cũ (fallback có tên).
+    #[cfg(shell_termsrv)]
+    {
+        let mut line = [0u8; MAX_LINE];
+        let mut len = 0usize;
+        #[cfg(shell_fs)]
+        let mut cwd = Cwd::root();
+        #[cfg(shell_fs)]
+        let mut last = [0u8; MAX_LINE];
+        #[cfg(shell_fs)]
+        let mut last_len = 0usize;
+        let mut overflowed = false;
+        if termcmd::present() {
+            let mut inbuf = [0u8; MAX_LINE];
+            loop {
+                match termcmd::get_txt(&mut inbuf) {
+                    Ok((0, n)) => feed_input(
+                        &inbuf[..n],
+                        &mut line,
+                        &mut len,
+                        &mut overflowed,
+                        #[cfg(shell_fs)]
+                        &mut cwd,
+                        #[cfg(shell_fs)]
+                        &mut last,
+                        #[cfg(shell_fs)]
+                        &mut last_len,
+                    ),
+                    Ok((1, _)) => {
+                        // `END` — chờ `Notification` UART RX (`KT-474c`; Notification giữ `word`
+                        // khi chưa có waiter ⇒ tín hiệu phát giữa hai lượt `get` không mất).
+                        #[cfg(shell_uart_ntfn)]
+                        {
+                            let _ = vifast_user_abi::recv(NTFN_SLOT, REPLY_NONE);
+                        }
+                        #[cfg(not(shell_uart_ntfn))]
+                        yield_cpu();
+                    }
+                    Ok(_) => {
+                        // `ERR` — termsrv đã in evidence; nhường lượt rồi `get` lại.
+                        yield_cpu();
+                    }
+                    Err(()) => {
+                        put(b"# shell: term absent fallback=ring\n");
+                        break;
                     }
                 }
             }
-            // **`KT-474c`** — ảnh General: chờ **ngắt UART thật** qua `Notification` (kernel phát
-            // tín hiệu **ngoài** handler khi đẩy byte); ảnh khác giữ `Yield` (0 đổi byte).
-            Err(ERR_EMPTY) => {
-                #[cfg(shell_uart_ntfn)]
-                {
-                    let _ = vifast_user_abi::recv(NTFN_SLOT, REPLY_NONE);
+        }
+        // Fallback: termsrv vắng — vòng ring cũ (khuôn `not(shell_termsrv)`), có tên.
+        let ring = Ring::new(Shm { base: VA_CON_RING });
+        if ring.open().is_err() {
+            put(b"# shell: ring open FAIL\n");
+            exit(90)
+        }
+        let mut words = [0u64; 4];
+        loop {
+            match ring.recv(&mut words) {
+                Ok(()) => {
+                    let mut slot = [0u8; 24];
+                    let count = conchan::unpack(&words, &mut slot);
+                    if count == 0 {
+                        put(b"# shell: slot hong\n");
+                        exit(91)
+                    }
+                    feed_input(
+                        &slot[..count],
+                        &mut line,
+                        &mut len,
+                        &mut overflowed,
+                        #[cfg(shell_fs)]
+                        &mut cwd,
+                        #[cfg(shell_fs)]
+                        &mut last,
+                        #[cfg(shell_fs)]
+                        &mut last_len,
+                    );
                 }
-                #[cfg(not(shell_uart_ntfn))]
-                yield_cpu();
-            }
-            Err(_) => {
-                put(b"# shell: ring loi\n");
-                exit(92)
+                Err(ERR_EMPTY) => {
+                    #[cfg(shell_uart_ntfn)]
+                    {
+                        let _ = vifast_user_abi::recv(NTFN_SLOT, REPLY_NONE);
+                    }
+                    #[cfg(not(shell_uart_ntfn))]
+                    yield_cpu();
+                }
+                Err(_) => {
+                    put(b"# shell: ring loi\n");
+                    exit(92)
+                }
             }
         }
     }
