@@ -1,7 +1,13 @@
 # Kế hoạch thực thi: Hệ điều hành cơ bản có giao diện (`D2-373`)
 
-Cập nhật: 2026-12-15 (`D2-373`, gói task `KT-819..KT-831` + nối tiếp `KT-740`/`KT-741`/`KT-742`).
+Cập nhật: 2026-12-16 (`D2-373` (trạng thái thực thi §0), gói task `KT-819..KT-831` + nối tiếp `KT-740`/`KT-741`/`KT-742`).
 Tài liệu này là **đặc tả thực thi chính thức** cho các agent nhận task qua `./bin/vifast agentctl next --project v2`. Mọi con số kiến trúc/ngân sách dưới đây là `[TK]` (thiết kế), giả thuyết là `[GT]`, ước lượng là `[ƯL]`; tuyệt đối không đưa số đo viết tay không có nguồn máy (`AGENTS.md` §1, §4.9).
+
+## 0. Trạng thái thực thi (cập nhật liên tục)
+
+- **2026-12-15 — U1 ĐÓNG**: `KT-820..KT-824` DONE (Web Desktop đĩa bền `./bin/vifast ui os --disk os.img`, e2e 2 boot cùng đĩa 18/18; `check` PASS; **T2 #90 PASS `@aada5e10`**, **nightly #21 PASS 3/3**, **soak 7/7 `@25daa10a`**). Chi tiết `agent/STATE.md`.
+- **2026-12-16 — U2 (một phần)**: **`KT-825` DONE** (`DM-02`: `MAX_PROCS` 6→12 chỉ `profile-general`; `slot_index`/`set_load_slot` fail-closed `LoadError::SlotRange`; rig `proc_termsrv` feature `term-srv` chỉ `product-general` nạp `termsrv_qemu.elf` ô 6 + copy Endpoint shell ô 53; `term-slot.sh` 14/14). **`KT-740` M2/M3 DONE** (`termsrv_qemu.elf` = server `term.vidl` thật — `Recv` ep 9/Reply 29, `Frame.Map/Unmap` + `CNode.Delete(window 13)` mỗi request, `TermSrv::handle` + `Reply::encode`, luôn reply; `shell` client `cfg(shell_termsrv)` `put`/`get` cap 51 `TEXT_MAX=384`; termsrv giữ ring UART `uart_console::attach`; `product-general.sh` 34 checks + ca âm no-net 5/5). Cổng: `check` PASS 171,5 s; **T2 #92 PASS `@a4c483c2`** (929111 ms, `build-inputs=63a84f237374a771`, `kernel-inputs=59fabb6c3df88fde`); **nightly #22 PASS 3/3** (L1 562 s, Miri 1111 s, đột biến 2982 s); **soak 7/7 `@117132fd`** (166/364/499/519 s + 13/11/13 s) — `inputs=63a84f237374a771`; `G4` K6 ĐẠT. Thiết kế + quyết định Lead: `agent/JOURNAL/ke-hoach-kt740-m2m3.md`.
+- **Còn lại của U2**: `KT-826` (`DM-13` multi-spawn, `READY`), `KT-827` (`DM-14` watchdog tiến bộ, `READY`), `KT-828` (`KeyEvent`, `READY`), `KT-741` (`fssrv` Files, `READY`), `KT-742` (`BLOCKED` chờ `KT-741`); U3: `KT-829..KT-831` (`BLOCKED`).
 
 ---
 

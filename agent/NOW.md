@@ -83,7 +83,11 @@
 Đặc tả chi tiết, thiết kế từng task, test đỏ-trước và DAG phụ thuộc xem tại [`../docs/KE-HOACH-OS-CO-BAN-GIAO-DIEN.md`](../docs/KE-HOACH-OS-CO-BAN-GIAO-DIEN.md).
 
 - **Bắt đầu ngay**: `./bin/vifast agentctl next --project v2` → **`KT-740`** M2–M3 (`termsrv.elf` server thật + shell client `term.vidl`), kế đó `KT-826`/`KT-827`/`KT-828`.
-- **Chặng 2 — U2, đang mở**: **`KT-825` DONE** (`DM-02`): `MAX_PROCS` 6→12 chỉ `profile-general`; `slot_index`/`set_load_slot` fail-closed (`LoadError::SlotRange`); rig `proc_termsrv` (feature `term-srv` chỉ `product-general`) nạp `termsrv_qemu.elf` ô 6 + copy Endpoint sang cnode gốc shell ô 53; `termsrv_qemu` đăng ký namesrv `"term"`; `proc_rt.rs` 1500→1428 (tách `proc_halt.rs`); `term-slot.sh` 14/14, `product-general.sh` 28/28; **T2 #91 PASS `@55ba0925`**, `check` PASS 168,6 s; **nightly gom sau cụm kernel U2**. `KT-740` M2/M3 đang làm theo [`JOURNAL/ke-hoach-kt740-m2m3.md`](JOURNAL/ke-hoach-kt740-m2m3.md).
+- **Chặng 2 — U2, đang mở**:
+  - **`KT-825` DONE (`DM-02`)**: `MAX_PROCS` 6→12 chỉ `profile-general`; `slot_index`/`set_load_slot` fail-closed (`LoadError::SlotRange`); rig `proc_termsrv` (feature `term-srv` chỉ `product-general`) nạp `termsrv_qemu.elf` ô 6 + cap Endpoint shell ô 53; `proc_rt.rs` 1428 (tách `proc_halt.rs`); `term-slot.sh` 14/14.
+  - **`KT-740` M2/M3 DONE**: `termsrv_qemu.elf` = server `term.vidl` thật (`Recv` ep 9/Reply 29, `Frame.Map/Unmap` + `CNode.Delete(window 13)`, `TermSrv::handle`, luôn reply, `put`→`DebugPutStr`, `get`→buffer client); `termsrv` giữ ring UART (`uart_console::attach`); `shell` client `cfg(shell_termsrv)` (`put`/`get` cap 51, `TEXT_MAX=384`, `END`→Notification), fallback khi termsrv vắng; `product-general.sh` 34 checks + ca âm no-net 5/5. Mission `product-all` không kéo `term-srv`. Chi tiết: [`JOURNAL/ke-hoach-kt740-m2m3.md`](JOURNAL/ke-hoach-kt740-m2m3.md).
+  - **Bằng chứng chốt U2 tới giờ** (`@a4c483c2`, `inputs=63a84f237374a771`): `check` PASS 171,5 s; **T2 #92** PASS 103/103 (929111 ms); **nightly #22** PASS 3/3 (L1 562 s, Miri 1111 s, đột biến 2982 s); **soak 7/7 `@117132fd`** (166/364/499/519 s + 13/11/13 s).
+  - **Kế tiếp**: `KT-826` (`DM-13` multi-spawn/thu hồi/`ps`/`kill`), `KT-827` (`DM-14` watchdog tiến bộ), `KT-828` (`KeyEvent`), `KT-741` (`fssrv` Files) → `KT-742`; sau `KT-829..KT-831` (U3 `product-desktop`).
 - **Chặng 1 — U1 (`KT-820..KT-824`, 0 dòng `kernel/`, 0 dòng `spec/`) — ĐÓNG 2026-12-15 (T2 #90 + nightly #21 + soak 7/7)**:
   - `KT-820` **DONE**: `tools/uigw-os.sh` + `./bin/vifast ui os|start` (OpenSBI đa nền tảng, đĩa cũ **không** format lại, `--smoke`, `--self-check` 4/4 PASS).
   - `KT-821` **DONE**: `LiveGuestWorkspace` (hub `--serial` mặc định Live; `--demo-workspace` giữ demo), lọc `ps-frame`/poll khỏi Terminal (giữ `--log` nguyên văn), web `Local` tự `RequestWrite`.
@@ -96,10 +100,11 @@
   - Gom **1 lượt T2 `--no-cache` + 1 lượt `nightly --core`** sau khi hợp nhất cụm kernel U2; nối tiếp `KT-741` (`fssrv` Files) → `KT-742` (`DM-11` audit bền trên `fssrv`).
 - **Chặng 3 — U3 (`KT-828..KT-831`)**:
   - `KT-828` (`KeyEvent` đầy đủ trong `vifast-virtio`) → `KT-829` (ảnh `product-desktop`: Terminal 80×24 tiếng Việt 8×16 sống + `test/boot/desktop.sh`) → `KT-830` (renderer `gpusrv` đa panel/focus/Confirm/dirty-rect) → `KT-831` (`user/uigw` hợp nhất Native + Web + Agent + `./bin/vifast ui desktop`).
-- **Bằng chứng chốt U1 (`@aada5e10`, `inputs=25f67a98e6b956b4`)**: T2 #90 (103/103, 941468 ms) + nightly #21 (L1 566 s, Miri 876 s, đột biến 2982 s) + soak 7/7 `@25daa10a` (176/560/792/798 s + 13/13/14 s) — `G4` ĐẠT. Bằng chứng cũ (`@47e64d1f`, `inputs=ae6aae5f8b590458`) đã bị thay vì `boot/` đổi (wfi + firmware đa nền tảng).
+- **Bằng chứng chốt hiện tại (`@a4c483c2`, `inputs=63a84f237374a771`)**: T2 #92 (929111 ms) + nightly #22 (L1 562 s, Miri 1111 s, đột biến 2982 s) + soak 7/7 `@117132fd` (166/364/499/519 s + 13/11/13 s) — `G4` ĐẠT. U1 (`@aada5e10`, `inputs=25f67a98e6b956b4`) ĐÓNG 2026-12-15. Flake UART product-x86_64 đã ghi log (D2-07).
 
 ## 8 việc gần nhất đã chốt
 
+- `KT-740` — **M2/M3 DONE**: `termsrv.elf` server `term.vidl` thật + `shell` client (`shell_termsrv`), termsrv giữ ring UART; `product-general.sh` 34 checks; T2 #92 + nightly #22 + soak 7/7 `@117132fd`.
 - `KT-825` — **U2 mở màn (`DM-02`)**: `MAX_PROCS` 6→12 chỉ `profile-general`, `slot_index` fail-closed, rig `proc_termsrv` + `termsrv_qemu.elf` ô 6, `term-slot.sh` 14/14, `product-general.sh` 28/28; T2 #91 PASS `@55ba0925`.
 - `KT-824` — **e2e U1**: `test/boot/uigw-os-e2e.sh` PASS 18/18 (2 boot cùng đĩa: mkdir/write/sync/spawn hello/System/Agent delete⇒ticket+audit/boot 2 còn nguyên) + docs `ui os`.
 - `KT-823` — System + policy (`reboot`/`shutdown`/`poweroff`/`mv`/`write`/`truncate`/`save`/`rename`/`create` Confirm) + kill/spawn + poll 8 s (tests 136→153 xanh).
