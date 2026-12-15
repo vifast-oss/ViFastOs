@@ -509,3 +509,15 @@ step_doc_links() {
     step_py "$V2_ROOT/tools/check-doc-links.py" --selftest &&
         step_py "$V2_ROOT/tools/check-doc-links.py" --root "$REPO_ROOT"
 }
+
+# **`KT-811`** — 66 host test UEFI của hai crate độc lập `boot/uefi-aarch64` (27) và `boot/uefi-x86_64`
+# (24 + 15 ở `tests/elf.rs`) **trước đây không cổng nào chạy** (ngoài workspace gốc; `scope` chỉ thấy
+# 2 bước QEMU firmware ở T2 id 106/107). Hai crate host-testable (`#![cfg_attr(not(test), no_std)]`,
+# 0 dependency, bin skip bằng `required-features`) ⇒ chạy `cargo test` trên host, target dir riêng
+# `<target>/uefi-host-tests` (làn `main`: bước **ghi** target dir). Không đổi workspace/lockfile ⇒
+# không đổi `inputs=`. Chú ý: test là integration test ở `tests/` ⇒ **không** dùng `--lib` (0 ca).
+step_uefi_host_tests() {
+    local tdir="${CARGO_TARGET_DIR:-$V2_ROOT/target}/uefi-host-tests"
+    CARGO_TARGET_DIR="$tdir" "$CARGO" test --manifest-path "$V2_ROOT/boot/uefi-aarch64/Cargo.toml" --locked --offline || return 1
+    CARGO_TARGET_DIR="$tdir" "$CARGO" test --manifest-path "$V2_ROOT/boot/uefi-x86_64/Cargo.toml" --locked --offline || return 1
+}

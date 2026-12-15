@@ -80,6 +80,9 @@ do_check() {
     # riêng (`<target>/user-workspace`) — cùng làn với `clippy`/`wake dep-info` để không tranh
     # khoá cargo với làn nền (chỉ đọc).
     lane_step main 83 "workspace user: clippy 3 arch + host test (KT-404)" step_user_workspace
+    # **`KT-811`** — 66 host test UEFI (`boot/uefi-aarch64` + `boot/uefi-x86_64`, ngoài workspace);
+    # làn `main` vì bước ghi target dir riêng `<target>/uefi-host-tests` (`steps_check.sh`).
+    lane_step main 110 "UEFI host tests (66 ca, KT-811)" step_uefi_host_tests
     # **KT-409 (D2-260 mục 3)** — `clippy -D warnings` cho **workspace kernel** (`kernel/`):
     # đóng lỗ hổng `exclude = ["kernel"]` của `Cargo.toml` (trước bước này **không** cổng nào
     # quét `clippy` cho 8 crate kernel). Làn `main` vì bước **ghi** `$CARGO_TARGET_DIR`.
@@ -138,7 +141,7 @@ do_check() {
     # **KT-688/KT-689** — thêm **98/99** vào cùng dòng cộng: hai bước mới nằm ngoài dải 1..40 nên
     # `lane_fails 40` không đếm tới; bỏ khỏi đây thì chúng đỏ mà `check` vẫn in PASS.
     fails="$(lane_fails 40)"
-    fails=$((fails + $(lane_failed 72) + $(lane_failed 73) + $(lane_failed 74) + $(lane_failed 75) + $(lane_failed 78) + $(lane_failed 80) + $(lane_failed 81) + $(lane_failed 82) + $(lane_failed 83) + $(lane_failed 84) + $(lane_failed 85) + $(lane_failed 86) + $(lane_failed 93) + $(lane_failed 95) + $(lane_failed 96) + $(lane_failed 97) + $(lane_failed 98) + $(lane_failed 99) + $(lane_failed 109)))
+    fails=$((fails + $(lane_failed 72) + $(lane_failed 73) + $(lane_failed 74) + $(lane_failed 75) + $(lane_failed 78) + $(lane_failed 80) + $(lane_failed 81) + $(lane_failed 82) + $(lane_failed 83) + $(lane_failed 84) + $(lane_failed 85) + $(lane_failed 86) + $(lane_failed 93) + $(lane_failed 95) + $(lane_failed 96) + $(lane_failed 97) + $(lane_failed 98) + $(lane_failed 99) + $(lane_failed 109) + $(lane_failed 110)))
     if [ "$fails" -ne 0 ]; then
         echo "v2 check: $fails bước FAIL" >&2
         return 1

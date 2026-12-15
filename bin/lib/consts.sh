@@ -9,7 +9,7 @@
 #   T0  trong lúc sửa: agent tự chạy `cargo test -p <crate>` + checker liên quan (không phải lệnh ở đây).
 #   T1  `gate --dev`  : fmt/lint + luật + checker + compile-fail + L0 + L1 1.000 + smoke QEMU.
 #                       **KHÔNG** phải full gate; không thay tiêu chí nghiệm thu.
-#   T2  `gate --fast` : đầy đủ 103 bước (mặc định; `CHECK_STEPS_EXPECTED` + `GATE_FAST_EXTRA_EXPECTED`) — dùng trên ứng viên tích hợp.
+#   T2  `gate --fast` : đầy đủ 104 bước (mặc định; `CHECK_STEPS_EXPECTED` + `GATE_FAST_EXTRA_EXPECTED`) — dùng trên ứng viên tích hợp.
 # Bước chỉ chạy ở T2: selftest của runner/QEMU/persist/crash/selfbreak/git-guard. Chúng kiểm
 # **harness**, không kiểm mã sản phẩm, và chiếm ~350 s trong tổng ~685 s.
 V2_TIER="${V2_TIER:-t2}"
@@ -19,7 +19,7 @@ V2_T2_ONLY_STEPS="selftest runner ktest (KT-54)|selftest qemu guard (KT-78)|self
 # nào") và D2-235(5) (trùng id `lane_step` ⇒ `lane_done` coi bước sau đã chạy và bỏ qua im lặng).
 # Thêm/bớt bước là việc **có chủ ý** ⇒ phải cập nhật đúng hằng số dưới đây; lệch ⇒ cổng ĐỎ ngay
 # trước khi chạy bước nào (fail-closed, không tốn thời gian).
-CHECK_STEPS_EXPECTED=58        # `check` (57 bước cũ + 109 link tài liệu sống & ngân sách Tầng 1 KT-735)
+CHECK_STEPS_EXPECTED=59        # `check` (57 bước cũ + 109 link tài liệu sống & ngân sách Tầng 1 KT-735 + 110 UEFI host tests KT-811)
 GATE_FAST_EXTRA_EXPECTED=45    # `gate --fast` thêm 45 bước (KT-698: +1 persist bảy pha id 100; KT-473c: +1 product-smp id 94; KT-449: +1 product-general id 91; KT-451: +1 iommu-user id 92) (KT-423j: +1 validator rng id 89; KT-424: +1 QEMU vishell id 90) — **KT-421c** gỡ 2 làn net (id 55/57) ⇒ 50+31=81 nay 84-2=82 ⇒ 33→31 (id 41..64, 66, 67, 69, 71, 76, 77, 79) ⇒ 50 + 31 = 81 (KT-333e gộp bước wake; KT-407 thêm B3; KT-404 thêm bước 83; KT-409 thêm bước 84; KT-404d thêm bước 85)
 T2_ONLY_STEPS_EXPECTED=26      # số bước T1 bỏ (khớp `V2_T2_ONLY_STEPS`) — **KT-421c** gỡ 1 bước QEMU virtio-net; **KT-698** +1 persist bảy pha
 L0_TESTS_MIN=1097              # **KT-00 (2026-11-27)** — sàn số test L0 đã chạy (đo trên `4f6acb02`:
