@@ -104,6 +104,23 @@
     </section>
 
     <section>
+      <h2>Hệ thống (cửa sổ System)</h2>
+      <ul id="system-list" class="files"></ul>
+      <div id="system-buttons" class="row"></div>
+    </section>
+
+    <section>
+      <h2>Ứng dụng (ELF trên guest)</h2>
+      <p class="hint">Phát hiện từ <code>ls</code> thật; nút Chạy gửi <code>spawn &lt;path&gt;</code> xuống guest.</p>
+      <ul id="apps-list" class="files"></ul>
+      <form id="app-form" class="row">
+        <label for="app-spawn">Lệnh spawn</label>
+        <input id="app-spawn" type="text" placeholder="spawn /hello.elf [args]" style="flex:1">
+        <button id="btn-app-spawn" type="submit">Chạy lệnh</button>
+      </form>
+    </section>
+
+    <section>
       <h2>Tệp trên guest</h2>
       <p class="hint">Lấy từ <code>ls</code> thật; nút Mở/Xoá chạy <code>cat</code>/<code>rm</code> trên guest.</p>
       <ul id="guest-list" class="files"></ul>

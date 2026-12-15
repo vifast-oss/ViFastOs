@@ -583,6 +583,125 @@ function caseF() {
   assert.strictEqual(reqWrites(frames), 0, 'lease đang có client khác giữ thì Local không tự cướp');
 }
 
+// **KT-823** — cửa sổ `System`: Label uname/uptime/date/RAM/Disk hiện đủ và 4 nút
+// refresh/sync/reboot/shutdown gửi đúng `Invoke{name}` (schema hiện có).
+function caseG() {
+  const h = makeHarness();
+  const ws = h.ws;
+  ws.open();
+  deliverEvent(h, ws, {
+    kind: 'Snapshot',
+    seq: 9,
+    root: 1,
+    nodes: [
+      node(1, null, 'Root', null, null, [], [2, 10], 0),
+      node(2, 1, 'Window', 'Terminal', null, [], [3], 0),
+      node(3, 2, 'Terminal', 'Shell', { kind: 'Text', value: 'shell>' }, ['run'], [], 2),
+      node(10, 1, 'Window', 'System', null, [], [11, 13, 14, 15, 16, 17, 18, 19, 20], 0),
+      node(11, 10, 'Label', 'uname', { kind: 'Text', value: 'ViFastOs riscv64 bootinfo-v3' }, [], [], 0),
+      node(13, 10, 'Label', 'uptime', { kind: 'Text', value: '12345 ms' }, [], [], 0),
+      node(14, 10, 'Label', 'date', { kind: 'Text', value: 'epoch=1767225600 utc=2026-01-01T00:00:00Z' }, [], [], 0),
+      node(15, 10, 'Label', 'RAM', { kind: 'Text', value: '6000/8192 KiB' }, [], [], 0),
+      node(16, 10, 'Label', 'Disk', { kind: 'Text', value: '6/8162 block' }, [], [], 0),
+      node(17, 10, 'Button', 'Làm mới', null, ['refresh'], [], 1),
+      node(18, 10, 'Button', 'Đồng bộ đĩa', null, ['sync'], [], 1),
+      node(19, 10, 'Button', 'Khởi động lại', null, ['reboot'], [], 1),
+      node(20, 10, 'Button', 'Tắt máy', null, ['shutdown'], [], 1),
+    ],
+  });
+  const systemText = h.text('system-list');
+  for (const needle of [
+    'uname', 'ViFastOs riscv64 bootinfo-v3',
+    'uptime', '12345 ms',
+    'date', 'epoch=1767225600 utc=2026-01-01T00:00:00Z',
+    'RAM', '6000/8192 KiB',
+    'Disk', '6/8162 block',
+  ]) {
+    assert.ok(systemText.includes(needle), `#system-list thiếu ${needle}: ${JSON.stringify(systemText)}`);
+  }
+  assert.ok(h.text('tree').includes('System'), 'cây ngữ nghĩa phải có cửa sổ System');
+  const btns = h.el('system-buttons');
+  const click = (label, name, nodeId) => {
+    const b = findButton(btns, label);
+    assert.ok(b, `thiếu nút System ${label}`);
+    const before = ws.sent.length;
+    b.onclick();
+    const frames = ws.sent.slice(before).map((x) => h.P.decodeEnvelope(x));
+    assert.strictEqual(frames.length, 1, `nút ${label} phải gửi đúng 1 Invoke`);
+    assert.strictEqual(frames[0].action.kind, 'Invoke');
+    assert.strictEqual(frames[0].action.name, name, `nút ${label} phải dùng action ${name}`);
+    assert.strictEqual(frames[0].action.node, nodeId);
+    assert.strictEqual(frames[0].action.arg.kind, 'None');
+  };
+  click('Làm mới', 'refresh', 17);
+  click('Đồng bộ đĩa', 'sync', 18);
+  click('Khởi động lại', 'reboot', 19);
+  click('Tắt máy', 'shutdown', 20);
+}
+
+// **KT-823** — Processes có nút `Dừng` (kill), `Ứng dụng` có nút `Chạy (spawn)` và ô nhập
+// `spawn <path> [args]` gửi lệnh qua Terminal.
+function caseH() {
+  const h = makeHarness();
+  const ws = h.ws;
+  ws.open();
+  deliverEvent(h, ws, {
+    kind: 'Snapshot',
+    seq: 11,
+    root: 1,
+    nodes: [
+      node(1, null, 'Root', null, null, [], [2, 4, 8, 20], 0),
+      node(2, 1, 'Window', 'Terminal', null, [], [3], 0),
+      node(3, 2, 'Terminal', 'Shell', { kind: 'Text', value: 'shell>' }, ['run'], [], 2),
+      node(4, 1, 'Window', 'Processes', null, [], [5], 0),
+      node(5, 4, 'List', 'Tiến trình', null, [], [6, 7], 0),
+      node(6, 5, 'ListItem', 'pid=1 state=Running', { kind: 'Int', value: 1 }, ['kill'], [], 0),
+      node(7, 5, 'ListItem', 'pid=7 state=Blocked', { kind: 'Int', value: 7 }, ['kill'], [], 0),
+      node(8, 1, 'Window', 'Files (guest)', null, [], [9], 0),
+      node(9, 8, 'List', '/', null, [], [10], 0),
+      node(10, 9, 'ListItem', 'f hello.elf', { kind: 'Text', value: '/hello.elf' }, ['open', 'delete', 'spawn'], [], 0),
+      node(20, 1, 'Window', 'Ứng dụng', null, [], [21], 0),
+      node(21, 20, 'List', 'ELF', null, [], [22], 0),
+      node(22, 21, 'ListItem', 'hello.elf', { kind: 'Text', value: '/hello.elf' }, ['spawn'], [], 0),
+    ],
+  });
+  assert.ok(h.text('proc-list').includes('pid=1 state=Running'), `#proc-list thiếu tiến trình: ${h.text('proc-list')}`);
+  const killBtn = findButton(h.el('proc-list'), 'Dừng');
+  assert.ok(killBtn, 'Processes thiếu nút Dừng (kill)');
+  let before = ws.sent.length;
+  killBtn.onclick();
+  let frames = ws.sent.slice(before).map((x) => h.P.decodeEnvelope(x));
+  assert.strictEqual(frames.length, 1, 'kill phải gửi 1 Invoke');
+  assert.strictEqual(frames[0].action.kind, 'Invoke');
+  assert.strictEqual(frames[0].action.name, 'kill');
+  assert.strictEqual(frames[0].action.node, 6);
+
+  assert.ok(h.text('apps-list').includes('hello.elf'), `#apps-list thiếu hello.elf: ${h.text('apps-list')}`);
+  const spawnBtn = findButton(h.el('apps-list'), 'Chạy (spawn)');
+  assert.ok(spawnBtn, 'Ứng dụng thiếu nút Chạy (spawn)');
+  before = ws.sent.length;
+  spawnBtn.onclick();
+  frames = ws.sent.slice(before).map((x) => h.P.decodeEnvelope(x));
+  assert.strictEqual(frames.length, 1, 'spawn phải gửi 1 Invoke');
+  assert.strictEqual(frames[0].action.kind, 'Invoke');
+  assert.strictEqual(frames[0].action.name, 'spawn');
+  assert.strictEqual(frames[0].action.node, 22);
+
+  const inp = h.el('app-spawn');
+  inp.value = 'spawn /hello.elf a b';
+  before = ws.sent.length;
+  h.el('app-form').onsubmit({ preventDefault() {} });
+  frames = ws.sent.slice(before).map((x) => h.P.decodeEnvelope(x));
+  assert.strictEqual(frames.length, 1, 'ô nhập spawn phải gửi 1 lệnh Terminal run');
+  assert.strictEqual(frames[0].action.kind, 'Invoke');
+  assert.strictEqual(frames[0].action.name, 'run');
+  assert.strictEqual(frames[0].action.node, 3);
+  assert.strictEqual(frames[0].action.arg.kind, 'Text');
+  assert.strictEqual(frames[0].action.arg.value, 'spawn /hello.elf a b');
+  assert.strictEqual(frames[0].expected_version, null);
+  assert.strictEqual(inp.value, '', 'gửi xong thì xoá ô nhập spawn');
+}
+
 const cases = [
   ['A', caseA],
   ['B', caseB],
@@ -590,6 +709,8 @@ const cases = [
   ['D', caseD],
   ['E', caseE],
   ['F', caseF],
+  ['G', caseG],
+  ['H', caseH],
 ];
 
 (async () => {
@@ -607,5 +728,5 @@ const cases = [
     console.error(`webapp-failed count=${failed}`);
     process.exit(1);
   }
-  console.log('webapp-ok A B C D E F');
+  console.log('webapp-ok A B C D E F G H');
 })();

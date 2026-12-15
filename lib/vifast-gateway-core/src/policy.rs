@@ -65,9 +65,25 @@ impl ActorScope {
             allowed_actions: alloc::vec![
                 (Role::Terminal, String::from("run")),
                 (Role::List, String::from("create")),
+                // **Bổ sung `KT-822`** — tạo thư mục là non-destructive, không nằm trong
+                // `default_destructive()` ⇒ Agent được phép (khi Local chưa tắt scope).
+                (Role::List, String::from("mkdir")),
+                // **Bổ sung `KT-822` (chốt từ u1-822)** — điều hướng cha `up` cũng non-destructive,
+                // không nằm trong `default_destructive()` ⇒ Agent được phép.
+                (Role::List, String::from("up")),
                 (Role::ListItem, String::from("open")),
                 (Role::ListItem, String::from("delete")),
+                // **`KT-823`** — `kill` tiến trình và bấm nút nguồn vẫn nằm trong scope `Agent`
+                // nhưng đều có tên trong `default_destructive()` ⇒ luôn `NeedsConfirm` (Local duyệt).
+                (Role::ListItem, String::from("kill")),
+                // **Bổ sung `KT-822`** — action File Manager `save`/`rename` nằm trong scope
+                // `Agent` nhưng phải qua `NeedsConfirm` (tên có trong `default_destructive()`).
+                (Role::ListItem, String::from("save")),
+                (Role::ListItem, String::from("rename")),
                 (Role::Button, String::from("click")),
+                (Role::Button, String::from("reboot")),
+                (Role::Button, String::from("shutdown")),
+                (Role::Button, String::from("poweroff")),
             ],
             confirm_actions: default_destructive(),
             max_actions_per_window: 30,
@@ -82,6 +98,19 @@ fn default_destructive() -> Vec<String> {
         String::from("kill"),
         String::from("reset"),
         String::from("config"),
+        // **`KT-823`** — điều khiển nguồn: `Agent`/`Remote` muốn tắt/khởi động lại máy phải qua
+        // `NeedsConfirmation` do `Local` duyệt.
+        String::from("reboot"),
+        String::from("shutdown"),
+        String::from("poweroff"),
+        // **Bổ sung `KT-822`** — verb ghi/đổi tên/xoá rút gọn của shell (`mv`/`write`/`truncate`)
+        // và tên action File Manager (`save`/`rename`/`create`) đều phải qua `Local` xác nhận.
+        String::from("mv"),
+        String::from("write"),
+        String::from("truncate"),
+        String::from("save"),
+        String::from("rename"),
+        String::from("create"),
     ]
 }
 
@@ -274,7 +303,19 @@ fn is_destructive_verb(token: &str) -> bool {
         .filter(|c| !matches!(c, '\'' | '"' | '\\'))
         .collect();
     let word = cleaned.rsplit('/').next().unwrap_or("");
-    matches!(word, "rm" | "delete" | "del" | "kill" | "reset")
+    matches!(
+        word,
+        "rm" | "delete"
+            | "del"
+            | "kill"
+            | "reset"
+            | "reboot"
+            | "shutdown"
+            | "poweroff"
+            | "mv"
+            | "write"
+            | "truncate"
+    )
 }
 
 /// Lệnh terminal của actor ≠ `Local` có bị coi là phá huỷ không.
@@ -292,4 +333,284 @@ fn is_destructive_cmd(cmd: &str) -> bool {
         return true;
     }
     cmd.split_whitespace().any(is_destructive_verb)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vifast_ui_proto::{Action, Actor, Role, Value};
+
+    fn invoke(name: &str) -> Action {
+        Action::Invoke {
+            node: 7,
+            name: String::from(name),
+            arg: Value::None,
+        }
+    }
+
+    fn terminal_run(cmd: &str) -> Action {
+        Action::Invoke {
+            node: 7,
+            name: String::from("run"),
+            arg: Value::Text(String::from(cmd)),
+        }
+    }
+
+    fn policy_remote_control() -> Policy {
+        let mut p = Policy::default();
+        p.set_scope(Actor::Remote(2), ActorScope::remote_control());
+        p
+    }
+
+    /// `KT-823`: `Agent` bấm nút nguồn hoặc gõ lệnh nguồn trên Terminal đều phải chờ `Local`
+    /// xác nhận. Trước sửa: nút `reboot` trả `Deny` (không nằm trong scope) còn
+    /// `Terminal::run("reboot")` trả `Allow` ⇒ ĐỎ.
+    #[test]
+    fn agent_reboot_shutdown_poweroff_qua_button_va_terminal_can_xac_nhan() {
+        let p = Policy::default();
+        for name in ["reboot", "shutdown", "poweroff"] {
+            assert_eq!(
+                p.evaluate(Actor::Agent(7), Role::Button, &invoke(name)),
+                Decision::NeedsConfirm,
+                "Agent bấm nút `{name}` phải chờ Local xác nhận"
+            );
+            assert_eq!(
+                p.evaluate(Actor::Agent(7), Role::Terminal, &terminal_run(name)),
+                Decision::NeedsConfirm,
+                "Agent gõ `{name}` trên Terminal phải chờ Local xác nhận"
+            );
+        }
+    }
+
+    /// `Remote` điều khiển (đã được Local cấp quyền ghi) cũng phải qua xác nhận cho lệnh nguồn;
+    /// `Remote` chỉ đọc vẫn bị `Deny` như cũ.
+    #[test]
+    fn remote_control_reboot_shutdown_can_xac_nhan_va_remote_chi_doc_bi_chan() {
+        let p = policy_remote_control();
+        assert_eq!(
+            p.evaluate(Actor::Remote(2), Role::Button, &invoke("reboot")),
+            Decision::NeedsConfirm
+        );
+        assert_eq!(
+            p.evaluate(Actor::Remote(2), Role::Terminal, &terminal_run("shutdown")),
+            Decision::NeedsConfirm
+        );
+        assert_eq!(
+            p.evaluate(Actor::Remote(1), Role::Button, &invoke("reboot")),
+            Decision::Deny
+        );
+        assert_eq!(
+            p.evaluate(Actor::Remote(1), Role::Terminal, &terminal_run("shutdown")),
+            Decision::Deny
+        );
+    }
+
+    #[test]
+    fn local_van_goi_thang_reboot_shutdown() {
+        let p = Policy::default();
+        assert_eq!(
+            p.evaluate(Actor::Local, Role::Button, &invoke("reboot")),
+            Decision::Allow
+        );
+        assert_eq!(
+            p.evaluate(Actor::Local, Role::Button, &invoke("shutdown")),
+            Decision::Allow
+        );
+        assert_eq!(
+            p.evaluate(Actor::Local, Role::Terminal, &terminal_run("reboot")),
+            Decision::Allow
+        );
+    }
+
+    /// `KT-823`: `kill` trên mục tiến trình (`Role::ListItem`) phải qua xác nhận với
+    /// `Agent`/`Remote` điều khiển; `Local` gọi thẳng. Trước sửa: `Agent` bị `Deny` vì tên
+    /// `kill` chưa nằm trong scope của `ListItem` ⇒ ĐỎ.
+    #[test]
+    fn kill_tren_item_tien_trinh_can_xac_nhan_voi_agent_va_remote_dieu_khien() {
+        let p = policy_remote_control();
+        for actor in [Actor::Agent(7), Actor::Remote(2)] {
+            assert_eq!(
+                p.evaluate(actor, Role::ListItem, &invoke("kill")),
+                Decision::NeedsConfirm,
+                "{actor:?} phải chờ xác nhận khi kill tiến trình"
+            );
+        }
+        let p = Policy::default();
+        assert_eq!(
+            p.evaluate(Actor::Local, Role::ListItem, &invoke("kill")),
+            Decision::Allow
+        );
+    }
+
+    /// Không đổi hành vi các lệnh/nút khác: lệnh an toàn vẫn `Allow`, `rm` vẫn `NeedsConfirm`,
+    /// nút ngoài scope Agent vẫn `Deny`.
+    #[test]
+    fn khong_doi_hanh_vi_cac_lenh_khac() {
+        let p = Policy::default();
+        for cmd in [
+            "echo ok",
+            "sync",
+            "free",
+            "df",
+            "uptime",
+            "spawn /hello.elf",
+        ] {
+            assert_eq!(
+                p.evaluate(Actor::Agent(7), Role::Terminal, &terminal_run(cmd)),
+                Decision::Allow,
+                "lệnh an toàn `{cmd}` không được đổi hành vi"
+            );
+        }
+        assert_eq!(
+            p.evaluate(Actor::Agent(7), Role::Terminal, &terminal_run("rm x")),
+            Decision::NeedsConfirm
+        );
+        assert_eq!(
+            p.evaluate(
+                Actor::Agent(7),
+                Role::Terminal,
+                &terminal_run("echo shutdown")
+            ),
+            Decision::NeedsConfirm,
+            "verb phá huỷ ở token sau vẫn bị bắt (bảo thủ)"
+        );
+        assert_eq!(
+            p.evaluate(Actor::Agent(7), Role::Button, &invoke("click")),
+            Decision::Allow
+        );
+        assert_eq!(
+            p.evaluate(Actor::Agent(7), Role::Button, &invoke("sync")),
+            Decision::Deny,
+            "Agent không được tự bấm nút ngoài scope"
+        );
+        assert_eq!(
+            p.evaluate(Actor::Agent(7), Role::ListItem, &invoke("open")),
+            Decision::Allow
+        );
+        assert_eq!(
+            p.evaluate(Actor::Agent(7), Role::ListItem, &invoke("delete")),
+            Decision::NeedsConfirm
+        );
+    }
+
+    /// **Bổ sung `KT-822` (Lead giao `KT-823` sở hữu `policy.rs` đợt này)** — `mv`/`write`/`truncate`
+    /// là verb ghi/đổi tên/xoá ⇒ `Agent`/`Remote` điều khiển phải qua xác nhận; `mkdir`/`ln`/`ls`/
+    /// `cat`/`sync` (lành) giữ `Allow`; `Local` vẫn gọi thẳng.
+    #[test]
+    fn agent_mv_write_truncate_can_xac_nhan_va_lenh_lanh_giu_allow() {
+        let p = Policy::default();
+        for cmd in ["mv a b", "write /x hi", "truncate /x 0"] {
+            assert_eq!(
+                p.evaluate(Actor::Agent(7), Role::Terminal, &terminal_run(cmd)),
+                Decision::NeedsConfirm,
+                "Agent gõ `{cmd}` phải chờ Local xác nhận"
+            );
+            assert_eq!(
+                p.evaluate(Actor::Local, Role::Terminal, &terminal_run(cmd)),
+                Decision::Allow,
+                "Local gõ `{cmd}` vẫn gọi thẳng"
+            );
+        }
+        for cmd in ["mkdir /a", "ln /a /b", "ls /", "cat /x", "sync"] {
+            assert_eq!(
+                p.evaluate(Actor::Agent(7), Role::Terminal, &terminal_run(cmd)),
+                Decision::Allow,
+                "lệnh lành `{cmd}` không được đổi hành vi"
+            );
+        }
+        let pr = policy_remote_control();
+        for cmd in ["mv a b", "write /x hi", "truncate /x 0"] {
+            assert_eq!(
+                pr.evaluate(Actor::Remote(2), Role::Terminal, &terminal_run(cmd)),
+                Decision::NeedsConfirm,
+                "Remote điều khiển gõ `{cmd}` phải chờ Local xác nhận"
+            );
+        }
+    }
+
+    /// **Bổ sung `KT-822`** — action File Manager `save`/`rename`/`create` phải `NeedsConfirm` với
+    /// `Agent`/`Remote` điều khiển (Local vẫn `Allow`); `open` của Agent giữ `Allow`.
+    #[test]
+    fn save_rename_create_tren_file_manager_can_xac_nhan_voi_agent_va_remote() {
+        let pr = policy_remote_control();
+        let cases = [
+            (Role::ListItem, "save"),
+            (Role::ListItem, "rename"),
+            (Role::List, "create"),
+        ];
+        for actor in [Actor::Agent(7), Actor::Remote(2)] {
+            for (role, name) in cases {
+                assert_eq!(
+                    pr.evaluate(actor, role, &invoke(name)),
+                    Decision::NeedsConfirm,
+                    "{actor:?} gửi `{name}` phải chờ xác nhận"
+                );
+            }
+        }
+        let p = Policy::default();
+        for (role, name) in cases {
+            assert_eq!(
+                p.evaluate(Actor::Local, role, &invoke(name)),
+                Decision::Allow,
+                "Local gửi `{name}` vẫn gọi thẳng"
+            );
+        }
+        assert_eq!(
+            p.evaluate(Actor::Agent(7), Role::ListItem, &invoke("open")),
+            Decision::Allow
+        );
+    }
+
+    /// **Bổ sung `KT-822`** — `mkdir` là non-destructive: `Agent` được phép gọi trên `List` và
+    /// **không** nằm trong `default_destructive()` ⇒ `Allow`; trước sửa `Agent` bị `Deny` vì
+    /// chưa có trong scope ⇒ ĐỎ.
+    #[test]
+    fn agent_mkdir_non_destructive_duoc_phep_tren_list() {
+        let p = Policy::default();
+        assert_eq!(
+            p.evaluate(Actor::Agent(7), Role::List, &invoke("mkdir")),
+            Decision::Allow,
+            "Agent Invoke mkdir trên List phải Allow (mkdir không nằm trong confirm)"
+        );
+        let pr = policy_remote_control();
+        assert_eq!(
+            pr.evaluate(Actor::Remote(2), Role::List, &invoke("mkdir")),
+            Decision::Allow
+        );
+        assert_eq!(
+            p.evaluate(Actor::Local, Role::List, &invoke("mkdir")),
+            Decision::Allow
+        );
+    }
+
+    /// **Bổ sung `KT-822` (chốt từ u1-822)** — điều hướng cha `up` trên `List` là non-destructive:
+    /// `Agent` được phép (`Allow`), không vào confirm. Trước sửa `Agent` bị `Deny` vì chưa có
+    /// trong scope ⇒ ĐỎ. (Test giữ thêm `mkdir` với `arg: Text("x")` và `save`/`rename`/`create`.)
+    #[test]
+    fn agent_up_va_mkdir_non_destructive_duoc_phep_tren_list() {
+        let p = Policy::default();
+        assert_eq!(
+            p.evaluate(Actor::Agent(7), Role::List, &invoke("up")),
+            Decision::Allow,
+            "Agent Invoke up trên List phải Allow (up không nằm trong confirm)"
+        );
+        assert_eq!(
+            p.evaluate(Actor::Agent(7), Role::List, &invoke("mkdir")),
+            Decision::Allow,
+            "Agent Invoke mkdir trên List phải Allow"
+        );
+        // `save`/`rename`/`create` vẫn là NeedsConfirm cho Agent (đã kiểm ở test khác, kiểm lại tên).
+        assert_eq!(
+            p.evaluate(Actor::Agent(7), Role::ListItem, &invoke("save")),
+            Decision::NeedsConfirm
+        );
+        assert_eq!(
+            p.evaluate(Actor::Agent(7), Role::ListItem, &invoke("rename")),
+            Decision::NeedsConfirm
+        );
+        assert_eq!(
+            p.evaluate(Actor::Agent(7), Role::List, &invoke("create")),
+            Decision::NeedsConfirm
+        );
+    }
 }

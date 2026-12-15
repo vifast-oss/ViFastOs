@@ -15,7 +15,7 @@ use vifast_gateway_core::{
     Gateway, LiveGuestWorkspace, Policy, TreeStore,
 };
 
-use crate::bridge::FsEntry;
+use crate::bridge::{FsEntry, SystemInfo};
 use vifast_ui_proto::{
     decode_envelope, encode_event, Action, Actor, ClientId, Event, NodeId, Role, Value,
 };
@@ -37,6 +37,23 @@ const GUEST_FILES_LIST_LABEL: &str = "/";
 const GUEST_FILE_ACTIONS: &[&str] = &["open", "delete"];
 /// Trần số item nhận từ một `Snapshot` của guest `[TK]`.
 const MAX_GUEST_ITEMS: usize = 32;
+/// **`KT-823`** — cửa sổ `System`: nhãn cửa sổ, năm `Role::Label` và bốn `Role::Button` điều
+/// khiển (`refresh`/`sync`/`reboot`/`shutdown`) theo đặc tả `KT-823`.
+const SYSTEM_WINDOW_LABEL: &str = "System";
+const SYSTEM_LABELS: &[&str] = &["uname", "uptime", "date", "RAM", "Disk"];
+const SYSTEM_BUTTONS: &[(&str, &str)] = &[
+    ("Làm mới", "refresh"),
+    ("Đồng bộ đĩa", "sync"),
+    ("Khởi động lại", "reboot"),
+    ("Tắt máy", "shutdown"),
+];
+/// **`KT-823`** — panel/nhóm `Ứng dụng`: các tệp `*.elf` phát hiện từ `Files (guest)`.
+const APPS_WINDOW_LABEL: &str = "Ứng dụng";
+const APPS_LIST_LABEL: &str = "ELF";
+/// Hành động trên mỗi mục tiến trình của `Processes`: `kill <pid>` (bảng `ps`).
+const GUEST_PROCESS_ACTIONS: &[&str] = &["kill"];
+/// Hành động trên mỗi ứng dụng `.elf`: `spawn <path>` (giữ ảnh shell, khác `run`).
+const GUEST_APP_ACTIONS: &[&str] = &["spawn"];
 
 const INDEX_HTML: &[u8] = include_bytes!("../web/index.html");
 const PROTO_JS: &[u8] = include_bytes!("../web/proto.js");
@@ -57,7 +74,93 @@ enum Workspace {
     Live(LiveGuestWorkspace),
 }
 
+/// **`KT-823`** — dựng cửa sổ `System` một lần lúc khởi động hub: năm `Label` dữ liệu
+/// (`uname`/`uptime`/`date`/`RAM`/`Disk`) và bốn `Button` điều khiển nguồn/đĩa. Hub cập nhật
+/// `Label` từ log console thật qua [`HostedServer::ingest_system_text`].
+fn install_system_window(gw: &mut Gateway<Workspace>) {
+    gw.with_tree(|tree| {
+        let root = tree.root();
+        let Some(win) = tree.add_node(
+            root,
+            Role::Window,
+            Some(SYSTEM_WINDOW_LABEL),
+            Value::None,
+            &[],
+        ) else {
+            return;
+        };
+        for label in SYSTEM_LABELS {
+            tree.add_node(
+                win,
+                Role::Label,
+                Some(label),
+                Value::Text(String::from("(chưa có)")),
+                &[],
+            );
+        }
+        for (label, action) in SYSTEM_BUTTONS {
+            tree.add_node(win, Role::Button, Some(label), Value::None, &[*action]);
+        }
+    });
+}
+
+/// `true` nếu `node` là `Role::Button` con trực tiếp của cửa sổ `System`.
+fn is_system_button(tree: &TreeStore, node: NodeId) -> bool {
+    let Some(n) = tree.get(node) else {
+        return false;
+    };
+    if n.role != Role::Button {
+        return false;
+    }
+    n.parent
+        .and_then(|p| tree.get(p))
+        .is_some_and(|p| p.role == Role::Window && p.label.as_deref() == Some(SYSTEM_WINDOW_LABEL))
+}
+
+/// Lệnh shell thật cho từng nút `System`. `refresh` hỏi lại bốn lệnh poll (không gửi `uname`:
+/// đặc tả `KT-823` chỉ hỏi `uname` một lần sau khi `shell>` xuất hiện lần đầu).
+fn system_button_commands(name: &str) -> Option<&'static [&'static str]> {
+    match name {
+        "refresh" => Some(&["free", "df", "uptime", "date"]),
+        "sync" => Some(&["sync"]),
+        "reboot" => Some(&["reboot"]),
+        "shutdown" => Some(&["shutdown"]),
+        _ => None,
+    }
+}
+
+/// Giá trị `Int` của một mục (`pid` của tiến trình trong `Processes`).
+fn item_int_value(tree: &TreeStore, node: NodeId) -> Option<i64> {
+    match tree.get(node) {
+        Some(n) if n.role == Role::ListItem => match n.value {
+            Value::Int(v) => Some(v),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Giá trị `Text` của một mục (đường dẫn ứng dụng `.elf` trong `Ứng dụng`).
+fn item_text_value(tree: &TreeStore, node: NodeId) -> Option<String> {
+    match tree.get(node) {
+        Some(n) if n.role == Role::ListItem => match &n.value {
+            Value::Text(s) => Some(s.clone()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 impl Workspace {
+    /// **`KT-823`** — gửi lệnh thẳng ra console guest qua `CommandSink` (nút `System`, `kill`,
+    /// `spawn`). Không có sink ⇒ `Err` rõ ràng, không giả vờ đã gửi.
+    fn send_guest_command(&mut self, cmd: &str) -> Result<(), String> {
+        match self {
+            Workspace::Demo(w) => w.send_guest_command(cmd),
+            Workspace::Live(w) => w.send_guest_command(cmd),
+        }
+    }
+
     fn register_guest_file(&mut self, node: NodeId, path: String) {
         match self {
             Workspace::Demo(w) => w.register_guest_file(node, path),
@@ -101,6 +204,36 @@ impl AppBackend for Workspace {
         actor: Actor,
         tree: &mut TreeStore,
     ) -> Result<String, String> {
+        // **`KT-823`** — hành động do hub tạo nút/mục (`System`, `Processes`, `Ứng dụng`) kết thúc
+        // ở đây dưới dạng lệnh shell thật (qua `CommandSink`); policy/lease đã kiểm ở gateway.
+        if let Action::Invoke { node, name, .. } = action {
+            if is_system_button(tree, *node) {
+                if let Some(cmds) = system_button_commands(name) {
+                    for cmd in cmds {
+                        self.send_guest_command(cmd)?;
+                    }
+                    return Ok(format!("→ guest: {}", cmds.join("; ")));
+                }
+            }
+            if name == "kill" {
+                if let Some(pid) = item_int_value(tree, *node) {
+                    if pid > 0 {
+                        let cmd = format!("kill {pid}");
+                        self.send_guest_command(&cmd)?;
+                        return Ok(format!("→ guest: {cmd}"));
+                    }
+                }
+            }
+            if name == "spawn" {
+                if let Some(path) = item_text_value(tree, *node) {
+                    if path.ends_with(".elf") {
+                        let cmd = format!("spawn {path}");
+                        self.send_guest_command(&cmd)?;
+                        return Ok(format!("→ guest: {cmd}"));
+                    }
+                }
+            }
+        }
         match self {
             Workspace::Demo(w) => w.handle(action, actor, tree),
             Workspace::Live(w) => w.handle(action, actor, tree),
@@ -168,6 +301,14 @@ fn is_hidden_line(line: &str, user: bool) -> bool {
         || line.starts_with("  f ")
         || line.starts_with("  d ")
         || line.starts_with("  l ")
+        // **`KT-823`** — kết quả poll `System` nội bộ (`uname`/`uptime`/`date`/`free`/`df`) cũng
+        // bị ẩn khỏi Terminal khi không có lệnh người dùng; node `System` vẫn được cập nhật từ
+        // log thô ở hub (không đi qua bộ lọc này).
+        || line.starts_with("# shell: uname ")
+        || line.starts_with("# shell: uptime ms=")
+        || line.starts_with("# shell: date ")
+        || line.starts_with("# shell: free ")
+        || line.starts_with("# shell: df ")
 }
 
 /// `true` nếu phần dòng chưa có `\n` **có thể** là đầu một dòng bị ẩn ⇒ phải giữ lại chờ.
@@ -185,6 +326,11 @@ fn may_be_hidden_prefix(rest: &str, user: bool) -> bool {
         || hit("  f ")
         || hit("  d ")
         || hit("  l ")
+        || hit("# shell: uname ")
+        || hit("# shell: uptime ms=")
+        || hit("# shell: date ")
+        || hit("# shell: free ")
+        || hit("# shell: df ")
 }
 
 struct Hub {
@@ -202,7 +348,8 @@ impl Hub {
             WorkspaceMode::Demo => Workspace::Demo(DemoWorkspace::new()),
             WorkspaceMode::Live => Workspace::Live(LiveGuestWorkspace::new()),
         };
-        let gw = Gateway::new(backend, "ViFastOs Workspace", lease_ttl_ticks, policy);
+        let mut gw = Gateway::new(backend, "ViFastOs Workspace", lease_ttl_ticks, policy);
+        install_system_window(&mut gw);
         Self {
             gw,
             senders: BTreeMap::new(),
@@ -356,11 +503,17 @@ impl HostedServer {
         let Event::Snapshot { nodes, .. } = ev else {
             return 0;
         };
-        let items: Vec<(Option<String>, Value)> = nodes
+        let items: Vec<(Option<String>, Value, Vec<&'static str>)> = nodes
             .iter()
             .filter(|n| n.parent.is_some())
             .take(MAX_GUEST_ITEMS)
-            .map(|n| (n.label.clone(), n.value.clone()))
+            .map(|n| {
+                (
+                    n.label.clone(),
+                    n.value.clone(),
+                    GUEST_PROCESS_ACTIONS.to_vec(),
+                )
+            })
             .collect();
         self.ingest_guest_items(PROCESSES_LABEL, PROCESSES_LIST_LABEL, items)
     }
@@ -445,7 +598,89 @@ impl HostedServer {
             h.gw.backend_mut().register_guest_file(id, path);
         }
         h.dispatch(deliveries);
+        // Bỏ khoá trước khi cập nhật panel `Ứng dụng` (hàm dưới tự khoá lại hub).
+        drop(h);
+        // **`KT-823`** — danh sách `*.elf` trong `Files (guest)` → panel `Ứng dụng`.
+        self.ingest_guest_apps(entries);
         applied
+    }
+
+    /// **`KT-823`** — cập nhật cửa sổ `Ứng dụng`: các tệp `*.elf` (loại `f`) phát hiện từ
+    /// `Files (guest)`, mỗi mục mang hành động `spawn` (giữ ảnh shell, khác `run`).
+    pub fn ingest_guest_apps(&self, entries: &[FsEntry]) -> usize {
+        let items: Vec<(Option<String>, Value, Vec<&'static str>)> = entries
+            .iter()
+            .filter(|e| e.kind == 'f' && e.name.ends_with(".elf"))
+            .take(MAX_GUEST_ITEMS)
+            .map(|e| {
+                (
+                    Some(e.name.clone()),
+                    Value::Text(format!("/{}", e.name)),
+                    GUEST_APP_ACTIONS.to_vec(),
+                )
+            })
+            .collect();
+        self.ingest_guest_items(APPS_WINDOW_LABEL, APPS_LIST_LABEL, items)
+    }
+
+    /// **`KT-823`** — cập nhật các `Role::Label` của cửa sổ `System` từ log console đã parse
+    /// (`uname`/`uptime`/`date`/`free`/`df`). Trường nào chưa có trong log thì giữ nguyên nhãn cũ.
+    /// Trả số nhãn đã cập nhật.
+    pub fn ingest_system_text(&self, info: &SystemInfo) -> usize {
+        let mut updates: Vec<(&str, String)> = Vec::new();
+        if let Some(uname) = &info.uname {
+            updates.push(("uname", uname.clone()));
+        }
+        if let Some(ms) = info.uptime_ms {
+            updates.push(("uptime", format!("{ms} ms")));
+        }
+        if let Some(date) = &info.date {
+            updates.push(("date", date.clone()));
+        }
+        if let Some((free, total)) = info.mem_kib {
+            updates.push(("RAM", format!("{free}/{total} KiB")));
+        }
+        if let Some((used, total)) = info.disk_blocks {
+            updates.push(("Disk", format!("{used}/{total} block")));
+        }
+        if updates.is_empty() {
+            return 0;
+        }
+        let Ok(mut h) = self.hub.lock() else {
+            return 0;
+        };
+        let mut changed = 0usize;
+        let deliveries = h.gw.with_tree(|tree| {
+            let Some(win) = tree
+                .snapshot()
+                .into_iter()
+                .find(|n| n.role == Role::Window && n.label.as_deref() == Some(SYSTEM_WINDOW_LABEL))
+                .map(|n| n.id)
+            else {
+                return;
+            };
+            for (label, value) in &updates {
+                let target = tree
+                    .snapshot()
+                    .into_iter()
+                    .find(|n| {
+                        n.role == Role::Label
+                            && n.parent == Some(win)
+                            && n.label.as_deref() == Some(*label)
+                    })
+                    .map(|n| n.id);
+                if let Some(id) = target {
+                    let same = tree
+                        .get(id)
+                        .is_some_and(|n| matches!(&n.value, Value::Text(t) if t == value));
+                    if !same && tree.update_node(id, |n| n.value = Value::Text(value.clone())) {
+                        changed += 1;
+                    }
+                }
+            }
+        });
+        h.dispatch(deliveries);
+        changed
     }
 
     /// Hạ tầng chung: tìm/tạo cửa sổ + `List` con theo nhãn, xoá mục cũ, thêm mục mới.
@@ -453,7 +688,7 @@ impl HostedServer {
         &self,
         window_label: &str,
         list_label: &str,
-        items: Vec<(Option<String>, Value)>,
+        items: Vec<(Option<String>, Value, Vec<&'static str>)>,
     ) -> usize {
         let Ok(mut h) = self.hub.lock() else {
             return 0;
@@ -499,10 +734,10 @@ impl HostedServer {
             {
                 tree.remove_subtree(child);
             }
-            for (label, value) in items {
+            for (label, value, actions) in items {
                 let label_ref = label.as_deref();
                 if tree
-                    .add_node(list, Role::ListItem, label_ref, value, &[])
+                    .add_node(list, Role::ListItem, label_ref, value, &actions)
                     .is_some()
                 {
                     applied += 1;

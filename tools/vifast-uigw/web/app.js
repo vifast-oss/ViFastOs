@@ -47,7 +47,7 @@
   }
 
   function setConnectedUi(connected) {
-    for (const id of ['term-in', 'btn-run', 'file-new', 'btn-file-create']) {
+    for (const id of ['term-in', 'btn-run', 'file-new', 'btn-file-create', 'app-spawn', 'btn-app-spawn']) {
       const el = $(id);
       if (el) el.disabled = !connected;
     }
@@ -204,6 +204,9 @@
     }
     renderGuestWindow('Processes', 'proc-list');
     renderGuestWindow('Files (guest)', 'guest-list');
+    // **KT-823** — panel `Ứng dụng` (`*.elf` từ Files (guest)) và cửa sổ `System`.
+    renderGuestWindow('Ứng dụng', 'apps-list');
+    renderSystemWindow();
   }
 
   function invokeAction(action, expectedVersion, label) {
@@ -249,7 +252,7 @@
       info.textContent = `${name}${val}`;
       li.append(info);
       const acts = item.actions || [];
-      if (acts.includes('open') || acts.includes('delete')) {
+      if (acts.includes('open') || acts.includes('delete') || acts.includes('kill') || acts.includes('spawn')) {
         const btns = document.createElement('div');
         btns.className = 'row';
         if (acts.includes('open')) {
@@ -275,9 +278,83 @@
           );
           btns.append(b);
         }
+        if (acts.includes('spawn')) {
+          // **KT-823** — ứng dụng `.elf`: `spawn <path>` (giữ ảnh shell, khác `run`).
+          const b = document.createElement('button');
+          b.textContent = 'Chạy (spawn)';
+          b.setAttribute('aria-label', `Chạy (spawn) ${name}`);
+          b.onclick = () => invokeAction(
+            { kind: 'Invoke', node: item.id, name: 'spawn', arg: { kind: 'None' } },
+            item.version,
+            `chạy ${name}`,
+          );
+          btns.append(b);
+        }
+        if (acts.includes('kill')) {
+          // **KT-823** — `kill <pid>`; policy bắt Agent/Remote phải chờ Local xác nhận.
+          const b = document.createElement('button');
+          b.textContent = 'Dừng';
+          b.className = 'danger';
+          b.setAttribute('aria-label', `Dừng ${name} (kill)`);
+          b.onclick = () => invokeAction(
+            { kind: 'Invoke', node: item.id, name: 'kill', arg: { kind: 'None' } },
+            item.version,
+            `dừng ${name}`,
+          );
+          btns.append(b);
+        }
         li.append(btns);
       }
       ul.append(li);
+    }
+  }
+
+  // **KT-823** — cửa sổ `System`: Label `uname`/`uptime`/`date`/`RAM`/`Disk` + Button
+  // `refresh`/`sync`/`reboot`/`shutdown`. Nút nguồn gửi đúng `Invoke{name}` theo schema.
+  function renderSystemWindow() {
+    const ul = $('system-list');
+    const btns = $('system-buttons');
+    if (!ul || !btns) return;
+    ul.innerHTML = '';
+    if (btns) btns.innerHTML = '';
+    let win = null;
+    for (const n of nodes.values()) {
+      if (n.role === 'Window' && n.label === 'System') {
+        win = n;
+        break;
+      }
+    }
+    if (!win) {
+      const li = document.createElement('li');
+      li.textContent = '(chưa có cửa sổ System)';
+      ul.append(li);
+      return;
+    }
+    for (const cid of win.children || []) {
+      const c = nodes.get(cid);
+      if (!c) continue;
+      if (c.role === 'Label') {
+        const li = document.createElement('li');
+        const k = document.createElement('span');
+        k.textContent = c.label || `#${c.id}`;
+        const v = document.createElement('span');
+        v.textContent = c.value && c.value.kind === 'Text' ? c.value.value : '';
+        li.append(k, v);
+        ul.append(li);
+      } else if (c.role === 'Button') {
+        for (const act of c.actions || []) {
+          const b = document.createElement('button');
+          b.textContent = c.label || act;
+          b.setAttribute('aria-label', `${c.label || act} (${act})`);
+          if (act === 'reboot' || act === 'shutdown') b.className = 'danger';
+          b.onclick = () => invokeAction(
+            { kind: 'Invoke', node: c.id, name: act, arg: { kind: 'None' } },
+            c.version,
+            `${c.label || act}`,
+          );
+          btns.append(b);
+        }
+      }
     }
   }
 
@@ -554,6 +631,31 @@
     }
     const aid = send({ kind: 'Invoke', node: list.id, name: 'create', arg: { kind: 'Text', value: name } }, list.version);
     if (aid !== null) inp.value = '';
+  };
+
+  // **KT-823** — ô nhập tuỳ chọn `spawn <path> [args]`: gửi qua nút Terminal (`run`) như người
+  // dùng gõ lệnh; thiếu tiền tố `spawn ` thì tự thêm. Không cắt/xoá gì nếu chưa gửi được.
+  $('app-form').onsubmit = (e) => {
+    e.preventDefault();
+    const inp = $('app-spawn');
+    const raw = inp.value.trim();
+    if (!raw) return;
+    if (!isOpen()) {
+      log('Chưa kết nối — chưa gửi lệnh spawn, giữ nguyên nội dung');
+      return;
+    }
+    const term = findTerminal();
+    if (!term) {
+      log('Chưa có nút Terminal để chạy spawn');
+      return;
+    }
+    const cmd = raw.startsWith('spawn ') ? raw : `spawn ${raw}`;
+    const aid = send({ kind: 'Invoke', node: term.id, name: 'run', arg: { kind: 'Text', value: cmd } }, null);
+    if (aid === null) {
+      log('Chưa gửi được lệnh spawn');
+      return;
+    }
+    inp.value = '';
   };
 
   setInterval(() => {

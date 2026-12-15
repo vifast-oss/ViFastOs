@@ -56,6 +56,11 @@ impl LiveGuestWorkspace {
     pub fn set_command_sink(&mut self, sink: Box<dyn CommandSink>) {
         self.inner.set_command_sink(sink);
     }
+
+    /// **`KT-823`** — gửi lệnh shell thẳng ra console guest (nút `System`/`kill`/`spawn`).
+    pub fn send_guest_command(&mut self, cmd: &str) -> Result<(), String> {
+        self.inner.send_guest_command(cmd)
+    }
 }
 
 impl AppBackend for LiveGuestWorkspace {

@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 
 use vifast_gateway_core::{CommandSink, DemoWorkspace, Policy};
 use vifast_uigw::bridge::{
-    parse_ls_count, parse_ls_text, parse_ps_text, ps_event, Bridge, FsEntry, HexFrameScanner,
-    BRIDGE_ACTOR,
+    parse_ls_count, parse_ls_text, parse_ps_text, parse_system_text, ps_event, Bridge, FsEntry,
+    HexFrameScanner, SystemInfo, BRIDGE_ACTOR,
 };
 use vifast_uigw::server::HostedServer;
 
@@ -36,6 +36,7 @@ fn usage() {
     eprintln!(
         "dùng: vifast-uigw hub [--bind 127.0.0.1:8787] [--serial tcp:HOST:PORT]\n  \
          [--ps-cmd 'ps\\n'] [--ps-every-ms MS] [--ls-every-ms MS] [--ls-cmd 'ls\\n']\n  \
+         [--sys-every-ms MS]\n  \
          [--log tệp] [--audit-log tệp] [--root NHÃN] [--timeout-ms MS] [--demo-workspace]\n  \
          (--serial mặc định dùng LiveGuestWorkspace sạch; --demo-workspace giữ workspace demo\n  \
          có README.txt/notes.txt cho harness G4b/G4c)"
@@ -44,6 +45,10 @@ fn usage() {
 
 /// Cửa sổ chờ prompt tối đa trước khi gửi lệnh browser dù chưa thấy `shell>` mới `[TK]`.
 const PROMPT_WAIT_MAX: Duration = Duration::from_millis(1500);
+
+/// **`KT-823`** — chu kỳ poll `System` (`free`/`df`/`uptime`/`date`) mặc định `[TK]`; `uname` chỉ
+/// hỏi một lần sau khi `shell>` xuất hiện lần đầu. Nút `Làm mới` gửi lại bốn lệnh poll ngay.
+const SYSTEM_POLL_MS: u64 = 8_000;
 
 /// Có được gửi lệnh browser xuống console không: shell đã in `shell>` (`prompt_ready`), hoặc lệnh
 /// đã chờ đủ [`PROMPT_WAIT_MAX`] kể từ lúc vào hàng đợi (hub nối muộn vào console đã in sẵn
@@ -63,6 +68,7 @@ pub fn run(args: &[String]) -> ExitCode {
     let mut ps_every_ms: Option<u64> = None;
     let mut ls_every_ms: Option<u64> = None;
     let mut ls_cmd: Option<String> = None;
+    let mut sys_every_ms: Option<u64> = None;
     let mut audit_log: Option<String> = None;
     // **`KT-821`** — `hub --serial` mặc định là OS thật (`LiveGuestWorkspace`); cờ này giữ workspace
     // demo cũ cho harness cần `README.txt`/`notes.txt` (vd. `tools/uigw-live.sh --all` G4b/G4c).
@@ -126,6 +132,10 @@ pub fn run(args: &[String]) -> ExitCode {
                 ls_cmd = need(i).map(|s| crate::bridge_cli::unescape(&s));
                 i += 2;
             }
+            "--sys-every-ms" => {
+                sys_every_ms = need(i).and_then(|v| v.parse().ok());
+                i += 2;
+            }
             "--demo-workspace" => {
                 demo_workspace = true;
                 i += 1;
@@ -182,6 +192,7 @@ pub fn run(args: &[String]) -> ExitCode {
                 ps_every_ms,
                 ls_cmd,
                 ls_every_ms,
+                sys_every_ms,
             )
         });
     }
@@ -204,6 +215,7 @@ fn pump(
     ps_every_ms: Option<u64>,
     ls_cmd: Option<String>,
     ls_every_ms: Option<u64>,
+    sys_every_ms: Option<u64>,
 ) {
     let mut chan = match Chan::connect(serial, timeout_ms) {
         Ok(c) => c,
@@ -248,6 +260,15 @@ fn pump(
     // nội bộ xếp thêm lệnh vào UART khi guest còn bận: nếu không, output các lệnh xếp hàng lệch
     // pha với cờ "lệnh người dùng đang chạy" và bảng poll lọt vào Terminal.
     let mut awaiting_prompt: usize = 0;
+    // **`KT-823`** — dashboard `System`: `uname` hỏi đúng một lần sau khi thấy `shell>` lần đầu
+    // (hoặc `bootstrap` khi hub nối muộn); `free`/`df`/`uptime`/`date` theo chu kỳ thưa
+    // (`SYSTEM_POLL_MS` / `--sys-every-ms`), lần đầu ngay khi prompt sẵn. Nút `Làm mới` gửi lại
+    // bốn lệnh này qua `CommandSink` (đi như lệnh người dùng).
+    let sys_poll = Duration::from_millis(sys_every_ms.unwrap_or(SYSTEM_POLL_MS).max(200));
+    let mut uname_sent = false;
+    let mut next_sys = Instant::now();
+    let mut sys_queue: VecDeque<&'static str> = VecDeque::new();
+    let mut last_system = SystemInfo::default();
     let mut buf = [0u8; 4096];
     let mut scanner = HexFrameScanner::new();
 
@@ -300,6 +321,35 @@ fn pump(
             queued_cmds.push_back(line);
             if queued_since.is_none() {
                 queued_since = Some(Instant::now());
+            }
+        }
+        // **`KT-823`** — poll hệ thống nhường hàng đợi lệnh người dùng (`queued_cmds` vừa nạp ở
+        // trên): chỉ gửi khi không còn lệnh browser chờ, không trong cửa sổ hold sau lệnh người
+        // dùng, và shell đã in lại `shell>`. Mỗi nhịp tối đa một lệnh để mỗi lệnh có prompt riêng.
+        let sys_hold_ok = hold_polls_until.is_none_or(|t| Instant::now() >= t);
+        if queued_cmds.is_empty() && sys_hold_ok {
+            if !uname_sent
+                && (prompt_ready || bootstrap)
+                && (awaiting_prompt == 0 || bootstrap)
+                && chan.write_all(b"uname\n").is_ok()
+            {
+                uname_sent = true;
+                prompt_ready = false;
+                awaiting_prompt += 1;
+            }
+            if prompt_ready && awaiting_prompt == 0 {
+                if sys_queue.is_empty() && Instant::now() >= next_sys {
+                    sys_queue.extend(["free", "df", "uptime", "date"]);
+                    next_sys = Instant::now() + sys_poll;
+                }
+                if let Some(cmd) = sys_queue.pop_front() {
+                    let line = format!("{cmd}\n");
+                    if chan.write_all(line.as_bytes()).is_err() {
+                        break;
+                    }
+                    prompt_ready = false;
+                    awaiting_prompt += 1;
+                }
             }
         }
         // **Trước** poll: nếu để poll tiêu mất `prompt_ready`, lệnh browser chờ đói vĩnh viễn.
@@ -402,6 +452,16 @@ fn pump(
                         println!("# hub: fs n={} events={ok}", fs.len());
                         last_files = fs;
                     }
+                }
+                // **`KT-823`** — cập nhật cửa sổ `System` từ kết quả shell trong log đầy đủ (không
+                // đi qua bộ lọc Terminal). Chỉ đẩy khi có trường thay đổi.
+                let sys = parse_system_text(&text_all);
+                if sys != last_system {
+                    let labels = srv.ingest_system_text(&sys);
+                    if labels > 0 {
+                        println!("# hub: system labels={labels}");
+                    }
+                    last_system = sys;
                 }
                 if let Err(e) = log.text(&text) {
                     eprintln!("# hub: lỗi ghi log: {e}");

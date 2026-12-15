@@ -413,5 +413,72 @@ pub fn ps_event(entries: &[PsEntry], root_label: &str) -> Event {
     }
 }
 
+/// **`KT-823`** — thông tin hệ thống đọc từ log console thật của shell sản phẩm (cùng nguồn với
+/// `uname`/`uptime`/`date`/`free`/`df` trong `user/programs/shell.rs` + `shell_cmds.rs`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SystemInfo {
+    /// `# shell: uname ViFastOs <arch> bootinfo-v3` → `ViFastOs <arch> bootinfo-v3`.
+    pub uname: Option<String>,
+    /// `# shell: uptime ms=<n>`.
+    pub uptime_ms: Option<u64>,
+    /// Phần sau `# shell: date ` — `epoch=<s> utc=YYYY-MM-DDTHH:MM:SSZ`, hoặc `err=…` khi không
+    /// có RTC (shell in `# shell: date err=18 name=NotSupported`).
+    pub date: Option<String>,
+    /// `# shell: free <free>/<total> KiB` → `(free, total)` (KiB).
+    pub mem_kib: Option<(u64, u64)>,
+    /// `# shell: df <used>/<total> block` → `(used, total)` (block dữ liệu).
+    pub disk_blocks: Option<(u64, u64)>,
+}
+
+impl SystemInfo {
+    /// Chưa đọc được trường nào (log chưa có lệnh hệ thống nào).
+    pub fn is_empty(&self) -> bool {
+        self.uname.is_none()
+            && self.uptime_ms.is_none()
+            && self.date.is_none()
+            && self.mem_kib.is_none()
+            && self.disk_blocks.is_none()
+    }
+}
+
+/// Phân tích các dòng kết quả thật của shell trong log console: `uname`, `uptime`, `date`, `free`,
+/// `df`. Mỗi trường lấy **lần xuất hiện gần nhất**; dòng lỗi của `free`/`df` (`khong san sang`,
+/// `loi code=…`) không ghi đè giá trị hợp lệ trước đó — không đoán, thiếu marker ⇒ `None`.
+pub fn parse_system_text(text: &str) -> SystemInfo {
+    let mut info = SystemInfo::default();
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("# shell: uname ") {
+            let value = rest.trim();
+            if !value.is_empty() {
+                info.uname = Some(String::from(value));
+            }
+        } else if let Some(rest) = line.strip_prefix("# shell: uptime ms=") {
+            if let Ok(ms) = rest.trim().parse::<u64>() {
+                info.uptime_ms = Some(ms);
+            }
+        } else if let Some(rest) = line.strip_prefix("# shell: date ") {
+            let value = rest.trim();
+            if value.starts_with("epoch=") || value.starts_with("err=") {
+                info.date = Some(String::from(value));
+            }
+        } else if let Some(rest) = line.strip_prefix("# shell: free ") {
+            if let Some(pair) = parse_pair(rest.trim().strip_suffix("KiB").map(str::trim)) {
+                info.mem_kib = Some(pair);
+            }
+        } else if let Some(rest) = line.strip_prefix("# shell: df ") {
+            if let Some(pair) = parse_pair(rest.trim().strip_suffix("block").map(str::trim)) {
+                info.disk_blocks = Some(pair);
+            }
+        }
+    }
+    info
+}
+
+/// `"a/b"` → `(a, b)`; thiếu, không phải số, hoặc lẻ ⇒ `None`.
+fn parse_pair(value: Option<&str>) -> Option<(u64, u64)> {
+    let (a, b) = value?.split_once('/')?;
+    Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
+}
+
 /// Actor mặc định cho kết nối loopback của bridge (R4: `Local` chỉ cho loopback).
 pub const BRIDGE_ACTOR: Actor = Actor::Local;

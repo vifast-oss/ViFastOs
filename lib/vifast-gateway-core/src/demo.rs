@@ -86,6 +86,20 @@ impl DemoWorkspace {
         self.sink = Some(sink);
     }
 
+    /// **`KT-823`** — gửi một lệnh shell thẳng ra console guest qua [`CommandSink`] (nút
+    /// `System`/`kill`/`spawn` do tầng hub gọi). Không có sink ⇒ `Err` rõ ràng, không giả vờ gửi.
+    pub fn send_guest_command(&mut self, cmd: &str) -> Result<(), String> {
+        match self.sink.as_mut() {
+            Some(sink) => {
+                sink.send_command(cmd);
+                Ok(())
+            }
+            None => Err(String::from(
+                "chưa nối console guest (CommandSink) — không gửi được lệnh",
+            )),
+        }
+    }
+
     fn seed_file(&mut self, tree: &mut TreeStore, name: &str, content: &str) -> Option<NodeId> {
         let id = tree.add_node(
             self.files_list_node,
