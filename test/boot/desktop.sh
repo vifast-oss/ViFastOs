@@ -14,6 +14,11 @@
 # (bàn phím ảo QEMU — không qua UART) và đòi:
 #
 #   * serial xuất hiện `# shell: echo term-ok` (phím đồ hoạ đi trọn đường vào `shell`);
+#   * **`KT-830`** — phím điều hướng qua `sendkey` thi hành máy trạng thái desktop trong
+#     `termsrv` (`DesktopState`): `tab` ⇒ `# desktop: focus panel=Files index=0`, `down` ⇒
+#     `# desktop: select panel=Files index=1`, `ret` ⇒ `# desktop: confirm=open …` rồi
+#     `ret` lần hai ⇒ `# desktop: confirm=ok …` (renderer đa panel ở host test
+#     `user/gpusrv/tests/render.rs`);
 #   * serial liệt kê tệp đã seed trên đĩa FS (`hello.txt` + dòng `# shell: ls n=…`);
 #   * `screendump` PPM được `term_ppm.py` chấm **cấu trúc** (bảng màu đóng, mực chữ
 #     ≥ 3.000 pixel trên ≥ 8 hàng / ≥ 100 ô, không lem ngoài lưới) — không so từng bit
@@ -160,6 +165,39 @@ sock.close()
 PYEOF
 }
 
+# Gõ **một** phím đơn qua monitor (tab/down/ret/esc) — cho ca `KT-830` (phím không phải ký tự).
+sendkey_once() { # <tên phím QEMU>
+    "$PYTHON" - "$SOCK" "$1" <<'PYEOF'
+import socket, sys, time
+
+sock_path, key = sys.argv[1], sys.argv[2]
+end = time.monotonic() + 10.0
+sock = None
+while time.monotonic() < end:
+    try:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(5.0)
+        sock.connect(sock_path)
+        break
+    except OSError:
+        time.sleep(0.02)
+        sock = None
+if sock is None:
+    print("sendkey_once: không nối được monitor", file=sys.stderr)
+    sys.exit(1)
+buf = b""
+while b"(qemu)" not in buf:
+    chunk = sock.recv(4096)
+    if not chunk:
+        print("sendkey_once: monitor đóng sớm", file=sys.stderr)
+        sys.exit(1)
+    buf += chunk
+sock.sendall(("sendkey %s\n" % key).encode())
+time.sleep(0.15)
+sock.close()
+PYEOF
+}
+
 wait_for() { # <log> <mẫu grep -a> <pid>
     local waited=0
     while [ "$waited" -lt "$TIMEOUT_DS" ]; do
@@ -202,6 +240,24 @@ boot_positive() {
     if [ "$rc" = 0 ]; then
         type_via_monitor "ls" >>"$KBD_POS_LOG" 2>&1 || rc=1
         wait_for "$POS_LOG" '# shell: ls n=' "$pid" || rc=1
+    fi
+    # **`KT-830`** — phím điều hướng: Tab đổi focus sang Files, Down chọn mục 1, Ret mở
+    # Confirm, Ret lần hai chấp nhận (mọi dòng bằng chứng in từ UiAction trong termsrv).
+    if [ "$rc" = 0 ]; then
+        sendkey_once "tab" >>"$KBD_POS_LOG" 2>&1 || rc=1
+        wait_for "$POS_LOG" 'desktop: focus panel=Files index=0$' "$pid" || rc=1
+    fi
+    if [ "$rc" = 0 ]; then
+        sendkey_once "down" >>"$KBD_POS_LOG" 2>&1 || rc=1
+        wait_for "$POS_LOG" 'desktop: select panel=Files index=1$' "$pid" || rc=1
+    fi
+    if [ "$rc" = 0 ]; then
+        sendkey_once "ret" >>"$KBD_POS_LOG" 2>&1 || rc=1
+        wait_for "$POS_LOG" 'desktop: confirm=open panel=Files index=1$' "$pid" || rc=1
+    fi
+    if [ "$rc" = 0 ]; then
+        sendkey_once "ret" >>"$KBD_POS_LOG" 2>&1 || rc=1
+        wait_for "$POS_LOG" 'desktop: confirm=ok panel=Files index=1$' "$pid" || rc=1
     fi
     if [ "$rc" = 0 ]; then
         "$PYTHON" "$HERE/lib/screendump.py" "$SOCK" "$SHOT" "$LOGDIR/desktop-shot.json" \
@@ -258,6 +314,10 @@ main() {
     has "$POS_LOG" '^# shell: echo term-ok$'; tap $? "phím đồ hoạ sendkey echo term-ok tới shell (qua termsrv term.get)"
     has "$POS_LOG" '# shell: ls n='; tap $? "shell ls qua phím đồ hoạ trả lời danh sách FS"
     has "$POS_LOG" 'hello.txt'; tap $? "danh sách FS chứa tệp đã seed (hello.txt)"
+    has "$POS_LOG" 'desktop: focus panel=Files index=0$'; tap $? "KT-830: Tab đổi focus sang panel Files (UiAction)"
+    has "$POS_LOG" 'desktop: select panel=Files index=1$'; tap $? "KT-830: Down chọn mục 1 trong panel Files"
+    has "$POS_LOG" 'desktop: confirm=open panel=Files index=1$'; tap $? "KT-830: Ret mở Confirm cho mục đã chọn"
+    has "$POS_LOG" 'desktop: confirm=ok panel=Files index=1$'; tap $? "KT-830: Ret lần hai chấp nhận Confirm"
     if [ "$pos_rc" = 0 ] && [ -f "$SHOT" ]; then
         "$PYTHON" "$HERE/term_ppm.py" "$SHOT" >"$LOGDIR/desktop-ppm.log" 2>&1
         tap $? "screendump PPM đạt kiểm cấu trúc term_ppm.py (màu đóng, mực chữ, lưới sạch)"

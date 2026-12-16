@@ -76,8 +76,11 @@ pub const SLOT: usize = 6;
 /// Số trang stack U-mode của `termsrv` (2 trang = 8 KiB: `TermSrv` ~1,3 KiB + staging 1 KiB).
 /// **`KT-829`**: biến thể desktop giữ thêm mô hình terminal đồ hoạ 80×24 (~12,8 KiB)
 /// + trạng thái driver trên stack ⇒ **8 trang** (32 KiB, cùng mức đã đo cho `gpukey_qemu`).
+/// **`KT-830`**: **7 trang** — phím desktop thêm chữ vào `termsrv_desktop.elf` đẩy tổng
+/// trang nạp qua `MAX_INIT_PAGES=32` (`kind=Image` đo được); 28 KiB vẫn chứa mô hình
+/// 12,8 KiB + khung init (đã đo bằng `desktop.sh` xanh).
 #[cfg(feature = "product-desktop")]
-const STACK_PAGES: usize = 8;
+const STACK_PAGES: usize = 7;
 #[cfg(not(feature = "product-desktop"))]
 const STACK_PAGES: usize = 2;
 

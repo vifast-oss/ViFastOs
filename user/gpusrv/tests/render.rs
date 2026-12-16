@@ -17,7 +17,11 @@
 //! bảng font; (C) ca âm — cây rỗng/thiếu Window, text vượt biên, `stride` sai ⇒ không panic,
 //! không ghi tràn, kết quả tường minh (`RenderError`/`windows=0`).
 
-use vifast_gpusrv::render::{render_tree, COLOR_FG_TERM, WIN_W, WIN_X, WIN_Y};
+use vifast_gpusrv::render::{
+    demo_desktop_tree, focus_change_rects, panel_rects, render_desktop, render_tree,
+    ui_key_from_bytes, DesktopState, UiAction, UiKey, COLOR_FG_TERM, COLOR_FOCUS, COLOR_STATUS_BG,
+    PANEL_FILES, PANEL_TERMINAL, WIN_W, WIN_X, WIN_Y,
+};
 use vifast_ui_proto::{Node, Role, Value};
 use vifast_virtio::gpu::{
     get_pixel, glyph16, glyph16_or_fallback, glyph16_pixel, COLOR_BLACK, COLOR_WHITE, GLYPH16_H,
@@ -372,4 +376,179 @@ fn nhan_window_dai_van_hien_trong_cua_so() {
         ink > 0,
         "tiêu đề cửa sổ dài ra 0 pixel: nhãn phải được CẮT theo bề ngang, không bị bỏ cả khối"
     );
+}
+
+// ------------------------------------------------------------------ KT-830: desktop đa panel
+
+fn rects_overlap(a: &vifast_virtio::gpu::Rect, b: &vifast_virtio::gpu::Rect) -> bool {
+    a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+}
+
+#[test]
+fn kt830_panels_disjoint_inside_and_all_drawn() {
+    let rects = panel_rects(W, H);
+    for r in &rects {
+        assert!(!r.is_empty(), "panel rỗng: {r:?}");
+        assert!(
+            r.right() <= W as u32 && r.bottom() <= H as u32,
+            "panel tràn khung: {r:?}"
+        );
+    }
+    for i in 0..rects.len() {
+        for j in (i + 1)..rects.len() {
+            assert!(
+                !rects_overlap(&rects[i], &rects[j]),
+                "panel {i} đè panel {j}: {:?} vs {:?}",
+                rects[i],
+                rects[j]
+            );
+        }
+    }
+    let mut buf = fb();
+    let stats = render_desktop(
+        &mut buf,
+        W,
+        H,
+        STRIDE,
+        &demo_desktop_tree(),
+        "ViFast desktop",
+        &DesktopState::new(),
+    )
+    .expect("vẽ desktop đa panel");
+    assert_eq!(stats.windows, 3, "ba cửa sổ Terminal/Files/Processes");
+    assert_eq!(stats.panels, 3);
+    assert!(!stats.confirm);
+    // Status bar ở đáy khung phải được tô màu riêng.
+    let status_px = get_pixel(&buf, W, H, STRIDE, 8, H - 4).expect("pixel status bar");
+    assert_eq!(
+        status_px, COLOR_STATUS_BG,
+        "status bar phải có nền riêng ở đáy khung"
+    );
+}
+
+#[test]
+fn kt830_focus_change_dirty_rects_are_panel_sized() {
+    let rects = panel_rects(W, H);
+    let dirty = focus_change_rects(W, H, PANEL_TERMINAL, PANEL_FILES);
+    assert_eq!(dirty[0], rects[PANEL_TERMINAL]);
+    assert_eq!(dirty[1], rects[PANEL_FILES]);
+    let frame_area = (W * H) as u64;
+    for r in &dirty {
+        let area = u64::from(r.width) * u64::from(r.height);
+        assert!(
+            area * 2 < frame_area,
+            "dirty rect phải hẹp hơn nửa khung: {r:?}"
+        );
+    }
+    assert!(!rects_overlap(&dirty[0], &dirty[1]));
+}
+
+#[test]
+fn kt830_key_bytes_and_state_machine() {
+    assert_eq!(ui_key_from_bytes(b"\t"), Some(UiKey::Tab));
+    assert_eq!(ui_key_from_bytes(b"\x1b[A"), Some(UiKey::Up));
+    assert_eq!(ui_key_from_bytes(b"\x1b[B"), Some(UiKey::Down));
+    assert_eq!(ui_key_from_bytes(b"\r"), Some(UiKey::Enter));
+    assert_eq!(ui_key_from_bytes(b"\n"), Some(UiKey::Enter));
+    assert_eq!(ui_key_from_bytes(b"\x1b"), Some(UiKey::Esc));
+    assert_eq!(ui_key_from_bytes(b"a"), None);
+    assert_eq!(ui_key_from_bytes(b""), None);
+
+    let counts = [0usize, 2, 2];
+    let mut st = DesktopState::new();
+    assert_eq!(st.focus, PANEL_TERMINAL);
+    // Tab vòng focus 0 -> 1 -> 2 -> 0.
+    assert_eq!(
+        st.on_key(UiKey::Tab, counts),
+        Some(UiAction::FocusChanged { from: 0, to: 1 })
+    );
+    assert_eq!(
+        st.on_key(UiKey::Tab, counts),
+        Some(UiAction::FocusChanged { from: 1, to: 2 })
+    );
+    assert_eq!(
+        st.on_key(UiKey::Tab, counts),
+        Some(UiAction::FocusChanged { from: 2, to: 0 })
+    );
+    // Down/Up bão hoà ở biên danh sách của panel đang focus.
+    let _ = st.on_key(UiKey::Tab, counts); // -> Files
+    assert_eq!(
+        st.on_key(UiKey::Down, counts),
+        Some(UiAction::SelectionChanged {
+            panel: PANEL_FILES,
+            index: 1
+        })
+    );
+    assert_eq!(
+        st.on_key(UiKey::Down, counts),
+        None,
+        "đã ở mục cuối ⇒ không đổi"
+    );
+    assert_eq!(
+        st.on_key(UiKey::Up, counts),
+        Some(UiAction::SelectionChanged {
+            panel: PANEL_FILES,
+            index: 0
+        })
+    );
+    assert_eq!(
+        st.on_key(UiKey::Up, counts),
+        None,
+        "đã ở mục đầu ⇒ không đổi"
+    );
+}
+
+#[test]
+fn kt830_confirm_open_accept_and_dialog_pixels() {
+    let counts = [0usize, 2, 2];
+    let mut st = DesktopState::new();
+    let _ = st.on_key(UiKey::Tab, counts); // focus Files
+    let _ = st.on_key(UiKey::Down, counts); // chọn mục 1
+    assert_eq!(
+        st.on_key(UiKey::Enter, counts),
+        Some(UiAction::ConfirmOpened {
+            panel: PANEL_FILES,
+            index: 1
+        })
+    );
+    assert!(st.confirm.is_some());
+
+    let nodes = demo_desktop_tree();
+    let mut buf = fb();
+    let stats = render_desktop(&mut buf, W, H, STRIDE, &nodes, "T", &st).expect("vẽ kèm Confirm");
+    assert!(stats.confirm, "stats phải báo dialog đang mở");
+    // Góc trên-trái dialog căn giữa khung (360x112 tại 640x480 ⇒ x=140, y=184): viền focus.
+    let corner = get_pixel(&buf, W, H, STRIDE, 140, 184).expect("góc dialog");
+    assert_eq!(
+        corner, COLOR_FOCUS,
+        "dialog Confirm phải có viền focus ở góc trên-trái"
+    );
+
+    assert_eq!(
+        st.on_key(UiKey::Enter, counts),
+        Some(UiAction::ConfirmAccepted {
+            panel: PANEL_FILES,
+            index: 1
+        })
+    );
+    assert!(st.confirm.is_none());
+    let mut buf2 = fb();
+    render_desktop(&mut buf2, W, H, STRIDE, &nodes, "T", &st).expect("vẽ sau khi đóng Confirm");
+    let corner2 = get_pixel(&buf2, W, H, STRIDE, 140, 184).expect("ô giữa khung");
+    assert_ne!(
+        corner2, COLOR_FOCUS,
+        "đóng Confirm ⇒ góc dialog không còn viền focus"
+    );
+
+    // Esc huỷ dialog đang mở.
+    let _ = st.on_key(UiKey::Enter, counts);
+    assert!(st.confirm.is_some());
+    assert_eq!(
+        st.on_key(UiKey::Esc, counts),
+        Some(UiAction::ConfirmCancelled {
+            panel: PANEL_FILES,
+            index: 1
+        })
+    );
+    assert!(st.confirm.is_none());
 }

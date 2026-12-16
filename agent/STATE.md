@@ -22,9 +22,9 @@ G5            : ĐẠT mức **host + guest** — `render --out ui.svg|ui.png`: 
                 (`gpusrv::render`) vẽ cùng cây và xanh trong cổng (PPM riêng `ui.ppm`, `ui_ppm.py`); `--from-log` phát lại log không cần QEMU.
 KIẾN TRÚC     : 5 tầng + Lõi Kép (`StaticStore` + `UntypedStore`), 0 driver trong kernel, 3 arch + UEFI, `spawn` 0-ABI (`KT-731`),
 K6            : 19 ĐẠT / 2 MỘT PHẦN (`N1`, `N3`) / 0 KHÔNG / 1 N/A — bảng `agent/JOURNAL/K6-EVIDENCE-CURRENT.md`.
-TASK          : **68 DONE trong QUEUE** (68 task); U1 `KT-820…KT-824` DONE; **U2: `KT-825`, `KT-740`, `KT-826`, `KT-827`, `KT-828` DONE**; `KT-741` DONE (host+guest, `DM-16`);
-                **READY**: `KT-742` (dep `KT-741` xong), `KT-830` (dep `KT-829` xong); `KT-829` DONE (U3 `product-desktop`, `desktop.sh` 11/11); `KT-833` DONE (soak 7/7 `@9dbb15c1`);
-                **BLOCKED**: `KT-831` (chờ `KT-830`), `KT-732`; `DM-08` chờ A0.
+TASK          : **69 DONE trong QUEUE** (69 task); U1 `KT-820…KT-824` DONE; **U2: `KT-825`, `KT-740`, `KT-826`, `KT-827`, `KT-828` DONE**; `KT-741` DONE (host+guest, `DM-16`);
+                **READY**: `KT-742` (dep `KT-741` xong), `KT-831` (dep `KT-830`+`KT-741` xong); `KT-830` DONE (renderer desktop đa panel, `desktop.sh` 15/15); `KT-829` DONE (U3 `product-desktop`, `desktop.sh` 11/11); `KT-833` DONE (soak 7/7 `@9dbb15c1`);
+                **BLOCKED**: `KT-732`; `DM-08` chờ A0.
 ĐANG CHẠY    : **U2 cụm kernel ĐÓNG**: `KT-825` (`DM-02`), `KT-740` M2/M3 (`termsrv` server + shell client), `KT-826` (`DM-13`: pool spawn 4 ô `7..10`,
                 thu hồi/`ps`/`kill`/`wait`/`reap` sạch, `prime_object_slots` General-only xử lý trần VSpace<255; `spawn.sh` 93 checks, `product-general` 34/34,
                 `product-smp` 56/56), `KT-827` (`DM-14`), `KT-828` (`KeyEvent`); `KT-741` host (`FilesService` trên `fs.vidl`, `--fs-sync` 2 client + `last_seq`).

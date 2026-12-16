@@ -101,6 +101,8 @@ use alloc::boxed::Box;
 #[cfg(desktop_gpu)]
 use vifast_gpusrv::dev as gdev;
 #[cfg(desktop_gpu)]
+use vifast_gpusrv::render::{panel_name, ui_key_from_bytes, DesktopState, UiAction, UiKey};
+#[cfg(desktop_gpu)]
 use vifast_gpusrv::term::{Term, EMPTY as TERM_EMPTY};
 #[cfg(desktop_gpu)]
 use vifast_gpusrv::{
@@ -445,6 +447,9 @@ struct Desktop {
     kbd_dma: DmaArena,
     input: InputSrv,
     term_in: TermIn,
+    /// **`KT-830`** — máy trạng thái desktop thường trú (focus/chọn/Confirm) cho phím
+    /// điều hướng; panel Terminal giữ đường shell nguyên văn (xem [`Desktop::poll_keyboard`]).
+    ui: DesktopState,
     flush_errors: u64,
     ioas_gpu: i64,
     ioas_kbd: i64,
@@ -685,6 +690,7 @@ impl Desktop {
             kbd_dma,
             input,
             term_in: TermIn::new(),
+            ui: DesktopState::new(),
             flush_errors: 0,
             ioas_gpu: match ioas_gpu {
                 Some(domain) => domain as i64,
@@ -719,7 +725,18 @@ impl Desktop {
     /// Đẩy mọi sự kiện bàn phím đang chờ vào hàng đợi input của `termsrv` (poll không chặn,
     /// gọi ở hai điểm vét ring của vòng serve). Byte sinh bởi [`TermIn`] (KT-828: phím
     /// điều hướng/thành phần) đi đúng đường `term.get` của `shell` như phím UART.
+    ///
+    /// **`KT-830`** — phím desktop (`Tab`/mũi tên/`Enter`/`Esc` qua
+    /// [`ui_key_from_bytes`]) thi hành trên [`DesktopState`] thường trú **trước** khi tới
+    /// shell, và in dòng bằng chứng `# desktop: …` nguyên văn từ [`UiAction`]: Tab luôn
+    /// đổi focus; `Up`/`Down` chỉ chặn khi focus không phải Terminal (hoặc Confirm đang
+    /// mở); `Enter` mở/chấp nhận Confirm; `Esc` chặn khi Confirm mở. Mọi phím/chuỗi còn
+    /// lại (gồm `Enter` ở panel Terminal) đi nguyên văn xuống shell như trước. Số mục
+    /// từng panel lấy từ cây mẫu [`vifast_gpusrv::render::demo_desktop_tree`] (Terminal
+    /// không có mục chọn được ⇒ 0).
     fn poll_keyboard(&mut self, srv: &mut TermSrv, input_bytes: &mut u64) {
+        // Số mục chọn được của demo_desktop_tree: Terminal 0, Files 2, Processes 2.
+        const COUNTS: [usize; 3] = [0, 2, 2];
         loop {
             match self.input.poll(&mut self.kbd_bus, &mut self.kbd_dma) {
                 Poll::Event(event) => {
@@ -729,10 +746,34 @@ impl Desktop {
                     let n = usize::try_from((status >> 8) & 0x00FF_FFFF)
                         .unwrap_or(0)
                         .min(buf.len());
-                    if n > 0 {
-                        let accepted = srv.push_input(&buf[..n]);
-                        *input_bytes += accepted as u64;
+                    if n == 0 {
+                        continue;
                     }
+                    if let Some(key) = ui_key_from_bytes(&buf[..n]) {
+                        let confirm_open = self.ui.confirm.is_some();
+                        // Chặn: Tab luôn; Confirm mở ⇒ nuốt mọi phím desktop (modal trong
+                        // on_key chỉ thi hành Enter/Esc); focus ngoài Terminal ⇒ phím
+                        // chọn/mở khi panel có mục. Esc không chặn khi không có Confirm.
+                        let intercepted = key == UiKey::Tab
+                            || confirm_open
+                            || (self.ui.focus != 0
+                                && COUNTS[self.ui.focus] > 0
+                                && key != UiKey::Esc);
+                        if intercepted {
+                            if let Some(action) = self.ui.on_key(key, COUNTS) {
+                                let (event, panel, index) = action.log_fields();
+                                term_line!(
+                                    "desktop: {} panel={} index={}",
+                                    event,
+                                    panel_name(panel),
+                                    index
+                                );
+                            }
+                            continue;
+                        }
+                    }
+                    let accepted = srv.push_input(&buf[..n]);
+                    *input_bytes += accepted as u64;
                 }
                 Poll::NoInput => break,
             }

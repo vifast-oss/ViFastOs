@@ -15,9 +15,11 @@
 //!   biên thì bỏ qua có giới hạn, không panic, không ghi tràn.
 //!
 //! Renderer *thường trú* hai chiều (nhận event sống từ host/shell, phím → `Action`) là
-//! `DM-02`/`DM-04` (cần ô tiến trình + cap cho rig GPU ⇒ chạm `kernel/`/`spec/`) — cố ý
-//! **không** nằm trong lát này (`D2-371`). Lát này chứng minh đúng một điều bằng pixel thật:
-//! cây Semantic UI vẽ được trong guest bằng đúng font/flush đã đo trên QEMU.
+//! `DM-02`/`DM-04` (cần ô tiến trình + cap cho rig GPU ⇒ chạm `kernel/`/`spec/`).
+//! **`KT-830`** nâng module này thành renderer desktop thường trú **đa panel**
+//! ([`render_desktop`]: status bar + Terminal/Files/Processes + focus + Confirm nổi +
+//! dirty-rect theo panel + [`DesktopState`] phím→hành động); [`render_tree`] one-shot ở
+//! trên giữ nguyên cho bằng chứng pixel `KT-754`/`KT-757`.
 
 use alloc::format;
 use alloc::string::String;
@@ -40,6 +42,34 @@ pub const COLOR_FG_TERM: u32 = bgra(155, 228, 155);
 pub const COLOR_FG_MID: u32 = bgra(158, 203, 255);
 /// Màu chữ ListItem (khớp host `YELLOW`).
 pub const COLOR_FG_ITEM: u32 = bgra(230, 211, 138);
+/// Màu viền **đang focus** + viền dialog Confirm (`KT-830`): vàng nổi trên tông khung.
+pub const COLOR_FOCUS: u32 = bgra(255, 213, 74);
+/// Màu nền status bar dưới cùng (`KT-830`).
+pub const COLOR_STATUS_BG: u32 = bgra(21, 27, 38);
+
+/// Số panel desktop (`KT-830`): Terminal / Files / Processes — ba cửa sổ đầu tiên của cây
+/// theo thứ tự mảng lần lượt chiếm ba panel này.
+pub const PANEL_COUNT: usize = 3;
+/// Panel terminal (trái-trên).
+pub const PANEL_TERMINAL: usize = 0;
+/// Panel tệp (phải-trên).
+pub const PANEL_FILES: usize = 1;
+/// Panel tiến trình (dưới, chạyfull bề ngang nội dung).
+pub const PANEL_PROCESSES: usize = 2;
+/// Chiều cao thanh tiêu đề trên cùng (px).
+pub const TITLE_H: usize = 24;
+/// Chiều cao status bar dưới cùng (px).
+pub const STATUS_H: usize = 24;
+
+/// Tên panel theo chỉ số — `Unknown` ngoài 0..3 (không panic).
+pub fn panel_name(panel: usize) -> &'static str {
+    match panel {
+        PANEL_TERMINAL => "Terminal",
+        PANEL_FILES => "Files",
+        PANEL_PROCESSES => "Processes",
+        _ => "Unknown",
+    }
+}
 
 /// Hình học cửa sổ MVP: một cửa sổ duy nhất chiếm phần lớn khung 640×480 (đủ cho bằng chứng
 /// pixel; đa cửa sổ chia cột là việc của renderer sống sau này).
@@ -212,6 +242,7 @@ fn draw_node(
     y: usize,
     text_w: usize,
     bottom: usize,
+    selected: Option<NodeId>,
 ) -> usize {
     let clipped = y + GLYPH16_H > bottom;
     match node.role {
@@ -274,6 +305,7 @@ fn draw_node(
                         yy,
                         child_w,
                         bottom,
+                        selected,
                     );
                 }
             }
@@ -288,17 +320,14 @@ fn draw_node(
                     _ => String::new(),
                 };
                 let text = clip(&format!("- {label}{val}"), text_w);
-                try_text(
-                    fb,
-                    width,
-                    height,
-                    stride,
-                    x,
-                    y,
-                    &text,
-                    COLOR_FG_ITEM,
-                    COLOR_WIN,
-                );
+                // **`KT-830`** — mục đang chọn trong panel focus nổi nền viền (chỉ khi
+                // `selected` khớp id này); đường cũ (`None`) giữ pixel nguyên văn.
+                let (fg, bg) = if selected == Some(node.id) {
+                    (COLOR_FG_TOP, COLOR_EDGE)
+                } else {
+                    (COLOR_FG_ITEM, COLOR_WIN)
+                };
+                try_text(fb, width, height, stride, x, y, &text, fg, bg);
             }
             y + GLYPH16_H
         }
@@ -456,74 +485,675 @@ pub fn render_tree(
             nodes_seen: 0,
         });
     }
+    // **`KT-830`** — thân cửa sổ dùng chung [`draw_window`] với renderer desktop đa panel;
+    // cờ `focused=false`/`selected=None` giữ pixel đúng nguyên văn của `KT-754`/`KT-778`.
+    let rect = Rect::new(win_x as u32, win_y as u32, win_w as u32, win_h as u32);
+    let seen = draw_window(fb, width, height, stride, nodes, win, rect, false, None)?;
+    Ok(RenderStats {
+        windows: 1,
+        nodes_seen: seen,
+    })
+}
+
+/// Viền một hình chữ nhật bằng bốn `fill_rect` (không helper outline riêng ở guest).
+fn draw_border(
+    fb: &mut [u8],
+    width: usize,
+    height: usize,
+    stride: usize,
+    rect: Rect,
+    color: u32,
+    thick: u32,
+) -> Result<(), RenderError> {
+    if rect.is_empty() {
+        return Ok(());
+    }
+    let t = thick.max(1).min(rect.width).min(rect.height);
     fill_rect(
         fb,
         width,
         height,
         stride,
-        Rect::new(win_x as u32, win_y as u32, win_w as u32, win_h as u32),
-        COLOR_WIN,
+        Rect::new(rect.x, rect.y, rect.width, t),
+        color,
     )?;
-    // Viền 1px quanh cửa sổ bằng bốn `fill_rect` (không helper outline riêng ở guest).
-    let edge = |fb: &mut [u8], x: usize, y: usize, w: usize, h: usize| -> Result<(), RenderError> {
-        fill_rect(
-            fb,
-            width,
-            height,
-            stride,
-            Rect::new(x as u32, y as u32, w as u32, h as u32),
-            COLOR_EDGE,
-        )?;
-        Ok(())
-    };
-    edge(fb, win_x, win_y, win_w, 1)?;
-    edge(fb, win_x, win_y + win_h - 1, win_w, 1)?;
-    edge(fb, win_x, win_y, 1, win_h)?;
-    edge(fb, win_x + win_w - 1, win_y, 1, win_h)?;
+    fill_rect(
+        fb,
+        width,
+        height,
+        stride,
+        Rect::new(rect.x, rect.bottom() - t, rect.width, t),
+        color,
+    )?;
+    fill_rect(
+        fb,
+        width,
+        height,
+        stride,
+        Rect::new(rect.x, rect.y, t, rect.height),
+        color,
+    )?;
+    fill_rect(
+        fb,
+        width,
+        height,
+        stride,
+        Rect::new(rect.right() - t, rect.y, t, rect.height),
+        color,
+    )?;
+    Ok(())
+}
 
-    // **`KT-778`** — nhãn phải **cắt** theo bề ngang cửa sổ. `draw_text16` kiểm biên **fail-closed**
-    // (từ chối cả khối khi vượt), còn `try_text` nuốt lỗi, nên nhãn dài từng làm tiêu đề **biến mất
-    // hoàn toàn** mà không lỗi, không log (ca `nhan_window_dai_van_hien_trong_cua_so`).
+/// Vẽ một cửa sổ vào `rect` (nền + viền + nhãn cắt theo bề ngang + con đã thu hẹp đệ quy).
+/// `focused` ⇒ viền [`COLOR_FOCUS`] dày 2 px; `selected` khớp id nút con ⇒ nút đó nổi nền
+/// viền. Trả số nút con trực tiếp đã xét (khớp nghĩa cũ của `RenderStats.nodes_seen`).
+fn draw_window(
+    fb: &mut [u8],
+    width: usize,
+    height: usize,
+    stride: usize,
+    nodes: &[Node],
+    win: &Node,
+    rect: Rect,
+    focused: bool,
+    selected: Option<NodeId>,
+) -> Result<usize, RenderError> {
+    let (x, y, w, h) = (
+        rect.x as usize,
+        rect.y as usize,
+        rect.width as usize,
+        rect.height as usize,
+    );
+    fill_rect(fb, width, height, stride, rect, COLOR_WIN)?;
+    let (border_color, border_thick) = if focused {
+        (COLOR_FOCUS, 2)
+    } else {
+        (COLOR_EDGE, 1)
+    };
+    draw_border(fb, width, height, stride, rect, border_color, border_thick)?;
+
+    // **`KT-778`** (giữ nguyên cho cả hai đường vẽ) — nhãn phải **cắt** theo bề ngang cửa sổ:
+    // chuỗi dài từng biến mất lặng vì `draw_text16` kiểm biên fail-closed.
     let label = win.label.clone().unwrap_or_else(|| String::from("Window"));
-    let title_w = win_w.saturating_sub(PAD * 2) / GLYPH16_W;
+    let title_w = w.saturating_sub(PAD * 2) / GLYPH16_W;
     let label = clip(&label, title_w);
     try_text(
         fb,
         width,
         height,
         stride,
-        win_x + PAD,
-        win_y + 4,
+        x + PAD,
+        y + 4,
         &label,
         COLOR_FG_TOP,
         COLOR_WIN,
     );
 
-    let text_w = win_w.saturating_sub(PAD * 2) / GLYPH16_W;
-    let bottom = win_y + win_h - 4;
-    let mut y = win_y + HEADER;
+    let text_w = w.saturating_sub(PAD * 2) / GLYPH16_W;
+    let bottom = y + h.saturating_sub(4);
+    let mut yy = y + HEADER;
     let mut seen = 0usize;
     for cid in &win.children {
         let Some(child) = find(nodes, *cid) else {
             continue;
         };
         seen += 1;
-        y = draw_node(
+        yy = draw_node(
             fb,
             width,
             height,
             stride,
             nodes,
             child,
-            win_x + PAD,
-            y,
+            x + PAD,
+            yy,
             text_w,
             bottom,
+            selected,
         );
-        let _ = next_y(nodes, child, y, text_w, bottom);
+        let _ = next_y(nodes, child, yy, text_w, bottom);
     }
-    Ok(RenderStats {
-        windows: 1,
-        nodes_seen: seen,
-    })
+    Ok(seen)
+}
+
+// ============================================================================ KT-830: desktop
+
+/// Kết quả một lần [`render_desktop`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DesktopStats {
+    /// Số cửa sổ đã vẽ (tối đa [`PANEL_COUNT`] — cửa sổ thừa bị bỏ qua tường minh).
+    pub windows: usize,
+    /// Số panel đã vẽ khung (3 khi khung đủ lớn, kể cả panel trống không có cửa sổ).
+    pub panels: usize,
+    /// Tổng nút con đã xét trong các cửa sổ đã vẽ.
+    pub nodes_seen: usize,
+    /// Dirty-rect của toàn lần vẽ (hợp của tiêu đề + panel + status bar + Confirm nếu có).
+    /// Đường **hẹp** khi chỉ đổi focus: [`focus_change_rects`] (caller flush đúng hai panel).
+    pub dirty: Rect,
+    /// Dialog Confirm có đang nổi không.
+    pub confirm: bool,
+}
+
+/// Hình học ba panel cho khung `width`×`height`: Terminal trái-trên (60%×60% nội dung),
+/// Files phải-trên, Processes dưới chạy full bề ngang nội dung; lề 8 px, khe 8 px, chừa
+/// thanh tiêu đề trên (24 px) và status bar dưới (24 px). Tại 640×480 cho ba rect rời nhau
+/// hoàn toàn nằm trong khung (ca `kt830_panels_disjoint_inside_and_all_drawn`).
+pub fn panel_rects(width: usize, height: usize) -> [Rect; PANEL_COUNT] {
+    let (w, h) = (width as u32, height as u32);
+    let margin = 8u32;
+    let gap = 8u32;
+    let content_x = margin.min(w);
+    let content_y = (TITLE_H as u32 + margin).min(h);
+    let content_w = w.saturating_sub(margin * 2);
+    let content_bottom = h.saturating_sub(STATUS_H as u32 + margin);
+    let content_h = content_bottom.saturating_sub(content_y);
+    let top_h = content_h * 3 / 5;
+    let bottom_h = content_h.saturating_sub(top_h + gap);
+    let inner_w = content_w.saturating_sub(gap);
+    let left_w = inner_w * 3 / 5;
+    let right_w = inner_w.saturating_sub(left_w);
+    [
+        Rect::new(content_x, content_y, left_w, top_h),
+        Rect::new(content_x + left_w + gap, content_y, right_w, top_h),
+        Rect::new(content_x, content_y + top_h + gap, content_w, bottom_h),
+    ]
+}
+
+/// Status bar dưới cùng (chạy full bề ngang trừ lề).
+fn status_rect(width: usize, height: usize) -> Rect {
+    Rect::new(
+        8.min(width as u32),
+        (height as u32).saturating_sub(STATUS_H as u32),
+        (width as u32).saturating_sub(16),
+        (STATUS_H as u32).min(height as u32),
+    )
+}
+
+/// Dirty-rect **hẹp** khi focus đổi `from -> to`: hai panel liên quan (caller chỉ flush
+/// đúng hai rect này thay vì toàn khung). Chỉ số ngoài 0..3 được rút gọn modulo panel.
+pub fn focus_change_rects(width: usize, height: usize, from: usize, to: usize) -> [Rect; 2] {
+    let panels = panel_rects(width, height);
+    [panels[from % PANEL_COUNT], panels[to % PANEL_COUNT]]
+}
+
+fn rect_union(a: Rect, b: Rect) -> Rect {
+    if a.is_empty() {
+        return b;
+    }
+    if b.is_empty() {
+        return a;
+    }
+    let x = a.x.min(b.x);
+    let y = a.y.min(b.y);
+    Rect::new(
+        x,
+        y,
+        a.right().max(b.right()) - x,
+        a.bottom().max(b.bottom()) - y,
+    )
+}
+
+/// Các cửa sổ của cây theo thứ tự mảng (panel 0/1/2 lần lượt là phần tử 0/1/2).
+fn window_panels(nodes: &[Node]) -> Vec<&Node> {
+    nodes.iter().filter(|n| n.role == Role::Window).collect()
+}
+
+/// Id các mục **chọn được** trong panel `panel`: con `ListItem`/`Button` trực tiếp của cửa
+/// sổ, hoặc con của `List` con của cửa sổ (đúng hình Files/Processes). Panel Terminal
+/// (con là nút `Terminal`) ⇒ rỗng — phím Enter ở đó đi tiếp xuống shell.
+fn panel_item_ids(nodes: &[Node], panel: usize) -> Vec<NodeId> {
+    let windows = window_panels(nodes);
+    let Some(win) = windows.get(panel) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for cid in &win.children {
+        let Some(child) = find(nodes, *cid) else {
+            continue;
+        };
+        match child.role {
+            Role::List => {
+                for gid in &child.children {
+                    if let Some(g) = find(nodes, *gid) {
+                        if g.role == Role::ListItem || g.role == Role::Button {
+                            out.push(g.id);
+                        }
+                    }
+                }
+            }
+            Role::ListItem | Role::Button => out.push(child.id),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Phím điều hướng/ca của desktop thuần hoá từ mọi nguồn phím (chuột/Alt/Ctrl rơi ra None).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UiKey {
+    /// Chuyển panel focus vòng tròn.
+    Tab,
+    /// Mở Confirm (hoặc chấp nhận khi dialog đang mở).
+    Enter,
+    /// Huỷ Confirm đang mở.
+    Esc,
+    /// Lên một mục trong panel đang focus.
+    Up,
+    /// Xuống một mục trong panel đang focus.
+    Down,
+}
+
+/// Ánh xạ **chuỗi byte terminal** (đường `TermIn` của termsrv desktop: Tab=`\t`, mũi tên
+/// = escape sequence, Enter=`\n`/`\r`, Esc=`0x1b` đơn) sang [`UiKey`]; còn lại `None`.
+/// So khớp **toàn bộ** chuỗi — byte lẻ gộp nhiều sự kiện không khớp và đi tiếp xuống shell.
+pub fn ui_key_from_bytes(bytes: &[u8]) -> Option<UiKey> {
+    match bytes {
+        [b'\t'] => Some(UiKey::Tab),
+        [b'\n'] | [b'\r'] => Some(UiKey::Enter),
+        [0x1b] => Some(UiKey::Esc),
+        [0x1b, b'[', b'A'] => Some(UiKey::Up),
+        [0x1b, b'[', b'B'] => Some(UiKey::Down),
+        _ => None,
+    }
+}
+
+/// Hành động tường minh sau một lần [`DesktopState::on_key`] — caller (termsrv) in_log
+/// nguyên văn để harness đối chiếu, không suy từ pixel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UiAction {
+    /// Focus đổi panel.
+    FocusChanged { from: usize, to: usize },
+    /// Mục chọn trong panel đổi.
+    SelectionChanged { panel: usize, index: usize },
+    /// Enter mở Confirm cho mục đã chọn.
+    ConfirmOpened { panel: usize, index: usize },
+    /// Enter chấp nhận Confirm đang mở.
+    ConfirmAccepted { panel: usize, index: usize },
+    /// Esc huỷ Confirm đang mở.
+    ConfirmCancelled { panel: usize, index: usize },
+}
+
+impl UiAction {
+    /// Bộ ba log thống nhất `(tên sự kiện, panel, index)` cho caller in một dòng
+    /// `# desktop: <event> panel=<tên> index=<n>` (khuôn `KT-830` cho termsrv).
+    pub const fn log_fields(&self) -> (&'static str, usize, usize) {
+        match self {
+            UiAction::FocusChanged { to, .. } => ("focus", *to, 0),
+            UiAction::SelectionChanged { panel, index } => ("select", *panel, *index),
+            UiAction::ConfirmOpened { panel, index } => ("confirm=open", *panel, *index),
+            UiAction::ConfirmAccepted { panel, index } => ("confirm=ok", *panel, *index),
+            UiAction::ConfirmCancelled { panel, index } => ("confirm=cancel", *panel, *index),
+        }
+    }
+}
+
+impl Default for DesktopState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Dialog Confirm đang nổi: thuộc panel/index nào (nhãn mục tra từ cây khi vẽ).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ConfirmState {
+    /// Panel chứa mục bị hỏi.
+    pub panel: usize,
+    /// Chỉ số mục trong danh sách chọn được của panel.
+    pub index: usize,
+}
+
+/// Trạng thái desktop **thường trú** (`KT-830`): panel focus, mục chọn từng panel, dialog
+/// Confirm. Thuần dữ liệu (Copy, không cấp phát) để tiến trình thường trú giữ nguyên vòng
+/// đời — số mục từng panel do caller truyền vào [`DesktopState::on_key`] (từ cây thật
+/// hoặc hằng panel mẫu của rig), máy trạng thái tự bão hoà ở biên danh sách.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DesktopState {
+    /// Panel đang focus (0..3).
+    pub focus: usize,
+    /// Mục chọn hiện tại của từng panel (chỉ số vào danh sách chọn được).
+    pub selected: [usize; PANEL_COUNT],
+    /// Dialog Confirm đang nổi, nếu có (modal: phím khác Enter/Esc bị nuốt).
+    pub confirm: Option<ConfirmState>,
+}
+
+impl DesktopState {
+    /// Focus ở Terminal, chưa chọn gì, không dialog.
+    pub const fn new() -> Self {
+        Self {
+            focus: PANEL_TERMINAL,
+            selected: [0; PANEL_COUNT],
+            confirm: None,
+        }
+    }
+
+    /// Thi hành một phím; `counts[p]` = số mục chọn được của panel `p` hiện tại.
+    /// Trả `None` khi phím không đổi trạng thái (đã ở biên, Esc không dialog, panel rỗng,
+    /// hoặc dialog modal nuốt phím khác) — caller quyết định có chuyển phím xuống shell
+    /// hay không dựa trên [`UiKey`] + ngữ cảnh của chính nó.
+    pub fn on_key(&mut self, key: UiKey, counts: [usize; PANEL_COUNT]) -> Option<UiAction> {
+        if self.focus >= PANEL_COUNT {
+            self.focus = 0;
+        }
+        for slot in self.selected.iter_mut().zip(counts.iter()) {
+            if *slot.1 == 0 {
+                *slot.0 = 0;
+            } else if *slot.0 >= *slot.1 {
+                *slot.0 = *slot.1 - 1;
+            }
+        }
+        if let Some(c) = self.confirm {
+            return match key {
+                UiKey::Enter => {
+                    self.confirm = None;
+                    Some(UiAction::ConfirmAccepted {
+                        panel: c.panel,
+                        index: c.index,
+                    })
+                }
+                UiKey::Esc => {
+                    self.confirm = None;
+                    Some(UiAction::ConfirmCancelled {
+                        panel: c.panel,
+                        index: c.index,
+                    })
+                }
+                _ => None,
+            };
+        }
+        match key {
+            UiKey::Tab => {
+                let from = self.focus;
+                self.focus = (from + 1) % PANEL_COUNT;
+                Some(UiAction::FocusChanged {
+                    from,
+                    to: self.focus,
+                })
+            }
+            UiKey::Up => {
+                let panel = self.focus;
+                if counts[panel] == 0 || self.selected[panel] == 0 {
+                    None
+                } else {
+                    self.selected[panel] -= 1;
+                    Some(UiAction::SelectionChanged {
+                        panel,
+                        index: self.selected[panel],
+                    })
+                }
+            }
+            UiKey::Down => {
+                let panel = self.focus;
+                if counts[panel] == 0 || self.selected[panel] + 1 >= counts[panel] {
+                    None
+                } else {
+                    self.selected[panel] += 1;
+                    Some(UiAction::SelectionChanged {
+                        panel,
+                        index: self.selected[panel],
+                    })
+                }
+            }
+            UiKey::Enter => {
+                let panel = self.focus;
+                if counts[panel] == 0 {
+                    None
+                } else {
+                    let index = self.selected[panel];
+                    self.confirm = Some(ConfirmState { panel, index });
+                    Some(UiAction::ConfirmOpened { panel, index })
+                }
+            }
+            UiKey::Esc => None,
+        }
+    }
+}
+
+/// Vẽ dialog Confirm căn giữa khung (360×112, thu nhỏ theo khung nhỏ hơn): viền focus,
+/// nhãn mục bị hỏi tra từ cây, chân phím Enter/Esc.
+fn draw_confirm(
+    fb: &mut [u8],
+    width: usize,
+    height: usize,
+    stride: usize,
+    nodes: &[Node],
+    confirm: ConfirmState,
+) -> Result<Rect, RenderError> {
+    let dw = (360u32).min((width as u32).saturating_sub(32));
+    let dh = (112u32).min((height as u32).saturating_sub(32));
+    if dw == 0 || dh == 0 {
+        return Ok(Rect::new(0, 0, 0, 0));
+    }
+    let x = ((width as u32) - dw) / 2;
+    let y = ((height as u32) - dh) / 2;
+    let rect = Rect::new(x, y, dw, dh);
+    fill_rect(fb, width, height, stride, rect, COLOR_WIN)?;
+    draw_border(fb, width, height, stride, rect, COLOR_FOCUS, 2)?;
+    let inner_w = (dw as usize).saturating_sub(PAD * 2) / GLYPH16_W;
+    try_text(
+        fb,
+        width,
+        height,
+        stride,
+        x as usize + PAD,
+        y as usize + 8,
+        "Confirm",
+        COLOR_FG_TOP,
+        COLOR_WIN,
+    );
+    let item_label = panel_item_ids(nodes, confirm.panel)
+        .get(confirm.index)
+        .and_then(|id| find(nodes, *id))
+        .and_then(|n| n.label.clone())
+        .unwrap_or_else(|| String::from("item"));
+    let body = clip(
+        &format!("{}: {}", panel_name(confirm.panel), item_label),
+        inner_w,
+    );
+    try_text(
+        fb,
+        width,
+        height,
+        stride,
+        x as usize + PAD,
+        y as usize + 8 + 24,
+        &body,
+        COLOR_FG_MID,
+        COLOR_WIN,
+    );
+    try_text(
+        fb,
+        width,
+        height,
+        stride,
+        x as usize + PAD,
+        y as usize + 8 + 48,
+        "Enter=OK Esc=Cancel",
+        COLOR_FG_TERM,
+        COLOR_WIN,
+    );
+    Ok(rect)
+}
+
+/// Vẽ **desktop đa panel** (`KT-830`): nền + thanh tiêu đề + ba panel Terminal/Files/
+/// Processes (cửa sổ thứ 0/1/2 của cây; panel trống vẫn vẽ khung + tên) + status bar;
+/// dialog Confirm nổi trên cùng khi [`DesktopState`] có. Panel focus có viền vàng, mục
+/// chọn của từng panel nổi nền. Cây không cửa sổ ⇒ vẫn vẽ khung panel + status bar và
+/// trả `windows=0` tường minh (không màn hình trống lặng).
+pub fn render_desktop(
+    fb: &mut [u8],
+    width: usize,
+    height: usize,
+    stride: usize,
+    nodes: &[Node],
+    title: &str,
+    state: &DesktopState,
+) -> Result<DesktopStats, RenderError> {
+    check_geometry(fb.len(), width, height, stride)?;
+    fill_rect(
+        fb,
+        width,
+        height,
+        stride,
+        Rect::new(0, 0, width as u32, height as u32),
+        COLOR_BG,
+    )?;
+    try_text(
+        fb,
+        width,
+        height,
+        stride,
+        PAD,
+        4,
+        title,
+        COLOR_FG_TOP,
+        COLOR_BG,
+    );
+    let dirty = Rect::new(0, 0, width as u32, TITLE_H as u32);
+
+    let rects = panel_rects(width, height);
+    let windows = window_panels(nodes);
+    let mut stats = DesktopStats {
+        windows: 0,
+        panels: 0,
+        nodes_seen: 0,
+        dirty,
+        confirm: state.confirm.is_some(),
+    };
+    for (panel, rect) in rects.iter().enumerate() {
+        let focused = state.focus == panel;
+        let selected = panel_item_ids(nodes, panel)
+            .get(state.selected[panel.min(PANEL_COUNT - 1)])
+            .copied();
+        match windows.get(panel) {
+            Some(win) => {
+                stats.nodes_seen += draw_window(
+                    fb, width, height, stride, nodes, win, *rect, focused, selected,
+                )?;
+                stats.windows += 1;
+            }
+            None => {
+                // Panel trống: khung + tên panel (vẫn là bề mặt tường minh, không trống lặng).
+                fill_rect(fb, width, height, stride, *rect, COLOR_WIN)?;
+                let (color, thick) = if focused {
+                    (COLOR_FOCUS, 2)
+                } else {
+                    (COLOR_EDGE, 1)
+                };
+                draw_border(fb, width, height, stride, *rect, color, thick)?;
+                try_text(
+                    fb,
+                    width,
+                    height,
+                    stride,
+                    rect.x as usize + PAD,
+                    rect.y as usize + 4,
+                    panel_name(panel),
+                    COLOR_FG_MID,
+                    COLOR_WIN,
+                );
+            }
+        }
+        stats.panels += 1;
+        stats.dirty = rect_union(stats.dirty, *rect);
+    }
+
+    // Status bar: focus + panel + mục chọn + trạng thái Confirm (cắt theo bề ngang).
+    let srect = status_rect(width, height);
+    fill_rect(fb, width, height, stride, srect, COLOR_STATUS_BG)?;
+    let status = format!(
+        "focus={} {} sel={}{}",
+        state.focus,
+        panel_name(state.focus),
+        state.selected[state.focus.min(PANEL_COUNT - 1)],
+        if state.confirm.is_some() {
+            " confirm=open"
+        } else {
+            ""
+        }
+    );
+    let status_w = (srect.width as usize).saturating_sub(PAD * 2) / GLYPH16_W;
+    try_text(
+        fb,
+        width,
+        height,
+        stride,
+        srect.x as usize + PAD,
+        srect.y as usize + 4,
+        &clip(&status, status_w),
+        COLOR_FG_MID,
+        COLOR_STATUS_BG,
+    );
+    stats.dirty = rect_union(stats.dirty, srect);
+
+    if let Some(c) = state.confirm {
+        let crect = draw_confirm(fb, width, height, stride, nodes, c)?;
+        stats.dirty = rect_union(stats.dirty, crect);
+    }
+    Ok(stats)
+}
+
+/// Cây desktop mẫu ba panel (`KT-830`) cho bằng chứng khách/host: Root → Window
+/// "Terminal" (nút Terminal), Window "Files" (List 2 mục), Window "Processes" (List 2 mục).
+pub fn demo_desktop_tree() -> Vec<Node> {
+    fn mk(id: u32, parent: Option<u32>, role: Role, label: Option<&str>, value: Value) -> Node {
+        let mut n = Node::new(id, parent, role);
+        n.label = label.map(String::from);
+        n.value = value;
+        n
+    }
+    let mut root = mk(1, None, Role::Root, None, Value::None);
+    root.children = alloc::vec![2, 4, 8];
+    let mut win_term = mk(2, Some(1), Role::Window, Some("Terminal"), Value::None);
+    win_term.children = alloc::vec![3];
+    let mut win_files = mk(4, Some(1), Role::Window, Some("Files"), Value::None);
+    win_files.children = alloc::vec![5];
+    let mut list_files = mk(5, Some(4), Role::List, Some("Files"), Value::None);
+    list_files.children = alloc::vec![6, 7];
+    let mut win_proc = mk(8, Some(1), Role::Window, Some("Processes"), Value::None);
+    win_proc.children = alloc::vec![9];
+    let mut list_proc = mk(9, Some(8), Role::List, Some("Processes"), Value::None);
+    list_proc.children = alloc::vec![10, 11];
+    alloc::vec![
+        root,
+        win_term,
+        mk(
+            3,
+            Some(2),
+            Role::Terminal,
+            None,
+            Value::Text(String::from("term-ok")),
+        ),
+        win_files,
+        list_files,
+        mk(
+            6,
+            Some(5),
+            Role::ListItem,
+            Some("hello.txt"),
+            Value::Text(String::from("15 B"))
+        ),
+        mk(
+            7,
+            Some(5),
+            Role::ListItem,
+            Some("data.txt"),
+            Value::Text(String::from("12 B"))
+        ),
+        win_proc,
+        list_proc,
+        mk(
+            8 + 2,
+            Some(9),
+            Role::ListItem,
+            Some("shell"),
+            Value::Text(String::from("pid=11"))
+        ),
+        mk(
+            11,
+            Some(9),
+            Role::ListItem,
+            Some("termsrv"),
+            Value::Text(String::from("pid=6"))
+        ),
+    ]
 }
