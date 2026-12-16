@@ -22,6 +22,7 @@ use vifast_kbuild::cargo;
 use vifast_kbuild::compile;
 use vifast_kbuild::identity;
 use vifast_kbuild::user::{self, Build, Link, Program, Rlib, Set};
+mod build_desktop;
 
 /// Target của ảnh này (một chỗ duy nhất — trước KT-404 chuỗi này lặp 6 lần trong tệp).
 const TARGET: &str = "riscv64gc-unknown-none-elf";
@@ -263,7 +264,12 @@ fn main() {
     cargo::rerun_if_changed(WATCH);
     // **`KT-449`** — `profile-general` đổi `--cfg` của `netsrv_qemu.elf` (nhánh daemon) ⇒ build
     // script **phải** chạy lại khi feature lật, nếu không artefact cũ được nhúng (KT-76).
-    cargo::rerun_if_features(&["PROFILE_GENERAL", "TERM_SRV", "TERM_SLOT_RED"]);
+    cargo::rerun_if_features(&[
+        "PROFILE_GENERAL",
+        "TERM_SRV",
+        "TERM_SLOT_RED",
+        "PRODUCT_DESKTOP",
+    ]);
 
     // Chỉ ảnh test/sản phẩm mới cần ELF user; ảnh tối giản (feature off) không sinh/không nhúng.
     if !cargo::feature("USER") || !cargo::target_is(TARGET) {
@@ -381,6 +387,13 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
         shell_args.push("--check-cfg=cfg(shell_termsrv)".to_string());
         shell_args.push("--cfg".to_string());
         shell_args.push("shell_termsrv".to_string());
+    }
+    // **`KT-829`** — shell desktop: `END` thì `yield`+`get` lại (không chặn Notification
+    // UART vì phím đến qua `virtio-keyboard` ở `termsrv`, không qua IRQ UART).
+    if cargo::feature("PRODUCT_DESKTOP") {
+        shell_args.push("--check-cfg=cfg(shell_desktop)".to_string());
+        shell_args.push("--cfg".to_string());
+        shell_args.push("shell_desktop".to_string());
     }
     let shell_args: Vec<&str> = shell_args.iter().map(String::as_str).collect();
     let shell_set = if cargo::feature("TERM_SRV") {
@@ -901,6 +914,8 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
         let term = [Program::new("termsrv_qemu.rs", "termsrv_qemu.elf", 0).with(&empty_small)];
         user::build(&spec(dir, &init_ld, &programs_dir, &term_sets, &term, &[]));
     }
+    // **`KT-829`** — biến thể desktop của `termsrv` (module riêng giữ trần R1 của tệp này).
+    build_desktop::build_if_desktop(dir, &init_ld, &programs_dir);
     // **`KT-423j`** (`D2-271` cutover #3) — **entropy U-mode**: `rng_qemu` chạy **driver
     // `virtio-rng` hoàn toàn ở U-mode** trên ảnh sản phẩm. Kernel chỉ còn **gán BAR**
     // (`proc_rng::open`) + **cấp cap boot** (`proc_rng::build`) + **chuyển lượt** (`proc_rt`);
@@ -1243,15 +1258,9 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
         user::build(&spec(dir, &init_ld, &programs_dir, &gpu_sets, &gpu, &[]));
     }
     // **`KT-435b`** — **ảnh gộp**: `gpukey_qemu` mở **cả** `virtio-gpu` **và** `virtio-keyboard`
-    // trong **một** tiến trình U-mode (§ "Điều kiện" của task): kernel gán BAR GPU ở leaf 0,
-    // BAR bàn phím ở leaf 1 và cấp **một** cspace (xem `proc_gpu::build_gpu_input`); chương trình
+    // trong **một** tiến trình U-mode (cấp **một** cspace, xem `proc_gpu::build_gpu_input`):
     // vẽ terminal rồi **echo** ký tự vừa gõ vào cùng framebuffer — chuỗi "phím → pixel" khép kín.
-    //
-    // # Vì sao lượt dựng này tách riêng (không gộp vào `product-gpu`/`product-input`)
-    //
-    // Ba ảnh kia là **một** thiết bị mỗi tiến trình (cửa sổ MMIO 1 leaf, `Frame` DMA 2 MiB);
-    // ảnh gộp cần **hai** crate dịch vụ (`gpusrv` + `inputsrv`) trong cùng ELF ⇒ bộ `rlib` là
-    // **hợp** của hai bộ, và bộ cờ vẫn đúng bộ đã đo (`rt_alloc`/`mmio`/`fake`, tối ưu kích thước).
+    // Lượt dựng tách riêng vì ảnh gộp cần **hợp** hai bộ `rlib` của `product-gpu`/`product-input`.
     if cargo::feature("PRODUCT_GPU_INPUT") {
         let rt_alloc = [
             "--cfg",
@@ -1372,25 +1381,11 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
         user::build(&spec(dir, &init_ld, &programs_dir, &gi_sets, &gi, &[]));
     }
 
-    // **`KT-424`** (`D2-274` R4, W10c) — **ứng dụng U-mode của ảnh sản phẩm**: `vishell.elf`
-    // (`KT-424b`: shell + trình thông dịch ViScript gọn, chạy `Tcb.Exec` từ FS U-mode) và
-    // `u1b-demo.elf` (`KT-424c`: PAL `sys::pal::vifast` — stdout/clock/alloc/fs/thread).
-    //
-    // # Vì sao hook này **không** là một rig `proc_*` như `proc_rng`/`proc_gpu`
-    //
-    // Hai ứng dụng này là **ảnh con `exec`** (`run /vishell.elf`), không phải tiến trình thứ 6
-    // của ảnh: chúng thừa hưởng CSpace của `shell` (endpoint FS slot 7, reply 4, exec 18) nên
-    // **không** cần cap boot mới, **không** cần khe `Untyped` mới (ảnh `product-all` đã dùng
-    // **6/6** — hằng bất biến), và **không** tốn khe `MAX_PROCS`. Vì thế kernel không cấp cap
-    // nào cho chúng ở đây; hook này chỉ **dựng + xuất artefact** để runner `v2/test/boot/
-    // vishell.sh` seed lên đĩa FS bằng `vifast-fsutil` rồi `run` thật.
-    //
-    // # Bộ cờ: đúng bộ đã **đo** ở hai crate (LTO fat + `opt-level=z` + `strip`)
-    //
-    // Ngân sách `Tcb.Exec` của ảnh `product-all`: **8** slot mapping còn lại + stack **1 trang**.
-    // `vishell` đo được 24.928 B / 6 trang segment; `u1b-demo` 16.736 B / 6 trang (`.text` 7.842 B
-    // ≤ trần 16 KiB của đường exec). Thiếu LTO fat/`opt-level=z` là vượt ngân sách (`err=3`
-    // `NotEnoughMemory` đã đo ở `KT-424b`) ⇒ `rlib` phải `embed-bitcode=yes` để bước link LTO.
+    // **`KT-424`** — ứng dụng U-mode của ảnh sản phẩm: `vishell.elf` + `u1b-demo.elf` là **ảnh
+    // con `exec`** (thừa hưởng CSpace của `shell`: FS slot 7, reply 4, exec 18) ⇒ không cấp cap
+    // boot/khe `Untyped` mới; hook này chỉ **dựng + xuất artefact** để runner seed lên đĩa FS.
+    // Bộ cờ LTO fat + `opt-level=z` + `embed-bitcode=yes` theo ngân sách `Tcb.Exec` đã đo ở
+    // KT-424b/c (thiếu LTO ⇒ vượt ngân sách, `err=3 NotEnoughMemory`).
     if cargo::feature("PRODUCT_APPS") {
         let rt_alloc = [
             "--cfg",

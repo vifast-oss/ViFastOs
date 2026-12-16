@@ -98,8 +98,9 @@ pub const BAR_ASSIGN_BASE_RNG: u64 = PCI_MMIO_WINDOW_BASE + 5 * PCI_MAP_LEAF_BYT
 ///
 /// Cửa sổ phải **liền một dải** từ [`PCI_MMIO_WINDOW_BASE`] vì [`mmu_range_conflict`] kiểm leaf
 /// đã map bằng một khoảng duy nhất. Số leaf theo feature của ảnh (blk 1, console 2, net 3,
-/// input 4, gpu 5) — giữ nguyên giá trị đã đo của các ảnh trước KT-334.
-pub const PCI_DRIVER_LEAVES: u64 = if cfg!(feature = "gpu") {
+/// input 4, gpu 5) — giữ nguyên giá trị đã đo của các ảnh trước KT-334. **`KT-829`**: ảnh
+/// `product-desktop` (feature `desktop`) cũng cần đủ tới leaf gpu/input ⇒ 5, chỉ trên ảnh đó.
+pub const PCI_DRIVER_LEAVES: u64 = if cfg!(feature = "gpu") || cfg!(feature = "desktop") {
     5
 } else if cfg!(feature = "input") {
     4

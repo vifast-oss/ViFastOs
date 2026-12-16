@@ -2108,11 +2108,15 @@ pub extern "C" fn _start() -> ! {
                     Ok((1, _)) => {
                         // `END` — chờ `Notification` UART RX (`KT-474c`; Notification giữ `word`
                         // khi chưa có waiter ⇒ tín hiệu phát giữa hai lượt `get` không mất).
-                        #[cfg(shell_uart_ntfn)]
+                        // **`KT-829`** (`shell_desktop`): phím vật lý đến qua `virtio-keyboard`
+                        // ở `termsrv` (poll mỗi vòng serve), không qua IRQ UART ⇒ **không**
+                        // chặn Notification (không ai phát tín hiệu cho phím đồ hoạ); thay bằng
+                        // `yield` rồi `get` lại — mỗi `get` lại đánh thức `termsrv`.
+                        #[cfg(all(shell_uart_ntfn, not(shell_desktop)))]
                         {
                             let _ = vifast_user_abi::recv(NTFN_SLOT, REPLY_NONE);
                         }
-                        #[cfg(not(shell_uart_ntfn))]
+                        #[cfg(any(not(shell_uart_ntfn), shell_desktop))]
                         yield_cpu();
                     }
                     Ok(_) => {

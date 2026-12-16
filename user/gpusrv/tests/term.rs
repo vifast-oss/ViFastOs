@@ -370,3 +370,87 @@ fn mau_nen_va_mau_chu_dung_hang_so_mot_nguon() {
     assert_eq!(BACKGROUND, COLOR_BLACK);
     assert_eq!(FOREGROUND, COLOR_WHITE);
 }
+
+// ---------------------------------------------------------------- KT-829: dirty rows
+
+#[test]
+fn dirty_moi_tao_la_toan_vung_chu_rong_tay_la_none() {
+    // `KT-829`: `Term` mới ⇒ mọi hàng bẩn (chưa vẽ lần nào) ⇒ dải = toàn vùng chữ 640×384;
+    // lấy ra lần hai (không ghi gì thêm) ⇒ `None`. Đây là hợp đồng để tiến trình thường trú
+    // biết "không có gì để flush" thay vì đoán.
+    let mut term = Term::new();
+    let rect = term.take_dirty().expect("mới tạo phải bẩn toàn vùng");
+    assert_eq!((rect.x, rect.y, rect.width, rect.height), (0, 0, 640, 384));
+    assert!(term.take_dirty().is_none());
+}
+
+#[test]
+fn dirty_ghi_dong_dau_chi_danh_dau_hang_0() {
+    let mut term = Term::new();
+    let _ = term.take_dirty();
+    term.puts("ab");
+    let rect = term.take_dirty().expect("ghi phải làm bẩn");
+    assert_eq!(
+        (rect.x, rect.y, rect.width, rect.height),
+        (0, 0, 640, CELL_H as u32)
+    );
+    assert!(term.take_dirty().is_none());
+}
+
+#[test]
+fn dirty_xuong_dong_danh_dau_ca_hai_hang_ke() {
+    // `\n`: con trỏ rời hàng 0 (khối con trỏ cũ phải bị xoá ở lần vẽ sau) và đứng hàng 1.
+    let mut term = Term::new();
+    let _ = term.take_dirty();
+    term.puts("ab\ncd");
+    let rect = term.take_dirty().expect("ghi + xuống dòng phải bẩn");
+    assert_eq!(rect.y, 0);
+    assert_eq!(rect.height, (2 * CELL_H) as u32);
+}
+
+#[test]
+fn dirty_cuon_man_hinh_danh_dau_toan_bo() {
+    // Ghi 30 dòng ⇒ cửa sổ dịch ⇒ **mọi** hàng màn hình đều đổi vị trí ⇒ dải bẩn toàn vùng.
+    let mut term = Term::new();
+    let _ = term.take_dirty();
+    for i in 0..30 {
+        term.puts(&format!("dong{i}\n"));
+    }
+    assert!(term.stats().scrolls > 0);
+    let rect = term.take_dirty().expect("cuộn phải bẩn");
+    assert_eq!((rect.y, rect.height), (0, TEXT_HEIGHT as u32));
+}
+
+#[test]
+fn render_rect_sau_ghi_them_khop_render_toan_khung() {
+    // Bất biến cốt lõi của `KT-829`: framebuffer đã vẽ cũ + `render_rect(take_dirty())` sau
+    // khi ghi thêm == framebuffer vẽ lại toàn khung bằng `render`, **từng byte**.
+    let mut term = Term::new();
+    term.puts("ViFast desktop\nshell> ls\n");
+    let mut buffer = fb();
+    term.render(&mut buffer, W, H, STRIDE).expect("vẽ lần đầu");
+    let _ = term.take_dirty();
+    // Ghi thêm ở hàng hiện tại + một ca xoá bằng `\x08` (đường bẩn khác `put_printable`).
+    term.puts("f hello.elf");
+    term.putc(0x08);
+    term.putc(0x08);
+    term.puts("g\n");
+    let rect = term.take_dirty().expect("phải có dải bẩn");
+    let mut patched = buffer.clone();
+    term.render_rect(&mut patched, W, H, STRIDE, rect)
+        .expect("vẽ dải bẩn");
+    let mut full = fb();
+    term.render(&mut full, W, H, STRIDE).expect("vẽ toàn khung");
+    assert_eq!(patched, full);
+}
+
+#[test]
+fn render_rect_tu_choi_khung_hep() {
+    let term = Term::new();
+    let rect = vifast_virtio::gpu::Rect::new(0, 0, 640, 16);
+    let mut buffer = fb();
+    assert_eq!(
+        term.render_rect(&mut buffer, TEXT_WIDTH - 8, H, STRIDE, rect),
+        Err(DrawError::OutOfBounds)
+    );
+}

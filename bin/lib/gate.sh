@@ -223,6 +223,9 @@ do_gate_fast() {
     # `sau6` vì đều mở QEMU; tuần tự sau `product-all` để không vượt trần 3 QEMU (AGENTS §7).
     lane_step sau6 91 "QEMU product-general nhiều dịch vụ (KT-449)" step_product_general
     lane_step sau6 92 "QEMU IOMMU U-mode thật (KT-451)" step_iommu_user
+    # **`KT-829`** — khoá chống hồi quy desktop: cùng làn `sau6` (mở QEMU) ngay sau
+    # product-general/iommu-user; dựng vào `kernel/target` dùng chung như các bước sau6 khác.
+    lane_step sau6 93 "QEMU desktop termsrv (KT-829)" step_desktop
     # **`KT-473c`** (`D2-324`) — khoá chống hồi quy bộ lập lịch **SMP thật**: `-smp 1/2/4` trên
     # ảnh `product-smp` (`u_harts>=2`, `switch>=1`, `refuse=0`, `# tlb: acks>0 timeouts=0`) +
     # ca âm `single-hart` phải đỏ ở `u_harts>=2`. Cùng làn `sau6` (mở QEMU), đăng ký **cuối**

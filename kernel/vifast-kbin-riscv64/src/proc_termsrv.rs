@@ -62,6 +62,11 @@ use crate::proc_abi::{ep, NS_EP, SLOT_CSPACE, TCB_SLOT_SELF};
 use crate::proc_rt::Task;
 
 /// ELF U-mode của `termsrv` (`build.rs` dựng khi `profile-general` **hoặc** `term-slot-red`).
+/// **`KT-829`**: ảnh `product-desktop` dùng biến thể `termsrv_desktop.elf` (cùng chương trình
+/// `termsrv_qemu.rs` biên dịch thêm `--cfg desktop_gpu`: thêm cap GPU/bàn phím + vẽ terminal).
+#[cfg(feature = "product-desktop")]
+pub static TERMSRV_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/termsrv_desktop.elf"));
+#[cfg(not(feature = "product-desktop"))]
 pub static TERMSRV_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/termsrv_qemu.elf"));
 
 /// Ô chương trình U-mode của `termsrv` — **ô 6** (7 tác vụ U-mode: `procsrv` 0, `shell` 1,
@@ -69,6 +74,11 @@ pub static TERMSRV_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/termsr
 pub const SLOT: usize = 6;
 
 /// Số trang stack U-mode của `termsrv` (2 trang = 8 KiB: `TermSrv` ~1,3 KiB + staging 1 KiB).
+/// **`KT-829`**: biến thể desktop giữ thêm mô hình terminal đồ hoạ 80×24 (~12,8 KiB)
+/// + trạng thái driver trên stack ⇒ **8 trang** (32 KiB, cùng mức đã đo cho `gpukey_qemu`).
+#[cfg(feature = "product-desktop")]
+const STACK_PAGES: usize = 8;
+#[cfg(not(feature = "product-desktop"))]
 const STACK_PAGES: usize = 2;
 
 /// Cỡ cnode riêng của `termsrv` — 64 ô như cnode gốc (`namesrv` cùng khuôn).
@@ -123,12 +133,49 @@ pub fn build(
     us: SlotRef,
     vspace: CapId,
     ipc_frame: CapId,
+    #[cfg(feature = "product-desktop")] gpu_present: bool,
+    #[cfg(feature = "product-desktop")] input_present: bool,
 ) -> Option<TermsrvRig> {
     // (1) CNode riêng 64 ô + cspace self.
     let cnode = m.add_cnode(TERMSRV_CNODE_SLOTS);
     let self_cap = m.root_cap(cnode);
     m.put_cap(cnode, SLOT_CSPACE, self_cap).ok()?;
     m.put_cap(cnode, SELF_VSPACE, vspace).ok()?;
+    // **`KT-829`** — cap thiết bị **chỉ trên ảnh desktop**: khi `termsrv_desktop` chạy, nó tự
+    // mở cả `virtio-gpu` lẫn `virtio-keyboard` (khuôn `gpukey_qemu`): ECAM + `IrqControl` +
+    // `Untyped` RAM luôn có (chương trình dò thiết bị qua ECAM rồi tự rút về serial-only khi
+    // vắng); `Frame` BAR/DMA chỉ đặt khi kernel đã gán BAR thành công (`gpu_present`/
+    // `input_present` từ [`boot`]). Ô **36..40, 43** đều trống trong cspace của `termsrv`
+    // (đang dùng 9,10,13..16,20,28,29,30,35,45) ⇒ 0 đụng bố cục cũ. Ảnh không desktop: 0 đổi.
+    #[cfg(feature = "product-desktop")]
+    {
+        let ram = crate::proc_gpu::arena(m).ok()?;
+        m.put_cap(cnode, crate::proc_gpu::RAM_UNTYPED_SLOT, ram)
+            .ok()?;
+        let irq_obj = m.add_kernel_object(ObjType::IrqControl);
+        let irq_cap = m.root_cap(irq_obj);
+        m.put_cap(cnode, crate::proc_gpu::IRQ_CTRL_SLOT, irq_cap)
+            .ok()?;
+        let ecam = m
+            .add_boot_frame(vifast_plat_riscv64::pci::ECAM_BASE, 21)
+            .ok()?;
+        m.put_cap(cnode, crate::proc_gpu::PCI_ECAM_SLOT, ecam)
+            .ok()?;
+        if gpu_present {
+            let bar = m.add_boot_frame(crate::proc_gpu::dev_pa_base(), 21).ok()?;
+            m.put_cap(cnode, crate::proc_gpu::PCI_MMIO_SLOT, bar).ok()?;
+            let dma = m.add_boot_frame(crate::proc_gpu::DMA_FRAME_PA, 21).ok()?;
+            m.put_cap(cnode, crate::proc_gpu::DMA_FRAME_SLOT, dma)
+                .ok()?;
+        }
+        if input_present {
+            let bar = m
+                .add_boot_frame(crate::proc_gpu::input_bar_leaf_base(), 21)
+                .ok()?;
+            m.put_cap(cnode, crate::proc_gpu::INPUT_BAR_FRAME_SLOT, bar)
+                .ok()?;
+        }
+    }
     // (2) `NS_EP` — copy từ cnode gốc ô 28 để tiến trình tự `ns.register("term")`.
     // **`KT-740` M2** — `NS_EP` **chỉ có** khi `namesrv` đã lên sớm (ảnh có NIC): ảnh không NIC
     // nạp `namesrv` **trễ** sau `exec` (`proc_namesrv::early` không gọi `rig`) ⇒ ô 28 **rỗng**
@@ -187,6 +234,34 @@ pub fn build(
     .ok()?;
     m.start_tcb(tcb_obj).ok()?;
     Some(TermsrvRig { tcb_obj })
+}
+
+/// **`KT-829`** — gán BAR cho `virtio-gpu` + `virtio-keyboard` ở S-mode (fail-soft):
+/// trả `(gpu_ok, input_ok)` để [`build`] chỉ đặt `Frame` BAR/DMA cho thiết bị gán được.
+/// Thiết bị vắng (`NoDevice`) hay gán hỏng đều **không** chặn nạp `termsrv` — chương trình
+/// desktop tự dò qua ECAM và rút về serial-only; dòng evidence phân biệt từng trạng thái.
+#[cfg(feature = "product-desktop")]
+fn open_desktop_devices(platform: &Riscv64Virt) -> (bool, bool) {
+    use vifast_plat_riscv64::pci::{assign_at_for, VirtioKind};
+    let gpu = crate::proc_gpu::open();
+    let input = crate::proc_input::open_bars(assign_at_for(VirtioKind::Input));
+    let gpu_text = match &gpu {
+        Ok(()) => "open",
+        Err(crate::proc_gpu::GpuOpenError::NoDevice) => "nodev",
+        Err(crate::proc_gpu::GpuOpenError::Device(why)) => why,
+    };
+    let input_text = match &input {
+        Ok(()) => "open",
+        Err(crate::proc_input::InputOpenError::NoDevice) => "nodev",
+        Err(e) => e.reason(),
+    };
+    let mut w = PlatformWriter(platform);
+    let _ = writeln!(
+        w,
+        "# product term: desktop gpu={} input={}",
+        gpu_text, input_text
+    );
+    (gpu.is_ok(), input.is_ok())
 }
 
 /// Nạp `termsrv` vào ô [`SLOT`] (**ô 6**) — gọi **một lần** trong `proc_boot::boot`.
@@ -262,6 +337,16 @@ pub fn boot(platform: &Riscv64Virt, root: ObjId, us: SlotRef, arena: Option<CapI
         loaded.release();
         return;
     }
+    // **`KT-829`** — ảnh desktop: gán BAR gpu/bàn phím **trước** khi dựng cap (chương trình đọc
+    // PA đã gán qua `Frame.GetAddress`); vắng thiết bị/th hỏng gán ⇒ vẫn nạp `termsrv` ở chế độ
+    // serial-only (chương trình tự phát hiện qua ECAM, in `# term: desktop=0 …`).
+    #[cfg(feature = "product-desktop")]
+    let (gpu_present, input_present) = open_desktop_devices(platform);
+    #[cfg(feature = "product-desktop")]
+    let built = core_bridge::with_machine(|m| {
+        build(m, root, us, loaded.vspace, ipc, gpu_present, input_present)
+    });
+    #[cfg(not(feature = "product-desktop"))]
     let built = core_bridge::with_machine(|m| build(m, root, us, loaded.vspace, ipc));
     let Some(built) = built else {
         // **`KT-740` M2** — rig hỏng: xoá cap `Endpoint` ở cnode gốc ô 53 (nếu `build` đã kịp

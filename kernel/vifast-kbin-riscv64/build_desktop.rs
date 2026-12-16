@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! **`KT-829`** (DM-02/U3) — lượt dựng **`termsrv_desktop.elf`** cho ảnh `product-desktop`:
+//! cùng chương trình `termsrv_qemu.rs` biên dịch với `--cfg desktop_gpu` — `termsrv` (ô 6)
+//! mở **thêm** cả `virtio-gpu` lẫn `virtio-keyboard` (bộ cap 36..40/43 của `proc_termsrv`)
+//! để vẽ terminal đồ hoạ 80×24 sống từ `shell`. Tách module riêng vì `build.rs` đã sát
+//! trần R1 1.500 dòng; chuỗi `rlib` = hợp của chuỗi `gpukey_qemu` (KT-435b) và chuỗi
+//! `termsrv_qemu` (KT-825) — thứ tự/index extern chép đúng hai lượt đó.
+//!
+//! Chỉ chạy khi feature `PRODUCT_DESKTOP` bật ⇒ ảnh khác giữ nguyên từng artifact cũ
+//! (kể cả `termsrv_qemu.elf` của nhánh `TERM_SRV`, vẫn dựng song song).
+
+use std::path::Path;
+
+use vifast_kbuild::cargo;
+use vifast_kbuild::user::{self, Program, Rlib};
+
+/// Dựng `termsrv_desktop.elf` vào `OUT_DIR` (điều kiện feature kiểm ở [`build_if_desktop`]).
+pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
+    if !cargo::feature("PRODUCT_DESKTOP") {
+        return;
+    }
+    // Bộ cờ của chuỗi `gpukey_qemu` (`build.rs` khối PRODUCT_GPU_INPUT) cộng
+    // `embed-bitcode=yes` (khuôn khối PRODUCT_APPS): desktop gộp thêm lõi `termsrv` +
+    // ring nên link LTO fat để giữ ảnh dưới trần `MAX_INIT_PAGES` của loader.
+    let small = [
+        "-C",
+        "opt-level=z",
+        "-C",
+        "codegen-units=1",
+        "-C",
+        "panic=abort",
+        "-C",
+        "embed-bitcode=yes",
+    ];
+    let rt_alloc = [
+        "--cfg",
+        "rt_alloc",
+        "--check-cfg=cfg(rt_alloc)",
+        "--check-cfg=cfg(test)",
+    ];
+    let virtio_u_cfgs = [
+        "--cfg",
+        "rt_alloc",
+        "--check-cfg=cfg(rt_alloc)",
+        "--check-cfg=cfg(feature, values(\"fake\"))",
+        "--check-cfg=cfg(test)",
+    ];
+    let mmio_cfgs = [
+        "--cfg",
+        "rt_alloc",
+        "--cfg",
+        "feature=\"mmio\"",
+        "--check-cfg=cfg(rt_alloc)",
+        "--check-cfg=cfg(feature, values(\"mmio\"))",
+        "--check-cfg=cfg(test)",
+    ];
+    let empty_small: Vec<&str> = small.to_vec();
+    let rt_alloc_small: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();
+    let virtio_u_small: Vec<&str> = virtio_u_cfgs.iter().chain(small.iter()).copied().collect();
+    let mmio_small: Vec<&str> = mmio_cfgs.iter().chain(small.iter()).copied().collect();
+
+    let libs = user::rlibs(
+        dir,
+        crate::TARGET,
+        &[
+            Rlib::new("vifast_user_abi", "../../user/runtime/lib.rs", &[]).with(&rt_alloc_small),
+            Rlib::new("vifast_abi", "../../lib/vifast-abi/src/lib.rs", &[]).with(&empty_small),
+            Rlib::new("vifast_idl", "../../lib/vifast-idl/src/lib.rs", &[]).with(&empty_small),
+            Rlib::new("vifast_virtio", "../../lib/vifast-virtio/src/lib.rs", &[])
+                .with(&empty_small),
+            Rlib::new(
+                "vifast_virtio_u",
+                "../../user/virtio-u/src/lib.rs",
+                &[("vifast_user_abi", 0), ("vifast_virtio", 3)],
+            )
+            .with(&virtio_u_small),
+            Rlib::new(
+                "vifast_pcidrv",
+                "../../user/pcidrv/lib.rs",
+                &[
+                    ("vifast_user_abi", 0),
+                    ("vifast_abi", 1),
+                    ("vifast_virtio", 3),
+                ],
+            )
+            .with(&mmio_small),
+            Rlib::new(
+                "vifast_inputsrv",
+                "../../user/inputsrv/src/lib.rs",
+                &[
+                    ("vifast_user_abi", 0),
+                    ("vifast_abi", 1),
+                    ("vifast_idl", 2),
+                    ("vifast_virtio", 3),
+                    ("vifast_virtio_u", 4),
+                    ("vifast_pcidrv", 5),
+                ],
+            )
+            .with(&rt_alloc_small),
+            Rlib::new(
+                "vifast_ui_proto",
+                "../../lib/vifast-ui-proto/src/lib.rs",
+                &[],
+            )
+            .with(&empty_small),
+            Rlib::new(
+                "vifast_gpusrv",
+                "../../user/gpusrv/src/lib.rs",
+                &[
+                    ("vifast_user_abi", 0),
+                    ("vifast_abi", 1),
+                    ("vifast_virtio", 3),
+                    ("vifast_virtio_u", 4),
+                    ("vifast_pcidrv", 5),
+                    ("vifast_ui_proto", 7),
+                ],
+            )
+            .with(&rt_alloc_small),
+            Rlib::new(
+                "vifast_rt",
+                "../../user/rt/lib.rs",
+                &[("vifast_user_abi", 0)],
+            )
+            .with(&rt_alloc_small),
+            Rlib::new(
+                "vifast_termsrv",
+                "../../user/termsrv/src/lib.rs",
+                &[("vifast_idl", 2)],
+            )
+            .with(&empty_small),
+            Rlib::new("vifast_ring", "../../lib/vifast-ring/src/lib.rs", &[]).with(&empty_small),
+        ],
+    );
+    let set = [
+        ("vifast_user_abi", libs[0].as_path()),
+        ("vifast_idl", libs[2].as_path()),
+        ("vifast_virtio", libs[3].as_path()),
+        ("vifast_virtio_u", libs[4].as_path()),
+        ("vifast_pcidrv", libs[5].as_path()),
+        ("vifast_inputsrv", libs[6].as_path()),
+        ("vifast_gpusrv", libs[8].as_path()),
+        ("vifast_rt", libs[9].as_path()),
+        ("vifast_termsrv", libs[10].as_path()),
+        ("vifast_ring", libs[11].as_path()),
+    ];
+    let sets: [&[(&str, &Path)]; 1] = [&set];
+    let mut args: Vec<&str> = rt_alloc_small.to_vec();
+    args.push("--cfg");
+    args.push("desktop_gpu");
+    args.push("--check-cfg=cfg(desktop_gpu)");
+    let prog = [Program::new("termsrv_qemu.rs", "termsrv_desktop.elf", 0).with(&args)];
+    user::build(&crate::spec(dir, init_ld, programs_dir, &sets, &prog, &[]));
+}

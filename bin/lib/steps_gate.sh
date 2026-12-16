@@ -82,6 +82,10 @@ step_product_riscv64() { bash "$V2_ROOT/test/boot/product-riscv64.sh"; }
 # đồng thời `namesrv` + `netsrv` + `fs_qemu` + `vishell` + `bigfile` trên QEMU riscv64 (~40 s),
 # kèm hai ca âm (không NIC, sai thứ tự) chạy trong cùng runner. Khoá chống hồi quy vĩnh viễn.
 step_product_general() { bash "$V2_ROOT/test/boot/product-general.sh"; }
+# **`KT-829`** (DM-02/U3) — ảnh `product-desktop`: `termsrv` (ô 6) vẽ terminal đồ hoạ sống
+# (phím `virtio-keyboard` → `term.get` → `shell`; output phản chiếu lên `virtio-gpu`),
+# bằng chứng PPM cấu trúc + ca âm vắng thiết bị chạy serial-only (2 lần boot QEMU).
+step_desktop() { bash "$V2_ROOT/test/boot/desktop.sh"; }
 # **KT-451 / `D2-318`** — hook IOMMU (bốn syscall `IOSpace.*`/`Frame.*Io`) do **U-mode thật** gọi
 # trên QEMU `-device virtio-iommu-pci` (~25 s) + ca âm DMA `canary_intact=1`.
 step_iommu_user() { bash "$V2_ROOT/test/boot/iommu-user.sh"; }

@@ -125,6 +125,11 @@ pub struct Term {
     lines: [[u8; LINE_BYTES]; SCROLLBACK_LINES],
     /// Số byte có nghĩa của từng dòng (`0..=COLS`) — đuôi dòng là ô trống, không cần ghi.
     lens: [u8; SCROLLBACK_LINES],
+    /// **`KT-829`** — hàng **màn hình** (`0..ROWS`) đã thay đổi từ lần [`Term::take_dirty`] gần
+    /// nhất (kể cả ô có con trỏ khối — render vẽ con trỏ vào ô nên di chuyển con trỏ cũng bẩn).
+    /// Cuộn màn hình ⇒ **mọi** hàng bẩn (cửa sổ dịch). Terminal thường trú (`termsrv` desktop)
+    /// chỉ flush đúng dải này thay vì toàn khung 640×480 mỗi ký tự.
+    dirty: [bool; ROWS],
     /// Số dòng ảo đã **mở** (≥ 1; dòng cuối là dòng con trỏ đang đứng).
     total: usize,
     /// Cột con trỏ (`0..=COLS`; `COLS` chỉ thoáng qua trước khi tự xuống dòng).
@@ -150,6 +155,7 @@ impl Term {
         Self {
             lines: [[0u8; LINE_BYTES]; SCROLLBACK_LINES],
             lens: [0u8; SCROLLBACK_LINES],
+            dirty: [true; ROWS],
             total: 1,
             col: 0,
             stats: TermStats {
@@ -274,6 +280,7 @@ impl Term {
             b'\r' => {
                 self.stats.carriage_returns += 1;
                 self.col = 0;
+                self.mark_cursor_row();
             }
             0x08 => {
                 self.stats.backspaces += 1;
@@ -411,6 +418,131 @@ impl Term {
         Ok(drawn)
     }
 
+    /// **`KT-829`** — lấy dải hàng đã bẩn (`min..=max`) dưới dạng [`Rect`] pixel (x=0, rộng
+    /// toàn hàng chữ) và **xoá** cờ bẩn; `None` khi không có gì thay đổi. Mới tạo ⇒ toàn bộ
+    /// vùng chữ (hàng nào cũng "chưa vẽ lần nào").
+    pub fn take_dirty(&mut self) -> Option<Rect> {
+        let mut lo: Option<usize> = None;
+        let mut hi = 0usize;
+        for (row, &is_dirty) in self.dirty.iter().enumerate() {
+            if is_dirty {
+                if lo.is_none() {
+                    lo = Some(row);
+                }
+                hi = row;
+            }
+        }
+        let lo = lo?;
+        self.dirty = [false; ROWS];
+        Some(Rect::new(
+            0,
+            (lo * CELL_H) as u32,
+            TEXT_WIDTH as u32,
+            ((hi - lo + 1) * CELL_H) as u32,
+        ))
+    }
+
+    /// **`KT-829`** — như [`Term::render`] nhưng chỉ vẽ trong `rect`: tô nền, vẽ ô giao `rect`,
+    /// vẽ phần con trỏ giao `rect`. Trả số pixel FG đã tô **trong** `rect` (cùng phép trừ glyph
+    /// dưới con trỏ như `render`, giới hạn trong `rect`). Bất biến cần giữ: sau khi ghi thêm,
+    /// `render_rect(take_dirty())` trên framebuffer cũ cho **đúng** kết quả của `render` toàn
+    /// khung trong dải đó (test host của KT-829).
+    pub fn render_rect(
+        &self,
+        fb: &mut [u8],
+        width: usize,
+        height: usize,
+        stride: usize,
+        rect: Rect,
+    ) -> Result<usize, DrawError> {
+        if width < TEXT_WIDTH || height < TEXT_HEIGHT {
+            return Err(DrawError::OutOfBounds);
+        }
+        if rect.width == 0 || rect.height == 0 {
+            return Ok(0);
+        }
+        let x_lo = rect.x as usize;
+        let x_hi = x_lo.saturating_add(rect.width as usize);
+        let y_lo = rect.y as usize;
+        let y_hi = y_lo.saturating_add(rect.height as usize);
+        fill_rect(fb, width, height, stride, rect, BACKGROUND)?;
+        let mut drawn = 0usize;
+        let row_lo = (y_lo / CELL_H).min(ROWS - 1);
+        let row_hi = ((y_hi.saturating_sub(1) / CELL_H).min(ROWS - 1)).max(row_lo);
+        for row in row_lo..=row_hi {
+            let Some(line) = self.screen_line(row) else {
+                continue;
+            };
+            let y = row * CELL_H;
+            for (col, &byte) in line.iter().enumerate() {
+                let x = col * CELL_W;
+                if x + CELL_W <= x_lo || x >= x_hi {
+                    continue;
+                }
+                let bits = glyph8x16(byte);
+                for bit_row in 0..GLYPH8X16_H {
+                    let py = y + bit_row;
+                    if py < y_lo || py >= y_hi {
+                        continue;
+                    }
+                    for bit_col in 0..GLYPH8X16_W {
+                        let px = x + bit_col;
+                        if px < x_lo || px >= x_hi {
+                            continue;
+                        }
+                        if glyph8x16_pixel(&bits, bit_col, bit_row) {
+                            put_pixel(fb, width, height, stride, px, py, FOREGROUND)?;
+                            drawn += 1;
+                        }
+                    }
+                }
+            }
+        }
+        if self.cursor_visible() {
+            let cx = self.col * CELL_W;
+            let cy = self.cursor_row() * CELL_H + CURSOR_TOP;
+            // Trừ đúng số pixel glyph đã đếm ở phần hai hàng cuối của ô con trỏ trong `rect`.
+            if let Some(&byte) = self
+                .screen_line(self.cursor_row())
+                .and_then(|line| line.get(self.col))
+            {
+                let bits = glyph8x16(byte);
+                let mut overdrawn = 0usize;
+                for bit_row in CURSOR_TOP..GLYPH8X16_H {
+                    let py = self.cursor_row() * CELL_H + bit_row;
+                    if py < y_lo || py >= y_hi {
+                        continue;
+                    }
+                    for bit_col in 0..GLYPH8X16_W {
+                        let px = cx + bit_col;
+                        if px < x_lo || px >= x_hi {
+                            continue;
+                        }
+                        if glyph8x16_pixel(&bits, bit_col, bit_row) {
+                            overdrawn += 1;
+                        }
+                    }
+                }
+                drawn = drawn.saturating_sub(overdrawn);
+            }
+            let ix_lo = x_lo.max(cx);
+            let ix_hi = x_hi.min(cx + CELL_W);
+            let iy_lo = y_lo.max(cy);
+            let iy_hi = y_hi.min(cy + CURSOR_H);
+            if ix_hi > ix_lo && iy_hi > iy_lo {
+                let inter = Rect::new(
+                    ix_lo as u32,
+                    iy_lo as u32,
+                    (ix_hi - ix_lo) as u32,
+                    (iy_hi - iy_lo) as u32,
+                );
+                fill_rect(fb, width, height, stride, inter, FOREGROUND)?;
+                drawn += (ix_hi - ix_lo) * (iy_hi - iy_lo);
+            }
+        }
+        Ok(drawn)
+    }
+
     // -- nội bộ --------------------------------------------------------------
 
     /// Chỉ số vòng của dòng ảo `virtual_line`.
@@ -441,6 +573,7 @@ impl Term {
 
     /// Mở dòng mới (dùng chung cho `\n` và tự xuống dòng khi hết cột).
     fn advance_line(&mut self) {
+        let old_row = self.cursor_row();
         let before = self.top();
         self.total = self.total.saturating_add(1);
         let index = self.index_of(self.total - 1);
@@ -448,11 +581,31 @@ impl Term {
         self.lens[index] = 0;
         if self.top() > before {
             self.stats.scrolls += 1;
+            // Cửa sổ màn hình dịch xuống: **mọi** hàng hiện khác vị trí cũ.
+            self.dirty = [true; ROWS];
+        } else {
+            // Con trỏ rời hàng cũ (khối cũ phải xoá) và đứng ở hàng mới.
+            self.mark_row(old_row);
+            self.mark_cursor_row();
         }
+    }
+
+    /// Đánh dấu một hàng màn hình đã thay đổi (`KT-829`).
+    fn mark_row(&mut self, row: usize) {
+        if row < ROWS {
+            self.dirty[row] = true;
+        }
+    }
+
+    /// Đánh dấu hàng con trỏ (ô chứa khối con trỏ đổi nội dung/vị trí).
+    fn mark_cursor_row(&mut self) {
+        let row = self.cursor_row();
+        self.mark_row(row);
     }
 
     /// Ghi một ký tự ASCII in được ở vị trí con trỏ, rồi tiến (tự xuống dòng khi hết cột).
     fn put_printable(&mut self, byte: u8) {
+        self.mark_cursor_row();
         let index = self.index_of(self.total - 1);
         if self.col < LINE_BYTES {
             self.lines[index][self.col] = byte;
@@ -471,6 +624,7 @@ impl Term {
 
     /// `\x08`: xoá ô vừa lùi tới (cùng ngữ nghĩa `\b \b` của shell), giữ đuôi dòng đúng.
     fn erase_cell(&mut self) {
+        self.mark_cursor_row();
         let index = self.index_of(self.total - 1);
         let len = self.lens[index] as usize;
         if self.col < len {

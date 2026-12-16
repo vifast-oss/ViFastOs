@@ -64,11 +64,23 @@
 #![no_main]
 #![deny(unsafe_code)]
 
+#[cfg(desktop_gpu)]
+extern crate alloc;
+#[cfg(desktop_gpu)]
+extern crate vifast_gpusrv;
 extern crate vifast_idl;
+#[cfg(desktop_gpu)]
+extern crate vifast_inputsrv;
+#[cfg(desktop_gpu)]
+extern crate vifast_pcidrv;
 extern crate vifast_ring;
+#[cfg(desktop_gpu)]
+extern crate vifast_rt;
 extern crate vifast_termsrv;
 extern crate vifast_user_abi;
 extern crate vifast_virtio;
+#[cfg(desktop_gpu)]
+extern crate vifast_virtio_u;
 
 use core::fmt::{self, Write};
 
@@ -83,6 +95,46 @@ use vifast_user_abi::{
     read_received_caps, set_recv_window, set_send_caps, syscall7, SYS_CALL, SYS_RECV, SYS_SEND,
 };
 use vifast_virtio::conchan;
+
+#[cfg(desktop_gpu)]
+use alloc::boxed::Box;
+#[cfg(desktop_gpu)]
+use vifast_gpusrv::dev as gdev;
+#[cfg(desktop_gpu)]
+use vifast_gpusrv::term::{Term, EMPTY as TERM_EMPTY};
+#[cfg(desktop_gpu)]
+use vifast_gpusrv::{
+    GpuSrv, SpinClock as GpuClock, DMA_FRAME_BYTES, FB_BYTES, FB_HEIGHT, FB_OFFSET, FB_STRIDE,
+    FB_WIDTH,
+};
+#[cfg(desktop_gpu)]
+use vifast_inputsrv::dev as idev;
+#[cfg(desktop_gpu)]
+use vifast_inputsrv::term::TermIn;
+#[cfg(desktop_gpu)]
+use vifast_inputsrv::{InputSrv, Poll};
+#[cfg(desktop_gpu)]
+use vifast_pcidrv::cap::BootCaps;
+#[cfg(desktop_gpu)]
+use vifast_pcidrv::claim::{Claimed, BAR_FLAGS};
+#[cfg(desktop_gpu)]
+use vifast_pcidrv::invoke::{Invoke, SysInvoke, GET_ADDRESS, MAP, RETYPE, SIZE_BITS_4K};
+#[cfg(desktop_gpu)]
+use vifast_rt::BumpAlloc;
+#[cfg(desktop_gpu)]
+use vifast_user_abi::dma::{DmaBuf, DmaRegion};
+#[cfg(desktop_gpu)]
+use vifast_virtio::dma::DmaPool;
+#[cfg(desktop_gpu)]
+use vifast_virtio::gpu::Rect;
+#[cfg(desktop_gpu)]
+use vifast_virtio_u::{BarWindow, DmaArena};
+
+/// `#[global_allocator]` cho biến thể desktop (`--cfg rt_alloc`, khuôn `gpukey_qemu`):
+/// driver `gpusrv`/`inputsrv` cần heap; bản `termsrv_qemu` thường giữ 0 alloc.
+#[cfg(desktop_gpu)]
+#[global_allocator]
+static ALLOC: BumpAlloc = BumpAlloc;
 
 /// Ô `Endpoint` `namesrv` trong bố cục boot (`BootCapLayout.ns_ep`, `KT-420b`).
 const NS_EP: u64 = 28;
@@ -124,6 +176,41 @@ const VA_CON_RING: u64 = 0x4300_0000;
 const MAX_TURNS: u64 = 8_000_000;
 /// Tên dịch vụ đăng ký với `namesrv` (`ns.vidl` `bytes16`, tên theo *thành phần*).
 const SERVICE_NAME: &[u8] = b"term";
+
+/// **`KT-829`** — ô cap thiết bị của biến thể desktop (rig `proc_termsrv::build`, khuôn
+/// `gpukey_qemu`): RAM 36, IrqControl 37, ECAM 38, BAR GPU 39, BAR bàn phím 40, DMA GPU 43;
+/// ô nháp 41 (`Retype` DMA bàn phím) / 42 (`IOSpace` tuỳ chọn). VA cửa sổ nằm ngoài
+/// `CLIENT_BUF_VA`/`VA_CON_RING` của đường `term.vidl`.
+#[cfg(desktop_gpu)]
+const D_RAM_UNTYPED: u16 = 36;
+#[cfg(desktop_gpu)]
+const D_IRQ_CTRL: u16 = 37;
+#[cfg(desktop_gpu)]
+const D_PCI_ECAM: u16 = 38;
+#[cfg(desktop_gpu)]
+const D_GPU_BAR: u16 = 39;
+#[cfg(desktop_gpu)]
+const D_INPUT_BAR: u16 = 40;
+#[cfg(desktop_gpu)]
+const D_GPU_DMA: u16 = 43;
+#[cfg(desktop_gpu)]
+const D_SLOT_INPUT_DMA: u64 = 41;
+#[cfg(desktop_gpu)]
+const D_SLOT_IOS: u64 = 42;
+#[cfg(desktop_gpu)]
+const D_ECAM_VA: u64 = 0x5000_0000;
+#[cfg(desktop_gpu)]
+const D_GPU_BAR_VA: u64 = 0x5020_0000;
+#[cfg(desktop_gpu)]
+const D_GPU_DMA_VA: u64 = 0x5040_0000;
+#[cfg(desktop_gpu)]
+const D_INPUT_BAR_VA: u64 = 0x5060_0000;
+#[cfg(desktop_gpu)]
+const D_INPUT_DMA_VA: u64 = 0x5080_0000;
+#[cfg(desktop_gpu)]
+const D_INPUT_DMA_BYTES: usize = 4096;
+#[cfg(desktop_gpu)]
+const D_GPU_SPINS: u64 = 8_000_000;
 
 /// Đệm một dòng ≤ 160 B — một `put`/dòng (cùng khuôn `namesrv_qemu.rs`).
 struct Line {
@@ -338,6 +425,363 @@ fn drain_ring(ring: &Ring<Shm>, srv: &mut TermSrv, input_bytes: &mut u64, bad_sl
     }
 }
 
+/// **`KT-829`** — trạng thái desktop của biến thể `termsrv_desktop.elf`: cùng tiến trình
+/// (ô 6) mở thêm `virtio-gpu` + `virtio-keyboard`. Vòng serve gọi [`Desktop::poll_keyboard`]
+/// ở hai điểm vét ring (phím → `TermSrv::push_input`, `shell` đọc qua `term.get` như phím
+/// UART) và [`Desktop::mirror`] sau mỗi đợt `put` ra serial (output của `shell` ra **cả**
+/// màn hình đồ hoạ, chỉ flush dải hàng bẩn). Chuỗi init chép từ `gpukey_qemu` (KT-435b) —
+/// một nguồn quy trình thiết bị, không chép bảng font/điều khiển.
+///
+/// Mô hình [`Term`] (12,8 KiB) **không** nằm trong struct này: `Box<Desktop>` phải vừa heap
+/// `BumpAlloc` 8 KiB (`alloc fail size=14152` đã đo ở KT-829) ⇒ `Term` là local trên stack
+/// của `rt_main` (khuôn `gpukey_qemu`), truyền `&mut` vào [`Desktop::mirror`].
+#[cfg(desktop_gpu)]
+struct Desktop {
+    gpu: GpuSrv,
+    gpu_bus: BarWindow<'static>,
+    gpu_dma: DmaArena,
+    gpu_clock: GpuClock,
+    kbd_bus: BarWindow<'static>,
+    kbd_dma: DmaArena,
+    input: InputSrv,
+    term_in: TermIn,
+    flush_errors: u64,
+    ioas_gpu: i64,
+    ioas_kbd: i64,
+}
+
+/// `Frame.Map` một cap `Frame` 2 MiB BAR (khuôn `gpukey_qemu::map_bar_frame`).
+#[cfg(desktop_gpu)]
+fn d_map_bar_frame(inv: &mut SysInvoke, slot: u16, va: u64) -> Result<Claimed, u64> {
+    let (_, pa) = inv.invoke(u64::from(slot), GET_ADDRESS, [0; 4])?;
+    inv.invoke(u64::from(slot), MAP, [SELF_VSPACE, va, BAR_FLAGS, 0])?;
+    Ok(Claimed {
+        pa,
+        va,
+        frame_slot: u64::from(slot),
+        size_bits: 21,
+    })
+}
+
+#[cfg(desktop_gpu)]
+impl Desktop {
+    /// Mở GPU + bàn phím; **lỗi bất kỳ ⇒ `None`** kèm dòng `# term: desktop=0 stage=… reason=…`
+    /// (fail-soft: vòng serve chạy tiếp serial-only, khác `gpukey_qemu` là `Exit`). Vẽ banner
+    /// `ViFast desktop` + flush toàn khung một lần rồi in `# term: desktop=1 …`.
+    fn init() -> Option<Box<Desktop>> {
+        let caps = BootCaps::new(
+            SELF_VSPACE as u16,
+            D_RAM_UNTYPED,
+            D_IRQ_CTRL,
+            D_PCI_ECAM,
+            D_GPU_BAR,
+        );
+        let mut inv = SysInvoke;
+        let layout = gdev::Layout::new(D_ECAM_VA, D_GPU_BAR_VA, D_GPU_DMA_VA, 0, 0);
+        let (ecam, found_gpu, report_gpu) = match gdev::probe(&mut inv, &caps, &layout) {
+            Ok(triple) => triple,
+            Err(error) => {
+                term_line!("desktop=0 stage=probe reason={}", error.name());
+                return None;
+            }
+        };
+        let gpu_bar = match d_map_bar_frame(&mut inv, D_GPU_BAR, D_GPU_BAR_VA) {
+            Ok(bar) => bar,
+            Err(code) => {
+                term_line!("desktop=0 stage=gpu_bar abi={}", code);
+                return None;
+            }
+        };
+        let (gpu_region_dma, gpu_dma_pa) = match DmaRegion::map_from_cap(
+            SELF_VSPACE,
+            u64::from(D_GPU_DMA),
+            D_GPU_DMA_VA as usize,
+            DMA_FRAME_BYTES,
+        ) {
+            Ok(pair) => pair,
+            Err(error) => {
+                term_line!("desktop=0 stage=gpu_dma detail={:?}", error);
+                return None;
+            }
+        };
+        let gpu_token = match DmaBuf::new(gpu_region_dma, 0, DMA_FRAME_BYTES, gpu_dma_pa) {
+            Ok(token) => token,
+            Err(error) => {
+                term_line!("desktop=0 stage=gpu_dma_buf detail={:?}", error);
+                return None;
+            }
+        };
+        let reserved = gdev::Reserved {
+            bar: gpu_bar,
+            token: gpu_token,
+            dma_pa: gpu_dma_pa,
+        };
+        let pci_gpu = match gdev::bind_bar(&report_gpu, &reserved.bar) {
+            Ok(pci) => pci,
+            Err(error) => {
+                term_line!("desktop=0 stage=gpu_bind reason={}", error.name());
+                return None;
+            }
+        };
+        let gpu_region_owned = match gdev::bar_region(&reserved.bar) {
+            Ok(region) => region,
+            Err(error) => {
+                term_line!("desktop=0 stage=gpu_region reason={}", error.name());
+                return None;
+            }
+        };
+        // `BarWindow<'a>` mượn region ⇒ leak region một lần lúc khởi tạo (tiến trình thường
+        // trú, không bao giờ unmap) để cửa sổ sống tới suốt vòng serve.
+        let gpu_region: &'static _ = Box::leak(Box::new(gpu_region_owned));
+        let (mut gpu_bus, mut gpu_dma) =
+            match gdev::attach_device(gpu_region, &pci_gpu, reserved.token) {
+                Ok(pair) => pair,
+                Err(error) => {
+                    term_line!("desktop=0 stage=gpu_attach reason={}", error.name());
+                    return None;
+                }
+            };
+        let ioas_gpu =
+            gdev::attach_optional(&mut inv, &caps, found_gpu.bdf, D_SLOT_IOS).unwrap_or(None);
+        let mut gpu_clock = GpuClock::new(D_GPU_SPINS);
+        let mut gpu = match GpuSrv::init(&mut gpu_bus, &mut gpu_dma, &mut gpu_clock, &pci_gpu) {
+            Ok(gpu) => gpu,
+            Err(error) => {
+                term_line!(
+                    "desktop=0 stage=gpu_init reason={} detail={}",
+                    error.name(),
+                    error.detail()
+                );
+                return None;
+            }
+        };
+        if let Err(error) = gpu.display_info(&mut gpu_bus, &mut gpu_dma, &mut gpu_clock) {
+            term_line!(
+                "desktop=0 stage=display_info reason={} detail={}",
+                error.name(),
+                error.detail()
+            );
+            return None;
+        }
+        if let Err(error) = gpu.create_2d(&mut gpu_bus, &mut gpu_dma, &mut gpu_clock) {
+            term_line!(
+                "desktop=0 stage=create_2d reason={} detail={}",
+                error.name(),
+                error.detail()
+            );
+            return None;
+        }
+        if let Err(error) = gpu.attach_backing(&mut gpu_bus, &mut gpu_dma, &mut gpu_clock) {
+            term_line!(
+                "desktop=0 stage=attach_backing reason={} detail={}",
+                error.name(),
+                error.detail()
+            );
+            return None;
+        }
+        if let Err(error) = gpu.set_scanout(&mut gpu_bus, &mut gpu_dma, &mut gpu_clock) {
+            term_line!(
+                "desktop=0 stage=set_scanout reason={} detail={}",
+                error.name(),
+                error.detail()
+            );
+            return None;
+        }
+        // ---- bàn phím (chuỗi init chép `gpukey_qemu` mục (2)) -------------------------
+        let kbd = match idev::find(&ecam, vifast_pcidrv::SCAN) {
+            Ok(found) => found,
+            Err(error) => {
+                term_line!("desktop=0 stage=kbd_find detail={}", error.detail());
+                return None;
+            }
+        };
+        let report_kbd = match idev::report(&ecam, kbd.bdf) {
+            Ok(report) => report,
+            Err(error) => {
+                term_line!(
+                    "desktop=0 stage=kbd_report reason={} detail={}",
+                    error.name(),
+                    error.detail()
+                );
+                return None;
+            }
+        };
+        let kbd_bar = match d_map_bar_frame(&mut inv, D_INPUT_BAR, D_INPUT_BAR_VA) {
+            Ok(bar) => bar,
+            Err(code) => {
+                term_line!("desktop=0 stage=kbd_bar abi={}", code);
+                return None;
+            }
+        };
+        let pci_kbd = match idev::bind_bar(&report_kbd, &kbd_bar) {
+            Ok(pci) => pci,
+            Err(error) => {
+                term_line!("desktop=0 stage=kbd_bind reason={}", error.name());
+                return None;
+            }
+        };
+        let kbd_region_owned = match idev::bar_region(&kbd_bar) {
+            Ok(region) => region,
+            Err(error) => {
+                term_line!("desktop=0 stage=kbd_region reason={}", error.name());
+                return None;
+            }
+        };
+        let kbd_region: &'static _ = Box::leak(Box::new(kbd_region_owned));
+        let (_, kbd_dma_slot) = match inv.invoke(
+            u64::from(D_RAM_UNTYPED),
+            RETYPE,
+            [D_SLOT_INPUT_DMA, idev::FRAME_OBJECT, SIZE_BITS_4K, 0],
+        ) {
+            Ok(pair) => pair,
+            Err(code) => {
+                term_line!("desktop=0 stage=kbd_dma_retype abi={}", code);
+                return None;
+            }
+        };
+        let (kbd_region_dma, kbd_dma_pa) = match DmaRegion::map_from_cap(
+            SELF_VSPACE,
+            kbd_dma_slot,
+            D_INPUT_DMA_VA as usize,
+            D_INPUT_DMA_BYTES,
+        ) {
+            Ok(pair) => pair,
+            Err(error) => {
+                term_line!("desktop=0 stage=kbd_dma detail={:?}", error);
+                return None;
+            }
+        };
+        let kbd_token = match DmaBuf::new(kbd_region_dma, 0, D_INPUT_DMA_BYTES, kbd_dma_pa) {
+            Ok(token) => token,
+            Err(error) => {
+                term_line!("desktop=0 stage=kbd_dma_buf detail={:?}", error);
+                return None;
+            }
+        };
+        let (mut kbd_bus, mut kbd_dma) = match idev::attach_device(kbd_region, &pci_kbd, kbd_token)
+        {
+            Ok(pair) => pair,
+            Err(error) => {
+                term_line!("desktop=0 stage=kbd_attach reason={}", error.name());
+                return None;
+            }
+        };
+        let ioas_kbd = idev::attach_optional(&mut inv, &caps, kbd.bdf, D_SLOT_IOS).unwrap_or(None);
+        let mut input = InputSrv::new();
+        if let Err(error) = input.init(&mut kbd_bus, &mut kbd_dma, &pci_kbd) {
+            term_line!(
+                "desktop=0 stage=kbd_init reason={} detail={}",
+                error.name(),
+                error.detail()
+            );
+            return None;
+        }
+        let desktop = Box::new(Desktop {
+            gpu,
+            gpu_bus,
+            gpu_dma,
+            gpu_clock,
+            kbd_bus,
+            kbd_dma,
+            input,
+            term_in: TermIn::new(),
+            flush_errors: 0,
+            ioas_gpu: match ioas_gpu {
+                Some(domain) => domain as i64,
+                None => -1,
+            },
+            ioas_kbd: match ioas_kbd {
+                Some(domain) => domain as i64,
+                None => -1,
+            },
+        });
+        Some(desktop)
+    }
+
+    /// Vẽ toàn khung + flush toàn bộ (chỉ lúc khởi tạo).
+    fn flush_full(&mut self, term: &mut Term) -> Result<(), ()> {
+        let screen = &mut self.gpu_dma.bytes()[FB_OFFSET..FB_OFFSET + FB_BYTES];
+        term.render(screen, FB_WIDTH as usize, FB_HEIGHT as usize, FB_STRIDE)
+            .map_err(|_| ())?;
+        term.take_dirty();
+        self.gpu_dma.sync_for_device(FB_OFFSET, FB_BYTES);
+        self.gpu
+            .flush(
+                Rect::full(FB_WIDTH, FB_HEIGHT),
+                &mut self.gpu_bus,
+                &mut self.gpu_dma,
+                &mut self.gpu_clock,
+            )
+            .map_err(|_| ())?;
+        Ok(())
+    }
+
+    /// Đẩy mọi sự kiện bàn phím đang chờ vào hàng đợi input của `termsrv` (poll không chặn,
+    /// gọi ở hai điểm vét ring của vòng serve). Byte sinh bởi [`TermIn`] (KT-828: phím
+    /// điều hướng/thành phần) đi đúng đường `term.get` của `shell` như phím UART.
+    fn poll_keyboard(&mut self, srv: &mut TermSrv, input_bytes: &mut u64) {
+        loop {
+            match self.input.poll(&mut self.kbd_bus, &mut self.kbd_dma) {
+                Poll::Event(event) => {
+                    let _ = self.term_in.feed(event);
+                    let mut buf = [0u8; 16];
+                    let status = self.term_in.get(buf.len(), &mut buf);
+                    let n = usize::try_from((status >> 8) & 0x00FF_FFFF)
+                        .unwrap_or(0)
+                        .min(buf.len());
+                    if n > 0 {
+                        let accepted = srv.push_input(&buf[..n]);
+                        *input_bytes += accepted as u64;
+                    }
+                }
+                Poll::NoInput => break,
+            }
+        }
+    }
+
+    /// Phản chiếu một đợt output của `shell` lên màn hình: ghi vào mô hình terminal rồi
+    /// render+flush **chỉ dải hàng bẩn** (`Term::take_dirty`). Lỗi flush đầu tiên in một
+    /// dòng có tên; lỗi tiếp theo chỉ đếm (không ngập serial).
+    fn mirror(&mut self, term: &mut Term, bytes: &[u8]) {
+        term.write(bytes);
+        let Some(rect) = term.take_dirty() else {
+            return;
+        };
+        let attempt = (|| -> Result<(), ()> {
+            let off = FB_OFFSET + rect.y as usize * FB_STRIDE;
+            let len = rect.height as usize * FB_STRIDE;
+            if off + len > self.gpu_dma.capacity() {
+                return Err(());
+            }
+            let screen = &mut self.gpu_dma.bytes()[FB_OFFSET..FB_OFFSET + FB_BYTES];
+            term.render_rect(
+                screen,
+                FB_WIDTH as usize,
+                FB_HEIGHT as usize,
+                FB_STRIDE,
+                rect,
+            )
+            .map_err(|_| ())?;
+            self.gpu_dma.sync_for_device(off, len);
+            self.gpu
+                .flush(
+                    rect,
+                    &mut self.gpu_bus,
+                    &mut self.gpu_dma,
+                    &mut self.gpu_clock,
+                )
+                .map_err(|_| ())?;
+            Ok(())
+        })();
+        if attempt.is_err() {
+            self.flush_errors += 1;
+            if self.flush_errors == 1 {
+                term_line!("desktop flush err (first)");
+            }
+        }
+    }
+}
+
 fn rt_main() -> ! {
     let mut srv = TermSrv::new();
     let mut stage = [0u8; STAGE_BYTES];
@@ -354,6 +798,24 @@ fn rt_main() -> ! {
     let mut end_logged = false;
     let mut put_logged = false;
     let mut turns = 0u64;
+    // **`KT-829`** — biến thể desktop: mở GPU + bàn phím ngay đầu (fail-soft ⇒ `None` ⇒
+    // serial-only); `Desktop::init` tự in `# term: desktop=0 …` khi hỏng giữa chừng. Mô
+    // hình `Term` (12,8 KiB) ở trên stack của `rt_main` (khuôn `gpukey_qemu`) — ngoài
+    // `Box<Desktop>` để vừa heap 8 KiB.
+    #[cfg(desktop_gpu)]
+    let mut term = TERM_EMPTY;
+    #[cfg(desktop_gpu)]
+    let mut desktop = Desktop::init();
+    #[cfg(desktop_gpu)]
+    if let Some(d) = desktop.as_mut() {
+        term.puts("ViFast desktop\n");
+        if d.flush_full(&mut term).is_err() {
+            term_line!("desktop=0 stage=flush_first");
+            desktop = None;
+        } else {
+            term_line!("desktop=1 ioas_gpu={} ioas_kbd={}", d.ioas_gpu, d.ioas_kbd);
+        }
+    }
     term_line!(
         "serve ep={} reply={} window=13,14,15,16 buf=0x{:x}+{} stage={} ring={} va=0x{:x}",
         TERM_EP_SLOT,
@@ -369,6 +831,10 @@ fn rt_main() -> ! {
         if ring_ok {
             drain_ring(&ring, &mut srv, &mut input_bytes, &mut bad_slots);
         }
+        #[cfg(desktop_gpu)]
+        if let Some(d) = desktop.as_mut() {
+            d.poll_keyboard(&mut srv, &mut input_bytes);
+        }
         // `Recv` **chặn** kèm ô Reply — chỉ đường này kernel mới cài reply cap của người gọi
         // `Call` vào ô 29 để `SYS_SEND` trả lời đúng họ.
         let r = syscall7(SYS_RECV, TERM_EP_SLOT, REPLY_SLOT, 0, 0, 0, 0);
@@ -383,6 +849,10 @@ fn rt_main() -> ! {
         // (kể cả byte tới trong lúc `termsrv` chặn ở `Recv`). Chỉ consumer này đọc ring.
         if ring_ok {
             drain_ring(&ring, &mut srv, &mut input_bytes, &mut bad_slots);
+        }
+        #[cfg(desktop_gpu)]
+        if let Some(d) = desktop.as_mut() {
+            d.poll_keyboard(&mut srv, &mut input_bytes);
         }
         note_received(r[2]);
         let caps = read_received_caps();
@@ -444,6 +914,14 @@ fn rt_main() -> ! {
                 }
                 if n > 0 {
                     put(&stage[..n]);
+                }
+                // **`KT-829`** — phản chiếu cùng đợt output lên màn hình đồ hoạ (chỉ biến
+                // thể desktop; bản thường giữ nguyên đường serial).
+                #[cfg(desktop_gpu)]
+                if n > 0 {
+                    if let Some(d) = desktop.as_mut() {
+                        d.mirror(&mut term, &stage[..n]);
+                    }
                 }
                 term::encode_put_reply()
             }
@@ -543,6 +1021,9 @@ pub extern "C" fn _start() -> ! {
     rt_main()
 }
 
+// Bản desktop link `vifast_rt` (nó đã có `#[panic_handler]` — trùng lang item nếu giữ
+// handler riêng bên dưới, khuôn `gpukey_qemu`); bản thường giữ handler tại chỗ.
+#[cfg(not(desktop_gpu))]
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
     // `panic` trong U-mode ⇒ mã thoát khác 0 (kernel coi tác vụ đã chết bất thường).

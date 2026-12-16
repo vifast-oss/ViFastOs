@@ -52,6 +52,11 @@ profile-general = []
 # (`0x1af4:0x1057`) + `virtio-rng` sau IOMMU (`iommu_platform=on`) + `SyscallEnv::iommu()`.
 # Giữ mọi ảnh cũ **0 đổi byte** (chỉ ảnh `ktest-iommu` bật feature này). Không kéo `ktest`.
 iommu = []
+# **`KT-829`** (DM-02/U3) — nhãn riêng cho ảnh `product-desktop`: chỉ nới **số leaf cửa sổ MMIO
+# PCI** của driver (`pci.rs: PCI_DRIVER_LEAVES` 3→**5**: blk 0, console 1, net 2, input 3, gpu 4)
+# để `virtio-gpu`/`virtio-keyboard` có BAR trong ảnh General. Không bật glue nào khác; ảnh không
+# bật giữ nguyên số leaf đã đo.
+desktop = []
 
 # **KT-336c** — đột biến (i) của khoá MCS bọc IRQ: `IrqState::save_and_disable` **không**
 # `csrc sstatus,SIE` ⇒ ngắt mềm chạy ngay trong vùng găng ⇒ TAP 70 ĐỎ. Chỉ dùng cho đột biến,

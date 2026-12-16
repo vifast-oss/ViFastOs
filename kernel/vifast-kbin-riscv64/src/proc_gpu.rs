@@ -17,7 +17,9 @@
 //! cũng là `Retype(Frame, 21)` **đầu tiên** của `pci_mmio` (watermark tuần tự — `D2-99(f)`);
 //! arena/PA/DMA nằm ngoài mọi vùng của ảnh (netsrv/fs/rng/input) nên **không** đè nhau.
 
-use vifast_core::{Machine, ObjId, ObjType, SlotRef};
+#[cfg(any(feature = "product-gpu", feature = "product-gpu-input"))]
+use vifast_core::ObjType;
+use vifast_core::{Machine, ObjId, SlotRef};
 use vifast_plat_riscv64::pci::{self};
 use vifast_plat_riscv64::pci::{PciError, VirtioKind};
 
@@ -115,7 +117,11 @@ pub struct GpuRig {
 }
 
 /// `Untyped` RAM 2 MiB căn 2 MiB — `load_untyped` cho ELF/PageTable (không dùng cho DMA).
-pub fn arena(m: &mut Machine) -> Result<vifast_core::CapId, GpuOpenError> {
+/// Generic trên `(S, O)` (**KT-829**): ảnh General (`Machine<UntypedStore, _>` ở
+/// `proc_termsrv`) dùng cùng một nguồn tạo arena với ảnh Mission (`StaticStore`).
+pub fn arena<S: vifast_core::KernelStore, O: vifast_core::CoreObserver>(
+    m: &mut Machine<S, O>,
+) -> Result<vifast_core::CapId, GpuOpenError> {
     m.add_vm_untyped(RAM_ARENA_BASE, RAM_ARENA_BYTES, RAM_PA_BASE)
         .map_err(|_| GpuOpenError::Device("khong tao duoc ram_untyped gpu"))
 }
@@ -183,7 +189,7 @@ pub fn build(
 /// `41`/`42` là ô nháp `Retype` của chương trình, `43` là `Frame` DMA ⇒ **0 cap boot mới**,
 /// **0 ô spec mới** (`spec/abi.toml` không đổi). Chương trình gộp tự `Frame.GetAddress` +
 /// `Frame.Map` ô 39/40 (cùng khuôn `fs_qemu` map `Frame` BAR).
-#[cfg(feature = "product-gpu-input")]
+#[cfg(any(feature = "product-gpu-input", feature = "product-desktop"))]
 pub const INPUT_BAR_FRAME_SLOT: usize = 40;
 
 /// **`KT-435b`**/**`KT-715`** — leaf của **`VirtioKind::Input`** trong cửa sổ MMIO PCI (nơi
@@ -192,7 +198,7 @@ pub const INPUT_BAR_FRAME_SLOT: usize = 40;
 ///
 /// **`KT-715`** — đọc PA **đã gán** ([`pci::bar_base`]) chứ không phải nhãn dự phòng: gọi hàm
 /// này **sau** `open_bars`; nhãn `Frame` 2 MiB (ô 40) vì thế luôn bằng PA đã ghi lên BAR.
-#[cfg(feature = "product-gpu-input")]
+#[cfg(any(feature = "product-gpu-input", feature = "product-desktop"))]
 pub fn input_bar_leaf_base() -> u64 {
     pci::bar_base(VirtioKind::Input)
 }

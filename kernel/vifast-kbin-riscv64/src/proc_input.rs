@@ -26,7 +26,11 @@ use vifast_plat_riscv64::pci;
 // **`KT-682`** — ảnh gộp `product-gpu-input` gọi [`open_bars`] trực tiếp (hai thiết bị trong một
 // tiến trình) mà **không** bật `product-input`; gate theo `any(...)` để import không bị
 // `unused import` ở biến thể chỉ-gộp lẫn không bị thiếu tên ở biến thể gộp.
-#[cfg(any(feature = "product-input", feature = "product-gpu-input"))]
+#[cfg(any(
+    feature = "product-input",
+    feature = "product-gpu-input",
+    feature = "product-desktop"
+))]
 use vifast_plat_riscv64::pci::{PciError, VirtioKind};
 
 #[cfg(feature = "product-input")]

@@ -23,12 +23,12 @@ G5            : ĐẠT mức **host + guest** — `render --out ui.svg|ui.png`: 
 KIẾN TRÚC     : 5 tầng + Lõi Kép (`StaticStore` + `UntypedStore`), 0 driver trong kernel, 3 arch + UEFI, `spawn` 0-ABI (`KT-731`),
 K6            : 19 ĐẠT / 2 MỘT PHẦN (`N1`, `N3`) / 0 KHÔNG / 1 N/A — bảng `agent/JOURNAL/K6-EVIDENCE-CURRENT.md`.
 TASK          : **67 DONE trong QUEUE** (67 task); U1 `KT-820…KT-824` DONE; **U2: `KT-825`, `KT-740`, `KT-826`, `KT-827`, `KT-828` DONE**; `KT-741` READY (host+2-client xong, còn nối guest);
-                **READY**: `KT-741` (phần còn lại), `KT-829` (U3 `product-desktop`); `KT-833` DONE (soak 7/7 `@9dbb15c1`);
+                **READY**: `KT-741` (phần còn lại); `KT-829` DONE (U3 `product-desktop`, `desktop.sh` 11/11); `KT-833` DONE (soak 7/7 `@9dbb15c1`);
                 **BLOCKED**: `KT-742` (chờ `KT-741`), `KT-830..KT-831`, `KT-732`; `DM-08` chờ A0.
 ĐANG CHẠY    : **U2 cụm kernel ĐÓNG**: `KT-825` (`DM-02`), `KT-740` M2/M3 (`termsrv` server + shell client), `KT-826` (`DM-13`: pool spawn 4 ô `7..10`,
                 thu hồi/`ps`/`kill`/`wait`/`reap` sạch, `prime_object_slots` General-only xử lý trần VSpace<255; `spawn.sh` 93 checks, `product-general` 34/34,
                 `product-smp` 56/56), `KT-827` (`DM-14`), `KT-828` (`KeyEvent`); `KT-741` host (`FilesService` trên `fs.vidl`, `--fs-sync` 2 client + `last_seq`).
                 **Còn nợ**: `KT-832` ĐÃ MERGE (T2 #94 + nightly #24 PASS); soak inputs mới **7/7 PASS `@9dbb15c1`** sau vá `KT-833` (race nối monitor bước 7);
-                nối `FsSink` guest (`KT-741` phần còn lại); **U3**: `KT-829` READY (`product-desktop` desktop 80×24).
+                nối `FsSink` guest (`KT-741` phần còn lại); **U3**: `KT-829` DONE (`product-desktop` desktop 80×24 sống, gate id 93).
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===
 ```

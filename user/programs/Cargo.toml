@@ -139,6 +139,8 @@ unexpected_cfgs = { level = "warn", check-cfg = [
     "cfg(shell_exec)",
     "cfg(shell_uart_ntfn)",
     "cfg(shell_termsrv)",
+    "cfg(shell_desktop)",
+    "cfg(desktop_gpu)",
     "cfg(product_net)",
     "cfg(procsrv_kill_ack)",
     "cfg(mut_info_x1)",
