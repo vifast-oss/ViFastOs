@@ -22,6 +22,17 @@
 //! 3. `COM1.IER` bit 0 (RX data available) — bật đúng nguồn, không bật tràn lan;
 //! 4. `IDT[0x24]` có stub (`STUB_SERIAL`) — thiếu ô thì ngắt rơi vào `#GP`/`#DF`.
 //!
+//! **`KT-832`** — điều kiện thứ **năm** nằm ở `COM1.FCR`: bật FIFO với **ngưỡng 1 byte**
+//! ([`serial::FCR_ENABLE_CLEAR_1`]) để `RDI` phát **ngay byte đầu** vào FIFO. Ngưỡng lớn hơn
+//! (vd 14 byte, `0xC7`) khiến lệnh ngắn (< 14 byte) chỉ dựa vào **timeout ký tự** của 16550; trên
+//! QEMU 11.1.3 timer `QEMU_CLOCK_VIRTUAL` của timeout ấy đo được là **không chạy** trong lúc khách
+//! quay vòng `int 0x80` (shell chờ input bằng `Yield`) — nó chỉ bắn sau `cli; hlt` của
+//! `asm::halt(4)`. Hệ quả đo được lúc hết ngân sách yield: `LSR=0x61` (`DR=1` — byte kẹt trong
+//! FIFO), `IIR=0xC1` (FIFO on, `NO_INT`), `IER=0x01`, `irq` thiếu 1 so với số lệnh ⇒ shell không
+//! bao giờ thấy lệnh (flake soak `product-x86_64`, 2026-12-15/16). Ngưỡng 1 byte kéo thêm một
+//! handler rỗng sau mỗi cụm byte (QEMU phát lại `RDI` sau mỗi lần đọc `RBR` khi FIFO còn byte ⇒
+//! `empty_polls` tăng); handler ấy chỉ đọc `LSR` thấy `DR=0`, `drops` vẫn 0 — vô hại.
+//!
 //! Mỗi lần ngắt: đọc `RBR` tới khi `LSR.DR = 0` (trần 64 byte), đẩy slot vào ring, rồi **EOI**
 //! (`LAPIC_EOI`) — thiếu `EOI` thì LAPIC không chuyển ngắt kế tiếp và phép đo treo thay vì đỏ.
 //!

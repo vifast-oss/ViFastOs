@@ -15,7 +15,8 @@
 //!
 //! - **16550 UART**: PC16550D datasheet — thanh ghi `RBR/THR/DLL` (0), `IER/DLM` (1), `IIR/FCR`
 //!   (2), `LCR` (3), `MCR` (4), `LSR` (5), `MSR` (6), `SCR` (7); `LSR.THRE` bit 5, `LSR.TEMT`
-//!   bit 6; `LCR.DLAB` bit 7; `LCR` 8N1 = `0b0000_0011`; `FCR` bật+xoá FIFO ngưỡng 14 = `0xC7`;
+//!   bit 6; `LCR.DLAB` bit 7; `LCR` 8N1 = `0b0000_0011`; `FCR` bật+xoá FIFO ngưỡng **1 byte** =
+//!   `0x07` (`KT-832` — không phụ thuộc ngắt timeout ký tự cho lệnh < 14 byte);
 //!   `MCR` DTR|RTS|OUT2 = `0x0B`. QEMU `-nographic` nối COM1 ra stdio.
 //! - **Intel SDM Vol 3A** ch. 4 (paging) + §9.8.5 (Initializing IA-32e Mode): thứ tự bật long
 //!   mode `CR4.PAE` → `CR3` → `IA32_EFER.LME` → `CR0.PG|PE` → `ljmp` vào đoạn code 64-bit.
@@ -38,7 +39,7 @@ use vifast_plat_x86_64::boot::{
     MULTIBOOT2_MAGIC, PD_ENTRIES, PD_MMIO_FLAGS, PVH_NOTE_NAME, PVH_NOTE_TYPE, PVH_START_MAGIC,
 };
 use vifast_plat_x86_64::serial::{
-    divisor, init_sequence, COM1_BASE, FCR_ENABLE_CLEAR_14, INIT_STEPS, LCR_8N1, LCR_DLAB, LSR_DR,
+    divisor, init_sequence, COM1_BASE, FCR_ENABLE_CLEAR_1, INIT_STEPS, LCR_8N1, LCR_DLAB, LSR_DR,
     LSR_TEMT, LSR_THRE, MCR_DTR_RTS_OUT2, REG_DATA, REG_FCR, REG_IER, REG_LCR, REG_LSR, REG_MCR,
     REG_MSR, REG_SCR, TX_WAIT_LIMIT, UART_CLOCK_HZ,
 };
@@ -85,7 +86,10 @@ fn lsr_bits_literal_16550() {
 fn line_control_and_fifo_values() {
     assert_eq!(LCR_DLAB, 0x80);
     assert_eq!(LCR_8N1, 0x03);
-    assert_eq!(FCR_ENABLE_CLEAR_14, 0xC7);
+    // KT-832: ngưỡng 1 byte (`FE|RFR|XFR`, bit 7:6 = 00) — `RDI` phát ngay byte đầu, không chờ
+    // timeout ký tự (QEMU có thể hoãn timer đó cả khi khách đang chạy ⇒ byte kẹt trong FIFO).
+    assert_eq!(FCR_ENABLE_CLEAR_1, 0x07);
+    assert_eq!(FCR_ENABLE_CLEAR_1 & 0xC0, 0x00, "ITL = 1 byte");
     assert_eq!(MCR_DTR_RTS_OUT2, 0x0B);
     // 8N1: word length 8 (`0b11`) + 1 stop bit (bit 2 = 0) + no parity (bit 3 = 0).
     assert_eq!(LCR_8N1 & 0x03, 0x03);
@@ -136,7 +140,7 @@ fn init_sequence_order_and_values() {
     assert_eq!(steps[3].value & LCR_DLAB, 0);
     // 5. FCR: bật + xoá FIFO.
     assert_eq!(steps[4].offset, REG_FCR);
-    assert_eq!(steps[4].value, FCR_ENABLE_CLEAR_14);
+    assert_eq!(steps[4].value, FCR_ENABLE_CLEAR_1);
     // 6. MCR: DTR + RTS + OUT2.
     assert_eq!(steps[5].offset, REG_MCR);
     assert_eq!(steps[5].value, MCR_DTR_RTS_OUT2);

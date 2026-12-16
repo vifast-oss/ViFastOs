@@ -11,7 +11,7 @@
 //! - **PC16550D datasheet** (National Semiconductor): bảng thanh ghi `RBR/THR/DLL` (offset 0),
 //!   `IER/DLM` (1), `IIR/FCR` (2), `LCR` (3), `MCR` (4), `LSR` (5), `MSR` (6), `SCR` (7);
 //!   `LSR.THRE` bit 5, `LSR.TEMT` bit 6; `LCR.DLAB` bit 7; `LCR` 8N1 = `0b0000_0011`;
-//!   `FCR` bật+xoá FIFO ngưỡng 14 = `0xC7`; `MCR` DTR|RTS|OUT2 = `0x0B`.
+//!   `FCR` bật+xoá FIFO ngưỡng 1 byte = `0x07`; `MCR` DTR|RTS|OUT2 = `0x0B`.
 //! - **QEMU** `-nographic`: COM1 (`0x3F8`, IRQ 4) được nối ra stdio; QEMU **không** giới hạn tốc
 //!   độ, nhưng divisor vẫn phải đúng ngữ nghĩa 115200 8N1 để ảnh chạy được trên máy thật.
 //!
@@ -57,8 +57,26 @@ pub const LCR_DLAB: u8 = 0x80;
 /// `LCR` cho 8 data bit, không parity, 1 stop bit (`0b0000_0011`).
 pub const LCR_8N1: u8 = 0x03;
 
-/// `FCR`: bật FIFO + xoá cả hai FIFO + ngưỡng ngắt 14 byte (`0b1100_0111`).
-pub const FCR_ENABLE_CLEAR_14: u8 = 0xC7;
+/// `FCR`: bật FIFO + xoá cả hai FIFO + ngưỡng ngắt **1 byte** (`0b0000_0111`).
+///
+/// # Vì sao ngưỡng 1 byte, không phải 14 (`KT-832`)
+///
+/// Với FIFO bật, 16550 chỉ kéo `INTR` cho "RX data available" khi FIFO đạt ngưỡng (bit 7:6 của
+/// `FCR`) **hoặc** khi timeout ký tự. Ngưỡng 14 byte (`0xC7`) nghĩa là một dòng lệnh ngắn
+/// (`help`, `ps`, `exit` — 3..11 byte) **không bao giờ** đạt ngưỡng: ngắt chỉ tới nhờ timeout
+/// ký tự. Trên QEMU 11.1.3 timeout ấy là timer `QEMU_CLOCK_VIRTUAL` (`fifo_timeout_timer`) và
+/// đo được là **không chạy** trong lúc khách quay vòng `int 0x80` liên tục (shell chờ input bằng
+/// `Yield`): byte nằm trong FIFO (`LSR.DR=1`) mà `IIR=0xC1` (FIFO on, `NO_INT`), `IER=0x01`,
+/// không IRQ nào được phát cho tới khi khách `hlt`. Shell không bao giờ thấy lệnh ⇒ hết ngân
+/// sách yield (`# shell fail: yield budget hết (yields=20001)`) ⇒ runner đỏ (flake 2 lần ở soak
+/// `product-x86_64`).
+///
+/// Ngưỡng 1 byte làm `RDI` phát **ngay khi byte đầu vào FIFO** (bit 7:6 = `00`, bit 0 = bật
+/// FIFO, bit 1/2 = xoá hai FIFO) — không phụ thuộc timeout ký tự. Với ISA IRQ 4 **edge** trên
+/// IOAPIC thì biên được phát ngay lúc byte tới, và đây cũng là ngưỡng độ trễ thấp trên máy thật.
+/// Đánh đổi: QEMU phát lại `RDI` sau mỗi lần đọc `RBR` khi FIFO còn byte ⇒ thêm một handler rỗng
+/// (`empty_polls`) cho mỗi cụm byte; vô hại (handler đọc `LSR` thấy `DR=0`, `drops` vẫn 0).
+pub const FCR_ENABLE_CLEAR_1: u8 = 0x07;
 /// `MCR`: DTR (bit 0) + RTS (bit 1) + OUT2 (bit 3) — OUT2 phải bật để IRQ đi qua (dù bước 1
 /// không dùng ngắt, giữ đúng khởi tạo chuẩn).
 pub const MCR_DTR_RTS_OUT2: u8 = 0x0B;
@@ -132,7 +150,7 @@ pub const fn init_sequence(divisor: (u8, u8)) -> [InitStep; INIT_STEPS] {
         },
         InitStep {
             offset: REG_FCR,
-            value: FCR_ENABLE_CLEAR_14,
+            value: FCR_ENABLE_CLEAR_1,
         },
         InitStep {
             offset: REG_MCR,
