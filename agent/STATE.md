@@ -29,6 +29,6 @@ TASK          : **67 DONE trong QUEUE** (67 task); U1 `KT-820…KT-824` DONE; **
                 thu hồi/`ps`/`kill`/`wait`/`reap` sạch, `prime_object_slots` General-only xử lý trần VSpace<255; `spawn.sh` 93 checks, `product-general` 34/34,
                 `product-smp` 56/56), `KT-827` (`DM-14`), `KT-828` (`KeyEvent`); `KT-741` host (`FilesService` trên `fs.vidl`, `--fs-sync` 2 client + `last_seq`).
                 **Còn nợ**: `KT-832` ĐÃ MERGE (T2 #94 + nightly #24 PASS); soak inputs mới **7/7 PASS `@9dbb15c1`** sau vá `KT-833` (race nối monitor bước 7);
-                nối `FsSink` guest (`KT-741` phần còn lại); **U3**: `KT-829` DONE (`product-desktop` desktop 80×24 sống, gate id 93).
+                nối `FsSink` guest (`KT-741` phần còn lại); **U3**: `KT-829` DONE (`product-desktop` desktop 80×24 sống, gate id 55).
 === HẾT KHỐI HIỆN TẠI — mọi mục dưới đây là LỊCH SỬ ===
 ```
