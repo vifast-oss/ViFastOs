@@ -344,6 +344,9 @@ while [ $# -gt 0 ]; do
             shift 2
             ;;
         --build) BUILD=1; shift ;;
+        # **`KT-741`** (`DM-16`) — đường Files có cấu trúc tới `fsbridge` trong guest:
+        # ảnh `product-general,fs-bridge` + hub `--fs-bridge` (chỉ `product-general`).
+        --fs-bridge) FS_BRIDGE=1; shift ;;
         --no-seed) NO_SEED=1; shift ;;
         --smoke) SMOKE=1; shift ;;
         --self-check) SELF_CHECK=1; shift ;;
@@ -373,6 +376,14 @@ case "$IMAGE" in
     product-all | product-general) ;;
     *) die "--image phải là product-all|product-general (nhận: '$IMAGE')" ;;
 esac
+# **`KT-741`** — `fsbridge` là tiến trình ô 11 (chỉ bảng 12 ô của `profile-general`).
+FEATURES="$IMAGE"
+FS_BRIDGE_ARG=""
+if [ "${FS_BRIDGE:-0}" = 1 ]; then
+    [ "$IMAGE" = product-general ] || die "--fs-bridge chỉ dùng với --image product-general"
+    FEATURES="$IMAGE,fs-bridge"
+    FS_BRIDGE_ARG="--fs-bridge"
+fi
 if [ -n "$SERIAL_PORT" ]; then
     case "$SERIAL_PORT" in
         '' | *[!0-9]*) die "--serial-port phải là số 1..65535 (nhận: '$SERIAL_PORT')" ;;
@@ -407,7 +418,7 @@ build_all() {
     (
         cd "$ROOT/kernel" &&
             CARGO_TARGET_DIR="$TD" cargo build --release -p vifast-kbin-riscv64 \
-                --target "$TRIPLE" --features "$IMAGE"
+                --target "$TRIPLE" --features "$FEATURES"
     ) || fatal "build ảnh $IMAGE FAIL"
     printf '# uigw-os: build vifast-fsutil (host, release) …\n'
     (
@@ -598,6 +609,7 @@ fi
 "$UIGW_BIN" hub --bind "$BIND" --serial "tcp:127.0.0.1:${SERIAL_PORT}" \
     --ps-cmd 'ps\n' --ps-every-ms 1500 --ls-every-ms 2500 \
     --log "$STATE/console.log" --root 'ViFastOs OS' \
+    $FS_BRIDGE_ARG \
     </dev/null >"$STATE/hub.out" 2>"$STATE/hub.err" &
 HUB_PID=$!
 

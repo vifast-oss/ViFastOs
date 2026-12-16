@@ -394,3 +394,56 @@ fn hai_client_dong_bo_danh_sach_tep_tu_fs_co_cau_truc() {
         "B không thấy f b.txt"
     );
 }
+
+// ---------------------------------------------------------------------------
+// **`KT-741` guest (`DM-16`)** — `FsReplyParser`: reply text của `fsbridge` trong ảnh
+// QEMU (`# fsreply/# fsentry/# fsdata/# fsend`, xem `user/programs/fsbridge_qemu.rs`)
+// → `FsReply` để hub gọi `ingest_guest_fs_listing/content`. Đỏ-trước: parser chưa có.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn fs_reply_parser_listing_chunked() {
+    use vifast_uigw::bridge::{FsReply, FsReplyParser};
+    let mut p = FsReplyParser::new();
+    let mut out = Vec::new();
+    // Chia giữa dòng để kiểm bộ đệm theo dòng (serial chunk biên tuỳ ý).
+    p.push_text(
+        b"# fsreply op=list path=/ ok=1\n# fsentry f 12 7 README\n# fse",
+        &mut out,
+    );
+    assert!(out.is_empty(), "chưa đủ # fsend thì chưa phát");
+    p.push_text(b"ntry d 0 9 docs\n# fsend\n", &mut out);
+    assert_eq!(
+        out,
+        vec![FsReply::Listing {
+            path: String::from("/"),
+            entries: vec![entry('f', "README"), entry('d', "docs")],
+        }]
+    );
+}
+
+#[test]
+fn fs_reply_parser_read_hex_and_err() {
+    use vifast_uigw::bridge::{FsReply, FsReplyParser};
+    let mut p = FsReplyParser::new();
+    let mut out = Vec::new();
+    p.push_text(
+        b"junk khong lien quan\nshell> # fsreply op=read path=/README ok=1 bytes=5\n\
+          # fsdata 68656c6c6f\n# fsend\n\
+          # fsreply op=list err=NotFound\n# fsend\n",
+        &mut out,
+    );
+    assert_eq!(
+        out,
+        vec![
+            FsReply::Content {
+                path: String::from("/README"),
+                data: b"hello".to_vec(),
+            },
+            FsReply::Done {
+                op: String::from("list"),
+                ok: false,
+            },
+        ]
+    );
+}

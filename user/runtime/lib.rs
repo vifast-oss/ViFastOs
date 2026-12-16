@@ -1047,6 +1047,26 @@ pub mod heap {
         (USED.load(Ordering::Relaxed), HEAP_BYTES)
     }
 
+    /// **`KT-741`** — thu hồi **toàn bộ** arena về đầu (cursor/trang/used = 0 dưới cùng khoá
+    /// quay như [`alloc_offset`]). Bump allocator không thu hồi từng khối (`dealloc` no-op) nên
+    /// tiến trình thường trú dùng heap theo **lượt** (mỗi request cấp rồi trả hết ở cuối lượt)
+    /// bắt buộc có đường này — không thì hết 8 KiB sau vài chục request rồi `Exit(95)`.
+    /// Chỉ an toàn khi **không còn con trỏ sống** nào trỏ vào arena ở thời điểm gọi (caller tự
+    /// chịu trách nhiệm — `fsbridge_qemu` gọi sau khi đã gửi reply và bỏ mọi `String`/`Vec`).
+    pub fn heap_reset() {
+        while LOCK
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            core::hint::spin_loop();
+        }
+        PAGE_VA.store(0, Ordering::Relaxed);
+        CURSOR.store(0, Ordering::Relaxed);
+        PAGES.store(0, Ordering::Relaxed);
+        USED.store(0, Ordering::Relaxed);
+        LOCK.store(false, Ordering::SeqCst);
+    }
+
     /// Địa chỉ đầu arena (không `unsafe`: `UnsafeCell::get` là hàm an toàn).
     fn base() -> *mut u8 {
         ARENA.0.get() as *mut u8

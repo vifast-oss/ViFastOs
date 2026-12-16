@@ -161,6 +161,11 @@ pub fn evidence(platform: &Riscv64Virt, input: &mut HaltInputs<'_>) -> ! {
         any(feature = "term-srv", feature = "term-slot-red")
     ))]
     crate::proc_termsrv::halt(platform);
+    #[cfg(all(
+        feature = "product-fs",
+        any(feature = "fs-bridge", feature = "fsbridge-slot-red")
+    ))]
+    crate::proc_fsbridge::halt(platform);
     #[cfg(feature = "product-exec")]
     {
         let mut w = PlatformWriter(platform);

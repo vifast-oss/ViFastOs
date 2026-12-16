@@ -130,6 +130,15 @@ term-srv = []
 # từ chối `kind=SlotRange`). Chỉ dùng để dựng ảnh ca âm/đỏ của `test/boot/term-slot.sh`; ảnh sản
 # phẩm không bật.
 term-slot-red = []
+# **`KT-741`** (`DM-16`) — rig **`proc_fsbridge`** (tiến trình U-mode ô **11** trên
+# `profile-general`): nạp `fsbridge.elf` dịch `#fsreq` của shell → `fs.vidl` → reply text
+# qua `termsrv` cho hub. **Ảnh riêng** ngoài `product-general` (bật thêm `fs-bridge`, khuôn
+# `product-desktop` của KT-829): đo được fsbridge thường trú ăn ~15 mapping/frame làm
+# `exec` trên `product-general` hỏng `NotEnoughMemory` (output máy `product-general.sh`
+# 32/34) — ảnh nền giữ nguyên, `uigw-os-e2e.sh` dựng ảnh `product-general,fs-bridge`.
+# `fsbridge-slot-red` là ảnh ca đỏ-trước (bảng 6 ô ⇒ từ chối ô 11 `SlotRange`).
+fs-bridge = []
+fsbridge-slot-red = []
 # **`KT-472`** (`D2-321` Tường #3) — ảnh sản phẩm **cách ly lỗi U-mode + demand paging thật**:
 # runtime [`crate::proc_pager`] nạp **ba** tác vụ U-mode (`pager_demand`/`pager_kill`/`pager_live`)
 # trong một boot, **không** PANIC khi tác vụ lỗi:

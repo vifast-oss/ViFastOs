@@ -23,6 +23,7 @@ use vifast_kbuild::compile;
 use vifast_kbuild::identity;
 use vifast_kbuild::user::{self, Build, Link, Program, Rlib, Set};
 mod build_desktop;
+mod build_fsbridge;
 
 /// Target của ảnh này (một chỗ duy nhất — trước KT-404 chuỗi này lặp 6 lần trong tệp).
 const TARGET: &str = "riscv64gc-unknown-none-elf";
@@ -199,6 +200,10 @@ const WATCH: &[&str] = &[
     // `vifast-termsrv` (`KT-814`) mà nó link: sửa nguồn ⇒ dựng lại ELF.
     "../../user/programs/termsrv_qemu.rs",
     "../../user/termsrv/src/lib.rs",
+    // **`KT-741`** — `fsbridge.elf` + lõi `vifast-gateway-core` + forwarder shell.
+    "../../user/programs/fsbridge_qemu.rs",
+    "../../user/programs/shell_fsbridge.rs",
+    "../../lib/vifast-gateway-core/src/fs.rs",
     "init/init.ld",
     // **`KT-451`** — `iommu_user.elf` (ảnh `ktest-iommu-user`): chương trình + shim `_start` có
     // tham số `a0`; sửa hai tệp này phải dựng lại artefact U-mode.
@@ -394,6 +399,12 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
         shell_args.push("--check-cfg=cfg(shell_desktop)".to_string());
         shell_args.push("--cfg".to_string());
         shell_args.push("shell_desktop".to_string());
+    }
+    // **`KT-741`** — forwarder `#fs…` → fsbridge (ô gốc 58); chỉ ảnh `fs-bridge`.
+    if cargo::feature("FS_BRIDGE") {
+        shell_args.push("--check-cfg=cfg(shell_fsbridge)".to_string());
+        shell_args.push("--cfg".to_string());
+        shell_args.push("shell_fsbridge".to_string());
     }
     let shell_args: Vec<&str> = shell_args.iter().map(String::as_str).collect();
     let shell_set = if cargo::feature("TERM_SRV") {
@@ -867,12 +878,8 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
             &[],
         ));
     }
-    // **`KT-825`** (`DM-02`, Chặng U2) — **`termsrv_qemu.elf`**: tiến trình U-mode **thứ 7** (ô 6)
-    // của ảnh bật `term-srv` (`product-general`, `MAX_PROCS = 12`): lõi `vifast-termsrv` (`KT-814`)
-    // chạy trong U-mode + `ns.register("term")` qua stub `vifast-idl` (0 `rt_alloc`, cùng cờ
-    // `opt-level=z`/`panic=abort`). Ảnh ca đỏ-trước `term-slot-red` nhúng **cùng** ELF để loader
-    // từ chối ô 6 trên bảng 6 ô (`MAX_PROCS = 6`). Ảnh `product-all` (Mission) và `product-smp`
-    // **không** bật hai feature này ⇒ 0 artefact/0 đổi đường cũ.
+    // **`KT-825`** — **`termsrv_qemu.elf`** (ô 6, ảnh `term-srv`/`term-slot-red`): lõi
+    // `vifast-termsrv` U-mode + `ns.register` (0 alloc). Ảnh không bật ⇒ 0 artefact.
     if cargo::feature("TERM_SRV") || cargo::feature("TERM_SLOT_RED") {
         let small = [
             "-C",
@@ -916,14 +923,9 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
     }
     // **`KT-829`** — biến thể desktop của `termsrv` (module riêng giữ trần R1 của tệp này).
     build_desktop::build_if_desktop(dir, &init_ld, &programs_dir);
-    // **`KT-423j`** (`D2-271` cutover #3) — **entropy U-mode**: `rng_qemu` chạy **driver
-    // `virtio-rng` hoàn toàn ở U-mode** trên ảnh sản phẩm. Kernel chỉ còn **gán BAR**
-    // (`proc_rng::open`) + **cấp cap boot** (`proc_rng::build`) + **chuyển lượt** (`proc_rt`);
-    // bằng chứng là dòng `# rng: bytes=… distinct=… chi2=… ok=1` do chính U-mode in.
-    //
-    // Chuỗi `rlib` dựng trong **một** lượt (thứ tự = thứ tự phụ thuộc, như `Rlib` yêu cầu):
-    // shim ABI → `vifast-abi`/`vifast-idl`/`vifast-virtio` → adapter U-mode (`virtio-u`,
-    // `pcidrv`) → `rngsrv` → `vifast-rt`.
+    // **`KT-741`** — `fsbridge.elf` (ô 11, ảnh `fs-bridge`/`fsbridge-slot-red`): module riêng.
+    build_fsbridge::build_if_fsbridge(dir, &init_ld, &programs_dir);
+    // **`KT-423j`** — entropy U-mode (`rng_qemu` + `vifast-rt`, chuỗi một lượt theo phụ thuộc).
     if cargo::feature("PRODUCT_RNG") {
         let rt_alloc = [
             "--cfg",

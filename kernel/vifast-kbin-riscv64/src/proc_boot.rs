@@ -887,6 +887,14 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
     // **`KT-422c`** — fs_qemu **sống** trong vòng chính (không `release()`): mỗi vòng một lượt
     // `NBRecv → handle → NBSend`, đủ để phục vụ mọi lệnh FS của shell + các khối `EXEC_DATA`.
     #[cfg(feature = "product-fs")]
+    let fs_present = fs_srv.is_some();
+    // Ảnh `product-fs` không `fs-bridge` không đọc biến này (tránh unused khi clippy mọi tổ hợp).
+    #[cfg(all(
+        feature = "product-fs",
+        not(any(feature = "fs-bridge", feature = "fsbridge-slot-red"))
+    ))]
+    let _ = fs_present;
+    #[cfg(feature = "product-fs")]
     let (fs_task, fs_tcb, fs_exit) = match fs_srv {
         Some((task, tcb_obj)) => (Some(task), Some(tcb_obj), None),
         None => (None, None, None),
@@ -900,6 +908,21 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
         any(feature = "term-srv", feature = "term-slot-red")
     ))]
     crate::proc_termsrv::boot(platform, rig.root, SlotRef::new(rig.root, 0), fs_ram_cap);
+    // **`KT-741`** (`DM-16`) — `fsbridge` U-mode: tiến trình thường trú ô **11** trên
+    // `profile-general` (feature `fs-bridge` qua `product-general`) dịch `#fsreq` của shell
+    // → `fs.vidl` → reply text qua `termsrv`. Chỉ nạp khi `fssrv` đã lên; ảnh ca đỏ-trước
+    // `fsbridge-slot-red` (bảng 6 ô) dùng cùng rig để loader từ chối ô 11 (`SlotRange`).
+    #[cfg(all(
+        feature = "product-fs",
+        any(feature = "fs-bridge", feature = "fsbridge-slot-red")
+    ))]
+    crate::proc_fsbridge::boot(
+        platform,
+        rig.root,
+        SlotRef::new(rig.root, 0),
+        fs_ram_cap,
+        fs_present,
+    );
     user::enable_multitask(true);
     Boot {
         rig,

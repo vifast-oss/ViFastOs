@@ -1310,6 +1310,13 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
             any(feature = "term-srv", feature = "term-slot-red")
         ))]
         crate::proc_termsrv::serve();
+        // **`KT-741`** — một lượt `fsbridge` U-mode sau `termsrv` (reply của nó đi qua
+        // `term.put` nên termsrv phải có lượt trước trong cùng vòng).
+        #[cfg(all(
+            feature = "product-fs",
+            any(feature = "fs-bridge", feature = "fsbridge-slot-red")
+        ))]
+        crate::proc_fsbridge::serve();
         // **`KT-421c`** — một lượt `netsrv` U-mode (DHCP → ping → `socket.vidl` → `Exit` trong
         // **một** lượt `turn`); fault/halt chỉ ghi nhận (net là năng lực phụ như probe PCI).
         #[cfg(all(feature = "product-net", not(feature = "mut-no-netsrv")))]

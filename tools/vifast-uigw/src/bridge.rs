@@ -319,6 +319,152 @@ pub fn parse_ls_text(text: &str) -> Vec<FsEntry> {
         .unwrap_or_default()
 }
 
+/// **`KT-741` guest (`DM-16`)** — một **reply trọn** của `fsbridge` trong guest
+/// (`# fsreply …` + các dòng `# fsentry/# fsdata` + `# fsend`; xem
+/// `user/programs/fsbridge_qemu.rs`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FsReply {
+    /// `op=list ok=1` — nạp bằng `ingest_guest_fs_listing`.
+    Listing { path: String, entries: Vec<FsEntry> },
+    /// `op=read ok=1` — nạp bằng `ingest_guest_fs_content`.
+    Content { path: String, data: Vec<u8> },
+    /// Mọi reply còn lại (lỗi hoặc thao tác ghi): chỉ để hub/ghi log biết lượt đã xong.
+    Done { op: String, ok: bool },
+}
+
+/// **`KT-741` guest (`DM-16`)** — máy trạng thái **theo dòng** cho reply của `fsbridge`:
+/// nót từng chunk serial (`push_text`, biên chunk tuỳ ý như [`HexFrameScanner`]), gom
+/// `# fsentry`/`# fsdata` tới khi gặp `# fsend` thì phát một [`FsReply`]. Dòng lạ (echo,
+/// prompt `shell>` đứng trước marker) bị bỏ qua; marker được tìm **bất cứ đâu trong dòng**
+/// vì prompt của shell có thể đứng ngay trước. Reply hỏng (hex sai, thiếu `op=`) bị bỏ
+/// lặng — hub poll lại bằng đường cũ, không đoán dữ liệu.
+#[derive(Default)]
+pub struct FsReplyParser {
+    buf: Vec<u8>,
+    op: String,
+    path: String,
+    ok: bool,
+    entries: Vec<FsEntry>,
+    data: Vec<u8>,
+    active: bool,
+}
+
+impl FsReplyParser {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Nạp một lát text mới; reply hoàn chỉnh được đẩy vào `out` theo thứ tự.
+    pub fn push_text(&mut self, text: &[u8], out: &mut Vec<FsReply>) {
+        self.buf.extend_from_slice(text);
+        while let Some(nl) = self.buf.iter().position(|&b| b == b'\n') {
+            let mut line: Vec<u8> = self.buf.drain(..=nl).collect();
+            if line.last() == Some(&b'\n') {
+                line.pop();
+            }
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
+            self.line(&line, out);
+        }
+        // Chống phình khi guest không bao giờ xuống dòng: giữ tối đa 8 KiB đuôi.
+        if self.buf.len() > 8192 {
+            let keep = self.buf.len() - 4096;
+            self.buf.drain(..keep);
+        }
+    }
+
+    fn line(&mut self, raw: &[u8], out: &mut Vec<FsReply>) {
+        let text = String::from_utf8_lossy(raw);
+        if let Some(at) = text.find("# fsreply ") {
+            let rest = &text[at + "# fsreply ".len()..];
+            let (mut op, mut path, mut ok) = (String::new(), String::new(), false);
+            for field in rest.split_whitespace() {
+                if let Some(v) = field.strip_prefix("op=") {
+                    op = String::from(v);
+                } else if let Some(v) = field.strip_prefix("path=") {
+                    path = String::from(v);
+                } else if field == "ok=1" {
+                    ok = true;
+                }
+            }
+            if op.is_empty() {
+                self.active = false;
+                return;
+            }
+            self.op = op;
+            self.path = path;
+            self.ok = ok;
+            self.entries.clear();
+            self.data.clear();
+            self.active = true;
+            return;
+        }
+        if !self.active {
+            return;
+        }
+        if let Some(at) = text.find("# fsentry ") {
+            let rest = &text[at + "# fsentry ".len()..];
+            let mut it = rest.splitn(4, ' ');
+            let kind = it.next().and_then(|k| k.chars().next());
+            let _size = it.next();
+            let _ino = it.next();
+            if let (Some(kind), Some(name)) = (kind, it.next()) {
+                if matches!(kind, 'f' | 'd' | 'l') && !name.is_empty() {
+                    self.entries.push(FsEntry {
+                        kind,
+                        name: String::from(name),
+                    });
+                }
+            }
+        } else if let Some(at) = text.find("# fsdata ") {
+            let hex = text[at + "# fsdata ".len()..].trim_end();
+            let bytes = hex.as_bytes();
+            let mut i = 0usize;
+            let mut good = bytes.len().is_multiple_of(2);
+            while good && i < bytes.len() {
+                let (Some(h), Some(l)) = (
+                    char::from(bytes[i]).to_digit(16),
+                    char::from(bytes[i + 1]).to_digit(16),
+                ) else {
+                    good = false;
+                    break;
+                };
+                self.data.push(((h << 4) | l) as u8);
+                i += 2;
+            }
+            if !good {
+                self.data.clear();
+                self.active = false;
+            }
+        } else if text.contains("# fsend") {
+            let reply = if !self.ok {
+                FsReply::Done {
+                    op: core::mem::take(&mut self.op),
+                    ok: false,
+                }
+            } else if self.op == "list" {
+                FsReply::Listing {
+                    path: core::mem::take(&mut self.path),
+                    entries: core::mem::take(&mut self.entries),
+                }
+            } else if self.op == "read" {
+                FsReply::Content {
+                    path: core::mem::take(&mut self.path),
+                    data: core::mem::take(&mut self.data),
+                }
+            } else {
+                FsReply::Done {
+                    op: core::mem::take(&mut self.op),
+                    ok: true,
+                }
+            };
+            self.active = false;
+            out.push(reply);
+        }
+    }
+}
+
 /// **`KT-822`** — thư mục hiện tại (`cwd`) theo dấu vết shell trong log console: dòng thành công
 /// `# shell: cd <path>`, `# shell: pwd <path>`, và `path=<p>` của `# shell: ls n=<n> path=<p>`.
 /// Lần xuất hiện **cuối** thắng; chỉ nhận đường dẫn tuyệt đối (bắt đầu bằng `/`) nên các dòng lỗi

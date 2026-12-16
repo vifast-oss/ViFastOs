@@ -11,7 +11,12 @@
 # QEMU/hub của nó); **không** `pkill -f qemu-system`. Tối đa 1 launcher chạy một lúc.
 #
 # Chạy:
-#   bash test/boot/uigw-os-e2e.sh [--build] [--image product-all] [--keep]
+#   bash test/boot/uigw-os-e2e.sh [--build] [--image product-all] [--keep] [--fs-bridge]
+#
+#   --fs-bridge  (**`KT-741`**, `DM-16`) thêm **boot 3** trên ảnh `product-general,fs-bridge`
+#                + hub `--fs-bridge`: Files có cấu trúc qua `fsbridge` trong guest (list/read
+#                thật → cây Files), và **boot 4** ảnh ca đỏ `fsbridge-slot-red` (ô 11 bị từ
+#                chối `SlotRange` trên bảng 6 ô, boot vẫn lên shell).
 #
 #   --build   build ảnh kernel + vifast-uigw + vifast-fsutil trước (qua `tools/uigw-os.sh --build --smoke`)
 #   --keep    giữ thư mục tạm (đĩa + log của cả 2 lần boot) để xem lại
@@ -25,6 +30,7 @@ BIN="${VIFAST_UIGW_BIN:-$ROOT/target/debug/vifast-uigw}"
 IMAGE="product-all"
 DO_BUILD=0
 KEEP=0
+FS_BRIDGE=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -33,6 +39,7 @@ while [ $# -gt 0 ]; do
             [ $# -ge 2 ] || { echo "uigw-os-e2e: --image cần tên" >&2; exit 2; }
             IMAGE="$2"; shift 2 ;;
         --keep) KEEP=1; shift ;;
+        --fs-bridge) FS_BRIDGE=1; shift ;;
         -h | --help)
             sed -n '2,24p' "$0"
             exit 0 ;;
@@ -135,8 +142,9 @@ local_cmd() {
 # Khởi động launcher ở nền; đặt ADDR từ `hub.out`. `$1` = thư mục log.
 start_boot() {
     local L="$1" tries=0
+    shift # phần còn lại ($@) chuyển thẳng cho launcher (vd. --fs-bridge --build của boot 3)
     mkdir -p "$L" || return 1
-    VIFAST_OS_LOG_DIR="$L" bash "$OS" --disk "$DISK" --image "$IMAGE" --bind 127.0.0.1:0 \
+    VIFAST_OS_LOG_DIR="$L" bash "$OS" --disk "$DISK" --image "$IMAGE" --bind 127.0.0.1:0 "$@" \
         >"$L/launcher.out" 2>&1 &
     LAUNCH_PID=$!
     ADDR=""
@@ -354,10 +362,134 @@ else
     fi
 fi
 
+# ---------------------------------------------------------------- boot 3 (`KT-741`: fs-bridge)
+if [ "$FS_BRIDGE" = 1 ]; then
+    B3="$TMP/boot3"
+    SAVED_IMAGE="$IMAGE"
+    IMAGE="product-general"
+    if start_boot "$B3" --fs-bridge --build; then
+        ok "boot 3: shell lên prompt trên ảnh product-general,fs-bridge"
+    else
+        bad "boot 3: không lên prompt (ảnh fs-bridge)"
+    fi
+    IMAGE="$SAVED_IMAGE"
+    if [ "$PASS" -gt 0 ] || launcher_alive; then
+        if wait_for "$B3/console.log" '# fsbridge: up fs=7 term=8 svc=9 data=44 map_ok=1' 30; then
+            ok "boot 3: fsbridge U-mode lên (rig ô 11, map data frame ok)"
+        else
+            bad "boot 3: thiếu '# fsbridge: up ... map_ok=1'"
+            grep -a 'fsbridge' "$B3/console.log" | head -5 >&2 || true
+        fi
+        local_cmd 'mkdir /kt741d' "$B3/mkdir.out" >/dev/null 2>&1 || true
+        wait_for "$B3/console.log" '# shell: mkdir path=/kt741d ok' 20 || true
+        local_cmd 'write /kt741d/data.txt xin-chao-741' "$B3/w.out" >/dev/null 2>&1 || true
+        if wait_for "$B3/console.log" '# shell: write /kt741d/data.txt bytes=12 sync=ok' 20; then
+            ok "boot 3: tạo /kt741d/data.txt qua đường shell (nền cho list/read có cấu trúc)"
+        else
+            bad "boot 3: write /kt741d/data.txt không xác nhận"
+        fi
+        # Mở thư mục bằng action `open` ⇒ FsRequest::List qua FsSink → fsbridge → fs.vidl.
+        # Chờ node vào cây trước (ls poll 2,5 s — gọi sớm thì mirror chưa thấy nhãn).
+        tries=0
+        while [ "$tries" -lt 25 ]; do
+            TREE="$("$BIN" agent --addr "$ADDR" --role local --tree 2>/dev/null || true)"
+            printf '%s' "$TREE" | grep -q 'd kt741d' && break
+            sleep 1; tries=$((tries + 1))
+        done
+        "$BIN" agent --addr "$ADDR" --role local --fs-open 'd kt741d' >"$B3/open.out" 2>&1 || true
+        if wait_for "$B3/console.log" '# fsreply op=list path=/kt741d ok=1' 25 && \
+            grep -aq '# fsentry f 12 .* data.txt' "$B3/console.log"; then
+            ok "boot 3: List(/kt741d) qua fsbridge trả đúng entry thật (f/12/data.txt)"
+        else
+            bad "boot 3: List qua fsbridge thiếu (xem open.out/console.log)"
+            grep -a 'fsreply\|fsentry' "$B3/console.log" | head -6 >&2 || true
+        fi
+        # Mở tệp ⇒ FsRequest::Read; Preview trong cây phải chứa nội dung thật.
+        tries=0
+        while [ "$tries" -lt 25 ]; do
+            TREE="$("$BIN" agent --addr "$ADDR" --role local --tree 2>/dev/null || true)"
+            printf '%s' "$TREE" | grep -q 'f data.txt' && break
+            sleep 1; tries=$((tries + 1))
+        done
+        "$BIN" agent --addr "$ADDR" --role local --fs-open 'f data.txt' >"$B3/openf.out" 2>&1 || true
+        got_prev=0
+        tries=0
+        while [ "$tries" -lt 20 ]; do
+            TREE="$("$BIN" agent --addr "$ADDR" --role local --tree 2>/dev/null || true)"
+            if printf '%s' "$TREE" | grep -q 'xin-chao-741'; then got_prev=1; break; fi
+            sleep 1; tries=$((tries + 1))
+        done
+        if grep -aq '# fsreply op=read path=/kt741d/data.txt ok=1' "$B3/console.log" && [ "$got_prev" = 1 ]; then
+            ok "boot 3: Read(/kt741d/data.txt) qua fsbridge ⇒ Preview chứa 'xin-chao-741'"
+        else
+            bad "boot 3: Read qua fsbridge/Preview thiếu nội dung thật"
+            grep -a 'fsreply\|fsdata' "$B3/console.log" | head -6 >&2 || true
+        fi
+        local_cmd 'shutdown' "$B3/power.out" >/dev/null 2>&1 || true
+        tries=0
+        while launcher_alive && [ "$tries" -lt 300 ]; do sleep 0.1; tries=$((tries + 1)); done
+        if launcher_alive; then
+            bad "boot 3: shutdown xong mà launcher vẫn sống"
+            stop_launcher
+        else
+            wait "$LAUNCH_PID" 2>/dev/null; rc=$?
+            LAUNCH_PID=""
+            if [ "$rc" = 0 ]; then ok "boot 3: shutdown ⇒ launcher thoát 0"; else bad "boot 3: launcher thoát mã $rc"; fi
+        fi
+    fi
+
+    # ------------------------------------------------------------ boot 4 (ca đỏ ô 11, QEMU trực tiếp)
+    note "boot 4: ảnh ca đỏ fsbridge-slot-red (bảng 6 ô ⇒ SlotRange, boot vẫn lên shell) …"
+    RED_TD="$TMP/red-target"
+    RED_IMG="$RED_TD/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64"
+    if (cd "$ROOT/kernel" && CARGO_TARGET_DIR="$RED_TD" cargo build --release -p vifast-kbin-riscv64 \
+            --target riscv64gc-unknown-none-elf --features product-all,fsbridge-slot-red) >"$TMP/red-build.log" 2>&1 && [ -f "$RED_IMG" ]; then
+        ok "boot 4: build ảnh fsbridge-slot-red PASS"
+        QEMU_BIN="$(command -v qemu-system-riscv64 || true)"
+        SBI_BIN=""
+        for c in /opt/homebrew/share/qemu/opensbi-riscv64-generic-fw_dynamic.bin \
+            /usr/share/qemu/opensbi-riscv64-generic-fw_dynamic.bin \
+            /usr/local/share/qemu/opensbi-riscv64-generic-fw_dynamic.bin; do
+            [ -f "$c" ] && SBI_BIN="$c" && break
+        done
+        if [ -n "$QEMU_BIN" ] && [ -n "$SBI_BIN" ]; then
+            FIFO4="$TMP/fifo4"; mkfifo "$FIFO4" || true
+            : >"$TMP/red.log"
+            ("$QEMU_BIN" -machine virt,aia=none,aclint=on -bios "$SBI_BIN" -kernel "$RED_IMG" -nographic \
+                -cpu rv64 -m 128M -smp 1 -no-reboot \
+                -drive "file=$DISK,if=none,id=d0,format=raw" -device virtio-blk-pci,drive=d0 \
+                <"$FIFO4" >"$TMP/red.log" 2>&1) &
+            RED_PID=$!
+            exec 9<>"$FIFO4"
+            if wait_for "$TMP/red.log" 'kind=SlotRange slot=11 max=6 failclos=1' 60 && \
+                wait_for "$TMP/red.log" '^shell>$' 30; then
+                ok "boot 4: loader từ chối ô 11 (SlotRange) mà boot vẫn lên shell (fail-closed có tên)"
+            else
+                bad "boot 4: thiếu dòng SlotRange/từ chối ô 11 hoặc không lên shell"
+                grep -a 'fsbridge' "$TMP/red.log" | head -5 >&2 || true
+            fi
+            printf 'exit\n' >&9 2>/dev/null || true
+            sleep 1
+            kill "$RED_PID" 2>/dev/null || true
+            wait "$RED_PID" 2>/dev/null || true
+            exec 9>&- || true
+        else
+            bad "boot 4: thiếu qemu-system-riscv64/OpenSBI"
+        fi
+    else
+        bad "boot 4: build ảnh fsbridge-slot-red FAIL (xem $TMP/red-build.log)"
+        tail -5 "$TMP/red-build.log" >&2 || true
+    fi
+fi
+
 printf '# uigw-os-e2e: %s/%s phép kiểm xanh\n' "$PASS" "$N"
 if [ "$FAIL" -ne 0 ]; then
     printf '# uigw-os-e2e: FAIL %s\n' "$FAIL" >&2
     exit 1
 fi
-printf '# uigw-os-e2e: PASS (2 boot trên cùng đĩa, %s phép kiểm)\n' "$N"
+if [ "$FS_BRIDGE" = 1 ]; then
+    printf '# uigw-os-e2e: PASS (2 boot cùng đĩa + boot 3 fs-bridge + boot 4 ca đỏ, %s phép kiểm)\n' "$N"
+else
+    printf '# uigw-os-e2e: PASS (2 boot trên cùng đĩa, %s phép kiểm)\n' "$N"
+fi
 exit 0

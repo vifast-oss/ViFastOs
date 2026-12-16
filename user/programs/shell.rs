@@ -82,6 +82,12 @@ mod shell_fs;
 #[cfg(shell_fs)]
 use shell_fs::fs_dispatch;
 
+/// **KT-741** — forwarder `#fs…` tới `fsbridge` (ô gốc 58); chỉ ảnh bật `fs-bridge`.
+#[cfg(shell_fsbridge)]
+mod shell_fsbridge;
+#[cfg(shell_fsbridge)]
+use shell_fsbridge::fsbridge_dispatch;
+
 // Cspace dùng chung của ảnh demo (kernel dựng; xem `proc_demo.rs`).
 /// **`KT-422c`** — endpoint request của **FS server U-mode** (`fs_qemu`) trong cspace gốc: slot 7
 /// (bố cục cspace từ `KT-77b`). **Không** còn là hằng endpoint legacy: `fs` (slot 7) đã rời bảng kernel ↔
@@ -1643,6 +1649,12 @@ fn run_line(
     #[cfg(shell_fs)] last: &mut [u8; MAX_LINE],
     #[cfg(shell_fs)] last_len: &mut usize,
 ) {
+    // **KT-741** — dòng `#fs…` của hub đi thẳng tới `fsbridge` (Files có cấu trúc), trước
+    // mọi đường lệnh cũ. Vắng fsbridge ⇒ `# fsreply err=NoService` (không treo).
+    #[cfg(shell_fsbridge)]
+    if fsbridge_dispatch(line) {
+        return;
+    }
     // **KT-77c**: lệnh FS của shell sản phẩm đi qua `fs_dispatch` — tách khỏi chuỗi `if/else` để
     // ảnh **không** `shell_fs` giữ nguyên chuỗi lệnh cũ (kỳ vọng harness không đổi).
     #[cfg(shell_fs)]

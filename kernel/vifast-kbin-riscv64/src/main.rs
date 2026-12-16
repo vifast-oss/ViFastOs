@@ -608,6 +608,14 @@ mod proc_pager;
 ))]
 mod proc_termsrv;
 
+// **`KT-741`** (`DM-16`) — rig `proc_fsbridge`: nạp `fsbridge.elf` vào ô **11** trên
+// `profile-general`; `fsbridge-slot-red` là ảnh ca đỏ-trước (bảng 6 ô ⇒ từ chối).
+#[cfg(all(
+    feature = "product-fs",
+    any(feature = "fs-bridge", feature = "fsbridge-slot-red")
+))]
+mod proc_fsbridge;
+
 // **`KT-825`** (`DM-02`, R1) — phần in bằng chứng halt tách khỏi `proc_rt` (giữ trần 1.500 dòng
 // sau khi thêm lời gọi `termsrv`); khai báo ở cuối tệp như các mô-đun sản phẩm khác.
 #[cfg(feature = "product-shell")]

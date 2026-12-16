@@ -264,6 +264,7 @@ fn main() -> ExitCode {
             let mut overflow = 0u32;
             let mut delete_label: Option<String> = None;
             let mut confirm_ticket: Option<u64> = None;
+            let mut fs_open_label: Option<String> = None;
             let mut try_write = false;
             let mut fs_sync_test = false;
             let mut i = 1;
@@ -316,6 +317,10 @@ fn main() -> ExitCode {
                     "--fs-sync-test" => {
                         fs_sync_test = true;
                         i += 1;
+                    }
+                    "--fs-open" if i + 1 < args.len() => {
+                        fs_open_label = Some(args[i + 1].clone());
+                        i += 2;
                     }
                     "--confirm" if i + 1 < args.len() => {
                         confirm_ticket = args[i + 1].parse().ok();
@@ -420,6 +425,39 @@ fn main() -> ExitCode {
                     Ok(_) => {}
                     Err(e) => eprintln!("# write: trả lease lỗi (bỏ qua): {e}"),
                 }
+            }
+            // **`KT-741` guest (`DM-16`)** — mở một node tệp/thư mục của `Files (guest)` bằng
+            // action `open`: thư mục ⇒ `FsRequest::List`, tệp ⇒ `Read` (qua `FsSink` khi hub
+            // bật `--fs-bridge`); in outcome để harness grep.
+            if let Some(label) = fs_open_label.clone() {
+                let node = cli
+                    .mirror
+                    .sorted_nodes()
+                    .into_iter()
+                    .find(|n| n.label.as_deref() == Some(label.as_str()));
+                let Some(node) = node else {
+                    eprintln!("fs-open: không thấy node nhãn `{label}` trong cây");
+                    return ExitCode::from(1);
+                };
+                let _ = cli.request_write();
+                match cli.call(
+                    Some(node.version),
+                    Action::Invoke {
+                        node: node.id,
+                        name: String::from("open"),
+                        arg: Value::None,
+                    },
+                ) {
+                    Ok(ev) => println!("# fs-open: label={label} outcome={ev:?}"),
+                    Err(e) => {
+                        eprintln!("fs-open: gửi lỗi: {e}");
+                        return ExitCode::from(1);
+                    }
+                }
+                let _ = cli.call(
+                    None,
+                    Action::Session(vifast_ui_proto::SessionOp::ReleaseWrite),
+                );
             }
             if let Some(label) = delete_label.clone() {
                 // **G4-hosted** — hành động **phá huỷ** trên nút của workspace: agent bị policy đòi

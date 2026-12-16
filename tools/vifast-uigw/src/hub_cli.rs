@@ -14,10 +14,10 @@ use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use vifast_gateway_core::{CommandSink, DemoWorkspace, Policy};
+use vifast_gateway_core::{CommandSink, DemoWorkspace, FsRequest, FsSink, Policy};
 use vifast_uigw::bridge::{
     parse_cat_captures, parse_cwd, parse_ls_listing, parse_ps_text, parse_system_text, ps_event,
-    Bridge, FsEntry, HexFrameScanner, SystemInfo, BRIDGE_ACTOR,
+    Bridge, FsEntry, FsReply, FsReplyParser, HexFrameScanner, SystemInfo, BRIDGE_ACTOR,
 };
 use vifast_uigw::server::HostedServer;
 
@@ -32,12 +32,50 @@ impl CommandSink for ChanSink {
     }
 }
 
+/// **`KT-741` guest (`DM-16`)** — đích [`FsSink`] qua **cùng kênh lệnh** của hub: mỗi
+/// `FsRequest` thành một lát dòng `#fsreq/#fsdata/#fsend` (mỗi dòng một message; `pump`
+/// thêm `\n` rồi ghi khi tới lượt prompt). Shell forwarder chuyển nguyên văn tới
+/// `fsbridge` (ô gốc 58). Thiếu `--fs-bridge` ⇒ sink không được cắm, workspace dùng đường
+/// shell cũ của `KT-822` (0 đổi hành vi).
+struct SerialFsSink(mpsc::Sender<String>);
+
+impl FsSink for SerialFsSink {
+    fn send_fs(&mut self, req: FsRequest) {
+        let mut lines: Vec<String> = Vec::new();
+        match &req {
+            FsRequest::List { path } => lines.push(format!("#fsreq list {path}")),
+            FsRequest::Read { path } => lines.push(format!("#fsreq read {path}")),
+            FsRequest::Write { path, data } => {
+                lines.push(format!("#fsreq write {path}"));
+                let bytes = data.as_bytes();
+                let mut at = 0usize;
+                while at < bytes.len() {
+                    let take = (bytes.len() - at).min(24);
+                    let mut hex = String::with_capacity(take * 2);
+                    for b in &bytes[at..at + take] {
+                        hex.push_str(&format!("{b:02x}"));
+                    }
+                    lines.push(format!("#fsdata {hex}"));
+                    at += take;
+                }
+                lines.push(String::from("#fsend"));
+            }
+            FsRequest::Mkdir { path } => lines.push(format!("#fsreq mkdir {path}")),
+            FsRequest::Remove { path } => lines.push(format!("#fsreq rm {path}")),
+            FsRequest::Rename { from, to } => lines.push(format!("#fsreq rename {from} {to}")),
+        }
+        for line in lines {
+            let _ = self.0.send(line);
+        }
+    }
+}
+
 fn usage() {
     eprintln!(
         "dùng: vifast-uigw hub [--bind 127.0.0.1:8787] [--serial tcp:HOST:PORT]\n  \
          [--ps-cmd 'ps\\n'] [--ps-every-ms MS] [--ls-every-ms MS] [--ls-cmd 'ls\\n']\n  \
          [--sys-every-ms MS]\n  \
-         [--log tệp] [--audit-log tệp] [--root NHÃN] [--timeout-ms MS] [--demo-workspace]\n  \
+         [--log tệp] [--audit-log tệp] [--root NHÃN] [--timeout-ms MS] [--demo-workspace] [--fs-bridge]\n  \
          (--serial mặc định dùng LiveGuestWorkspace sạch; --demo-workspace giữ workspace demo\n  \
          có README.txt/notes.txt cho harness G4b/G4c)"
     );
@@ -73,6 +111,9 @@ pub fn run(args: &[String]) -> ExitCode {
     // **`KT-821`** — `hub --serial` mặc định là OS thật (`LiveGuestWorkspace`); cờ này giữ workspace
     // demo cũ cho harness cần `README.txt`/`notes.txt` (vd. `tools/uigw-live.sh --all` G4b/G4c).
     let mut demo_workspace = false;
+    // **`KT-741` guest (`DM-16`)** — bật đường Files có cấu trúc tới `fsbridge` trong guest
+    // (sink dòng `#fs…` + parse reply `# fsreply…`). Mặc định OFF (đường text cũ giữ nguyên).
+    let mut fs_bridge = false;
     let mut i = 0;
     while i < args.len() {
         let need = |i: usize| args.get(i + 1).cloned();
@@ -140,6 +181,10 @@ pub fn run(args: &[String]) -> ExitCode {
                 demo_workspace = true;
                 i += 1;
             }
+            "--fs-bridge" => {
+                fs_bridge = true;
+                i += 1;
+            }
             "-h" | "--help" => {
                 usage();
                 return ExitCode::SUCCESS;
@@ -178,6 +223,11 @@ pub fn run(args: &[String]) -> ExitCode {
 
     if let Some(serial) = serial {
         let (tx, rx) = mpsc::channel::<String>();
+        // **`KT-741`** — cắm `FsSink` lên cùng kênh lệnh (clone sender trước khi `ChanSink`
+        // giữ bản gốc); không `--fs-bridge` ⇒ không cắm (đường shell cũ giữ nguyên).
+        if fs_bridge {
+            srv.set_fs_sink(Box::new(SerialFsSink(tx.clone())));
+        }
         srv.set_command_sink(Box::new(ChanSink(tx)));
         let srv2 = Arc::clone(&srv);
         thread::spawn(move || {
@@ -193,6 +243,7 @@ pub fn run(args: &[String]) -> ExitCode {
                 ls_cmd,
                 ls_every_ms,
                 sys_every_ms,
+                fs_bridge,
             )
         });
     }
@@ -216,6 +267,7 @@ fn pump(
     ls_cmd: Option<String>,
     ls_every_ms: Option<u64>,
     sys_every_ms: Option<u64>,
+    fs_bridge: bool,
 ) {
     let mut chan = match Chan::connect(serial, timeout_ms) {
         Ok(c) => c,
@@ -233,6 +285,8 @@ fn pump(
     };
     let mut bridge = Bridge::new(DemoWorkspace::new(), root, 150, Policy::new(120));
     let _client = bridge.attach(BRIDGE_ACTOR);
+    // **`KT-741`** — bộ parse reply của `fsbridge` (chỉ nạp khi `--fs-bridge`).
+    let mut fs_parser = FsReplyParser::new();
     let mut ps_pending = ps_cmd.clone();
     let mut all_text: Vec<u8> = Vec::new();
     let mut last_rx = Instant::now();
@@ -415,6 +469,34 @@ fn pump(
                     println!("# hub: events={ok}");
                 }
                 let text = bridge.take_text();
+                // **`KT-741` guest (`DM-16`)** — reply có cấu trúc của `fsbridge` trong cùng
+                // lát text: hoàn chỉnh ⇒ nạp thẳng vào `Files (guest)` (điểm vào duy nhất của
+                // đường `fs.vidl`; đường text `ls`/`cat` bên dưới vẫn chạy song song).
+                if fs_bridge {
+                    let mut replies = Vec::new();
+                    fs_parser.push_text(&text, &mut replies);
+                    for reply in replies {
+                        match reply {
+                            FsReply::Listing { path, entries } => {
+                                let ok = srv.ingest_guest_fs_listing(&path, &entries);
+                                println!(
+                                    "# hub: fs-bridge list {path} n={} events={ok}",
+                                    entries.len()
+                                );
+                            }
+                            FsReply::Content { path, data } => {
+                                let ok = srv.ingest_guest_fs_content(&path, &data);
+                                println!(
+                                    "# hub: fs-bridge read {path} bytes={} events={ok}",
+                                    data.len()
+                                );
+                            }
+                            FsReply::Done { op, ok } => {
+                                println!("# hub: fs-bridge op={op} ok={}", ok as u8);
+                            }
+                        }
+                    }
+                }
                 all_text.extend_from_slice(&text);
                 // Prompt có thể kèm `\r\n` sau `shell>` ⇒ tìm trong 32 byte cuối, không so khớp đuôi.
                 let tail_start = all_text.len().saturating_sub(32);
