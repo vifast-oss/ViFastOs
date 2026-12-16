@@ -83,15 +83,11 @@
 Đặc tả chi tiết, thiết kế từng task, test đỏ-trước và DAG phụ thuộc xem tại [`../docs/KE-HOACH-OS-CO-BAN-GIAO-DIEN.md`](../docs/KE-HOACH-OS-CO-BAN-GIAO-DIEN.md).
 
 - **Bắt đầu ngay**: `./bin/vifast agentctl next --project v2` → **`KT-740`** M2–M3 (`termsrv.elf` server thật + shell client `term.vidl`), kế đó `KT-826`/`KT-827`/`KT-828`.
-- **Chặng 2 — U2, đang mở**:
-  - **`KT-825` DONE (`DM-02`)**: `MAX_PROCS` 6→12 chỉ `profile-general`; `slot_index`/`set_load_slot` fail-closed (`LoadError::SlotRange`); rig `proc_termsrv` (feature `term-srv` chỉ `product-general`) nạp `termsrv_qemu.elf` ô 6 + cap Endpoint shell ô 53; `proc_rt.rs` 1428 (tách `proc_halt.rs`); `term-slot.sh` 14/14.
-  - **`KT-740` M2/M3 DONE**: `termsrv_qemu.elf` = server `term.vidl` thật (`Recv` ep 9/Reply 29, `Frame.Map/Unmap` + `CNode.Delete(window 13)`, `TermSrv::handle`, luôn reply, `put`→`DebugPutStr`, `get`→buffer client); `termsrv` giữ ring UART (`uart_console::attach`); `shell` client `cfg(shell_termsrv)` (`put`/`get` cap 51, `TEXT_MAX=384`, `END`→Notification), fallback khi termsrv vắng; `product-general.sh` 34 checks + ca âm no-net 5/5. Mission `product-all` không kéo `term-srv`. Chi tiết: [`JOURNAL/ke-hoach-kt740-m2m3.md`](JOURNAL/ke-hoach-kt740-m2m3.md).
-  - **Bằng chứng chốt U2 tới giờ** (`@a4c483c2`, `inputs=63a84f237374a771`): `check` PASS 171,5 s; **T2 #92** PASS 103/103 (929111 ms); **nightly #22** PASS 3/3 (L1 562 s, Miri 1111 s, đột biến 2982 s); **soak 7/7 `@117132fd`** (166/364/499/519 s + 13/11/13 s).
-  - **`KT-827` DONE (`DM-14`)**: `Watchdog` thuần (`vifast-plat-riscv64-logic`, 5 test host) + `proc_rt.rs` đo `last_activity` từ `uart rx_epoch`/syscalls/`u_timer`/svc/dev_irq, `WATCHDOG_SECS=600` giữ nguyên; `proc_rt` 1477/1500; `product-general` 34/34, `spawn.sh` 20/20.
-  - **`KT-828` DONE**: `vifast-virtio::input` `KeyEvent` 16 biến thể + `feed_event`/`ctrl/alt/caps_lock`/`term_bytes`; 38 test input (8 mới) + 15 inputsrv; `input.sh` + `gpu.sh` 4/4.
-  - **`KT-741` phần host DONE**: `FilesService` trên `fs.vidl` 10 method + `FsSink`/`FsRequest` (demo/live/server; không sink ⇒ giữ đường shell KT-822), `uigw-live --fs-sync` 2 client + reconnect `last_seq` (`snapshot=0`); 161 + 41 test, e2e 18/18. Còn nối guest (`FsSink` trong ảnh QEMU — đề xuất `KT-831`/task riêng).
-  - **Đang làm**: `KT-826` (`DM-13` multi-spawn/thu hồi/`ps`/`kill`, subagent `u2-826`); sau khi merge: **1 lượt check + T2 + nightly + soak** cho cụm kernel `KT-827`/`KT-828`/`KT-741`/`KT-826`.
-  - **Kế tiếp**: `KT-742` (chờ `KT-741`), `KT-829..KT-831` (U3 `product-desktop`, chờ `KT-826`).
+- **Chặng 2 — U2 (cụm kernel ĐÓNG 2026-12-16)**:
+  - `KT-825` (`DM-02`), `KT-740` M2/M3 (`termsrv_qemu.elf` server `term.vidl` thật + `shell` client `cfg(shell_termsrv)` + termsrv giữ ring UART), `KT-827` (`DM-14`: `Watchdog` host-test + `proc_rt` `last_activity`), `KT-828` (`KeyEvent` 16 biến thể + `term_bytes`), `KT-826` (`DM-13`: pool spawn 4 ô `7..10` + `proc_spawn_pool.rs` + `proc_ev.rs`; `prime_object_slots` General-only cho trần VSpace<255; `spawn.sh` 93 checks, `product-general` 34/34, `product-smp` 56/56) — **DONE**.
+  - `KT-741` phần host+2-client **DONE** (`FilesService` trên `fs.vidl`, `FsSink`/`FsRequest`, `uigw-live --fs-sync` 2 client + `last_seq`, 161 + 41 test); còn nối guest (`FsSink` trong ảnh QEMU).
+  - Cổng cụm: `check` PASS 187,6 s; **T2 #93 PASS `@d5320a7f`** (965076 ms, `inputs=1bf4b44feadb5e9d`, `kernel-inputs=4d08799d36c70605`); **nightly #23 PASS 3/3** (L1 560 s, Miri 930 s, đột biến 2991 s). **Soak inputs mới chưa sạch**: 2 flake T-INFRA — step 6 x86 UART (`exit` kẹt; gốc FCR 16550 ngưỡng 14→1; nhánh `task/kt832-x86-uart` tái hiện 5/250→0/63, chờ T2+nightly+soak), step 7 `pmemsave-ring` (`HEADS[0]` không tăng, chạy riêng PASS). `G4` neo soak `@117132fd`.
+  - **Kế tiếp**: `KT-832` merge + cổng x86; `KT-829` (`product-desktop` 80×24, `READY`); `KT-741` phần guest; `KT-742` (`BLOCKED`); `KT-830..KT-831`.
 - **Chặng 1 — U1 (`KT-820..KT-824`, 0 dòng `kernel/`, 0 dòng `spec/`) — ĐÓNG 2026-12-15 (T2 #90 + nightly #21 + soak 7/7)**:
   - `KT-820` **DONE**: `tools/uigw-os.sh` + `./bin/vifast ui os|start` (OpenSBI đa nền tảng, đĩa cũ **không** format lại, `--smoke`, `--self-check` 4/4 PASS).
   - `KT-821` **DONE**: `LiveGuestWorkspace` (hub `--serial` mặc định Live; `--demo-workspace` giữ demo), lọc `ps-frame`/poll khỏi Terminal (giữ `--log` nguyên văn), web `Local` tự `RequestWrite`.
@@ -108,6 +104,8 @@
 
 ## 8 việc gần nhất đã chốt
 
+- `KT-826` — **pool spawn 4 ô `profile-general`** (`proc_spawn_pool.rs`, `prime_object_slots`; `spawn.sh` 93 checks, `product-general` 34/34, `product-smp` 56/56).
+- `KT-832` — chẩn đoán flake x86 serial: FCR ngưỡng 14→1 byte, nhánh `task/kt832-x86-uart` (chờ cổng).
 - `KT-828` — `KeyEvent` 16 biến thể (`vifast-virtio::input`), 38+15 test xanh.
 - `KT-827` — watchdog theo tiến bộ (`Watchdog` host-test + `last_activity` 5 nguồn đếm), `proc_rt` 1477.
 - `KT-741` (phần host) — `FilesService` trên `fs.vidl` + 2 client sync/reconnect `last_seq` (`uigw-live --fs-sync`).
