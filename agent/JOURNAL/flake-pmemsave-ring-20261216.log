@@ -56,3 +56,4 @@ pmemsave-ring.sh: pmemsave_ring.py FAIL — xem log phía trên (serial: /var/fo
 # 6 tiến trình `yes` PASS (a=0 → b=18/20/20). Chạy lại `nightly --soak` trên commit vá để lấy
 # lượt 7/7 sạch cùng inputs=54c3b66f88113bda (test/boot ngoài bao đóng kernel — `scope`:
 # closure-diff=0, kernel-inputs=5677444158be3d7b không đổi).
+# --- Kết KT-833: soak lại `./bin/vifast nightly --soak` @9dbb15c1 7/7 PASS (168/370/527/800 s + 10/11/15 s; cùng inputs=54c3b66f88113bda, dirty=0) — bước 7 PASS, log đúng thứ tự a=3 → b=20, không còn dòng lỗi monitor. G4 neo lượt này thay `@117132fd`.
