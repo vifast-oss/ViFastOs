@@ -118,6 +118,16 @@ NGOAI_LE: Tuple[Tuple[str, str], ...] = (
         "tools/checkers/wake/selftest.py",
         "mô-đun chứa 461 ca của package checkers/wake; cổng gọi qua shim check-wake-paths.py --selftest (KT-407)",
     ),
+    # **KT-833** — `test/boot/pmemsave_ring.py` là script phụ của runner
+    # `pmemsave-ring.sh`, không có cổng riêng: cổng gọi qua shim
+    # `pmemsave-ring.sh --red-selftest` (bước validator-fixtures, KT-408f), trong
+    # đó ca `kt833-monitor-muon` chạy `pmemsave_ring.py --selftest` (fake monitor
+    # socket xuất hiện muộn — race nối monitor của soak bước 7). Miễn trừ đúng
+    # script phụ này, KHÔNG miễn trừ shim `pmemsave-ring.sh` (vẫn bị kiểm).
+    (
+        "test/boot/pmemsave_ring.py",
+        "KT-833: script phụ của pmemsave-ring.sh; cổng gọi qua shim pmemsave-ring.sh --red-selftest (validator-fixtures)",
+    ),
     #
     # **KT-420g (D2-275 §3, 2026-12-02)** — `tools/check-user-raw-bypass.py` (luật R5) **đã được nối**:
     # `step_user_workspace` chạy `--selftest` (17 ca) **và** quét cây thật. Miễn trừ tạm của task đã **xoá**

@@ -200,6 +200,14 @@ pmemsave_red_selftest() {
         _bad "âm (thieu-meta-b): ĐỎ nhưng lý do SAI: $(printf '%s' "$out" | tail -1)"
     fi
 
+    # (10) KT-833: `pmemsave_ring.py` nối monitor sớm + retry (fake monitor socket
+    # xuất hiện muộn 0,6 s; bản cũ nối-sau-marker chết ngay lần nối đầu).
+    if out="$(python3 "$HERE/pmemsave_ring.py" --selftest 2>&1)"; then
+        _ok "build (kt833-monitor-muon): $(printf '%s' "$out" | tail -1)"
+    else
+        _bad "build (kt833-monitor-muon): tự-test py ĐỎ — $(printf '%s' "$out" | tail -1)"
+    fi
+
     echo
     echo "# pmemsave-ring.sh --red-selftest: $((ca - fails))/$ca ca đúng như phải"
     rm -rf "$tmp" 2>/dev/null || true
@@ -316,7 +324,7 @@ echo "# tại hai mốc serial: 'ok 42' (trước pha core) và 'ok 59' (cuối 
 echo "# cmd: $QEMU -machine virt,aia=none,aclint=on -bios $SBI -kernel $IMAGE -display none"
 echo "#      -serial file:$SERIAL -monitor unix:$SOCK,server=on,wait=off -no-reboot"
 echo "#      -cpu rv64 -m 128M -smp 1 -icount shift=6"
-python3 "$HERE/pmemsave_ring.py" \
+python3 -u "$HERE/pmemsave_ring.py" \
     --sock "$SOCK" --serial "$SERIAL" --out "$SCRATCH" \
     --blob "$RING_D:$BLOB_BYTES" --ring-size "$RING_BYTES" \
     --heads-size 64 --counts-size 64 \

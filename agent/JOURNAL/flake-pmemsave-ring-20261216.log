@@ -32,3 +32,27 @@
 # pmemsave: tag=a heads=[3 0 0 0 0 0 0 0] counts=[3 0 0 0 0 0 0 0]
 # boot rc=0 (124 = hết ngân sách 20 s — ảnh test kết thúc bằng PANIC có chủ đích)
 pmemsave-ring.sh: pmemsave_ring.py FAIL — xem log phía trên (serial: /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt408b.jnRwp1/serial.log)
+# --- KT-833 (2026-12-16): soak @c077c0d2 (inputs=54c3b66f88113bda) bước 7 FAIL cùng chữ ký ---
+# Lượt `nightly --soak` 2026-12-16T02:41:38Z→03:07:22Z: bước 1-6 PASS (168/363/495/496/8/6 s),
+# bước 7 FAIL rc=1 (7 s): dump mốc a xong (heads=[17 0...]) nhưng mốc b chết
+# 'không nối được monitor .../mon.sock: [Errno 2] No such file or directory' — dòng lỗi in
+# TRƯỚC dòng dump a vì stdout của py bị đệm khối qua `tee` (stderr không đệm).
+# Phân loại (1 lần, D2-07): chạy riêng `bash test/boot/pmemsave-ring.sh` trên cùng HEAD ⇒ PASS
+# (tag=a heads=[5], tag=b heads=[20]) ⇒ T-INFRA/harness, không phải kernel (cùng inputs đã có
+# T2 #94 + nightly #24 xanh `@1339bd45+c077c0d2`).
+# Gốc rễ: `pmemsave_ring.py` nối monitor **từng mốc, sau khi thấy marker serial**; guest chạy
+# icount có thể tới/vượt mốc b và QEMU thoát trước lần nối thứ hai (socket biến mất) — điểm
+# chụp `a` đo được lúc 0/3/5/17 tuỳ tải máy vì độ trễ nối+stop nằm trên đường tới hạn sau marker.
+# Vá KT-833 (`test/boot/pmemsave_ring.py`): nối monitor **một lần từ sớm** với retry tới khi
+# socket xuất hiện (`connect_timeout=args.timeout`), giữ một kết nối qua cả hai mốc (ở mốc chỉ
+# còn `stop` ngay), `flush=True` mọi dòng dump + runner `python3 -u`, poll marker 2 ms→1 ms,
+# lỗi gửi lệnh qua monitor chết được báo như một dòng die rõ nghĩa. Không nới ngưỡng nào
+# (validator `count=min(head,32)`, head tăng, timeout 20 s giữ nguyên).
+# Đỏ-trước: fake HMP monitor (socket xuất hiện muộn 0,6 s, marker viết sẵn) — bản cũ rc=1
+# chết lần nối đầu; bản mới PASS (1 accept, stop/pmemsave/cont ×2). Ca này nằm trong
+# `pmemsave_ring.py --selftest`, gọi từ ca `kt833-monitor-muon` của `pmemsave-ring.sh
+# --red-selftest` (9/9); wiring checker miễn trừ script phụ qua shim như KT-407.
+# Kiểm sau vá trên QEMU thật: 5/5 lượt thường PASS (a=0,5,2,0,0 → b=18..20) + 3/3 dưới tải
+# 6 tiến trình `yes` PASS (a=0 → b=18/20/20). Chạy lại `nightly --soak` trên commit vá để lấy
+# lượt 7/7 sạch cùng inputs=54c3b66f88113bda (test/boot ngoài bao đóng kernel — `scope`:
+# closure-diff=0, kernel-inputs=5677444158be3d7b không đổi).
