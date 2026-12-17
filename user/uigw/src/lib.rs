@@ -825,9 +825,8 @@ mod tests {
 
     #[test]
     fn real_files_backend_lists_opens_and_deletes() {
-        let backend = DesktopBackend::with_files(Box::new(MockFiles { hello: true }));
+        let mut backend = DesktopBackend::with_files(Box::new(MockFiles { hello: true }));
         let mut tree = TreeStore::new("ViFastOs Desktop");
-        let mut backend = backend;
         backend.init(&mut tree);
         let windows = tree.snapshot();
         let hello = windows
