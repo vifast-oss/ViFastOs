@@ -275,7 +275,7 @@ impl AppBackend for DesktopBackend {
                             return Err(String::from("protected"));
                         }
                         let removed = match self.files.as_mut() {
-                            Some(files) => files.remove_file(&file_name),
+                            Some(files) => files.delete_root(&file_name),
                             None => Ok(()),
                         };
                         if removed.is_err() {
@@ -352,12 +352,7 @@ impl GuestDesktop {
     }
 
     fn with_backend(backend: DesktopBackend) -> Self {
-        let mut gw = Gateway::new(
-            backend,
-            "ViFastOs Desktop",
-            150,
-            Policy::new(120),
-        );
+        let mut gw = Gateway::new(backend, "ViFastOs Desktop", 150, Policy::new(120));
         // KT-831: ảnh desktop chạy bump heap 64 KiB — cửa sổ reconnect đủ ngắn (8).
         gw.set_event_log_cap(8);
         // Local đọc thẳng cây gateway (native mirror) ⇒ không cần clone event cho Local.
@@ -813,7 +808,7 @@ mod tests {
             }
         }
 
-        fn remove_file(&mut self, name: &str) -> Result<(), FsError> {
+        fn delete_root(&mut self, name: &str) -> Result<(), FsError> {
             if name == "hello.txt" {
                 self.hello = false;
                 Ok(())
@@ -861,7 +856,10 @@ mod tests {
             backend.handle(&delete, Actor::Local, &mut tree),
             Ok(String::from("deleted"))
         );
-        assert!(tree.get(hello.id).is_none(), "hello.txt phải bị xoá khỏi tree");
+        assert!(
+            tree.get(hello.id).is_none(),
+            "hello.txt phải bị xoá khỏi tree"
+        );
     }
 
     /// **KT-831 / A2** — `sync_terminal_text` phải tăng `seq`, phát `Event::Upsert` (incremental)

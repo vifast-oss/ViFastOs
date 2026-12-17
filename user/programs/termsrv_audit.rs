@@ -26,8 +26,7 @@ use alloc::boxed::Box;
 
 use vifast_idl::fs as wire;
 use vifast_uigw_guest::{
-    AuditEntry, AuditStoreError, DesktopFs, FsVidl, FssrvAuditStore, GuestDesktop,
-    ServiceDesktopFs,
+    AuditEntry, AuditStoreError, DesktopFs, FsVidl, FssrvAuditStore, GuestDesktop, ServiceDesktopFs,
 };
 use vifast_user_abi::{
     call, info, info_label, info_length, peek_u64, poke_u64, set_send_caps, syscall7, SYS_CALL,

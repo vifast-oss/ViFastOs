@@ -28,7 +28,7 @@ pub struct FileItem {
 pub trait DesktopFs {
     fn list_root(&mut self) -> Result<Vec<FileItem>, FsError>;
     fn read_preview(&mut self, name: &str, max_bytes: usize) -> Result<Vec<u8>, FsError>;
-    fn remove_file(&mut self, name: &str) -> Result<(), FsError>;
+    fn delete_root(&mut self, name: &str) -> Result<(), FsError>;
 }
 
 /// `DesktopFs` dựng trên `FilesService<F>` (F = `GuestFs` trong `termsrv`, hoặc mock host).
@@ -93,7 +93,7 @@ impl<F: FsVidl> DesktopFs for ServiceDesktopFs<F> {
         self.files.read_prefix(&path, max_bytes)
     }
 
-    fn remove_file(&mut self, name: &str) -> Result<(), FsError> {
+    fn delete_root(&mut self, name: &str) -> Result<(), FsError> {
         if name == "audit.log" {
             return Err(FsError::BadPath);
         }
@@ -120,21 +120,9 @@ mod tests {
         fn new() -> Self {
             Self {
                 entries: vec![
-                    (
-                        String::from("notes.txt"),
-                        b"notes".to_vec(),
-                        KIND_FILE,
-                    ),
-                    (
-                        String::from("audit.log"),
-                        b"secret".to_vec(),
-                        KIND_FILE,
-                    ),
-                    (
-                        String::from("hello.txt"),
-                        b"hello".to_vec(),
-                        KIND_FILE,
-                    ),
+                    (String::from("notes.txt"), b"notes".to_vec(), KIND_FILE),
+                    (String::from("audit.log"), b"secret".to_vec(), KIND_FILE),
+                    (String::from("hello.txt"), b"hello".to_vec(), KIND_FILE),
                     (String::from("dir"), Vec::new(), KIND_DIR),
                 ],
             }
@@ -260,11 +248,8 @@ mod tests {
     #[test]
     fn preview_truncates_large_file() {
         let mut mock = MockFs::new();
-        mock.entries.push((
-            String::from("big.txt"),
-            vec![b'x'; 300],
-            KIND_FILE,
-        ));
+        mock.entries
+            .push((String::from("big.txt"), vec![b'x'; 300], KIND_FILE));
         let mut files = ServiceDesktopFs::new(mock);
         let data = files.read_preview("big.txt", 256).unwrap();
         assert_eq!(data.len(), 256);
@@ -275,8 +260,8 @@ mod tests {
     #[test]
     fn remove_unlinks_real_file_and_protects_audit_log() {
         let mut files = ServiceDesktopFs::new(MockFs::new());
-        assert!(files.remove_file("audit.log").is_err());
-        files.remove_file("notes.txt").unwrap();
+        assert!(files.delete_root("audit.log").is_err());
+        files.delete_root("notes.txt").unwrap();
         let items = files.list_root().unwrap();
         let names: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
         assert_eq!(names, vec!["hello.txt"]);
