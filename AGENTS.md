@@ -28,6 +28,7 @@ Nhãn số liệu bắt buộc (QD §2.2 & §9 Q12): `[TK]` hằng số/ngân s�
 | `agent/STATE.md`, `agent/NOW.md`, `agent/DEMAND.md`, `agent/BLOCKED.md`, `agent/JOURNAL/` | Agent 2 / Lead (STATE cập nhật sau mỗi bước) |
 | `spec/` | Chỉ task được Agent 0 ghi `APPROVED <YYYY-MM-DD> Agent 0` trong `QUEUE.md` (`D2-04`, `D2-22`) |
 
+> **Agent 0 = người điều phối.** Khi dùng skill **`antigravity-planner`**, skill đó đóng vai **Agent 0** (tư vấn kiến trúc / lập kế hoạch thuần suy nghĩ, không đọc-sửa file hay chạy lệnh) — mọi quyết định phê chuẩn (`APPROVED`) và ghi `QUEUE.md`/`DECISIONS.md` vẫn thuộc Agent 0.
 ## 4. Cấm tuyệt đối (không có ngoại lệ "tạm thời")
 
 1. **Sửa `spec/`** khi chưa có duyệt tường minh của Agent 0 (`D2-04`, `D2-22`).
