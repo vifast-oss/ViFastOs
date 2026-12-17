@@ -209,7 +209,7 @@ pub fn load_init_slot_with_stack(
     // **KT-67b** — trang **IPC buffer** (một Frame 4 KiB, `R|W|U|NX`, zero):
     // `spec/abi.toml` dòng 58 chốt header IPC buffer chứa receive window (CPTR, ≤4 cap); shim
     // U-mode + kernel đọc/ghi cùng VA cố định này. Nằm trong cùng bảng cấp 1 với ảnh/stack
-    // (0x4002_0000 ⇒ level-1 index 0) nên **không** cần bảng trang mới.
+    // (cùng vùng low 0x4000_0000, dưới stack guard) nên **không** cần bảng trang mới.
     let ipc_frame = match m.retype(untyped, ObjKind::Frame, 12) {
         Ok(frame) => frame,
         Err(e) => bail!(init_pages, LoadError::Obj(e)),

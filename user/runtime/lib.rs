@@ -46,7 +46,7 @@
 //! | tham số chung | `a0..a5` | `x0..x5` |
 //! | **gửi IPC** | cap `a0`, `MessageInfo` **`a1`**, MR0..3 `a2..a5` | cap `x0`, `MessageInfo` **`x2`**, MR0..3 `x3..x6` |
 //! | trả về | `a0..a6` = `(error, value, info, MR0..MR3)` | `x0..x6` = cùng thứ tự |
-//! | VA IPC buffer | `0x4002_0000` | `0x7000_2000` (ảnh aarch64 bind sẵn cho mọi TCB K5) |
+//! | VA IPC buffer | `0x400E_0000` | `0x7000_2000` (ảnh aarch64 bind sẵn cho mọi TCB K5) |
 //!
 //! Không chương trình U-mode nào thấy `cfg(target_arch)`: chúng chỉ `use vifast_user_abi::…`.
 //! Backend **không** dùng lệnh đặc quyền nào ngoài `ecall`/`svc` (D2-93): chỉ gọi syscall + đọc
@@ -142,7 +142,8 @@ mod riscv64 {
     pub struct Backend;
 
     impl Sys for Backend {
-        const IPC_BUFFER_VA: u64 = 0x4002_0000;
+        /// **KT-831**: dời 0x4002_0000 → 0x400E_0000 để ELF desktop lớn không đè lên trang IPC.
+        const IPC_BUFFER_VA: u64 = 0x400E_0000;
         const ARCH_NAME: &'static [u8] = b"riscv64";
 
         #[inline(always)]
@@ -433,7 +434,7 @@ pub const REPLY_NONE: u64 = u64::MAX;
 /// VA cố định của trang **IPC buffer** — loader map `R|W|U|NX` cho mọi ELF U-mode.
 ///
 /// **KT-339**: giá trị do **backend nền tảng** quyết định (`Sys::IPC_BUFFER_VA`); riscv64 giữ
-/// `0x4002_0000` của D2-98, aarch64 dùng `0x7000_2000` (trang mà ảnh bind cho TCB K5).
+/// `0x400E_0000` (KT-831; trước đây 0x4002_0000 D2-98), aarch64 dùng `0x7000_2000` (trang mà ảnh bind cho TCB K5).
 pub const IPC_BUFFER_VA: u64 = <Backend as Sys>::IPC_BUFFER_VA;
 
 /// **KT-343** — tên kiến trúc cho `uname` (xem [`Sys::ARCH_NAME`]).
@@ -980,6 +981,7 @@ pub fn exit(code: u64) -> ! {
 // đổi một byte ELF của `shell`/`hello`/`procsrv` (D2-109/D2-111).
 // =============================================================================================
 #[cfg(any(test, rt_alloc))]
+#[allow(unexpected_cfgs)]
 pub mod heap {
     //! **KT-420** — `GlobalAlloc` trên **hai trang 4 KiB** của arena tĩnh, chia bởi
     //! [`super::page::PageArena`] với nguồn [`super::page::FramePages`] (**`KT-420d`**: nguồn
@@ -1003,14 +1005,22 @@ pub mod heap {
     use super::{exit, put};
 
     /// Số trang của arena PoC.
+    /// Mặc định 2 trang (8 KiB) để giữ bằng chứng `# u1a: heap used=…/8192`.
+    /// `rt_heap_64k` (32 trang = 128 KiB) cho termsrv desktop có Gateway (KT-831; bump allocator
+    /// không free nên 24 trang từng cạn).
+    #[allow(unexpected_cfgs)]
+    #[cfg(rt_heap_64k)]
+    pub const HEAP_PAGES: usize = 32;
+    #[allow(unexpected_cfgs)]
+    #[cfg(not(rt_heap_64k))]
     pub const HEAP_PAGES: usize = 2;
 
     /// Số **khung** của arena PoC: mỗi khung [`PAGE_SIZE`] byte (một trang) — đây là số được in
     /// thành `frames=…` trong dòng evidence `src=frame frames=2` (`KT-420d`).
     pub const HEAP_FRAMES: usize = HEAP_PAGES;
 
-    /// Dung lượng arena (byte) = `HEAP_PAGES * PAGE_SIZE` — **giữ nguyên 8 KiB** để dòng evidence
-    /// `# u1a: heap used=…/8192` của ảnh sản phẩm không đổi (`KT-347`, PA (a) `D2-269` Q5).
+    /// Dung lượng arena (byte) = `HEAP_PAGES * PAGE_SIZE`. Mặc định 8 KiB để giữ dòng evidence
+    /// `# u1a: heap used=…/8192` (`KT-347`/`D2-269` Q5); `rt_heap_64k` cho desktop dùng arena lớn hơn.
     pub const HEAP_BYTES: usize = HEAP_PAGES * PAGE_SIZE;
 
     /// `repr(align)` chỉ nhận literal: arena phải **căn trang** để mô tả được bằng [`Frame`].
@@ -1079,15 +1089,28 @@ pub mod heap {
     /// canh) ⇒ caller đi đường fail-closed, **không** cấp bừa.
     fn source(issued: usize) -> Option<FramePages<HEAP_FRAMES>> {
         let base = base() as usize;
-        let mut frames = [Frame::new(PAGE_SIZE, 1)?; HEAP_FRAMES];
-        let mut index = 0;
-        while index < HEAP_FRAMES {
-            let offset = index.checked_mul(PAGE_SIZE)?;
-            let va = base.checked_add(offset)?;
-            frames[index] = Frame::new(va, 1)?;
-            index += 1;
+        // **KT-831**: heap lớn (rt_heap_64k) dùng **một khung** `HEAP_FRAMES` trang để
+        // `alloc_pages(n)` cấp được dải liền cho allocation > 4 KiB (FramePages không cắt
+        // ngang khung). Heap mặc định giữ 2 khung 1 trang để giữ evidence `src=frame frames=2`.
+        #[cfg(rt_heap_64k)]
+        {
+            // FramePages<N> cần N khung; với N=HEAP_FRAMES ta chỉ dùng khung đầu ⇒ count=1.
+            let mut arr = [Frame::new(PAGE_SIZE, 1)?; HEAP_FRAMES];
+            arr[0] = Frame::new(base, HEAP_FRAMES)?;
+            FramePages::restore(arr, 1, issued)
         }
-        FramePages::restore(frames, HEAP_FRAMES, issued)
+        #[cfg(not(rt_heap_64k))]
+        {
+            let mut frames = [Frame::new(PAGE_SIZE, 1)?; HEAP_FRAMES];
+            let mut index = 0;
+            while index < HEAP_FRAMES {
+                let offset = index.checked_mul(PAGE_SIZE)?;
+                let va = base.checked_add(offset)?;
+                frames[index] = Frame::new(va, 1)?;
+                index += 1;
+            }
+            FramePages::restore(frames, HEAP_FRAMES, issued)
+        }
     }
 
     /// `(nhãn nguồn, số khung)` cho dòng evidence — **số đo từ nguồn thật**, không phải hằng chép

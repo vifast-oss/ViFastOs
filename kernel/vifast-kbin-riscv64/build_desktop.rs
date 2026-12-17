@@ -38,6 +38,7 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
         "--check-cfg=cfg(rt_alloc)",
         "--check-cfg=cfg(test)",
     ];
+    // (KT-831: giữ heap mặc định 8 KiB để vừa MAX_INIT_PAGES/MAX_OBJECTS; guest dùng TreeStore nhỏ.)
     let virtio_u_cfgs = [
         "--cfg",
         "rt_alloc",
@@ -56,6 +57,17 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
     ];
     let empty_small: Vec<&str> = small.to_vec();
     let rt_alloc_small: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();
+    let rt_alloc_heap64: &[&str] = &[
+        "--cfg",
+        "rt_alloc",
+        "--cfg",
+        "rt_heap_64k",
+        "--check-cfg=cfg(rt_alloc)",
+        "--check-cfg=cfg(rt_heap_64k)",
+        "--check-cfg=cfg(feature, values(\"fake\"))",
+        "--check-cfg=cfg(test)",
+    ];
+    let rt_alloc_heap64_small: Vec<&str> = rt_alloc_heap64.iter().chain(small.iter()).copied().collect();
     let virtio_u_small: Vec<&str> = virtio_u_cfgs.iter().chain(small.iter()).copied().collect();
     let mmio_small: Vec<&str> = mmio_cfgs.iter().chain(small.iter()).copied().collect();
 
@@ -63,7 +75,7 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
         dir,
         crate::TARGET,
         &[
-            Rlib::new("vifast_user_abi", "../../user/runtime/lib.rs", &[]).with(&rt_alloc_small),
+            Rlib::new("vifast_user_abi", "../../user/runtime/lib.rs", &[]).with(&rt_alloc_heap64_small),
             Rlib::new("vifast_abi", "../../lib/vifast-abi/src/lib.rs", &[]).with(&empty_small),
             Rlib::new("vifast_idl", "../../lib/vifast-idl/src/lib.rs", &[]).with(&empty_small),
             Rlib::new("vifast_virtio", "../../lib/vifast-virtio/src/lib.rs", &[])
@@ -129,6 +141,18 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
             )
             .with(&empty_small),
             Rlib::new("vifast_ring", "../../lib/vifast-ring/src/lib.rs", &[]).with(&empty_small),
+            Rlib::new(
+                "vifast_gateway_core",
+                "../../lib/vifast-gateway-core/src/lib.rs",
+                &[("vifast_ui_proto", 7)],
+            )
+            .with(&empty_small),
+            Rlib::new(
+                "vifast_uigw_guest",
+                "../../user/uigw/src/lib.rs",
+                &[("vifast_ui_proto", 7), ("vifast_gateway_core", 12)],
+            )
+            .with(&rt_alloc_heap64_small),
         ],
     );
     let set = [
@@ -138,10 +162,13 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
         ("vifast_virtio_u", libs[4].as_path()),
         ("vifast_pcidrv", libs[5].as_path()),
         ("vifast_inputsrv", libs[6].as_path()),
+        ("vifast_ui_proto", libs[7].as_path()),
         ("vifast_gpusrv", libs[8].as_path()),
         ("vifast_rt", libs[9].as_path()),
         ("vifast_termsrv", libs[10].as_path()),
         ("vifast_ring", libs[11].as_path()),
+        ("vifast_gateway_core", libs[12].as_path()),
+        ("vifast_uigw_guest", libs[13].as_path()),
     ];
     let sets: [&[(&str, &Path)]; 1] = [&set];
     let mut args: Vec<&str> = rt_alloc_small.to_vec();

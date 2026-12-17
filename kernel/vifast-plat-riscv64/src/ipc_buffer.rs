@@ -24,7 +24,8 @@ use crate::user::user_range_mapped;
 
 /// VA cố định của trang **IPC buffer** — loader map `R|W|U|NX` + zero cho **mọi** ELF U-mode;
 /// shim U-mode (`kernel/vifast-plat-user/lib.rs`) ghi/đọc cùng địa chỉ.
-pub const USER_IPC_BUFFER_VA: u64 = 0x4002_0000;
+/// **KT-831**: dời 0x4002_0000 → 0x400E_0000 để ELF desktop lớn (code+ro > 128 KiB) không đè lên.
+pub const USER_IPC_BUFFER_VA: u64 = 0x400E_0000;
 
 /// Đọc header IPC buffer của tiến trình **đang chạy** — chỉ gọi trong syscall U-mode (`satp` =
 /// root user, trang đã đăng ký ở `active_ranges`). `None` = trang chưa map hoặc magic chưa ghi

@@ -63,6 +63,9 @@ pub const RAM_PA_BASE: u64 = 0x8520_0000;
 /// PA khung **2 MiB** cho DMA — **RAM QEMU thật**, sau cửa sổ PA, căn 2 MiB, trong 128 MiB RAM.
 pub const DMA_FRAME_PA: u64 = 0x8540_0000;
 
+/// PA khung **4 KiB** cho DMA bàn phím (KT-831 desktop) — RAM QEMU thật, sau khung DMA GPU 2 MiB.
+pub const INPUT_DMA_FRAME_PA: u64 = 0x8560_0000;
+
 /// Arena `pci_mmio` 4 KiB (Untyped **Device** chỉ cần **một** trang byte); cửa sổ **PA nhãn** =
 /// leaf 0 cửa sổ MMIO PCI (nơi [`open`] gán BAR gpu).
 #[cfg(feature = "product-gpu")]

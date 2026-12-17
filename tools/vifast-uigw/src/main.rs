@@ -8,6 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 mod bridge_cli;
+mod desktop_relay_cli;
 mod hub_cli;
 mod render_cli;
 

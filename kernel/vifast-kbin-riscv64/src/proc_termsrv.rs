@@ -177,6 +177,12 @@ pub fn build(
                 .ok()?;
             m.put_cap(cnode, crate::proc_gpu::INPUT_BAR_FRAME_SLOT, bar)
                 .ok()?;
+            // KT-831: cấp sẵn frame DMA bàn phím (4 KiB) như boot frame — tránh retype
+            // runtime từ RAM untyped (tránh phụ thuộc ngân sách untyped).
+            let input_dma = m
+                .add_boot_frame(crate::proc_gpu::INPUT_DMA_FRAME_PA, 12)
+                .ok()?;
+            m.put_cap(cnode, 41, input_dma).ok()?;
         }
     }
     // (2) `NS_EP` — copy từ cnode gốc ô 28 để tiến trình tự `ns.register("term")`.
@@ -293,10 +299,11 @@ pub fn boot(platform: &Riscv64Virt, root: ObjId, us: SlotRef, arena: Option<CapI
             let mut w = PlatformWriter(platform);
             let _ = writeln!(
                 w,
-                "# product term: load that bai kind={} slot={} max={} failclos=1",
+                "# product term: load that bai kind={} slot={} max={} failclos=1 detail={:?}",
                 error.name(),
                 SLOT,
-                max
+                max,
+                error
             );
             return;
         }

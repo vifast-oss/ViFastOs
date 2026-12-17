@@ -99,6 +99,10 @@ impl<B: AppBackend> Gateway<B> {
         &self.tree
     }
 
+    pub fn tree_mut(&mut self) -> &mut TreeStore {
+        &mut self.tree
+    }
+
     /// Số khoá khử trùng lặp đang giữ (chẩn đoán/rò rỉ kết nối).
     /// **DM-11 lát host (`KT-753`)**: gắn đích ghi audit đồng bộ vào `Policy` (xem
     /// `Policy::set_audit_sink`). Gọi một lần lúc khởi tạo hub; không gắn = hành vi cũ (chỉ RAM).
@@ -335,7 +339,7 @@ impl<B: AppBackend> Gateway<B> {
         }
 
         // 6. Kiểm tra writer lease
-        if env.action.is_write() && self.lease.map(|(c, _)| c) != Some(client) {
+        if env.action.is_write() && !matches!(actor, Actor::Local) && self.lease.map(|(c, _)| c) != Some(client) {
             self.reject(
                 client,
                 actor,

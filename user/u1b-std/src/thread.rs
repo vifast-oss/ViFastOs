@@ -139,7 +139,7 @@ pub trait Syscalls {
     /// `Yield` (8).
     fn yield_now(&mut self) -> [u64; 7];
     /// Ghi vùng tham số mở rộng của `Tcb.Configure` (byte 608..640 của IPC buffer) — tách khỏi
-    /// syscall để host test **không** ghi vào VA 0x4002_0000 (trang của kernel).
+    /// syscall để host test **không** ghi vào VA 0x400E_0000 (trang IPC buffer; KT-831).
     fn configure_params(&mut self, cspace: u64, vspace: u64, entry: u64, priority: u64);
 }
 
@@ -334,7 +334,7 @@ pub struct ThreadConfig {
     /// CPTR `Frame` dùng làm trang IPC buffer của luồng mới.
     pub ipc_frame: u64,
     /// **VA** của trang IPC buffer trong VSpace của luồng mới (`spec/abi.toml` `Tcb.Configure`:
-    /// `MR1` là **VA**, không phải offset — `USER_IPC_BUFFER_VA` của ảnh).
+    /// `MR1` là **VA**, không phải offset — `USER_IPC_BUFFER_VA` của ảnh (0x400E_0000, KT-831)).
     pub ipc_va: u64,
     /// Độ ưu tiên (0 = giữ mặc định).
     pub priority: u8,

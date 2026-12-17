@@ -508,9 +508,46 @@ impl PageArena {
         align: usize,
         source: &mut S,
     ) -> Option<usize> {
-        if align == 0 || !align.is_power_of_two() || size > self.page_size || align > self.page_size
-        {
+        // **KT-831**: cho phép allocation lớn hơn một trang bằng cách cấp `n` trang liền
+        // (source.alloc_pages(n)). Giới hạn align <= page_size vẫn giữ.
+        if align == 0 || !align.is_power_of_two() || align > self.page_size {
             return None;
+        }
+        if size > self.page_size {
+            // Multi-page: cấp n trang liền, không cắt ngang khung.
+            let n = (size + self.page_size - 1) / self.page_size;
+            if n == 0 {
+                return None;
+            }
+            if self.state.page != 0 {
+                self.state.used = self
+                    .state
+                    .used
+                    .saturating_add(self.page_size - self.state.cursor);
+            }
+            let va = source.alloc_pages(n)?;
+            self.state.page = va;
+            let rem = size - (n - 1) * self.page_size;
+            self.state.cursor = rem;
+            if self.state.cursor == 0 {
+                self.state.cursor = self.page_size;
+            }
+            self.state.pages += n;
+            self.state.used = self.state.used.saturating_add(n * self.page_size);
+            // căn lề trong trang đầu? va đã căn trang; align <= page_size ⇒ va căn align
+            // vì page_size là bội của align (align là luỹ thừa 2 <= page_size).
+            // Nhưng va có thể không căn align nếu base không căn align. fit() xử lý pad.
+            // Ở đây ta đã cấp nguyên trang, cần pad. Tính pad:
+            let pad = match align.checked_sub(va % align) {
+                Some(p) if p != align => p,
+                _ => 0,
+            };
+            // Nếu pad > 0, ta đã "lãng phí" pad byte ở đầu ⇒ điều chỉnh.
+            // Đơn giản: nếu pad không vừa trong trang đầu, fail. Thực tế align <= page_size
+            // và va căn page_size (bội của align vì page_size % align == 0 khi align là luỹ thừa 2 <= 4096),
+            // nên va % align == 0 ⇒ pad = 0. Không cần pad.
+            let _ = pad;
+            return Some(va);
         }
         if self.state.page != 0 {
             if let Some(va) = self.fit(size, align) {

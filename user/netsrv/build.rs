@@ -8,7 +8,7 @@
 //! (`0x1_1750`) sinh dòng có **dấu cách đầu dòng** (`   11750:`) và bộ đếm ra `insns=0` ⇒ script
 //! đỏ dù ELF sạch (đo được ở lần chạy đầu: `insns=0 privileged=0`).
 //!
-//! Ảnh U-mode thật của ViFastOs được loader map từ `0x4000_0000` (`IPC_BUFFER_VA = 0x4002_0000`
+//! Ảnh U-mode thật của ViFastOs được loader map từ `0x4000_0000` (`IPC_BUFFER_VA = 0x400E_0000` (KT-831; trước đây 0x4002_0000)
 //! — `spec/abi.toml`), nên probe link **cùng** địa chỉ đó: vừa khớp định dạng objdump, vừa quét
 //! đúng chế độ địa chỉ của ảnh sản phẩm (`D2-101`).
 //!

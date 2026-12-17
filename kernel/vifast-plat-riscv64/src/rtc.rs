@@ -24,7 +24,7 @@
 //!
 //! # Chuyển epoch sang U-mode (0 syscall)
 //!
-//! Trang **IPC buffer** (4 KiB, VA cố định `0x4002_0000`, loader map `R|W|U|NX` cho **mọi** ELF
+//! Trang **IPC buffer** (4 KiB, VA cố định `USER_IPC_BUFFER_VA`, loader map `R|W|U|NX` cho **mọi** ELF
 //! U-mode) chỉ dùng tới byte `IPC_BUFFER_CONFIGURE_OFFSET + 32 = 640`; vùng `[640, 4096)` là
 //! `[TK]` chưa đóng băng (`spec/abi.toml` `[ipc_buffer]`, `D2-242`). Loader ghi **một** `u64`
 //! epoch (giây) tại [`USER_BOOT_OFFSET`]; shell đọc **cùng VA + offset** (không syscall). `0` =

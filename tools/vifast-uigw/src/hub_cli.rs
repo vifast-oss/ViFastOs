@@ -114,6 +114,8 @@ pub fn run(args: &[String]) -> ExitCode {
     // **`KT-741` guest (`DM-16`)** — bật đường Files có cấu trúc tới `fsbridge` trong guest
     // (sink dòng `#fs…` + parse reply `# fsreply…`). Mặc định OFF (đường text cũ giữ nguyên).
     let mut fs_bridge = false;
+    // **`KT-831`** — relay WS<->serial COBS thuần: guest `vifast-uigw-guest` là authority.
+    let mut desktop_relay = false;
     let mut i = 0;
     while i < args.len() {
         let need = |i: usize| args.get(i + 1).cloned();
@@ -185,12 +187,25 @@ pub fn run(args: &[String]) -> ExitCode {
                 fs_bridge = true;
                 i += 1;
             }
+            "--desktop-relay" => {
+                desktop_relay = true;
+                i += 1;
+            }
             "-h" | "--help" => {
                 usage();
                 return ExitCode::SUCCESS;
             }
             _ => i += 1,
         }
+    }
+
+    // **`KT-831`** — desktop relay: guest gateway là authority, hub chỉ là cầu WS<->serial.
+    if desktop_relay {
+        let Some(serial_spec) = serial else {
+            eprintln!("--desktop-relay cần --serial tcp:HOST:PORT");
+            return ExitCode::from(2);
+        };
+        return crate::desktop_relay_cli::run(&bind, &serial_spec, log.as_deref());
     }
 
     // **`KT-821`** — chọn backend theo chế độ: `hub --serial` (không có `--demo-workspace`) nối
