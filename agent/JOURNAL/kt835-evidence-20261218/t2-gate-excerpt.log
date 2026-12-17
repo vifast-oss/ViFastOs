@@ -1,0 +1,97 @@
+# measure-lock: ĐÃ GIỮ khoá máy đo (pid=246 host=mps nhãn="gate --fast (T2)")
+# measure-key: commit=b75278b757875726334afe7796fe30e3b1aab352 build-inputs=227d95cfec55e72c kernel-inputs=20cf1d3b034a0f85 dirty=0 untracked=0 toolchain=1.100.0 seeds=1000
+# run-tmp: /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//v2run.OtrUYM
+--- QEMU desktop termsrv (KT-829)
+--- QEMU desktop termsrv (KT-829)
+# desktop.sh: 15/15 ca xanh — PPM: /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//v2run.OtrUYM/kt829-desktop/desktop.ppm
+--- QEMU desktop termsrv (KT-829): OK
+--- QEMU desktop sync (KT-831)
+--- QEMU desktop sync (KT-831)
+TAP version 13
+# desktop-sync.sh: serial tcp:127.0.0.1:55188; web http://127.0.0.1:55189/; log /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//v2run.OtrUYM/kt831-desktop-sync
+# desktop-sync.sh: relay flag --serial-log; ảnh /Users/mps/dvchd/ViFastOs/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64; uigw /Users/mps/dvchd/ViFastOs/target/debug/vifast-uigw
+ok 1 - boot-desktop-ready
+# check 1: # product term: desktop gpu=open input=open; # term: desktop=1; # [UIGW] ready heap=15120/65536
+# check 14: đóng WS, last_seq S=10
+# check 2: Hello client=2 actor=Agent; cache Snapshot seq=1 7 nút; Attach(None) → Snapshot seq=1 7 nút (hello=5 notes=6)
+ok 2 - snapshot-and-on-demand-attach
+# check 3: action=1001 (Invoke open notes.txt) → Rejected(NoWriteLease); version=1 không đổi
+ok 3 - remote-no-lease-rejected
+# check 4: action=1002 RequestWrite → Ack + Lease seq=3 holder=Agent(2); serial lease holder=agent
+ok 4 - agent-request-lease
+# check 5: action=1003 → Ack + Upsert notes=6 (seq=4) state SELECTED; value="real-notes-content" (đọc thật); native sel=1 (native mirror từ cây gateway — KHÔNG kiểm pixel renderer)
+ok 5 - agent-write-reflected-native
+# check 6: action=1004 delete hello.txt → Rejected(NeedsConfirmation) ticket=1; pending marker ok; hello.txt vẫn còn
+ok 6 - agent-sensitive-requires-confirm
+# check 7: action=1005 Confirm(ticket=1, approve=true) từ Agent → Rejected(Forbidden); ticket=1 vẫn mở; hello.txt còn
+ok 7 - agent-cannot-self-approve
+# check 8: sendkey esc → serial confirm=rejected ticket=1; WS Rejected(Denied) action=1004; hello.txt còn
+ok 8 - native-reject-confirm
+# check 9: action=1006 delete hello.txt lần 2 → ticket=2 (khác t1=1); pending marker ok
+ok 9 - agent-propose-second-confirm
+# check 10: sendkey ret (Agent vẫn giữ lease) → serial confirm=approved ticket=2; WS Remove hello=5 + Ack action=1006
+ok 10 - native-approve-confirm
+# check 11: đủ 5 marker # [UIGW] audit đúng thứ tự (#1@7531, #2@7690, #3@8266, #4@8461, #5@9039)
+ok 11 - audit-chain-verified
+# check 12: phím vật lý → Lease seq=9 holder=Local(client=1); serial lease holder=local; WS action=1007 → Rejected(NoWriteLease)
+ok 12 - local-preempts-agent-lease
+# check 13: gõ native "echo sync-ok"+ret → shell echo; WS nhận Upsert (không phải Snapshot) seq=10 node Terminal chứa "sync-ok"
+ok 13 - native-key-to-web-delta
+# check 14: đóng WS tại S=10; gõ native "echo reconn-ok" (flush thấy=true); mở WS mới + Attach(last_seq=10) → Upsert seq=11>S chứa "reconn-ok" (resume từ EventLog, không Snapshot)
+ok 14 - ws-reconnect-delta-resume
+# check 15: 20 chu kỳ echo h01..h20 (có Upsert từng chu kỳ); stats audit=10 seq=32 heap=46718/65536 (S_last=32); không panic; QEMU còn sống
+ok 15 - heap-stability-64k
+# check 16: host_hello_missing=1 notes=1 alpha=1 disk=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//v2run.OtrUYM/kt831-desktop-sync/disk.img
+ok 16 - host-disk-real-delete-persisted
+1..16
+# desktop-sync.sh: 16/16 ca xanh — log: /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//v2run.OtrUYM/kt831-desktop-sync
+--- QEMU desktop sync (KT-831): OK
+--- QEMU audit persist (KT-742)
+--- QEMU audit persist (KT-742)
+TAP version 13
+# audit-persist.sh: image=/Users/mps/dvchd/ViFastOs/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64
+# audit-persist.sh: fsutil=/Users/mps/dvchd/ViFastOs/kernel/target/release/vifast-fsutil logdir=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//v2run.OtrUYM/kt742-audit-persist disk=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//v2run.OtrUYM/kt742-audit-persist/disk.img (seed MỘT lần: hello.txt+notes.txt)
+# audit-persist.sh: boot_timeout=60s (mỗi marker ≤30s) audit_timeout=20s
+# boot1: qemu pid=47689 pgid=47689 serial=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//v2run.OtrUYM/kt742-audit-persist/serial-boot1.log monitor=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//v2run.OtrUYM/kt742-audit-persist/mon.47381.s1 t=1s
+# boot1: ready=1 t=2s (serial=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//v2run.OtrUYM/kt742-audit-persist/serial-boot1.log)
+# boot1: sendkey tab ok
+# boot1: audit-durable seq=1 ok=1 seen=1 t=2s (chờ ≤20s)
+# boot1: sendkey down ok
+# boot1: audit-durable seq=2 ok=1 seen=1 t=3s (chờ ≤20s)
+# boot1: stopped t=3s
+# boot1 disk: get_ok=1 records=2 seqs=1,2 torn=0 size=91 t=3s (tệp /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//v2run.OtrUYM/kt742-audit-persist/audit-boot1.log)
+# boot1 disk: /hello.txt vẫn đọc được trên host: ViFast desktop
+# boot2: qemu pid=47767 pgid=47767 serial=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//v2run.OtrUYM/kt742-audit-persist/serial-boot2.log monitor=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//v2run.OtrUYM/kt742-audit-persist/mon.47381.s2 t=3s
+# boot2: ready=1 t=5s (cùng đĩa /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//v2run.OtrUYM/kt742-audit-persist/disk.img, không seed lại; serial=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//v2run.OtrUYM/kt742-audit-persist/serial-boot2.log)
+# boot2: trước khi gõ phím audit-durable=0 (snapshot=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//v2run.OtrUYM/kt742-audit-persist/serial-boot2-before-keys.log)
+# boot2: sendkey tab ok
+# boot2: audit-durable seq=3 ok=1 seen=1 t=6s (chờ ≤20s)
+# boot2: stopped t=6s
+# boot2 disk: get_ok=1 records=3 seqs=1,2,3 torn=0 size=132 t=6s (tệp /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//v2run.OtrUYM/kt742-audit-persist/audit-boot2.log)
+# check 1: boot1-ready=1 (serial=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//v2run.OtrUYM/kt742-audit-persist/serial-boot1.log)
+# check 2: seq1_marker=1 (wait_seen=1)
+# check 3: seq1_line=181 seq2_line=187 (wait_seen=1)
+# check 4: records=2 seqs=1,2 torn=0 size=91 get_ok=1
+# check 5: boot2-ready=1 (serial=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//v2run.OtrUYM/kt742-audit-persist/serial-boot2.log)
+# check 6: prekeys_snap=1 prekeys_audit_durable=0 first_durable_is_seq3_ok1=1 first='# [UIGW] audit-durable seq=3 ok=1'
+# check 7: seq3_marker=1 (wait_seen=1)
+# check 8: records=3 seqs=1,2,3 torn=0 size=132 get_ok=1 size_boot1=91 size_boot2=132
+# check 9: markers_boot1=[1,2] markers_boot2=[3] disk_boot1=[1,2] disk_boot2=[1,2,3]
+# check 10: desktop_boot1=1 desktop_boot2=1 panic_boot1=0 panic_boot2=0
+ok 1 - boot1-ready
+ok 2 - boot1-tab-audit-durable-seq1
+ok 3 - boot1-down-audit-durable-seq2
+ok 4 - boot1-disk-2-records
+ok 5 - boot2-ready-same-disk
+ok 6 - boot2-first-durable-is-seq3
+ok 7 - boot2-tab-audit-durable-seq3
+ok 8 - boot2-disk-3-records
+ok 9 - durable-continuity
+ok 10 - no-panic-both-boots
+1..10
+# audit-persist.sh: elapsed t=7s
+# audit-persist.sh: 10/10 ca xanh — log: /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//v2run.OtrUYM/kt742-audit-persist
+--- QEMU audit persist (KT-742): OK
+# gate-steps registered=107 ran=107 skipped=0 failed=0
+# step-time-total  1067539 ms  TỔNG gate --fast (T2)
+v2 gate --fast: PASS (gen-check ON từ KT-05; L1 sim 1.000 seed)
