@@ -1,5 +1,7 @@
 # KT-834 — chẩn đoán & vá gốc rễ flake `pmemsave-ring` (soak bước 7)
 
+> **Cập nhật Lead 2026-12-17 (UTC):** đã review + commit riêng **`8aa24a4a`** (`[KT-834] test: pmemsave-ring dùng breakpoint gdbstub, hết race marker serial (20/20)`), push `origin/main`; `KT-834` **chưa có dòng trong `QUEUE.md`** (Agent 0 thêm khi duyệt). Báo cáo dưới đây giữ nguyên nội dung chẩn đoán gốc của subagent.
+
 - Ngày: 2026-12-17 (UTC) · người làm: subagent `pmemsave` (đề xuất `KT-834`, **chưa** có trong `QUEUE.md`).
 - Worktree: `/Users/mps/dvchd/wt-pmemsave-diag`, nhánh `task/kt834-pmemsave`, nền `780530d5`.
 - **Chưa commit** (Lead review diff + commit). Không sửa `spec/`, `kernel/`, `agent/STATE|NOW|QUEUE|K6-EVIDENCE`.

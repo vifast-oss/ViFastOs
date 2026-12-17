@@ -16,20 +16,18 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use vifast_gateway_core::store::TreeStore;
-use vifast_gateway_core::{AppBackend, Delivery, Gateway, Policy};
+use vifast_gateway_core::{AppBackend, BackendTextOutcome, Delivery, Gateway, Policy};
 use vifast_ui_proto::{
-    decode_envelope, encode_event, frame, Action, ActionId, Actor, ClientId, Envelope, Event, Node,
-    NodeId, Role, SessionOp, Value,
+    decode_envelope, encode_event, encode_upsert_into, frame, Action, ActionId, ClientId, Envelope,
+    Event, Node, NodeId, Role, SessionOp, Value,
 };
 
-const MAX_TEXT: usize = 256;
+// **KT-831** — termsrv (cùng ảnh desktop) đọc audit/actor qua re-export này, không cần phụ thuộc
+// trực tiếp `vifast-gateway-core`/`vifast-ui-proto` trong `user/programs`.
+pub use vifast_gateway_core::{AuditEntry, AuditOutcome};
+pub use vifast_ui_proto::Actor;
 
-fn push_line(out: &mut String, line: &str) {
-    if !out.is_empty() {
-        out.push('\n');
-    }
-    out.push_str(line);
-}
+const MAX_TEXT: usize = 256;
 
 fn slice_to_string(bytes: &[u8]) -> String {
     let mut s = String::new();
@@ -98,17 +96,6 @@ impl DesktopBackend {
             let _ = tree.update_node(old_id, |n| n.state &= !vifast_ui_proto::state::SELECTED);
         }
         let _ = tree.update_node(node, |n| n.state |= vifast_ui_proto::state::SELECTED);
-        let label = tree
-            .get(node)
-            .and_then(|n| n.label.clone())
-            .unwrap_or_else(|| String::from("?"));
-        let mut txt = String::from("selected: ");
-        txt.push_str(&label);
-        let mut merged = self.term_text.clone();
-        if !merged.ends_with(&txt) {
-            push_line(&mut merged, &txt);
-            self.set_term(&merged, tree);
-        }
         true
     }
 
@@ -119,7 +106,6 @@ impl DesktopBackend {
         if n.role != Role::ListItem {
             return false;
         }
-        let label = n.label.clone().unwrap_or_else(|| String::from("?"));
         if !tree.remove_subtree(node) {
             return false;
         }
@@ -139,11 +125,6 @@ impl DesktopBackend {
                 }
             }
         }
-        let mut merged = self.term_text.clone();
-        let mut line = String::from("deleted: ");
-        line.push_str(&label);
-        push_line(&mut merged, &line);
-        self.set_term(&merged, tree);
         true
     }
 }
@@ -258,7 +239,10 @@ pub struct GuestDesktop {
     remote_client: ClientId,
     next_action_id: ActionId,
     pending: Option<PendingConfirm>,
-    out: Vec<Vec<u8>>,
+    /// Khung COBS nối tiếp chờ ghi ra serial — **một** bộ đệm tái dùng (capacity giữ lại khi clear).
+    out: Vec<u8>,
+    /// Bộ đệm payload tái dùng cho fast path terminal (không `encode_event`/clone).
+    payload_buf: Vec<u8>,
     frame_buf: Vec<u8>,
     frame_open: bool,
     frame_overflow: bool,
@@ -272,6 +256,10 @@ impl GuestDesktop {
             150,
             Policy::new(120),
         );
+        // KT-831: ảnh desktop chạy bump heap 64 KiB — cửa sổ reconnect đủ ngắn (8).
+        gw.set_event_log_cap(8);
+        // Local đọc thẳng cây gateway (native mirror) ⇒ không cần clone event cho Local.
+        gw.set_suppress_local_events(true);
         let (local_client, local_hello) = gw.connect(Actor::Local);
         let (remote_client, remote_hello) = gw.connect(Actor::Agent(1));
         let mut s = Self {
@@ -281,6 +269,7 @@ impl GuestDesktop {
             next_action_id: 1,
             pending: None,
             out: Vec::new(),
+            payload_buf: Vec::new(),
             frame_buf: Vec::new(),
             frame_open: false,
             frame_overflow: false,
@@ -290,7 +279,10 @@ impl GuestDesktop {
         let local_attach = Envelope {
             action_id: s.next_action_id,
             expected_version: None,
-            action: Action::Session(SessionOp::Attach { last_seq: None }),
+            // Local đọc thẳng cây nên attach bằng empty-delta (không tạo Snapshot thừa).
+            action: Action::Session(SessionOp::Attach {
+                last_seq: Some(s.gw.seq()),
+            }),
         };
         s.next_action_id += 1;
         let _ = s.gw.handle_envelope(s.local_client, local_attach);
@@ -305,12 +297,90 @@ impl GuestDesktop {
         s.next_action_id += 1;
         let ds = s.gw.handle_envelope(s.remote_client, remote_attach);
         s.capture_deliveries(ds, None);
-        s.push_snapshot_to_remote();
         s
     }
 
     pub fn nodes(&self) -> Vec<Node> {
         self.gw.tree().snapshot()
+    }
+
+    /// `seq` hiện tại của Gateway (evidence/marker `[UIGW]`).
+    pub fn seq(&self) -> u64 {
+        self.gw.seq()
+    }
+
+    /// Actor đang giữ writer lease (dạng ngắn cho marker serial).
+    pub fn lease_kind(&self) -> &'static str {
+        match self.gw.lease_holder() {
+            None => "none",
+            Some((_, Actor::Local)) => "local",
+            Some((_, Actor::Agent(_))) => "agent",
+            Some((_, Actor::Remote(_))) => "remote",
+        }
+    }
+
+    /// Số bản ghi audit hiện có trong guest authority (evidence/marker `[UIGW]`).
+    pub fn audit_len(&self) -> usize {
+        self.gw.policy().audit_log().len()
+    }
+
+    /// Đọc trực tiếp AuditLog của guest authority (marker/trace; KT-742 sẽ ghi bền).
+    pub fn audit_log(&self) -> &[AuditEntry] {
+        self.gw.policy().audit_log()
+    }
+
+    /// Số tệp hiện có trong panel Files — **không clone Node** (heap desktop nhỏ).
+    pub fn file_count(&self) -> usize {
+        let files = self.gw.backend().files_window_id();
+        let Some(win) = self.gw.tree().get(files) else {
+            return 0;
+        };
+        win.children
+            .iter()
+            .filter(|&&cid| {
+                self.gw
+                    .tree()
+                    .get(cid)
+                    .map(|n| n.role == Role::ListItem)
+                    .unwrap_or(false)
+            })
+            .count()
+    }
+
+    /// `NodeId` của mục Files thứ `index` — **không clone Node**.
+    pub fn find_file_index(&self, index: usize) -> Option<NodeId> {
+        let files = self.gw.backend().files_window_id();
+        let win = self.gw.tree().get(files)?;
+        let mut seen = 0usize;
+        for &cid in &win.children {
+            if let Some(n) = self.gw.tree().get(cid) {
+                if n.role == Role::ListItem {
+                    if seen == index {
+                        return Some(cid);
+                    }
+                    seen += 1;
+                }
+            }
+        }
+        None
+    }
+
+    /// Vị trí của một `NodeId` trong panel Files (nếu có).
+    pub fn file_index(&self, node: NodeId) -> Option<usize> {
+        let files = self.gw.backend().files_window_id();
+        let win = self.gw.tree().get(files)?;
+        let mut seen = 0usize;
+        for &cid in &win.children {
+            if let Some(n) = self.gw.tree().get(cid) {
+                if n.role == Role::ListItem {
+                    if cid == node {
+                        return Some(seen);
+                    }
+                    seen += 1;
+                }
+            }
+        }
+        None
     }
 
     pub fn pending_confirm(&self) -> Option<&PendingConfirm> {
@@ -323,17 +393,28 @@ impl GuestDesktop {
         self.pending = None;
     }
 
-    pub fn drain_out(&mut self) -> Vec<Vec<u8>> {
+    pub fn has_out(&self) -> bool {
+        !self.out.is_empty()
+    }
+
+    /// Lấy toàn bộ khung (chuỗi COBS nối tiếp) — dùng cho test; termsrv dùng [`flush_out`].
+    pub fn drain_out(&mut self) -> Vec<u8> {
         core::mem::take(&mut self.out)
+    }
+
+    /// **KT-831** — ghi toàn bộ khung đang chờ qua `sink` rồi `clear()` (giữ capacity, 0 cấp phát
+    /// mỗi lần flush).
+    pub fn flush_out(&mut self, sink: impl FnOnce(&[u8])) {
+        if !self.out.is_empty() {
+            sink(&self.out);
+            self.out.clear();
+        }
     }
 
     fn push_frame(&mut self, payload: &[u8]) {
         // COBS frame with leading 0x00 boundary + encoded frame (encode() already appends trailing 0x00).
-        let mut out = Vec::with_capacity(payload.len() + payload.len() / 254 + 4);
-        out.push(0x00);
-        let cobs = frame::encode(payload);
-        out.extend_from_slice(&cobs);
-        self.out.push(out);
+        self.out.push(0x00);
+        frame::encode_into(payload, &mut self.out);
     }
 
     fn capture_delivery(&mut self, d: Delivery, origin_node: Option<NodeId>) {
@@ -383,6 +464,9 @@ impl GuestDesktop {
     }
 
     fn send_local_action(&mut self, action: Action, origin_node: Option<NodeId>) {
+        if action.is_write() {
+            self.ensure_local_lease();
+        }
         let env = Envelope {
             action_id: self.next_action(),
             expected_version: None,
@@ -390,6 +474,21 @@ impl GuestDesktop {
         };
         let ds = self.gw.handle_envelope(self.local_client, env);
         self.capture_deliveries(ds, origin_node);
+    }
+
+    /// **KT-831** — Local (bàn phím vật lý) phải xin lease trước khi ghi; `RequestWrite` của
+    /// `Actor::Local` được phép giành lại lease từ Agent/Remote (kill switch chống chiếm phiên).
+    pub fn ensure_local_lease(&mut self) {
+        if self.gw.lease_holder().map(|(c, _)| c) == Some(self.local_client) {
+            return;
+        }
+        let env = Envelope {
+            action_id: self.next_action(),
+            expected_version: None,
+            action: Action::Session(SessionOp::RequestWrite),
+        };
+        let ds = self.gw.handle_envelope(self.local_client, env);
+        self.capture_deliveries(ds, None);
     }
 
     fn send_remote_envelope(&mut self, env: Envelope) {
@@ -407,12 +506,44 @@ impl GuestDesktop {
     /// Cập nhật text terminal trong cây qua action local.
     pub fn sync_terminal_text(&mut self, text: &str) {
         let terminal = self.gw.backend().terminal_id();
-        if terminal != 0 {
-            let t = text;
-            let _ = self.gw.tree_mut().update_node(terminal, |n| {
-                n.value = Value::Text(String::from(t));
-            });
+        if terminal == 0 {
+            return;
         }
+        // Giữ đúng trần `MAX_TEXT` của DesktopBackend (node terminal ≤ 256 B) — node text
+        // là phần tốn heap nhất mỗi lần Upsert.
+        let start = text.len().saturating_sub(MAX_TEXT);
+        let tail = text.get(start..).unwrap_or("");
+        // Fast path guest: không clone Node, không Delivery/Vec — mã hoá thẳng từ cây vào bộ
+        // đệm tái dùng (heap bump 64 KiB). Có client khác ⇒ rơi về đường chung.
+        match self.gw.apply_backend_text_single_target(
+            terminal,
+            tail,
+            Some(self.local_client),
+            self.remote_client,
+        ) {
+            BackendTextOutcome::Changed(seq) => {
+                self.payload_buf.clear();
+                if let Some(node) = self.gw.tree().get(terminal) {
+                    encode_upsert_into(seq, node, &mut self.payload_buf);
+                    self.out.push(0x00);
+                    frame::encode_into(&self.payload_buf, &mut self.out);
+                }
+            }
+            BackendTextOutcome::Unchanged => {}
+            BackendTextOutcome::NotSingleTarget => {
+                let ds = self
+                    .gw
+                    .apply_backend_text_ex(terminal, tail, Some(self.local_client));
+                self.capture_deliveries(ds, None);
+            }
+        }
+    }
+
+    /// **KT-831** — tiến đồng hồ gateway (`now_tick`, 10 Hz từ `SYS_CLOCK_READ`).
+    /// Hết TTL ⇒ gateway thu hồi writer lease và trả `Lease` event để đẩy ra serial.
+    pub fn tick(&mut self, now_tick: u64) {
+        let ds = self.gw.tick(now_tick);
+        self.capture_deliveries(ds, None);
     }
 
     pub fn set_terminal_text(&mut self, text: &str) {
@@ -420,6 +551,12 @@ impl GuestDesktop {
     }
 
     pub fn select_file_node(&mut self, node: NodeId) {
+        // Đã chọn đúng nút ⇒ chỉ cần bảo đảm Local có writer lease (preempt khi cần), không
+        // phát thêm action/Upsert/audit (mỗi lần Tab ngang Files là một write thừa tốn heap).
+        if self.gw.backend().selected_file() == Some(node) {
+            self.ensure_local_lease();
+            return;
+        }
         let action = Action::Invoke {
             node,
             name: String::from("open"),
@@ -446,7 +583,6 @@ impl GuestDesktop {
             approve: true,
         });
         self.send_local_action(action, p.node);
-        self.push_snapshot_to_remote();
     }
 
     pub fn confirm_reject(&mut self) {
@@ -480,7 +616,7 @@ impl GuestDesktop {
     }
 
     pub fn find_file_node(&self, index: usize) -> Option<NodeId> {
-        self.file_nodes().get(index).map(|n| n.id)
+        self.find_file_index(index)
     }
 
     /// Feed raw serial bytes. Returns plain text bytes to forward to shell.
@@ -535,5 +671,47 @@ impl GuestDesktop {
 impl Default for GuestDesktop {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vifast_ui_proto::{decode_event, frame, Event, Value};
+
+    /// **KT-831 / A2** — `sync_terminal_text` phải tăng `seq`, phát `Event::Upsert` (incremental)
+    /// cho remote đã attach, và no-op khi text không đổi. Trên mã trước A2 (`tree_mut()`),
+    /// `seq` đứng yên và `out` rỗng ⇒ ca ĐỎ.
+    #[test]
+    fn terminal_sync_updates_seq_and_delivers_delta() {
+        let mut d = GuestDesktop::new();
+        let _ = d.drain_out();
+        let seq0 = d.seq();
+
+        d.sync_terminal_text("ViFast desktop\nhello sync\n");
+        assert_eq!(d.seq(), seq0 + 1, "terminal sync phải tăng seq đúng 1");
+        let bytes = d.drain_out();
+        assert!(
+            !bytes.is_empty(),
+            "terminal sync phải phát khung tới remote"
+        );
+        let mut seen = 0usize;
+        for encoded in bytes.split(|b| *b == 0).filter(|s| !s.is_empty()) {
+            let payload = frame::decode(encoded).expect("COBS payload terminal phải hợp lệ");
+            if let Event::Upsert { seq, node } = decode_event(&payload).expect("Event hợp lệ") {
+                assert_eq!(seq, seq0 + 1);
+                if let Value::Text(text) = &node.value {
+                    if text.contains("hello sync") {
+                        seen += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(seen, 1, "remote phải nhận đúng 1 Upsert chứa text terminal");
+
+        // Text giống hệt ⇒ no-op: không tăng seq, không phát khung.
+        d.sync_terminal_text("ViFast desktop\nhello sync\n");
+        assert_eq!(d.seq(), seq0 + 1);
+        assert!(d.drain_out().is_empty());
     }
 }

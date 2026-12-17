@@ -108,6 +108,36 @@ impl TreeStore {
         true
     }
 
+    /// **KT-831** — cập nhật `Value::Text` tại chỗ (tái dùng `String`), tăng `version`, trả bản
+    /// clone Node cho `Event::Upsert`. Không đẩy `Mutation` — dùng cho mirror terminal trên ảnh
+    /// U-mode heap nhỏ (tránh clone thừa trong `pending`).
+    pub fn set_text_node(&mut self, id: NodeId, text: &str) -> Option<Node> {
+        if !self.set_text_plain(id, text) {
+            return None;
+        }
+        self.nodes.get(&id).cloned()
+    }
+
+    /// **KT-831** — như [`set_text_node`] nhưng **không clone Node** (fast path U-mode: caller
+    /// mã hoá `Upsert` thẳng từ cây). Trả `true` nếu nội dung đổi (và `version` tăng).
+    pub fn set_text_plain(&mut self, id: NodeId, text: &str) -> bool {
+        let Some(node) = self.nodes.get_mut(&id) else {
+            return false;
+        };
+        match &mut node.value {
+            Value::Text(s) => {
+                if s == text {
+                    return false;
+                }
+                s.clear();
+                s.push_str(text);
+            }
+            _ => node.value = Value::Text(String::from(text)),
+        }
+        node.version += 1;
+        true
+    }
+
     /// Xoá đệ quy nút và toàn bộ cây con; không cho xoá nút gốc (`root`).
     pub fn remove_subtree(&mut self, id: NodeId) -> bool {
         if id == self.root {

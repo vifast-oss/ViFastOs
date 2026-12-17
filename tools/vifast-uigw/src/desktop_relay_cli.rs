@@ -69,6 +69,8 @@ struct MixedDemux {
     frame_open: bool,
     frame_buf: Vec<u8>,
     overflow: bool,
+    /// **KT-831** — gom dòng text ngoài COBS (`# …`) để `--serial-log` ghi nguyên dòng.
+    text_buf: Vec<u8>,
 }
 
 impl MixedDemux {
@@ -77,10 +79,16 @@ impl MixedDemux {
             frame_open: false,
             frame_buf: Vec::new(),
             overflow: false,
+            text_buf: Vec::new(),
         }
     }
 
-    fn push(&mut self, bytes: &[u8], mut on_frame: impl FnMut(Vec<u8>)) {
+    fn push(
+        &mut self,
+        bytes: &[u8],
+        mut on_frame: impl FnMut(Vec<u8>),
+        mut on_text: impl FnMut(&[u8]),
+    ) {
         for &b in bytes {
             if b == 0 {
                 if self.frame_open {
@@ -105,8 +113,14 @@ impl MixedDemux {
                 } else {
                     self.overflow = true;
                 }
+            } else if b == b'\n' {
+                if self.text_buf.starts_with(b"# ") {
+                    on_text(&self.text_buf);
+                }
+                self.text_buf.clear();
+            } else if b != b'\r' && self.text_buf.len() < 512 {
+                self.text_buf.push(b);
             }
-            // bytes ngoài frame là text console — bỏ qua (đã log raw).
         }
     }
 }
@@ -252,7 +266,12 @@ fn connect_tcp(spec: &str) -> io::Result<TcpStream> {
     Ok(s)
 }
 
-pub fn run(bind: &str, serial_spec: &str, log_path: Option<&str>) -> ExitCode {
+pub fn run(
+    bind: &str,
+    serial_spec: &str,
+    log_path: Option<&str>,
+    serial_log_path: Option<&str>,
+) -> ExitCode {
     let listener = match TcpListener::bind(bind) {
         Ok(l) => l,
         Err(e) => {
@@ -285,6 +304,16 @@ pub fn run(bind: &str, serial_spec: &str, log_path: Option<&str>) -> ExitCode {
         },
         None => None,
     };
+    let mut serial_log_file = match serial_log_path {
+        Some(p) => match std::fs::File::create(p) {
+            Ok(f) => Some(f),
+            Err(e) => {
+                eprintln!("desktop-relay: serial-log {p}: {e}");
+                return ExitCode::from(1);
+            }
+        },
+        None => None,
+    };
 
     let state = Arc::new(Mutex::new(RelayState::new()));
     let (serial_tx, serial_rx) = mpsc::channel::<Vec<u8>>();
@@ -303,20 +332,32 @@ pub fn run(bind: &str, serial_spec: &str, log_path: Option<&str>) -> ExitCode {
                         let _ = f.write_all(chunk);
                         let _ = f.flush();
                     }
-                    demux.push(chunk, |payload| {
-                        if let Ok(decoded) = decode_event(&payload) {
-                            let mut st = state_reader.lock().unwrap_or_else(|e| e.into_inner());
-                            match decoded {
-                                Event::Hello { .. } => st.last_hello = Some(payload.clone()),
-                                Event::Snapshot { .. } => st.last_snapshot = Some(payload.clone()),
-                                _ => {}
+                    demux.push(
+                        chunk,
+                        |payload| {
+                            if let Ok(decoded) = decode_event(&payload) {
+                                let mut st = state_reader.lock().unwrap_or_else(|e| e.into_inner());
+                                match decoded {
+                                    Event::Hello { .. } => st.last_hello = Some(payload.clone()),
+                                    Event::Snapshot { .. } => {
+                                        st.last_snapshot = Some(payload.clone())
+                                    }
+                                    _ => {}
+                                }
+                                st.broadcast(payload);
+                            } else {
+                                let mut st = state_reader.lock().unwrap_or_else(|e| e.into_inner());
+                                st.broadcast(payload);
                             }
-                            st.broadcast(payload);
-                        } else {
-                            let mut st = state_reader.lock().unwrap_or_else(|e| e.into_inner());
-                            st.broadcast(payload);
-                        }
-                    });
+                        },
+                        |line| {
+                            if let Some(ref mut f) = serial_log_file {
+                                let _ = f.write_all(line);
+                                let _ = f.write_all(b"\n");
+                                let _ = f.flush();
+                            }
+                        },
+                    );
                 }
                 Err(e)
                     if e.kind() == io::ErrorKind::WouldBlock

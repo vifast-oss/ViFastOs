@@ -20,6 +20,13 @@ pub enum FrameError {
 /// Mã hoá COBS + byte kết thúc `0x00`.
 pub fn encode(payload: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(payload.len() + payload.len() / 254 + 2);
+    encode_into(payload, &mut out);
+    out
+}
+
+/// **KT-831** — nối khung COBS + byte kết thúc vào cuối `out` (tái dùng bộ đệm, không cấp
+/// phát trung gian). Byte sinh ra khớp từng byte với [`encode`].
+pub fn encode_into(payload: &[u8], out: &mut Vec<u8>) {
     let mut code_pos = out.len();
     out.push(0);
     let mut code: u8 = 1;
@@ -42,7 +49,6 @@ pub fn encode(payload: &[u8]) -> Vec<u8> {
     }
     out[code_pos] = code;
     out.push(0);
-    out
 }
 
 /// Giải mã một khung (không gồm byte `0x00` kết thúc).

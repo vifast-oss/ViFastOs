@@ -91,6 +91,8 @@ use vifast_ring::{Mem, Ring};
 use vifast_termsrv::{
     status_of, value_of, Reply, TermSrv, ABI_INVALID_ARGUMENT, STATUS_END, STATUS_ERR, STATUS_OK,
 };
+#[cfg(desktop_gpu)]
+use vifast_user_abi::SYS_CLOCK_READ;
 use vifast_user_abi::{
     atomic_load_acquire, atomic_load_relaxed, atomic_store_relaxed, atomic_store_release, exit,
     info, info_label, info_length, init_ipc_buffer, note_received, peek_u64, poke_u64, put,
@@ -130,7 +132,7 @@ use vifast_pcidrv::invoke::{Invoke, SysInvoke, GET_ADDRESS, MAP, SIZE_BITS_4K};
 #[cfg(desktop_gpu)]
 use vifast_rt::BumpAlloc;
 #[cfg(desktop_gpu)]
-use vifast_uigw_guest::GuestDesktop;
+use vifast_uigw_guest::{Actor, AuditOutcome, GuestDesktop};
 #[cfg(desktop_gpu)]
 use vifast_user_abi::dma::{DmaBuf, DmaRegion};
 #[cfg(desktop_gpu)]
@@ -224,14 +226,14 @@ const D_GPU_SPINS: u64 = 8_000_000;
 
 /// Đệm một dòng ≤ 160 B — một `put`/dòng (cùng khuôn `namesrv_qemu.rs`).
 struct Line {
-    buf: [u8; 160],
+    buf: [u8; 224],
     len: usize,
 }
 
 impl Line {
     fn new() -> Self {
         Self {
-            buf: [0; 160],
+            buf: [0; 224],
             len: 0,
         }
     }
@@ -260,6 +262,18 @@ macro_rules! term_line {
     ($($arg:expr),* $(,)?) => {{
         let mut line = Line::new();
         let _ = write!(line, "# term: ");
+        let _ = write!(line, $($arg),*);
+        let _ = writeln!(line);
+        line.flush();
+    }};
+}
+
+/// **KT-831** — marker `[UIGW]` trên serial (text ngoài COBS), 1 dòng ≤ 224 B, **0 alloc**.
+#[cfg(desktop_gpu)]
+macro_rules! uigw_line {
+    ($($arg:expr),* $(,)?) => {{
+        let mut line = Line::new();
+        let _ = write!(line, "# [UIGW] ");
         let _ = write!(line, $($arg),*);
         let _ = writeln!(line);
         line.flush();
@@ -463,6 +477,18 @@ struct Desktop {
     /// Đệm text terminal phản chiếu cho node Terminal của gateway (không cấp phát).
     term_text: [u8; 1024],
     term_text_len: usize,
+    /// **KT-831** — gộp đồng bộ terminal: `mirror` chỉ đánh dấu, mỗi vòng poll mới đẩy gateway.
+    term_dirty: bool,
+    /// Số bản ghi audit đã in marker `[UIGW] audit` (chỉ in phần mới).
+    audit_printed: usize,
+    /// Kiểu holder lease đã in marker gần nhất (`local|agent|remote|none`).
+    lease_printed: &'static str,
+    /// Vị trí selection Files đã in marker `native sel` (usize::MAX = chưa in).
+    native_sel_printed: usize,
+    /// Ticket đang mở đã in marker `confirm=pending` (`None` = chưa có/đã đóng).
+    pending_printed: Option<u64>,
+    /// Đầu ra shell gần nhất có đang mở giữa dòng không (để marker/khung không cắt dòng text).
+    serial_line_open: bool,
     flush_errors: u64,
     ioas_gpu: i64,
     ioas_kbd: i64,
@@ -698,6 +724,12 @@ impl Desktop {
             gw: GuestDesktop::new(),
             term_text: [0u8; 1024],
             term_text_len: 0,
+            term_dirty: false,
+            audit_printed: 0,
+            lease_printed: "",
+            native_sel_printed: usize::MAX,
+            pending_printed: None,
+            serial_line_open: false,
             flush_errors: 0,
             ioas_gpu: match ioas_gpu {
                 Some(domain) => domain as i64,
@@ -710,25 +742,138 @@ impl Desktop {
         });
         // KT-831: seed terminal text + phát snapshot gateway ban đầu ra serial (COBS).
         desktop.append_term_text(b"ViFast desktop\n");
+        desktop.flush_terminal_to_gateway();
         desktop.flush_gateway_out();
         Some(desktop)
     }
 
+    /// **KT-831** — marker `[UIGW] ready heap=<used>/<cap>` sau khi desktop dựng xong.
+    fn emit_ready(&self) {
+        let (used, cap) = vifast_user_abi::heap::heap_stats();
+        uigw_line!("ready heap={}/{}", used, cap);
+    }
+
+    fn actor_name(actor: Actor) -> &'static str {
+        match actor {
+            Actor::Local => "local",
+            Actor::Agent(_) => "agent",
+            Actor::Remote(_) => "remote",
+        }
+    }
+
+    /// In marker audit mới (từ AuditLog guest) — `seq/actor/op/decision/reason/ticket`.
+    fn emit_audit_markers(&mut self) {
+        let total = self.gw.audit_log().len();
+        if total <= self.audit_printed {
+            return;
+        }
+        let entries = self.gw.audit_log();
+        for e in &entries[self.audit_printed..] {
+            let actor = Self::actor_name(e.actor);
+            let (mut op, decision, reason, ticket) = match &e.outcome {
+                AuditOutcome::Allowed => ("action", "allow", "-", None),
+                AuditOutcome::LeaseGranted => ("req_write", "allow", "-", None),
+                AuditOutcome::PendingConfirm(t) => ("action", "pending", "-", Some(*t)),
+                AuditOutcome::Confirmed(t) => ("action", "approved", "-", Some(*t)),
+                AuditOutcome::ConfirmDenied(t) => ("action", "rejected", "-", Some(*t)),
+                AuditOutcome::Rejected(r) => ("action", "deny", *r, None),
+            };
+            if e.summary == "request_write" {
+                op = "req_write";
+            } else if e.summary == "confirm" {
+                op = "confirm";
+            }
+            match ticket {
+                Some(t) => uigw_line!(
+                    "audit seq={} actor={} op={} decision={} reason={} ticket={}",
+                    e.seq,
+                    actor,
+                    op,
+                    decision,
+                    reason,
+                    t
+                ),
+                None => uigw_line!(
+                    "audit seq={} actor={} op={} decision={} reason={} ticket=-",
+                    e.seq,
+                    actor,
+                    op,
+                    decision,
+                    reason
+                ),
+            }
+        }
+        self.audit_printed = total;
+    }
+
+    /// In marker khi holder lease đổi (`local|agent|remote|none`).
+    fn emit_lease_marker(&mut self) {
+        let kind = self.gw.lease_kind();
+        if kind != self.lease_printed {
+            uigw_line!("lease holder={} seq={}", kind, self.gw.seq());
+            self.lease_printed = kind;
+        }
+    }
+
+    /// In `confirm=pending ticket=<t>` đúng một lần khi gateway mở phiếu mới.
+    fn emit_pending_marker(&mut self) {
+        let cur = self.gw.pending_confirm().map(|p| p.ticket);
+        if let Some(t) = cur {
+            if self.pending_printed != Some(t) {
+                uigw_line!("confirm=pending ticket={}", t);
+                self.pending_printed = Some(t);
+            }
+        } else {
+            self.pending_printed = None;
+        }
+    }
+
+    /// In `# [UIGW] stats audit=… seq=… heap=<used>/<cap>` (đo để chống OOM bump heap).
+    fn emit_stats(&self) {
+        let (used, cap) = vifast_user_abi::heap::heap_stats();
+        uigw_line!(
+            "stats audit={} seq={} heap={}/{}",
+            self.gw.audit_len(),
+            self.gw.seq(),
+            used,
+            cap
+        );
+    }
+
     /// KT-831: đẩy mọi khung COBS (Event) của gateway ra serial.
     fn flush_gateway_out(&mut self) {
-        let mut emitted = false;
-        for frame in self.gw.drain_out() {
-            vifast_user_abi::put(&frame);
-            emitted = true;
+        // Text shell và khung/marker dùng chung UART; nếu dòng output đang mở thì hoãn hết
+        // (khung + marker `[UIGW]`) tới khi shell in newline, tránh cắt `# shell: …`/`shell>`.
+        if self.serial_line_open {
+            return;
+        }
+        let audit_before = self.gw.audit_len();
+        let lease_before = self.lease_printed;
+        let pending_before = self.pending_printed;
+        self.emit_audit_markers();
+        self.emit_pending_marker();
+        self.emit_lease_marker();
+        let emitted = self.gw.has_out();
+        if emitted {
+            self.gw.flush_out(|bytes| vifast_user_abi::put(bytes));
         }
         // Giữ marker text thẳng hàng dòng: COBS là byte nhị phân trên cùng UART.
         if emitted {
             vifast_user_abi::put(b"\n");
         }
+        // Chỉ in stats khi có hoạt động thật (khung/marker/audit/lease/pending đổi) — tránh
+        // spam mỗi vòng poll (hàng chục nghìn dòng) và tránh cắt dòng text shell.
+        let activity = emitted
+            || self.gw.audit_len() != audit_before
+            || self.lease_printed != lease_before
+            || self.pending_printed != pending_before;
+        if activity {
+            self.emit_stats();
+        }
     }
 
     fn file_count(&self) -> usize {
-        self.gw.file_nodes().len()
+        self.gw.file_count()
     }
 
     fn panel_counts(&self) -> [usize; PANEL_COUNT] {
@@ -738,32 +883,37 @@ impl Desktop {
 
     fn panel_index_for_node(&self, node: Option<u32>) -> (usize, usize) {
         if let Some(n) = node {
-            let files = self.gw.file_nodes();
-            for (i, f) in files.iter().enumerate() {
-                if f.id == n {
-                    return (PANEL_FILES, i);
-                }
+            if let Some(i) = self.gw.file_index(n) {
+                return (PANEL_FILES, i);
             }
         }
-        (PANEL_FILES, self.ui.selected[PANEL_FILES])
+        let count = self.gw.file_count();
+        let sel = if count == 0 {
+            0
+        } else {
+            self.ui.selected[PANEL_FILES].min(count - 1)
+        };
+        (PANEL_FILES, sel)
     }
 
     fn sync_selection_from_gateway(&mut self) {
-        let files = self.gw.file_nodes();
-        if files.is_empty() {
-            self.ui.selected[PANEL_FILES] = 0;
-            return;
-        }
-        if let Some(sel) = self.gw.selected_file_node() {
-            for (i, f) in files.iter().enumerate() {
-                if f.id == sel {
-                    self.ui.selected[PANEL_FILES] = i;
-                    return;
-                }
+        let count = self.gw.file_count();
+        let mut next = self.ui.selected[PANEL_FILES];
+        if count == 0 {
+            next = 0;
+        } else if let Some(sel) = self.gw.selected_file_node() {
+            if let Some(i) = self.gw.file_index(sel) {
+                next = i;
+            } else if next >= count {
+                next = count - 1;
             }
+        } else if next >= count {
+            next = count - 1;
         }
-        if self.ui.selected[PANEL_FILES] >= files.len() {
-            self.ui.selected[PANEL_FILES] = files.len() - 1;
+        self.ui.selected[PANEL_FILES] = next;
+        if self.native_sel_printed != next {
+            uigw_line!("native sel={}", next);
+            self.native_sel_printed = next;
         }
     }
 
@@ -849,9 +999,38 @@ impl Desktop {
             self.term_text[self.term_text_len] = ch;
             self.term_text_len += 1;
         }
-        // mirror vào gateway (alloc String tạm; bump heap 64KiB đủ cho ca boot/e2e)
-        let text = core::str::from_utf8(&self.term_text[..self.term_text_len]).unwrap_or("term");
+        // KT-831: gộp đồng bộ terminal — `mirror` chỉ đánh dấu; mỗi vòng poll mới đẩy gateway
+        // (tái dùng `String` của Node Terminal, không cấp phát lại mỗi chunk).
+        self.term_dirty = true;
+    }
+
+    /// KT-831: đẩy text terminal đã gộp vào gateway (delta `Upsert` + `seq`).
+    fn flush_terminal_to_gateway(&mut self) {
+        if !self.term_dirty {
+            return;
+        }
+        // KT-831: gộp theo **prompt** `shell>\n` — vừa bảo đảm ranh giới dòng (khung COBS không
+        // cắt text shell), vừa gộp mọi chunk output của một lệnh/boot thành **một** Upsert
+        // (heap bump 64 KiB không chịu nổi 1 event/chunk).
+        const PROMPT: &[u8] = b"shell>\n";
+        let len = self.term_text_len;
+        if len < PROMPT.len() || &self.term_text[len - PROMPT.len()..len] != PROMPT {
+            return;
+        }
+        let text = core::str::from_utf8(&self.term_text[..self.term_text_len]).unwrap_or("");
         self.gw.set_terminal_text(text);
+        self.term_dirty = false;
+    }
+
+    /// KT-831: một vòng poll gateway — tick TTL, đẩy terminal gộp, xuất khung + marker.
+    fn poll_gateway(&mut self) {
+        let r = syscall7(SYS_CLOCK_READ, 0, 0, 0, 0, 0, 0);
+        if r[0] == 0 {
+            // `LEASE_TTL=150` tick × 10 Hz = 15 s.
+            self.gw.tick(r[1] / 100_000_000);
+        }
+        self.flush_terminal_to_gateway();
+        self.flush_gateway_out();
     }
 
     /// Đẩy mọi sự kiện bàn phím đang chờ vào hàng đợi input của `termsrv`.
@@ -888,8 +1067,19 @@ impl Desktop {
                                             self.ui.confirm.map(|c| c.panel).unwrap_or(PANEL_FILES),
                                             self.ui.confirm.map(|c| c.index).unwrap_or(0),
                                         );
+                                        let ticket = self
+                                            .gw
+                                            .pending_confirm()
+                                            .map(|p| p.ticket)
+                                            .unwrap_or(0);
                                         self.gw.confirm_approve();
                                         self.ui.confirm = None;
+                                        uigw_line!("confirm=approved ticket={}", ticket);
+                                        uigw_line!(
+                                            "audit seq={} actor=local op=confirm decision=approved reason=- ticket={}",
+                                            self.gw.seq(),
+                                            ticket
+                                        );
                                         term_line!(
                                             "desktop: confirm=ok panel={} index={}",
                                             panel_name(panel),
@@ -900,6 +1090,8 @@ impl Desktop {
                                             panel_name(panel),
                                             index
                                         );
+                                        // Ticket gateway có thể vừa xoá nút Files ⇒ clamp selection native.
+                                        self.sync_selection_from_gateway();
                                         self.flush_gateway_out();
                                     }
                                     UiKey::Esc => {
@@ -907,8 +1099,19 @@ impl Desktop {
                                             self.ui.confirm.map(|c| c.panel).unwrap_or(PANEL_FILES),
                                             self.ui.confirm.map(|c| c.index).unwrap_or(0),
                                         );
+                                        let ticket = self
+                                            .gw
+                                            .pending_confirm()
+                                            .map(|p| p.ticket)
+                                            .unwrap_or(0);
                                         self.gw.confirm_reject();
                                         self.ui.confirm = None;
+                                        uigw_line!("confirm=rejected ticket={}", ticket);
+                                        uigw_line!(
+                                            "audit seq={} actor=local op=confirm decision=rejected reason=- ticket={}",
+                                            self.gw.seq(),
+                                            ticket
+                                        );
                                         term_line!(
                                             "desktop: confirm=cancel panel={} index={}",
                                             panel_name(panel),
@@ -919,6 +1122,7 @@ impl Desktop {
                                             panel_name(panel),
                                             index
                                         );
+                                        self.sync_selection_from_gateway();
                                         self.flush_gateway_out();
                                     }
                                     _ => {
@@ -940,18 +1144,30 @@ impl Desktop {
                                 match action {
                                     UiAction::SelectionChanged { panel: p, index: i } => {
                                         if p == PANEL_FILES {
-                                            if let Some(_node) = self.gw.find_file_node(i) {
-                                                self.flush_gateway_out();
+                                            if let Some(node) = self.gw.find_file_index(i) {
+                                                self.gw.select_file_node(node);
                                             }
+                                            self.flush_gateway_out();
                                         }
                                     }
                                     UiAction::ConfirmAccepted { panel: p, index: i } => {
                                         // Local confirm accepted (no gateway pending ticket): execute via gateway.
                                         if p == PANEL_FILES {
-                                            if let Some(_node) = self.gw.find_file_node(i) {
-                                                self.flush_gateway_out();
+                                            if let Some(node) = self.gw.find_file_index(i) {
+                                                self.gw.delete_file_node(node);
                                             }
+                                            self.sync_selection_from_gateway();
+                                            self.flush_gateway_out();
                                         }
+                                    }
+                                    UiAction::FocusChanged { to, .. } if to == PANEL_FILES => {
+                                        if let Some(node) =
+                                            self.gw.find_file_index(self.ui.selected[PANEL_FILES])
+                                        {
+                                            self.gw.select_file_node(node);
+                                            self.sync_selection_from_gateway();
+                                        }
+                                        self.flush_gateway_out();
                                     }
                                     UiAction::ConfirmCancelled { .. }
                                     | UiAction::ConfirmOpened { .. }
@@ -973,7 +1189,9 @@ impl Desktop {
     fn mirror(&mut self, term: &mut Term, bytes: &[u8]) {
         term.write(bytes);
         self.append_term_text(bytes);
-        self.flush_gateway_out();
+        if !bytes.is_empty() {
+            self.serial_line_open = !bytes.ends_with(b"\n");
+        }
         let screen = &mut self.gpu_dma.bytes()[FB_OFFSET..FB_OFFSET + FB_BYTES];
         let _ = term.render(screen, FB_WIDTH as usize, FB_HEIGHT as usize, FB_STRIDE);
         self.gpu_dma.sync_for_device(FB_OFFSET, FB_BYTES);
@@ -1017,6 +1235,7 @@ impl Desktop {
             }
         }
         if changed {
+            self.sync_selection_from_gateway();
             self.sync_confirm_from_gateway();
             self.flush_gateway_out();
         }
@@ -1055,6 +1274,7 @@ fn rt_main() -> ! {
             desktop = None;
         } else {
             term_line!("desktop=1 ioas_gpu={} ioas_kbd={}", d.ioas_gpu, d.ioas_kbd);
+            d.emit_ready();
         }
     }
     term_line!(
@@ -1086,6 +1306,7 @@ fn rt_main() -> ! {
         #[cfg(desktop_gpu)]
         if let Some(d) = desktop.as_mut() {
             d.poll_keyboard(&mut srv, &mut input_bytes);
+            d.poll_gateway();
             // KT-831: bỏ snapshot định kỳ để tiết kiệm heap.
             // if (turns & 0x0FFF) == 0 {
             //     d.gw.push_snapshot_to_remote();
@@ -1121,6 +1342,7 @@ fn rt_main() -> ! {
         #[cfg(desktop_gpu)]
         if let Some(d) = desktop.as_mut() {
             d.poll_keyboard(&mut srv, &mut input_bytes);
+            d.poll_gateway();
             // KT-831: bỏ snapshot định kỳ để tiết kiệm heap.
             // if (turns & 0x0FFF) == 0 {
             //     d.gw.push_snapshot_to_remote();

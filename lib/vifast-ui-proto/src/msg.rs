@@ -502,8 +502,38 @@ pub fn decode_envelope(b: &[u8]) -> Result<Envelope, DecodeError> {
 }
 
 /// Mã hoá thông điệp gateway → client.
+/// **KT-831** — ước lượng kích thước wire của một `Node` để đệm trước Writer (tránh chuỗi cấp
+/// phát đôi trên heap nhỏ; chỉ là gợi ý, codec vẫn tự mở rộng nếu thiếu).
+fn node_wire_hint(n: &Node) -> usize {
+    let mut size = 24;
+    if let Some(label) = &n.label {
+        size += label.len() + 2;
+    }
+    for action in &n.actions {
+        size += action.len() + 2;
+    }
+    size += n.children.len() * 2;
+    size += match &n.value {
+        Value::Text(text) => text.len() + 2,
+        Value::Int(_) => 10,
+        Value::Bool(_) => 2,
+        Value::None => 1,
+    };
+    size
+}
+
+fn event_wire_hint(e: &Event) -> usize {
+    let base = match e {
+        Event::Snapshot { nodes, .. } => 32 + nodes.iter().map(node_wire_hint).sum::<usize>(),
+        Event::Upsert { node, .. } => 32 + node_wire_hint(node),
+        Event::ConfirmRequest { summary, .. } => 32 + summary.len() + 2,
+        _ => 48,
+    };
+    base + base / 8 + 8
+}
+
 pub fn encode_event(e: &Event) -> Vec<u8> {
-    let mut w = Writer::new();
+    let mut w = Writer::with_capacity(event_wire_hint(e));
     w.uv(u64::from(PROTOCOL_VERSION));
     match e {
         Event::Hello { client, actor } => {
@@ -564,6 +594,17 @@ pub fn encode_event(e: &Event) -> Vec<u8> {
         }
     }
     w.into_bytes()
+}
+
+/// **KT-831** — mã hoá payload `Event::Upsert` vào bộ đệm sẵn có, **không clone `Node`**
+/// (fast path U-mode: gọi sau khi cây vừa đổi, nối tiếp vào `out` đang có).
+pub fn encode_upsert_into(seq: Seq, node: &Node, out: &mut Vec<u8>) {
+    let mut w = Writer::from_vec(core::mem::take(out));
+    w.uv(u64::from(PROTOCOL_VERSION));
+    w.u8(2);
+    w.uv(seq);
+    w_node(&mut w, node);
+    *out = w.into_bytes();
 }
 
 /// Giải mã thông điệp gateway → client.

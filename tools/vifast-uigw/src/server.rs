@@ -1069,6 +1069,7 @@ fn audit_line(e: &AuditEntry) -> String {
     };
     let outcome = match e.outcome {
         AuditOutcome::Allowed => String::from("allowed"),
+        AuditOutcome::LeaseGranted => String::from("lease-granted"),
         AuditOutcome::PendingConfirm(t) => format!("pending:{t}"),
         AuditOutcome::Confirmed(t) => format!("confirmed:{t}"),
         AuditOutcome::ConfirmDenied(t) => format!("confirm-denied:{t}"),

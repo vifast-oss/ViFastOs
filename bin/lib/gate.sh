@@ -228,6 +228,10 @@ do_gate_fast() {
     # Id **55** (trống ở cả không gian gate lẫn check — 93 đã thuộc check-no-v2-prefix,
     # trùng id ⇒ `LANE_DUP` khoá pha 2, đo ở T2 lượt đầu KT-829).
     lane_step sau6 55 "QEMU desktop termsrv (KT-829)" step_desktop
+    # **`KT-831`** — e2e Native ↔ Web/Agent cho cùng ảnh `product-desktop`: 1 QEMU + relay
+    # `vifast-uigw hub --desktop-relay` + WS Node (`test/boot/desktop-sync.sh`, 15 checks).
+    # Cùng làn `sau6`, chạy ngay sau desktop id 55 (tuần tự trong làn); id 57 trống.
+    lane_step sau6 57 "QEMU desktop sync (KT-831)" step_desktop_sync
     # **`KT-473c`** (`D2-324`) — khoá chống hồi quy bộ lập lịch **SMP thật**: `-smp 1/2/4` trên
     # ảnh `product-smp` (`u_harts>=2`, `switch>=1`, `refuse=0`, `# tlb: acks>0 timeouts=0`) +
     # ca âm `single-hart` phải đỏ ở `u_harts>=2`. Cùng làn `sau6` (mở QEMU), đăng ký **cuối**

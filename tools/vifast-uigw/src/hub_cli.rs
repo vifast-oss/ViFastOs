@@ -75,7 +75,7 @@ fn usage() {
         "dùng: vifast-uigw hub [--bind 127.0.0.1:8787] [--serial tcp:HOST:PORT]\n  \
          [--ps-cmd 'ps\\n'] [--ps-every-ms MS] [--ls-every-ms MS] [--ls-cmd 'ls\\n']\n  \
          [--sys-every-ms MS]\n  \
-         [--log tệp] [--audit-log tệp] [--root NHÃN] [--timeout-ms MS] [--demo-workspace] [--fs-bridge]\n  \
+         [--log tệp] [--serial-log tệp] [--audit-log tệp] [--root NHÃN] [--timeout-ms MS] [--demo-workspace] [--fs-bridge]\n  \
          (--serial mặc định dùng LiveGuestWorkspace sạch; --demo-workspace giữ workspace demo\n  \
          có README.txt/notes.txt cho harness G4b/G4c)"
     );
@@ -101,6 +101,7 @@ pub fn run(args: &[String]) -> ExitCode {
     let mut serial: Option<String> = None;
     let mut ps_cmd: Option<String> = None;
     let mut log: Option<String> = None;
+    let mut serial_log: Option<String> = None;
     let mut root = String::from("ViFastOs Guest");
     let mut timeout_ms = 800u64;
     let mut ps_every_ms: Option<u64> = None;
@@ -146,6 +147,10 @@ pub fn run(args: &[String]) -> ExitCode {
             }
             "--log" => {
                 log = need(i);
+                i += 2;
+            }
+            "--serial-log" => {
+                serial_log = need(i);
                 i += 2;
             }
             "--audit-log" => {
@@ -205,7 +210,12 @@ pub fn run(args: &[String]) -> ExitCode {
             eprintln!("--desktop-relay cần --serial tcp:HOST:PORT");
             return ExitCode::from(2);
         };
-        return crate::desktop_relay_cli::run(&bind, &serial_spec, log.as_deref());
+        return crate::desktop_relay_cli::run(
+            &bind,
+            &serial_spec,
+            log.as_deref(),
+            serial_log.as_deref(),
+        );
     }
 
     // **`KT-821`** — chọn backend theo chế độ: `hub --serial` (không có `--demo-workspace`) nối

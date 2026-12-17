@@ -20,7 +20,7 @@ pub mod store;
 
 pub use demo::{CommandSink, DemoWorkspace, SHELL_MAX_LINE_BYTES};
 pub use fs::{FilesService, FsEntry, FsError, FsKind, FsRequest, FsSink, FsVidl};
-pub use gateway::{AppBackend, ClientMirror, Delivery, Gateway, MAX_EVENT_LOG};
+pub use gateway::{AppBackend, BackendTextOutcome, ClientMirror, Delivery, Gateway, MAX_EVENT_LOG};
 pub use live::LiveGuestWorkspace;
 pub use policy::{ActorScope, AuditEntry, AuditOutcome, Decision, Policy};
 pub use store::{Mutation, TreeStore};

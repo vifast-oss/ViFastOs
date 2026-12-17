@@ -282,3 +282,19 @@ fn golden_vectors_v1() {
     assert_eq!(want.len(), got.len(), "số vector khác:\n{diff}");
     assert!(diff.is_empty(), "lệch vector vàng:\n{diff}");
 }
+
+/// **KT-831** — `frame::encode_into` nối khung vào bộ đệm sẵn có, sinh **từng byte** giống
+/// `frame::encode` (kể cả khi tiền tố không rỗng). Dùng để tiết kiệm cấp phát trên heap 64 KiB.
+#[test]
+fn frame_encode_into_appends_byte_identical_to_encode() {
+    let cases: [&[u8]; 4] = [b"", b"a", b"\0\0", b"0123456789"];
+    for payload in cases {
+        let encoded = frame::encode(payload);
+        let mut out = vec![0xAA, 0xBB];
+        frame::encode_into(payload, &mut out);
+        assert_eq!(&out[..2], &[0xAA, 0xBB], "tiền tố phải giữ nguyên");
+        assert_eq!(&out[2..], &encoded[..], "phần nối phải khớp encode");
+        let body = &out[2..out.len() - 1];
+        assert_eq!(frame::decode(body).unwrap(), payload);
+    }
+}

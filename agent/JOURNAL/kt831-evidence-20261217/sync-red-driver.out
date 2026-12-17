@@ -1,0 +1,15 @@
+RESULT 2 ok Hello client=2 actor=Agent; cache Snapshot seq=1 6 nút; Attach(None) → Snapshot seq=1 6 nút (hello=5 notes=6)
+RESULT 3 ok action=1001 (Invoke open notes.txt) → Rejected(NoWriteLease); version=1 không đổi
+RESULT 4 fail timeout 6000ms chờ serial marker # [UIGW] lease holder=agent
+RESULT 5 fail timeout 5000ms chờ Ack open notes (có 0 sự kiện mới)
+RESULT 6 fail timeout 5000ms chờ Rejected NeedsConfirmation(delete hello.txt) (có 0 sự kiện mới)
+RESULT 7 fail thiếu ticket t1 (check 6 đỏ)
+RESULT 8 fail thiếu t1/aid6 (check 6 đỏ)
+RESULT 9 fail thiếu t1 (check 6 đỏ)
+RESULT 10 fail thiếu t2/aid9 (check 9 đỏ)
+RESULT 11 fail thiếu t1/t2 để kiểm audit chain
+RESULT 12 fail sendkey tab/down không làm Local preempt lease (không nhận Lease holder=Local)
+RESULT 13 fail timeout 10000ms chờ serial shell in "# shell: echo sync-ok"
+# check 14: đóng WS, last_seq S=2
+RESULT 14 fail timeout 10000ms chờ serial shell in "# shell: echo reconn-ok"
+RESULT 15 fail timeout 10000ms chờ serial shell in "# shell: echo h01" [serial: # u1a: alloc fail size=200 align=1 used=61448/65536]

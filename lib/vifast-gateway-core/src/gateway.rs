@@ -17,6 +17,25 @@ use crate::store::{Mutation, TreeStore};
 
 /// Số sự kiện gần nhất giữ trong vòng đệm để phục vụ reconnect bằng delta `[TK]`.
 pub const MAX_EVENT_LOG: usize = 256;
+
+/// **KT-831** — mục EventLog: sự kiện đầy đủ, hoặc con trỏ tới nút cho `Upsert` (replay dựng
+/// lại `Upsert` từ cây hiện tại — tránh clone Node trên bump heap 64 KiB).
+enum LogEntry {
+    Event(Event),
+    Node(NodeId),
+}
+
+/// **KT-831** — kết quả fast-path cập nhật text backend cho **một** client đích.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackendTextOutcome {
+    /// Đã cập nhật cây + `seq` + EventLog; caller mã hoá `Upsert` từ cây cho đúng client đích.
+    Changed(Seq),
+    /// Text giống hệt ⇒ no-op.
+    Unchanged,
+    /// Không đúng điều kiện một client đích (có client khác đang attach) ⇒ caller dùng đường
+    /// chung `apply_backend_text_ex` để không bỏ sót ai.
+    NotSingleTarget,
+}
 /// Số `action_id` gần nhất lưu theo **(actor, client)** để khử trùng lặp `[TK]`.
 ///
 /// Khoá **phải** gồm `ClientId`: `action_id` là bộ đếm **cục bộ của từng kết nối**, nên hai tiến trình
@@ -62,11 +81,14 @@ pub struct Gateway<B: AppBackend> {
     tree: TreeStore,
     policy: Policy,
     seq: Seq,
-    log: VecDeque<(Seq, Event)>,
+    log: VecDeque<(Seq, LogEntry)>,
     next_client: ClientId,
     clients: BTreeMap<ClientId, ClientState>,
     lease: Option<(ClientId, Actor)>,
     lease_ttl: u64,
+    max_event_log: usize,
+    /// Guest U-mode: `Local` đọc thẳng cây nên không cần nhận bản sao sự kiện (trừ `ConfirmRequest`).
+    suppress_local_events: bool,
     now_tick: u64,
     dedupe: BTreeMap<(Actor, ClientId), VecDeque<(ActionId, Event)>>,
     next_ticket: u64,
@@ -88,6 +110,8 @@ impl<B: AppBackend> Gateway<B> {
             clients: BTreeMap::new(),
             lease: None,
             lease_ttl: lease_ttl.max(1),
+            max_event_log: MAX_EVENT_LOG,
+            suppress_local_events: false,
             now_tick: 0,
             dedupe: BTreeMap::new(),
             next_ticket: 1,
@@ -97,10 +121,6 @@ impl<B: AppBackend> Gateway<B> {
 
     pub fn tree(&self) -> &TreeStore {
         &self.tree
-    }
-
-    pub fn tree_mut(&mut self) -> &mut TreeStore {
-        &mut self.tree
     }
 
     /// Số khoá khử trùng lặp đang giữ (chẩn đoán/rò rỉ kết nối).
@@ -124,6 +144,26 @@ impl<B: AppBackend> Gateway<B> {
 
     pub fn seq(&self) -> Seq {
         self.seq
+    }
+
+    /// **KT-831** — đặt trần vòng đệm sự kiện cho ảnh U-mode heap nhỏ (`bump` 64 KiB).
+    /// Mặc định vẫn là [`MAX_EVENT_LOG`] (`256`); chỉ rút ngắn cửa sổ reconnect của tiến trình gọi.
+    pub fn set_event_log_cap(&mut self, cap: usize) {
+        self.max_event_log = cap.max(1);
+        if self.log.is_empty() {
+            // Cấp đúng sức chứa ngay từ đầu (tránh các lần tăng 4→8→16 trên bump heap không thu hồi).
+            self.log = VecDeque::with_capacity(self.max_event_log);
+        } else {
+            while self.log.len() > self.max_event_log {
+                self.log.pop_front();
+            }
+        }
+    }
+
+    /// **KT-831** — bật chế độ `Local` chỉ đọc cây (guest native): không tạo/clone `Event` cho
+    /// client `Local` trong `emit_log` (vẫn gửi `ConfirmRequest` để native mở hộp xác nhận).
+    pub fn set_suppress_local_events(&mut self, on: bool) {
+        self.suppress_local_events = on;
     }
 
     pub fn lease_holder(&self) -> Option<(ClientId, Actor)> {
@@ -253,6 +293,97 @@ impl<B: AppBackend> Gateway<B> {
         out
     }
 
+    /// **KT-831** — cập nhật `Value::Text` của một nút do backend sinh ra (ví dụ terminal mirror).
+    ///
+    /// Không cần write lease (stdout của shell là sự kiện hệ thống) và không ghi audit mỗi dòng;
+    /// nhưng vẫn tăng `version` + `seq`, ghi vào EventLog và phát `Event::Upsert` (incremental)
+    /// cho mọi client đã `Attach`. Text giống hệt ⇒ no-op (0 cấp phát, 0 `seq`).
+    pub fn apply_backend_text(&mut self, node: NodeId, text: &str) -> Vec<Delivery> {
+        self.apply_backend_text_ex(node, text, None)
+    }
+
+    /// Như [`apply_backend_text`], nhưng có thể **bỏ qua một client** (guest dùng để không gửi
+    /// bản sao terminal về chính Local — native đọc thẳng cây, tiết kiệm heap 64 KiB).
+    pub fn apply_backend_text_ex(
+        &mut self,
+        node: NodeId,
+        text: &str,
+        skip_client: Option<ClientId>,
+    ) -> Vec<Delivery> {
+        let Some(updated) = self.tree.set_text_node(node, text) else {
+            return Vec::new();
+        };
+        let mut targets = Vec::new();
+        for (&cid, st) in &self.clients {
+            if st.attached && Some(cid) != skip_client {
+                targets.push(cid);
+            }
+        }
+        self.seq += 1;
+        if self.log.len() >= self.max_event_log {
+            self.log.pop_front();
+        }
+        self.log.push_back((self.seq, LogEntry::Node(node)));
+        while self.log.len() > self.max_event_log {
+            self.log.pop_front();
+        }
+        let ev = Event::Upsert {
+            seq: self.seq,
+            node: updated,
+        };
+        let count = targets.len();
+        if count == 0 {
+            return Vec::new();
+        }
+        let mut out = Vec::with_capacity(count);
+        let mut ev = Some(ev);
+        for (i, cid) in targets.into_iter().enumerate() {
+            let event = if i + 1 == count {
+                ev.take().expect("event")
+            } else {
+                ev.as_ref().expect("event").clone()
+            };
+            out.push(Delivery { client: cid, event });
+        }
+        out
+    }
+
+    /// **KT-831** — fast path cho guest U-mode: cập nhật text backend khi **đúng một** client
+    /// (khác `skip_client`) đang attach và đó là `target`. Không tạo `Delivery`/clone `Node`;
+    /// caller mã hoá `Upsert` thẳng từ cây. Có client khác ⇒ `NotSingleTarget` để dùng đường chung.
+    pub fn apply_backend_text_single_target(
+        &mut self,
+        node: NodeId,
+        text: &str,
+        skip_client: Option<ClientId>,
+        target: ClientId,
+    ) -> BackendTextOutcome {
+        let mut recipient = None;
+        for (&cid, st) in &self.clients {
+            if st.attached && Some(cid) != skip_client {
+                if recipient.is_some() || cid != target {
+                    return BackendTextOutcome::NotSingleTarget;
+                }
+                recipient = Some(cid);
+            }
+        }
+        if recipient != Some(target) {
+            return BackendTextOutcome::NotSingleTarget;
+        }
+        if !self.tree.set_text_plain(node, text) {
+            return BackendTextOutcome::Unchanged;
+        }
+        self.seq += 1;
+        if self.log.len() >= self.max_event_log {
+            self.log.pop_front();
+        }
+        self.log.push_back((self.seq, LogEntry::Node(node)));
+        while self.log.len() > self.max_event_log {
+            self.log.pop_front();
+        }
+        BackendTextOutcome::Changed(self.seq)
+    }
+
     /// Backend của gateway (host cần cắm `CommandSink` khi nối console thật).
     pub fn backend_mut(&mut self) -> &mut B {
         &mut self.backend
@@ -339,10 +470,7 @@ impl<B: AppBackend> Gateway<B> {
         }
 
         // 6. Kiểm tra writer lease
-        if env.action.is_write()
-            && !matches!(actor, Actor::Local)
-            && self.lease.map(|(c, _)| c) != Some(client)
-        {
+        if env.action.is_write() && self.lease.map(|(c, _)| c) != Some(client) {
             self.reject(
                 client,
                 actor,
@@ -490,12 +618,25 @@ impl<B: AppBackend> Gateway<B> {
                 };
                 if can_delta {
                     let ls = last_seq.unwrap_or(0);
-                    for (s, ev) in &self.log {
+                    for (s, entry) in &self.log {
                         if *s > ls {
-                            out.push(Delivery {
-                                client,
-                                event: ev.clone(),
-                            });
+                            match entry {
+                                LogEntry::Event(ev) => out.push(Delivery {
+                                    client,
+                                    event: ev.clone(),
+                                }),
+                                LogEntry::Node(id) => {
+                                    let event = match self.tree.get(*id) {
+                                        Some(node) => Event::Upsert {
+                                            seq: *s,
+                                            node: node.clone(),
+                                        },
+                                        // Nút đã bị xoá sau bản ghi text ⇒ `Remove` giữ liền mạch `seq`.
+                                        None => Event::Remove { seq: *s, id: *id },
+                                    };
+                                    out.push(Delivery { client, event });
+                                }
+                            }
                         }
                     }
                 } else {
@@ -609,6 +750,16 @@ impl<B: AppBackend> Gateway<B> {
                         },
                         out,
                     );
+                    self.policy.record_audit(AuditEntry {
+                        seq: self.seq,
+                        tick: self.now_tick,
+                        client,
+                        actor,
+                        action_id,
+                        node: None,
+                        summary: String::from("request_write"),
+                        outcome: AuditOutcome::LeaseGranted,
+                    });
                 }
                 out.push(Delivery {
                     client,
@@ -800,12 +951,27 @@ impl<B: AppBackend> Gateway<B> {
     fn emit_log(&mut self, ev: Event, out: &mut Vec<Delivery>) {
         self.seq += 1;
         debug_assert_eq!(ev.log_seq(), Some(self.seq));
-        self.log.push_back((self.seq, ev.clone()));
-        while self.log.len() > MAX_EVENT_LOG {
+        // KT-831: `Upsert` chỉ giữ NodeId trong EventLog; replay dựng lại từ cây hiện tại.
+        let entry = match &ev {
+            Event::Upsert { node, .. } => LogEntry::Node(node.id),
+            _ => LogEntry::Event(ev.clone()),
+        };
+        if self.log.len() >= self.max_event_log {
+            self.log.pop_front();
+        }
+        self.log.push_back((self.seq, entry));
+        while self.log.len() > self.max_event_log {
             self.log.pop_front();
         }
         for (&cid, st) in &self.clients {
             if st.attached {
+                // Guest: Local đọc thẳng cây, không cần clone sự kiện (trừ ConfirmRequest).
+                if self.suppress_local_events
+                    && matches!(st.actor, Actor::Local)
+                    && !matches!(ev, Event::ConfirmRequest { .. })
+                {
+                    continue;
+                }
                 out.push(Delivery {
                     client: cid,
                     event: ev.clone(),

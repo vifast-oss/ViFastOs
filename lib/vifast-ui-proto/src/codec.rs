@@ -44,8 +44,19 @@ impl Writer {
     pub fn new() -> Self {
         Self { buf: Vec::new() }
     }
+    /// **KT-831** — đệm trước theo kích thước ước lượng để tránh chuỗi cấp phát đôi trên
+    /// heap nhỏ (bump 64 KiB).
+    pub fn with_capacity(cap: usize) -> Self {
+        Self {
+            buf: Vec::with_capacity(cap),
+        }
+    }
     pub fn into_bytes(self) -> Vec<u8> {
         self.buf
+    }
+    /// **KT-831** — ghi tiếp vào đệm `Vec` sẵn có (tái dùng capacity, không cấp phát mới).
+    pub fn from_vec(buf: Vec<u8>) -> Self {
+        Self { buf }
     }
     pub fn u8(&mut self, v: u8) {
         self.buf.push(v);

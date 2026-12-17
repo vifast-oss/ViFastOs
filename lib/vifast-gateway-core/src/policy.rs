@@ -117,6 +117,9 @@ fn default_destructive() -> Vec<String> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AuditOutcome {
     Allowed,
+    /// **KT-831** — `RequestWrite` được cấp/giành lease (hoặc Local preempt); KHÔNG đếm là `Allowed`
+    /// hành động để không làm lệch các bộ đếm audit của các ca tần suất hiện có.
+    LeaseGranted,
     PendingConfirm(u64),
     Confirmed(u64),
     ConfirmDenied(u64),

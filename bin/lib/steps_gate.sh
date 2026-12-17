@@ -86,6 +86,9 @@ step_product_general() { bash "$V2_ROOT/test/boot/product-general.sh"; }
 # (phím `virtio-keyboard` → `term.get` → `shell`; output phản chiếu lên `virtio-gpu`),
 # bằng chứng PPM cấu trúc + ca âm vắng thiết bị chạy serial-only (2 lần boot QEMU).
 step_desktop() { bash "$V2_ROOT/test/boot/desktop.sh"; }
+# **`KT-831` A4** — e2e đồng bộ 2 chiều Native ↔ Web/Agent (15 checks): boot `product-desktop`
+# qua serial TCP + relay hub + WS Node; kiểm Policy/Confirm/Audit/Lease, delta reconnect, heap 64K.
+step_desktop_sync() { bash "$V2_ROOT/test/boot/desktop-sync.sh"; }
 # **KT-451 / `D2-318`** — hook IOMMU (bốn syscall `IOSpace.*`/`Frame.*Io`) do **U-mode thật** gọi
 # trên QEMU `-device virtio-iommu-pci` (~25 s) + ca âm DMA `canary_intact=1`.
 step_iommu_user() { bash "$V2_ROOT/test/boot/iommu-user.sh"; }
