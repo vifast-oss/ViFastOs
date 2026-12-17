@@ -716,6 +716,13 @@ impl Desktop {
             );
             return None;
         }
+        // **KT-835** — map buffer `fs.vidl` một lần, dựng Files backend TRƯỚC `Gateway::new`
+        // (sau KT-831 `Gateway` không mở `tree_mut()`): `DesktopBackend::init` cần đọc `/` thật.
+        let termsrv_audit::Prepared { files, mapped } = termsrv_audit::prepare();
+        let gw = match files {
+            Some(files) => GuestDesktop::new_with_files(files),
+            None => GuestDesktop::new(),
+        };
         let mut desktop = Box::new(Desktop {
             gpu,
             gpu_bus,
@@ -726,7 +733,7 @@ impl Desktop {
             input,
             term_in: TermIn::new(),
             ui: DesktopState::new(),
-            gw: GuestDesktop::new(),
+            gw,
             term_text: [0u8; 1024],
             term_text_len: 0,
             term_dirty: false,
@@ -749,10 +756,10 @@ impl Desktop {
         desktop.append_term_text(b"ViFast desktop\n");
         desktop.flush_terminal_to_gateway();
         desktop.flush_gateway_out();
-        // **`KT-742`** — map `Frame` buffer ô 32 rồi cài sink audit bền **sau** khi `GuestDesktop`
-        // đã dựng (`gw` đã `pub`). Fail-soft: map/store lỗi ⇒ không cài sink, vẫn chạy desktop;
+        // **`KT-742`** — cài sink audit bền **sau** khi `GuestDesktop` đã dựng (`gw` đã `pub`);
+        // buffer ô 32 đã được `prepare()` map (KT-835). Fail-soft: map/store lỗi ⇒ không cài sink, vẫn chạy desktop;
         // marker chẩn đoán (`audit-fs`/`audit-recover`) **không** chứa token `audit-durable`.
-        match termsrv_audit::attach(&mut desktop.gw) {
+        match termsrv_audit::attach_audit(&mut desktop.gw, mapped) {
             Ok(attached) => {
                 uigw_line!(
                     "audit-recover records={} torn={} corrupt={}",

@@ -25,7 +25,10 @@ use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use alloc::boxed::Box;
 
 use vifast_idl::fs as wire;
-use vifast_uigw_guest::{AuditEntry, AuditStoreError, FsVidl, FssrvAuditStore, GuestDesktop};
+use vifast_uigw_guest::{
+    AuditEntry, AuditStoreError, DesktopFs, FsVidl, FssrvAuditStore, GuestDesktop,
+    ServiceDesktopFs,
+};
 use vifast_user_abi::{
     call, info, info_label, info_length, peek_u64, poke_u64, set_send_caps, syscall7, SYS_CALL,
 };
@@ -50,6 +53,26 @@ pub struct Attached {
     pub records: u32,
     pub torn: bool,
     pub corrupt: u32,
+}
+
+/// KT-835: kết quả chuẩn bị FS trước khi dựng `GuestDesktop`.
+pub struct Prepared {
+    /// Files backend (nếu map được buffer ô 32).
+    pub files: Option<Box<dyn DesktopFs>>,
+    /// `Frame.Map` ô 32 thành công — audit sink có thể mở `/audit.log` sau đó.
+    pub mapped: bool,
+}
+
+/// Map buffer `fs.vidl` (ô 32) **một lần** và trả Files backend; phải gọi **trước**
+/// `GuestDesktop::new_with_files` vì `DesktopBackend::init` sẽ đọc `/` thật.
+pub fn prepare() -> Prepared {
+    let mapped = map_buffer();
+    let files = if mapped {
+        Some(Box::new(ServiceDesktopFs::new(GuestFs)) as Box<dyn DesktopFs>)
+    } else {
+        None
+    };
+    Prepared { files, mapped }
 }
 
 /// Lỗi fail-soft khi cài sink — **không** làm `termsrv` ngừng phục vụ.
@@ -278,8 +301,8 @@ pub fn markers_dropped() -> u32 {
 ///
 /// Gọi **một lần** sau khi `GuestDesktop` dựng xong (xem `Desktop::init`). Trả `Err` ⇒ sink
 /// **không** được cài (audit chỉ còn trong RAM; caller in marker `audit-fs ok=0`).
-pub fn attach(desktop: &mut GuestDesktop) -> Result<Attached, AttachError> {
-    if !map_buffer() {
+pub fn attach_audit(desktop: &mut GuestDesktop, mapped: bool) -> Result<Attached, AttachError> {
+    if !mapped {
         return Err(AttachError::Map);
     }
     let mut store = FssrvAuditStore::open(GuestFs).map_err(AttachError::Store)?;

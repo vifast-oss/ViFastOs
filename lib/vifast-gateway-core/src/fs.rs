@@ -536,6 +536,53 @@ impl<B: FsVidl> FilesService<B> {
         }
     }
 
+    /// `read_prefix(path, max_bytes)` — như [`Self::read_file`] nhưng **không** từ chối tệp lớn:
+    /// đọc tối đa `max_bytes` byte đầu. Dùng cho Preview/UI (không cấp phát theo toàn bộ tệp).
+    pub fn read_prefix(&mut self, path: &str, max_bytes: usize) -> Result<Vec<u8>, FsError> {
+        check_path(path, false)?;
+        let fd = self.open_existing(path)?;
+        let stat = match self.stat_fd(fd) {
+            Ok(s) => s,
+            Err(e) => {
+                self.close_quiet(fd);
+                return Err(e);
+            }
+        };
+        if stat.kind == FsKind::Dir {
+            self.close_quiet(fd);
+            return Err(FsError::Abi(ABI_WRONG_OBJECT_TYPE));
+        }
+        let limit = core::cmp::min(stat.size, max_bytes as u64);
+        let mut out: Vec<u8> = Vec::with_capacity(limit as usize);
+        let mut off: u64 = 0;
+        let mut buf = [0u8; IO_CHUNK];
+        let mut error: Option<FsError> = None;
+        while off < limit {
+            let want = core::cmp::min(IO_CHUNK as u64, limit - off) as usize;
+            let reply = self.backend.read(fd, off, &mut buf[..want]);
+            match status_of(reply) {
+                STATUS_OK => {
+                    let n = value_of(reply) as usize;
+                    if n == 0 || n > want {
+                        break;
+                    }
+                    out.extend_from_slice(&buf[..n]);
+                    off += n as u64;
+                }
+                STATUS_END => break,
+                _ => {
+                    error = Some(error_of(reply));
+                    break;
+                }
+            }
+        }
+        self.close_quiet(fd);
+        match error {
+            Some(e) => Err(e),
+            None => Ok(out),
+        }
+    }
+
     /// `write_file(path, data, sync)` — **ghi đè** tệp (đúng ngữ nghĩa `save`): `unlink` (bỏ qua
     /// `SlotEmpty`) + `open` (tạo mới) + `write` chunk + (tuỳ chọn) `sync(fd)` + `close(fd)`.
     /// `data` rỗng ⇒ tệp rỗng (truncate). Lỗi giữa chừng vẫn đóng fd, không rò fd của `fssrv`.

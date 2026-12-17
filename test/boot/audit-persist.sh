@@ -6,7 +6,7 @@
 # # Phạm vi
 #
 # * **2 boot trên CÙNG MỘT ĐĨA** (`$LOGDIR/disk.img`): seed **một lần** trước boot 1
-#   (`vifast-fsutil mkfs` + `/hello.txt`), boot 2 **không** seed lại. Đĩa là đĩa 4 MiB
+#   (`vifast-fsutil mkfs` + `/hello.txt` + `/notes.txt` thật — KT-835), boot 2 **không** seed lại. Đĩa là đĩa 4 MiB
 #   gắn `virtio-blk-pci`; `fs_qemu` trong ảnh phục vụ đĩa đó qua `fs.vidl`.
 # * **Boot 1**: chờ `# product term: desktop gpu=open input=open`, `# term: desktop=1`,
 #   `# [UIGW] ready`, `shell>`; gửi `tab` (focus Files ⇒ `ensure_local_lease` ⇒ audit
@@ -185,12 +185,16 @@ build_fsutil() {
 seed_disk() { # <disk>
     local disk="$1"
     printf 'ViFast desktop\n' >"$LOGDIR/hello.txt"
+    printf 'notes' >"$LOGDIR/notes.txt"
     rm -f "$disk"
     dd if=/dev/zero of="$disk" bs=1024 count=4096 >/dev/null 2>&1 || return 1
     "$FSUTIL" mkfs "$disk" >/dev/null || return 1
     "$FSUTIL" put-file "$disk" /hello.txt "$LOGDIR/hello.txt" >/dev/null || return 1
+    # KT-835: Files đọc `/` thật; boot 1 `down` chọn mục thứ 2 (`notes.txt`) ⇒ phải seed thật.
+    "$FSUTIL" put-file "$disk" /notes.txt "$LOGDIR/notes.txt" >/dev/null || return 1
     # Đọc lại trên host trước khi boot (không tin bước ghi).
     [ "$("$FSUTIL" get "$disk" /hello.txt 2>/dev/null)" = "ViFast desktop" ] || return 1
+    [ "$("$FSUTIL" get "$disk" /notes.txt 2>/dev/null)" = "notes" ] || return 1
 }
 
 # Gửi **một** phím đơn qua HMP monitor (`sendkey`) — phím ảo QEMU, không qua UART.
@@ -428,7 +432,7 @@ main() {
     echo "TAP version 13"
     T0=$SECONDS
     echo "# audit-persist.sh: image=$IMAGE"
-    echo "# audit-persist.sh: fsutil=$FSUTIL logdir=$LOGDIR disk=$DISK (seed MỘT lần: hello.txt)"
+    echo "# audit-persist.sh: fsutil=$FSUTIL logdir=$LOGDIR disk=$DISK (seed MỘT lần: hello.txt+notes.txt)"
     echo "# audit-persist.sh: boot_timeout=${BOOT_TIMEOUT}s (mỗi marker ≤30s) audit_timeout=${AUDIT_TIMEOUT}s"
 
     # shellcheck source=/dev/null

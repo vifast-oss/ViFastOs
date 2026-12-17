@@ -22,6 +22,7 @@ pub const KT742_WATCH: &[&str] = &[
     "../../user/programs/termsrv_audit.rs",
     "../../user/uigw/src/lib.rs",
     "../../user/uigw/src/audit_fs.rs",
+    "../../user/uigw/src/files_fs.rs",
     "../../lib/vifast-gateway-core/src/lib.rs",
     "../../lib/vifast-gateway-core/src/policy.rs",
     "../../lib/vifast-gateway-core/src/gateway.rs",

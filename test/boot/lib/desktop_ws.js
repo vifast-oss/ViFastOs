@@ -483,10 +483,19 @@ function snapshotHasFixture(snap) {
   if (!term) return false;
   const hello = snap.nodes.find((n) => n.role === 'ListItem' && n.label === 'hello.txt');
   const notes = snap.nodes.find((n) => n.role === 'ListItem' && n.label === 'notes.txt');
-  return !!hello && !!notes && hello.parent === files.id && notes.parent === files.id;
+  // KT-835: tệp thật ngoài fixture cũ — chỉ có khi panel Files đọc `/` thật (seed z-alpha.txt).
+  const alpha = snap.nodes.find((n) => n.role === 'ListItem' && n.label === 'z-alpha.txt');
+  return (
+    !!hello &&
+    !!notes &&
+    !!alpha &&
+    hello.parent === files.id &&
+    notes.parent === files.id &&
+    alpha.parent === files.id
+  );
 }
 
-// ------------------------------------------------------------------ 15 checks (2..15)
+// ------------------------------------------------------------------ 15 checks (2..15); check 16 do shell
 // Check 1 (boot sẵn sàng) do `desktop-sync.sh` in; helper bắt đầu từ check 2.
 
 async function check2() {
@@ -501,7 +510,7 @@ async function check2() {
     { since: 0, timeoutMs: 3000, what: 'Snapshot cache relay sau khi nối WS' }
   );
   if (!snapshotHasFixture(replay.ev)) {
-    throw new Error('Snapshot cache relay thiếu panel Terminal/Files hoặc hello.txt/notes.txt');
+    throw new Error('Snapshot cache relay thiếu panel Terminal/Files hoặc hello.txt/notes.txt/z-alpha.txt (Files thật?)');
   }
   // Gửi tiếp Attach { last_seq: None } → guest trả Snapshot tươi.
   const mark = events.length;
@@ -512,7 +521,7 @@ async function check2() {
     { since: mark, timeoutMs: 5000, what: 'Snapshot tươi từ guest sau Attach' }
   );
   if (!snapshotHasFixture(fresh.ev)) {
-    throw new Error('Snapshot tươi thiếu panel Terminal/Files hoặc hello.txt/notes.txt');
+    throw new Error('Snapshot tươi thiếu panel Terminal/Files hoặc hello.txt/notes.txt/z-alpha.txt (Files thật?)');
   }
   ensureIds();
   const files = fresh.ev.nodes.find((n) => n.role === 'Window' && n.label === 'Files');
@@ -602,6 +611,13 @@ async function check5() {
     5000,
     'notes.txt SELECTED (bit 4)'
   );
+  // KT-835: `open` phải đọc nội dung THẬT từ fs.vidl (không phải value fixture `notes`).
+  const notesText = textOf(state.nodes.get(notes.id));
+  if (notesText !== 'real-notes-content') {
+    throw new Error(
+      `notes.txt value=${JSON.stringify(notesText)} != "real-notes-content" — panel Files chưa đọc nội dung thật`
+    );
+  }
   // Native phản ánh trạng thái selection từ cây gateway (marker `[UIGW] native sel=<i>`).
   // Không kiểm pixel renderer — chỉ kiểm native-state mirror tất định này.
   let nativeSel = null;
@@ -623,7 +639,7 @@ async function check5() {
   }
   return (
     `action=${aid} → Ack + Upsert notes=${notes.id} (seq=${upNotes.ev.seq}) state SELECTED; ` +
-    `native sel=${nativeSel} ` +
+    `value="real-notes-content" (đọc thật); native sel=${nativeSel} ` +
     '(native mirror từ cây gateway — KHÔNG kiểm pixel renderer)'
   );
 }

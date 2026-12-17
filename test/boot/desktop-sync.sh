@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # **`KT-831` A4** — `desktop-sync.sh`: e2e **2 mặt** cho ảnh `product-desktop`
-# (Native ↔ Web/Agent qua relay `vifast-uigw hub --desktop-relay`), 15 checks TAP.
+# (Native ↔ Web/Agent qua relay `vifast-uigw hub --desktop-relay`), 16 checks TAP.
+# **KT-835**: panel Files giờ đọc `/` thật (`fs.vidl`) — thêm `z-alpha.txt` thật để kiểm
+# list/open nội dung thật, và check 16 kiểm `fsutil` trên đĩa sau khi tắt QEMU (`hello.txt`
+# đã bị xoá thật, `notes.txt`/`z-alpha.txt` còn nguyên).
 #
 # # Phạm vi trung thực
 #
 # * **Panel Terminal**: `shell` **thật** trên `termsrv`; phím vật lý (`sendkey` qua monitor
 #   QEMU) đi vào shell, output shell phản chiếu vào node Terminal của Gateway rồi phát
 #   `Event::Upsert` (incremental) ra WS (checks 13–15).
-# * **Panel Files**: là **fixture trong RAM** của `DesktopBackend` (`hello.txt`, `notes.txt` —
-#   node `ListItem`, action `open`/`delete`); checks 5–10 kiểm đường
-#   **Gateway Policy → Confirm → Audit → Lease** trên 2 node fixture này, **KHÔNG** phải tệp
-#   thật trên đĩa. Đĩa được seed `hello.txt` giống `desktop.sh` chỉ để giữ thiết bị blk/FS
-#   của ảnh như cũ (shell `ls` thật vẫn thấy nó). Nối Files thật qua `fssrv`/`fs.vidl` là
-#   task riêng **`KT-835`** (kế hoạch KT-831 mục 2).
+# * **Panel Files (KT-835)**: đọc `/` thật qua `fs.vidl` (`hello.txt`, `notes.txt` và
+#   `z-alpha.txt` được seed thật; `audit.log` bị ẩn). Checks 5–10 kiểm đường
+#   **Gateway Policy → Confirm → Audit → Lease** trên node thật, `open` đọc nội dung thật
+#   (`real-notes-content`), `delete` gọi `unlink` + `sync` thật; check 16 đọc đĩa bằng
+#   `fsutil` sau khi tắt QEMU (`hello.txt` đã bị xoá, notes/z-alpha còn).
 # * Helper Node `test/boot/lib/desktop_ws.js` là **WS client thật** (dùng codec
 #   `tools/vifast-uigw/web/proto.js`, không tự viết lại LEB128/COBS) + monitor HMP +
 #   đọc serial log; nó **không kiểm pixel** renderer native. "Native cập nhật tương ứng"
@@ -21,12 +23,12 @@
 #   selection Files của native đồng bộ lại từ cây Gateway (sau frame/frame Agent) —
 #   không giả vờ đã kiểm pixel.
 #
-# # 15 checks (kế hoạch KT-831 mục 5.2; "Delta" = `Event::Upsert`/`Remove` incremental)
+# # 16 checks (15 của KT-831 + check 16 của KT-835; "Delta" = `Event::Upsert`/`Remove` incremental)
 #
 #  1. boot-desktop-ready                 `# product term: desktop gpu=open input=open` +
 #                                        `# [UIGW] ready heap=<used>/<cap>`
 #  2. snapshot-and-on-demand-attach      relay cache Hello+Snapshot → Attach{None} → Snapshot
-#                                        tươi có Terminal/Files/hello.txt/notes.txt
+#                                        tươi có Terminal/Files/hello.txt/notes.txt/z-alpha.txt
 #  3. remote-no-lease-rejected           Invoke open chưa có lease → Rejected(NoWriteLease),
 #                                        version node không đổi
 #  4. agent-request-lease                RequestWrite → Ack+Lease(Agent) + marker lease holder=agent
@@ -149,6 +151,7 @@ check_desc() {
         13) echo "native-key-to-web-delta" ;;
         14) echo "ws-reconnect-delta-resume" ;;
         15) echo "heap-stability-64k" ;;
+        16) echo "host-disk-real-delete-persisted" ;;
         *) echo "check-$1" ;;
     esac
 }
@@ -207,12 +210,20 @@ build_uigw() {
 seed_disk() { # <disk> — đĩa cho blk/FS thật (không phải node fixture của panel Files)
     local disk="$1"
     printf 'ViFast desktop\n' >"$LOGDIR/hello.txt"
+    printf 'real-notes-content' >"$LOGDIR/notes.txt"
+    printf 'real-alpha-content' >"$LOGDIR/z-alpha.txt"
     rm -f "$disk"
     dd if=/dev/zero of="$disk" bs=1024 count=4096 >/dev/null 2>&1 || return 1
     "$FSUTIL" mkfs "$disk" >/dev/null || return 1
     "$FSUTIL" put-file "$disk" /hello.txt "$LOGDIR/hello.txt" >/dev/null || return 1
+    # KT-835: panel Files đọc `/` thật ⇒ `notes.txt` phải có thật (thay fixture RAM) cho check 5.
+    "$FSUTIL" put-file "$disk" /notes.txt "$LOGDIR/notes.txt" >/dev/null || return 1
+    # KT-835: tệp thật ngoài fixture cũ (`z-alpha.txt`) — check 2/5/16 dùng làm bằng chứng list/read/xoá.
+    "$FSUTIL" put-file "$disk" /z-alpha.txt "$LOGDIR/z-alpha.txt" >/dev/null || return 1
     # Đọc lại trên host trước khi boot (không tin bước ghi).
     [ "$("$FSUTIL" get "$disk" /hello.txt 2>/dev/null)" = "ViFast desktop" ] || return 1
+    [ "$("$FSUTIL" get "$disk" /notes.txt 2>/dev/null)" = "real-notes-content" ] || return 1
+    [ "$("$FSUTIL" get "$disk" /z-alpha.txt 2>/dev/null)" = "real-alpha-content" ] || return 1
 }
 
 pick_port() {
@@ -282,6 +293,29 @@ cleanup() {
         qg_cleanup 2>/dev/null || true
     fi
     exit "$rc"
+}
+
+# KT-835 — dừng QEMU/relay trước khi đọc đĩa bằng `fsutil` (không đọc raw disk khi VM còn chạy).
+stop_for_host_check() {
+    if [ -n "${HUB_PID:-}" ] && kill -0 "$HUB_PID" 2>/dev/null; then
+        kill -TERM "$HUB_PID" 2>/dev/null
+    fi
+    if [ -n "${HUB_PID:-}" ]; then
+        wait "$HUB_PID" 2>/dev/null
+        HUB_PID=""
+    fi
+    if [ "$QG_INIT" = 1 ] && [ -n "${QEMU_PGID:-}" ]; then
+        qg_kill_group "$QEMU_PGID"
+    fi
+    if [ -n "${QEMU_PID:-}" ]; then
+        wait "$QEMU_PID" 2>/dev/null
+    fi
+    QEMU_PID=""
+    QEMU_PGID=""
+    if [ "$QG_INIT" = 1 ]; then
+        qg_cleanup 2>/dev/null || true
+        QG_INIT=0
+    fi
 }
 
 wait_hub() {
@@ -385,7 +419,7 @@ main() {
 
     if [ "$boot_desktop" = 0 ]; then
         local k
-        for k in 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+        for k in 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
             echo "# check $k: bỏ qua — desktop chưa boot xong (xem $SERIAL_LOG / $QEMU_LOG)"
             tap 1 "$(check_desc "$k")"
         done
@@ -439,6 +473,23 @@ main() {
             tap 1 "$desc"
         fi
     done
+
+    # ---- check 16: đĩa thật sau khi tắt VM (ground-truth `fsutil`, không tin marker guest) ----
+    stop_for_host_check
+    local host_hello_missing=0 host_notes_ok=0 host_alpha_ok=0
+    if "$FSUTIL" get "$DISK" /hello.txt >/dev/null 2>&1; then
+        host_hello_missing=0
+    else
+        host_hello_missing=1
+    fi
+    [ "$("$FSUTIL" get "$DISK" /notes.txt 2>/dev/null)" = "real-notes-content" ] && host_notes_ok=1
+    [ "$("$FSUTIL" get "$DISK" /z-alpha.txt 2>/dev/null)" = "real-alpha-content" ] && host_alpha_ok=1
+    echo "# check 16: host_hello_missing=$host_hello_missing notes=$host_notes_ok alpha=$host_alpha_ok disk=$DISK"
+    if [ "$host_hello_missing" = 1 ] && [ "$host_notes_ok" = 1 ] && [ "$host_alpha_ok" = 1 ]; then
+        tap 0 "$(check_desc 16)"
+    else
+        tap 1 "$(check_desc 16)"
+    fi
     echo "1..$CHECKS"
     if [ "$FAILS" -gt 0 ]; then
         echo "# desktop-sync.sh: $FAILS/$CHECKS ca đỏ — log: $LOGDIR (serial=$SERIAL_LOG driver=$DRIVER_OUT qemu=$QEMU_LOG hub=$HUB_ERR)" >&2

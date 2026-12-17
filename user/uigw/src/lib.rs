@@ -13,7 +13,9 @@
 extern crate alloc;
 
 mod audit_fs;
+mod files_fs;
 
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -27,6 +29,7 @@ use vifast_ui_proto::{
 // **KT-831** — termsrv (cùng ảnh desktop) đọc audit/actor qua re-export này, không cần phụ thuộc
 // trực tiếp `vifast-gateway-core`/`vifast-ui-proto` trong `user/programs`.
 pub use audit_fs::{AuditStoreError, FssrvAuditStore, AUDIT_LOG_PATH};
+pub use files_fs::{DesktopFs, FileItem, ServiceDesktopFs, PREVIEW_MAX};
 pub use vifast_gateway_core::{AuditEntry, AuditOutcome, FsVidl};
 pub use vifast_ui_proto::Actor;
 
@@ -50,6 +53,8 @@ pub struct DesktopBackend {
     files_window: NodeId,
     selected_file: Option<NodeId>,
     term_text: String,
+    /// KT-835: backend Files thật; `None` ⇒ fixture `hello.txt`/`notes.txt` (host test/cũ).
+    files: Option<Box<dyn DesktopFs>>,
 }
 
 impl DesktopBackend {
@@ -59,7 +64,15 @@ impl DesktopBackend {
             files_window: 0,
             selected_file: None,
             term_text: String::from("ViFast desktop\n"),
+            files: None,
         }
+    }
+
+    /// KT-835: dựng backend với Files thật (dùng bởi `termsrv` khi có `fs.vidl`).
+    pub fn with_files(files: Box<dyn DesktopFs>) -> Self {
+        let mut backend = Self::new();
+        backend.files = Some(files);
+        backend
     }
 
     pub fn terminal_id(&self) -> NodeId {
@@ -154,27 +167,55 @@ impl AppBackend for DesktopBackend {
             .add_node(root, Role::Window, Some("Files"), Value::None, &[])
             .unwrap_or(term);
         let _proc = tree.add_node(root, Role::Window, Some("Processes"), Value::None, &[]);
-        let hello = tree
-            .add_node(
-                files,
-                Role::ListItem,
-                Some("hello.txt"),
-                Value::Text(String::from("hello")),
-                &["open", "delete"],
-            )
-            .unwrap_or(files);
-        let _notes = tree.add_node(
-            files,
-            Role::ListItem,
-            Some("notes.txt"),
-            Value::Text(String::from("notes")),
-            &["open", "delete"],
-        );
         self.terminal = term;
         self.files_window = files;
-        self.selected_file = Some(hello);
-        let _ = tree.update_node(hello, |n| n.state |= vifast_ui_proto::state::SELECTED);
         self.term_text = String::from("ViFast desktop\n");
+        if self.files.is_none() {
+            // Host/không có FS: giữ nguyên fixture cũ (host test + ảnh không FS).
+            let hello = tree
+                .add_node(
+                    files,
+                    Role::ListItem,
+                    Some("hello.txt"),
+                    Value::Text(String::from("hello")),
+                    &["open", "delete"],
+                )
+                .unwrap_or(files);
+            let _notes = tree.add_node(
+                files,
+                Role::ListItem,
+                Some("notes.txt"),
+                Value::Text(String::from("notes")),
+                &["open", "delete"],
+            );
+            self.selected_file = Some(hello);
+            let _ = tree.update_node(hello, |n| n.state |= vifast_ui_proto::state::SELECTED);
+        } else {
+            // KT-835: danh sách tệp thật ở `/`; lỗi FS ⇒ danh sách rỗng (fail-soft, không panic).
+            self.selected_file = None;
+            let entries = match self.files.as_mut().map(|f| f.list_root()) {
+                Some(Ok(list)) => list,
+                _ => Vec::new(),
+            };
+            let mut first: Option<NodeId> = None;
+            for item in entries {
+                if let Some(node) = tree.add_node(
+                    files,
+                    Role::ListItem,
+                    Some(item.name.as_str()),
+                    Value::Text(String::new()),
+                    &["open", "delete"],
+                ) {
+                    if first.is_none() {
+                        first = Some(node);
+                    }
+                }
+            }
+            if let Some(id) = first {
+                self.selected_file = Some(id);
+                let _ = tree.update_node(id, |n| n.state |= vifast_ui_proto::state::SELECTED);
+            }
+        }
     }
 
     fn handle(
@@ -186,6 +227,30 @@ impl AppBackend for DesktopBackend {
         match action {
             Action::Invoke { node, name, .. } => match name.as_str() {
                 "open" | "select" => {
+                    // KT-835: đọc nội dung thật (≤ PREVIEW_MAX) vào Value của node khi có FS.
+                    if self.files.is_some()
+                        && tree
+                            .get(*node)
+                            .map(|n| n.role == Role::ListItem)
+                            .unwrap_or(false)
+                    {
+                        let file_name = tree.get(*node).and_then(|n| n.label.clone());
+                        if let Some(file_name) = file_name {
+                            let preview = match self.files.as_mut() {
+                                Some(files) => files.read_preview(&file_name, PREVIEW_MAX),
+                                None => Ok(Vec::new()),
+                            };
+                            match preview {
+                                Ok(bytes) => {
+                                    let text = slice_to_string(&bytes);
+                                    let _ = tree.update_node(*node, |n| {
+                                        n.value = Value::Text(text);
+                                    });
+                                }
+                                Err(_) => return Err(String::from("read failed")),
+                            }
+                        }
+                    }
                     if self.select_file(*node, tree) {
                         Ok(String::from("selected"))
                     } else {
@@ -193,6 +258,30 @@ impl AppBackend for DesktopBackend {
                     }
                 }
                 "delete" | "remove" => {
+                    // KT-835: xoá tệp thật trước, chỉ cập nhật cây khi FS thành công.
+                    if self.files.is_some() {
+                        if !tree
+                            .get(*node)
+                            .map(|n| n.role == Role::ListItem)
+                            .unwrap_or(false)
+                        {
+                            return Err(String::from("unknown node"));
+                        }
+                        let file_name = tree.get(*node).and_then(|n| n.label.clone());
+                        let Some(file_name) = file_name else {
+                            return Err(String::from("unknown node"));
+                        };
+                        if file_name == "audit.log" {
+                            return Err(String::from("protected"));
+                        }
+                        let removed = match self.files.as_mut() {
+                            Some(files) => files.remove_file(&file_name),
+                            None => Ok(()),
+                        };
+                        if removed.is_err() {
+                            return Err(String::from("delete failed"));
+                        }
+                    }
                     if self.delete_file(*node, tree) {
                         Ok(String::from("deleted"))
                     } else {
@@ -253,8 +342,18 @@ pub struct GuestDesktop {
 
 impl GuestDesktop {
     pub fn new() -> Self {
+        Self::with_backend(DesktopBackend::new())
+    }
+
+    /// KT-835: dựng desktop với Files thật (backend được cắm trước `Gateway::new` để
+    /// `AppBackend::init` liệt kê `/` — sau KT-831 không còn `tree_mut()` mở).
+    pub fn new_with_files(files: Box<dyn DesktopFs>) -> Self {
+        Self::with_backend(DesktopBackend::with_files(files))
+    }
+
+    fn with_backend(backend: DesktopBackend) -> Self {
         let mut gw = Gateway::new(
-            DesktopBackend::new(),
+            backend,
             "ViFastOs Desktop",
             150,
             Policy::new(120),
@@ -680,7 +779,91 @@ impl Default for GuestDesktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec;
+    use vifast_gateway_core::{AppBackend, FsError, TreeStore};
     use vifast_ui_proto::{decode_event, frame, Event, Value};
+
+    struct MockFiles {
+        hello: bool,
+    }
+
+    impl DesktopFs for MockFiles {
+        fn list_root(&mut self) -> Result<Vec<FileItem>, FsError> {
+            let mut items = vec![
+                FileItem {
+                    name: String::from("hello.txt"),
+                    size: 5,
+                },
+                FileItem {
+                    name: String::from("notes.txt"),
+                    size: 18,
+                },
+            ];
+            if !self.hello {
+                items.remove(0);
+            }
+            Ok(items)
+        }
+
+        fn read_preview(&mut self, name: &str, _max: usize) -> Result<Vec<u8>, FsError> {
+            match name {
+                "hello.txt" => Ok(b"hello".to_vec()),
+                "notes.txt" => Ok(b"real-notes-content".to_vec()),
+                _ => Err(FsError::Abi(8)),
+            }
+        }
+
+        fn remove_file(&mut self, name: &str) -> Result<(), FsError> {
+            if name == "hello.txt" {
+                self.hello = false;
+                Ok(())
+            } else {
+                Err(FsError::Abi(8))
+            }
+        }
+    }
+
+    #[test]
+    fn real_files_backend_lists_opens_and_deletes() {
+        let backend = DesktopBackend::with_files(Box::new(MockFiles { hello: true }));
+        let mut tree = TreeStore::new("ViFastOs Desktop");
+        let mut backend = backend;
+        backend.init(&mut tree);
+        let windows = tree.snapshot();
+        let hello = windows
+            .iter()
+            .find(|n| n.role == Role::ListItem && n.label.as_deref() == Some("hello.txt"))
+            .expect("hello.txt phải có trong tree");
+        let notes = windows
+            .iter()
+            .find(|n| n.role == Role::ListItem && n.label.as_deref() == Some("notes.txt"))
+            .expect("notes.txt phải có trong tree");
+        assert_eq!(backend.selected_file(), Some(hello.id));
+        let open = Action::Invoke {
+            node: notes.id,
+            name: String::from("open"),
+            arg: Value::None,
+        };
+        assert_eq!(
+            backend.handle(&open, Actor::Local, &mut tree),
+            Ok(String::from("selected"))
+        );
+        let notes_after = tree.get(notes.id).expect("notes còn sau open");
+        assert_eq!(
+            notes_after.value,
+            Value::Text(String::from("real-notes-content"))
+        );
+        let delete = Action::Invoke {
+            node: hello.id,
+            name: String::from("delete"),
+            arg: Value::None,
+        };
+        assert_eq!(
+            backend.handle(&delete, Actor::Local, &mut tree),
+            Ok(String::from("deleted"))
+        );
+        assert!(tree.get(hello.id).is_none(), "hello.txt phải bị xoá khỏi tree");
+    }
 
     /// **KT-831 / A2** — `sync_terminal_text` phải tăng `seq`, phát `Event::Upsert` (incremental)
     /// cho remote đã attach, và no-op khi text không đổi. Trên mã trước A2 (`tree_mut()`),

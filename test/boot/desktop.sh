@@ -19,7 +19,7 @@
 #     `# desktop: select panel=Files index=1`, `ret` ⇒ `# desktop: confirm=open …` rồi
 #     `ret` lần hai ⇒ `# desktop: confirm=ok …` (renderer đa panel ở host test
 #     `user/gpusrv/tests/render.rs`);
-#   * serial liệt kê tệp đã seed trên đĩa FS (`hello.txt` + dòng `# shell: ls n=…`);
+#   * serial liệt kê tệp đã seed trên đĩa FS (`hello.txt`, `notes.txt` + dòng `# shell: ls n=…`);
 #   * `screendump` PPM được `term_ppm.py` chấm **cấu trúc** (bảng màu đóng, mực chữ
 #     ≥ 3.000 pixel trên ≥ 8 hàng / ≥ 100 ô, không lem ngoài lưới) — không so từng bit
 #     glyph (font 8×16 của KT-780, `term_ppm.py --expect-key` là của ca KT-435b font cũ).
@@ -114,12 +114,16 @@ build_fsutil() {
 seed_disk() { # <disk>
     local disk="$1"
     printf 'ViFast desktop\n' >"$LOGDIR/hello.txt"
+    printf 'notes' >"$LOGDIR/notes.txt"
     rm -f "$disk"
     dd if=/dev/zero of="$disk" bs=1024 count=4096 >/dev/null 2>&1 || return 1
     "$FSUTIL" mkfs "$disk" >/dev/null || return 1
     "$FSUTIL" put-file "$disk" /hello.txt "$LOGDIR/hello.txt" >/dev/null || return 1
+    # KT-835: Files đọc `/` thật; navigation Down cần mục thứ hai (`notes.txt`) thay fixture.
+    "$FSUTIL" put-file "$disk" /notes.txt "$LOGDIR/notes.txt" >/dev/null || return 1
     # Đọc lại trên host trước khi boot (không tin bước ghi).
     [ "$("$FSUTIL" get "$disk" /hello.txt 2>/dev/null)" = "ViFast desktop" ] || return 1
+    [ "$("$FSUTIL" get "$disk" /notes.txt 2>/dev/null)" = "notes" ] || return 1
 }
 
 # Gõ một chuỗi qua monitor HMP (`sendkey`) — phím **ảo** của QEMU, không qua UART.
