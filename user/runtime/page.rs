@@ -515,7 +515,7 @@ impl PageArena {
         }
         if size > self.page_size {
             // Multi-page: cấp n trang liền, không cắt ngang khung.
-            let n = (size + self.page_size - 1) / self.page_size;
+            let n = size.div_ceil(self.page_size);
             if n == 0 {
                 return None;
             }
