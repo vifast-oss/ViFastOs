@@ -1,0 +1,3 @@
+# qemu_guard: pid=72725 date_utc=2026-12-17T17:27:41Z
+# boot_start seq=1 pid=72758 pgid=72758 isolated=1 timeout_ds=1200 log=/tmp/kt742-b3-main-green/qemu-boot1.log
+# boot_start seq=2 pid=72826 pgid=72826 isolated=1 timeout_ds=1200 log=/tmp/kt742-b3-main-green/qemu-boot2.log

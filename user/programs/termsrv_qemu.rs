@@ -142,6 +142,12 @@ use vifast_virtio::gpu::Rect;
 #[cfg(desktop_gpu)]
 use vifast_virtio_u::{BarWindow, DmaArena};
 
+/// **`KT-742`** B3b — client `fs.vidl` (ô FS 31, buffer cap 32 map tại `0x6070_0000`) +
+/// `FssrvAuditStore` cài làm `Policy::set_audit_sink` (audit bền trước Ack/Upsert).
+#[cfg(desktop_gpu)]
+#[path = "termsrv_audit.rs"]
+mod audit;
+
 /// `#[global_allocator]` cho biến thể desktop (`--cfg rt_alloc`, khuôn `gpukey_qemu`):
 /// driver `gpusrv`/`inputsrv` cần heap; bản `termsrv_qemu` thường giữ 0 alloc.
 #[cfg(desktop_gpu)]
@@ -744,6 +750,22 @@ impl Desktop {
         desktop.append_term_text(b"ViFast desktop\n");
         desktop.flush_terminal_to_gateway();
         desktop.flush_gateway_out();
+        // **`KT-742`** — map `Frame` buffer ô 32 rồi cài sink audit bền **sau** khi `GuestDesktop`
+        // đã dựng (`gw` đã `pub`). Fail-soft: map/store lỗi ⇒ không cài sink, vẫn chạy desktop;
+        // marker chẩn đoán (`audit-fs`/`audit-recover`) **không** chứa token `audit-durable`.
+        match audit::attach(&mut desktop.gw) {
+            Ok(attached) => {
+                uigw_line!(
+                    "audit-recover records={} torn={} corrupt={}",
+                    attached.records,
+                    attached.torn as u8,
+                    attached.corrupt
+                );
+            }
+            Err(error) => {
+                uigw_line!("audit-fs ok=0 err={}", error.slug());
+            }
+        }
         Some(desktop)
     }
 
@@ -806,6 +828,23 @@ impl Desktop {
         self.audit_printed = total;
     }
 
+    /// **`KT-742`** — in marker `# [UIGW] audit-durable seq=<record_seq> ok=1` (hoặc `ok=0
+    /// err=<slug>`) cho các bản ghi sink đã `write+sync` xong; FIFO; 0 cấp phát. Gate
+    /// `serial_line_open` do [`Desktop::flush_gateway_out`] giữ như mọi marker `[UIGW]`.
+    fn emit_durable_markers(&mut self) {
+        while let Some((seq, ok, err)) = audit::pop_marker() {
+            if ok {
+                uigw_line!("audit-durable seq={} ok=1", seq);
+            } else {
+                uigw_line!(
+                    "audit-durable seq={} ok=0 err={}",
+                    seq,
+                    audit::err_slug(err)
+                );
+            }
+        }
+    }
+
     /// In marker khi holder lease đổi (`local|agent|remote|none`).
     fn emit_lease_marker(&mut self) {
         let kind = self.gw.lease_kind();
@@ -851,6 +890,7 @@ impl Desktop {
         let lease_before = self.lease_printed;
         let pending_before = self.pending_printed;
         self.emit_audit_markers();
+        self.emit_durable_markers();
         self.emit_pending_marker();
         self.emit_lease_marker();
         let emitted = self.gw.has_out();

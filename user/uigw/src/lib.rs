@@ -12,6 +12,8 @@
 
 extern crate alloc;
 
+mod audit_fs;
+
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -24,7 +26,8 @@ use vifast_ui_proto::{
 
 // **KT-831** — termsrv (cùng ảnh desktop) đọc audit/actor qua re-export này, không cần phụ thuộc
 // trực tiếp `vifast-gateway-core`/`vifast-ui-proto` trong `user/programs`.
-pub use vifast_gateway_core::{AuditEntry, AuditOutcome};
+pub use audit_fs::{AuditStoreError, FssrvAuditStore, AUDIT_LOG_PATH};
+pub use vifast_gateway_core::{AuditEntry, AuditOutcome, FsVidl};
 pub use vifast_ui_proto::Actor;
 
 const MAX_TEXT: usize = 256;

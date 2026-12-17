@@ -14,6 +14,22 @@ use std::path::Path;
 use vifast_kbuild::cargo;
 use vifast_kbuild::user::{self, Program, Rlib};
 
+/// **`KT-742`** (B3a) — nguồn mà `termsrv_desktop.elf` link thêm sau B3b: client `fs.vidl`
+/// audit (`termsrv_audit.rs`), cổng guest (`user/uigw`), `vifast-gateway-core` (codec B1 +
+/// Policy/Gateway) và stub IDL `fs`. Thiếu một mục ⇒ sửa nguồn không dựng lại ELF (T2 đo ảnh
+/// cũ mà vẫn xanh). Tách khỏi `build.rs` để giữ R1 ≤1.500 dòng/tệp.
+pub const KT742_WATCH: &[&str] = &[
+    "../../user/programs/termsrv_audit.rs",
+    "../../user/uigw/src/lib.rs",
+    "../../user/uigw/src/audit_fs.rs",
+    "../../lib/vifast-gateway-core/src/lib.rs",
+    "../../lib/vifast-gateway-core/src/policy.rs",
+    "../../lib/vifast-gateway-core/src/gateway.rs",
+    "../../lib/vifast-gateway-core/src/audit_store.rs",
+    "../../lib/vifast-gateway-core/src/store.rs",
+    "../../lib/vifast-idl/src/generated_fs.rs",
+];
+
 /// Dựng `termsrv_desktop.elf` vào `OUT_DIR` (điều kiện feature kiểm ở [`build_if_desktop`]).
 pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
     if !cargo::feature("PRODUCT_DESKTOP") {

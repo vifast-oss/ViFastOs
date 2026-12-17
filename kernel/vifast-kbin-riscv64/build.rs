@@ -267,6 +267,9 @@ fn main() {
     identity::build_identity(&dir, "vifast-kbin-riscv64");
     cargo::link_kernel(&dir, &[]);
     cargo::rerun_if_changed(WATCH);
+    // **`KT-742`** (B3a) — WATCH của nguồn `termsrv_desktop.elf` mở rộng (ở `build_desktop` để
+    // giữ R1 của tệp này ≤1.500 dòng): thiếu ⇒ sửa gateway/uigw không dựng lại ELF.
+    cargo::rerun_if_changed(build_desktop::KT742_WATCH);
     // **`KT-449`** — `profile-general` đổi `--cfg` của `netsrv_qemu.elf` (nhánh daemon) ⇒ build
     // script **phải** chạy lại khi feature lật, nếu không artefact cũ được nhúng (KT-76).
     cargo::rerun_if_features(&[

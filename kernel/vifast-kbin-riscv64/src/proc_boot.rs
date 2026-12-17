@@ -907,7 +907,13 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
         feature = "product-fs",
         any(feature = "term-srv", feature = "term-slot-red")
     ))]
-    crate::proc_termsrv::boot(platform, rig.root, SlotRef::new(rig.root, 0), fs_ram_cap);
+    crate::proc_termsrv::boot(
+        platform,
+        rig.root,
+        SlotRef::new(rig.root, 0),
+        fs_ram_cap,
+        fs_present,
+    );
     // **`KT-741`** (`DM-16`) — `fsbridge` U-mode: tiến trình thường trú ô **11** trên
     // `profile-general` (feature `fs-bridge` qua `product-general`) dịch `#fsreq` của shell
     // → `fs.vidl` → reply text qua `termsrv`. Chỉ nạp khi `fssrv` đã lên; ảnh ca đỏ-trước

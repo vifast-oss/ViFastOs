@@ -31,6 +31,8 @@
 //! | 28 | `Endpoint` `NS_EP` (copy từ cnode gốc — `ns.vidl` — **chỉ khi** namesrv đã lên) |
 //! | 29 | `Reply` (kernel cài reply cap người gọi `Call` mỗi `Recv`) |
 //! | 30 | `SchedContext` |
+//! | 31 | `Endpoint` FS (`ep::FS` copy — **KT-742**, chỉ biến thể desktop) |
+//! | 32 | `Frame` 4 KiB buffer cap cho `fs.vidl` (`/audit.log` — **KT-742**, chỉ desktop) |
 //! | 35 | `VSpace` của chính nó |
 //! | 45 | `Frame` IPC buffer (receive window) |
 //! | 13..16 | receive window — cap `Frame` buffer của client vào ô 13 |
@@ -103,6 +105,14 @@ pub const TERMSRV_SC_SLOT: usize = 30;
 pub const SELF_VSPACE: usize = 35;
 /// Ô `Frame` IPC buffer (1 trang) — kernel bind vào TCB để `Recv` đọc receive window.
 const SLOT_IPC_FRAME: usize = 45;
+/// **`KT-742`** — ô `Endpoint` FS (`ep::FS`) trong cspace của `termsrv_desktop` (client
+/// `fs.vidl` ghi audit bền `/audit.log`). Ô **31** trống; ảnh không desktop: 0 đổi.
+#[cfg(feature = "product-desktop")]
+pub const FS_EP_SLOT: usize = 31;
+/// **`KT-742`** — ô `Frame` 4 KiB buffer cap cho `fs.vidl` (ô **32** trống; map tại
+/// `0x6070_0000` phía U-mode). Chỉ biến thể desktop.
+#[cfg(feature = "product-desktop")]
+pub const FS_BUF_SLOT: usize = 32;
 
 /// Trạng thái runtime của tác vụ thứ 7 (đặt vào static ở [`boot`], đọc bởi [`serve`]/[`halt`]).
 struct TermRt {
@@ -119,6 +129,11 @@ static TERM: vifast_sync::McsLock<Option<TermRt>> = vifast_sync::McsLock::new(No
 pub struct TermsrvRig {
     /// Object TCB của `termsrv` (để `turn`).
     pub tcb_obj: ObjId,
+    /// **`KT-742`** — đã cấp đủ `FS_EP_SLOT` + `FS_BUF_SLOT` (chỉ biến thể desktop) để client
+    /// `fs.vidl` của `termsrv_desktop` ghi audit bền. `false` = fail-soft (rig vẫn sống, sink
+    /// audit không được cài).
+    #[cfg(feature = "product-desktop")]
+    pub fs_audit: bool,
 }
 
 /// Dựng cspace riêng + TCB/SC cho `termsrv` (khuôn `proc_namesrv::build`).
@@ -136,6 +151,8 @@ pub fn build(
     us: SlotRef,
     vspace: CapId,
     ipc_frame: CapId,
+    fs_present: bool,
+    fs_frame: Option<CapId>,
     #[cfg(feature = "product-desktop")] gpu_present: bool,
     #[cfg(feature = "product-desktop")] input_present: bool,
 ) -> Option<TermsrvRig> {
@@ -196,6 +213,29 @@ pub fn build(
         m.copy(SlotRef::new(root, NS_EP), SlotRef::new(cnode, NS_EP))
             .ok()?;
     }
+    // **`KT-742`** (B3a) — `FS_EP` (ô 31) + `Frame` 4 KiB buffer (ô 32) cho client `fs.vidl`
+    // của `termsrv_desktop` (audit bền `/audit.log`). **Fail-soft**: lỗi copy/put **không**
+    // làm rig `None` (mất terminal); chỉ để ô trống, `fs_audit = 0` và U-mode tự phát hiện
+    // map/Call lỗi để không cài sink audit. Ảnh không desktop: 0 đổi.
+    #[cfg(feature = "product-desktop")]
+    let mut fs_audit = false;
+    #[cfg(feature = "product-desktop")]
+    {
+        if fs_present {
+            let ep_ok = m
+                .copy(SlotRef::new(root, ep::FS), SlotRef::new(cnode, FS_EP_SLOT))
+                .is_ok();
+            let frame_ok = match fs_frame {
+                Some(frame) => m.put_cap(cnode, FS_BUF_SLOT, frame).is_ok(),
+                None => false,
+            };
+            fs_audit = ep_ok && frame_ok;
+        }
+    }
+    #[cfg(not(feature = "product-desktop"))]
+    {
+        let _ = (fs_present, fs_frame);
+    }
     // (3) `Endpoint` dịch vụ (client sẽ nhận qua `ns.lookup`) + `Reply` cho reply cap.
     let service = m.retype(us, ObjType::Endpoint, 0, 0).ok()?;
     m.put_cap(cnode, TERMSRV_EP_SLOT, service).ok()?;
@@ -242,7 +282,11 @@ pub fn build(
     )
     .ok()?;
     m.start_tcb(tcb_obj).ok()?;
-    Some(TermsrvRig { tcb_obj })
+    Some(TermsrvRig {
+        tcb_obj,
+        #[cfg(feature = "product-desktop")]
+        fs_audit,
+    })
 }
 
 /// **`KT-829`** — gán BAR cho `virtio-gpu` + `virtio-keyboard` ở S-mode (fail-soft):
@@ -280,7 +324,17 @@ fn open_desktop_devices(platform: &Riscv64Virt) -> (bool, bool) {
 /// `LoadError::SlotRange` (dòng `kind=SlotRange slot=6 max=6 failclos=1`, **trước** khi cấp
 /// VSpace/Frame; không đè bảng dải ô 0); (3) W^X/cờ; (4) trang IPC buffer; (5) rig. Mọi nhánh
 /// hỏng đều **in có tên** rồi chạy tiếp — không PANIC, không treo.
-pub fn boot(platform: &Riscv64Virt, root: ObjId, us: SlotRef, arena: Option<CapId>) {
+pub fn boot(
+    platform: &Riscv64Virt,
+    root: ObjId,
+    us: SlotRef,
+    arena: Option<CapId>,
+    fs_present: bool,
+) {
+    // Ảnh không desktop (`term-srv`/`term-slot-red`) không có client `fs.vidl` ⇒ tham số chỉ
+    // để khớp chữ ký gọi; ảnh desktop dùng ngay bên dưới.
+    #[cfg(not(feature = "product-desktop"))]
+    let _ = fs_present;
     let max = vifast_plat_riscv64::user::MAX_PROCS;
     let Some(arena) = arena else {
         let mut w = PlatformWriter(platform);
@@ -347,6 +401,25 @@ pub fn boot(platform: &Riscv64Virt, root: ObjId, us: SlotRef, arena: Option<CapI
         loaded.release();
         return;
     }
+    // **`KT-742`** (B3a) — ảnh desktop: retype 1 `Frame` 4 KiB từ arena (khuôn
+    // `proc_fsbridge.rs:263-277`) làm buffer cap `fs.vidl` (ô 32). Hỏng ⇒ `fs_frame = None`
+    // (**fail-soft**, có evidence); rig vẫn dựng, U-mode không cài sink audit.
+    #[cfg(feature = "product-desktop")]
+    let fs_frame = if fs_present {
+        match vifast_plat_riscv64::obj::layer().retype(arena, vifast_core::vm::ObjKind::Frame, 12) {
+            Ok(cap) => Some(cap),
+            Err(_) => {
+                let mut w = PlatformWriter(platform);
+                let _ = writeln!(
+                    w,
+                    "# product term: fs audit frame retype that bai (fail-soft)"
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
     // **`KT-829`** — ảnh desktop: gán BAR gpu/bàn phím **trước** khi dựng cap (chương trình đọc
     // PA đã gán qua `Frame.GetAddress`); vắng thiết bị/th hỏng gán ⇒ vẫn nạp `termsrv` ở chế độ
     // serial-only (chương trình tự phát hiện qua ECAM, in `# term: desktop=0 …`).
@@ -354,10 +427,21 @@ pub fn boot(platform: &Riscv64Virt, root: ObjId, us: SlotRef, arena: Option<CapI
     let (gpu_present, input_present) = open_desktop_devices(platform);
     #[cfg(feature = "product-desktop")]
     let built = core_bridge::with_machine(|m| {
-        build(m, root, us, loaded.vspace, ipc, gpu_present, input_present)
+        build(
+            m,
+            root,
+            us,
+            loaded.vspace,
+            ipc,
+            fs_present,
+            fs_frame,
+            gpu_present,
+            input_present,
+        )
     });
     #[cfg(not(feature = "product-desktop"))]
-    let built = core_bridge::with_machine(|m| build(m, root, us, loaded.vspace, ipc));
+    let built =
+        core_bridge::with_machine(|m| build(m, root, us, loaded.vspace, ipc, fs_present, None));
     let Some(built) = built else {
         // **`KT-740` M2** — rig hỏng: xoá cap `Endpoint` ở cnode gốc ô 53 (nếu `build` đã kịp
         // copy trước `start_tcb`) để `shell` gọi ô 53 nhận `InvalidCapability` **ngay** (rơi
@@ -385,6 +469,14 @@ pub fn boot(platform: &Riscv64Virt, root: ObjId, us: SlotRef, arena: Option<CapI
             "# product term: ring va=0x{:x} mapped=1 (consumer duy nhat = termsrv)",
             vifast_plat_riscv64::uart_console::VA_CON_RING
         );
+        #[cfg(feature = "product-desktop")]
+        {
+            let _ = writeln!(
+                w,
+                "# product term: fs audit ep={} frame={} caps={}",
+                FS_EP_SLOT, FS_BUF_SLOT, built.fs_audit as u8
+            );
+        }
     }
     let mut tf = TrapFrame::zeroed();
     tf.x[REG_SP] = USER_STACK_TOP;
