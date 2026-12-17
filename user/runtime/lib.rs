@@ -1010,7 +1010,7 @@ pub mod heap {
     /// không free nên 24 trang từng cạn).
     #[allow(unexpected_cfgs)]
     #[cfg(rt_heap_64k)]
-    pub const HEAP_PAGES: usize = 32;
+    pub const HEAP_PAGES: usize = 16;
     #[allow(unexpected_cfgs)]
     #[cfg(not(rt_heap_64k))]
     pub const HEAP_PAGES: usize = 2;
