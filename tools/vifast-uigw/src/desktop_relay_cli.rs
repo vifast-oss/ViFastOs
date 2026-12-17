@@ -31,7 +31,12 @@ struct RelayState {
 
 impl RelayState {
     fn new() -> Self {
-        Self { clients: BTreeMap::new(), next_id: 1, last_hello: None, last_snapshot: None }
+        Self {
+            clients: BTreeMap::new(),
+            next_id: 1,
+            last_hello: None,
+            last_snapshot: None,
+        }
     }
 
     fn add(&mut self, tx: WsTx) -> u64 {
@@ -68,7 +73,11 @@ struct MixedDemux {
 
 impl MixedDemux {
     fn new() -> Self {
-        Self { frame_open: false, frame_buf: Vec::new(), overflow: false }
+        Self {
+            frame_open: false,
+            frame_buf: Vec::new(),
+            overflow: false,
+        }
     }
 
     fn push(&mut self, bytes: &[u8], mut on_frame: impl FnMut(Vec<u8>)) {
@@ -102,7 +111,12 @@ impl MixedDemux {
     }
 }
 
-fn write_http(mut stream: &TcpStream, status: &str, content_type: &str, body: &[u8]) -> io::Result<()> {
+fn write_http(
+    mut stream: &TcpStream,
+    status: &str,
+    content_type: &str,
+    body: &[u8],
+) -> io::Result<()> {
     let head = format!(
         "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
@@ -123,7 +137,10 @@ fn handle_ws_client(
         let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
         // Replay hello/snapshot để GatewayClient connect() và web UI có state ngay.
         let hello = st.last_hello.clone().unwrap_or_else(|| {
-            encode_event(&Event::Hello { client: 2, actor: Actor::Agent(1) })
+            encode_event(&Event::Hello {
+                client: 2,
+                actor: Actor::Agent(1),
+            })
         });
         let _ = tx.send(hello);
         if let Some(snap) = st.last_snapshot.clone() {
@@ -171,7 +188,11 @@ fn handle_ws_client(
     drop(writer);
 }
 
-fn handle_conn(mut stream: TcpStream, state: Arc<Mutex<RelayState>>, serial_tx: mpsc::Sender<Vec<u8>>) {
+fn handle_conn(
+    mut stream: TcpStream,
+    state: Arc<Mutex<RelayState>>,
+    serial_tx: mpsc::Sender<Vec<u8>>,
+) {
     let req = match ws::read_http_request(&mut stream) {
         Ok(r) => r,
         Err(_) => return,
@@ -208,15 +229,23 @@ fn handle_conn(mut stream: TcpStream, state: Arc<Mutex<RelayState>>, serial_tx: 
             );
         }
         _ => {
-            let _ = write_http(&stream, "404 Not Found", "text/plain; charset=utf-8", b"not found");
+            let _ = write_http(
+                &stream,
+                "404 Not Found",
+                "text/plain; charset=utf-8",
+                b"not found",
+            );
         }
     }
 }
 
 fn connect_tcp(spec: &str) -> io::Result<TcpStream> {
-    let rest = spec
-        .strip_prefix("tcp:")
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "desktop-relay cần serial tcp:HOST:PORT"))?;
+    let rest = spec.strip_prefix("tcp:").ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "desktop-relay cần serial tcp:HOST:PORT",
+        )
+    })?;
     let s = TcpStream::connect(rest)?;
     s.set_nodelay(true)?;
     s.set_read_timeout(Some(Duration::from_millis(100)))?;

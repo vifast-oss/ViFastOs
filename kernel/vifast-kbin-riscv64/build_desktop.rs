@@ -67,7 +67,11 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
         "--check-cfg=cfg(feature, values(\"fake\"))",
         "--check-cfg=cfg(test)",
     ];
-    let rt_alloc_heap64_small: Vec<&str> = rt_alloc_heap64.iter().chain(small.iter()).copied().collect();
+    let rt_alloc_heap64_small: Vec<&str> = rt_alloc_heap64
+        .iter()
+        .chain(small.iter())
+        .copied()
+        .collect();
     let virtio_u_small: Vec<&str> = virtio_u_cfgs.iter().chain(small.iter()).copied().collect();
     let mmio_small: Vec<&str> = mmio_cfgs.iter().chain(small.iter()).copied().collect();
 
@@ -75,7 +79,8 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
         dir,
         crate::TARGET,
         &[
-            Rlib::new("vifast_user_abi", "../../user/runtime/lib.rs", &[]).with(&rt_alloc_heap64_small),
+            Rlib::new("vifast_user_abi", "../../user/runtime/lib.rs", &[])
+                .with(&rt_alloc_heap64_small),
             Rlib::new("vifast_abi", "../../lib/vifast-abi/src/lib.rs", &[]).with(&empty_small),
             Rlib::new("vifast_idl", "../../lib/vifast-idl/src/lib.rs", &[]).with(&empty_small),
             Rlib::new("vifast_virtio", "../../lib/vifast-virtio/src/lib.rs", &[])

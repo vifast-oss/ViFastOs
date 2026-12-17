@@ -77,12 +77,12 @@ extern crate vifast_ring;
 #[cfg(desktop_gpu)]
 extern crate vifast_rt;
 extern crate vifast_termsrv;
+#[cfg(desktop_gpu)]
+extern crate vifast_uigw_guest;
 extern crate vifast_user_abi;
 extern crate vifast_virtio;
 #[cfg(desktop_gpu)]
 extern crate vifast_virtio_u;
-#[cfg(desktop_gpu)]
-extern crate vifast_uigw_guest;
 
 use core::fmt::{self, Write};
 
@@ -104,7 +104,10 @@ use alloc::boxed::Box;
 #[cfg(desktop_gpu)]
 use vifast_gpusrv::dev as gdev;
 #[cfg(desktop_gpu)]
-use vifast_gpusrv::render::{panel_name, ui_key_from_bytes, ConfirmState, DesktopState, UiAction, UiKey, PANEL_COUNT, PANEL_FILES};
+use vifast_gpusrv::render::{
+    panel_name, ui_key_from_bytes, ConfirmState, DesktopState, UiAction, UiKey, PANEL_COUNT,
+    PANEL_FILES,
+};
 #[cfg(desktop_gpu)]
 use vifast_gpusrv::term::{Term, EMPTY as TERM_EMPTY};
 #[cfg(desktop_gpu)]
@@ -121,13 +124,13 @@ use vifast_inputsrv::{InputSrv, Poll};
 #[cfg(desktop_gpu)]
 use vifast_pcidrv::cap::BootCaps;
 #[cfg(desktop_gpu)]
-use vifast_uigw_guest::GuestDesktop;
-#[cfg(desktop_gpu)]
 use vifast_pcidrv::claim::{Claimed, BAR_FLAGS};
 #[cfg(desktop_gpu)]
 use vifast_pcidrv::invoke::{Invoke, SysInvoke, GET_ADDRESS, MAP, SIZE_BITS_4K};
 #[cfg(desktop_gpu)]
 use vifast_rt::BumpAlloc;
+#[cfg(desktop_gpu)]
+use vifast_uigw_guest::GuestDesktop;
 #[cfg(desktop_gpu)]
 use vifast_user_abi::dma::{DmaBuf, DmaRegion};
 #[cfg(desktop_gpu)]
@@ -781,14 +784,17 @@ impl Desktop {
     /// Vẽ toàn khung desktop đa panel (render_desktop) + flush toàn bộ.
     fn flush_full(&mut self, term: &mut Term) -> Result<(), ()> {
         let screen = &mut self.gpu_dma.bytes()[FB_OFFSET..FB_OFFSET + FB_BYTES];
-        term.render(screen, FB_WIDTH as usize, FB_HEIGHT as usize, FB_STRIDE).map_err(|_| ())?;
+        term.render(screen, FB_WIDTH as usize, FB_HEIGHT as usize, FB_STRIDE)
+            .map_err(|_| ())?;
         self.gpu_dma.sync_for_device(FB_OFFSET, FB_BYTES);
-        self.gpu.flush(
-            vifast_virtio::gpu::Rect::full(FB_WIDTH, FB_HEIGHT),
-            &mut self.gpu_bus,
-            &mut self.gpu_dma,
-            &mut self.gpu_clock,
-        ).map_err(|_| ())?;
+        self.gpu
+            .flush(
+                vifast_virtio::gpu::Rect::full(FB_WIDTH, FB_HEIGHT),
+                &mut self.gpu_bus,
+                &mut self.gpu_dma,
+                &mut self.gpu_clock,
+            )
+            .map_err(|_| ())?;
         Ok(())
     }
 
@@ -835,7 +841,11 @@ impl Desktop {
                 }
                 self.term_text_len = keep;
             }
-            let ch = if b == b'\n' || b == b'\r' || (b >= 0x20 && b < 0x7f) { b } else { b'.' };
+            let ch = if b == b'\n' || b == b'\r' || (b >= 0x20 && b < 0x7f) {
+                b
+            } else {
+                b'.'
+            };
             self.term_text[self.term_text_len] = ch;
             self.term_text_len += 1;
         }
@@ -874,8 +884,10 @@ impl Desktop {
                             if gateway_pending && confirm_open {
                                 match key {
                                     UiKey::Enter => {
-                                        let (panel, index) = (self.ui.confirm.map(|c| c.panel).unwrap_or(PANEL_FILES),
-                                            self.ui.confirm.map(|c| c.index).unwrap_or(0));
+                                        let (panel, index) = (
+                                            self.ui.confirm.map(|c| c.panel).unwrap_or(PANEL_FILES),
+                                            self.ui.confirm.map(|c| c.index).unwrap_or(0),
+                                        );
                                         self.gw.confirm_approve();
                                         self.ui.confirm = None;
                                         term_line!(
@@ -883,12 +895,18 @@ impl Desktop {
                                             panel_name(panel),
                                             index
                                         );
-                                        term_line!("desktop: audit confirm=approved panel={} index={}", panel_name(panel), index);
+                                        term_line!(
+                                            "desktop: audit confirm=approved panel={} index={}",
+                                            panel_name(panel),
+                                            index
+                                        );
                                         self.flush_gateway_out();
                                     }
                                     UiKey::Esc => {
-                                        let (panel, index) = (self.ui.confirm.map(|c| c.panel).unwrap_or(PANEL_FILES),
-                                            self.ui.confirm.map(|c| c.index).unwrap_or(0));
+                                        let (panel, index) = (
+                                            self.ui.confirm.map(|c| c.panel).unwrap_or(PANEL_FILES),
+                                            self.ui.confirm.map(|c| c.index).unwrap_or(0),
+                                        );
                                         self.gw.confirm_reject();
                                         self.ui.confirm = None;
                                         term_line!(
@@ -896,7 +914,11 @@ impl Desktop {
                                             panel_name(panel),
                                             index
                                         );
-                                        term_line!("desktop: audit confirm=rejected panel={} index={}", panel_name(panel), index);
+                                        term_line!(
+                                            "desktop: audit confirm=rejected panel={} index={}",
+                                            panel_name(panel),
+                                            index
+                                        );
                                         self.flush_gateway_out();
                                     }
                                     _ => {

@@ -15,11 +15,11 @@ extern crate alloc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vifast_gateway_core::{AppBackend, Delivery, Gateway, Policy};
 use vifast_gateway_core::store::TreeStore;
+use vifast_gateway_core::{AppBackend, Delivery, Gateway, Policy};
 use vifast_ui_proto::{
-    decode_envelope, encode_event, frame, Action, ActionId, Actor, ClientId, Envelope, Event,
-    Node, NodeId, Role, SessionOp, Value,
+    decode_envelope, encode_event, frame, Action, ActionId, Actor, ClientId, Envelope, Event, Node,
+    NodeId, Role, SessionOp, Value,
 };
 
 const MAX_TEXT: usize = 256;
@@ -34,7 +34,11 @@ fn push_line(out: &mut String, line: &str) {
 fn slice_to_string(bytes: &[u8]) -> String {
     let mut s = String::new();
     for &b in bytes {
-        s.push(if b.is_ascii_graphic() || b == b' ' { b as char } else { ' ' });
+        s.push(if b.is_ascii_graphic() || b == b' ' {
+            b as char
+        } else {
+            ' '
+        });
     }
     s
 }
@@ -57,9 +61,15 @@ impl DesktopBackend {
         }
     }
 
-    pub fn terminal_id(&self) -> NodeId { self.terminal }
-    pub fn files_window_id(&self) -> NodeId { self.files_window }
-    pub fn selected_file(&self) -> Option<NodeId> { self.selected_file }
+    pub fn terminal_id(&self) -> NodeId {
+        self.terminal
+    }
+    pub fn files_window_id(&self) -> NodeId {
+        self.files_window
+    }
+    pub fn selected_file(&self) -> Option<NodeId> {
+        self.selected_file
+    }
 
     fn set_term(&mut self, text: &str, tree: &mut TreeStore) {
         self.term_text.clear();
@@ -69,20 +79,29 @@ impl DesktopBackend {
         let t = self.term_text.clone();
         let term = self.terminal;
         if term != 0 {
-            let _ = tree.update_node(term, |n| { n.value = Value::Text(t); });
+            let _ = tree.update_node(term, |n| {
+                n.value = Value::Text(t);
+            });
         }
     }
 
     fn select_file(&mut self, node: NodeId, tree: &mut TreeStore) -> bool {
-        let Some(n) = tree.get(node) else { return false; };
-        if n.role != Role::ListItem { return false; }
+        let Some(n) = tree.get(node) else {
+            return false;
+        };
+        if n.role != Role::ListItem {
+            return false;
+        }
         let old = self.selected_file;
         self.selected_file = Some(node);
         if let Some(old_id) = old {
             let _ = tree.update_node(old_id, |n| n.state &= !vifast_ui_proto::state::SELECTED);
         }
         let _ = tree.update_node(node, |n| n.state |= vifast_ui_proto::state::SELECTED);
-        let label = tree.get(node).and_then(|n| n.label.clone()).unwrap_or_else(|| String::from("?"));
+        let label = tree
+            .get(node)
+            .and_then(|n| n.label.clone())
+            .unwrap_or_else(|| String::from("?"));
         let mut txt = String::from("selected: ");
         txt.push_str(&label);
         let mut merged = self.term_text.clone();
@@ -94,17 +113,25 @@ impl DesktopBackend {
     }
 
     fn delete_file(&mut self, node: NodeId, tree: &mut TreeStore) -> bool {
-        let Some(n) = tree.get(node) else { return false; };
-        if n.role != Role::ListItem { return false; }
+        let Some(n) = tree.get(node) else {
+            return false;
+        };
+        if n.role != Role::ListItem {
+            return false;
+        }
         let label = n.label.clone().unwrap_or_else(|| String::from("?"));
-        if !tree.remove_subtree(node) { return false; }
+        if !tree.remove_subtree(node) {
+            return false;
+        }
         if self.selected_file == Some(node) {
             self.selected_file = None;
             // select first remaining file if any
             let files = self.files_window;
             if let Some(win) = tree.get(files) {
                 let first = win.children.iter().copied().find(|&cid| {
-                    tree.get(cid).map(|c| c.role == Role::ListItem).unwrap_or(false)
+                    tree.get(cid)
+                        .map(|c| c.role == Role::ListItem)
+                        .unwrap_or(false)
                 });
                 if let Some(fid) = first {
                     self.selected_file = Some(fid);
@@ -122,17 +149,43 @@ impl DesktopBackend {
 }
 
 impl Default for DesktopBackend {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl AppBackend for DesktopBackend {
     fn init(&mut self, tree: &mut TreeStore) {
         let root = tree.root();
-        let term = tree.add_node(root, Role::Terminal, Some("Terminal"), Value::Text(String::from("ViFast desktop\n")), &["set_value"]).unwrap_or(1);
-        let files = tree.add_node(root, Role::Window, Some("Files"), Value::None, &[]).unwrap_or(term);
+        let term = tree
+            .add_node(
+                root,
+                Role::Terminal,
+                Some("Terminal"),
+                Value::Text(String::from("ViFast desktop\n")),
+                &["set_value"],
+            )
+            .unwrap_or(1);
+        let files = tree
+            .add_node(root, Role::Window, Some("Files"), Value::None, &[])
+            .unwrap_or(term);
         let _proc = tree.add_node(root, Role::Window, Some("Processes"), Value::None, &[]);
-        let hello = tree.add_node(files, Role::ListItem, Some("hello.txt"), Value::Text(String::from("hello")), &["open", "delete"]).unwrap_or(files);
-        let _notes = tree.add_node(files, Role::ListItem, Some("notes.txt"), Value::Text(String::from("notes")), &["open", "delete"]);
+        let hello = tree
+            .add_node(
+                files,
+                Role::ListItem,
+                Some("hello.txt"),
+                Value::Text(String::from("hello")),
+                &["open", "delete"],
+            )
+            .unwrap_or(files);
+        let _notes = tree.add_node(
+            files,
+            Role::ListItem,
+            Some("notes.txt"),
+            Value::Text(String::from("notes")),
+            &["open", "delete"],
+        );
         self.terminal = term;
         self.files_window = files;
         self.selected_file = Some(hello);
@@ -149,12 +202,18 @@ impl AppBackend for DesktopBackend {
         match action {
             Action::Invoke { node, name, .. } => match name.as_str() {
                 "open" | "select" => {
-                    if self.select_file(*node, tree) { Ok(String::from("selected")) }
-                    else { Err(String::from("unknown node")) }
+                    if self.select_file(*node, tree) {
+                        Ok(String::from("selected"))
+                    } else {
+                        Err(String::from("unknown node"))
+                    }
                 }
                 "delete" | "remove" => {
-                    if self.delete_file(*node, tree) { Ok(String::from("deleted")) }
-                    else { Err(String::from("unknown node")) }
+                    if self.delete_file(*node, tree) {
+                        Ok(String::from("deleted"))
+                    } else {
+                        Err(String::from("unknown node"))
+                    }
                 }
                 _ => Err(String::from("unknown action")),
             },
@@ -207,7 +266,12 @@ pub struct GuestDesktop {
 
 impl GuestDesktop {
     pub fn new() -> Self {
-        let mut gw = Gateway::new(DesktopBackend::new(), "ViFastOs Desktop", 150, Policy::new(120));
+        let mut gw = Gateway::new(
+            DesktopBackend::new(),
+            "ViFastOs Desktop",
+            150,
+            Policy::new(120),
+        );
         let (local_client, local_hello) = gw.connect(Actor::Local);
         let (remote_client, remote_hello) = gw.connect(Actor::Agent(1));
         let mut s = Self {
@@ -245,13 +309,23 @@ impl GuestDesktop {
         s
     }
 
-    pub fn nodes(&self) -> Vec<Node> { self.gw.tree().snapshot() }
+    pub fn nodes(&self) -> Vec<Node> {
+        self.gw.tree().snapshot()
+    }
 
-    pub fn pending_confirm(&self) -> Option<&PendingConfirm> { self.pending.as_ref() }
-    pub fn take_pending_node(&self) -> Option<NodeId> { self.pending.as_ref().and_then(|p| p.node) }
-    pub fn clear_pending(&mut self) { self.pending = None; }
+    pub fn pending_confirm(&self) -> Option<&PendingConfirm> {
+        self.pending.as_ref()
+    }
+    pub fn take_pending_node(&self) -> Option<NodeId> {
+        self.pending.as_ref().and_then(|p| p.node)
+    }
+    pub fn clear_pending(&mut self) {
+        self.pending = None;
+    }
 
-    pub fn drain_out(&mut self) -> Vec<Vec<u8>> { core::mem::take(&mut self.out) }
+    pub fn drain_out(&mut self) -> Vec<Vec<u8>> {
+        core::mem::take(&mut self.out)
+    }
 
     fn push_frame(&mut self, payload: &[u8]) {
         // COBS frame with leading 0x00 boundary + encoded frame (encode() already appends trailing 0x00).
@@ -268,7 +342,9 @@ impl GuestDesktop {
             self.push_frame(&bytes);
         }
         match &d.event {
-            Event::ConfirmRequest { ticket, summary, .. } => {
+            Event::ConfirmRequest {
+                ticket, summary, ..
+            } => {
                 self.pending = Some(PendingConfirm {
                     ticket: *ticket,
                     node: origin_node.or_else(|| self.pending.as_ref().and_then(|p| p.node)),
@@ -283,13 +359,19 @@ impl GuestDesktop {
     }
 
     fn capture_deliveries(&mut self, ds: Vec<Delivery>, origin_node: Option<NodeId>) {
-        for d in ds { self.capture_delivery(d, origin_node); }
+        for d in ds {
+            self.capture_delivery(d, origin_node);
+        }
     }
 
     pub fn push_snapshot_to_remote(&mut self) {
         let nodes = self.gw.tree().snapshot();
         let root = self.gw.tree().root();
-        let ev = Event::Snapshot { seq: self.gw.seq(), root, nodes };
+        let ev = Event::Snapshot {
+            seq: self.gw.seq(),
+            root,
+            nodes,
+        };
         let bytes = encode_event(&ev);
         self.push_frame(&bytes);
     }
@@ -301,14 +383,21 @@ impl GuestDesktop {
     }
 
     fn send_local_action(&mut self, action: Action, origin_node: Option<NodeId>) {
-        let env = Envelope { action_id: self.next_action(), expected_version: None, action };
+        let env = Envelope {
+            action_id: self.next_action(),
+            expected_version: None,
+            action,
+        };
         let ds = self.gw.handle_envelope(self.local_client, env);
         self.capture_deliveries(ds, origin_node);
     }
 
     fn send_remote_envelope(&mut self, env: Envelope) {
         let origin_node = match &env.action {
-            Action::Invoke { node, .. } | Action::SetValue { node, .. } | Action::Focus { node } | Action::Key { node, .. } => Some(*node),
+            Action::Invoke { node, .. }
+            | Action::SetValue { node, .. }
+            | Action::Focus { node }
+            | Action::Key { node, .. } => Some(*node),
             Action::Session(_) => None,
         };
         let ds = self.gw.handle_envelope(self.remote_client, env);
@@ -320,32 +409,54 @@ impl GuestDesktop {
         let terminal = self.gw.backend().terminal_id();
         if terminal != 0 {
             let t = text;
-            let _ = self.gw.tree_mut().update_node(terminal, |n| { n.value = Value::Text(String::from(t)); });
+            let _ = self.gw.tree_mut().update_node(terminal, |n| {
+                n.value = Value::Text(String::from(t));
+            });
         }
     }
 
-    pub fn set_terminal_text(&mut self, text: &str) { self.sync_terminal_text(text); }
+    pub fn set_terminal_text(&mut self, text: &str) {
+        self.sync_terminal_text(text);
+    }
 
     pub fn select_file_node(&mut self, node: NodeId) {
-        let action = Action::Invoke { node, name: String::from("open"), arg: Value::None };
+        let action = Action::Invoke {
+            node,
+            name: String::from("open"),
+            arg: Value::None,
+        };
         self.send_local_action(action, Some(node));
     }
 
     pub fn delete_file_node(&mut self, node: NodeId) {
-        let action = Action::Invoke { node, name: String::from("delete"), arg: Value::None };
+        let action = Action::Invoke {
+            node,
+            name: String::from("delete"),
+            arg: Value::None,
+        };
         self.send_local_action(action, Some(node));
     }
 
     pub fn confirm_approve(&mut self) {
-        let Some(p) = self.pending.take() else { return; };
-        let action = Action::Session(SessionOp::Confirm { ticket: p.ticket, approve: true });
+        let Some(p) = self.pending.take() else {
+            return;
+        };
+        let action = Action::Session(SessionOp::Confirm {
+            ticket: p.ticket,
+            approve: true,
+        });
         self.send_local_action(action, p.node);
         self.push_snapshot_to_remote();
     }
 
     pub fn confirm_reject(&mut self) {
-        let Some(p) = self.pending.take() else { return; };
-        let action = Action::Session(SessionOp::Confirm { ticket: p.ticket, approve: false });
+        let Some(p) = self.pending.take() else {
+            return;
+        };
+        let action = Action::Session(SessionOp::Confirm {
+            ticket: p.ticket,
+            approve: false,
+        });
         self.send_local_action(action, p.node);
     }
 
@@ -355,14 +466,18 @@ impl GuestDesktop {
         if let Some(win) = self.gw.tree().get(files) {
             for &cid in &win.children {
                 if let Some(n) = self.gw.tree().get(cid) {
-                    if n.role == Role::ListItem { out.push(n.clone()); }
+                    if n.role == Role::ListItem {
+                        out.push(n.clone());
+                    }
                 }
             }
         }
         out
     }
 
-    pub fn selected_file_node(&self) -> Option<NodeId> { self.gw.backend().selected_file() }
+    pub fn selected_file_node(&self) -> Option<NodeId> {
+        self.gw.backend().selected_file()
+    }
 
     pub fn find_file_node(&self, index: usize) -> Option<NodeId> {
         self.file_nodes().get(index).map(|n| n.id)
@@ -384,9 +499,13 @@ impl GuestDesktop {
                                     res.frames_ok += 1;
                                     res.changed = true;
                                 }
-                                Err(_) => { res.frames_bad += 1; }
+                                Err(_) => {
+                                    res.frames_bad += 1;
+                                }
                             },
-                            Err(_) => { res.frames_bad += 1; }
+                            Err(_) => {
+                                res.frames_bad += 1;
+                            }
                         }
                     }
                     self.frame_buf.clear();
@@ -414,5 +533,7 @@ impl GuestDesktop {
 }
 
 impl Default for GuestDesktop {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }

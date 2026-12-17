@@ -339,7 +339,10 @@ impl<B: AppBackend> Gateway<B> {
         }
 
         // 6. Kiểm tra writer lease
-        if env.action.is_write() && !matches!(actor, Actor::Local) && self.lease.map(|(c, _)| c) != Some(client) {
+        if env.action.is_write()
+            && !matches!(actor, Actor::Local)
+            && self.lease.map(|(c, _)| c) != Some(client)
+        {
             self.reject(
                 client,
                 actor,
