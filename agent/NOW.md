@@ -102,6 +102,14 @@
   - `KT-828` (`KeyEvent` đầy đủ trong `vifast-virtio`) → `KT-829` (ảnh `product-desktop`: Terminal 80×24 tiếng Việt 8×16 sống + `test/boot/desktop.sh`) → `KT-830` (renderer `gpusrv` đa panel/focus/Confirm/dirty-rect) → `KT-831` (`user/uigw` hợp nhất Native + Web + Agent + `./bin/vifast ui desktop`).
 - **Bằng chứng chốt hiện tại (`@a4c483c2`, `inputs=63a84f237374a771`)**: T2 #92 (929111 ms) + nightly #22 (L1 562 s, Miri 1111 s, đột biến 2982 s) + soak 7/7 `@117132fd` (166/364/499/519 s + 13/11/13 s) — `G4` ĐẠT. U1 (`@aada5e10`, `inputs=25f67a98e6b956b4`) ĐÓNG 2026-12-15. Flake UART product-x86_64 đã ghi log (D2-07).
 
+## Kế hoạch chi tiết KT-831 / KT-742 (D2-374, theo agy 2026-12-17)
+
+Chi tiết đầy đủ tại [`../agent/JOURNAL/ke-hoach-kt831-kt742-20261217.md`](../agent/JOURNAL/ke-hoach-kt831-kt742-20261217.md) (conversation `856b80d6-afdd-476b-8a15-5b882062ec1d`).
+
+- **KT-831 (U3)**: A1 commit `page.rs` (multi-page `div_ceil`) → A2 gỡ lease bypass + 3 test đỏ-trước G4 → A3 heap/event-driven Upsert + Confirm flow → A4 `test/boot/desktop-sync.sh` (15 checks) → A5 T1/T2 (+ nightly nếu `inputs=` đổi).
+- **KT-742 (G4 audit bền)**: B1 codec crash-safe → B2 `test/boot/audit-persist.sh` đỏ-trước → B3 `FssrvAuditStore` trong `user/uigw` (không sửa `spec/`) → B4 T2 bắt buộc + 5 ca semantic.
+- **Thứ tự**: đóng KT-831 trước; KT-742 chỉ chuẩn bị codec trong worktree sạch sau khi KT-831 đóng băng. Không code song song trên nền WIP.
+
 ## 8 việc gần nhất đã chốt
 
 - `KT-826` — **pool spawn 4 ô `profile-general`** (`proc_spawn_pool.rs`, `prime_object_slots`; `spawn.sh` 93 checks, `product-general` 34/34, `product-smp` 56/56).
