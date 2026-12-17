@@ -48,21 +48,25 @@ dựng ảnh `product-all`, đĩa raw bền (đĩa đã có thì **không** form
 `Processes` có `Dừng` (`kill`), panel `Ứng dụng` (`*.elf` → `Chạy (spawn)`). `Local` tự xin writer lease;
 `Agent`/`Remote` vẫn phải qua `NeedsConfirmation` cho `rm`/`mv`/`write`/`truncate`/`kill`/`reboot`/`shutdown`…
 
-**U3 — `product-desktop` (KT-829..KT-831) — đồng bộ Native ↔ Web/Agent**: ảnh `product-desktop` chạy
-`termsrv` trong guest với `GuestDesktop`; terminal thật của shell, panel Files (node **fixture**
-`hello.txt`/`notes.txt` trong RAM) và cây ngữ nghĩa đồng bộ hai chiều qua relay `hub --desktop-relay`
+**U3 — `product-desktop` (KT-829..KT-831, KT-835) — đồng bộ Native ↔ Web/Agent**: ảnh `product-desktop` chạy
+`termsrv` trong guest với `GuestDesktop`; terminal thật của shell, panel Files **đọc `/` thật qua
+`fs.vidl`** (KT-835: `hello.txt`/`notes.txt`/`z-alpha.txt`; `open` đọc nội dung, `delete` `unlink`+`sync`)
+và cây ngữ nghĩa đồng bộ hai chiều qua relay `hub --desktop-relay`
 (WebSocket) theo khung COBS. `Actor::Local` (bàn phím/màn hình native) là người duy nhất duyệt `Confirm`
 và có thể preempt writer lease; kênh relay là `Actor::Agent(1)` (phải xin lease; `delete`/`mv`/`write` qua
 `NeedsConfirmation` → Confirm native; audit đủ chuỗi). `KT-831` chốt event log compact, delta terminal
 theo prompt và ngân sách heap guest 64 KiB; harness `test/boot/desktop-sync.sh` là bằng chứng e2e 2 mặt,
-`test/boot/desktop.sh` giữ hồi quy renderer — chi tiết ở [`agent/JOURNAL/kt831-desktop-dong-bo-20261217.md`](../../agent/JOURNAL/kt831-desktop-dong-bo-20261217.md).
+`test/boot/desktop.sh` giữ hồi quy renderer; KT-835 nâng `desktop-sync.sh` lên **16 check** (check 16 đọc
+đĩa bằng `fsutil` sau khi tắt QEMU) — chi tiết ở [`agent/JOURNAL/kt831-desktop-dong-bo-20261217.md`](../../agent/JOURNAL/kt831-desktop-dong-bo-20261217.md)
+và [`agent/JOURNAL/kt835-files-that-20261218.md`](../../agent/JOURNAL/kt835-files-that-20261218.md).
 
-**Phạm vi trung thực**: **`KT-742`** đã nối audit bền qua [`fs.vidl`](../../spec/protocols/fs.vidl) (endpoint 31 +
-Frame 32; `audit-persist.sh` 10/10 qua 2 boot; T2 107 bước). Panel **Files** trên main **vẫn** dùng node
-**fixture trong RAM**, **không** đọc/ghi đĩa thật; nối `fs_qemu` cho Files (list/open/delete bền qua boot) là
-**`KT-835`** — WIP nhánh `task/kt835`, xanh standalone 16/16 + 10/10 + 15/15, **chưa merge main** (chưa có
-dòng QUEUE). Không thêm rig `fsbridge` vào `product-desktop` (tốn slot/init page); client `fs.vidl` nằm trong
-tiến trình guest hiện có.
+**Phạm vi trung thực**: **`KT-742`** nối audit bền qua [`fs.vidl`](../../spec/protocols/fs.vidl) (endpoint 31 +
+Frame 32; `audit-persist.sh` 10/10 qua 2 boot); **`KT-835`** nối panel Files vào cùng client (list/open/delete
+tác động đĩa thật; `desktop-sync.sh` 16/16, `audit-persist.sh` 10/10, `desktop.sh` 15/15; T2 107 bước tại
+`b75278b7`). Giới hạn: chỉ tệp thường ở gốc `/`, tên ≤23 B, Preview ≤256 B, chưa create/write/rename, ẩn
+`audit.log`; chưa có harness 2-boot riêng có xoá (bền của xoá chứng minh bằng `fsutil` sau khi tắt QEMU;
+`audit-persist.sh` vẫn boot 2 lần với Files thật). Không thêm rig `fsbridge` vào `product-desktop` (tốn
+slot/init page); client `fs.vidl` nằm trong tiến trình guest hiện có. KT-835 chưa có dòng QUEUE (Agent 0).
 
 ## 4. Kênh phản hồi về kernel (Demand Ticket)
 
