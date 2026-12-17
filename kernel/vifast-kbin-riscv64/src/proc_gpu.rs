@@ -64,6 +64,7 @@ pub const RAM_PA_BASE: u64 = 0x8520_0000;
 pub const DMA_FRAME_PA: u64 = 0x8540_0000;
 
 /// PA khung **4 KiB** cho DMA bàn phím (KT-831 desktop) — RAM QEMU thật, sau khung DMA GPU 2 MiB.
+#[cfg(feature = "product-desktop")]
 pub const INPUT_DMA_FRAME_PA: u64 = 0x8560_0000;
 
 /// Arena `pci_mmio` 4 KiB (Untyped **Device** chỉ cần **một** trang byte); cửa sổ **PA nhãn** =
