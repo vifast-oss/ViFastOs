@@ -1,0 +1,93 @@
+   Compiling vifast-ui-proto v0.1.0 (/Users/mps/dvchd/wt-kt835/lib/vifast-ui-proto)
+   Compiling vifast-gateway-core v0.1.0 (/Users/mps/dvchd/wt-kt835/lib/vifast-gateway-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.98s
+     Running unittests src/lib.rs (target/debug/build/vifast-gateway-core/332e794b51d5743e/out/vifast_gateway_core-332e794b51d5743e)
+
+running 9 tests
+test policy::tests::agent_mkdir_non_destructive_duoc_phep_tren_list ... ok
+test policy::tests::agent_up_va_mkdir_non_destructive_duoc_phep_tren_list ... ok
+test policy::tests::agent_reboot_shutdown_poweroff_qua_button_va_terminal_can_xac_nhan ... ok
+test policy::tests::kill_tren_item_tien_trinh_can_xac_nhan_voi_agent_va_remote_dieu_khien ... ok
+test policy::tests::local_van_goi_thang_reboot_shutdown ... ok
+test policy::tests::agent_mv_write_truncate_can_xac_nhan_va_lenh_lanh_giu_allow ... ok
+test policy::tests::khong_doi_hanh_vi_cac_lenh_khac ... ok
+test policy::tests::remote_control_reboot_shutdown_can_xac_nhan_va_remote_chi_doc_bi_chan ... ok
+test policy::tests::save_rename_create_tren_file_manager_can_xac_nhan_voi_agent_va_remote ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/audit_store.rs (target/debug/build/vifast-gateway-core/034302131f7c1b60/out/audit_store-034302131f7c1b60)
+
+running 11 tests
+test bo_cuc_khung_va_crc_phu_header_payload ... ok
+test crc32_vector_chuan ... ok
+test encode_buffer_nho_tra_buffer_too_small_khong_ghi_tran ... ok
+test ban_ghi_voi_moi_truong_cuc_dai_van_duoi_max_record ... ok
+test file_len_rat_lon_duoc_xu_ly_an_toan_khong_cap_phat ... ok
+test rac_giua_hai_ban_ghi_duoc_resync ... ok
+test file_rong_va_toan_rac_cho_next_seq_1 ... ok
+test tamper_payload_header_crc_len_bi_loai_khong_panic ... ok
+test torn_tail_va_append_seq_tai_eof_duoc_quet_lai ... ok
+test summary_dai_bi_cat_theo_bien_utf8_va_bat_flag ... ok
+test round_trip_du_actor_outcome_node_va_truong ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/g4_lease_confirm.rs (target/debug/build/vifast-gateway-core/4792dfe27ef1a942/out/g4_lease_confirm-4792dfe27ef1a942)
+
+running 5 tests
+test attach_last_seq_replays_backend_text_delta ... ok
+test apply_backend_text_increments_seq_and_delivers_upsert ... ok
+test agent_cannot_self_approve_confirm ... ok
+test local_and_remote_without_lease_cannot_mutate_directly ... ok
+test agent_propose_local_approve_audits_chain ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/kt741.rs (target/debug/build/vifast-gateway-core/9998563b13f3ca8d/out/kt741-9998563b13f3ca8d)
+
+running 2 tests
+test doc_thieu_khong_tao_tep_va_gioi_han_duong_dan_fail_closed ... ok
+test files_service_roundtrip_qua_muoi_method_fs_vidl ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/kt822.rs (target/debug/build/vifast-gateway-core/baafa735613bf660/out/kt822-baafa735613bf660)
+
+running 4 tests
+test shell_max_line_la_64_byte ... ok
+test save_rename_fail_closed_khi_vuot_max_line_hoac_xuong_dong ... ok
+test mo_thu_muc_cd_ls_va_mo_tep_cat_cap_nhat_preview ... ok
+test create_thieu_noi_dung_bi_tu_choi_ro_va_demo_giu_hanh_vi_cu ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/live.rs (target/debug/build/vifast-gateway-core/518d2f765518cf38/out/live-518d2f765518cf38)
+
+running 3 tests
+test live_workspace_khong_co_sink_thi_tu_choi_ro_rang ... ok
+test live_workspace_lenh_ve_guest_khong_roi_vao_ram_demo ... ok
+test live_workspace_cay_sach_khong_co_tep_demo ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/sim.rs (target/debug/build/vifast-gateway-core/937d6a15b8a9cd9d/out/sim-937d6a15b8a9cd9d)
+
+running 8 tests
+test hai_client_local_cung_action_id_deu_chay ... ok
+test writer_lease_timeout_and_optimistic_version_and_idempotency ... ok
+test agent_destructive_requires_local_confirmation_and_cannot_self_approve ... ok
+test disconnect_don_gian_xoa_cache_khu_trung_lap_cua_ket_noi ... ok
+test attach_snapshot_and_two_clients_sync ... ok
+test agent_composed_shell_commands_require_confirmation ... ok
+test deterministic_multi_client_simulation_invariants ... ok
+test reconnect_delta_vs_snapshot_fallback ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+   Doc-tests vifast_gateway_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
