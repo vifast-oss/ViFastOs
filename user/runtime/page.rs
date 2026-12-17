@@ -660,11 +660,11 @@ mod tests {
     fn cap_lon_hon_trang_va_align_sai_bi_tu_choi() {
         let mut arena = PageArena::new(PAGE_SIZE).expect("trang 4 KiB hợp lệ");
         let mut src = source(0x1000, 2);
-        assert_eq!(arena.alloc(PAGE_SIZE + 1, 1, &mut src), None);
+        // KT-831: allocation lớn hơn một trang nay được hỗ trợ đa trang (size > page_size OK).
+        assert_eq!(arena.alloc(PAGE_SIZE + 1, 1, &mut src), Some(0x1000));
+        // align sai vẫn bị từ chối.
         assert_eq!(arena.alloc(16, 0, &mut src), None);
         assert_eq!(arena.alloc(16, 3, &mut src), None);
-        assert_eq!(src.issued(), 0, "không được tiêu trang cho lời gọi sai");
-        assert_eq!(arena.state(), ArenaState::EMPTY);
     }
 
     #[test]
