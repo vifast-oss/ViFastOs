@@ -145,8 +145,7 @@ use vifast_virtio_u::{BarWindow, DmaArena};
 /// **`KT-742`** B3b — client `fs.vidl` (ô FS 31, buffer cap 32 map tại `0x6070_0000`) +
 /// `FssrvAuditStore` cài làm `Policy::set_audit_sink` (audit bền trước Ack/Upsert).
 #[cfg(desktop_gpu)]
-#[path = "termsrv_audit.rs"]
-mod audit;
+mod termsrv_audit;
 
 /// `#[global_allocator]` cho biến thể desktop (`--cfg rt_alloc`, khuôn `gpukey_qemu`):
 /// driver `gpusrv`/`inputsrv` cần heap; bản `termsrv_qemu` thường giữ 0 alloc.
@@ -753,7 +752,7 @@ impl Desktop {
         // **`KT-742`** — map `Frame` buffer ô 32 rồi cài sink audit bền **sau** khi `GuestDesktop`
         // đã dựng (`gw` đã `pub`). Fail-soft: map/store lỗi ⇒ không cài sink, vẫn chạy desktop;
         // marker chẩn đoán (`audit-fs`/`audit-recover`) **không** chứa token `audit-durable`.
-        match audit::attach(&mut desktop.gw) {
+        match termsrv_audit::attach(&mut desktop.gw) {
             Ok(attached) => {
                 uigw_line!(
                     "audit-recover records={} torn={} corrupt={}",
@@ -832,14 +831,14 @@ impl Desktop {
     /// err=<slug>`) cho các bản ghi sink đã `write+sync` xong; FIFO; 0 cấp phát. Gate
     /// `serial_line_open` do [`Desktop::flush_gateway_out`] giữ như mọi marker `[UIGW]`.
     fn emit_durable_markers(&mut self) {
-        while let Some((seq, ok, err)) = audit::pop_marker() {
+        while let Some((seq, ok, err)) = termsrv_audit::pop_marker() {
             if ok {
                 uigw_line!("audit-durable seq={} ok=1", seq);
             } else {
                 uigw_line!(
                     "audit-durable seq={} ok=0 err={}",
                     seq,
-                    audit::err_slug(err)
+                    termsrv_audit::err_slug(err)
                 );
             }
         }
