@@ -10,12 +10,13 @@
 //! `next_seq`/offset, rồi `append` = encode (không cấp phát) → `write` tại EOF → `sync(fd)`
 //! **xong mới trả** `record_seq`. Lỗi bất kỳ: đếm `fails`, **không** tăng `next_seq`/offset.
 //!
-//! Giới hạn trung thực (B1): CRC phát hiện sửa/cụt cục bộ; xoá hẳn đuôi/cắt tệp cần hash-chain
-//! (`KT-847`). `open`/`recover` chỉ đọc tối đa [`IO_CHUNK`] (512 B) mỗi `read` — đúng staging
+//! KT-847: `open` nối `tail_hash` từ `recover`, `append` dùng `encode_audit_chained` và cập
+//! nhật `tail_hash` sau `sync`; `corrupt > 0` (hash/CRC sai, xoá bản ghi giữa) ⇒ `Tamper`,
+//! từ chối ghi tiếp. Cắt **đuôi** vẫn cần neo head bên ngoài (giới hạn trung thực). `open`/`recover` chỉ đọc tối đa [`IO_CHUNK`] (512 B) mỗi `read` — đúng staging
 //! của `fs_qemu` — và `recover` tự lặp để phủ khối 1024 B của codec.
 
 use vifast_gateway_core::{
-    encode_audit, recover, AuditEntry, AuditRead, FsVidl, Recovery, MAX_RECORD,
+    encode_audit_chained, recover, AuditEntry, AuditRead, FsVidl, Recovery, MAX_RECORD,
 };
 
 /// Đường dẫn audit bền trong FS guest (`bytes24` của `fs.vidl` v1).
@@ -42,6 +43,9 @@ pub enum AuditStoreError {
     ShortWrite,
     /// `sync(fd)` trả khác `OK` — byte có thể đã tới đĩa nhưng chưa bền.
     Sync(u32),
+    /// `recover` thấy khung hỏng giữa tệp hoặc hash chuỗi lệch (KT-847): từ chối mở để không
+    /// ghi tiếp lên chuỗi đã bị sửa.
+    Tamper,
 }
 
 impl AuditStoreError {
@@ -54,6 +58,7 @@ impl AuditStoreError {
             Self::Write(_) => "write",
             Self::ShortWrite => "short-write",
             Self::Sync(_) => "sync",
+            Self::Tamper => "tamper",
         }
     }
 }
@@ -86,6 +91,7 @@ pub struct FssrvAuditStore<F: FsVidl> {
     fd: u32,
     next_seq: u64,
     offset: u64,
+    tail_hash: [u8; 32],
     fails: u32,
     recovery: Recovery,
 }
@@ -116,11 +122,15 @@ impl<F: FsVidl> FssrvAuditStore<F> {
             let mut reader = FdReader { fs: &mut fs, fd };
             recover(&mut reader, size)
         };
+        if recovery.corrupt > 0 {
+            return Err(AuditStoreError::Tamper);
+        }
         Ok(Self {
             fs,
             fd,
             next_seq: recovery.next_seq,
             offset: size,
+            tail_hash: recovery.tail_hash,
             fails: 0,
             recovery,
         })
@@ -135,8 +145,8 @@ impl<F: FsVidl> FssrvAuditStore<F> {
     pub fn append(&mut self, entry: &AuditEntry) -> Result<u64, AuditStoreError> {
         let mut record = [0u8; MAX_RECORD];
         let seq = self.next_seq;
-        let len = match encode_audit(seq, entry, &mut record) {
-            Ok(len) => len,
+        let (len, hash) = match encode_audit_chained(seq, entry, &self.tail_hash, &mut record) {
+            Ok(encoded) => encoded,
             Err(_) => {
                 self.fails = self.fails.saturating_add(1);
                 return Err(AuditStoreError::Encode);
@@ -168,6 +178,7 @@ impl<F: FsVidl> FssrvAuditStore<F> {
         }
         self.offset = self.offset.saturating_add(len as u64);
         self.next_seq = seq.saturating_add(1);
+        self.tail_hash = hash;
         Ok(seq)
     }
 
@@ -199,7 +210,7 @@ mod tests {
     use alloc::vec;
     use alloc::vec::Vec;
     use core::cell::RefCell;
-    use vifast_gateway_core::{decode_audit, AuditOutcome};
+    use vifast_gateway_core::{crc32, decode_audit, AuditOutcome, HEADER_LEN};
     use vifast_ui_proto::Actor;
 
     #[derive(Default)]
@@ -322,6 +333,33 @@ mod tests {
         }
         assert_eq!(pos, data.len(), "không được có byte thừa");
         out
+    }
+
+    #[test]
+    fn tamper_middle_record_returns_tamper_on_open() {
+        let state = Rc::new(RefCell::new(MemState::default()));
+        {
+            let mut store = FssrvAuditStore::open(MemFs::new(state.clone())).unwrap();
+            assert_eq!(store.append(&entry("first")).unwrap(), 1);
+            assert_eq!(store.append(&entry("second")).unwrap(), 2);
+            assert_eq!(store.append(&entry("third")).unwrap(), 3);
+        }
+        {
+            let mut st = state.borrow_mut();
+            let p0 = u16::from_le_bytes([st.data[6], st.data[7]]) as usize;
+            let off = 16 + p0 + 4;
+            let plen = u16::from_le_bytes([st.data[off + 6], st.data[off + 7]]) as usize;
+            st.data[off + HEADER_LEN + 2] ^= 0xFF;
+            let crc_off = off + HEADER_LEN + plen;
+            let crc = crc32(&st.data[off..crc_off]);
+            st.data[crc_off..crc_off + 4].copy_from_slice(&crc.to_le_bytes());
+        }
+        let err = match FssrvAuditStore::open(MemFs::new(state)) {
+            Ok(_) => panic!("audit đã bị sửa giữa tệp mà open vẫn thành công"),
+            Err(err) => err,
+        };
+        assert!(matches!(err, AuditStoreError::Tamper));
+        assert_eq!(err.slug(), "tamper");
     }
 
     #[test]

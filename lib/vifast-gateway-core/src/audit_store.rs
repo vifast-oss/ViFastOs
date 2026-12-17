@@ -16,7 +16,14 @@
 //! - `record_seq` là **số thứ tự bền riêng** (không đặt lại qua reboot); khác `AuditEntry.seq`
 //!   (seq của `Gateway`, đặt lại mỗi boot và tăng theo sự kiện chứ không theo audit).
 //! - `flags`: bit 0 ([`FLAG_SUMMARY_TRUNCATED`]) = `summary` đã bị cắt còn ≤
-//!   [`MAX_SUMMARY_BYTES`]; các bit khác phải bằng 0 (phiên bản 1).
+//!   [`MAX_SUMMARY_BYTES`]; bit 1 ([`FLAG_HASH_CHAIN`], **KT-847**) = payload kết thúc bằng
+//!   hash chuỗi 32 B; các bit khác phải bằng 0 (phiên bản 1).
+//! - **Hash chuỗi (KT-847)**: mỗi bản ghi mới có `hash = SHA256("vifast-audit-chain-v1" ||
+//!   prev_hash[32] || header16 || payload_fields)`, với `prev_hash = GENESIS_HASH` cho bản ghi
+//!   đầu; `prev_hash` là hash của bản ghi có hash hợp lệ liền trước. Hash nằm **cuối payload**
+//!   (header vẫn 16 B, `len` gồm cả hash). Bản ghi cũ không có bit 1 vẫn đọc được (legacy,
+//!   không nối chuỗi); `recover` kiểm hash khi bit 1 bật. Sửa payload/CRC hay xoá bản ghi giữa
+//!   làm chuỗi đứt ⇒ `corrupt > 0`; cắt **đuôi** vẫn cần neo head bên ngoài (giới hạn trung thực).
 //!
 //! Payload nhị phân, không serde, encode **không cấp phát**:
 //! `gateway_seq` (varint u64), `tick` (varint u64), `client` (varint u32), `actor` (tag 0 Local /
@@ -29,9 +36,9 @@
 //! `lease_busy`, `confirm_non_local`, `app_err`); mã lạ (hoặc `"unknown"`) ghi/đọc thành
 //! `"unknown"` — không đoán mã gần đúng.
 //!
-//! Giới hạn trung thực: CRC phát hiện **sửa/cụt cục bộ**, không phát hiện việc xoá hẳn đuôi
-//! hoặc cắt bớt file; phát hiện xoá/cắt theo chuỗi là việc của hash-chain (KT-847). Phía gọi
-//! nên in `corrupt`/`torn_tail` khi [`recover`] báo khác 0/`true`.
+//! Giới hạn trung thực: CRC phát hiện **sửa/cụt cục bộ**; hash-chain phát hiện sửa payload,
+//! sửa header/CRC và xoá bản ghi **giữa** chuỗi; cắt bớt **đuôi** vẫn không phát hiện nếu không
+//! có head tin cậy bên ngoài. Phía gọi nên in `corrupt`/`torn_tail` khi [`recover`] báo khác 0/`true`.
 //!
 //! [`recover`] đọc từng khối ≤ 1024 B (mỗi khung ≤ 512 B), kiểm magic/ver/len/CRC, và khi gặp
 //! lỗi/thiếu byte thì resync tiến **từng byte** tới magic kế tiếp — không panic với file rỗng,
@@ -51,6 +58,14 @@ pub const HEADER_LEN: usize = 16;
 pub const MAX_SUMMARY_BYTES: usize = 300;
 /// Bit 0 trong trường `flags`: `summary` đã bị cắt vì dài hơn [`MAX_SUMMARY_BYTES`].
 pub const FLAG_SUMMARY_TRUNCATED: u8 = 0x01;
+/// Bit 1 trong trường `flags`: payload kết thúc bằng hash chuỗi 32 B (KT-847).
+pub const FLAG_HASH_CHAIN: u8 = 0x02;
+/// Hash chuỗi của bản ghi đầu tiên (không có bản ghi trước).
+pub const GENESIS_HASH: [u8; 32] = [0u8; 32];
+/// Domain separation của hash chuỗi audit.
+const CHAIN_DOMAIN: &[u8] = b"vifast-audit-chain-v1";
+/// Độ dài hash chuỗi gắn cuối payload.
+const HASH_LEN: usize = 32;
 
 /// Magic nhận dạng đầu khung.
 const MAGIC: [u8; 4] = *b"VFAU";
@@ -126,6 +141,8 @@ pub struct Recovery {
     /// Số ứng viên khung có magic + version 1 + `len` trong trần + đủ byte nhưng CRC sai hoặc
     /// payload không giải mã được. Đuôi cụt (thiếu byte) **không** tính vào đây.
     pub corrupt: u32,
+    /// Hash chuỗi của bản ghi có hash hợp lệ cuối cùng; [`GENESIS_HASH`] nếu chưa có (KT-847).
+    pub tail_hash: [u8; 32],
 }
 
 /// Nguồn đọc theo offset cho [`recover`] (file thật trên `fssrv`, hoặc bộ nhớ trong test).
@@ -228,14 +245,36 @@ impl<'a> Writer<'a> {
     }
 }
 
-/// Mã hoá `entry` thành một khung audit có `record_seq = seq` vào `out`.
-///
-/// Không cấp phát; ghi vào bộ đệm tạm trên stack rồi mới copy sang `out`, nên khi trả
-/// [`EncodeError::BufferTooSmall`] thì `out` **không bị đổi** (không cắt ngầm). `summary` dài
-/// hơn [`MAX_SUMMARY_BYTES`] được cắt theo biên UTF-8 và bật [`FLAG_SUMMARY_TRUNCATED`].
+/// Hash chuỗi: `SHA256(domain || prev_hash || header16 || payload_fields)` (KT-847).
+fn chain_hash(prev_hash: &[u8; 32], header: &[u8], fields: &[u8]) -> [u8; 32] {
+    let mut hasher = crate::sha256::Sha256::new();
+    hasher.update(CHAIN_DOMAIN);
+    hasher.update(prev_hash);
+    hasher.update(header);
+    hasher.update(fields);
+    hasher.finish()
+}
+
+/// Mã hoá `entry` thành một khung audit có `record_seq = seq` vào `out`, nối từ
+/// [`GENESIS_HASH`] (dùng cho test/khung đầu); xem [`encode_audit_chained`].
 pub fn encode_audit(seq: u64, entry: &AuditEntry, out: &mut [u8]) -> Result<usize, EncodeError> {
+    encode_audit_chained(seq, entry, &GENESIS_HASH, out).map(|(len, _)| len)
+}
+
+/// Mã hoá `entry` thành một khung audit có `record_seq = seq` và hash chuỗi nối từ `prev_hash`.
+///
+/// Trả `(số byte, hash mới)`. Không cấp phát; ghi vào bộ đệm tạm trên stack rồi mới copy sang
+/// `out`, nên khi trả [`EncodeError::BufferTooSmall`] thì `out` **không bị đổi** (không cắt
+/// ngầm). `summary` dài hơn [`MAX_SUMMARY_BYTES`] được cắt theo biên UTF-8 và bật
+/// [`FLAG_SUMMARY_TRUNCATED`]. Luôn bật [`FLAG_HASH_CHAIN`].
+pub fn encode_audit_chained(
+    seq: u64,
+    entry: &AuditEntry,
+    prev_hash: &[u8; 32],
+    out: &mut [u8],
+) -> Result<(usize, [u8; 32]), EncodeError> {
     let (summary, truncated) = truncate_summary(&entry.summary);
-    let flags = if truncated { FLAG_SUMMARY_TRUNCATED } else { 0 };
+    let flags = FLAG_HASH_CHAIN | if truncated { FLAG_SUMMARY_TRUNCATED } else { 0 };
 
     let mut frame = [0u8; MAX_RECORD];
     let mut w = Writer::new(&mut frame);
@@ -293,7 +332,10 @@ pub fn encode_audit(seq: u64, entry: &AuditEntry, out: &mut [u8]) -> Result<usiz
     w.write_varint(summary.len() as u64)?;
     w.write(summary.as_bytes())?;
 
-    let payload_len = w.pos.checked_sub(HEADER_LEN).ok_or(EncodeError::TooLarge)?;
+    let fields_len = w.pos.checked_sub(HEADER_LEN).ok_or(EncodeError::TooLarge)?;
+    let payload_len = fields_len
+        .checked_add(HASH_LEN)
+        .ok_or(EncodeError::TooLarge)?;
     if payload_len > MAX_PAYLOAD {
         return Err(EncodeError::TooLarge);
     }
@@ -303,7 +345,17 @@ pub fn encode_audit(seq: u64, entry: &AuditEntry, out: &mut [u8]) -> Result<usiz
         .ok_or(EncodeError::TooLarge)?
         .copy_from_slice(&(payload_len as u16).to_le_bytes());
 
-    // CRC phủ header (đã có len) + payload.
+    let hash = {
+        let header = w.buf.get(..HEADER_LEN).ok_or(EncodeError::TooLarge)?;
+        let fields = w
+            .buf
+            .get(HEADER_LEN..HEADER_LEN + fields_len)
+            .ok_or(EncodeError::TooLarge)?;
+        chain_hash(prev_hash, header, fields)
+    };
+    w.write(&hash)?;
+
+    // CRC phủ header (đã có len) + payload (fields + hash).
     let crc = {
         let covered = w.buf.get(..w.pos).ok_or(EncodeError::TooLarge)?;
         crc32(covered)
@@ -317,7 +369,7 @@ pub fn encode_audit(seq: u64, entry: &AuditEntry, out: &mut [u8]) -> Result<usiz
     let dst = out.get_mut(..total).ok_or(EncodeError::BufferTooSmall)?;
     let src = w.buf.get(..total).ok_or(EncodeError::TooLarge)?;
     dst.copy_from_slice(src);
-    Ok(total)
+    Ok((total, hash))
 }
 
 /// Bộ đọc payload an toàn: mọi thao tác trả `None` thay vì panic khi thiếu byte/vượt trần.
@@ -419,11 +471,16 @@ fn decode_payload(payload: &[u8]) -> Option<AuditEntry> {
     })
 }
 
-/// Giải mã một khung audit. Trả `(record_seq, entry)` hoặc `None` nếu magic/ver/flags/len/CRC/
-/// payload không hợp lệ. An toàn với mọi byte đầu vào (không panic).
-///
-/// Chỉ đọc `HEADER_LEN + len + 4` byte đầu của `record`; byte thừa (nếu có) bị bỏ qua.
-pub fn decode_audit(record: &[u8]) -> Option<(u64, AuditEntry)> {
+/// Bản ghi đã giải mã nhưng chưa kiểm chuỗi (cần `prev_hash`).
+struct ParsedRecord<'a> {
+    seq: u64,
+    entry: AuditEntry,
+    payload_fields: &'a [u8],
+    hash: Option<[u8; 32]>,
+}
+
+/// Giải mã khung và tách hash chuỗi (nếu có); kiểm magic/ver/flags/len/CRC/payload.
+fn parse_record(record: &[u8]) -> Option<ParsedRecord<'_>> {
     if record.len() < HEADER_LEN + TRAILER_LEN {
         return None;
     }
@@ -434,7 +491,7 @@ pub fn decode_audit(record: &[u8]) -> Option<(u64, AuditEntry)> {
         return None;
     }
     let flags = *record.get(5)?;
-    if flags & !FLAG_SUMMARY_TRUNCATED != 0 {
+    if flags & !(FLAG_SUMMARY_TRUNCATED | FLAG_HASH_CHAIN) != 0 {
         return None;
     }
     let payload_len = {
@@ -455,8 +512,33 @@ pub fn decode_audit(record: &[u8]) -> Option<(u64, AuditEntry)> {
     if crc32(record.get(..crc_off)?) != stored_crc {
         return None;
     }
-    let entry = decode_payload(record.get(HEADER_LEN..crc_off)?)?;
-    Some((record_seq, entry))
+    let payload = record.get(HEADER_LEN..crc_off)?;
+    let (fields, hash) = if flags & FLAG_HASH_CHAIN != 0 {
+        if payload.len() < HASH_LEN {
+            return None;
+        }
+        let split = payload.len() - HASH_LEN;
+        let hash_bytes: [u8; 32] = payload.get(split..)?.try_into().ok()?;
+        (payload.get(..split)?, Some(hash_bytes))
+    } else {
+        (payload, None)
+    };
+    let entry = decode_payload(fields)?;
+    Some(ParsedRecord {
+        seq: record_seq,
+        entry,
+        payload_fields: fields,
+        hash,
+    })
+}
+
+/// Giải mã một khung audit. Trả `(record_seq, entry)` hoặc `None` nếu magic/ver/flags/len/CRC/
+/// payload không hợp lệ. Không kiểm liên kết chuỗi (việc của [`recover`]).
+///
+/// Chỉ đọc `HEADER_LEN + len + 4` byte đầu của `record`; byte thừa (nếu có) bị bỏ qua.
+pub fn decode_audit(record: &[u8]) -> Option<(u64, AuditEntry)> {
+    let parsed = parse_record(record)?;
+    Some((parsed.seq, parsed.entry))
 }
 
 /// Đọc tối đa `buf.len()` byte tại `off`, lặp qua các lần đọc ngắn; dừng ở EOF/lỗi.
@@ -483,13 +565,17 @@ fn read_full<R: AuditRead + ?Sized>(reader: &mut R, off: u64, buf: &mut [u8]) ->
 
 /// Kết quả kiểm một ứng viên khung bắt đầu bằng magic.
 enum FrameCheck {
-    Valid { seq: u64, total: usize },
+    Valid {
+        seq: u64,
+        total: usize,
+        hash: Option<[u8; 32]>,
+    },
     Corrupt,
     Skip,
 }
 
 /// `buf` bắt đầu tại magic; trả kết quả phân loại mà không panic.
-fn check_frame(buf: &[u8]) -> FrameCheck {
+fn check_frame(buf: &[u8], prev_hash: &[u8; 32]) -> FrameCheck {
     if buf.len() < HEADER_LEN + TRAILER_LEN {
         return FrameCheck::Skip;
     }
@@ -505,8 +591,21 @@ fn check_frame(buf: &[u8]) -> FrameCheck {
         // Thiếu byte (đuôi cụt): resync nhưng không tính `corrupt`.
         return FrameCheck::Skip;
     }
-    match decode_audit(&buf[..total]) {
-        Some((seq, _entry)) => FrameCheck::Valid { seq, total },
+    let frame = &buf[..total];
+    match parse_record(frame) {
+        Some(parsed) => {
+            if let Some(hash) = parsed.hash {
+                let header = &frame[..HEADER_LEN];
+                if chain_hash(prev_hash, header, parsed.payload_fields) != hash {
+                    return FrameCheck::Corrupt;
+                }
+            }
+            FrameCheck::Valid {
+                seq: parsed.seq,
+                total,
+                hash: parsed.hash,
+            }
+        }
         // CRC sai, flags lạ, hoặc payload hỏng.
         None => FrameCheck::Corrupt,
     }
@@ -514,8 +613,10 @@ fn check_frame(buf: &[u8]) -> FrameCheck {
 
 /// Quét file audit append-only dài `file_len` byte và trả trạng thái phục hồi.
 ///
-/// Đọc theo khối ≤ [`SCAN_BLOCK`] (mỗi khung ≤ [`MAX_RECORD`]); khi gặp magic/ver/len/CRC sai
-/// hoặc thiếu byte thì resync tiến từng byte tới magic kế tiếp. `next_seq = max(valid seq) + 1`
+/// Đọc theo khối ≤ [`SCAN_BLOCK`] (mỗi khung ≤ [`MAX_RECORD`]); kiểm CRC, và với bản ghi có
+/// [`FLAG_HASH_CHAIN`] thì kiểm hash nối tiếp `prev_hash` (bản ghi legacy không hash vẫn được
+/// nhận nhưng không nối chuỗi). Khi gặp magic/ver/len/CRC/hash sai hoặc thiếu byte thì resync
+/// tiến từng byte tới magic kế tiếp. `next_seq = max(valid seq) + 1`
 /// (file rỗng ⇒ 1); `torn_tail = last_valid_end < file_len`; `corrupt` đếm khung có magic,
 /// version và `len` hợp lệ, đủ byte nhưng CRC/payload sai (đuôi cụt không tính). Không cấp phát
 /// theo `file_len` và không panic với file rỗng, toàn rác hay dữ liệu ngẫu nhiên.
@@ -525,6 +626,7 @@ pub fn recover<R: AuditRead + ?Sized>(reader: &mut R, file_len: u64) -> Recovery
     let mut corrupt: u32 = 0;
     let mut last_valid_end: u64 = 0;
     let mut scan_off: u64 = 0;
+    let mut tail_hash = GENESIS_HASH;
     let mut scan_buf = [0u8; SCAN_BLOCK];
     let mut rec_buf = [0u8; MAX_RECORD];
 
@@ -543,8 +645,11 @@ pub fn recover<R: AuditRead + ?Sized>(reader: &mut R, file_len: u64) -> Recovery
             let rec_off = scan_off + i as u64;
             let avail = (file_len - rec_off).min(MAX_RECORD as u64) as usize;
             let rec_n = read_full(reader, rec_off, &mut rec_buf[..avail]);
-            match check_frame(&rec_buf[..rec_n]) {
-                FrameCheck::Valid { seq, total } => {
+            match check_frame(&rec_buf[..rec_n], &tail_hash) {
+                FrameCheck::Valid { seq, total, hash } => {
+                    if let Some(next_hash) = hash {
+                        tail_hash = next_hash;
+                    }
                     valid_records = valid_records.saturating_add(1);
                     if seq > last_seq {
                         last_seq = seq;
@@ -580,5 +685,6 @@ pub fn recover<R: AuditRead + ?Sized>(reader: &mut R, file_len: u64) -> Recovery
         next_seq: last_seq.saturating_add(1),
         torn_tail: last_valid_end < file_len,
         corrupt,
+        tail_hash,
     }
 }

@@ -17,11 +17,13 @@ pub mod fs;
 pub mod gateway;
 pub mod live;
 pub mod policy;
+mod sha256;
 pub mod store;
 
 pub use audit_store::{
-    crc32, decode_audit, encode_audit, recover, AuditRead, EncodeError, Recovery,
-    FLAG_SUMMARY_TRUNCATED, HEADER_LEN, MAX_RECORD, MAX_SUMMARY_BYTES,
+    crc32, decode_audit, encode_audit, encode_audit_chained, recover, AuditRead, EncodeError,
+    Recovery, FLAG_HASH_CHAIN, FLAG_SUMMARY_TRUNCATED, GENESIS_HASH, HEADER_LEN, MAX_RECORD,
+    MAX_SUMMARY_BYTES,
 };
 pub use demo::{CommandSink, DemoWorkspace, SHELL_MAX_LINE_BYTES};
 pub use fs::{FilesService, FsEntry, FsError, FsKind, FsRequest, FsSink, FsVidl};
