@@ -17,11 +17,19 @@
 # 1. build `vifast-kbin-ktest` (`--features suite-base`, release, `lto = true` — **đúng** cấu hình
 #    ảnh sản phẩm) rồi đọc `RING`/`HEADS`/`COUNTS` bằng `llvm-nm` của rustc hiện hành;
 # 2. QEMU (`-machine virt,aia=none,aclint=on -bios OpenSBI -kernel ảnh`, `qemu_guard.sh` theo
-#    `D2-116`) mở **monitor HMP** trên unix socket + serial ra tệp; kernel riscv64 **identity-map**
-#    `0x8020_0000` (`plat-riscv64/src/mmu.rs`) ⇒ `PA == VA` của ký hiệu;
-# 3. `pmemsave_ring.py` chờ **hai** mốc serial (`ok 42` = **trước** pha core, `ok 59` = **cuối**
-#    pha core — nơi `Machine` chạy thật và hook trace ghi), mỗi mốc gửi
-#    `pmemsave <pa> <n> <tệp>` cho `RING`/`HEADS`/`COUNTS` ⇒ QEMU **tự ghi** RAM ra tệp;
+#    `D2-116`) mở **monitor HMP** + **gdbstub** trên unix socket, serial ra tệp, `-S` (khách chờ
+#    gdb `c`); kernel riscv64 **identity-map** `0x8020_0000` (`plat-riscv64/src/mmu.rs`) ⇒
+#    `PA == VA` của ký hiệu;
+# 3. `pmemsave_ring.py` nối **gdbstub** từ sớm, đặt hai breakpoint tại đúng hai điểm kiểm (ngay
+#    sau `ok 42` — trước mọi bản ghi của pha core — và ngay sau `ok 59` — trước `mem_phase`/
+#    `smp_suite`), mỗi điểm dừng gửi `pmemsave <pa> <n> <tệp>` cho `RING`/`HEADS`/`COUNTS` ⇒
+#    QEMU **tự ghi** RAM ra tệp (VM đang bị gdbstub dừng ⇒ ảnh chụp nguyên tử). **KT-834**: chờ
+#    marker serial rồi mới `stop` là race — dưới `-icount` khách chạy 20 TAP pha core trong ~80 ms
+#    host, host thấy `ok 42` khi khách đã ở `ok 45`; khi trễ hơn, ảnh chụp `b` rơi vào TAP 67
+#    `smp 4 hart preemptive` (`Machine::set_harts(4)` trên `-smp 1` ⇒ 8 bản ghi/hart cho hart
+#    1..3) hoặc cả hai marker cùng xả vào tệp trước ảnh chụp đầu (`HEADS[0]` không tăng).
+#    Breakpoint gdbstub bỏ hẳn race; cửa sổ serial (`ok 42` có / `ok 43` chưa; `ok 59` có /
+#    `ok 60` chưa) được kiểm ngay tại điểm dừng;
 # 4. kiểm tệp: vùng `[__corespace_start, __corespace_end)` chứa cả ba ký hiệu; `count =
 #    min(head, PER_HART)`; `head` **tăng** giữa hai ảnh chụp (ring sống); bản ghi 32 B giải mã
 #    được bằng `tools/vifast-trace.py` (đúng `spec/abi.toml [trace]`);
@@ -200,12 +208,13 @@ pmemsave_red_selftest() {
         _bad "âm (thieu-meta-b): ĐỎ nhưng lý do SAI: $(printf '%s' "$out" | tail -1)"
     fi
 
-    # (10) KT-833: `pmemsave_ring.py` nối monitor sớm + retry (fake monitor socket
-    # xuất hiện muộn 0,6 s; bản cũ nối-sau-marker chết ngay lần nối đầu).
+    # (10) KT-833/KT-834: `pmemsave_ring.py` nối gdbstub + monitor sớm (socket muộn 0,6 s),
+    # đặt breakpoint trước khi chạy, dừng đúng hai điểm, pmemsave qua HMP khi VM dừng, gỡ +
+    # single-step + chạy tiếp; ca âm cửa sổ serial (đã có `ok 43` tại điểm dừng) phải ĐỎ.
     if out="$(python3 "$HERE/pmemsave_ring.py" --selftest 2>&1)"; then
-        _ok "build (kt833-monitor-muon): $(printf '%s' "$out" | tail -1)"
+        _ok "build (kt833-monitor-muon + kt834-gdbstub-dung-diem): $(printf '%s' "$out" | tail -1)"
     else
-        _bad "build (kt833-monitor-muon): tự-test py ĐỎ — $(printf '%s' "$out" | tail -1)"
+        _bad "build (kt833-monitor-muon + kt834-gdbstub-dung-diem): tự-test py ĐỎ — $(printf '%s' "$out" | tail -1)"
     fi
 
     echo
@@ -219,6 +228,7 @@ LOG="$OUT/pmemsave-riscv64.log"
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/kt408b.XXXXXX")" || die "không tạo được thư mục tạm"
 SERIAL="$SCRATCH/serial.log"
 SOCK="$SCRATCH/mon.sock" # tên ngắn: unix socket macOS giới hạn 104 byte
+GDB="$SCRATCH/gdb.sock"  # gdbstub: điểm dừng xác định (KT-834)
 QLOG="$SCRATCH/qemu.log"
 PY_PID=""
 trap 'if [ -n "$PY_PID" ]; then kill "$PY_PID" 2>/dev/null || true; fi' EXIT INT TERM HUP
@@ -291,7 +301,9 @@ HEADS_PA="$(sym 'kernel_ring5HEADS$')"
 COUNTS_PA="$(sym 'kernel_ring6COUNTS$')"
 CS_START="$(sym '__corespace_start$')"
 CS_END="$(sym '__corespace_end$')"
-for v in RING_PA HEADS_PA COUNTS_PA CS_START CS_END; do
+BP_A="$(sym 'ktest_bridge11link_report$')" # ngay sau ok 42, trước bản ghi ring đầu của pha core
+BP_B="$(sym 'ktest_mem9mem_phase$')"       # ngay sau ok 59, trước mem_phase/smp_suite
+for v in RING_PA HEADS_PA COUNTS_PA CS_START CS_END BP_A BP_B; do
     [ -n "${!v}" ] || die "thiếu ký hiệu $v trong ảnh — ring KHÔNG có trong RAM (xem $SYMS)"
 done
 hex2dec() { printf '%d' "0x$1"; }
@@ -301,6 +313,7 @@ COUNTS_D="$(hex2dec "$COUNTS_PA")"
 CS_START_D="$(hex2dec "$CS_START")"
 CS_END_D="$(hex2dec "$CS_END")"
 echo "# sym: RING=0x$RING_PA HEADS=0x$HEADS_PA COUNTS=0x$COUNTS_PA"
+echo "# sym checkpoint (gdbstub): A(link_report)=0x$BP_A B(mem_phase)=0x$BP_B"
 echo "# sym: .corespace=[0x$CS_START, 0x$CS_END) = $((CS_END_D - CS_START_D)) B"
 in_cs() {
     local a="$1" n="$2" name="$3"
@@ -319,21 +332,24 @@ echo "# sym: RING ⊂ HEADS ⊂ COUNTS đều trong .corespace ⇒ ring ở đú
 QG_LOG="$SCRATCH/qemu-guard.log"
 qg_init || die "qemu_guard: không khởi tạo được (thiếu perl?) — OD-K6-6"
 
-echo "# boot QEMU (+monitor HMP) — pmemsave vùng liền nhau RING|HEADS|COUNTS ($BLOB_BYTES B, VM stop/cont)"
-echo "# tại hai mốc serial: 'ok 42' (trước pha core) và 'ok 59' (cuối pha core)"
+echo "# boot QEMU (-S + monitor HMP + gdbstub) — pmemsave vùng liền nhau RING|HEADS|COUNTS ($BLOB_BYTES B)"
+echo "# hai điểm dừng gdbstub: link_report (sau 'ok 42', trước pha core) và mem_phase (sau 'ok 59', trước smp_suite)"
 echo "# cmd: $QEMU -machine virt,aia=none,aclint=on -bios $SBI -kernel $IMAGE -display none"
-echo "#      -serial file:$SERIAL -monitor unix:$SOCK,server=on,wait=off -no-reboot"
+echo "#      -serial file:$SERIAL -monitor unix:$SOCK,server=on,wait=off -gdb unix:$GDB,server=on,wait=off -S -no-reboot"
 echo "#      -cpu rv64 -m 128M -smp 1 -icount shift=6"
 python3 -u "$HERE/pmemsave_ring.py" \
-    --sock "$SOCK" --serial "$SERIAL" --out "$SCRATCH" \
+    --sock "$SOCK" --gdb "$GDB" --serial "$SERIAL" --out "$SCRATCH" \
     --blob "$RING_D:$BLOB_BYTES" --ring-size "$RING_BYTES" \
     --heads-size 64 --counts-size 64 \
-    --marker '^ok 42 ' --tag a --marker '^ok 59 ' --tag b --timeout 20 &
+    --checkpoint "a:0x$BP_A" --checkpoint "b:0x$BP_B" \
+    --expect-present 'a=^ok 42 ' --expect-absent 'a=^ok 43 ' \
+    --expect-present 'b=^ok 59 ' --expect-absent 'b=^ok 60 ' --timeout 20 &
 PY_PID=$!
 
 qg_boot "$QLOG" "$TIMEOUT_DS" "$QEMU" \
     -machine virt,aia=none,aclint=on -bios "$SBI" -kernel "$IMAGE" \
     -display none -serial "file:$SERIAL" -monitor "unix:$SOCK,server=on,wait=off" \
+    -gdb "unix:$GDB,server=on,wait=off" -S \
     -no-reboot -cpu rv64 -m 128M -smp 1 -icount shift=6
 BOOT_RC=$?
 echo "# boot rc=$BOOT_RC (124 = hết ngân sách $((TIMEOUT_DS / 10)) s — ảnh test kết thúc bằng PANIC có chủ đích)"
