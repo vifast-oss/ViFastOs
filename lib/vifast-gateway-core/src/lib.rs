@@ -11,6 +11,7 @@
 
 extern crate alloc;
 
+pub mod audit_store;
 pub mod demo;
 pub mod fs;
 pub mod gateway;
@@ -18,9 +19,13 @@ pub mod live;
 pub mod policy;
 pub mod store;
 
+pub use audit_store::{
+    crc32, decode_audit, encode_audit, recover, AuditRead, EncodeError, Recovery,
+    FLAG_SUMMARY_TRUNCATED, HEADER_LEN, MAX_RECORD, MAX_SUMMARY_BYTES,
+};
 pub use demo::{CommandSink, DemoWorkspace, SHELL_MAX_LINE_BYTES};
 pub use fs::{FilesService, FsEntry, FsError, FsKind, FsRequest, FsSink, FsVidl};
 pub use gateway::{AppBackend, BackendTextOutcome, ClientMirror, Delivery, Gateway, MAX_EVENT_LOG};
 pub use live::LiveGuestWorkspace;
-pub use policy::{ActorScope, AuditEntry, AuditOutcome, Decision, Policy};
+pub use policy::{ActorScope, AuditEntry, AuditOutcome, AuditSink, Decision, Policy};
 pub use store::{Mutation, TreeStore};
