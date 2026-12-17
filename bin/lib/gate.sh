@@ -232,6 +232,9 @@ do_gate_fast() {
     # `vifast-uigw hub --desktop-relay` + WS Node (`test/boot/desktop-sync.sh`, 15 checks).
     # Cùng làn `sau6`, chạy ngay sau desktop id 55 (tuần tự trong làn); id 57 trống.
     lane_step sau6 57 "QEMU desktop sync (KT-831)" step_desktop_sync
+    # **`KT-742` B4** — audit bền trên `fssrv`: 2 boot `product-desktop` cùng đĩa (10 TAP)
+    # + marker `audit-durable`; cùng làn `sau6`, sau desktop-sync; id 65 trống.
+    lane_step sau6 65 "QEMU audit persist (KT-742)" step_audit_persist
     # **`KT-473c`** (`D2-324`) — khoá chống hồi quy bộ lập lịch **SMP thật**: `-smp 1/2/4` trên
     # ảnh `product-smp` (`u_harts>=2`, `switch>=1`, `refuse=0`, `# tlb: acks>0 timeouts=0`) +
     # ca âm `single-hart` phải đỏ ở `u_harts>=2`. Cùng làn `sau6` (mở QEMU), đăng ký **cuối**

@@ -89,6 +89,9 @@ step_desktop() { bash "$V2_ROOT/test/boot/desktop.sh"; }
 # **`KT-831` A4** — e2e đồng bộ 2 chiều Native ↔ Web/Agent (15 checks): boot `product-desktop`
 # qua serial TCP + relay hub + WS Node; kiểm Policy/Confirm/Audit/Lease, delta reconnect, heap 64K.
 step_desktop_sync() { bash "$V2_ROOT/test/boot/desktop-sync.sh"; }
+# **`KT-742` B4** — audit bền trên `fssrv`: 2 boot `product-desktop` cùng đĩa, audit seq bền
+# qua reboot + marker `audit-durable`; 10 TAP check.
+step_audit_persist() { bash "$V2_ROOT/test/boot/audit-persist.sh"; }
 # **KT-451 / `D2-318`** — hook IOMMU (bốn syscall `IOSpace.*`/`Frame.*Io`) do **U-mode thật** gọi
 # trên QEMU `-device virtio-iommu-pci` (~25 s) + ca âm DMA `canary_intact=1`.
 step_iommu_user() { bash "$V2_ROOT/test/boot/iommu-user.sh"; }
