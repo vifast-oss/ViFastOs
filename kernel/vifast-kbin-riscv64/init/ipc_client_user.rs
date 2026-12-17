@@ -95,9 +95,9 @@ const METHOD_SUSPEND: u32 = vifast_abi::TCB_SUSPEND;
 const SUSPEND_MODE_ABORT: u64 = 0;
 const SUSPEND_MODE_DEFER: u64 = 1;
 /// **KT-290** — VA cố định của trang IPC buffer (loader map `R|W|U|NX` cho mọi ELF U-mode).
-const IPC_BUF_VA: u64 = 0x4002_0000;
+const IPC_BUF_VA: u64 = 0x400E_0000;
 /// **KT-290** — VA **ngoài** frame IPC buffer (trang kế, chưa map) — ca âm fail-closed.
-const IPC_BUF_VA_OUTSIDE: u64 = 0x4002_1000;
+const IPC_BUF_VA_OUTSIDE: u64 = 0x400E_1000;
 
 /// **KT-309** — slot cap `Frame` **có** `RIGHT_GRANT` (nguồn extra cap đi qua IPC buffer).
 const SLOT_FRAME_GRANT: u64 = 5;
