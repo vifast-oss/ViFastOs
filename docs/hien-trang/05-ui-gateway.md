@@ -57,10 +57,12 @@ và có thể preempt writer lease; kênh relay là `Actor::Agent(1)` (phải xi
 theo prompt và ngân sách heap guest 64 KiB; harness `test/boot/desktop-sync.sh` là bằng chứng e2e 2 mặt,
 `test/boot/desktop.sh` giữ hồi quy renderer — chi tiết ở [`agent/JOURNAL/kt831-desktop-dong-bo-20261217.md`](../../agent/JOURNAL/kt831-desktop-dong-bo-20261217.md).
 
-**Phạm vi trung thực**: panel **Files** trên `product-desktop` dùng node **fixture trong RAM**, **không**
-đọc/ghi đĩa thật; nối `fs_qemu` qua IPC [`fs.vidl`](../../spec/protocols/fs.vidl) (list/open/delete bền qua
-boot) là task đề xuất **`KT-835`**, cùng cụm `KT-742` (audit bền trên `fssrv`). Không thêm rig `fsbridge`
-vào `product-desktop` (tốn slot/init page); client `fs.vidl` sẽ nằm trong tiến trình guest hiện có.
+**Phạm vi trung thực**: **`KT-742`** đã nối audit bền qua [`fs.vidl`](../../spec/protocols/fs.vidl) (endpoint 31 +
+Frame 32; `audit-persist.sh` 10/10 qua 2 boot; T2 107 bước). Panel **Files** trên main **vẫn** dùng node
+**fixture trong RAM**, **không** đọc/ghi đĩa thật; nối `fs_qemu` cho Files (list/open/delete bền qua boot) là
+**`KT-835`** — WIP nhánh `task/kt835`, xanh standalone 16/16 + 10/10 + 15/15, **chưa merge main** (chưa có
+dòng QUEUE). Không thêm rig `fsbridge` vào `product-desktop` (tốn slot/init page); client `fs.vidl` nằm trong
+tiến trình guest hiện có.
 
 ## 4. Kênh phản hồi về kernel (Demand Ticket)
 
