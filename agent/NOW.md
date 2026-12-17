@@ -2,12 +2,12 @@
 
 > Tệp tầng 1 (đọc cùng `AGENTS.md` và `agent/STATE.md`). Chi tiết dài xem `docs/ROADMAP.md` và `agent/DEMAND.md`.
 
-## Trạng thái & kế hoạch tiếp theo (2026-12-17)
+## Trạng thái & kế hoạch tiếp theo (2026-12-18)
 
-- **Tiến độ**: U1 DONE; U2 xong trừ `KT-742` (READY); U3 xong `KT-829`, `KT-830` — **`KT-831` đang hoàn tất**; `KT-732` BLOCKED. T2 `gate --fast` PASS `105/105` tại `c279b3c0` (1001425 ms, `inputs=ce2aa03205e6af0d`, `dirty=0`; `desktop.sh` 15/15).
-- **Bằng chứng chưa sạch**: `nightly --core` gần nhất FAIL ở `ae0e9bbb` (mutation rc=143 ở 2295 s — nghi timeout ngoài 3600 s; L1/Miri PASS); `nightly --soak` FAIL 2/2 ở `d0d51568` bước 7 `pmemsave-ring` (standalone 9/10 PASS, parent `6c2f80f6` cũng 9/10 — flake tiền tồn tại, cần điều tra gốc rễ).
+- **Tiến độ**: U1 DONE; U2 xong trừ `KT-742` (READY); U3 xong `KT-829`, `KT-830`, **`KT-831` DONE**; `KT-834` DONE (`8aa24a4a`); `KT-732` BLOCKED. T2 `gate --fast` PASS `106/106` tại `ab224842` (1056609 ms, `inputs=fba7ad11d9b78abf`, `dirty=0`; `desktop.sh` 15/15; `desktop-sync.sh` 15/15); `check` PASS (204833 ms).
+- **Bằng chứng sạch**: `nightly --core` PASS 3/3 `@cabcf540` (L1 567 s, Miri 775 s, đột biến 2832 s, `dirty=0`); `nightly --soak` PASS 7/7 `@a2e49324` (171/355/505/500 s + 8/6/8 s, `dirty=0`; bước 7 `pmemsave-ring` PASS); cùng `inputs=fba7ad11d9b78abf`.
 - **Kế hoạch tinh chỉnh** (antigravity-planner/Agent 0, conversation `5d121a3c-6f1c-4971-bd68-0f8de6b52d21`, 602,7 s): [`ke-hoach-kt831-tiep-theo-20261217.md`](JOURNAL/ke-hoach-kt831-tiep-theo-20261217.md). Thứ tự: (1) đóng KT-831 — A2 gỡ lease bypass `Local` + `tree_mut` + 4 test đỏ-trước → A3 tick TTL/coalescing 64 KiB/marker `[UIGW]` → A4 `desktop-sync.sh` 15 checks + gate 106 bước; (2) điều tra/vá `pmemsave-ring` (đề xuất `KT-834`); (3) T2 + `nightly --core` + `--soak` sạch cùng inputs; (4) `KT-742` + `KT-835` (Files thật trên `fssrv`); (5) U4→U6 (chuột `DM-15`, `Ctrl-C`/resize `DM-04`, mạng `DM-07`, K6 `N1`/`N3`).
-- **Giới hạn đã biết**: panel Files trong `product-desktop` hiện là node fixture (`hello.txt`/`notes.txt`), chưa nối `fssrv` — tách `KT-835`; `Gateway::tick()` chưa được gọi trong guest; lease `Local` đang được miễn trừ trong `gateway.rs`.
+- **Giới hạn đã biết**: panel Files trong `product-desktop` hiện là node fixture (`hello.txt`/`notes.txt`), chưa nối `fssrv` — tách `KT-835`; marker `native sel` có thể dính cuối dòng shell (relay vẫn giữ vì bắt đầu `#`); KT-742 B1 codec sẵn sàng trong worktree sạch, B3 cần kernel rig (`proc_termsrv`+`proc_boot`) và T2/nightly mới; T0 đỏ ở `vifast-programs` do lỗi host-test no_std có sẵn (không phải cổng).
 - **Đã dừng**: 8 vòng lặp bash nền treo (`while pgrep -f "vifast gate"` tự khớp chính nó); không còn gate/QEMU nào chạy. Hai worktree còn lại (`/private/tmp/wt-parent`, `/Users/mps/dvchd/wt-x86-uart`) đang rảnh, dọn sau.
 
 ## Trọng tâm hiện tại

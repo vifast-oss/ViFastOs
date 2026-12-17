@@ -48,6 +48,20 @@ dựng ảnh `product-all`, đĩa raw bền (đĩa đã có thì **không** form
 `Processes` có `Dừng` (`kill`), panel `Ứng dụng` (`*.elf` → `Chạy (spawn)`). `Local` tự xin writer lease;
 `Agent`/`Remote` vẫn phải qua `NeedsConfirmation` cho `rm`/`mv`/`write`/`truncate`/`kill`/`reboot`/`shutdown`…
 
+**U3 — `product-desktop` (KT-829..KT-831) — đồng bộ Native ↔ Web/Agent**: ảnh `product-desktop` chạy
+`termsrv` trong guest với `GuestDesktop`; terminal thật của shell, panel Files (node **fixture**
+`hello.txt`/`notes.txt` trong RAM) và cây ngữ nghĩa đồng bộ hai chiều qua relay `hub --desktop-relay`
+(WebSocket) theo khung COBS. `Actor::Local` (bàn phím/màn hình native) là người duy nhất duyệt `Confirm`
+và có thể preempt writer lease; kênh relay là `Actor::Agent(1)` (phải xin lease; `delete`/`mv`/`write` qua
+`NeedsConfirmation` → Confirm native; audit đủ chuỗi). `KT-831` chốt event log compact, delta terminal
+theo prompt và ngân sách heap guest 64 KiB; harness `test/boot/desktop-sync.sh` là bằng chứng e2e 2 mặt,
+`test/boot/desktop.sh` giữ hồi quy renderer — chi tiết ở [`agent/JOURNAL/kt831-desktop-dong-bo-20261217.md`](../../agent/JOURNAL/kt831-desktop-dong-bo-20261217.md).
+
+**Phạm vi trung thực**: panel **Files** trên `product-desktop` dùng node **fixture trong RAM**, **không**
+đọc/ghi đĩa thật; nối `fs_qemu` qua IPC [`fs.vidl`](../../spec/protocols/fs.vidl) (list/open/delete bền qua
+boot) là task đề xuất **`KT-835`**, cùng cụm `KT-742` (audit bền trên `fssrv`). Không thêm rig `fsbridge`
+vào `product-desktop` (tốn slot/init page); client `fs.vidl` sẽ nằm trong tiến trình guest hiện có.
+
 ## 4. Kênh phản hồi về kernel (Demand Ticket)
 
 Khi triển khai `user/uigw` hoặc app thật trong ViFastOs mà gặp giới hạn ở kernel/ABI (ví dụ `MAX_PROCS = 6` ở `DM-02`, hoặc stream `term.vidl` ở `DM-04`), viết test đỏ-trước và ghi phiếu vào [`../../agent/DEMAND.md`](../../agent/DEMAND.md) trước khi đụng mã kernel.
@@ -85,4 +99,3 @@ và mọi mốc PPM cũ của ô vuông **không đổi**. `term.rs` giải **UT
 
 `user/uigw` **chưa cần**: mọi dữ liệu cần thiết đã đi qua console (shell là người đọc duy nhất) nên
 `DM-02` (slot tiến trình) vẫn để mở, chỉ kích hoạt khi cần stream/resize thật.
-
