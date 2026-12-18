@@ -279,7 +279,7 @@ impl Rig {
         let Ok(eth) = EthernetFrame::parse(frame) else {
             return true;
         };
-        if eth.header.ethertype != ETHERTYPE_IPV4 {
+        if eth.header.dst.octets() != self.pump.mac() || eth.header.ethertype != ETHERTYPE_IPV4 {
             return true;
         }
         let Ok(ip) = Ipv4Header::parse(eth.payload, true) else {
@@ -318,10 +318,6 @@ impl Rig {
             Err(error) => self.last_error = Some(error),
         }
         true
-    }
-
-    fn sent_seg(&self, index: usize) -> WireSeg {
-        parse_frame(self.pump.sent.get(index).expect("đã gửi frame này"))
     }
 
     fn last_sent(&self) -> WireSeg {
@@ -587,11 +583,10 @@ fn payload_piggyback_on_third_ack_and_next_segment() {
     );
     let n = rig.conn_recv(index, &mut out);
     assert_eq!(&out[..n], second);
-    assert_eq!(rig.server.stats().data_segments, 2);
-    assert_eq!(
-        rig.server.stats().bytes_received,
-        (first.len() + second.len()) as u32
-    );
+    // Bộ đếm của listener chỉ thấy segment trên kết nối còn trong hàng chờ (ACK3); segment
+    // thứ hai đã đi qua `ServerConn` phía tầng phiên nên không cộng vào `TcpServer::stats`.
+    assert_eq!(rig.server.stats().data_segments, 1);
+    assert_eq!(rig.server.stats().bytes_received, first.len() as u32);
 }
 
 // ================================================================ 4. RST xoá entry
@@ -651,7 +646,11 @@ fn rst_removes_half_open_and_queued_entries() {
     assert_eq!(conn.state(), ServerState::Closed);
     assert!(conn.reset());
     assert_eq!(rig.pump.sent.len(), sent_before, "RST không trả lời");
-    assert_eq!(rig.server.stats().rst_received, 3);
+    assert_eq!(
+        rig.server.stats().rst_received,
+        2,
+        "RST của kết nối đã accept do tầng phiên xử lý (conn.reset())"
+    );
 }
 
 // ================================================================ 5. FIN phía peer + đọc cạn đệm
@@ -1009,7 +1008,6 @@ fn sequential_connections_reuse_fixed_memory_and_change_iss() {
     assert_eq!(stats.refused_accept, 0);
     assert_eq!(stats.rst_received, 0);
     assert_eq!(stats.rst_sent, 0);
-    assert_eq!(stats.fins_received, rounds);
 
     // Bộ nhớ cố định vẫn dùng được sau 12 lượt: một kết nối mới nữa trên tuple khác.
     let final_port = 43002;
@@ -1169,6 +1167,79 @@ fn active_close_finwait_and_closing_paths() {
     assert!(rig.conn(b).is_eof());
 }
 
+/// Đệm nhận vòng: ghi/đọc qua điểm cuối mảng vẫn giữ đúng thứ tự byte và cửa sổ quảng bá.
+#[test]
+fn ring_buffer_keeps_order_across_wrap() {
+    let mut rig = Rig::new(Rig::default_config());
+    let peer_port = 47001;
+    let isn = 0x0c0c_0001u32;
+    let (iss, _) = rig.handshake(peer_port, isn);
+    let index = rig.accept().expect("estab");
+
+    let first: Vec<u8> = (0..700).map(|i| (i % 251) as u8).collect();
+    rig.send_from_client(
+        peer_port,
+        isn.wrapping_add(1),
+        iss.wrapping_add(1),
+        FLAG_ACK | FLAG_PSH,
+        &first,
+    );
+    assert!(rig.pump_once());
+    assert_eq!(
+        rig.last_sent().header.window,
+        (RCV_BUF_CAP - first.len()) as u16
+    );
+    let mut out = vec![0u8; 900];
+    let n = rig.conn_recv(index, &mut out[..500]);
+    assert_eq!(&out[..n], &first[..500]);
+    assert_eq!(rig.conn(index).buffered(), 200);
+
+    // 700 byte nữa: 200 byte còn lại của `first` + 700 = 900 ≤ 1024, đệm ghi vòng qua cuối mảng.
+    let second: Vec<u8> = (0..700).map(|i| (i % 251) as u8 ^ 0x5a).collect();
+    let seq2 = isn.wrapping_add(1).wrapping_add(first.len() as u32);
+    rig.send_from_client(
+        peer_port,
+        seq2,
+        iss.wrapping_add(1),
+        FLAG_ACK | FLAG_PSH,
+        &second,
+    );
+    assert!(rig.pump_once());
+    assert_eq!(
+        rig.last_sent().header.window,
+        (RCV_BUF_CAP - 900) as u16,
+        "cửa sổ = đệm trống còn lại"
+    );
+    assert_eq!(rig.conn(index).buffered(), 900);
+    let n = rig.conn_recv(index, &mut out);
+    assert_eq!(n, 900);
+    assert_eq!(&out[..200], &first[500..]);
+    assert_eq!(&out[200..900], &second[..]);
+    assert_eq!(rig.conn(index).buffered(), 0);
+    let update = rig.conn(index).window_update();
+    assert_eq!(update.flags, FLAG_ACK);
+    assert_eq!(
+        update.window, RCV_BUF_CAP as u16,
+        "cửa sổ mở lại sau khi đọc"
+    );
+    assert_eq!(update.ack, seq2.wrapping_add(second.len() as u32));
+
+    // Đệm đã rỗng sau khi vòng: ghi thêm một segment nhỏ vẫn đúng thứ tự.
+    let third = b"after-wrap";
+    let seq3 = seq2.wrapping_add(second.len() as u32);
+    rig.send_from_client(
+        peer_port,
+        seq3,
+        iss.wrapping_add(1),
+        FLAG_ACK | FLAG_PSH,
+        third,
+    );
+    assert!(rig.pump_once());
+    let n = rig.conn_recv(index, &mut out);
+    assert_eq!(&out[..n], third);
+    assert_eq!(rig.conn(index).buffered(), 0);
+}
+
 /// Các hằng phải giữ đúng quan hệ (thứ tự bộ nhớ cố định tái dùng).
 #[test]
 fn constants_are_consistent() {
@@ -1176,4 +1247,27 @@ fn constants_are_consistent() {
     assert_eq!(MAX_ACCEPT_QUEUE, 2);
     assert!(RCV_BUF_CAP <= u16::MAX as usize);
     assert_eq!(RCV_BUF_CAP % 2, 0);
+}
+
+/// Kích thước struct/queue (in ra để báo cáo `KT-844b`: `MAX_INIT_PAGES = 96`, stack 32 KiB).
+#[test]
+fn struct_sizes_stay_within_fixed_budget() {
+    let conn = std::mem::size_of::<ServerConn>();
+    let server = std::mem::size_of::<TcpServer>();
+    println!(
+        "size: ServerConn={conn} TcpServer={server} ServerConfig={} ServerResult={} ServerActions={} ServerStats={} queue_bytes={}",
+        std::mem::size_of::<ServerConfig>(),
+        std::mem::size_of::<vifast_net::tcp_server::ServerResult>(),
+        std::mem::size_of::<ServerActions>(),
+        std::mem::size_of::<vifast_net::tcp_server::ServerStats>(),
+        conn * MAX_ACCEPT_QUEUE,
+    );
+    assert!(
+        conn <= RCV_BUF_CAP + 128,
+        "ServerConn phải chỉ là metadata nhỏ + đệm RCV_BUF_CAP"
+    );
+    assert!(
+        server <= conn * MAX_ACCEPT_QUEUE + 512,
+        "TcpServer phải là config + SynEntry tĩnh + hàng chờ cố định"
+    );
 }

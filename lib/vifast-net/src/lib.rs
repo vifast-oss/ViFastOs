@@ -37,6 +37,7 @@
 //! | [`dns`] | DNS RFC 1035: query `A`, parse reply, giải nén tên có phát hiện vòng lặp |
 //! | [`tcp`] | header TCP 20 byte + checksum pseudo-header + máy trạng thái client (RFC 793) |
 //! | [`tcp_client`] | **KT-335** chính sách client TCP (bắt tay/gửi/nhận/đóng/retransmit) trên trait `Clock` + `Link` |
+//! | [`tcp_server`] | **KT-844a** TCP passive-open: `Listen` → `SynReceived` → `Established`, hàng chờ `accept` cố định (0 cấp phát) |
 //! | [`client`] | **KT-335b** nền chính sách mạng: trait `Clock`/`Link` (dùng lại), `RetryBudget` ba trần, `NetPeer`, `udp_frame`/`udp_send`/`udp_recv_until` |
 //! | [`dhcp_client`] | **KT-335b** DHCP client (DISCOVER/OFFER/REQUEST/ACK) trên `RetryBudget`, `DhcpLease` |
 //! | [`arp_client`] | **KT-335b** ARP request/reply + resolve (một request, fail-closed) |
@@ -73,6 +74,10 @@ pub mod tcp;
 /// **KT-335** chính sách **client TCP** — bắt tay/gửi/nhận/đóng + retransmit trên trait
 /// [`tcp_client::Clock`] + [`tcp_client::Link`] (D2-231: hết hai bản sao ở `vifast-plat-*`).
 pub mod tcp_client;
+/// **KT-844a** (`DM-07` phần 1) — TCP **passive-open**: `SynReceived` + hàng chờ `accept` cố
+/// định, `TcpServer`/`ServerConn`, 0 cấp phát, 0 `unsafe`; `user/netsrv` (`KT-844b`) chỉ còn
+/// demux 4-tuple + ánh xạ vào `SocketServer`.
+pub mod tcp_server;
 pub mod udp;
 /// **KT-335b** UDP send/recv/echo dùng chung 3 arch.
 pub mod udp_client;
