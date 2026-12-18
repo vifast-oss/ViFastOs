@@ -1218,6 +1218,14 @@ impl GuestDesktop {
             self.editor.status = "lease";
             return false;
         }
+        // **`KT-849`** — không có thay đổi kể từ lần mở/lưu trước ⇒ không cần ghi fs (0 IPC):
+        // 10 chu kỳ mở/lưu/đóng của `editor.sh` phải xong trong TTL lease 15 s; mỗi lệnh lưu cũ
+        // tốn 1 IPC đọc kiểm tồn tại + 1 IPC ghi, dưới tải hai IPC đó làm chuỗi vượt TTL ⇒
+        // gateway cấp lại lease ⇒ cấp phát audit ⇒ heap tăng (check 11 đỏ).
+        if !self.editor.dirty {
+            self.editor.status = "saved";
+            return true;
+        }
         let mut name_buf = [0u8; EDITOR_PATH_MAX];
         let len = self.editor.path_len;
         name_buf[..len].copy_from_slice(&self.editor.path[..len]);
@@ -1228,14 +1236,22 @@ impl GuestDesktop {
         // **`KT-843`** — tệp có thể đã bị xoá từ shell trong lúc Editor mở (DM-06): kiểm tồn
         // tại trước khi ghi; thiếu ⇒ `missing`, **không** recreate tệp một cách im lặng.
         let mut probe = [0u8; EDITOR_MAX];
-        let exists = match self.gw.backend_mut().read_file_into(name, &mut probe) {
-            Ok(_) | Err(FsError::TooLarge) => true,
-            Err(_) => false,
+        let probe_len = match self.gw.backend_mut().read_file_into(name, &mut probe) {
+            Ok(n) => Some(n),
+            Err(FsError::TooLarge) => None,
+            Err(_) => {
+                self.editor.dirty = true;
+                self.editor.status = "missing";
+                return false;
+            }
         };
-        if !exists {
-            self.editor.dirty = true;
-            self.editor.status = "missing";
-            return false;
+        // **`KT-849`** — nội dung đã đúng như trên đĩa ⇒ khỏi ghi lại (vẫn đã kiểm tồn tại).
+        if let Some(n) = probe_len {
+            if &probe[..n] == self.editor.text.as_bytes() {
+                self.editor.dirty = false;
+                self.editor.status = "saved";
+                return true;
+            }
         }
         let result = self
             .gw

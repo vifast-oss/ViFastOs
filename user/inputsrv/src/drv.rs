@@ -23,7 +23,7 @@
 //!    `virtio-keyboard` thật không có `EV_REL`/`EV_ABS`). `select`/`subsel` ghi rồi **đọc lại
 //!    header**: view vắng = `(0,0,0)` ⇒ bỏ qua class đó; mismatch khác `(0,0,0)` ⇒ fail-closed
 //!    (`config_select`)
-//! 9) arm **8** đệm 8 B trên queue `event` rồi notify **một** lần (QEMU huỷ cả lô nếu thiếu đệm)
+//! 9) arm **16** đệm 8 B trên queue `event` rồi notify **một** lần (QEMU huỷ cả lô nếu thiếu đệm)
 //! ```
 //!
 //! # Bất biến giữ nguyên
@@ -45,8 +45,8 @@ use vifast_virtio::features::{
 use vifast_virtio::input::{
     decode_devids, decode_name, event_len, key_bit, negotiated_features, InputConfigHeader,
     InputDevIds, InputEvent, CFG_EV_BITS, CFG_HEADER_BYTES, CFG_ID_DEVIDS, CFG_ID_NAME,
-    CFG_SELECT_OFF, CFG_SUBSEL_OFF, CFG_U_BYTES, CFG_U_OFF, EVENT_BUFS, EVENT_BYTES,
-    MIN_QUEUE_SIZE, QUEUE_SIZE, Q_EVENT, Q_STATUS,
+    CFG_SELECT_OFF, CFG_SUBSEL_OFF, CFG_U_BYTES, CFG_U_OFF, EVENT_BYTES, MIN_QUEUE_SIZE,
+    QUEUE_SIZE, Q_EVENT, Q_STATUS,
 };
 /// Bốn mã loại sự kiện (`type` của `virtio_input_event`) — **tái xuất** từ crate thuần để
 /// `term.rs`/chương trình gọi không chép số (`D2-110A`).
@@ -67,8 +67,15 @@ pub const EV_BITS_BYTES: usize = CFG_U_BYTES;
 pub const RING_OFF: usize = 0x000;
 /// Offset ring queue `status` (LED) trong trang DMA.
 pub const STATUS_RING_OFF: usize = 0x200;
-/// Offset vùng đệm sự kiện (8 × 8 B) trong trang DMA.
+/// Offset vùng đệm sự kiện trong trang DMA.
 pub const BUF_OFF: usize = 0x400;
+/// **`KT-849`** — số đệm event driver **U-mode** arm cùng lúc: 16 = đúng cỡ `event` queue
+/// (và vừa khít `BUF_OFF..STATUS_BUF_OFF` của trang DMA 4 KiB). Gấp đôi
+/// [`vifast_virtio::input::EVENT_BUFS`] = 8 của đường kernel: dưới tải, `termsrv` có thể bị
+/// host treo vài trăm ms giữa hai lượt poll (render khung / IPC fs); QEMU huỷ **cả lô** khi
+/// thiếu đệm, nên 8 đệm không đủ chứa lô key-down+key-up của `sendkey alt-e` cùng phím kế
+/// (đo được: mất `alt-up` ⇒ Alt dính ⇒ mọi ký tự sau thành `ESC+chữ`).
+pub const EVENT_BUFS: usize = 16;
 /// Offset đệm sự kiện LED (8 B) của queue `status`.
 pub const STATUS_BUF_OFF: usize = 0x480;
 /// Cỡ queue `status` driver đặt (khác [`QUEUE_SIZE`] của queue `event`).
