@@ -784,3 +784,37 @@ fn codec_source_khong_dung_alloc_hay_unsafe() {
         );
     }
 }
+
+/// **`KT-846b`** — `take_buffered` giữ nguyên khung dở qua nhiều lượt đọc TCP (server guest):
+/// đọc nửa header ⇒ lấy phần dở ra; nối phần còn lại ⇒ khung hoàn chỉnh; đệm rỗng sau đó.
+#[test]
+fn take_buffered_giu_khung_do_qua_nhieu_luot_doc() {
+    let frame = raw_frame(true, 0, 0x2, Some([9, 8, 7, 6]), b"xin-chao-846b");
+    let mut buf = vec![0u8; 64];
+    let mut saved = vec![0u8; 64];
+    let mut dec = StreamDecoder::new(&mut buf, MaskPolicy::Require, 64);
+    let first = frame.len() / 2;
+    assert_eq!(dec.push(&frame[..first]), first);
+    let mut got: Vec<(bool, Opcode, Vec<u8>)> = Vec::new();
+    assert_eq!(
+        dec.drain(|f| got.push((f.fin, f.opcode, f.payload.to_vec()))),
+        Ok(0)
+    );
+    assert_eq!(dec.buffered(), first);
+    let n = dec.take_buffered(&mut saved);
+    assert_eq!(n, first);
+    assert_eq!(dec.buffered(), 0);
+    assert_eq!(dec.push(&saved[..n]), n);
+    assert_eq!(dec.push(&frame[first..]), frame.len() - first);
+    assert_eq!(
+        dec.drain(|f| got.push((f.fin, f.opcode, f.payload.to_vec()))),
+        Ok(1)
+    );
+    assert_eq!(got, vec![(true, Opcode::Binary, b"xin-chao-846b".to_vec())]);
+    assert_eq!(dec.buffered(), 0);
+    // Lấy ra với `out` nhỏ hơn phần dở ⇒ chỉ chép phần vừa đủ và xoá đệm (caller lỗi, fail-closed).
+    assert_eq!(dec.push(&frame[..first]), first);
+    let mut tiny = [0u8; 2];
+    assert_eq!(dec.take_buffered(&mut tiny), 2);
+    assert_eq!(dec.buffered(), 0);
+}

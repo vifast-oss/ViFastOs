@@ -532,14 +532,13 @@ fn event_wire_hint(e: &Event) -> usize {
     base + base / 8 + 8
 }
 
-pub fn encode_event(e: &Event) -> Vec<u8> {
-    let mut w = Writer::with_capacity(event_wire_hint(e));
+fn encode_event_body(w: &mut Writer, e: &Event) {
     w.uv(u64::from(PROTOCOL_VERSION));
     match e {
         Event::Hello { client, actor } => {
             w.u8(0);
             w.uv(u64::from(*client));
-            w_actor(&mut w, *actor);
+            w_actor(w, *actor);
         }
         Event::Snapshot { seq, root, nodes } => {
             w.u8(1);
@@ -547,13 +546,13 @@ pub fn encode_event(e: &Event) -> Vec<u8> {
             w.uv(u64::from(*root));
             w.uv(nodes.len() as u64);
             for n in nodes {
-                w_node(&mut w, n);
+                w_node(w, n);
             }
         }
         Event::Upsert { seq, node } => {
             w.u8(2);
             w.uv(*seq);
-            w_node(&mut w, node);
+            w_node(w, node);
         }
         Event::Remove { seq, id } => {
             w.u8(3);
@@ -568,7 +567,7 @@ pub fn encode_event(e: &Event) -> Vec<u8> {
                 Some((c, a)) => {
                     w.u8(1);
                     w.uv(u64::from(*c));
-                    w_actor(&mut w, *a);
+                    w_actor(w, *a);
                 }
             }
         }
@@ -580,7 +579,7 @@ pub fn encode_event(e: &Event) -> Vec<u8> {
         Event::Rejected { action_id, reason } => {
             w.u8(6);
             w.uv(*action_id);
-            w_reason(&mut w, reason);
+            w_reason(w, reason);
         }
         Event::ConfirmRequest {
             ticket,
@@ -589,11 +588,25 @@ pub fn encode_event(e: &Event) -> Vec<u8> {
         } => {
             w.u8(7);
             w.uv(*ticket);
-            w_actor(&mut w, *actor);
+            w_actor(w, *actor);
             w.str(summary);
         }
     }
+}
+
+pub fn encode_event(e: &Event) -> Vec<u8> {
+    let mut w = Writer::with_capacity(event_wire_hint(e));
+    encode_event_body(&mut w, e);
     w.into_bytes()
+}
+
+/// **`KT-846b`** — mã hoá `Event` vào bộ đệm sẵn có (guest tái dùng 1 `Vec` cho mọi
+/// `Delivery` ra WS/serial, tránh cấp phát mới trên bump heap 64 KiB). Tương đương byte-for-byte
+/// [`encode_event`].
+pub fn encode_event_into(e: &Event, out: &mut Vec<u8>) {
+    let mut w = Writer::from_vec(core::mem::take(out));
+    encode_event_body(&mut w, e);
+    *out = w.into_bytes();
 }
 
 /// **KT-831** — mã hoá payload `Event::Upsert` vào bộ đệm sẵn có, **không clone `Node`**

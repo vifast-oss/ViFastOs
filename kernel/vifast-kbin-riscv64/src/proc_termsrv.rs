@@ -113,6 +113,15 @@ pub const FS_EP_SLOT: usize = 31;
 /// `0x6070_0000` phía U-mode). Chỉ biến thể desktop.
 #[cfg(feature = "product-desktop")]
 pub const FS_BUF_SLOT: usize = 32;
+/// **`KT-846b`** (`DM-07`) — ô `Endpoint` **request** của `netsrv` (`socket.vidl`) copy từ cnode
+/// gốc ô 45 (`proc_boot::NET_EP_SLOT`) vào cspace `termsrv_desktop` (ô **46** trống) để WS
+/// server `/ws` mở listener/accept trong guest. Chỉ biến thể desktop.
+#[cfg(feature = "product-desktop")]
+pub const NET_EP_SLOT: usize = 46;
+/// **`KT-846b`** — ô `Endpoint` **reply** của `netsrv` copy từ cnode gốc ô 48
+/// (`proc_boot::NET_REPLY_SLOT`) vào ô **47** trống. Chỉ biến thể desktop.
+#[cfg(feature = "product-desktop")]
+pub const NET_REPLY_SLOT: usize = 47;
 
 /// **`KT-840`** — ô `Frame` 4 KiB **DMA tablet** (ô **44** trống; map tại `0x50A0_0000` phía
 /// U-mode). BAR tablet nằm trong Frame bàn phím (slot 40, leaf Input + 64 KiB) ⇒ chỉ thêm DMA.
@@ -139,6 +148,11 @@ pub struct TermsrvRig {
     /// audit không được cài).
     #[cfg(feature = "product-desktop")]
     pub fs_audit: bool,
+    /// **`KT-846b`** — đã copy đủ `Endpoint` request/reply của `netsrv` (ô 46/47) để
+    /// `termsrv_desktop` gọi `socket.vidl` (`/ws` trực tiếp). `false` = fail-soft (desktop vẫn
+    /// chạy, U-mode tự tắt WS và in `# [UIGW] ws listen port=8080 ok=0`).
+    #[cfg(feature = "product-desktop")]
+    pub ws_net: bool,
 }
 
 /// Dựng cspace riêng + TCB/SC cho `termsrv` (khuôn `proc_namesrv::build`).
@@ -250,6 +264,23 @@ pub fn build(
     {
         let _ = (fs_present, fs_frame);
     }
+    // **`KT-846b`** (`DM-07`) — `Endpoint` request/reply của `netsrv` (`socket.vidl`) cho
+    // `termsrv_desktop`: copy từ cnode gốc (ô 45/48 — `proc_boot::NET_EP_SLOT`/
+    // `NET_REPLY_SLOT`) sang cnode riêng (ô 46/47 trống). **Fail-soft**: vắng netsrv/ô nguồn
+    // rỗng ⇒ ô đích trống, `ws_net = 0`, U-mode tắt WS; rig terminal vẫn chạy. Ảnh không
+    // desktop: 0 đổi.
+    #[cfg(feature = "product-desktop")]
+    let mut ws_net = false;
+    #[cfg(feature = "product-desktop")]
+    {
+        let ep_ok = m
+            .copy(SlotRef::new(root, 45), SlotRef::new(cnode, NET_EP_SLOT))
+            .is_ok();
+        let rep_ok = m
+            .copy(SlotRef::new(root, 48), SlotRef::new(cnode, NET_REPLY_SLOT))
+            .is_ok();
+        ws_net = ep_ok && rep_ok;
+    }
     // (3) `Endpoint` dịch vụ (client sẽ nhận qua `ns.lookup`) + `Reply` cho reply cap.
     let service = m.retype(us, ObjType::Endpoint, 0, 0).ok()?;
     m.put_cap(cnode, TERMSRV_EP_SLOT, service).ok()?;
@@ -300,6 +331,8 @@ pub fn build(
         tcb_obj,
         #[cfg(feature = "product-desktop")]
         fs_audit,
+        #[cfg(feature = "product-desktop")]
+        ws_net,
     })
 }
 
@@ -498,6 +531,11 @@ pub fn boot(
                 w,
                 "# product term: fs audit ep={} frame={} caps={}",
                 FS_EP_SLOT, FS_BUF_SLOT, built.fs_audit as u8
+            );
+            let _ = writeln!(
+                w,
+                "# product term: ws net ep={} reply={} caps={}",
+                NET_EP_SLOT, NET_REPLY_SLOT, built.ws_net as u8
             );
         }
     }

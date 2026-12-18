@@ -14,6 +14,7 @@ extern crate alloc;
 
 mod audit_fs;
 mod files_fs;
+pub mod ws_guest;
 
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -23,8 +24,8 @@ use vifast_gateway_core::fs::MAX_PATH_BYTES;
 use vifast_gateway_core::store::TreeStore;
 use vifast_gateway_core::{AppBackend, BackendTextOutcome, Delivery, FsError, Gateway, Policy};
 use vifast_ui_proto::{
-    decode_envelope, encode_event, encode_upsert_into, frame, Action, ActionId, ClientId, Envelope,
-    Event, Node, NodeId, Role, SessionOp, Value,
+    decode_envelope, encode_event_into, encode_upsert_into, frame, Action, ActionId, ClientId,
+    Envelope, Event, Node, NodeId, Role, SessionOp, Value,
 };
 
 // **KT-831** — termsrv (cùng ảnh desktop) đọc audit/actor qua re-export này, không cần phụ thuộc
@@ -33,6 +34,10 @@ pub use audit_fs::{AuditStoreError, FssrvAuditStore, AUDIT_LOG_PATH};
 pub use files_fs::{DesktopFs, FileItem, ServiceDesktopFs, PREVIEW_MAX};
 pub use vifast_gateway_core::{AuditEntry, AuditOutcome, FsVidl};
 pub use vifast_ui_proto::Actor;
+pub use ws_guest::{
+    WsReject, WsState, WS_HANDSHAKE_MAX, WS_LISTEN_PORT, WS_MAX_CLIENTS, WS_MAX_MESSAGE, WS_RX_CAP,
+    WS_TX_CAP,
+};
 
 const MAX_TEXT: usize = 256;
 
@@ -567,6 +572,9 @@ pub struct GuestDesktop {
     /// **`KT-843`** (`DM-06`) — thế hệ Files đã xử lý (khởi tạo từ backend sau `init`); chỉ
     /// refresh cây Gateway khi `generation()` đổi. `None` = backend không có watcher.
     files_gen_last: Option<u64>,
+    /// **`KT-846b`** — WS server trực tiếp trong guest (`/ws`): 3 slot kết nối + bộ đệm cố định
+    /// cấp một lần (`Box`, không phình `GuestDesktop` trên stack).
+    ws: Option<Box<ws_guest::WsHub>>,
 }
 
 impl GuestDesktop {
@@ -602,6 +610,8 @@ impl GuestDesktop {
             editor: Editor::new(),
             clip: Clip::new(),
             files_gen_last: None,
+            // **`KT-846b`** — cấp trễ ở lần `ws_alloc` đầu (boot desktop không tốn heap/stack WS).
+            ws: None,
         };
         // local attach
         let _ = local_hello;
@@ -746,16 +756,23 @@ impl GuestDesktop {
         }
     }
 
-    fn push_frame(&mut self, payload: &[u8]) {
-        // COBS frame with leading 0x00 boundary + encoded frame (encode() already appends trailing 0x00).
-        self.out.push(0x00);
-        frame::encode_into(payload, &mut self.out);
-    }
-
     fn capture_delivery(&mut self, d: Delivery, origin_node: Option<NodeId>) {
-        if d.client == self.remote_client {
-            let bytes = encode_event(&d.event);
-            self.push_frame(&bytes);
+        let ws_slot = self
+            .ws
+            .as_ref()
+            .and_then(|hub| hub.slot_of_client(d.client));
+        if d.client == self.remote_client || ws_slot.is_some() {
+            // **`KT-846b`** — tái dùng MỘT bộ đệm cho mọi Delivery ra serial/WS (bump heap 64 KiB).
+            self.payload_buf.clear();
+            encode_event_into(&d.event, &mut self.payload_buf);
+            if d.client == self.remote_client {
+                self.out.push(0x00);
+                frame::encode_into(&self.payload_buf, &mut self.out);
+            } else if let Some(slot) = ws_slot {
+                if let Some(hub) = self.ws.as_mut() {
+                    ws_guest::push_event(hub, slot, &self.payload_buf);
+                }
+            }
         }
         match &d.event {
             Event::ConfirmRequest {
@@ -788,8 +805,15 @@ impl GuestDesktop {
             root,
             nodes,
         };
-        let bytes = encode_event(&ev);
-        self.push_frame(&bytes);
+        self.payload_buf.clear();
+        encode_event_into(&ev, &mut self.payload_buf);
+        self.push_frame_buf();
+    }
+
+    /// Ghép `payload_buf` (đã encode_event_into) thành khung COBS vào `out` — tái dùng bộ đệm.
+    fn push_frame_buf(&mut self) {
+        self.out.push(0x00);
+        frame::encode_into(&self.payload_buf, &mut self.out);
     }
 
     fn next_action(&mut self) -> ActionId {

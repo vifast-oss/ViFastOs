@@ -783,6 +783,12 @@ fn rt_main() {
     let mut ipc_recv_err = 0u64;
     let mut turns = 0usize;
     let mut served = 0usize;
+    // **`KT-846b`** — `open` self-test ở trên tạo một phiên ICMP (client 0) và giữ nó trong
+    // bảng `MAX_SESSIONS=4`; nhặt handle từ reply để **trả ô** ngay sau marker `serve …` (trước
+    // vòng daemon) ⇒ client thật (termsrv/WS `/ws`) có đủ **1 listener + 3 kết nối**. Không
+    // giữ phiên ICMP tự kiểm sau boot.
+    #[cfg(vifast_netsrv_daemon)]
+    let mut self_open_handle: u32 = 0;
     while turns < SERVE_TURNS {
         turns += 1;
         match recv_msg(NET_SLOT_REQ) {
@@ -793,6 +799,18 @@ fn rt_main() {
                     served += 1;
                 }
                 // Client loopback “nhận” reply ngay (giữ vòng đóng: một request một reply).
+                #[cfg(vifast_netsrv_daemon)]
+                {
+                    if let Ok((reply_info, reply_mr)) = recv_msg(NET_SLOT_REPLY) {
+                        if info_label(reply_info) == (socket::METHOD_OPEN | 0x8_0000) {
+                            let word = reply_mr[0] as u32;
+                            if word & 0xff == 0 {
+                                self_open_handle = word >> 8;
+                            }
+                        }
+                    }
+                }
+                #[cfg(not(vifast_netsrv_daemon))]
                 let _ = recv_msg(NET_SLOT_REPLY);
             }
             Err(code) => {
@@ -818,6 +836,19 @@ fn rt_main() {
     // đó trả cap `Endpoint` còn người phục vụ (không phải cap chết).
     #[cfg(vifast_netsrv_daemon)]
     {
+        // **`KT-846b`** — đóng phiên ICMP tự kiểm (handle lấy từ reply ở trên) để giải phóng
+        // đúng một ô trong `MAX_SESSIONS=4`; marker `serve … sessions=1` phía trên giữ nguyên
+        // (in trước khi dọn — số đo tại thời điểm in là thật).
+        if self_open_handle != 0 {
+            let (info, mr) = socket::encode_close(self_open_handle);
+            let reply = server.handle(0, info_label(info), info_length(info), &mr, None);
+            net_line!(
+                "daemon free self-session handle={} close={} live={}",
+                self_open_handle,
+                if reply & 0xff == 0 { 1 } else { 0 },
+                server.live_sessions()
+            );
+        }
         // **`Q-3b`** — vòng phục vụ **thật** thay cho `loop { yield }`: mỗi request `socket.vidl`
         // của client U-mode (`shell nc`) đi qua **cùng** `SocketServer::handle`. `send`/`recv`
         // mang cap `Frame` của client (window ô 48) ⇒ map tại `NET_BUF_VA`, chép payload, rồi
