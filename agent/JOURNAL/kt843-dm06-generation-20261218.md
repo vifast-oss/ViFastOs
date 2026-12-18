@@ -1,6 +1,6 @@
 # KT-843 (`DM-06`) — Generation counter `fssrv` + append `fs.vidl` method 10 (2026-12-18)
 
-Trạng thái: merge `83622f6c` (nhánh `task/kt-843`, HEAD `33ce5795`); **T2 `113/113` `@1fb96a5f`** (bước mới id **115** `QEMU files generation watch (KT-843)` 49844 ms); nightly/soak: chạy sau (chốt U4).
+Trạng thái: merge `83622f6c` (nhánh `task/kt-843`, HEAD `33ce5795`); **T2 `113/113` `@1fb96a5f`** (bước mới id **115** `QEMU files generation watch (KT-843)` 49844 ms); **nightly core + soak PASS (chốt U4)**.
 Task QUEUE: `KT-843` (U4-4, `DM-06`); **APPROVED `5f75ffc2`** cho append 1 method chỉ đọc
 `method generation` (`returns u64`, id 10) cuối `spec/protocols/fs.vidl`; 0 chạm `kernel/`.
 
@@ -72,7 +72,7 @@ Task QUEUE: `KT-843` (U4-4, `DM-06`); **APPROVED `5f75ffc2`** cho append 1 metho
   `editor` 65582 ms, `desktop mouse` 36948 ms, `delete persist` 39161 ms, `shell Ctrl-C` 36430 ms.
   Lượt T2 đầu FAIL ở bước có sẵn `QEMU RTC + date (KT-723)` (boot-b thiếu `# shell: date …` — flake;
   chạy riêng bước 103 PASS 16001 ms; chạy lại 1 lượt theo D2-07 ⇒ PASS; log `/tmp/kt84-t2.out` đỏ /
-  `/tmp/kt84-t2b.out` xanh). `nightly --core` + `nightly --soak`: chạy sau (ghi bổ sung khi xong).
+  `/tmp/kt84-t2b.out` xanh). `nightly --core` **PASS 3/3 `@82eda38a`** (`nightly-20261218-063758-82eda38a`; dirty=0, inputs=`2f2cdc30a2a45984`; L1 557 s, Miri 753 s, đột biến 2851 s) + `nightly --soak` **PASS 7/7 `@03b4b7f6`** (`nightly-20261218-074746-03b4b7f6`; dirty=0; 165/351/505/500 s + 8/7/8 s; bước 7 `pmemsave-ring` PASS) — **U4 chốt**.
 - **Sửa ngoài phạm vi trong lúc làm**: `check-test-teeth` đỏ `E_LET_UNDERSCORE` ở
   `user/fssrv/tests/fs.rs` (`let _ = server.readdir(…)`) ⇒ kiểm `ok_value(...)` + `assert!(>0)`; và
   `hub --desktop-relay` bỏ query `/ws?role=local` (`a3238a03`) để Web UI kết nối được (phát hiện khi
