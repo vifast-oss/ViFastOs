@@ -235,7 +235,7 @@ enum ConnPlace {
 /// * `shared`: [`MAX_LISTENERS`] ô lớn, mỗi ô là `Empty` / `Listener(TcpServer)` /
 ///   `Conn(ServerConn)`. Khi 2 listener sống thì hết ô lớn cho kết nối; khi 1 listener sống,
 ///   ô lớn còn trống có thể giữ `ServerConn` thứ ba.
-/// * `spares`: [`SPARE_CONNS`] ô `ServerConn` dự phòng ⇒ tổng trần [`MAX_SERVER_CONNS`] = 3
+/// * `spares`: 2 ô `ServerConn` dự phòng ⇒ tổng trần [`MAX_SERVER_CONNS`] = 3
 ///   kết nối server-side (`1 Listening + 3 Connected`), hoặc 2 kết nối khi có 2 listener
 ///   (`2 Listening + 2 Connected` = `MAX_SESSIONS`).
 /// * `conn_places[i]`: vị trí vật lý của logical slot `i` (`TcpResource::Server(i)`); dời
