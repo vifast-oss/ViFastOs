@@ -231,6 +231,13 @@ pub trait FsVidl {
     fn stat(&mut self, fd: u32, info: &mut [u8; STAT_BYTES]) -> u32;
     /// `sync(fd)`.
     fn sync(&mut self, fd: u32) -> u32;
+
+    /// **`KT-843`** (`DM-06`) — `generation()` chỉ đọc (method id 10 append-only của `fs.vidl`):
+    /// `Some(gen)` khi backend có bộ đếm thế hệ (fssrv thật), `None` cho mock/backend cũ.
+    /// **Không** bắt buộc hiện thực ⇒ mọi mock hiện có giữ nguyên biên dịch.
+    fn generation(&mut self) -> Option<u64> {
+        None
+    }
 }
 
 /// Kiểm một đường dẫn tuyệt đối trước khi đưa xuống `fs.vidl` (fail-closed, không cắt ngầm).
@@ -326,6 +333,11 @@ impl<B: FsVidl> FilesService<B> {
 
     pub fn into_backend(self) -> B {
         self.backend
+    }
+
+    /// **`KT-843`** — đọc bộ đếm thế hệ của backend (1 IPC/lần poll; `None` nếu backend cũ).
+    pub fn generation(&mut self) -> Option<u64> {
+        self.backend.generation()
     }
 
     fn close_quiet(&mut self, fd: u32) {
@@ -488,6 +500,89 @@ impl<B: FsVidl> FilesService<B> {
             });
         }
         Ok(entries)
+    }
+
+    /// **`KT-843`** — như [`list_dir`](Self::list_dir) nhưng **tái dùng** `out` (Vec + từng
+    /// `String`) để refresh Files định kỳ không cấp phát trên bump heap: danh sách không đổi
+    /// (cùng tên, cùng độ dài) ⇒ **0 B** cấp phát (chỉ `clear`/`push_str` trong capacity cũ).
+    pub fn list_dir_into(&mut self, path: &str, out: &mut Vec<FsEntry>) -> Result<(), FsError> {
+        check_path(path, true)?;
+        let dir = self.open_fd(path, true)?;
+        let mut index: u32 = 0;
+        let mut count: usize = 0;
+        let mut buf = [0u8; MAX_NAME_BYTES];
+        loop {
+            if index > MAX_READDIR_INDEX || count >= MAX_ENTRIES {
+                self.close_quiet(dir);
+                return Err(FsError::TooManyEntries);
+            }
+            let reply = self.backend.readdir(dir, index, &mut buf);
+            match status_of(reply) {
+                STATUS_END => break,
+                STATUS_OK => {
+                    let len = value_of(reply) as usize;
+                    if len > buf.len() {
+                        self.close_quiet(dir);
+                        return Err(FsError::Protocol);
+                    }
+                    if len > 0 {
+                        let name = core::str::from_utf8(&buf[..len]).map_err(|_| FsError::Protocol);
+                        let name = match name {
+                            Ok(name) => name,
+                            Err(error) => {
+                                self.close_quiet(dir);
+                                return Err(error);
+                            }
+                        };
+                        if name != "." && name != ".." {
+                            if count < out.len() {
+                                let entry = &mut out[count];
+                                entry.name.clear();
+                                entry.name.push_str(name);
+                            } else {
+                                out.push(FsEntry {
+                                    name: String::from(name),
+                                    path: String::new(),
+                                    kind: FsKind::File,
+                                    size: 0,
+                                    ino: 0,
+                                });
+                            }
+                            count += 1;
+                        }
+                    }
+                }
+                _ => {
+                    self.close_quiet(dir);
+                    return Err(error_of(reply));
+                }
+            }
+            index += 1;
+        }
+        self.close_quiet(dir);
+        out.truncate(count);
+
+        // Lượt 2: dựng đường dẫn trong chính `entry.path` (tái dùng capacity) + `open`/`stat`.
+        let base = path.trim_end_matches('/');
+        for entry in out.iter_mut().take(count) {
+            entry.path.clear();
+            entry.path.push_str(base);
+            entry.path.push('/');
+            entry.path.push_str(&entry.name);
+            let fd = self.open_fd(&entry.path, false)?;
+            let stat = match self.stat_fd(fd) {
+                Ok(stat) => stat,
+                Err(error) => {
+                    self.close_quiet(fd);
+                    return Err(error);
+                }
+            };
+            self.close_quiet(fd);
+            entry.kind = stat.kind;
+            entry.size = stat.size;
+            entry.ino = stat.ino;
+        }
+        Ok(())
     }
 
     /// `read_file(path, max_bytes)` — từ chối thư mục, từ chối tệp > `max_bytes` **trước** khi

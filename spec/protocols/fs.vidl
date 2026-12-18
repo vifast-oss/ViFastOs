@@ -89,3 +89,10 @@ method stat
 method sync
   param fd u32
   returns u32
+
+# client -> fssrv: đọc bộ đếm thế hệ cây tệp trong bộ nhớ của FsServer (chỉ đọc, không đột biến).
+# Tăng +1 sau mỗi đột biến thành công (open tạo tệp, write tạo/ghi, mkdir, unlink, rename, link,
+# truncate) — TRỪ ghi `/audit.log` (kênh audit nội bộ, ẩn khỏi Files). Trả `u64` trực tiếp (không
+# `status | value << 8` như 10 method cũ). Dùng để UI poll thưa (DM-06).
+method generation
+  returns u64

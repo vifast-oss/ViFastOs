@@ -1187,6 +1187,9 @@ pub mod mock {
                     }
                     OK
                 }
+                // **`KT-843`** — method append-only id 10 (trả `u64` trực tiếp, không status|value);
+                // mock này không gọi generation ⇒ 0 (client `u1b-std` không dùng watcher).
+                wire::Request::Generation => 0,
             }
         }
     }

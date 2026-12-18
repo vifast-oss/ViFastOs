@@ -12,7 +12,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use vifast_gateway_core::fs::MAX_PATH_BYTES;
-use vifast_gateway_core::{FilesService, FsError, FsKind, FsVidl};
+use vifast_gateway_core::{FilesService, FsEntry, FsError, FsKind, FsVidl};
 
 /// Trần nội dung đọc vào node Preview/Value khi `open` — nhỏ để giữ heap 64 KiB.
 pub const PREVIEW_MAX: usize = 256;
@@ -27,6 +27,14 @@ pub struct FileItem {
 /// Trừu tượng tối thiểu của Files thật mà backend UI cần.
 pub trait DesktopFs {
     fn list_root(&mut self) -> Result<Vec<FileItem>, FsError>;
+    /// **`KT-843`** (`DM-06`) — như [`list_root`](Self::list_root) nhưng ghi vào `out` **tái dùng
+    /// bộ đệm** (Vec + `String`) ⇒ danh sách không đổi thì 0 cấp phát (refresh định kỳ trên bump
+    /// heap 64 KiB). Mock cũ giữ default (gọi `list_root`).
+    fn list_root_into(&mut self, out: &mut Vec<FileItem>) -> Result<(), FsError> {
+        let items = self.list_root()?;
+        *out = items;
+        Ok(())
+    }
     fn read_preview(&mut self, name: &str, max_bytes: usize) -> Result<Vec<u8>, FsError>;
     fn delete_root(&mut self, name: &str) -> Result<(), FsError>;
     /// **`KT-842`** — đọc tệp vào buffer **người gọi cấp** (0 cấp phát); tệp lớn hơn `buf.len()`
@@ -35,6 +43,11 @@ pub trait DesktopFs {
     /// **`KT-842`** — ghi đè (truncate) nội dung tệp + `sync`; `data` rỗng ⇒ tệp 0 byte.
     /// Chặn cứng `audit.log` (bảo toàn hash-chain `KT-847`).
     fn write_text(&mut self, name: &str, data: &[u8]) -> Result<(), FsError>;
+    /// **`KT-843`** — bộ đếm thế hệ chỉ đọc của backend (`fs.vidl` method append-only); `None` cho
+    /// mock/backend cũ (không có watcher).
+    fn generation(&mut self) -> Option<u64> {
+        None
+    }
 }
 
 /// Tên kênh audit hệ thống — ẩn khỏi Files và **cấm** mọi đường đọc/ghi/xoá (`KT-742`/`KT-842`).
@@ -57,12 +70,15 @@ impl StackPath {
 /// `DesktopFs` dựng trên `FilesService<F>` (F = `GuestFs` trong `termsrv`, hoặc mock host).
 pub struct ServiceDesktopFs<F: FsVidl> {
     files: FilesService<F>,
+    /// **`KT-843`** — bộ đệm `list_dir_into` tái dùng giữa các lần refresh (0 alloc khi ổn định).
+    entries: Vec<FsEntry>,
 }
 
 impl<F: FsVidl> ServiceDesktopFs<F> {
     pub fn new(fs: F) -> Self {
         Self {
             files: FilesService::new(fs),
+            entries: Vec::new(),
         }
     }
 
@@ -86,9 +102,17 @@ impl<F: FsVidl> ServiceDesktopFs<F> {
 
 impl<F: FsVidl> DesktopFs for ServiceDesktopFs<F> {
     fn list_root(&mut self) -> Result<Vec<FileItem>, FsError> {
-        let entries = self.files.list_dir("/")?;
         let mut out = Vec::new();
-        for entry in entries {
+        self.list_root_into(&mut out)?;
+        Ok(out)
+    }
+
+    /// **`KT-843`** — liệt kê `/` vào `out` **tái dùng** bộ đệm (`entries` + `out`): refresh do
+    /// generation đổi không cấp phát trên bump heap khi danh sách tệp không đổi.
+    fn list_root_into(&mut self, out: &mut Vec<FileItem>) -> Result<(), FsError> {
+        self.files.list_dir_into("/", &mut self.entries)?;
+        let mut count = 0usize;
+        for entry in &self.entries {
             // chỉ tệp thường; thư mục/khóa ẩn ở phiên bản Files này
             if entry.kind != FsKind::File {
                 continue;
@@ -101,13 +125,22 @@ impl<F: FsVidl> DesktopFs for ServiceDesktopFs<F> {
             if entry.name.is_empty() || entry.name.len() + 1 > MAX_PATH_BYTES {
                 continue;
             }
-            out.push(FileItem {
-                name: entry.name,
-                size: entry.size,
-            });
+            if count < out.len() {
+                let item = &mut out[count];
+                item.name.clear();
+                item.name.push_str(entry.name.as_str());
+                item.size = entry.size;
+            } else {
+                out.push(FileItem {
+                    name: String::from(entry.name.as_str()),
+                    size: entry.size,
+                });
+            }
+            count += 1;
         }
+        out.truncate(count);
         out.sort_unstable_by(|a, b| a.name.as_bytes().cmp(b.name.as_bytes()));
-        Ok(out)
+        Ok(())
     }
 
     fn read_preview(&mut self, name: &str, max_bytes: usize) -> Result<Vec<u8>, FsError> {
@@ -149,6 +182,10 @@ impl<F: FsVidl> DesktopFs for ServiceDesktopFs<F> {
         self.files.sync_all()?;
         Ok(())
     }
+
+    fn generation(&mut self) -> Option<u64> {
+        self.files.generation()
+    }
 }
 
 #[cfg(test)]
@@ -160,6 +197,7 @@ mod tests {
 
     struct MockFs {
         entries: Vec<(String, Vec<u8>, u32)>,
+        generation: u64,
     }
 
     impl MockFs {
@@ -171,6 +209,7 @@ mod tests {
                     (String::from("hello.txt"), b"hello".to_vec(), KIND_FILE),
                     (String::from("dir"), Vec::new(), KIND_DIR),
                 ],
+                generation: 1,
             }
         }
 
@@ -203,6 +242,7 @@ mod tests {
                     };
                     self.entries
                         .push((String::from(name), Vec::new(), KIND_FILE));
+                    self.generation += 1;
                     let fd = self.entries.len() as u32 - 1 + 2;
                     STATUS_OK | (fd << 8)
                 }
@@ -235,6 +275,7 @@ mod tests {
                 data.resize(end, 0);
             }
             data[start..end].copy_from_slice(buf);
+            self.generation += 1;
             STATUS_OK | ((buf.len() as u32) << 8)
         }
 
@@ -257,6 +298,7 @@ mod tests {
             {
                 Some(index) => {
                     self.entries.remove(index);
+                    self.generation += 1;
                     STATUS_OK
                 }
                 None => STATUS_END,
@@ -294,6 +336,10 @@ mod tests {
 
         fn sync(&mut self, _fd: u32) -> u32 {
             STATUS_OK
+        }
+
+        fn generation(&mut self) -> Option<u64> {
+            Some(self.generation)
         }
     }
 
@@ -398,5 +444,58 @@ mod tests {
             .map(|(_, data, _)| data.clone())
             .unwrap();
         assert_eq!(before_audit, after_audit, "audit.log phải còn nguyên byte");
+    }
+
+    /// **`KT-843`** — `ServiceDesktopFs::generation()` = `generation` của backend; ghi đè tệp
+    /// **cùng kích thước** qua `write_text` phải đổi gen; `audit.log` bị chặn nên không đổi gen.
+    #[test]
+    fn kt843_generation_doi_khi_ghi_de_cung_size() {
+        let mut files = ServiceDesktopFs::new(MockFs::new());
+        let g0 = files.generation().expect("MockFs có generation");
+        files.write_text("hello.txt", b"12345").unwrap();
+        let g1 = files.generation().expect("MockFs có generation");
+        assert!(g1 > g0, "write_text 5 B ⇒ gen tăng ({g0} → {g1})");
+        files.write_text("hello.txt", b"abcde").unwrap();
+        let g2 = files.generation().expect("MockFs có generation");
+        assert!(g2 > g1, "ghi đè cùng 5 B ⇒ gen tăng ({g1} → {g2})");
+        assert!(files.write_text("audit.log", b"x").is_err());
+        assert_eq!(
+            files.generation(),
+            Some(g2),
+            "audit.log bị chặn ⇒ gen không đổi"
+        );
+        // Nội dung thật sự là bản ghi đè cùng kích thước.
+        let mut buf = [0u8; 16];
+        let n = files.read_file("hello.txt", &mut buf).unwrap();
+        assert_eq!(&buf[..n], b"abcde");
+    }
+
+    /// **`KT-843`** — `list_root_into` tái dùng `Vec` + từng `String`: danh sách không đổi ⇒
+    /// con trỏ/capacity giữ nguyên (0 cấp phát trên bump heap khi poll gen đổi do nội dung).
+    #[test]
+    fn kt843_list_root_into_tai_dung_bo_dem() {
+        let mut files = ServiceDesktopFs::new(MockFs::new());
+        let mut out = Vec::new();
+        files.list_root_into(&mut out).unwrap();
+        let vec_ptr = out.as_ptr() as usize;
+        let vec_cap = out.capacity();
+        let mut names: Vec<(usize, usize)> = out
+            .iter()
+            .map(|item| (item.name.as_ptr() as usize, item.name.capacity()))
+            .collect();
+        names.sort_unstable();
+        assert_eq!(out.len(), 2);
+        files.list_root_into(&mut out).unwrap();
+        assert_eq!(out.as_ptr() as usize, vec_ptr, "Vec đệm phải tái dùng");
+        assert_eq!(out.capacity(), vec_cap, "Vec capacity phải giữ nguyên");
+        let mut after: Vec<(usize, usize)> = out
+            .iter()
+            .map(|item| (item.name.as_ptr() as usize, item.name.capacity()))
+            .collect();
+        after.sort_unstable();
+        assert_eq!(
+            after, names,
+            "String tên tệp phải tái dùng (cùng bộ cấp phát)"
+        );
     }
 }

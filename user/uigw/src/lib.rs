@@ -124,6 +124,8 @@ pub struct DesktopBackend {
     term_text: String,
     /// KT-835: backend Files thật; `None` ⇒ fixture `hello.txt`/`notes.txt` (host test/cũ).
     files: Option<Box<dyn DesktopFs>>,
+    /// **`KT-843`** — bộ đệm danh sách `/` tái dùng giữa các lần refresh (0 alloc khi ổn định).
+    files_cache: Vec<FileItem>,
 }
 
 impl DesktopBackend {
@@ -134,6 +136,7 @@ impl DesktopBackend {
             selected_file: None,
             term_text: String::from("ViFast desktop\n"),
             files: None,
+            files_cache: Vec::new(),
         }
     }
 
@@ -231,6 +234,90 @@ impl DesktopBackend {
         }
         true
     }
+
+    /// **`KT-843`** (`DM-06`) — thế hệ Files hiện tại (chỉ đọc). `None` = backend không có
+    /// watcher (mock/fixture) ⇒ termsrv không poll.
+    fn files_generation(&mut self) -> Option<u64> {
+        self.files.as_mut().and_then(|files| files.generation())
+    }
+
+    /// **`KT-843`** — dựng lại các mục con của cửa sổ Files từ `list_root_into` (tái dùng bộ đệm)
+    /// dưới `tree`; **chỉ sửa cây khi danh sách nhìn thấy đổi** (tên hoặc thứ tự). Nội dung tệp
+    /// đổi (same-size overwrite) không tạo mutation ⇒ 0 cấp phát/Upsert thừa; Native đọc lại
+    /// preview khi mở. Trả `true` nếu cây đổi.
+    fn refresh_files(&mut self, tree: &mut TreeStore) -> bool {
+        let files_window = self.files_window;
+        {
+            let Some(files) = self.files.as_mut() else {
+                return false;
+            };
+            if files.list_root_into(&mut self.files_cache).is_err() {
+                return false;
+            }
+        }
+        // So khớp danh sách con hiện tại với cache (0 clone/0 cấp phát).
+        let mut same = true;
+        let mut count = 0usize;
+        let Some(window) = tree.get(files_window) else {
+            return false;
+        };
+        for &child in &window.children {
+            let Some(node) = tree.get(child) else {
+                same = false;
+                break;
+            };
+            if node.role != Role::ListItem {
+                continue;
+            }
+            if count >= self.files_cache.len()
+                || node.label.as_deref() != Some(self.files_cache[count].name.as_str())
+            {
+                same = false;
+                break;
+            }
+            count += 1;
+        }
+        if same && count == self.files_cache.len() {
+            return false;
+        }
+        // Danh sách đổi: bỏ các mục cũ rồi thêm lại theo thứ tự đã sắp của `list_root_into`.
+        loop {
+            let child = tree
+                .get(files_window)
+                .and_then(|window| window.children.first().copied());
+            let Some(child) = child else {
+                break;
+            };
+            if tree
+                .get(child)
+                .map(|node| node.role == Role::ListItem)
+                .unwrap_or(false)
+            {
+                tree.remove_subtree(child);
+            } else {
+                break;
+            }
+        }
+        let mut first: Option<NodeId> = None;
+        for item in &self.files_cache {
+            if let Some(node) = tree.add_node(
+                files_window,
+                Role::ListItem,
+                Some(item.name.as_str()),
+                Value::Text(String::new()),
+                &["open", "delete", "save"],
+            ) {
+                if first.is_none() {
+                    first = Some(node);
+                }
+            }
+        }
+        self.selected_file = first;
+        if let Some(node) = first {
+            let _ = tree.update_node(node, |n| n.state |= vifast_ui_proto::state::SELECTED);
+        }
+        true
+    }
 }
 
 impl Default for DesktopBackend {
@@ -291,12 +378,16 @@ impl AppBackend for DesktopBackend {
         } else {
             // KT-835: danh sách tệp thật ở `/`; lỗi FS ⇒ danh sách rỗng (fail-soft, không panic).
             self.selected_file = None;
-            let entries = match self.files.as_mut().map(|f| f.list_root()) {
-                Some(Ok(list)) => list,
-                _ => Vec::new(),
+            // **`KT-843`** — nạp vào `files_cache` tái dùng; `list_root_into` lỗi ⇒ danh sách rỗng.
+            let listed = match self.files.as_mut() {
+                Some(files) => files.list_root_into(&mut self.files_cache).is_ok(),
+                None => false,
             };
+            if !listed {
+                self.files_cache.clear();
+            }
             let mut first: Option<NodeId> = None;
-            for item in entries {
+            for item in &self.files_cache {
                 if let Some(node) = tree.add_node(
                     files,
                     Role::ListItem,
@@ -473,6 +564,9 @@ pub struct GuestDesktop {
     editor: Editor,
     /// **`KT-842`** — Clipboard nội bộ (`CLIP_MAX`) + độ dài.
     clip: Clip,
+    /// **`KT-843`** (`DM-06`) — thế hệ Files đã xử lý (khởi tạo từ backend sau `init`); chỉ
+    /// refresh cây Gateway khi `generation()` đổi. `None` = backend không có watcher.
+    files_gen_last: Option<u64>,
 }
 
 impl GuestDesktop {
@@ -507,6 +601,7 @@ impl GuestDesktop {
             frame_overflow: false,
             editor: Editor::new(),
             clip: Clip::new(),
+            files_gen_last: None,
         };
         // local attach
         let _ = local_hello;
@@ -531,6 +626,7 @@ impl GuestDesktop {
         s.next_action_id += 1;
         let ds = s.gw.handle_envelope(s.remote_client, remote_attach);
         s.capture_deliveries(ds, None);
+        s.files_gen_last = s.gw.backend_mut().files_generation();
         s
     }
 
@@ -948,6 +1044,18 @@ impl GuestDesktop {
             self.editor.status = "bad name";
             return false;
         };
+        // **`KT-843`** — tệp có thể đã bị xoá từ shell trong lúc Editor mở (DM-06): kiểm tồn
+        // tại trước khi ghi; thiếu ⇒ `missing`, **không** recreate tệp một cách im lặng.
+        let mut probe = [0u8; EDITOR_MAX];
+        let exists = match self.gw.backend_mut().read_file_into(name, &mut probe) {
+            Ok(_) | Err(FsError::TooLarge) => true,
+            Err(_) => false,
+        };
+        if !exists {
+            self.editor.dirty = true;
+            self.editor.status = "missing";
+            return false;
+        }
         let result = self
             .gw
             .backend_mut()
@@ -1038,6 +1146,27 @@ impl GuestDesktop {
     /// **`KT-842`** — trạng thái ngắn (`opened`/`editing`/`saved`/`full`/`truncated`/…).
     pub fn editor_status(&self) -> &'static str {
         self.editor.status
+    }
+
+    /// **`KT-843`** (`DM-06`) — một lượt poll thưa của termsrv: 1 IPC `generation()`; gen không
+    /// đổi ⇒ `None` (không list_root/refresh/Upsert/alloc); gen đổi ⇒ refresh panel Files dưới
+    /// gateway (Native đọc thẳng cây, Web nhận `Upsert`/`Remove`) và trả `Some(gen)`.
+    pub fn poll_files_generation(&mut self) -> Option<u64> {
+        let generation = self.gw.backend_mut().files_generation()?;
+        if self.files_gen_last == Some(generation) {
+            return None;
+        }
+        self.files_gen_last = Some(generation);
+        let deliveries = self.gw.with_backend_and_tree(|backend, tree| {
+            backend.refresh_files(tree);
+        });
+        self.capture_deliveries(deliveries, None);
+        Some(generation)
+    }
+
+    /// **`KT-843`** — thế hệ Files hiện tại (đọc 1 IPC; dùng cho chẩn đoán/host test).
+    pub fn files_generation(&mut self) -> Option<u64> {
+        self.gw.backend_mut().files_generation()
     }
     /// **`KT-842`** — nội dung clipboard nội bộ.
     pub fn clipboard_bytes(&self) -> &[u8] {
@@ -1613,5 +1742,198 @@ mod tests {
         assert_eq!(writes.get(), 12, "2 + 10 lần ghi");
         assert!(d.editor_open_node(hello));
         assert_eq!(d.editor_text(), "hellowxxxxxxxxxx");
+    }
+
+    /// **`KT-843`** — mock Files có generation đổi được từ "shell" (thread chính test).
+    struct WatchState {
+        entries: Vec<(String, Vec<u8>)>,
+        generation: u64,
+        lists: usize,
+    }
+
+    struct WatchFiles {
+        state: alloc::rc::Rc<core::cell::RefCell<WatchState>>,
+    }
+
+    impl DesktopFs for WatchFiles {
+        fn list_root(&mut self) -> Result<Vec<FileItem>, FsError> {
+            self.list_root_into(&mut Vec::new())?;
+            Ok(self
+                .state
+                .borrow()
+                .entries
+                .iter()
+                .map(|(name, data)| FileItem {
+                    name: name.clone(),
+                    size: data.len() as u64,
+                })
+                .collect())
+        }
+
+        fn list_root_into(&mut self, out: &mut Vec<FileItem>) -> Result<(), FsError> {
+            let mut state = self.state.borrow_mut();
+            state.lists += 1;
+            out.clear();
+            for (name, data) in &state.entries {
+                out.push(FileItem {
+                    name: name.clone(),
+                    size: data.len() as u64,
+                });
+            }
+            Ok(())
+        }
+
+        fn read_preview(&mut self, name: &str, _max: usize) -> Result<Vec<u8>, FsError> {
+            let state = self.state.borrow();
+            state
+                .entries
+                .iter()
+                .find(|(entry, _)| entry == name)
+                .map(|(_, data)| data.clone())
+                .ok_or(FsError::Abi(8))
+        }
+
+        fn delete_root(&mut self, name: &str) -> Result<(), FsError> {
+            let mut state = self.state.borrow_mut();
+            let before = state.entries.len();
+            state.entries.retain(|(entry, _)| entry != name);
+            if state.entries.len() == before {
+                return Err(FsError::Abi(8));
+            }
+            state.generation += 1;
+            Ok(())
+        }
+
+        fn read_file(&mut self, name: &str, buf: &mut [u8]) -> Result<usize, FsError> {
+            let state = self.state.borrow();
+            let (_, data) = state
+                .entries
+                .iter()
+                .find(|(entry, _)| entry == name)
+                .ok_or(FsError::Abi(8))?;
+            if data.len() > buf.len() {
+                return Err(FsError::TooLarge);
+            }
+            buf[..data.len()].copy_from_slice(data);
+            Ok(data.len())
+        }
+
+        fn write_text(&mut self, name: &str, data: &[u8]) -> Result<(), FsError> {
+            let mut state = self.state.borrow_mut();
+            match state.entries.iter_mut().find(|(entry, _)| entry == name) {
+                Some((_, content)) => *content = data.to_vec(),
+                None => state.entries.push((String::from(name), data.to_vec())),
+            }
+            state.generation += 1;
+            Ok(())
+        }
+
+        fn generation(&mut self) -> Option<u64> {
+            Some(self.state.borrow().generation)
+        }
+    }
+
+    /// **`KT-843`** (`DM-06`) — `poll_files_generation`: gen không đổi ⇒ `None` + **0** `list_root`
+    /// và 0 mutation/Upsert; ghi đè cùng kích thước ⇒ `Some(gen)` nhưng danh sách không đổi nên
+    /// không mutation; tạo tệp mới ⇒ cây Files có thêm mục + Web nhận khung (`seq` tăng).
+    #[test]
+    fn kt843_poll_chi_refresh_khi_generation_doi() {
+        use alloc::rc::Rc;
+        use core::cell::RefCell;
+        let state = Rc::new(RefCell::new(WatchState {
+            entries: vec![
+                (String::from("hello.txt"), b"hello".to_vec()),
+                (String::from("notes.txt"), b"notes".to_vec()),
+            ],
+            generation: 1,
+            lists: 0,
+        }));
+        let mut d = GuestDesktop::new_with_files(Box::new(WatchFiles {
+            state: Rc::clone(&state),
+        }));
+        assert_eq!(d.file_count(), 2);
+        let lists0 = state.borrow().lists;
+        let seq0 = d.seq();
+        // Bỏ khung Hello/Snapshot ban đầu mà `with_backend` đẩy cho remote.
+        let _ = d.drain_out();
+
+        // Gen không đổi: không list_root, không seq/khung, không cấp phát mới.
+        assert_eq!(d.poll_files_generation(), None);
+        assert_eq!(state.borrow().lists, lists0, "gen không đổi ⇒ 0 list_root");
+        assert_eq!(d.seq(), seq0);
+        assert!(d.drain_out().is_empty());
+
+        // Ghi đè cùng kích thước (5 B) từ "shell": gen đổi, danh sách y nguyên.
+        state.borrow_mut().entries[0].1 = b"HELLO".to_vec();
+        state.borrow_mut().generation += 1;
+        assert_eq!(d.poll_files_generation(), Some(2));
+        assert_eq!(
+            state.borrow().lists,
+            lists0 + 1,
+            "gen đổi ⇒ đúng 1 lượt list"
+        );
+        assert_eq!(d.file_count(), 2);
+        assert_eq!(d.seq(), seq0, "danh sách không đổi ⇒ 0 Upsert");
+        assert!(d.drain_out().is_empty());
+
+        // Tạo tệp mới từ "shell": cây Files có mục thứ 3 + Web nhận Upsert.
+        state
+            .borrow_mut()
+            .entries
+            .push((String::from("watch.txt"), b"abc".to_vec()));
+        state.borrow_mut().generation += 1;
+        assert_eq!(d.poll_files_generation(), Some(3));
+        assert_eq!(state.borrow().lists, lists0 + 2);
+        assert_eq!(d.file_count(), 3);
+        assert!(
+            d.find_file_index(2).is_some(),
+            "watch.txt phải vào panel Files"
+        );
+        assert!(d.seq() > seq0, "Web nhận Upsert/Remove qua gateway");
+        assert!(!d.drain_out().is_empty(), "có khung COBS cho Web");
+
+        // Poll lại: gen không đổi ⇒ không list, không việc.
+        let seq1 = d.seq();
+        assert_eq!(d.poll_files_generation(), None);
+        assert_eq!(state.borrow().lists, lists0 + 2);
+        assert_eq!(d.seq(), seq1);
+        assert!(d.drain_out().is_empty());
+    }
+
+    /// **`KT-843`** — edge (c): tệp đang mở trong Editor bị xoá từ shell (gen đổi, refresh bỏ nút);
+    /// `editor_save` phải trả `false` + `status=missing`, không recreate/panic.
+    #[test]
+    fn kt843_editor_save_bao_missing_khi_tep_bi_xoa() {
+        use alloc::rc::Rc;
+        use core::cell::RefCell;
+        let state = Rc::new(RefCell::new(WatchState {
+            entries: vec![(String::from("hello.txt"), b"hello".to_vec())],
+            generation: 1,
+            lists: 0,
+        }));
+        let mut d = GuestDesktop::new_with_files(Box::new(WatchFiles {
+            state: Rc::clone(&state),
+        }));
+        let node = d.find_file_index(0).expect("hello.txt");
+        assert!(d.editor_open_node(node));
+        d.editor_insert_bytes(b"!");
+        assert!(d.editor_dirty());
+
+        // "shell" xoá tệp + gen tăng; termsrv poll thấy gen đổi ⇒ refresh panel Files.
+        state.borrow_mut().entries.clear();
+        state.borrow_mut().generation += 1;
+        assert_eq!(d.poll_files_generation(), Some(2));
+        assert_eq!(d.file_count(), 0, "panel Files không còn hello.txt");
+
+        assert!(!d.editor_save(), "lưu tệp đã bị xoá phải fail");
+        assert_eq!(d.editor_status(), "missing");
+        assert!(d.editor_open(), "Editor vẫn mở, không panic");
+        assert!(d.editor_dirty(), "nội dung chưa lưu vẫn giữ");
+        assert!(
+            state.borrow().entries.is_empty(),
+            "không được recreate tệp đã xoá một cách im lặng"
+        );
+        d.editor_close();
+        assert!(!d.editor_open());
     }
 }
