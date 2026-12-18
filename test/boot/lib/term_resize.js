@@ -47,6 +47,20 @@ if (!args.url || !args.serial || !args.proto || !args['qemu-pid']) usage();
 const P = require(path.resolve(args.proto));
 const QEMU_PID = Number(args['qemu-pid']);
 
+// **`KT-850`** (`DM-17`) — thời gian giãn giữa các action trong burst (ms). Mặc định 120
+// (workaround `D2-381`); `0` = **unpaced** để tái hiện/hồi quy lỗi preemption U-mode
+// (`test/boot/dm17-preempt.sh`). Khi unpaced, khoảng chờ giữa các đợt phải dài hơn cửa sổ
+// rate-limit thật của gateway (120 tick × 10 Hz = 12 s): lúc paced, chính 24 × 120 ms của mỗi
+// đợt đẩy cửa sổ qua biên; bỏ giãn mà giữ 10,5 s sẽ bị `RateLimited` oan ở action 31.
+const ACTION_DELAY_MS =
+  process.env.KT841B_ACTION_DELAY_MS === undefined ? 120 : Number(process.env.KT841B_ACTION_DELAY_MS);
+if (!Number.isFinite(ACTION_DELAY_MS) || ACTION_DELAY_MS < 0) {
+  process.stderr.write('KT841B_ACTION_DELAY_MS phải là số >= 0\n');
+  process.exit(2);
+}
+const INITIAL_PAUSE_MS = ACTION_DELAY_MS > 0 ? 11000 : 12500;
+const WAVE_PAUSE_MS = ACTION_DELAY_MS > 0 ? 10500 : 12500;
+
 const diag = (msg) => console.log('# ' + String(msg).replace(/\r?\n/g, ' '));
 const result = (n, ok, detail) => console.log(`RESULT ${n} ${ok ? 'ok' : 'fail'} ${detail}`);
 
@@ -372,7 +386,7 @@ async function check6() {
   // 120 lần resize qua đường Web (agent giữ lease), mỗi cửa sổ rate-limit 30 action/10 s:
   // 5 đợt × 24. Đo heap `# [UIGW] stats` trước/sau — đường nóng 0 cấp phát.
   // Chờ hết cửa sổ rate cũ (check 3–5 đã dùng ~11 action) để đợt đầu không bị RateLimited.
-  await sleep(11000);
+  await sleep(INITIAL_PAUSE_MS);
   const baseStats = countMatches(RE_STATS);
   const m0 = lastMatch(RE_STATS);
   if (!m0) throw new Error('không thấy marker stats trước burst');
@@ -403,10 +417,12 @@ async function check6() {
       // lượt `termsrv`, kernel đổi ngữ cảnh giữa `run_task` để lại `Task.tf` lệch VSpace (fault
       // `Execute` 0x400049d4 của `netsrv` hoặc `# term: reply err`). Hạn chế **của kernel**,
       // ngoài phạm vi KT-841b; vẫn 120 resize, 5 đợt × 24, cùng cửa sổ rate/lease, heap 0 tăng.
-      await sleep(120);
+      // **`KT-850`** (`DM-17`) — giãn này là workaround `D2-381`; `KT841B_ACTION_DELAY_MS=0` bỏ
+      // nó để chạy unpaced (test/boot/dm17-preempt.sh).
+      if (ACTION_DELAY_MS > 0) await sleep(ACTION_DELAY_MS);
     }
     wave++;
-    if (sent < N) await sleep(10500); // qua cửa sổ rate 100 tick × 10 Hz = 10 s
+    if (sent < N) await sleep(WAVE_PAUSE_MS); // qua cửa sổ rate 120 tick × 10 Hz = 12 s
   }
   // Chờ guest tiêu hoá hết marker resize và in stats mới.
   await waitSerialCount(RE_RESIZE_MARK, resizeBefore + N, 30000, `${N} marker term resize`);
