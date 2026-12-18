@@ -12,7 +12,7 @@ pub const IFACE_NAME: &str = "socket";
 #[rustfmt::skip]
 pub const IFACE_VERSION: u32 = 1;
 #[rustfmt::skip]
-pub const METHOD_COUNT: u32 = 6;
+pub const METHOD_COUNT: u32 = 8;
 
 /// Bit reply trong `label` 20 bit (bit 19) — reply của một method cùng số method.
 #[rustfmt::skip]
@@ -45,6 +45,12 @@ pub const METHOD_POLL: u32 = 4;
 /// Method `close` — id 5 (sinh tuần tự từ IDL).
 #[rustfmt::skip]
 pub const METHOD_CLOSE: u32 = 5;
+/// Method `listen` — id 6 (sinh tuần tự từ IDL).
+#[rustfmt::skip]
+pub const METHOD_LISTEN: u32 = 6;
+/// Method `accept` — id 7 (sinh tuần tự từ IDL).
+#[rustfmt::skip]
+pub const METHOD_ACCEPT: u32 = 7;
 
 /// Đóng gói `MessageInfo` 35 bit từ `label`/`caps`/`length` (không đổi layout ABI).
 #[rustfmt::skip]
@@ -64,6 +70,8 @@ pub const fn arity(method: u32) -> Option<u8> {
         METHOD_RECV => Some(2),
         METHOD_POLL => Some(1),
         METHOD_CLOSE => Some(1),
+        METHOD_LISTEN => Some(3),
+        METHOD_ACCEPT => Some(1),
         _ => None,
     }
 }
@@ -78,6 +86,8 @@ pub const fn cap_count(method: u32) -> Option<u8> {
         METHOD_RECV => Some(1),
         METHOD_POLL => Some(0),
         METHOD_CLOSE => Some(0),
+        METHOD_LISTEN => Some(0),
+        METHOD_ACCEPT => Some(0),
         _ => None,
     }
 }
@@ -92,6 +102,8 @@ pub enum Request {
     Recv { handle: u32, len: u32 },
     Poll { handle: u32 },
     Close { handle: u32 },
+    Listen { handle: u32, port: u32, backlog: u32 },
+    Accept { handle: u32 },
 }
 
 /// Client encode `open`: trả `(MessageInfo, MR0..MR3)`.
@@ -147,6 +159,24 @@ pub fn encode_close(handle: u32) -> (u64, [u64; 4]) {
     (encode_info(METHOD_CLOSE, 0, 1), mr)
 }
 
+/// Client encode `listen`: trả `(MessageInfo, MR0..MR3)`.
+#[rustfmt::skip]
+pub fn encode_listen(handle: u32, port: u32, backlog: u32) -> (u64, [u64; 4]) {
+    let mut mr = [0u64; 4];
+    mr[0] = handle as u64;
+    mr[1] = port as u64;
+    mr[2] = backlog as u64;
+    (encode_info(METHOD_LISTEN, 0, 3), mr)
+}
+
+/// Client encode `accept`: trả `(MessageInfo, MR0..MR3)`.
+#[rustfmt::skip]
+pub fn encode_accept(handle: u32) -> (u64, [u64; 4]) {
+    let mut mr = [0u64; 4];
+    mr[0] = handle as u64;
+    (encode_info(METHOD_ACCEPT, 0, 1), mr)
+}
+
 /// Server/client decode request; `None` = label lạ, arity sai, hoặc tham số tràn kiểu.
 #[rustfmt::skip]
 pub fn decode(label: u32, length: u8, mr: &[u64; 4]) -> Option<Request> {
@@ -189,6 +219,18 @@ pub fn decode(label: u32, length: u8, mr: &[u64; 4]) -> Option<Request> {
                 return None;
             }
             Some(Request::Close { handle: u32_of(mr[0])? })
+        }
+        METHOD_LISTEN => {
+            if length != 3 {
+                return None;
+            }
+            Some(Request::Listen { handle: u32_of(mr[0])?, port: u32_of(mr[1])?, backlog: u32_of(mr[2])? })
+        }
+        METHOD_ACCEPT => {
+            if length != 1 {
+                return None;
+            }
+            Some(Request::Accept { handle: u32_of(mr[0])? })
         }
         _ => None,
     }
@@ -282,6 +324,34 @@ pub fn encode_close_reply(value: u32) -> (u64, [u64; 4]) {
 #[rustfmt::skip]
 pub fn decode_close_reply(label: u32, length: u8, mr: &[u64; 4]) -> Option<u32> {
     if label != METHOD_CLOSE | REPLY_BIT || length != 1 {
+        return None;
+    }
+    u32_of(mr[0])
+}
+
+/// Reply của `listen`: `returns u32`.
+#[rustfmt::skip]
+pub fn encode_listen_reply(value: u32) -> (u64, [u64; 4]) {
+    (encode_info(METHOD_LISTEN | REPLY_BIT, 0, 1), [value as u64, 0, 0, 0])
+}
+
+#[rustfmt::skip]
+pub fn decode_listen_reply(label: u32, length: u8, mr: &[u64; 4]) -> Option<u32> {
+    if label != METHOD_LISTEN | REPLY_BIT || length != 1 {
+        return None;
+    }
+    u32_of(mr[0])
+}
+
+/// Reply của `accept`: `returns u32`.
+#[rustfmt::skip]
+pub fn encode_accept_reply(value: u32) -> (u64, [u64; 4]) {
+    (encode_info(METHOD_ACCEPT | REPLY_BIT, 0, 1), [value as u64, 0, 0, 0])
+}
+
+#[rustfmt::skip]
+pub fn decode_accept_reply(label: u32, length: u8, mr: &[u64; 4]) -> Option<u32> {
+    if label != METHOD_ACCEPT | REPLY_BIT || length != 1 {
         return None;
     }
     u32_of(mr[0])

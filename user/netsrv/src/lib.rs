@@ -70,6 +70,10 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+// **`KT-844b`** — kho TCP của `SocketServer` cấp **một lần** bằng `Box` (heap 8 KiB của
+// `netsrv_qemu`), không để `TcpServer`/`ServerConn` (≈ 5,6 KiB) trên stack U-mode 32 KiB.
+extern crate alloc;
+
 pub mod dev;
 pub mod ns;
 pub mod socket;
@@ -84,10 +88,11 @@ pub use dev::{
 pub use ns::{NsClient, NsError, NsReply, NsTransport, NS_BOOT_SLOT, NS_EP, SERVICE_NAME};
 pub use socket::{
     pack_reply, reply_status, reply_value, Session, SessionState, SocketServer, SocketStats,
-    MAX_SESSIONS, POLL_CLOSED, POLL_READABLE, POLL_WRITABLE, PROTO_ICMP, PROTO_TCP,
+    TcpResource, MAX_SERVER_CONNS, MAX_SESSIONS, POLL_CLOSED, POLL_READABLE, POLL_WRITABLE,
+    PROTO_ICMP, PROTO_TCP,
 };
 pub use stack::{
     link_error, ClockCell, DevLink, DnsParams, IfConfig, PingReport, Pump, SockAddrPair, Stack,
     StackError, StackStats, TcpParams, UdpParams, ARP_CACHE, DEFAULT_TX_TIMEOUT_NS,
-    ICMP_MAX_PAYLOAD,
+    ICMP_MAX_PAYLOAD, POLL_FRAMES, TCP_FRAME_BYTES,
 };

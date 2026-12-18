@@ -44,13 +44,17 @@ use vifast_net::client::{Clock, Link, LinkError, NetPeer, RetryBudget};
 use vifast_net::dhcp_client::{dhcp_acquire_with, DhcpLease};
 use vifast_net::dns::DnsRetry;
 use vifast_net::dns_client::{dns_query_with, DnsAnswer, DNS_MAX_LEN};
-use vifast_net::eth::ETH_HEADER_LEN;
+use vifast_net::eth::{EthHeader, ETHERTYPE_IPV4, ETH_HEADER_LEN};
+use vifast_net::frame::EthernetFrame;
 use vifast_net::icmp_client::{icmp_reply_accept, PingStats, ICMP_ECHO_ID, ICMP_PAYLOAD_BYTES};
-use vifast_net::ipv4::IPV4_MIN_HEADER_LEN;
+use vifast_net::ipv4::{Ipv4Header, IPV4_MIN_HEADER_LEN, PROTO_TCP};
+use vifast_net::tcp::{TcpHeader, DEFAULT_MSS, TCP_HEADER_LEN};
 use vifast_net::tcp_client::{self, ClientConfig, TcpConn};
+use vifast_net::tcp_server::{ServerConn, TcpServer};
 use vifast_net::udp_client::{self, UdpEcho};
 
 use crate::dev::{Netsrv, NetsrvError, TX_TIMEOUT_NS};
+use crate::socket::{Session, TcpResource};
 
 /// Số ô cache ARP (biên cứng, không cấp phát): vượt ⇒ ghi đè vòng tròn ô cũ nhất.
 pub const ARP_CACHE: usize = 4;
@@ -63,6 +67,13 @@ pub const DEFAULT_TX_TIMEOUT_NS: u64 = TX_TIMEOUT_NS;
 
 /// Cỡ đệm một frame ICMP echo request (Ethernet + IPv4 + ICMP 8 B + payload tối đa).
 pub const ICMP_FRAME_BYTES: usize = ETH_HEADER_LEN + IPV4_MIN_HEADER_LEN + 8 + ICMP_MAX_PAYLOAD;
+
+/// Cỡ một frame TCP tối đa (Ethernet + IPv4 + TCP + MSS) — đệm của demux/encode server-side.
+pub const TCP_FRAME_BYTES: usize =
+    ETH_HEADER_LEN + IPV4_MIN_HEADER_LEN + TCP_HEADER_LEN + DEFAULT_MSS;
+
+/// Số frame RX tối đa một lượt [`Stack::poll_tcp`] (công bằng với vòng IPC của `netsrv`).
+pub const POLL_FRAMES: usize = 8;
 
 // ---------------------------------------------------------------------------------------------
 // Đường frame — một trait, hai bản cài (sản phẩm: `Netsrv`; host: rig `fake`)
@@ -756,6 +767,162 @@ impl<P: Pump> Stack<P> {
         self.with_link(|clock, link| tcp_client::close(clock, link, conn, timeout))
             .map_err(StackError::Link)?;
         self.stats.tcp_closes = self.stats.tcp_closes.saturating_add(1);
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // TCP server-side (`KT-844b`) — demux + encode frame trả lời
+    // -----------------------------------------------------------------------------------------
+
+    /// MAC đã biết của `ip` (cache ARP; `None` nếu chưa resolve).
+    pub fn mac_for(&self, ip: Ipv4Addr) -> Option<MacAddr> {
+        self.cache_get(ip)
+    }
+
+    /// **Demux một lượt** frame TCP tới cho bảng phiên `sessions` + kho TCP
+    /// (`listener: Option<TcpServer>`, `servers: &mut [Option<ServerConn>]`) (`KT-844b`).
+    ///
+    /// * Dọn `SynReceived` quá hạn (`tick`) của mọi listener **mỗi lượt** (kể cả khi không có
+    ///   frame) — theo đúng hợp đồng `KT-844a`.
+    /// * Nhận tối đa [`POLL_FRAMES`] frame đang chờ (`timeout = 0`, không chờ).
+    /// * Với mỗi segment TCP: thử **4-tuple** `(src_ip, src_port, local_port)` tới `ServerConn`
+    ///   đã `accept` trước; không khớp ⇒ `TcpServer::on_segment` của listener **đúng cổng đích**
+    ///   (một listener một cổng). `ServerResult.actions` được encode thành frame IPv4/Ethernet
+    ///   qua MAC nguồn học từ frame tới (ARP cache của [`Stack`]).
+    /// * Frame lỗi/không thuộc giao thức hoặc không có phiên nhận bị bỏ **an toàn** (không panic,
+    ///   không đổi bảng phiên).
+    ///
+    /// Trả số frame RX đã nhận ở lượt này.
+    pub fn poll_tcp(
+        &mut self,
+        sessions: &mut [Option<Session>],
+        listener: &mut Option<TcpServer>,
+        servers: &mut [Option<ServerConn>],
+    ) -> usize {
+        let now = self.clock.get();
+        if let Some(server) = listener.as_mut() {
+            // Dọn `SynReceived` quá hạn mỗi vòng (kể cả khi không có frame).
+            let _ = server.tick(now);
+        }
+        let mut processed = 0usize;
+        let mut frame = [0u8; TCP_FRAME_BYTES];
+        for _ in 0..POLL_FRAMES {
+            let Some(len) = self.with_link(|_, link| link.recv_frame(&mut frame, 0)) else {
+                break;
+            };
+            processed += 1;
+            self.route_tcp_frame(&frame[..len], sessions, listener, servers);
+        }
+        processed
+    }
+
+    /// Định tuyến một frame Ethernet tới đã nhận (demux TCP server-side).
+    fn route_tcp_frame(
+        &mut self,
+        frame: &[u8],
+        sessions: &mut [Option<Session>],
+        listener: &mut Option<TcpServer>,
+        servers: &mut [Option<ServerConn>],
+    ) {
+        let Ok(eth) = EthernetFrame::parse(frame) else {
+            return;
+        };
+        if eth.header.ethertype != ETHERTYPE_IPV4 {
+            return;
+        }
+        let Ok(ip) = Ipv4Header::parse(eth.payload, true) else {
+            return;
+        };
+        let Some(cfg) = self.cfg else {
+            return;
+        };
+        if ip.header.protocol != PROTO_TCP || ip.header.dst != cfg.ip {
+            return;
+        }
+        let Ok(seg) = TcpHeader::parse(ip.header.src, ip.header.dst, ip.payload(), true) else {
+            return;
+        };
+        let src_ip = ip.header.src;
+        let peer_mac = eth.header.src;
+        let header = seg.header;
+        // Học MAC nguồn (cache ARP có biên) để trả lời không cần ARP request mới.
+        self.cache_put(src_ip, peer_mac);
+        let now = self.clock.get();
+
+        // (1) 4-tuple tới kết nối đã accept trước (kho `servers`, chỉ số từ `Session.tcp`).
+        for slot in sessions.iter_mut() {
+            let Some(session) = slot.as_mut() else {
+                continue;
+            };
+            let TcpResource::Server(server_slot) = session.tcp else {
+                continue;
+            };
+            let Some(conn) = servers.get_mut(server_slot).and_then(|slot| slot.as_mut()) else {
+                continue;
+            };
+            if conn.remote_ip() == src_ip
+                && conn.remote_port() == header.src_port
+                && conn.local_port() == header.dst_port
+            {
+                if let Ok(result) = conn.on_segment(src_ip, &seg) {
+                    session.peer_mac = peer_mac;
+                    for action in result.actions.iter() {
+                        let _ = self.send_tcp_header(src_ip, peer_mac, &action, &[]);
+                    }
+                }
+                return;
+            }
+        }
+
+        // (2) Không khớp ⇒ listener đúng cổng đích (`WrongPort`/gói lỗi bị bỏ an toàn).
+        let Some(listener) = listener.as_mut() else {
+            return;
+        };
+        if listener.port() != header.dst_port {
+            return;
+        }
+        if let Ok(result) = listener.on_segment(now, src_ip, &seg) {
+            for action in result.actions.iter() {
+                let _ = self.send_tcp_header(src_ip, peer_mac, &action, &[]);
+            }
+        }
+    }
+
+    /// Encode một `TcpHeader` (+ `payload` tuỳ chọn) thành frame IPv4/Ethernet và gửi qua
+    /// [`Pump`] (`KT-844b`). Dùng cho `ServerResult.actions`, `ServerConn::send`,
+    /// `window_update()` và `FIN` của kết nối server-side.
+    pub fn send_tcp_header(
+        &mut self,
+        peer_ip: Ipv4Addr,
+        peer_mac: MacAddr,
+        header: &TcpHeader,
+        payload: &[u8],
+    ) -> Result<(), StackError> {
+        let cfg = self.cfg.ok_or(StackError::NotConfigured)?;
+        if payload.len() > DEFAULT_MSS {
+            return Err(StackError::Link(LinkError::BadFrame));
+        }
+        let mut tcp = [0u8; TCP_HEADER_LEN + DEFAULT_MSS];
+        let tcp_len = header
+            .encode(cfg.ip, peer_ip, payload, &mut tcp)
+            .map_err(|_| StackError::Link(LinkError::BadFrame))?;
+        let mut frame = [0u8; TCP_FRAME_BYTES];
+        let ip_len = Ipv4Header::new(PROTO_TCP, cfg.ip, peer_ip, tcp_len)
+            .encode(&mut frame[ETH_HEADER_LEN..])
+            .map_err(|_| StackError::Link(LinkError::BadFrame))?;
+        let tcp_at = ETH_HEADER_LEN + ip_len;
+        if tcp_at + tcp_len > frame.len() {
+            return Err(StackError::Link(LinkError::BadFrame));
+        }
+        frame[tcp_at..tcp_at + tcp_len].copy_from_slice(&tcp[..tcp_len]);
+        EthHeader::new(peer_mac, cfg.mac, ETHERTYPE_IPV4)
+            .encode(&mut frame)
+            .map_err(|_| StackError::Link(LinkError::BadFrame))?;
+        if !peer_mac.is_zero() {
+            self.cache_put(peer_ip, peer_mac);
+        }
+        self.with_link(|_, link| link.send_frame(&frame[..tcp_at + tcp_len]))
+            .map_err(StackError::Link)?;
         Ok(())
     }
 }
