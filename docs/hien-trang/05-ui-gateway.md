@@ -89,6 +89,10 @@ retry relay hub, socket monitor ngắn, mouse no-tablet readiness). Cổng cuố
 WATCH `generated_socket.rs` + `uigw-desktop` retry + socket ngắn. Cổng cuối `@0020f5d3`: T2 118/118, nightly core 3/3,
 soak 7/7, `check` PASS. Nợ: `DM-18` busy-poll, RTO, 2 listener/accept queue 2.
 
+**U5.3 đã DONE (`D2-386`, `35881251`)**: `KT-853` đóng race conn thứ 4 đã bị 503 (accept không bao giờ
+trả conn đã reject; netsrv host 60/60, guest-ws 12/12); `KT-854` sửa watch path `kernel/vifast-kbin-<arch>`
+(hết rerun build script mỗi lượt). Cổng cuối `@f8198e48`: T2 118/118, nightly core 3/3, soak 7/7, `check` PASS.
+
 ## 4. Kênh phản hồi về kernel (Demand Ticket)
 
 Khi triển khai app thật trong ViFastOs hoặc dịch vụ gateway mà gặp giới hạn ở kernel/ABI (ví dụ timeout `Recv`/`Wait` cho busy-poll của `KT-845`, hoặc preemption `DM-17`), viết test đỏ-trước và ghi phiếu vào [`../../agent/DEMAND.md`](../../agent/DEMAND.md) trước khi đụng mã kernel. Các phiếu đã đóng: `DM-02`, `DM-06`, `DM-07` (phần mã), `DM-11`, `DM-13`, `DM-14`, `DM-15`, `DM-16`.

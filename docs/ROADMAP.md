@@ -73,10 +73,19 @@ Kế hoạch: [`../agent/JOURNAL/u5.2-ke-hoach-20261218.md`](../agent/JOURNAL/u5
 
 - **Task DONE (3)**: `KT-850` (`DM-17` preemption — `f62fe6c7`; gỡ workaround `D2-381`, bước 120 unpaced; unpaced 8/8, editor 15/15, sync 16/16, ws 12/12, actor 6/0, lease 5/5, product-smp 56/0, host 97/97), `KT-851` (netsrv đa listener `MAX_LISTENERS=2`, giữ `MAX_SESSIONS=4` — `016325b6`; net-listen 15/15, host 55/55), `KT-852` (4th WS 503 + WATCH `generated_socket.rs` + `uigw-desktop` retry + `hardening-max` socket — `feca3ef0`; guest-ws 12/12, netsrv host 58/58).
 - **Cổng cuối `@0020f5d3` (mã `f62fe6c7`)**: `T2 gate --fast` **118/118** (wall 1594500 ms; `build-inputs=c34cd7bb474f8477`, `kernel-inputs=228c9e66b9a25540`, dirty=0; bước 120 unpaced 97980 ms); `nightly --core` **3/3** (`nightly-20261218-185835-0020f5d3`: L1 560 s, Miri 764 s, đột biến 2858 s); `nightly --soak` **7/7** (`nightly-20261218-200831-3a06f378`: 170/358/503/502 s + 8/7/8 s); `check` PASS 176179 ms (sau sổ).
-- **Nợ còn**: `DM-18` busy-poll; netsrv tối đa 2 listener, accept queue 2, thiếu RTO server-side; race hẹp 503; identity watch `kernel/`; `proc_rt.rs` 1474/1500; entry REG cũ; `DM-08`; K6 `N1`/`N3`; `KT-848` (K5′).
+- **Nợ còn (sau U5.3)**: `DM-18` busy-poll; netsrv tối đa 2 listener, accept queue 2, thiếu RTO server-side; `proc_rt.rs` 1474/1500; entry REG cũ; `DM-08`; K6 `N1`/`N3`; `KT-848` (K5′).
 - **Không làm**: busy-poll/ABI timeout (`DM-18`), TLS, >2 listener, `KT-848`.
 
 ---
+
+## 3f. Đã xong: U5.3 — Đóng nợ nhỏ (`D2-386`)
+
+Mở trong quãng thấp điểm còn lại (20:44–20:52 UTC); nhật ký [`../agent/JOURNAL/u5.3-chot-so-20261219.md`](../agent/JOURNAL/u5.3-chot-so-20261219.md).
+
+- **`KT-853`** (`35881251`, nhánh `task/kt-853-ws503-race`): `ServerConn.rejected` + `mark_rejected()`; `TcpServer::accept` bỏ conn đã reject 503 (FIFO conn hợp lệ, 0 heap thêm); đỏ-trước 2 ca listen, xanh netsrv 60/60, vifast-net 180/180, guest-ws 12/12, net-listen 15/15.
+- **`KT-854`** (`a24876d2`, nhánh `task/kt-854-identity-watch`): `identity_watch_paths` watch đúng `kernel/vifast-kbin-<arch>` (trước thiếu `kernel/` ⇒ build script rerun mỗi lượt); test host 3 arch; trước 2 lượt đều Compiling, sau lượt 2 0 Compiling (0.03 s), touch vẫn rebuild.
+- **Cổng cuối `@f8198e48` (mã `35881251`)**: `T2 gate --fast` **118/118** (wall 1505937 ms; `build-inputs=53d407b6d3d09049`, `kernel-inputs=c37ddea24202d736`, dirty=0); `nightly --core` **3/3** (`nightly-20261218-212030-f8198e48`: L1 564 s, Miri 773 s, đột biến 2898 s); `nightly --soak` **7/7** (`nightly-20261218-223116-5b797923`: 167/364/500/501 s + 9/7/8 s); `check` PASS 181080 ms.
+- **Nợ còn**: `DM-18` busy-poll/ABI timeout (kế hoạch đề xuất [`../agent/JOURNAL/dm18-ke-hoach-20261219.md`](../agent/JOURNAL/dm18-ke-hoach-20261219.md)); RTO server-side; 2 listener/accept queue 2; `proc_rt.rs` 1474/1500; entry REG cũ; `DM-08`; K6 `N1`/`N3`; `KT-848` (K5′).
 
 ## 4. Quy ước Demand Ticket (`DM-xx`)
 

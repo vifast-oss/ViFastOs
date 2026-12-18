@@ -10,7 +10,7 @@
 
 `KT-848` giữ ở U6, **chưa có trong `QUEUE`** cho tới khi có phần cứng/log máy x86 K5′ (không bịa
 số đo). `KT-732` là task duy nhất đang `BLOCKED` trong `QUEUE.md`; U5.2 (`KT-850`/`851`/`852`) đã DONE
-(`f62fe6c7`), `DM-17` đã đóng, `DM-18` còn mở trong `DEMAND.md`.
+(`f62fe6c7`), U5.3 (`KT-853`/`KT-854`) đã DONE (`35881251`), `DM-17` đã đóng, `DM-18` còn mở trong `DEMAND.md`.
 
 ## 2. Nợ K6 còn `MỘT PHẦN` (xem [`JOURNAL/K6-EVIDENCE-CURRENT.md`](JOURNAL/K6-EVIDENCE-CURRENT.md))
 
