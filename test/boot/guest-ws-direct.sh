@@ -201,7 +201,7 @@ BOOT_LOG="$LOGDIR/ws-direct.log"
 DRIVER_OUT="$LOGDIR/driver.out"
 DRIVER_ERR="$LOGDIR/driver.err"
 DISK="$LOGDIR/disk.img"
-SOCK="$LOGDIR/monitor.$$.sock"
+SOCK="${TMPDIR:-/tmp}/kt846b-ws-$$.sock"
 rm -f "$BOOT_LOG" "$DRIVER_OUT" "$DRIVER_ERR" "$DISK" "$SOCK"
 : >"$BOOT_LOG"
 

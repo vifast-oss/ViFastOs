@@ -40,9 +40,9 @@ DISK="$LOGDIR/disk.img"
 SERIAL_LOG="$LOGDIR/serial.log"
 QEMU_LOG="$LOGDIR/qemu.log"
 KEYS_LOG="$LOGDIR/keys.log"
-SOCK="$LOGDIR/monitor.$$.sock"
+SOCK="${TMPDIR:-/tmp}/kt842-editor-$$.sock"
 # **`KT-842`** — QMP cho phím nhấn/nhả tường minh (không hold 100 ms như HMP `sendkey`).
-QMP_SOCK="$LOGDIR/qmp.$$.sock"
+QMP_SOCK="${TMPDIR:-/tmp}/kt842-qmp-$$.sock"
 TIMEOUT_DS="${KT842_TIMEOUT_DS:-600}"
 HEAP_LIMIT=57344
 CHECKS=0
