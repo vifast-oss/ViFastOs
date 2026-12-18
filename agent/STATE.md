@@ -15,8 +15,8 @@ KẾ HOẠCH      : G0 DONE; **G1–G6 ĐẠT**; **G5 ĐẠT mức QEMU** (host 
                 `./bin/vifast ui` (demo) · `./bin/vifast ui live --fs --render /tmp/ui.svg` (QEMU thật) · `./bin/vifast ui desktop --disk os.img` (U3) · `agent/NOW.md` · `agent/JOURNAL/ke-hoach-u4-20261218.md` · `agent/JOURNAL/u5-ke-hoach-20261218.md` · `kt849-t2-hardening-20261218.md`
 CỔNG GẦN NHẤT : **T2 `gate --fast` PASS 118/118 `@f794143f`** (15:09–15:36 UTC; `wall 1571482 ms`; `build-inputs=8ee0838fbf7af8c6`, `kernel-inputs=badf3338e29ce8bf`, `dirty=0`; bước mới 116 lease 48665 ms, 117 actor 33655 ms, 118 net-listen 26035 ms, 119 guest-ws 42011 ms, 120 term-resize 117856 ms; `editor` 62107 ms, `mouse` 36999 ms; 116–120 ở làn `sau` độc quyền).
                 **nightly --core PASS 3/3 `@f794143f`** (`nightly-20261218-153620-f794143f`, dirty=0; L1 566 s, Miri 756 s, đột biến 2856 s; log `target-task/nightly/…`, bản chép `agent/JOURNAL/nightly/…`).
-                **nightly --soak PASS 7/7 `@f794143f`** (`__SOAK_ID__`, dirty=0; __SOAK_TIMINGS__).
-                `check` PASS __CHECK_MS__ ms (sau merge docs + sổ). KT-849: T2 lượt 1 115/118 (`editor` 8/15, `mouse` 14/15, `actor-roles` hub refused) → lượt 2 117/118 (`actor-roles` do `monitor.93043.sock` 107 B > 104 B) → lượt 3 118/118. Nhật ký `agent/JOURNAL/kt849-t2-hardening-20261218.md`.
+                **nightly --soak PASS 7/7 `@f794143f`** (`nightly-20261218-164621-66211e00`, dirty=0; 166/355/499/498 s + 8/7/8 s).
+                `check` PASS 166516 ms (sau merge docs + sổ). KT-849: T2 lượt 1 115/118 (`editor` 8/15, `mouse` 14/15, `actor-roles` hub refused) → lượt 2 117/118 (`actor-roles` do `monitor.93043.sock` 107 B > 104 B) → lượt 3 118/118. Nhật ký `agent/JOURNAL/kt849-t2-hardening-20261218.md`.
 G5            : ĐẠT mức **host + guest** — `render --out ui.svg|ui.png`: SVG (3 cột, clipPath) + **PNG** bằng font 16×16
                 (`glyph16`: tiếng Việt đủ dấu + CJK; ASCII phóng 2× nên nét 8×8 cũ giữ nguyên); renderer **trong guest**
                 (`gpusrv::render`) vẽ cùng cây và xanh trong cổng (PPM riêng `ui.ppm`, `ui_ppm.py`); `--from-log` phát lại log không cần QEMU.

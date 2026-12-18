@@ -22,7 +22,7 @@
   `nightly --core` → `nightly --soak` → sổ U5.2; hạn phiên **01:00 UTC 2026-12-19** (10:00 JST).
 - **Bằng chứng neo**: T2 PASS 118/118 `@f794143f` (wall 1571482 ms, `build-inputs=8ee0838fbf7af8c6`,
   `kernel-inputs=badf3338e29ce8bf`, dirty=0); nightly core `nightly-20261218-153620-f794143f` (L1 566 s,
-  Miri 756 s, đột biến 2856 s); soak 7/7 `__SOAK_ID__`; `check` PASS __CHECK_MS__ ms (sau
+  Miri 756 s, đột biến 2856 s); soak 7/7 `nightly-20261218-164621-66211e00`; `check` PASS 166516 ms (sau
   merge docs + sổ). `KT-849`: T2 lượt 1 115/118 (`editor` 8/15, `mouse` 14/15, `actor-roles` hub
   refused) → lượt 2 117/118 (`monitor.93043.sock` 107 B > giới hạn 104 B) → lượt 3 118/118;
   nhật ký `agent/JOURNAL/kt849-t2-hardening-20261218.md`.

@@ -1,0 +1,3 @@
+# image=x86_64-ktest path=/Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261218-164621-66211e00/soak-x86_64-max/vifast-kbin-ktest-x86_64 file=493928 arch=x86_64(e_machine=62) data+bss=97792 budget=262144 label_budget=262144 stack=0 guard=0 smp_stacks=557056 bootpt=360448 bootstacks=20480 corespace=192512 user=516 trap_stack=0 syscall_stack=0 hart_stacks=0 noload=1130496
+# sections-seen: .text=266240 .rodata=112032 .note.Xen=20 .data=16432 .user=516 .bss=81360 .smp_stacks=557056 .bootpt=360448 .bootstacks=20480 .corespace=192512 
+# data+bss-sections: .data=16432 .bss=81360 
