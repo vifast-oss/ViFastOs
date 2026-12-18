@@ -1,0 +1,9 @@
+   Compiling vifast-kbin-x86_64 v0.1.0 (/Users/mps/dvchd/ViFastOs/kernel/vifast-kbin-x86_64)
+warning: vifast-kbin-x86_64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=53d407b6d3d09049 dirty=0 rev=5b797923fe5b
+warning: vifast-kbin-x86_64@0.1.0: KT-404 shell.elf 18168 B
+warning: vifast-kbin-x86_64@0.1.0: KT-404 procsrv.elf 16736 B
+warning: vifast-kbin-x86_64@0.1.0: KT-404 elfprobe.elf 8528 B
+warning: vifast-kbin-x86_64@0.1.0: KT-404 hi.elf 8520 B
+warning: vifast-kbin-x86_64@0.1.0: KT-404 ipc2c_client.elf 8552 B
+warning: vifast-kbin-x86_64@0.1.0: KT-404 ipc2c_server.elf 8544 B
+    Finished `release` profile [optimized] target(s) in 6.54s
