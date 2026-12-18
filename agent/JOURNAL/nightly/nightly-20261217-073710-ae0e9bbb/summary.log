@@ -1,7 +1,0 @@
-# nightly run=nightly-20261217-073710-ae0e9bbb head=ae0e9bbb dirty=1
-# flags=--soak (profile=mặc định (4 bước KT-348, trước KT-347b); N=1000/1000/600/600; runs=3)
-# started=2026-12-17T07:37:10Z ended=2026-12-17T07:40:07Z
-# step=soak rc=0 wall_ms=163000 label=Soak riscv64 ảnh sản phẩm (N=1000 × 3 luồng) log=step-1-soak.log
-# step=soak rc=3 wall_ms=14000 label=Soak aarch64 ảnh sản phẩm (N=1000 × 3 luồng) log=step-2-soak.log
-# build: algo=kt134-v6 inputs=0057e0ae481fc837 dirty=0
-# result=FAIL

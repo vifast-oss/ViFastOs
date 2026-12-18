@@ -2,7 +2,7 @@
 
 Tệp này thay thế `KE-HOACH-KIEN-TRUC.md` (đã lưu trữ tại tag `docs-archive-2026-12`).
 Phân tích nền tảng: [`../agent/JOURNAL/kien-truc-headless-ui-gateway.md`](../agent/JOURNAL/kien-truc-headless-ui-gateway.md) (`D2-368`).
-Kế hoạch thực thi OS cơ bản có giao diện (`D2-373`, `U1 → U3`): [`KE-HOACH-OS-CO-BAN-GIAO-DIEN.md`](KE-HOACH-OS-CO-BAN-GIAO-DIEN.md).
+Kế hoạch thực thi OS cơ bản có giao diện (`D2-373`, `U1 → U3`, đã DONE): [`hien-trang/08-lich-su-u1-u3.md`](hien-trang/08-lich-su-u1-u3.md) (toàn văn ở tag `docs-archive-2026-12-18`).
 
 ---
 
@@ -30,9 +30,9 @@ Chương trình Đại tu Kiến trúc 5 tầng & Q-track cơ bản đã xong (`
 |---|---|---|---|
 | **G0** *(host-only)* | Mở browser thấy cây ngữ nghĩa, chạy lệnh terminal giả, 2 tab đồng bộ lease/reconnect, agent CLI thao tác bị audit & confirm | `lib/vifast-ui-proto` (codec + COBS + vector vàng v1), `lib/vifast-gateway-core` (store, `seq`, snapshot/delta, writer lease, idempotency, policy/confirm/audit + sim đa client tất định), `tools/vifast-uigw` (WebSocket/HTTP thuần std + web DOM thuần + agent CLI) | **DONE (`KT-736..KT-738`)** |
 | **G1** *(OS adapter)* | Browser kết nối QEMU qua bridge COBS, thấy **danh sách tiến trình thật** của ViFastOs | `tools/vifast-uigw` `bridge`/`hub` (text console ↔ khung COBS ↔ WebSocket) + **shell U-mode phát khung** `Event::Snapshot`; **không** cần `user/uigw` | **ĐẠT (`KT-739..KT-739h`) — chưa cần `DM-02`** |
-| **G2** *(Terminal thật)* | Từ browser gõ `ls`/`echo`/`ps` vào **shell thật** của ViFastOs | **Đường host**: text guest → nút `Terminal`, lệnh browser → chardev qua `CommandSink` (`KT-739c`), cửa sổ `Files (guest)` từ `ls` (`KT-739j`); `user/termsrv` để lại khi cần resize/stream (`DM-04`) | **ĐẠT một phần** |
-| **G3** *(Files + đa client)* | File manager trên `fssrv`; 2 tab đồng bộ; mất mạng khôi phục bằng `last_seq` | **Đường host**: cửa sổ `Files (guest)` hai chiều (`KT-739j/o`), hai tab đồng bộ, nối lại bằng `last_seq` ⇒ delta, rơi khỏi cửa sổ log ⇒ Snapshot (live `--g3`, `--g3b`); bản trong ảnh `filesrv-ui` (DM-05/DM-06) để sau | **ĐẠT một phần** |
-| **G4** *(Agent hạng nhất)* | Agent chạy tác vụ thật trong scope, bị chặn ngoài scope, audit ghi bền; 3–5 ca `product-*.sh` chạy song song kiểu semantic | **Đường host**: policy + `GET /audit` JSONL + `GET /health` + `hub --audit-log` (`KT-739k`, `KT-747`); audit bền trên `fssrv` để sau (`DM-11`) | **Một phần** |
+| **G2** *(Terminal thật)* | Từ browser gõ `ls`/`echo`/`ps` vào **shell thật** của ViFastOs | **Đường host**: text guest → nút `Terminal`, lệnh browser → chardev qua `CommandSink` (`KT-739c`), cửa sổ `Files (guest)` từ `ls` (`KT-739j`); trong guest: `termsrv` + shell client `term.vidl`, resize `KT-841b` (`DM-04`) | **ĐẠT** |
+| **G3** *(Files + đa client)* | File manager trên `fssrv`; 2 tab đồng bộ; mất mạng khôi phục bằng `last_seq` | **Đường host + guest**: cửa sổ `Files (guest)` hai chiều (`KT-739j/o`), hai tab đồng bộ, nối lại bằng `last_seq` ⇒ delta, rơi khỏi cửa sổ log ⇒ Snapshot (live `--g3`, `--g3b`); Files thật qua `fs.vidl` (`KT-835`, `KT-843` generation `DM-06`), audit bền `KT-742`/`KT-847` | **ĐẠT** |
+| **G4** *(Agent hạng nhất)* | Agent chạy tác vụ thật trong scope, bị chặn ngoài scope, audit ghi bền; 3–5 ca `product-*.sh` chạy song song kiểu semantic | **Đường host + guest**: policy + `GET /audit` JSONL + `GET /health` + `hub --audit-log` (`KT-739k`, `KT-747`); audit bền trên `fssrv` `KT-742` + hash-chain SHA-256 `KT-847` (`DM-11`); soak 7/7 `@65198e6e` | **ĐẠT** |
 | **G5** *(Native + Mobile)* | Renderer native trên `gpusrv`/`inputsrv` dùng cùng protocol; web responsive | **Host**: `render --out ui.svg` (`KT-739s`) + **PNG** bằng font 16×16 `glyph16` (tiếng Việt đủ dấu + CJK; ASCII phóng 2× nên nét 8×8 cũ giữ nguyên), `--from-log`/`--scale`; **trong guest**: `gpusrv::render` vẽ cùng cây, xanh trong cổng qua `gpu.sh` ca UI (`KT-760`); còn renderer **thường trú** hai chiều (`DM-02`/`DM-04`). Web **đã** responsive (`tools/vifast-uigw/web/index.html`: `viewport` + `@media (max-width: 820px)` chuyển grid về một cột) | **ĐẠT (host + guest one-shot + web responsive)** |
 
 **Định nghĩa xong MVP**: G0–G3 chạy trên QEMU; terminal + file manager dùng được qua web; 2 client đồng bộ không mất trạng thái khi reconnect; agent chạy lệnh trong scope có audit và xác nhận cho hành động phá huỷ.
@@ -41,7 +41,7 @@ Chương trình Đại tu Kiến trúc 5 tầng & Q-track cơ bản đã xong (`
 
 ## 3b. Đã xong: Hệ điều hành cơ bản có giao diện (`U1 → U3`, `D2-373`)
 
-Đặc tả chi tiết từng task, ràng buộc kỹ thuật và DAG phụ thuộc xem tại [`KE-HOACH-OS-CO-BAN-GIAO-DIEN.md`](KE-HOACH-OS-CO-BAN-GIAO-DIEN.md).
+Bản chắt lọc kế hoạch, tiêu chí nghiệm thu và bài học ở [`hien-trang/08-lich-su-u1-u3.md`](hien-trang/08-lich-su-u1-u3.md); toàn văn đặc tả từng task ở tag `docs-archive-2026-12-18` (`docs/KE-HOACH-OS-CO-BAN-GIAO-DIEN.md`).
 **Trạng thái**: U1/U2/U3 **DONE**, gồm `KT-820..KT-831`, `KT-742`, `KT-834`, `KT-835` (Files thật qua `fs.vidl`), `KT-847` (hash-chain audit; hợp nhất `56b26bc8`) — xem `agent/QUEUE.md` + `agent/STATE.md`.
 
 - **Chặng 1 — U1 (`KT-820..KT-824`)**: Web Desktop tương tác trên đĩa bền (`./bin/vifast ui os --disk <path>`) — 0 dòng `kernel/`, 0 dòng `spec/`: workspace guest sạch (không trộn dữ liệu demo, Terminal lọc hex frame/poll), File Manager `cd`/`..`/xem/sửa/tạo/đổi tên/xoá bền qua reboot, bảng `System` (`uname`/`uptime`/`date`/`free`/`df`) + `Sync`/`Reboot`/`Shutdown`, `Apps`/`kill`. Lặp bằng T0/T1, gom 1 lượt T2 tại `KT-824` (`NIGHTLY=reuse-ok`).
@@ -58,13 +58,13 @@ Kế hoạch kỹ thuật: [`../agent/JOURNAL/ke-hoach-u4-20261218.md`](../agent
 
 ---
 
-## 3d. Đang thực hiện: U5 — Mạng OS tự chủ (`D2-379`)
+## 3d. Đã merge đủ, chờ cổng cuối: U5 — Mạng OS tự chủ (`D2-379`)
 
 Kế hoạch kỹ thuật: [`../agent/JOURNAL/u5-ke-hoach-20261218.md`](../agent/JOURNAL/u5-ke-hoach-20261218.md). Sổ task: [`../agent/QUEUE.md`](../agent/QUEUE.md). Thời hạn phiên: **10:00 JST = 01:00 UTC 2026-12-19** (quãng còn lại `10:00–01:00 UTC` là thấp điểm 0,5×).
 
-- **Task**: `KT-841b` (`DM-04` Resize, `term.vidl` append `resize`/`get_size`; `gpusrv` giữ lưới tĩnh 80×24), `KT-845` (`DM-05` heartbeat + tự nhả lease, 0-spec), `KT-844a` (`DM-07` TCP passive-open trong `lib/vifast-net`), `KT-844b` (`DM-07` `socket.vidl` `listen`/`accept` + netsrv + `net-listen.sh`), `KT-846a` (WS codec `no_std` + tách `Remote(id)`/`Agent(id)`), `KT-846b` (WS trực tiếp trong guest — chỉ mở nếu `KT-844b` xong + T1 xanh trước 16:30 UTC).
+- **Task (đã merge đủ 6)**: `KT-841b` (`DM-04` Resize, `term.vidl` append `resize`/`get_size`; `gpusrv` giữ lưới tĩnh 80×24 — merge `9194e681`, REVIEW), `KT-845` (`DM-05` heartbeat + tự nhả lease, 0-spec — `02b7039c`, REVIEW), `KT-844a` (`DM-07` TCP passive-open trong `lib/vifast-net` — `178105e7`, DONE), `KT-844b` (`DM-07` `socket.vidl` `listen`/`accept` + netsrv + `net-listen.sh` — `2a32e84e`, DONE), `KT-846a` (WS codec `no_std` + tách `Remote(id)`/`Agent(id)` — `2af096ac`, DONE), `KT-846b` (WS trực tiếp trong guest, kernel cap net 2 copy `DM-07` — `865829e3`, REVIEW). **Chờ cổng cuối**: `check` → `T2` (118 bước) → `nightly --core` → `nightly --soak` → sổ; hồ sơ chi tiết ở [`../agent/JOURNAL/u5-ke-hoach-20261218.md`](../agent/JOURNAL/u5-ke-hoach-20261218.md) và [`../agent/QUEUE.md`](../agent/QUEUE.md).
 - **Đã duyệt `spec/` (`APPROVED 2026-12-18 Agent 0`)**: append-only `term.vidl` (`resize`, `get_size`) và `socket.vidl` (`listen`, `accept`) — điều kiện test đỏ-trước + `vifast-idl gen`/`--check` xanh; không chạm kernel; `get_size` không tham số (`u64`); trùng cổng listen dùng `Busy (14)`.
-- **Lịch**: cao điểm còn lại (tới 10:00 UTC) chốt sổ + worktree; thấp điểm 10:00–22:00 UTC 4 sub-agent song song (T0/T1); đóng băng code 22:00 UTC; 22:00–01:00 UTC `check` → `T2` → `nightly --core` → `nightly --soak` → sổ.
+- **Trạng thái 2026-12-18**: cả 6 task đã merge; đóng băng code và chạy cổng cuối trên máy yên trước hạn **01:00 UTC 2026-12-19**.
 - **Không mở `KT-848`** (U6): thiếu log máy x86 K5′ trên cây — giữ BLOCKED, không bịa số đo.
 - **Ghi chú** `D2-379`: spec mạng đính chính là `socket.vidl` (không phải `net.vidl`); `KT-841b` tách khỏi lưới động; `KT-844`/`KT-846` tách a/b để giữ ≤ 3 h/task; Go/No-Go `KT-846b` 16:30 UTC; worktree 4 slot.
 

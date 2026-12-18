@@ -61,7 +61,7 @@
 ## 5. Kế hoạch OS cơ bản có giao diện (`D2-373`..)
 
 - **D2-373 (2026-12-15 — Người dùng uỷ quyền tự quyết định kế hoạch thực thi hệ điều hành cơ bản có giao diện cho agent khác thực thi)**:
-  1. **Phê chuẩn lộ trình 3 chặng `U1 → U2 → U3`** (`KT-819..KT-831`, đặc tả chi tiết tại [`../docs/KE-HOACH-OS-CO-BAN-GIAO-DIEN.md`](../docs/KE-HOACH-OS-CO-BAN-GIAO-DIEN.md)):
+  1. **Phê chuẩn lộ trình 3 chặng `U1 → U2 → U3`** (`KT-819..KT-831`, đã DONE; bản chắt lọc tại [`../docs/hien-trang/08-lich-su-u1-u3.md`](../docs/hien-trang/08-lich-su-u1-u3.md), toàn văn kế hoạch ở tag `docs-archive-2026-12-18`):
      - **U1 (`KT-820..KT-824`)**: ưu tiên làm ngay để dùng được OS cơ bản qua Web Desktop trên đĩa bền (`./bin/vifast ui os`) với **0 dòng `kernel/`, 0 dòng `spec/`** (lặp T0/T1, gom 1 T2 tại `KT-824`, `NIGHTLY=reuse-ok`).
      - **U2 (`KT-740` M2/M3, `KT-825..KT-827`, `KT-741`, `KT-742`)**: mở `DM-02`, `DM-13`, `DM-14` và khép `DM-11` trên `fssrv` để OS chạy đa tiến trình dài hạn.
      - **U3 (`KT-828..KT-831`)**: giao diện đồ hoạ native tương tác (`product-desktop`, `./bin/vifast ui desktop`) dùng chung `vifast-ui-proto` giữa màn hình QEMU + Web + Agent.

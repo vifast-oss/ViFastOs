@@ -10,17 +10,17 @@ Toàn bộ driver và dịch vụ hệ thống nằm trong workspace [`user/Carg
 | Định danh & Tiến trình | `namesrv`, `programs` (`procsrv`, `shell`…) | Đăng ký/tra cứu endpoint qua `ns.vidl`; giám sát `Exit`/`wait`/`kill`; shell sản phẩm |
 | Bus & Driver chung | `pcidrv`, `virtio-u` | Quét PCI BAR, transport VirtIO U-mode thuần `forbid(unsafe_code)` + `FakeBus` test host |
 | Driver & Dịch vụ | `netsrv`, `blksrv`, `fssrv`, `gpusrv`, `inputsrv`, `rngsrv`, `nvmesrv` | Mạng (`vifast-net`), khối, FS bền (`vifast-fs`/`vfs`), 2D GPU + renderer cây Semantic UI 16×16 vào framebuffer (`render.rs`), input, RNG, NVMe (nạp qua `exec(path)`) |
-| Shell mở rộng | `vishell` | Shell tương tác trên `vifast-rt` + `.vidl` |
+| Shell mở rộng & Gateway | `vishell`, `termsrv`, `uigw` | Shell tương tác trên `vifast-rt` + `.vidl`; `termsrv` server `term.vidl` thật; `uigw` hợp nhất Native + Web + Agent trong guest |
 
 ## 2. Giao thức IPC chuẩn (`.vidl`)
 
 Nguồn sự thật nằm ở [`../../spec/protocols/`](../../spec/protocols/), biên dịch bởi `bin/vifast-idl` ra `lib/vifast-idl` (kiểm đồng bộ bằng `idl-gen-check` trong `vifast check`):
 
 - `ns.vidl` — đăng ký/tra cứu dịch vụ tại `namesrv`
-- `proc.vidl` — quản lý tiến trình (`spawn` đã khai nhưng `procsrv` chưa cài stub; `DM-01` đã đóng ở `KT-731` (spawn 0-ABI), nợ này là phần stub `proc.vidl` còn lại)
-- `fs.vidl`, `blk.vidl`, `fsstat.vidl` — hệ thống tệp và thiết bị khối
-- `socket.vidl` — TCP/UDP client (`open`, `connect`, `send`, `recv`, `poll`, `close`; chưa có `listen`/`accept`)
-- `term.vidl` — `put`/`get` văn bản (chưa có stream không chặn/resize; xem `DM-04`)
+- `proc.vidl` — quản lý tiến trình (`spawn` 0-ABI đã đóng ở `KT-731`, `DM-01`; nợ còn lại là stub `proc.vidl`)
+- `fs.vidl`, `blk.vidl`, `fsstat.vidl` — hệ thống tệp và thiết bị khối (`fs.vidl` có thêm `generation` chỉ đọc, `KT-843`/`DM-06`)
+- `socket.vidl` — TCP/UDP: client (`open`, `connect`, `send`, `recv`, `poll`, `close`) + **`listen`/`accept`** (`KT-844b`, `DM-07`; spec là `socket.vidl`, không phải `net.vidl`)
+- `term.vidl` — `put`/`get` văn bản + **`resize`/`get_size`** (`KT-841b`, `DM-04`; authority ở `termsrv`, `gpusrv` giữ lưới tĩnh 80×24)
 - `meminfo.vidl` — thông số bộ nhớ
 
 ## 3. Kỷ luật driver U-mode
