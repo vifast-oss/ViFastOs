@@ -45,10 +45,12 @@
 //!   Một ô là `TcpResource` (enum gắn thẻ, `Copy`) — chỉ giữ client `TcpConn`, marker listener,
 //!   **hoặc** chỉ số kho cho kết nối server-side. `TcpServer` (`KT-844a`, ≈ 2,4 KiB) và tối đa
 //!   [`MAX_SERVER_CONNS`] `ServerConn` (≈ 1,1 KiB/ô) nằm trong **kho cấp một lần** của
-//!   [`SocketServer`] (`Box` trên heap 8 KiB của `netsrv_qemu`, 0 cấp phát lại) — không đặt
-//!   ~5,6 KiB lên stack U-mode 32 KiB (đã đo tràn stack khi để inline trong từng ô).
-//!   Kho có **một** `TcpServer`: mô hình `1 Listening + ≤3 Connected` của `MAX_SESSIONS = 4`;
-//!   listener thứ hai (kể cả khác cổng) ⇒ `Busy` (14), đóng listener giải phóng kho + cổng.
+//!   [`SocketServer`] ([`TcpStore`], `Box` trên heap 8 KiB của `netsrv_qemu`, 0 cấp phát lại) —
+//!   không đặt ~5,6 KiB lên stack U-mode 32 KiB (đã đo tràn stack khi để inline trong từng ô).
+//!   **`KT-851`**: [`MAX_LISTENERS`] = 2 listener (`TcpServer`) cùng lúc trên hai cổng khác
+//!   nhau; `MAX_SESSIONS = 4` là trần **chung** (`2 Listening + ≤2 Connected`, hoặc
+//!   `1 Listening + ≤3 Connected`). Trùng cổng hoặc hết ô listener ⇒ `Busy` (14); đóng listener
+//!   giải phóng cổng + ô listener. `accept(handle)` chỉ lấy kết nối của **đúng** listener.
 //! * `handle` do server cấp, **đơn điệu tăng**, không bao giờ `0`.
 //! * `handle` không tồn tại **hoặc** thuộc badge khác ⇒ **thống nhất** `InvalidCapability` (1)
 //!   — không lộ oracle "handle có tồn tại hay không" (`D2-242` nhóm 6A, cùng khuôn `KT-345b`).
@@ -82,8 +84,20 @@ use crate::stack::{IfConfig, PingReport, Pump, Stack, StackError, TcpParams, ICM
 /// Số phiên tối đa (biên cứng, không cấp phát): đầy ⇒ `Busy` (14), **không** ghi đè.
 pub const MAX_SESSIONS: usize = 4;
 
-/// Số kết nối server-side tối đa trong kho cấp một lần = `MAX_SESSIONS - 1` (một listener).
+/// Số kết nối server-side tối đa trong kho cấp một lần = `MAX_SESSIONS - 1` (chung cho mọi
+/// listener — `KT-851`).
 pub const MAX_SERVER_CONNS: usize = MAX_SESSIONS - 1;
+
+/// Số listener passive-open tối đa (`KT-851`) — 2 cổng cùng lúc, kho cố định, 0 cấp phát lại.
+///
+/// Chọn 2 vì heap U-mode của `netsrv_qemu` chỉ 8 KiB (2 trang 4 KiB, bump allocator không gộp
+/// khoảng trống): 2 ô lớn (`TcpServer` ≈ 2,4 KiB hoặc `ServerConn`) + 2 ô `ServerConn` dự phòng
+/// (≈ 1,1 KiB) xếp vừa hai trang (xem [`TcpStore`] + unit test `kho_tcp_vua_heap_8k`).
+pub const MAX_LISTENERS: usize = 2;
+
+/// Số ô `ServerConn` dự phòng ngoài 2 ô lớn (đủ `1 Listening + 3 Connected` của `MAX_SESSIONS`).
+const SPARE_CONNS: usize = MAX_SESSIONS - MAX_LISTENERS;
+const _: () = assert!(SPARE_CONNS == 2);
 
 /// `proto` của phiên ICMP/echo (`socket.vidl` ghi "0 = ICMP/echo, mức hiện có").
 pub const PROTO_ICMP: u32 = 0;
@@ -189,10 +203,230 @@ pub enum TcpResource {
     None,
     /// Kết nối TCP phía client (`connect`).
     Client(TcpConn),
-    /// Listener passive-open (`listen`, `KT-844b`) — `TcpServer` ở kho `listener_slot`.
-    Listener,
-    /// Kết nối phía server đã `accept` (`KT-844b`) — `ServerConn` ở kho `server_slots[index]`.
+    /// Listener passive-open (`listen`, `KT-851`) — `TcpServer` ở kho `shared[slot]`.
+    Listener(usize),
+    /// Kết nối phía server đã `accept` (`KT-844b`/`KT-851`) — `ServerConn` ở logical slot `index`
+    /// của [`TcpStore`] (`conn_places[index]`).
     Server(usize),
+}
+
+/// Một ô lớn của [`TcpStore`] — hoặc `TcpServer` (listener) hoặc `ServerConn` (kết nối đã
+/// accept), hoặc trống. Kích thước = `max(TcpServer, ServerConn)` để vừa heap 8 KiB.
+// Cố ý: ô lớn có kích thước cố định bằng `TcpServer` (không `Box` thêm — heap 8 KiB chỉ có
+// 2 trang 4 KiB); `Conn` nhỏ hơn nằm cùng ô để tái dùng bộ nhớ thay vì mở ô thứ ba.
+#[allow(clippy::large_enum_variant)]
+enum TcpSlot {
+    Empty,
+    Listener(TcpServer),
+    Conn(ServerConn),
+}
+
+/// Vị trí vật lý của một `ServerConn` trong [`TcpStore`] (chỉ số ổn định logic nằm ở
+/// `conn_places`, nên `TcpResource::Server(i)` không đổi khi dời ô).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConnPlace {
+    Shared(usize),
+    Spare(usize),
+}
+
+/// Kho TCP của [`SocketServer`] (`KT-851`) — cấp **một lần**, 0 cấp phát lại, dùng chung cho
+/// mọi listener.
+///
+/// * `shared`: [`MAX_LISTENERS`] ô lớn, mỗi ô là `Empty` / `Listener(TcpServer)` /
+///   `Conn(ServerConn)`. Khi 2 listener sống thì hết ô lớn cho kết nối; khi 1 listener sống,
+///   ô lớn còn trống có thể giữ `ServerConn` thứ ba.
+/// * `spares`: 2 ô `ServerConn` dự phòng ⇒ tổng trần [`MAX_SERVER_CONNS`] = 3
+///   kết nối server-side (`1 Listening + 3 Connected`), hoặc 2 kết nối khi có 2 listener
+///   (`2 Listening + 2 Connected` = `MAX_SESSIONS`).
+/// * `conn_places[i]`: vị trí vật lý của logical slot `i` (`TcpResource::Server(i)`); dời
+///   `ServerConn` từ ô lớn sang ô dự phòng chỉ đổi bảng này, không đổi handle/phiên.
+///
+/// Thứ tự cấp trong [`TcpStore::new`] **có chủ đích**: 1 ô lớn + 1 ô dự phòng mỗi trang 4 KiB
+/// (bump allocator không quay lại khoảng trống trang cũ và không cấp khối > 1 trang ở heap 8 KiB).
+pub struct TcpStore {
+    shared: [Box<TcpSlot>; MAX_LISTENERS],
+    spares: [Box<Option<ServerConn>>; SPARE_CONNS],
+    conn_places: [Option<ConnPlace>; MAX_SERVER_CONNS],
+}
+
+impl TcpStore {
+    #[inline(never)]
+    fn new() -> Self {
+        // Xen kẽ để mỗi trang 4 KiB chứa một cặp (ô lớn ≈ 2,4 KiB + dự phòng ≈ 1,1 KiB).
+        let shared0 = Box::new(TcpSlot::Empty);
+        let spare0 = Box::new(None);
+        let shared1 = Box::new(TcpSlot::Empty);
+        let spare1 = Box::new(None);
+        Self {
+            shared: [shared0, shared1],
+            spares: [spare0, spare1],
+            conn_places: [None; MAX_SERVER_CONNS],
+        }
+    }
+
+    fn listener(&self, slot: usize) -> Option<&TcpServer> {
+        match self.shared.get(slot).map(|entry| &**entry) {
+            Some(TcpSlot::Listener(listener)) => Some(listener),
+            _ => None,
+        }
+    }
+
+    fn port_in_use(&self, port: u16) -> bool {
+        self.shared
+            .iter()
+            .any(|entry| matches!(&**entry, TcpSlot::Listener(listener) if listener.port() == port))
+    }
+
+    /// Ô listener trống (tái dùng ô `Empty`, hoặc dời `ServerConn` trong ô lớn sang ô dự phòng
+    /// trống). `None` ⇔ đã đủ [`MAX_LISTENERS`] listener (hoặc không còn chỗ dời an toàn).
+    fn free_listener_slot(&mut self) -> Option<usize> {
+        for index in 0..self.shared.len() {
+            if matches!(&*self.shared[index], TcpSlot::Empty) {
+                return Some(index);
+            }
+            if !matches!(&*self.shared[index], TcpSlot::Conn(_)) {
+                continue;
+            }
+            let Some(spare) = self.spares.iter().position(|entry| entry.is_none()) else {
+                continue;
+            };
+            let Some(logical) = self
+                .conn_places
+                .iter()
+                .position(|place| *place == Some(ConnPlace::Shared(index)))
+            else {
+                continue;
+            };
+            let conn = match core::mem::replace(&mut *self.shared[index], TcpSlot::Empty) {
+                TcpSlot::Conn(conn) => conn,
+                other => {
+                    *self.shared[index] = other;
+                    continue;
+                }
+            };
+            *self.spares[spare] = Some(conn);
+            self.conn_places[logical] = Some(ConnPlace::Spare(spare));
+            return Some(index);
+        }
+        None
+    }
+
+    fn install_listener(&mut self, slot: usize, listener: TcpServer) {
+        if let Some(entry) = self.shared.get_mut(slot) {
+            **entry = TcpSlot::Listener(listener);
+        }
+    }
+
+    fn remove_listener(&mut self, slot: usize) {
+        if let Some(entry) = self.shared.get_mut(slot) {
+            if matches!(&**entry, TcpSlot::Listener(_)) {
+                **entry = TcpSlot::Empty;
+            }
+        }
+    }
+
+    /// Ô logic + vị trí vật lý cho `ServerConn` kế tiếp (ưu tiên ô dự phòng để giữ ô lớn cho
+    /// listener). Kiểm **trước** khi `accept` pop kết nối khỏi hàng chờ.
+    fn free_conn_slot(&self) -> Option<(usize, ConnPlace)> {
+        let logical = (0..MAX_SERVER_CONNS).find(|slot| self.conn_places[*slot].is_none())?;
+        let place = if let Some(index) =
+            (0..self.spares.len()).find(|index| self.spares[*index].is_none())
+        {
+            ConnPlace::Spare(index)
+        } else {
+            let index = (0..self.shared.len())
+                .find(|index| matches!(&*self.shared[*index], TcpSlot::Empty))?;
+            ConnPlace::Shared(index)
+        };
+        Some((logical, place))
+    }
+
+    fn accept_listener(&mut self, slot: usize) -> Option<ServerConn> {
+        match self.shared.get_mut(slot).map(|entry| &mut **entry) {
+            Some(TcpSlot::Listener(listener)) => listener.accept(),
+            _ => None,
+        }
+    }
+
+    fn put_conn(&mut self, logical: usize, place: ConnPlace, conn: ServerConn) {
+        match place {
+            ConnPlace::Shared(index) => {
+                if let Some(entry) = self.shared.get_mut(index) {
+                    **entry = TcpSlot::Conn(conn);
+                    self.conn_places[logical] = Some(place);
+                }
+            }
+            ConnPlace::Spare(index) => {
+                if let Some(entry) = self.spares.get_mut(index) {
+                    **entry = Some(conn);
+                    self.conn_places[logical] = Some(place);
+                }
+            }
+        }
+    }
+
+    fn take_conn(&mut self, logical: usize) -> Option<ServerConn> {
+        let place = self.conn_places.get_mut(logical)?.take()?;
+        match place {
+            ConnPlace::Shared(index) => {
+                if let Some(entry) = self.shared.get_mut(index).map(|entry| &mut **entry) {
+                    if matches!(entry, TcpSlot::Conn(_)) {
+                        if let TcpSlot::Conn(conn) = core::mem::replace(entry, TcpSlot::Empty) {
+                            return Some(conn);
+                        }
+                    }
+                }
+                None
+            }
+            ConnPlace::Spare(index) => self.spares.get_mut(index).and_then(|entry| entry.take()),
+        }
+    }
+
+    fn conn(&self, logical: usize) -> Option<&ServerConn> {
+        match self.conn_places.get(logical).copied().flatten()? {
+            ConnPlace::Shared(index) => match self.shared.get(index).map(|entry| &**entry) {
+                Some(TcpSlot::Conn(conn)) => Some(conn),
+                _ => None,
+            },
+            ConnPlace::Spare(index) => self.spares.get(index).and_then(|entry| (**entry).as_ref()),
+        }
+    }
+
+    pub(crate) fn conn_mut(&mut self, logical: usize) -> Option<&mut ServerConn> {
+        match self.conn_places.get(logical).copied().flatten()? {
+            ConnPlace::Shared(index) => {
+                match self.shared.get_mut(index).map(|entry| &mut **entry) {
+                    Some(TcpSlot::Conn(conn)) => Some(conn),
+                    _ => None,
+                }
+            }
+            ConnPlace::Spare(index) => self
+                .spares
+                .get_mut(index)
+                .and_then(|entry| (**entry).as_mut()),
+        }
+    }
+
+    /// Dọn `SynReceived` quá hạn của **mọi** listener (`KT-851`).
+    pub(crate) fn tick_all(&mut self, now: u64) {
+        for entry in self.shared.iter_mut() {
+            if let TcpSlot::Listener(listener) = &mut **entry {
+                let _ = listener.tick(now);
+            }
+        }
+    }
+
+    /// Listener đúng cổng đích (duy nhất vì trùng cổng bị từ chối `Busy`).
+    pub(crate) fn listener_for_port_mut(&mut self, port: u16) -> Option<&mut TcpServer> {
+        for entry in self.shared.iter_mut() {
+            if let TcpSlot::Listener(listener) = &mut **entry {
+                if listener.port() == port {
+                    return Some(listener);
+                }
+            }
+        }
+        None
+    }
 }
 
 /// Một phiên `socket.vidl` — **mọi trường đọc được** (evidence/test), không có trạng thái ẩn.
@@ -304,27 +538,12 @@ pub struct SocketStats {
 pub struct SocketServer<P: Pump> {
     stack: Stack<P>,
     sessions: [Option<Session>; MAX_SESSIONS],
-    /// Kho `TcpServer` (tối đa **một** listener) — cấp một lần, dùng lại qua các `listen`.
-    listener_slot: Box<Option<TcpServer>>,
-    /// Kho `ServerConn` (`MAX_SESSIONS - 1` = 3 kết nối server-side) — cấp một lần.
-    server_slots: Box<[Option<ServerConn>; MAX_SERVER_CONNS]>,
+    /// Kho TCP dùng chung (2 listener + tối đa 3 kết nối server-side) — cấp một lần.
+    tcp: TcpStore,
     next_handle: u32,
     io_timeout: u64,
     arp_timeout: u64,
     stats: SocketStats,
-}
-
-/// Cấp **một lần** ô `TcpServer` trên heap (không `#[inline]` để tạm 2,4 KiB không chồng với
-/// các ô khác trong frame của `SocketServer::with_timeouts`).
-#[inline(never)]
-fn boxed_listener_slot() -> Box<Option<TcpServer>> {
-    Box::new(None)
-}
-
-/// Cấp **một lần** kho `ServerConn` (3 ô) trên heap — cùng lý do tránh stack 32 KiB.
-#[inline(never)]
-fn boxed_server_slots() -> Box<[Option<ServerConn>; MAX_SERVER_CONNS]> {
-    Box::new([const { None }; MAX_SERVER_CONNS])
 }
 
 impl<P: Pump> SocketServer<P> {
@@ -338,8 +557,7 @@ impl<P: Pump> SocketServer<P> {
         Self {
             stack: Stack::new(pump),
             sessions: [const { None }; MAX_SESSIONS],
-            listener_slot: boxed_listener_slot(),
-            server_slots: boxed_server_slots(),
+            tcp: TcpStore::new(),
             next_handle: 1,
             io_timeout,
             arp_timeout,
@@ -350,10 +568,9 @@ impl<P: Pump> SocketServer<P> {
     /// Listener của phiên `index` (nếu phiên đang `Listening`).
     pub fn listener_at(&self, index: usize) -> Option<&TcpServer> {
         let session = self.sessions.get(index)?.as_ref()?;
-        if matches!(session.tcp, TcpResource::Listener) {
-            self.listener_slot.as_ref().as_ref()
-        } else {
-            None
+        match session.tcp {
+            TcpResource::Listener(slot) => self.tcp.listener(slot),
+            _ => None,
         }
     }
 
@@ -361,14 +578,9 @@ impl<P: Pump> SocketServer<P> {
     pub fn server_conn_at(&self, index: usize) -> Option<&ServerConn> {
         let session = self.sessions.get(index)?.as_ref()?;
         match session.tcp {
-            TcpResource::Server(slot) => self.server_conn_by_slot(slot),
+            TcpResource::Server(slot) => self.tcp.conn(slot),
             _ => None,
         }
-    }
-
-    /// `ServerConn` theo chỉ số kho (đọc).
-    fn server_conn_by_slot(&self, slot: usize) -> Option<&ServerConn> {
-        self.server_slots.get(slot).and_then(|entry| entry.as_ref())
     }
 
     /// Ngăn xếp bên dưới (đọc).
@@ -425,11 +637,10 @@ impl<P: Pump> SocketServer<P> {
         let Self {
             stack,
             sessions,
-            listener_slot,
-            server_slots,
+            tcp,
             ..
         } = self;
-        stack.poll_tcp(sessions, listener_slot.as_mut(), &mut server_slots[..])
+        stack.poll_tcp(sessions, tcp)
     }
 
     /// **Cửa duy nhất** của `socket.vidl`: `label`/`length`/`MR0..MR3` + cap `buf` (nếu có).
@@ -502,10 +713,7 @@ impl<P: Pump> SocketServer<P> {
 
     /// `true` ⇔ đã có listener sống trên `port` (trùng cổng ⇒ `Busy`).
     fn port_in_use(&self, port: u16) -> bool {
-        self.listener_slot
-            .as_ref()
-            .as_ref()
-            .is_some_and(|server| server.port() == port)
+        self.tcp.port_in_use(port)
     }
 
     /// `open`: cấp `handle` mới cho badge `client`.
@@ -608,11 +816,14 @@ impl<P: Pump> SocketServer<P> {
             return self.refuse(status::INVALID_ARGUMENT);
         }
         let port16 = port as u16;
-        // Kho chỉ có **một** `TcpServer` (mô hình 1 Listening + ≤3 Connected của
-        // `MAX_SESSIONS = 4`): trùng cổng — hoặc đã có listener khác — đều `Busy` (14).
-        if self.port_in_use(port16) || self.listener_slot.as_ref().as_ref().is_some() {
+        // `KT-851`: trùng cổng hoặc hết ô listener ([`MAX_LISTENERS`]) ⇒ `Busy` (14);
+        // cổng khác còn ô ⇒ listener thứ hai sống song song.
+        if self.port_in_use(port16) {
             return self.refuse(status::BUSY);
         }
+        let Some(listener_slot) = self.tcp.free_listener_slot() else {
+            return self.refuse(status::BUSY);
+        };
         let Ok(ifconfig) = self.stack.ifconfig() else {
             return self.refuse(status::ILLEGAL_OPERATION);
         };
@@ -634,9 +845,9 @@ impl<P: Pump> SocketServer<P> {
         let Ok(listener) = TcpServer::new(config) else {
             return self.refuse(status::INVALID_ARGUMENT);
         };
-        *self.listener_slot = Some(listener);
+        self.tcp.install_listener(listener_slot, listener);
         if let Some(slot) = self.sessions[index].as_mut() {
-            slot.tcp = TcpResource::Listener;
+            slot.tcp = TcpResource::Listener(listener_slot);
             slot.state = SessionState::Listening;
             slot.tcp_closed = false;
         }
@@ -652,25 +863,31 @@ impl<P: Pump> SocketServer<P> {
         let Some(index) = self.find(client, handle) else {
             return self.refuse(status::INVALID_CAPABILITY);
         };
-        let (proto, flags, state) = match self.sessions[index].as_ref() {
-            Some(session) => (session.proto, session.flags, session.state),
+        let (proto, flags, state, listener_slot) = match self.sessions[index].as_ref() {
+            Some(session) => {
+                let listener_slot = match session.tcp {
+                    TcpResource::Listener(slot) => Some(slot),
+                    _ => None,
+                };
+                (session.proto, session.flags, session.state, listener_slot)
+            }
             None => return self.refuse(status::INVALID_CAPABILITY),
         };
         if proto != PROTO_TCP || state != SessionState::Listening {
             return self.refuse(status::INVALID_ARGUMENT);
         }
+        let Some(listener_slot) = listener_slot else {
+            return self.refuse(status::INVALID_ARGUMENT);
+        };
         // Kiểm ô trống TRƯỚC khi pop: bảng đầy ⇒ Busy, không mất kết nối đang chờ.
         let Some(free) = self.sessions.iter().position(|slot| slot.is_none()) else {
             return self.refuse(status::BUSY);
         };
         // Cùng lý do, kho kết nối server-side phải còn ô trống **trước** khi pop.
-        let Some(server_slot) = self.server_slots.iter().position(|slot| slot.is_none()) else {
+        let Some((logical, place)) = self.tcp.free_conn_slot() else {
             return self.refuse(status::BUSY);
         };
-        let accepted = match self.listener_slot.as_mut().as_mut() {
-            Some(listener) => listener.accept(),
-            None => None,
-        };
+        let accepted = self.tcp.accept_listener(listener_slot);
         let Some(conn) = accepted else {
             // Hàng chờ rỗng — không phải lỗi (cùng quy ước nhánh `recv` ICMP chưa có reply).
             return pack_reply(status::OK, 0);
@@ -685,15 +902,9 @@ impl<P: Pump> SocketServer<P> {
             },
         };
         let new_handle = self.alloc_handle();
-        self.server_slots[server_slot] = Some(conn);
+        self.tcp.put_conn(logical, place, conn);
         self.sessions[free] = Some(Session::server(
-            client,
-            new_handle,
-            flags,
-            server_slot,
-            peer_ip,
-            peer_mac,
-            peer_port,
+            client, new_handle, flags, logical, peer_ip, peer_mac, peer_port,
         ));
         self.stats.accepts = self.stats.accepts.saturating_add(1);
         pack_reply(status::OK, new_handle)
@@ -804,7 +1015,7 @@ impl<P: Pump> SocketServer<P> {
                             Some(slot) => (slot.peer_ip, slot.peer_mac),
                             None => return self.refuse(status::INVALID_CAPABILITY),
                         };
-                        let Some(conn) = self.server_slots[server_slot].as_mut() else {
+                        let Some(conn) = self.tcp.conn_mut(server_slot) else {
                             return self.refuse(status::ILLEGAL_OPERATION);
                         };
                         if len > conn.max_payload() {
@@ -932,7 +1143,7 @@ impl<P: Pump> SocketServer<P> {
                     };
                     let mut window_update: Option<TcpHeader> = None;
                     let (got, closed) = {
-                        let Some(conn) = self.server_slots[server_slot].as_mut() else {
+                        let Some(conn) = self.tcp.conn_mut(server_slot) else {
                             return self.refuse(status::ILLEGAL_OPERATION);
                         };
                         let before = conn.advertised_window();
@@ -987,11 +1198,7 @@ impl<P: Pump> SocketServer<P> {
                 } else {
                     match &session.tcp {
                         TcpResource::Server(server_slot) => {
-                            if let Some(conn) = self
-                                .server_slots
-                                .get(*server_slot)
-                                .and_then(|slot| slot.as_ref())
-                            {
+                            if let Some(conn) = self.tcp.conn(*server_slot) {
                                 if conn.reset() || conn.state() == ServerState::Closed {
                                     mask |= POLL_CLOSED;
                                 } else {
@@ -1012,14 +1219,14 @@ impl<P: Pump> SocketServer<P> {
                 }
             }
             SessionState::Listening => {
-                if matches!(session.tcp, TcpResource::Listener)
-                    && self
-                        .listener_slot
-                        .as_ref()
-                        .as_ref()
+                if let TcpResource::Listener(slot) = session.tcp {
+                    if self
+                        .tcp
+                        .listener(slot)
                         .is_some_and(|listener| listener.pending() > 0)
-                {
-                    mask |= POLL_READABLE;
+                    {
+                        mask |= POLL_READABLE;
+                    }
                 }
             }
             SessionState::Closed => mask |= POLL_CLOSED,
@@ -1049,7 +1256,7 @@ impl<P: Pump> SocketServer<P> {
                     }
                 }
                 TcpResource::Server(server_slot) => {
-                    let Some(mut conn) = self.server_slots[server_slot].take() else {
+                    let Some(mut conn) = self.tcp.take_conn(server_slot) else {
                         result = status::ILLEGAL_OPERATION;
                         self.stats.closed = self.stats.closed.saturating_add(1);
                         return self.refuse(result);
@@ -1074,9 +1281,9 @@ impl<P: Pump> SocketServer<P> {
                         }
                     }
                 }
-                // Listener: drop `TcpServer` — giải phóng cổng + hàng chờ (SYN/accept) ngay.
-                TcpResource::Listener => {
-                    *self.listener_slot = None;
+                // Listener: drop `TcpServer` — giải phóng cổng + ô listener + hàng chờ ngay.
+                TcpResource::Listener(listener_slot) => {
+                    self.tcp.remove_listener(listener_slot);
                 }
                 TcpResource::None => {}
             }
@@ -1117,6 +1324,25 @@ mod tests {
         assert_eq!(status::ILLEGAL_OPERATION, code("IllegalOperation"));
         assert_eq!(status::NOT_SUPPORTED, code("NotSupported"));
         assert_eq!(status::OK, 0);
+    }
+
+    /// **`KT-851`** — kho [`TcpStore`] phải vừa heap 8 KiB (2 trang 4 KiB của `netsrv_qemu`):
+    /// mỗi cặp ô lớn + dự phòng ≤ 1 trang (thứ tự cấp trong `TcpStore::new`) và tổng ≤ 2 trang.
+    #[test]
+    fn kho_tcp_vua_heap_8k() {
+        let slot = core::mem::size_of::<TcpSlot>();
+        let spare = core::mem::size_of::<Option<ServerConn>>();
+        assert!(
+            slot + spare <= 4096,
+            "một cặp (ô lớn + dự phòng) phải vừa 1 trang 4 KiB: {slot} + {spare}"
+        );
+        assert!(
+            2 * (slot + spare) <= 8192,
+            "toàn kho TCP phải vừa heap 8 KiB: 2 × ({slot} + {spare})"
+        );
+        assert_eq!(MAX_LISTENERS, 2);
+        assert_eq!(MAX_SERVER_CONNS, 3);
+        assert_eq!(SPARE_CONNS, 2);
     }
 
     /// `pack_reply`/`reply_status`/`reply_value` là **nghịch đảo** trên miền `value` 24 bit.

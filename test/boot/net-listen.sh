@@ -14,7 +14,12 @@
 #      `listen <port> 2`; host mở **hai** kết nối trước khi gửi dữ liệu (SYN/ACK thứ hai nằm
 #      trong hàng chờ `accept` khi kết nối đầu đang được phục vụ), mỗi kết nối gửi `c-<i>` (3 B),
 #      nhận echo + EOF; shell in `...# accepted=2 recv=6 send=6`.
-#   3. **0 PANIC**, shell còn prompt sau mỗi lệnh, `exit` halt sạch.
+#   3. **`KT-851` — hai listener cùng lúc**: shell `listen <port> 2 <port2>` mở **hai** listener
+#      trên hai cổng khác nhau; host nối **cả hai** hostfwd (mỗi cổng một kết nối, payload
+#      `d1-0`/`d2-0` 4 B) rồi buộc đóng ghi; mỗi kết nối phải nhận đúng echo của chính nó + EOF.
+#      Shell in hai marker `listen start port=<p>`/`port=<p2>` và hai marker
+#      `listen ok port=<p> accepted=1 recv=4 send=4`/`port=<p2> accepted=1 recv=4 send=4`.
+#   4. **0 PANIC**, shell còn prompt sau mỗi lệnh, `exit` halt sạch.
 #
 # Đỏ-trước (K7): chạy trên ảnh build từ commit **trước** khi có lệnh `listen`/`accept` thì shell
 # in `# shell: ?` cho `listen` ⇒ thiếu marker `listen start`/`listen ok` ⇒ TAP đỏ (`exit 1`).
@@ -54,6 +59,7 @@ READY_DS=600    # 60 s tới `shell>` đầu tiên
 LISTEN_DS=400   # 40 s tới marker `listen start`
 ROUND_DS=800    # 80 s tối đa cho một đợt host client + marker `listen ok`
 GUEST_PORT=45700
+GUEST_PORT2=45701
 CHECKS=0
 FAILS=0
 FIFO=""
@@ -200,6 +206,29 @@ if mode == "seq":
             print(f"FAIL seq {i}: got={got!r} want={data!r}", flush=True)
             sys.exit(1)
         print(f"ok seq {i} bytes={len(data)}", flush=True)
+elif mode == "dual":
+    # KT-851: hai cổng cùng lúc, mỗi cổng một kết nối, payload khác nhau (4 B).
+    port2 = int(sys.argv[5])
+    socks = []
+    for label, p in (("p1", port), ("p2", port2)):
+        print(f"connect {label} ...", flush=True)
+        try:
+            s = socket.create_connection((host, p), timeout=15)
+        except OSError as exc:
+            print(f"FAIL dual connect {label}: {exc}", flush=True)
+            sys.exit(1)
+        socks.append((label, s, f"d{label[1]}-0".encode()))
+    time.sleep(0.5)
+    for label, s, data in socks:
+        s.sendall(data)
+        s.shutdown(socket.SHUT_WR)
+    for label, s, data in socks:
+        got = read_all(s)
+        s.close()
+        if got != data:
+            print(f"FAIL dual {label}: got={got!r} want={data!r}", flush=True)
+            sys.exit(1)
+        print(f"ok dual {label} bytes={len(data)}", flush=True)
 elif mode == "conc":
     socks = []
     for i in range(count):
@@ -233,11 +262,15 @@ else:
     sys.exit(2)
 PY
 
-# --- cổng hostfwd trống trên host ------------------------------------------------------------
+# --- hai cổng hostfwd trống trên host ----------------------------------------------------------
 HOSTPORT="$("$PY" -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')" ||
     die "không lấy được cổng host trống"
+HOSTPORT2="$("$PY" -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')" ||
+    die "không lấy được cổng host trống thứ hai"
 case "$HOSTPORT" in '' | *[!0-9]*) die "cổng host không hợp lệ: $HOSTPORT" ;; esac
-echo "# net-listen.sh: hostfwd 127.0.0.1:$HOSTPORT → guest:$GUEST_PORT"
+case "$HOSTPORT2" in '' | *[!0-9]*) die "cổng host thứ hai không hợp lệ: $HOSTPORT2" ;; esac
+[ "$HOSTPORT" != "$HOSTPORT2" ] || die "hai cổng host trùng nhau: $HOSTPORT"
+echo "# net-listen.sh: hostfwd 127.0.0.1:$HOSTPORT → guest:$GUEST_PORT, 127.0.0.1:$HOSTPORT2 → guest:$GUEST_PORT2"
 
 # --- QEMU qua qemu_guard (process group riêng + watchdog) ------------------------------------
 # shellcheck source=/dev/null
@@ -261,7 +294,7 @@ WRAP="$TMP/qemu-listen.sh"
     printf 'exec %q' "$QEMU"
     printf ' %q' -machine virt,aia=none,aclint=on -bios "$SBI" -kernel "$IMAGE" -nographic \
         -cpu rv64 -m 128M -smp 1 -no-reboot \
-        -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$HOSTPORT-:$GUEST_PORT" \
+        -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$HOSTPORT-:$GUEST_PORT,hostfwd=tcp:127.0.0.1:$HOSTPORT2-:$GUEST_PORT2" \
         -device virtio-net-pci,netdev=n0
     printf ' <%q\n' "$FIFO"
 } >"$WRAP" || die "không tạo được wrapper QEMU"
@@ -346,15 +379,50 @@ if [ "$FAILS" = 0 ]; then
     fi
 fi
 
+# (3) **`KT-851`** — hai listener cùng lúc trên hai cổng khác nhau.
+if [ "$FAILS" = 0 ]; then
+    before_start="$(count_re "$BOOT_LOG" "^# shell: listen start port=$GUEST_PORT\$")"
+    before_start2="$(count_re "$BOOT_LOG" "^# shell: listen start port=$GUEST_PORT2\$")"
+    printf 'listen %s 2 %s\n' "$GUEST_PORT" "$GUEST_PORT2" >&9
+    if wait_count_re "^# shell: listen start port=$GUEST_PORT\$" $((before_start + 1)) "$LISTEN_DS"; then
+        good "listen đa: shell mở listener thứ nhất (port=$GUEST_PORT)"
+    else
+        bad "listen đa: thiếu marker 'listen start port=$GUEST_PORT' (cổng 2 bị Busy?)"
+    fi
+    if wait_count_re "^# shell: listen start port=$GUEST_PORT2\$" $((before_start2 + 1)) "$LISTEN_DS"; then
+        good "listen đa: shell mở listener thứ hai cùng lúc (port=$GUEST_PORT2)"
+    else
+        bad "listen đa: thiếu marker 'listen start port=$GUEST_PORT2' (netsrv chỉ 1 listener?)"
+    fi
+    if [ "$FAILS" = 0 ]; then
+        if "$PY" "$TMP/client.py" 127.0.0.1 "$HOSTPORT" dual 1 "$HOSTPORT2" >"$TMP/dual.log" 2>&1; then
+            good "host: 2 cổng cùng lúc, mỗi cổng echo đúng + EOF"
+        else
+            bad "host: 2 cổng cùng lúc FAIL (xem $TMP/dual.log)"
+            cat "$TMP/dual.log" >&2 || true
+        fi
+        if wait_re "^# shell: listen ok port=$GUEST_PORT accepted=1 recv=4 send=4\$" "$ROUND_DS"; then
+            good "shell: '# shell: listen ok port=$GUEST_PORT accepted=1 recv=4 send=4'"
+        else
+            bad "shell: thiếu marker listen ok cho cổng thứ nhất (accepted=1 recv=4 send=4)"
+        fi
+        if wait_re "^# shell: listen ok port=$GUEST_PORT2 accepted=1 recv=4 send=4\$" "$ROUND_DS"; then
+            good "shell: '# shell: listen ok port=$GUEST_PORT2 accepted=1 recv=4 send=4'"
+        else
+            bad "shell: thiếu marker listen ok cho cổng thứ hai (accepted=1 recv=4 send=4)"
+        fi
+    fi
+fi
+
 if has "$BOOT_LOG" 'PANIC:'; then
     bad "0 PANIC (có PANIC trong log)"
 else
     good "0 PANIC"
 fi
-# shell còn sống sau hai đợt: boot + sau lệnh 1 + sau lệnh 2 ⇒ ≥ 3 prompt.
+# shell còn sống sau ba đợt: boot + sau lệnh 1 + sau lệnh 2 + sau lệnh 3 ⇒ ≥ 4 prompt.
 prompts="$(count_re "$BOOT_LOG" '^shell>$')"
 case "$prompts" in '' | *[!0-9]*) prompts=0 ;; esac
-if [ "$prompts" -ge 3 ]; then
+if [ "$prompts" -ge 4 ]; then
     good "shell còn sống sau mỗi đợt (prompt=$prompts)"
 else
     bad "shell không còn prompt sau đợt (prompt=$prompts)"
