@@ -1624,14 +1624,16 @@ mod netcmd {
         put(b"\n");
     }
 
-    /// **`KT-844b`** — `listen <port> [accepts]`: `open(TCP=1)` → `listen(6)` → vòng
-    /// `accept(7)` (non-blocking, `value = 0` khi hàng chờ rỗng) → mỗi kết nối `recv` đệm
-    /// (`value = 0` + `poll` CLOSED ⇒ EOF) → echo lại đúng số byte bằng `send` → `close(5)`;
-    /// hết `accepts` lượt (hoặc hạn 20 s) thì `close` listener.
+    /// **`KT-844b`**/**`KT-851`** — `listen <port> [accepts] [port2]`: `open(TCP=1)` →
+    /// `listen(6)` → vòng `accept(7)` (non-blocking, `value = 0` khi hàng chờ rỗng) → mỗi kết
+    /// nối `recv` đệm (`value = 0` + `poll` CLOSED ⇒ EOF) → echo lại đúng số byte bằng `send`
+    /// → `close(5)`; hết `accepts` lượt (hoặc hạn 20 s) thì `close` listener.
     ///
-    /// In **một** dòng `# shell: listen start port=<p>` khi listener mở và **một** dòng
-    /// `# shell: listen ok port=<p> accepted=<n> recv=<n> send=<n>` khi xong; lỗi in
-    /// `# shell: listen err=<mã> name=<Tên> stage=<bước>` (không PANIC, không treo).
+    /// **`KT-851`**: thêm tham số tuỳ chọn `port2` — mở **listener thứ hai** trên cổng khác
+    /// **cùng lúc** (netsrv giữ ≥2 `TcpServer`), vòng phục vụ luân phiên `accept` cả hai; marker
+    /// `listen start port=<p>` in cho từng listener và `listen ok port=<p> …` in **theo từng
+    /// listener**. Lỗi in `# shell: listen err=<mã> name=<Tên> stage=<bước>` (không PANIC,
+    /// không treo); mọi handle (listener/kết nối) được `close` cả trên nhánh lỗi/hết hạn.
     pub(super) fn cmd_listen(rest: &[u8]) {
         let mut it = rest.split(|b| *b == b' ').filter(|part| !part.is_empty());
         let Some(port_text) = it.next() else {
@@ -1650,17 +1652,132 @@ mod netcmd {
             },
             None => LISTEN_ACCEPTS,
         };
+        let port2 = match it.next() {
+            Some(text) => match super::parse_u64(text) {
+                Some(p) if p != 0 && p <= u64::from(u16::MAX) => Some(p),
+                _ => return usage(b"listen"),
+            },
+            None => None,
+        };
         let deadline = now().saturating_add(LISTEN_DEADLINE_NS);
-        // `open(proto=1 TCP, flags=0)`.
+        let Ok(listener1) = open_listener(port, deadline) else {
+            return;
+        };
+        put(b"# shell: listen start port=");
+        put_u64(port);
+        put(b"\n");
+        let listener2 = match port2 {
+            Some(p2) => match open_listener(p2, deadline) {
+                Ok(listener) => {
+                    put(b"# shell: listen start port=");
+                    put_u64(p2);
+                    put(b"\n");
+                    Some(listener)
+                }
+                Err(()) => {
+                    close_handle(listener1);
+                    return;
+                }
+            },
+            None => None,
+        };
+        let listeners = [listener1, listener2.unwrap_or(0)];
+        let active = if listener2.is_some() { 2usize } else { 1usize };
+        let ports = [port, port2.unwrap_or(0)];
+        let mut accepted = 0u32;
+        let mut accepted_by = [0u32; 2];
+        let mut recv_by = [0u64; 2];
+        let mut send_by = [0u64; 2];
+        let mut timed_out = false;
+        while accepted < accepts {
+            if now() >= deadline {
+                timed_out = true;
+                break;
+            }
+            let mut served_any = false;
+            for index in 0..active {
+                let listener = listeners[index];
+                let Some(word) = call(7, 1, [u64::from(listener), 0, 0, 0], None, deadline) else {
+                    close_all(&listeners[..active]);
+                    return fail(b"listen", b"accept", 16, Some(listener));
+                };
+                let code = word & 0xff;
+                let new_handle = word >> 8;
+                if code != 0 {
+                    if code == 14 {
+                        // Bảng phiên đầy (`Busy`): nhường CPU rồi thử listener/lượt kế.
+                        yield_cpu();
+                        continue;
+                    }
+                    close_all(&listeners[..active]);
+                    return fail(b"listen", b"accept", code, Some(listener));
+                }
+                if new_handle == 0 {
+                    // Hàng chờ rỗng: chưa có kết nối nào (non-blocking).
+                    continue;
+                }
+                accepted += 1;
+                accepted_by[index] += 1;
+                served_any = true;
+                match serve_connection(new_handle, deadline) {
+                    Ok((recv_total, send_total, timeout)) => {
+                        recv_by[index] += recv_total;
+                        send_by[index] += send_total;
+                        if timeout {
+                            timed_out = true;
+                        }
+                    }
+                    Err(()) => {
+                        close_all(&listeners[..active]);
+                        return;
+                    }
+                }
+                if timed_out || accepted >= accepts {
+                    break;
+                }
+            }
+            if timed_out {
+                break;
+            }
+            if !served_any {
+                yield_cpu();
+            }
+        }
+        close_all(&listeners[..active]);
+        if timed_out {
+            fail(b"listen", b"accept", 16, Some(listener1));
+            put(b"# shell: listen progress accepted=");
+            put_u64(u64::from(accepted));
+            put(b" recv=");
+            put_u64(recv_by[0] + recv_by[1]);
+            put(b" send=");
+            put_u64(send_by[0] + send_by[1]);
+            put(b"\n");
+            return;
+        }
+        for index in 0..active {
+            print_listen_ok(
+                ports[index],
+                accepted_by[index],
+                recv_by[index],
+                send_by[index],
+            );
+        }
+    }
+
+    /// Mở một listener (`open(TCP=1)` + `listen(handle, port, backlog)`); lỗi in marker `fail`
+    /// **một lần** và đóng handle vừa mở (không rò ô phiên).
+    fn open_listener(port: u64, deadline: u64) -> Result<u32, ()> {
         let Some(open) = call(0, 2, [1, 0, 0, 0], None, deadline) else {
-            return fail(b"listen", b"open", 16, None);
+            fail(b"listen", b"open", 16, None);
+            return Err(());
         };
         let code = open & 0xff;
         let listener = open >> 8;
         if code != 0 {
-            return fail(b"listen", b"open", code, None);
+            fail(b"listen", b"open", code, None);
+            return Err(());
         }
-        // `listen(handle, port, backlog)`.
         let Some(listened) = call(
             6,
             3,
@@ -1668,168 +1785,108 @@ mod netcmd {
             None,
             deadline,
         ) else {
-            return fail(b"listen", b"listen", 16, Some(listener));
+            close_handle(listener);
+            fail(b"listen", b"listen", 16, Some(listener));
+            return Err(());
         };
         let code = listened & 0xff;
         if code != 0 {
-            return fail(b"listen", b"listen", code, Some(listener));
+            close_handle(listener);
+            fail(b"listen", b"listen", code, Some(listener));
+            return Err(());
         }
-        put(b"# shell: listen start port=");
-        put_u64(port);
-        put(b"\n");
-        let mut accepted = 0u32;
+        Ok(listener)
+    }
+
+    /// Phục vụ một kết nối đã `accept`: echo từng chunk tới khi peer đóng (`recv` 0 + `poll`
+    /// CLOSED) hoặc hết hạn. Trả `(recv, send, timed_out)`; lỗi đã in marker + đóng handle.
+    fn serve_connection(handle: u32, deadline: u64) -> Result<(u64, u64, bool), ()> {
         let mut recv_total = 0u64;
         let mut send_total = 0u64;
-        let mut timed_out = false;
-        while accepted < accepts {
+        loop {
             if now() >= deadline {
-                timed_out = true;
-                break;
+                close_handle(handle);
+                return Ok((recv_total, send_total, true));
             }
-            // `accept(handle)`: non-blocking — OK|0 khi hàng chờ rỗng, OK|(new_handle<<8) khi có.
-            let Some(word) = call(7, 1, [u64::from(listener), 0, 0, 0], None, deadline) else {
-                let _ = call(
-                    5,
-                    1,
-                    [u64::from(listener), 0, 0, 0],
-                    None,
-                    now().saturating_add(DEADLINE_NS),
-                );
-                return fail(b"listen", b"accept", 16, Some(listener));
+            let Some(recv) = call(
+                3,
+                2,
+                [u64::from(handle), RECV_CHUNK as u64, 0, 0],
+                Some(BUF_CAP),
+                deadline,
+            ) else {
+                close_handle(handle);
+                fail(b"listen", b"recv", 16, Some(handle));
+                return Err(());
             };
-            let code = word & 0xff;
-            let new_handle = word >> 8;
+            let code = recv & 0xff;
             if code != 0 {
-                if code == 14 {
-                    // Bảng phiên đầy (`Busy`): nhường CPU rồi thử lại tới hạn.
-                    yield_cpu();
-                    continue;
-                }
-                let _ = call(
-                    5,
-                    1,
-                    [u64::from(listener), 0, 0, 0],
-                    None,
-                    now().saturating_add(DEADLINE_NS),
-                );
-                return fail(b"listen", b"accept", code, Some(listener));
+                close_handle(handle);
+                fail(b"listen", b"recv", code, Some(handle));
+                return Err(());
             }
-            if new_handle == 0 {
-                // Hàng chờ rỗng: chưa có kết nối nào (non-blocking) — chờ kết nối kế tiếp.
+            let count = (recv >> 8) as usize;
+            if count > RECV_CHUNK {
+                close_handle(handle);
+                fail(b"listen", b"recv", 5, Some(handle));
+                return Err(());
+            }
+            if count == 0 {
+                // `recv` 0: chưa có dữ liệu **hoặc** peer đã đóng — `poll` bit 2 = CLOSED.
+                let Some(mask_word) = call(4, 1, [u64::from(handle), 0, 0, 0], None, deadline)
+                else {
+                    close_handle(handle);
+                    fail(b"listen", b"poll", 16, Some(handle));
+                    return Err(());
+                };
+                if (mask_word >> 8) & 4 != 0 {
+                    close_handle(handle);
+                    return Ok((recv_total, send_total, false));
+                }
                 yield_cpu();
                 continue;
             }
-            accepted += 1;
-            // Phục vụ kết nối tới khi peer đóng (`recv` 0 + `poll` CLOSED) hoặc hết hạn chung.
-            loop {
-                if now() >= deadline {
-                    timed_out = true;
-                    break;
-                }
-                let Some(recv) = call(
-                    3,
-                    2,
-                    [new_handle as u64, RECV_CHUNK as u64, 0, 0],
-                    Some(BUF_CAP),
-                    deadline,
-                ) else {
-                    let _ = call(
-                        5,
-                        1,
-                        [new_handle as u64, 0, 0, 0],
-                        None,
-                        now().saturating_add(DEADLINE_NS),
-                    );
-                    return fail(b"listen", b"recv", 16, Some(new_handle));
-                };
-                let code = recv & 0xff;
-                if code != 0 {
-                    let _ = call(
-                        5,
-                        1,
-                        [new_handle as u64, 0, 0, 0],
-                        None,
-                        now().saturating_add(DEADLINE_NS),
-                    );
-                    return fail(b"listen", b"recv", code, Some(new_handle));
-                }
-                let count = (recv >> 8) as usize;
-                if count > RECV_CHUNK {
-                    let _ = call(
-                        5,
-                        1,
-                        [new_handle as u64, 0, 0, 0],
-                        None,
-                        now().saturating_add(DEADLINE_NS),
-                    );
-                    return fail(b"listen", b"recv", 5, Some(new_handle));
-                }
-                if count == 0 {
-                    // `recv` 0: chưa có dữ liệu **hoặc** peer đã đóng — `poll` bit 2 = CLOSED.
-                    let Some(mask_word) = call(4, 1, [new_handle as u64, 0, 0, 0], None, deadline)
-                    else {
-                        return fail(b"listen", b"poll", 16, Some(new_handle));
-                    };
-                    if (mask_word >> 8) & 4 != 0 {
-                        let _ = call(5, 1, [new_handle as u64, 0, 0, 0], None, deadline);
-                        break;
-                    }
-                    yield_cpu();
-                    continue;
-                }
-                // Echo đúng `count` byte vẫn nằm trong Frame buffer (như lệnh `nc` dùng lại).
-                let Some(sent) = call(
-                    2,
-                    2,
-                    [new_handle as u64, count as u64, 0, 0],
-                    Some(BUF_CAP),
-                    deadline,
-                ) else {
-                    let _ = call(
-                        5,
-                        1,
-                        [new_handle as u64, 0, 0, 0],
-                        None,
-                        now().saturating_add(DEADLINE_NS),
-                    );
-                    return fail(b"listen", b"send", 16, Some(new_handle));
-                };
-                let code = sent & 0xff;
-                if code != 0 {
-                    let _ = call(
-                        5,
-                        1,
-                        [new_handle as u64, 0, 0, 0],
-                        None,
-                        now().saturating_add(DEADLINE_NS),
-                    );
-                    return fail(b"listen", b"send", code, Some(new_handle));
-                }
-                recv_total += count as u64;
-                send_total += count as u64;
+            // Echo đúng `count` byte vẫn nằm trong Frame buffer (như lệnh `nc` dùng lại).
+            let Some(sent) = call(
+                2,
+                2,
+                [u64::from(handle), count as u64, 0, 0],
+                Some(BUF_CAP),
+                deadline,
+            ) else {
+                close_handle(handle);
+                fail(b"listen", b"send", 16, Some(handle));
+                return Err(());
+            };
+            let code = sent & 0xff;
+            if code != 0 {
+                close_handle(handle);
+                fail(b"listen", b"send", code, Some(handle));
+                return Err(());
             }
-            if timed_out {
-                break;
-            }
+            recv_total += count as u64;
+            send_total += count as u64;
         }
+    }
+
+    /// `close(handle)` của một listener/kết nối — bỏ mã kết quả (dùng khi dọn đường lỗi/cuối).
+    fn close_handle(handle: u32) {
         let _ = call(
             5,
             1,
-            [u64::from(listener), 0, 0, 0],
+            [u64::from(handle), 0, 0, 0],
             None,
             now().saturating_add(DEADLINE_NS),
         );
-        if timed_out {
-            fail(b"listen", b"accept", 16, Some(listener));
-            put(b"# shell: listen progress accepted=");
-            put_u64(u64::from(accepted));
-            put(b" recv=");
-            put_u64(recv_total);
-            put(b" send=");
-            put_u64(send_total);
-            put(b"\n");
-            return;
+    }
+
+    fn close_all(listeners: &[u32]) {
+        for &listener in listeners {
+            close_handle(listener);
         }
+    }
+
+    fn print_listen_ok(port: u64, accepted: u32, recv_total: u64, send_total: u64) {
         put(b"# shell: listen ok port=");
         put_u64(port);
         put(b" accepted=");
@@ -1922,7 +1979,8 @@ fn run_line(
         netcmd::cmd_nc(&line[3..]);
         return;
     }
-    // **`KT-844b`** — `listen <port> [n]`: server `socket.vidl` passive-open (nền `netsrv`).
+    // **`KT-844b`/`KT-851`** — `listen <port> [n] [port2]`: server `socket.vidl` passive-open
+    // (nền `netsrv`; `port2` mở listener thứ hai trên cổng khác cùng lúc).
     #[cfg(all(shell_fs, shell_exec))]
     if line == b"listen" {
         netcmd::cmd_listen(b"");
@@ -1971,7 +2029,7 @@ fn run_line(
         #[cfg(shell_fs)]
         put(b" | ls [path] | cd [path] | pwd | cat <path> | write <path> <text> | time | uptime | date | sync | stat <path> | truncate <path> <size> | jobs | mkdir <path> | rm <path> | mv <src> <dst> | ln <src> <dst> | fsck | uname | history | !! | free | df | loop <n> | shutdown | reboot");
         #[cfg(all(shell_fs, shell_exec))]
-        put(b" | nc <ip> <port> | listen <port> [n]");
+        put(b" | nc <ip> <port> | listen <port> [n] [port2]");
         #[cfg(shell_exec)]
         put(b" | run <path> [args] | runfs <path> [args] | exec <path> [args]");
         #[cfg(all(shell_fs, shell_exec))]

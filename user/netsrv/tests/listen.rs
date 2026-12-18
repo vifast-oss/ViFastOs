@@ -372,7 +372,7 @@ fn listen_accept_echo_close_va_poll() {
     );
     let session = server.session(0).expect("ô listener");
     assert_eq!(session.state, SessionState::Listening);
-    assert!(matches!(session.tcp, TcpResource::Listener));
+    assert!(matches!(session.tcp, TcpResource::Listener(_)));
     let tcp = server.listener_at(0).expect("listener phải giữ TcpServer");
     assert_eq!(tcp.port(), SERVER_PORT);
     assert_eq!(tcp.config().backlog, 4);
@@ -791,7 +791,6 @@ fn demux_uu_tien_server_conn_va_goi_lac() {
     assert_eq!(server.live_sessions(), live, "gói rác không đổi bảng phiên");
 }
 
-
 // =============================================================================================
 // **`KT-851`** — đa listener: ≥2 cổng cùng lúc, accept đúng listener/handle, đóng/mở lại,
 // MAX_SESSIONS=4 dùng chung cho mọi listener (đỏ-trước: `listen` cổng 2 từng trả `Busy` 14)
@@ -818,8 +817,14 @@ fn listen_hai_cong_khac_nhau_cung_luc_accept_dung_listener() {
         0,
         "listen cổng thứ hai khác cổng phải OK (netsrv giữ ≥2 listener)"
     );
-    assert_eq!(server.session(0).map(|s| s.state), Some(SessionState::Listening));
-    assert_eq!(server.session(1).map(|s| s.state), Some(SessionState::Listening));
+    assert_eq!(
+        server.session(0).map(|s| s.state),
+        Some(SessionState::Listening)
+    );
+    assert_eq!(
+        server.session(1).map(|s| s.state),
+        Some(SessionState::Listening)
+    );
     assert_eq!(
         server.listener_at(0).map(|tcp| tcp.port()),
         Some(SERVER_PORT),
@@ -830,6 +835,20 @@ fn listen_hai_cong_khac_nhau_cung_luc_accept_dung_listener() {
         Some(SECOND_PORT),
         "listener ô 1 ở cổng thứ hai"
     );
+
+    // Trùng cổng giữa hai listener vẫn `Busy` (14) như cũ.
+    let third = open(&mut server, 5, PROTO_TCP);
+    assert_eq!(
+        reply_status(listen(&mut server, 5, third, u32::from(SECOND_PORT), 2)),
+        14,
+        "trùng cổng thứ hai ⇒ Busy"
+    );
+    assert_eq!(
+        reply_status(listen(&mut server, 5, third, u32::from(SERVER_PORT), 2)),
+        14,
+        "trùng cổng thứ nhất ⇒ Busy"
+    );
+    assert_eq!(reply_status(close(&mut server, 5, third)), 0);
 
     // Kết nối tới cổng thứ hai chỉ vào hàng chờ của listener thứ hai.
     let peer_iss = 0x8000_0000u32;
@@ -854,7 +873,11 @@ fn listen_hai_cong_khac_nhau_cung_luc_accept_dung_listener() {
     // accept(handle listener 1) khi listener 2 có kết nối chờ: rỗng ⇒ OK|0, không lấy nhầm.
     let empty = accept(&mut server, 5, first);
     assert_eq!(reply_status(empty), 0);
-    assert_eq!(reply_value(empty), 0, "accept chỉ lấy từ đúng listener handle");
+    assert_eq!(
+        reply_value(empty),
+        0,
+        "accept chỉ lấy từ đúng listener handle"
+    );
     assert_eq!(
         server.listener_at(1).expect("listener 2").pending(),
         1,
@@ -932,20 +955,6 @@ fn listen_hai_cong_khac_nhau_cung_luc_accept_dung_listener() {
     assert_eq!(status, 0);
     assert_eq!(data, b"hi1");
 
-    // Trùng cổng giữa hai listener vẫn `Busy` (14) như cũ.
-    let third = open(&mut server, 5, PROTO_TCP);
-    assert_eq!(
-        reply_status(listen(&mut server, 5, third, u32::from(SECOND_PORT), 2)),
-        14,
-        "trùng cổng thứ hai ⇒ Busy"
-    );
-    assert_eq!(
-        reply_status(listen(&mut server, 5, third, u32::from(SERVER_PORT), 2)),
-        14,
-        "trùng cổng thứ nhất ⇒ Busy"
-    );
-    assert_eq!(reply_status(close(&mut server, 5, third)), 0);
-
     // Đóng listener thứ nhất giải phóng cổng + ô listener; listener thứ hai vẫn sống.
     assert_eq!(reply_status(close(&mut server, 5, first)), 0);
     let reopened = open(&mut server, 5, PROTO_TCP);
@@ -973,14 +982,8 @@ fn hai_listener_dung_chung_max_sessions_va_tran_listener() {
     let mut server = up_server();
     let first = open(&mut server, 7, PROTO_TCP);
     let second = open(&mut server, 7, PROTO_TCP);
-    assert_eq!(
-        listen(&mut server, 7, first, u32::from(SERVER_PORT), 4),
-        0
-    );
-    assert_eq!(
-        listen(&mut server, 7, second, u32::from(SECOND_PORT), 4),
-        0
-    );
+    assert_eq!(listen(&mut server, 7, first, u32::from(SERVER_PORT), 4), 0);
+    assert_eq!(listen(&mut server, 7, second, u32::from(SECOND_PORT), 4), 0);
     // Hai listener sống + còn 2 ô phiên. Handle thứ ba mở được nhưng listener thứ ba không
     // được vì trần listener cố định (busy, fail-closed — không đè lên listener đang sống).
     let third = open(&mut server, 7, PROTO_TCP);
@@ -989,7 +992,10 @@ fn hai_listener_dung_chung_max_sessions_va_tran_listener() {
         14,
         "trần 2 listener ⇒ listener thứ ba Busy"
     );
-    assert_eq!(server.session(2).map(|s| s.state), Some(SessionState::Opened));
+    assert_eq!(
+        server.session(2).map(|s| s.state),
+        Some(SessionState::Opened)
+    );
     assert_eq!(server.live_sessions(), 3);
     assert_eq!(reply_status(close(&mut server, 7, third)), 0);
 
@@ -1031,8 +1037,87 @@ fn hai_listener_dung_chung_max_sessions_va_tran_listener() {
     assert_eq!(server.live_sessions(), 0, "không rò rỉ ô phiên");
 }
 
+#[test]
+fn doi_o_conn_sang_du_phong_khi_mo_listener_thu_hai() {
+    println!("# listen 09: 1 listener + 3 conn → dời conn sang ô dự phòng → listener 2");
+    let mut server = up_server();
+    let first = open(&mut server, 11, PROTO_TCP);
+    assert_eq!(listen(&mut server, 11, first, u32::from(SERVER_PORT), 4), 0);
+    // 3 kết nối lần lượt: hàng chờ accept của TcpServer chỉ 2 ô nên phải accept ngay sau mỗi
+    // bắt tay (2 ô dự phòng + 1 ô lớn còn trống của TcpStore).
+    let peers = [46_000u16, 46_001, 46_002];
+    let iss = [0xa000_0000u32, 0xa001_0000, 0xa002_0000];
+    let mut server_iss = Vec::new();
+    let mut conns = Vec::new();
+    for (peer, iss) in peers.iter().zip(iss) {
+        server_iss.push(handshake_port(&mut server, SERVER_PORT, *peer, iss));
+        let accepted = accept(&mut server, 11, first);
+        assert_eq!(reply_status(accepted), 0);
+        let handle = reply_value(accepted);
+        assert!(handle > 0, "accept phải cấp handle");
+        conns.push(handle);
+    }
+    assert_eq!(server.live_sessions(), MAX_SESSIONS);
+    // Đóng conn đầu (ô dự phòng 0) rồi mở handle mới; listener thứ hai phải mở được bằng cách
+    // dời conn thứ ba (đang nằm trong ô lớn 1) sang ô dự phòng vừa trống.
+    assert_eq!(reply_status(close(&mut server, 11, conns[0])), 0);
+    let second = open(&mut server, 11, PROTO_TCP);
+    assert_eq!(
+        listen(&mut server, 11, second, u32::from(SECOND_PORT), 4),
+        0,
+        "listener 2 phải mở được sau khi dời ServerConn khỏi ô lớn"
+    );
+    assert_eq!(
+        server.listener_at(0).map(|tcp| tcp.port()),
+        Some(SERVER_PORT)
+    );
+    assert_eq!(
+        server.listener_at(1).map(|tcp| tcp.port()),
+        Some(SECOND_PORT)
+    );
+    assert_eq!(server.live_sessions(), MAX_SESSIONS);
+    // Conn thứ ba (đã bị dời ô vật lý) vẫn giữ đúng handle/4-tuple: gửi được và nhận đúng dữ liệu.
+    let before = server.stack().pump().sent().len();
+    assert_eq!(reply_status(send(&mut server, 11, conns[2], b"moved")), 0);
+    let frames = tcp_sent(server.stack().pump(), before, SERVER_PORT, peers[2]);
+    assert!(frames
+        .iter()
+        .any(|(header, payload)| header.flags == FLAG_ACK | FLAG_PSH && payload == b"moved"));
+    push(
+        &mut server,
+        &tcp_frame(
+            peers[2],
+            SERVER_PORT,
+            iss[2].wrapping_add(1),
+            server_iss[2].wrapping_add(1),
+            FLAG_ACK | FLAG_PSH,
+            4096,
+            b"still",
+        ),
+    );
+    assert_eq!(pump_net(&mut server), 1);
+    let (status, data) = recv(&mut server, 11, conns[2], 8);
+    assert_eq!(status, 0);
+    assert_eq!(data, b"still", "conn đã dời ô vẫn nhận đúng dữ liệu");
+
+    // Giải phóng một conn (ô dự phòng 1) + một ô phiên rồi accept listener thứ hai.
+    assert_eq!(reply_status(close(&mut server, 11, conns[1])), 0);
+    let _ = handshake_port(&mut server, SECOND_PORT, 47_000, 0xa100_0000);
+    let accepted = accept(&mut server, 11, second);
+    assert_eq!(reply_status(accepted), 0, "accept listener 2 sau khi dời ô");
+    let conn = reply_value(accepted);
+    assert!(conn > 0);
+    assert_eq!(server.live_sessions(), MAX_SESSIONS);
+    // Đóng nốt: 0 rò rỉ handle/session.
+    assert_eq!(reply_status(close(&mut server, 11, conn)), 0);
+    assert_eq!(reply_status(close(&mut server, 11, conns[2])), 0);
+    assert_eq!(reply_status(close(&mut server, 11, first)), 0);
+    assert_eq!(reply_status(close(&mut server, 11, second)), 0);
+    assert_eq!(server.live_sessions(), 0, "không rò rỉ ô phiên");
+}
+
 // =============================================================================================
-// Ca 6 — kích thước bảng phiên có biên (1 TcpServer + 3 ServerConn ≈ 5,6 KiB; không nới MAX_SESSIONS)
+// Ca 6 — kích thước bảng phiên có biên (2 ô lớn + 2 dự phòng ≤ 8 KiB; không nới MAX_SESSIONS)
 // =============================================================================================
 
 #[test]

@@ -88,8 +88,8 @@ pub use dev::{
 pub use ns::{NsClient, NsError, NsReply, NsTransport, NS_BOOT_SLOT, NS_EP, SERVICE_NAME};
 pub use socket::{
     pack_reply, reply_status, reply_value, Session, SessionState, SocketServer, SocketStats,
-    TcpResource, MAX_SERVER_CONNS, MAX_SESSIONS, POLL_CLOSED, POLL_READABLE, POLL_WRITABLE,
-    PROTO_ICMP, PROTO_TCP,
+    TcpResource, TcpStore, MAX_LISTENERS, MAX_SERVER_CONNS, MAX_SESSIONS, POLL_CLOSED,
+    POLL_READABLE, POLL_WRITABLE, PROTO_ICMP, PROTO_TCP,
 };
 pub use stack::{
     link_error, ClockCell, DevLink, DnsParams, IfConfig, PingReport, Pump, SockAddrPair, Stack,
