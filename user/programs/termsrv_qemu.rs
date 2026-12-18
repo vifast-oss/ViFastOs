@@ -90,6 +90,8 @@ extern crate vifast_virtio_u;
 
 use core::fmt::{self, Write};
 
+#[cfg(desktop_gpu)]
+use vifast_idl::socket;
 use vifast_idl::{ns, term};
 use vifast_ring::{Mem, Ring};
 use vifast_termsrv::{
@@ -102,6 +104,8 @@ use vifast_user_abi::{
     info, info_label, info_length, init_ipc_buffer, note_received, peek_u64, poke_u64, put,
     read_received_caps, set_recv_window, set_send_caps, syscall7, SYS_CALL, SYS_RECV, SYS_SEND,
 };
+#[cfg(desktop_gpu)]
+use vifast_user_abi::{nb_recv, IPC_BUFFER_VA, SYS_NB_SEND, SYS_YIELD};
 use vifast_virtio::conchan;
 
 #[cfg(desktop_gpu)]
@@ -136,7 +140,9 @@ use vifast_pcidrv::invoke::{Invoke, SysInvoke, GET_ADDRESS, MAP, SIZE_BITS_4K};
 #[cfg(desktop_gpu)]
 use vifast_rt::BumpAlloc;
 #[cfg(desktop_gpu)]
-use vifast_uigw_guest::{Actor, AuditOutcome, GuestDesktop};
+use vifast_uigw_guest::{
+    Actor, AuditOutcome, GuestDesktop, WsState, WS_HANDSHAKE_MAX, WS_LISTEN_PORT, WS_MAX_CLIENTS,
+};
 #[cfg(desktop_gpu)]
 use vifast_user_abi::dma::{DmaBuf, DmaRegion};
 #[cfg(desktop_gpu)]
@@ -260,6 +266,199 @@ const D_TABLET_DMA_VA: u64 = 0x50A0_0000;
 const D_TABLET_DMA_BYTES: usize = 4096;
 #[cfg(desktop_gpu)]
 const D_GPU_SPINS: u64 = 8_000_000;
+
+/// **`KT-846b`** (`DM-07`) — cspace `termsrv_desktop` (rig `proc_termsrv::build`): ô `Endpoint`
+/// request/reply của `netsrv` (copy từ cnode gốc ô 45/48) — gọi `socket.vidl` cho WS server.
+#[cfg(desktop_gpu)]
+const WS_NET_REQ: u64 = 46;
+#[cfg(desktop_gpu)]
+const WS_NET_REPLY: u64 = 47;
+/// Ô `Frame` IPC buffer của chính `termsrv` (ô 45, `SLOT_IPC_FRAME`) — buffer cap `socket.vidl`
+/// (payload ở offset 128 như `shell`/`netsrv`).
+#[cfg(desktop_gpu)]
+const WS_NET_BUF: u64 = 45;
+#[cfg(desktop_gpu)]
+const WS_BUF_OFF: u64 = 128;
+/// Số byte payload tối đa một lời `send`/`recv` của `netsrv_qemu` (`NET_PAYLOAD_MAX = 64`).
+#[cfg(desktop_gpu)]
+const WS_NET_CHUNK: usize = 64;
+/// Hạn một lời `socket.vidl` (ns) — đủ cho netsrv xử lý, không treo nếu vắng reply.
+#[cfg(desktop_gpu)]
+const WS_CALL_DEADLINE_NS: u64 = 2_000_000_000;
+/// Hạn đọc HTTP Upgrade của một kết nối mới (ns) — không giữ vòng serve quá lâu.
+#[cfg(desktop_gpu)]
+const WS_HANDSHAKE_DEADLINE_NS: u64 = 1_000_000_000;
+
+/// **`KT-846b`** — trạng thái transport WS trong `termsrv_desktop` (TCP qua `socket.vidl`):
+/// listener handle + 3 handle kết nối (ô slot tương ứng `GuestDesktop::ws_*`) + đệm HTTP
+/// handshake cấp một lần. Không chứa logic giao thức (nằm ở `user/uigw/src/ws_guest.rs`).
+#[cfg(desktop_gpu)]
+struct WsIo {
+    ready: bool,
+    failed: bool,
+    listener: u32,
+    handles: [u32; WS_MAX_CLIENTS],
+    hsbuf: Box<[u8]>,
+    last_tick: u64,
+    full_logged: bool,
+}
+
+#[cfg(desktop_gpu)]
+impl WsIo {
+    fn new() -> Self {
+        Self {
+            ready: false,
+            failed: false,
+            listener: 0,
+            handles: [0; WS_MAX_CLIENTS],
+            hsbuf: alloc::vec![0u8; WS_HANDSHAKE_MAX].into_boxed_slice(),
+            last_tick: u64::MAX,
+            full_logged: false,
+        }
+    }
+}
+
+#[cfg(desktop_gpu)]
+fn ws_now_ns() -> u64 {
+    syscall7(SYS_CLOCK_READ, 0, 0, 0, 0, 0, 0)[1]
+}
+
+#[cfg(desktop_gpu)]
+fn ws_yield() {
+    let _ = syscall7(SYS_YIELD, 0, 0, 0, 0, 0, 0);
+}
+
+/// Một lời `socket.vidl` từ `termsrv` (cùng khuôn `shell::call`): `NBSend` tới endpoint request
+/// (ô 46) + `NBRecv` trên endpoint reply (ô 47), lọc đúng `method | REPLY_BIT`/length=1.
+/// `None` ⇔ lỗi IPC/hết hạn.
+#[cfg(desktop_gpu)]
+fn ws_net_call(method: u32, len: u8, mr: [u64; 4], cap: Option<u64>, deadline: u64) -> Option<u32> {
+    if let Some(slot) = cap {
+        set_send_caps(&[slot]);
+    } else {
+        set_send_caps(&[]);
+    }
+    let caps = u8::from(cap.is_some());
+    let raw_info = info(method, caps, false, len);
+    let mut budget = 20_000u32;
+    loop {
+        let r = syscall7(
+            SYS_NB_SEND,
+            WS_NET_REQ,
+            raw_info,
+            mr[0],
+            mr[1],
+            mr[2],
+            mr[3],
+        );
+        if r[0] == 0 {
+            break;
+        }
+        budget -= 1;
+        if budget == 0 {
+            return None;
+        }
+        ws_yield();
+    }
+    let want = u64::from(method) | u64::from(socket::REPLY_BIT);
+    loop {
+        let r = nb_recv(WS_NET_REPLY);
+        if r[0] == 0 {
+            let label = r[2] & 0xF_FFFF;
+            let length = (r[2] >> 28) & 0x7f;
+            if label == want && length == 1 {
+                return Some(r[3] as u32);
+            }
+        } else if r[0] != 14 {
+            // 14 = Busy (endpoint reply rỗng) — chờ tới hạn; mã khác ⇒ lỗi IPC.
+            return None;
+        }
+        if ws_now_ns() >= deadline {
+            return None;
+        }
+        ws_yield();
+    }
+}
+
+/// Chép ≤ `WS_NET_CHUNK` byte vào payload của buffer IPC (offset 128) bằng `poke_u64`.
+#[cfg(desktop_gpu)]
+fn ws_buf_write(bytes: &[u8]) {
+    let base = IPC_BUFFER_VA + WS_BUF_OFF;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let n = (bytes.len() - i).min(8);
+        let mut word = [0u8; 8];
+        word[..n].copy_from_slice(&bytes[i..i + n]);
+        poke_u64(base + i as u64, u64::from_le_bytes(word));
+        i += 8;
+    }
+}
+
+/// Đọc `n` byte payload từ buffer IPC (offset 128) bằng `peek_u64`.
+#[cfg(desktop_gpu)]
+fn ws_buf_read(dst: &mut [u8]) {
+    let base = IPC_BUFFER_VA + WS_BUF_OFF;
+    let mut i = 0usize;
+    while i < dst.len() {
+        let n = (dst.len() - i).min(8);
+        let word = peek_u64(base + i as u64).to_le_bytes();
+        dst[i..i + n].copy_from_slice(&word[..n]);
+        i += 8;
+    }
+}
+
+/// `socket.vidl send` (method 2) một chunk ≤ [`WS_NET_CHUNK`] byte. `true` ⇔ status OK.
+#[cfg(desktop_gpu)]
+fn ws_send_chunk(handle: u32, bytes: &[u8], deadline: u64) -> bool {
+    if bytes.len() > WS_NET_CHUNK {
+        return false;
+    }
+    ws_buf_write(bytes);
+    match ws_net_call(
+        socket::METHOD_SEND,
+        2,
+        [u64::from(handle), bytes.len() as u64, 0, 0],
+        Some(WS_NET_BUF),
+        deadline,
+    ) {
+        Some(word) => word & 0xff == 0,
+        None => false,
+    }
+}
+
+/// `socket.vidl recv` (method 3) tối đa 64 byte. `Some(n)` (0 = chưa có byte/EOF),
+/// `None` = lỗi IPC hoặc status khác 0.
+#[cfg(desktop_gpu)]
+fn ws_recv_chunk(handle: u32, out: &mut [u8; WS_NET_CHUNK], deadline: u64) -> Option<usize> {
+    let word = ws_net_call(
+        socket::METHOD_RECV,
+        2,
+        [u64::from(handle), WS_NET_CHUNK as u64, 0, 0],
+        Some(WS_NET_BUF),
+        deadline,
+    )?;
+    let code = word & 0xff;
+    let n = (word >> 8) as usize;
+    if code != 0 || n > WS_NET_CHUNK {
+        return None;
+    }
+    if n > 0 {
+        ws_buf_read(&mut out[..n]);
+    }
+    Some(n)
+}
+
+#[cfg(desktop_gpu)]
+fn ws_header_end(buf: &[u8]) -> Option<usize> {
+    let mut i = 0usize;
+    while i + 4 <= buf.len() {
+        if &buf[i..i + 4] == b"\r\n\r\n" {
+            return Some(i + 4);
+        }
+        i += 1;
+    }
+    None
+}
 
 /// Đệm một dòng ≤ 160 B — một `put`/dòng (cùng khuôn `namesrv_qemu.rs`).
 struct Line {
@@ -562,6 +761,9 @@ struct Desktop {
     native_sel_pending: Option<usize>,
     /// **`KT-843`** — có sự kiện bàn phím kể từ lượt poll Files trước ⇒ hoãn 1 nhịp thưa.
     files_poll_defer: bool,
+    /// **`KT-846b`** — transport WS trực tiếp trong guest: listener cổng 8080 + ≤3 kết nối
+    /// (`socket.vidl` qua cap net cnode 46/47); logic giao thức ở `user/uigw/src/ws_guest.rs`.
+    ws: Option<Box<WsIo>>,
 }
 
 /// `Frame.Map` một cap `Frame` 2 MiB BAR (khuôn `gpukey_qemu::map_bar_frame`).
@@ -867,6 +1069,8 @@ impl Desktop {
             next_files_poll_tick: 0,
             native_sel_pending: None,
             files_poll_defer: false,
+            // **`KT-846b`** — cấp trễ ở lần poll WS đầu (boot không tốn heap/stack WS).
+            ws: None,
         });
         // KT-831: seed terminal text + phát snapshot gateway ban đầu ra serial (COBS).
         desktop.append_term_text(b"ViFast desktop\n");
@@ -1225,11 +1429,385 @@ impl Desktop {
                     }
                 }
             }
+            // **`KT-846b`** — WS server trong guest: poll thưa 1 lần/tick (10 Hz) — accept ≤3
+            // kết nối, recv/send `socket.vidl`, handshake/khung qua `GuestDesktop::ws_*`.
+            let need_ws = self.ws.as_ref().is_none_or(|ws| ws.last_tick != tick);
+            if need_ws {
+                if self.ws.is_none() {
+                    self.ws = Some(Box::new(WsIo::new()));
+                }
+                if let Some(ws) = self.ws.as_mut() {
+                    ws.last_tick = tick;
+                }
+                self.poll_ws();
+            }
         }
         self.flush_terminal_to_gateway();
         self.flush_gateway_out();
     }
 
+    /// **`KT-846b`** — mở listener WS cổng 8080 một lần (`open(proto=1 TCP)` + `listen`).
+    /// Hỏng/vắng cap net ⇒ `failed=1` + marker `ok=0`; desktop vẫn chạy (fail-soft).
+    fn ws_setup(&mut self) {
+        let (ready, failed) = match &self.ws {
+            Some(ws) => (ws.ready, ws.failed),
+            None => (false, false),
+        };
+        if ready || failed {
+            return;
+        }
+        let deadline = ws_now_ns().saturating_add(WS_CALL_DEADLINE_NS);
+        let Some(open) = ws_net_call(socket::METHOD_OPEN, 2, [1, 0, 0, 0], None, deadline) else {
+            if let Some(ws) = self.ws.as_mut() {
+                ws.failed = true;
+            }
+            uigw_line!("ws listen port={} ok=0 stage=open", WS_LISTEN_PORT);
+            return;
+        };
+        let code = open & 0xff;
+        let listener = open >> 8;
+        if code != 0 || listener == 0 {
+            if let Some(ws) = self.ws.as_mut() {
+                ws.failed = true;
+            }
+            uigw_line!(
+                "ws listen port={} ok=0 stage=open code={}",
+                WS_LISTEN_PORT,
+                code
+            );
+            return;
+        }
+        let Some(list) = ws_net_call(
+            socket::METHOD_LISTEN,
+            3,
+            [u64::from(listener), u64::from(WS_LISTEN_PORT), 4, 0],
+            None,
+            deadline,
+        ) else {
+            let _ = ws_net_call(
+                socket::METHOD_CLOSE,
+                1,
+                [u64::from(listener), 0, 0, 0],
+                None,
+                deadline,
+            );
+            if let Some(ws) = self.ws.as_mut() {
+                ws.failed = true;
+            }
+            uigw_line!("ws listen port={} ok=0 stage=listen", WS_LISTEN_PORT);
+            return;
+        };
+        if list & 0xff != 0 {
+            let _ = ws_net_call(
+                socket::METHOD_CLOSE,
+                1,
+                [u64::from(listener), 0, 0, 0],
+                None,
+                deadline,
+            );
+            if let Some(ws) = self.ws.as_mut() {
+                ws.failed = true;
+            }
+            uigw_line!(
+                "ws listen port={} ok=0 stage=listen code={}",
+                WS_LISTEN_PORT,
+                list & 0xff
+            );
+            return;
+        }
+        if let Some(ws) = self.ws.as_mut() {
+            ws.listener = listener;
+            ws.ready = true;
+        }
+        uigw_line!("ws listen port={} ok=1", WS_LISTEN_PORT);
+    }
+
+    /// Đóng một slot WS: `close` handle netsrv + `Gateway::disconnect` (nhả lease ngay nếu owner).
+    fn ws_close_slot(&mut self, slot: usize, handle: u32, deadline: u64, reason: &str) {
+        let _ = ws_net_call(
+            socket::METHOD_CLOSE,
+            1,
+            [u64::from(handle), 0, 0, 0],
+            None,
+            deadline,
+        );
+        self.gw.ws_close(slot as u8);
+        let clients = match self.ws.as_mut() {
+            Some(ws) => {
+                ws.handles[slot] = 0;
+                (0..WS_MAX_CLIENTS).filter(|i| ws.handles[*i] != 0).count()
+            }
+            None => 0,
+        };
+        uigw_line!(
+            "ws close slot={} handle={} reason={} clients={}",
+            slot,
+            handle,
+            reason,
+            clients
+        );
+    }
+
+    /// Đọc HTTP Upgrade (≤1 s, 64 B/lời `recv`) rồi giao `GuestDesktop::ws_handshake` (101/403).
+    fn ws_handshake_slot(&mut self, slot: usize, handle: u32) {
+        let deadline = ws_now_ns().saturating_add(WS_HANDSHAKE_DEADLINE_NS);
+        let hsbuf_cap = self.ws.as_ref().map(|ws| ws.hsbuf.len()).unwrap_or(0);
+        let mut len = 0usize;
+        let mut closed = false;
+        loop {
+            if hsbuf_cap == 0 {
+                closed = true;
+                break;
+            }
+            let have_header = self
+                .ws
+                .as_ref()
+                .is_some_and(|ws| ws_header_end(&ws.hsbuf[..len]).is_some());
+            if have_header || len >= hsbuf_cap {
+                break;
+            }
+            let mut chunk = [0u8; WS_NET_CHUNK];
+            match ws_recv_chunk(handle, &mut chunk, deadline) {
+                Some(n) if n > 0 => {
+                    if let Some(ws) = self.ws.as_mut() {
+                        let take = n.min(ws.hsbuf.len() - len);
+                        ws.hsbuf[len..len + take].copy_from_slice(&chunk[..take]);
+                        len += take;
+                    }
+                }
+                Some(0) => {
+                    // Chưa có byte: peer đóng (poll bit 2 = CLOSED) hay chờ tiếp.
+                    if let Some(word) = ws_net_call(
+                        socket::METHOD_POLL,
+                        1,
+                        [u64::from(handle), 0, 0, 0],
+                        None,
+                        deadline,
+                    ) {
+                        if word & 0xff != 0 || ((word >> 8) & 4) != 0 {
+                            closed = true;
+                            break;
+                        }
+                    } else {
+                        closed = true;
+                        break;
+                    }
+                    if ws_now_ns() >= deadline {
+                        break;
+                    }
+                    ws_yield();
+                }
+                _ => {
+                    closed = true;
+                    break;
+                }
+            }
+            if ws_now_ns() >= deadline {
+                break;
+            }
+        }
+        if closed && len == 0 {
+            // Peer đóng trước khi gửi HTTP — không cần 403, nhả slot ngay.
+            self.ws_close_slot(slot, handle, deadline, "handshake-eof");
+            return;
+        }
+        let result = {
+            let Some(ws) = self.ws.as_ref() else {
+                return;
+            };
+            self.gw.ws_handshake(slot as u8, &ws.hsbuf[..len])
+        };
+        match result {
+            Ok(()) => {
+                let actor = self.gw.ws_actor(slot as u8);
+                let client = self.gw.ws_client_id(slot as u8).unwrap_or(0);
+                let (kind, id) = match actor {
+                    Some(Actor::Remote(i)) => ("remote", i),
+                    Some(Actor::Agent(i)) => ("agent", i),
+                    Some(Actor::Local) => ("local", 0),
+                    None => ("none", 0),
+                };
+                uigw_line!(
+                    "ws hello slot={} actor={} id={} client={}",
+                    slot,
+                    kind,
+                    id,
+                    client
+                );
+            }
+            Err(reason) => {
+                uigw_line!("ws reject slot={} reason={}", slot, reason.name());
+            }
+        }
+    }
+
+    /// Gửi tối đa 16 chunk × 64 B từ tx của slot (101/Hello/event/403/Close). `false` ⇔ lỗi
+    /// `send` (caller đóng kết nối).
+    fn ws_flush_slot(&mut self, slot: usize, handle: u32, deadline: u64) -> bool {
+        for _ in 0..16 {
+            let take = {
+                let out = self.gw.ws_out(slot as u8);
+                if out.is_empty() {
+                    return true;
+                }
+                let take = out.len().min(WS_NET_CHUNK);
+                let mut chunk = [0u8; WS_NET_CHUNK];
+                chunk[..take].copy_from_slice(&out[..take]);
+                if !ws_send_chunk(handle, &chunk[..take], deadline) {
+                    return false;
+                }
+                take
+            };
+            self.gw.ws_consume(slot as u8, take);
+        }
+        true
+    }
+
+    /// **`KT-846b`** — một lượt phục vụ WS trong guest (1 lần/tick 10 Hz):
+    /// `accept` khi còn slot Free (hết 3 ⇒ **không accept** + marker `ws full`), mỗi kết nối
+    /// handshake/recv/send/close qua `socket.vidl`; client ngắt ⇒ `ws_close` nhả lease ngay.
+    fn poll_ws(&mut self) {
+        if self.ws.is_none() {
+            self.ws = Some(Box::new(WsIo::new()));
+        }
+        let (ready, failed) = match &self.ws {
+            Some(ws) => (ws.ready, ws.failed),
+            None => (false, false),
+        };
+        if !ready {
+            if failed {
+                return;
+            }
+            self.ws_setup();
+            let ready = self.ws.as_ref().is_some_and(|ws| ws.ready);
+            if !ready {
+                return;
+            }
+        }
+        let deadline = ws_now_ns().saturating_add(WS_CALL_DEADLINE_NS);
+        let listener = self.ws.as_ref().map(|ws| ws.listener).unwrap_or(0);
+        let free_exists = (0..WS_MAX_CLIENTS).any(|i| {
+            let handle = self.ws.as_ref().map(|ws| ws.handles[i]).unwrap_or(0);
+            handle == 0 && self.gw.ws_state(i as u8) == WsState::Free
+        });
+        if free_exists {
+            if let Some(word) = ws_net_call(
+                socket::METHOD_ACCEPT,
+                1,
+                [u64::from(listener), 0, 0, 0],
+                None,
+                deadline,
+            ) {
+                let code = word & 0xff;
+                let handle = word >> 8;
+                if code == 0 && handle != 0 {
+                    if let Some(slot) = self.gw.ws_alloc() {
+                        let s = slot as usize;
+                        let n = match self.ws.as_mut() {
+                            Some(ws) => {
+                                ws.handles[s] = handle;
+                                ws.full_logged = false;
+                                (0..WS_MAX_CLIENTS).filter(|i| ws.handles[*i] != 0).count()
+                            }
+                            None => 0,
+                        };
+                        uigw_line!("ws accept slot={} handle={} clients={}", s, handle, n);
+                    } else {
+                        let _ = ws_net_call(
+                            socket::METHOD_CLOSE,
+                            1,
+                            [u64::from(handle), 0, 0, 0],
+                            None,
+                            deadline,
+                        );
+                    }
+                }
+            }
+        } else {
+            let already = self.ws.as_ref().is_some_and(|ws| ws.full_logged);
+            if !already {
+                if let Some(ws) = self.ws.as_mut() {
+                    ws.full_logged = true;
+                }
+                uigw_line!("ws full clients=3 khong-accept");
+            }
+        }
+        for slot in 0..WS_MAX_CLIENTS {
+            let handle = self.ws.as_ref().map(|ws| ws.handles[slot]).unwrap_or(0);
+            if handle == 0 {
+                continue;
+            }
+            let state = self.gw.ws_state(slot as u8);
+            if state == WsState::Handshake {
+                self.ws_handshake_slot(slot, handle);
+            } else if state == WsState::Open {
+                let mut closed = false;
+                if let Some(word) = ws_net_call(
+                    socket::METHOD_POLL,
+                    1,
+                    [u64::from(handle), 0, 0, 0],
+                    None,
+                    deadline,
+                ) {
+                    let code = word & 0xff;
+                    let mask = word >> 8;
+                    if code != 0 || (mask & 4) != 0 {
+                        closed = true;
+                    } else if (mask & 1) != 0 {
+                        let mut chunk = [0u8; WS_NET_CHUNK];
+                        for _ in 0..8 {
+                            match ws_recv_chunk(handle, &mut chunk, deadline) {
+                                Some(n) if n > 0 => {
+                                    self.gw.ws_feed(slot as u8, &chunk[..n]);
+                                    if self.gw.ws_state(slot as u8) != WsState::Open {
+                                        break;
+                                    }
+                                }
+                                Some(_) => break,
+                                None => {
+                                    closed = true;
+                                    break;
+                                }
+                            }
+                        }
+                        // `recv` 0 có thể là EOF: poll lại để phân biệt với "chưa có byte".
+                        if !closed && self.gw.ws_state(slot as u8) == WsState::Open {
+                            if let Some(w2) = ws_net_call(
+                                socket::METHOD_POLL,
+                                1,
+                                [u64::from(handle), 0, 0, 0],
+                                None,
+                                deadline,
+                            ) {
+                                if w2 & 0xff != 0 || ((w2 >> 8) & 4) != 0 {
+                                    closed = true;
+                                }
+                            } else {
+                                closed = true;
+                            }
+                        }
+                    }
+                } else {
+                    closed = true;
+                }
+                if closed && self.gw.ws_state(slot as u8) == WsState::Open {
+                    // TCP peer đóng: guest là authority ⇒ nhả lease ngay.
+                    self.ws_close_slot(slot, handle, deadline, "peer-closed");
+                    continue;
+                }
+            }
+            if self.ws.as_ref().map(|ws| ws.handles[slot]).unwrap_or(0) == 0 {
+                continue;
+            }
+            if !self.ws_flush_slot(slot, handle, deadline) {
+                self.ws_close_slot(slot, handle, deadline, "send-err");
+                continue;
+            }
+            if self.gw.ws_should_close(slot as u8) && self.gw.ws_out(slot as u8).is_empty() {
+                self.ws_close_slot(slot, handle, deadline, "close");
+            }
+        }
+    }
     /// Đẩy mọi sự kiện bàn phím đang chờ vào hàng đợi input của `termsrv`.
     /// KT-831: phím UI đi qua DesktopState để giữ marker UX; hành động destructive
     /// và select được route qua gateway (guest authority) để Audit/Policy/Upsert thống nhất.

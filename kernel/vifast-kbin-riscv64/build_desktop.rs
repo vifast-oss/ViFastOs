@@ -23,6 +23,9 @@ pub const KT742_WATCH: &[&str] = &[
     "../../user/uigw/src/lib.rs",
     "../../user/uigw/src/audit_fs.rs",
     "../../user/uigw/src/files_fs.rs",
+    "../../user/uigw/src/ws_guest.rs",
+    "../../lib/vifast-net/src/ws.rs",
+    "../../lib/vifast-ui-proto/src/msg.rs",
     "../../lib/vifast-gateway-core/src/lib.rs",
     "../../lib/vifast-gateway-core/src/policy.rs",
     "../../lib/vifast-gateway-core/src/gateway.rs",
@@ -169,10 +172,17 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
                 &[("vifast_ui_proto", 7)],
             )
             .with(&empty_small),
+            // **`KT-846b`** — codec WS RFC 6455 `no_std` cho WS server trong guest
+            // (`user/uigw/src/ws_guest.rs`); build trước `vifast_uigw_guest`.
+            Rlib::new("vifast_net", "../../lib/vifast-net/src/lib.rs", &[]).with(&empty_small),
             Rlib::new(
                 "vifast_uigw_guest",
                 "../../user/uigw/src/lib.rs",
-                &[("vifast_ui_proto", 7), ("vifast_gateway_core", 12)],
+                &[
+                    ("vifast_ui_proto", 7),
+                    ("vifast_gateway_core", 12),
+                    ("vifast_net", 13),
+                ],
             )
             .with(&rt_alloc_heap64_small),
         ],
@@ -190,7 +200,8 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
         ("vifast_termsrv", libs[10].as_path()),
         ("vifast_ring", libs[11].as_path()),
         ("vifast_gateway_core", libs[12].as_path()),
-        ("vifast_uigw_guest", libs[13].as_path()),
+        ("vifast_net", libs[13].as_path()),
+        ("vifast_uigw_guest", libs[14].as_path()),
     ];
     let sets: [&[(&str, &Path)]; 1] = [&set];
     let mut args: Vec<&str> = rt_alloc_small.to_vec();
