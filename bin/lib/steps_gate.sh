@@ -131,6 +131,9 @@ step_net_listen() { bash "$V2_ROOT/test/boot/net-listen.sh"; }
 # **`KT-846b`** (`DM-07`) - WS /ws truc tiep trong guest (3 slot, role gate, da client)
 # qua socket.vidl; anh product-desktop + hostfwd 8080; tu dung target-task/kt846b rieng.
 step_guest_ws_direct() { bash "$V2_ROOT/test/boot/guest-ws-direct.sh"; }
+# **`KT-841b`** (`DM-04`) - Resize terminal (term.vidl resize/get_size) qua Web UI/Agent:
+# 9 TAP, driver 120 ms/action (workaround DM-17), heap 0 tang; tu dung target-task/kt841b rieng.
+step_term_resize() { bash "$V2_ROOT/test/boot/term-resize.sh"; }
 step_shell_ctrlc_red() { bash "$V2_ROOT/test/boot/shell-ctrlc.sh" --selftest; }
 # **`KT-831` A4** — e2e đồng bộ 2 chiều Native ↔ Web/Agent (15 checks): boot `product-desktop`
 # qua serial TCP + relay hub + WS Node; kiểm Policy/Confirm/Audit/Lease, delta reconnect, heap 64K.

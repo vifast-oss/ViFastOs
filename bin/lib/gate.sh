@@ -266,6 +266,8 @@ do_gate_fast() {
     lane_step sau5 118 "QEMU net listen (KT-844b)" step_net_listen
     # **`KT-846b`** - QEMU guest WS direct (khong relay): 12 TAP, hostfwd 8080; lan sau5, id 119.
     lane_step sau5 119 "QEMU guest WS direct (KT-846b)" step_guest_ws_direct
+    # **`KT-841b`** - QEMU term resize (term.vidl resize/get_size): 9 TAP; lan sau5, id 120.
+    lane_step sau5 120 "QEMU term resize (KT-841b)" step_term_resize
     # **`KT-473c`** (`D2-324`) — khoá chống hồi quy bộ lập lịch **SMP thật**: `-smp 1/2/4` trên
     # ảnh `product-smp` (`u_harts>=2`, `switch>=1`, `refuse=0`, `# tlb: acks>0 timeouts=0`) +
     # ca âm `single-hart` phải đỏ ở `u_harts>=2`. Cùng làn `sau6` (mở QEMU), đăng ký **cuối**
@@ -294,7 +296,7 @@ do_gate_fast() {
             esac
         done
         if [ -n "$_bad" ]; then
-            echo "--- LỖI: --only nêu id không có trong danh sách bước T2: $_bad (id hợp lệ: 1..40 của check, 41..119 của gate --fast)" >&2
+            echo "--- LỖI: --only nêu id không có trong danh sách bước T2: $_bad (id hợp lệ: 1..40 của check, 41..120 của gate --fast)" >&2
             return 1
         fi
         echo "# gate --only $V2_ONLY_IDS — CHỈ LẶP (DM-10): các bước còn lại bị bỏ qua; kết quả ở lượt này **không** phải bằng chứng cổng."
