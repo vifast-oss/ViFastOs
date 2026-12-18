@@ -112,7 +112,7 @@ use vifast_gpusrv::dev as gdev;
 #[cfg(desktop_gpu)]
 use vifast_gpusrv::render::{
     hit_test, panel_name, render_desktop_static, ui_key_from_bytes, ConfirmState, DesktopState,
-    NodeView, UiAction, UiHit, UiKey, PANEL_COUNT, PANEL_FILES,
+    EditorPane, NodeView, UiAction, UiHit, UiKey, PANEL_COUNT, PANEL_FILES,
 };
 #[cfg(desktop_gpu)]
 use vifast_gpusrv::term::{Term, EMPTY as TERM_EMPTY};
@@ -1084,6 +1084,17 @@ impl Desktop {
         // để ui.selected giữ giá trị do on_key đặt.
         self.sync_confirm_from_gateway();
         let nodes = TreeNodes(self.gw.tree());
+        // **`KT-842`** — Editor (nếu mở) mượn thẳng buffer cố định của `GuestDesktop`.
+        let editor = if self.gw.editor_open() {
+            Some(EditorPane {
+                path: self.gw.editor_path(),
+                text: self.gw.editor_text(),
+                dirty: self.gw.editor_dirty(),
+                status: self.gw.editor_status(),
+            })
+        } else {
+            None
+        };
         let screen = &mut self.gpu_dma.bytes()[FB_OFFSET..FB_OFFSET + FB_BYTES];
         render_desktop_static(
             screen,
@@ -1093,6 +1104,7 @@ impl Desktop {
             &nodes,
             "ViFastOS Desktop",
             &self.ui,
+            editor.as_ref(),
         )
         .map_err(|_| ())?;
         self.gpu_dma.sync_for_device(FB_OFFSET, FB_BYTES);
@@ -1171,8 +1183,13 @@ impl Desktop {
     fn handle_ui_key(&mut self, key: UiKey, counts: [usize; PANEL_COUNT]) -> bool {
         let confirm_open = self.ui.confirm.is_some();
         let gateway_pending = self.gw.pending_confirm().is_some();
+        // **`KT-842`** — phím tắt Editor/clipboard chỉ nuốt khi focus Files và không ở modal.
+        let browser_cmd = !confirm_open
+            && matches!(key, UiKey::Copy | UiKey::Paste | UiKey::Save | UiKey::Edit)
+            && self.ui.focus == PANEL_FILES;
         let intercepted = key == UiKey::Tab
             || confirm_open
+            || browser_cmd
             || (self.ui.focus != 0 && counts[self.ui.focus] > 0 && key != UiKey::Esc);
         if !intercepted {
             return false;
@@ -1242,12 +1259,150 @@ impl Desktop {
             return true;
         }
 
+        // **`KT-842`** — lệnh clipboard/Editor ở chế độ Browse (panel Files), không khi modal.
+        if !confirm_open {
+            match key {
+                UiKey::Copy if self.ui.focus == PANEL_FILES => {
+                    self.editor_copy_action();
+                    self.flush_gateway_out();
+                    return true;
+                }
+                UiKey::Edit if self.ui.focus == PANEL_FILES => {
+                    self.editor_open_selected();
+                    return true;
+                }
+                UiKey::Paste | UiKey::Save if self.ui.focus == PANEL_FILES => {
+                    return true;
+                }
+                _ => {}
+            }
+        }
+
         // Case 2: local UX state machine.
         if let Some(action) = self.ui.on_key(key, counts) {
             self.apply_ui_action(action);
         }
-        return true;
         true
+    }
+
+    /// **`KT-842`** — marker Editor kèm heap (đo 0 B tăng sau 10 lần mở/lưu bằng QEMU log).
+    fn log_editor_open(&self, ok: bool) {
+        let (used, cap) = vifast_user_abi::heap::heap_stats();
+        uigw_line!(
+            "editor op=open ok={} path={} status={} heap={}/{}",
+            ok as u8,
+            self.gw.editor_path(),
+            self.gw.editor_status(),
+            used,
+            cap
+        );
+        term_line!(
+            "desktop: editor open ok={} path={} status={}",
+            ok as u8,
+            self.gw.editor_path(),
+            self.gw.editor_status()
+        );
+    }
+
+    fn editor_open_selected(&mut self) {
+        let node = self
+            .gw
+            .selected_file_node()
+            .or_else(|| self.gw.find_file_index(self.ui.selected[PANEL_FILES]));
+        let ok = match node {
+            Some(n) => self.gw.editor_open_node(n),
+            None => false,
+        };
+        self.log_editor_open(ok);
+    }
+
+    fn editor_save_action(&mut self) {
+        let ok = self.gw.editor_save();
+        let (used, cap) = vifast_user_abi::heap::heap_stats();
+        uigw_line!(
+            "editor op=save ok={} path={} len={} status={} heap={}/{}",
+            ok as u8,
+            self.gw.editor_path(),
+            self.gw.editor_text().len(),
+            self.gw.editor_status(),
+            used,
+            cap
+        );
+    }
+
+    fn editor_copy_action(&mut self) {
+        let src = if self.gw.editor_open() {
+            "edit"
+        } else {
+            "file"
+        };
+        let ok = self.gw.editor_copy();
+        let (used, cap) = vifast_user_abi::heap::heap_stats();
+        uigw_line!(
+            "editor op=copy ok={} src={} len={} heap={}/{}",
+            ok as u8,
+            src,
+            self.gw.clipboard_bytes().len(),
+            used,
+            cap
+        );
+    }
+
+    fn editor_paste_action(&mut self) {
+        let ok = self.gw.editor_paste();
+        let (used, cap) = vifast_user_abi::heap::heap_stats();
+        uigw_line!(
+            "editor op=paste ok={} len={} status={} heap={}/{}",
+            ok as u8,
+            self.gw.editor_text().len(),
+            self.gw.editor_status(),
+            used,
+            cap
+        );
+    }
+
+    /// **`KT-842`** — byte bàn phím khi Editor đang mở: gõ chữ/Enter/Backspace, `Alt+C`,
+    /// `Alt+V`, `Ctrl+S`/`Alt+S`, `Esc` đóng; chuỗi escape khác (mũi tên) bị bỏ qua — **không**
+    /// lọt xuống shell (nên `Ctrl+C` 0x03 cũng không tới shell khi đang sửa tệp).
+    fn handle_editor_bytes(&mut self, bytes: &[u8]) {
+        if bytes.len() >= 2 && bytes[0] == 0x1b {
+            match bytes {
+                [0x1b, b'c'] => self.editor_copy_action(),
+                [0x1b, b'v'] => self.editor_paste_action(),
+                [0x1b, b's'] => self.editor_save_action(),
+                _ => {}
+            }
+            return;
+        }
+        match bytes {
+            [0x1b] => {
+                self.gw.editor_close();
+                let (used, cap) = vifast_user_abi::heap::heap_stats();
+                uigw_line!(
+                    "editor op=close path={} len={} heap={}/{}",
+                    self.gw.editor_path(),
+                    self.gw.editor_text().len(),
+                    used,
+                    cap
+                );
+            }
+            [0x13] => self.editor_save_action(),
+            [0x08] | [0x7f] => self.gw.editor_backspace(),
+            _ => {
+                self.gw.editor_insert_bytes(bytes);
+                let status = self.gw.editor_status();
+                if status == "full" || status == "truncated" {
+                    let (used, cap) = vifast_user_abi::heap::heap_stats();
+                    uigw_line!(
+                        "editor op=input status={} len={} heap={}/{}",
+                        status,
+                        self.gw.editor_text().len(),
+                        used,
+                        cap
+                    );
+                }
+            }
+        }
     }
 
     /// **`KT-840`** — ghi log + thi hành một `UiAction` local (phím UI và click chuột dùng
@@ -1303,6 +1458,24 @@ impl Desktop {
                         .unwrap_or(0)
                         .min(buf.len());
                     if n == 0 {
+                        continue;
+                    }
+                    // **`KT-842`** — modal Confirm nuốt mọi phím (chỉ Enter/Esc là UI key).
+                    let modal = self.ui.confirm.is_some() || self.gw.pending_confirm().is_some();
+                    if modal {
+                        if let Some(key) = ui_key_from_bytes(&buf[..n]) {
+                            let counts = self.panel_counts();
+                            if self.handle_ui_key(key, counts) {
+                                let _ = self.render_desktop_full();
+                            }
+                        }
+                        continue;
+                    }
+                    // **`KT-842`** — Editor đang mở: byte tới Editor (gõ/chèn/save/copy/paste/Esc),
+                    // không đẩy xuống shell.
+                    if self.gw.editor_open() {
+                        self.handle_editor_bytes(&buf[..n]);
+                        let _ = self.render_desktop_full();
                         continue;
                     }
                     if let Some(key) = ui_key_from_bytes(&buf[..n]) {
@@ -1365,6 +1538,16 @@ impl Desktop {
     fn on_click(&mut self, x: u16, y: u16) {
         self.ui.pointer = Some((x, y));
         let counts = self.panel_counts();
+        let editor = if self.gw.editor_open() {
+            Some(EditorPane {
+                path: self.gw.editor_path(),
+                text: self.gw.editor_text(),
+                dirty: self.gw.editor_dirty(),
+                status: self.gw.editor_status(),
+            })
+        } else {
+            None
+        };
         let hit = {
             let nodes = TreeNodes(self.gw.tree());
             hit_test(
@@ -1374,6 +1557,7 @@ impl Desktop {
                 &self.ui,
                 x,
                 y,
+                editor.as_ref(),
             )
         };
         term_line!(

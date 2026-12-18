@@ -19,9 +19,9 @@
 
 use vifast_gpusrv::render::{
     demo_desktop_tree, focus_change_rects, hit_test, panel_rects, render_desktop,
-    render_desktop_static, render_tree, ui_key_from_bytes, DesktopState, NodeView, UiAction, UiHit,
-    UiKey, COLOR_FG_TERM, COLOR_FOCUS, COLOR_STATUS_BG, PANEL_FILES, PANEL_PROCESSES,
-    PANEL_TERMINAL, WIN_W, WIN_X, WIN_Y,
+    render_desktop_static, render_tree, ui_key_from_bytes, DesktopState, EditorPane, NodeView,
+    UiAction, UiHit, UiKey, COLOR_FG_TERM, COLOR_FOCUS, COLOR_STATUS_BG, PANEL_FILES,
+    PANEL_PROCESSES, PANEL_TERMINAL, WIN_W, WIN_X, WIN_Y,
 };
 use vifast_ui_proto::{Node, Role, Value};
 use vifast_virtio::gpu::{
@@ -414,6 +414,7 @@ fn kt830_panels_disjoint_inside_and_all_drawn() {
         &demo_desktop_tree(),
         "ViFast desktop",
         &DesktopState::new(),
+        None,
     )
     .expect("vẽ desktop đa panel");
     assert_eq!(stats.windows, 3, "ba cửa sổ Terminal/Files/Processes");
@@ -516,7 +517,8 @@ fn kt830_confirm_open_accept_and_dialog_pixels() {
 
     let nodes = demo_desktop_tree();
     let mut buf = fb();
-    let stats = render_desktop(&mut buf, W, H, STRIDE, &nodes, "T", &st).expect("vẽ kèm Confirm");
+    let stats =
+        render_desktop(&mut buf, W, H, STRIDE, &nodes, "T", &st, None).expect("vẽ kèm Confirm");
     assert!(stats.confirm, "stats phải báo dialog đang mở");
     // Góc trên-trái dialog căn giữa khung (360x112 tại 640x480 ⇒ x=140, y=184): viền focus.
     let corner = get_pixel(&buf, W, H, STRIDE, 140, 184).expect("góc dialog");
@@ -534,7 +536,8 @@ fn kt830_confirm_open_accept_and_dialog_pixels() {
     );
     assert!(st.confirm.is_none());
     let mut buf2 = fb();
-    render_desktop(&mut buf2, W, H, STRIDE, &nodes, "T", &st).expect("vẽ sau khi đóng Confirm");
+    render_desktop(&mut buf2, W, H, STRIDE, &nodes, "T", &st, None)
+        .expect("vẽ sau khi đóng Confirm");
     let corner2 = get_pixel(&buf2, W, H, STRIDE, 140, 184).expect("ô giữa khung");
     assert_ne!(
         corner2, COLOR_FOCUS,
@@ -630,8 +633,9 @@ fn kt840_static_matches_reference_for_demo_states() {
     for st in states {
         let mut a = fb();
         let mut b = fb();
-        let sa = render_desktop(&mut a, W, H, STRIDE, &nodes, "T", &st).expect("ref");
-        let sb = render_desktop_static(&mut b, W, H, STRIDE, &nodes, "T", &st).expect("static");
+        let sa = render_desktop(&mut a, W, H, STRIDE, &nodes, "T", &st, None).expect("ref");
+        let sb =
+            render_desktop_static(&mut b, W, H, STRIDE, &nodes, "T", &st, None).expect("static");
         assert_eq!(sa, sb, "DesktopStats phải khớp nhau");
         assert_eq!(
             a, b,
@@ -658,9 +662,10 @@ fn kt840_static_matches_reference_big_tree_and_map_view() {
     for st in states {
         let mut a = fb();
         let mut b = fb();
-        let sa = render_desktop(&mut a, W, H, STRIDE, &nodes, "ViFastOS Desktop", &st).unwrap();
-        let sb =
-            render_desktop_static(&mut b, W, H, STRIDE, &map, "ViFastOS Desktop", &st).unwrap();
+        let sa =
+            render_desktop(&mut a, W, H, STRIDE, &nodes, "ViFastOS Desktop", &st, None).unwrap();
+        let sb = render_desktop_static(&mut b, W, H, STRIDE, &map, "ViFastOS Desktop", &st, None)
+            .unwrap();
         assert_eq!(sa, sb);
         assert_eq!(a, b, "adapter BTreeMap (hình TreeStore) phải ra cùng pixel");
     }
@@ -671,10 +676,10 @@ fn kt840_static_pointer_draws_crosshair_only_when_set() {
     let nodes = demo_desktop_tree();
     let mut st = DesktopState::new();
     let mut base = fb();
-    render_desktop_static(&mut base, W, H, STRIDE, &nodes, "T", &st).unwrap();
+    render_desktop_static(&mut base, W, H, STRIDE, &nodes, "T", &st, None).unwrap();
     st.pointer = Some((320, 240));
     let mut with = fb();
-    render_desktop_static(&mut with, W, H, STRIDE, &nodes, "T", &st).unwrap();
+    render_desktop_static(&mut with, W, H, STRIDE, &nodes, "T", &st, None).unwrap();
     assert_ne!(base, with, "có pointer ⇒ khung phải khác (vẽ chữ thập)");
     let px = get_pixel(&with, W, H, STRIDE, 320, 240).expect("pixel tâm");
     assert_eq!(px, COLOR_FOCUS, "tâm chữ thập phải mang màu focus");
@@ -689,7 +694,15 @@ fn kt840_hit_test_panels_items_and_confirm() {
     let st = DesktopState::new();
     let r0 = rects[PANEL_TERMINAL];
     assert_eq!(
-        hit_test(W, H, &nodes, &st, (r0.x + 4) as u16, (r0.y + 4) as u16),
+        hit_test(
+            W,
+            H,
+            &nodes,
+            &st,
+            (r0.x + 4) as u16,
+            (r0.y + 4) as u16,
+            None
+        ),
         Some(UiHit::Panel {
             panel: PANEL_TERMINAL
         })
@@ -697,13 +710,21 @@ fn kt840_hit_test_panels_items_and_confirm() {
     let r1 = rects[PANEL_FILES];
     // Hàng tiêu đề → panel; hàng mục 0/1 → Item (List con bắt đầu sau HEADER + hàng tiêu đề List).
     assert_eq!(
-        hit_test(W, H, &nodes, &st, (r1.x + 4) as u16, (r1.y + 8) as u16),
+        hit_test(
+            W,
+            H,
+            &nodes,
+            &st,
+            (r1.x + 4) as u16,
+            (r1.y + 8) as u16,
+            None
+        ),
         Some(UiHit::Panel { panel: PANEL_FILES })
     );
     for i in 0..2usize {
         let y = r1.y + 24 + 16 + (i as u32) * GLYPH16_H as u32 + 8;
         assert_eq!(
-            hit_test(W, H, &nodes, &st, (r1.x + 20) as u16, y as u16),
+            hit_test(W, H, &nodes, &st, (r1.x + 20) as u16, y as u16, None),
             Some(UiHit::Item {
                 panel: PANEL_FILES,
                 index: i
@@ -715,7 +736,7 @@ fn kt840_hit_test_panels_items_and_confirm() {
     for i in 0..2usize {
         let y = r2.y + 24 + 16 + (i as u32) * GLYPH16_H as u32 + 8;
         assert_eq!(
-            hit_test(W, H, &nodes, &st, (r2.x + 20) as u16, y as u16),
+            hit_test(W, H, &nodes, &st, (r2.x + 20) as u16, y as u16, None),
             Some(UiHit::Item {
                 panel: PANEL_PROCESSES,
                 index: i
@@ -724,7 +745,7 @@ fn kt840_hit_test_panels_items_and_confirm() {
         );
     }
     // Ngoài mọi panel ⇒ None.
-    assert_eq!(hit_test(W, H, &nodes, &st, 2, 2), None);
+    assert_eq!(hit_test(W, H, &nodes, &st, 2, 2, None), None);
 
     // Modal Confirm: nửa trái = OK, nửa phải = Cancel, ngoài dialog = nuốt.
     let counts = [0usize, 2, 2];
@@ -734,17 +755,220 @@ fn kt840_hit_test_panels_items_and_confirm() {
     assert!(modal.confirm.is_some());
     let (dx, dy) = ((W as u32 - 360) / 2, (H as u32 - 112) / 2);
     assert_eq!(
-        hit_test(W, H, &nodes, &modal, (dx + 90) as u16, (dy + 56) as u16),
+        hit_test(
+            W,
+            H,
+            &nodes,
+            &modal,
+            (dx + 90) as u16,
+            (dy + 56) as u16,
+            None
+        ),
         Some(UiHit::ConfirmAccept)
     );
     assert_eq!(
-        hit_test(W, H, &nodes, &modal, (dx + 270) as u16, (dy + 56) as u16),
+        hit_test(
+            W,
+            H,
+            &nodes,
+            &modal,
+            (dx + 270) as u16,
+            (dy + 56) as u16,
+            None
+        ),
         Some(UiHit::ConfirmCancel)
     );
-    assert_eq!(hit_test(W, H, &nodes, &modal, 10, 10), None);
+    assert_eq!(hit_test(W, H, &nodes, &modal, 10, 10, None), None);
     assert_eq!(
-        hit_test(W, H, &nodes, &modal, (r0.x + 4) as u16, (r0.y + 4) as u16),
+        hit_test(
+            W,
+            H,
+            &nodes,
+            &modal,
+            (r0.x + 4) as u16,
+            (r0.y + 4) as u16,
+            None
+        ),
         None,
         "modal nuốt click ngoài dialog"
     );
+}
+
+// ============================================================================ KT-842: Editor + phím tắt
+
+/// So **từng byte** đường 0-heap với đường cấp phát khi Editor mở trong panel Files; nội
+/// dung Editor phải thực sự được vẽ (khác khung Browse) và giữ 3 panel.
+#[test]
+fn kt842_editor_static_matches_reference_and_draws_content() {
+    let nodes = demo_desktop_tree();
+    let counts = [0usize, 2, 2];
+    let mut st = DesktopState::new();
+    let _ = st.on_key(UiKey::Tab, counts); // focus Files
+
+    let panes = [
+        EditorPane {
+            path: "hello.txt",
+            text: "ViFast desktop\nedit-ok",
+            dirty: false,
+            status: "saved",
+        },
+        EditorPane {
+            path: "notes.txt",
+            text: "",
+            dirty: true,
+            status: "editing",
+        },
+        EditorPane {
+            path: "big.txt",
+            text: "line-one\nline-two\nline-three\nline-four\nline-five\nline-six\nline-seven\nline-eight\nline-nine\nline-ten\nline-eleven\nline-twelve\nline-thirteen\nline-fourteen",
+            dirty: true,
+            status: "truncated",
+        },
+    ];
+    let mut browse = fb();
+    render_desktop(&mut browse, W, H, STRIDE, &nodes, "T", &st, None).unwrap();
+    for pane in panes {
+        let mut a = fb();
+        let mut b = fb();
+        let sa = render_desktop(&mut a, W, H, STRIDE, &nodes, "T", &st, Some(&pane)).unwrap();
+        let sb =
+            render_desktop_static(&mut b, W, H, STRIDE, &nodes, "T", &st, Some(&pane)).unwrap();
+        assert_eq!(sa, sb, "DesktopStats Editor phải khớp nhau");
+        assert_eq!(a, b, "pixel Editor đường 0-heap phải khớp bản cấp phát");
+        assert_ne!(
+            a, browse,
+            "Editor mở phải khác khung Browse (nội dung được vẽ)"
+        );
+        assert_eq!(sa.windows, 3, "Editor vẽ trong panel Files — vẫn 3 cửa sổ");
+        assert_eq!(sa.panels, 3);
+        // Panel Files có mực chữ Editor (COLOR_FG_TERM) khi text không rỗng.
+        if !pane.text.is_empty() {
+            let r = panel_rects(W, H)[PANEL_FILES];
+            let mut ink = 0usize;
+            for y in r.y..r.bottom() {
+                for x in r.x..r.right() {
+                    if get_pixel(&a, W, H, STRIDE, x as usize, y as usize) == Some(COLOR_FG_TERM) {
+                        ink += 1;
+                    }
+                }
+            }
+            assert!(
+                ink > 0,
+                "text Editor phải để lại pixel mực FG_TERM trong panel Files"
+            );
+        }
+    }
+    // Đóng Editor ⇒ pixel trở lại đúng khung Browse.
+    let mut closed = fb();
+    render_desktop_static(&mut closed, W, H, STRIDE, &nodes, "T", &st, None).unwrap();
+    assert_eq!(closed, browse, "editor=None phải quay lại khung Browse");
+}
+
+/// **`KT-842`** — Editor mở: hit_test trong panel Files chỉ trả `Panel` (không chọn mục
+/// danh sách đang bị Editor che); panel khác và modal Confirm giữ nguyên.
+#[test]
+fn kt842_editor_hit_test_panel_only_and_confirm_still_modal() {
+    let nodes = demo_desktop_tree();
+    let rects = panel_rects(W, H);
+    let pane = EditorPane {
+        path: "hello.txt",
+        text: "hello",
+        dirty: false,
+        status: "opened",
+    };
+    let counts = [0usize, 2, 2];
+    let mut st = DesktopState::new();
+    let _ = st.on_key(UiKey::Tab, counts);
+    let r1 = rects[PANEL_FILES];
+    for i in 0..2usize {
+        let y = r1.y + 24 + 16 + (i as u32) * GLYPH16_H as u32 + 8;
+        assert_eq!(
+            hit_test(W, H, &nodes, &st, (r1.x + 20) as u16, y as u16, Some(&pane)),
+            Some(UiHit::Panel { panel: PANEL_FILES }),
+            "Editor mở: click hàng mục {i} chỉ là panel Files"
+        );
+    }
+    // Không có Editor ⇒ vẫn là Item như cũ.
+    assert_eq!(
+        hit_test(
+            W,
+            H,
+            &nodes,
+            &st,
+            (r1.x + 20) as u16,
+            (r1.y + 24 + 16 + 8) as u16,
+            None
+        ),
+        Some(UiHit::Item {
+            panel: PANEL_FILES,
+            index: 0
+        })
+    );
+    // Panel Terminal vẫn chọn item theo cây khi Editor mở.
+    let r0 = rects[PANEL_TERMINAL];
+    assert_eq!(
+        hit_test(
+            W,
+            H,
+            &nodes,
+            &st,
+            (r0.x + 4) as u16,
+            (r0.y + 8) as u16,
+            Some(&pane)
+        ),
+        Some(UiHit::Panel {
+            panel: PANEL_TERMINAL
+        })
+    );
+    // Modal Confirm vẫn nuốt click ngoài dialog và chia OK/Cancel.
+    let mut modal = st;
+    let _ = modal.on_key(UiKey::Enter, counts);
+    assert!(modal.confirm.is_some());
+    let (dx, dy) = ((W as u32 - 360) / 2, (H as u32 - 112) / 2);
+    assert_eq!(
+        hit_test(
+            W,
+            H,
+            &nodes,
+            &modal,
+            (dx + 90) as u16,
+            (dy + 56) as u16,
+            Some(&pane)
+        ),
+        Some(UiHit::ConfirmAccept)
+    );
+    assert_eq!(
+        hit_test(W, H, &nodes, &modal, 10, 10, Some(&pane)),
+        None,
+        "modal vẫn nuốt click ngoài dialog khi Editor mở"
+    );
+}
+
+/// **`KT-842`** — byte phím tắt: `Alt+C`/`Alt+V`/`Alt+E`/`Alt+S` (ESC+chữ), `Ctrl+S` 0x13;
+/// `Ctrl+C` 0x03 **không** bị đổi nghĩa (không map thành UiKey), chữ thường đơn không trúng.
+#[test]
+fn kt842_key_bytes_for_editor_shortcuts() {
+    assert_eq!(ui_key_from_bytes(b"\x13"), Some(UiKey::Save));
+    assert_eq!(ui_key_from_bytes(b"\x1bc"), Some(UiKey::Copy));
+    assert_eq!(ui_key_from_bytes(b"\x1bv"), Some(UiKey::Paste));
+    assert_eq!(ui_key_from_bytes(b"\x1be"), Some(UiKey::Edit));
+    assert_eq!(ui_key_from_bytes(b"\x1bs"), Some(UiKey::Save));
+    assert_eq!(
+        ui_key_from_bytes(b"\x03"),
+        None,
+        "Ctrl+C (SIGINT) không phải phím UI"
+    );
+    assert_eq!(ui_key_from_bytes(b"c"), None);
+    assert_eq!(ui_key_from_bytes(b"v"), None);
+    assert_eq!(ui_key_from_bytes(b"s"), None);
+    let counts = [0usize, 2, 2];
+    let mut st = DesktopState::new();
+    let _ = st.on_key(UiKey::Tab, counts);
+    for key in [UiKey::Copy, UiKey::Paste, UiKey::Save, UiKey::Edit] {
+        assert_eq!(
+            st.on_key(key, counts),
+            None,
+            "máy trạng thái không đổi {key:?}"
+        );
+    }
 }

@@ -19,8 +19,9 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use vifast_gateway_core::fs::MAX_PATH_BYTES;
 use vifast_gateway_core::store::TreeStore;
-use vifast_gateway_core::{AppBackend, BackendTextOutcome, Delivery, Gateway, Policy};
+use vifast_gateway_core::{AppBackend, BackendTextOutcome, Delivery, FsError, Gateway, Policy};
 use vifast_ui_proto::{
     decode_envelope, encode_event, encode_upsert_into, frame, Action, ActionId, ClientId, Envelope,
     Event, Node, NodeId, Role, SessionOp, Value,
@@ -34,6 +35,74 @@ pub use vifast_gateway_core::{AuditEntry, AuditOutcome, FsVidl};
 pub use vifast_ui_proto::Actor;
 
 const MAX_TEXT: usize = 256;
+
+/// **`KT-842`** — trần buffer Editor cố định (byte, cấp **một lần** lúc khởi tạo).
+pub const EDITOR_MAX: usize = 512;
+/// **`KT-842`** — trần Clipboard nội bộ (byte).
+pub const CLIP_MAX: usize = 256;
+/// **`KT-842`** — trần tên tệp Editor giữ (`bytes24` của `fs.vidl` v1).
+pub const EDITOR_PATH_MAX: usize = MAX_PATH_BYTES;
+
+/// **`KT-842`** — trạng thái Editor cố định trong `GuestDesktop`: buffer `String` cấp **đúng
+/// một lần** (`with_capacity(EDITOR_MAX)`) và chỉ `clear()`/`push_str`/`pop` trong vòng lặp UI
+/// (không bao giờ reallocate trên bump heap 64 KiB).
+struct Editor {
+    open: bool,
+    node: Option<NodeId>,
+    path: [u8; EDITOR_PATH_MAX],
+    path_len: usize,
+    text: String,
+    dirty: bool,
+    status: &'static str,
+}
+
+impl Editor {
+    fn new() -> Self {
+        Self {
+            open: false,
+            node: None,
+            path: [0u8; EDITOR_PATH_MAX],
+            path_len: 0,
+            text: String::with_capacity(EDITOR_MAX),
+            dirty: false,
+            status: "",
+        }
+    }
+
+    fn path_str(&self) -> &str {
+        core::str::from_utf8(&self.path[..self.path_len]).unwrap_or("")
+    }
+}
+
+/// **`KT-842`** — Clipboard nội bộ: mảng cố định, không cấp phát.
+struct Clip {
+    buf: [u8; CLIP_MAX],
+    len: usize,
+}
+
+impl Clip {
+    fn new() -> Self {
+        Self {
+            buf: [0u8; CLIP_MAX],
+            len: 0,
+        }
+    }
+
+    /// Chép chuỗi vào clipboard, cắt ở **biên ký tự UTF-8** ≤ [`CLIP_MAX`]; trả số byte đã chép.
+    fn set(&mut self, text: &str) -> usize {
+        let mut n = text.len().min(CLIP_MAX);
+        while n > 0 && !text.is_char_boundary(n) {
+            n -= 1;
+        }
+        self.buf[..n].copy_from_slice(&text.as_bytes()[..n]);
+        self.len = n;
+        n
+    }
+
+    fn as_bytes(&self) -> &[u8] {
+        &self.buf[..self.len]
+    }
+}
 
 fn slice_to_string(bytes: &[u8]) -> String {
     let mut s = String::new();
@@ -83,6 +152,25 @@ impl DesktopBackend {
     }
     pub fn selected_file(&self) -> Option<NodeId> {
         self.selected_file
+    }
+
+    /// **`KT-842`** — đọc tệp vào buffer caller (0 cấp phát) cho Editor.
+    fn read_file_into(&mut self, name: &str, buf: &mut [u8]) -> Result<usize, FsError> {
+        match self.files.as_mut() {
+            Some(files) => files.read_file(name, buf),
+            None => Err(FsError::BadPath),
+        }
+    }
+
+    /// **`KT-842`** — ghi đè tệp (0 cấp phát); chặn cứng `audit.log` thêm một lớp ở backend.
+    fn write_file(&mut self, name: &str, data: &[u8]) -> Result<(), FsError> {
+        if name == "audit.log" || name == "/audit.log" {
+            return Err(FsError::BadPath);
+        }
+        match self.files.as_mut() {
+            Some(files) => files.write_text(name, data),
+            None => Err(FsError::BadPath),
+        }
     }
 
     fn set_term(&mut self, text: &str, tree: &mut TreeStore) {
@@ -188,7 +276,7 @@ impl AppBackend for DesktopBackend {
                     Role::ListItem,
                     Some("hello.txt"),
                     Value::Text(String::from("hello")),
-                    &["open", "delete"],
+                    &["open", "delete", "save"],
                 )
                 .unwrap_or(files);
             let _notes = tree.add_node(
@@ -196,7 +284,7 @@ impl AppBackend for DesktopBackend {
                 Role::ListItem,
                 Some("notes.txt"),
                 Value::Text(String::from("notes")),
-                &["open", "delete"],
+                &["open", "delete", "save"],
             );
             self.selected_file = Some(hello);
             let _ = tree.update_node(hello, |n| n.state |= vifast_ui_proto::state::SELECTED);
@@ -214,7 +302,7 @@ impl AppBackend for DesktopBackend {
                     Role::ListItem,
                     Some(item.name.as_str()),
                     Value::Text(String::new()),
-                    &["open", "delete"],
+                    &["open", "delete", "save"],
                 ) {
                     if first.is_none() {
                         first = Some(node);
@@ -235,7 +323,7 @@ impl AppBackend for DesktopBackend {
         tree: &mut TreeStore,
     ) -> Result<String, String> {
         match action {
-            Action::Invoke { node, name, .. } => match name.as_str() {
+            Action::Invoke { node, name, arg } => match name.as_str() {
                 "open" | "select" => {
                     // KT-835: đọc nội dung thật (≤ PREVIEW_MAX) vào Value của node khi có FS.
                     if self.files.is_some()
@@ -298,6 +386,39 @@ impl AppBackend for DesktopBackend {
                         Err(String::from("unknown node"))
                     }
                 }
+                // **`KT-842`** — ghi đè tệp từ action Gateway (Agent/Remote): Policy đã đòi
+                // `NeedsConfirm` (tên `save` nằm trong `default_destructive()`), `Local` gọi
+                // thẳng. Nội dung mới đi trong `arg = Value::Text`; ghi trước, cây giữ nguyên.
+                "save" => {
+                    if self.files.is_none() {
+                        return Err(String::from("no fs"));
+                    }
+                    if !tree
+                        .get(*node)
+                        .map(|n| n.role == Role::ListItem)
+                        .unwrap_or(false)
+                    {
+                        return Err(String::from("unknown node"));
+                    }
+                    let file_name = tree.get(*node).and_then(|n| n.label.clone());
+                    let Some(file_name) = file_name else {
+                        return Err(String::from("unknown node"));
+                    };
+                    if file_name == "audit.log" || file_name == "/audit.log" {
+                        return Err(String::from("protected"));
+                    }
+                    let Value::Text(data) = arg else {
+                        return Err(String::from("save needs text"));
+                    };
+                    let saved = match self.files.as_mut() {
+                        Some(files) => files.write_text(&file_name, data.as_bytes()),
+                        None => Err(FsError::BadPath),
+                    };
+                    if saved.is_err() {
+                        return Err(String::from("save failed"));
+                    }
+                    Ok(String::from("saved"))
+                }
                 _ => Err(String::from("unknown action")),
             },
             Action::SetValue { node, value } => {
@@ -348,6 +469,10 @@ pub struct GuestDesktop {
     frame_buf: Vec<u8>,
     frame_open: bool,
     frame_overflow: bool,
+    /// **`KT-842`** — Editor buffer cố định (`EDITOR_MAX`, cấp 1 lần) + trạng thái.
+    editor: Editor,
+    /// **`KT-842`** — Clipboard nội bộ (`CLIP_MAX`) + độ dài.
+    clip: Clip,
 }
 
 impl GuestDesktop {
@@ -380,6 +505,8 @@ impl GuestDesktop {
             frame_buf: Vec::new(),
             frame_open: false,
             frame_overflow: false,
+            editor: Editor::new(),
+            clip: Clip::new(),
         };
         // local attach
         let _ = local_hello;
@@ -677,6 +804,246 @@ impl GuestDesktop {
         self.send_local_action(action, Some(node));
     }
 
+    /// **`KT-842`** — mở tệp `node` (ListItem của panel Files) vào Editor. Đọc vào buffer
+    /// stack `EDITOR_MAX` rồi `clear()`+`push_str` vào `String` đã cấp 1 lần ⇒ **0 cấp phát**.
+    /// `true` ⇔ mở được; lỗi ghi vào `editor_status()` (`too large`/`read failed`/…).
+    pub fn editor_open_node(&mut self, node: NodeId) -> bool {
+        let mut name_buf = [0u8; EDITOR_PATH_MAX];
+        let name_len;
+        {
+            let Some(n) = self.gw.tree().get(node) else {
+                self.editor.open = false;
+                self.editor.status = "not found";
+                return false;
+            };
+            if n.role != Role::ListItem {
+                self.editor.open = false;
+                self.editor.status = "not a file";
+                return false;
+            }
+            let Some(label) = n.label.as_deref() else {
+                self.editor.open = false;
+                self.editor.status = "no name";
+                return false;
+            };
+            let bytes = label.as_bytes();
+            if bytes.is_empty() || bytes.len() + 1 > EDITOR_PATH_MAX {
+                self.editor.open = false;
+                self.editor.status = "too long";
+                return false;
+            }
+            name_buf[..bytes.len()].copy_from_slice(bytes);
+            name_len = bytes.len();
+        }
+        let Ok(name) = core::str::from_utf8(&name_buf[..name_len]) else {
+            self.editor.open = false;
+            self.editor.status = "bad name";
+            return false;
+        };
+        let mut stack = [0u8; EDITOR_MAX];
+        let read = self.gw.backend_mut().read_file_into(name, &mut stack);
+        match read {
+            Ok(n) => {
+                let Ok(text) = core::str::from_utf8(&stack[..n]) else {
+                    self.editor.open = false;
+                    self.editor.status = "invalid utf8";
+                    return false;
+                };
+                self.editor.text.clear();
+                self.editor.text.push_str(text);
+                self.editor.path[..name_len].copy_from_slice(&name_buf[..name_len]);
+                self.editor.path_len = name_len;
+                self.editor.node = Some(node);
+                self.editor.open = true;
+                self.editor.dirty = false;
+                self.editor.status = "opened";
+                true
+            }
+            Err(FsError::TooLarge) => {
+                self.editor.open = false;
+                self.editor.status = "too large";
+                false
+            }
+            Err(_) => {
+                self.editor.open = false;
+                self.editor.status = "read failed";
+                false
+            }
+        }
+    }
+
+    /// **`KT-842`** — đóng Editor (Esc); nội dung buffer bị xoá nhưng capacity giữ nguyên.
+    pub fn editor_close(&mut self) {
+        self.editor.open = false;
+        self.editor.node = None;
+        self.editor.dirty = false;
+        self.editor.text.clear();
+        self.editor.status = "closed";
+    }
+
+    /// **`KT-842`** — chèn byte UTF-8 (gõ phím/dán) vào cuối buffer; chặn êm ở `EDITOR_MAX`
+    /// **không cắt giữa ký tự UTF-8** (`status = full`/`truncated`).
+    pub fn editor_insert_bytes(&mut self, bytes: &[u8]) {
+        if !self.editor.open {
+            return;
+        }
+        let Ok(text) = core::str::from_utf8(bytes) else {
+            self.editor.status = "bad utf8";
+            return;
+        };
+        let mut accepted = false;
+        let mut overflow = false;
+        for ch in text.chars() {
+            if ch != '\n' && ch.is_control() {
+                continue;
+            }
+            if self.editor.text.len() + ch.len_utf8() > EDITOR_MAX {
+                overflow = true;
+                break;
+            }
+            self.editor.text.push(ch);
+            accepted = true;
+        }
+        if accepted {
+            self.editor.dirty = true;
+        }
+        if overflow {
+            self.editor.status = if accepted { "truncated" } else { "full" };
+        } else if accepted {
+            self.editor.status = "editing";
+        }
+    }
+
+    /// **`KT-842`** — xoá một ký tự cuối buffer (backspace).
+    pub fn editor_backspace(&mut self) {
+        if !self.editor.open {
+            return;
+        }
+        if self.editor.text.pop().is_some() {
+            self.editor.dirty = true;
+            self.editor.status = "editing";
+        }
+    }
+
+    /// **`KT-842`** — lưu Editor xuống FS. Local giữ/giành writer lease rồi ghi **trực tiếp**
+    /// (0 cấp phát, khuôn fast-path terminal); Agent đi đường `Action::Invoke("save")` qua
+    /// Policy ⇒ `pending_confirm` (xem `DesktopBackend::handle`).
+    pub fn editor_save(&mut self) -> bool {
+        if !self.editor.open {
+            return false;
+        }
+        if self.pending.is_some() {
+            self.editor.status = "blocked";
+            return false;
+        }
+        self.ensure_local_lease();
+        if self.lease_kind() != "local" {
+            self.editor.status = "lease";
+            return false;
+        }
+        let mut name_buf = [0u8; EDITOR_PATH_MAX];
+        let len = self.editor.path_len;
+        name_buf[..len].copy_from_slice(&self.editor.path[..len]);
+        let Ok(name) = core::str::from_utf8(&name_buf[..len]) else {
+            self.editor.status = "bad name";
+            return false;
+        };
+        let result = self
+            .gw
+            .backend_mut()
+            .write_file(name, self.editor.text.as_bytes());
+        match result {
+            Ok(()) => {
+                self.editor.dirty = false;
+                self.editor.status = "saved";
+                true
+            }
+            Err(_) => {
+                self.editor.status = "write failed";
+                false
+            }
+        }
+    }
+
+    /// **`KT-842`** — `Alt+C`: Editor đang mở ⇒ copy buffer (cắt biên UTF-8 ≤ `CLIP_MAX`);
+    /// ngược lại copy **tên** tệp đang chọn trong panel Files. Trả `true` nếu có nội dung.
+    pub fn editor_copy(&mut self) -> bool {
+        if self.editor.open {
+            let text = core::str::from_utf8(self.editor.text.as_bytes()).unwrap_or("");
+            let n = self.clip.set(text);
+            self.editor.status = "copied";
+            return n > 0 || self.editor.text.is_empty();
+        }
+        self.copy_selected_file()
+    }
+
+    /// **`KT-842`** — copy tên tệp đang chọn (panel Files) vào clipboard.
+    pub fn copy_selected_file(&mut self) -> bool {
+        let Some(node) = self.gw.backend().selected_file() else {
+            return false;
+        };
+        let mut buf = [0u8; EDITOR_PATH_MAX];
+        let len = {
+            let Some(n) = self.gw.tree().get(node) else {
+                return false;
+            };
+            let Some(label) = n.label.as_deref() else {
+                return false;
+            };
+            let bytes = label.as_bytes();
+            if bytes.is_empty() || bytes.len() > EDITOR_PATH_MAX {
+                return false;
+            }
+            buf[..bytes.len()].copy_from_slice(bytes);
+            bytes.len()
+        };
+        let Ok(name) = core::str::from_utf8(&buf[..len]) else {
+            return false;
+        };
+        self.clip.set(name) > 0
+    }
+
+    /// **`KT-842`** — `Alt+V`: dán clipboard vào cuối buffer Editor.
+    pub fn editor_paste(&mut self) -> bool {
+        if !self.editor.open || self.clip.len == 0 {
+            return false;
+        }
+        let mut buf = [0u8; CLIP_MAX];
+        let len = self.clip.len;
+        buf[..len].copy_from_slice(self.clip.as_bytes());
+        self.editor_insert_bytes(&buf[..len]);
+        true
+    }
+
+    /// **`KT-842`** — Editor đang mở.
+    pub fn editor_open(&self) -> bool {
+        self.editor.open
+    }
+    /// **`KT-842`** — tên tệp Editor đang sửa.
+    pub fn editor_path(&self) -> &str {
+        self.editor.path_str()
+    }
+    /// **`KT-842`** — nội dung buffer Editor.
+    pub fn editor_text(&self) -> &str {
+        &self.editor.text
+    }
+    /// **`KT-842`** — sức chứa buffer Editor (chẩn đoán 0-realloc; cấp 1 lần = `EDITOR_MAX`).
+    pub fn editor_capacity(&self) -> usize {
+        self.editor.text.capacity()
+    }
+    /// **`KT-842`** — Editor có thay đổi chưa lưu.
+    pub fn editor_dirty(&self) -> bool {
+        self.editor.dirty
+    }
+    /// **`KT-842`** — trạng thái ngắn (`opened`/`editing`/`saved`/`full`/`truncated`/…).
+    pub fn editor_status(&self) -> &'static str {
+        self.editor.status
+    }
+    /// **`KT-842`** — nội dung clipboard nội bộ.
+    pub fn clipboard_bytes(&self) -> &[u8] {
+        self.clip.as_bytes()
+    }
+
     pub fn delete_file_node(&mut self, node: NodeId) {
         let action = Action::Invoke {
             node,
@@ -831,6 +1198,101 @@ mod tests {
                 Err(FsError::Abi(8))
             }
         }
+
+        fn read_file(&mut self, name: &str, buf: &mut [u8]) -> Result<usize, FsError> {
+            let data: &[u8] = match name {
+                "hello.txt" => b"hello",
+                "notes.txt" => b"real-notes-content",
+                _ => return Err(FsError::Abi(8)),
+            };
+            if data.len() > buf.len() {
+                return Err(FsError::TooLarge);
+            }
+            buf[..data.len()].copy_from_slice(data);
+            Ok(data.len())
+        }
+
+        fn write_text(&mut self, _name: &str, _data: &[u8]) -> Result<(), FsError> {
+            Ok(())
+        }
+    }
+
+    /// **KT-842** — vế đỏ-trước: Agent gửi `save` phải dừng ở `pending_confirm` (chưa ghi
+    /// FS), chỉ `confirm_approve` (Local) mới ghi đè thật. Trên mã cũ `save` không có trong
+    /// danh sách action của node ⇒ gateway từ chối `UnknownAction`, không có phiếu xác nhận.
+    #[test]
+    fn kt842_agent_save_requires_confirm_then_writes() {
+        use alloc::rc::Rc;
+        use core::cell::RefCell;
+
+        type Writes = Rc<RefCell<Vec<(String, Vec<u8>)>>>;
+
+        struct RecordingFiles {
+            writes: Writes,
+        }
+
+        impl DesktopFs for RecordingFiles {
+            fn list_root(&mut self) -> Result<Vec<FileItem>, FsError> {
+                Ok(vec![FileItem {
+                    name: String::from("hello.txt"),
+                    size: 5,
+                }])
+            }
+
+            fn read_preview(&mut self, _name: &str, _max: usize) -> Result<Vec<u8>, FsError> {
+                Ok(b"hello".to_vec())
+            }
+
+            fn delete_root(&mut self, _name: &str) -> Result<(), FsError> {
+                Ok(())
+            }
+
+            fn read_file(&mut self, _name: &str, _buf: &mut [u8]) -> Result<usize, FsError> {
+                Ok(0)
+            }
+
+            fn write_text(&mut self, name: &str, data: &[u8]) -> Result<(), FsError> {
+                self.writes
+                    .borrow_mut()
+                    .push((String::from(name), data.to_vec()));
+                Ok(())
+            }
+        }
+
+        let writes = Rc::new(RefCell::new(Vec::new()));
+        let mut d = GuestDesktop::new_with_files(Box::new(RecordingFiles {
+            writes: Rc::clone(&writes),
+        }));
+        let hello = d.find_file_index(0).expect("hello.txt phải có trong Files");
+        d.send_remote_envelope(Envelope {
+            action_id: 9001,
+            expected_version: None,
+            action: Action::Session(SessionOp::RequestWrite),
+        });
+        assert_eq!(d.lease_kind(), "agent", "Agent phải giữ writer lease");
+        d.send_remote_envelope(Envelope {
+            action_id: 9002,
+            expected_version: None,
+            action: Action::Invoke {
+                node: hello,
+                name: String::from("save"),
+                arg: Value::Text(String::from("new-text")),
+            },
+        });
+        assert!(
+            d.pending_confirm().is_some(),
+            "Agent save phải mở pending_confirm, chưa được ghi FS"
+        );
+        assert!(
+            writes.borrow().is_empty(),
+            "chưa Local duyệt ⇒ MockFs chưa được ghi"
+        );
+        d.confirm_approve();
+        assert_eq!(
+            writes.borrow().as_slice(),
+            &[(String::from("hello.txt"), b"new-text".to_vec())],
+            "Local confirm_approve mới ghi đè nội dung mới vào MockFs"
+        );
     }
 
     #[test]
@@ -911,5 +1373,245 @@ mod tests {
         d.sync_terminal_text("ViFast desktop\nhello sync\n");
         assert_eq!(d.seq(), seq0 + 1);
         assert!(d.drain_out().is_empty());
+    }
+
+    /// **KT-842** — mock Files trong bộ nhớ cho test Editor (đọc/ghi thật nội dung).
+    struct EditorFiles {
+        data: alloc::rc::Rc<core::cell::RefCell<Vec<u8>>>,
+    }
+
+    impl EditorFiles {
+        fn new(initial: &[u8]) -> (Self, alloc::rc::Rc<core::cell::RefCell<Vec<u8>>>) {
+            let data = alloc::rc::Rc::new(core::cell::RefCell::new(initial.to_vec()));
+            (
+                Self {
+                    data: alloc::rc::Rc::clone(&data),
+                },
+                data,
+            )
+        }
+    }
+
+    impl DesktopFs for EditorFiles {
+        fn list_root(&mut self) -> Result<Vec<FileItem>, FsError> {
+            Ok(vec![FileItem {
+                name: String::from("hello.txt"),
+                size: self.data.borrow().len() as u64,
+            }])
+        }
+
+        fn read_preview(&mut self, _name: &str, _max: usize) -> Result<Vec<u8>, FsError> {
+            Ok(self.data.borrow().clone())
+        }
+
+        fn delete_root(&mut self, _name: &str) -> Result<(), FsError> {
+            Ok(())
+        }
+
+        fn read_file(&mut self, _name: &str, buf: &mut [u8]) -> Result<usize, FsError> {
+            let data = self.data.borrow();
+            if data.len() > buf.len() {
+                return Err(FsError::TooLarge);
+            }
+            buf[..data.len()].copy_from_slice(&data);
+            Ok(data.len())
+        }
+
+        fn write_text(&mut self, _name: &str, data: &[u8]) -> Result<(), FsError> {
+            *self.data.borrow_mut() = data.to_vec();
+            Ok(())
+        }
+    }
+
+    /// **KT-842** — Local mở/sửa/lưu/backspace hết ⇒ 0 byte ghi đúng; tệp > 512 B và UTF-8
+    /// hỏng bị từ chối (Editor không cắt ngầm rồi ghi đè).
+    #[test]
+    fn kt842_local_editor_open_edit_save_truncate_and_reject_bad_files() {
+        let (files, disk) = EditorFiles::new(b"hello");
+        let mut d = GuestDesktop::new_with_files(Box::new(files));
+        let hello = d.find_file_index(0).expect("hello.txt");
+        assert!(d.editor_open_node(hello));
+        assert!(d.editor_open());
+        assert_eq!(d.editor_path(), "hello.txt");
+        assert_eq!(d.editor_text(), "hello");
+        assert_eq!(d.editor_status(), "opened");
+        d.editor_insert_bytes(b"!");
+        assert!(d.editor_dirty());
+        assert_eq!(d.editor_text(), "hello!");
+        assert_eq!(d.editor_status(), "editing");
+        assert!(d.editor_save());
+        assert_eq!(d.editor_status(), "saved");
+        assert!(!d.editor_dirty());
+        assert_eq!(disk.borrow().as_slice(), b"hello!");
+
+        // Xoá hết ký tự ⇒ ghi 0 byte (truncate đúng).
+        for _ in 0..d.editor_text().len() {
+            d.editor_backspace();
+        }
+        assert_eq!(d.editor_text(), "");
+        assert!(d.editor_save());
+        assert!(disk.borrow().is_empty(), "lưu rỗng ⇒ tệp 0 byte");
+        d.editor_close();
+        assert!(!d.editor_open());
+        assert!(d.editor_open_node(hello));
+        assert_eq!(d.editor_text(), "", "mở lại thấy tệp rỗng đã lưu");
+
+        // Tệp > EDITOR_MAX ⇒ từ chối mở ('too large'), buffer không bị cắt ngầm.
+        *disk.borrow_mut() = vec![b'x'; EDITOR_MAX + 1];
+        assert!(!d.editor_open_node(hello));
+        assert_eq!(d.editor_status(), "too large");
+        assert!(!d.editor_open());
+
+        // UTF-8 hỏng ⇒ từ chối ('invalid utf8').
+        *disk.borrow_mut() = vec![0xff, 0xfe];
+        assert!(!d.editor_open_node(hello));
+        assert_eq!(d.editor_status(), "invalid utf8");
+        assert!(!d.editor_open());
+    }
+
+    /// **KT-842** — chặn nhập vượt `EDITOR_MAX` êm ái, không cắt giữa ký tự UTF-8.
+    #[test]
+    fn kt842_editor_caps_at_512_without_splitting_utf8() {
+        let (files, _disk) = EditorFiles::new(b"hello");
+        let mut d = GuestDesktop::new_with_files(Box::new(files));
+        let hello = d.find_file_index(0).unwrap();
+        assert!(d.editor_open_node(hello));
+        let fill = [b'a'; EDITOR_MAX - 5];
+        d.editor_insert_bytes(&fill);
+        assert_eq!(d.editor_text().len(), EDITOR_MAX);
+        assert_eq!(d.editor_status(), "editing");
+
+        // Còn 0 byte: ký tự 2 byte không vừa ⇒ 'full', không ghi byte nào.
+        d.editor_insert_bytes("é".as_bytes());
+        assert_eq!(d.editor_text().len(), EDITOR_MAX);
+        assert_eq!(d.editor_status(), "full");
+        assert!(core::str::from_utf8(d.editor_text().as_bytes()).is_ok());
+
+        // Nhả 2 byte ⇒ 'é' (2 byte) vừa trọn vẹn.
+        d.editor_backspace();
+        d.editor_backspace();
+        assert_eq!(d.editor_text().len(), EDITOR_MAX - 2);
+        d.editor_insert_bytes("é".as_bytes());
+        assert_eq!(d.editor_text().len(), EDITOR_MAX);
+        assert!(d.editor_text().ends_with('é'));
+        assert!(core::str::from_utf8(d.editor_text().as_bytes()).is_ok());
+        assert_eq!(d.editor_status(), "editing");
+    }
+
+    /// **KT-842** — `Alt+C`/`Alt+V`: copy buffer Editor, paste nối vào buffer; copy tên tệp
+    /// đang chọn khi Editor đóng (rồi dán vào Editor).
+    #[test]
+    fn kt842_editor_copy_paste_and_browse_copy() {
+        let (files, _disk) = EditorFiles::new(b"hello");
+        let mut d = GuestDesktop::new_with_files(Box::new(files));
+        let hello = d.find_file_index(0).unwrap();
+        assert!(d.editor_open_node(hello));
+        d.editor_insert_bytes(b"abc");
+        assert!(d.editor_copy());
+        assert_eq!(d.clipboard_bytes(), b"helloabc");
+        assert_eq!(d.editor_status(), "copied");
+        assert!(d.editor_paste());
+        assert_eq!(d.editor_text(), "helloabchelloabc");
+        d.editor_close();
+
+        assert!(d.copy_selected_file());
+        assert_eq!(d.clipboard_bytes(), b"hello.txt");
+        assert!(d.editor_open_node(hello));
+        assert!(d.editor_paste());
+        assert_eq!(d.editor_text(), "hellohello.txt");
+    }
+
+    /// **KT-842** — 10 chu kỳ mở/sửa/lưu/đóng: buffer `String` KHÔNG reallocate (cùng con
+    /// trỏ + capacity); mock không cấp phát trong read_file/write_text. Bộ đếm heap thật
+    /// (bump 64 KiB) đo bằng QEMU (`test/boot/editor.sh`).
+    #[test]
+    fn kt842_editor_ten_cycles_keep_capacity_and_pointer() {
+        use alloc::rc::Rc;
+        use core::cell::Cell;
+
+        struct NoAllocFiles {
+            data: [u8; EDITOR_MAX],
+            len: usize,
+            writes: Rc<Cell<usize>>,
+        }
+
+        impl DesktopFs for NoAllocFiles {
+            fn list_root(&mut self) -> Result<Vec<FileItem>, FsError> {
+                Ok(vec![FileItem {
+                    name: String::from("hello.txt"),
+                    size: self.len as u64,
+                }])
+            }
+
+            fn read_preview(&mut self, _name: &str, _max: usize) -> Result<Vec<u8>, FsError> {
+                Ok(self.data[..self.len].to_vec())
+            }
+
+            fn delete_root(&mut self, _name: &str) -> Result<(), FsError> {
+                Ok(())
+            }
+
+            fn read_file(&mut self, _name: &str, buf: &mut [u8]) -> Result<usize, FsError> {
+                if self.len > buf.len() {
+                    return Err(FsError::TooLarge);
+                }
+                buf[..self.len].copy_from_slice(&self.data[..self.len]);
+                Ok(self.len)
+            }
+
+            fn write_text(&mut self, _name: &str, data: &[u8]) -> Result<(), FsError> {
+                if data.len() > self.data.len() {
+                    return Err(FsError::TooLarge);
+                }
+                self.data[..data.len()].copy_from_slice(data);
+                self.len = data.len();
+                self.writes.set(self.writes.get() + 1);
+                Ok(())
+            }
+        }
+
+        let writes = Rc::new(Cell::new(0usize));
+        let mut d = GuestDesktop::new_with_files(Box::new(NoAllocFiles {
+            data: [0u8; EDITOR_MAX],
+            len: 5,
+            writes: Rc::clone(&writes),
+        }));
+        {
+            let data = *b"hello";
+            d.gw.backend_mut()
+                .files
+                .as_mut()
+                .unwrap()
+                .write_text("hello.txt", &data)
+                .unwrap();
+        }
+        let hello = d.find_file_index(0).unwrap();
+        // Warm-up: mở + lưu một lần để Local giữ writer lease (lần xin lease đầu cấp phát
+        // audit/action một lần, ngoài chu kỳ đo).
+        assert!(d.editor_open_node(hello));
+        d.editor_insert_bytes(b"w");
+        assert!(d.editor_save());
+        d.editor_close();
+        assert_eq!(writes.get(), 2, "init + warm-up");
+        assert_eq!(d.editor_capacity(), EDITOR_MAX);
+
+        let cap0 = d.editor_capacity();
+        let ptr0 = d.editor_text().as_ptr() as usize;
+        for i in 0..10 {
+            assert!(d.editor_open_node(hello), "mở lần {i}");
+            d.editor_insert_bytes(b"x");
+            assert!(d.editor_save(), "lưu lần {i}");
+            assert_eq!(d.editor_status(), "saved");
+            d.editor_close();
+            assert_eq!(d.editor_capacity(), cap0, "capacity đổi ở lần {i}");
+            assert_eq!(
+                d.editor_text().as_ptr() as usize,
+                ptr0,
+                "buffer Editor reallocate ở lần {i}"
+            );
+        }
+        assert_eq!(writes.get(), 12, "2 + 10 lần ghi");
+        assert!(d.editor_open_node(hello));
+        assert_eq!(d.editor_text(), "hellowxxxxxxxxxx");
     }
 }

@@ -354,3 +354,28 @@ fn doc_thieu_khong_tao_tep_va_gioi_han_duong_dan_fail_closed() {
     assert_eq!(svc.backend().syncs, 0);
     assert!(svc.backend().files.is_empty());
 }
+
+/// **`KT-842`** — `read_file_into` đọc vào buffer người gọi cấp (0 cấp phát): đúng byte, tệp
+/// lớn hơn buffer ⇒ `TooLarge` (không cắt ngầm), tệp rỗng ⇒ 0, tệp thiếu ⇒ SlotEmpty, thư mục
+/// ⇒ WrongObjectType.
+#[test]
+fn kt842_read_file_into_caller_buffer() {
+    let mut svc = FilesService::new(MemFs::new());
+    assert_eq!(svc.write_file("/a.txt", b"hello", true).unwrap(), 5);
+    let mut buf = [0u8; 8];
+    assert_eq!(svc.read_file_into("/a.txt", &mut buf), Ok(5));
+    assert_eq!(&buf[..5], b"hello");
+    let mut small = [0u8; 4];
+    assert_eq!(
+        svc.read_file_into("/a.txt", &mut small),
+        Err(FsError::TooLarge)
+    );
+    assert_eq!(svc.write_file("/empty.txt", b"", true).unwrap(), 0);
+    assert_eq!(svc.read_file_into("/empty.txt", &mut buf), Ok(0));
+    assert_eq!(
+        svc.read_file_into("/missing.txt", &mut buf),
+        Err(FsError::Abi(ABI_SLOT_EMPTY))
+    );
+    svc.mkdir("/d").unwrap();
+    assert_eq!(svc.read_file_into("/d", &mut buf), Err(FsError::Abi(2)));
+}
