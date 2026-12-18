@@ -751,6 +751,10 @@ pub struct DriverAssign {
 pub struct PciPolicy {
     /// Loại thiết bị virtio cần tìm.
     pub kind: VirtioKind,
+    /// **`KT-840`** — bỏ qua `skip` function **khớp đầu tiên** trước khi nhận: `0` = function
+    /// khớp đầu (mọi caller cũ), `1` = function khớp **thứ hai** (tablet sau bàn phím — hai loại
+    /// dùng chung device id `0x1012/0x1052` nên không thể phân biệt bằng id).
+    pub skip: u32,
     /// Dải quét.
     pub scan: ScanRange,
     /// Cách gán/kiểm BAR.
@@ -918,6 +922,7 @@ fn conflict_with_other_bars<B: PciBus>(
 /// Quét dải, tìm thiết bị `policy.kind`, **tự gán** BAR rồi đọc capability.
 pub fn discover<B: PciBus>(link: &mut B, policy: &PciPolicy) -> Result<PciReport, PciFail> {
     let mut functions_seen = 0u32;
+    let mut matched = 0u32;
     let mut found: Option<(u8, u8, u8)> = None;
     'scan: for bus in 0..policy.scan.buses {
         // Dải quét đã bị `ScanRange` chặn ở `u16`; ép sau khi biên do vòng lặp bảo đảm.
@@ -931,8 +936,12 @@ pub fn discover<B: PciBus>(link: &mut B, policy: &PciPolicy) -> Result<PciReport
                 functions_seen += 1;
                 let (vendor, device) = read_ids(&cfg);
                 if policy.kind.matches(vendor, device) {
-                    found = Some((bus, dev, func));
-                    break 'scan;
+                    // **`KT-840`** — `skip` chọn function khớp thứ `skip+1` (0 = đầu tiên).
+                    if matched == policy.skip {
+                        found = Some((bus, dev, func));
+                        break 'scan;
+                    }
+                    matched += 1;
                 }
             }
         }

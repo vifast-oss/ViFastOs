@@ -905,3 +905,65 @@ fn hang_so_modifier_va_dieu_huong_khop_linux() {
     assert!(!is_caps_lock(KEY_A));
     assert_eq!(KeyState::default(), KeyState::new());
 }
+
+// ============================================================================ KT-840: con trỏ tablet
+
+#[test]
+fn kt840_pointer_scales_abs_endpoints_and_clamps() {
+    use vifast_virtio::input::{PointerEvent, PointerState, ABS_MAX};
+    let mut p = PointerState::new(640, 480);
+    assert_eq!((p.position(), p.left_pressed()), ((0, 0), false));
+    // ABS_X = 0 ⇒ 0; ABS_Y = 0 ⇒ 0.
+    assert_eq!(
+        p.feed(InputEvent::new(EV_ABS, 0, 0)),
+        Some(PointerEvent::Move { x: 0, y: 0 })
+    );
+    // Đầu mút: 32767 ⇒ width-1 / height-1 (khớp đúng mép phải/đáy).
+    assert_eq!(
+        p.feed(InputEvent::new(EV_ABS, 0, ABS_MAX as u32)),
+        Some(PointerEvent::Move { x: 639, y: 0 })
+    );
+    assert_eq!(
+        p.feed(InputEvent::new(EV_ABS, 1, ABS_MAX as u32)),
+        Some(PointerEvent::Move { x: 639, y: 479 })
+    );
+    // Giữa: 16384 ⇒ 16384*639/32767 = 319.52 ⇒ 319.
+    assert_eq!(
+        p.feed(InputEvent::new(EV_ABS, 0, 16_384)),
+        Some(PointerEvent::Move { x: 319, y: 479 })
+    );
+    // Vượt thang bị kẹp (không tràn).
+    assert_eq!(
+        p.feed(InputEvent::new(EV_ABS, 0, 1_000_000)),
+        Some(PointerEvent::Move { x: 639, y: 479 })
+    );
+    assert_eq!(p.position(), (639, 479));
+}
+
+#[test]
+fn kt840_pointer_left_button_and_ignores_other_events() {
+    use vifast_virtio::input::{PointerEvent, PointerState};
+    let mut p = PointerState::new(640, 480);
+    assert_eq!(
+        p.feed(InputEvent::new(EV_KEY, 0x110, 1)),
+        Some(PointerEvent::Left { pressed: true })
+    );
+    assert!(p.left_pressed());
+    assert_eq!(
+        p.feed(InputEvent::new(EV_KEY, 0x110, 0)),
+        Some(PointerEvent::Left { pressed: false })
+    );
+    assert!(!p.left_pressed());
+    // Nút phải/trục REL/EV_SYN/SYN_REPORT: bỏ qua (None), không đổi trạng thái.
+    assert_eq!(p.feed(InputEvent::new(EV_KEY, 0x111, 1)), None);
+    assert_eq!(p.feed(InputEvent::new(EV_REL, 0, 5)), None);
+    assert_eq!(p.feed(InputEvent::new(EV_SYN, 0, 0)), None);
+    assert_eq!(p.feed(InputEvent::new(EV_SYN, 1, 0)), None);
+    assert_eq!(p.position(), (0, 0));
+    // span 0 ⇒ 0 (không chia 0/không panic).
+    let mut z = PointerState::new(0, 1);
+    assert_eq!(
+        z.feed(InputEvent::new(EV_ABS, 1, 32767)),
+        Some(PointerEvent::Move { x: 0, y: 0 })
+    );
+}

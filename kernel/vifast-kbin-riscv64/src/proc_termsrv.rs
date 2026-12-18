@@ -114,6 +114,11 @@ pub const FS_EP_SLOT: usize = 31;
 #[cfg(feature = "product-desktop")]
 pub const FS_BUF_SLOT: usize = 32;
 
+/// **`KT-840`** — ô `Frame` 4 KiB **DMA tablet** (ô **44** trống; map tại `0x50A0_0000` phía
+/// U-mode). BAR tablet nằm trong Frame bàn phím (slot 40, leaf Input + 64 KiB) ⇒ chỉ thêm DMA.
+#[cfg(feature = "product-desktop")]
+pub const TABLET_DMA_SLOT: usize = 44;
+
 /// Trạng thái runtime của tác vụ thứ 7 (đặt vào static ở [`boot`], đọc bởi [`serve`]/[`halt`]).
 struct TermRt {
     task: Task,
@@ -155,6 +160,7 @@ pub fn build(
     fs_frame: Option<CapId>,
     #[cfg(feature = "product-desktop")] gpu_present: bool,
     #[cfg(feature = "product-desktop")] input_present: bool,
+    #[cfg(feature = "product-desktop")] tablet_present: bool,
 ) -> Option<TermsrvRig> {
     // (1) CNode riêng 64 ô + cspace self.
     let cnode = m.add_cnode(TERMSRV_CNODE_SLOTS);
@@ -200,6 +206,14 @@ pub fn build(
                 .add_boot_frame(crate::proc_gpu::INPUT_DMA_FRAME_PA, 12)
                 .ok()?;
             m.put_cap(cnode, 41, input_dma).ok()?;
+        }
+        if tablet_present {
+            // **`KT-840`** — DMA 4 KiB cho tablet (ô 44 trống); BAR của nó ở trong Frame 2 MiB
+            // của bàn phím (slot 40, leaf Input + `TABLET_BAR_OFFSET`).
+            let tablet_dma = m
+                .add_boot_frame(crate::proc_gpu::TABLET_DMA_FRAME_PA, 12)
+                .ok()?;
+            m.put_cap(cnode, TABLET_DMA_SLOT, tablet_dma).ok()?;
         }
     }
     // (2) `NS_EP` — copy từ cnode gốc ô 28 để tiến trình tự `ns.register("term")`.
@@ -294,10 +308,12 @@ pub fn build(
 /// Thiết bị vắng (`NoDevice`) hay gán hỏng đều **không** chặn nạp `termsrv` — chương trình
 /// desktop tự dò qua ECAM và rút về serial-only; dòng evidence phân biệt từng trạng thái.
 #[cfg(feature = "product-desktop")]
-fn open_desktop_devices(platform: &Riscv64Virt) -> (bool, bool) {
+fn open_desktop_devices(platform: &Riscv64Virt) -> (bool, bool, bool) {
     use vifast_plat_riscv64::pci::{assign_at_for, VirtioKind};
     let gpu = crate::proc_gpu::open();
     let input = crate::proc_input::open_bars(assign_at_for(VirtioKind::Input));
+    // **`KT-840`** — thiết bị input thứ hai (tablet), fail-soft: vắng ⇒ desktop không con trỏ.
+    let tablet = crate::proc_input::open_tablet();
     let gpu_text = match &gpu {
         Ok(()) => "open",
         Err(crate::proc_gpu::GpuOpenError::NoDevice) => "nodev",
@@ -308,13 +324,19 @@ fn open_desktop_devices(platform: &Riscv64Virt) -> (bool, bool) {
         Err(crate::proc_input::InputOpenError::NoDevice) => "nodev",
         Err(e) => e.reason(),
     };
+    let tablet_text = match &tablet {
+        Ok(()) => "open",
+        Err(crate::proc_input::InputOpenError::NoDevice) => "nodev",
+        Err(e) => e.reason(),
+    };
     let mut w = PlatformWriter(platform);
     let _ = writeln!(
         w,
         "# product term: desktop gpu={} input={}",
         gpu_text, input_text
     );
-    (gpu.is_ok(), input.is_ok())
+    let _ = writeln!(w, "# product term: desktop tablet={}", tablet_text);
+    (gpu.is_ok(), input.is_ok(), tablet.is_ok())
 }
 
 /// Nạp `termsrv` vào ô [`SLOT`] (**ô 6**) — gọi **một lần** trong `proc_boot::boot`.
@@ -424,7 +446,7 @@ pub fn boot(
     // PA đã gán qua `Frame.GetAddress`); vắng thiết bị/th hỏng gán ⇒ vẫn nạp `termsrv` ở chế độ
     // serial-only (chương trình tự phát hiện qua ECAM, in `# term: desktop=0 …`).
     #[cfg(feature = "product-desktop")]
-    let (gpu_present, input_present) = open_desktop_devices(platform);
+    let (gpu_present, input_present, tablet_present) = open_desktop_devices(platform);
     #[cfg(feature = "product-desktop")]
     let built = core_bridge::with_machine(|m| {
         build(
@@ -437,6 +459,7 @@ pub fn boot(
             fs_frame,
             gpu_present,
             input_present,
+            tablet_present,
         )
     });
     #[cfg(not(feature = "product-desktop"))]

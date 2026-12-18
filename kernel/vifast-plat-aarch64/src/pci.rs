@@ -287,6 +287,7 @@ pub fn probe_ecam() -> EcamProbe {
 fn policy(kind: VirtioKind) -> PciPolicy {
     PciPolicy {
         kind,
+        skip: 0,
         scan: ScanRange::new(SCAN_BUSES, SCAN_DEVICES, SCAN_FUNCTIONS),
         assign: DriverAssign {
             // **KT-682 P1-2** — callback nhận cả loại BAR đã đo; aarch64 giữ

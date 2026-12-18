@@ -86,6 +86,9 @@ step_product_general() { bash "$V2_ROOT/test/boot/product-general.sh"; }
 # (phím `virtio-keyboard` → `term.get` → `shell`; output phản chiếu lên `virtio-gpu`),
 # bằng chứng PPM cấu trúc + ca âm vắng thiết bị chạy serial-only (2 lần boot QEMU).
 step_desktop() { bash "$V2_ROOT/test/boot/desktop.sh"; }
+# **`KT-840`** — bằng chứng **chuột/tablet** (`virtio-tablet-pci` + QMP `input-send-event`):
+# click mục Files/panel Terminal/dialog Confirm + 2 ảnh PPM `desktop_ppm.py` + ca âm vắng tablet.
+step_desktop_mouse() { bash "$V2_ROOT/test/boot/desktop-mouse.sh"; }
 # **`KT-831` A4** — e2e đồng bộ 2 chiều Native ↔ Web/Agent (15 checks): boot `product-desktop`
 # qua serial TCP + relay hub + WS Node; kiểm Policy/Confirm/Audit/Lease, delta reconnect, heap 64K.
 step_desktop_sync() { bash "$V2_ROOT/test/boot/desktop-sync.sh"; }

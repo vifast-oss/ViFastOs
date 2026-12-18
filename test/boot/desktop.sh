@@ -3,7 +3,8 @@
 # **`KT-829`** (DM-02/U3) — `desktop.sh`: bằng chứng **màn hình đồ hoạ sống** của ảnh
 # `product-desktop` — `termsrv` (ô 6, biến thể `termsrv_desktop.elf`) mở **cả**
 # `virtio-gpu` lẫn `virtio-keyboard` trong **cùng một tiến trình** với đường `term.vidl`,
-# vẽ terminal 80×24 phản chiếu output của `shell`, và nhận phím vật lý qua đường
+# **vẽ desktop 3 panel thật** (Terminal/Files/Processes + status bar, `render_desktop_static`
+# 0-heap, `KT-840`) phản chiếu output `shell` + cây Gateway, và nhận phím vật lý qua đường
 # `inputsrv → TermIn → term.get` (cùng đường byte như phím UART qua ring).
 #
 # # Ca dương (đủ thiết bị)
@@ -20,9 +21,9 @@
 #     `ret` lần hai ⇒ `# desktop: confirm=ok …` (renderer đa panel ở host test
 #     `user/gpusrv/tests/render.rs`);
 #   * serial liệt kê tệp đã seed trên đĩa FS (`hello.txt`, `notes.txt` + dòng `# shell: ls n=…`);
-#   * `screendump` PPM được `term_ppm.py` chấm **cấu trúc** (bảng màu đóng, mực chữ
-#     ≥ 3.000 pixel trên ≥ 8 hàng / ≥ 100 ô, không lem ngoài lưới) — không so từng bit
-#     glyph (font 8×16 của KT-780, `term_ppm.py --expect-key` là của ca KT-435b font cũ).
+#   * `screendump` PPM được `desktop_ppm.py` (`KT-840`) chấm **cấu trúc desktop**: bảng màu
+#     đóng 9 màu `COLOR_*`, đúng 3 panel (nền + viền, đúng một panel focus), chữ tiêu đề/mục
+#     có mực, nền mục đang chọn, status bar + khe/lề nền BG sạch — không so từng bit glyph.
 #
 # # Ca âm (vắng cả hai thiết bị)
 #
@@ -323,10 +324,10 @@ main() {
     has "$POS_LOG" 'desktop: confirm=open panel=Files index=1$'; tap $? "KT-830: Ret mở Confirm cho mục đã chọn"
     has "$POS_LOG" 'desktop: confirm=ok panel=Files index=1$'; tap $? "KT-830: Ret lần hai chấp nhận Confirm"
     if [ "$pos_rc" = 0 ] && [ -f "$SHOT" ]; then
-        "$PYTHON" "$HERE/term_ppm.py" "$SHOT" >"$LOGDIR/desktop-ppm.log" 2>&1
-        tap $? "screendump PPM đạt kiểm cấu trúc term_ppm.py (màu đóng, mực chữ, lưới sạch)"
+        "$PYTHON" "$HERE/desktop_ppm.py" "$SHOT" >"$LOGDIR/desktop-ppm.log" 2>&1
+        tap $? "screendump PPM đạt kiểm cấu trúc desktop_ppm.py (bảng màu UI đóng, 3 panel, focus, mực chữ)"
     else
-        tap 1 "screendump PPM đạt kiểm cấu trúc term_ppm.py (boot dương hỏng — xem $POS_LOG)"
+        tap 1 "screendump PPM đạt kiểm cấu trúc desktop_ppm.py (boot dương hỏng — xem $POS_LOG)"
     fi
     # ---- ca âm ---------------------------------------------------------------
     local neg_rc=0

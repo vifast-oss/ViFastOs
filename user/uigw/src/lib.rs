@@ -154,19 +154,29 @@ impl Default for DesktopBackend {
 impl AppBackend for DesktopBackend {
     fn init(&mut self, tree: &mut TreeStore) {
         let root = tree.root();
+        // **`KT-840`** — hình cây khớp mô hình 3 panel của `render_desktop`: ba `Window` đầu
+        // (Terminal/Files/Processes) lần lượt chiếm panel 0/1/2; Terminal nằm **trong** Window
+        // Terminal (trước đây là con trực tiếp của Root — renderer không có panel nào để vẽ).
+        let term_window = tree
+            .add_node(root, Role::Window, Some("Terminal"), Value::None, &[])
+            .unwrap_or(1);
         let term = tree
             .add_node(
-                root,
+                term_window,
                 Role::Terminal,
                 Some("Terminal"),
                 Value::Text(String::from("ViFast desktop\n")),
                 &["set_value"],
             )
-            .unwrap_or(1);
+            .unwrap_or(term_window);
         let files = tree
             .add_node(root, Role::Window, Some("Files"), Value::None, &[])
             .unwrap_or(term);
-        let _proc = tree.add_node(root, Role::Window, Some("Processes"), Value::None, &[]);
+        // **`KT-840`** — Window Processes **rỗng** như trước: 2 mục demo `shell`/`termsrv` đã thử
+        // và **bỏ** vì cây ≥9 nút làm `Gateway` phình thêm **8.192 B** heap (đo: ready 15.200 →
+        // 23.392 B; đệm `Vec` 8→16 ô của gateway trên bump heap không thu hồi) ⇒ chặn U4-3
+        // (Editor cần < 56 KiB). `panel_counts` của `termsrv` là [0, files, 0].
+        let _ = tree.add_node(root, Role::Window, Some("Processes"), Value::None, &[]);
         self.terminal = term;
         self.files_window = files;
         self.term_text = String::from("ViFast desktop\n");
@@ -399,6 +409,11 @@ impl GuestDesktop {
 
     pub fn nodes(&self) -> Vec<Node> {
         self.gw.tree().snapshot()
+    }
+
+    /// **`KT-840`** — cây hiện tại **mượn** (0 clone/0 cấp phát) cho renderer thường trú guest.
+    pub fn tree(&self) -> &TreeStore {
+        self.gw.tree()
     }
 
     /// `seq` hiện tại của Gateway (evidence/marker `[UIGW]`).

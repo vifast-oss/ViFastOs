@@ -37,7 +37,7 @@ use vifast_pcidrv::{DriverError, Ecam};
 use vifast_user_abi::dma::{DmaBuf, DmaRegion};
 use vifast_user_abi::mmio::MmioRegion;
 use vifast_virtio::input::is_virtio_input;
-use vifast_virtio::pci::{VirtioKind, VENDOR_VIRTIO};
+use vifast_virtio::pci::{PciCfg, VirtioKind, CFG_VENDOR_ID, VENDOR_VIRTIO};
 use vifast_virtio::pcibus::{probe_assigned, PciReport, ScanRange};
 use vifast_virtio_u::{DmaArena, OpenError};
 
@@ -250,6 +250,53 @@ pub fn find(ecam: &Ecam, scan: ScanRange) -> Result<Found, SrvError> {
             device: found_device,
             class,
         });
+    }
+    Err(SrvError::NotFound)
+}
+
+/// **`KT-840`** — tìm **thiết bị input thứ hai** (virtual tablet): cùng vendor + device id với
+/// bàn phím (`0x1012/0x1052`) nên `find` luôn trả bàn phím; hàm này quét toàn dải, bỏ qua
+/// function `except` (bàn phím) và trả function input kế tiếp. `NotFound` khi ảnh/harness chỉ
+/// có một thiết bị input (fail-soft — desktop vẫn chạy không con trỏ).
+pub fn find_other(ecam: &Ecam, scan: ScanRange, except: Bdf) -> Result<Found, SrvError> {
+    let mut bus = 0u16;
+    while bus < scan.buses {
+        let mut dev = 0u8;
+        while dev < scan.devices {
+            let mut func = 0u8;
+            while func < scan.functions {
+                let bdf = Bdf::new(bus as u8, dev, func).ok_or(SrvError::InvalidArgument)?;
+                let present = ecam.cfg(bdf).read16(CFG_VENDOR_ID) != 0xffff;
+                // Function 0 không có ⇒ device chỉ một function (PCI §6.1) — cùng luật `scan::find`.
+                let skip_rest = func == 0 && !present;
+                if present && bdf != except {
+                    let (vendor, device, class_revision) = ecam.ids(bdf);
+                    // `read32(0x08)` ⇒ `>> 8` = class 24 bit (cùng công thức `find`).
+                    let class = class_revision >> 8;
+                    // **`KT-840`** — tablet QEMU mang class `09:80:00` (Input/Other, `info pci`:
+                    // "Class 2432") còn bàn phím `09:00:00` ⇒ so **lớp** `0x09` (byte cao), không
+                    // so đủ 3 byte như `find` (nếu không, tablet không bao giờ khớp).
+                    if vendor == VENDOR_VIRTIO
+                        && is_virtio_input(vendor, device)
+                        && (class >> 16) == (INPUT_CLASS >> 16)
+                    {
+                        return Ok(Found {
+                            bdf,
+                            vendor,
+                            device,
+                            class,
+                        });
+                    }
+                }
+                if skip_rest {
+                    func = scan.functions;
+                } else {
+                    func += 1;
+                }
+            }
+            dev += 1;
+        }
+        bus += 1;
     }
     Err(SrvError::NotFound)
 }

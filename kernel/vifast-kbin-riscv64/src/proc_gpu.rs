@@ -67,6 +67,11 @@ pub const DMA_FRAME_PA: u64 = 0x8540_0000;
 #[cfg(feature = "product-desktop")]
 pub const INPUT_DMA_FRAME_PA: u64 = 0x8560_0000;
 
+/// **`KT-840`** — PA khung **4 KiB** cho DMA **tablet** (input thứ hai, desktop) — RAM QEMU thật,
+/// sau khung DMA bàn phím.
+#[cfg(feature = "product-desktop")]
+pub const TABLET_DMA_FRAME_PA: u64 = 0x8580_0000;
+
 /// Arena `pci_mmio` 4 KiB (Untyped **Device** chỉ cần **một** trang byte); cửa sổ **PA nhãn** =
 /// leaf 0 cửa sổ MMIO PCI (nơi [`open`] gán BAR gpu).
 #[cfg(feature = "product-gpu")]

@@ -18,9 +18,10 @@
 //! không ghi tràn, kết quả tường minh (`RenderError`/`windows=0`).
 
 use vifast_gpusrv::render::{
-    demo_desktop_tree, focus_change_rects, panel_rects, render_desktop, render_tree,
-    ui_key_from_bytes, DesktopState, UiAction, UiKey, COLOR_FG_TERM, COLOR_FOCUS, COLOR_STATUS_BG,
-    PANEL_FILES, PANEL_TERMINAL, WIN_W, WIN_X, WIN_Y,
+    demo_desktop_tree, focus_change_rects, hit_test, panel_rects, render_desktop,
+    render_desktop_static, render_tree, ui_key_from_bytes, DesktopState, NodeView, UiAction, UiHit,
+    UiKey, COLOR_FG_TERM, COLOR_FOCUS, COLOR_STATUS_BG, PANEL_FILES, PANEL_PROCESSES,
+    PANEL_TERMINAL, WIN_W, WIN_X, WIN_Y,
 };
 use vifast_ui_proto::{Node, Role, Value};
 use vifast_virtio::gpu::{
@@ -551,4 +552,199 @@ fn kt830_confirm_open_accept_and_dialog_pixels() {
         })
     );
     assert!(st.confirm.is_none());
+}
+
+// ============================================================================ KT-840: renderer
+// 0-heap + nguồn nút mượn + hit-test chuột
+
+/// Nguồn nút thử **mượn** đúng hình `TreeStore` (BTreeMap<NodeId, Node>): `get_node` tra O(log n),
+/// `window_at` lọc `Role::Window` theo thứ tự id tăng — mô hình adapter của guest.
+struct MapNodes(std::collections::BTreeMap<u32, Node>);
+
+impl NodeView for MapNodes {
+    fn get_node(&self, id: u32) -> Option<&Node> {
+        self.0.get(&id)
+    }
+    fn window_at(&self, index: usize) -> Option<&Node> {
+        self.0
+            .values()
+            .filter(|n| n.role == Role::Window)
+            .nth(index)
+    }
+}
+
+fn map_of(nodes: &[Node]) -> MapNodes {
+    MapNodes(nodes.iter().map(|n| (n.id, n.clone())).collect())
+}
+
+/// Cây lớn: terminal nhiều dòng có `\r\n` + tiếng Việt, Files 30 mục (vượt đáy panel) — ép mọi
+/// nhánh cắt dòng/cắt khung của đường 0-heap và so **từng byte** với `render_desktop`.
+fn big_desktop_tree() -> Vec<Node> {
+    let mut nodes = demo_desktop_tree();
+    for n in &mut nodes {
+        if n.id == 3 {
+            n.value = Value::Text(format!(
+                "dòng-đầu\r\n{}\ncảm ơn Việt Nam",
+                "dài ".repeat(40)
+            ));
+        }
+        if n.id == 5 {
+            for i in 0..30u32 {
+                let id = 100 + i;
+                n.children.push(id);
+            }
+        }
+    }
+    for i in 0..30u32 {
+        let id = 100 + i;
+        let mut item = Node::new(id, Some(5), Role::ListItem);
+        item.label = Some(format!("tệp-{i}.txt"));
+        item.value = Value::Text(format!("{i} B"));
+        nodes.push(item);
+    }
+    nodes
+}
+
+#[test]
+fn kt840_static_matches_reference_for_demo_states() {
+    let nodes = demo_desktop_tree();
+    let counts = [0usize, 2, 2];
+    let mut states = Vec::new();
+    states.push(DesktopState::new());
+    let mut st = DesktopState::new();
+    let _ = st.on_key(UiKey::Tab, counts); // focus Files
+    states.push(st);
+    let _ = st.on_key(UiKey::Down, counts);
+    states.push(st);
+    let _ = st.on_key(UiKey::Enter, counts); // Confirm mở cho Files index=1
+    states.push(st);
+    let mut st2 = DesktopState::new();
+    let _ = st2.on_key(UiKey::Tab, counts);
+    let _ = st2.on_key(UiKey::Tab, counts); // focus Processes
+    states.push(st2);
+    // focus ngoài 0..3 (dữ liệu cũ bẩn) — cả hai đường phải rơi về `Unknown` như nhau.
+    let mut st3 = DesktopState::new();
+    st3.focus = 7;
+    states.push(st3);
+
+    for st in states {
+        let mut a = fb();
+        let mut b = fb();
+        let sa = render_desktop(&mut a, W, H, STRIDE, &nodes, "T", &st).expect("ref");
+        let sb = render_desktop_static(&mut b, W, H, STRIDE, &nodes, "T", &st).expect("static");
+        assert_eq!(sa, sb, "DesktopStats phải khớp nhau");
+        assert_eq!(
+            a, b,
+            "pixel đường 0-heap phải khớp render_desktop khi pointer=None"
+        );
+    }
+}
+
+#[test]
+fn kt840_static_matches_reference_big_tree_and_map_view() {
+    let nodes = big_desktop_tree();
+    let map = map_of(&nodes);
+    let counts = [0usize, 30, 2];
+    let mut states = Vec::new();
+    let mut st = DesktopState::new();
+    let _ = st.on_key(UiKey::Tab, counts);
+    let _ = st.on_key(UiKey::Down, counts);
+    states.push(st);
+    let mut st2 = DesktopState::new();
+    let _ = st2.on_key(UiKey::Tab, counts);
+    st2.selected[PANEL_FILES] = 29;
+    let _ = st2.on_key(UiKey::Enter, counts);
+    states.push(st2);
+    for st in states {
+        let mut a = fb();
+        let mut b = fb();
+        let sa = render_desktop(&mut a, W, H, STRIDE, &nodes, "ViFastOS Desktop", &st).unwrap();
+        let sb =
+            render_desktop_static(&mut b, W, H, STRIDE, &map, "ViFastOS Desktop", &st).unwrap();
+        assert_eq!(sa, sb);
+        assert_eq!(a, b, "adapter BTreeMap (hình TreeStore) phải ra cùng pixel");
+    }
+}
+
+#[test]
+fn kt840_static_pointer_draws_crosshair_only_when_set() {
+    let nodes = demo_desktop_tree();
+    let mut st = DesktopState::new();
+    let mut base = fb();
+    render_desktop_static(&mut base, W, H, STRIDE, &nodes, "T", &st).unwrap();
+    st.pointer = Some((320, 240));
+    let mut with = fb();
+    render_desktop_static(&mut with, W, H, STRIDE, &nodes, "T", &st).unwrap();
+    assert_ne!(base, with, "có pointer ⇒ khung phải khác (vẽ chữ thập)");
+    let px = get_pixel(&with, W, H, STRIDE, 320, 240).expect("pixel tâm");
+    assert_eq!(px, COLOR_FOCUS, "tâm chữ thập phải mang màu focus");
+    let none = get_pixel(&base, W, H, STRIDE, 320, 240).expect("pixel nền");
+    assert_ne!(none, COLOR_FOCUS);
+}
+
+#[test]
+fn kt840_hit_test_panels_items_and_confirm() {
+    let nodes = demo_desktop_tree();
+    let rects = panel_rects(W, H);
+    let st = DesktopState::new();
+    let r0 = rects[PANEL_TERMINAL];
+    assert_eq!(
+        hit_test(W, H, &nodes, &st, (r0.x + 4) as u16, (r0.y + 4) as u16),
+        Some(UiHit::Panel {
+            panel: PANEL_TERMINAL
+        })
+    );
+    let r1 = rects[PANEL_FILES];
+    // Hàng tiêu đề → panel; hàng mục 0/1 → Item (List con bắt đầu sau HEADER + hàng tiêu đề List).
+    assert_eq!(
+        hit_test(W, H, &nodes, &st, (r1.x + 4) as u16, (r1.y + 8) as u16),
+        Some(UiHit::Panel { panel: PANEL_FILES })
+    );
+    for i in 0..2usize {
+        let y = r1.y + 24 + 16 + (i as u32) * GLYPH16_H as u32 + 8;
+        assert_eq!(
+            hit_test(W, H, &nodes, &st, (r1.x + 20) as u16, y as u16),
+            Some(UiHit::Item {
+                panel: PANEL_FILES,
+                index: i
+            }),
+            "Files mục {i}"
+        );
+    }
+    let r2 = rects[PANEL_PROCESSES];
+    for i in 0..2usize {
+        let y = r2.y + 24 + 16 + (i as u32) * GLYPH16_H as u32 + 8;
+        assert_eq!(
+            hit_test(W, H, &nodes, &st, (r2.x + 20) as u16, y as u16),
+            Some(UiHit::Item {
+                panel: PANEL_PROCESSES,
+                index: i
+            }),
+            "Processes mục {i}"
+        );
+    }
+    // Ngoài mọi panel ⇒ None.
+    assert_eq!(hit_test(W, H, &nodes, &st, 2, 2), None);
+
+    // Modal Confirm: nửa trái = OK, nửa phải = Cancel, ngoài dialog = nuốt.
+    let counts = [0usize, 2, 2];
+    let mut modal = DesktopState::new();
+    let _ = modal.on_key(UiKey::Tab, counts);
+    let _ = modal.on_key(UiKey::Enter, counts);
+    assert!(modal.confirm.is_some());
+    let (dx, dy) = ((W as u32 - 360) / 2, (H as u32 - 112) / 2);
+    assert_eq!(
+        hit_test(W, H, &nodes, &modal, (dx + 90) as u16, (dy + 56) as u16),
+        Some(UiHit::ConfirmAccept)
+    );
+    assert_eq!(
+        hit_test(W, H, &nodes, &modal, (dx + 270) as u16, (dy + 56) as u16),
+        Some(UiHit::ConfirmCancel)
+    );
+    assert_eq!(hit_test(W, H, &nodes, &modal, 10, 10), None);
+    assert_eq!(
+        hit_test(W, H, &nodes, &modal, (r0.x + 4) as u16, (r0.y + 4) as u16),
+        None,
+        "modal nuốt click ngoài dialog"
+    );
 }

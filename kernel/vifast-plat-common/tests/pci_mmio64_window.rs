@@ -94,9 +94,14 @@ impl FakeCfg {
     /// + capability list đầy đủ trỏ vào BAR đó. BAR I/O legacy (index 0) giữ
     ///   nguyên như `virtio_blk_cfg` của `tests/pci_wire.rs`.
     fn blk_with_bar(index: u8, low_mask: u32, high_mask: u32) -> Self {
+        Self::virtio_with_bar(VIRTIO_BLK_MODERN, index, low_mask, high_mask)
+    }
+
+    /// **`KT-840`** — như `blk_with_bar` nhưng device id tuỳ ý (bàn phím `0x1052`/tablet cùng id).
+    fn virtio_with_bar(device: u16, index: u8, low_mask: u32, high_mask: u32) -> Self {
         let mut c = FakeCfg::new();
         c.set16(CFG_VENDOR_ID, VENDOR_VIRTIO);
-        c.set16(0x02, VIRTIO_BLK_MODERN);
+        c.set16(0x02, device);
         c.set16(CFG_STATUS, STATUS_CAP_LIST);
         c.set8(CFG_CAP_PTR, 0x40);
         c.bar_mask = [0xffff_ff01, 0, 0, 0, 0, 0];
@@ -165,11 +170,78 @@ impl PciBus for FakeBus {
     }
 }
 
+/// **`KT-840`** — bus ảo **hai** thiết bị input cùng device id (`0x1052`): bàn phím ở dev 1,
+/// tablet ở dev 2, dev 0 trống — đúng hình QEMU `-device virtio-keyboard-pci -device virtio-tablet-pci`.
+struct TwoInputBus {
+    empty: FakeCfg,
+    kbd: FakeCfg,
+    tablet: FakeCfg,
+}
+
+impl PciBus for TwoInputBus {
+    type Cfg<'a> = &'a mut FakeCfg;
+    fn cfg(&mut self, _bus: u8, dev: u8, func: u8) -> Self::Cfg<'_> {
+        if func != 0 {
+            return &mut self.empty;
+        }
+        match dev {
+            1 => &mut self.kbd,
+            2 => &mut self.tablet,
+            _ => &mut self.empty,
+        }
+    }
+}
+
+/// **`KT-840`** — `PciPolicy::skip` chọn function khớp thứ hai (tablet) sau khi bàn phím đã
+/// được gán ở leaf gốc: `skip=0` ⇒ dev 1 (keyboard), `skip=1` ⇒ dev 2 (tablet).
+#[test]
+fn discover_skip_chon_thiet_bi_input_thu_hai() {
+    use vifast_plat_common::pci_wire::VIRTIO_INPUT_KEYBOARD_MODERN_ONLY;
+    let make = || TwoInputBus {
+        empty: FakeCfg::new(),
+        kbd: FakeCfg::virtio_with_bar(
+            VIRTIO_INPUT_KEYBOARD_MODERN_ONLY,
+            4,
+            0xffff_c00c,
+            0xffff_ffff,
+        ),
+        tablet: FakeCfg::virtio_with_bar(
+            VIRTIO_INPUT_KEYBOARD_MODERN_ONLY,
+            4,
+            0xffff_c00c,
+            0xffff_ffff,
+        ),
+    };
+    let mut bus = make();
+    let mut policy = policy_for(MMIO64.1);
+    policy.kind = VirtioKind::Input;
+    policy.scan = ScanRange::new(1, 3, 1);
+    let first = discover(&mut bus, &policy).expect("keyboard phải tìm thấy");
+    assert_eq!(first.bar_assigned, MMIO64.0);
+    policy.skip = 1;
+    let mut bus = make();
+    let second = discover(&mut bus, &policy).expect("tablet (khớp thứ hai) phải tìm thấy");
+    assert_eq!(second.bar_assigned, MMIO64.0);
+    // `skip` quá số thiết bị ⇒ NoDevice có tên (fail-closed, không đoán).
+    policy.skip = 2;
+    let mut bus = make();
+    let fail = discover(&mut bus, &policy).expect_err("skip=2 vượt 2 thiết bị");
+    assert!(fail.error.name() == "NoDevice");
+
+    // `skip=0` mặc định: policy thường vẫn chọn function khớp đầu (dev 1) — không đổi hành vi cũ.
+    let mut bus = make();
+    let mut plain = policy_for(MMIO64.1);
+    plain.kind = VirtioKind::Input;
+    plain.scan = ScanRange::new(1, 3, 1);
+    assert_eq!(discover(&mut bus, &plain).unwrap().bar_assigned, MMIO64.0);
+}
+
 /// Chính sách kiểu riscv64 qua callback nhận `BarKind` (KT-682 P1-1):
 /// BAR64 → MMIO64 runtime, BAR32 → MMIO32 runtime.
 fn policy_for(window64_bytes: u64) -> PciPolicy {
     PciPolicy {
         kind: VirtioKind::Blk,
+        skip: 0,
         scan: ScanRange::new(1, 1, 1),
         assign: DriverAssign {
             base: |_kind, bar_kind| match bar_kind {
@@ -722,6 +794,7 @@ fn assign_at_win64_absent(_kind: VirtioKind, bar_kind: BarKind) -> u64 {
 fn policy_at(base: fn(VirtioKind, BarKind) -> u64, window64_bytes: u64) -> PciPolicy {
     PciPolicy {
         kind: VirtioKind::Blk,
+        skip: 0,
         scan: ScanRange::new(1, 1, 1),
         assign: DriverAssign {
             base,

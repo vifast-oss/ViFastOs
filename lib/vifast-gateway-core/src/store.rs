@@ -46,6 +46,12 @@ impl TreeStore {
         self.nodes.get(&id)
     }
 
+    /// **`KT-840`** — duyệt cây **mượn** theo `NodeId` tăng (`BTreeMap::values`), không clone như
+    /// [`TreeStore::snapshot`]: renderer thường trú guest vẽ mỗi khung trên heap bump không thu hồi.
+    pub fn iter(&self) -> impl Iterator<Item = &Node> {
+        self.nodes.values()
+    }
+
     pub fn len(&self) -> usize {
         self.nodes.len()
     }

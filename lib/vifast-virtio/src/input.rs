@@ -98,6 +98,109 @@ pub const SYN_REPORT: u16 = 0;
 /// Cỡ `virtio_input_event` (u16 type + u16 code + u32 value).
 pub const EVENT_BYTES: usize = 8;
 
+// ------------------------------------------------------------------ **`KT-840`** con trỏ tablet
+// Cùng họ với bàn phím: `virtio-tablet` gửi `EV_ABS ABS_X/ABS_Y` (0..=32767) + `EV_KEY BTN_LEFT`
+// trên cùng `virtio_input_event`. Ở đây chỉ phần **thuần** quyết định trên byte: scale toạ độ
+// tuyệt đối về pixel màn hình + máy trạng thái nút — test host được, không MMIO/`unsafe`/cấp phát.
+
+/// `ABS_X` — trục X tuyệt đối (Linux `input-event-codes.h`, tablet).
+pub const ABS_X: u16 = 0x00;
+/// `ABS_Y` — trục Y tuyệt đối.
+pub const ABS_Y: u16 = 0x01;
+/// `BTN_LEFT` — nút trái chuột/tablet.
+pub const BTN_LEFT: u16 = 0x110;
+/// Thang tuyệt đối của `virtio-tablet` (QEMU mặc định `ABS_X/ABS_Y ∈ 0..=32767`).
+pub const ABS_MAX: u16 = 32_767;
+
+/// **`KT-840`** — sự kiện con trỏ đã chuẩn hoá về **pixel màn hình** (0..width-1, 0..height-1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerEvent {
+    /// Di chuyển tới `(x, y)` pixel.
+    Move {
+        /// Toạ độ X (pixel).
+        x: u16,
+        /// Toạ độ Y (pixel).
+        y: u16,
+    },
+    /// Nút trái nhấn (`true`) / nhả (`false`) tại vị trí hiện tại.
+    Left {
+        /// `true` = đang giữ nút trái.
+        pressed: bool,
+    },
+}
+
+/// **`KT-840`** — máy trạng thái con trỏ tablet: scale `ABS_X/ABS_Y` tuyến tính về khung
+/// `width×height`, nhớ vị trí + nút trái, phát [`PointerEvent`] theo từng sự kiện. `Copy`,
+/// 0 cấp phát (guest `termsrv` giữ nó trong `Desktop`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PointerState {
+    width: u16,
+    height: u16,
+    x: u16,
+    y: u16,
+    left: bool,
+}
+
+impl PointerState {
+    /// Trạng thái ban đầu tại `(0, 0)`, không nút, cho khung `width×height` pixel.
+    pub const fn new(width: u16, height: u16) -> Self {
+        Self {
+            width,
+            height,
+            x: 0,
+            y: 0,
+            left: false,
+        }
+    }
+
+    /// Vị trí hiện tại `(x, y)` (pixel).
+    pub const fn position(&self) -> (u16, u16) {
+        (self.x, self.y)
+    }
+
+    /// `true` ⇔ nút trái đang giữ.
+    pub const fn left_pressed(&self) -> bool {
+        self.left
+    }
+
+    /// Nạp một `virtio_input_event`; trả [`PointerEvent`] nếu sự kiện làm đổi con trỏ.
+    /// `EV_ABS` (ABS_X/ABS_Y) → [`PointerEvent::Move`] đã scale; `EV_KEY BTN_LEFT` →
+    /// [`PointerEvent::Left`]; bỏ qua `EV_SYN`/trục khác/nút khác (0 đoán).
+    pub fn feed(&mut self, event: InputEvent) -> Option<PointerEvent> {
+        match (event.event_type, event.code) {
+            (EV_ABS, ABS_X) => {
+                self.x = scale_abs(event.value, self.width);
+                Some(PointerEvent::Move {
+                    x: self.x,
+                    y: self.y,
+                })
+            }
+            (EV_ABS, ABS_Y) => {
+                self.y = scale_abs(event.value, self.height);
+                Some(PointerEvent::Move {
+                    x: self.x,
+                    y: self.y,
+                })
+            }
+            (EV_KEY, BTN_LEFT) => {
+                self.left = event.value != 0;
+                Some(PointerEvent::Left { pressed: self.left })
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Scale `ABS` (`0..=32767`) → `0..=span-1` (đầu mút khớp đúng mép màn hình); `value` vượt
+/// thang bị kẹp, `span == 0` trả `0` (không panic).
+fn scale_abs(value: u32, span: u16) -> u16 {
+    if span == 0 {
+        return 0;
+    }
+    let v = value.min(ABS_MAX as u32);
+    ((v * (span as u32 - 1)) / ABS_MAX as u32) as u16
+}
+
 /// Queue `event` (thiết bị → driver) — spec 1.2 §5.8.2.
 pub const Q_EVENT: u16 = 0;
 /// Queue `status` (driver → thiết bị: LED…) — KT-255 **không** dùng.

@@ -67,6 +67,8 @@
 #[cfg(desktop_gpu)]
 extern crate alloc;
 #[cfg(desktop_gpu)]
+extern crate vifast_gateway_core;
+#[cfg(desktop_gpu)]
 extern crate vifast_gpusrv;
 extern crate vifast_idl;
 #[cfg(desktop_gpu)]
@@ -77,6 +79,8 @@ extern crate vifast_ring;
 #[cfg(desktop_gpu)]
 extern crate vifast_rt;
 extern crate vifast_termsrv;
+#[cfg(desktop_gpu)]
+extern crate vifast_ui_proto;
 #[cfg(desktop_gpu)]
 extern crate vifast_uigw_guest;
 extern crate vifast_user_abi;
@@ -107,8 +111,8 @@ use alloc::boxed::Box;
 use vifast_gpusrv::dev as gdev;
 #[cfg(desktop_gpu)]
 use vifast_gpusrv::render::{
-    panel_name, ui_key_from_bytes, ConfirmState, DesktopState, UiAction, UiKey, PANEL_COUNT,
-    PANEL_FILES,
+    hit_test, panel_name, render_desktop_static, ui_key_from_bytes, ConfirmState, DesktopState,
+    NodeView, UiAction, UiHit, UiKey, PANEL_COUNT, PANEL_FILES,
 };
 #[cfg(desktop_gpu)]
 use vifast_gpusrv::term::{Term, EMPTY as TERM_EMPTY};
@@ -140,7 +144,28 @@ use vifast_virtio::dma::DmaPool;
 #[cfg(desktop_gpu)]
 use vifast_virtio::gpu::Rect;
 #[cfg(desktop_gpu)]
+use vifast_virtio::input::{PointerEvent, PointerState};
+#[cfg(desktop_gpu)]
 use vifast_virtio_u::{BarWindow, DmaArena};
+
+/// **`KT-840`** — adapter `NodeView` trên cây `TreeStore` **mượn** (0 clone, 0 cấp phát) cho
+/// renderer thường trú: `get_node` tra `BTreeMap`, `window_at` lọc `Role::Window` theo `NodeId`.
+#[cfg(desktop_gpu)]
+struct TreeNodes<'a>(&'a vifast_gateway_core::store::TreeStore);
+
+#[cfg(desktop_gpu)]
+impl NodeView for TreeNodes<'_> {
+    fn get_node(&self, id: vifast_ui_proto::NodeId) -> Option<&vifast_ui_proto::Node> {
+        self.0.get(id)
+    }
+
+    fn window_at(&self, index: usize) -> Option<&vifast_ui_proto::Node> {
+        self.0
+            .iter()
+            .filter(|n| n.role == vifast_ui_proto::Role::Window)
+            .nth(index)
+    }
+}
 
 /// **`KT-742`** B3b — client `fs.vidl` (ô FS 31, buffer cap 32 map tại `0x6070_0000`) +
 /// `FssrvAuditStore` cài làm `Policy::set_audit_sink` (audit bền trước Ack/Upsert).
@@ -226,6 +251,13 @@ const D_INPUT_BAR_VA: u64 = 0x5060_0000;
 const D_INPUT_DMA_VA: u64 = 0x5080_0000;
 #[cfg(desktop_gpu)]
 const D_INPUT_DMA_BYTES: usize = 4096;
+/// **`KT-840`** — ô `Frame` 4 KiB DMA tablet (rig `proc_termsrv::build`, ô 44 trống) + VA map.
+#[cfg(desktop_gpu)]
+const D_TABLET_DMA: u16 = 44;
+#[cfg(desktop_gpu)]
+const D_TABLET_DMA_VA: u64 = 0x50A0_0000;
+#[cfg(desktop_gpu)]
+const D_TABLET_DMA_BYTES: usize = 4096;
 #[cfg(desktop_gpu)]
 const D_GPU_SPINS: u64 = 8_000_000;
 
@@ -464,6 +496,16 @@ fn drain_ring(ring: &Ring<Shm>, srv: &mut TermSrv, input_bytes: &mut u64, bad_sl
 /// Mô hình [`Term`] (12,8 KiB) **không** nằm trong struct này: `Box<Desktop>` phải vừa heap
 /// `BumpAlloc` 8 KiB (`alloc fail size=14152` đã đo ở KT-829) ⇒ `Term` là local trên stack
 /// của `rt_main` (khuôn `gpukey_qemu`), truyền `&mut` vào [`Desktop::mirror`].
+/// **`KT-840`** — thiết bị input thứ hai (virtual tablet): BAR dùng lại Frame 2 MiB của bàn phím
+/// (leaf Input + 64 KiB), DMA riêng 4 KiB; `PointerState` scale `ABS` về pixel 640×480.
+#[cfg(desktop_gpu)]
+struct Tablet {
+    bus: BarWindow<'static>,
+    dma: DmaArena,
+    input: InputSrv,
+    pointer: PointerState,
+}
+
 #[cfg(desktop_gpu)]
 struct Desktop {
     gpu: GpuSrv,
@@ -497,6 +539,10 @@ struct Desktop {
     flush_errors: u64,
     ioas_gpu: i64,
     ioas_kbd: i64,
+    /// **`KT-840`** — con trỏ tablet (vắng/hỏng ⇒ `None`, desktop vẫn chạy bằng bàn phím).
+    /// `Box` để `Desktop` (đã `Box`) không phình theo struct tablet; đo ready heap `desktop.sh`:
+    /// 15.200 B (có/không tablet như nhau — phần cấp sẵn nằm trong đệm tĩnh/runtime).
+    tablet: Option<Box<Tablet>>,
 }
 
 /// `Frame.Map` một cap `Frame` 2 MiB BAR (khuôn `gpukey_qemu::map_bar_frame`).
@@ -509,6 +555,44 @@ fn d_map_bar_frame(inv: &mut SysInvoke, slot: u16, va: u64) -> Result<Claimed, u
         va,
         frame_slot: u64::from(slot),
         size_bits: 21,
+    })
+}
+
+/// **`KT-840`** — mở **tablet** (input thứ hai) dùng lại Frame BAR 2 MiB của bàn phím (BAR đã
+/// được kernel gán tại leaf Input + 64 KiB): tìm function khác bàn phím, `bind_bar` dịch báo
+/// cáo theo `delta = 64 KiB` (cùng `Claimed` ⇒ 0 Frame mới), DMA 4 KiB ở ô 44. Lỗi ⇒ `Err(tên)`
+/// để caller **fail-soft** (desktop vẫn chạy bàn phím).
+#[cfg(desktop_gpu)]
+fn open_tablet(
+    inv: &mut SysInvoke,
+    caps: &BootCaps,
+    ecam: &vifast_pcidrv::Ecam,
+    kbd_bdf: vifast_pcidrv::scan::Bdf,
+    kbd_bar: &Claimed,
+    kbd_region: &'static vifast_user_abi::mmio::MmioRegion,
+) -> Result<Tablet, &'static str> {
+    let found = idev::find_other(ecam, vifast_pcidrv::SCAN, kbd_bdf).map_err(|e| e.name())?;
+    let report = idev::report(ecam, found.bdf).map_err(|e| e.name())?;
+    let pci = idev::bind_bar(&report, kbd_bar).map_err(|e| e.name())?;
+    let (region_dma, dma_pa) = DmaRegion::map_from_cap(
+        SELF_VSPACE,
+        u64::from(D_TABLET_DMA),
+        D_TABLET_DMA_VA as usize,
+        D_TABLET_DMA_BYTES,
+    )
+    .map_err(|_| "tablet_dma")?;
+    let token =
+        DmaBuf::new(region_dma, 0, D_TABLET_DMA_BYTES, dma_pa).map_err(|_| "tablet_dma_buf")?;
+    let (mut bus, mut dma) = idev::attach_device(kbd_region, &pci, token).map_err(|e| e.name())?;
+    // Rv không IOMMU: `IOSpace.Attach` trả NotSupported ⇒ None (IOVA = PA), cùng bàn phím.
+    let _ = idev::attach_optional(inv, caps, found.bdf, D_SLOT_IOS).unwrap_or(None);
+    let mut input = InputSrv::new();
+    input.init(&mut bus, &mut dma, &pci).map_err(|e| e.name())?;
+    Ok(Tablet {
+        bus,
+        dma,
+        input,
+        pointer: PointerState::new(FB_WIDTH as u16, FB_HEIGHT as u16),
     })
 }
 
@@ -716,6 +800,14 @@ impl Desktop {
             );
             return None;
         }
+        // ---- **`KT-840`** tablet (input thứ hai) — fail-soft: vắng/hỏng ⇒ log + không con trỏ.
+        let tablet = match open_tablet(&mut inv, &caps, &ecam, kbd.bdf, &kbd_bar, kbd_region) {
+            Ok(tablet) => Some(Box::new(tablet)),
+            Err(reason) => {
+                term_line!("desktop: tablet=0 reason={}", reason);
+                None
+            }
+        };
         // **KT-835** — map buffer `fs.vidl` một lần, dựng Files backend TRƯỚC `Gateway::new`
         // (sau KT-831 `Gateway` không mở `tree_mut()`): `DesktopBackend::init` cần đọc `/` thật.
         let termsrv_audit::Prepared { files, mapped } = termsrv_audit::prepare();
@@ -731,6 +823,7 @@ impl Desktop {
             kbd_bus,
             kbd_dma,
             input,
+            tablet,
             term_in: TermIn::new(),
             ui: DesktopState::new(),
             gw,
@@ -923,8 +1016,9 @@ impl Desktop {
     }
 
     fn panel_counts(&self) -> [usize; PANEL_COUNT] {
-        // Terminal 0 (shell input), Files = dynamic, Processes = demo fixed (2).
-        [0, self.file_count(), 2]
+        // Terminal 0 (shell input), Files = dynamic, Processes = 0 (Window rỗng — bỏ 2 mục
+        // demo vì cây ≥9 nút làm gateway tăng đệm heap 8.192 B; xem `uigw::DesktopBackend::init`).
+        [0, self.file_count(), 0]
     }
 
     fn panel_index_for_node(&self, node: Option<u32>) -> (usize, usize) {
@@ -977,21 +1071,11 @@ impl Desktop {
         }
     }
 
-    /// Vẽ toàn khung desktop đa panel (render_desktop) + flush toàn bộ.
-    fn flush_full(&mut self, term: &mut Term) -> Result<(), ()> {
-        let screen = &mut self.gpu_dma.bytes()[FB_OFFSET..FB_OFFSET + FB_BYTES];
-        term.render(screen, FB_WIDTH as usize, FB_HEIGHT as usize, FB_STRIDE)
-            .map_err(|_| ())?;
-        self.gpu_dma.sync_for_device(FB_OFFSET, FB_BYTES);
-        self.gpu
-            .flush(
-                vifast_virtio::gpu::Rect::full(FB_WIDTH, FB_HEIGHT),
-                &mut self.gpu_bus,
-                &mut self.gpu_dma,
-                &mut self.gpu_clock,
-            )
-            .map_err(|_| ())?;
-        Ok(())
+    /// Vẽ toàn khung desktop đa panel (renderer 0-heap) + flush toàn bộ.
+    /// **`KT-840`**: màn hình guest giờ là **desktop 3 panel thật** (`render_desktop_static`),
+    /// không còn đường terminal-only `Term::render`.
+    fn flush_full(&mut self, _term: &mut Term) -> Result<(), ()> {
+        self.render_desktop_full()
     }
 
     /// Render+flush toàn bộ màn hình theo trạng thái gateway + DesktopState hiện tại.
@@ -999,9 +1083,9 @@ impl Desktop {
         // KT-831: không sync selection từ gateway (gateway là no-op cho terminal/select)
         // để ui.selected giữ giá trị do on_key đặt.
         self.sync_confirm_from_gateway();
-        let nodes = self.gw.nodes();
+        let nodes = TreeNodes(self.gw.tree());
         let screen = &mut self.gpu_dma.bytes()[FB_OFFSET..FB_OFFSET + FB_BYTES];
-        vifast_gpusrv::render::render_desktop(
+        render_desktop_static(
             screen,
             FB_WIDTH as usize,
             FB_HEIGHT as usize,
@@ -1082,6 +1166,132 @@ impl Desktop {
     /// Đẩy mọi sự kiện bàn phím đang chờ vào hàng đợi input của `termsrv`.
     /// KT-831: phím UI đi qua DesktopState để giữ marker UX; hành động destructive
     /// và select được route qua gateway (guest authority) để Audit/Policy/Upsert thống nhất.
+    /// **`KT-840`** — xử lý một phím UI (tách khỏi `poll_keyboard` để click chuột dùng lại
+    /// đúng đường Confirm gateway/local). `true` ⇔ phím đã bị UI nuốt (không gửi shell).
+    fn handle_ui_key(&mut self, key: UiKey, counts: [usize; PANEL_COUNT]) -> bool {
+        let confirm_open = self.ui.confirm.is_some();
+        let gateway_pending = self.gw.pending_confirm().is_some();
+        let intercepted = key == UiKey::Tab
+            || confirm_open
+            || (self.ui.focus != 0 && counts[self.ui.focus] > 0 && key != UiKey::Esc);
+        if !intercepted {
+            return false;
+        }
+        // Case 1: gateway confirm pending (remote agent) => approve/reject via gateway.
+        if gateway_pending && confirm_open {
+            match key {
+                UiKey::Enter => {
+                    let (panel, index) = (
+                        self.ui.confirm.map(|c| c.panel).unwrap_or(PANEL_FILES),
+                        self.ui.confirm.map(|c| c.index).unwrap_or(0),
+                    );
+                    let ticket = self.gw.pending_confirm().map(|p| p.ticket).unwrap_or(0);
+                    self.gw.confirm_approve();
+                    self.ui.confirm = None;
+                    uigw_line!("confirm=approved ticket={}", ticket);
+                    uigw_line!(
+                        "audit seq={} actor=local op=confirm decision=approved reason=- ticket={}",
+                        self.gw.seq(),
+                        ticket
+                    );
+                    term_line!(
+                        "desktop: confirm=ok panel={} index={}",
+                        panel_name(panel),
+                        index
+                    );
+                    term_line!(
+                        "desktop: audit confirm=approved panel={} index={}",
+                        panel_name(panel),
+                        index
+                    );
+                    // Ticket gateway có thể vừa xoá nút Files ⇒ clamp selection native.
+                    self.sync_selection_from_gateway();
+                    self.flush_gateway_out();
+                }
+                UiKey::Esc => {
+                    let (panel, index) = (
+                        self.ui.confirm.map(|c| c.panel).unwrap_or(PANEL_FILES),
+                        self.ui.confirm.map(|c| c.index).unwrap_or(0),
+                    );
+                    let ticket = self.gw.pending_confirm().map(|p| p.ticket).unwrap_or(0);
+                    self.gw.confirm_reject();
+                    self.ui.confirm = None;
+                    uigw_line!("confirm=rejected ticket={}", ticket);
+                    uigw_line!(
+                        "audit seq={} actor=local op=confirm decision=rejected reason=- ticket={}",
+                        self.gw.seq(),
+                        ticket
+                    );
+                    term_line!(
+                        "desktop: confirm=cancel panel={} index={}",
+                        panel_name(panel),
+                        index
+                    );
+                    term_line!(
+                        "desktop: audit confirm=rejected panel={} index={}",
+                        panel_name(panel),
+                        index
+                    );
+                    self.sync_selection_from_gateway();
+                    self.flush_gateway_out();
+                }
+                _ => {
+                    // modal: nuốt
+                }
+            }
+            return true;
+        }
+
+        // Case 2: local UX state machine.
+        if let Some(action) = self.ui.on_key(key, counts) {
+            self.apply_ui_action(action);
+        }
+        return true;
+        true
+    }
+
+    /// **`KT-840`** — ghi log + thi hành một `UiAction` local (phím UI và click chuột dùng
+    /// chung một đường: chọn/confirm File đi qua gateway, audit/Upsert thống nhất).
+    fn apply_ui_action(&mut self, action: UiAction) {
+        let (event, panel, index) = action.log_fields();
+        term_line!(
+            "desktop: {} panel={} index={}",
+            event,
+            panel_name(panel),
+            index
+        );
+        match action {
+            UiAction::SelectionChanged { panel: p, index: i } => {
+                if p == PANEL_FILES {
+                    if let Some(node) = self.gw.find_file_index(i) {
+                        self.gw.select_file_node(node);
+                    }
+                    self.flush_gateway_out();
+                }
+            }
+            UiAction::ConfirmAccepted { panel: p, index: i } => {
+                // Local confirm accepted (no gateway pending ticket): execute via gateway.
+                if p == PANEL_FILES {
+                    if let Some(node) = self.gw.find_file_index(i) {
+                        self.gw.delete_file_node(node);
+                    }
+                    self.sync_selection_from_gateway();
+                    self.flush_gateway_out();
+                }
+            }
+            UiAction::FocusChanged { to, .. } if to == PANEL_FILES => {
+                if let Some(node) = self.gw.find_file_index(self.ui.selected[PANEL_FILES]) {
+                    self.gw.select_file_node(node);
+                    self.sync_selection_from_gateway();
+                }
+                self.flush_gateway_out();
+            }
+            UiAction::ConfirmCancelled { .. }
+            | UiAction::ConfirmOpened { .. }
+            | UiAction::FocusChanged { .. } => {}
+        }
+    }
+
     fn poll_keyboard(&mut self, srv: &mut TermSrv, input_bytes: &mut u64) {
         loop {
             match self.input.poll(&mut self.kbd_bus, &mut self.kbd_dma) {
@@ -1097,129 +1307,10 @@ impl Desktop {
                     }
                     if let Some(key) = ui_key_from_bytes(&buf[..n]) {
                         let counts = self.panel_counts();
-                        let confirm_open = self.ui.confirm.is_some();
-                        let gateway_pending = self.gw.pending_confirm().is_some();
-                        let intercepted = key == UiKey::Tab
-                            || confirm_open
-                            || (self.ui.focus != 0
-                                && counts[self.ui.focus] > 0
-                                && key != UiKey::Esc);
-                        if intercepted {
-                            // Case 1: gateway confirm pending (remote agent) => approve/reject via gateway.
-                            if gateway_pending && confirm_open {
-                                match key {
-                                    UiKey::Enter => {
-                                        let (panel, index) = (
-                                            self.ui.confirm.map(|c| c.panel).unwrap_or(PANEL_FILES),
-                                            self.ui.confirm.map(|c| c.index).unwrap_or(0),
-                                        );
-                                        let ticket = self
-                                            .gw
-                                            .pending_confirm()
-                                            .map(|p| p.ticket)
-                                            .unwrap_or(0);
-                                        self.gw.confirm_approve();
-                                        self.ui.confirm = None;
-                                        uigw_line!("confirm=approved ticket={}", ticket);
-                                        uigw_line!(
-                                            "audit seq={} actor=local op=confirm decision=approved reason=- ticket={}",
-                                            self.gw.seq(),
-                                            ticket
-                                        );
-                                        term_line!(
-                                            "desktop: confirm=ok panel={} index={}",
-                                            panel_name(panel),
-                                            index
-                                        );
-                                        term_line!(
-                                            "desktop: audit confirm=approved panel={} index={}",
-                                            panel_name(panel),
-                                            index
-                                        );
-                                        // Ticket gateway có thể vừa xoá nút Files ⇒ clamp selection native.
-                                        self.sync_selection_from_gateway();
-                                        self.flush_gateway_out();
-                                    }
-                                    UiKey::Esc => {
-                                        let (panel, index) = (
-                                            self.ui.confirm.map(|c| c.panel).unwrap_or(PANEL_FILES),
-                                            self.ui.confirm.map(|c| c.index).unwrap_or(0),
-                                        );
-                                        let ticket = self
-                                            .gw
-                                            .pending_confirm()
-                                            .map(|p| p.ticket)
-                                            .unwrap_or(0);
-                                        self.gw.confirm_reject();
-                                        self.ui.confirm = None;
-                                        uigw_line!("confirm=rejected ticket={}", ticket);
-                                        uigw_line!(
-                                            "audit seq={} actor=local op=confirm decision=rejected reason=- ticket={}",
-                                            self.gw.seq(),
-                                            ticket
-                                        );
-                                        term_line!(
-                                            "desktop: confirm=cancel panel={} index={}",
-                                            panel_name(panel),
-                                            index
-                                        );
-                                        term_line!(
-                                            "desktop: audit confirm=rejected panel={} index={}",
-                                            panel_name(panel),
-                                            index
-                                        );
-                                        self.sync_selection_from_gateway();
-                                        self.flush_gateway_out();
-                                    }
-                                    _ => {
-                                        // modal: nuốt
-                                    }
-                                }
-                                continue;
-                            }
-
-                            // Case 2: local UX state machine.
-                            if let Some(action) = self.ui.on_key(key, counts) {
-                                let (event, panel, index) = action.log_fields();
-                                term_line!(
-                                    "desktop: {} panel={} index={}",
-                                    event,
-                                    panel_name(panel),
-                                    index
-                                );
-                                match action {
-                                    UiAction::SelectionChanged { panel: p, index: i } => {
-                                        if p == PANEL_FILES {
-                                            if let Some(node) = self.gw.find_file_index(i) {
-                                                self.gw.select_file_node(node);
-                                            }
-                                            self.flush_gateway_out();
-                                        }
-                                    }
-                                    UiAction::ConfirmAccepted { panel: p, index: i } => {
-                                        // Local confirm accepted (no gateway pending ticket): execute via gateway.
-                                        if p == PANEL_FILES {
-                                            if let Some(node) = self.gw.find_file_index(i) {
-                                                self.gw.delete_file_node(node);
-                                            }
-                                            self.sync_selection_from_gateway();
-                                            self.flush_gateway_out();
-                                        }
-                                    }
-                                    UiAction::FocusChanged { to, .. } if to == PANEL_FILES => {
-                                        if let Some(node) =
-                                            self.gw.find_file_index(self.ui.selected[PANEL_FILES])
-                                        {
-                                            self.gw.select_file_node(node);
-                                            self.sync_selection_from_gateway();
-                                        }
-                                        self.flush_gateway_out();
-                                    }
-                                    UiAction::ConfirmCancelled { .. }
-                                    | UiAction::ConfirmOpened { .. }
-                                    | UiAction::FocusChanged { .. } => {}
-                                }
-                            }
+                        if self.handle_ui_key(key, counts) {
+                            // **`KT-840`** — phím UI đổi trạng thái (focus/chọn/Confirm) ⇒ vẽ lại
+                            // khung (trước đây chỉ `mirror` shell mới vẽ ⇒ dialog Confirm không hiện).
+                            let _ = self.render_desktop_full();
                             continue;
                         }
                     }
@@ -1231,22 +1322,120 @@ impl Desktop {
         }
     }
 
+    /// **`KT-840`** — vét sự kiện tablet: `PointerState` scale `ABS` → pixel, cập nhật con trỏ;
+    /// click trái ⇒ [`Desktop::on_click`] (hit-test theo hình học `render_desktop_static`). Vẽ
+    /// lại khung khi có di chuyển/click (tối đa một lần mỗi vòng poll).
+    fn poll_tablet(&mut self) {
+        let Some(mut tablet) = self.tablet.take() else {
+            return;
+        };
+        let mut moved = false;
+        let mut click = None;
+        loop {
+            match tablet.input.poll(&mut tablet.bus, &mut tablet.dma) {
+                Poll::Event(event) => {
+                    if let Some(pointer_event) = tablet.pointer.feed(event) {
+                        match pointer_event {
+                            PointerEvent::Move { x, y } => {
+                                self.ui.pointer = Some((x, y));
+                                moved = true;
+                            }
+                            PointerEvent::Left { pressed: true } => {
+                                click = Some(tablet.pointer.position());
+                                moved = true;
+                            }
+                            PointerEvent::Left { pressed: false } => {}
+                        }
+                    }
+                }
+                Poll::NoInput => break,
+            }
+        }
+        self.tablet = Some(tablet);
+        if let Some((x, y)) = click {
+            self.on_click(x, y);
+        } else if moved {
+            let _ = self.render_desktop_full();
+        }
+    }
+
+    /// **`KT-840`** — một cú click chuột tại `(x, y)` pixel: hit-test rồi thi hành **cùng**
+    /// đường phím UI (`apply_ui_action`/`handle_ui_key`): panel → đổi focus; mục → chọn; nửa
+    /// trái/phải dialog Confirm → OK/Cancel (kể cả ticket gateway đang chờ).
+    fn on_click(&mut self, x: u16, y: u16) {
+        self.ui.pointer = Some((x, y));
+        let counts = self.panel_counts();
+        let hit = {
+            let nodes = TreeNodes(self.gw.tree());
+            hit_test(
+                FB_WIDTH as usize,
+                FB_HEIGHT as usize,
+                &nodes,
+                &self.ui,
+                x,
+                y,
+            )
+        };
+        term_line!(
+            "desktop: click x={} y={} hit={}",
+            x,
+            y,
+            match hit {
+                Some(UiHit::Panel { panel }) | Some(UiHit::Item { panel, .. }) => panel_name(panel),
+                Some(UiHit::ConfirmAccept) => "confirm-ok",
+                Some(UiHit::ConfirmCancel) => "confirm-cancel",
+                None => "none",
+            }
+        );
+        match hit {
+            Some(UiHit::ConfirmAccept) => {
+                self.handle_ui_key(UiKey::Enter, counts);
+            }
+            Some(UiHit::ConfirmCancel) => {
+                self.handle_ui_key(UiKey::Esc, counts);
+            }
+            Some(UiHit::Panel { panel }) => {
+                if self.ui.confirm.is_none() && self.ui.focus != panel {
+                    let from = self.ui.focus;
+                    self.ui.focus = panel;
+                    self.apply_ui_action(UiAction::FocusChanged { from, to: panel });
+                }
+            }
+            Some(UiHit::Item { panel, index }) => {
+                if self.ui.confirm.is_none() && index < counts[panel] {
+                    // Đặt selection trước để FocusChanged (gateway `select_file_node`) chọn đúng nút.
+                    self.ui.selected[panel] = index;
+                    let from = self.ui.focus;
+                    if from != panel {
+                        self.ui.focus = panel;
+                        self.apply_ui_action(UiAction::FocusChanged { from, to: panel });
+                    }
+                    if panel == PANEL_FILES {
+                        self.apply_ui_action(UiAction::SelectionChanged { panel, index });
+                    } else {
+                        term_line!(
+                            "desktop: select panel={} index={}",
+                            panel_name(panel),
+                            index
+                        );
+                    }
+                }
+            }
+            None => {}
+        }
+        let _ = self.render_desktop_full();
+    }
+
     /// Phản chiếu một đợt output của `shell` lên màn hình + gateway.
-    fn mirror(&mut self, term: &mut Term, bytes: &[u8]) {
-        term.write(bytes);
+    fn mirror(&mut self, _term: &mut Term, bytes: &[u8]) {
+        // **`KT-840`**: màn hình là desktop 3 panel (renderer 0-heap); text shell vào node
+        // Terminal của Gateway ở ranh giới prompt (`shell>\n`), rồi vẽ lại toàn khung.
         self.append_term_text(bytes);
         if !bytes.is_empty() {
             self.serial_line_open = !bytes.ends_with(b"\n");
         }
-        let screen = &mut self.gpu_dma.bytes()[FB_OFFSET..FB_OFFSET + FB_BYTES];
-        let _ = term.render(screen, FB_WIDTH as usize, FB_HEIGHT as usize, FB_STRIDE);
-        self.gpu_dma.sync_for_device(FB_OFFSET, FB_BYTES);
-        let _ = self.gpu.flush(
-            vifast_virtio::gpu::Rect::full(FB_WIDTH, FB_HEIGHT),
-            &mut self.gpu_bus,
-            &mut self.gpu_dma,
-            &mut self.gpu_clock,
-        );
+        self.flush_terminal_to_gateway();
+        let _ = self.render_desktop_full();
     }
 
     /// Drain ring UART: demux COBS frames cho gateway, text cho shell.
@@ -1319,7 +1508,12 @@ fn rt_main() -> ! {
             term_line!("desktop=0 stage=flush_first");
             desktop = None;
         } else {
-            term_line!("desktop=1 ioas_gpu={} ioas_kbd={}", d.ioas_gpu, d.ioas_kbd);
+            term_line!(
+                "desktop=1 ioas_gpu={} ioas_kbd={} tablet={}",
+                d.ioas_gpu,
+                d.ioas_kbd,
+                d.tablet.is_some() as u8
+            );
             d.emit_ready();
         }
     }
@@ -1352,6 +1546,7 @@ fn rt_main() -> ! {
         #[cfg(desktop_gpu)]
         if let Some(d) = desktop.as_mut() {
             d.poll_keyboard(&mut srv, &mut input_bytes);
+            d.poll_tablet();
             d.poll_gateway();
             // KT-831: bỏ snapshot định kỳ để tiết kiệm heap.
             // if (turns & 0x0FFF) == 0 {
@@ -1388,6 +1583,7 @@ fn rt_main() -> ! {
         #[cfg(desktop_gpu)]
         if let Some(d) = desktop.as_mut() {
             d.poll_keyboard(&mut srv, &mut input_bytes);
+            d.poll_tablet();
             d.poll_gateway();
             // KT-831: bỏ snapshot định kỳ để tiết kiệm heap.
             // if (turns & 0x0FFF) == 0 {

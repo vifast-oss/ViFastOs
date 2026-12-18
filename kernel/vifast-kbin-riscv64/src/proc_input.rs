@@ -139,6 +139,18 @@ pub fn open_bars(at: pci::AssignAt) -> Result<(), InputOpenError> {
     }
 }
 
+/// **`KT-840`** — gán BAR cho **thiết bị input thứ hai** (virtual tablet) của ảnh desktop: bỏ
+/// qua bàn phím (`skip=1`), BAR tại leaf Input + [`pci::TABLET_BAR_OFFSET`] ⇒ dùng lại Frame
+/// 2 MiB của bàn phím. Vắng tablet ⇒ `NoDevice` (fail-soft, desktop vẫn chạy không con trỏ).
+#[cfg(feature = "product-desktop")]
+pub fn open_tablet() -> Result<(), InputOpenError> {
+    match pci::init_input_tablet(pci::assign_at_for_tablet()) {
+        Ok(_) => Ok(()),
+        Err(fail) if fail.error == PciError::NoDevice => Err(InputOpenError::NoDevice),
+        Err(fail) => Err(InputOpenError::Device(fail.error.name())),
+    }
+}
+
 /// Kết quả dựng: TCB của input mà `proc_rt` cần để chạy lượt U-mode.
 #[cfg(feature = "product-input")]
 pub struct InputRig {

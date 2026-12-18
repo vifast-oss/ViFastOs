@@ -235,6 +235,11 @@ do_gate_fast() {
     # **`KT-742` B4** — audit bền trên `fssrv`: 2 boot `product-desktop` cùng đĩa (10 TAP)
     # + marker `audit-durable`; cùng làn `sau6`, sau desktop-sync; id 65 trống.
     lane_step sau6 65 "QEMU audit persist (KT-742)" step_audit_persist
+    # **`KT-840`** — chuột/tablet trên cùng ảnh `product-desktop`: `virtio-tablet-pci` + QMP
+    # `input-send-event` (click chọn mục/panel/Confirm) + PPM `desktop_ppm.py` + ca âm vắng
+    # tablet. Cùng làn `sau6` (mở QEMU, tuần tự sau audit persist); id **68** trống (95 thuộc
+    # check — K6R-01; trùng id làm T2 đỏ ở `trùng id lane_step`, đo lượt đầu 176258 ms).
+    lane_step sau6 68 "QEMU desktop mouse (KT-840)" step_desktop_mouse
     # **`KT-473c`** (`D2-324`) — khoá chống hồi quy bộ lập lịch **SMP thật**: `-smp 1/2/4` trên
     # ảnh `product-smp` (`u_harts>=2`, `switch>=1`, `refuse=0`, `# tlb: acks>0 timeouts=0`) +
     # ca âm `single-hart` phải đỏ ở `u_harts>=2`. Cùng làn `sau6` (mở QEMU), đăng ký **cuối**

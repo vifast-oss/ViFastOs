@@ -355,6 +355,7 @@ pub fn bar_base(kind: VirtioKind) -> u64 {
 fn policy(kind: VirtioKind) -> PciPolicy {
     PciPolicy {
         kind,
+        skip: 0,
         scan: ScanRange::new(SCAN_BUSES as u16, SCAN_DEVICES, SCAN_FUNCTIONS),
         assign: DriverAssign {
             base: assign_base_default,
@@ -477,6 +478,35 @@ pub fn init_for_at_bars(kind: VirtioKind, at: AssignAt) -> Result<PciReport, Pci
     policy.assign.base = assign_at_base;
     let out = discover(&mut EcamBus, &policy);
     record_assigned_bar(kind, &out);
+    log_mmio64_consumption(&out);
+    out
+}
+
+/// **`KT-840`** — offset BAR **tablet** trong **cùng leaf `Input`** (leaf 3, 2 MiB): bàn phím
+/// giữ đầu leaf, tablet ở `+64 KiB` (BAR 16 KiB của nó nằm gọn trong leaf) ⇒ `termsrv` dùng
+/// lại đúng Frame 2 MiB đã map cho input — không thêm leaf/mapping/`Untyped`.
+pub const TABLET_BAR_OFFSET: u64 = 0x1_0000;
+
+/// **`KT-840`** — cặp PA (mmio32/mmio64) cho BAR tablet: leaf `Input` + [`TABLET_BAR_OFFSET`].
+pub fn assign_at_for_tablet() -> AssignAt {
+    let base = assign_at_for(VirtioKind::Input);
+    AssignAt {
+        mmio32: base.mmio32.saturating_add(TABLET_BAR_OFFSET),
+        mmio64: base.mmio64.saturating_add(TABLET_BAR_OFFSET),
+    }
+}
+
+/// **`KT-840`** — gán BAR cho **thiết bị input thứ hai** (tablet): `skip = 1` bỏ qua bàn phím
+/// (đã gán trước đó), BAR đặt tại leaf Input + [`TABLET_BAR_OFFSET`]. **Không** ghi
+/// `ASSIGNED_BAR` — nhãn `bar_base(VirtioKind::Input)` vẫn là PA bàn phím. Fail-soft `NoDevice`
+/// khi ảnh/harness không có tablet.
+pub fn init_input_tablet(at: AssignAt) -> Result<PciReport, PciFail> {
+    ASSIGN_AT_32.store(at.mmio32, Ordering::Relaxed);
+    ASSIGN_AT_64.store(at.mmio64, Ordering::Relaxed);
+    let mut policy = policy(VirtioKind::Input);
+    policy.skip = 1;
+    policy.assign.base = assign_at_base;
+    let out = discover(&mut EcamBus, &policy);
     log_mmio64_consumption(&out);
     out
 }
