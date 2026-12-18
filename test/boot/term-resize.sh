@@ -250,20 +250,42 @@ wait_hub() {
     return 1
 }
 
+# Khởi động relay + **chờ readiness** (`desktop-relay: http://` trong HUB_OUT); hub thoát vì
+# `Connection refused` (QEMU `-serial ...,server=on,wait=on` chưa kịp listen — dưới tải nhiều
+# làn QEMU có thể chậm) ⇒ chạy lại **chính tiến trình hub**, tối đa ~15 s. Không probe-connect:
+# QEMU `server=on,wait=on` chỉ nhận 1 client. Mỗi lần chỉ một hub (hub cũ thoát/kill+wait xong
+# mới spawn lần kế). Bản cũ chỉ `sleep 0.05` rồi coi "còn sống" là xong ⇒ hub kịp chết ngay sau
+# đó ⇒ `wait_hub` đỏ giả (T2 KT-849: `serial tcp:127.0.0.1:61338: Connection refused`).
 start_hub() { # <log_flag>
-    local log_flag="$1" try=0
-    while [ "$try" -lt 150 ]; do
+    local log_flag="$1" tries=0 waited=0 i
+    while [ "$waited" -lt 150 ]; do
+        tries=$((tries + 1))
         "$UIGW_BIN" hub --desktop-relay --serial "tcp:127.0.0.1:${SERIAL_PORT}" \
             --bind "127.0.0.1:${HTTP_PORT}" "$log_flag" "$SERIAL_LOG" \
             >>"$HUB_OUT" 2>>"$HUB_ERR" &
         HUB_PID=$!
-        sleep 0.05
+        i=0
+        while [ "$waited" -lt 150 ] && [ "$i" -lt 50 ]; do
+            if [ -f "$HUB_OUT" ] && LC_ALL=C grep -aq 'desktop-relay: http://' "$HUB_OUT" 2>/dev/null; then
+                echo "# term-resize.sh: relay hub sẵn sàng sau $tries lần thử (retry=$((tries - 1)))"
+                return 0
+            fi
+            if ! kill -0 "$HUB_PID" 2>/dev/null; then
+                break
+            fi
+            sleep 0.1
+            waited=$((waited + 1))
+            i=$((i + 1))
+        done
         if kill -0 "$HUB_PID" 2>/dev/null; then
-            return 0
+            kill -TERM "$HUB_PID" 2>/dev/null
         fi
         wait "$HUB_PID" 2>/dev/null
         HUB_PID=""
-        try=$((try + 1))
+        if [ "$waited" -lt 150 ]; then
+            echo "# term-resize.sh: relay hub lần $tries chưa lên (xem $HUB_ERR) — thử lại"
+        fi
+        sleep 0.1
     done
     return 1
 }

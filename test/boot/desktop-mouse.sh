@@ -160,6 +160,26 @@ wait_for() { # <log> <mẫu grep -a> <pid>
     return 1
 }
 
+# **KT-849** — chờ `echo term-ok` **trả lời xong**: dòng `# shell: echo term-ok` phải được
+# xuống dòng (prompt `shell>` kế tiếp tới sau lệnh) rồi mới kill QEMU. `grep`/`awk` coi EOF là
+# hết dòng ⇒ nếu chỉ chờ dòng echo, kill ngay giữa hai `term.put` (`"term-ok"` / `"\n"`) sẽ nối
+# dòng `qemu-system-…: terminating` vào cùng dòng làm `has '^# shell: echo term-ok$'` đỏ giả.
+wait_echo_complete() { # <log> <pid>
+    local waited=0
+    while [ "$waited" -lt "$TIMEOUT_DS" ]; do
+        if LC_ALL=C awk '
+            /^# shell: echo term-ok$/ { seen = 1; next }
+            seen && /^shell>$/ { found = 1 }
+            END { exit(found ? 0 : 1) }' "$1" 2>/dev/null; then
+            return 0
+        fi
+        kill -0 "$2" 2>/dev/null || return 1
+        sleep 0.1
+        waited=$((waited + 1))
+    done
+    return 1
+}
+
 # Boot dương: thêm `virtio-tablet-pci` + QMP; click chuột theo toạ độ pixel của render 640×480.
 boot_mouse() {
     local disk="$LOGDIR/disk.mouse.img"
@@ -271,22 +291,29 @@ boot_no_tablet() {
     if [ "$rc" = 0 ]; then
         wait_for "$NEG_LOG" '^# term: desktop=1 .*tablet=0$' "$pid" || rc=1
     fi
+    # **KT-849** — chỉ gửi lệnh sau khi shell **thực sự vào vòng đọc**: chờ (a) gateway desktop
+    # sẵn sàng `# [UIGW] ready heap=`, (b) banner `# shell: input=ring` + prompt `shell>` (các
+    # `put` khởi động của shell đã xong), rồi (c) `# term: get status=1 n=0` — evidence của
+    # termsrv ở lần `term.get` đầu tiên (END): shell đã vào vòng đọc và termsrv đang phục vụ.
+    # Không đếm `shell>`: ảnh desktop in mỗi dòng output của shell **hai lần** trên serial (bản
+    # in trực tiếp + bản phản chiếu trong khung UI của gateway), nên `prompts >= 2` khớp ngay
+    # lúc boot ⇒ bản cũ kill QEMU trước khi shell kịp trả lời (T2 KT-849: log có `get n=13`
+    # nhưng thiếu `# shell: echo term-ok`). Sau khi gửi: chỉ xanh khi thấy đúng dòng echo.
+    if [ "$rc" = 0 ]; then
+        wait_for "$NEG_LOG" '^# \[UIGW\] ready heap=[0-9][0-9]*/[0-9][0-9]*$' "$pid" || rc=1
+    fi
+    if [ "$rc" = 0 ]; then
+        wait_for "$NEG_LOG" '^# shell: input=ring va=0x' "$pid" || rc=1
+    fi
     if [ "$rc" = 0 ]; then
         wait_for "$NEG_LOG" '^shell>$' "$pid" || rc=1
     fi
     if [ "$rc" = 0 ]; then
+        wait_for "$NEG_LOG" '^# term: get status=1 n=0$' "$pid" || rc=1
+    fi
+    if [ "$rc" = 0 ]; then
         printf 'echo term-ok\n' >&9
-        # Đợi **prompt thứ hai** (`shell>` sau lệnh) — đủ chắc dòng `# shell: echo term-ok` đã
-        # xuống dòng hẳn trước khi kill (grep `$` khớp cả dòng cuối chưa có `\n`).
-        local prompts=0 waited=0
-        while [ "$waited" -lt "$TIMEOUT_DS" ]; do
-            prompts=$(LC_ALL=C grep -ac '^shell>$' "$NEG_LOG" 2>/dev/null || true)
-            [ "${prompts:-0}" -ge 2 ] && break
-            kill -0 "$pid" 2>/dev/null || break
-            sleep 0.1
-            waited=$((waited + 1))
-        done
-        [ "${prompts:-0}" -ge 2 ] || rc=1
+        wait_echo_complete "$NEG_LOG" "$pid" || rc=1
     fi
     exec 9>&-
     exec 9<&-
