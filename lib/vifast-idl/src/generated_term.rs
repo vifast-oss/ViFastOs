@@ -12,7 +12,7 @@ pub const IFACE_NAME: &str = "term";
 #[rustfmt::skip]
 pub const IFACE_VERSION: u32 = 1;
 #[rustfmt::skip]
-pub const METHOD_COUNT: u32 = 2;
+pub const METHOD_COUNT: u32 = 4;
 
 /// Bit reply trong `label` 20 bit (bit 19) — reply của một method cùng số method.
 #[rustfmt::skip]
@@ -33,6 +33,12 @@ pub const METHOD_PUT: u32 = 0;
 /// Method `get` — id 1 (sinh tuần tự từ IDL).
 #[rustfmt::skip]
 pub const METHOD_GET: u32 = 1;
+/// Method `resize` — id 2 (sinh tuần tự từ IDL).
+#[rustfmt::skip]
+pub const METHOD_RESIZE: u32 = 2;
+/// Method `get_size` — id 3 (sinh tuần tự từ IDL).
+#[rustfmt::skip]
+pub const METHOD_GET_SIZE: u32 = 3;
 
 /// Đóng gói `MessageInfo` 35 bit từ `label`/`caps`/`length` (không đổi layout ABI).
 #[rustfmt::skip]
@@ -48,6 +54,8 @@ pub const fn arity(method: u32) -> Option<u8> {
     match method {
         METHOD_PUT => Some(1),
         METHOD_GET => Some(1),
+        METHOD_RESIZE => Some(2),
+        METHOD_GET_SIZE => Some(0),
         _ => None,
     }
 }
@@ -58,6 +66,8 @@ pub const fn cap_count(method: u32) -> Option<u8> {
     match method {
         METHOD_PUT => Some(1),
         METHOD_GET => Some(1),
+        METHOD_RESIZE => Some(0),
+        METHOD_GET_SIZE => Some(0),
         _ => None,
     }
 }
@@ -68,6 +78,8 @@ pub const fn cap_count(method: u32) -> Option<u8> {
 pub enum Request {
     Put { len: u32 },
     Get { len: u32 },
+    Resize { cols: u32, rows: u32 },
+    GetSize,
 }
 
 /// Client encode `put`: trả `(MessageInfo, MR0..MR3)`.
@@ -84,6 +96,22 @@ pub fn encode_get(len: u32) -> (u64, [u64; 4]) {
     let mut mr = [0u64; 4];
     mr[0] = len as u64;
     (encode_info(METHOD_GET, 1, 1), mr)
+}
+
+/// Client encode `resize`: trả `(MessageInfo, MR0..MR3)`.
+#[rustfmt::skip]
+pub fn encode_resize(cols: u32, rows: u32) -> (u64, [u64; 4]) {
+    let mut mr = [0u64; 4];
+    mr[0] = cols as u64;
+    mr[1] = rows as u64;
+    (encode_info(METHOD_RESIZE, 0, 2), mr)
+}
+
+/// Client encode `get_size`: trả `(MessageInfo, MR0..MR3)`.
+#[rustfmt::skip]
+pub fn encode_get_size() -> (u64, [u64; 4]) {
+    let mr = [0u64; 4];
+    (encode_info(METHOD_GET_SIZE, 0, 0), mr)
 }
 
 /// Server/client decode request; `None` = label lạ, arity sai, hoặc tham số tràn kiểu.
@@ -104,6 +132,18 @@ pub fn decode(label: u32, length: u8, mr: &[u64; 4]) -> Option<Request> {
                 return None;
             }
             Some(Request::Get { len: u32_of(mr[0])? })
+        }
+        METHOD_RESIZE => {
+            if length != 2 {
+                return None;
+            }
+            Some(Request::Resize { cols: u32_of(mr[0])?, rows: u32_of(mr[1])? })
+        }
+        METHOD_GET_SIZE => {
+            if length != 0 {
+                return None;
+            }
+            Some(Request::GetSize)
         }
         _ => None,
     }
@@ -145,6 +185,34 @@ pub fn decode_get_reply(label: u32, length: u8, mr: &[u64; 4]) -> Option<u32> {
         return None;
     }
     u32_of(mr[0])
+}
+
+/// Reply của `resize`: `returns u32`.
+#[rustfmt::skip]
+pub fn encode_resize_reply(value: u32) -> (u64, [u64; 4]) {
+    (encode_info(METHOD_RESIZE | REPLY_BIT, 0, 1), [value as u64, 0, 0, 0])
+}
+
+#[rustfmt::skip]
+pub fn decode_resize_reply(label: u32, length: u8, mr: &[u64; 4]) -> Option<u32> {
+    if label != METHOD_RESIZE | REPLY_BIT || length != 1 {
+        return None;
+    }
+    u32_of(mr[0])
+}
+
+/// Reply của `get_size`: `returns u64`.
+#[rustfmt::skip]
+pub fn encode_get_size_reply(value: u64) -> (u64, [u64; 4]) {
+    (encode_info(METHOD_GET_SIZE | REPLY_BIT, 0, 1), [value as u64, 0, 0, 0])
+}
+
+#[rustfmt::skip]
+pub fn decode_get_size_reply(label: u32, length: u8, mr: &[u64; 4]) -> Option<u64> {
+    if label != METHOD_GET_SIZE | REPLY_BIT || length != 1 {
+        return None;
+    }
+    Some(mr[0])
 }
 
 /// Reply chung (mọi method): trả `(method, value)`; `length = 0` cho `unit`.

@@ -53,10 +53,18 @@ pub fn encode_into(payload: &[u8], out: &mut Vec<u8>) {
 
 /// Giải mã một khung (không gồm byte `0x00` kết thúc).
 pub fn decode(frame: &[u8]) -> Result<Vec<u8>, FrameError> {
+    let mut out = Vec::with_capacity(frame.len().min(MAX_FRAME + MAX_FRAME / 254 + 2));
+    decode_into(frame, &mut out)?;
+    Ok(out)
+}
+
+/// **`KT-841b`** — như [`decode`] nhưng giải vào `out` **sẵn có** (`out.clear()` rồi nối byte;
+/// tái dùng capacity, 0 cấp phát cho mỗi khung trên đường nóng guest).
+pub fn decode_into(frame: &[u8], out: &mut Vec<u8>) -> Result<(), FrameError> {
     if frame.len() > MAX_FRAME + MAX_FRAME / 254 + 2 {
         return Err(FrameError::TooLong);
     }
-    let mut out = Vec::with_capacity(frame.len());
+    out.clear();
     let mut i = 0;
     while i < frame.len() {
         let code = frame[i] as usize;
@@ -79,9 +87,57 @@ pub fn decode(frame: &[u8]) -> Result<Vec<u8>, FrameError> {
         }
     }
     if out.len() > MAX_FRAME {
+        out.clear();
         return Err(FrameError::TooLong);
     }
-    Ok(out)
+    Ok(())
+}
+
+/// **`KT-841b`** — giải COBS **tại chỗ** trên `buf` (độ dài kết quả ≤ độ dài khung ⇒ ghi đè
+/// an toàn vì chỉ số ghi luôn ≤ chỉ số đọc); rút `buf` về payload. Không cấp phát, không cần
+/// bộ đệm thứ hai trên bump heap 64 KiB.
+pub fn decode_in_place(buf: &mut Vec<u8>) -> Result<(), FrameError> {
+    let len = buf.len();
+    if len > MAX_FRAME + MAX_FRAME / 254 + 2 {
+        buf.clear();
+        return Err(FrameError::TooLong);
+    }
+    let mut out_len = 0usize;
+    let mut i = 0usize;
+    while i < len {
+        let code = buf[i] as usize;
+        if code == 0 {
+            buf.clear();
+            return Err(FrameError::Corrupt);
+        }
+        let end = i + code;
+        if end > len {
+            buf.clear();
+            return Err(FrameError::Corrupt);
+        }
+        let mut j = i + 1;
+        while j < end {
+            let b = buf[j];
+            if b == 0 {
+                buf.clear();
+                return Err(FrameError::Corrupt);
+            }
+            buf[out_len] = b;
+            out_len += 1;
+            j += 1;
+        }
+        i = end;
+        if code != 0xff && i < len {
+            buf[out_len] = 0;
+            out_len += 1;
+        }
+    }
+    if out_len > MAX_FRAME {
+        buf.clear();
+        return Err(FrameError::TooLong);
+    }
+    buf.truncate(out_len);
+    Ok(())
 }
 
 /// Bộ tách khung từ luồng byte: nạp dần, lấy ra từng khung đã giải mã.

@@ -31,12 +31,6 @@ fn client_put_reply(reply: Reply) -> Option<()> {
     term::decode_put_reply(label, length)
 }
 
-fn client_get_reply(reply: Reply) -> Option<u32> {
-    let (info, mr) = reply.encode();
-    let (label, length) = info_parts(info);
-    term::decode_get_reply(label, length, &mr)
-}
-
 fn client_resize_reply(reply: Reply) -> Option<u32> {
     let (info, mr) = reply.encode();
     let (label, length) = info_parts(info);
@@ -178,12 +172,24 @@ fn decode_tu_choi_arity_va_tran_u32() {
     let (info, mr) = term::encode_resize(120, 40);
     let (label, length) = info_parts(info);
     assert_eq!(length, 2);
-    assert_eq!(server.handle(label, 1, &mr, None), Err(TermError::BadRequest));
-    assert_eq!(server.handle(label, 3, &mr, None), Err(TermError::BadRequest));
-    assert_eq!(server.handle(label, 0, &mr, None), Err(TermError::BadRequest));
+    assert_eq!(
+        server.handle(label, 1, &mr, None),
+        Err(TermError::BadRequest)
+    );
+    assert_eq!(
+        server.handle(label, 3, &mr, None),
+        Err(TermError::BadRequest)
+    );
+    assert_eq!(
+        server.handle(label, 0, &mr, None),
+        Err(TermError::BadRequest)
+    );
     let mut big = mr;
     big[0] = u64::from(u32::MAX) + 1;
-    assert_eq!(server.handle(label, length, &big, None), Err(TermError::BadRequest));
+    assert_eq!(
+        server.handle(label, length, &big, None),
+        Err(TermError::BadRequest)
+    );
     let mut big_rows = mr;
     big_rows[1] = u64::from(u32::MAX) + 1;
     assert_eq!(
@@ -194,7 +200,10 @@ fn decode_tu_choi_arity_va_tran_u32() {
     let (ginfo, gmr) = term::encode_get_size();
     let (glabel, glength) = info_parts(ginfo);
     assert_eq!(glength, 0);
-    assert_eq!(server.handle(glabel, 1, &gmr, None), Err(TermError::BadRequest));
+    assert_eq!(
+        server.handle(glabel, 1, &gmr, None),
+        Err(TermError::BadRequest)
+    );
     assert_eq!(
         server.handle(term::METHOD_GET_SIZE + 5, 0, &gmr, None),
         Err(TermError::BadRequest)
@@ -204,7 +213,9 @@ fn decode_tu_choi_arity_va_tran_u32() {
     assert_eq!(server.get_size(), size_word(80, 24));
     assert_eq!(server.errors(), 7);
     // Reply `get_size` vẫn đúng sau các lần decode hỏng.
-    let reply = server.handle(glabel, glength, &gmr, None).expect("get_size");
+    let reply = server
+        .handle(glabel, glength, &gmr, None)
+        .expect("get_size");
     assert_eq!(client_get_size_reply(reply), Some(size_word(80, 24)));
     // Reply lạ/không khớp không bao giờ được nhận nhầm.
     assert_eq!(term::decode_resize_reply(glabel, glength, &gmr), None);

@@ -204,6 +204,9 @@
       w.u8(2); w.uv(a.node);
     } else if (a.kind === 'Key') {
       w.u8(3); w.uv(a.node); w.str(a.key);
+    } else if (a.kind === 'Resize') {
+      // **KT-841b** — thẻ 5: đổi kích thước logic terminal (cần writer lease ở gateway).
+      w.u8(5); w.uv(a.cols); w.uv(a.rows);
     } else if (a.kind === 'Session') {
       w.u8(4);
       const op = a.op;
@@ -232,6 +235,7 @@
     else if (t === 1) action = { kind: 'SetValue', node: r.uv(), value: rValue(r) };
     else if (t === 2) action = { kind: 'Focus', node: r.uv() };
     else if (t === 3) action = { kind: 'Key', node: r.uv(), key: r.str() };
+    else if (t === 5) action = { kind: 'Resize', cols: r.uv(), rows: r.uv() };
     else if (t === 4) {
       const st = r.u8();
       let op;

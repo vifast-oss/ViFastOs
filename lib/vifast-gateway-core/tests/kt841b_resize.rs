@@ -111,10 +111,13 @@ fn attach(g: &mut Gateway<TermBackend>, client: ClientId) {
 }
 
 fn request_write(g: &mut Gateway<TermBackend>, client: ClientId, action_id: u64) -> Vec<Event> {
-    g.handle_envelope(client, env(action_id, Action::Session(SessionOp::RequestWrite)))
-        .into_iter()
-        .map(|d| d.event)
-        .collect()
+    g.handle_envelope(
+        client,
+        env(action_id, Action::Session(SessionOp::RequestWrite)),
+    )
+    .into_iter()
+    .map(|d| d.event)
+    .collect()
 }
 
 fn setup() -> (Gateway<TermBackend>, ClientId, ClientId, ClientId) {
@@ -139,7 +142,7 @@ fn ack_of(events: &[Event], want: u64) -> Option<u64> {
     })
 }
 
-fn rejected_of<'a>(events: &'a [Event], want: u64) -> Option<&'a RejectReason> {
+fn rejected_of(events: &[Event], want: u64) -> Option<&RejectReason> {
     events.iter().find_map(|e| match e {
         Event::Rejected { action_id, reason } if *action_id == want => Some(reason),
         _ => None,
@@ -160,11 +163,17 @@ fn agent_resize_can_lease_va_khong_lease_bi_tu_choi() {
         .map(|d| d.event)
         .collect();
     assert_eq!(out.len(), 1);
-    assert_eq!(out[0], Event::Rejected {
-        action_id: 10,
-        reason: RejectReason::NoWriteLease,
-    });
-    assert!(g.backend().calls.is_empty(), "khong lease ⇒ khong goi backend");
+    assert_eq!(
+        out[0],
+        Event::Rejected {
+            action_id: 10,
+            reason: RejectReason::NoWriteLease,
+        }
+    );
+    assert!(
+        g.backend().calls.is_empty(),
+        "khong lease ⇒ khong goi backend"
+    );
     assert_eq!(g.tree().get(terminal).expect("terminal").version, version);
     assert_eq!(
         last_audit_outcome(&g),
@@ -210,21 +219,20 @@ fn local_preempt_lease_va_agent_mat_lease() {
         .into_iter()
         .map(|d| d.event)
         .collect();
-    assert_eq!(
-        rejected_of(&out, 21),
-        Some(&RejectReason::NoWriteLease)
-    );
+    assert_eq!(rejected_of(&out, 21), Some(&RejectReason::NoWriteLease));
     assert!(g.backend().calls.is_empty());
 
     // Local RequestWrite ⇒ cướp lease từ Agent.
     let evs = request_write(&mut g, local, 22);
-    assert!(evs.iter().any(|e| matches!(
-        e,
-        Event::Lease {
-            holder: Some((c, Actor::Local)),
-            ..
-        } if *c == local
-    )) || g.lease_holder() == Some((local, Actor::Local)));
+    assert!(
+        evs.iter().any(|e| matches!(
+            e,
+            Event::Lease {
+                holder: Some((c, Actor::Local)),
+                ..
+            } if *c == local
+        )) || g.lease_holder() == Some((local, Actor::Local))
+    );
     assert_eq!(g.lease_holder(), Some((local, Actor::Local)));
 
     let out: Vec<Event> = g
@@ -297,7 +305,13 @@ fn bien_sai_va_expected_version() {
     let terminal = g.backend().terminal;
     let version = g.tree().get(terminal).expect("terminal").version;
 
-    for (cols, rows) in [(0u32, 24u32), (24, 0), (MAX_COLS + 1, 24), (80, MAX_ROWS + 1), (0, 0)] {
+    for (cols, rows) in [
+        (0u32, 24u32),
+        (24, 0),
+        (MAX_COLS + 1, 24),
+        (80, MAX_ROWS + 1),
+        (0, 0),
+    ] {
         let action_id = 41 + (cols as u64) * 1000 + rows as u64;
         let out: Vec<Event> = g
             .handle_envelope(agent, resize(action_id, cols, rows))
@@ -311,7 +325,10 @@ fn bien_sai_va_expected_version() {
         );
         assert!(!out.iter().any(|e| matches!(e, Event::Ack { .. })));
     }
-    assert!(g.backend().calls.is_empty(), "bien sai khong chạm backend/termsrv");
+    assert!(
+        g.backend().calls.is_empty(),
+        "bien sai khong chạm backend/termsrv"
+    );
     assert_eq!(g.tree().get(terminal).expect("terminal").version, version);
     assert_eq!(
         last_audit_outcome(&g),
@@ -348,7 +365,10 @@ fn bien_sai_va_expected_version() {
             .collect();
         assert_eq!(ack_of(&out, action_id), Some(g.seq()));
     }
-    assert_eq!(g.backend().calls, vec![(1, 1), (MAX_COLS, MAX_ROWS), (80, 24)]);
+    assert_eq!(
+        g.backend().calls,
+        vec![(1, 1), (MAX_COLS, MAX_ROWS), (80, 24)]
+    );
 }
 
 /// Ca 5 — cây thiếu `Role::Terminal` ⇒ `UnknownNode`; chưa attach ⇒ `NotAttached`.
@@ -415,12 +435,19 @@ fn resize_200_lan_on_dinh_heap_va_idempotent_mot_o() {
     // Gửi lại cùng action_id ⇒ cùng Ack, backend không gọi thêm (cache một ô).
     let calls = g.backend().calls.len();
     let again: Vec<Event> = g
-        .handle_envelope(local, resize(1000 + 199, 200 % MAX_COLS + 1, 200 % MAX_ROWS + 1))
+        .handle_envelope(
+            local,
+            resize(1000 + 199, 200 % MAX_COLS + 1, 200 % MAX_ROWS + 1),
+        )
         .into_iter()
         .map(|d| d.event)
         .collect();
     assert_eq!(ack_of(&again, 1000 + 199), Some(seq0));
-    assert_eq!(g.backend().calls.len(), calls, "retry cung action_id khong goi backend");
+    assert_eq!(
+        g.backend().calls.len(),
+        calls,
+        "retry cung action_id khong goi backend"
+    );
 
     // action_id mới ⇒ gọi backend bình thường.
     let out: Vec<Event> = g
@@ -452,19 +479,17 @@ fn handle_resize_duong_nong_tra_event() {
     let seq = g.seq();
     assert_eq!(
         g.handle_resize(agent, 4, None, 120, 40),
-        Some(Event::Ack {
-            action_id: 4,
-            seq
-        })
+        Some(Event::Ack { action_id: 4, seq })
     );
     assert_eq!(g.backend().calls, vec![(120, 40)]);
-    // Local xin lease rồi resize cũng qua đường nóng.
+    // Local xin lease (đổi Lease ⇒ seq mới) rồi resize cũng qua đường nóng.
     request_write(&mut g, local, 5);
+    let seq2 = g.seq();
     assert_eq!(
         g.handle_resize(local, 6, None, 132, 43),
         Some(Event::Ack {
             action_id: 6,
-            seq
+            seq: seq2
         })
     );
     assert_eq!(g.backend().calls, vec![(120, 40), (132, 43)]);

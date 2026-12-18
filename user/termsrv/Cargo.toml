@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # **KT-740** (M1, G2) — `vifast-termsrv`: lõi dịch vụ **terminal** theo `spec/protocols/term.vidl`
-# (`put`/`get`, chỉ 2 method hiện có — **không** sửa spec, không resize/signal).
+# (`put`/`get`); **KT-841b** thêm `resize` (2) + `get_size` (3) — biên `MAX_TERM_COLS/ROWS`.
 #
 # Crate là **lõi thuần host-test** (`no_std`, 0 cấp phát, 0 `unsafe`):
 #   * `TermSrv` giữ hai hàng đợi vòng tĩnh — input (byte chờ `get`) + output (byte `put` đã ghi,
@@ -21,7 +21,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "KT-740 (M1): termsrv — lõi terminal term.vidl (put/get, đệm biên, fail-closed, no_std)"
+description = "KT-740/841b: termsrv — lõi terminal term.vidl (put/get/resize/get_size, fail-closed, no_std)"
 
 [lib]
 name = "vifast_termsrv"

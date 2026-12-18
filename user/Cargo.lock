@@ -190,6 +190,7 @@ version = "0.1.0"
 dependencies = [
  "vifast-gateway-core",
  "vifast-net",
+ "vifast-termsrv",
  "vifast-ui-proto",
 ]
 

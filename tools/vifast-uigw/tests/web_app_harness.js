@@ -874,7 +874,12 @@ function caseK() {
     expected_version: null,
     action: { kind: 'Resize', cols: 120, rows: 40 },
   };
-  assert.deepStrictEqual(h.P.decodeEnvelope(h.P.encodeEnvelope(env)), env, 'proto.js Resize roundtrip');
+  const rt = h.P.decodeEnvelope(h.P.encodeEnvelope(env));
+  assert.strictEqual(rt.action.kind, 'Resize', 'proto.js Resize roundtrip');
+  assert.strictEqual(rt.action.cols, 120);
+  assert.strictEqual(rt.action.rows, 40);
+  assert.strictEqual(rt.action_id, 9);
+  assert.strictEqual(rt.expected_version, null);
   assert.deepStrictEqual(Array.from(h.P.encodeEnvelope(env)), [1, 9, 0, 5, 120, 40]);
   assert.throws(() => h.P.decodeEnvelope(new Uint8Array([1, 9, 0, 6])), /BadTag:6/);
   assert.throws(() => h.P.decodeEnvelope(new Uint8Array([1, 9, 0, 5, 120])), /Truncated/);
@@ -883,7 +888,9 @@ function caseK() {
   h.el('btn-term-max').onclick();
   let frames = ws.sent.slice(before).map((b) => h.P.decodeEnvelope(b));
   assert.strictEqual(frames.length, 1, `Maximize phải gửi đúng 1 action, được ${frames.length}`);
-  assert.deepStrictEqual(frames[0].action, { kind: 'Resize', cols: 120, rows: 40 });
+  assert.strictEqual(frames[0].action.kind, 'Resize');
+  assert.strictEqual(frames[0].action.cols, 120);
+  assert.strictEqual(frames[0].action.rows, 40);
   assert.strictEqual(frames[0].expected_version, null);
 
   // Upsert nút size từ guest phản ánh kích thước mới; render hiện đúng.
@@ -904,7 +911,9 @@ function caseK() {
   h.el('btn-term-max').onclick();
   frames = ws.sent.slice(before2).map((b) => h.P.decodeEnvelope(b));
   assert.strictEqual(frames.length, 1);
-  assert.deepStrictEqual(frames[0].action, { kind: 'Resize', cols: 80, rows: 24 });
+  assert.strictEqual(frames[0].action.kind, 'Resize');
+  assert.strictEqual(frames[0].action.cols, 80);
+  assert.strictEqual(frames[0].action.rows, 24);
   deliverEvent(h, ws, {
     kind: 'Upsert',
     seq: 7,

@@ -481,13 +481,20 @@ mod tests {
         assert_eq!(blk::cap_count(blk::METHOD_FLUSH), Some(0));
 
         // `term` — `put` trả `unit` (reply length 0), `get` trả `u32`; cả hai mang buffer cap.
+        // **KT-841b** thêm `resize` (2, trả u32 status) và `get_size` (3, trả u64 packed).
         assert_eq!(term::IFACE_NAME, "term");
-        assert_eq!(term::METHOD_COUNT, 2);
+        assert_eq!(term::METHOD_COUNT, 4);
         assert_eq!(term::METHOD_PUT, 0);
         assert_eq!(term::METHOD_GET, 1);
+        assert_eq!(term::METHOD_RESIZE, 2);
+        assert_eq!(term::METHOD_GET_SIZE, 3);
         assert_eq!(term::arity(term::METHOD_PUT), Some(1));
         assert_eq!(term::cap_count(term::METHOD_PUT), Some(1));
         assert_eq!(term::cap_count(term::METHOD_GET), Some(1));
+        assert_eq!(term::arity(term::METHOD_RESIZE), Some(2));
+        assert_eq!(term::cap_count(term::METHOD_RESIZE), Some(0));
+        assert_eq!(term::arity(term::METHOD_GET_SIZE), Some(0));
+        assert_eq!(term::cap_count(term::METHOD_GET_SIZE), Some(0));
         let (info, mr) = term::encode_put_reply();
         assert_eq!((info >> term::INFO_LENGTH_SHIFT) & 0x7F, 0);
         assert_eq!((info >> term::INFO_CAPS_SHIFT) & 0x7, 0);

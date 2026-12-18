@@ -196,9 +196,36 @@ impl Policy {
         }
     }
 
+    /// **`KT-841b`** — hạn mức action/cửa sổ của actor **không clone `ActorScope`** (đường nóng
+    /// guest: bump heap 64 KiB không thu hồi; `scope_for(..)` clone `Vec` mỗi action).
+    pub fn action_limit(&self, actor: Actor) -> u32 {
+        if let Some(scope) = self.scopes.get(&actor) {
+            return scope.max_actions_per_window;
+        }
+        match actor {
+            Actor::Local => 0,
+            Actor::Remote(_) => 120,
+            Actor::Agent(_) => 30,
+        }
+    }
+
+    /// **`KT-841b`** — `Resize` là hành động hình học **không phá huỷ**: `Local` luôn được,
+    /// actor khác chỉ khi scope `can_write` (và gateway đã đòi writer lease trước đó). Không
+    /// clone `ActorScope` ⇒ 0 cấp phát trên đường nóng.
+    pub fn can_resize(&self, actor: Actor) -> bool {
+        match actor {
+            Actor::Local => true,
+            _ => match self.scopes.get(&actor) {
+                Some(scope) => scope.can_write,
+                // Mặc định: Remote chỉ đọc (`can_write=false`); Agent được ghi (`can_write=true`).
+                None => matches!(actor, Actor::Agent(_)),
+            },
+        }
+    }
+
     /// Kiểm và tăng bộ đếm tần suất; trả `false` nếu vượt hạn mức.
     pub fn check_rate(&mut self, actor: Actor, now_tick: u64) -> bool {
-        let limit = self.scope_for(actor).max_actions_per_window;
+        let limit = self.action_limit(actor);
         if limit == 0 {
             return true;
         }
@@ -225,6 +252,15 @@ impl Policy {
     pub fn evaluate(&self, actor: Actor, role: Role, action: &Action) -> Decision {
         if matches!(actor, Actor::Local) {
             return Decision::Allow;
+        }
+        // **`KT-841b`** — `Resize` không phụ thuộc `role`/danh sách action của nút: cho phép
+        // theo `can_write` của scope, không clone scope (đường nóng 0 cấp phát).
+        if matches!(action, Action::Resize { .. }) {
+            return if self.can_resize(actor) {
+                Decision::Allow
+            } else {
+                Decision::Deny
+            };
         }
         let scope = self.scope_for(actor);
         if !scope.can_write {
@@ -263,7 +299,7 @@ impl Policy {
                     Decision::Deny
                 }
             }
-            Action::Focus { .. } | Action::Session(_) => Decision::Allow,
+            Action::Focus { .. } | Action::Session(_) | Action::Resize { .. } => Decision::Allow,
         }
     }
 

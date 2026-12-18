@@ -156,6 +156,14 @@ pub enum Action {
         node: NodeId,
         key: String,
     },
+    /// **`KT-841b`** (`DM-04`) — đổi kích thước logic của terminal (thẻ dây mới **5**; không
+    /// mang `NodeId`: đích là nút `Role::Terminal` duy nhất trong cây). Là hành động ghi ⇒ cần
+    /// writer lease; biên do authority `termsrv` quyết (`InvalidArgument`). `expected_version`
+    /// (nếu có) so với `version` của nút `Terminal`.
+    Resize {
+        cols: u32,
+        rows: u32,
+    },
     Session(SessionOp),
 }
 
@@ -164,7 +172,10 @@ impl Action {
     pub fn is_write(&self) -> bool {
         matches!(
             self,
-            Action::Invoke { .. } | Action::SetValue { .. } | Action::Key { .. }
+            Action::Invoke { .. }
+                | Action::SetValue { .. }
+                | Action::Key { .. }
+                | Action::Resize { .. }
         )
     }
     pub fn node(&self) -> Option<NodeId> {
@@ -173,7 +184,7 @@ impl Action {
             | Action::SetValue { node, .. }
             | Action::Focus { node }
             | Action::Key { node, .. } => Some(*node),
-            Action::Session(_) => None,
+            Action::Resize { .. } | Action::Session(_) => None,
         }
     }
 }
@@ -434,6 +445,11 @@ pub fn encode_envelope(e: &Envelope) -> Vec<u8> {
             w.uv(u64::from(*node));
             w.str(key);
         }
+        Action::Resize { cols, rows } => {
+            w.u8(5);
+            w.uv(u64::from(*cols));
+            w.uv(u64::from(*rows));
+        }
         Action::Session(op) => {
             w.u8(4);
             match op {
@@ -476,6 +492,10 @@ pub fn decode_envelope(b: &[u8]) -> Result<Envelope, DecodeError> {
         3 => Action::Key {
             node: r.u32v()?,
             key: r.str()?,
+        },
+        5 => Action::Resize {
+            cols: r.u32v()?,
+            rows: r.u32v()?,
         },
         4 => Action::Session(match r.u8()? {
             0 => SessionOp::Attach {

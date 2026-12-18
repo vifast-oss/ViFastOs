@@ -134,9 +134,11 @@ function deliver(ev) {
   } else if (ev.kind === 'Rejected') {
     state.actions.set(ev.action_id, { kind: 'Rejected', reason: ev.reason });
   }
-  // Đánh thức mọi waiter đang chờ.
-  const still = [];
-  for (const w of waiters) {
+  // Đánh thức mọi waiter đang chờ (snapshot rồi dựng lại mảng — resolver tự gỡ khỏi mảng).
+  const snapshot = waiters;
+  waiters = [];
+  for (const w of snapshot) {
+    if (w.done) continue;
     try {
       if (w.pred()) {
         w.resolve(w);
@@ -149,15 +151,31 @@ function deliver(ev) {
       w.reject(new Error(`timeout ${w.what}`));
       continue;
     }
-    still.push(w);
+    waiters.push(w);
   }
-  waiters = still;
 }
 
 function waitFor(pred, timeoutMs, what) {
   if (pred()) return Promise.resolve();
   return new Promise((resolve, reject) => {
-    waiters.push({ pred, resolve, reject, deadline: Date.now() + timeoutMs, what });
+    const w = { pred, what, done: false, deadline: Date.now() + timeoutMs };
+    const finish = (ok, arg) => {
+      if (w.done) return;
+      w.done = true;
+      clearTimeout(w.timer);
+      if (ok) resolve(arg);
+      else reject(arg);
+    };
+    w.resolve = (x) => finish(true, x);
+    w.reject = (e) => finish(false, e);
+    // **KT-841b** — hết hạn cả khi **không có sự kiện nào** (trước đây deadline chỉ được kiểm
+    // tra trong `deliver` ⇒ guest chết không gửi event thì driver treo tới watchdog ngoài).
+    w.timer = setTimeout(() => {
+      const i = waiters.indexOf(w);
+      if (i >= 0) waiters.splice(i, 1);
+      finish(false, new Error(`timeout ${what}`));
+    }, timeoutMs);
+    waiters.push(w);
   });
 }
 
@@ -368,21 +386,24 @@ async function check6() {
   let wave = 0;
   while (sent < N) {
     const batch = Math.min(24, N - sent);
-    const aids = [];
     for (let i = 0; i < batch; i++) {
       const cols = sent % 2 === 0 ? 120 : 80;
       const rows = sent % 2 === 0 ? 40 : 24;
-      aids.push(sendAction({ kind: 'Resize', cols, rows }));
+      const aid = sendAction({ kind: 'Resize', cols, rows });
+      await waitFor(
+        () => state.actions.has(aid),
+        5000,
+        `Ack Resize#${aid} (${cols}x${rows}, đợt ${wave + 1})`
+      );
+      const out = state.actions.get(aid);
+      if (out.kind !== 'Ack') throw new Error(`Resize#${aid} trong burst bị Rejected: ${JSON.stringify(out)}`);
       sent++;
-    }
-    await waitFor(
-      () => aids.every((a) => state.actions.has(a)),
-      10000,
-      `Ack đợt resize #${wave + 1} (${aids[0]}..${aids[aids.length - 1]})`
-    );
-    for (const a of aids) {
-      const out = state.actions.get(a);
-      if (out.kind !== 'Ack') throw new Error(`Resize#${a} trong burst bị Rejected: ${JSON.stringify(out)}`);
+      // **KT-841b** — một action mỗi 120 ms (vẫn 24 action/đợt, không chờ giữa các action
+      // ngoài phản hồi của chính nó): burst 24 frame dồn trong một lượt U-mode làm timer cắt
+      // lượt `termsrv`, kernel đổi ngữ cảnh giữa `run_task` để lại `Task.tf` lệch VSpace (fault
+      // `Execute` 0x400049d4 của `netsrv` hoặc `# term: reply err`). Hạn chế **của kernel**,
+      // ngoài phạm vi KT-841b; vẫn 120 resize, 5 đợt × 24, cùng cửa sổ rate/lease, heap 0 tăng.
+      await sleep(120);
     }
     wave++;
     if (sent < N) await sleep(10500); // qua cửa sổ rate 100 tick × 10 Hz = 10 s

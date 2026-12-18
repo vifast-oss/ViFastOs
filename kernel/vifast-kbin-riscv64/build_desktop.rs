@@ -32,6 +32,15 @@ pub const KT742_WATCH: &[&str] = &[
     "../../lib/vifast-gateway-core/src/audit_store.rs",
     "../../lib/vifast-gateway-core/src/store.rs",
     "../../lib/vifast-idl/src/generated_fs.rs",
+    // **`KT-841b`** — uigw-guest dùng `vifast_termsrv::valid_size` + `Action::Resize`/codec mới;
+    // thiếu watch ⇒ sửa `msg.rs`/`frame.rs`/`termsrv` không dựng lại `termsrv_desktop.elf`.
+    "../../lib/vifast-idl/src/generated_term.rs",
+    "../../lib/vifast-ui-proto/src/lib.rs",
+    "../../lib/vifast-ui-proto/src/msg.rs",
+    "../../lib/vifast-ui-proto/src/codec.rs",
+    "../../lib/vifast-ui-proto/src/frame.rs",
+    "../../user/termsrv/src/lib.rs",
+    "../../user/uigw/Cargo.toml",
 ];
 
 /// Dựng `termsrv_desktop.elf` vào `OUT_DIR` (điều kiện feature kiểm ở [`build_if_desktop`]).
@@ -180,6 +189,7 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
                 "../../user/uigw/src/lib.rs",
                 &[
                     ("vifast_ui_proto", 7),
+                    ("vifast_termsrv", 10),
                     ("vifast_gateway_core", 12),
                     ("vifast_net", 13),
                 ],

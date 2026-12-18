@@ -63,7 +63,10 @@ fn resize_bien_u32_va_loi_giai_ma() {
     // Thẻ action lạ (6) vẫn bị từ chối.
     assert_eq!(decode_envelope(&[1, 1, 0, 6]), Err(DecodeError::BadTag(6)));
     // Thẻ 5 thiếu tham số ⇒ Truncated.
-    assert_eq!(decode_envelope(&[1, 1, 0, 5, 120]), Err(DecodeError::Truncated));
+    assert_eq!(
+        decode_envelope(&[1, 1, 0, 5, 120]),
+        Err(DecodeError::Truncated)
+    );
     // `cols`/`rows` tràn u32 ⇒ Overflow (fail-closed, không cắt ngầm).
     let mut over = vec![1, 1, 0, 5];
     // u32::MAX + 1 = 0x1_0000_0000 → LEB128 5 byte: 0x80 0x80 0x80 0x80 0x10.
@@ -89,5 +92,8 @@ fn vector_vang_v1_khong_doi() {
             key: String::from("Enter"),
         },
     };
-    assert_eq!(encode_envelope(&term), vec![1, 2, 0, 3, 9, 5, b'E', b'n', b't', b'e', b'r']);
+    assert_eq!(
+        encode_envelope(&term),
+        vec![1, 2, 0, 3, 9, 5, b'E', b'n', b't', b'e', b'r']
+    );
 }

@@ -37,6 +37,8 @@
       margin: 0; padding: 10px; background: #0a0e12; border: 1px solid var(--border); border-radius: 6px;
       min-height: 240px; max-height: 360px; overflow: auto; font: 13px/1.4 ui-monospace, monospace; white-space: pre-wrap;
     }
+    /* **KT-841b** — Maximize terminal: panel rộng/cao hơn, kích thước logic do guest quyết. */
+    pre.term.term-max { min-height: 480px; max-height: 80vh; white-space: pre; }
     ul.files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
     ul.files li {
       display: flex; justify-content: space-between; align-items: center; gap: 8px; min-width: 0;
@@ -75,7 +77,11 @@
 
   <main>
     <section>
-      <h2>Terminal (Semantic Role::Terminal)</h2>
+      <div class="row" style="justify-content: space-between">
+        <h2>Terminal (Semantic Role::Terminal)</h2>
+        <span id="term-size" class="badge" aria-live="polite">Kích thước: 80×24</span>
+        <button id="btn-term-max" type="button" aria-label="Maximize terminal">Maximize</button>
+      </div>
       <pre id="term-out" class="term"></pre>
       <form id="term-form" class="row">
         <label for="term-in">Lệnh</label>
