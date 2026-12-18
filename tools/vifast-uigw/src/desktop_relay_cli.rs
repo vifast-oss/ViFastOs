@@ -3,6 +3,12 @@
 //!
 //! Relay thuần giữa WebSocket (web/agent/CLI) và serial COBS của guest `vifast-uigw-guest`.
 //! Guest là authority duy nhất (Gateway/Policy/Audit). Hub không tự quyết định policy.
+//!
+//! **KT-846a** — transport chỉ nhận `/ws?role=remote|agent&id=<u32>`; `role=local`, role lạ,
+//! thiếu/hỏng role hoặc id bị **HTTP 403 trước upgrade** (Local chỉ console phần cứng guest,
+//! không cấp qua mạng). Actor yêu cầu được xác thực và ghi ở transport relay; guest hiện chỉ có
+//! **một** `remote_client` `Agent(1)` nên mọi WS client vẫn nhận `Hello`/`Lease` của `Agent(1)`
+//! — tách actor thật trong guest thuộc `KT-846b` (WS/multiplex trực tiếp trong guest).
 
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
@@ -22,8 +28,15 @@ const APP_JS: &[u8] = include_bytes!("../web/app.js");
 
 type WsTx = mpsc::Sender<Vec<u8>>;
 
+struct WsClient {
+    tx: WsTx,
+    /// **KT-846a** — actor transport đã xác thực từ query. Guest chưa nhận metadata này (chỉ có
+    /// một `remote_client` Agent(1)); giữ ở đây để `KT-846b` nối tiếp và để log đối chiếu.
+    actor: Actor,
+}
+
 struct RelayState {
-    clients: BTreeMap<u64, WsTx>,
+    clients: BTreeMap<u64, WsClient>,
     next_id: u64,
     last_hello: Option<Vec<u8>>,
     last_snapshot: Option<Vec<u8>>,
@@ -39,21 +52,29 @@ impl RelayState {
         }
     }
 
-    fn add(&mut self, tx: WsTx) -> u64 {
+    fn add(&mut self, tx: WsTx, actor: Actor) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
-        self.clients.insert(id, tx);
+        println!(
+            "desktop-relay: ws client id={id} actor={actor:?} (requested; guest authority is single remote_client Agent(1) until KT-846b)"
+        );
+        self.clients.insert(id, WsClient { tx, actor });
         id
     }
 
     fn remove(&mut self, id: u64) {
-        self.clients.remove(&id);
+        if let Some(c) = self.clients.remove(&id) {
+            println!(
+                "desktop-relay: ws client id={id} actor={:?} disconnected",
+                c.actor
+            );
+        }
     }
 
     fn broadcast(&mut self, payload: Vec<u8>) {
         let mut dead = Vec::new();
-        for (id, tx) in &self.clients {
-            if tx.send(payload.clone()).is_err() {
+        for (id, c) in &self.clients {
+            if c.tx.send(payload.clone()).is_err() {
                 dead.push(*id);
             }
         }
@@ -144,6 +165,7 @@ fn handle_ws_client(
     mut stream: TcpStream,
     state: Arc<Mutex<RelayState>>,
     serial_tx: mpsc::Sender<Vec<u8>>,
+    actor: Actor,
 ) {
     let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
@@ -160,7 +182,7 @@ fn handle_ws_client(
         if let Some(snap) = st.last_snapshot.clone() {
             let _ = tx.send(snap);
         }
-        st.add(tx)
+        st.add(tx, actor)
     };
 
     let mut write_stream = match stream.try_clone() {
@@ -207,6 +229,57 @@ fn path_only(path: &str) -> &str {
     path.split('?').next().unwrap_or(path)
 }
 
+/// Lỗi query vai ở relay — mọi biến thể đều trả HTTP 403 trước upgrade.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ActorQueryError {
+    MissingRole,
+    LocalForbidden,
+    UnknownRole,
+    MissingId,
+    BadId,
+}
+
+impl ActorQueryError {
+    fn name(self) -> &'static str {
+        match self {
+            ActorQueryError::MissingRole => "missing-role",
+            ActorQueryError::LocalForbidden => "local-forbidden",
+            ActorQueryError::UnknownRole => "unknown-role",
+            ActorQueryError::MissingId => "missing-id",
+            ActorQueryError::BadId => "bad-id",
+        }
+    }
+}
+
+/// **KT-846a** — query WS relay: chỉ `role=remote|agent&id=<u32>` được nhận. `role=local` bị
+/// cấm tuyệt đối (Local chỉ console phần cứng guest); role lạ/thiếu role/thiếu id/id hỏng cũng
+/// từ chối. Key trùng ⇒ phần tử cuối thắng (khớp `server.rs::parse_actor`).
+fn parse_relay_actor(path: &str) -> Result<Actor, ActorQueryError> {
+    let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+    let mut role: Option<&str> = None;
+    let mut id: Option<&str> = None;
+    for pair in query.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            match k {
+                "role" => role = Some(v),
+                "id" => id = Some(v),
+                _ => {}
+            }
+        }
+    }
+    let role = role.ok_or(ActorQueryError::MissingRole)?;
+    let parse_id = |id: Option<&str>| -> Result<u32, ActorQueryError> {
+        let raw = id.ok_or(ActorQueryError::MissingId)?;
+        raw.parse().map_err(|_| ActorQueryError::BadId)
+    };
+    match role {
+        "remote" => Ok(Actor::Remote(parse_id(id)?)),
+        "agent" => Ok(Actor::Agent(parse_id(id)?)),
+        "local" => Err(ActorQueryError::LocalForbidden),
+        _ => Err(ActorQueryError::UnknownRole),
+    }
+}
+
 fn handle_conn(
     mut stream: TcpStream,
     state: Arc<Mutex<RelayState>>,
@@ -223,6 +296,22 @@ fn handle_conn(
     let path = path_only(&req.path);
     match (path, req.ws_key) {
         ("/ws", Some(key)) => {
+            let actor = match parse_relay_actor(&req.path) {
+                Ok(actor) => actor,
+                Err(e) => {
+                    let body = format!(
+                        "forbidden: {} (chỉ nhận /ws?role=remote|agent&id=N)\n",
+                        e.name()
+                    );
+                    let _ = write_http(
+                        &stream,
+                        "403 Forbidden",
+                        "text/plain; charset=utf-8",
+                        body.as_bytes(),
+                    );
+                    return;
+                }
+            };
             let accept = ws::ws_accept_key(&key);
             let resp = format!(
                 "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
@@ -231,7 +320,7 @@ fn handle_conn(
                 return;
             }
             let _ = stream.flush();
-            handle_ws_client(stream, state, serial_tx);
+            handle_ws_client(stream, state, serial_tx, actor);
         }
         ("/", None) => {
             let _ = write_http(&stream, "200 OK", "text/html; charset=utf-8", INDEX_HTML);
@@ -408,7 +497,7 @@ pub fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::path_only;
+    use super::{parse_relay_actor, path_only, Actor, ActorQueryError};
 
     #[test]
     fn ws_bo_qua_query_role() {
@@ -416,5 +505,64 @@ mod tests {
         assert_eq!(path_only("/ws?role=agent&id=2"), "/ws");
         assert_eq!(path_only("/ws"), "/ws");
         assert_eq!(path_only("/"), "/");
+    }
+
+    #[test]
+    fn parse_relay_actor_chi_nhan_remote_agent_va_cam_local() {
+        assert_eq!(
+            parse_relay_actor("/ws?role=remote&id=1"),
+            Ok(Actor::Remote(1))
+        );
+        assert_eq!(
+            parse_relay_actor("/ws?role=agent&id=2"),
+            Ok(Actor::Agent(2))
+        );
+        assert_eq!(
+            parse_relay_actor("/ws?role=remote&id=0"),
+            Ok(Actor::Remote(0))
+        );
+        assert_eq!(
+            parse_relay_actor("/ws?role=remote&id=1&role=agent&id=7"),
+            Ok(Actor::Agent(7)),
+            "key trùng: phần tử cuối thắng"
+        );
+        assert_eq!(
+            parse_relay_actor("/ws?x=1&role=remote&id=4&y=2"),
+            Ok(Actor::Remote(4))
+        );
+        assert_eq!(
+            parse_relay_actor("/ws?role=local"),
+            Err(ActorQueryError::LocalForbidden)
+        );
+        assert_eq!(
+            parse_relay_actor("/ws?role=local&id=1"),
+            Err(ActorQueryError::LocalForbidden),
+            "Local không bao giờ được cấp qua mạng"
+        );
+        assert_eq!(
+            parse_relay_actor("/ws?role=admin&id=3"),
+            Err(ActorQueryError::UnknownRole)
+        );
+        assert_eq!(parse_relay_actor("/ws"), Err(ActorQueryError::MissingRole));
+        assert_eq!(
+            parse_relay_actor("/ws?role=remote"),
+            Err(ActorQueryError::MissingId)
+        );
+        assert_eq!(
+            parse_relay_actor("/ws?role=agent&id=abc"),
+            Err(ActorQueryError::BadId)
+        );
+        assert_eq!(
+            parse_relay_actor("/ws?role=agent&id=-1"),
+            Err(ActorQueryError::BadId)
+        );
+        assert_eq!(
+            parse_relay_actor("/ws?role=agent&id=1&id=abc"),
+            Err(ActorQueryError::BadId)
+        );
+        assert_eq!(
+            parse_relay_actor("/ws?role=remote&id=99999999999999999999"),
+            Err(ActorQueryError::BadId)
+        );
     }
 }
