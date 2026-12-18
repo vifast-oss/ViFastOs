@@ -194,9 +194,10 @@ const FRAME_MAP_METHOD: u32 = 0;
 const FRAME_UNMAP_METHOD: u32 = 1;
 /// `CNode.Delete` = method 4 của object `CNode` (`spec/abi.toml`).
 const CNODE_DELETE_METHOD: u32 = 4;
-/// Nhãn `fs.vidl` là **id method 0..=9** (`spec/protocols/fs.vidl`, stub `vifast_idl::fs`): dải
-/// này **không** chồng nhãn legacy (`FS_REQ` = 0x612) hay dải nội bộ ảnh (`0x7_F0x`).
-const FS_VIDL_MAX_LABEL: u32 = 9;
+/// Nhãn `fs.vidl` là **id method 0..=10** (`spec/protocols/fs.vidl`, stub `vifast_idl::fs`:
+/// 10 method cũ + `generation` append-only của `KT-843`): dải này **không** chồng nhãn legacy
+/// (`FS_REQ` = 0x612) hay dải nội bộ ảnh (`0x7_F0x`).
+const FS_VIDL_MAX_LABEL: u32 = 10;
 
 /// `KError::Busy` (14) — `NB_Recv` trên hàng rỗng; **không** phải lỗi (chỉ `Yield` rồi thử lại).
 const NB_RECV_BUSY: u64 = 14;
@@ -967,14 +968,26 @@ impl Svc {
         [ST_ERR | (err_code(error) << 8), 0, 0, 0]
     }
 
+    /// `path` hiện nạp có đúng `/audit.log`? (kênh audit hệ thống — ghi không bump generation).
+    fn is_audit_path(&self) -> bool {
+        self.path_len == 10 && &self.path[..self.path_len] == b"/audit.log"
+    }
+
     /// Một request của shell → **một** reply 4 word. Không bao giờ panic: mọi lỗi thành `ST_ERR`.
-    fn request(&mut self, fs: &mut Fs<DiskSlot>, words: [u64; 4]) -> [u64; 4] {
+    ///
+    /// **`KT-843`** (`DM-06`) — shell product-desktop đi đường legacy `OP_*`, gọi thẳng `Fs::*`
+    /// (không qua `FsServer::write`). Đột biến **thành công** ở đây phải bump `root_gen` của
+    /// `FsServer` — trừ ghi `/audit.log` — để poll `generation()` ở `termsrv` thấy thay đổi.
+    fn request(&mut self, server: &mut FsServer<DiskSlot>, words: [u64; 4]) -> [u64; 4] {
         let head = words[0];
         let op = head & 0xff;
         let arg = (head >> 8) & 0xffff_ffff;
         let len = ((head >> 40) & 0xff) as usize;
         self.served = self.served.saturating_add(1);
-        match op {
+        let mutates = matches!(op, OP_WRITE | OP_TRUNC | OP_MKDIR | OP_RM | OP_MV | OP_LN);
+        let audit = self.is_audit_path();
+        let fs = server.fs_mut();
+        let reply = match op {
             OP_PATH => self.load_path(&words, len),
             OP_LS => self.ls(fs, arg as usize),
             OP_CAT => self.cat(fs, arg as usize),
@@ -990,7 +1003,13 @@ impl Svc {
             OP_FSCK => self.fsck(fs),
             OP_STATFS => self.statfs(fs),
             _ => self.fail(FsError::Invalid),
+        };
+        // `ST_OK` thành công; bão hoà; đột biến `/audit.log` (ghi/truncate) không kích reload.
+        let audit_write = audit && matches!(op, OP_WRITE | OP_TRUNC);
+        if mutates && !audit_write && reply[0] & 0xff == ST_OK {
+            server.bump_generation();
         }
+        reply
     }
 
     /// Nối tối đa `len` B của tên từ 3 MR word vào buffer: `len == 0` = **bắt đầu mới**.
@@ -1722,7 +1741,7 @@ fn rt_main() {
             }
             (raw, mr)
         } else {
-            let reply = svc.request(FS.get_mut().fs_mut(), words);
+            let reply = svc.request(FS.get_mut(), words);
             let len = reply_len(&reply);
             (info(FS_REPLY as u32, 0, false, len), reply)
         };

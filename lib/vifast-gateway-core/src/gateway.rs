@@ -275,6 +275,22 @@ impl<B: AppBackend> Gateway<B> {
     /// cho client đã attach. `seq` vẫn do gateway cấp nên client không thấy hở.
     pub fn with_tree(&mut self, f: impl FnOnce(&mut TreeStore)) -> Vec<Delivery> {
         f(&mut self.tree);
+        self.drain_tree_mutations()
+    }
+
+    /// **`KT-843`** (`DM-06`) — như [`with_tree`](Self::with_tree) nhưng cho **backend** sửa cây
+    /// (refresh danh sách Files khi generation đổi) trong cùng một lượt drain `Mutation`:
+    /// Web/Remote nhận `Upsert`/`Remove`, Local (suppress) đọc thẳng cây như cũ.
+    pub fn with_backend_and_tree(
+        &mut self,
+        f: impl FnOnce(&mut B, &mut TreeStore),
+    ) -> Vec<Delivery> {
+        f(&mut self.backend, &mut self.tree);
+        self.drain_tree_mutations()
+    }
+
+    /// Drain `Mutation` mà tầng ngoài/backend vừa đẩy vào `TreeStore` → `Delivery` có `seq`.
+    fn drain_tree_mutations(&mut self) -> Vec<Delivery> {
         let muts = self.tree.drain_mutations();
         let mut out = Vec::new();
         for m in muts {

@@ -756,3 +756,90 @@ fn open_la_o_creat_va_tep_moi_rong() {
     assert_eq!(err_code(server.open(1, b"relative")), 5);
     assert_eq!(err_code(server.open(1, b"")), 5);
 }
+
+// ---------------------------------------------------------------------------------------------
+// 12) **`KT-843`** (`DM-06`) — generation counter trong `FsServer` (chỉ đọc ở method append-only)
+// ---------------------------------------------------------------------------------------------
+
+/// Đột biến thành công ⇒ `generation()` tăng; đọc/stat/readdir/sync/close/đột biến lỗi ⇒ không
+/// tăng; ghi `/audit.log` (tạo/ghi/same-size/truncate qua close) ⇒ **không** tăng; ghi đè **cùng
+/// kích thước** tệp thường ⇒ tăng (lý do `readdir`+`stat` không đủ cho DM-06).
+#[test]
+fn kt843_generation_counter_tang_dung_dot_bien_va_tru_audit() {
+    let mut server = fresh();
+    assert_eq!(server.generation(), 1, "mount khởi tạo 1");
+
+    // open tạo tệp ⇒ +1; write ⇒ +1; ghi đè cùng 5 B ⇒ +1.
+    let fd = open(&mut server, 1, b"/a.txt");
+    assert_eq!(server.generation(), 2, "open O_CREAT tạo tệp");
+    write_all(&mut server, 1, fd, 0, b"hello");
+    assert_eq!(server.generation(), 3, "write lần đầu");
+    write_all(&mut server, 1, fd, 0, b"world");
+    assert_eq!(server.generation(), 4, "ghi đè cùng kích thước 5 B");
+    let mut data = [0u8; 5];
+    assert_eq!(ok_value(server.read(1, fd, 0, 5, &mut data)), 5);
+    assert_eq!(&data, b"world");
+    assert_eq!(server.generation(), 4, "read không tăng");
+    let mut info = [0u8; STAT_BYTES];
+    assert_eq!(ok_value(server.stat(1, fd, &mut info)), KIND_FILE);
+    assert_eq!(server.generation(), 4, "stat không tăng");
+    let dir = open(&mut server, 1, b"/");
+    assert_eq!(ok_value(server.stat(1, dir, &mut info)), KIND_DIR);
+    assert_eq!(server.generation(), 4, "open thư mục có sẵn không tăng");
+    let mut names = [0u8; MAX_NAME];
+    let _ = server.readdir(1, dir, 0, &mut names);
+    assert_eq!(server.generation(), 4, "readdir không tăng");
+    assert_eq!(ok_value(server.sync(1, fd)), 0);
+    assert_eq!(server.generation(), 4, "sync không tăng");
+    assert_eq!(ok_value(server.close(1, fd)), 0);
+    assert_eq!(server.generation(), 4, "close không tăng");
+    let fd = open(&mut server, 1, b"/a.txt");
+    assert_eq!(server.generation(), 4, "open tệp đã có không tăng");
+    write_all(&mut server, 1, fd, 0, b"again");
+
+    // mkdir tạo mới +1; mkdir idempotent không tăng; rename +1; unlink +1; link +1.
+    let before_mkdir = server.generation();
+    assert_eq!(ok_value(server.mkdir(b"/d")), 0);
+    assert_eq!(server.generation(), before_mkdir + 1, "mkdir tạo mới");
+    assert_eq!(ok_value(server.mkdir(b"/d")), 0);
+    assert_eq!(server.generation(), before_mkdir + 1, "mkdir idempotent");
+    // Tạo tệp nguồn cho rename/link (open O_CREAT + write = +2).
+    let src = open(&mut server, 1, b"/c.txt");
+    write_all(&mut server, 1, src, 0, b"x");
+    let g = server.generation();
+    assert_eq!(ok_value(server.rename(b"/c.txt", b"/b.txt")), 0);
+    assert_eq!(server.generation(), g + 1, "rename");
+    let target = open(&mut server, 1, b"/b.txt");
+    let g = server.generation();
+    assert_eq!(ok_value(server.link(b"/b.txt", b"/d.txt")), 0);
+    assert_eq!(server.generation(), g + 1, "link");
+    let g = server.generation();
+    assert_eq!(ok_value(server.unlink(b"/d.txt")), 0);
+    assert_eq!(server.generation(), g + 1, "unlink");
+
+    // Đột biến lỗi ⇒ không tăng (unlink thiếu, rename thiếu, mkdir chồng tệp).
+    let g = server.generation();
+    assert_eq!(err_code(server.unlink(b"/khong-co")), 8);
+    assert_eq!(err_code(server.rename(b"/khong-co", b"/khac")), 8);
+    assert_eq!(err_code(server.mkdir(b"/b.txt")), 7);
+    assert_eq!(server.generation(), g, "đột biến lỗi không tăng");
+
+    // `/audit.log`: open tạo mới, ghi, ghi đè cùng kích thước, sync, close, mở lại ⇒ **0 tăng**.
+    let g = server.generation();
+    let audit = open(&mut server, 1, b"/audit.log");
+    assert_eq!(server.generation(), g, "tạo /audit.log không tăng");
+    write_all(&mut server, 1, audit, 0, b"secret");
+    assert_eq!(server.generation(), g, "ghi /audit.log không tăng");
+    write_all(&mut server, 1, audit, 0, b"SECRET");
+    assert_eq!(server.generation(), g, "ghi đè cùng kích thước /audit.log không tăng");
+    assert_eq!(ok_value(server.sync(1, audit)), 0);
+    assert_eq!(ok_value(server.close(1, audit)), 0);
+    let audit_again = open(&mut server, 1, b"/audit.log");
+    assert_eq!(server.generation(), g, "mở lại /audit.log không tăng");
+    assert!(audit_again > 0);
+    assert_eq!(&data, b"world");
+
+    // Tệp thường vẫn tăng sau các lần ghi audit (watcher không chết).
+    write_all(&mut server, 1, target, 0, b"z");
+    assert_eq!(server.generation(), g + 1, "tệp thường vẫn +1 sau audit");
+}

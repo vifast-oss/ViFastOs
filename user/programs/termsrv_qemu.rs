@@ -506,6 +506,11 @@ struct Tablet {
     pointer: PointerState,
 }
 
+/// **`KT-843`** (`DM-06`) — nhịp poll **thưa** `generation()` của Files: 5 tick × 10 Hz = 500 ms
+/// `[TK]` (1 IPC/lần; gen không đổi ⇒ 0 list_root/0 alloc). Không poll mỗi vòng serve.
+#[cfg(desktop_gpu)]
+const FILES_POLL_TICKS: u64 = 5;
+
 #[cfg(desktop_gpu)]
 struct Desktop {
     gpu: GpuSrv,
@@ -543,6 +548,11 @@ struct Desktop {
     /// `Box` để `Desktop` (đã `Box`) không phình theo struct tablet; đo ready heap `desktop.sh`:
     /// 15.200 B (có/không tablet như nhau — phần cấp sẵn nằm trong đệm tĩnh/runtime).
     tablet: Option<Box<Tablet>>,
+    /// **`KT-843`** — gen Files đổi nhưng marker `# [UIGW] files refresh gen=… n=…` chưa in
+    /// (chờ `serial_line_open` đóng để không cắt dòng text shell).
+    files_refresh_pending: Option<u64>,
+    /// **`KT-843`** — tick 10 Hz kế tiếp được phép poll `generation()` (thưa, `FILES_POLL_TICKS`).
+    next_files_poll_tick: u64,
 }
 
 /// `Frame.Map` một cap `Frame` 2 MiB BAR (khuôn `gpukey_qemu::map_bar_frame`).
@@ -844,6 +854,8 @@ impl Desktop {
                 Some(domain) => domain as i64,
                 None => -1,
             },
+            files_refresh_pending: None,
+            next_files_poll_tick: 0,
         });
         // KT-831: seed terminal text + phát snapshot gateway ban đầu ra serial (COBS).
         desktop.append_term_text(b"ViFast desktop\n");
@@ -1002,10 +1014,19 @@ impl Desktop {
         }
         // Chỉ in stats khi có hoạt động thật (khung/marker/audit/lease/pending đổi) — tránh
         // spam mỗi vòng poll (hàng chục nghìn dòng) và tránh cắt dòng text shell.
-        let activity = emitted
+        let mut activity = emitted
             || self.gw.audit_len() != audit_before
             || self.lease_printed != lease_before
             || self.pending_printed != pending_before;
+        // **`KT-843`** (`DM-06`) — marker gen Files đổi (in sau khung COBS + newline; 0 alloc).
+        if let Some(generation) = self.files_refresh_pending.take() {
+            uigw_line!(
+                "files refresh gen={} n={}",
+                generation,
+                self.file_count()
+            );
+            activity = true;
+        }
         if activity {
             self.emit_stats();
         }
@@ -1168,8 +1189,16 @@ impl Desktop {
     fn poll_gateway(&mut self) {
         let r = syscall7(SYS_CLOCK_READ, 0, 0, 0, 0, 0, 0);
         if r[0] == 0 {
+            let tick = r[1] / 100_000_000;
             // `LEASE_TTL=150` tick × 10 Hz = 15 s.
-            self.gw.tick(r[1] / 100_000_000);
+            self.gw.tick(tick);
+            // **`KT-843`** — poll `generation()` thưa (1 IPC); chỉ refresh khi gen đổi.
+            if tick >= self.next_files_poll_tick {
+                self.next_files_poll_tick = tick.saturating_add(FILES_POLL_TICKS);
+                if let Some(generation) = self.gw.poll_files_generation() {
+                    self.files_refresh_pending = Some(generation);
+                }
+            }
         }
         self.flush_terminal_to_gateway();
         self.flush_gateway_out();

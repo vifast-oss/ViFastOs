@@ -75,6 +75,9 @@ struct Slot {
     ino: u16,
     /// `kind` của inode lúc `open` (`INODE_DIR` ⇒ `readdir` hợp lệ).
     kind: u8,
+    /// **`KT-843`** — fd của `/audit.log` (kênh audit hệ thống): ghi vào đây **không** tăng
+    /// `root_gen` để không kích vòng reload Files (audit.log bị ẩn khỏi panel).
+    audit: bool,
 }
 
 impl Slot {
@@ -83,6 +86,7 @@ impl Slot {
         badge: 0,
         ino: 0,
         kind: 0,
+        audit: false,
     };
 }
 
@@ -92,6 +96,10 @@ pub struct FsServer<D: BlockDev> {
     fds: [Slot; MAX_FDS],
     ops: u64,
     opened: u64,
+    /// **`KT-843`** (`DM-06`) — thế hệ cây tệp trong bộ nhớ (khởi tạo 1, +1 sau mỗi đột biến
+    /// thành công, **trừ** ghi `/audit.log`). Trả qua method append-only `generation` của
+    /// `fs.vidl`; UI poll thưa để tự cập nhật panel Files (Native & Web).
+    root_gen: u64,
 }
 
 impl<D: BlockDev> FsServer<D> {
@@ -116,6 +124,7 @@ impl<D: BlockDev> FsServer<D> {
             fds: [Slot::FREE; MAX_FDS],
             ops: 0,
             opened: 0,
+            root_gen: 1,
         })
     }
 
@@ -139,6 +148,7 @@ impl<D: BlockDev> FsServer<D> {
             fds: [Slot::FREE; MAX_FDS],
             ops: 0,
             opened: 0,
+            root_gen: 1,
         }
     }
 
@@ -155,6 +165,18 @@ impl<D: BlockDev> FsServer<D> {
     /// Số lần `open` thành công (evidence `# fs: opened=…`).
     pub const fn opened(&self) -> u64 {
         self.opened
+    }
+
+    /// **`KT-843`** — thế hệ cây tệp hiện tại (chỉ đọc; `1` lúc mount). Tăng sau mỗi đột biến
+    /// thành công qua `fs.vidl` (và đường legacy của shell — `fs_qemu` gọi [`Self::bump_generation`]).
+    pub const fn generation(&self) -> u64 {
+        self.root_gen
+    }
+
+    /// **`KT-843`** — ghi nhận một đột biến cây tệp **thành công** (đường legacy `OP_*` của
+    /// `fs_qemu` gọi sau khi `Svc` trả `ST_OK`). Bão hoà, không panic.
+    pub fn bump_generation(&mut self) {
+        self.root_gen = self.root_gen.saturating_add(1);
     }
 
     /// Số fd đang mở — đọc **từ bảng**, không phải bộ đếm (bất biến kiểm được).
@@ -185,13 +207,18 @@ impl<D: BlockDev> FsServer<D> {
             Ok(path) => path,
             Err(reply) => return reply,
         };
+        let audit = path == b"/audit.log";
+        let mut created = false;
         let ino = match self.fs.lookup(path, SERVER_UID) {
             Ok(ino) => ino,
             Err(FsError::NotFound) => {
                 // O_CREAT: chưa có ⇒ tạo tệp thường. `Exists` chỉ xảy ra khi đua (không có đa
                 // luồng trong server) — vẫn xử lý bằng `lookup` thay vì lỗi mù.
                 match self.fs.create(path, SERVER_UID, INODE_FILE) {
-                    Ok(ino) => ino,
+                    Ok(ino) => {
+                        created = true;
+                        ino
+                    }
                     Err(FsError::Exists) => match self.fs.lookup(path, SERVER_UID) {
                         Ok(ino) => ino,
                         Err(error) => return status::err(error),
@@ -201,6 +228,10 @@ impl<D: BlockDev> FsServer<D> {
             }
             Err(error) => return status::err(error),
         };
+        // Tạo tệp mới là đột biến cây tệp — trừ `/audit.log` (kênh audit hệ thống).
+        if created && !audit {
+            self.bump_generation();
+        }
         let kind = match self.fs.info(ino) {
             Ok(info) => info.kind,
             Err(error) => return status::err(error),
@@ -214,6 +245,7 @@ impl<D: BlockDev> FsServer<D> {
             badge: caller,
             ino,
             kind,
+            audit,
         };
         self.opened = self.opened.saturating_add(1);
         status::ok(fd_of(index))
@@ -260,13 +292,18 @@ impl<D: BlockDev> FsServer<D> {
             Ok(offset) => offset,
             Err(_) => return status::err_code(ABI_INVALID_ARGUMENT),
         };
-        match self
+        let reply = match self
             .fs
             .write(slot.ino, offset, &buf[..len as usize], SERVER_UID)
         {
             Ok(count) => status::ok(count as u32),
             Err(error) => status::err(error),
+        };
+        // Ghi đè (kể cả cùng kích thước) là đột biến — trừ ghi `/audit.log`.
+        if status::status(reply) == status::OK && len > 0 && !slot.audit {
+            self.bump_generation();
         }
+        reply
     }
 
     /// `close(fd)` → `OK`; fd không còn hiệu lực (dùng lại ⇒ `InvalidCapability` (1)).
@@ -300,7 +337,10 @@ impl<D: BlockDev> FsServer<D> {
                 Err(error) => status::err(error),
             },
             Err(FsError::NotFound) => match self.fs.mkdir(path, SERVER_UID) {
-                Ok(_) => status::ok(0),
+                Ok(_) => {
+                    self.bump_generation();
+                    status::ok(0)
+                }
                 Err(error) => status::err(error),
             },
             Err(error) => status::err(error),
@@ -315,7 +355,10 @@ impl<D: BlockDev> FsServer<D> {
             Err(reply) => return reply,
         };
         match self.fs.unlink(path, SERVER_UID) {
-            Ok(()) => status::ok(0),
+            Ok(()) => {
+                self.bump_generation();
+                status::ok(0)
+            }
             Err(error) => status::err(error),
         }
     }
@@ -333,7 +376,10 @@ impl<D: BlockDev> FsServer<D> {
             Err(reply) => return reply,
         };
         match self.fs.rename(old, new, SERVER_UID) {
-            Ok(()) => status::ok(0),
+            Ok(()) => {
+                self.bump_generation();
+                status::ok(0)
+            }
             Err(error) => status::err(error),
         }
     }
@@ -421,7 +467,10 @@ impl<D: BlockDev> FsServer<D> {
             Err(reply) => return reply,
         };
         match self.fs.link(target, new_path, SERVER_UID) {
-            Ok(()) => status::ok(0),
+            Ok(()) => {
+                self.bump_generation();
+                status::ok(0)
+            }
             Err(error) => status::err(error),
         }
     }
