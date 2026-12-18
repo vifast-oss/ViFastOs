@@ -430,7 +430,7 @@ main() {
 
     # ---- checks 2..15: driver Node (WS thật + monitor sendkey + serial log) -------------
     "$NODE" "$HERE/lib/desktop_ws.js" \
-        --url "ws://127.0.0.1:${HTTP_PORT}/ws" \
+        --url "ws://127.0.0.1:${HTTP_PORT}/ws?role=agent&id=1" \
         --serial "$SERIAL_LOG" \
         --monitor "$SOCK" \
         --proto "$V2_ROOT/tools/vifast-uigw/web/proto.js" \

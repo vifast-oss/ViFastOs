@@ -81,3 +81,6 @@ pub mod tcp_server;
 pub mod udp;
 /// **KT-335b** UDP send/recv/echo dùng chung 3 arch.
 pub mod udp_client;
+/// **KT-846a** WebSocket RFC 6455 + HTTP/1.1 Upgrade — codec `no_std` 0-alloc (SHA-1/Base64,
+/// phân tích Upgrade, sinh 101, khung Text/Binary/Close/Ping/Pong, phân mảnh/UTF-8).
+pub mod ws;

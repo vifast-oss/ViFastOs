@@ -355,7 +355,7 @@ PY
 
     # ---- checks 2..5: driver Node (2 WS client + helper SIGKILL + serial log) -----------
     "$NODE" "$HERE/lib/desktop_lease.js" \
-        --url "ws://127.0.0.1:${HTTP_PORT}/ws" \
+        --url "ws://127.0.0.1:${HTTP_PORT}/ws?role=agent&id=1" \
         --serial "$SERIAL_LOG" \
         --proto "$V2_ROOT/tools/vifast-uigw/web/proto.js" \
         >"$DRIVER_OUT" 2>"$DRIVER_ERR" &

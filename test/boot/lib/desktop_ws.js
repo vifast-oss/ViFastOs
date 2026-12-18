@@ -14,7 +14,7 @@
 // Exit 0 khi mọi check 2..15 xanh; 1 khi có check đỏ.
 //
 // Dùng:
-//   node test/boot/lib/desktop_ws.js --url ws://127.0.0.1:PORT/ws --serial SERIAL_LOG \
+//   node test/boot/lib/desktop_ws.js --url "ws://127.0.0.1:PORT/ws?role=agent&id=1" --serial SERIAL_LOG \
 //     --monitor MONITOR_SOCK --proto tools/vifast-uigw/web/proto.js --qemu-pid PID
 'use strict';
 
@@ -24,7 +24,7 @@ const path = require('path');
 
 function usage() {
   process.stderr.write(
-    'dùng: desktop_ws.js --url ws://HOST:PORT/ws --serial <serial-log> --monitor <hmp-sock> ' +
+    'dùng: desktop_ws.js --url "ws://HOST:PORT/ws?role=agent&id=1" --serial <serial-log> --monitor <hmp-sock> ' +
       '--proto <web/proto.js> --qemu-pid <pid>\n'
   );
 }
