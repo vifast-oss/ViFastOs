@@ -12,9 +12,9 @@
 use vifast_net::ws::{
     accept_key, base64_encode_into, base64_encoded_len, close_payload_code, encode_close,
     encode_frame, encode_frame_fin, encoded_frame_len, parse_http_request, sha1,
-    write_switching_protocols, Frame, FrameError, HttpError, MaskPolicy, MessageKind,
-    MessageState, Opcode, Sha1, StreamDecoder, CLOSE_INVALID_PAYLOAD, CLOSE_MESSAGE_TOO_BIG,
-    CLOSE_NORMAL, CLOSE_PROTOCOL_ERROR, MAX_HTTP_HEADER,
+    write_switching_protocols, Frame, FrameError, HttpError, MaskPolicy, MessageKind, MessageState,
+    Opcode, Sha1, StreamDecoder, CLOSE_INVALID_PAYLOAD, CLOSE_MESSAGE_TOO_BIG, CLOSE_NORMAL,
+    CLOSE_PROTOCOL_ERROR, MAX_HTTP_HEADER,
 };
 
 const RFC_KEY: &str = "dGhlIHNhbXBsZSBub25jZQ==";
@@ -58,11 +58,7 @@ fn raw_frame(fin: bool, rsv: u8, opcode: u8, mask: Option<[u8; 4]>, payload: &[u
 type Got = (bool, Opcode, Vec<u8>);
 
 /// Giải toàn bộ khung trong `wire` bằng bộ đệm lớn (#[allow] không cần: test host có `std`).
-fn decode_all(
-    wire: &[u8],
-    policy: MaskPolicy,
-    max_payload: usize,
-) -> Result<Vec<Got>, FrameError> {
+fn decode_all(wire: &[u8], policy: MaskPolicy, max_payload: usize) -> Result<Vec<Got>, FrameError> {
     let mut buf = vec![0u8; wire.len() + 32];
     let mut dec = StreamDecoder::new(&mut buf, policy, max_payload);
     let pushed = dec.push(wire);
@@ -77,10 +73,7 @@ fn decode_all(
 #[test]
 fn sha1_vectors_and_streaming_equivalence() {
     // FIPS 180-4 / RFC 3174 vectors.
-    assert_eq!(
-        hex(&sha1(b"")),
-        "da39a3ee5e6b4b0d3255bfef95601890afd80709"
-    );
+    assert_eq!(hex(&sha1(b"")), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
     assert_eq!(
         hex(&sha1(b"abc")),
         "a9993e364706816aba3e25717850c26c9cd0d89d"
@@ -91,7 +84,9 @@ fn sha1_vectors_and_streaming_equivalence() {
     );
     // Streaming phải khớp một-lần ở mọi biên đệm 64 B (55/56/57, 63/64/65, 119/120).
     let data: Vec<u8> = (0..1000u32).map(|i| (i * 37 + 11) as u8).collect();
-    for len in [0usize, 1, 2, 55, 56, 57, 63, 64, 65, 119, 120, 127, 128, 129, 1000] {
+    for len in [
+        0usize, 1, 2, 55, 56, 57, 63, 64, 65, 119, 120, 127, 128, 129, 1000,
+    ] {
         let d = &data[..len];
         let one_shot = sha1(d);
         for step in [1usize, 3, 7, 61] {
@@ -99,7 +94,11 @@ fn sha1_vectors_and_streaming_equivalence() {
             for chunk in d.chunks(step) {
                 h.update(chunk);
             }
-            assert_eq!(h.finalize(), one_shot, "streaming lệch: len={len} step={step}");
+            assert_eq!(
+                h.finalize(),
+                one_shot,
+                "streaming lệch: len={len} step={step}"
+            );
         }
     }
 }
@@ -263,7 +262,7 @@ fn http_upgrade_rejects_missing_or_bad_fields() {
     ];
     for (text, want) in cases {
         let got = match parse_http_request(text.as_bytes()) {
-            Ok(req) => req.validate_upgrade().map(|_| ()).map_err(|e| e),
+            Ok(req) => req.validate_upgrade().map(|_| ()),
             Err(e) => Err(e),
         };
         assert_eq!(got, Err(want), "ca xấu: {text:?}");
@@ -272,14 +271,20 @@ fn http_upgrade_rejects_missing_or_bad_fields() {
     let mut bad_utf8 = b"GET /ws HTTP/1.1\r\nX: ".to_vec();
     bad_utf8.extend_from_slice(&[0xff, 0xfe]);
     bad_utf8.extend_from_slice(b"\r\n\r\n");
-    assert_eq!(parse_http_request(&bad_utf8).err(), Some(HttpError::BadRequest));
+    assert_eq!(
+        parse_http_request(&bad_utf8).err(),
+        Some(HttpError::BadRequest)
+    );
     // Vượt trần header ⇒ TooLarge; đúng trần chưa có kết thúc vẫn TooLarge.
     let mut big = b"GET /ws HTTP/1.1\r\nX: ".to_vec();
     big.resize(MAX_HTTP_HEADER + 1, b'a');
     assert_eq!(parse_http_request(&big).err(), Some(HttpError::TooLarge));
     let mut at_limit = b"GET /ws HTTP/1.1\r\nX: ".to_vec();
     at_limit.resize(MAX_HTTP_HEADER, b'a');
-    assert_eq!(parse_http_request(&at_limit).err(), Some(HttpError::TooLarge));
+    assert_eq!(
+        parse_http_request(&at_limit).err(),
+        Some(HttpError::TooLarge)
+    );
 }
 
 // ================================================================ Khung
@@ -361,7 +366,9 @@ fn control_frames_roundtrip_and_close_payload() {
             "mã close {bad_code} phải bị từ chối"
         );
     }
-    for ok_code in [1000u16, 1001, 1002, 1003, 1007, 1008, 1009, 1010, 1011, 3000, 4999] {
+    for ok_code in [
+        1000u16, 1001, 1002, 1003, 1007, 1008, 1009, 1010, 1011, 3000, 4999,
+    ] {
         assert_eq!(
             close_payload_code(&ok_code.to_be_bytes()),
             Ok(Some(ok_code)),
@@ -397,7 +404,12 @@ fn control_frames_roundtrip_and_close_payload() {
         Err(FrameError::ControlTooLarge)
     );
     let n = encode_close(Some(1000), &"x".repeat(123), None, &mut out).unwrap();
-    assert_eq!(decode_all(&out[..n], MaskPolicy::Forbid, 1024).unwrap().len(), 1);
+    assert_eq!(
+        decode_all(&out[..n], MaskPolicy::Forbid, 1024)
+            .unwrap()
+            .len(),
+        1
+    );
 
     let n = encode_frame(Opcode::Ping, b"pp", Some([9, 9, 9, 9]), &mut out).unwrap();
     let got = decode_all(&out[..n], MaskPolicy::Require, 1024).unwrap();
@@ -474,13 +486,15 @@ fn decoder_push_respects_buffer_capacity() {
     let mut dec = StreamDecoder::new(&mut buf, MaskPolicy::Forbid, 1024);
     assert_eq!(dec.push(&wire), 10, "chỉ nhận phần vừa đệm");
     let mut got = Vec::new();
-    dec.drain(|f: Frame<'_>| got.push(f.payload.to_vec())).unwrap();
+    dec.drain(|f: Frame<'_>| got.push(f.payload.to_vec()))
+        .unwrap();
     assert_eq!(got, vec![b"12345".to_vec()]);
     assert_eq!(dec.buffered(), 3);
     assert_eq!(dec.free(), 7);
     assert_eq!(dec.push(&wire[10..]), 5, "nhận nốt sau khi giải khung 1");
     let mut rest = Vec::new();
-    dec.drain(|f: Frame<'_>| rest.push(f.payload.to_vec())).unwrap();
+    dec.drain(|f: Frame<'_>| rest.push(f.payload.to_vec()))
+        .unwrap();
     assert_eq!(rest, vec![b"abcdef".to_vec()]);
     assert_eq!(dec.buffered(), 0);
 
@@ -627,10 +641,16 @@ fn message_state_fragmentation_and_utf8_across_frames() {
     let bytes = text.as_bytes();
     let mut out = [0u8; 64];
     let mut wire = Vec::new();
-    let n = encode_frame_fin(false, Opcode::Text, &bytes[..2], Some([1, 2, 3, 4]), &mut out)
-        .unwrap();
+    let n = encode_frame_fin(
+        false,
+        Opcode::Text,
+        &bytes[..2],
+        Some([1, 2, 3, 4]),
+        &mut out,
+    )
+    .unwrap();
     wire.extend_from_slice(&out[..n]);
-    let n = encode_frame(true, Opcode::Ping, b"p", Some([1, 2, 3, 4]), &mut out).unwrap();
+    let n = encode_frame(Opcode::Ping, b"p", Some([1, 2, 3, 4]), &mut out).unwrap();
     wire.extend_from_slice(&out[..n]);
     let n = encode_frame_fin(
         false,
@@ -658,14 +678,13 @@ fn message_state_fragmentation_and_utf8_across_frames() {
     let mut assembled = Vec::new();
     let mut completions = Vec::new();
     dec.drain(|f: Frame<'_>| {
-        assembled.extend_from_slice(f.payload);
+        if !f.opcode.is_control() {
+            assembled.extend_from_slice(f.payload);
+        }
         completions.push(state.on_frame(&f).expect("khung hợp lệ"));
     })
     .unwrap();
-    assert_eq!(
-        completions,
-        vec![None, None, None, Some(MessageKind::Text)]
-    );
+    assert_eq!(completions, vec![None, None, None, Some(MessageKind::Text)]);
     assert_eq!(assembled, bytes);
     assert_eq!(state.in_progress(), None);
 
@@ -702,7 +721,7 @@ fn message_state_fragmentation_and_utf8_across_frames() {
     let tail = Frame {
         fin: true,
         opcode: Opcode::Continuation,
-        payload: b"cd",
+        payload: b"cde",
     };
     assert_eq!(st.on_frame(&tail), Err(FrameError::MessageTooBig));
     // Text không phải UTF-8 ⇒ 1007; UTF-8 bị cắt ngang rồi hết khung ⇒ 1007.
@@ -734,7 +753,10 @@ fn message_state_fragmentation_and_utf8_across_frames() {
         payload: &[0xff, 0xfe],
     };
     assert_eq!(st.on_frame(&bin), Ok(Some(MessageKind::Binary)));
-    assert_eq!(st.on_frame(&empty_final), Err(FrameError::UnexpectedContinuation));
+    assert_eq!(
+        st.on_frame(&empty_final),
+        Err(FrameError::UnexpectedContinuation)
+    );
 }
 
 /// 0 cấp phát: crate `vifast-net` là `#![no_std]` **không** `extern crate alloc`; kiểm tĩnh thêm
