@@ -162,5 +162,5 @@ fn relay_chi_nhan_remote_agent_va_tu_choi_local_role_la_truoc_upgrade() {
 
     stop.store(true, Ordering::Relaxed);
     drop(guard);
-    let _ = serial_thread.join();
+    serial_thread.join().expect("serial thread join");
 }
