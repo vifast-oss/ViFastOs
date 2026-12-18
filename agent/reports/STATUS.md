@@ -7,17 +7,13 @@
 - nguồn số đo: khối `scope=` bên dưới, trích nguyên văn từ log tóm tắt của chính lần chạy
   (`agent/JOURNAL/nightly/<run-id>/summary.log`); commit log cùng tệp này.
 
-```text scope=nightly/nightly-20261218-164621-66211e00/summary.log
-# nightly run=nightly-20261218-164621-66211e00 head=66211e00 dirty=0
-# flags=--soak (profile=mặc định (4 bước KT-348, trước KT-347b); N=1000/1000/600/600; runs=3)
-# started=2026-12-18T16:46:21Z ended=2026-12-18T17:12:02Z
-# step=soak rc=0 wall_ms=166000 label=Soak riscv64 ảnh sản phẩm (N=1000 × 3 luồng) log=step-1-soak.log
-# step=soak rc=0 wall_ms=355000 label=Soak aarch64 ảnh sản phẩm (N=1000 × 3 luồng) log=step-2-soak.log
-# step=soak rc=0 wall_ms=499000 label=Soak x86_64 ảnh sản phẩm (N=600 × 3 luồng) log=step-3-soak.log
-# step=soak rc=0 wall_ms=498000 label=Soak x86_64 -cpu max ảnh sản phẩm (N=600 × 3 luồng) log=step-4-soak.log
-# step=product rc=0 wall_ms=8000 label=Ảnh sản phẩm aarch64 (boot thật + ca âm) log=step-5-product.log
-# step=product rc=0 wall_ms=7000 label=Ảnh sản phẩm x86_64 (boot thật + ca âm) log=step-6-product.log
-# step=product rc=0 wall_ms=8000 label=pmemsave-ring (ring đã pmemsave, ca âm) log=step-7-product.log
-# build: algo=kt134-v6 inputs=8ee0838fbf7af8c6 dirty=0
+```text scope=nightly/nightly-20261218-185835-0020f5d3/summary.log
+# nightly run=nightly-20261218-185835-0020f5d3 head=0020f5d3 dirty=0
+# flags=--core (Mức D-Core: L1-full + Miri + đột biến --jobs 1; KHÔNG soak/ảnh sản phẩm — D2-322)
+# started=2026-12-18T18:58:35Z ended=2026-12-18T20:08:17Z
+# step=l1 rc=0 wall_ms=560000 label=L1-full (hợp đồng K6: 100.000 seed × smp 1,2,4,8 = 400.000) log=step-1-l1.log
+# step=miri rc=0 wall_ms=764000 label=Miri (tập chọn KT-17/KT-23..KT-43, D2-47(a)) log=step-2-miri.log
+# step=mutation rc=0 wall_ms=2858000 label=Đột biến (`v2 mutants --all --jobs 1`: 41 mục = selfbreak + 40 đột biến / 60 khai báo đã thay thế, §9.9) log=step-3-mutation.log
+# build: algo=kt134-v6 inputs=c34cd7bb474f8477 dirty=0
 # result=PASS
 ```
