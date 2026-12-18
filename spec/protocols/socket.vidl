@@ -47,3 +47,19 @@ method poll
 method close
   param handle u32
   returns u32
+
+# client -> server: biến phiên TCP `handle` (đang Opened) thành listener trên `port` với
+# `backlog` (kẹp về trần `MAX_SYN_BACKLOG` của netsrv); trả status (0 = OK).
+# `port` 1..=65535, `backlog` >= 1; trùng cổng giữa các listener ⇒ Busy (14).
+method listen
+  param handle u32
+  param port u32
+  param backlog u32
+  returns u32
+
+# client -> server: nhận kết nối đã Established từ listener `handle` (non-blocking); trả
+# `status | (new_handle << 8)` — status 0, value 0 khi hàng chờ rỗng (không có mã END riêng).
+# Bảng phiên đầy ⇒ Busy (14), kết nối không bị pop khỏi hàng chờ.
+method accept
+  param handle u32
+  returns u32

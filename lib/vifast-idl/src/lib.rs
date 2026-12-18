@@ -329,21 +329,43 @@ mod tests {
     fn stub_spec_protocols_sinh_tu_spec_protocols() {
         // **D2-242 nhóm 4C + 6A**: ba IDL mới nằm ở `spec/protocols/` và sinh stub riêng.
         assert_eq!(socket::IFACE_NAME, "socket");
-        assert_eq!(socket::METHOD_COUNT, 6);
+        // **KT-844b** (`DM-07`) — append `listen` (id 6) + `accept` (id 7): 6 id cũ giữ nguyên.
+        assert_eq!(socket::METHOD_COUNT, 8);
         assert_eq!(socket::METHOD_OPEN, 0);
         assert_eq!(socket::METHOD_CONNECT, 1);
         assert_eq!(socket::METHOD_SEND, 2);
         assert_eq!(socket::METHOD_RECV, 3);
         assert_eq!(socket::METHOD_POLL, 4);
         assert_eq!(socket::METHOD_CLOSE, 5);
+        assert_eq!(socket::METHOD_LISTEN, 6);
+        assert_eq!(socket::METHOD_ACCEPT, 7);
         assert_eq!(socket::cap_count(socket::METHOD_SEND), Some(1));
         assert_eq!(socket::cap_count(socket::METHOD_OPEN), Some(0));
         assert_eq!(socket::arity(socket::METHOD_POLL), Some(1));
+        assert_eq!(socket::arity(socket::METHOD_LISTEN), Some(3));
+        assert_eq!(socket::arity(socket::METHOD_ACCEPT), Some(1));
+        assert_eq!(socket::cap_count(socket::METHOD_LISTEN), Some(0));
+        assert_eq!(socket::cap_count(socket::METHOD_ACCEPT), Some(0));
         // `handle` là u32 do server cấp — decode giữ đúng kiểu.
         let (_info, mr) = socket::encode_open(0, 0);
         assert_eq!(
             socket::decode(socket::METHOD_OPEN, 2, &mr),
             Some(socket::Request::Open { proto: 0, flags: 0 })
+        );
+        // **KT-844b** — `listen(handle, port, backlog)` / `accept(handle)` roundtrip.
+        let (_info, mr) = socket::encode_listen(7, 45700, 4);
+        assert_eq!(
+            socket::decode(socket::METHOD_LISTEN, 3, &mr),
+            Some(socket::Request::Listen {
+                handle: 7,
+                port: 45700,
+                backlog: 4
+            })
+        );
+        let (_info, mr) = socket::encode_accept(7);
+        assert_eq!(
+            socket::decode(socket::METHOD_ACCEPT, 1, &mr),
+            Some(socket::Request::Accept { handle: 7 })
         );
 
         assert_eq!(meminfo::IFACE_NAME, "meminfo");
