@@ -128,6 +128,9 @@ step_desktop_actor_roles() { bash "$V2_ROOT/test/boot/desktop-actor-roles.sh"; }
 # tự accept/echo/close + listen lại cùng cổng + 2 kết nối đồng thời (backlog slirp). Tự dùng
 # `target-task/kt844b` riêng; ảnh `product-general`.
 step_net_listen() { bash "$V2_ROOT/test/boot/net-listen.sh"; }
+# **`KT-846b`** (`DM-07`) - WS /ws truc tiep trong guest (3 slot, role gate, da client)
+# qua socket.vidl; anh product-desktop + hostfwd 8080; tu dung target-task/kt846b rieng.
+step_guest_ws_direct() { bash "$V2_ROOT/test/boot/guest-ws-direct.sh"; }
 step_shell_ctrlc_red() { bash "$V2_ROOT/test/boot/shell-ctrlc.sh" --selftest; }
 # **`KT-831` A4** — e2e đồng bộ 2 chiều Native ↔ Web/Agent (15 checks): boot `product-desktop`
 # qua serial TCP + relay hub + WS Node; kiểm Policy/Confirm/Audit/Lease, delta reconnect, heap 64K.
