@@ -39,3 +39,4 @@ Thay vì vẽ giao diện cố định trong kernel hay ép mọi thứ qua mộ
 - Bản đồ mã nguồn: [`00-kien-truc-va-crate.md`](00-kien-truc-va-crate.md).
 - Lộ trình hiện tại: [`../ROADMAP.md`](../ROADMAP.md).
 - Lịch sử v1 → v2 (đã bỏ khỏi cây, `D2-372`): [`07-lich-su-v1-v2.md`](07-lich-su-v1-v2.md).
+- Lịch sử kế hoạch U1 → U3 & bài học vận hành: [`08-lich-su-u1-u3.md`](08-lich-su-u1-u3.md).

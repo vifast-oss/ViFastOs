@@ -10,7 +10,7 @@ Lộ trình lát dọc: [`../ROADMAP.md`](../ROADMAP.md). Nhu cầu kernel phát
 | [`lib/vifast-ui-proto`](../../lib/vifast-ui-proto/src/lib.rs) | `no_std + alloc` | Kiểu dữ liệu Semantic UI v1 (`Node`, `Role`, `Value`, `Action`, `Envelope`, `Event`, `RejectReason`), codec nhị phân LEB128/zigzag kiểm giới hạn trước cấp phát, khung **COBS** cho kênh serial, vector vàng `golden/v1.txt` |
 | [`lib/vifast-gateway-core`](../../lib/vifast-gateway-core/src/lib.rs) | `no_std + alloc` | State Store authoritative (`NodeId` ổn định, `version`), Event Log có `seq` liên tục (delta vs snapshot khi reconnect), **Writer Lease** + heartbeat/timeout, khử trùng `action_id` (idempotent), lạc quan `expected_version`, **Policy + Confirmation + Audit log**, trait `AppBackend`, bộ mô phỏng đa client tất định |
 | [`tools/vifast-uigw`](../../tools/vifast-uigw/src/main.rs) | `std` *(host)* | Máy chủ **hosted** (HTTP + WebSocket RFC 6455 thuần `std`), app mẫu (terminal + file manager giả), web UI DOM thuần (`web/index.html`, `web/proto.js`, `web/app.js`), và **agent CLI** thao tác cây + kiểm tra audit |
-| `user/uigw` *(dự kiến, pha G1)* | U-mode ViFastOs | Dịch vụ chạy cùng `vifast-gateway-core`, nối `procsrv`/`termsrv`/`fssrv` qua `.vidl` và xuất khung COBS ra kênh serial tới bridge host |
+| `user/uigw` | U-mode ViFastOs | Dịch vụ chạy cùng `vifast-gateway-core`, nối `procsrv`/`termsrv`/`fssrv` qua `.vidl` và xuất khung COBS ra kênh serial tới bridge host (đã vào `product-desktop`, `KT-831`) |
 
 ## 2. Bất biến bảo mật & đồng bộ
 
@@ -71,9 +71,22 @@ nợ harness 2-boot riêng có xoá là `KT-835b`. Không thêm rig `fsbridge` v
 slot/init page); client `fs.vidl` nằm trong tiến trình guest hiện có. Kế hoạch U4 (chuột `virtio-tablet`, Ctrl-C,
 Editor, watcher): [`agent/JOURNAL/ke-hoach-u4-20261218.md`](../../agent/JOURNAL/ke-hoach-u4-20261218.md) (`D2-376`).
 
+**U4 đã DONE (`D2-376`/`D2-378`)**: chuột `virtio-tablet` + renderer thường trú 0-heap (`KT-840`, `DM-15`), `Ctrl-C 0x03` (`KT-841a`),
+Editor 512 B + Clipboard 256 B (`KT-842`), generation counter `fssrv` + `fs.vidl` method 10 (`KT-843`, `DM-06`), harness xoá bền 2-boot
+(`KT-835b`). T2 113/113 `@1fb96a5f`, nightly core 3/3 `@82eda38a`, soak 7/7 `@03b4b7f6`. Giới hạn: Editor chỉ append+backspace,
+tệp >512 B từ chối, Local save không audit; Processes rỗng; chưa chuột phải/cuộn/kéo; không kill con foreground.
+
+**U5 đã DONE (`D2-379`/`D2-383`)**: Resize terminal `term.vidl` (`KT-841b`, `DM-04`; `gpusrv` vẫn lưới tĩnh
+80×24, driver giãn 120 ms/action vì nợ `DM-17` preemption), heartbeat/lease timeout (`KT-845`, `DM-05`; nợ busy-poll `DM-18`), TCP passive-open
+(`KT-844a`), `socket.vidl` `listen`/`accept` + netsrv (`KT-844b`, `DM-07`), WS codec + tách `Remote(id)`/`Agent(id)` (`KT-846a`),
+WS `/ws` trực tiếp trong guest (`KT-846b`, `DM-07` — chạm kernel tối thiểu); `KT-849` vá cửa sổ đỏ T2 (mất phím Editor dưới tải,
+retry relay hub, socket monitor ngắn, mouse no-tablet readiness). Cổng cuối `@f794143f`: T2 118/118, nightly core 3/3, soak 7/7,
+`check` PASS. Hồ sơ: [`../../agent/JOURNAL/u5-ke-hoach-20261218.md`](../../agent/JOURNAL/u5-ke-hoach-20261218.md),
+[`../../agent/JOURNAL/kt849-t2-hardening-20261218.md`](../../agent/JOURNAL/kt849-t2-hardening-20261218.md).
+
 ## 4. Kênh phản hồi về kernel (Demand Ticket)
 
-Khi triển khai `user/uigw` hoặc app thật trong ViFastOs mà gặp giới hạn ở kernel/ABI (ví dụ `MAX_PROCS = 6` ở `DM-02`, hoặc stream `term.vidl` ở `DM-04`), viết test đỏ-trước và ghi phiếu vào [`../../agent/DEMAND.md`](../../agent/DEMAND.md) trước khi đụng mã kernel.
+Khi triển khai app thật trong ViFastOs hoặc dịch vụ gateway mà gặp giới hạn ở kernel/ABI (ví dụ timeout `Recv`/`Wait` cho busy-poll của `KT-845`, hoặc preemption `DM-17`), viết test đỏ-trước và ghi phiếu vào [`../../agent/DEMAND.md`](../../agent/DEMAND.md) trước khi đụng mã kernel. Các phiếu đã đóng: `DM-02`, `DM-06`, `DM-07` (phần mã), `DM-11`, `DM-13`, `DM-14`, `DM-15`, `DM-16`.
 
 ## 5. Đã đạt tới 2026-12-13 (mức host, **0 dòng `kernel/`, 0 dòng `spec/`**)
 

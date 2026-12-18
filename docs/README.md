@@ -18,7 +18,6 @@ Bản gốc đầy đủ trước đợt dọn lưu bất biến ở tag Git **`
 | Tệp | Nội dung |
 |---|---|
 | [`ROADMAP.md`](ROADMAP.md) | Lộ trình hiện tại: **Headless UI Gateway** + tiến hoá kernel theo nhu cầu |
-| [`KE-HOACH-OS-CO-BAN-GIAO-DIEN.md`](KE-HOACH-OS-CO-BAN-GIAO-DIEN.md) | Kế hoạch thực thi 3 chặng (`U1 → U3`, `D2-373`, `KT-820..KT-831`) để dùng OS cơ bản có giao diện |
 | [`../agent/DEMAND.md`](../agent/DEMAND.md) | Sổ **Demand Ticket (`DM-xx`)** — mọi thay đổi kernel mới phải đi từ nhu cầu thật |
 | [`../agent/DECISIONS.md`](../agent/DECISIONS.md) | Các quyết định D2 **còn hiệu lực** (toàn văn lịch sử ở `docs-archive-2026-12`) |
 | [`../agent/QUEUE.md`](../agent/QUEUE.md) | Sổ task đang hoạt động + đợt vừa chốt (máy đọc bởi `vifast-agentctl`) |
@@ -31,6 +30,8 @@ Bản gốc đầy đủ trước đợt dọn lưu bất biến ở tag Git **`
 | [`hien-trang/04-cong-kiem-va-van-hanh.md`](hien-trang/04-cong-kiem-va-van-hanh.md) | Cổng `bin/vifast` (T0/T1/T2/nightly), L1, tái dùng bằng chứng, xử lý sự cố |
 | [`hien-trang/05-ui-gateway.md`](hien-trang/05-ui-gateway.md) | Kiến trúc Headless UI Gateway, protocol v1, bảo mật & vòng Demand Ticket |
 | [`hien-trang/06-nhap-mon.md`](hien-trang/06-nhap-mon.md) | Giải thích nhập môn ViFastOs (1 trang gọn) |
+| [`hien-trang/07-lich-su-v1-v2.md`](hien-trang/07-lich-su-v1-v2.md) | Lịch sử v1 → v2 (đã bỏ khỏi cây, `D2-372`) |
+| [`hien-trang/08-lich-su-u1-u3.md`](hien-trang/08-lich-su-u1-u3.md) | Chắt lọc kế hoạch `D2-373` (U1 → U3) & bài học vận hành; toàn văn ở tag `docs-archive-2026-12-18` |
 | [`guides/scope-matrix.md`](guides/scope-matrix.md) | Ma trận chọn tầng kiểm theo phạm vi thay đổi (`D2-342`) |
 | [`guides/k6-git-guard.md`](guides/k6-git-guard.md) | Quy ước hook `git-guard` và bảo vệ nhánh |
 | [`guides/k6-machine-rules.md`](guides/k6-machine-rules.md) | Luật máy về số liệu (`verify-numbers.py`) |
@@ -50,6 +51,7 @@ Bản gốc đầy đủ trước đợt dọn lưu bất biến ở tag Git **`
 
 ## Tầng 4 — Lưu trữ Git (ngoài cây làm việc)
 
+- **`docs-archive-2026-12-18`**: đợt dọn 2026-12-18 — toàn văn `docs/KE-HOACH-OS-CO-BAN-GIAO-DIEN.md`, `agent/NOW.md` cũ, `agent/QUEUE.md` cũ, `agent/reports/BRIEFING-Agent0-G1G5.md`, nhật ký/kế hoạch/log cũ của `agent/JOURNAL/` và 27 lượt nightly cũ (giữ các lượt được ghim bằng chứng).
 - **`docs-archive-2026-12`**: toàn bộ nhật ký `agent/JOURNAL/`, `agent/reports/`, `agent/archive/`, `docs/{00..11,reviews,audits,design}`, `KE-HOACH-KIEN-TRUC.md`, `review/` trước đợt dọn.
 - **`v1-archive`** (`ca2eaf5`): mã nguồn v1 đầy đủ.
 - **`docs-bundles-archive`**, **`archive/journal-pre-kt425`**: các đợt lưu trữ cũ hơn.

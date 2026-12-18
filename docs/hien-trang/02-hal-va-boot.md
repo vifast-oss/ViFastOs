@@ -21,7 +21,7 @@
   đường **`run`** có trần riêng `MAX_ELF_BYTES` = 63 KiB (`proc_exec.rs`; `proc_spawn.rs` dùng lại hằng đó). Hai trần **khác nhau** — đừng lẫn. Hệ quả đã gặp:
   bảng glyph 16×16 đầy đủ làm `gpu_qemu.elf` lên 26 trang ⇒ nạp hỏng `kind=Image`; sửa bằng **tách bảng Latin/CJK**
   + tắt `feature = "cjk"` trong ảnh guest (`KT-762/763`), **không nới trần**.
-- **Điểm giới hạn hiện tại cần chú ý cho UI Gateway**: `MAX_PROCS = 6` trong ảnh sản phẩm riscv64 (6/6 ô boot đã kín; `spawn` mượn ô probe sau khi probe giải phóng). Khi `user/uigw` + `termsrv` + app chạy đồng thời ⇒ mở Demand Ticket `DM-02` trong [`../../agent/DEMAND.md`](../../agent/DEMAND.md).
+- **Giới hạn tiến trình**: `MAX_PROCS = 6` trên ảnh Mission (`product-all`); `DM-02` (`KT-825`) đã nâng **chỉ trên `profile-general`** lên `MAX_PROCS = 12` `[TK]` (giữ Mission `StaticStore` 0 đổi byte). Pool `spawn` 4 ô (`DM-13`, `KT-826`) và watchdog theo tiến bộ hoạt động (`DM-14`, `KT-827`) cũng chỉ mở trên `profile-general`; xem [`../../agent/DEMAND.md`](../../agent/DEMAND.md).
 
 ## 3. Lưu ý tránh hồi quy
 

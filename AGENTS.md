@@ -18,7 +18,7 @@ Nhãn số liệu bắt buộc (QD §2.2 & §9 Q12): `[TK]` hằng số/ngân s�
 - **Tầng 1 (nạp mỗi phiên, tổng ≤ 400 dòng `[TK]`)**: `AGENTS.md`, [`agent/STATE.md`](agent/STATE.md), [`agent/NOW.md`](agent/NOW.md).
 - **Tầng 2 (nạp khi task chạm)**: [`docs/ROADMAP.md`](docs/ROADMAP.md), [`agent/DEMAND.md`](agent/DEMAND.md), [`agent/QUEUE.md`](agent/QUEUE.md), [`agent/DECISIONS.md`](agent/DECISIONS.md), [`agent/BLOCKED.md`](agent/BLOCKED.md), và trang con tương ứng trong `docs/hien-trang/`.
 - **Tầng 3 (bằng chứng máy)**: `agent/JOURNAL/K6-EVIDENCE-CURRENT.md`, `agent/JOURNAL/nightly/`, `agent/JOURNAL/k6r02/`.
-- **Tầng 4 (lưu trữ Git ngoài cây)**: `git show docs-archive-2026-12:<path>` và `v1-archive` (`ca2eaf5`) — chỉ tra cứu lịch sử; `docs/v1|v2` đã bỏ khỏi cây (`D2-372`).
+- **Tầng 4 (lưu trữ Git ngoài cây)**: `git show docs-archive-2026-12:<path>`, `git show docs-archive-2026-12-18:<path>` (đợt dọn 2026-12-18: kế hoạch U1–U3, NOW/QUEUE cũ, nhật ký/nightly cũ) và `v1-archive` (`ca2eaf5`) — chỉ tra cứu lịch sử; `docs/v1|v2` đã bỏ khỏi cây (`D2-372`).
 
 ## 3. Chủ sở hữu tệp & quy tắc duyệt
 
