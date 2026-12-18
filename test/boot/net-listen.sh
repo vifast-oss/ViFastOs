@@ -210,6 +210,10 @@ elif mode == "conc":
             print(f"FAIL conc connect {i}: {exc}", flush=True)
             sys.exit(1)
         socks.append(s)
+        # Nhường một nhịp nhỏ để guest kịp `accept` kết nối trước (kết nối thứ hai vẫn được mở
+        # trong lúc kết nối đầu còn sống ⇒ vào hàng chờ/backlog, không gửi dữ liệu trước).
+        if i + 1 < count:
+            time.sleep(0.1)
     # Cả hai đã bắt tay xong trước khi byte dữ liệu đầu tiên được gửi ⇒ kết nối thứ hai nằm
     # trong hàng chờ `accept` (backlog) khi kết nối đầu được shell phục vụ.
     time.sleep(0.5)
