@@ -162,6 +162,11 @@ pub fn on_u_exception(tf: &mut TrapFrame, exc: &Exception) {
                     tf.advance_pc(4);
                     save_tf(tf);
                     stop(3, 0);
+                    // **`KT-850`** — nợ `apply_ipc_return` cho TCB này: nếu nó được đánh thức rồi
+                    // `switch_to` chạy nó **ngay trong trap của tác vụ khác**, `switch_to` phải
+                    // áp nửa sau hợp đồng resume (a0..a6 + MR4..MR63) thay vì chạy tiếp `ecall`
+                    // với thanh ghi cũ.
+                    crate::user::preempt::mark_ipc_pending(tcb);
                     crate::TRAP_STATS.record_exception(&saved, exc.kind, true);
                     exit_to_kernel(tf);
                     return;

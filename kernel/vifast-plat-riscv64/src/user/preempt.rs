@@ -38,6 +38,19 @@
 //! `(slot, tcb, root, asid)` trước mỗi lượt vào U-mode; tệp này giữ **một** `TrapFrame` mỗi khe
 //! (`MAX_PROCS` = 6). Khe chưa từng chạy U-mode ⇒ không thể "khôi phục" (không có `sepc`/`sp`
 //! hợp lệ) ⇒ fail-closed: trả CPU về S-mode thay vì `sret` vào rác.
+//!
+//! # **`KT-850`** (`DM-17`) — chủ lượt `run_task` ≠ TCB đang chạy vật lý
+//!
+//! `switch_to` chạy TCB kế **ngay trong trap** của tác vụ chủ lượt (`run_task` của chủ vẫn nằm
+//! trên stack kernel). Tác vụ kế có thể (a) dừng (Yield/Blocked/Exit/Fault), hoặc (b) bị timer
+//! cắt lượt tiếp và `dispatch` chọn tác vụ khác. Khi đó `run_task` của chủ lượt trả về với
+//! `stop_tcb()` = **tác vụ khác** — trước `KT-850`, scheduler ghi frame của tác vụ khác vào
+//! `Task.tf` của chủ lượt ⇒ lượt sau chạy `sepc` của tác vụ khác dưới VSpace của chủ lượt
+//! (`fault Execute`), hoặc resume tác vụ kế mà **thiếu** `apply_ipc_return` (reply lệch).
+//! Nay mỗi TCB có **chủ lượt** ([`OWNER`]) và **stop đã park** trong khe của nó
+//! ([`park_stop`]/[`take_parked`]); `run_task` (chủ) khôi phục frame của mình từ khe và trả
+//! `Stop::Preempt`, còn tác vụ kế nhận đúng stop+frame ở lượt của chính nó. `switch_to` áp
+//! hợp đồng resume `apply_ipc_return` (khoá [`IPC_PENDING`]) cho tác vụ vừa được đánh thức.
 
 use core::ptr;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -59,6 +72,9 @@ const SLOTS: usize = crate::user::MAX_PROCS + 2;
 /// `tcb` của khe là `u32::MAX` ⇔ khe rỗng (cùng khuôn `user::CORE_TCB`).
 const NO_TCB: ObjId = u32::MAX;
 
+/// `parked` = `u32::MAX` ⇔ khe không có stop nào đang chờ scheduler nhận.
+const NO_STOP: u32 = u32::MAX;
+
 /// Trạng thái **đăng ký** của một khe (không chứa trapframe — frame ở [`FRAMES`]).
 struct Reg {
     tcb: AtomicU32,
@@ -70,6 +86,15 @@ struct Reg {
     asid: AtomicU32,
     /// `1` ⇔ khe đã từng `sret` xuống U-mode (có trapframe hợp lệ trong [`FRAMES`]).
     seeded: AtomicU32,
+    /// **`KT-850`** — `Stop` (mã `kind`) đã park cho TCB này ở một lượt `run_task` **khác**;
+    /// `NO_STOP` ⇔ không có. Frame tương ứng nằm trong [`FRAMES`] của cùng khe.
+    parked: AtomicU32,
+    /// Mã thoát (`code`) đi kèm [`Reg::parked`].
+    parked_code: AtomicU64,
+    /// **`KT-850`** — `1` ⇔ TCB này vừa chặn trong core và **chưa** được áp `apply_ipc_return`
+    /// (`KT-280`); tiêu ở lần resume kế (lượt riêng hoặc `switch_to`), để resume qua trap
+    /// **không** bỏ nửa sau hợp đồng (a0..a6 từ vùng nhận IPC/notification).
+    ipc_pending: AtomicU32,
 }
 
 impl Reg {
@@ -84,6 +109,9 @@ impl Reg {
             root: AtomicU64::new(0),
             asid: AtomicU32::new(0),
             seeded: AtomicU32::new(0),
+            parked: AtomicU32::new(NO_STOP),
+            parked_code: AtomicU64::new(0),
+            ipc_pending: AtomicU32::new(0),
         }
     }
 }
@@ -95,6 +123,15 @@ impl Reg {
 /// `.perhart` (NOLOAD) nên **không** cộng trần `.data+.bss` (D2-72 Q5).
 #[link_section = ".perhart"]
 static REG: [[Reg; SLOTS]; MAX_HARTS] = [const { [const { Reg::empty() }; SLOTS] }; MAX_HARTS];
+
+/// **`KT-850`** — TCB **chủ** của lượt `run_task` đang nằm trên stack kernel của hart này
+/// (`run_task`/`seed` ghi); `switch_to` đổi TCB vật lý nhưng **không** đổi chủ lượt.
+///
+/// Nhờ vậy handler timer biết mình đang cắt một tác vụ **chuyển vào giữa trap** (khác chủ) hay
+/// chính chủ lượt: chỉ chủ lượt mới được kết thúc `run_task` bằng frame của nó; mọi TCB khác
+/// phải park stop + frame cho lượt của chính nó. Nằm trong `.perhart` (NOLOAD, D2-72 Q5).
+#[link_section = ".perhart"]
+static OWNER: [AtomicU32; MAX_HARTS] = [const { AtomicU32::new(NO_TCB) }; MAX_HARTS];
 
 /// Trapframe đã lưu của từng khe (`288 B` × 6 = `1.728 B` `.bss`).
 ///
@@ -164,7 +201,13 @@ pub(crate) fn init_perhart() {
             reg.root.store(0, Ordering::Relaxed);
             reg.asid.store(0, Ordering::Relaxed);
             reg.seeded.store(0, Ordering::Relaxed);
+            reg.parked.store(NO_STOP, Ordering::Relaxed);
+            reg.parked_code.store(0, Ordering::Relaxed);
+            reg.ipc_pending.store(0, Ordering::Relaxed);
         }
+    }
+    for owner in OWNER.iter() {
+        owner.store(NO_TCB, Ordering::Relaxed);
     }
 }
 
@@ -214,31 +257,64 @@ pub(crate) fn register(slot: usize, tcb: ObjId, root: u64, asid: u16) {
     let Some(khe) = khe_for(hart, slot, tcb) else {
         return;
     };
+    drop_duplicates(hart, khe, tcb);
     REG[hart][khe].root.store(root, Ordering::Release);
     REG[hart][khe]
         .asid
         .store(u32::from(asid), Ordering::Release);
     REG[hart][khe].active.store(slot as u32, Ordering::Release);
     REG[hart][khe].tcb.store(tcb, Ordering::Release);
+    OWNER[hart].store(tcb, Ordering::Release);
 }
 
 /// Chọn khe giữ trapframe cho `(ô, tcb)`:
-/// 1. khe `== slot` nếu trống hoặc đã là `tcb` (đường thường);
-/// 2. khe đang giữ `tcb` (tác vụ đổi ô, hoặc đăng ký lại);
-/// 3. khe **dự phòng** `MAX_PROCS..SLOTS` cho TCB **dùng chung ô** với tác vụ khác (luồng
+/// 1. khe `== slot` nếu đã là `tcb` (đường thường);
+/// 2. khe đang giữ `tcb` (tác vụ đổi ô, hoặc đăng ký lại — **giữ khe**, không tạo bản trùng);
+/// 3. khe `== slot` nếu trống;
+/// 4. khe **dự phòng** `MAX_PROCS..SLOTS` cho TCB **dùng chung ô** với tác vụ khác (luồng
 ///    `thread::spawn` chạy trong ô của shell) — nhờ vậy `switch_to` phân biệt được hai TCB;
-/// 4. `None` ⇒ **fail-closed**: không ghi đè khe của TCB khác (bảng tràn ⇒ không preempt).
+/// 5. `None` ⇒ **fail-closed**: không ghi đè khe của TCB khác (bảng tràn ⇒ không preempt).
+///
+/// **`KT-850`** — thứ tự 2 trước 3: khe của một TCB **không đổi** chỉ vì ô của nó trống, nên
+/// `slot_of` (khe đầu tiên giữ tcb) luôn là khe duy nhất; `drop_duplicates` dọn bản trùng còn
+/// sót (nếu có). Không xoá [`Reg::parked`]/[`Reg::ipc_pending`] của khe đang dùng.
 fn khe_for(hart: usize, slot: usize, tcb: ObjId) -> Option<usize> {
     if slot >= crate::user::MAX_PROCS {
         return None;
     }
-    if slot_tcb(hart, slot).is_none() || slot_tcb(hart, slot) == Some(tcb) {
+    if slot_tcb(hart, slot) == Some(tcb) {
         return Some(slot);
     }
     if let Some(khe) = slot_of(hart, tcb) {
         return Some(khe);
     }
+    if slot_tcb(hart, slot).is_none() {
+        return Some(slot);
+    }
     (crate::user::MAX_PROCS..SLOTS).find(|khe| slot_tcb(hart, *khe).is_none())
+}
+
+/// Xoá trạng thái một khe (khe trở lại rỗng).
+fn clear_khe(hart: usize, khe: usize) {
+    let reg = &REG[hart][khe];
+    reg.tcb.store(NO_TCB, Ordering::Release);
+    reg.active.store(0, Ordering::Relaxed);
+    reg.root.store(0, Ordering::Relaxed);
+    reg.asid.store(0, Ordering::Relaxed);
+    reg.seeded.store(0, Ordering::Release);
+    reg.parked.store(NO_STOP, Ordering::Release);
+    reg.parked_code.store(0, Ordering::Relaxed);
+    reg.ipc_pending.store(0, Ordering::Release);
+}
+
+/// **`KT-850`** — dọn mọi khe **khác** `keep` đang giữ `tcb`: một TCB chỉ có một khe trên mỗi
+/// hart (khe là chỗ giữ frame + root/asid + stop đã park). Không chạm `keep`.
+fn drop_duplicates(hart: usize, keep: usize, tcb: ObjId) {
+    for khe in 0..SLOTS {
+        if khe != keep && slot_tcb(hart, khe) == Some(tcb) {
+            clear_khe(hart, khe);
+        }
+    }
 }
 
 /// Đồng bộ khe với trapframe **sắp chạy** (trước `sret`) — gọi ở [`crate::user::enter_loaded_with_root`].
@@ -252,8 +328,14 @@ pub(crate) fn seed(slot: usize, tcb: ObjId, tf: &TrapFrame) {
     let Some(khe) = khe_for(hart, slot, tcb) else {
         return;
     };
+    drop_duplicates(hart, khe, tcb);
     store(hart, khe, tf);
     REG[hart][khe].seeded.store(1, Ordering::Release);
+    // Frame trong khe vừa bị thay bằng frame scheduler sắp chạy ⇒ stop đã park (nếu còn) không
+    // còn frame hợp lệ để giao; tiêu luôn để lượt sau không nhận stop cũ với frame mới.
+    REG[hart][khe].parked.store(NO_STOP, Ordering::Release);
+    REG[hart][khe].parked_code.store(0, Ordering::Relaxed);
+    OWNER[hart].store(tcb, Ordering::Release);
 }
 
 /// Đồng bộ khe với trapframe **vừa dừng** — [`crate::tf_store::save`] gọi: bản sao mà scheduler
@@ -318,6 +400,109 @@ fn load(hart: usize, slot: usize) -> Option<TrapFrame> {
 // Đường nóng: một ngắt timer từ U-mode
 // ---------------------------------------------------------------------------------------------
 
+/// **`KT-850`** — park stop `(kind, code)` cho `tcb`: frame của nó đã nằm trong khe
+/// (`store`/`mirror` trước đó). Trả `false` ⇔ TCB không có khe trên hart này.
+fn park_stop(hart: usize, tcb: ObjId, kind: u32, code: u64) -> bool {
+    let Some(khe) = slot_of(hart, tcb) else {
+        return false;
+    };
+    REG[hart][khe].parked_code.store(code, Ordering::Relaxed);
+    REG[hart][khe].parked.store(kind, Ordering::Release);
+    true
+}
+
+/// **`KT-850`** — nhận stop đã park của `tcb` (frame mới nhất trong khe): `(kind, code, frame)`.
+/// `None` ⇔ không có stop nào đang chờ.
+pub(crate) fn take_parked(tcb: ObjId) -> Option<(u32, u64, TrapFrame)> {
+    let hart = hart_index();
+    let khe = slot_of(hart, tcb)?;
+    let kind = REG[hart][khe].parked.load(Ordering::Acquire);
+    if kind == NO_STOP {
+        return None;
+    }
+    let frame = load(hart, khe)?;
+    REG[hart][khe].parked.store(NO_STOP, Ordering::Release);
+    let code = REG[hart][khe].parked_code.swap(0, Ordering::Relaxed);
+    Some((kind, code, frame))
+}
+
+/// **`KT-850`** — TCB `tcb` vừa chặn trong core (`Stop::Blocked`) và chưa được áp
+/// `apply_ipc_return`; gọi từ nhánh `Switched` của `on_u_exception`.
+pub(crate) fn mark_ipc_pending(tcb: ObjId) {
+    let hart = hart_index();
+    if let Some(khe) = slot_of(hart, tcb) {
+        REG[hart][khe].ipc_pending.store(1, Ordering::Release);
+    }
+}
+
+/// **`KT-850`** — còn nợ `apply_ipc_return` cho `tcb` không (scheduler hỏi trước khi áp lại).
+pub fn ipc_pending(tcb: ObjId) -> bool {
+    let hart = hart_index();
+    slot_of(hart, tcb).is_some_and(|khe| REG[hart][khe].ipc_pending.load(Ordering::Acquire) != 0)
+}
+
+/// **`KT-850`** — tiêu cờ nợ `apply_ipc_return` (sau khi đã áp **hoặc** biết không có gì để áp).
+pub(crate) fn clear_ipc_pending(tcb: ObjId) {
+    let hart = hart_index();
+    if let Some(khe) = slot_of(hart, tcb) {
+        REG[hart][khe].ipc_pending.store(0, Ordering::Release);
+    }
+}
+
+/// **`KT-850`** — đưa chủ lượt `owner` trở lại đúng danh tính (ô + TCB + FPU + frame) sau khi
+/// một tác vụ **khác** dừng/chuyển vào giữa lượt của nó. Không `exit_to_kernel`: caller quyết
+/// định (fallback của handler timer hoặc `run_task`).
+///
+/// `park_current` = `true` ⇔ `run_task` vừa trở về vì một tác vụ khác **dừng thật trong lượt
+/// này** (khi đó `stop_tcb()/stop_kind()/stop_code()` là của nó, frame đã ở khe qua
+/// `tf_store::save`): park stop đó vào khe của `other`. `false` ⇔ nhánh fallback của timer khi
+/// tác vụ chuyển vào giữa trap bị cắt lượt (stop của nó đã được park riêng): **không** đọc
+/// `stop_tcb()` — đó là stop **cũ** của lượt trước, park lại sẽ giao stop giả ở lượt sau.
+fn restore_owner(hart: usize, owner: ObjId, park_current: bool) {
+    let mut parked = None;
+    if park_current {
+        if let Some(other) = user::stop_tcb() {
+            if other != owner {
+                let kind = user::stop_kind();
+                let code = user::stop_code();
+                park_stop(hart, other, kind, code);
+                parked = Some((other, kind, code));
+            }
+        }
+    }
+    if let Some((other, kind, code)) = parked {
+        // **`KT-850`** — bằng chứng luôn bật (D2-09): lượt `run_task` của `owner` trở về vì
+        // `other` dừng trong trap; stop của `other` được park cho lượt riêng của nó.
+        use core::fmt::Write as _;
+        use vifast_plat_common::PlatformWriter;
+        let mut w = PlatformWriter(&Riscv64Virt);
+        let _ = writeln!(
+            w,
+            "# preempt: handoff owner={} other={} kind={} code={}",
+            owner, other, kind, code
+        );
+    }
+    let khe_opt = slot_of(hart, owner);
+    let frame_opt = khe_opt.and_then(|khe| load(hart, khe));
+    if let Some(khe) = khe_opt {
+        let active = REG[hart][khe].active.load(Ordering::Acquire) as usize;
+        let _ = user::set_active_slot(active);
+    }
+    user::bind_core_tcb(owner);
+    match frame_opt {
+        Some(frame) => crate::tf_store::save(&frame),
+        None => debug_assert!(false, "KT-850: chu lam viec khong co frame trong khe"),
+    }
+    user::stop(user::STOP_PREEMPT, 0);
+}
+
+/// **`KT-850`** — `run_task` của `owner` trở về khi **tác vụ khác** đã dừng trong trap (qua
+/// `switch_to`): park stop của tác vụ đó, khôi phục frame/danh tính của `owner`, và để
+/// `run_task` trả `Stop::Preempt` cho `owner`.
+pub(crate) fn hand_back(owner: ObjId) {
+    restore_owner(hart_index(), owner, true);
+}
+
 /// Xử lý **một** ngắt timer đến khi CPU đang ở U-mode — gọi từ nhánh `Event::Timer` của
 /// `trap_dispatch` **sau** khi đã đếm tick/nạp deadline kế.
 ///
@@ -367,9 +552,30 @@ pub(crate) fn on_timer_u(tf: &mut TrapFrame) {
     // **`KT-473b`** — bảng khe **của hart này** (`hart` suy từ `tp` đã được `trap_dispatch` đặt
     // lại thành hart id kernel ngay khi trap từ U-mode).
     let khe_hart = hart;
+    // **`KT-850`** — TCB **chủ** của lượt `run_task` đang chờ trên stack kernel (xem [`OWNER`]).
+    let owner = OWNER[hart].load(Ordering::Acquire);
     // 1) Giữ trapframe của tác vụ vừa bị cắt lượt vào khe của nó.
     if let Some(slot) = slot_of(khe_hart, cur) {
         store(khe_hart, slot, tf);
+    }
+    // **`KT-850`** — `cur` **không** phải chủ lượt: nó được `switch_to` chuyển vào giữa trap
+    // của chủ, nên frame/stop của nó không thuộc lượt `run_task` đang chờ. Park `Stop::Preempt`
+    // + frame (vừa `store`) cho lượt riêng của nó.
+    if owner != NO_TCB && cur != owner {
+        park_stop(khe_hart, cur, user::STOP_PREEMPT, 0);
+        // **`KT-850`** — bằng chứng luôn bật (D2-09): tác vụ chuyển vào giữa trap bị timer cắt
+        // lượt ⇒ park `Preempt` + frame, lượt của nó nhận lại ở lượt riêng.
+        use core::fmt::Write as _;
+        use vifast_plat_common::PlatformWriter;
+        let mut w = PlatformWriter(&Riscv64Virt);
+        let _ = writeln!(
+            w,
+            "# preempt: park owner={} cur={} kind={} sepc=0x{:x}",
+            owner,
+            cur,
+            user::STOP_PREEMPT,
+            tf.sepc
+        );
     }
     // 2) Có TCB kế **đã từng** chạy U-mode ⇒ đổi thật trapframe + `satp` + TCB gắn syscall.
     if let Some(next) = report.next {
@@ -389,6 +595,14 @@ pub(crate) fn on_timer_u(tf: &mut TrapFrame) {
     //    **Bắt buộc**: chép trapframe vào `tf_store` **trước** — `run_task` đọc `saved_tf()` để
     //    gán `task.tf`; thiếu bước này scheduler sẽ chạy tiếp bằng frame **cũ** (mất tiến bộ, hoặc
     //    chạy lại từ `sepc` cũ). `tf_store::save` cũng đồng bộ khe preemption.
+    //
+    //    **`KT-850`** — nếu `cur` là tác vụ chuyển vào giữa trap (`cur != owner`), CPU phải trả
+    //    về scheduler bằng frame/stop của **chủ lượt** (`owner`), không phải của `cur`.
+    if owner != NO_TCB && owner != cur {
+        restore_owner(khe_hart, owner, false);
+        user::exit_to_kernel(tf);
+        return;
+    }
     crate::tf_store::save(tf);
     user::stop(user::STOP_PREEMPT, 0);
     user::exit_to_kernel(tf);
@@ -400,7 +614,7 @@ fn switch_to(hart: usize, next: ObjId, tf: &mut TrapFrame) -> bool {
     let Some(slot) = slot_of(hart, next) else {
         return false;
     };
-    let Some(frame) = load(hart, slot) else {
+    let Some(mut frame) = load(hart, slot) else {
         return false;
     };
     let root = REG[hart][slot].root.load(Ordering::Acquire);
@@ -414,9 +628,28 @@ fn switch_to(hart: usize, next: ObjId, tf: &mut TrapFrame) -> bool {
     }
     // Ô **thật** của TCB kế (hai TCB có thể dùng chung ô — xem [`khe_for`]).
     user::set_active_slot(REG[hart][slot].active.load(Ordering::Acquire) as usize);
+    // **`KT-850`** — tác vụ kế có thể vừa được đánh thức sau `Stop::Blocked`: hợp đồng resume
+    // (a0..a6 từ vùng nhận IPC/notification + MR4..MR63) **phải** được áp cả khi nó chạy ngay
+    // trong trap này — thiếu bước này nó chạy tiếp `ecall` với thanh ghi cũ (đo được: `termsrv`
+    // trả lời sai ⇒ `# term: reply err errors=1`). `flush_pending` ghi MR4..MR63 dưới `satp` +
+    // ô **vừa** chuyển (cùng khuôn `enter_loaded_with_root`).
+    if take_ipc_pending(next) {
+        let _ = crate::user_run::apply_ipc_return(&mut frame, next);
+    }
+    crate::ipc_buffer::flush_pending();
     user::bind_core_tcb(next);
     *tf = frame;
     user::apply_tls(tf);
     fpu::restore_current();
     true
+}
+
+/// **`KT-850`** — tiêu cờ nợ `apply_ipc_return` cho `tcb`; `true` ⇔ trước khi tiêu cờ đang bật
+/// (cần áp hợp đồng resume).
+fn take_ipc_pending(tcb: ObjId) -> bool {
+    let hart = hart_index();
+    let Some(khe) = slot_of(hart, tcb) else {
+        return false;
+    };
+    REG[hart][khe].ipc_pending.swap(0, Ordering::AcqRel) != 0
 }
