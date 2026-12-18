@@ -103,12 +103,10 @@ fn lease_timeout_doc_lap_tung_client() {
     assert_eq!(g.lease_holder().map(|(c, _)| c), Some(a));
 
     // B gửi Heartbeat đều đặn (mỗi 50 tick) còn A im lặng hoàn toàn.
-    let mut next_b_aid = 3;
-    for t in (50..=100).step_by(50) {
+    for (i, t) in (50..=100).step_by(50).enumerate() {
         let ds = g.tick(t);
         assert!(!lease_none_to(&ds, b), "chưa hết TTL ở t={t}");
-        heartbeat(&mut g, b, next_b_aid);
-        next_b_aid += 1;
+        heartbeat(&mut g, b, 3 + i as u64);
     }
     // t = 149 < TTL 150 kể từ heartbeat cuối của A (t = 0): vẫn giữ.
     let ds = g.tick(149);
@@ -182,10 +180,7 @@ fn local_preempt_lease_bat_ky_luc_nao() {
     assert!(out
         .iter()
         .any(|d| d.client == local && matches!(d.event, Event::Ack { action_id: 4, .. })));
-    assert_eq!(
-        g.lease_holder().map(|(c, a)| (c, a)),
-        Some((local, Actor::Local))
-    );
+    assert_eq!(g.lease_holder(), Some((local, Actor::Local)));
 
     // Ghi sau đó của Remote bị từ chối NoWriteLease.
     let out = g.handle_envelope(
