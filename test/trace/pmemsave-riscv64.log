@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # KT-408b — pmemsave đầu-cuối: ring trace 32 B trong .corespace (D2-09/D2-252)
-# ngày 2026-12-18T17:11:54Z UTC · máy Darwin arm64 · host mps
-# worktree /Users/mps/dvchd/ViFastOs · commit 66211e005fe7ee5cc387fab74707d88517ebfeee
-# logdir /Users/mps/dvchd/ViFastOs/test/trace · scratch /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt408b.DhnVDR
+# ngày 2026-12-18T20:34:19Z UTC · máy Darwin arm64 · host mps
+# worktree /Users/mps/dvchd/ViFastOs · commit 3a06f3788ce1c1d739d008c0064b7dfb4d1004fe
+# logdir /Users/mps/dvchd/ViFastOs/test/trace · scratch /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt408b.8XRtgG
 # qemu 11.1.3 · opensbi /opt/homebrew/share/qemu/opensbi-riscv64-generic-fw_dynamic.bin
 # toolchain rustc 1.100.0 (0ef1bc386 2026-11-09)
 # target riscv64gc-unknown-none-elf · features suite-base · profile release (lto = true)
-# pmemsave-ring.sh: dùng khoá của chủ pid=32868 (uỷ quyền qua V2_MEASURE_LOCK_DELEGATED_BY)
+# pmemsave-ring.sh: dùng khoá của chủ pid=8154 (uỷ quyền qua V2_MEASURE_LOCK_DELEGATED_BY)
 # build ảnh test base (riscv64gc-unknown-none-elf, release, --features suite-base)
-# build: KT-89 build identity algo=kt134-v6 inputs=8ee0838fbf7af8c6 dirty=0 rev=66211e005fe7
+# build: KT-89 build identity algo=kt134-v6 inputs=c34cd7bb474f8477 dirty=0 rev=3a06f3788ce1
 # image a632ae4d0e602854d276a8118af8007eae04ba3bb8918dfd01792c2947a58b79 (801312 B)
 # sym: RING=0x00000000802844b0 HEADS=0x00000000802864b0 COUNTS=0x00000000802864f0
 # sym checkpoint (gdbstub): A(link_report)=0x000000008023c2bc B(mem_phase)=0x0000000080221620
@@ -17,13 +17,13 @@
 # boot QEMU (-S + monitor HMP + gdbstub) — pmemsave vùng liền nhau RING|HEADS|COUNTS (8320 B)
 # hai điểm dừng gdbstub: link_report (sau 'ok 42', trước pha core) và mem_phase (sau 'ok 59', trước smp_suite)
 # cmd: /opt/homebrew/bin/qemu-system-riscv64 -machine virt,aia=none,aclint=on -bios /opt/homebrew/share/qemu/opensbi-riscv64-generic-fw_dynamic.bin -kernel /Users/mps/dvchd/ViFastOs/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-ktest -display none
-#      -serial file:/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt408b.DhnVDR/serial.log -monitor unix:/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt408b.DhnVDR/mon.sock,server=on,wait=off -gdb unix:/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt408b.DhnVDR/gdb.sock,server=on,wait=off -S -no-reboot
+#      -serial file:/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt408b.8XRtgG/serial.log -monitor unix:/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt408b.8XRtgG/mon.sock,server=on,wait=off -gdb unix:/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt408b.8XRtgG/gdb.sock,server=on,wait=off -S -no-reboot
 #      -cpu rv64 -m 128M -smp 1 -icount shift=6
-# pmemsave: tag=a checkpoint=0x8023c2bc pc=0x8023c2bc dump_ms=1.7 blob_pa=0x802844b0 blob_bytes=8320 sha256=a374b91cb3986152a52a52f60e4af95ca115b939ddba56b2d6a7d5f79a8de522
+# pmemsave: tag=a checkpoint=0x8023c2bc pc=0x8023c2bc dump_ms=1.5 blob_pa=0x802844b0 blob_bytes=8320 sha256=a374b91cb3986152a52a52f60e4af95ca115b939ddba56b2d6a7d5f79a8de522
 # pmemsave: tag=a serial_lines=253 last_ok='ok 42 - device exec' (VM dừng tại breakpoint gdbstub)
 # pmemsave: tag=a vùng liền nhau RING[0x802844b0+8192] HEADS[0x802864b0+64] COUNTS[0x802864f0+64] · VM dừng bởi gdbstub ⇒ nguyên tử
 # pmemsave: tag=a heads=[0 0 0 0 0 0 0 0] counts=[0 0 0 0 0 0 0 0]
-# pmemsave: tag=b checkpoint=0x80221620 pc=0x80221620 dump_ms=1.6 blob_pa=0x802844b0 blob_bytes=8320 sha256=f7295f38f3a22fb10d264ca223bc6a8008149310091d103d987da89292900d0f
+# pmemsave: tag=b checkpoint=0x80221620 pc=0x80221620 dump_ms=1.6 blob_pa=0x802844b0 blob_bytes=8320 sha256=12f4e257d8334984909265a594e07bfcd10286194c519cd27f14a43db23446eb
 # pmemsave: tag=b serial_lines=288 last_ok='ok 59 - core tlb flush' (VM dừng tại breakpoint gdbstub)
 # pmemsave: tag=b vùng liền nhau RING[0x802844b0+8192] HEADS[0x802864b0+64] COUNTS[0x802864f0+64] · VM dừng bởi gdbstub ⇒ nguyên tử
 # pmemsave: tag=b heads=[18 0 0 0 0 0 0 0] counts=[18 0 0 0 0 0 0 0]
@@ -33,17 +33,17 @@
 # dump-a: head=0 count=0 kept=0 B · bản ghi cuối @-
 # dump-b: head=18 count=18 kept=576 B · bản ghi cuối @544 B
 # liveness: head 0 → 18 (+18 bản ghi giữa hai mốc)
-# records: n=18 hart=0 kinds=[2, 3] t_ns=[12439060200..12574551000]
-# ghi /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt408b.DhnVDR/records-b.bin (576 B)
+# records: n=18 hart=0 kinds=[2, 3] t_ns=[12439056200..12574547000]
+# ghi /var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt408b.8XRtgG/records-b.bin (576 B)
 # giải mã bằng công cụ chính thức: python3 tools/vifast-trace.py <records-b.bin>
-t=12439060200 hart=0 kind=sched tcb=110 a=12439060200 b=0
-t=12439060200 hart=0 kind=sched tcb=111 a=12439060200 b=0
-t=12439060200 hart=0 kind=ipc tcb=111 a=0 b=0
-t=12439060200 hart=0 kind=ipc tcb=125 a=0 b=0
-t=12439060200 hart=0 kind=ipc tcb=124 a=0 b=0
-t=12439060200 hart=0 kind=ipc tcb=126 a=0 b=0
+t=12439056200 hart=0 kind=sched tcb=110 a=12439056200 b=0
+t=12439056200 hart=0 kind=sched tcb=111 a=12439056200 b=0
+t=12439056200 hart=0 kind=ipc tcb=111 a=0 b=0
+t=12439056200 hart=0 kind=ipc tcb=125 a=0 b=0
+t=12439056200 hart=0 kind=ipc tcb=124 a=0 b=0
+t=12439056200 hart=0 kind=ipc tcb=126 a=0 b=0
 # … (19 dòng giải mã)
-# lưu mẫu: /Users/mps/dvchd/ViFastOs/test/trace/pmemsave-riscv64-ring.bin (8192 B) sha256=5812d49f802448496e0ad78ce40f48d9b3e93ff3671ec0a50671ce0a201e2888
+# lưu mẫu: /Users/mps/dvchd/ViFastOs/test/trace/pmemsave-riscv64-ring.bin (8192 B) sha256=55b037c435365677bb410fccf159a6619ca1a23686d246fe0e59d7c5c1bed076
 # lưu mẫu: /Users/mps/dvchd/ViFastOs/test/trace/pmemsave-riscv64-heads-counts.bin (128 B: 8×u64 HEADS rồi 8×u64 COUNTS)
 # — bố cục bản ghi: t_ns:u64 | hart:u16 kind:u16 tcb:u32 | a:u64 | b:u64 (32 B, LE, spec/abi.toml [trace])
 # == pmemsave-ring: PASS (RING/HEADS/COUNTS trong .corespace; 2 ảnh chụp head 0→18 bản ghi;

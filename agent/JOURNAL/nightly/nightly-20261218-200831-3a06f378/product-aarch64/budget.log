@@ -1,0 +1,4 @@
+# image=aarch64-product-shell path=/Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261218-200831-3a06f378/product-aarch64/vifast-kbin-aarch64-product-shell file=350192 arch=aarch64(e_machine=183) data+bss=5768 budget=262144 label_budget=262144 stack=0 guard=0 smp_stacks=557056 bootpt=0 bootstacks=0 corespace=189744 user=0 trap_stack=0 syscall_stack=0 hart_stacks=0 noload=557056
+# sections-seen: .text=128436 .text.vectors=2116 .el0=0 .rodata=67360 .data=5144 .bss=624 .corespace=189744 .smp_stacks=557056 
+# data+bss-sections: .data=5144 .bss=624 
+# d2-08: 0 harness marker (23 tiền tố)
