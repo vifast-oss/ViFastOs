@@ -14,9 +14,7 @@ use vifast_ui_proto::{
     decode_event, encode_envelope, encode_event, encode_event_into, Action, Actor, ClientId,
     Envelope, Event, RejectReason, SessionOp,
 };
-use vifast_uigw_guest::{
-    GuestDesktop, WsReject, WsState, WS_MAX_CLIENTS, WS_MAX_MESSAGE,
-};
+use vifast_uigw_guest::{GuestDesktop, WsReject, WsState, WS_MAX_CLIENTS, WS_MAX_MESSAGE};
 
 const KEY: &str = "dGhlIHNhbXBsZSBub25jZQ==";
 const ACCEPT: &str = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=";
@@ -75,8 +73,14 @@ fn drain_events(d: &mut GuestDesktop, slot: u8) -> Vec<Event> {
 
 fn masked(opcode: Opcode, payload: &[u8], fin: bool) -> Vec<u8> {
     let mut out = vec![0u8; encoded_frame_len(payload.len(), true)];
-    let n = encode_frame_fin(fin, opcode, payload, Some([0x12, 0x34, 0x56, 0x78]), &mut out)
-        .expect("mã hoá khung client");
+    let n = encode_frame_fin(
+        fin,
+        opcode,
+        payload,
+        Some([0x12, 0x34, 0x56, 0x78]),
+        &mut out,
+    )
+    .expect("mã hoá khung client");
     out.truncate(n);
     out
 }
@@ -130,8 +134,7 @@ fn attach(d: &mut GuestDesktop, slot: u8, action_id: u64) -> Vec<Event> {
         Action::Session(SessionOp::Attach { last_seq: None }),
     );
     assert!(
-        evs.iter()
-            .any(|e| matches!(e, Event::Snapshot { .. })),
+        evs.iter().any(|e| matches!(e, Event::Snapshot { .. })),
         "Attach phải trả Snapshot: {evs:?}"
     );
     assert!(
@@ -224,6 +227,7 @@ fn kt846b_hai_client_routing_lease_close_local() {
     let mut d = GuestDesktop::new();
     let (slot_a, ca, _) = open_client(&mut d, "/ws?role=remote&id=1");
     let (slot_b, cb, _) = open_client(&mut d, "/ws?role=agent&id=2");
+    let _ = ca;
     drain_output(&mut d, slot_a);
     drain_output(&mut d, slot_b);
 
@@ -312,11 +316,9 @@ fn kt846b_hai_client_routing_lease_close_local() {
         evs_b.iter().any(|e| matches!(e, Event::Upsert { .. })),
         "B phải nhận Upsert sau open: {evs_b:?}"
     );
-    assert!(
-        evs_b
-            .iter()
-            .any(|e| matches!(e, Event::Ack { action_id: 202, .. }))
-    );
+    assert!(evs_b
+        .iter()
+        .any(|e| matches!(e, Event::Ack { action_id: 202, .. })));
     let evs_a = drain_events(&mut d, slot_a);
     assert!(
         evs_a.iter().any(|e| matches!(e, Event::Upsert { .. })),
@@ -362,16 +364,24 @@ fn kt846b_hai_client_routing_lease_close_local() {
     assert_eq!(d.lease_kind(), "local");
     let evs_a = drain_events(&mut d, slot_a);
     assert!(
-        evs_a
-            .iter()
-            .any(|e| matches!(e, Event::Lease { holder: Some((_, Actor::Local)), .. })),
+        evs_a.iter().any(|e| matches!(
+            e,
+            Event::Lease {
+                holder: Some((_, Actor::Local)),
+                ..
+            }
+        )),
         "A phải thấy Local preempt: {evs_a:?}"
     );
     let evs_b2 = drain_events(&mut d, slot_b2);
     assert!(
-        evs_b2
-            .iter()
-            .any(|e| matches!(e, Event::Lease { holder: Some((_, Actor::Local)), .. })),
+        evs_b2.iter().any(|e| matches!(
+            e,
+            Event::Lease {
+                holder: Some((_, Actor::Local)),
+                ..
+            }
+        )),
         "B2 phải thấy Local preempt: {evs_b2:?}"
     );
     let evs_b2 = send_env(
@@ -478,7 +488,16 @@ fn kt846b_khung_ping_pong_phan_manh_close_loi() {
     let (slot, _, _) = open_client(&mut d, "/ws?role=remote&id=2");
     drain_output(&mut d, slot);
     let over = (WS_MAX_MESSAGE as u16) + 1;
-    let hdr = [0x82u8, 0x80 | 126, (over >> 8) as u8, over as u8, 1, 2, 3, 4];
+    let hdr = [
+        0x82u8,
+        0x80 | 126,
+        (over >> 8) as u8,
+        over as u8,
+        1,
+        2,
+        3,
+        4,
+    ];
     d.ws_feed(slot, &hdr);
     let out = drain_output(&mut d, slot);
     let (_, frames) = decode_output(&out);
@@ -505,7 +524,11 @@ fn close_code(payload: &[u8]) -> Option<u16> {
 fn kt846b_encode_event_into_khop_encode_event() {
     let d = GuestDesktop::new();
     let nodes = d.nodes();
-    let root = nodes.iter().find(|n| n.parent.is_none()).map(|n| n.id).unwrap_or(1);
+    let root = nodes
+        .iter()
+        .find(|n| n.parent.is_none())
+        .map(|n| n.id)
+        .unwrap_or(1);
     let events = [
         Event::Hello {
             client: 3,
@@ -531,6 +554,9 @@ fn kt846b_encode_event_into_khop_encode_event() {
         let want = encode_event(&ev);
         buf.clear();
         encode_event_into(&ev, &mut buf);
-        assert_eq!(buf, want, "encode_event_into phải khớp encode_event: {ev:?}");
+        assert_eq!(
+            buf, want,
+            "encode_event_into phải khớp encode_event: {ev:?}"
+        );
     }
 }

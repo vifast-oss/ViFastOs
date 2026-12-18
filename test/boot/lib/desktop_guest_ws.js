@@ -333,17 +333,25 @@ function connectWs(pathSuffix, timeoutMs) {
         diag(`frame WS hỏng (bỏ qua): ${e.message}`);
       }
     });
-    sock.addEventListener('error', () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      reject(new Error('WS error khi mở ' + url));
+    sock.addEventListener('error', (ev) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        reject(new Error('WS error khi mở ' + url + (ev && ev.message ? ': ' + ev.message : '')));
+      } else {
+        diag(`WS error sau khi mở ${url}: ${(ev && ev.message) || '(không message)'}`);
+      }
     });
-    sock.addEventListener('close', () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      reject(new Error('WS đóng trước khi mở ' + url));
+    sock.addEventListener('close', (ev) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        reject(
+          new Error('WS đóng trước khi mở ' + url + ` code=${ev && ev.code} reason=${ev && ev.reason}`)
+        );
+      } else {
+        diag(`WS đóng ${url} code=${ev && ev.code} reason=${(ev && ev.reason) || ''}`);
+      }
     });
   });
 }
@@ -456,11 +464,12 @@ async function check4() {
 }
 
 async function check5() {
-  const [a, b] = await Promise.all([
-    connectWs('/ws?role=remote&id=1', 7000),
-    connectWs('/ws?role=agent&id=2', 7000),
-  ]);
+  // Nối so le ~150 ms (bài học KT-844b: 2 SYN cùng lúc trên slirp/netsrv U-mode dễ rớt cái
+  // thứ hai); sau khi mở cả hai **sống đồng thời** mới là phép kiểm đa client.
+  const a = await connectWs('/ws?role=remote&id=1', 7000);
   clients.A = a;
+  await sleep(150);
+  const b = await connectWs('/ws?role=agent&id=2', 7000);
   clients.B = b;
   const hA = await waitEvent(a, { kind: 'Hello' }, { timeoutMs: 4000, what: 'Hello A' });
   const hB = await waitEvent(b, { kind: 'Hello' }, { timeoutMs: 4000, what: 'Hello B' });
@@ -570,13 +579,15 @@ async function check8() {
   const hb = helloOf(b);
   const oldClient = hb ? hb.client : -1;
   const markA = a.events.length;
+  // Chụp mốc serial TRƯỚC khi đóng: marker `lease holder=none` được in cùng vòng poll với
+  // `disconnect` (trước khi frame Lease None kịp tới A) — chờ sau sẽ trượt marker.
+  const serialFrom = serialText().length;
   b.sock.close();
   await waitEvent(
     a,
     { kind: 'Lease', holder: null },
     { since: markA, timeoutMs: 5000, what: 'Lease None sau khi đóng owner B' }
   );
-  const serialFrom = serialText().length;
   await waitSerial(/# \[UIGW\] lease holder=none seq=\d+/, {
     from: serialFrom,
     timeoutMs: 5000,
