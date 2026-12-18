@@ -42,8 +42,8 @@ Mở sau U5.2 (`D2-384`) trong quãng thấp điểm còn lại; chốt merge **
 
 | ID | Task | Phụ thuộc | Ngân sách | Trạng thái | Tiêu chí xong (DoD) |
 |---|---|---|---|---|---|
-| KT-853 | **P2** **Nợ `KT-852`**: đóng race conn WS thứ 4 đã nhận 503+FIN nhưng còn trong hàng `accept` — khi client rời đúng lúc, `termsrv` có thể `accept` nó vào ô vừa trống; đánh dấu/loại conn đã reject để `accept` không lấy nó (0-spec, user/lib) | KT-852 | 1 h | READY | Test host đỏ-trước (accept sau khi ô trống không lấy conn rejected); `guest-ws-direct.sh` 12/12; netsrv host 58/58; 0 thêm bước cổng |
-| KT-854 | **P2** **Nợ `KT-852`/identity**: `identity_watch_paths` push `root.join(arch_crate)` thiếu `kernel/` ⇒ cargo rerun build script mỗi lượt; sửa watch đúng `kernel/vifast-kbin-<arch>` (3 arch) + chứng minh 2 lượt build (lượt 2 không rerun) và touch vẫn rebuild (kernel build tooling, 0-spec) | KT-852 | 1 h | READY | Sửa `kernel/vifast-kbuild/src/identity.rs`; log đỏ/xanh 2 lượt build; fmt/clippy/rules; 0 thêm bước cổng |
+| KT-853 | **P2** **Nợ `KT-852`**: đóng race conn WS thứ 4 đã nhận 503+FIN nhưng còn trong hàng `accept` — khi client rời đúng lúc, `termsrv` có thể `accept` nó vào ô vừa trống; đánh dấu/loại conn đã reject để `accept` không lấy nó (0-spec, user/lib) | KT-852 | 1 h | REVIEW | Test host đỏ-trước (accept sau khi ô trống không lấy conn rejected); `guest-ws-direct.sh` 12/12; netsrv host 58/58; 0 thêm bước cổng |
+| KT-854 | **P2** **Nợ `KT-852`/identity**: `identity_watch_paths` push `root.join(arch_crate)` thiếu `kernel/` ⇒ cargo rerun build script mỗi lượt; sửa watch đúng `kernel/vifast-kbin-<arch>` (3 arch) + chứng minh 2 lượt build (lượt 2 không rerun) và touch vẫn rebuild (kernel build tooling, 0-spec) | KT-852 | 1 h | REVIEW | Sửa `kernel/vifast-kbuild/src/identity.rs`; log đỏ/xanh 2 lượt build; fmt/clippy/rules; 0 thêm bước cổng |
 
 ## Đợt U6 mở sớm — `KT-847` DONE (`D2-375`)
 
