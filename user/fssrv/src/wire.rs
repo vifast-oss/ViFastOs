@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **`wire.rs`** — bộ chuyển `fs.vidl` (10 method) trên stub sinh tự động `vifast_idl::fs`.
+//! **`wire.rs`** — bộ chuyển `fs.vidl` (10 method + `generation` append-only của `KT-843`) trên
+//! stub sinh tự động `vifast_idl::fs`.
 //!
 //! # Vì sao có tầng này (và vì sao nó **không** biết IPC)
 //!
@@ -38,7 +39,8 @@ use crate::status::{self, ABI_INVALID_ARGUMENT};
 /// * `cap` — vùng buffer đã map của **cap** đi kèm request (`None` khi method cần buffer mà
 ///   request không mang cap).
 ///
-/// Trả reply `status | value<<8` nằm ở `MR0` (`length = 1`, đúng `returns u32` của mọi method).
+/// Trả reply `status | value<<8` nằm ở `MR0` (`length = 1`, đúng `returns u32` của 10 method
+/// cũ). Riêng `generation` (`KT-843`, id 10) trả `u64` trực tiếp ở `MR0` (`length = 1`).
 pub fn handle<D: BlockDev>(
     server: &mut FsServer<D>,
     caller: u64,
@@ -119,6 +121,8 @@ pub fn handle<D: BlockDev>(
             fs::encode_stat_reply(server.stat(caller, fd, info))
         }
         fs::Request::Sync { fd } => fs::encode_sync_reply(server.sync(caller, fd)),
+        // **`KT-843`** (`DM-06`) — method append-only id 10: đọc generation counter (chỉ đọc).
+        fs::Request::Generation => fs::encode_generation_reply(server.generation()),
     }
 }
 

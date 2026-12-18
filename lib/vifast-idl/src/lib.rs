@@ -402,9 +402,10 @@ mod tests {
         assert_eq!(proc::arity(proc::METHOD_LIST), Some(1));
         assert_eq!(proc::cap_count(proc::METHOD_SPAWN), Some(0));
 
-        // `fs` — 10 method; cap chỉ ở các method dữ liệu (buffer của người gọi).
+        // `fs` — 10 method cũ + `KT-843` append `generation` (id 10, chỉ đọc, `returns u64`);
+        // cap chỉ ở các method dữ liệu (buffer của người gọi).
         assert_eq!(fs::IFACE_NAME, "fs");
-        assert_eq!(fs::METHOD_COUNT, 10);
+        assert_eq!(fs::METHOD_COUNT, 11);
         assert_eq!(fs::METHOD_OPEN, 0);
         assert_eq!(fs::METHOD_READ, 1);
         assert_eq!(fs::METHOD_WRITE, 2);
@@ -415,6 +416,7 @@ mod tests {
         assert_eq!(fs::METHOD_READDIR, 7);
         assert_eq!(fs::METHOD_STAT, 8);
         assert_eq!(fs::METHOD_SYNC, 9);
+        assert_eq!(fs::METHOD_GENERATION, 10);
         assert_eq!(fs::arity(fs::METHOD_OPEN), Some(4));
         assert_eq!(fs::arity(fs::METHOD_READ), Some(3));
         assert_eq!(fs::arity(fs::METHOD_RENAME), Some(4));
@@ -423,6 +425,22 @@ mod tests {
         assert_eq!(fs::cap_count(fs::METHOD_READ), Some(1));
         assert_eq!(fs::cap_count(fs::METHOD_RENAME), Some(1));
         assert_eq!(fs::cap_count(fs::METHOD_OPEN), Some(0));
+        assert_eq!(fs::arity(fs::METHOD_GENERATION), Some(0));
+        assert_eq!(fs::cap_count(fs::METHOD_GENERATION), Some(0));
+        // `generation` (KT-843): request 0 MR, reply `u64` ở MR0 (`length = 1`).
+        let (info, mr) = fs::encode_generation();
+        assert_eq!((info >> fs::INFO_LENGTH_SHIFT) & 0x7F, 0);
+        assert_eq!(fs::decode(fs::METHOD_GENERATION, 0, &mr), Some(fs::Request::Generation));
+        let (info, mr) = fs::encode_generation_reply(0x1234_5678_9ABC_DEF0);
+        assert_eq!((info >> fs::INFO_LENGTH_SHIFT) & 0x7F, 1);
+        assert_eq!(
+            fs::decode_generation_reply(fs::METHOD_GENERATION | fs::REPLY_BIT, 1, &mr),
+            Some(0x1234_5678_9ABC_DEF0)
+        );
+        assert_eq!(
+            fs::decode_generation_reply(fs::METHOD_GENERATION | fs::REPLY_BIT, 0, &mr),
+            None
+        );
 
         // `blk` — đơn vị sector; `read`/`write` mang buffer cap.
         assert_eq!(blk::IFACE_NAME, "blk");

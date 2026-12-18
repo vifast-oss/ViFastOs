@@ -219,6 +219,19 @@ impl FsVidl for GuestFs {
         let (raw, mr) = wire::encode_sync(fd);
         call_fs(raw, mr, false)
     }
+    /// **`KT-843`** (`DM-06`) — method append-only id 10: đọc generation counter (chỉ đọc, 1 IPC).
+    /// Reply là `u64` trực tiếp ở `MR0` (không status|value), giải bằng stub sinh chuyên dụng;
+    /// lỗi IPC/decode ⇒ `None` (watcher fail-soft, không làm sập desktop).
+    fn generation(&mut self) -> Option<u64> {
+        let (raw, mr) = wire::encode_generation();
+        set_send_caps(&[]);
+        let r = call(FS_EP, raw, mr);
+        if r[0] != 0 {
+            return None;
+        }
+        let reply = [r[3], r[4], r[5], r[6]];
+        wire::decode_generation_reply(info_label(r[2]), info_length(r[2]), &reply)
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

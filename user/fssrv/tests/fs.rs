@@ -843,3 +843,59 @@ fn kt843_generation_counter_tang_dung_dot_bien_va_tru_audit() {
     write_all(&mut server, 1, target, 0, b"z");
     assert_eq!(server.generation(), g + 1, "tệp thường vẫn +1 sau audit");
 }
+
+/// **`KT-843`** — method append-only id 10 qua dây `fs.vidl`: `encode_generation()` (0 MR) →
+/// `handle` → `decode_generation_reply` (`u64` trực tiếp); đột biến tạo tệp qua dây làm tăng.
+#[test]
+fn kt843_method_generation_qua_wire_va_tang_sau_dot_bien() {
+    let mut server = fresh();
+    let (info, mr) = fs::encode_generation();
+    assert_eq!(fs::METHOD_GENERATION, 10);
+    assert_eq!(wire_label(info), fs::METHOD_GENERATION);
+    assert_eq!(wire_length(info), 0);
+    let (reply_info, reply_mr) = handle(
+        &mut server,
+        9,
+        wire_label(info),
+        wire_length(info),
+        &mr,
+        None,
+    );
+    let generation = fs::decode_generation_reply(
+        wire_label(reply_info),
+        wire_length(reply_info),
+        &reply_mr,
+    )
+    .expect("reply generation (u64)");
+    assert_eq!(generation, 1);
+
+    // Tạo tệp qua dây (`open` O_CREAT) ⇒ generation +1 qua lần gọi sau.
+    let (open_info, open_mr) = fs::encode_open(path24(b"/wire"), 5);
+    let (open_reply, open_reply_mr) = handle(
+        &mut server,
+        9,
+        wire_label(open_info),
+        wire_length(open_info),
+        &open_mr,
+        None,
+    );
+    let opened =
+        fs::decode_open_reply(wire_label(open_reply), wire_length(open_reply), &open_reply_mr)
+            .expect("reply open");
+    assert_eq!(status::status(opened), OK);
+    let (reply_info, reply_mr) = handle(
+        &mut server,
+        9,
+        wire_label(info),
+        wire_length(info),
+        &mr,
+        None,
+    );
+    let generation = fs::decode_generation_reply(
+        wire_label(reply_info),
+        wire_length(reply_info),
+        &reply_mr,
+    )
+    .expect("reply generation (u64)");
+    assert_eq!(generation, 2, "open tạo tệp qua dây ⇒ generation tăng");
+}

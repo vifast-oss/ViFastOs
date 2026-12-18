@@ -14,7 +14,7 @@ pub const IFACE_NAME: &str = "fs";
 #[rustfmt::skip]
 pub const IFACE_VERSION: u32 = 1;
 #[rustfmt::skip]
-pub const METHOD_COUNT: u32 = 10;
+pub const METHOD_COUNT: u32 = 11;
 
 /// Bit reply trong `label` 20 bit (bit 19) — reply của một method cùng số method.
 #[rustfmt::skip]
@@ -59,6 +59,9 @@ pub const METHOD_STAT: u32 = 8;
 /// Method `sync` — id 9 (sinh tuần tự từ IDL).
 #[rustfmt::skip]
 pub const METHOD_SYNC: u32 = 9;
+/// Method `generation` — id 10 (sinh tuần tự từ IDL).
+#[rustfmt::skip]
+pub const METHOD_GENERATION: u32 = 10;
 
 /// Đóng gói `MessageInfo` 35 bit từ `label`/`caps`/`length` (không đổi layout ABI).
 #[rustfmt::skip]
@@ -82,6 +85,7 @@ pub const fn arity(method: u32) -> Option<u8> {
         METHOD_READDIR => Some(2),
         METHOD_STAT => Some(1),
         METHOD_SYNC => Some(1),
+        METHOD_GENERATION => Some(0),
         _ => None,
     }
 }
@@ -100,6 +104,7 @@ pub const fn cap_count(method: u32) -> Option<u8> {
         METHOD_READDIR => Some(1),
         METHOD_STAT => Some(1),
         METHOD_SYNC => Some(0),
+        METHOD_GENERATION => Some(0),
         _ => None,
     }
 }
@@ -118,6 +123,7 @@ pub enum Request {
     Readdir { fd: u32, index: u32 },
     Stat { fd: u32 },
     Sync { fd: u32 },
+    Generation,
 }
 
 /// Client encode `open`: trả `(MessageInfo, MR0..MR3)`.
@@ -209,6 +215,13 @@ pub fn encode_sync(fd: u32) -> (u64, [u64; 4]) {
     let mut mr = [0u64; 4];
     mr[0] = fd as u64;
     (encode_info(METHOD_SYNC, 0, 1), mr)
+}
+
+/// Client encode `generation`: trả `(MessageInfo, MR0..MR3)`.
+#[rustfmt::skip]
+pub fn encode_generation() -> (u64, [u64; 4]) {
+    let mr = [0u64; 4];
+    (encode_info(METHOD_GENERATION, 0, 0), mr)
 }
 
 /// Đóng gói `bytes` (N byte, little-endian, đệm 0) vào `mr[at..at + N/8]`.
@@ -310,6 +323,12 @@ pub fn decode(label: u32, length: u8, mr: &[u64; 4]) -> Option<Request> {
                 return None;
             }
             Some(Request::Sync { fd: u32_of(mr[0])? })
+        }
+        METHOD_GENERATION => {
+            if length != 0 {
+                return None;
+            }
+            Some(Request::Generation)
         }
         _ => None,
     }
@@ -462,6 +481,20 @@ pub fn decode_sync_reply(label: u32, length: u8, mr: &[u64; 4]) -> Option<u32> {
         return None;
     }
     u32_of(mr[0])
+}
+
+/// Reply của `generation`: `returns u64`.
+#[rustfmt::skip]
+pub fn encode_generation_reply(value: u64) -> (u64, [u64; 4]) {
+    (encode_info(METHOD_GENERATION | REPLY_BIT, 0, 1), [value as u64, 0, 0, 0])
+}
+
+#[rustfmt::skip]
+pub fn decode_generation_reply(label: u32, length: u8, mr: &[u64; 4]) -> Option<u64> {
+    if label != METHOD_GENERATION | REPLY_BIT || length != 1 {
+        return None;
+    }
+    Some(mr[0])
 }
 
 /// Reply chung (mọi method): trả `(method, value)`; `length = 0` cho `unit`.
