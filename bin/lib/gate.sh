@@ -258,6 +258,9 @@ do_gate_fast() {
     # **`KT-845`** (`DM-05`) — lease tự nhả khi client im lặng/kill qua relay: 2 WS, watchdog
     # 15 s; làn sau5 (đang nhẹ hơn sau6) để không kéo dài đường găng T2. Id 116.
     lane_step sau5 116 "QEMU desktop lease timeout (KT-845)" step_desktop_lease_timeout
+    # **`KT-846a`** — role gate relay + actor 2 WS + Local preempt (1 TAP SKIP tách actor guest
+    # chờ KT-846b); làn sau5, id 117.
+    lane_step sau5 117 "QEMU desktop actor roles (KT-846a)" step_desktop_actor_roles
     # **`KT-473c`** (`D2-324`) — khoá chống hồi quy bộ lập lịch **SMP thật**: `-smp 1/2/4` trên
     # ảnh `product-smp` (`u_harts>=2`, `switch>=1`, `refuse=0`, `# tlb: acks>0 timeouts=0`) +
     # ca âm `single-hart` phải đỏ ở `u_harts>=2`. Cùng làn `sau6` (mở QEMU), đăng ký **cuối**
@@ -286,7 +289,7 @@ do_gate_fast() {
             esac
         done
         if [ -n "$_bad" ]; then
-            echo "--- LỖI: --only nêu id không có trong danh sách bước T2: $_bad (id hợp lệ: 1..40 của check, 41..116 của gate --fast)" >&2
+            echo "--- LỖI: --only nêu id không có trong danh sách bước T2: $_bad (id hợp lệ: 1..40 của check, 41..117 của gate --fast)" >&2
             return 1
         fi
         echo "# gate --only $V2_ONLY_IDS — CHỈ LẶP (DM-10): các bước còn lại bị bỏ qua; kết quả ở lượt này **không** phải bằng chứng cổng."

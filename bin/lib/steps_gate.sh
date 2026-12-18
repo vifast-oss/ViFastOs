@@ -120,6 +120,10 @@ step_files_watch() { bash "$V2_ROOT/test/boot/fs-watch.sh"; }
 # client qua relay, A giữ lease rồi im lặng ⇒ `Lease None` sau ~15 s (B heartbeat không kéo dài),
 # kill WS ⇒ nhả ngay; harness tự dùng `target-task/kt845` riêng.
 step_desktop_lease_timeout() { bash "$V2_ROOT/test/boot/desktop-lease-timeout.sh"; }
+# **`KT-846a`** — relay chỉ nhận `role=remote|agent&id=N` (403 `role=local`/role lạ trước
+# upgrade), 2 WS client đồng thời, Local native cướp lease; SKIP tách actor thật trong guest
+# (thuộc `KT-846b`). Tự dùng `target-task/kt846a` riêng.
+step_desktop_actor_roles() { bash "$V2_ROOT/test/boot/desktop-actor-roles.sh"; }
 step_shell_ctrlc_red() { bash "$V2_ROOT/test/boot/shell-ctrlc.sh" --selftest; }
 # **`KT-831` A4** — e2e đồng bộ 2 chiều Native ↔ Web/Agent (15 checks): boot `product-desktop`
 # qua serial TCP + relay hub + WS Node; kiểm Policy/Confirm/Audit/Lease, delta reconnect, heap 64K.
