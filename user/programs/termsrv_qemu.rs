@@ -1196,6 +1196,8 @@ impl Desktop {
             if tick >= self.next_files_poll_tick {
                 self.next_files_poll_tick = tick.saturating_add(FILES_POLL_TICKS);
                 if let Some(generation) = self.gw.poll_files_generation() {
+                    // Danh sách có thể đã ngắn lại (xoá từ shell) ⇒ kẹp lại index chọn Native.
+                    self.sync_selection_from_gateway();
                     self.files_refresh_pending = Some(generation);
                 }
             }
