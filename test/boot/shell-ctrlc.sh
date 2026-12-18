@@ -240,6 +240,21 @@ wait_for() { # <log> <mẫu grep -E> <pid> <số nhịp 0,1s>
     return 1
 }
 
+# **`KT-841a`** — đợi **prompt kế tiếp** sau khi đếm trước `before`: `grep $` khớp cả dòng cuối
+# chưa có `\n`, nên match `# shell: echo ok` rồi kill ngay có thể cắt dòng (đã gặp thật ở lượt
+# chạy main: log dính `# shell: echo okqemu-system-riscv64: terminating…` ⇒ check 3 đỏ oan).
+wait_prompt_after() { # <log> <pid> <số prompt trước>
+    local n=0 now
+    while [ "$n" -lt 300 ]; do
+        now="$(count "$1" '^shell>$')"
+        [ "${now:-0}" -gt "${3:-0}" ] && return 0
+        kill -0 "$2" 2>/dev/null || return 1
+        sleep 0.1
+        n=$((n + 1))
+    done
+    return 1
+}
+
 main() {
     mkdir -p "$LOGDIR" || die "không tạo được $LOGDIR"
     if [ "$SELFTEST" = 1 ]; then
@@ -266,24 +281,30 @@ main() {
         -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
         -device virtio-gpu-pci -device virtio-keyboard-pci -display none \
         -monitor "unix:$SOCK,server=on,wait=off" || die "QEMU không khởi động được (xem $LOG)"
-    local pid="$QG_LAST_PID" pg="$QG_LAST_PGID" rc=0
+    local pid="$QG_LAST_PID" pg="$QG_LAST_PGID" rc=0 before
     echo "TAP version 13"
     wait_for "$LOG" '^# term: desktop=1' "$pid" 600 || rc=1
     if [ "$rc" = 0 ]; then wait_for "$LOG" '^shell>$' "$pid" 600 || rc=1; fi
     if [ "$rc" = 0 ]; then
+        before="$(count "$LOG" '^shell>$')"
         type_text "echo truoc" >>"$KEYS" 2>&1 || rc=1
         sendkey_once "ret" >>"$KEYS" 2>&1 || rc=1
         wait_for "$LOG" '^# shell: echo truoc$' "$pid" 300 || rc=1
+        wait_prompt_after "$LOG" "$pid" "${before:-0}" || rc=1
     fi
     if [ "$rc" = 0 ]; then
+        before="$(count "$LOG" '^shell>$')"
         type_text "foo" >>"$KEYS" 2>&1 || rc=1
         sendkey_once "ctrl-c" >>"$KEYS" 2>&1 || rc=1
         wait_for "$LOG" '^# shell: huy dong$' "$pid" 300 || rc=1
+        wait_prompt_after "$LOG" "$pid" "${before:-0}" || rc=1
     fi
     if [ "$rc" = 0 ]; then
+        before="$(count "$LOG" '^shell>$')"
         type_text "echo ok" >>"$KEYS" 2>&1 || rc=1
         sendkey_once "ret" >>"$KEYS" 2>&1 || rc=1
         wait_for "$LOG" '^# shell: echo ok$' "$pid" 300 || rc=1
+        wait_prompt_after "$LOG" "$pid" "${before:-0}" || rc=1
     fi
     qg_kill_group "$pg"
     wait "$pid" 2>/dev/null
