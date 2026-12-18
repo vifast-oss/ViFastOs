@@ -548,7 +548,7 @@ pub fn core_tcb() -> Option<ObjId> {
     }
 }
 
-pub use crate::user_run::{apply_ipc_return, run_task, Stop};
+pub use crate::user_run::{apply_ipc_return, run_task, take_parked_stop, Stop};
 /// **KT-74** — `Stop`/`run_task` chuyển sang [`crate::user_run`] cho R1; tái xuất để ảnh test
 /// giữ nguyên đường dẫn `crate::user::{Stop, run_task}`.
 use crate::user_run::{is_kernel_addr, kernel_ctx_sp};

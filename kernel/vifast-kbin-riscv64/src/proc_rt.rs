@@ -394,7 +394,33 @@ pub(crate) fn pin_tcb_home(
     true
 }
 
+/// **`KT-850`** — áp hệ quả của một `Stop` cho `task`/`tcb_obj` (một chỗ cho cả stop bình
+/// thường lẫn stop đã park bởi lượt `run_task` của tác vụ khác).
+fn settle_stop(task: &mut Task, tcb_obj: ObjId, stop: Stop) -> Option<Stop> {
+    match stop {
+        Stop::Yield => {
+            core_bridge::with_machine(|m| {
+                let _ = m.tcb_yield(tcb_obj);
+            });
+        }
+        Stop::Blocked(_) => task.blocked = true,
+        // **`KT-471`** — bị cắt lượt: trapframe đã ở `saved_tf`, TCB `Ready` trong core ⇒
+        // **không** `exited`, lượt sau chạy tiếp từ đúng `sepc`.
+        Stop::Preempt => {}
+        _ => task.exited = true,
+    }
+    Some(stop)
+}
+
 pub(crate) fn turn(task: &mut Task, tcb_obj: ObjId) -> Option<Stop> {
+    // **`KT-850`** (`DM-17`) — tác vụ này đã dừng **trong trap của tác vụ khác** (timer cắt lượt
+    // tác vụ khác rồi `switch_to` chạy nó): stop + frame mới nhất của nó được park trong khe.
+    // Giao ở lượt riêng **trước** khi xét `Ready` (TCB có thể còn `Running` sau `Yield`, hoặc
+    // `BlockedOn*` sau `Recv`): không được bỏ qua và không được gán nhầm frame.
+    if let Some((stop, frame)) = user::take_parked_stop(tcb_obj) {
+        task.tf = frame;
+        return settle_stop(task, tcb_obj, stop);
+    }
     // **`KT-425`** — đường **đánh thức IPC chặn**: TCB `BlockedOn*` (Call/Recv chờ message,
     // hoặc chờ Reply) chỉ chạy lại **sau khi** core chuyển nó `Ready` (message/reply tới).
     // Bảng `ALLOWED` **cấm** `BlockedOn* → Running`, nên phải kiểm trạng thái **trước**: trước
@@ -441,23 +467,15 @@ pub(crate) fn turn(task: &mut Task, tcb_obj: ObjId) -> Option<Stop> {
     if task.blocked {
         // Nửa thứ hai của hợp đồng resume (`sepc += 4` là nửa đầu, ở trap).
         task.blocked = false;
-        let _ = user::apply_ipc_return(&mut task.tf, tcb_obj);
+        // **`KT-850`** — chỉ áp khi còn nợ: nếu tác vụ đã được resume qua `switch_to` (áp một lần
+        // rồi), áp lại lên frame **đã dừng** sẽ ghi đè thanh ghi bằng message cũ.
+        if user::preempt::ipc_pending(tcb_obj) {
+            let _ = user::apply_ipc_return(&mut task.tf, tcb_obj);
+        }
     }
     let stop = user::run_task(&task.loaded, &mut task.tf);
     task.tf = user::saved_tf();
-    match stop {
-        Stop::Yield => {
-            core_bridge::with_machine(|m| {
-                let _ = m.tcb_yield(tcb_obj);
-            });
-        }
-        Stop::Blocked(_) => task.blocked = true,
-        // **`KT-471`** — bị cắt lượt: trapframe đã ở `saved_tf` (gán ngay trên), TCB `Ready`
-        // trong core ⇒ **không** `exited`, lượt sau chạy tiếp từ đúng `sepc`.
-        Stop::Preempt => {}
-        _ => task.exited = true,
-    }
-    Some(stop)
+    settle_stop(task, tcb_obj, stop)
 }
 /// Cửa sổ RX **ở S-mode**: mở nguồn (IER.RX + PLIC line 10 + cổng external), chờ ngắt thật đẩy
 /// byte vào ring tới khi ring có dữ liệu hoặc hết [`RX_WINDOW_TICKS`], rồi đóng và vét cạn `RBR`.
@@ -711,7 +729,10 @@ pub fn run_hart(platform: &Riscv64Virt, hart: usize) -> ! {
         user::bind_core_tcb(*tcb_obj);
         if task.blocked {
             task.blocked = false;
-            let _ = user::apply_ipc_return(&mut task.tf, *tcb_obj);
+            // **`KT-850`** — chỉ áp khi còn nợ (resume qua `switch_to` đã áp một lần).
+            if user::preempt::ipc_pending(*tcb_obj) {
+                let _ = user::apply_ipc_return(&mut task.tf, *tcb_obj);
+            }
         }
         let stop = user::run_task(&task.loaded, &mut task.tf);
         // **`KT-471`** — ngắt timer có thể đổi ngữ cảnh **ngay trong trap**: lượt này có thể kết
@@ -1185,7 +1206,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                     .and_then(|cap| m.cap_obj(cap).ok())
                     .and_then(|obj| m.tcb_state(obj).ok().map(|state| (obj, state)))
             });
-            let run = match spare {
+            let mut run = match spare {
                 // Vừa `Tcb.Resume` (core đặt `Running{hart}`) — chạy **luôn**, không transition.
                 Some((tcb_obj, TcbState::Running { .. })) => Some(tcb_obj),
                 // Con đã `Yield` ở lượt trước (`Ready`): chuyển `Running` như `turn` của ảnh chính.
@@ -1202,6 +1223,33 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 }),
                 _ => None,
             };
+            // **`KT-850`** — TCB bundle có stop đã park (nó dừng trong trap của tác vụ khác):
+            // giao stop + frame ở đây và **không** chạy lại nó trong cùng vòng. Nhánh `Yield`
+            // giữ nó sống; `Preempt` giữ `child_live`; còn lại là dừng thật (`Exit`/`Fault`).
+            if let Some((tcb_obj, _)) = spare {
+                if let Some((stop, frame)) = user::take_parked_stop(tcb_obj) {
+                    run = None;
+                    child_tf = frame;
+                    match stop {
+                        Stop::Yield => {
+                            core_bridge::with_machine(|m| {
+                                let _ = m.tcb_yield(tcb_obj);
+                            });
+                        }
+                        Stop::Preempt => {}
+                        _ => {
+                            child_live = false;
+                            crate::proc_ev::thread_line(
+                                platform,
+                                tcb_obj,
+                                CHILD_STACK_TOP,
+                                tasks[T_SHELL].tf.x[REG_SP],
+                                Some(stop),
+                            );
+                        }
+                    }
+                }
+            }
             if let Some(tcb_obj) = run {
                 if !child_live {
                     child_tf = TrapFrame::zeroed();

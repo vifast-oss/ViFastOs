@@ -32,6 +32,9 @@ use crate::user;
 /// MessageInfo` đã đóng gói, `a3..a6 = MR0..MR3`. Trả `false` ⇔ TCB chưa nhận message nào (không
 /// ghi gì vào trapframe).
 pub fn apply_ipc_return(tf: &mut TrapFrame, tcb: ObjId) -> bool {
+    // **`KT-850`** — cờ nợ trong khe preempt được tiêu ngay tại đây (một lần áp cho một lần
+    // resume, dù đường resume là lượt riêng hay `switch_to`).
+    crate::user::preempt::clear_ipc_pending(tcb);
     // **`KT-474c`** (`D2-327`) — **Notification trước, IPC area sau**: payload `(word, badge)` chỉ
     // có ở `tcb.notif` khi TCB vừa được đánh thức **bởi ngắt**. Vùng nhận IPC có thể còn
     // `info`/MR **cũ** của message Endpoint trước đó (đo thật: `netsrv` gọi `ns.register` rồi chờ
@@ -427,10 +430,12 @@ pub fn run_task(loaded: &LoadedInit, tf: &mut TrapFrame) -> Stop {
         // VSpace đó (`Frame.Map` vào VSpace mới ngoài phạm vi KT-320).
         VspaceChoice::Refuse => return Stop::Blocked(TcbState::Inactive),
     };
+    // **`KT-850`** — TCB **chủ lượt** (ghim lại: `switch_to` có thể đổi `core_tcb()` giữa trap).
+    let turn_tcb = user::core_tcb();
     // **`KT-471`** — đăng ký khe U-mode (slot/tcb/root/asid) **trước** `sret`: handler timer cần
     // root `satp` của TCB kế để đổi ngữ cảnh ngay trong trap. `root/asid` là **cùng** giá trị
     // `enter_loaded_with_root` sẽ dùng (VSpace của TCB nếu có, ngược lại root ảnh đã nạp).
-    if let Some(tcb) = user::core_tcb() {
+    if let Some(tcb) = turn_tcb {
         let (root_pa, asid) = match root {
             Some(pair) => pair,
             None => (loaded.root, loaded.asid),
@@ -438,7 +443,27 @@ pub fn run_task(loaded: &LoadedInit, tf: &mut TrapFrame) -> Stop {
         crate::user::preempt::register(user::active_slot(), tcb, root_pa, asid);
     }
     user::enter_loaded_with_root(loaded, tf, root);
+    // **`KT-850`** (`DM-17`) — `enter_loaded_with_root` có thể trở về vì **tác vụ khác** đã dừng
+    // trong trap (timer cắt lượt chủ rồi `switch_to` sang tác vụ kế, tác vụ đó `Yield`/chặn/…).
+    // Frame/stop đó không thuộc lượt này: park nó cho lượt riêng của tác vụ kia và khôi phục
+    // frame/danh tính của **chủ lượt**; lượt này kết thúc bằng `Stop::Preempt` (đúng ngữ nghĩa
+    // "chủ bị timer cắt lượt"). Không gán frame tác vụ khác vào `Task.tf` (fault `Execute` dưới
+    // VSpace lệch) và không để stop của tác vụ kia bị xử lý như của chủ.
+    if let Some(me) = turn_tcb {
+        if user::stop_tcb() != Some(me) {
+            crate::user::preempt::hand_back(me);
+            return Stop::Preempt;
+        }
+    }
     decode(user::stop_kind(), user::stop_code())
+}
+
+/// **`KT-850`** (`DM-17`) — nhận stop đã park của `tcb` (tác vụ bị `switch_to` chuyển vào giữa
+/// lượt `run_task` của tác vụ khác) kèm frame mới nhất của nó, để scheduler xử lý ở **lượt
+/// riêng** của chính `tcb` (trước khi xét `Ready`). `None` ⇔ không có stop đang chờ.
+pub fn take_parked_stop(tcb: ObjId) -> Option<(Stop, TrapFrame)> {
+    let (kind, code, frame) = crate::user::preempt::take_parked(tcb)?;
+    Some((decode(kind, code), frame))
 }
 
 // ---------------------------------------------------------------------------------------------
