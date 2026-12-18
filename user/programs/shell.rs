@@ -32,8 +32,11 @@
 //!
 //! Vòng lặp polling + `Yield`: kernel là scheduler tuần tự của pha demo (không có scheduler
 //! U-mode trong core; xem `docs/k35-procsrv.md` §2).
-#![no_std]
-#![no_main]
+// **`KT-841a`** — `not(test)`: ảnh giữ nguyên `no_std`/`no_main`; build test host
+// (`cargo test --bin shell --cfg shell_termsrv`) cần `std` của harness. Không `#[cfg(test)]`
+// nào lọt vào ảnh (đúng khuôn `vifast-urt`/`vifast-rt`).
+#![cfg_attr(not(test), no_std)]
+#![cfg_attr(not(test), no_main)]
 
 #[path = "../../kernel/vifast-plat-common/src/ns_layout.rs"]
 mod ns_layout;
@@ -1917,49 +1920,123 @@ fn put(bytes: &[u8]) {
     termcmd::put_txt(bytes);
 }
 
+/// **`KT-841a`** — kết quả nạp một byte vào dòng lệnh (thuần, host-test được — không syscall).
+#[cfg(shell_termsrv)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LineEvent {
+    /// Byte đã vào dòng (hoặc bị bỏ vì dòng quá dài đã báo).
+    Stored,
+    /// Gặp `\n`: `line[..*len]` là một lệnh hoàn chỉnh.
+    Execute,
+    /// Vượt `MAX_LINE` lần đầu trong dòng: in cảnh báo một lần.
+    Overflow,
+    /// Gặp `Ctrl-C` (`0x03`): dòng bị xoá, caller in xác nhận + prompt, **không** chạy.
+    Cancel,
+}
+
+/// **`KT-841a`** — máy trạng thái **một byte** của dòng lệnh (tách khỏi vòng `feed_input` để
+/// test host gọi đúng mã sản phẩm, không chép lại logic).
+#[cfg(shell_termsrv)]
+fn line_edit(
+    byte: u8,
+    line: &mut [u8; MAX_LINE],
+    len: &mut usize,
+    overflowed: &mut bool,
+) -> LineEvent {
+    if byte == 0x03 {
+        // **`KT-841a`** — `Ctrl-C` (`0x03`): xoá dòng đang nhập, kể cả cờ quá dài; byte sau
+        // `0x03` (vd `foo\x03echo ok\n`) bắt đầu dòng mới như bình thường.
+        *len = 0;
+        *overflowed = false;
+        LineEvent::Cancel
+    } else if byte == b'\n' {
+        LineEvent::Execute
+    } else if *len < MAX_LINE {
+        line[*len] = byte;
+        *len += 1;
+        LineEvent::Stored
+    } else if !*overflowed {
+        *overflowed = true;
+        LineEvent::Overflow
+    } else {
+        LineEvent::Stored
+    }
+}
+
+/// **`KT-841a`** — vòng xử lý `bytes` của dòng lệnh, **thuần**: mọi tác dụng đi qua `run`
+/// (chạy lệnh) và `out` (in). Mã sản phẩm (`feed_input`) truyền `run_line`/`put`; host test
+/// truyền closure ghi lại lệnh đã chạy + output — cùng một vòng, không cần syscall.
+#[cfg(shell_termsrv)]
+fn feed_bytes<R, O>(
+    bytes: &[u8],
+    line: &mut [u8; MAX_LINE],
+    len: &mut usize,
+    overflowed: &mut bool,
+    mut run: R,
+    mut out: O,
+) where
+    R: FnMut(&[u8]),
+    O: FnMut(&[u8]),
+{
+    for byte in bytes {
+        match line_edit(*byte, line, len, overflowed) {
+            LineEvent::Stored => {}
+            LineEvent::Execute => {
+                run(&line[..*len]);
+                *len = 0;
+                *overflowed = false;
+                out(b"shell>\n");
+            }
+            LineEvent::Overflow => out(b"# shell: dong qua dai\n"),
+            LineEvent::Cancel => {
+                // **`KT-841a`** — xác nhận huỷ + prompt lại (khuôn `# shell: …`/`shell>` của
+                // ảnh); KHÔNG gọi `run` ⇒ dòng bị huỷ không bao giờ chạy.
+                out(b"# shell: huy dong\n");
+                out(b"shell>\n");
+            }
+        }
+    }
+}
+
 /// **`KT-740` M3** — nạp `bytes` (từ `term.get` hoặc ring fallback) vào dòng lệnh: ghép tới
 /// `\n` → `run_line`, ghi `history` **sau** lệnh, in prompt `shell>` qua `put` (khuôn vòng cũ).
-#[cfg(shell_termsrv)]
+/// **`KT-841a`** — thân chuyển vào [`feed_bytes`] (host-test được), wrapper này chỉ nối
+/// `run_line` + lịch sử + `put`.
+#[cfg(all(shell_termsrv, shell_fs))]
 fn feed_input(
     bytes: &[u8],
     line: &mut [u8; MAX_LINE],
     len: &mut usize,
     overflowed: &mut bool,
-    #[cfg(shell_fs)] cwd: &mut Cwd,
-    #[cfg(shell_fs)] last: &mut [u8; MAX_LINE],
-    #[cfg(shell_fs)] last_len: &mut usize,
+    cwd: &mut Cwd,
+    last: &mut [u8; MAX_LINE],
+    last_len: &mut usize,
 ) {
-    for byte in bytes {
-        if *byte == b'\n' {
-            run_line(
-                &line[..*len],
-                #[cfg(shell_fs)]
-                cwd,
-                #[cfg(shell_fs)]
-                last,
-                #[cfg(shell_fs)]
-                last_len,
-            );
-            #[cfg(shell_fs)]
-            if *len > 0 {
-                let is_bang = *len == 2 && line[0] == b'!' && line[1] == b'!';
-                let is_history = *len == 7 && &line[..7] == b"history";
+    feed_bytes(
+        bytes,
+        line,
+        len,
+        overflowed,
+        |cmd| {
+            run_line(cmd, cwd, last, last_len);
+            if !cmd.is_empty() {
+                let is_bang = cmd.len() == 2 && cmd[0] == b'!' && cmd[1] == b'!';
+                let is_history = cmd.len() == 7 && cmd == b"history";
                 if !is_bang && !is_history {
-                    last[..*len].copy_from_slice(&line[..*len]);
-                    *last_len = *len;
+                    last[..cmd.len()].copy_from_slice(cmd);
+                    *last_len = cmd.len();
                 }
             }
-            *len = 0;
-            *overflowed = false;
-            put(b"shell>\n");
-        } else if *len < MAX_LINE {
-            line[*len] = *byte;
-            *len += 1;
-        } else if !*overflowed {
-            *overflowed = true;
-            put(b"# shell: dong qua dai\n");
-        }
-    }
+        },
+        put,
+    );
+}
+
+/// **`KT-841a`** — biến thể không `shell_fs` (ảnh test/không FS): cùng [`feed_bytes`], không
+/// có `cwd`/`last`.
+#[cfg(all(shell_termsrv, not(shell_fs)))]
+fn feed_input(bytes: &[u8], line: &mut [u8; MAX_LINE], len: &mut usize, overflowed: &mut bool) {
+    feed_bytes(bytes, line, len, overflowed, |cmd| run_line(cmd), put);
 }
 
 #[no_mangle]
@@ -2188,8 +2265,61 @@ pub extern "C" fn _start() -> ! {
     }
 }
 
+#[cfg(not(test))]
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
     // Panic U-mode không phục hồi; thoát 99 để kernel đỏ (không giả xanh).
     exit(99)
+}
+
+/// **`KT-841a`** — test host của nhánh `shell_termsrv` (`cargo test --bin shell` với
+/// `RUSTFLAGS="--cfg shell_termsrv"`). Gọi **đúng** [`feed_bytes`] của sản phẩm, thay
+/// `run_line`/`put` bằng closure ghi lại ⇒ không syscall, không cần ảnh/QEMU.
+#[cfg(all(test, shell_termsrv))]
+mod tests {
+    use super::*;
+
+    /// Một lần chạy `feed_bytes` với `bytes`, trả `(các lệnh đã chạy, output đã in)`.
+    fn run_feed(bytes: &[u8]) -> (Vec<Vec<u8>>, Vec<u8>) {
+        let mut line = [0u8; MAX_LINE];
+        let mut len = 0usize;
+        let mut overflowed = false;
+        let mut ran = Vec::new();
+        let mut out = Vec::new();
+        feed_bytes(
+            bytes,
+            &mut line,
+            &mut len,
+            &mut overflowed,
+            |cmd| ran.push(cmd.to_vec()),
+            |text| out.extend_from_slice(text),
+        );
+        (ran, out)
+    }
+
+    #[test]
+    fn ctrl_c_huy_dong_va_chi_chay_phan_sau() {
+        // Bytes đến **cùng một lô** (`term.get` trả nhiều byte): `foo` bị Ctrl-C xoá, phần
+        // `echo ok` sau `0x03` phải thành dòng mới và chạy — `foo` không bao giờ chạy.
+        let (ran, out) = run_feed(b"foo\x03echo ok\n");
+        assert_eq!(
+            ran,
+            vec![b"echo ok".to_vec()],
+            "chỉ `echo ok` được chạy; `foo` bị huỷ, không gộp thành `foo\\x03echo ok`"
+        );
+        assert_eq!(
+            out, b"# shell: huy dong\nshell>\nshell>\n",
+            "Ctrl-C in xác nhận + prompt lại, rồi prompt sau dòng `echo ok`"
+        );
+    }
+
+    #[test]
+    fn ctrl_c_nhieu_lan_xoa_sach_dong() {
+        let (ran, out) = run_feed(b"ab\x03cd\x03ef\n");
+        assert_eq!(ran, vec![b"ef".to_vec()], "chỉ phần sau Ctrl-C cuối chạy");
+        assert_eq!(
+            out,
+            b"# shell: huy dong\nshell>\n# shell: huy dong\nshell>\nshell>\n"
+        );
+    }
 }
