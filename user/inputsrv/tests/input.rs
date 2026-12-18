@@ -551,8 +551,8 @@ fn phim_a_shift_ra_byte_va_term_get() {
     assert_eq!(rig.report.num_queues, 2);
     assert_eq!(rig.report.event_queue_size, 16);
     assert_eq!(rig.report.status_queue_size, 8);
-    assert_eq!(rig.report.armed, 8, "arm đủ 8 đệm trước khi notify");
-    assert_eq!(rig.srv.published(), 8);
+    assert_eq!(rig.report.armed, 16, "arm đủ 16 đệm trước khi notify");
+    assert_eq!(rig.srv.published(), 16);
     assert_eq!(
         rig.report.name(),
         "QEMU Virtio Keyboard",
@@ -581,7 +581,7 @@ fn phim_a_shift_ra_byte_va_term_get() {
         InputEvent::new(EV_SYN, SYN_REPORT, 0),
     ];
     let events = rig.drain(&batch);
-    assert_eq!(events.len(), batch.len(), "nhận đủ cả lô (8 đệm)");
+    assert_eq!(events.len(), batch.len(), "nhận đủ cả lô (16 đệm)");
 
     let mut term = TermIn::new();
     let mut written = 0usize;
@@ -906,7 +906,7 @@ fn hai_queue_khac_co_va_doorbell_dung() {
         "cửa thông báo status = notify + off × multiplier"
     );
     assert_eq!(rig.srv.status_queue_size(), 8);
-    assert_eq!(rig.bus.doorbells(), 1, "init notify **một** lần cho 8 đệm");
+    assert_eq!(rig.bus.doorbells(), 1, "init notify **một** lần cho 16 đệm");
     assert_eq!(rig.bus.last_notify(), Some(0));
 
     // Ghi LED ⇒ doorbell của **queue status** (1), không phải event.
@@ -1073,7 +1073,7 @@ fn ban_phim_khong_co_ev_rel_abs_van_init_duoc() {
         .init(&mut bus, &mut dma, &pci_report(FakeLayout::default()))
         .expect("init trên bàn phím QEMU phải thành công");
     assert!(srv.ready(), "driver ở trạng thái ready");
-    assert_eq!(report.armed, 8, "vẫn arm đủ 8 đệm");
+    assert_eq!(report.armed, 16, "vẫn arm đủ 16 đệm");
     assert!(report.key_a_supported, "EV_BITS(EV_KEY) vẫn đọc được");
     assert_eq!(report.ev_rel_len, 0, "không có view EV_REL ⇒ 0 byte");
     assert_eq!(report.ev_abs_len, 0, "không có view EV_ABS ⇒ 0 byte");

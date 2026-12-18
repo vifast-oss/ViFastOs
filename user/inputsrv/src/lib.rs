@@ -20,7 +20,7 @@
 //!   BootCaps / Ecam /     │      ├─ dev:  tìm 0x1af4:0x1052|0x1012 + class 09:00:00, claim BAR,
 //!   claim / Invoke        │      │       Retype(Frame,21), map_from_cap, Attach tuỳ chọn
 //! vifast_virtio_u         │      ├─ drv:  virtio-input U-mode: 2 queue (event=0, status=1),
-//!   BarWindow / DmaArena  │      │       arm 8 đệm 8 B, poll `used` có trần, LED qua status queue
+//!   BarWindow / DmaArena  │      │       arm 16 đệm 8 B, poll `used` có trần, LED qua status queue
 //! vifast_virtio::input   ─┘      └─ term: `term.vidl` (`get` trả byte) + `namesrv` (`ns_ep = 28`)
 //! ```
 //!

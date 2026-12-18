@@ -787,9 +787,18 @@ struct Tablet {
 const FILES_POLL_TICKS: u64 = 5;
 
 /// **`KT-843`** — sau mỗi sự kiện bàn phím, hoãn poll/refresh Files ít nhất 5 tick = 500 ms
-/// `[TK]` để robot QEMU/HMP kịp nhả phím và không mất lô sự kiện vào 8 đệm `virtio-input`.
+/// `[TK]` để robot QEMU/HMP kịp nhả phím và không mất lô sự kiện vào 16 đệm `virtio-input`.
 #[cfg(desktop_gpu)]
 const FILES_QUIET_TICKS: u64 = 5;
+
+/// **`KT-849`** — vẽ khung **thưa**: chỉ vẽ lại toàn khung sau khi bàn phím/đầu ra đã im
+/// ≥ 30 tick × 10 Hz = 3 s `[TK]`. Vẽ toàn khung 640×480 tốn ~150 ms yên máy và ~500 ms dưới
+/// tải T2; vẽ đồng bộ giữa lúc driver gửi phím làm tràn đệm `virtio-input` ⇒ QEMU huỷ **cả
+/// lô** (mất phím). Vẽ xảy ra ngay **trước** marker harness chờ (`render_now`) — lúc đó harness
+/// đang đợi marker nên không gửi lô phím kế. 3 s cũng đủ để chuỗi 10 chu kỳ QMP của
+/// `editor.sh` không chen một lần vẽ nào (10 chu kỳ phải xong trong TTL lease 15 s).
+#[cfg(desktop_gpu)]
+const RENDER_QUIET_TICKS: u64 = 30;
 
 #[cfg(desktop_gpu)]
 struct Desktop {
@@ -837,6 +846,13 @@ struct Desktop {
     native_sel_pending: Option<usize>,
     /// **`KT-843`** — có sự kiện bàn phím kể từ lượt poll Files trước ⇒ hoãn 1 nhịp thưa.
     files_poll_defer: bool,
+    /// **`KT-849`** — khung đang bẩn (cần vẽ lại). Đường phím/chuột/`mirror` chỉ đánh dấu; vẽ
+    /// thật do `render_now` (trước marker) hoặc `render_if_quiet` (im ≥ `RENDER_QUIET_TICKS`).
+    render_dirty: bool,
+    /// **`KT-849`** — có phím/đầu ra/tablet mới kể từ lượt poll gateway trước (đẩy lùi vẽ thưa).
+    render_activity: bool,
+    /// **`KT-849`** — tick 10 Hz sớm nhất được phép vẽ thưa (0 = được phép ngay).
+    next_render_tick: u64,
     /// **`KT-846b`** — transport WS trực tiếp trong guest: listener cổng 8080 + ≤3 kết nối
     /// (`socket.vidl` qua cap net cnode 46/47); logic giao thức ở `user/uigw/src/ws_guest.rs`.
     ws: Option<Box<WsIo>>,
@@ -1150,6 +1166,9 @@ impl Desktop {
             next_files_poll_tick: 0,
             native_sel_pending: None,
             files_poll_defer: false,
+            render_dirty: false,
+            render_activity: false,
+            next_render_tick: 0,
             // **`KT-846b`** — cấp trễ ở lần poll WS đầu (boot không tốn heap/stack WS).
             ws: None,
             resize_markers: Vec::new(),
@@ -1508,7 +1527,7 @@ impl Desktop {
     /// **`KT-841b`** — chỉ **cập nhật tick gateway** (rate-limit/lease TTL) trước khi drain ring.
     /// KHÔNG gọi `poll_files_generation` (fs.vidl): lần poll Files phải chạy **sau**
     /// `poll_keyboard` để cờ `files_poll_defer` (KT-843) hoãn nó khi có phím — nếu không, IPC fs
-    /// làm đầy 8 đệm `virtio-input` và QEMU huỷ lô phím kế tiếp (đo được: Editor check 5 mất
+    /// làm đầy 16 đệm `virtio-input` và QEMU huỷ lô phím kế tiếp (đo được: Editor check 5 mất
     /// `Alt+C`/các phím sau `Ctrl+S`, `files refresh` chạy ngay trong lúc Editor mở).
     fn refresh_gateway_tick(&mut self) {
         let r = syscall7(SYS_CLOCK_READ, 0, 0, 0, 0, 0, 0);
@@ -1517,8 +1536,38 @@ impl Desktop {
         }
     }
 
+    /// **`KT-849`** — đánh dấu khung bẩn + có hoạt động (đẩy lùi vẽ thưa).
+    fn mark_render_dirty(&mut self) {
+        self.render_dirty = true;
+        self.render_activity = true;
+    }
+
+    /// **`KT-849`** — vẽ khung **ngay** (trước marker harness chờ). Harness chỉ gửi lô phím kế
+    /// sau khi thấy marker ⇒ lúc vẽ không có lô phím mới, 16 đệm `virtio-input` không tràn.
+    fn render_now(&mut self) {
+        let _ = self.render_desktop_full();
+        self.render_dirty = false;
+    }
+
+    /// **`KT-849`** — vẽ thưa: chỉ khi khung bẩn và bàn phím/đầu ra/tablet đã im
+    /// ≥ [`RENDER_QUIET_TICKS`]; mỗi hoạt động mới lại đẩy lùi mốc.
+    fn render_if_quiet(&mut self, tick: u64) {
+        if self.render_activity {
+            self.render_activity = false;
+            self.next_render_tick = tick.saturating_add(RENDER_QUIET_TICKS);
+        }
+        if self.render_dirty && tick >= self.next_render_tick {
+            let _ = self.render_desktop_full();
+            self.render_dirty = false;
+        }
+    }
+
     /// KT-831: một vòng poll gateway — tick TTL, đẩy terminal gộp, xuất khung + marker.
-    fn poll_gateway(&mut self) {
+    ///
+    /// **`KT-849`** — nhận `srv`/`input_bytes` để vét bàn phím ngay **trước và sau** mỗi IPC
+    /// dài (fs `generation()` ~150 ms yên máy, `poll_ws` ~100 ms/lượt): phím tới trong lúc chờ
+    /// IPC không nằm lại trong 16 đệm `virtio-input` rồi bị QEMU huỷ cả lô.
+    fn poll_gateway(&mut self, srv: &mut TermSrv, input_bytes: &mut u64) {
         let r = syscall7(SYS_CLOCK_READ, 0, 0, 0, 0, 0, 0);
         if r[0] == 0 {
             let tick = r[1] / 100_000_000;
@@ -1527,9 +1576,13 @@ impl Desktop {
             // **`KT-843`** — poll `generation()` thưa (1 IPC); chỉ refresh khi gen đổi.
             let mut ws_defer_this_tick = false;
             if tick >= self.next_files_poll_tick {
+                // **`KT-849`** — vét bàn phím ngay trước khi quyết định: phím tới sau lượt
+                // `poll_keyboard` của vòng serve (nhưng trước lúc gọi fs IPC) vẫn được thấy ⇒
+                // hoãn fs/ws poll thay vì làm tràn đệm lúc driver còn đang gửi lô.
+                self.poll_keyboard(srv, input_bytes);
                 if self.files_poll_defer {
                     // Đang có bàn phím (gồm HMP sendkey giữ phím ~100 ms): nhường input trước,
-                    // không để refresh fs.vidl làm đầy 8 đệm virtio-input rồi QEMU huỷ lô.
+                    // không để refresh fs.vidl làm đầy 16 đệm virtio-input rồi QEMU huỷ lô.
                     self.files_poll_defer = false;
                     self.next_files_poll_tick = tick.saturating_add(FILES_QUIET_TICKS);
                     // **`KT-841b`** — cùng lý do, hoãn luôn `poll_ws` (socket IPCs) ở tick
@@ -1539,7 +1592,11 @@ impl Desktop {
                     ws_defer_this_tick = true;
                 } else {
                     self.next_files_poll_tick = tick.saturating_add(FILES_POLL_TICKS);
-                    if let Some(generation) = self.gw.poll_files_generation() {
+                    let generation = self.gw.poll_files_generation();
+                    // **`KT-849`** — vét bàn phím ngay sau IPC fs: driver HMP gửi lô kế trong
+                    // lúc `termsrv` chặn chờ `fs`; không vét thì lô đó nằm lại tới 16 đệm.
+                    self.poll_keyboard(srv, input_bytes);
+                    if let Some(generation) = generation {
                         // Danh sách có thể đã ngắn lại (xoá từ shell) ⇒ kẹp lại index chọn Native.
                         self.sync_selection_from_gateway();
                         self.files_refresh_pending = Some(generation);
@@ -1556,8 +1613,14 @@ impl Desktop {
                 if let Some(ws) = self.ws.as_mut() {
                     ws.last_tick = tick;
                 }
-                self.poll_ws();
+                // **`KT-849`** — vét bàn phím trước/sau lượt WS (nhiều `socket.vidl` IPC/blượt).
+                self.poll_keyboard(srv, input_bytes);
+                self.poll_ws(srv, input_bytes);
+                self.poll_keyboard(srv, input_bytes);
             }
+            // **`KT-849`** — vẽ khung thưa sau khi đã im; xong trước khi in marker của lượt này
+            // để ảnh/scanout khớp trạng thái mà harness đọc từ marker.
+            self.render_if_quiet(tick);
         }
         self.flush_terminal_to_gateway();
         self.flush_gateway_out();
@@ -1783,7 +1846,7 @@ impl Desktop {
     /// **`KT-846b`** — một lượt phục vụ WS trong guest (1 lần/tick 10 Hz):
     /// `accept` khi còn slot Free (hết 3 ⇒ **không accept** + marker `ws full`), mỗi kết nối
     /// handshake/recv/send/close qua `socket.vidl`; client ngắt ⇒ `ws_close` nhả lease ngay.
-    fn poll_ws(&mut self) {
+    fn poll_ws(&mut self, srv: &mut TermSrv, input_bytes: &mut u64) {
         if self.ws.is_none() {
             self.ws = Some(Box::new(WsIo::new()));
         }
@@ -1801,6 +1864,8 @@ impl Desktop {
                 return;
             }
         }
+        // **`KT-849`** — vét bàn phím trước lượt socket.vidl (accept có thể ~100 ms).
+        self.poll_keyboard(srv, input_bytes);
         let deadline = ws_now_ns().saturating_add(WS_CALL_DEADLINE_NS);
         let listener = self.ws.as_ref().map(|ws| ws.listener).unwrap_or(0);
         let free_exists = (0..WS_MAX_CLIENTS).any(|i| {
@@ -1849,7 +1914,11 @@ impl Desktop {
                 uigw_line!("ws full clients=3 khong-accept");
             }
         }
+        // **`KT-849`** — vét bàn phím sau accept, trước vòng từng slot.
+        self.poll_keyboard(srv, input_bytes);
         for slot in 0..WS_MAX_CLIENTS {
+            // **`KT-849`** — mỗi slot là vài `socket.vidl` IPC liên tiếp; vét giữa các slot.
+            self.poll_keyboard(srv, input_bytes);
             let handle = self.ws.as_ref().map(|ws| ws.handles[slot]).unwrap_or(0);
             if handle == 0 {
                 continue;
@@ -1873,6 +1942,8 @@ impl Desktop {
                     } else if (mask & 1) != 0 {
                         let mut chunk = [0u8; WS_NET_CHUNK];
                         for _ in 0..8 {
+                            // **`KT-849`** — vét bàn phím giữa các lời `recv` (mỗi lời 1 IPC).
+                            self.poll_keyboard(srv, input_bytes);
                             match ws_recv_chunk(handle, &mut chunk, deadline) {
                                 Some(n) if n > 0 => {
                                     self.gw.ws_feed(slot as u8, &chunk[..n]);
@@ -1955,6 +2026,8 @@ impl Desktop {
                     let ticket = self.gw.pending_confirm().map(|p| p.ticket).unwrap_or(0);
                     self.gw.confirm_approve();
                     self.ui.confirm = None;
+                    // **`KT-849`** — vẽ khung (dialog đã đóng) TRƯỚC marker harness chờ.
+                    self.render_now();
                     uigw_line!("confirm=approved ticket={}", ticket);
                     uigw_line!(
                         "audit seq={} actor=local op=confirm decision=approved reason=- ticket={}",
@@ -1983,6 +2056,8 @@ impl Desktop {
                     let ticket = self.gw.pending_confirm().map(|p| p.ticket).unwrap_or(0);
                     self.gw.confirm_reject();
                     self.ui.confirm = None;
+                    // **`KT-849`** — vẽ khung (dialog đã đóng) TRƯỚC marker harness chờ.
+                    self.render_now();
                     uigw_line!("confirm=rejected ticket={}", ticket);
                     uigw_line!(
                         "audit seq={} actor=local op=confirm decision=rejected reason=- ticket={}",
@@ -2036,7 +2111,14 @@ impl Desktop {
     }
 
     /// **`KT-842`** — marker Editor kèm heap (đo 0 B tăng sau 10 lần mở/lưu bằng QEMU log).
-    fn log_editor_open(&self, ok: bool) {
+    ///
+    /// **`KT-849`** — Editor chỉ đánh dấu bẩn, vẽ thưa (xem `log_editor_open`).
+    /// chỉ tới sau khi vẽ xong (không tràn 16 đệm `virtio-input`).
+    fn log_editor_open(&mut self, ok: bool) {
+        // **`KT-849`** — Editor không có harness chụp ảnh theo marker (chỉ `editor.sh`): chỉ
+        // đánh dấu, vẽ thưa; không chặn 150–500 ms trong đường phím (10 chu kỳ QMP phải xong
+        // trong TTL lease 15 s).
+        self.mark_render_dirty();
         let (used, cap) = vifast_user_abi::heap::heap_stats();
         uigw_line!(
             "editor op=open ok={} path={} status={} heap={}/{}",
@@ -2068,6 +2150,8 @@ impl Desktop {
 
     fn editor_save_action(&mut self) {
         let ok = self.gw.editor_save();
+        // **`KT-849`** — vẽ thưa (xem `log_editor_open`), không chặn đường phím.
+        self.mark_render_dirty();
         let (used, cap) = vifast_user_abi::heap::heap_stats();
         uigw_line!(
             "editor op=save ok={} path={} len={} status={} heap={}/{}",
@@ -2087,6 +2171,7 @@ impl Desktop {
             "file"
         };
         let ok = self.gw.editor_copy();
+        self.mark_render_dirty();
         let (used, cap) = vifast_user_abi::heap::heap_stats();
         uigw_line!(
             "editor op=copy ok={} src={} len={} heap={}/{}",
@@ -2100,6 +2185,7 @@ impl Desktop {
 
     fn editor_paste_action(&mut self) {
         let ok = self.gw.editor_paste();
+        self.mark_render_dirty();
         let (used, cap) = vifast_user_abi::heap::heap_stats();
         uigw_line!(
             "editor op=paste ok={} len={} status={} heap={}/{}",
@@ -2127,6 +2213,8 @@ impl Desktop {
         match bytes {
             [0x1b] => {
                 self.gw.editor_close();
+                // **`KT-849`** — vẽ thưa, không chặn đường phím.
+                self.mark_render_dirty();
                 let (used, cap) = vifast_user_abi::heap::heap_stats();
                 uigw_line!(
                     "editor op=close path={} len={} heap={}/{}",
@@ -2137,11 +2225,16 @@ impl Desktop {
                 );
             }
             [0x13] => self.editor_save_action(),
-            [0x08] | [0x7f] => self.gw.editor_backspace(),
+            [0x08] | [0x7f] => {
+                self.gw.editor_backspace();
+                // **`KT-849`** — không có marker ⇒ chỉ đánh dấu, vẽ thưa (không chặn giữa lúc gõ).
+                self.mark_render_dirty();
+            }
             _ => {
                 self.gw.editor_insert_bytes(bytes);
                 let status = self.gw.editor_status();
                 if status == "full" || status == "truncated" {
+                    self.mark_render_dirty();
                     let (used, cap) = vifast_user_abi::heap::heap_stats();
                     uigw_line!(
                         "editor op=input status={} len={} heap={}/{}",
@@ -2150,6 +2243,10 @@ impl Desktop {
                         used,
                         cap
                     );
+                } else {
+                    // **`KT-849`** — gõ chữ không in marker: chỉ đánh dấu, gộp mọi ký tự của đợt
+                    // gõ vào **một** lần vẽ thưa sau khi phím im — không vẽ 150–500 ms mỗi phím.
+                    self.mark_render_dirty();
                 }
             }
         }
@@ -2158,6 +2255,8 @@ impl Desktop {
     /// **`KT-840`** — ghi log + thi hành một `UiAction` local (phím UI và click chuột dùng
     /// chung một đường: chọn/confirm File đi qua gateway, audit/Upsert thống nhất).
     fn apply_ui_action(&mut self, action: UiAction) {
+        // **`KT-849`** — vẽ khung trước marker `desktop: <event> …` mà harness chờ.
+        self.render_now();
         let (event, panel, index) = action.log_fields();
         term_line!(
             "desktop: {} panel={} index={}",
@@ -2202,6 +2301,8 @@ impl Desktop {
             match self.input.poll(&mut self.kbd_bus, &mut self.kbd_dma) {
                 Poll::Event(event) => {
                     self.files_poll_defer = true;
+                    // **`KT-849`** — hoạt động bàn phím đẩy lùi vẽ khung thưa.
+                    self.render_activity = true;
                     let _ = self.term_in.feed(event);
                     let mut buf = [0u8; 16];
                     let status = self.term_in.get(buf.len(), &mut buf);
@@ -2216,9 +2317,9 @@ impl Desktop {
                     if modal {
                         if let Some(key) = ui_key_from_bytes(&buf[..n]) {
                             let counts = self.panel_counts();
-                            if self.handle_ui_key(key, counts) {
-                                let _ = self.render_desktop_full();
-                            }
+                            // **`KT-849`** — `handle_ui_key` vẽ trước marker (nếu có); không vẽ
+                            // đồng bộ sau mỗi phím.
+                            let _ = self.handle_ui_key(key, counts);
                         }
                         continue;
                     }
@@ -2226,15 +2327,13 @@ impl Desktop {
                     // không đẩy xuống shell.
                     if self.gw.editor_open() {
                         self.handle_editor_bytes(&buf[..n]);
-                        let _ = self.render_desktop_full();
                         continue;
                     }
                     if let Some(key) = ui_key_from_bytes(&buf[..n]) {
                         let counts = self.panel_counts();
                         if self.handle_ui_key(key, counts) {
-                            // **`KT-840`** — phím UI đổi trạng thái (focus/chọn/Confirm) ⇒ vẽ lại
-                            // khung (trước đây chỉ `mirror` shell mới vẽ ⇒ dialog Confirm không hiện).
-                            let _ = self.render_desktop_full();
+                            // **`KT-849`** — phím UI đổi trạng thái đã vẽ trong `apply_ui_action`
+                            // (trước marker) hoặc đánh dấu vẽ thưa.
                             continue;
                         }
                     }
@@ -2263,10 +2362,12 @@ impl Desktop {
                             PointerEvent::Move { x, y } => {
                                 self.ui.pointer = Some((x, y));
                                 moved = true;
+                                self.render_activity = true;
                             }
                             PointerEvent::Left { pressed: true } => {
                                 click = Some(tablet.pointer.position());
                                 moved = true;
+                                self.render_activity = true;
                             }
                             PointerEvent::Left { pressed: false } => {}
                         }
@@ -2279,7 +2380,8 @@ impl Desktop {
         if let Some((x, y)) = click {
             self.on_click(x, y);
         } else if moved {
-            let _ = self.render_desktop_full();
+            // **`KT-849`** — di chuột: chỉ đánh dấu, vẽ thưa (không chặn giữa lúc bàn phím gõ).
+            self.render_dirty = true;
         }
     }
 
@@ -2288,6 +2390,9 @@ impl Desktop {
     /// trái/phải dialog Confirm → OK/Cancel (kể cả ticket gateway đang chờ).
     fn on_click(&mut self, x: u16, y: u16) {
         self.ui.pointer = Some((x, y));
+        // **`KT-849`** — con trỏ đổi ⇒ khung bẩn; hành động bên dưới vẽ trước marker của nó
+        // (`apply_ui_action`/`handle_ui_key`) hoặc để vẽ thưa nếu chỉ đổi con trỏ.
+        self.mark_render_dirty();
         let counts = self.panel_counts();
         let editor = if self.gw.editor_open() {
             Some(EditorPane {
@@ -2348,6 +2453,8 @@ impl Desktop {
                     if panel == PANEL_FILES {
                         self.apply_ui_action(UiAction::SelectionChanged { panel, index });
                     } else {
+                        // **`KT-849`** — marker trực tiếp (không qua `apply_ui_action`): vẽ trước.
+                        self.render_now();
                         term_line!(
                             "desktop: select panel={} index={}",
                             panel_name(panel),
@@ -2358,7 +2465,6 @@ impl Desktop {
             }
             None => {}
         }
-        let _ = self.render_desktop_full();
     }
 
     /// Phản chiếu một đợt output của `shell` lên màn hình + gateway.
@@ -2370,7 +2476,9 @@ impl Desktop {
             self.serial_line_open = !bytes.ends_with(b"\n");
         }
         self.flush_terminal_to_gateway();
-        let _ = self.render_desktop_full();
+        // **`KT-849`** — đầu ra shell chỉ đánh dấu: gộp mọi mẩu output của một lệnh vào một
+        // lần vẽ thưa (không vẽ 150–500 ms sau từng `put`, không chặn lúc bàn phím đang gõ).
+        self.mark_render_dirty();
     }
 
     /// Drain ring UART: demux COBS frames cho gateway, text cho shell.
@@ -2513,7 +2621,7 @@ fn rt_main() -> ! {
         if let Some(d) = desktop.as_mut() {
             d.poll_keyboard(&mut srv, &mut input_bytes);
             d.poll_tablet();
-            d.poll_gateway();
+            d.poll_gateway(&mut srv, &mut input_bytes);
             // KT-831: bỏ snapshot định kỳ để tiết kiệm heap.
             // if (turns & 0x0FFF) == 0 {
             //     d.gw.push_snapshot_to_remote();
@@ -2551,7 +2659,7 @@ fn rt_main() -> ! {
         if let Some(d) = desktop.as_mut() {
             d.poll_keyboard(&mut srv, &mut input_bytes);
             d.poll_tablet();
-            d.poll_gateway();
+            d.poll_gateway(&mut srv, &mut input_bytes);
             // KT-831: bỏ snapshot định kỳ để tiết kiệm heap.
             // if (turns & 0x0FFF) == 0 {
             //     d.gw.push_snapshot_to_remote();

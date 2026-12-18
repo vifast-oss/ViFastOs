@@ -352,6 +352,10 @@ impl TermIn {
         if self.ctrl {
             if let Some(ascii) = key_to_ascii(event.code, false) {
                 if ascii.is_ascii_lowercase() {
+                    // **`KT-849`** — Ctrl là **một lần**: sau khi sinh mã điều khiển thì nhả
+                    // trạng thái Ctrl. Nếu lô key-up (`ctrl-up`) bị QEMU huỷ vì tràn 8/16 đệm
+                    // `virtio-input`, Ctrl không "dính" lại và làm hỏng các phím sau.
+                    self.ctrl = false;
                     return self.push(&[ascii - b'a' + 1]);
                 }
             }
@@ -361,6 +365,10 @@ impl TermIn {
         // byte (không bịa tổ hợp phím không có mã).
         if self.alt {
             if let Some(ascii) = key_to_ascii(event.code, self.keys.shift()) {
+                // **`KT-849`** — Alt là **một lần** (như Ctrl ở trên): mất `alt-up` không làm
+                // các ký tự sau thành `ESC+chữ` (đo được dưới tải: "edit-ok" thành các
+                // chuỗi escape và Editor không nhận ký tự nào).
+                self.alt = false;
                 return self.push(&[0x1b, ascii]);
             }
             return 0;
