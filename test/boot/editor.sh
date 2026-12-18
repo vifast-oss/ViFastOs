@@ -41,6 +41,8 @@ SERIAL_LOG="$LOGDIR/serial.log"
 QEMU_LOG="$LOGDIR/qemu.log"
 KEYS_LOG="$LOGDIR/keys.log"
 SOCK="$LOGDIR/monitor.$$.sock"
+# **`KT-842`** — QMP cho phím nhấn/nhả tường minh (không hold 100 ms như HMP `sendkey`).
+QMP_SOCK="$LOGDIR/qmp.$$.sock"
 TIMEOUT_DS="${KT842_TIMEOUT_DS:-600}"
 HEAP_LIMIT=57344
 CHECKS=0
@@ -166,6 +168,10 @@ sock.close()
 PYEOF
 }
 
+qmp_key() { # <combo>… — phím qua QMP `input-send-event` (xem `lib/qmp-key.py`)
+    "$PYTHON" "$HERE/lib/qmp-key.py" "$QMP_SOCK" "$@" >>"$KEYS_LOG" 2>&1
+}
+
 wait_for() { # <log> <mẫu grep -a> <pid>
     local waited=0
     while [ "$waited" -lt "$TIMEOUT_DS" ]; do
@@ -179,10 +185,11 @@ wait_for() { # <log> <mẫu grep -a> <pid>
 
 wait_count() { # <mẫu ERE> <tối thiểu> <pid>
     local pattern="$1" want="$2" pid="$3" waited=0
-    while [ "$waited" -lt "$TIMEOUT_DS" ]; do
+    # Nhịp 0,05 s (KT-842) nhưng vẫn tối đa 60 s: 1200 nhịp = `TIMEOUT_DS` × 2.
+    while [ "$waited" -lt $((TIMEOUT_DS * 2)) ]; do
         [ "$(count_re "$pattern")" -ge "$want" ] && return 0
         kill -0 "$pid" 2>/dev/null || return 1
-        sleep 0.1
+        sleep 0.05
         waited=$((waited + 1))
     done
     return 1
@@ -203,14 +210,16 @@ main() {
     # shellcheck source=/dev/null
     . "$HERE/qemu_guard.sh"
     qg_init || die "qemu_guard: không khởi tạo được"
-    rm -f "$SOCK" "$SERIAL_LOG" "$QEMU_LOG" "$KEYS_LOG" 2>/dev/null
+    rm -f "$SOCK" "$QMP_SOCK" "$SERIAL_LOG" "$QEMU_LOG" "$KEYS_LOG" 2>/dev/null
     qg_tmp "$SOCK"
+    qg_tmp "$QMP_SOCK"
     qg_start "$SERIAL_LOG" 200 "$QEMU" -machine virt,aia=none,aclint=on -bios "$SBI" \
         -kernel "$IMAGE" -nographic -cpu rv64 -m 128M -smp 1 -no-reboot \
         -drive "file=$DISK,if=none,id=d0,format=raw" \
         -device virtio-blk-pci,drive=d0 \
         -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
         -device virtio-gpu-pci -device virtio-keyboard-pci -display none \
+        -qmp "unix:$QMP_SOCK,server=on,wait=off" \
         -monitor "unix:$SOCK,server=on,wait=off" || {
         echo "# editor.sh: QEMU không khởi động được — $QEMU_LOG" >&2
         exit 1
@@ -304,31 +313,37 @@ main() {
     local heap0="" heap1="" ok_heap=1
     if [ "$rc" = 0 ]; then
         sleep 16
-        send_keys alt-e
+        qmp_key alt-e
         wait_count 'editor op=open ok=1 path=hello\.txt status=opened' 3 "$pid" || rc=1
     fi
     if [ "$rc" = 0 ]; then
-        send_keys ctrl-s
+        qmp_key ctrl-s
         wait_count 'editor op=save ok=1 path=hello\.txt len=53 status=saved' 2 "$pid" || rc=1
     fi
     if [ "$rc" = 0 ]; then
-        send_keys esc
+        qmp_key esc
         wait_count 'editor op=close path=hello\.txt' 3 "$pid" || rc=1
     fi
     if [ "$rc" = 0 ]; then
         sleep 0.2
         heap0="$(last_heap 'editor op=close path=hello\.txt len=0 heap=[0-9]+/[0-9]+')"
-        local i=0 batch=""
-        while [ "$i" -lt 10 ]; do
-            batch="$batch alt-e ctrl-s esc"
+        # **KT-842** — đo bằng phím QMP (nhấn/nhả tường minh): HMP `sendkey` giữ phím ~100 ms
+        # nên gửi dồn/sớm làm `alt` còn down khi `ctrl-s` tới ⇒ TermIn sinh `ESC+0x13`, lệnh lưu
+        # bị nuốt (log `/tmp/kt842-lead4..7`); chờ marker từng phím ở nhịp chậm hơn thì 10 chu kỳ
+        # vượt TTL lease Local 15 s ⇒ lần lưu cuối đi đường `audit` cấp phát 21144 (log
+        # `/tmp/kt842-lead2/3`). QMP vừa không hold vừa nhanh: 10 chu kỳ mở/sửa/lưu < 15 s.
+        local i=0
+        while [ "$i" -lt 10 ] && [ "$rc" = 0 ]; do
+            qmp_key alt-e
+            wait_count 'editor op=open ok=1 path=hello\.txt status=opened' $((4 + i)) "$pid" || rc=1
+            [ "$rc" = 0 ] || break
+            qmp_key ctrl-s
+            wait_count 'editor op=save ok=1 path=hello\.txt len=53 status=saved' $((3 + i)) "$pid" || rc=1
+            [ "$rc" = 0 ] || break
+            qmp_key esc
+            wait_count 'editor op=close path=hello\.txt' $((4 + i)) "$pid" || rc=1
             i=$((i + 1))
         done
-        # shellcheck disable=SC2086
-        send_keys $batch
-        wait_count 'editor op=open ok=1 path=hello\.txt status=opened' 13 "$pid" || rc=1
-        if [ "$rc" = 0 ]; then
-            wait_count 'editor op=close path=hello\.txt' 13 "$pid" || rc=1
-        fi
         sleep 0.2
         heap1="$(last_heap 'editor op=close path=hello\.txt len=0 heap=[0-9]+/[0-9]+')"
         local h0u h0c h1u h1c
