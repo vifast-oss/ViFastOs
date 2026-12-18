@@ -787,7 +787,10 @@ fn kt843_generation_counter_tang_dung_dot_bien_va_tru_audit() {
     assert_eq!(ok_value(server.stat(1, dir, &mut info)), KIND_DIR);
     assert_eq!(server.generation(), 4, "open thư mục có sẵn không tăng");
     let mut names = [0u8; MAX_NAME];
-    let _ = server.readdir(1, dir, 0, &mut names);
+    // **KT-843** — kiểm kết quả thay vì `let _ =` (check-test-teeth E_LET_UNDERSCORE): readdir
+    // phải OK và trả tên `a.txt` (len > 0), không phải status lỗi.
+    let readdir_bytes = ok_value(server.readdir(1, dir, 0, &mut names));
+    assert!(readdir_bytes > 0, "readdir / phải trả tên a.txt");
     assert_eq!(server.generation(), 4, "readdir không tăng");
     assert_eq!(ok_value(server.sync(1, fd)), 0);
     assert_eq!(server.generation(), 4, "sync không tăng");
