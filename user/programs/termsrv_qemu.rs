@@ -511,6 +511,11 @@ struct Tablet {
 #[cfg(desktop_gpu)]
 const FILES_POLL_TICKS: u64 = 5;
 
+/// **`KT-843`** — sau mỗi sự kiện bàn phím, hoãn poll/refresh Files ít nhất 5 tick = 500 ms
+/// `[TK]` để robot QEMU/HMP kịp nhả phím và không mất lô sự kiện vào 8 đệm `virtio-input`.
+#[cfg(desktop_gpu)]
+const FILES_QUIET_TICKS: u64 = 5;
+
 #[cfg(desktop_gpu)]
 struct Desktop {
     gpu: GpuSrv,
@@ -555,6 +560,8 @@ struct Desktop {
     next_files_poll_tick: u64,
     /// **`KT-843`** — marker `native sel=<n>` hoãn lại khi dòng shell đang mở (tránh cắt dòng).
     native_sel_pending: Option<usize>,
+    /// **`KT-843`** — có sự kiện bàn phím kể từ lượt poll Files trước ⇒ hoãn 1 nhịp thưa.
+    files_poll_defer: bool,
 }
 
 /// `Frame.Map` một cap `Frame` 2 MiB BAR (khuôn `gpukey_qemu::map_bar_frame`).
@@ -859,6 +866,7 @@ impl Desktop {
             files_refresh_pending: None,
             next_files_poll_tick: 0,
             native_sel_pending: None,
+            files_poll_defer: false,
         });
         // KT-831: seed terminal text + phát snapshot gateway ban đầu ra serial (COBS).
         desktop.append_term_text(b"ViFast desktop\n");
@@ -1203,11 +1211,18 @@ impl Desktop {
             self.gw.tick(tick);
             // **`KT-843`** — poll `generation()` thưa (1 IPC); chỉ refresh khi gen đổi.
             if tick >= self.next_files_poll_tick {
-                self.next_files_poll_tick = tick.saturating_add(FILES_POLL_TICKS);
-                if let Some(generation) = self.gw.poll_files_generation() {
-                    // Danh sách có thể đã ngắn lại (xoá từ shell) ⇒ kẹp lại index chọn Native.
-                    self.sync_selection_from_gateway();
-                    self.files_refresh_pending = Some(generation);
+                if self.files_poll_defer {
+                    // Đang có bàn phím (gồm HMP sendkey giữ phím ~100 ms): nhường input trước,
+                    // không để refresh fs.vidl làm đầy 8 đệm virtio-input rồi QEMU huỷ lô.
+                    self.files_poll_defer = false;
+                    self.next_files_poll_tick = tick.saturating_add(FILES_QUIET_TICKS);
+                } else {
+                    self.next_files_poll_tick = tick.saturating_add(FILES_POLL_TICKS);
+                    if let Some(generation) = self.gw.poll_files_generation() {
+                        // Danh sách có thể đã ngắn lại (xoá từ shell) ⇒ kẹp lại index chọn Native.
+                        self.sync_selection_from_gateway();
+                        self.files_refresh_pending = Some(generation);
+                    }
                 }
             }
         }
@@ -1491,6 +1506,7 @@ impl Desktop {
         loop {
             match self.input.poll(&mut self.kbd_bus, &mut self.kbd_dma) {
                 Poll::Event(event) => {
+                    self.files_poll_defer = true;
                     let _ = self.term_in.feed(event);
                     let mut buf = [0u8; 16];
                     let status = self.term_in.get(buf.len(), &mut buf);
