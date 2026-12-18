@@ -27,3 +27,21 @@ method get
   param len u32
   cap text buffer
   returns u32
+
+# client -> termsrv: đổi kích thước logic `(cols, rows)` — **append-only `KT-841b`** (`DM-04`,
+# `D2-379`; method id 2). Trả **status** trần: `0` = OK; biên sai ⇒ `InvalidArgument` (5, mã ABI
+# `spec/abi.toml [error]`), state cũ **không đổi**. Biên `[TK]`: `1 <= cols <= 256`,
+# `1 <= rows <= 128` (`vifast_termsrv::MAX_TERM_COLS/MAX_TERM_ROWS`). Authority duy nhất của
+# `(cols, rows)` là `termsrv` (`vifast-termsrv`); gateway/UI chỉ gửi action `Resize` rồi phản
+# chiếu kết quả. Không mang cap; không tiêu thụ `put`/`get`.
+method resize
+  param cols u32
+  param rows u32
+  returns u32
+
+# client -> termsrv: đọc kích thước hiện tại — **append-only `KT-841b`** (method id 3, **0 tham
+# số**). Trả `u64` đóng gói: `status` (bits 0..7; `0` = OK) `| cols << 8` (bits 8..23) `| rows << 24`
+# (bits 24..39); bits 40..63 = 0; mặc định khi khởi động `80×24`. Không cần cap, không đụng
+# input/output.
+method get_size
+  returns u64

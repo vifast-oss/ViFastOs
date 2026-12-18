@@ -15,3 +15,6 @@ vifast-ui-proto = { path = "../../lib/vifast-ui-proto" }
 vifast-gateway-core = { path = "../../lib/vifast-gateway-core" }
 # **`KT-846b`** — codec WS RFC 6455 `no_std` 0-alloc trong guest (`parse_http_request`/`StreamDecoder`).
 vifast-net = { path = "../../lib/vifast-net" }
+# **`KT-841b`** — hằng biên `MAX_TERM_COLS/ROWS` + `valid_size` của authority `termsrv`
+# (cùng nguồn với lõi `vifast-termsrv`; no_std, 0 alloc).
+vifast-termsrv = { path = "../termsrv" }

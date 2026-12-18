@@ -95,7 +95,9 @@ use vifast_idl::socket;
 use vifast_idl::{ns, term};
 use vifast_ring::{Mem, Ring};
 use vifast_termsrv::{
-    status_of, value_of, Reply, TermSrv, ABI_INVALID_ARGUMENT, STATUS_END, STATUS_ERR, STATUS_OK,
+    size_cols, size_rows, size_status, size_word, status_of, valid_size, value_of, Reply, TermSrv,
+    ABI_INVALID_ARGUMENT, DEFAULT_COLS, DEFAULT_ROWS, MAX_TERM_COLS, MAX_TERM_ROWS, STATUS_END,
+    STATUS_ERR, STATUS_OK,
 };
 #[cfg(desktop_gpu)]
 use vifast_user_abi::SYS_CLOCK_READ;
@@ -111,6 +113,7 @@ use vifast_virtio::conchan;
 #[cfg(desktop_gpu)]
 use alloc::boxed::Box;
 #[cfg(desktop_gpu)]
+use alloc::vec::Vec;
 #[cfg(desktop_gpu)]
 use vifast_gpusrv::dev as gdev;
 #[cfg(desktop_gpu)]
@@ -518,6 +521,11 @@ macro_rules! uigw_line {
 
 /// Lõi `vifast_termsrv` **chạy trong U-mode**: một `put` qua stub `term.vidl` rồi `get` khi
 /// input rỗng phải trả `END` (1) — không chạm cap/IPC nào, chứng minh crate link được vào ảnh.
+///
+/// **`KT-841b`** — `#[inline(never)]`: LTO `opt-level=z` từng inline hàm này vào `_start` ⇒
+/// frame chứa `TermSrv` (~1,3 KiB) sống suốt `rt_main` (cùng `Term` 12,8 KiB trên stack 32 KiB);
+/// tách frame ra để trả lại stack cho `Desktop::init` (đã đo fault Write ở đáy stack).
+#[inline(never)]
 fn core_selftest() {
     let mut srv = TermSrv::new();
     let mut buf = [0u8; 8];
@@ -545,6 +553,65 @@ fn core_selftest() {
         get_end as u8,
         drained,
         ok as u8
+    );
+
+    // **`KT-841b`** (`DM-04`) — `resize`/`get_size` qua stub `term.vidl` trong ảnh thật:
+    // mặc định 80×24, `resize(120,40)` trả status 0 + `get_size` đóng gói đúng, biên sai
+    // (`0`/`257`/`129`) trả `InvalidArgument` (5) và state cũ giữ nguyên.
+    // Dùng lại `srv` (CÙNG `TermSrv`) thay vì tạo thêm biến lớn trên stack: `_start` bị LTO
+    // inline `core_selftest` ⇒ một `TermSrv` thứ hai (~1,3 KiB) làm tràn stack 32 KiB khi
+    // `rt_main` giữ `Term` 12,8 KiB (đã đo: fault Write tại đáy stack 0x400f8fd8).
+    let default_size = srv.get_size() == size_word(DEFAULT_COLS, DEFAULT_ROWS)
+        && srv.cols() == DEFAULT_COLS
+        && srv.rows() == DEFAULT_ROWS
+        && valid_size(DEFAULT_COLS, DEFAULT_ROWS);
+    let (rinfo, rmr) = term::encode_resize(120, 40);
+    let rlabel = (rinfo & term::LABEL_MASK as u64) as u32;
+    let rlength = ((rinfo >> term::INFO_LENGTH_SHIFT) & 0x7f) as u8;
+    let resize_ok = matches!(
+        srv.handle(rlabel, rlength, &rmr, None),
+        Ok(Reply::Resize(0))
+    );
+    let (sinfo, smr) = term::encode_get_size();
+    let slabel = (sinfo & term::LABEL_MASK as u64) as u32;
+    let slength = ((sinfo >> term::INFO_LENGTH_SHIFT) & 0x7f) as u8;
+    let get_size_ok = matches!(
+        srv.handle(slabel, slength, &smr, None),
+        Ok(Reply::GetSize(word))
+            if word == size_word(120, 40)
+                && size_status(word) == 0
+                && size_cols(word) == 120
+                && size_rows(word) == 40
+    );
+    let mut bounds_ok = true;
+    let mut bi = 0usize;
+    while bi < 4 {
+        let (cols, rows) = match bi {
+            0 => (0u32, 24u32),
+            1 => (24, 0),
+            2 => (MAX_TERM_COLS + 1, 24),
+            _ => (80, MAX_TERM_ROWS + 1),
+        };
+        let (binfo, bmr) = term::encode_resize(cols, rows);
+        let blabel = (binfo & term::LABEL_MASK as u64) as u32;
+        let blength = ((binfo >> term::INFO_LENGTH_SHIFT) & 0x7f) as u8;
+        if !matches!(
+            srv.handle(blabel, blength, &bmr, None),
+            Ok(Reply::Resize(5))
+        ) {
+            bounds_ok = false;
+        }
+        bi += 1;
+    }
+    let unchanged = srv.get_size() == size_word(120, 40) && srv.cols() == 120 && srv.rows() == 40;
+    let resize_all = default_size && resize_ok && get_size_ok && bounds_ok && unchanged;
+    term_line!(
+        "core resize={} get_size={} bounds={} default={} ok={}",
+        resize_ok as u8,
+        get_size_ok as u8,
+        bounds_ok as u8,
+        if default_size { "80x24" } else { "bad" },
+        resize_all as u8
     );
 }
 
@@ -617,6 +684,8 @@ fn method_name(method: u32) -> &'static str {
     match method {
         term::METHOD_PUT => "put",
         term::METHOD_GET => "get",
+        term::METHOD_RESIZE => "resize",
+        term::METHOD_GET_SIZE => "get_size",
         _ => "unknown",
     }
 }
@@ -625,8 +694,15 @@ fn method_name(method: u32) -> &'static str {
 /// deadlock: `get` ⇒ `encode_get_reply(ERR | 5<<8)`; còn lại (`put`, label lạ) ⇒
 /// `encode_put_reply()` (`put returns unit` — spec cho phép server nuốt lỗi + ghi evidence).
 fn error_reply(label: u32) -> (u64, [u64; 4]) {
-    if label & !term::REPLY_BIT == term::METHOD_GET {
+    let method = label & !term::REPLY_BIT;
+    if method == term::METHOD_GET {
         term::encode_get_reply(vifast_termsrv::status_err(ABI_INVALID_ARGUMENT))
+    } else if method == term::METHOD_RESIZE {
+        // **`KT-841b`** — resize lỗi decode/arity ⇒ status trần `InvalidArgument` (5).
+        term::encode_resize_reply(u32::from(ABI_INVALID_ARGUMENT))
+    } else if method == term::METHOD_GET_SIZE {
+        // **`KT-841b`** — get_size lỗi decode ⇒ word đóng gói với status 5 (cols/rows 0).
+        term::encode_get_size_reply(u64::from(ABI_INVALID_ARGUMENT))
     } else {
         term::encode_put_reply()
     }
@@ -764,6 +840,11 @@ struct Desktop {
     /// **`KT-846b`** — transport WS trực tiếp trong guest: listener cổng 8080 + ≤3 kết nối
     /// (`socket.vidl` qua cap net cnode 46/47); logic giao thức ở `user/uigw/src/ws_guest.rs`.
     ws: Option<Box<WsIo>>,
+    /// **`KT-841b`** — hàng marker `# [UIGW] term resize …` chờ dòng shell đóng (req cols, req
+    /// rows, status, cols thực, rows thực từ `get_size` sau khi `termsrv` áp dụng). Hàng đợi
+    /// theo lô: một lượt drain ngắn có thể áp nhiều yêu cầu đã `Ack`; **cấp 32 ô một lần** ở lần
+    /// resize đầu (trước burst của driver) để đường nóng 0 cấp phát (heap đứng yên).
+    resize_markers: Vec<(u32, u32, u32, u32, u32)>,
 }
 
 /// `Frame.Map` một cap `Frame` 2 MiB BAR (khuôn `gpukey_qemu::map_bar_frame`).
@@ -1071,6 +1152,7 @@ impl Desktop {
             files_poll_defer: false,
             // **`KT-846b`** — cấp trễ ở lần poll WS đầu (boot không tốn heap/stack WS).
             ws: None,
+            resize_markers: Vec::new(),
         });
         // KT-831: seed terminal text + phát snapshot gateway ban đầu ra serial (COBS).
         desktop.append_term_text(b"ViFast desktop\n");
@@ -1225,6 +1307,22 @@ impl Desktop {
         self.emit_durable_markers();
         self.emit_pending_marker();
         self.emit_lease_marker();
+        // **`KT-841b`** — marker resize sau khi authority `termsrv` áp dụng (kèm size thực).
+        // Nhiều yêu cầu có thể được áp trong một lượt drain ngắn ⇒ in **mọi** marker chờ.
+        let mut resize_emitted = false;
+        for i in 0..self.resize_markers.len() {
+            let (cols, rows, status, actual_cols, actual_rows) = self.resize_markers[i];
+            uigw_line!(
+                "term resize cols={} rows={} status={} size={}x{}",
+                cols,
+                rows,
+                status,
+                actual_cols,
+                actual_rows
+            );
+            resize_emitted = true;
+        }
+        self.resize_markers.clear();
         let emitted = self.gw.has_out();
         if emitted {
             self.gw.flush_out(|bytes| vifast_user_abi::put(bytes));
@@ -1236,6 +1334,7 @@ impl Desktop {
         // Chỉ in stats khi có hoạt động thật (khung/marker/audit/lease/pending đổi) — tránh
         // spam mỗi vòng poll (hàng chục nghìn dòng) và tránh cắt dòng text shell.
         let mut activity = emitted
+            || resize_emitted
             || self.gw.audit_len() != audit_before
             || self.lease_printed != lease_before
             || self.pending_printed != pending_before;
@@ -1406,6 +1505,18 @@ impl Desktop {
         self.term_dirty = false;
     }
 
+    /// **`KT-841b`** — chỉ **cập nhật tick gateway** (rate-limit/lease TTL) trước khi drain ring.
+    /// KHÔNG gọi `poll_files_generation` (fs.vidl): lần poll Files phải chạy **sau**
+    /// `poll_keyboard` để cờ `files_poll_defer` (KT-843) hoãn nó khi có phím — nếu không, IPC fs
+    /// làm đầy 8 đệm `virtio-input` và QEMU huỷ lô phím kế tiếp (đo được: Editor check 5 mất
+    /// `Alt+C`/các phím sau `Ctrl+S`, `files refresh` chạy ngay trong lúc Editor mở).
+    fn refresh_gateway_tick(&mut self) {
+        let r = syscall7(SYS_CLOCK_READ, 0, 0, 0, 0, 0, 0);
+        if r[0] == 0 {
+            self.gw.tick(r[1] / 100_000_000);
+        }
+    }
+
     /// KT-831: một vòng poll gateway — tick TTL, đẩy terminal gộp, xuất khung + marker.
     fn poll_gateway(&mut self) {
         let r = syscall7(SYS_CLOCK_READ, 0, 0, 0, 0, 0, 0);
@@ -1414,12 +1525,18 @@ impl Desktop {
             // `LEASE_TTL=150` tick × 10 Hz = 15 s.
             self.gw.tick(tick);
             // **`KT-843`** — poll `generation()` thưa (1 IPC); chỉ refresh khi gen đổi.
+            let mut ws_defer_this_tick = false;
             if tick >= self.next_files_poll_tick {
                 if self.files_poll_defer {
                     // Đang có bàn phím (gồm HMP sendkey giữ phím ~100 ms): nhường input trước,
                     // không để refresh fs.vidl làm đầy 8 đệm virtio-input rồi QEMU huỷ lô.
                     self.files_poll_defer = false;
                     self.next_files_poll_tick = tick.saturating_add(FILES_QUIET_TICKS);
+                    // **`KT-841b`** — cùng lý do, hoãn luôn `poll_ws` (socket IPCs) ở tick
+                    // "nhường bàn phím" này: trên nền KT-846b, WS poll trước đây chạy ngay sau
+                    // file poll đã hoãn và vẫn đủ làm QEMU huỷ lô phím sau Ctrl+S (Editor check 5
+                    // đỏ); WS poll lại ở tick sau (last_tick cũ ⇒ need_ws). WS vẫn chạy 10 Hz.
+                    ws_defer_this_tick = true;
                 } else {
                     self.next_files_poll_tick = tick.saturating_add(FILES_POLL_TICKS);
                     if let Some(generation) = self.gw.poll_files_generation() {
@@ -1432,7 +1549,7 @@ impl Desktop {
             // **`KT-846b`** — WS server trong guest: poll thưa 1 lần/tick (10 Hz) — accept ≤3
             // kết nối, recv/send `socket.vidl`, handshake/khung qua `GuestDesktop::ws_*`.
             let need_ws = self.ws.as_ref().is_none_or(|ws| ws.last_tick != tick);
-            if need_ws {
+            if need_ws && !ws_defer_this_tick {
                 if self.ws.is_none() {
                     self.ws = Some(Box::new(WsIo::new()));
                 }
@@ -2288,6 +2405,21 @@ impl Desktop {
             }
         }
         if changed {
+            // **`KT-841b`** — gateway đã kiểm lease/policy/biên; authority `termsrv` áp dụng
+            // **mọi** yêu cầu đã `Ack` theo thứ tự (hàng đợi cố định, 0 heap), rồi cây semantic
+            // phản chiếu kết quả (`finish_resize`). Marker in ở `flush_gateway_out`.
+            while let Some((cols, rows)) = self.gw.take_pending_resize() {
+                let status = srv.resize(cols, rows);
+                let _ = self.gw.finish_resize(cols, rows, status);
+                let word = srv.get_size();
+                if self.resize_markers.capacity() == 0 {
+                    // Cấp 32 ô **một lần** (lần resize đầu, trước burst của driver) ⇒ đường nóng
+                    // trong burst 0 cấp phát; heapBefore của check 7 đã gồm phần này.
+                    self.resize_markers.reserve(32);
+                }
+                self.resize_markers
+                    .push((cols, rows, status, size_cols(word), size_rows(word)));
+            }
             self.sync_selection_from_gateway();
             self.sync_confirm_from_gateway();
             self.flush_gateway_out();
@@ -2296,6 +2428,13 @@ impl Desktop {
 }
 
 fn rt_main() -> ! {
+    // **`KT-841b`** — `Box` hoá `TermSrv` (~1,3 KiB): stack desktop chỉ 7 trang = 28 KiB
+    // (`proc_termsrv::STACK_PAGES`) và `Term` 12,8 KiB + `Desktop::init` đã sát đáy; giữ
+    // `TermSrv` trên stack làm `GuestDesktop::new_with_files` tràn guard (fault Write
+    // 0x400f8ff8). Heap +~1,3 KiB một lần — vẫn dưới trần ready 57.344 B.
+    #[cfg(desktop_gpu)]
+    let mut srv = Box::new(TermSrv::new());
+    #[cfg(not(desktop_gpu))]
     let mut srv = TermSrv::new();
     let mut stage = [0u8; STAGE_BYTES];
     // Ring UART do kernel map (`uart_console::attach`) — `termsrv` là consumer **duy nhất**.
@@ -2303,6 +2442,8 @@ fn rt_main() -> ! {
     let ring_ok = ring.open().is_ok();
     let mut puts = 0u64;
     let mut gets = 0u64;
+    let mut resizes = 0u64;
+    let mut get_sizes = 0u64;
     let mut errors = 0u64;
     let mut total_out = 0u64;
     let mut total_in = 0u64;
@@ -2351,6 +2492,13 @@ fn rt_main() -> ! {
             #[cfg(desktop_gpu)]
             {
                 if let Some(d) = desktop.as_mut() {
+                    // **`KT-841b`** — cập nhật tick gateway **trước** khi xử lý ring: sau
+                    // một quãng chờ (driver ngủ qua cửa sổ rate/lease, hoặc Recv chặn lâu), tick
+                    // cũ trong `gw.now_tick` sẽ khiến cửa sổ rate-limit/lease TTL của burst đầu
+                    // tiên bị đánh giá bằng thời điểm trước khi chờ ⇒ Resize hợp lệ bị
+                    // `RateLimited` oan. `drain` ra quyết định policy nên phải đi sau tick mới.
+                    // Chỉ tick (không poll Files) — xem `refresh_gateway_tick`.
+                    d.refresh_gateway_tick();
                     d.drain_ring_desktop(&ring, &mut srv, &mut input_bytes, &mut bad_slots);
                 } else {
                     drain_ring(&ring, &mut srv, &mut input_bytes, &mut bad_slots);
@@ -2388,6 +2536,7 @@ fn rt_main() -> ! {
             #[cfg(desktop_gpu)]
             {
                 if let Some(d) = desktop.as_mut() {
+                    d.refresh_gateway_tick();
                     d.drain_ring_desktop(&ring, &mut srv, &mut input_bytes, &mut bad_slots);
                 } else {
                     drain_ring(&ring, &mut srv, &mut input_bytes, &mut bad_slots);
@@ -2505,6 +2654,30 @@ fn rt_main() -> ! {
                 }
                 Reply::Get(word).encode()
             }
+            Ok(Reply::Resize(status)) => {
+                // **`KT-841b`** — `resize` qua IPC: authority là lõi; evidence kèm size thực.
+                resizes += 1;
+                term_line!(
+                    "resize cols={} rows={} status={} size={}x{}",
+                    mr[0],
+                    mr[1],
+                    status,
+                    srv.cols(),
+                    srv.rows()
+                );
+                Reply::Resize(status).encode()
+            }
+            Ok(Reply::GetSize(word)) => {
+                // **`KT-841b`** — `get_size` qua IPC: word đóng gói `status | cols<<8 | rows<<24`.
+                get_sizes += 1;
+                term_line!(
+                    "get_size status={} cols={} rows={}",
+                    size_status(word),
+                    size_cols(word),
+                    size_rows(word)
+                );
+                Reply::GetSize(word).encode()
+            }
             Err(error) => {
                 errors += 1;
                 let method = label & !term::REPLY_BIT;
@@ -2552,7 +2725,7 @@ fn rt_main() -> ! {
         }
     }
     term_line!(
-        "# term: serve puts={} gets={} errors={} out={} in={} input={} badslots={} ring={} stop=budget",
+        "# term: serve puts={} gets={} errors={} out={} in={} input={} badslots={} ring={} resizes={} get_sizes={} stop=budget",
         puts,
         gets,
         errors,
@@ -2560,7 +2733,9 @@ fn rt_main() -> ! {
         total_in,
         input_bytes,
         bad_slots,
-        ring_ok as u8
+        ring_ok as u8,
+        resizes,
+        get_sizes
     );
     exit(0)
 }

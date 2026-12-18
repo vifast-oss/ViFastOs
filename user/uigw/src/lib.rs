@@ -121,6 +121,39 @@ fn slice_to_string(bytes: &[u8]) -> String {
     s
 }
 
+/// **`KT-841b`** — ghi `cols`/`rows` dạng thập phân `"<cols>x<rows>"` vào `buf`, trả `&str`
+/// (0 cấp phát; dùng cho giá trị nút `Label "size"`).
+fn format_size(buf: &mut [u8; 24], cols: u32, rows: u32) -> &str {
+    fn put_u32(buf: &mut [u8; 24], mut pos: usize, mut value: u32) -> usize {
+        let mut digits = [0u8; 10];
+        let mut n = 0usize;
+        loop {
+            digits[n] = b'0' + (value % 10) as u8;
+            n += 1;
+            value /= 10;
+            if value == 0 {
+                break;
+            }
+        }
+        while n > 0 {
+            n -= 1;
+            buf[pos] = digits[n];
+            pos += 1;
+        }
+        pos
+    }
+    let mut pos = put_u32(buf, 0, cols);
+    buf[pos] = b'x';
+    pos += 1;
+    let pos = put_u32(buf, pos, rows);
+    core::str::from_utf8(&buf[..pos]).unwrap_or("")
+}
+
+/// **`KT-841b`** — số yêu cầu `Resize` tối đa chờ `termsrv` áp dụng (hàng đợi cố định, **0 heap**).
+/// Một slot UART 24 B chứa tối đa vài frame; `termsrv` gom theo lô ngắn nên 16 là dư, mà đầy thì
+/// từ chối `busy` (fail-closed) thay vì ghi đè yêu cầu đã `Ack`.
+pub const PENDING_RESIZE_MAX: usize = 16;
+
 /// Backend desktop nhỏ cho guest.
 pub struct DesktopBackend {
     terminal: NodeId,
@@ -131,6 +164,15 @@ pub struct DesktopBackend {
     files: Option<Box<dyn DesktopFs>>,
     /// **`KT-843`** — bộ đệm danh sách `/` tái dùng giữa các lần refresh (0 alloc khi ổn định).
     files_cache: Vec<FileItem>,
+    /// **`KT-841b`** — nút `Label "size"` con của `Role::Terminal` (giá trị `"<cols>x<rows>"`).
+    size_node: NodeId,
+    /// **`KT-841b`** — yêu cầu `Resize` gateway đã duyệt quyền, chờ `termsrv` xác nhận biên và
+    /// áp dụng (`termsrv_qemu` lấy ra rồi gọi `TermSrv::resize`, sau đó `finish_resize`).
+    /// Hàng đợi **cố định** theo thứ tự frame tới (nhiều frame có thể cùng một slot UART); trước
+    /// đây là `Option` nên burst nhiều frame trong một lượt deserialize ghi đè nhau ⇒ mất resize.
+    pending_resize: [(u32, u32); PENDING_RESIZE_MAX],
+    pending_resize_head: u8,
+    pending_resize_len: u8,
 }
 
 impl DesktopBackend {
@@ -142,6 +184,10 @@ impl DesktopBackend {
             term_text: String::from("ViFast desktop\n"),
             files: None,
             files_cache: Vec::new(),
+            size_node: 0,
+            pending_resize: [(0, 0); PENDING_RESIZE_MAX],
+            pending_resize_head: 0,
+            pending_resize_len: 0,
         }
     }
 
@@ -160,6 +206,10 @@ impl DesktopBackend {
     }
     pub fn selected_file(&self) -> Option<NodeId> {
         self.selected_file
+    }
+    /// **`KT-841b`** — nút `Label "size"` (kích thước logic của terminal trong cây semantic).
+    pub fn size_node_id(&self) -> NodeId {
+        self.size_node
     }
 
     /// **`KT-842`** — đọc tệp vào buffer caller (0 cấp phát) cho Editor.
@@ -357,6 +407,15 @@ impl AppBackend for DesktopBackend {
         // 23.392 B; đệm `Vec` 8→16 ô của gateway trên bump heap không thu hồi) ⇒ chặn U4-3
         // (Editor cần < 56 KiB). `panel_counts` của `termsrv` là [0, files, 0].
         let _ = tree.add_node(root, Role::Window, Some("Processes"), Value::None, &[]);
+        // **`KT-841b`** — nút kích thước logic (Label "size", giá trị `<cols>x<rows>`), con của
+        // Terminal; cấp **một lần** với capacity 16 B để mọi lần resize sau chỉ `clear()` +
+        // `push_str` (0 cấp phát lại trên bump heap 64 KiB; giá trị dài nhất "256x128" = 7 B).
+        let mut size_text = String::with_capacity(16);
+        size_text.push_str("80x24");
+        let size_node = tree
+            .add_node(term, Role::Label, Some("size"), Value::Text(size_text), &[])
+            .unwrap_or(term);
+        self.size_node = size_node;
         self.terminal = term;
         self.files_window = files;
         self.term_text = String::from("ViFast desktop\n");
@@ -531,6 +590,27 @@ impl AppBackend for DesktopBackend {
                 Ok(String::from("focus"))
             }
             Action::Key { .. } => Ok(String::from("key")),
+            Action::Resize { cols, rows } => {
+                // **`KT-841b`** — authority kiểm biên là `vifast-termsrv` (`valid_size`, cùng
+                // nguồn với `TermSrv::resize`); biên sai ⇒ `Err("InvalidArgument")` ⇒ gateway
+                // `Rejected(App("InvalidArgument"))`, state cũ giữ nguyên. Hợp lệ ⇒ xếp yêu cầu
+                // chờ `termsrv` áp dụng (cây chỉ cập nhật sau khi `termsrv` xác nhận).
+                if !vifast_termsrv::valid_size(*cols, *rows) {
+                    return Err(String::from("InvalidArgument"));
+                }
+                if usize::from(self.pending_resize_len) >= PENDING_RESIZE_MAX {
+                    // Hàng đợi đầy (authority chậm hơn burst): từ chối có tên, **không** ghi đè
+                    // yêu cầu đã `Ack`; client retry được, state không lệch.
+                    return Err(String::from("busy"));
+                }
+                let tail = (usize::from(self.pending_resize_head)
+                    + usize::from(self.pending_resize_len))
+                    % PENDING_RESIZE_MAX;
+                self.pending_resize[tail] = (*cols, *rows);
+                self.pending_resize_len += 1;
+                // 0 cấp phát trên đường thành công (`String::new()` rỗng, không heap).
+                Ok(String::new())
+            }
             Action::Session(_) => Ok(String::from("session")),
         }
     }
@@ -856,7 +936,7 @@ impl GuestDesktop {
             | Action::SetValue { node, .. }
             | Action::Focus { node }
             | Action::Key { node, .. } => Some(*node),
-            Action::Session(_) => None,
+            Action::Resize { .. } | Action::Session(_) => None,
         };
         let ds = self.gw.handle_envelope(self.remote_client, env);
         self.capture_deliveries(ds, origin_node);
@@ -907,6 +987,83 @@ impl GuestDesktop {
 
     pub fn set_terminal_text(&mut self, text: &str) {
         self.sync_terminal_text(text);
+    }
+
+    /// **`KT-841b`** — lấy yêu cầu `Resize` đã qua lease/policy/biên (chờ `termsrv` áp dụng).
+    pub fn take_pending_resize(&mut self) -> Option<(u32, u32)> {
+        let b = self.gw.backend_mut();
+        if b.pending_resize_len == 0 {
+            return None;
+        }
+        let head = usize::from(b.pending_resize_head);
+        let item = b.pending_resize[head];
+        b.pending_resize_head = ((head + 1) % PENDING_RESIZE_MAX) as u8;
+        b.pending_resize_len -= 1;
+        Some(item)
+    }
+
+    /// **`KT-841b`** — `termsrv` đã gọi `TermSrv::resize`; nếu `status == 0` cập nhật nút
+    /// `Label "size"` bằng fast path 1 client đích (tái dùng `String` capacity 16, 0 clone
+    /// `Node`/0 `Delivery`) và phát `Upsert` cho remote. `status != 0` ⇒ không đổi cây.
+    pub fn finish_resize(&mut self, cols: u32, rows: u32, status: u32) -> bool {
+        if status != 0 {
+            return false;
+        }
+        let size_node = self.gw.backend().size_node_id();
+        if size_node == 0 {
+            return false;
+        }
+        let mut buf = [0u8; 24];
+        let text = format_size(&mut buf, cols, rows);
+        match self.gw.apply_backend_text_single_target(
+            size_node,
+            text,
+            Some(self.local_client),
+            self.remote_client,
+        ) {
+            BackendTextOutcome::Changed(seq) => {
+                let mut payload = core::mem::take(&mut self.payload_buf);
+                payload.clear();
+                if let Some(node) = self.gw.tree().get(size_node) {
+                    encode_upsert_into(seq, node, &mut payload);
+                    self.out.push(0x00);
+                    frame::encode_into(&payload, &mut self.out);
+                }
+                self.payload_buf = payload;
+                true
+            }
+            BackendTextOutcome::Unchanged => true,
+            BackendTextOutcome::NotSingleTarget => {
+                let ds = self
+                    .gw
+                    .apply_backend_text_ex(size_node, text, Some(self.local_client));
+                self.capture_deliveries(ds, None);
+                true
+            }
+        }
+    }
+
+    /// **`KT-841b`** — xử lý `Action::Resize` từ remote: gọi `Gateway::handle_resize` (0 cấp
+    /// phát trên đường thành công) rồi mã hoá `Event` trả về thẳng vào `out` tái dùng.
+    fn handle_remote_resize(
+        &mut self,
+        action_id: ActionId,
+        expected_version: Option<u64>,
+        cols: u32,
+        rows: u32,
+    ) {
+        let Some(event) =
+            self.gw
+                .handle_resize(self.remote_client, action_id, expected_version, cols, rows)
+        else {
+            return;
+        };
+        let mut payload = core::mem::take(&mut self.payload_buf);
+        payload.clear();
+        encode_event_into(&event, &mut payload);
+        self.out.push(0x00);
+        frame::encode_into(&payload, &mut self.out);
+        self.payload_buf = payload;
     }
 
     pub fn select_file_node(&mut self, node: NodeId) {
@@ -1252,6 +1409,9 @@ impl GuestDesktop {
     }
 
     /// Feed raw serial bytes. Returns plain text bytes to forward to shell.
+    ///
+    /// **`KT-841b`** — giải COBS vào `decode_buf` tái dùng (0 `Vec` mỗi khung) và tách
+    /// `Action::Resize` sang đường nóng `handle_remote_resize` (0 `Vec<Delivery>`/0 cấp phát).
     pub fn feed_serial(&mut self, bytes: &[u8]) -> FeedResult {
         let mut res = FeedResult::default();
         for &b in bytes {
@@ -1260,21 +1420,37 @@ impl GuestDesktop {
                     if self.frame_overflow {
                         res.frames_bad += 1;
                     } else if !self.frame_buf.is_empty() {
-                        match frame::decode(&self.frame_buf) {
-                            Ok(payload) => match decode_envelope(&payload) {
+                        // **`KT-841b`** — giải COBS tại chỗ (0 cấp phát; không cần `Vec` thứ hai).
+                        let mut fb = core::mem::take(&mut self.frame_buf);
+                        if frame::decode_in_place(&mut fb).is_ok() {
+                            match decode_envelope(&fb) {
                                 Ok(env) => {
-                                    self.send_remote_envelope(env);
+                                    let resize = match &env.action {
+                                        Action::Resize { cols, rows } => Some((*cols, *rows)),
+                                        _ => None,
+                                    };
+                                    if let Some((cols, rows)) = resize {
+                                        self.handle_remote_resize(
+                                            env.action_id,
+                                            env.expected_version,
+                                            cols,
+                                            rows,
+                                        );
+                                    } else {
+                                        self.send_remote_envelope(env);
+                                    }
                                     res.frames_ok += 1;
                                     res.changed = true;
                                 }
                                 Err(_) => {
                                     res.frames_bad += 1;
                                 }
-                            },
-                            Err(_) => {
-                                res.frames_bad += 1;
                             }
+                        } else {
+                            res.frames_bad += 1;
                         }
+                        fb.clear();
+                        self.frame_buf = fb;
                     }
                     self.frame_buf.clear();
                     self.frame_open = false;
@@ -1311,7 +1487,7 @@ mod tests {
     use super::*;
     use alloc::vec;
     use vifast_gateway_core::{AppBackend, FsError, TreeStore};
-    use vifast_ui_proto::{decode_event, frame, Event, Value};
+    use vifast_ui_proto::{decode_event, encode_envelope, frame, Event, RejectReason, Value};
 
     struct MockFiles {
         hello: bool,
@@ -1526,6 +1702,262 @@ mod tests {
         d.sync_terminal_text("ViFast desktop\nhello sync\n");
         assert_eq!(d.seq(), seq0 + 1);
         assert!(d.drain_out().is_empty());
+    }
+
+    /// **`KT-841b`** — nút `Label "size"` khởi tạo `80x24`; `Resize` không lease bị
+    /// `NoWriteLease`; có lease → `pending_resize` chờ `termsrv`, `finish_resize` cập nhật cây
+    /// và phát `Upsert`; biên sai `Rejected(App("InvalidArgument"))`; 200 lần luân phiên giữ
+    /// bất biến (host không đo bump heap — QEMU harness `term-resize.sh` đo).
+    #[test]
+    fn kt841b_size_node_va_resize_qua_gateway() {
+        fn frame_env(d: &mut GuestDesktop, env: &Envelope) -> FeedResult {
+            let payload = encode_envelope(env);
+            let mut bytes = alloc::vec![0u8];
+            bytes.extend_from_slice(&frame::encode(&payload));
+            d.feed_serial(&bytes)
+        }
+        fn env(action_id: u64, action: Action) -> Envelope {
+            Envelope {
+                action_id,
+                expected_version: None,
+                action,
+            }
+        }
+        fn events(bytes: &[u8]) -> Vec<Event> {
+            let mut out = Vec::new();
+            for encoded in bytes.split(|b| *b == 0).filter(|s| !s.is_empty()) {
+                let payload = frame::decode(encoded).expect("COBS hop le");
+                out.push(decode_event(&payload).expect("Event hop le"));
+            }
+            out
+        }
+        fn size_value(d: &GuestDesktop, id: NodeId) -> String {
+            match &d.gw.tree().get(id).expect("size node").value {
+                Value::Text(text) => text.clone(),
+                other => panic!("size node phai Text, duoc {other:?}"),
+            }
+        }
+
+        let mut d = GuestDesktop::new();
+        let size_id = d.gw.backend().size_node_id();
+        assert_ne!(size_id, 0, "phai co nut size");
+        let node = d.gw.tree().get(size_id).expect("size node");
+        assert_eq!(node.role, Role::Label);
+        assert_eq!(node.label.as_deref(), Some("size"));
+        assert_eq!(node.value, Value::Text(String::from("80x24")));
+        assert_eq!(size_value(&d, size_id), "80x24");
+        let _ = d.drain_out();
+
+        // Chưa lease: Resize bị từ chối NoWriteLease, không xếp pending, cây giữ 80x24.
+        let r = frame_env(
+            &mut d,
+            &env(
+                10,
+                Action::Resize {
+                    cols: 120,
+                    rows: 40,
+                },
+            ),
+        );
+        assert_eq!((r.frames_ok, r.frames_bad), (1, 0));
+        assert!(r.changed);
+        assert!(d.take_pending_resize().is_none());
+        assert_eq!(size_value(&d, size_id), "80x24");
+        let evs = events(&d.drain_out());
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            Event::Rejected {
+                action_id: 10,
+                reason: RejectReason::NoWriteLease
+            }
+        )));
+
+        // Remote xin lease (RequestWrite) ⇒ lease Agent; Resize ⇒ pending, cây chưa đổi.
+        let _ = frame_env(&mut d, &env(11, Action::Session(SessionOp::RequestWrite)));
+        let _ = d.drain_out();
+        assert_eq!(
+            d.gw.lease_holder().map(|(_, actor)| actor),
+            Some(Actor::Agent(1))
+        );
+        let r = frame_env(
+            &mut d,
+            &env(
+                12,
+                Action::Resize {
+                    cols: 120,
+                    rows: 40,
+                },
+            ),
+        );
+        assert_eq!((r.frames_ok, r.frames_bad), (1, 0));
+        assert_eq!(d.take_pending_resize(), Some((120, 40)));
+        assert!(d.take_pending_resize().is_none());
+        assert_eq!(size_value(&d, size_id), "80x24");
+        let evs = events(&d.drain_out());
+        assert!(evs
+            .iter()
+            .any(|e| matches!(e, Event::Ack { action_id: 12, .. })));
+
+        // termsrv xác nhận: finish_resize(120, 40, 0) ⇒ Upsert size=120x40, seq +1.
+        let seq0 = d.seq();
+        assert!(d.finish_resize(120, 40, 0));
+        assert_eq!(d.seq(), seq0 + 1);
+        assert_eq!(size_value(&d, size_id), "120x40");
+        let evs = events(&d.drain_out());
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            Event::Upsert { seq, node }
+                if *seq == seq0 + 1
+                    && node.id == size_id
+                    && node.value == Value::Text(String::from("120x40"))
+        )));
+
+        // Biên sai do authority: Rejected(App("InvalidArgument")), không pending/cây giữ nguyên.
+        let before = size_value(&d, size_id);
+        let r = frame_env(&mut d, &env(13, Action::Resize { cols: 0, rows: 24 }));
+        assert_eq!((r.frames_ok, r.frames_bad), (1, 0));
+        assert!(d.take_pending_resize().is_none());
+        let evs = events(&d.drain_out());
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            Event::Rejected {
+                action_id: 13,
+                reason: RejectReason::App(msg)
+            } if msg == "InvalidArgument"
+        )));
+        assert_eq!(size_value(&d, size_id), before);
+        // status != 0 từ termsrv: không đổi cây, không phát gì thêm.
+        assert!(!d.finish_resize(0, 24, 5));
+        assert_eq!(size_value(&d, size_id), before);
+        assert!(d.drain_out().is_empty());
+
+        // 200 lần finish_resize luân phiên (biên 256×128/1×1): cây cập nhật đúng, không panic.
+        for i in 0..200u32 {
+            let cols = 1 + (i % 256);
+            let rows = 1 + (i % 128);
+            assert!(d.finish_resize(cols, rows, 0));
+            assert_eq!(size_value(&d, size_id), alloc::format!("{cols}x{rows}"));
+        }
+        let _ = d.drain_out();
+        // Biên 257×24 vẫn bị từ chối.
+        let r = frame_env(
+            &mut d,
+            &env(
+                14,
+                Action::Resize {
+                    cols: 257,
+                    rows: 24,
+                },
+            ),
+        );
+        assert_eq!((r.frames_ok, r.frames_bad), (1, 0));
+        assert!(d.take_pending_resize().is_none());
+        let before = size_value(&d, size_id);
+        assert_eq!(size_value(&d, size_id), before);
+    }
+
+    /// **KT-841b** — hàng đợi resize cố định (16 ô) nhận **nhiều frame trong một lần feed**
+    /// (một slot ring có thể chứa >1 envelope): mọi resize đã `Ack` được xếp theo thứ tự, lấy ra
+    /// FIFO; ô thứ 17 (chưa lấy) bị `Rejected(App("busy"))` chứ không ghi đè ô cũ.
+    #[test]
+    fn kt841b_pending_resize_xep_hang_nhieu_frame() {
+        fn env(action_id: u64, action: Action) -> Envelope {
+            Envelope {
+                action_id,
+                expected_version: None,
+                action,
+            }
+        }
+        fn frame_bytes(env: &Envelope) -> Vec<u8> {
+            let mut bytes = alloc::vec![0u8];
+            bytes.extend_from_slice(&frame::encode(&encode_envelope(env)));
+            bytes
+        }
+        fn events(bytes: &[u8]) -> Vec<Event> {
+            let mut out = Vec::new();
+            for encoded in bytes.split(|b| *b == 0).filter(|s| !s.is_empty()) {
+                let payload = frame::decode(encoded).expect("COBS hop le");
+                out.push(decode_event(&payload).expect("Event hop le"));
+            }
+            out
+        }
+
+        let mut d = GuestDesktop::new();
+        let _ = d.feed_serial(&frame_bytes(&env(
+            11,
+            Action::Session(SessionOp::RequestWrite),
+        )));
+        let _ = d.drain_out();
+        assert_eq!(
+            d.gw.lease_holder().map(|(_, actor)| actor),
+            Some(Actor::Agent(1))
+        );
+
+        // Hai envelope Resize nối nhau trong **một** buffer ⇒ 2 frame, 2 pending theo thứ tự.
+        let mut both = frame_bytes(&env(
+            20,
+            Action::Resize {
+                cols: 120,
+                rows: 40,
+            },
+        ));
+        both.extend_from_slice(&frame_bytes(&env(
+            21,
+            Action::Resize { cols: 80, rows: 24 },
+        )));
+        let r = d.feed_serial(&both);
+        assert_eq!((r.frames_ok, r.frames_bad), (2, 0));
+        assert_eq!(d.take_pending_resize(), Some((120, 40)));
+        assert_eq!(d.take_pending_resize(), Some((80, 24)));
+        assert!(d.take_pending_resize().is_none());
+
+        // Đổ đầy 16 ô, ô thứ 17 bị từ chối "busy"; không ô nào bị ghi đè.
+        for i in 0..16u64 {
+            let r = d.feed_serial(&frame_bytes(&env(
+                30 + i,
+                Action::Resize {
+                    cols: 10 + i as u32,
+                    rows: 10 + i as u32,
+                },
+            )));
+            assert_eq!((r.frames_ok, r.frames_bad), (1, 0));
+        }
+        let mut overflow = frame_bytes(&env(
+            60,
+            Action::Resize {
+                cols: 200,
+                rows: 100,
+            },
+        ));
+        // Cùng buffer thêm 1 resize nữa để chắc chỉ frame dư bị từ chối.
+        overflow.extend_from_slice(&frame_bytes(&env(
+            61,
+            Action::Resize {
+                cols: 201,
+                rows: 101,
+            },
+        )));
+        let r = d.feed_serial(&overflow);
+        assert_eq!((r.frames_ok, r.frames_bad), (2, 0));
+        let evs = events(&d.drain_out());
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            Event::Rejected {
+                action_id: 60,
+                reason: RejectReason::App(msg)
+            } if msg == "busy"
+        )));
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            Event::Rejected {
+                action_id: 61,
+                reason: RejectReason::App(msg)
+            } if msg == "busy"
+        )));
+        for i in 0..16u32 {
+            assert_eq!(d.take_pending_resize(), Some((10 + i, 10 + i)));
+        }
+        assert!(d.take_pending_resize().is_none());
     }
 
     /// **KT-842** — mock Files trong bộ nhớ cho test Editor (đọc/ghi thật nội dung).

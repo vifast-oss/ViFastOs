@@ -29,8 +29,8 @@ fn web_app_harness_node() {
         "harness web/app.js đỏ: stdout={stdout} stderr={stderr}"
     );
     assert!(
-        stdout.contains("webapp-ok A B C D E F G H I J"),
-        "harness phải in đủ A/B/C/D/E/F/G/H, thấy: {stdout}"
+        stdout.contains("webapp-ok A B C D E F G H I J K"),
+        "harness phải in đủ A/B/C/D/E/F/G/H/I/J/K, thấy: {stdout}"
     );
 }
 
@@ -101,4 +101,15 @@ fn web_index_co_a11y_toi_thieu() {
             "index.html thiếu <label for=\"{label}\">"
         );
     }
+    // **`KT-841b`** — nút Maximize terminal + nhãn kích thước do guest phản chiếu.
+    for id in ["btn-term-max", "term-size"] {
+        assert!(
+            html.contains(&format!("id=\"{id}\"")),
+            "index.html thiếu id={id} cho Maximize terminal (KT-841b)"
+        );
+    }
+    assert!(
+        html.contains("aria-label=\"Maximize terminal\""),
+        "nút Maximize terminal thiếu aria-label"
+    );
 }

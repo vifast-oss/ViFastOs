@@ -24,6 +24,9 @@
   // **KT-822**: mục tệp đang chọn để đổi tên, và khoá nội dung Preview đã nạp vào editor.
   let renameTarget = null;
   let lastPreviewKey = '';
+  // **KT-841b** — panel Terminal đang maximize (nút `#btn-term-max`); kích thước gửi gateway
+  // tính theo khung hiển thị (fallback 120×40; trần/thấp nhất theo biên `term.vidl`).
+  let termMax = false;
 
   function log(msg) {
     const el = $('log');
@@ -51,7 +54,7 @@
 
   function setConnectedUi(connected) {
     for (const id of [
-      'term-in', 'btn-run', 'file-new', 'btn-file-create',
+      'term-in', 'btn-run', 'btn-term-max', 'file-new', 'btn-file-create',
       'app-spawn', 'btn-app-spawn',
       'btn-guest-up', 'guest-mkdir-name', 'btn-guest-mkdir',
       'guest-create-name', 'guest-create-text', 'btn-guest-create',
@@ -126,6 +129,31 @@
     return null;
   }
 
+  // **KT-841b** — nút `Label "size"` con của Terminal (giá trị `<cols>x<rows>` do guest phát).
+  function findTermSize() {
+    const term = findTerminal();
+    if (!term) return null;
+    for (const cid of term.children || []) {
+      const c = nodes.get(cid);
+      if (c && c.role === 'Label' && c.label === 'size') return c;
+    }
+    return null;
+  }
+
+  // **KT-841b** — (cols, rows) theo khung Terminal; không đo được layout ⇒ 120×40 (thu nhỏ
+  // ⇒ 80×24). Clamp theo biên `term.vidl`: 1..256 × 1..128 (dùng 20×5 làm sàn hiển thị).
+  function termResizeTarget(maximized) {
+    if (!maximized) return { cols: 80, rows: 24 };
+    const pre = $('term-out');
+    let cols = 120;
+    let rows = 40;
+    if (pre && pre.clientWidth > 0) cols = Math.floor(pre.clientWidth / 8);
+    if (pre && pre.clientHeight > 0) rows = Math.floor(pre.clientHeight / 16);
+    cols = Math.max(20, Math.min(256, cols));
+    rows = Math.max(5, Math.min(128, rows));
+    return { cols, rows };
+  }
+
   function findTerminal() {
     const win = findWindowByLabel('Terminal');
     if (win) {
@@ -180,6 +208,13 @@
     const listNode = findWorkspaceFiles();
     const previewNode = findPreview();
 
+    const sizeNode = findTermSize();
+    const sizeTextNode =
+      sizeNode && sizeNode.value.kind === 'Text' ? sizeNode.value.value : '80x24';
+    const sizeEl = $('term-size');
+    if (sizeEl) sizeEl.textContent = `Kích thước: ${sizeTextNode.replace('x', '×')}`;
+    const termEl = $('term-out');
+    if (termEl) termEl.className = 'term' + (termMax ? ' term-max' : '');
     if (termNode && termNode.value.kind === 'Text') {
       const pre = $('term-out');
       // Chỉ tự cuộn đáy khi người dùng đang ở sát đáy sẵn — tôn trọng việc cuộn lên đọc scrollback.
@@ -636,6 +671,20 @@
     connect($('role').value, null);
   };
   $('btn-lease').onclick = () => invokeAction({ kind: 'Session', op: { kind: 'RequestWrite' } }, null, 'xin quyền ghi');
+  // **KT-841b** — Maximize/thu nhỏ panel Terminal: gửi `Action::Resize { cols, rows }` (chỉ
+  // client đang giữ writer lease được gateway nhận; không lease ⇒ Rejected NoWriteLease).
+  if ($('btn-term-max')) {
+    $('btn-term-max').onclick = () => {
+      termMax = !termMax;
+      const target = termResizeTarget(termMax);
+      invokeAction(
+        { kind: 'Resize', cols: target.cols, rows: target.rows },
+        null,
+        termMax ? 'maximize terminal' : 'thu nhỏ terminal',
+      );
+      render();
+    };
+  }
   $('btn-release').onclick = () => invokeAction({ kind: 'Session', op: { kind: 'ReleaseWrite' } }, null, 'nhả quyền');
 
   $('term-form').onsubmit = (e) => {

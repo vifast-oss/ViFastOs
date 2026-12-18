@@ -850,6 +850,93 @@ function caseJ() {
   );
   assert.ok(h.text('log').includes('64'), 'log phải ghi lý do từ chối');}
 
+// **KT-841b** (`DM-04`) — terminal resize: nút Maximize gửi `Action::Resize {cols, rows}` tính
+// theo khung (mặc định 120×40 khi không đo được layout), render kích thước từ nút `Label`
+// `size` trong cây semantic, bấm lại trở về 80×24; codec JS `proto.js` round-trip thẻ 5.
+function resizeSnapshotNodes(sizeText) {
+  return [
+    node(1, null, 'Root', null, null, [], [2], 0),
+    node(2, 1, 'Window', 'Terminal', null, [], [3], 0),
+    node(3, 2, 'Terminal', 'Shell', { kind: 'Text', value: 'shell>' }, ['run'], [30], 3),
+    node(30, 3, 'Label', 'size', { kind: 'Text', value: sizeText || '80x24' }, [], [], 1),
+  ];
+}
+
+function caseK() {
+  const h = makeHarness();
+  const ws = h.ws;
+  ws.open();
+  deliverEvent(h, ws, { kind: 'Snapshot', seq: 5, root: 1, nodes: resizeSnapshotNodes('80x24') });
+
+  // Codec JS: thẻ 5 round-trip + từ chối thẻ lạ/cụt.
+  const env = {
+    action_id: 9,
+    expected_version: null,
+    action: { kind: 'Resize', cols: 120, rows: 40 },
+  };
+  const rt = h.P.decodeEnvelope(h.P.encodeEnvelope(env));
+  assert.strictEqual(rt.action.kind, 'Resize', 'proto.js Resize roundtrip');
+  assert.strictEqual(rt.action.cols, 120);
+  assert.strictEqual(rt.action.rows, 40);
+  assert.strictEqual(rt.action_id, 9);
+  assert.strictEqual(rt.expected_version, null);
+  assert.deepStrictEqual(Array.from(h.P.encodeEnvelope(env)), [1, 9, 0, 5, 120, 40]);
+  assert.throws(() => h.P.decodeEnvelope(new Uint8Array([1, 9, 0, 6])), /BadTag:6/);
+  assert.throws(() => h.P.decodeEnvelope(new Uint8Array([1, 9, 0, 5, 120])), /Truncated/);
+
+  const before = ws.sent.length;
+  h.el('btn-term-max').onclick();
+  let frames = ws.sent.slice(before).map((b) => h.P.decodeEnvelope(b));
+  assert.strictEqual(frames.length, 1, `Maximize phải gửi đúng 1 action, được ${frames.length}`);
+  assert.strictEqual(frames[0].action.kind, 'Resize');
+  assert.strictEqual(frames[0].action.cols, 120);
+  assert.strictEqual(frames[0].action.rows, 40);
+  assert.strictEqual(frames[0].expected_version, null);
+
+  // Upsert nút size từ guest phản ánh kích thước mới; render hiện đúng.
+  deliverEvent(h, ws, {
+    kind: 'Upsert',
+    seq: 6,
+    node: node(30, 3, 'Label', 'size', { kind: 'Text', value: '120x40' }, [], [], 2),
+  });
+  assert.ok(
+    h.text('term-size').includes('120') && h.text('term-size').includes('40'),
+    `#term-size phải phản ánh 120x40: ${JSON.stringify(h.text('term-size'))}`,
+  );
+  assert.ok(h.text('tree').includes('120x40'), 'cây semantic phải có 120x40');
+  assert.ok(h.el('term-out').className.includes('term-max'), 'panel Terminal phải bật term-max khi maximize');
+
+  // Bấm lại ⇒ trở về 80×24.
+  const before2 = ws.sent.length;
+  h.el('btn-term-max').onclick();
+  frames = ws.sent.slice(before2).map((b) => h.P.decodeEnvelope(b));
+  assert.strictEqual(frames.length, 1);
+  assert.strictEqual(frames[0].action.kind, 'Resize');
+  assert.strictEqual(frames[0].action.cols, 80);
+  assert.strictEqual(frames[0].action.rows, 24);
+  deliverEvent(h, ws, {
+    kind: 'Upsert',
+    seq: 7,
+    node: node(30, 3, 'Label', 'size', { kind: 'Text', value: '80x24' }, [], [], 3),
+  });
+  assert.ok(h.text('term-size').includes('80'), `trở về 80×24: ${JSON.stringify(h.text('term-size'))}`);
+  assert.ok(!h.el('term-out').className.includes('term-max'), 'bỏ term-max khi thu nhỏ');
+
+  // Rejected từ gateway (vd. NoWriteLease) phải hiện lỗi cho người dùng.
+  const before3 = ws.sent.length;
+  h.el('btn-term-max').onclick();
+  frames = ws.sent.slice(before3).map((b) => h.P.decodeEnvelope(b));
+  deliverEvent(h, ws, {
+    kind: 'Rejected',
+    action_id: frames[0].action_id,
+    reason: { kind: 'NoWriteLease' },
+  });
+  assert.ok(
+    h.text('term-size').includes('NoWriteLease') || h.text('log').includes('NoWriteLease'),
+    'Rejected phải hiện rõ lý do',
+  );
+}
+
 const cases = [
   ['A', caseA],
   ['B', caseB],
@@ -861,6 +948,7 @@ const cases = [
   ['H', caseH],
   ['I', caseI],
   ['J', caseJ],
+  ['K', caseK],
 ];
 
 (async () => {
@@ -878,5 +966,5 @@ const cases = [
     console.error(`webapp-failed count=${failed}`);
     process.exit(1);
   }
-  console.log('webapp-ok A B C D E F G H I J');
+  console.log('webapp-ok A B C D E F G H I J K');
 })();

@@ -9,7 +9,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use vifast_ui_proto::{
-    Action, ActionId, Actor, ClientId, Envelope, Event, Node, NodeId, RejectReason, Seq, SessionOp,
+    Action, ActionId, Actor, ClientId, Envelope, Event, Node, NodeId, RejectReason, Role, Seq,
+    SessionOp,
 };
 
 use crate::policy::{AuditEntry, AuditOutcome, AuditSink, Decision, Policy};
@@ -93,6 +94,11 @@ pub struct Gateway<B: AppBackend> {
     dedupe: BTreeMap<(Actor, ClientId), VecDeque<(ActionId, Event)>>,
     next_ticket: u64,
     pending_confirm: BTreeMap<u64, PendingConfirm>,
+    /// **`KT-841b`** — cache **một ô** cho `Action::Resize` vừa xử lý (idempotent khi client gửi
+    /// lại cùng `action_id`, không đưa resize vào vòng `dedupe` và không audit đường thành công
+    /// để đường nóng guest 0 cấp phát trên bump heap 64 KiB). Inline (không `Box`): cấp phát
+    /// mới mỗi lần resize sẽ rò bump heap; `Ack`/`Rejected` không mang heap nên `clone` rẻ.
+    last_resize: Option<(ClientId, ActionId, Event)>,
 }
 
 impl<B: AppBackend> Gateway<B> {
@@ -116,6 +122,7 @@ impl<B: AppBackend> Gateway<B> {
             dedupe: BTreeMap::new(),
             next_ticket: 1,
             pending_confirm: BTreeMap::new(),
+            last_resize: None,
         }
     }
 
@@ -416,6 +423,21 @@ impl<B: AppBackend> Gateway<B> {
             c.last_heartbeat = self.now_tick;
         }
 
+        // 0. **`KT-841b`** — `Action::Resize` (không mang NodeId): đường riêng để guest gọi
+        //    `handle_resize` 0 cấp phát; ở đây vẫn dùng chung một logic (lease/rate/policy/biên).
+        let resize_args = match &env.action {
+            Action::Resize { cols, rows } => Some((*cols, *rows)),
+            _ => None,
+        };
+        if let Some((cols, rows)) = resize_args {
+            if let Some(event) =
+                self.handle_resize(client, env.action_id, env.expected_version, cols, rows)
+            {
+                out.push(Delivery { client, event });
+            }
+            return out;
+        }
+
         // 1. Thao tác phiên (Attach/Detach/Heartbeat/Lease/Confirm)
         if let Action::Session(op) = env.action {
             self.handle_session(client, actor, env.action_id, op, &mut out);
@@ -612,6 +634,183 @@ impl<B: AppBackend> Gateway<B> {
             }
         }
         out
+    }
+
+    /// **`KT-841b`** (`DM-04`) — xử lý `Action::Resize { cols, rows }` **không** cấp phát trên
+    /// đường thành công (guest bump heap 64 KiB): không tạo `Delivery`/`Vec`, không `dedupe`,
+    /// không audit entry cho lần thành công (chỉ audit các lần **từ chối** như mọi action khác).
+    /// Trả `Event` để caller (`GuestDesktop::feed_serial`) mã hoá thẳng vào bộ đệm tái dùng.
+    ///
+    /// Thứ tự kiểm giống `handle_envelope`: client tồn tại → đã attach → rate → **writer lease**
+    /// (Local cũng phải giữ lease, đúng A2) → có nút `Role::Terminal` → `expected_version` →
+    /// policy (`Policy::can_resize`: Local hoặc scope `can_write`) → backend (authority
+    /// `termsrv` kiểm biên). Backend **không** được sửa cây trong `handle` của `Resize`: cây
+    /// semantic được guest cập nhật sau khi `termsrv` xác nhận (`finish_resize`).
+    ///
+    /// Cache idempotent **một ô** `(client, action_id)` trả lại đúng `Event` cũ khi client gửi
+    /// lại cùng `action_id` (resize vốn idempotent theo giá trị).
+    pub fn handle_resize(
+        &mut self,
+        client: ClientId,
+        action_id: ActionId,
+        expected_version: Option<u64>,
+        cols: u32,
+        rows: u32,
+    ) -> Option<Event> {
+        if let Some((cached_client, cached_action, event)) = &self.last_resize {
+            if *cached_client == client && *cached_action == action_id {
+                return Some(event.clone());
+            }
+        }
+        let (actor, attached) = self.clients.get(&client).map(|c| (c.actor, c.attached))?;
+        if let Some(c) = self.clients.get_mut(&client) {
+            c.last_heartbeat = self.now_tick;
+        }
+        let summary = "resize";
+        let event = if !attached {
+            self.reject_event(
+                client,
+                actor,
+                action_id,
+                None,
+                summary,
+                RejectReason::NotAttached,
+                "not_attached",
+            )
+        } else if !self.policy.check_rate(actor, self.now_tick) {
+            self.reject_event(
+                client,
+                actor,
+                action_id,
+                None,
+                summary,
+                RejectReason::RateLimited,
+                "rate_limited",
+            )
+        } else if self.lease.map(|(c, _)| c) != Some(client) {
+            self.reject_event(
+                client,
+                actor,
+                action_id,
+                None,
+                summary,
+                RejectReason::NoWriteLease,
+                "no_write_lease",
+            )
+        } else {
+            let terminal = self
+                .tree
+                .iter()
+                .find(|n| n.role == Role::Terminal)
+                .map(|n| (n.id, n.version));
+            match terminal {
+                None => self.reject_event(
+                    client,
+                    actor,
+                    action_id,
+                    None,
+                    summary,
+                    RejectReason::UnknownNode,
+                    "unknown_node",
+                ),
+                Some((node_id, version)) => {
+                    if let Some(expected) = expected_version {
+                        if expected != version {
+                            self.reject_event(
+                                client,
+                                actor,
+                                action_id,
+                                Some(node_id),
+                                summary,
+                                RejectReason::VersionMismatch { current: version },
+                                "version_mismatch",
+                            )
+                        } else {
+                            self.resize_backend_event(client, actor, action_id, node_id, cols, rows)
+                        }
+                    } else {
+                        self.resize_backend_event(client, actor, action_id, node_id, cols, rows)
+                    }
+                }
+            }
+        };
+        self.last_resize = Some((client, action_id, event.clone()));
+        Some(event)
+    }
+
+    /// Phần backend của `handle_resize`: kiểm policy rồi gọi `AppBackend::handle`; biên sai
+    /// (authority `termsrv` trả `Err("InvalidArgument")`) ⇒ `Rejected(App(..))` + audit.
+    fn resize_backend_event(
+        &mut self,
+        client: ClientId,
+        actor: Actor,
+        action_id: ActionId,
+        node: NodeId,
+        cols: u32,
+        rows: u32,
+    ) -> Event {
+        if !self.policy.can_resize(actor) {
+            return self.reject_event(
+                client,
+                actor,
+                action_id,
+                Some(node),
+                "resize",
+                RejectReason::Forbidden,
+                "forbidden",
+            );
+        }
+        match self
+            .backend
+            .handle(&Action::Resize { cols, rows }, actor, &mut self.tree)
+        {
+            Ok(_) => {
+                // Hợp đồng `Resize`: backend không sửa cây (cây cập nhật sau khi authority xác
+                // nhận). Bỏ mutation rỗng (0 cấp phát) để không rò sang Handshake sau.
+                let _ = self.tree.drain_mutations();
+                Event::Ack {
+                    action_id,
+                    seq: self.seq,
+                }
+            }
+            Err(msg) => {
+                let _ = self.tree.drain_mutations();
+                self.reject_event(
+                    client,
+                    actor,
+                    action_id,
+                    Some(node),
+                    "resize",
+                    RejectReason::App(msg),
+                    "app_err",
+                )
+            }
+        }
+    }
+
+    /// Ghi audit một lần từ chối + trả `Event::Rejected` (không đụng `dedupe`/`out`).
+    #[allow(clippy::too_many_arguments)]
+    fn reject_event(
+        &mut self,
+        client: ClientId,
+        actor: Actor,
+        action_id: ActionId,
+        node: Option<NodeId>,
+        summary: &str,
+        reason: RejectReason,
+        code: &'static str,
+    ) -> Event {
+        self.policy.record_audit(AuditEntry {
+            seq: self.seq,
+            tick: self.now_tick,
+            client,
+            actor,
+            action_id,
+            node,
+            summary: String::from(summary),
+            outcome: AuditOutcome::Rejected(code),
+        });
+        Event::Rejected { action_id, reason }
     }
 
     fn handle_session(
@@ -1023,6 +1222,7 @@ fn summarize(action: &Action) -> String {
         Action::SetValue { node, .. } => format!("set_value({node})"),
         Action::Focus { node } => format!("focus({node})"),
         Action::Key { node, key } => format!("key({node}, {key})"),
+        Action::Resize { cols, rows } => format!("resize({cols}, {rows})"),
         Action::Session(op) => format!("session({op:?})"),
     }
 }

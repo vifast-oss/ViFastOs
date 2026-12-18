@@ -3,15 +3,19 @@
 // **0 `unsafe`** khoá bằng máy: mọi `unsafe` thêm vào (kể cả trong macro) là lỗi biên dịch.
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), no_std)]
-//! `vifast-termsrv` — **lõi terminal** `put`/`get` của `spec/protocols/term.vidl` (`KT-740` M1).
+//! `vifast-termsrv` — **lõi terminal** `put`/`get` của `spec/protocols/term.vidl` (`KT-740` M1)
+//! + `resize`/`get_size` **append-only** (`KT-841b`, `DM-04`, `D2-379`).
 //!
 //! # Vì sao có crate này
 //!
 //! `term.vidl` là hợp đồng **typed** của `termsrv` thay cho đường debug `DebugPutStr` + ring UART
-//! (mốc TUI, `D2-262`). Spec hiện có **đúng 2 method** — `put` (client → console, `returns unit`)
-//! và `get` (client ← input, `returns u32 = status | (value << 8)`) — **không** có resize/signal;
-//! crate này **không** sửa `spec/`, `kernel/`, `boot/`, `docs/`, `bin/`, không đụng tệp sinh
-//! `lib/vifast-idl/src/generated_term.rs`.
+//! (mốc TUI, `D2-262`). Spec có **4 method**: `put` (client → console, `returns unit`), `get`
+//! (client ← input, `returns u32 = status | (value << 8)`), `resize` (đổi kích thước logic,
+//! `returns u32 = status` trần: 0 OK, biên sai ⇒ `InvalidArgument` 5) và `get_size` (0 tham số,
+//! `returns u64 = status | cols << 8 | rows << 24`, mặc định `80×24`). **Authority duy nhất của
+//! `(cols, rows)` là crate này**; gateway/UI chỉ gửi action rồi phản chiếu.
+//!
+//! Crate **không** sửa tay `lib/vifast-idl/src/generated_term.rs` (sinh bởi `./bin/vifast-idl gen`).
 //!
 //! Crate là **lõi thuần host-test** (`no_std`, 0 cấp phát động, 0 `unsafe`):
 //!
@@ -95,6 +99,42 @@ pub const STATUS_ERR: u32 = 2;
 /// Mã lỗi ABI `InvalidArgument` (5) — `spec/abi.toml [error]`; test đối chiếu `vifast_abi::ERRORS`.
 pub const ABI_INVALID_ARGUMENT: u8 = 5;
 
+/// Kích thước logic mặc định (`[TK]`, `KT-841b`): `80×24`.
+pub const DEFAULT_COLS: u32 = 80;
+/// Kích thước logic mặc định (`[TK]`, `KT-841b`): `80×24`.
+pub const DEFAULT_ROWS: u32 = 24;
+/// Trần cột của `term.resize` (`[TK]`, `KT-841b`): **256**.
+pub const MAX_TERM_COLS: u32 = 256;
+/// Trần hàng của `term.resize` (`[TK]`, `KT-841b`): **128**.
+pub const MAX_TERM_ROWS: u32 = 128;
+
+/// `true` ⇔ `(cols, rows)` trong biên `[TK]` (`1..=256 × 1..=128`) — dùng chung với gateway
+/// guest (`DesktopBackend` kiểm trước khi xếp yêu cầu) để authority `termsrv` là một nguồn.
+pub const fn valid_size(cols: u32, rows: u32) -> bool {
+    cols >= 1 && cols <= MAX_TERM_COLS && rows >= 1 && rows <= MAX_TERM_ROWS
+}
+
+/// Đóng gói `get_size` (`KT-841b`): `status` (bits 0..7) `| cols << 8` (bits 8..23)
+/// `| rows << 24` (bits 24..39); bits 40..63 = 0. `status = 0` (OK) cho kích thước hợp lệ.
+pub const fn size_word(cols: u32, rows: u32) -> u64 {
+    ((cols as u64 & 0xFFFF) << 8) | ((rows as u64 & 0xFFFF) << 24)
+}
+
+/// `status` (byte 0) của một word `get_size`.
+pub const fn size_status(word: u64) -> u32 {
+    (word & 0xFF) as u32
+}
+
+/// `cols` (16 bit, bits 8..23) của một word `get_size`.
+pub const fn size_cols(word: u64) -> u32 {
+    ((word >> 8) & 0xFFFF) as u32
+}
+
+/// `rows` (16 bit, bits 24..39) của một word `get_size`.
+pub const fn size_rows(word: u64) -> u32 {
+    ((word >> 24) & 0xFFFF) as u32
+}
+
 /// Mặt nạ `status` (byte 0) và độ rộng `value` (24 bit) — đúng `term.vidl`.
 const STATUS_MASK: u32 = 0xFF;
 const VALUE_MASK: u32 = 0x00FF_FFFF;
@@ -160,6 +200,10 @@ pub enum Reply {
     Put,
     /// Reply của `get` (`returns u32`): `status | (value << 8)` — `encode_get_reply(value)`.
     Get(u32),
+    /// Reply của `resize` (`returns u32`) — **status trần** (`0` OK, `5` InvalidArgument).
+    Resize(u32),
+    /// Reply của `get_size` (`returns u64`) — `status | cols << 8 | rows << 24`.
+    GetSize(u64),
 }
 
 impl Reply {
@@ -168,6 +212,8 @@ impl Reply {
         match self {
             Reply::Put => term::encode_put_reply(),
             Reply::Get(value) => term::encode_get_reply(value),
+            Reply::Resize(value) => term::encode_resize_reply(value),
+            Reply::GetSize(value) => term::encode_get_size_reply(value),
         }
     }
 }
@@ -254,6 +300,9 @@ pub struct TermSrv {
     input: Ring<INPUT_BYTES>,
     output: Ring<OUTPUT_BYTES>,
     errors: u32,
+    /// **`KT-841b`** (`DM-04`) — kích thước logic hiện tại; authority duy nhất của `(cols, rows)`.
+    cols: u32,
+    rows: u32,
 }
 
 impl Default for TermSrv {
@@ -269,6 +318,8 @@ impl TermSrv {
             input: Ring::new(),
             output: Ring::new(),
             errors: 0,
+            cols: DEFAULT_COLS,
+            rows: DEFAULT_ROWS,
         }
     }
 
@@ -295,6 +346,35 @@ impl TermSrv {
     /// Số request bị từ chối có tên (`BadRequest`/`InvalidArgument` — kể cả `ERR` của `get`).
     pub const fn errors(&self) -> u32 {
         self.errors
+    }
+
+    /// Số cột logic hiện tại (`KT-841b`; authority `termsrv`).
+    pub const fn cols(&self) -> u32 {
+        self.cols
+    }
+
+    /// Số hàng logic hiện tại (`KT-841b`; authority `termsrv`).
+    pub const fn rows(&self) -> u32 {
+        self.rows
+    }
+
+    /// **`KT-841b`** — `resize` mức lõi: đổi `(cols, rows)` nếu trong biên `[TK]`; trả **status
+    /// trần** (`0` OK; biên sai ⇒ [`ABI_INVALID_ARGUMENT`] = 5). Biên sai **không đổi state**,
+    /// tăng [`TermSrv::errors`]. Không cấp phát, không đụng hai hàng đợi.
+    pub fn resize(&mut self, cols: u32, rows: u32) -> u32 {
+        if !valid_size(cols, rows) {
+            self.errors = self.errors.saturating_add(1);
+            return u32::from(ABI_INVALID_ARGUMENT);
+        }
+        self.cols = cols;
+        self.rows = rows;
+        STATUS_OK
+    }
+
+    /// **`KT-841b`** — `get_size` mức lõi: word đóng gói
+    /// `status | cols << 8 | rows << 24` (mặc định `80×24`, `status = 0`).
+    pub const fn get_size(&self) -> u64 {
+        size_word(self.cols, self.rows)
     }
 
     /// Nguồn input (UART/`inputsrv`) đẩy byte vào hàng chờ `get`; trả số byte **thực sự** nhận.
@@ -380,6 +460,11 @@ impl TermSrv {
                 let max = buffer.len();
                 Ok(Reply::Get(self.get(max, buffer)))
             }
+            term::Request::Resize { cols, rows } => {
+                // Không mang cap: bỏ qua `buf` (không ghi/không tiêu thụ); authority là lõi.
+                Ok(Reply::Resize(self.resize(cols, rows)))
+            }
+            term::Request::GetSize => Ok(Reply::GetSize(self.get_size())),
         }
     }
 }
