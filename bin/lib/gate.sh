@@ -198,6 +198,9 @@ do_gate_fast() {
     lane_step sau5 107 "UEFI x86_64 firmware (Q-8)" step_uefi_x64
     lane_step sau2 108 "QEMU spawn(path,argv) (Q-12)" step_spawn_run
     lane_step B 89 "selftest validator rng (KT-423j)" step_rng_red
+    # **`KT-841a`** — selftest harness `shell-ctrlc.sh --selftest` (log giả: hành vi cũ đỏ, mới
+    # xanh; 0 QEMU). Cần cổng gọi thật để `check-selftest-wiring` không báo mồ côi; id 113.
+    lane_step B 113 "selftest validator shell-ctrlc (KT-841a)" step_shell_ctrlc_red
     lane_step sau5 90 "QEMU vishell + u1b-demo (KT-424)" step_vishell_run
     lane_step sau3 51 "selfbreak 5 luật K6 (KT-80)" step_selfbreak
     lane_step sau3 52 "ca âm git-guard (KT-85)" step_neg1
@@ -240,6 +243,12 @@ do_gate_fast() {
     # tablet. Cùng làn `sau6` (mở QEMU, tuần tự sau audit persist); id **68** trống (95 thuộc
     # check — K6R-01; trùng id làm T2 đỏ ở `trùng id lane_step`, đo lượt đầu 176258 ms).
     lane_step sau6 68 "QEMU desktop mouse (KT-840)" step_desktop_mouse
+    # **`KT-835b`** — harness 2-boot xoá bền (Files thật): boot 1 xoá `notes.txt` qua Confirm,
+    # boot 2 cùng đĩa không thấy trở lại + `fsutil`/audit đối chiếu. Cùng làn `sau6`; id 111.
+    lane_step sau6 111 "QEMU desktop delete persist (KT-835b)" step_desktop_delete_persist
+    # **`KT-841a`** — Ctrl-C (`0x03`) trên `shell_termsrv` qua bàn phím đồ hoạ (QEMU `sendkey
+    # ctrl-c`): huỷ dòng, prompt lại, byte sau `0x03` là dòng mới. Cùng làn `sau6`; id 112.
+    lane_step sau6 112 "QEMU shell Ctrl-C (KT-841a)" step_shell_ctrlc
     # **`KT-473c`** (`D2-324`) — khoá chống hồi quy bộ lập lịch **SMP thật**: `-smp 1/2/4` trên
     # ảnh `product-smp` (`u_harts>=2`, `switch>=1`, `refuse=0`, `# tlb: acks>0 timeouts=0`) +
     # ca âm `single-hart` phải đỏ ở `u_harts>=2`. Cùng làn `sau6` (mở QEMU), đăng ký **cuối**
@@ -268,7 +277,7 @@ do_gate_fast() {
             esac
         done
         if [ -n "$_bad" ]; then
-            echo "--- LỖI: --only nêu id không có trong danh sách bước T2: $_bad (id hợp lệ: 1..40 của check, 41..108 của gate --fast)" >&2
+            echo "--- LỖI: --only nêu id không có trong danh sách bước T2: $_bad (id hợp lệ: 1..40 của check, 41..113 của gate --fast)" >&2
             return 1
         fi
         echo "# gate --only $V2_ONLY_IDS — CHỈ LẶP (DM-10): các bước còn lại bị bỏ qua; kết quả ở lượt này **không** phải bằng chứng cổng."

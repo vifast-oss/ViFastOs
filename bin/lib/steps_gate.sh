@@ -88,7 +88,24 @@ step_product_general() { bash "$V2_ROOT/test/boot/product-general.sh"; }
 step_desktop() { bash "$V2_ROOT/test/boot/desktop.sh"; }
 # **`KT-840`** — bằng chứng **chuột/tablet** (`virtio-tablet-pci` + QMP `input-send-event`):
 # click mục Files/panel Terminal/dialog Confirm + 2 ảnh PPM `desktop_ppm.py` + ca âm vắng tablet.
-step_desktop_mouse() { bash "$V2_ROOT/test/boot/desktop-mouse.sh"; }
+# **KT-840** — target dir riêng cho bước chuột: tránh đua ghi ảnh `vifast-kbin-riscv64` dùng
+# chung `kernel/target` giữa các làn của T2 (đã gặp thật: `desktop sync` boot ra ảnh
+# `product-general` — xem `agent/JOURNAL/kt840-chuot-tablet-20261218.md` §5).
+step_desktop_mouse() {
+    CARGO_TARGET_DIR="$V2_ROOT/target-task/kt840-mouse" \
+        bash "$V2_ROOT/test/boot/desktop-mouse.sh"
+}
+# **`KT-835b`** — harness 2-boot **xoá bền** Files thật trên `product-desktop` (18 TAP): boot 1
+# `delete` qua Confirm → `unlink`+`sync`, đối chiếu `vifast-fsutil` + `/audit.log`; boot 2 cùng đĩa.
+# Target dir riêng (như `step_desktop_mouse`) để không ghi đè ảnh `kernel/target` dùng chung.
+step_desktop_delete_persist() {
+    CARGO_TARGET_DIR="$V2_ROOT/target-task/kt835b" \
+        bash "$V2_ROOT/test/boot/desktop-delete-persist.sh"
+}
+# **`KT-841a`** — Ctrl-C (`0x03`) qua bàn phím đồ hoạ: huỷ dòng, prompt lại, `foo\x03echo ok`
+# chỉ chạy `echo ok`; `--selftest` kiểm parser log đỏ/xanh (không QEMU).
+step_shell_ctrlc() { bash "$V2_ROOT/test/boot/shell-ctrlc.sh"; }
+step_shell_ctrlc_red() { bash "$V2_ROOT/test/boot/shell-ctrlc.sh" --selftest; }
 # **`KT-831` A4** — e2e đồng bộ 2 chiều Native ↔ Web/Agent (15 checks): boot `product-desktop`
 # qua serial TCP + relay hub + WS Node; kiểm Policy/Confirm/Audit/Lease, delta reconnect, heap 64K.
 step_desktop_sync() { bash "$V2_ROOT/test/boot/desktop-sync.sh"; }

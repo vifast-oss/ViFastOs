@@ -128,6 +128,11 @@ step_user_workspace() {
     # (không còn `tree_mut()` im lặng); chạy cùng target host, 0 cần QEMU.
     CARGO_TARGET_DIR="$target_dir/host" \
         "$CARGO" test --manifest-path "$user_manifest" -p vifast-uigw-guest || return 1
+    # **`KT-841a`** — host test Ctrl-C của `shell` nhánh `shell_termsrv` (`line_edit`/`feed_bytes`:
+    # `foo\x03echo ok` chỉ chạy `echo ok`). Cùng target host, 0 QEMU; `--cfg shell_termsrv` để
+    # biên dịch đúng nhánh sản phẩm (không `shell_fs` cũng chạy được — đúng biến thể test).
+    RUSTFLAGS="--cfg rt_alloc --cfg shell_termsrv" CARGO_TARGET_DIR="$target_dir/host" \
+        "$CARGO" test --manifest-path "$user_manifest" -p vifast-programs --bin shell || return 1
     # **`KT-420g`** — luật R5 (D2-275): driver U-mode `forbid(unsafe_code)` không được đi vòng qua shim
     # (`peek_u64`/`poke_u64`/atomic thô/volatile). Chạy **cả** selftest (17 ca) **và** quét cây thật.
     python3 "$V2_ROOT/tools/check-user-raw-bypass.py" --selftest || return 1
