@@ -47,19 +47,12 @@ if (!args.url || !args.serial || !args.proto || !args['qemu-pid']) usage();
 const P = require(path.resolve(args.proto));
 const QEMU_PID = Number(args['qemu-pid']);
 
-// **`KT-850`** (`DM-17`) — thời gian giãn giữa các action trong burst (ms). Mặc định 120
-// (workaround `D2-381`); `0` = **unpaced** để tái hiện/hồi quy lỗi preemption U-mode
-// (`test/boot/dm17-preempt.sh`). Khi unpaced, khoảng chờ giữa các đợt phải dài hơn cửa sổ
-// rate-limit thật của gateway (120 tick × 10 Hz = 12 s): lúc paced, chính 24 × 120 ms của mỗi
-// đợt đẩy cửa sổ qua biên; bỏ giãn mà giữ 10,5 s sẽ bị `RateLimited` oan ở action 31.
-const ACTION_DELAY_MS =
-  process.env.KT841B_ACTION_DELAY_MS === undefined ? 120 : Number(process.env.KT841B_ACTION_DELAY_MS);
-if (!Number.isFinite(ACTION_DELAY_MS) || ACTION_DELAY_MS < 0) {
-  process.stderr.write('KT841B_ACTION_DELAY_MS phải là số >= 0\n');
-  process.exit(2);
-}
-const INITIAL_PAUSE_MS = ACTION_DELAY_MS > 0 ? 11000 : 12500;
-const WAVE_PAUSE_MS = ACTION_DELAY_MS > 0 ? 10500 : 12500;
+// **`KT-850`** (`DM-17`) — burst 120 resize chạy **unpaced** (D2-381 gỡ workaround 120 ms/action
+// sau khi kernel sửa gốc preemption). Cửa sổ rate-limit thật của gateway là 120 tick × 10 Hz =
+// 12 s (`Policy::new(120)`), nên khoảng nghỉ giữa các đợt là 12,5 s: lúc còn giãn, chính
+// 24 × 120 ms của mỗi đợt đẩy cửa sổ qua biên; bỏ giãn mà giữ 10,5 s sẽ bị `RateLimited` oan.
+const INITIAL_PAUSE_MS = 12500;
+const WAVE_PAUSE_MS = 12500;
 
 const diag = (msg) => console.log('# ' + String(msg).replace(/\r?\n/g, ' '));
 const result = (n, ok, detail) => console.log(`RESULT ${n} ${ok ? 'ok' : 'fail'} ${detail}`);
@@ -383,8 +376,9 @@ async function check5() {
 }
 
 async function check6() {
-  // 120 lần resize qua đường Web (agent giữ lease), mỗi cửa sổ rate-limit 30 action/10 s:
-  // 5 đợt × 24. Đo heap `# [UIGW] stats` trước/sau — đường nóng 0 cấp phát.
+  // 120 lần resize qua đường Web (agent giữ lease), mỗi cửa sổ rate-limit 30 action/12 s:
+  // 5 đợt × 24, **không giãn** giữa các action (KT-850/DM-17). Đo heap `# [UIGW] stats`
+  // trước/sau — đường nóng 0 cấp phát.
   // Chờ hết cửa sổ rate cũ (check 3–5 đã dùng ~11 action) để đợt đầu không bị RateLimited.
   await sleep(INITIAL_PAUSE_MS);
   const baseStats = countMatches(RE_STATS);
@@ -412,14 +406,13 @@ async function check6() {
       const out = state.actions.get(aid);
       if (out.kind !== 'Ack') throw new Error(`Resize#${aid} trong burst bị Rejected: ${JSON.stringify(out)}`);
       sent++;
-      // **KT-841b** — một action mỗi 120 ms (vẫn 24 action/đợt, không chờ giữa các action
-      // ngoài phản hồi của chính nó): burst 24 frame dồn trong một lượt U-mode làm timer cắt
-      // lượt `termsrv`, kernel đổi ngữ cảnh giữa `run_task` để lại `Task.tf` lệch VSpace (fault
-      // `Execute` 0x400049d4 của `netsrv` hoặc `# term: reply err`). Hạn chế **của kernel**,
-      // ngoài phạm vi KT-841b; vẫn 120 resize, 5 đợt × 24, cùng cửa sổ rate/lease, heap 0 tăng.
-      // **`KT-850`** (`DM-17`) — giãn này là workaround `D2-381`; `KT841B_ACTION_DELAY_MS=0` bỏ
-      // nó để chạy unpaced (test/boot/dm17-preempt.sh).
-      if (ACTION_DELAY_MS > 0) await sleep(ACTION_DELAY_MS);
+      // **KT-841b** — một action mỗi 120 ms từng là workaround `D2-381`: burst 24 frame dồn
+      // trong một lượt U-mode làm timer cắt lượt `termsrv`; kernel đổi ngữ cảnh giữa `run_task`
+      // để lại `Task.tf` lệch VSpace (fault `Execute` 0x400049d4 của `netsrv` hoặc
+      // `# term: reply err`). **`KT-850`** (`DM-17`) đã sửa gốc (park stop+frame của tác vụ
+      // `switch_to`, chủ lượt giữ `Task.tf`, `switch_to` áp `apply_ipc_return`) ⇒ bỏ giãn:
+      // gửi liền, chỉ chờ phản hồi của chính action; vẫn 120 resize, 5 đợt × 24, cùng cửa sổ
+      // rate/lease, heap 0 tăng.
     }
     wave++;
     if (sent < N) await sleep(WAVE_PAUSE_MS); // qua cửa sổ rate 120 tick × 10 Hz = 12 s
