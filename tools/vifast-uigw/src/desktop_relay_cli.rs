@@ -202,6 +202,11 @@ fn handle_ws_client(
     drop(writer);
 }
 
+/// Bỏ phần query (`?…`) khỏi đường HTTP cho định tuyến — `/ws?role=local` ⇒ `/ws`.
+fn path_only(path: &str) -> &str {
+    path.split('?').next().unwrap_or(path)
+}
+
 fn handle_conn(
     mut stream: TcpStream,
     state: Arc<Mutex<RelayState>>,
@@ -211,7 +216,12 @@ fn handle_conn(
         Ok(r) => r,
         Err(_) => return,
     };
-    match (req.path.as_str(), req.ws_key) {
+    // **`KT-831`** — Web UI luôn mở `ws://…/ws?role=local` (app.js); đường relay trước đây chỉ
+    // khớp đúng `"/ws"` nên **trình duyệt không kết nối được** (`Mất kết nối`), còn driver harness
+    // (`desktop_ws.js`) mở `/ws` trần nên không lộ. Bỏ query khi định tuyến (giữ nguyên mọi
+    // route khác); token/role của relay không đổi — guest mới là authority.
+    let path = path_only(&req.path);
+    match (path, req.ws_key) {
         ("/ws", Some(key)) => {
             let accept = ws::ws_accept_key(&key);
             let resp = format!(
@@ -394,4 +404,17 @@ pub fn run(
         }
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::path_only;
+
+    #[test]
+    fn ws_bo_qua_query_role() {
+        assert_eq!(path_only("/ws?role=local"), "/ws");
+        assert_eq!(path_only("/ws?role=agent&id=2"), "/ws");
+        assert_eq!(path_only("/ws"), "/ws");
+        assert_eq!(path_only("/"), "/");
+    }
 }
