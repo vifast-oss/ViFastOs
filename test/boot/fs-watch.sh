@@ -311,10 +311,10 @@ main() {
     # ---- 3/4: ghi đè hello.txt CÙNG ĐỘ DÀI 15 B từ shell, không chạm UI ----------
     local before_refresh=0 write_ok=1
     if [ "$rc" = 0 ]; then
+        before_refresh="$(refresh_count)"
         shell_command "write /hello.txt abcdefghijklmno" || rc=1
         wait_for "$SERIAL_LOG" '^# shell: write /hello\.txt bytes=15 sync=ok$' "$pid" 300 || rc=1
         has "$SERIAL_LOG" '^# shell: write /hello\.txt bytes=15 sync=ok$'; tap $? "shell ghi đè /hello.txt cùng độ dài 15 B (write bytes=15 sync=ok)"
-        before_refresh="$(refresh_count)"
         write_ok=0
     else
         tap 1 "shell ghi đè /hello.txt cùng độ dài 15 B (write bytes=15 sync=ok)"

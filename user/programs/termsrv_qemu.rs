@@ -553,6 +553,8 @@ struct Desktop {
     files_refresh_pending: Option<u64>,
     /// **`KT-843`** — tick 10 Hz kế tiếp được phép poll `generation()` (thưa, `FILES_POLL_TICKS`).
     next_files_poll_tick: u64,
+    /// **`KT-843`** — marker `native sel=<n>` hoãn lại khi dòng shell đang mở (tránh cắt dòng).
+    native_sel_pending: Option<usize>,
 }
 
 /// `Frame.Map` một cap `Frame` 2 MiB BAR (khuôn `gpukey_qemu::map_bar_frame`).
@@ -856,6 +858,7 @@ impl Desktop {
             },
             files_refresh_pending: None,
             next_files_poll_tick: 0,
+            native_sel_pending: None,
         });
         // KT-831: seed terminal text + phát snapshot gateway ban đầu ra serial (COBS).
         desktop.append_term_text(b"ViFast desktop\n");
@@ -997,6 +1000,12 @@ impl Desktop {
         if self.serial_line_open {
             return;
         }
+        if let Some(next) = self.native_sel_pending.take() {
+            if self.native_sel_printed != next {
+                uigw_line!("native sel={}", next);
+                self.native_sel_printed = next;
+            }
+        }
         let audit_before = self.gw.audit_len();
         let lease_before = self.lease_printed;
         let pending_before = self.pending_printed;
@@ -1069,8 +1078,12 @@ impl Desktop {
         }
         self.ui.selected[PANEL_FILES] = next;
         if self.native_sel_printed != next {
-            uigw_line!("native sel={}", next);
-            self.native_sel_printed = next;
+            if self.serial_line_open {
+                self.native_sel_pending = Some(next);
+            } else {
+                uigw_line!("native sel={}", next);
+                self.native_sel_printed = next;
+            }
         }
     }
 
