@@ -4,16 +4,19 @@
 //! Relay thuần giữa WebSocket (web/agent/CLI) và serial COBS của guest `vifast-uigw-guest`.
 //! Guest là authority duy nhất (Gateway/Policy/Audit). Hub không tự quyết định policy.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::ExitCode;
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use vifast_ui_proto::frame;
-use vifast_ui_proto::{decode_event, encode_event, Actor, Event};
+use vifast_ui_proto::{
+    decode_envelope, decode_event, encode_envelope, encode_event, Action, Actor, Envelope, Event,
+    SessionOp,
+};
 use vifast_uigw::ws::{self, WsFrame};
 
 const INDEX_HTML: &[u8] = include_bytes!("../web/index.html");
@@ -22,11 +25,42 @@ const APP_JS: &[u8] = include_bytes!("../web/app.js");
 
 type WsTx = mpsc::Sender<Vec<u8>>;
 
+/// **KT-845** (`DM-05`) — TTL writer lease của guest Gateway (`GuestDesktop::with_backend`:
+/// `Gateway::new(..., 150, ...)`, tick 10 Hz ⇒ 15 s) và nhịp kiểm tra của relay.
+///
+/// Relay là chỗ duy nhất phân biệt được các WebSocket client: guest `Gateway` hiện chỉ có
+/// **một** `ClientId` mạng (`remote_client`, `Actor::Agent(1)`), nên `Heartbeat`/envelope của
+/// client B cũng cập nhật `last_heartbeat` của đúng client đó (làm lease của A không bao giờ
+/// hết hạn) và đóng WS A không được guest biết. Vì vậy relay theo dõi **thời điểm cuối cùng
+/// từng WS gửi frame** và, khi WS đang giữ lease im lặng quá TTL hoặc ngắt kết nối, gửi
+/// `ReleaseWrite` thay client đó (đúng nghiệp vụ transport; policy/audit vẫn do guest quyết).
+/// Khi `KT-846a` tách `Remote(id)`/`Agent(id)` theo từng WS, phần này chỉ còn là lưới an toàn.
+const LEASE_TTL: Duration = Duration::from_millis(15_000);
+const WATCHDOG_PERIOD: Duration = Duration::from_millis(200);
+/// Tuổi tối đa của một `RequestWrite` chờ `Ack`/`Rejected` trước khi bỏ khỏi hàng đợi.
+const PENDING_WRITE_TTL: Duration = Duration::from_millis(30_000);
+/// Dải `action_id` của envelope tổng hợp do relay sinh (client không dùng tới).
+const SYNTHETIC_ACTION_BASE: u64 = 0x8450_0000;
+
+/// Một `RequestWrite` của WS `ws` (action id của chính client) đang chờ guest trả lời.
+struct PendingWrite {
+    ws: u64,
+    action_id: u64,
+    at: Instant,
+}
+
 struct RelayState {
     clients: BTreeMap<u64, WsTx>,
     next_id: u64,
     last_hello: Option<Vec<u8>>,
     last_snapshot: Option<Vec<u8>>,
+    /// **KT-845** — lần cuối từng WS gửi frame nhị phân (mọi envelope, kể cả Heartbeat).
+    last_seen: BTreeMap<u64, Instant>,
+    /// **KT-845** — WS đang giữ writer lease phía guest (nếu là client mạng).
+    lease_owner: Option<u64>,
+    /// **KT-845** — RequestWrite đã chuyển tới guest, chưa có Ack/Rejected.
+    pending_writes: VecDeque<PendingWrite>,
+    next_synthetic: u64,
 }
 
 impl RelayState {
@@ -36,6 +70,10 @@ impl RelayState {
             next_id: 1,
             last_hello: None,
             last_snapshot: None,
+            last_seen: BTreeMap::new(),
+            lease_owner: None,
+            pending_writes: VecDeque::new(),
+            next_synthetic: SYNTHETIC_ACTION_BASE,
         }
     }
 
@@ -43,11 +81,115 @@ impl RelayState {
         let id = self.next_id;
         self.next_id += 1;
         self.clients.insert(id, tx);
+        self.last_seen.insert(id, Instant::now());
         id
     }
 
-    fn remove(&mut self, id: u64) {
+    /// **KT-845** — bỏ WS; nếu nó đang giữ lease thì trả envelope `ReleaseWrite` để gửi guest.
+    fn drop_client(&mut self, id: u64) -> Option<Vec<u8>> {
         self.clients.remove(&id);
+        self.last_seen.remove(&id);
+        self.pending_writes.retain(|p| p.ws != id);
+        if self.lease_owner == Some(id) {
+            self.lease_owner = None;
+            Some(self.synthetic_release())
+        } else {
+            None
+        }
+    }
+
+    /// **KT-845** — envelope `ReleaseWrite` thay client đã chết (guest là authority: nhả lease,
+    /// phát `Event::Lease { holder: None }` + audit/Ack như mọi `Session`).
+    fn synthetic_release(&mut self) -> Vec<u8> {
+        self.next_synthetic = self.next_synthetic.wrapping_add(1);
+        encode_envelope(&Envelope {
+            action_id: self.next_synthetic,
+            expected_version: None,
+            action: Action::Session(SessionOp::ReleaseWrite),
+        })
+    }
+
+    fn prune_pending(&mut self, now: Instant) {
+        while let Some(front) = self.pending_writes.front() {
+            if now.saturating_duration_since(front.at) >= PENDING_WRITE_TTL {
+                self.pending_writes.pop_front();
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// **KT-845** — ghi nhận frame WS gửi: cập nhật `last_seen`, và nếu là `RequestWrite` thì
+    /// xếp hàng chờ `Ack` để biết đúng WS nào vừa được cấp lease.
+    fn note_inbound(&mut self, id: u64, payload: &[u8], now: Instant) {
+        self.last_seen.insert(id, now);
+        self.prune_pending(now);
+        if let Ok(env) = decode_envelope(payload) {
+            if matches!(env.action, Action::Session(SessionOp::RequestWrite)) {
+                self.pending_writes.push_back(PendingWrite {
+                    ws: id,
+                    action_id: env.action_id,
+                    at: now,
+                });
+            }
+        }
+    }
+
+    fn take_matching_pending(&mut self, action_id: u64) -> Option<u64> {
+        let pos = self
+            .pending_writes
+            .iter()
+            .position(|p| p.action_id == action_id)?;
+        self.pending_writes.remove(pos).map(|p| p.ws)
+    }
+
+    /// **KT-845** — cập nhật chủ lease theo Event của guest.
+    fn note_event(&mut self, ev: &Event) {
+        match ev {
+            Event::Lease {
+                holder: Some((_, actor)),
+                ..
+            } => {
+                if matches!(actor, Actor::Local) {
+                    // Local preempt (kill switch) ⇒ WS không còn giữ lease.
+                    self.lease_owner = None;
+                } else if self.lease_owner.is_none() {
+                    // Grant cho client mạng (hiện là remote_client duy nhất của guest):
+                    // gán cho WS đầu tiên đang chờ RequestWrite (FIFO khớp thứ tự relay gửi).
+                    if let Some(p) = self.pending_writes.front() {
+                        self.lease_owner = Some(p.ws);
+                    }
+                }
+            }
+            Event::Lease { holder: None, .. } => {
+                self.lease_owner = None;
+            }
+            Event::Ack { action_id, .. } => {
+                if let Some(ws) = self.take_matching_pending(*action_id) {
+                    if self.lease_owner.is_none() {
+                        self.lease_owner = Some(ws);
+                    }
+                }
+            }
+            Event::Rejected { action_id, .. } => {
+                let _ = self.take_matching_pending(*action_id);
+            }
+            _ => {}
+        }
+    }
+
+    /// **KT-845** — WS đang giữ lease im lặng ≥ TTL ⇒ thu hồi theo dõi và trả envelope release.
+    fn take_expired_owner(&mut self, now: Instant) -> Option<Vec<u8>> {
+        let id = self.lease_owner?;
+        let expired = match self.last_seen.get(&id) {
+            Some(at) => now.saturating_duration_since(*at) >= LEASE_TTL,
+            None => true,
+        };
+        if !expired {
+            return None;
+        }
+        self.lease_owner = None;
+        Some(self.synthetic_release())
     }
 
     fn broadcast(&mut self, payload: Vec<u8>) {
@@ -166,7 +308,13 @@ fn handle_ws_client(
     let mut write_stream = match stream.try_clone() {
         Ok(s) => s,
         Err(_) => {
-            state.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+            let release = {
+                let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+                st.drop_client(id)
+            };
+            if let Some(payload) = release {
+                let _ = serial_tx.send(payload);
+            }
             return;
         }
     };
@@ -181,6 +329,12 @@ fn handle_ws_client(
     loop {
         match ws::read_frame(&mut stream, true) {
             Ok(WsFrame::Binary(payload)) => {
+                // **KT-845** — cập nhật liveness/RequestWrite của đúng WS này trước khi chuyển
+                // payload cho guest (guest chỉ thấy một `ClientId` mạng chung).
+                {
+                    let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+                    st.note_inbound(id, &payload, Instant::now());
+                }
                 let _ = serial_tx.send(payload);
             }
             Ok(WsFrame::Ping(payload)) => {
@@ -198,7 +352,15 @@ fn handle_ws_client(
             Err(_) => break,
         }
     }
-    state.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+    // **KT-845** — WS đóng/kill đột ngột: nếu đang giữ lease thì gửi `ReleaseWrite` thay nó
+    // (guest phát `Event::Lease { holder: None }` ngay cho các client còn sống).
+    let release = {
+        let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+        st.drop_client(id)
+    };
+    if let Some(payload) = release {
+        let _ = serial_tx.send(payload);
+    }
     drop(writer);
 }
 
@@ -347,13 +509,14 @@ pub fn run(
                         |payload| {
                             if let Ok(decoded) = decode_event(&payload) {
                                 let mut st = state_reader.lock().unwrap_or_else(|e| e.into_inner());
-                                match decoded {
+                                match &decoded {
                                     Event::Hello { .. } => st.last_hello = Some(payload.clone()),
                                     Event::Snapshot { .. } => {
                                         st.last_snapshot = Some(payload.clone())
                                     }
                                     _ => {}
                                 }
+                                st.note_event(&decoded);
                                 st.broadcast(payload);
                             } else {
                                 let mut st = state_reader.lock().unwrap_or_else(|e| e.into_inner());
@@ -392,6 +555,24 @@ pub fn run(
         }
     });
 
+    // **KT-845** — watchdog TTL lease: WS giữ lease im lặng quá TTL ⇒ gửi `ReleaseWrite` thay
+    // client đó để lease hết hạn đúng 15 s dù client khác còn heartbeat (guest chỉ có một
+    // `ClientId` mạng nên TTL nội bộ của guest bị heartbeat client khác kéo dài).
+    let state_watch = Arc::clone(&state);
+    let serial_watch = serial_tx.clone();
+    thread::spawn(move || loop {
+        thread::sleep(WATCHDOG_PERIOD);
+        let release = {
+            let mut st = state_watch.lock().unwrap_or_else(|e| e.into_inner());
+            st.take_expired_owner(Instant::now())
+        };
+        if let Some(payload) = release {
+            if serial_watch.send(payload).is_err() {
+                break;
+            }
+        }
+    });
+
     println!("desktop-relay: http://{bind}  serial={serial_spec}");
     for stream in listener.incoming() {
         match stream {
@@ -408,7 +589,7 @@ pub fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::path_only;
+    use super::*;
 
     #[test]
     fn ws_bo_qua_query_role() {
@@ -416,5 +597,120 @@ mod tests {
         assert_eq!(path_only("/ws?role=agent&id=2"), "/ws");
         assert_eq!(path_only("/ws"), "/ws");
         assert_eq!(path_only("/"), "/");
+    }
+
+    fn add_ws(st: &mut RelayState) -> u64 {
+        let (tx, _rx) = mpsc::channel();
+        st.add(tx)
+    }
+
+    fn request_write(aid: u64) -> Vec<u8> {
+        encode_envelope(&Envelope {
+            action_id: aid,
+            expected_version: None,
+            action: Action::Session(SessionOp::RequestWrite),
+        })
+    }
+
+    fn heartbeat(aid: u64) -> Vec<u8> {
+        encode_envelope(&Envelope {
+            action_id: aid,
+            expected_version: None,
+            action: Action::Session(SessionOp::Heartbeat),
+        })
+    }
+
+    fn release_ok(payload: &[u8]) -> bool {
+        matches!(
+            decode_envelope(payload).map(|e| e.action),
+            Ok(Action::Session(SessionOp::ReleaseWrite))
+        )
+    }
+
+    fn grant(st: &mut RelayState, ws: u64, t: Instant, aid: u64) {
+        st.note_inbound(ws, &request_write(aid), t);
+        st.note_event(&Event::Lease {
+            seq: 2,
+            holder: Some((2, Actor::Agent(1))),
+        });
+        st.note_event(&Event::Ack {
+            action_id: aid,
+            seq: 2,
+        });
+        assert_eq!(st.lease_owner, Some(ws));
+    }
+
+    #[test]
+    fn watchdog_nha_lease_dung_ttl_du_ws_khac_heartbeat() {
+        let mut st = RelayState::new();
+        let a = add_ws(&mut st);
+        let b = add_ws(&mut st);
+        let t0 = Instant::now();
+        grant(&mut st, a, t0, 1);
+        // B heartbeat liên tục (mỗi 5 s) KHÔNG làm mới owner A.
+        st.note_inbound(b, &heartbeat(10), t0 + Duration::from_secs(5));
+        st.note_inbound(b, &heartbeat(11), t0 + Duration::from_secs(10));
+        st.note_inbound(b, &heartbeat(12), t0 + Duration::from_secs(14));
+        assert!(st
+            .take_expired_owner(t0 + Duration::from_millis(14_999))
+            .is_none());
+        assert_eq!(st.lease_owner, Some(a));
+        let rel = st
+            .take_expired_owner(t0 + Duration::from_secs(15))
+            .expect("phải có ReleaseWrite ở đúng TTL 15 s");
+        assert!(release_ok(&rel));
+        assert_eq!(st.lease_owner, None);
+    }
+
+    #[test]
+    fn heartbeat_cua_owner_lam_moi_dung_15s() {
+        let mut st = RelayState::new();
+        let a = add_ws(&mut st);
+        let b = add_ws(&mut st);
+        let t0 = Instant::now();
+        grant(&mut st, a, t0, 1);
+        st.note_inbound(a, &heartbeat(2), t0 + Duration::from_secs(10));
+        st.note_inbound(b, &heartbeat(9), t0 + Duration::from_secs(20));
+        assert!(st
+            .take_expired_owner(t0 + Duration::from_millis(24_999))
+            .is_none());
+        assert!(st
+            .take_expired_owner(t0 + Duration::from_secs(25))
+            .is_some());
+    }
+
+    #[test]
+    fn dong_ws_giu_lease_phat_release_ngay() {
+        let mut st = RelayState::new();
+        let a = add_ws(&mut st);
+        let b = add_ws(&mut st);
+        let t0 = Instant::now();
+        grant(&mut st, a, t0, 1);
+        let rel = st
+            .drop_client(a)
+            .expect("đóng WS giữ lease phải trả release");
+        assert!(release_ok(&rel));
+        assert_eq!(st.lease_owner, None);
+        assert!(
+            st.drop_client(b).is_none(),
+            "WS không giữ lease thì không release"
+        );
+    }
+
+    #[test]
+    fn local_preempt_xoa_owner_ws() {
+        let mut st = RelayState::new();
+        let a = add_ws(&mut st);
+        let t0 = Instant::now();
+        grant(&mut st, a, t0, 1);
+        st.note_event(&Event::Lease {
+            seq: 3,
+            holder: Some((1, Actor::Local)),
+        });
+        assert_eq!(st.lease_owner, None);
+        assert!(st
+            .take_expired_owner(t0 + Duration::from_secs(60))
+            .is_none());
+        assert!(st.drop_client(a).is_none());
     }
 }
