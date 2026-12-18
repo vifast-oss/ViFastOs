@@ -67,13 +67,14 @@ Kế hoạch kỹ thuật: [`../agent/JOURNAL/u5-ke-hoach-20261218.md`](../agent
 - **Đã duyệt `spec/` (`APPROVED 2026-12-18 Agent 0`)**: append-only `term.vidl` (`resize`, `get_size`) và `socket.vidl` (`listen`, `accept`) — điều kiện test đỏ-trước + `vifast-idl gen`/`--check` xanh; `get_size` không tham số (`u64`); trùng cổng listen dùng `Busy (14)`.
 - **Nợ chuyển sang U5.2**: `DM-17` preemption/VSpace (`KT-850`), netsrv 1 listener + RTO (`KT-851`), `/ws` kết nối 4 chưa 503 + `kernel/vifast-kbin-riscv64/build.rs` chưa watch `generated_socket.rs` + `tools/uigw-desktop.sh` chưa retry hub + socket ngắn harness còn lại (`KT-852`), busy-poll (`DM-18`); `KT-848` giữ U6 (chờ K5′).
 
-## 3e. Đang thực hiện: U5.2 — Vá nợ U5 (`D2-383`)
+## 3e. Đã xong: U5.2 — Vá nợ U5 (`D2-384`)
 
 Kế hoạch: [`../agent/JOURNAL/u5.2-ke-hoach-20261218.md`](../agent/JOURNAL/u5.2-ke-hoach-20261218.md). Sổ task: [`../agent/QUEUE.md`](../agent/QUEUE.md).
 
-- **Task**: `KT-850` (`DM-17` kernel preemption — test đỏ-trước unpaced, gỡ workaround 120 ms nếu chứng minh), `KT-851` (`DM-07` netsrv đa listener, 0-spec), `KT-852` (nợ nhỏ: 4th WS 503 + `build.rs` watch + `uigw-desktop` retry + socket ngắn).
-- **Lịch**: đã merge đủ 3 task (`f62fe6c7`); lead chạy `check` → T2 118 bước (bước 120 unpaced) → nightly core → soak → sổ trước **00:45 UTC 2026-12-19**.
-- **Không làm**: busy-poll/ABI timeout (`DM-18`, phiên sau); TLS; `KT-848` (K5′).
+- **Task DONE (3)**: `KT-850` (`DM-17` preemption — `f62fe6c7`; gỡ workaround `D2-381`, bước 120 unpaced; unpaced 8/8, editor 15/15, sync 16/16, ws 12/12, actor 6/0, lease 5/5, product-smp 56/0, host 97/97), `KT-851` (netsrv đa listener `MAX_LISTENERS=2`, giữ `MAX_SESSIONS=4` — `016325b6`; net-listen 15/15, host 55/55), `KT-852` (4th WS 503 + WATCH `generated_socket.rs` + `uigw-desktop` retry + `hardening-max` socket — `feca3ef0`; guest-ws 12/12, netsrv host 58/58).
+- **Cổng cuối `@0020f5d3` (mã `f62fe6c7`)**: `T2 gate --fast` **118/118** (wall 1594500 ms; `build-inputs=c34cd7bb474f8477`, `kernel-inputs=228c9e66b9a25540`, dirty=0; bước 120 unpaced 97980 ms); `nightly --core` **3/3** (`nightly-20261218-185835-0020f5d3`: L1 560 s, Miri 764 s, đột biến 2858 s); `nightly --soak` **7/7** (`nightly-20261218-200831-3a06f378`: 170/358/503/502 s + 8/7/8 s); `check` PASS 176179 ms (sau sổ).
+- **Nợ còn**: `DM-18` busy-poll; netsrv tối đa 2 listener, accept queue 2, thiếu RTO server-side; race hẹp 503; identity watch `kernel/`; `proc_rt.rs` 1474/1500; entry REG cũ; `DM-08`; K6 `N1`/`N3`; `KT-848` (K5′).
+- **Không làm**: busy-poll/ABI timeout (`DM-18`), TLS, >2 listener, `KT-848`.
 
 ---
 

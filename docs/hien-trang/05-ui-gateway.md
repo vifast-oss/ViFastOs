@@ -84,6 +84,11 @@ retry relay hub, socket monitor ngắn, mouse no-tablet readiness). Cổng cuố
 `check` PASS. Hồ sơ: [`../../agent/JOURNAL/u5-ke-hoach-20261218.md`](../../agent/JOURNAL/u5-ke-hoach-20261218.md),
 [`../../agent/JOURNAL/kt849-t2-hardening-20261218.md`](../../agent/JOURNAL/kt849-t2-hardening-20261218.md).
 
+**U5.2 đã DONE (`D2-384`, `f62fe6c7`)**: `KT-850` sửa gốc preemption U-mode (`DM-17` đóng; gỡ workaround 120 ms —
+`term-resize` unpaced, bước T2 120 chạy 97980 ms), `KT-851` netsrv đa listener 2 cổng, `KT-852` 4th WS 503 +
+WATCH `generated_socket.rs` + `uigw-desktop` retry + socket ngắn. Cổng cuối `@0020f5d3`: T2 118/118, nightly core 3/3,
+soak 7/7, `check` PASS. Nợ: `DM-18` busy-poll, RTO, 2 listener/accept queue 2.
+
 ## 4. Kênh phản hồi về kernel (Demand Ticket)
 
 Khi triển khai app thật trong ViFastOs hoặc dịch vụ gateway mà gặp giới hạn ở kernel/ABI (ví dụ timeout `Recv`/`Wait` cho busy-poll của `KT-845`, hoặc preemption `DM-17`), viết test đỏ-trước và ghi phiếu vào [`../../agent/DEMAND.md`](../../agent/DEMAND.md) trước khi đụng mã kernel. Các phiếu đã đóng: `DM-02`, `DM-06`, `DM-07` (phần mã), `DM-11`, `DM-13`, `DM-14`, `DM-15`, `DM-16`.

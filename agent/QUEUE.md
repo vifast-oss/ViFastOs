@@ -25,16 +25,16 @@ Thời hạn phiên: **10:00 JST = 01:00 UTC 2026-12-19**. **Trạng thái: DONE
 
 **APPROVED 2026-12-18 Agent 0 (`KT-844b`, `DM-07`)**: cho phép append vào cuối `spec/protocols/socket.vidl` đúng 2 method — `method listen` (`param handle u32`, `param port u32`, `param backlog u32`, `returns u32`) và `method accept` (`param handle u32`, `returns u32`); giữ nguyên interface `socket version 1` và 6 method id 0..5; đính chính tên spec là `socket.vidl` (nhật ký cũ ghi `net.vidl`); không chạm kernel; `accept` non-blocking theo quy ước sẵn có; không tăng `MAX_SESSIONS=4`; điều kiện: test đỏ-trước (host + QEMU) đã commit trước khi sửa spec; `./bin/vifast-idl gen` + `--check` xanh.
 
-## U5.2 — Vá nợ U5 (`D2-383`, đang thực hiện)
+## U5.2 — Vá nợ U5 (`D2-383`, DONE — f62fe6c7)
 
 Kế hoạch: [`../agent/JOURNAL/u5.2-ke-hoach-20261218.md`](../agent/JOURNAL/u5.2-ke-hoach-20261218.md).
-Hạn chốt merge **20:15 UTC**; sau đó lead chạy `check` → T2 → nightly core → soak → sổ trước **00:45 UTC**.
+Đã xong: 3 task DONE — merge `KT-850` `f62fe6c7`, `KT-851` `016325b6`, `KT-852` `feca3ef0`; T2 118/118 + nightly core 3/3 + soak 7/7 + check PASS trên `0020f5d3`; journals `kt850-dm17-preemption-20261218.md`, `kt851-netsrv-multi-20261218.md`, `kt852-no-nho-u5-20261218.md`.
 
 | ID | Task | Phụ thuộc | Ngân sách | Trạng thái | Tiêu chí xong (DoD) |
 |---|---|---|---|---|---|
-| KT-850 | **P1** **`DM-17` (kernel, đúng đắn)**: sửa tiêm cắt U-mode làm trả về từ `SYS_YIELD` của netsrv dưới VSpace không map nó (`fault Execute scause=0xc sepc=0x400049d4`), biến thể `term: reply err errors=1` treo; test đỏ-trước unpaced; gỡ workaround 120 ms nếu chứng minh được | — | 3 h | REVIEW | Test nhân tái hiện đỏ trên mã cũ; sửa context switch/preemption; unpaced xanh nhiều lượt + dưới tải; `term-resize` 9/9, `editor` 15/15, `desktop-sync` 16/16; T2 + nightly + soak. Chưa chắc ⇒ không merge. |
-| KT-851 | **P2** **`DM-07` phần 3 (user)**: netsrv đa listener (≥2 cổng cùng lúc; `listen`/`accept` đã có trong `socket.vidl`), phiên dùng chung; test host đỏ-trước + mở rộng `net-listen.sh` (không thêm bước cổng) | KT-844b | 3 h | REVIEW | Host test đỏ-trước (listen cổng 2 `Busy`); 2 cổng cùng lúc, accept đúng listener, đóng/mở lại, slot reuse; `net-listen.sh` ≥10/10, `net-nc.sh` 6/6; T2. |
-| KT-852 | **P3** **Nợ nhỏ U5**: (a) `/ws` kết nối thứ 4 trả 503 thay vì xếp hàng im lặng; (b) `kernel/vifast-kbin-riscv64/build.rs` thêm WATCH `generated_socket.rs`; (c) `tools/uigw-desktop.sh` chờ/retry relay hub; (d) đường socket ngắn cho harness còn dùng `$LOGDIR/monitor.sock` cố định | — | 3 h | REVIEW | (a) test đỏ-trước + `guest-ws-direct.sh` 12/12 (+ ca thứ 4 = 503); (b) đổi `generated_socket.rs` kích hoạt rebuild; (c) smoke; (d) grep hết; T2. |
+| KT-850 | **P1** **`DM-17` (kernel, đúng đắn)**: sửa tiêm cắt U-mode làm trả về từ `SYS_YIELD` của netsrv dưới VSpace không map nó (`fault Execute scause=0xc sepc=0x400049d4`), biến thể `term: reply err errors=1` treo; test đỏ-trước unpaced; gỡ workaround 120 ms nếu chứng minh được | — | 3 h | DONE | Test nhân tái hiện đỏ trên mã cũ; sửa context switch/preemption; unpaced xanh nhiều lượt + dưới tải; `term-resize` 9/9, `editor` 15/15, `desktop-sync` 16/16; T2 + nightly + soak. Chưa chắc ⇒ không merge. |
+| KT-851 | **P2** **`DM-07` phần 3 (user)**: netsrv đa listener (≥2 cổng cùng lúc; `listen`/`accept` đã có trong `socket.vidl`), phiên dùng chung; test host đỏ-trước + mở rộng `net-listen.sh` (không thêm bước cổng) | KT-844b | 3 h | DONE | Host test đỏ-trước (listen cổng 2 `Busy`); 2 cổng cùng lúc, accept đúng listener, đóng/mở lại, slot reuse; `net-listen.sh` ≥10/10, `net-nc.sh` 6/6; T2. |
+| KT-852 | **P3** **Nợ nhỏ U5**: (a) `/ws` kết nối thứ 4 trả 503 thay vì xếp hàng im lặng; (b) `kernel/vifast-kbin-riscv64/build.rs` thêm WATCH `generated_socket.rs`; (c) `tools/uigw-desktop.sh` chờ/retry relay hub; (d) đường socket ngắn cho harness còn dùng `$LOGDIR/monitor.sock` cố định | — | 3 h | DONE | (a) test đỏ-trước + `guest-ws-direct.sh` 12/12 (+ ca thứ 4 = 503); (b) đổi `generated_socket.rs` kích hoạt rebuild; (c) smoke; (d) grep hết; T2. |
 
 ## Đợt U6 mở sớm — `KT-847` DONE (`D2-375`)
 
