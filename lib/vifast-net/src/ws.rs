@@ -741,6 +741,16 @@ impl<'a> StreamDecoder<'a> {
         self.buf.len() - self.len
     }
 
+    /// **`KT-846b`** — chép phần đệm chưa tiêu thụ (khung dở) ra `out` rồi xoá đệm; trả số byte
+    /// đã chép. Server guest dùng lại bộ đệm khung giữa các lượt đọc TCP mà không cần
+    /// `StreamDecoder` sống lâu (0 cấp phát).
+    pub fn take_buffered(&mut self, out: &mut [u8]) -> usize {
+        let n = self.len.min(out.len());
+        out[..n].copy_from_slice(&self.buf[..n]);
+        self.len = 0;
+        n
+    }
+
     /// Nạp tối đa phần đệm còn trống; trả số byte đã nhận (phần thừa người gọi giữ lại).
     pub fn push(&mut self, data: &[u8]) -> usize {
         let take = data.len().min(self.free());
