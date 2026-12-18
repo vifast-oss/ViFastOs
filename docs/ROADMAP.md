@@ -48,13 +48,25 @@ Chương trình Đại tu Kiến trúc 5 tầng & Q-track cơ bản đã xong (`
 - **Chặng 2 — U2 (`KT-740` M2/M3, `KT-825..KT-827`, `KT-741`, `KT-742`)**: Dịch vụ guest thật & OS đa tiến trình trên **`profile-general`** (giữ Mission `StaticStore` **0 đổi byte**): `termsrv.elf` + shell `term.vidl`, nâng `MAX_PROCS` 6→12 `[TK]` (`DM-02`), multi-`spawn` thu hồi tài nguyên + `ps`/`kill` thật (`DM-13`), watchdog theo tiến bộ hoạt động (`DM-14`), hoàn thiện Files & Audit bền qua `fssrv` (`DM-11`).
 - **Chặng 3 — U3 (`KT-828..KT-831`)**: Native Interactive Desktop (`product-desktop` trên `profile-general`, `./bin/vifast ui desktop`): `KeyEvent` đầy đủ, Terminal 80×24 tiếng Việt 8×16 sống, renderer `gpusrv` đa panel/focus/Confirm/dirty-rect, và `user/uigw` hợp nhất 1 nguồn sự thật cho Native + Web + Agent.
 
-## 3c. Đang thực hiện: U4 — Desktop dùng được bằng chuột & phím (`D2-376`)
+## 3c. Đã xong: U4 — Desktop dùng được bằng chuột & phím (`D2-376`)
 
 Kế hoạch kỹ thuật: [`../agent/JOURNAL/ke-hoach-u4-20261218.md`](../agent/JOURNAL/ke-hoach-u4-20261218.md). Sổ task: [`../agent/QUEUE.md`](../agent/QUEUE.md).
 
 - **Thứ tự**: `KT-835b` (harness 2-boot xoá, READY) → `KT-841a` (Ctrl-C `0x03`, 0-spec, READY) → `KT-840` (chuột `virtio-tablet`, 0-spec, chạm cap kernel `product-desktop`, READY, **T2 bắt buộc**) → `KT-842` (Editor buffer cố định + clipboard, BLOCKED chờ `KT-840`/heap < 56 KiB) → `KT-843` (generation counter `fssrv` + append 1 method `fs.vidl` sau `APPROVED`, BLOCKED); `KT-841b` (`Resize` `term.vidl`) hoãn.
 - **Nguyên tắc**: `KT-840`/`KT-841a` **0 sửa `spec/`**; không nới heap 64 KiB/`MAX_INIT_PAGES=96`/`MAX_PROCS=12`; `KT-843` chốt U4 bằng T2 + `nightly --core` + `nightly --soak`.
-- **Sau U4 (dự kiến, chưa có dòng QUEUE)**: U5 `KT-844..KT-846` (TCP `listen` `DM-07`, heartbeat `DM-05`, WS trong guest), U6 `KT-848` (K6 `N1`/`N3`) — xem §9 của [`ke-hoach-kt831-tiep-theo-20261217.md`](../agent/JOURNAL/ke-hoach-kt831-tiep-theo-20261217.md).
+- **Chuyển tiếp**: `KT-841b` chuyển sang U5 (§3d); U4 còn lại đã DONE — `KT-840`, `KT-835b`, `KT-841a`, `KT-842`, `KT-843` (T2 113/113 `@1fb96a5f`, nightly core 3/3 `@82eda38a`, soak 7/7 `@03b4b7f6`).
+
+---
+
+## 3d. Đang thực hiện: U5 — Mạng OS tự chủ (`D2-379`)
+
+Kế hoạch kỹ thuật: [`../agent/JOURNAL/u5-ke-hoach-20261218.md`](../agent/JOURNAL/u5-ke-hoach-20261218.md). Sổ task: [`../agent/QUEUE.md`](../agent/QUEUE.md). Thời hạn phiên: **10:00 JST = 01:00 UTC 2026-12-19** (quãng còn lại `10:00–01:00 UTC` là thấp điểm 0,5×).
+
+- **Task**: `KT-841b` (`DM-04` Resize, `term.vidl` append `resize`/`get_size`; `gpusrv` giữ lưới tĩnh 80×24), `KT-845` (`DM-05` heartbeat + tự nhả lease, 0-spec), `KT-844a` (`DM-07` TCP passive-open trong `lib/vifast-net`), `KT-844b` (`DM-07` `socket.vidl` `listen`/`accept` + netsrv + `net-listen.sh`), `KT-846a` (WS codec `no_std` + tách `Remote(id)`/`Agent(id)`), `KT-846b` (WS trực tiếp trong guest — chỉ mở nếu `KT-844b` xong + T1 xanh trước 16:30 UTC).
+- **Đã duyệt `spec/` (`APPROVED 2026-12-18 Agent 0`)**: append-only `term.vidl` (`resize`, `get_size`) và `socket.vidl` (`listen`, `accept`) — điều kiện test đỏ-trước + `vifast-idl gen`/`--check` xanh; không chạm kernel; `get_size` không tham số (`u64`); trùng cổng listen dùng `Busy (14)`.
+- **Lịch**: cao điểm còn lại (tới 10:00 UTC) chốt sổ + worktree; thấp điểm 10:00–22:00 UTC 4 sub-agent song song (T0/T1); đóng băng code 22:00 UTC; 22:00–01:00 UTC `check` → `T2` → `nightly --core` → `nightly --soak` → sổ.
+- **Không mở `KT-848`** (U6): thiếu log máy x86 K5′ trên cây — giữ BLOCKED, không bịa số đo.
+- **Ghi chú** `D2-379`: spec mạng đính chính là `socket.vidl` (không phải `net.vidl`); `KT-841b` tách khỏi lưới động; `KT-844`/`KT-846` tách a/b để giữ ≤ 3 h/task; Go/No-Go `KT-846b` 16:30 UTC; worktree 4 slot.
 
 ---
 
