@@ -820,6 +820,29 @@ impl TcpServer {
         self.queue.iter().filter(|slot| slot.is_some()).count()
     }
 
+    /// **`KT-852`** — kết nối `Established` đang chờ `accept` tại `index` (đọc). Hàng chờ vẫn
+    /// thuộc listener; `index` ngoài [`MAX_ACCEPT_QUEUE`] ⇒ `None`. Không đổi thứ tự/FIFO.
+    pub fn queued(&self, index: usize) -> Option<&ServerConn> {
+        self.queue.get(index).and_then(|slot| slot.as_ref())
+    }
+
+    /// Như [`TcpServer::queued`] nhưng mutable: caller tầng trên có thể gửi phản hồi rồi
+    /// `close()` trên chính conn đang chờ (ví dụ từ chối `KT-852`) mà không cần `accept`.
+    pub fn queued_mut(&mut self, index: usize) -> Option<&mut ServerConn> {
+        self.queue.get_mut(index).and_then(|slot| slot.as_mut())
+    }
+
+    /// **`KT-852`** — bỏ kết nối đang chờ `accept` tại `index` (dồn FIFO, giữ thứ tự các conn
+    /// sau). Trả `None` nếu ô trống. Không tăng `stats.accepted` (đây không phải `accept`).
+    pub fn take_queued(&mut self, index: usize) -> Option<ServerConn> {
+        if index >= MAX_ACCEPT_QUEUE {
+            return None;
+        }
+        let conn = self.queue[index].take()?;
+        self.remove_queued(index);
+        Some(conn)
+    }
+
     /// Bộ đếm evidence.
     pub fn stats(&self) -> ServerStats {
         self.stats

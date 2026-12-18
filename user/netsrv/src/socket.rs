@@ -74,7 +74,8 @@ use vifast_net::client::{LinkError, RetryBudget};
 use vifast_net::tcp::{TcpError, TcpHeader, DEFAULT_MSS};
 use vifast_net::tcp_client::{self, TcpConn, RCV_WINDOW};
 use vifast_net::tcp_server::{
-    ServerConfig, ServerConn, ServerState, TcpServer, MAX_SYN_BACKLOG, RCV_BUF_CAP,
+    ServerConfig, ServerConn, ServerState, TcpServer, MAX_ACCEPT_QUEUE, MAX_SYN_BACKLOG,
+    RCV_BUF_CAP,
 };
 
 use crate::stack::{IfConfig, PingReport, Pump, Stack, StackError, TcpParams, ICMP_MAX_PAYLOAD};
@@ -102,6 +103,23 @@ pub const POLL_CLOSED: u32 = 1 << 2;
 
 /// Trần thời gian mặc định cho một bước `connect`/`send`/`recv`/`close` (ns).
 pub const DEFAULT_IO_TIMEOUT_NS: u64 = 3_000_000_000;
+
+/// **`KT-852`** — ngân sách chờ request line trên kết nối thừa nằm trong hàng `accept` khi bảng
+/// phiên đầy (ns): tối đa 1 s kể từ lần đầu thấy; tới hạn ⇒ trả `503` + `FIN` dù chưa đủ dòng.
+pub const OVERFLOW_WAIT_NS: u64 = 1_000_000_000;
+
+/// **`KT-852`** — ngân sách thu hồi ô hàng chờ **sau** khi đã gửi `503`+`FIN` (ns): 2 s; peer
+/// đóng (`Closed`/RST) thì thu hồi ngay, hết hạn ⇒ bỏ conn khỏi hàng chờ (fail-closed).
+pub const OVERFLOW_REAP_NS: u64 = 2_000_000_000;
+
+/// **`KT-852`** — trần đọc request line mỗi lượt (byte) khi quyết định đã "đủ request line".
+const OVERFLOW_LINE_MAX: usize = 256;
+
+/// **`KT-852`** — phản hồi từ chối rõ ràng cho kết nối WS thứ 4+ (khi listener đã đầy
+/// `MAX_SESSIONS = 4`: 1 listener + 3 kết nối đã `accept`). **HTTP thuộc `user/netsrv`**, không
+/// đưa vào `lib/vifast-net` (crate thuần TCP).
+const HTTP_503: &[u8] =
+    b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 
 /// Trần ARP mặc định (ns) khi `connect` cần resolve MAC đích.
 pub const DEFAULT_ARP_TIMEOUT_NS: u64 = 1_000_000_000;
@@ -308,6 +326,10 @@ pub struct SocketServer<P: Pump> {
     listener_slot: Box<Option<TcpServer>>,
     /// Kho `ServerConn` (`MAX_SESSIONS - 1` = 3 kết nối server-side) — cấp một lần.
     server_slots: Box<[Option<ServerConn>; MAX_SERVER_CONNS]>,
+    /// **`KT-852`** — hạn chót của làn từ chối `503` (một mốc chung cho hàng chờ listener; chỉ
+    /// dùng khi bảng phiên/kho `ServerConn` đầy và hàng `accept` có kết nối thừa). `None` ⇒
+    /// chưa/chẳng còn kết nối thừa nào.
+    overflow_deadline: Option<u64>,
     next_handle: u32,
     io_timeout: u64,
     arp_timeout: u64,
@@ -340,6 +362,7 @@ impl<P: Pump> SocketServer<P> {
             sessions: [const { None }; MAX_SESSIONS],
             listener_slot: boxed_listener_slot(),
             server_slots: boxed_server_slots(),
+            overflow_deadline: None,
             next_handle: 1,
             io_timeout,
             arp_timeout,
@@ -422,14 +445,124 @@ impl<P: Pump> SocketServer<P> {
     /// Vòng sự kiện của `netsrv` gọi hàm này mỗi lượt để listener/kết nối server-side tiến triển
     /// cả khi lời gọi `socket.vidl` kế tiếp chưa tới. Frame lỗi/không thuộc phiên bị bỏ an toàn.
     pub fn poll_network(&mut self) -> usize {
+        let processed = {
+            let Self {
+                stack,
+                sessions,
+                listener_slot,
+                server_slots,
+                ..
+            } = self;
+            stack.poll_tcp(sessions, listener_slot.as_mut(), &mut server_slots[..])
+        };
+        // **`KT-852`** — sau khi phân phối frame: nếu bảng phiên đầy mà listener vẫn có kết nối
+        // Established trong hàng chờ `accept` (TCP thứ 4+), trả `503` + `FIN` trên chính
+        // `ServerConn` đó (không chiếm ô phiên/handle, không chạm 3 phiên đã `accept`).
+        self.reject_overflow_connections();
+        processed
+    }
+
+    /// **`KT-852`** — từ chối rõ ràng kết nối thừa khi listener đã đầy bảng phiên.
+    ///
+    /// Điều kiện kích hoạt: **không** còn ô phiên trống hoặc **không** còn ô `ServerConn` trống
+    /// (mô hình `1 listener + 3 kết nối = MAX_SESSIONS=4`), và listener có kết nối chờ `accept`.
+    /// Khi đó mỗi kết nối thừa trong hàng chờ được xử lý **ngay trên `ServerConn` của nó**
+    /// (không cần ô phiên, không gọi `accept`):
+    ///
+    /// * `Established`/`CloseWait` chưa gửi FIN: chờ **đủ request line** (`\n` trong tối đa
+    ///   [`OVERFLOW_LINE_MAX`] byte đã đệm) hoặc hết [`OVERFLOW_WAIT_NS`] (1 s) kể từ lần đầu
+    ///   thấy; chưa có dữ liệu ⇒ **giữ conn**, mỗi lượt `poll_network` chỉ kiểm một lần (không
+    ///   vòng chờ riêng/busy-poll trong hàm này). Khi đủ ⇒ gửi [`HTTP_503`] + `FIN`.
+    /// * Đã gửi FIN: chờ peer đóng (`Closed`/RST) rồi thu hồi khỏi hàng chờ; quá
+    ///   [`OVERFLOW_REAP_NS`] (2 s) hoặc lỗi gửi ⇒ thu hồi ngay (fail-closed).
+    ///
+    /// Không đổi thứ tự/trạng thái các phiên đã `accept`, không cấp heap.
+    fn reject_overflow_connections(&mut self) {
         let Self {
             stack,
             sessions,
             listener_slot,
             server_slots,
+            overflow_deadline,
             ..
         } = self;
-        stack.poll_tcp(sessions, listener_slot.as_mut(), &mut server_slots[..])
+        let full = sessions.iter().all(|slot| slot.is_some())
+            || server_slots.iter().all(|slot| slot.is_some());
+        let Some(listener) = listener_slot.as_mut().as_mut() else {
+            *overflow_deadline = None;
+            return;
+        };
+        if !full || listener.pending() == 0 {
+            *overflow_deadline = None;
+            return;
+        }
+        let now = stack.now();
+        let deadline = match *overflow_deadline {
+            Some(deadline) => deadline,
+            None => {
+                let deadline = now.saturating_add(OVERFLOW_WAIT_NS);
+                *overflow_deadline = Some(deadline);
+                deadline
+            }
+        };
+        let mut remove = [false; MAX_ACCEPT_QUEUE];
+        for (index, drop_flag) in remove.iter_mut().enumerate() {
+            let Some(conn) = listener.queued_mut(index) else {
+                continue;
+            };
+            let state = conn.state();
+            if state == ServerState::Closed || conn.reset() {
+                *drop_flag = true;
+                continue;
+            }
+            if matches!(state, ServerState::Established | ServerState::CloseWait)
+                && !conn.fin_sent()
+            {
+                let mut armed = now >= deadline;
+                if !armed && conn.buffered() > 0 {
+                    let mut line = [0u8; OVERFLOW_LINE_MAX];
+                    let n = conn.recv(&mut line);
+                    armed = line[..n].contains(&b'\n');
+                }
+                if !armed {
+                    continue;
+                }
+                let peer_ip = conn.remote_ip();
+                let Some(peer_mac) = stack.mac_for(peer_ip) else {
+                    *drop_flag = true;
+                    continue;
+                };
+                let sent = match conn.send(HTTP_503) {
+                    Ok(header) => stack
+                        .send_tcp_header(peer_ip, peer_mac, &header, HTTP_503)
+                        .is_ok(),
+                    Err(_) => false,
+                };
+                if !sent {
+                    *drop_flag = true;
+                    continue;
+                }
+                let fin = match conn.close() {
+                    Ok(header) => stack
+                        .send_tcp_header(peer_ip, peer_mac, &header, &[])
+                        .is_ok(),
+                    Err(_) => false,
+                };
+                if !fin {
+                    *drop_flag = true;
+                }
+            } else if conn.fin_sent() && now >= deadline.saturating_add(OVERFLOW_REAP_NS) {
+                *drop_flag = true;
+            }
+        }
+        for index in (0..MAX_ACCEPT_QUEUE).rev() {
+            if remove[index] {
+                let _ = listener.take_queued(index);
+            }
+        }
+        if listener.pending() == 0 {
+            *overflow_deadline = None;
+        }
     }
 
     /// **Cửa duy nhất** của `socket.vidl`: `label`/`length`/`MR0..MR3` + cap `buf` (nếu có).

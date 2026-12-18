@@ -453,6 +453,12 @@ impl<P: Pump> Stack<P> {
         self.tx_timeout
     }
 
+    /// **`KT-852`** — đồng hồ của ngăn xếp (cùng đơn vị với `Pump::now`, ns trên ảnh sản phẩm);
+    /// được `DevLink` đồng bộ mỗi lượt frame. Dùng cho ngân sách thời gian của từ chối `503`.
+    pub fn now(&self) -> u64 {
+        self.clock.get()
+    }
+
     /// Bộ đếm evidence.
     pub fn stats(&self) -> StackStats {
         self.stats

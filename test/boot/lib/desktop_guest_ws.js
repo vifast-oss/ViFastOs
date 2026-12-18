@@ -15,8 +15,10 @@
 //      agent mới (ClientId mới) giữ lease lại được.
 //   9  local-native-preempts-lease: QMP sendkey Tab/Down ⇒ Lease Local trên cả WS client +
 //      serial `lease holder=local`; Agent RequestWrite ⇒ NoWriteLease.
-//  10  third-client-fourth-not-accepted: 3 WS client sống ⇒ kết nối thứ 4 không được accept
-//      (không 101/Hello trong 1,5 s); đóng 1 client ⇒ client mới nhận Hello (slot tái dùng).
+//  10  third-client-fourth-503: 3 WS client sống ⇒ kết nối thứ 4 bị từ chối rõ ràng
+//      `HTTP/1.1 503 Service Unavailable` + `Connection: close` rồi bị đóng (không 101/Accept/
+//      Hello; 3 client sống không nhận sự kiện lạ); đóng 1 client ⇒ client mới nhận Hello
+//      (slot tái dùng). Kỳ vọng tăng cường theo `D2-383` (trước KT-852: thứ 4 xếp hàng im lặng).
 //
 // Không relay, không HTTP Web UI tĩnh: chỉ `ws://…/ws`.
 'use strict';
@@ -707,16 +709,27 @@ async function check10() {
   const beforeA = a.events.length;
   const beforeB = b.events.length;
   const beforeC = c.events.length;
-  // Kết nối thứ 4: KHÔNG được accept (1 listener + 3 conn = MAX_SESSIONS=4) ⇒ không 101/Hello.
-  const fourth = await rawRequest('/ws?role=remote&id=4', 'ws', 1500);
+  // Kết nối thứ 4: 1 listener + 3 conn = MAX_SESSIONS=4 nên KHÔNG được accept (không 101/Hello),
+  // nhưng phải bị từ chối rõ ràng `HTTP/1.1 503` + đóng (KT-852; `D2-383`). Trước KT-852 nó
+  // xếp hàng im lặng trong hàng accept của listener. Chờ tới khi đóng để chứng minh FIN/close.
+  const fourth = await rawRequest('/ws?role=remote&id=4', 'ws', 5000, { waitForClose: true });
+  const fourthLine = fourth.head.split('\r\n')[0] || '(rỗng)';
+  if (!fourth.head.startsWith('HTTP/1.1 503 ')) {
+    throw new Error(
+      `kết nối thứ 4 phải HTTP 503, nhận ${fourthLine}${fourth.timedOut ? ' (timeout)' : ''}`
+    );
+  }
+  if (!/^Connection: close$/im.test(fourth.head.split('\r\n\r\n')[0] || fourth.head)) {
+    throw new Error('kết nối thứ 4 503 thiếu header Connection: close');
+  }
   if (fourth.head.startsWith('HTTP/1.1 101')) {
     throw new Error('kết nối thứ 4 nhận 101 — vượt quá 3 WS client');
   }
   if (fourth.head.includes('Sec-WebSocket-Accept')) {
     throw new Error('kết nối thứ 4 nhận Sec-WebSocket-Accept');
   }
-  if (fourth.head.startsWith('HTTP/1.1 403')) {
-    throw new Error('kết nối thứ 4 nhận 403 — thiết kế là KHÔNG accept (không mở slot), không phải reject');
+  if (!fourth.closed) {
+    throw new Error(`kết nối thứ 4 không đóng sau 503 (timedOut=${fourth.timedOut})`);
   }
   await sleep(400);
   const leaked =
@@ -753,8 +766,9 @@ async function check10() {
   await waitEvent(d, { kind: 'Ack', action_id: 5101 }, { timeoutMs: 6000, what: 'Ack Attach D' });
   d.sock.close();
   return (
-    '3 WS client sống (A,B2,C) ⇒ kết nối thứ 4 không 101/Accept/Hello trong 1,5 s ' +
-    `(đã ${fourth.closed ? 'đóng' : 'im lặng'}: không accept); đóng C ⇒ D Remote(5) client=${hd.ev.client} Hello+Attach OK`
+    '3 WS client sống (A,B2,C) ⇒ kết nối thứ 4 nhận HTTP/1.1 503 Service Unavailable + ' +
+    `Connection: close rồi bị đóng (không 101/Accept/Hello: ${fourthLine}); đóng C ⇒ ` +
+    `D Remote(5) client=${hd.ev.client} Hello+Attach OK`
   );
 }
 
