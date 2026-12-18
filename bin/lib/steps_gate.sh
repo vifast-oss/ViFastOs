@@ -116,6 +116,10 @@ step_editor() {
 # (`files refresh gen=…`), `fsutil` đối chiếu, audit không kích vòng reload; harness tự dùng
 # `target-task/kt843` riêng.
 step_files_watch() { bash "$V2_ROOT/test/boot/fs-watch.sh"; }
+# **`KT-845`** (`DM-05`) — heartbeat & tự nhả writer lease khi mất mạng/ngắt đột ngột: 2 WS
+# client qua relay, A giữ lease rồi im lặng ⇒ `Lease None` sau ~15 s (B heartbeat không kéo dài),
+# kill WS ⇒ nhả ngay; harness tự dùng `target-task/kt845` riêng.
+step_desktop_lease_timeout() { bash "$V2_ROOT/test/boot/desktop-lease-timeout.sh"; }
 step_shell_ctrlc_red() { bash "$V2_ROOT/test/boot/shell-ctrlc.sh" --selftest; }
 # **`KT-831` A4** — e2e đồng bộ 2 chiều Native ↔ Web/Agent (15 checks): boot `product-desktop`
 # qua serial TCP + relay hub + WS Node; kiểm Policy/Confirm/Audit/Lease, delta reconnect, heap 64K.
