@@ -1,0 +1,43 @@
+c[?7l[2J[0mSeaBIOS (version rel-1.17.0-0-gb52ca86e094d-prebuilt.qemu.org)
+Booting from ROM..# bootinfo: v=1 arch=x86_64 source=acpi n_harts=1 boot_hart=0
+# bootinfo: ram n=2 bytes=0x7f7ec00
+# bootinfo: ram[0]=0x0+0x9fc00
+# bootinfo: ram[1]=0x100000+0x7edf000
+# bootinfo: harts=0 timebase=none
+# bootinfo: plic=none gic=none gic_cpu=none apic=0xfee00000 uart=ns16550@0x3f8 ecam=0xb0000000
+# bootinfo: acpi=yes pm1a=0x604
+
+# conf image: build=9780a88b0633fe0f text=135168
+# build: algo=kt134-v6 inputs=c2eb7d59d6dfabc5 dirty=0
+# viFastOs x86_64: long mode cr0=0x0000000080010011 cr4=0x0000000000000020 cr3=0x000000000021b000 efer=0x0000000000000d00 lma=1
+# viFastOs x86_64: boot eax=0x00000000 ebx=0x00001580 pvh_magic=0x336ec578 pvh_ok=1
+# viFastOs x86_64: serial com1=0x3f8 divisor=1 lcr=0x03
+# viFastOs x86_64: identity map 0x0..0x40000000 pages=512 pml4=0x21b000
+# viFastOs x86_64: product gdt/idt ok=1
+# viFastOs x86_64: product shell core+procsrv=shell drive (D2-233)
+# core: addr=0x223000 size=181424 pin=196608 in_image=1 harts=1 objects=1 caps=0 healthy=1
+# shell: load entry=0x700000d0 base=0x70000000+4p segs=2 stack_top=0x70010000 buf_va=0x70009000 ring_va=0x43000000 script=0B root=0x1c8000
+# proc: load entry=0x70200010 base=0x70200000+4p segs=3 stack_top=0x70210000 buf_va=0x70009000 root=0x1d2000 procsrv=17 victim=8 kernel=7
+# uart: rx on=1 irq=4 vector=0x24 lapic_id=0 svr=0x1ff tpr=0 ioapic_id=0 ioapic_ver=0x170020 entries=24 redir_low=0x0024 redir_high=0x00000000 dest=0 ier=0x01 lsr=0x60 ring_pa=0x1e1000 slots=32 slot=32 ring_check=1 ok=1
+# shell: enter cpl=3 entry=0x700000d0 rsp=0x70010000 cr3=0x1c8000 tcb=14 untyped=1 fresh=1 tasks=2
+# shell: up cmds=help/echo/ps/wait/kill/exit
+# shell: input=ring va=0x43000000
+shell>
+# proc: up proto=wait/kill
+# shell: help cmds=6
+  help | echo <text> | ps | wait <pid> | kill <pid> | exit
+shell>
+# shell: echo KT406
+shell>
+# core: ps entries=3 replies=1 (kernel đọc TcbState từ Machine)
+# shell: ps n=3
+  pid=17 state=Ready
+  pid=14 state=Running
+  pid=8 state=Ready
+# shell: ps-frame n=3 bytes=126 hex=00030101040104010111010e5669466173744f7320477565737401210103020304010201010401127069643d31372073746174653d5265616479022202011e010301010401147069643d31342073746174653d52756e6e696e67021c02011b010401010401117069643d382073746174653d526561647902100201020100
+shell>
+# shell: exit code=0
+# shell: exit code=0 state=0 puts=169 bytes=624 hash=0x4dd7c03aca86628d prompt=1 help=1 echo=0 exit_line=1 ps=1 wait=0 kill=0 syscalls=3827 yields=2434 user_cs=1 switches=2434 ps_replies=1 victim_suspended=0 kill_ok=0 objects=17 caps=25
+# uart: irq=8 rx=24 chunks=4 drops=0 empty=4 no_ring=0 last=0 head=4 tail=4 used=0 ok=1
+# viFastOs x86_64: boot ok
+# viFastOs x86_64: halt
