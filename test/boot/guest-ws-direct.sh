@@ -22,8 +22,9 @@
 #      `# [UIGW] lease holder=none`; agent mới giữ lease lại được (guest authority).
 #   9. local-native-preempts-lease: phím native qua QMP `sendkey` (Tab/Down) ⇒ Lease Local tới
 #      cả WS client + serial `lease holder=local`; Agent RequestWrite ⇒ NoWriteLease.
-#  10. third-client-fourth-not-accepted: 3 WS client sống ⇒ kết nối thứ 4 **không được accept**
-#      (không 101/Hello trong hạn); đóng 1 client ⇒ kết nối mới nhận Hello (tái dùng slot).
+#  10. third-client-fourth-503: 3 WS client sống ⇒ kết nối thứ 4 **không được accept** và bị từ
+#      chối rõ ràng `HTTP/1.1 503 Service Unavailable` + `Connection: close` rồi đóng (không
+#      101/Accept/Hello; `KT-852`/`D2-383`); đóng 1 client ⇒ kết nối mới nhận Hello (tái dùng slot).
 #  11. heap-under-budget-no-panic: `cap=65536`, `used<60000`, 0 `PANIC`/`alloc fail`.
 #  12. image-no-static-web-embedded: ảnh không chứa HTML/JS web tĩnh (`VifastProto`,
 #      `Headless UI Gateway`, `<!DOCTYPE html>`).
@@ -329,7 +330,7 @@ driver_check 6 "remote-write-forbidden-no-write-lease"
 driver_check 7 "agent-lease-and-write-upsert"
 driver_check 8 "owner-close-releases-lease"
 driver_check 9 "local-native-preempts-lease"
-driver_check 10 "third-client-fourth-not-accepted"
+driver_check 10 "third-client-fourth-503"
 
 # --- 11: heap + no PANIC/alloc fail ---------------------------------------------------------
 LAST_STATS="$(LC_ALL=C grep -a -oE '# \[UIGW\] stats audit=[0-9]+ seq=[0-9]+ heap=[0-9]+/[0-9]+' "$BOOT_LOG" 2>/dev/null | tail -1 || true)"

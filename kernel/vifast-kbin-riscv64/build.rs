@@ -81,6 +81,7 @@ const WATCH: &[&str] = &[
     "../../lib/vifast-idl/src/lib.rs",
     "../../lib/vifast-idl/src/generated.rs",
     "../../lib/vifast-idl/src/generated_pager.rs",
+    "../../lib/vifast-idl/src/generated_socket.rs",
     "../../lib/vifast-vfs/src/lib.rs",
     "../../lib/vifast-vfs/src/cache.rs",
     "../../lib/vifast-vfs/src/core.rs",

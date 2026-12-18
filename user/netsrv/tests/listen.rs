@@ -38,8 +38,8 @@ use vifast_net::tcp::{TcpHeader, DEFAULT_MSS, FLAG_ACK, FLAG_FIN, FLAG_PSH, FLAG
 use vifast_net::tcp_server::{MAX_SYN_BACKLOG, RCV_BUF_CAP};
 use vifast_net::udp::{DHCP_CLIENT_PORT, DHCP_SERVER_PORT};
 use vifast_netsrv::socket::{
-    reply_status, reply_value, SessionState, SocketServer, TcpResource, MAX_SESSIONS, POLL_CLOSED,
-    POLL_READABLE, PROTO_ICMP, PROTO_TCP,
+    reply_status, reply_value, SessionState, SocketServer, TcpResource, MAX_SESSIONS,
+    OVERFLOW_WAIT_NS, POLL_CLOSED, POLL_READABLE, PROTO_ICMP, PROTO_TCP,
 };
 use vifast_netsrv::stack::Pump;
 
@@ -83,6 +83,10 @@ impl FakePump {
 
     fn push(&mut self, frame: &[u8]) {
         self.rx.push_back(frame.to_vec());
+    }
+
+    fn set_now(&mut self, now: u64) {
+        self.now = now;
     }
 
     fn sent(&self) -> &[Vec<u8>] {
@@ -1119,6 +1123,227 @@ fn doi_o_conn_sang_du_phong_khi_mo_listener_thu_hai() {
 // =============================================================================================
 // Ca 6 — kích thước bảng phiên có biên (2 ô lớn + 2 dự phòng ≤ 8 KiB; không nới MAX_SESSIONS)
 // =============================================================================================
+
+// =============================================================================================
+// **`KT-852`** — bảng phiên đầy (1 listener + 3 kết nối đã `accept` = `MAX_SESSIONS=4`): kết
+// nối thứ 4 còn trong hàng `accept` phải nhận `HTTP/1.1 503` + `FIN` trên chính `ServerConn`
+// của nó; 3 phiên đã `accept` không bị chạm; peer đóng ⇒ ô hàng chờ được thu hồi.
+// =============================================================================================
+
+#[test]
+fn accept_bang_day_tra_503_tren_conn_cho() {
+    println!("# listen 07: bảng đầy ⇒ conn chờ nhận 503 + FIN, không chạm 3 phiên đã accept");
+    let mut server = up_server();
+    let listener = open(&mut server, 9, PROTO_TCP);
+    assert_eq!(
+        listen(&mut server, 9, listener, u32::from(SERVER_PORT), 4),
+        0
+    );
+    let mut accepted = Vec::new();
+    for i in 0..MAX_SESSIONS - 1 {
+        let port = 41_000 + i as u16;
+        let _ = handshake(&mut server, port, 0x7000_0000 + i as u32);
+        let reply = accept(&mut server, 9, listener);
+        assert_eq!(reply_status(reply), 0, "accept {i} phải OK");
+        accepted.push(reply_value(reply));
+    }
+    assert_eq!(server.live_sessions(), MAX_SESSIONS, "bảng phiên đã đầy");
+    // Kết nối thứ 4: bắt tay xong nằm trong hàng `accept` (không còn ô phiên/handle).
+    let fourth_port = 42_000u16;
+    let peer_iss = 0x7100_0000u32;
+    let server_iss = handshake(&mut server, fourth_port, peer_iss);
+    assert_eq!(server.listener_at(0).expect("listener").pending(), 1);
+    // Chưa có dữ liệu ⇒ giữ conn, không gửi gì (không busy-poll/quay vòng trong hàm).
+    let before = server.stack().pump().sent().len();
+    let _ = pump_net(&mut server);
+    assert!(
+        tcp_sent(server.stack().pump(), before, SERVER_PORT, fourth_port).is_empty(),
+        "chưa có request line ⇒ chưa phản hồi"
+    );
+    // Request line tới ⇒ 503 + FIN trên chính `ServerConn` thứ 4.
+    let request = b"GET /ws?role=remote&id=4 HTTP/1.1\r\nHost: 10.0.2.2\r\n\r\n";
+    push(
+        &mut server,
+        &tcp_frame(
+            fourth_port,
+            SERVER_PORT,
+            peer_iss.wrapping_add(1),
+            server_iss.wrapping_add(1),
+            FLAG_ACK | FLAG_PSH,
+            4096,
+            request,
+        ),
+    );
+    let before = server.stack().pump().sent().len();
+    assert_eq!(pump_net(&mut server), 1);
+    let fin_seq = {
+        let frames = tcp_sent(server.stack().pump(), before, SERVER_PORT, fourth_port);
+        let (_, resp) = frames
+            .iter()
+            .find(|(_, payload)| !payload.is_empty())
+            .expect("conn thứ 4 phải nhận phản hồi 503");
+        assert!(
+            resp.starts_with(b"HTTP/1.1 503 Service Unavailable\r\n"),
+            "phải là HTTP/1.1 503"
+        );
+        assert!(
+            resp.windows(19).any(|w| w == b"Connection: close\r\n"),
+            "503 phải kèm Connection: close"
+        );
+        let (fin, payload) = frames
+            .iter()
+            .find(|(header, _)| header.flags & FLAG_FIN != 0)
+            .expect("phải gửi FIN sau 503");
+        assert!(payload.is_empty(), "FIN không mang payload");
+        fin.seq
+    };
+    assert_eq!(
+        server.live_sessions(),
+        MAX_SESSIONS,
+        "không cấp thêm ô phiên"
+    );
+    for handle in &accepted {
+        assert_eq!(
+            reply_status(poll(&mut server, 9, *handle)),
+            0,
+            "3 phiên đã accept không bị chạm"
+        );
+    }
+    // Peer ACK + FIN ⇒ conn `Closed`, ô hàng chờ được thu hồi.
+    push(
+        &mut server,
+        &tcp_frame(
+            fourth_port,
+            SERVER_PORT,
+            peer_iss.wrapping_add(1 + request.len() as u32),
+            fin_seq.wrapping_add(1),
+            FLAG_ACK | FLAG_FIN,
+            4096,
+            &[],
+        ),
+    );
+    let _ = pump_net(&mut server);
+    assert_eq!(
+        server.listener_at(0).expect("listener").pending(),
+        0,
+        "conn thứ 4 đóng ⇒ ô hàng chờ được thu hồi"
+    );
+    assert_eq!(server.live_sessions(), MAX_SESSIONS);
+}
+
+#[test]
+fn accept_bang_day_het_han_cho_tra_503() {
+    println!("# listen 08: hết hạn chờ request (không có dữ liệu) ⇒ vẫn trả 503 + FIN");
+    let mut server = up_server();
+    let listener = open(&mut server, 9, PROTO_TCP);
+    assert_eq!(
+        listen(&mut server, 9, listener, u32::from(SERVER_PORT), 4),
+        0
+    );
+    for i in 0..MAX_SESSIONS - 1 {
+        let port = 43_000 + i as u16;
+        let _ = handshake(&mut server, port, 0x7200_0000 + i as u32);
+        assert_eq!(reply_status(accept(&mut server, 9, listener)), 0);
+    }
+    let fourth_port = 44_000u16;
+    let _ = handshake(&mut server, fourth_port, 0x7300_0000);
+    assert_eq!(server.listener_at(0).expect("listener").pending(), 1);
+    // Chưa tới hạn, chưa có byte ⇒ giữ conn, không gửi 503.
+    let before = server.stack().pump().sent().len();
+    let _ = pump_net(&mut server);
+    assert!(tcp_sent(server.stack().pump(), before, SERVER_PORT, fourth_port).is_empty());
+    // Tua đồng hồ quá ngân sách chờ ⇒ 503 + FIN dù chưa có request line.
+    let now = server.stack().now();
+    server
+        .stack_mut()
+        .pump_mut()
+        .set_now(now.saturating_add(OVERFLOW_WAIT_NS).saturating_add(1));
+    let before = server.stack().pump().sent().len();
+    let _ = pump_net(&mut server);
+    let frames = tcp_sent(server.stack().pump(), before, SERVER_PORT, fourth_port);
+    assert!(
+        frames
+            .iter()
+            .any(|(_, payload)| payload.starts_with(b"HTTP/1.1 503 Service Unavailable\r\n")),
+        "hết hạn ⇒ phải trả 503"
+    );
+    assert!(
+        frames
+            .iter()
+            .any(|(header, _)| header.flags & FLAG_FIN != 0),
+        "hết hạn ⇒ phải gửi FIN"
+    );
+    assert_eq!(
+        server.live_sessions(),
+        MAX_SESSIONS,
+        "không cấp thêm ô phiên"
+    );
+}
+
+// **`KT-852` × `KT-851`** — 2 listener + 2 conn = `MAX_SESSIONS=4`: kết nối thứ 3 chờ ở
+// **listener thứ hai** vẫn nhận `503` + `FIN` đúng cổng của listener đó; listener thứ nhất
+// (hàng chờ rỗng) và 2 conn đã accept không bị chạm; `TcpStore` dự phòng không bị chiếm thêm.
+#[test]
+fn hai_listener_bang_day_tra_503_tren_conn_cho() {
+    println!("# listen 10: 2 listener + 2 conn (bảng đầy) ⇒ conn chờ ở listener 2 nhận 503 + FIN");
+    let mut server = up_server();
+    let first = open(&mut server, 7, PROTO_TCP);
+    let second = open(&mut server, 7, PROTO_TCP);
+    assert_eq!(listen(&mut server, 7, first, u32::from(SERVER_PORT), 4), 0);
+    assert_eq!(listen(&mut server, 7, second, u32::from(SECOND_PORT), 4), 0);
+    let _ = handshake_port(&mut server, SERVER_PORT, 45_100, 0x9100_0000);
+    let _ = handshake_port(&mut server, SECOND_PORT, 45_101, 0x9101_0000);
+    assert_eq!(reply_status(accept(&mut server, 7, first)), 0);
+    assert_eq!(reply_status(accept(&mut server, 7, second)), 0);
+    assert_eq!(
+        server.live_sessions(),
+        MAX_SESSIONS,
+        "2 listener + 2 conn đầy"
+    );
+    // Kết nối thứ 3 tới listener 2: bắt tay xong nằm trong hàng accept (không còn ô).
+    let peer_iss = 0x9102_0000u32;
+    let server_iss = handshake_port(&mut server, SECOND_PORT, 45_102, peer_iss);
+    assert_eq!(server.listener_at(0).expect("listener 1").pending(), 0);
+    assert_eq!(server.listener_at(1).expect("listener 2").pending(), 1);
+    let request = b"GET /ws?role=agent&id=9 HTTP/1.1\r\nHost: 10.0.2.2\r\n\r\n";
+    push(
+        &mut server,
+        &tcp_frame(
+            45_102,
+            SECOND_PORT,
+            peer_iss.wrapping_add(1),
+            server_iss.wrapping_add(1),
+            FLAG_ACK | FLAG_PSH,
+            4096,
+            request,
+        ),
+    );
+    let before = server.stack().pump().sent().len();
+    assert_eq!(pump_net(&mut server), 1);
+    let frames = tcp_sent(server.stack().pump(), before, SECOND_PORT, 45_102);
+    assert!(
+        frames
+            .iter()
+            .any(|(_, payload)| payload.starts_with(b"HTTP/1.1 503 Service Unavailable\r\n")),
+        "conn thừa ở listener 2 phải nhận 503"
+    );
+    assert!(
+        frames
+            .iter()
+            .any(|(header, _)| header.flags & FLAG_FIN != 0),
+        "phải gửi FIN sau 503"
+    );
+    assert!(
+        tcp_sent(server.stack().pump(), before, SERVER_PORT, 45_102).is_empty(),
+        "không trả lời nhầm cổng listener 1"
+    );
+    assert_eq!(
+        server.live_sessions(),
+        MAX_SESSIONS,
+        "không chiếm thêm ô/conn"
+    );
+    assert_eq!(server.listener_at(0).expect("listener 1").pending(), 0);
+}
 
 #[test]
 fn bang_phien_co_bien_va_max_sessions_khong_doi() {

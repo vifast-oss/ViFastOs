@@ -532,7 +532,10 @@ boot_a64() { # <log> <cpu>
         return 3
     }
     srv="$TCP_SRV_PID"
-    sock="$LOGDIR/monitor.sock"
+    # **`KT-852`** — socket monitor trong `$LOGDIR` (`/var/folders/.../T//v2run.XXXX/hardening-max.N/monitor.sock`)
+    # vượt giới hạn AF_UNIX 104 B của macOS; dùng tên ngắn `${TMPDIR:-/tmp}/kt<id>-…-$$.sock`
+    # (khuôn `KT-849`/`f794143f` cho 7 harness desktop).
+    sock="${TMPDIR:-/tmp}/kt273-monitor-$$.sock"
     rm -f "$sock"
     rm -f "$log"
     "$qemu" -M virt,gic-version=3 -cpu "$cpu" -m 128M -nographic -smp 4 \
@@ -555,6 +558,7 @@ boot_a64() { # <log> <cpu>
     kill "$kbd" 2>/dev/null
     kill "$srv" 2>/dev/null
     wait "$kbd" "$srv" 2>/dev/null
+    rm -f "$sock"
     echo "# boot aarch64 cpu=$cpu log=$log lines=$(wc -l <"$log" | tr -d ' ')"
     return 0
 }
