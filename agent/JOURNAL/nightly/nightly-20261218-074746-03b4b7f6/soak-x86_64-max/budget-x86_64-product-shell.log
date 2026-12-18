@@ -1,0 +1,4 @@
+# image=x86_64-product-shell path=/Users/mps/dvchd/ViFastOs/target-task/nightly/nightly-20261218-074746-03b4b7f6/soak-x86_64-max/vifast-kbin-x86_64-product file=262904 arch=x86_64(e_machine=62) data+bss=53880 budget=262144 label_budget=262144 stack=0 guard=0 smp_stacks=557056 bootpt=360448 bootstacks=20480 corespace=192512 user=133 trap_stack=0 syscall_stack=0 hart_stacks=0 noload=1130496
+# sections-seen: .text=135168 .rodata=54696 .note.Xen=20 .data=9440 .user=133 .bss=44440 .smp_stacks=557056 .bootpt=360448 .bootstacks=20480 .corespace=192512 
+# data+bss-sections: .data=9440 .bss=44440 
+# d2-08: image=x86_64-product-shell harness_markers=0 (23 tiền tố, 23 mẫu — ảnh sản phẩm 0 marker)
