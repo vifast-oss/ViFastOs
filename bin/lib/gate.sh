@@ -249,6 +249,9 @@ do_gate_fast() {
     # **`KT-841a`** — Ctrl-C (`0x03`) trên `shell_termsrv` qua bàn phím đồ hoạ (QEMU `sendkey
     # ctrl-c`): huỷ dòng, prompt lại, byte sau `0x03` là dòng mới. Cùng làn `sau6`; id 112.
     lane_step sau6 112 "QEMU shell Ctrl-C (KT-841a)" step_shell_ctrlc
+    # **`KT-842`** — Editor + clipboard trong panel Files (15 TAP): mở/sửa/lưu-tắt-QEMU kiểm
+    # đĩa `fsutil`, copy/paste, 10 chu kỳ 0 B heap. Cùng làn `sau6`; id 114.
+    lane_step sau6 114 "QEMU editor buffer + clipboard (KT-842)" step_editor
     # **`KT-473c`** (`D2-324`) — khoá chống hồi quy bộ lập lịch **SMP thật**: `-smp 1/2/4` trên
     # ảnh `product-smp` (`u_harts>=2`, `switch>=1`, `refuse=0`, `# tlb: acks>0 timeouts=0`) +
     # ca âm `single-hart` phải đỏ ở `u_harts>=2`. Cùng làn `sau6` (mở QEMU), đăng ký **cuối**
@@ -277,7 +280,7 @@ do_gate_fast() {
             esac
         done
         if [ -n "$_bad" ]; then
-            echo "--- LỖI: --only nêu id không có trong danh sách bước T2: $_bad (id hợp lệ: 1..40 của check, 41..113 của gate --fast)" >&2
+            echo "--- LỖI: --only nêu id không có trong danh sách bước T2: $_bad (id hợp lệ: 1..40 của check, 41..114 của gate --fast)" >&2
             return 1
         fi
         echo "# gate --only $V2_ONLY_IDS — CHỈ LẶP (DM-10): các bước còn lại bị bỏ qua; kết quả ở lượt này **không** phải bằng chứng cổng."

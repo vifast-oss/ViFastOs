@@ -12,7 +12,7 @@ v2 — cổng dòng OS ViFastOs v2 (vòng 1)
                                selftest harness. BẮT BUỘC trên ứng viên tích hợp
   ./bin/vifast gate --fast --only <ids>   CHỈ LẶP (DM-10): chạy đúng các bước id đã nêu, in nhãn
                                PARTIAL, **không** bao giờ in PASS, không dùng làm bằng chứng.
-                               Id hợp lệ: bước gate (1..40 check, 41..113 fast) — xem `lane_step`.
+                               Id hợp lệ: bước gate (1..40 check, 41..114 fast) — xem `lane_step`.
   ./bin/vifast gate             CHƯA CÓ trong vòng 1 (cần L2/L3)
   ./bin/vifast t0 [crate ...] [--crate <tên>] [--no-test] [--selftest]
                                KT-333d/D2-248: **T0** — tầng kiểm nhanh trong lúc sửa

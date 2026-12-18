@@ -105,6 +105,13 @@ step_desktop_delete_persist() {
 # **`KT-841a`** — Ctrl-C (`0x03`) qua bàn phím đồ hoạ: huỷ dòng, prompt lại, `foo\x03echo ok`
 # chỉ chạy `echo ok`; `--selftest` kiểm parser log đỏ/xanh (không QEMU).
 step_shell_ctrlc() { bash "$V2_ROOT/test/boot/shell-ctrlc.sh"; }
+# **`KT-842`** — Editor buffer cố định 512 B + clipboard 256 B (`Alt+E` mở, `Alt+C` copy,
+# `Alt+V` paste, `Ctrl+S` lưu, `Esc` đóng) + Agent `save` qua `pending_confirm`; target dir
+# riêng để không ghi đè ảnh `kernel/target` dùng chung giữa các làn T2.
+step_editor() {
+    CARGO_TARGET_DIR="$V2_ROOT/target-task/kt842" \
+        bash "$V2_ROOT/test/boot/editor.sh"
+}
 step_shell_ctrlc_red() { bash "$V2_ROOT/test/boot/shell-ctrlc.sh" --selftest; }
 # **`KT-831` A4** — e2e đồng bộ 2 chiều Native ↔ Web/Agent (15 checks): boot `product-desktop`
 # qua serial TCP + relay hub + WS Node; kiểm Policy/Confirm/Audit/Lease, delta reconnect, heap 64K.
