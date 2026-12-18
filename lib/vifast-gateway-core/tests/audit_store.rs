@@ -4,8 +4,9 @@
 //! tamper, file rỗng/toàn rác, `file_len` rất lớn và buffer encode quá nhỏ.
 
 use vifast_gateway_core::audit_store::{
-    crc32, decode_audit, encode_audit, recover, AuditRead, EncodeError, Recovery,
-    FLAG_SUMMARY_TRUNCATED, HEADER_LEN, MAX_RECORD, MAX_SUMMARY_BYTES,
+    crc32, decode_audit, encode_audit, encode_audit_chained, recover, AuditRead, EncodeError,
+    Recovery, FLAG_HASH_CHAIN, FLAG_SUMMARY_TRUNCATED, GENESIS_HASH, HEADER_LEN, MAX_RECORD,
+    MAX_SUMMARY_BYTES,
 };
 use vifast_gateway_core::{AuditEntry, AuditOutcome};
 use vifast_ui_proto::Actor;
@@ -59,10 +60,15 @@ fn entry(seq: u64, actor: Actor, outcome: AuditOutcome) -> AuditEntry {
 }
 
 fn encode_vec(seq: u64, entry: &AuditEntry) -> Vec<u8> {
+    encode_vec_after(seq, entry, &GENESIS_HASH).0
+}
+
+fn encode_vec_after(seq: u64, entry: &AuditEntry, prev: &[u8; 32]) -> (Vec<u8>, [u8; 32]) {
     let mut buf = [0u8; MAX_RECORD];
-    let n = encode_audit(seq, entry, &mut buf).expect("encode phải thành công");
+    let (n, hash) =
+        encode_audit_chained(seq, entry, prev, &mut buf).expect("encode phải thành công");
     assert!(n <= MAX_RECORD, "bản ghi {n} B vượt MAX_RECORD");
-    buf[..n].to_vec()
+    (buf[..n].to_vec(), hash)
 }
 
 /// Toàn bộ `AuditOutcome` với mã `Rejected` đã biết (giá trị mong đợi sau decode).
@@ -102,7 +108,7 @@ fn bo_cuc_khung_va_crc_phu_header_payload() {
     assert!(bytes.len() <= MAX_RECORD);
     assert_eq!(&bytes[..4], &b"VFAU"[..]);
     assert_eq!(bytes[4], 1, "ver = 1");
-    assert_eq!(bytes[5], 0, "summary ngắn không bị cắt");
+    assert_eq!(bytes[5], FLAG_HASH_CHAIN, "summary ngắn + hash-chain");
     let payload_len = usize::from(u16::from_le_bytes([bytes[6], bytes[7]]));
     assert_eq!(bytes.len(), HEADER_LEN + payload_len + 4);
     assert_eq!(&bytes[8..16], &seq.to_le_bytes());
@@ -182,10 +188,18 @@ fn summary_dai_bi_cat_theo_bien_utf8_va_bat_flag() {
 
 #[test]
 fn torn_tail_va_append_seq_tai_eof_duoc_quet_lai() {
-    let r1 = encode_vec(1, &entry(1, Actor::Local, AuditOutcome::Allowed));
-    let r2 = encode_vec(2, &entry(2, Actor::Agent(7), AuditOutcome::LeaseGranted));
+    let (r1, h1) = encode_vec_after(
+        1,
+        &entry(1, Actor::Local, AuditOutcome::Allowed),
+        &GENESIS_HASH,
+    );
+    let (r2, h2) = encode_vec_after(
+        2,
+        &entry(2, Actor::Agent(7), AuditOutcome::LeaseGranted),
+        &h1,
+    );
     let e3 = entry(3, Actor::Local, AuditOutcome::LeaseGranted);
-    let r3 = encode_vec(3, &e3);
+    let (r3, _h3) = encode_vec_after(3, &e3, &h2);
 
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&r1);
@@ -204,7 +218,7 @@ fn torn_tail_va_append_seq_tai_eof_duoc_quet_lai() {
     // Append seq bền kế tiếp tại EOF (sau đuôi cụt) — writer không truncate mà ghi tại stat_size.
     let append_off = rec.file_len;
     assert_eq!(append_off, bytes.len() as u64);
-    bytes.extend_from_slice(&encode_vec(rec.next_seq, &e3));
+    bytes.extend_from_slice(&r3);
     assert_eq!(bytes.len() as u64, append_off + r3.len() as u64);
 
     let rec2 = recover_bytes(&bytes);
@@ -227,8 +241,16 @@ fn torn_tail_va_append_seq_tai_eof_duoc_quet_lai() {
 
 #[test]
 fn rac_giua_hai_ban_ghi_duoc_resync() {
-    let r1 = encode_vec(1, &entry(1, Actor::Local, AuditOutcome::Allowed));
-    let r2 = encode_vec(2, &entry(2, Actor::Agent(7), AuditOutcome::LeaseGranted));
+    let (r1, h1) = encode_vec_after(
+        1,
+        &entry(1, Actor::Local, AuditOutcome::Allowed),
+        &GENESIS_HASH,
+    );
+    let (r2, _h2) = encode_vec_after(
+        2,
+        &entry(2, Actor::Agent(7), AuditOutcome::LeaseGranted),
+        &h1,
+    );
 
     // Rác thường (không chứa magic) giữa 2 bản ghi.
     let mut bytes = Vec::new();
@@ -359,6 +381,7 @@ fn file_rong_va_toan_rac_cho_next_seq_1() {
             next_seq: 1,
             torn_tail: false,
             corrupt: 0,
+            tail_hash: [0u8; 32],
         }
     );
 
@@ -401,8 +424,12 @@ fn file_rong_va_toan_rac_cho_next_seq_1() {
 
 #[test]
 fn file_len_rat_lon_duoc_xu_ly_an_toan_khong_cap_phat() {
-    let r1 = encode_vec(1, &entry(1, Actor::Local, AuditOutcome::Allowed));
-    let r2 = encode_vec(2, &entry(2, Actor::Local, AuditOutcome::LeaseGranted));
+    let (r1, h1) = encode_vec_after(
+        1,
+        &entry(1, Actor::Local, AuditOutcome::Allowed),
+        &GENESIS_HASH,
+    );
+    let (r2, _h2) = encode_vec_after(2, &entry(2, Actor::Local, AuditOutcome::LeaseGranted), &h1);
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&r1);
     bytes.extend_from_slice(&r2);
@@ -475,4 +502,84 @@ fn ban_ghi_voi_moi_truong_cuc_dai_van_duoi_max_record() {
     assert_eq!(got.node, Some(u32::MAX));
     assert_eq!(got.outcome, AuditOutcome::PendingConfirm(u64::MAX));
     assert_eq!(got.summary.len(), MAX_SUMMARY_BYTES);
+}
+
+#[test]
+fn chain_links_across_records_and_reports_tail_hash() {
+    let (r1, h1) = encode_vec_after(
+        1,
+        &entry(1, Actor::Local, AuditOutcome::Allowed),
+        &GENESIS_HASH,
+    );
+    let (r2, h2) = encode_vec_after(
+        2,
+        &entry(2, Actor::Remote(3), AuditOutcome::LeaseGranted),
+        &h1,
+    );
+    let (r3, h3) = encode_vec_after(
+        3,
+        &entry(3, Actor::Agent(4), AuditOutcome::Confirmed(9)),
+        &h2,
+    );
+    assert_ne!(h1, GENESIS_HASH);
+    assert_ne!(h2, h1);
+    assert_ne!(h3, h2);
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&r1);
+    bytes.extend_from_slice(&r2);
+    bytes.extend_from_slice(&r3);
+    let rec = recover_bytes(&bytes);
+    assert_eq!(rec.valid_records, 3);
+    assert_eq!(rec.next_seq, 4);
+    assert_eq!(rec.corrupt, 0);
+    assert!(!rec.torn_tail);
+    assert_eq!(rec.tail_hash, h3);
+}
+
+#[test]
+fn chain_detects_middle_payload_tamper_even_with_valid_crc() {
+    let (r1, h1) = encode_vec_after(
+        1,
+        &entry(1, Actor::Local, AuditOutcome::Allowed),
+        &GENESIS_HASH,
+    );
+    let (r2, h2) = encode_vec_after(2, &entry(2, Actor::Local, AuditOutcome::LeaseGranted), &h1);
+    let (r3, _h3) = encode_vec_after(3, &entry(3, Actor::Local, AuditOutcome::Confirmed(8)), &h2);
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&r1);
+    bytes.extend_from_slice(&r2);
+    bytes.extend_from_slice(&r3);
+    let off = r1.len();
+    bytes[off + HEADER_LEN + 2] ^= 0xFF;
+    let plen = usize::from(u16::from_le_bytes([bytes[off + 6], bytes[off + 7]]));
+    let crc_off = off + HEADER_LEN + plen;
+    let crc = crc32(&bytes[off..crc_off]);
+    bytes[crc_off..crc_off + 4].copy_from_slice(&crc.to_le_bytes());
+    let rec = recover_bytes(&bytes);
+    assert_eq!(rec.valid_records, 1, "chỉ bản ghi đầu còn hợp lệ");
+    assert!(rec.corrupt >= 1, "hash sai dù CRC đúng phải bị loại");
+    assert!(rec.torn_tail);
+    assert_eq!(
+        rec.tail_hash, h1,
+        "tail_hash không được nhảy sang bản ghi bị sửa"
+    );
+}
+
+#[test]
+fn chain_detects_deleted_middle_record() {
+    let (r1, h1) = encode_vec_after(
+        1,
+        &entry(1, Actor::Local, AuditOutcome::Allowed),
+        &GENESIS_HASH,
+    );
+    let (_r2, h2) = encode_vec_after(2, &entry(2, Actor::Local, AuditOutcome::LeaseGranted), &h1);
+    let (r3, _h3) = encode_vec_after(3, &entry(3, Actor::Local, AuditOutcome::Confirmed(8)), &h2);
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&r1);
+    bytes.extend_from_slice(&r3);
+    let rec = recover_bytes(&bytes);
+    assert_eq!(rec.valid_records, 1, "r3 mồ côi vì thiếu prev hash của r2");
+    assert!(rec.corrupt >= 1);
+    assert!(rec.torn_tail);
+    assert_eq!(rec.tail_hash, h1);
 }

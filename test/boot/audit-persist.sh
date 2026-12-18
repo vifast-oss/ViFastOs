@@ -336,13 +336,15 @@ read_audit_disk() { # <tag> <outfile>; trả 0 nếu `fsutil get /audit.log` th�
     return 1
 }
 
-# Đọc tệp /audit.log: header 16 B + payload + CRC32; KHÔNG parse payload.
+# Đọc tệp /audit.log: header 16 B + payload + CRC32; kiểm hash chuỗi KT-847 khi flags bit 1
+# (không parse các trường payload khác).
 # In: records=<n> seqs=<a,b> torn=<0|1> size=<bytes> (missing=1 nếu không có tệp).
 parse_audit() { # <tệp audit>
     "$PYTHON" - "$1" <<'PYEOF'
 import struct
 import sys
 import zlib
+import hashlib
 
 path = sys.argv[1]
 try:
@@ -356,6 +358,7 @@ records = []
 torn = 0
 pos = 0
 n = len(data)
+prev_hash = b"\x00" * 32
 while pos + 16 <= n:
     if data[pos:pos + 4] != b"VFAU" or data[pos + 4] != 1:
         torn = 1
@@ -371,6 +374,21 @@ while pos + 16 <= n:
     if crc != stored:
         torn = 1
         break
+    flags = data[pos + 5]
+    payload = data[pos + 16:end]
+    if flags & 0x02:
+        if len(payload) < 32:
+            torn = 1
+            break
+        fields = payload[:-32]
+        stored_hash = payload[-32:]
+        expected = hashlib.sha256(
+            b"vifast-audit-chain-v1" + prev_hash + data[pos:pos + 16] + fields
+        ).digest()
+        if expected != stored_hash:
+            torn = 1
+            break
+        prev_hash = stored_hash
     records.append(seq)
     pos = end + 4
 if pos != n and not torn:

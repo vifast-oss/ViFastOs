@@ -239,6 +239,7 @@ const ERR_ENCODE: u8 = 3;
 const ERR_WRITE: u8 = 4;
 const ERR_SHORT_WRITE: u8 = 5;
 const ERR_SYNC: u8 = 6;
+const ERR_TAMPER: u8 = 7;
 
 fn error_index(error: AuditStoreError) -> u8 {
     match error {
@@ -248,6 +249,7 @@ fn error_index(error: AuditStoreError) -> u8 {
         AuditStoreError::Write(_) => ERR_WRITE,
         AuditStoreError::ShortWrite => ERR_SHORT_WRITE,
         AuditStoreError::Sync(_) => ERR_SYNC,
+        AuditStoreError::Tamper => ERR_TAMPER,
     }
 }
 
@@ -260,6 +262,7 @@ pub fn err_slug(index: u8) -> &'static str {
         ERR_WRITE => "write",
         ERR_SHORT_WRITE => "short-write",
         ERR_SYNC => "sync",
+        ERR_TAMPER => "tamper",
         _ => "unknown",
     }
 }
