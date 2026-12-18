@@ -7,7 +7,7 @@
 //! bước kiểm lease ở `gateway.rs`; ca `apply_backend_text_increments_seq_and_delivers_upsert`
 //! **ĐỎ** vì chưa có API cập nhật text có `seq`/`Upsert`.
 
-use vifast_gateway_core::{AppBackend, AuditOutcome, Gateway, Policy, TreeStore};
+use vifast_gateway_core::{ActorScope, AppBackend, AuditOutcome, Gateway, Policy, TreeStore};
 use vifast_ui_proto::{
     Action, Actor, ClientId, Envelope, Event, NodeId, RejectReason, Role, SessionOp, Value,
 };
@@ -566,5 +566,183 @@ fn attach_last_seq_replays_backend_text_delta() {
             && matches!(&d.event, Event::Upsert { seq, node }
                 if *seq == s + 1
                     && matches!(&node.value, Value::Text(text) if text == "t2\n"))
+    }));
+}
+
+/// **KT-846a** — `Remote(id)`/`Agent(id)` không bị gộp làm một: mỗi kết nối transport có actor
+/// đúng trong `Hello`/`Lease`/audit; `Remote(1)` read-only bị `Forbidden`; `Agent(2)` và
+/// `Remote(3)` (được cấp `remote_control`) tranh lease theo actor riêng; `Local` vẫn cướp lease
+/// bất cứ lúc nào và sau đó cả hai actor mạng đều mất quyền ghi.
+#[test]
+fn remote_va_agent_tach_actor_va_local_preempt_lease() {
+    let mut pol = Policy::new(100);
+    pol.set_scope(Actor::Remote(3), ActorScope::remote_control());
+    let mut g = Gateway::new(ItemBackend::new(), "KT-846a", 10, pol);
+    let (local, hello_local) = g.connect(Actor::Local);
+    let (agent, hello_agent) = g.connect(Actor::Agent(2));
+    let (remote, hello_remote) = g.connect(Actor::Remote(3));
+    let (readonly, hello_ro) = g.connect(Actor::Remote(1));
+    assert_eq!(
+        hello_local.event,
+        Event::Hello {
+            client: local,
+            actor: Actor::Local
+        }
+    );
+    assert_eq!(
+        hello_agent.event,
+        Event::Hello {
+            client: agent,
+            actor: Actor::Agent(2)
+        }
+    );
+    assert_eq!(
+        hello_remote.event,
+        Event::Hello {
+            client: remote,
+            actor: Actor::Remote(3)
+        }
+    );
+    assert_eq!(
+        hello_ro.event,
+        Event::Hello {
+            client: readonly,
+            actor: Actor::Remote(1)
+        }
+    );
+    for c in [local, agent, remote, readonly] {
+        let out = g.handle_envelope(
+            c,
+            env(1, Action::Session(SessionOp::Attach { last_seq: None })),
+        );
+        assert!(out
+            .iter()
+            .any(|d| d.client == c && matches!(d.event, Event::Ack { action_id: 1, .. })));
+    }
+    let item = g.backend().hello;
+
+    // Remote(1) mặc định read-only: xin lease bị Forbidden; không ai giữ lease.
+    let out = g.handle_envelope(readonly, env(10, Action::Session(SessionOp::RequestWrite)));
+    assert!(out.iter().any(|d| {
+        d.client == readonly
+            && matches!(
+                d.event,
+                Event::Rejected {
+                    reason: RejectReason::Forbidden,
+                    ..
+                }
+            )
+    }));
+    assert_eq!(g.lease_holder(), None);
+
+    // Agent(2) xin lease: Ack + Lease đúng actor Agent(2), audit ghi Agent(2).
+    let out = g.handle_envelope(agent, env(20, Action::Session(SessionOp::RequestWrite)));
+    assert!(out
+        .iter()
+        .any(|d| d.client == agent && matches!(d.event, Event::Ack { action_id: 20, .. })));
+    assert_eq!(g.lease_holder(), Some((agent, Actor::Agent(2))));
+    let lease = out
+        .iter()
+        .find_map(|d| match &d.event {
+            Event::Lease { holder, .. } => Some(*holder),
+            _ => None,
+        })
+        .expect("Lease event khi Agent(2) xin quyền ghi");
+    assert_eq!(lease, Some((agent, Actor::Agent(2))));
+    assert!(g.policy().audit_log().iter().any(|e| {
+        e.client == agent && e.actor == Actor::Agent(2) && e.outcome == AuditOutcome::LeaseGranted
+    }));
+
+    // Remote(3) (control scope) xin lease khi Agent(2) giữ ⇒ NoWriteLease; audit actor Remote(3).
+    let out = g.handle_envelope(remote, env(30, Action::Session(SessionOp::RequestWrite)));
+    assert!(out.iter().any(|d| {
+        d.client == remote
+            && matches!(
+                d.event,
+                Event::Rejected {
+                    reason: RejectReason::NoWriteLease,
+                    ..
+                }
+            )
+    }));
+    assert_eq!(g.lease_holder(), Some((agent, Actor::Agent(2))));
+    assert!(g.policy().audit_log().iter().any(|e| {
+        e.client == remote
+            && e.actor == Actor::Remote(3)
+            && e.outcome == AuditOutcome::Rejected("lease_busy")
+    }));
+
+    // Agent(2) nhả ⇒ Lease holder None; Remote(3) xin ⇒ Lease đúng Remote(3), không gộp Agent.
+    let out = g.handle_envelope(agent, env(21, Action::Session(SessionOp::ReleaseWrite)));
+    assert!(out
+        .iter()
+        .any(|d| matches!(&d.event, Event::Lease { holder: None, .. })));
+    let out = g.handle_envelope(remote, env(31, Action::Session(SessionOp::RequestWrite)));
+    assert!(out
+        .iter()
+        .any(|d| d.client == remote && matches!(d.event, Event::Ack { action_id: 31, .. })));
+    assert_eq!(g.lease_holder(), Some((remote, Actor::Remote(3))));
+    let lease = out
+        .iter()
+        .find_map(|d| match &d.event {
+            Event::Lease { holder, .. } => Some(*holder),
+            _ => None,
+        })
+        .expect("Lease event khi Remote(3) xin quyền ghi");
+    assert_eq!(lease, Some((remote, Actor::Remote(3))));
+
+    // Local preempt lease của Remote(3) bất cứ lúc nào ⇒ Lease Local; cả hai actor mạng mất ghi.
+    let out = g.handle_envelope(local, env(40, Action::Session(SessionOp::RequestWrite)));
+    assert!(out
+        .iter()
+        .any(|d| d.client == local && matches!(d.event, Event::Ack { action_id: 40, .. })));
+    assert_eq!(g.lease_holder(), Some((local, Actor::Local)));
+    let lease = out
+        .iter()
+        .find_map(|d| match &d.event {
+            Event::Lease { holder, .. } => Some(*holder),
+            _ => None,
+        })
+        .expect("Lease event khi Local preempt");
+    assert_eq!(lease, Some((local, Actor::Local)));
+    for (client, aid) in [(remote, 32u64), (agent, 22u64)] {
+        let out = g.handle_envelope(
+            client,
+            env(
+                aid,
+                Action::Invoke {
+                    node: item,
+                    name: String::from("open"),
+                    arg: Value::None,
+                },
+            ),
+        );
+        assert!(
+            out.iter().any(|d| {
+                d.client == client
+                    && matches!(
+                        d.event,
+                        Event::Rejected {
+                            reason: RejectReason::NoWriteLease,
+                            ..
+                        }
+                    )
+            }),
+            "client {client} phải NoWriteLease sau Local preempt"
+        );
+    }
+
+    // Audit có LeaseGranted cho đủ ba loại actor, không gộp actor nào.
+    let audit = g.policy().audit_log();
+    for actor in [Actor::Local, Actor::Agent(2), Actor::Remote(3)] {
+        assert!(
+            audit
+                .iter()
+                .any(|e| e.actor == actor && e.outcome == AuditOutcome::LeaseGranted),
+            "thiếu LeaseGranted cho {actor:?}"
+        );
+    }
+    assert!(audit.iter().any(|e| {
+        e.client == local && e.actor == Actor::Local && e.outcome == AuditOutcome::LeaseGranted
     }));
 }

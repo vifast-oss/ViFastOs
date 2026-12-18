@@ -261,3 +261,101 @@ console.log(`js-golden-ok count=${count}`);
         "kỳ vọng 16 vector vàng, thấy: {stdout}"
     );
 }
+
+/// **`KT-846a`** — hosted mode tách `Remote(id)`/`Agent(id)` theo query: 4 client đồng thời
+/// (Local console loopback + Remote #1 read-only + Remote #2 control + Agent #2) nhận `Hello`
+/// đúng actor; lease giữ đúng actor `Agent(2)`; `Remote(2)` không cướp được; `Local` cướp lease
+/// bất cứ lúc nào và sau đó `Agent(2)` bị `NoWriteLease`. (Hosted loopback=Local giữ nguyên làm
+/// console dev theo chốt lead; non-loopback vẫn không bao giờ thành Local — xem unit test
+/// `parse_actor` trong `server.rs`.)
+#[test]
+fn hosted_tach_remote_agent_va_local_preempt() {
+    let srv = HostedServer::start("127.0.0.1:0", 100).expect("khởi động server");
+    let addr = srv.addr().to_string();
+
+    let mut local = GatewayClient::connect(&addr, "local", 0).unwrap();
+    let mut remote1 = GatewayClient::connect(&addr, "remote", 1).unwrap();
+    let mut remote2 = GatewayClient::connect(&addr, "remote", 2).unwrap();
+    let mut agent2 = GatewayClient::connect(&addr, "agent", 2).unwrap();
+    assert_eq!(local.actor, Actor::Local);
+    assert_eq!(remote1.actor, Actor::Remote(1));
+    assert_eq!(remote2.actor, Actor::Remote(2));
+    assert_eq!(agent2.actor, Actor::Agent(2));
+    for c in [&mut local, &mut remote1, &mut remote2, &mut agent2] {
+        assert!(matches!(c.attach(None).unwrap(), Event::Ack { .. }));
+    }
+
+    // Remote #1 read-only: xin lease bị Forbidden.
+    assert!(matches!(
+        remote1.request_write().unwrap(),
+        Event::Rejected {
+            reason: RejectReason::Forbidden,
+            ..
+        }
+    ));
+
+    // Agent(2) giữ lease: Lease mang đúng actor Agent(2).
+    assert!(matches!(agent2.request_write().unwrap(), Event::Ack { .. }));
+    assert_eq!(
+        agent2.mirror.lease,
+        Some((agent2.client_id, Actor::Agent(2)))
+    );
+
+    // Remote(2) có scope control nhưng lease đang do Agent(2) giữ ⇒ NoWriteLease; không gộp actor.
+    assert!(matches!(
+        remote2.request_write().unwrap(),
+        Event::Rejected {
+            reason: RejectReason::NoWriteLease,
+            ..
+        }
+    ));
+
+    // Local cướp lease bất cứ lúc nào ⇒ Lease(Local); client Agent(2) nhận broadcast Lease Local.
+    assert!(matches!(local.request_write().unwrap(), Event::Ack { .. }));
+    assert_eq!(local.mirror.lease, Some((local.client_id, Actor::Local)));
+    let mut saw_local_lease = false;
+    for _ in 0..8 {
+        if let Event::Lease {
+            holder: Some((_, Actor::Local)),
+            ..
+        } = agent2.recv_event().unwrap()
+        {
+            saw_local_lease = true;
+            break;
+        }
+    }
+    assert!(
+        saw_local_lease,
+        "Agent(2) phải nhận Lease holder=Local sau khi Local preempt"
+    );
+
+    // Agent(2) ghi ngay sau preempt ⇒ NoWriteLease.
+    assert!(matches!(
+        agent2.run_terminal_cmd("echo after-local-preempt").unwrap(),
+        Event::Rejected {
+            reason: RejectReason::NoWriteLease,
+            ..
+        }
+    ));
+    assert!(
+        srv.audit_len() >= 4,
+        "audit phải ghi đủ các lần lease/reject"
+    );
+}
+
+/// **`KT-846a`** — Web UI dùng chung cho hosted và relay; relay cấm mọi vai `local` từ mạng
+/// (Local chỉ console phần cứng guest) nên dropdown không còn chào `local`; mặc định là Remote #1.
+#[test]
+fn web_index_khong_con_vai_local_tren_mang() {
+    let html = include_str!("../web/index.html");
+    assert!(
+        !html.contains("value=\"local\""),
+        "index.html vẫn chào vai Local trên mạng (relay sẽ 403)"
+    );
+    for role in ["remote&id=1", "remote&id=2", "agent&id=7"] {
+        assert!(
+            html.contains(&format!("value=\"{role}\"")),
+            "index.html thiếu vai {role}"
+        );
+    }
+}
