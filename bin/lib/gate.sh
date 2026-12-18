@@ -189,6 +189,19 @@ do_gate_fast() {
     # (thiếu QEMU/cargo ⇒ mã 2) — **không** retry, **không** bỏ qua khi thiếu QEMU.
     lane_step sau 100 "persist bảy pha (K6R-04, C8)" step_persist_phases
     lane_step sau 94 "QEMU product-smp (KT-473c)" step_product_smp
+    # **`KT-845`** (`DM-05`) — lease tự nhả khi client im lặng/kill qua relay: 2 WS, watchdog
+    # 15 s; làn sau (đang nhẹ hơn sau6) để không kéo dài đường găng T2. Id 116.
+    lane_step sau 116 "QEMU desktop lease timeout (KT-845)" step_desktop_lease_timeout
+    # **`KT-846a`** — role gate relay + actor 2 WS + Local preempt (1 TAP SKIP tách actor guest
+    # chờ KT-846b); làn sau, id 117.
+    lane_step sau 117 "QEMU desktop actor roles (KT-846a)" step_desktop_actor_roles
+    # **`KT-844b`** — QEMU net listen/accept (`socket.vidl` id 6/7): 5 lượt + đồng thời/backlog;
+    # làn sau, id 118.
+    lane_step sau 118 "QEMU net listen (KT-844b)" step_net_listen
+    # **`KT-846b`** - QEMU guest WS direct (khong relay): 12 TAP, hostfwd 8080; lan sau, id 119.
+    lane_step sau 119 "QEMU guest WS direct (KT-846b)" step_guest_ws_direct
+    # **`KT-841b`** - QEMU term resize (term.vidl resize/get_size): 9 TAP; lan sau, id 120.
+    lane_step sau 120 "QEMU term resize (KT-841b)" step_term_resize
     lane_step sau6 101 "QEMU product-fault (KT-711/C6)" step_product_fault
     lane_step sau5 102 "QEMU C5 double (KT-703)" step_c5_double
     lane_step sau5 103 "QEMU RTC + date (KT-723)" step_rtc_run
@@ -255,19 +268,6 @@ do_gate_fast() {
     # **`KT-843`** (`DM-06`) — generation counter `fssrv` + `fs.vidl` method 10: shell ghi đè
     # cùng độ dài/tạo tệp ⇒ panel Files tự refresh; `/audit.log` không kích reload. Id 115.
     lane_step sau6 115 "QEMU files generation watch (KT-843)" step_files_watch
-    # **`KT-845`** (`DM-05`) — lease tự nhả khi client im lặng/kill qua relay: 2 WS, watchdog
-    # 15 s; làn sau5 (đang nhẹ hơn sau6) để không kéo dài đường găng T2. Id 116.
-    lane_step sau5 116 "QEMU desktop lease timeout (KT-845)" step_desktop_lease_timeout
-    # **`KT-846a`** — role gate relay + actor 2 WS + Local preempt (1 TAP SKIP tách actor guest
-    # chờ KT-846b); làn sau5, id 117.
-    lane_step sau5 117 "QEMU desktop actor roles (KT-846a)" step_desktop_actor_roles
-    # **`KT-844b`** — QEMU net listen/accept (`socket.vidl` id 6/7): 5 lượt + đồng thời/backlog;
-    # làn sau5, id 118.
-    lane_step sau5 118 "QEMU net listen (KT-844b)" step_net_listen
-    # **`KT-846b`** - QEMU guest WS direct (khong relay): 12 TAP, hostfwd 8080; lan sau5, id 119.
-    lane_step sau5 119 "QEMU guest WS direct (KT-846b)" step_guest_ws_direct
-    # **`KT-841b`** - QEMU term resize (term.vidl resize/get_size): 9 TAP; lan sau5, id 120.
-    lane_step sau5 120 "QEMU term resize (KT-841b)" step_term_resize
     # **`KT-473c`** (`D2-324`) — khoá chống hồi quy bộ lập lịch **SMP thật**: `-smp 1/2/4` trên
     # ảnh `product-smp` (`u_harts>=2`, `switch>=1`, `refuse=0`, `# tlb: acks>0 timeouts=0`) +
     # ca âm `single-hart` phải đỏ ở `u_harts>=2`. Cùng làn `sau6` (mở QEMU), đăng ký **cuối**
