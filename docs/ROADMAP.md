@@ -39,13 +39,22 @@ Chương trình Đại tu Kiến trúc 5 tầng & Q-track cơ bản đã xong (`
 
 ---
 
-## 3b. Giai đoạn kế tiếp: Hệ điều hành cơ bản có giao diện (`U1 → U3`, `D2-373`)
+## 3b. Đã xong: Hệ điều hành cơ bản có giao diện (`U1 → U3`, `D2-373`)
 
 Đặc tả chi tiết từng task, ràng buộc kỹ thuật và DAG phụ thuộc xem tại [`KE-HOACH-OS-CO-BAN-GIAO-DIEN.md`](KE-HOACH-OS-CO-BAN-GIAO-DIEN.md).
+**Trạng thái**: U1/U2/U3 **DONE**, gồm `KT-820..KT-831`, `KT-742`, `KT-834`, `KT-835` (Files thật qua `fs.vidl`), `KT-847` (hash-chain audit; hợp nhất `56b26bc8`) — xem `agent/QUEUE.md` + `agent/STATE.md`.
 
 - **Chặng 1 — U1 (`KT-820..KT-824`)**: Web Desktop tương tác trên đĩa bền (`./bin/vifast ui os --disk <path>`) — 0 dòng `kernel/`, 0 dòng `spec/`: workspace guest sạch (không trộn dữ liệu demo, Terminal lọc hex frame/poll), File Manager `cd`/`..`/xem/sửa/tạo/đổi tên/xoá bền qua reboot, bảng `System` (`uname`/`uptime`/`date`/`free`/`df`) + `Sync`/`Reboot`/`Shutdown`, `Apps`/`kill`. Lặp bằng T0/T1, gom 1 lượt T2 tại `KT-824` (`NIGHTLY=reuse-ok`).
 - **Chặng 2 — U2 (`KT-740` M2/M3, `KT-825..KT-827`, `KT-741`, `KT-742`)**: Dịch vụ guest thật & OS đa tiến trình trên **`profile-general`** (giữ Mission `StaticStore` **0 đổi byte**): `termsrv.elf` + shell `term.vidl`, nâng `MAX_PROCS` 6→12 `[TK]` (`DM-02`), multi-`spawn` thu hồi tài nguyên + `ps`/`kill` thật (`DM-13`), watchdog theo tiến bộ hoạt động (`DM-14`), hoàn thiện Files & Audit bền qua `fssrv` (`DM-11`).
 - **Chặng 3 — U3 (`KT-828..KT-831`)**: Native Interactive Desktop (`product-desktop` trên `profile-general`, `./bin/vifast ui desktop`): `KeyEvent` đầy đủ, Terminal 80×24 tiếng Việt 8×16 sống, renderer `gpusrv` đa panel/focus/Confirm/dirty-rect, và `user/uigw` hợp nhất 1 nguồn sự thật cho Native + Web + Agent.
+
+## 3c. Đang thực hiện: U4 — Desktop dùng được bằng chuột & phím (`D2-376`)
+
+Kế hoạch kỹ thuật: [`../agent/JOURNAL/ke-hoach-u4-20261218.md`](../agent/JOURNAL/ke-hoach-u4-20261218.md). Sổ task: [`../agent/QUEUE.md`](../agent/QUEUE.md).
+
+- **Thứ tự**: `KT-835b` (harness 2-boot xoá, READY) → `KT-841a` (Ctrl-C `0x03`, 0-spec, READY) → `KT-840` (chuột `virtio-tablet`, 0-spec, chạm cap kernel `product-desktop`, READY, **T2 bắt buộc**) → `KT-842` (Editor buffer cố định + clipboard, BLOCKED chờ `KT-840`/heap < 56 KiB) → `KT-843` (generation counter `fssrv` + append 1 method `fs.vidl` sau `APPROVED`, BLOCKED); `KT-841b` (`Resize` `term.vidl`) hoãn.
+- **Nguyên tắc**: `KT-840`/`KT-841a` **0 sửa `spec/`**; không nới heap 64 KiB/`MAX_INIT_PAGES=96`/`MAX_PROCS=12`; `KT-843` chốt U4 bằng T2 + `nightly --core` + `nightly --soak`.
+- **Sau U4 (dự kiến, chưa có dòng QUEUE)**: U5 `KT-844..KT-846` (TCP `listen` `DM-07`, heartbeat `DM-05`, WS trong guest), U6 `KT-848` (K6 `N1`/`N3`) — xem §9 của [`ke-hoach-kt831-tiep-theo-20261217.md`](../agent/JOURNAL/ke-hoach-kt831-tiep-theo-20261217.md).
 
 ---
 

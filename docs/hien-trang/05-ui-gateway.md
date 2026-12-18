@@ -63,10 +63,13 @@ và [`agent/JOURNAL/kt835-files-that-20261218.md`](../../agent/JOURNAL/kt835-fil
 **Phạm vi trung thực**: **`KT-742`** nối audit bền qua [`fs.vidl`](../../spec/protocols/fs.vidl) (endpoint 31 +
 Frame 32; `audit-persist.sh` 10/10 qua 2 boot); **`KT-835`** nối panel Files vào cùng client (list/open/delete
 tác động đĩa thật; `desktop-sync.sh` 16/16, `audit-persist.sh` 10/10, `desktop.sh` 15/15; T2 107 bước tại
-`b75278b7`). Giới hạn: chỉ tệp thường ở gốc `/`, tên ≤23 B, Preview ≤256 B, chưa create/write/rename, ẩn
-`audit.log`; chưa có harness 2-boot riêng có xoá (bền của xoá chứng minh bằng `fsutil` sau khi tắt QEMU;
-`audit-persist.sh` vẫn boot 2 lần với Files thật). Không thêm rig `fsbridge` vào `product-desktop` (tốn
-slot/init page); client `fs.vidl` nằm trong tiến trình guest hiện có. KT-835 chưa có dòng QUEUE (Agent 0).
+`b75278b7`); **`KT-847`** thêm **hash-chain SHA-256** cho audit bền (`FLAG_HASH_CHAIN`, `Tamper` khi mở chuỗi hỏng;
+giới hạn: không phát hiện cắt đuôi khi không có head ngoài, bản ghi legacy không nối chuỗi; T2 107/107 `@56d0b5ae`,
+hợp nhất `56b26bc8`). Giới hạn: chỉ tệp thường ở gốc `/`, tên ≤23 B, Preview ≤256 B, chưa create/write/rename, ẩn
+`audit.log`; bền của xoá chứng minh bằng `fsutil` sau khi tắt QEMU (`audit-persist.sh` boot 2 lần với Files thật);
+nợ harness 2-boot riêng có xoá là `KT-835b`. Không thêm rig `fsbridge` vào `product-desktop` (tốn
+slot/init page); client `fs.vidl` nằm trong tiến trình guest hiện có. Kế hoạch U4 (chuột `virtio-tablet`, Ctrl-C,
+Editor, watcher): [`agent/JOURNAL/ke-hoach-u4-20261218.md`](../../agent/JOURNAL/ke-hoach-u4-20261218.md) (`D2-376`).
 
 ## 4. Kênh phản hồi về kernel (Demand Ticket)
 
