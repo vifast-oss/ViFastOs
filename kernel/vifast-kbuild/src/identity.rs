@@ -216,6 +216,30 @@ fn git_dirty(root: &Path) -> String {
     }
 }
 
+/// Đường dẫn **tương đối so với gốc repo** mà build script phải theo dõi (phần không phụ thuộc
+/// git). `arch_crate` là **tên crate** ảnh (`vifast-kbin-<arch>`) — nằm dưới `kernel/`, không
+/// phải thư mục ở gốc repo.
+///
+/// **KT-854** — trước đây phần tử đầu là `arch_crate` trần ⇒ đường watch `<root>/vifast-kbin-<arch>`
+/// **không tồn tại** ⇒ cargo chạy lại build script (và recompile ảnh) **mỗi lượt** (nợ đã ghi ở
+/// KT-852). Phải ghép tiền tố `kernel/` để watch đúng crate ảnh. `lib/vifast-idl/src/generated_socket.rs`
+/// (KT-852) đã được `user::build` khai báo riêng — không nằm trong danh sách này.
+fn watch_rel_paths(arch_crate: &str) -> Vec<PathBuf> {
+    let mut out = vec![Path::new("kernel").join(arch_crate)];
+    for rel in [
+        "kernel/vifast-core",
+        "kernel/vifast-plat-common",
+        "kernel/vifast-kbuild",
+        "user",
+        "kernel/Cargo.toml",
+        "kernel/Cargo.lock",
+        "lib",
+    ] {
+        out.push(PathBuf::from(rel));
+    }
+    out
+}
+
 /// Danh sách đường dẫn phải làm build script chạy lại (giữ danh tính không bị cũ).
 ///
 /// KHÔNG watch cả `kernel`: `kernel/target/` nằm trong đó, mỗi lần build lại đổi ⇒ build
@@ -234,16 +258,7 @@ fn identity_watch_paths(root: &Path, arch_crate: &str) -> Vec<PathBuf> {
             root.join(index)
         });
     }
-    for rel in [
-        arch_crate,
-        "kernel/vifast-core",
-        "kernel/vifast-plat-common",
-        "kernel/vifast-kbuild",
-        "user",
-        "kernel/Cargo.toml",
-        "kernel/Cargo.lock",
-        "lib",
-    ] {
+    for rel in watch_rel_paths(arch_crate) {
         out.push(root.join(rel));
     }
     out
@@ -264,4 +279,44 @@ fn normalize_rev(value: &str) -> String {
 /// `true` nếu đúng 12 ký tự hex (định dạng dòng bằng chứng của harness).
 fn is_rev12(value: &str) -> bool {
     value.len() == REV_LEN && value.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **KT-854** — đường watch của crate ảnh phải là `kernel/vifast-kbin-<arch>` (có thật trong
+    /// repo), không phải `vifast-kbin-<arch>` trần (không có thật ⇒ cargo chạy lại build script
+    /// mỗi lượt). Kiểm cho cả ba arch (ba caller của `build_identity`).
+    #[test]
+    fn watch_paths_cover_arch_crate_under_kernel() {
+        let root = std::fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .expect("gốc repo");
+        for arch in ["riscv64", "x86_64", "aarch64"] {
+            let crate_name = format!("vifast-kbin-{arch}");
+            let rel = watch_rel_paths(&crate_name);
+            let arch_rel = Path::new("kernel").join(&crate_name);
+            assert!(
+                rel.contains(&arch_rel),
+                "thiếu đường tương đối {} trong {rel:?}",
+                arch_rel.display()
+            );
+            assert!(
+                !rel.contains(&PathBuf::from(&crate_name)),
+                "còn đường bogus {crate_name} (thiếu tiền tố kernel/)"
+            );
+            let abs = root.join(&arch_rel);
+            assert!(abs.is_dir(), "đường watch {} phải tồn tại", abs.display());
+            let watch = identity_watch_paths(&root, &crate_name);
+            assert!(
+                watch.contains(&abs),
+                "identity_watch_paths thiếu {}",
+                abs.display()
+            );
+            assert!(
+                !watch.contains(&root.join(&crate_name)),
+                "identity_watch_paths còn đường bogus {crate_name}"
+            );
+        }
+    }
 }
