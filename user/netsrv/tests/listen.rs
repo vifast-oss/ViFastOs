@@ -1345,6 +1345,170 @@ fn hai_listener_bang_day_tra_503_tren_conn_cho() {
     assert_eq!(server.listener_at(0).expect("listener 1").pending(), 0);
 }
 
+// =============================================================================================
+// **`KT-853`** — nợ của `KT-852`: conn thứ 4 đã gửi `503` + `FIN` vẫn còn trong hàng `accept`;
+// nếu một phiên WS rời đi đúng lúc đó, `accept` **không được** trả conn đã bị từ chối.
+// =============================================================================================
+
+#[test]
+fn accept_khong_tra_conn_da_bi_tu_choi() {
+    println!("# listen 11: conn thứ 4 đã bị từ chối 503+FIN ⇒ accept không trả nó");
+    let mut server = up_server();
+    let listener = open(&mut server, 9, PROTO_TCP);
+    assert_eq!(
+        listen(&mut server, 9, listener, u32::from(SERVER_PORT), 4),
+        0
+    );
+    let mut accepted = Vec::new();
+    for i in 0..MAX_SESSIONS - 1 {
+        let port = 46_000 + i as u16;
+        let _ = handshake(&mut server, port, 0x7400_0000 + i as u32);
+        let reply = accept(&mut server, 9, listener);
+        assert_eq!(reply_status(reply), 0, "accept {i} phải OK");
+        accepted.push(reply_value(reply));
+    }
+    assert_eq!(server.live_sessions(), MAX_SESSIONS);
+    // Kết nối thứ 4: bắt tay xong nằm trong hàng accept; request line tới ⇒ 503 + FIN.
+    let fourth_port = 47_000u16;
+    let peer_iss = 0x7500_0000u32;
+    let server_iss = handshake(&mut server, fourth_port, peer_iss);
+    let request = b"GET /ws?role=remote&id=4 HTTP/1.1\r\nHost: 10.0.2.2\r\n\r\n";
+    push(
+        &mut server,
+        &tcp_frame(
+            fourth_port,
+            SERVER_PORT,
+            peer_iss.wrapping_add(1),
+            server_iss.wrapping_add(1),
+            FLAG_ACK | FLAG_PSH,
+            4096,
+            request,
+        ),
+    );
+    let before = server.stack().pump().sent().len();
+    assert_eq!(pump_net(&mut server), 1);
+    let frames = tcp_sent(server.stack().pump(), before, SERVER_PORT, fourth_port);
+    assert!(
+        frames
+            .iter()
+            .any(|(_, payload)| payload.starts_with(b"HTTP/1.1 503 Service Unavailable\r\n")),
+        "conn thứ 4 phải nhận 503"
+    );
+    assert!(
+        frames
+            .iter()
+            .any(|(header, _)| header.flags & FLAG_FIN != 0),
+        "phải gửi FIN sau 503"
+    );
+    assert_eq!(
+        server.listener_at(0).expect("listener").pending(),
+        1,
+        "conn đã bị từ chối vẫn nằm trong hàng accept"
+    );
+    // Giải phóng 1 phiên: bảng không còn đầy nên làn từ chối không dọn conn này nữa.
+    assert_eq!(reply_status(close(&mut server, 9, accepted[0])), 0);
+    assert_eq!(server.live_sessions(), MAX_SESSIONS - 1);
+    // Hàng chỉ còn conn đã bị từ chối ⇒ accept phải trả None (OK | 0), không cấp ô/handle.
+    let reply = accept(&mut server, 9, listener);
+    assert_eq!(reply_status(reply), 0, "accept rỗng vẫn OK");
+    assert_eq!(
+        reply_value(reply),
+        0,
+        "accept không được trả conn đã bị từ chối"
+    );
+    assert_eq!(
+        server.live_sessions(),
+        MAX_SESSIONS - 1,
+        "không cấp ô phiên/handle cho conn bị từ chối"
+    );
+    assert_eq!(
+        server.listener_at(0).expect("listener").pending(),
+        0,
+        "conn bị từ chối phải bị loại khỏi hàng"
+    );
+}
+
+#[test]
+fn accept_nhay_conn_da_bi_tu_choi_giu_fifo() {
+    println!("# listen 12: rejected ở đầu hàng, conn hợp lệ kế sau ⇒ accept trả conn hợp lệ");
+    let mut server = up_server();
+    let listener = open(&mut server, 9, PROTO_TCP);
+    assert_eq!(
+        listen(&mut server, 9, listener, u32::from(SERVER_PORT), 4),
+        0
+    );
+    let mut accepted = Vec::new();
+    for i in 0..MAX_SESSIONS - 1 {
+        let port = 48_000 + i as u16;
+        let _ = handshake(&mut server, port, 0x7600_0000 + i as u32);
+        let reply = accept(&mut server, 9, listener);
+        assert_eq!(reply_status(reply), 0, "accept {i} phải OK");
+        accepted.push(reply_value(reply));
+    }
+    let fourth_port = 49_000u16;
+    let peer_iss = 0x7700_0000u32;
+    let server_iss = handshake(&mut server, fourth_port, peer_iss);
+    let request = b"GET /ws?role=remote&id=4 HTTP/1.1\r\nHost: 10.0.2.2\r\n\r\n";
+    push(
+        &mut server,
+        &tcp_frame(
+            fourth_port,
+            SERVER_PORT,
+            peer_iss.wrapping_add(1),
+            server_iss.wrapping_add(1),
+            FLAG_ACK | FLAG_PSH,
+            4096,
+            request,
+        ),
+    );
+    let before = server.stack().pump().sent().len();
+    assert_eq!(pump_net(&mut server), 1);
+    let frames = tcp_sent(server.stack().pump(), before, SERVER_PORT, fourth_port);
+    assert!(
+        frames
+            .iter()
+            .any(|(_, payload)| payload.starts_with(b"HTTP/1.1 503 Service Unavailable\r\n")),
+        "conn thứ 4 phải nhận 503"
+    );
+    assert!(
+        frames
+            .iter()
+            .any(|(header, _)| header.flags & FLAG_FIN != 0),
+        "phải gửi FIN sau 503"
+    );
+    // Giải phóng 1 phiên rồi thêm conn hợp lệ thứ 5 **sau** conn bị từ chối.
+    assert_eq!(reply_status(close(&mut server, 9, accepted[0])), 0);
+    let fifth_port = 49_001u16;
+    let _ = handshake(&mut server, fifth_port, 0x7800_0000);
+    assert_eq!(
+        server.listener_at(0).expect("listener").pending(),
+        2,
+        "hàng: rejected rồi conn hợp lệ thứ 5"
+    );
+    let reply = accept(&mut server, 9, listener);
+    assert_eq!(reply_status(reply), 0, "accept phải OK");
+    let handle = reply_value(reply);
+    assert_ne!(handle, 0, "phải trả conn hợp lệ thứ 5, không phải None");
+    let peer_port = (0..MAX_SESSIONS)
+        .find_map(|i| {
+            server
+                .session(i)
+                .filter(|session| session.handle == handle)
+                .map(|session| session.peer_port)
+        })
+        .expect("handle mới phải có phiên");
+    assert_eq!(
+        peer_port, fifth_port,
+        "accept phải bỏ qua conn đã bị từ chối và trả conn hợp lệ kế tiếp"
+    );
+    assert_eq!(
+        server.listener_at(0).expect("listener").pending(),
+        0,
+        "conn bị từ chối bị loại, conn hợp lệ được trả"
+    );
+    assert_eq!(server.live_sessions(), MAX_SESSIONS);
+}
+
 #[test]
 fn bang_phien_co_bien_va_max_sessions_khong_doi() {
     println!("# listen 06: biên bộ nhớ");
