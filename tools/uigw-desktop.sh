@@ -82,7 +82,9 @@ TARGET="riscv64gc-unknown-none-elf"
 TD="${CARGO_TARGET_DIR:-$OS_SRC/kernel/target}"
 IMAGE="$TD/$TARGET/release/vifast-kbin-riscv64"
 FSUTIL="$TD/release/vifast-fsutil"
-UIGW_BIN="$OS_SRC/tools/vifast-uigw/target/debug/vifast-uigw"
+# `vifast-uigw` là member workspace gốc ⇒ binary nằm trong `$TD/debug` (cùng khuôn harness
+# `desktop-*.sh`), không phải `tools/vifast-uigw/target` (đường cũ trước khi vào workspace).
+UIGW_BIN="$TD/debug/vifast-uigw"
 
 [ -n "$SERIAL_PORT" ] || SERIAL_PORT="$(pick_port)"
 BIND="127.0.0.1:${WEB_PORT}"
@@ -95,7 +97,7 @@ if [ "$FORCE_BUILD" = 1 ] || [ ! -x "$FSUTIL" ]; then
   (cd "$OS_SRC" && CARGO_TARGET_DIR="$TD" cargo build --release -p vifast-fsutil)
 fi
 if [ "$FORCE_BUILD" = 1 ] || [ ! -x "$UIGW_BIN" ]; then
-  (cd "$OS_SRC/tools/vifast-uigw" && cargo build)
+  (cd "$OS_SRC" && CARGO_TARGET_DIR="$TD" cargo build -p vifast-uigw)
 fi
 
 # Seed disk nếu chưa có.
@@ -152,7 +154,8 @@ case "${DISPLAY:-}" in
   *) DISPLAY_ARGS=(-display "$DISPLAY") ;;
 esac
 
-# Start QEMU (serial tcp server để relay kết nối).
+# Start QEMU (serial tcp server để relay kết nối). `wait=on`: QEMU chờ đúng 1 client
+# (relay hub) rồi mới chạy; **không** probe-connect cổng serial để tránh chiếm suất client duy nhất.
 "$QEMU" -machine virt,aia=none,aclint=on -bios "$SBI" \
   -kernel "$IMAGE" -cpu rv64 -m 128M -smp 1 -no-reboot \
   -drive "file=$DISK,if=none,id=d0,format=raw" \
@@ -160,39 +163,52 @@ esac
   -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
   -device virtio-gpu-pci -device virtio-keyboard-pci \
   "${DISPLAY_ARGS[@]}" \
-  -serial "tcp:127.0.0.1:${SERIAL_PORT},server=on,wait=off" \
+  -serial "tcp:127.0.0.1:${SERIAL_PORT},server=on,wait=on" \
   -monitor none \
   >"$QEMU_LOG" 2>&1 &
 QEMU_PID=$!
 
-# Chờ cổng serial QEMU sẵn sàng rồi chạy relay.
-for _i in $(seq 1 100); do
-  if python3 - "$SERIAL_PORT" <<'PY' >/dev/null 2>&1
-import socket, sys
-s=socket.socket(); s.settimeout(0.2)
-try:
-    s.connect(('127.0.0.1', int(sys.argv[1])))
-    s.close(); raise SystemExit(0)
-except Exception:
-    raise SystemExit(1)
-PY
-  then
-    break
-  fi
-  sleep 0.1
-done
-
-"$UIGW_BIN" hub --desktop-relay --bind "$BIND" --serial "tcp:127.0.0.1:${SERIAL_PORT}" --log "$SERIAL_LOG" \
-  >"$HUB_LOG" 2>&1 &
-HUB_PID=$!
-
-# Chờ hub lên.
-for _i in $(seq 1 100); do
-  if curl -fsS "http://${BIND}/" >/dev/null 2>&1; then
-    break
-  fi
-  sleep 0.1
-done
+# **`KT-852`** — chờ/retry relay hub tới ~15 s (cùng khuôn `start_hub` của 4 harness desktop,
+# `KT-849`): QEMU `server=on,wait=on` chỉ nhận 1 client; hub có thể thoát khi chardev chưa listen
+# (Connection refused) dưới tải ⇒ chạy lại **chính hub**, mỗi lần chỉ một hub, và chờ dòng
+# readiness `desktop-relay: http://…` trong log thay vì đoán bằng `sleep`/probe.
+: >"$HUB_LOG"
+start_hub() {
+  local tries=0 waited=0 i
+  while [ "$waited" -lt 150 ]; do
+    tries=$((tries + 1))
+    "$UIGW_BIN" hub --desktop-relay --bind "$BIND" --serial "tcp:127.0.0.1:${SERIAL_PORT}" \
+      --log "$SERIAL_LOG" >>"$HUB_LOG" 2>&1 &
+    HUB_PID=$!
+    i=0
+    while [ "$waited" -lt 150 ] && [ "$i" -lt 50 ]; do
+      if LC_ALL=C grep -aq 'desktop-relay: http://' "$HUB_LOG" 2>/dev/null; then
+        echo "uigw-desktop: relay hub sẵn sàng sau $tries lần thử (retry=$((tries - 1)))" >&2
+        return 0
+      fi
+      if ! kill -0 "$HUB_PID" 2>/dev/null; then
+        break
+      fi
+      sleep 0.1
+      waited=$((waited + 1))
+      i=$((i + 1))
+    done
+    if kill -0 "$HUB_PID" 2>/dev/null; then
+      kill -TERM "$HUB_PID" 2>/dev/null || true
+    fi
+    wait "$HUB_PID" 2>/dev/null || true
+    HUB_PID=""
+    if [ "$waited" -lt 150 ]; then
+      echo "uigw-desktop: relay hub lần $tries chưa lên (xem $HUB_LOG) — thử lại" >&2
+      # Hub chết ngay (chardev chưa listen) ⇒ vòng trong thoát trước khi tăng `waited`;
+      # vẫn tính ~0,1 s cho lượt này để hạn ~15 s luôn có hiệu lực (không lặp vô hạn).
+      waited=$((waited + 1))
+    fi
+    sleep 0.1
+  done
+  return 1
+}
+start_hub || die "relay hub không lên sau ~15 s (xem $HUB_LOG)"
 
 echo "uigw-desktop: web http://${BIND}/" >&2
 echo "uigw-desktop: serial tcp:127.0.0.1:${SERIAL_PORT}" >&2
