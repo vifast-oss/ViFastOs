@@ -124,6 +124,10 @@ step_desktop_lease_timeout() { bash "$V2_ROOT/test/boot/desktop-lease-timeout.sh
 # upgrade), 2 WS client đồng thời, Local native cướp lease; SKIP tách actor thật trong guest
 # (thuộc `KT-846b`). Tự dùng `target-task/kt846a` riêng.
 step_desktop_actor_roles() { bash "$V2_ROOT/test/boot/desktop-actor-roles.sh"; }
+# **`KT-844b`** (`DM-07`) — `socket.vidl` `listen`/`accept` + shell `listen <port>`: 5 lượt tuần
+# tự accept/echo/close + listen lại cùng cổng + 2 kết nối đồng thời (backlog slirp). Tự dùng
+# `target-task/kt844b` riêng; ảnh `product-general`.
+step_net_listen() { bash "$V2_ROOT/test/boot/net-listen.sh"; }
 step_shell_ctrlc_red() { bash "$V2_ROOT/test/boot/shell-ctrlc.sh" --selftest; }
 # **`KT-831` A4** — e2e đồng bộ 2 chiều Native ↔ Web/Agent (15 checks): boot `product-desktop`
 # qua serial TCP + relay hub + WS Node; kiểm Policy/Confirm/Audit/Lease, delta reconnect, heap 64K.
