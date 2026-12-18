@@ -1,0 +1,825 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! **`KT-844b`** (`DM-07` phần 2) — host test cho `socket.vidl` `listen`/`accept` và demux TCP
+//! phía server trong `user/netsrv`.
+//!
+//! # Vì sao test này là đỏ-trước hợp lệ (khuôn `KT-844a`)
+//!
+//! Tệp được commit **trước** khi `spec/protocols/socket.vidl` thêm `listen`/`accept`: nó gọi
+//! `vifast_idl::socket::encode_listen`/`encode_accept` (chưa sinh) và dùng
+//! `SessionState::Listening`/`TcpResource` (chưa có) ⇒ `cargo test -p vifast-netsrv --test listen`
+//! đỏ ở bước biên dịch (`E0425`/`E0433`/`E0599`), không phải test xanh oan.
+//!
+//! # Phạm vi
+//!
+//! * `FakePump` chỉ thay **đường frame** (`Pump`); codec Ethernet/IPv4/TCP, kiểm checksum, máy
+//!   trạng thái `vifast_net::tcp_server` và `SocketServer` đều là mã thật.
+//! * Hàng đợi `accept` rỗng ⇒ `accept` **non-blocking** trả `OK | (0 << 8)` (đúng quy ước
+//!   "không có dữ liệu, không phải lỗi" của `recv` ICMP trong `socket.rs`; không có mã `END`/
+//!   `WouldBlock` trong `socket.vidl` — test khoá hành vi này).
+//! * Bảng đầy ⇒ `accept` trả `Busy` (14) **trước khi** pop khỏi hàng chờ (không mất kết nối).
+//! * Vòng `open → listen → accept → send/recv → close` 12 lượt trên `MAX_SESSIONS = 4`; trùng
+//!   cổng ⇒ `Busy`; đóng listener giải phóng cổng; 4-tuple tái dùng; gói lạc ⇒ `RST|ACK`.
+//!
+//! `unwrap`/`expect` được phép trong test (ràng buộc "0 `unwrap`" chỉ áp mã sản phẩm).
+
+use std::collections::VecDeque;
+
+use vifast_idl::socket;
+use vifast_net::addr::{Ipv4Addr, MacAddr};
+use vifast_net::client::{udp_frame, LinkError, RetryBudget};
+use vifast_net::dhcp::{
+    DHCPACK, DHCPOFFER, DHCP_FIXED_LEN, HLEN_ETHERNET, HTYPE_ETHERNET, MAGIC, OPT_DNS,
+    OPT_LEASE_TIME, OPT_MSG_TYPE, OPT_ROUTER, OPT_SERVER_ID, OPT_SUBNET_MASK, OP_REPLY,
+};
+use vifast_net::eth::{EthHeader, ETHERTYPE_IPV4};
+use vifast_net::frame::EthernetFrame;
+use vifast_net::ipv4::{Ipv4Header, PROTO_TCP as IP_PROTO_TCP};
+use vifast_net::tcp::{
+    TcpHeader, DEFAULT_MSS, FLAG_ACK, FLAG_FIN, FLAG_PSH, FLAG_RST, FLAG_SYN,
+};
+use vifast_net::tcp_server::{MAX_SYN_BACKLOG, RCV_BUF_CAP};
+use vifast_net::udp::{DHCP_CLIENT_PORT, DHCP_SERVER_PORT};
+use vifast_netsrv::socket::{
+    reply_status, reply_value, SessionState, SocketServer, TcpResource, MAX_SESSIONS,
+    POLL_CLOSED, POLL_READABLE, PROTO_ICMP, PROTO_TCP,
+};
+use vifast_netsrv::stack::Pump;
+
+// ---------------------------------------------------------------------------------------------
+// Đầu địa chỉ cố định của phép kiểm (không phải hằng của sản phẩm)
+// ---------------------------------------------------------------------------------------------
+
+const OUR_MAC: MacAddr = MacAddr::new([0x52, 0x54, 0x00, 0x12, 0x34, 0x56]);
+const OUR_IP: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 15);
+const GW_IP: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 2);
+const GW_MAC: MacAddr = MacAddr::new([0x52, 0x55, 0x0a, 0x00, 0x02, 0x02]);
+const DNS_IP: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 3);
+const XID: u32 = 0x4b54_4b21;
+const NET_MASK: [u8; 4] = [255, 255, 255, 0];
+const GW_OCT: [u8; 4] = [10, 0, 2, 2];
+const DNS_OCT: [u8; 4] = [10, 0, 2, 3];
+const LEASE: [u8; 4] = 3600u32.to_be_bytes();
+const ARP_TIMEOUT: u64 = 20_000;
+const IO_TIMEOUT: u64 = 50_000;
+const SERVER_PORT: u16 = 46000;
+
+// ---------------------------------------------------------------------------------------------
+// FakePump — chỉ thay đường frame
+// ---------------------------------------------------------------------------------------------
+
+struct FakePump {
+    rx: VecDeque<Vec<u8>>,
+    tx: Vec<Vec<u8>>,
+    now: u64,
+    mac: [u8; 6],
+}
+
+impl FakePump {
+    fn new() -> Self {
+        Self {
+            rx: VecDeque::new(),
+            tx: Vec::new(),
+            now: 1_000,
+            mac: OUR_MAC.octets(),
+        }
+    }
+
+    fn push(&mut self, frame: &[u8]) {
+        self.rx.push_back(frame.to_vec());
+    }
+
+    fn sent(&self) -> &[Vec<u8>] {
+        &self.tx
+    }
+}
+
+impl Pump for FakePump {
+    fn send_frame(&mut self, frame: &[u8]) -> Result<(), LinkError> {
+        self.tx.push(frame.to_vec());
+        Ok(())
+    }
+
+    fn recv_frame(&mut self, out: &mut [u8], timeout: u64) -> Option<usize> {
+        if let Some(frame) = self.rx.pop_front() {
+            let n = frame.len().min(out.len());
+            out[..n].copy_from_slice(&frame[..n]);
+            Some(n)
+        } else {
+            // Giống đồng hồ thật: hết hạn thì thời gian trôi để mọi `deadline` hữu hạn chấm dứt.
+            if timeout > 0 {
+                self.now = self.now.saturating_add(timeout);
+            }
+            None
+        }
+    }
+
+    fn now(&mut self) -> u64 {
+        self.now = self.now.saturating_add(1);
+        self.now
+    }
+
+    fn mac(&self) -> [u8; 6] {
+        self.mac
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Dựng frame bằng chính codec của `vifast-net`
+// ---------------------------------------------------------------------------------------------
+
+fn dhcp_body(msg_type: u8, server: Ipv4Addr) -> Vec<u8> {
+    let mut body = [0u8; 320];
+    body[0] = OP_REPLY;
+    body[1] = HTYPE_ETHERNET;
+    body[2] = HLEN_ETHERNET;
+    body[4..8].copy_from_slice(&XID.to_be_bytes());
+    body[16..20].copy_from_slice(&OUR_IP.octets());
+    body[28..34].copy_from_slice(&OUR_MAC.octets());
+    body[236..240].copy_from_slice(&MAGIC);
+    let host = server.octets();
+    let options: [(u8, &[u8]); 6] = [
+        (OPT_MSG_TYPE, &[msg_type]),
+        (OPT_SUBNET_MASK, &NET_MASK),
+        (OPT_ROUTER, &GW_OCT),
+        (OPT_DNS, &DNS_OCT),
+        (OPT_LEASE_TIME, &LEASE),
+        (OPT_SERVER_ID, &host),
+    ];
+    let mut offset = DHCP_FIXED_LEN;
+    for (code, data) in options {
+        body[offset] = code;
+        body[offset + 1] = data.len() as u8;
+        body[offset + 2..offset + 2 + data.len()].copy_from_slice(data);
+        offset += 2 + data.len();
+    }
+    body[offset] = vifast_net::dhcp::OPT_END;
+    offset += 1;
+    body[..offset].to_vec()
+}
+
+fn dhcp_frame(msg_type: u8) -> Vec<u8> {
+    let body = dhcp_body(msg_type, GW_IP);
+    let mut frame = [0u8; 512];
+    let len = udp_frame(
+        GW_MAC,
+        MacAddr::BROADCAST,
+        GW_IP,
+        Ipv4Addr::BROADCAST,
+        DHCP_SERVER_PORT,
+        DHCP_CLIENT_PORT,
+        &body,
+        &mut frame,
+    )
+    .expect("frame DHCP vừa đệm");
+    frame[..len].to_vec()
+}
+
+fn budget() -> RetryBudget {
+    RetryBudget::new(200_000, 20_000, 3)
+}
+
+fn tcp_frame(
+    src_port: u16,
+    dst_port: u16,
+    seq: u32,
+    ack: u32,
+    flags: u8,
+    window: u16,
+    payload: &[u8],
+) -> Vec<u8> {
+    let mut tcp = [0u8; 256];
+    let header = TcpHeader::new(src_port, dst_port, seq, ack, flags, window);
+    let tcp_len = header
+        .encode(GW_IP, OUR_IP, payload, &mut tcp)
+        .expect("segment TCP vừa đệm");
+    let mut ip = [0u8; 320];
+    let ip_len = Ipv4Header::new(IP_PROTO_TCP, GW_IP, OUR_IP, tcp_len)
+        .encode(&mut ip)
+        .expect("IPv4 vừa đệm");
+    ip[ip_len..ip_len + tcp_len].copy_from_slice(&tcp[..tcp_len]);
+    let mut frame = [0u8; 384];
+    let len = EthernetFrame {
+        header: EthHeader::new(OUR_MAC, GW_MAC, ETHERTYPE_IPV4),
+        payload: &ip[..ip_len + tcp_len],
+    }
+    .encode(&mut frame)
+    .expect("frame TCP vừa đệm");
+    frame[..len].to_vec()
+}
+
+fn parse_tcp(frame: &[u8]) -> Option<(TcpHeader, Vec<u8>)> {
+    let eth = EthernetFrame::parse(frame).ok()?;
+    if eth.header.ethertype != ETHERTYPE_IPV4 {
+        return None;
+    }
+    let ip = Ipv4Header::parse(eth.payload, true).ok()?;
+    if ip.header.protocol != IP_PROTO_TCP {
+        return None;
+    }
+    let seg = TcpHeader::parse(ip.header.src, ip.header.dst, ip.payload(), true).ok()?;
+    Some((seg.header, seg.payload().to_vec()))
+}
+
+fn tcp_sent(pump: &FakePump, from: usize, src_port: u16, dst_port: u16) -> Vec<(TcpHeader, Vec<u8>)> {
+    pump.sent()[from..]
+        .iter()
+        .filter_map(|frame| parse_tcp(frame))
+        .filter(|(header, _)| header.src_port == src_port && header.dst_port == dst_port)
+        .collect()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tiện ích gọi `socket.vidl`
+// ---------------------------------------------------------------------------------------------
+
+fn socket_call(
+    server: &mut SocketServer<FakePump>,
+    client: u64,
+    info: u64,
+    mr: [u64; 4],
+    buf: Option<&mut [u8]>,
+) -> u32 {
+    let label = (info & u64::from(socket::LABEL_MASK)) as u32;
+    let length = ((info >> socket::INFO_LENGTH_SHIFT) & 0x7f) as u8;
+    server.handle(client, label, length, &mr, buf)
+}
+
+fn open(server: &mut SocketServer<FakePump>, client: u64, proto: u32) -> u32 {
+    let (info, mr) = socket::encode_open(proto, 0);
+    let word = socket_call(server, client, info, mr, None);
+    assert_eq!(reply_status(word), 0, "open phải thành công");
+    let handle = reply_value(word);
+    assert!(handle > 0);
+    handle
+}
+
+fn listen(
+    server: &mut SocketServer<FakePump>,
+    client: u64,
+    handle: u32,
+    port: u32,
+    backlog: u32,
+) -> u32 {
+    let (info, mr) = socket::encode_listen(handle, port, backlog);
+    socket_call(server, client, info, mr, None)
+}
+
+fn accept(server: &mut SocketServer<FakePump>, client: u64, handle: u32) -> u32 {
+    let (info, mr) = socket::encode_accept(handle);
+    socket_call(server, client, info, mr, None)
+}
+
+fn poll(server: &mut SocketServer<FakePump>, client: u64, handle: u32) -> u32 {
+    let (info, mr) = socket::encode_poll(handle);
+    socket_call(server, client, info, mr, None)
+}
+
+fn close(server: &mut SocketServer<FakePump>, client: u64, handle: u32) -> u32 {
+    let (info, mr) = socket::encode_close(handle);
+    socket_call(server, client, info, mr, None)
+}
+
+fn send(
+    server: &mut SocketServer<FakePump>,
+    client: u64,
+    handle: u32,
+    payload: &[u8],
+) -> u32 {
+    let (info, mr) = socket::encode_send(handle, payload.len() as u32);
+    let mut buf = [0u8; 128];
+    buf[..payload.len()].copy_from_slice(payload);
+    socket_call(server, client, info, mr, Some(&mut buf))
+}
+
+fn recv(
+    server: &mut SocketServer<FakePump>,
+    client: u64,
+    handle: u32,
+    len: u32,
+) -> (u32, Vec<u8>) {
+    let (info, mr) = socket::encode_recv(handle, len);
+    let mut buf = [0u8; 128];
+    let word = socket_call(server, client, info, mr, Some(&mut buf));
+    let status = reply_status(word);
+    let count = reply_value(word) as usize;
+    (status, buf[..count.min(buf.len())].to_vec())
+}
+
+fn up_server() -> SocketServer<FakePump> {
+    let mut server = SocketServer::with_timeouts(FakePump::new(), IO_TIMEOUT, ARP_TIMEOUT);
+    server.stack_mut().pump_mut().push(&dhcp_frame(DHCPOFFER));
+    server.stack_mut().pump_mut().push(&dhcp_frame(DHCPACK));
+    server.bring_up(XID, budget()).expect("lease DHCP");
+    server
+}
+
+fn push(server: &mut SocketServer<FakePump>, frame: &[u8]) {
+    server.stack_mut().pump_mut().push(frame);
+}
+
+fn pump_net(server: &mut SocketServer<FakePump>) -> usize {
+    server.poll_network()
+}
+
+/// Bắt tay 3 bước từ peer `src_port` với `iss`; trả `iss` của server (đọc từ SYN+ACK thật).
+fn handshake(server: &mut SocketServer<FakePump>, src_port: u16, peer_iss: u32) -> u32 {
+    let before = server.stack().pump().sent().len();
+    push(
+        server,
+        &tcp_frame(src_port, SERVER_PORT, peer_iss, 0, FLAG_SYN, 4096, &[]),
+    );
+    let processed = pump_net(server);
+    assert_eq!(processed, 1, "SYN phải được demux vào listener");
+    let frames = tcp_sent(server.stack().pump(), before, SERVER_PORT, src_port);
+    let synack = frames
+        .iter()
+        .find(|(header, _)| header.flags == FLAG_SYN | FLAG_ACK)
+        .expect("listener phải trả SYN+ACK");
+    assert_eq!(synack.0.ack, peer_iss.wrapping_add(1));
+    let server_iss = synack.0.seq;
+    push(
+        server,
+        &tcp_frame(
+            src_port,
+            SERVER_PORT,
+            peer_iss.wrapping_add(1),
+            server_iss.wrapping_add(1),
+            FLAG_ACK,
+            4096,
+            &[],
+        ),
+    );
+    assert_eq!(pump_net(server), 1, "ACK thứ ba phải vào hàng chờ accept");
+    server_iss
+}
+
+// =============================================================================================
+// Ca 1 — listen/accept non-blocking, send/recv/FIN/poll/close, cổng trùng ⇒ Busy
+// =============================================================================================
+
+#[test]
+fn listen_accept_echo_close_va_poll() {
+    println!("# listen 01: listen/accept/echo/poll/close");
+    let mut server = up_server();
+    let listener = open(&mut server, 5, PROTO_TCP);
+    assert_eq!(
+        listen(&mut server, 5, listener, u32::from(SERVER_PORT), 4),
+        0,
+        "listen phải OK"
+    );
+    let session = server.session(0).expect("ô listener");
+    assert_eq!(session.state, SessionState::Listening);
+    match &session.tcp {
+        TcpResource::Listener(tcp) => {
+            assert_eq!(tcp.port(), SERVER_PORT);
+            assert_eq!(tcp.config().backlog, 4);
+            assert_eq!(tcp.config().rcv_window as usize, RCV_BUF_CAP);
+            assert_eq!(tcp.config().max_payload, DEFAULT_MSS);
+        }
+        _ => panic!("listener phải giữ TcpServer"),
+    }
+    // Hàng chờ rỗng ⇒ non-blocking: OK | (0 << 8) — không có mã END/WouldBlock trong spec.
+    let empty = accept(&mut server, 5, listener);
+    assert_eq!(reply_status(empty), 0, "accept rỗng không phải lỗi");
+    assert_eq!(reply_value(empty), 0, "chưa có handle nào được cấp");
+    // Cùng cổng ở listener khác ⇒ Busy (14), không có AlreadyExists.
+    let other = open(&mut server, 5, PROTO_TCP);
+    assert_eq!(
+        reply_status(listen(&mut server, 5, other, u32::from(SERVER_PORT), 2)),
+        14,
+        "trùng cổng listen ⇒ Busy"
+    );
+    assert_eq!(reply_status(close(&mut server, 5, other)), 0);
+
+    let peer_iss = 0x3000_0000u32;
+    let server_iss = handshake(&mut server, 40_000, peer_iss);
+    {
+        let session = server.session(0).expect("ô listener");
+        match &session.tcp {
+            TcpResource::Listener(tcp) => assert_eq!(tcp.pending(), 1),
+            _ => panic!("vẫn là listener"),
+        }
+    }
+    // poll(listener): READABLE (có kết nối chờ), không WRITABLE/CLOSED.
+    let mask = poll(&mut server, 5, listener);
+    assert_eq!(reply_status(mask), 0);
+    assert_eq!(
+        reply_value(mask),
+        POLL_READABLE,
+        "listener chỉ READABLE khi pending()>0"
+    );
+
+    // accept: cấp handle mới đơn điệu tăng, cùng badge, Connected, value = handle.
+    let accepted = accept(&mut server, 5, listener);
+    assert_eq!(reply_status(accepted), 0, "accept phải OK");
+    let conn = reply_value(accepted);
+    assert!(conn > listener, "handle mới phải đơn điệu tăng");
+    {
+        let session = server.session(1).expect("ô kết nối server-side");
+        assert_eq!(session.client, 5, "cùng badge của listener");
+        assert_eq!(session.handle, conn);
+        assert_eq!(session.state, SessionState::Connected);
+        assert_eq!(session.peer_ip, GW_IP);
+        assert_eq!(session.peer_port, 40_000);
+        match &session.tcp {
+            TcpResource::Server(_) => {}
+            _ => panic!("phải giữ ServerConn"),
+        }
+    }
+    // Listener vẫn sống sau accept; hàng chờ rỗng ⇒ poll(listener) = 0.
+    let mask = poll(&mut server, 5, listener);
+    assert_eq!(reply_status(mask), 0);
+    assert_eq!(reply_value(mask), 0, "hàng chờ đã rỗng");
+
+    // `send` phía server-side: PSH|ACK + payload "reply".
+    let before = server.stack().pump().sent().len();
+    assert_eq!(reply_status(send(&mut server, 5, conn, b"reply")), 0);
+    let frames = tcp_sent(server.stack().pump(), before, SERVER_PORT, 40_000);
+    let (header, payload) = frames
+        .iter()
+        .find(|(header, _)| header.flags == FLAG_ACK | FLAG_PSH)
+        .expect("phải gửi PSH|ACK");
+    assert_eq!(payload.as_slice(), b"reply");
+    assert_eq!(header.ack, peer_iss.wrapping_add(1));
+
+    // Peer gửi dữ liệu: demux tới ServerConn đã accept (không vào listener).
+    push(
+        &mut server,
+        &tcp_frame(
+            40_000,
+            SERVER_PORT,
+            peer_iss.wrapping_add(1),
+            server_iss.wrapping_add(1),
+            FLAG_ACK | FLAG_PSH,
+            4096,
+            b"hello",
+        ),
+    );
+    assert_eq!(pump_net(&mut server), 1);
+    // Đọc mở lại cửa sổ ⇒ ACK window_update với cửa sổ đầy.
+    let before = server.stack().pump().sent().len();
+    let (status, data) = recv(&mut server, 5, conn, 16);
+    assert_eq!(status, 0, "recv phải OK");
+    assert_eq!(data, b"hello");
+    let frames = tcp_sent(server.stack().pump(), before, SERVER_PORT, 40_000);
+    assert!(
+        frames
+            .iter()
+            .any(|(header, payload)| header.flags == FLAG_ACK
+                && payload.is_empty()
+                && header.window == RCV_BUF_CAP as u16),
+        "đọc hết đệm phải gửi window_update với cửa sổ {RCV_BUF_CAP}"
+    );
+    // Hàng đợi vẫn rỗng, accept vẫn non-blocking.
+    let empty = accept(&mut server, 5, listener);
+    assert_eq!(reply_status(empty), 0);
+    assert_eq!(reply_value(empty), 0);
+
+    // Peer FIN ⇒ recv đọc cạn đệm rồi báo EOF (0) + poll CLOSED.
+    push(
+        &mut server,
+        &tcp_frame(
+            40_000,
+            SERVER_PORT,
+            peer_iss.wrapping_add(1 + 5),
+            server_iss.wrapping_add(1),
+            FLAG_FIN | FLAG_ACK,
+            4096,
+            &[],
+        ),
+    );
+    assert_eq!(pump_net(&mut server), 1);
+    let (status, data) = recv(&mut server, 5, conn, 16);
+    assert_eq!(status, 0, "EOF phải OK | 0");
+    assert!(data.is_empty(), "FIN không mang dữ liệu");
+    assert_eq!(server.session(1).map(|s| s.state), Some(SessionState::Closed));
+    let mask = poll(&mut server, 5, conn);
+    assert_eq!(reply_status(mask), 0);
+    assert_eq!(reply_value(mask) & POLL_CLOSED, POLL_CLOSED, "phải CLOSED");
+
+    // close(conn) giải phóng ô; close(listener) giải phóng cổng.
+    assert_eq!(reply_status(close(&mut server, 5, conn)), 0);
+    assert_eq!(server.live_sessions(), 1);
+    assert_eq!(reply_status(close(&mut server, 5, listener)), 0);
+    assert_eq!(server.live_sessions(), 0);
+}
+
+// =============================================================================================
+// Ca 2 — 12 vòng open→listen→accept→send/recv→close trên MAX_SESSIONS=4 (slot-reuse)
+// =============================================================================================
+
+#[test]
+fn listen_accept_reuse_muoi_hai_vong() {
+    println!("# listen 02: slot-reuse 12 vòng");
+    let mut server = up_server();
+    let mut last_handle = 0u32;
+    for round in 0..12u32 {
+        let listener = open(&mut server, 7, PROTO_TCP);
+        assert!(listener > last_handle, "handle đơn điệu tăng");
+        last_handle = listener;
+        assert_eq!(
+            listen(&mut server, 7, listener, u32::from(SERVER_PORT), 4),
+            0,
+            "vòng {round}: listen cùng cổng phải OK sau khi listener trước đã đóng"
+        );
+        let src_port = 41_000 + round as u16;
+        let peer_iss = 0x5000_0000u32.wrapping_add(round * 0x1000);
+        let server_iss = handshake(&mut server, src_port, peer_iss);
+        let accepted = accept(&mut server, 7, listener);
+        assert_eq!(reply_status(accepted), 0, "vòng {round}: accept OK");
+        let conn = reply_value(accepted);
+        assert!(conn > listener);
+        assert!(conn > last_handle, "handle nhận kết nối đơn điệu tăng");
+        last_handle = conn;
+
+        // Peer gửi "ping" → server recv đúng 4 byte → echo "pong".
+        push(
+            &mut server,
+            &tcp_frame(
+                src_port,
+                SERVER_PORT,
+                peer_iss.wrapping_add(1),
+                server_iss.wrapping_add(1),
+                FLAG_ACK | FLAG_PSH,
+                4096,
+                b"ping",
+            ),
+        );
+        assert_eq!(pump_net(&mut server), 1);
+        let (status, data) = recv(&mut server, 7, conn, 8);
+        assert_eq!(status, 0);
+        assert_eq!(data, b"ping");
+        assert_eq!(reply_status(send(&mut server, 7, conn, b"pong")), 0);
+
+        // Peer FIN → EOF → close cả hai handle.
+        push(
+            &mut server,
+            &tcp_frame(
+                src_port,
+                SERVER_PORT,
+                peer_iss.wrapping_add(1 + 4),
+                server_iss.wrapping_add(1),
+                FLAG_FIN | FLAG_ACK,
+                4096,
+                &[],
+            ),
+        );
+        assert_eq!(pump_net(&mut server), 1);
+        let (status, data) = recv(&mut server, 7, conn, 8);
+        assert_eq!(status, 0);
+        assert!(data.is_empty());
+        assert_eq!(reply_status(close(&mut server, 7, conn)), 0);
+        assert_eq!(reply_status(close(&mut server, 7, listener)), 0);
+        assert_eq!(server.live_sessions(), 0, "vòng {round}: 0 leak ô phiên");
+    }
+    let stats = server.stats();
+    assert_eq!(stats.listens, 12, "mọi listen thành công được đếm");
+    assert_eq!(stats.accepts, 12, "mọi accept thành công được đếm");
+}
+
+// =============================================================================================
+// Ca 3 — bảng đầy ⇒ Busy TRƯỚC khi pop (không mất kết nối); còn ô thì accept được
+// =============================================================================================
+
+#[test]
+fn accept_bang_day_busy_khong_pop() {
+    println!("# listen 03: accept đầy bảng ⇒ Busy, không pop");
+    let mut server = up_server();
+    let listener = open(&mut server, 9, PROTO_TCP);
+    assert_eq!(
+        listen(&mut server, 9, listener, u32::from(SERVER_PORT), 4),
+        0
+    );
+    // Lấp 3 ô còn lại.
+    let mut fillers = Vec::new();
+    for _ in 0..MAX_SESSIONS - 1 {
+        fillers.push(open(&mut server, 9, PROTO_ICMP));
+    }
+    assert_eq!(server.live_sessions(), MAX_SESSIONS);
+    let peer_iss = 0x6000_0000u32;
+    let _server_iss = handshake(&mut server, 42_000, peer_iss);
+    {
+        let session = server.session(0).expect("listener");
+        match &session.tcp {
+            TcpResource::Listener(tcp) => assert_eq!(tcp.pending(), 1),
+            _ => panic!("listener"),
+        }
+    }
+    // Bảng đầy: Busy (14), kết nối phải còn trong hàng chờ.
+    let blocked = accept(&mut server, 9, listener);
+    assert_eq!(reply_status(blocked), 14, "bảng đầy ⇒ Busy");
+    assert_eq!(reply_value(blocked), 0);
+    {
+        let session = server.session(0).expect("listener");
+        match &session.tcp {
+            TcpResource::Listener(tcp) => {
+                assert_eq!(tcp.pending(), 1, "không được pop khi bảng đầy")
+            }
+            _ => panic!("listener"),
+        }
+    }
+    assert_eq!(server.live_sessions(), MAX_SESSIONS);
+    // Giải phóng một ô ⇒ accept lấy đúng kết nối còn nguyên.
+    assert_eq!(reply_status(close(&mut server, 9, fillers[0])), 0);
+    let accepted = accept(&mut server, 9, listener);
+    assert_eq!(reply_status(accepted), 0, "còn ô ⇒ accept OK");
+    assert!(reply_value(accepted) > 0);
+    assert_eq!(
+        server.session(0).map(|s| match &s.tcp {
+            TcpResource::Listener(tcp) => tcp.pending(),
+            _ => 99,
+        }),
+        Some(0)
+    );
+    assert_eq!(server.live_sessions(), MAX_SESSIONS);
+}
+
+// =============================================================================================
+// Ca 4 — validate listen/accept (mã ABI có tên) và đóng listener giải phóng cổng
+// =============================================================================================
+
+#[test]
+fn listen_accept_kiem_bien_va_ma_loi() {
+    println!("# listen 04: validate listen/accept + lỗi có tên");
+    // Chưa bring_up ⇒ IllegalOperation (17).
+    let mut unconfigured = SocketServer::with_timeouts(FakePump::new(), IO_TIMEOUT, ARP_TIMEOUT);
+    let handle = open(&mut unconfigured, 1, PROTO_TCP);
+    assert_eq!(
+        reply_status(listen(&mut unconfigured, 1, handle, 8080, 2)),
+        17,
+        "chưa có lease ⇒ IllegalOperation"
+    );
+
+    let mut server = up_server();
+    let tcp = open(&mut server, 1, PROTO_TCP);
+    let icmp = open(&mut server, 1, PROTO_ICMP);
+    // Badge khác ⇒ InvalidCapability (1).
+    assert_eq!(
+        reply_status(listen(&mut server, 2, tcp, 8080, 2)),
+        1,
+        "sai badge ⇒ InvalidCapability"
+    );
+    // proto ICMP ⇒ InvalidArgument (5).
+    assert_eq!(
+        reply_status(listen(&mut server, 1, icmp, 8080, 2)),
+        5,
+        "listen trên phiên ICMP ⇒ InvalidArgument"
+    );
+    // port sai ⇒ InvalidArgument.
+    for port in [0u32, 65536, u32::MAX] {
+        assert_eq!(
+            reply_status(listen(&mut server, 1, tcp, port, 2)),
+            5,
+            "port {port} phải InvalidArgument"
+        );
+    }
+    // backlog 0 ⇒ InvalidArgument; backlog lớn được kẹp về MAX_SYN_BACKLOG.
+    assert_eq!(
+        reply_status(listen(&mut server, 1, tcp, 8080, 0)),
+        5,
+        "backlog 0 ⇒ InvalidArgument"
+    );
+    assert_eq!(
+        listen(&mut server, 1, tcp, 8080, 99),
+        0,
+        "backlog lớn phải được kẹp, không lỗi"
+    );
+    match &server.session(0).expect("session tcp").tcp {
+        TcpResource::Listener(listener) => {
+            assert_eq!(
+                listener.config().backlog,
+                MAX_SYN_BACKLOG,
+                "backlog = min(MAX_SYN_BACKLOG)"
+            );
+        }
+        _ => panic!("listener"),
+    }
+    // Gọi listen lần hai trên cùng handle (đã Listening) ⇒ InvalidArgument (5).
+    assert_eq!(
+        reply_status(listen(&mut server, 1, tcp, 8081, 2)),
+        5,
+        "listen khi không còn Opened ⇒ InvalidArgument"
+    );
+    // accept trên phiên Opened/không phải listener ⇒ InvalidArgument; sai badge ⇒ 1.
+    assert_eq!(reply_status(accept(&mut server, 1, icmp)), 5);
+    assert_eq!(reply_status(accept(&mut server, 2, tcp)), 1);
+    // accept rỗng ⇒ OK 0 (non-blocking).
+    let empty = accept(&mut server, 1, tcp);
+    assert_eq!(reply_status(empty), 0);
+    assert_eq!(reply_value(empty), 0);
+    // Đóng listener ⇒ cổng được giải phóng; listen lại cùng cổng trên handle mới OK.
+    assert_eq!(reply_status(close(&mut server, 1, tcp)), 0);
+    let tcp2 = open(&mut server, 1, PROTO_TCP);
+    assert_eq!(
+        listen(&mut server, 1, tcp2, 8080, 2),
+        0,
+        "đóng listener trước phải giải phóng cổng"
+    );
+}
+
+// =============================================================================================
+// Ca 5 — demux: 4-tuple ưu tiên ServerConn, gói lạc ⇒ RST, gói rác bị bỏ an toàn
+// =============================================================================================
+
+#[test]
+fn demux_uu_tien_server_conn_va_goi_lac() {
+    println!("# listen 05: demux 4-tuple + gói lạc + gói rác");
+    let mut server = up_server();
+    let listener = open(&mut server, 3, PROTO_TCP);
+    assert_eq!(
+        listen(&mut server, 3, listener, u32::from(SERVER_PORT), 4),
+        0
+    );
+    let peer_iss = 0x7000_0000u32;
+    let server_iss = handshake(&mut server, 43_000, peer_iss);
+    let accepted = accept(&mut server, 3, listener);
+    assert_eq!(reply_status(accepted), 0);
+    let conn = reply_value(accepted);
+
+    // Dữ liệu trên 4-tuple đã accept phải tới ServerConn (và không tạo kết nối mới).
+    push(
+        &mut server,
+        &tcp_frame(
+            43_000,
+            SERVER_PORT,
+            peer_iss.wrapping_add(1),
+            server_iss.wrapping_add(1),
+            FLAG_ACK | FLAG_PSH,
+            4096,
+            b"abc",
+        ),
+    );
+    assert_eq!(pump_net(&mut server), 1);
+    let (status, data) = recv(&mut server, 3, conn, 8);
+    assert_eq!(status, 0);
+    assert_eq!(data, b"abc");
+
+    // Đóng conn phía server, 4-tuple cũ giờ là lạ ⇒ gói dữ liệu lạc nhận RST|ACK.
+    assert_eq!(reply_status(close(&mut server, 3, conn)), 0);
+    let before = server.stack().pump().sent().len();
+    push(
+        &mut server,
+        &tcp_frame(
+            43_000,
+            SERVER_PORT,
+            peer_iss.wrapping_add(1 + 3),
+            server_iss.wrapping_add(1),
+            FLAG_ACK | FLAG_PSH,
+            4096,
+            b"late",
+        ),
+    );
+    assert_eq!(pump_net(&mut server), 1);
+    let frames = tcp_sent(server.stack().pump(), before, SERVER_PORT, 43_000);
+    assert!(
+        frames
+            .iter()
+            .any(|(header, _)| header.flags == FLAG_RST | FLAG_ACK),
+        "gói lạc tới cổng listen ⇒ RST|ACK"
+    );
+
+    // Cùng 4-tuple với ISN mới: SYN mới được chấp nhận (listener còn sống).
+    push(
+        &mut server,
+        &tcp_frame(43_000, SERVER_PORT, 0x7100_0000, 0, FLAG_SYN, 4096, &[]),
+    );
+    assert_eq!(pump_net(&mut server), 1);
+    {
+        let session = server.session(0).expect("listener");
+        match &session.tcp {
+            TcpResource::Listener(tcp) => assert_eq!(tcp.pending(), 1),
+            _ => panic!("listener"),
+        }
+    }
+    let accepted = accept(&mut server, 3, listener);
+    assert_eq!(reply_status(accepted), 0);
+    assert!(reply_value(accepted) > 0);
+
+    // Gói rác/sai độ dài bị bỏ an toàn, không panic, không đổi bảng.
+    let live = server.live_sessions();
+    push(&mut server, &[0u8; 7]);
+    push(&mut server, &[0xffu8; 64]);
+    let _ = pump_net(&mut server);
+    assert_eq!(server.live_sessions(), live, "gói rác không đổi bảng phiên");
+}
+
+// =============================================================================================
+// Ca 6 — kích thước bảng phiên có biên (1 TcpServer + 3 ServerConn ≈ 5,6 KiB; không nới MAX_SESSIONS)
+// =============================================================================================
+
+#[test]
+fn bang_phien_co_bien_va_max_sessions_khong_doi() {
+    println!("# listen 06: biên bộ nhớ");
+    assert_eq!(MAX_SESSIONS, 4, "không nới MAX_SESSIONS=4");
+    let session = std::mem::size_of::<vifast_netsrv::Session>();
+    let server = std::mem::size_of::<SocketServer<FakePump>>();
+    println!("# listen 06: size_of Session={session} SocketServer={server}");
+    assert!(
+        session <= 3 * 1024,
+        "Session phải ≤ 3 KiB (enum TcpResource chỉ giữ một biến thể), đo được {session}"
+    );
+    assert!(
+        server <= 14 * 1024,
+        "SocketServer (4 ô phiên) phải ≤ 14 KiB, đo được {server}"
+    );
+}
