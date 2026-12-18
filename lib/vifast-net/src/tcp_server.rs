@@ -408,6 +408,7 @@ pub struct ServerConn {
     fin_acked: bool,
     peer_fin: bool,
     reset: bool,
+    rejected: bool,
     buf: [u8; RCV_BUF_CAP],
     head: u16,
     len: u16,
@@ -429,6 +430,7 @@ impl fmt::Debug for ServerConn {
             .field("peer_fin", &self.peer_fin)
             .field("fin_sent", &self.fin_sent)
             .field("reset", &self.reset)
+            .field("rejected", &self.rejected)
             .finish()
     }
 }
@@ -454,6 +456,7 @@ impl ServerConn {
             fin_acked: false,
             peer_fin: false,
             reset: false,
+            rejected: false,
             buf: [0u8; RCV_BUF_CAP],
             head: 0,
             len: 0,
@@ -550,6 +553,17 @@ impl ServerConn {
     /// `true` ⇔ kết nối bị peer huỷ bằng `RST`.
     pub const fn reset(&self) -> bool {
         self.reset
+    }
+
+    /// **`KT-853`** — `true` ⇔ conn đã bị đánh dấu từ chối (`mark_rejected`); `accept` phải bỏ.
+    pub const fn rejected(&self) -> bool {
+        self.rejected
+    }
+
+    /// **`KT-853`** — đánh dấu conn đã bị từ chối tầng trên (`503` + `FIN`) để
+    /// [`TcpServer::accept`] không bao giờ trả nó lại cho tầng trên.
+    pub fn mark_rejected(&mut self) {
+        self.rejected = true;
     }
 
     /// `true` ⇔ ta đã gửi `FIN`.
@@ -1089,15 +1103,22 @@ impl TcpServer {
     ///
     /// `None` nếu hàng chờ rỗng. Kết nối trả về đã có thể có sẵn payload (từ `ACK` thứ ba hoặc
     /// segment tới trước lúc `accept`) trong đệm nhận — xem [`ServerConn::recv`].
+    /// **`KT-853`** — conn đã bị đánh dấu từ chối (`ServerConn::mark_rejected`) bị loại khỏi hàng
+    /// và **không bao giờ** được trả; conn hợp lệ kế tiếp (FIFO) được xét tiếp.
     pub fn accept(&mut self) -> Option<ServerConn> {
-        let head = self.queue[0].take()?;
-        let mut i = 0;
-        while i + 1 < MAX_ACCEPT_QUEUE {
-            self.queue[i] = self.queue[i + 1].take();
-            i += 1;
+        loop {
+            let head = self.queue[0].take()?;
+            let mut i = 0;
+            while i + 1 < MAX_ACCEPT_QUEUE {
+                self.queue[i] = self.queue[i + 1].take();
+                i += 1;
+            }
+            if head.rejected() {
+                continue;
+            }
+            self.stats.accepted = self.stats.accepted.saturating_add(1);
+            return Some(head);
         }
-        self.stats.accepted = self.stats.accepted.saturating_add(1);
-        Some(head)
     }
 }
 
