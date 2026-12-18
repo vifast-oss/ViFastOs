@@ -5,7 +5,8 @@
 //! # Giao thức — 0 mở `.vidl` mới
 //!
 //! Sáu method `open/connect/send/recv/poll/close` đã có stub typed trong `vifast_idl::socket`
-//! (sinh từ `spec/`, `KT-345a`). Tệp này **không** định nghĩa lại số method/tham số: mọi lời gọi
+//! (sinh từ `spec/`, `KT-345a`). **`KT-844b`** (`DM-07` phần 2) append `listen` (id 6) + `accept`
+//! (id 7) — 6 id cũ giữ nguyên. Tệp này **không** định nghĩa lại số method/tham số: mọi lời gọi
 //! đi qua [`socket::decode`], reply đi qua đúng bộ mã hoá của stub; sai `label`/`arity` ⇒
 //! `InvalidArgument` (5) — không panic, không đọc `mr` ngoài phạm vi.
 //!
@@ -18,23 +19,44 @@
 //! | Method | `value` |
 //! |---|---|
 //! | `open` | `handle` (> 0) do server cấp; `0` = không cấp |
-//! | `connect`/`send`/`close` | `0` |
+//! | `connect`/`send`/`close`/`listen` | `0` |
 //! | `recv` | số byte đã ghi vào `buf`; `0` = peer đã đóng (FIN) |
+//! | `accept` | `new_handle` (> 0) của kết nối `Connected`; `0` = chưa có kết nối chờ |
 //! | `poll` | bitmask [`POLL_READABLE`]/[`POLL_WRITABLE`]/[`POLL_CLOSED`] |
 //!
 //! Không bịa số trạng thái mới: mọi `status != 0` là **mã có tên** trong bảng `[error]`, và test
 //! host đối chiếu từng mã với `vifast_abi::ERRORS` (đổi spec mà quên crate này ⇒ ĐỎ).
 //!
+//! # Non-blocking của `accept` (và `recv` phía server)
+//!
+//! `socket.vidl` **không** có mã `End`/`WouldBlock`. Quy ước sẵn có trong tệp này là nhánh `recv`
+//! ICMP khi chưa có reply: `pack_reply(status::OK, 0)` — "không có dữ liệu, không phải lỗi"
+//! (ghi rõ ở `recv`). `KT-844b` dùng **đúng** quy ước đó:
+//!
+//! * `accept(handle)` hàng chờ rỗng ⇒ `OK | (0 << 8)` (`value = 0` = chưa cấp handle, cùng nghĩa
+//!   "0 = không cấp" của `open`).
+//! * `recv` phía server-side: `n > 0` ⇒ `OK | (n << 8)`; `n == 0 && eof` ⇒ `OK | (0 << 8)` và phiên
+//!   sang [`SessionState::Closed`] (`poll` bật [`POLL_CLOSED`]); `n == 0 && !eof` ⇒ `OK | (0 << 8)`
+//!   nhưng phiên **vẫn** `Connected` (chưa có byte — caller dùng `poll` để phân biệt).
+//!
 //! # Phiên: `(badge, handle)` + bảng biên
 //!
 //! * Bảng [`MAX_SESSIONS`] ô, **không cấp phát**; đầy ⇒ `Busy` (14) — fail-closed, không đè ô.
+//!   Một ô là `TcpResource` (enum gắn thẻ, `Copy`) — chỉ giữ client `TcpConn`, marker listener,
+//!   **hoặc** chỉ số kho cho kết nối server-side. `TcpServer` (`KT-844a`, ≈ 2,4 KiB) và tối đa
+//!   [`MAX_SERVER_CONNS`] `ServerConn` (≈ 1,1 KiB/ô) nằm trong **kho cấp một lần** của
+//!   [`SocketServer`] (`Box` trên heap 8 KiB của `netsrv_qemu`, 0 cấp phát lại) — không đặt
+//!   ~5,6 KiB lên stack U-mode 32 KiB (đã đo tràn stack khi để inline trong từng ô).
+//!   Kho có **một** `TcpServer`: mô hình `1 Listening + ≤3 Connected` của `MAX_SESSIONS = 4`;
+//!   listener thứ hai (kể cả khác cổng) ⇒ `Busy` (14), đóng listener giải phóng kho + cổng.
 //! * `handle` do server cấp, **đơn điệu tăng**, không bao giờ `0`.
 //! * `handle` không tồn tại **hoặc** thuộc badge khác ⇒ **thống nhất** `InvalidCapability` (1)
 //!   — không lộ oracle "handle có tồn tại hay không" (`D2-242` nhóm 6A, cùng khuôn `KT-345b`).
 //! * `proto = 0` (ICMP/echo): `connect(ip)` chỉ resolve MAC; `send` phát **một** echo request
 //!   mang payload của client; `recv` chờ **đúng** reply đó rồi chép payload trả lại.
 //! * `proto = 1` (TCP): `connect` bắt tay thật qua [`crate::stack::Stack::tcp_connect`];
-//!   `send`/`recv`/`close` giữ đúng máy trạng thái của `vifast-net`.
+//!   `listen` tạo `TcpServer` passive-open trên `port`; `accept` lấy `ServerConn` đã Established
+//!   từ hàng chờ (non-blocking); `send`/`recv`/`close` giữ đúng máy trạng thái của `vifast-net`.
 //!
 //! # `buf` của `send`/`recv`
 //!
@@ -44,15 +66,24 @@
 
 #![forbid(unsafe_code)]
 
+use alloc::boxed::Box;
+
 use vifast_idl::socket::{self, Request};
-use vifast_net::addr::Ipv4Addr;
+use vifast_net::addr::{Ipv4Addr, MacAddr};
 use vifast_net::client::{LinkError, RetryBudget};
+use vifast_net::tcp::{TcpError, TcpHeader, DEFAULT_MSS};
 use vifast_net::tcp_client::{self, TcpConn, RCV_WINDOW};
+use vifast_net::tcp_server::{
+    ServerConfig, ServerConn, ServerState, TcpServer, MAX_SYN_BACKLOG, RCV_BUF_CAP,
+};
 
 use crate::stack::{IfConfig, PingReport, Pump, Stack, StackError, TcpParams, ICMP_MAX_PAYLOAD};
 
 /// Số phiên tối đa (biên cứng, không cấp phát): đầy ⇒ `Busy` (14), **không** ghi đè.
 pub const MAX_SESSIONS: usize = 4;
+
+/// Số kết nối server-side tối đa trong kho cấp một lần = `MAX_SESSIONS - 1` (một listener).
+pub const MAX_SERVER_CONNS: usize = MAX_SESSIONS - 1;
 
 /// `proto` của phiên ICMP/echo (`socket.vidl` ghi "0 = ICMP/echo, mức hiện có").
 pub const PROTO_ICMP: u32 = 0;
@@ -86,7 +117,7 @@ pub mod status {
     pub const INVALID_CAPABILITY: u32 = 1;
     /// `InvalidArgument` (5): `proto`/cổng/IP sai, `len` vượt sức chứa `buf`, `label`/`arity` sai.
     pub const INVALID_ARGUMENT: u32 = 5;
-    /// `Busy` (14): bảng phiên đầy.
+    /// `Busy` (14): bảng phiên đầy hoặc cổng listener đã có người nghe.
     pub const BUSY: u32 = 14;
     /// `Timeout` (16): một bước mạng hết hạn (DHCP/ARP/ICMP/TCP).
     pub const TIMEOUT: u32 = 16;
@@ -123,19 +154,49 @@ pub const fn stack_status(error: StackError) -> u32 {
     }
 }
 
+/// Ánh xạ [`TcpError`] của `vifast-net` → mã ABI có tên (**một chỗ**, không bịa số).
+const fn tcp_status(error: TcpError) -> u32 {
+    match error {
+        TcpError::NotEstablished | TcpError::BadState | TcpError::BadAck | TcpError::WrongPort => {
+            status::ILLEGAL_OPERATION
+        }
+        TcpError::ZeroWindow | TcpError::WindowTooSmall => status::BUSY,
+        _ => status::INVALID_ARGUMENT,
+    }
+}
+
 /// Trạng thái một ô phiên.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionState {
-    /// `open` đã cấp `handle`, chưa `connect`.
+    /// `open` đã cấp `handle`, chưa `connect`/`listen`.
     Opened,
-    /// Đã `connect` (ICMP resolve MAC xong / TCP bắt tay xong).
+    /// TCP `listen` đã thành công — phiên là listener passive-open.
+    Listening,
+    /// Đã `connect` (ICMP resolve MAC xong / TCP bắt tay xong) hoặc đã `accept` (server-side).
     Connected,
     /// Peer đã đóng (FIN/RST) hoặc lỗi đường dây — `recv` trả `0`, `poll` bật [`POLL_CLOSED`].
     Closed,
 }
 
-/// Một phiên `socket.vidl` — **mọi trường đọc được** (evidence/test), không có trạng thái ẩn.
+/// Tài nguyên TCP của một ô phiên — **một** biến thể tại một thời điểm.
+///
+/// `TcpServer`/`ServerConn` (≈ 2,4 KiB/1,1 KiB) **không** nằm trong từng ô phiên: chúng ở kho
+/// cấp một lần của [`SocketServer`] (`Box`, 0 cấp phát lại — xem [`SocketServer::with_timeouts`])
+/// để bảng phiên trên stack U-mode 32 KiB giữ nguyên kích thước cũ. Ô chỉ giữ chỉ số nhỏ.
 #[derive(Clone, Copy, Debug)]
+pub enum TcpResource {
+    /// Không có TCP (phiên ICMP hoặc TCP chưa `connect`/`listen`).
+    None,
+    /// Kết nối TCP phía client (`connect`).
+    Client(TcpConn),
+    /// Listener passive-open (`listen`, `KT-844b`) — `TcpServer` ở kho `listener_slot`.
+    Listener,
+    /// Kết nối phía server đã `accept` (`KT-844b`) — `ServerConn` ở kho `server_slots[index]`.
+    Server(usize),
+}
+
+/// Một phiên `socket.vidl` — **mọi trường đọc được** (evidence/test), không có trạng thái ẩn.
+#[derive(Debug)]
 pub struct Session {
     /// Badge/danh tính caller (tầng IPC cấp; host test truyền số).
     pub client: u64,
@@ -147,11 +208,11 @@ pub struct Session {
     pub flags: u32,
     /// Trạng thái phiên.
     pub state: SessionState,
-    /// IP đích đã `connect`.
+    /// IP đích đã `connect` (hoặc IP peer của kết nối `accept`).
     pub peer_ip: Ipv4Addr,
-    /// MAC đích đã resolve.
-    pub peer_mac: vifast_net::addr::MacAddr,
-    /// Cổng đích (TCP; ICMP giữ `0`).
+    /// MAC đích đã resolve (hoặc MAC peer học từ frame tới).
+    pub peer_mac: MacAddr,
+    /// Cổng đích (TCP client) / cổng peer (server-side); ICMP và listener giữ `0`.
     pub peer_port: u16,
     /// ICMP: `seq` của echo đang chờ reply.
     pub icmp_seq: u16,
@@ -159,14 +220,14 @@ pub struct Session {
     pub icmp_len: u8,
     /// ICMP: payload của echo đang chờ (reply phải chép **nguyên** — RFC 792).
     pub icmp_payload: [u8; ICMP_MAX_PAYLOAD],
-    /// TCP: kết nối đang mở (máy trạng thái của `vifast-net`).
-    pub tcp: Option<TcpConn>,
+    /// TCP: tài nguyên duy nhất của phiên (client / listener / kết nối server-side).
+    pub tcp: TcpResource,
     /// TCP: `true` ⇔ peer đã đóng/lỗi đã thấy — `recv` trả `0`, `poll` bật [`POLL_CLOSED`].
     pub tcp_closed: bool,
 }
 
 impl Session {
-    /// Phiên mới từ `open` (chưa `connect`).
+    /// Phiên mới từ `open` (chưa `connect`/`listen`).
     fn opened(client: u64, handle: u32, proto: u32, flags: u32) -> Self {
         Self {
             client,
@@ -175,12 +236,39 @@ impl Session {
             flags,
             state: SessionState::Opened,
             peer_ip: Ipv4Addr::UNSPECIFIED,
-            peer_mac: vifast_net::addr::MacAddr::ZERO,
+            peer_mac: MacAddr::ZERO,
             peer_port: 0,
             icmp_seq: vifast_net::icmp_client::ICMP_ECHO_SEQ,
             icmp_len: 0,
             icmp_payload: [0; ICMP_MAX_PAYLOAD],
-            tcp: None,
+            tcp: TcpResource::None,
+            tcp_closed: false,
+        }
+    }
+
+    /// Phiên server-side từ một `ServerConn` đã `accept` (cùng badge của listener).
+    fn server(
+        client: u64,
+        handle: u32,
+        flags: u32,
+        slot: usize,
+        peer_ip: Ipv4Addr,
+        peer_mac: MacAddr,
+        peer_port: u16,
+    ) -> Self {
+        Self {
+            client,
+            handle,
+            proto: PROTO_TCP,
+            flags,
+            state: SessionState::Connected,
+            peer_ip,
+            peer_mac,
+            peer_port,
+            icmp_seq: vifast_net::icmp_client::ICMP_ECHO_SEQ,
+            icmp_len: 0,
+            icmp_payload: [0; ICMP_MAX_PAYLOAD],
+            tcp: TcpResource::Server(slot),
             tcp_closed: false,
         }
     }
@@ -195,7 +283,7 @@ pub struct SocketStats {
     pub connected: u32,
     /// Số lần `send` thành công.
     pub sends: u32,
-    /// Số lần `recv` thành công (kể cả `0` byte = FIN).
+    /// Số lần `recv` thành công (kể cả `0` byte = FIN / chưa có dữ liệu non-blocking).
     pub recvs: u32,
     /// Số lần `close` (kể cả peer đã đóng trước).
     pub closed: u32,
@@ -203,6 +291,10 @@ pub struct SocketStats {
     pub refused: u32,
     /// Số lời gọi `poll`.
     pub polls: u32,
+    /// Số lần `listen` thành công (`KT-844b`).
+    pub listens: u32,
+    /// Số lần `accept` cấp được kết nối (`KT-844b`).
+    pub accepts: u32,
 }
 
 /// Server `socket.vidl` trên ngăn xếp [`Stack`].
@@ -212,10 +304,27 @@ pub struct SocketStats {
 pub struct SocketServer<P: Pump> {
     stack: Stack<P>,
     sessions: [Option<Session>; MAX_SESSIONS],
+    /// Kho `TcpServer` (tối đa **một** listener) — cấp một lần, dùng lại qua các `listen`.
+    listener_slot: Box<Option<TcpServer>>,
+    /// Kho `ServerConn` (`MAX_SESSIONS - 1` = 3 kết nối server-side) — cấp một lần.
+    server_slots: Box<[Option<ServerConn>; MAX_SERVER_CONNS]>,
     next_handle: u32,
     io_timeout: u64,
     arp_timeout: u64,
     stats: SocketStats,
+}
+
+/// Cấp **một lần** ô `TcpServer` trên heap (không `#[inline]` để tạm 2,4 KiB không chồng với
+/// các ô khác trong frame của `SocketServer::with_timeouts`).
+#[inline(never)]
+fn boxed_listener_slot() -> Box<Option<TcpServer>> {
+    Box::new(None)
+}
+
+/// Cấp **một lần** kho `ServerConn` (3 ô) trên heap — cùng lý do tránh stack 32 KiB.
+#[inline(never)]
+fn boxed_server_slots() -> Box<[Option<ServerConn>; MAX_SERVER_CONNS]> {
+    Box::new([const { None }; MAX_SERVER_CONNS])
 }
 
 impl<P: Pump> SocketServer<P> {
@@ -228,12 +337,38 @@ impl<P: Pump> SocketServer<P> {
     pub fn with_timeouts(pump: P, io_timeout: u64, arp_timeout: u64) -> Self {
         Self {
             stack: Stack::new(pump),
-            sessions: [None; MAX_SESSIONS],
+            sessions: [const { None }; MAX_SESSIONS],
+            listener_slot: boxed_listener_slot(),
+            server_slots: boxed_server_slots(),
             next_handle: 1,
             io_timeout,
             arp_timeout,
             stats: SocketStats::default(),
         }
+    }
+
+    /// Listener của phiên `index` (nếu phiên đang `Listening`).
+    pub fn listener_at(&self, index: usize) -> Option<&TcpServer> {
+        let session = self.sessions.get(index)?.as_ref()?;
+        if matches!(session.tcp, TcpResource::Listener) {
+            self.listener_slot.as_ref().as_ref()
+        } else {
+            None
+        }
+    }
+
+    /// Kết nối TCP phía server đã `accept` của phiên `index` (nếu có).
+    pub fn server_conn_at(&self, index: usize) -> Option<&ServerConn> {
+        let session = self.sessions.get(index)?.as_ref()?;
+        match session.tcp {
+            TcpResource::Server(slot) => self.server_conn_by_slot(slot),
+            _ => None,
+        }
+    }
+
+    /// `ServerConn` theo chỉ số kho (đọc).
+    fn server_conn_by_slot(&self, slot: usize) -> Option<&ServerConn> {
+        self.server_slots.get(slot).and_then(|entry| entry.as_ref())
     }
 
     /// Ngăn xếp bên dưới (đọc).
@@ -281,6 +416,22 @@ impl<P: Pump> SocketServer<P> {
         self.sessions.iter().filter(|slot| slot.is_some()).count()
     }
 
+    /// **Demux một lượt mạng tới** (`KT-844b`): dọn `SynReceived` hết hạn + nhận/định tuyến frame
+    /// TCP tới `ServerConn` đã accept trước, rồi `TcpServer` đúng cổng; trả số frame đã nhận.
+    ///
+    /// Vòng sự kiện của `netsrv` gọi hàm này mỗi lượt để listener/kết nối server-side tiến triển
+    /// cả khi lời gọi `socket.vidl` kế tiếp chưa tới. Frame lỗi/không thuộc phiên bị bỏ an toàn.
+    pub fn poll_network(&mut self) -> usize {
+        let Self {
+            stack,
+            sessions,
+            listener_slot,
+            server_slots,
+            ..
+        } = self;
+        stack.poll_tcp(sessions, listener_slot.as_mut(), &mut server_slots[..])
+    }
+
     /// **Cửa duy nhất** của `socket.vidl`: `label`/`length`/`MR0..MR3` + cap `buf` (nếu có).
     ///
     /// Trả `u32` theo quy ước [`pack_reply`]. Mọi đầu vào sai đều trả **mã ABI có tên** và
@@ -309,6 +460,12 @@ impl<P: Pump> SocketServer<P> {
             },
             Request::Poll { handle } => self.poll(client, handle),
             Request::Close { handle } => self.close(client, handle),
+            Request::Listen {
+                handle,
+                port,
+                backlog,
+            } => self.listen(client, handle, port, backlog),
+            Request::Accept { handle } => self.accept(client, handle),
         }
     }
 
@@ -343,6 +500,14 @@ impl<P: Pump> SocketServer<P> {
         None
     }
 
+    /// `true` ⇔ đã có listener sống trên `port` (trùng cổng ⇒ `Busy`).
+    fn port_in_use(&self, port: u16) -> bool {
+        self.listener_slot
+            .as_ref()
+            .as_ref()
+            .is_some_and(|server| server.port() == port)
+    }
+
     /// `open`: cấp `handle` mới cho badge `client`.
     fn open(&mut self, client: u64, proto: u32, flags: u32) -> u32 {
         if proto != PROTO_ICMP && proto != PROTO_TCP {
@@ -362,7 +527,7 @@ impl<P: Pump> SocketServer<P> {
         let Some(index) = self.find(client, handle) else {
             return self.refuse(status::INVALID_CAPABILITY);
         };
-        let Some(session) = self.sessions[index] else {
+        let Some(session) = self.sessions[index].as_ref() else {
             return self.refuse(status::INVALID_CAPABILITY);
         };
         if session.state != SessionState::Opened {
@@ -371,8 +536,9 @@ impl<P: Pump> SocketServer<P> {
         if ip == 0 || ip == u32::MAX {
             return self.refuse(status::INVALID_ARGUMENT);
         }
+        let proto = session.proto;
         let dst_ip = Ipv4Addr::from_u32_be(ip);
-        match session.proto {
+        match proto {
             PROTO_ICMP => {
                 // ICMP không có cổng — bỏ qua `port`, chỉ resolve MAC của đích.
                 match self.stack.resolve(dst_ip, self.arp_timeout) {
@@ -405,11 +571,12 @@ impl<P: Pump> SocketServer<P> {
                 };
                 match self.stack.tcp_connect(params) {
                     Ok(conn) => {
+                        let dst_mac = conn.config().dst_mac;
                         if let Some(slot) = self.sessions[index].as_mut() {
                             slot.peer_ip = dst_ip;
-                            slot.peer_mac = conn.config().dst_mac;
+                            slot.peer_mac = dst_mac;
                             slot.peer_port = port as u16;
-                            slot.tcp = Some(conn);
+                            slot.tcp = TcpResource::Client(conn);
                             slot.state = SessionState::Connected;
                         }
                         self.stats.connected = self.stats.connected.saturating_add(1);
@@ -420,6 +587,116 @@ impl<P: Pump> SocketServer<P> {
             }
             _ => self.refuse(status::INVALID_ARGUMENT),
         }
+    }
+
+    /// `listen`: biến phiên TCP đang `Opened` thành listener passive-open trên `port`.
+    ///
+    /// Validate: `proto == TCP`, `state == Opened`, `1..=65535` cho `port`, `backlog >= 1`
+    /// (kẹp về [`MAX_SYN_BACKLOG`]); trùng cổng giữa các listener ⇒ `Busy` (14); chưa có lease
+    /// (`bring_up`) ⇒ `IllegalOperation` (17). Thành công ⇒ `OK | (0 << 8)`.
+    fn listen(&mut self, client: u64, handle: u32, port: u32, backlog: u32) -> u32 {
+        let Some(index) = self.find(client, handle) else {
+            return self.refuse(status::INVALID_CAPABILITY);
+        };
+        let Some(session) = self.sessions[index].as_ref() else {
+            return self.refuse(status::INVALID_CAPABILITY);
+        };
+        if session.proto != PROTO_TCP || session.state != SessionState::Opened {
+            return self.refuse(status::INVALID_ARGUMENT);
+        }
+        if port == 0 || port > u32::from(u16::MAX) || backlog == 0 {
+            return self.refuse(status::INVALID_ARGUMENT);
+        }
+        let port16 = port as u16;
+        // Kho chỉ có **một** `TcpServer` (mô hình 1 Listening + ≤3 Connected của
+        // `MAX_SESSIONS = 4`): trùng cổng — hoặc đã có listener khác — đều `Busy` (14).
+        if self.port_in_use(port16) || self.listener_slot.as_ref().as_ref().is_some() {
+            return self.refuse(status::BUSY);
+        }
+        let Ok(ifconfig) = self.stack.ifconfig() else {
+            return self.refuse(status::ILLEGAL_OPERATION);
+        };
+        // `syn_timeout` phải > 0 với `ServerConfig::validate` (host test có thể đặt io_timeout=0).
+        let syn_timeout = if self.io_timeout == 0 {
+            1
+        } else {
+            self.io_timeout
+        };
+        let config = ServerConfig {
+            our_ip: ifconfig.ip,
+            port: port16,
+            backlog: backlog.min(MAX_SYN_BACKLOG as u32) as usize,
+            rcv_window: RCV_BUF_CAP as u16,
+            max_payload: DEFAULT_MSS,
+            syn_timeout,
+            seed: self.initial_seq_for(handle) ^ port ^ ifconfig.ip.to_u32_be(),
+        };
+        let Ok(listener) = TcpServer::new(config) else {
+            return self.refuse(status::INVALID_ARGUMENT);
+        };
+        *self.listener_slot = Some(listener);
+        if let Some(slot) = self.sessions[index].as_mut() {
+            slot.tcp = TcpResource::Listener;
+            slot.state = SessionState::Listening;
+            slot.tcp_closed = false;
+        }
+        self.stats.listens = self.stats.listens.saturating_add(1);
+        pack_reply(status::OK, 0)
+    }
+
+    /// `accept`: lấy kết nối `Established` đầu tiên của listener (**non-blocking**).
+    ///
+    /// Kiểm ô phiên trống **trước** khi pop khỏi hàng chờ (bảng đầy ⇒ `Busy` (14), kết nối còn
+    /// nguyên). Hàng chờ rỗng ⇒ `OK | (0 << 8)` (quy ước non-blocking của `recv`, xem đầu tệp).
+    fn accept(&mut self, client: u64, handle: u32) -> u32 {
+        let Some(index) = self.find(client, handle) else {
+            return self.refuse(status::INVALID_CAPABILITY);
+        };
+        let (proto, flags, state) = match self.sessions[index].as_ref() {
+            Some(session) => (session.proto, session.flags, session.state),
+            None => return self.refuse(status::INVALID_CAPABILITY),
+        };
+        if proto != PROTO_TCP || state != SessionState::Listening {
+            return self.refuse(status::INVALID_ARGUMENT);
+        }
+        // Kiểm ô trống TRƯỚC khi pop: bảng đầy ⇒ Busy, không mất kết nối đang chờ.
+        let Some(free) = self.sessions.iter().position(|slot| slot.is_none()) else {
+            return self.refuse(status::BUSY);
+        };
+        // Cùng lý do, kho kết nối server-side phải còn ô trống **trước** khi pop.
+        let Some(server_slot) = self.server_slots.iter().position(|slot| slot.is_none()) else {
+            return self.refuse(status::BUSY);
+        };
+        let accepted = match self.listener_slot.as_mut().as_mut() {
+            Some(listener) => listener.accept(),
+            None => None,
+        };
+        let Some(conn) = accepted else {
+            // Hàng chờ rỗng — không phải lỗi (cùng quy ước nhánh `recv` ICMP chưa có reply).
+            return pack_reply(status::OK, 0);
+        };
+        let peer_ip = conn.remote_ip();
+        let peer_port = conn.remote_port();
+        let peer_mac = match self.stack.mac_for(peer_ip) {
+            Some(mac) => mac,
+            None => match self.stack.resolve(peer_ip, self.arp_timeout) {
+                Ok(mac) => mac,
+                Err(_) => MacAddr::ZERO,
+            },
+        };
+        let new_handle = self.alloc_handle();
+        self.server_slots[server_slot] = Some(conn);
+        self.sessions[free] = Some(Session::server(
+            client,
+            new_handle,
+            flags,
+            server_slot,
+            peer_ip,
+            peer_mac,
+            peer_port,
+        ));
+        self.stats.accepts = self.stats.accepts.saturating_add(1);
+        pack_reply(status::OK, new_handle)
     }
 
     /// Cổng nguồn TCP **tất định** của phiên (chưa có RNG — cùng lý do của `vifast-net`).
@@ -446,42 +723,34 @@ impl<P: Pump> SocketServer<P> {
         }
     }
 
-    /// `send`: ICMP echo request / TCP segment.
+    /// `send`: ICMP echo request / TCP segment (client `TcpConn` hoặc server-side `ServerConn`).
     fn send(&mut self, client: u64, handle: u32, len: u32, buf: &[u8]) -> u32 {
         let Some(index) = self.find(client, handle) else {
             return self.refuse(status::INVALID_CAPABILITY);
         };
-        let Some(session) = self.sessions[index] else {
+        let Some(session) = self.sessions[index].as_ref() else {
             return self.refuse(status::INVALID_CAPABILITY);
         };
-        if session.state != SessionState::Connected {
-            return self.refuse(status::ILLEGAL_OPERATION);
-        }
+        let proto = session.proto;
+        let state = session.state;
         let len = len as usize;
         if len > buf.len() {
             return self.refuse(status::INVALID_ARGUMENT);
         }
-        // Trần payload: ICMP có trần cố định; TCP có MSS của chính kết nối.
-        let cap = match session.proto {
-            PROTO_ICMP => ICMP_MAX_PAYLOAD,
-            PROTO_TCP => match session.tcp {
-                Some(conn) => conn.config().max_payload,
-                None => return self.refuse(status::ILLEGAL_OPERATION),
-            },
-            _ => return self.refuse(status::INVALID_ARGUMENT),
-        };
-        if len > cap {
-            return self.refuse(status::INVALID_ARGUMENT);
-        }
-        match session.proto {
+        match proto {
             PROTO_ICMP => {
+                if state != SessionState::Connected {
+                    return self.refuse(status::ILLEGAL_OPERATION);
+                }
+                if len > ICMP_MAX_PAYLOAD {
+                    return self.refuse(status::INVALID_ARGUMENT);
+                }
+                let (peer_ip, seq) = (session.peer_ip, session.icmp_seq);
                 let payload = &buf[..len];
-                match self.stack.icmp_send(
-                    session.peer_ip,
-                    session.icmp_seq,
-                    payload,
-                    self.arp_timeout,
-                ) {
+                match self
+                    .stack
+                    .icmp_send(peer_ip, seq, payload, self.arp_timeout)
+                {
                     Ok(_) => {
                         if let Some(slot) = self.sessions[index].as_mut() {
                             slot.icmp_len = len as u8;
@@ -495,25 +764,73 @@ impl<P: Pump> SocketServer<P> {
                 }
             }
             PROTO_TCP => {
-                let Some(mut conn) = session.tcp else {
-                    return self.refuse(status::ILLEGAL_OPERATION);
-                };
-                match self.stack.tcp_send(&mut conn, &buf[..len], self.io_timeout) {
-                    Ok(_) => {
-                        if let Some(slot) = self.sessions[index].as_mut() {
-                            slot.tcp = Some(conn);
+                match session.tcp {
+                    TcpResource::Client(_) => {
+                        if state != SessionState::Connected {
+                            return self.refuse(status::ILLEGAL_OPERATION);
                         }
-                        self.stats.sends = self.stats.sends.saturating_add(1);
-                        pack_reply(status::OK, 0)
-                    }
-                    Err(error) => {
-                        if let Some(slot) = self.sessions[index].as_mut() {
-                            slot.tcp = Some(conn);
-                            slot.state = SessionState::Closed;
-                            slot.tcp_closed = true;
+                        let Some(slot) = self.sessions[index].as_mut() else {
+                            return self.refuse(status::INVALID_CAPABILITY);
+                        };
+                        let TcpResource::Client(mut conn) = slot.tcp else {
+                            return self.refuse(status::ILLEGAL_OPERATION);
+                        };
+                        if len > conn.config().max_payload {
+                            return self.refuse(status::INVALID_ARGUMENT);
                         }
-                        self.refuse(stack_status(error))
+                        let outcome = self.stack.tcp_send(&mut conn, &buf[..len], self.io_timeout);
+                        if let Some(slot) = self.sessions[index].as_mut() {
+                            slot.tcp = TcpResource::Client(conn);
+                        }
+                        match outcome {
+                            Ok(_) => {
+                                self.stats.sends = self.stats.sends.saturating_add(1);
+                                pack_reply(status::OK, 0)
+                            }
+                            Err(error) => {
+                                // Giữ nguyên hành vi cũ của nhánh client: lỗi đường dây ⇒ Closed.
+                                if let Some(slot) = self.sessions[index].as_mut() {
+                                    slot.state = SessionState::Closed;
+                                    slot.tcp_closed = true;
+                                }
+                                self.refuse(stack_status(error))
+                            }
+                        }
                     }
+                    TcpResource::Server(server_slot) => {
+                        // Server-side: `ServerConn::send` quyết định theo trạng thái (kể cả
+                        // `CloseWait` sau FIN của peer) — không chặn bởi `SessionState`.
+                        let (peer_ip, peer_mac) = match self.sessions[index].as_ref() {
+                            Some(slot) => (slot.peer_ip, slot.peer_mac),
+                            None => return self.refuse(status::INVALID_CAPABILITY),
+                        };
+                        let Some(conn) = self.server_slots[server_slot].as_mut() else {
+                            return self.refuse(status::ILLEGAL_OPERATION);
+                        };
+                        if len > conn.max_payload() {
+                            return self.refuse(status::INVALID_ARGUMENT);
+                        }
+                        let outcome: Result<(), u32> = match conn.send(&buf[..len]) {
+                            Ok(header) => match self.stack.send_tcp_header(
+                                peer_ip,
+                                peer_mac,
+                                &header,
+                                &buf[..len],
+                            ) {
+                                Ok(()) => Ok(()),
+                                Err(error) => Err(stack_status(error)),
+                            },
+                            Err(error) => Err(tcp_status(error)),
+                        };
+                        match outcome {
+                            Ok(()) => {
+                                self.stats.sends = self.stats.sends.saturating_add(1);
+                                pack_reply(status::OK, 0)
+                            }
+                            Err(code) => self.refuse(code),
+                        }
+                    }
+                    _ => self.refuse(status::ILLEGAL_OPERATION),
                 }
             }
             _ => self.refuse(status::INVALID_ARGUMENT),
@@ -521,18 +838,24 @@ impl<P: Pump> SocketServer<P> {
     }
 
     /// `recv`: ICMP chờ reply của echo vừa gửi / TCP nhận tối đa `len` byte vào `buf`.
+    ///
+    /// Với kết nối server-side (`KT-844b`) đọc là **non-blocking** trên đệm của `ServerConn`:
+    /// `n > 0` ⇒ `OK | (n << 8)`; `n == 0 && is_eof()` ⇒ phiên `Closed`, `OK | 0`;
+    /// `n == 0 && !eof` ⇒ `OK | 0` nhưng phiên vẫn `Connected` (chưa có byte). Đọc làm mở lại
+    /// cửa sổ nhận ⇒ gửi `window_update()` để peer biết có thể gửi tiếp.
     fn recv(&mut self, client: u64, handle: u32, len: u32, buf: &mut [u8]) -> u32 {
         let Some(index) = self.find(client, handle) else {
             return self.refuse(status::INVALID_CAPABILITY);
         };
-        let Some(session) = self.sessions[index] else {
+        let Some(session) = self.sessions[index].as_ref() else {
             return self.refuse(status::INVALID_CAPABILITY);
         };
         let len = len as usize;
         if len > buf.len() {
             return self.refuse(status::INVALID_ARGUMENT);
         }
-        match session.proto {
+        let proto = session.proto;
+        match proto {
             PROTO_ICMP => {
                 if session.icmp_len == 0 {
                     // Không có echo nào đang chờ ⇒ không có dữ liệu (không phải lỗi).
@@ -546,9 +869,10 @@ impl<P: Pump> SocketServer<P> {
                     ip: session.peer_ip,
                     mac: session.peer_mac,
                 };
+                let seq = session.icmp_seq;
                 match self.stack.icmp_recv(
                     pair,
-                    session.icmp_seq,
+                    seq,
                     &payload[..n],
                     &mut buf[..len],
                     self.io_timeout,
@@ -563,40 +887,86 @@ impl<P: Pump> SocketServer<P> {
                     Err(error) => self.refuse(stack_status(error)),
                 }
             }
-            PROTO_TCP => {
-                let Some(mut conn) = session.tcp else {
-                    return self.refuse(status::ILLEGAL_OPERATION);
-                };
-                match self
-                    .stack
-                    .tcp_recv(&mut conn, &mut buf[..len], self.io_timeout)
-                {
-                    Ok(0) => {
-                        if let Some(slot) = self.sessions[index].as_mut() {
-                            slot.tcp = Some(conn);
-                            slot.state = SessionState::Closed;
-                            slot.tcp_closed = true;
-                        }
-                        self.stats.recvs = self.stats.recvs.saturating_add(1);
-                        pack_reply(status::OK, 0)
+            PROTO_TCP => match session.tcp {
+                TcpResource::Client(_) => {
+                    // Nhánh client giữ nguyên hành vi cũ (blocking có trần `io_timeout`).
+                    let Some(slot) = self.sessions[index].as_mut() else {
+                        return self.refuse(status::INVALID_CAPABILITY);
+                    };
+                    let TcpResource::Client(mut conn) = slot.tcp else {
+                        return self.refuse(status::ILLEGAL_OPERATION);
+                    };
+                    let outcome = self
+                        .stack
+                        .tcp_recv(&mut conn, &mut buf[..len], self.io_timeout);
+                    if let Some(slot) = self.sessions[index].as_mut() {
+                        slot.tcp = TcpResource::Client(conn);
                     }
-                    Ok(got) => {
-                        if let Some(slot) = self.sessions[index].as_mut() {
-                            slot.tcp = Some(conn);
+                    match outcome {
+                        Ok(0) => {
+                            if let Some(slot) = self.sessions[index].as_mut() {
+                                slot.state = SessionState::Closed;
+                                slot.tcp_closed = true;
+                            }
+                            self.stats.recvs = self.stats.recvs.saturating_add(1);
+                            pack_reply(status::OK, 0)
                         }
-                        self.stats.recvs = self.stats.recvs.saturating_add(1);
-                        pack_reply(status::OK, got as u32)
-                    }
-                    Err(error) => {
-                        if let Some(slot) = self.sessions[index].as_mut() {
-                            slot.tcp = Some(conn);
-                            slot.state = SessionState::Closed;
-                            slot.tcp_closed = true;
+                        Ok(got) => {
+                            self.stats.recvs = self.stats.recvs.saturating_add(1);
+                            pack_reply(status::OK, got as u32)
                         }
-                        self.refuse(stack_status(error))
+                        Err(error) => {
+                            if let Some(slot) = self.sessions[index].as_mut() {
+                                slot.state = SessionState::Closed;
+                                slot.tcp_closed = true;
+                            }
+                            self.refuse(stack_status(error))
+                        }
                     }
                 }
-            }
+                TcpResource::Server(server_slot) => {
+                    // Kết nối server-side: đọc đệm `ServerConn` (non-blocking).
+                    let (peer_ip, peer_mac) = match self.sessions[index].as_ref() {
+                        Some(slot) => (slot.peer_ip, slot.peer_mac),
+                        None => return self.refuse(status::INVALID_CAPABILITY),
+                    };
+                    let mut window_update: Option<TcpHeader> = None;
+                    let (got, closed) = {
+                        let Some(conn) = self.server_slots[server_slot].as_mut() else {
+                            return self.refuse(status::ILLEGAL_OPERATION);
+                        };
+                        let before = conn.advertised_window();
+                        let got = conn.recv(&mut buf[..len]);
+                        let eof = conn.is_eof();
+                        let closed = eof || conn.reset() || conn.state() == ServerState::Closed;
+                        if got > 0 && conn.advertised_window() > before {
+                            // Đọc giải phóng đệm ⇒ quảng bá lại cửa sổ cho peer gửi tiếp.
+                            window_update = Some(conn.window_update());
+                        }
+                        (got, closed)
+                    };
+                    if closed {
+                        if let Some(slot) = self.sessions[index].as_mut() {
+                            slot.state = SessionState::Closed;
+                            slot.tcp_closed = true;
+                        }
+                    }
+                    if let Some(header) = window_update {
+                        let _ = self.stack.send_tcp_header(peer_ip, peer_mac, &header, &[]);
+                    }
+                    self.stats.recvs = self.stats.recvs.saturating_add(1);
+                    if got > 0 {
+                        pack_reply(status::OK, got as u32)
+                    } else if closed {
+                        // `n == 0 && eof` (hoặc RST): phiên đã `Closed` ở trên, trả 0.
+                        pack_reply(status::OK, 0)
+                    } else {
+                        // `n == 0 && !eof`: chưa có byte — không phải lỗi (non-blocking).
+                        pack_reply(status::OK, 0)
+                    }
+                }
+                _ => self.refuse(status::ILLEGAL_OPERATION),
+            },
             _ => self.refuse(status::INVALID_ARGUMENT),
         }
     }
@@ -606,17 +976,50 @@ impl<P: Pump> SocketServer<P> {
         let Some(index) = self.find(client, handle) else {
             return self.refuse(status::INVALID_CAPABILITY);
         };
-        let Some(session) = self.sessions[index] else {
+        let Some(session) = self.sessions[index].as_ref() else {
             return self.refuse(status::INVALID_CAPABILITY);
         };
-        self.stats.polls = self.stats.polls.saturating_add(1);
         let mut mask = 0u32;
         match session.state {
             SessionState::Connected => {
                 if session.tcp_closed {
                     mask |= POLL_CLOSED;
                 } else {
-                    mask |= POLL_READABLE | POLL_WRITABLE;
+                    match &session.tcp {
+                        TcpResource::Server(server_slot) => {
+                            if let Some(conn) = self
+                                .server_slots
+                                .get(*server_slot)
+                                .and_then(|slot| slot.as_ref())
+                            {
+                                if conn.reset() || conn.state() == ServerState::Closed {
+                                    mask |= POLL_CLOSED;
+                                } else {
+                                    if conn.buffered() > 0 || conn.is_eof() {
+                                        mask |= POLL_READABLE;
+                                    }
+                                    if matches!(
+                                        conn.state(),
+                                        ServerState::Established | ServerState::CloseWait
+                                    ) {
+                                        mask |= POLL_WRITABLE;
+                                    }
+                                }
+                            }
+                        }
+                        _ => mask |= POLL_READABLE | POLL_WRITABLE,
+                    }
+                }
+            }
+            SessionState::Listening => {
+                if matches!(session.tcp, TcpResource::Listener)
+                    && self
+                        .listener_slot
+                        .as_ref()
+                        .as_ref()
+                        .is_some_and(|listener| listener.pending() > 0)
+                {
+                    mask |= POLL_READABLE;
                 }
             }
             SessionState::Closed => mask |= POLL_CLOSED,
@@ -625,23 +1028,57 @@ impl<P: Pump> SocketServer<P> {
         if session.proto == PROTO_ICMP && session.icmp_len > 0 {
             mask |= POLL_READABLE;
         }
+        self.stats.polls = self.stats.polls.saturating_add(1);
         pack_reply(status::OK, mask)
     }
 
-    /// `close`: đóng TCP (FIN) rồi giải phóng ô phiên — `handle` hết hiệu lực ngay.
+    /// `close`: đóng TCP (FIN) / drop listener rồi giải phóng ô phiên — `handle` hết hiệu lực ngay.
     fn close(&mut self, client: u64, handle: u32) -> u32 {
         let Some(index) = self.find(client, handle) else {
             return self.refuse(status::INVALID_CAPABILITY);
         };
-        let Some(mut session) = self.sessions[index].take() else {
+        let Some(session) = self.sessions[index].take() else {
             return self.refuse(status::INVALID_CAPABILITY);
         };
         let mut result = status::OK;
         if session.proto == PROTO_TCP {
-            if let Some(mut conn) = session.tcp.take() {
-                if let Err(error) = self.stack.tcp_close(&mut conn, self.io_timeout) {
-                    result = stack_status(error);
+            match session.tcp {
+                TcpResource::Client(mut conn) => {
+                    if let Err(error) = self.stack.tcp_close(&mut conn, self.io_timeout) {
+                        result = stack_status(error);
+                    }
                 }
+                TcpResource::Server(server_slot) => {
+                    let Some(mut conn) = self.server_slots[server_slot].take() else {
+                        result = status::ILLEGAL_OPERATION;
+                        self.stats.closed = self.stats.closed.saturating_add(1);
+                        return self.refuse(result);
+                    };
+                    // Gửi FIN nếu còn gửi được (Established/CloseWait); đã đóng ⇒ không gửi lại.
+                    if matches!(
+                        conn.state(),
+                        ServerState::Established | ServerState::CloseWait
+                    ) {
+                        match conn.close() {
+                            Ok(header) => {
+                                if let Err(error) = self.stack.send_tcp_header(
+                                    session.peer_ip,
+                                    session.peer_mac,
+                                    &header,
+                                    &[],
+                                ) {
+                                    result = stack_status(error);
+                                }
+                            }
+                            Err(error) => result = tcp_status(error),
+                        }
+                    }
+                }
+                // Listener: drop `TcpServer` — giải phóng cổng + hàng chờ (SYN/accept) ngay.
+                TcpResource::Listener => {
+                    *self.listener_slot = None;
+                }
+                TcpResource::None => {}
             }
         }
         self.stats.closed = self.stats.closed.saturating_add(1);
