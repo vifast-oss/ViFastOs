@@ -1834,8 +1834,8 @@ mod tests {
     }
 
     /// **`KT-843`** (`DM-06`) — `poll_files_generation`: gen không đổi ⇒ `None` + **0** `list_root`
-    /// + 0 mutation/Upsert; ghi đè cùng kích thước ⇒ `Some(gen)` nhưng danh sách không đổi nên
-    /// 0 mutation; tạo tệp mới ⇒ cây Files có thêm mục + Web nhận khung (`seq` tăng).
+    /// và 0 mutation/Upsert; ghi đè cùng kích thước ⇒ `Some(gen)` nhưng danh sách không đổi nên
+    /// không mutation; tạo tệp mới ⇒ cây Files có thêm mục + Web nhận khung (`seq` tăng).
     #[test]
     fn kt843_poll_chi_refresh_khi_generation_doi() {
         use alloc::rc::Rc;

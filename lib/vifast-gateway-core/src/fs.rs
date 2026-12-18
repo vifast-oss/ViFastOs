@@ -564,15 +564,12 @@ impl<B: FsVidl> FilesService<B> {
 
         // Lượt 2: dựng đường dẫn trong chính `entry.path` (tái dùng capacity) + `open`/`stat`.
         let base = path.trim_end_matches('/');
-        for index in 0..count {
-            {
-                let entry = &mut out[index];
-                entry.path.clear();
-                entry.path.push_str(base);
-                entry.path.push('/');
-                entry.path.push_str(&entry.name);
-            }
-            let fd = self.open_fd(&out[index].path, false)?;
+        for entry in out.iter_mut().take(count) {
+            entry.path.clear();
+            entry.path.push_str(base);
+            entry.path.push('/');
+            entry.path.push_str(&entry.name);
+            let fd = self.open_fd(&entry.path, false)?;
             let stat = match self.stat_fd(fd) {
                 Ok(stat) => stat,
                 Err(error) => {
@@ -581,9 +578,9 @@ impl<B: FsVidl> FilesService<B> {
                 }
             };
             self.close_quiet(fd);
-            out[index].kind = stat.kind;
-            out[index].size = stat.size;
-            out[index].ino = stat.ino;
+            entry.kind = stat.kind;
+            entry.size = stat.size;
+            entry.ino = stat.ino;
         }
         Ok(())
     }
