@@ -835,6 +835,10 @@ fn rt_main() {
         let mut unmapped = 0u64;
         let mut cap_bad = 0u64;
         loop {
+            // **`KT-844b`** — demux TCP tới (`ServerConn`/`TcpServer` + `tick`) mỗi vòng để
+            // `listen`/`accept`/`send`/`recv` của client U-mode (shell) tiến triển khi vòng IPC
+            // chưa có request mới; `timeout = 0` nên không chặn vòng phục vụ.
+            let _ = server.poll_network();
             if let Ok((raw, mr)) = recv_msg(NET_SLOT_REQ) {
                 note_received(raw);
                 let caps = read_received_caps();

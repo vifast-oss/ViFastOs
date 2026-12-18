@@ -203,7 +203,12 @@ if mode == "seq":
 elif mode == "conc":
     socks = []
     for i in range(count):
-        s = socket.create_connection((host, port), timeout=15)
+        print(f"connect {i} ...", flush=True)
+        try:
+            s = socket.create_connection((host, port), timeout=15)
+        except OSError as exc:
+            print(f"FAIL conc connect {i}: {exc}", flush=True)
+            sys.exit(1)
         socks.append(s)
     # Cả hai đã bắt tay xong trước khi byte dữ liệu đầu tiên được gửi ⇒ kết nối thứ hai nằm
     # trong hàng chờ `accept` (backlog) khi kết nối đầu được shell phục vụ.
