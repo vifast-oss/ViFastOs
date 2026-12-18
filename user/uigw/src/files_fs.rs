@@ -493,6 +493,9 @@ mod tests {
             .map(|item| (item.name.as_ptr() as usize, item.name.capacity()))
             .collect();
         after.sort_unstable();
-        assert_eq!(after, names, "String tên tệp phải tái dùng (cùng bộ cấp phát)");
+        assert_eq!(
+            after, names,
+            "String tên tệp phải tái dùng (cùng bộ cấp phát)"
+        );
     }
 }

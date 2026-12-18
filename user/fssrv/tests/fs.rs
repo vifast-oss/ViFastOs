@@ -831,7 +831,11 @@ fn kt843_generation_counter_tang_dung_dot_bien_va_tru_audit() {
     write_all(&mut server, 1, audit, 0, b"secret");
     assert_eq!(server.generation(), g, "ghi /audit.log không tăng");
     write_all(&mut server, 1, audit, 0, b"SECRET");
-    assert_eq!(server.generation(), g, "ghi đè cùng kích thước /audit.log không tăng");
+    assert_eq!(
+        server.generation(),
+        g,
+        "ghi đè cùng kích thước /audit.log không tăng"
+    );
     assert_eq!(ok_value(server.sync(1, audit)), 0);
     assert_eq!(ok_value(server.close(1, audit)), 0);
     let audit_again = open(&mut server, 1, b"/audit.log");
@@ -861,12 +865,9 @@ fn kt843_method_generation_qua_wire_va_tang_sau_dot_bien() {
         &mr,
         None,
     );
-    let generation = fs::decode_generation_reply(
-        wire_label(reply_info),
-        wire_length(reply_info),
-        &reply_mr,
-    )
-    .expect("reply generation (u64)");
+    let generation =
+        fs::decode_generation_reply(wire_label(reply_info), wire_length(reply_info), &reply_mr)
+            .expect("reply generation (u64)");
     assert_eq!(generation, 1);
 
     // Tạo tệp qua dây (`open` O_CREAT) ⇒ generation +1 qua lần gọi sau.
@@ -879,9 +880,12 @@ fn kt843_method_generation_qua_wire_va_tang_sau_dot_bien() {
         &open_mr,
         None,
     );
-    let opened =
-        fs::decode_open_reply(wire_label(open_reply), wire_length(open_reply), &open_reply_mr)
-            .expect("reply open");
+    let opened = fs::decode_open_reply(
+        wire_label(open_reply),
+        wire_length(open_reply),
+        &open_reply_mr,
+    )
+    .expect("reply open");
     assert_eq!(status::status(opened), OK);
     let (reply_info, reply_mr) = handle(
         &mut server,
@@ -891,11 +895,8 @@ fn kt843_method_generation_qua_wire_va_tang_sau_dot_bien() {
         &mr,
         None,
     );
-    let generation = fs::decode_generation_reply(
-        wire_label(reply_info),
-        wire_length(reply_info),
-        &reply_mr,
-    )
-    .expect("reply generation (u64)");
+    let generation =
+        fs::decode_generation_reply(wire_label(reply_info), wire_length(reply_info), &reply_mr)
+            .expect("reply generation (u64)");
     assert_eq!(generation, 2, "open tạo tệp qua dây ⇒ generation tăng");
 }

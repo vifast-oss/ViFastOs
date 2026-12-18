@@ -430,7 +430,10 @@ mod tests {
         // `generation` (KT-843): request 0 MR, reply `u64` ở MR0 (`length = 1`).
         let (info, mr) = fs::encode_generation();
         assert_eq!((info >> fs::INFO_LENGTH_SHIFT) & 0x7F, 0);
-        assert_eq!(fs::decode(fs::METHOD_GENERATION, 0, &mr), Some(fs::Request::Generation));
+        assert_eq!(
+            fs::decode(fs::METHOD_GENERATION, 0, &mr),
+            Some(fs::Request::Generation)
+        );
         let (info, mr) = fs::encode_generation_reply(0x1234_5678_9ABC_DEF0);
         assert_eq!((info >> fs::INFO_LENGTH_SHIFT) & 0x7F, 1);
         assert_eq!(

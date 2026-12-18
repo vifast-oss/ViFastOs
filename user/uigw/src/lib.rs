@@ -1867,7 +1867,11 @@ mod tests {
         state.borrow_mut().entries[0].1 = b"HELLO".to_vec();
         state.borrow_mut().generation += 1;
         assert_eq!(d.poll_files_generation(), Some(2));
-        assert_eq!(state.borrow().lists, lists0 + 1, "gen đổi ⇒ đúng 1 lượt list");
+        assert_eq!(
+            state.borrow().lists,
+            lists0 + 1,
+            "gen đổi ⇒ đúng 1 lượt list"
+        );
         assert_eq!(d.file_count(), 2);
         assert_eq!(d.seq(), seq0, "danh sách không đổi ⇒ 0 Upsert");
         assert!(d.drain_out().is_empty());
@@ -1881,7 +1885,10 @@ mod tests {
         assert_eq!(d.poll_files_generation(), Some(3));
         assert_eq!(state.borrow().lists, lists0 + 2);
         assert_eq!(d.file_count(), 3);
-        assert!(d.find_file_index(2).is_some(), "watch.txt phải vào panel Files");
+        assert!(
+            d.find_file_index(2).is_some(),
+            "watch.txt phải vào panel Files"
+        );
         assert!(d.seq() > seq0, "Web nhận Upsert/Remove qua gateway");
         assert!(!d.drain_out().is_empty(), "có khung COBS cho Web");
 

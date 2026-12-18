@@ -1020,11 +1020,7 @@ impl Desktop {
             || self.pending_printed != pending_before;
         // **`KT-843`** (`DM-06`) — marker gen Files đổi (in sau khung COBS + newline; 0 alloc).
         if let Some(generation) = self.files_refresh_pending.take() {
-            uigw_line!(
-                "files refresh gen={} n={}",
-                generation,
-                self.file_count()
-            );
+            uigw_line!("files refresh gen={} n={}", generation, self.file_count());
             activity = true;
         }
         if activity {
