@@ -768,6 +768,10 @@ impl<P: Pump> SocketServer<P> {
                     };
                     if !fin {
                         *drop_flag = true;
+                    } else {
+                        // **`KT-853`** — đã gửi `503` + `FIN`: đánh dấu để `accept` không bao giờ
+                        // trả conn này nếu một phiên vừa rời đi trước khi peer đóng/hết hạn reap.
+                        conn.mark_rejected();
                     }
                 } else if conn.fin_sent() && now >= deadline.saturating_add(OVERFLOW_REAP_NS) {
                     *drop_flag = true;
