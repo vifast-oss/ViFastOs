@@ -349,12 +349,17 @@ impl<B: FsVidl> FilesService<B> {
     /// trong thư mục cha qua `readdir` trước. Thiếu ⇒ `Abi(SlotEmpty=8)`, không tạo tệp rỗng.
     fn open_existing(&mut self, path: &str) -> Result<u32, FsError> {
         check_path(path, false)?;
-        let parent = parent_of(path);
-        let name = base_name(path);
+        // **`KT-842`** — cắt `parent`/`name` bằng **slice** của `path` (0 cấp phát): bản cũ
+        // gọi `parent_of` (String `"/"` = 1 B) ⇒ mỗi lần Editor mở tệp rò 1 B bump heap.
+        let Some(slash) = path.rfind('/') else {
+            return Err(FsError::BadPath);
+        };
+        let name = &path[slash + 1..];
         if name.is_empty() {
             return Err(FsError::BadPath);
         }
-        let dir = self.open_fd(&parent, true)?;
+        let parent = if slash == 0 { "/" } else { &path[..slash] };
+        let dir = self.open_fd(parent, true)?;
         let mut found = false;
         let mut index: u32 = 0;
         let mut buf = [0u8; MAX_NAME_BYTES];
@@ -580,6 +585,57 @@ impl<B: FsVidl> FilesService<B> {
         match error {
             Some(e) => Err(e),
             None => Ok(out),
+        }
+    }
+
+    /// **`KT-842`** — như [`Self::read_prefix`] nhưng **không cấp phát**: đọc tệp vào buffer do
+    /// người gọi cấp (`0` alloc — đường Editor của `GuestDesktop` trên bump heap 64 KiB).
+    ///
+    /// Tệp lớn hơn `buf.len()` ⇒ `Err(FsError::TooLarge)` **trước** khi đọc (fail-closed: Editor
+    /// không bao giờ cắt ngầm nội dung rồi ghi đè lại tệp ngắn hơn). Trả số byte đã đọc.
+    pub fn read_file_into(&mut self, path: &str, buf: &mut [u8]) -> Result<usize, FsError> {
+        check_path(path, false)?;
+        let fd = self.open_existing(path)?;
+        let stat = match self.stat_fd(fd) {
+            Ok(s) => s,
+            Err(e) => {
+                self.close_quiet(fd);
+                return Err(e);
+            }
+        };
+        if stat.kind == FsKind::Dir {
+            self.close_quiet(fd);
+            return Err(FsError::Abi(ABI_WRONG_OBJECT_TYPE));
+        }
+        if stat.size > buf.len() as u64 {
+            self.close_quiet(fd);
+            return Err(FsError::TooLarge);
+        }
+        let want_total = stat.size as usize;
+        let mut off = 0usize;
+        let mut error: Option<FsError> = None;
+        while off < want_total {
+            let want = core::cmp::min(IO_CHUNK, want_total - off);
+            let reply = self.backend.read(fd, off as u64, &mut buf[off..off + want]);
+            match status_of(reply) {
+                STATUS_OK => {
+                    let n = value_of(reply) as usize;
+                    if n == 0 || n > want {
+                        break;
+                    }
+                    off += n;
+                }
+                STATUS_END => break,
+                _ => {
+                    error = Some(error_of(reply));
+                    break;
+                }
+            }
+        }
+        self.close_quiet(fd);
+        match error {
+            Some(e) => Err(e),
+            None => Ok(off),
         }
     }
 

@@ -50,7 +50,7 @@ use vifast_user_abi::mmio::MmioRegion;
 use vifast_user_abi::page::Frame;
 use vifast_virtio::input::{
     InputEvent, CFG_EV_BITS, CFG_ID_DEVIDS, CFG_ID_NAME, EVENT_BYTES, KEY_A, KEY_ENTER,
-    KEY_LEFTSHIFT, KEY_UP, SYN_REPORT,
+    KEY_LEFTALT, KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_UP, SYN_REPORT,
 };
 use vifast_virtio::mmio::MmioBus;
 use vifast_virtio::pci::{BarKind, CapType, VirtioCap, VirtioCaps};
@@ -1339,4 +1339,63 @@ fn kt474_intx_line_theo_dtb_qemu_virt() {
     assert_eq!(dev::intx_line(0, 0), None);
     assert_eq!(dev::intx_line(0, 5), None);
     assert_eq!(dev::intx_line(32, 1), None);
+}
+
+/// **`KT-842`** — đường phím tắt Editor: `Alt+C`/`Alt+V` phải tới `termsrv` dưới dạng
+/// `ESC 'c'`/`ESC 'v'` (không phải chữ thường trần), `Ctrl+S` là byte điều khiển `0x13`.
+/// Trước `KT-842` `TermIn` bỏ qua Alt ⇒ `Alt+C` chỉ sinh `'c'` (chữ thường) — ca ĐỎ.
+#[test]
+fn kt842_alt_c_v_va_ctrl_s_thanh_chuoi_term() {
+    const KEY_E: u16 = 18;
+    const KEY_S: u16 = 31;
+    const KEY_C: u16 = 46;
+    const KEY_V: u16 = 47;
+    let mut term = TermIn::new();
+    // Alt+C: Alt↓ C↓ C↑ Alt↑ (SYN xen giữa không ảnh hưởng).
+    for event in [
+        InputEvent::new(EV_KEY, KEY_LEFTALT, 1),
+        InputEvent::new(EV_KEY, KEY_C, 1),
+        InputEvent::new(EV_KEY, KEY_C, 0),
+        InputEvent::new(EV_KEY, KEY_LEFTALT, 0),
+        InputEvent::new(EV_SYN, SYN_REPORT, 0),
+    ] {
+        term.feed(event);
+    }
+    // Alt+V.
+    for event in [
+        InputEvent::new(EV_KEY, KEY_LEFTALT, 1),
+        InputEvent::new(EV_KEY, KEY_V, 1),
+        InputEvent::new(EV_KEY, KEY_V, 0),
+        InputEvent::new(EV_KEY, KEY_LEFTALT, 0),
+        InputEvent::new(EV_SYN, SYN_REPORT, 0),
+    ] {
+        term.feed(event);
+    }
+    // Alt+E.
+    for event in [
+        InputEvent::new(EV_KEY, KEY_LEFTALT, 1),
+        InputEvent::new(EV_KEY, KEY_E, 1),
+        InputEvent::new(EV_KEY, KEY_E, 0),
+        InputEvent::new(EV_KEY, KEY_LEFTALT, 0),
+    ] {
+        term.feed(event);
+    }
+    // Ctrl+S ⇒ 0x13 (XOFF) — byte đơn.
+    for event in [
+        InputEvent::new(EV_KEY, KEY_LEFTCTRL, 1),
+        InputEvent::new(EV_KEY, KEY_S, 1),
+        InputEvent::new(EV_KEY, KEY_S, 0),
+        InputEvent::new(EV_KEY, KEY_LEFTCTRL, 0),
+    ] {
+        term.feed(event);
+    }
+    let mut out = [0u8; 16];
+    let status = term.get(out.len(), &mut out);
+    let n = ((status >> 8) & 0xFF) as usize;
+    assert_eq!(
+        &out[..n],
+        &[0x1b, b'c', 0x1b, b'v', 0x1b, b'e', 0x13],
+        "Alt+C/V/E ⇒ ESC+chữ; Ctrl+S ⇒ 0x13; Alt nhả không sinh byte"
+    );
+    assert_eq!(term.pending(), 0);
 }

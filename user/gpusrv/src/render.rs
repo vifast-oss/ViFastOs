@@ -741,6 +741,14 @@ pub enum UiKey {
     Up,
     /// Xuống một mục trong panel đang focus.
     Down,
+    /// **`KT-842`** — `Alt+C`: copy (Editor: buffer; Files: tên tệp đang chọn).
+    Copy,
+    /// **`KT-842`** — `Alt+V`: paste clipboard vào Editor.
+    Paste,
+    /// **`KT-842`** — `Ctrl+S`/`Alt+S`: lưu tệp Editor.
+    Save,
+    /// **`KT-842`** — `Alt+E`: mở tệp đang chọn trong panel Files vào Editor.
+    Edit,
 }
 
 /// Ánh xạ **chuỗi byte terminal** (đường `TermIn` của termsrv desktop: Tab=`\t`, mũi tên
@@ -753,6 +761,13 @@ pub fn ui_key_from_bytes(bytes: &[u8]) -> Option<UiKey> {
         [0x1b] => Some(UiKey::Esc),
         [0x1b, b'[', b'A'] => Some(UiKey::Up),
         [0x1b, b'[', b'B'] => Some(UiKey::Down),
+        // **`KT-842`** — `TermIn` sinh `ESC + ký tự` cho Alt+chữ (`KT-842` thêm Alt vào
+        // `TermIn`); Ctrl+S là byte điều khiển ASCII `0x13` (S = 0x53 & 0x1f).
+        [0x13] => Some(UiKey::Save),
+        [0x1b, b'c'] => Some(UiKey::Copy),
+        [0x1b, b'v'] => Some(UiKey::Paste),
+        [0x1b, b'e'] => Some(UiKey::Edit),
+        [0x1b, b's'] => Some(UiKey::Save),
         _ => None,
     }
 }
@@ -791,6 +806,20 @@ impl Default for DesktopState {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// **`KT-842`** — khung nhìn Editor **mượn** từ `GuestDesktop` (0 cấp phát): tên tệp, nội
+/// dung buffer cố định, cờ dirty và chuỗi trạng thái ngắn (`saved`/`full`/`truncated`/…).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EditorPane<'a> {
+    /// Tên tệp đang sửa (≤ 24 byte).
+    pub path: &'a str,
+    /// Nội dung Editor (≤ `EDITOR_MAX` byte, UTF-8 hợp lệ).
+    pub text: &'a str,
+    /// Có thay đổi chưa lưu.
+    pub dirty: bool,
+    /// Trạng thái ngắn hiển thị ở status bar.
+    pub status: &'a str,
 }
 
 /// Dialog Confirm đang nổi: thuộc panel/index nào (nhãn mục tra từ cây khi vẽ).
@@ -907,7 +936,9 @@ impl DesktopState {
                     Some(UiAction::ConfirmOpened { panel, index })
                 }
             }
-            UiKey::Esc => None,
+            // **`KT-842`** — Copy/Paste/Save/Edit do `termsrv` xử lý trên Editor/clipboard
+            // (máy trạng thái focus/selection không giữ nội dung); ở đây là no-op.
+            UiKey::Esc | UiKey::Copy | UiKey::Paste | UiKey::Save | UiKey::Edit => None,
         }
     }
 }
@@ -978,11 +1009,96 @@ fn draw_confirm(
     Ok(rect)
 }
 
+/// Số dòng [`for_each_wrapped`] sẽ phát cho `text` (0 cấp phát) — để vẽ **cửa sổ cuối**
+/// (dòng mới gõ luôn nhìn thấy) trong panel Editor nhỏ.
+fn wrapped_line_count(text: &str, cols: usize) -> usize {
+    if cols == 0 {
+        return 0;
+    }
+    let mut lines = 0usize;
+    for_each_wrapped(text, cols, usize::MAX, |_| lines += 1);
+    lines
+}
+
+/// Vẽ nội dung Editor trong panel Files (`KT-842`) — bản cấp phát (tham chiếu pixel).
+#[allow(clippy::too_many_arguments)]
+fn draw_editor(
+    fb: &mut [u8],
+    width: usize,
+    height: usize,
+    stride: usize,
+    rect: Rect,
+    focused: bool,
+    editor: &EditorPane<'_>,
+) -> Result<usize, RenderError> {
+    let (x, y, w, h) = (
+        rect.x as usize,
+        rect.y as usize,
+        rect.width as usize,
+        rect.height as usize,
+    );
+    fill_rect(fb, width, height, stride, rect, COLOR_WIN)?;
+    let (border_color, border_thick) = if focused {
+        (COLOR_FOCUS, 2)
+    } else {
+        (COLOR_EDGE, 1)
+    };
+    draw_border(fb, width, height, stride, rect, border_color, border_thick)?;
+    try_text(
+        fb,
+        width,
+        height,
+        stride,
+        x + PAD,
+        y + 4,
+        "Edit",
+        COLOR_FG_TOP,
+        COLOR_WIN,
+    );
+    let text_w = w.saturating_sub(PAD * 2) / GLYPH16_W;
+    let bottom = y + h.saturating_sub(4);
+    let start = y + HEADER;
+    let max_lines = if bottom > start {
+        (bottom - start) / GLYPH16_H
+    } else {
+        0
+    };
+    if text_w > 0 && max_lines > 0 {
+        let total = wrapped_line_count(editor.text, text_w);
+        let skip = total.saturating_sub(max_lines);
+        let mut index = 0usize;
+        let mut yy = start;
+        for_each_wrapped(editor.text, text_w, total.max(1), |line| {
+            if index >= skip && yy + GLYPH16_H <= bottom {
+                try_text(
+                    fb,
+                    width,
+                    height,
+                    stride,
+                    x + PAD,
+                    yy,
+                    line,
+                    COLOR_FG_TERM,
+                    COLOR_WIN,
+                );
+                yy += GLYPH16_H;
+            }
+            index += 1;
+        });
+    }
+    Ok(0)
+}
+
 /// Vẽ **desktop đa panel** (`KT-830`): nền + thanh tiêu đề + ba panel Terminal/Files/
 /// Processes (cửa sổ thứ 0/1/2 của cây; panel trống vẫn vẽ khung + tên) + status bar;
 /// dialog Confirm nổi trên cùng khi [`DesktopState`] có. Panel focus có viền vàng, mục
 /// chọn của từng panel nổi nền. Cây không cửa sổ ⇒ vẫn vẽ khung panel + status bar và
 /// trả `windows=0` tường minh (không màn hình trống lặng).
+///
+/// **`KT-842`** — `editor = Some` ⇒ panel Files vẽ **Editor** (tiêu đề `Edit`, nội dung text
+/// cuộn tới dòng cuối, status bar `edit <tệp> <dirty?> <trạng thái>`) thay danh sách tệp;
+/// cùng pixel với [`render_desktop_static`] (host test so từng byte).
+#[allow(clippy::too_many_arguments)]
 pub fn render_desktop(
     fb: &mut [u8],
     width: usize,
@@ -991,6 +1107,7 @@ pub fn render_desktop(
     nodes: &[Node],
     title: &str,
     state: &DesktopState,
+    editor: Option<&EditorPane<'_>>,
 ) -> Result<DesktopStats, RenderError> {
     check_geometry(fb.len(), width, height, stride)?;
     fill_rect(
@@ -1030,10 +1147,23 @@ pub fn render_desktop(
             .copied();
         match windows.get(panel) {
             Some(win) => {
-                stats.nodes_seen += draw_window(
-                    fb, width, height, stride, nodes, win, *rect, focused, selected,
-                )?;
-                stats.windows += 1;
+                if panel == PANEL_FILES {
+                    if let Some(pane) = editor {
+                        stats.nodes_seen +=
+                            draw_editor(fb, width, height, stride, *rect, focused, pane)?;
+                        stats.windows += 1;
+                    } else {
+                        stats.nodes_seen += draw_window(
+                            fb, width, height, stride, nodes, win, *rect, focused, selected,
+                        )?;
+                        stats.windows += 1;
+                    }
+                } else {
+                    stats.nodes_seen += draw_window(
+                        fb, width, height, stride, nodes, win, *rect, focused, selected,
+                    )?;
+                    stats.windows += 1;
+                }
             }
             None => {
                 // Panel trống: khung + tên panel (vẫn là bề mặt tường minh, không trống lặng).
@@ -1061,21 +1191,11 @@ pub fn render_desktop(
         stats.dirty = rect_union(stats.dirty, *rect);
     }
 
-    // Status bar: focus + panel + mục chọn + trạng thái Confirm (cắt theo bề ngang).
+    // Status bar: focus + panel + mục chọn + trạng thái Confirm (hoặc trạng thái Editor).
     let srect = status_rect(width, height);
     fill_rect(fb, width, height, stride, srect, COLOR_STATUS_BG)?;
-    let status = format!(
-        "focus={} {} sel={}{}",
-        state.focus,
-        panel_name(state.focus),
-        state.selected[state.focus.min(PANEL_COUNT - 1)],
-        if state.confirm.is_some() {
-            " confirm=open"
-        } else {
-            ""
-        }
-    );
     let status_w = (srect.width as usize).saturating_sub(PAD * 2) / GLYPH16_W;
+    let status = status_line(state, status_w, editor);
     try_text(
         fb,
         width,
@@ -1083,7 +1203,7 @@ pub fn render_desktop(
         stride,
         srect.x as usize + PAD,
         srect.y as usize + 4,
-        &clip(&status, status_w),
+        status.as_str(),
         COLOR_FG_MID,
         COLOR_STATUS_BG,
     );
@@ -1246,6 +1366,40 @@ impl core::fmt::Write for ClipBuf {
         self.push(s);
         Ok(())
     }
+}
+
+/// Nội dung status bar (0 cấp phát) — dùng chung cho `render_desktop` và
+/// `render_desktop_static` để hai đường vẽ khớp **từng byte**. Ở mode Editor (`KT-842`):
+/// `edit <tệp><* nếu dirty> <trạng thái>`; bình thường: `focus=… <panel> sel=… [confirm=open]`.
+fn status_line(state: &DesktopState, cols: usize, editor: Option<&EditorPane<'_>>) -> ClipBuf {
+    let mut out = ClipBuf::new(cols);
+    if let Some(pane) = editor {
+        let _ = core::fmt::write(
+            &mut out,
+            format_args!(
+                "edit {}{} {}",
+                pane.path,
+                if pane.dirty { "*" } else { "" },
+                pane.status
+            ),
+        );
+    } else {
+        let _ = core::fmt::write(
+            &mut out,
+            format_args!(
+                "focus={} {} sel={}{}",
+                state.focus,
+                panel_name(state.focus),
+                state.selected[state.focus.min(PANEL_COUNT - 1)],
+                if state.confirm.is_some() {
+                    " confirm=open"
+                } else {
+                    ""
+                }
+            ),
+        );
+    }
+    out
 }
 
 /// `true` ⇔ `value_text` cũ sẽ trả chuỗi rỗng (`None` hoặc `Text("")`).
@@ -1553,6 +1707,75 @@ fn static_draw_window<N: NodeView + ?Sized>(
     Ok(seen)
 }
 
+/// Bản 0-heap của [`draw_editor`] (`KT-842`) — cùng khung/tiêu đề `Edit`/cửa sổ text cuối/
+/// pixel với bản cấp phát.
+fn static_draw_editor(
+    fb: &mut [u8],
+    width: usize,
+    height: usize,
+    stride: usize,
+    rect: Rect,
+    focused: bool,
+    editor: &EditorPane<'_>,
+) -> Result<usize, RenderError> {
+    let (x, y, w, h) = (
+        rect.x as usize,
+        rect.y as usize,
+        rect.width as usize,
+        rect.height as usize,
+    );
+    fill_rect(fb, width, height, stride, rect, COLOR_WIN)?;
+    let (border_color, border_thick) = if focused {
+        (COLOR_FOCUS, 2)
+    } else {
+        (COLOR_EDGE, 1)
+    };
+    draw_border(fb, width, height, stride, rect, border_color, border_thick)?;
+    try_text(
+        fb,
+        width,
+        height,
+        stride,
+        x + PAD,
+        y + 4,
+        "Edit",
+        COLOR_FG_TOP,
+        COLOR_WIN,
+    );
+    let text_w = w.saturating_sub(PAD * 2) / GLYPH16_W;
+    let bottom = y + h.saturating_sub(4);
+    let start = y + HEADER;
+    let max_lines = if bottom > start {
+        (bottom - start) / GLYPH16_H
+    } else {
+        0
+    };
+    if text_w > 0 && max_lines > 0 {
+        let total = wrapped_line_count(editor.text, text_w);
+        let skip = total.saturating_sub(max_lines);
+        let mut index = 0usize;
+        let mut yy = start;
+        for_each_wrapped(editor.text, text_w, total.max(1), |line| {
+            if index >= skip && yy + GLYPH16_H <= bottom {
+                try_text(
+                    fb,
+                    width,
+                    height,
+                    stride,
+                    x + PAD,
+                    yy,
+                    line,
+                    COLOR_FG_TERM,
+                    COLOR_WIN,
+                );
+                yy += GLYPH16_H;
+            }
+            index += 1;
+        });
+    }
+    Ok(0)
+}
+
 /// Bản 0-heap của `draw_confirm` (cùng kích thước 360×112 căn giữa, cùng chuỗi).
 fn static_draw_confirm<N: NodeView + ?Sized>(
     fb: &mut [u8],
@@ -1660,6 +1883,8 @@ fn draw_pointer(
 /// **`KT-840`** — `render_desktop` **không cấp phát** + nguồn nút mượn [`NodeView`] cho guest
 /// (`termsrv_desktop`). Cùng hình học/pixel với [`render_desktop`] khi `state.pointer == None`;
 /// có `pointer` thì vẽ thêm chữ thập focus sau dialog Confirm. Trả cùng [`DesktopStats`].
+/// **`KT-842`** — `editor = Some` vẽ Editor trong panel Files (cùng pixel với `render_desktop`).
+#[allow(clippy::too_many_arguments)]
 pub fn render_desktop_static<N: NodeView + ?Sized>(
     fb: &mut [u8],
     width: usize,
@@ -1668,6 +1893,7 @@ pub fn render_desktop_static<N: NodeView + ?Sized>(
     nodes: &N,
     title: &str,
     state: &DesktopState,
+    editor: Option<&EditorPane<'_>>,
 ) -> Result<DesktopStats, RenderError> {
     check_geometry(fb.len(), width, height, stride)?;
     fill_rect(
@@ -1704,10 +1930,23 @@ pub fn render_desktop_static<N: NodeView + ?Sized>(
         let selected = static_panel_item(nodes, panel, state.selected[panel.min(PANEL_COUNT - 1)]);
         match nodes.window_at(panel) {
             Some(win) => {
-                stats.nodes_seen += static_draw_window(
-                    fb, width, height, stride, nodes, win, *rect, focused, selected,
-                )?;
-                stats.windows += 1;
+                if panel == PANEL_FILES {
+                    if let Some(pane) = editor {
+                        stats.nodes_seen +=
+                            static_draw_editor(fb, width, height, stride, *rect, focused, pane)?;
+                        stats.windows += 1;
+                    } else {
+                        stats.nodes_seen += static_draw_window(
+                            fb, width, height, stride, nodes, win, *rect, focused, selected,
+                        )?;
+                        stats.windows += 1;
+                    }
+                } else {
+                    stats.nodes_seen += static_draw_window(
+                        fb, width, height, stride, nodes, win, *rect, focused, selected,
+                    )?;
+                    stats.windows += 1;
+                }
             }
             None => {
                 fill_rect(fb, width, height, stride, *rect, COLOR_WIN)?;
@@ -1737,21 +1976,7 @@ pub fn render_desktop_static<N: NodeView + ?Sized>(
     let srect = status_rect(width, height);
     fill_rect(fb, width, height, stride, srect, COLOR_STATUS_BG)?;
     let status_w = (srect.width as usize).saturating_sub(PAD * 2) / GLYPH16_W;
-    let mut status = ClipBuf::new(status_w);
-    let _ = core::fmt::write(
-        &mut status,
-        format_args!(
-            "focus={} {} sel={}{}",
-            state.focus,
-            panel_name(state.focus),
-            state.selected[state.focus.min(PANEL_COUNT - 1)],
-            if state.confirm.is_some() {
-                " confirm=open"
-            } else {
-                ""
-            }
-        ),
-    );
+    let status = status_line(state, status_w, editor);
     try_text(
         fb,
         width,
@@ -1813,7 +2038,8 @@ fn terminal_advance(value: &Value, cols: usize, y: usize, bottom: usize) -> usiz
 /// `hit_test` — đổi `(px, py)` thành [`UiHit`] theo **cùng** hình học `render_desktop_static`:
 /// click nửa trái/nửa phải dialog Confirm khi modal mở; ngược lại panel chứa điểm và hàng mục
 /// (List/ListItem/Button) neo theo `HEADER`/`GLYPH16_H`, con List thụt `GLYPH16_W`. Ngoài panel
-/// ⇒ `None`. 0 cấp phát.
+/// ⇒ `None`. 0 cấp phát. **`KT-842`** — khi Editor đang mở (`editor = Some`) panel Files chỉ
+/// trả [`UiHit::Panel`] (không chọn mục danh sách đang bị Editor che).
 pub fn hit_test<N: NodeView + ?Sized>(
     width: usize,
     height: usize,
@@ -1821,6 +2047,7 @@ pub fn hit_test<N: NodeView + ?Sized>(
     state: &DesktopState,
     px: u16,
     py: u16,
+    editor: Option<&EditorPane<'_>>,
 ) -> Option<UiHit> {
     let px = px as u32;
     let py = py as u32;
@@ -1846,6 +2073,9 @@ pub fn hit_test<N: NodeView + ?Sized>(
     for (panel, rect) in rects.iter().enumerate() {
         if px < rect.x || py < rect.y || px >= rect.right() || py >= rect.bottom() {
             continue;
+        }
+        if panel == PANEL_FILES && editor.is_some() {
+            return Some(UiHit::Panel { panel });
         }
         if let Some(hit) = hit_panel(nodes, panel, *rect, py) {
             return Some(hit);

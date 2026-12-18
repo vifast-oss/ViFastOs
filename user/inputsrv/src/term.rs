@@ -163,12 +163,14 @@ pub fn register_message() -> (u64, [u64; 4]) {
 
 /// Bộ dịch **sự kiện virtio-input → byte terminal** + đệm byte cho `term.get`.
 ///
-/// Trạng thái nhỏ và tất định (0 cấp phát): Shift/Ctrl (bàn phím), vị trí con trỏ + nút (chuột),
+/// Trạng thái nhỏ và tất định (0 cấp phát): Shift/Ctrl/Alt (bàn phím), vị trí con trỏ + nút (chuột),
 /// dx/dy/wheel tích luỹ tới `EV_SYN/SYN_REPORT`.
 #[derive(Clone, Copy, Debug)]
 pub struct TermIn {
     keys: KeyState,
     ctrl: bool,
+    /// **`KT-842`** — Alt đang giữ: phím ký tự sinh `ESC` + ký tự (đường `Alt+C`/`Alt+V`/`Alt+E`).
+    alt: bool,
     queue: [u8; QUEUE_BYTES],
     head: usize,
     tail: usize,
@@ -207,6 +209,7 @@ impl TermIn {
         Self {
             keys: KeyState::new(),
             ctrl: false,
+            alt: false,
             queue: [0u8; QUEUE_BYTES],
             head: 0,
             tail: 0,
@@ -333,6 +336,10 @@ impl TermIn {
             self.ctrl = event.value != 0;
             return 0;
         }
+        if vifast_virtio::input::is_alt(event.code) {
+            self.alt = event.value != 0;
+            return 0;
+        }
         // Shift do `KeyState` của crate thuần giữ (một nguồn với kernel).
         if vifast_virtio::input::is_shift(event.code) {
             let _ = self.keys.feed(event);
@@ -348,6 +355,15 @@ impl TermIn {
                     return self.push(&[ascii - b'a' + 1]);
                 }
             }
+        }
+        // **`KT-842`** — Alt + ký tự in được ⇒ `ESC` + UTF-8 của ký tự (VT100 xterm; `Alt+C`
+        // ⇒ `0x1b 'c'` để `termsrv` nhận bằng `ui_key_from_bytes`). Alt+Enter/... không sinh
+        // byte (không bịa tổ hợp phím không có mã).
+        if self.alt {
+            if let Some(ascii) = key_to_ascii(event.code, self.keys.shift()) {
+                return self.push(&[0x1b, ascii]);
+            }
+            return 0;
         }
         if let Some(sequence) = escape_key(event.code) {
             return self.push(sequence);

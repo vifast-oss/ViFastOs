@@ -29,6 +29,29 @@ pub trait DesktopFs {
     fn list_root(&mut self) -> Result<Vec<FileItem>, FsError>;
     fn read_preview(&mut self, name: &str, max_bytes: usize) -> Result<Vec<u8>, FsError>;
     fn delete_root(&mut self, name: &str) -> Result<(), FsError>;
+    /// **`KT-842`** — đọc tệp vào buffer **người gọi cấp** (0 cấp phát); tệp lớn hơn `buf.len()`
+    /// ⇒ `Err(FsError::TooLarge)` (Editor không cắt ngầm nội dung). Chặn cứng `audit.log`.
+    fn read_file(&mut self, name: &str, buf: &mut [u8]) -> Result<usize, FsError>;
+    /// **`KT-842`** — ghi đè (truncate) nội dung tệp + `sync`; `data` rỗng ⇒ tệp 0 byte.
+    /// Chặn cứng `audit.log` (bảo toàn hash-chain `KT-847`).
+    fn write_text(&mut self, name: &str, data: &[u8]) -> Result<(), FsError>;
+}
+
+/// Tên kênh audit hệ thống — ẩn khỏi Files và **cấm** mọi đường đọc/ghi/xoá (`KT-742`/`KT-842`).
+fn is_audit_log(name: &str) -> bool {
+    name == "audit.log" || name == "/audit.log"
+}
+
+/// Đường dẫn `/` + tên trên **stack** (không `String` cấp phát — mở/lưu 10 lần = 0 B heap).
+struct StackPath {
+    buf: [u8; MAX_PATH_BYTES],
+    len: usize,
+}
+
+impl StackPath {
+    fn as_str(&self) -> Result<&str, FsError> {
+        core::str::from_utf8(&self.buf[..self.len]).map_err(|_| FsError::BadPath)
+    }
 }
 
 /// `DesktopFs` dựng trên `FilesService<F>` (F = `GuestFs` trong `termsrv`, hoặc mock host).
@@ -43,7 +66,7 @@ impl<F: FsVidl> ServiceDesktopFs<F> {
         }
     }
 
-    fn path_of(name: &str) -> Result<String, FsError> {
+    fn path_of(name: &str) -> Result<StackPath, FsError> {
         let bytes = name.as_bytes();
         if bytes.is_empty() || bytes.len() + 1 > MAX_PATH_BYTES {
             return Err(FsError::PathTooLong);
@@ -51,9 +74,12 @@ impl<F: FsVidl> ServiceDesktopFs<F> {
         if name.contains('/') || name == "." || name == ".." {
             return Err(FsError::BadPath);
         }
-        let mut path = String::with_capacity(bytes.len() + 1);
-        path.push('/');
-        path.push_str(name);
+        let mut path = StackPath {
+            buf: [0u8; MAX_PATH_BYTES],
+            len: bytes.len() + 1,
+        };
+        path.buf[0] = b'/';
+        path.buf[1..path.len].copy_from_slice(bytes);
         Ok(path)
     }
 }
@@ -85,21 +111,41 @@ impl<F: FsVidl> DesktopFs for ServiceDesktopFs<F> {
     }
 
     fn read_preview(&mut self, name: &str, max_bytes: usize) -> Result<Vec<u8>, FsError> {
-        if name == "audit.log" {
+        if is_audit_log(name) {
             return Err(FsError::BadPath);
         }
         let path = Self::path_of(name)?;
         // KT-835 review: tệp > 256 B vẫn mở được — chỉ đọc prefix (không Err(TooLarge)).
-        self.files.read_prefix(&path, max_bytes)
+        self.files.read_prefix(path.as_str()?, max_bytes)
     }
 
     fn delete_root(&mut self, name: &str) -> Result<(), FsError> {
-        if name == "audit.log" {
+        if is_audit_log(name) {
             return Err(FsError::BadPath);
         }
         let path = Self::path_of(name)?;
-        self.files.remove(&path)?;
+        self.files.remove(path.as_str()?)?;
         // `unlink` xong phải `sync` để fs_qemu ghi xuống đĩa trước khi báo thành công.
+        self.files.sync_all()?;
+        Ok(())
+    }
+
+    fn read_file(&mut self, name: &str, buf: &mut [u8]) -> Result<usize, FsError> {
+        if is_audit_log(name) {
+            return Err(FsError::BadPath);
+        }
+        let path = Self::path_of(name)?;
+        self.files.read_file_into(path.as_str()?, buf)
+    }
+
+    fn write_text(&mut self, name: &str, data: &[u8]) -> Result<(), FsError> {
+        if is_audit_log(name) {
+            return Err(FsError::BadPath);
+        }
+        let path = Self::path_of(name)?;
+        // `write_file` của FilesService = `unlink` + `open` (tạo/truncate) + `write` chunk +
+        // `sync(fd)` + `close`; `sync_all` chốt barrier gốc `/` để dữ liệu xuống đĩa.
+        self.files.write_file(path.as_str()?, data, true)?;
         self.files.sync_all()?;
         Ok(())
     }
@@ -110,7 +156,7 @@ mod tests {
     use super::*;
     use alloc::vec;
     use alloc::vec::Vec;
-    use vifast_gateway_core::fs::{KIND_DIR, KIND_FILE, STATUS_END, STATUS_OK};
+    use vifast_gateway_core::fs::{KIND_DIR, KIND_FILE, STATUS_END, STATUS_ERR, STATUS_OK};
 
     struct MockFs {
         entries: Vec<(String, Vec<u8>, u32)>,
@@ -144,7 +190,22 @@ mod tests {
         fn open(&mut self, path: &[u8]) -> u32 {
             match self.fd_of(path) {
                 Some(fd) => STATUS_OK | (fd << 8),
-                None => STATUS_END,
+                None => {
+                    // `fs.vidl::open` tạo tệp nếu chưa có (O_CREAT) — MockFs tạo mục cấp 1.
+                    let Some(name) = path.strip_prefix(b"/") else {
+                        return STATUS_END;
+                    };
+                    if name.is_empty() || name.contains(&b'/') {
+                        return STATUS_END;
+                    }
+                    let Ok(name) = core::str::from_utf8(name) else {
+                        return STATUS_ERR;
+                    };
+                    self.entries
+                        .push((String::from(name), Vec::new(), KIND_FILE));
+                    let fd = self.entries.len() as u32 - 1 + 2;
+                    STATUS_OK | (fd << 8)
+                }
             }
         }
 
@@ -161,8 +222,20 @@ mod tests {
             STATUS_OK | ((n as u32) << 8)
         }
 
-        fn write(&mut self, _fd: u32, _off: u64, _buf: &[u8]) -> u32 {
-            STATUS_OK
+        fn write(&mut self, fd: u32, off: u64, buf: &[u8]) -> u32 {
+            if fd < 2 {
+                return STATUS_END;
+            }
+            let Some((_, data, _)) = self.entries.get_mut((fd - 2) as usize) else {
+                return STATUS_END;
+            };
+            let start = off as usize;
+            let end = start + buf.len();
+            if data.len() < end {
+                data.resize(end, 0);
+            }
+            data[start..end].copy_from_slice(buf);
+            STATUS_OK | ((buf.len() as u32) << 8)
         }
 
         fn close(&mut self, _fd: u32) -> u32 {
@@ -265,5 +338,65 @@ mod tests {
         let items = files.list_root().unwrap();
         let names: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
         assert_eq!(names, vec!["hello.txt"]);
+    }
+
+    /// **`KT-842`** — ghi đè/truncate + đọc vào buffer caller cấp; tệp > buffer ⇒ `TooLarge`.
+    #[test]
+    fn kt842_write_read_roundtrip_and_bounds() {
+        let mut files = ServiceDesktopFs::new(MockFs::new());
+        files.write_text("hello.txt", b"new-content").unwrap();
+        let mut buf = [0u8; 512];
+        let n = files.read_file("hello.txt", &mut buf).unwrap();
+        assert_eq!(&buf[..n], b"new-content");
+
+        // Ghi rỗng ⇒ tệp 0 byte (truncate đúng).
+        files.write_text("hello.txt", b"").unwrap();
+        let n = files.read_file("hello.txt", &mut buf).unwrap();
+        assert_eq!(n, 0);
+
+        // Tạo tệp mới qua `open` (O_CREAT) rồi ghi.
+        files.write_text("fresh.txt", b"abc").unwrap();
+        let n = files.read_file("fresh.txt", &mut buf).unwrap();
+        assert_eq!(&buf[..n], b"abc");
+
+        // Tệp lớn hơn buffer người gọi ⇒ TooLarge, không cắt ngầm.
+        files.write_text("fresh.txt", b"0123456789").unwrap();
+        let mut small = [0u8; 4];
+        assert_eq!(
+            files.read_file("fresh.txt", &mut small),
+            Err(FsError::TooLarge)
+        );
+    }
+
+    /// **`KT-842`** — `audit.log` bị chặn cứng ở mọi đường đọc/ghi/xoá (cả dạng `/audit.log`).
+    #[test]
+    fn kt842_audit_log_blocked_on_every_path() {
+        let mut mock = MockFs::new();
+        let before_audit = mock
+            .entries
+            .iter()
+            .find(|(name, _, _)| name == "audit.log")
+            .map(|(_, data, _)| data.clone())
+            .unwrap();
+        let mut buf = [0u8; 64];
+        {
+            let mut files = ServiceDesktopFs::new(mock);
+            for name in ["audit.log", "/audit.log"] {
+                assert!(files.read_file(name, &mut buf).is_err(), "read_file {name}");
+                assert!(files.write_text(name, b"x").is_err(), "write_text {name}");
+                assert!(files.read_preview(name, 64).is_err(), "read_preview {name}");
+                assert!(files.delete_root(name).is_err(), "delete_root {name}");
+            }
+            // Đường khác vẫn dùng được sau các lần bị chặn.
+            assert!(files.read_file("hello.txt", &mut buf).is_ok());
+            mock = files.files.into_backend();
+        }
+        let after_audit = mock
+            .entries
+            .iter()
+            .find(|(name, _, _)| name == "audit.log")
+            .map(|(_, data, _)| data.clone())
+            .unwrap();
+        assert_eq!(before_audit, after_audit, "audit.log phải còn nguyên byte");
     }
 }
