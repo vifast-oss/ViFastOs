@@ -13,9 +13,10 @@
   `2a32e84e`, `KT-845` `02b7039c`, `KT-846a` `2af096ac`, `KT-846b` `865829e3`) + **`KT-849`**
   (T2 hardening: `1b911672` harness, `5c1072ba` input/render, socket `f794143f`) — **T2 118/118 +
   nightly core/soak `@f794143f`**.
-- **Đang làm — U5.2 (`D2-383`)**: `KT-850` (`DM-17` kernel preemption), `KT-851` (netsrv đa
-  listener), `KT-852` (nợ nhỏ: 4th WS 503 + `build.rs` watch + `uigw-desktop` retry + socket ngắn).
-  3 sub-agent song song; chốt merge **20:15 UTC**; kế hoạch `agent/JOURNAL/u5.2-ke-hoach-20261218.md`.
+- **U5.2 — đã merge đủ 3 task (`D2-383`)**: `KT-850` (`DM-17` preemption — `f62fe6c7`), `KT-851`
+  (netsrv đa listener — `016325b6`), `KT-852` (4th WS 503 + WATCH + retry/đường socket — `feca3ef0`).
+  Lead đang chạy cổng cuối U5.2 trên `f62fe6c7`: `check` → T2 118 bước → nightly core → soak → sổ;
+  kế hoạch `agent/JOURNAL/u5.2-ke-hoach-20261218.md`.
 - **Chờ/khóa**: `KT-732` BLOCKED; `KT-848` giữ U6 (chờ phần cứng K5′); `DM-17` MỞ (đang `KT-850`);
   `DM-18` MỞ (busy-poll ~350 `poll_gateway`/s + QEMU idle ~100%, phiên sau).
 - **Bước kế tiếp**: 20:15 UTC merge (chỉ task đã xanh) → `./bin/vifast check` → `T2` 118 bước →

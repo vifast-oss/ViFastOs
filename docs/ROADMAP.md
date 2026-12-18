@@ -72,7 +72,7 @@ Kế hoạch kỹ thuật: [`../agent/JOURNAL/u5-ke-hoach-20261218.md`](../agent
 Kế hoạch: [`../agent/JOURNAL/u5.2-ke-hoach-20261218.md`](../agent/JOURNAL/u5.2-ke-hoach-20261218.md). Sổ task: [`../agent/QUEUE.md`](../agent/QUEUE.md).
 
 - **Task**: `KT-850` (`DM-17` kernel preemption — test đỏ-trước unpaced, gỡ workaround 120 ms nếu chứng minh), `KT-851` (`DM-07` netsrv đa listener, 0-spec), `KT-852` (nợ nhỏ: 4th WS 503 + `build.rs` watch + `uigw-desktop` retry + socket ngắn).
-- **Lịch**: 3 sub-agent song song; chốt merge **20:15 UTC**; sau đó `check` → T2 118 bước → nightly core → soak → sổ trước **00:45 UTC 2026-12-19**. Task chưa chắc thì không merge.
+- **Lịch**: đã merge đủ 3 task (`f62fe6c7`); lead chạy `check` → T2 118 bước (bước 120 unpaced) → nightly core → soak → sổ trước **00:45 UTC 2026-12-19**.
 - **Không làm**: busy-poll/ABI timeout (`DM-18`, phiên sau); TLS; `KT-848` (K5′).
 
 ---
