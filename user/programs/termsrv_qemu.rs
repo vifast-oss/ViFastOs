@@ -1525,12 +1525,18 @@ impl Desktop {
             // `LEASE_TTL=150` tick × 10 Hz = 15 s.
             self.gw.tick(tick);
             // **`KT-843`** — poll `generation()` thưa (1 IPC); chỉ refresh khi gen đổi.
+            let mut ws_defer_this_tick = false;
             if tick >= self.next_files_poll_tick {
                 if self.files_poll_defer {
                     // Đang có bàn phím (gồm HMP sendkey giữ phím ~100 ms): nhường input trước,
                     // không để refresh fs.vidl làm đầy 8 đệm virtio-input rồi QEMU huỷ lô.
                     self.files_poll_defer = false;
                     self.next_files_poll_tick = tick.saturating_add(FILES_QUIET_TICKS);
+                    // **`KT-841b`** — cùng lý do, hoãn luôn `poll_ws` (socket IPCs) ở tick
+                    // "nhường bàn phím" này: trên nền KT-846b, WS poll trước đây chạy ngay sau
+                    // file poll đã hoãn và vẫn đủ làm QEMU huỷ lô phím sau Ctrl+S (Editor check 5
+                    // đỏ); WS poll lại ở tick sau (last_tick cũ ⇒ need_ws). WS vẫn chạy 10 Hz.
+                    ws_defer_this_tick = true;
                 } else {
                     self.next_files_poll_tick = tick.saturating_add(FILES_POLL_TICKS);
                     if let Some(generation) = self.gw.poll_files_generation() {
@@ -1543,7 +1549,7 @@ impl Desktop {
             // **`KT-846b`** — WS server trong guest: poll thưa 1 lần/tick (10 Hz) — accept ≤3
             // kết nối, recv/send `socket.vidl`, handshake/khung qua `GuestDesktop::ws_*`.
             let need_ws = self.ws.as_ref().is_none_or(|ws| ws.last_tick != tick);
-            if need_ws {
+            if need_ws && !ws_defer_this_tick {
                 if self.ws.is_none() {
                     self.ws = Some(Box::new(WsIo::new()));
                 }
