@@ -189,6 +189,7 @@ name = "vifast-uigw-guest"
 version = "0.1.0"
 dependencies = [
  "vifast-gateway-core",
+ "vifast-net",
  "vifast-ui-proto",
 ]
 

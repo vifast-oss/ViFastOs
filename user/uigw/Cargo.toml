@@ -13,3 +13,5 @@ path = "src/lib.rs"
 [dependencies]
 vifast-ui-proto = { path = "../../lib/vifast-ui-proto" }
 vifast-gateway-core = { path = "../../lib/vifast-gateway-core" }
+# **`KT-846b`** — codec WS RFC 6455 `no_std` 0-alloc trong guest (`parse_http_request`/`StreamDecoder`).
+vifast-net = { path = "../../lib/vifast-net" }
