@@ -16,8 +16,9 @@ Snapshot toàn sổ: **133 hàng — 104 DONE, 3 READY, 8 REVIEW, 18 BLOCKED**.
 
 **T2 118/118 PASS gần nhất** `@94808892` (T2 Đợt 0; cây sạch; log `kt862-t2-pass2-20261219.md`):
 product-all 80/80, product-smp 56/56, product-general 34/34, RTC 19/19, spawn 93/93, ktest-proc 10/10,
-desktop-sync 16/16. **8 task đã merge code, T2 xanh nhưng chưa chạy nightly core/soak cuối** ⇒ vẫn giữ
-`REVIEW`, chưa DONE: cần nốt `nightly --core` + `nightly --soak`; xanh đủ mới DONE; `KT-861` sẽ READY (chờ
+desktop-sync 16/16. **nightly --soak PASS 7/7 `@ad1de18e`** (`kt862-soak-20261219.md`; inputs
+`1da7be5802df77dc`, dirty=0); **nightly --core chưa chạy**. **8 task đã merge code, T2+soak xanh**
+⇒ vẫn giữ `REVIEW`, chưa DONE: cần nốt `nightly --core`; xanh đủ mới DONE; `KT-861` sẽ READY (chờ
 `KT-884` DONE); dự kiến **112 DONE, 4 READY, 0 REVIEW, 17 BLOCKED (gồm KT-732)** sau nightly/soak. T2 `attempt4` đỏ
 transient `spawn` caps (203 vs 202); `spawn.sh` độc lập 93/93. **M0 ĐẠT** (`D2-393`): baseline KT-855 (ảnh
 `product-desktop`, Local native), ADR KT-877, threat model KT-864, bridge design KT-869 (user-space),

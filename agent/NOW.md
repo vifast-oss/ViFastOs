@@ -20,8 +20,8 @@
 - **T2 Đợt 0 đã xanh, chờ nightly/soak**: 8 task đã merge code: `KT-858` (idle), `KT-866`
   (policy/audit), `KT-871` (SDK Elm), `KT-879` (input protocol), `KT-881` (checker kiến trúc),
   `KT-882` (RNG), `KT-884` (Processes thật), `KT-885` (engine ViFastKey harness) ⇒ sổ ghi **REVIEW**.
-  Trình tự: soát `KT-884` → `check` 59 → **T2 118/118 PASS `@94808892` đã xong** → `nightly --core` →
-  `nightly --soak`; xanh đủ mới DONE, `KT-861` READY, **M1 ĐẠT**. T2 `attempt4` còn log transient
+  Trình tự: soát `KT-884` → `check` 59 → **T2 118/118 PASS `@94808892`** → **`nightly --soak` PASS 7/7
+  `@ad1de18e`** → còn **`nightly --core`**; xanh đủ mới DONE, `KT-861` READY, **M1 ĐẠT**. T2 `attempt4` còn log transient
   `spawn` caps 203 vs 202; `spawn.sh` độc lập 93/93, T2 pass2 118/118.
 - **Nút thắt mới — trần trang**: `termsrv_desktop.elf` = 88 PT_LOAD + 7 stack + 1 IPC = **96/96
   trang** (0 dư); RNG bản đầy đủ 97/96, Processes bản tên state 98/96 ⇒ đã làm mỏng/ICF/mã state.
@@ -38,15 +38,16 @@
   `KT-889`; `KT-872` chờ `KT-870/871/883/886`; `KT-873` chờ `KT-872/880/884`; `KT-732` BLOCKED;
   `KT-848` chờ K5′; `DM-17` đóng; `DM-18`/`DM-19`/`DM-20` mở (đã duyệt hướng); `DM-21` kiểm toán
   xong — NO-GO nguyên trạng (`KT-887`), chờ quyết `DM-21b`/B; `DM-08` chờ A0; K6 còn `N1`/`N3` MỘT PHẦN.
-- **Bước kế tiếp**: chạy nốt `nightly --core` → `nightly --soak` trên `@94808892` để đóng M1 (8 REVIEW
+- **Bước kế tiếp**: chạy nốt `nightly --core` trên cây này để đóng M1 (8 REVIEW
   thành DONE); Agent 0 quyết `DM-21b`/B cho `KT-888` (`KT-891` brief); `KT-861`, `KT-863`, `KT-890` sau M1; sau đó
   `KT-886`+`KT-865`→`KT-865b`, `KT-866b`, `KT-867` (M2); `KT-889`→`KT-880`→`KT-880b`, `KT-883`,
   `KT-870`→`KT-872` (M3).
 - **Bằng chứng neo**: **T2 118/118 PASS** `@94808892` (`kt862-t2-pass2-20261219.md`; product-all 80/80,
   product-smp 56/56 refuse=0, product-general 34/34, RTC 19/19, net-listen 15/15, guest-ws 12/12,
   spawn 93/93, ktest-proc 10/10). Idle sau procsrv 4.00 % median (`kt858-idle-after-procsrv-20261219.log`).
-  T2 `attempt4` đỏ transient `spawn` caps (log giữ); T2 pass2 xanh. Nightly
-  **chưa chạy lại** cho cây merge 8 task; neo nightly/soak cũ ở `f8198e48` vẫn ghi trong `STATE.md`.
+  T2 `attempt4` đỏ transient `spawn` caps (log giữ); T2 pass2 xanh. **`nightly --soak` PASS 7/7
+  `@ad1de18e`** (`kt862-soak-20261219.md`, inputs `1da7be5802df77dc`, dirty=0; 18:11–18:38 JST);
+  **`nightly --core` chưa chạy**; neo nightly/soak cũ ở `f8198e48` vẫn ghi trong `STATE.md`.
   **KT-887** DONE: `agent/JOURNAL/kt887-tran-trang-20261219.md` — NO-GO `DM-21` nguyên trạng (stack boot
   64 KiB tràn); `KT-888` BLOCKED chờ `DM-21b`/B.
 
