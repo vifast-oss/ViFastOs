@@ -26,9 +26,10 @@ Nguồn: `cargo metadata --locked` của workspace `Cargo.toml`; allowlist: `den
 | `vifast-sim` | `0.1.0` | `MIT OR Apache-2.0` | `workspace (nội bộ)` |
 | `vifast-sync` | `0.1.0` | `MIT OR Apache-2.0` | `workspace (nội bộ)` |
 | `vifast-traceformat` | `0.1.0` | `MIT OR Apache-2.0` | `workspace (nội bộ)` |
+| `vifast-ui-elm` | `0.1.0` | `MIT OR Apache-2.0` | `workspace (nội bộ)` |
 | `vifast-ui-proto` | `0.1.0` | `MIT OR Apache-2.0` | `workspace (nội bộ)` |
 | `vifast-uigw` | `0.1.0` | `MIT OR Apache-2.0` | `workspace (nội bộ)` |
 | `vifast-vfs` | `0.1.0` | `MIT OR Apache-2.0` | `workspace (nội bộ)` |
 | `vifast-virtio` | `0.1.0` | `MIT OR Apache-2.0` | `workspace (nội bộ)` |
 
-Tổng: **21** gói (nội bộ/workspace: **21**, từ registry/git: **0**).
+Tổng: **22** gói (nội bộ/workspace: **22**, từ registry/git: **0**).
