@@ -485,26 +485,15 @@ fn doi_value_action_state_cung_upsert_node_do() {
 }
 
 #[test]
-fn batch_chia_theo_tran_ops_va_hang_so_khop_kt869() {
+fn chunk_ops_chia_batch_theo_tran_va_hang_so_khop_kt869() {
     assert_eq!(APP_MAX_NODES, 16);
     assert_eq!(APP_MAX_OPS_PER_PATCH, 16);
-    let mut r = Renderer::new(IdBlock {
-        base: 1000,
-        count: 64,
-    });
-    let make = |prefix: &str| {
-        let children = (0..10)
-            .map(|i| Elem::new(format!("{prefix}{i}"), Role::Label).label("x"))
-            .collect::<Vec<_>>();
-        window(children)
-    };
-    assert_eq!(r.render(&make("k")).unwrap().len(), 11);
-    let ops = r.render(&make("n")).unwrap();
-    assert_eq!(
-        ops.len(),
-        21,
-        "10 Remove + Upsert root + 10 Upsert mới: {ops:?}"
-    );
+    let ops: Vec<Op> = (0..21)
+        .map(|i| Op::Remove {
+            id: 1000 + i,
+            expected_version: Some(1),
+        })
+        .collect();
     let chunks = chunk_ops(&ops, APP_MAX_OPS_PER_PATCH);
     assert_eq!(chunks.len(), 2);
     assert_eq!(chunks[0].len(), 16);

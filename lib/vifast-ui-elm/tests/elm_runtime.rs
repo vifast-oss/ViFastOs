@@ -2,7 +2,7 @@
 //! KT-871 — host test đỏ-trước cho vòng Elm `State/Msg/update/view` + keyed diff qua `Runtime`:
 //! mỗi frame chỉ phát op cho node đổi, không bao giờ phát Snapshot toàn cây.
 
-use vifast_ui_elm::{App, Elem, IdBlock, Node, Op, Renderer, Role, Runtime};
+use vifast_ui_elm::{App, Elem, IdBlock, Node, Op, Renderer, Role, Runtime, APP_MAX_NODES};
 use vifast_ui_proto::{Event, NodeId};
 
 #[derive(Default)]
@@ -98,7 +98,7 @@ fn runtime(items: Vec<&'static str>, base: u32, count: u32) -> Runtime<CounterAp
 
 #[test]
 fn elm_update_view_chi_phat_op_node_doi() {
-    let mut rt = runtime(vec!["a", "b"], 200, 32);
+    let mut rt = runtime(vec!["a", "b"], 200, APP_MAX_NODES);
     let first = rt.render().unwrap();
     // root + count + items + item-a + item-b + inc = 6
     assert_eq!(first.len(), 6, "frame đầu: {first:?}");
@@ -152,7 +152,7 @@ fn elm_update_view_chi_phat_op_node_doi() {
 
 #[test]
 fn vong_lap_elm_khong_gui_snapshot_toan_cay_moi_frame() {
-    let mut rt = runtime(vec!["a", "b", "c"], 300, 64);
+    let mut rt = runtime(vec!["a", "b", "c"], 300, APP_MAX_NODES);
     let initial = rt.render().unwrap();
     // root + count + items + 3 item + inc = 7
     assert_eq!(initial.len(), 7);
@@ -176,7 +176,7 @@ fn vong_lap_elm_khong_gui_snapshot_toan_cay_moi_frame() {
 
 #[test]
 fn nodeid_on_dinh_khi_them_bot_phan_tu_khac() {
-    let mut rt = runtime(vec!["a"], 400, 64);
+    let mut rt = runtime(vec!["a"], 400, APP_MAX_NODES);
     rt.render().unwrap();
     let items_id = rt.renderer().id_of(&["win", "items"]).unwrap();
     let item_a = rt.renderer().child_id(items_id, "item-a").unwrap();
