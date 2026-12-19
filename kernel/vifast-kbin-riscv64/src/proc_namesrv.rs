@@ -62,10 +62,10 @@
 use core::fmt::Write;
 use vifast_core::{CapId, ObjId, ObjType, SlotRef};
 
-use vifast_plat_riscv64::trap::{TrapFrame, REG_SP};
-use vifast_plat_riscv64::user::{load_init_slot_with_stack, LoadedInit, USER_STACK_TOP};
+use vifast_plat_riscv64::user::{load_init_slot_with_stack_into, LoadedInit};
 
 use crate::proc_abi::{SLOT_CSPACE, TCB_SLOT_SELF};
+use crate::proc_rt::Task;
 use crate::PlatformWriter;
 use vifast_plat_riscv64::core_bridge;
 
@@ -158,7 +158,11 @@ pub fn share_ns_ep(m: &mut vifast_plat_riscv64::KernelMachine, root: ObjId, cnod
 /// Trạng thái nằm ở đây thay vì `proc_rt` để phần "nạp trễ + một lượt" của namesrv là **một**
 /// khối (khuôn `MemSvc`/`LoopSvc` của `KT-345b`) — `proc_rt` chỉ còn ba lời gọi.
 pub struct Namesrv {
-    task: Option<crate::proc_rt::Task>,
+    /// **`KT-892`** (`DM-21b`) — `Task` nằm **tại chỗ** (không `Option`/`Task::new` tạm trên
+    /// stack); `present` ⇔ namesrv đã nạp xong. `Task` còn trong static `BOOT` nên mọi trường
+    /// của nó không bị chép khi `run` mượn `Boot` bằng tham chiếu.
+    task: Task,
+    present: bool,
     tcb: Option<ObjId>,
     /// Mã `Exit`/`Fault`/`Halt` của namesrv (`None` = chưa thoát — bình thường: server sống tới
     /// khi ảnh halt).
@@ -169,7 +173,8 @@ impl Namesrv {
     /// Chưa nạp — ảnh chưa `exec` lần nào.
     pub const fn new() -> Self {
         Self {
-            task: None,
+            task: Task::empty(0),
+            present: false,
             tcb: None,
             exit: None,
         }
@@ -186,8 +191,9 @@ impl Namesrv {
         root: ObjId,
         arena: Option<vifast_core::CapId>,
         fs_cnode: Option<ObjId>,
+        scratch: &mut LoadedInit,
     ) {
-        if self.task.is_none() {
+        if !self.present {
             let caps = core_bridge::with_machine(|m| rig(m, root, SlotRef::new(root, 0)));
             let Some(caps) = caps else {
                 let mut w = PlatformWriter(&vifast_plat_riscv64::Riscv64Virt);
@@ -197,10 +203,7 @@ impl Namesrv {
                 );
                 return;
             };
-            if let Some((loaded, tf, tcb_obj)) = load(root, arena, fs_cnode, &caps, false) {
-                self.task = Some(crate::proc_rt::Task::new(SLOT, loaded, tf));
-                self.tcb = Some(tcb_obj);
-            }
+            load(self, root, arena, fs_cnode, &caps, false, scratch);
         }
     }
 
@@ -214,28 +217,25 @@ impl Namesrv {
         root: ObjId,
         arena: Option<vifast_core::CapId>,
         caps: &NsCaps,
+        scratch: &mut LoadedInit,
     ) -> bool {
-        if self.task.is_some() {
+        if self.present {
             return true;
         }
         // Đường sớm **không** copy cho `fs` ở đây: cnode của `fs` chưa tồn tại (rig FS dựng sau
         // rig netsrv); `proc_rt` copy bằng [`share_ns_ep`] ngay sau khối FS.
-        match load(root, arena, None, caps, true) {
-            Some((loaded, tf, tcb_obj)) => {
-                self.task = Some(crate::proc_rt::Task::new(SLOT, loaded, tf));
-                self.tcb = Some(tcb_obj);
-                true
-            }
-            None => false,
-        }
+        load(self, root, arena, None, caps, true, scratch)
     }
 
     /// Một lượt `turn` (khuôn `fs`/`net`: `Blocked`/`None` = server đang chờ IPC, không phải lỗi).
     pub fn serve(&mut self) {
-        let (Some(task), Some(tcb_obj)) = (self.task.as_mut(), self.tcb) else {
+        if !self.present {
+            return;
+        }
+        let Some(tcb_obj) = self.tcb else {
             return;
         };
-        match crate::proc_rt::turn(task, tcb_obj) {
+        match crate::proc_rt::turn(&mut self.task, tcb_obj) {
             Some(vifast_plat_riscv64::user::Stop::Exit { code }) => self.exit = Some(code),
             Some(vifast_plat_riscv64::user::Stop::Fault) => self.exit = Some(u64::MAX),
             Some(vifast_plat_riscv64::user::Stop::Halt { .. }) => self.exit = Some(u64::MAX - 1),
@@ -250,7 +250,7 @@ impl Namesrv {
             w,
             "# product halt ns: u-mode_exit={} ran={}",
             self.exit.map(|code| code as i64).unwrap_or(-1),
-            self.task.is_some() as u8
+            self.present as u8
         );
     }
 }
@@ -345,13 +345,15 @@ pub fn build(
 /// `None` ⇔ thiếu arena/lỗi nạp/lỗi cấp cap: in dòng **có tên** rồi chạy tiếp **không** namesrv
 /// (client in `InvalidCapability` có tên, không mount nửa đường).
 #[cfg(feature = "product-fs")]
-pub fn load(
+fn load(
+    state: &mut Namesrv,
     root: vifast_core::ObjId,
     arena: Option<vifast_core::CapId>,
     fs_cnode: Option<vifast_core::ObjId>,
     caps: &NsCaps,
     early: bool,
-) -> Option<(LoadedInit, TrapFrame, vifast_core::ObjId)> {
+    scratch: &mut LoadedInit,
+) -> bool {
     let Some(arena) = arena else {
         let mut w = PlatformWriter(&vifast_plat_riscv64::Riscv64Virt);
         let _ = writeln!(
@@ -359,22 +361,22 @@ pub fn load(
             "# product ns: rig=0 arena=none (chay tiep khong namesrv)"
         );
         drop_ns_ep(root);
-        return None;
+        return false;
     };
-    let loaded = match load_init_slot_with_stack(NAMESRV_ELF, arena, SLOT, 1) {
-        Ok(loaded) => loaded,
-        Err(error) => {
-            let mut w = PlatformWriter(&vifast_plat_riscv64::Riscv64Virt);
-            let _ = writeln!(
-                w,
-                "# product ns: load that bai kind={} ({:?}) — chay tiep khong namesrv",
-                error.name(),
-                error
-            );
-            drop_ns_ep(root);
-            return None;
-        }
-    };
+    // **`KT-892`** (`DM-21b`) — nạp **tại chỗ** vào `scratch` (`BOOT_LOAD`), không trả
+    // `LoadedInit` theo giá trị; `self.task` chỉ nhận ảnh sau khi mọi kiểm đạt.
+    let loaded = &mut *scratch;
+    if let Err(error) = load_init_slot_with_stack_into(NAMESRV_ELF, arena, SLOT, 1, loaded) {
+        let mut w = PlatformWriter(&vifast_plat_riscv64::Riscv64Virt);
+        let _ = writeln!(
+            w,
+            "# product ns: load that bai kind={} ({:?}) — chay tiep khong namesrv",
+            error.name(),
+            error
+        );
+        drop_ns_ep(root);
+        return false;
+    }
     if !loaded.check_ok || loaded.wx_pages != 0 || !loaded.high_half_unmapped {
         let mut w = PlatformWriter(&vifast_plat_riscv64::Riscv64Virt);
         let _ = writeln!(
@@ -383,7 +385,7 @@ pub fn load(
         );
         loaded.release();
         drop_ns_ep(root);
-        return None;
+        return false;
     }
     let mut ipc = None;
     for index in 0..crate::proc_namesrv::NSRV_CNODE_SLOTS {
@@ -400,7 +402,7 @@ pub fn load(
         );
         loaded.release();
         drop_ns_ep(root);
-        return None;
+        return false;
     };
     let built = core_bridge::with_machine(|m| {
         crate::proc_namesrv::build(m, root, SlotRef::new(root, 0), loaded.vspace, ipc, caps)
@@ -413,7 +415,7 @@ pub fn load(
         );
         loaded.release();
         drop_ns_ep(root);
-        return None;
+        return false;
     };
     // **Copy** `NS_EP` sang cnode FS **bây giờ** (server đã `Recv` được) — trước đó `fs_qemu`
     // không có cap ⇒ `Call` trả `InvalidCapability` ngay, không chặn (không deadlock với shell).
@@ -427,7 +429,7 @@ pub fn load(
             let _ = writeln!(w, "# product ns: copy ns_ep cho fs that bai (fail-closed)");
             loaded.release();
             drop_ns_ep(root);
-            return None;
+            return false;
         }
     }
     let mut w = PlatformWriter(&vifast_plat_riscv64::Riscv64Virt);
@@ -439,10 +441,14 @@ pub fn load(
         vifast_plat_riscv64::obj::layer().counts().mappings,
         early as u8
     );
-    let mut tf = TrapFrame::zeroed();
-    tf.x[REG_SP] = USER_STACK_TOP;
-    tf.sepc = loaded.entry;
-    Some((loaded, tf, built.tcb_obj))
+    // **`KT-892`** — `Task` nhận ảnh **tại chỗ**: `reset` → `adopt_loaded` → `prime` (SP +
+    // `sepc = entry`), không `Task::new(SLOT, loaded, tf)` trên stack.
+    state.task.reset(SLOT);
+    state.task.adopt_loaded(loaded);
+    state.task.prime();
+    state.tcb = Some(built.tcb_obj);
+    state.present = true;
+    true
 }
 
 /// **`KT-436b`** — dựng rig + nạp `namesrv` **sớm** (trước `proc_netsrv::build`), dùng `arena`
@@ -457,10 +463,11 @@ pub fn early(
     root: ObjId,
     us: SlotRef,
     arena: Option<vifast_core::CapId>,
-) -> (Namesrv, bool) {
-    let mut state = Namesrv::new();
+    state: &mut Namesrv,
+    scratch: &mut LoadedInit,
+) -> bool {
     let Some(arena) = arena else {
-        return (state, false);
+        return false;
     };
     let caps = core_bridge::with_machine(|m| rig(m, root, us));
     let Some(caps) = caps else {
@@ -469,8 +476,7 @@ pub fn early(
             w,
             "# product ns: rig=0 failclos=1 (ns.vidl se tra loi co ten)"
         );
-        return (state, false);
+        return false;
     };
-    let ok = state.load_early(root, Some(arena), &caps);
-    (state, ok)
+    state.load_early(root, Some(arena), &caps, scratch)
 }

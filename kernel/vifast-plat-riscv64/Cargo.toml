@@ -57,6 +57,10 @@ iommu = []
 # để `virtio-gpu`/`virtio-keyboard` có BAR trong ảnh General. Không bật glue nào khác; ảnh không
 # bật giữ nguyên số leaf đã đo.
 desktop = []
+# **`KT-892`** (`DM-21b`) — chẩn đoán **ngoài T2**, không default: watermark `0xA5` trên stack
+# S-mode per-hart (`proc_halt::evidence` in `# stack:`); `stack-guard-probe` kèm ca tràn guard.
+stack-probe = []
+stack-guard-probe = ["stack-probe"]
 
 # **KT-336c** — đột biến (i) của khoá MCS bọc IRQ: `IrqState::save_and_disable` **không**
 # `csrc sstatus,SIE` ⇒ ngắt mềm chạy ngay trong vùng găng ⇒ TAP 70 ĐỎ. Chỉ dùng cho đột biến,

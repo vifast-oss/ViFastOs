@@ -67,12 +67,36 @@ pub fn load_init_slot(bytes: &[u8], untyped: CapId, slot: usize) -> Result<Loade
 pub const USER_STACK_PAGES: usize = (USER_STACK_BYTES / 4096) as usize;
 
 /// Như [`load_init_slot`] nhưng chọn số trang stack — KT-157 dùng 1 trang cho client C/D.
+///
+/// **`KT-892`** (`DM-21b`) — wrapper mỏng: nạp vào một [`LoadedInit`] **cục bộ** rồi trả về
+/// (đường không phải boot giữ nguyên API). Đường boot/exec dùng
+/// [`load_init_slot_with_stack_into`] để **không** dựng `LoadedInit`/`InitPages` trên stack.
 pub fn load_init_slot_with_stack(
     bytes: &[u8],
     untyped: CapId,
     slot: usize,
     stack_pages: usize,
 ) -> Result<LoadedInit, LoadError> {
+    let mut out = LoadedInit::empty();
+    load_init_slot_with_stack_into(bytes, untyped, slot, stack_pages, &mut out)?;
+    Ok(out)
+}
+
+/// **`KT-892`** (`DM-21b`) — như [`load_init_slot_with_stack`] nhưng ghi **tại chỗ** vào `out`.
+///
+/// `out.pages` là danh sách trang của lần nạp này (thay local `InitPages` 1.160/1.928 B trên
+/// stack). Mọi đường lỗi sau khi cấp VSpace đều `release_with` `&out.pages` rồi `reset()` —
+/// caller **không** gọi `release` lần hai.
+pub fn load_init_slot_with_stack_into(
+    bytes: &[u8],
+    untyped: CapId,
+    slot: usize,
+    stack_pages: usize,
+    out: &mut LoadedInit,
+) -> Result<(), LoadError> {
+    // **`KT-892`** — ô đích tái dùng (scratch/task cũ): về rỗng trước mọi kiểm/cấp phát để
+    // đường lỗi sớm (parse/W^X/SlotRange) cũng không để lại `pages` cũ cho `release`.
+    out.reset();
     // **`KT-825`** (`DM-02`) — **kiểm biên bảng ô** trước mọi cấp phát: `slot >= MAX_PROCS` ⇒
     // `SlotRange` (không còn ánh xạ âm thầm về ô 0 đè bảng dải của `procsrv`).
     if !set_load_slot(slot) {
@@ -98,35 +122,36 @@ pub fn load_init_slot_with_stack(
     let vspace = m
         .retype(untyped, ObjKind::VSpace, 0)
         .map_err(LoadError::Obj)?;
-    // KT-74: danh sách trang của lần nạp **này** — khai báo ngay sau VSpace để **mọi** đường
-    // lỗi phía dưới dùng được `bail!` (trả lại Frame/VSpace, không mồ côi).
-    let mut init_pages = crate::init_pages::InitPages::new();
+    // KT-74: danh sách trang của lần nạp **này** nay là `out.pages` (`KT-892`) — khai báo ngay
+    // sau VSpace để **mọi** đường lỗi phía dưới dùng được `bail!` (trả lại Frame/VSpace, không
+    // mồ côi).
     // KT-74 (atomic của `exec`): từ đây **mọi** đường lỗi phải trả Frame/VSpace vừa cấp — nếu
     // không, `exec` hỏng để lại tài nguyên mồ côi và phép đo "objects/frames/caps bằng nhau"
     // của `exec` sẽ sai. `parse` + kiểm W^X/overlap ở **trên** đã chạy trước khi cấp bất cứ thứ
     // gì, nên lỗi hình dạng ELF không bao giờ tới đây; các lỗi còn lại (Obj/Physmap/Image) đều
     // đi qua `bail!`.
     macro_rules! bail {
-        ($pages:expr, $e:expr) => {{
-            // `m` đang giữ ⇒ dùng `release_with` (không gọi `aobj::layer()` lần hai). Truyền
-            // `$pages` qua **đối số macro** vì macro hygiene: `init_pages` khai báo sau macro.
-            crate::init_pages::release_with(m, vspace, &$pages);
+        ($e:expr) => {{
+            // `m` đang giữ ⇒ dùng `release_with` (không gọi `aobj::layer()` lần hai). `KT-892`:
+            // đích là `out.pages` (không còn local `InitPages`), rồi đưa `pages` về rỗng.
+            crate::init_pages::release_with(m, vspace, &out.pages);
+            out.pages.reset();
             return Err($e);
         }};
     }
     let root = match m.vspace_root_pa(vspace) {
         Ok(root) => root,
-        Err(e) => bail!(init_pages, LoadError::Obj(e)),
+        Err(e) => bail!(LoadError::Obj(e)),
     };
     let asid = match m.vspace_asid(vspace) {
         Ok(asid) => asid,
-        Err(e) => bail!(init_pages, LoadError::Obj(e)),
+        Err(e) => bail!(LoadError::Obj(e)),
     };
     // Chỉ chép **nửa thấp** root kernel (index 0..256 trừ cửa sổ user index 1) để kernel sống
     // khi `satp` trỏ root user; **không** chép nửa cao (high alias/physmap) — U-mode không có
     // đường PTE nào tới đó, và syscall không được dùng physmap sau khi đổi `satp`.
     if !aobj::copy_kernel_low_root(root, USER_ROOT_INDEX) {
-        bail!(init_pages, LoadError::Physmap);
+        bail!(LoadError::Physmap);
     }
     loading_ranges().reset();
 
@@ -148,11 +173,11 @@ pub fn load_init_slot_with_stack(
             let va = first_page + (index as u64) * 4096;
             let frame = match m.retype(untyped, ObjKind::Frame, 12) {
                 Ok(frame) => frame,
-                Err(e) => bail!(init_pages, LoadError::Obj(e)),
+                Err(e) => bail!(LoadError::Obj(e)),
             };
             let pa = match m.frame_pa(frame) {
                 Ok(pa) => pa,
-                Err(e) => bail!(init_pages, LoadError::Obj(e)),
+                Err(e) => bail!(LoadError::Obj(e)),
             };
             // Phần file rơi vào trang này (phần còn lại zero-fill).
             let page_end = va + 4096;
@@ -164,7 +189,7 @@ pub fn load_init_slot_with_stack(
                 let start = usize::try_from(offset).map_err(|_| LoadError::Image)?;
                 let end = usize::try_from(offset + len).map_err(|_| LoadError::Image)?;
                 if end > bytes.len() {
-                    bail!(init_pages, LoadError::Image);
+                    bail!(LoadError::Image);
                 }
                 (start, len as usize)
             } else {
@@ -172,7 +197,7 @@ pub fn load_init_slot_with_stack(
             };
             let data = &bytes[file_start..file_start + copy_len];
             if !write_page(pa, data) {
-                bail!(init_pages, LoadError::Physmap);
+                bail!(LoadError::Physmap);
             }
             // **`KT-421c`** — hàng flush của VM chỉ có `MAX_FLUSHES = 16` ô và trước đây chỉ
             // được rút ở **cuối** `load_init_slot`; chương trình U-mode > 16 trang (ảnh
@@ -181,13 +206,13 @@ pub fn load_init_slot_with_stack(
             // hành, chỉ sớm hơn; ảnh ≤ 16 trang không đổi hành vi (hàng rỗng khi tới cuối).
             let _ = m.drain_flushes(aobj::run_flush);
             if let Err(e) = m.map(vspace, va, frame, flags) {
-                bail!(init_pages, LoadError::Obj(e));
+                bail!(LoadError::Obj(e));
             }
-            if !init_pages.push(va, frame) {
-                bail!(init_pages, LoadError::Image);
+            if !out.pages.push(va, frame) {
+                bail!(LoadError::Image);
             }
             if index == 0 && !loading_ranges().push(va, va + (pages as u64) * 4096) {
-                bail!(init_pages, LoadError::Image);
+                bail!(LoadError::Image);
             }
             if segment.executable() {
                 text_pages += 1;
@@ -201,9 +226,9 @@ pub fn load_init_slot_with_stack(
 
     // Stack user: `stack_pages` trang RW NX; trang ngay dưới (guard) **không map**.
     let stack_pages =
-        match crate::init_pages::map_user_stack(m, vspace, untyped, stack_pages, &mut init_pages) {
+        match crate::init_pages::map_user_stack(m, vspace, untyped, stack_pages, &mut out.pages) {
             Ok(pages) => pages,
-            Err(e) => bail!(init_pages, e),
+            Err(e) => bail!(e),
         };
 
     // **KT-67b** — trang **IPC buffer** (một Frame 4 KiB, `R|W|U|NX`, zero):
@@ -212,14 +237,14 @@ pub fn load_init_slot_with_stack(
     // (cùng vùng low 0x4000_0000, dưới stack guard) nên **không** cần bảng trang mới.
     let ipc_frame = match m.retype(untyped, ObjKind::Frame, 12) {
         Ok(frame) => frame,
-        Err(e) => bail!(init_pages, LoadError::Obj(e)),
+        Err(e) => bail!(LoadError::Obj(e)),
     };
     let ipc_pa = match m.frame_pa(ipc_frame) {
         Ok(pa) => pa,
-        Err(e) => bail!(init_pages, LoadError::Obj(e)),
+        Err(e) => bail!(LoadError::Obj(e)),
     };
     if !write_page(ipc_pa, &[]) {
-        bail!(init_pages, LoadError::Physmap);
+        bail!(LoadError::Physmap);
     }
     // **Q-5** — epoch wall-clock lúc boot (giây, UTC) vào vùng `[640, 648)` **chưa dùng** của
     // trang IPC buffer (sau `IPC_BUFFER_CONFIGURE_OFFSET` + 32 B; `D2-242` chỉ đóng băng vùng
@@ -228,13 +253,13 @@ pub fn load_init_slot_with_stack(
     crate::rtc::write_user_boot(ipc_pa);
     let ipc_va = crate::ipc_buffer::USER_IPC_BUFFER_VA;
     if let Err(e) = m.map(vspace, ipc_va, ipc_frame, MapFlags::RW_NX_USER) {
-        bail!(init_pages, LoadError::Obj(e));
+        bail!(LoadError::Obj(e));
     }
-    if !init_pages.push(ipc_va, ipc_frame) {
-        bail!(init_pages, LoadError::Image);
+    if !out.pages.push(ipc_va, ipc_frame) {
+        bail!(LoadError::Image);
     }
     if !loading_ranges().push(ipc_va, ipc_va + 4096) {
-        bail!(init_pages, LoadError::Image);
+        bail!(LoadError::Image);
     }
 
     // Đi lại PTE thật để chứng minh quyền leaf (không tin cờ lúc map): `W+X` = 0, text có X,
@@ -246,7 +271,7 @@ pub fn load_init_slot_with_stack(
         for _ in 0..segment.page_count() {
             let walk = match m.walk(vspace, va) {
                 Ok(walk) => walk,
-                Err(e) => bail!(init_pages, LoadError::Obj(e)),
+                Err(e) => bail!(LoadError::Obj(e)),
             };
             let raw = walk.raw;
             let read = raw & PTE_READ != 0;
@@ -287,25 +312,24 @@ pub fn load_init_slot_with_stack(
     let flush = m.drain_flushes(aobj::run_flush);
     let check_ok = m.check_objmem().is_ok();
     let _ = flush;
-    Ok(LoadedInit {
-        vspace,
-        root,
-        asid,
-        entry: image.entry,
-        segments: image.segment_count(),
-        text_pages,
-        ro_pages,
-        data_pages,
-        stack_pages,
-        image_end,
-        stack_guard: USER_STACK_GUARD_BOTTOM,
-        check_ok,
-        wx_pages,
-        flags_ok,
-        high_half_unmapped,
-        guard_unmapped,
-        pages: init_pages,
-    })
+    // **`KT-892`** — ghi scalar **tại chỗ** vào `out`; `out.pages` đã là danh sách trang ở trên.
+    out.vspace = vspace;
+    out.root = root;
+    out.asid = asid;
+    out.entry = image.entry;
+    out.segments = image.segment_count();
+    out.text_pages = text_pages;
+    out.ro_pages = ro_pages;
+    out.data_pages = data_pages;
+    out.stack_pages = stack_pages;
+    out.image_end = image_end;
+    out.stack_guard = USER_STACK_GUARD_BOTTOM;
+    out.check_ok = check_ok;
+    out.wx_pages = wx_pages;
+    out.flags_ok = flags_ok;
+    out.high_half_unmapped = high_half_unmapped;
+    out.guard_unmapped = guard_unmapped;
+    Ok(())
 }
 
 /// Ghi một trang 4 KiB: zero toàn trang rồi chép `data` (≤ 4096) vào đầu trang.

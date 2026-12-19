@@ -26,7 +26,6 @@ use vifast_plat_common::PlatformWriter;
 ))]
 use vifast_plat_riscv64::core_bridge;
 use vifast_plat_riscv64::obj as aobj;
-use vifast_plat_riscv64::trap::TrapFrame;
 use vifast_plat_riscv64::user;
 #[cfg(feature = "product-exec")]
 use vifast_plat_riscv64::user::Stop;
@@ -195,13 +194,20 @@ const RX_PATH: &str = "uart-rx-irq->plic->ring->u-mode";
 
 /// Toàn bộ trạng thái **khởi tạo xong** mà vòng chạy U-mode cần — đúng các biến cục bộ của
 /// `proc_rt::run` trước `KT-446`, chỉ gom vào **một** giá trị trả về (không đổi thứ tự khởi tạo).
+///
+/// **`KT-892`** (`DM-21b`) — không còn trả `Boot` theo giá trị: `Boot` nằm trong static
+/// [`BOOT`] (`Scratch<Boot>`, tầng kbin, 0 unsafe mới), [`boot`] ghi **tại chỗ** và
+/// `proc_rt::run` mượn `&mut Boot` (destructure tham chiếu — 0 copy `Task`/`Namesrv`).
+/// `net_task`/`fs_task` là `Task` + cờ `*_present` (không `Option<Task>`/`Task::new` tạm).
 pub(crate) struct Boot {
     /// Cspace/TCB của procsrv/shell ([`crate::proc_rt::Rig`]).
     pub(crate) rig: crate::proc_rt::Rig,
     /// Hai tác vụ sống của vòng chính: `procsrv` ([`T_PROCSRV`]) + `shell` ([`T_SHELL`]).
     pub(crate) tasks: [Task; 2],
     #[cfg(feature = "product-net")]
-    pub(crate) net_task: Option<Task>,
+    pub(crate) net_task: Task,
+    #[cfg(feature = "product-net")]
+    pub(crate) net_present: bool,
     #[cfg(feature = "product-net")]
     pub(crate) net_rig: Option<proc_netsrv::NetRig>,
     #[cfg(feature = "product-net")]
@@ -209,7 +215,9 @@ pub(crate) struct Boot {
     #[cfg(feature = "product-net")]
     pub(crate) net_device: bool,
     #[cfg(feature = "product-fs")]
-    pub(crate) fs_task: Option<Task>,
+    pub(crate) fs_task: Task,
+    #[cfg(feature = "product-fs")]
+    pub(crate) fs_present: bool,
     #[cfg(feature = "product-fs")]
     pub(crate) fs_tcb: Option<ObjId>,
     #[cfg(feature = "product-fs")]
@@ -227,9 +235,74 @@ pub(crate) struct Boot {
     pub(crate) exec_untyped: CapId,
 }
 
+impl Boot {
+    /// **`KT-892`** (`DM-21b`) — trạng thái rỗng **const** cho `static BOOT`; mọi trường 0 ⇒
+    /// `.bss` (trừ `Rig`/`Task`/`Namesrv` đều toàn 0). [`boot`] ghi đè từng trường tại chỗ.
+    pub(crate) const fn empty() -> Self {
+        Self {
+            rig: crate::proc_rt::Rig::empty(),
+            tasks: [Task::empty(0), Task::empty(1)],
+            #[cfg(feature = "product-net")]
+            net_task: Task::empty(0),
+            #[cfg(feature = "product-net")]
+            net_present: false,
+            #[cfg(feature = "product-net")]
+            net_rig: None,
+            #[cfg(feature = "product-net")]
+            net_exit: None,
+            #[cfg(feature = "product-net")]
+            net_device: false,
+            #[cfg(feature = "product-fs")]
+            fs_task: Task::empty(0),
+            #[cfg(feature = "product-fs")]
+            fs_present: false,
+            #[cfg(feature = "product-fs")]
+            fs_tcb: None,
+            #[cfg(feature = "product-fs")]
+            fs_exit: None,
+            #[cfg(feature = "product-fs")]
+            fs_ram_cap: None,
+            #[cfg(feature = "product-fs")]
+            fs_cnode: None,
+            #[cfg(feature = "product-fs")]
+            ns: crate::proc_namesrv::Namesrv::new(),
+            #[cfg(feature = "product-fs")]
+            fs_device: false,
+            #[cfg(feature = "product-exec")]
+            exec_untyped: 0,
+        }
+    }
+}
+
+/// **`KT-892`** (`DM-21b`) — `Boot` **static** của runtime sản phẩm: `proc_boot::boot` ghi tại
+/// chỗ, `proc_rt::run` mượn `&mut` suốt vòng chạy. Bất biến `Scratch`: một người dùng tuần tự
+/// trên BSP (giả định D2-84 của `Machine`); không có `BOOT.borrow_mut()` thứ hai/nested.
+pub(crate) static BOOT: vifast_plat_riscv64::static_slot::Scratch<Boot> =
+    vifast_plat_riscv64::static_slot::Scratch::new(Boot::empty());
+
+/// **`KT-892`** (`DM-21b`) — ô `LoadedInit` **dùng chung tuần tự** cho mọi lần nạp ảnh của
+/// boot (`procsrv`/`shell`/`pci probe`/`netsrv`/`fs_qemu`/`namesrv`/`termsrv`/`fsbridge`):
+/// loader `_into` ghi **tại chỗ** rồi caller `adopt_loaded` vào `Task` đích. Không còn
+/// `LoadedInit`/`InitPages` 1.256/2.024 B trên stack của `proc_boot::boot`/`proc_namesrv::load`.
+/// `proc_rt::run` giữ borrow này cho `namesrv::after_exec` (nạp trễ sau `exec`).
+pub(crate) static BOOT_LOAD: vifast_plat_riscv64::static_slot::Scratch<user::LoadedInit> =
+    vifast_plat_riscv64::static_slot::Scratch::new(user::LoadedInit::empty());
+
+/// **`KT-892`** (`DM-21b`) — `Task` của **probe PCI** (một lượt bounded, `release()` sau khi
+/// chạy) nằm static thay vì local 1.560/2.328 B trong `proc_boot::boot` (inline).
+#[cfg(feature = "product-exec")]
+static PROBE_TASK: vifast_plat_riscv64::static_slot::Scratch<Task> =
+    vifast_plat_riscv64::static_slot::Scratch::new(Task::empty(0));
+
 /// Khởi tạo runtime shell sản phẩm — **nguyên văn** đoạn đầu `proc_rt::run` trước `KT-446`
 /// (`KT-77b`/`KT-421c`/`KT-422c`/`KT-423g`/`KT-423j`/`KT-436b`/`KT-439`), chỉ đổi chỗ đặt.
-pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> Boot {
+pub(crate) fn boot(
+    platform: &Riscv64Virt,
+    load_untyped: CapId,
+    core_untyped: ObjId,
+    boot: &mut Boot,
+    scratch: &mut user::LoadedInit,
+) {
     if !user::init_syscall_stacks() {
         fail(platform, "khong cap duoc stack syscall per-hart");
     }
@@ -247,71 +320,79 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
     // đo lại) nên đỉnh `exec` phải vừa 64 (`# product exec: err=3` khi `procsrv` còn 3 trang).
     // `procsrv` chỉ giữ bảng tiến trình **ở static** + một lượt IPC, mọi bộ đệm ≤ 20 B;
     // `KT-440` đã đòi lại ngân sách mapping mà **không** nới hằng nào.
-    let procsrv = match user::load_init_slot_with_stack(PROCSRV_ELF, load_untyped, SLOT_PROCSRV, 1)
-    {
-        Ok(loaded) => loaded,
-        Err(e) => {
-            let mut w = PlatformWriter(platform);
-            let _ = writeln!(
-                w,
-                "# product load: procsrv that bai kind={} ({:?})",
-                e.name(),
-                e
-            );
-            fail(platform, "load procsrv");
-        }
-    };
-    // **`KT-422c`/`KT-423g`/`KT-425`** — shell **2 trang**: nhường slot mapping (trần
-    // `MAX_MAPPINGS = 64`) cho `exec` con + namesrv; shell chỉ chạy **trước** `exec`. Không nới
-    // hằng nào (`KT-423g` đo `# product exec: err=3` khi shell còn 5 trang).
-    let shell = match user::load_init_slot_with_stack(SHELL_ELF, load_untyped, SLOT_SHELL, 2) {
-        Ok(loaded) => loaded,
-        Err(e) => {
-            let mut w = PlatformWriter(platform);
-            let _ = writeln!(
-                w,
-                "# product load: shell that bai kind={} ({:?})",
-                e.name(),
-                e
-            );
-            fail(platform, "load shell");
-        }
-    };
-    let load_ok = procsrv.check_ok
-        && procsrv.wx_pages == 0
-        && procsrv.flags_ok
-        && procsrv.high_half_unmapped
-        && shell.check_ok
-        && shell.wx_pages == 0
-        && shell.flags_ok
-        && shell.high_half_unmapped;
-    let ring_mapped = uart_console::attach(shell.vspace);
+    // **`KT-892`** (`DM-21b`) — loader ghi **tại chỗ** vào `scratch` (`BOOT_LOAD`); `Task` nhận
+    // ảnh bằng `reset` → `adopt_loaded` (không `LoadedInit`/`Task` tạm trên stack).
+    if let Err(e) =
+        user::load_init_slot_with_stack_into(PROCSRV_ELF, load_untyped, SLOT_PROCSRV, 1, scratch)
     {
         let mut w = PlatformWriter(platform);
         let _ = writeln!(
             w,
-            "# product load: procsrv=[0x{:x},0x{:x}) asid={} segs={} stack={} ok={} shell=[0x{:x},0x{:x}) asid={} segs={} stack={} ok={} wx={} high_unmapped={}",
-            procsrv.entry,
-            procsrv.image_end,
-            procsrv.asid,
-            procsrv.segments,
-            procsrv.stack_pages,
-            procsrv.check_ok as u8,
-            shell.entry,
-            shell.image_end,
-            shell.asid,
-            shell.segments,
-            shell.stack_pages,
-            shell.check_ok as u8,
-            shell.wx_pages,
-            shell.high_half_unmapped as u8,
+            "# product load: procsrv that bai kind={} ({:?})",
+            e.name(),
+            e
         );
+        fail(platform, "load procsrv");
+    }
+    boot.tasks[0].reset(SLOT_PROCSRV);
+    boot.tasks[0].adopt_loaded(scratch);
+    // **`KT-422c`/`KT-423g`/`KT-425`** — shell **2 trang**: nhường slot mapping (trần
+    // `MAX_MAPPINGS = 64`) cho `exec` con + namesrv; shell chỉ chạy **trước** `exec`. Không nới
+    // hằng nào (`KT-423g` đo `# product exec: err=3` khi shell còn 5 trang).
+    if let Err(e) =
+        user::load_init_slot_with_stack_into(SHELL_ELF, load_untyped, SLOT_SHELL, 2, scratch)
+    {
+        let mut w = PlatformWriter(platform);
         let _ = writeln!(
             w,
-            "# product ring: pa=0x{:x} va=0x{:x} slots={} slot_bytes={} check={} mapped_shell={}",
-            ring.pa, ring.va, ring.slots, ring.slot_bytes, ring.check as u8, ring_mapped as u8
+            "# product load: shell that bai kind={} ({:?})",
+            e.name(),
+            e
         );
+        fail(platform, "load shell");
     }
+    boot.tasks[1].reset(SLOT_SHELL);
+    boot.tasks[1].adopt_loaded(scratch);
+    let (load_ok, ring_mapped) = {
+        let procsrv = &boot.tasks[0].loaded;
+        let shell = &boot.tasks[1].loaded;
+        let load_ok = procsrv.check_ok
+            && procsrv.wx_pages == 0
+            && procsrv.flags_ok
+            && procsrv.high_half_unmapped
+            && shell.check_ok
+            && shell.wx_pages == 0
+            && shell.flags_ok
+            && shell.high_half_unmapped;
+        let ring_mapped = uart_console::attach(shell.vspace);
+        {
+            let mut w = PlatformWriter(platform);
+            let _ = writeln!(
+                w,
+                "# product load: procsrv=[0x{:x},0x{:x}) asid={} segs={} stack={} ok={} shell=[0x{:x},0x{:x}) asid={} segs={} stack={} ok={} wx={} high_unmapped={}",
+                procsrv.entry,
+                procsrv.image_end,
+                procsrv.asid,
+                procsrv.segments,
+                procsrv.stack_pages,
+                procsrv.check_ok as u8,
+                shell.entry,
+                shell.image_end,
+                shell.asid,
+                shell.segments,
+                shell.stack_pages,
+                shell.check_ok as u8,
+                shell.wx_pages,
+                shell.high_half_unmapped as u8,
+            );
+            let _ = writeln!(
+                w,
+                "# product ring: pa=0x{:x} va=0x{:x} slots={} slot_bytes={} check={} mapped_shell={}",
+                ring.pa, ring.va, ring.slots, ring.slot_bytes, ring.check as u8, ring_mapped as u8
+            );
+        }
+        (load_ok, ring_mapped)
+    };
     if !load_ok || !ring.check || !ring_mapped {
         fail(platform, "ke hoach nap shell sai (W^X/cờ/ring)");
     }
@@ -331,7 +412,10 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
         Err(why) => fail(platform, why.reason()),
     };
 
-    let rig = build_rig(core_untyped);
+    // **`KT-892`** (`DM-21b`) — rig ghi thẳng vào `Boot` static; `rig` dưới đây là tham chiếu
+    // `&mut boot.rig` (các trường khác của `boot` vẫn dùng được — split borrow theo field).
+    boot.rig = build_rig(core_untyped);
+    let rig = &mut boot.rig;
     // **`Q-3b`** — **nguồn `Frame` cho `buf`** của `socket.vidl send/recv`: `socket.vidl` khai
     // `cap buf frame`, nên client phải có **một** cap `Frame` thật để bàn giao. Nguồn lấy từ
     // **trang IPC buffer có sẵn** của shell (loader đã `Retype(Frame,12)` + map tại
@@ -344,6 +428,7 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
         let ipc_va = vifast_plat_riscv64::ipc_buffer::USER_IPC_BUFFER_VA;
         let mut index = 0usize;
         let mut frame = None;
+        let shell = &boot.tasks[1].loaded;
         while index < shell.pages.len() {
             if shell.pages.va(index) == ipc_va {
                 frame = Some(shell.pages.cap(index));
@@ -551,30 +636,40 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
     // xong ⇒ netsrv `Exit` như `KT-421c` (`# product halt net: u-mode_exit=0 …`), ns sống tới halt.
     // Đường **không NIC** (ảnh không `product-net`, `guard_selftest` không `-netdev`) giữ nguyên
     // hành vi cũ: rig+nạp **trễ** sau `exec` (`Namesrv::after_exec`).
+    // **`KT-892`** (`DM-21b`) — `namesrv` sống **tại chỗ** trong `boot.ns` (`Boot` static), nạp
+    // vào `scratch` (`BOOT_LOAD`); không trả `(Namesrv, bool)` theo giá trị (mất bản `Task`).
     #[cfg(feature = "product-fs")]
-    let (mut ns, ns_up) =
-        crate::proc_namesrv::early(platform, rig.root, SlotRef::new(rig.root, 0), net_ram_early);
+    let ns_up = crate::proc_namesrv::early(
+        platform,
+        rig.root,
+        SlotRef::new(rig.root, 0),
+        net_ram_early,
+        &mut boot.ns,
+        scratch,
+    );
     #[cfg(not(feature = "product-fs"))]
     let _ns_up = false;
     // Một lượt `namesrv` cho khối nạp netsrv (reply của `Call(NS_EP)` phải về trong cùng vòng).
     #[cfg(feature = "product-fs")]
-    let mut serve_ns = || ns.serve();
+    let mut serve_ns = || boot.ns.serve();
     #[cfg(not(feature = "product-fs"))]
     let mut serve_ns = || {};
 
     #[cfg(feature = "product-net")]
     let netsrv = match net_ram_early {
         Some(net_ram) => {
-            let boot = proc_netsrv::boot(
+            let made = proc_netsrv::boot(
                 platform,
                 rig.root,
                 SlotRef::new(rig.root, 0),
                 net_ram,
                 ns_up,
                 &mut serve_ns,
+                &mut boot.net_task,
+                scratch,
             );
-            match boot {
-                Some(boot) => Some(boot),
+            match made {
+                Some(made) => Some(made),
                 None => fail(platform, "load netsrv"),
             }
         }
@@ -698,72 +793,82 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
     let pci_share: Option<ObjId> = None;
 
     #[cfg(feature = "product-exec")]
-    let pci_probe = match user::load_init_slot(PCI_PROBE_ELF, load_untyped, SLOT_PCI) {
-        Ok(loaded) => {
-            if !loaded.check_ok || loaded.wx_pages != 0 || !loaded.high_half_unmapped {
-                fail(platform, "pci probe: ke hoach nap sai (W^X/cờ)");
-            }
-            let pci = core_bridge::with_machine(|m| {
-                // **`KT-439`** — nguồn cap: netsrv (có NIC) **hoặc** cnode chia sẻ dựng ở trên
-                // (không NIC). `None` ⇒ probe tự cấp (ảnh chỉ có `product-exec`).
-                proc_pci::build(
-                    m,
-                    rig.root,
-                    SlotRef::new(rig.root, 0),
-                    loaded.vspace,
-                    net_reuse.or(pci_share),
-                )
-            });
-            {
-                let mut w = PlatformWriter(platform);
-                let _ = writeln!(
-                    w,
-                    "# product pci: ecam=0x{:x} mmio=0x{:x} ram_untyped=1 pci_mmio=1 irq_ctrl=1 self_vspace=1 shell_slots_empty={} shell_fail_closed={}",
-                    vifast_plat_riscv64::pci::ECAM_BASE,
-                    vifast_plat_riscv64::pci::runtime_bar_base(vifast_plat_riscv64::pci::VirtioKind::Blk),
-                    pci.shell_slots_empty,
-                    pci.shell_fail_closed() as u8
-                );
-            }
-            let mut probe = Task::new(SLOT_PCI, loaded, TrapFrame::zeroed());
-            probe.prime();
-            let mut stop = None;
-            let mut turns = 0usize;
-            for _ in 0..PCI_PROBE_TURNS {
-                turns += 1;
-                let Some(current) = turn(&mut probe, pci.tcb_obj) else {
-                    break;
-                };
-                stop = Some(current);
-                if matches!(current, Stop::Exit { .. } | Stop::Halt { .. } | Stop::Fault) {
-                    break;
-                }
-            }
-            // **Trả tài nguyên của probe** (VSpace + PageTable + Frame) **trước** khi shell chạy:
-            // `load_init_slot` cấp VSpace gốc từ `U1` (arena 4 KiB = đúng một `PageTable`);
-            // không trả thì `Tcb.Exec` của shell `Load(Obj(NotEnoughMemory))` (đo `err=3` ở lần
-            // boot đầu). `release` là API đã có của loader (`KT-69`).
-            probe.loaded.release();
+    let pci_probe = if let Err(error) = user::load_init_slot_with_stack_into(
+        PCI_PROBE_ELF,
+        load_untyped,
+        SLOT_PCI,
+        user::USER_STACK_PAGES,
+        scratch,
+    ) {
+        let mut w = PlatformWriter(platform);
+        let _ = writeln!(
+            w,
+            "# product pci: load that bai kind={} ({:?}) — chay tiep khong probe",
+            error.name(),
+            error
+        );
+        None
+    } else {
+        // **`KT-892`** (`DM-21b`) — probe đọc ảnh từ `scratch` (`BOOT_LOAD`), `Task` nằm
+        // trong static [`PROBE_TASK`] (không local 1.560/2.328 B trong frame boot).
+        let loaded = &*scratch;
+        if !loaded.check_ok || loaded.wx_pages != 0 || !loaded.high_half_unmapped {
+            fail(platform, "pci probe: ke hoach nap sai (W^X/cờ)");
+        }
+        let pci = core_bridge::with_machine(|m| {
+            // **`KT-439`** — nguồn cap: netsrv (có NIC) **hoặc** cnode chia sẻ dựng ở trên
+            // (không NIC). `None` ⇒ probe tự cấp (ảnh chỉ có `product-exec`).
+            proc_pci::build(
+                m,
+                rig.root,
+                SlotRef::new(rig.root, 0),
+                loaded.vspace,
+                net_reuse.or(pci_share),
+            )
+        });
+        {
             let mut w = PlatformWriter(platform);
             let _ = writeln!(
                 w,
-                "# product pci: probe_turns={} probe_stop={} exit_code={}",
-                turns,
-                stop_name(stop),
-                stop_code(stop)
+                "# product pci: ecam=0x{:x} mmio=0x{:x} ram_untyped=1 pci_mmio=1 irq_ctrl=1 self_vspace=1 shell_slots_empty={} shell_fail_closed={}",
+                vifast_plat_riscv64::pci::ECAM_BASE,
+                vifast_plat_riscv64::pci::runtime_bar_base(vifast_plat_riscv64::pci::VirtioKind::Blk),
+                pci.shell_slots_empty,
+                pci.shell_fail_closed() as u8
             );
-            Some(pci)
         }
-        Err(error) => {
-            let mut w = PlatformWriter(platform);
-            let _ = writeln!(
-                w,
-                "# product pci: load that bai kind={} ({:?}) — chay tiep khong probe",
-                error.name(),
-                error
-            );
-            None
+        let probe = PROBE_TASK.borrow_mut();
+        probe.reset(SLOT_PCI);
+        probe.adopt_loaded(loaded);
+        probe.prime();
+        let mut stop = None;
+        let mut turns = 0usize;
+        for _ in 0..PCI_PROBE_TURNS {
+            turns += 1;
+            let Some(current) = turn(&mut *probe, pci.tcb_obj) else {
+                break;
+            };
+            stop = Some(current);
+            if matches!(current, Stop::Exit { .. } | Stop::Halt { .. } | Stop::Fault) {
+                break;
+            }
         }
+        // **Trả tài nguyên của probe** (VSpace + PageTable + Frame) **trước** khi shell chạy:
+        // `load_init_slot` cấp VSpace gốc từ `U1` (arena 4 KiB = đúng một `PageTable`);
+        // không trả thì `Tcb.Exec` của shell `Load(Obj(NotEnoughMemory))` (đo `err=3` ở lần
+        // boot đầu). `release` là API đã có của loader (`KT-69`).
+        probe.loaded.release();
+        // **`KT-892`** — `pages` về rỗng sau release (ô static tái dùng; không double-release).
+        probe.loaded.reset();
+        let mut w = PlatformWriter(platform);
+        let _ = writeln!(
+            w,
+            "# product pci: probe_turns={} probe_stop={} exit_code={}",
+            turns,
+            stop_name(stop),
+            stop_code(stop)
+        );
+        Some(pci)
     };
     #[cfg(feature = "product-exec")]
     let _ = &pci_probe;
@@ -775,11 +880,9 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
     // 128 KiB đã dùng 116 KiB (`pa_used=118784`; con 8,5 KiB ⇒ `Load(Obj(NotEnoughMemory))`),
     // cửa sổ 8 MiB còn.
     #[cfg(feature = "product-fs")]
-    let mut fs_ram_cap: Option<vifast_core::CapId> = None;
+    let mut fs_present = false;
     #[cfg(feature = "product-fs")]
-    let mut fs_cnode: Option<vifast_core::ObjId> = None;
-    #[cfg(feature = "product-fs")]
-    let fs_srv = if fs_device {
+    if fs_device {
         // **`KT-422c`** — ảnh `product-all` đã dùng **6/6** khe `Untyped`: `fs_qemu` **dùng lại**
         // arena RAM 8 MiB — của netsrv khi **có** NIC (khe 5/6), của cnode chia sẻ dựng trước
         // probe khi **không** NIC (`KT-439`). Không cấp được ⇒ **không PANIC**: in dòng **có
@@ -792,7 +895,7 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
         let fs_reuse = net_reuse.or(pci_share);
         match fs_ram_opt {
             Some(Ok(fs_ram)) => {
-                fs_ram_cap = Some(fs_ram);
+                boot.fs_ram_cap = Some(fs_ram);
                 if fs_early_used {
                     // Bằng chứng **có tên** của đường không NIC: arena lấy từ nguồn chia sẻ và
                     // số khe `Untyped` đang dùng trên trần — `MAX_UNTYPEDS` **không** đổi.
@@ -805,12 +908,19 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
                         vifast_core::vm::MAX_UNTYPEDS
                     );
                 }
-                match proc_fs_srv::boot(platform, rig.root, fs_ram, fs_reuse) {
-                    Some((task, srv)) => {
-                        fs_cnode = Some(srv.cnode);
-                        Some((task, srv.tcb_obj))
-                    }
-                    None => None,
+                // **`KT-892`** (`DM-21b`) — `fs_qemu` ghi ảnh **tại chỗ** vào `boot.fs_task`
+                // (`BOOT` static) từ `scratch`; không trả `(Task, FsRig)` theo giá trị.
+                if let Some(srv) = proc_fs_srv::boot(
+                    platform,
+                    rig.root,
+                    fs_ram,
+                    fs_reuse,
+                    &mut boot.fs_task,
+                    scratch,
+                ) {
+                    fs_present = true;
+                    boot.fs_cnode = Some(srv.cnode);
+                    boot.fs_tcb = Some(srv.tcb_obj);
                 }
             }
             Some(Err(reason)) => {
@@ -822,7 +932,6 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
                     vifast_plat_riscv64::obj::layer().counts().untypeds,
                     vifast_core::vm::MAX_UNTYPEDS
                 );
-                None
             }
             None => {
                 // Không có nguồn arena để thử: **vẫn** in dòng có tên (không im lặng, không PANIC).
@@ -833,12 +942,9 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
                     vifast_plat_riscv64::obj::layer().counts().untypeds,
                     vifast_core::vm::MAX_UNTYPEDS
                 );
-                None
             }
         }
-    } else {
-        None
-    };
+    }
 
     // **`KT-436b`** — **chỉ** đường nạp sớm (`ns_up`) mới phải copy `NS_EP` (cnode gốc ô 28)
     // sang cnode **FS** ở đây: rig FS dựng **sau** rig namesrv nên `proc_namesrv::load` chưa thấy
@@ -846,7 +952,7 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
     // copy lần hai sẽ đụng ô **đã có cap** (`SlotOccupied`) và PANIC oan.
     #[cfg(feature = "product-fs")]
     if ns_up {
-        if let Some(cnode) = fs_cnode {
+        if let Some(cnode) = boot.fs_cnode {
             let shared =
                 core_bridge::with_machine(|m| crate::proc_namesrv::share_ns_ep(m, rig.root, cnode));
             if !shared {
@@ -859,46 +965,35 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
 
     // **`KT-422c`** — `exec` nạp con bằng **cùng** `Untyped` 8 MiB với fs: `U2` (128 KiB) đã cạn.
     #[cfg(feature = "product-exec")]
-    let exec_untyped = {
+    {
         #[cfg(feature = "product-fs")]
-        {
-            match fs_ram_cap {
-                Some(cap) => cap,
-                None => load_untyped,
-            }
-        }
+        let exec_untyped = boot.fs_ram_cap.unwrap_or(load_untyped);
         #[cfg(not(feature = "product-fs"))]
-        load_untyped
-    };
-    let mut tasks = [
-        Task::new(SLOT_PROCSRV, procsrv, TrapFrame::zeroed()),
-        Task::new(SLOT_SHELL, shell, TrapFrame::zeroed()),
-    ];
-    for task in tasks.iter_mut() {
+        let exec_untyped = load_untyped;
+        boot.exec_untyped = exec_untyped;
+    }
+    // **`KT-892`** — `procsrv`/`shell` đã nhận ảnh tại chỗ; `prime` đặt `sp` + `sepc` = entry.
+    for task in boot.tasks.iter_mut() {
         task.prime();
     }
     // netsrv đã **chạy xong và tự trả tài nguyên** trong khối nạp của nó (xem trên): vòng chính
     // chỉ còn kiểm `exited` để in evidence halt.
     #[cfg(feature = "product-net")]
-    let (net_task, net_rig, net_exit) = match netsrv {
-        Some(boot) => (Some(boot.task), Some(boot.rig), boot.exit),
-        None => (None, None, None),
-    };
+    {
+        boot.net_device = net_device;
+        if let Some(net) = netsrv {
+            boot.net_present = true;
+            boot.net_rig = Some(net.rig);
+            boot.net_exit = net.exit;
+        }
+    }
     // **`KT-422c`** — fs_qemu **sống** trong vòng chính (không `release()`): mỗi vòng một lượt
     // `NBRecv → handle → NBSend`, đủ để phục vụ mọi lệnh FS của shell + các khối `EXEC_DATA`.
     #[cfg(feature = "product-fs")]
-    let fs_present = fs_srv.is_some();
-    // Ảnh `product-fs` không `fs-bridge` không đọc biến này (tránh unused khi clippy mọi tổ hợp).
-    #[cfg(all(
-        feature = "product-fs",
-        not(any(feature = "fs-bridge", feature = "fsbridge-slot-red"))
-    ))]
-    let _ = fs_present;
-    #[cfg(feature = "product-fs")]
-    let (fs_task, fs_tcb, fs_exit) = match fs_srv {
-        Some((task, tcb_obj)) => (Some(task), Some(tcb_obj), None),
-        None => (None, None, None),
-    };
+    {
+        boot.fs_present = fs_present;
+        boot.fs_device = fs_device;
+    }
     // **`KT-825`** (`DM-02`) — `termsrv` U-mode: tiến trình **thứ 7** (ô 6) trên `profile-general`
     // (`MAX_PROCS = 12`) chỉ trên ảnh bật feature `term-srv` (`product-general`); `product-smp`
     // KHÔNG bật ⇒ không thêm tiến trình thứ 7 ngoài dự kiến. Ảnh ca đỏ-trước `term-slot-red`
@@ -911,8 +1006,9 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
         platform,
         rig.root,
         SlotRef::new(rig.root, 0),
-        fs_ram_cap,
+        boot.fs_ram_cap,
         fs_present,
+        scratch,
     );
     // **`KT-741`** (`DM-16`) — `fsbridge` U-mode: tiến trình thường trú ô **11** trên
     // `profile-general` (feature `fs-bridge` qua `product-general`) dịch `#fsreq` của shell
@@ -926,36 +1022,9 @@ pub(crate) fn boot(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: Ob
         platform,
         rig.root,
         SlotRef::new(rig.root, 0),
-        fs_ram_cap,
+        boot.fs_ram_cap,
         fs_present,
+        scratch,
     );
     user::enable_multitask(true);
-    Boot {
-        rig,
-        tasks,
-        #[cfg(feature = "product-net")]
-        net_task,
-        #[cfg(feature = "product-net")]
-        net_rig,
-        #[cfg(feature = "product-net")]
-        net_exit,
-        #[cfg(feature = "product-net")]
-        net_device,
-        #[cfg(feature = "product-fs")]
-        fs_task,
-        #[cfg(feature = "product-fs")]
-        fs_tcb,
-        #[cfg(feature = "product-fs")]
-        fs_exit,
-        #[cfg(feature = "product-fs")]
-        fs_ram_cap,
-        #[cfg(feature = "product-fs")]
-        fs_cnode,
-        #[cfg(feature = "product-fs")]
-        ns,
-        #[cfg(feature = "product-fs")]
-        fs_device,
-        #[cfg(feature = "product-exec")]
-        exec_untyped,
-    }
 }

@@ -37,6 +37,27 @@ pub struct MemRig {
     pub svc: MemSvc,
 }
 
+impl MemSvc {
+    /// **`KT-892`** (`DM-21b`) — giá trị rỗng **const** cho `Rig::empty()`/`Boot::empty()`
+    /// (static `BOOT`); `build` ghi đè khi rig thật được dựng.
+    pub(crate) const fn empty() -> Self {
+        Self {
+            ep: SlotRef::new(0, 0),
+            reply: SlotRef::new(0, 0),
+            tcb_k: 0,
+        }
+    }
+}
+
+impl MemRig {
+    /// **`KT-892`** (`DM-21b`) — xem [`MemSvc::empty`].
+    pub(crate) const fn empty() -> Self {
+        Self {
+            svc: MemSvc::empty(),
+        }
+    }
+}
+
 fn msg(label: u64, words: &[u64]) -> Message {
     let info = MessageInfo::new(label as u32, 0, false, 0, words.len() as u8)
         .expect("KT-345b: MessageInfo mem");

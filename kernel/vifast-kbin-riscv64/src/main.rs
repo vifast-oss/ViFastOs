@@ -95,6 +95,10 @@ fn report_bootinfo(dtb_pa: u64) {
 /// Được `_start` (trong `vifast-plat-riscv64`) gọi sau khi đặt `sp`/`tp`/`sscratch`.
 #[no_mangle]
 pub extern "C" fn rust_main() -> ! {
+    // **`KT-892`** (`DM-21b`) — feature chẩn đoán `stack-probe` (ngoài T2): tô watermark `0xA5`
+    // phần stack chưa dùng của hart boot **trước** mọi khung lớn; không bật feature ⇒ 0 dòng mã.
+    #[cfg(feature = "stack-probe")]
+    let _ = vifast_plat_riscv64::stack_probe::arm_current();
     PLATFORM.put_str("TAP version 13\n1..1\n");
     PLATFORM.put_str("# k3 image=product (kernel thật trên QEMU virt, không phải model)\n");
     // **KT-86** (D2-125.3): in danh tính bản dựng **ngay đầu boot** (trước mọi PANIC có thể có) để
@@ -473,6 +477,9 @@ pub extern "C" fn rust_main() -> ! {
 /// giữ nguyên `park_forever` — 0 đổi hành vi/byte.
 #[no_mangle]
 pub extern "C" fn rust_secondary_main(_hart: usize, opaque: usize) -> ! {
+    // **`KT-892`** — như `rust_main`: watermark cho hart thứ cấp trước khi vào vòng chạy/park.
+    #[cfg(feature = "stack-probe")]
+    let _ = vifast_plat_riscv64::stack_probe::arm_current();
     let _ = smp::secondary_setup(opaque);
     // **KT-415** — ảnh bench: hart thứ cấp vào pha đo tranh khoá thay vì park. Tên `_hart` để
     // ảnh **không** feature (đường sản phẩm) không sinh cảnh báo `unused variable`.

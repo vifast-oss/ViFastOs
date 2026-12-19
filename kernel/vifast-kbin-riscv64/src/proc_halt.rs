@@ -220,5 +220,21 @@ pub fn evidence(platform: &Riscv64Virt, input: &mut HaltInputs<'_>) -> ! {
             ok as u8
         );
     }
+    // **`KT-892`** (`DM-21b`) — feature chẩn đoán **ngoài T2**: in watermark `# stack:` của mọi
+    // hart đã `arm` (BSP + AP) ngay trước khi halt; `stack-guard-probe` gọi đệ quy 4 KiB/frame để
+    // tràn guard thật (chứng minh guard còn hiệu lực). Không bật feature ⇒ 0 dòng mã.
+    #[cfg(feature = "stack-probe")]
+    {
+        let mut w = PlatformWriter(platform);
+        for hart in 0..vifast_plat_riscv64::mmu::harts() {
+            if vifast_plat_riscv64::stack_probe::armed(hart) {
+                let _ = vifast_plat_riscv64::stack_probe::write_line(&mut w, hart);
+            }
+        }
+    }
+    #[cfg(feature = "stack-guard-probe")]
+    {
+        let _ = vifast_plat_riscv64::stack_probe::overflow(1);
+    }
     platform.halt(0)
 }

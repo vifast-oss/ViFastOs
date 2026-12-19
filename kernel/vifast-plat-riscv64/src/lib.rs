@@ -1080,3 +1080,9 @@ pub fn probe_nested_trap() -> ! {
 /// trên stack 64 KiB. API **an toàn**; `unsafe` nằm trong tệp này (crate thuộc danh sách đóng
 /// D2-17) để `vifast-kbin-riscv64` không cần `unsafe` (luật R5).
 pub mod static_slot;
+
+/// **`KT-892`** (`DM-21b`) — feature chẩn đoán `stack-probe` (không default, ngoài T2): watermark
+/// `0xA5` trên stack S-mode per-hart + `scan`/`overflow` (guard probe). Khai báo ở **cuối tệp**
+/// để ảnh không bật feature giữ nguyên số dòng panic location của mọi mã phía trước (khuôn KT-77c).
+#[cfg(feature = "stack-probe")]
+pub mod stack_probe;

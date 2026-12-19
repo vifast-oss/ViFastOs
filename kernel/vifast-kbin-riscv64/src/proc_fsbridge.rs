@@ -37,8 +37,7 @@ use core::fmt::Write;
 
 use vifast_core::{CapId, ObjId, ObjType, SlotRef};
 use vifast_plat_common::PlatformWriter;
-use vifast_plat_riscv64::trap::{TrapFrame, REG_SP};
-use vifast_plat_riscv64::user::{load_init_slot_with_stack, Stop, USER_STACK_TOP};
+use vifast_plat_riscv64::user::{load_init_slot_with_stack_into, LoadedInit, Stop};
 use vifast_plat_riscv64::{core_bridge, Riscv64Virt};
 
 use crate::proc_abi::{ep, SLOT_CSPACE, TCB_SLOT_SELF};
@@ -83,10 +82,28 @@ struct BridgeRt {
     tcb: ObjId,
     /// Mã `Exit`/`Fault`/`Halt` (`None` = còn sống tới halt — bình thường: tiến trình thường trú).
     exit: Option<u64>,
+    /// **`KT-892`** (`DM-21b`) — `true` ⇔ [`boot`] đã nạp xong (thay `Option<BridgeRt>`; `Task`
+    /// nằm **tại chỗ** trong static).
+    present: bool,
+}
+
+impl BridgeRt {
+    /// **`KT-892`** — rỗng **const** cho `McsLock::new` (mọi trường 0 ⇒ `.bss`).
+    const fn empty() -> Self {
+        Self {
+            task: Task::empty(0),
+            tcb: 0,
+            exit: None,
+            present: false,
+        }
+    }
 }
 
 /// Runtime của `fsbridge` — **một** tác vụ (khuôn `termsrv`).
-static BRIDGE: vifast_sync::McsLock<Option<BridgeRt>> = vifast_sync::McsLock::new(None);
+///
+/// **`KT-892`** (`DM-21b`) — `Task` nằm **tại chỗ** trong static, không `Option`/`Task::new`
+/// trên stack lúc nạp.
+static BRIDGE: vifast_sync::McsLock<BridgeRt> = vifast_sync::McsLock::new(BridgeRt::empty());
 
 /// Kết quả dựng rig (chỉ chẩn đoán/đối chiếu ô).
 pub struct FsbridgeRig {
@@ -202,6 +219,7 @@ pub fn boot(
     us: SlotRef,
     arena: Option<CapId>,
     fs_present: bool,
+    scratch: &mut LoadedInit,
 ) {
     if !fs_present {
         let mut w = PlatformWriter(platform);
@@ -221,20 +239,22 @@ pub fn boot(
         );
         return;
     };
-    let loaded = match load_init_slot_with_stack(FSBRIDGE_ELF, arena, SLOT, STACK_PAGES) {
-        Ok(loaded) => loaded,
-        Err(error) => {
-            let mut w = PlatformWriter(platform);
-            let _ = writeln!(
-                w,
-                "# product fsbridge: load that bai kind={} slot={} max={} failclos=1",
-                error.name(),
-                SLOT,
-                max
-            );
-            return;
-        }
-    };
+    // **`KT-892`** (`DM-21b`) — nạp **tại chỗ** vào `scratch` (`BOOT_LOAD`), không trả
+    // `LoadedInit` theo giá trị; `BRIDGE.task` chỉ nhận ảnh sau mọi kiểm đạt.
+    if let Err(error) =
+        load_init_slot_with_stack_into(FSBRIDGE_ELF, arena, SLOT, STACK_PAGES, scratch)
+    {
+        let mut w = PlatformWriter(platform);
+        let _ = writeln!(
+            w,
+            "# product fsbridge: load that bai kind={} slot={} max={} failclos=1",
+            error.name(),
+            SLOT,
+            max
+        );
+        return;
+    }
+    let loaded = &mut *scratch;
     if !loaded.check_ok || loaded.wx_pages != 0 || !loaded.high_half_unmapped {
         let mut w = PlatformWriter(platform);
         let _ = writeln!(
@@ -310,29 +330,33 @@ pub fn boot(
             FSBRIDGE_EP_SHELL_SLOT
         );
     }
-    let mut tf = TrapFrame::zeroed();
-    tf.x[REG_SP] = USER_STACK_TOP;
-    tf.sepc = loaded.entry;
-    *BRIDGE.lock() = Some(BridgeRt {
-        task: Task::new(SLOT, loaded, tf),
-        tcb: built.tcb_obj,
-        exit: None,
-    });
+    // **`KT-892`** — `Task` nhận ảnh **tại chỗ** (`reset` → `adopt_loaded` → `prime`), không
+    // `Task::new(SLOT, loaded, tf)` trên stack.
+    let mut guard = BRIDGE.lock();
+    guard.task.reset(SLOT);
+    guard.task.adopt_loaded(loaded);
+    guard.task.prime();
+    guard.tcb = built.tcb_obj;
+    guard.exit = None;
+    guard.present = true;
 }
 
 /// Một lượt `turn` cho `fsbridge` (sau `serve()` của `termsrv`).
 pub fn serve() {
     let mut guard = BRIDGE.lock();
-    let Some(rt) = guard.as_mut() else {
-        return;
-    };
-    if rt.exit.is_some() {
+    if !guard.present || guard.exit.is_some() {
         return;
     }
-    match crate::proc_rt::turn(&mut rt.task, rt.tcb) {
-        Some(Stop::Exit { code }) => rt.exit = Some(code),
-        Some(Stop::Fault) => rt.exit = Some(u64::MAX),
-        Some(Stop::Halt { .. }) => rt.exit = Some(u64::MAX - 1),
+    let BridgeRt {
+        task,
+        tcb,
+        exit,
+        present: _,
+    } = &mut *guard;
+    match crate::proc_rt::turn(task, *tcb) {
+        Some(Stop::Exit { code }) => *exit = Some(code),
+        Some(Stop::Fault) => *exit = Some(u64::MAX),
+        Some(Stop::Halt { .. }) => *exit = Some(u64::MAX - 1),
         _ => {}
     }
 }
@@ -340,12 +364,8 @@ pub fn serve() {
 /// Dòng halt: `fsbridge` có mặt (`ran=1`) và đã thoát hay chưa (`-1` = chưa — bình thường).
 pub fn halt(platform: &Riscv64Virt) {
     let guard = BRIDGE.lock();
-    let exit = guard
-        .as_ref()
-        .and_then(|rt| rt.exit)
-        .map(|code| code as i64)
-        .unwrap_or(-1);
-    let ran = guard.is_some() as u8;
+    let exit = guard.exit.map(|code| code as i64).unwrap_or(-1);
+    let ran = guard.present as u8;
     let max = vifast_plat_riscv64::user::MAX_PROCS;
     let mut w = PlatformWriter(platform);
     let _ = writeln!(

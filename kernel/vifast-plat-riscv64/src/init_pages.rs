@@ -63,6 +63,24 @@ impl InitPages {
     pub fn cap(&self, index: usize) -> CapId {
         self.caps[index]
     }
+
+    /// **`KT-892`** (`DM-21b`) — đưa danh sách về rỗng **tại chỗ** (giữ nguyên bộ nhớ đã cấp).
+    ///
+    /// Dùng cho ô scratch/static tái dùng: `len = 0` là trạng thái rỗng duy nhất mà
+    /// [`release_with`] đọc (`0..len`), nên không có cap 0 rác nào bị `revoke`.
+    pub fn reset(&mut self) {
+        self.count = 0;
+    }
+
+    /// **`KT-892`** (`DM-21b`) — chép **nội dung có nghĩa** (`len` phần tử) từ `other` tại chỗ.
+    ///
+    /// Không tạo bản sao tạm trên stack: đích là ô static/scratch, nguồn là ô static/scratch.
+    pub fn copy_from(&mut self, other: &Self) {
+        let count = other.count;
+        self.vas[..count].copy_from_slice(&other.vas[..count]);
+        self.caps[..count].copy_from_slice(&other.caps[..count]);
+        self.count = count;
+    }
 }
 
 /// Số trang tối đa một chương trình U-mode dùng (3-4 segment + 8 stack + 1 IPC buffer).
@@ -110,6 +128,77 @@ pub struct LoadedInit {
 }
 
 impl LoadedInit {
+    /// **`KT-892`** (`DM-21b`) — trạng thái rỗng **const** cho `static Scratch<LoadedInit>`.
+    ///
+    /// Mọi trường 0 ⇒ `.bss`; `release()` trên giá trị rỗng không `unmap`/`revoke` gì
+    /// (`pages.len() == 0`) — `vspace = 0` là cap không hợp lệ, `revoke` bỏ qua lỗi.
+    pub const fn empty() -> Self {
+        Self {
+            vspace: 0,
+            root: 0,
+            asid: 0,
+            entry: 0,
+            segments: 0,
+            text_pages: 0,
+            ro_pages: 0,
+            data_pages: 0,
+            stack_pages: 0,
+            image_end: 0,
+            stack_guard: 0,
+            check_ok: false,
+            wx_pages: 0,
+            flags_ok: false,
+            high_half_unmapped: false,
+            guard_unmapped: false,
+            pages: InitPages::new(),
+        }
+    }
+
+    /// **`KT-892`** (`DM-21b`) — về rỗng **tại chỗ**: mọi cờ/scalar = 0/false, `pages` rỗng.
+    ///
+    /// Trạng thái này để loader `_into` ghi lại (và để `release()` trên ô chưa dùng không
+    /// `revoke` cap 0 rác).
+    pub fn reset(&mut self) {
+        self.vspace = 0;
+        self.root = 0;
+        self.asid = 0;
+        self.entry = 0;
+        self.segments = 0;
+        self.text_pages = 0;
+        self.ro_pages = 0;
+        self.data_pages = 0;
+        self.stack_pages = 0;
+        self.image_end = 0;
+        self.stack_guard = 0;
+        self.check_ok = false;
+        self.wx_pages = 0;
+        self.flags_ok = false;
+        self.high_half_unmapped = false;
+        self.guard_unmapped = false;
+        self.pages.reset();
+    }
+
+    /// **`KT-892`** (`DM-21b`) — chép **tại chỗ** từ `other` (sau khi ảnh cũ đã `release`).
+    pub fn copy_from(&mut self, other: &Self) {
+        self.vspace = other.vspace;
+        self.root = other.root;
+        self.asid = other.asid;
+        self.entry = other.entry;
+        self.segments = other.segments;
+        self.text_pages = other.text_pages;
+        self.ro_pages = other.ro_pages;
+        self.data_pages = other.data_pages;
+        self.stack_pages = other.stack_pages;
+        self.image_end = other.image_end;
+        self.stack_guard = other.stack_guard;
+        self.check_ok = other.check_ok;
+        self.wx_pages = other.wx_pages;
+        self.flags_ok = other.flags_ok;
+        self.high_half_unmapped = other.high_half_unmapped;
+        self.guard_unmapped = other.guard_unmapped;
+        self.pages.copy_from(&other.pages);
+    }
+
     /// Trả **mọi** Frame + PageTable + VSpace của chương trình về object layer (KT-69).
     ///
     /// Gọi **sau** khi đã đo xong mọi TAP của pha: object layer chỉ 64 KiB/`MAX_OBJECTS = 96`,

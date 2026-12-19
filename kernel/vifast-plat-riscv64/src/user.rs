@@ -582,7 +582,10 @@ pub fn write_frame_page(pa: u64, data: &[u8]) -> bool {
 }
 
 pub(crate) use load::write_page;
-pub use load::{load_init, load_init_slot, load_init_slot_with_stack, LoadError, USER_STACK_PAGES};
+pub use load::{
+    load_init, load_init_slot, load_init_slot_with_stack, load_init_slot_with_stack_into,
+    LoadError, USER_STACK_PAGES,
+};
 pub(crate) use mem::user_range_mapped;
 /// **`KT-471`** — đường về S-mode **giữa lượt U-mode** (không phải `Exit`) dùng chung với
 /// preemption timer: handler timer gọi `exit_to_kernel` để trả CPU về scheduler.

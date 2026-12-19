@@ -33,7 +33,6 @@ use vifast_core::{ObjId, ObjType, SlotRef};
 use vifast_plat_common::PlatformWriter;
 use vifast_plat_riscv64::pci::{self};
 use vifast_plat_riscv64::pci::{PciError, VirtioKind};
-use vifast_plat_riscv64::trap::TrapFrame;
 use vifast_plat_riscv64::user::{self, Stop};
 use vifast_plat_riscv64::{core_bridge, Riscv64Virt};
 
@@ -318,8 +317,6 @@ pub fn build(
 /// Kết quả khối nạp `netsrv`: TCB (đã `Exit`, VSpace/Frame đã trả), rig cspace (sống tiếp để
 /// probe PCI dùng lại ô 36/39) và mã `Exit`/`Fault`.
 pub struct NetBoot {
-    /// Tác vụ đã chạy xong (giữ để in evidence halt: `ran=1`).
-    pub task: crate::proc_rt::Task,
     /// Cspace/TCB của netsrv (nguồn cap ô 36/39 cho probe PCI).
     pub rig: NetRig,
     /// Mã thoát (`None` ⇔ hết `NETSRV_BOOT_TURNS` mà chưa `Exit`).
@@ -336,6 +333,9 @@ pub struct NetBoot {
 /// bị `release()` khi còn chờ reply (đo được: `# ns: register … ok=0`).
 ///
 /// `None` ⇔ nạp hỏng: đã in dòng **có tên** (`# product load: netsrv …`); caller PANIC có tên.
+// `KT-892` thêm `task`/`scratch` (ghi tại chỗ, không trả `Task`/`LoadedInit` theo giá trị) ⇒ 8
+// tham số; khuôn `#[allow(clippy::too_many_arguments)]` đã dùng cho `run_device_srv`/`proc_rt`.
+#[allow(clippy::too_many_arguments)]
 pub fn boot(
     platform: &Riscv64Virt,
     root: ObjId,
@@ -343,20 +343,28 @@ pub fn boot(
     ram: vifast_core::CapId,
     ns_grant: bool,
     serve_ns: &mut dyn FnMut(),
+    task: &mut crate::proc_rt::Task,
+    scratch: &mut vifast_plat_riscv64::user::LoadedInit,
 ) -> Option<NetBoot> {
-    let loaded = match user::load_init_slot(NETSRV_ELF, ram, SLOT_NETSRV) {
-        Ok(loaded) => loaded,
-        Err(error) => {
-            let mut w = PlatformWriter(platform);
-            let _ = writeln!(
-                w,
-                "# product load: netsrv that bai kind={} ({:?})",
-                error.name(),
-                error
-            );
-            return None;
-        }
-    };
+    // **`KT-892`** (`DM-21b`) — nạp **tại chỗ** vào `scratch` (`BOOT_LOAD`) với đúng
+    // `USER_STACK_PAGES` (wrapper `load_init_slot` cũ), không trả `LoadedInit` theo giá trị.
+    if let Err(error) = user::load_init_slot_with_stack_into(
+        NETSRV_ELF,
+        ram,
+        SLOT_NETSRV,
+        user::USER_STACK_PAGES,
+        scratch,
+    ) {
+        let mut w = PlatformWriter(platform);
+        let _ = writeln!(
+            w,
+            "# product load: netsrv that bai kind={} ({:?})",
+            error.name(),
+            error
+        );
+        return None;
+    }
+    let loaded = &mut *scratch;
     if !loaded.check_ok || loaded.wx_pages != 0 || !loaded.high_half_unmapped {
         loaded.release();
         crate::proc_rt::fail(platform, "netsrv: ke hoach nap sai (W^X/cờ)");
@@ -373,7 +381,10 @@ pub fn boot(
             net_rig.tcb_obj
         );
     }
-    let mut task = crate::proc_rt::Task::new(SLOT_NETSRV, loaded, TrapFrame::zeroed());
+    // **`KT-892`** — `Task` nhận ảnh **tại chỗ** (caller đưa `&mut boot.net_task`):
+    // `reset` → `adopt_loaded` → `prime` (SP + `sepc = entry`).
+    task.reset(SLOT_NETSRV);
+    task.adopt_loaded(loaded);
     task.prime();
     user::enable_multitask(true);
     let mut turns = 0usize;
@@ -396,7 +407,7 @@ pub fn boot(
     let irq_claims_before = vifast_plat_riscv64::plic::stats().snapshot().claims;
     while turns < NETSRV_BOOT_TURNS {
         turns += 1;
-        match crate::proc_rt::turn(&mut task, net_rig.tcb_obj) {
+        match crate::proc_rt::turn(task, net_rig.tcb_obj) {
             Some(Stop::Exit { code }) => {
                 exit = Some(code);
                 break;
@@ -466,9 +477,5 @@ pub fn boot(
     // lượt `turn`, xem `proc_rt::run`) — đây là điều Mission (trần 64 mapping) **không** làm được.
     #[cfg(not(feature = "profile-general"))]
     task.release();
-    Some(NetBoot {
-        task,
-        rig: net_rig,
-        exit,
-    })
+    Some(NetBoot { rig: net_rig, exit })
 }

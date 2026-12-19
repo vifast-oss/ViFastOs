@@ -48,7 +48,6 @@ use vifast_core::{ObjId, ObjType, SlotRef};
 use vifast_plat_common::PlatformWriter;
 use vifast_plat_riscv64::pci::{self};
 use vifast_plat_riscv64::pci::{PciError, VirtioKind};
-use vifast_plat_riscv64::trap::TrapFrame;
 use vifast_plat_riscv64::user;
 use vifast_plat_riscv64::{core_bridge, Riscv64Virt};
 
@@ -354,7 +353,9 @@ pub(crate) fn boot(
     root: ObjId,
     ram: vifast_core::CapId,
     reuse: Option<ObjId>,
-) -> Option<(crate::proc_rt::Task, FsRig)> {
+    task: &mut crate::proc_rt::Task,
+    scratch: &mut vifast_plat_riscv64::user::LoadedInit,
+) -> Option<FsRig> {
     // **`KT-422c`** — stack **3 trang**: `Fs` nay ở `.bss` (`StaticSlot` + `initialize()` tại chỗ)
     // nên chỉ cần buffer mount ~1 KiB (bản cũ 12 trang vì `Fs` sống trên stack); giữ ngân sách
     // mapping 64 cho `exec` (`shell 28 + fs 24 + con 12`, đo `Load(Obj(NotEnoughMemory))` ở 8
@@ -362,19 +363,20 @@ pub(crate) fn boot(
     // (`scause=0xf stval=0x400fdec8` — ngay dưới guard của stack 2 trang) ngay trong `mount`;
     // `Fs` ở `.bss` nhưng đường `mount/handle` cần hơn 8 KiB. Bù lại ô mapping bằng `procsrv`
     // 1 trang (đo `vram` không đổi).
-    let loaded = match user::load_init_slot_with_stack(FS_QEMU_ELF, ram, SLOT_FS, 3) {
-        Ok(loaded) => loaded,
-        Err(error) => {
-            let mut w = PlatformWriter(platform);
-            let _ = writeln!(
-                w,
-                "# product load: fs_qemu that bai kind={} ({:?})",
-                error.name(),
-                error
-            );
-            return None;
-        }
-    };
+    // **`KT-892`** (`DM-21b`) — nạp **tại chỗ** vào `scratch` (`BOOT_LOAD`), không trả
+    // `LoadedInit` 1.256/2.024 B theo giá trị; `task` chỉ nhận ảnh sau mọi kiểm đạt.
+    if let Err(error) = user::load_init_slot_with_stack_into(FS_QEMU_ELF, ram, SLOT_FS, 3, scratch)
+    {
+        let mut w = PlatformWriter(platform);
+        let _ = writeln!(
+            w,
+            "# product load: fs_qemu that bai kind={} ({:?})",
+            error.name(),
+            error
+        );
+        return None;
+    }
+    let loaded = &mut *scratch;
     if !loaded.check_ok || loaded.wx_pages != 0 || !loaded.high_half_unmapped {
         crate::proc_rt::fail(platform, "fs_qemu: ke hoach nap sai (W^X/cờ)");
     }
@@ -428,7 +430,10 @@ pub(crate) fn boot(
             vifast_plat_riscv64::obj::layer().counts().mappings
         );
     }
-    let mut task = crate::proc_rt::Task::new(SLOT_FS, loaded, TrapFrame::zeroed());
+    // **`KT-892`** — `Task` nhận ảnh **tại chỗ**: `reset` → `adopt_loaded` → `prime` (SP +
+    // `sepc = entry`), không `Task::new(SLOT_FS, loaded, TrapFrame::zeroed())` trên stack.
+    task.reset(SLOT_FS);
+    task.adopt_loaded(loaded);
     task.prime();
-    Some((task, srv))
+    Some(srv)
 }

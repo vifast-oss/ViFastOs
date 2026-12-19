@@ -52,6 +52,17 @@ use crate::proc_exec;
 #[cfg(feature = "product-fs")]
 use crate::{loop_svc, mem_svc};
 
+/// **`KT-892`** (`DM-21b`, R1) — tách `run_hart` + `run_device_srv` sang module con
+/// [`runtime`] (chuyển mã, 0 đổi hành vi) để tệp này còn dư trần R1 trước khi sửa A2.
+mod runtime;
+#[cfg(any(
+    feature = "product-rng",
+    feature = "product-gpu",
+    feature = "product-gpu-input"
+))]
+pub(crate) use runtime::run_device_srv;
+pub use runtime::run_hart;
+
 // ---------------------------------------------------------------------------------------------
 // Hằng **dùng chung** với [`crate::proc_boot`] — `pub(crate)` để khối khởi tạo đọc/in evidence.
 // Hằng **chỉ dùng lúc khởi tạo** đã chuyển sang `proc_boot.rs` (cùng thứ tự khai báo gốc).
@@ -90,11 +101,32 @@ pub(crate) fn procsrv_ap_hart() -> Option<usize> {
 
 /// **`KT-473c`** — `Task` + object TCB của `procsrv` khi nó chạy trên hart phụ.
 ///
-/// Vì sao `static` + khoá: `proc_boot::boot` dựng `Task` trên stack của BSP (`proc_rt::run`);
-/// hart phụ phải chạy **đúng** `Task` đó (cùng `loaded`/`tf`). Chỉ **một** hart dùng khoá này
+/// Vì sao `static` + khoá: `proc_boot::boot` dựng `Task` của BSP (`proc_rt::run`); hart phụ
+/// phải chạy **đúng** `Task` đó (cùng `loaded`/`tf`). Chỉ **một** hart dùng khoá này
 /// (`run_hart` của hart `procsrv`), BSP không chạm nữa (vòng BSP bỏ `procsrv` khi nó ở AP) ⇒
 /// khoá không tương tranh, mục đích là chuyển quyền sở hữu an toàn (`Send`).
-static PROCSRV_RT: McsLock<Option<(Task, ObjId)>> = McsLock::new(None);
+///
+/// **`KT-892`** (`DM-21b`) — `Task` nằm **tại chỗ** trong static (không còn
+/// `Option<(Task, ObjId)>` để tránh bản `Task` 1.560/2.328 B trên stack lúc chuyển); `present`
+/// ⇔ BSP đã bàn giao. Ghi bằng [`Task::copy_from`] từ `BOOT.tasks[T_PROCSRV]` (static → static).
+struct ProcsrvRt {
+    task: Task,
+    tcb: ObjId,
+    present: bool,
+}
+
+impl ProcsrvRt {
+    /// **`KT-892`** — rỗng **const** cho `McsLock::new` (mọi trường 0 ⇒ `.bss`).
+    const fn empty() -> Self {
+        Self {
+            task: Task::empty(0),
+            tcb: 0,
+            present: false,
+        }
+    }
+}
+
+static PROCSRV_RT: McsLock<ProcsrvRt> = McsLock::new(ProcsrvRt::empty());
 
 /// **`KT-473c`** — runtime đã dựng xong (`Boot` đã vào static, timer/TLB đã arm): hart phụ chờ
 /// cờ này rồi mới `dispatch` (trước đó chỉ `park`/drain IPI).
@@ -135,8 +167,52 @@ pub(crate) struct Task {
 }
 
 impl Task {
+    /// **`KT-892`** (`DM-21b`) — tác vụ rỗng **const** cho `static Scratch<Task>`/`Boot::empty()`
+    /// và các ô nhúng trong static (`TERM`, `BRIDGE`, `PROCSRV_RT`). Mọi trường 0 ⇒ `.bss`;
+    /// `reset(slot)` đặt lại trạng thái trước mỗi lần nạp.
+    pub(crate) const fn empty(slot: usize) -> Self {
+        Self {
+            slot,
+            loaded: LoadedInit::empty(),
+            tf: TrapFrame::zeroed(),
+            exited: false,
+            blocked: false,
+        }
+    }
+
+    /// **`KT-892`** (`DM-21b`) — đưa `Task` về trạng thái chưa-chạy **tại chỗ** (không tạo bản
+    /// `Task` tạm trên stack): `loaded` rỗng, `tf` 0, cờ `exited`/`blocked` = false.
+    pub(crate) fn reset(&mut self, slot: usize) {
+        self.slot = slot;
+        self.loaded.reset();
+        self.tf = TrapFrame::zeroed();
+        self.exited = false;
+        self.blocked = false;
+    }
+
+    /// **`KT-892`** (`DM-21b`) — chép ảnh đã nạp (từ `BOOT_LOAD`/scratch) **tại chỗ** vào
+    /// `Task.loaded`; không tạo `LoadedInit`/`Task` tạm.
+    pub(crate) fn adopt_loaded(&mut self, loaded: &LoadedInit) {
+        self.loaded.copy_from(loaded);
+    }
+
+    /// **`KT-892`** (`DM-21b`) — chép toàn bộ `Task` **tại chỗ** (chuyển `procsrv` sang
+    /// [`PROCSRV_RT`] trên `product-smp`) — không `let task = tasks[T_PROCSRV]` trên stack.
+    pub(crate) fn copy_from(&mut self, other: &Task) {
+        self.slot = other.slot;
+        self.loaded.copy_from(&other.loaded);
+        self.tf = other.tf;
+        self.exited = other.exited;
+        self.blocked = other.blocked;
+    }
+
     /// Tác vụ mới (ảnh đã nạp, chưa chạy lượt nào) — **một** chỗ giữ bất biến
     /// `exited = blocked = false`; `proc_namesrv` dùng chung để không chép lại bố cục.
+    ///
+    /// **`KT-892`** — đường boot không còn dùng `new` (đã chuyển sang `empty`/`reset` +
+    /// `adopt_loaded`); còn caller ở `proc_spawn*`/`proc_pager`/`proc_irq`/ktest ⇒ ảnh
+    /// `product-shell` thuần không dùng tới (allow theo tổ hợp feature).
+    #[allow(dead_code)]
     pub(crate) fn new(slot: usize, loaded: LoadedInit, tf: TrapFrame) -> Self {
         Self {
             slot,
@@ -173,6 +249,25 @@ pub(crate) struct Rig {
     /// **KT-345b** — dịch vụ `loop` của kernel (spawn/destroy TCB n vòng).
     #[cfg(feature = "product-fs")]
     pub(crate) loopd: loop_svc::LoopRig,
+}
+
+impl Rig {
+    /// **`KT-892`** (`DM-21b`) — rig rỗng **const** cho `Boot::empty()` (static `BOOT`);
+    /// [`build_rig`] ghi đè từng trường khi rig thật được dựng.
+    pub(crate) const fn empty() -> Self {
+        Self {
+            root: 0,
+            tcb: [SlotRef::new(0, 0); N_TCB],
+            tcb_obj: [0; N_TCB],
+            ep_slot: [SlotRef::new(0, 0); 7],
+            #[cfg(feature = "product-exec")]
+            exec: proc_exec::ExecRig::empty(),
+            #[cfg(feature = "product-fs")]
+            mem: mem_svc::MemRig::empty(),
+            #[cfg(feature = "product-fs")]
+            loopd: loop_svc::LoopRig::empty(),
+        }
+    }
 }
 
 pub(crate) fn fail(platform: &Riscv64Virt, what: &str) -> ! {
@@ -538,241 +633,6 @@ pub(crate) fn device_srv_open(
     }
 }
 
-/// **`KT-423j`** — nạp **một** server thiết bị U-mode vào ô `slot`, chạy **bounded** tới
-/// `Exit`/`Halt`/`Fault` rồi `release()` toàn bộ VSpace/Frame.
-///
-/// `release()` là **bắt buộc** (không phải tối ưu): VM chỉ có `MAX_MAPPINGS = 64` slot và một ảnh
-/// U-mode giữ vài chục slot — để sống tiếp thì `Tcb.Exec`/tác vụ sau hết slot (`err=3` đã đo).
-/// `arena`/`build` nhận tường minh để hàm này **không** biết loại thiết bị.
-// **`KT-685`** — bỏ nhãn `product-input`: ảnh đó chạy `proc_irq::run_device_srv_irq` nên hàm này
-// không có nơi gọi (clippy `-D warnings` lượt `--features product-input` ĐO được `dead_code`).
-// `product-gpu-input` **giữ**: `proc_gpu::run_product` gọi nó.
-#[cfg(any(
-    feature = "product-rng",
-    feature = "product-gpu",
-    feature = "product-gpu-input"
-))]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn run_device_srv<A, B>(
-    platform: &Riscv64Virt,
-    root: ObjId,
-    kind: &str,
-    slot: usize,
-    max_turns: usize,
-    dev_pa: u64,
-    ram_bytes: u32,
-    elf: &'static [u8],
-    arena: A,
-    build: B,
-) where
-    A: Fn(&mut vifast_plat_riscv64::KernelMachine) -> Result<CapId, &'static str>,
-    B: Fn(&mut vifast_plat_riscv64::KernelMachine, ObjId, SlotRef, CapId, CapId) -> ObjId,
-{
-    let ram = match core_bridge::with_machine(|m| arena(m)) {
-        Ok(cap) => cap,
-        Err(why) => fail(platform, why),
-    };
-    let loaded = match user::load_init_slot(elf, ram, slot) {
-        Ok(loaded) => loaded,
-        Err(error) => {
-            let mut w = PlatformWriter(platform);
-            let _ = writeln!(
-                w,
-                "# product load: {kind}_qemu that bai kind={} ({:?})",
-                error.name(),
-                error
-            );
-            return;
-        }
-    };
-    if !loaded.check_ok || loaded.wx_pages != 0 || !loaded.high_half_unmapped {
-        fail(platform, "device_srv: ke hoach nap sai (W^X/cờ)");
-    }
-    let tcb_obj =
-        core_bridge::with_machine(|m| build(m, root, SlotRef::new(root, 0), loaded.vspace, ram));
-    {
-        let mut w = PlatformWriter(platform);
-        let _ = writeln!(
-            w,
-            "# product {kind}: u-mode rig ram_untyped={}MiB dev_pa=0x{:x} ecam=0x{:x} tcb={}",
-            ram_bytes >> 20,
-            dev_pa,
-            vifast_plat_riscv64::pci::ECAM_BASE,
-            tcb_obj
-        );
-    }
-    let mut task = Task::new(slot, loaded, TrapFrame::zeroed());
-    task.prime();
-    user::enable_multitask(true);
-    // **`KT-471`** (`D2-321`, Tường #2a) — bật ngắt timer preemption **cho U-mode**: trapframe
-    // `sret` giữ `sstatus.SIE = 1` (nguồn external vẫn đóng ngoài cửa sổ RX) ⇒ một tác vụ
-    // `loop {}` **không** giữ được CPU quá budget `SchedContext` của nó.
-    user::preempt::arm(true);
-    // **`KT-471`** — ảnh sản phẩm **tắt** timer sau bằng chứng boot (`main.rs`: deadline
-    // `u64::MAX` + `disable_timer`). Scheduler U-mode cần nguồn timer **thật** trở lại:
-    // `timer::init` arm deadline đầu `now + TICK_TICKS` + `sie.STIE`; sau đó đóng cổng **S-mode**
-    // (`sstatus.SIE`, `sie.SEIE`) để ngắt timer chỉ chen được vào **U-mode** (khung U-mode giữ
-    // `SPIE = 1`) — S-mode kernel không bị cắt giữa op, đúng `D2-49(h)`.
-    let _timer_arm = vifast_plat_riscv64::timer::init();
-    vifast_plat_riscv64::plic::disable_external();
-    let mut turns = 0usize;
-    let mut stop = None;
-    while turns < max_turns {
-        turns += 1;
-        let Some(current) = turn(&mut task, tcb_obj) else {
-            break;
-        };
-        let done = matches!(current, Stop::Exit { .. } | Stop::Halt { .. } | Stop::Fault);
-        stop = Some(current);
-        if done {
-            break;
-        }
-    }
-    task.loaded.release();
-    let mut w = PlatformWriter(platform);
-    let _ = writeln!(
-        w,
-        "# product {kind}: srv_turns={} srv_stop={} exit_code={}",
-        turns,
-        stop_name(stop),
-        stop_code(stop)
-    );
-}
-
-/// **`KT-473c`** (`D2-324`) — hart **thứ cấp** chờ bao lâu mỗi lượt khi không có TCB để chạy
-/// (timebase tick): 1 ms — đủ ngắn để không trễ hạn watchdog, đủ dài để không quay BKL liên tục.
-const IDLE_WAIT_TICKS: u64 = vifast_plat_riscv64::timer::TIMEBASE_HZ / 1_000;
-
-/// **`KT-473c`** (`D2-324`) — vòng chạy U-mode của hart **thứ cấp** (gọi từ
-/// `rust_secondary_main` thay `park_forever`).
-///
-/// # Việc của nó
-///
-/// 1. Chờ BSP phát `smp::release()` (runtime `Boot`/rig/timer/TLB đã dựng xong) và [`RT_READY`].
-/// 2. Arm nguồn ngắt **của hart này**: `timer::init` (SBI TIME) + `sie.STIE`, đóng external,
-///    `sie.SSIE` (TLB shootdown vào được U-mode — brief §6).
-/// 3. Nếu là hart **giữ `procsrv`** (`procsrv_ap_hart()`, tức `-smp 2/4` của ảnh `product-smp`):
-///    lập lịch bằng **`Machine::dispatch(hart)`** — core tự `preempt_current` + chọn TCB có
-///    budget + `Running{hart}`; chạy **`user::run_task`** với `Task` của `procsrv`; áp
-///    `apply_ipc_return` khi nó vừa được đánh thức; ghi lại `tf`/`blocked` sau lượt.
-/// 4. Hart **không** giữ tác vụ (vd `-smp 4`: hart 2/3): chỉ `ipi::drain_current()` — vẫn online,
-///    vẫn ack `TlbFlush` của hart khác, nhưng không tranh BKL (không làm chậm đường đo).
-///
-/// # Vì sao không dùng `turn()` ở đây
-///
-/// `turn()` chuyển `Running{hart:0}` cứng và chạy **đúng** `Task` truyền vào — không phải
-/// "hart tự chọn TCB". Trên hart phụ, đường đúng là `dispatch(hart)` của **core** (một nguồn
-/// quyết định lập lịch), rồi mới `run_task`. `turn()` giữ cho BSP/ktest/pager (đường một-hart).
-pub fn run_hart(platform: &Riscv64Virt, hart: usize) -> ! {
-    // **`KT-473c`** — chờ `release` **có drain IPI**: BSP có thể phát `TlbFlush` trong lúc boot
-    // (kernel vspace `active_on` đã gồm hart này sau `secondary_setup`); chờ spin thuần với
-    // `SIE = 0` thì không ack ⇒ `timeouts > 0` oan (đo được 1/6 lần boot `-smp 4`). `enable_ipi`
-    // chỉ bật `sie.SSIE`; trap chỉ đến khi `SIE = 1`, nên vòng dưới **chủ động** `drain_current`.
-    vifast_plat_riscv64::ipi::enable_ipi();
-    let wait_start = vifast_plat_riscv64::timer::now_ticks();
-    while !vifast_plat_riscv64::smp::released() {
-        let _ = vifast_plat_riscv64::ipi::drain_current();
-        if vifast_plat_riscv64::timer::now_ticks().wrapping_sub(wait_start)
-            > vifast_plat_riscv64::smp::ONLINE_TIMEOUT_TICKS
-        {
-            break;
-        }
-        core::hint::spin_loop();
-    }
-    if !vifast_plat_riscv64::smp::wait_release(0) {
-        // BSP chưa phát pha (ảnh không dùng runtime này / bring-up hỏng) — park như cũ.
-        vifast_plat_riscv64::park_forever()
-    }
-    while RT_READY.load(Ordering::Acquire) == 0 {
-        let _ = vifast_plat_riscv64::ipi::drain_current();
-        core::hint::spin_loop();
-    }
-    // Ngữ nghĩa đa nhiệm + timer preemption + nguồn ngắt **per hart** (xem đầu hàm).
-    user::enable_multitask(true);
-    user::preempt::arm(true);
-    let _timer_arm = vifast_plat_riscv64::timer::init();
-    vifast_plat_riscv64::plic::disable_external();
-    let _ = vifast_plat_riscv64::ipi::enable_ipi();
-    if procsrv_ap_hart() != Some(hart) {
-        // Không có tác vụ U-mode nào home ở hart này: online + ack TLB, 0 BKL.
-        loop {
-            let _ = vifast_plat_riscv64::ipi::drain_current();
-            // **KT-857** — hart không giữ tác vụ thì `wfi` (timer 100 Hz + IPI đã bật SIE);
-            // trap IPI/timer đánh thức, không đốt CPU.
-            vifast_plat_riscv64::wfi();
-        }
-    }
-    loop {
-        let mut slot = PROCSRV_RT.lock();
-        let Some((task, tcb_obj)) = slot.as_mut() else {
-            drop(slot);
-            let _ = vifast_plat_riscv64::ipi::wait_drain(IDLE_WAIT_TICKS, || false);
-            continue;
-        };
-        // **Core quyết định** (D2-83): áp `Wake` cross-hart rồi `dispatch(hart)`. `Busy` (TLB
-        // chưa flush) cũng đi đường chờ-drain như "chưa có việc" — không phải lỗi.
-        let picked = core_bridge::with_machine(|m| {
-            let _ = m.process_mail(hart as u16);
-            m.dispatch(hart as u16)
-        });
-        if let Ok(Some(other)) = picked {
-            if other != *tcb_obj {
-                // **`KT-473c`** — `dispatch` của hart này nhặt một TCB **không** thuộc hart (vd
-                // `fs_qemu`/`namesrv` còn `Ready` với `home = 0` lúc `smp::release`): trả nó về
-                // `Ready` (nếu để `Running` thì vòng BSP `turn()` thấy "không Ready" và tác vụ
-                // đứng im — đo được ở `-smp 4` boot=2: `probe_stop=none`, `fs khong san sang`),
-                // rồi ghim `home` về **hart boot** để vòng BSP nhận lại. Không chạy hộ: `Task`
-                // của nó không thuộc hart này.
-                core_bridge::with_machine(|m| {
-                    let _ = m.tcb_yield(other);
-                    let _ = pin_tcb_home(m, other, vifast_plat_riscv64::smp::boot_hart());
-                });
-                drop(slot);
-                continue;
-            }
-        }
-        if !matches!(picked, Ok(Some(tcb)) if tcb == *tcb_obj) {
-            drop(slot);
-            let _ = vifast_plat_riscv64::ipi::wait_drain(IDLE_WAIT_TICKS, || false);
-            continue;
-        }
-        // Từ đây TCB đã `Running{hart}` (dispatch chuyển). Cùng thân `turn()`: ô bảng dải, TCB
-        // danh tính cho syscall/FPU, nửa sau hợp đồng resume IPC, rồi hạ U-mode.
-        user::set_active_slot(task.slot);
-        user::bind_core_tcb(*tcb_obj);
-        if task.blocked {
-            task.blocked = false;
-            // **`KT-850`** — chỉ áp khi còn nợ (resume qua `switch_to` đã áp một lần).
-            if user::preempt::ipc_pending(*tcb_obj) {
-                let _ = user::apply_ipc_return(&mut task.tf, *tcb_obj);
-            }
-        }
-        let stop = user::run_task(&task.loaded, &mut task.tf);
-        // **`KT-471`** — ngắt timer có thể đổi ngữ cảnh **ngay trong trap**: lượt này có thể kết
-        // thúc vì tác vụ khác; chỉ ghi sổ khi TCB đã dừng **đúng** là `procsrv`.
-        let stopped = user::stop_tcb();
-        task.tf = user::saved_tf();
-        if stopped != Some(*tcb_obj) {
-            continue;
-        }
-        match stop {
-            Stop::Yield => {
-                core_bridge::with_machine(|m| {
-                    let _ = m.tcb_yield(*tcb_obj);
-                });
-            }
-            // Server U-mode đang `Recv` chờ request — trạng thái bình thường, không phải lỗi.
-            Stop::Blocked(_) => task.blocked = true,
-            // Cạn budget (timer preemption đã đưa TCB về `Ready`): lượt sau chạy tiếp.
-            Stop::Preempt => {}
-            Stop::Exit { .. } | Stop::Halt { .. } | Stop::Fault => {
-                drop(slot);
-                fail(platform, "procsrv (hart phu) dung bat thuong");
-            }
-        }
-    }
-}
-
 /// **`KT-474b`** — mã thoát của phiên khi **pager kết liễu** ứng dụng `exec` lỗi U-mode
 /// (`128 + 11` = `SIGSEGV` theo quy ước `sh`); runner ca `--negative pager` neo hằng này trong
 /// dòng `# pager: … halt_exit=` và `# product halt: shell_exit=`.
@@ -802,37 +662,57 @@ fn progress_marks(svc: &Svc, dev_wakes: u64) -> u64 {
 pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> ! {
     // **`KT-474c`** — `release` trước khối nạp (cửa sổ ngắt boot > `ONLINE_TIMEOUT_TICKS`); hart phụ chờ `RT_READY`.
     vifast_plat_riscv64::smp::release();
-    // **`KT-446`** (`D2-314`) — khối khởi tạo/rig/arena ở [`crate::proc_boot::boot`]; tên cục bộ
-    // dưới đây **giữ nguyên** bản gốc để vòng chạy 0 đổi hành vi (thứ tự in/khởi tạo không đổi).
+    // **`KT-446`** (`D2-314`) — khối khởi tạo/rig/arena ở [`crate::proc_boot::boot`].
+    // **`KT-892`** (`DM-21b`) — `Boot` nằm trong static [`crate::proc_boot::BOOT`]; `boot` ghi
+    // **tại chỗ** rồi vòng chạy mượn `&mut Boot` và destructure **tham chiếu** (0 copy `Task`/
+    // `Namesrv`/`Boot`; mọi `Task` sống trong static). `BOOT_LOAD` giữ borrow cho `after_exec`.
+    let boot_static = crate::proc_boot::BOOT.borrow_mut();
+    let scratch = crate::proc_boot::BOOT_LOAD.borrow_mut();
+    crate::proc_boot::boot(
+        platform,
+        load_untyped,
+        core_untyped,
+        &mut *boot_static,
+        &mut *scratch,
+    );
+    // Trường nhỏ/Copy đọc ra local (giá trị riêng, 0 tham chiếu); tham chiếu chỉ giữ cho các
+    // trường lớn/`&mut` được dùng qua vòng chạy.
+    #[cfg(feature = "product-net")]
+    let net_present = boot_static.net_present;
+    #[cfg(feature = "product-net")]
+    let mut net_exit = boot_static.net_exit;
+    #[cfg(feature = "product-net")]
+    let net_device = boot_static.net_device;
+    #[cfg(feature = "product-fs")]
+    let fs_present = boot_static.fs_present;
+    #[cfg(feature = "product-fs")]
+    let fs_tcb = boot_static.fs_tcb;
+    #[cfg(feature = "product-fs")]
+    let mut fs_exit = boot_static.fs_exit;
+    #[cfg(feature = "product-fs")]
+    #[allow(unused_variables)] // chỉ `after_exec` (product-exec) đọc; ảnh fs thuần không
+    let fs_ram_cap = boot_static.fs_ram_cap;
+    #[cfg(feature = "product-fs")]
+    #[allow(unused_variables)] // chỉ `after_exec` (product-exec) đọc; ảnh fs thuần không
+    let fs_cnode = boot_static.fs_cnode;
+    #[cfg(feature = "product-fs")]
+    let fs_device = boot_static.fs_device;
+    #[cfg(feature = "product-exec")]
+    let exec_untyped = boot_static.exec_untyped;
     #[allow(unused_variables)]
     let crate::proc_boot::Boot {
-        mut rig,
-        mut tasks,
+        rig,
+        tasks,
         #[cfg(feature = "product-net")]
-        mut net_task,
+        net_task,
         #[cfg(feature = "product-net")]
         net_rig,
-        #[cfg(feature = "product-net")]
-        mut net_exit,
-        #[cfg(feature = "product-net")]
-        net_device,
         #[cfg(feature = "product-fs")]
-        mut fs_task,
+        fs_task,
         #[cfg(feature = "product-fs")]
-        fs_tcb,
-        #[cfg(feature = "product-fs")]
-        mut fs_exit,
-        #[cfg(feature = "product-fs")]
-        fs_ram_cap,
-        #[cfg(feature = "product-fs")]
-        fs_cnode,
-        #[cfg(feature = "product-fs")]
-        mut ns,
-        #[cfg(feature = "product-fs")]
-        fs_device,
-        #[cfg(feature = "product-exec")]
-        exec_untyped,
-    } = crate::proc_boot::boot(platform, load_untyped, core_untyped);
+        ns,
+        ..
+    } = &mut *boot_static;
     let _ = rig.root;
     let mut svc = Svc::default();
     // **`KT-473c`** — `procsrv` có chạy trên hart **khác hart boot** không (`-smp 2/4`, ảnh
@@ -868,8 +748,11 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
     // **`KT-473c`** — chuyển `Task` của `procsrv` sang static cho hart phụ rồi phát `release()`;
     // `run_hart` chờ [`RT_READY`] nên `Boot`/rig/timer đã sẵn sàng trước `dispatch` đầu tiên.
     if procsrv_on_ap {
-        let task = tasks[T_PROCSRV];
-        *PROCSRV_RT.lock() = Some((task, rig.tcb_obj[T_PROCSRV]));
+        // **`KT-892`** — chép **tại chỗ** vào static `PROCSRV_RT` (không `Task` tạm trên stack).
+        let mut rt = PROCSRV_RT.lock();
+        rt.task.copy_from(&tasks[T_PROCSRV]);
+        rt.tcb = rig.tcb_obj[T_PROCSRV];
+        rt.present = true;
         tasks[T_PROCSRV].exited = true;
     }
     RT_READY.store(1, Ordering::Release);
@@ -940,7 +823,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
             }
             #[cfg(all(feature = "product-net", not(feature = "mut-no-netsrv")))]
             if let Some(net_rig) = net_rig.as_ref() {
-                if net_task.as_ref().is_some_and(|task| !task.exited) && wait_n < wait_tcbs.len() {
+                if net_present && !net_task.exited && wait_n < wait_tcbs.len() {
                     wait_tcbs[wait_n] = net_rig.tcb_obj;
                     wait_n += 1;
                 }
@@ -1057,7 +940,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                     fail(platform, "tac vu dung ngoai y muon")
                 }
             }
-            core_bridge::with_machine(|m| service(m, &mut rig, &mut svc));
+            core_bridge::with_machine(|m| service(m, rig, &mut svc));
             // **KT-342**: `run <path>` ⇒ kernel-mediated `exec` (D2-96); lỗi ⇒ `EXEC_REPLY`.
             #[cfg(feature = "product-exec")]
             if idx == T_SHELL {
@@ -1147,7 +1030,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                         // **`KT-425`** — nạp namesrv **một lần** ngay sau `exec` đầu tiên (trước
                         // lượt đầu của ảnh mới).
                         #[cfg(feature = "product-fs")]
-                        ns.after_exec(rig.root, fs_ram_cap, fs_cnode);
+                        ns.after_exec(rig.root, fs_ram_cap, fs_cnode, &mut *scratch);
                         let report = done.report;
                         let shown = core::str::from_utf8(&done.path[..done.path_len as usize])
                             .unwrap_or("?");
@@ -1339,7 +1222,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         if let Some((task, tcb_obj)) = spawn_child.as_mut() {
             if !task.exited {
                 let stop = turn(task, *tcb_obj);
-                core_bridge::with_machine(|m| service(m, &mut rig, &mut svc));
+                core_bridge::with_machine(|m| service(m, rig, &mut svc));
                 match stop {
                     Some(Stop::Exit { .. }) | Some(Stop::Halt { .. }) | Some(Stop::Fault) => {
                         crate::proc_spawn::exit_line(platform, *tcb_obj, stop);
@@ -1359,19 +1242,23 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         #[cfg(all(feature = "profile-general", feature = "product-exec"))]
         {
             crate::proc_spawn_pool::serve(platform, || {
-                core_bridge::with_machine(|m| service(m, &mut rig, &mut svc));
+                core_bridge::with_machine(|m| service(m, rig, &mut svc));
             });
             svc.spawn_pids = crate::proc_spawn_pool::live();
         }
 
         #[cfg(feature = "product-fs")]
-        if let (Some(task), Some(tcb_obj)) = (fs_task.as_mut(), fs_tcb) {
-            if !task.exited {
-                match turn(task, tcb_obj) {
-                    Some(Stop::Exit { code }) => fs_exit = Some(code),
-                    Some(Stop::Fault) => fs_exit = Some(u64::MAX),
-                    Some(Stop::Halt { .. }) => fs_exit = Some(u64::MAX - 1),
-                    Some(Stop::Yield) | Some(Stop::Blocked(_)) | Some(Stop::Preempt) | None => {}
+        if fs_present {
+            if let Some(tcb_obj) = fs_tcb {
+                let task = &mut *fs_task;
+                if !task.exited {
+                    match turn(task, tcb_obj) {
+                        Some(Stop::Exit { code }) => fs_exit = Some(code),
+                        Some(Stop::Fault) => fs_exit = Some(u64::MAX),
+                        Some(Stop::Halt { .. }) => fs_exit = Some(u64::MAX - 1),
+                        Some(Stop::Yield) | Some(Stop::Blocked(_)) | Some(Stop::Preempt) | None => {
+                        }
+                    }
                 }
             }
         }
@@ -1394,13 +1281,17 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
         // **`KT-421c`** — một lượt `netsrv` U-mode (DHCP → ping → `socket.vidl` → `Exit` trong
         // **một** lượt `turn`); fault/halt chỉ ghi nhận (net là năng lực phụ như probe PCI).
         #[cfg(all(feature = "product-net", not(feature = "mut-no-netsrv")))]
-        if let (Some(task), Some(net_rig)) = (net_task.as_mut(), net_rig.as_ref()) {
-            if shell_code.is_none() && !task.exited {
-                match turn(task, net_rig.tcb_obj) {
-                    Some(Stop::Exit { code }) => net_exit = Some(code),
-                    Some(Stop::Fault) => net_exit = Some(u64::MAX),
-                    Some(Stop::Halt { .. }) => net_exit = Some(u64::MAX - 1),
-                    Some(Stop::Yield) | Some(Stop::Blocked(_)) | Some(Stop::Preempt) | None => {}
+        if net_present {
+            if let Some(net_rig) = net_rig.as_ref() {
+                let task = &mut *net_task;
+                if shell_code.is_none() && !task.exited {
+                    match turn(task, net_rig.tcb_obj) {
+                        Some(Stop::Exit { code }) => net_exit = Some(code),
+                        Some(Stop::Fault) => net_exit = Some(u64::MAX),
+                        Some(Stop::Halt { .. }) => net_exit = Some(u64::MAX - 1),
+                        Some(Stop::Yield) | Some(Stop::Blocked(_)) | Some(Stop::Preempt) | None => {
+                        }
+                    }
                 }
             }
         }
@@ -1430,7 +1321,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                     let task = &mut tasks[T_PROCSRV];
                     let _ = turn(task, rig.tcb_obj[T_PROCSRV]);
                 }
-                core_bridge::with_machine(|m| service(m, &mut rig, &mut svc));
+                core_bridge::with_machine(|m| service(m, rig, &mut svc));
                 if svc.faults >= 1 && svc.shell_exit_core.is_some() {
                     break;
                 }
@@ -1456,7 +1347,7 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 #[cfg(feature = "product-net")]
                 net_device,
                 #[cfg(feature = "product-net")]
-                net_ran: net_task.is_some(),
+                net_ran: net_present,
                 #[cfg(any(feature = "product-fs", feature = "product-net"))]
                 dev_irq: &dev_irq,
                 #[cfg(feature = "profile-general")]
@@ -1466,9 +1357,9 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 #[cfg(feature = "product-fs")]
                 fs_device,
                 #[cfg(feature = "product-fs")]
-                fs_ran: fs_task.is_some(),
+                fs_ran: fs_present,
                 #[cfg(feature = "product-fs")]
-                ns: &mut ns,
+                ns,
                 #[cfg(feature = "product-exec")]
                 spawns,
                 #[cfg(feature = "profile-general")]

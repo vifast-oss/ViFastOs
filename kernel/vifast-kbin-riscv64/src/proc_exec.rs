@@ -265,6 +265,16 @@ pub struct ExecRig {
     pub ep: SlotRef,
 }
 
+impl ExecRig {
+    /// **`KT-892`** (`DM-21b`) — giá trị rỗng **const** để dựng `Rig::empty()` trong static
+    /// (`Boot::empty()`); `build` ghi đè khi rig thật được dựng.
+    pub(crate) const fn empty() -> Self {
+        Self {
+            ep: SlotRef::new(0, 0),
+        }
+    }
+}
+
 /// Dựng endpoint `ep::EXEC` (16 slot dùng chung cspace sản phẩm).
 pub fn build(m: &mut vifast_plat_riscv64::KernelMachine, root: ObjId, us: SlotRef) -> ExecRig {
     let cap = m

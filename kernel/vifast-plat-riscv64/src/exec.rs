@@ -37,6 +37,7 @@ use vifast_pte::sv39::{PTE_EXEC, PTE_READ, PTE_USER, PTE_WRITE};
 
 use crate::init_pages::{release_with, LoadedInit, MAX_INIT_PAGES};
 use crate::obj as aobj;
+use crate::static_slot::Scratch;
 use crate::user::{self, LoadError};
 
 /// Số ảnh tối đa trong bảng `exec` (bảng nhúng của ảnh test; VFS thật là việc của KT-75+).
@@ -270,6 +271,32 @@ struct Detached {
     count: usize,
 }
 
+impl Detached {
+    /// **`KT-892`** (`DM-21b`) — trạng thái rỗng **const** cho `static Scratch<Detached>`.
+    ///
+    /// `pages` giữ cờ an toàn nhất (`RW_NX_USER`, không `X`) — giá trị khởi tạo của mảng chưa
+    /// dùng; `count = 0` là độ dài có nghĩa duy nhất [`reattach_old`] đọc. Có bit khác 0 ⇒
+    /// static nằm `.data` (~2.320 B @96 / 3.856 B @160), không phải `.bss`.
+    pub(crate) const fn empty() -> Self {
+        Self {
+            vspace: 0,
+            pages: [(0, 0, MapFlags::RW_NX_USER); MAX_INIT_PAGES],
+            count: 0,
+        }
+    }
+}
+
+/// **`KT-892`** (`DM-21b`) — ô **static** cho ảnh cũ đã gỡ mapping (`Detached`) trên đường
+/// `exec`. Trước đây là local 2.320/3.856 B trong `exec_bytes_with_stack` (inline vào
+/// `proc_exec::run`/`proc_rt::run`). Bất biến `Scratch`: một người dùng tuần tự trên BSP, không
+/// gọi `exec` lồng; `reattach_old`/`detach_old` dùng **một** borrow trong lượt.
+static DETACHED: Scratch<Detached> = Scratch::new(Detached::empty());
+
+/// **`KT-892`** (`DM-21b`) — ô **static** cho ảnh mới của `exec` (`LoadedInit` 1.256/2.024 B);
+/// loader ghi **tại chỗ** (`load_init_slot_with_stack_into`), sau khi `release` ảnh cũ thì
+/// `cur.copy_from(&FRESH)` — không `let fresh = …` trên stack.
+static FRESH: Scratch<LoadedInit> = Scratch::new(LoadedInit::empty());
+
 /// Cờ quyền đọc từ bit thô của PTE leaf (Sv39 không có bit Device — ảnh `exec` không map MMIO).
 fn flags_of_raw(raw: u64) -> MapFlags {
     MapFlags {
@@ -282,12 +309,12 @@ fn flags_of_raw(raw: u64) -> MapFlags {
 }
 
 /// **`KT-433`** — gỡ **mọi** mapping của ảnh cũ (giữ Frame + VSpace) để nhả ô `MAX_MAPPINGS`.
-fn detach_old(layer: &aobj::ObjectLayer, cur: &LoadedInit) -> Detached {
-    let mut detached = Detached {
-        vspace: cur.vspace,
-        pages: [(0, 0, MapFlags::RW_NX_USER); MAX_INIT_PAGES],
-        count: 0,
-    };
+///
+/// **`KT-892`** — ghi **tại chỗ** vào `out` (ô static [`DETACHED`]), không trả `Detached` theo
+/// giá trị.
+fn detach_old(layer: &aobj::ObjectLayer, cur: &LoadedInit, out: &mut Detached) {
+    out.vspace = cur.vspace;
+    out.count = 0;
     let mut index = 0;
     while index < cur.pages.len() {
         let va = cur.pages.va(index);
@@ -298,14 +325,13 @@ fn detach_old(layer: &aobj::ObjectLayer, cur: &LoadedInit) -> Detached {
             // nhất (RW, **không** X) để rollback không bao giờ nới quyền thực thi.
             _ => MapFlags::RW_NX_USER,
         };
-        detached.pages[index] = (va, cur.pages.cap(index), flags);
+        out.pages[index] = (va, cur.pages.cap(index), flags);
         let _ = layer.unmap(cur.vspace, va);
         // Bảng flush chỉ 16 ô: xả ngay sau mỗi trang (cùng lý do `release_with`).
         let _ = layer.drain_flushes(aobj::run_flush);
         index += 1;
     }
-    detached.count = cur.pages.len();
-    detached
+    out.count = cur.pages.len();
 }
 
 /// **`KT-433`** — map **lại** ảnh cũ (rollback khi ảnh mới nạp hỏng): `true` ⇔ mọi trang về chỗ.
@@ -380,12 +406,15 @@ pub fn exec_bytes_with_stack(
     let saved_ranges = user::ranges_save();
     // (3a) **`KT-433`** — nhả mapping ảnh cũ **trước** (Frame + VSpace còn sống):
     //     đỉnh cấp phát không còn là tổng hai ảnh.
-    let detached = detach_old(&layer, cur);
-    let fresh = match user::load_init_slot_with_stack(bytes, untyped, pid, stack_pages) {
-        Ok(fresh) => fresh,
+    // **`KT-892`** — `Detached` + ảnh mới nằm ở static [`DETACHED`]/[`FRESH`] (không stack).
+    let detached = DETACHED.borrow_mut();
+    detach_old(&layer, cur, &mut *detached);
+    let fresh = FRESH.borrow_mut();
+    match user::load_init_slot_with_stack_into(bytes, untyped, pid, stack_pages, &mut *fresh) {
+        Ok(()) => {}
         Err(e) => {
             // (3b) Rollback: map lại **đúng** VA + quyền của ảnh cũ rồi báo lỗi có tên.
-            let restored = reattach_old(&layer, &detached);
+            let restored = reattach_old(&layer, detached);
             user::ranges_restore(&saved_ranges);
             if !restored {
                 // Ảnh cũ không về nguyên vẹn ⇒ **không** giả vờ thành công: trả `Obj` = lỗi
@@ -394,7 +423,7 @@ pub fn exec_bytes_with_stack(
             }
             return Err(ExecError::Load(e));
         }
-    };
+    }
     // (4) TLS reset — `exec` tạo **ngữ cảnh mới**, TLS cũ không được rò sang ảnh mới. TCB core
     //     không có (ảnh không dựng core) thì bỏ qua: phần ảnh vẫn đúng, TLS coi như chưa đặt.
     //     **`KT-417k`**: một lượt khoá **riêng** (không lồng) — caller không còn giữ `&mut Machine`.
@@ -403,8 +432,9 @@ pub fn exec_bytes_with_stack(
     //     Trang đã gỡ mapping ở (3a) ⇒ `unmap` ở đây chỉ trả lỗi đã bỏ qua; `revoke` vẫn thu hồi
     //     đúng Frame (nhờ vậy `freed_frames` giữ nguyên nghĩa "Frame thật sự trả lại").
     let freed_frames = release_with(layer, cur.vspace, &cur.pages);
-    // (6) Hoán đổi.
-    *cur = fresh;
+    // (6) Hoán đổi — **`KT-892`**: chép **tại chỗ** từ `FRESH` (đích `cur` là `task.loaded`
+    //     hoặc `LoadedInit` của caller), không `*cur = fresh` (sret/memcpy 1.256/2.024 B).
+    cur.copy_from(fresh);
     // (7) Đo lại + tự kiểm object layer.
     let after = counts();
     let check_ok = aobj::layer().check_objmem().is_ok();
