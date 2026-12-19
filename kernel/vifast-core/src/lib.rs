@@ -57,6 +57,7 @@ mod captable;
 mod check;
 mod check_ipc;
 mod core_capxfer;
+mod core_deadline;
 mod core_finalise;
 pub mod core_io;
 mod core_ipc;
@@ -228,6 +229,10 @@ mod kt469_tests;
 /// `loop {}` giữ `Running` và TCB khác `Ready` bị **đói CPU vĩnh viễn**.
 #[cfg(test)]
 mod kt471_tests;
+
+// KT-857
+#[cfg(test)]
+mod kt857_tests;
 
 pub use arena::Region;
 pub use captable::{CapChildren, CapTable};

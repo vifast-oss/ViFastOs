@@ -106,7 +106,10 @@ fn wait_window(platform: &Riscv64Virt, budget_ticks: u64) -> (bool, bool) {
             got = true;
             break;
         }
-        core::hint::spin_loop();
+        // **KT-857** — chờ ngắt thiết bị bằng `wfi` thay quay nóng: cổng external vừa mở
+        // (`enable_external` bật SIE), timer 100 Hz còn thức nên `wfi` luôn trở lại để kiểm
+        // hạn; IRQ thật đánh thức ngay.
+        vifast_plat_riscv64::wfi();
     }
     plic::disable_external();
     (gate, got)

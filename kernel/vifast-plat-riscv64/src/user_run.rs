@@ -35,6 +35,18 @@ pub fn apply_ipc_return(tf: &mut TrapFrame, tcb: ObjId) -> bool {
     // **`KT-850`** — cờ nợ trong khe preempt được tiêu ngay tại đây (một lần áp cho một lần
     // resume, dù đường resume là lượt riêng hay `switch_to`).
     crate::user::preempt::clear_ipc_pending(tcb);
+    // **KT-857** (`D2-389`) — TCB vừa hết hạn `RecvTimeout`: trả `a0 = Timeout (16)`,
+    // `a1..a6 = 0` **một lần**; message/Notification thắng deadline thì cờ này không được đặt
+    // nên nhánh dưới vẫn giao message như cũ. Kiểm **trước** `notif`/`ipc_area` để không lộ
+    // payload cũ của message trước.
+    let timed_out = crate::core_bridge::with_machine(|m| m.take_tcb_timeout(tcb).unwrap_or(false));
+    if timed_out {
+        for index in 0..7 {
+            tf.set_arg(index, 0);
+        }
+        tf.set_arg(0, vifast_core::KError::Timeout.id() as u64);
+        return true;
+    }
     // **`KT-474c`** (`D2-327`) — **Notification trước, IPC area sau**: payload `(word, badge)` chỉ
     // có ở `tcb.notif` khi TCB vừa được đánh thức **bởi ngắt**. Vùng nhận IPC có thể còn
     // `info`/MR **cũ** của message Endpoint trước đó (đo thật: `netsrv` gọi `ns.register` rồi chờ

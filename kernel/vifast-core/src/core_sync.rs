@@ -97,6 +97,19 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     /// `Wait` trên Notification: word ≠ 0 ⇒ giao ngay; rỗng ⇒ chặn (một waiter, thứ hai
     /// `Busy`).
     pub fn notification_wait(&mut self, tcb: ObjId, ntfn: ObjId) -> Result<(), KError> {
+        self.notification_wait_with_deadline(tcb, ntfn, 0)
+    }
+
+    /// **KT-857** — như [`Machine::notification_wait`] + deadline tuyệt đối (ns) cho
+    /// `RecvTimeout` (16) trên Notification; `0` = vô hạn. Có word sẵn ⇒ giao ngay (không gắn
+    /// deadline); chặn ⇒ gắn deadline sau khi vào `BlockedOnNotification`; signal tới sau đó
+    /// xoá deadline qua `write_state` (message/notification thắng deadline).
+    pub(crate) fn notification_wait_with_deadline(
+        &mut self,
+        tcb: ObjId,
+        ntfn: ObjId,
+        deadline_ns: u64,
+    ) -> Result<(), KError> {
         let state = self.ensure_started(tcb)?;
         if state != TcbState::Ready && !matches!(state, TcbState::Running { .. }) {
             return Err(KError::IllegalOperation);
@@ -120,6 +133,9 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         }
         self.notification_data_mut(ntfn)?.waiter = Some(tcb);
         self.transition_tcb(tcb, NonReadyTarget::BlockedOnNotification { ntfn })?;
+        if deadline_ns != 0 {
+            self.tcb_data_mut(tcb)?.set_deadline(deadline_ns);
+        }
         self.sched_after_op(true);
         Ok(())
     }

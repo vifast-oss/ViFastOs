@@ -659,7 +659,21 @@ pub fn with_machine<R>(f: impl FnOnce(&mut KernelMachine) -> R) -> R {
     if hart < usize::from(m.hart_count()) {
         let _ = m.set_current_hart(hart as u16);
     }
-    f(m)
+    let out = f(m);
+    // **KT-857** (`D2-389`) — `wake_from` khác hart post `MailboxMsg::Wake` vào hộp thư core
+    // (`home`). Sau khi thả BKL, phát IPI `Wake` đã có tới từng hart đích còn thư để hart đang
+    // `wfi`/chờ wake dậy `process_mail`+`dispatch` (chuông tầng 1 coalesce theo kind).
+    let wake_mask = m.pending_mail_mask();
+    drop(_guard);
+    if wake_mask != 0 {
+        let me = crate::smp::hart_index();
+        for target in 0..vifast_plat_common::smp::MAX_HARTS {
+            if target != me && (wake_mask & (1u64 << target)) != 0 {
+                let _ = crate::ipi::post(target, vifast_plat_common::ipi::IpiKind::Wake);
+            }
+        }
+    }
+    out
 }
 
 /// **`KT-473c`** — số vòng `try_lock` BKL mỗi lượt trước khi drain IPI rồi thử lại (chờ BKL

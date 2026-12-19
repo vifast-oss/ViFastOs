@@ -7,7 +7,7 @@
 //! | # | Test | Điều kiện đo |
 //! |---|---|---|
 //! | 1 | [`kt62_bang_16_syscall_vao_core`] | từng `nr` 0..15 đi vào API core: Call/Send/NBSend chặn đúng, Recv/NBRecv/ReplyRecv, NBSendRecv/NBSendWait, Yield, WaitAddr/WakeAddr, ClockRead, DebugPutStr, DebugHalt, Exit, DebugGetInfo — **không** nhánh `NotSupported` giả cho 8/9/10/11/15 |
-//! | 2 | [`kt62_range_error_19`] | `nr` 17/18/31/99/EID SBI ⇒ **19 RangeError** (D2-79); `nr` 16 (`RecvTimeout`, D2-389/KT-856) chưa cài tới KT-857 ⇒ **19 fail-closed**, không panic |
+//! | 2 | [`kt62_range_error_19`] | `nr` 17/18/31/99/EID SBI ⇒ **19 RangeError** (D2-79); `nr` 16 (`RecvTimeout`) **đã cài ở KT-857** ⇒ cap không phải Endpoint/Notification trả **2 WrongObjectType**, không panic |
 //! | 3 | [`kt62_cap_loi_dung_ma`] | slot rỗng ⇒ 1 `InvalidCapability`; Send trên cap TCB ⇒ 2 `WrongObjectType`; Recv trên cap TCB ⇒ 2; Call trên cap TCB ⇒ 18 `NotSupported` (D2-53 Q11) |
 //! | 4 | [`kt62_exit_khong_reply`] | `Exit(42)` trên TCB có `fault_ep` ⇒ `BlockedOnSend{call:false, fault:Exit{42}}`, hàng Endpoint có **fault** (không message), **không** Reply; `Exit` lần hai ⇒ `IllegalOperation` |
 //! | 5 | [`kt62_yield_doi_tcb`] | 2 TCB cùng mức: `Yield` chuyển current `t0 → t1`, `t0 Ready`; trả phần budget còn lại |
@@ -456,7 +456,7 @@ fn kt62_bang_16_syscall_vao_core() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 2) Ngoài dải 0..16 ⇒ 19; 16 (`RecvTimeout`) mới mở ở spec nhưng kernel chưa cài ⇒ fail-closed 19
+// 2) Ngoài dải 0..16 ⇒ 19; 16 (`RecvTimeout`) đã cài ở KT-857 ⇒ cap sai kiểu trả 2 (không phải 19)
 // ---------------------------------------------------------------------------------------------
 
 #[test]
@@ -464,13 +464,14 @@ fn kt62_range_error_19() {
     let mut m = machine();
     let rig = setup(&mut m);
     let mut env = FakeEnv::new();
-    // **KT-856 / D2-389**: spec mở 16 = `RecvTimeout`; kernel chưa có nhánh (KT-857) ⇒ core vẫn
-    // từ chối `RangeError` 19, **không** `Ok` giả; TCB giữ nguyên `Running`.
+    // **KT-856 / D2-389 + KT-857**: 16 = `RecvTimeout` **đã cài**; slot 0 là cap Untyped
+    // (không phải Endpoint/Notification) ⇒ core trả `WrongObjectType` 2 như `Recv`, **không**
+    // `RangeError` 19; TCB giữ nguyên `Running`.
     let out = call(&mut m, rig.t0, 16, args(0, 0, 0, 0, 0, 0), &mut env);
     assert_eq!(
         err(out),
-        19,
-        "nr=16 (RecvTimeout chưa cài, KT-857) phải fail-closed RangeError 19"
+        2,
+        "nr=16 đã cài; cap Untyped phải là WrongObjectType 2 (không còn RangeError 19)"
     );
     assert_eq!(m.tcb_state(rig.t0), Ok(TcbState::Running { hart: 0 }));
     for nr in [17u64, 18, 31, 99, 0x5352_5354, u64::MAX] {

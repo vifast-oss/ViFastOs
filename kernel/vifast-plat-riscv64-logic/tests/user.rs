@@ -12,10 +12,10 @@
 //!
 //! - KT-62: **16 syscall `0..15`** đi vào `Machine` thật (không còn nhánh `NotSupported` giả);
 //!   host test kiểm nhóm cap/sổ sách của façade; **KT-856/D2-389** mở thêm 16 `RecvTimeout`
-//!   ở spec (kernel cài ở KT-857 ⇒ trước đó vẫn fail-closed `RangeError` 19);
+//!   ở spec, **KT-857** cài ngữ nghĩa kernel (deadline/`Timeout` 16 — test ở cuối tệp);
 //! - `DebugPutStr` (12): kiểm độ dài/dải user trước khi chạm bộ nhớ, mã lỗi từ lớp đọc user
 //!   được truyền nguyên (không panic);
-//! - ngoài dải `0..16` (kể cả EID SBI) ⇒ `RangeError` 19 (D2-79) + `bad_calls` ghi sổ;
+//! - ngoài dải `0..16` (kể cả EID SBI, 17 WaitTimeout chưa mở) ⇒ `RangeError` 19 (D2-79) + `bad_calls` ghi sổ;
 //! - `Exit` (14) ⇒ `SyscallAction::Exit` + task `Exited` + `exit_code`;
 //! - `DebugHalt` (13) ⇒ `SyscallAction::Halt`; TCB chặn ⇒ `Switched`;
 //! - `DebugGetInfo` (15) ⇒ kênh `a1/a3/a4/a5` đúng `spec/abi.toml` `[debug_info]`.
@@ -24,7 +24,7 @@ use vifast_core::syscall::{SyscallEnv, SyscallOutcome, REPLY_NONE};
 use vifast_core::{Machine, NonReadyTarget, ObjType, SlotRef, TcbState};
 use vifast_plat_riscv64_logic::user::{
     self as abi, SyscallAction, TaskState, UserRange, UserTask, ERR_NOT_MAPPED, MAX_DEBUG_PUT,
-    SYS_DEBUG_GET_INFO, SYS_DEBUG_HALT, SYS_DEBUG_PUT_STR, SYS_EXIT,
+    SYS_DEBUG_GET_INFO, SYS_DEBUG_HALT, SYS_DEBUG_PUT_STR, SYS_EXIT, SYS_RECV_TIMEOUT,
 };
 
 const BASE: u64 = 0x1000_0000;
@@ -255,14 +255,8 @@ fn ngoai_dai_tra_range_error_19() {
     let task = UserTask::new();
     let (mut m, r) = rig(&task);
     let mut env = FakeEnv::new();
-    // **D2-389/KT-856**: 16 `RecvTimeout` đã vào spec nhưng kernel chưa cài (KT-857) ⇒ vẫn
-    // `RangeError` 19 fail-closed; façade chỉ đếm `bad_calls` khi `nr > SYSCALL_MAX` (16) nên
-    // 16 không tăng bộ đếm.
-    let action = abi::dispatch(&mut m, r.tcb, 0, 16, args(&[]), &mut env, &task);
-    match action {
-        SyscallAction::Return { error, .. } => assert_eq!(error, 19, "nr=16 fail-closed"),
-        other => panic!("nr=16: cần Return, thấy {other:?}"),
-    }
+    // **KT-857**: 16 `RecvTimeout` đã cài (test riêng dưới); dải lạ bắt đầu từ 17 (WaitTimeout
+    // vẫn reserved, D2-389) — façade chỉ đếm `bad_calls` khi `nr > SYSCALL_MAX` (16).
     for nr in [17u64, 18, 31, 99, 0x5352_5354, u64::MAX] {
         let action = abi::dispatch(&mut m, r.tcb, 0, nr, args(&[]), &mut env, &task);
         match action {
@@ -379,4 +373,41 @@ fn facade_khong_re_tao_bang_so_hieu_rieng() {
     assert_eq!(MAX_DEBUG_PUT, vifast_core::syscall::MAX_DEBUG_PUT);
     // `SyscallOutcome` được tái xuất cho arch/tests.
     let _ = core::mem::size_of::<SyscallOutcome>();
+}
+
+#[test]
+fn recv_timeout_16_di_vao_core() {
+    let task = UserTask::new();
+    let (mut m, r) = rig(&task);
+    let mut env = FakeEnv::new();
+    // a0 = CPTR Endpoint (slot 2), a1 = REPLY_NONE, a2 = 5_000 ns; FakeEnv::now_ns() = 1010.
+    let action = abi::dispatch(
+        &mut m,
+        r.tcb,
+        0,
+        SYS_RECV_TIMEOUT,
+        args(&[r.ep_slot.slot as u64, REPLY_NONE, 5_000]),
+        &mut env,
+        &task,
+    );
+    match action {
+        SyscallAction::Switched { state } => {
+            assert!(matches!(state, TcbState::BlockedOnRecv { .. }));
+        }
+        other => panic!("nr=16 phải chặn (Switched), thấy {other:?}"),
+    }
+    assert_eq!(
+        m.tcb_deadline_ns(r.tcb),
+        Ok(6_010),
+        "deadline = now_ns + timeout_ns"
+    );
+    assert_eq!(m.expire_deadlines(6_009), 0);
+    assert_eq!(m.expire_deadlines(6_010), 1, "hết hạn ⇒ Timeout");
+    assert_eq!(m.tcb_state(r.tcb), Ok(TcbState::Ready));
+    assert!(m.take_tcb_timeout(r.tcb).expect("cờ timeout"));
+    assert_eq!(
+        m.tcb_last_ipc_error(r.tcb),
+        Ok(Some(vifast_core::KError::Timeout))
+    );
+    assert_eq!(task.snapshot().bad_calls, 0, "16 không phải syscall lạ");
 }

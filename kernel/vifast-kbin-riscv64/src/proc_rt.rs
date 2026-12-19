@@ -485,10 +485,21 @@ fn rx_window(platform: &Riscv64Virt) -> (u64, u32) {
     let before = uart_console::stats().irqs;
     let (_, _) = uart_console::rx_begin();
     let start = platform.now_ticks();
+    // **KT-857** (`D2-389`) — `wfi` khi **không còn TCB `Ready`/`Running`** (mọi tác vụ đang
+    // chặn/chờ); còn việc ⇒ giữ quay ngắn như cũ để không chậm throughput. Timer 100 Hz/IPI/UART
+    // đánh thức `wfi`; mỗi lần thức kiểm lại xem có TCB chạy được chưa.
+    let idle = !core_bridge::with_machine(|m| m.has_runnable_tcb());
     while uart_console::ring_stats().2 == 0
         && platform.now_ticks().wrapping_sub(start) < RX_WINDOW_TICKS
     {
-        core::hint::spin_loop();
+        if idle {
+            if core_bridge::with_machine(|m| m.has_runnable_tcb()) {
+                break;
+            }
+            vifast_plat_riscv64::wfi();
+        } else {
+            core::hint::spin_loop();
+        }
     }
     let (late, _) = uart_console::rx_end();
     (uart_console::stats().irqs.saturating_sub(before), late)
@@ -686,7 +697,9 @@ pub fn run_hart(platform: &Riscv64Virt, hart: usize) -> ! {
         // Không có tác vụ U-mode nào home ở hart này: online + ack TLB, 0 BKL.
         loop {
             let _ = vifast_plat_riscv64::ipi::drain_current();
-            core::hint::spin_loop();
+            // **KT-857** — hart không giữ tác vụ thì `wfi` (timer 100 Hz + IPI đã bật SIE);
+            // trap IPI/timer đánh thức, không đốt CPU.
+            vifast_plat_riscv64::wfi();
         }
     }
     loop {

@@ -84,10 +84,11 @@ use crate::tcb::TcbState;
 // D2-88(c): tên + số hiệu syscall **sinh từ** `spec/abi.toml` `[syscall]` (`vifast-gen`), không
 // chép tay. Danh sách đủ 16 hằng ở [`crate::spec`]; ở đây tái xuất những số hiệu có nhánh riêng.
 pub use crate::spec::{
-    SYS_CLOCK_READ, SYS_DEBUG_GET_INFO, SYS_DEBUG_HALT, SYS_DEBUG_PUT_STR, SYS_EXIT, SYS_YIELD,
+    SYS_CLOCK_READ, SYS_DEBUG_GET_INFO, SYS_DEBUG_HALT, SYS_DEBUG_PUT_STR, SYS_EXIT,
+    SYS_RECV_TIMEOUT, SYS_YIELD,
 };
 
-/// Số hiệu syscall lớn nhất của ABI (`[syscall]` 0..15; dải 16..31 reserved).
+/// Số hiệu syscall lớn nhất của ABI (`[syscall]` 0..16; `17` WaitTimeout và 18..31 reserved — KT-857).
 pub const SYSCALL_MAX: u64 = SYSCALL_COUNT as u64 - 1;
 
 /// `abi_version` trả bởi `DebugGetInfo` — sinh từ spec.
@@ -741,6 +742,70 @@ fn after_ipc<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
     SyscallOutcome::Switched { state }
 }
 
+/// **KT-857** (`D2-389`, `DM-18b`) — thân chung của `Recv` (3) và `RecvTimeout` (16).
+///
+/// `timeout_ns = None` ⇒ `Recv` cũ (0 đổi ngữ nghĩa). `Some(n)`: `n == 0` = vô hạn (như `Recv`);
+/// `n > 0` ⇒ deadline **tuyệt đối** = `env.now_ns().saturating_add(n)` (cùng nguồn `ClockRead`).
+/// Phần còn lại giống hệt `Recv`: Notification trả `(word, badge)`, Endpoint trả `value = len`.
+fn do_recv<S: crate::store::KernelStore, O: crate::observer::CoreObserver>(
+    m: &mut Machine<S, O>,
+    tcb: ObjId,
+    hart: u16,
+    args: [u64; 6],
+    env: &mut impl SyscallEnv<S>,
+    timeout_ns: Option<u64>,
+) -> SyscallOutcome {
+    let reply = if args[1] == REPLY_NONE {
+        None
+    } else {
+        match cap_slot(m, tcb, args[1]) {
+            Ok(slot) => Some(slot),
+            Err(e) => return SyscallOutcome::Return(SyscallReturn::err(e.id() as u64)),
+        }
+    };
+    let (target, is_ntfn) = match cap_slot(m, tcb, args[0]) {
+        Ok(slot) => (slot, cap_is_notification(m, slot)),
+        Err(e) => return SyscallOutcome::Return(SyscallReturn::err(e.id() as u64)),
+    };
+    // KT-67b: receive window lấy từ header IPC buffer **trước** khi giao (message có cap cần
+    // window). Notification không dùng window ⇒ bỏ qua.
+    if !is_ntfn {
+        if let Err(e) = apply_ipc_header(m, tcb, env) {
+            return SyscallOutcome::Return(SyscallReturn::err(e.id() as u64));
+        }
+    }
+    let result = match timeout_ns {
+        None | Some(0) => m.recv(tcb, target, reply),
+        Some(ns) => {
+            let deadline = env.now_ns().saturating_add(ns);
+            m.recv_timeout(tcb, target, reply, deadline)
+        }
+    };
+    match result {
+        Ok(()) => {
+            // Notification: payload `(word, badge)` trong `tcb.notif` — **không** đọc `ipc_area`
+            // (có thể là message Endpoint cũ ⇒ stale).
+            if is_ntfn {
+                if is_running(m, tcb) {
+                    if let Some(r) = notification_return(m, tcb, 0) {
+                        return SyscallOutcome::Return(r);
+                    }
+                }
+                return SyscallOutcome::Switched {
+                    state: m.tcb_state(tcb).unwrap_or(TcbState::Inactive),
+                };
+            }
+            let value = if is_running(m, tcb) {
+                recv_len(m, tcb)
+            } else {
+                0
+            };
+            after_ipc(m, tcb, hart, SyscallReturn::new(0, value))
+        }
+        Err(e) => SyscallOutcome::Return(SyscallReturn::err(e.id() as u64)),
+    }
+}
+
 /// Một syscall đi vào [`Machine`]. **Không panic** với mọi `nr`/tham số.
 ///
 /// `tcb` là TCB gọi (đang `Running` trên `hart`); `args` = `a0..a5`.
@@ -841,53 +906,11 @@ fn dispatch_inner<S: crate::store::KernelStore, O: crate::observer::CoreObserver
             },
             Err(e) => SyscallOutcome::Return(SyscallReturn::err(e.id() as u64)),
         },
-        3 => {
-            let reply = if args[1] == REPLY_NONE {
-                None
-            } else {
-                match cap_slot(m, tcb, args[1]) {
-                    Ok(slot) => Some(slot),
-                    Err(e) => {
-                        return SyscallOutcome::Return(SyscallReturn::err(e.id() as u64));
-                    }
-                }
-            };
-            let (target, is_ntfn) = match cap_slot(m, tcb, args[0]) {
-                Ok(slot) => (slot, cap_is_notification(m, slot)),
-                Err(e) => return SyscallOutcome::Return(SyscallReturn::err(e.id() as u64)),
-            };
-            // KT-67b: receive window lấy từ header IPC buffer **trước** khi giao (message có
-            // cap cần window). Notification không dùng window ⇒ bỏ qua.
-            if !is_ntfn {
-                if let Err(e) = apply_ipc_header(m, tcb, env) {
-                    return SyscallOutcome::Return(SyscallReturn::err(e.id() as u64));
-                }
-            }
-            match m.recv(tcb, target, reply) {
-                Ok(()) => {
-                    // Notification: payload `(word, badge)` trong `tcb.notif` — **không** đọc
-                    // `ipc_area` (có thể là message Endpoint cũ ⇒ stale).
-                    if is_ntfn {
-                        if is_running(m, tcb) {
-                            if let Some(r) = notification_return(m, tcb, 0) {
-                                return SyscallOutcome::Return(r);
-                            }
-                        }
-                        return SyscallOutcome::Switched {
-                            state: m.tcb_state(tcb).unwrap_or(TcbState::Inactive),
-                        };
-                    }
-                    // Endpoint: giao ngay ⇒ `value` = số MR; chặn ⇒ 0.
-                    let value = if is_running(m, tcb) {
-                        recv_len(m, tcb)
-                    } else {
-                        0
-                    };
-                    after_ipc(m, tcb, hart, SyscallReturn::new(0, value))
-                }
-                Err(e) => SyscallOutcome::Return(SyscallReturn::err(e.id() as u64)),
-            }
-        }
+        3 => do_recv(m, tcb, hart, args, env, None),
+        // **KT-857** (`D2-389`) — 16 `RecvTimeout`: như `Recv`, `a2 = timeout_ns` **tương đối**
+        // (ns, 0 = vô hạn); hết hạn ⇒ `Timeout` 16 qua cờ `timed_out` khi resume; message thắng
+        // deadline; không nuốt message. **Không** đổi quy ước gọi 3 arch (a2 vốn là `MessageInfo`).
+        SYS_RECV_TIMEOUT => do_recv(m, tcb, hart, args, env, Some(args[2])),
         4 => {
             let (target, is_ntfn) = match cap_slot(m, tcb, args[0]) {
                 Ok(slot) => (slot, cap_is_notification(m, slot)),

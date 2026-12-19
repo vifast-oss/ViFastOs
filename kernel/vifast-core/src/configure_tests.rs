@@ -233,7 +233,7 @@ fn configure_bind_buffer_va() {
     let base = invoke::stats().configure;
     let before = r.m.tcb_state(r.tcb).expect("state");
     // `exit_code` phải bị xoá bởi `Configure` (D2-25) — đặt một giá trị trước.
-    r.m.tcb_data_mut(r.tcb).expect("tcb").exit_code = Some(7);
+    r.m.tcb_data_mut(r.tcb).expect("tcb").set_exit_code(7);
     assert_eq!(
         invoke_on(
             &mut r.m,
@@ -515,7 +515,7 @@ fn configure_kenh_day_du_ba_tham_so() {
     let mut r = rig();
     let base = invoke::stats().configure;
     let before = r.m.tcb_state(r.tcb).expect("state");
-    r.m.tcb_data_mut(r.tcb).expect("tcb").exit_code = Some(9);
+    r.m.tcb_data_mut(r.tcb).expect("tcb").set_exit_code(9);
     let mask = crate::ipc::CONFIGURE_MASK_CSPACE
         | crate::ipc::CONFIGURE_MASK_ENTRY
         | crate::ipc::CONFIGURE_MASK_PRIORITY;

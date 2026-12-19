@@ -16,8 +16,8 @@ pub use vifast_abi::{
 // KT-62/D2-88(c): tên + số hiệu 16 syscall sinh từ `spec/abi.toml` `[syscall]` — không chép tay.
 pub use vifast_abi::{
     SYS_CALL, SYS_CLOCK_READ, SYS_DEBUG_GET_INFO, SYS_DEBUG_HALT, SYS_DEBUG_PUT_STR, SYS_EXIT,
-    SYS_NB_RECV, SYS_NB_SEND, SYS_NB_SEND_RECV, SYS_NB_SEND_WAIT, SYS_RECV, SYS_REPLY_RECV,
-    SYS_SEND, SYS_WAIT_ADDR, SYS_WAKE_ADDR, SYS_YIELD,
+    SYS_NB_RECV, SYS_NB_SEND, SYS_NB_SEND_RECV, SYS_NB_SEND_WAIT, SYS_RECV, SYS_RECV_TIMEOUT,
+    SYS_REPLY_RECV, SYS_SEND, SYS_WAIT_ADDR, SYS_WAKE_ADDR, SYS_YIELD,
 };
 
 /// Quyền đọc (`spec` không có bảng quyền; thiết kế §4.3, QD §3.12).

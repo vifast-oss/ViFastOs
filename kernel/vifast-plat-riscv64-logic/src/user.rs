@@ -41,6 +41,7 @@ use core::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 // façade tái xuất để caller cũ (`user::SYS_EXIT`, …) không phải đổi.
 pub use vifast_core::syscall::{
     MAX_DEBUG_PUT, SYSCALL_MAX, SYS_DEBUG_GET_INFO, SYS_DEBUG_HALT, SYS_DEBUG_PUT_STR, SYS_EXIT,
+    SYS_RECV_TIMEOUT,
 };
 
 /// `InvalidArgument` — mã lỗi ABI 5 (`[error]`).

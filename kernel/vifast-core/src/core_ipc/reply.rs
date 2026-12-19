@@ -53,7 +53,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             }
         }
         self.release_donation_of(tcb)?;
-        self.tcb_data_mut(tcb)?.exit_code = Some(code);
+        self.tcb_data_mut(tcb)?.set_exit_code(code);
         match fault_ep_obj {
             Some(ep_obj) if nguoi_nhan => {
                 self.unlink_tcb_queues(tcb);
