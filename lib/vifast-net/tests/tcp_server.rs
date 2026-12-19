@@ -36,9 +36,11 @@ use vifast_net::client::LinkError;
 use vifast_net::eth::{EthHeader, ETHERTYPE_IPV4, ETH_HEADER_LEN};
 use vifast_net::frame::EthernetFrame;
 use vifast_net::ipv4::{Ipv4Header, PROTO_TCP};
-use vifast_net::tcp::{TcpError, TcpHeader, FLAG_ACK, FLAG_FIN, FLAG_PSH, FLAG_RST, FLAG_SYN};
+use vifast_net::tcp::{
+    TcpError, TcpHeader, FLAG_ACK, FLAG_FIN, FLAG_PSH, FLAG_RST, FLAG_SYN, MAX_RETRANSMITS,
+};
 use vifast_net::tcp_server::{
-    ServerActions, ServerConfig, ServerConn, ServerState, TcpServer, MAX_ACCEPT_QUEUE,
+    ServerActions, ServerConfig, ServerConn, ServerEmits, ServerState, TcpServer, MAX_ACCEPT_QUEUE,
     MAX_SYN_BACKLOG, RCV_BUF_CAP,
 };
 
@@ -795,6 +797,184 @@ fn syn_received_expires_after_timeout() {
     assert_eq!(rig.server.syn_pending(), 1, "entry 40301 hết hạn đã bị dọn");
     assert_eq!(rig.server.stats().syn_timeouts, 2);
     assert_eq!(rig.server.stats().syns, 3);
+}
+
+// ================================================================ 6b. abort/SYN lạ trên tuple đã có
+
+#[test]
+fn syn_khac_isn_tren_half_open_bi_rst_va_cho_phep_bat_tay_lai() {
+    let mut rig = Rig::new(Rig::default_config());
+    let peer_port = 40501;
+    let isn = 0x9300_0001u32;
+    rig.send_from_client(peer_port, isn, 0, FLAG_SYN, &[]);
+    assert!(rig.pump_once());
+    let first = rig.last_sent();
+    assert_eq!(first.header.flags, FLAG_SYN | FLAG_ACK);
+    assert_eq!(rig.server.syn_pending(), 1);
+
+    // SYN cùng 4-tuple nhưng ISN khác (client restart/abort): reset entry cũ bằng RST.
+    let new_isn = isn.wrapping_add(0x1000);
+    rig.send_from_client(peer_port, new_isn, 0, FLAG_SYN, &[]);
+    assert!(rig.pump_once());
+    let rst = rig.last_sent();
+    assert_eq!(rst.header.flags, FLAG_RST | FLAG_ACK);
+    assert_eq!(rst.header.seq, 0);
+    assert_eq!(rst.header.ack, new_isn.wrapping_add(1));
+    assert_eq!(rig.server.syn_pending(), 0, "entry cũ phải bị xoá");
+    assert_eq!(rig.server.stats().rst_sent, 1);
+    assert_eq!(rig.server.stats().syn_resets, 1);
+
+    // SYN mới sau reset được nhận với ISS mới, không kẹt 4-tuple.
+    rig.send_from_client(peer_port, new_isn, 0, FLAG_SYN, &[]);
+    assert!(rig.pump_once());
+    let synack = rig.last_sent();
+    assert_eq!(synack.header.flags, FLAG_SYN | FLAG_ACK);
+    assert_ne!(
+        synack.header.seq, first.header.seq,
+        "entry mới phải có ISS mới"
+    );
+    assert_eq!(rig.server.syn_pending(), 1);
+    rig.send_from_client(
+        peer_port,
+        new_isn.wrapping_add(1),
+        synack.header.seq.wrapping_add(1),
+        FLAG_ACK,
+        &[],
+    );
+    assert!(rig.pump_once());
+    assert_eq!(rig.server.pending(), 1);
+}
+
+#[test]
+fn syn_tren_conn_dang_cho_accept_reset_va_giai_phong_hang_cho() {
+    let mut rig = Rig::new(Rig::default_config());
+    let peer_port = 40601;
+    let isn = 0x9400_0001u32;
+    rig.handshake(peer_port, isn);
+    assert_eq!(rig.server.pending(), 1);
+
+    // SYN thuần trên tuple đã Established (còn trong hàng accept): RFC 793 reset.
+    rig.send_from_client(peer_port, isn, 0, FLAG_SYN, &[]);
+    assert!(rig.pump_once());
+    let rst = rig.last_sent();
+    assert_eq!(rst.header.flags, FLAG_RST | FLAG_ACK);
+    assert_eq!(rst.header.seq, 0);
+    assert_eq!(rst.header.ack, isn.wrapping_add(1));
+    assert_eq!(rig.server.pending(), 0, "conn trong hàng accept bị xoá");
+    assert_eq!(rig.server.stats().rst_sent, 1);
+    assert_eq!(rig.server.stats().syn_resets, 1);
+
+    // Tuple dùng lại được ngay, không chờ timeout.
+    let new_isn = isn.wrapping_add(0x2000);
+    rig.send_from_client(peer_port, new_isn, 0, FLAG_SYN, &[]);
+    assert!(rig.pump_once());
+    let synack = rig.last_sent();
+    assert_eq!(synack.header.flags, FLAG_SYN | FLAG_ACK);
+    assert_eq!(synack.header.ack, new_isn.wrapping_add(1));
+    assert_eq!(rig.server.syn_pending(), 1);
+}
+
+// ================================================================ 6c. RTO/retransmit (KT-868)
+
+#[test]
+fn synack_rto_co_tran_va_het_han_dung_luc() {
+    let mut cfg = Rig::default_config();
+    cfg.retransmit = 100;
+    let mut rig = Rig::new(cfg);
+    let t0 = rig.pump.time;
+    let peer_port = 40701;
+    rig.send_from_client(peer_port, 0x9500_0001, 0, FLAG_SYN, &[]);
+    assert!(rig.pump_once());
+    let first = rig.last_sent();
+    let mut total = 0usize;
+    for round in 1..=u64::from(MAX_RETRANSMITS) + 2 {
+        let mut emits = ServerEmits::new();
+        let expired = rig.server.poll_timers(t0 + round * 100, &mut emits);
+        assert_eq!(expired, 0, "chưa tới syn_timeout");
+        for emit in emits.iter() {
+            assert_eq!(emit.peer_ip, CLIENT_IP);
+            assert_eq!(emit.header.flags, FLAG_SYN | FLAG_ACK);
+            assert_eq!(emit.header.seq, first.header.seq, "cùng ISS khi gửi lại");
+            assert_eq!(emit.header.ack, first.header.ack);
+            total += 1;
+        }
+    }
+    assert_eq!(total, MAX_RETRANSMITS as usize, "chỉ gửi lại tối đa 3 lần");
+    assert_eq!(
+        rig.server.stats().syn_rto_retransmits,
+        u32::from(MAX_RETRANSMITS)
+    );
+    assert_eq!(
+        rig.server.syn_pending(),
+        1,
+        "hết lượt thử vẫn chờ syn_timeout"
+    );
+    let mut emits = ServerEmits::new();
+    assert_eq!(
+        rig.server.poll_timers(t0 + SYN_TIMEOUT, &mut emits),
+        1,
+        "syn_timeout dọn entry"
+    );
+    assert_eq!(rig.server.syn_pending(), 0);
+    assert!(emits.is_empty());
+}
+
+#[test]
+fn fin_trong_hang_cho_retransmit_theo_rto_va_dung_khi_ack() {
+    let mut cfg = Rig::default_config();
+    cfg.retransmit = 100;
+    let mut rig = Rig::new(cfg);
+    let peer_port = 40801;
+    let isn = 0x9600_0001u32;
+    rig.handshake(peer_port, isn);
+    let t0 = rig.pump.time;
+    let fin = rig
+        .server
+        .queued_mut(0)
+        .expect("conn trong hàng chờ")
+        .close()
+        .expect("FIN hợp lệ");
+    assert_eq!(fin.flags, FLAG_FIN | FLAG_ACK);
+
+    // Lần poll đầu chỉ hẹn giờ; chưa gửi lại.
+    let mut emits = ServerEmits::new();
+    assert_eq!(rig.server.poll_timers(t0 + 1, &mut emits), 0);
+    assert!(emits.is_empty());
+
+    let mut emits = ServerEmits::new();
+    assert_eq!(rig.server.poll_timers(t0 + 1 + 100, &mut emits), 0);
+    assert_eq!(emits.len(), 1, "FIN phải được gửi lại theo RTO");
+    let retx = emits.get(0).expect("emit");
+    assert_eq!(retx.peer_ip, CLIENT_IP);
+    assert_eq!(retx.header.flags, FLAG_FIN | FLAG_ACK);
+    assert_eq!(retx.header.seq, fin.seq, "cùng seq của FIN");
+    assert_eq!(retx.header.ack, fin.ack);
+    assert_eq!(rig.server.stats().fin_retransmits, 1);
+    assert_eq!(
+        rig.server
+            .queued(0)
+            .expect("conn trong hàng chờ")
+            .fin_retries(),
+        1
+    );
+
+    // ACK FIN ⇒ dừng gửi lại.
+    rig.send_from_client(
+        peer_port,
+        isn.wrapping_add(1),
+        fin.seq.wrapping_add(1),
+        FLAG_ACK,
+        &[],
+    );
+    assert!(rig.pump_once());
+    assert!(rig
+        .server
+        .queued(0)
+        .expect("conn trong hàng chờ")
+        .fin_acked());
+    let mut emits = ServerEmits::new();
+    rig.server.poll_timers(t0 + 1 + 200, &mut emits);
+    assert!(emits.is_empty(), "FIN đã ACK thì không gửi lại");
 }
 
 // ================================================================ 7. trần backlog + hàng chờ accept

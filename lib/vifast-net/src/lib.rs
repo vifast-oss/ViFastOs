@@ -74,9 +74,10 @@ pub mod tcp;
 /// **KT-335** chính sách **client TCP** — bắt tay/gửi/nhận/đóng + retransmit trên trait
 /// [`tcp_client::Clock`] + [`tcp_client::Link`] (D2-231: hết hai bản sao ở `vifast-plat-*`).
 pub mod tcp_client;
-/// **KT-844a** (`DM-07` phần 1) — TCP **passive-open**: `SynReceived` + hàng chờ `accept` cố
-/// định, `TcpServer`/`ServerConn`, 0 cấp phát, 0 `unsafe`; `user/netsrv` (`KT-844b`) chỉ còn
-/// demux 4-tuple + ánh xạ vào `SocketServer`.
+/// **KT-844a** (`DM-07` phần 1) + **KT-868** — TCP **passive-open**: `SynReceived` + hàng chờ
+/// `accept` cố định, `TcpServer`/`ServerConn`, RTO `SYN+ACK`/`FIN` (không có đệm TX dữ liệu),
+/// 0 cấp phát, 0 `unsafe`; `user/netsrv` (`KT-844b`) chỉ còn demux 4-tuple + ánh xạ vào
+/// `SocketServer`.
 pub mod tcp_server;
 pub mod udp;
 /// **KT-335b** UDP send/recv/echo dùng chung 3 arch.

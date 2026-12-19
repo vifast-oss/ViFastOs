@@ -76,8 +76,8 @@ use vifast_net::client::{LinkError, RetryBudget};
 use vifast_net::tcp::{TcpError, TcpHeader, DEFAULT_MSS};
 use vifast_net::tcp_client::{self, TcpConn, RCV_WINDOW};
 use vifast_net::tcp_server::{
-    ServerConfig, ServerConn, ServerState, TcpServer, MAX_ACCEPT_QUEUE, MAX_SYN_BACKLOG,
-    RCV_BUF_CAP,
+    ServerConfig, ServerConn, ServerEmits, ServerState, TcpServer, MAX_ACCEPT_QUEUE,
+    MAX_SYN_BACKLOG, RCV_BUF_CAP,
 };
 
 use crate::stack::{IfConfig, PingReport, Pump, Stack, StackError, TcpParams, ICMP_MAX_PAYLOAD};
@@ -425,13 +425,24 @@ impl TcpStore {
         }
     }
 
-    /// Dọn `SynReceived` quá hạn của **mọi** listener (`KT-851`).
-    pub(crate) fn tick_all(&mut self, now: u64) {
+    /// Một lượt timer của **mọi** listener (`KT-851`): dọn `SynReceived` quá hạn + phát
+    /// `SYN+ACK`/`FIN` cần gửi lại theo RTO (`KT-868`) qua callback của caller (Stack biết MAC).
+    pub(crate) fn poll_timers(
+        &mut self,
+        now: u64,
+        mut emit: impl FnMut(Ipv4Addr, TcpHeader),
+    ) -> usize {
+        let mut expired = 0usize;
         for entry in self.shared.iter_mut() {
             if let TcpSlot::Listener(listener) = &mut **entry {
-                let _ = listener.tick(now);
+                let mut emits = ServerEmits::new();
+                expired = expired.saturating_add(listener.poll_timers(now, &mut emits));
+                for item in emits.iter() {
+                    emit(item.peer_ip, item.header);
+                }
             }
         }
+        expired
     }
 
     /// Listener đúng cổng đích (duy nhất vì trùng cổng bị từ chối `Busy`).
@@ -651,8 +662,9 @@ impl<P: Pump> SocketServer<P> {
         self.sessions.iter().filter(|slot| slot.is_some()).count()
     }
 
-    /// **Demux một lượt mạng tới** (`KT-844b`): dọn `SynReceived` hết hạn + nhận/định tuyến frame
-    /// TCP tới `ServerConn` đã accept trước, rồi `TcpServer` đúng cổng; trả số frame đã nhận.
+    /// **Demux một lượt mạng tới** (`KT-844b`): dọn `SynReceived` hết hạn + phát RTO
+    /// (`SYN+ACK`/`FIN`, `KT-868`) + nhận/định tuyến frame TCP tới `ServerConn` đã accept trước,
+    /// rồi `TcpServer` đúng cổng; trả số frame đã nhận.
     ///
     /// Vòng sự kiện của `netsrv` gọi hàm này mỗi lượt để listener/kết nối server-side tiến triển
     /// cả khi lời gọi `socket.vidl` kế tiếp chưa tới. Frame lỗi/không thuộc phiên bị bỏ an toàn.
@@ -985,6 +997,7 @@ impl<P: Pump> SocketServer<P> {
             rcv_window: RCV_BUF_CAP as u16,
             max_payload: DEFAULT_MSS,
             syn_timeout,
+            retransmit: self.retransmit(),
             seed: self.initial_seq_for(handle) ^ port ^ ifconfig.ip.to_u32_be(),
         };
         let Ok(listener) = TcpServer::new(config) else {
@@ -1072,11 +1085,7 @@ impl<P: Pump> SocketServer<P> {
 
     /// Khoảng retransmit = một phần tư trần I/O (đúng tinh thần `vifast-net`: 3 lần trong trần).
     fn retransmit(&self) -> u64 {
-        if self.io_timeout == 0 {
-            1
-        } else {
-            self.io_timeout / 4
-        }
+        (self.io_timeout / 4).max(1)
     }
 
     /// `send`: ICMP echo request / TCP segment (client `TcpConn` hoặc server-side `ServerConn`).

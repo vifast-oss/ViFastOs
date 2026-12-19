@@ -12,7 +12,7 @@
 //!
 //! ```text
 //! Listen (TcpServer, cổng) ──SYN──▶ SynReceived (mảng cố định MAX_SYN_BACKLOG)
-//!        ▲                              │  ▲ SYN trùng, cùng ISN: gửi lại SYN+ACK
+//!        ▲                              │  ▲ SYN trùng cùng ISN, hoặc RTO: gửi lại SYN+ACK
 //!        │ timeout (tick/on_segment)    │  │
 //!        └──────────────────────────────┤  │
 //!                                       ▼  │
@@ -29,7 +29,7 @@
 //!          CloseWait ──close()──▶ LastAck ──ACK FIN──▶ Closed
 //! ```
 //!
-//! `SynReceived` chỉ là **metadata** (~24 byte/entry, không có đệm nhận); `Established` mới có
+//! `SynReceived` chỉ là **metadata** (40 byte/entry, không có đệm nhận); `Established` mới có
 //! [`ServerConn`] với đệm nhận cố định [`RCV_BUF_CAP`]. Hàng chờ `accept` giữ [`ServerConn`] đã
 //! `Established` (kể cả payload tới trên `ACK` thứ ba hoặc ngay sau, trước khi tầng trên kịp
 //! `accept`), nên không mất byte nào.
@@ -40,9 +40,10 @@
 //!   [`TcpHeader::parse`] chấp nhận nhưng payload đã cắt theo `data offset`; crate không ghi option.
 //! - Checksum, `data offset`, reserved bit, tổ hợp cờ do [`TcpHeader::parse`] kiểm **trước**
 //!   (caller truyền `verify_checksum = true`); gói hỏng không bao giờ tới máy trạng thái.
-//! - `SYN` kèm `ACK` hoặc payload ⇒ [`TcpError::BadFlags`]; `SYN` cùng 4-tuple khác `IRS` ⇒
-//!   [`TcpError::BadState`]; `ACK` thứ ba sai ⇒ [`TcpError::BadAck`]; dữ liệu/FIN sau khi đã
-//!   nhận FIN của peer ⇒ [`TcpError::BadState`] — **không** đổi trạng thái.
+//! - `SYN` kèm `ACK` hoặc payload ⇒ [`TcpError::BadFlags`]; `ACK` thứ ba sai ⇒
+//!   [`TcpError::BadAck`]; dữ liệu/FIN sau khi đã nhận FIN của peer ⇒ [`TcpError::BadState`] —
+//!   **không** đổi trạng thái. `SYN` thuần cùng 4-tuple khác `ISN` (half-open) hoặc tới conn
+//!   đang trong hàng chờ ⇒ **reset**: xoá entry/conn, trả `RST|ACK`, tăng `syn_resets`.
 //! - Gói ngoài cửa sổ / trùng / lỗ hổng: bỏ dữ liệu và **ACK lại** (RFC 793 §3.9), không phải lỗi.
 //! - Dữ liệu **vượt cửa sổ quảng bá** hoặc đệm đầy: **không** nhận một phần — bỏ cả segment,
 //!   ACK lại `rcv_nxt` (client sẽ gửi lại); không bao giờ ghi quá [`RCV_BUF_CAP`].
@@ -57,9 +58,13 @@
 //!   * gói lạc (không khớp 4-tuple nào) tới cổng listen (trừ `RST`): `RST|ACK` theo RFC 793;
 //!   * `RST` khớp 4-tuple: **xoá im lặng** entry `SynReceived`/hàng chờ; với [`ServerConn`] đã
 //!     `accept`: `state = Closed`, `reset = true`.
-//! - **Không** có RTO/retransmit tự động cho dữ liệu/FIN; `SYN+ACK` được gửi lại idempotent khi
-//!   nhận `SYN` trùng cùng `ISN`. Timeout duy nhất trong crate là `SynReceived` (qua
-//!   [`TcpServer::tick`] hoặc tự quét đầu [`TcpServer::on_segment`]).
+//! - **RTO/retransmit** ([`TcpServer::poll_timers`], `KT-868`): `SYN+ACK` được gửi lại idempotent
+//!   khi `SYN` trùng cùng `ISN` **hoặc** quá `retransmit` (tối đa [`MAX_RETRANSMITS`] lần) rồi
+//!   hết hạn ở `syn_timeout`; `FIN` trên conn còn trong hàng chờ (và [`ServerConn::poll_timer`]
+//!   cho conn đã `accept` nếu tầng trên giữ lại) được gửi lại tối đa [`MAX_RETRANSMITS`] lần.
+//!   **Không** có RTO/retransmit cho **dữ liệu** gửi đi: [`ServerConn`] không có đệm TX (giữ
+//!   ngân sách `ServerConn <= RCV_BUF_CAP + 128`); mất một segment dữ liệu server gửi là mất
+//!   thật cho tới khi có đệm TX/budget mới.
 //!
 //! # ISS
 //!
@@ -71,9 +76,9 @@
 //!
 //! | Thành phần | Kích thước (trên máy test 64-bit) |
 //! |---|---|
-//! | `SynEntry` | 24 byte (mảng tối đa [`MAX_SYN_BACKLOG`] = 4 ⇒ 96 byte) |
-//! | `ServerConn` | 1.080 byte (metadata + đệm nhận [`RCV_BUF_CAP`] = 1024) |
-//! | `TcpServer` | 2.384 byte (`config` + `SynEntry` 4 + hàng chờ 2 × `ServerConn`) |
+//! | `SynEntry` | 40 byte (mảng tối đa [`MAX_SYN_BACKLOG`] = 4 ⇒ 160 byte) |
+//! | `ServerConn` | 1.096 byte (metadata + đệm nhận [`RCV_BUF_CAP`] = 1024 + timer RTO) |
+//! | `TcpServer` | 2.464 byte (`config` + `SynEntry` 4 + hàng chờ 2 × `ServerConn`) |
 //!
 //! `TcpServer` **không** chứa kết nối đã `accept`: [`TcpServer::accept`] **chuyển** `ServerConn`
 //! sang bảng phiên của tầng trên (`SocketServer`: 1 ô `Listening` giữ `TcpServer`, tối đa 3 ô
@@ -82,15 +87,20 @@
 //! # API cho `KT-844b` (demux 4-tuple + `SocketServer`)
 //!
 //! 1. `listen(handle, port, backlog)` → `TcpServer::new(ServerConfig { our_ip, port, backlog:
-//!    backlog.min(MAX_SYN_BACKLOG), rcv_window, max_payload, syn_timeout, seed })` — lỗi cấu
-//!    hình là [`ServerError::name`] (`InvalidArgument`); trùng cổng do `SocketServer` kiểm (`Busy`).
+//!    backlog.min(MAX_SYN_BACKLOG), rcv_window, max_payload, syn_timeout, retransmit, seed })` —
+//!    `retransmit` là RTO `> 0` (mặc định `syn_timeout / 4`, như `io_timeout / 4` của netsrv);
+//!    lỗi cấu hình là [`ServerError::name`] (`InvalidArgument`); trùng cổng do `SocketServer`
+//!    kiểm (`Busy`).
 //! 2. Demux gói TCP đến: parse `TcpHeader::parse(src, dst, buf, true)`; **trước** gọi
 //!    [`TcpServer::on_segment`] thử các `ServerConn` đã `accept` khớp 4-tuple (`remote_ip`/
 //!    `remote_port`/`dst_port`), mỗi cái gọi [`ServerConn::on_segment`]; không khớp thì giao
 //!    `TcpServer::on_segment(now, src_ip, &seg)`. Cả hai trả [`ServerResult`] với tối đa 2
 //!    [`TcpHeader`] cần encode (`header.encode(our_ip, peer_ip, payload, &mut buf)`) rồi bọc
 //!    IPv4/Ethernet + MAC (ARP cache của `Stack`).
-//! 3. Mỗi vòng event loop gọi `TcpServer::tick(now)` để dọn `SynReceived` hết hạn;
+//! 3. Mỗi vòng event loop gọi `TcpServer::poll_timers(now, &mut ServerEmits)` rồi encode + gửi
+//!    từng [`ServerEmit`] (`peer_ip` + `header`, payload rỗng) bằng MAC tra ARP; `tick(now)` chỉ
+//!    dọn `SynReceived` hết hạn (không phát retransmit). `poll_timers` cũng gửi lại `FIN` của
+//!    conn đang chờ `accept`; với conn đã `accept` gọi [`ServerConn::poll_timer`] mỗi vòng.
 //!    `accept` là **non-blocking**: [`TcpServer::accept`] trả `Some(conn)` ngay nếu hàng chờ có
 //!    kết nối, `None` nếu rỗng — nhét `conn` vào ô `SessionState::Connected` (cùng `badge` của
 //!    listener), cấp `new_handle`; `ServerConn::recv` đọc đệm (0 = chưa có dữ liệu, xem
@@ -104,6 +114,7 @@ use core::fmt;
 use crate::addr::Ipv4Addr;
 use crate::tcp::{
     TcpError, TcpHeader, TcpSegment, DEFAULT_MSS, FLAG_ACK, FLAG_FIN, FLAG_PSH, FLAG_RST, FLAG_SYN,
+    MAX_RETRANSMITS,
 };
 use crate::tcp_client::past_deadline;
 
@@ -115,6 +126,9 @@ pub const MAX_ACCEPT_QUEUE: usize = 2;
 pub const RCV_BUF_CAP: usize = 1024;
 /// Số hành động tối đa một segment trả về (SYN+ACK/ACK/RST; chừa một chỗ).
 pub const SERVER_MAX_ACTIONS: usize = 2;
+/// Số emit tối đa một listener trả về trong một lượt [`TcpServer::poll_timers`]
+/// (`SYN+ACK` của backlog + `FIN` của hàng chờ `accept`).
+pub const SERVER_MAX_EMITS: usize = MAX_SYN_BACKLOG + MAX_ACCEPT_QUEUE;
 
 /// Lỗi cấu hình `listen` — mỗi biến thể là một kết luận, in qua [`ServerError::name`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,6 +145,8 @@ pub enum ServerError {
     MaxPayload,
     /// `syn_timeout` `0` — entry `SynReceived` sẽ không bao giờ hết hạn.
     SynTimeout,
+    /// `retransmit` `0` — RTO `0` sẽ gửi lại vô hạn trong cùng một mốc thời gian.
+    Retransmit,
 }
 
 impl ServerError {
@@ -143,6 +159,7 @@ impl ServerError {
             Self::Window => "tcp-server-window",
             Self::MaxPayload => "tcp-server-max-payload",
             Self::SynTimeout => "tcp-server-syn-timeout",
+            Self::Retransmit => "tcp-server-retransmit",
         }
     }
 }
@@ -162,12 +179,15 @@ pub struct ServerConfig {
     pub max_payload: usize,
     /// Hạn `SynReceived` chưa nhận `ACK` thứ ba (cùng đơn vị `now` của caller).
     pub syn_timeout: u64,
+    /// RTO gửi lại gói điều khiển (`SYN+ACK`/`FIN`, cùng đơn vị `now` của caller); phải `> 0`.
+    pub retransmit: u64,
     /// Seed trộn `ISS` do caller cấp (cùng bộ đếm nội bộ + clock + 4-tuple).
     pub seed: u32,
 }
 
 impl ServerConfig {
-    /// Cấu hình mặc định an toàn: backlog đầy, cửa sổ bằng [`RCV_BUF_CAP`], MSS = [`DEFAULT_MSS`].
+    /// Cấu hình mặc định an toàn: backlog đầy, cửa sổ bằng [`RCV_BUF_CAP`], MSS = [`DEFAULT_MSS`],
+    /// RTO = `syn_timeout / 4` (tối thiểu 1 — cùng tinh thần `io_timeout / 4` của netsrv).
     pub const fn new(our_ip: Ipv4Addr, port: u16, syn_timeout: u64, seed: u32) -> Self {
         Self {
             our_ip,
@@ -176,6 +196,11 @@ impl ServerConfig {
             rcv_window: RCV_BUF_CAP as u16,
             max_payload: DEFAULT_MSS,
             syn_timeout,
+            retransmit: if syn_timeout / 4 == 0 {
+                1
+            } else {
+                syn_timeout / 4
+            },
             seed,
         }
     }
@@ -199,6 +224,9 @@ impl ServerConfig {
         }
         if self.syn_timeout == 0 {
             return Err(ServerError::SynTimeout);
+        }
+        if self.retransmit == 0 {
+            return Err(ServerError::Retransmit);
         }
         Ok(())
     }
@@ -287,6 +315,65 @@ impl PartialEq for ServerActions {
 
 impl Eq for ServerActions {}
 
+/// Một gói tầng trên phải encode + gửi tới `peer_ip` (header đã có đủ cổng/seq/ack/cờ).
+#[derive(Clone, Copy, Debug)]
+pub struct ServerEmit {
+    /// IP peer nhận gói (MAC do caller tra ARP).
+    pub peer_ip: Ipv4Addr,
+    /// Header cần gửi (payload rỗng).
+    pub header: TcpHeader,
+}
+
+/// Danh sách emit cố định của một listener trong một lượt timer (0 cấp phát).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ServerEmits {
+    items: [Option<ServerEmit>; SERVER_MAX_EMITS],
+    len: usize,
+}
+
+impl ServerEmits {
+    /// Danh sách rỗng.
+    pub const fn new() -> Self {
+        Self {
+            items: [None; SERVER_MAX_EMITS],
+            len: 0,
+        }
+    }
+
+    /// Thêm một emit; đầy thì bỏ (không xảy ra khi capacity = backlog + hàng chờ).
+    fn push(&mut self, emit: ServerEmit) {
+        debug_assert!(self.len < SERVER_MAX_EMITS, "ServerEmits đầy");
+        if self.len < SERVER_MAX_EMITS {
+            self.items[self.len] = Some(emit);
+            self.len += 1;
+        }
+    }
+
+    /// Số emit.
+    pub const fn len(&self) -> usize {
+        self.len
+    }
+
+    /// `true` nếu không có emit nào.
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Emit thứ `index`.
+    pub fn get(&self, index: usize) -> Option<ServerEmit> {
+        if index < self.len {
+            self.items[index]
+        } else {
+            None
+        }
+    }
+
+    /// Duyệt các emit theo thứ tự (SYN+ACK trước, rồi FIN hàng chờ).
+    pub fn iter(&self) -> impl Iterator<Item = ServerEmit> + '_ {
+        self.items[..self.len].iter().filter_map(|item| *item)
+    }
+}
+
 /// Kết quả xử lý **một** segment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ServerResult {
@@ -337,6 +424,12 @@ pub struct ServerStats {
     pub rst_sent: u32,
     /// `FIN` của peer đã nhận trên kết nối còn trong hàng chờ.
     pub fins_received: u32,
+    /// `SYN+ACK` gửi lại do hết RTO trên entry `SynReceived` (không phải do `SYN` trùng).
+    pub syn_rto_retransmits: u32,
+    /// `FIN` gửi lại do hết RTO trên kết nối còn trong hàng chờ `accept`.
+    pub fin_retransmits: u32,
+    /// `SYN` tới 4-tuple đã có (half-open khác `ISN` hoặc conn trong hàng chờ) ⇒ reset + RST.
+    pub syn_resets: u32,
     /// Segment mang dữ liệu đã nhận trên kết nối còn trong hàng chờ.
     pub data_segments: u32,
     /// Tổng byte dữ liệu đã chép vào đệm nhận trên kết nối còn trong hàng chờ.
@@ -353,6 +446,8 @@ struct SynEntry {
     irs: u32,
     iss: u32,
     created: u64,
+    last_sent: u64,
+    retransmits: u8,
 }
 
 /// `true` ⇔ `a` không đứng trước `b` trong không gian số thứ tự (so sánh có wrap).
@@ -404,6 +499,10 @@ pub struct ServerConn {
     rcv_nxt: u32,
     rcv_window: u16,
     max_payload: usize,
+    retransmit: u64,
+    rto_at: u64,
+    rto_retries: u8,
+    rto_armed: bool,
     fin_sent: bool,
     fin_acked: bool,
     peer_fin: bool,
@@ -429,6 +528,7 @@ impl fmt::Debug for ServerConn {
             .field("buffered", &self.len)
             .field("peer_fin", &self.peer_fin)
             .field("fin_sent", &self.fin_sent)
+            .field("fin_retries", &self.rto_retries)
             .field("reset", &self.reset)
             .field("rejected", &self.rejected)
             .finish()
@@ -452,6 +552,10 @@ impl ServerConn {
             rcv_nxt: entry.irs.wrapping_add(1),
             rcv_window: cfg.rcv_window,
             max_payload: cfg.max_payload,
+            retransmit: cfg.retransmit,
+            rto_at: 0,
+            rto_retries: 0,
+            rto_armed: false,
             fin_sent: false,
             fin_acked: false,
             peer_fin: false,
@@ -576,6 +680,11 @@ impl ServerConn {
         self.fin_acked
     }
 
+    /// Số lần đã gửi lại `FIN` vì hết RTO (tối đa [`MAX_RETRANSMITS`]).
+    pub const fn fin_retries(&self) -> u8 {
+        self.rto_retries
+    }
+
     /// Ghép `payload` vào cuối đệm (vòng); yêu cầu `payload.len() <= C - len`.
     fn append(&mut self, payload: &[u8]) {
         debug_assert!(payload.len() <= RCV_BUF_CAP - usize::from(self.len));
@@ -644,6 +753,8 @@ impl ServerConn {
             self.snd_wnd = header.window;
             if self.fin_sent && self.snd_una == self.snd_nxt {
                 self.fin_acked = true;
+                self.rto_armed = false;
+                self.rto_retries = 0;
             }
             match self.state {
                 ServerState::FinWait1 if self.fin_acked => self.state = ServerState::FinWait2,
@@ -772,12 +883,51 @@ impl ServerConn {
         let header = self.ack_header(FLAG_FIN | FLAG_ACK);
         self.snd_nxt = self.snd_nxt.wrapping_add(1);
         self.fin_sent = true;
+        self.rto_armed = false;
+        self.rto_retries = 0;
         self.state = if self.peer_fin {
             ServerState::LastAck
         } else {
             ServerState::FinWait1
         };
         Ok(header)
+    }
+
+    /// Hết hạn RTO cho `FIN` chưa được ACK: gửi lại tối đa [`MAX_RETRANSMITS`] lần.
+    ///
+    /// Lần gọi đầu sau [`ServerConn::close`] chỉ **hẹn giờ** (`None`); các lần sau, khi `now`
+    /// qua `rto_at`, trả header `FIN|ACK` với `seq` của FIN (`snd_nxt - 1`) để caller encode +
+    /// gửi. `FIN` đã ACK/huỷ/chưa gửi ⇒ `None`. Không đổi trạng thái; hết lượt thử thì thôi
+    /// (tầng trên quyết định reap) — **không** có retransmit vô hạn.
+    pub fn poll_timer(&mut self, now: u64) -> Option<TcpHeader> {
+        if !self.fin_sent || self.fin_acked {
+            return None;
+        }
+        if !matches!(
+            self.state,
+            ServerState::FinWait1 | ServerState::Closing | ServerState::LastAck
+        ) {
+            return None;
+        }
+        if !self.rto_armed {
+            self.rto_armed = true;
+            self.rto_at = now.wrapping_add(self.retransmit);
+            return None;
+        }
+        if !past_deadline(now, self.rto_at) || self.rto_retries >= MAX_RETRANSMITS {
+            return None;
+        }
+        self.rto_retries = self.rto_retries.saturating_add(1);
+        self.rto_at = now.wrapping_add(self.retransmit);
+        let seq = self.snd_nxt.wrapping_sub(1);
+        Some(TcpHeader::new(
+            self.local_port,
+            self.remote_port,
+            seq,
+            self.rcv_nxt,
+            FLAG_FIN | FLAG_ACK,
+            self.advertised_window(),
+        ))
     }
 }
 
@@ -863,8 +1013,56 @@ impl TcpServer {
     }
 
     /// Dọn các entry `SynReceived` quá hạn `syn_timeout`; trả số entry đã xoá.
+    ///
+    /// Chỉ là phép dọn (tương thích `KT-844a`); **không** phát retransmit — dùng
+    /// [`TcpServer::poll_timers`] để vừa dọn vừa nhận các gói cần gửi lại theo RTO.
     pub fn tick(&mut self, now: u64) -> usize {
         self.expire(now)
+    }
+
+    /// Một lượt timer của listener: dọn `SynReceived` hết hạn, rồi gom các gói phải gửi lại
+    /// (`SYN+ACK` quá RTO chưa có `ACK` thứ ba; `FIN` quá RTO trên conn còn trong hàng chờ).
+    ///
+    /// Trả số entry `SynReceived` đã hết hạn. Caller encode từng [`ServerEmit::header`] (payload
+    /// rỗng) tới [`ServerEmit::peer_ip`] bằng MAC tra từ ARP/Ethernet. Mỗi gói gửi lại tối đa
+    /// [`MAX_RETRANSMITS`] lần; **không** đổi kích thước session/listener/backlog/hàng chờ.
+    pub fn poll_timers(&mut self, now: u64, out: &mut ServerEmits) -> usize {
+        let expired = self.expire(now);
+        let rto = self.cfg.retransmit;
+        for index in 0..MAX_SYN_BACKLOG {
+            let Some(mut entry) = self.syn[index] else {
+                continue;
+            };
+            if !past_deadline(now, entry.last_sent.wrapping_add(rto))
+                || entry.retransmits >= MAX_RETRANSMITS
+            {
+                continue;
+            }
+            entry.retransmits = entry.retransmits.saturating_add(1);
+            entry.last_sent = now;
+            let header = self.synack_header(&entry);
+            self.syn[index] = Some(entry);
+            self.stats.syn_rto_retransmits = self.stats.syn_rto_retransmits.saturating_add(1);
+            out.push(ServerEmit {
+                peer_ip: entry.remote_ip,
+                header,
+            });
+        }
+        for index in 0..MAX_ACCEPT_QUEUE {
+            let (peer_ip, header) = {
+                let Some(conn) = self.queue[index].as_mut() else {
+                    continue;
+                };
+                let peer_ip = conn.remote_ip();
+                let Some(header) = conn.poll_timer(now) else {
+                    continue;
+                };
+                (peer_ip, header)
+            };
+            self.stats.fin_retransmits = self.stats.fin_retransmits.saturating_add(1);
+            out.push(ServerEmit { peer_ip, header });
+        }
+        expired
     }
 
     fn expire(&mut self, now: u64) -> usize {
@@ -991,20 +1189,33 @@ impl TcpServer {
                 return Err(TcpError::BadFlags);
             }
             if let Some(index) = self.find_syn(src_ip, header.src_port) {
-                let Some(entry) = self.syn[index] else {
+                let Some(mut entry) = self.syn[index] else {
                     return Err(TcpError::BadState);
                 };
                 if header.seq != entry.irs {
-                    // SYN cùng 4-tuple nhưng ISN khác: fail-closed, không tạo entry mới.
-                    return Err(TcpError::BadState);
+                    // SYN cùng 4-tuple nhưng ISN khác (client restart/abort): RFC 793 reset
+                    // entry cũ bằng RST để tuple không kẹt tới `syn_timeout`.
+                    self.syn[index] = None;
+                    self.stats.syn_resets = self.stats.syn_resets.saturating_add(1);
+                    self.stats.rst_sent = self.stats.rst_sent.saturating_add(1);
+                    result.actions.push(refusal_rst(self.cfg.port, seg));
+                    return Ok(result);
                 }
                 // SYN trùng (client chưa thấy SYN+ACK): gửi lại y hệt, idempotent.
+                let synack = self.synack_header(&entry);
+                entry.last_sent = now;
+                self.syn[index] = Some(entry);
                 self.stats.syn_retransmits = self.stats.syn_retransmits.saturating_add(1);
-                result.actions.push(self.synack_header(&entry));
+                result.actions.push(synack);
                 return Ok(result);
             }
-            if self.find_queued(src_ip, header.src_port).is_some() {
-                // Tuple đã Established (kết nối cũ chưa accept): không phá conn, không tạo entry.
+            if let Some(index) = self.find_queued(src_ip, header.src_port) {
+                // Tuple đã Established (kết nối cũ chưa accept): SYN mới ⇒ RFC 793 reset conn
+                // cũ, trả RST và giải phóng ô hàng chờ (client restart/abort không kẹt tuple).
+                self.remove_queued(index);
+                self.stats.syn_resets = self.stats.syn_resets.saturating_add(1);
+                self.stats.rst_sent = self.stats.rst_sent.saturating_add(1);
+                result.actions.push(refusal_rst(self.cfg.port, seg));
                 return Ok(result);
             }
             if self.syn_pending() >= self.cfg.backlog {
@@ -1027,6 +1238,8 @@ impl TcpServer {
                 irs: header.seq,
                 iss,
                 created: now,
+                last_sent: now,
+                retransmits: 0,
             };
             self.syn[slot] = Some(entry);
             self.stats.syns = self.stats.syns.saturating_add(1);

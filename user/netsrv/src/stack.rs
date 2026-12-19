@@ -787,8 +787,11 @@ impl<P: Pump> Stack<P> {
     /// **Demux một lượt** frame TCP tới cho bảng phiên `sessions` + kho TCP `tcp`
     /// ([`TcpStore`], `KT-851`: nhiều listener cùng lúc) (`KT-844b`).
     ///
-    /// * Dọn `SynReceived` quá hạn (`tick`) của **mọi** listener **mỗi lượt** (kể cả khi không
-    ///   có frame) — theo đúng hợp đồng `KT-844a`.
+    /// * Dọn `SynReceived` quá hạn + phát `SYN+ACK`/`FIN` gửi lại theo RTO (`poll_timers`) của
+    ///   **mọi** listener **mỗi lượt** (kể cả khi không có frame) — `KT-844a`/`KT-868`. MAC
+    ///   peer lấy từ cache ARP (đã học khi nhận frame); cache trượt ⇒ bỏ lượt gửi này.
+    /// * Poll RTO `FIN` của các [`ServerConn`](vifast_net::tcp_server::ServerConn) đã `accept`
+    ///   còn trong bảng phiên (tầng trên giữ conn tới khi đóng).
     /// * Nhận tối đa [`POLL_FRAMES`] frame đang chờ (`timeout = 0`, không chờ).
     /// * Với mỗi segment TCP: thử **4-tuple** `(src_ip, src_port, local_port)` tới `ServerConn`
     ///   đã `accept` trước; không khớp ⇒ `TcpServer::on_segment` của listener **đúng cổng đích**
@@ -801,8 +804,29 @@ impl<P: Pump> Stack<P> {
     /// Trả số frame RX đã nhận ở lượt này.
     pub fn poll_tcp(&mut self, sessions: &mut [Option<Session>], tcp: &mut TcpStore) -> usize {
         let now = self.clock.get();
-        // Dọn `SynReceived` quá hạn của mọi listener mỗi vòng (kể cả khi không có frame).
-        tcp.tick_all(now);
+        // Dọn `SynReceived` quá hạn + RTO gửi lại (SYN+ACK/queued FIN) của mọi listener mỗi
+        // vòng (kể cả khi không có frame). MAC peer đã được học vào cache khi nhận SYN/frame.
+        tcp.poll_timers(now, |peer_ip, header| {
+            if let Some(mac) = self.cache_get(peer_ip) {
+                let _ = self.send_tcp_header(peer_ip, mac, &header, &[]);
+            }
+        });
+        // RTO FIN của các kết nối server-side đã accept còn trong bảng phiên.
+        for session in sessions.iter_mut() {
+            let Some(session) = session.as_mut() else {
+                continue;
+            };
+            let TcpResource::Server(server_slot) = session.tcp else {
+                continue;
+            };
+            let Some(conn) = tcp.conn_mut(server_slot) else {
+                continue;
+            };
+            if let Some(header) = conn.poll_timer(now) {
+                let peer_ip = conn.remote_ip();
+                let _ = self.send_tcp_header(peer_ip, session.peer_mac, &header, &[]);
+            }
+        }
         let mut processed = 0usize;
         let mut frame = [0u8; TCP_FRAME_BYTES];
         for _ in 0..POLL_FRAMES {

@@ -1525,3 +1525,368 @@ fn bang_phien_co_bien_va_max_sessions_khong_doi() {
         "SocketServer (4 ô phiên) phải ≤ 14 KiB, đo được {server}"
     );
 }
+
+// =============================================================================================
+// **`KT-868`** — packet-loss/abort: SYN+ACK mất/ACK thứ ba mất phải được RTO gửi lại; ACK thứ
+// ba tới muộn vẫn hoàn tất bắt tay (đúng hành vi client `tcp.rs`: SYN+ACK trùng ⇒ ACK lại).
+// =============================================================================================
+
+#[test]
+fn synack_rto_va_ack3_mat_duoc_khoi_phuc() {
+    println!("# listen 15: SYN+ACK RTO + ACK3 mất");
+    let mut server = up_server();
+    let listener = open(&mut server, 13, PROTO_TCP);
+    assert_eq!(
+        listen(&mut server, 13, listener, u32::from(SERVER_PORT), 4),
+        0
+    );
+    let peer_port = 50_000u16;
+    let peer_isn = 0x7900_0001u32;
+    let before = server.stack().pump().sent().len();
+    push(
+        &mut server,
+        &tcp_frame(peer_port, SERVER_PORT, peer_isn, 0, FLAG_SYN, 4096, &[]),
+    );
+    assert_eq!(pump_net(&mut server), 1);
+    let first = tcp_sent(server.stack().pump(), before, SERVER_PORT, peer_port)
+        .into_iter()
+        .find(|(header, _)| header.flags == FLAG_SYN | FLAG_ACK)
+        .expect("SYN phải được trả SYN+ACK");
+    assert_eq!(first.0.ack, peer_isn.wrapping_add(1));
+    assert_eq!(server.listener_at(0).expect("listener").syn_pending(), 1);
+
+    // Chưa tới RTO: không gửi lại.
+    let rto = IO_TIMEOUT / 4;
+    let now = server.stack().now();
+    server
+        .stack_mut()
+        .pump_mut()
+        .set_now(now.saturating_add(rto / 2));
+    let before_early = server.stack().pump().sent().len();
+    let _ = pump_net(&mut server);
+    let _ = pump_net(&mut server);
+    assert!(
+        tcp_sent(server.stack().pump(), before_early, SERVER_PORT, peer_port).is_empty(),
+        "trước RTO không được gửi lại SYN+ACK"
+    );
+
+    // Tới RTO: SYN+ACK y hệt được gửi lại dù client không gửi SYN trùng.
+    let now = server.stack().now();
+    server
+        .stack_mut()
+        .pump_mut()
+        .set_now(now.saturating_add(rto).saturating_add(1));
+    let before_retx = server.stack().pump().sent().len();
+    let _ = pump_net(&mut server);
+    let _ = pump_net(&mut server);
+    let retx: Vec<(TcpHeader, Vec<u8>)> =
+        tcp_sent(server.stack().pump(), before_retx, SERVER_PORT, peer_port)
+            .into_iter()
+            .filter(|(header, _)| header.flags == FLAG_SYN | FLAG_ACK)
+            .collect();
+    assert_eq!(retx.len(), 1, "phải có đúng một SYN+ACK gửi lại theo RTO");
+    assert_eq!(retx[0].0.seq, first.0.seq, "cùng ISS");
+    assert_eq!(retx[0].0.ack, first.0.ack, "cùng ack");
+    assert_eq!(retx[0].0.window, first.0.window);
+    assert_eq!(
+        server
+            .listener_at(0)
+            .expect("listener")
+            .stats()
+            .syn_rto_retransmits,
+        1
+    );
+
+    // ACK thứ ba (đã mất trước đó) tới muộn ⇒ vào hàng accept, accept được, không đổi giới hạn.
+    push(
+        &mut server,
+        &tcp_frame(
+            peer_port,
+            SERVER_PORT,
+            peer_isn.wrapping_add(1),
+            first.0.seq.wrapping_add(1),
+            FLAG_ACK,
+            4096,
+            &[],
+        ),
+    );
+    let accepted_before = server.stats().accepts;
+    assert_eq!(pump_net(&mut server), 1);
+    let listener_ref = server.listener_at(0).expect("listener");
+    assert_eq!(listener_ref.syn_pending(), 0);
+    assert_eq!(listener_ref.pending(), 1);
+    let reply = accept(&mut server, 13, listener);
+    assert_eq!(reply_status(reply), 0, "accept phải OK");
+    assert!(reply_value(reply) > 0);
+    assert_eq!(server.stats().accepts, accepted_before + 1);
+    assert_eq!(MAX_SESSIONS, 4);
+}
+
+#[test]
+fn rst_huy_bat_tay_khong_retransmit_va_mo_lai_duoc() {
+    println!("# listen 16: RST abort handshake không gửi lại SYN+ACK");
+    let mut server = up_server();
+    let listener = open(&mut server, 14, PROTO_TCP);
+    assert_eq!(
+        listen(&mut server, 14, listener, u32::from(SERVER_PORT), 4),
+        0
+    );
+    let peer_port = 50_001u16;
+    let peer_isn = 0x7a00_0001u32;
+    let before = server.stack().pump().sent().len();
+    push(
+        &mut server,
+        &tcp_frame(peer_port, SERVER_PORT, peer_isn, 0, FLAG_SYN, 4096, &[]),
+    );
+    assert_eq!(pump_net(&mut server), 1);
+    let synack = tcp_sent(server.stack().pump(), before, SERVER_PORT, peer_port)
+        .into_iter()
+        .find(|(header, _)| header.flags == FLAG_SYN | FLAG_ACK)
+        .expect("SYN phải được trả SYN+ACK");
+    assert_eq!(server.listener_at(0).expect("listener").syn_pending(), 1);
+
+    // Peer huỷ giữa bắt tay.
+    let before_rst = server.stack().pump().sent().len();
+    push(
+        &mut server,
+        &tcp_frame(
+            peer_port,
+            SERVER_PORT,
+            peer_isn.wrapping_add(1),
+            synack.0.seq.wrapping_add(1),
+            FLAG_RST | FLAG_ACK,
+            0,
+            &[],
+        ),
+    );
+    assert_eq!(pump_net(&mut server), 1);
+    let listener_ref = server.listener_at(0).expect("listener");
+    assert_eq!(listener_ref.syn_pending(), 0, "RST phải xoá SynReceived");
+    assert_eq!(listener_ref.stats().rst_received, 1);
+    assert!(
+        tcp_sent(server.stack().pump(), before_rst, SERVER_PORT, peer_port).is_empty(),
+        "RST không được trả lời"
+    );
+
+    // Quá RTO: entry đã bị RST xoá nên không có SYN+ACK gửi lại.
+    let rto = IO_TIMEOUT / 4;
+    let now = server.stack().now();
+    server
+        .stack_mut()
+        .pump_mut()
+        .set_now(now.saturating_add(rto).saturating_add(10));
+    let before_timeout = server.stack().pump().sent().len();
+    let _ = pump_net(&mut server);
+    let _ = pump_net(&mut server);
+    assert!(
+        tcp_sent(
+            server.stack().pump(),
+            before_timeout,
+            SERVER_PORT,
+            peer_port
+        )
+        .iter()
+        .all(|(header, _)| header.flags != FLAG_SYN | FLAG_ACK),
+        "conn đã abort không được gửi lại SYN+ACK"
+    );
+
+    // Cùng 4-tuple mở lại được ngay với ISN mới.
+    let new_isn = peer_isn.wrapping_add(0x100);
+    let before_new = server.stack().pump().sent().len();
+    push(
+        &mut server,
+        &tcp_frame(peer_port, SERVER_PORT, new_isn, 0, FLAG_SYN, 4096, &[]),
+    );
+    assert_eq!(pump_net(&mut server), 1);
+    let synack2 = tcp_sent(server.stack().pump(), before_new, SERVER_PORT, peer_port)
+        .into_iter()
+        .find(|(header, _)| header.flags == FLAG_SYN | FLAG_ACK)
+        .expect("SYN mới phải được trả SYN+ACK");
+    assert_eq!(synack2.0.ack, new_isn.wrapping_add(1));
+    push(
+        &mut server,
+        &tcp_frame(
+            peer_port,
+            SERVER_PORT,
+            new_isn.wrapping_add(1),
+            synack2.0.seq.wrapping_add(1),
+            FLAG_ACK,
+            4096,
+            &[],
+        ),
+    );
+    assert_eq!(pump_net(&mut server), 1);
+    assert_eq!(server.listener_at(0).expect("listener").pending(), 1);
+    let reply = accept(&mut server, 14, listener);
+    assert_eq!(reply_status(reply), 0, "accept sau abort phải OK");
+    assert!(reply_value(reply) > 0);
+}
+
+#[test]
+fn overflow_fin_duoc_gui_lai_theo_rto() {
+    println!("# listen 17: FIN của 503 trong hàng chờ gửi lại theo RTO");
+    let mut server = up_server();
+    let listener = open(&mut server, 15, PROTO_TCP);
+    assert_eq!(
+        listen(&mut server, 15, listener, u32::from(SERVER_PORT), 4),
+        0
+    );
+    for i in 0..MAX_SESSIONS - 1 {
+        let port = 51_000 + i as u16;
+        handshake(&mut server, port, 0x7b00_0000 + i as u32);
+        assert_eq!(reply_status(accept(&mut server, 15, listener)), 0);
+    }
+    let fourth_port = 51_100u16;
+    let peer_isn = 0x7c00_0001u32;
+    let server_isn = handshake(&mut server, fourth_port, peer_isn);
+    assert_eq!(server.listener_at(0).expect("listener").pending(), 1);
+    let request = b"GET /ws?role=remote&id=4 HTTP/1.1\r\nHost: 10.0.2.2\r\n\r\n";
+    push(
+        &mut server,
+        &tcp_frame(
+            fourth_port,
+            SERVER_PORT,
+            peer_isn.wrapping_add(1),
+            server_isn.wrapping_add(1),
+            FLAG_ACK | FLAG_PSH,
+            4096,
+            request,
+        ),
+    );
+    let before_503 = server.stack().pump().sent().len();
+    assert_eq!(pump_net(&mut server), 1);
+    let fin = tcp_sent(server.stack().pump(), before_503, SERVER_PORT, fourth_port)
+        .into_iter()
+        .find(|(header, _)| header.flags & FLAG_FIN != 0)
+        .expect("conn thứ 4 phải nhận 503 + FIN");
+    assert!(fin.1.is_empty());
+    let fin_seq = fin.0.seq;
+
+    // Lượt kế hẹn giờ FIN; sau RTO phải gửi lại đúng FIN cũ.
+    let _ = pump_net(&mut server);
+    let rto = IO_TIMEOUT / 4;
+    let now = server.stack().now();
+    server
+        .stack_mut()
+        .pump_mut()
+        .set_now(now.saturating_add(rto).saturating_add(10));
+    let before_retx = server.stack().pump().sent().len();
+    let _ = pump_net(&mut server);
+    let _ = pump_net(&mut server);
+    let retx = tcp_sent(server.stack().pump(), before_retx, SERVER_PORT, fourth_port);
+    assert!(
+        retx.iter().any(|(header, payload)| {
+            header.flags == FLAG_FIN | FLAG_ACK && payload.is_empty() && header.seq == fin_seq
+        }),
+        "FIN của 503 phải được gửi lại theo RTO"
+    );
+    assert_eq!(
+        server
+            .listener_at(0)
+            .expect("listener")
+            .stats()
+            .fin_retransmits,
+        1
+    );
+
+    // Peer ACK FIN + FIN ⇒ conn đóng, ô hàng chờ được thu hồi.
+    push(
+        &mut server,
+        &tcp_frame(
+            fourth_port,
+            SERVER_PORT,
+            peer_isn.wrapping_add(1 + request.len() as u32),
+            fin_seq.wrapping_add(1),
+            FLAG_ACK | FLAG_FIN,
+            4096,
+            &[],
+        ),
+    );
+    let _ = pump_net(&mut server);
+    assert_eq!(server.listener_at(0).expect("listener").pending(), 0);
+}
+
+#[test]
+fn client_retransmit_sau_khi_ack_mat_khong_nhan_trung() {
+    println!("# listen 18: peer gửi lại data vì ACK mất — không nhận trùng");
+    let mut server = up_server();
+    let listener = open(&mut server, 16, PROTO_TCP);
+    assert_eq!(
+        listen(&mut server, 16, listener, u32::from(SERVER_PORT), 4),
+        0
+    );
+    let peer_port = 52_000u16;
+    let peer_isn = 0x7d00_0001u32;
+    let server_isn = handshake(&mut server, peer_port, peer_isn);
+    let accepted = accept(&mut server, 16, listener);
+    assert_eq!(reply_status(accepted), 0);
+    let conn = reply_value(accepted);
+
+    let first = b"abc";
+    let before = server.stack().pump().sent().len();
+    push(
+        &mut server,
+        &tcp_frame(
+            peer_port,
+            SERVER_PORT,
+            peer_isn.wrapping_add(1),
+            server_isn.wrapping_add(1),
+            FLAG_ACK | FLAG_PSH,
+            4096,
+            first,
+        ),
+    );
+    assert_eq!(pump_net(&mut server), 1);
+    let ack = tcp_sent(server.stack().pump(), before, SERVER_PORT, peer_port)
+        .into_iter()
+        .find(|(header, _)| header.flags == FLAG_ACK)
+        .expect("data phải được ACK");
+    let ack_nxt = peer_isn.wrapping_add(1 + first.len() as u32);
+    assert_eq!(ack.0.ack, ack_nxt);
+    let (status, got) = recv(&mut server, 16, conn, 64);
+    assert_eq!(status, 0);
+    assert_eq!(got, first);
+
+    // ACK của server bị mất: peer gửi lại y hệt segment cũ. Server phải ACK lại, KHÔNG chép
+    // thêm byte vào đệm.
+    let before_retx = server.stack().pump().sent().len();
+    push(
+        &mut server,
+        &tcp_frame(
+            peer_port,
+            SERVER_PORT,
+            peer_isn.wrapping_add(1),
+            server_isn.wrapping_add(1),
+            FLAG_ACK | FLAG_PSH,
+            4096,
+            first,
+        ),
+    );
+    assert_eq!(pump_net(&mut server), 1);
+    let ack2 = tcp_sent(server.stack().pump(), before_retx, SERVER_PORT, peer_port)
+        .into_iter()
+        .find(|(header, _)| header.flags == FLAG_ACK)
+        .expect("segment trùng phải được ACK lại (RFC 793)");
+    assert_eq!(ack2.0.ack, ack_nxt, "ACK cùng rcv_nxt");
+    let (status, got) = recv(&mut server, 16, conn, 64);
+    assert_eq!(status, 0);
+    assert!(got.is_empty(), "retransmit của peer không được nhận trùng");
+
+    // Segment kế tiếp vẫn vào đúng số thứ tự sau retransmit.
+    push(
+        &mut server,
+        &tcp_frame(
+            peer_port,
+            SERVER_PORT,
+            ack_nxt,
+            server_isn.wrapping_add(1),
+            FLAG_ACK | FLAG_PSH,
+            4096,
+            b"def",
+        ),
+    );
+    assert_eq!(pump_net(&mut server), 1);
+    let (status, got) = recv(&mut server, 16, conn, 64);
+    assert_eq!(status, 0);
+    assert_eq!(got, b"def");
+}
