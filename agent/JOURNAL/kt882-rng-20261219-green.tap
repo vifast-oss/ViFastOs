@@ -10,7 +10,7 @@ ok 8 ca dương không có PANIC
 ok 9 boot dương hoàn tất trong trần thời gian
 ok 10 kernel vẫn gán BAR gpu+bàn phím trên ca âm RNG
 ok 11 kernel báo rng=nodev khi vắng thiết bị
-ok 12 U-mode báo no device (fail-closed, không fallback)
+ok 12 U-mode báo nodev (fail-closed, không fallback)
 ok 13 VẮNG thiết bị: 0 dòng evidence bytes=
 ok 14 VẮNG thiết bị: 0 dòng evidence ok=
 ok 15 desktop vẫn lên khi vắng RNG (auth sẽ từ chối mint — fail-closed)
@@ -18,4 +18,4 @@ ok 16 shell vẫn chạy khi vắng RNG
 ok 17 ca âm không có PANIC
 ok 18 boot âm hoàn tất trong trần thời gian (không treo)
 1..18
-# desktop-rng.sh: 18/18 ca xanh — log: /tmp/kt882-merged2-green
+# desktop-rng.sh: 18/18 ca xanh — log: /tmp/kt882-merge3-green

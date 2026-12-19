@@ -11,17 +11,18 @@
 # thật** và in evidence do chính U-mode đo:
 #
 #   * `# product term: desktop rng=open` — kernel đã gán BAR (chính sách nền tảng);
-#   * `# rng: bytes=<n> distinct=<m> ok=1` — n ≥ 1024, m ≥ 16; `ok=1` chỉ khi `entropy_ok`,
+#   * `# rng: bytes=<n> dist=<m> ok=1` — n ≥ 1024, m ≥ 16; `ok=1` chỉ khi `entropy_ok`,
 #     `distinct ≥ 16`, đủ 2048 B, DRIVER_OK (status 0x0f), queue bật, 0 lỗi MMIO/DMA. Sau merge
-#     KT-858, `termsrv_desktop.elf` là 86 trang và trần `MAX_INIT_PAGES = 96` chỉ còn 2 trang, nên
-#     module RNG bị làm mỏng (bỏ χ²/histogram + trường evidence phụ) để ELF ≤ 88 trang
-#     (88 + 7 stack + 1 IPC = 96/96); χ² vẫn được đo bởi `test/boot/rng.sh` của `product-rng`;
+#     KT-858 + KT-866 (clippy), `termsrv_desktop.elf` chỉ còn **1 trang** dự phòng dưới trần
+#     `MAX_INIT_PAGES = 96`, nên module RNG bị làm mỏng (bỏ χ²/histogram + trường evidence phụ,
+#     match biến thể `RngsrvError`) để ELF 88 trang (54+15+19; +7 stack + 1 IPC = 96/96); χ² vẫn
+#     được đo bởi `test/boot/rng.sh` của `product-rng`;
 #   * `# term: desktop=1` + `shell>` — desktop/shell vẫn chạy bình thường; heap ready < 65536.
 #
 # # Ca âm (vắng `-device virtio-rng-pci`, **bắt buộc**)
 #
 # Cùng ảnh, bỏ `-device`: kernel in `# product term: desktop rng=nodev`, U-mode in
-# `# rng: no device`, **0** dòng evidence dương (`bytes=`/`ok=`), và
+# `# rng: nodev`, **0** dòng evidence dương (`bytes=`/`ok=`), và
 # desktop vẫn lên (`# term: desktop=1`, `shell>`) — RNG vắng thì auth phải từ chối mint (fail-closed),
 # không được fallback; chương trình không PANIC và không in số giả.
 #
@@ -153,13 +154,13 @@ boot_case() {
 # nhiều byte, đa dạng, χ² khác 0 và dưới 400 (2048 byte / 256 ô ⇒ exp = 8/ô).
 rng_floors() {
     local log="$1" line bytes distinct bad=0
-    line="$(LC_ALL=C grep -aE '^# rng: bytes=[0-9]+ distinct=[0-9]+ ok=1$' "$log" | tail -1)"
+    line="$(LC_ALL=C grep -aE '^# rng: bytes=[0-9]+ dist=[0-9]+ ok=1$' "$log" | tail -1)"
     [ -n "$line" ] || {
         echo "# không có dòng evidence dương '# rng: bytes=… ok=1'"
         return 1
     }
     bytes="$(printf '%s' "$line" | sed -n 's/.* bytes=\([0-9][0-9]*\) .*/\1/p')"
-    distinct="$(printf '%s' "$line" | sed -n 's/.* distinct=\([0-9][0-9]*\) .*/\1/p')"
+    distinct="$(printf '%s' "$line" | sed -n 's/.* dist=\([0-9][0-9]*\) .*/\1/p')"
     [ "${bytes:-0}" -ge 1024 ] || {
         echo "# rng bytes=${bytes:-0} < 1024"
         bad=1
@@ -184,7 +185,7 @@ main() {
     local pos_rc=0
     boot_case "$POS_LOG" 1 "$disk" || pos_rc=1
     has "$POS_LOG" '^# product term: desktop rng=open$'; tap $? "kernel gán BAR virtio-rng (desktop rng=open)"
-    has "$POS_LOG" '^# rng: no device'; if [ $? = 0 ]; then tap 1 "ca dương KHÔNG được báo no device"; else tap 0 "ca dương KHÔNG báo no device"; fi
+    has "$POS_LOG" '^# rng: nodev'; if [ $? = 0 ]; then tap 1 "ca dương KHÔNG được báo no device"; else tap 0 "ca dương KHÔNG báo no device"; fi
     rng_floors "$POS_LOG" >"$LOGDIR/rng-floors.log" 2>&1; tap $? "evidence RNG U-mode đạt ngưỡng (bytes≥1024, distinct≥16, ok=1)"
     if has "$POS_LOG" '^# rng: .*ok=0$'; then tap 1 "ca dương KHÔNG được có evidence ok=0"; else tap 0 "ca dương KHÔNG có evidence ok=0 (health/entropy fail-closed)"; fi
     has "$POS_LOG" '^# term: desktop=1'; tap $? "termsrv desktop vẫn lên (desktop=1) khi có RNG"
@@ -198,7 +199,7 @@ main() {
     boot_case "$NEG_LOG" 0 "$disk" || neg_rc=1
     has "$NEG_LOG" '^# product term: desktop gpu=open input=open$'; tap $? "kernel vẫn gán BAR gpu+bàn phím trên ca âm RNG"
     has "$NEG_LOG" '^# product term: desktop rng=nodev$'; tap $? "kernel báo rng=nodev khi vắng thiết bị"
-    has "$NEG_LOG" '^# rng: no device$'; tap $? "U-mode báo no device (fail-closed, không fallback)"
+    has "$NEG_LOG" '^# rng: nodev$'; tap $? "U-mode báo nodev (fail-closed, không fallback)"
     if has "$NEG_LOG" '^# rng: bytes='; then tap 1 "VẮNG thiết bị: không được có evidence bytes="; else tap 0 "VẮNG thiết bị: 0 dòng evidence bytes="; fi
     if has "$NEG_LOG" '^# rng: .*ok='; then tap 1 "VẮNG thiết bị: không được có evidence ok="; else tap 0 "VẮNG thiết bị: 0 dòng evidence ok="; fi
     has "$NEG_LOG" '^# term: desktop=1'; tap $? "desktop vẫn lên khi vắng RNG (auth sẽ từ chối mint — fail-closed)"

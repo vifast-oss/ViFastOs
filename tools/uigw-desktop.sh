@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # **KT-859** (`ADR-877-04`, `D2-387`) — launcher sản phẩm `ui desktop` theo đường **guest-direct**:
-# QEMU `product-desktop` (GPU + bàn phím + blk + net) + host **tĩnh** `vifast-uigw static`.
+# QEMU `product-desktop` (GPU + bàn phím + blk + net + RNG) + host **tĩnh** `vifast-uigw static`.
 # Trình duyệt nối thẳng WS của guest qua hostfwd loopback (`ws://127.0.0.1:<ws-port>/ws?role=…`)
 # — guest `ws_guest` là authority duy nhất (Gateway/Policy/Audit/Lease/Confirm).
 #
@@ -188,7 +188,7 @@ esac
   -device virtio-blk-pci,drive=d0 \
   -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:${WS_PORT}-:8080" \
   -device virtio-net-pci,netdev=n0 \
-  -device virtio-gpu-pci -device virtio-keyboard-pci \
+  -device virtio-gpu-pci -device virtio-rng-pci -device virtio-keyboard-pci \
   "${DISPLAY_ARGS[@]}" \
   -serial none \
   -monitor none \

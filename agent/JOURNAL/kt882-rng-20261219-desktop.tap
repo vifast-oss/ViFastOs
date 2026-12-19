@@ -15,4 +15,4 @@ ok 13 không giả báo desktop=1 khi vắng thiết bị
 ok 14 shell vẫn chạy và trả lời lệnh qua UART khi vắng thiết bị đồ hoạ
 ok 15 boot âm hoàn tất trong trần thời gian (không treo)
 1..15
-# desktop.sh: 15/15 ca xanh — PPM: /tmp/kt882-merged2-desktop/desktop.ppm
+# desktop.sh: 15/15 ca xanh — PPM: /tmp/kt882-merge3-desktop/desktop.ppm

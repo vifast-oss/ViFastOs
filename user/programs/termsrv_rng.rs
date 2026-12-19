@@ -10,12 +10,18 @@
 //! `proc_termsrv::build` (`Untyped` Device ô 48 = `pci_mmio`, BAR đã gán ở S-mode leaf 5; DMA
 //! `Retype(Frame, 12)` từ `Untyped` RAM ô 36 = arena GPU 2 MiB; ECAM đã map bởi `gdev::probe`).
 //!
-//! * **Vắng thiết bị** (`RngsrvError::NotFound`) ⇒ in `# rng: no device reason=NotFound …`,
-//!   trả `None` — **không** fallback yếu; auth (KT-865) phải từ chối mint token khi `None`.
-//! * **Có thiết bị**: lấy 32 × 64 B, in evidence `# rng: bytes=… ok=1` + `device=… status=0x0f …`
-//!   (cùng định dạng/ngưỡng `rng.sh`); chỉ trả `Some` khi mọi điều kiện entropy/health đạt.
+//! * **Vắng thiết bị** (`RngsrvError::NotFound`) ⇒ in `# rng: nodev`, trả `None` — **không**
+//!   fallback yếu; auth (KT-865) phải từ chối mint token khi `None` (fail-closed).
+//! * **Có thiết bị**: lấy 32 × 64 B, in `# rng: bytes=… dist=… ok=…`; `ok=1` chỉ khi
+//!   `entropy_ok` + `distinct ≥ 16` + đủ 2048 B + DRIVER_OK (`queue_enable == 1`, `status ==
+//!   0x0f`, 0 lỗi MMIO/DMA). Chỉ trả `Some` khi `ok=1`.
+//! * **Làm mỏng sau merge KT-858 + KT-866**: `termsrv_desktop.elf` chỉ còn **1 trang** dự phòng
+//!   dưới trần `MAX_INIT_PAGES = 96`; RNG chỉ được thêm **1 trang** (rodata 15 → 16) nên bỏ
+//!   χ²/histogram, dòng `device=…` và dùng `match` biến thể `RngsrvError` thay `name()` (không
+//!   kéo bảng tên lỗi). ELF 88 trang: 54 text + 15 rodata + 19 data, +7 stack +1 IPC = 96/96.
+//!   χ² vẫn được đo bởi `test/boot/rng.sh` của `product-rng`; KT-865 kiểm token thật.
 //!
-//! Lỗi bất kỳ (cap thiếu, BAR lạ, timeout, entropy yếu) ⇒ `None` + dòng có tên (fail-closed).
+//! Lỗi bất kỳ khác (cap thiếu, BAR lạ, timeout, entropy yếu) ⇒ `None` im lặng (fail-closed).
 
 use alloc::boxed::Box;
 use core::fmt::Write;
@@ -23,7 +29,7 @@ use core::fmt::Write;
 use vifast_pcidrv::cap::BootCaps;
 use vifast_pcidrv::ecam::ECAM_BYTES;
 use vifast_pcidrv::invoke::SysInvoke;
-use vifast_rngsrv::{Placement, Rngsrv, ENTROPY_BYTES, FILL_TIMEOUT_NS};
+use vifast_rngsrv::{Placement, Rngsrv, RngsrvError, ENTROPY_BYTES, FILL_TIMEOUT_NS};
 use vifast_user_abi::mmio::MmioRegion;
 use vifast_user_abi::put;
 
@@ -90,8 +96,8 @@ pub(crate) fn init(inv: &mut SysInvoke) -> Option<Box<Rngsrv>> {
     let mut rng = match Rngsrv::new(inv, caps, &ecam, placement) {
         Ok(rng) => rng,
         Err(error) => {
-            if error.name() == "NotFound" {
-                put(b"# rng: no device\n");
+            if error == RngsrvError::NotFound {
+                put(b"# rng: nodev\n");
             }
             return None;
         }
@@ -120,7 +126,7 @@ pub(crate) fn init(inv: &mut SysInvoke) -> Option<Box<Rngsrv>> {
             && evidence.dma_faults == 0
             && evidence.status == 0x0f,
     );
-    rng_line!("bytes={} distinct={} ok={}", bytes, report.distinct, ok);
+    rng_line!("bytes={} dist={} ok={}", bytes, report.distinct, ok);
     if ok != 1 {
         // Fail-closed: nguồn entropy chưa đạt cổng chất lượng/health ⇒ không giao cho auth.
         return None;
