@@ -1,0 +1,29 @@
+# guest-ws-direct.sh: ảnh=/Users/mps/dvchd/wt-kt858/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 identity=unknown (không có /Users/mps/dvchd/wt-kt858/target-task/kt846b/kt846b-build-identity.txt)
+# guest-ws-direct.sh: image_sha256_16=c03e243bca4b18bb
+# guest-ws-direct.sh: hostfwd 127.0.0.1:60340 → guest:8080 (không relay)
+TAP version 13
+# guest-ws-direct.sh: QEMU pid=9152 pgid=9152
+ok 1 - boot-desktop-ready
+ok 2 - kernel-ws-net-cap
+ok 3 - ws-listener-up
+ok 4 - http-role-gate-403-and-101-accept
+# check 4: 10 đường cấm ⇒ 403 (không Accept); 2 đường remote/agent ⇒ 101 + Accept RFC; GET / ⇒ 403 (không web tĩnh); không relay
+ok 5 - two-ws-clients-actor-split
+# check 5: A Hello client=5 actor=Remote(1); B Hello client=6 actor=Agent(2); Attach ⇒ Snapshot/Ack đúng từng kết nối
+ok 6 - remote-write-forbidden-no-write-lease
+# check 6: Remote(1): RequestWrite ⇒ Forbidden; Invoke open ⇒ NoWriteLease; B không nhận Rejected riêng của A
+ok 7 - agent-lease-and-write-upsert
+# check 7: Agent(2)=client 6 giữ lease; Lease tới cả A/B; Invoke open ⇒ Upsert tới cả hai, Ack chỉ tới B
+ok 8 - owner-close-releases-lease
+# check 8: đóng owner client=6 ⇒ A nhận Lease None + serial lease holder=none; reconnect ClientId=7 giữ lease lại được
+ok 9 - local-native-preempts-lease
+# check 9: phím native (QMP sendkey) ⇒ Lease Local tới A/B2 (seq 9); serial lease holder=local; Agent RequestWrite#2106 ⇒ NoWriteLease
+ok 10 - third-client-fourth-503
+# check 10: 3 WS client sống (A,B2,C) ⇒ kết nối thứ 4 nhận HTTP/1.1 503 Service Unavailable + Connection: close rồi bị đóng (không 101/Accept/Hello: HTTP/1.1 503 Service Unavailable); đóng C ⇒ D Remote(5) client=9 Hello+Attach OK
+ok 11 - heap-under-budget-no-panic
+# check 11: # [UIGW] stats audit=6 seq=9 heap=19904/65536
+ok 12 - image-no-static-web-embedded
+# guest-ws-direct.sh: log=/tmp/kt858-ws/ws-direct.log driver=/tmp/kt858-ws/driver.out
+1..12
+# guest-ws-direct.sh: 12/12 phép kiểm xanh
+RC=0

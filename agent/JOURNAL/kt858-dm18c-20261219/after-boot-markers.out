@@ -1,0 +1,7 @@
+# dm18: boot_marker name=desktop_gpu_input_open elapsed_ms=664 line=# product term: desktop gpu=open input=open
+# dm18: boot_marker name=term_desktop_1 elapsed_ms=1162 line=# term: desktop=1 ioas_gpu=-1 ioas_kbd=-1 tablet=0
+# dm18: boot_marker name=uigw_ready_heap elapsed_ms=1162 line=# [UIGW] ready heap=11048/65536
+# dm18: boot_marker name=ws_listen_8080 elapsed_ms=1162 line=# [UIGW] ws listen port=8080 ok=1
+# dm18: boot_marker name=shell_prompt elapsed_ms=1217 line=shell>
+# dm18: boot_marker name=term_get_end elapsed_ms=1217 line=# term: get status=1 n=0
+# dm18: boot_ready elapsed_ms=1217

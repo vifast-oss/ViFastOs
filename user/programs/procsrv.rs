@@ -24,7 +24,9 @@ use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use ns_layout::ep;
 
 extern crate vifast_user_abi;
-use vifast_user_abi::{exit, put, syscall7, SYS_NB_RECV, SYS_NB_SEND, SYS_YIELD};
+use vifast_user_abi::{
+    exit, put, syscall7, REPLY_NONE, SYS_NB_RECV, SYS_NB_SEND, SYS_RECV_TIMEOUT, SYS_YIELD,
+};
 
 // Cspace dùng chung của ảnh demo (kernel dựng; xem `proc_demo.rs`).
 
@@ -82,6 +84,19 @@ fn recv(ep: u64) -> (u64, u64, [u64; 4]) {
     let r = syscall7(SYS_NB_RECV, ep, 0, 0, 0, 0, 0);
     (r[0], r[2], [r[3], r[4], r[5], r[6]])
 }
+
+/// **`KT-858`** (`DM-18c`) — `RecvTimeout` (16) trên `ep` với hạn tương đối `ns`: chặn khi hàng
+/// rỗng (TCB `BlockedOnRecv` có deadline ⇒ không giữ `Ready` vĩnh viễn làm `has_runnable_tcb()`
+/// luôn true), hết hạn trả `err = 16` (`Timeout`), message tới trước hạn thắng. Không kèm Reply.
+fn recv_timeout(ep: u64, ns: u64) -> (u64, u64, [u64; 4]) {
+    let r = syscall7(SYS_RECV_TIMEOUT, ep, REPLY_NONE, ns, 0, 0, 0);
+    (r[0], r[2], [r[3], r[4], r[5], r[6]])
+}
+
+/// **`KT-858`** — chu kỳ poll `ep::PROC` (yêu cầu `wait`/`kill` của shell) khi đang chờ
+/// `ep::FAULT`: 20 ms = 50 Hz. Trước đây vòng `NBRecv`×2 + `Yield` luôn `Ready`; nay chỉ thức
+/// theo hạn này (hoặc ngay khi có fault) — `wait`/`kill` trễ ≤ 20 ms, harness chờ theo giây.
+const PROC_POLL_NS: u64 = 20_000_000;
 
 /// Bảng (pid, mã thoát) — tuyến tính, tối đa 8 mục; không phụ thuộc dải `ObjId`.
 /// Dùng `AtomicU64` thay `static mut` để nguồn U-mode **không cần `unsafe`** (luật R5).
@@ -158,7 +173,15 @@ pub extern "C" fn _start() -> ! {
     send(ep::EVENTS_U64, EV_UP, [0, 0, 0, 0]);
     loop {
         // ---------------------------------------------------------- fault (Exit của con)
-        let (err, info, mr) = recv(ep::FAULT_U64);
+        // **`KT-858`** — chờ **có hạn** (20 ms) thay `NBRecv`+`Yield` vô hạn: rỗng ⇒
+        // `BlockedOnRecv` có deadline (TCB không còn `Ready` vĩnh viễn ⇒ kernel vào được `wfi`);
+        // fault tới trước hạn thắng nên độ trễ `# proc: recv exit` không đổi.
+        let (err, info, mr) = if vifast_user_abi::HAS_RECV_TIMEOUT {
+            recv_timeout(ep::FAULT_U64, PROC_POLL_NS)
+        } else {
+            // Backend chưa cài `RecvTimeout` (aarch64/x86_64): giữ `NBRecv` + `Yield` cũ.
+            recv(ep::FAULT_U64)
+        };
         if err == 0 {
             let label = info & 0xFFFFF;
             if label == FAULT_EXIT {
@@ -174,8 +197,12 @@ pub extern "C" fn _start() -> ! {
             }
         }
         // `Tcb.last_fault` bị core xoá ở **đầu** mọi lệnh IPC kế (reset_ipc_error), nên kernel
-        // phải có cơ hội đọc ngay sau lượt `NBRecv` vừa thụ lý fault: nhường CPU ở đây.
-        yield_cpu();
+        // phải có cơ hội đọc ngay sau lượt nhận fault: nhường CPU ở đây. riscv64 (`RecvTimeout`)
+        // **chỉ khi vừa có message** — hết hạn không có fault để đọc; backend khác giữ `Yield`
+        // mỗi vòng như cũ.
+        if err == 0 || !vifast_user_abi::HAS_RECV_TIMEOUT {
+            yield_cpu();
+        }
         // ---------------------------------------------------------- yêu cầu shell (wait/kill)
         let (err, info, mr) = recv(ep::PROC_U64);
         if err == 0 {
@@ -214,7 +241,12 @@ pub extern "C" fn _start() -> ! {
                 }
             }
         }
-        yield_cpu();
+        // **`KT-858`** — riscv64: KHÔNG `yield_cpu()` cuối vòng: vòng kế chặn ở
+        // `recv_timeout(FAULT)` (`BlockedOnRecv` + deadline 20 ms) ⇒ nhường CPU cho kernel
+        // `wfi` khi idle. Backend khác giữ `Yield` cũ.
+        if !vifast_user_abi::HAS_RECV_TIMEOUT {
+            yield_cpu();
+        }
     }
 }
 

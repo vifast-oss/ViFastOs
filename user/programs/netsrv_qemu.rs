@@ -165,6 +165,11 @@ const NTFN_SLOT: u64 = 43;
 /// `Recv` trên `Notification` **không** kèm cap `Reply` (`vifast_user_abi::REPLY_NONE`).
 #[cfg(vifast_netsrv_daemon)]
 const REPLY_NONE: u64 = u64::MAX;
+/// **`KT-858`** (`DM-18c`) — hạn chờ request của vòng daemon (`RecvTimeout` 16): 10 ms = 100 Hz.
+/// Request `socket.vidl` đến đánh thức ngay (message thắng deadline); hết hạn thì chạy
+/// `server.poll_network()` một lượt. Thay `NBRecv`+`Yield` vô hạn (TCB luôn `Ready`).
+#[cfg(vifast_netsrv_daemon)]
+const NET_POLL_NS: u64 = 10_000_000;
 
 /// VA (root index 1 của Sv39) **ngoài** mọi segment/stack/IPC buffer của loader.
 const ECAM_VA: u64 = 0x5000_0000;
@@ -866,11 +871,31 @@ fn rt_main() {
         let mut unmapped = 0u64;
         let mut cap_bad = 0u64;
         loop {
-            // **`KT-844b`** — demux TCP tới (`ServerConn`/`TcpServer` + `tick`) mỗi vòng để
-            // `listen`/`accept`/`send`/`recv` của client U-mode (shell) tiến triển khi vòng IPC
-            // chưa có request mới; `timeout = 0` nên không chặn vòng phục vụ.
+            // **`KT-858`** — chờ request **có hạn** (10 ms): rỗng ⇒ TCB `BlockedOnRecv` có
+            // deadline (không còn `NBRecv`+`Yield` giữ `Ready` vĩnh viễn ⇒ kernel vào được
+            // `wfi`); message tới trước hạn thắng nên request `socket.vidl` không bị chậm.
+            let r = if vifast_user_abi::HAS_RECV_TIMEOUT {
+                syscall7(
+                    vifast_user_abi::SYS_RECV_TIMEOUT,
+                    NET_SLOT_REQ,
+                    REPLY_NONE,
+                    NET_POLL_NS,
+                    0,
+                    0,
+                    0,
+                )
+            } else {
+                // Backend chưa cài `RecvTimeout` (aarch64/x86_64): giữ `NBRecv` cũ
+                // (`r[0] = 14 Busy` khi rỗng) + `Yield` cuối vòng.
+                nb_recv(NET_SLOT_REQ)
+            };
+            // **`KT-844b`** — demux TCP tới (`ServerConn`/`TcpServer` + `tick`) mỗi lần thức
+            // (request hoặc hết hạn 10 ms) để `listen`/`accept`/`send`/`recv` của client U-mode
+            // (termsrv/shell) tiến triển kể cả khi chưa có request mới.
             let _ = server.poll_network();
-            if let Ok((raw, mr)) = recv_msg(NET_SLOT_REQ) {
+            if r[0] == 0 {
+                let raw = r[2];
+                let mr = [r[3], r[4], r[5], r[6]];
                 note_received(raw);
                 let caps = read_received_caps();
                 let label = info_label(raw);
@@ -920,7 +945,11 @@ fn rt_main() {
                     }
                 }
             }
-            yield_cpu();
+            // **`KT-858`** — riscv64: không `yield_cpu()` cuối vòng (vòng kế chặn ở
+            // `RecvTimeout`); backend khác giữ `Yield` cũ.
+            if !vifast_user_abi::HAS_RECV_TIMEOUT {
+                yield_cpu();
+            }
         }
     }
     // **`KT-436b`** — ảnh Mission: trả tên trước khi thoát (dịch vụ chết ⇒ tên chết): `unregister`
