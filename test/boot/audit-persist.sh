@@ -290,7 +290,7 @@ start_boot() { # <tag> <serial> <qemu_log> <sock>
         -drive "file=$DISK,if=none,id=d0,format=raw" \
         -device virtio-blk-pci,drive=d0 \
         -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
-        -device virtio-gpu-pci -device virtio-keyboard-pci -display none \
+        -device virtio-gpu-pci -device virtio-rng-pci -device virtio-keyboard-pci -display none \
         -serial "file:$serial" \
         -monitor "unix:$sock,server=on,wait=off"; then
         echo "# boot${tag}: qg_start FAIL (xem $qlog; err=${QG_START_ERR:-?})" >&2

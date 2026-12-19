@@ -542,7 +542,7 @@ boot_a64() { # <log> <cpu>
         -kernel "$LOGDIR/vifast-kbin-ktest-aarch64" -no-reboot -nic none \
         -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
         -drive "file=$disk,if=none,id=d0,format=raw,snapshot=on" \
-        -device virtio-blk-pci,drive=d0 -device virtio-gpu-pci -device virtio-keyboard-pci \
+        -device virtio-blk-pci,drive=d0 -device virtio-gpu-pci -device virtio-rng-pci -device virtio-keyboard-pci \
         -monitor "unix:$sock,server=on,wait=off" >"$log" 2>&1 &
     pid=$!
     # Bàn phím: TAP 32 cần `sendkey a` trong cửa sổ 5 s của ảnh ⇒ dùng lib dùng chung (KT-407).

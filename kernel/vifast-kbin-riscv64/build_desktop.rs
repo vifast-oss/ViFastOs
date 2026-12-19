@@ -52,6 +52,11 @@ pub const KT742_WATCH: &[&str] = &[
     // là dựng lại `termsrv_desktop.elf` (đăng ký vô điều kiện ở `build.rs`, không đụng R1 của tệp đó).
     "../../user/runtime/freelist.rs",
     "../../user/runtime/page.rs",
+    // **`KT-882`** (`DM-19`) — `termsrv_desktop.elf` link `vifast-rngsrv` (driver `virtio-rng`
+    // U-mode); thiếu watch ⇒ sửa driver không dựng lại ELF.
+    "../../user/rngsrv/src/lib.rs",
+    "../../user/rngsrv/src/dev.rs",
+    "../../user/rngsrv/src/wire.rs",
 ];
 
 /// Dựng `termsrv_desktop.elf` vào `OUT_DIR` (điều kiện feature kiểm ở [`build_if_desktop`]).
@@ -145,6 +150,23 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
                 ],
             )
             .with(&mmio_small),
+            // **`KT-882`** (`DM-19`) — driver `virtio-rng` U-mode (`forbid(unsafe_code)`) trong
+            // tiến trình tin cậy `termsrv_desktop`: cùng chuỗi `rlib` của `rng_qemu` (KT-423j),
+            // nhưng KHÔNG thêm chương trình/`Untyped` RAM riêng — `termsrv` đã có `Untyped` RAM
+            // (ô 36) + ECAM/IrqControl; kernel chỉ cấp thêm `Untyped` Device RNG (ô 48).
+            Rlib::new(
+                "vifast_rngsrv",
+                "../../user/rngsrv/src/lib.rs",
+                &[
+                    ("vifast_user_abi", 0),
+                    ("vifast_abi", 1),
+                    ("vifast_idl", 2),
+                    ("vifast_virtio", 3),
+                    ("vifast_virtio_u", 4),
+                    ("vifast_pcidrv", 5),
+                ],
+            )
+            .with(&rt_alloc_small),
             Rlib::new(
                 "vifast_inputsrv",
                 "../../user/inputsrv/src/lib.rs",
@@ -173,7 +195,7 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
                     ("vifast_virtio", 3),
                     ("vifast_virtio_u", 4),
                     ("vifast_pcidrv", 5),
-                    ("vifast_ui_proto", 7),
+                    ("vifast_ui_proto", 8),
                 ],
             )
             .with(&rt_alloc_small),
@@ -193,7 +215,7 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
             Rlib::new(
                 "vifast_gateway_core",
                 "../../lib/vifast-gateway-core/src/lib.rs",
-                &[("vifast_ui_proto", 7)],
+                &[("vifast_ui_proto", 8)],
             )
             .with(&empty_small),
             // **`KT-846b`** — codec WS RFC 6455 `no_std` cho WS server trong guest
@@ -203,10 +225,10 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
                 "vifast_uigw_guest",
                 "../../user/uigw/src/lib.rs",
                 &[
-                    ("vifast_ui_proto", 7),
-                    ("vifast_termsrv", 10),
-                    ("vifast_gateway_core", 12),
-                    ("vifast_net", 13),
+                    ("vifast_ui_proto", 8),
+                    ("vifast_termsrv", 11),
+                    ("vifast_gateway_core", 13),
+                    ("vifast_net", 14),
                 ],
             )
             .with(&rt_alloc_heap64_small),
@@ -218,15 +240,16 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
         ("vifast_virtio", libs[3].as_path()),
         ("vifast_virtio_u", libs[4].as_path()),
         ("vifast_pcidrv", libs[5].as_path()),
-        ("vifast_inputsrv", libs[6].as_path()),
-        ("vifast_ui_proto", libs[7].as_path()),
-        ("vifast_gpusrv", libs[8].as_path()),
-        ("vifast_rt", libs[9].as_path()),
-        ("vifast_termsrv", libs[10].as_path()),
-        ("vifast_ring", libs[11].as_path()),
-        ("vifast_gateway_core", libs[12].as_path()),
-        ("vifast_net", libs[13].as_path()),
-        ("vifast_uigw_guest", libs[14].as_path()),
+        ("vifast_rngsrv", libs[6].as_path()),
+        ("vifast_inputsrv", libs[7].as_path()),
+        ("vifast_ui_proto", libs[8].as_path()),
+        ("vifast_gpusrv", libs[9].as_path()),
+        ("vifast_rt", libs[10].as_path()),
+        ("vifast_termsrv", libs[11].as_path()),
+        ("vifast_ring", libs[12].as_path()),
+        ("vifast_gateway_core", libs[13].as_path()),
+        ("vifast_net", libs[14].as_path()),
+        ("vifast_uigw_guest", libs[15].as_path()),
     ];
     let sets: [&[(&str, &Path)]; 1] = [&set];
     let mut args: Vec<&str> = rt_alloc_small.to_vec();

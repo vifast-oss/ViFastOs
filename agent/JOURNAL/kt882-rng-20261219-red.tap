@@ -1,0 +1,11 @@
+TAP version 13
+not ok 1 kernel gán BAR virtio-rng (desktop rng=open)
+ok 2 ca dương KHÔNG báo no device
+not ok 3 evidence RNG U-mode đạt ngưỡng (bytes≥1024, distinct≥16, 0<χ²<400, ok=1)
+not ok 4 thiết bị virtio-rng ở DRIVER_OK, 0 lỗi MMIO/DMA (device=… status=0x0f)
+ok 5 termsrv desktop vẫn lên (desktop=1) khi có RNG
+ok 6 gateway khởi động và in heap ready (vẫn trong 64 KiB)
+ok 7 boot tới shell (máy chủ term.vidl + desktop sống)
+ok 8 ca dương không có PANIC
+ok 9 boot dương hoàn tất trong trần thời gian
+test/boot/desktop-rng.sh: line 134: extra[@]: unbound variable
