@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Harness Node không phụ thuộc cho `web/app.js`: DOM + WebSocket + timer giả, nạp
-// `web/proto.js` rồi `web/app.js` trong `vm`, rồi kiểm A (panel Files), B (tự nối lại),
+// `web/proto.js` rồi `web/app.js` trong `vm`, rồi kiểm A (cửa sổ Files generic), B (tự nối lại),
 // C (run/version/Rejected/paste nhiều dòng), D (hàng đợi ConfirmRequest), F (KT-821: vai
-// `Local` tự xin `RequestWrite` khi lease trống; Remote/lease người khác giữ thì không) và
-// G/H (KT-822: File Manager guest — Mở thư mục/tệp, Lên (..), tạo thư mục/tệp, đổi tên, lưu
-// qua node `Files (guest)` thay vì map demo; Rejected::App hiện lỗi).
+// `Local` tự xin `RequestWrite` khi lease trống; Remote/lease người khác giữ thì không),
+// G/H (System/Processes/Ứng dụng vẽ generic), I/J (KT-822: File Manager guest — Mở thư mục/tệp,
+// Lên (..), tạo thư mục/tệp, đổi tên, lưu qua node ngữ nghĩa; Rejected::App hiện lỗi) và
+// L (KT-860: cửa sổ/ứng dụng mới tự hiện; mọi Role + action generic điều khiển được).
 'use strict';
 
 const fs = require('fs');
@@ -268,6 +269,36 @@ function findButton(el, label) {
   return null;
 }
 
+// **KT-860** — cửa sổ không còn bảng riêng theo nhãn: tìm section Window trong `#windows`
+// bằng thuộc tính `data-label` (do renderer generic gắn theo node.label), rồi kiểm hành vi.
+function findWindowSection(h, label) {
+  const walk = (el) => {
+    if (
+      el &&
+      el.getAttribute &&
+      el.getAttribute('data-role') === 'Window' &&
+      el.getAttribute('data-label') === label
+    ) {
+      return el;
+    }
+    for (const c of (el && el.children) || []) {
+      const found = walk(c);
+      if (found) return found;
+    }
+    return null;
+  };
+  return walk(h.el('windows'));
+}
+
+function findInputValue(el, value) {
+  if (el.tagName === 'INPUT' && el.value === value) return el;
+  for (const c of el.children || []) {
+    const found = findInputValue(c, value);
+    if (found) return found;
+  }
+  return null;
+}
+
 function filesSnapshotNodes() {
   return [
     node(1, null, 'Root', null, null, [], [2, 4, 8, 11], 0),
@@ -292,13 +323,24 @@ function caseA() {
   const ws = h.ws;
   ws.open();
   deliverEvent(h, ws, { kind: 'Snapshot', seq: 5, root: 1, nodes: filesSnapshotNodes() });
-  const files = h.text('file-list');
-  assert.ok(files.includes('README.txt'), `#file-list thiếu README.txt: ${JSON.stringify(files)}`);
-  assert.ok(files.includes('notes.txt'), `#file-list thiếu notes.txt: ${JSON.stringify(files)}`);
-  assert.ok(!files.includes('guest-secret.txt'), `#file-list vẽ nhầm mục guest: ${JSON.stringify(files)}`);
-  assert.ok(!files.includes('proc-guest-1'), `#file-list vẽ nhầm tiến trình: ${JSON.stringify(files)}`);
-  assert.ok(h.text('guest-list').includes('guest-secret.txt'), 'panel Files (guest) vẫn phải vẽ');
-  assert.ok(h.text('proc-list').includes('proc-guest-1'), 'panel Processes vẫn phải vẽ');
+  // **KT-860** — mỗi Window được vẽ generic trong `#windows`; cửa sổ tệp workspace và guest
+  // tách nhau theo cửa sổ (không còn panel hard-code `#file-list`/`#guest-list`).
+  const filesWin = findWindowSection(h, 'Files');
+  assert.ok(filesWin, 'cửa sổ Files phải được vẽ generic trong #windows');
+  const files = filesWin.textContent;
+  assert.ok(files.includes('README.txt'), `cửa sổ Files thiếu README.txt: ${JSON.stringify(files)}`);
+  assert.ok(files.includes('notes.txt'), `cửa sổ Files thiếu notes.txt: ${JSON.stringify(files)}`);
+  assert.ok(!files.includes('guest-secret.txt'), `cửa sổ Files vẽ nhầm mục guest: ${JSON.stringify(files)}`);
+  assert.ok(!files.includes('proc-guest-1'), `cửa sổ Files vẽ nhầm tiến trình: ${JSON.stringify(files)}`);
+  const guestWin = findWindowSection(h, 'Files (guest)');
+  assert.ok(guestWin, 'cửa sổ Files (guest) phải được vẽ generic trong #windows');
+  assert.ok(guestWin.textContent.includes('guest-secret.txt'), 'cửa sổ Files (guest) phải vẽ');
+  const procWin = findWindowSection(h, 'Processes');
+  assert.ok(procWin, 'cửa sổ Processes phải được vẽ generic trong #windows');
+  assert.ok(procWin.textContent.includes('proc-guest-1'), 'cửa sổ Processes phải vẽ');
+  // Terminal chính (dò theo Role) vẫn nằm ở panel Terminal, không lặp trong cây.
+  assert.ok(h.text('term-out').includes('sẵn sàng'), '#term-out phải theo Terminal chính');
+  assert.ok(!h.text('windows').includes('sẵn sàng'), 'Terminal chính không được vẽ trùng trong #windows');
 }
 
 function caseB() {
@@ -635,7 +677,9 @@ function caseG() {
       node(20, 10, 'Button', 'Tắt máy', null, ['shutdown'], [], 1),
     ],
   });
-  const systemText = h.text('system-list');
+  const systemWin = findWindowSection(h, 'System');
+  assert.ok(systemWin, 'cửa sổ System phải được vẽ generic trong #windows');
+  const systemText = systemWin.textContent;
   for (const needle of [
     'uname', 'ViFastOs riscv64 bootinfo-v3',
     'uptime', '12345 ms',
@@ -643,12 +687,11 @@ function caseG() {
     'RAM', '6000/8192 KiB',
     'Disk', '6/8162 block',
   ]) {
-    assert.ok(systemText.includes(needle), `#system-list thiếu ${needle}: ${JSON.stringify(systemText)}`);
+    assert.ok(systemText.includes(needle), `cửa sổ System thiếu ${needle}: ${JSON.stringify(systemText)}`);
   }
   assert.ok(h.text('tree').includes('System'), 'cây ngữ nghĩa phải có cửa sổ System');
-  const btns = h.el('system-buttons');
   const click = (label, name, nodeId) => {
-    const b = findButton(btns, label);
+    const b = findButton(systemWin, label);
     assert.ok(b, `thiếu nút System ${label}`);
     const before = ws.sent.length;
     b.onclick();
@@ -691,9 +734,14 @@ function caseH() {
       node(22, 21, 'ListItem', 'hello.elf', { kind: 'Text', value: '/hello.elf' }, ['spawn'], [], 0),
     ],
   });
-  assert.ok(h.text('proc-list').includes('pid=1 state=Running'), `#proc-list thiếu tiến trình: ${h.text('proc-list')}`);
-  const killBtn = findButton(h.el('proc-list'), 'Dừng');
-  assert.ok(killBtn, 'Processes thiếu nút Dừng (kill)');
+  const procWin = findWindowSection(h, 'Processes');
+  assert.ok(procWin, 'cửa sổ Processes phải được vẽ generic trong #windows');
+  assert.ok(
+    procWin.textContent.includes('pid=1 state=Running'),
+    `cửa sổ Processes thiếu tiến trình: ${procWin.textContent}`,
+  );
+  const killBtn = findButton(procWin, 'Dừng');
+  assert.ok(killBtn, 'cửa sổ Processes thiếu nút Dừng (kill)');
   let before = ws.sent.length;
   killBtn.onclick();
   let frames = ws.sent.slice(before).map((x) => h.P.decodeEnvelope(x));
@@ -702,9 +750,14 @@ function caseH() {
   assert.strictEqual(frames[0].action.name, 'kill');
   assert.strictEqual(frames[0].action.node, 6);
 
-  assert.ok(h.text('apps-list').includes('hello.elf'), `#apps-list thiếu hello.elf: ${h.text('apps-list')}`);
-  const spawnBtn = findButton(h.el('apps-list'), 'Chạy (spawn)');
-  assert.ok(spawnBtn, 'Ứng dụng thiếu nút Chạy (spawn)');
+  const appsWin = findWindowSection(h, 'Ứng dụng');
+  assert.ok(appsWin, 'cửa sổ Ứng dụng phải được vẽ generic trong #windows');
+  assert.ok(
+    appsWin.textContent.includes('hello.elf'),
+    `cửa sổ Ứng dụng thiếu hello.elf: ${appsWin.textContent}`,
+  );
+  const spawnBtn = findButton(appsWin, 'Chạy (spawn)');
+  assert.ok(spawnBtn, 'cửa sổ Ứng dụng thiếu nút Chạy (spawn)');
   before = ws.sent.length;
   spawnBtn.onclick();
   frames = ws.sent.slice(before).map((x) => h.P.decodeEnvelope(x));
@@ -736,12 +789,14 @@ function caseI() {
   ws.open();
   deliverEvent(h, ws, { kind: 'Snapshot', seq: 5, root: 1, nodes: guestFsSnapshotNodes() });
   const framesSince = (n) => ws.sent.slice(n).map((b) => h.P.decodeEnvelope(b));
+  const guestWin = findWindowSection(h, 'Files (guest)');
+  assert.ok(guestWin, 'cửa sổ Files (guest) phải được vẽ generic trong #windows');
 
   assert.strictEqual(h.text('guest-cwd'), '/app', 'phải hiện cwd từ nhãn List Files (guest)');
   assert.strictEqual(h.el('btn-guest-up').disabled, false, 'cwd /app ⇒ nút Lên (..) bật');
 
   // Mở thư mục `d sub`: gửi open lên đúng ListItem id 22.
-  const moDir = findButtonByAria(h.el('guest-list'), 'Mở d sub');
+  const moDir = findButtonByAria(guestWin, 'Mở d sub');
   assert.ok(moDir, 'thiếu nút Mở cho thư mục d sub');
   let before = ws.sent.length;
   moDir.onclick();
@@ -753,7 +808,7 @@ function caseI() {
   assert.strictEqual(frames[0].action.arg.kind, 'None');
 
   // Mở tệp `f a.txt`: gửi open lên ListItem id 23.
-  const moFile = findButtonByAria(h.el('guest-list'), 'Mở f a.txt');
+  const moFile = findButtonByAria(guestWin, 'Mở f a.txt');
   assert.ok(moFile, 'thiếu nút Mở cho tệp f a.txt');
   before = ws.sent.length;
   moFile.onclick();
@@ -797,7 +852,7 @@ function caseI() {
   assert.strictEqual(frames[0].action.arg.value, 'new.txt\nxin chào');
 
   // Đổi tên: bấm Đổi tên trên f a.txt rồi gửi rename lên ListItem id 23.
-  const renameBtn = findButtonByAria(h.el('guest-list'), 'Đổi tên f a.txt');
+  const renameBtn = findButtonByAria(guestWin, 'Đổi tên f a.txt');
   assert.ok(renameBtn, 'thiếu nút Đổi tên cho tệp f a.txt');
   renameBtn.onclick();
   h.el('guest-rename-to').value = 'b.txt';
@@ -937,6 +992,111 @@ function caseK() {
   );
 }
 
+// **KT-860** — cửa sổ/ứng dụng mới (không có bảng riêng) phải tự hiện trong `#windows` và mọi
+// Role được vẽ/điều khiển generic: Window, Group, Label, TextField (SetValue), Button/ListItem
+// (Invoke kể cả action lạ), Terminal phụ và Role::Unknown(900) không làm sập renderer.
+function syntheticAppNodes() {
+  return [
+    node(1, null, 'Root', null, null, [], [2, 40, 50], 0),
+    node(2, 1, 'Window', 'Terminal', null, [], [3], 0),
+    node(3, 2, 'Terminal', 'Shell', { kind: 'Text', value: 'shell>' }, ['run'], [], 0),
+    node(40, 1, 'Window', 'Ghi chú mới', null, [], [41, 42, 43, 44, 46, 48], 0),
+    node(41, 40, 'Label', 'title', { kind: 'Text', value: 'Xin chào' }, [], [], 0),
+    node(42, 40, 'TextField', 'note', { kind: 'Text', value: 'nháp' }, [], [], 2),
+    node(43, 40, 'Button', 'Phát', null, ['launch'], [], 1),
+    node(44, 40, 'Group', 'Nhóm', null, [], [45], 0),
+    node(45, 44, 'Label', 'inside', { kind: 'Text', value: 'bên trong' }, [], [], 0),
+    node(46, 40, 'List', 'Mục', null, ['refresh'], [47], 0),
+    node(47, 46, 'ListItem', 'alpha', { kind: 'Text', value: '1 B' }, ['open', 'inspect'], [], 0),
+    node(48, 40, { Unknown: 900 }, 'bí ẩn', { kind: 'Text', value: 'giá trị lạ' }, [], [49], 0),
+    node(49, 48, 'Label', 'con', { kind: 'Text', value: 'con của lạ' }, [], [], 0),
+    node(50, 1, 'Window', 'Cửa sổ phụ', null, [], [51], 0),
+    node(51, 50, 'Terminal', 'Shell phụ', { kind: 'Text', value: 'terminal phụ' }, ['run'], [], 0),
+  ];
+}
+
+function caseL() {
+  const h = makeHarness();
+  const ws = h.ws;
+  ws.open();
+  deliverEvent(h, ws, { kind: 'Snapshot', seq: 5, root: 1, nodes: syntheticAppNodes() });
+  const framesSince = (n) => ws.sent.slice(n).map((b) => h.P.decodeEnvelope(b));
+
+  const notes = findWindowSection(h, 'Ghi chú mới');
+  assert.ok(notes, 'cửa sổ mới không cần bảng riêng phải tự xuất hiện trong #windows');
+  const text = notes.textContent;
+  for (const needle of [
+    'title', 'Xin chào', 'Nhóm', 'bên trong', 'Mục', 'alpha', '1 B',
+    'bí ẩn', 'giá trị lạ', 'con của lạ', 'Unknown(900)',
+  ]) {
+    assert.ok(text.includes(needle), `cửa sổ generic thiếu ${needle}: ${JSON.stringify(text)}`);
+  }
+  assert.ok(h.text('tree').includes('Ghi chú mới'), 'dump cây vẫn chứa cửa sổ mới');
+
+  // Terminal phụ (không phải Terminal chính) được vẽ generic bằng Role::Terminal.
+  const aux = findWindowSection(h, 'Cửa sổ phụ');
+  assert.ok(aux && aux.textContent.includes('terminal phụ'), 'cửa sổ mới với Terminal role phải vẽ theo Role');
+  assert.ok(!h.text('term-out').includes('terminal phụ'), '#term-out chỉ theo Terminal chính (đầu tiên)');
+
+  // TextField: sửa giá trị ⇒ generic SetValue (không cần action/panel riêng).
+  const input = findInputValue(notes, 'nháp');
+  assert.ok(input, 'TextField phải render <input> với giá trị nút');
+  input.value = 'đã sửa';
+  let before = ws.sent.length;
+  input.onchange();
+  let frames = framesSince(before);
+  assert.strictEqual(frames.length, 1, 'TextField change phải gửi 1 SetValue');
+  assert.strictEqual(frames[0].action.kind, 'SetValue');
+  assert.strictEqual(frames[0].action.node, 42);
+  assert.strictEqual(frames[0].action.value.kind, 'Text');
+  assert.strictEqual(frames[0].action.value.value, 'đã sửa');
+  assert.strictEqual(frames[0].expected_version, 2);
+
+  // Button generic + action lạ: Invoke đúng node, đúng expected_version.
+  const launch = findButton(notes, 'Phát');
+  assert.ok(launch, 'Button trong cửa sổ mới phải có nút');
+  before = ws.sent.length;
+  launch.onclick();
+  frames = framesSince(before);
+  assert.strictEqual(frames.length, 1, 'Button phải gửi 1 Invoke');
+  assert.strictEqual(frames[0].action.kind, 'Invoke');
+  assert.strictEqual(frames[0].action.node, 43);
+  assert.strictEqual(frames[0].action.name, 'launch');
+  assert.strictEqual(frames[0].action.arg.kind, 'None');
+  assert.strictEqual(frames[0].expected_version, 1);
+
+  // List action generic (refresh) — không cần biết cửa sổ nào.
+  const refresh = findButton(notes, 'Làm mới');
+  assert.ok(refresh, 'List action refresh phải render nút generic');
+  before = ws.sent.length;
+  refresh.onclick();
+  frames = framesSince(before);
+  assert.strictEqual(frames.length, 1);
+  assert.strictEqual(frames[0].action.node, 46);
+  assert.strictEqual(frames[0].action.name, 'refresh');
+
+  // ListItem action lạ (inspect) và action chuẩn (open): Invoke + expected_version của nút.
+  const inspect = findButton(notes, 'inspect');
+  assert.ok(inspect, 'ListItem action lạ phải render nút generic');
+  before = ws.sent.length;
+  inspect.onclick();
+  frames = framesSince(before);
+  assert.strictEqual(frames.length, 1);
+  assert.strictEqual(frames[0].action.node, 47);
+  assert.strictEqual(frames[0].action.name, 'inspect');
+  assert.strictEqual(frames[0].action.arg.kind, 'None');
+  assert.strictEqual(frames[0].expected_version, 0);
+
+  const open = findButtonByAria(notes, 'Mở alpha');
+  assert.ok(open, 'ListItem open phải có nút Mở');
+  before = ws.sent.length;
+  open.onclick();
+  frames = framesSince(before);
+  assert.strictEqual(frames.length, 1);
+  assert.strictEqual(frames[0].action.node, 47);
+  assert.strictEqual(frames[0].action.name, 'open');
+}
+
 const cases = [
   ['A', caseA],
   ['B', caseB],
@@ -949,6 +1109,7 @@ const cases = [
   ['I', caseI],
   ['J', caseJ],
   ['K', caseK],
+  ['L', caseL],
 ];
 
 (async () => {
@@ -966,5 +1127,5 @@ const cases = [
     console.error(`webapp-failed count=${failed}`);
     process.exit(1);
   }
-  console.log('webapp-ok A B C D E F G H I J K');
+  console.log('webapp-ok A B C D E F G H I J K L');
 })();

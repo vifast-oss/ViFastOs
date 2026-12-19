@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Renderer DOM thuần cho Semantic UI Tree (không giữ state nghiệp vụ phía client).
+// **KT-860**: mọi nút do gateway phát được vẽ theo `Role` (Root/Window/List/ListItem/Terminal/
+// Button/TextField/Label/Group + Role lạ); không dò cửa sổ theo nhãn. Cửa sổ/ứng dụng mới tự hiện.
 (function () {
   'use strict';
   const P = window.VifastProto;
@@ -27,6 +29,30 @@
   // **KT-841b** — panel Terminal đang maximize (nút `#btn-term-max`); kích thước gửi gateway
   // tính theo khung hiển thị (fallback 120×40; trần/thấp nhất theo biên `term.vidl`).
   let termMax = false;
+  // **KT-860** — bản nháp TextField trong cây (giữ giá trị khi một event khác gây render lại).
+  const pendingText = new Map();
+
+  // Nhãn nút theo *hành động* (không phụ thuộc cửa sổ nào); hành động lạ hiện nguyên tên.
+  const ACTION_LABELS = {
+    open: 'Mở',
+    delete: 'Xoá',
+    rename: 'Đổi tên',
+    save: 'Lưu',
+    spawn: 'Chạy (spawn)',
+    kill: 'Dừng',
+    up: 'Lên (..)',
+    mkdir: 'Tạo thư mục',
+    create: 'Tạo tệp',
+    run: 'Chạy',
+    refresh: 'Làm mới',
+    sync: 'Đồng bộ đĩa',
+    reboot: 'Khởi động lại',
+    shutdown: 'Tắt máy',
+  };
+  const DANGER_ACTIONS = new Set(['delete', 'kill', 'reboot', 'shutdown']);
+  // Hành động cần tham số có cấu trúc do thanh công cụ chuyên dụng đảm nhiệm (create/mkdir cho
+  // danh sách tệp, save cho editor, run cho terminal). Renderer cây không vẽ nút Invoke thiếu arg.
+  const TOOLBAR_ACTIONS = new Set(['save', 'run', 'create', 'mkdir']);
 
   function log(msg) {
     const el = $('log');
@@ -88,60 +114,457 @@
     return aid;
   }
 
-  function findWindowByLabel(label) {
-    for (const n of nodes.values()) {
-      if (n.role === 'Window' && n.label === label) return n;
-    }
-    return null;
+  // ---------------------------------------------------------------------------------------------
+  // **KT-860** — truy vấn cây theo Role/hành động (không theo nhãn cửa sổ).
+  // ---------------------------------------------------------------------------------------------
+  function roleName(role) {
+    if (typeof role === 'string') return role;
+    if (role && typeof role === 'object' && role.Unknown !== undefined) return `Unknown(${role.Unknown})`;
+    return String(role);
   }
 
-  // Panel `Files` thuộc **workspace**: Window `Files` (khác cửa sổ `Files (guest)` của guest), hoặc
-  // `List` có hành động `create`. Không quét cả Map theo role để tránh lấy nhầm list guest.
-  function findWorkspaceFiles() {
-    const win = findWindowByLabel('Files');
-    if (win) {
-      for (const cid of win.children || []) {
-        const c = nodes.get(cid);
-        if (c && c.role === 'List' && (c.actions || []).includes('create')) return c;
-      }
-      for (const cid of win.children || []) {
-        const c = nodes.get(cid);
-        if (c && c.role === 'List') return c;
-      }
-    }
-    for (const n of nodes.values()) {
-      if (n.role === 'List' && (n.actions || []).includes('create')) return n;
-    }
-    return null;
+  function valueText(v) {
+    if (!v) return '';
+    if (v.kind === 'Text') return v.value;
+    if (v.kind === 'Int') return String(v.value);
+    if (v.kind === 'Bool') return v.value ? 'true' : 'false';
+    return '';
   }
 
-  function findPreview() {
-    const win = findWindowByLabel('Files');
-    if (win) {
-      for (const cid of win.children || []) {
-        const c = nodes.get(cid);
-        if (c && c.role === 'Label') return c;
-      }
-    }
-    for (const n of nodes.values()) {
-      if (n.role === 'Label') return n;
-    }
-    return null;
+  function hasAction(n, name) {
+    return !!n && (n.actions || []).includes(name);
   }
 
-  // **KT-841b** — nút `Label "size"` con của Terminal (giá trị `<cols>x<rows>` do guest phát).
-  function findTermSize() {
-    const term = findTerminal();
+  function rootNodes() {
+    const roots = [];
+    for (const n of nodes.values()) {
+      if (n.parent === null || n.parent === undefined || !nodes.has(n.parent)) roots.push(n);
+    }
+    roots.sort((a, b) => {
+      const ar = roleName(a.role) === 'Root' ? 0 : 1;
+      const br = roleName(b.role) === 'Root' ? 0 : 1;
+      if (ar !== br) return ar - br;
+      return a.id - b.id;
+    });
+    return roots;
+  }
+
+  // Thứ tự DFS từ Root (ổn định); nút mồ côi vẫn được liệt kê ở cuối để không biến mất.
+  function orderedNodes() {
+    const out = [];
+    const seen = new Set();
+    const visit = (n) => {
+      if (!n || seen.has(n.id)) return;
+      seen.add(n.id);
+      out.push(n);
+      for (const cid of n.children || []) visit(nodes.get(cid));
+    };
+    for (const r of rootNodes()) visit(r);
+    const rest = Array.from(nodes.values()).sort((a, b) => a.id - b.id);
+    for (const n of rest) visit(n);
+    return out;
+  }
+
+  function findPrimaryTerminal() {
+    return orderedNodes().find((n) => roleName(n.role) === 'Terminal') || null;
+  }
+
+  // List của trình quản lý tệp guest: có action điều hướng/tạo (up/mkdir) thay vì chỉ `create`.
+  function findFileManagerList() {
+    const lists = orderedNodes().filter((n) => roleName(n.role) === 'List');
+    return lists.find((n) => hasAction(n, 'up') && hasAction(n, 'mkdir'))
+      || lists.find((n) => hasAction(n, 'up') || hasAction(n, 'mkdir'))
+      || null;
+  }
+
+  // List tạo tệp của workspace: ưu tiên List chỉ có `create` (không kèm up/mkdir của guest).
+  function findWorkspaceFilesList() {
+    const creates = orderedNodes().filter(
+      (n) => roleName(n.role) === 'List' && hasAction(n, 'create'),
+    );
+    return creates.find((n) => !hasAction(n, 'up') && !hasAction(n, 'mkdir')) || creates[0] || null;
+  }
+
+  // Preview là Label cùng cửa sổ với List tạo tệp workspace (cấu trúc, không theo nhãn cửa sổ).
+  function findPreviewLabel() {
+    const labels = orderedNodes().filter((n) => roleName(n.role) === 'Label');
+    // Ưu tiên Label có đuôi đường dẫn trỏ tới một ListItem `save` (tệp đang mở).
+    const open = labels.find((l) => findSaveItemByPath(previewPath(l)));
+    if (open) return open;
+    const list = findWorkspaceFilesList();
+    if (list && list.parent !== null && list.parent !== undefined) {
+      const win = nodes.get(list.parent);
+      if (win) {
+        for (const cid of win.children || []) {
+          const c = nodes.get(cid);
+          if (c && roleName(c.role) === 'Label') return c;
+        }
+      }
+    }
+    return labels[0] || null;
+  }
+
+  // Kích thước terminal: Label con có giá trị dạng `<cols>x<rows>` (không dò theo tên nhãn).
+  function findTermSize(term) {
     if (!term) return null;
     for (const cid of term.children || []) {
       const c = nodes.get(cid);
-      if (c && c.role === 'Label' && c.label === 'size') return c;
+      if (c && roleName(c.role) === 'Label' && /^\d+x\d+$/.test(valueText(c.value))) return c;
     }
     return null;
   }
 
+  function findSaveItemByPath(path) {
+    if (!path) return null;
+    return orderedNodes().find(
+      (n) => roleName(n.role) === 'ListItem' && hasAction(n, 'save') && valueText(n.value) === path,
+    ) || null;
+  }
+
+  // Nhãn Preview mang đường dẫn tệp đang mở sau dấu `: ` (hoặc chính nhãn nếu là đường dẫn).
+  function previewPath(preview) {
+    const label = preview && preview.label ? String(preview.label) : '';
+    const idx = label.lastIndexOf(': ');
+    if (idx >= 0) return label.slice(idx + 2).trim();
+    return label.startsWith('/') ? label.trim() : '';
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // **KT-860** — dispatch generic: `Invoke`/`SetValue` với `expected_version` của nút.
+  // ---------------------------------------------------------------------------------------------
+  function invokeAction(action, expectedVersion, label) {
+    const aid = send(action, expectedVersion);
+    if (aid === null) log(`Chưa kết nối — không gửi được ${label}`);
+    return aid;
+  }
+
+  function invokeNodeAction(node, name, arg, label, expectedVersion) {
+    const ev = expectedVersion === undefined ? node.version : expectedVersion;
+    return invokeAction(
+      { kind: 'Invoke', node: node.id, name, arg: arg || { kind: 'None' } },
+      ev,
+      label || name,
+    );
+  }
+
+  function setNodeValue(node, value) {
+    return invokeAction(
+      { kind: 'SetValue', node: node.id, value },
+      node.version,
+      `set_value #${node.id}`,
+    );
+  }
+
+  function selectRenameTarget(node) {
+    renameTarget = node;
+    const info = $('guest-rename-info');
+    if (info) {
+      const p = valueText(node.value) || node.label || `#${node.id}`;
+      info.textContent = `Đổi tên: ${p}`;
+    }
+    const inp = $('guest-rename-to');
+    if (inp && typeof inp.focus === 'function') inp.focus();
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // **KT-860** — renderer cây ngữ nghĩa: mỗi Role có hàm vẽ riêng; Role lạ vẫn vẽ kèm con/action.
+  // ---------------------------------------------------------------------------------------------
+  function make(tag, className) {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    return el;
+  }
+
+  function decorate(el, node, role) {
+    el.setAttribute('data-node-id', String(node.id));
+    el.setAttribute('data-role', role);
+    if (node.label !== null && node.label !== undefined) el.setAttribute('data-label', String(node.label));
+    return el;
+  }
+
+  function markSubtreeVisited(node, ctx) {
+    for (const cid of node.children || []) {
+      const c = nodes.get(cid);
+      if (!c || ctx.visited.has(c.id)) continue;
+      ctx.visited.add(c.id);
+      markSubtreeVisited(c, ctx);
+    }
+  }
+
+  function renderNode(node, ctx, parentRole) {
+    if (!node || ctx.visited.has(node.id)) return null;
+    ctx.visited.add(node.id);
+    // Terminal chính được panel Terminal (dò theo Role) hiển thị; không vẽ trùng trong cây.
+    if (ctx.primaryTerminal && node.id === ctx.primaryTerminal.id) {
+      markSubtreeVisited(node, ctx);
+      return null;
+    }
+    const role = roleName(node.role);
+    const fn = ROLE_RENDERERS[role] || renderUnknownNode;
+    return fn(node, ctx, parentRole);
+  }
+
+  function renderChildren(container, node, ctx) {
+    const parentRole = roleName(node.role);
+    for (const cid of node.children || []) {
+      const child = nodes.get(cid);
+      if (!child) continue;
+      const el = renderNode(child, ctx, parentRole);
+      if (el) container.append(el);
+    }
+  }
+
+  // Nút cho các action không cần tham số cấu trúc; `rename` chọn đích cho toolbar đổi tên.
+  function renderActionButtons(node) {
+    const acts = (node.actions || []).filter((name) => !TOOLBAR_ACTIONS.has(name));
+    if (acts.length === 0) return null;
+    const row = make('div', 'row node-actions');
+    const base = node.label ? String(node.label) : `#${node.id}`;
+    for (const name of acts) {
+      const label = ACTION_LABELS[name] || name;
+      const b = make('button', 'node-action');
+      b.type = 'button';
+      b.textContent = label;
+      b.setAttribute('aria-label', `${label} ${base}`);
+      if (DANGER_ACTIONS.has(name)) b.className = 'danger';
+      if (name === 'rename') {
+        b.onclick = () => selectRenameTarget(node);
+      } else {
+        b.onclick = () => invokeNodeAction(node, name, { kind: 'None' }, label);
+      }
+      row.append(b);
+    }
+    return row;
+  }
+
+  function renderRootNode(node, ctx) {
+    const el = make('div', 'node root');
+    decorate(el, node, 'Root');
+    const actions = renderActionButtons(node);
+    if (actions) el.append(actions);
+    renderChildren(el, node, ctx);
+    return el;
+  }
+
+  function renderWindowNode(node, ctx) {
+    const el = make('section', 'window');
+    decorate(el, node, 'Window');
+    const title = make('h2', 'window-title');
+    title.textContent = node.label ? String(node.label) : `#${node.id}`;
+    el.append(title);
+    const body = make('div', 'window-body');
+    const actions = renderActionButtons(node);
+    if (actions) body.append(actions);
+    renderChildren(body, node, ctx);
+    // Cửa sổ chỉ có Terminal chính (đã hiển thị ở panel Terminal) thì không để khung rỗng.
+    if (body.children.length === 0 && onlyPrimaryTerminal(node, ctx)) return null;
+    el.append(body);
+    return el;
+  }
+
+  // Cửa sổ chỉ chứa đúng Terminal chính (mọi con hiện có đều là Terminal đó).
+  function onlyPrimaryTerminal(node, ctx) {
+    const ids = node.children || [];
+    if (ids.length === 0 || !ctx.primaryTerminal) return false;
+    let saw = false;
+    for (const cid of ids) {
+      const c = nodes.get(cid);
+      if (!c) continue;
+      saw = true;
+      if (c.id !== ctx.primaryTerminal.id) return false;
+    }
+    return saw;
+  }
+
+  function renderGroup(node, ctx) {
+    const el = make('div', 'node group');
+    decorate(el, node, 'Group');
+    if (node.label) {
+      const title = make('h3', 'node-title');
+      title.textContent = String(node.label);
+      el.append(title);
+    }
+    const actions = renderActionButtons(node);
+    if (actions) el.append(actions);
+    renderChildren(el, node, ctx);
+    return el;
+  }
+
+  function renderList(node, ctx) {
+    const el = make('div', 'node list');
+    decorate(el, node, 'List');
+    if (node.label !== null && node.label !== undefined && node.label !== '') {
+      const title = make('div', 'node-title');
+      title.textContent = String(node.label);
+      el.append(title);
+    }
+    const ul = make('ul', 'files');
+    const extras = [];
+    for (const cid of node.children || []) {
+      const child = nodes.get(cid);
+      if (!child) continue;
+      const childEl = renderNode(child, ctx, 'List');
+      if (!childEl) continue;
+      if (roleName(child.role) === 'ListItem') ul.append(childEl);
+      else extras.push(childEl);
+    }
+    if (ul.children.length > 0) el.append(ul);
+    for (const x of extras) el.append(x);
+    const actions = renderActionButtons(node);
+    if (actions) el.append(actions);
+    return el;
+  }
+
+  function renderListItem(node, ctx, parentRole) {
+    const el = make(parentRole === 'List' ? 'li' : 'div', 'node list-item');
+    decorate(el, node, 'ListItem');
+    const info = make('span', 'node-info');
+    const name = node.label ? String(node.label) : `#${node.id}`;
+    const val = node.value && node.value.kind === 'Text' ? ` (${node.value.value})` : '';
+    info.textContent = `${name}${val}`;
+    el.append(info);
+    const actions = renderActionButtons(node);
+    if (actions) el.append(actions);
+    renderChildren(el, node, ctx);
+    return el;
+  }
+
+  function renderTerminalNode(node, ctx) {
+    const el = make('div', 'node terminal-node');
+    decorate(el, node, 'Terminal');
+    if (node.label) {
+      const title = make('div', 'node-title');
+      title.textContent = String(node.label);
+      el.append(title);
+    }
+    const pre = make('pre', 'term');
+    pre.textContent = valueText(node.value);
+    el.append(pre);
+    const actions = renderActionButtons(node);
+    if (actions) el.append(actions);
+    renderChildren(el, node, ctx);
+    return el;
+  }
+
+  function renderButtonNode(node) {
+    const el = make('span', 'node button-node');
+    decorate(el, node, 'Button');
+    const base = node.label ? String(node.label) : `#${node.id}`;
+    const acts = (node.actions || []).slice();
+    if (acts.length === 0) {
+      const b = make('button', 'node-action');
+      b.type = 'button';
+      b.textContent = base;
+      b.disabled = true;
+      el.append(b);
+      return el;
+    }
+    for (const act of acts) {
+      const b = make('button', 'node-action');
+      b.type = 'button';
+      b.textContent = acts.length === 1 ? base : `${base} (${act})`;
+      b.setAttribute('aria-label', `${base} (${act})`);
+      if (DANGER_ACTIONS.has(act)) b.className = 'danger';
+      b.onclick = () => invokeNodeAction(node, act, { kind: 'None' }, base);
+      el.append(b);
+    }
+    return el;
+  }
+
+  function renderTextField(node, ctx) {
+    const el = make('div', 'node text-field');
+    decorate(el, node, 'TextField');
+    const key = make('label', 'node-key');
+    const fieldId = `ui-field-${node.id}`;
+    key.setAttribute('for', fieldId);
+    key.textContent = node.label ? String(node.label) : `#${node.id}`;
+    const input = make('input');
+    input.type = 'text';
+    input.id = fieldId;
+    input.value = pendingText.has(node.id) ? pendingText.get(node.id) : valueText(node.value);
+    input.setAttribute('aria-label', node.label ? String(node.label) : `Trường #${node.id}`);
+    input.oninput = () => { pendingText.set(node.id, input.value); };
+    input.onchange = () => {
+      pendingText.delete(node.id);
+      setNodeValue(node, { kind: 'Text', value: input.value });
+    };
+    el.append(key, input);
+    const actions = renderActionButtons(node);
+    if (actions) el.append(actions);
+    renderChildren(el, node, ctx);
+    return el;
+  }
+
+  function renderLabel(node) {
+    const el = make('div', 'node label-node');
+    decorate(el, node, 'Label');
+    if (node.label) {
+      const key = make('span', 'node-key');
+      key.textContent = String(node.label);
+      el.append(key);
+    }
+    const val = make('span', 'node-value');
+    val.textContent = valueText(node.value);
+    el.append(val);
+    const actions = renderActionButtons(node);
+    if (actions) el.append(actions);
+    return el;
+  }
+
+  function renderUnknownNode(node, ctx) {
+    const el = make('div', 'node unknown-role');
+    const role = roleName(node.role);
+    decorate(el, node, role);
+    const badge = make('span', 'badge warn');
+    badge.textContent = role;
+    el.append(badge);
+    if (node.label) {
+      const key = make('span', 'node-key');
+      key.textContent = String(node.label);
+      el.append(key);
+    }
+    const val = make('span', 'node-value');
+    val.textContent = valueText(node.value);
+    el.append(val);
+    const actions = renderActionButtons(node);
+    if (actions) el.append(actions);
+    renderChildren(el, node, ctx);
+    return el;
+  }
+
+  const ROLE_RENDERERS = {
+    Root: renderRootNode,
+    Window: renderWindowNode,
+    Terminal: renderTerminalNode,
+    List: renderList,
+    ListItem: renderListItem,
+    Button: renderButtonNode,
+    TextField: renderTextField,
+    Label: renderLabel,
+    Group: renderGroup,
+  };
+
+  function renderSemanticTree(primaryTerminal) {
+    const host = $('windows');
+    if (!host) return;
+    host.innerHTML = '';
+    const ctx = { primaryTerminal: primaryTerminal || null, visited: new Set() };
+    for (const root of rootNodes()) {
+      const el = renderNode(root, ctx, null);
+      if (el) host.append(el);
+    }
+    // Nút không nối tới Root (snapshot lạ) vẫn phải hiện thay vì biến mất.
+    for (const n of orderedNodes()) {
+      if (ctx.visited.has(n.id)) continue;
+      const el = renderNode(n, ctx, null);
+      if (el) host.append(el);
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
   // **KT-841b** — (cols, rows) theo khung Terminal; không đo được layout ⇒ 120×40 (thu nhỏ
   // ⇒ 80×24). Clamp theo biên `term.vidl`: 1..256 × 1..128 (dùng 20×5 làm sàn hiển thị).
+  // ---------------------------------------------------------------------------------------------
   function termResizeTarget(maximized) {
     if (!maximized) return { cols: 80, rows: 24 };
     const pre = $('term-out');
@@ -152,44 +575,6 @@
     cols = Math.max(20, Math.min(256, cols));
     rows = Math.max(5, Math.min(128, rows));
     return { cols, rows };
-  }
-
-  function findTerminal() {
-    const win = findWindowByLabel('Terminal');
-    if (win) {
-      for (const cid of win.children || []) {
-        const c = nodes.get(cid);
-        if (c && c.role === 'Terminal') return c;
-      }
-    }
-    for (const n of nodes.values()) {
-      if (n.role === 'Terminal') return n;
-    }
-    return null;
-  }
-
-  // **KT-822** — `List` của cửa sổ `Files (guest)` (nhãn = `cwd` hiện tại của guest).
-  function findGuestFilesList() {
-    const win = findWindowByLabel('Files (guest)');
-    if (!win) return null;
-    for (const cid of win.children || []) {
-      const c = nodes.get(cid);
-      if (c && c.role === 'List') return c;
-    }
-    return null;
-  }
-
-  // **KT-822** — mục tệp trong `Files (guest)` có đường dẫn đầy đủ `path` (để gửi `save`).
-  function findGuestFileByPath(path) {
-    const list = findGuestFilesList();
-    if (!list || !path) return null;
-    for (const cid of list.children || []) {
-      const item = nodes.get(cid);
-      if (!item) continue;
-      if (!(item.actions || []).includes('save')) continue;
-      if (item.value.kind === 'Text' && item.value.value === path) return item;
-    }
-    return null;
   }
 
   function render() {
@@ -204,26 +589,26 @@
       leaseEl.className = 'badge';
     }
 
-    const termNode = findTerminal();
-    const listNode = findWorkspaceFiles();
-    const previewNode = findPreview();
-
-    const sizeNode = findTermSize();
-    const sizeTextNode =
-      sizeNode && sizeNode.value.kind === 'Text' ? sizeNode.value.value : '80x24';
+    const termNode = findPrimaryTerminal();
+    const sizeNode = findTermSize(termNode);
+    const sizeTextNode = sizeNode ? valueText(sizeNode.value) : '80x24';
     const sizeEl = $('term-size');
     if (sizeEl) sizeEl.textContent = `Kích thước: ${sizeTextNode.replace('x', '×')}`;
     const termEl = $('term-out');
     if (termEl) termEl.className = 'term' + (termMax ? ' term-max' : '');
-    if (termNode && termNode.value.kind === 'Text') {
+    if (termNode && termNode.value && termNode.value.kind === 'Text') {
       const pre = $('term-out');
-      // Chỉ tự cuộn đáy khi người dùng đang ở sát đáy sẵn — tôn trọng việc cuộn lên đọc scrollback.
-      const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
-      pre.textContent = termNode.value.value;
-      if (atBottom) pre.scrollTop = pre.scrollHeight;
+      if (pre) {
+        // Chỉ tự cuộn đáy khi người dùng đang ở sát đáy sẵn — tôn trọng việc cuộn lên đọc scrollback.
+        const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
+        pre.textContent = termNode.value.value;
+        if (atBottom) pre.scrollTop = pre.scrollHeight;
+      }
     }
-    if (previewNode && previewNode.value.kind === 'Text') {
-      $('preview').textContent = `${previewNode.label || 'Preview'}\n${previewNode.value.value}`;
+
+    // Preview/editor: nội dung Label Preview cùng cửa sổ với danh sách tệp workspace.
+    const previewNode = findPreviewLabel();
+    if (previewNode && previewNode.value && previewNode.value.kind === 'Text') {
       const edit = $('guest-edit-text');
       if (edit) {
         const key = `${previewNode.id}:${previewNode.version}:${previewNode.label || ''}`;
@@ -234,231 +619,28 @@
       }
     }
 
+    // Vẽ **mọi** nút theo Role (mọi cửa sổ, kể cả dữ liệu guest và ứng dụng mới).
+    renderSemanticTree(termNode);
+
     const treeEl = $('tree');
     if (treeEl) {
-      // Dump **mọi** nút: trình duyệt thấy cả cửa sổ do guest đẩy lên (`Processes`, `Files (guest)`),
-      // không phụ thuộc bảng điều khiển riêng nào.
       const rows = [];
       for (const n of nodes.values()) {
         const val = JSON.stringify(n.value);
         const label = n.label ? JSON.stringify(n.label) : '';
-        rows.push({ id: n.id, line: `#${n.id}\t${n.role}\t${label}\t${val}`.trim() });
+        rows.push({ id: n.id, line: `#${n.id}\t${roleName(n.role)}\t${label}\t${val}`.trim() });
       }
       rows.sort((a, b) => a.id - b.id);
       treeEl.textContent = rows.map((r) => r.line).join('\n');
     }
 
-    const ul = $('file-list');
-    ul.innerHTML = '';
-    if (listNode) {
-      for (const cid of listNode.children || []) {
-        const item = nodes.get(cid);
-        if (!item) continue;
-        const li = document.createElement('li');
-        const info = document.createElement('span');
-        const sz = item.value.kind === 'Text' ? ` (${item.value.value})` : '';
-        const name = item.label || `#${item.id}`;
-        info.textContent = `${name}${sz}`;
-        const btns = document.createElement('div');
-        btns.className = 'row';
-        const bOpen = document.createElement('button');
-        bOpen.textContent = 'Mở';
-        bOpen.setAttribute('aria-label', `Mở ${name}`);
-        bOpen.onclick = () => invokeAction(
-          { kind: 'Invoke', node: item.id, name: 'open', arg: { kind: 'None' } },
-          item.version,
-          `mở ${name}`,
-        );
-        const bDel = document.createElement('button');
-        bDel.textContent = 'Xoá';
-        bDel.className = 'danger';
-        bDel.setAttribute('aria-label', `Xoá ${name}`);
-        bDel.onclick = () => invokeAction(
-          { kind: 'Invoke', node: item.id, name: 'delete', arg: { kind: 'None' } },
-          item.version,
-          `xoá ${name}`,
-        );
-        btns.append(bOpen, bDel);
-        li.append(info, btns);
-        ul.append(li);
-      }
-    }
-    renderGuestWindow('Processes', 'proc-list');
-    renderGuestWindow('Files (guest)', 'guest-list');
-    // **KT-823** — panel `Ứng dụng` (`*.elf` từ Files (guest)) và cửa sổ `System`.
-    renderGuestWindow('Ứng dụng', 'apps-list');
-    renderSystemWindow();
-    // **KT-822** — hiện `cwd` và bật/tắt nút `Lên (..)` theo nhãn List của `Files (guest)`.
-    const guestList = findGuestFilesList();
+    // Thanh công cụ tệp guest: cwd + nút Lên (..) theo List có action up/mkdir.
+    const guestList = findFileManagerList();
     const guestCwd = guestList && guestList.label ? guestList.label : '/';
     const cwdEl = $('guest-cwd');
     if (cwdEl) cwdEl.textContent = guestCwd;
     const upBtn = $('btn-guest-up');
-    if (upBtn) upBtn.disabled = !isOpen() || !guestList || guestCwd === '/';
-  }
-
-  function invokeAction(action, expectedVersion, label) {
-    const aid = send(action, expectedVersion);
-    if (aid === null) log(`Chưa kết nối — không gửi được ${label}`);
-    return aid;
-  }
-
-  // **G1/G2-hosted** — dựng panel riêng cho cửa sổ do guest đẩy lên (`Processes`, `Files (guest)`),
-  // thay vì bắt người dùng đọc bảng dump. Nút Mở/Xoá chỉ hiện khi nút **có** hành động đó.
-  function renderGuestWindow(windowLabel, ulId) {
-    const ul = $(ulId);
-    if (!ul) return;
-    ul.innerHTML = '';
-
-    let win = null;
-    for (const n of nodes.values()) {
-      if (n.role === 'Window' && n.label === windowLabel) {
-        win = n;
-        break;
-      }
-    }
-    if (!win) {
-      const li = document.createElement('li');
-      li.textContent = '(chưa có dữ liệu — chờ shell trả lời)';
-      ul.append(li);
-      return;
-    }
-    const list = win.children.map((id) => nodes.get(id)).find((n) => n && n.role === 'List');
-    if (!list || list.children.length === 0) {
-      const li = document.createElement('li');
-      li.textContent = '(trống)';
-      ul.append(li);
-      return;
-    }
-    for (const cid of list.children) {
-      const item = nodes.get(cid);
-      if (!item) continue;
-      const li = document.createElement('li');
-      const info = document.createElement('span');
-      const val = item.value.kind === 'Text' ? ` (${item.value.value})` : '';
-      const name = item.label || `#${item.id}`;
-      info.textContent = `${name}${val}`;
-      li.append(info);
-      const acts = item.actions || [];
-      if (acts.includes('open') || acts.includes('delete') || acts.includes('rename') || acts.includes('kill') || acts.includes('spawn')) {
-        const btns = document.createElement('div');
-        btns.className = 'row';
-        if (acts.includes('open')) {
-          const b = document.createElement('button');
-          b.textContent = 'Mở';
-          b.setAttribute('aria-label', `Mở ${name}`);
-          b.onclick = () => invokeAction(
-            { kind: 'Invoke', node: item.id, name: 'open', arg: { kind: 'None' } },
-            item.version,
-            `mở ${name}`,
-          );
-          btns.append(b);
-        }
-        if (acts.includes('delete')) {
-          const b = document.createElement('button');
-          b.textContent = 'Xoá';
-          b.className = 'danger';
-          b.setAttribute('aria-label', `Xoá ${name}`);
-          b.onclick = () => invokeAction(
-            { kind: 'Invoke', node: item.id, name: 'delete', arg: { kind: 'None' } },
-            item.version,
-            `xoá ${name}`,
-          );
-          btns.append(b);
-        }
-        if (acts.includes('spawn')) {
-          // **KT-823** — ứng dụng `.elf`: `spawn <path>` (giữ ảnh shell, khác `run`).
-          const b = document.createElement('button');
-          b.textContent = 'Chạy (spawn)';
-          b.setAttribute('aria-label', `Chạy (spawn) ${name}`);
-          b.onclick = () => invokeAction(
-            { kind: 'Invoke', node: item.id, name: 'spawn', arg: { kind: 'None' } },
-            item.version,
-            `chạy ${name}`,
-          );
-          btns.append(b);
-        }
-        if (acts.includes('kill')) {
-          // **KT-823** — `kill <pid>`; policy bắt Agent/Remote phải chờ Local xác nhận.
-          const b = document.createElement('button');
-          b.textContent = 'Dừng';
-          b.className = 'danger';
-          b.setAttribute('aria-label', `Dừng ${name} (kill)`);
-          b.onclick = () => invokeAction(
-            { kind: 'Invoke', node: item.id, name: 'kill', arg: { kind: 'None' } },
-            item.version,
-            `dừng ${name}`,
-          );
-          btns.append(b);
-        }
-        // **KT-822** — chọn tệp để đổi tên (`rename` gửi `mv <old> <new>`).
-        if (acts.includes('rename')) {
-          const b = document.createElement('button');
-          b.textContent = 'Đổi tên';
-          b.setAttribute('aria-label', `Đổi tên ${name}`);
-          b.onclick = () => {
-            renameTarget = item;
-            const info = $('guest-rename-info');
-            if (info) {
-              const p = item.value.kind === 'Text' ? item.value.value : name;
-              info.textContent = `Đổi tên: ${p}`;
-            }
-          };
-          btns.append(b);
-        }
-        li.append(btns);
-      }
-      ul.append(li);
-    }
-  }
-
-  // **KT-823** — cửa sổ `System`: Label `uname`/`uptime`/`date`/`RAM`/`Disk` + Button
-  // `refresh`/`sync`/`reboot`/`shutdown`. Nút nguồn gửi đúng `Invoke{name}` theo schema.
-  function renderSystemWindow() {
-    const ul = $('system-list');
-    const btns = $('system-buttons');
-    if (!ul || !btns) return;
-    ul.innerHTML = '';
-    if (btns) btns.innerHTML = '';
-    let win = null;
-    for (const n of nodes.values()) {
-      if (n.role === 'Window' && n.label === 'System') {
-        win = n;
-        break;
-      }
-    }
-    if (!win) {
-      const li = document.createElement('li');
-      li.textContent = '(chưa có cửa sổ System)';
-      ul.append(li);
-      return;
-    }
-    for (const cid of win.children || []) {
-      const c = nodes.get(cid);
-      if (!c) continue;
-      if (c.role === 'Label') {
-        const li = document.createElement('li');
-        const k = document.createElement('span');
-        k.textContent = c.label || `#${c.id}`;
-        const v = document.createElement('span');
-        v.textContent = c.value && c.value.kind === 'Text' ? c.value.value : '';
-        li.append(k, v);
-        ul.append(li);
-      } else if (c.role === 'Button') {
-        for (const act of c.actions || []) {
-          const b = document.createElement('button');
-          b.textContent = c.label || act;
-          b.setAttribute('aria-label', `${c.label || act} (${act})`);
-          if (act === 'reboot' || act === 'shutdown') b.className = 'danger';
-          b.onclick = () => invokeAction(
-            { kind: 'Invoke', node: c.id, name: act, arg: { kind: 'None' } },
-            c.version,
-            `${c.label || act}`,
-          );
-          btns.append(b);
-        }
-      }
-    }
+    if (upBtn) upBtn.disabled = !isOpen() || !guestList || !hasAction(guestList, 'up') || guestCwd === '/';
   }
 
   // Hàng đợi phiếu xác nhận: nhiều `ConfirmRequest` tới liền nhau không được ghi đè nhau.
@@ -619,6 +801,7 @@
         seq = ev.seq;
         nodes = new Map(ev.nodes.map((n) => [n.id, n]));
         renameTarget = null;
+        pendingText.clear();
         log(`Snapshot (${ev.nodes.length} nút)`);
       } else if (ev.kind === 'Upsert') {
         if (seq && ev.seq !== seq + 1) {
@@ -636,6 +819,7 @@
         }
         seq = ev.seq;
         nodes.delete(ev.id);
+        pendingText.delete(ev.id);
       } else if (ev.kind === 'Lease') {
         if (ev.seq > seq) seq = ev.seq;
         lease = ev.holder;
@@ -667,6 +851,7 @@
     lease = null;
     confirmQueue = [];
     confirmCurrent = null;
+    pendingText.clear();
     showNextConfirm();
     connect($('role').value, null);
   };
@@ -697,7 +882,7 @@
       log('Chưa kết nối — chưa gửi lệnh, giữ nguyên nội dung');
       return;
     }
-    const term = findTerminal();
+    const term = findPrimaryTerminal();
     if (!term) {
       log('Chưa có nút Terminal để chạy lệnh');
       return;
@@ -706,7 +891,7 @@
     for (const cmd of cmds) {
       // `expected_version: null` như CLI: terminal tăng `version` liên tục nên gửi version cũ
       // sẽ bị Rejected{VersionMismatch} và mất lệnh. Mỗi dòng là một `run` riêng.
-      const aid = send({ kind: 'Invoke', node: term.id, name: 'run', arg: { kind: 'Text', value: cmd } }, null);
+      const aid = invokeNodeAction(term, 'run', { kind: 'Text', value: cmd }, 'chạy lệnh', null);
       if (aid === null) break;
       ids.add(aid);
     }
@@ -741,16 +926,16 @@
       log('Chưa kết nối — chưa tạo tệp, giữ nguyên tên');
       return;
     }
-    const list = findWorkspaceFiles();
+    const list = findWorkspaceFilesList();
     if (!list) {
-      log('Chưa có danh sách Files của workspace');
+      log('Chưa có danh sách tệp của workspace');
       return;
     }
-    if (!(list.actions || []).includes('create')) {
+    if (!hasAction(list, 'create')) {
       log('Danh sách không hỗ trợ tạo tệp');
       return;
     }
-    const aid = send({ kind: 'Invoke', node: list.id, name: 'create', arg: { kind: 'Text', value: name } }, list.version);
+    const aid = invokeNodeAction(list, 'create', { kind: 'Text', value: name }, `tạo ${name}`);
     if (aid !== null) inp.value = '';
   };
 
@@ -765,13 +950,13 @@
       log('Chưa kết nối — chưa gửi lệnh spawn, giữ nguyên nội dung');
       return;
     }
-    const term = findTerminal();
+    const term = findPrimaryTerminal();
     if (!term) {
       log('Chưa có nút Terminal để chạy spawn');
       return;
     }
     const cmd = raw.startsWith('spawn ') ? raw : `spawn ${raw}`;
-    const aid = send({ kind: 'Invoke', node: term.id, name: 'run', arg: { kind: 'Text', value: cmd } }, null);
+    const aid = invokeNodeAction(term, 'run', { kind: 'Text', value: cmd }, 'spawn', null);
     if (aid === null) {
       log('Chưa gửi được lệnh spawn');
       return;
@@ -780,29 +965,29 @@
   };
 
   // ---------------------------------------------------------------------------------------------
-  // **`KT-822`** — File Manager guest: `up`/`mkdir`/`create`/`rename`/`save` đi qua node ngữ nghĩa
-  // của `Files (guest)` (không rơi vào map demo); policy/lease do gateway kiểm như mọi action.
+  // **`KT-822`** — File Manager guest: up/mkdir/create/rename/save đi qua node ngữ nghĩa của
+  // List/ListItem (dò theo action, không theo nhãn cửa sổ); policy/lease do gateway kiểm.
   // ---------------------------------------------------------------------------------------------
   $('btn-guest-up').onclick = () => {
-    const list = findGuestFilesList();
+    const list = findFileManagerList();
     if (!list) {
-      setGuestError('Chưa có danh sách Files (guest)');
+      setGuestError('Chưa có danh sách tệp guest');
       return;
     }
-    invokeAction(
-      { kind: 'Invoke', node: list.id, name: 'up', arg: { kind: 'None' } },
-      list.version,
-      'lên thư mục cha',
-    );
+    if (!hasAction(list, 'up')) {
+      setGuestError('Danh sách không hỗ trợ lên thư mục cha');
+      return;
+    }
+    invokeNodeAction(list, 'up', { kind: 'None' }, 'lên thư mục cha');
   };
 
   $('guest-mkdir-form').onsubmit = (e) => {
     e.preventDefault();
     const inp = $('guest-mkdir-name');
     const name = (inp.value || '').trim();
-    const list = findGuestFilesList();
+    const list = findFileManagerList();
     if (!list) {
-      setGuestError('Chưa có danh sách Files (guest)');
+      setGuestError('Chưa có danh sách tệp guest');
       return;
     }
     if (!name) {
@@ -813,11 +998,11 @@
       setGuestError('Chưa kết nối — chưa tạo thư mục');
       return;
     }
-    const aid = invokeAction(
-      { kind: 'Invoke', node: list.id, name: 'mkdir', arg: { kind: 'Text', value: name } },
-      list.version,
-      'tạo thư mục',
-    );
+    if (!hasAction(list, 'mkdir')) {
+      setGuestError('Danh sách không hỗ trợ tạo thư mục');
+      return;
+    }
+    const aid = invokeNodeAction(list, 'mkdir', { kind: 'Text', value: name }, 'tạo thư mục');
     if (aid !== null) inp.value = '';
   };
 
@@ -827,9 +1012,9 @@
     const textInp = $('guest-create-text');
     const name = (nameInp.value || '').trim();
     const text = textInp.value || '';
-    const list = findGuestFilesList();
+    const list = findFileManagerList();
     if (!list) {
-      setGuestError('Chưa có danh sách Files (guest)');
+      setGuestError('Chưa có danh sách tệp guest');
       return;
     }
     if (!name) {
@@ -844,10 +1029,15 @@
       setGuestError('Chưa kết nối — chưa tạo tệp');
       return;
     }
+    if (!hasAction(list, 'create')) {
+      setGuestError('Danh sách không hỗ trợ tạo tệp');
+      return;
+    }
     // Server nhận `arg = "tên\nnội dung"` rồi kiểm `MAX_LINE` 64 byte / xuống dòng fail-closed.
-    const aid = invokeAction(
-      { kind: 'Invoke', node: list.id, name: 'create', arg: { kind: 'Text', value: `${name}\n${text}` } },
-      list.version,
+    const aid = invokeNodeAction(
+      list,
+      'create',
+      { kind: 'Text', value: `${name}\n${text}` },
       'tạo tệp',
     );
     if (aid !== null) {
@@ -872,18 +1062,14 @@
       setGuestError('Chưa kết nối — chưa đổi tên');
       return;
     }
-    const aid = invokeAction(
-      { kind: 'Invoke', node: renameTarget.id, name: 'rename', arg: { kind: 'Text', value: name } },
-      renameTarget.version,
-      'đổi tên',
-    );
+    const aid = invokeNodeAction(renameTarget, 'rename', { kind: 'Text', value: name }, 'đổi tên');
     if (aid !== null) inp.value = '';
   };
 
   $('guest-save-form').onsubmit = (e) => {
     e.preventDefault();
     const content = $('guest-edit-text').value || '';
-    const preview = findPreview();
+    const preview = findPreviewLabel();
     if (!preview) {
       setGuestError('Chưa mở tệp nào để lưu (bấm Mở trên tệp)');
       return;
@@ -892,18 +1078,13 @@
       setGuestError('Chưa kết nối — chưa lưu tệp');
       return;
     }
-    const label = preview.label || '';
-    const path = label.startsWith('Preview: ') ? label.slice('Preview: '.length) : '';
-    const target = findGuestFileByPath(path);
+    const path = previewPath(preview);
+    const target = findSaveItemByPath(path);
     if (!target) {
-      setGuestError('Tệp đang mở không có trong thư mục hiện tại của Files (guest)');
+      setGuestError('Tệp đang mở không có trong thư mục hiện tại của guest');
       return;
     }
-    invokeAction(
-      { kind: 'Invoke', node: target.id, name: 'save', arg: { kind: 'Text', value: content } },
-      target.version,
-      'lưu tệp',
-    );
+    invokeNodeAction(target, 'save', { kind: 'Text', value: content }, 'lưu tệp');
   };
 
   setInterval(() => {

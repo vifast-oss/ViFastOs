@@ -42,15 +42,29 @@
     ul.files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
     ul.files li {
       display: flex; justify-content: space-between; align-items: center; gap: 8px; min-width: 0;
+      padding: 6px 8px; background: #0a0e12; border: 1px solid var(--border); border-radius: 6px;
     }
     ul.files li span { min-width: 0; overflow-wrap: anywhere; }
     input, select { min-width: 0; }
-    ul.files li {
-      padding: 6px 8px; background: #0a0e12; border: 1px solid var(--border); border-radius: 6px;
-    }
     #confirm-box { margin: 10px 14px 0; padding: 10px 14px; border: 1px solid var(--warn); background: #261f0e; border-radius: 8px; display: none; }
     p.hint { color: var(--muted); font-size: 12px; margin: 0 0 6px; }
     #log { max-height: 150px; overflow: auto; font: 12px/1.4 ui-monospace, monospace; color: var(--muted); }
+    /* **KT-860** — cây ngữ nghĩa vẽ theo Role (cửa sổ mới tự xuất hiện). */
+    .windows { display: flex; flex-direction: column; gap: 12px; }
+    .root { display: flex; flex-direction: column; gap: 12px; }
+    .window { background: #0a0e12; border: 1px solid var(--border); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+    .window-title { margin: 0; font-size: 14px; color: var(--fg); }
+    .window-body { display: flex; flex-direction: column; gap: 8px; }
+    .node.group { border-left: 2px solid var(--border); padding-left: 10px; display: flex; flex-direction: column; gap: 6px; }
+    .node-title { color: var(--muted); font-size: 12px; }
+    .node.label-node { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+    .node-key { color: var(--muted); }
+    .node-value { overflow-wrap: anywhere; }
+    .node-actions { gap: 6px; }
+    .node-actions button { padding: 4px 8px; }
+    .node.unknown-role { border: 1px dashed var(--warn); border-radius: 6px; padding: 8px; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+    .text-field { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .text-field input { flex: 1; min-width: 160px; }
   </style>
 </head>
 <body>
@@ -78,7 +92,7 @@
   <main>
     <section>
       <div class="row" style="justify-content: space-between">
-        <h2>Terminal (Semantic Role::Terminal)</h2>
+        <h2>Terminal (Role::Terminal chính)</h2>
         <span id="term-size" class="badge" aria-live="polite">Kích thước: 80×24</span>
         <button id="btn-term-max" type="button" aria-label="Maximize terminal">Maximize</button>
       </div>
@@ -92,47 +106,22 @@
     </section>
 
     <section>
-      <h2>Files (Semantic Role::List)</h2>
+      <h2>Files (workspace) — tạo tệp</h2>
+      <p class="hint">Danh sách tệp và Preview vẽ theo <code>Role::List</code>/<code>Role::Label</code> trong cây ngữ nghĩa bên dưới.</p>
       <form id="file-form" class="row">
         <label for="file-new">Tên tệp</label>
         <input id="file-new" type="text" placeholder="Tên tệp mới (vd: demo.txt)" style="flex:1">
         <button id="btn-file-create" type="submit">Tạo tệp</button>
       </form>
-      <ul id="file-list" class="files"></ul>
-      <pre id="preview" class="term" style="min-height:90px;max-height:140px"></pre>
     </section>
 
     <section>
-      <h2>Tiến trình trên guest</h2>
-      <p class="hint">Dữ liệu shell phát qua khung <code>Snapshot</code> (hex) — không phải mô phỏng.</p>
-      <ul id="proc-list" class="files"></ul>
-    </section>
-
-    <section>
-      <h2>Hệ thống (cửa sổ System)</h2>
-      <ul id="system-list" class="files"></ul>
-      <div id="system-buttons" class="row"></div>
-    </section>
-
-    <section>
-      <h2>Ứng dụng (ELF trên guest)</h2>
-      <p class="hint">Phát hiện từ <code>ls</code> thật; nút Chạy gửi <code>spawn &lt;path&gt;</code> xuống guest.</p>
-      <ul id="apps-list" class="files"></ul>
-      <form id="app-form" class="row">
-        <label for="app-spawn">Lệnh spawn</label>
-        <input id="app-spawn" type="text" placeholder="spawn /hello.elf [args]" style="flex:1">
-        <button id="btn-app-spawn" type="submit">Chạy lệnh</button>
-      </form>
-    </section>
-
-    <section>
-      <h2>Tệp trên guest</h2>
-      <p class="hint">Lấy từ <code>ls</code> thật; nút Mở/Xoá chạy <code>cat</code>/<code>rm</code> trên guest.</p>
+      <h2>Tệp trên guest — điều khiển</h2>
+      <p class="hint">Lấy từ <code>ls</code> thật; danh sách vẽ trong cây ngữ nghĩa. Nút Mở/Xoá/Đổi tên nằm trên từng mục.</p>
       <p class="hint">Thư mục hiện tại: <code id="guest-cwd" aria-live="polite">/</code></p>
       <div class="row">
         <button id="btn-guest-up" type="button" disabled>Lên (..)</button>
       </div>
-      <ul id="guest-list" class="files"></ul>
       <form id="guest-mkdir-form" class="row">
         <label for="guest-mkdir-name">Thư mục mới</label>
         <input id="guest-mkdir-name" type="text" placeholder="vd: app" style="flex:1">
@@ -159,8 +148,24 @@
       <p id="guest-error" class="hint" role="alert" aria-live="assertive"></p>
     </section>
 
+    <section>
+      <h2>Ứng dụng (ELF trên guest) — spawn</h2>
+      <p class="hint">Mục <code>*.elf</code> do guest phát có nút <em>Chạy (spawn)</em> trong cây ngữ nghĩa; ô dưới gửi <code>spawn &lt;path&gt;</code> qua Terminal.</p>
+      <form id="app-form" class="row">
+        <label for="app-spawn">Lệnh spawn</label>
+        <input id="app-spawn" type="text" placeholder="spawn /hello.elf [args]" style="flex:1">
+        <button id="btn-app-spawn" type="submit">Chạy lệnh</button>
+      </form>
+    </section>
+
     <section style="grid-column: 1 / -1">
-      <h2>Cây ngữ nghĩa (mọi cửa sổ — kể cả dữ liệu guest)</h2>
+      <h2>Cây ngữ nghĩa (mọi cửa sổ, mọi Role)</h2>
+      <p class="hint">Mỗi nút do gateway phát được vẽ theo <code>Role</code> — cửa sổ/ứng dụng mới tự xuất hiện, không cần bảng riêng.</p>
+      <div id="windows" class="windows" aria-live="polite"></div>
+    </section>
+
+    <section style="grid-column: 1 / -1">
+      <h2>Cây ngữ nghĩa (dump văn bản)</h2>
       <pre id="tree" class="term" style="max-height:260px"></pre>
     </section>
 

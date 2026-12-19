@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Harness Node cho `web/app.js` (DOM + WebSocket + timer giả, 0 phụ thuộc ngoài):
-//! (A) panel `Files` lấy đúng list workspace khi có cửa sổ guest; (B) mất WebSocket tự nối lại
-//! có backoff và gửi `Attach{last_seq}` cũ; (C) `run` gửi `expected_version: null`, giữ input
-//! tới Ack/không mất lệnh khi Rejected, paste nhiều dòng tách thành nhiều lệnh; (D) hàng đợi
-//! `ConfirmRequest` hiện lần lượt; (E) poll delta `/audit`; (F) KT-821 — vai `Local` tự xin
-//! `RequestWrite` khi lease trống, không lặp/không cướp lease người khác. Kèm khoá tĩnh a11y
-//! tối thiểu trên `index.html`.
+//! (A) cửa sổ `Files`/`Files (guest)`/`Processes` vẽ generic trong `#windows`; (B) mất WebSocket
+//! tự nối lại có backoff và gửi `Attach{last_seq}` cũ; (C) `run` gửi `expected_version: null`,
+//! giữ input tới Ack/không mất lệnh khi Rejected, paste nhiều dòng tách thành nhiều lệnh;
+//! (D) hàng đợi `ConfirmRequest` hiện lần lượt; (E) poll delta `/audit`; (F) KT-821 — vai `Local`
+//! tự xin `RequestWrite` khi lease trống, không lặp/không cướp lease người khác; (G/H) System/
+//! Processes/Ứng dụng theo Role; (I/J) File Manager guest; (K) terminal resize; (L) KT-860 — cửa
+//! sổ/app mới tự hiện, mọi Role + action generic điều khiển được. Kèm khoá tĩnh a11y và khoá
+//! tĩnh renderer generic (không dò nhãn cửa sổ) trên `index.html`/`app.js`.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -29,8 +31,8 @@ fn web_app_harness_node() {
         "harness web/app.js đỏ: stdout={stdout} stderr={stderr}"
     );
     assert!(
-        stdout.contains("webapp-ok A B C D E F G H I J K"),
-        "harness phải in đủ A/B/C/D/E/F/G/H/I/J/K, thấy: {stdout}"
+        stdout.contains("webapp-ok A B C D E F G H I J K L"),
+        "harness phải in đủ A/B/C/D/E/F/G/H/I/J/K/L, thấy: {stdout}"
     );
 }
 
@@ -69,6 +71,69 @@ fn web_index_co_a11y_toi_thieu() {
         app_js.contains("aria-label"),
         "app.js thiếu aria-label cho nút Mở/Xoá"
     );
+    // **KT-860** — renderer cây generic theo `Role`; cửa sổ/app mới tự hiện. Khoá tĩnh: mọi Role
+    // có renderer, không còn dò cửa sổ theo nhãn (`findWindowByLabel`/`renderGuestWindow`) hay
+    // nhãn cửa sổ hard-code trong JS; `#windows` là nơi duy nhất vẽ cây cửa sổ.
+    assert!(
+        html.contains("id=\"windows\""),
+        "index.html thiếu #windows cho renderer cây generic"
+    );
+    for role in [
+        "Root",
+        "Window",
+        "Terminal",
+        "List",
+        "ListItem",
+        "Button",
+        "TextField",
+        "Label",
+        "Group",
+    ] {
+        assert!(
+            app_js.contains(&format!("'{role}'")),
+            "app.js thiếu Role::{role} trong renderer generic"
+        );
+    }
+    assert!(
+        app_js.contains("Unknown"),
+        "app.js thiếu xử lý Role::Unknown (phải vẽ graceful)"
+    );
+    for old in [
+        "findWindowByLabel",
+        "renderGuestWindow",
+        "findGuestFilesList",
+    ] {
+        assert!(
+            !app_js.contains(old),
+            "app.js còn dò cửa sổ theo nhãn: {old}"
+        );
+    }
+    for label in [
+        "'Files'",
+        "'Files (guest)'",
+        "'Processes'",
+        "'System'",
+        "'Ứng dụng'",
+    ] {
+        assert!(
+            !app_js.contains(label),
+            "app.js còn nhãn cửa sổ hard-code: {label}"
+        );
+    }
+    for gone in [
+        "file-list",
+        "preview",
+        "proc-list",
+        "guest-list",
+        "apps-list",
+        "system-list",
+        "system-buttons",
+    ] {
+        assert!(
+            !html.contains(&format!("id=\"{gone}\"")),
+            "index.html còn panel hard-code id={gone} (phải vẽ trong #windows)"
+        );
+    }
     // **`KT-822`** — File Manager guest: cwd, nút Lên (..), form mkdir/create/rename/save + lỗi.
     for id in [
         "guest-cwd",
