@@ -289,3 +289,53 @@
      `KT-879`, `KT-882`, `KT-883`, `KT-884`, `KT-885`, `KT-886` READY; `KT-862`, `KT-868` REVIEW phải
      đóng trước khi mở phụ thuộc; `KT-732` BLOCKED. Đợt này **0 code, 0 `spec/`, 0 kernel**; Lead cập
      nhật `STATE/NOW/BLOCKED/DEMAND`, journal và sổ sau khi duyệt.
+
+- **D2-394 (2026-12-19 — Agent 0, theo uỷ quyền người dùng: kế hoạch v0.1.2; trần trang + DM-21; điều kiện pin ViFastKey; hiệu chỉnh wake N7)**:
+  1. **Hiện trạng/đợt merge**: T2 118/118 PASS gần nhất `@fd8d4014` (đóng `KT-857/859/862/868`); sau đó
+     **8 task** `KT-858/866/871/879/881/882/884/885` đã merge code vào `main` nhưng **chưa T2/nightly
+     Đợt 0** ⇒ `QUEUE` giữ `REVIEW` (không DONE/READY), chưa để task phụ thuộc mở; khi T2/nightly xanh
+     mới chuyển DONE (`KT-861` khi đó READY nhờ `KT-884` DONE). Phải chạy `check` (59 bước) → T2 118
+     → `nightly --core` → `nightly --soak` trên cây sạch trước khi mở thêm thay đổi kernel/feature mới
+     (`AGENTS` §6.3). Soát diff `KT-884` trước khi DONE để chắc không nới assertion khi đổi tên state →
+     mã `0..10` (`AGENTS` §4.2).
+  2. **Trần trang (nút thắt số 1)**: `termsrv_desktop.elf` đã **88 PT_LOAD (54 text + 15 rodata + 19 data)
+     + 7 stack + 1 IPC = 96/96 trang**, 0 dự phòng; RNG bản đầy đủ từng là 97/96 và Processes bản có
+     tên state là 98/96 (đều loader `kind=Image`) — đã xử lý tạm bằng làm mỏng RNG + ICF + mã state.
+     Phân tích tham vấn **Antigravity planner** (chỉ suy nghĩ) + rà soát nguồn: hướng **(D)** — đóng M1
+     trước; `KT-887` kiểm toán **chỉ đọc** (ELF, 16 rlib, heap/static, `InitPages`/CNode/stack/`MAX_OBJECTS`/
+     feature-gate, tái hiện `Image` 97/96 & 98/96); nếu **GO** thì duyệt hướng **`DM-21`** (ứng viên nâng
+     `MAX_INIT_PAGES` **profile-gated** `96 → 160 [TK]`, giữ `product-all`) và mở `KT-888`; nếu **NO-GO**
+     chuyển phương án dự phòng tách `gpusrv` + `imesrv` (5–7 task, để sau v0.1/v0.2 tuỳ phạm vi). **0
+     sửa `spec/`/ABI** (hằng nội bộ loader). `KT-867` TLS **ngoài** `termsrv_desktop.elf` (không link TLS
+     stack vào guest desktop). `InitPages.caps` là CapId Frame do loader giữ, không phải ô CNode 64 của
+     `termsrv` — còn xác nhận chính thức + kiểm stack/`MAX_OBJECTS` trong `KT-887`.
+  3. **Task v0.1.2**: thêm `KT-887` (P0 READY, kiểm toán), `KT-888` (P0 BLOCKED, `DM-21`), `KT-889` (P1
+     BLOCKED, vendor/pin ViFastKey + đo ELF thật), `KT-890` (P2 READY, tách module `termsrv_qemu`, tùy
+     chọn khuyến nghị, không phải điều kiện cổng). Chặn theo `KT-888`: `KT-865`, `KT-866b`, `KT-870`,
+     `KT-883`, `KT-886`; `KT-880` đổi phụ thuộc `KT-885` → `KT-889`; `KT-885` chốt phạm vi = **harness +
+     pin nguồn** (DONE sau T2), tích hợp sản phẩm ở `KT-889`. `KT-890` nếu chạy song song `KT-888` phải
+     merge sau T2 của `KT-888`. Backlog v0.1 **39 task** (`KT-855..KT-890`, gồm `865b/866b/880b`):
+     **11 DONE, 3 READY, 8 REVIEW, 17 BLOCKED**; toàn sổ **132 hàng — 103 DONE, 3 READY, 8 REVIEW,
+     18 BLOCKED (gồm `KT-732`)**. Khi T2 Đợt 0 xanh: dự kiến **111 DONE, 4 READY, 0 REVIEW, 17 BLOCKED**
+     (v0.1: 19 DONE, 4 READY, 16 BLOCKED).
+  4. **Pin ViFastKey (chấp thuận điều kiện, chưa thêm dependency)**: upstream phải push+tag commit
+     `71e1a68771bbead9c97e7c5111813085b9347b2a`; vendor cục bộ (không `git` dep, không sibling path);
+     chỉ `vfk-core` + `vi-syllable` `no_std` (không std/charset/emoji/FFI/proc-macro; `unsafe` ngoài 5
+     vùng cấm); license MIT OR Apache-2.0 + `arrayvec` qua `Cargo.lock`/`THIRD-PARTY`/`deny.toml`/SPDX/
+     R1..R5; chạy lại conformance **10.404/10.404** và đo trang/heap trên **ELF `termsrv_desktop` thật**;
+     v0.1 chỉ riscv64 (aarch64 dời v0.2). Chỉ `KT-889` được thêm dependency, **sau** `KT-888`; `KT-885`
+     giữ 0 dependency sản phẩm.
+  5. **KPI/harness**: chốt ngưỡng chống hồi quy Idle từ log `KT-858` (`94.94/94.54/95.46% → 4.10/4.31/4.09%`,
+     `poll_gateway` `340/s → 7.10/s`): **idle CPU ≤ 10% `[TK]`**, **`poll_gateway` ≤ 15/s `[TK]`**; không đo
+     lại vô ích, chỉ đo lại ở `KT-875` hoặc khi đụng timer/wake/daemon. Thêm KPI trang ELF:
+     `termsrv_desktop` **M2 ≤ 115/160**, **M3 ≤ 140/160**, **M4 ≤ 148/160** `[TK]`; ratchet in
+     `<used>/<cap>` trong build (không thêm bước T2). Giữ T2 **118**; chạy T2 độc quyền tại đóng M1
+     (Đợt 0), `KT-888`, `KT-886`, các cổng M2/M3/M4; harness mới ngoài T2. Heap/latency/leak-slope chốt
+     ngưỡng sau baseline đo thật (không dùng số chưa kiểm chứng).
+  6. **Hiệu chỉnh `D2-389`/DoD `KT-857`**: luật N7 **một kênh wake** — không phát `IpiKind::Wake` trực
+     tiếp trong arch; `KT-857` đi bằng `wfi` + timer 100 Hz (đã qua T2 `@fd8d4014`); `aarch64`/`x86_64`
+     khi bật wfi phải theo cùng luật. Cập nhật dòng `KT-857` trong `QUEUE`.
+  7. **Kỷ luật**: giữ 8 task ở `REVIEW` tới khi T2 xanh; không đánh DONE trước cổng; không sửa `main`/
+     chạy QEMU nặng trong lúc T2; đỏ logic ⇒ revert task trước (`D2-03`), không retry lấy xanh (`D2-07`);
+     thêm task phụ thuộc phải dùng `lint --strict-state`. Đợt này **0 code, 0 `spec/`, 0 kernel**; Lead
+     cập nhật `STATE/NOW/BLOCKED/DEMAND` + journal sau khi T2.
