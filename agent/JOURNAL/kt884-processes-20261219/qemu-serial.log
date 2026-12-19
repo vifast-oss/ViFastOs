@@ -65,7 +65,7 @@ Boot HART MEDELEG           : 0x0000000000f4b509
 TAP version 13
 1..1
 # k3 image=product (kernel thật trên QEMU virt, không phải model)
-# build: algo=kt134-v6 inputs=946dab59ee8aa182 dirty=1
+# build: algo=kt134-v6 inputs=5104d9cca8b51fe3 dirty=0
 # conf image: build=83ae9b55bb74ca84 text=275766
 # bootinfo: v=1 arch=riscv64 source=dtb n_harts=1 boot_hart=0
 # bootinfo: ram n=1 bytes=0x8000000
@@ -75,17 +75,17 @@ TAP version 13
 # bootinfo: acpi=no pm1a=none
 # bootinfo: source=dtb ram=0x80000000 size=0x8000000 uart=0x10000000 plic=0xc000000 pci=0x30000000
 # bootinfo: pci_mmio32=0x40000000 pci_mmio64=0x400000000 source=dtb size32=0x40000000 size64=0x400000000
-# rtc: epoch=1797663122 src=google,goldfish-rtc pa=0x101000 raw_ns=1797663122104048000
+# rtc: epoch=1797663388 src=google,goldfish-rtc pa=0x101000 raw_ns=1797663388068793000
 # tlb: asid=0 generation=0 satp_asid=0 active_on=0x1
 # obj: arena=0x804f8000-0x80510000 bytes=98304 untyped=2 window=0x40000000 pa0=0x82000000 pa1=0x80000000 physmap=1 healthy=1
 # mmu: satp=0x80000000000804e8 mode=8 root=0x804e8000 tables=11 used=45056 arena=0x804e8000-0x804f8000 kernel_end=0x804e8000
 # mmu map: high=0xffffffc040000000 physmap=0xffffffc000000000 guard=0x80400000-0x80401000 guard_none=1 alias=1
-# hart=0 timebase_hz=10000000 tick_hz=100 time=898320 stvec=0x802000a0 direct=true
+# hart=0 timebase_hz=10000000 tick_hz=100 time=615270 stvec=0x802000a0 direct=true
 # core: product addr=0x80521000 bytes=703944 pin=786432 image_cap=262144 untyped=65536 retype=1 configure=1 suspend=1 resume=1 state_ready=1 objects=5 caps=4 caps_expected=4 used=0 check_caps=1 check_bytes=1 check_all_bytes=1 check_sched=1 footprint_ok=1
 # plic: base=0xc000000 ndev=95 hart=0 ctx=1 threshold=0 priority_uart=1 enable_ctx=1 enable_mmode=0 claim_idle=0
 # uart irq: irqs=8 claims=8 completes=8 balanced=1 spurious=0 unexpected=0 last_irq=10 last_iir=0x2 ier_off=1 plic_enable=0
-# timer arm: now=1042790 first_deadline=1142790 tick_ticks=100000 tick_hz=100 timebase_hz=10000000 sie_stie=1 sstatus_sie=1
-# timer: ticks=1 delta_ns=137162000 late=1 missed=12 non_monotonic=0 last=2414410 deadline=2442790 sret_sie=1
+# timer arm: now=692750 first_deadline=792750 tick_ticks=100000 tick_hz=100 timebase_hz=10000000 sie_stie=1 sstatus_sie=1
+# timer: ticks=1 delta_ns=40063000 late=1 missed=3 non_monotonic=0 last=1093380 deadline=1192750 sret_sie=1
 # smp: boot=0 harts=1 present=0x1 online=0x1 started=0x0 absent=0xfe timeout=0 dtb=0x87e00000 dtb_magic=1 base=0x80400000 stride=0x1d000
 ok 1 - k3 boot
 # k3 shell: handoff product-shell=1
@@ -113,7 +113,7 @@ ok 1 - k3 boot
 # ns: register name=net ep=9 ok=1 cap=ok
 # net: dhcp ip=10.0.2.15 gw=10.0.2.2 mask=255.255.255.0 dns=10.0.2.3 server=10.0.2.2 prefix=24 lease_s=86400 attempts=2
 # net: ifconfig ip=10.0.2.15 gw=10.0.2.2 mask=255.255.255.0 prefix=24 state=up
-# net: ping 10.0.2.2 ok n=1 sent=1 rtt_ms=88
+# net: ping 10.0.2.2 ok n=1 sent=1 rtt_ms=65
 # net: socket icmp open=0 connect=0 send=0 recv=0 close=0
 # net: tcp connect 10.0.2.2:45678 state=closed recv=0 send=15 close=0
 # net: irq_stats bound=1 irq_wakes=5 irq_timeouts=0 acks=5 isr_hits=5 ack_err=0 waits=5 last_err=0 last_mr0=0x400000000 last_mr1=0x400000000 precheck=7
@@ -144,12 +144,12 @@ ok 1 - k3 boot
 # proc: up proto=wait/kill
 # u1a: heap src=frame frames=2
 # fs: nvme_present=0 (1 = con poll ns.vidl truoc khi mount, 0 = Recv chan)
+# trap: hart=0 class=1 scause=0x8000000000000005 frame=0x80414ee0 src=u-mode
 # blk: ecam_unmap=1 (tra lai o MAX_MAPPINGS cho anh exec)
 # blk: bdf=0:1.0 vendor=0x1af4 device=0x1001 class=0x010000
 # blk: bar=4 base=0x400000000 size=16384 va=0x60000000 iova=pa
 # iommu: unavailable (IOVA = PA, khong co virtio-iommu)
 # blk: cap=4 q=8 ver1=1 flush=1 dma_pa=0x400000000
-# trap: hart=0 class=1 scause=0x8000000000000005 frame=0x80414ee0 src=u-mode
 # blk: irq line=33 pin=1 handler=0 bound=1 mode=notification
 # term: up ok=1
 # term: core put=1 get_end=1 out=2 ok=1
@@ -211,18 +211,15 @@ shell>
   pid=49 state=BlockedOnRecv
   pid=51 state=Ready
   pid=53 state=Inactive
-# shell: ps-frame n=3 bytes=136 hex=00030101040104010111010e5669466173744f73204775657374012901030203040102010104011a7069643d34392073746174653d426c6f636b65644f6e52656376026202011c010301010401127069643d35312073746174653d5265616479026602011f010401010401157069643d35# [UIGW] ws accept slot=0 handle=7 clients=1
+# shell: ps-frame n=3 bytes=136 hex=00030101040104010111010e5669466173744f73204775657374012901030203040102010104011a7069643d34392073746174653d426c6f636b65644f6e526563# [UIGW] ws accept slot=0 handle=7 clients=1
 # [UIGW] ws hello slot=0 actor=remote id=1 client=5
-332073746174653d496e616374697665026a0201020100
+76026202011c010301010401127069643d35312073746174653d5265616479026602011f010401010401157069643d35332073746174653d496e616374697665026a0201020100
 shell>
  �Terminal�5669466173744f73204775657374012901030203040102010104011a7069643d34392073746174653d426c6f636b65644f6e52656376026202011c010301010401127069643d35312073746174653d5265616479026602011f010401010401157069643d35332073746174653d496e616374697665&026a0201020100
 shell>
 	set_value 
 # [UIGW] stats audit=0 seq=21 heap=18824/65536
-# term: get status=0 n=1 total=4
-# term: get status=0 n=1 total=5
-   	Processes    	Processes    	Processes  pid=49 state=4  	Processes  pid=51 state=1  	Processes   pid=53 state=0  !	Processes 
-# [UIGW] stats audit=0 seq=33 heap=18824/65536
+# term: get status=0 n=2 total=5
 # term: get status=0 n=1 total=6
 # shell: ps n=3
   pid=49 state=BlockedOnRecv
@@ -230,11 +227,13 @@ shell>
   pid=53 state=Inactive
 # shell: ps-frame n=3 bytes=136 hex=00030101040104010111010e5669466173744f73204775657374012901030203040102010104011a7069643d34392073746174653d426c6f636b65644f6e52656376026202011c010301010401127069643d35312073746174653d5265616479026602011f010401010401157069643d35332073746174653d496e616374697665026a0201020100
 shell>
+   	Processes    	Processes    	Processes  pid=49 state=4  	Processes  pid=51 state=1  	Processes   pid=53 state=0  !	Processes 
+# [UIGW] stats audit=0 seq=33 heap=18824/65536
 # term: get status=0 n=1 total=7
 # term: get status=0 n=1 total=8
-# term: get status=0 n=1 total=9
  "  #	Processes  $  %	Processes  &  '	Processes  (pid=49 state=4  )	Processes  *pid=51 state=5  +	Processes  ,pid=53 state=0  -	Processes 
 # [UIGW] stats audit=0 seq=45 heap=18824/65536
+# term: get status=0 n=1 total=9
 # shell: ps n=3
   pid=49 state=BlockedOnRecv
   pid=51 state=Ready
@@ -246,14 +245,13 @@ shell>
 # term: get status=0 n=1 total=10
 # term: get status=0 n=1 total=11
 # term: get status=0 n=1 total=12
+ :  ;	Processes  <  =	Processes  >  ?	Processes  @pid=49 state=4  A	Processes   Bpid=51 state=5  C	Processes!  Dpid=53 state=0  E	Processes" 
+# [UIGW] stats audit=0 seq=69 heap=18824/65536
 # shell: ps n=3
   pid=49 state=BlockedOnRecv
   pid=51 state=Ready
   pid=53 state=Inactive
-# shell: ps-frame n=3 bytes=136 hex=00030101040104010111010e5669466173744f73204775657374012901030203040102010104011a7069643d34392073746174653d426c6f636b65644f6e52656376026202011c010301010401127069643d35312073746174653d5265616479026602011f010401010401157069643d35332073746174653d496e616374697665026a0201020100# term: idle tick=112 ticks=100 polls=1376 get_reqs=13 recv_timeouts=42 turns=709
-
- :  ;	Processes  <  =	Processes  >  ?	Processes  @pid=49 state=4  A	Processes   Bpid=51 state=5  C	Processes!  Dpid=53 state=0  E	Processes" 
-# [UIGW] stats audit=0 seq=69 heap=18824/65536
+# shell: ps-frame n=3 bytes=136 hex=00030101040104010111010e5669466173744f73204775657374012901030203040102010104011a7069643d34392073746174653d426c6f636b65644f6e52656376026202011c010301010401127069643d35312073746174653d5265616479026602011f010401010401157069643d35332073746174653d496e616374697665026a0201020100
 shell>
  F  G	Processes#  H  I	Processes$  J  K	Processes%  Lpid=49 state=4  M	Processes&  Npid=51 state=1  O	Processes'  Ppid=53 state=0  Q	Processes( 
 # [UIGW] stats audit=0 seq=81 heap=18824/65536
@@ -268,6 +266,7 @@ shell>
  R  S	Processes)  T  U	Processes*  V  W	Processes+  Xpid=49 state=4  Y	Processes,  Zpid=51 state=5  [	Processes-  \ pid=53 state=0  ]	Processes . 
 # [UIGW] stats audit=0 seq=93 heap=18824/65536
 shell>
+# term: idle tick=109 ticks=100 polls=1716 get_reqs=15 recv_timeouts=52 turns=884
  ^  _	Processes /  `  a	Processes 0  b   c	Processes1  d!pid=49 state=4  e	Processes!2  f"pid=51 state=1  g	Processes!"3  h#pid=53 state=0  i	Processes!"#4 
 # [UIGW] stats audit=0 seq=105 heap=18824/65536
  j!  k	Processes"#5  l"  m	Processes#6  n#  o	Processes7  p$pid=49 state=4  q	Processes$8  r%pid=51 state=5  s	Processes$%9  t&pid=53 state=0  u	Processes$%&: 
@@ -276,7 +275,6 @@ shell>
 # [UIGW] ws accept slot=0 handle=8 clients=1
 # [UIGW] ws hello slot=0 actor=remote id=1 client=6
 # [UIGW] ws close slot=0 handle=8 reason=close clients=0
-# term: idle tick=212 ticks=100 polls=384 get_reqs=3 recv_timeouts=50 turns=217
 # term: get status=0 n=1 total=16
 # term: get status=0 n=1 total=17
 # term: get status=0 n=1 total=18
@@ -285,16 +283,16 @@ shell>
 # shell: exit code=0
 # sys: nr=14 err=0 value=0 tcb=51 state=Inactive src=core
 # u-mode exit: code=0 faultkind=Exit{0} tcb=51 state=Inactive
-# preempt: u_timer=93 preempt_u_count=0 switch=0 ret=0 refuse=0
-# smp: u_harts=1 switch=0 u_timer=93 preempt=0 ret=0 refuse=0 next=-1
+# preempt: u_timer=75 preempt_u_count=0 switch=0 ret=0 refuse=0
+# smp: u_harts=1 switch=0 u_timer=75 preempt=0 ret=0 refuse=0 next=-1
 # perhart: base=0x803c4e80 stride=128 bytes=40320
 # tlb: remote=0 shootdowns=0 targets=0 tlb_shootdown_acks=0 timeouts=0 busy=0
 # proc: recv exit pid=51 code=0
-# product halt: shell_exit=0 fault_seen=1 events=7 ps_replies=23 ps_n=3 kill_suspend=0 proc_up=1 rx_windows=1600 rx_irqs=0 rx_bytes=0 rx_late=0 ring_used=0 ring_head=0 ring_tail=0 ring_ok=1
+# product halt: shell_exit=0 fault_seen=1 events=7 ps_replies=21 ps_n=3 kill_suspend=0 proc_up=1 rx_windows=1652 rx_irqs=0 rx_bytes=0 rx_late=0 ring_used=0 ring_head=0 ring_tail=0 ring_ok=1
 # product halt net: u-mode_exit=-1 device=1 ran=1
-# irq drivers: windows=119 irq_wakes=119 deadlines=0 handlers=2 line=33 delivered=60 acked=60 enabled=1
+# irq drivers: windows=211 irq_wakes=211 deadlines=0 handlers=2 line=33 delivered=60 acked=60 enabled=1
 # uart: rx_epoch=0 notifications=0 notify_wakes=0 notify_pending=0 notify_err=0
-# irq rows: n=2 plic_traps=145 plic_claims=145 plic_unexpected=137 plic_last=34 | line=33 delivered=60 acked=60 core_en=1 plic_en=1 | line=34 delivered=77 acked=76 core_en=0 plic_en=0
+# irq rows: n=2 plic_traps=233 plic_claims=233 plic_unexpected=225 plic_last=34 | line=33 delivered=60 acked=60 core_en=1 plic_en=1 | line=34 delivered=165 acked=165 core_en=1 plic_en=1
 # product halt fs: u-mode_exit=-1 device=1 ran=1
 # product halt ns: u-mode_exit=-1 ran=1
 # product halt term: u-mode_exit=-1 ran=1 slot=6 max=12

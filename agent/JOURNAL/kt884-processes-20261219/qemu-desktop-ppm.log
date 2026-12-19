@@ -21,4 +21,4 @@ ok 20 - desktop_ppm: status bar có nền COLOR_STATUS_BG
 ok 21 - desktop_ppm: status bar có chữ trạng thái (1644 px)
 ok 22 - desktop_ppm: lề ngoài panel là nền BG sạch
 ok 23 - desktop_ppm: khe giữa hai panel trên là nền BG sạch
-# desktop_ppm: 23 kiểm, 0 đỏ — /tmp/kt884-final/processes.ppm
+# desktop_ppm: 23 kiểm, 0 đỏ — /tmp/kt884-clean/processes.ppm

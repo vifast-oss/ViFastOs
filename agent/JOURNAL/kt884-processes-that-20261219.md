@@ -2,7 +2,8 @@
 
 Ngày: 2026-12-19. Nhánh `task/kt884`, worktree `/Users/mps/dvchd/wt-kt884`.
 Commits: `fd45213c` (nguồn + host-test), `b14e8f22` (merge main 540c58bf), `96400381`
-(merge main f4aa52ad — R1 `build.rs` 1410 dòng), **+ commit cuối** (ICF/trần trang + harness + bằng chứng).
+(merge main f4aa52ad — R1 `build.rs` 1410 dòng), `ce3cf5ef` (phương án A: ICF + trần 96/96 +
+harness + bằng chứng) + commit bằng chứng cây sạch (QEMU 15/15, `dirty=0`, rev `ce3cf5ef`).
 
 ## 1. Kết quả
 
@@ -121,9 +122,12 @@ tham chiếu (đã chốt với lead: không đụng KT-846). **Không** nới `
 
 ## 7. QEMU evidence (1 boot `product-desktop`, 0 relay)
 
-Lệnh (cây sạch sau merge f4aa52ad): `KT884_SKIP_BUILD=1 KT884_LOGDIR=/tmp/kt884-final bash test/boot/kt884-processes.sh`
+Lệnh (cây sạch rev `ce3cf5ef`, sau `cargo fmt` + commit; ảnh build `# build: algo=kt134-v6
+inputs=5104d9cca8b51fe3 dirty=0`):
+`KT884_SKIP_BUILD=1 KT884_LOGDIR=/tmp/kt884-clean bash test/boot/kt884-processes.sh`
 → `15/15 ca xanh` (`qemu-tap.txt`). Log: `qemu-serial.log`, `qemu-watch.txt`, `qemu-snap1.txt`,
-`qemu-snap2.txt`, `qemu-desktop-ppm.log`.
+`qemu-snap2.txt`, `qemu-desktop-ppm.log`, `build-desktop-clean.log`. (Trước đó chạy cây làm việc
+dirty=1 cũng 15/15 — `/tmp/kt884-final`.)
 
 Trích output (nguyên văn):
 ```
@@ -138,6 +142,7 @@ ok 12 - heap desktop: 18824/65536 (< 60000, cap 65536 không nới)
 ok 14 - 0 parse ps: nguồn termsrv/uigw + ELF termsrv_desktop không chứa 'ps n='/'# shell: ps'
 ok 15 - halt: shell_exit=0 (thoát sạch sau refresh Processes)
 ```
+- Build identity trên serial: `# build: algo=kt134-v6 inputs=5104d9cca8b51fe3 dirty=0` (rev `ce3cf5ef`).
 - Nguồn thật: boot `# product term: proc ps ep=33 reply=34 caps=1`; `shell: ps n=3` (pid 49/51/53)
   trùng tập pid panel; state thực tế: 49=4 (`BlockedOnRecv`), 51=1↔5 (`Ready`↔`BlockedOnReply`),
   53=0 (`Inactive`). WS `PROCCHANGE` 24 lần (8 lượt đổi state × 3 item được dựng lại), seq tới 117;
