@@ -93,23 +93,26 @@ Mở trong quãng thấp điểm còn lại (20:44–20:52 UTC); nhật ký [`..
 
 Kế hoạch đầy đủ: [`../agent/JOURNAL/v0.1-ke-hoach-20261219.md`](../agent/JOURNAL/v0.1-ke-hoach-20261219.md)
 (bản **v0.1.3**; `D2-395`). Sổ task: [`../agent/QUEUE.md`](../agent/QUEUE.md) (**41 task v0.1**
-`KT-855..KT-892`, gồm `865b/866b/880b`: 24 DONE, 0 READY, 1 REVIEW, 16 BLOCKED; toàn sổ 134 hàng —
-116 DONE, 0 READY, 1 REVIEW, 17 BLOCKED gồm `KT-732`); nhu cầu kernel:
+`KT-855..KT-892`, gồm `865b/866b/880b`: 25 DONE, 1 READY (`KT-888`), 0 REVIEW, 15 BLOCKED; toàn sổ 134 hàng —
+117 DONE, 1 READY, 0 REVIEW, 16 BLOCKED gồm `KT-732`); nhu cầu kernel:
 [`../agent/DEMAND.md`](../agent/DEMAND.md) (`DM-18`/`DM-19`/`DM-20`/`DM-21b`/`DM-21`); quyết định:
 [`../agent/DECISIONS.md`](../agent/DECISIONS.md). **Kế hoạch chỉ tính theo mốc, không dùng lịch/tuần/ngày.**
-**Tiến độ 2026-12-19 (`D2-395`):** **M0 ĐẠT** — baseline `KT-855`, ADR `KT-877`, threat model `KT-864`,
+**Tiến độ 2026-12-20 (`D2-395`):** **M0 ĐẠT** — baseline `KT-855`, ADR `KT-877`, threat model `KT-864`,
 bridge `KT-869`, spike `KT-878` (stock không lắp → hướng A), Web generic `KT-860`, `KT-856` DONE.
 T2 Đợt 0 **118/118 PASS `@94808892`**; **nightly --core 3/3 PASS `@38b54684`**; **nightly --soak 7/7 PASS
 `@ad1de18e`** (cùng `inputs=1da7be5802df77dc`). **8 task đã DONE** (`KT-858`, `KT-866`, `KT-871`, `KT-879`,
 `KT-881`, `KT-882`, `KT-884`, `KT-885`), `KT-861` READY, **M1 ĐẠT**. **`KT-887` DONE — NO-GO `DM-21` nguyên
 trạng**: CNode/object/ELF/gate không chặn; blocker duy nhất là **stack boot 64 KiB** (55.696/65.536 B;
 +13×768=9.984 B > 9.840 B dư khi cap 160); ELF 88 PT_LOAD + 7 stack + 1 IPC = **96/96**, `.rodata` còn
-còn **89 B**. **`D2-395` chọn `A2→A1`**: `KT-891` DONE (A2 khả thi; A1 phá envelope) → `KT-892` REVIEW (`DM-21b`:
-bỏ 13 bản sao by-value `InitPages`/`LoadedInit`/`Task` + `Detached` khỏi stack boot, hoặc A1 nâng stack
-64→128 KiB) → `KT-888` BLOCKED (`DM-21`: profile-gated `96 → 160 [TK]`, giữ `product-all`). B/C/D/E
-không phải hướng chính. `.rodata` 89 B ⇒ **đóng băng `termsrv`**; `KT-863` tạm BLOCKED chờ `KT-891`
-xác nhận 0 byte delta; `KT-890` worktree riêng, 0 đổi ELF; `KT-889` sau `KT-888`; `KT-867` TLS ngoài
-ELF; `KT-865`/`KT-866b`/`KT-870`/`KT-883`/`KT-886` chờ `KT-888`; `KT-880` chờ `KT-889`.
+còn **89 B**. **`D2-395` chọn `A2→A1`**: `KT-891` DONE (A2 khả thi; A1 phá envelope) → **`KT-892` DONE**
+(A2: stack đỉnh @160 tạm **28.312 B** ≤49.152, biên tới guard 37.224 B; 0 đổi `smp.rs`/asm/linker;
+0 byte termsrv; `product-all` 80/80, `product-smp` 56/56; T2 118/118 `@d60e0e3c` + nightly core 3/3
+`@c0ebaaa0`, inputs `58372a0efb54c6d3`) → **`KT-888` READY** (`DM-21`: profile-gated `96 → 160 [TK]`,
+giữ `product-all` 96). B/C/D/E không phải hướng chính. `.rodata` 89 B ⇒ **đóng băng `termsrv`**;
+`KT-863` DONE (leak-slope 0 B, 0 byte delta); `KT-890` DONE (tách `termsrv_qemu/`, ELF size/ABI/trang
+giữ, sha đổi do thứ tự module/line); `KT-861` DONE (Web parity 17/17; nợ Terminal run/modal → KT-888);
+`KT-889` sau `KT-888`; `KT-867` TLS ngoài ELF; `KT-865`/`KT-866b`/`KT-870`/`KT-883`/`KT-886` chờ
+`KT-888`; `KT-880` chờ `KT-889`.
 
 **Mục tiêu sản phẩm:** bản dùng được cho một người dùng trên QEMU — Web + Native + Agent trên cùng cây
 ngữ nghĩa, **gõ tiếng Việt tối thiểu (ViFastKey Telex/VNI) trong Terminal/Editor/native TextField**,
@@ -120,7 +123,7 @@ multiuser/installer/OTA, audio/USB, hay ViScript runtime trong guest.
 **Đánh giá nền:** lõi kernel/test là code thật; nhưng đường Web host relay/console-parse, `DemoWorkspace`/
 fixture, app in-process, window hard-code, native chưa generic, IME chưa nối UI, trần trang 96/96 + stack boot 64 KiB và
 nhiều giới hạn cố định là giàn giáo. Web renderer đã generic (`KT-860`); heap desktop đã free-list
-(`KT-862`); Processes đã có code (`KT-884`, REVIEW); checker kiến trúc đã có code (`KT-881`, REVIEW).
+(`KT-862`); Processes thật (`KT-884` DONE); checker kiến trúc (`KT-881` DONE).
 v0.1 phải vừa hoàn thiện năng lực, vừa **chốt kiến trúc nền + input**, vừa **cấm đường demo trong sản phẩm**.
 
 **Các mốc (M0–M4 cho v0.1, M5 hậu phát hành):**
@@ -135,7 +138,7 @@ v0.1 phải vừa hoàn thiện năng lực, vừa **chốt kiến trúc nền +
 3. **M2 — Tin cậy:** RNG ảnh sản phẩm (`KT-882`, DM-19); auth core + WS auth transport (`KT-865`/`KT-865b`);
    một cổng policy + audit đủ + fail-closed (`KT-866`); head/anchor/verifier (`KT-866b`); TLS edge +
    loopback (`KT-867`, **TLS ngoài ELF**); mạng RTO/retransmit (`KT-868` DONE, nợ TX-data/linger).
-   **Tiền đề trang**: `KT-891` → `KT-892` (`DM-21b`) → `KT-888` (`DM-21`); ratchet **≤ 115/160 [TK]**.
+   **Tiền đề trang**: `KT-891` DONE → `KT-892` DONE (`DM-21b`) → `KT-888` READY (`DM-21`); ratchet **≤ 115/160 [TK]**.
 4. **M3 — App platform & Input:** app bridge user-space (`KT-869` DONE) → gateway scoped patch (`KT-870`);
    rig app CNode riêng (`KT-886`, DM-20); SDK Rust Elm-style (`KT-871`); app ngoài mẫu (`KT-872`);
    native renderer generic (`KT-883`); engine ViFastKey (`KT-885` → vendor/pin + đo ELF thật `KT-889`);
