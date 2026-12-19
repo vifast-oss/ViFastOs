@@ -39,6 +39,19 @@ fn describe(ev: &Event) -> String {
             actor,
             summary,
         } => format!("confirm ticket={ticket} actor={actor:?} summary={summary}"),
+        // **`KT-879`** — input/IME: chỉ in loại sự kiện, **không** in nội dung phím/preedit/commit.
+        Event::Input(ie) => {
+            let kind = match ie {
+                vifast_ui_proto::InputEvent::Focus { .. } => "focus",
+                vifast_ui_proto::InputEvent::Blur { .. } => "blur",
+                vifast_ui_proto::InputEvent::Preedit { .. } => "preedit",
+                vifast_ui_proto::InputEvent::PreeditClear { .. } => "preedit_clear",
+                vifast_ui_proto::InputEvent::Commit { .. } => "commit",
+                vifast_ui_proto::InputEvent::Replace { .. } => "replace",
+                vifast_ui_proto::InputEvent::PassThrough { .. } => "pass_through",
+            };
+            format!("input {kind}")
+        }
     }
 }
 

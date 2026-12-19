@@ -12,7 +12,9 @@ extern crate alloc;
 
 pub mod codec;
 pub mod frame;
+pub mod input;
 pub mod msg;
 
 pub use codec::DecodeError;
+pub use input::*;
 pub use msg::*;
