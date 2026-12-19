@@ -204,7 +204,15 @@ pub extern "C" fn _start() -> ! {
             yield_cpu();
         }
         // ---------------------------------------------------------- yêu cầu shell (wait/kill)
-        let (err, info, mr) = recv(ep::PROC_U64);
+        // **KT-858** — cũng chờ **có hạn** khi backend có `RecvTimeout`: `recv` vô hạn ở đây
+        // từng làm `procsrv` không quay lại `FAULT` khi fault `Exit` tới trong lúc đang chờ
+        // lệnh shell (T2: `ktest-proc` mất `# proc: exit recv ... captured=1`). Hạn 20 ms giữ
+        // nhịp poll nhỏ, không busy-loop; backend cũ giữ `recv` như trước.
+        let (err, info, mr) = if vifast_user_abi::HAS_RECV_TIMEOUT {
+            recv_timeout(ep::PROC_U64, PROC_POLL_NS)
+        } else {
+            recv(ep::PROC_U64)
+        };
         if err == 0 {
             let label = info & 0xFFFFF;
             let pid = mr[0];
