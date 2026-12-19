@@ -13,7 +13,8 @@ Phạm vi: kernel core + platform riscv64 + test host; **KHÔNG** sửa `spec/`,
 - [x] Host tests đỏ-trước → xanh; façade/logic/sim tests xanh; fmt/clippy/rules xanh;
       3 arch `cargo check` xanh (theo package kbin từng arch).
 - [x] Platform riscv: trả `Timeout` 16 ở `apply_ipc_return`; timer 100 Hz quét deadline;
-      `wfi` ở vòng chờ RX/IRQ/rảnh; phát IPI `Wake` khi `with_machine` thả BKL còn mail chéo hart.
+      `wfi` ở vòng chờ RX/IRQ/rảnh; thức bằng timer 100 Hz (root review đã bỏ IPI `Wake` trực tiếp
+      trong arch vì `check-wake-paths` cấm kênh wake riêng — xem ghi chú cuối).
 - [ ] **NỢ**: chưa chạy QEMU boot (kể cả SMP idle/wake bắt buộc của D2-389); chưa đo CPU idle;
       chưa có test U-mode thực gọi `RecvTimeout` (thuộc KT-858).
 
@@ -56,9 +57,11 @@ Phạm vi: kernel core + platform riscv64 + test host; **KHÔNG** sửa `spec/`,
   còn việc thì giữ quay ngắn như cũ. Mỗi lần thức kiểm lại runnable; UART IRQ/timer/IPI đánh thức.
 - `proc_irq::wait_window` (chờ ngắt thiết bị) và vòng rảnh `run_hart` (hart không giữ tác vụ)
   dùng `wfi`; đều đã bật `SIE` + timer/IPI trước đó.
-- `core_bridge::with_machine`: sau khi thả BKL, nếu `Machine::pending_mail_mask() != 0` thì phát
-  `ipi::post(h, IpiKind::Wake)` tới từng hart khác có thư core ⇒ hart đang `wfi` dậy
-  `process_mail`/`dispatch`. Dùng chuông IPI tầng 1 đã có (coalesce theo kind).
+- `core_bridge::with_machine`: **không** phát IPI `Wake` trực tiếp từ arch. Bản đầu của KT-857
+  có phát `IpiKind::Wake` khi còn thư core chéo hart, nhưng `check-wake-paths --strict` báo
+  `E_ARCH_WAKE`/`E_ARCH_DOORBELL` (arch tự tạo kênh wake riêng). Hart đang `wfi` thức bằng timer
+  100 Hz (và các IPI shootdown đã có), rồi vòng ngoài `process_mail`/`dispatch` xử lý thư; không mất
+  wake, trễ tối đa một tick. Root review đã bỏ khối này và `pending_mail_mask` để giữ đúng luật N7.
 - **Chưa** đổi `wait_drain` của hart giữ procsrv (`IDLE_WAIT_TICKS` 1 ms vẫn quay) — để lại đo/tối
   ưu ở KT-858; chưa đổi `park_forever`.
 
@@ -133,8 +136,8 @@ Lưu ý: `cargo check --workspace --target aarch64-unknown-none` không dùng đ
 ## Rủi ro / nợ mở
 
 1. **QEMU + SMP idle/wake**: chưa boot ảnh nào sau sửa; chưa chứng minh `wfi` không treo vòng
-   RX/IRQ, chưa chứng minh IPI `Wake` mới không gây storm/coalesce lệch, chưa đo CPU idle
-   (ngưỡng `<30%` thuộc KT-858). Root cần T2 + harness `dm18-idle.sh`.
+   RX/IRQ, chưa đo CPU idle (ngưỡng `<30%` thuộc KT-858). Root cần T2 + harness `dm18-idle.sh`;
+   wake chéo hart dựa vào timer 100 Hz sau khi bỏ IPI `Wake` trực tiếp trong arch.
 2. `proc_rt.rs` còn **13 dòng** tới trần R1 1500 — thêm code vào đây phải tách tệp.
 3. `wait_window` giờ `wfi` vô điều kiện: chỉ an toàn khi `timer::init` đã bật `STIE` và external
    gate bật `SIE`; mọi call-site hiện tại (product/run_device_srv_irq) đều thoả, nhưng test QEMU

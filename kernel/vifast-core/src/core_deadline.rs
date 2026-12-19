@@ -59,19 +59,6 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         false
     }
 
-    /// **KT-857** — bitmask các hart đang có `MailboxMsg` chờ trong hộp thư core (`home != me`
-    /// sau một `wake_from`). Nền tảng gửi IPI `Wake` đã có tới các hart này để đánh thức hart
-    /// đang `wfi` (không mất wake; chuông tầng 1 coalesce theo kind).
-    pub fn pending_mail_mask(&self) -> u64 {
-        let mut mask = 0u64;
-        for h in 0..self.n_harts {
-            if !self.harts[h].mail.is_empty() {
-                mask |= 1u64 << h;
-            }
-        }
-        mask
-    }
-
     /// **KT-857** — quét **mọi** TCB sống có `deadline_ns != 0` và `deadline_ns <= now_ns`:
     ///
     /// 1. gỡ waiter khỏi Endpoint/Notification/WaitAddr (`unlink_tcb_queues`, O(1));
