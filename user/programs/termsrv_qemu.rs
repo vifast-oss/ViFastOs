@@ -2588,6 +2588,7 @@ fn rt_main() -> ! {
     // (10 s) để harness `dm18-idle.sh` đo trực tiếp thay vì suy từ ring trace.
     #[cfg(desktop_gpu)]
     let mut polls = 0u64;
+    #[cfg(desktop_gpu)]
     let mut recv_timeouts = 0u64;
     #[cfg(desktop_gpu)]
     let mut idle_next_tick = 0u64;
@@ -2787,7 +2788,10 @@ fn rt_main() -> ! {
         if r[0] != 0 {
             if r[0] == 16 {
                 // `Timeout` — nhịp tick có hạn; vòng kế vét ring/bàn phím rồi chờ tiếp.
-                recv_timeouts += 1;
+                #[cfg(desktop_gpu)]
+                {
+                    recv_timeouts += 1;
+                }
             } else {
                 errors += 1;
                 if errors <= 4 {
@@ -2803,8 +2807,7 @@ fn rt_main() -> ! {
             // đang chờ reply); đếm để thấy nếu có.
             errors += 1;
             let caps = read_received_caps();
-            for i in 0..caps.count {
-                let slot = caps.slots[i];
+            for &slot in caps.slots.iter().take(caps.count) {
                 let _ = syscall7(
                     SYS_CALL,
                     SLOT_CSPACE,
