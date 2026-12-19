@@ -1,0 +1,18 @@
+TAP version 13
+ok 1 kernel gán BAR gpu+bàn phím (desktop gpu=open input=open)
+ok 2 termsrv desktop tự báo cáo desktop=1 (U-mode mở được GPU+bàn phím)
+ok 3 phím đồ hoạ sendkey echo term-ok tới shell (qua termsrv term.get)
+ok 4 shell ls qua phím đồ hoạ trả lời danh sách FS
+ok 5 danh sách FS chứa tệp đã seed (hello.txt)
+ok 6 KT-830: Tab đổi focus sang panel Files (UiAction)
+ok 7 KT-830: Down chọn mục 1 trong panel Files
+ok 8 KT-830: Ret mở Confirm cho mục đã chọn
+ok 9 KT-830: Ret lần hai chấp nhận Confirm
+ok 10 screendump PPM đạt kiểm cấu trúc desktop_ppm.py (bảng màu UI đóng, 3 panel, focus, mực chữ)
+ok 11 kernel báo gpu=nodev input=nodev khi vắng thiết bị
+ok 12 termsrv rút về serial-only có tên (desktop=0)
+ok 13 không giả báo desktop=1 khi vắng thiết bị
+ok 14 shell vẫn chạy và trả lời lệnh qua UART khi vắng thiết bị đồ hoạ
+ok 15 boot âm hoàn tất trong trần thời gian (không treo)
+1..15
+# desktop.sh: 15/15 ca xanh — PPM: /tmp/kt882-desktop-mod/desktop.ppm

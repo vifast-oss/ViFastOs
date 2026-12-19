@@ -156,6 +156,11 @@ const WATCH: &[&str] = &[
     "../../lib/vifast-idl/src/generated.rs",
     // **`KT-423j`** — `rng_qemu.elf` (driver `virtio-rng` U-mode + cổng chất lượng entropy).
     "../../user/programs/rng_qemu.rs",
+    // **`KT-882`** (`DM-19`) — `termsrv_desktop.elf` link `vifast-rngsrv` (`user/rngsrv`):
+    // thiếu watch ⇒ sửa driver không dựng lại ELF (khuôn KT-765).
+    "../../user/rngsrv/src/lib.rs",
+    "../../user/rngsrv/src/dev.rs",
+    "../../user/rngsrv/src/wire.rs",
     // **`KT-424`** (`D2-274` R4) — `ns_layout.rs`: **bảng tên → ô cspace** dùng chung kernel ↔
     // U-mode (mọi chương trình `#[path]`-include đúng tệp này) ⇒ sửa bảng phải dựng lại ELF.
     "../vifast-plat-common/src/ns_layout.rs",
@@ -200,6 +205,7 @@ const WATCH: &[&str] = &[
     // **`KT-825`** (`DM-02`) — `termsrv_qemu.elf` (tiến trình U-mode thứ 7, ô 6) + lõi
     // `vifast-termsrv` (`KT-814`) mà nó link: sửa nguồn ⇒ dựng lại ELF.
     "../../user/programs/termsrv_qemu.rs",
+    "../../user/programs/termsrv_rng.rs",
     "../../user/termsrv/src/lib.rs",
     // **`KT-741`** — `fsbridge.elf` + lõi `vifast-gateway-core` + forwarder shell.
     "../../user/programs/fsbridge_qemu.rs",

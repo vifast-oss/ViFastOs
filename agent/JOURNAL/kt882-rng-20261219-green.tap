@@ -1,0 +1,21 @@
+TAP version 13
+ok 1 kernel gán BAR virtio-rng (desktop rng=open)
+ok 2 ca dương KHÔNG báo no device
+ok 3 evidence RNG U-mode đạt ngưỡng (bytes≥1024, distinct≥16, 0<χ²<400, ok=1)
+ok 4 thiết bị virtio-rng ở DRIVER_OK, 0 lỗi MMIO/DMA (device=… status=0x0f)
+ok 5 termsrv desktop vẫn lên (desktop=1) khi có RNG
+ok 6 gateway khởi động và in heap ready (vẫn trong 64 KiB)
+ok 7 boot tới shell (máy chủ term.vidl + desktop sống)
+ok 8 ca dương không có PANIC
+ok 9 boot dương hoàn tất trong trần thời gian
+ok 10 kernel vẫn gán BAR gpu+bàn phím trên ca âm RNG
+ok 11 kernel báo rng=nodev khi vắng thiết bị
+ok 12 U-mode báo no device có tên (fail-closed, không fallback)
+ok 13 VẮNG thiết bị: 0 dòng evidence bytes=
+ok 14 VẮNG thiết bị: 0 dòng evidence device=
+ok 15 desktop vẫn lên khi vắng RNG (auth sẽ từ chối mint — fail-closed)
+ok 16 shell vẫn chạy khi vắng RNG
+ok 17 ca âm không có PANIC
+ok 18 boot âm hoàn tất trong trần thời gian (không treo)
+1..18
+# desktop-rng.sh: 18/18 ca xanh — log: /tmp/kt882-green-mod
