@@ -8,15 +8,16 @@
 ## Kế hoạch v0.1 — Agent-Native OS dùng được (`D2-387`/`D2-390`, chốt 2026-12-19)
 
 Kế hoạch đầy đủ: [`../agent/JOURNAL/v0.1-ke-hoach-20261219.md`](../agent/JOURNAL/v0.1-ke-hoach-20261219.md).
-**27 task mới** (`KT-855..KT-881`): **5 READY, 14 BLOCKED mới, 2 REVIEW**; `KT-732` vẫn BLOCKED
-(tổng 15 BLOCKED); **98 DONE** (KT-855, KT-856, KT-860, KT-864, KT-877, KT-878 DONE; KT-862, KT-868 REVIEW — xem `D2-391`). Kế hoạch tính theo
+**27 task mới** (`KT-855..KT-881`): **5 READY, 13 BLOCKED mới, 2 REVIEW**; `KT-732` vẫn BLOCKED
+(tổng 14 BLOCKED); **99 DONE** (KT-855, KT-856, KT-860, KT-864, KT-869, KT-877, KT-878 DONE; KT-862, KT-868 REVIEW — xem `D2-391`). Kế hoạch tính theo
 **mốc** M0–M5, không có lịch/tuần; cột Ngân sách chỉ là trần task
 ≤3 h theo `AGENTS.md`. `KT-856` DONE: mở `RecvTimeout` 16 (17 `WaitTimeout` chưa mở), spec/generator/golden
 và fixtures xanh; `KT-857` READY, `KT-858` chờ `KT-857`. `KT-877` DONE (ADR kiến trúc/input) ⇒ `KT-869`
-READY; `KT-855` DONE (baseline; ảnh `product-desktop`, Local native) ⇒ `KT-859` READY; `KT-864` DONE
+DONE (app bridge design user-space, chưa sửa spec) ⇒ `KT-879` READY; `KT-870` còn chờ `KT-863`.
+`KT-855` DONE (baseline; ảnh `product-desktop`, Local native) ⇒ `KT-859` READY; `KT-864` DONE
 (threat model/auth design) ⇒ `KT-865`/`KT-866` READY (KT-865 cần quyết định RNG trước khi cài token);
 `KT-878` DONE (spike ViFastKey: stock +47 trang, heap ≥112 KiB, **không lắp**; chờ hướng upstream A/B/C
-cho KT-880); `KT-879` vẫn chờ `KT-869`; các task khác BLOCKED theo phụ thuộc kỹ thuật;
+cho KT-880); các task khác BLOCKED theo phụ thuộc kỹ thuật;
 lead điều phối theo mốc.
 
 | ID | Task | Phụ thuộc | Ngân sách | Trạng thái | Tiêu chí xong (DoD) |
@@ -35,7 +36,7 @@ lead điều phối theo mốc.
 | KT-866 | **P0** **v0.1-11**: một cổng policy + audit đầy đủ (Local save, resize accepted) + head/checkpoint ngoài + verifier | KT-864 | 3 h | READY | Mọi action ghi có audit; cắt đuôi bị phát hiện; format tương thích; test tấn công + verify qua CLI |
 | KT-867 | **P1** **v0.1-12**: TLS edge host proxy + loopback guard; tài liệu mô hình tin cậy | KT-865 | 2 h | BLOCKED | HTTPS/WSS edge; non-loopback không TLS/token bị chặn; guest vẫn enforce token; không thêm TLS stack guest |
 | KT-868 | **P1** **v0.1-13**: mạng: RTO/retransmit, accept queue/handshake, test packet-loss/abort | — | 3 h | REVIEW | Code đã merge (`43bd1488`); vifast-net 184/184, netsrv 64/64; SYN+ACK/FIN RTO, reset tuple; chưa TX-data RTO/linger close (ghi nợ); chờ QEMU net-listen/guest-ws + T2 để chốt; giữ nguyên MAX_SESSIONS/LISTENERS/ACCEPT_QUEUE/SYN_BACKLOG |
-| KT-869 | **P1** **v0.1-14**: App bridge design: scoped subtree, manifest/lifecycle/quota, text input/IME; `.vidl` hay user-space; test red-first | KT-877 | 2 h | READY | ADR + test plan; nếu `.vidl` mới thì trình duyệt spec riêng; threat model cross-app; không code |
+| KT-869 | **P1** **v0.1-14**: App bridge design: scoped subtree, manifest/lifecycle/quota, text input/IME; `.vidl` hay user-space; test red-first | KT-877 | 2 h | DONE | DONE 2026-12-19: ADR + threat model + test plan red-first tại `agent/JOURNAL/kt869-app-bridge-design-20261219.md`; chốt **user-space protocol** (`vifast-ui-proto::appbr`), scoped subtree/manifest/lifecycle/quota, `Actor::App(u32)` tag 3, IME boundary; 0 code/0 `spec/`; mở KT-879 và nợ CSpace app cho KT-872 |
 | KT-870 | **P1** **v0.1-15**: Gateway nhận patch trong subtree + lifecycle + tự gỡ khi app chết | KT-869, KT-863 | 3 h | BLOCKED | Test cross-subtree/Confirm bị chặn; app chết gỡ subtree; gateway không panic; 0 kernel |
 | KT-871 | **P1** **v0.1-16**: SDK Rust Elm-style (`vifast-ui-elm`), keyed diff NodeId ổn định; test host | KT-869 | 3 h | BLOCKED | Crates + host test diff/identity; không gửi Snapshot toàn cây mỗi frame; tài liệu API ngắn |
 | KT-872 | **P1** **v0.1-17**: app ngoài mẫu (process riêng) dùng bridge+SDK; đo page/proc/latency; crash isolation | KT-870, KT-871 | 3 h | BLOCKED | Hiển thị Web/Native/Agent; app chết không kéo gateway; số liệu trang/proc/latency; test khôi phục |
@@ -45,7 +46,7 @@ lead điều phối theo mốc.
 | KT-876 | **P2** **v0.1-21**: ViScript Go/No-Go sau phát hành (report, 0 code sản phẩm) | KT-875 | 2 h | BLOCKED | Quyết định host-only hay mở Demand Ticket guest; không chặn v0.1; không sửa OS trước quyết định |
 | KT-877 | **P0** **v0.1-22**: kiến trúc nền & input: bản đồ thật/nháp, ADR service/app/process/input, ranh giới Web↔Native, hợp đồng IME preedit/commit/field, danh sách test kiến trúc; 0 code | — | 3 h | DONE | DONE 2026-12-19: ADR + inventory + test plan tại `agent/JOURNAL/kt877-kien-truc-nen-input-20261219.md` (463 dòng); 0 code/spec; liệt kê đường demo/fixture/host relay/console-parse phải cấm; chốt ViFastKey no_std; một số quyết định chuyển KT-855/KT-869/KT-881 |
 | KT-878 | **P1** **v0.1-23**: spike ViFastKey `vfk-core`/`vi-syllable` `no_std` trong toolchain guest; license/nguồn; conformance + đo code/heap; không tích hợp UI | — | 3 h | DONE | DONE 2026-12-19: no_std 3 arch xanh, conformance 10.404/10.404, nhưng stock +≈47 trang (+192.674 B) và heap lazy 32.124 B cần ≥112 KiB (free-list 64 KiB OOM); không thêm dependency sản phẩm; không sửa upstream; báo cáo `agent/JOURNAL/kt878-vifastkey-spike-20261219.md` + evidence; chờ chọn hướng upstream A/B/C cho KT-880 |
-| KT-879 | **P1** **v0.1-24**: input protocol + raw key: keycode/modifier/focus/field kind; preedit/commit/replace; IME service; spec sửa cần `APPROVED` | KT-877, KT-878, KT-860, KT-869 | 3 h | BLOCKED | `APPROVED` trước sửa spec; raw key không mất; host test protocol; chưa nối Terminal/Editor; 0 kernel |
+| KT-879 | **P1** **v0.1-24**: input protocol + raw key: keycode/modifier/focus/field kind; preedit/commit/replace; IME service; spec sửa cần `APPROVED` | KT-877, KT-878, KT-860, KT-869 | 3 h | READY | `APPROVED` trước sửa spec; raw key không mất; host test protocol; chưa nối Terminal/Editor; 0 kernel |
 | KT-880 | **P1** **v0.1-25**: IME Telex/VNI (ViFastKey no_std) vào Terminal/Editor/native TextField; toggle; password không compose; Web boundary; test phím thật QEMU | KT-879, KT-863, KT-860, KT-869 | 3 h | BLOCKED | Gõ `tiếng Việt` thật; preedit/commit/sửa từ; test conformance + QEMU; không ghi phím; heap không tăng vô hạn |
 | KT-881 | **P1** **v0.1-26**: cổng kiến trúc: cấm DemoWorkspace/fixture/host relay/console parse trên đường sản phẩm; test/checker; gỡ dev bridge khỏi ảnh | KT-877, KT-859 | 3 h | BLOCKED | Test chặn đường demo; ảnh sản phẩm không dùng demo/host parse; dev bridge chỉ ở test; báo cáo ngoại lệ |
 
