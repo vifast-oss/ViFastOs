@@ -103,7 +103,7 @@ use vifast_fssrv::disk::{
     BlkWire, DiskError, IpcBlk, SectorDevice, SectorDisk, WireError, SECTOR_BYTES,
 };
 use vifast_fssrv::ns::{NsClient, NsError, NsReply, NsWire, NsWireError, BLK_NAME};
-use vifast_fssrv::{wire, FsServer};
+use vifast_fssrv::{protect, wire, FsServer};
 use vifast_idl::fs as fsw;
 use vifast_pcidrv::cap::BootCaps;
 use vifast_pcidrv::invoke::{
@@ -941,6 +941,12 @@ fn nvme_mount_and_verify(inv: &mut SysInvoke, blk_cap: u64) -> bool {
     matched && written == payload.len() && flushed
 }
 
+/// **`KT-866`** (`D-10`) — inode hiện tại của `/audit.log` (nếu có) để nhận diện hard-link
+/// alias trên đường legacy shell (ghi/truncate qua alias vẫn bị chặn).
+fn audit_ino(fs: &mut Fs<DiskSlot>) -> Option<u16> {
+    fs.lookup(b"/audit.log", SERVER_UID).ok()
+}
+
 /// Trạng thái giao thức + đường dẫn đang nạp (bố cục y như `proc_fs::FsSvc`).
 struct Svc {
     path: [u8; MAX_PATH],
@@ -1143,6 +1149,12 @@ impl Svc {
         let Some((path, path_len)) = self.take_path() else {
             return self.fail(FsError::Invalid);
         };
+        // **`KT-866`** (`D-10`) — legacy shell **không** có đường ghi/ghi đè `/audit.log`; kênh
+        // audit chỉ append qua `fs.vidl` (`FsServer::write`, rule append-only). Chặn trước khi
+        // `lookup`/`create` để shell cũng không tạo `/audit.log` giả.
+        if protect::is_audit_path(&path[..path_len]) {
+            return self.fail(FsError::NoAccess);
+        }
         let len = core::cmp::min(len, REPLY_BYTES);
         let ino = match fs.lookup(&path[..path_len], SERVER_UID) {
             Ok(ino) => ino,
@@ -1152,6 +1164,10 @@ impl Svc {
             },
             Err(e) => return self.fail(e),
         };
+        // Hard-link alias cùng inode với `/audit.log` cũng bị chặn.
+        if audit_ino(fs) == Some(ino) {
+            return self.fail(FsError::NoAccess);
+        }
         let mut buf = [0u8; REPLY_BYTES];
         let mut i = 0usize;
         while i < len {
@@ -1172,6 +1188,12 @@ impl Svc {
             Ok(ino) => ino,
             Err(e) => return self.fail(e),
         };
+        // **`KT-866`** (`D-10`) — shell không được truncate `/audit.log` (kể cả alias cùng inode).
+        if protect::deny_truncate(
+            protect::is_audit_path(&path[..path_len]) || audit_ino(fs) == Some(ino),
+        ) {
+            return self.fail(FsError::NoAccess);
+        }
         match fs.truncate(ino, size, SERVER_UID) {
             Ok(()) => [ST_OK, 0, 0, 0],
             Err(e) => self.fail(e),
@@ -1209,6 +1231,10 @@ impl Svc {
         let Some((path, path_len)) = self.take_path() else {
             return self.fail(FsError::Invalid);
         };
+        // **`KT-866`** (`D-10`) — không để shell chiếm đường dẫn kênh audit.
+        if protect::deny_mkdir(&path[..path_len]) {
+            return self.fail(FsError::NoAccess);
+        }
         match fs.mkdir(&path[..path_len], SERVER_UID) {
             Ok(_) => [ST_OK, 0, 0, 0],
             Err(e) => self.fail(e),
@@ -1219,6 +1245,10 @@ impl Svc {
         let Some((path, path_len)) = self.take_path() else {
             return self.fail(FsError::Invalid);
         };
+        // **`KT-866`** (`D-10`) — không xoá `/audit.log` từ shell.
+        if protect::deny_unlink(&path[..path_len]) {
+            return self.fail(FsError::NoAccess);
+        }
         match fs.unlink(&path[..path_len], SERVER_UID) {
             Ok(()) => [ST_OK, 0, 0, 0],
             Err(e) => self.fail(e),
@@ -1230,6 +1260,10 @@ impl Svc {
         else {
             return self.fail(FsError::Invalid);
         };
+        // **`KT-866`** (`D-10`) — không đổi tên `/audit.log` (nguồn hoặc đích).
+        if protect::deny_rename(&src[..src_len], &dst[..dst_len]) {
+            return self.fail(FsError::NoAccess);
+        }
         match fs.rename(&src[..src_len], &dst[..dst_len], SERVER_UID) {
             Ok(()) => [ST_OK, 0, 0, 0],
             Err(e) => self.fail(e),
@@ -1241,6 +1275,15 @@ impl Svc {
         else {
             return self.fail(FsError::Invalid);
         };
+        // **`KT-866`** (`D-10`) — không tạo alias mới trỏ tới `/audit.log`.
+        if protect::deny_link(&src[..src_len], &dst[..dst_len]) {
+            return self.fail(FsError::NoAccess);
+        }
+        if let Ok(ino) = fs.lookup(&src[..src_len], SERVER_UID) {
+            if audit_ino(fs) == Some(ino) {
+                return self.fail(FsError::NoAccess);
+            }
+        }
         match fs.link(&src[..src_len], &dst[..dst_len], SERVER_UID) {
             Ok(()) => [ST_OK, 0, 0, 0],
             Err(e) => self.fail(e),

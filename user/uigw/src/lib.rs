@@ -38,7 +38,7 @@ pub use backend::{DesktopBackend, PENDING_RESIZE_MAX};
 pub use editor::{CLIP_MAX, EDITOR_MAX, EDITOR_PATH_MAX};
 pub use files_fs::{DesktopFs, FileItem, ServiceDesktopFs, PREVIEW_MAX};
 pub use guest::{FeedResult, GuestDesktop, PendingConfirm};
-pub use vifast_gateway_core::{AuditEntry, AuditOutcome, FsVidl};
+pub use vifast_gateway_core::{AuditEntry, AuditOutcome, AuditSinkError, FsVidl};
 pub use vifast_ui_proto::Actor;
 pub use ws_guest::{
     WsReject, WsState, WS_HANDSHAKE_MAX, WS_LISTEN_PORT, WS_MAX_CLIENTS, WS_MAX_MESSAGE, WS_RX_CAP,

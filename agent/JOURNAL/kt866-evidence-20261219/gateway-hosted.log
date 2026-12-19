@@ -1,0 +1,47 @@
+   Compiling vifast-gateway-hosted v0.1.0 (/Users/mps/dvchd/wt-kt866/lib/vifast-gateway-hosted)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.26s
+     Running unittests src/lib.rs (target/debug/build/vifast-gateway-hosted/7686ef1bdf6834ea/out/vifast_gateway_hosted-7686ef1bdf6834ea)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/kt822.rs (target/debug/build/vifast-gateway-hosted/517cd1eaf5d703fe/out/kt822-517cd1eaf5d703fe)
+
+running 4 tests
+test shell_max_line_la_64_byte ... ok
+test save_rename_fail_closed_khi_vuot_max_line_hoac_xuong_dong ... ok
+test mo_thu_muc_cd_ls_va_mo_tep_cat_cap_nhat_preview ... ok
+test create_thieu_noi_dung_bi_tu_choi_ro_va_demo_giu_hanh_vi_cu ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/live.rs (target/debug/build/vifast-gateway-hosted/7a3f590c3b0c6aa3/out/live-7a3f590c3b0c6aa3)
+
+running 3 tests
+test live_workspace_khong_co_sink_thi_tu_choi_ro_rang ... ok
+test live_workspace_lenh_ve_guest_khong_roi_vao_ram_demo ... ok
+test live_workspace_cay_sach_khong_co_tep_demo ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/sim.rs (target/debug/build/vifast-gateway-hosted/65701e5310b43542/out/sim-65701e5310b43542)
+
+running 8 tests
+test disconnect_don_gian_xoa_cache_khu_trung_lap_cua_ket_noi ... ok
+test agent_destructive_requires_local_confirmation_and_cannot_self_approve ... ok
+test attach_snapshot_and_two_clients_sync ... ok
+test writer_lease_timeout_and_optimistic_version_and_idempotency ... ok
+test hai_client_local_cung_action_id_deu_chay ... ok
+test agent_composed_shell_commands_require_confirmation ... ok
+test deterministic_multi_client_simulation_invariants ... ok
+test reconnect_delta_vs_snapshot_fallback ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+   Doc-tests vifast_gateway_hosted
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

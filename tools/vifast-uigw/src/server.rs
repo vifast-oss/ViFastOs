@@ -11,7 +11,8 @@ use std::thread;
 use std::time::Duration;
 
 use vifast_gateway_core::{
-    ActorScope, AppBackend, AuditEntry, AuditOutcome, Delivery, FsSink, Gateway, Policy, TreeStore,
+    ActorScope, AppBackend, AuditEntry, AuditOutcome, AuditSinkError, Delivery, FsSink, Gateway,
+    Policy, TreeStore,
 };
 use vifast_gateway_hosted::{CommandSink, DemoWorkspace, LiveGuestWorkspace};
 
@@ -935,12 +936,15 @@ impl HostedServer {
             .hub
             .lock()
             .map_err(|_| std::io::Error::other("hub khoá hỏng"))?;
+        // **`KT-866`** — sink trả `Err` khi ghi/sync lỗi ⇒ policy chuyển read-only, action ghi
+        // không được Ack `Allowed` (fail-closed thay vì nuốt lỗi như trước).
         hub.gw.set_audit_sink(Box::new(move |entry: &AuditEntry| {
             let line = audit_line(entry);
-            if let Ok(mut f) = file.lock() {
-                let _ = f.write_all(line.as_bytes());
-                let _ = f.sync_all();
-            }
+            let mut f = file.lock().map_err(|_| AuditSinkError("audit-lock"))?;
+            f.write_all(line.as_bytes())
+                .map_err(|_| AuditSinkError("audit-write"))?;
+            f.sync_all().map_err(|_| AuditSinkError("audit-sync"))?;
+            Ok(())
         }));
         Ok(())
     }
