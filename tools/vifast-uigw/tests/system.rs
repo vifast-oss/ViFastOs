@@ -12,7 +12,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use vifast_gateway_core::CommandSink;
+use vifast_gateway_hosted::CommandSink;
 use vifast_ui_proto::{Action, Event, RejectReason, Role, SessionOp, Value};
 use vifast_uigw::bridge::{parse_ls_text, parse_ps_text, parse_system_text, ps_event, SystemInfo};
 use vifast_uigw::client::GatewayClient;

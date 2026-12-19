@@ -1,0 +1,23 @@
+# net-listen.sh: ảnh=/Users/mps/dvchd/wt-kt858/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 identity=unknown (không có /Users/mps/dvchd/wt-kt858/target-task/kt844b/kt844b-build-identity.txt)
+# net-listen.sh: hostfwd 127.0.0.1:60363 → guest:45700, 127.0.0.1:60364 → guest:45701
+TAP version 13
+# net-listen.sh: QEMU pid=17449 pgid=17449
+ok 1 - boot: shell U-mode lên
+ok 2 - listen: shell mở listener (marker 'listen start')
+ok 3 - host: 5 lượt gửi → echo đúng → EOF
+ok 4 - shell: '# shell: listen ok port=45700 accepted=5 recv=40 send=40'
+ok 5 - listen lại: cùng cổng mở lại sau khi listener trước đóng
+ok 6 - host: 2 kết nối đồng thời gửi → echo đúng → EOF
+ok 7 - shell: '# shell: listen ok port=45700 accepted=2 recv=6 send=6'
+ok 8 - listen đa: shell mở listener thứ nhất (port=45700)
+ok 9 - listen đa: shell mở listener thứ hai cùng lúc (port=45701)
+ok 10 - host: 2 cổng cùng lúc, mỗi cổng echo đúng + EOF
+ok 11 - shell: '# shell: listen ok port=45700 accepted=1 recv=4 send=4'
+ok 12 - shell: '# shell: listen ok port=45701 accepted=1 recv=4 send=4'
+ok 13 - 0 PANIC
+ok 14 - shell còn sống sau mỗi đợt (prompt=4)
+ok 15 - exit: QEMU halt sạch
+# net-listen.sh: log=/tmp/kt858-netlisten/listen.log
+1..15
+# net-listen.sh: 15/15 phép kiểm xanh
+RC=0

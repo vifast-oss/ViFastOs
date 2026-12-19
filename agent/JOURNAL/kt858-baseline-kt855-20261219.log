@@ -1,0 +1,78 @@
+# kt855: start_local=2026-12-19 14:16:50 JST start_utc=2026-12-19T05:16:50Z
+# kt855: host_kernel=Darwin 27.0.0 arm64 host_cpu=Apple M6 host_ncpu=12 host_mem_bytes=34359738368
+# kt855: qemu=QEMU emulator version 11.1.3 node=v26.12.1 python=Python 3.12.15 rustc=rustc 1.100.0 (0ef1bc386 2026-11-09) cargo=cargo 1.100.0 (3acc79c0c 2026-11-05)
+# kt855: git_head=2baeebebaf449a77ce1929988229a7895fb71e57 git_branch=task/kt858 git_status_lines=0
+# kt855: git_status_entries:
+# kt855: loadavg1_start=3.60 foreign_qemu_start=0
+# kt855: image=/Users/mps/dvchd/wt-kt858/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64
+# kt855: image_bytes=1442048 image_sha256=9d7ae1e92e1740301a82bc2aec8b7207480724efa1f288c587cc6f347e68eb09
+# kt855: image_build_line=# build: algo=kt134-v6 inputs=a9570b62db6be661 dirty=0
+# kt855: image_identity ok algo=kt134-v6 inputs=a9570b62db6be661 dirty=0
+# kt855: ring_symbols ring=0x00000000803b9dc8 heads=0x00000000803bbdc8 counts=0x00000000803bbe08 (llvm-nm=/Users/mps/.rustup/toolchains/1.100.0-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/bin/llvm-nm)
+# kt855: hostfwd=127.0.0.1:59017->guest:8080 (WS guest, không relay); serial=/tmp/kt858-baseline/serial.log; monitor=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt855.sC2tLU/mon.sock
+# kt855: qemu_cmd: /opt/homebrew/bin/qemu-system-riscv64 -machine virt,aia=none,aclint=on -bios /opt/homebrew/share/qemu/opensbi-riscv64-generic-fw_dynamic.bin -kernel /Users/mps/dvchd/wt-kt858/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 -nographic -cpu rv64 -m 128M -smp 1 -no-reboot -drive file=/tmp/kt858-baseline/disk.img,if=none,id=d0,format=raw -device virtio-blk-pci,drive=d0 -netdev user,id=n0,hostfwd=tcp:127.0.0.1:59017-:8080 -device virtio-net-pci,netdev=n0 -device virtio-gpu-pci -device virtio-keyboard-pci -display none -monitor unix:/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//kt855.sC2tLU/mon.sock,server=on,wait=off
+# kt855: qemu_pid=76496 qemu_pgid=76496 t_start_epoch=1797657411.685842
+# kt855: boot_marker name=desktop_gpu_input_open elapsed_ms=510 line=# product term: desktop gpu=open input=open
+# kt855: boot_marker name=term_desktop_1 elapsed_ms=1053 line=# term: desktop=1 ioas_gpu=-1 ioas_kbd=-1 tablet=0
+# kt855: boot_marker name=uigw_ready_heap elapsed_ms=1053 line=# [UIGW] ready heap=11616/65536
+# kt855: boot_marker name=ws_listen_8080 elapsed_ms=1053 line=# [UIGW] ws listen port=8080 ok=1
+# kt855: boot_marker name=shell_prompt elapsed_ms=1053 line=shell>
+# kt855: boot_ready elapsed_ms=1053
+# kt855: ready_line="# [UIGW] ready heap=11616/65536"
+# kt855: boot_heap_used_cap=11616/65536
+# kt855: settle_s=3 (idle, không WS/relay/input)
+# kt855: [ring pre] kt855-ring: blob=/tmp/kt858-baseline/kt855-ring.bin ring=0x803b9dc8 heads=0x803bbdc8 counts=0x803bbe08
+# kt855: [ring pre] kt855-ring: heads=[3113, 0, 0, 0, 0, 0, 0, 0] counts=[32, 0, 0, 0, 0, 0, 0, 0]
+# kt855: [ring pre] kt855-ring: hart0 head=3113 count=32 (PER_HART=32)
+# kt855: [ring pre] kt855-ring: oldest_ns=4279585000 newest_ns=4307543000 span_ns=27958000 kinds=syscall:15,ipc:11,sched:6
+# kt855: [ring pre] kt855-ring: records (oldest→newest):
+# kt855: [ring pre] kt855-ring: kind=syscall n=15 first_ns=4279585000 last_ns=4307510000 rate_per_s=501.343
+# kt855: [ring pre] kt855-ring: kind=ipc n=11 first_ns=4279860000 last_ns=4307543000 rate_per_s=361.233
+# kt855: [ring pre] kt855-ring: kind=sched n=6 first_ns=4279860000 last_ns=4307543000 rate_per_s=180.616
+# kt855: idle window=1 wall_s=10.206 cpu_s=9.69 cpu_pct=94.94 foreign_qemu=0 loadavg1=3.82
+# kt855: [ring window1] kt855-ring: blob=/tmp/kt858-baseline/kt855-ring.bin ring=0x803b9dc8 heads=0x803bbdc8 counts=0x803bbe08
+# kt855: [ring window1] kt855-ring: heads=[13217, 0, 0, 0, 0, 0, 0, 0] counts=[32, 0, 0, 0, 0, 0, 0, 0]
+# kt855: [ring window1] kt855-ring: hart0 head=13217 count=32 (PER_HART=32)
+# kt855: [ring window1] kt855-ring: oldest_ns=14722825000 newest_ns=14752348000 span_ns=29523000 kinds=syscall:15,ipc:11,sched:6
+# kt855: [ring window1] kt855-ring: records (oldest→newest):
+# kt855: [ring window1] kt855-ring: kind=syscall n=15 first_ns=14728525000 last_ns=14752322000 rate_per_s=588.309
+# kt855: [ring window1] kt855-ring: kind=ipc n=11 first_ns=14722825000 last_ns=14752348000 rate_per_s=338.719
+# kt855: [ring window1] kt855-ring: kind=sched n=6 first_ns=14722825000 last_ns=14752348000 rate_per_s=169.359
+# kt855: idle window=2 wall_s=10.250 cpu_s=9.69 cpu_pct=94.54 foreign_qemu=0 loadavg1=3.54
+# kt855: [ring window2] kt855-ring: blob=/tmp/kt858-baseline/kt855-ring.bin ring=0x803b9dc8 heads=0x803bbdc8 counts=0x803bbe08
+# kt855: [ring window2] kt855-ring: heads=[23382, 0, 0, 0, 0, 0, 0, 0] counts=[32, 0, 0, 0, 0, 0, 0, 0]
+# kt855: [ring window2] kt855-ring: hart0 head=23382 count=32 (PER_HART=32)
+# kt855: [ring window2] kt855-ring: oldest_ns=25190097000 newest_ns=25222093000 span_ns=31996000 kinds=syscall:17,ipc:10,sched:5
+# kt855: [ring window2] kt855-ring: records (oldest→newest):
+# kt855: [ring window2] kt855-ring: kind=syscall n=17 first_ns=25190097000 last_ns=25222093000 rate_per_s=500.063
+# kt855: [ring window2] kt855-ring: kind=ipc n=10 first_ns=25190245000 last_ns=25219003000 rate_per_s=312.956
+# kt855: [ring window2] kt855-ring: kind=sched n=5 first_ns=25190245000 last_ns=25216427000 rate_per_s=152.777
+# kt855: idle window=3 wall_s=10.182 cpu_s=9.72 cpu_pct=95.46 foreign_qemu=0 loadavg1=3.37
+# kt855: [ring window3] kt855-ring: blob=/tmp/kt858-baseline/kt855-ring.bin ring=0x803b9dc8 heads=0x803bbdc8 counts=0x803bbe08
+# kt855: [ring window3] kt855-ring: heads=[33576, 0, 0, 0, 0, 0, 0, 0] counts=[32, 0, 0, 0, 0, 0, 0, 0]
+# kt855: [ring window3] kt855-ring: hart0 head=33576 count=32 (PER_HART=32)
+# kt855: [ring window3] kt855-ring: oldest_ns=35597558000 newest_ns=35630865000 span_ns=33307000 kinds=syscall:15,ipc:11,sched:6
+# kt855: [ring window3] kt855-ring: records (oldest→newest):
+# kt855: [ring window3] kt855-ring: kind=syscall n=15 first_ns=35604255000 last_ns=35628182000 rate_per_s=585.113
+# kt855: [ring window3] kt855-ring: kind=ipc n=11 first_ns=35603951000 last_ns=35630865000 rate_per_s=371.554
+# kt855: [ring window3] kt855-ring: kind=sched n=6 first_ns=35597558000 last_ns=35628208000 rate_per_s=163.132
+# kt855: ps_etime_cputime=00:36 0:33.55
+# kt855: kt855-ring: stitch samples=20 stitch_ms=3000 interval_ms=10 kept=585 missed=2342
+# kt855: kt855-ring: stitch oldest_ns=35862750000 newest_ns=38554478000 span_ns=2691728000 kinds=syscall:276,ipc:201,sched:108
+# kt855: kt855-ring: stitch rate head_delta=2927 guest_span_ns=2869501000 record_rate_per_s=1020.038 cycle_est_per_s(head/6)=170.006 poll_gateway_est_per_s(2x_cycle)=340.013
+# kt855: kt855-ring: stitch kept kind=syscall n=276 first_ns=35868327000 last_ns=38554454000 rate_per_s=102.378
+# kt855: kt855-ring: stitch kept kind=ipc n=201 first_ns=35862750000 last_ns=38554478000 rate_per_s=74.302
+# kt855: kt855-ring: stitch kept kind=sched n=108 first_ns=35862750000 last_ns=38554478000 rate_per_s=39.751
+# kt855: kt855-ring: stitch kept syscall a=0x0 b=0x30000000 n=92 first_ns=35868327000 last_ns=38554203000 rate_per_s=33.881
+# kt855: kt855-ring: stitch kept syscall a=0x1 b=0x20000001 n=92 first_ns=35868451000 last_ns=38554326000 rate_per_s=33.881
+# kt855: kt855-ring: stitch kept syscall a=0x4 b=0x10000004 n=92 first_ns=35868581000 last_ns=38554454000 rate_per_s=33.881
+# kt855: kt855-ring: kept_cnode_delete_per_s=33.881 kept_fraction=0.200 (kept bị thiên lệch khi missed>0; KHÔNG dùng cho poll_gateway; dùng dòng stitch rate head_delta/6 ở trên)
+# kt855-latency: ws_open_ms=151.111 hello_ms=151.040 attach_ms=90.158 lease_ms=109.553 iters=10 invoke_node=7 p50_ms=106.252 p95_ms=358.642 min_ms=104.524 max_ms=358.642 samples_ms=[170.206,223.278,104.848,105.321,207.386,358.642,166.278,104.524,105.633,106.252]
+RESULT ok ws_open_ms=151.111 hello_ms=151.040 attach_ms=90.158 lease_ms=109.553 iters=10 invoke_node=7 p50_ms=106.252 p95_ms=358.642 min_ms=104.524 max_ms=358.642 samples_ms=[170.206,223.278,104.848,105.321,207.386,358.642,166.278,104.524,105.633,106.252]
+# kt855: stats_line_after_actions="# [UIGW] stats audit=11 seq=34 heap=20616/65536"
+# kt855: lease_none_markers=2
+# kt855: qemu_alive_at_end=1 panic_markers=0
+# kt855: end_local=2026-12-19 14:17:34 JST end_utc=2026-12-19T05:17:34Z loadavg1_end=3.16 foreign_qemu_end=0
+# kt855: logdir=/tmp/kt858-baseline
+# kt855-baseline.sh: đo xong (không phải cổng; xem JOURNAL KT-855 để diễn giải/giới hạn)
+RC=0

@@ -7,6 +7,7 @@
 // Vế đỏ-trước: trên mã cũ (commit `364ed7a0`) các API `ws_*` chưa tồn tại ⇒ test không biên
 // dịch (compile-red). Không `#[ignore]`, không nới kỳ vọng.
 
+use vifast_gateway_core::FsError;
 use vifast_net::ws::{
     encode_frame, encode_frame_fin, encoded_frame_len, MaskPolicy, Opcode, StreamDecoder,
 };
@@ -14,7 +15,44 @@ use vifast_ui_proto::{
     decode_event, encode_envelope, encode_event, encode_event_into, Action, Actor, ClientId,
     Envelope, Event, RejectReason, SessionOp,
 };
-use vifast_uigw_guest::{GuestDesktop, WsReject, WsState, WS_MAX_CLIENTS, WS_MAX_MESSAGE};
+use vifast_uigw_guest::{
+    DesktopFs, FileItem, GuestDesktop, WsReject, WsState, WS_MAX_CLIENTS, WS_MAX_MESSAGE,
+};
+
+/// **KT-881** — fixture tối thiểu cho test WS: trước đây `GuestDesktop::new()` gieo sẵn
+/// `hello.txt`/`notes.txt`; fixture đó đã bị gỡ khỏi đường sản phẩm (fail-closed), nên ca cần một
+/// `ListItem` dựng `DesktopFs` giả tường minh (không đổi kỳ vọng nào của test).
+struct FixtureFiles;
+
+impl DesktopFs for FixtureFiles {
+    fn list_root(&mut self) -> Result<Vec<FileItem>, FsError> {
+        Ok(vec![FileItem {
+            name: String::from("hello.txt"),
+            size: 5,
+        }])
+    }
+
+    fn read_preview(&mut self, _name: &str, _max_bytes: usize) -> Result<Vec<u8>, FsError> {
+        Ok(b"hello".to_vec())
+    }
+
+    fn delete_root(&mut self, _name: &str) -> Result<(), FsError> {
+        Ok(())
+    }
+
+    fn read_file(&mut self, _name: &str, buf: &mut [u8]) -> Result<usize, FsError> {
+        let data = b"hello";
+        if data.len() > buf.len() {
+            return Err(FsError::TooLarge);
+        }
+        buf[..data.len()].copy_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn write_text(&mut self, _name: &str, _data: &[u8]) -> Result<(), FsError> {
+        Ok(())
+    }
+}
 
 const KEY: &str = "dGhlIHNhbXBsZSBub25jZQ==";
 const ACCEPT: &str = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=";
@@ -224,7 +262,7 @@ fn kt846b_handshake_role_gate_va_accept() {
 // ------------------------------------------------------------------------------------------
 #[test]
 fn kt846b_hai_client_routing_lease_close_local() {
-    let mut d = GuestDesktop::new();
+    let mut d = GuestDesktop::new_with_files(Box::new(FixtureFiles));
     let (slot_a, ca, _) = open_client(&mut d, "/ws?role=remote&id=1");
     let (slot_b, cb, _) = open_client(&mut d, "/ws?role=agent&id=2");
     let _ = ca;

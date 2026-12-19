@@ -20,7 +20,7 @@ do_check() {
     #   * 6 làn nền A..F, mỗi làn ~40–70 s (đo), tổng công giữ nguyên, 0 bước bị bỏ.
     lane_step F 1 "fmt" step_fmt
     lane_step main 2 "clippy" step_clippy
-    lane_step F 3 "luật cấu trúc R1..R5 + tên tệp NTFS (KT-331)" step_rules
+    lane_step F 3 "luật cấu trúc R1..R5 + tên tệp NTFS + cổng đường sản phẩm (KT-331/KT-881)" step_rules
     lane_step A 4 "self-test luật" step_selftest_rules
     lane_step D 5 "luật máy K6 (KT-80: 1,2,3,7,8)" step_k6
     lane_step D 6 "selftest build-inputs (KT-128/134: a..h)" step_build_inputs

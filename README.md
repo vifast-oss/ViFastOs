@@ -15,7 +15,7 @@
 ```
 kernel/        `vifast-core` + HAL tối giản 3 arch + ảnh `product`/`ktest` (0 driver)
 user/          workspace User Space (`forbid(unsafe_code)` trừ `runtime/`): driver & dịch vụ
-lib/           thư viện `no_std`: ABI, IDL, FS/VFS, net, PTE, sync, `vifast-ui-proto`, `vifast-gateway-core`
+lib/           thư viện `no_std`: ABI, IDL, FS/VFS, net, PTE, sync, `vifast-ui-proto`, `vifast-gateway-core`, `vifast-gateway-hosted`, `vifast-ui-elm`
 sim/           mô phỏng tất định `vifast-sim` (oracle độc lập duy nhất)
 boot/          UEFI stub `aarch64` / `x86_64`
 spec/          nguồn sự thật ABI (`abi.toml`, `kernel.toml`, `protocols/*.vidl`)
@@ -35,7 +35,7 @@ Dòng **ViScript** đã tách sang repo riêng — xem [`VISCRIPT.md`](VISCRIPT.
 ### Headless UI Gateway (chế độ hosted — lặp tính bằng giây)
 
 ```bash
-cargo test -p vifast-ui-proto -p vifast-gateway-core -p vifast-uigw
+cargo test -p vifast-ui-proto -p vifast-gateway-core -p vifast-gateway-hosted -p vifast-ui-elm -p vifast-uigw
 cargo run -p vifast-uigw -- serve --bind 127.0.0.1:8787
 cargo run -p vifast-uigw -- agent --url ws://127.0.0.1:8787/ws?role=agent --cmd "ls /"
 ```

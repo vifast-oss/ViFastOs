@@ -37,7 +37,7 @@
 //!
 //! # Ai dùng
 //!
-//! * `DemoWorkspace`/`LiveGuestWorkspace` (host): khi có [`FsSink`], thao tác `Files (guest)` gửi
+//! * workspace host (`vifast-gateway-hosted`, dev/test): khi có [`FsSink`], thao tác `Files (guest)` gửi
 //!   [`FsRequest`] có cấu trúc; không có sink ⇒ đường shell cũ (`KT-822`) giữ nguyên.
 //! * `user/uigw` (guest, dự kiến): cài [`FsVidl`] bằng `Call(FS_EP)` + `vifast_idl::fs` và gọi
 //!   [`FilesService`]; không phụ thuộc `std`.
@@ -868,10 +868,10 @@ impl FsRequest {
     }
 }
 
-/// Đích nhận [`FsRequest`] có cấu trúc (adapter cắm vào workspace, cùng khuôn [`CommandSink`]).
+/// Đích nhận [`FsRequest`] có cấu trúc (adapter cắm vào workspace host, cùng khuôn
+/// `CommandSink` của crate `vifast-gateway-hosted`).
 /// Không có sink ⇒ workspace dùng đường shell cũ (không hồi quy `KT-822`).
 ///
-/// [`CommandSink`]: crate::CommandSink
 pub trait FsSink: Send {
     fn send_fs(&mut self, req: FsRequest);
 }

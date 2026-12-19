@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# KT-881 (ADR-877-04, D2-393) — allowlist cho `tools/check-product-path.py`.
+#
+# Mỗi dòng 4 cột TAB:  <tệp tương đối gốc repo>	<token>	<trần>	<lý do>
+#
+# CHỈ token helper bằng chứng/test được phép khai: `demo_tree`, `demo_tree_vi`,
+# `demo_desktop_tree` (xem `ALLOWLISTABLE_TOKENS` trong checker). KHÔNG BAO GIỜ được khai
+# `DemoWorkspace`, `LiveGuestWorkspace`, `ConsoleFilter`, `parse_actor`, fixture seed hay bất kỳ
+# đường sản phẩm nào — checker trả `E_ALLOW_BAD` (allowlist không được che đường sản phẩm).
+#
+# `trần` là **số lần khớp tối đa** của token trong tệp đó (ratchet): lệch — kể cả giảm — là ĐỎ
+# (`E_ALLOW_STALE`), buộc rà lại cùng mã. Mọi mục được **in ra** mỗi lần chạy checker.
+#
+# Thêm mục = mở nợ kiến trúc có tên; cần lý do + chủ + mốc rà lại, và phải được duyệt cùng task.
+#
+# TRẠNG THÁI KT-881: 1 mục — `user/gpusrv/src/render.rs` / `demo_tree_vi` (bằng chứng pixel QEMU
+# `gpu_qemu.rs`; crate dùng chung, KHÔNG gọi trên đường `product-desktop`; chủ: lead;
+# rà lại: KT-875/đóng gói).
+user/gpusrv/src/render.rs	demo_tree_vi	1	bằng chứng pixel QEMU gpu_qemu.rs (KT-754/KT-760) trong crate dùng chung gpusrv; không gọi trên đường product-desktop; chủ lead; rà lại KT-875/đóng gói

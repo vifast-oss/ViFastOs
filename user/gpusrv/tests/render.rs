@@ -18,10 +18,10 @@
 //! không ghi tràn, kết quả tường minh (`RenderError`/`windows=0`).
 
 use vifast_gpusrv::render::{
-    demo_desktop_tree, focus_change_rects, hit_test, panel_rects, render_desktop,
-    render_desktop_static, render_tree, ui_key_from_bytes, DesktopState, EditorPane, NodeView,
-    UiAction, UiHit, UiKey, COLOR_FG_TERM, COLOR_FOCUS, COLOR_STATUS_BG, PANEL_FILES,
-    PANEL_PROCESSES, PANEL_TERMINAL, WIN_W, WIN_X, WIN_Y,
+    focus_change_rects, hit_test, panel_rects, render_desktop, render_desktop_static, render_tree,
+    ui_key_from_bytes, DesktopState, EditorPane, NodeView, UiAction, UiHit, UiKey, COLOR_FG_TERM,
+    COLOR_FOCUS, COLOR_STATUS_BG, PANEL_FILES, PANEL_PROCESSES, PANEL_TERMINAL, WIN_W, WIN_X,
+    WIN_Y,
 };
 use vifast_ui_proto::{Node, Role, Value};
 use vifast_virtio::gpu::{
@@ -42,6 +42,74 @@ fn node(id: u32, parent: Option<u32>, role: Role, label: Option<&str>, value: Va
     n.label = label.map(String::from);
     n.value = value;
     n
+}
+
+// **KT-881** — fixture `demo_desktop_tree` chuyển từ `src/render.rs` sang test (không nằm trong
+// bao đóng sản phẩm); nội dung giữ nguyên.
+/// Cây desktop mẫu ba panel (`KT-830`) cho bằng chứng khách/host: Root → Window
+/// "Terminal" (nút Terminal), Window "Files" (List 2 mục), Window "Processes" (List 2 mục).
+pub fn demo_desktop_tree() -> Vec<Node> {
+    fn mk(id: u32, parent: Option<u32>, role: Role, label: Option<&str>, value: Value) -> Node {
+        let mut n = Node::new(id, parent, role);
+        n.label = label.map(String::from);
+        n.value = value;
+        n
+    }
+    let mut root = mk(1, None, Role::Root, None, Value::None);
+    root.children = vec![2, 4, 8];
+    let mut win_term = mk(2, Some(1), Role::Window, Some("Terminal"), Value::None);
+    win_term.children = vec![3];
+    let mut win_files = mk(4, Some(1), Role::Window, Some("Files"), Value::None);
+    win_files.children = vec![5];
+    let mut list_files = mk(5, Some(4), Role::List, Some("Files"), Value::None);
+    list_files.children = vec![6, 7];
+    let mut win_proc = mk(8, Some(1), Role::Window, Some("Processes"), Value::None);
+    win_proc.children = vec![9];
+    let mut list_proc = mk(9, Some(8), Role::List, Some("Processes"), Value::None);
+    list_proc.children = vec![10, 11];
+    vec![
+        root,
+        win_term,
+        mk(
+            3,
+            Some(2),
+            Role::Terminal,
+            None,
+            Value::Text(String::from("term-ok")),
+        ),
+        win_files,
+        list_files,
+        mk(
+            6,
+            Some(5),
+            Role::ListItem,
+            Some("hello.txt"),
+            Value::Text(String::from("15 B")),
+        ),
+        mk(
+            7,
+            Some(5),
+            Role::ListItem,
+            Some("data.txt"),
+            Value::Text(String::from("12 B")),
+        ),
+        win_proc,
+        list_proc,
+        mk(
+            8 + 2,
+            Some(9),
+            Role::ListItem,
+            Some("shell"),
+            Value::Text(String::from("pid=11")),
+        ),
+        mk(
+            11,
+            Some(9),
+            Role::ListItem,
+            Some("termsrv"),
+            Value::Text(String::from("pid=6")),
+        ),
+    ]
 }
 
 /// Cây mẫu đúng hình dạng `DemoWorkspace` phía host: Root → Window("Terminal") → Terminal + List.

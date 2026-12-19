@@ -11,9 +11,9 @@ use std::thread;
 use std::time::Duration;
 
 use vifast_gateway_core::{
-    ActorScope, AppBackend, AuditEntry, AuditOutcome, CommandSink, Delivery, DemoWorkspace, FsSink,
-    Gateway, LiveGuestWorkspace, Policy, TreeStore,
+    ActorScope, AppBackend, AuditEntry, AuditOutcome, Delivery, FsSink, Gateway, Policy, TreeStore,
 };
+use vifast_gateway_hosted::{CommandSink, DemoWorkspace, LiveGuestWorkspace};
 
 use crate::bridge::{join_path, FsEntry, SystemInfo};
 use vifast_ui_proto::{

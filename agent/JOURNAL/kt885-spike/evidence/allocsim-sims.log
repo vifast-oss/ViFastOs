@@ -1,0 +1,26 @@
+=== KT885_HEAP_CAP=65536 /tmp/kt885-spike-target-alloc/release/kt885-allocsim --sim 15184 ===
+guest freelist allocator: arena=65536 B; engine=vk-core+vi-syllable no_std; sim filler=15184 B
+start (harness runtime)            used=2040   high_water=2040   blocks=9     free_blocks=2     allocs=10     deallocs=1      splits=10    coalesces=0     largest_free=63408 FAILS=0 spill_allocs=0 spill_bytes=0
+after filler allocation            used=17240  high_water=17240  blocks=10    free_blocks=2     allocs=11     deallocs=1      splits=11    coalesces=0     largest_free=48208 FAILS=0 spill_allocs=0 spill_bytes=0
+after cold transform_str(a)        used=17240  high_water=17400  blocks=10    free_blocks=2     allocs=20     deallocs=10     splits=17    coalesces=6     largest_free=48208 FAILS=0 spill_allocs=0 spill_bytes=0
+after word sessions (composer live) used=17240  high_water=18000  blocks=10    free_blocks=2     allocs=1151   deallocs=1141   splits=859   coalesces=848   largest_free=48208 FAILS=0 spill_allocs=0 spill_bytes=0
+active Composer 12 keys            used=17456  high_water=18000  blocks=13    free_blocks=3     allocs=1380   deallocs=1367   splits=1035  coalesces=1020  largest_free=47880 FAILS=0 spill_allocs=0 spill_bytes=0
+active Composer 24 keys            used=17512  high_water=18000  blocks=14    free_blocks=3     allocs=1879   deallocs=1865   splits=1460  coalesces=1444  largest_free=47688 FAILS=0 spill_allocs=0 spill_bytes=0
+after composer drops               used=17240  high_water=18000  blocks=10    free_blocks=2     allocs=1879   deallocs=1869   splits=1460  coalesces=1449  largest_free=48208 FAILS=0 spill_allocs=0 spill_bytes=0
+100-key runaway Composer (live)    used=17808  high_water=18000  blocks=13    free_blocks=3     allocs=1916   deallocs=1903   splits=1491  coalesces=1476  largest_free=47272 FAILS=0 spill_allocs=0 spill_bytes=0
+end                                used=17240  high_water=18000  blocks=10    free_blocks=2     allocs=1916   deallocs=1906   splits=1491  coalesces=1480  largest_free=48208 FAILS=0 spill_allocs=0 spill_bytes=0
+FINAL FAILS=0 spill_allocs=0 spill_bytes=0
+
+=== KT885_HEAP_CAP=65536 /tmp/kt885-spike-target-alloc/release/kt885-allocsim --sim 46718 ===
+guest freelist allocator: arena=65536 B; engine=vk-core+vi-syllable no_std; sim filler=46718 B
+start (harness runtime)            used=2040   high_water=2040   blocks=9     free_blocks=2     allocs=10     deallocs=1      splits=10    coalesces=0     largest_free=63408 FAILS=0 spill_allocs=0 spill_bytes=0
+after filler allocation            used=48776  high_water=48776  blocks=10    free_blocks=2     allocs=11     deallocs=1      splits=11    coalesces=0     largest_free=16672 FAILS=0 spill_allocs=0 spill_bytes=0
+after cold transform_str(a)        used=48776  high_water=48936  blocks=10    free_blocks=2     allocs=20     deallocs=10     splits=17    coalesces=6     largest_free=16672 FAILS=0 spill_allocs=0 spill_bytes=0
+after word sessions (composer live) used=48776  high_water=49536  blocks=10    free_blocks=2     allocs=1151   deallocs=1141   splits=859   coalesces=848   largest_free=16672 FAILS=0 spill_allocs=0 spill_bytes=0
+active Composer 12 keys            used=48992  high_water=49536  blocks=13    free_blocks=3     allocs=1380   deallocs=1367   splits=1035  coalesces=1020  largest_free=16344 FAILS=0 spill_allocs=0 spill_bytes=0
+active Composer 24 keys            used=49048  high_water=49536  blocks=14    free_blocks=3     allocs=1879   deallocs=1865   splits=1460  coalesces=1444  largest_free=16152 FAILS=0 spill_allocs=0 spill_bytes=0
+after composer drops               used=48776  high_water=49536  blocks=10    free_blocks=2     allocs=1879   deallocs=1869   splits=1460  coalesces=1449  largest_free=16672 FAILS=0 spill_allocs=0 spill_bytes=0
+100-key runaway Composer (live)    used=49344  high_water=49536  blocks=13    free_blocks=3     allocs=1916   deallocs=1903   splits=1491  coalesces=1476  largest_free=15736 FAILS=0 spill_allocs=0 spill_bytes=0
+end                                used=48776  high_water=49536  blocks=10    free_blocks=2     allocs=1916   deallocs=1906   splits=1491  coalesces=1480  largest_free=16672 FAILS=0 spill_allocs=0 spill_bytes=0
+FINAL FAILS=0 spill_allocs=0 spill_bytes=0
+

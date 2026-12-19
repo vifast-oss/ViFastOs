@@ -1,0 +1,50 @@
+# dm18: start_local=2026-12-19 14:43:23 JST start_utc=2026-12-19T05:43:23Z
+# dm18: host_kernel=Darwin 27.0.0 arm64 host_cpu=Apple M6 host_ncpu=12 host_mem_bytes=34359738368
+# dm18: qemu=QEMU emulator version 11.1.3 python=Python 3.12.15 rustc=rustc 1.100.0 (0ef1bc386 2026-11-09)
+# dm18: git_head=2baeebebaf449a77ce1929988229a7895fb71e57 git_branch=task/kt858 git_status_lines=8
+# dm18:    M kernel/vifast-kbin-riscv64/src/proc_rt.rs
+# dm18:    M user/programs/netsrv_qemu.rs
+# dm18:    M user/programs/procsrv.rs
+# dm18:    M user/programs/termsrv_qemu.rs
+# dm18:    M user/runtime/lib.rs
+# dm18:   ?? agent/JOURNAL/kt858-baseline-kt855-20261219.log
+# dm18:   ?? agent/JOURNAL/kt858-ps-tcb-20261219.log
+# dm18:   ?? test/boot/dm18-idle.sh
+# dm18: loadavg1_start=6.02 foreign_qemu_start=0
+# dm18: thresholds max_cpu_pct=30 max_poll_per_s=12 max_get_per_s=1 max_recv_timeout_per_s=15
+# dm18: image=/Users/mps/dvchd/wt-kt858/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64
+# dm18: image_bytes=1443544 image_sha256=c03e243bca4b18bb6dfefb2fcdbade8bbdb2cff64c41d326248182b56b3bf09b
+# dm18: image_build_line=# build: algo=kt134-v6 inputs=a9570b62db6be661 dirty=1
+# dm18: image_identity ok algo=kt134-v6 inputs=a9570b62db6be661 dirty=1
+# dm18: hostfwd=127.0.0.1:60336->guest:8080; serial=/tmp/kt858-after/serial.log; monitor=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//dm18.DvvrTc/mon.sock
+# dm18: qemu_cmd: /opt/homebrew/bin/qemu-system-riscv64 -machine virt,aia=none,aclint=on -bios /opt/homebrew/share/qemu/opensbi-riscv64-generic-fw_dynamic.bin -kernel /Users/mps/dvchd/wt-kt858/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 -nographic -cpu rv64 -m 128M -smp 1 -no-reboot -drive file=/tmp/kt858-after/disk.img,if=none,id=d0,format=raw -device virtio-blk-pci,drive=d0 -netdev user,id=n0,hostfwd=tcp:127.0.0.1:60336-:8080 -device virtio-net-pci,netdev=n0 -device virtio-gpu-pci -device virtio-keyboard-pci -display none -monitor unix:/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//dm18.DvvrTc/mon.sock,server=on,wait=off
+# dm18: qemu_pid=88300 t_start_epoch=1797659004.649149
+# dm18: boot_marker name=desktop_gpu_input_open elapsed_ms=664 line=# product term: desktop gpu=open input=open
+# dm18: boot_marker name=term_desktop_1 elapsed_ms=1162 line=# term: desktop=1 ioas_gpu=-1 ioas_kbd=-1 tablet=0
+# dm18: boot_marker name=uigw_ready_heap elapsed_ms=1162 line=# [UIGW] ready heap=11048/65536
+# dm18: boot_marker name=ws_listen_8080 elapsed_ms=1162 line=# [UIGW] ws listen port=8080 ok=1
+# dm18: boot_marker name=shell_prompt elapsed_ms=1217 line=shell>
+# dm18: boot_marker name=term_get_end elapsed_ms=1217 line=# term: get status=1 n=0
+# dm18: boot_ready elapsed_ms=1217
+# dm18: PASS boot desktop+ws+shell+term.get(END) (marks=/tmp/kt858-after/boot-markers.out)
+# dm18: settle_s=3 (idle, không WS/relay/input)
+# dm18: idle window=1 wall_s=10.238 cpu_s=0.42 cpu_pct=4.10 foreign_qemu=0 loadavg1=5.06 idle_markers_total=1
+# dm18: idle window=2 wall_s=10.212 cpu_s=0.44 cpu_pct=4.31 foreign_qemu=0 loadavg1=6.00 idle_markers_total=2
+# dm18: idle window=3 wall_s=10.275 cpu_s=0.42 cpu_pct=4.09 foreign_qemu=0 loadavg1=5.69 idle_markers_total=3
+# dm18: idle_markers_total=3 before=0 in_measurement=3
+# dm18: idle_marker tick=109 ticks=101 polls=90 get_reqs=1 recv_timeouts=62 turns=76 polls_per_s=8.91
+# dm18: idle_marker tick=210 ticks=101 polls=63 get_reqs=0 recv_timeouts=63 turns=63 polls_per_s=6.24
+# dm18: idle_marker tick=311 ticks=101 polls=62 get_reqs=0 recv_timeouts=62 turns=62 polls_per_s=6.14
+# dm18: idle_window_total ticks=303 polls=215 get_reqs=1 recv_timeouts=187 turns=201
+# dm18: idle_rates polls_per_s=7.10 get_reqs_per_s=0.03 recv_timeouts_per_s=6.17 turns_per_s=6.63
+# dm18: PASS idle_rates polls_per_s=7.10 get_reqs_per_s=0.03 recv_timeouts_per_s=6.17
+# dm18: PASS marker '# term: idle' trong khoảng đo
+# dm18: idle_cpu_median=4.10 values=4.09,4.10,4.31 max=30.00
+# dm18: PASS idle_cpu_median=4.10 <= 30.00
+# dm18: PASS CPU idle trung vị <= 30%
+# dm18: PASS QEMU còn sống cuối cửa sổ đo
+# dm18: PASS không có PANIC trên serial
+# dm18: end_local=2026-12-19 14:44:00 JST end_utc=2026-12-19T05:44:00Z loadavg1_end=5.69 foreign_qemu_end=0
+# dm18: logdir=/tmp/kt858-after
+# dm18-idle.sh: đo xong + đạt ngưỡng (không phải cổng T2; ngoài T2)
+RC=0

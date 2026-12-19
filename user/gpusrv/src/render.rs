@@ -358,44 +358,8 @@ fn draw_node(
     }
 }
 
-/// Cây Semantic UI mẫu cho bằng chứng one-shot trong guest (`KT-754`): đúng hình dạng
-/// `DemoWorkspace` phía host (Root → Window("Terminal") → Terminal + List("Files") → ListItem).
-/// Cây rất nhỏ có chủ ý — heap guest là `BumpAlloc` 8 KiB không thu hồi; đủ cho bằng chứng pixel.
-pub fn demo_tree() -> Vec<Node> {
-    fn mk(id: u32, parent: Option<u32>, role: Role, label: Option<&str>, value: Value) -> Node {
-        let mut n = Node::new(id, parent, role);
-        n.label = label.map(String::from);
-        n.value = value;
-        n
-    }
-    let mut root = mk(1, None, Role::Root, None, Value::None);
-    root.children = alloc::vec![2];
-    let mut win = mk(2, Some(1), Role::Window, Some("Terminal"), Value::None);
-    win.children = alloc::vec![3, 4];
-    let mut list = mk(4, Some(2), Role::List, Some("Files"), Value::None);
-    list.children = alloc::vec![5];
-    alloc::vec![
-        root,
-        win,
-        mk(
-            3,
-            Some(2),
-            Role::Terminal,
-            None,
-            Value::Text(String::from("hello from guest ui")),
-        ),
-        list,
-        mk(
-            5,
-            Some(4),
-            Role::ListItem,
-            Some("a.txt"),
-            Value::Text(String::from("3 B"))
-        ),
-    ]
-}
-
-/// Cây Semantic UI **tiếng Việt + CJK** cho ca QEMU (`KT-760`): cùng hình dạng [`demo_tree`]
+/// Cây Semantic UI **tiếng Việt + CJK** cho ca QEMU (`KT-760`): hình dạng
+/// Root → Window("Tiến trình") → Terminal + List("Tệp trên guest") → ListItem
 /// nhưng nhãn/giá trị mang dấu thật và chữ Hán — bằng chứng pixel rằng font 16×16 (`KT-757`)
 /// vẽ được tiếng Việt **trong guest**, không chỉ trên host test.
 ///
@@ -1214,72 +1178,6 @@ pub fn render_desktop(
         stats.dirty = rect_union(stats.dirty, crect);
     }
     Ok(stats)
-}
-
-/// Cây desktop mẫu ba panel (`KT-830`) cho bằng chứng khách/host: Root → Window
-/// "Terminal" (nút Terminal), Window "Files" (List 2 mục), Window "Processes" (List 2 mục).
-pub fn demo_desktop_tree() -> Vec<Node> {
-    fn mk(id: u32, parent: Option<u32>, role: Role, label: Option<&str>, value: Value) -> Node {
-        let mut n = Node::new(id, parent, role);
-        n.label = label.map(String::from);
-        n.value = value;
-        n
-    }
-    let mut root = mk(1, None, Role::Root, None, Value::None);
-    root.children = alloc::vec![2, 4, 8];
-    let mut win_term = mk(2, Some(1), Role::Window, Some("Terminal"), Value::None);
-    win_term.children = alloc::vec![3];
-    let mut win_files = mk(4, Some(1), Role::Window, Some("Files"), Value::None);
-    win_files.children = alloc::vec![5];
-    let mut list_files = mk(5, Some(4), Role::List, Some("Files"), Value::None);
-    list_files.children = alloc::vec![6, 7];
-    let mut win_proc = mk(8, Some(1), Role::Window, Some("Processes"), Value::None);
-    win_proc.children = alloc::vec![9];
-    let mut list_proc = mk(9, Some(8), Role::List, Some("Processes"), Value::None);
-    list_proc.children = alloc::vec![10, 11];
-    alloc::vec![
-        root,
-        win_term,
-        mk(
-            3,
-            Some(2),
-            Role::Terminal,
-            None,
-            Value::Text(String::from("term-ok")),
-        ),
-        win_files,
-        list_files,
-        mk(
-            6,
-            Some(5),
-            Role::ListItem,
-            Some("hello.txt"),
-            Value::Text(String::from("15 B"))
-        ),
-        mk(
-            7,
-            Some(5),
-            Role::ListItem,
-            Some("data.txt"),
-            Value::Text(String::from("12 B"))
-        ),
-        win_proc,
-        list_proc,
-        mk(
-            8 + 2,
-            Some(9),
-            Role::ListItem,
-            Some("shell"),
-            Value::Text(String::from("pid=11"))
-        ),
-        mk(
-            11,
-            Some(9),
-            Role::ListItem,
-            Some("termsrv"),
-            Value::Text(String::from("pid=6"))
-        ),
-    ]
 }
 
 // ============================================================================ KT-840: renderer 0-heap

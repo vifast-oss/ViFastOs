@@ -17,7 +17,7 @@ ViFastOs v2 theo bố cục phẳng ở gốc repo (từ `KT-467`, không còn t
 
 | Workspace | Thành viên chính | Ghi chú |
 |---|---|---|
-| [`Cargo.toml`](../../Cargo.toml) *(host/sim/lib)* | `lib/*` (`vifast-abi`, `vifast-alloc`, `vifast-objmem`, `vifast-pte`, `vifast-scenario`, `vifast-sync`, `vifast-traceformat`, `vifast-elf`, `vifast-fs`, `vifast-fsutil`, `vifast-idl`, `vifast-ring`, `vifast-vfs`, `vifast-virtio`, `vifast-net`, `vifast-ui-proto`, `vifast-gateway-core`), `sim/vifast-sim`, `tools/vifast-agentctl`, `tools/vifast-uigw` | Loại trừ `kernel/` |
+| [`Cargo.toml`](../../Cargo.toml) *(host/sim/lib)* | `lib/*` (`vifast-abi`, `vifast-alloc`, `vifast-objmem`, `vifast-pte`, `vifast-scenario`, `vifast-sync`, `vifast-traceformat`, `vifast-elf`, `vifast-fs`, `vifast-fsutil`, `vifast-idl`, `vifast-ring`, `vifast-vfs`, `vifast-virtio`, `vifast-net`, `vifast-ui-proto`, `vifast-gateway-core`, `vifast-gateway-hosted`, `vifast-ui-elm`), `sim/vifast-sim`, `tools/vifast-agentctl`, `tools/vifast-uigw` | Loại trừ `kernel/` |
 | [`kernel/Cargo.toml`](../../kernel/Cargo.toml) *(bare-metal)* | `vifast-core`, `vifast-plat-common`, `vifast-plat-{riscv64,aarch64,x86_64}`, `vifast-plat-riscv64-logic`, `vifast-ktest`, `vifast-kbin-{riscv64,aarch64,x86_64}` | Loại trừ `vifast-kbuild` (host build-dep riêng) |
 | [`user/Cargo.toml`](../../user/Cargo.toml) *(userland)* | `runtime` (`vifast-urt`), `rt` (`vifast-rt`), `programs`, `namesrv`, `pcidrv`, `virtio-u`, `netsrv`, `blksrv`, `gpusrv`, `fssrv`, `inputsrv`, `rngsrv`, `nvmesrv`, `vishell`, `u1b-std` | Lint 3 target bare-metal + host tests |
 

@@ -14,7 +14,8 @@ use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use vifast_gateway_core::{CommandSink, DemoWorkspace, FsRequest, FsSink, Policy};
+use vifast_gateway_core::{FsRequest, FsSink, Policy};
+use vifast_gateway_hosted::{CommandSink, DemoWorkspace};
 use vifast_uigw::bridge::{
     parse_cat_captures, parse_cwd, parse_ls_listing, parse_ps_text, parse_system_text, ps_event,
     Bridge, FsEntry, FsReply, FsReplyParser, HexFrameScanner, SystemInfo, BRIDGE_ACTOR,

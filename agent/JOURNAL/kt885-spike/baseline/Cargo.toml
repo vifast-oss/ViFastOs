@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "kt885-baseline"
+version = "0.0.0"
+edition = "2021"
+
+[[bin]]
+name = "kt885-baseline"
+path = "src/main.rs"
+
+[dependencies]
