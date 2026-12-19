@@ -1,0 +1,20 @@
+$ /tmp/kt885-spike-target/aarch64-apple-darwin/release/kt885-host --tables-only
+engine crates: vfk-core + vi-syllable (default-features = false, Rust 1.100.0)
+sizeof: Composer=352 WordState=312 Letter=8 TransformResult=56 TransformOptions=6
+vi_syllable::check("a",0) -> Valid; allocs=12 bytes=1945 live_delta=0 peak_delta=24
+
+$ /tmp/kt885-spike-target/aarch64-apple-darwin/release/kt885-host --no-spell
+engine crates: vfk-core + vi-syllable (default-features = false, Rust 1.100.0)
+sizeof: Composer=352 WordState=312 Letter=8 TransformResult=56 TransformOptions=6
+cold transform_str("tieengs", spell_check=false) -> "tiếng"; allocs=75 bytes=1258 live_delta=8 peak_delta=272
+
+$ /tmp/kt885-spike-target/aarch64-apple-darwin/release/kt885-host --stack
+engine crates: vfk-core + vi-syllable (default-features = false, Rust 1.100.0)
+sizeof: Composer=352 WordState=312 Letter=8 TransformResult=56 TransformOptions=6
+== stack painting (host aarch64, 512 KiB thread stack, opt-level=z) ==
+  note: host frames differ from riscv64 guest; cross-check with .stack_sizes below
+  cold transform_str("a"): stack_used≈1744 B  text="a"
+  warm transform_str("tieengs"): stack_used≈2480 B  text="tiếng"
+  warm Composer push+result x7: stack_used≈1904 B  text="tiếng"
+  warm Composer "nguyennguyn" x12: stack_used≈2048 B  text="nguyennguyen"
+  warm Composer 24 keys (MAX_RAW): stack_used≈1824 B  text_len=23
