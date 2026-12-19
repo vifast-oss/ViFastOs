@@ -322,6 +322,10 @@ impl Policy {
                 }
             }
             Action::Focus { .. } | Action::Session(_) | Action::Resize { .. } => Decision::Allow,
+            // **`KT-879`** — `Action::Input` được gateway xử lý trước `evaluate` (`handle_input`
+            // tự kiểm lease/rate/focus/session/field kind). Nhánh này chỉ để đủ match; không cấp
+            // thêm quyền gì (không có đường nào gọi `evaluate` cho Input rồi thi hành backend).
+            Action::Input(_) => Decision::Allow,
         }
     }
 

@@ -1,0 +1,7 @@
+# dm18: idle_markers_total=3 before=0 in_measurement=3
+# dm18: idle_marker tick=109 ticks=101 polls=90 get_reqs=1 recv_timeouts=62 turns=76 polls_per_s=8.91
+# dm18: idle_marker tick=210 ticks=101 polls=63 get_reqs=0 recv_timeouts=63 turns=63 polls_per_s=6.24
+# dm18: idle_marker tick=311 ticks=101 polls=62 get_reqs=0 recv_timeouts=62 turns=62 polls_per_s=6.14
+# dm18: idle_window_total ticks=303 polls=215 get_reqs=1 recv_timeouts=187 turns=201
+# dm18: idle_rates polls_per_s=7.10 get_reqs_per_s=0.03 recv_timeouts_per_s=6.17 turns_per_s=6.63
+# dm18: PASS idle_rates polls_per_s=7.10 get_reqs_per_s=0.03 recv_timeouts_per_s=6.17

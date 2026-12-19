@@ -5,9 +5,8 @@
 
 use std::sync::{Arc, Mutex};
 
-use vifast_gateway_core::{
-    AppBackend, CommandSink, DemoWorkspace, LiveGuestWorkspace, TreeStore, SHELL_MAX_LINE_BYTES,
-};
+use vifast_gateway_core::{AppBackend, TreeStore};
+use vifast_gateway_hosted::{CommandSink, DemoWorkspace, LiveGuestWorkspace, SHELL_MAX_LINE_BYTES};
 use vifast_ui_proto::{Action, Actor, Role, Value};
 
 struct Capture(Arc<Mutex<Vec<String>>>);

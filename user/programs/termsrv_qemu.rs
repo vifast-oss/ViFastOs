@@ -104,7 +104,8 @@ use vifast_user_abi::SYS_CLOCK_READ;
 use vifast_user_abi::{
     atomic_load_acquire, atomic_load_relaxed, atomic_store_relaxed, atomic_store_release, exit,
     info, info_label, info_length, init_ipc_buffer, note_received, peek_u64, poke_u64, put,
-    read_received_caps, set_recv_window, set_send_caps, syscall7, SYS_CALL, SYS_RECV, SYS_SEND,
+    read_received_caps, set_recv_window, set_send_caps, syscall7, REPLY_NONE, SYS_CALL,
+    SYS_RECV_TIMEOUT, SYS_SEND,
 };
 #[cfg(desktop_gpu)]
 use vifast_user_abi::{nb_recv, IPC_BUFFER_VA, SYS_NB_SEND, SYS_YIELD};
@@ -799,6 +800,9 @@ const FILES_QUIET_TICKS: u64 = 5;
 /// `editor.sh` không chen một lần vẽ nào (10 chu kỳ phải xong trong TTL lease 15 s).
 #[cfg(desktop_gpu)]
 const RENDER_QUIET_TICKS: u64 = 30;
+/// **`KT-858`** — chu kỳ marker chẩn đoán `# term: idle` (100 tick × 10 Hz = 10 s).
+#[cfg(desktop_gpu)]
+const IDLE_REPORT_TICKS: u64 = 100;
 
 #[cfg(desktop_gpu)]
 struct Desktop {
@@ -1574,10 +1578,12 @@ impl Desktop {
     /// **`KT-849`** — nhận `srv`/`input_bytes` để vét bàn phím ngay **trước và sau** mỗi IPC
     /// dài (fs `generation()` ~150 ms yên máy, `poll_ws` ~100 ms/lượt): phím tới trong lúc chờ
     /// IPC không nằm lại trong 16 đệm `virtio-input` rồi bị QEMU huỷ cả lô.
-    fn poll_gateway(&mut self, srv: &mut TermSrv, input_bytes: &mut u64) {
+    fn poll_gateway(&mut self, srv: &mut TermSrv, input_bytes: &mut u64) -> u64 {
+        let mut tick_now = 0u64;
         let r = syscall7(SYS_CLOCK_READ, 0, 0, 0, 0, 0, 0);
         if r[0] == 0 {
             let tick = r[1] / 100_000_000;
+            tick_now = tick;
             // `LEASE_TTL=150` tick × 10 Hz = 15 s.
             self.gw.tick(tick);
             // **`KT-843`** — poll `generation()` thưa (1 IPC); chỉ refresh khi gen đổi.
@@ -1631,6 +1637,7 @@ impl Desktop {
         }
         self.flush_terminal_to_gateway();
         self.flush_gateway_out();
+        tick_now
     }
 
     /// **`KT-846b`** — mở listener WS cổng 8080 một lần (`open(proto=1 TCP)` + `listen`).
@@ -2576,6 +2583,23 @@ fn rt_main() -> ! {
     let mut end_logged = false;
     let mut put_logged = false;
     let mut turns = 0u64;
+    // **`KT-858`** (`DM-18c`) — bộ đếm chẩn đoán idle (0 cấp phát): số lần gọi `poll_gateway`,
+    // số lần `RecvTimeout` hết hạn, mốc cửa sổ báo cáo kế. Marker `# term: idle` mỗi 100 tick
+    // (10 s) để harness `dm18-idle.sh` đo trực tiếp thay vì suy từ ring trace.
+    #[cfg(desktop_gpu)]
+    let mut polls = 0u64;
+    let mut recv_timeouts = 0u64;
+    #[cfg(desktop_gpu)]
+    let mut idle_next_tick = 0u64;
+    #[cfg(desktop_gpu)]
+    let mut idle_prev = (0u64, 0u64, 0u64, 0u64, 0u64);
+    #[cfg(desktop_gpu)]
+    let mut last_tick = 0u64;
+    // **`KT-858`** (`DM-18c`) — một `get` rỗng đang **treo** (đã nhận request, giữ nguyên
+    // mapping buffer client + Reply cap ô 29, chưa trả lời) cho tới khi input tới. `(len,
+    // mapped, had_cap)`: `len` đã kiểm `1..=STAGE_BYTES`; `mapped` ⇒ `Frame.Unmap` khi xong;
+    // `had_cap` ⇒ `CNode.Delete(WINDOW_CAP)`. Chỉ dùng ở biến thể desktop (xem chỗ giữ).
+    let mut pending_get: Option<(u64, bool, bool)> = None;
     // **`KT-829`** — biến thể desktop: mở GPU + bàn phím ngay đầu (fail-soft ⇒ `None` ⇒
     // serial-only); `Desktop::init` tự in `# term: desktop=0 …` khi hỏng giữa chừng. Mô
     // hình `Term` (12,8 KiB) ở trên stack của `rt_main` (khuôn `gpukey_qemu`) — ngoài
@@ -2637,20 +2661,162 @@ fn rt_main() -> ! {
         if let Some(d) = desktop.as_mut() {
             d.poll_keyboard(&mut srv, &mut input_bytes);
             d.poll_tablet();
-            d.poll_gateway(&mut srv, &mut input_bytes);
+            polls += 1;
+            last_tick = d.poll_gateway(&mut srv, &mut input_bytes);
+            // **`KT-858`** — cửa sổ chẩn đoán idle 10 s: in delta polls/get/recv_timeouts/turns.
+            // Không đổi đường phục vụ; chỉ thêm một dòng marker mỗi 10 s (harness `dm18-idle.sh`).
+            if last_tick > 0 && last_tick >= idle_next_tick {
+                if idle_next_tick != 0 {
+                    let (pt, pp, pg, pto, ptr) = idle_prev;
+                    term_line!(
+                        "idle tick={} ticks={} polls={} get_reqs={} recv_timeouts={} turns={}",
+                        last_tick,
+                        last_tick - pt,
+                        polls - pp,
+                        gets - pg,
+                        recv_timeouts - pto,
+                        turns - ptr
+                    );
+                }
+                idle_next_tick = last_tick + IDLE_REPORT_TICKS;
+                idle_prev = (last_tick, polls, gets, recv_timeouts, turns);
+            }
             // KT-831: bỏ snapshot định kỳ để tiết kiệm heap.
             // if (turns & 0x0FFF) == 0 {
             //     d.gw.push_snapshot_to_remote();
             //     d.flush_gateway_out();
             // }
         }
-        // `Recv` **chặn** kèm ô Reply — chỉ đường này kernel mới cài reply cap của người gọi
-        // `Call` vào ô 29 để `SYS_SEND` trả lời đúng họ.
-        let r = syscall7(SYS_RECV, TERM_EP_SLOT, REPLY_SLOT, 0, 0, 0, 0);
+        // **`KT-858`** — hoàn tất `get` đang treo khi input đã có (ring/keyboard vừa vét ở
+        // trên). Dùng lại đúng thao tác của nhánh `Reply::Get` thường: `srv.get` → chép buffer
+        // client → `Frame.Unmap` + `CNode.Delete` → `SYS_SEND(REPLY_SLOT)`.
+        if let Some((len, mapped, had_cap)) = pending_get {
+            if srv.input_len() > 0 {
+                let word = srv.get(len as usize, &mut stage);
+                gets += 1;
+                let status = status_of(word);
+                let value = value_of(word);
+                if status == STATUS_OK {
+                    let n = (value as usize).min(STAGE_BYTES);
+                    if mapped {
+                        copy_to_client(CLIENT_BUF_VA + TEXT_OFF as u64, &stage[..n]);
+                    }
+                    total_in += n as u64;
+                    term_line!("get status=0 n={} total={}", n, total_in);
+                } else if status == STATUS_END {
+                    if !end_logged {
+                        end_logged = true;
+                        term_line!("get status=1 n=0");
+                    }
+                } else if status == STATUS_ERR {
+                    errors += 1;
+                    term_line!("get status=2 n={} errors={}", value, errors);
+                } else {
+                    errors += 1;
+                    term_line!("get status={} n={} errors={}", status, value, errors);
+                }
+                let (raw, reply_mr) = Reply::Get(word).encode();
+                if mapped {
+                    let _ = syscall7(
+                        SYS_CALL,
+                        WINDOW_CAP,
+                        info(FRAME_UNMAP_METHOD, 0, false, 2),
+                        SELF_VSPACE,
+                        CLIENT_BUF_VA,
+                        0,
+                        0,
+                    );
+                }
+                if had_cap {
+                    let deleted = syscall7(
+                        SYS_CALL,
+                        SLOT_CSPACE,
+                        info(CNODE_DELETE_METHOD, 0, false, 1),
+                        WINDOW_CAP,
+                        0,
+                        0,
+                        0,
+                    );
+                    if deleted[0] != 0 {
+                        errors += 1;
+                        term_line!("# term: window delete err={} errors={}", deleted[0], errors);
+                    }
+                }
+                if !send_reply(raw, reply_mr) {
+                    errors += 1;
+                    term_line!("# term: reply err errors={}", errors);
+                }
+                pending_get = None;
+            }
+        }
+        // **`KT-858`** — chờ **có hạn** (`RecvTimeout` 16) thay `Recv` vô hạn:
+        // * desktop: hạn = tới ranh giới tick 10 Hz (100 ms) kế ⇒ tick gateway/lease, poll WS
+        //   (accept/recv/send), files (5 tick), render thưa, bàn phím/tablet vẫn chạy; idle
+        //   `poll_gateway` = 10/s thay vì ~340/s (bị shell `get` đánh thức);
+        // * ảnh khác: `timeout_ns = 0` = vô hạn (đúng `Recv` cũ, 0 đổi hành vi);
+        // * đang giữ một `get` treo: Reply cap ô 29 đã có caller nên `Recv` kèm ô 29 trả `Busy`
+        //   ⇒ chờ bằng `REPLY_NONE` (không cài reply cap mới; message lạ duy nhất có thể tới
+        //   là client khác — ảnh chỉ có shell và shell đang chờ reply này, nhánh dưới xử lý
+        //   phòng thủ). Hết hạn trả `r[0] = 16` (`Timeout`) — KHÔNG phải lỗi, `continue`.
+        #[cfg(desktop_gpu)]
+        let timeout_ns = {
+            let now = ws_now_ns();
+            let rem = 100_000_000u64 - (now % 100_000_000u64);
+            if rem == 0 {
+                1
+            } else {
+                rem
+            }
+        };
+        #[cfg(not(desktop_gpu))]
+        let timeout_ns = 0u64;
+        let reply_slot = if pending_get.is_some() {
+            REPLY_NONE
+        } else {
+            REPLY_SLOT
+        };
+        let r = syscall7(
+            SYS_RECV_TIMEOUT,
+            TERM_EP_SLOT,
+            reply_slot,
+            timeout_ns,
+            0,
+            0,
+            0,
+        );
         if r[0] != 0 {
+            if r[0] == 16 {
+                // `Timeout` — nhịp tick có hạn; vòng kế vét ring/bàn phím rồi chờ tiếp.
+                recv_timeouts += 1;
+            } else {
+                errors += 1;
+                if errors <= 4 {
+                    term_line!("# term: recv err={} (bo qua, tiep tuc)", r[0]);
+                }
+            }
+            continue;
+        }
+        if pending_get.is_some() {
+            // Message lạ khi `get` đang treo: `Recv` với `REPLY_NONE` ⇒ kernel trả `Cancelled`
+            // cho người gửi (`send.rs`); ở đây bỏ message + cap vừa nhận (không đụng Reply cap
+            // ô 29 của `get` treo). Không thể xảy ra với ảnh hiện tại (client duy nhất: shell
+            // đang chờ reply); đếm để thấy nếu có.
             errors += 1;
+            let caps = read_received_caps();
+            for i in 0..caps.count {
+                let slot = caps.slots[i];
+                let _ = syscall7(
+                    SYS_CALL,
+                    SLOT_CSPACE,
+                    info(CNODE_DELETE_METHOD, 0, false, 1),
+                    slot,
+                    0,
+                    0,
+                    0,
+                );
+            }
             if errors <= 4 {
-                term_line!("# term: recv err={} (bo qua, tiep tuc)", r[0]);
+                term_line!("# term: stray msg while get pending");
             }
             continue;
         }
@@ -2675,7 +2841,8 @@ fn rt_main() -> ! {
         if let Some(d) = desktop.as_mut() {
             d.poll_keyboard(&mut srv, &mut input_bytes);
             d.poll_tablet();
-            d.poll_gateway(&mut srv, &mut input_bytes);
+            polls += 1;
+            last_tick = d.poll_gateway(&mut srv, &mut input_bytes);
             // KT-831: bỏ snapshot định kỳ để tiết kiệm heap.
             // if (turns & 0x0FFF) == 0 {
             //     d.gw.push_snapshot_to_remote();
@@ -2711,6 +2878,24 @@ fn rt_main() -> ! {
                 mr[0] as usize
             };
             copy_from_client(CLIENT_BUF_VA + TEXT_OFF as u64, &mut stage[..want]);
+        }
+        // **`KT-858`** (`DM-18c`) — `get` hợp lệ + hàng rỗng + đã có END đầu: **giữ** request
+        // (chưa trả END) để shell chặn trên `Call` thay vì quay `get` + `Yield`; hoàn tất ở
+        // đầu vòng kế khi input tới. Lần END **đầu** vẫn trả ngay (giữ evidence
+        // `# term: get status=1 n=0` của desktop-mouse + cho client biết hàng rỗng).
+        // Chỉ biến thể desktop: ảnh khác giữ `get` không chặn nguyên văn (client là shell chờ
+        // Notification UART, không gọi `get` khi idle).
+        #[cfg(desktop_gpu)]
+        if end_logged && srv.input_len() == 0 && mapped {
+            let valid_get = matches!(
+                term::decode(label, length, &mr),
+                Some(term::Request::Get { len })
+                    if len >= 1 && (len as usize) <= STAGE_BYTES
+            );
+            if valid_get {
+                pending_get = Some((mr[0], mapped, caps.count > 0));
+                continue;
+            }
         }
         // (3) **Một** nguồn ngữ nghĩa: lõi `vifast_termsrv` (host-test) — chưa có `Some(stage)`
         //     khi thiếu cap/hỏng map (`get` ⇒ `ERR | 5<<8`, `put` ⇒ `InvalidArgument`).

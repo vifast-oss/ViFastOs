@@ -17,7 +17,8 @@ use vifast_gateway_core::{
     ActorScope, AppBackend, AuditEntry, AuditOutcome, AuditSinkError, Gateway, Policy, TreeStore,
 };
 use vifast_ui_proto::{
-    Action, Actor, ClientId, Envelope, Event, NodeId, RejectReason, Role, SessionOp, Value,
+    Action, Actor, ClientId, Envelope, Event, InputAction, InputSessionId, KeyCode, KeyPhase,
+    Modifiers, NodeId, RawKey, RejectReason, Role, SessionOp, Value,
 };
 
 struct ProbeBackend {
@@ -574,6 +575,48 @@ fn aud07_boot_read_only_tu_choi_ghi_truoc_backend_doc_van_duoc() {
     assert!(out
         .iter()
         .any(|d| matches!(d.event, Event::Ack { action_id: 4, .. })));
+}
+
+/// AUD-07/AUD-09 (`KT-879` merge) — audit read-only cũng chặn `Action::Input(RawKey)` trước
+/// hàng đợi/engine (không Ack, không raw key nào được xử lý); Focus/Blur phi ghi vẫn được.
+#[test]
+fn aud07_audit_read_only_chan_input_raw_key_va_giu_focus() {
+    let (mut g, local, _agent) = setup();
+    let terminal = g.backend().terminal;
+    g.set_audit_read_only("tamper");
+    let out = g.handle_envelope(
+        local,
+        env(
+            2,
+            Action::Input(InputAction::RawKey(RawKey {
+                node: terminal,
+                session: InputSessionId(0),
+                key: KeyCode::Q,
+                modifiers: Modifiers::NONE,
+                phase: KeyPhase::Press,
+            })),
+        ),
+    );
+    assert!(!out
+        .iter()
+        .any(|d| matches!(d.event, Event::Ack { action_id: 2, .. })));
+    assert!(out.iter().any(|d| matches!(
+        d.event,
+        Event::Rejected {
+            reason: RejectReason::Forbidden,
+            ..
+        }
+    )));
+    assert_eq!(
+        g.input_counters().keys_received,
+        0,
+        "read-only chặn trước khi raw key vào lớp input"
+    );
+    // Focus phi ghi vẫn được xử lý.
+    let out = g.handle_envelope(local, env(3, Action::Focus { node: terminal }));
+    assert!(out
+        .iter()
+        .any(|d| matches!(d.event, Event::Ack { action_id: 3, .. })));
 }
 
 /// AUD-08 — sink lỗi runtime: action kích hoạt không được Ack `Allowed`; policy read-only;

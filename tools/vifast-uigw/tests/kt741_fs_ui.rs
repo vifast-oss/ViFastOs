@@ -10,7 +10,8 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use vifast_gateway_core::{CommandSink, FsRequest, FsSink};
+use vifast_gateway_core::{FsRequest, FsSink};
+use vifast_gateway_hosted::CommandSink;
 use vifast_ui_proto::{Action, Event, Value};
 use vifast_uigw::bridge::FsEntry;
 use vifast_uigw::client::GatewayClient;

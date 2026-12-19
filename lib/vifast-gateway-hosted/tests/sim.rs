@@ -2,6 +2,7 @@
 //! Kiểm thử đầy đủ + bộ mô phỏng đa client tất định cho `vifast-gateway-core`.
 
 use vifast_gateway_core::*;
+use vifast_gateway_hosted::*;
 use vifast_ui_proto::*;
 
 fn env(action_id: u64, expected_version: Option<u64>, action: Action) -> Envelope {

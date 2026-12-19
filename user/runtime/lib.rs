@@ -110,6 +110,11 @@ pub trait Sys {
     /// VA trang **IPC buffer** của tiến trình (do loader kernel map cho mọi ELF U-mode).
     const IPC_BUFFER_VA: u64;
 
+    /// **`KT-858`** (`DM-18c`) — backend có cài syscall `RecvTimeout` (16) + timer quét deadline?
+    /// `false` (mặc định: aarch64/x86_64) ⇒ chương trình giữ nhánh `NBRecv`+`Yield` cũ;
+    /// `true` (riscv64 — `KT-857` cài deadline per TCB + tick 100 Hz) ⇒ dùng `RecvTimeout`.
+    const HAS_RECV_TIMEOUT: bool = false;
+
     /// **KT-343** — tên kiến trúc cho lệnh `uname` (`ViFastOs <arch> bootinfo-v3`). Đây là
     /// **một** chỗ biết target; chương trình U-mode dùng chung nguồn không có `cfg(target_arch)`.
     const ARCH_NAME: &'static [u8];
@@ -153,6 +158,9 @@ mod riscv64 {
         /// **KT-831**: dời 0x4002_0000 → 0x400E_0000 để ELF desktop lớn không đè lên trang IPC.
         const IPC_BUFFER_VA: u64 = 0x400E_0000;
         const ARCH_NAME: &'static [u8] = b"riscv64";
+        /// **`KT-858`** — riscv64 là nền tảng duy nhất đã cài `RecvTimeout` (16) + deadline
+        /// per TCB + tick 100 Hz (`KT-856`/`KT-857`, `D2-389`).
+        const HAS_RECV_TIMEOUT: bool = true;
 
         #[inline(always)]
         fn invoke(nr: u64, args: [u64; 6]) -> [u64; 7] {
@@ -410,6 +418,10 @@ compile_error!("vifast-plat-user: chỉ hỗ trợ riscv64, aarch64 hoặc x86_6
 /// `true` ⇔ ELF này được biên dịch cho aarch64 (dùng cho chương trình cần biết, không rải `cfg`).
 pub const IS_AARCH64: bool = cfg!(target_arch = "aarch64");
 
+/// **`KT-858`** (`DM-18c`) — `true` ⇔ backend đã cài `RecvTimeout` (16) + timer deadline
+/// (riscv64); `false` ⇒ chương trình giữ nhánh `NBRecv`+`Yield` cũ (aarch64/x86_64).
+pub const HAS_RECV_TIMEOUT: bool = <Backend as Sys>::HAS_RECV_TIMEOUT;
+
 /// Syscall `Call` — Endpoint: IPC; object khác: invocation (D2-97).
 pub const SYS_CALL: u64 = 0;
 /// Syscall `Send` — Endpoint/Reply/Notification (spec `:107`). **KT-280**: server U-mode dùng
@@ -419,6 +431,11 @@ pub const SYS_SEND: u64 = 1;
 pub const SYS_NB_SEND: u64 = 2;
 /// Syscall `Recv`.
 pub const SYS_RECV: u64 = 3;
+/// Syscall `RecvTimeout` (16) — **KT-856/KT-857** (`D2-389`): như `Recv` nhưng `a2 = timeout_ns`
+/// **tương đối** (0 = vô hạn như `Recv`); hết hạn ⇒ `Timeout` (16) qua cờ `timed_out`, message
+/// đến trước deadline thắng. Số hiệu khớp `vifast-abi::generated::SYS_RECV_TIMEOUT` (16);
+/// **KT-858** dùng từ U-mode (termsrv/procsrv/netsrv) để bỏ vòng poll + `Yield`.
+pub const SYS_RECV_TIMEOUT: u64 = 16;
 /// Syscall `NBRecv` — không chặn (`Busy` = 14 khi không có message; vòng poll KT-68).
 pub const SYS_NB_RECV: u64 = 4;
 /// Syscall `Yield`.
@@ -884,6 +901,14 @@ pub fn send(cap: u64, raw_info: u64, mrs: [u64; 4]) -> [u64; 7] {
 /// `Recv(cap, reply_cptr?)` — `reply = `[`REPLY_NONE`] khi không có cap Reply.
 pub fn recv(cap: u64, reply: u64) -> [u64; 7] {
     <Backend as Sys>::ipc_recv(SYS_RECV, cap, reply)
+}
+
+/// `RecvTimeout(cap, reply_cptr?, timeout_ns)` — **KT-858** (`DM-18c`): `Recv` có hạn; `reply =
+/// [`REPLY_NONE`] khi không có cap Reply; `timeout_ns = 0` = vô hạn (như `Recv`); hết hạn trả
+/// `r[0] = 16` (`Timeout`). Cùng vị trí tham số `a0/a1/a2` với `ipc_recv` + `a2` của syscall 16
+/// (`spec/abi.toml [syscall].16`) nên 3 arch dùng chung lời gọi này.
+pub fn recv_timeout(cap: u64, reply: u64, timeout_ns: u64) -> [u64; 7] {
+    <Backend as Sys>::invoke(SYS_RECV_TIMEOUT, [cap, reply, timeout_ns, 0, 0, 0])
 }
 
 /// `NBRecv(cap)` — không chặn; `[0] = Busy` (14) khi Endpoint rỗng (KT-68). Dùng vòng

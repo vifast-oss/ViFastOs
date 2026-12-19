@@ -1,0 +1,19 @@
+TAP version 13
+ok 1 kernel gán BAR tablet (input thứ hai, cùng leaf Input + 64 KiB)
+ok 2 termsrv desktop=1 mở được tablet (tablet=1)
+ok 3 KT-840: click QMP vào mục Files ⇒ hit_test=Item panel Files
+ok 4 KT-840: click chọn mục 1 panel Files (UiAction SelectionChanged)
+ok 5 KT-840: click đổi focus sang panel Files (UiAction FocusChanged)
+ok 6 KT-840: phím Ret mở Confirm cho mục vừa click
+ok 7 screendump PPM lúc Confirm đạt desktop_ppm.py --confirm (dialog 360×112 căn giữa)
+ok 8 KT-840: click nửa trái dialog Confirm ⇒ hit_test=ConfirmAccept
+ok 9 KT-840: click OK chấp nhận Confirm (UiAction ConfirmAccepted → gateway)
+ok 10 KT-840: click panel Terminal ⇒ hit_test=Panel Terminal
+ok 11 KT-840: click panel Terminal đổi focus (UiAction FocusChanged)
+ok 12 screendump PPM sau click đạt desktop_ppm.py (bảng màu UI đóng, 3 panel, focus, chữ)
+ok 13 vắng tablet ⇒ kernel báo tên tablet=nodev
+ok 14 vắng tablet ⇒ desktop=1 vẫn lên, tablet=0 (fail-soft)
+ok 15 vắng tablet ⇒ shell vẫn chạy + trả lời qua UART
+1..15
+# desktop-mouse.sh: 15/15 ca xanh — PPM: /tmp/kt858-mouse/mouse.ppm /tmp/kt858-mouse/mouse-confirm.ppm
+RC=0

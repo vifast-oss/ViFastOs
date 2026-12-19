@@ -147,3 +147,24 @@ Lưu ý: `cargo check --workspace --target aarch64-unknown-none` không dùng đ
 5. Deadline hết hạn tại `now == deadline` được coi là hết hạn (đúng biên "tới deadline");
    độ phân giải thực là tick 100 Hz (10 ms). Chưa có test U-mode thực; KT-858 cần test
    `RecvTimeout` từ user + message-vs-deadline trên QEMU.
+
+## Cập nhật KT-858 (2026-12-19) — `wfi` chưa từng vào trên ảnh `profile-general`
+
+- Boot QEMU ảnh base `2baeebeb` (sạch, `product-desktop`; log
+  `agent/JOURNAL/kt858-baseline-kt855-20261219.log`): idle 3 cửa sổ CPU **94.94/94.54/95.46 %**,
+  ring trace `poll_gateway_est_per_s(2x_cycle)=340.013`; `ps` cho procsrv & victim `Ready`
+  (log `kt858-ps-tcb-20261219.log`). Nghĩa là `rx_window` **không bao giờ** vào nhánh `wfi`.
+- Nguyên nhân (đủ 5 nguồn): `build_rig` vẫn `start_tcb` `T_VICTIM`/`T_KERN` trên
+  `profile-general`; `T_KERN` còn bị `nb_recv`→`ensure_started` kéo `Ready` mỗi vòng;
+  `procsrv` (`NBRecv`×2+`Yield`) và `netsrv` (`poll_network`+`NBRecv`+`Yield`) luôn `Ready`;
+  `termsrv`+`shell` busy-poll `get` (END ngay) ~170 get/s.
+- KT-858 đã sửa: `proc_rt` bỏ start + park `T_KERN`/`T_VICTIM` trước `rx_window`, chấp nhận
+  `procsrv` `Blocked`/`None`; `procsrv`/`netsrv`/`termsrv` dùng `RecvTimeout` (16), `termsrv`
+  giữ `get` rỗng sau END đầu để shell chặn trên `Call`. Đo lại (`dm18-idle.sh`): idle CPU
+  **4.10/4.31/4.09 %** (median 4.10 %), `polls_per_s=7.10`, `get_reqs_per_s=0.03`,
+  `recv_timeouts_per_s=6.17`; boot 1217 ms. Chi tiết + hồi quy (spawn 93/93, net-listen 15/15,
+  guest-ws-direct 12/12, desktop-mouse 15/15, product-smp 56/56): xem
+  `agent/JOURNAL/kt858-dm18c-20261219.md`.
+- Nợ còn: Mission `product-all` (không `profile-general`) vẫn start T_VICTIM/T_KERN nên chưa
+  `wfi` (không thuộc phạm vi KT-858); aarch64/x86_64 giữ `NBRecv`+`Yield` vì chưa cài
+  `RecvTimeout` (`HAS_RECV_TIMEOUT=false`).

@@ -328,6 +328,8 @@ impl GuestDesktop {
             | Action::SetValue { node, .. }
             | Action::Focus { node }
             | Action::Key { node, .. } => Some(*node),
+            // **`KT-879`** — input/IME: nguồn chưa nối (KT-880); giữ node để chẩn đoán delivery.
+            Action::Input(ia) => ia.node(),
             Action::Resize { .. } | Action::Session(_) => None,
         };
         let ds = self.gw.handle_envelope(self.remote_client, env);

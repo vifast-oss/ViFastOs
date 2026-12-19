@@ -1,0 +1,14 @@
+=== KT885_HEAP_CAP=65536 ===
+FINAL FAILS=0 spill_allocs=0 spill_bytes=0
+=== KT885_HEAP_CAP=73728 ===
+FINAL FAILS=0 spill_allocs=0 spill_bytes=0
+=== KT885_HEAP_CAP=81920 ===
+FINAL FAILS=0 spill_allocs=0 spill_bytes=0
+=== KT885_HEAP_CAP=90112 ===
+FINAL FAILS=0 spill_allocs=0 spill_bytes=0
+=== KT885_HEAP_CAP=98304 ===
+FINAL FAILS=0 spill_allocs=0 spill_bytes=0
+=== KT885_HEAP_CAP=114688 ===
+FINAL FAILS=0 spill_allocs=0 spill_bytes=0
+=== KT885_HEAP_CAP=131072 ===
+FINAL FAILS=0 spill_allocs=0 spill_bytes=0

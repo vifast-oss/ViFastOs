@@ -3,6 +3,7 @@
 //! writer lease có timeout, khử trùng `action_id`, lạc quan `expected_version`, luồng xác nhận
 //! hai pha (`NeedsConfirmation` → `Local` `Confirm`) và `ClientMirror` cho kiểm chứng/client.
 
+use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::format;
 use alloc::string::String;
@@ -11,10 +12,12 @@ use alloc::vec::Vec;
 use core::fmt::Write as _;
 
 use vifast_ui_proto::{
-    Action, ActionId, Actor, ClientId, Envelope, Event, Node, NodeId, RejectReason, Role, Seq,
-    SessionOp, Value,
+    Action, ActionId, Actor, ClientId, Envelope, Event, FieldKind, ImeMode, Node, NodeId,
+    RejectReason, Role, Seq, SessionOp, Value,
 };
 
+use crate::ime::ImeEngine;
+use crate::input::{InputCounters, InputFocus, InputHub};
 use crate::policy::{AuditEntry, AuditOutcome, AuditSink, Decision, Policy};
 use crate::store::{Mutation, TreeStore};
 
@@ -91,18 +94,18 @@ struct PendingConfirm {
 /// Lõi Session & UI Gateway. Hoàn toàn tất định theo `now_tick` truyền vào (không đọc đồng hồ hệ thống).
 pub struct Gateway<B: AppBackend> {
     backend: B,
-    tree: TreeStore,
-    policy: Policy,
-    seq: Seq,
+    pub(crate) tree: TreeStore,
+    pub(crate) policy: Policy,
+    pub(crate) seq: Seq,
     log: VecDeque<(Seq, LogEntry)>,
     next_client: ClientId,
     clients: BTreeMap<ClientId, ClientState>,
-    lease: Option<(ClientId, Actor)>,
+    pub(crate) lease: Option<(ClientId, Actor)>,
     lease_ttl: u64,
     max_event_log: usize,
     /// Guest U-mode: `Local` đọc thẳng cây nên không cần nhận bản sao sự kiện (trừ `ConfirmRequest`).
     suppress_local_events: bool,
-    now_tick: u64,
+    pub(crate) now_tick: u64,
     dedupe: BTreeMap<(Actor, ClientId), VecDeque<(ActionId, Event)>>,
     next_ticket: u64,
     pending_confirm: BTreeMap<u64, PendingConfirm>,
@@ -116,6 +119,9 @@ pub struct Gateway<B: AppBackend> {
     /// để đường nóng guest 0 cấp phát trên bump heap 64 KiB). Inline (không `Box`): cấp phát
     /// mới mỗi lần resize sẽ rò bump heap; `Ack`/`Rejected` không mang heap nên `clone` rẻ.
     last_resize: Option<(ClientId, ActionId, Event)>,
+    /// **`KT-879`** — state input/IME: focus + `InputSessionId` + field kind + preedit (không vào
+    /// cây/`seq`/audit) + hàng đợi raw key có biên + engine port (`NoEngine` mặc định).
+    pub(crate) input: InputHub,
 }
 
 impl<B: AppBackend> Gateway<B> {
@@ -151,6 +157,7 @@ impl<B: AppBackend> Gateway<B> {
                 outcome: AuditOutcome::Allowed,
             },
             last_resize: None,
+            input: InputHub::default(),
         }
     }
 
@@ -202,6 +209,40 @@ impl<B: AppBackend> Gateway<B> {
 
     pub fn policy_mut(&mut self) -> &mut Policy {
         &mut self.policy
+    }
+
+    // ------------------------------------------------------------ KT-879 input/IME
+
+    /// Cắm engine IME (port `ImeEngine`); mặc định `NoEngine` ⇒ raw key đi nhánh pass-through.
+    pub fn set_ime_engine(&mut self, engine: Box<dyn ImeEngine>) {
+        self.input.set_engine(engine);
+    }
+
+    /// Ghi metadata `FieldKind` cho node (authority gateway; client không ghi đè được).
+    pub fn set_field_kind(&mut self, node: NodeId, kind: FieldKind) -> bool {
+        self.input.set_field_kind(&self.tree, node, kind)
+    }
+
+    /// `FieldKind` hiệu lực của node (metadata ghi đè hoặc mặc định theo `Role`).
+    pub fn field_kind(&self, node: NodeId) -> FieldKind {
+        self.input.field_kind_for(&self.tree, node)
+    }
+
+    /// Bộ đếm input/IME (chỉ số liệu, không nội dung).
+    pub fn input_counters(&self) -> InputCounters {
+        self.input.counters()
+    }
+
+    pub fn input_focus(&self, client: ClientId) -> Option<InputFocus> {
+        self.input.focus(client)
+    }
+
+    pub fn ime_mode(&self, client: ClientId) -> ImeMode {
+        self.input.mode(client)
+    }
+
+    pub fn ime_preedit(&self, client: ClientId) -> Option<String> {
+        self.input.preedit(client)
     }
 
     pub fn seq(&self) -> Seq {
@@ -260,6 +301,7 @@ impl<B: AppBackend> Gateway<B> {
     /// Ngắt kết nối: nếu đang giữ lease ⇒ thu hồi lease và phát tới các client còn gắn.
     pub fn disconnect(&mut self, client: ClientId) -> Vec<Delivery> {
         self.clients.remove(&client);
+        self.input.disconnect(client);
         // Bỏ cache khử trùng lặp của **kết nối này**: hub chạy dài, mỗi lần CLI/agent kết nối rồi rời đi
         // sẽ để lại một khoá `(actor, client)`; không dọn thì bộ nhớ phình mãi dù mỗi khoá có giới hạn.
         self.dedupe.retain(|(_, c), _| *c != client);
@@ -280,6 +322,7 @@ impl<B: AppBackend> Gateway<B> {
                 );
             }
         }
+        self.reconcile_input(&mut out);
         out
     }
 
@@ -440,6 +483,7 @@ impl<B: AppBackend> Gateway<B> {
                         });
                     }
                 }
+                self.reconcile_input(&mut out);
                 Ok(out)
             }
             Event::Upsert { .. } | Event::Remove { .. } | Event::Lease { .. } => {
@@ -453,7 +497,9 @@ impl<B: AppBackend> Gateway<B> {
     /// cho client đã attach. `seq` vẫn do gateway cấp nên client không thấy hở.
     pub fn with_tree(&mut self, f: impl FnOnce(&mut TreeStore)) -> Vec<Delivery> {
         f(&mut self.tree);
-        self.drain_tree_mutations()
+        let mut out = self.drain_tree_mutations();
+        self.reconcile_input(&mut out);
+        out
     }
 
     /// **`KT-843`** (`DM-06`) — như [`with_tree`](Self::with_tree) nhưng cho **backend** sửa cây
@@ -464,7 +510,9 @@ impl<B: AppBackend> Gateway<B> {
         f: impl FnOnce(&mut B, &mut TreeStore),
     ) -> Vec<Delivery> {
         f(&mut self.backend, &mut self.tree);
-        self.drain_tree_mutations()
+        let mut out = self.drain_tree_mutations();
+        self.reconcile_input(&mut out);
+        out
     }
 
     /// Drain `Mutation` mà tầng ngoài/backend vừa đẩy vào `TreeStore` → `Delivery` có `seq`.
@@ -583,8 +631,15 @@ impl<B: AppBackend> Gateway<B> {
         &mut self.backend
     }
 
-    /// Xử lý một `Envelope` từ `client` đã kết nối.
+    /// Xử lý một `Envelope` từ `client` đã kết nối. Sau mọi action, reconciler input gỡ focus/
+    /// preedit nếu node focus không còn trong cây (KT-879).
     pub fn handle_envelope(&mut self, client: ClientId, env: Envelope) -> Vec<Delivery> {
+        let mut out = self.handle_envelope_inner(client, env);
+        self.reconcile_input(&mut out);
+        out
+    }
+
+    fn handle_envelope_inner(&mut self, client: ClientId, env: Envelope) -> Vec<Delivery> {
         let mut out = Vec::new();
         let Some((actor, attached)) = self.clients.get(&client).map(|c| (c.actor, c.attached))
         else {
@@ -639,27 +694,21 @@ impl<B: AppBackend> Gateway<B> {
             return out;
         }
 
-        // 4. Focus là hành động chỉ-cục-bộ / không ghi dữ liệu nghiệp vụ ⇒ cho phép nếu nút tồn tại
+        // 3b. **`KT-879`** — input raw-key/IME: gateway xử lý toàn bộ (không gửi backend, không
+        //     qua policy/lease chung; lease/rate của RawKey kiểm trong `handle_input`).
+        if let Action::Input(ia) = &env.action {
+            let ia = ia.clone();
+            let action_id = env.action_id;
+            self.handle_input(client, actor, action_id, &ia, &mut out);
+            return out;
+        }
+
+        // 4. **`KT-879`** — `Focus` (thẻ 2) giờ là text focus có state: gateway xác thực node,
+        //    cấp `InputSessionId` + `FieldKind` (thay ack rỗng cũ); không cần lease/rate, không
+        //    audit khi thành công. Nút không tồn tại vẫn `UnknownNode`.
         if let Action::Focus { node } = env.action {
-            if self.tree.get(node).is_none() {
-                self.reject(
-                    client,
-                    actor,
-                    env.action_id,
-                    Some(node),
-                    "focus",
-                    RejectReason::UnknownNode,
-                    "unknown_node",
-                    &mut out,
-                );
-                return out;
-            }
-            let ack = Event::Ack {
-                action_id: env.action_id,
-                seq: self.seq,
-            };
-            self.remember_dedupe(client, actor, env.action_id, ack.clone());
-            out.push(Delivery { client, event: ack });
+            let action_id = env.action_id;
+            self.handle_focus(client, actor, action_id, node, &mut out);
             return out;
         }
 
@@ -1504,7 +1553,7 @@ impl<B: AppBackend> Gateway<B> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn reject(
+    pub(crate) fn reject(
         &mut self,
         client: ClientId,
         actor: Actor,
@@ -1570,7 +1619,13 @@ impl<B: AppBackend> Gateway<B> {
             .map(|(_, ev)| ev.clone())
     }
 
-    fn remember_dedupe(&mut self, client: ClientId, actor: Actor, action_id: ActionId, ev: Event) {
+    pub(crate) fn remember_dedupe(
+        &mut self,
+        client: ClientId,
+        actor: Actor,
+        action_id: ActionId,
+        ev: Event,
+    ) {
         let q = self.dedupe.entry((actor, client)).or_default();
         if let Some((_, slot)) = q.iter_mut().find(|(id, _)| *id == action_id) {
             *slot = ev;
@@ -1632,6 +1687,8 @@ fn summarize_with_label(action: &Action, label: Option<&str>) -> String {
         Action::Focus { node } => format!("focus({node})"),
         Action::Key { node, .. } => format!("key({node})"),
         Action::Resize { cols, rows } => format!("resize({cols}, {rows})"),
+        // **`KT-879`** — raw key/IME: chỉ tên loại hành động, không ký tự/preedit (KT-866 D-14).
+        Action::Input(ia) => String::from(ia.name()),
         Action::Session(op) => format!("session({op:?})"),
     }
 }

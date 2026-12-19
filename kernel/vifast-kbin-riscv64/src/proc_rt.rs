@@ -297,11 +297,11 @@ pub(crate) fn build_rig(untyped: ObjId) -> Rig {
             // **`KT-473c`** — ảnh `product-smp`: **không** `start_tcb` cho `T_VICTIM`/`T_KERN`.
             // Lý do: chúng là TCB "giữ chỗ" **không có ảnh U-mode**; `Ready` vĩnh viễn + budget
             // đầy ⇒ `dispatch` chọn chúng khi shell bị cắt lượt, `preempt::switch_to` không có
-            // khe đăng ký ⇒ `refuse++` (đúng lỗi `refuse=1` của recon `KT-471`). Ảnh khác giữ
-            // nguyên hành vi cũ (start cả 4 — `ps`/`kill` của ảnh sản phẩm cũ vẫn thấy chúng).
-            #[cfg(feature = "product-smp")]
+            // khe đăng ký ⇒ `refuse++` (đúng lỗi `refuse=1` của recon `KT-471`).
+            // **`KT-858`** — thêm `profile-general` (TCB giữ chỗ `Ready` ⇒ `has_runnable_tcb()` luôn true, `wfi` không vào).
+            #[cfg(any(feature = "product-smp", feature = "profile-general"))]
             let should_start = i == T_PROCSRV || i == T_SHELL;
-            #[cfg(not(feature = "product-smp"))]
+            #[cfg(not(any(feature = "product-smp", feature = "profile-general")))]
             let should_start = true;
             if should_start {
                 m.start_tcb(tcb_obj[i]).expect("KT-77b: Ready");
@@ -947,6 +947,17 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
             }
             let _ = crate::proc_irq::wait_device_irq(platform, &wait_tcbs[..wait_n], &mut dev_irq);
         }
+        // **`KT-858`** — `T_KERN`/`T_VICTIM` (TCB giữ chỗ, không ảnh U-mode) bị `nb_recv`/
+        // `ensure_started` kéo `Ready`; park về `Inactive` trước `rx_window` để `wfi` vào được.
+        #[cfg(feature = "profile-general")]
+        for idx in [T_VICTIM, T_KERN] {
+            let id = rig.tcb_obj[idx];
+            core_bridge::with_machine(|m| {
+                if let Ok(TcbState::Ready) = m.tcb_state(id) {
+                    let _ = m.transition_tcb(id, NonReadyTarget::Inactive);
+                }
+            });
+        }
         // 1) Cửa sổ RX ở S-mode (ngắt thật), rồi đóng trước khi hạ U-mode — xem đầu tệp.
         let (irq, late) = rx_window(platform);
         windows += 1;
@@ -1036,6 +1047,8 @@ pub fn run(platform: &Riscv64Virt, load_untyped: CapId, core_untyped: ObjId) -> 
                 Some(Stop::Preempt) => {}
                 // **`Q-3b`** — shell chờ reply IPC trước `exec` đầu là hợp lệ (client `nc`); watchdog vẫn canh.
                 Some(Stop::Blocked(_)) if idx == T_SHELL => {}
+                // **`KT-858`** — `procsrv` chờ `RecvTimeout` (20 ms) ⇒ `Blocked`/`None` hợp lệ.
+                Some(Stop::Blocked(_)) | None if idx == T_PROCSRV => {}
                 // **`KT-677` (P1-2)** — với shell, `Blocked` (mọi khoá chờ) và `None` (chưa chạy
                 // được lượt này) đều là nghỉ hợp lệ; ngoài shell cả hai rơi vào `fail` có tên.
                 Some(Stop::Blocked(_)) | None
