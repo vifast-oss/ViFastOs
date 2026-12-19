@@ -1050,6 +1050,21 @@ impl<B: crate::gateway::AppBackend> crate::gateway::Gateway<B> {
                 ),
             },
             InputAction::RawKey(k) => {
+                // **`KT-866`** — audit read-only ⇒ từ chối RawKey trước khi đẩy hàng đợi/engine
+                // (không commit/không Ack; Blur/Toggle/Surrounding phi ghi vẫn được).
+                if !self.policy.write_allowed() {
+                    self.reject(
+                        client,
+                        actor,
+                        action_id,
+                        Some(k.node),
+                        "input_raw_key",
+                        RejectReason::Forbidden,
+                        "audit_read_only",
+                        out,
+                    );
+                    return;
+                }
                 // RawKey có thể dẫn tới commit đổi dữ liệu ⇒ cần writer lease (Local cũng vậy).
                 if self.lease.map(|(c, _)| c) != Some(client) {
                     self.input.note_rejected_key();
@@ -1095,28 +1110,35 @@ impl<B: crate::gateway::AppBackend> crate::gateway::Gateway<B> {
                 for r in results {
                     match r {
                         Ok(events) => {
-                            for ev in events {
-                                match &ev {
-                                    InputEvent::Commit { node, .. } => {
-                                        self.record_input_audit(
-                                            client,
-                                            actor,
-                                            action_id,
-                                            *node,
-                                            "input_commit",
-                                        );
-                                    }
-                                    InputEvent::Replace { node, .. } => {
-                                        self.record_input_audit(
-                                            client,
-                                            actor,
-                                            action_id,
-                                            *node,
-                                            "input_replace",
-                                        );
-                                    }
-                                    _ => {}
+                            // **`KT-866`** — audit commit/replace phải bền trước khi phát event/Ack;
+                            // lỗi sink ⇒ Rejected, không phát Commit/Replace của lượt này.
+                            let mut audited = true;
+                            for ev in &events {
+                                let (summary, node) = match ev {
+                                    InputEvent::Commit { node, .. } => ("input_commit", *node),
+                                    InputEvent::Replace { node, .. } => ("input_replace", *node),
+                                    _ => continue,
+                                };
+                                if !self.record_input_audit(client, actor, action_id, node, summary)
+                                {
+                                    audited = false;
+                                    break;
                                 }
+                            }
+                            if !audited {
+                                self.reject(
+                                    client,
+                                    actor,
+                                    action_id,
+                                    Some(k.node),
+                                    "input_raw_key",
+                                    RejectReason::Forbidden,
+                                    "audit_read_only",
+                                    out,
+                                );
+                                return;
+                            }
+                            for ev in events {
                                 out.push(Delivery {
                                     client,
                                     event: Event::Input(ev),
@@ -1159,17 +1181,19 @@ impl<B: crate::gateway::AppBackend> crate::gateway::Gateway<B> {
         action_id: ActionId,
         node: NodeId,
         summary: &'static str,
-    ) {
-        self.policy.record_audit(AuditEntry {
-            seq: self.seq,
-            tick: self.now_tick,
-            client,
-            actor,
-            action_id,
-            node: Some(node),
-            summary: String::from(summary),
-            outcome: AuditOutcome::Allowed,
-        });
+    ) -> bool {
+        self.policy
+            .record_audit(AuditEntry {
+                seq: self.seq,
+                tick: self.now_tick,
+                client,
+                actor,
+                action_id,
+                node: Some(node),
+                summary: String::from(summary),
+                outcome: AuditOutcome::Allowed,
+            })
+            .is_ok()
     }
 
     #[allow(clippy::too_many_arguments)]

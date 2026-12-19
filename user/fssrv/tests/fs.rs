@@ -762,8 +762,9 @@ fn open_la_o_creat_va_tep_moi_rong() {
 // ---------------------------------------------------------------------------------------------
 
 /// Đột biến thành công ⇒ `generation()` tăng; đọc/stat/readdir/sync/close/đột biến lỗi ⇒ không
-/// tăng; ghi `/audit.log` (tạo/ghi/same-size/truncate qua close) ⇒ **không** tăng; ghi đè **cùng
-/// kích thước** tệp thường ⇒ tăng (lý do `readdir`+`stat` không đủ cho DM-06).
+/// tăng; ghi `/audit.log` (tạo/append) ⇒ **không** tăng; ghi đè **cùng kích thước** tệp thường
+/// ⇒ tăng (lý do `readdir`+`stat` không đủ cho DM-06). **`KT-866`** (`D-10`) — ghi đè
+/// `/audit.log` tại offset ≠ EOF bị từ chối `NoAccess` (3), không bump generation.
 #[test]
 fn kt843_generation_counter_tang_dung_dot_bien_va_tru_audit() {
     let mut server = fresh();
@@ -827,17 +828,24 @@ fn kt843_generation_counter_tang_dung_dot_bien_va_tru_audit() {
     assert_eq!(err_code(server.mkdir(b"/b.txt")), 7);
     assert_eq!(server.generation(), g, "đột biến lỗi không tăng");
 
-    // `/audit.log`: open tạo mới, ghi, ghi đè cùng kích thước, sync, close, mở lại ⇒ **0 tăng**.
+    // `/audit.log`: open tạo mới, append tại EOF, sync, close, mở lại ⇒ **0 tăng**.
     let g = server.generation();
     let audit = open(&mut server, 1, b"/audit.log");
     assert_eq!(server.generation(), g, "tạo /audit.log không tăng");
     write_all(&mut server, 1, audit, 0, b"secret");
     assert_eq!(server.generation(), g, "ghi /audit.log không tăng");
-    write_all(&mut server, 1, audit, 0, b"SECRET");
+    write_all(&mut server, 1, audit, 6, b"SECRET");
+    assert_eq!(server.generation(), g, "append /audit.log không tăng");
+    // **`KT-866`** (`D-10`) — ghi đè từ đầu (off 0 ≠ size 12) bị chặn, không bump generation.
+    assert_eq!(
+        err_code(server.write(1, audit, 0, 6, b"SECRET")),
+        3,
+        "ghi đè /audit.log phải NoAccess (3)"
+    );
     assert_eq!(
         server.generation(),
         g,
-        "ghi đè cùng kích thước /audit.log không tăng"
+        "ghi đè bị chặn không tăng generation"
     );
     assert_eq!(ok_value(server.sync(1, audit)), 0);
     assert_eq!(ok_value(server.close(1, audit)), 0);

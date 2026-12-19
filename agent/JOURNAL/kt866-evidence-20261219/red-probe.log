@@ -1,0 +1,66 @@
+   Compiling vifast-ui-proto v0.1.0 (/Users/mps/dvchd/wt-kt866/lib/vifast-ui-proto)
+   Compiling vifast-gateway-core v0.1.0 (/Users/mps/dvchd/wt-kt866/lib/vifast-gateway-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.81s
+     Running tests/kt866_policy_audit.rs (target/debug/build/vifast-gateway-core/034340603ae337cb/out/kt866_policy_audit-034340603ae337cb)
+
+running 6 tests
+test aud03_resize_duoc_chap_nhan_phai_co_audit_allowed ... FAILED
+test aud06_disconnect_owner_phai_audit_lease_disconnect ... FAILED
+test aud06_lease_het_tll_phai_audit_lease_expire ... FAILED
+test aud06_release_write_phai_audit_lease_release ... FAILED
+test aud22_confirm_het_han_bi_huy_khong_thuc_thi ... FAILED
+test aud22_confirm_huy_khi_requester_disconnect ... FAILED
+
+failures:
+
+---- aud03_resize_duoc_chap_nhan_phai_co_audit_allowed stdout ----
+
+thread 'aud03_resize_duoc_chap_nhan_phai_co_audit_allowed' (403389635) panicked at lib/vifast-gateway-core/tests/kt866_policy_audit.rs:151:5:
+assertion `left == right` failed: Resize được chấp nhận phải có đúng 1 audit entry
+  left: 1
+ right: 2
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- aud06_disconnect_owner_phai_audit_lease_disconnect stdout ----
+
+thread 'aud06_disconnect_owner_phai_audit_lease_disconnect' (403389636) panicked at lib/vifast-gateway-core/tests/kt866_policy_audit.rs:194:5:
+assertion `left == right` failed: disconnect phải audit lease_disconnect
+  left: 1
+ right: 2
+
+---- aud06_lease_het_tll_phai_audit_lease_expire stdout ----
+
+thread 'aud06_lease_het_tll_phai_audit_lease_expire' (403389637) panicked at lib/vifast-gateway-core/tests/kt866_policy_audit.rs:209:5:
+assertion `left == right` failed: hết TTL phải audit lease_expire
+  left: 1
+ right: 2
+
+---- aud06_release_write_phai_audit_lease_release stdout ----
+
+thread 'aud06_release_write_phai_audit_lease_release' (403389638) panicked at lib/vifast-gateway-core/tests/kt866_policy_audit.rs:175:5:
+assertion `left == right` failed: ReleaseWrite phải thêm đúng 1 audit entry lease_release
+  left: 1
+ right: 2
+
+---- aud22_confirm_het_han_bi_huy_khong_thuc_thi stdout ----
+
+thread 'aud22_confirm_het_han_bi_huy_khong_thuc_thi' (403389639) panicked at lib/vifast-gateway-core/tests/kt866_policy_audit.rs:239:5:
+hết TTL phải có audit Rejected(confirm_expired)
+
+---- aud22_confirm_huy_khi_requester_disconnect stdout ----
+
+thread 'aud22_confirm_huy_khi_requester_disconnect' (403389640) panicked at lib/vifast-gateway-core/tests/kt866_policy_audit.rs:275:5:
+disconnect requester phải audit Rejected(confirm_cancelled)
+
+
+failures:
+    aud03_resize_duoc_chap_nhan_phai_co_audit_allowed
+    aud06_disconnect_owner_phai_audit_lease_disconnect
+    aud06_lease_het_tll_phai_audit_lease_expire
+    aud06_release_write_phai_audit_lease_release
+    aud22_confirm_het_han_bi_huy_khong_thuc_thi
+    aud22_confirm_huy_khi_requester_disconnect
+
+test result: FAILED. 0 passed; 6 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p vifast-gateway-core --test kt866_policy_audit`

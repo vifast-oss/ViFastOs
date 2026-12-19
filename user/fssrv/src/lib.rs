@@ -66,12 +66,14 @@
 
 pub mod disk;
 pub mod ns;
+pub mod protect;
 pub mod server;
 pub mod status;
 pub mod wire;
 
 pub use disk::{DiskError, MemDisk, SectorDevice, SectorDisk, SECTOR_BYTES};
 pub use ns::{NAME_MAX, NS_EP, SERVICE_NAME};
+pub use protect::AUDIT_LOG_PATH;
 pub use server::{FsServer, KIND_DIR, KIND_FILE, KIND_LINK, MAX_FDS, SERVER_UID, STAT_BYTES};
 pub use status::{END, ERR, NOFS, OK};
 pub use vifast_fs::{BlockDev, FsError, BLOCK_SIZE, MAX_NAME, MAX_PATH};

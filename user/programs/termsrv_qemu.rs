@@ -839,6 +839,9 @@ struct Desktop {
     native_sel_printed: usize,
     /// Ticket đang mở đã in marker `confirm=pending` (`None` = chưa có/đã đóng).
     pending_printed: Option<u64>,
+    /// **`KT-866`** (`D-08`) — modal Confirm hiện tại do phiếu của gateway mở (không phải UX
+    /// local). Khi gateway hết TTL/huỷ phiếu ⇒ đóng modal, không để Enter rơi xuống UX local.
+    confirm_from_gateway: bool,
     /// Đầu ra shell gần nhất có đang mở giữa dòng không (để marker/khung không cắt dòng text).
     serial_line_open: bool,
     flush_errors: u64,
@@ -1170,6 +1173,7 @@ impl Desktop {
             lease_printed: "",
             native_sel_printed: usize::MAX,
             pending_printed: None,
+            confirm_from_gateway: false,
             serial_line_open: false,
             flush_errors: 0,
             ioas_gpu: match ioas_gpu {
@@ -1443,10 +1447,13 @@ impl Desktop {
                 let (panel, index) = self.panel_index_for_node(p.node);
                 self.ui.confirm = Some(ConfirmState { panel, index });
                 self.ui.focus = PANEL_FILES;
+                self.confirm_from_gateway = true;
             }
-        } else {
-            // gateway không còn pending: nếu confirm local là do remote trước đó,
-            // ta chỉ xoá khi không có ticket; confirm local-only sẽ được xử lý bởi on_key.
+        } else if self.confirm_from_gateway {
+            // **`KT-866`** (`D-08`) — phiếu gateway đã hết TTL/bị huỷ: đóng modal. Không để
+            // Enter rơi xuống UX local (`ConfirmAccepted` có thể xoá tệp ngoài ý muốn).
+            self.ui.confirm = None;
+            self.confirm_from_gateway = false;
         }
     }
 
@@ -2026,6 +2033,13 @@ impl Desktop {
     fn handle_ui_key(&mut self, key: UiKey, counts: [usize; PANEL_COUNT]) -> bool {
         let confirm_open = self.ui.confirm.is_some();
         let gateway_pending = self.gw.pending_confirm().is_some();
+        // **`KT-866`** (`D-08`) — modal của phiếu gateway nhưng phiếu đã bị huỷ/hết hạn ⇒
+        // đóng modal, nuốt phím; không chạy nhánh Confirm local (tránh xoá tệp ngoài ý muốn).
+        if confirm_open && !gateway_pending && self.confirm_from_gateway {
+            self.ui.confirm = None;
+            self.confirm_from_gateway = false;
+            return true;
+        }
         // **`KT-842`** — phím tắt Editor/clipboard chỉ nuốt khi focus Files và không ở modal.
         let browser_cmd = !confirm_open
             && matches!(key, UiKey::Copy | UiKey::Paste | UiKey::Save | UiKey::Edit)
@@ -2048,6 +2062,7 @@ impl Desktop {
                     let ticket = self.gw.pending_confirm().map(|p| p.ticket).unwrap_or(0);
                     self.gw.confirm_approve();
                     self.ui.confirm = None;
+                    self.confirm_from_gateway = false;
                     // **`KT-849`** — vẽ khung (dialog đã đóng) TRƯỚC marker harness chờ.
                     self.render_now();
                     uigw_line!("confirm=approved ticket={}", ticket);
@@ -2078,6 +2093,7 @@ impl Desktop {
                     let ticket = self.gw.pending_confirm().map(|p| p.ticket).unwrap_or(0);
                     self.gw.confirm_reject();
                     self.ui.confirm = None;
+                    self.confirm_from_gateway = false;
                     // **`KT-849`** — vẽ khung (dialog đã đóng) TRƯỚC marker harness chờ.
                     self.render_now();
                     uigw_line!("confirm=rejected ticket={}", ticket);
@@ -2587,6 +2603,7 @@ fn rt_main() -> ! {
     // (10 s) để harness `dm18-idle.sh` đo trực tiếp thay vì suy từ ring trace.
     #[cfg(desktop_gpu)]
     let mut polls = 0u64;
+    #[cfg(desktop_gpu)]
     let mut recv_timeouts = 0u64;
     #[cfg(desktop_gpu)]
     let mut idle_next_tick = 0u64;
@@ -2786,7 +2803,10 @@ fn rt_main() -> ! {
         if r[0] != 0 {
             if r[0] == 16 {
                 // `Timeout` — nhịp tick có hạn; vòng kế vét ring/bàn phím rồi chờ tiếp.
-                recv_timeouts += 1;
+                #[cfg(desktop_gpu)]
+                {
+                    recv_timeouts += 1;
+                }
             } else {
                 errors += 1;
                 if errors <= 4 {
@@ -2802,8 +2822,7 @@ fn rt_main() -> ! {
             // đang chờ reply); đếm để thấy nếu có.
             errors += 1;
             let caps = read_received_caps();
-            for i in 0..caps.count {
-                let slot = caps.slots[i];
+            for &slot in caps.slots.iter().take(caps.count) {
                 let _ = syscall7(
                     SYS_CALL,
                     SLOT_CSPACE,

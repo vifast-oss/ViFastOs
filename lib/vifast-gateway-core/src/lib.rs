@@ -21,6 +21,7 @@ pub mod gateway;
 pub mod ime;
 pub mod input;
 pub mod policy;
+mod policy_gate;
 mod sha256;
 pub mod store;
 
@@ -35,5 +36,7 @@ pub use ime::{EngineContext, EngineUpdate, ImeEngine, ImeSession, NoEngine};
 pub use input::{
     InputCounters, InputFocus, InputHub, InputReject, MAX_PENDING_KEYS, MAX_PREEDIT_CHARS,
 };
-pub use policy::{ActorScope, AuditEntry, AuditOutcome, AuditSink, Decision, Policy};
+pub use policy::{
+    ActorScope, AuditEntry, AuditOutcome, AuditSink, AuditSinkError, Decision, Policy,
+};
 pub use store::{Mutation, TreeStore};

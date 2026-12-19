@@ -410,11 +410,8 @@ impl AppBackend for DesktopBackend {
                     let Value::Text(data) = arg else {
                         return Err(String::from("save needs text"));
                     };
-                    let saved = match self.files.as_mut() {
-                        Some(files) => files.write_text(&file_name, data.as_bytes()),
-                        None => Err(FsError::BadPath),
-                    };
-                    if saved.is_err() {
+                    // Một nguồn kiểm `audit.log` + ghi: dùng `write_file` (KT-842/866).
+                    if self.write_file(&file_name, data.as_bytes()).is_err() {
                         return Err(String::from("save failed"));
                     }
                     Ok(String::from("saved"))
