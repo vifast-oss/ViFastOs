@@ -93,21 +93,25 @@ soak 7/7, `check` PASS. Nợ: `DM-18` busy-poll, RTO, 2 listener/accept queue 2.
 trả conn đã reject; netsrv host 60/60, guest-ws 12/12); `KT-854` sửa watch path `kernel/vifast-kbin-<arch>`
 (hết rerun build script mỗi lượt). Cổng cuối `@f8198e48`: T2 118/118, nightly core 3/3, soak 7/7, `check` PASS.
 
-**Kế hoạch v0.1 đã chốt (`D2-387`/`D2-388`/`D2-389`/`D2-390`, 2026-12-19)**: bản dùng được cho một người
+**Kế hoạch v0.1 — bản v0.1.1 (`D2-387`..`D2-393`, 2026-12-19; M0 ĐẠT)**: bản dùng được cho một người
 dùng trên QEMU, tính theo **mốc M0–M4** + M5 hậu phát hành (không lịch/tuần) — xem
 [`../../agent/JOURNAL/v0.1-ke-hoach-20261219.md`](../../agent/JOURNAL/v0.1-ke-hoach-20261219.md) và
-[`../ROADMAP.md`](../ROADMAP.md) §3g. 27 task `KT-855..KT-881` (6 READY, 19 BLOCKED mới, 1 REVIEW;
-`KT-860` DONE; `KT-862` REVIEW) trong
-[`../../agent/QUEUE.md`](../../agent/QUEUE.md). Trọng tâm: **chốt kiến trúc nền + cấm đường demo/host
-relay/console-parse trong sản phẩm** (`KT-877`/`KT-881`), guest-direct Web + generic renderer, `DM-18`
-timeout/wfi, token/pairing/scope/audit đầy đủ + head ngoài, TLS edge host cho dev preview, app ngoài process
-riêng với scoped subtree, SDK Rust + Elm-style, và **input tiếng Việt tối thiểu** bằng ViFastKey
-`vfk-core`/`vi-syllable` no_std (`KT-878..KT-880`; ViFastKey là repo riêng, chưa tích hợp hôm nay).
-**ViScript ngoài v0.1**; kernel chỉ `DM-18`. Local seat (native/console) là nơi duy nhất duyệt
-pairing/Confirm; **Web renderer đã generic theo Role/action (`KT-860` DONE)**; host relay/console-parse
-và client heuristic capability còn nợ, nên Files/Processes thật vẫn chờ `KT-859`/`KT-861`/`KT-881`.
-**KT-862** (free-list heap desktop 64 KiB) đang REVIEW vì T2 toàn cục còn T-INFRA `product-smp`/`product-all`
-(xem `agent/JOURNAL/kt862-...`).
+[`../ROADMAP.md`](../ROADMAP.md) §3g. **35 task** (`KT-855..KT-886`, gồm `865b/866b/880b`): 7 DONE,
+10 READY, 16 BLOCKED, 2 REVIEW trong [`../../agent/QUEUE.md`](../../agent/QUEUE.md). Trọng tâm:
+**chốt kiến trúc nền + cấm đường demo/host relay/console-parse trong sản phẩm** (`KT-877`/`KT-881`),
+guest-direct Web + generic renderer (Web `KT-860` DONE; **native chưa — `KT-883`**), `DM-18` timeout/wfi,
+**`DM-19` RNG ảnh sản phẩm (`KT-882`)** + **`DM-20` rig app CNode riêng (`KT-886`)**, token/pairing/
+scope/audit đầy đủ + fail-closed + head ngoài (`KT-865`/`KT-865b`/`KT-866`/`KT-866b`; `KT-865` chờ
+`KT-882`), TLS edge host cho dev preview, app bridge **user-space** (`KT-869` DONE) + app ngoài process
+riêng subtree scoped (`KT-870`/`KT-872`), **Processes thật (`KT-884`)**, SDK Rust + Elm-style (`KT-871`),
+và **input tiếng Việt tối thiểu**: `KT-878` spike cho thấy bản ViFastKey stock **không lắp** (+≈47
+trang, heap ≥112 KiB) → `KT-885` làm engine `no_std` gọn ở upstream; `KT-879` duyệt raw-key/IME ở
+user-space UI protocol (0 `spec/`); `KT-880` Terminal/Editor, `KT-880b` native TextField + Web boundary.
+**ViScript ngoài v0.1**; kernel v0.1 chỉ `DM-18` + `DM-19` + `DM-20`. Local seat = native desktop;
+Web renderer đã generic (`KT-860` DONE); host relay/console-parse còn nợ (`KT-859`/`KT-861`/`KT-881`);
+Files/Processes thật chờ `KT-859`/`KT-861`/`KT-884`; **native renderer vẫn 3 panel (`KT-883`)**.
+**KT-862** (free-list heap desktop 64 KiB) và **KT-868** (mạng) đang REVIEW vì T2 toàn cục còn T-INFRA
+`product-smp`/`product-all` (xem `agent/JOURNAL/kt862-...`); phải đóng trước khi mở `KT-863`/việc sau.
 
 ## 4. Kênh phản hồi về kernel (Demand Ticket)
 

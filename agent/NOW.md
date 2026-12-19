@@ -7,40 +7,30 @@
 
 ## Trạng thái (2026-12-19)
 
-- **v0.1 nền tảng**: `KT-860` **DONE** — Web renderer semantic generic theo Role/action, bỏ hard-code tên panel; `KT-862` **REVIEW** — free-list thu hồi/tái dùng cho heap desktop 64 KiB đã merge (`8c0aae6f`, tinh chỉnh `ddc34c8d`), host 76/79, các bước desktop QEMU xanh cả hai lượt T2, nhưng T2 toàn cục còn T-INFRA `product-smp`/`product-all` nên chưa chốt DONE; `D2-391` giữ hướng free-list trước → dynamic PageSource/broker sau; `KT-863` vẫn BLOCKED. Chi tiết `agent/JOURNAL/kt860-web-generic-20261219.md`, `kt862-allocator-freelist-20261219.md`, `kt862-t2-flake-20261219.log`.
-- **Đã xong**: U1/U2/U3 (`KT-819..KT-831`, `KT-740..KT-742`, `KT-834`, `KT-835`, `KT-847`); **U4**
-  (`KT-835b`, `KT-841a`, `KT-840`, `KT-842`, `KT-843` — T2 113/113 `@1fb96a5f`, nightly core 3/3
-  `@82eda38a`, soak 7/7 `@03b4b7f6`); **U5** (`KT-841b` `9194e681`, `KT-844a` `178105e7`, `KT-844b`
-  `2a32e84e`, `KT-845` `02b7039c`, `KT-846a` `2af096ac`, `KT-846b` `865829e3`) + **`KT-849`**
-  (`1b911672` harness, `5c1072ba` input/render, socket `f794143f`); **U5.2 DONE** (`D2-384`):
-  `KT-850` (`DM-17` preemption — `f62fe6c7`), `KT-851` (netsrv đa listener — `016325b6`), `KT-852`
-  (4th WS 503 + WATCH + retry/đường socket — `feca3ef0`); **U5.3 DONE** (`D2-386`): `KT-853` (race
-  503 — `35881251`), `KT-854` (identity watch — `a24876d2`). T2 118/118 + nightly core 3/3 + soak 7/7
-  + `check` PASS trên `f8198e48` (mã `35881251`). Nhánh dọn tài liệu `docs/don-tai-lieu-2026-12-18`
-  đã hợp nhất (`2689efa8`); tag `docs-archive-2026-12-18` → `2bdadae2`.
-- **Kế hoạch v0.1 đã chốt** (`D2-387`/`D2-388`/`D2-389`/`D2-390`): **Agent-Native OS dùng được** — chỉ
-  theo **mốc M0–M4** (v0.1) + M5 hậu phát hành, không lịch/tuần; xem
-  `agent/JOURNAL/v0.1-ke-hoach-20261219.md` và `docs/ROADMAP.md` §3g. **27 task mới `KT-855` đến
-  `KT-881`**: **6 READY** (KT-855 baseline, KT-856 DM-18 ABI, KT-864 threat model, KT-868 network
-  hardening, **KT-877 kiến trúc nền/input**, **KT-878 spike ViFastKey no_std**), **KT-862 REVIEW**
-  (allocator free-list đã merge, chờ T2 sạch/leak-slope), 19 BLOCKED mới theo phụ thuộc; **KT-860
-  DONE** (`D2-391`). Bổ sung **cổng chống đường demo**
-  (`KT-881`) và **input tiếng Việt tối thiểu ViFastKey Telex/VNI** (`KT-879`/`KT-880`) vào v0.1;
-  Rust-first + Elm-style; **ViScript ngoài v0.1**; kernel chỉ DM-18. `v0.1.0` chỉ tag khi M0–M4 xanh.
-- **Chờ/khóa**: `KT-732` BLOCKED; `KT-848` giữ U6 (chờ phần cứng K5′); `DM-17` **đóng**; `DM-18` **đã
-  duyệt hướng** (`D2-389`: syscall 16/17, Timeout 16, deadline 10 ms, idle wfi; `KT-856` READY);
-  `DM-08` chờ A0; K6 còn `N1`/`N3` MỘT PHẦN.
-- **Bước kế tiếp**: lead điều phối **6 task READY** — ưu tiên M0: `KT-855` (baseline/
-  ảnh/Local seat), `KT-877` (ADR kiến trúc nền/input + danh sách đường demo cấm), `KT-878` (spike
-  ViFastKey no_std); song song `KT-856` (DM-18 ABI), `KT-864` (threat model), `KT-868` (network).
-  `KT-862` chờ T2 sạch/leak-slope rồi mới mở `KT-863` (dynamic PageSource/broker sau); `KT-869`
-  chuyển BLOCKED chờ `KT-877`; `KT-857`/`KT-858` chờ `KT-856`/`KT-857`; giữ `main` xanh, T2 chưa xanh.
-- **Bằng chứng neo (mã hiện tại `ddc34c8d`, cây sạch)**: `check` PASS 204423 ms; host `vifast-urt`
-  76/79; T2 hai lượt **FAIL 117/118 rồi 116/118** do T-INFRA `product-smp`/`product-all` (log
-  `agent/JOURNAL/kt862-t2-flake-20261219.log`), mọi bước desktop liên quan PASS cả hai lượt; nightly
-  --core/--soak **chưa chạy lại**; Miri freelist 18/19 ca rồi dừng stress kéo dài (không full).
-  U5.3 giữ neo cũ: T2 118/118 `@f8198e48` (mã `35881251`), nightly core/soak, `check` 181080 ms;
-  U5.2 `@0020f5d3` / U5 `@f794143f` không đổi.
+- **M0 ĐẠT (`D2-393`)** — v0.1.1: `KT-855` (baseline, ảnh `product-desktop`, Local native), `KT-877`
+  (ADR kiến trúc/input), `KT-864` (threat model, 46 ca), `KT-869` (app bridge user-space), `KT-878`
+  (spike ViFastKey: stock không lắp → hướng A), `KT-860` (Web renderer generic), `KT-856`
+  (`RecvTimeout`) DONE; `D2-392` duyệt ADR/baseline/threat model.
+- **Kế hoạch v0.1.1** (`agent/JOURNAL/v0.1-ke-hoach-20261219.md`): **35 task** v0.1 (`KT-855..KT-886`,
+  gồm `865b/866b/880b`): 7 DONE, 10 READY, 16 BLOCKED, 2 REVIEW. Mới `KT-882` RNG (DM-19), `KT-883`
+  native renderer generic, `KT-884` Processes thật, `KT-885` engine ViFastKey no_std gọn, `KT-886`
+  rig app CNode riêng (DM-20); tách `KT-865b` (WS auth transport), `KT-866b` (head/verifier),
+  `KT-880b` (IME native TextField + Web boundary); kernel v0.1: DM-18 + DM-19 + DM-20; KPI §6.2 đo
+  lại máy rảnh; bản đồ harness §6.4.
+- **Đã xong trước M0**: U1–U5.3 DONE (chi tiết `STATE.md`); T2 118/118 + nightly core 3/3 + soak
+  7/7 trên `f8198e48` (mã `35881251`).
+- **Chờ/khóa**: `KT-865` chờ `KT-882` (RNG); `KT-866b` chờ `KT-866`+`KT-882`; `KT-870` chờ `KT-863`;
+  `KT-872` chờ `KT-870/871/883/886`; `KT-873` chờ `KT-872/880/884`; `KT-732` BLOCKED; `KT-848` chờ
+  K5′; `DM-17` đóng; `DM-18`/`DM-19`/`DM-20` mở (đã duyệt hướng); `DM-08` chờ A0; K6 còn `N1`/`N3`
+  MỘT PHẦN.
+- **Bước kế tiếp**: đóng `KT-862`/`KT-868` REVIEW; `KT-857`→`KT-858`; `KT-859`; `KT-884`; song
+  song `KT-882` (RNG)→`KT-865`; `KT-866`; `KT-871`; `KT-879`; `KT-885`; `KT-883`; `KT-886`. 10 task
+  READY: `KT-857`, `KT-859`, `KT-866`, `KT-871`, `KT-879`, `KT-882`, `KT-883`, `KT-884`, `KT-885`,
+  `KT-886`.
+- **Bằng chứng neo**: `check` PASS 203595 ms sau merges ABI/uigw/net (`D2-392`); mã `020cb1c9`;
+  T2/nightly **chưa chạy lại** cho mã này; T2 gần nhất **chưa xanh** (`ddc34c8d`: FAIL 117/118 rồi
+  116/118 do T-INFRA `product-smp`/`product-all`; log `agent/JOURNAL/kt862-t2-flake-20261219.log`).
+  U5.3 vẫn giữ neo cũ T2 118/118 `@f8198e48` (mã `35881251`) + nightly core/soak + `check` 181080 ms.
 
 ## Điểm vào & lệnh hay dùng
 
@@ -65,10 +55,12 @@
 
 - **Files** (desktop): chỉ tệp thường gốc `/`, tên ≤ 23 B, Preview ≤ 256 B; chưa create/rename ở panel
   Files; ẩn + chặn `/audit.log`; audit hash-chain **không** phát hiện cắt đuôi khi không có head ngoài.
-- **Desktop**: Processes rỗng; tablet chỉ QEMU `virt`/`product-desktop`; chưa chuột phải/cuộn/kéo;
-  Editor chỉ append + backspace, tệp > 512 B từ chối mở, Local save không audit; không kill con
-  foreground (`KT-841a`); legacy `OP_*` bump ở `fs_qemu` (`KT-843`).
-- **Mạng/WS**: netsrv tối đa **2 listener**, accept queue 2, server-side **thiếu RTO/retransmit**;
+- **Desktop**: Processes rỗng (`KT-884`); **native renderer cứng 3 panel** (`KT-883`); tablet chỉ
+  QEMU `virt`/`product-desktop`; chưa chuột phải/cuộn/kéo; Editor chỉ append + backspace, tệp >
+  512 B từ chối mở, Local save không audit; không kill con foreground (`KT-841a`); legacy `OP_*`
+  bump ở `fs_qemu` (`KT-843`).
+- **Mạng/WS**: netsrv tối đa **2 listener**, accept queue 2, RTO mới có SYN+ACK/FIN (`KT-868`
+  REVIEW), **thiếu TX-data RTO/linger**;
   4th WS conn nhận HTTP 503 (0 heap thêm; race accept/503 đã đóng `KT-853`); reply net dùng chung
   với shell, handshake ≤ 1 s/slot, không TLS; busy-poll ~350 poll/s + QEMU idle ~100% (`DM-18`,
   kế hoạch `dm18-ke-hoach-20261219.md`).
@@ -76,6 +68,12 @@
   script kernel không còn rerun mỗi lượt (`KT-854`). Nợ: `proc_rt.rs` 1474/1500 dòng; entry REG cũ
   nếu TCB ObjId tái dùng trước `register`; `parked` 1 stop/TCB (chỉ ghi đè Yield/Preempt khi đã
   Ready/Running).
+- **Tin cậy**: ảnh sản phẩm chưa có RNG (`KT-882`/DM-19) — không merge token auth trước khi xong;
+  chưa token/pairing; audit còn fail-soft, thiếu Local save/resize accepted, chưa head/verifier
+  (`KT-866`/`KT-866b`); actor còn lấy từ query role (`KT-865b`); `spawn` con dùng chung root CNode
+  (`KT-886`/DM-20).
+- **ViFastKey**: spike `KT-878` — stock build `no_std` + conformance đạt nhưng +≈47 trang, heap ≥112
+  KiB, **không lắp**; hướng A (sửa upstream `no_std` gọn) giao `KT-885`, chưa thêm dependency sản phẩm.
 - **Web**: renderer đã generic theo Role/action (`KT-860`); panel Files semantic qua `hub --desktop-relay`
   trống; host relay/console-parse còn; relay đồng bộ terminal; hosted Web UI không còn option Local (`D2-380`).
 - **Bộ nhớ**: heap desktop đã dùng free-list 64 KiB (`KT-862`, REVIEW); vẫn bump cho ảnh khác/use khác;
@@ -88,25 +86,16 @@
 
 ## 10 việc gần nhất đã chốt
 
-- `KT-860` — Web renderer semantic generic theo Role/action, bỏ hard-code tên panel; `web_app` 2 + `hub`
-  26 passed; check xanh.
-- `KT-862` — free-list thu hồi/tái dùng cho heap desktop 64 KiB; host 76/79; T2 desktop liên quan xanh
-  cả hai lượt; T2 toàn cục T-INFRA nên REVIEW.
-- `KT-853` — race 503: `ServerConn.rejected`/`mark_rejected`; `TcpServer::accept` bỏ conn đã bị từ
-  chối (FIFO conn hợp lệ, 0 heap); netsrv 60/60, vifast-net 180/180, guest-ws 12/12, net-listen 15/15.
-- `KT-854` — `identity_watch_paths` watch `kernel/vifast-kbin-<arch>` (hết rerun build script mỗi
-  lượt); test host 3 arch; trước 2 lượt đều Compiling, sau lượt 2 0 Compiling, touch vẫn rebuild.
-- `KT-850` — `DM-17`: chủ lượt `OWNER` giữ `Task.tf`; park stop+frame của tác vụ `switch_to`;
-  `switch_to` áp `apply_ipc_return`; khe preempt không trùng; gỡ workaround `D2-381` — unpaced 8/8,
-  term-resize 9/9, T2 bước 120 unpaced 98638 ms.
-- `KT-851` — netsrv đa listener: `MAX_LISTENERS=2` + `TcpStore` 2 ô lớn/2 dự phòng, giữ
-  `MAX_SESSIONS=4`; shell `listen [port2]`; `net-listen.sh` 15/15; host 55/55.
-- `KT-852` — 4th WS conn trả `HTTP/1.1 503` + FIN (giữ `MAX_SESSIONS=4`, 0 heap thêm); WATCH
-  `generated_socket.rs`; `uigw-desktop` retry hub; `hardening-max` socket ngắn; guest-ws 12/12.
-- `KT-849` — T2 hardening: gộp vẽ + vét phím quanh IPC, 16 đệm virtio-input U-mode, Alt/Ctrl
-  one-shot, editor_save fast path, retry relay hub 15 s, mouse no-tablet readiness, socket monitor
-  ngắn — T2 118/118.
-- `KT-841b` — Resize terminal: `term.vidl` append `resize`/`get_size`, gateway/UI/termsrv,
-  `term-resize.sh` 9/9.
-- `KT-846b` — WS `/ws` trực tiếp trong guest, 3 slot + role gate, `guest-ws-direct.sh` 12/12; kernel
-  cap net 2 copy (`DM-07`).
+- `KT-869` — App bridge design **user-space** (`vifast-ui-proto::appbr`), scoped subtree/manifest/
+  lifecycle/quota, `Actor::App(u32)` tag 3, IME boundary; 0 code/`spec/`; 13 câu hỏi được trả lời ở
+  `D2-393`.
+- `KT-878` — spike ViFastKey: `no_std` 3 arch + conformance đạt nhưng stock +≈47 trang, heap ≥112
+  KiB → **không lắp**; hướng A (`KT-885`).
+- `KT-864` — threat model + ma trận actor/scope/audit + 18 ca AUTH + 28 ca AUD; phát hiện D-01 RNG.
+- `KT-877` — ADR kiến trúc nền/input + inventory + ranh giới Web↔Native + danh sách đường demo cấm.
+- `KT-855` — baseline v0.1 + ảnh `product-desktop` + Local native + harness `kt855-baseline.sh`.
+- `KT-860` — Web renderer semantic generic theo Role/action, bỏ hard-code tên panel; host/JS tests.
+- `KT-856` — ABI `RecvTimeout` 16 (không mở 17), spec/generator/golden/fixtures xanh.
+- `KT-868` — RTO SYN+ACK/FIN + reset tuple; nợ TX-data/linger; REVIEW chờ T2/QEMU.
+- `KT-862` — free-list thu hồi/tái dùng cho heap desktop 64 KiB; còn T-INFRA nên REVIEW.
+- `KT-854` — identity watch `kernel/vifast-kbin-<arch>` (hết rerun build script mỗi lượt).

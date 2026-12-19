@@ -89,20 +89,24 @@ Mở trong quãng thấp điểm còn lại (20:44–20:52 UTC); nhật ký [`..
 - **Cổng cuối `@f8198e48` (mã `35881251`)**: `T2 gate --fast` **118/118** (wall 1505937 ms; `build-inputs=53d407b6d3d09049`, `kernel-inputs=c37ddea24202d736`, dirty=0); `nightly --core` **3/3** (`nightly-20261218-212030-f8198e48`: L1 564 s, Miri 773 s, đột biến 2898 s); `nightly --soak` **7/7** (`nightly-20261218-223116-5b797923`: 167/364/500/501 s + 9/7/8 s); `check` PASS 181080 ms.
 - **Nợ còn**: `DM-18` busy-poll/ABI timeout (kế hoạch đề xuất [`../agent/JOURNAL/dm18-ke-hoach-20261219.md`](../agent/JOURNAL/dm18-ke-hoach-20261219.md)); RTO server-side; 2 listener/accept queue 2; `proc_rt.rs` 1474/1500; entry REG cũ; `DM-08`; K6 `N1`/`N3`; `KT-848` (K5′).
 
-## 3g. Đang triển khai: v0.1 — Agent-Native OS dùng được (`D2-387`, `D2-388`, `D2-389`, `D2-390`)
+## 3g. Đang triển khai: v0.1 — Agent-Native OS dùng được (`D2-387`..`D2-393`; kế hoạch v0.1.1)
 
-Kế hoạch đầy đủ: [`../agent/JOURNAL/v0.1-ke-hoach-20261219.md`](../agent/JOURNAL/v0.1-ke-hoach-20261219.md).
-Sổ task: [`../agent/QUEUE.md`](../agent/QUEUE.md) (27 task `KT-855..KT-881`: 6 READY, 19 BLOCKED mới,
-1 REVIEW); nhu cầu kernel: [`../agent/DEMAND.md`](../agent/DEMAND.md); quyết định:
+Kế hoạch đầy đủ: [`../agent/JOURNAL/v0.1-ke-hoach-20261219.md`](../agent/JOURNAL/v0.1-ke-hoach-20261219.md)
+(bản **v0.1.1**; `D2-393`). Sổ task: [`../agent/QUEUE.md`](../agent/QUEUE.md) (**35 task v0.1**
+`KT-855..KT-886`, gồm `865b/866b/880b`: 7 DONE, 10 READY, 16 BLOCKED, 2 REVIEW); nhu cầu kernel:
+[`../agent/DEMAND.md`](../agent/DEMAND.md) (`DM-18`/`DM-19`/`DM-20`); quyết định:
 [`../agent/DECISIONS.md`](../agent/DECISIONS.md). **Kế hoạch chỉ tính theo mốc, không dùng lịch/tuần/ngày.**
-**Tiến độ 2026-12-19 (`D2-391`):** `KT-860` DONE (Web generic); `KT-862` REVIEW (free-list heap desktop,
-T2 còn T-INFRA `product-smp`/`product-all`); `KT-863` vẫn BLOCKED; chưa guest-direct/dynamic PageSource/IME.
+**Tiến độ 2026-12-19 (`D2-393`):** **M0 ĐẠT** — `KT-855` baseline, `KT-877` ADR, `KT-864` threat model,
+`KT-869` app bridge user-space, `KT-878` spike ViFastKey (stock không lắp → hướng A), `KT-860` Web
+generic, `KT-856` `RecvTimeout` DONE. `KT-862`/`KT-868` REVIEW (T2 còn T-INFRA); `KT-863` BLOCKED.
+Thêm `KT-882` RNG (DM-19), `KT-883` native renderer generic, `KT-884` Processes thật, `KT-885` engine
+ViFastKey `no_std` gọn, `KT-886` rig app CNode riêng (DM-20); tách `KT-865b/866b/880b`.
 
 **Mục tiêu sản phẩm:** bản dùng được cho một người dùng trên QEMU — Web + Native + Agent trên cùng cây
-ngữ nghĩa, **gõ tiếng Việt tối thiểu (ViFastKey Telex/VNI) trong Terminal/Editor/native**, Agent có
-token/scope/Confirm/audit, tái lập sau reboot, app SDK Rust + Elm-style tối thiểu, release `v0.1.0` có
-tài liệu và bằng chứng. **Không** phải bản production; không mở game/canvas, hardware K5′, multiuser/
-installer/OTA, audio/USB, hay ViScript runtime trong guest.
+ngữ nghĩa, **gõ tiếng Việt tối thiểu (ViFastKey Telex/VNI) trong Terminal/Editor/native TextField**,
+Agent có token/scope/Confirm/audit, tái lập sau reboot, app SDK Rust + Elm-style tối thiểu, release
+`v0.1.0` có tài liệu và bằng chứng. **Không** phải bản production; không mở game/canvas, hardware K5′,
+multiuser/installer/OTA, audio/USB, hay ViScript runtime trong guest.
 
 **Đánh giá nền:** lõi kernel/test là code thật; nhưng đường Web host relay/console-parse,
 `DemoWorkspace`/fixture, app in-process, window hard-code, heap bump (desktop đã free-list `KT-862`, REVIEW),
@@ -111,33 +115,41 @@ v0.1 phải vừa hoàn thiện năng lực, vừa **chốt kiến trúc nền +
 
 **Các mốc (M0–M4 cho v0.1, M5 hậu phát hành):**
 
-1. **M0 — Chốt kiến trúc nền, input & baseline:** baseline đo idle/heap/latency/boot; chốt ảnh tham chiếu
-   + Local seat; ADR "thật/nháp", service/app/process/input, ranh giới Web↔Native, hợp đồng IME; spike
-   ViFastKey `no_std` + license/nguồn + đo. Task: `KT-855`, `KT-877`, `KT-878`.
-2. **M1 — Nền vận hành & Guest-direct:** `DM-18` (syscall 16/17 timeout, deadline kernel, idle `wfi`, bỏ
-   busy-poll); Web guest-direct, generic renderer; spike allocator freelist/coalescing; tách module `uigw`.
-   Task: `KT-856..KT-862`.
-3. **M2 — Tin cậy:** threat model/token/scope; pairing qua Local; bearer token; một cổng policy; audit
-   đầy đủ + head ngoài + verifier; TLS edge host + loopback; mạng RTO/retransmit. Task: `KT-864..KT-868`.
-4. **M3 — App platform & Input:** app bridge scoped subtree + lifecycle; SDK Rust Elm-style; một app
-   ngoài process riêng; allocator tích hợp; **IME Telex/VNI tối thiểu**; cổng kiến trúc chống demo.
-   Task: `KT-863`, `KT-869..KT-872`, `KT-879..KT-881`.
-5. **M4 — Dùng được & phát hành (`v0.1.0`):** Files/Processes/Editor/Notes dùng thật; nới giới hạn file
-   theo ngân sách đo; workflow + docs Agent/App/Security/IME; đóng gói, checksum, tag; cổng cuối.
-   Task: `KT-873..KT-875`. Chỉ tag `v0.1.0` khi M0–M4 xanh; nếu chưa, ghi rõ developer preview.
+1. **M0 — Chốt kiến trúc nền, input & baseline — ĐẠT (`D2-393`):** baseline đo idle/heap/latency/boot;
+   chốt ảnh `product-desktop` + Local native; ADR "thật/nháp", ranh giới Web↔Native, hợp đồng IME; spike
+   ViFastKey stock không lắp → hướng A (`KT-885`). Task: `KT-855`, `KT-877`, `KT-878`.
+2. **M1 — Nền vận hành & Guest-direct:** `DM-18` (timeout `Recv`/`Wait`, deadline kernel, idle `wfi`, bỏ
+   busy-poll); Web guest-direct, generic renderer; allocator free-list/đo leak; **Processes thật** (`KT-884`).
+   Task: `KT-856..KT-862`, `KT-884`. Phải đóng `KT-862`/`KT-868` REVIEW trước khi mở phụ thuộc.
+3. **M2 — Tin cậy:** RNG ảnh sản phẩm (`KT-882`, DM-19); auth core + WS auth transport (`KT-865`/`KT-865b`);
+   một cổng policy + audit đủ + fail-closed (`KT-866`); head/anchor/verifier (`KT-866b`); TLS edge +
+   loopback (`KT-867`); mạng RTO/retransmit (`KT-868`, ghi nợ TX-data/linger).
+4. **M3 — App platform & Input:** app bridge user-space (`KT-869` DONE) → gateway scoped patch (`KT-870`);
+   rig app CNode riêng (`KT-886`, DM-20); SDK Rust Elm-style (`KT-871`); app ngoài mẫu (`KT-872`);
+   native renderer generic (`KT-883`); engine ViFastKey (`KT-885`); IME Terminal/Editor (`KT-880`) +
+   native TextField/Web boundary (`KT-880b`); cổng kiến trúc chống demo (`KT-881`).
+5. **M4 — Dùng được & phát hành (`v0.1.0`):** Files/Processes/Editor/Notes trên SDK (`KT-873`); nới giới
+   hạn file theo ngân sách đo; workflow + docs Agent/App/Security/IME (`KT-874`); đóng gói, checksum, tag
+   (`KT-875`). Chỉ tag `v0.1.0` khi M0–M4 xanh; nếu chưa, ghi rõ developer preview.
 6. **M5 — Hậu phát hành:** ViScript Go/No-Go (`KT-876`), report-only; không chặn v0.1.
 
 **Quyết định kiến trúc đã chốt:** Rust-first + mô hình Elm-style trong SDK; ViScript ngoài v0.1
-(`D2-388`); app runtime hybrid (gateway gọn, app ngoài process riêng, subtree scoped); kernel chỉ
-`DM-18` (`D2-389`); TLS chỉ ở edge host cho dev preview, guest vẫn là gốc tin cậy/token/policy/audit;
-Local seat là nơi duy nhất duyệt pairing/Confirm. Input tiếng Việt dùng `vfk-core`/`vi-syllable` bản
-`no_std` (ViFastKey), không kéo std/FFI/full engine; **ViFastKey chưa có tích hợp trong ViFastOs hôm nay**.
-Mọi sửa `spec/` vẫn cần `APPROVED`; mọi thay đổi kernel ngoài DM-18 cần Demand Ticket + test đỏ-trước.
+(`D2-388`); app runtime hybrid (gateway gọn, app ngoài process riêng **CNode riêng**, subtree scoped);
+app bridge **user-space** (`vifast-ui-proto::appbr`, không `.vidl`); kernel v0.1 chỉ **DM-18 + DM-19 +
+DM-20** (mỗi số có DM + test đỏ-trước + T2), không thêm syscall/`spec/` nếu chưa duyệt; TLS chỉ ở edge
+host cho dev preview, guest vẫn là gốc tin cậy/token/policy/audit; Local seat (native) là nơi duy nhất
+duyệt pairing/Confirm. Input: `KT-879` duyệt **user-space UI protocol**, giữ `term.vidl` byte, không sửa
+`spec/`; engine `vfk-core`/`vi-syllable` bản stock không lắp (`KT-878`) → `KT-885` làm `no_std` gọn ở
+upstream, pin nguồn/license, chưa thêm dependency sản phẩm; **ViFastKey chưa tích hợp ViFastOs**.
+Mọi sửa `spec/` vẫn cần `APPROVED`; mọi thay đổi kernel ngoài DM-18/19/20 cần Demand Ticket + test
+đỏ-trước.
 
-**Cổng:** T2 hiện 118/118; không nới cổng/ngưỡng; không thêm bước T2 nếu chưa duyệt; mỗi mốc có
-Go/No-Go (DM-18 ổn định, guest-direct xanh, allocator đạt, test tấn công xanh, IME gõ thật, app ngoài đo
-được, không còn đường demo). Phát hành chỉ sau cổng cuối trên cây sạch: `check`, T2, nightly core, soak;
-không có lỗi Critical/High đã biết.
+**Cổng:** T2 hiện 118/118 (giữ; harness mới ngoài T2 trước — bản đồ `v0.1.1` §6.4); không nới cổng/
+ngưỡng; không thêm bước T2 nếu chưa duyệt; mỗi mốc có Go/No-Go (DM-18 ổn định, guest-direct xanh,
+allocator đạt, RNG/auth/audit xanh, test tấn công xanh, IME gõ thật, app ngoài CNode riêng đo được,
+native generic, Processes thật, không còn đường demo). KPI phải đo lại trên máy rảnh (baseline KT-855
+chỉ là baseline có caveat — `D2-392`). Phát hành chỉ sau cổng cuối trên cây sạch: `check`, T2 118/118,
+nightly core, soak; không có lỗi Critical/High đã biết.
 
 ## 4. Quy ước Demand Ticket (`DM-xx`)
 

@@ -235,3 +235,57 @@
      Hàng đợi 120: **98 DONE, 5 READY, 15 BLOCKED, 2 REVIEW**.
   6. **Bằng chứng đợt**: `check` PASS sau merges ABI/uigw/net (203595 ms); direct product-all target
      riêng 80/80; KT-865/866 chưa code; T2 sẽ chạy lại trên cây sạch khi không còn subagent.
+
+- **D2-393 (2026-12-19 — Agent 0, theo uỷ quyền người dùng: cập nhật kế hoạch v0.1.1; trả lời câu hỏi KT-869; mở DM-19/DM-20)**:
+  1. **M0 ĐẠT; sửa cổng M0**: KT-855 (baseline, ảnh `product-desktop`, Local native), KT-877 (ADR),
+     KT-878 (spike), KT-864 (threat model), KT-869 (bridge design) DONE; `D2-392` duyệt ADR/baseline/
+     threat model. Cổng M0 chỉ đòi **danh sách đường demo bị cấm + test plan** trong ADR (không đòi
+     test trong M0); test/chặn thật là KT-881 (M3). Điều kiện mang sang: pin nguồn/license ViFastKey
+     và kết quả KT-885; nếu hướng A không đạt ⇒ trình Agent 0 chọn B/C.
+  2. **KPI (§6.2 v0.1.1)**: baseline KT-855 chỉ là baseline có caveat, **không phải KPI** (`D2-392`);
+     bỏ ngưỡng cũ p95 ≤ 100 ms / CPU < 30% cho tới khi đo lại trên máy rảnh (ghi ngày/commit/ảnh/
+     uptime/tải); mục tiêu chốt sau re-baseline, chỉ trích log máy. Bản đồ harness/cổng ở §6.4:
+     T2 118 giữ; harness mới ngoài T2 trước; cổng M2 gọi bộ AUTH/AUD + RNG/audit verifier; M3 gọi app/
+     native/IME; M4 kịch bản §6.1.
+  3. **Phạm vi kernel**: ngoài **DM-18** (timeout/idle), mở thêm **DM-19** (RNG ảnh sản phẩm: `virtio-rng-pci`
+     + `vifast-rngsrv`, hướng A) và **DM-20** (rig app CNode riêng + `fault_ep`); mỗi số có DM + test
+     đỏ-trước tầng trên + T2/nightly; 0 `spec/` nếu không duyệt riêng. Bộ nhớ động B1/B2 (`D2-391`)
+     ngoài v0.1 trừ khi KT-863/đo mở DM riêng; không nới `MAX_INIT_PAGES`/heap/proc.
+  4. **Task (v0.1.1)**: thêm **KT-882** (RNG, P0, READY, DM-19), **KT-883** (native renderer generic,
+     READY), **KT-884** (Processes thật, READY), **KT-885** (ViFastKey engine `no_std` gọn, hướng A,
+     READY), **KT-886** (rig app CNode riêng, P0, READY, DM-20); tách **KT-865b** (WS auth transport/
+     bỏ query/`Agent(1)`), **KT-866b** (head/anchor/verifier), **KT-880b** (IME native TextField + Web
+     boundary). Phụ thuộc mới: KT-865/866b chờ KT-882; KT-861→KT-884; KT-872→KT-883,KT-886;
+     KT-873→KT-880,KT-884; KT-874→KT-865b,KT-866b,KT-880b; KT-875→KT-880b; KT-880→KT-885;
+     KT-880b→KT-880,KT-883,KT-859. `KT-871` READY (KT-869 DONE); `KT-862`/`KT-868` REVIEW phải đóng
+     (T2 sạch hoặc revert) trước khi mở KT-863/việc sau. Backlog v0.1: **35 task** (`KT-855..KT-886`,
+     gồm `865b/866b/880b`); toàn sổ **128 hàng — 99 DONE, 10 READY, 17 BLOCKED (gồm KT-732), 2 REVIEW**.
+     **Sửa `D2-392` §4**: KT-885 được mở ngay (repo ngoài, 0 dependency sản phẩm); pin/merge dependency
+     vào sản phẩm vẫn chờ kết quả KT-879/KT-863 + quyết định pin của Agent 0.
+  5. **Trả lời KT-869 (Q1–Q13)**: (1) duyệt transport **user-space** `vifast-ui-proto::appbr`, kênh
+     IPC riêng + Frame 4 KiB `[TK]`, **không `.vidl`/`spec/`**; (2) không dùng `spawn` chung — rig app
+     CNode riêng qua KT-886/DM-20, slot 11 `[TK]`; (3) chấp nhận heartbeat + timeout 50 tick `[TK]`
+     để phát hiện chết (v0.1), fault notification để sau; (4) v0.1 chỉ **Local/shell** được launch/
+     Register app; Agent không tự Register/launch; launch của Local ghi audit; (5) manifest app tự
+     gửi trong Register (dữ liệu không tin cậy, parse strict); chưa có owner/provenance (A15) — nợ
+     có tên trong docs/limits; (6) mở rộng native renderer generic — **KT-883**, không ghi nợ;
+     (7) `Actor::App(u32)` tag 3 append-only trong UI protocol user-space + audit; WS/`parse_ws_actor`
+     không nhận app/local; (8) app sở hữu text/cursor/surrounding của field mình; gateway sở hữu
+     focus/input session/field kind/IME; Commit/Replace chỉ tới field focus của app sở hữu; encoding
+     `FieldKind` thuộc KT-879; (9) KT-870 được sửa `KT742_WATCH` (chỉ thêm tệp, 0 logic kernel);
+     (10) giữ hằng `[TK]` đề xuất (16 node/4096 B/frame 4 KiB/30 patch/12 s/50 tick/pending 8/dedupe
+     16) chờ đo KT-872; không nới heap 64 KiB; (11) audit app 1 entry/patch, hook sink fail-closed
+     KT-866; (12) app ngoài v0.1 chỉ khai `FieldKind::Text`; `Password/Url/Number` chỉ cho field hệ
+     thống (không compose, không tuyên bố che được app); (13) Processes liệt kê pid/process thật qua
+     KT-884, không parse `ps`.
+  6. **KT-879**: duyệt raw-key/IME ở **user-space UI protocol** (`lib/vifast-ui-proto` +
+     `lib/vifast-gateway-core`); giữ `term.vidl` là hợp đồng byte; **không sửa `spec/`** trong v0.1;
+     nếu phát sinh sửa `spec/` phải trình duyệt riêng; `Action::Key` cũ là legacy, không dùng trên
+     đường sản phẩm; preedit không vào cây/seq/audit; Password/URL/Number không compose.
+  7. **KT-881**: duyệt thêm **một checker kiến trúc vào `check`** (không thêm bước T2), allowlist +
+     selftest, cập nhật hằng số đếm bước check; phải chứng minh vế đỏ trên cây hiện tại trước khi
+     sửa; không cấm `DemoWorkspace`/fixture trong test, chỉ cấm trong bao đóng/launcher sản phẩm.
+  8. **Kỷ luật vòng**: `KT-855/856/860/864/869/877/878` DONE; `KT-857`, `KT-859`, `KT-866`, `KT-871`,
+     `KT-879`, `KT-882`, `KT-883`, `KT-884`, `KT-885`, `KT-886` READY; `KT-862`, `KT-868` REVIEW phải
+     đóng trước khi mở phụ thuộc; `KT-732` BLOCKED. Đợt này **0 code, 0 `spec/`, 0 kernel**; Lead cập
+     nhật `STATE/NOW/BLOCKED/DEMAND`, journal và sổ sau khi duyệt.
