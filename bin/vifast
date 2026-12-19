@@ -233,12 +233,13 @@ case "$cmd" in
                 exec bash "$V2_ROOT/tools/uigw-live.sh" --build "$@"
                 ;;
             desktop)
-                # **KT-831** (D2-373 U3-4) — QEMU desktop đồ hoạ + hub relay (guest gateway authority).
+                # **KT-859** (ADR-877-04) — đường sản phẩm guest-direct: QEMU desktop đồ hoạ +
+                # host tĩnh; Web nối WS guest qua hostfwd loopback (guest là authority).
                 shift || true
                 exec bash "$V2_ROOT/tools/uigw-desktop.sh" "$@"
                 ;;
             *)
-                echo "v2 ui: dùng \`ui\` (demo host) | \`ui os [--disk F] [--image product-all|product-general] [--bind H:P] [--serial-port P] [--build] [--no-seed] [--smoke] [--self-check]\` | \`ui start\` (bí danh) | \`ui live [--fs] [--two-tabs --g3 --g4 --g4b] [--render F]\` | \`ui build\` | \`ui desktop [--disk F] [--display gtk|sdl|vnc|none] [--web-port 8787]\`" >&2
+                echo "v2 ui: dùng \`ui\` (demo host) | \`ui os [--disk F] [--image product-all|product-general] [--bind H:P] [--serial-port P] [--build] [--no-seed] [--smoke] [--self-check]\` (dev/legacy) | \`ui start\` (bí danh) | \`ui live [--fs] [--two-tabs --g3 --g4 --g4b] [--render F]\` | \`ui build\` | \`ui desktop [--disk F] [--display gtk|sdl|vnc|none] [--web-port 8787] [--ws-port P] [--web-role remote|agent] [--web-id N]\` (guest-direct)" >&2
                 exit 2
                 ;;
         esac

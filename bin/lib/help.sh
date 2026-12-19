@@ -30,7 +30,12 @@ v2 — cổng dòng OS ViFastOs v2 (vòng 1)
                                `agent/reports/STATUS.md` + log tóm tắt máy sinh (QD Q12).
   ./bin/vifast licenses [--check|--generate|--selftest]
   ./bin/vifast ui [demo | live [--all] [--fs] [--render F] | build]
+  ./bin/vifast ui desktop [--disk F] [--display gtk|sdl|vnc|none] [--web-port 8787]
+                          [--ws-port P] [--web-role remote|agent] [--web-id N]
+                               kt-859: đường sản phẩm guest-direct — QEMU product-desktop + host
+                               tĩnh; Web nối thẳng WS guest qua hostfwd loopback (không relay).
   ./bin/vifast ui os [--disk F] [--image product-all|product-general] [--build] [--smoke]
+                               (dev/legacy — console/relay; không phải đường sản phẩm)
   ./bin/vifast ui start ...        (tương đương `ui os` — KT-820/D2-373)
   ./bin/vifast scope [--since <ref>] [--quiet]
                                Phân loại thay đổi → cổng tối thiểu; in `closure-diff` để

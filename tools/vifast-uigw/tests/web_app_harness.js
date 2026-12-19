@@ -100,7 +100,7 @@ function makeHarness(opts) {
     if (!elements.has(id)) {
       const tag = id === 'role' ? 'select' : id.startsWith('btn') ? 'button' : 'div';
       const el = new FakeElement(tag);
-      if (id === 'role') el.value = 'local';
+      if (id === 'role') el.value = 'remote&id=1';
       elements.set(id, el);
     }
     return elements.get(id);
@@ -217,6 +217,7 @@ function makeHarness(opts) {
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
   sandbox.self = sandbox;
+  if (opts.endpoint) sandbox.VIFAST_ENDPOINT = opts.endpoint;
 
   vm.createContext(sandbox);
   vm.runInContext(protoSrc, sandbox, { filename: protoPath });
@@ -1097,6 +1098,102 @@ function caseL() {
   assert.strictEqual(frames[0].action.name, 'open');
 }
 
+// **KT-859** — đường sản phẩm guest-direct: endpoint WS do host tĩnh/launcher cấp qua
+// `window.VIFAST_ENDPOINT` (không suy `location.host`), 2 tab cùng cây/seq, reconnect gửi
+// `Attach{last_seq}` nhận delta, không tự xin lease cho `Local`, và dev fallback vẫn dùng
+// `location.host` khi không có cấu hình.
+function caseM() {
+  const ep = { mode: 'guest-direct', wsUrl: 'ws://127.0.0.1:18080/ws?role=agent&id=2' };
+  const tab1 = makeHarness({ endpoint: ep });
+  const s1 = tab1.ws;
+  assert.strictEqual(s1.url, ep.wsUrl, 'guest-direct: phải nối WS guest do launcher cấp');
+  assert.ok(!s1.url.includes('localhost:8080'), 'không được dựng WS từ location.host của host tĩnh');
+  assert.ok(!s1.url.includes('role=local'), 'không được dùng ?role=local');
+  assert.strictEqual(tab1.el('role-row').style.display, 'none', 'guest-direct phải ẩn select vai dev');
+  s1.open();
+
+  const tab2 = makeHarness({ endpoint: ep });
+  const s2 = tab2.ws;
+  assert.strictEqual(s2.url, ep.wsUrl, 'tab 2 cũng nối thẳng cùng WS guest');
+  s2.open();
+
+  const smallTree = (txt) => [
+    node(1, null, 'Root', null, null, [], [2], 0),
+    node(2, 1, 'Window', 'Terminal', null, [], [3], 0),
+    node(3, 2, 'Terminal', 'Shell', { kind: 'Text', value: txt }, ['run'], [], 1),
+  ];
+  deliverEvent(tab1, s1, { kind: 'Snapshot', seq: 7, root: 1, nodes: smallTree('cây chung') });
+  deliverEvent(tab2, s2, { kind: 'Snapshot', seq: 7, root: 1, nodes: smallTree('cây chung') });
+  assert.strictEqual(tab1.text('seq'), 'seq=7');
+  assert.strictEqual(tab2.text('seq'), 'seq=7');
+  assert.ok(tab1.text('tree').includes('cây chung'));
+  assert.ok(tab2.text('tree').includes('cây chung'));
+
+  // Cùng một Upsert phát cho cả 2 tab ⇒ cùng seq, cùng cây.
+  const upsert8 = {
+    kind: 'Upsert',
+    seq: 8,
+    node: node(3, 2, 'Terminal', 'Shell', { kind: 'Text', value: 'cây chung + delta' }, ['run'], [], 2),
+  };
+  deliverEvent(tab1, s1, upsert8);
+  deliverEvent(tab2, s2, upsert8);
+  for (const h of [tab1, tab2]) {
+    assert.strictEqual(h.text('seq'), 'seq=8');
+    assert.ok(h.text('tree').includes('cây chung + delta'), 'cả 2 tab phải thấy cùng cập nhật');
+  }
+
+  // Tab 1 giữ lease (qua UI) rồi tab 2 mất mạng/nối lại: Attach{last_seq} nhận delta, không lệch lease.
+  const before = s1.sent.length;
+  tab1.el('btn-lease').onclick();
+  const req = tab1.P.decodeEnvelope(s1.sent[before]);
+  assert.strictEqual(req.action.kind, 'Session');
+  assert.strictEqual(req.action.op.kind, 'RequestWrite');
+  const lease9 = { kind: 'Lease', seq: 9, holder: { client: 3, actor: { kind: 'Agent', id: 2 } } };
+  deliverEvent(tab1, s1, lease9);
+  deliverEvent(tab2, s2, lease9);
+  assert.strictEqual(tab1.text('lease').includes('Agent#2'), true, 'tab 1 thấy lease Agent#2');
+  assert.strictEqual(tab2.text('lease').includes('Agent#2'), true, 'tab 2 thấy cùng lease');
+
+  s2.drop();
+  assert.ok(tab2.text('status').includes('Mất kết nối'));
+  assert.deepStrictEqual(tab2.pendingDelays(), [500]);
+  tab2.runTimers();
+  const s2b = tab2.sockets[tab2.sockets.length - 1];
+  assert.notStrictEqual(s2b, s2);
+  assert.strictEqual(s2b.url, ep.wsUrl, 'reconnect phải dùng lại endpoint guest-direct');
+  s2b.open();
+  const attach = tab2.P.decodeEnvelope(s2b.sent[0]);
+  assert.strictEqual(attach.action.kind, 'Session');
+  assert.strictEqual(attach.action.op.kind, 'Attach');
+  assert.strictEqual(attach.action.op.last_seq, 9, 'reconnect phải gửi Attach{last_seq} cũ');
+  deliverEvent(tab2, s2b, {
+    kind: 'Upsert',
+    seq: 10,
+    node: node(3, 2, 'Terminal', 'Shell', { kind: 'Text', value: 'reconnect-delta' }, ['run'], [], 3),
+  });
+  assert.strictEqual(tab2.text('seq'), 'seq=10');
+  assert.ok(tab2.text('tree').includes('reconnect-delta'));
+  assert.ok(!tab2.text('tree').includes('cây chung + delta'), 'delta thay node, không lệch cây');
+
+  // Guest-direct: Web không bao giờ là Local — Hello Local (nếu bị giả) không tự xin lease.
+  const beforeLocal = s1.sent.length;
+  deliverEvent(tab1, s1, { kind: 'Hello', client: 1, actor: { kind: 'Local' } });
+  const localSent = s1.sent.slice(beforeLocal).map((b) => tab1.P.decodeEnvelope(b));
+  assert.strictEqual(
+    localSent.filter((f) => f.action.kind === 'Session' && f.action.op.kind === 'RequestWrite').length,
+    0,
+    'guest-direct không tự xin lease cho Local',
+  );
+
+  // Dev/legacy fallback: không có `window.VIFAST_ENDPOINT` ⇒ vẫn dựng URL từ location.host + #role.
+  const legacy = makeHarness();
+  assert.strictEqual(
+    legacy.ws.url,
+    'ws://localhost:8080/ws?role=remote&id=1',
+    'dev/legacy fallback phải dùng location.host + vai đã chọn (không local)',
+  );
+}
+
 const cases = [
   ['A', caseA],
   ['B', caseB],
@@ -1110,6 +1207,7 @@ const cases = [
   ['J', caseJ],
   ['K', caseK],
   ['L', caseL],
+  ['M', caseM],
 ];
 
 (async () => {
@@ -1127,5 +1225,5 @@ const cases = [
     console.error(`webapp-failed count=${failed}`);
     process.exit(1);
   }
-  console.log('webapp-ok A B C D E F G H I J K L');
+  console.log('webapp-ok A B C D E F G H I J K L M');
 })();
