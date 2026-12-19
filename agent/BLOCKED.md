@@ -10,8 +10,8 @@
 
 `KT-848` giữ ở U6, **chưa có trong `QUEUE`** cho tới khi có phần cứng/log máy x86 K5′ (không bịa
 số đo). Trong backlog **v0.1** (`D2-387`..`D2-395`, bản **v0.1.3**), **41 task** (`KT-855..KT-892`,
-gồm `865b/866b/880b`): **21 DONE, 4 READY (`KT-861`, `KT-863`, `KT-890`, `KT-892`), 0 REVIEW, 16 BLOCKED** (chi tiết trong `QUEUE.md`);
-toàn sổ **134 hàng — 113 DONE, 4 READY, 0 REVIEW, 17 BLOCKED (gồm `KT-732`)**. `KT-732` là task
+gồm `865b/866b/880b`): **23 DONE, 2 READY (`KT-863`, `KT-892`), 0 REVIEW, 16 BLOCKED** (chi tiết trong `QUEUE.md`);
+toàn sổ **134 hàng — 115 DONE, 2 READY, 0 REVIEW, 17 BLOCKED (gồm `KT-732`)**. `KT-732` là task
 BLOCKED tồn đọng duy nhất ngoài backlog v0.1. **M1 ĐẠT**: 8 task `KT-858/866/871/879/881/882/884/885`
 đã **DONE** (T2 @94808892 + core @38b54684 + soak @ad1de18e; inputs `1da7be5802df77dc`); `KT-861`
 READY; `KT-887` DONE.
@@ -19,8 +19,9 @@ READY; `KT-887` DONE.
 **`KT-887` DONE — NO-GO `DM-21` nguyên trạng** vì stack boot 64 KiB (55.696/65.536 B; +13×768 = 9.984 B
 > 9.840 B dư). **`D2-395` chọn `A2→A1`**: `KT-891` DONE (A2 khả thi; A1 phá envelope) → **`KT-892` READY** (A2,
 `DM-21b`, A2 bỏ 13 bản sao khỏi stack boot hoặc A1 nâng stack 64→128 KiB) → **`KT-888` BLOCKED** (dep
-`KT-892`, `DM-21`, cap 160). **`KT-863` READY** (tự chứng minh 0 byte delta); `KT-890`
-READY (worktree, 0 đổi ELF, merge ngoài gate); `KT-861` READY (`KT-884` DONE); `KT-865`, `KT-866b`,
+`KT-892`, `DM-21`, cap 160). **`KT-863` READY** (tự chứng minh 0 byte delta); `KT-890` DONE (split
+termsrv; ELF size/ABI giữ, sha do thứ tự module); `KT-861` DONE (Web parity harness; nợ Terminal
+run/modal → KT-888); `KT-865`, `KT-866b`,
 `KT-870`, `KT-883`, `KT-886` chờ `KT-888`; `KT-880` chờ `KT-889`; `KT-872` chờ `KT-870/871/883/886`;
 `KT-873` chờ `KT-872/880/884`; `KT-880b` chờ `KT-880/883/859`. U5.2 (`KT-850`/`851`/`852`) và U5.3
 (`KT-853`/`KT-854`) DONE; `DM-17` đóng; `DM-18`/`DM-19`/`DM-20`/`DM-21b` đang mở (đã duyệt hướng);

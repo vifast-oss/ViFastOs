@@ -151,8 +151,8 @@ trả conn đã reject; netsrv host 60/60, guest-ws 12/12); `KT-854` sửa watch
 **Kế hoạch v0.1 — bản v0.1.3 (`D2-387`..`D2-395`, 2026-12-19; M0 ĐẠT)**: bản dùng được cho một người
 dùng trên QEMU, tính theo **mốc M0–M4** + M5 hậu phát hành (không lịch/tuần) — xem
 [`../../agent/JOURNAL/v0.1-ke-hoach-20261219.md`](../../agent/JOURNAL/v0.1-ke-hoach-20261219.md) và
-[`../ROADMAP.md`](../ROADMAP.md) §3g. **41 task** (`KT-855..KT-892`, gồm `865b/866b/880b`): 21 DONE,
-4 READY (`KT-861`, `KT-863`, `KT-890`, `KT-892`), 0 REVIEW, 16 BLOCKED trong [`../../agent/QUEUE.md`](../../agent/QUEUE.md).
+[`../ROADMAP.md`](../ROADMAP.md) §3g. **41 task** (`KT-855..KT-892`, gồm `865b/866b/880b`): 23 DONE,
+2 READY (`KT-863`, `KT-892`), 0 REVIEW, 16 BLOCKED trong [`../../agent/QUEUE.md`](../../agent/QUEUE.md).
 Trọng tâm: **chốt kiến trúc nền + cấm đường demo/host relay/console-parse trong sản phẩm** (`KT-877`/
 `KT-881`, DONE), guest-direct Web + generic renderer (Web `KT-860` DONE; **native
 chưa — `KT-883`**), `DM-18` timeout/wfi (`KT-858` DONE), **`DM-19` RNG
@@ -178,7 +178,7 @@ BLOCKED chờ `KT-891` xác nhận 0 byte delta; `KT-890` worktree riêng, 0 đ�
 **T2 Đợt 0 118/118 PASS `@94808892`**; **nightly --core 3/3 PASS `@38b54684`**; **nightly --soak 7/7
 PASS `@ad1de18e`** (cùng `inputs=1da7be5802df77dc`). 8 task đã **DONE**, `KT-861` READY, **M1 ĐẠT**. Local seat = native desktop;
 Web renderer đã generic (`KT-860` DONE); `KT-862`/`KT-868` đã DONE; host relay/console-parse còn nợ
-(`KT-861` READY; `KT-881` DONE); **native renderer vẫn 3 panel (`KT-883`, chờ `KT-888`)**;
+(`KT-861` DONE; `KT-881` DONE); **native renderer vẫn 3 panel (`KT-883`, chờ `KT-888`)**;
 Files/Processes thật: Processes đã có code (`KT-884`), Files chờ `KT-861`/`KT-873`.
 
 ## 4. Kênh phản hồi về kernel (Demand Ticket)

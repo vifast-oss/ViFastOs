@@ -93,8 +93,8 @@ Mở trong quãng thấp điểm còn lại (20:44–20:52 UTC); nhật ký [`..
 
 Kế hoạch đầy đủ: [`../agent/JOURNAL/v0.1-ke-hoach-20261219.md`](../agent/JOURNAL/v0.1-ke-hoach-20261219.md)
 (bản **v0.1.3**; `D2-395`). Sổ task: [`../agent/QUEUE.md`](../agent/QUEUE.md) (**41 task v0.1**
-`KT-855..KT-892`, gồm `865b/866b/880b`: 21 DONE, 4 READY, 0 REVIEW, 16 BLOCKED; toàn sổ 134 hàng —
-113 DONE, 4 READY, 0 REVIEW, 17 BLOCKED gồm `KT-732`); nhu cầu kernel:
+`KT-855..KT-892`, gồm `865b/866b/880b`: 23 DONE, 2 READY, 0 REVIEW, 16 BLOCKED; toàn sổ 134 hàng —
+115 DONE, 2 READY, 0 REVIEW, 17 BLOCKED gồm `KT-732`); nhu cầu kernel:
 [`../agent/DEMAND.md`](../agent/DEMAND.md) (`DM-18`/`DM-19`/`DM-20`/`DM-21b`/`DM-21`); quyết định:
 [`../agent/DECISIONS.md`](../agent/DECISIONS.md). **Kế hoạch chỉ tính theo mốc, không dùng lịch/tuần/ngày.**
 **Tiến độ 2026-12-19 (`D2-395`):** **M0 ĐẠT** — baseline `KT-855`, ADR `KT-877`, threat model `KT-864`,
