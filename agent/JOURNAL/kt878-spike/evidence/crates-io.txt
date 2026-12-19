@@ -1,0 +1,6 @@
+$ curl -sS -A kt878-spike/1.0 https://crates.io/api/v1/crates/vfk-core
+http=404
+{"errors":[{"detail":"crate `vfk-core` does not exist"}]}
+$ curl -sS -A kt878-spike/1.0 https://crates.io/api/v1/crates/vi-syllable
+http=404
+{"errors":[{"detail":"crate `vi-syllable` does not exist"}]}

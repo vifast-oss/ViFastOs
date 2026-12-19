@@ -1,0 +1,122 @@
+engine crates: vfk-core + vi-syllable (default-features = false, Rust 1.100.0)
+sizeof: Composer=64 WordState=312 Letter=8 TransformResult=56 TransformOptions=6
+== cold start: first engine call (spell_check=default=true) ==
+  transform_str("a") -> len=1 allocs=4005 bytes=305063 live_after_delta=32124 peak_delta=32732
+  -> persistent live bytes after first call (lazy vi-syllable tables + first result strings dropped): 32124
+  -> live now=33968 (harness runtime baseline included)
+== Composer session: TELEX keys="tieengs" expect="tiếng" ==
+  Composer::new                    allocs=2   bytes=412   live_delta=+412   peak_delta=+412   live_vs_base=+412  
+  push('t')[#0] + result(false)    allocs=8   bytes=1301  live_delta=+944   peak_delta=+969   live_vs_base=+1356 
+  push('i')[#1] + result(false)    allocs=13  bytes=115   live_delta=+8     peak_delta=+41    live_vs_base=+1356 
+  push('e')[#2] + result(false)    allocs=19  bytes=201   live_delta=+8     peak_delta=+44    live_vs_base=+1356 
+  push('e')[#3] + result(false)    allocs=41  bytes=3211  live_delta=+1256  peak_delta=+1300  live_vs_base=+2604 
+  push('n')[#4] + result(false)    allocs=25  bytes=315   live_delta=+8     peak_delta=+61    live_vs_base=+2604 
+  push('g')[#5] + result(false)    allocs=28  bytes=432   live_delta=+8     peak_delta=+70    live_vs_base=+2604 
+  push('s')[#6] + result(false)    allocs=49  bytes=743   live_delta=+8     peak_delta=+117   live_vs_base=+2604 
+  result(true) [commit]            allocs=34  bytes=514   live_delta=+8     peak_delta=+117   live_vs_base=+2604 
+  final text="tiếng" ok=true status=Valid
+  drop(Composer)                   allocs=0   bytes=0     live_delta=-2596  peak_delta=+0     live_vs_base=+8    
+  end live_vs_base=8 (tables live baseline; should be ~0 after drop)
+== Composer session: VNI keys="Vie65t" expect="Việt" ==
+  Composer::new                    allocs=2   bytes=412   live_delta=+412   peak_delta=+412   live_vs_base=+412  
+  push('V')[#0] + result(false)    allocs=8   bytes=1301  live_delta=+944   peak_delta=+969   live_vs_base=+1356 
+  push('i')[#1] + result(false)    allocs=13  bytes=115   live_delta=+8     peak_delta=+41    live_vs_base=+1356 
+  push('e')[#2] + result(false)    allocs=14  bytes=152   live_delta=+8     peak_delta=+44    live_vs_base=+1356 
+  push('6')[#3] + result(false)    allocs=42  bytes=3215  live_delta=+1256  peak_delta=+1300  live_vs_base=+2604 
+  push('5')[#4] + result(false)    allocs=38  bytes=402   live_delta=+8     peak_delta=+69    live_vs_base=+2604 
+  push('t')[#5] + result(false)    allocs=32  bytes=379   live_delta=+8     peak_delta=+89    live_vs_base=+2604 
+  result(true) [commit]            allocs=31  bytes=355   live_delta=+8     peak_delta=+89    live_vs_base=+2604 
+  final text="Việt" ok=true status=Valid
+  drop(Composer)                   allocs=0   bytes=0     live_delta=-2596  peak_delta=+0     live_vs_base=+8    
+  end live_vs_base=8 (tables live baseline; should be ~0 after drop)
+== Composer session: TELEX keys="thuowng" expect="thương" ==
+  Composer::new                    allocs=2   bytes=412   live_delta=+412   peak_delta=+412   live_vs_base=+412  
+  push('t')[#0] + result(false)    allocs=8   bytes=1301  live_delta=+944   peak_delta=+969   live_vs_base=+1356 
+  push('h')[#1] + result(false)    allocs=11  bytes=107   live_delta=+8     peak_delta=+34    live_vs_base=+1356 
+  push('u')[#2] + result(false)    allocs=13  bytes=145   live_delta=+8     peak_delta=+44    live_vs_base=+1356 
+  push('o')[#3] + result(false)    allocs=20  bytes=2736  live_delta=+1256  peak_delta=+1304  live_vs_base=+2604 
+  push('w')[#4] + result(false)    allocs=50  bytes=1055  live_delta=+8     peak_delta=+392   live_vs_base=+2604 
+  push('n')[#5] + result(false)    allocs=27  bytes=428   live_delta=+8     peak_delta=+70    live_vs_base=+2604 
+  push('g')[#6] + result(false)    allocs=29  bytes=513   live_delta=+8     peak_delta=+80    live_vs_base=+2604 
+  result(true) [commit]            allocs=27  bytes=465   live_delta=+8     peak_delta=+80    live_vs_base=+2604 
+  final text="thương" ok=true status=Valid
+  drop(Composer)                   allocs=0   bytes=0     live_delta=-2596  peak_delta=+0     live_vs_base=+8    
+  end live_vs_base=8 (tables live baseline; should be ~0 after drop)
+== Composer session: TELEX keys="nguowif" expect="người" ==
+  Composer::new                    allocs=2   bytes=412   live_delta=+412   peak_delta=+412   live_vs_base=+412  
+  push('n')[#0] + result(false)    allocs=8   bytes=1301  live_delta=+944   peak_delta=+969   live_vs_base=+1356 
+  push('g')[#1] + result(false)    allocs=11  bytes=107   live_delta=+8     peak_delta=+34    live_vs_base=+1356 
+  push('u')[#2] + result(false)    allocs=13  bytes=145   live_delta=+8     peak_delta=+44    live_vs_base=+1356 
+  push('o')[#3] + result(false)    allocs=20  bytes=2736  live_delta=+1256  peak_delta=+1304  live_vs_base=+2604 
+  push('w')[#4] + result(false)    allocs=50  bytes=1057  live_delta=+8     peak_delta=+392   live_vs_base=+2604 
+  push('i')[#5] + result(false)    allocs=25  bytes=413   live_delta=+8     peak_delta=+70    live_vs_base=+2604 
+  push('f')[#6] + result(false)    allocs=43  bytes=705   live_delta=+8     peak_delta=+110   live_vs_base=+2604 
+  result(true) [commit]            allocs=30  bytes=488   live_delta=+8     peak_delta=+110   live_vs_base=+2604 
+  final text="người" ok=true status=Valid
+  drop(Composer)                   allocs=0   bytes=0     live_delta=-2596  peak_delta=+0     live_vs_base=+8    
+  end live_vs_base=8 (tables live baseline; should be ~0 after drop)
+== Composer session: TELEX keys="dduowngf" expect="đường" ==
+  Composer::new                    allocs=2   bytes=412   live_delta=+412   peak_delta=+412   live_vs_base=+412  
+  push('d')[#0] + result(false)    allocs=8   bytes=1301  live_delta=+944   peak_delta=+969   live_vs_base=+1356 
+  push('d')[#1] + result(false)    allocs=29  bytes=516   live_delta=+8     peak_delta=+240   live_vs_base=+1356 
+  push('u')[#2] + result(false)    allocs=22  bytes=202   live_delta=+8     peak_delta=+43    live_vs_base=+1356 
+  push('o')[#3] + result(false)    allocs=29  bytes=2802  live_delta=+1256  peak_delta=+1300  live_vs_base=+2604 
+  push('w')[#4] + result(false)    allocs=50  bytes=989   live_delta=+8     peak_delta=+386   live_vs_base=+2604 
+  push('n')[#5] + result(false)    allocs=25  bytes=320   live_delta=+8     peak_delta=+62    live_vs_base=+2604 
+  push('g')[#6] + result(false)    allocs=28  bytes=437   live_delta=+8     peak_delta=+71    live_vs_base=+2604 
+  push('f')[#7] + result(false)    allocs=51  bytes=5760  live_delta=+2512  peak_delta=+2614  live_vs_base=+5108 
+  result(true) [commit]            allocs=35  bytes=536   live_delta=+16    peak_delta=+118   live_vs_base=+5108 
+  final text="đường" ok=true status=Valid
+  drop(Composer)                   allocs=0   bytes=0     live_delta=-5092  peak_delta=+0     live_vs_base=+16   
+  end live_vs_base=16 (tables live baseline; should be ~0 after drop)
+== Composer session: TELEX keys="Vieejt" expect="Việt" ==
+  Composer::new                    allocs=2   bytes=412   live_delta=+412   peak_delta=+412   live_vs_base=+412  
+  push('V')[#0] + result(false)    allocs=8   bytes=1301  live_delta=+944   peak_delta=+969   live_vs_base=+1356 
+  push('i')[#1] + result(false)    allocs=13  bytes=115   live_delta=+8     peak_delta=+41    live_vs_base=+1356 
+  push('e')[#2] + result(false)    allocs=19  bytes=201   live_delta=+8     peak_delta=+44    live_vs_base=+1356 
+  push('e')[#3] + result(false)    allocs=41  bytes=3211  live_delta=+1256  peak_delta=+1300  live_vs_base=+2604 
+  push('j')[#4] + result(false)    allocs=37  bytes=397   live_delta=+8     peak_delta=+69    live_vs_base=+2604 
+  push('t')[#5] + result(false)    allocs=31  bytes=373   live_delta=+8     peak_delta=+89    live_vs_base=+2604 
+  result(true) [commit]            allocs=30  bytes=349   live_delta=+8     peak_delta=+89    live_vs_base=+2604 
+  final text="Việt" ok=true status=Valid
+  drop(Composer)                   allocs=0   bytes=0     live_delta=-2596  peak_delta=+0     live_vs_base=+8    
+  end live_vs_base=8 (tables live baseline; should be ~0 after drop)
+== Composer session: TELEX keys="tieengs" expect="tiếng" ==
+  Composer::new                    allocs=2   bytes=412   live_delta=+412   peak_delta=+412   live_vs_base=+412  
+  push('t')[#0] + result(false)    allocs=8   bytes=1301  live_delta=+944   peak_delta=+969   live_vs_base=+1356 
+  push('i')[#1] + result(false)    allocs=13  bytes=115   live_delta=+8     peak_delta=+41    live_vs_base=+1356 
+  push('e')[#2] + result(false)    allocs=19  bytes=201   live_delta=+8     peak_delta=+44    live_vs_base=+1356 
+  push('e')[#3] + result(false)    allocs=41  bytes=3211  live_delta=+1256  peak_delta=+1300  live_vs_base=+2604 
+  push('n')[#4] + result(false)    allocs=25  bytes=315   live_delta=+8     peak_delta=+61    live_vs_base=+2604 
+  push('g')[#5] + result(false)    allocs=28  bytes=432   live_delta=+8     peak_delta=+70    live_vs_base=+2604 
+  push('s')[#6] + result(false)    allocs=49  bytes=743   live_delta=+8     peak_delta=+117   live_vs_base=+2604 
+  result(true) [commit]            allocs=34  bytes=514   live_delta=+8     peak_delta=+117   live_vs_base=+2604 
+  final text="tiếng" ok=true status=Valid
+  drop(Composer)                   allocs=0   bytes=0     live_delta=-2596  peak_delta=+0     live_vs_base=+8    
+  end live_vs_base=8 (tables live baseline; should be ~0 after drop)
+== words: peak heap per word (tables already initialized) ==
+  telex tieengs  -> tiếng    ok=true peak_live_delta=2713 bytes
+  telex thuowng  -> thương   ok=true peak_live_delta=2988 bytes
+  telex nguowif  -> người    ok=true peak_live_delta=2988 bytes
+  telex Vieejt   -> Việt     ok=true peak_live_delta=2685 bytes
+  vni  Vie65t   -> Việt     ok=true peak_live_delta=2685 bytes
+  vni  tie61ng  -> tiếng    ok=true peak_live_delta=2713 bytes
+  live after words vs base=0
+== edge cases ==
+  transform_str(24 x 'a'): len=23 status=Invalid allocs=59 bytes=2523 live_delta=23 peak_delta=427
+  transform_str(25 x 'a'): len=25 status=Invalid restored=false live_delta=25 peak_delta=137
+  Composer 100 x push('a'): raw_len=100 result_len=100 live_after=10172 peak_delta_vs_start=10172 (raw Vec not capped)
+  live_vs_base after edge cases=97
+== conformance/core.jsonl (telex+vni subset), no_std-configured engine ==
+  ... 2000 vectors
+  ... 4000 vectors
+  ... 6000 vectors
+  ... 8000 vectors
+  ... 10000 vectors
+  vectors=10404 max_keys_chars=13 max_result_chars=13
+  transform_str: pass=10404 fail=0
+  Composer     : pass=10404 fail=0
+  peak heap delta over table_base (both paths, engine allocations only): 5780 bytes
+  table_base live at start=3064611 live now=2802531
+  elapsed=314.456375ms
+DONE
