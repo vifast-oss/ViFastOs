@@ -18,6 +18,8 @@ extern crate alloc;
 pub mod audit_store;
 pub mod fs;
 pub mod gateway;
+pub mod ime;
+pub mod input;
 pub mod policy;
 mod sha256;
 pub mod store;
@@ -29,5 +31,9 @@ pub use audit_store::{
 };
 pub use fs::{FilesService, FsEntry, FsError, FsKind, FsRequest, FsSink, FsVidl};
 pub use gateway::{AppBackend, BackendTextOutcome, ClientMirror, Delivery, Gateway, MAX_EVENT_LOG};
+pub use ime::{EngineContext, EngineUpdate, ImeEngine, ImeSession, NoEngine};
+pub use input::{
+    InputCounters, InputFocus, InputHub, InputReject, MAX_PENDING_KEYS, MAX_PREEDIT_CHARS,
+};
 pub use policy::{ActorScope, AuditEntry, AuditOutcome, AuditSink, Decision, Policy};
 pub use store::{Mutation, TreeStore};

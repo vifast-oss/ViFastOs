@@ -1,0 +1,11 @@
+$ KT885_HEAP_CAP=65536 /tmp/kt885-spike-target-alloc/release/kt885-allocsim
+guest freelist allocator: arena=65536 B; engine=vk-core+vi-syllable no_std; sim filler=0 B
+start (harness runtime)            used=1976   high_water=1976   blocks=7     free_blocks=2     allocs=8      deallocs=1      splits=8     coalesces=0     largest_free=63520 FAILS=0 spill_allocs=0 spill_bytes=0
+after cold transform_str(a)        used=1976   high_water=2136   blocks=7     free_blocks=2     allocs=17     deallocs=10     splits=14    coalesces=6     largest_free=63520 FAILS=0 spill_allocs=0 spill_bytes=0
+after word sessions (composer live) used=1976   high_water=2736   blocks=7     free_blocks=2     allocs=1148   deallocs=1141   splits=856   coalesces=848   largest_free=63520 FAILS=0 spill_allocs=0 spill_bytes=0
+active Composer 12 keys            used=2192   high_water=2736   blocks=10    free_blocks=3     allocs=1377   deallocs=1367   splits=1032  coalesces=1020  largest_free=63192 FAILS=0 spill_allocs=0 spill_bytes=0
+active Composer 24 keys            used=2248   high_water=2736   blocks=11    free_blocks=3     allocs=1876   deallocs=1865   splits=1457  coalesces=1444  largest_free=63000 FAILS=0 spill_allocs=0 spill_bytes=0
+after composer drops               used=1976   high_water=2736   blocks=7     free_blocks=2     allocs=1876   deallocs=1869   splits=1457  coalesces=1449  largest_free=63520 FAILS=0 spill_allocs=0 spill_bytes=0
+100-key runaway Composer (live)    used=2544   high_water=2736   blocks=10    free_blocks=3     allocs=1913   deallocs=1903   splits=1488  coalesces=1476  largest_free=62584 FAILS=0 spill_allocs=0 spill_bytes=0
+end                                used=1976   high_water=2736   blocks=7     free_blocks=2     allocs=1913   deallocs=1906   splits=1488  coalesces=1480  largest_free=63520 FAILS=0 spill_allocs=0 spill_bytes=0
+FINAL FAILS=0 spill_allocs=0 spill_bytes=0

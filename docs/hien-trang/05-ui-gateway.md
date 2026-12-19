@@ -9,8 +9,62 @@ Lộ trình lát dọc: [`../ROADMAP.md`](../ROADMAP.md). Nhu cầu kernel phát
 |---|---|---|
 | [`lib/vifast-ui-proto`](../../lib/vifast-ui-proto/src/lib.rs) | `no_std + alloc` | Kiểu dữ liệu Semantic UI v1 (`Node`, `Role`, `Value`, `Action`, `Envelope`, `Event`, `RejectReason`), codec nhị phân LEB128/zigzag kiểm giới hạn trước cấp phát, khung **COBS** cho kênh serial, vector vàng `golden/v1.txt` |
 | [`lib/vifast-gateway-core`](../../lib/vifast-gateway-core/src/lib.rs) | `no_std + alloc` | State Store authoritative (`NodeId` ổn định, `version`), Event Log có `seq` liên tục (delta vs snapshot khi reconnect), **Writer Lease** + heartbeat/timeout, khử trùng `action_id` (idempotent), lạc quan `expected_version`, **Policy + Confirmation + Audit log**, trait `AppBackend`, bộ mô phỏng đa client tất định |
+| [`lib/vifast-ui-elm`](../../lib/vifast-ui-elm/src/lib.rs) | `no_std + alloc` | **KT-871** SDK app Elm-style (`State`/`Msg`/`update`/`view`), keyed diff `NodeId` ổn định theo key ngữ nghĩa, chỉ `Upsert` node đổi/`Remove` (không `Snapshot` toàn cây); `IdBlock` + mirror `expected_version`; host test `tests/diff_identity.rs`, `tests/elm_runtime.rs` |
 | [`tools/vifast-uigw`](../../tools/vifast-uigw/src/main.rs) | `std` *(host)* | Máy chủ **hosted** (HTTP + WebSocket RFC 6455 thuần `std`), app mẫu (terminal + file manager giả), web UI DOM thuần (`web/index.html`, `web/proto.js`, `web/app.js`), và **agent CLI** thao tác cây + kiểm tra audit |
 | `user/uigw` | U-mode ViFastOs | Dịch vụ chạy cùng `vifast-gateway-core`, nối `procsrv`/`termsrv`/`fssrv` qua `.vidl`; trong `product-desktop` (từ `KT-831`) vừa xuất khung COBS/serial, vừa chạy WS `/ws` trực tiếp trong guest (`KT-846b`) |
+
+### 1.1 SDK app `vifast-ui-elm` (`KT-871`) — API ngắn
+
+`no_std + alloc`, `#![forbid(unsafe_code)]`, 0 phụ thuộc ngoài `vifast-ui-proto`; chưa nối
+renderer/app nào (chờ `KT-870`/`KT-872`). Tệp:
+[`src/lib.rs`](../../lib/vifast-ui-elm/src/lib.rs) (tổng quan),
+[`src/key.rs`](../../lib/vifast-ui-elm/src/key.rs) (`Key`, `Elem`),
+[`src/diff.rs`](../../lib/vifast-ui-elm/src/diff.rs) (`Renderer`, `Op`, `DiffError`, `IdBlock`),
+[`src/elm.rs`](../../lib/vifast-ui-elm/src/elm.rs) (`App`, `Runtime`).
+
+```rust
+use vifast_ui_elm::{App, Elem, IdBlock, Renderer, Role, Runtime};
+
+impl App for MyApp {
+    type State = MyState;
+    type Msg = MyMsg;
+    fn update(&mut self, state: &mut MyState, msg: MyMsg) { /* luật state */ }
+    fn view(&self, state: &MyState) -> Elem {
+        Elem::new("win", Role::Window)
+            .child(Elem::new("count", Role::Label).label(format!("count={}", state.count)))
+    }
+}
+
+let mut rt = Runtime::new(
+    MyApp,
+    MyState::default(),
+    Renderer::with_host_root(IdBlock::new(base, max_nodes)),
+);
+let ops = rt.render()?; // frame đầu: chỉ con (host-root); Renderer::new phát cả root
+let ops = rt.dispatch(MyMsg::Inc)?; // update → view → keyed diff: chỉ node đổi
+for batch in vifast_ui_elm::chunk_ops(&ops, vifast_ui_elm::APP_MAX_OPS_PER_PATCH) {
+    /* Patch.ops = batch (≤ APP_MAX_OPS_PER_PATCH) */
+}
+rt.on_patched(&versions); // mirror version từ Patched.versions / TreeUpsert
+```
+
+- **Danh tính**: `NodeId` ổn định theo key ngữ nghĩa `(NodeId cha, Key)`; cấp phát đơn điệu trong
+  `IdBlock [base, base + count)` (`base` = root `Window`), **không** tái sử dụng (key xoá rồi thêm
+  lại nhận id mới). Thứ tự con đổi ⇒ chỉ `Upsert` cha; key đổi/chuyển cha ⇒ `Remove` cũ + `Upsert`
+  mới; xoá cây con ⇒ `Remove` postorder + `Upsert` cha.
+- **Diff**: chỉ `Op::Upsert` cho node mới/đổi (so role/label/value/actions/state/parent/children) và
+  `Op::Remove`; frame không đổi trả rỗng; **không** có đường phát `Snapshot`. `expected_version`:
+  node mới `None`; node đổi `Some(v)` theo mirror; node phát ra mang `version = v + 1` (dự đoán
+  theo khuôn `TreeStore`; gateway là trọng tài — đồng bộ lại bằng `on_patched`/`on_tree_upsert`).
+- **Lỗi fail-closed**: `DuplicateKey`, `RootKeyChanged`, `IdBlockExhausted`, `BadBlock`,
+  `VersionOverflow`; `render` lỗi thì cây/mirror/cấp phát id **không đổi**.
+- **Hai chế độ**: `Renderer::new` (SDK sở hữu root, frame đầu `Upsert` root) hoặc
+  `Renderer::with_host_root` (`KT-869` §2.5: gateway đã tạo root tại `base`; SDK chỉ phát op cho con).
+- **Hằng `[TK]`** khớp `KT-869` §3.2: `APP_MAX_NODES = 16`, `APP_MAX_OPS_PER_PATCH = 16`.
+- **Nối bridge còn lại (`KT-870`/`KT-872`)**: `Op` mang `Node` đầy đủ (`children`/`version`), còn
+  `AppNode` của `KT-869` không có hai trường này ⇒ adapter bỏ `children`/`version` khi đóng gói và
+  cần chốt cách biểu diễn **thứ tự con** trên dây (thiết kế `KT-869` chưa có op đổi thứ tự);
+  `field_kind`/Input (`Focus`/`Commit`/`Replace`) chưa nằm trong SDK (`KT-870`/`KT-879`).
 
 ## 2. Bất biến bảo mật & đồng bộ
 

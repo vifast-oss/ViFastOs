@@ -1,0 +1,20 @@
+== riscv64gc-unknown-none-elf rlibs (opt-level=z, one hash per crate) ==
+vfk-core: {'text': 13526, 'rodata': 2970, 'other': 162}
+vi-syllable: {'text': 7130, 'rodata': 3516, 'other': 162}
+arrayvec: {'text': 22, 'rodata': 47, 'other': 162}
+unicode-normalization: (absent from graph)
+spin: (absent from graph)
+tinyvec: (absent from graph)
+
+kt885-guest    riscv64gc-unknown-none-elf: {'rodata': 11900, 'eh_frame': 1656, 'text': 28530, 'bss': 65616, 'other': 270}
+kt885-baseline riscv64gc-unknown-none-elf: {'rodata': 480, 'eh_frame': 576, 'text': 2644, 'bss': 65552, 'other': 270}
+  delta: {'bss': 64, 'eh_frame': 1080, 'rodata': 11420, 'text': 25886}  total=38450 B = 9.4 trang 4K
+
+kt885-guest    aarch64-unknown-none: {'rodata': 11532, 'eh_frame_hdr': 2292, 'eh_frame': 7804, 'text': 40780, 'bss': 65616, 'other': 154}
+kt885-baseline aarch64-unknown-none: {'rodata': 472, 'eh_frame_hdr': 156, 'eh_frame': 720, 'text': 5232, 'bss': 65552, 'other': 154}
+  delta: {'bss': 64, 'eh_frame': 7084, 'eh_frame_hdr': 2136, 'rodata': 11060, 'text': 35548}  total=55892 B = 13.6 trang 4K
+
+kt885-guest    x86_64-unknown-none: {'rodata': 7204, 'eh_frame_hdr': 28, 'eh_frame': 68, 'text': 33695, 'data': 4368, 'bss': 65616, 'other': 154}
+kt885-baseline x86_64-unknown-none: {'rodata': 428, 'eh_frame_hdr': 28, 'eh_frame': 68, 'text': 3311, 'data': 48, 'bss': 65552, 'other': 154}
+  delta: {'bss': 64, 'data': 4320, 'rodata': 6776, 'text': 30384}  total=41544 B = 10.1 trang 4K
+

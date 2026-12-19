@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "kt885-guest"
+version = "0.0.0"
+edition = "2021"
+
+[[bin]]
+name = "kt885-guest"
+path = "src/main.rs"
+
+[dependencies]
+vfk-core = { workspace = true }
+vi-syllable = { workspace = true }

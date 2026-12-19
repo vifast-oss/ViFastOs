@@ -1,0 +1,19 @@
+# Vector vàng protocol input/IME v1 (KT-879) — tên hex; append-only thẻ 6/8/10..13.
+# Hợp đồng với decoder JS (tools/vifast-uigw/web/proto.js) khi Web nối input ở KT-880b.
+# Không sửa dòng cũ; thêm vector mới bằng thẻ mới (giữ PROTOCOL_VERSION = 1).
+env-input-rawkey 01070006000c011e0100
+env-input-rawkey-release 01080006000c011c0002
+env-input-surrounding 01090006010c0102056368c3a06f
+env-input-toggle 010a00060201
+env-input-blur 010b000603
+ev-input-focus 010800010c03
+ev-input-blur 010801010c
+ev-input-preedit 010802010c077469e1babf6e670501
+ev-input-preedit-clear 010803010c
+ev-input-commit 010804010c077469e1babf6e67
+ev-input-replace 010805010c010203e1babf
+ev-input-passthrough 010806010c3900000120
+ev-rejected-notfocused 01060b0a
+ev-rejected-unsupported 01060c0b
+ev-rejected-input-overflow 01060d0c
+ev-rejected-input 01060e0d14737572726f756e64696e675f746f6f5f6c6f6e67

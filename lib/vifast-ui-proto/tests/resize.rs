@@ -60,8 +60,9 @@ fn resize_bien_u32_va_loi_giai_ma() {
     let mut extra = bytes.clone();
     extra.push(0);
     assert_eq!(decode_envelope(&extra), Err(DecodeError::Trailing));
-    // Thẻ action lạ (6) vẫn bị từ chối.
-    assert_eq!(decode_envelope(&[1, 1, 0, 6]), Err(DecodeError::BadTag(6)));
+    // Thẻ action lạ (7) vẫn bị từ chối. **KT-879**: thẻ 6 đã cấp cho `Action::Input`
+    // (append-only) nên ca "thẻ lạ" dùng thẻ kế tiếp chưa cấp — không nới phép kiểm.
+    assert_eq!(decode_envelope(&[1, 1, 0, 7]), Err(DecodeError::BadTag(7)));
     // Thẻ 5 thiếu tham số ⇒ Truncated.
     assert_eq!(
         decode_envelope(&[1, 1, 0, 5, 120]),

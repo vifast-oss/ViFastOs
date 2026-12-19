@@ -110,6 +110,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "vifast-ui-elm"
+version = "0.1.0"
+dependencies = [
+ "vifast-ui-proto",
+]
+
+[[package]]
 name = "vifast-ui-proto"
 version = "0.1.0"
 
