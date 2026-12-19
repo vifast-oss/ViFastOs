@@ -838,6 +838,7 @@ fn aud26_summary_toi_thieu_khong_noi_dung_secret() {
 #[test]
 fn aud09_scan_tinh_gateway_moi_backend_handle_qua_policy() {
     const GATEWAY: &str = include_str!("../src/gateway.rs");
+    const POLICY_GATE: &str = include_str!("../src/policy_gate.rs");
     assert_eq!(
         GATEWAY.matches(".handle(&").count(),
         2,
@@ -848,8 +849,14 @@ fn aud09_scan_tinh_gateway_moi_backend_handle_qua_policy() {
         "summarize không được đưa arg:? (nội dung tệp) vào audit"
     );
     assert!(
-        GATEWAY.matches("write_allowed()").count() >= 4,
+        GATEWAY.matches("write_allowed()").count() + POLICY_GATE.matches("write_allowed()").count()
+            >= 5,
         "các cổng ghi phải kiểm audit read-only"
+    );
+    assert!(
+        POLICY_GATE.contains("pub(crate) fn handle_session")
+            && POLICY_GATE.contains("record_audit("),
+        "policy_gate.rs giữ cổng audit của action phiên/lease/Confirm"
     );
 }
 

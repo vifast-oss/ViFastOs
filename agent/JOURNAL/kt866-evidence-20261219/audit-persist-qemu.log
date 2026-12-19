@@ -1,0 +1,43 @@
+TAP version 13
+# audit-persist.sh: image=/Users/mps/dvchd/wt-kt866/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64
+# audit-persist.sh: fsutil=/Users/mps/dvchd/wt-kt866/kernel/target/release/vifast-fsutil logdir=/tmp/kt866-audit-persist disk=/tmp/kt866-audit-persist/disk.img (seed MỘT lần: hello.txt+notes.txt)
+# audit-persist.sh: boot_timeout=60s (mỗi marker ≤30s) audit_timeout=20s
+# boot1: qemu pid=61798 pgid=61798 serial=/tmp/kt866-audit-persist/serial-boot1.log monitor=/tmp/kt866-audit-persist/mon.61757.s1 t=0s
+# boot1: ready=1 t=1s (serial=/tmp/kt866-audit-persist/serial-boot1.log)
+# boot1: sendkey tab ok
+# boot1: audit-durable seq=1 ok=1 seen=1 t=1s (chờ ≤20s)
+# boot1: sendkey down ok
+# boot1: audit-durable seq=2 ok=1 seen=1 t=2s (chờ ≤20s)
+# boot1: stopped t=2s
+# boot1 disk: get_ok=1 records=2 seqs=1,2 torn=0 size=149 t=2s (tệp /tmp/kt866-audit-persist/audit-boot1.log)
+# boot1 disk: /hello.txt vẫn đọc được trên host: ViFast desktop
+# boot2: qemu pid=61894 pgid=61894 serial=/tmp/kt866-audit-persist/serial-boot2.log monitor=/tmp/kt866-audit-persist/mon.61757.s2 t=2s
+# boot2: ready=1 t=3s (cùng đĩa /tmp/kt866-audit-persist/disk.img, không seed lại; serial=/tmp/kt866-audit-persist/serial-boot2.log)
+# boot2: trước khi gõ phím audit-durable=0 (snapshot=/tmp/kt866-audit-persist/serial-boot2-before-keys.log)
+# boot2: sendkey tab ok
+# boot2: audit-durable seq=3 ok=1 seen=1 t=4s (chờ ≤20s)
+# boot2: stopped t=5s
+# boot2 disk: get_ok=1 records=3 seqs=1,2,3 torn=0 size=222 t=5s (tệp /tmp/kt866-audit-persist/audit-boot2.log)
+# check 1: boot1-ready=1 (serial=/tmp/kt866-audit-persist/serial-boot1.log)
+# check 2: seq1_marker=1 (wait_seen=1)
+# check 3: seq1_line=189 seq2_line=195 (wait_seen=1)
+# check 4: records=2 seqs=1,2 torn=0 size=149 get_ok=1
+# check 5: boot2-ready=1 (serial=/tmp/kt866-audit-persist/serial-boot2.log)
+# check 6: prekeys_snap=1 prekeys_audit_durable=0 first_durable_is_seq3_ok1=1 first='# [UIGW] audit-durable seq=3 ok=1'
+# check 7: seq3_marker=1 (wait_seen=1)
+# check 8: records=3 seqs=1,2,3 torn=0 size=222 get_ok=1 size_boot1=149 size_boot2=222
+# check 9: markers_boot1=[1,2] markers_boot2=[3] disk_boot1=[1,2] disk_boot2=[1,2,3]
+# check 10: desktop_boot1=1 desktop_boot2=1 panic_boot1=0 panic_boot2=0
+ok 1 - boot1-ready
+ok 2 - boot1-tab-audit-durable-seq1
+ok 3 - boot1-down-audit-durable-seq2
+ok 4 - boot1-disk-2-records
+ok 5 - boot2-ready-same-disk
+ok 6 - boot2-first-durable-is-seq3
+ok 7 - boot2-tab-audit-durable-seq3
+ok 8 - boot2-disk-3-records
+ok 9 - durable-continuity
+ok 10 - no-panic-both-boots
+1..10
+# audit-persist.sh: elapsed t=5s
+# audit-persist.sh: 10/10 ca xanh — log: /tmp/kt866-audit-persist

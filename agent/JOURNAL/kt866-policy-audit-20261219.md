@@ -7,7 +7,8 @@
 
 **Nhánh**: `task/kt866`, base `d95bd92c` (đã có SDK KT-871). **Đã merge `main` `6853301b`**
 (+ KT-858 termsrv idle/kernel, KT-879 input protocol/IME, KT-881 tách `vifast-gateway-hosted`,
-KT-871/885). Commit KT-866 trước merge: `88236bea`; merge commit local: xem `git log`.
+KT-871/885). Commit KT-866 trước merge: `88236bea`; merge commit local `a7231c1f`; commit bổ sung
+review lead (tách R1 `policy_gate.rs` + evidence QEMU): xem `git log`.
 
 **Không chạm**: `spec/`, `kernel/`, `golden/v1.txt`. Không `unsafe` mới. Không token auth (KT-865)
 và không head/anchor/verifier (KT-866b).
@@ -89,8 +90,8 @@ và không head/anchor/verifier (KT-866b).
 | AUD-20 | `fssrv` bảo vệ `/audit.log` (unlink/rename/overwrite/link/mkdir/alias) | XANH | `fssrv::kt866_audit_protect` 2/2; `fssrv::fs` 20/20 |
 | AUD-21 | Token lifecycle (cấp/thu hồi/revoke) | **BLOCKED — KT-865** | Chưa có token registry trong cây (KT-865 chưa merge). Không cài một phần để tránh nửa vời; ghi nợ chuyển KT-866b/KT-865 |
 | AUD-22 | Confirm TTL/cancel (hết hạn, requester rời, holder mất lease/preempt) | XANH | `aud22_confirm_het_han_bi_huy_khong_thuc_thi`, `aud22_confirm_huy_khi_requester_disconnect`, `aud06_aud22_preempt_lease_huy_confirm_va_audit`, `uigw::audit::aud22_guest_confirm_het_ttl_khong_thuc_thi` |
-| AUD-24 | Resize audit đúng; harness `term-resize` giữ 0 tăng heap | **MỘT PHẦN** | Host: `kt841b_resize` 7/7, `aud03_*`. QEMU `term-resize.sh` **chưa chạy** (xem nợ §5); thiết kế stream-only giữ 0 cấp phát thêm khi có sink |
-| AUD-25 | Burst/loop không panic, heap không phình | **MỘT PHẦN** | Host: `kt841b_resize::resize_200_lan_on_dinh_heap_...` (200 resize, heap ổn định), `aud05`, các test input burst của KT-879. Chưa đo QEMU; `audit` Vec trong RAM cho action thường vẫn không biên (R-14) — nợ |
+| AUD-24 | Resize audit đúng; harness `term-resize` giữ 0 tăng heap | XANH (QEMU) | Host: `kt841b_resize` 7/7, `aud03_*`. QEMU `term-resize.sh` **9/9**, heap **15024 → 15024/65536** (0 tăng), 123 marker `term resize`, `stats audit=8 seq=126`; xem §4.1 |
+| AUD-25 | Burst/loop không panic, heap không phình | XANH (QEMU + host) | Host: `kt841b_resize` 7/7, `aud05`, burst input KT-879. QEMU: `editor.sh` 15/15 (heap **15216 → 15216**, 0 B tăng, < 57344), `term-resize.sh` 9/9, `desktop-sync.sh` 16/16 (heap 19392/65536, 5 audit marker đúng thứ tự), `audit-persist.sh` 10/10, `desktop-delete-persist.sh` 18/18 (seq 1,2,3 → 1..4, không lệch). **Còn nợ R-14** (audit RAM `Vec` không biên cho action thường) |
 | AUD-26 | Summary tối thiểu, không lộ nội dung/secret | XANH | `aud26_summary_toi_thieu_khong_noi_dung_secret` (save `len=`, run cắt ≤200/≤300, Key/SetValue không secret, ConfirmRequest/PendingConfirm không nội dung); `uigw::audit::aud26...`; `aud02...` không nội dung |
 
 ## 3. Red-first (D2-05)
@@ -124,25 +125,54 @@ trước khi tạo merge commit. Log đầy đủ ở [`kt866-evidence-20261219/
 | `RUSTFLAGS="--cfg rt_alloc" cargo clippy --manifest-path user/Cargo.toml -p vifast-fssrv -p vifast-uigw-guest --all-targets -- -D warnings` | Finished, **0 warning** |
 | `cargo fmt --all --check` + `cargo fmt --all --manifest-path user/Cargo.toml --check` | `FMT_OK` |
 
-**Không chạy** T2/`gate --fast`/nightly (theo yêu cầu task). **Không chạy QEMU** (xem nợ §5).
+**Không chạy** T2/`gate --fast`/nightly (theo yêu cầu task).
+
+### 4.1. Bổ sung sau review lead — R1 + QEMU (AUD-24/25)
+
+- **R1**: `gateway.rs` `1760` dòng (đỏ) đã tách `handle_session` + `audit_lease_event`/
+  `cancel_pending_for_client`/`expire_pending_confirms` sang **`lib/vifast-gateway-core/src/policy_gate.rs`**
+  (`mod policy_gate;` trong lib.rs); trường/helper nội crate được `pub(crate)` để module mới dùng,
+  **API công khai/hành vi không đổi**. Đo lại: `gateway.rs` **1311** dòng,
+  `policy_gate.rs` **469** dòng (đều ≤ 1500). `./bin/vifast rules` ⇒ **PASS**
+  (`E1 tên tệp NTFS: PASS (2327 tên tracked)`).
+- Re-run sau tách (cây làm việc trước commit bổ sung): `cargo test -p vifast-gateway-core`
+  **70 passed; 0 failed** (gồm `kt866_policy_audit` 15/15, `input_ime` 11/11);
+  `cargo test -p vifast-gateway-hosted` **15 passed; 0 failed**; `cargo test -p vifast-uigw`
+  **137 passed; 0 failed**; `user` (`vifast-fssrv` + `vifast-uigw-guest`) **85 passed; 0 failed**;
+  clippy host/user **0 warning**; `cargo fmt --all --check` hai workspace **FMT_OK**;
+  product-desktop build **Finished** (38.41 s).
+- **QEMU** (1 QEMU/lúc, ảnh `product-desktop` build từ code đã tách; log ghi
+  `HEAD=a7231c1f dirty=4`), dùng đúng ngưỡng/kỳ vọng hiện có, **không sửa harness**:
+  - `test/boot/editor.sh` (KT842): **15/15** — 10 vòng mở/lưu heap **15216 → 15216/65536**
+    (0 B tăng, `< 57344`); `/hello.txt` bền đúng nội dung; không PANIC. Log
+    [editor-qemu.log](./kt866-evidence-20261219/editor-qemu.log).
+  - `test/boot/term-resize.sh` (KT841B): **9/9** — 120 resize burst heap **15024 → 15024/65536**
+    (0 tăng); 123 marker; `stats audit=8 seq=126`; QEMU sống. Log
+    [term-resize-qemu.log](./kt866-evidence-20261219/term-resize-qemu.log).
+  - `test/boot/desktop-sync.sh` (KT831): **16/16** — 5 audit marker đúng thứ tự, WS reconnect
+    delta, heap **19392/65536** cuối, 0 PANIC. Log
+    [desktop-sync-qemu.log](./kt866-evidence-20261219/desktop-sync-qemu.log).
+  - `test/boot/audit-persist.sh` (KT742): **10/10** — boot1 records **2** seqs 1,2 (`size=149`);
+    boot2 records **3** seqs 1,2,3 (`size=222`); `torn=0`; không lệch seq. Log
+    [audit-persist-qemu.log](./kt866-evidence-20261219/audit-persist-qemu.log).
+  - `test/boot/desktop-delete-persist.sh` (KT835B, chạy thêm): **18/18** — boot1 records **3**
+    seqs 1,2,3; boot2 records **4** seqs 1..4 (`size=300`); `torn=0`. Log
+    [desktop-delete-persist-qemu.log](./kt866-evidence-20261219/desktop-delete-persist-qemu.log).
+- Bằng chứng R1: [rules-r1.log](./kt866-evidence-20261219/rules-r1.log),
+  [gateway-core-r1.log](./kt866-evidence-20261219/gateway-core-r1.log),
+  [gateway-hosted-r1.log](./kt866-evidence-20261219/gateway-hosted-r1.log),
+  [uigw-tool-r1.log](./kt866-evidence-20261219/uigw-tool-r1.log),
+  [user-tests-r1.log](./kt866-evidence-20261219/user-tests-r1.log),
+  [clippy-host-r1.log](./kt866-evidence-20261219/clippy-host-r1.log),
+  [build-desktop-r1.log](./kt866-evidence-20261219/build-desktop-r1.log).
 
 ## 5. Nợ / rủi ro / điểm cần lead quyết
 
 1. **AUD-21 (token lifecycle)** — chưa có token registry (KT-865). Nợ chuyển tiếp; không tuyên bố
    đã đạt AUD-21.
-2. **AUD-24/AUD-25 QEMU**: chưa chạy `term-resize.sh`, `editor.sh`, `desktop-delete-persist.sh`,
-   `desktop-sync.sh`, `audit-persist.sh`. Thiết kế:
-   - `term-resize` burst: khi có sink, `Resize` chỉ đi `record_audit_stream` (không giữ RAM,
-     summary capacity 32) ⇒ không thêm cấp phát trên đường nóng. Cần lead xác nhận bằng harness
-     (threshold giữ nguyên, không nới).
-   - `editor.sh` (10 vòng open/save, 0 tăng heap): vòng đo không save bẩn nên không thêm gateway
-     action/audit; baseline cây sau warm-up có thể tăng nhẹ do entry audit mới (save/lease). Cần
-     đo lại ngưỡng `< 57344`; chưa đo QEMU.
-   - `desktop-delete-persist.sh`/`audit-persist.sh`: kỳ vọng `seq` audit chính xác có thể lệch nếu
-     xảy ra lease expiry/detach/disconnect (nay sinh thêm `lease_expire`/`lease_release`/
-     `lease_disconnect`). Khi kịch bản chạy nhanh (< TTL 15 s) thì không đổi; nếu đổi, **cập nhật
-     kỳ vọng cho đúng hành vi mới**, không nới ngưỡng thời gian/số ca (`D2-07`).
-   - `desktop-sync.sh` (subsequence audit) chịu được entry thêm; check heap cuối cần theo dõi.
+2. **AUD-24/AUD-25 QEMU**: đã chạy `term-resize.sh` 9/9, `editor.sh` 15/15, `desktop-sync.sh`
+   16/16, `audit-persist.sh` 10/10, `desktop-delete-persist.sh` 18/18 — heap/resize/audit seq
+   đúng, **không phải sửa kỳ vọng hay nới ngưỡng**. Tiếp tục theo dõi trong T2/đợt tích hợp.
 3. **R-14 (audit RAM không biên)**: `Policy.audit: Vec` vẫn tăng vô hạn cho action thường/không
    phải Resize. Chưa cài cap/drop LevelDB; nếu cần, task riêng (KT-866b hoặc nợ v0.1).
 4. **Cửa sổ hiệu ứng trước audit (D-06)**: với action thường, backend chạy trước khi ghi audit bền
@@ -160,7 +190,10 @@ trước khi tạo merge commit. Log đầy đủ ở [`kt866-evidence-20261219/
    `Action::Input` dùng `ia.name()` (không ký tự/preedit) và audit `input_commit`/`input_replace`
    từ KT-879. Đã kiểm read-only và audit-trước-Ack cho Commit/Replace; chưa có test riêng
    "sink lỗi khi input commit" (đường này dùng chung `record_input_audit` trả bool).
-8. **`free-list`/heap desktop**: thay đổi KT-866 không đụng allocator; baseline KT-862 giữ nguyên.
+8. **`free-list`/heap desktop**: thay đổi KT-866 không đụng allocator; baseline KT-862 giữ nguyên
+   (QEMU editor/term-resize/desktop-sync đều 0 tăng heap trong chu kỳ đo).
+9. **R1**: `gateway.rs` từ 1760 xuống 1311 dòng; `policy_gate.rs` 469 dòng. `./bin/vifast rules`
+   PASS. Không nới R1; không thêm `#[allow]` để né.
 
 ## 6. Xung đột merge `main` `6853301b`
 
@@ -180,6 +213,8 @@ trước khi tạo merge commit. Log đầy đủ ở [`kt866-evidence-20261219/
 
 ## 7. Kết luận ngắn
 
-Host-level AUD-01..09, 20, 22, 24 (một phần), 26 xanh; AUD-21 blocked bởi KT-865; AUD-24/25 còn
-nợ QEMU. Merge `main` giữ cả input protocol KT-879, hosted crate KT-881 và audit KT-866; các test
-policy/audit/confirm/input đều xanh, `product-desktop` build xanh. Chưa push, chưa chạm `main`.
+Host-level AUD-01..09, 20, 22, 26 xanh; AUD-24/25 xanh thêm bằng QEMU (term-resize, editor,
+desktop-sync, audit-persist, desktop-delete-persist); AUD-21 blocked bởi KT-865; R-14 (RAM audit
+không biên) còn nợ. Merge `main` giữ cả input protocol KT-879, hosted crate KT-881 và audit
+KT-866; các test policy/audit/confirm/input đều xanh, `product-desktop` build xanh; R1 đã tách
+`policy_gate.rs` và `./bin/vifast rules` PASS. Chưa push, chưa chạm `main`, chưa T2.

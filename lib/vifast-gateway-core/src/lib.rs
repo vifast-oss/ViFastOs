@@ -21,6 +21,7 @@ pub mod gateway;
 pub mod ime;
 pub mod input;
 pub mod policy;
+mod policy_gate;
 mod sha256;
 pub mod store;
 
