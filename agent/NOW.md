@@ -17,17 +17,22 @@
   503 — `35881251`), `KT-854` (identity watch — `a24876d2`). T2 118/118 + nightly core 3/3 + soak 7/7
   + `check` PASS trên `f8198e48` (mã `35881251`). Nhánh dọn tài liệu `docs/don-tai-lieu-2026-12-18`
   đã hợp nhất (`2689efa8`); tag `docs-archive-2026-12-18` → `2bdadae2`.
-- **Kế hoạch v0.1 đã chốt** (`D2-387`/`D2-388`/`D2-389`): **Agent-Native OS dùng được** — xem
-  `agent/JOURNAL/v0.1-ke-hoach-20261219.md` và `docs/ROADMAP.md` §3g. 22 task mới `KT-855..KT-876`:
-  **7 READY** (KT-855 baseline, KT-856 DM-18 ABI, KT-860 generic Web, KT-862 allocator spike, KT-864
-  threat model, KT-868 network hardening, KT-869 app bridge design), 15 BLOCKED theo phụ thuộc.
-  Rust-first + Elm-style; **ViScript ngoài v0.1**; kernel chỉ DM-18.
+- **Kế hoạch v0.1 đã chốt** (`D2-387`/`D2-388`/`D2-389`/`D2-390`): **Agent-Native OS dùng được** — chỉ
+  theo **mốc M0–M4** (v0.1) + M5 hậu phát hành, không lịch/tuần; xem
+  `agent/JOURNAL/v0.1-ke-hoach-20261219.md` và `docs/ROADMAP.md` §3g. **27 task mới `KT-855` đến
+  `KT-881`**: **8 READY** (KT-855 baseline, KT-856 DM-18 ABI, KT-860 generic Web, KT-862 allocator
+  spike, KT-864 threat model, KT-868 network hardening, **KT-877 kiến trúc nền/input**, **KT-878
+  spike ViFastKey no_std**), 19 BLOCKED mới theo phụ thuộc. Bổ sung **cổng chống đường demo**
+  (`KT-881`) và **input tiếng Việt tối thiểu ViFastKey Telex/VNI** (`KT-879`/`KT-880`) vào v0.1;
+  Rust-first + Elm-style; **ViScript ngoài v0.1**; kernel chỉ DM-18. `v0.1.0` chỉ tag khi M0–M4 xanh.
 - **Chờ/khóa**: `KT-732` BLOCKED; `KT-848` giữ U6 (chờ phần cứng K5′); `DM-17` **đóng**; `DM-18` **đã
   duyệt hướng** (`D2-389`: syscall 16/17, Timeout 16, deadline 10 ms, idle wfi; `KT-856` READY);
   `DM-08` chờ A0; K6 còn `N1`/`N3` MỘT PHẦN.
-- **Bước kế tiếp**: đọc kế hoạch v0.1, lead điều phối 7 task READY — ưu tiên `KT-855` (baseline/ảnh/
-  Local seat), `KT-856` (DM-18 ABI test đỏ-trước), `KT-860` (generic Web), `KT-862` (allocator spike);
-  `KT-857`/`KT-858` sau `KT-856`/`KT-857`; giữ `main` xanh, không cần QEMU ngoài baseline/cổng.
+- **Bước kế tiếp**: đọc kế hoạch v0.1, lead điều phối 8 task READY — ưu tiên M0: `KT-855` (baseline/
+  ảnh/Local seat), `KT-877` (ADR kiến trúc nền/input + danh sách đường demo cấm), `KT-878` (spike
+  ViFastKey no_std); song song `KT-856` (DM-18 ABI), `KT-860` (generic Web), `KT-862` (allocator
+  spike), `KT-864` (threat model), `KT-868` (network). `KT-869` chuyển BLOCKED chờ `KT-877`;
+  `KT-857`/`KT-858` chờ `KT-856`/`KT-857`; giữ `main` xanh, không cần QEMU ngoài baseline/cổng.
 - **Bằng chứng neo**: T2 PASS 118/118 `@f8198e48` (mã `35881251`; wall 1505937 ms,
   `build-inputs=53d407b6d3d09049`, `kernel-inputs=c37ddea24202d736`, dirty=0; `term-resize` 98638,
   `editor` 62594, `lease` 50958, `sync` 50922, `guest-ws` 41515, `mouse` 38257, `actor` 35399,

@@ -78,7 +78,7 @@ cargo run -p vifast-uigw -- agent --url ws://127.0.0.1:8787/ws?role=agent --cmd 
 | Bắt đầu phiên AI Agent | [`AGENTS.md`](AGENTS.md), [`agent/STATE.md`](agent/STATE.md), [`agent/NOW.md`](agent/NOW.md) |
 | Bản đồ tài liệu 4 tầng | [`docs/README.md`](docs/README.md) |
 | Lộ trình Headless UI Gateway | [`docs/ROADMAP.md`](docs/ROADMAP.md) & [`agent/DEMAND.md`](agent/DEMAND.md) |
-| Kế hoạch v0.1 — Agent-Native OS dùng được | [`docs/ROADMAP.md`](docs/ROADMAP.md) §3g & [`agent/JOURNAL/v0.1-ke-hoach-20261219.md`](agent/JOURNAL/v0.1-ke-hoach-20261219.md) |
+| Kế hoạch v0.1 — Agent-Native OS dùng được (theo mốc; kiến trúc nền + IME ViFastKey tối thiểu) | [`docs/ROADMAP.md`](docs/ROADMAP.md) §3g & [`agent/JOURNAL/v0.1-ke-hoach-20261219.md`](agent/JOURNAL/v0.1-ke-hoach-20261219.md) |
 | Kiến trúc & hiện trạng từng tầng | [`docs/hien-trang/00-kien-truc-va-crate.md`](docs/hien-trang/00-kien-truc-va-crate.md) .. [`05-ui-gateway.md`](docs/hien-trang/05-ui-gateway.md) |
 | Nhập môn 5 phút | [`docs/hien-trang/06-nhap-mon.md`](docs/hien-trang/06-nhap-mon.md) |
 | Bảng ABI (tự sinh từ `spec/`) | [`docs/abi.md`](docs/abi.md) |

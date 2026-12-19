@@ -93,14 +93,17 @@ soak 7/7, `check` PASS. Nợ: `DM-18` busy-poll, RTO, 2 listener/accept queue 2.
 trả conn đã reject; netsrv host 60/60, guest-ws 12/12); `KT-854` sửa watch path `kernel/vifast-kbin-<arch>`
 (hết rerun build script mỗi lượt). Cổng cuối `@f8198e48`: T2 118/118, nightly core 3/3, soak 7/7, `check` PASS.
 
-**Kế hoạch v0.1 đã chốt (`D2-387`/`D2-388`/`D2-389`, 2026-12-19)**: bản dùng được cho một người dùng
-trên QEMU, 3 chặng `[ƯL]` 10 tuần — xem [`../../agent/JOURNAL/v0.1-ke-hoach-20261219.md`](../../agent/JOURNAL/v0.1-ke-hoach-20261219.md)
-và [`../ROADMAP.md`](../ROADMAP.md) §3g. 22 task `KT-855..KT-876` (7 READY, 15 BLOCKED) trong
-[`../../agent/QUEUE.md`](../../agent/QUEUE.md). Trọng tâm: guest-direct Web + generic renderer (bỏ host relay/panel
-hard-code), `DM-18` timeout/wfi (đã duyệt hướng), token/pairing/scope/audit đầy đủ + head ngoài, TLS edge host cho dev
-preview, app ngoài process riêng với scoped subtree, SDK Rust + Elm-style; **ViScript ngoài v0.1**; kernel chỉ `DM-18`.
-Local seat (native/console) là nơi duy nhất duyệt pairing/Confirm; Web renderer hiện vẫn hard-code theo tên panel nên
-app mới chỉ tự hiển thị sau `KT-860`.
+**Kế hoạch v0.1 đã chốt (`D2-387`/`D2-388`/`D2-389`/`D2-390`, 2026-12-19)**: bản dùng được cho một người
+dùng trên QEMU, tính theo **mốc M0–M4** + M5 hậu phát hành (không lịch/tuần) — xem
+[`../../agent/JOURNAL/v0.1-ke-hoach-20261219.md`](../../agent/JOURNAL/v0.1-ke-hoach-20261219.md) và
+[`../ROADMAP.md`](../ROADMAP.md) §3g. 27 task `KT-855..KT-881` (8 READY, 19 BLOCKED mới) trong
+[`../../agent/QUEUE.md`](../../agent/QUEUE.md). Trọng tâm: **chốt kiến trúc nền + cấm đường demo/host
+relay/console-parse trong sản phẩm** (`KT-877`/`KT-881`), guest-direct Web + generic renderer, `DM-18`
+timeout/wfi, token/pairing/scope/audit đầy đủ + head ngoài, TLS edge host cho dev preview, app ngoài process
+riêng với scoped subtree, SDK Rust + Elm-style, và **input tiếng Việt tối thiểu** bằng ViFastKey
+`vfk-core`/`vi-syllable` no_std (`KT-878..KT-880`; ViFastKey là repo riêng, chưa tích hợp hôm nay).
+**ViScript ngoài v0.1**; kernel chỉ `DM-18`. Local seat (native/console) là nơi duy nhất duyệt
+pairing/Confirm; Web renderer hiện vẫn hard-code theo tên panel nên app mới chỉ tự hiển thị sau `KT-860`.
 
 ## 4. Kênh phản hồi về kernel (Demand Ticket)
 

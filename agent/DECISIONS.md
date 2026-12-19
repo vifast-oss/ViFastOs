@@ -130,9 +130,10 @@
   4. **Tin cậy**: pairing qua Local, bearer token guest (hash/scope/hạn/thu hồi), Actor từ token không từ query; một cổng
      policy cho mọi action ghi; audit đầy đủ (Local save, resize accepted) + head/checkpoint ngoài + verifier; TLS edge
      ở host cho dev preview, guest vẫn enforce token/policy; mặc định loopback, không mở non-loopback khi chưa xanh.
-  5. **Lộ trình**: 3 chặng `[ƯL]` 10 tuần — nền tảng/guest-direct (3 tuần), tin cậy/app bridge (4 tuần), SDK/hoàn thiện/
-     phát hành (3 tuần); 22 task `KT-855..KT-876` trong `QUEUE.md` (7 READY, 15 BLOCKED, phụ thuộc theo bảng); mỗi task ≤3 h.
-     Go/No-Go từng chặng; không nới cổng/ngưỡng; mọi thay đổi `spec/` cần `APPROVED`; kernel ngoài DM-18 theo Demand Ticket.
+  5. **Lộ trình**: tính theo **mốc** (không dùng lịch/tuần/ước lượng thời gian) — nền tảng/guest-direct, tin cậy/app bridge,
+     SDK/hoàn thiện/phát hành; tại thời điểm này 22 task `KT-855..KT-876` (7 READY, 15 BLOCKED, phụ thuộc theo bảng), được
+     điều chỉnh bổ sung tại `D2-390`; mỗi task ≤3 h là trần kích thước, không phải lịch. Go/No-Go từng mốc; không nới
+     cổng/ngưỡng; mọi thay đổi `spec/` cần `APPROVED`; kernel ngoài DM-18 theo Demand Ticket.
   6. **Phát hành**: tag annotated `v0.1.0` sau cổng cuối trên cây sạch (check, T2 118/118, nightly core 3/3, soak 7/7);
      kèm quickstart/app SDK/security model/limits/checksum; mọi số đo trích log; không che giới hạn.
   7. **Ghi nhận**: thay đổi kỳ này chỉ là kế hoạch + sổ + tài liệu (0 code, 0 `spec/`, 0 kernel).
@@ -156,3 +157,22 @@
      **ngoài T2** giai đoạn đầu, chưa thêm bước cổng 119 nếu chưa có duyệt riêng.
   4. Tách task: `KT-856` ABI/spec + fixtures đỏ-trước (READY, có `APPROVED` trong QUEUE), `KT-857` kernel deadline/idle,
      `KT-858` user timeout + harness/đo + cổng cuối. `KT-857`/`KT-858` chờ `KT-856`/`KT-857`; `D2-385`/`D2-386` giữ nguyên.
+- **D2-390 (2026-12-19 — Agent 0, theo uỷ quyền người dùng: kế hoạch v0.1 chỉ theo mốc; rà "thật/nháp"; đưa kiến trúc nền + input ViFastKey vào v0.1)**:
+  1. **Cách tính**: bỏ toàn bộ ước lượng lịch/tuần/ngày khỏi kế hoạch; thay bằng các mốc **M0–M4** (v0.1) và **M5**
+     hậu phát hành, mỗi mốc có cổng Go/No-Go. Trần ≤3 h/task của `AGENTS.md` vẫn giữ như luật chia việc, không phải lịch.
+  2. **Kiến trúc**: rà lại "thật/nháp": lõi kernel/test là thật; đường Web host relay/console-parse, `DemoWorkspace`/fixture,
+     app in-process, window hard-code, heap bump và input ASCII-only là giàn giáo. Bổ sung mốc **M0** chốt ADR kiến trúc
+     nền/input và **KT-881** cổng kiến trúc cấm đường demo/fixture/host relay/console-parse trong ảnh sản phẩm.
+  3. **ViFastKey**: chọn hướng **B** — đưa input tiếng Việt tối thiểu vào v0.1. ViFastKey là repo riêng (workspace 0.1.3,
+     Python oracle + Rust port, UEFI demo dùng `vfk-core`/`vi-syllable` `no_std`), ViFastOs chưa tích hợp. Chỉ dùng bản
+     `vfk-core`+`vi-syllable` `no_std` cho Telex/VNI tối thiểu; không kéo std/FFI/macro/charset/candidate vào v0.1. Phải
+     xử lý nguồn/giấy phép (`deny.toml`, `Cargo.lock`, THIRD-PARTY); git dependency bị cấm. Input là kiến trúc: raw key,
+     IME protocol preedit/commit/replace, field kind, focus, ranh giới Web↔Native; không phải patch vào `termsrv`.
+  4. **Task**: thêm **KT-877..KT-881**: 877 ADR kiến trúc/input (READY), 878 spike ViFastKey `no_std` (READY), 879 input
+     protocol/raw-key, 880 IME Telex/VNI Terminal/Editor/native, 881 cổng kiến trúc. Tổng **27 task** (`KT-855..KT-881`):
+     **8 READY**, **19 BLOCKED mới**; `KT-732` vẫn BLOCKED (tổng 20 BLOCKED); 92 DONE; 120 hàng. `KT-869` chuyển BLOCKED chờ
+     KT-877; KT-859 thêm phụ thuộc KT-877; KT-873 thêm KT-880; KT-875 thêm KT-881. `KT-875` không tag nếu thiếu IME/guard.
+  5. **Phát hành**: `v0.1.0` chỉ khi M0–M4 xanh (gồm IME tối thiểu, app ngoài, kiến trúc guard); nếu chưa, ghi rõ
+     "developer preview" hoặc lùi mốc. ViScript vẫn ngoài v0.1 (`D2-388`).
+  6. **Việc ngay**: 8 READY — KT-855, KT-856, KT-860, KT-862, KT-864, KT-868, KT-877, KT-878; ưu tiên M0 (baseline +
+     KT-877 ADR + KT-878 spike). `D2-387`..`D2-389` giữ hiệu lực; đợt này 0 code, 0 `spec/`, 0 kernel.
