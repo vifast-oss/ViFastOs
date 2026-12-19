@@ -1,0 +1,4 @@
+# image=product-smp path=/tmp/kt888-clean-product-smp/image-positive file=1158272 arch=riscv64(e_machine=243) data+bss=151400 budget=262144 label_budget=262144 stack=65536 guard=4096 smp_stacks=0 bootpt=0 bootstacks=0 corespace=712264 user=0 trap_stack=16384 syscall_stack=32768 hart_stacks=831488 noload=1702856
+# sections-seen: .text=252494 .rodata=432064 .data=34440 .bss=116960 .corespace=712264 .perhart=40320 .stack_guard=4096 .stack=65536 .trap_stack=16384 .syscall_stack=32768 .hart_stacks=831488 .riscv.attributes=116 
+# perhart: bytes=40320
+# data+bss-sections: .data=34440 .bss=116960 

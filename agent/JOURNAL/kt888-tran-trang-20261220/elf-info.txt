@@ -1,0 +1,24 @@
+# KT-888 — ELF termsrv_desktop.elf: 0 byte delta so với base (cùng worktree path)
+
+Base (branch task/kt888 @ 4d368553, worktree /Users/mps/dvchd/wt-kt888, cây sạch):
+  49c242c52cbb4c5b4cba6fc4a5451ed422080b4b1856fa83be2049f056a94310  /tmp/termsrv_desktop-base-worktree.elf
+  287240 B; 54 text + 15 rodata + 19 data = 88 PT_LOAD + 7 stack + 1 IPC = 96/96.
+
+Sau đổi KT-888 (commit 7e79df11, cây sạch, inputs=9f86e4fc655b12ef dirty=0):
+  49c242c52cbb4c5b4cba6fc4a5451ed422080b4b1856fa83be2049f056a94310  target-task/kt888/riscv64gc-unknown-none-elf/release/build/vifast-kbin-riscv64/6cf6cf0b57537913/out/termsrv_desktop.elf
+  287240 B; sha256 giống hệt base ⇒ cmp = 0 byte delta.
+
+Ratchet build (cargo:warning + $OUT_DIR/termsrv_desktop.ratchet):
+  warning: vifast-kbin-riscv64@0.1.0: KT-888 ratchet termsrv_desktop.elf: 96/160 (PT_LOAD=88 stack=7 ipc=1)
+  termsrv_desktop.ratchet = "96/160"
+
+Đối chiếu artifact main checkout (chỉ tham chiếu; P20 khác đường dẫn tuyệt đối khi build):
+  06ad0d5e268267d99696dfd18c4d1c0f249565e17701cd4fc915d1a21b542e17  /Users/mps/dvchd/ViFastOs/kernel/target/riscv64gc-unknown-none-elf/release/build/vifast-kbin-riscv64/6cf6cf0b57537913/out/termsrv_desktop.elf
+  cùng 287240 B và cùng 88 PT_LOAD + 7 + 1 = 96 trang; khác byte do build ở path khác (P20) —
+  bản base build tại worktree này đã khác main y hệt trước khi sửa; so sánh same-path mới là 0 delta.
+
+Biến thể scratch (không commit, chỉ sửa p_memsz của PT_LOAD cuối trong $OUT_DIR sau build rồi
+relink kernel = include_bytes! thấy tệp đổi; tool: tools/patch-memsz.py):
+  +1 trang  (97):  p_memsz 0x12010 -> 0x13010; sha256 ELF 0e7f56ca7e6f0173c51f8b9f0a8ddce0b290df0d4b681c74c2ae9ab2009f2666
+  +64 trang (160): p_memsz 0x12010 -> 0x52010; sha256 ELF 27a09cf2ad13493b01dd9ec2cbc0f4850b02580a9bba7866cc559126a1ae7cd3
+  +65 trang (161): p_memsz 0x12010 -> 0x53010; sha256 ELF 63f5a5c20dff29d6ebb1fdc2f8b17330991d98c62f2194b62f32468db3aeea52

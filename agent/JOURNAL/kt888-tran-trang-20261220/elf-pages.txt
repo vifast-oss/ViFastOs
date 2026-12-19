@@ -1,0 +1,7 @@
+path: target-task/kt888/riscv64gc-unknown-none-elf/release/build/vifast-kbin-riscv64/6cf6cf0b57537913/out/termsrv_desktop.elf
+size: 287240
+e_phoff 64 e_phentsize 56 e_phnum 4
+PT_LOAD[0] vaddr=0x40000000 filesz=0x35186 memsz=0x35186 pages=54
+PT_LOAD[1] vaddr=0x40036000 filesz=0xefa7 memsz=0xefa7 pages=15
+PT_LOAD[2] vaddr=0x40045000 filesz=0x60 memsz=0x12010 pages=19
+PT_LOAD sum=88 + stack 7 + ipc 1 = 96/160

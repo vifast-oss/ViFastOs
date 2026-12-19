@@ -1,0 +1,6 @@
+# KT-888 — build 3 arch (cây sạch commit 7e79df11, inputs=9f86e4fc655b12ef dirty=0)
+aarch64: (cd kernel && CARGO_TARGET_DIR=$PWD/../target-task/kt888 cargo build -p vifast-kbin-aarch64 --target aarch64-unknown-none --release --features product-shell) -> rc=0
+  target-task/kt888/aarch64-unknown-none/release/vifast-kbin-aarch64 350288 B
+x86_64: (cd kernel && CARGO_TARGET_DIR=$PWD/../target-task/kt888 cargo build -p vifast-kbin-x86_64 --target x86_64-unknown-none --release --features product-shell) -> rc=0
+  target-task/kt888/x86_64-unknown-none/release/vifast-kbin-x86_64 263144 B
+riscv64: build/runner sản phẩm (product-all/smp/general/desktop) rc=0, xem product-*.out / desktop.out.

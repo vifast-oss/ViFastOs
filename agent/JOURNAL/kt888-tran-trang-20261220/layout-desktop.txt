@@ -1,0 +1,30 @@
+# KT-888 — 2 MiB image layout (product-desktop, clean build 7e79df11, inputs 9f86e4fc655b12ef)
+# llvm-objdump -h target-task/kt888/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64
+
+target-task/kt888/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64:	file format elf64-littleriscv
+
+Sections:
+Idx Name              Size     VMA              Type
+  0                   00000000 0000000000000000 
+  1 .text             00041954 0000000080200000 TEXT
+  2 .rodata           000b0f50 0000000080242000 DATA
+  3 .data             00008908 00000000802f3000 DATA
+  4 .bss              0001fb70 00000000802fc000 BSS
+  5 .corespace        000ade48 000000008031c000 BSS
+  6 .perhart          00009d80 00000000803c9e80 BSS
+  7 .stack_guard      00001000 0000000080400000 BSS
+  8 .stack            00010000 0000000080401000 BSS
+  9 .trap_stack       00004000 0000000080411000 BSS
+ 10 .syscall_stack    00008000 0000000080415000 BSS
+ 11 .hart_stacks      000cb000 000000008041d000 BSS
+ 12 .riscv.attributes 00000074 0000000000000000 
+ 13 .symtab           00031020 0000000000000000 
+ 14 .shstrtab         00000096 0000000000000000 
+ 15 .strtab           0003f679 0000000000000000 
+# llvm-nm: __text_start/__bss_end/__perhart_end/__hart_area_base/__kernel_end
+000000008031bb70 B __bss_end
+0000000080400000 B __hart_area_base
+00000000804e8000 B __kernel_end
+00000000803d3c00 B __perhart_end
+0000000080400000 B __stack_guard_start
+0000000080200000 T __text_start

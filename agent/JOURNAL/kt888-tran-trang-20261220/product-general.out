@@ -1,0 +1,35 @@
+ok 1 - boot: 'ok 1 - k3 boot'
+ok 2 - boot: không PANIC
+ok 3 - fs: mount ok (dòng 158)
+ok 4 - vishell: chạy kịch bản (dòng 172)
+ok 5 - bigfile: 4 KiB ok=1 (dòng 188)
+ok 6 - ns: lookup name=net ok=1 (dòng 191)
+ok 7 - general: mappings_peak=108 > 64 (trần Mission)
+ok 8 - general: bytes=703944
+ok 9 - general: endpoints_cap=32 mappings_cap=1024 (M3', RAM 128 MiB)
+ok 10 - general: ok=1
+ok 11 - term: '# product term: u-mode rig … slot=6 max=12 … termsrv=1 shell_ep=53' (7 ô U-mode)
+ok 12 - term: U-mode thứ 7 in '# term: up ok=1'
+ok 13 - term: lõi vifast-termsrv chạy trong U-mode
+ok 14 - term: ns.register(name=term) ok=1 (ns.vidl)
+ok 15 - term: sống tới halt ('# product halt term: … ran=1 slot=6 max=12')
+ok 16 - term: namesrv nhận đăng ký name=term (ns.vidl)
+ok 17 - term: server nhận request put từ shell (dòng 152)
+ok 18 - term: server trả byte input qua get (dòng 160)
+ok 19 - shell: echo term-ok đi qua term.put (dòng 161)
+ok 20 - term: thứ tự # term: up < # term: put (up=144 put=152)
+ok 21 - term: thứ tự # term: put < # shell: echo term-ok (put=152 echo=161)
+ok 22 - netsrv: bind ngắt thật (GetLine → SetNotification)
+ok 23 - netsrv: net_irq_wakes=6 > 0
+ok 24 - netsrv: 0 lỗi Ack
+ok 25 - netsrv: precheck=6 > 0 (request hoàn tất trước khi arm — KT-474d)
+ok 26 - netsrv: 0 lần thức bằng deadline ở pha nạp (KT-474d)
+ok 27 - netsrv: DHCP vẫn cấp lease 10.0.2.15
+ok 28 - netsrv: ping slirp vẫn đúng (n=1 sent=1)
+ok 29 - netsrv: TCP vẫn gửi đủ 15 byte
+ok 30 - uart: uart_notify_wakes=2 > 0
+ok 31 - uart: 0 lỗi notification_signal
+ok 32 - netsrv: không thoát (u-mode_exit=-1)
+ok 33 - netsrv: daemon, không unregister
+ok 34 - budget: .corespace=712264 ≥ 703944 B (Machine<UntypedStore> NOLOAD)
+# product-general: checks=34 fails=0 logdir=/tmp/kt888-clean-product-general

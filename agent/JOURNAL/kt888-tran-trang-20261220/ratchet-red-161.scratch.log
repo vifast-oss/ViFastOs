@@ -1,0 +1,665 @@
+   Compiling vifast-kbin-riscv64 v0.1.0 (/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64)
+warning: vifast-kbin-riscv64@0.1.0: KT-89 build identity algo=kt134-v6 inputs=9f86e4fc655b12ef dirty=1 rev=7e79df113bb4
+warning: vifast-kbin-riscv64@0.1.0: KT-404 init.elf 12648 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 child.elf 36568 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 inv.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 memsrv.elf 8560 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 client.elf 8560 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 capa_server.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 capa_client.elf 8568 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ring_server.elf 12640 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ring_client.elf 12720 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 con_client.elf 8928 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_a.elf 8520 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_b.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_c.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 exec_d.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_server.elf 13936 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_a.elf 8528 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_b.elf 8528 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_c.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_client_d.elf 8496 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ipc_client.elf 18584 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 ipc_server.elf 9040 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netcli.elf 8992 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netsrv.elf 9000 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 fpu.elf 6016 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_demand.elf 8760 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_share.elf 8760 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_kill.elf 8544 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pager_live.elf 8512 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 procsrv.elf 12640 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 shell.elf 53672 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 hello.elf 8536 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 u1a.elf 16736 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 pci_probe.elf 20832 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 spin.elf 8488 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 netsrv_qemu.elf 98656 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 fs_qemu.elf 96680 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 namesrv_qemu.elf 16296 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 termsrv_qemu.elf 23224 B
+warning: vifast-kbin-riscv64@0.1.0: KT-404 termsrv_desktop.elf 287240 B
+warning: vifast-kbin-riscv64@0.1.0: KT-888 ratchet termsrv_desktop.elf: 161/160 (PT_LOAD=153 stack=7 ipc=1)
+error: failed to run custom build command for `vifast-kbin-riscv64 v0.1.0 (/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64)`
+
+Caused by:
+  process didn't exit successfully: `/Users/mps/dvchd/wt-kt888/target-task/kt888/release/build/vifast-kbin-riscv64/84ca793316e4adc7/out/build_script_build` (exit status: 101)
+  --- stdout
+  cargo:rustc-env=VIFAST_BUILD_REV=7e79df113bb4
+  cargo:rustc-env=VIFAST_BUILD_DIRTY=1
+  cargo:rustc-env=VIFAST_BUILD_INPUTS=9f86e4fc655b12ef
+  cargo:rustc-env=VIFAST_BUILD_ALGO=kt134-v6
+  cargo:warning=KT-89 build identity algo=kt134-v6 inputs=9f86e4fc655b12ef dirty=1 rev=7e79df113bb4
+  cargo:rerun-if-env-changed=VIFAST_BUILD_REV
+  cargo:rerun-if-env-changed=VIFAST_BUILD_DIRTY
+  cargo:rerun-if-env-changed=VIFAST_BUILD_INPUTS
+  cargo:rerun-if-env-changed=VIFAST_BUILD_ALGO
+  cargo:rerun-if-changed=/Users/mps/dvchd/ViFastOs/.git/worktrees/wt-kt888/HEAD
+  cargo:rerun-if-changed=/Users/mps/dvchd/ViFastOs/.git/worktrees/wt-kt888/index
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-core
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-plat-common
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbuild
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/user
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/Cargo.toml
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/Cargo.lock
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/lib
+  cargo:rustc-link-arg=-T/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/linker.ld
+  cargo:rustc-link-arg=--gc-sections
+  cargo:rerun-if-changed=linker.ld
+  cargo:rerun-if-changed=init/init_user.S
+  cargo:rerun-if-changed=../../user/programs/shell_cmds.rs
+  cargo:rerun-if-changed=../../user/programs/shell_fs.rs
+  cargo:rerun-if-changed=../../user/programs/shell.rs
+  cargo:rerun-if-changed=../../lib/vifast-idl/src/generated_term.rs
+  cargo:rerun-if-changed=../../lib/vifast-idl/src/generated_ns.rs
+  cargo:rerun-if-changed=init/inv_user.S
+  cargo:rerun-if-changed=init/pager_common.rs
+  cargo:rerun-if-changed=init/pager_demand_user.rs
+  cargo:rerun-if-changed=init/pager_share_user.rs
+  cargo:rerun-if-changed=init/pager_page_common.rs
+  cargo:rerun-if-changed=init/pager_kill_user.rs
+  cargo:rerun-if-changed=init/pager_live_user.rs
+  cargo:rerun-if-changed=init/pager_client_common.rs
+  cargo:rerun-if-changed=init/pager_client_cd_common.rs
+  cargo:rerun-if-changed=init/fpu_user.S
+  cargo:rerun-if-changed=../../user/rt/lib.rs
+  cargo:rerun-if-changed=../../user/runtime/bump.rs
+  cargo:rerun-if-changed=../../user/runtime/lib.rs
+  cargo:rerun-if-changed=../../lib/vifast-abi/src/lib.rs
+  cargo:rerun-if-changed=../../lib/vifast-abi/src/generated.rs
+  cargo:rerun-if-changed=../vifast-plat-common/src/conchan.rs
+  cargo:rerun-if-changed=../../lib/vifast-ring/src/lib.rs
+  cargo:rerun-if-changed=../../lib/vifast-idl/src/lib.rs
+  cargo:rerun-if-changed=../../lib/vifast-idl/src/generated.rs
+  cargo:rerun-if-changed=../../lib/vifast-idl/src/generated_pager.rs
+  cargo:rerun-if-changed=../../lib/vifast-idl/src/generated_socket.rs
+  cargo:rerun-if-changed=../../lib/vifast-vfs/src/lib.rs
+  cargo:rerun-if-changed=../../lib/vifast-vfs/src/cache.rs
+  cargo:rerun-if-changed=../../lib/vifast-vfs/src/core.rs
+  cargo:rerun-if-changed=../../lib/vifast-vfs/src/disk.rs
+  cargo:rerun-if-changed=../../lib/vifast-vfs/src/layout.rs
+  cargo:rerun-if-changed=../../lib/vifast-vfs/src/stats.rs
+  cargo:rerun-if-changed=../../lib/vifast-vfs/src/status.rs
+  cargo:rerun-if-changed=../../lib/vifast-fs/src/lib.rs
+  cargo:rerun-if-changed=../../user/programs/irq_mmio.rs
+  cargo:rerun-if-changed=../../user/programs/irq_mmio_entry.rs
+  cargo:rerun-if-changed=../../user/programs/netsrv_qemu.rs
+  cargo:rerun-if-changed=../../user/netsrv/src/lib.rs
+  cargo:rerun-if-changed=../../user/netsrv/src/dev.rs
+  cargo:rerun-if-changed=../../user/netsrv/src/stack.rs
+  cargo:rerun-if-changed=../../user/netsrv/src/socket.rs
+  cargo:rerun-if-changed=../../user/netsrv/src/ns.rs
+  cargo:rerun-if-changed=../../user/pcidrv/lib.rs
+  cargo:rerun-if-changed=../../user/pcidrv/cap.rs
+  cargo:rerun-if-changed=../../user/pcidrv/claim.rs
+  cargo:rerun-if-changed=../../user/pcidrv/ecam.rs
+  cargo:rerun-if-changed=../../user/pcidrv/invoke.rs
+  cargo:rerun-if-changed=../../user/pcidrv/scan.rs
+  cargo:rerun-if-changed=../../user/pcidrv/bar.rs
+  cargo:rerun-if-changed=../../user/pcidrv/error.rs
+  cargo:rerun-if-changed=../../user/virtio-u/src/lib.rs
+  cargo:rerun-if-changed=../../user/virtio-u/src/bus.rs
+  cargo:rerun-if-changed=../../user/virtio-u/src/open.rs
+  cargo:rerun-if-changed=../../user/virtio-u/src/pool.rs
+  cargo:rerun-if-changed=../../lib/vifast-net/src/lib.rs
+  cargo:rerun-if-changed=../../lib/vifast-virtio/src/lib.rs
+  cargo:rerun-if-changed=../../lib/vifast-virtio/src/gpu.rs
+  cargo:rerun-if-changed=../../lib/vifast-virtio/src/glyph16_table.rs
+  cargo:rerun-if-changed=../../lib/vifast-virtio/src/glyph8x16_table.rs
+  cargo:rerun-if-changed=../../lib/vifast-virtio/src/glyph8x16.rs
+  cargo:rerun-if-changed=../../lib/vifast-virtio/src/gpu_console.rs
+  cargo:rerun-if-changed=../../lib/vifast-virtio/src/gpudev.rs
+  cargo:rerun-if-changed=../../lib/vifast-virtio/src/input.rs
+  cargo:rerun-if-changed=../../lib/vifast-virtio/src/inputdev.rs
+  cargo:rerun-if-changed=../../lib/vifast-virtio/src/rng.rs
+  cargo:rerun-if-changed=../../lib/vifast-virtio/src/rngdev.rs
+  cargo:rerun-if-changed=../../lib/vifast-virtio/src/dma.rs
+  cargo:rerun-if-changed=../../lib/vifast-virtio/src/mmio.rs
+  cargo:rerun-if-changed=../../lib/vifast-virtio/src/pcibus.rs
+  cargo:rerun-if-changed=../../lib/vifast-virtio/src/queue.rs
+  cargo:rerun-if-changed=../../lib/vifast-virtio/src/features.rs
+  cargo:rerun-if-changed=../../lib/vifast-virtio/src/pci.rs
+  cargo:rerun-if-changed=../../lib/vifast-virtio/src/blkdev.rs
+  cargo:rerun-if-changed=../../lib/vifast-virtio/src/netdev.rs
+  cargo:rerun-if-changed=../../user/programs/fs_qemu.rs
+  cargo:rerun-if-changed=../../user/fssrv/src/lib.rs
+  cargo:rerun-if-changed=../../user/fssrv/src/disk.rs
+  cargo:rerun-if-changed=../../user/fssrv/src/server.rs
+  cargo:rerun-if-changed=../../user/fssrv/src/status.rs
+  cargo:rerun-if-changed=../../user/fssrv/src/wire.rs
+  cargo:rerun-if-changed=../../user/fssrv/src/ns.rs
+  cargo:rerun-if-changed=../../user/blksrv/src/lib.rs
+  cargo:rerun-if-changed=../../lib/vifast-fs/src/lib.rs
+  cargo:rerun-if-changed=../../lib/vifast-fs/src/fs.rs
+  cargo:rerun-if-changed=../../lib/vifast-fs/src/dir.rs
+  cargo:rerun-if-changed=../../lib/vifast-fs/src/tx.rs
+  cargo:rerun-if-changed=../../lib/vifast-fs/src/consts.rs
+  cargo:rerun-if-changed=../../lib/vifast-idl/src/lib.rs
+  cargo:rerun-if-changed=../../lib/vifast-idl/src/generated.rs
+  cargo:rerun-if-changed=../../user/programs/rng_qemu.rs
+  cargo:rerun-if-changed=../../user/rngsrv/src/lib.rs
+  cargo:rerun-if-changed=../../user/rngsrv/src/dev.rs
+  cargo:rerun-if-changed=../../user/rngsrv/src/wire.rs
+  cargo:rerun-if-changed=../vifast-plat-common/src/ns_layout.rs
+  cargo:rerun-if-changed=../../user/vishell/src/lib.rs
+  cargo:rerun-if-changed=../../user/vishell/src/error.rs
+  cargo:rerun-if-changed=../../user/vishell/src/interp.rs
+  cargo:rerun-if-changed=../../user/vishell/src/lexer.rs
+  cargo:rerun-if-changed=../../user/vishell/src/num.rs
+  cargo:rerun-if-changed=../../user/vishell/src/parser.rs
+  cargo:rerun-if-changed=../../user/vishell/src/vars.rs
+  cargo:rerun-if-changed=../../user/vishell/src/wire.rs
+  cargo:rerun-if-changed=../../user/vishell/src/bin/vishell.rs
+  cargo:rerun-if-changed=../../user/u1b-std/src/lib.rs
+  cargo:rerun-if-changed=../../user/u1b-std/src/alloc.rs
+  cargo:rerun-if-changed=../../user/u1b-std/src/clock.rs
+  cargo:rerun-if-changed=../../user/u1b-std/src/fs.rs
+  cargo:rerun-if-changed=../../user/u1b-std/src/page.rs
+  cargo:rerun-if-changed=../../user/u1b-std/src/stdout.rs
+  cargo:rerun-if-changed=../../user/u1b-std/src/thread.rs
+  cargo:rerun-if-changed=../../user/u1b-std/src/bin/u1b-demo.rs
+  cargo:rerun-if-changed=../../lib/vifast-alloc/src/lib.rs
+  cargo:rerun-if-changed=../../user/rngsrv/src/lib.rs
+  cargo:rerun-if-changed=../../user/rngsrv/src/dev.rs
+  cargo:rerun-if-changed=../../user/rngsrv/src/wire.rs
+  cargo:rerun-if-changed=../../user/programs/gpukey_qemu.rs
+  cargo:rerun-if-changed=../../user/gpusrv/src/lib.rs
+  cargo:rerun-if-changed=../../user/gpusrv/src/dev.rs
+  cargo:rerun-if-changed=../../user/gpusrv/src/term.rs
+  cargo:rerun-if-changed=../../user/gpusrv/src/render.rs
+  cargo:rerun-if-changed=../../lib/vifast-ui-proto/src/lib.rs
+  cargo:rerun-if-changed=../../user/inputsrv/src/lib.rs
+  cargo:rerun-if-changed=../../user/inputsrv/src/dev.rs
+  cargo:rerun-if-changed=../../user/inputsrv/src/drv.rs
+  cargo:rerun-if-changed=../../user/inputsrv/src/term.rs
+  cargo:rerun-if-changed=../../user/programs/termsrv_qemu/main.rs
+  cargo:rerun-if-changed=../../user/programs/termsrv_qemu/termsrv_rng.rs
+  cargo:rerun-if-changed=../../user/programs/termsrv_qemu/server.rs
+  cargo:rerun-if-changed=../../user/programs/termsrv_qemu/ws_io.rs
+  cargo:rerun-if-changed=../../user/programs/termsrv_qemu/desktop.rs
+  cargo:rerun-if-changed=../../user/programs/termsrv_qemu/desktop_ws.rs
+  cargo:rerun-if-changed=../../user/programs/termsrv_qemu/desktop_ui.rs
+  cargo:rerun-if-changed=../../user/termsrv/src/lib.rs
+  cargo:rerun-if-changed=../../user/programs/fsbridge_qemu.rs
+  cargo:rerun-if-changed=../../user/programs/shell_fsbridge.rs
+  cargo:rerun-if-changed=../../lib/vifast-gateway-core/src/fs.rs
+  cargo:rerun-if-changed=init/init.ld
+  cargo:rerun-if-changed=init/iommu_user.rs
+  cargo:rerun-if-changed=init/iommu_arg_entry.rs
+  cargo:rerun-if-changed=init/init_namesrv.ld
+  cargo:rerun-if-changed=../../user/programs/termsrv_qemu/termsrv_audit.rs
+  cargo:rerun-if-changed=../../user/programs/termsrv_qemu/server.rs
+  cargo:rerun-if-changed=../../user/programs/termsrv_qemu/ws_io.rs
+  cargo:rerun-if-changed=../../user/programs/termsrv_qemu/desktop.rs
+  cargo:rerun-if-changed=../../user/programs/termsrv_qemu/desktop_ws.rs
+  cargo:rerun-if-changed=../../user/programs/termsrv_qemu/desktop_ui.rs
+  cargo:rerun-if-changed=../../user/uigw/src/lib.rs
+  cargo:rerun-if-changed=../../user/uigw/src/audit_fs.rs
+  cargo:rerun-if-changed=../../user/uigw/src/files_fs.rs
+  cargo:rerun-if-changed=../../user/uigw/src/ws_guest.rs
+  cargo:rerun-if-changed=../../user/uigw/src/backend.rs
+  cargo:rerun-if-changed=../../user/uigw/src/editor.rs
+  cargo:rerun-if-changed=../../user/uigw/src/file_panel.rs
+  cargo:rerun-if-changed=../../user/uigw/src/guest.rs
+  cargo:rerun-if-changed=../../user/uigw/src/text.rs
+  cargo:rerun-if-changed=../../user/uigw/src/proc_panel.rs
+  cargo:rerun-if-changed=../../lib/vifast-net/src/ws.rs
+  cargo:rerun-if-changed=../../lib/vifast-ui-proto/src/msg.rs
+  cargo:rerun-if-changed=../../lib/vifast-gateway-core/src/lib.rs
+  cargo:rerun-if-changed=../../lib/vifast-gateway-core/src/policy.rs
+  cargo:rerun-if-changed=../../lib/vifast-gateway-core/src/gateway.rs
+  cargo:rerun-if-changed=../../lib/vifast-gateway-core/src/audit_store.rs
+  cargo:rerun-if-changed=../../lib/vifast-gateway-core/src/store.rs
+  cargo:rerun-if-changed=../../lib/vifast-idl/src/generated_fs.rs
+  cargo:rerun-if-changed=../../lib/vifast-idl/src/generated_term.rs
+  cargo:rerun-if-changed=../../lib/vifast-ui-proto/src/lib.rs
+  cargo:rerun-if-changed=../../lib/vifast-ui-proto/src/msg.rs
+  cargo:rerun-if-changed=../../lib/vifast-ui-proto/src/codec.rs
+  cargo:rerun-if-changed=../../lib/vifast-ui-proto/src/frame.rs
+  cargo:rerun-if-changed=../../user/termsrv/src/lib.rs
+  cargo:rerun-if-changed=../../user/uigw/Cargo.toml
+  cargo:rerun-if-changed=../../user/runtime/freelist.rs
+  cargo:rerun-if-changed=../../user/runtime/page.rs
+  cargo:rerun-if-changed=../../user/rngsrv/src/lib.rs
+  cargo:rerun-if-changed=../../user/rngsrv/src/dev.rs
+  cargo:rerun-if-changed=../../user/rngsrv/src/wire.rs
+  cargo:rerun-if-env-changed=CARGO_FEATURE_PROFILE_GENERAL
+  cargo:rerun-if-env-changed=CARGO_FEATURE_TERM_SRV
+  cargo:rerun-if-env-changed=CARGO_FEATURE_TERM_SLOT_RED
+  cargo:rerun-if-env-changed=CARGO_FEATURE_PRODUCT_DESKTOP
+  cargo:warning=KT-404 init.elf 12648 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/init_user.rs
+  cargo:warning=KT-404 child.elf 36568 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/child_user.rs
+  cargo:warning=KT-404 inv.elf 8544 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/inv_user.rs
+  cargo:warning=KT-404 memsrv.elf 8560 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/memsrv_user.rs
+  cargo:warning=KT-404 client.elf 8560 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/client_user.rs
+  cargo:warning=KT-404 capa_server.elf 8544 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/capa_server_user.rs
+  cargo:warning=KT-404 capa_client.elf 8568 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/capa_client_user.rs
+  cargo:warning=KT-404 ring_server.elf 12640 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/ring_server_user.rs
+  cargo:warning=KT-404 ring_client.elf 12720 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/ring_client_user.rs
+  cargo:warning=KT-404 con_client.elf 8928 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/con_client_user.rs
+  cargo:warning=KT-404 exec_a.elf 8520 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/exec_a_user.rs
+  cargo:warning=KT-404 exec_b.elf 8496 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/exec_b_user.rs
+  cargo:warning=KT-404 exec_c.elf 8496 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/exec_c_user.rs
+  cargo:warning=KT-404 exec_d.elf 8496 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/exec_d_user.rs
+  cargo:warning=KT-404 pager_server.elf 13936 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/pager_server_user.rs
+  cargo:warning=KT-404 pager_client_a.elf 8528 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/pager_client_a_user.rs
+  cargo:warning=KT-404 pager_client_b.elf 8528 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/pager_client_b_user.rs
+  cargo:warning=KT-404 pager_client_c.elf 8496 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/pager_client_c_user.rs
+  cargo:warning=KT-404 pager_client_d.elf 8496 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/pager_client_d_user.rs
+  cargo:warning=KT-404 ipc_client.elf 18584 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/ipc_client_user.rs
+  cargo:warning=KT-404 ipc_server.elf 9040 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/ipc_server_user.rs
+  cargo:warning=KT-404 netcli.elf 8992 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/netcli_user.rs
+  cargo:warning=KT-404 netsrv.elf 9000 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/netsrv_user.rs
+  cargo:warning=KT-404 fpu.elf 6016 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/fpu_user.rs
+  cargo:warning=KT-404 pager_demand.elf 8760 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/pager_demand_user.rs
+  cargo:warning=KT-404 pager_share.elf 8760 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/pager_share_user.rs
+  cargo:warning=KT-404 pager_kill.elf 8544 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/pager_kill_user.rs
+  cargo:warning=KT-404 pager_live.elf 8512 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/pager_live_user.rs
+  cargo:warning=KT-404 procsrv.elf 12640 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/../../user/programs/procsrv.rs
+  cargo:warning=KT-404 shell.elf 53672 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/../../user/programs/shell.rs
+  cargo:warning=KT-404 hello.elf 8536 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/../../user/programs/hello.rs
+  cargo:warning=KT-404 u1a.elf 16736 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/../../user/programs/u1a.rs
+  cargo:warning=KT-404 pci_probe.elf 20832 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/../../user/programs/pci_probe.rs
+  cargo:warning=KT-404 spin.elf 8488 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/../../user/programs/spin.rs
+  cargo:warning=KT-404 netsrv_qemu.elf 98656 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/../../user/programs/netsrv_qemu.rs
+  cargo:warning=KT-404 fs_qemu.elf 96680 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/../../user/programs/fs_qemu.rs
+  cargo:warning=KT-404 namesrv_qemu.elf 16296 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/../../user/programs/namesrv_qemu.rs
+  cargo:warning=KT-404 termsrv_qemu.elf 23224 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/../../user/programs/termsrv_qemu/main.rs
+  cargo:warning=KT-404 termsrv_desktop.elf 287240 B
+  cargo:rerun-if-changed=/Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/../../user/programs/termsrv_qemu/main.rs
+  cargo:warning=KT-888 ratchet termsrv_desktop.elf: 161/160 (PT_LOAD=153 stack=7 ipc=1)
+
+  --- stderr
+  warning: constant `LABEL_GRANT` is never used
+    --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/client_user.rs:41:7
+     |
+  41 | const LABEL_GRANT: u32 = 0x670;
+     |       ^^^^^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+  warning: constant `LABEL_NO_GRANT` is never used
+    --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/client_user.rs:42:7
+     |
+  42 | const LABEL_NO_GRANT: u32 = 0x671;
+     |       ^^^^^^^^^^^^^^
+
+  warning: constant `LABEL_NO_CAPS` is never used
+    --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/client_user.rs:43:7
+     |
+  43 | const LABEL_NO_CAPS: u32 = 0x673;
+     |       ^^^^^^^^^^^^^
+
+  warning: 3 warnings emitted
+
+  warning: constant `EMPTY_PROBES` is never used
+    --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/ring_common.rs:24:11
+     |
+  24 | pub const EMPTY_PROBES: u64 = 3;
+     |           ^^^^^^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+  warning: function `verify` is never used
+    --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/ring_common.rs:59:8
+     |
+  59 | pub fn verify(seq: u64, words: &[u64; 4]) -> bool {
+     |        ^^^^^^
+
+  warning: 2 warnings emitted
+
+  warning: unused import: `SLOT_BYTES`
+    --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/ring_client_user.rs:27:50
+     |
+  27 |     verify, Shm, BATCH, EMPTY_PROBES, FLAGS_RWU, SLOT_BYTES, SLOTS, TOTAL, VA_RING,
+     |                                                  ^^^^^^^^^^
+     |
+     = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+  warning: 1 warning emitted
+
+  warning: function `channel_bytes` is never used
+    --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/../../vifast-plat-common/src/conchan.rs:43:14
+     |
+  43 | pub const fn channel_bytes() -> usize {
+     |              ^^^^^^^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+  warning: function `pack` is never used
+    --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/../../vifast-plat-common/src/conchan.rs:51:8
+     |
+  51 | pub fn pack(bytes: &[u8]) -> ([u64; 4], usize) {
+     |        ^^^^
+
+  warning: function `chunks_for` is never used
+    --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/../../vifast-plat-common/src/conchan.rs:86:14
+     |
+  86 | pub const fn chunks_for(len: usize) -> usize {
+     |              ^^^^^^^^^^
+
+  warning: 3 warnings emitted
+
+  warning: unused import: `file_pages`
+    --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/pager_server_user.rs:34:19
+     |
+  34 |     byte_at, err, file_pages, sector_page, Begin, BlockDev, FsError, PageSink, PagerCore,
+     |                   ^^^^^^^^^^
+     |
+     = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+  warning: function `get` is never used
+     --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/pager_server_user.rs:119:4
+      |
+  119 | fn get(stat: Stat) -> u64 {
+      |    ^^^
+      |
+      = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+  warning: 2 warnings emitted
+
+  warning: direct cast of function item into an integer
+     --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/ipc_client_user.rs:320:26
+      |
+  320 |     put_hex(resume_entry as usize as u64);
+      |                          ^^^^^^^^
+      |
+      = note: `#[warn(function_casts_as_integer)]` on by default
+  help: first cast to a pointer `as *const ()`
+      |
+  320 |     put_hex(resume_entry as *const () as usize as u64);
+      |                          ++++++++++++
+
+  warning: direct cast of function item into an integer
+     --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/ipc_client_user.rs:462:45
+      |
+  462 |     set_configure_params(0, 0, resume_entry as usize as u64, 0);
+      |                                             ^^^^^^^^
+      |
+  help: first cast to a pointer `as *const ()`
+      |
+  462 |     set_configure_params(0, 0, resume_entry as *const () as usize as u64, 0);
+      |                                             ++++++++++++
+
+  warning: direct cast of function item into an integer
+     --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/ipc_client_user.rs:613:27
+      |
+  613 |     let entry_va = _start as usize as u64;
+      |                           ^^^^^^^^
+      |
+  help: first cast to a pointer `as *const ()`
+      |
+  613 |     let entry_va = _start as *const () as usize as u64;
+      |                           ++++++++++++
+
+  warning: direct cast of function item into an integer
+     --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/ipc_client_user.rs:723:33
+      |
+  723 |     let entry_va = resume_entry as usize as u64;
+      |                                 ^^^^^^^^
+      |
+  help: first cast to a pointer `as *const ()`
+      |
+  723 |     let entry_va = resume_entry as *const () as usize as u64;
+      |                                 ++++++++++++
+
+  warning: direct cast of function item into an integer
+     --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/ipc_client_user.rs:832:42
+      |
+  832 |     let entry_clear = vspace_clear_entry as usize as u64;
+      |                                          ^^^^^^^^
+      |
+  help: first cast to a pointer `as *const ()`
+      |
+  832 |     let entry_clear = vspace_clear_entry as *const () as usize as u64;
+      |                                          ++++++++++++
+
+  warning: direct cast of function item into an integer
+     --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/ipc_client_user.rs:995:44
+      |
+  995 |     set_configure_params(0, 0, defer_entry as usize as u64, 0);
+      |                                            ^^^^^^^^
+      |
+  help: first cast to a pointer `as *const ()`
+      |
+  995 |     set_configure_params(0, 0, defer_entry as *const () as usize as u64, 0);
+      |                                            ++++++++++++
+
+  warning: direct cast of function item into an integer
+      --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/init/ipc_client_user.rs:1025:25
+       |
+  1025 |     put_hex(defer_entry as usize as u64);
+       |                         ^^^^^^^^
+       |
+  help: first cast to a pointer `as *const ()`
+       |
+  1025 |     put_hex(defer_entry as *const () as usize as u64);
+       |                         ++++++++++++
+
+  warning: 7 warnings emitted
+
+  warning: unexpected `cfg` condition name: `test`
+    --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/../../user/programs/shell.rs:38:17
+     |
+  38 | #![cfg_attr(not(test), no_std)]
+     |                 ^^^^
+     |
+     = help: expected names are: `shell_desktop`, `shell_exec`, `shell_fs`, `shell_termsrv`, and `shell_uart_ntfn` and 34 more
+     = help: to expect this configuration use `--check-cfg=cfg(test)`
+     = note: see <https://doc.rust-lang.org/nightly/rustc/check-cfg.html> for more information about checking conditional configuration
+     = note: `#[warn(unexpected_cfgs)]` on by default
+
+  warning: unexpected `cfg` condition name: `test`
+    --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/../../user/programs/shell.rs:39:17
+     |
+  39 | #![cfg_attr(not(test), no_main)]
+     |                 ^^^^
+     |
+     = help: to expect this configuration use `--check-cfg=cfg(test)`
+     = note: see <https://doc.rust-lang.org/nightly/rustc/check-cfg.html> for more information about checking conditional configuration
+
+  warning: unexpected `cfg` condition name: `shell_fsbridge`
+    --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/../../user/programs/shell.rs:89:7
+     |
+  89 | #[cfg(shell_fsbridge)]
+     |       ^^^^^^^^^^^^^^
+     |
+     = help: to expect this configuration use `--check-cfg=cfg(shell_fsbridge)`
+     = note: see <https://doc.rust-lang.org/nightly/rustc/check-cfg.html> for more information about checking conditional configuration
+
+  warning: unexpected `cfg` condition name: `shell_fsbridge`
+    --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/../../user/programs/shell.rs:91:7
+     |
+  91 | #[cfg(shell_fsbridge)]
+     |       ^^^^^^^^^^^^^^
+     |
+     = help: to expect this configuration use `--check-cfg=cfg(shell_fsbridge)`
+     = note: see <https://doc.rust-lang.org/nightly/rustc/check-cfg.html> for more information about checking conditional configuration
+
+  warning: unexpected `cfg` condition name: `test`
+      --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/../../user/programs/shell.rs:2569:11
+       |
+  2569 | #[cfg(not(test))]
+       |           ^^^^
+       |
+       = help: to expect this configuration use `--check-cfg=cfg(test)`
+       = note: see <https://doc.rust-lang.org/nightly/rustc/check-cfg.html> for more information about checking conditional configuration
+
+  warning: unexpected `cfg` condition name: `test`
+      --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/../../user/programs/shell.rs:2579:11
+       |
+  2579 | #[cfg(all(test, shell_termsrv))]
+       |           ^^^^
+       |
+       = help: to expect this configuration use `--check-cfg=cfg(test)`
+       = note: see <https://doc.rust-lang.org/nightly/rustc/check-cfg.html> for more information about checking conditional configuration
+
+  warning: unexpected `cfg` condition name: `shell_fsbridge`
+      --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/../../user/programs/shell.rs:1946:11
+       |
+  1946 |     #[cfg(shell_fsbridge)]
+       |           ^^^^^^^^^^^^^^
+       |
+       = help: to expect this configuration use `--check-cfg=cfg(shell_fsbridge)`
+       = note: see <https://doc.rust-lang.org/nightly/rustc/check-cfg.html> for more information about checking conditional configuration
+
+  warning: 7 warnings emitted
+
+  warning: unused import: `println`
+    --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/../../user/programs/pci_probe.rs:58:24
+     |
+  58 | use vifast_rt::{entry, println, BumpAlloc};
+     |                        ^^^^^^^
+     |
+     = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+  warning: 1 warning emitted
+
+  warning: unused import: `ns_layout::ep`
+    --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/../../user/programs/netsrv_qemu.rs:68:5
+     |
+  68 | use ns_layout::ep;
+     |     ^^^^^^^^^^^^^
+     |
+     = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+  warning: 1 warning emitted
+
+  warning: variable does not need to be mutable
+      --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/../../user/programs/fs_qemu.rs:1389:9
+       |
+  1389 |     let mut dev = match Blksrv::new_mapped(&caps, &ecam, &mut inv, &plan, bar_pa) {
+       |         ----^^^
+       |         |
+       |         help: remove this `mut`
+       |
+       = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+  warning: constant `IRQ_MAX` is never used
+     --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/../../user/programs/fs_qemu.rs:225:7
+      |
+  225 | const IRQ_MAX: u32 = 4096;
+      |       ^^^^^^^
+      |
+      = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+  warning: constant `EXIT_DRIVER` is never used
+     --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/../../user/programs/fs_qemu.rs:346:7
+      |
+  346 | const EXIT_DRIVER: u64 = 93;
+      |       ^^^^^^^^^^^
+
+  warning: 3 warnings emitted
+
+  warning: unused import: `SIZE_BITS_4K`
+     --> termsrv_qemu.rs:148:66
+      |
+  148 | use vifast_pcidrv::invoke::{Invoke, SysInvoke, GET_ADDRESS, MAP, SIZE_BITS_4K};
+      |                                                                  ^^^^^^^^^^^^
+      |
+      = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+  warning: value assigned to `last_tick` is never read
+     --> termsrv_qemu.rs:727:25
+      |
+  727 |     let mut last_tick = 0u64;
+      |                         ^^^^ this value is reassigned later and never used
+  ...
+  795 |             last_tick = d.poll_gateway(&mut srv, &mut input_bytes);
+      |             ------------------------------------------------------ `last_tick` is overwritten here before the previous value is read
+      |
+      = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+  warning: value assigned to `last_tick` is never read
+     --> termsrv_qemu.rs:977:13
+      |
+  977 |             last_tick = d.poll_gateway(&mut srv, &mut input_bytes);
+      |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+      |
+      = help: maybe it is overwritten before being read?
+
+  warning: fields `flush_errors` and `rng` are never read
+     --> termsrv_qemu.rs:521:5
+      |
+  489 | struct Desktop {
+      |        ------- fields in this struct
+  ...
+  521 |     flush_errors: u64,
+      |     ^^^^^^^^^^^^
+  ...
+  550 |     rng: Option<Box<Rngsrv>>,
+      |     ^^^
+      |
+      = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+  warning: function `markers_dropped` is never used
+     --> /Users/mps/dvchd/wt-kt888/kernel/vifast-kbin-riscv64/../../user/programs/termsrv_audit.rs:312:8
+      |
+  312 | pub fn markers_dropped() -> u32 {
+      |        ^^^^^^^^^^^^^^^
+
+  warning: 5 warnings emitted
+
+
+  thread 'main' (412250222) panicked at vifast-kbin-riscv64/build_desktop.rs:417:9:
+  KT-888 ratchet: termsrv_desktop.elf 161/160 vuot cap (PT_LOAD=153 stack=7 ipc=1) — dừng build (DM-21)
+  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace

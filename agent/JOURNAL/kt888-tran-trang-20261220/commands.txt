@@ -1,0 +1,26 @@
+# KT-888 — các lệnh chính (chạy trong /Users/mps/dvchd/wt-kt888, PATH có ~/.cargo/bin + /opt/homebrew/bin)
+# 1) Build sản phẩm + ratchet (clean, code commit 7e79df11)
+(cd kernel && CARGO_TARGET_DIR=/Users/mps/dvchd/wt-kt888/target-task/kt888 cargo build -p vifast-kbin-riscv64 --target riscv64gc-unknown-none-elf --release --features product-desktop)
+cat target-task/kt888/riscv64gc-unknown-none-elf/release/build/vifast-kbin-riscv64/6cf6cf0b57537913/out/termsrv_desktop.ratchet
+# 2) Check
+CARGO_TARGET_DIR=/Users/mps/dvchd/wt-kt888/target-task/kt888-check ./bin/vifast check
+# 3) Runner ảnh (clean, dirty=0, inputs=9f86e4fc655b12ef)
+CARGO_TARGET_DIR=/Users/mps/dvchd/wt-kt888/target-task/kt888 KT342_LOGDIR=/tmp/kt888-clean-product-all bash test/boot/product-riscv64.sh
+CARGO_TARGET_DIR=/Users/mps/dvchd/wt-kt888/target-task/kt888 KT473C_LOGDIR=/tmp/kt888-clean-product-smp bash test/boot/product-smp.sh
+CARGO_TARGET_DIR=/Users/mps/dvchd/wt-kt888/target-task/kt888 KT449_LOGDIR=/tmp/kt888-clean-product-general bash test/boot/product-general.sh
+CARGO_TARGET_DIR=/Users/mps/dvchd/wt-kt888/target-task/kt888 KT829_LOGDIR=/tmp/kt888-clean-desktop bash test/boot/desktop.sh
+# 4) Budget 4 ảnh
+bash test/boot/budget.sh <product-all-image> product       # xem budget-product-all.log
+bash test/boot/budget.sh /tmp/kt888-clean-product-smp/image-positive product-smp
+bash test/boot/budget.sh <product-general-image> product-general
+bash test/boot/budget.sh target-task/kt888/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 product-desktop
+# 5) 3 arch
+(cd kernel && CARGO_TARGET_DIR=/Users/mps/dvchd/wt-kt888/target-task/kt888 cargo build -p vifast-kbin-aarch64 --target aarch64-unknown-none --release --features product-shell)
+(cd kernel && CARGO_TARGET_DIR=/Users/mps/dvchd/wt-kt888/target-task/kt888 cargo build -p vifast-kbin-x86_64 --target x86_64-unknown-none --release --features product-shell)
+# 6) Biên trang — patch p_memsz ELF trong OUT_DIR (scratch) rồi cargo build relink kernel (build script không rerun)
+python3 agent/JOURNAL/kt888-tran-trang-20261220/tools/patch-memsz.py $OUT/termsrv_desktop.elf 1   # 97 trang
+(cd kernel && CARGO_TARGET_DIR=... cargo build -p vifast-kbin-riscv64 --target riscv64gc-unknown-none-elf --release --features product-desktop)
+CARGO_TARGET_DIR=... KT829_SKIP_BUILD=1 KT829_LOGDIR=/tmp/kt888-final-97-cap160 bash test/boot/desktop.sh
+# (tương tự +64/+65; boot 1 lần bằng tools/boot-desktop-once.sh)
+# 7) Ratchet đỏ 161 (scratch: chèn tạm env-gated p_memsz bump trước ratchet_desktop_elf, build fail 161/160; revert bằng git checkout --)
+KT888_SCRATCH_PAGES=65 CARGO_TARGET_DIR=... cargo build -p vifast-kbin-riscv64 --target riscv64gc-unknown-none-elf --release --features product-desktop
