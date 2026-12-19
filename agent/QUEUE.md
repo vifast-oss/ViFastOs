@@ -8,8 +8,8 @@
 ## Kế hoạch v0.1 — Agent-Native OS dùng được (`D2-387`/`D2-390`, chốt 2026-12-19)
 
 Kế hoạch đầy đủ: [`../agent/JOURNAL/v0.1-ke-hoach-20261219.md`](../agent/JOURNAL/v0.1-ke-hoach-20261219.md).
-**27 task mới** (`KT-855..KT-881`): **6 READY, 19 BLOCKED mới, 1 REVIEW**; `KT-732` vẫn BLOCKED
-(tổng 20 BLOCKED); **93 DONE** (KT-860 DONE; KT-862 REVIEW — xem `D2-391`). Kế hoạch tính theo
+**27 task mới** (`KT-855..KT-881`): **6 READY, 18 BLOCKED mới, 1 REVIEW**; `KT-732` vẫn BLOCKED
+(tổng 19 BLOCKED); **94 DONE** (KT-856 DONE; KT-860 DONE; KT-862 REVIEW — xem `D2-391`). Kế hoạch tính theo
 **mốc** M0–M5, không có lịch/tuần; cột Ngân sách chỉ là trần task
 ≤3 h theo `AGENTS.md`. `KT-856` đã có dòng `APPROVED 2026-12-19 Agent 0` cho hướng ABI của
 `DM-18` (`D2-389`); chưa sửa `spec/`/kernel đến khi task này làm test đỏ-trước. `KT-869` chuyển
@@ -19,8 +19,8 @@ lead điều phối theo mốc.
 | ID | Task | Phụ thuộc | Ngân sách | Trạng thái | Tiêu chí xong (DoD) |
 |---|---|---|---|---|---|
 | KT-855 | **P0** **v0.1-0**: baseline đo idle CPU/poll, heap, latency, boot, T2; chốt ảnh tham chiếu (`product-desktop` mặc định) và Local seat | — | 2 h | READY | Baseline log có ngày/ảnh/commit, quyết định ảnh + Local seat ghi trong JOURNAL; 0 đổi code sản phẩm; không nới cổng |
-| KT-856 | **P0** **v0.1-1 (`DM-18a`)**: ABI `RecvTimeout` (16), `WaitTimeout` (17, chỉ khi test chứng minh cần), `Timeout` 16 sẵn có; spec + ABI fixtures đỏ-trước | — | 2 h | READY | `APPROVED 2026-12-19 Agent 0` cho DM-18 (D2-389); test đỏ-trước gọi syscall mới; `spec/abi.toml` + code sinh + golden xanh; chưa đổi kernel/ngữ nghĩa syscall cũ |
-| KT-857 | **P0** **v0.1-2 (`DM-18b`)**: deadline per TCB, timer 100 Hz, idle `wfi`/`hlt`, IPI wake SMP; message thắng deadline | KT-856 | 3 h | BLOCKED | Host test deadline/race/Exit xoá deadline; QEMU 3 arch không mất wake, không rò reply; test đỏ-trước; T2 theo phạm vi |
+| KT-856 | **P0** **v0.1-1 (`DM-18a`)**: ABI `RecvTimeout` (16), `WaitTimeout` (17, chỉ khi test chứng minh cần), `Timeout` 16 sẵn có; spec + ABI fixtures đỏ-trước | — | 2 h | DONE | DONE 2026-12-19: `APPROVED 2026-12-19 Agent 0`; mở 16 `RecvTimeout`, **không mở 17** vì chưa có test đỏ-trước; `spec/abi.toml` + generated + `docs/abi.md` + `check_abi` 44/44 + fixtures 5/5 + gen-check PASS; code sinh/golden xanh; check PASS 225003 ms; không đổi nghĩa syscall cũ/kernel (chỉ fixture init_user.S & plat tests đổi số ngoài dải); hướng WaitTimeout ghi trong spec |
+| KT-857 | **P0** **v0.1-2 (`DM-18b`)**: deadline per TCB, timer 100 Hz, idle `wfi`/`hlt`, IPI wake SMP; message thắng deadline | KT-856 | 3 h | READY | Host test deadline/race/Exit xoá deadline; QEMU 3 arch không mất wake, không rò reply; test đỏ-trước; T2 theo phạm vi |
 | KT-858 | **P0** **v0.1-3 (`DM-18c`)**: termsrv/shell dùng timeout, bỏ poll; harness idle đo lại; chốt DM-18 | KT-857 | 3 h | BLOCKED | `poll_gateway`≈0, CPU idle giảm rõ rệt theo baseline; hồi quy lease/sync/editor/ws; T2 118/118 + nightly core + soak; ghi STATE/NOW |
 | KT-859 | **P1** **v0.1-4**: đường sản phẩm guest-direct: ảnh tham chiếu, launcher Web nối guest WS, host chỉ static; giữ loopback | KT-855, KT-877 | 3 h | BLOCKED | Web WS nối guest trực tiếp qua hostfwd; host không giữ state/relay; test 2 tab + reconnect; không còn phụ thuộc hub ở đường chính |
 | KT-860 | **P1** **v0.1-5**: generic Web renderer theo Role/Action; bỏ hard-code tên panel; giữ hành vi hiện có | — | 3 h | DONE | DONE 2026-12-19 (`D2-391`): renderer vẽ mọi Window/List/Button/TextField/Label; `web_app` 2 + `hub` 26 passed; Files/Processes/Terminal/Confirm vẫn dùng được; golden tree; xem `JOURNAL/kt860-web-generic-20261219.md` |
