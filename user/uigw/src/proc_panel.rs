@@ -16,12 +16,15 @@
 //!
 //! - Tối đa [`PS_PANEL_MAX`] = **8** mục (đúng số ô `PS_REPLY` hiện có — **không** nới
 //!   `MAX_PROCS`/hằng nào). `n` lớn hơn bị kẹp còn 8.
-//! - `refresh_processes` so bản `PS_REPLY` cuối (`proc_cache`); y nguyên ⇒ 0 cấp phát/0
-//!   `seq`/0 khung. Đổi ⇒ gỡ/thêm lại các `ListItem` (≤ 8 node, free-list thu hồi).
+//! - `refresh_processes` là **keyed diff theo thứ tự mục, NodeId ổn định**: mục thứ i chỉ
+//!   `update_node` tại chỗ khi nhãn đổi (1 `Upsert`), thêm khi `n` tăng, gỡ từ cuối khi `n`
+//!   giảm; y nguyên ⇒ 0 cấp phát/0 `seq`/0 khung. Tối đa 8 node (free-list thu hồi).
 //! - Không giữ `Vec`/buffer process riêng: nhãn định dạng vào bộ đệm stack 48 B.
 //! - **Trần trang `termsrv_desktop.elf` 96/96 (0 dự phòng)**: nhãn dùng **mã state** kernel
 //!   0..=10 (`state=<mã>`) thay vì tên đầy đủ — bảng tên `proc_state_name` (~248 B rodata) chỉ
 //!   nằm ở host-test/đối chiếu, không link vào ELF; xem `build_desktop.rs` (ICF + KT-884).
+
+use alloc::string::String;
 
 use vifast_gateway_core::store::TreeStore;
 use vifast_ui_proto::{Role, Value};
@@ -140,10 +143,10 @@ pub fn format_proc_label<'a>(entry: &ProcEntry, buf: &'a mut [u8; PROC_LABEL_BUF
 }
 
 impl DesktopBackend {
-    /// **`KT-884`** — dựng lại các mục con của Window Processes từ `entries[..n]` (kẹp
-    /// `PS_PANEL_MAX`). So với bản `PS_REPLY` cuối (`proc_cache`): y nguyên ⇒ `false` (0
-    /// mutation/0 cấp phát); đổi ⇒ gỡ hết `ListItem` cũ rồi thêm lại (tối đa 8 node — free-list
-    /// thu hồi, không rò). Trả `true` nếu cây đổi.
+    /// **`KT-884`** — **keyed diff theo thứ tự mục** (NodeId ổn định) cho Window Processes từ
+    /// `entries[..n]` (kẹp `PS_PANEL_MAX`): mục thứ i đã có ⇒ so nhãn, đổi mới `update_node` tại
+    /// chỗ (1 `Upsert`); chưa có ⇒ `add_node`; `n` giảm ⇒ gỡ từ cuối (`Remove`). Cùng dữ liệu ⇒
+    /// `false` (0 mutation/0 cấp phát/0 sự kiện EventLog). Trả `true` nếu cây đổi.
     pub(crate) fn refresh_processes(
         &mut self,
         tree: &mut TreeStore,
@@ -152,20 +155,46 @@ impl DesktopBackend {
     ) -> bool {
         let window = self.processes_window_id();
         let n = n.min(PS_PANEL_MAX);
-        if self.proc_count == n && self.proc_cache.get(..n) == entries.get(..n) {
-            return false;
-        }
-        self.proc_cache = *entries;
-        self.proc_count = n;
-        while let Some(&first) = tree.get(window).and_then(|win| win.children.first()) {
-            tree.remove_subtree(first);
-        }
-        for entry in entries.iter().take(n) {
+        let mut changed = false;
+        for (i, entry) in entries.iter().take(n).enumerate() {
             let mut buf = [0u8; PROC_LABEL_BUF];
             let label = format_proc_label(entry, &mut buf);
-            tree.add_node(window, Role::ListItem, Some(label), Value::None, &[]);
+            let existing = tree
+                .get(window)
+                .and_then(|win| win.children.get(i).copied());
+            let Some(id) = existing else {
+                if tree
+                    .add_node(window, Role::ListItem, Some(label), Value::None, &[])
+                    .is_some()
+                {
+                    changed = true;
+                }
+                continue;
+            };
+            if tree.get(id).and_then(|node| node.label.as_deref()) == Some(label) {
+                continue;
+            }
+            if tree.update_node(id, |node| node.label = Some(String::from(label))) {
+                changed = true;
+            }
         }
-        true
+        while tree
+            .get(window)
+            .map(|win| win.children.len() > n)
+            .unwrap_or(false)
+        {
+            let Some(&last) = tree.get(window).and_then(|win| win.children.last()) else {
+                break;
+            };
+            if !tree.remove_subtree(last) {
+                break;
+            }
+            changed = true;
+        }
+        if changed {
+            self.proc_count = n;
+        }
+        changed
     }
 }
 
@@ -175,9 +204,9 @@ impl GuestDesktop {
         self.gw.backend().proc_count
     }
 
-    /// **`KT-884`** — một lượt refresh Processes từ mục `PS_REPLY` thật: backend so bản
-    /// `PS_REPLY` cuối và chỉ sửa cây khi đổi; `capture_deliveries` phát `Upsert`/`Remove` cho
-    /// remote/WS (Web và Native đọc **cùng** cây). Trả `true` khi cây đổi.
+    /// **`KT-884`** — một lượt refresh Processes từ mục `PS_REPLY` thật: backend keyed-diff
+    /// (NodeId ổn định, chỉ Upsert mục đổi nhãn/Remove mục thừa); `capture_deliveries` phát
+    /// `Upsert`/`Remove` cho remote/WS (Web và Native đọc **cùng** cây). Trả `true` khi cây đổi.
     pub fn refresh_processes(&mut self, entries: &[ProcEntry; PS_PANEL_MAX], n: usize) -> bool {
         let mut changed = false;
         let deliveries = self.gw.with_backend_and_tree(|backend, tree| {

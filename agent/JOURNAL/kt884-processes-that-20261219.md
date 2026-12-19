@@ -15,6 +15,9 @@ harness + bằng chứng) + commit bằng chứng cây sạch (QEMU 15/15, `dirt
 - Người dùng thấy cùng cây Gateway ở **Native** (GPU) và **Web** (WS guest-direct):
   Window `Processes` có các `ListItem` `pid=<pid> state=<mã 0..=10>`; refresh định kỳ 1 s
   (`PROC_POLL_TICKS=10`), chỉ sinh mutation khi bản `PS_REPLY` đổi.
+  **Keyed diff (sau T2 lần 2)**: NodeId ổn định — mục thứ i chỉ `update_node` tại chỗ khi nhãn
+  đổi (đúng **1** `Upsert`); chỉ thêm khi `n` tăng, gỡ từ cuối khi `n` giảm; cùng dữ liệu ⇒
+  0 mutation/0 cấp phát/0 sự kiện EventLog.
 - **Trần trang**: main f4aa52ad (KT-882 RNG) đã chạm **88 PT_LOAD + 7 stack + 1 IPC = 96/96**
   (0 dự phòng). KT-884 bản đầy đủ (nhãn tên state) = **90 PT_LOAD + 7 + 1 = 98/96** ⇒ loader
   `# product term: load that bai kind=Image`. Đã chốt **phương án A** (lead): giữ **96/96**, không
@@ -70,6 +73,7 @@ kernel proc_ev::service  ──(PS_REQ_TERM 0x60A trên ep::PS, cap copy ở ter
 | main f4aa52ad (KT-882 RNG) | 287.240 B | 54 text (0x35b04) + 15 rodata (0xef97) + 19 data = 88 | 96/96 | boot được, 0 dư |
 | KT-884 đầy đủ (tên state) sau merge | 295.432 B | 55 (0x36498) + 16 (0xf1ff) + 19 = 90 | 98/96 | `kind=Image`, desktop không lên |
 | **KT-884 phương án A** | **287.240 B** | **54 (0x350f8) + 15 (0xefa7) + 19 = 88** | **96/96** | boot OK (harness 15/15) |
+| **KT-884 + keyed diff** (sau T2 đỏ check 14) | **287.240 B** | **54 (0x35186) + 15 (0xefa7) + 19 = 88** | **96/96** | desktop-sync 16/16 + kt884 15/15 |
 
 Phương án A (đã chốt với lead):
 1. `-C link-arg=--icf=all` **chỉ** cho `termsrv_desktop` (`build_desktop.rs`) — gộp code trùng sau LTO,
@@ -169,9 +173,9 @@ ok 15 - halt: shell_exit=0 (thoát sạch sau refresh Processes)
    KT-846.
 2. **Không còn marker serial `proc refresh/item`**: bằng chứng refresh nằm ở WS (`PROCCHANGE`)/cây
    Gateway/ppm; nếu T2/tương lai cần marker serial thì phải đổi trang.
-3. **`refresh_processes` dựng lại toàn bộ ListItem khi `PS_REPLY` đổi** (NodeId đổi; Web nhận
-   Remove+Upsert cho cả 3 mục/lượt). Đủ đúng và ≤8 node (free-list thu hồi), nhưng nếu cần tối ưu
-   frame/NodeId ổn định thì cần thêm code (trần trang) — ghi nợ.
+3. ~~`refresh_processes` dựng lại toàn bộ ListItem khi `PS_REPLY` đổi~~ — **ĐÃ SỬA** sau T2 đỏ
+   check 14: keyed diff tại chỗ, NodeId ổn định, 1 `Upsert`/mục thực đổi (xem §11). Mutation
+   thêm/gỡ cả mục gồm 2 sự kiện (mục + parent children đổi) — chấp nhận được, hiếm khi xảy ra.
 4. **1 Endpoint mới** (termsrv cnode ô 34, gốc ô 60) + copy `ep::PS` (ô 33) tiêu 1 object/cap;
    `PS_REPLY_ROOT_SLOT=60` là hằng nội bộ ảnh (58 fsbridge, 54..57 arena spawn). 0 đổi ABI/spec.
 5. **`spawn` trên `product-desktop`** vẫn chạm `mappings=200/200` (có sẵn; KT-826 pool chỉ chạy
@@ -192,3 +196,51 @@ bash test/boot/kt884-processes.sh
 # rules
 ./bin/vifast rules
 ```
+
+
+## 11. Cập nhật sau T2 (2026-12-19): T2 đỏ `desktop-sync` check 14 → keyed diff NodeId ổn định
+
+**Triệu chứng (T2 cuối, main `987743f2` + KT-884):** `desktop-sync.sh` 15/16, đỏ
+`not ok 14 - ws-reconnect-delta-resume`; driver báo `timeout 8000ms chờ Upsert delta seq>40
+Terminal chứa "reconn-ok" (có 27 sự kiện mới)`. Nguyên nhân: `refresh_processes` cũ **dựng lại
+toàn bộ 3 mục** mỗi lần `PS_REPLY` đổi (Remove+Upsert ×3 = **6 sự kiện/chu kỳ refresh**; 8 lượt
+đổi state ⇒ 24 sự kiện + 3 sự kiện khác = 27) ⇒ EventLog U-mode **cap 8** (`guest.rs:
+gw.set_event_log_cap(8)`) đẩy mất Upsert Terminal `reconn-ok` trước khi WS reconnect
+`Attach(last_seq=S)`.
+
+**Sửa kiến trúc (không nới test, không nới hằng):**
+- `user/uigw/src/proc_panel.rs` — `DesktopBackend::refresh_processes` thành **keyed diff theo thứ
+  tự mục**:
+  - mục thứ i đã có (`win.children.get(i)`): so nhãn; **giống ⇒ không đụng cây**; khác ⇒
+    `update_node(id, |n| n.label = Some(String::from(label)))` tại chỗ — **giữ NodeId**, đúng
+    **1 Upsert**;
+  - chưa có ⇒ `add_node` (Upsert mục mới + Upsert parent children = 2 sự kiện);
+  - `n` giảm ⇒ gỡ từ cuối (`remove_subtree`; Remove + Upsert parent = 2 sự kiện);
+  - bỏ `proc_cache` (so nhãn trực tiếp); giữ `proc_count` cập nhật khi `changed`.
+  - vẫn panic-free (`get`/`get_mut`/`children.get(i)`/`last()`; không indexing) — path
+    `proc_panel.rs` vẫn **không** có trong ELF.
+- `user/uigw/src/backend.rs`: bỏ `proc_cache` (64 B), giữ `proc_count`.
+- `user/uigw/src/tests/proc_panel.rs`: tăng độ chặt — cùng dữ liệu ⇒ `false`/0 seq; state đổi ⇒
+  **cùng NodeId**, `seq` **+1** (1 Upsert); thêm 1 mục ⇒ `seq +2`, 3 NodeId cũ giữ nguyên; gỡ 1 mục
+  ⇒ `seq +2`, NodeId còn lại giữ nguyên; trần 8 ô giữ nguyên.
+- **Không** đổi `set_event_log_cap(8)` (không cần nâng cap); không đổi `MAX_*`/trang/ABI;
+  không đụng `procsrv`/`ktest-proc`.
+- `test/boot/kt884-processes.sh`: thêm `sleep 3.5` trước `screendump` (Native `render_if_quiet`
+  vẽ sau 30 tick = 3 s im kể từ hoạt động cuối) — chỉ chống flake thời điểm chụp, **không** nới
+  check 11 (vẫn đòi mực chữ `FG_ITEM` trong panel Processes).
+
+**Kết quả đo (cây làm việc, ảnh build `dirty=1 rev=987743f2`):**
+- `desktop-sync.sh` → **16/16 xanh**; check 14: `đóng WS tại S=17; ... Attach(last_seq=17) →
+  Upsert seq=19>S chứa "reconn-ok" (resume từ EventLog, không Snapshot)`; cửa sổ reconnect chỉ còn
+  **2 sự kiện** (seq 17→19) thay vì 27; check 15 heap `22992/65536`; check 14 flush=true.
+  Log: `desktop-sync-tap.txt`, `desktop-sync-driver.out`.
+- `kt884-processes.sh` → **15/15 xanh**; watch WS: **8 PROCCHANGE, tất cả cùng `node=10`
+  `pid=51` state 1↔5** (trước: 24 PROCCHANGE trên 3 node khác nhau mỗi lượt); snapshot 3 mục
+  pid 49/51/53; screendump `--processes` 23 kiểm/0 đỏ; heap `18760/65536`; 0 parse ps; halt OK.
+  Log: `kt884-keyed-tap.txt`, `kt884-keyed-watch.txt`, `kt884-keyed-serial.log`,
+  `kt884-keyed-snap1/2.txt`, `kt884-keyed-desktop-ppm.log`.
+- Host: `cargo test -p vifast-uigw-guest` → 35 + 5 passed (`host-test-keyed.log`).
+- Trang: **88 PT_LOAD (54 text 0x35186 + 15 rodata 0xefa7 + 19 data) + 7 + 1 = 96/96**
+  (`build-desktop-keyed.log`, `page-counts.txt`).
+- `./bin/vifast rules` → PASS; `./bin/vifast check` → xem log `check.log` / bản cập nhật cuối.
+- `git merge --ff-only main` → nhánh `task/kt884` lên `987743f2` (main đã chứa KT-884; 0 xung đột).

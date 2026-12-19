@@ -112,6 +112,16 @@ fn kt884_ps_reply_giai_ma_pid_state_that() {
     assert_eq!((sparse_entries[0].pid, sparse_entries[1].pid), (7, 9));
 }
 
+/// `NodeId` các `ListItem` con của Window Processes (thứ tự children).
+fn item_ids(d: &GuestDesktop) -> Vec<u32> {
+    let win = d.gw.backend().processes_window_id();
+    let mut out = Vec::new();
+    if let Some(node) = d.gw.tree().get(win) {
+        out.extend(node.children.iter().copied());
+    }
+    out
+}
+
 /// **`KT-884`** — vế đỏ-trước: `refresh_processes` dựng ListItem dưới Window Processes từ mục
 /// thật, chỉ sửa cây khi dữ liệu đổi (cùng dữ liệu ⇒ 0 `seq`/0 khung), dựng lại mục khi state
 /// đổi, thêm/gỡ khi process xuất hiện/biến mất, và kẹp ≤ 8 ô. Nhãn dùng mã state 0..=10.
@@ -147,11 +157,15 @@ fn kt884_refresh_processes_tao_node_that_va_cap_nhat() {
     assert_eq!(d.seq(), seq1, "dữ liệu y nguyên ⇒ 0 Upsert");
     assert!(d.drain_out().is_empty());
 
-    // State đổi (pid 51 mã 5 → 1): dựng lại mục, Web nhận Upsert.
+    // NodeId ổn định: lưu 3 id con của Window Processes sau lần dựng đầu.
+    let ids0 = item_ids(&d);
+    assert_eq!(ids0.len(), 3);
+    // State đổi (pid 51 mã 5 → 1): cập nhật tại chỗ đúng mục đổi ⇒ +1 seq, giữ NodeId.
     let (entries2, n2) = decode_ps_reply(&words(&[(49, 4, false), (51, 1, false), (53, 0, false)]));
     assert_eq!(n2, 3);
     assert!(d.refresh_processes(&entries2, n2));
     assert_eq!(d.process_count(), 3);
+    assert_eq!(item_ids(&d), ids0, "state đổi ⇒ NodeId giữ nguyên");
     assert_eq!(
         labels(&d),
         vec![
@@ -160,7 +174,11 @@ fn kt884_refresh_processes_tao_node_that_va_cap_nhat() {
             String::from("pid=53 state=0")
         ]
     );
-    assert!(d.seq() > seq1);
+    assert_eq!(
+        d.seq(),
+        seq1 + 1,
+        "chỉ 1 Upsert cho đúng mục đổi (không churn 3 mục)"
+    );
     assert!(!d.drain_out().is_empty());
     let seq2 = d.seq();
 
@@ -178,7 +196,17 @@ fn kt884_refresh_processes_tao_node_that_va_cap_nhat() {
         labels(&d).last().map(String::as_str),
         Some("pid=61 state=1")
     );
-    assert!(d.seq() > seq2);
+    let ids1 = item_ids(&d);
+    assert_eq!(
+        &ids1[..3],
+        &ids0[..],
+        "thêm mục mới không đổi NodeId 3 mục cũ"
+    );
+    assert_eq!(
+        d.seq(),
+        seq2 + 2,
+        "thêm 1 mục ⇒ Upsert mục mới + Upsert parent (children đổi)"
+    );
     let seq3 = d.seq();
 
     // Con chết ⇒ danh sách ngắn lại, mục thừa bị gỡ (không rò node).
@@ -188,7 +216,16 @@ fn kt884_refresh_processes_tao_node_that_va_cap_nhat() {
         labels(&d).last().map(String::as_str),
         Some("pid=53 state=0")
     );
-    assert!(d.seq() > seq3);
+    assert_eq!(
+        item_ids(&d),
+        ids0,
+        "gỡ mục thừa không đổi NodeId mục còn lại"
+    );
+    assert_eq!(
+        d.seq(),
+        seq3 + 2,
+        "gỡ 1 mục ⇒ Remove + Upsert parent (children đổi)"
+    );
 
     // Trần 8 ô của PS_REPLY: `n > 8` bị kẹp, cây không mọc quá 8 mục.
     let mut w8 = [0u64; 4];
