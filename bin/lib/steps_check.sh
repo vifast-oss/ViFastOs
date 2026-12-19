@@ -351,7 +351,18 @@ step_boot_abi() {
     step_py "$V2_ROOT/tools/check-boot-abi.py" --root "$REPO_ROOT"
 }
 
-step_rules() { bash "$V2_ROOT/bin/vifast" rules --root "$V2_ROOT"; }
+# **`KT-881` (`D2-393`)** — bước 3 gộp **cổng kiến trúc đường sản phẩm** (ADR-877-04) vào cùng bước
+# luật cấu trúc để giữ đúng `D2-393` "**không thêm bước T2**" (T2 = check + extra; thêm bước check
+# ⇒ T2 118→119 trái duyệt). Quét bao đóng nguồn guest `product-desktop` (suy từ
+# `build_desktop.rs`/`build_fsbridge.rs` + `mod …;` đệ quy) + launcher/static host/Web, cấm
+# `DemoWorkspace`/`LiveGuestWorkspace`/fixture/host relay/console-parse, allowlist dev/test in ra;
+# `--selftest` 22 ca âm/dương + quét cây thật ngay tại bước (check-selftest-wiring KT-134 thấy lời
+# gọi thật). Làn F (chỉ đọc, 0 QEMU); `check` giữ **59** bước.
+step_rules() {
+    bash "$V2_ROOT/bin/vifast" rules --root "$V2_ROOT" || return 1
+    step_py "$V2_ROOT/tools/check-product-path.py" --selftest || return 1
+    step_py "$V2_ROOT/tools/check-product-path.py" --root "$REPO_ROOT" || return 1
+}
 step_selftest_rules() { bash "$V2_ROOT/test/rules/run.sh"; }
 # **KT-331 / D2-230** — ca âm ĐỎ **đúng mã** của máy kiểm tên tệp Windows/NTFS + ca
 # dương XANH + ca âm/dương end-to-end của hook `pre-commit` (repo tạm, không QEMU).
@@ -530,18 +541,6 @@ step_build_identity_evidence() {
 step_doc_links() {
     step_py "$V2_ROOT/tools/check-doc-links.py" --selftest &&
         step_py "$V2_ROOT/tools/check-doc-links.py" --root "$REPO_ROOT"
-}
-
-# **`KT-881` (`D2-393`)** — cổng kiến trúc **đường sản phẩm** (ADR-877-04): bao đóng nguồn guest của
-# `product-desktop` (suy từ `build_desktop.rs`/`build_fsbridge.rs` + `mod …;` đệ quy) không được
-# chứa `DemoWorkspace`/`LiveGuestWorkspace`/fixture/host relay/console-parse; launcher sản phẩm
-# (`uigw-desktop.sh`, `bin/vifast ui desktop`, `help.sh ui os`, static host, Web) chỉ dùng đường
-# guest-direct; allowlist dev/test in ra mỗi lượt. Chạy **cả** `--selftest` (22 ca âm/dương, fixture
-# tạm) lẫn quét cây thật ngay tại bước để `check-selftest-wiring.py` (KT-134) thấy lời gọi thật.
-# Làn E (chỉ đọc; 0 QEMU, 0 cargo). **Không** thêm bước T2 (D2-393); `check` 59 → 60 bước.
-step_product_path() {
-    step_py "$V2_ROOT/tools/check-product-path.py" --selftest || return 1
-    step_py "$V2_ROOT/tools/check-product-path.py" --root "$REPO_ROOT" || return 1
 }
 
 # **`KT-811`** — 66 host test UEFI của hai crate độc lập `boot/uefi-aarch64` (27) và `boot/uefi-x86_64`

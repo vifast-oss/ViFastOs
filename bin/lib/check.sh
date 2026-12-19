@@ -20,7 +20,7 @@ do_check() {
     #   * 6 làn nền A..F, mỗi làn ~40–70 s (đo), tổng công giữ nguyên, 0 bước bị bỏ.
     lane_step F 1 "fmt" step_fmt
     lane_step main 2 "clippy" step_clippy
-    lane_step F 3 "luật cấu trúc R1..R5 + tên tệp NTFS (KT-331)" step_rules
+    lane_step F 3 "luật cấu trúc R1..R5 + tên tệp NTFS + cổng đường sản phẩm (KT-331/KT-881)" step_rules
     lane_step A 4 "self-test luật" step_selftest_rules
     lane_step D 5 "luật máy K6 (KT-80: 1,2,3,7,8)" step_k6
     lane_step D 6 "selftest build-inputs (KT-128/134: a..h)" step_build_inputs
@@ -124,10 +124,6 @@ do_check() {
     lane_step E 99 "danh tính build của bằng chứng (KT-689, P20)" step_build_identity_evidence
     # **`KT-735` (`D2-371`)** — 0 link nội bộ gãy trong tài liệu sống + ngân sách dòng Tầng 1 (≤ 400).
     lane_step E 109 "link tài liệu sống & ngân sách Tầng 1 (KT-735)" step_doc_links
-    # **`KT-881` (`D2-393`)** — cổng kiến trúc đường sản phẩm: cấm demo/fixture/host relay/console-parse
-    # trong bao đóng guest `product-desktop` + launcher; allowlist dev/test in ra; selftest 22 ca.
-    # Làn E (chỉ đọc; 0 QEMU). Không thêm bước T2 — `check` 59 → 60.
-    lane_step E 121 "cổng kiến trúc đường sản phẩm (KT-881, D2-393)" step_product_path
     # **KT-333a** — chốt số bước `check` (fail-closed): bỏ/thêm một dòng `lane_step` mà không cập
     # nhật `CHECK_STEPS_EXPECTED` ⇒ ĐỎ ngay, không chạy bước nào (AGENTS §6.1, D2-235(5)).
     if [ "$(lane_count)" -ne "$CHECK_STEPS_EXPECTED" ]; then
@@ -145,7 +141,7 @@ do_check() {
     # **KT-688/KT-689** — thêm **98/99** vào cùng dòng cộng: hai bước mới nằm ngoài dải 1..40 nên
     # `lane_fails 40` không đếm tới; bỏ khỏi đây thì chúng đỏ mà `check` vẫn in PASS.
     fails="$(lane_fails 40)"
-    fails=$((fails + $(lane_failed 72) + $(lane_failed 73) + $(lane_failed 74) + $(lane_failed 75) + $(lane_failed 78) + $(lane_failed 80) + $(lane_failed 81) + $(lane_failed 82) + $(lane_failed 83) + $(lane_failed 84) + $(lane_failed 85) + $(lane_failed 86) + $(lane_failed 93) + $(lane_failed 95) + $(lane_failed 96) + $(lane_failed 97) + $(lane_failed 98) + $(lane_failed 99) + $(lane_failed 109) + $(lane_failed 110) + $(lane_failed 121)))
+    fails=$((fails + $(lane_failed 72) + $(lane_failed 73) + $(lane_failed 74) + $(lane_failed 75) + $(lane_failed 78) + $(lane_failed 80) + $(lane_failed 81) + $(lane_failed 82) + $(lane_failed 83) + $(lane_failed 84) + $(lane_failed 85) + $(lane_failed 86) + $(lane_failed 93) + $(lane_failed 95) + $(lane_failed 96) + $(lane_failed 97) + $(lane_failed 98) + $(lane_failed 99) + $(lane_failed 109) + $(lane_failed 110)))
     if [ "$fails" -ne 0 ]; then
         echo "v2 check: $fails bước FAIL" >&2
         return 1

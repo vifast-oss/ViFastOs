@@ -9,6 +9,7 @@ Lộ trình lát dọc: [`../ROADMAP.md`](../ROADMAP.md). Nhu cầu kernel phát
 |---|---|---|
 | [`lib/vifast-ui-proto`](../../lib/vifast-ui-proto/src/lib.rs) | `no_std + alloc` | Kiểu dữ liệu Semantic UI v1 (`Node`, `Role`, `Value`, `Action`, `Envelope`, `Event`, `RejectReason`), codec nhị phân LEB128/zigzag kiểm giới hạn trước cấp phát, khung **COBS** cho kênh serial, vector vàng `golden/v1.txt` |
 | [`lib/vifast-gateway-core`](../../lib/vifast-gateway-core/src/lib.rs) | `no_std + alloc` | State Store authoritative (`NodeId` ổn định, `version`), Event Log có `seq` liên tục (delta vs snapshot khi reconnect), **Writer Lease** + heartbeat/timeout, khử trùng `action_id` (idempotent), lạc quan `expected_version`, **Policy + Confirmation + Audit log**, trait `AppBackend`, bộ mô phỏng đa client tất định |
+| [`lib/vifast-gateway-hosted`](../../lib/vifast-gateway-hosted/src/lib.rs) | `no_std + alloc` *(host-only)* | **KT-881** `DemoWorkspace`/`LiveGuestWorkspace` + fixture (`CommandSink`, `SHELL_MAX_LINE_BYTES`) — **chỉ** dev/test + `tools/vifast-uigw`, tách khỏi bao đóng guest `product-desktop`; cổng `tools/check-product-path.py` chặn quay lại nguồn sản phẩm |
 | [`lib/vifast-ui-elm`](../../lib/vifast-ui-elm/src/lib.rs) | `no_std + alloc` | **KT-871** SDK app Elm-style (`State`/`Msg`/`update`/`view`), keyed diff `NodeId` ổn định theo key ngữ nghĩa, chỉ `Upsert` node đổi/`Remove` (không `Snapshot` toàn cây); `IdBlock` + mirror `expected_version`; host test `tests/diff_identity.rs`, `tests/elm_runtime.rs` |
 | [`tools/vifast-uigw`](../../tools/vifast-uigw/src/main.rs) | `std` *(host)* | Máy chủ **hosted** (HTTP + WebSocket RFC 6455 thuần `std`), app mẫu (terminal + file manager giả), web UI DOM thuần (`web/index.html`, `web/proto.js`, `web/app.js`), và **agent CLI** thao tác cây + kiểm tra audit |
 | `user/uigw` | U-mode ViFastOs | Dịch vụ chạy cùng `vifast-gateway-core`, nối `procsrv`/`termsrv`/`fssrv` qua `.vidl`; trong `product-desktop` (từ `KT-831`) vừa xuất khung COBS/serial, vừa chạy WS `/ws` trực tiếp trong guest (`KT-846b`) |
@@ -78,7 +79,7 @@ rt.on_patched(&versions); // mirror version từ Patched.versions / TreeUpsert
 ## 3. Chạy nhanh (vòng lặp tính bằng giây)
 
 ```bash
-cargo test -p vifast-ui-proto -p vifast-gateway-core -p vifast-uigw   # số test hiện tại: `agent/JOURNAL/g1-cong.log`
+cargo test -p vifast-ui-proto -p vifast-gateway-core -p vifast-gateway-hosted -p vifast-ui-elm -p vifast-uigw   # số test hiện tại: `agent/JOURNAL/g1-cong.log`
 cargo build -p vifast-uigw
 ./target/debug/vifast-uigw serve --bind 127.0.0.1:8787                 # chỉ web + demo workspace
 ./target/debug/vifast-uigw agent --addr 127.0.0.1:8787 --tree          # đọc cây ngữ nghĩa
