@@ -5,6 +5,10 @@
 //! Dùng chung ở hai nơi:
 //! - Chế độ **hosted** (`tools/vifast-uigw`) để phát triển UI/protocol tính bằng giây không cần kernel;
 //! - Dịch vụ U-mode (`user/uigw`, pha G1) chạy thật trong ViFastOs trên IPC `.vidl` + COBS/serial.
+//!
+//! **`KT-881`** (`ADR-877-04`) — `DemoWorkspace`/`LiveGuestWorkspace` (giàn giáo host, fixture) đã
+//! tách sang crate host-only `vifast-gateway-hosted`; lõi này là nguồn dùng chung guest, không
+//! chứa đường demo/console-parse nào.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -12,12 +16,10 @@
 extern crate alloc;
 
 pub mod audit_store;
-pub mod demo;
 pub mod fs;
 pub mod gateway;
 pub mod ime;
 pub mod input;
-pub mod live;
 pub mod policy;
 mod sha256;
 pub mod store;
@@ -27,13 +29,11 @@ pub use audit_store::{
     Recovery, FLAG_HASH_CHAIN, FLAG_SUMMARY_TRUNCATED, GENESIS_HASH, HEADER_LEN, MAX_RECORD,
     MAX_SUMMARY_BYTES,
 };
-pub use demo::{CommandSink, DemoWorkspace, SHELL_MAX_LINE_BYTES};
 pub use fs::{FilesService, FsEntry, FsError, FsKind, FsRequest, FsSink, FsVidl};
 pub use gateway::{AppBackend, BackendTextOutcome, ClientMirror, Delivery, Gateway, MAX_EVENT_LOG};
 pub use ime::{EngineContext, EngineUpdate, ImeEngine, ImeSession, NoEngine};
 pub use input::{
     InputCounters, InputFocus, InputHub, InputReject, MAX_PENDING_KEYS, MAX_PREEDIT_CHARS,
 };
-pub use live::LiveGuestWorkspace;
 pub use policy::{ActorScope, AuditEntry, AuditOutcome, AuditSink, Decision, Policy};
 pub use store::{Mutation, TreeStore};

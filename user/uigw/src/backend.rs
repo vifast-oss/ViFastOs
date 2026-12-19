@@ -24,7 +24,7 @@ pub struct DesktopBackend {
     files_window: NodeId,
     selected_file: Option<NodeId>,
     term_text: String,
-    /// KT-835: backend Files thật; `None` ⇒ fixture `hello.txt`/`notes.txt` (host test/cũ).
+    /// KT-835: backend Files thật; `None` ⇒ danh sách rỗng (fail-closed, KT-881 — không fixture).
     pub(crate) files: Option<Box<dyn DesktopFs>>,
     /// **`KT-843`** — bộ đệm danh sách `/` tái dùng giữa các lần refresh (0 alloc khi ổn định).
     files_cache: Vec<FileItem>,
@@ -283,55 +283,36 @@ impl AppBackend for DesktopBackend {
         self.terminal = term;
         self.files_window = files;
         self.term_text = String::from("ViFast desktop\n");
-        if self.files.is_none() {
-            // Host/không có FS: giữ nguyên fixture cũ (host test + ảnh không FS).
-            let hello = tree
-                .add_node(
-                    files,
-                    Role::ListItem,
-                    Some("hello.txt"),
-                    Value::Text(String::from("hello")),
-                    &["open", "delete", "save"],
-                )
-                .unwrap_or(files);
-            let _notes = tree.add_node(
+        // **`KT-881`** (`ADR-877-04` A3) — **không** gieo fixture `hello.txt`/`notes.txt` khi thiếu
+        // FS: đường sản phẩm fail-closed (danh sách rỗng) thay vì dữ liệu giả. Fixture chỉ còn ở
+        // test (dựng qua `DesktopBackend::with_files` với `DesktopFs` giả).
+        // KT-835: danh sách tệp thật ở `/`; lỗi FS ⇒ danh sách rỗng (fail-soft, không panic).
+        self.selected_file = None;
+        // **`KT-843`** — nạp vào `files_cache` tái dùng; `list_root_into` lỗi ⇒ danh sách rỗng.
+        let listed = match self.files.as_mut() {
+            Some(files) => files.list_root_into(&mut self.files_cache).is_ok(),
+            None => false,
+        };
+        if !listed {
+            self.files_cache.clear();
+        }
+        let mut first: Option<NodeId> = None;
+        for item in &self.files_cache {
+            if let Some(node) = tree.add_node(
                 files,
                 Role::ListItem,
-                Some("notes.txt"),
-                Value::Text(String::from("notes")),
+                Some(item.name.as_str()),
+                Value::Text(String::new()),
                 &["open", "delete", "save"],
-            );
-            self.selected_file = Some(hello);
-            let _ = tree.update_node(hello, |n| n.state |= vifast_ui_proto::state::SELECTED);
-        } else {
-            // KT-835: danh sách tệp thật ở `/`; lỗi FS ⇒ danh sách rỗng (fail-soft, không panic).
-            self.selected_file = None;
-            // **`KT-843`** — nạp vào `files_cache` tái dùng; `list_root_into` lỗi ⇒ danh sách rỗng.
-            let listed = match self.files.as_mut() {
-                Some(files) => files.list_root_into(&mut self.files_cache).is_ok(),
-                None => false,
-            };
-            if !listed {
-                self.files_cache.clear();
-            }
-            let mut first: Option<NodeId> = None;
-            for item in &self.files_cache {
-                if let Some(node) = tree.add_node(
-                    files,
-                    Role::ListItem,
-                    Some(item.name.as_str()),
-                    Value::Text(String::new()),
-                    &["open", "delete", "save"],
-                ) {
-                    if first.is_none() {
-                        first = Some(node);
-                    }
+            ) {
+                if first.is_none() {
+                    first = Some(node);
                 }
             }
-            if let Some(id) = first {
-                self.selected_file = Some(id);
-                let _ = tree.update_node(id, |n| n.state |= vifast_ui_proto::state::SELECTED);
-            }
+        }
+        if let Some(id) = first {
+            self.selected_file = Some(id);
+            let _ = tree.update_node(id, |n| n.state |= vifast_ui_proto::state::SELECTED);
         }
     }
 

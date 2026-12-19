@@ -5,7 +5,8 @@
 
 use std::process::ExitCode;
 
-use vifast_gateway_core::{DemoWorkspace, Policy};
+use vifast_gateway_core::Policy;
+use vifast_gateway_hosted::DemoWorkspace;
 use vifast_uigw::bridge::{parse_ps_text, ps_event, Bridge, HexFrameScanner, BRIDGE_ACTOR};
 use vifast_uigw::client::GatewayClient;
 use vifast_uigw::render::render_svg;

@@ -3,7 +3,8 @@
 //!
 //! `DesktopBackend` giữ một [`DesktopFs`] trừu tượng để UI/host test không phụ thuộc
 //! `vifast-idl`/`vifast-rt`; `termsrv` cắm [`ServiceDesktopFs<GuestFs>`] (client `fs.vidl` thật)
-//! khi ảnh có `fssrv`. Không có backend ⇒ `DesktopBackend` vẫn dùng fixture cũ cho host test.
+//! khi ảnh có `fssrv`. Không có backend ⇒ `DesktopBackend` để danh sách rỗng (fail-closed;
+//! **KT-881** đã bỏ fixture `hello.txt`/`notes.txt` khỏi đường sản phẩm — test dựng `DesktopFs` giả).
 //!
 //! `ServiceDesktopFs` gọi lại `vifast_gateway_core::FilesService` (đã kiểm path, open-exists,
 //! giới hạn `max_bytes`, remove, sync). `/audit.log` (KT-742) bị ẩn khỏi panel và từ chối xoá.

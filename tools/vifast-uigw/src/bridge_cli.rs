@@ -10,7 +10,8 @@ use std::net::TcpStream;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use vifast_gateway_core::{DemoWorkspace, Policy};
+use vifast_gateway_core::Policy;
+use vifast_gateway_hosted::DemoWorkspace;
 use vifast_ui_proto::Event;
 use vifast_uigw::bridge::{
     parse_ps_text, ps_event, Bridge, BridgeStats, HexFrameScanner, BRIDGE_ACTOR,

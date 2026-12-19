@@ -10,7 +10,7 @@ use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use vifast_gateway_core::CommandSink;
+use vifast_gateway_hosted::CommandSink;
 use vifast_ui_proto::{Action, Event, Role, Value};
 use vifast_uigw::client::GatewayClient;
 use vifast_uigw::server::HostedServer;

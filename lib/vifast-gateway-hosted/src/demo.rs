@@ -10,9 +10,9 @@ use alloc::vec::Vec;
 
 use vifast_ui_proto::{Action, Actor, NodeId, Role, Value};
 
-use crate::fs::{parent_of, FsRequest, FsSink};
-use crate::gateway::AppBackend;
-use crate::store::TreeStore;
+use vifast_gateway_core::fs::{parent_of, FsRequest, FsSink};
+use vifast_gateway_core::gateway::AppBackend;
+use vifast_gateway_core::store::TreeStore;
 
 /// **`KT-822`** — giới hạn dòng lệnh của shell guest: `user/programs/shell.rs` (`MAX_LINE = 64`)
 /// tính theo **byte UTF-8 cho cả dòng** (`write <path> <text>` gồm cả đường dẫn). Gateway dùng

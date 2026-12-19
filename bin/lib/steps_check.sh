@@ -351,7 +351,18 @@ step_boot_abi() {
     step_py "$V2_ROOT/tools/check-boot-abi.py" --root "$REPO_ROOT"
 }
 
-step_rules() { bash "$V2_ROOT/bin/vifast" rules --root "$V2_ROOT"; }
+# **`KT-881` (`D2-393`)** — bước 3 gộp **cổng kiến trúc đường sản phẩm** (ADR-877-04) vào cùng bước
+# luật cấu trúc để giữ đúng `D2-393` "**không thêm bước T2**" (T2 = check + extra; thêm bước check
+# ⇒ T2 118→119 trái duyệt). Quét bao đóng nguồn guest `product-desktop` (suy từ
+# `build_desktop.rs`/`build_fsbridge.rs` + `mod …;` đệ quy) + launcher/static host/Web, cấm
+# `DemoWorkspace`/`LiveGuestWorkspace`/fixture/host relay/console-parse, allowlist dev/test in ra;
+# `--selftest` 22 ca âm/dương + quét cây thật ngay tại bước (check-selftest-wiring KT-134 thấy lời
+# gọi thật). Làn F (chỉ đọc, 0 QEMU); `check` giữ **59** bước.
+step_rules() {
+    bash "$V2_ROOT/bin/vifast" rules --root "$V2_ROOT" || return 1
+    step_py "$V2_ROOT/tools/check-product-path.py" --selftest || return 1
+    step_py "$V2_ROOT/tools/check-product-path.py" --root "$REPO_ROOT" || return 1
+}
 step_selftest_rules() { bash "$V2_ROOT/test/rules/run.sh"; }
 # **KT-331 / D2-230** — ca âm ĐỎ **đúng mã** của máy kiểm tên tệp Windows/NTFS + ca
 # dương XANH + ca âm/dương end-to-end của hook `pre-commit` (repo tạm, không QEMU).
