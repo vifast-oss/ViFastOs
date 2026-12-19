@@ -160,6 +160,8 @@ do_gate_fast() {
     #   **được** chạy ở làn khác. Vì thế (KT-742): `sau6` = nhóm riscv64 dùng chung (59, 63, 88, 91, 92,
     #   101); `sau5` = nhóm target riêng/triple khác (56, 87, 90, 102, 103, 104, 106, 107);
     #   `sau2` = QEMU triple khác + nhóm riêng nhẹ (59, 105, 108); `sau` = độc quyền (49, 50, 100, 94).
+    #   `product-all` (88) dùng `target-task/kt408f` riêng (step_product_riscv64) ⇒ không đua
+    #   `kernel/target` với `sau6`; cổng TCP 45678 vẫn cùng làn `sau2` với hardening-max (87).
     #   `44/45` (selftest ktest dựng ảnh `product` **dùng chung**) về `sau6` để **một** làn duy nhất
     #   sở hữu `target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64`.
     # **KT-743** — luật tài nguyên thứ **ba**: **cổng TCP trên host**. `product-riscv64` (88) và

@@ -77,7 +77,14 @@ step_no_cfg_test_red() { python3 "$V2_ROOT/tools/check-no-cfg-test.py" --selftes
 step_hardening_max() { bash "$V2_ROOT/test/boot/hardening-max.sh"; }
 # **G1 (KT-408f/D2-264)** — ảnh sản phẩm hợp nhất riscv64 (`product-all`: FS + netsrv U-mode + exec)
 # boot thật + 3 ca âm. Runner đọc uỷ quyền khoá máy đo do `do_gate_fast` export.
-step_product_riscv64() { bash "$V2_ROOT/test/boot/product-riscv64.sh"; }
+# **T2 2026-12-19** — bước 88 dựng `vifast-kbin-riscv64` vào `kernel/target` dùng chung; chạy song song với
+# nhóm `sau6` (product-general/desktop...) cũng dựng triple đó ⇒ ảnh có thể bị ghi đè giữa build/boot
+# (T2 thấy `product-all` exec u1a `NotEnoughMemory` với frames=190 thay vì ~62). Cô lập target riêng
+# như các bước KT-840/KT-842; vẫn giữ cổng TCP 45678 cùng làn `sau2` với hardening-max.
+step_product_riscv64() {
+    CARGO_TARGET_DIR="$V2_ROOT/target-task/kt408f" \
+        bash "$V2_ROOT/test/boot/product-riscv64.sh"
+}
 # **KT-449 / `D2-318` + `D2-319`** — ảnh `product-general` (`Machine<UntypedStore>`) chạy
 # đồng thời `namesrv` + `netsrv` + `fs_qemu` + `vishell` + `bigfile` trên QEMU riscv64 (~40 s),
 # kèm hai ca âm (không NIC, sai thứ tự) chạy trong cùng runner. Khoá chống hồi quy vĩnh viễn.
