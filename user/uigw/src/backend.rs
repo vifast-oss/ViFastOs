@@ -454,6 +454,9 @@ impl AppBackend for DesktopBackend {
                 Ok(String::from("focus"))
             }
             Action::Key { .. } => Ok(String::from("key")),
+            // **`KT-879`** — input/IME do gateway xử lý trước backend (chưa nối Terminal/Editor ở
+            // KT-879; đường thật là KT-880). Chạm tới đây là lỗi đường.
+            Action::Input(_) => Err(String::from("input must be handled by gateway")),
             Action::Resize { cols, rows } => {
                 // **`KT-841b`** — authority kiểm biên là `vifast-termsrv` (`valid_size`, cùng
                 // nguồn với `TermSrv::resize`); biên sai ⇒ `Err("InvalidArgument")` ⇒ gateway

@@ -8,6 +8,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::codec::{DecodeError, Reader, Writer};
+use crate::input::{
+    read_input_action, read_input_event, write_input_action, write_input_event, InputAction,
+    InputEvent,
+};
 
 /// Phiên bản protocol. Thêm biến thể/trường **chỉ** bằng cách tăng số này hoặc thêm thẻ mới; không
 /// đổi nghĩa thẻ cũ.
@@ -156,6 +160,9 @@ pub enum Action {
         node: NodeId,
         key: String,
     },
+    /// **`KT-879`** — input raw-key/IME có kiểu (thẻ dây mới **6**): thay `Action::Key` trên đường
+    /// sản phẩm. `Action::Key` cũ giữ **legacy** (chuỗi `key`, không raw key/field kind/preedit).
+    Input(InputAction),
     /// **`KT-841b`** (`DM-04`) — đổi kích thước logic của terminal (thẻ dây mới **5**; không
     /// mang `NodeId`: đích là nút `Role::Terminal` duy nhất trong cây). Là hành động ghi ⇒ cần
     /// writer lease; biên do authority `termsrv` quyết (`InvalidArgument`). `expected_version`
@@ -176,7 +183,7 @@ impl Action {
                 | Action::SetValue { .. }
                 | Action::Key { .. }
                 | Action::Resize { .. }
-        )
+        ) || matches!(self, Action::Input(ia) if ia.is_write())
     }
     pub fn node(&self) -> Option<NodeId> {
         match self {
@@ -184,6 +191,7 @@ impl Action {
             | Action::SetValue { node, .. }
             | Action::Focus { node }
             | Action::Key { node, .. } => Some(*node),
+            Action::Input(ia) => ia.node(),
             Action::Resize { .. } | Action::Session(_) => None,
         }
     }
@@ -201,16 +209,28 @@ pub struct Envelope {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RejectReason {
-    VersionMismatch { current: u64 },
+    VersionMismatch {
+        current: u64,
+    },
     NoWriteLease,
     Forbidden,
     UnknownNode,
     UnknownAction,
-    NeedsConfirmation { ticket: u64 },
+    NeedsConfirmation {
+        ticket: u64,
+    },
     RateLimited,
     NotAttached,
     Denied,
     App(String),
+    /// **`KT-879`** — raw key/surrounding không có focus hoặc session/node lệch focus.
+    NotFocused,
+    /// **`KT-879`** — field kind không compose/không nhận text cho hành động này.
+    Unsupported,
+    /// **`KT-879`** — hàng đợi raw key đầy (có biên + đếm, không ghi đè im lặng).
+    InputOverflow,
+    /// **`KT-879`** — lỗi input có tên (mã ổn định, **không** chứa nội dung phím/text).
+    Input(String),
 }
 
 /// Thông điệp gateway → client. `Upsert`/`Remove`/`Lease` nằm trong log có `seq` liên tục;
@@ -251,6 +271,9 @@ pub enum Event {
         actor: Actor,
         summary: String,
     },
+    /// **`KT-879`** — sự kiện input/IME (Focus/Preedit/Commit/Replace/PassThrough…). **Không**
+    /// vào EventLog/`seq`; `Preedit` chỉ cho renderer, không vào cây/audit.
+    Input(InputEvent),
 }
 
 impl Event {
@@ -391,6 +414,13 @@ fn w_reason(w: &mut Writer, x: &RejectReason) {
             w.u8(9);
             w.str(s);
         }
+        RejectReason::NotFocused => w.u8(10),
+        RejectReason::Unsupported => w.u8(11),
+        RejectReason::InputOverflow => w.u8(12),
+        RejectReason::Input(s) => {
+            w.u8(13);
+            w.str(s);
+        }
     }
 }
 
@@ -406,6 +436,10 @@ fn r_reason(r: &mut Reader<'_>) -> Result<RejectReason, DecodeError> {
         7 => RejectReason::NotAttached,
         8 => RejectReason::Denied,
         9 => RejectReason::App(r.str()?),
+        10 => RejectReason::NotFocused,
+        11 => RejectReason::Unsupported,
+        12 => RejectReason::InputOverflow,
+        13 => RejectReason::Input(r.str()?),
         t => return Err(DecodeError::BadTag(t)),
     })
 }
@@ -444,6 +478,10 @@ pub fn encode_envelope(e: &Envelope) -> Vec<u8> {
             w.u8(3);
             w.uv(u64::from(*node));
             w.str(key);
+        }
+        Action::Input(ia) => {
+            w.u8(6);
+            write_input_action(&mut w, ia);
         }
         Action::Resize { cols, rows } => {
             w.u8(5);
@@ -493,6 +531,7 @@ pub fn decode_envelope(b: &[u8]) -> Result<Envelope, DecodeError> {
             node: r.u32v()?,
             key: r.str()?,
         },
+        6 => Action::Input(read_input_action(&mut r)?),
         5 => Action::Resize {
             cols: r.u32v()?,
             rows: r.u32v()?,
@@ -611,6 +650,10 @@ fn encode_event_body(w: &mut Writer, e: &Event) {
             w_actor(w, *actor);
             w.str(summary);
         }
+        Event::Input(ie) => {
+            w.u8(8);
+            write_input_event(w, ie);
+        }
     }
 }
 
@@ -689,6 +732,7 @@ pub fn decode_event(b: &[u8]) -> Result<Event, DecodeError> {
             actor: r_actor(&mut r)?,
             summary: r.str()?,
         },
+        8 => Event::Input(read_input_event(&mut r)?),
         t => return Err(DecodeError::BadTag(t)),
     };
     r.finish()?;
