@@ -1,0 +1,39 @@
+TAP version 13
+# desktop-sync.sh: relay hub sẵn sàng sau 1 lần thử (retry=0)
+# desktop-sync.sh: serial tcp:127.0.0.1:55248; web http://127.0.0.1:55249/; log /tmp/kt884-sync
+# desktop-sync.sh: relay flag --serial-log; ảnh /Users/mps/dvchd/wt-kt884/target-task/kt884/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64; uigw /Users/mps/dvchd/wt-kt884/target/debug/vifast-uigw
+ok 1 - boot-desktop-ready
+# check 1: # product term: desktop gpu=open input=open; # term: desktop=1; # [UIGW] ready heap=12392/65536
+# check 14: đóng WS, last_seq S=17
+# check 2: Hello client=2 actor=Agent; cache Snapshot seq=1 9 nút; Attach(None) → Snapshot seq=2 9 nút (hello=7 notes=8)
+ok 2 - snapshot-and-on-demand-attach
+# check 3: action=1001 (Invoke open notes.txt) → Rejected(NoWriteLease); version=1 không đổi
+ok 3 - remote-no-lease-rejected
+# check 4: action=1002 RequestWrite → Ack + Lease seq=9 holder=Agent(2); serial lease holder=agent
+ok 4 - agent-request-lease
+# check 5: action=1003 → Ack + Upsert notes=8 (seq=10) state SELECTED; value="real-notes-content" (đọc thật); native sel=1 (native mirror từ cây gateway — KHÔNG kiểm pixel renderer)
+ok 5 - agent-write-reflected-native
+# check 6: action=1004 delete hello.txt → Rejected(NeedsConfirmation) ticket=1; pending marker ok; hello.txt vẫn còn
+ok 6 - agent-sensitive-requires-confirm
+# check 7: action=1005 Confirm(ticket=1, approve=true) từ Agent → Rejected(Forbidden); ticket=1 vẫn mở; hello.txt còn
+ok 7 - agent-cannot-self-approve
+# check 8: sendkey esc → serial confirm=rejected ticket=1; WS Rejected(Denied) action=1004; hello.txt còn
+ok 8 - native-reject-confirm
+# check 9: action=1006 delete hello.txt lần 2 → ticket=2 (khác t1=1); pending marker ok
+ok 9 - agent-propose-second-confirm
+# check 10: sendkey ret (Agent vẫn giữ lease) → serial confirm=approved ticket=2; WS Remove hello=7 + Ack action=1006
+ok 10 - native-approve-confirm
+# check 11: đủ 5 marker # [UIGW] audit đúng thứ tự (#1@8186, #2@8391, #3@9018, #4@9215, #5@9798)
+ok 11 - audit-chain-verified
+# check 12: phím vật lý → Lease seq=16 holder=Local(client=1); serial lease holder=local; WS action=1007 → Rejected(NoWriteLease)
+ok 12 - local-preempts-agent-lease
+# check 13: gõ native "echo sync-ok"+ret → shell echo; WS nhận Upsert (không phải Snapshot) seq=17 node Terminal chứa "sync-ok"
+ok 13 - native-key-to-web-delta
+# check 14: đóng WS tại S=17; gõ native "echo reconn-ok" (flush thấy=true); mở WS mới + Attach(last_seq=17) → Upsert seq=19>S chứa "reconn-ok" (resume từ EventLog, không Snapshot)
+ok 14 - ws-reconnect-delta-resume
+# check 15: 20 chu kỳ echo h01..h20 (có Upsert từng chu kỳ); stats audit=12 seq=55 heap=22992/65536 (S_last=55); không panic; QEMU còn sống
+ok 15 - heap-stability-64k
+# check 16: host_hello_missing=1 notes=1 alpha=1 disk=/tmp/kt884-sync/disk.img
+ok 16 - host-disk-real-delete-persisted
+1..16
+# desktop-sync.sh: 16/16 ca xanh — log: /tmp/kt884-sync

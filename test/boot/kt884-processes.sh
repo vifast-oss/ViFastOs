@@ -432,6 +432,9 @@ PYEOF
     fi
 
     # ---- 6) Native vẽ thật: screendump + desktop_ppm.py --processes ----------------------
+    # `render_if_quiet` chỉ vẽ sau 30 tick (3 s) im kể từ hoạt động cuối (`mark_render_dirty`
+    # đặt `render_activity`); chờ để khung Native kịp vẽ danh sách Processes rồi mới chụp.
+    sleep 3.5
     local shot_ok=0
     if "$PYTHON" "$HERE/lib/screendump.py" "$SOCK" "$SHOT" "$LOGDIR/shot.json" >"$LOGDIR/screendump.log" 2>&1; then
         shot_ok=1

@@ -11,3 +11,7 @@
 ## KT-884 phương án A (ICF + panic-free + mã state 0..=10, không marker serial riêng)
 # ELF 287240 B; PT_LOAD = 54 text (0x350f8) + 15 rodata (0xefa7) + 19 data = 88
 # 88 + 7 + 1 = 96/96 (đúng bằng main, 0 dự phòng)
+
+## KT-884 + keyed diff (sau T2 đỏ check 14) — vẫn 88 + 7 + 1 = 96/96
+# ELF 287240 B; PT_LOAD = 54 text (0x35186) + 15 rodata (0xefa7) + 19 data = 88
+# 88 + 7 + 1 = 96/96; KHÔNG đổi hằng/trần trang; 0 EventLog cap change

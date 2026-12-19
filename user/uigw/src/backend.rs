@@ -11,7 +11,6 @@ use vifast_gateway_core::{AppBackend, FsError};
 use vifast_ui_proto::{Action, Actor, NodeId, Role, Value};
 
 use crate::files_fs::{DesktopFs, FileItem, PREVIEW_MAX};
-use crate::proc_panel::{ProcEntry, PS_PANEL_MAX};
 use crate::text::{slice_to_string, MAX_TEXT};
 
 /// **`KT-841b`** — số yêu cầu `Resize` tối đa chờ `termsrv` áp dụng (hàng đợi cố định, **0 heap**).
@@ -26,8 +25,7 @@ pub struct DesktopBackend {
     /// **`KT-884`** — Window Processes (panel 2): con `ListItem` là các process thật do
     /// `refresh_processes` dựng từ `PS_REPLY` (≤ 8 ô, xem `proc_panel`).
     processes_window: NodeId,
-    /// **`KT-884`** — bản `PS_REPLY` cuối đã dựng thành mục (so để 0 mutation khi y nguyên).
-    pub(crate) proc_cache: [ProcEntry; PS_PANEL_MAX],
+    /// **`KT-884`** — số mục Processes đã dựng (cache cho panel Native; cây là nguồn sự thật).
     pub(crate) proc_count: usize,
     selected_file: Option<NodeId>,
     term_text: String,
@@ -52,7 +50,6 @@ impl DesktopBackend {
             terminal: 0,
             files_window: 0,
             processes_window: 0,
-            proc_cache: [ProcEntry::EMPTY; PS_PANEL_MAX],
             proc_count: 0,
             selected_file: None,
             term_text: String::from("ViFast desktop\n"),
