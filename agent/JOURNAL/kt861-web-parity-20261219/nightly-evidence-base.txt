@@ -1,0 +1,13 @@
+# Kiểm nightly-evidence trên cây làm việc (HEAD e525ab90)
+# nightly-evidence: quét /Users/mps/dvchd/wt-kt861/agent/JOURNAL/nightly
+# nightly-evidence: FAIL nightly-20261219-091106-ad1de18e E_LOG_MISSING thiếu log của bước 1 (`soak`): `step-1-soak.log` (+6 tệp khác)
+# nightly-evidence: FAIL nightly-20261219-104430-38b54684 E_LOG_MISSING thiếu log của bước 1 (`l1`): `step-1-l1.log` (+2 tệp khác)
+# nightly-evidence: runs=16 pass=14 fail=2
+# nightly-evidence: red=0 legacy=0 strict=14 skipped=0
+
+# Kiểm nightly-evidence trên cây base 0e242a45 (git archive, /tmp)
+# nightly-evidence: quét /private/tmp/kt861-base-6zAf4h/agent/JOURNAL/nightly
+# nightly-evidence: FAIL nightly-20261219-091106-ad1de18e E_LOG_MISSING thiếu log của bước 1 (`soak`): `step-1-soak.log` (+6 tệp khác)
+# nightly-evidence: FAIL nightly-20261219-104430-38b54684 E_LOG_MISSING thiếu log của bước 1 (`l1`): `step-1-l1.log` (+2 tệp khác)
+# nightly-evidence: runs=16 pass=14 fail=2
+# nightly-evidence: red=0 legacy=0 strict=14 skipped=0
