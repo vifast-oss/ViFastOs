@@ -194,7 +194,7 @@ boot_mouse() {
         -drive "file=$disk,if=none,id=d0,format=raw" \
         -device virtio-blk-pci,drive=d0 \
         -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
-        -device virtio-gpu-pci -device virtio-keyboard-pci -device virtio-tablet-pci \
+        -device virtio-gpu-pci -device virtio-rng-pci -device virtio-keyboard-pci -device virtio-tablet-pci \
         -display none \
         -monitor "unix:$SOCK,server=on,wait=off" \
         -qmp "unix:$QMPSOCK,server=on,wait=off" || {
@@ -282,7 +282,7 @@ boot_no_tablet() {
         -drive "file=$disk,if=none,id=d0,format=raw" \
         -device virtio-blk-pci,drive=d0 \
         -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
-        -device virtio-gpu-pci -device virtio-keyboard-pci \
+        -device virtio-gpu-pci -device virtio-rng-pci -device virtio-keyboard-pci \
         <"$fifo" >"$NEG_LOG" 2>&1) &
     local pid=$!
     exec 9<>"$fifo"

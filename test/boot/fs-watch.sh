@@ -285,7 +285,7 @@ main() {
         -drive "file=$DISK,if=none,id=d0,format=raw" \
         -device virtio-blk-pci,drive=d0 \
         -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
-        -device virtio-gpu-pci -device virtio-keyboard-pci -display none \
+        -device virtio-gpu-pci -device virtio-rng-pci -device virtio-keyboard-pci -display none \
         -monitor "unix:$SOCK,server=on,wait=off" || {
         echo "# fs-watch.sh: QEMU không khởi động được — $QEMU_LOG" >&2
         exit 1

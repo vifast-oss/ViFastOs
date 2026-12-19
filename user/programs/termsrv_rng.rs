@@ -18,13 +18,14 @@
 //! Lỗi bất kỳ (cap thiếu, BAR lạ, timeout, entropy yếu) ⇒ `None` + dòng có tên (fail-closed).
 
 use alloc::boxed::Box;
-use core::fmt::{self, Write};
+use core::fmt::Write;
 
 use vifast_pcidrv::cap::BootCaps;
 use vifast_pcidrv::ecam::ECAM_BYTES;
 use vifast_pcidrv::invoke::SysInvoke;
 use vifast_rngsrv::{Placement, Rngsrv, ENTROPY_BYTES, FILL_TIMEOUT_NS};
 use vifast_user_abi::mmio::MmioRegion;
+use vifast_user_abi::put;
 
 use crate::{Line, D_ECAM_VA, D_IRQ_CTRL, D_PCI_ECAM, D_RAM_UNTYPED, SELF_VSPACE};
 
@@ -59,12 +60,17 @@ macro_rules! rng_line {
 /// `proc_termsrv::build` (`Untyped` Device ô 48 = `pci_mmio`, BAR đã gán ở S-mode leaf 5; DMA
 /// `Retype(Frame, 12)` từ `Untyped` RAM ô 36 = arena GPU 2 MiB; ECAM đã map bởi `gdev::probe`).
 ///
-/// * **Vắng thiết bị** (`RngsrvError::NotFound`) ⇒ in `# rng: no device reason=NotFound …`,
-///   trả `None` — **không** fallback yếu; auth (KT-865) phải từ chối mint token khi `None`.
-/// * **Có thiết bị**: lấy 32 × 64 B, in evidence `# rng: bytes=… ok=1` + `device=… status=0x0f …`
-///   (cùng định dạng/ngưỡng `rng.sh`); chỉ trả `Some` khi mọi điều kiện entropy/health đạt.
+/// * **Vắng thiết bị** (`RngsrvError::NotFound`) ⇒ in `# rng: no device`, trả `None` — **không**
+///   fallback yếu; auth (KT-865) phải từ chối mint token khi `None`.
+/// * **Có thiết bị**: lấy 32 × 64 B, in `# rng: bytes=… distinct=… ok=…`; `ok=1` chỉ khi
+///   `entropy_ok` + `distinct>=16` + đủ 2048 B + DRIVER_OK (status 0x0f) + queue bật + 0 lỗi
+///   MMIO/DMA. Chỉ trả `Some` khi `ok=1`.
+/// * Lỗi bất kỳ (cap thiếu, BAR lạ, timeout, entropy yếu) ⇒ `None` **im lặng** (fail-closed).
 ///
-/// Lỗi bất kỳ (cap thiếu, BAR lạ, timeout, entropy yếu) ⇒ `None` + dòng có tên (fail-closed).
+/// Sau merge KT-858 (`termsrv_desktop.elf` 86 trang, trần `MAX_INIT_PAGES = 96` ⇒ chỉ còn 2
+/// trang cho RNG) module được **làm mỏng**: bỏ χ²/histogram và các trường evidence phụ để ELF
+/// trở lại ≤ 88 trang (88 + 7 stack + 1 IPC = 96/96). χ² vẫn được đo bởi `test/boot/rng.sh`
+/// của `product-rng`; KT-865 kiểm token thật (độ dài/không trùng) trên desktop.
 pub(crate) fn init(inv: &mut SysInvoke) -> Option<Box<Rngsrv>> {
     let caps = BootCaps::new(
         SELF_VSPACE as u16,
@@ -73,13 +79,7 @@ pub(crate) fn init(inv: &mut SysInvoke) -> Option<Box<Rngsrv>> {
         D_PCI_ECAM,
         D_RNG_DEV,
     );
-    // ECAM 2 MiB đã được `gdev::probe` map tại `D_ECAM_VA` (Desktop::init gọi hàm này **sau**
-    // probe). Không map lại: chỉ dựng cửa sổ biên trên mapping đã có (nếu mapping thiếu, lỗi
-    // sẽ hiện ở lời gọi `Rngsrv::new`/ECAM và trả `None` — fail-closed, không đoán).
-    let Ok(ecam) = MmioRegion::new(D_ECAM_VA as usize, ECAM_BYTES) else {
-        rng_line!("ready=0 stage=ecam_region");
-        return None;
-    };
+    let ecam = MmioRegion::new(D_ECAM_VA as usize, ECAM_BYTES).ok()?;
     let placement = Placement::new(
         D_RNG_BAR_SLOT,
         D_RNG_DMA_SLOT,
@@ -91,35 +91,17 @@ pub(crate) fn init(inv: &mut SysInvoke) -> Option<Box<Rngsrv>> {
         Ok(rng) => rng,
         Err(error) => {
             if error.name() == "NotFound" {
-                rng_line!(
-                    "no device reason={} detail={}",
-                    error.name(),
-                    error.detail()
-                );
-            } else {
-                rng_line!(
-                    "ready=0 stage=open reason={} detail={}",
-                    error.name(),
-                    error.detail()
-                );
+                put(b"# rng: no device\n");
             }
             return None;
         }
     };
-    // 32 mẫu × 64 B (2048 B): histogram 256 ô trên **heap** (1 KiB, giải phóng khi hàm kết
-    // thúc) để không thêm 1 KiB vào stack 7 trang của tiến trình; seed 64 B ở stack.
-    let mut hist = alloc::vec![0u32; 256].into_boxed_slice();
     let mut bytes = 0u64;
     let mut failures = 0u64;
     let mut seed = [0u8; ENTROPY_BYTES];
     for _ in 0..RNG_SAMPLES {
         match rng.fill(&mut seed, FILL_TIMEOUT_NS) {
-            Ok(n) => {
-                bytes += n as u64;
-                for byte in &seed[..n] {
-                    hist[*byte as usize] += 1;
-                }
-            }
+            Ok(n) => bytes += n as u64,
             Err(_) => {
                 failures += 1;
                 break;
@@ -128,69 +110,20 @@ pub(crate) fn init(inv: &mut SysInvoke) -> Option<Box<Rngsrv>> {
     }
     let report = rng.stats();
     let evidence = rng.evidence();
-    let chi2_100 = chi_square(&hist, bytes);
     let ok = u8::from(
         report.entropy_ok
             && failures == 0
             && bytes == (RNG_SAMPLES * ENTROPY_BYTES) as u64
             && report.distinct >= 16
+            && evidence.queue_enable == 1
             && evidence.mmio_faults == 0
             && evidence.dma_faults == 0
             && evidence.status == 0x0f,
     );
-    rng_line!(
-        "bytes={} distinct={} chi2={} ok={}",
-        bytes,
-        report.distinct,
-        Fixed2(chi2_100),
-        ok
-    );
-    rng_line!(
-        "device=0x{:04x} queue={} status=0x{:02x} qenable={} requests={} run={} ioas={} bar_pa=0x{:x} arena_pa=0x{:x} mmio_faults={} dma_faults={} clock_fb={}",
-        evidence.device_id,
-        evidence.queue_size,
-        evidence.status,
-        evidence.queue_enable,
-        evidence.requests,
-        evidence.longest_run,
-        match evidence.ioas {
-            Some(domain) => domain as i64,
-            None => -1,
-        },
-        evidence.bar_pa,
-        evidence.arena_pa,
-        evidence.mmio_faults,
-        evidence.dma_faults,
-        evidence.clock_fallbacks
-    );
+    rng_line!("bytes={} distinct={} ok={}", bytes, report.distinct, ok);
     if ok != 1 {
         // Fail-closed: nguồn entropy chưa đạt cổng chất lượng/health ⇒ không giao cho auth.
         return None;
     }
     Some(Box::new(rng))
-}
-
-/// χ² của histogram so với phân đều, **nhân 100** (số nguyên, không dấu phẩy động) — cùng
-/// công thức `rng_qemu`/`rng.sh` (2048 B, 256 ô, exp = 8).
-fn chi_square(hist: &[u32], total: u64) -> u64 {
-    if total < hist.len() as u64 {
-        return 0;
-    }
-    let expected = total / hist.len() as u64;
-    let mut sum = 0u64;
-    for count in hist {
-        let obs = u64::from(*count);
-        let delta = obs.abs_diff(expected);
-        sum = sum.saturating_add(delta.saturating_mul(delta) * 100 / expected);
-    }
-    sum
-}
-
-/// In `chi2` dưới dạng `int/100` không dùng dấu phẩy động (`no_std`).
-struct Fixed2(u64);
-
-impl fmt::Display for Fixed2 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}.{:02}", self.0 / 100, self.0 % 100)
-    }
 }

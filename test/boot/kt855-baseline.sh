@@ -284,14 +284,14 @@ QG_INIT=1
 qg_tmp "$SOCK"
 trap cleanup EXIT INT TERM
 
-echo "# kt855: qemu_cmd: $QEMU -machine virt,aia=none,aclint=on -bios $SBI -kernel $IMAGE -nographic -cpu rv64 -m 128M -smp 1 -no-reboot -drive file=$DISK,if=none,id=d0,format=raw -device virtio-blk-pci,drive=d0 -netdev user,id=n0,hostfwd=tcp:127.0.0.1:$HOSTPORT-:$GUEST_PORT -device virtio-net-pci,netdev=n0 -device virtio-gpu-pci -device virtio-keyboard-pci -display none -monitor unix:$SOCK,server=on,wait=off"
+echo "# kt855: qemu_cmd: $QEMU -machine virt,aia=none,aclint=on -bios $SBI -kernel $IMAGE -nographic -cpu rv64 -m 128M -smp 1 -no-reboot -drive file=$DISK,if=none,id=d0,format=raw -device virtio-blk-pci,drive=d0 -netdev user,id=n0,hostfwd=tcp:127.0.0.1:$HOSTPORT-:$GUEST_PORT -device virtio-net-pci,netdev=n0 -device virtio-gpu-pci -device virtio-rng-pci -device virtio-keyboard-pci -display none -monitor unix:$SOCK,server=on,wait=off"
 T_START="$(now_ts)"
 if ! qg_start "$SERIAL_LOG" 1200 "$QEMU" -machine virt,aia=none,aclint=on -bios "$SBI" \
     -kernel "$IMAGE" -nographic -cpu rv64 -m 128M -smp 1 -no-reboot \
     -drive "file=$DISK,if=none,id=d0,format=raw" -device virtio-blk-pci,drive=d0 \
     -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$HOSTPORT-:$GUEST_PORT" \
     -device virtio-net-pci,netdev=n0 \
-    -device virtio-gpu-pci -device virtio-keyboard-pci -display none \
+    -device virtio-gpu-pci -device virtio-rng-pci -device virtio-keyboard-pci -display none \
     -monitor "unix:$SOCK,server=on,wait=off"; then
     die "QEMU không khởi động được (err=${QG_START_ERR:-?})"
 fi

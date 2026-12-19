@@ -228,7 +228,7 @@ boot_positive() {
         -drive "file=$disk,if=none,id=d0,format=raw" \
         -device virtio-blk-pci,drive=d0 \
         -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
-        -device virtio-gpu-pci -device virtio-keyboard-pci -display none \
+        -device virtio-gpu-pci -device virtio-rng-pci -device virtio-keyboard-pci -display none \
         -monitor "unix:$SOCK,server=on,wait=off" || {
         echo "# QEMU không khởi động được (positive) — $POS_LOG" >&2
         return 1

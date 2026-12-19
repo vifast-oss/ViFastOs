@@ -229,7 +229,7 @@ if ! qg_start "$BOOT_LOG" 400 "$QEMU" -machine virt,aia=none,aclint=on -bios "$S
     -drive "file=$DISK,if=none,id=d0,format=raw" -device virtio-blk-pci,drive=d0 \
     -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$HOSTPORT-:$GUEST_PORT" \
     -device virtio-net-pci,netdev=n0 \
-    -device virtio-gpu-pci -device virtio-keyboard-pci -display none \
+    -device virtio-gpu-pci -device virtio-rng-pci -device virtio-keyboard-pci -display none \
     -monitor "unix:$SOCK,server=on,wait=off"; then
     die "QEMU không khởi động được (xem $BOOT_LOG; err=${QG_START_ERR:-?})"
 fi
