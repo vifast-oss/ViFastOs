@@ -99,7 +99,7 @@ path = "bigfile.rs"
 # không phải tệp của đường Mission (`product-all` không bật feature ⇒ 0 byte đổi).
 [[bin]]
 name = "termsrv_qemu"
-path = "termsrv_qemu.rs"
+path = "termsrv_qemu/main.rs"
 
 # **`KT-453`** (`D2-314`, mốc **2c** parity aarch64) — **hai** tiến trình EL0 độc lập trao đổi IPC
 # qua `Endpoint` của core: `ipc_client.elf` (`Call` + ca âm "cap rỗng") và `ipc_server.elf`

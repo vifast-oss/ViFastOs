@@ -16,7 +16,7 @@
 #   6. Native vẽ thật: `screendump` + `desktop_ppm.py --processes` đòi mực chữ hàng mục
 #      (`COLOR_FG_ITEM`) trong panel Processes (không rỗng);
 #   7. biên bộ nhớ: `# [UIGW] stats … heap=<used>/65536` với `used<60000`, 0 `alloc fail`/`PANIC`;
-#   8. **0 parse `ps`/console**: nguồn `termsrv_qemu.rs`/`proc_panel.rs` và ELF
+#   8. **0 parse `ps`/console**: nguồn `termsrv_qemu/` (main+module)/`proc_panel.rs` và ELF
 #      `termsrv_desktop.elf` không chứa `ps n=`/`# shell: ps` (dữ liệu đi qua `PS_REQ_TERM`/
 #      `PS_REPLY` trên endpoint kernel, không đọc chữ shell in);
 #   9. thoát sạch: `# product halt: shell_exit=0`, 0 dòng `PANIC`.
@@ -465,8 +465,11 @@ PYEOF
     local elf
     elf="$(find "$TD" -name termsrv_desktop.elf -print0 2>/dev/null | xargs -0 ls -t 2>/dev/null | head -1 || true)"
     local src_bad=0 elf_bad=0
+    # **`KT-890`** — `termsrv_qemu.rs` tách thành `termsrv_qemu/`; quét cả root lẫn module để
+    # phép kiểm "0 parse ps" phủ đủ nguồn termsrv (không thu hẹp phạm vi check).
+    local tsrv_srcs=("$V2_ROOT"/user/programs/termsrv_qemu/*.rs)
     if LC_ALL=C grep -aqE 'ps n=|ps-frame|# shell: ps' \
-        "$V2_ROOT/user/programs/termsrv_qemu.rs" "$V2_ROOT/user/uigw/src/proc_panel.rs" \
+        "${tsrv_srcs[@]}" "$V2_ROOT/user/uigw/src/proc_panel.rs" \
         "$V2_ROOT/user/uigw/src/backend.rs" 2>/dev/null; then
         src_bad=1
     fi

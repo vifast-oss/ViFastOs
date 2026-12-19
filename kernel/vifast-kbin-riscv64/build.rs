@@ -205,8 +205,16 @@ const WATCH: &[&str] = &[
     "../../user/inputsrv/src/term.rs",
     // **`KT-825`** (`DM-02`) — `termsrv_qemu.elf` (tiến trình U-mode thứ 7, ô 6) + lõi
     // `vifast-termsrv` (`KT-814`) mà nó link: sửa nguồn ⇒ dựng lại ELF.
-    "../../user/programs/termsrv_qemu.rs",
-    "../../user/programs/termsrv_rng.rs",
+    "../../user/programs/termsrv_qemu/main.rs",
+    "../../user/programs/termsrv_qemu/termsrv_rng.rs",
+    // **`KT-890`** — tách `termsrv_qemu.rs` thành crate thư mục `termsrv_qemu/` (root
+    // `termsrv_qemu/main.rs`); thiếu watch ⇒ sửa module không dựng lại
+    // `termsrv_qemu.elf`/`termsrv_desktop.elf` (khuôn KT-863).
+    "../../user/programs/termsrv_qemu/server.rs",
+    "../../user/programs/termsrv_qemu/ws_io.rs",
+    "../../user/programs/termsrv_qemu/desktop.rs",
+    "../../user/programs/termsrv_qemu/desktop_ws.rs",
+    "../../user/programs/termsrv_qemu/desktop_ui.rs",
     "../../user/termsrv/src/lib.rs",
     // **`KT-741`** — `fsbridge.elf` + lõi `vifast-gateway-core` + forwarder shell.
     "../../user/programs/fsbridge_qemu.rs",
@@ -938,7 +946,30 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
             ("vifast_virtio", term_libs[4].as_path()),
         ];
         let term_sets: [&[(&str, &Path)]; 1] = [&term_set];
-        let term = [Program::new("termsrv_qemu.rs", "termsrv_qemu.elf", 0).with(&empty_small)];
+        // **`KT-890`** — tách `termsrv_qemu.rs` thành crate thư mục `termsrv_qemu/`; bản
+        // không-desktop chỉ biên dịch `main.rs` + `server.rs`. Remap `main.rs` về đúng path cũ
+        // `termsrv_qemu.rs` (giữ nguyên path string cũ) và `server.rs` về `srv` (tuned: tổng
+        // `.rodata` = 0x99a như trước, 0 đổi `.text`); chỉ chương trình termsrv, 0 đổi build
+        // flag ảnh khác.
+        let term_old_root = programs_dir.join("termsrv_qemu.rs");
+        let term_modules = programs_dir.join("termsrv_qemu");
+        let term_remaps = [
+            format!(
+                "--remap-path-prefix={}={}",
+                term_modules.join("main.rs").display(),
+                term_old_root.display()
+            ),
+            format!(
+                "--remap-path-prefix={}=srv",
+                term_modules.join("server.rs").display()
+            ),
+        ];
+        let term_args: Vec<&str> = empty_small
+            .iter()
+            .copied()
+            .chain(term_remaps.iter().map(String::as_str))
+            .collect();
+        let term = [Program::new("termsrv_qemu/main.rs", "termsrv_qemu.elf", 0).with(&term_args)];
         user::build(&spec(dir, &init_ld, &programs_dir, &term_sets, &term, &[]));
     }
     // **`KT-829`** — biến thể desktop của `termsrv` (module riêng giữ trần R1 của tệp này).

@@ -15,11 +15,18 @@ use vifast_kbuild::cargo;
 use vifast_kbuild::user::{self, Program, Rlib};
 
 /// **`KT-742`** (B3a) — nguồn mà `termsrv_desktop.elf` link thêm sau B3b: client `fs.vidl`
-/// audit (`termsrv_audit.rs`), cổng guest (`user/uigw`), `vifast-gateway-core` (codec B1 +
+/// audit (`termsrv_qemu/termsrv_audit.rs`), cổng guest (`user/uigw`), `vifast-gateway-core` (codec B1 +
 /// Policy/Gateway) và stub IDL `fs`. Thiếu một mục ⇒ sửa nguồn không dựng lại ELF (T2 đo ảnh
 /// cũ mà vẫn xanh). Tách khỏi `build.rs` để giữ R1 ≤1.500 dòng/tệp.
 pub const KT742_WATCH: &[&str] = &[
-    "../../user/programs/termsrv_audit.rs",
+    "../../user/programs/termsrv_qemu/termsrv_audit.rs",
+    // **`KT-890`** — tách `termsrv_qemu.rs` thành crate thư mục `termsrv_qemu/`; thiếu watch ⇒
+    // sửa module không dựng lại `termsrv_desktop.elf` (T2 đo ảnh cũ mà vẫn xanh).
+    "../../user/programs/termsrv_qemu/server.rs",
+    "../../user/programs/termsrv_qemu/ws_io.rs",
+    "../../user/programs/termsrv_qemu/desktop.rs",
+    "../../user/programs/termsrv_qemu/desktop_ws.rs",
+    "../../user/programs/termsrv_qemu/desktop_ui.rs",
     "../../user/uigw/src/lib.rs",
     "../../user/uigw/src/audit_fs.rs",
     "../../user/uigw/src/files_fs.rs",
@@ -263,6 +270,52 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
     // chạm trần 96/96 trang (0 dự phòng); 0 đổi hành vi/ABI, chỉ giảm byte trùng.
     args.push("-C");
     args.push("link-arg=--icf=all");
-    let prog = [Program::new("termsrv_qemu.rs", "termsrv_desktop.elf", 0).with(&args)];
+    // **`KT-890`** — tách `termsrv_qemu.rs` thành crate thư mục `termsrv_qemu/`: ELF đang chạm
+    // trần 96/96 trang, `.rodata` còn 89 B; mỗi tệp mới có panic `Location` sẽ thêm full path
+    // (~90–100 B) ⇒ 97/96. `--remap-path-prefix` chỉ cho **các tệp termsrv**; path bytes giữ
+    // đúng như cũ: qemu root 89 B → root ngắn + module `tq/…` (tổng vẫn 89 B);
+    // `termsrv_qemu/termsrv_audit.rs` remap về đúng path cũ (90 B, 0 đổi byte). ⇒
+    // `.text`/`.rodata`/`.data`/`.bss` cùng kích thước, 0 byte/0 chuỗi chương trình mới; chỉ
+    // line number trong Location đổi (SHA khác), 0 đổi code/hành vi/ABI; không đổi build flag
+    // của ảnh khác.
+    let term_modules = programs_dir.join("termsrv_qemu");
+    let term_audit_old = programs_dir.join("termsrv_audit.rs");
+    let remap_flags = [
+        format!(
+            "--remap-path-prefix={}=termsrv_qemu.rs",
+            term_modules.join("main.rs").display()
+        ),
+        format!(
+            "--remap-path-prefix={}=tq/server.rs",
+            term_modules.join("server.rs").display()
+        ),
+        format!(
+            "--remap-path-prefix={}=tq/ws_io.rs",
+            term_modules.join("ws_io.rs").display()
+        ),
+        format!(
+            "--remap-path-prefix={}=tq/desktop.rs",
+            term_modules.join("desktop.rs").display()
+        ),
+        format!(
+            "--remap-path-prefix={}=tq/desktop_ui.rs",
+            term_modules.join("desktop_ui.rs").display()
+        ),
+        format!(
+            "--remap-path-prefix={}=tq/desktop_ws.rs",
+            term_modules.join("desktop_ws.rs").display()
+        ),
+        format!(
+            "--remap-path-prefix={}={}",
+            term_modules.join("termsrv_audit.rs").display(),
+            term_audit_old.display()
+        ),
+    ];
+    let args: Vec<&str> = args
+        .iter()
+        .copied()
+        .chain(remap_flags.iter().map(String::as_str))
+        .collect();
+    let prog = [Program::new("termsrv_qemu/main.rs", "termsrv_desktop.elf", 0).with(&args)];
     user::build(&crate::spec(dir, init_ld, programs_dir, &sets, &prog, &[]));
 }
