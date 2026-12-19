@@ -38,13 +38,13 @@
   → `KT-888` BLOCKED (`DM-21`); TLS (`KT-867`) ngoài ELF; `KT-890` worktree riêng.
 - **Đã xong trước M0**: U1–U5.3 DONE (chi tiết `STATE.md`); T2 118/118 + nightly core 3/3 + soak
   7/7 trên `f8198e48` (mã `35881251`).
-- **Chờ/khóa**: `KT-892` REVIEW (code merged, chờ T2 118 + nightly core); `KT-863`/`KT-887`/`KT-891`/`KT-861`/`KT-890` DONE;
+- **Chờ/khóa**: `KT-892` REVIEW (code merged; **T2 118/118 PASS @d60e0e3c**, chờ nightly core); `KT-863`/`KT-887`/`KT-891`/`KT-861`/`KT-890` DONE;
   `KT-888` BLOCKED chờ `KT-892`;
   `KT-865`/`KT-866b`/`KT-883`/`KT-886`/`KT-870` chờ `KT-888` (kèm phụ thuộc cũ); `KT-880` chờ
   `KT-889`; `KT-872` chờ `KT-870/871/883/886`; `KT-873` chờ `KT-872/880/884`; `KT-732` BLOCKED;
   `KT-848` chờ K5′; `DM-17` đóng; `DM-18`/`DM-19`/`DM-20`/`DM-21b` mở (đã duyệt hướng); `DM-21` NO-GO
   nguyên trạng (`KT-887`), chỉ xét lại sau `KT-892`; `DM-08` chờ A0; K6 còn `N1`/`N3` MỘT PHẦN.
-- **Bước kế tiếp**: M1 đã đóng; `KT-892` (A2) code merged `3085c2b1`, chờ **T2 118 + nightly --core**;
+- **Bước kế tiếp**: M1 đã đóng; `KT-892` (A2) code merged `3085c2b1`, **T2 118/118 PASS @d60e0e3c**, chờ **nightly --core**;
   `KT-890`/`KT-861`/`KT-863` DONE (T2 sau xác nhận); `KT-892` DONE mới `KT-888` (cap 160); sau đó `KT-886`+`KT-865`→`KT-865b`,
   `KT-866b`, `KT-867` (M2); `KT-889`→`KT-880`→`KT-880b`, `KT-883`, `KT-870`→`KT-872` (M3).
 - **Bằng chứng neo**: **T2 118/118 PASS** `@94808892` (`kt862-t2-pass2-20261219.md`; product-all 80/80,
