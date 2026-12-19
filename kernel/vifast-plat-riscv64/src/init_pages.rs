@@ -86,6 +86,17 @@ impl InitPages {
 /// Số trang tối đa một chương trình U-mode dùng (3-4 segment + 8 stack + 1 IPC buffer).
 /// **KT-831** (DM-02/U3-4): nâng 32→96 vì `termsrv_desktop.elf` nhúng guest gateway
 /// (ui-proto + gateway-core + uigw-guest, heap 128 KiB) cần ~84 trang.
+///
+/// **`KT-888`** (`DM-21`, `D2-395`) — **profile-gated** `96 → 160 [TK]`: ảnh `profile-general`
+/// (`product-general`/`product-smp`/`product-desktop`) nhận **160** trang (sau `KT-892` stack
+/// boot còn biên 28.312/49.152 B @160), còn ảnh Mission/`product-all` (không `profile-general`)
+/// **giữ 96** ⇒ 0 đổi byte/trang ảnh cũ. Vượt cap vẫn fail-closed: [`InitPages::push`] trả
+/// `false` ⇒ `LoadError::Image` (không panic). Ratchet `<used>/<cap>` nằm trong
+/// `kernel/vifast-kbin-riscv64/build_desktop.rs` (host side) cho `termsrv_desktop.elf`.
+#[cfg(feature = "profile-general")]
+pub const MAX_INIT_PAGES: usize = 160;
+/// Ảnh **không** `profile-general` (`product-all` Mission): giữ nguyên 96 trang như `KT-831`.
+#[cfg(not(feature = "profile-general"))]
 pub const MAX_INIT_PAGES: usize = 96;
 
 /// Kết quả nạp `init` — địa chỉ/cờ **thật** của lần boot này.

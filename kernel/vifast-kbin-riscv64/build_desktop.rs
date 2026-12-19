@@ -317,5 +317,86 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
         .chain(remap_flags.iter().map(String::as_str))
         .collect();
     let prog = [Program::new("termsrv_qemu/main.rs", "termsrv_desktop.elf", 0).with(&args)];
-    user::build(&crate::spec(dir, init_ld, programs_dir, &sets, &prog, &[]));
+    let elfs = user::build(&crate::spec(dir, init_ld, programs_dir, &sets, &prog, &[]));
+    // **`KT-888`** (`DM-21`) — ratchet `<used>/<cap>` sau khi link `termsrv_desktop.elf`
+    // (host side, chỉ đọc tệp sau dựng ⇒ 0 đổi byte ELF/ảnh khác).
+    ratchet_desktop_elf(&elfs[0]);
+}
+
+/// **`KT-888`** (`DM-21`, `D2-395`) — số trang stack user (khớp `proc_termsrv::STACK_PAGES`
+/// bản desktop = 7) + 1 trang IPC buffer mà loader `load_init_slot_with_stack_into` `push`.
+const TERMSRV_DESKTOP_STACK_PAGES: usize = 7;
+const TERMSRV_DESKTOP_IPC_PAGES: usize = 1;
+
+/// **`KT-888`** (`DM-21`, `D2-395`) — ratchet trần trang **một chiều** cho `termsrv_desktop.elf`.
+///
+/// `used` = Σ `page_count()` của mọi `PT_LOAD` (cùng công thức `vifast_elf::LoadSegment`:
+/// `ceil((vaddr % 4096 + p_memsz) / 4096)`) + stack user + 1 trang IPC buffer. `cap` = **160**
+/// khi `PROFILE_GENERAL` (ảnh desktop bật `product-general`), **96** nếu không. In
+/// `<used>/<cap>` ra `cargo:warning` + `$OUT_DIR/termsrv_desktop.ratchet`; vượt cap ⇒ **panic**
+/// (build đỏ — không nới cap/ngưỡng khác; muốn xanh phải giảm trang thật).
+fn ratchet_desktop_elf(elf: &Path) {
+    let cap = if cargo::feature("PROFILE_GENERAL") {
+        160
+    } else {
+        96
+    };
+    let bytes = std::fs::read(elf)
+        .unwrap_or_else(|e| panic!("KT-888 ratchet: không đọc được {}: {e}", elf.display()));
+    if bytes.len() < 64 || &bytes[..4] != b"\x7fELF" || bytes[4] != 2 || bytes[5] != 1 {
+        panic!(
+            "KT-888 ratchet: {} không phải ELF64 little-endian",
+            elf.display()
+        );
+    }
+    let le16 = |offset: usize| u16::from_le_bytes([bytes[offset], bytes[offset + 1]]);
+    let le32 = |offset: usize| {
+        u32::from_le_bytes([
+            bytes[offset],
+            bytes[offset + 1],
+            bytes[offset + 2],
+            bytes[offset + 3],
+        ])
+    };
+    let le64 = |offset: usize| {
+        let mut raw = [0u8; 8];
+        raw.copy_from_slice(&bytes[offset..offset + 8]);
+        u64::from_le_bytes(raw)
+    };
+    let phoff = usize::try_from(le64(0x20)).expect("e_phoff");
+    let phentsize = usize::from(le16(0x36));
+    let phnum = usize::from(le16(0x38));
+    if phentsize < 56 || phoff + phentsize * phnum > bytes.len() {
+        panic!(
+            "KT-888 ratchet: bảng program header của {} ngoài ELF",
+            elf.display()
+        );
+    }
+    let mut load_pages = 0usize;
+    for index in 0..phnum {
+        let offset = phoff + index * phentsize;
+        if le32(offset) != 1 {
+            continue; // PT_LOAD
+        }
+        let vaddr = le64(offset + 16);
+        let memsz = le64(offset + 40);
+        let head = usize::try_from(vaddr % 4096).expect("vaddr % 4096");
+        let memsz = usize::try_from(memsz).expect("p_memsz");
+        load_pages += (head + memsz).div_ceil(4096);
+    }
+    let used = load_pages + TERMSRV_DESKTOP_STACK_PAGES + TERMSRV_DESKTOP_IPC_PAGES;
+    println!(
+        "cargo:warning=KT-888 ratchet termsrv_desktop.elf: {used}/{cap} (PT_LOAD={load_pages} stack={TERMSRV_DESKTOP_STACK_PAGES} ipc={TERMSRV_DESKTOP_IPC_PAGES})"
+    );
+    let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR");
+    std::fs::write(
+        Path::new(&out_dir).join("termsrv_desktop.ratchet"),
+        format!("{used}/{cap}\n"),
+    )
+    .expect("KT-888 ratchet: ghi termsrv_desktop.ratchet");
+    if used > cap {
+        panic!(
+            "KT-888 ratchet: termsrv_desktop.elf {used}/{cap} vuot cap (PT_LOAD={load_pages} stack={TERMSRV_DESKTOP_STACK_PAGES} ipc={TERMSRV_DESKTOP_IPC_PAGES}) — dừng build (DM-21)"
+        );
+    }
 }
