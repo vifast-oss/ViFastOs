@@ -7,7 +7,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use vifast_gateway_core::store::TreeStore;
-use vifast_gateway_core::{AuditEntry, BackendTextOutcome, Delivery, Gateway, Policy};
+use vifast_gateway_core::{
+    AuditEntry, AuditOutcome, BackendTextOutcome, Delivery, Gateway, Policy,
+};
 use vifast_ui_proto::{
     decode_envelope, encode_event_into, encode_upsert_into, frame, Action, ActionId, Actor,
     ClientId, Envelope, Event, Node, NodeId, SessionOp,
@@ -157,11 +159,25 @@ impl GuestDesktop {
         self.gw.policy().audit_log()
     }
 
+    /// **`KT-866`** — chuyển gateway sang read-only khi audit không mở được (Tamper/không map).
+    pub fn set_audit_read_only(&mut self, reason: &'static str) {
+        self.gw.set_audit_read_only(reason);
+    }
+
+    /// **`KT-866`** — lý do read-only hiện tại (`None` = audit bền–nguyên vẹn).
+    pub fn audit_read_only(&self) -> Option<&'static str> {
+        self.gw.audit_read_only()
+    }
+
     pub fn pending_confirm(&self) -> Option<&PendingConfirm> {
-        self.pending.as_ref()
+        // **`KT-866`** (`D-08`) — chỉ coi là đang chờ nếu gateway vẫn còn phiếu (quá TTL/bị huỷ
+        // khi requester rời/thu hồi lease ⇒ gateway đã xoá + audit; UI không được hiện phiếu ma).
+        self.pending
+            .as_ref()
+            .filter(|p| self.gw.has_pending_confirm(p.ticket))
     }
     pub fn take_pending_node(&self) -> Option<NodeId> {
-        self.pending.as_ref().and_then(|p| p.node)
+        self.pending_confirm().and_then(|p| p.node)
     }
     pub fn clear_pending(&mut self) {
         self.pending = None;
@@ -262,6 +278,33 @@ impl GuestDesktop {
         };
         let ds = self.gw.handle_envelope(self.local_client, env);
         self.capture_deliveries(ds, origin_node);
+    }
+
+    /// **`KT-866`** — action ghi của Local qua **cùng** cổng `Gateway::handle_envelope` (lease →
+    /// policy → backend → audit), trả `true` ⇔ gateway đã ghi audit `Allowed` cho action này.
+    /// Read-only/lỗi sink ⇒ `false` (fail-closed; không coi là đã lưu).
+    pub(crate) fn send_local_write(&mut self, action: Action, origin_node: Option<NodeId>) -> bool {
+        if action.is_write() {
+            self.ensure_local_lease();
+        }
+        let action_id = self.next_action();
+        let env = Envelope {
+            action_id,
+            expected_version: None,
+            action,
+        };
+        let before = self.gw.policy().audit_log().len();
+        let ds = self.gw.handle_envelope(self.local_client, env);
+        self.capture_deliveries(ds, origin_node);
+        self.gw
+            .policy()
+            .audit_log()
+            .get(before..)
+            .is_some_and(|entries| {
+                entries
+                    .iter()
+                    .any(|e| e.action_id == action_id && matches!(e.outcome, AuditOutcome::Allowed))
+            })
     }
 
     /// **KT-831** — Local (bàn phím vật lý) phải xin lease trước khi ghi; `RequestWrite` của
@@ -419,6 +462,9 @@ impl GuestDesktop {
         let Some(p) = self.pending.take() else {
             return;
         };
+        if !self.gw.has_pending_confirm(p.ticket) {
+            return;
+        }
         let action = Action::Session(SessionOp::Confirm {
             ticket: p.ticket,
             approve: true,
@@ -430,6 +476,9 @@ impl GuestDesktop {
         let Some(p) = self.pending.take() else {
             return;
         };
+        if !self.gw.has_pending_confirm(p.ticket) {
+            return;
+        }
         let action = Action::Session(SessionOp::Confirm {
             ticket: p.ticket,
             approve: false,

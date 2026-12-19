@@ -40,6 +40,7 @@ use vifast_fs::{
     MAX_NAME, MAX_PATH,
 };
 
+use crate::protect::{self, AUDIT_LOG_PATH};
 use crate::status::{self, ABI_BUSY, ABI_INVALID_ARGUMENT, ABI_INVALID_CAPABILITY};
 
 /// `uid` mà server dùng khi gọi `vifast-fs` (uid 0 = toàn quyền trong `can_read`/`can_write`).
@@ -76,7 +77,8 @@ struct Slot {
     /// `kind` của inode lúc `open` (`INODE_DIR` ⇒ `readdir` hợp lệ).
     kind: u8,
     /// **`KT-843`** — fd của `/audit.log` (kênh audit hệ thống): ghi vào đây **không** tăng
-    /// `root_gen` để không kích vòng reload Files (audit.log bị ẩn khỏi panel).
+    /// `root_gen` để không kích vòng reload Files (audit.log bị ẩn khỏi panel). **`KT-866`**
+    /// — cũng là inode audit (kể cả hard-link alias): chỉ cho append tại EOF (D-10).
     audit: bool,
 }
 
@@ -184,6 +186,12 @@ impl<D: BlockDev> FsServer<D> {
         self.fds.iter().filter(|slot| slot.used).count()
     }
 
+    /// **`KT-866`** (`D-10`) — inode hiện tại của `/audit.log` (nếu có). Dùng để nhận diện cả
+    /// hard-link alias: ghi qua alias vẫn bị rule append-only/không ghi đè.
+    fn audit_ino(&mut self) -> Option<u16> {
+        self.fs.lookup(AUDIT_LOG_PATH, SERVER_UID).ok()
+    }
+
     /// Dung lượng còn dùng: `(đã dùng, tổng)` block vùng DATA (`df`; một nguồn với `fsstat.vidl`).
     pub fn usage(&self) -> (u32, u32) {
         self.fs.usage()
@@ -207,7 +215,6 @@ impl<D: BlockDev> FsServer<D> {
             Ok(path) => path,
             Err(reply) => return reply,
         };
-        let audit = path == b"/audit.log";
         let mut created = false;
         let ino = match self.fs.lookup(path, SERVER_UID) {
             Ok(ino) => ino,
@@ -228,6 +235,8 @@ impl<D: BlockDev> FsServer<D> {
             }
             Err(error) => return status::err(error),
         };
+        // **`KT-866`** (`D-10`) — nhận diện audit theo đường dẫn hoặc inode (hard-link alias).
+        let audit = path == AUDIT_LOG_PATH || self.audit_ino() == Some(ino);
         // Tạo tệp mới là đột biến cây tệp — trừ `/audit.log` (kênh audit hệ thống).
         if created && !audit {
             self.bump_generation();
@@ -292,6 +301,18 @@ impl<D: BlockDev> FsServer<D> {
             Ok(offset) => offset,
             Err(_) => return status::err_code(ABI_INVALID_ARGUMENT),
         };
+        // **`KT-866`** (`D-10`) — `/audit.log` (hoặc alias cùng inode) chỉ cho **append tại EOF**:
+        // audit service có đường append, không có đường ghi đè/ghi giữa/truncate.
+        let audit = slot.audit || self.audit_ino() == Some(slot.ino);
+        if audit {
+            let size = match self.fs.info(slot.ino) {
+                Ok(info) => u64::from(info.size),
+                Err(error) => return status::err(error),
+            };
+            if protect::deny_write_at(true, off, size) {
+                return status::err(FsError::NoAccess);
+            }
+        }
         let reply = match self
             .fs
             .write(slot.ino, offset, &buf[..len as usize], SERVER_UID)
@@ -300,7 +321,7 @@ impl<D: BlockDev> FsServer<D> {
             Err(error) => status::err(error),
         };
         // Ghi đè (kể cả cùng kích thước) là đột biến — trừ ghi `/audit.log`.
-        if status::status(reply) == status::OK && len > 0 && !slot.audit {
+        if status::status(reply) == status::OK && len > 0 && !audit {
             self.bump_generation();
         }
         reply
@@ -330,6 +351,10 @@ impl<D: BlockDev> FsServer<D> {
             Ok(path) => path,
             Err(reply) => return reply,
         };
+        // **`KT-866`** (`D-10`) — không để `mkdir /audit.log` chiếm đường dẫn của kênh audit.
+        if protect::deny_mkdir(path) {
+            return status::err(FsError::NoAccess);
+        }
         match self.fs.lookup(path, SERVER_UID) {
             Ok(ino) => match self.fs.info(ino) {
                 Ok(info) if info.kind == INODE_DIR => status::ok(0),
@@ -354,6 +379,10 @@ impl<D: BlockDev> FsServer<D> {
             Ok(path) => path,
             Err(reply) => return reply,
         };
+        // **`KT-866`** (`D-10`) — không có đường xoá im lặng `/audit.log`.
+        if protect::deny_unlink(path) {
+            return status::err(FsError::NoAccess);
+        }
         match self.fs.unlink(path, SERVER_UID) {
             Ok(()) => {
                 self.bump_generation();
@@ -375,6 +404,10 @@ impl<D: BlockDev> FsServer<D> {
             Ok(path) => path,
             Err(reply) => return reply,
         };
+        // **`KT-866`** (`D-10`) — không cho đổi tên `/audit.log` (nguồn hoặc đích).
+        if protect::deny_rename(old, new) {
+            return status::err(FsError::NoAccess);
+        }
         match self.fs.rename(old, new, SERVER_UID) {
             Ok(()) => {
                 self.bump_generation();
@@ -466,6 +499,10 @@ impl<D: BlockDev> FsServer<D> {
             Ok(path) => path,
             Err(reply) => return reply,
         };
+        // **`KT-866`** (`D-10`) — không tạo alias mới trỏ tới `/audit.log` hoặc đặt tên audit.
+        if protect::deny_link(target, new_path) {
+            return status::err(FsError::NoAccess);
+        }
         match self.fs.link(target, new_path, SERVER_UID) {
             Ok(()) => {
                 self.bump_generation();

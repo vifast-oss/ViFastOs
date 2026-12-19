@@ -26,7 +26,8 @@ use alloc::boxed::Box;
 
 use vifast_idl::fs as wire;
 use vifast_uigw_guest::{
-    AuditEntry, AuditStoreError, DesktopFs, FsVidl, FssrvAuditStore, GuestDesktop, ServiceDesktopFs,
+    AuditEntry, AuditSinkError, AuditStoreError, DesktopFs, FsVidl, FssrvAuditStore, GuestDesktop,
+    ServiceDesktopFs,
 };
 use vifast_user_abi::{
     call, info, info_label, info_length, peek_u64, poke_u64, set_send_caps, syscall7, SYS_CALL,
@@ -315,22 +316,36 @@ pub fn markers_dropped() -> u32 {
 /// Map buffer cap (ô 32) → mở/tạo `/audit.log` + `recover` → cài sink đồng bộ vào `Gateway`.
 ///
 /// Gọi **một lần** sau khi `GuestDesktop` dựng xong (xem `Desktop::init`). Trả `Err` ⇒ sink
-/// **không** được cài (audit chỉ còn trong RAM; caller in marker `audit-fs ok=0`).
+/// **không** được cài và gateway chuyển **read-only** (D-06: mọi action ghi bị từ chối trước
+/// backend; caller in marker `audit-fs ok=0`). **`KT-866`** — sink trả `Err` khi append/sync
+/// thất bại ⇒ `Policy` tự chuyển read-only + `record_audit` trả lỗi ⇒ gateway không Ack.
 pub fn attach_audit(desktop: &mut GuestDesktop, mapped: bool) -> Result<Attached, AttachError> {
     if !mapped {
+        desktop.set_audit_read_only("map");
         return Err(AttachError::Map);
     }
-    let mut store = FssrvAuditStore::open(GuestFs).map_err(AttachError::Store)?;
+    let mut store = match FssrvAuditStore::open(GuestFs) {
+        Ok(store) => store,
+        Err(error) => {
+            desktop.set_audit_read_only(error.slug());
+            return Err(AttachError::Store(error));
+        }
+    };
     let recovery = *store.recovery();
     desktop
         .gw
         .set_audit_sink(Box::new(move |entry: &AuditEntry| {
             let result = store.append(entry);
             match result {
-                Ok(seq) => push_marker(seq, true, 0),
+                Ok(seq) => {
+                    push_marker(seq, true, 0);
+                    Ok(())
+                }
                 Err(error) => {
                     let next = store.next_seq();
                     push_marker(next, false, error_index(error));
+                    // **`KT-866`** — sink lỗi ⇒ `Policy` read-only; gateway không Ack/Allowed.
+                    Err(AuditSinkError(error.slug()))
                 }
             }
         }));

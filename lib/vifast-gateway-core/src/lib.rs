@@ -29,5 +29,7 @@ pub use demo::{CommandSink, DemoWorkspace, SHELL_MAX_LINE_BYTES};
 pub use fs::{FilesService, FsEntry, FsError, FsKind, FsRequest, FsSink, FsVidl};
 pub use gateway::{AppBackend, BackendTextOutcome, ClientMirror, Delivery, Gateway, MAX_EVENT_LOG};
 pub use live::LiveGuestWorkspace;
-pub use policy::{ActorScope, AuditEntry, AuditOutcome, AuditSink, Decision, Policy};
+pub use policy::{
+    ActorScope, AuditEntry, AuditOutcome, AuditSink, AuditSinkError, Decision, Policy,
+};
 pub use store::{Mutation, TreeStore};

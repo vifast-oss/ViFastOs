@@ -144,8 +144,25 @@ struct RateBucket {
     count: u32,
 }
 
+/// Lỗi của đích ghi audit đồng bộ (slug ổn định, không cấp phát).
+///
+/// **`KT-866`** — sink trả `Err` ⇒ `Policy` chuyển **read-only** và mọi action ghi sau bị
+/// từ chối trước backend (D-06/D-09). Sink cũ `()` phải đổi sang trả `Result`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AuditSinkError(pub &'static str);
+
+impl AuditSinkError {
+    /// Tên ngắn của lỗi (dùng cho marker/chẩn đoán, không số bịa).
+    pub const fn slug(self) -> &'static str {
+        self.0
+    }
+}
+
 /// Đích ghi audit đồng bộ do hub cài (xem `Policy::set_audit_sink`).
-pub type AuditSink = alloc::boxed::Box<dyn FnMut(&AuditEntry) + Send>;
+///
+/// **`KT-866`** — trả `Err` khi append/sync thất bại; `Policy` ghi nhận lỗi và chuyển
+/// read-only (mọi action ghi sau bị từ chối trước backend).
+pub type AuditSink = alloc::boxed::Box<dyn FnMut(&AuditEntry) -> Result<(), AuditSinkError> + Send>;
 
 /// Điểm thi hành chính sách duy nhất của Gateway.
 pub struct Policy {
@@ -156,6 +173,10 @@ pub struct Policy {
     /// **DM-11 lát host (`KT-753`)**: đích ghi audit đồng bộ (hub cài = ghi JSONL + `sync_all`
     /// **trước khi** Ack chảy về client). `None` = chỉ giữ RAM (đường cũ, test/sim không đổi hành vi).
     sink: Option<AuditSink>,
+    /// **`KT-866`** — lý do chuyển read-only khi audit không bền/nguyên vẹn (Tamper lúc boot,
+    /// không map được FS, hoặc sink lỗi runtime). `None` = ghi được; `Some(slug)` = mọi action
+    /// ghi bị từ chối trước backend cho tới khi tiến trình khởi động lại (không tự phục hồi).
+    audit_read_only: Option<&'static str>,
 }
 
 impl Default for Policy {
@@ -172,6 +193,7 @@ impl Policy {
             rate_window_ticks: rate_window_ticks.max(1),
             audit: Vec::new(),
             sink: None,
+            audit_read_only: None,
         }
     }
 
@@ -314,10 +336,60 @@ impl Policy {
         self.sink.is_some()
     }
 
-    pub fn record_audit(&mut self, entry: AuditEntry) {
-        self.audit.push(entry.clone());
+    /// **`KT-866`** — chuyển read-only khi audit không mở được lúc boot (Tamper/mất FS) hoặc
+    /// sink lỗi runtime. Gọi một lần; lý do đầu tiên được giữ (sticky — không tự phục hồi).
+    pub fn set_audit_read_only(&mut self, reason: &'static str) {
+        if self.audit_read_only.is_none() {
+            self.audit_read_only = Some(reason);
+        }
+    }
+
+    /// Lý do read-only hiện tại (`None` = audit bền–nguyên vẹn hoặc chưa gắn sink).
+    pub fn audit_read_only(&self) -> Option<&'static str> {
+        self.audit_read_only
+    }
+
+    /// Cổng ghi duy nhất: `true` ⇔ action ghi được phép chạy (audit đang bền–nguyên vẹn).
+    pub fn write_allowed(&self) -> bool {
+        self.audit_read_only.is_none()
+    }
+
+    /// Ghi một bản ghi audit: gọi sink bền trước, chỉ giữ vào RAM khi sink OK (hoặc không có
+    /// sink — chế độ host/sim chỉ-RAM). Sink lỗi ⇒ ghi nhận read-only và trả `Err` để gateway
+    /// không Ack/không coi action là thành công.
+    pub fn record_audit(&mut self, entry: AuditEntry) -> Result<(), AuditSinkError> {
+        if let Some(reason) = self.audit_read_only {
+            return Err(AuditSinkError(reason));
+        }
         if let Some(sink) = self.sink.as_mut() {
-            sink(&entry);
+            if let Err(error) = sink(&entry) {
+                self.audit_read_only = Some(error.0);
+                return Err(error);
+            }
+        }
+        self.audit.push(entry);
+        Ok(())
+    }
+
+    /// **`KT-866`** — như [`record_audit`](Self::record_audit) nhưng khi đã có sink bền thì
+    /// **không giữ bản sao RAM** (đường nóng `Resize` chấp nhận: 0 cấp phát thêm trên guest).
+    /// Chưa có sink (host/sim) ⇒ clone vào RAM để không mất audit trong chế độ chỉ-RAM.
+    pub fn record_audit_stream(&mut self, entry: &AuditEntry) -> Result<(), AuditSinkError> {
+        if let Some(reason) = self.audit_read_only {
+            return Err(AuditSinkError(reason));
+        }
+        match self.sink.as_mut() {
+            Some(sink) => {
+                if let Err(error) = sink(entry) {
+                    self.audit_read_only = Some(error.0);
+                    return Err(error);
+                }
+                Ok(())
+            }
+            None => {
+                self.audit.push(entry.clone());
+                Ok(())
+            }
         }
     }
 
