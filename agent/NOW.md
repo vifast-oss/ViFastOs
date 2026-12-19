@@ -12,11 +12,11 @@
   (spike ViFastKey: stock không lắp → hướng A), `KT-860` (Web renderer generic), `KT-856`
   (`RecvTimeout`) DONE; `D2-392` duyệt ADR/baseline/threat model.
 - **Kế hoạch v0.1.3** (`D2-395`, `agent/JOURNAL/v0.1-ke-hoach-20261219.md`): **41 task** v0.1
-  (`KT-855..KT-892`, gồm `865b/866b/880b` + `KT-891`/`KT-892` mới): **20 DONE, 3 READY (`KT-861`,
-  `KT-890`, `KT-891`), 0 REVIEW, 18 BLOCKED**; toàn sổ **134 hàng — 112 DONE, 3 READY, 0 REVIEW, 19 BLOCKED**.
+  (`KT-855..KT-892`, gồm `865b/866b/880b` + `KT-891`/`KT-892` mới): **21 DONE, 4 READY (`KT-861`,
+  `KT-863`, `KT-890`, `KT-892`), 0 REVIEW, 16 BLOCKED**; toàn sổ **134 hàng — 113 DONE, 4 READY, 0 REVIEW, 17 BLOCKED**.
   Sau `KT-887` **NO-GO `DM-21`**, `D2-395` chọn **`A2→A1`** (gỡ 13 bản sao khỏi stack boot; A1 dự phòng
-  nâng stack 64→128 KiB), giữ cap 160 profile-gated cho sau: **`KT-891` READY (brief A2/A1) → `KT-892`
-  BLOCKED (`DM-21b`) → `KT-888` BLOCKED (`DM-21`)**. `KT-863` tạm BLOCKED chờ KT-891 xác nhận 0 byte
+  nâng stack 64→128 KiB), giữ cap 160 profile-gated cho sau: **`KT-891` DONE (brief A2/A1) → `KT-892`
+  READY (A2) → `KT-888` BLOCKED (`DM-21`)**. `KT-863` READY (tự chứng minh 0 byte
   delta; `KT-889` vendor/pin sau `KT-888`; `KT-890` worktree riêng; `KT-890`/`KT-891` không thêm T2,
   `KT-892`/`KT-888` chạy lại T2 118 + core (không thêm bước T2). Chặn `KT-865/866b/870/883/886` theo
   `KT-888`; `KT-867` TLS ngoài ELF; `.rodata`
@@ -34,19 +34,18 @@
   blocker là **stack boot 64 KiB** (đường sâu 55.696/65.536 B; +13×768 = 9.984 B > 9.840 B dư).
   `KT-888` không chạy nguyên trạng; **`D2-395` chọn `A2→A1`**: A2 gỡ 13 bản sao by-value
   `InitPages`/`LoadedInit`/`Task` + `Detached` khỏi stack boot (stack 64 KiB), A1 nâng stack 64→128 KiB
-  dự phòng; B/C/D/E không phải hướng chính. `KT-891` READY (brief A2/A1) → `KT-892` BLOCKED (`DM-21b`)
+  dự phòng; B/C/D/E không phải hướng chính. `KT-891` DONE (A2 khả thi; A1 phá envelope) → `KT-892` READY (A2)
   → `KT-888` BLOCKED (`DM-21`); TLS (`KT-867`) ngoài ELF; `KT-890` worktree riêng.
 - **Đã xong trước M0**: U1–U5.3 DONE (chi tiết `STATE.md`); T2 118/118 + nightly core 3/3 + soak
   7/7 trên `f8198e48` (mã `35881251`).
-- **Chờ/khóa**: `KT-861`/`KT-890`/`KT-891` READY; `KT-887` DONE (NO-GO `DM-21`); `KT-863` tạm BLOCKED chờ `KT-891`;
-  `KT-892` BLOCKED chờ `KT-891`; `KT-888` BLOCKED chờ `KT-892`;
+- **Chờ/khóa**: `KT-861`/`KT-863`/`KT-890`/`KT-892` READY; `KT-887`/`KT-891` DONE (NO-GO `DM-21` / A2);
+  `KT-888` BLOCKED chờ `KT-892`;
   `KT-865`/`KT-866b`/`KT-883`/`KT-886`/`KT-870` chờ `KT-888` (kèm phụ thuộc cũ); `KT-880` chờ
   `KT-889`; `KT-872` chờ `KT-870/871/883/886`; `KT-873` chờ `KT-872/880/884`; `KT-732` BLOCKED;
   `KT-848` chờ K5′; `DM-17` đóng; `DM-18`/`DM-19`/`DM-20`/`DM-21b` mở (đã duyệt hướng); `DM-21` NO-GO
   nguyên trạng (`KT-887`), chỉ xét lại sau `KT-892`; `DM-08` chờ A0; K6 còn `N1`/`N3` MỘT PHẦN.
-- **Bước kế tiếp**: M1 đã đóng; làm `KT-891` (brief A2/A1), `KT-861` (Web parity E2E), `KT-890` (worktree
-  riêng, 0 đổi ELF); Agent 0 chốt `KT-892`/`DM-21b` (A2/A1); `KT-863` chỉ
-  mở nếu 0-byte delta; `KT-892` xong mới `KT-888` (cap 160); sau đó `KT-886`+`KT-865`→`KT-865b`,
+- **Bước kế tiếp**: M1 đã đóng; đang làm `KT-892` (A2), `KT-890` (worktree riêng, 0 đổi ELF), `KT-861`
+  (Web parity E2E); `KT-863` mở nếu own 0-byte delta; `KT-892` xong mới `KT-888` (cap 160); sau đó `KT-886`+`KT-865`→`KT-865b`,
   `KT-866b`, `KT-867` (M2); `KT-889`→`KT-880`→`KT-880b`, `KT-883`, `KT-870`→`KT-872` (M3).
 - **Bằng chứng neo**: **T2 118/118 PASS** `@94808892` (`kt862-t2-pass2-20261219.md`; product-all 80/80,
   product-smp 56/56 refuse=0, product-general 34/34, RTC 19/19, net-listen 15/15, guest-ws 12/12,
@@ -56,7 +55,7 @@
   **`nightly --core` PASS 3/3 `@38b54684`** (L1 791 s; Miri 762 s; mutants 2849 s; dirty=0) — **M1 ĐẠT**;
   neo nightly/soak cũ ở `f8198e48` vẫn ghi trong `STATE.md`.
   **KT-887** DONE: `agent/JOURNAL/kt887-tran-trang-20261219.md` — NO-GO `DM-21` nguyên trạng (stack boot
-  64 KiB tràn); `D2-395` chọn A2→A1; `KT-891` READY → `KT-892` BLOCKED → `KT-888` BLOCKED.
+  64 KiB tràn); `D2-395` chọn A2; `KT-891` DONE (A2) → `KT-892` READY → `KT-888` BLOCKED.
 
 ## Điểm vào & lệnh hay dùng
 
@@ -106,7 +105,7 @@
 - **Web**: renderer đã generic theo Role/action (`KT-860` DONE); checker `KT-881` (code merge, REVIEW);
   panel Files semantic qua `hub --desktop-relay` trống; host relay/console-parse còn; relay đồng bộ
   terminal; hosted Web UI không còn option Local (`D2-380`).
-- **Bộ nhớ/trang**: heap desktop free-list 64 KiB (`KT-862` DONE); `KT-863` **tạm BLOCKED chờ KT-891**
+- **Bộ nhớ/trang**: heap desktop free-list 64 KiB (`KT-862` DONE); `KT-863` **READY** (tự chứng minh 0-byte delta)
   (0-byte delta); **`termsrv_desktop` 96/96 trang, 0 dư, `.rodata` 89 B** — `KT-887` DONE: `DM-21`
   nguyên trạng **NO-GO** do stack boot 64 KiB; `D2-395` chọn **A2→A1**: `KT-891` → `KT-892`
   (`DM-21b`) → `KT-888` (cap 160), `KT-888` BLOCKED chờ `KT-892`; chưa dynamic PageSource/broker/quota,

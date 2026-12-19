@@ -151,8 +151,8 @@ trả conn đã reject; netsrv host 60/60, guest-ws 12/12); `KT-854` sửa watch
 **Kế hoạch v0.1 — bản v0.1.3 (`D2-387`..`D2-395`, 2026-12-19; M0 ĐẠT)**: bản dùng được cho một người
 dùng trên QEMU, tính theo **mốc M0–M4** + M5 hậu phát hành (không lịch/tuần) — xem
 [`../../agent/JOURNAL/v0.1-ke-hoach-20261219.md`](../../agent/JOURNAL/v0.1-ke-hoach-20261219.md) và
-[`../ROADMAP.md`](../ROADMAP.md) §3g. **41 task** (`KT-855..KT-892`, gồm `865b/866b/880b`): 20 DONE,
-3 READY (`KT-861`, `KT-890`, `KT-891`), 0 REVIEW, 18 BLOCKED trong [`../../agent/QUEUE.md`](../../agent/QUEUE.md).
+[`../ROADMAP.md`](../ROADMAP.md) §3g. **41 task** (`KT-855..KT-892`, gồm `865b/866b/880b`): 21 DONE,
+4 READY (`KT-861`, `KT-863`, `KT-890`, `KT-892`), 0 REVIEW, 16 BLOCKED trong [`../../agent/QUEUE.md`](../../agent/QUEUE.md).
 Trọng tâm: **chốt kiến trúc nền + cấm đường demo/host relay/console-parse trong sản phẩm** (`KT-877`/
 `KT-881`, DONE), guest-direct Web + generic renderer (Web `KT-860` DONE; **native
 chưa — `KT-883`**), `DM-18` timeout/wfi (`KT-858` DONE), **`DM-19` RNG
@@ -169,8 +169,8 @@ hướng A **đạt trong harness** (+9,4 trang, heap 0 B, 10.404/10.404; chỉ 
 boot) + **`DM-21`** (cap 160, sau `KT-892`).
 **Nút thắt stack boot/trần trang**: `termsrv_desktop.elf` = 88 PT_LOAD + 7 stack + 1 IPC = **96/96**
 (0 dư), `.rodata` còn 89 B. **`KT-887` DONE — NO-GO `DM-21` nguyên trạng** vì stack boot 64 KiB
-(55.696/65.536 B; cap 160 cần thêm 9.984 B > 9.840 B dư). **`D2-395` chọn `A2→A1`**: **`KT-891` READY**
-(brief A2/A1) → **`KT-892` BLOCKED** (`DM-21b`: gỡ 13 bản sao by-value `InitPages`/`LoadedInit`/`Task` +
+(55.696/65.536 B; cap 160 cần thêm 9.984 B > 9.840 B dư). **`D2-395` chọn A2**: **`KT-891` DONE**
+(A2 khả thi; A1 phá envelope) → **`KT-892` READY** (`DM-21b`: gỡ 13 bản sao by-value `InitPages`/`LoadedInit`/`Task` +
 `Detached` khỏi stack boot, hoặc A1 nâng stack 64→128 KiB) → **`KT-888` BLOCKED** (`DM-21`: profile-gated
 `96 → 160 [TK]`, giữ `product-all`); B/C/D/E không phải hướng chính. **Đóng băng termsrv**; `KT-863` tạm
 BLOCKED chờ `KT-891` xác nhận 0 byte delta; `KT-890` worktree riêng, 0 đổi ELF, merge ngoài gate; chặn
