@@ -93,8 +93,8 @@ Mở trong quãng thấp điểm còn lại (20:44–20:52 UTC); nhật ký [`..
 
 Kế hoạch đầy đủ: [`../agent/JOURNAL/v0.1-ke-hoach-20261219.md`](../agent/JOURNAL/v0.1-ke-hoach-20261219.md)
 (bản **v0.1.3**; `D2-395`). Sổ task: [`../agent/QUEUE.md`](../agent/QUEUE.md) (**41 task v0.1**
-`KT-855..KT-892`, gồm `865b/866b/880b`: 25 DONE, 1 READY (`KT-888`), 0 REVIEW, 15 BLOCKED; toàn sổ 134 hàng —
-117 DONE, 1 READY, 0 REVIEW, 16 BLOCKED gồm `KT-732`); nhu cầu kernel:
+`KT-855..KT-892`, gồm `865b/866b/880b`: 26 DONE, 6 READY (`KT-865`/`KT-866b`/`KT-870`/`KT-883`/`KT-886`/`KT-889`),
+0 REVIEW, 9 BLOCKED; toàn sổ 134 hàng — 118 DONE, 6 READY, 0 REVIEW, 10 BLOCKED gồm `KT-732`); nhu cầu kernel:
 [`../agent/DEMAND.md`](../agent/DEMAND.md) (`DM-18`/`DM-19`/`DM-20`/`DM-21b`/`DM-21`); quyết định:
 [`../agent/DECISIONS.md`](../agent/DECISIONS.md). **Kế hoạch chỉ tính theo mốc, không dùng lịch/tuần/ngày.**
 **Tiến độ 2026-12-20 (`D2-395`):** **M0 ĐẠT** — baseline `KT-855`, ADR `KT-877`, threat model `KT-864`,
@@ -107,12 +107,17 @@ trạng**: CNode/object/ELF/gate không chặn; blocker duy nhất là **stack b
 còn **89 B**. **`D2-395` chọn `A2→A1`**: `KT-891` DONE (A2 khả thi; A1 phá envelope) → **`KT-892` DONE**
 (A2: stack đỉnh @160 tạm **28.312 B** ≤49.152, biên tới guard 37.224 B; 0 đổi `smp.rs`/asm/linker;
 0 byte termsrv; `product-all` 80/80, `product-smp` 56/56; T2 118/118 `@d60e0e3c` + nightly core 3/3
-`@c0ebaaa0`, inputs `58372a0efb54c6d3`) → **`KT-888` READY** (`DM-21`: profile-gated `96 → 160 [TK]`,
-giữ `product-all` 96). B/C/D/E không phải hướng chính. `.rodata` 89 B ⇒ **đóng băng `termsrv`**;
-`KT-863` DONE (leak-slope 0 B, 0 byte delta); `KT-890` DONE (tách `termsrv_qemu/`, ELF size/ABI/trang
-giữ, sha đổi do thứ tự module/line); `KT-861` DONE (Web parity 17/17; nợ Terminal run/modal → KT-888);
-`KT-889` sau `KT-888`; `KT-867` TLS ngoài ELF; `KT-865`/`KT-866b`/`KT-870`/`KT-883`/`KT-886` chờ
-`KT-888`; `KT-880` chờ `KT-889`.
+`@c0ebaaa0`, inputs `58372a0efb54c6d3`) → **`KT-888` DONE** (`DM-21`, `7e79df11`: `MAX_INIT_PAGES`
+profile-gated **160** (`profile-general`)/**96** (`product-all`); ratchet `<used>/<cap>` host-side trong
+`build_desktop.rs`; `termsrv_desktop.elf` **96/160**, 0 byte delta; đỏ-trước 97/96 `kind=Image` → 97/160
+PASS, 161 reject sạch; `product-all` 80/80, `product-smp` 56/56, `product-general` 34/34, `desktop.sh`
+15/15; T2 118/118 `@ca53c497` + nightly core 3/3 `@ca53c497`, inputs `9f86e4fc655b12ef`). B/C/D/E
+không phải hướng chính. **READY**: `KT-865`, `KT-866b`, `KT-870`, `KT-883`, `KT-886`, `KT-889`; `KT-867`
+TLS ngoài ELF; `KT-880` chờ `KT-889`; `KT-865b` chờ `KT-865`; `KT-867` chờ `KT-865b`; `KT-872` chờ
+`KT-870/871/883/886`; `KT-873` chờ `KT-872/880/884`; `KT-880b` chờ `KT-880/883/859`; `KT-874`/`KT-875`/
+`KT-876` chờ chuỗi trước. `KT-863` DONE (leak-slope 0 B, 0 byte delta); `KT-890` DONE (tách
+`termsrv_qemu/`, ELF size/ABI/trang giữ, sha đổi do thứ tự module/line); `KT-861` DONE (Web parity 17/17;
+nợ Terminal run/modal mở sau KT-888).
 
 **Mục tiêu sản phẩm:** bản dùng được cho một người dùng trên QEMU — Web + Native + Agent trên cùng cây
 ngữ nghĩa, **gõ tiếng Việt tối thiểu (ViFastKey Telex/VNI) trong Terminal/Editor/native TextField**,
@@ -138,7 +143,7 @@ v0.1 phải vừa hoàn thiện năng lực, vừa **chốt kiến trúc nền +
 3. **M2 — Tin cậy:** RNG ảnh sản phẩm (`KT-882`, DM-19); auth core + WS auth transport (`KT-865`/`KT-865b`);
    một cổng policy + audit đủ + fail-closed (`KT-866`); head/anchor/verifier (`KT-866b`); TLS edge +
    loopback (`KT-867`, **TLS ngoài ELF**); mạng RTO/retransmit (`KT-868` DONE, nợ TX-data/linger).
-   **Tiền đề trang**: `KT-891` DONE → `KT-892` DONE (`DM-21b`) → `KT-888` READY (`DM-21`); ratchet **≤ 115/160 [TK]**.
+   **Tiền đề trang**: `KT-891` DONE → `KT-892` DONE (`DM-21b`) → `KT-888` DONE (`DM-21`); ratchet **≤ 115/160 [TK]**.
 4. **M3 — App platform & Input:** app bridge user-space (`KT-869` DONE) → gateway scoped patch (`KT-870`);
    rig app CNode riêng (`KT-886`, DM-20); SDK Rust Elm-style (`KT-871`); app ngoài mẫu (`KT-872`);
    native renderer generic (`KT-883`); engine ViFastKey (`KT-885` → vendor/pin + đo ELF thật `KT-889`);

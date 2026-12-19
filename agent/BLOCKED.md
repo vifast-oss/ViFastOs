@@ -10,23 +10,26 @@
 
 `KT-848` giữ ở U6, **chưa có trong `QUEUE`** cho tới khi có phần cứng/log máy x86 K5′ (không bịa
 số đo). Trong backlog **v0.1** (`D2-387`..`D2-395`, bản **v0.1.3**), **41 task** (`KT-855..KT-892`,
-gồm `865b/866b/880b`): **25 DONE, 1 READY (`KT-888`), 0 REVIEW, 15 BLOCKED** (chi tiết trong `QUEUE.md`);
-toàn sổ **134 hàng — 117 DONE, 1 READY, 0 REVIEW, 16 BLOCKED (gồm `KT-732`)**. `KT-732` là task
+gồm `865b/866b/880b`): **26 DONE, 6 READY (`KT-865`/`KT-866b`/`KT-870`/`KT-883`/`KT-886`/`KT-889`),
+0 REVIEW, 9 BLOCKED** (chi tiết trong `QUEUE.md`);
+toàn sổ **134 hàng — 118 DONE, 6 READY, 0 REVIEW, 10 BLOCKED (gồm `KT-732`)**. `KT-732` là task
 BLOCKED tồn đọng duy nhất ngoài backlog v0.1. **M1 ĐẠT**: 8 task `KT-858/866/871/879/881/882/884/885`
 đã **DONE** (T2 @94808892 + core @38b54684 + soak @ad1de18e; inputs `1da7be5802df77dc`); **`KT-892`
 DONE** (A2; T2 118/118 `@d60e0e3c` + core 3/3 `@c0ebaaa0`, inputs `58372a0efb54c6d3`; stack @160
-28.312 B ≤49.152); `KT-861`/`KT-863`/`KT-890` DONE; `KT-887` DONE; **`KT-888` READY**.
-**Nút thắt stack boot/trần trang**: `termsrv_desktop.elf` **96/96 trang**, `.rodata` còn **89 B**;
+28.312 B ≤49.152); `KT-861`/`KT-863`/`KT-890` DONE; `KT-887` DONE; **`KT-888` DONE** (DM-21: profile-gated
+`MAX_INIT_PAGES=160/96`, ratchet `<used>/<cap>`, ELF **96/160**, 0 byte delta; T2 118/118 `@ca53c497` +
+core 3/3 `@ca53c497`, inputs `9f86e4fc655b12ef`).
+**Nút thắt stack boot/trần trang**: `termsrv_desktop.elf` **96/160 trang** (còn 64 trang; cũ 96/96);
 **`KT-887` DONE — NO-GO `DM-21` nguyên trạng** vì stack boot 64 KiB (55.696/65.536 B; +13×768 = 9.984 B
-> 9.840 B dư). **`D2-395` chọn `A2→A1`**: `KT-891` DONE (A2 khả thi; A1 phá envelope) → **`KT-892` REVIEW** (A2 code,
-`DM-21b`, A2 bỏ 13 bản sao khỏi stack boot hoặc A1 nâng stack 64→128 KiB) → **`KT-888` BLOCKED** (dep
-`KT-892`, `DM-21`, cap 160). **`KT-863` DONE** (leak-slope 0 B; 0 byte delta); `KT-890` DONE (split
-termsrv; ELF size/ABI giữ, sha do thứ tự module); `KT-861` DONE (Web parity harness; nợ Terminal
-run/modal → KT-888); `KT-865`, `KT-866b`,
-`KT-870`, `KT-883`, `KT-886` chờ `KT-888`; `KT-880` chờ `KT-889`; `KT-872` chờ `KT-870/871/883/886`;
-`KT-873` chờ `KT-872/880/884`; `KT-880b` chờ `KT-880/883/859`. U5.2 (`KT-850`/`851`/`852`) và U5.3
-(`KT-853`/`KT-854`) DONE; `DM-17`/`DM-18`/`DM-19`/`DM-21b` đóng; `DM-20` mở (KT-886 chờ KT-888);
-`DM-21` mở lại theo `D2-395` (KT-892 DONE; KT-888 READY); `KT-867` TLS ngoài ELF.
+> 9.840 B dư). **`D2-395` chọn `A2→A1`**: `KT-891` DONE (A2 khả thi; A1 phá envelope) → **`KT-892` DONE**
+(A2, `DM-21b`) → **`KT-888` DONE** (`DM-21`, cap 160/96 profile-gated). **`KT-863` DONE** (leak-slope 0 B;
+0 byte delta); `KT-890` DONE (split termsrv; ELF size/ABI giữ, sha do thứ tự module); `KT-861` DONE
+(Web parity harness; nợ Terminal run/modal → KT-888 đã DONE); **READY**: `KT-865`, `KT-866b`, `KT-870`,
+`KT-883`, `KT-886`, `KT-889`; `KT-880` chờ `KT-889`; `KT-865b` chờ `KT-865`; `KT-867` chờ `KT-865b`;
+`KT-872` chờ `KT-870/871/883/886`; `KT-873` chờ `KT-872/880/884`; `KT-880b` chờ `KT-880/883/859`;
+`KT-874` chờ `KT-865b/866b/873/880b`; `KT-875` chờ `KT-858/861/863/867/868/872/874/881/880b`; `KT-876`
+chờ `KT-875`. U5.2 (`KT-850`/`851`/`852`) và U5.3 (`KT-853`/`KT-854`) DONE; `DM-17`/`DM-18`/`DM-19`/
+`DM-21b`/`DM-21` đóng; `DM-20` mở (KT-886 READY); `KT-867` TLS ngoài ELF.
 
 ## 2. Nợ K6 còn `MỘT PHẦN` (xem [`JOURNAL/K6-EVIDENCE-CURRENT.md`](JOURNAL/K6-EVIDENCE-CURRENT.md))
 
