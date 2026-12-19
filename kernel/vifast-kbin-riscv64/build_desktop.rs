@@ -24,6 +24,13 @@ pub const KT742_WATCH: &[&str] = &[
     "../../user/uigw/src/audit_fs.rs",
     "../../user/uigw/src/files_fs.rs",
     "../../user/uigw/src/ws_guest.rs",
+    // **KT-863** — tách `lib.rs` thành module; thiếu watch ⇒ sửa module không dựng lại
+    // `termsrv_desktop.elf` (T2 đo ảnh cũ mà vẫn xanh).
+    "../../user/uigw/src/backend.rs",
+    "../../user/uigw/src/editor.rs",
+    "../../user/uigw/src/file_panel.rs",
+    "../../user/uigw/src/guest.rs",
+    "../../user/uigw/src/text.rs",
     "../../lib/vifast-net/src/ws.rs",
     "../../lib/vifast-ui-proto/src/msg.rs",
     "../../lib/vifast-gateway-core/src/lib.rs",
