@@ -25,6 +25,7 @@ path = "lib.rs"
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = [
     "cfg(rt_alloc)",
+    "cfg(rt_freelist)",
     "cfg(shell_fs)",
     "cfg(shell_net)",
     "cfg(shell_exec)",

@@ -71,7 +71,8 @@ extern crate alloc;
 pub use vifast_user_abi::dma::{DmaBuf, DmaError, DmaRegion};
 #[cfg(rt_alloc)]
 pub use vifast_user_abi::heap::{
-    heap_reset, heap_stats, BumpAlloc, HEAP_BYTES, HEAP_FRAMES, HEAP_PAGES,
+    heap_reset, heap_stats, heap_stats_detailed, BumpAlloc, HeapStats, HEAP_BYTES, HEAP_FRAMES,
+    HEAP_PAGES,
 };
 /// **KT-420d** (`D2-269` Q1) — **cửa sổ MMIO an toàn** cho driver U-mode W9: `0 unsafe` trong
 /// tệp, kiểm biên/tràn/căn lề trước mọi truy cập. API công khai đúng `MmioRegion::{new, read*,

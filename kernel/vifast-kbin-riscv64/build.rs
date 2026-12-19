@@ -71,7 +71,9 @@ const WATCH: &[&str] = &[
     "init/fpu_user.S",
     "../../user/rt/lib.rs",
     "../../user/runtime/bump.rs",
+    "../../user/runtime/freelist.rs",
     "../../user/runtime/lib.rs",
+    "../../user/runtime/page.rs",
     "../../lib/vifast-abi/src/lib.rs",
     "../../lib/vifast-abi/src/generated.rs",
     // **`KT-423i`** — codec `conchan` nay ở `vifast-plat-common`, được `con_client_user.rs`
