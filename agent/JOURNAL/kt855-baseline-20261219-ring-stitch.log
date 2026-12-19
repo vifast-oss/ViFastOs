@@ -1,0 +1,10 @@
+# kt855-ring: stitch samples=21 stitch_ms=3000 interval_ms=10 kept=632 missed=2111
+# kt855-ring: stitch oldest_ns=36005860000 newest_ns=38746502000 span_ns=2740642000 kinds=syscall:296,ipc:218,sched:118
+# kt855-ring: stitch rate head_delta=2743 guest_span_ns=2909731000 record_rate_per_s=942.699 cycle_est_per_s(head/6)=157.116 poll_gateway_est_per_s(2x_cycle)=314.233
+# kt855-ring: stitch kept kind=syscall n=296 first_ns=36011807000 last_ns=38743693000 rate_per_s=107.984
+# kt855-ring: stitch kept kind=ipc n=218 first_ns=36005860000 last_ns=38746502000 rate_per_s=79.179
+# kt855-ring: stitch kept kind=sched n=118 first_ns=36005860000 last_ns=38743715000 rate_per_s=42.734
+# kt855-ring: stitch kept syscall a=0x0 b=0x30000000 n=98 first_ns=36011807000 last_ns=38743462000 rate_per_s=35.510
+# kt855-ring: stitch kept syscall a=0x1 b=0x20000001 n=99 first_ns=36011918000 last_ns=38743570000 rate_per_s=35.876
+# kt855-ring: stitch kept syscall a=0x4 b=0x10000004 n=99 first_ns=36012039000 last_ns=38743693000 rate_per_s=35.876
+# kt855-ring: kept_cnode_delete_per_s=35.876 kept_fraction=0.230 (kept bị thiên lệch khi missed>0; KHÔNG dùng cho poll_gateway; dùng dòng stitch rate head_delta/6 ở trên)
