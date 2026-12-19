@@ -9,24 +9,24 @@
 
 Kế hoạch đầy đủ: [`v0.1-ke-hoach-20261219.md`](../agent/JOURNAL/v0.1-ke-hoach-20261219.md) (v0.1.1: §4.6 trả lời KT-869,
 §6.4 bản đồ harness/cổng). **35 task v0.1** (`KT-855..KT-886`, gồm `KT-865b/866b/880b`): **7 DONE**
-(KT-855, KT-856, KT-860, KT-864, KT-869, KT-877, KT-878), **10 READY**, **16 BLOCKED**, **2 REVIEW**;
-`KT-732` BLOCKED (tổng 17 BLOCKED). Snapshot toàn sổ: **128 hàng — 99 DONE, 10 READY, 17 BLOCKED,
-2 REVIEW**. **M0 ĐẠT** (`D2-393`): baseline KT-855 (ảnh `product-desktop`, Local native), ADR KT-877,
+(KT-855, KT-856, KT-860, KT-864, KT-869, KT-877, KT-878), **8 READY**, **16 BLOCKED**, **4 REVIEW**;
+`KT-732` BLOCKED (tổng 17 BLOCKED). Snapshot toàn sổ: **128 hàng — 99 DONE, 8 READY, 17 BLOCKED,
+4 REVIEW**. **M0 ĐẠT** (`D2-393`): baseline KT-855 (ảnh `product-desktop`, Local native), ADR KT-877,
 threat model KT-864, bridge design KT-869 (user-space), spike ViFastKey KT-878 (stock không lắp —
 hướng A). Kế hoạch tính theo **mốc** M0–M5, không lịch/tuần; cột Ngân sách chỉ là trần ≤3 h/task.
 `KT-882` RNG (DM-19) chặn `KT-865`/`KT-866b`; `KT-883` native renderer + `KT-886` rig app (DM-20)
 mở đường `KT-872`; `KT-884` Processes chặn `KT-861`/`KT-873`; `KT-885` engine ViFastKey (hướng A) +
 `KT-863` mở `KT-880`; `KT-879` READY (user-space protocol, 0 spec); `KT-871` READY (`KT-869` DONE).
 `KT-862`/`KT-868` REVIEW phải đóng (T2 sạch hoặc revert) trước khi mở `KT-863`/việc sau; `KT-857`
-(DM-18b) và `KT-859` đang READY; lead điều phối theo mốc.
+(DM-18b) và `KT-859` đã merge, đang REVIEW chờ T2; lead điều phối theo mốc.
 
 | ID | Task | Phụ thuộc | Ngân sách | Trạng thái | Tiêu chí xong (DoD) |
 |---|---|---|---|---|---|
 | KT-855 | **P0** **v0.1-0**: baseline đo idle CPU/poll, heap, latency, boot, T2; chốt ảnh tham chiếu (`product-desktop` mặc định) và Local seat | — | 2 h | DONE | DONE 2026-12-19: baseline 40b6417b (ảnh product-desktop `inputs=774a1aface41ebd9`, boot ready 1312 ms, heap ready 11616/65536, idle 76.3% trung bình 3×10 s, poll ≈314/s là ước lượng ring, latency p50/p95 137/237 ms trên host tải 6–7); chốt ảnh `product-desktop` + Local seat = native desktop (serial không phải Local); 0 đổi code sản phẩm; harness `test/boot/kt855-baseline.sh`; chưa có T2 xanh cho mã này |
 | KT-856 | **P0** **v0.1-1 (`DM-18a`)**: ABI `RecvTimeout` (16), `WaitTimeout` (17, chỉ khi test chứng minh cần), `Timeout` 16 sẵn có; spec + ABI fixtures đỏ-trước | — | 2 h | DONE | DONE 2026-12-19: `APPROVED 2026-12-19 Agent 0`; mở 16 `RecvTimeout`, **không mở 17** vì chưa có test đỏ-trước; `spec/abi.toml` + generated + `docs/abi.md` + `check_abi` 44/44 + fixtures 5/5 + gen-check PASS; code sinh/golden xanh; check PASS 225003 ms; không đổi nghĩa syscall cũ/kernel (chỉ fixture init_user.S & plat tests đổi số ngoài dải); hướng WaitTimeout ghi trong spec |
-| KT-857 | **P0** **v0.1-2 (`DM-18b`)**: deadline per TCB, timer 100 Hz, idle `wfi`/`hlt`, IPI wake SMP; message thắng deadline | KT-856 | 3 h | READY | Host test deadline/race/Exit xoá deadline; QEMU 3 arch không mất wake, không rò reply; test đỏ-trước; T2 theo phạm vi |
+| KT-857 | **P0** **v0.1-2 (`DM-18b`)**: deadline per TCB, timer 100 Hz, idle `wfi`/`hlt`, IPI wake SMP; message thắng deadline | KT-856 | 3 h | REVIEW | Code đã merge (`2b69ebf4`); core 327/327 (7 ca mới), façade/sim xanh, 3 arch compile; chưa QEMU 3 arch/SMP idle-wake (nợ có tên); chờ T2 sạch để chốt; không đổi `spec/`/17 |
 | KT-858 | **P0** **v0.1-3 (`DM-18c`)**: termsrv/shell dùng timeout, bỏ poll; harness idle đo lại; chốt DM-18 | KT-857 | 3 h | BLOCKED | `poll_gateway`≈0, CPU idle giảm rõ rệt theo baseline; hồi quy lease/sync/editor/ws; T2 118/118 + nightly core + soak; ghi STATE/NOW |
-| KT-859 | **P1** **v0.1-4**: đường sản phẩm guest-direct: ảnh tham chiếu, launcher Web nối guest WS, host chỉ static; giữ loopback | KT-855, KT-877 | 3 h | READY | Web WS nối guest trực tiếp qua hostfwd; host không giữ state/relay; test 2 tab + reconnect; không còn phụ thuộc hub ở đường chính |
+| KT-859 | **P1** **v0.1-4**: đường sản phẩm guest-direct: ảnh tham chiếu, launcher Web nối guest WS, host chỉ static; giữ loopback | KT-855, KT-877 | 3 h | REVIEW | Code đã merge (`c68ffb94`); QEMU `guest-ws-direct` 12/12 + E2E `guest-direct-web` 8/8; host tool tests/static_host xanh; chờ T2 hồi quy; còn ngoại lệ `?role=` tạm cho KT-865b |
 | KT-860 | **P1** **v0.1-5**: generic Web renderer theo Role/Action; bỏ hard-code tên panel; giữ hành vi hiện có | — | 3 h | DONE | DONE 2026-12-19 (`D2-391`): renderer vẽ mọi Window/List/Button/TextField/Label; `web_app` 2 + `hub` 26 passed; Files/Processes/Terminal/Confirm vẫn dùng được; golden tree; xem `JOURNAL/kt860-web-generic-20261219.md` |
 | KT-861 | **P1** **v0.1-6**: Web parity E2E qua guest-direct: Files/Processes/Terminal/Confirm, 2 client sync/reconnect | KT-859, KT-860, KT-884 | 2 h | BLOCKED | Harness/log xanh, không host relay; Files/Processes thật; 2 client thấy cùng cây; reconnect nhận delta |
 | KT-862 | **P1** **v0.1-7**: allocator free-list thu hồi/tái dùng cho heap desktop 64 KiB (vượt spike); test host + T2; đo guest/leak-slope chuyển `KT-863` | — | 3 h | REVIEW | Code đã merge; host 76/79; T2 desktop liên quan xanh; T2 toàn cục còn T-INFRA `product-smp`/`product-all` — xem `JOURNAL/kt862-...` + `kt862-t2-flake-...log`; **phải đóng REVIEW (DONE hoặc revert) trước khi mở `KT-863`** |
