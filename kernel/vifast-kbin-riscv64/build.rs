@@ -24,6 +24,7 @@ use vifast_kbuild::identity;
 use vifast_kbuild::user::{self, Build, Link, Program, Rlib, Set};
 mod build_desktop;
 mod build_fsbridge;
+mod build_rng;
 
 /// Target của ảnh này (một chỗ duy nhất — trước KT-404 chuỗi này lặp 6 lần trong tệp).
 const TARGET: &str = "riscv64gc-unknown-none-elf";
@@ -935,104 +936,8 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
     build_desktop::build_if_desktop(dir, &init_ld, &programs_dir);
     // **`KT-741`** — `fsbridge.elf` (ô 11, ảnh `fs-bridge`/`fsbridge-slot-red`): module riêng.
     build_fsbridge::build_if_fsbridge(dir, &init_ld, &programs_dir);
-    // **`KT-423j`** — entropy U-mode (`rng_qemu` + `vifast-rt`, chuỗi một lượt theo phụ thuộc).
-    if cargo::feature("PRODUCT_RNG") {
-        let rt_alloc = [
-            "--cfg",
-            "rt_alloc",
-            "--check-cfg=cfg(rt_alloc)",
-            "--check-cfg=cfg(test)",
-        ];
-        let virtio_u_cfgs = [
-            "--cfg",
-            "rt_alloc",
-            "--check-cfg=cfg(rt_alloc)",
-            "--check-cfg=cfg(feature, values(\"fake\"))",
-            "--check-cfg=cfg(test)",
-        ];
-        let mmio_cfgs = [
-            "--cfg",
-            "rt_alloc",
-            "--cfg",
-            "feature=\"mmio\"",
-            "--check-cfg=cfg(rt_alloc)",
-            "--check-cfg=cfg(feature, values(\"mmio\"))",
-            "--check-cfg=cfg(test)",
-        ];
-        // Ảnh chia **64 slot mapping** của VM (`MAX_MAPPINGS`) với shell ⇒ cùng lý do
-        // `KT-421c`/`KT-422c`: `-C opt-level=z` + `panic=abort` + `strip` chỉ đổi **kích thước**.
-        let small = [
-            "-C",
-            "opt-level=z",
-            "-C",
-            "codegen-units=1",
-            "-C",
-            "panic=abort",
-        ];
-        let rt_alloc_small: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();
-        let virtio_u_small: Vec<&str> = virtio_u_cfgs.iter().chain(small.iter()).copied().collect();
-        let mmio_small: Vec<&str> = mmio_cfgs.iter().chain(small.iter()).copied().collect();
-        let empty_small: Vec<&str> = small.to_vec();
-        let rng_libs = user::rlibs(
-            dir,
-            TARGET,
-            &[
-                Rlib::new("vifast_user_abi", "../../user/runtime/lib.rs", &[])
-                    .with(&rt_alloc_small),
-                Rlib::new("vifast_abi", "../../lib/vifast-abi/src/lib.rs", &[]).with(&empty_small),
-                Rlib::new("vifast_idl", "../../lib/vifast-idl/src/lib.rs", &[]).with(&empty_small),
-                Rlib::new("vifast_virtio", "../../lib/vifast-virtio/src/lib.rs", &[])
-                    .with(&empty_small),
-                Rlib::new(
-                    "vifast_virtio_u",
-                    "../../user/virtio-u/src/lib.rs",
-                    &[("vifast_user_abi", 0), ("vifast_virtio", 3)],
-                )
-                .with(&virtio_u_small),
-                Rlib::new(
-                    "vifast_pcidrv",
-                    "../../user/pcidrv/lib.rs",
-                    &[
-                        ("vifast_user_abi", 0),
-                        ("vifast_abi", 1),
-                        ("vifast_virtio", 3),
-                    ],
-                )
-                .with(&mmio_small),
-                Rlib::new(
-                    "vifast_rngsrv",
-                    "../../user/rngsrv/src/lib.rs",
-                    &[
-                        ("vifast_user_abi", 0),
-                        ("vifast_abi", 1),
-                        ("vifast_idl", 2),
-                        ("vifast_virtio", 3),
-                        ("vifast_virtio_u", 4),
-                        ("vifast_pcidrv", 5),
-                    ],
-                )
-                .with(&rt_alloc_small),
-                Rlib::new(
-                    "vifast_rt",
-                    "../../user/rt/lib.rs",
-                    &[("vifast_user_abi", 0)],
-                )
-                .with(&rt_alloc_small),
-            ],
-        );
-        let rng_set = [
-            ("vifast_user_abi", rng_libs[0].as_path()),
-            ("vifast_abi", rng_libs[1].as_path()),
-            ("vifast_idl", rng_libs[2].as_path()),
-            ("vifast_pcidrv", rng_libs[5].as_path()),
-            ("vifast_rngsrv", rng_libs[6].as_path()),
-            ("vifast_rt", rng_libs[7].as_path()),
-        ];
-        let rng_sets: [&[(&str, &Path)]; 1] = [&rng_set];
-        let rng_small: Vec<&str> = rt_alloc.iter().chain(small.iter()).copied().collect();
-        let rng = [Program::new("rng_qemu.rs", "rng_qemu.elf", 0).with(&rng_small)];
-        user::build(&spec(dir, &init_ld, &programs_dir, &rng_sets, &rng, &[]));
-    }
+    // **`KT-423j`** — entropy U-mode (`rng_qemu` + `vifast-rt`): module riêng giữ trần R1 (`KT-882`).
+    build_rng::build_if_rng(dir, &init_ld, &programs_dir);
     // **`KT-423j`** (`D2-271` cutover #3) — **bàn phím U-mode**: `input_qemu` chạy **driver
     // `virtio-keyboard` hoàn toàn ở U-mode (hai virtqueue `event`/`status`)** trên ảnh sản phẩm. Kernel chỉ còn **gán BAR**
     // (`proc_rng::open`) + **cấp cap boot** (`proc_rng::build`) + **chuyển lượt** (`proc_rt`);
