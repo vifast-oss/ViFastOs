@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # **G7** — số ca **thật** của `--selftest`, chốt fail-closed: `len(cases)` lệch hằng này ⇒ ĐỎ
 # (trước đây số ca chỉ tự khai trong comment/commit, xoá 3 ca F3 vẫn in "23/23 … đúng"). Thêm/bớt
 # ca là việc **có chủ ý** ⇒ sửa hằng cùng lúc; **không** nới hằng để cổng qua.
-SELFTEST_CASES_EXPECTED = 40
+SELFTEST_CASES_EXPECTED = 44
 
 SYSCALLS = {
     0: "Call",
@@ -41,6 +41,7 @@ SYSCALLS = {
     13: "DebugHalt",
     14: "Exit",
     15: "DebugGetInfo",
+    16: "RecvTimeout",
 }
 
 ERRORS = [
@@ -611,6 +612,32 @@ def selftest() -> int:
         "pci_mmio = { value = 40,",
         ".self].pci_mmio",
     )
+    # **D2-389/KT-856** — mở 16 `RecvTimeout` từ dải reserved và canh **chiều ngược**:
+    # thiếu 16, đổi 16 thành 17 `WaitTimeout`, đổi chữ ký 16, hoặc reserved lùi về 16 đều ĐỎ.
+    mutate(
+        "âm: bỏ syscall 16 RecvTimeout ⇒ đỏ (D2-389/KT-856)",
+        '16 = { name = "RecvTimeout"',
+        '# 16 = { name = "RecvTimeout"',
+        "syscall phải là 0..16",
+    )
+    mutate(
+        "âm: syscall 16 đổi thành WaitTimeout ⇒ đỏ (D2-389: 17 chưa mở)",
+        '16 = { name = "RecvTimeout"',
+        '16 = { name = "WaitTimeout"',
+        "syscall 16 phải tên RecvTimeout",
+    )
+    mutate(
+        "âm: RecvTimeout đổi chữ ký args ⇒ đỏ (D2-389/KT-856)",
+        'args = "cap, reply_cptr?, timeout_ns"',
+        'args = "cap, reply_cptr?"',
+        "RecvTimeout.args",
+    )
+    mutate(
+        "âm: [syscall_reserved] lùi về 16 khi 16 đã cấp ⇒ đỏ (D2-389)",
+        "[syscall_reserved]\nfrom = 17",
+        "[syscall_reserved]\nfrom = 16",
+        "dải reserved phải 17..31",
+    )
 
     # --- **KT-417 hardening**: case âm cho F2a/F2b/F5 -----------------------------
     # F2a — `gen.py` phải **TỪ CHỐI** khoá lạ trong `[boot_caps*]`; trước bản vá nó bỏ im
@@ -983,16 +1010,33 @@ def main():
     for key in ("wire_syscalls", "message_layout", "error_table", "object_layout"):
         check(frozen.get(key) is True, f"frozen.{key} phải true (5 thứ đóng băng, D2-15)")
 
-    # --- syscall 0..15, dải 16..31 reserved ---------------------------
+    # --- syscall 0..16 (D2-389 mở 16 RecvTimeout), dải 17..31 reserved ---------------------------
     sc = {int(k): v for k, v in doc.get("syscall", {}).items()}
-    check(set(sc.keys()) == set(SYSCALLS.keys()), f"syscall phải là 0..15, đang có {sorted(sc)}")
+    check(set(sc.keys()) == set(SYSCALLS.keys()), f"syscall phải là 0..16, đang có {sorted(sc)}")
     for num, name in SYSCALLS.items():
         got = sc.get(num, {})
         got_name = got.get("name") if isinstance(got, dict) else got
         check(str(got_name) == name, f"syscall {num} phải tên {name}, đang {got_name!r}")
     res = doc.get("syscall_reserved", {})
-    check(res.get("from") == 16 and res.get("to") == 31,
-          "dải reserved phải 16..31 (15 đã cấp cho DebugGetInfo, D2-29)")
+    check(res.get("from") == 17 and res.get("to") == 31,
+          "dải reserved phải 17..31 (16 đã cấp cho RecvTimeout, D2-389)")
+    # **D2-389/KT-856** — RecvTimeout có chữ ký riêng (3 tham số; timeout ở thanh ghi thứ ba)
+    # và **không** được đổi chữ ký Recv (3)/WaitAddr (9) cũ; 17 `WaitTimeout` chưa mở.
+    rt = sc.get(16) if isinstance(sc.get(16), dict) else {}
+    check(rt.get("args") == "cap, reply_cptr?, timeout_ns",
+          "syscall 16 RecvTimeout.args phải 'cap, reply_cptr?, timeout_ns' (D2-389/KT-856), "
+          f"đang {rt.get('args')!r}")
+    check(rt.get("ret") == "error, value, MessageInfo, MR*, cap*",
+          "syscall 16 RecvTimeout.ret phải đúng khuôn Recv (D2-389/KT-856), "
+          f"đang {rt.get('ret')!r}")
+    for num, want_args, what in (
+        (3, "cap, reply_cptr?", "Recv"),
+        (9, "mrs: addr, expected", "WaitAddr"),
+    ):
+        old = sc.get(num) if isinstance(sc.get(num), dict) else {}
+        check(old.get("args") == want_args,
+              f"syscall {num} {what}.args phải giữ nguyên {want_args!r} "
+              f"(D2-389: không đổi Recv/Wait cũ), đang {old.get('args')!r}")
 
     # --- 19 mã lỗi ----------------------------------------------------
     err = doc.get("error", {})
@@ -1574,6 +1618,15 @@ def main():
     # Nguồn thứ hai (cùng pipeline): `vifast-gen` phải sinh hằng cho **cả ba** arch đã mở.
     if generated.exists():
         text = generated.read_text(encoding="utf-8")
+        check("pub const SYSCALL_COUNT: usize = 17;" in text,
+              "generated.rs: SYSCALL_COUNT phải = 17 (D2-389 mở 16 RecvTimeout)")
+        check("pub const SYS_RECV_TIMEOUT: u64 = 16;" in text,
+              "generated.rs: thiếu SYS_RECV_TIMEOUT = 16 (D2-389/KT-856)")
+        check('    ("RecvTimeout", 16),' in text,
+              'generated.rs: SYSCALLS phải có ("RecvTimeout", 16) (D2-389/KT-856)')
+        check("SYS_WAIT_TIMEOUT" not in text,
+              "generated.rs: WaitTimeout (17) chưa mở — chỉ merge khi test đỏ-trước chứng minh cần "
+              "(D2-389)")
         check('CALLING_ARCHES: [&str; 3] = ["aarch64", "riscv64", "x86_64"]' in text,
               "generated.rs: CALLING_ARCHES phải có đủ aarch64/riscv64/x86_64")
         for const, want in (

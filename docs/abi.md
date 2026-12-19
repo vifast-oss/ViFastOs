@@ -4,7 +4,7 @@
 SINH TỰ ĐỘNG bởi `tools/vifast-gen` từ `spec/abi.toml` — **đừng sửa tay** (`gen-check` sẽ bắt).
 `status = 'APPROVED'` · `abi_version = 1`
 
-## Syscall (0..15)
+## Syscall (0..16)
 
 | # | Tên | Tham số | Trả |
 |---|---|---|---|
@@ -24,6 +24,7 @@ SINH TỰ ĐỘNG bởi `tools/vifast-gen` từ `spec/abi.toml` — **đừng s�
 | 13 | `DebugHalt` | code | không trả |
 | 14 | `Exit` | code | không trả |
 | 15 | `DebugGetInfo` |  | error, abi_version, min_compat, features, num_harts |
+| 16 | `RecvTimeout` | cap, reply_cptr?, timeout_ns | error, value, MessageInfo, MR*, cap* |
 
 ## Mã lỗi (1..19)
 

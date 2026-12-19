@@ -975,7 +975,8 @@ fn core_d2_83_vm_reserved_not_supported() {
 #[test]
 fn core_hang_so_spec_va_dau_chan_tinh() {
     // D2-11: hằng đọc từ crate sinh (`vifast-abi`), không hardcode.
-    assert_eq!(kc::spec::SYSCALL_COUNT, 16);
+    // **D2-389/KT-856**: mở 16 `RecvTimeout` từ dải reserved ⇒ bảng syscall 0..16 (17 mục).
+    assert_eq!(kc::spec::SYSCALL_COUNT, 17);
     assert_eq!(kc::spec::ERROR_COUNT, 19);
     assert_eq!(kc::SLOT_BYTES, 48);
     assert_eq!(kc::CNODE_BASE_BYTES, 64);

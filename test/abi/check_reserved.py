@@ -118,8 +118,10 @@ def selftest() -> int:
     )
     mutate(
         "âm: object_reserved 17..31 → 18..31",
-        "from = 17\nto = 31",
-        "from = 18\nto = 31",
+        # **D2-389/KT-856**: `[syscall_reserved]` cũng `from = 17` ⇒ phải ghim đúng bảng
+        # `[object_reserved]`, không để `replace(..., 1)` đột biến nhầm bảng syscall.
+        "[object_reserved]\nfrom = 17\nto = 31",
+        "[object_reserved]\nfrom = 18\nto = 31",
         "object_reserved phải 17..31",
     )
 
