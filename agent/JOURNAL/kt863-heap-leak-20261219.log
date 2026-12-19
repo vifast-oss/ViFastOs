@@ -1,0 +1,51 @@
+# kt863: elf bytes=287240 sha256_16=80e5378b153262e1 pt_load_pages=88 path=/Users/mps/dvchd/wt-kt863-app/target-task/kt863/riscv64gc-unknown-none-elf/release/build/vifast-kbin-riscv64/d09d97dbe729a77f/out/termsrv_desktop.elf
+TAP version 13
+ok 1 boot: desktop gpu+input mở, shell sẵn sàng, ready heap=11824/65536 < 57344/65536
+# kt863-driver: ready=11824/65536
+# sample h01 heap=13792/65536 seq=14 audit=0
+# sample h02 heap=13792/65536 seq=15 audit=0
+# sample h03 heap=13792/65536 seq=16 audit=0
+# sample h04 heap=13792/65536 seq=18 audit=0
+# sample h05 heap=13792/65536 seq=19 audit=0
+# sample h06 heap=13792/65536 seq=21 audit=0
+# sample h07 heap=13792/65536 seq=22 audit=0
+# sample h08 heap=13792/65536 seq=24 audit=0
+# sample h09 heap=13792/65536 seq=26 audit=0
+# sample h10 heap=13792/65536 seq=27 audit=0
+# sample h11 heap=13792/65536 seq=30 audit=0
+# sample h12 heap=13792/65536 seq=31 audit=0
+# sample h13 heap=13792/65536 seq=32 audit=0
+# sample h14 heap=13792/65536 seq=34 audit=0
+# sample h15 heap=13792/65536 seq=36 audit=0
+# sample h16 heap=13792/65536 seq=38 audit=0
+# sample h17 heap=13792/65536 seq=40 audit=0
+# sample h18 heap=13792/65536 seq=43 audit=0
+# sample h19 heap=13792/65536 seq=44 audit=0
+# sample h20 heap=13792/65536 seq=46 audit=0
+# sample h21 heap=13792/65536 seq=48 audit=0
+# sample h22 heap=13792/65536 seq=49 audit=0
+# sample h23 heap=13792/65536 seq=51 audit=0
+# sample h24 heap=13792/65536 seq=53 audit=0
+# sample h25 heap=13792/65536 seq=54 audit=0
+# sample h26 heap=13792/65536 seq=55 audit=0
+# sample h27 heap=13792/65536 seq=56 audit=0
+# sample h28 heap=13792/65536 seq=57 audit=0
+# sample h29 heap=13792/65536 seq=58 audit=0
+# sample h30 heap=13792/65536 seq=61 audit=0
+# sample h31 heap=13792/65536 seq=63 audit=0
+# sample h32 heap=13792/65536 seq=64 audit=0
+# sample h33 heap=13792/65536 seq=67 audit=0
+# sample h34 heap=13792/65536 seq=69 audit=0
+# sample h35 heap=13792/65536 seq=70 audit=0
+# sample h36 heap=13792/65536 seq=71 audit=0
+# sample h37 heap=13792/65536 seq=73 audit=0
+# sample h38 heap=13792/65536 seq=76 audit=0
+# sample h39 heap=13792/65536 seq=78 audit=0
+# sample h40 heap=13792/65536 seq=79 audit=0
+ok 2 stress: 40 chu kỳ echo (warm-up 3), QEMU sống=1, 0 alloc fail/panic
+# kt863: summary ready_used=11824 cap=65536 warmup=3 cycles=40 first=13792 last=13792 min=13792 max=13792 delta=0 slope_b_per_cycle=0.00 peak_all=13792 headroom=51744 headroom_pct=78.96 seq_first=14 seq_last=79 audit_first=0 audit_last=0
+ok 3 leak-slope: 40 chu kỳ, heap 13792 -> 13792, delta=0 B, slope=0.00 B/chu kỳ
+ok 4 headroom: peak 13792/65536 B, headroom=51744 B (78.96%) ≥ 8192 B
+ok 5 activity: seq tăng 14 -> 79 (mỗi chu kỳ có Upsert thật)
+1..5
+# kt863-heap-leak.sh: 5/5 ca xanh — serial: /tmp/kt863-heap-leak-full/serial.log

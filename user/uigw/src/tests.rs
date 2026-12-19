@@ -7,4 +7,5 @@ mod backend;
 mod desktop;
 mod editor;
 mod files_watch;
+mod long_lived;
 mod proc_panel;
