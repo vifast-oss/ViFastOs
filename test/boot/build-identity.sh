@@ -75,12 +75,26 @@ vbrev_image_identity() {
 # vbrev_kernel_inputs_calc <root> — **DM-08 (lát song song, `KT-752`)**: hash con "kernel=" tính từ
 # **tập con** của chính danh sách `inputs=` hiện hành (giao với bao đóng kernel trong `scope.sh`),
 # với tiền tố thuật toán riêng `kt-kernel-sub-v1` để không bao giờ trùng `inputs=` tình cờ.
-# Mục đích: đổi riêng crate UI (`lib/vifast-ui-proto`, `lib/vifast-gateway-core`, `user/uigw`,
-# `user/programs`) thì `inputs=` đổi nhưng `kernel=` đứng yên ⇒ tái dùng nightly bằng máy quyết được.
+# Mục đích: đổi riêng crate UI (`lib/vifast-ui-proto`, `lib/vifast-gateway-core`, `lib/vifast-ui-elm`,
+# `user/uigw`, `user/programs`) thì `inputs=` đổi nhưng `kernel=` đứng yên ⇒ tái dùng nightly bằng máy quyết được.
 # Luật cứng: hàm này **không** tham gia định nghĩa dấu vân tay (không sửa `build-rev.sh`, không tăng
 # `VBREV_ALGO`) — chỉ là dữ kiện đi kèm ở `# measure-key:`/`scope`. Thay `inputs=` hẳn bằng
 # `kernel=`/`image=` là quyết định của Agent 0 (sửa câu chữ AGENTS §6.3), không nằm trong lát này.
 # Đặt: VBREV_KERNEL_SHORT (16 hex đầu) hoặc rỗng + VBREV_KERNEL_ERROR khi fail-closed.
+# vbrev_kernel_input_line <đường-dẫn> — 0 nếu tệp thuộc **tập con kernel** của `kernel=` (giao của
+# vũ trụ `inputs=` với bao đóng kernel, khớp `scope_is_kernel_closure`), 1 nếu bị loại (ba crate UI
+# Headless UI Gateway, `user/uigw`, `user/programs`, ...). Tách thành hàm để selftest (l7b) khóa
+# được danh sách loại trừ mà không cần dựng cây git tạm.
+vbrev_kernel_input_line() {
+    case "$1" in
+        lib/vifast-ui-proto/* | lib/vifast-gateway-core/* | lib/vifast-ui-elm/*) return 1 ;;
+        kernel/* | lib/* | user/runtime/* | user/rt/* | Cargo.toml | Cargo.lock | \
+            rust-toolchain.toml | kernel/rust-toolchain.toml | tools/repro-build.sh | tools/rustc-canon.rs)
+            return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 vbrev_kernel_inputs_calc() {
     local root="${1:-}" list="" tmp="" oids="" full="" line=""
     VBREV_KERNEL_SHORT=""
@@ -111,13 +125,9 @@ vbrev_kernel_inputs_calc() {
         # Tập con kernel: đúng bao đóng của `scope_is_kernel_closure`, **giao** với vũ trụ inputs=
         # (sim/spec/boot/deny.toml/tools/l1-tier không nằm trong vũ trụ này — lỗ hổng có từ trước
         # của cả `inputs=`, ghi rõ ở DEMAND DM-08, không âm thầm mở rộng định nghĩa ở đây).
-        case "$line" in
-            lib/vifast-ui-proto/* | lib/vifast-gateway-core/*) ;;
-            kernel/* | lib/* | user/runtime/* | user/rt/* | Cargo.toml | Cargo.lock | \
-                rust-toolchain.toml | kernel/rust-toolchain.toml | tools/repro-build.sh | tools/rustc-canon.rs)
-                printf '%s\n' "$line" >>"$tmp"
-                ;;
-        esac
+        if vbrev_kernel_input_line "$line"; then
+            printf '%s\n' "$line" >>"$tmp"
+        fi
     done <<EOF
 $list
 EOF
@@ -282,9 +292,25 @@ vbi_selftest() {
 
     # (l7) **DM-08 lát song song (`KT-752`)** — hash con `kernel=`:
     #   (a) tính được trên cây thật, đúng 16 hex, và **khác** `inputs=` (tiền tố thuật toán riêng);
-    #   (b) danh sách con loại đúng hai crate UI + `user/uigw` `user/programs` (đổi ở đó ⇒ kernel= đứng yên);
+    #   (b) danh sách con loại đúng ba crate UI + `user/uigw` `user/programs` (đổi ở đó ⇒ kernel= đứng yên);
     #   (c) có đường `kernel/` trong danh sách con (đổi ở đó ⇒ kernel= phải đổi — vế âm đo ở measure-key fixture).
     #   Thiếu hàm này (trước `KT-752`) ca đỏ vì `vbrev_kernel_inputs_calc` chưa tồn tại.
+    #   (b) kiểm bằng hàm con: ba crate UI bị loại, đường `kernel/`/`lib/` khác vẫn nằm trong kernel=.
+    if vbrev_kernel_input_line "lib/vifast-ui-elm/src/diff.rs" ||
+        vbrev_kernel_input_line "lib/vifast-ui-elm/tests/diff_identity.rs"; then
+        echo "# build-identity-selftest (l7b) FAIL: lib/vifast-ui-elm bị tính vào kernel= — danh sách loại trừ thiếu"
+        lbad=1
+    fi
+    if vbrev_kernel_input_line "lib/vifast-ui-proto/src/msg.rs" ||
+        vbrev_kernel_input_line "lib/vifast-gateway-core/src/gateway.rs"; then
+        echo "# build-identity-selftest (l7b) FAIL: crate UI cũ bị tính vào kernel= — danh sách loại trừ hỏng"
+        lbad=1
+    fi
+    if ! vbrev_kernel_input_line "kernel/vifast-core/src/lib.rs" ||
+        ! vbrev_kernel_input_line "lib/vifast-ui-elm-other/src/lib.rs"; then
+        echo "# build-identity-selftest (l7b) FAIL: đường kernel/ hoặc lib/ khác không nằm trong kernel="
+        lbad=1
+    fi
     if ! vbrev_kernel_inputs_calc "$l6root" >/dev/null 2>&1; then
         echo "# build-identity-selftest (l7a) FAIL: không tính được kernel= trên cây thật (${VBREV_KERNEL_ERROR:-?})"
         lbad=1
