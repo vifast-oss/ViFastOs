@@ -206,3 +206,32 @@
      18/19 ca xanh rồi dừng ca stress kéo dài (không tính Miri full); nightly --core/--soak chưa chạy
      lại cho mã này. Journal: `kt860-web-generic-20261219.md`,
      `kt862-allocator-freelist-20261219.md`, `kt862-t2-flake-20261219.log`.
+
+- **D2-392 (2026-12-19 — Agent 0/Lead, duyệt ADR/baseline/threat model v0.1; các hướng auth/audit)**:
+  1. **KT-877 ADR**: duyệt làm định hướng v0.1: một thẩm quyền trong guest (cây/seq/lease/policy/audit/IME);
+     app ngoài = process riêng, `AppBackend` in-process chỉ cho hệ thống; Web guest-direct qua hostfwd,
+     host static-only ở đường sản phẩm; Local seat chỉ native; input raw-key/IME thuộc guest; ViFastKey
+     dùng `vfk-core`+`vi-syllable` no_std. Các câu hỏi KT-869/881 còn lại giao task tương ứng; không tự
+     đổi `spec/`/kernel khi chưa duyệt riêng.
+  2. **KT-855 baseline**: chốt ảnh tham chiếu `product-desktop`; Local seat = native desktop (serial
+     không phải Local). Số baseline trên host tải 6–7 (`boot ready` 1312 ms, heap ready 11616/65536,
+     idle CPU trung bình 3×10 s = 76.3%, poll ≈314/s là ước lượng ring, latency p50/p95 137/237 ms) chỉ
+     là baseline có caveat, không phải KPI; chưa có T2 xanh cho HEAD. KPI phải đo lại máy rảnh.
+  3. **KT-864 threat model/auth design**: chấp nhận các quyết định D-02..D-14 của tài liệu
+     `kt864-threat-model-20261219.md` (token header/subprotocol, ephemeral theo boot, bỏ `?role=`, Local
+     native/internal, fail-closed audit, marker/anchor/verifier có giới hạn, Confirm huỷ khi rời/thu hồi,
+     audit đầy đủ, bảo vệ `/audit.log`, không thêm `Actor::App` v0.1, default-deny/bỏ hard-code
+     `Remote(2)`, reserve/remove `Agent(1)`, tối thiểu hoá summary). **D-01 RNG**: chọn hướng **A**
+     (`virtio-rng` + `rngsrv` cho ảnh sản phẩm) làm hướng ưu tiên; chưa chốt triển khai vì ảnh desktop
+     hiện 6/6 `Untyped`/trần trang (phải có DM/T2 và đo lại); **không merge token auth thật (KT-865) cho
+     tới khi RNG guest được kiểm**. Nếu A không khả thi trong trần, trình Agent 0 chọn B/C.
+  4. **KT-878 spike**: stock ViFastKey **không lắp** (+≈47 trang, heap ≥112 KiB); hướng ưu tiên cho
+     KT-880 là **A** sửa upstream no_std gọn rồi đo lại; giữ 0 dependency sản phẩm; chưa mở implement
+     cho tới khi KT-879/KT-863 có kết quả và có quyết định pin nguồn.
+  5. **Trạng thái hiện tại**: `KT-856`, `KT-860`, `KT-877`, `KT-855`, `KT-864`, `KT-878` DONE;
+     `KT-862` REVIEW (T2 chưa xanh; đã cô lập target product-all, chờ T2 sạch); `KT-868` REVIEW (code/
+     host test xanh, chờ QEMU/T2; không có TX-data RTO/linger); `KT-863` BLOCKED (đã merge split module
+     uigw, còn chờ KT-862); `KT-857`, `KT-859`, `KT-865`, `KT-866`, `KT-869` READY (KT-865 chờ RNG).
+     Hàng đợi 120: **98 DONE, 5 READY, 15 BLOCKED, 2 REVIEW**.
+  6. **Bằng chứng đợt**: `check` PASS sau merges ABI/uigw/net (203595 ms); direct product-all target
+     riêng 80/80; KT-865/866 chưa code; T2 sẽ chạy lại trên cây sạch khi không còn subagent.
