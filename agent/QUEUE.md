@@ -11,13 +11,15 @@ Kế hoạch đầy đủ: [`v0.1-ke-hoach-20261219.md`](../agent/JOURNAL/v0.1-k
 trần trang/DM-21, §4.6 trả lời KT-869, §6.4 bản đồ harness/cổng). **39 task v0.1** (`KT-855..KT-890`, gồm
 `KT-865b/866b/880b`): **11 DONE** (KT-855, KT-856, KT-857, KT-859, KT-860, KT-862, KT-864, KT-868, KT-869,
 KT-877, KT-878), **3 READY** (KT-863, KT-887, KT-890), **8 REVIEW** (KT-858, KT-866, KT-871, KT-879, KT-881,
-KT-882, KT-884, KT-885 — code đã merge, chờ T2 Đợt 0), **17 BLOCKED**; `KT-732` BLOCKED (tổng 18 BLOCKED).
+KT-882, KT-884, KT-885 — code đã merge, **T2 Đợt 0 xanh @94808892, chờ nightly core+soak**), **17 BLOCKED**; `KT-732` BLOCKED (tổng 18 BLOCKED).
 Snapshot toàn sổ: **132 hàng — 103 DONE, 3 READY, 8 REVIEW, 18 BLOCKED**.
 
-**T2 118/118 PASS gần nhất** `@fd8d4014` (cây sạch; xem `kt862-t2-pass-20261219.md`): đóng `KT-857`,
-`KT-859`, `KT-862`, `KT-868`. **Từ sau đó 8 task đã merge code nhưng chưa chạy T2/nightly cuối** ⇒ giữ
-`REVIEW`, chưa DONE: khi T2 Đợt 0 xanh, chúng chuyển DONE; `KT-861` sẽ READY (chờ `KT-884` DONE); dự kiến
-**111 DONE, 4 READY, 0 REVIEW, 17 BLOCKED (gồm KT-732)**. **M0 ĐẠT** (`D2-393`): baseline KT-855 (ảnh
+**T2 118/118 PASS gần nhất** `@94808892` (T2 Đợt 0; cây sạch; log `kt862-t2-pass2-20261219.md`):
+product-all 80/80, product-smp 56/56, product-general 34/34, RTC 19/19, spawn 93/93, ktest-proc 10/10,
+desktop-sync 16/16. **8 task đã merge code, T2 xanh nhưng chưa chạy nightly core/soak cuối** ⇒ vẫn giữ
+`REVIEW`, chưa DONE: cần nốt `nightly --core` + `nightly --soak`; xanh đủ mới DONE; `KT-861` sẽ READY (chờ
+`KT-884` DONE); dự kiến **111 DONE, 4 READY, 0 REVIEW, 17 BLOCKED (gồm KT-732)**. T2 `attempt4` đỏ
+transient `spawn` caps (203 vs 202); `spawn.sh` độc lập 93/93. **M0 ĐẠT** (`D2-393`): baseline KT-855 (ảnh
 `product-desktop`, Local native), ADR KT-877, threat model KT-864, bridge design KT-869 (user-space),
 spike ViFastKey KT-878 (stock không lắp — hướng A). Kế hoạch tính theo **mốc** M0–M5, không lịch/tuần;
 cột Ngân sách chỉ là trần ≤3 h/task.

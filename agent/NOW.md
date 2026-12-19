@@ -17,11 +17,12 @@
   `KT-889` vendor/pin ViFastKey + đo ELF thật, `KT-890` tách module `termsrv_qemu` (tùy chọn khuyến
   nghị); chặn `KT-865/866b/870/883/886` theo `KT-888`; `KT-885` chốt phạm vi harness; `KT-880` chờ
   `KT-889`; `KT-867` TLS ngoài ELF. KPI idle chốt ngưỡng, thêm ratchet trang ELF; T2 vẫn 118 bước.
-- **Đang chờ T2 Đợt 0**: 8 task đã merge code nhưng chưa T2/nightly: `KT-858` (idle), `KT-866`
+- **T2 Đợt 0 đã xanh, chờ nightly/soak**: 8 task đã merge code: `KT-858` (idle), `KT-866`
   (policy/audit), `KT-871` (SDK Elm), `KT-879` (input protocol), `KT-881` (checker kiến trúc),
   `KT-882` (RNG), `KT-884` (Processes thật), `KT-885` (engine ViFastKey harness) ⇒ sổ ghi **REVIEW**.
-  Trình tự: soát `KT-884` → `check` 59 → T2 118 → `nightly --core` → `nightly --soak`; xanh mới DONE,
-  `KT-861` READY, **M1 ĐẠT**. T2 118/118 PASS gần nhất `@fd8d4014` (đóng `KT-857/859/862/868`).
+  Trình tự: soát `KT-884` → `check` 59 → **T2 118/118 PASS `@94808892` đã xong** → `nightly --core` →
+  `nightly --soak`; xanh đủ mới DONE, `KT-861` READY, **M1 ĐẠT**. T2 `attempt4` còn log transient
+  `spawn` caps 203 vs 202; `spawn.sh` độc lập 93/93, T2 pass2 118/118.
 - **Nút thắt mới — trần trang**: `termsrv_desktop.elf` = 88 PT_LOAD + 7 stack + 1 IPC = **96/96
   trang** (0 dư); RNG bản đầy đủ 97/96, Processes bản tên state 98/96 ⇒ đã làm mỏng/ICF/mã state.
   Mọi code thêm vào `termsrv` phải qua `KT-887` → (`DM-21` nếu GO) → `KT-888`, hoặc chờ tách service
@@ -37,9 +38,10 @@
   thành DONE); Đợt 1 `KT-887` (Go/No-Go `DM-21`), `KT-861`, `KT-863`; Đợt 2 `KT-888`, tùy chọn
   `KT-890`; sau đó `KT-886`+`KT-865`→`KT-865b`, `KT-866b`, `KT-867` (M2); `KT-889`→`KT-880`→`KT-880b`,
   `KT-883`, `KT-870`→`KT-872` (M3).
-- **Bằng chứng neo**: **T2 118/118 PASS** `@fd8d4014` (`kt862-t2-pass-20261219.md`; product-all 80/80,
-  product-smp 56/56 timeouts=0, product-general 34/34, RTC 19/19, net-listen 15/15, guest-ws 12/12).
-  T2 lượt 2 đỏ `check-wake-paths` đã sửa ở `fd8d4014`; lượt 1 là T-INFRA do phiên khác. Nightly
+- **Bằng chứng neo**: **T2 118/118 PASS** `@94808892` (`kt862-t2-pass2-20261219.md`; product-all 80/80,
+  product-smp 56/56 refuse=0, product-general 34/34, RTC 19/19, net-listen 15/15, guest-ws 12/12,
+  spawn 93/93, ktest-proc 10/10). Idle sau procsrv 4.00 % median (`kt858-idle-after-procsrv-20261219.log`).
+  T2 `attempt4` đỏ transient `spawn` caps (log giữ); T2 pass2 xanh. Nightly
   **chưa chạy lại** cho cây merge 8 task; neo nightly/soak cũ ở `f8198e48` vẫn ghi trong `STATE.md`.
 
 ## Điểm vào & lệnh hay dùng
@@ -100,7 +102,7 @@
 
 ## Việc gần nhất đã chốt
 
-- T2 **118/118 PASS `@fd8d4014`** — đóng `KT-857`/`KT-859`/`KT-862`/`KT-868`; T2 lượt 2 đỏ
+- T2 **118/118 PASS `@94808892`** — T2 Đợt 0 (soát `KT-884`, check 59, T2; còn nightly/soak); T2 lượt 2 đỏ
   `check-wake-paths` (IPI `Wake` trực tiếp trong arch) đã sửa; log `kt862-t2-pass-20261219.md`.
 - **Đợt merge 8 task chờ T2**: `KT-858` idle (~95→4%, poll 340→7.1/s), `KT-866` policy/audit
   fail-closed, `KT-871` SDK Elm (17/17), `KT-879` input protocol (host 6/6 + 11/11), `KT-881` checker

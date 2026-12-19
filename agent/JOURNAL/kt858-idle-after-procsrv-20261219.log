@@ -1,0 +1,42 @@
+# dm18: start_local=2026-12-19 17:48:44 JST start_utc=2026-12-19T08:48:44Z
+# dm18: host_kernel=Darwin 27.0.0 arm64 host_cpu=Apple M6 host_ncpu=12 host_mem_bytes=34359738368
+# dm18: qemu=QEMU emulator version 11.1.3 python=Python 3.12.15 rustc=rustc 1.100.0 (0ef1bc386 2026-11-09)
+# dm18: git_head=948088927c1339d95c92934d2c44bacc962725d5 git_branch=main git_status_lines=0
+# dm18: loadavg1_start=2.32 foreign_qemu_start=0
+# dm18: thresholds max_cpu_pct=30 max_poll_per_s=12 max_get_per_s=1 max_recv_timeout_per_s=15
+# dm18: build ảnh product-desktop (TD=/Users/mps/dvchd/ViFastOs/kernel/target) ...
+# dm18: image=/Users/mps/dvchd/ViFastOs/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64
+# dm18: image_bytes=1482208 image_sha256=9ce84b01b5eb11200bb089d86c2b7b06c86bc1d778501d2cb2e8309798a47a56
+# dm18: image_build_line=# build: algo=kt134-v6 inputs=1da7be5802df77dc dirty=0
+# dm18: image_identity ok algo=kt134-v6 inputs=1da7be5802df77dc dirty=0
+# dm18: hostfwd=127.0.0.1:56116->guest:8080; serial=/tmp/dm18-final-20261219/serial.log; monitor=/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//dm18.8VOsKC/mon.sock
+# dm18: qemu_cmd: /opt/homebrew/bin/qemu-system-riscv64 -machine virt,aia=none,aclint=on -bios /opt/homebrew/share/qemu/opensbi-riscv64-generic-fw_dynamic.bin -kernel /Users/mps/dvchd/ViFastOs/kernel/target/riscv64gc-unknown-none-elf/release/vifast-kbin-riscv64 -nographic -cpu rv64 -m 128M -smp 1 -no-reboot -drive file=/tmp/dm18-final-20261219/disk.img,if=none,id=d0,format=raw -device virtio-blk-pci,drive=d0 -netdev user,id=n0,hostfwd=tcp:127.0.0.1:56116-:8080 -device virtio-net-pci,netdev=n0 -device virtio-gpu-pci -device virtio-rng-pci -device virtio-keyboard-pci -display none -monitor unix:/var/folders/jp/05hgrzxj65bgh355l2zs2zz80000gn/T//dm18.8VOsKC/mon.sock,server=on,wait=off
+# dm18: qemu_pid=95906 t_start_epoch=1797670155.776334
+# dm18: boot_marker name=desktop_gpu_input_open elapsed_ms=516 line=# product term: desktop gpu=open input=open
+# dm18: boot_marker name=term_desktop_1 elapsed_ms=971 line=# term: desktop=1 ioas_gpu=-1 ioas_kbd=-1 tablet=0
+# dm18: boot_marker name=uigw_ready_heap elapsed_ms=971 line=# [UIGW] ready heap=11824/65536
+# dm18: boot_marker name=ws_listen_8080 elapsed_ms=971 line=# [UIGW] ws listen port=8080 ok=1
+# dm18: boot_marker name=shell_prompt elapsed_ms=971 line=shell>
+# dm18: boot_marker name=term_get_end elapsed_ms=972 line=# term: get status=1 n=0
+# dm18: boot_ready elapsed_ms=972
+# dm18: PASS boot desktop+ws+shell+term.get(END) (marks=/tmp/dm18-final-20261219/boot-markers.out)
+# dm18: settle_s=3 (idle, không WS/relay/input)
+# dm18: idle window=1 wall_s=10.237 cpu_s=0.43 cpu_pct=4.20 foreign_qemu=0 loadavg1=2.32 idle_markers_total=1
+# dm18: idle window=2 wall_s=10.262 cpu_s=0.41 cpu_pct=4.00 foreign_qemu=0 loadavg1=3.15 idle_markers_total=2
+# dm18: idle window=3 wall_s=10.164 cpu_s=0.40 cpu_pct=3.94 foreign_qemu=0 loadavg1=3.11 idle_markers_total=3
+# dm18: idle_markers_total=3 before=0 in_measurement=3
+# dm18: idle_marker tick=107 ticks=100 polls=87 get_reqs=1 recv_timeouts=59 turns=73 polls_per_s=8.70
+# dm18: idle_marker tick=207 ticks=100 polls=62 get_reqs=0 recv_timeouts=62 turns=62 polls_per_s=6.20
+# dm18: idle_marker tick=307 ticks=100 polls=63 get_reqs=0 recv_timeouts=63 turns=63 polls_per_s=6.30
+# dm18: idle_window_total ticks=300 polls=212 get_reqs=1 recv_timeouts=184 turns=198
+# dm18: idle_rates polls_per_s=7.07 get_reqs_per_s=0.03 recv_timeouts_per_s=6.13 turns_per_s=6.60
+# dm18: PASS idle_rates polls_per_s=7.07 get_reqs_per_s=0.03 recv_timeouts_per_s=6.13
+# dm18: PASS marker '# term: idle' trong khoảng đo
+# dm18: idle_cpu_median=4.00 values=3.94,4.00,4.20 max=30.00
+# dm18: PASS idle_cpu_median=4.00 <= 30.00
+# dm18: PASS CPU idle trung vị <= 30%
+# dm18: PASS QEMU còn sống cuối cửa sổ đo
+# dm18: PASS không có PANIC trên serial
+# dm18: end_local=2026-12-19 17:49:51 JST end_utc=2026-12-19T08:49:51Z loadavg1_end=3.11 foreign_qemu_end=0
+# dm18: logdir=/tmp/dm18-final-20261219
+# dm18-idle.sh: đo xong + đạt ngưỡng (không phải cổng T2; ngoài T2)
