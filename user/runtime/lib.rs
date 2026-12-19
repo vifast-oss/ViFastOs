@@ -69,6 +69,14 @@ use core::sync::atomic::Ordering;
 #[cfg(rt_alloc)]
 pub mod bump;
 
+/// **KT-862** — lõi free-list **thu hồi được** (`freelist.rs` cùng thư mục), thuần an toàn
+/// (`#![forbid(unsafe_code)]`), test host độc lập/qua cargo. Khai báo dưới cfg đã biết
+/// (`rt_alloc`/`test`) để ảnh shim thuần không thấy module; **mã** bên trong chỉ biên dịch khi
+/// `test` hoặc ảnh bật `--cfg rt_freelist` (desktop dùng qua `GlobalAlloc` trong `mod heap`), nên
+/// ảnh dịch vụ khác giữ nguyên đường bump và không kéo mã chết vào ELF.
+#[cfg(any(test, rt_alloc))]
+pub mod freelist;
+
 /// **KT-420** (D2-262) — nguồn cấp trang (`PageSource`) + arena trang cho allocator. Biên dịch
 /// khi ảnh dùng `alloc` (`--cfg rt_alloc`) **hoặc** khi test host; ảnh không dùng `alloc` giữ
 /// nguyên byte (module không được biên dịch). Tái xuất cho chương trình qua `vifast_rt::PageSource`.
@@ -991,6 +999,18 @@ pub mod heap {
     //! **không đổi** so với `KT-420` — chỉ **nguồn** trang được thay (`D2-269` Q5 PA (a):
     //! `heap_bytes = 8192` giữ nguyên, in thêm `src=frame frames=2`).
     //!
+    //! # KT-862 — hai đường cấp phát sau `#[cfg(rt_freelist)]`
+    //!
+    //! * **`!rt_freelist`** (shell/hello/procsrv/dịch vụ khác + test mặc định): giữ nguyên đường
+    //!   bump/`PageArena` — `dealloc` no-op, `heap_reset()` đưa arena về đầu, ELF cũ không đổi.
+    //! * **`rt_freelist`** (desktop/product: `termsrv_desktop.elf`): dùng [`super::freelist::Heap`]
+    //!   — `dealloc` trả khối, tái dùng, split/coalesce, `alloc_zeroed`; arena tĩnh và
+    //!   `HEAP_PAGES`/`HEAP_BYTES`/dòng evidence `src=frame` **không đổi**. `heap_stats()` giữ
+    //!   hình dạng `(used, HEAP_BYTES)`; trên đường này `used` là byte thuộc khối đang cấp (giảm
+    //!   khi free), còn số đo free/lớn nhất/tích luỹ nằm ở [`heap_stats_detailed`].
+    //!   `heap_reset()` vẫn có nghĩa "bỏ mọi thứ, arena về một khối rảnh" (caller bảo đảm không
+    //!   còn con trỏ sống).
+    //!
     //! # Fail-closed
     //!
     //! Hết chỗ ⇒ in **một** dòng có tên `# u1a: alloc fail size=… align=… used=…/…` rồi
@@ -1001,13 +1021,18 @@ pub mod heap {
     use core::cell::UnsafeCell;
     use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-    use super::page::{ArenaState, Frame, FramePages, PageArena, PageSource, PAGE_SIZE};
+    #[cfg(rt_freelist)]
+    use super::freelist;
+    #[cfg(not(rt_freelist))]
+    use super::page::{ArenaState, PageArena};
+    use super::page::{Frame, FramePages, PageSource, PAGE_SIZE};
     use super::{exit, put};
 
     /// Số trang của arena PoC.
     /// Mặc định 2 trang (8 KiB) để giữ bằng chứng `# u1a: heap used=…/8192`.
-    /// `rt_heap_64k` (32 trang = 128 KiB) cho termsrv desktop có Gateway (KT-831; bump allocator
-    /// không free nên 24 trang từng cạn).
+    /// `rt_heap_64k` = **16 trang = 64 KiB** cho termsrv desktop có Gateway (KT-831: tên cfg lịch
+    /// sử; bump không free nên 24 trang từng cạn; KT-862 bật thêm `rt_freelist` trên cùng arena
+    /// 64 KiB để thu hồi/tái dùng).
     #[allow(unexpected_cfgs)]
     #[cfg(rt_heap_64k)]
     pub const HEAP_PAGES: usize = 16;
@@ -1039,22 +1064,149 @@ pub mod heap {
 
     static ARENA: Arena = Arena(UnsafeCell::new([0u8; HEAP_BYTES]));
     /// Trạng thái [`PageArena`] nằm trong **atomic** (không `static mut`) — `alloc` dựng lại arena
-    /// từ 4 số dưới đây dưới khoá `LOCK`, đúng khuôn `Bump::restore` cũ.
+    /// từ 4 số dưới đây dưới khoá `LOCK`, đúng khuôn `Bump::restore` cũ (chỉ đường bump).
+    #[cfg(not(rt_freelist))]
     static PAGE_VA: AtomicUsize = AtomicUsize::new(0);
+    #[cfg(not(rt_freelist))]
     static CURSOR: AtomicUsize = AtomicUsize::new(0);
+    #[cfg(not(rt_freelist))]
     static PAGES: AtomicUsize = AtomicUsize::new(0);
-    /// Tổng byte không còn dùng được (đã cấp + đuôi bỏ lại khi sang trang) — số đo `heap_stats`.
+    /// Tổng byte đã tiêu (bump) / thuộc khối đang cấp (freelist) — số `used` của `heap_stats`.
     static USED: AtomicUsize = AtomicUsize::new(0);
     /// Khoá một-hart cho trạng thái arena (PoC: U-mode tuần tự; giữ đúng cả khi kernel xếp 2 hart).
     static LOCK: AtomicBool = AtomicBool::new(false);
+    /// **KT-862** — trạng thái free-list của đường desktop. Chỉ truy cập dưới [`LOCK`] nên
+    /// `UnsafeCell` là một cell duy nhất (không `static mut`, không alias `&mut`).
+    #[cfg(rt_freelist)]
+    struct FreeHeapCell(UnsafeCell<Option<freelist::Heap>>);
+    // SAFETY: mọi truy cập đi qua `LOCK` (một writer; U-mode một hart, CAS giữ khi nhiều hart);
+    // hàm nào lấy `&mut` cũng chỉ giữ trong thân đã khoá.
+    #[cfg(rt_freelist)]
+    unsafe impl Sync for FreeHeapCell {}
+    #[cfg(rt_freelist)]
+    static FREE_HEAP: FreeHeapCell = FreeHeapCell(UnsafeCell::new(None));
 
     /// `#[global_allocator]` của chương trình dùng `vifast-rt` (đặt `static` ở chương trình để
     /// linker luôn thấy; kiểu này chỉ là unit struct nên `Sync`).
     pub struct BumpAlloc;
 
     /// `(đã cấp, dung lượng)` — số đo cho dòng evidence `# u1a: heap used=…/…`.
+    ///
+    /// **KT-862**: đường bump (`!rt_freelist`) giữ nghĩa cũ (`used` = byte arena đã tiêu, không
+    /// giảm tới `heap_reset`); đường freelist (`rt_freelist`) `used` = byte thuộc các khối **đang
+    /// cấp** (header + đệm + payload + đuôi hấp thụ) và giảm khi `dealloc`. Hình dạng và dòng
+    /// evidence không đổi; số đo chi tiết ở [`heap_stats_detailed`].
     pub fn heap_stats() -> (usize, usize) {
         (USED.load(Ordering::Relaxed), HEAP_BYTES)
+    }
+
+    /// **KT-862** — số đo chi tiết (accessor **mới**, không thay nghĩa `heap_stats()` cũ).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct HeapStats {
+        /// Byte thuộc khối đang cấp (cùng số `used` của [`heap_stats`]).
+        pub used: usize,
+        /// Dung lượng arena (`HEAP_BYTES`).
+        pub capacity: usize,
+        /// Byte rảnh trong free list (`capacity - used` trên đường freelist; phần còn dùng được
+        /// trên đường bump).
+        pub free_bytes: usize,
+        /// Số khối đang cấp sống (freelist; đường bump = 0 vì không theo dõi).
+        pub blocks: usize,
+        /// Số khối rảnh trong free list (freelist; đường bump = 0).
+        pub free_blocks: usize,
+        /// Kích thước khối rảnh lớn nhất (freelist; đường bump = 0).
+        pub largest_free: usize,
+        /// Tổng số lần cấp thành công (freelist; đường bump = 0).
+        pub allocations: usize,
+        /// Tổng số lần free thành công (freelist; đường bump = 0).
+        pub deallocations: usize,
+        /// Tổng số mảnh rảnh tách ra (freelist; đường bump = 0).
+        pub splits: usize,
+        /// Tổng số lần gộp khối kề (freelist; đường bump = 0).
+        pub coalesces: usize,
+        /// `used` lớn nhất từng đạt.
+        pub high_water: usize,
+    }
+
+    /// **KT-862** — đọc số đo chi tiết dưới khoá; đường bump chỉ điền `used`/`capacity`/
+    /// `free_bytes`/`high_water` (các bộ đếm freelist để 0 = không theo dõi), đường freelist điền
+    /// đủ từ `freelist::Heap::stats`. Trạng thái hỏng/thiếu ⇒ trả số an toàn (used từ
+    /// atomic, phần còn lại 0) — không panic, không đoán free list.
+    pub fn heap_stats_detailed() -> HeapStats {
+        #[cfg(rt_freelist)]
+        {
+            lock();
+            let result = {
+                // SAFETY: đang giữ LOCK; `&mut` duy nhất tới FREE_HEAP.
+                let slot = unsafe { &mut *FREE_HEAP.0.get() };
+                match slot.as_mut() {
+                    Some(heap) => {
+                        let mem = ArenaMem::new(base());
+                        let used = heap.used();
+                        match heap.stats(&mem) {
+                            Some(stats) => HeapStats {
+                                used: stats.used,
+                                capacity: HEAP_BYTES,
+                                free_bytes: stats.free_bytes,
+                                blocks: stats.blocks,
+                                free_blocks: stats.free_blocks,
+                                largest_free: stats.largest_free,
+                                allocations: stats.allocations,
+                                deallocations: stats.deallocations,
+                                splits: stats.splits,
+                                coalesces: stats.coalesces,
+                                high_water: stats.high_water,
+                            },
+                            None => HeapStats {
+                                used,
+                                capacity: HEAP_BYTES,
+                                free_bytes: HEAP_BYTES.saturating_sub(used),
+                                blocks: 0,
+                                free_blocks: 0,
+                                largest_free: 0,
+                                allocations: 0,
+                                deallocations: 0,
+                                splits: 0,
+                                coalesces: 0,
+                                high_water: used,
+                            },
+                        }
+                    }
+                    None => HeapStats {
+                        used: 0,
+                        capacity: HEAP_BYTES,
+                        free_bytes: HEAP_BYTES,
+                        blocks: 0,
+                        free_blocks: 0,
+                        largest_free: 0,
+                        allocations: 0,
+                        deallocations: 0,
+                        splits: 0,
+                        coalesces: 0,
+                        high_water: 0,
+                    },
+                }
+            };
+            unlock();
+            result
+        }
+        #[cfg(not(rt_freelist))]
+        {
+            let used = USED.load(Ordering::Relaxed);
+            HeapStats {
+                used,
+                capacity: HEAP_BYTES,
+                free_bytes: HEAP_BYTES.saturating_sub(used),
+                blocks: 0,
+                free_blocks: 0,
+                largest_free: 0,
+                allocations: 0,
+                deallocations: 0,
+                splits: 0,
+                coalesces: 0,
+                high_water: used,
+            }
+        }
     }
 
     /// **`KT-741`** — thu hồi **toàn bộ** arena về đầu (cursor/trang/used = 0 dưới cùng khoá
@@ -1064,16 +1216,44 @@ pub mod heap {
     /// Chỉ an toàn khi **không còn con trỏ sống** nào trỏ vào arena ở thời điểm gọi (caller tự
     /// chịu trách nhiệm — `fsbridge_qemu` gọi sau khi đã gửi reply và bỏ mọi `String`/`Vec`).
     pub fn heap_reset() {
+        lock();
+        #[cfg(not(rt_freelist))]
+        {
+            PAGE_VA.store(0, Ordering::Relaxed);
+            CURSOR.store(0, Ordering::Relaxed);
+            PAGES.store(0, Ordering::Relaxed);
+        }
+        #[cfg(rt_freelist)]
+        {
+            // SAFETY: đang giữ LOCK; `&mut` duy nhất tới FREE_HEAP.
+            let slot = unsafe { &mut *FREE_HEAP.0.get() };
+            let base_addr = base() as usize;
+            if slot.is_none() {
+                *slot = freelist::Heap::new(base_addr, HEAP_BYTES);
+            }
+            if let Some(heap) = slot.as_mut() {
+                let mut mem = ArenaMem::new(base());
+                // Reset xoá arena + dựng lại một khối rảnh; bỏ qua lỗi bounds (không thể với
+                // arena thật) — lần alloc sau sẽ fail-closed nếu trạng thái chưa dựng được.
+                let _ = heap.reset(&mut mem);
+            }
+        }
+        USED.store(0, Ordering::Relaxed);
+        unlock();
+    }
+
+    /// Khoá quay cho trạng thái heap (một-hart; CAS giữ khi kernel xếp nhiều hart).
+    fn lock() {
         while LOCK
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .is_err()
         {
             core::hint::spin_loop();
         }
-        PAGE_VA.store(0, Ordering::Relaxed);
-        CURSOR.store(0, Ordering::Relaxed);
-        PAGES.store(0, Ordering::Relaxed);
-        USED.store(0, Ordering::Relaxed);
+    }
+
+    /// Nhả [`LOCK`].
+    fn unlock() {
         LOCK.store(false, Ordering::SeqCst);
     }
 
@@ -1155,18 +1335,15 @@ pub mod heap {
     /// **KT-420d**: chia bằng [`PageArena`] trên nguồn [`FramePages`] (khung thật, `PageSource`);
     /// trạng thái nằm trong các `AtomicUsize` nên `&self` của `GlobalAlloc` vẫn dùng được (không
     /// `static mut`, không thêm `unsafe` ngoài phần con trỏ). Khoá quay như cũ — PoC U-mode tuần tự.
+    /// Chỉ đường bump (`!rt_freelist`); đường desktop dùng `alloc_offset_freelist`.
+    #[cfg(not(rt_freelist))]
     fn alloc_offset(size: usize, align: usize) -> Option<usize> {
-        while LOCK
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
-        {
-            core::hint::spin_loop();
-        }
+        lock();
         let result = allocate_locked(size, align);
         if let Some(start) = result {
             USED.store(start.1, Ordering::Relaxed);
         }
-        LOCK.store(false, Ordering::SeqCst);
+        unlock();
         result.map(|(va, _used)| va)
     }
 
@@ -1174,6 +1351,7 @@ pub mod heap {
     ///
     /// Trạng thái hỏng (`PageArena::restore`/`FramePages::restore` trả `None`) cũng đi đường
     /// fail-closed của caller ⇒ `# u1a: alloc fail …` rồi `Exit(95)`, không cấp bừa.
+    #[cfg(not(rt_freelist))]
     fn allocate_locked(size: usize, align: usize) -> Option<(usize, usize)> {
         let issued = PAGES.load(Ordering::Relaxed);
         let mut source = source(issued)?;
@@ -1190,6 +1368,136 @@ pub mod heap {
         CURSOR.store(after.cursor, Ordering::Relaxed);
         PAGES.store(source.issued(), Ordering::Relaxed);
         Some((start, after.used))
+    }
+
+    /// **KT-862** — `Memory` trên arena tĩnh đã map cho lõi free-list: đọc/ghi word qua con trỏ,
+    /// kiểm biên trước mỗi lần chạm. **Chỗ duy nhất** của đường freelist chạm bộ nhớ (vùng
+    /// `unsafe` cho phép của `user/runtime/`, D2-17); lõi `freelist.rs` thuần an toàn.
+    #[cfg(rt_freelist)]
+    struct ArenaMem {
+        base: *mut u8,
+    }
+
+    #[cfg(rt_freelist)]
+    impl ArenaMem {
+        fn new(base: *mut u8) -> Self {
+            Self { base }
+        }
+    }
+
+    #[cfg(rt_freelist)]
+    impl freelist::Memory for ArenaMem {
+        fn words(&self) -> usize {
+            HEAP_BYTES / freelist::WORD
+        }
+
+        fn load_word(&self, index: usize) -> Option<usize> {
+            if index >= self.words() {
+                return None;
+            }
+            // SAFETY: `index < HEAP_BYTES/WORD`; `base` trỏ `ARENA` `[u8; HEAP_BYTES]`; word tại
+            // `base + index*WORD` nằm trọn trong arena; `read_unaligned` không đòi căn lề và
+            // không đọc ra ngoài.
+            Some(unsafe { self.base.cast::<usize>().add(index).read_unaligned() })
+        }
+
+        fn store_word(&mut self, index: usize, value: usize) -> bool {
+            if index >= self.words() {
+                return false;
+            }
+            // SAFETY: như `load_word`; chỉ allocator ghi dưới `LOCK` (một writer, không alias với
+            // payload đang sống vì `freelist` chỉ ghi header/footer/liên kết trong khối rảnh).
+            unsafe {
+                self.base.cast::<usize>().add(index).write_unaligned(value);
+            }
+            true
+        }
+
+        fn zero(&mut self, offset: usize, len: usize) -> bool {
+            let end = match offset.checked_add(len) {
+                Some(end) => end,
+                None => return false,
+            };
+            if end > HEAP_BYTES {
+                return false;
+            }
+            // SAFETY: `[offset, offset+len)` nằm trong `ARENA`; được gọi cho payload của khối vừa
+            // cấp (hoặc toàn arena lúc `reset`), `write_bytes` với `u8` hợp lệ mọi căn lề.
+            unsafe {
+                core::ptr::write_bytes(self.base.add(offset), 0, len);
+            }
+            true
+        }
+    }
+
+    /// **KT-862** — cấp phát đường freelist: trả VA tuyệt đối; `None` ⇔ OOM/trạng thái hỏng.
+    #[cfg(rt_freelist)]
+    fn alloc_offset_freelist(size: usize, align: usize) -> Option<usize> {
+        lock();
+        let result = {
+            // SAFETY: đang giữ `LOCK`; đây là chỗ duy nhất lấy `&mut` tới `FREE_HEAP`, không alias.
+            let slot = unsafe { &mut *FREE_HEAP.0.get() };
+            let base_addr = base() as usize;
+            if slot.is_none() {
+                *slot = freelist::Heap::new(base_addr, HEAP_BYTES);
+            }
+            match slot.as_mut() {
+                Some(heap) => {
+                    let mut mem = ArenaMem::new(base());
+                    let offset = heap.alloc(&mut mem, size, align);
+                    USED.store(heap.used(), Ordering::Relaxed);
+                    offset.map(|offset| base_addr + offset)
+                }
+                None => None,
+            }
+        };
+        unlock();
+        result
+    }
+
+    /// **KT-862** — như [`alloc_offset_freelist`] nhưng payload được zero trong khoá.
+    #[cfg(rt_freelist)]
+    fn alloc_zeroed_offset_freelist(size: usize, align: usize) -> Option<usize> {
+        lock();
+        let result = {
+            // SAFETY: như `alloc_offset_freelist`.
+            let slot = unsafe { &mut *FREE_HEAP.0.get() };
+            let base_addr = base() as usize;
+            if slot.is_none() {
+                *slot = freelist::Heap::new(base_addr, HEAP_BYTES);
+            }
+            match slot.as_mut() {
+                Some(heap) => {
+                    let mut mem = ArenaMem::new(base());
+                    let offset = heap.alloc_zeroed(&mut mem, size, align);
+                    USED.store(heap.used(), Ordering::Relaxed);
+                    offset.map(|offset| base_addr + offset)
+                }
+                None => None,
+            }
+        };
+        unlock();
+        result
+    }
+
+    /// **KT-862** — trả khối về freelist; VA ngoài arena/hỏng bị **bỏ qua** (fail-closed: không
+    /// sửa trạng thái; `GlobalAlloc::dealloc` không có kênh báo lỗi). Free lần hai của khối chưa
+    /// cấp lại do lõi từ chối (`freelist::Heap::dealloc -> false`).
+    #[cfg(rt_freelist)]
+    fn dealloc_offset_freelist(va: usize) {
+        lock();
+        let base_addr = base() as usize;
+        if va >= base_addr && va <= base_addr + HEAP_BYTES {
+            let offset = va - base_addr;
+            // SAFETY: đang giữ `LOCK`; `&mut` duy nhất tới `FREE_HEAP`.
+            let slot = unsafe { &mut *FREE_HEAP.0.get() };
+            if let Some(heap) = slot.as_mut() {
+                let mut mem = ArenaMem::new(base());
+                let _ = heap.dealloc(&mut mem, offset);
+                USED.store(heap.used(), Ordering::Relaxed);
+            }
+        }
+        unlock();
     }
 
     /// Bộ đệm dòng lỗi trên **stack** (không dùng `alloc` — allocator đang hỏng).
@@ -1234,21 +1542,52 @@ pub mod heap {
     }
 
     // SAFETY: `alloc` trả VA của vùng **chưa cấp** trong `ARENA` (địa chỉ hợp lệ, đã căn
-    // `layout.align()` **tuyệt đối**, đủ `layout.size()` byte) hoặc không trả về; `dealloc` là
-    // no-op của bump; `allocate_locked` chạy dưới khoá quay + CAS và chỉ tiến con trỏ
-    // (`PageArena::alloc` không bao giờ cấp chồng lấn) nên hai lần gọi không giao nhau.
+    // `layout.align()` **tuyệt đối**, đủ `layout.size()` byte) hoặc không trả về. Đường bump:
+    // `allocate_locked` chạy dưới `LOCK` và chỉ tiến con trỏ (`PageArena::alloc` không cấp chồng
+    // lấn), `dealloc` no-op. Đường `rt_freelist` (KT-862): mọi thao tác dưới `LOCK`; `alloc` chỉ
+    // trả khối đã gỡ khỏi free list, `dealloc` chỉ nhận payload của khối đang cấp (lõi kiểm
+    // header/back/footer trước khi sửa) ⇒ không cấp chồng lấn, không giải phóng khối sống khác.
     unsafe impl GlobalAlloc for BumpAlloc {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
             // `alloc_offset` trả **VA tuyệt đối** (arena căn theo địa chỉ thật, không theo offset)
             // ⇒ chỉ còn đổi số → con trỏ ở đúng chỗ `unsafe` duy nhất này.
-            match alloc_offset(layout.size(), layout.align()) {
-                Some(va) => va as *mut u8,
-                None => fail_named(layout.size(), layout.align()),
+            #[cfg(rt_freelist)]
+            {
+                match alloc_offset_freelist(layout.size(), layout.align()) {
+                    Some(va) => va as *mut u8,
+                    None => fail_named(layout.size(), layout.align()),
+                }
+            }
+            #[cfg(not(rt_freelist))]
+            {
+                match alloc_offset(layout.size(), layout.align()) {
+                    Some(va) => va as *mut u8,
+                    None => fail_named(layout.size(), layout.align()),
+                }
             }
         }
 
-        unsafe fn dealloc(&self, _ptr: *mut u8, _layout: Layout) {
-            // Bump: không thu hồi từng khối (chương trình U-mode sống ngắn; KT-362 thay lõi).
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            #[cfg(rt_freelist)]
+            {
+                let _ = layout;
+                dealloc_offset_freelist(ptr as usize);
+            }
+            #[cfg(not(rt_freelist))]
+            {
+                let _ = (ptr, layout);
+                // Bump: không thu hồi từng khối (chương trình U-mode sống ngắn; KT-362 thay lõi).
+            }
+        }
+
+        /// **KT-862** — đường freelist zero payload dưới khoá qua lõi `alloc_zeroed` (có test
+        /// host); đường bump giữ nguyên hành vi mặc định của `GlobalAlloc` (default `alloc_zeroed`).
+        #[cfg(rt_freelist)]
+        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+            match alloc_zeroed_offset_freelist(layout.size(), layout.align()) {
+                Some(va) => va as *mut u8,
+                None => fail_named(layout.size(), layout.align()),
+            }
         }
     }
 
@@ -1292,6 +1631,194 @@ pub mod heap {
                 b"# u1a: heap src=frame frames=2\n",
                 "dòng evidence phải đúng khuôn `src=frame frames=2`"
             );
+        }
+
+        /// **KT-862** — accessor chi tiết trên đường bump giữ đúng nghĩa cũ (không theo dõi
+        /// freelist ⇒ các bộ đếm đó = 0); chạy trong lượt `cargo test -p vifast-urt --lib` mặc định.
+        #[cfg(not(rt_freelist))]
+        #[test]
+        fn chi_tiet_tren_duong_bump_giu_nghia_cu() {
+            let (used, cap) = super::heap_stats();
+            let detail = super::heap_stats_detailed();
+            assert_eq!(detail.used, used);
+            assert_eq!(detail.capacity, cap);
+            assert_eq!(detail.capacity, HEAP_BYTES);
+            assert_eq!(detail.free_bytes, cap - used);
+            assert_eq!(detail.high_water, used);
+            assert_eq!(detail.blocks, 0);
+            assert_eq!(detail.free_blocks, 0);
+            assert_eq!(detail.largest_free, 0);
+            assert_eq!(detail.allocations, 0);
+            assert_eq!(detail.deallocations, 0);
+        }
+    }
+
+    /// **KT-862** — test host của đường tích hợp `GlobalAlloc` + freelist (`--cfg rt_freelist`).
+    /// Chạy: `RUSTFLAGS="--cfg rt_alloc --cfg rt_freelist" cargo test -p vifast-urt --lib`. Mọi ca
+    /// dùng chung `ARENA` tĩnh nên tuần tự hoá bằng `TEST_LOCK`; mỗi ca kết thúc bằng `heap_reset`.
+    #[cfg(all(test, rt_freelist))]
+    mod freelist_tests {
+        use core::alloc::{GlobalAlloc, Layout};
+        use std::sync::{Mutex, MutexGuard};
+
+        use super::{base, heap_reset, heap_stats, heap_stats_detailed, BumpAlloc, HEAP_BYTES};
+
+        static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+        fn serial() -> MutexGuard<'static, ()> {
+            TEST_LOCK
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+        }
+
+        fn as_slice(ptr: *mut u8, len: usize) -> &'static [u8] {
+            // SAFETY: `ptr` từ `BumpAlloc::alloc` với `len` byte còn sống, test tuần tự.
+            unsafe { core::slice::from_raw_parts(ptr, len) }
+        }
+
+        fn as_slice_mut(ptr: *mut u8, len: usize) -> &'static mut [u8] {
+            // SAFETY: như `as_slice`; test không tạo bản sao thứ hai cùng lúc.
+            unsafe { core::slice::from_raw_parts_mut(ptr, len) }
+        }
+
+        #[test]
+        fn tai_dung_khoi_qua_global_alloc_va_stats_chi_tiet() {
+            let _guard = serial();
+            heap_reset();
+            let cap = HEAP_BYTES;
+            assert_eq!(heap_stats(), (0, cap));
+            let start = heap_stats_detailed();
+            assert_eq!(start.used, 0);
+            assert_eq!(start.capacity, cap);
+            assert_eq!(start.free_bytes, cap);
+            assert_eq!(start.free_blocks, 1);
+            assert_eq!(start.largest_free, cap);
+
+            let layout = Layout::from_size_align(128, 16).expect("layout hợp lệ");
+            let p1 = unsafe { BumpAlloc.alloc(layout) };
+            assert!(!p1.is_null());
+            assert_eq!((p1 as usize) % 16, 0);
+            let arena_base = base() as usize;
+            assert!(p1 as usize >= arena_base && (p1 as usize) < arena_base + cap);
+            let used = heap_stats_detailed();
+            assert!(used.used >= 128);
+            assert_eq!(used.blocks, 1);
+            assert_eq!(used.allocations, 1);
+            assert_eq!(used.deallocations, 0);
+            assert_eq!(used.free_bytes, cap - used.used);
+            assert_eq!(heap_stats().0, used.used);
+
+            as_slice_mut(p1, 128).fill(0x5A);
+            unsafe { BumpAlloc.dealloc(p1, layout) };
+            let freed = heap_stats_detailed();
+            assert_eq!(freed.used, 0);
+            assert_eq!(freed.blocks, 0);
+            assert_eq!(freed.deallocations, 1);
+            assert_eq!(freed.free_blocks, 1);
+            assert_eq!(freed.largest_free, cap);
+            assert_eq!(heap_stats(), (0, cap));
+
+            // Tái dùng đúng VA vừa trả.
+            let p2 = unsafe { BumpAlloc.alloc(layout) };
+            assert_eq!(p2, p1);
+            as_slice_mut(p2, 128).fill(0x33);
+            assert_eq!(as_slice(p2, 128), &[0x33u8; 128][..]);
+            unsafe { BumpAlloc.dealloc(p2, layout) };
+            assert_eq!(heap_stats(), (0, cap));
+            heap_reset();
+        }
+
+        #[test]
+        fn alloc_zeroed_va_realloc_mac_dinh_qua_global_alloc() {
+            let _guard = serial();
+            heap_reset();
+            let layout = Layout::from_size_align(64, 16).expect("layout hợp lệ");
+            let p = unsafe { BumpAlloc.alloc(layout) };
+            as_slice_mut(p, 64).fill(0xAA);
+            unsafe { BumpAlloc.dealloc(p, layout) };
+
+            let q = unsafe { BumpAlloc.alloc_zeroed(layout) };
+            assert_eq!(q, p, "alloc_zeroed phải tái dùng khối vừa free");
+            assert!(as_slice(q, 64).iter().all(|&byte| byte == 0));
+
+            for (index, byte) in as_slice_mut(q, 64).iter_mut().enumerate() {
+                *byte = index as u8;
+            }
+            // `GlobalAlloc::realloc` mặc định (alloc + copy + dealloc) phải giữ nguyên 64 B đầu.
+            let grown = unsafe { BumpAlloc.realloc(q, layout, 192) };
+            assert!(!grown.is_null());
+            assert_eq!((grown as usize) % 16, 0);
+            assert!(grown != q);
+            let expected: [u8; 64] = core::array::from_fn(|i| i as u8);
+            assert_eq!(as_slice(grown, 64), &expected[..]);
+            let grown_layout = Layout::from_size_align(192, 16).expect("layout hợp lệ");
+            unsafe { BumpAlloc.dealloc(grown, grown_layout) };
+            let stats = heap_stats_detailed();
+            assert_eq!(stats.used, 0);
+            assert_eq!(stats.blocks, 0);
+            assert_eq!(stats.free_blocks, 1);
+            assert_eq!(stats.largest_free, HEAP_BYTES);
+            heap_reset();
+        }
+
+        #[test]
+        fn align_4096_qua_global_alloc_va_tra_lai_toan_bo() {
+            let _guard = serial();
+            heap_reset();
+            let layout = Layout::from_size_align(17, 4096).expect("layout hợp lệ");
+            let p = unsafe { BumpAlloc.alloc(layout) };
+            assert!(!p.is_null());
+            assert_eq!((p as usize) % 4096, 0);
+            as_slice_mut(p, 17).fill(0x7E);
+            let used = heap_stats_detailed();
+            assert!(used.used >= 17 && used.free_bytes == HEAP_BYTES - used.used);
+            unsafe { BumpAlloc.dealloc(p, layout) };
+            let stats = heap_stats_detailed();
+            assert_eq!(stats.used, 0);
+            assert_eq!(stats.free_blocks, 1);
+            assert_eq!(stats.largest_free, HEAP_BYTES);
+            heap_reset();
+        }
+
+        #[test]
+        fn nhieu_khoi_gop_va_reset_qua_global_alloc() {
+            let _guard = serial();
+            heap_reset();
+            let layout = Layout::from_size_align(256, 8).expect("layout hợp lệ");
+            let mut blocks = [core::ptr::null_mut::<u8>(); 3];
+            for block in &mut blocks {
+                *block = unsafe { BumpAlloc.alloc(layout) };
+                assert!(!block.is_null());
+                for (index, byte) in as_slice_mut(*block, 256).iter_mut().enumerate() {
+                    *byte = index as u8;
+                }
+            }
+            assert_eq!(heap_stats_detailed().blocks, 3);
+            for block in [blocks[1], blocks[2], blocks[0]] {
+                unsafe { BumpAlloc.dealloc(block, layout) };
+            }
+            let stats = heap_stats_detailed();
+            assert_eq!(stats.used, 0);
+            assert_eq!(stats.blocks, 0);
+            assert_eq!(stats.free_blocks, 1);
+            assert_eq!(stats.largest_free, HEAP_BYTES);
+            // B+C gộp (1), C gộp luôn khối đuôi rảnh (2), A gộp cả vùng (3).
+            assert_eq!(stats.coalesces, 3);
+
+            // `heap_reset()` vẫn có nghĩa "arena về một khối rảnh"; con trỏ cũ bị bỏ qua an toàn.
+            let stale = unsafe { BumpAlloc.alloc(layout) };
+            assert!(!stale.is_null());
+            heap_reset();
+            assert_eq!(heap_stats(), (0, HEAP_BYTES));
+            assert_eq!(heap_stats_detailed().free_blocks, 1);
+            assert_eq!(heap_stats_detailed().largest_free, HEAP_BYTES);
+            unsafe { BumpAlloc.dealloc(stale, layout) };
+            assert_eq!(heap_stats(), (0, HEAP_BYTES));
+            let fresh = unsafe { BumpAlloc.alloc(layout) };
+            assert!(!fresh.is_null());
+            unsafe { BumpAlloc.dealloc(fresh, layout) };
+            assert_eq!(heap_stats(), (0, HEAP_BYTES));
+            heap_reset();
         }
     }
 }

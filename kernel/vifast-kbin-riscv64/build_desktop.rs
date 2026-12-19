@@ -91,8 +91,12 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
         "rt_alloc",
         "--cfg",
         "rt_heap_64k",
+        // **KT-862**: desktop dùng free-list thu hồi được trên cùng arena 64 KiB.
+        "--cfg",
+        "rt_freelist",
         "--check-cfg=cfg(rt_alloc)",
         "--check-cfg=cfg(rt_heap_64k)",
+        "--check-cfg=cfg(rt_freelist)",
         "--check-cfg=cfg(feature, values(\"fake\"))",
         "--check-cfg=cfg(test)",
     ];
