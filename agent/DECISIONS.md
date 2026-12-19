@@ -176,3 +176,33 @@
      "developer preview" hoặc lùi mốc. ViScript vẫn ngoài v0.1 (`D2-388`).
   6. **Việc ngay**: 8 READY — KT-855, KT-856, KT-860, KT-862, KT-864, KT-868, KT-877, KT-878; ưu tiên M0 (baseline +
      KT-877 ADR + KT-878 spike). `D2-387`..`D2-389` giữ hiệu lực; đợt này 0 code, 0 `spec/`, 0 kernel.
+
+- **D2-391 (2026-12-19 — Agent 0/Lead, theo uỷ quyền người dùng: chốt hướng bộ nhớ user-space; nhận KT-860; KT-862 REVIEW)**:
+  1. **Tư vấn & uỷ quyền**: người dùng nói các mô hình cũ làm nháp, cho phép sửa phần nào thấy cần,
+     không bị trói bởi cơ chế cũ; `antigravity-planner` dùng model **`gemini-helium-xhigh`** (conversation
+     `3409c3cd-0905-4171-98d8-bc48c33697b0`) chọn hướng bộ nhớ hybrid **A' (free-list) trước → B1
+     (`PageSource` động cho `termsrv`, qua `VSpace`/`Untyped.Retype`/`Frame.Map`) → B2 (broker `mem.vidl`
+     cho app ngoài)**. Đợt này 0 `spec/`, 0 kernel; giữ `MAX_INIT_PAGES=96` như trần ảnh, không nới để
+     chứa heap; `StaticPageSource` giữ cho Mission.
+  2. **Bộ nhớ**: `KT-862` đã triển khai và merge (`8c0aae6f`, tinh chỉnh `ddc34c8d`) — free-list thu hồi/
+     tái dùng trên arena desktop 64 KiB (`rt_freelist`), giữ đường bump cho ảnh khác; trên desktop
+     `heap_stats().used` = byte khối đang cấp (giảm khi free), thêm `heap_stats_detailed()`; `dealloc`
+     kiểm metadata, giới hạn back-word ghi rõ (không phải ranh giới bảo mật). **Trạng thái REVIEW**, chưa
+     DONE: host/desktop tests xanh nhưng T2 toàn cục chưa xanh (`product-smp` tlb timeout, `product-all`
+     NotEnoughMemory) — ghi `T-INFRA` kèm log, đã dùng 1 lượt chạy lại để phân loại, không retry thêm
+     theo D2-07; xem `kt862-t2-flake-20261219.log`. Tiêu chí dừng 56 KiB của `D2-376`/`D2-377` **thay
+     bằng** leak-slope + quota theo process + object-table gate khi có trang động (nợ đo guest ở KT-863+);
+     không đóng băng heap như trước.
+  3. **Web/app**: `KT-860` DONE — Web renderer semantic generic theo `Role`/action, bỏ hard-code tên
+     panel; toolbar chuyên dụng dò theo capability (còn heuristic, ghi nợ); vẫn cần guest-direct/không
+     host relay, `DemoWorkspace` chỉ `--demo`; tách leaf app Editor trước khi tách `uigw`, Processes lấy
+     dữ liệu thật, rồi input raw-key/ViFastKey. **Chưa** tuyên bố đã xong các phần này.
+  4. **Task**: `KT-860` DONE; `KT-862` REVIEW; `KT-863` vẫn BLOCKED. 120 hàng: **93 DONE, 6 READY,
+     20 BLOCKED** (`KT-732` + 19 v0.1), **1 REVIEW**. READY: KT-855, KT-856, KT-864, KT-868, KT-877,
+     KT-878. Đợt này 0 `spec/`/kernel; 0 task mới.
+  5. **Bằng chứng**: host `vifast-urt` 76/76 (`rt_alloc`) và 79/79 (`rt_freelist`); `./bin/vifast check`
+     PASS 204423 ms; `./bin/vifast rules` PASS; `vifast-uigw` targeted 2+26 passed; T2 2 lượt:
+     FAIL 117/118 rồi FAIL 116/118, riêng mọi bước desktop liên quan PASS cả hai lượt; Miri freelist
+     18/19 ca xanh rồi dừng ca stress kéo dài (không tính Miri full); nightly --core/--soak chưa chạy
+     lại cho mã này. Journal: `kt860-web-generic-20261219.md`,
+     `kt862-allocator-freelist-20261219.md`, `kt862-t2-flake-20261219.log`.

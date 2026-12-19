@@ -96,14 +96,18 @@ trả conn đã reject; netsrv host 60/60, guest-ws 12/12); `KT-854` sửa watch
 **Kế hoạch v0.1 đã chốt (`D2-387`/`D2-388`/`D2-389`/`D2-390`, 2026-12-19)**: bản dùng được cho một người
 dùng trên QEMU, tính theo **mốc M0–M4** + M5 hậu phát hành (không lịch/tuần) — xem
 [`../../agent/JOURNAL/v0.1-ke-hoach-20261219.md`](../../agent/JOURNAL/v0.1-ke-hoach-20261219.md) và
-[`../ROADMAP.md`](../ROADMAP.md) §3g. 27 task `KT-855..KT-881` (8 READY, 19 BLOCKED mới) trong
+[`../ROADMAP.md`](../ROADMAP.md) §3g. 27 task `KT-855..KT-881` (6 READY, 19 BLOCKED mới, 1 REVIEW;
+`KT-860` DONE; `KT-862` REVIEW) trong
 [`../../agent/QUEUE.md`](../../agent/QUEUE.md). Trọng tâm: **chốt kiến trúc nền + cấm đường demo/host
 relay/console-parse trong sản phẩm** (`KT-877`/`KT-881`), guest-direct Web + generic renderer, `DM-18`
 timeout/wfi, token/pairing/scope/audit đầy đủ + head ngoài, TLS edge host cho dev preview, app ngoài process
 riêng với scoped subtree, SDK Rust + Elm-style, và **input tiếng Việt tối thiểu** bằng ViFastKey
 `vfk-core`/`vi-syllable` no_std (`KT-878..KT-880`; ViFastKey là repo riêng, chưa tích hợp hôm nay).
 **ViScript ngoài v0.1**; kernel chỉ `DM-18`. Local seat (native/console) là nơi duy nhất duyệt
-pairing/Confirm; Web renderer hiện vẫn hard-code theo tên panel nên app mới chỉ tự hiển thị sau `KT-860`.
+pairing/Confirm; **Web renderer đã generic theo Role/action (`KT-860` DONE)**; host relay/console-parse
+và client heuristic capability còn nợ, nên Files/Processes thật vẫn chờ `KT-859`/`KT-861`/`KT-881`.
+**KT-862** (free-list heap desktop 64 KiB) đang REVIEW vì T2 toàn cục còn T-INFRA `product-smp`/`product-all`
+(xem `agent/JOURNAL/kt862-...`).
 
 ## 4. Kênh phản hồi về kernel (Demand Ticket)
 

@@ -92,9 +92,11 @@ Mở trong quãng thấp điểm còn lại (20:44–20:52 UTC); nhật ký [`..
 ## 3g. Đang triển khai: v0.1 — Agent-Native OS dùng được (`D2-387`, `D2-388`, `D2-389`, `D2-390`)
 
 Kế hoạch đầy đủ: [`../agent/JOURNAL/v0.1-ke-hoach-20261219.md`](../agent/JOURNAL/v0.1-ke-hoach-20261219.md).
-Sổ task: [`../agent/QUEUE.md`](../agent/QUEUE.md) (27 task `KT-855..KT-881`: 8 READY, 19 BLOCKED mới);
-nhu cầu kernel: [`../agent/DEMAND.md`](../agent/DEMAND.md); quyết định:
+Sổ task: [`../agent/QUEUE.md`](../agent/QUEUE.md) (27 task `KT-855..KT-881`: 6 READY, 19 BLOCKED mới,
+1 REVIEW); nhu cầu kernel: [`../agent/DEMAND.md`](../agent/DEMAND.md); quyết định:
 [`../agent/DECISIONS.md`](../agent/DECISIONS.md). **Kế hoạch chỉ tính theo mốc, không dùng lịch/tuần/ngày.**
+**Tiến độ 2026-12-19 (`D2-391`):** `KT-860` DONE (Web generic); `KT-862` REVIEW (free-list heap desktop,
+T2 còn T-INFRA `product-smp`/`product-all`); `KT-863` vẫn BLOCKED; chưa guest-direct/dynamic PageSource/IME.
 
 **Mục tiêu sản phẩm:** bản dùng được cho một người dùng trên QEMU — Web + Native + Agent trên cùng cây
 ngữ nghĩa, **gõ tiếng Việt tối thiểu (ViFastKey Telex/VNI) trong Terminal/Editor/native**, Agent có
@@ -103,7 +105,8 @@ tài liệu và bằng chứng. **Không** phải bản production; không mở 
 installer/OTA, audio/USB, hay ViScript runtime trong guest.
 
 **Đánh giá nền:** lõi kernel/test là code thật; nhưng đường Web host relay/console-parse,
-`DemoWorkspace`/fixture, app in-process, window hard-code, heap bump và input ASCII-only là giàn giáo.
+`DemoWorkspace`/fixture, app in-process, window hard-code, heap bump (desktop đã free-list `KT-862`, REVIEW),
+renderer Web hard-code (đã generic `KT-860`; native chưa) và input ASCII-only là giàn giáo.
 v0.1 phải vừa hoàn thiện năng lực, vừa **chốt kiến trúc nền + input**, vừa **cấm đường demo trong sản phẩm**.
 
 **Các mốc (M0–M4 cho v0.1, M5 hậu phát hành):**

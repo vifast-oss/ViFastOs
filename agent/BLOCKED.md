@@ -10,8 +10,10 @@
 
 `KT-848` giữ ở U6, **chưa có trong `QUEUE`** cho tới khi có phần cứng/log máy x86 K5′ (không bịa
 số đo). Trong backlog **v0.1** (`D2-387`/`D2-390`), 19 task đang `BLOCKED` theo phụ thuộc kỹ thuật
-(chi tiết trong `QUEUE.md`); 8 task READY. `KT-732` là task BLOCKED tồn đọng duy nhất ngoài backlog
-v0.1. `KT-869` chuyển BLOCKED chờ `KT-877`; `KT-879..KT-881` chờ kiến trúc/input. U5.2
+(chi tiết trong `QUEUE.md`); **6 task READY**; **`KT-862` REVIEW** (T2 toàn cục chưa xanh — T-INFRA
+`product-smp`/`product-all`; `KT-863` vẫn BLOCKED chờ `KT-862`); 93 DONE. `KT-732` là task BLOCKED
+tồn đọng duy nhất ngoài backlog v0.1. `KT-869` chuyển BLOCKED chờ `KT-877`; `KT-879..KT-881` chờ
+kiến trúc/input. U5.2
 (`KT-850`/`851`/`852`) và U5.3 (`KT-853`/`KT-854`) DONE; `DM-17` đóng; `DM-18` đã duyệt hướng
 (`D2-389`) — `KT-856` READY, chưa sửa `spec/`/kernel; `KT-857`/`KT-858` chờ phụ thuộc.
 

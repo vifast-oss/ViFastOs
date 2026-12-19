@@ -1,0 +1,39 @@
+# T-INFRA — T2 chưa xanh sau KT-862 (2026-12-19)
+# Mã: ddc34c8d3bffd1aafbdaec4976635b47a1352149 / cây sạch
+# Hai lượt T2 đều CHẠY TRÊN CÙNG MỘT MÃ, cùng build-inputs=774a1aface41ebd9,
+# kernel-inputs=884a3ba3aa7174cf, dirty=0, untracked=0.
+# Log đầy đủ nằm ngoài repo: /tmp/vifast-t2-alloc-firstfail.out (lượt 1),
+# /tmp/vifast-t2-alloc-rerun.out (lượt 2). Đây là trích các dòng quyết định.
+
+## Lượt 1 — FAIL 117/118; tổng gate 1531743 ms
+# gate-steps registered=118 ran=118 skipped=0 failed=1
+--- QEMU product-smp (KT-473c)
+# product-smp: tlb remote=1 shootdowns=45 acks=44 timeouts=1
+not ok 21 - smp2: # tlb timeouts=1 ≠ 0
+# step-time QEMU product-smp (KT-473c) (FAIL)
+# v2 gate --fast: FAIL
+# Lưu ý: mọi bước desktop (termsrv/sync/editor/lease/actor/term-resize) đều PASS ở lượt này.
+
+## Lượt 2 — FAIL 116/118; tổng gate 1518696 ms
+# gate-steps registered=118 ran=118 skipped=0 failed=2
+--- QEMU product-all riscv64 (KT-408f/G1)
+# shell: run path=/u1a.elf
+# product exec: err=9 name=NotEnoughMemory mappings=189 frames=190 objects=285 caps=285 vspaces=6
+not ok 63 - u1a: exec nạp u1a.elf từ FS (src=fs bytes>0)
+# step-time QEMU product-all riscv64 (KT-408f/G1) (FAIL)
+--- QEMU product-smp (KT-473c)
+# product-smp: tlb remote=1 shootdowns=45 acks=313 timeouts=1
+not ok 51 - smp8: # tlb timeouts=1 ≠ 0
+not ok 52 - smp8 (-smp 8): acks=313 ≠ 7 * shootdowns=45 (=315): có hart không ack
+# step-time QEMU product-smp (KT-473c) (FAIL)
+# v2 gate --fast: FAIL
+# Lưu ý: mọi bước desktop (termsrv/sync/editor/lease/actor/term-resize) đều PASS ở lượt này.
+
+## Đối chứng cùng mã, cùng log dir format
+# Lượt 1 product-all PASS; tại exec u1a:
+# product exec: path=/u1a.elf src=fs bytes=16736 ... frames=62->55 objects=135->127 ...
+# Lượt 2 product-all lỗi ở exec u1a, trước đó frames=190 objects=285.
+# ⇒ product-all không đỏ ổn định; lỗi khác nhau giữa hai lượt, trong khi mọi bước
+#   desktop/allocalizer liên quan đều xanh. Chưa đủ bằng chứng quy kết lỗi cho mã KT-862;
+#   nghi T-INFRA (tải/đua ảnh dùng chung — xem gate.sh/DM-09), cần điều tra riêng.
+# Đã dừng retry theo D2-07 (tối đa 1 lượt chạy lại để phân loại). KHÔNG có T2 xanh ở thời điểm này.

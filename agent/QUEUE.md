@@ -8,8 +8,9 @@
 ## Kế hoạch v0.1 — Agent-Native OS dùng được (`D2-387`/`D2-390`, chốt 2026-12-19)
 
 Kế hoạch đầy đủ: [`../agent/JOURNAL/v0.1-ke-hoach-20261219.md`](../agent/JOURNAL/v0.1-ke-hoach-20261219.md).
-**27 task mới** (`KT-855..KT-881`): 8 READY, 19 BLOCKED mới; `KT-732` vẫn BLOCKED (tổng 20
-BLOCKED). Kế hoạch tính theo **mốc** M0–M5, không có lịch/tuần; cột Ngân sách chỉ là trần task
+**27 task mới** (`KT-855..KT-881`): **6 READY, 19 BLOCKED mới, 1 REVIEW**; `KT-732` vẫn BLOCKED
+(tổng 20 BLOCKED); **93 DONE** (KT-860 DONE; KT-862 REVIEW — xem `D2-391`). Kế hoạch tính theo
+**mốc** M0–M5, không có lịch/tuần; cột Ngân sách chỉ là trần task
 ≤3 h theo `AGENTS.md`. `KT-856` đã có dòng `APPROVED 2026-12-19 Agent 0` cho hướng ABI của
 `DM-18` (`D2-389`); chưa sửa `spec/`/kernel đến khi task này làm test đỏ-trước. `KT-869` chuyển
 BLOCKED chờ `KT-877` (ADR kiến trúc/app/input); các task khác BLOCKED theo phụ thuộc kỹ thuật;
@@ -22,9 +23,9 @@ lead điều phối theo mốc.
 | KT-857 | **P0** **v0.1-2 (`DM-18b`)**: deadline per TCB, timer 100 Hz, idle `wfi`/`hlt`, IPI wake SMP; message thắng deadline | KT-856 | 3 h | BLOCKED | Host test deadline/race/Exit xoá deadline; QEMU 3 arch không mất wake, không rò reply; test đỏ-trước; T2 theo phạm vi |
 | KT-858 | **P0** **v0.1-3 (`DM-18c`)**: termsrv/shell dùng timeout, bỏ poll; harness idle đo lại; chốt DM-18 | KT-857 | 3 h | BLOCKED | `poll_gateway`≈0, CPU idle giảm rõ rệt theo baseline; hồi quy lease/sync/editor/ws; T2 118/118 + nightly core + soak; ghi STATE/NOW |
 | KT-859 | **P1** **v0.1-4**: đường sản phẩm guest-direct: ảnh tham chiếu, launcher Web nối guest WS, host chỉ static; giữ loopback | KT-855, KT-877 | 3 h | BLOCKED | Web WS nối guest trực tiếp qua hostfwd; host không giữ state/relay; test 2 tab + reconnect; không còn phụ thuộc hub ở đường chính |
-| KT-860 | **P1** **v0.1-5**: generic Web renderer theo Role/Action; bỏ hard-code tên panel; giữ hành vi hiện có | — | 3 h | READY | Renderer vẽ mọi Window/List/Button/TextField/Label; host/JS test; Files/Processes/Terminal/Confirm vẫn dùng được; golden tree |
+| KT-860 | **P1** **v0.1-5**: generic Web renderer theo Role/Action; bỏ hard-code tên panel; giữ hành vi hiện có | — | 3 h | DONE | DONE 2026-12-19 (`D2-391`): renderer vẽ mọi Window/List/Button/TextField/Label; `web_app` 2 + `hub` 26 passed; Files/Processes/Terminal/Confirm vẫn dùng được; golden tree; xem `JOURNAL/kt860-web-generic-20261219.md` |
 | KT-861 | **P1** **v0.1-6**: Web parity E2E qua guest-direct: Files/Processes/Terminal/Confirm, 2 client sync/reconnect | KT-859, KT-860 | 2 h | BLOCKED | Harness/log xanh, không host relay; Files/Processes thật; 2 client thấy cùng cây; reconnect nhận delta |
-| KT-862 | **P1** **v0.1-7**: spike allocator freelist/coalescing; test host + stress guest; đo peak/leak so bump | — | 3 h | READY | Test host/guest không rò, không hồi quy; số đo peak/free; quyết định tích hợp hoặc ghi nợ trong JOURNAL |
+| KT-862 | **P1** **v0.1-7**: allocator free-list thu hồi/tái dùng cho heap desktop 64 KiB (vượt spike); test host + T2; đo guest/leak-slope chuyển `KT-863` | — | 3 h | REVIEW | Code đã merge; host 76/79; T2 desktop liên quan xanh; T2 toàn cục còn T-INFRA `product-smp`/`product-all` — xem `JOURNAL/kt862-...` + `kt862-t2-flake-...log`; chưa DONE, cần T2 sạch + leak-slope trước `KT-863` |
 | KT-863 | **P1** **v0.1-8**: tích hợp allocator cho app lâu dài + tách module `user/uigw`; giữ `heap_reset` cho use-per-request | KT-862 | 3 h | BLOCKED | Stress xanh; heap headroom đo được; R1/unsafe zones xanh; module tách hợp lý, không đổi hành vi |
 | KT-864 | **P0** **v0.1-9**: threat model + token/scope/pairing/audit design + test tấn công đỏ-trước | — | 2 h | READY | ADR + ma trận actor/scope/pairing/thu hồi/audit; danh sách test tấn công; không sửa code |
 | KT-865 | **P0** **v0.1-10**: auth guest: pairing qua Local, bearer token, actor từ token, scope/thu hồi; bỏ `?role=` khỏi đường sản phẩm | KT-864 | 3 h | BLOCKED | Token giả/hết hạn/thu hồi bị từ chối; actor không lấy từ query; RNG guest kiểm; test host + QEMU; Local không bị giả |
