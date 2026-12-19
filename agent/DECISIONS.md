@@ -339,3 +339,49 @@
      chạy QEMU nặng trong lúc T2; đỏ logic ⇒ revert task trước (`D2-03`), không retry lấy xanh (`D2-07`);
      thêm task phụ thuộc phải dùng `lint --strict-state`. Đợt này **0 code, 0 `spec/`, 0 kernel**; Lead
      cập nhật `STATE/NOW/BLOCKED/DEMAND` + journal sau khi T2.
+
+- **D2-395 (2026-12-19 — Agent 0, theo uỷ quyền người dùng: kế hoạch v0.1.3 sau `KT-887` NO-GO; hướng `A2→A1`; `KT-891`/`KT-892`/`KT-888`; đóng băng `termsrv`)**:
+  1. **Hiện trạng cổng**: T2 Đợt 0 **118/118 PASS `@94808892`**; **nightly --soak PASS 7/7 `@ad1de18e`**;
+     **nightly --core đang chạy** trên cây sạch `HEAD=38b54684 dirty=0` (L1-full PASS 791 s; Miri PASS 762 s; mutants
+     đang chạy). 8 task `KT-858/866/871/879/881/882/884/885` vẫn giữ `REVIEW` cho tới khi core PASS; xong mới
+     DONE, `KT-861` READY, **M1 ĐẠT**. Tham vấn lại **Antigravity planner** (tiếp cùng conversation
+     `ff6662ef-fb4e-4018-a5a5-b2c8f215cf91`, chỉ suy nghĩ) để chốt hướng trần trang sau `KT-887`.
+  2. **`KT-887` DONE — NO-GO `DM-21` nguyên trạng**: CNode 27/64, object/mapping/ELF/feature-gate **không**
+     chặn; blocker duy nhất là **stack boot 64 KiB** (đường sâu 55.696/65.536 B; nâng cap `96→160` làm 13
+     bản sao `InitPages`/`LoadedInit`/`Task` tăng +9.984 B > 9.840 B dư; chưa kể `Detached` +1.536 B).
+     ELF vẫn 88 PT_LOAD + 7 stack + 1 IPC = 96/96; `.rodata` còn **89 B**; RNG 97/96, tên state 98/96.
+     **0 sửa kernel/`spec/`** trong `KT-887`.
+  3. **Hướng `A2 → A1` (`D2-395`)**: (a) **A2 ưu tiên** — gỡ 13 bản sao by-value `InitPages`/`LoadedInit`/
+     `Task` và `Detached` khỏi stack boot (out-param `&mut` hoặc boot scratch ở tầng platform), giữ
+     `HART_STACK_BYTES=64 KiB`, mục tiêu stack đỉnh **`≤ 49.152 B`** tại cap 160 (biên `≥ 16 KiB` = 25%
+     `[TK]`), 0 đổi `smp.rs`/asm/`linker.ld`, 0 proc mới, 0 unsafe mới ngoài `D2-17`, 0 global static
+     trong `vifast-core`. (b) **A1 dự phòng** — nâng stack 64→128 KiB (`HART_STRIDE=0x2D000`,
+     `HART_AREA=0x168000`, sửa offset asm/trap/linker/assert, kiểm 3 arch), biên `≥ 32 KiB`, chấp nhận
+     +512 KiB NOLOAD (8 hart). **Không chọn B (`gpusrv`+`imesrv`), C (heap-out `.bss`), D (cap 128–136),
+     E (lai) làm hướng chính**: toán trang/stack kém hơn (B worst-case vẫn 90..113/96; C 104..122/96;
+     D chỉ còn 4.080 B biên; E cần cả 2 cơ chế). B chỉ là fallback nếu A1 thất bại, kèm descope.
+  4. **Task v0.1.3**: giữ **`KT-891`** READY (dep `KT-887` DONE) nhưng đổi thành **brief xác nhận & thiết
+     kế thi công A2/A1** (call-graph 13 bản sao + `Detached`; dự phóng stack tại cap 160; kiểm `aarch64`/
+     `x86_64`, linker/asm/`0x8040_0000`/arena; xung đột `KT-863`/`DM-20`; note nén `InitPages` v0.2;
+     diff file `KT-892`; 0 code/0 QEMU). Thêm **`KT-892`** (P0, BLOCKED, dep `KT-891`, `DM-21b`, ≤3 h):
+     A2 hoặc A1, **giữ `MAX_INIT_PAGES=96`**, tests watermark/guard/3 arch (nếu A1), `product-all 80/80`,
+     T2 + nightly core. `KT-888` (P0, BLOCKED) đổi dep thành **`KT-892`**, vẫn `DM-21` `96→160`, test biên
+     `cap`/`cap+1`, `product-all` 80/80, T2 + nightly core. Thứ tự **`KT-891 → KT-892 → KT-888`**.
+     `KT-865`/`KT-866b`/`KT-870`/`KT-883`/`KT-886` tiếp tục chờ `KT-888`; `KT-889` sau `KT-888`; `KT-867`
+     TLS ngoài ELF.
+  5. **Đóng băng `termsrv` và gate task khác**: `.rodata` còn 89 B — không thêm code/chuỗi vào `termsrv`/
+     rlib link vào ELF trước `KT-888`. **`KT-863` chuyển READY → BLOCKED**, thêm dep `KT-891`; chỉ mở lại
+     READY nếu `KT-891` xác nhận **0 byte delta** lên `termsrv_desktop.elf`; nếu chạm `user/runtime` chung
+     thì chờ `KT-888`. **`KT-890`** chỉ rời READY sau M1/nightly core, làm worktree riêng, 0 đổi
+     ELF/ABI, không merge giữa lúc T2/nightly `KT-892`. `KT-861` READY sau khi `KT-884` DONE.
+  6. **KPI/cổng mới**: thêm **biên stack boot ≥ 25% `[TK]`** — A2: stack đỉnh `≤ 49.152 B`/65.536 B
+     (`≥16 KiB` dư); A1: `≥32 KiB` dư trên stack 128 KiB; đo watermark (`0xA5`) trên `product-desktop`,
+     `product-smp`, `product-all` + test guard page. Giữ idle CPU `≤10% [TK]`, `poll_gateway ≤15/s [TK]`;
+     giữ ratchet **M2 ≤115/160, M3 ≤140/160, M4 ≤148/160 `[TK]`**; giữ T2 **118**; `KT-892`/`KT-888` đều
+     phải `T2 118 + nightly --core` trên cây sạch; harness mới chạy ngoài T2 trước (không thêm bước T2).
+  7. **Sổ (snapshot trước nightly core)**: toàn sổ **134 hàng — 104 DONE, 2 READY (`KT-890`, `KT-891`),
+     8 REVIEW, 20 BLOCKED** (gồm `KT-732` + 19 v0.1); backlog v0.1 **41 task** (`KT-855..KT-892`, gồm
+     `865b/866b/880b`): **12 DONE, 2 READY, 8 REVIEW, 19 BLOCKED**. Khi nightly core PASS dự kiến
+     **112 DONE, 3 READY (`KT-861`, `KT-890`, `KT-891`), 0 REVIEW, 19 BLOCKED** (v0.1: 20 DONE, 3 READY,
+     0 REVIEW, 18 BLOCKED). Sau `KT-891` Agent 0 chốt lại `KT-892`/`KT-863`. Đợt cập nhật này **0 code,
+     0 `spec/`, 0 kernel**; chỉ plan/sổ/quyết định; Lead cập nhật STATE/NOW/BLOCKED/DEMAND/journal.

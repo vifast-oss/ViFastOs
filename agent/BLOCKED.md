@@ -9,20 +9,22 @@
 | **KT-732** *(Q-11A hotplug PCIe)* | BLOCKED | QEMU 11.1.3 không lộ ECAM cho `device_add` và `pci_wire.rs` vượt trần R1 1.500 dòng; đã revert sạch khỏi `main` (`D2-370`), giữ nhánh `task/q11-hotplug` |
 
 `KT-848` giữ ở U6, **chưa có trong `QUEUE`** cho tới khi có phần cứng/log máy x86 K5′ (không bịa
-số đo). Trong backlog **v0.1** (`D2-387`..`D2-394`, bản **v0.1.2**), **40 task** (`KT-855..KT-891`,
-gồm `865b/866b/880b`): **12 DONE, 3 READY, 8 REVIEW, 17 BLOCKED** (chi tiết trong `QUEUE.md`);
-toàn sổ **133 hàng — 104 DONE, 3 READY, 8 REVIEW, 18 BLOCKED (gồm `KT-732`)**. `KT-732` là task
-BLOCKED tồn đọng duy nhất ngoài backlog v0.1. **REVIEW** (code đã merge, **T2 Đợt 0 PASS
-`@94808892`, chờ nightly core+soak**): `KT-858`, `KT-866`, `KT-871`, `KT-879`, `KT-881`, `KT-882`,
-`KT-884`, `KT-885` — phải DONE hoặc revert trước khi mở phụ thuộc.
-**Nút thắt mới**: `termsrv_desktop.elf` **96/96 trang** (0 dư); **`KT-887` DONE — NO-GO `DM-21`
-nguyên trạng** vì stack boot 64 KiB tràn (xem `JOURNAL/kt887-tran-trang-20261219.md`); **`KT-888`
-BLOCKED**, cần Agent 0 quyết `DM-21b` (nâng stack/chuyển struct) hay phương án B (tách `gpusrv`+
-`imesrv`). `KT-865`, `KT-866b`, `KT-870`, `KT-883`, `KT-886` chờ `KT-888`; `KT-880` chờ `KT-889`;
-`KT-863`/`KT-890`/`KT-891` READY; `KT-861` chờ `KT-884` DONE; `KT-872` chờ `KT-870/871/883/886`; `KT-873` chờ
-`KT-872/880/884`; `KT-880b` chờ `KT-880/883/859`. U5.2 (`KT-850`/`851`/`852`) và U5.3 (`KT-853`/
-`KT-854`) DONE; `DM-17` đóng; `DM-18`/`DM-19`/`DM-20` đang mở (đã duyệt hướng); **`DM-21` kiểm toán
-xong — NO-GO nguyên trạng**, chờ quyết `DM-21b`/B.
+số đo). Trong backlog **v0.1** (`D2-387`..`D2-395`, bản **v0.1.3**), **41 task** (`KT-855..KT-892`,
+gồm `865b/866b/880b`): **20 DONE, 3 READY (`KT-861`, `KT-890`, `KT-891`), 0 REVIEW, 18 BLOCKED** (chi tiết trong `QUEUE.md`);
+toàn sổ **134 hàng — 112 DONE, 3 READY, 0 REVIEW, 19 BLOCKED (gồm `KT-732`)**. `KT-732` là task
+BLOCKED tồn đọng duy nhất ngoài backlog v0.1. **M1 ĐẠT**: 8 task `KT-858/866/871/879/881/882/884/885`
+đã **DONE** (T2 @94808892 + core @38b54684 + soak @ad1de18e; inputs `1da7be5802df77dc`); `KT-861`
+READY; `KT-887` DONE.
+**Nút thắt stack boot/trần trang**: `termsrv_desktop.elf` **96/96 trang**, `.rodata` còn **89 B**;
+**`KT-887` DONE — NO-GO `DM-21` nguyên trạng** vì stack boot 64 KiB (55.696/65.536 B; +13×768 = 9.984 B
+> 9.840 B dư). **`D2-395` chọn `A2→A1`**: `KT-891` READY (brief A2/A1) → **`KT-892` BLOCKED** (mới,
+`DM-21b`, A2 bỏ 13 bản sao khỏi stack boot hoặc A1 nâng stack 64→128 KiB) → **`KT-888` BLOCKED** (dep
+`KT-892`, `DM-21`, cap 160). **`KT-863` tạm BLOCKED** chờ `KT-891` xác nhận 0 byte delta; `KT-890`
+READY (worktree, 0 đổi ELF, merge ngoài gate); `KT-861` READY (`KT-884` DONE); `KT-865`, `KT-866b`,
+`KT-870`, `KT-883`, `KT-886` chờ `KT-888`; `KT-880` chờ `KT-889`; `KT-872` chờ `KT-870/871/883/886`;
+`KT-873` chờ `KT-872/880/884`; `KT-880b` chờ `KT-880/883/859`. U5.2 (`KT-850`/`851`/`852`) và U5.3
+(`KT-853`/`KT-854`) DONE; `DM-17` đóng; `DM-18`/`DM-19`/`DM-20`/`DM-21b` đang mở (đã duyệt hướng);
+`DM-21` NO-GO nguyên trạng, chỉ xét lại sau `KT-892`; `KT-867` TLS ngoài ELF.
 
 ## 2. Nợ K6 còn `MỘT PHẦN` (xem [`JOURNAL/K6-EVIDENCE-CURRENT.md`](JOURNAL/K6-EVIDENCE-CURRENT.md))
 
@@ -34,7 +36,7 @@ xong — NO-GO nguyên trạng**, chờ quyết `DM-21b`/B.
 **Đã đóng**: **G4** — soak 7/7 `@8be1286b` (`KT-817`); neo U4 soak 7/7 `@03b4b7f6`; neo U5 soak 7/7 `@f794143f`.
 `K6` còn **2** dòng `MỘT PHẦN` (`N1`, `N3`).
 
-## 3. Nợ kỹ thuật v0.1.2 (`DEBT`)
+## 3. Nợ kỹ thuật v0.1.3 (`DEBT`)
 
 | Mã | Nguồn | Nội dung | Mốc trả / trạng thái |
 |---|---|---|---|
@@ -46,4 +48,6 @@ xong — NO-GO nguyên trạng**, chờ quyết `DM-21b`/B.
 | `DEBT-6` | `KT-885` | ViFastKey chỉ đạt ngân sách `riscv64` (`aarch64` +13,6 trang) | **M5 / v0.2** (v0.1 riscv64) |
 | `DEBT-7` | `KT-882/884` | `termsrv_qemu.rs` ~2.870 dòng monolith (ngoài R1) | Nội bộ qua `KT-890` / tách ELF ở **v0.2** |
 | `DEBT-8` | `KT-867` | TLS edge ngoài `termsrv_desktop.elf` (caveat local dev nếu host proxy) | Ghi rõ threat model v0.1 / **v0.2** |
-| `DEBT-9` | `KT-887` + T2 `attempt4` | Stack boot kernel chỉ 64 KiB (dư 9.840 B trước `DM-21`; 160 trang cần thêm 9.984 B); spawn harness flaky `caps` 203/202 | Agent 0 quyết `DM-21b`/B; spawn cần định vị transient cap |
+| `DEBT-9` | `KT-887` + T2 `attempt4` | Stack boot kernel chỉ 64 KiB (dư 9.840 B trước `DM-21`; 160 trang cần thêm 9.984 B); spawn harness flaky `caps` 203/202 | **`D2-395` chọn `A2→A1`**, `KT-891`/`KT-892`; spawn cần định vị transient cap (log giữ) |
+| `DEBT-10` | `KT-887` | `exec_bytes_with_stack` kiểm mapping bằng `GENERAL_MAX_MAPPINGS=4096` thay vì `mappings_cap()` runtime (1024) | `KT-888`/follow-up; hiện 204/1024, chưa chạm |
+| `DEBT-11` | `KT-887`/planner | Heap termsrv 64 KiB (16 trang) nằm trong `.bss` (`rt_heap_64k`); hướng C không chọn (cần DM map + vẫn 104..122/96 nếu cap 96) | **v0.2** (chỉ nếu cần thêm trang; DM riêng) |
