@@ -52,6 +52,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "vifast-gateway-hosted"
+version = "0.1.0"
+dependencies = [
+ "vifast-gateway-core",
+ "vifast-ui-proto",
+]
+
+[[package]]
 name = "vifast-idl"
 version = "0.1.0"
 
@@ -110,6 +118,7 @@ name = "vifast-uigw"
 version = "0.1.0"
 dependencies = [
  "vifast-gateway-core",
+ "vifast-gateway-hosted",
  "vifast-ui-proto",
  "vifast-virtio",
 ]

@@ -21,6 +21,7 @@ members = [
     "lib/vifast-net",
     "lib/vifast-ui-proto",
     "lib/vifast-gateway-core",
+    "lib/vifast-gateway-hosted",
     "tools/vifast-agentctl",
     "tools/vifast-uigw",
     "sim/vifast-sim",

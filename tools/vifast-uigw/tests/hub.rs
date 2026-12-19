@@ -6,7 +6,8 @@ use std::io::{Read, Write};
 use std::thread;
 use std::time::Duration;
 
-use vifast_gateway_core::{DemoWorkspace, Policy};
+use vifast_gateway_core::Policy;
+use vifast_gateway_hosted::{CommandSink, DemoWorkspace};
 use vifast_ui_proto::{frame, Actor};
 use vifast_uigw::bridge::{parse_ps_text, ps_event, Bridge, BRIDGE_ACTOR};
 use vifast_uigw::client::GatewayClient;
@@ -104,7 +105,6 @@ fn bridge_events_forwarded_to_server_keep_pid_data() {
 
 use std::sync::{Arc, Mutex};
 
-use vifast_gateway_core::CommandSink;
 use vifast_ui_proto::{Action, Role, Value};
 
 struct CaptureSink(Arc<Mutex<Vec<String>>>);
@@ -618,8 +618,6 @@ fn stale_last_seq_falls_back_to_snapshot() {
 
 #[test]
 fn guest_file_open_routes_to_cat_and_updates_preview() {
-    use vifast_gateway_core::CommandSink;
-
     struct Collector(std::sync::mpsc::Sender<String>);
     impl CommandSink for Collector {
         fn send_command(&mut self, cmd: &str) {
@@ -685,8 +683,6 @@ fn guest_file_open_routes_to_cat_and_updates_preview() {
 
 #[test]
 fn guest_file_delete_routes_to_shell_command() {
-    use vifast_gateway_core::CommandSink;
-
     struct Collector(std::sync::mpsc::Sender<String>);
     impl CommandSink for Collector {
         fn send_command(&mut self, cmd: &str) {
@@ -740,8 +736,6 @@ fn guest_file_delete_routes_to_shell_command() {
 
 #[test]
 fn agent_rate_limit_rejects_extra_actions() {
-    use vifast_gateway_core::CommandSink;
-
     struct NullSink;
     impl CommandSink for NullSink {
         fn send_command(&mut self, _cmd: &str) {}

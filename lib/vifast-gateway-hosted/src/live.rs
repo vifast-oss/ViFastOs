@@ -16,9 +16,9 @@ use alloc::string::String;
 use vifast_ui_proto::{Action, Actor, NodeId};
 
 use crate::demo::{CommandSink, DemoWorkspace};
-use crate::fs::FsSink;
-use crate::gateway::AppBackend;
-use crate::store::TreeStore;
+use vifast_gateway_core::fs::FsSink;
+use vifast_gateway_core::gateway::AppBackend;
+use vifast_gateway_core::store::TreeStore;
 
 /// Workspace live: xem tài liệu module. Dựng bằng [`LiveGuestWorkspace::new`].
 pub struct LiveGuestWorkspace {

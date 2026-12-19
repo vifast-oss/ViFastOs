@@ -5,7 +5,8 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
-use vifast_gateway_core::{DemoWorkspace, Gateway, Policy};
+use vifast_gateway_core::{Gateway, Policy};
+use vifast_gateway_hosted::DemoWorkspace;
 use vifast_ui_proto::{Node, NodeId, Role, Value};
 use vifast_uigw::render::render_svg;
 

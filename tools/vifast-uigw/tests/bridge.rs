@@ -4,7 +4,8 @@
 //! Bốn nhóm: (1) text/khung lẫn nhau không mất khung; (2) khung hỏng chỉ đếm, không panic;
 //! (3) `Snapshot` từ guest tới `ClientMirror`; (4) bảng `ps` console → `Snapshot` (đường lui `--ps-cmd`).
 
-use vifast_gateway_core::{ClientMirror, DemoWorkspace, Policy};
+use vifast_gateway_core::{ClientMirror, Policy};
+use vifast_gateway_hosted::DemoWorkspace;
 use vifast_ui_proto::{frame, Actor, Event, Role};
 use vifast_uigw::bridge::{
     parse_ps_text, ps_event, ps_snapshot, Bridge, BridgeStats, PsEntry, BRIDGE_ACTOR,

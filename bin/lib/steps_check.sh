@@ -532,6 +532,18 @@ step_doc_links() {
         step_py "$V2_ROOT/tools/check-doc-links.py" --root "$REPO_ROOT"
 }
 
+# **`KT-881` (`D2-393`)** — cổng kiến trúc **đường sản phẩm** (ADR-877-04): bao đóng nguồn guest của
+# `product-desktop` (suy từ `build_desktop.rs`/`build_fsbridge.rs` + `mod …;` đệ quy) không được
+# chứa `DemoWorkspace`/`LiveGuestWorkspace`/fixture/host relay/console-parse; launcher sản phẩm
+# (`uigw-desktop.sh`, `bin/vifast ui desktop`, `help.sh ui os`, static host, Web) chỉ dùng đường
+# guest-direct; allowlist dev/test in ra mỗi lượt. Chạy **cả** `--selftest` (22 ca âm/dương, fixture
+# tạm) lẫn quét cây thật ngay tại bước để `check-selftest-wiring.py` (KT-134) thấy lời gọi thật.
+# Làn E (chỉ đọc; 0 QEMU, 0 cargo). **Không** thêm bước T2 (D2-393); `check` 59 → 60 bước.
+step_product_path() {
+    step_py "$V2_ROOT/tools/check-product-path.py" --selftest || return 1
+    step_py "$V2_ROOT/tools/check-product-path.py" --root "$REPO_ROOT" || return 1
+}
+
 # **`KT-811`** — 66 host test UEFI của hai crate độc lập `boot/uefi-aarch64` (27) và `boot/uefi-x86_64`
 # (24 + 15 ở `tests/elf.rs`) **trước đây không cổng nào chạy** (ngoài workspace gốc; `scope` chỉ thấy
 # 2 bước QEMU firmware ở T2 id 106/107). Hai crate host-testable (`#![cfg_attr(not(test), no_std)]`,
