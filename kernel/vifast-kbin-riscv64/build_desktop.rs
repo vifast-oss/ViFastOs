@@ -259,6 +259,10 @@ pub fn build_if_desktop(dir: &Path, init_ld: &Path, programs_dir: &Path) {
     args.push("--cfg");
     args.push("desktop_gpu");
     args.push("--check-cfg=cfg(desktop_gpu)");
+    // **`KT-884`** — ICF (lld) gộp code/rodata trùng hệt sau LTO: `termsrv_desktop.elf` đang
+    // chạm trần 96/96 trang (0 dự phòng); 0 đổi hành vi/ABI, chỉ giảm byte trùng.
+    args.push("-C");
+    args.push("link-arg=--icf=all");
     let prog = [Program::new("termsrv_qemu.rs", "termsrv_desktop.elf", 0).with(&args)];
     user::build(&crate::spec(dir, init_ld, programs_dir, &sets, &prog, &[]));
 }

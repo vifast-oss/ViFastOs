@@ -829,10 +829,6 @@ const PS_REPLY: u32 = 0x603;
 /// 1 `NBRecv` (Busy khi chưa có) mỗi giây — không busy-poll, không thêm `poll_gateway`.
 #[cfg(desktop_gpu)]
 const PROC_POLL_TICKS: u64 = 10;
-/// **`KT-884`** — hạn chờ reply (2 tick) trước khi bỏ yêu cầu và gửi lại (fail-soft, không treo
-/// nhịp refresh nếu một reply thất lạc).
-#[cfg(desktop_gpu)]
-const PROC_REPLY_WAIT_TICKS: u64 = 2;
 
 #[cfg(desktop_gpu)]
 struct Desktop {
@@ -906,17 +902,6 @@ struct Desktop {
     proc_next_tick: u64,
     /// Đã gửi `PS_REQ_TERM` và đang chờ `PS_REPLY` trên [`PROC_REPLY_SLOT`].
     proc_pending: bool,
-    /// Tick hết hạn chờ reply (bỏ yêu cầu thất lạc, gửi lại — fail-soft).
-    proc_deadline_tick: u64,
-    /// Số yêu cầu đã gửi / reply đã nhận / lỗi IPC (chẩn đoán, không phải bằng chứng đơn lẻ).
-    proc_requests: u64,
-    proc_replies: u64,
-    proc_errors: u64,
-    /// Thiếu cap/lỗi IPC không phục hồi ⇒ tắt refresh (in `# [UIGW] proc=0 …` một lần).
-    proc_failed: bool,
-    /// Marker `proc refresh`/`proc item` chờ in trong [`Desktop::flush_gateway_out`]
-    /// (chỉ khi cây Processes đổi; 0 spam mỗi nhịp poll).
-    proc_refresh_pending: Option<usize>,
 }
 
 /// `Frame.Map` một cap `Frame` 2 MiB BAR (khuôn `gpukey_qemu::map_bar_frame`).
@@ -1235,12 +1220,6 @@ impl Desktop {
             resize_markers: Vec::new(),
             proc_next_tick: 0,
             proc_pending: false,
-            proc_deadline_tick: 0,
-            proc_requests: 0,
-            proc_replies: 0,
-            proc_errors: 0,
-            proc_failed: false,
-            proc_refresh_pending: None,
         });
         // KT-831: seed terminal text + phát snapshot gateway ban đầu ra serial (COBS).
         desktop.append_term_text(b"ViFast desktop\n");
@@ -1431,16 +1410,9 @@ impl Desktop {
             uigw_line!("files refresh gen={} n={}", generation, self.file_count());
             activity = true;
         }
-        // **`KT-884`** — marker refresh Processes: chỉ in khi cây đổi (nguồn: `PS_REPLY` thật).
-        if let Some(n) = self.proc_refresh_pending.take() {
-            uigw_line!("proc refresh n={} seq={}", n, self.gw.seq());
-            for i in 0..n {
-                if let Some(label) = self.gw.process_label(i) {
-                    uigw_line!("proc item i={} {}", i, label);
-                }
-            }
-            activity = true;
-        }
+        // **`KT-884`** — cây Processes đổi do nguồn `PS_REPLY` thật: `mark_render_dirty()` đã
+        // đẩy `Upsert`/`Remove` (WS + Native); bằng chứng serial đọc ở `stats`/WS seq, không
+        // thêm marker riêng (trần trang 96/96).
         if activity {
             self.emit_stats();
         }
@@ -1716,51 +1688,24 @@ impl Desktop {
     }
 
     /// **`KT-884`** — một nhịp poll nguồn process thật (`PS_REQ_TERM` → `PS_REPLY` trên endpoint
-    /// reply riêng của termsrv). Không chặn: `NBSend` (hỏng thiếu cap ⇒ tắt refresh một lần), mỗi
-    /// nhịp `NBRecv` (Busy 14 = chưa có reply); nhận reply ⇒ giải mã 4 word (`PS_PANEL_MAX` = 8
-    /// ô) và `GuestDesktop::refresh_processes` (chỉ sửa cây khi nhãn/số mục đổi). Reply thất lạc
-    /// quá `PROC_REPLY_WAIT_TICKS` ⇒ bỏ và gửi lại (fail-soft, không treo nhịp).
+    /// reply riêng). Không chặn: nhịp gửi `NBSend`; lượt kế `NBRecv` (Busy/lỗi ⇒ bỏ yêu cầu,
+    /// thử lại sau 1 s). Reply 4 word ⇒ giải mã 8 ô + `GuestDesktop::refresh_processes` (chỉ sửa
+    /// cây khi bản `PS_REPLY` đổi). Thiếu cap ⇒ retry thưa, không log spam/PANIC.
     fn poll_processes(&mut self, tick: u64) {
-        if self.proc_failed {
-            return;
-        }
-        if self.proc_pending && tick >= self.proc_deadline_tick {
-            // Không có reply trong hạn: bỏ yêu cầu cũ, nhịp kế gửi lại (không chặn vòng chính).
-            self.proc_pending = false;
-            self.proc_errors += 1;
-            self.proc_next_tick = tick;
-        }
         if self.proc_pending {
             let r = nb_recv(PROC_REPLY_SLOT);
-            if r[0] == 0 {
-                let label = (r[2] & 0xF_FFFF) as u32;
-                let length = ((r[2] >> 28) & 0x7F) as u8;
-                self.proc_pending = false;
-                if label == PS_REPLY && length >= 2 {
-                    let words = [
-                        r[3],
-                        r[4],
-                        if length >= 3 { r[5] } else { 0 },
-                        if length >= 4 { r[6] } else { 0 },
-                    ];
-                    let (entries, n) = decode_ps_reply(&words);
-                    self.proc_replies += 1;
-                    if self.gw.refresh_processes(&entries, n) {
-                        self.proc_refresh_pending = Some(n);
-                        self.mark_render_dirty();
-                    }
-                } else {
-                    self.proc_errors += 1;
+            self.proc_pending = false;
+            self.proc_next_tick = tick.saturating_add(PROC_POLL_TICKS);
+            if r[0] == 0 && (r[2] & 0xF_FFFF) as u32 == PS_REPLY && ((r[2] >> 28) & 0x7F) == 4 {
+                let (entries, n) = decode_ps_reply(&[r[3], r[4], r[5], r[6]]);
+                if self.gw.refresh_processes(&entries, n) {
+                    // Cây đổi ⇒ đã phát Upsert/Remove (WS + Native); không thêm marker riêng.
+                    self.mark_render_dirty();
                 }
-                self.proc_next_tick = tick.saturating_add(PROC_POLL_TICKS);
-            } else if r[0] != 14 {
-                // Lỗi IPC thật (không phải Busy = chưa có message): đếm, thử lại nhịp kế.
-                self.proc_errors += 1;
-                self.proc_pending = false;
-                self.proc_next_tick = tick.saturating_add(PROC_POLL_TICKS);
             }
+            return;
         }
-        if !self.proc_pending && tick >= self.proc_next_tick {
+        if tick >= self.proc_next_tick {
             set_send_caps(&[]);
             let r = syscall7(
                 SYS_NB_SEND,
@@ -1771,14 +1716,9 @@ impl Desktop {
                 0,
                 0,
             );
-            if r[0] == 0 {
-                self.proc_requests += 1;
-                self.proc_pending = true;
-                self.proc_deadline_tick = tick.saturating_add(PROC_REPLY_WAIT_TICKS);
-            } else if r[0] != 14 {
-                // Thiếu cap `ep::PS` (kernel fail-soft) ⇒ tắt nguồn process, desktop vẫn chạy.
-                self.proc_failed = true;
-                uigw_line!("proc=0 stage=send err={}", r[0]);
+            self.proc_pending = r[0] == 0;
+            if !self.proc_pending {
+                self.proc_next_tick = tick.saturating_add(PROC_POLL_TICKS);
             }
         }
     }

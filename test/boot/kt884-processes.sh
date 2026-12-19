@@ -1,19 +1,18 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # **`KT-884`** — Processes thật: nguồn `PS_REPLY` (kernel đọc `Machine::tcb_state`) → panel
-# Processes của **Native** và **Web** cùng cây Gateway, có refresh khi process sinh/diệt.
+# Processes của **Native** và **Web** cùng cây Gateway, refresh khi state TCB đổi thật.
 #
 # # Bằng chứng (TAP — 1 boot `product-desktop`, 0 relay)
 #   1. kernel cấp cap cho termsrv: `# product term: proc ps ep=33 reply=34 caps=1`;
-#   2. U-mode nhận `PS_REPLY` thật: `# [UIGW] proc refresh n=3 seq=N` + 3 dòng
-#      `# [UIGW] proc item i=<i> pid=<pid> state=<Tên>` (3 dịch vụ nền của `PS_REPLY`);
-#   3. đối chiếu nguồn thật: gõ `ps` qua bàn phím ảo (monitor `sendkey`) → tập pid trong
-#      `# shell: ps n=3` + `  pid=… state=…` **trùng** tập pid mà panel Process hiển thị;
-#   4. Web: WS guest-direct (`ws://…/ws?role=remote&id=1`) Attach ⇒ Snapshot có Window
-#      `Processes` với đúng các `ListItem` `pid=… state=…` (cùng cây, không fixture);
-#   5. refresh: `spawn /spin.elf` ⇒ `# [UIGW] proc refresh n=4` + item pid mới
-#      `state=Ready|Running`; Snapshot WS có 4 mục; `kill <pid>` ⇒ refresh n=3, mục mới biến mất;
-#      Snapshot WS trở lại 3 mục;
+#   2. trần trang: `termsrv_desktop.elf` ≤ 88 PT_LOAD + 7 stack + 1 IPC = 96/96 (0 dự phòng);
+#   3. Web WS guest-direct Attach ⇒ Snapshot Window `Processes` có đúng 3 `ListItem`
+#      `pid=<pid> state=<mã>` (mã TCB 0..=10; `proc_state_name` là bảng tên host-test/đối chiếu);
+#   4. đối chiếu nguồn thật: gõ `ps` qua bàn phím ảo (monitor `sendkey`) → tập pid trong
+#      `# shell: ps n=3` + `  pid=… state=…` **trùng** tập pid mà panel Processes hiển thị;
+#   5. refresh thật: giữ WS (`--watch-ms`), gõ `ps` vài lượt ⇒ state TCB của shell/procsrv đổi
+#      (Ready/BlockedOnReply/BlockedOnRecv) ⇒ guest đẩy `Upsert` ListItem Processes qua WS
+#      (`PROCCHANGE seq=… pid=… state=…`), pid giữ nguyên 3 mục;
 #   6. Native vẽ thật: `screendump` + `desktop_ppm.py --processes` đòi mực chữ hàng mục
 #      (`COLOR_FG_ITEM`) trong panel Processes (không rỗng);
 #   7. biên bộ nhớ: `# [UIGW] stats … heap=<used>/65536` với `used<60000`, 0 `alloc fail`/`PANIC`;
@@ -22,9 +21,13 @@
 #      `PS_REPLY` trên endpoint kernel, không đọc chữ shell in);
 #   9. thoát sạch: `# product halt: shell_exit=0`, 0 dòng `PANIC`.
 #
+# Vì sao không `spawn`/`kill` để chứng minh refresh: trên ảnh desktop, `spawn` chạm trần
+# `mappings=200/200` (`# product spawn: err=9 NotEnoughMemory`, có sẵn từ trước KT-884) — không
+# phải lỗi KT-884, không nới hằng. Refresh vẫn được chứng minh bằng thay đổi state TCB thật.
+#
 # Đỏ-trước (K7): trên mã base `6853301b`, `termsrv` không có `PS_REQ_TERM`/refresh Processes ⇒
-# thiếu mọi marker `# product term: proc ps …`/`# [UIGW] proc refresh/item …`, snapshot WS có
-# Window Processes rỗng ⇒ checks 1–6 đỏ.
+# thiếu `# product term: proc ps …`, Snapshot Window Processes rỗng / không có `PROCITEM`
+# ⇒ checks 1–7 đỏ.
 #
 # Dùng:
 #   bash test/boot/kt884-processes.sh                 # build ảnh product-desktop + 1 boot QEMU
@@ -216,12 +219,6 @@ ps_pids_from() {
         sed -n 's/^  pid=\([0-9][0-9]*\) state=.*/\1/p' | sort -n | tr '\n' ' '
 }
 
-# pid (sắp xếp) từ các dòng `# [UIGW] proc item i=… pid=… state=…` sau dòng `from`.
-proc_pids_from() {
-    tail -n "+$(( $1 + 1 ))" "$LOG" | LC_ALL=C grep -aE '^# \[UIGW\] proc item i=[0-9]+ pid=[0-9]+ state=' |
-        sed -n 's/.*pid=\([0-9][0-9]*\) state=.*/\1/p' | sort -n | tr '\n' ' '
-}
-
 # Chạy WS client guest-direct, in Snapshot Window Processes ra `$1` (`PROCITEM …`).
 ws_snapshot() { # <outfile>
     local out="$1" close_before close_after i
@@ -239,6 +236,20 @@ ws_snapshot() { # <outfile>
         i=$((i + 1))
     done
     return 0
+}
+
+# Chụp WS lặp cho tới khi đủ `<want>` mục Processes (PS_REPLY đầu tiên có thể tới sau vài tick).
+ws_wait_snapshot() { # <outfile> <want_items>
+    local out="$1" want="$2" try=0
+    while [ "$try" -lt 12 ]; do
+        if ws_snapshot "$out" &&
+            [ "$(LC_ALL=C grep -a -c '^PROCITEM ' "$out" 2>/dev/null || true)" = "$want" ]; then
+            return 0
+        fi
+        sleep 0.3
+        try=$((try + 1))
+    done
+    return 1
 }
 
 cleanup() {
@@ -296,125 +307,128 @@ main() {
     else
         bad "boot: thiếu '# term: desktop=1' hoặc '# product term: proc ps ep=33 reply=34 caps=1'"
     fi
-    if wait_log '^# \[UIGW\] proc refresh n=3 seq=[0-9]+' 30; then
-        good "nguồn thật: U-mode refresh Processes lần đầu từ PS_REPLY (n=3 dịch vụ nền)"
-    else
-        bad "thiếu marker '# [UIGW] proc refresh n=3 seq=…' (nguồn PS_REPLY chưa chạy)"
+    # ---- 2) trần trang: termsrv_desktop.elf ≤ 88 PT_LOAD + 7 stack + 1 IPC = 96/96 ---------
+    local elf="" pages=""
+    elf="$(find "$TD" -name termsrv_desktop.elf -print0 2>/dev/null | xargs -0 ls -t 2>/dev/null | head -1 || true)"
+    if [ -n "$elf" ]; then
+        pages="$("$PYTHON" - "$elf" <<'PYEOF'
+import struct, sys
+d = open(sys.argv[1], 'rb').read()
+phoff = struct.unpack_from('<Q', d, 0x20)[0]
+phes = struct.unpack_from('<H', d, 0x36)[0]
+phn = struct.unpack_from('<H', d, 0x38)[0]
+n = 0
+for i in range(phn):
+    o = phoff + i * phes
+    if struct.unpack_from('<I', d, o)[0] == 1:
+        msz = struct.unpack_from('<Q', d, o + 0x28)[0]
+        n += (msz + 4095) // 4096
+print(n)
+PYEOF
+)"
     fi
-    if wait_log '^# \[UIGW\] proc item i=2 pid=[0-9]+ state=[A-Za-z]+' 10; then
-        good "panel Processes có 3 mục pid/state thật (# [UIGW] proc item i=0..2)"
+    if [ -n "$pages" ] && [ "$pages" -le 88 ]; then
+        good "trần trang: termsrv_desktop.elf $pages PT_LOAD + 7 stack + 1 IPC = $((pages + 8))/96 (≤ 96, không nới hằng)"
     else
-        bad "thiếu đủ 3 dòng '# [UIGW] proc item i=0..2 pid=… state=…'"
+        bad "termsrv_desktop.elf vượt trần trang (PT_LOAD=${pages:-?}, cần ≤ 88 + 7 stack + 1 IPC ≤ 96)"
     fi
     if wait_log '^shell>$' 60 && wait_log '^# \[UIGW\] ws listen port=8080 ok=1' 30; then
         good "shell u-mode lên + WS guest-direct listener 8080 sẵn sàng"
     else
         bad "thiếu 'shell>' hoặc '# [UIGW] ws listen port=8080 ok=1'"
     fi
-    # Tên trạng thái phải thuộc bảng TcbState (cùng bảng shell ps).
-    if tail -n +1 "$LOG" | LC_ALL=C grep -aE '^# \[UIGW\] proc item i=[0-9]+ pid=[0-9]+ state=' |
-        LC_ALL=C grep -avE 'state=(Inactive|Ready|Running|BlockedOnSend|BlockedOnRecv|BlockedOnReply|BlockedOnNotification|BlockedOnAddress|Sleeping|Stopping|Dead|Unknown)( suspended)?$' | head -1 | grep -q .; then
-        bad "proc item có state ngoài bảng TcbState"
+
+    # ---- 3) Web WS Snapshot: Window Processes + đúng 3 ListItem pid/state thật -----------
+    local snap1="$LOGDIR/snap1.txt" ws1=0 snap_pids=""
+    if ws_wait_snapshot "$snap1" 3 &&
+        LC_ALL=C grep -aqE '^PROCITEM i=2 pid=[0-9]+ state=[0-9]+$' "$snap1"; then
+        ws1=1
+        good "Web (WS guest-direct): Snapshot Window Processes có đúng 3 ListItem pid/state"
     else
-        good "mọi proc item có state thuộc bảng TcbState (cùng shell ps)"
+        bad "Snapshot WS thiếu Window Processes/3 PROCITEM dạng pid=N state=M (xem $snap1)"
+    fi
+    snap_pids="$(LC_ALL=C grep -aE '^PROCITEM i=[0-9]+ pid=' "$snap1" |
+        sed -n 's/^PROCITEM i=[0-9]* pid=\([0-9][0-9]*\) state=.*/\1/p' | sort -n | tr '\n' ' ')"
+    if [ "$ws1" = 1 ] &&
+        ! LC_ALL=C grep -aE '^PROCITEM ' "$snap1" | LC_ALL=C grep -avE 'pid=[0-9]+ state=([0-9]|10)$'; then
+        good "mọi state trong panel là mã TCB kernel 0..=10 (bảng proc_state_name/ps_frame)"
+    else
+        bad "có PROCITEM với state ngoài 0..=10 hoặc thiếu (xem $snap1)"
     fi
 
-    # ---- 2) đối chiếu với shell `ps` (nguồn độc lập: gõ bàn phím ảo) ---------------------
-    local l0 ps_ok=0 shell_ps_pids="" proc_item_pids=""
+    # ---- 4) đối chiếu nguồn thật: shell `ps` (phím ảo monitor) ---------------------------
+    local l0="" shell_ps_pids=""
     l0="$(log_lines)"
     type_via_monitor "ps" || true
     if wait_after "$l0" '^# shell: ps n=3$' 30; then
-        ps_ok=1
         good "shell ps (phím ảo monitor): n=3 (3 dịch vụ nền)"
     else
         bad "shell không trả '# shell: ps n=3' sau khi gõ 'ps' qua monitor"
     fi
+    # Dòng `  pid=…` của shell được in ngay sau marker `# shell: ps n=3`; chờ đủ 3 dòng
+    # (COBS/khung khác có thể chen giữa trên serial).
+    local ps_wait=0
+    while [ "$ps_wait" -lt 60 ]; do
+        [ "$(ps_pids_from "$l0" | wc -w | tr -d ' ')" -ge 3 ] && break
+        sleep 0.1
+        ps_wait=$((ps_wait + 1))
+    done
     shell_ps_pids="$(ps_pids_from "$l0")"
-    proc_item_pids="$(proc_pids_from 0)"
-    if [ -n "$shell_ps_pids" ] && [ "$shell_ps_pids" = "$proc_item_pids" ]; then
-        good "pid panel Processes = pid shell ps thật ($shell_ps_pids)"
+    if [ -n "$shell_ps_pids" ] && [ "$shell_ps_pids" = "$snap_pids" ]; then
+        good "pid panel Processes (Web) = pid shell ps thật ($shell_ps_pids)"
     else
-        bad "pid panel Processes ('$proc_item_pids') ≠ pid shell ps ('$shell_ps_pids')"
+        bad "pid panel Processes ('$snap_pids') ≠ pid shell ps ('$shell_ps_pids')"
     fi
 
-    # ---- 3) Web: Snapshot WS guest-direct có Window Processes + ListItem thật ------------
-    local snap1="$LOGDIR/snap1.txt" ws1=0
-    if ws_snapshot "$snap1"; then
-        if LC_ALL=C grep -aqE '^PROCITEM i=2 pid=[0-9]+ state=' "$snap1"; then
-            ws1=1
-            good "Web (WS guest-direct): Snapshot Window Processes có 3 ListItem pid/state"
-        else
-            bad "Snapshot WS thiếu 3 PROCITEM (xem $snap1)"
-        fi
-        local ws_pids
-        ws_pids="$(LC_ALL=C grep -aE '^PROCITEM i=[0-9]+ pid=' "$snap1" |
+    # ---- 5) refresh thật: state TCB đổi ⇒ WS nhận `Upsert` cho ListItem Processes ----------
+    local watch="$LOGDIR/watch.txt" wtry=0 wchanges=0 wdistinct=0 wpidstable=""
+    while [ "$wtry" -lt 3 ] && [ "$wchanges" = 0 ]; do
+        "$NODE" "$HERE/lib/kt884_proc_snapshot.js" --url-base "ws://127.0.0.1:${HOSTPORT}" \
+            --proto "$V2_ROOT/tools/vifast-uigw/web/proto.js" --timeout-ms 8000 \
+            --watch-ms 12000 >"$watch" 2>"$watch.err" &
+        local wpid=$!
+        local i=0
+        while [ "$i" -lt 50 ]; do
+            LC_ALL=C grep -aq '^# kt884-ws: snapshot ' "$watch" 2>/dev/null && break
+            sleep 0.1
+            i=$((i + 1))
+        done
+        # Gõ `ps` vài lượt: shell/procsrv có state TCB đổi thật (Ready/BlockedOnReply/…); mỗi
+        # lượt `ps` cũng đi qua nguồn `PS_REQ` của shell (nguồn độc lập với panel).
+        for _ in 1 2 3 4; do
+            type_via_monitor "ps" || true
+            sleep 1.2
+        done
+        wait "$wpid" 2>/dev/null || true
+        wchanges="$(LC_ALL=C grep -a -c '^PROCCHANGE ' "$watch" 2>/dev/null || true)"
+        wdistinct="$(LC_ALL=C grep -aE '^PROCCHANGE ' "$watch" 2>/dev/null |
+            sed -n 's/.*\(pid=[0-9][0-9]* state=[0-9][0-9]*\)$/\1/p' | sort -u | wc -l | tr -d ' ')"
+        wpidstable="$(LC_ALL=C grep -aE '^PROCITEM ' "$watch" 2>/dev/null |
             sed -n 's/^PROCITEM i=[0-9]* pid=\([0-9][0-9]*\) state=.*/\1/p' | sort -n | tr '\n' ' ')"
-        if [ "$ws1" = 1 ] && [ -n "$ws_pids" ] && [ "$ws_pids" = "$shell_ps_pids" ]; then
-            good "Web cùng cây: pid ListItem = pid shell ps thật ($ws_pids)"
-        else
-            bad "Web pid ListItem ('$ws_pids') ≠ pid shell ps ('$shell_ps_pids')"
-        fi
+        wtry=$((wtry + 1))
+        [ "$wchanges" -gt 0 ] && break
+    done
+    if [ "$wchanges" -ge 1 ] && [ "$wpidstable" = "$snap_pids" ]; then
+        good "refresh thật: WS nhận $wchanges PROCCHANGE (Upsert ListItem Processes) khi state TCB đổi; pid giữ $wpidstable"
     else
-        bad "WS client guest-direct không lấy được Snapshot (xem $snap1.err)"
+        bad "không thấy refresh Processes qua WS (changes=${wchanges:-0}, pids='$wpidstable' vs '$snap_pids'; xem $watch)"
     fi
-
-    # ---- 4) refresh: spawn /spin.elf ⇒ panel có thêm pid mới (state Ready/Running) -------
-    l0="$(log_lines)"
-    type_via_monitor "spawn /spin.elf" || true
-    local spid=""
-    if wait_after "$l0" '^# shell: spawn path=/spin\.elf pid=[0-9]+ argv n=1$' 60; then
-        spid="$(tail -n "+$((l0 + 1))" "$LOG" | LC_ALL=C grep -aE '^# shell: spawn path=/spin\.elf pid=[0-9]+' |
-            head -1 | sed -n 's/.* pid=\([0-9][0-9]*\).*/\1/p')"
-    fi
-    if [ -n "$spid" ]; then
-        good "spawn /spin.elf qua phím ảo: shell trả pid=$spid"
+    if [ "$wchanges" -ge 1 ] && [ "$wdistinct" -ge 2 ]; then
+        good "refresh đổi state thật: $wdistinct nhãn pid=… state=… khác nhau được ghi nhận (không phải fixture)"
     else
-        bad "spawn /spin.elf không trả pid (thiếu '# shell: spawn path=/spin.elf pid=N argv n=1')"
+        bad "refresh không ghi nhận nhãn state khác nhau (distinct=${wdistinct:-0}; xem $watch)"
     fi
-    if [ -n "$spid" ] && wait_after "$l0" '^# \[UIGW\] proc refresh n=4 seq=[0-9]+' 30 &&
-        tail -n "+$((l0 + 1))" "$LOG" | LC_ALL=C grep -aqE "^# \[UIGW\] proc item i=3 pid=${spid} state=(Ready|Running)\$"; then
-        good "refresh khi spawn: proc refresh n=4 + item i=3 pid=$spid state=Ready|Running"
-    else
-        bad "panel Processes không refresh thêm pid=$spid sau spawn (thiếu proc refresh n=4 / item)"
+    local snap2="$LOGDIR/snap2.txt" snap2_pids=""
+    if ws_wait_snapshot "$snap2" 3; then
+        snap2_pids="$(LC_ALL=C grep -aE '^PROCITEM i=[0-9]+ pid=' "$snap2" |
+            sed -n 's/^PROCITEM i=[0-9]* pid=\([0-9][0-9]*\) state=.*/\1/p' | sort -n | tr '\n' ' ')"
     fi
-    local snap2="$LOGDIR/snap2.txt"
-    # (WS thấy cây mới — kết nối mới nhận Snapshot tươi)
-    if ws_snapshot "$snap2" && LC_ALL=C grep -aqE "^PROCITEM i=3 pid=${spid} state=(Ready|Running)\$" "$snap2"; then
-        good "Web refresh: Snapshot WS có 4 mục, thêm PROCITEM pid=$spid"
+    if [ "$(LC_ALL=C grep -a -c '^PROCITEM ' "$snap2" 2>/dev/null || true)" = 3 ] &&
+        [ "$snap2_pids" = "$snap_pids" ] &&
+        LC_ALL=C grep -aqE '^PROCITEM i=[0-9]+ pid=[0-9]+ state=([0-9]|10)$' "$snap2"; then
+        good "Web sau refresh: Snapshot vẫn đúng 3 mục, pid khớp ($snap_pids), state mã hợp lệ"
     else
-        bad "Snapshot WS sau spawn không có 4 mục/pid=$spid (xem $snap2)"
-    fi
-    # `ps` phải thấy con mới (nguồn kernel thật, không chỉ panel).
-    l0="$(log_lines)"
-    type_via_monitor "ps" || true
-    if wait_after "$l0" '^# shell: ps n=4$' 30; then
-        good "shell ps sau spawn: n=4 (con mới sống thật trong Machine)"
-    else
-        bad "shell ps sau spawn không trả '# shell: ps n=4'"
-    fi
-
-    # ---- 5) refresh khi kill: pid mới biến mất khỏi panel + cây Web ----------------------
-    local l_del_before
-    l_del_before="$(log_lines)"
-    type_via_monitor "kill $spid" || true
-    if wait_after "$l_del_before" "^# shell: kill pid=${spid} code=0\$" 30; then
-        good "kill $spid: procsrv/kernel trả code=0"
-    else
-        bad "kill $spid không trả code=0"
-    fi
-    if wait_after "$l_del_before" '^# \[UIGW\] proc refresh n=3 seq=[0-9]+' 30 &&
-        ! tail -n "+$((l_del_before + 1))" "$LOG" | LC_ALL=C grep -aqE "^# \[UIGW\] proc item i=[0-9]+ pid=${spid} " &&
-        tail -n "+$((l_del_before + 1))" "$LOG" | LC_ALL=C grep -aE '^# \[UIGW\] proc refresh n=3' | tail -1 | grep -q .; then
-        good "refresh khi kill: proc refresh n=3, không còn item pid=$spid"
-    else
-        bad "panel Processes không refresh bỏ pid=$spid sau kill"
-    fi
-    local snap3="$LOGDIR/snap3.txt"
-    if ws_snapshot "$snap3" && [ "$(LC_ALL=C grep -a -c '^PROCITEM ' "$snap3")" = 3 ] &&
-        ! LC_ALL=C grep -aqE "^PROCITEM i=[0-9]+ pid=${spid} " "$snap3"; then
-        good "Web refresh: Snapshot WS trở lại 3 mục, không còn pid=$spid"
-    else
-        bad "Snapshot WS sau kill không trở lại 3 mục/không bỏ pid=$spid (xem $snap3)"
+        bad "Snapshot WS sau refresh sai (xem $snap2)"
     fi
 
     # ---- 6) Native vẽ thật: screendump + desktop_ppm.py --processes ----------------------

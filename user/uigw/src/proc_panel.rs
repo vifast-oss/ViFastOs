@@ -16,14 +16,15 @@
 //!
 //! - Tối đa [`PS_PANEL_MAX`] = **8** mục (đúng số ô `PS_REPLY` hiện có — **không** nới
 //!   `MAX_PROCS`/hằng nào). `n` lớn hơn bị kẹp còn 8.
-//! - `refresh_processes` chỉ mutation khi nhãn hoặc số mục đổi; cùng dữ liệu ⇒ 0 cấp phát/
-//!   0 `seq`/0 khung. State đổi ⇒ `update_node` tại chỗ (giữ `NodeId`), không thêm node.
+//! - `refresh_processes` so bản `PS_REPLY` cuối (`proc_cache`); y nguyên ⇒ 0 cấp phát/0
+//!   `seq`/0 khung. Đổi ⇒ gỡ/thêm lại các `ListItem` (≤ 8 node, free-list thu hồi).
 //! - Không giữ `Vec`/buffer process riêng: nhãn định dạng vào bộ đệm stack 48 B.
-
-use alloc::string::String;
+//! - **Trần trang `termsrv_desktop.elf` 96/96 (0 dự phòng)**: nhãn dùng **mã state** kernel
+//!   0..=10 (`state=<mã>`) thay vì tên đầy đủ — bảng tên `proc_state_name` (~248 B rodata) chỉ
+//!   nằm ở host-test/đối chiếu, không link vào ELF; xem `build_desktop.rs` (ICF + KT-884).
 
 use vifast_gateway_core::store::TreeStore;
-use vifast_ui_proto::{NodeId, Role, Value};
+use vifast_ui_proto::{Role, Value};
 
 use crate::{DesktopBackend, GuestDesktop};
 
@@ -31,8 +32,8 @@ use crate::{DesktopBackend, GuestDesktop};
 /// Đây là biên của **dữ liệu nguồn**, không phải hằng cấu hình được nới.
 pub const PS_PANEL_MAX: usize = 8;
 
-/// Cỡ bộ đệm stack cho một nhãn process (`pid=` + up to 10 digits + ` state=` + tên dài nhất
-/// 20 B + ` suspended` = 42 B; 48 B dư).
+/// Cỡ bộ đệm stack cho một nhãn process (`pid=` + 10 chữ số + ` state=` + 2 chữ số = 23 B;
+/// 48 B dư, giữ biên cũ cho API).
 pub const PROC_LABEL_BUF: usize = 48;
 
 /// Một mục process thật đọc từ `PS_REPLY` (không chứa tên/đường dẫn — kernel không có).
@@ -56,7 +57,7 @@ impl ProcEntry {
 }
 
 /// Tên trạng thái TCB — **cùng bảng** với `shell::state_name` (một ngữ nghĩa, hai chỗ đọc
-/// cùng một chỉ số kernel).
+/// cùng một chỉ số kernel). Host-test/đối chiếu; production dùng mã số để giữ trần trang.
 pub fn proc_state_name(state: u8) -> &'static str {
     match state {
         0 => "Inactive",
@@ -80,68 +81,69 @@ pub fn decode_ps_reply(words: &[u64; 4]) -> ([ProcEntry; PS_PANEL_MAX], usize) {
     let mut out = [ProcEntry::EMPTY; PS_PANEL_MAX];
     let mut n = 0usize;
     for word in words {
-        for half in 0..2 {
-            let raw = if half == 0 { word & 0xFFFF } else { word >> 16 };
+        for raw in [word & 0xFFFF, word >> 16] {
             if raw == 0 {
                 continue;
             }
-            if n == PS_PANEL_MAX {
-                return (out, n);
+            if let Some(slot) = out.get_mut(n) {
+                *slot = ProcEntry {
+                    pid: (raw >> 5) as u32,
+                    state: ((raw >> 1) & 0x0F) as u8,
+                    suspended: raw & 1 != 0,
+                };
+                n += 1;
             }
-            out[n] = ProcEntry {
-                pid: (raw >> 5) as u32,
-                state: ((raw >> 1) & 0x0F) as u8,
-                suspended: raw & 1 != 0,
-            };
-            n += 1;
         }
     }
     (out, n)
 }
 
-fn push_bytes(buf: &mut [u8; PROC_LABEL_BUF], at: usize, src: &[u8]) -> usize {
-    let room = buf.len().saturating_sub(at);
-    let n = src.len().min(room);
-    buf[at..at + n].copy_from_slice(&src[..n]);
-    n
+fn push_bytes(buf: &mut [u8; PROC_LABEL_BUF], mut at: usize, src: &[u8]) -> usize {
+    for &byte in src {
+        if let Some(slot) = buf.get_mut(at) {
+            *slot = byte;
+            at += 1;
+        }
+    }
+    at
 }
 
 fn push_u32(buf: &mut [u8; PROC_LABEL_BUF], at: usize, mut value: u32) -> usize {
     let mut digits = [0u8; 10];
     let mut i = digits.len();
-    if value == 0 {
+    loop {
         i -= 1;
-        digits[i] = b'0';
-    }
-    while value > 0 {
-        i -= 1;
-        digits[i] = b'0' + (value % 10) as u8;
+        if let Some(slot) = digits.get_mut(i) {
+            *slot = b'0' + (value % 10) as u8;
+        }
         value /= 10;
+        if value == 0 {
+            break;
+        }
     }
-    push_bytes(buf, at, &digits[i..])
+    match digits.get(i..) {
+        Some(slice) => push_bytes(buf, at, slice),
+        None => at,
+    }
 }
 
-/// Nhãn hiển thị cho một mục process (`pid=<pid> state=<Tên>[ suspended]`), 0 cấp phát.
-/// Bộ đệm quá nhỏ ⇒ cắt ở biên (không panic).
+/// Nhãn hiển thị cho một mục process (`pid=<pid> state=<mã 0..=10>`), 0 cấp phát.
+/// Bộ đệm quá nhỏ ⇒ cắt ở biên (không panic). Cờ `suspended` vẫn được giải mã trong
+/// [`ProcEntry`] nhưng không in vào nhãn (trần trang).
 pub fn format_proc_label<'a>(entry: &ProcEntry, buf: &'a mut [u8; PROC_LABEL_BUF]) -> &'a str {
     let mut len = 0usize;
-    len += push_bytes(buf, len, b"pid=");
-    len += push_u32(buf, len, entry.pid);
-    len += push_bytes(buf, len, b" state=");
-    len += push_bytes(buf, len, proc_state_name(entry.state).as_bytes());
-    if entry.suspended {
-        len += push_bytes(buf, len, b" suspended");
-    }
-    core::str::from_utf8(&buf[..len]).unwrap_or("")
+    len = push_bytes(buf, len, b"pid=");
+    len = push_u32(buf, len, entry.pid);
+    len = push_bytes(buf, len, b" state=");
+    len = push_u32(buf, len, entry.state as u32);
+    core::str::from_utf8(buf.get(..len).unwrap_or(&[])).unwrap_or("")
 }
 
 impl DesktopBackend {
     /// **`KT-884`** — dựng lại các mục con của Window Processes từ `entries[..n]` (kẹp
-    /// `PS_PANEL_MAX`). Chỉ sửa cây khi nhãn/số mục đổi:
-    /// * mục chung: `update_node` nhãn tại chỗ (giữ `NodeId` cho Native/Web);
-    /// * mục thừa: `remove_subtree` (free-list thu hồi — không rò theo thời gian);
-    /// * mục thiếu: `add_node` (tối đa 8 node).
-    /// Trả `true` nếu cây đổi.
+    /// `PS_PANEL_MAX`). So với bản `PS_REPLY` cuối (`proc_cache`): y nguyên ⇒ `false` (0
+    /// mutation/0 cấp phát); đổi ⇒ gỡ hết `ListItem` cũ rồi thêm lại (tối đa 8 node — free-list
+    /// thu hồi, không rò). Trả `true` nếu cây đổi.
     pub(crate) fn refresh_processes(
         &mut self,
         tree: &mut TreeStore,
@@ -150,109 +152,32 @@ impl DesktopBackend {
     ) -> bool {
         let window = self.processes_window_id();
         let n = n.min(PS_PANEL_MAX);
-        let mut existing = [0u32; PS_PANEL_MAX];
-        let mut have = 0usize;
-        {
-            let Some(win) = tree.get(window) else {
-                return false;
-            };
-            for &cid in &win.children {
-                if have == PS_PANEL_MAX {
-                    break;
-                }
-                if tree
-                    .get(cid)
-                    .map(|node| node.role == Role::ListItem)
-                    .unwrap_or(false)
-                {
-                    existing[have] = cid;
-                    have += 1;
-                }
-            }
+        if self.proc_count == n && self.proc_cache.get(..n) == entries.get(..n) {
+            return false;
         }
-        let mut changed = false;
-        let common = have.min(n);
-        for (i, &id) in existing.iter().enumerate().take(common) {
-            let mut buf = [0u8; PROC_LABEL_BUF];
-            let label = format_proc_label(&entries[i], &mut buf);
-            let same = tree
-                .get(id)
-                .and_then(|node| node.label.as_deref())
-                .map(|current| current == label)
-                .unwrap_or(false);
-            if !same {
-                // Nhãn mới cấp phát một `String`; nhãn cũ được free-list thu hồi (KT-862).
-                let label = String::from(label);
-                if tree.update_node(id, |node| node.label = Some(label)) {
-                    changed = true;
-                }
-            }
+        self.proc_cache = *entries;
+        self.proc_count = n;
+        while let Some(&first) = tree.get(window).and_then(|win| win.children.first()) {
+            tree.remove_subtree(first);
         }
-        for i in (common..have).rev() {
-            if tree.remove_subtree(existing[i]) {
-                changed = true;
-            }
-        }
-        for entry in entries.iter().take(n).skip(common) {
+        for entry in entries.iter().take(n) {
             let mut buf = [0u8; PROC_LABEL_BUF];
             let label = format_proc_label(entry, &mut buf);
-            if tree
-                .add_node(window, Role::ListItem, Some(label), Value::None, &[])
-                .is_some()
-            {
-                changed = true;
-            }
+            tree.add_node(window, Role::ListItem, Some(label), Value::None, &[]);
         }
-        changed
+        true
     }
 }
 
 impl GuestDesktop {
     /// Số mục process hiện có trong panel Processes — **không clone Node**.
     pub fn process_count(&self) -> usize {
-        let window = self.gw.backend().processes_window_id();
-        let Some(win) = self.gw.tree().get(window) else {
-            return 0;
-        };
-        win.children
-            .iter()
-            .filter(|&&cid| {
-                self.gw
-                    .tree()
-                    .get(cid)
-                    .map(|node| node.role == Role::ListItem)
-                    .unwrap_or(false)
-            })
-            .count()
+        self.gw.backend().proc_count
     }
 
-    /// `NodeId` của mục process thứ `index` — **không clone Node**.
-    pub fn process_node(&self, index: usize) -> Option<NodeId> {
-        let window = self.gw.backend().processes_window_id();
-        let win = self.gw.tree().get(window)?;
-        let mut seen = 0usize;
-        for &cid in &win.children {
-            if let Some(node) = self.gw.tree().get(cid) {
-                if node.role == Role::ListItem {
-                    if seen == index {
-                        return Some(cid);
-                    }
-                    seen += 1;
-                }
-            }
-        }
-        None
-    }
-
-    /// Nhãn của mục process thứ `index` (vd `pid=49 state=BlockedOnRecv`) — đọc thẳng cây.
-    pub fn process_label(&self, index: usize) -> Option<&str> {
-        let id = self.process_node(index)?;
-        self.gw.tree().get(id)?.label.as_deref()
-    }
-
-    /// **`KT-884`** — một lượt refresh Processes từ mục `PS_REPLY` thật: backend so nhãn và
-    /// chỉ sửa cây khi đổi; `capture_deliveries` phát `Upsert`/`Remove` cho remote/WS (Web và
-    /// Native đọc **cùng** cây). Trả `true` khi cây đổi.
+    /// **`KT-884`** — một lượt refresh Processes từ mục `PS_REPLY` thật: backend so bản
+    /// `PS_REPLY` cuối và chỉ sửa cây khi đổi; `capture_deliveries` phát `Upsert`/`Remove` cho
+    /// remote/WS (Web và Native đọc **cùng** cây). Trả `true` khi cây đổi.
     pub fn refresh_processes(&mut self, entries: &[ProcEntry; PS_PANEL_MAX], n: usize) -> bool {
         let mut changed = false;
         let deliveries = self.gw.with_backend_and_tree(|backend, tree| {

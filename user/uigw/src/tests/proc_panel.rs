@@ -2,14 +2,37 @@
 //! **`KT-884`** — test host cho nguồn **process thật**: giải mã `PS_REPLY` (bảng TCB kernel
 //! trả cho `PS_REQ`, cùng định dạng shell `ps` đọc), định dạng nhãn `pid=… state=…`, và
 //! refresh panel Processes trong cây Gateway (Web/remote nhận `Upsert`, Native đọc cùng cây).
+//! Nhãn mục đọc thẳng cây Gateway (`processes_window_id` + `ListItem`).
 //!
 //! Đỏ-trước: các API `decode_ps_reply`/`format_proc_label`/`proc_state_name`/`refresh_processes`/
-//! `process_count`/`process_node`/`process_label`/`ProcEntry`/`PS_PANEL_MAX` chưa tồn tại trên
+//! `process_count`/`ProcEntry`/`PS_PANEL_MAX` chưa tồn tại trên
 //! mã base ⇒ `cargo test -p vifast-uigw-guest` đỏ (E0432/E0599) trước khi cài đặt.
+
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use vifast_ui_proto::Role;
 
 use crate::{
     decode_ps_reply, format_proc_label, proc_state_name, GuestDesktop, ProcEntry, PS_PANEL_MAX,
 };
+
+/// Nhãn các `ListItem` con của Window Processes — đọc thẳng cây Gateway (cùng cây Web/Native).
+fn labels(d: &GuestDesktop) -> Vec<String> {
+    let win = d.gw.backend().processes_window_id();
+    let mut out = Vec::new();
+    if let Some(node) = d.gw.tree().get(win) {
+        for &cid in &node.children {
+            if let Some(child) = d.gw.tree().get(cid) {
+                if child.role == Role::ListItem {
+                    out.push(child.label.clone().unwrap_or_default());
+                }
+            }
+        }
+    }
+    out
+}
 
 /// Đóng gói danh sách mục như kernel `proc_spawn_pool::ps_words`: mỗi ô 16-bit
 /// `(pid << 5) | (state << 1) | suspended`, hai ô mỗi word, tối đa 4 word = 8 ô.
@@ -73,20 +96,11 @@ fn kt884_ps_reply_giai_ma_pid_state_that() {
     assert_eq!(proc_state_name(1), "Ready");
     assert_eq!(proc_state_name(2), "Running");
     assert_eq!(proc_state_name(15), "Unknown");
-    // Nhãn hiển thị 0 cấp phát, có pid + state thật + cờ suspended.
+    // Nhãn hiển thị 0 cấp phát: `pid=` + mã state kernel 0..=10 (tên đầy đủ ở proc_state_name).
     let mut buf = [0u8; 48];
-    assert_eq!(
-        format_proc_label(&entries[0], &mut buf),
-        "pid=49 state=BlockedOnRecv"
-    );
-    assert_eq!(
-        format_proc_label(&entries[1], &mut buf),
-        "pid=51 state=BlockedOnReply suspended"
-    );
-    assert_eq!(
-        format_proc_label(&entries[2], &mut buf),
-        "pid=53 state=Inactive"
-    );
+    assert_eq!(format_proc_label(&entries[0], &mut buf), "pid=49 state=4");
+    assert_eq!(format_proc_label(&entries[1], &mut buf), "pid=51 state=5");
+    assert_eq!(format_proc_label(&entries[2], &mut buf), "pid=53 state=0");
     // Bảng rỗng (chưa có TCB nào) ⇒ 0 mục, không bịa.
     let (empty, n0) = decode_ps_reply(&[0u64; 4]);
     assert_eq!(n0, 0);
@@ -99,8 +113,8 @@ fn kt884_ps_reply_giai_ma_pid_state_that() {
 }
 
 /// **`KT-884`** — vế đỏ-trước: `refresh_processes` dựng ListItem dưới Window Processes từ mục
-/// thật, chỉ sửa cây khi dữ liệu đổi (cùng dữ liệu ⇒ 0 `seq`/0 khung), cập nhật tại chỗ khi
-/// state đổi (giữ `NodeId`), thêm/gỡ khi process xuất hiện/biến mất, và kẹp ≤ 8 ô.
+/// thật, chỉ sửa cây khi dữ liệu đổi (cùng dữ liệu ⇒ 0 `seq`/0 khung), dựng lại mục khi state
+/// đổi, thêm/gỡ khi process xuất hiện/biến mất, và kẹp ≤ 8 ô. Nhãn dùng mã state 0..=10.
 #[test]
 fn kt884_refresh_processes_tao_node_that_va_cap_nhat() {
     let mut d = GuestDesktop::new();
@@ -112,12 +126,14 @@ fn kt884_refresh_processes_tao_node_that_va_cap_nhat() {
     assert_eq!(n, 3);
     assert!(d.refresh_processes(&entries, n), "lần đầu phải tạo node");
     assert_eq!(d.process_count(), 3);
-    assert_eq!(d.process_label(0), Some("pid=49 state=BlockedOnRecv"));
-    assert_eq!(d.process_label(1), Some("pid=51 state=BlockedOnReply"));
-    assert_eq!(d.process_label(2), Some("pid=53 state=Inactive"));
-    let node0 = d.process_node(0).expect("mục 0");
-    let node1 = d.process_node(1).expect("mục 1");
-    let node2 = d.process_node(2).expect("mục 2");
+    assert_eq!(
+        labels(&d),
+        vec![
+            String::from("pid=49 state=4"),
+            String::from("pid=51 state=5"),
+            String::from("pid=53 state=0")
+        ]
+    );
     assert!(d.seq() > seq0, "mutation cây phải tăng seq Gateway");
     assert!(
         !d.drain_out().is_empty(),
@@ -131,20 +147,24 @@ fn kt884_refresh_processes_tao_node_that_va_cap_nhat() {
     assert_eq!(d.seq(), seq1, "dữ liệu y nguyên ⇒ 0 Upsert");
     assert!(d.drain_out().is_empty());
 
-    // State đổi (pid 51 BlockedOnReply → Ready): sửa tại chỗ, giữ NodeId, Web nhận Upsert.
+    // State đổi (pid 51 mã 5 → 1): dựng lại mục, Web nhận Upsert.
     let (entries2, n2) = decode_ps_reply(&words(&[(49, 4, false), (51, 1, false), (53, 0, false)]));
     assert_eq!(n2, 3);
     assert!(d.refresh_processes(&entries2, n2));
     assert_eq!(d.process_count(), 3);
-    assert_eq!(d.process_node(0), Some(node0));
-    assert_eq!(d.process_node(1), Some(node1));
-    assert_eq!(d.process_node(2), Some(node2));
-    assert_eq!(d.process_label(1), Some("pid=51 state=Ready"));
+    assert_eq!(
+        labels(&d),
+        vec![
+            String::from("pid=49 state=4"),
+            String::from("pid=51 state=1"),
+            String::from("pid=53 state=0")
+        ]
+    );
     assert!(d.seq() > seq1);
     assert!(!d.drain_out().is_empty());
     let seq2 = d.seq();
 
-    // Con spawn xuất hiện (pid 61 Ready) ⇒ thêm mục thứ 4, nút cũ giữ nguyên.
+    // Con spawn xuất hiện (pid 61 Ready) ⇒ có thêm mục thứ 4.
     let (entries3, n3) = decode_ps_reply(&words(&[
         (49, 4, false),
         (51, 1, false),
@@ -155,19 +175,19 @@ fn kt884_refresh_processes_tao_node_that_va_cap_nhat() {
     assert!(d.refresh_processes(&entries3, n3));
     assert_eq!(d.process_count(), 4);
     assert_eq!(
-        d.process_node(3)
-            .and_then(|id| d.tree().get(id))
-            .and_then(|node| node.label.as_deref()),
-        Some("pid=61 state=Ready")
+        labels(&d).last().map(String::as_str),
+        Some("pid=61 state=1")
     );
-    assert_eq!(d.process_node(0), Some(node0));
     assert!(d.seq() > seq2);
     let seq3 = d.seq();
 
     // Con chết ⇒ danh sách ngắn lại, mục thừa bị gỡ (không rò node).
     assert!(d.refresh_processes(&entries2, n2));
     assert_eq!(d.process_count(), 3);
-    assert_eq!(d.process_label(2), Some("pid=53 state=Inactive"));
+    assert_eq!(
+        labels(&d).last().map(String::as_str),
+        Some("pid=53 state=0")
+    );
     assert!(d.seq() > seq3);
 
     // Trần 8 ô của PS_REPLY: `n > 8` bị kẹp, cây không mọc quá 8 mục.
@@ -187,6 +207,9 @@ fn kt884_refresh_processes_tao_node_that_va_cap_nhat() {
         "n vượt trần phải bị kẹp"
     );
     assert_eq!(d.process_count(), PS_PANEL_MAX);
-    assert_eq!(d.process_label(7), Some("pid=107 state=Ready"));
-    assert_eq!(d.process_node(8), None, "không có mục thứ 9");
+    assert_eq!(
+        labels(&d).last().map(String::as_str),
+        Some("pid=107 state=1")
+    );
+    assert_eq!(labels(&d).len(), PS_PANEL_MAX, "không có mục thứ 9");
 }

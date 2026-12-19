@@ -7,7 +7,9 @@
 //   node kt884_proc_snapshot.js --url-base ws://127.0.0.1:PORT --proto tools/vifast-uigw/web/proto.js
 //
 // Ra stdout: `PROCITEM i=<i> <label>` cho từng `ListItem` con của Window Processes + dòng chẩn
-// đoán `# kt884-ws: …`. Exit 0 = đọc được Snapshot; 1 = lỗi/timeout; 2 = dùng sai.
+// đoán `# kt884-ws: …`. Với `--watch-ms <ms>`: giữ kết nối, in `PROCCHANGE seq=… <label>` cho
+// mỗi `Upsert` đổi nhãn ListItem Processes (bằng chứng refresh thật) + `# kt884-ws: watch
+// changes=…`. Exit 0 = đọc được Snapshot; 1 = lỗi/timeout; 2 = dùng sai.
 'use strict';
 
 const fs = require('fs');
@@ -177,6 +179,44 @@ async function main() {
     `# kt884-ws: snapshot seq=${c.state.seq} windows=${windows} processes_window=${win.id} items=${items.length}`
   );
   items.forEach((label, i) => console.log(`PROCITEM i=${i} ${label}`));
+  // 4) Tuỳ chọn `--watch-ms <ms>`: giữ kết nối sau Snapshot, ghi mọi `Upsert`/`Remove`
+  //    của ListItem Processes (`pid=… state=…`) do refresh thật của guest đẩy ra.
+  const watchMs = Number(args['watch-ms'] || 0);
+  if (watchMs > 0) {
+    const seen = new Map();
+    for (const cid of win.children) {
+      const n = c.state.nodes.get(cid);
+      if (n && n.role === 'ListItem' && typeof n.label === 'string') seen.set(n.id, n.label);
+    }
+    let changes = 0;
+    let idx = c.events.length;
+    const endAt = Date.now() + watchMs;
+    console.log(`# kt884-ws: watch start ms=${watchMs}`);
+    while (Date.now() < endAt) {
+      while (idx < c.events.length) {
+        const ev = c.events[idx++];
+        if (
+          ev.kind === 'Upsert' &&
+          ev.node &&
+          ev.node.role === 'ListItem' &&
+          typeof ev.node.label === 'string' &&
+          /^pid=[0-9]+ state=[0-9]+$/.test(ev.node.label)
+        ) {
+          if (seen.get(ev.node.id) !== ev.node.label) {
+            seen.set(ev.node.id, ev.node.label);
+            changes += 1;
+            if (changes <= 32) {
+              console.log(`PROCCHANGE seq=${ev.seq} node=${ev.node.id} ${ev.node.label}`);
+            }
+          }
+        } else if (ev.kind === 'Remove') {
+          seen.delete(ev.id);
+        }
+      }
+      await sleep(30);
+    }
+    console.log(`# kt884-ws: watch changes=${changes} seq=${c.state.seq}`);
+  }
   try {
     c.sock.close();
   } catch (_) {
