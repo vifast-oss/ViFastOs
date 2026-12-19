@@ -25,7 +25,20 @@ pub struct TcbCore {
     pub(crate) state: TcbState,
     /// **KT-329** — cờ treo **1 byte** (`None`/`Abort`/`Defer`); xem [`SuspendFlag`].
     pub(crate) suspend: SuspendFlag,
-    pub(crate) exit_code: Option<u64>,
+    /// **KT-857** — mã thoát **thô** (`exit_code_set` nói có hợp lệ hay không). Gói lại cùng
+    /// `deadline_ns` để 17 byte cũ (`Option<u64>` 16 B) thành hai trường 8 B + cờ 1 B nhồi vào
+    /// đệm cuối sẵn có của `TcbCore`: `TcbData` **824 B**/`Machine` **181424 B** không đổi.
+    pub(crate) exit_value: u64,
+    /// **KT-857** (`D2-389`, `DM-18b`) — deadline **tuyệt đối theo ns** cho TCB đang chờ
+    /// `RecvTimeout` (16), cùng nguồn đồng hồ đơn điệu `ClockRead`/`now_ns`; `0` = **không có
+    /// deadline** (vô hạn, như `Recv`). Chỉ có nghĩa khi TCB ở `BlockedOnRecv`/
+    /// `BlockedOnNotification`; mọi đường rời trạng thái chờ xoá về `0` (xem `write_state`).
+    pub(crate) deadline_ns: u64,
+    /// **KT-857** — có `exit_value` hợp lệ (đệm 1 B sẵn có của `TcbCore`).
+    pub(crate) exit_code_set: bool,
+    /// **KT-857** — TCB vừa hết hạn `RecvTimeout` và **chưa** tiêu kết quả `Timeout` 16 ở đường
+    /// resume (`take_tcb_timeout`); cờ 1 B trong đệm sẵn có.
+    pub(crate) timed_out: bool,
     /// Cap `fault_ep` (`Tcb.SetFaultEp`).
     pub(crate) fault_ep: Option<CapId>,
     /// CSpace của TCB (object CNode).
@@ -93,7 +106,10 @@ impl TcbCore {
     pub(crate) const EMPTY: Self = Self {
         state: TcbState::Inactive,
         suspend: SuspendFlag::None,
-        exit_code: None,
+        exit_value: 0,
+        deadline_ns: 0,
+        exit_code_set: false,
+        timed_out: false,
         fault_ep: None,
         cspace: None,
         priority: 0,
@@ -113,6 +129,44 @@ impl TcbCore {
         entry: 0,
         vspace: 0,
     };
+}
+
+impl TcbCore {
+    /// **KT-857** — mã thoát nếu có (`exit_code_set`); `None` = chưa thoát/chưa có mã.
+    pub(crate) fn exit_code(&self) -> Option<u64> {
+        if self.exit_code_set {
+            Some(self.exit_value)
+        } else {
+            None
+        }
+    }
+
+    /// **KT-857** — ghi mã thoát (tương đương `exit_code = Some(code)` cũ).
+    pub(crate) fn set_exit_code(&mut self, code: u64) {
+        self.exit_value = code;
+        self.exit_code_set = true;
+    }
+
+    /// **KT-857** — xoá mã thoát (tương đương `exit_code = None` cũ).
+    pub(crate) fn clear_exit_code(&mut self) {
+        self.exit_value = 0;
+        self.exit_code_set = false;
+    }
+
+    /// **KT-857** — deadline tuyệt đối (ns), `0` = không có.
+    pub(crate) fn deadline(&self) -> u64 {
+        self.deadline_ns
+    }
+
+    /// **KT-857** — gắn deadline tuyệt đối (ns).
+    pub(crate) fn set_deadline(&mut self, deadline_ns: u64) {
+        self.deadline_ns = deadline_ns;
+    }
+
+    /// **KT-857** — xoá deadline (rời trạng thái chờ/Exit/Abort).
+    pub(crate) fn clear_deadline(&mut self) {
+        self.deadline_ns = 0;
+    }
 }
 
 /// Phần **mô phỏng** của ruột TCB — hiện chỉ vùng nhận IPC ([`IpcArea`], **544 B** đo được:
@@ -168,7 +222,7 @@ impl TcbData {
         TcbInfo {
             state: self.state,
             suspended: self.suspend.is_suspended(),
-            exit_code: self.exit_code,
+            exit_code: self.exit_code(),
             fault_ep: self.fault_ep,
             cspace: self.cspace,
             priority: self.priority,

@@ -494,8 +494,8 @@ pub fn bind_core_tcb(tcb: ObjId) {
     crate::fpu::bind_current(tcb);
 }
 
-/// Số syscall tối đa ghi sổ theo số hiệu (ABI `0..15`) — KT-62.
-pub const SYS_MAX: usize = 16;
+/// Số syscall tối đa ghi sổ theo số hiệu (ABI `0..16`; KT-857 thêm 16 `RecvTimeout`) — KT-62.
+pub const SYS_MAX: usize = 17;
 /// Số lần gọi theo số hiệu (KT-62) — TAP ảnh `ktest-user` đọc sau lượt U-mode.
 static SYS_CALLS: [AtomicU64; SYS_MAX] = [const { AtomicU64::new(0) }; SYS_MAX];
 /// `a0` (error) lần gần nhất theo số hiệu.

@@ -212,7 +212,37 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 }
             }
         }
-        self.tcb_data_mut(tcb)?.state = to;
+        {
+            let t = self.tcb_data_mut(tcb)?;
+            // **KT-857** (`D2-389`) — deadline `RecvTimeout` chỉ sống trong trạng thái chờ
+            // (`BlockedOnRecv`/`BlockedOnNotification`; `BlockedOnAddress` để dành `WaitTimeout`
+            // chưa mở 17). Mọi đường **vào hoặc rời** trạng thái chờ đều xoá deadline + cờ
+            // `timed_out` cũ: message/Notification thắng deadline (đường `wake_from` đi qua đây
+            // trước khi `expire_deadlines` chạy), `Exit`/`Abort`/`Dead` xoá deadline (đường
+            // chuyển sang `Inactive`/`Dead`). TCB `Ready` vừa timeout ⇒ `Running` **giữ** cờ
+            // `timed_out` để nền tảng tiêu `Timeout` 16 ở `take_tcb_timeout`.
+            let wait_from = matches!(
+                from,
+                TcbState::BlockedOnRecv { .. }
+                    | TcbState::BlockedOnNotification { .. }
+                    | TcbState::BlockedOnAddress { .. }
+            );
+            let wait_to = matches!(
+                to,
+                TcbState::BlockedOnRecv { .. }
+                    | TcbState::BlockedOnNotification { .. }
+                    | TcbState::BlockedOnAddress { .. }
+            );
+            if wait_from || wait_to {
+                t.clear_deadline();
+                t.timed_out = false;
+            }
+            if matches!(to, TcbState::Inactive | TcbState::Dead) {
+                t.clear_deadline();
+                t.timed_out = false;
+            }
+            t.state = to;
+        }
         self.obs.pair_hit(from, to);
         // KT-23: đếm hoạt động ngân sách ở **một cửa**.
         if matches!(from, TcbState::Running { .. })

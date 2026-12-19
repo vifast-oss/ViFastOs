@@ -44,7 +44,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             let t = self.tcb_data_mut(tcb_obj)?;
             t.cspace = cspace_obj;
             t.ipc_buffer = binding;
-            t.exit_code = None;
+            t.clear_exit_code();
         }
         self.sched_after_op(false);
         Ok(())
@@ -152,7 +152,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             if params.ipc_buffer.is_some() {
                 t.ipc_buffer = binding;
             }
-            t.exit_code = None;
+            t.clear_exit_code();
         }
         if let Some(priority) = params.priority {
             self.tcb_set_priority(tcb, priority, mcp)?;
@@ -183,7 +183,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     pub fn tcb_resume_invocation(&mut self, tcb: SlotRef, hart: u16) -> Result<u64, KError> {
         let obj = self.require_type(tcb, ObjType::Tcb)?;
         let state = self.tcb_state(obj)?;
-        let da_chay = self.tcb_data(obj)?.exit_code.is_some();
+        let da_chay = self.tcb_data(obj)?.exit_code().is_some();
         if state == TcbState::Inactive && da_chay {
             return Err(KError::IllegalOperation);
         }
@@ -204,7 +204,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             self.start_tcb(obj)?;
         }
         self.transition_tcb(obj, NonReadyTarget::Running { hart })?;
-        self.tcb_data_mut(obj)?.exit_code = None;
+        self.tcb_data_mut(obj)?.clear_exit_code();
         self.sched_after_op(true);
         Ok(entry)
     }
@@ -574,7 +574,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
             state: t.state,
             suspended: t.suspend.is_suspended(),
             blocked_on_kind: t.state.blocked_on_kind(),
-            exit_code: t.exit_code,
+            exit_code: t.exit_code(),
         })
     }
 
@@ -697,7 +697,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
         {
             let t = self.tcb_data_mut(obj)?;
             t.suspend = SuspendFlag::None;
-            t.exit_code = None;
+            t.clear_exit_code();
         }
         if dang_treo {
             self.sched_sync(obj)?;

@@ -245,7 +245,7 @@ fn suspend_running_chuyen_inactive_giu_entry() {
         TcbState::Inactive
     );
     assert_eq!(r.m.tcb_entry(r.t_running).expect("entry"), ENTRY);
-    assert_eq!(r.m.tcb_data(r.t_running).expect("tcb").exit_code, None);
+    assert_eq!(r.m.tcb_data(r.t_running).expect("tcb").exit_code(), None);
     assert_eq!(invoke::stats().suspend, base + 1);
 }
 

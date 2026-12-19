@@ -156,7 +156,7 @@ fn rig() -> Rig {
     // cho rõ ràng: đây là giá trị `Tcb.Configure` tham số `entry?` đã ghi ở KT-311).
     m.tcb_data_mut(tcb[1]).expect("tcb").entry = ENTRY;
     // Đích (4) — **đã chạy rồi**: `Inactive` + `exit_code = Some(0)` (đúng dấu vết `Exit`).
-    m.tcb_data_mut(tcb[3]).expect("tcb").exit_code = Some(0);
+    m.tcb_data_mut(tcb[3]).expect("tcb").set_exit_code(0);
     // Đích (5) — `Ready` (đã `start_tcb`).
     m.start_tcb(tcb[4]).expect("start ready");
     // Caller — `Running{hart:0}` (đúng trạng thái một tác vụ đang gọi syscall).
@@ -316,13 +316,13 @@ fn resume_xoa_exit_code() {
         .unwrap_or_else(|e| e.into_inner());
     let mut r = rig();
     r.m.tcb_data_mut(r.t_ready).expect("tcb").entry = ENTRY;
-    r.m.tcb_data_mut(r.t_ready).expect("tcb").exit_code = Some(9);
+    r.m.tcb_data_mut(r.t_ready).expect("tcb").set_exit_code(9);
     let mut env = ResumeEnv::default();
     assert_eq!(
         invoke_on(&mut r.m, r.caller, r.ready_slot, 0, [0; 4], &mut env),
         Ok((0, ENTRY))
     );
-    assert_eq!(r.m.tcb_data(r.t_ready).expect("tcb").exit_code, None);
+    assert_eq!(r.m.tcb_data(r.t_ready).expect("tcb").exit_code(), None);
 }
 
 /// **Arity chính xác 0** (D2-104): `length` khác 0 ⇒ `InvalidArgument` **5**, có đếm `denied`.

@@ -10,7 +10,39 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
     // ---------------------------------------------------------------- Recv / Reply
 
     /// `Recv` trên Endpoint hoặc `Wait` trên Notification (spec `:109`).
+    ///
+    /// **KT-857** — wrapper không deadline của [`Machine::recv_timeout`] (`deadline_ns = 0`
+    /// = vô hạn): ngữ nghĩa cũ giữ nguyên từng byte.
     pub fn recv(&mut self, tcb: ObjId, ep: SlotRef, reply: Option<SlotRef>) -> Result<(), KError> {
+        self.recv_with_deadline(tcb, ep, reply, 0)
+    }
+
+    /// **KT-857** (`D2-389`, `DM-18b`) — `RecvTimeout` (syscall 16) ở mức core:
+    ///
+    /// - `deadline_ns` là **tuyệt đối** trên cùng đồng hồ đơn điệu với `ClockRead`/`now_ns`;
+    ///   `0` = **không deadline** (đúng ngữ nghĩa `Recv`, gọi [`Machine::recv`]).
+    /// - Có message/Notification sẵn ⇒ giao **ngay**, deadline không được gắn (message thắng).
+    /// - Hàng rỗng ⇒ chặn như `Recv` rồi gắn `deadline_ns` lên TCB; message tới sau đó đi đường
+    ///   `deliver_message` + `wake_from` và `write_state` xoá deadline (message thắng).
+    /// - Hết hạn ⇒ [`Machine::expire_deadlines`] gỡ waiter + `Ready` + cờ `Timeout` 16; message
+    ///   gửi sau đó **không** bị nuốt.
+    pub fn recv_timeout(
+        &mut self,
+        tcb: ObjId,
+        ep: SlotRef,
+        reply: Option<SlotRef>,
+        deadline_ns: u64,
+    ) -> Result<(), KError> {
+        self.recv_with_deadline(tcb, ep, reply, deadline_ns)
+    }
+
+    fn recv_with_deadline(
+        &mut self,
+        tcb: ObjId,
+        ep: SlotRef,
+        reply: Option<SlotRef>,
+        deadline_ns: u64,
+    ) -> Result<(), KError> {
         // **KT-408** — ring trace 32 B **luôn bật** (`D2-09`): một bản ghi `ipc` mỗi lần nhận.
         self.trace_push(crate::trace::TraceKind::Ipc, tcb, 0, 0);
         let state = self.ensure_started(tcb)?;
@@ -25,7 +57,7 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                 }
                 let ntfn_obj = self.require_cap_type(cap, ObjType::Notification)?;
                 self.reset_ipc_error(tcb)?;
-                return self.notification_wait(tcb, ntfn_obj);
+                return self.notification_wait_with_deadline(tcb, ntfn_obj, deadline_ns);
             }
             ObjType::Endpoint => {}
             _ => return Err(KError::WrongObjectType),
@@ -73,6 +105,11 @@ impl<S: KernelStore, O: CoreObserver> Machine<S, O> {
                         reply: reply_obj,
                     },
                 )?;
+                // **KT-857** — deadline chỉ gắn **sau** khi đã vào `BlockedOnRecv` (đường lỗi
+                // không để lại deadline); `write_state` đã xoá giá trị cũ khi vào trạng thái chờ.
+                if deadline_ns != 0 {
+                    self.tcb_data_mut(tcb)?.set_deadline(deadline_ns);
+                }
             }
         }
         self.sched_after_op(true);

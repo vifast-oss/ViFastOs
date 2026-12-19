@@ -576,6 +576,16 @@ pub extern "C" fn trap_dispatch(tf: &mut TrapFrame) {
             if !saved.from_supervisor() {
                 user::preempt::on_timer_u(tf);
             }
+            // **KT-857** (`D2-389`) — timer 100 Hz (10 ms) quét deadline `RecvTimeout` của mọi
+            // TCB. Đặt **sau** `on_timer_u` để `tick_hart`/preempt thấy đúng TCB vật lý đang bị
+            // cắt lượt (expansion trước có thể đổi `current`); trap từ S-mode không đi nhánh U.
+            // Chưa `core_bridge::init` (ảnh test timer sớm) ⇒ bỏ qua.
+            if core_bridge::is_initialized() {
+                let now = core_bridge::now_ns();
+                core_bridge::with_machine(|m| {
+                    let _ = m.expire_deadlines(now);
+                });
+            }
         }
         // KT-48: ngắt **external** (mã 9) = PLIC — đường duy nhất không fatal. Handler claim
         // của context `2*hart+1`, xử lý UART0 (claim → IIR → re-arm/ tắt sau N → complete) hoặc
@@ -868,6 +878,15 @@ pub fn park_forever() -> ! {
         let _ = ipi::drain_current();
         core::hint::spin_loop();
     }
+}
+
+/// **KT-857** (`D2-389`) — `wfi`: ngủ tới **ngắt kế** (timer 100 Hz, IPI, UART/PLIC đang bật).
+/// Dùng khi **không còn TCB `Ready`/`Running`** (`Machine::has_runnable_tcb`); `SIE` phải đang
+/// bật (các cửa sổ `rx_window`/`wait_window` bật external, `run_hart` bật IPI/timer) — nếu không,
+/// `wfi` ngủ vô hạn. Không chạm bộ nhớ, không đổi thanh ghi.
+pub fn wfi() {
+    // SAFETY: `wfi` ở S-mode chỉ chờ ngắt; không truy cập bộ nhớ, không đổi thanh ghi.
+    unsafe { asm!("wfi", options(nomem, nostack, preserves_flags)) };
 }
 
 /// In một byte ra UART — ghi thẳng THR; QEMU không cần chờ LSR.
