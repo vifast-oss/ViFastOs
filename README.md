@@ -6,7 +6,7 @@
 
 **Hệ điều hành microkernel viết bằng Rust** — 16 syscall, capability-based, lập lịch MCS, 0 driver trong kernel, và tầng **Headless UI Gateway + Semantic UI** cho web/native/mobile/AI Agent.
 
-> **Hiện trạng:** ViFastOs v2 chạy chung lõi `vifast-core` (`#![no_std]`, `#![forbid(unsafe_code)]`) trên 3 kiến trúc (`riscv64`, `aarch64`, `x86_64`) với toàn bộ driver ở User Space (`user/`). Giai đoạn hiện tại triển khai **Headless UI Gateway** (`docs/ROADMAP.md`) theo nguyên tắc **kernel tiến hoá theo nhu cầu thực tế** (`agent/DEMAND.md`). v1 đã đóng băng ở tag `v1-archive` (`ca2eaf5`).
+> **Hiện trạng:** ViFastOs v2 chạy chung lõi `vifast-core` (`#![no_std]`, `#![forbid(unsafe_code)]`) trên 3 kiến trúc (`riscv64`, `aarch64`, `x86_64`) với toàn bộ driver ở User Space (`user/`). G0–G5 và U1–U5.3 đã xong; kế hoạch sản phẩm kế tiếp là **v0.1 — Agent-Native OS dùng được** (`docs/ROADMAP.md` §3g, [`agent/JOURNAL/v0.1-ke-hoach-20261219.md`](agent/JOURNAL/v0.1-ke-hoach-20261219.md)) theo nguyên tắc **kernel tiến hoá theo nhu cầu thực tế** (`agent/DEMAND.md`). v1 đã đóng băng ở tag `v1-archive` (`ca2eaf5`).
 
 ---
 
@@ -78,6 +78,7 @@ cargo run -p vifast-uigw -- agent --url ws://127.0.0.1:8787/ws?role=agent --cmd 
 | Bắt đầu phiên AI Agent | [`AGENTS.md`](AGENTS.md), [`agent/STATE.md`](agent/STATE.md), [`agent/NOW.md`](agent/NOW.md) |
 | Bản đồ tài liệu 4 tầng | [`docs/README.md`](docs/README.md) |
 | Lộ trình Headless UI Gateway | [`docs/ROADMAP.md`](docs/ROADMAP.md) & [`agent/DEMAND.md`](agent/DEMAND.md) |
+| Kế hoạch v0.1 — Agent-Native OS dùng được | [`docs/ROADMAP.md`](docs/ROADMAP.md) §3g & [`agent/JOURNAL/v0.1-ke-hoach-20261219.md`](agent/JOURNAL/v0.1-ke-hoach-20261219.md) |
 | Kiến trúc & hiện trạng từng tầng | [`docs/hien-trang/00-kien-truc-va-crate.md`](docs/hien-trang/00-kien-truc-va-crate.md) .. [`05-ui-gateway.md`](docs/hien-trang/05-ui-gateway.md) |
 | Nhập môn 5 phút | [`docs/hien-trang/06-nhap-mon.md`](docs/hien-trang/06-nhap-mon.md) |
 | Bảng ABI (tự sinh từ `spec/`) | [`docs/abi.md`](docs/abi.md) |

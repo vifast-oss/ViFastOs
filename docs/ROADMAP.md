@@ -3,6 +3,8 @@
 Tệp này thay thế `KE-HOACH-KIEN-TRUC.md` (đã lưu trữ tại tag `docs-archive-2026-12`).
 Phân tích nền tảng: [`../agent/JOURNAL/kien-truc-headless-ui-gateway.md`](../agent/JOURNAL/kien-truc-headless-ui-gateway.md) (`D2-368`).
 Kế hoạch thực thi OS cơ bản có giao diện (`D2-373`, `U1 → U3`, đã DONE): [`hien-trang/08-lich-su-u1-u3.md`](hien-trang/08-lich-su-u1-u3.md) (toàn văn ở tag `docs-archive-2026-12-18`).
+Kế hoạch sản phẩm kế tiếp — **v0.1, Agent-Native OS dùng được** (`D2-387`, 2026-12-19): xem §3g và
+[`../agent/JOURNAL/v0.1-ke-hoach-20261219.md`](../agent/JOURNAL/v0.1-ke-hoach-20261219.md).
 
 ---
 
@@ -86,6 +88,42 @@ Mở trong quãng thấp điểm còn lại (20:44–20:52 UTC); nhật ký [`..
 - **`KT-854`** (`a24876d2`, nhánh `task/kt-854-identity-watch`): `identity_watch_paths` watch đúng `kernel/vifast-kbin-<arch>` (trước thiếu `kernel/` ⇒ build script rerun mỗi lượt); test host 3 arch; trước 2 lượt đều Compiling, sau lượt 2 0 Compiling (0.03 s), touch vẫn rebuild.
 - **Cổng cuối `@f8198e48` (mã `35881251`)**: `T2 gate --fast` **118/118** (wall 1505937 ms; `build-inputs=53d407b6d3d09049`, `kernel-inputs=c37ddea24202d736`, dirty=0); `nightly --core` **3/3** (`nightly-20261218-212030-f8198e48`: L1 564 s, Miri 773 s, đột biến 2898 s); `nightly --soak` **7/7** (`nightly-20261218-223116-5b797923`: 167/364/500/501 s + 9/7/8 s); `check` PASS 181080 ms.
 - **Nợ còn**: `DM-18` busy-poll/ABI timeout (kế hoạch đề xuất [`../agent/JOURNAL/dm18-ke-hoach-20261219.md`](../agent/JOURNAL/dm18-ke-hoach-20261219.md)); RTO server-side; 2 listener/accept queue 2; `proc_rt.rs` 1474/1500; entry REG cũ; `DM-08`; K6 `N1`/`N3`; `KT-848` (K5′).
+
+## 3g. Đang triển khai: v0.1 — Agent-Native OS dùng được (`D2-387`, `D2-388`, `D2-389`)
+
+Kế hoạch đầy đủ: [`../agent/JOURNAL/v0.1-ke-hoach-20261219.md`](../agent/JOURNAL/v0.1-ke-hoach-20261219.md).
+Sổ task: [`../agent/QUEUE.md`](../agent/QUEUE.md) (22 task `KT-855..KT-876`); nhu cầu kernel:
+[`../agent/DEMAND.md`](../agent/DEMAND.md); quyết định: [`../agent/DECISIONS.md`](../agent/DECISIONS.md).
+
+**Mục tiêu sản phẩm:** bản dùng được cho một người dùng trên QEMU — Web + Native + Agent trên cùng cây
+ngữ nghĩa, Agent có token/scope/Confirm/audit, tái lập sau reboot, app SDK Rust + Elm-style tối thiểu,
+release `v0.1.0` có tài liệu và bằng chứng. **Không** phải bản production; không mở game/canvas,
+hardware K5′, multiuser/installer/OTA, audio/USB, hay ViScript runtime trong guest.
+
+**Ba chặng `[ƯL]` (10 tuần; chi tiết + DoD trong kế hoạch):**
+
+1. **Chặng 1 — Nền tảng vận hành & Guest-direct (tuần 1–3):** baseline đo idle/heap/latency/boot; chốt ảnh
+   tham chiếu + Local seat; `DM-18` (syscall 16/17 timeout, deadline kernel, idle `wfi`, bỏ busy-poll);
+   Web guest-direct, generic renderer; spike allocator freelist/coalescing; tách module `uigw`.
+   Task: `KT-855..KT-863` (9 task; `KT-856` đã có `APPROVED` hướng, các task sau theo phụ thuộc).
+2. **Chặng 2 — Tin cậy & App Bridge (tuần 4–7):** threat model/token/scope; pairing qua Local; bearer
+   token; một cổng policy; audit đầy đủ + head ngoài + verifier; TLS edge host + loopback; mạng chịu lỗi;
+   app bridge scoped subtree + lifecycle; SDK Rust Elm-style; một app ngoài process riêng.
+   Task: `KT-864..KT-872`.
+3. **Chặng 3 — SDK, hoàn thiện dùng được & phát hành v0.1 (tuần 8–10):** Files/Processes/Editor/Notes
+   dùng thật; nới giới hạn file theo ngân sách đo; workflow + docs Agent/App/Security; đóng gói, checksum,
+   tag `v0.1.0`; cổng cuối; Go/No-Go ViScript sau phát hành. Task: `KT-873..KT-876`.
+
+**Quyết định kiến trúc đã chốt:** Rust-first + mô hình Elm-style trong SDK; ViScript ngoài v0.1
+(`D2-388`); app runtime hybrid (gateway gọn, app ngoài process riêng, subtree scoped); kernel chỉ
+`DM-18` (`D2-389`); TLS chỉ ở edge host cho dev preview, guest vẫn là gốc tin cậy/token/policy/audit;
+Local seat là nơi duy nhất duyệt pairing/Confirm. Mọi sửa `spec/` vẫn cần `APPROVED`; mọi thay đổi
+kernel ngoài DM-18 cần Demand Ticket + test đỏ-trước.
+
+**Cổng:** T2 hiện 118/118; không nới cổng/ngưỡng; không thêm bước T2 nếu chưa duyệt; mỗi chặng có
+Go/No-Go (DM-18 ổn định, guest-direct xanh, allocator đạt, test tấn công xanh, app ngoài đo được).
+Phát hành chỉ sau cổng cuối trên cây sạch: `check`, T2, nightly core, soak; không có lỗi Critical/High
+đã biết.
 
 ## 4. Quy ước Demand Ticket (`DM-xx`)
 

@@ -17,7 +17,7 @@ Bản gốc đầy đủ trước đợt dọn lưu bất biến ở tag Git **`
 
 | Tệp | Nội dung |
 |---|---|
-| [`ROADMAP.md`](ROADMAP.md) | Lộ trình hiện tại: **Headless UI Gateway** + tiến hoá kernel theo nhu cầu |
+| [`ROADMAP.md`](ROADMAP.md) | Lộ trình hiện tại: **Headless UI Gateway** + tiến hoá kernel theo nhu cầu; **kế hoạch v0.1** ở §3g |
 | [`../agent/DEMAND.md`](../agent/DEMAND.md) | Sổ **Demand Ticket (`DM-xx`)** — mọi thay đổi kernel mới phải đi từ nhu cầu thật |
 | [`../agent/DECISIONS.md`](../agent/DECISIONS.md) | Các quyết định D2 **còn hiệu lực** (toàn văn lịch sử ở `docs-archive-2026-12`) |
 | [`../agent/QUEUE.md`](../agent/QUEUE.md) | Sổ task đang hoạt động + đợt vừa chốt (máy đọc bởi `vifast-agentctl`) |
@@ -28,7 +28,7 @@ Bản gốc đầy đủ trước đợt dọn lưu bất biến ở tag Git **`
 | [`hien-trang/02-hal-va-boot.md`](hien-trang/02-hal-va-boot.md) | HAL 3 kiến trúc (`riscv64`/`aarch64`/`x86_64`), UEFI, `BootCapLayout`, `exec`/`spawn` |
 | [`hien-trang/03-userland-va-driver.md`](hien-trang/03-userland-va-driver.md) | Workspace `user/`, giao thức `.vidl`, driver `forbid(unsafe_code)` |
 | [`hien-trang/04-cong-kiem-va-van-hanh.md`](hien-trang/04-cong-kiem-va-van-hanh.md) | Cổng `bin/vifast` (T0/T1/T2/nightly), L1, tái dùng bằng chứng, xử lý sự cố |
-| [`hien-trang/05-ui-gateway.md`](hien-trang/05-ui-gateway.md) | Kiến trúc Headless UI Gateway, protocol v1, bảo mật & vòng Demand Ticket |
+| [`hien-trang/05-ui-gateway.md`](hien-trang/05-ui-gateway.md) | Kiến trúc Headless UI Gateway, protocol v1, bảo mật, vòng Demand Ticket và hướng v0.1 |
 | [`hien-trang/06-nhap-mon.md`](hien-trang/06-nhap-mon.md) | Giải thích nhập môn ViFastOs (1 trang gọn) |
 | [`hien-trang/07-lich-su-v1-v2.md`](hien-trang/07-lich-su-v1-v2.md) | Lịch sử v1 → v2 (đã bỏ khỏi cây, `D2-372`) |
 | [`hien-trang/08-lich-su-u1-u3.md`](hien-trang/08-lich-su-u1-u3.md) | Chắt lọc kế hoạch `D2-373` (U1 → U3) & bài học vận hành; toàn văn ở tag `docs-archive-2026-12-18` |

@@ -9,8 +9,10 @@
 | **KT-732** *(Q-11A hotplug PCIe)* | BLOCKED | QEMU 11.1.3 không lộ ECAM cho `device_add` và `pci_wire.rs` vượt trần R1 1.500 dòng; đã revert sạch khỏi `main` (`D2-370`), giữ nhánh `task/q11-hotplug` |
 
 `KT-848` giữ ở U6, **chưa có trong `QUEUE`** cho tới khi có phần cứng/log máy x86 K5′ (không bịa
-số đo). `KT-732` là task duy nhất đang `BLOCKED` trong `QUEUE.md`; U5.2 (`KT-850`/`851`/`852`) đã DONE
-(`f62fe6c7`), U5.3 (`KT-853`/`KT-854`) đã DONE (`35881251`), `DM-17` đã đóng, `DM-18` còn mở trong `DEMAND.md`.
+số đo). Trong backlog **v0.1** (`D2-387`), 15 task đang `BLOCKED` theo phụ thuộc kỹ thuật (chi tiết
+trong `QUEUE.md`); chỉ có 7 task READY. `KT-732` là task BLOCKED tồn đọng duy nhất ngoài backlog
+v0.1. U5.2 (`KT-850`/`851`/`852`) và U5.3 (`KT-853`/`KT-854`) DONE; `DM-17` đóng; `DM-18` đã duyệt
+hướng (`D2-389`) — `KT-856` READY, chưa sửa `spec/`/kernel; `KT-857`/`KT-858` chờ phụ thuộc.
 
 ## 2. Nợ K6 còn `MỘT PHẦN` (xem [`JOURNAL/K6-EVIDENCE-CURRENT.md`](JOURNAL/K6-EVIDENCE-CURRENT.md))
 

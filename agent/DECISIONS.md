@@ -109,8 +109,50 @@
   4. **Nợ còn**: `DM-18` busy-poll/ABI timeout; netsrv tối đa 2 listener, accept queue 2, thiếu RTO server-side; race hẹp 503 khi client rời cùng lúc; `kernel/vifast-kbuild/src/identity.rs` watch đường thiếu tiền tố `kernel/` (build.rs chạy lại mỗi lượt); `proc_rt.rs` 1474/1500 dòng; entry REG cũ nếu ObjId tái dùng trước `register`; `DM-08`; K6 `N1`/`N3`; `KT-848` (K5′).
   5. **Tài liệu**: nhánh `docs/don-tai-lieu-2026-12-18` (3d085a19) hợp nhất ở `2689efa8`; tag `docs-archive-2026-12-18` → `2bdadae2`; không đổi `inputs`.
 - **D2-385 (2026-12-19 — Agent 0: mở U5.3 trong quãng thấp điểm còn lại — `KT-853`/`KT-854`)**: sau U5.2 (`D2-384`, 20:40 UTC) còn ~4 giờ thấp điểm tới hạn **01:00 UTC 2026-12-19**; mở 2 task nhỏ 0-spec/0-kernel-runtime: (1) **`KT-853`** đóng race 503 — conn thứ 4 đã bị từ chối không được `accept` vào ô vừa trống (user/lib); (2) **`KT-854`** sửa `identity_watch_paths` thiếu tiền tố `kernel/` làm build script kernel chạy lại mỗi lượt (kernel build tooling). 2 sub-agent song song, test đỏ-trước; **chốt merge 21:45 UTC**; chỉ merge xanh; sau đó lead chạy lại `check` → T2 → nightly core → soak → sổ trước **00:45 UTC**. Không chạm `spec/`, không nới ngưỡng, không thêm bước cổng; task chưa xanh ⇒ không merge, giữ U5.2 green.
-- **D2-386 (2026-12-19 — Agent 0: U5.3 DONE — `KT-853`/`KT-854`; đóng nợ race 503 + identity watch)**: chốt U5.3 trên mã `35881251` (đo trên `f8198e48`): T2 **118/118** (wall 1505937 ms; `build-inputs=53d407b6d3d09049`, `kernel-inputs=c37ddea24202d736`, dirty=0), `nightly --core` **3/3** (L1 564 s, Miri 773 s, đột biến 2898 s), `nightly --soak` **7/7** (nightly-20261218-223116-5b797923; 167/364/500/501 s + 9/7/8 s), `check` PASS __CHECK_MS__ ms.
+- **D2-386 (2026-12-19 — Agent 0: U5.3 DONE — `KT-853`/`KT-854`; đóng nợ race 503 + identity watch)**: chốt U5.3 trên mã `35881251` (đo trên `f8198e48`): T2 **118/118** (wall 1505937 ms; `build-inputs=53d407b6d3d09049`, `kernel-inputs=c37ddea24202d736`, dirty=0), `nightly --core` **3/3** (L1 564 s, Miri 773 s, đột biến 2898 s), `nightly --soak` **7/7** (nightly-20261218-223116-5b797923; 167/364/500/501 s + 9/7/8 s), `check` PASS 181080 ms.
   1. **`KT-853`**: merge `35881251`; `ServerConn.rejected` + `mark_rejected()`; `TcpServer::accept` bỏ conn đã reject 503 (FIFO conn hợp lệ, 0 heap thêm, `MAX_SESSIONS=4`/`MAX_LISTENERS=2` giữ); đỏ-trước 2 ca listen → netsrv 60/60, vifast-net 180/180, guest-ws 12/12, net-listen 15/15.
   2. **`KT-854`**: merge `a24876d2`; `identity_watch_paths` watch đúng `kernel/vifast-kbin-<arch>` thay vì `<repo>/vifast-kbin-<arch>` không tồn tại; test host 3 arch; trước 2 lượt đều `Compiling`, sau lượt 2 0 `Compiling` (0.03 s), touch vẫn rebuild; `inputs` `c34cd7bb474f8477` → `280531f8753fef87`.
   3. **Nợ còn**: `DM-18` busy-poll/ABI timeout (kế hoạch đề xuất `agent/JOURNAL/dm18-ke-hoach-20261219.md`); RTO server-side; 2 listener/accept queue 2; `proc_rt.rs` 1474/1500; entry REG cũ; `DM-08`; K6 `N1`/`N3`; `KT-848` (K5′).
   4. **Kết thúc đợt**: U5/U5.2/U5.3 DONE; không còn task READY/REVIEW; `KT-732` là task duy nhất BLOCKED.
+- **D2-387 (2026-12-19 — Agent 0, người dùng uỷ quyền trực tiếp: chốt kế hoạch v0.1 "Agent-Native OS dùng được")**:
+  1. **Sản phẩm**: v0.1 là bản dùng được cho một người dùng trên QEMU, có Web + Native + Agent trên cùng cây
+     ngữ nghĩa, an toàn để giao việc cho Agent, có app SDK tối thiểu (Rust + Elm-style) và tái lập sau reboot;
+     **không** phải bản production hay bản thay thế desktop phổ thông. Kế hoạch chi tiết:
+     [`agent/JOURNAL/v0.1-ke-hoach-20261219.md`](JOURNAL/v0.1-ke-hoach-20261219.md); tóm tắt ở `docs/ROADMAP.md` §3g.
+  2. **Phạm vi/anti-scope**: loại game/canvas, 3D/audio/USB/PCIe hotplug, hardware K5′, multiuser/installer/OTA,
+     mobile native, TLS trong guest, ViScript runtime trong guest; kernel chỉ mở `DM-18` (xem `D2-389`). Ảnh tham chiếu
+     mặc định `product-desktop` (Local native + Web guest-direct + Agent); `KT-855` chốt lần cuối, không duy trì hai đường sản phẩm.
+     `ui os` + host hub/serial chỉ còn đường dev/legacy; Local seat là nơi duy nhất duyệt pairing/Confirm.
+  3. **Kiến trúc**: app runtime hybrid (gateway gọn, app ngoài chạy process riêng, subtree scoped); allocator
+     freelist/coalescing làm spike trước; `AppBackend` in-process chỉ cho hệ thống, `Gateway::ingest` mở patch có scope
+     cho app ngoài; Web renderer tổng quát theo role/action; NodeId ổn định + keyed diff trong SDK. App-bridge nếu cần
+     `.vidl` mới phải trình `APPROVED` riêng; nếu user-space vẫn phải có ADR + test.
+  4. **Tin cậy**: pairing qua Local, bearer token guest (hash/scope/hạn/thu hồi), Actor từ token không từ query; một cổng
+     policy cho mọi action ghi; audit đầy đủ (Local save, resize accepted) + head/checkpoint ngoài + verifier; TLS edge
+     ở host cho dev preview, guest vẫn enforce token/policy; mặc định loopback, không mở non-loopback khi chưa xanh.
+  5. **Lộ trình**: 3 chặng `[ƯL]` 10 tuần — nền tảng/guest-direct (3 tuần), tin cậy/app bridge (4 tuần), SDK/hoàn thiện/
+     phát hành (3 tuần); 22 task `KT-855..KT-876` trong `QUEUE.md` (7 READY, 15 BLOCKED, phụ thuộc theo bảng); mỗi task ≤3 h.
+     Go/No-Go từng chặng; không nới cổng/ngưỡng; mọi thay đổi `spec/` cần `APPROVED`; kernel ngoài DM-18 theo Demand Ticket.
+  6. **Phát hành**: tag annotated `v0.1.0` sau cổng cuối trên cây sạch (check, T2 118/118, nightly core 3/3, soak 7/7);
+     kèm quickstart/app SDK/security model/limits/checksum; mọi số đo trích log; không che giới hạn.
+  7. **Ghi nhận**: thay đổi kỳ này chỉ là kế hoạch + sổ + tài liệu (0 code, 0 `spec/`, 0 kernel).
+- **D2-388 (2026-12-19 — Agent 0: ngôn ngữ app v0.1 — Rust-first + mô hình Elm; ViScript ngoài v0.1)**:
+  1. App first-party/SDK v0.1 viết bằng Rust `no_std` + `alloc`; Elm-style chỉ là mô hình `State/Msg/update/view` +
+     keyed diff trong SDK Rust, không phải compiler Elm, không thêm VM/ngôn ngữ mới trong guest.
+  2. ViScript không nằm trong phạm vi v0.1, không phải điều kiện phát hành; có thể dùng phía host như automation/agent
+     client nếu tiện, 0 byte guest RAM. Sau `v0.1.0`, `KT-876` làm Go/No-Go trên tiêu chí: API/bridge v0.1 ổn định,
+     ViScript có đường `no_std`/WASI phù hợp, lọt heap/trang sau đo, qua allowlist; nếu go mới mở Demand Ticket riêng.
+  3. Protocol UI/app-bridge giữ **trung lập ngôn ngữ** (không kiểu Rust, không giả định app luôn là Rust); ViScript sau này
+     có thể cài cùng mô hình trên protocol mà không phải viết lại lõi.
+- **D2-389 (2026-12-19 — Agent 0: duyệt hướng ABI/kernel cho `DM-18` idle; mở `KT-856`)**:
+  1. Chấp thuận mở dải syscall reserved 16..17: **16 = `RecvTimeout`**, **17 = `WaitTimeout`**; không đổi chữ ký
+     `Recv`/`Wait` cũ. Dùng mã lỗi **`Timeout` 16** sẵn có (không thêm mã lỗi). `RecvTimeout` bắt buộc cho v0.1;
+     `WaitTimeout` chỉ merge khi test đỏ-trước chứng minh cần (không thêm code chết).
+  2. Deadline gắn per TCB cho `BlockedOnRecv`/`BlockedOnWait`; kernel tick 100 Hz (10 ms); message đến đúng lúc deadline
+     thắng deadline (message đã commit vào hộp thư); Exit/Kill/Abort xoá deadline; không tăng heap/Vec trong vòng nóng.
+     Idle dùng `wfi`/`hlt` khi không còn TCB chạy, wake bằng timer/IPI đã có; phải có test SMP idle/wake cho RISC-V.
+  3. Đo idle bằng **cả** CPU QEMU và đếm `poll_gateway`/`get`/`Recv`; baseline trước sửa; ngưỡng chốt sau baseline
+     (đề xuất tạm `QEMU CPU < 30%` một core, `poll_gateway`≈0; không nới ngưỡng test cũ). Harness `dm18-idle.sh` giữ
+     **ngoài T2** giai đoạn đầu, chưa thêm bước cổng 119 nếu chưa có duyệt riêng.
+  4. Tách task: `KT-856` ABI/spec + fixtures đỏ-trước (READY, có `APPROVED` trong QUEUE), `KT-857` kernel deadline/idle,
+     `KT-858` user timeout + harness/đo + cổng cuối. `KT-857`/`KT-858` chờ `KT-856`/`KT-857`; `D2-385`/`D2-386` giữ nguyên.

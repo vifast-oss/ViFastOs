@@ -28,7 +28,7 @@
 
 ---
 
-| **DM-18** | G3 (`DM-05` nợ) | Gateway/termsrv cần chờ sự kiện có hạn (heartbeat/lease/IPC) **không busy-poll**: ảnh sản phẩm idle ~344–356 `poll_gateway`/s + QEMU idle ~100% CPU do kernel không `wfi` + shell poll + ABI không có timeout cho `Recv`/`Wait` | **MỞ (đề xuất)** | **Có (dự kiến)** — ABI `Recv`/`Wait` timeout hoặc `wait` có deadline + `wfi` khi idle | Bằng chứng: `KT-845` đo (~344–356 poll_gateway/s, QEMU idle ~100%); đề xuất: deadline cho IPC wait trong `spec/abi.toml`/`SYSCALL`, kernel sleep tới deadline + `wfi`, `termsrv_qemu`/uigw chờ sự kiện; cần duyệt Agent 0 cho `spec/` và T2+nightly. Chưa code trong U5.2. Kế hoạch đề xuất: `agent/JOURNAL/dm18-ke-hoach-20261219.md`. |
+| **DM-18** | G3 (`DM-05` nợ) | Gateway/termsrv cần chờ sự kiện có hạn (heartbeat/lease/IPC) **không busy-poll**: ảnh sản phẩm idle ~344–356 `poll_gateway`/s + QEMU idle ~100% CPU do kernel không `wfi` + shell poll + ABI không có timeout cho `Recv`/`Wait` | **MỞ — ĐÃ DUYỆT HƯỚNG (`D2-389`, 2026-12-19)**; chưa sửa `spec/`/kernel; `KT-856`/`KT-857`/`KT-858` trong v0.1 | **Có** — syscall 16 `RecvTimeout`, 17 `WaitTimeout` (chỉ khi test chứng minh cần); mã lỗi `Timeout` 16 sẵn có; deadline per TCB + idle `wfi`/`hlt` + wake timer/IPI | Duyệt: mở dải reserved 16..17, không đổi chữ ký `Recv`/`Wait` cũ; tick 100 Hz (10 ms); message thắng deadline; Exit xoá deadline; đo bằng CPU QEMU + đếm poll; harness `dm18-idle.sh` ngoài T2 trước. Task: `KT-856` (ABI/spec/fixtures, READY, có `APPROVED`), `KT-857` (kernel), `KT-858` (user + đo/cổng). Chưa code. Kế hoạch: `agent/JOURNAL/dm18-ke-hoach-20261219.md`; v0.1: `agent/JOURNAL/v0.1-ke-hoach-20261219.md`. |
 
 ## Mẫu mở phiếu mới
 

@@ -17,12 +17,17 @@
   503 — `35881251`), `KT-854` (identity watch — `a24876d2`). T2 118/118 + nightly core 3/3 + soak 7/7
   + `check` PASS trên `f8198e48` (mã `35881251`). Nhánh dọn tài liệu `docs/don-tai-lieu-2026-12-18`
   đã hợp nhất (`2689efa8`); tag `docs-archive-2026-12-18` → `2bdadae2`.
-- **Chờ/khóa**: `KT-732` BLOCKED; `KT-848` giữ U6 (chờ phần cứng K5′); `DM-17` **đóng**; `DM-18` MỞ
-  (busy-poll ~350 `poll_gateway`/s + QEMU idle ~100%, kế hoạch đề xuất
-  `agent/JOURNAL/dm18-ke-hoach-20261219.md`); `DM-08` chờ A0; K6 còn `N1`/`N3` MỘT PHẦN.
-- **Bước kế tiếp**: không còn task READY/cổng chờ. Phiên sau mở `DM-18` theo kế hoạch (ABI timeout
-  `RecvTimeout`/`WaitTimeout` + deadline/wfi kernel + termsrv/shell dùng timeout, đo lại idle);
-  U6/`KT-848` khi có K5′; giữ `main` xanh, không cần QEMU.
+- **Kế hoạch v0.1 đã chốt** (`D2-387`/`D2-388`/`D2-389`): **Agent-Native OS dùng được** — xem
+  `agent/JOURNAL/v0.1-ke-hoach-20261219.md` và `docs/ROADMAP.md` §3g. 22 task mới `KT-855..KT-876`:
+  **7 READY** (KT-855 baseline, KT-856 DM-18 ABI, KT-860 generic Web, KT-862 allocator spike, KT-864
+  threat model, KT-868 network hardening, KT-869 app bridge design), 15 BLOCKED theo phụ thuộc.
+  Rust-first + Elm-style; **ViScript ngoài v0.1**; kernel chỉ DM-18.
+- **Chờ/khóa**: `KT-732` BLOCKED; `KT-848` giữ U6 (chờ phần cứng K5′); `DM-17` **đóng**; `DM-18` **đã
+  duyệt hướng** (`D2-389`: syscall 16/17, Timeout 16, deadline 10 ms, idle wfi; `KT-856` READY);
+  `DM-08` chờ A0; K6 còn `N1`/`N3` MỘT PHẦN.
+- **Bước kế tiếp**: đọc kế hoạch v0.1, lead điều phối 7 task READY — ưu tiên `KT-855` (baseline/ảnh/
+  Local seat), `KT-856` (DM-18 ABI test đỏ-trước), `KT-860` (generic Web), `KT-862` (allocator spike);
+  `KT-857`/`KT-858` sau `KT-856`/`KT-857`; giữ `main` xanh, không cần QEMU ngoài baseline/cổng.
 - **Bằng chứng neo**: T2 PASS 118/118 `@f8198e48` (mã `35881251`; wall 1505937 ms,
   `build-inputs=53d407b6d3d09049`, `kernel-inputs=c37ddea24202d736`, dirty=0; `term-resize` 98638,
   `editor` 62594, `lease` 50958, `sync` 50922, `guest-ws` 41515, `mouse` 38257, `actor` 35399,
@@ -38,8 +43,9 @@
   `bash test/boot/dm17-preempt.sh` (alias) · `bash test/boot/net-listen.sh` · `bash test/boot/editor.sh`
 - `./bin/vifast nightly --core` · `./bin/vifast nightly --soak` · `./bin/vifast check` ·
   `./bin/vifast gate --fast`
-- Kế hoạch gần nhất: `agent/JOURNAL/u5.3-chot-so-20261219.md`, `agent/JOURNAL/u5.2-ke-hoach-20261218.md`,
-  `agent/JOURNAL/u5-ke-hoach-20261218.md`, `agent/JOURNAL/dm18-ke-hoach-20261219.md`; nhật ký
+- Kế hoạch gần nhất: **`agent/JOURNAL/v0.1-ke-hoach-20261219.md`**, `agent/JOURNAL/dm18-ke-hoach-20261219.md`,
+  `agent/JOURNAL/u5.3-chot-so-20261219.md`, `agent/JOURNAL/u5.2-ke-hoach-20261218.md`,
+  `agent/JOURNAL/u5-ke-hoach-20261218.md`; nhật ký
   `kt850-dm17-preemption-20261218.md`, `kt851-netsrv-multi-20261218.md`,
   `kt852-no-nho-u5-20261218.md`, `kt853-ws503-race-20261219.md`, `kt854-identity-watch-20261219.md`,
   `kt849-t2-hardening-20261218.md`.

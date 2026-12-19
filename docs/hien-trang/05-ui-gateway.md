@@ -10,7 +10,7 @@ Lộ trình lát dọc: [`../ROADMAP.md`](../ROADMAP.md). Nhu cầu kernel phát
 | [`lib/vifast-ui-proto`](../../lib/vifast-ui-proto/src/lib.rs) | `no_std + alloc` | Kiểu dữ liệu Semantic UI v1 (`Node`, `Role`, `Value`, `Action`, `Envelope`, `Event`, `RejectReason`), codec nhị phân LEB128/zigzag kiểm giới hạn trước cấp phát, khung **COBS** cho kênh serial, vector vàng `golden/v1.txt` |
 | [`lib/vifast-gateway-core`](../../lib/vifast-gateway-core/src/lib.rs) | `no_std + alloc` | State Store authoritative (`NodeId` ổn định, `version`), Event Log có `seq` liên tục (delta vs snapshot khi reconnect), **Writer Lease** + heartbeat/timeout, khử trùng `action_id` (idempotent), lạc quan `expected_version`, **Policy + Confirmation + Audit log**, trait `AppBackend`, bộ mô phỏng đa client tất định |
 | [`tools/vifast-uigw`](../../tools/vifast-uigw/src/main.rs) | `std` *(host)* | Máy chủ **hosted** (HTTP + WebSocket RFC 6455 thuần `std`), app mẫu (terminal + file manager giả), web UI DOM thuần (`web/index.html`, `web/proto.js`, `web/app.js`), và **agent CLI** thao tác cây + kiểm tra audit |
-| `user/uigw` | U-mode ViFastOs | Dịch vụ chạy cùng `vifast-gateway-core`, nối `procsrv`/`termsrv`/`fssrv` qua `.vidl` và xuất khung COBS ra kênh serial tới bridge host (đã vào `product-desktop`, `KT-831`) |
+| `user/uigw` | U-mode ViFastOs | Dịch vụ chạy cùng `vifast-gateway-core`, nối `procsrv`/`termsrv`/`fssrv` qua `.vidl`; trong `product-desktop` (từ `KT-831`) vừa xuất khung COBS/serial, vừa chạy WS `/ws` trực tiếp trong guest (`KT-846b`) |
 
 ## 2. Bất biến bảo mật & đồng bộ
 
@@ -93,9 +93,20 @@ soak 7/7, `check` PASS. Nợ: `DM-18` busy-poll, RTO, 2 listener/accept queue 2.
 trả conn đã reject; netsrv host 60/60, guest-ws 12/12); `KT-854` sửa watch path `kernel/vifast-kbin-<arch>`
 (hết rerun build script mỗi lượt). Cổng cuối `@f8198e48`: T2 118/118, nightly core 3/3, soak 7/7, `check` PASS.
 
+**Kế hoạch v0.1 đã chốt (`D2-387`/`D2-388`/`D2-389`, 2026-12-19)**: bản dùng được cho một người dùng
+trên QEMU, 3 chặng `[ƯL]` 10 tuần — xem [`../../agent/JOURNAL/v0.1-ke-hoach-20261219.md`](../../agent/JOURNAL/v0.1-ke-hoach-20261219.md)
+và [`../ROADMAP.md`](../ROADMAP.md) §3g. 22 task `KT-855..KT-876` (7 READY, 15 BLOCKED) trong
+[`../../agent/QUEUE.md`](../../agent/QUEUE.md). Trọng tâm: guest-direct Web + generic renderer (bỏ host relay/panel
+hard-code), `DM-18` timeout/wfi (đã duyệt hướng), token/pairing/scope/audit đầy đủ + head ngoài, TLS edge host cho dev
+preview, app ngoài process riêng với scoped subtree, SDK Rust + Elm-style; **ViScript ngoài v0.1**; kernel chỉ `DM-18`.
+Local seat (native/console) là nơi duy nhất duyệt pairing/Confirm; Web renderer hiện vẫn hard-code theo tên panel nên
+app mới chỉ tự hiển thị sau `KT-860`.
+
 ## 4. Kênh phản hồi về kernel (Demand Ticket)
 
 Khi triển khai app thật trong ViFastOs hoặc dịch vụ gateway mà gặp giới hạn ở kernel/ABI (ví dụ timeout `Recv`/`Wait` cho busy-poll của `KT-845`, hoặc preemption `DM-17`), viết test đỏ-trước và ghi phiếu vào [`../../agent/DEMAND.md`](../../agent/DEMAND.md) trước khi đụng mã kernel. Các phiếu đã đóng: `DM-02`, `DM-06`, `DM-07` (phần mã), `DM-11`, `DM-13`, `DM-14`, `DM-15`, `DM-16`.
+`DM-18` đang mở, đã duyệt hướng (`D2-389`): syscall 16/17 `RecvTimeout`/`WaitTimeout`, `Timeout` 16, deadline kernel
+idle `wfi`; task `KT-856`/`KT-857`/`KT-858`.
 
 ## 5. Đã đạt tới 2026-12-13 (mức host, **0 dòng `kernel/`, 0 dòng `spec/`**)
 
@@ -128,5 +139,6 @@ và mọi mốc PPM cũ của ô vuông **không đổi**. `term.rs` giải **UT
 (ví dụ chữ Hán như `漢`) hiện `?` — đúng luật fail-closed, không bỏ im lặng. Ký tự ngoài khối
 đang bật ⇒ glyph thay thế `?` (không tô đặc ô, không mất dấu lặng).
 
-`user/uigw` **chưa cần**: mọi dữ liệu cần thiết đã đi qua console (shell là người đọc duy nhất) nên
-`DM-02` (slot tiến trình) vẫn để mở, chỉ kích hoạt khi cần stream/resize thật.
+**DM-02 đã đóng** ở `KT-825`: `user/uigw` chạy trong `product-desktop` từ `KT-831`, cùng `termsrv`/`fssrv`/`netsrv`;
+slot tiến trình `MAX_PROCS=12` chỉ mở trên `profile-general` (giữ Mission `StaticStore` 0 đổi). Ghi chú cũ
+"`user/uigw` chưa cần" chỉ còn là lịch sử trước U2/U3.
