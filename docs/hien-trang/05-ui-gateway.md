@@ -151,8 +151,8 @@ trả conn đã reject; netsrv host 60/60, guest-ws 12/12); `KT-854` sửa watch
 **Kế hoạch v0.1 — bản v0.1.3 (`D2-387`..`D2-395`, 2026-12-19; M0 ĐẠT)**: bản dùng được cho một người
 dùng trên QEMU, tính theo **mốc M0–M4** + M5 hậu phát hành (không lịch/tuần) — xem
 [`../../agent/JOURNAL/v0.1-ke-hoach-20261219.md`](../../agent/JOURNAL/v0.1-ke-hoach-20261219.md) và
-[`../ROADMAP.md`](../ROADMAP.md) §3g. **41 task** (`KT-855..KT-892`, gồm `865b/866b/880b`): 23 DONE,
-2 READY (`KT-863`, `KT-892`), 0 REVIEW, 16 BLOCKED trong [`../../agent/QUEUE.md`](../../agent/QUEUE.md).
+[`../ROADMAP.md`](../ROADMAP.md) §3g. **41 task** (`KT-855..KT-892`, gồm `865b/866b/880b`): 24 DONE,
+0 READY, 1 REVIEW (`KT-892`), 16 BLOCKED trong [`../../agent/QUEUE.md`](../../agent/QUEUE.md).
 Trọng tâm: **chốt kiến trúc nền + cấm đường demo/host relay/console-parse trong sản phẩm** (`KT-877`/
 `KT-881`, DONE), guest-direct Web + generic renderer (Web `KT-860` DONE; **native
 chưa — `KT-883`**), `DM-18` timeout/wfi (`KT-858` DONE), **`DM-19` RNG
@@ -170,9 +170,9 @@ boot) + **`DM-21`** (cap 160, sau `KT-892`).
 **Nút thắt stack boot/trần trang**: `termsrv_desktop.elf` = 88 PT_LOAD + 7 stack + 1 IPC = **96/96**
 (0 dư), `.rodata` còn 89 B. **`KT-887` DONE — NO-GO `DM-21` nguyên trạng** vì stack boot 64 KiB
 (55.696/65.536 B; cap 160 cần thêm 9.984 B > 9.840 B dư). **`D2-395` chọn A2**: **`KT-891` DONE**
-(A2 khả thi; A1 phá envelope) → **`KT-892` READY** (`DM-21b`: gỡ 13 bản sao by-value `InitPages`/`LoadedInit`/`Task` +
+(A2 khả thi; A1 phá envelope) → **`KT-892` REVIEW** (`DM-21b`: gỡ 13 bản sao by-value `InitPages`/`LoadedInit`/`Task` +
 `Detached` khỏi stack boot, hoặc A1 nâng stack 64→128 KiB) → **`KT-888` BLOCKED** (`DM-21`: profile-gated
-`96 → 160 [TK]`, giữ `product-all`); B/C/D/E không phải hướng chính. **Đóng băng termsrv**; `KT-863` tạm
+`96 → 160 [TK]`, giữ `product-all`); B/C/D/E không phải hướng chính. **Đóng băng termsrv**; `KT-863` DONE;
 BLOCKED chờ `KT-891` xác nhận 0 byte delta; `KT-890` worktree riêng, 0 đổi ELF, merge ngoài gate; chặn
 `KT-865`/`KT-866b`/`KT-870`/`KT-883`/`KT-886` theo `KT-888`; `KT-880` chờ `KT-889`.
 **T2 Đợt 0 118/118 PASS `@94808892`**; **nightly --core 3/3 PASS `@38b54684`**; **nightly --soak 7/7

@@ -93,8 +93,8 @@ Mở trong quãng thấp điểm còn lại (20:44–20:52 UTC); nhật ký [`..
 
 Kế hoạch đầy đủ: [`../agent/JOURNAL/v0.1-ke-hoach-20261219.md`](../agent/JOURNAL/v0.1-ke-hoach-20261219.md)
 (bản **v0.1.3**; `D2-395`). Sổ task: [`../agent/QUEUE.md`](../agent/QUEUE.md) (**41 task v0.1**
-`KT-855..KT-892`, gồm `865b/866b/880b`: 23 DONE, 2 READY, 0 REVIEW, 16 BLOCKED; toàn sổ 134 hàng —
-115 DONE, 2 READY, 0 REVIEW, 17 BLOCKED gồm `KT-732`); nhu cầu kernel:
+`KT-855..KT-892`, gồm `865b/866b/880b`: 24 DONE, 0 READY, 1 REVIEW, 16 BLOCKED; toàn sổ 134 hàng —
+116 DONE, 0 READY, 1 REVIEW, 17 BLOCKED gồm `KT-732`); nhu cầu kernel:
 [`../agent/DEMAND.md`](../agent/DEMAND.md) (`DM-18`/`DM-19`/`DM-20`/`DM-21b`/`DM-21`); quyết định:
 [`../agent/DECISIONS.md`](../agent/DECISIONS.md). **Kế hoạch chỉ tính theo mốc, không dùng lịch/tuần/ngày.**
 **Tiến độ 2026-12-19 (`D2-395`):** **M0 ĐẠT** — baseline `KT-855`, ADR `KT-877`, threat model `KT-864`,
@@ -104,7 +104,7 @@ T2 Đợt 0 **118/118 PASS `@94808892`**; **nightly --core 3/3 PASS `@38b54684`*
 `KT-881`, `KT-882`, `KT-884`, `KT-885`), `KT-861` READY, **M1 ĐẠT**. **`KT-887` DONE — NO-GO `DM-21` nguyên
 trạng**: CNode/object/ELF/gate không chặn; blocker duy nhất là **stack boot 64 KiB** (55.696/65.536 B;
 +13×768=9.984 B > 9.840 B dư khi cap 160); ELF 88 PT_LOAD + 7 stack + 1 IPC = **96/96**, `.rodata` còn
-còn **89 B**. **`D2-395` chọn `A2→A1`**: `KT-891` DONE (A2 khả thi; A1 phá envelope) → `KT-892` READY (`DM-21b`:
+còn **89 B**. **`D2-395` chọn `A2→A1`**: `KT-891` DONE (A2 khả thi; A1 phá envelope) → `KT-892` REVIEW (`DM-21b`:
 bỏ 13 bản sao by-value `InitPages`/`LoadedInit`/`Task` + `Detached` khỏi stack boot, hoặc A1 nâng stack
 64→128 KiB) → `KT-888` BLOCKED (`DM-21`: profile-gated `96 → 160 [TK]`, giữ `product-all`). B/C/D/E
 không phải hướng chính. `.rodata` 89 B ⇒ **đóng băng `termsrv`**; `KT-863` tạm BLOCKED chờ `KT-891`
