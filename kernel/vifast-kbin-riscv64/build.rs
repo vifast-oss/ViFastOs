@@ -424,8 +424,12 @@ fn build_artefacts(dir: &Path, init_dir: &Path) {
         SET_SHELL
     };
     // **`KT-826`** (`DM-13`) — `procsrv_kill_ack` chỉ ảnh `profile-general` (Mission 0 đổi ELF).
-    let procsrv_args_v =
-        cargo::cfgs(&[("procsrv_kill_ack", Some(cargo::feature("PROFILE_GENERAL")))]);
+    // **`KT-858`** — `procsrv_recv_timeout`: chỉ ảnh `profile-general` dùng `RecvTimeout`;
+    // ktest-proc/ảnh khác giữ vòng `recv`+`yield` cũ (demo scheduler không có timer).
+    let procsrv_args_v = cargo::cfgs(&[
+        ("procsrv_kill_ack", Some(cargo::feature("PROFILE_GENERAL"))),
+        ("procsrv_recv_timeout", Some(cargo::feature("PROFILE_GENERAL"))),
+    ]);
     let procsrv_args: Vec<&str> = procsrv_args_v.iter().map(String::as_str).collect();
     let shared = [
         Program::new("procsrv.rs", "procsrv.elf", SET_SHIM).with(&procsrv_args),

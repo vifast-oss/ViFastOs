@@ -176,10 +176,10 @@ pub extern "C" fn _start() -> ! {
         // **`KT-858`** — chờ **có hạn** (20 ms) thay `NBRecv`+`Yield` vô hạn: rỗng ⇒
         // `BlockedOnRecv` có deadline (TCB không còn `Ready` vĩnh viễn ⇒ kernel vào được `wfi`);
         // fault tới trước hạn thắng nên độ trễ `# proc: recv exit` không đổi.
-        let (err, info, mr) = if vifast_user_abi::HAS_RECV_TIMEOUT {
+        let (err, info, mr) = if cfg!(procsrv_recv_timeout) {
             recv_timeout(ep::FAULT_U64, PROC_POLL_NS)
         } else {
-            // Backend chưa cài `RecvTimeout` (aarch64/x86_64): giữ `NBRecv` + `Yield` cũ.
+            // Ảnh không `profile-general` (ktest-proc/aarch64/x86_64): giữ `recv` + `Yield` cũ.
             recv(ep::FAULT_U64)
         };
         if err == 0 {
@@ -200,7 +200,7 @@ pub extern "C" fn _start() -> ! {
         // phải có cơ hội đọc ngay sau lượt nhận fault: nhường CPU ở đây. riscv64 (`RecvTimeout`)
         // **chỉ khi vừa có message** — hết hạn không có fault để đọc; backend khác giữ `Yield`
         // mỗi vòng như cũ.
-        if err == 0 || !vifast_user_abi::HAS_RECV_TIMEOUT {
+        if err == 0 || !cfg!(procsrv_recv_timeout) {
             yield_cpu();
         }
         // ---------------------------------------------------------- yêu cầu shell (wait/kill)
@@ -208,7 +208,7 @@ pub extern "C" fn _start() -> ! {
         // từng làm `procsrv` không quay lại `FAULT` khi fault `Exit` tới trong lúc đang chờ
         // lệnh shell (T2: `ktest-proc` mất `# proc: exit recv ... captured=1`). Hạn 20 ms giữ
         // nhịp poll nhỏ, không busy-loop; backend cũ giữ `recv` như trước.
-        let (err, info, mr) = if vifast_user_abi::HAS_RECV_TIMEOUT {
+        let (err, info, mr) = if cfg!(procsrv_recv_timeout) {
             recv_timeout(ep::PROC_U64, PROC_POLL_NS)
         } else {
             recv(ep::PROC_U64)
@@ -252,7 +252,7 @@ pub extern "C" fn _start() -> ! {
         // **`KT-858`** — riscv64: KHÔNG `yield_cpu()` cuối vòng: vòng kế chặn ở
         // `recv_timeout(FAULT)` (`BlockedOnRecv` + deadline 20 ms) ⇒ nhường CPU cho kernel
         // `wfi` khi idle. Backend khác giữ `Yield` cũ.
-        if !vifast_user_abi::HAS_RECV_TIMEOUT {
+        if !cfg!(procsrv_recv_timeout) {
             yield_cpu();
         }
     }
