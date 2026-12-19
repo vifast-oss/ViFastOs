@@ -9,23 +9,24 @@
 
 Kế hoạch đầy đủ: [`v0.1-ke-hoach-20261219.md`](../agent/JOURNAL/v0.1-ke-hoach-20261219.md) (v0.1.2: §4.7
 trần trang/DM-21, §4.6 trả lời KT-869, §6.4 bản đồ harness/cổng). **39 task v0.1** (`KT-855..KT-890`, gồm
-`KT-865b/866b/880b`): **11 DONE** (KT-855, KT-856, KT-857, KT-859, KT-860, KT-862, KT-864, KT-868, KT-869,
-KT-877, KT-878), **3 READY** (KT-863, KT-887, KT-890), **8 REVIEW** (KT-858, KT-866, KT-871, KT-879, KT-881,
+`KT-865b/866b/880b`): **12 DONE** (KT-855, KT-856, KT-857, KT-859, KT-860, KT-862, KT-864, KT-868, KT-869,
+KT-877, KT-878, KT-887), **3 READY** (KT-863, KT-890, KT-891), **8 REVIEW** (KT-858, KT-866, KT-871, KT-879, KT-881,
 KT-882, KT-884, KT-885 — code đã merge, **T2 Đợt 0 xanh @94808892, chờ nightly core+soak**), **17 BLOCKED**; `KT-732` BLOCKED (tổng 18 BLOCKED).
-Snapshot toàn sổ: **132 hàng — 103 DONE, 3 READY, 8 REVIEW, 18 BLOCKED**.
+Snapshot toàn sổ: **133 hàng — 104 DONE, 3 READY, 8 REVIEW, 18 BLOCKED**.
 
 **T2 118/118 PASS gần nhất** `@94808892` (T2 Đợt 0; cây sạch; log `kt862-t2-pass2-20261219.md`):
 product-all 80/80, product-smp 56/56, product-general 34/34, RTC 19/19, spawn 93/93, ktest-proc 10/10,
 desktop-sync 16/16. **8 task đã merge code, T2 xanh nhưng chưa chạy nightly core/soak cuối** ⇒ vẫn giữ
 `REVIEW`, chưa DONE: cần nốt `nightly --core` + `nightly --soak`; xanh đủ mới DONE; `KT-861` sẽ READY (chờ
-`KT-884` DONE); dự kiến **111 DONE, 4 READY, 0 REVIEW, 17 BLOCKED (gồm KT-732)**. T2 `attempt4` đỏ
+`KT-884` DONE); dự kiến **112 DONE, 4 READY, 0 REVIEW, 17 BLOCKED (gồm KT-732)** sau nightly/soak. T2 `attempt4` đỏ
 transient `spawn` caps (203 vs 202); `spawn.sh` độc lập 93/93. **M0 ĐẠT** (`D2-393`): baseline KT-855 (ảnh
 `product-desktop`, Local native), ADR KT-877, threat model KT-864, bridge design KT-869 (user-space),
 spike ViFastKey KT-878 (stock không lắp — hướng A). Kế hoạch tính theo **mốc** M0–M5, không lịch/tuần;
 cột Ngân sách chỉ là trần ≤3 h/task.
 
 **Trần trang là nút thắt số 1 (v0.1.2, `D2-394`)**: `termsrv_desktop.elf` đã **88 PT_LOAD + 7 stack + 1 IPC =
-96/96 trang** (0 dư); thêm code phải đi qua `KT-887` (kiểm toán, READY) → (`DM-21` nếu Go) → `KT-888`
+96/96 trang** (0 dư); `KT-887` **DONE — NO-GO DM-21 nguyên trạng** (stack boot 64 KiB tràn); `KT-888`
+**BLOCKED**, cần Agent 0 quyết `DM-21b` (nâng stack/chuyển struct) hay phương án B (tách `gpusrv`+`imesrv`)
 (nâng `MAX_INIT_PAGES` profile-gated `96 → 160 [TK]`, giữ `product-all`). Chặn theo `KT-888`: `KT-865`,
 `KT-866b`, `KT-870`, `KT-883`, `KT-886`; `KT-880` chuyển phụ thuộc sang `KT-889` (vendor/pin ViFastKey +
 đo ELF thật, sau `KT-888`); `KT-885` đóng phạm vi **harness** (`DONE` sau T2), không phải tích hợp sản phẩm;
@@ -69,10 +70,11 @@ khuyến nghị, không phải điều kiện cổng. Lead điều phối theo m
 | KT-884 | **P1** **v0.1-27** (`D2-393`): **Processes thật** — giao thức liệt kê process (procsrv/service; cấm parse `ps`), panel Processes có dữ liệu/cập nhật; `.vidl` nếu cần ⇒ `APPROVED` | KT-869, KT-877 | 3 h | REVIEW | Code đã merge (`d4a8c5ee`); host 31, QEMU 15/15; **96/96 trang** (ICF + panic-free + mã state 0..10); **chờ T2 Đợt 0**; nguồn thật + refresh; 0 parse `ps`; không nới `MAX_PROCS`; nợ tên state trả ở KT-873 |
 | KT-885 | **P1** **v0.1-33** (`D2-393`): **ViFastKey engine `no_std` gọn** (hướng A) — sửa upstream, pin nguồn/license, conformance, đo trang/heap; 0 dependency sản phẩm | KT-878 | 3 h | REVIEW | Code/upstream đã xong (`c182997c`/`70564450`, commit upstream `71e1a68` cục bộ); harness +9,4 trang/0 B heap/10.404/10.404; **chờ T2 Đợt 0**; phạm vi DONE = harness + pin nguồn; tích hợp sản phẩm ở **KT-889** (vendor/đo ELF thật) |
 | KT-886 | **P1** **v0.1-31 (`DM-20`)**: **rig app CNode riêng** + `fault_ep`, không `spawn` chung; test app không có cap FS/net/GPU/input/Local | KT-869, KT-888 | 3 h | BLOCKED | DM-20 + test đỏ-trước tầng trên; T2/nightly (chạm kernel); app chạy được với cap tối thiểu; không nới hằng; **chỉ mở sau KT-888** (tuần tự hóa thay đổi kernel) |
-| KT-887 | **P0** **v0.1-35** (`D2-394`): **kiểm toán trần trang** — `readelf -l -S`/`nm --size-sort` `termsrv_desktop.elf`; nguồn 16 rlib, heap/static; trả lời 4 kiểm tra (`InitPages.caps`, stack, `MAX_OBJECTS`/mappings, feature-gate); tái hiện `kind=Image` 97/96 & 98/96; kết luận Go/No-Go `DM-21`; **chỉ đọc, 0 sửa mã** | — | 2 h | READY | Báo cáo + lệnh tái hiện + kết luận Go/No-Go; 0 sửa kernel/`spec/`; chốt sau T2 Đợt 0; 0 thêm bước T2 |
-| KT-888 | **P0** **v0.1-36** (`DM-21`): nâng `MAX_INIT_PAGES` **profile-gated** `96 → 160 [TK]` (giữ `product-all`) + ratchet in `<used>/<cap>` trong build desktop | KT-887 | 3 h | BLOCKED | Chỉ chạy khi KT-887 GO + Agent 0 duyệt `DM-21` (Agent 0 lật READY sau xác nhận); đỏ-trước 97/96 → PASS; biên `cap`/`cap+1`; `product-all` 80/80; 0 sửa `spec/`; T2 118/118 + `nightly --core` cây sạch; không thêm bước T2 |
+| KT-887 | **P0** **v0.1-35** (`D2-394`): **kiểm toán trần trang** — `readelf -l -S`/`nm --size-sort` `termsrv_desktop.elf`; nguồn 16 rlib, heap/static; trả lời 4 kiểm tra (`InitPages.caps`, stack, `MAX_OBJECTS`/mappings, feature-gate); tái hiện `kind=Image` 97/96 & 98/96; kết luận Go/No-Go `DM-21`; **chỉ đọc, 0 sửa mã** | — | 2 h | DONE | DONE 2026-12-19 (nhánh task/kt887, journal merge `57307e03`): **NO-GO DM-21 nguyên trạng** — CNode 27/64, object/mapping rộng, gate `profile-general`/`desktop` tồn tại; **blocker = stack boot 64 KiB** (deep 55.696/65.536 B; tăng 13×768=9.984 B > 9.840 B dư). ELF 54 text+15 rodata+19 data=88 +7+1=96/96; rodata còn 89 B; RNG 97/96, tên state 98/96. Cần `DM-21b` hoặc phương án B; 0 sửa kernel/spec; 0 QEMU |
+| KT-888 | **P0** **v0.1-36** (`DM-21`): nâng `MAX_INIT_PAGES` **profile-gated** `96 → 160 [TK]` (giữ `product-all`) + ratchet in `<used>/<cap>` trong build desktop | KT-887, KT-891 | 3 h | BLOCKED | **KHÔNG chạy nguyên trạng**: KT-887 NO-GO vì tràn stack boot 64 KiB. Chờ KT-891/Agent 0 quyết `DM-21b` (nâng `HART_STACK_BYTES`/layout boot hoặc chuyển `LoadedInit`/`InitPages`/`Task`/`Detached` khỏi stack, cần T2) **hoặc** phương án B (tách `gpusrv`+`imesrv`). Nếu được mở lại: đỏ-trước 97/96 → PASS; biên `cap`/`cap+1`; `product-all` 80/80; 0 sửa `spec/`; T2 118/118 + nightly core; không thêm bước T2 |
 | KT-889 | **P1** **v0.1-37** (`D2-394`): **vendor/pin ViFastKey** (`vfk-core` + `vi-syllable`) + license + conformance + đo trang/heap trên **ELF thật** | KT-888, KT-885 | 3 h | BLOCKED | Push+tag `71e1a68`; vendor nguồn (không git dep/sibling path); `Cargo.lock`/`THIRD-PARTY`/`deny.toml`/R1..R5/SPDX; conformance 10.404/10.404; ghi `<used>/160` ELF thật; chưa nối UI (KT-880) |
 | KT-890 | **P2** **v0.1-38** (`D2-394`, tùy chọn khuyến nghị): tách module nội bộ `user/programs/termsrv_qemu.rs` (~2.870 dòng) thành `termsrv_qemu/`; 0 đổi hành vi/ELF/ABI | — | 3 h | READY | Chỉ mở sau T2 Đợt 0; 0 đổi layout/logic/runtime; cập nhật watch list; `check` + harness desktop cũ xanh; không thêm bước T2; không phải điều kiện cổng; merge sau T2 KT-888 nếu chạy song song |
+| KT-891 | **P0** **v0.1-39 (mới sau KT-887)**: quyết định kiến trúc cho `DM-21` sau NO-GO — lập brief so sánh **`DM-21b`** (nâng `HART_STACK_BYTES`/layout boot hoặc chuyển `LoadedInit`/`InitPages`/`Task`/`Detached` khỏi stack) với **phương án B** (tách `gpusrv`+`imesrv`); **chỉ đọc, 0 code, 0 QEMU** | — | 2 h | READY | Brief có số đo 2 phương án, rủi ro T2/nightly/ELF, đề xuất + câu hỏi cho Agent 0; 0 sửa kernel/`spec/`; mở đường cho `KT-888` hoặc tách task B |
 
 **APPROVED 2026-12-19 Agent 0 (`KT-869`/`KT-870`, `D2-393`)**: duyệt transport **user-space** `vifast-ui-proto::appbr` (kênh IPC riêng + Frame 4 KiB), **không `.vidl`/`spec/`**; app không là `ClientId`; `Actor::App(u32)` tag 3 append-only; app ngoài là process riêng CNode riêng (KT-886/DM-20); chỉ Local/shell launch app; app field v0.1 chỉ `Text`.
 

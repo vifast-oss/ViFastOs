@@ -11,9 +11,9 @@
   (ADR kiến trúc/input), `KT-864` (threat model, 46 ca), `KT-869` (app bridge user-space), `KT-878`
   (spike ViFastKey: stock không lắp → hướng A), `KT-860` (Web renderer generic), `KT-856`
   (`RecvTimeout`) DONE; `D2-392` duyệt ADR/baseline/threat model.
-- **Kế hoạch v0.1.2** (`D2-394`, `agent/JOURNAL/v0.1-ke-hoach-20261219.md`): **39 task** v0.1
-  (`KT-855..KT-890`, gồm `865b/866b/880b`): **11 DONE, 3 READY, 8 REVIEW, 17 BLOCKED**. Mới `KT-887`
-  kiểm toán trần trang (READ-ONLY), `KT-888` `DM-21` profile-gated `96 → 160 [TK]` nếu KT-887 GO,
+- **Kế hoạch v0.1.2** (`D2-394`, `agent/JOURNAL/v0.1-ke-hoach-20261219.md`): **40 task** v0.1
+  (`KT-855..KT-891`, gồm `865b/866b/880b` + `KT-891` mới): **12 DONE, 3 READY, 8 REVIEW, 17 BLOCKED**. `KT-887`
+  kiểm toán trần trang **DONE — NO-GO `DM-21`**, `KT-888` `DM-21` profile-gated `96 → 160 [TK]` bị chặn,
   `KT-889` vendor/pin ViFastKey + đo ELF thật, `KT-890` tách module `termsrv_qemu` (tùy chọn khuyến
   nghị); chặn `KT-865/866b/870/883/886` theo `KT-888`; `KT-885` chốt phạm vi harness; `KT-880` chờ
   `KT-889`; `KT-867` TLS ngoài ELF. KPI idle chốt ngưỡng, thêm ratchet trang ELF; T2 vẫn 118 bước.
@@ -25,24 +25,30 @@
   `spawn` caps 203 vs 202; `spawn.sh` độc lập 93/93, T2 pass2 118/118.
 - **Nút thắt mới — trần trang**: `termsrv_desktop.elf` = 88 PT_LOAD + 7 stack + 1 IPC = **96/96
   trang** (0 dư); RNG bản đầy đủ 97/96, Processes bản tên state 98/96 ⇒ đã làm mỏng/ICF/mã state.
-  Mọi code thêm vào `termsrv` phải qua `KT-887` → (`DM-21` nếu GO) → `KT-888`, hoặc chờ tách service
-  (v0.2). TLS (`KT-867`) ngoài ELF; `KT-890` tùy chọn giảm xung đột monolith.
+  **`KT-887` DONE — NO-GO `DM-21` nguyên trạng**: CNode 27/64, object/mapping/ELF/gate không chặn;
+  blocker là **stack boot 64 KiB** (đường sâu 55.696/65.536 B; +13×768 = 9.984 B > 9.840 B dư).
+  `KT-888` không chạy nguyên trạng; cần Agent 0 quyết **`DM-21b`** (nâng `HART_STACK_BYTES`/layout boot
+  hoặc chuyển `LoadedInit`/`InitPages`/`Task`/`Detached` khỏi stack, cần T2) hay **phương án B** (tách
+  `gpusrv`+`imesrv`). TLS (`KT-867`) ngoài ELF; `KT-890` tùy chọn giảm xung đột monolith.
 - **Đã xong trước M0**: U1–U5.3 DONE (chi tiết `STATE.md`); T2 118/118 + nightly core 3/3 + soak
   7/7 trên `f8198e48` (mã `35881251`).
-- **Chờ/khóa**: `KT-887`/`KT-863`/`KT-890` READY; `KT-861` chờ `KT-884` DONE (READY sau T2);
+- **Chờ/khóa**: `KT-863`/`KT-890`/`KT-891` READY; `KT-887` DONE (NO-GO `DM-21`); `KT-888` chờ quyết `DM-21b`/B;
+  `KT-861` chờ `KT-884` DONE (READY sau T2);
   `KT-865`/`KT-866b`/`KT-883`/`KT-886`/`KT-870` chờ `KT-888` (kèm phụ thuộc cũ); `KT-880` chờ
   `KT-889`; `KT-872` chờ `KT-870/871/883/886`; `KT-873` chờ `KT-872/880/884`; `KT-732` BLOCKED;
-  `KT-848` chờ K5′; `DM-17` đóng; `DM-18`/`DM-19`/`DM-20` mở (đã duyệt hướng); `DM-21` mở duyệt
-  hướng có điều kiện (`D2-394`, chờ KT-887 GO); `DM-08` chờ A0; K6 còn `N1`/`N3` MỘT PHẦN.
-- **Bước kế tiếp**: Đợt 0 đóng M1 (soát `KT-884` → `check` → T2 118 → nightly core → soak → 8 REVIEW
-  thành DONE); Đợt 1 `KT-887` (Go/No-Go `DM-21`), `KT-861`, `KT-863`; Đợt 2 `KT-888`, tùy chọn
-  `KT-890`; sau đó `KT-886`+`KT-865`→`KT-865b`, `KT-866b`, `KT-867` (M2); `KT-889`→`KT-880`→`KT-880b`,
-  `KT-883`, `KT-870`→`KT-872` (M3).
+  `KT-848` chờ K5′; `DM-17` đóng; `DM-18`/`DM-19`/`DM-20` mở (đã duyệt hướng); `DM-21` kiểm toán
+  xong — NO-GO nguyên trạng (`KT-887`), chờ quyết `DM-21b`/B; `DM-08` chờ A0; K6 còn `N1`/`N3` MỘT PHẦN.
+- **Bước kế tiếp**: chạy nốt `nightly --core` → `nightly --soak` trên `@94808892` để đóng M1 (8 REVIEW
+  thành DONE); Agent 0 quyết `DM-21b`/B cho `KT-888` (`KT-891` brief); `KT-861`, `KT-863`, `KT-890` sau M1; sau đó
+  `KT-886`+`KT-865`→`KT-865b`, `KT-866b`, `KT-867` (M2); `KT-889`→`KT-880`→`KT-880b`, `KT-883`,
+  `KT-870`→`KT-872` (M3).
 - **Bằng chứng neo**: **T2 118/118 PASS** `@94808892` (`kt862-t2-pass2-20261219.md`; product-all 80/80,
   product-smp 56/56 refuse=0, product-general 34/34, RTC 19/19, net-listen 15/15, guest-ws 12/12,
   spawn 93/93, ktest-proc 10/10). Idle sau procsrv 4.00 % median (`kt858-idle-after-procsrv-20261219.log`).
   T2 `attempt4` đỏ transient `spawn` caps (log giữ); T2 pass2 xanh. Nightly
   **chưa chạy lại** cho cây merge 8 task; neo nightly/soak cũ ở `f8198e48` vẫn ghi trong `STATE.md`.
+  **KT-887** DONE: `agent/JOURNAL/kt887-tran-trang-20261219.md` — NO-GO `DM-21` nguyên trạng (stack boot
+  64 KiB tràn); `KT-888` BLOCKED chờ `DM-21b`/B.
 
 ## Điểm vào & lệnh hay dùng
 
@@ -92,8 +98,9 @@
   panel Files semantic qua `hub --desktop-relay` trống; host relay/console-parse còn; relay đồng bộ
   terminal; hosted Web UI không còn option Local (`D2-380`).
 - **Bộ nhớ/trang**: heap desktop free-list 64 KiB (`KT-862` DONE); `KT-863` READY; **`termsrv_desktop`
-  96/96 trang, 0 dư** — `KT-887` kiểm toán → `DM-21`/`KT-888` (đề xuất `160 [TK]`) hoặc tách service;
-  chưa dynamic PageSource/broker/quota, chưa đo leak-slope guest; CNode 64 ô/`RAM_UNTYPED` dùng chung.
+  96/96 trang, 0 dư** — `KT-887` DONE: `DM-21` nguyên trạng **NO-GO** do stack boot 64 KiB;
+  `KT-888` BLOCKED chờ `DM-21b`/tách service; chưa dynamic PageSource/broker/quota, chưa đo leak-slope
+  guest; CNode 64 ô/`RAM_UNTYPED` dùng chung.
 - **Cổng**: race ảnh `kernel/target` giữa làn T2 (T-INFRA); RTC harness flaky; marker `native sel`
   có thể dính cuối dòng shell; T0 đỏ ở `vifast-programs` do lỗi host-test `no_std` có sẵn (không
   phải cổng); K6 còn `N1`/`N3` MỘT PHẦN (`agent/BLOCKED.md`).
@@ -102,8 +109,11 @@
 
 ## Việc gần nhất đã chốt
 
-- T2 **118/118 PASS `@94808892`** — T2 Đợt 0 (soát `KT-884`, check 59, T2; còn nightly/soak); T2 lượt 2 đỏ
-  `check-wake-paths` (IPI `Wake` trực tiếp trong arch) đã sửa; log `kt862-t2-pass-20261219.md`.
+- T2 **118/118 PASS `@94808892`** — T2 Đợt 0 (soát `KT-884`, check 59, T2; còn nightly/soak); log
+  `kt862-t2-pass2-20261219.md`; `ktest-proc` 10/10, desktop-sync 16/16, idle 4.00 %; lượt `attempt4`
+  log transient `spawn` caps (203 vs 202).
+- **KT-887 DONE** — NO-GO `DM-21` nguyên trạng: stack boot 64 KiB là blocker; báo cáo
+  `agent/JOURNAL/kt887-tran-trang-20261219.md`; `KT-888` BLOCKED chờ quyết `DM-21b`/B.
 - **Đợt merge 8 task chờ T2**: `KT-858` idle (~95→4%, poll 340→7.1/s), `KT-866` policy/audit
   fail-closed, `KT-871` SDK Elm (17/17), `KT-879` input protocol (host 6/6 + 11/11), `KT-881` checker
   kiến trúc (check 59, selftest 22/22), `KT-882` RNG (desktop-rng 18/18, 96/96 trang), `KT-884`
