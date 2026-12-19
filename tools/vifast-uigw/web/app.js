@@ -32,6 +32,16 @@
   // **KT-860** — bản nháp TextField trong cây (giữ giá trị khi một event khác gây render lại).
   const pendingText = new Map();
 
+  // **KT-859** — endpoint do launcher/host tĩnh cung cấp (`/config.js` → `window.VIFAST_ENDPOINT`).
+  // Có cấu hình ⇒ đường sản phẩm guest-direct: Web nối thẳng WS của guest (hostfwd loopback), không
+  // suy `location.host`, không nhận Local qua query/URL, không tự chọn vai/không tự xin lease. Không có
+  // cấu hình ⇒ giữ đường dev/legacy `ws://${location.host}/ws?role=…` (hub/relay/`serve`).
+  function endpoint() {
+    const ep = window.VIFAST_ENDPOINT;
+    if (ep && typeof ep.wsUrl === 'string' && ep.wsUrl) return ep;
+    return null;
+  }
+
   // Nhãn nút theo *hành động* (không phụ thuộc cửa sổ nào); hành động lạ hiện nguyên tên.
   const ACTION_LABELS = {
     open: 'Mở',
@@ -746,8 +756,10 @@
     if (old) {
       try { old.close(); } catch (_) { /* socket cũ đã đóng */ }
     }
+    const ep = endpoint();
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const sock = new WebSocket(`${proto}//${location.host}/ws?role=${roleParam}`);
+    const url = ep ? ep.wsUrl : `${proto}//${location.host}/ws?role=${roleParam}`;
+    const sock = new WebSocket(url);
     ws = sock;
     sock.binaryType = 'arraybuffer';
     setConnectedUi(false);
@@ -788,7 +800,7 @@
         log(`Hello client=#${ev.client} actor=${actorStr(ev.actor)}`);
         // **KT-821** — vai `Local` tự xin quyền ghi khi lease trống (một lần mỗi kết nối). `Remote`
         // không xin; lease client khác đang giữ (`lease !== null`) thì không tự cướp.
-        if (ev.actor && ev.actor.kind === 'Local' && lease === null && !autoLeaseTried) {
+        if (!ep && ev.actor && ev.actor.kind === 'Local' && lease === null && !autoLeaseTried) {
           autoLeaseTried = true;
           const aid = invokeAction(
             { kind: 'Session', op: { kind: 'RequestWrite' } },
@@ -1094,7 +1106,7 @@
   }, 5000);
 
   // Kiểm toán: cùng dữ liệu `GET /audit` mà agent đọc — người vận hành nhìn thấy ngay trên web.
-  if ($('audit')) {
+  if ($('audit') && !endpoint()) {
     // Poll **delta**: lần đầu lấy toàn bộ `/audit` để lập mốc; các nhịp sau chỉ xin
     // `/audit?since=N` (N = số bản ghi đã nhận) thay vì tải lại cả nhật ký mỗi 2 s.
     let auditLines = [];
@@ -1138,5 +1150,13 @@
     window.addEventListener('beforeunload', handleUnload);
   }
 
+  // **KT-859** — guest-direct: vai/actor đã nằm trong URL do launcher cấu hình (không do Web chọn);
+  // ẩn bộ chọn vai của đường dev. Không log URL (sau KT-865 token sẽ đi trong cấu hình/handshake).
+  const configured = endpoint();
+  if (configured) {
+    const roleRow = $('role-row');
+    if (roleRow) roleRow.style.display = 'none';
+    log('Guest-direct: host tĩnh; WS guest do launcher cấu hình (mode=guest-direct)');
+  }
   connect($('role').value, null);
 })();

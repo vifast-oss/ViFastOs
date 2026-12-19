@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
+# **DEV/LEGACY (ADR-877-04, KT-859)**: `ui os` dùng host `vifast-uigw hub` + console/serial —
+# KHÔNG phải đường sản phẩm. Đường sản phẩm guest-direct là `tools/uigw-desktop.sh`.
 # **`KT-820`** (`D2-373` Chặng 1 U1) — launcher tương tác ViFastOs trên **đĩa bền**:
 # QEMU (ảnh `product-all` | `product-general`) + `vifast-uigw hub` (HTTP/WebSocket).
 #

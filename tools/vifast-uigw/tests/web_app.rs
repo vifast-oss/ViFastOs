@@ -6,8 +6,10 @@
 //! (D) hàng đợi `ConfirmRequest` hiện lần lượt; (E) poll delta `/audit`; (F) KT-821 — vai `Local`
 //! tự xin `RequestWrite` khi lease trống, không lặp/không cướp lease người khác; (G/H) System/
 //! Processes/Ứng dụng theo Role; (I/J) File Manager guest; (K) terminal resize; (L) KT-860 — cửa
-//! sổ/app mới tự hiện, mọi Role + action generic điều khiển được. Kèm khoá tĩnh a11y và khoá
-//! tĩnh renderer generic (không dò nhãn cửa sổ) trên `index.html`/`app.js`.
+//! sổ/app mới tự hiện, mọi Role + action generic điều khiển được; (M) KT-859 — guest-direct:
+//! endpoint WS do host tĩnh cấp (`window.VIFAST_ENDPOINT`) thay `location.host`, 2 tab cùng
+//! cây/seq, reconnect `Attach{last_seq}`, không Local, và dev fallback vẫn dùng `location.host`.
+//! Kèm khoá tĩnh a11y và khoá tĩnh renderer generic (không dò nhãn cửa sổ) trên `index.html`/`app.js`.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -31,8 +33,8 @@ fn web_app_harness_node() {
         "harness web/app.js đỏ: stdout={stdout} stderr={stderr}"
     );
     assert!(
-        stdout.contains("webapp-ok A B C D E F G H I J K L"),
-        "harness phải in đủ A/B/C/D/E/F/G/H/I/J/K/L, thấy: {stdout}"
+        stdout.contains("webapp-ok A B C D E F G H I J K L M"),
+        "harness phải in đủ A/B/C/D/E/F/G/H/I/J/K/L/M, thấy: {stdout}"
     );
 }
 
@@ -176,5 +178,28 @@ fn web_index_co_a11y_toi_thieu() {
     assert!(
         html.contains("aria-label=\"Maximize terminal\""),
         "nút Maximize terminal thiếu aria-label"
+    );
+    // **KT-859** — đường sản phẩm guest-direct: host tĩnh cấp endpoint qua `/config.js`
+    // (`window.VIFAST_ENDPOINT`); Web không tự dựng URL từ `location.host` khi có cấu hình,
+    // ẩn select vai dev, và không có `?role=local`.
+    assert!(
+        html.contains("<script src=\"/config.js\"></script>"),
+        "index.html phải nạp /config.js (endpoint guest-direct do host tĩnh cấp)"
+    );
+    assert!(
+        html.contains("id=\"role-row\""),
+        "index.html thiếu #role-row để ẩn select vai ở guest-direct"
+    );
+    assert!(
+        app_js.contains("window.VIFAST_ENDPOINT") && app_js.contains("ep.wsUrl"),
+        "app.js phải đọc endpoint guest-direct từ window.VIFAST_ENDPOINT"
+    );
+    assert!(
+        app_js.contains("guest-direct"),
+        "app.js phải ghi rõ nhánh guest-direct"
+    );
+    assert!(
+        !app_js.contains("role=local") && !html.contains("value=\"local"),
+        "Web không được có role=local (Local chỉ native trong guest)"
     );
 }

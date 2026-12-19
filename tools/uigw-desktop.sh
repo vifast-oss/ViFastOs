@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# **KT-831** (D2-373 / U3-4): launcher desktop đồ hoạ + Headless UI Gateway thật.
-# QEMU product-desktop (GPU+bàn phím+blk) + vifast-uigw hub --desktop-relay (WS <-> serial COBS).
-# Guest là authority (Gateway/Policy/Audit); hub chỉ là relay.
+# **KT-859** (`ADR-877-04`, `D2-387`) — launcher sản phẩm `ui desktop` theo đường **guest-direct**:
+# QEMU `product-desktop` (GPU + bàn phím + blk + net) + host **tĩnh** `vifast-uigw static`.
+# Trình duyệt nối thẳng WS của guest qua hostfwd loopback (`ws://127.0.0.1:<ws-port>/ws?role=…`)
+# — guest `ws_guest` là authority duy nhất (Gateway/Policy/Audit/Lease/Confirm).
+#
+# Host tĩnh chỉ phục vụ `/`, `/app.js`, `/proto.js`, `/config.js` (endpoint do launcher cấp):
+# **không** `/ws`, **không** giữ cây/lease/snapshot, **không** nối serial/console, **không** chạy
+# workspace/relay. Đường parse console/relay chỉ còn là công cụ dev ngoài đường sản phẩm
+# (`test/boot/desktop-sync.sh` — cấm trong ảnh/đóng gói, KT-881).
 #
 # Dùng:
 #   ./bin/vifast ui desktop [--disk <path>] [--display gtk|sdl|vnc|none] [--web-port 8787]
+#                           [--ws-port <p>] [--web-role remote|agent] [--web-id <n>]
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -15,16 +22,19 @@ os_root_init "$HERE"
 
 usage() {
   cat >&2 <<'EOF'
-uigw-desktop — KT-831 (D2-373 U3-4): QEMU product-desktop + vifast-uigw hub --desktop-relay.
+uigw-desktop — KT-859: QEMU product-desktop + host tĩnh; Web nối WS guest-direct (loopback).
 
   ./bin/vifast ui desktop [--disk <path>] [--display gtk|sdl|vnc|none] [--web-port 8787]
+                          [--ws-port <p>] [--web-role remote|agent] [--web-id <n>]
 
-  --disk <path>     đĩa raw bền (mặc định ./os-desktop.img; seed hello.txt nếu mới)
-  --display <type>  display QEMU: gtk|sdl|vnc|none (mặc định: gtk nếu có, else none)
-  --web-port <p>    cổng Web UI của hub/relay (mặc định 8787)
-  --serial-port <p> cổng TCP serial QEMU (mặc định tự chọn)
-  --build           ép build lại image/host tool
-  --no-seed         không seed đĩa mới
+  --disk <path>        đĩa raw bền (mặc định ./os-desktop.img; seed hello.txt nếu mới)
+  --display <type>     display QEMU: gtk|sdl|vnc|none (mặc định: gtk nếu có, else none)
+  --web-port <p>       cổng host tĩnh Web UI (mặc định 8787; chỉ loopback)
+  --ws-port <p>        cổng hostfwd 127.0.0.1 → guest:8080 (mặc định tự chọn cổng trống)
+  --web-role <role>    vai WS guest của Web: remote|agent (mặc định agent; KHÔNG nhận local)
+  --web-id <n>         id actor WS guest (mặc định 2; >0)
+  --build              ép build lại image/host tool
+  --no-seed            không seed đĩa mới
   -h|--help
 EOF
 }
@@ -56,7 +66,9 @@ find_opensbi() {
 DISK="$OS_SRC/os-desktop.img"
 DISPLAY=""
 WEB_PORT=8787
-SERIAL_PORT=""
+WS_PORT=""
+WEB_ROLE="agent"
+WEB_ID=2
 FORCE_BUILD=0
 NO_SEED=0
 
@@ -65,13 +77,30 @@ while [ $# -gt 0 ]; do
     --disk) [ $# -ge 2 ] || die "--disk cần <path>"; DISK="$2"; shift 2 ;;
     --display) [ $# -ge 2 ] || die "--display cần <type>"; DISPLAY="$2"; shift 2 ;;
     --web-port) [ $# -ge 2 ] || die "--web-port cần <p>"; WEB_PORT="$2"; shift 2 ;;
-    --serial-port) [ $# -ge 2 ] || die "--serial-port cần <p>"; SERIAL_PORT="$2"; shift 2 ;;
+    --ws-port) [ $# -ge 2 ] || die "--ws-port cần <p>"; WS_PORT="$2"; shift 2 ;;
+    --web-role) [ $# -ge 2 ] || die "--web-role cần remote|agent"; WEB_ROLE="$2"; shift 2 ;;
+    --web-id) [ $# -ge 2 ] || die "--web-id cần <n>"; WEB_ID="$2"; shift 2 ;;
     --build) FORCE_BUILD=1; shift ;;
     --no-seed) NO_SEED=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "tham số lạ: $1" ;;
   esac
 done
+
+case "$WEB_PORT" in ''|*[!0-9]*) die "--web-port phải là số 1..65535" ;; esac
+[ "$WEB_PORT" -ge 1 ] && [ "$WEB_PORT" -le 65535 ] || die "--web-port phải là số 1..65535"
+case "$WS_PORT" in
+  '') WS_PORT="$(pick_port)" ;;
+  *[!0-9]*) die "--ws-port phải là số 1..65535" ;;
+esac
+[ "$WS_PORT" -ge 1 ] && [ "$WS_PORT" -le 65535 ] || die "--ws-port phải là số 1..65535"
+case "$WEB_ROLE" in
+  remote|agent) ;;
+  local) die "--web-role local bị cấm: Web không bao giờ là Local" ;;
+  *) die "--web-role phải là remote|agent (nhận: '$WEB_ROLE')" ;;
+esac
+case "$WEB_ID" in ''|*[!0-9]*) die "--web-id phải là số dương" ;; esac
+[ "$WEB_ID" -ge 1 ] || die "--web-id phải là số dương"
 
 QEMU="$(find_qemu)"
 [ -n "$QEMU" ] || die "không có qemu-system-riscv64"
@@ -85,9 +114,8 @@ FSUTIL="$TD/release/vifast-fsutil"
 # `vifast-uigw` là member workspace gốc ⇒ binary nằm trong `$TD/debug` (cùng khuôn harness
 # `desktop-*.sh`), không phải `tools/vifast-uigw/target` (đường cũ trước khi vào workspace).
 UIGW_BIN="$TD/debug/vifast-uigw"
-
-[ -n "$SERIAL_PORT" ] || SERIAL_PORT="$(pick_port)"
 BIND="127.0.0.1:${WEB_PORT}"
+WS_URL="ws://127.0.0.1:${WS_PORT}/ws?role=${WEB_ROLE}&id=${WEB_ID}"
 
 # Build image + fsutil + uigw host tool.
 if [ "$FORCE_BUILD" = 1 ] || [ ! -f "$IMAGE" ]; then
@@ -116,16 +144,15 @@ fi
 LOGDIR="${VIFAST_OS_LOG_DIR:-${TMPDIR:-/tmp}/vifast-uigw-desktop}"
 mkdir -p "$LOGDIR"
 QEMU_LOG="$LOGDIR/qemu.desktop.log"
-HUB_LOG="$LOGDIR/hub.desktop.log"
-SERIAL_LOG="$LOGDIR/serial.desktop.log"
+STATIC_LOG="$LOGDIR/static.desktop.log"
 
 QEMU_PID=""
-HUB_PID=""
+STATIC_PID=""
 cleanup() {
   local rc=$?
-  if [ -n "${HUB_PID:-}" ] && kill -0 "$HUB_PID" 2>/dev/null; then kill "$HUB_PID" 2>/dev/null || true; fi
+  if [ -n "${STATIC_PID:-}" ] && kill -0 "$STATIC_PID" 2>/dev/null; then kill "$STATIC_PID" 2>/dev/null || true; fi
   if [ -n "${QEMU_PID:-}" ] && kill -0 "$QEMU_PID" 2>/dev/null; then kill "$QEMU_PID" 2>/dev/null || true; fi
-  wait "${HUB_PID:-}" 2>/dev/null || true
+  wait "${STATIC_PID:-}" 2>/dev/null || true
   wait "${QEMU_PID:-}" 2>/dev/null || true
   exit "$rc"
 }
@@ -154,64 +181,43 @@ case "${DISPLAY:-}" in
   *) DISPLAY_ARGS=(-display "$DISPLAY") ;;
 esac
 
-# Start QEMU (serial tcp server để relay kết nối). `wait=on`: QEMU chờ đúng 1 client
-# (relay hub) rồi mới chạy; **không** probe-connect cổng serial để tránh chiếm suất client duy nhất.
+# QEMU: hostfwd loopback 127.0.0.1:$WS_PORT → guest:8080 (WS guest trong ảnh). Không serial/console.
 "$QEMU" -machine virt,aia=none,aclint=on -bios "$SBI" \
   -kernel "$IMAGE" -cpu rv64 -m 128M -smp 1 -no-reboot \
   -drive "file=$DISK,if=none,id=d0,format=raw" \
   -device virtio-blk-pci,drive=d0 \
-  -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
+  -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:${WS_PORT}-:8080" \
+  -device virtio-net-pci,netdev=n0 \
   -device virtio-gpu-pci -device virtio-keyboard-pci \
   "${DISPLAY_ARGS[@]}" \
-  -serial "tcp:127.0.0.1:${SERIAL_PORT},server=on,wait=on" \
+  -serial none \
   -monitor none \
   >"$QEMU_LOG" 2>&1 &
 QEMU_PID=$!
 
-# **`KT-852`** — chờ/retry relay hub tới ~15 s (cùng khuôn `start_hub` của 4 harness desktop,
-# `KT-849`): QEMU `server=on,wait=on` chỉ nhận 1 client; hub có thể thoát khi chardev chưa listen
-# (Connection refused) dưới tải ⇒ chạy lại **chính hub**, mỗi lần chỉ một hub, và chờ dòng
-# readiness `desktop-relay: http://…` trong log thay vì đoán bằng `sleep`/probe.
-: >"$HUB_LOG"
-start_hub() {
-  local tries=0 waited=0 i
-  while [ "$waited" -lt 150 ]; do
-    tries=$((tries + 1))
-    "$UIGW_BIN" hub --desktop-relay --bind "$BIND" --serial "tcp:127.0.0.1:${SERIAL_PORT}" \
-      --log "$SERIAL_LOG" >>"$HUB_LOG" 2>&1 &
-    HUB_PID=$!
-    i=0
-    while [ "$waited" -lt 150 ] && [ "$i" -lt 50 ]; do
-      if LC_ALL=C grep -aq 'desktop-relay: http://' "$HUB_LOG" 2>/dev/null; then
-        echo "uigw-desktop: relay hub sẵn sàng sau $tries lần thử (retry=$((tries - 1)))" >&2
-        return 0
-      fi
-      if ! kill -0 "$HUB_PID" 2>/dev/null; then
-        break
-      fi
-      sleep 0.1
-      waited=$((waited + 1))
-      i=$((i + 1))
-    done
-    if kill -0 "$HUB_PID" 2>/dev/null; then
-      kill -TERM "$HUB_PID" 2>/dev/null || true
-    fi
-    wait "$HUB_PID" 2>/dev/null || true
-    HUB_PID=""
-    if [ "$waited" -lt 150 ]; then
-      echo "uigw-desktop: relay hub lần $tries chưa lên (xem $HUB_LOG) — thử lại" >&2
-      # Hub chết ngay (chardev chưa listen) ⇒ vòng trong thoát trước khi tăng `waited`;
-      # vẫn tính ~0,1 s cho lượt này để hạn ~15 s luôn có hiệu lực (không lặp vô hạn).
-      waited=$((waited + 1))
-    fi
-    sleep 0.1
-  done
-  return 1
-}
-start_hub || die "relay hub không lên sau ~15 s (xem $HUB_LOG)"
+# Host tĩnh: chỉ `/`, `/app.js`, `/proto.js`, `/config.js`; KHÔNG `/ws`, không state/relay.
+: >"$STATIC_LOG"
+"$UIGW_BIN" static --bind "$BIND" --ws-url "$WS_URL" >>"$STATIC_LOG" 2>&1 &
+STATIC_PID=$!
+ready=0
+waited=0
+while [ "$waited" -lt 150 ]; do
+  if ! kill -0 "$STATIC_PID" 2>/dev/null; then
+    cat "$STATIC_LOG" >&2 2>/dev/null || true
+    die "host tĩnh thoát khi khởi động (bind $BIND? xem $STATIC_LOG)"
+  fi
+  if LC_ALL=C grep -aq 'static: http://' "$STATIC_LOG" 2>/dev/null; then
+    ready=1
+    break
+  fi
+  sleep 0.1
+  waited=$((waited + 1))
+done
+[ "$ready" = 1 ] || die "host tĩnh không lên sau ~15 s (xem $STATIC_LOG)"
 
 echo "uigw-desktop: web http://${BIND}/" >&2
-echo "uigw-desktop: serial tcp:127.0.0.1:${SERIAL_PORT}" >&2
+echo "uigw-desktop: guest ws ${WS_URL} (hostfwd 127.0.0.1:${WS_PORT} → guest:8080)" >&2
+echo "uigw-desktop: host tĩnh (không state/relay; endpoint qua /config.js)" >&2
 echo "uigw-desktop: disk $DISK" >&2
 echo "uigw-desktop: logs $LOGDIR" >&2
 echo "http://${BIND}/"

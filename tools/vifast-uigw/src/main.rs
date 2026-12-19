@@ -11,6 +11,7 @@ mod bridge_cli;
 mod desktop_relay_cli;
 mod hub_cli;
 mod render_cli;
+mod static_host_cli;
 
 use vifast_ui_proto::{Action, Event, Role, Value};
 use vifast_uigw::client::GatewayClient;
@@ -49,7 +50,9 @@ fn usage() {
          vifast-uigw hub [--bind 127.0.0.1:8787] [--serial tcp:HOST:PORT] [--ps-cmd 'ps\\n']\n  \
          [--ps-every-ms MS] [--ls-every-ms MS] [--ls-cmd 'ls\\n'] [--log tệp] [--audit-log tệp]\n  \
          vifast-uigw agent --addr 127.0.0.1:8787 [--role agent|local|remote] [--id 1]\n  \
-         [--tree | --cmd \"ls\" | --follow <giây> | --resume-test | --fs-sync-test]"
+         [--tree | --cmd \"ls\" | --follow <giây> | --resume-test | --fs-sync-test]\n  \
+         vifast-uigw static --bind 127.0.0.1:8787 --ws-url ws://127.0.0.1:<port>/ws?role=remote|agent&id=N\n  \
+         (host tĩnh guest-direct KT-859: chỉ `/`, `/app.js`, `/proto.js`, `/config.js`; KHÔNG `/ws`)"
     );
 }
 
@@ -229,6 +232,33 @@ fn main() -> ExitCode {
         "bridge" => bridge_cli::run(&args[1..]),
         "hub" => hub_cli::run(&args[1..]),
         "render" => render_cli::run(&args[1..]),
+        "static" => {
+            let mut bind = String::from("127.0.0.1:8787");
+            let mut ws_url: Option<String> = None;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--bind" if i + 1 < args.len() => {
+                        bind = args[i + 1].clone();
+                        i += 2;
+                    }
+                    "--ws-url" if i + 1 < args.len() => {
+                        ws_url = Some(args[i + 1].clone());
+                        i += 2;
+                    }
+                    "-h" | "--help" => {
+                        usage();
+                        return ExitCode::SUCCESS;
+                    }
+                    _ => i += 1,
+                }
+            }
+            let Some(ws_url) = ws_url else {
+                usage();
+                return ExitCode::from(2);
+            };
+            static_host_cli::run(&bind, &ws_url)
+        }
         "serve" => {
             let mut bind = String::from("127.0.0.1:8787");
             let mut i = 1;
