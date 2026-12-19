@@ -1,0 +1,40 @@
+# kt855-ring: blob=/tmp/kt855-baseline-final2/kt855-ring.bin ring=0x803b9dc8 heads=0x803bbdc8 counts=0x803bbe08
+# kt855-ring: heads=[12641, 0, 0, 0, 0, 0, 0, 0] counts=[32, 0, 0, 0, 0, 0, 0, 0]
+# kt855-ring: hart0 head=12641 count=32 (PER_HART=32)
+# kt855-ring: oldest_ns=14905590000 newest_ns=14937388000 span_ns=31798000 kinds=syscall:15,ipc:11,sched:6
+# kt855-ring: records (oldest→newest):
+# kt855-ring: rec t_ns=14905590000 kind=ipc tcb=303 a=0x0 b=0x0
+# kt855-ring: rec t_ns=14905590000 kind=sched tcb=126 a=0x3787140f0 b=0x0
+# kt855-ring: rec t_ns=14908492000 kind=ipc tcb=303 a=0x0 b=0x0
+# kt855-ring: rec t_ns=14911789000 kind=syscall tcb=303 a=0x0 b=0x30000000
+# kt855-ring: rec t_ns=14911917000 kind=syscall tcb=303 a=0x1 b=0x20000001
+# kt855-ring: rec t_ns=14912042000 kind=syscall tcb=303 a=0x4 b=0x10000004
+# kt855-ring: rec t_ns=14912068000 kind=ipc tcb=303 a=0x0 b=0x0
+# kt855-ring: rec t_ns=14912068000 kind=sched tcb=126 a=0x378d419a0 b=0x0
+# kt855-ring: rec t_ns=14914902000 kind=ipc tcb=303 a=0x0 b=0x0
+# kt855-ring: rec t_ns=14918126000 kind=syscall tcb=303 a=0x0 b=0x30000000
+# kt855-ring: rec t_ns=14918247000 kind=syscall tcb=303 a=0x1 b=0x20000001
+# kt855-ring: rec t_ns=14918372000 kind=syscall tcb=303 a=0x4 b=0x10000004
+# kt855-ring: rec t_ns=14918397000 kind=ipc tcb=303 a=0x0 b=0x0
+# kt855-ring: rec t_ns=14918397000 kind=sched tcb=126 a=0x37934ac48 b=0x0
+# kt855-ring: rec t_ns=14921216000 kind=ipc tcb=303 a=0x0 b=0x0
+# kt855-ring: rec t_ns=14924419000 kind=syscall tcb=303 a=0x0 b=0x30000000
+# kt855-ring: rec t_ns=14924538000 kind=syscall tcb=303 a=0x1 b=0x20000001
+# kt855-ring: rec t_ns=14924661000 kind=syscall tcb=303 a=0x4 b=0x10000004
+# kt855-ring: rec t_ns=14924685000 kind=ipc tcb=303 a=0x0 b=0x0
+# kt855-ring: rec t_ns=14924685000 kind=sched tcb=126 a=0x379949ec8 b=0x0
+# kt855-ring: rec t_ns=14927625000 kind=ipc tcb=303 a=0x0 b=0x0
+# kt855-ring: rec t_ns=14930858000 kind=syscall tcb=303 a=0x0 b=0x30000000
+# kt855-ring: rec t_ns=14930988000 kind=syscall tcb=303 a=0x1 b=0x20000001
+# kt855-ring: rec t_ns=14931118000 kind=syscall tcb=303 a=0x4 b=0x10000004
+# kt855-ring: rec t_ns=14931145000 kind=ipc tcb=303 a=0x0 b=0x0
+# kt855-ring: rec t_ns=14931145000 kind=sched tcb=126 a=0x379f73128 b=0x0
+# kt855-ring: rec t_ns=14933946000 kind=ipc tcb=303 a=0x0 b=0x0
+# kt855-ring: rec t_ns=14937122000 kind=syscall tcb=303 a=0x0 b=0x30000000
+# kt855-ring: rec t_ns=14937241000 kind=syscall tcb=303 a=0x1 b=0x20000001
+# kt855-ring: rec t_ns=14937364000 kind=syscall tcb=303 a=0x4 b=0x10000004
+# kt855-ring: rec t_ns=14937388000 kind=ipc tcb=303 a=0x0 b=0x0
+# kt855-ring: rec t_ns=14937388000 kind=sched tcb=126 a=0x37a5673e0 b=0x0
+# kt855-ring: kind=syscall n=15 first_ns=14911789000 last_ns=14937364000 rate_per_s=547.410
+# kt855-ring: kind=ipc n=11 first_ns=14905590000 last_ns=14937388000 rate_per_s=314.485
+# kt855-ring: kind=sched n=6 first_ns=14905590000 last_ns=14937388000 rate_per_s=157.243
