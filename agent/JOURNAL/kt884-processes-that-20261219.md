@@ -4,6 +4,8 @@ Ngày: 2026-12-19. Nhánh `task/kt884`, worktree `/Users/mps/dvchd/wt-kt884`.
 Commits: `fd45213c` (nguồn + host-test), `b14e8f22` (merge main 540c58bf), `96400381`
 (merge main f4aa52ad — R1 `build.rs` 1410 dòng), `ce3cf5ef` (phương án A: ICF + trần 96/96 +
 harness + bằng chứng) + commit bằng chứng cây sạch (QEMU 15/15, `dirty=0`, rev `ce3cf5ef`).
+**Sau T2 đỏ check 14:** `694c04b4` (keyed diff NodeId ổn định + harness chống flake render) +
+commit bằng chứng cây sạch (rev `694c04b4`, `dirty=0`, desktop-sync 16/16, kt884 15/15, check).
 
 ## 1. Kết quả
 
@@ -242,5 +244,20 @@ gw.set_event_log_cap(8)`) đẩy mất Upsert Terminal `reconn-ok` trước khi 
 - Host: `cargo test -p vifast-uigw-guest` → 35 + 5 passed (`host-test-keyed.log`).
 - Trang: **88 PT_LOAD (54 text 0x35186 + 15 rodata 0xefa7 + 19 data) + 7 + 1 = 96/96**
   (`build-desktop-keyed.log`, `page-counts.txt`).
-- `./bin/vifast rules` → PASS; `./bin/vifast check` → xem log `check.log` / bản cập nhật cuối.
-- `git merge --ff-only main` → nhánh `task/kt884` lên `987743f2` (main đã chứa KT-884; 0 xung đột).
+- `./bin/vifast rules` → PASS; `git merge --ff-only main` → nhánh `task/kt884` lên `987743f2`
+  (main đã chứa KT-884; 0 xung đột).
+
+**Bằng chứng cây sạch (HEAD `694c04b4`, build `# build: algo=kt134-v6 inputs=1959855ecf1209a4
+dirty=0`, rev `694c04b4`):**
+- `desktop-sync.sh` → **16/16 xanh**; check 14: `đóng WS tại S=18; ... Attach(last_seq=18) →
+  Upsert seq=19>S chứa "reconn-ok" (resume từ EventLog, không Snapshot)` (cửa sổ reconnect còn
+  1–2 sự kiện); check 15 heap `22992/65536`. Log: `desktop-sync-clean-tap.txt`,
+  `desktop-sync-clean-driver.out`.
+- `kt884-processes.sh` → **15/15 xanh**; watch WS 4 `PROCCHANGE`, tất cả cùng `node=10`,
+  `pid=51` state 1↔5; screendump `--processes` pass; heap `18760/65536`; halt OK. Log:
+  `kt884-keyed-clean-tap.txt`, `kt884-keyed-clean-watch.txt`, `kt884-keyed-clean-serial.log`,
+  `kt884-keyed-clean-snap1/2.txt`, `kt884-keyed-clean-desktop-ppm.log`.
+- `./bin/vifast check` → **EXIT=0** — `TỔNG check 180389 ms`; log `check-keyed.log`.
+  `./bin/vifast rules` → PASS.
+- Trang vẫn **88 PT_LOAD (54 text 0x35186 + 15 rodata 0xefa7 + 19 data) + 7 + 1 = 96/96**
+  (`build-desktop-keyed-clean.log`, `page-counts.txt`).
