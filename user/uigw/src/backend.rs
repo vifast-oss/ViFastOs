@@ -22,6 +22,9 @@ pub const PENDING_RESIZE_MAX: usize = 16;
 pub struct DesktopBackend {
     terminal: NodeId,
     files_window: NodeId,
+    /// **`KT-884`** — Window Processes (panel 2): con `ListItem` là các process thật do
+    /// `refresh_processes` dựng từ `PS_REPLY` (≤ 8 ô, xem `proc_panel`).
+    processes_window: NodeId,
     selected_file: Option<NodeId>,
     term_text: String,
     /// KT-835: backend Files thật; `None` ⇒ danh sách rỗng (fail-closed, KT-881 — không fixture).
@@ -44,6 +47,7 @@ impl DesktopBackend {
         Self {
             terminal: 0,
             files_window: 0,
+            processes_window: 0,
             selected_file: None,
             term_text: String::from("ViFast desktop\n"),
             files: None,
@@ -67,6 +71,10 @@ impl DesktopBackend {
     }
     pub fn files_window_id(&self) -> NodeId {
         self.files_window
+    }
+    /// **`KT-884`** — nút `Window "Processes"` (panel 2 — `refresh_processes` điền mục con).
+    pub fn processes_window_id(&self) -> NodeId {
+        self.processes_window
     }
     pub fn selected_file(&self) -> Option<NodeId> {
         self.selected_file
@@ -266,11 +274,16 @@ impl AppBackend for DesktopBackend {
         let files = tree
             .add_node(root, Role::Window, Some("Files"), Value::None, &[])
             .unwrap_or(term);
-        // **`KT-840`** — Window Processes **rỗng** như trước: 2 mục demo `shell`/`termsrv` đã thử
+        // **`KT-840`** — Window Processes **rỗng** lúc dựng: 2 mục demo `shell`/`termsrv` đã thử
         // và **bỏ** vì cây ≥9 nút làm `Gateway` phình thêm **8.192 B** heap (đo: ready 15.200 →
-        // 23.392 B; đệm `Vec` 8→16 ô của gateway trên bump heap không thu hồi) ⇒ chặn U4-3
-        // (Editor cần < 56 KiB). `panel_counts` của `termsrv` là [0, files, 0].
-        let _ = tree.add_node(root, Role::Window, Some("Processes"), Value::None, &[]);
+        // 23.392 B; đệm `Vec` 8→16 ô của gateway trên bump heap không thu hồi) ⇒ chặn U4-3.
+        // **`KT-884`** — giờ Window này được điền **process thật** từ `PS_REPLY` qua
+        // `DesktopBackend::refresh_processes` (tối đa 8 `ListItem`, chỉ mutation khi dữ liệu
+        // đổi; không fixture, không parse `ps`/console). Lúc `init` vẫn rỗng (fail-closed tới
+        // khi có bảng TCB thật); `panel_counts` của `termsrv` là [0, files, process].
+        let processes = tree
+            .add_node(root, Role::Window, Some("Processes"), Value::None, &[])
+            .unwrap_or(files);
         // **`KT-841b`** — nút kích thước logic (Label "size", giá trị `<cols>x<rows>`), con của
         // Terminal; cấp **một lần** với capacity 16 B để mọi lần resize sau chỉ `clear()` +
         // `push_str` (0 cấp phát lại trên bump heap 64 KiB; giá trị dài nhất "256x128" = 7 B).
@@ -282,6 +295,7 @@ impl AppBackend for DesktopBackend {
         self.size_node = size_node;
         self.terminal = term;
         self.files_window = files;
+        self.processes_window = processes;
         self.term_text = String::from("ViFast desktop\n");
         // **`KT-881`** (`ADR-877-04` A3) — **không** gieo fixture `hello.txt`/`notes.txt` khi thiếu
         // FS: đường sản phẩm fail-closed (danh sách rỗng) thay vì dữ liệu giả. Fixture chỉ còn ở

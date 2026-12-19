@@ -123,6 +123,25 @@ pub const NET_EP_SLOT: usize = 46;
 #[cfg(feature = "product-desktop")]
 pub const NET_REPLY_SLOT: usize = 47;
 
+/// **`KT-884`** — ô `Endpoint` `ep::PS` **copy** từ cnode gốc (ô 5) vào cspace của
+/// `termsrv_desktop` (ô **33** trống): termsrv gửi `PS_REQ_TERM` để lấy bảng TCB **thật** cho
+/// panel Processes. Không thêm endpoint mới vào `ns_layout`/`spec/` — chỉ copy cap có sẵn.
+#[cfg(feature = "product-desktop")]
+pub const PS_EP_SLOT: usize = 33;
+/// **`KT-884`** — ô `Endpoint` reply **riêng** của termsrv cho `PS_REPLY` (ô **34** trống).
+#[cfg(feature = "product-desktop")]
+pub const PS_REPLY_SLOT: usize = 34;
+/// **`KT-884`** — ô trong **cnode gốc** giữ cap của endpoint reply riêng đó để kernel
+/// `nb_send` `PS_REPLY` cho termsrv. Ô **60** trống (58 = fsbridge, 54..57 = arena spawn pool
+/// — **không** được đụng; 59..63 trống). Kernel **không** trả lời vào `ep::REPLY` (ô 4) cho
+/// termsrv ⇒ không tranh message với shell/procsrv.
+#[cfg(feature = "product-desktop")]
+pub const PS_REPLY_ROOT_SLOT: usize = 60;
+/// **`KT-884`** — nhãn nội bộ ảnh `PS_REQ_TERM`: termsrv xin bảng TCB như `PS_REQ` của shell
+/// nhưng reply đi endpoint riêng. **Không** phải ABI/`spec/` (nhãn ảnh, kế `KILL_RESULT=0x609`).
+#[cfg(feature = "product-desktop")]
+pub const PS_REQ_TERM: u64 = 0x60A;
+
 /// **`KT-840`** — ô `Frame` 4 KiB **DMA tablet** (ô **44** trống; map tại `0x50A0_0000` phía
 /// U-mode). BAR tablet nằm trong Frame bàn phím (slot 40, leaf Input + 64 KiB) ⇒ chỉ thêm DMA.
 #[cfg(feature = "product-desktop")]
@@ -153,6 +172,10 @@ pub struct TermsrvRig {
     /// chạy, U-mode tự tắt WS và in `# [UIGW] ws listen port=8080 ok=0`).
     #[cfg(feature = "product-desktop")]
     pub ws_net: bool,
+    /// **`KT-884`** — đã copy `ep::PS` (ô 33) + cấp endpoint reply riêng (ô 34, bản sao ở cnode
+    /// gốc ô 60) cho nguồn process thật. `false` = fail-soft (U-mode tự tắt refresh Processes).
+    #[cfg(feature = "product-desktop")]
+    pub proc_ps: bool,
 }
 
 /// Dựng cspace riêng + TCB/SC cho `termsrv` (khuôn `proc_namesrv::build`).
@@ -281,6 +304,33 @@ pub fn build(
             .is_ok();
         ws_net = ep_ok && rep_ok;
     }
+    // **`KT-884`** — nguồn **process thật** cho panel Processes của `termsrv_desktop`:
+    // (a) copy `ep::PS` (ô 5 cnode gốc → ô 33) để gửi `PS_REQ_TERM` (kernel đã phục vụ
+    //     `PS_REQ` trên endpoint này, đọc `Machine::tcb_state` thật);
+    // (b) retype **một** `Endpoint` reply riêng (ô 34; bản sao ở cnode gốc ô 60 cho kernel
+    //     `nb_send`) — kernel trả `PS_REPLY` vào đây nên không đụng `ep::REPLY` (ô 4) mà
+    //     shell/procsrv đang chờ. **Fail-soft**: lỗi ⇒ ô trống + `proc_ps = 0`; U-mode tự tắt
+    //     refresh, rig terminal vẫn chạy. Ảnh không desktop: 0 đổi.
+    #[cfg(feature = "product-desktop")]
+    let mut proc_ps = false;
+    #[cfg(feature = "product-desktop")]
+    if m.cap_at(root, ep::PS).is_ok() {
+        let ep_ok = m
+            .copy(SlotRef::new(root, ep::PS), SlotRef::new(cnode, PS_EP_SLOT))
+            .is_ok();
+        let reply_ok = match m.retype(us, ObjType::Endpoint, 0, 0) {
+            Ok(cap) => {
+                m.put_cap(cnode, PS_REPLY_SLOT, cap).is_ok()
+                    && m.copy(
+                        SlotRef::new(cnode, PS_REPLY_SLOT),
+                        SlotRef::new(root, PS_REPLY_ROOT_SLOT),
+                    )
+                    .is_ok()
+            }
+            Err(_) => false,
+        };
+        proc_ps = ep_ok && reply_ok;
+    }
     // (3) `Endpoint` dịch vụ (client sẽ nhận qua `ns.lookup`) + `Reply` cho reply cap.
     let service = m.retype(us, ObjType::Endpoint, 0, 0).ok()?;
     m.put_cap(cnode, TERMSRV_EP_SLOT, service).ok()?;
@@ -333,6 +383,8 @@ pub fn build(
         fs_audit,
         #[cfg(feature = "product-desktop")]
         ws_net,
+        #[cfg(feature = "product-desktop")]
+        proc_ps,
     })
 }
 
@@ -536,6 +588,11 @@ pub fn boot(
                 w,
                 "# product term: ws net ep={} reply={} caps={}",
                 NET_EP_SLOT, NET_REPLY_SLOT, built.ws_net as u8
+            );
+            let _ = writeln!(
+                w,
+                "# product term: proc ps ep={} reply={} caps={}",
+                PS_EP_SLOT, PS_REPLY_SLOT, built.proc_ps as u8
             );
         }
     }

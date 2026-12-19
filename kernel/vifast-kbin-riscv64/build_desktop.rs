@@ -31,6 +31,9 @@ pub const KT742_WATCH: &[&str] = &[
     "../../user/uigw/src/file_panel.rs",
     "../../user/uigw/src/guest.rs",
     "../../user/uigw/src/text.rs",
+    // **`KT-884`** — module nguồn process thật (`PS_REPLY` + refresh panel Processes); thiếu
+    // watch ⇒ sửa `proc_panel.rs` không dựng lại `termsrv_desktop.elf`.
+    "../../user/uigw/src/proc_panel.rs",
     "../../lib/vifast-net/src/ws.rs",
     "../../lib/vifast-ui-proto/src/msg.rs",
     "../../lib/vifast-gateway-core/src/lib.rs",

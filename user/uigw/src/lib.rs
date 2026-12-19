@@ -28,6 +28,7 @@ mod editor;
 mod file_panel;
 mod files_fs;
 mod guest;
+mod proc_panel;
 mod text;
 pub mod ws_guest;
 
@@ -38,6 +39,10 @@ pub use backend::{DesktopBackend, PENDING_RESIZE_MAX};
 pub use editor::{CLIP_MAX, EDITOR_MAX, EDITOR_PATH_MAX};
 pub use files_fs::{DesktopFs, FileItem, ServiceDesktopFs, PREVIEW_MAX};
 pub use guest::{FeedResult, GuestDesktop, PendingConfirm};
+// **`KT-884`** — nguồn process thật: giải mã `PS_REPLY` + refresh panel Processes (host-test).
+pub use proc_panel::{
+    decode_ps_reply, format_proc_label, proc_state_name, ProcEntry, PROC_LABEL_BUF, PS_PANEL_MAX,
+};
 pub use vifast_gateway_core::{AuditEntry, AuditOutcome, FsVidl};
 pub use vifast_ui_proto::Actor;
 pub use ws_guest::{
