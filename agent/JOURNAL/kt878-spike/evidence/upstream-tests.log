@@ -1,0 +1,33 @@
+$ CARGO_TARGET_DIR=/tmp/kt878-upstream-target-nostd cargo +1.100.0 test --locked --offline -p vfk-core --no-default-features
+     Running unittests src/lib.rs (/tmp/kt878-upstream-target-nostd/debug/build/vfk-core/fa83cbfe0fcf5d02/out/vfk_core-fa83cbfe0fcf5d02)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/conformance.rs (/tmp/kt878-upstream-target-nostd/debug/build/vfk-core/4e65d5a4ba3de7e2/out/conformance-4e65d5a4ba3de7e2)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.73s
+     Running tests/golden.rs (/tmp/kt878-upstream-target-nostd/debug/build/vfk-core/df817a4b7c2cce24/out/golden-df817a4b7c2cce24)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.79s
+     Running tests/viqr.rs (/tmp/kt878-upstream-target-nostd/debug/build/vfk-core/73bcc68bd8b4ac09/out/viqr-73bcc68bd8b4ac09)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+$ CARGO_TARGET_DIR=/tmp/kt878-upstream-target-nostd cargo +1.100.0 test --locked --offline -p vi-syllable --no-default-features
+     Running unittests src/lib.rs (/tmp/kt878-upstream-target-nostd/debug/build/vi-syllable/42c74ede18d666db/out/vi_syllable-42c74ede18d666db)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/syllable.rs (/tmp/kt878-upstream-target-nostd/debug/build/vi-syllable/d3ebb236e812d4a9/out/syllable-d3ebb236e812d4a9)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+$ CARGO_TARGET_DIR=/tmp/kt878-upstream-target-default cargo +1.100.0 test --locked --offline -p vfk-core
+     Running unittests src/lib.rs (/tmp/kt878-upstream-target-default/debug/build/vfk-core/3e1d6cc04c4a28bc/out/vfk_core-3e1d6cc04c4a28bc)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/conformance.rs (/tmp/kt878-upstream-target-default/debug/build/vfk-core/5e7f8337455bd919/out/conformance-5e7f8337455bd919)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.68s
+     Running tests/golden.rs (/tmp/kt878-upstream-target-default/debug/build/vfk-core/844159a12f142c3c/out/golden-844159a12f142c3c)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 28.10s
+     Running tests/viqr.rs (/tmp/kt878-upstream-target-default/debug/build/vfk-core/ee6aed091dd00905/out/viqr-ee6aed091dd00905)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+$ CARGO_TARGET_DIR=/tmp/kt878-upstream-target-default cargo +1.100.0 test --locked --offline -p vi-syllable
+     Running unittests src/lib.rs (/tmp/kt878-upstream-target-default/debug/build/vi-syllable/495ac83d3675594a/out/vi_syllable-495ac83d3675594a)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/syllable.rs (/tmp/kt878-upstream-target-default/debug/build/vi-syllable/abd8895d0be93c47/out/syllable-abd8895d0be93c47)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+upstream status after tests: 0 changed files

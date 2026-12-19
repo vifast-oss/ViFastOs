@@ -1,0 +1,8 @@
+vfk-core: {'other': 162, 'rodata': 3313, 'text': 18270}
+vi-syllable: {'bss': 176, 'other': 162, 'rodata': 5279, 'text': 31414}
+unicode-normalization: {'other': 162, 'rodata': 152929, 'text': 2930}
+arrayvec: {'other': 162, 'rodata': 47, 'text': 22}
+spin: {'other': 162, 'text': 18}
+tinyvec: {'other': 162}
+kt878-guest {'bss': 65792, 'eh_frame': 2456, 'other': 270, 'rodata': 132372, 'text': 61306}
+kt878-baseline {'bss': 65552, 'eh_frame': 576, 'other': 270, 'rodata': 480, 'text': 2644}

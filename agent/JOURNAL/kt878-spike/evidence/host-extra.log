@@ -1,0 +1,13 @@
+=== --tables-only ===
+sizeof: Composer=64 WordState=312 Letter=8 TransformResult=56 TransformOptions=6
+vi_syllable::check("a",0) -> Valid; allocs=4008 bytes=306916 live_delta=32124 peak_delta=32700
+=== --no-spell ===
+sizeof: Composer=64 WordState=312 Letter=8 TransformResult=56 TransformOptions=6
+cold transform_str("tieengs", spell_check=false) -> "tiếng"; allocs=4071 bytes=306244 live_delta=32132 peak_delta=32748
+=== --stack ===
+  note: host frames differ from riscv64 guest; cross-check with .stack_sizes below
+  cold transform_str("a"): stack_used≈7328 B  text="a"
+  warm transform_str("tieengs"): stack_used≈2256 B  text="tiếng"
+  warm Composer push+result x7: stack_used≈2432 B  text="tiếng"
+  warm Composer "nguyennguyn" x12: stack_used≈2544 B  text="nguyennguyen"
+  warm Composer 24 keys (MAX_RAW): stack_used≈2288 B  text_len=23

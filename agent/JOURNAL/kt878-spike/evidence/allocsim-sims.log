@@ -1,0 +1,18 @@
+=== --sim 15184 (cap=65536) ===
+guest freelist allocator: arena=65536 B; engine=vk-core+vi-syllable no_std; sim filler=15184 B
+after filler allocation            used=17216  high_water=17216  blocks=10    free_blocks=2     allocs=11     deallocs=1      splits=11    coalesces=0     largest_free=48232 FAILS=0 spill_allocs=0 spill_bytes=0
+after cold transform_str(a)        used=55832  high_water=56032  blocks=692   free_blocks=121   allocs=3898   deallocs=3206   splits=3028  coalesces=2216  largest_free=264   FAILS=118 spill_allocs=118 spill_bytes=33976
+after word sessions (composer live) used=55832  high_water=56640  blocks=692   free_blocks=121   allocs=5029   deallocs=4337   splits=3759  coalesces=2947  largest_free=264   FAILS=136 spill_allocs=136 spill_bytes=58312
+active Composer 12 keys            used=56048  high_water=56640  blocks=695   free_blocks=122   allocs=5258   deallocs=4563   splits=3923  coalesces=3107  largest_free=264   FAILS=140 spill_allocs=140 spill_bytes=67360
+active Composer 24 keys            used=56760  high_water=57040  blocks=717   free_blocks=122   allocs=5847   deallocs=5130   splits=4360  coalesces=3522  largest_free=264   FAILS=145 spill_allocs=145 spill_bytes=86392
+end                                used=55832  high_water=57040  blocks=692   free_blocks=121   allocs=5904   deallocs=5212   splits=4402  coalesces=3590  largest_free=264   FAILS=151 spill_allocs=151 spill_bytes=105824
+FINAL FAILS=151 spill_allocs=151 spill_bytes=105824
+=== --sim 46718 (cap=65536) ===
+guest freelist allocator: arena=65536 B; engine=vk-core+vi-syllable no_std; sim filler=46718 B
+after filler allocation            used=48752  high_water=48752  blocks=10    free_blocks=2     allocs=11     deallocs=1      splits=11    coalesces=0     largest_free=16696 FAILS=0 spill_allocs=0 spill_bytes=0
+after cold transform_str(a)        used=65440  high_water=65536  blocks=327   free_blocks=2     allocs=2355   deallocs=2028   splits=1235  coalesces=907   largest_free=64    FAILS=1661 spill_allocs=1661 spill_bytes=215335
+after word sessions (composer live) used=65440  high_water=65536  blocks=327   free_blocks=2     allocs=3074   deallocs=2747   splits=1433  coalesces=1105  largest_free=64    FAILS=2091 spill_allocs=2091 spill_bytes=247075
+active Composer 12 keys            used=65536  high_water=65536  blocks=329   free_blocks=0     allocs=3205   deallocs=2876   splits=1471  coalesces=1143  largest_free=0     FAILS=2193 spill_allocs=2193 spill_bytes=259722
+active Composer 24 keys            used=65536  high_water=65536  blocks=330   free_blocks=0     allocs=3263   deallocs=2933   splits=1482  coalesces=1153  largest_free=0     FAILS=2729 spill_allocs=2729 spill_bytes=298866
+end                                used=65440  high_water=65536  blocks=327   free_blocks=2     allocs=3287   deallocs=2960   splits=1489  coalesces=1161  largest_free=64    FAILS=2768 spill_allocs=2768 spill_bytes=319392
+FINAL FAILS=2768 spill_allocs=2768 spill_bytes=319392
